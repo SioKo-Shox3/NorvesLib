@@ -529,3 +529,5 @@
 
 - G2-GR78-VALIDATION: Docs/Architecture/GR78ImportValidation.mdへ承認済み実装・18実行成功（6純実装×3mode）・MEMBER compile・native/実物の未実行・surface保留を分離して記録。CMake登録と実logを最終照合し、CI空statusを成功扱いしない。次のS4/S1確認待ちをtaskへ明記し、GR78承認を他選定へ拡張しない。
 - Next: inspect/検証記録を公開し、S4/S1の回答に応じてG2を継続する。未承認の形式/Strict/描画既定は変更しない。
+
+- Next: GR86 Strictの追加ウェイトセット黙認をまず拒否する。cook前fingerprintも同じ検査を共有し、過去cache経由で新Strict拒否を迂回させない。
