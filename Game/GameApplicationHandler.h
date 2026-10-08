@@ -1,8 +1,8 @@
 ﻿#pragma once
 
-#include <cstdint>
 #include "CameraLateUpdate.h"
 #include "Input/GameInputSettings.h"
+#include <cstdint>
 
 #include "Core/Public/Application/ApplicationHandlerBase.h"
 
