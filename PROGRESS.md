@@ -8787,3 +8787,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/runs/20261102-145121/verify-GAME-GR137-VFX-final.txt`（HEAD 484c7e0c と同じ内容の作業ツリーで `cmake --build build --config Debug --target BridgeDeterministicCaptureVulkanTest -- /m:1` EXIT_CODE 0、`cmake --build build --config Debug --target Game BridgeAssetPropertyEditTest -- /m:1` EXIT_CODE 0、`ctest ... -R "^BridgeAssetPropertyEditTest$"` Passed・EXIT_CODE 0、`ctest -N` で BridgeDeterministicCaptureVulkanTest の登録を確認。GPU の試験は実行していない）
 - Next: 起動の確かめは後回し（人の決まりでアプリと GPU の試験を起動しない）。`GAME-GR137-VFX-CHECK` で verify の 3・4 行目（`BridgeDeterministicCaptureVulkanTest` のビルドと実行）を回し、`BRIDGE_DETERMINISTIC_CAPTURE` の 2 行のハッシュと result=PASS を確かめる
 - Notes: 完了を宣言しない範囲は反復 1 の記録のとおり（Bridge の線の上のメソッドと MCP の道具は NorvesEditor 側、保存後の実行中のエフェクトへの反映、クック、機械をまたぐ撮影の一致）。GPU の試験は試験の側で決定的な撮影を有効にし（`--capture-deterministic` は `--capture-png` が無いと無視されるため）、`--scene=indoor`・128×128・待ち 60 フレームで撮る。RTGI は土台の既定で無効。時間・TAA・自動露出などエポックで戻らない状態が残ると -CHECK で一致しない見込みがあり、そのときは部品の BeginEpoch の数え直しの範囲を見直す
+
+- U1 撃破の血の時間割の型と CPU の試験: 着地(直し 0 回)
+- U2 合図を GR136 の粒と GR133 のデカールへ写す: 着地(直し 0 回)
