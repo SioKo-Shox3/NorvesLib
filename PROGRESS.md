@@ -8869,3 +8869,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 検証: タスクの verify は EXIT=1（結論 failure。`.harness/runs/20261102-175329/verify-G2-S6-ASSET-SET-P3.txt`、失敗の段のログは同じ置き場の `P3-log-failed.txt`）
 - Next: 段 6 の recipe 照合を workflow_dispatch で通る形に直してから、新しい項目で起動し直す（この項目の中では再プッシュ・再起動をしない）。判断は `blocked/G2-S6-ASSET-SET-P3.md`
 - Notes: 要起票: `windows-assetcook.yml` の段 6 は workflow_dispatch で単体 CLI 旧基準の recipe を照合し、凍結の後の smoke・資産・比較器の変更で必ず「Frozen recipe mismatch」で止まり、`texture_parity` 以降が全部 skipped になる。G2-S6-ASSET-SET-P2 の基準の取り直しの後に凍結基準（段 4 が取る artifact）を差し替えるか、dispatch でも統合の検証と同じく recipe 照合を外す
+
+## 2026-11-02 G2-S6-ASSET-SET-P3（run 20261102-175329 の反復 2、BLOCKED）
+- Done: 判断役の再開の指示（P3 は P4 の後）に従い、起動の前にリモートの `feature/scene-launcher`（head 85e3a0fa）を確かめた。66499489 は含むが、`windows-assetcook.yml` に `frozen_parity` が無く、`NORVES_MERGE_VALIDATION` は今も `[validate-merge]` だけで決まる（P4 の直しが未着地）。TASKS.md にも P4 の項目が無い。workflow は起動していない（run 41416450819 は 1 回目の記録のまま）
+- Next: P4 が統合ブランチに入ってプッシュされたら、P3 を引数なしの `gh workflow run windows-assetcook.yml --ref feature/scene-launcher` で 1 回だけ起動する。項目に `after: G2-S6-ASSET-SET-P4` を足した
+- Notes: 要起票: G2-S6-ASSET-SET-P4 — `windows-assetcook.yml` に `workflow_dispatch.inputs.frozen_parity`（boolean、既定 false）を足し、`NORVES_MERGE_VALIDATION` を `[validate-merge]` のときか「手動起動で frozen_parity が false」のときに true にする。凍結基準の照合段は消さず `-f frozen_parity=true` で従来どおり走らせ、段 4・5 の凍結 hash と段 6 の在庫 79 件の照合は残す。push の挙動は変えない。手動起動で何を検証するかを `ManagedTextureAssetSetCli.md` に書く。verify・paths・stop-when は `blocked/resolved/G2-S6-ASSET-SET-P3.md` の指示 1 のとおり
