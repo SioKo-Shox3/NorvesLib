@@ -8880,3 +8880,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 起動の確かめは後回し（SCN-WL-CLIFF-GEN-TALUS-CHECK）。verify の 5〜12 行目を版 19 で回す
 - Notes: 要起票: AssetCook のソースが変わる取り込みのたびに、検証を回す作業ツリーの exe のハッシュが変わって地形の全項目の焼き直し（並列で約 31 分）が要る。印に exe のハッシュではなく地形の生成の版を使う形は Scripts の設計変更になるので、この項目では変えていない
 - U1 CI 手動起動の結果を受入れ節に記録する: 着地(直し 0 回)
+
+## 2026-11-02 G2-S6-ASSET-SET-P3（run 20261102-175329 の反復 1、BLOCKED）
+- Done: 起動の前に、リモートの `feature/scene-launcher` の head（85e3a0fa）が照合の直し 66499489 を含むことを `git merge-base --is-ancestor` で確かめ、`gh workflow run windows-assetcook.yml --ref feature/scene-launcher` を 1 回だけ起動した。run 41416450819（https://github.com/SioKo-Shox3/NorvesLib/actions/runs/41416450819、head 85e3a0faedc5685ba1b800b58416f406d68d6291）の結論は failure
+- 各段: 段 1〜5 success、段 6「基準payloadとWindows入力recipeを先行検証する」failure（ログ `2026-11-02T08:55:03.2086674Z Frozen recipe mismatch` → `throw 'Frozen baseline preflight failed'`、exit code 1）、段 7〜15・17〜25・27 skipped（`texture_parity` と `VerifyTextureAssetSet.py` の段を含む）、always() の段 16・26 success。`VerifyTextureAssetSet.py` は CI で一度も走っていない
+- 原因: workflow_dispatch では head_commit が無く `NORVES_MERGE_VALIDATION=false` になり、段 6 が単体 CLI 旧基準（run 37200047966 の 79 出力）の recipe（smoke の `.cmake.in`・fixture・資産・`AssetCookCliParity.py` 自身の SHA-256）を今の checkout と照合する。凍結（c1690c91）の後にこれらが変わっている（2707ab89・619e16eb・4bc840da など）ので必ず一致しない。結果と原因を `ManagedTextureAssetSetCli.md` の受入れ節に書いた（cc495a1d）
+- 検証: タスクの verify は EXIT=1（結論 failure。`.harness/runs/20261102-175329/verify-G2-S6-ASSET-SET-P3.txt`、失敗の段のログは同じ置き場の `P3-log-failed.txt`）
+- Next: 段 6 の recipe 照合を workflow_dispatch で通る形に直してから、新しい項目で起動し直す（この項目の中では再プッシュ・再起動をしない）。判断は `blocked/G2-S6-ASSET-SET-P3.md`
+- Notes: 要起票: `windows-assetcook.yml` の段 6 は workflow_dispatch で単体 CLI 旧基準の recipe を照合し、凍結の後の smoke・資産・比較器の変更で必ず「Frozen recipe mismatch」で止まり、`texture_parity` 以降が全部 skipped になる。G2-S6-ASSET-SET-P2 の基準の取り直しの後に凍結基準（段 4 が取る artifact）を差し替えるか、dispatch でも統合の検証と同じく recipe 照合を外す
