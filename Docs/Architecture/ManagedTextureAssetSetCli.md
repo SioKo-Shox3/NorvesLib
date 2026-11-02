@@ -81,3 +81,17 @@ Windows 11 10.0.22631、Windows PowerShell 5.1.22621.6133で実行した。使�
 - recipeは5つのsmokeの `.cmake.in`、`CookedSkeletalAssetTest.cmake.in`、3つのfixture/資産フォルダーの全ファイル、比較器自身（`driver`）のSHA-256から成る。凍結後（c1690c91以降）に `AssetCookCliParity.py`、smokeの `.cmake.in`、`CookedSkeletalAssetTest.cmake.in`、資産が変わっている（例: `2707ab89`・`619e16eb`・`4bc840da`・`585ebd09`・`e4a71feb`・`bb53b109`）ため一致しない。どのキーが違うかはログに出ない。
 - `VerifyTextureAssetSet.py` の段（失敗時の検査と末尾の `VerifyManagedTextureCli.py` を含む）はCIで一度も走っておらず、このrunでは照合の直し（`66499489`）のCIでの完走を確認できていない。
 - 完走には、段6のrecipe照合を `workflow_dispatch` で通る形にする必要がある。たとえば単体CLIの基準の取り直し G2-S6-ASSET-SET-P2 の後に凍結基準を差し替えるか、統合の検証と同じくrecipe照合を外す方法がある。いずれもworkflowの変更、push、再起動が必要となる。
+- P4 の後の 2 回目の起動の結果は下の小節に書いた。
+
+### 2 回目の手動起動（P4 の後）
+
+- 起動前に、リモートの `feature/scene-launcher` のhead `512437fbb3afeeaf240009dfaa08e425158191f0` が照合の直し `66499489` とP4の統合 `c1246be5` の両方を含むことを `git merge-base --is-ancestor` で確認した。その後 `gh workflow run windows-assetcook.yml --ref feature/scene-launcher` を1回だけ実行した。`frozen_parity` は指定せず、既定の `false` とした。
+- run IDは `41440202386`（[実行結果](https://github.com/SioKo-Shox3/NorvesLib/actions/runs/41440202386)）、headは `512437fbb3afeeaf240009dfaa08e425158191f0`、開始は `2026-11-02T11:52:30Z`、終了は `2026-11-02T12:20:25Z`、結論は `failure` だった。
+- 手動起動で `frozen_parity` が `false` のため、P4のとおり `NORVES_MERGE_VALIDATION` は `true` だった。
+- 段1〜12は `success`。段6「基準payloadとWindows入力recipeを先行検証する」はrecipeを照合せず、在庫の照合で `Frozen 79-file snapshot verified; merged CLI behavior uses current smoke contracts` を出して通過した。1回目に停止したrecipe照合の問題は解消した。段12「AssetCookとテストbundleをビルドする」も `success` だった。
+- 段13「CPU契約を実行する」は `failure` だった。Releaseのctestは78件中2件が失敗し、`97% tests passed, 2 tests failed out of 78` を出した。段は `throw 'CPU contracts failed'` でexit code 1となった。
+  - `ModelResourcesAssetRuntimeTest`（#279）: `2026-11-02T12:18:41.1819251Z` に `Assertion failed: bDestroyHookRan at .../Test/Core/Rendering/ModelResourcesAssetRuntimeTest.cpp:323`。
+  - `MegaGeometryResourcesTest`（#301）: `2026-11-02T12:18:42.6691038Z` に `Assertion failed: otherData != nullptr && otherData->GroupBVHNodeCount == 0 && otherData->GroupBVHBufferBytes == 0 && otherData->GroupBVHLevelNodeCounts.empty() at ...\Test\Core\Rendering\MegaGeometryResourcesTest.cpp:1989`。
+- `always()` 系の段14「分離rigの実CLIを確認する」・段16・段26「検証ログを保存する」は `success`。段15・17〜25・27は `skipped` だった。段17・18（capture・parity）の `skipped` はP4の設計どおりである。
+- 段19「native asset-setを旧PS1の全出力と比較する」（`texture_parity`）は今回も走らなかった。この段は `Scripts/VerifyTextureAssetSet.py` を呼び、失敗時の検査と末尾の `VerifyManagedTextureCli.py` を含む。照合の直し `66499489` のCIでの完走は未確認のままである。
+- 失敗した2試験はtexture asset-setと関係しないRenderingの資源の寿命・MegaGeometryの試験である。CPU契約の段は `texture_parity` より前にあるため、CPU契約が通るまで `texture_parity` は走らない。2試験の修正はこのタスクの外で、別の項目で扱う。
