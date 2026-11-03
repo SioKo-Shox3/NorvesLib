@@ -95,3 +95,17 @@ Windows 11 10.0.22631、Windows PowerShell 5.1.22621.6133で実行した。使�
 - `always()` 系の段14「分離rigの実CLIを確認する」・段16・段26「検証ログを保存する」は `success`。段15・17〜25・27は `skipped` だった。段17・18（capture・parity）の `skipped` はP4の設計どおりである。
 - 段19「native asset-setを旧PS1の全出力と比較する」（`texture_parity`）は今回も走らなかった。この段は `Scripts/VerifyTextureAssetSet.py` を呼び、失敗時の検査と末尾の `VerifyManagedTextureCli.py` を含む。照合の直し `66499489` のCIでの完走は未確認のままである。
 - 失敗した2試験はtexture asset-setと関係しないRenderingの資源の寿命・MegaGeometryの試験である。CPU契約の段は `texture_parity` より前にあるため、CPU契約が通るまで `texture_parity` は走らない。2試験の修正はこのタスクの外で、別の項目で扱う。
+- P5 の後の 3 回目の起動の結果は下の小節に書いた。
+
+### 3 回目の手動起動（P5 の後）
+
+- 起動前に、リモートの `feature/scene-launcher` のhead `90ee7cedb39f839c5b8d879da5d7412a251321cf` が照合の直し `66499489`・P4の統合 `c1246be5`・P5の統合 `eec54527` の3つを含むことを `git merge-base --is-ancestor` で確認した。その後 `gh workflow run windows-assetcook.yml --ref feature/scene-launcher` を1回だけ実行した。`frozen_parity` は既定の `false` だった。
+- run IDは `41532207190`（[実行結果](https://github.com/SioKo-Shox3/NorvesLib/actions/runs/41532207190)）、headは `90ee7cedb39f839c5b8d879da5d7412a251321cf`、開始は `2026-11-02T21:51:57Z`、結論は `failure` だった。ランナーのイメージはprovenanceの記録によるとwindows-2022 `20261026.347.1` だった。
+- 段1〜16は `success`。段13「CPU契約を実行する」は今回 `success` で、2回目に失敗した2試験はP5で通るようになった。
+- 段17・18（capture・parity）は `NORVES_MERGE_VALIDATION` が `true` のため `skipped` で、P4の設計どおりだった。
+- 段19「native asset-setを旧PS1の全出力と比較する」（`texture_parity`）が初めて走り、`failure` だった。`Scripts/VerifyTextureAssetSet.py` は、固定したPowerShellのbinaryのSHA-256照合、2 spec（`Rendering3DTestSilverTextures`・`Rendering3DTestSilverGltfTextures`）の各1・2回目のnative cookと旧出力10 fileのbyte一致、管理metadataの採取まで通った。
+- 失敗時の検査（default-source・unicode-cwd・unicode-source・custom-manifest・existing-directory/empty/file/junction・source-reparse・late-corrupt・missing-source・bad-format・reserved-name・invalid-name・prefix-collision・manifest-collision・mixed・skip・duplicate・empty-value）と、全printable ASCIIのvariantを持つ `ascii-probe` のcookも通った。
+- その後のPS5.1 serializerの照合で停止した（`VerifyTextureAssetSet.py` 203行の `raise ValueError("PS5.1 ASCII escape/format probe不一致")`）。ログには `2026-11-02T22:19:33.8739309Z` に `ValueError: PS5.1 ASCII escape/format probe不一致` が出て、続いて `throw 'Native texture asset-set contracts failed'` でexit code 1となった。
+- 原因は、probeの包み（`serializer-probe.ps1`）の先頭の版の固定 `if ($PSVersionTable.PSVersion.ToString() -ne "5.1.20348.5622") { throw "PowerShell version changed" }` が投げたことだった。artifactの `NorvesTextureNative/logs/ps-probe.stderr.log` に `PowerShell version changed`（`serializer-probe.ps1:3 char:66`）が残っている。`powershell.exe` のbinaryのSHA-256照合は通っているため、実行ファイルは同じで、ランナーのイメージの更新でWindows PowerShell 5.1の版（`$PSVersionTable.PSVersion`）だけが変わったと見られる。新しい版の値はログに出ていない。
+- 末尾の `VerifyManagedTextureCli.py` と `verification.json` の書き出しは走っていない。段20〜25・27は `skipped`、`always()` の段26「検証ログを保存する」は `success` だった。
+- 照合の直し `66499489` に関わる入口の照合・byte一致・失敗時の検査はCIで通ったが、スクリプト全体の完走は未確認のままである。修正には、版の固定をbinaryのSHA-256照合に任せる、版を記録だけにするなどのスクリプト変更とpush・再起動が必要となる。この記録の範囲では修正しない。
