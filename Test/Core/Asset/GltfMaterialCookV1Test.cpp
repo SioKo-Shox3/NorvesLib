@@ -680,7 +680,7 @@ namespace MaterialV1Test
             CHECK(pbr.NormalScale == 2 && Close(pbr.AlphaCutoff, .3f));
             CHECK((pbr.Flags & A::CookedMaterialFormatV1::DoubleSided) != 0 &&
                   (pbr.Flags & A::CookedMaterialFormatV1::AlphaModeMask) == 2);
-            CHECK(cooked.EmbeddedImages.size() == 1 && cooked.EmbeddedImages[0].Format == "nvtex.v0.rgba8.linear");
+            CHECK(cooked.EmbeddedImages.size() == 1 && cooked.EmbeddedImages[0].Format == "nvtex.v0.2.bc5.linear");
             const auto glb = Glb(Json(material, images, true));
             MeshCookResult binary;
             Text error;
@@ -815,7 +815,7 @@ namespace MaterialV1Test
             CHECK(parsed.Succeeded());
             const auto& p = parsed.Mesh.Materials[0].Pbr;
             CHECK(Close(p.EmissiveColor[0] * p.EmissiveNits, 20) && Close(p.EmissiveColor[1] * p.EmissiveNits, 10));
-            CHECK(cooked.EmbeddedImages.size() == 1 && cooked.EmbeddedImages[0].Format == "nvtex.v0.rgba8.srgb");
+            CHECK(cooked.EmbeddedImages.size() == 1 && cooked.EmbeddedImages[0].Format == "nvtex.v0.2.bc7.srgb");
             f.Set(R"({"name":"ZeroStrength","emissiveFactor":[1,0.5,0.25],"extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":0}}})");
             const auto zeroStrength = Parse(f.Cook());
             CHECK(zeroStrength.Succeeded() && zeroStrength.Mesh.Materials[0].Pbr.EmissiveNits == 0);

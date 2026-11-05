@@ -402,6 +402,7 @@ namespace NorvesLib::Tools::AssetCook
             {
                 const auto bytes = image.GetBytes();
                 NorvesLib::Tools::AssetCook::TextureCookResult texture;
+                const char* sourceFormat = "rgba8";
                 if (image.Payload == MeshImagePayload::RawRgba8)
                 {
                     AnsiString reason;
@@ -421,6 +422,7 @@ namespace NorvesLib::Tools::AssetCook
                         error = "embedded image must contain PNG or JPEG bytes";
                         return false;
                     }
+                    sourceFormat = mime == NorvesLib::Core::Gltf::DataUriMime::Png ? "png" : "jpeg";
                     if (!NorvesLib::Tools::AssetCook::CookTextureToNvtex(bytes.data(), bytes.size(),
                                                                          image.Format.c_str(),
                                                                          image.LogicalPath.c_str(), texture, error))
@@ -428,6 +430,11 @@ namespace NorvesLib::Tools::AssetCook
                         return false;
                     }
                 }
+                std::cout << "AssetCook model texture logical=\"" << image.LogicalPath.c_str()
+                          << "\" source=" << sourceFormat
+                          << " source_size=" << texture.Width << "x" << texture.Height
+                          << " format=" << image.Format.c_str()
+                          << " cooked_bytes=" << texture.NvtexBytes.size() << "\n";
                 PendingPackage item;
                 char indexText[32] = {};
                 const auto converted = std::to_chars(indexText, indexText + sizeof(indexText), image.ImageIndex);

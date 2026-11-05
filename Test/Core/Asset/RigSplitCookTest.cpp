@@ -683,7 +683,8 @@ Frame Time: 0.5
                               "\"images\":[{\"uri\":\"batch-base.png\"}],\"textures\":[{\"source\":0}],\"skins\":");
         F::WriteBytes("RigV1Fixture/rig.gltf", F::Bytes(textured.begin(), textured.end()));
         run(Cook::TextureAssetSetCookResult::Updated);
-        RIG_CHECK(report.Assets[0].Metrics.TextureBytes == 20);
+        // BC7 は 2x2 と 1x1 の各ミップが 1 ブロック 16 B ずつで、合計 32 B。
+        RIG_CHECK(report.Assets[0].Metrics.TextureBytes == 32);
         run(Cook::TextureAssetSetCookResult::NoChange);
         const auto imagePackage = request.RuntimeRoot / "Cooked/Rig/dog.nvpk.img0.nvpkg";
         const auto imageBytes = F::ReadBytes(imagePackage);
