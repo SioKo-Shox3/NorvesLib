@@ -30,6 +30,7 @@
 #include "Gameplay/Physics/GamePhysicsLayers.h"
 #include "Input/GameHapticsSettings.h"
 #include "Input/GameInputActions.h"
+#include "Save/ProgressionSaveBridge.h"
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -820,6 +821,7 @@ namespace Game
         m_bHasTextureAssetRuntimeConfig = false;
         m_bAnimationDebugRequested = false;
         m_bPoseModifiersOffRequested = false;
+        m_SaveDirectoryOverride = {};
         m_StartupSceneId = {};
         m_StartupSceneView = {};
         m_SceneReportPath = {};
@@ -1225,6 +1227,22 @@ namespace Game
                 continue;
             }
 
+            String saveDirectoryOverride;
+            if (TryStripPrefix(args[i], TEXT("--save-dir="), saveDirectoryOverride))
+            {
+                if (!m_SaveDirectoryOverride.empty())
+                {
+                    LOG_ERROR("--save-dir が重複しています");
+                    return false;
+                }
+                if (saveDirectoryOverride.empty())
+                {
+                    LOG_ERROR("--save-dir にはセーブを置く根のディレクトリを指定してください");
+                    return false;
+                }
+                m_SaveDirectoryOverride = saveDirectoryOverride;
+                continue;
+            }
             String sceneValue;
             if (TryStripPrefix(args[i], kSceneOption, sceneValue))
             {
@@ -3184,7 +3202,24 @@ namespace Game
 
         NorvesLib::Core::GEngine.GetGameStateStore().LoadKeyLedgerFile("Assets/Data/state_keys.json");
         auto& saveService = NorvesLib::Core::GEngine.GetSaveService();
-        const String saveDirectory = Platform::GetUserDataDirectory("Game");
+        String saveDirectory;
+        if (!m_SaveDirectoryOverride.empty())
+        {
+            // 指定した根の下の NorvesLib/Game に保存し、ユーザーのセーブと分ける。
+            saveDirectory = Platform::GetUserDataDirectoryUnder(m_SaveDirectoryOverride, "Game");
+            if (saveDirectory.empty())
+            {
+                LOG_ERROR("セーブの保存先を作成できません: %s", m_SaveDirectoryOverride.c_str());
+            }
+            else
+            {
+                LOG_INFO("SAVE_DIR override=%s", saveDirectory.c_str());
+            }
+        }
+        else
+        {
+            saveDirectory = Platform::GetUserDataDirectory("Game");
+        }
         if (!saveDirectory.empty())
         {
             saveService.Configure(saveDirectory);
@@ -3205,6 +3240,13 @@ namespace Game
         snapshot.AppVersion = NorvesLib::Core::GEngine.GetVersion();
         snapshot.SavedAtUnix = static_cast<int64_t>(std::time(nullptr));
         Game::Save::CaptureStateStore(NorvesLib::Core::GEngine.GetGameStateStore(), snapshot);
+        if (auto* gameplay = NorvesLib::Modules::Gameplay::FindGameplayModule(Module::GetModuleRegistry()))
+        {
+            if (!Game::Save::CaptureProgression(gameplay->GetProgressionState(), snapshot))
+            {
+                LOG_WARNING("撃破状態をセーブへ写せませんでした。保持している撃破状態で保存を続けます");
+            }
+        }
         payloadUtf8 = Game::Save::ToJson(snapshot);
         return !payloadUtf8.empty();
     }
@@ -3220,6 +3262,14 @@ namespace Game
         }
         m_ProgressSaveData = std::move(loaded);
         Game::Save::ApplyToStateStore(m_ProgressSaveData, NorvesLib::Core::GEngine.GetGameStateStore());
+        if (auto* gameplay = NorvesLib::Modules::Gameplay::FindGameplayModule(Module::GetModuleRegistry()))
+        {
+            if (!Game::Save::ApplyProgression(m_ProgressSaveData, gameplay->GetProgressionState()))
+            {
+                LOG_WARNING("セーブの撃破状態を進行へ反映できませんでした");
+                return false;
+            }
+        }
         return true;
     }
 
@@ -3918,6 +3968,11 @@ namespace Game
         {
             m_SceneCycle.Update(*NorvesLib::Core::Engine::GEngine, *m_pGameModeStateMachine);
         }
+
+        // ApplicationProcessor は PreUpdate で OnUpdate、その後 PreSimulation で状態機械を更新する。
+        // 遷移は GameModeStateMachine::Update 先頭で同期的に適用されるため、ここでは遷移の途中ではない。
+        // 保留要求があってもまだ適用前であり、状態機械には保留の有無を取得する公開 API はない。
+        NorvesLib::Core::GEngine.GetSaveService().Update(false);
     }
 
     void GameApplicationHandler::OnLateUpdate(float deltaTime)
