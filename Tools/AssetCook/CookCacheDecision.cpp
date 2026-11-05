@@ -226,6 +226,7 @@ namespace NorvesLib::Tools::AssetCook
                 settings.bDisabled = r.bNoSidecar;
                 settings.AssetSetEmission = r.AssetSetEmission;
                 settings.bRequired = r.bRequireSidecar;
+                settings.bUncompressedModelTextures = r.bUncompressedModelTextures;
                 const auto* decode = IsSupportedSkeletalCookFormat(r.Format) ? &r.SkeletalDecode : nullptr;
                 const bool bFingerprint = HasSkeletalRoleFileRequest(r.RoleProfile)
                     ? FingerprintSkeletalRoleFileSource(bytes.data(), bytes.size(), r, fingerprint, error)
@@ -734,7 +735,9 @@ namespace NorvesLib::Tools::AssetCook
                 !Equal(a.LogicalPath, b.LogicalPath) || !Equal(a.Kind, b.Kind) || !Equal(a.Format, b.Format) ||
                 !Equal(a.EntryName, b.EntryName) || !Equal(a.EntryTypeText, b.EntryTypeText) ||
                 !Equal(a.Variant, b.Variant) || a.bNoSidecar != b.bNoSidecar ||
-                a.bRequireSidecar != b.bRequireSidecar || a.ManifestPath.filename() != b.ManifestPath.filename() ||
+                a.bRequireSidecar != b.bRequireSidecar ||
+                a.bUncompressedModelTextures != b.bUncompressedModelTextures ||
+                a.ManifestPath.filename() != b.ManifestPath.filename() ||
                 finalPlan.Expected.size() != stagePlan.Expected.size() ||
                 !DisjointRoots(a.ManifestPath.parent_path(), stageRoot, error))
             {

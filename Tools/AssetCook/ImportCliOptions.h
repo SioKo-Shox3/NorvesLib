@@ -21,7 +21,8 @@ namespace NorvesLib::Tools::AssetCook
         const bool bOverride = matches("--import-settings");
         const bool bDisabled = matches("--no-sidecar");
         const bool bRequired = matches("--require-sidecar");
-        if (!bOverride && !bDisabled && !bRequired)
+        const bool bModelTextures = matches("--model-textures");
+        if (!bOverride && !bDisabled && !bRequired && !bModelTextures)
         {
             return ImportArgumentResult::Unhandled;
         }
@@ -30,6 +31,24 @@ namespace NorvesLib::Tools::AssetCook
             error = reason;
             return ImportArgumentResult::Rejected;
         };
+        if (bModelTextures)
+        {
+            if (options.bUncompressedModelTextures)
+            {
+                return reject("duplicate import option: --model-textures");
+            }
+            const char* value = equals ? equals+1 : (index+1<argc ? argv[index+1] : nullptr);
+            if (!value || std::strcmp(value,"rgba8") != 0)
+            {
+                return reject("--model-textures requires rgba8");
+            }
+            options.bUncompressedModelTextures = true;
+            if (!equals)
+            {
+                ++index;
+            }
+            return ImportArgumentResult::Accepted;
+        }
         if ((!bOverride && equals) || (bOverride && !options.OverridePath.empty()) ||
             (bDisabled && options.bDisabled) || (bRequired && options.bRequired))
         {
@@ -111,6 +130,7 @@ namespace NorvesLib::Tools::AssetCook
 
     inline bool HasImportArguments(const Core::AssetImport::ImportSettingsFileOptions& options)
     {
-        return options.bDisabled || options.bRequired || !options.OverridePath.empty();
+        return options.bDisabled || options.bRequired || options.bUncompressedModelTextures ||
+            !options.OverridePath.empty();
     }
 } // namespace NorvesLib::Tools::AssetCook

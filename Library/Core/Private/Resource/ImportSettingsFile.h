@@ -12,6 +12,8 @@ namespace NorvesLib::Core::AssetImport
         bool bDisabled = false;
         bool bRequired = false;
         EmissiveScale AssetSetEmission;
+        // モデルの材質画像を BC 圧縮せず、無圧縮の RGBA8（NVTEX v0.0）で焼く。既定は BC とタイル配置。
+        bool bUncompressedModelTextures = false;
     };
     struct LoadedImportSettings
     {

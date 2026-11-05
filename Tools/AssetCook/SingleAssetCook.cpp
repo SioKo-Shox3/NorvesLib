@@ -24,6 +24,16 @@ namespace NorvesLib::Tools::AssetCook
     namespace
     {
         using namespace Detail;
+        constexpr char ModelTexturesSkeletalError[] =
+            "--model-textures=rgba8 は静的モデル（nvmesh）の cook だけで使えます";
+
+        bool HasUnsupportedModelTextureTarget(Core::Container::AnsiStringView format,
+                                              const SkeletalRoleFileRequest& role)
+        {
+            return IsSupportedSkeletalCookFormat(format) || IsRigSingleFormat(format) ||
+                   HasSkeletalRoleFileRequest(role);
+        }
+
         bool CookRawAsset(const CookOptions &options, std::string &error)
         {
             std::filesystem::path inputPath;
@@ -1559,6 +1569,7 @@ namespace NorvesLib::Tools::AssetCook
             options.ImportSettings.bDisabled = request.bNoSidecar;
             options.ImportSettings.AssetSetEmission = request.AssetSetEmission;
             options.ImportSettings.bRequired = request.bRequireSidecar;
+            options.ImportSettings.bUncompressedModelTextures = request.bUncompressedModelTextures;
             options.bSkipIfUnchanged = request.bSkipIfUnchanged;
             options.SkeletalImport.Decode = request.SkeletalDecode;
             options.RoleProfile = request.RoleProfile;
@@ -1567,6 +1578,12 @@ namespace NorvesLib::Tools::AssetCook
         bool NormalizeCacheCookRequest(const SingleAssetCookRequest& request, SingleAssetCookRequest& out,
                                        Core::Container::AnsiString& outError)
         {
+            if (request.bUncompressedModelTextures &&
+                HasUnsupportedModelTextureTarget(request.Format, request.RoleProfile))
+            {
+                outError = ModelTexturesSkeletalError;
+                return false;
+            }
             if (!request.Usage.empty() || !request.Generate.empty() || request.FallbackMinTriangles != 0 ||
                 request.DagRootMaxClusters != 0 ||
                 request.Format == "nvmesh.v1.mesh3d.pnt.u32.lodgraph")
@@ -1628,6 +1645,7 @@ namespace NorvesLib::Tools::AssetCook
             }
             out = MakeSingleCookRequest(options);
             out.AssetSetEmission = request.AssetSetEmission;
+            out.bUncompressedModelTextures = request.bUncompressedModelTextures;
             out.ClipJointNodes = request.ClipJointNodes;
             return finish(true);
         }
@@ -1695,6 +1713,13 @@ namespace NorvesLib::Tools::AssetCook
             if (outOptions.Kind != "model" && (outOptions.bSkipIfUnchanged || NorvesLib::Tools::AssetCook::HasImportArguments(outOptions.ImportSettings)))
             {
                 error = "import settings options require --kind model";
+                return false;
+            }
+
+            if (outOptions.ImportSettings.bUncompressedModelTextures &&
+                HasUnsupportedModelTextureTarget(outOptions.Format, outOptions.RoleProfile))
+            {
+                error = ModelTexturesSkeletalError;
                 return false;
             }
 
@@ -1825,6 +1850,7 @@ namespace NorvesLib::Tools::AssetCook
             request.bNoSidecar = options.ImportSettings.bDisabled;
             request.AssetSetEmission = options.ImportSettings.AssetSetEmission;
             request.bRequireSidecar = options.ImportSettings.bRequired;
+            request.bUncompressedModelTextures = options.ImportSettings.bUncompressedModelTextures;
             request.bSkipIfUnchanged = options.bSkipIfUnchanged;
             request.SkeletalDecode = options.SkeletalImport.Decode;
             request.RoleProfile = options.RoleProfile;
@@ -1834,6 +1860,12 @@ namespace NorvesLib::Tools::AssetCook
     }
     bool CookSingleAsset(const SingleAssetCookRequest& request, Core::Container::AnsiString& outError)
     {
+        if (request.bUncompressedModelTextures &&
+            HasUnsupportedModelTextureTarget(request.Format, request.RoleProfile))
+        {
+            outError = ModelTexturesSkeletalError;
+            return false;
+        }
         if (Detail::IsRigSingleFormat(request.Format))
         {
             return Detail::CookRigSingleAsset(request, outError);

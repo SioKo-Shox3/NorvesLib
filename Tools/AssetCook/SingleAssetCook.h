@@ -23,6 +23,8 @@ namespace NorvesLib::Tools::AssetCook
         std::filesystem::path ImportSettingsOverridePath;
         bool bNoSidecar = false;
         bool bRequireSidecar = false;
+        // モデルの材質画像を無圧縮の RGBA8 で焼く。
+        bool bUncompressedModelTextures = false;
         bool bSkipIfUnchanged = false;
         Core::Skeletal::SkeletalGltfDecodeOptions SkeletalDecode;
         SkeletalRoleFileRequest RoleProfile;
