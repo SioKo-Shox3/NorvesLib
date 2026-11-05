@@ -109,3 +109,14 @@ Windows 11 10.0.22631、Windows PowerShell 5.1.22621.6133で実行した。使�
 - 原因は、probeの包み（`serializer-probe.ps1`）の先頭の版の固定 `if ($PSVersionTable.PSVersion.ToString() -ne "5.1.20348.5622") { throw "PowerShell version changed" }` が投げたことだった。artifactの `NorvesTextureNative/logs/ps-probe.stderr.log` に `PowerShell version changed`（`serializer-probe.ps1:3 char:66`）が残っている。`powershell.exe` のbinaryのSHA-256照合は通っているため、実行ファイルは同じで、ランナーのイメージの更新でWindows PowerShell 5.1の版（`$PSVersionTable.PSVersion`）だけが変わったと見られる。新しい版の値はログに出ていない。
 - 末尾の `VerifyManagedTextureCli.py` と `verification.json` の書き出しは走っていない。段20〜25・27は `skipped`、`always()` の段26「検証ログを保存する」は `success` だった。
 - 照合の直し `66499489` に関わる入口の照合・byte一致・失敗時の検査はCIで通ったが、スクリプト全体の完走は未確認のままである。修正には、版の固定をbinaryのSHA-256照合に任せる、版を記録だけにするなどのスクリプト変更とpush・再起動が必要となる。この記録の範囲では修正しない。
+- P6 の後の 4 回目の起動の結果は下の小節に書いた。
+
+### 4 回目の手動起動（P6 の後）
+
+- P6（serializer probeの版の完全一致の固定をやめ、Windows PowerShell 5.1であることの検査と版の記録に替えた）の統合 `df27c810` を含む `feature/scene-launcher` のhead `df27c8105a9190990af6788a9940607e2146c6bf` を対象に、`workflow_dispatch` で起動した。照合の直し `66499489` を含むことは `git merge-base --is-ancestor` で確認した。
+- run IDは `41956479841`（[実行結果](https://github.com/SioKo-Shox3/NorvesLib/actions/runs/41956479841)）、開始は `2026-11-05T02:38:00Z`、終了は `2026-11-05T03:01:03Z`、結論は `failure` だった。ランナーのイメージはwindows-2022 `20261025.346.1` だった。
+- 段1〜12は `success`。段13「CPU契約を実行する」は `failure`、段14は `success`、段15は `skipped`、段16は `success`、段17〜25は `skipped` だった。`always()` の段26「検証ログを保存する」は `success`、段27は `skipped` だった。
+- 段13のReleaseのctestは78試験中 `SingleAssetCookServiceTest`（試験番号409）だけが失敗し、`99% tests passed, 1 tests failed out of 78` を出した。ログの該当行は `2026-11-05T02:59:40.3310536Z` の `line 45: !CookSingleAsset(request,error) && Equals(error,"--kind must be raw, texture, model, or audio")` だった。
+- 原因は、2026-11-04の `4d1d3c57` でAssetCookに地形のスペックからNVTRNを焼く `--kind world` の経路を足した際、`Tools/AssetCook/SingleAssetCook.cpp` の誤りの文言が `"--kind must be raw, texture, model, audio, or world"` に変わった一方、`Test/Core/Asset/SingleAssetCookServiceTest.cpp` 45行の期待値が前の文言のまま残ったことだった。texture asset-setとは関係しない。現在のheadでも試験と文言は同じなので、同じ段で止まる見込みである。
+- 段19「native asset-setを旧PS1の全出力と比較する」（`texture_parity`）は `skipped` で、`Scripts/VerifyTextureAssetSet.py` は走っていない。P6の直しがCIで通るか、スクリプト全体（失敗時の検査と末尾の `VerifyManagedTextureCli.py` を含む）が完走するかは未確認のままである。
+- 試験の期待値の直しはこのタスクの外で、別の項目で扱う。直しが統合ブランチに入ってから起動し直す。
