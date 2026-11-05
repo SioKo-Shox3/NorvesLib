@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "Container/PointerTypes.h"
 #include "Container/Span.h"
@@ -26,13 +26,17 @@ namespace NorvesLib::Core::Asset
         {
             Invalid,
             OwnedBytes,
-            OwnedRange
+            OwnedRange,
+            OwnedBuffer
         };
 
         AssetBlob() = default;
 
         static AssetBlob Invalid();
         static AssetBlob CopyBytes(ByteSpan bytes, const Container::AnsiString &sourcePath = {});
+        /** @brief 初期化しない領域を確保する。書き込みは、この Blob をほかのスレッドへ渡す前に終える。 */
+        static AssetBlob AllocateUninitialized(size_t size, uint8_t *&outWritableData,
+                                               const Container::AnsiString &sourcePath = {});
         static AssetBlob FromOwnedBytes(const Container::TSharedPtr<const ByteArray> &bytes, const Container::AnsiString &sourcePath = {});
         static AssetBlob FromOwnedRange(const Container::TSharedPtr<const ByteArray> &owner,
                                         size_t offset,

@@ -6,6 +6,7 @@ norves_add_test_bundle(AssetSystemTest
     MEMBER AssetFileReaderTest AssetFileReaderTest.cpp
     MEMBER PackageFormatTest PackageFormatTest.cpp
     MEMBER PackageIndexTest PackageIndexTest.cpp
+    MEMBER PackageRangeReadTest PackageRangeReadTest.cpp
     MEMBER AssetManifestTest AssetManifestTest.cpp
 )
 target_link_libraries(AssetSystemTest PRIVATE Core)
@@ -148,6 +149,7 @@ add_test(NAME AssetPathTest COMMAND AssetSystemTest --test=AssetPathTest)
 add_test(NAME AssetFileReaderTest COMMAND AssetSystemTest --test=AssetFileReaderTest)
 add_test(NAME PackageFormatTest COMMAND AssetSystemTest --test=PackageFormatTest)
 add_test(NAME PackageIndexTest COMMAND AssetSystemTest --test=PackageIndexTest)
+add_test(NAME PackageRangeReadTest COMMAND AssetSystemTest --test=PackageRangeReadTest)
 add_test(NAME AssetManifestTest COMMAND AssetSystemTest --test=AssetManifestTest)
 add_test(NAME AssetSystemTest COMMAND AssetSystemTest)
 add_test(NAME CookedTextureTest COMMAND CookedMeshTest --test=CookedTextureTest)
