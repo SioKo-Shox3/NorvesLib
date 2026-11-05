@@ -1,4 +1,4 @@
-#include "Asset/AssetPackageFormat.h"
+﻿#include "Asset/AssetPackageFormat.h"
 #include "Asset/AssetSystem.h"
 
 #include <cassert>
@@ -229,6 +229,33 @@ namespace
     AssetSystem CreateSystem(const std::filesystem::path &root)
     {
         return AssetSystem(ToAssetString(root).c_str());
+    }
+    void AssertEquivalentReadModes(const std::filesystem::path& root, const String& manifest,
+                                   const char* logicalPath, AssetResolveStatus expectedStatus)
+    {
+        AssetSystem indexed = CreateSystem(root);
+        AssetSystem wholeFile = CreateSystem(root);
+        indexed.SetPackageReadMode(AssetPackageReadMode::Indexed);
+        wholeFile.SetPackageReadMode(AssetPackageReadMode::WholeFile);
+        assert(indexed.LoadManifestFromJsonText(manifest));
+        assert(wholeFile.LoadManifestFromJsonText(manifest));
+        const auto actual = indexed.ResolveAsset(logicalPath, AssetKind::Texture);
+        const auto expected = wholeFile.ResolveAsset(logicalPath, AssetKind::Texture);
+        assert(actual.Status == expectedStatus);
+        assert(actual.Status == expected.Status);
+        assert(actual.Source == expected.Source);
+        assert(actual.Reason == expected.Reason);
+        assert(actual.Entry.Name == expected.Entry.Name);
+        assert(actual.Entry.Type == expected.Entry.Type);
+        assert(actual.Entry.DataOffset == expected.Entry.DataOffset);
+        assert(actual.Entry.StoredSize == expected.Entry.StoredSize);
+        assert(actual.Entry.PayloadHash == expected.Entry.PayloadHash);
+        assert(actual.Blob.IsValid() == expected.Blob.IsValid());
+        assert(actual.Blob.GetSize() == expected.Blob.GetSize());
+        if (actual.Blob.IsValid())
+        {
+            assert(std::memcmp(actual.Blob.GetData(), expected.Blob.GetData(), actual.Blob.GetSize()) == 0);
+        }
     }
 }
 
@@ -529,6 +556,24 @@ int main()
         assert(!result.Succeeded());
         assert(!result.UsedCooked());
         assert(result.Status == AssetResolveStatus::CookedEntryHashMismatch);
+    }
+
+    {
+        // 同一の入力に対し、範囲読みと従来の全体読みの公開結果を比較する。
+        const String manifest = BuildManifest("Textures/Silver.png", "Cooked/Textures.nvpkg",
+                                              "Textures/Silver.nvtex", textureType, cookedHash);
+        AssertEquivalentReadModes(root, manifest, "Textures/Silver.png", AssetResolveStatus::SuccessCooked);
+        AssertEquivalentReadModes(root,
+            BuildManifest("Textures/Silver.png", "Cooked/Missing.nvpkg", "Textures/Silver.nvtex", textureType, cookedHash),
+            "Textures/Silver.png", AssetResolveStatus::CookedPackageReadFailed);
+        AssertEquivalentReadModes(root,
+            BuildManifest("Textures/Silver.png", "Cooked/Textures.nvpkg", "Textures/Missing.nvtex", textureType, cookedHash),
+            "Textures/Silver.png", AssetResolveStatus::CookedEntryMissing);
+        AssertEquivalentReadModes(root,
+            BuildManifest("Textures/Silver.png", "Cooked/Textures.nvpkg", "Textures/Silver.nvtex", textureType, cookedHash ^ 1ull),
+            "Textures/Silver.png", AssetResolveStatus::CookedEntryHashMismatch);
+        WriteBinaryFile(root / "Textures" / "Unlisted.png", loosePayload);
+        AssertEquivalentReadModes(root, manifest, "Textures/Unlisted.png", AssetResolveStatus::SuccessLoose);
     }
 
     std::filesystem::remove_all(root);

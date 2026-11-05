@@ -1,6 +1,7 @@
 norves_add_test_bundle(AssetSystemTest
     FOLDER "Test/Core/Asset"
     MEMBER AssetSystemTest AssetSystemTest.cpp
+    MEMBER AssetVerifyModeTest AssetVerifyModeTest.cpp
     MEMBER AssetBlobLifetimeTest AssetBlobLifetimeTest.cpp
     MEMBER AssetPathTest AssetPathTest.cpp
     MEMBER AssetFileReaderTest AssetFileReaderTest.cpp
@@ -152,6 +153,7 @@ add_test(NAME PackageIndexTest COMMAND AssetSystemTest --test=PackageIndexTest)
 add_test(NAME PackageRangeReadTest COMMAND AssetSystemTest --test=PackageRangeReadTest)
 add_test(NAME AssetManifestTest COMMAND AssetSystemTest --test=AssetManifestTest)
 add_test(NAME AssetSystemTest COMMAND AssetSystemTest)
+add_test(NAME AssetVerifyModeTest COMMAND AssetSystemTest --test=AssetVerifyModeTest)
 add_test(NAME CookedTextureTest COMMAND CookedMeshTest --test=CookedTextureTest)
 add_test(NAME CookedTerrainTest COMMAND CookedMeshTest --test=CookedTerrainTest)
 add_test(NAME CookedGrassFieldTest COMMAND CookedMeshTest --test=CookedGrassFieldTest)
