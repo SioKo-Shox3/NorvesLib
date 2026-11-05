@@ -232,7 +232,7 @@ namespace
             const auto& image = embedded.EmbeddedImages[i];
             assert(image.ImageIndex == i && image.IsBorrowed());
             assert(image.Roles == static_cast<uint8_t>(i == 0 ? MeshImageRole::Albedo : i == 1 ? MeshImageRole::Normal : MeshImageRole::Arm));
-            assert(AnsiStringView(image.Format) == AnsiStringView(i == 0 ? "nvtex.v0.rgba8.srgb" : "nvtex.v0.rgba8.linear"));
+            assert(AnsiStringView(image.Format) == AnsiStringView(i == 0 ? "nvtex.v0.2.bc7.srgb" : i == 1 ? "nvtex.v0.2.bc5.linear" : "nvtex.v0.2.bc7.linear"));
             assert(image.GetBytes().size() == sizeof(ImagePng) && std::memcmp(image.GetBytes().data(), ImagePng, sizeof(ImagePng)) == 0);
             assert(image.SourceHash == ComputeAssetPackagePayloadHash(ImagePng, sizeof(ImagePng)));
             const auto begin = reinterpret_cast<uintptr_t>(glb.data());
@@ -300,6 +300,7 @@ namespace
         assert(Cook(Copy(ImageJson(externalBuffers, dataImages, linearShared)), path, owned, error));
         assert(owned.EmbeddedImages.size() == 2 && owned.EmbeddedImages[1].Roles ==
             (static_cast<uint8_t>(MeshImageRole::Normal) | static_cast<uint8_t>(MeshImageRole::Arm)));
+        assert(AnsiStringView(owned.EmbeddedImages[1].Format) == AnsiStringView("nvtex.v0.2.bc7.linear"));
         const MeshCookResult beforeConflict = owned;
         const auto previousHash = owned.SourceHash;
         const char* conflict = R"({"normalTexture":{"index":0},"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})";

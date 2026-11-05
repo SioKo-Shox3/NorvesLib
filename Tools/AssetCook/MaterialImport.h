@@ -1,6 +1,8 @@
 ﻿// 解凍済みlinear RGBA8からARMの判定と焼込を行う。画像IO・RHI・ファイル出力は含まない。
 #pragma once
 #include "Container/Span.h"
+#include "Container/String.h"
+#include "Container/VariableArray.h"
 #include "Resource/MaterialImportPolicy.h"
 #include <cstddef>
 #include <cstdint>
@@ -12,6 +14,11 @@ namespace NorvesLib::Tools::AssetCook
         uint32_t Width = 0, Height = 0;
         Core::Container::Span<const uint8_t> Pixels;
     };
+    // glTF の AO と metallicRoughness を係数を掛けずに ORM へ詰める。
+    // 両入力は存在する密な RGBA8 とし、失敗時は出力を変更しない。
+    [[nodiscard]] bool PackGltfOrmRgba8(const ArmImageView& occlusion, const ArmImageView& metallicRoughness,
+        Core::Container::VariableArray<uint8_t>& outPixels, uint32_t& outWidth, uint32_t& outHeight,
+        Core::Container::AnsiString& error);
     struct ArmImageInputs
     {
         ArmImageView Occlusion;

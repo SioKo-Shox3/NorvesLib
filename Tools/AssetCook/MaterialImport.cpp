@@ -1,4 +1,7 @@
 ﻿#include "MaterialImport.h"
+#include "TextureCooker.h"
+#include <algorithm>
+#include <utility>
 #include <limits>
 namespace NorvesLib::Tools::AssetCook
 {
@@ -41,6 +44,49 @@ namespace NorvesLib::Tools::AssetCook
                 Overlap(data, bytes, images.MetallicRoughness.Pixels.data(), images.MetallicRoughness.Pixels.size());
         }
     } // namespace
+    bool PackGltfOrmRgba8(const ArmImageView& occlusion, const ArmImageView& metallicRoughness,
+        Core::Container::VariableArray<uint8_t>& outPixels, uint32_t& outWidth, uint32_t& outHeight,
+        Core::Container::AnsiString& error)
+    {
+        if (!occlusion.Present || !metallicRoughness.Present || !ValidImage(occlusion) ||
+            !ValidImage(metallicRoughness) || occlusion.Pixels.size() > MaximumMaterialImageDecodedBytes ||
+            metallicRoughness.Pixels.size() > MaximumMaterialImageDecodedBytes)
+        {
+            error = "ORM の入力画像が不正か上限を超えています";
+            return false;
+        }
+        const uint32_t width = std::max(occlusion.Width, metallicRoughness.Width);
+        const uint32_t height = std::max(occlusion.Height, metallicRoughness.Height);
+        const uint64_t count = uint64_t(width) * height;
+        if (count > MaximumMaterialImageDecodedBytes / 4 || count > std::numeric_limits<size_t>::max() / 4)
+        {
+            error = "ORM の出力画像が上限を超えています";
+            return false;
+        }
+        Core::Container::VariableArray<uint8_t> pixels(static_cast<size_t>(count) * 4);
+        // 各方向の大きい寸法に合わせ、画素中心に最も近い元画素を選ぶ。
+        for (uint32_t y = 0; y < height; ++y)
+        {
+            const auto aoY = static_cast<uint32_t>((uint64_t(2) * y + 1) * occlusion.Height / (uint64_t(2) * height));
+            const auto mrY = static_cast<uint32_t>((uint64_t(2) * y + 1) * metallicRoughness.Height / (uint64_t(2) * height));
+            for (uint32_t x = 0; x < width; ++x)
+            {
+                const auto aoX = static_cast<uint32_t>((uint64_t(2) * x + 1) * occlusion.Width / (uint64_t(2) * width));
+                const auto mrX = static_cast<uint32_t>((uint64_t(2) * x + 1) * metallicRoughness.Width / (uint64_t(2) * width));
+                const size_t ao = (size_t(aoY) * occlusion.Width + aoX) * 4;
+                const size_t mr = (size_t(mrY) * metallicRoughness.Width + mrX) * 4;
+                const size_t dst = (size_t(y) * width + x) * 4;
+                pixels[dst] = occlusion.Pixels[ao];
+                pixels[dst + 1] = metallicRoughness.Pixels[mr + 1];
+                pixels[dst + 2] = metallicRoughness.Pixels[mr + 2];
+                pixels[dst + 3] = 255;
+            }
+        }
+        outPixels = std::move(pixels);
+        outWidth = width;
+        outHeight = height;
+        return true;
+    }
     ArmImageStatus AnalyzeArmImages(const ArmImageInputs& images, const Core::AssetImport::ArmImportPolicy& policy,
         const double (&factors)[3], ArmImagePlan& out) noexcept
     {
