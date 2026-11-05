@@ -4722,7 +4722,7 @@ namespace Game
 
         const Scenes::SceneDescriptor *startupScene = Scenes::FindScene(m_StartupSceneId.c_str());
         NorvesLib::Core::GameMode::GameModeId startMode = Rendering3DTest;
-        if (m_SceneCycle.IsEnabled())
+        else if (m_SceneCycle.IsEnabled())
         {
             // 周回の検査は、ランチャーから始める（シーンへは検査が RequestChange で入る）
             startMode = Launcher;
@@ -4739,7 +4739,7 @@ namespace Game
         stateMachine->Start(startMode, params);
         m_pGameModeStateMachine = stateMachine.get();
 
-        if (m_SceneCycle.IsEnabled())
+        else if (m_SceneCycle.IsEnabled())
         {
             LOG_INFO_F("シーンの周回の検査を開始します（周回数 %u）", m_SceneCycle.GetCycleCount());
         }
