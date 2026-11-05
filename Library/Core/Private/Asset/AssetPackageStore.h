@@ -1,0 +1,98 @@
+﻿#pragma once
+
+#include "Asset/AssetReadRequest.h"
+#include "Asset/PackageIndex.h"
+#include "Asset/PackageSource.h"
+#include "Container/UnorderedMap.h"
+#include "Thread/Mutex.h"
+
+namespace NorvesLib::Core::Asset
+{
+    enum class AssetPackageOpenFailure : uint8_t
+    {
+        None,
+        ReadFailed,
+        FileNotFound,
+        ParseFailed,
+        EntryMissing,
+        HashMismatch,
+        NotIndexed
+    };
+
+    struct AssetPackageOpenResult
+    {
+        AssetReadStatus ReadStatus = AssetReadStatus::Success;
+        AssetPackageOpenFailure Failure = AssetPackageOpenFailure::None;
+        PackageIndexEntry Entry;
+        AssetBlob Blob;
+        uint64_t BytesRead = 0;
+        bool bPayloadHashVerified = false;
+    };
+
+    /**
+     * @brief 索引はスナップショットの間キャッシュし、ハンドルは LRU の容量までしか開かない。
+     * 読み込み中に LRU から外れたソースは、その読み込みが終わるまで呼び出し側が保持する。
+     */
+    class AssetPackageStore
+    {
+    public:
+        [[nodiscard]] AssetPackageOpenResult OpenEntry(const Container::AnsiString& resolvedPath,
+                                                       Container::AnsiStringView entryName,
+                                                       AssetPackageFourCC entryType,
+                                                       uint64_t expectedCookedHash,
+                                                       AssetVerifyMode verifyMode,
+                                                       uint64_t maxPackageBytes);
+        // ペイロードを読まず、索引とマニフェストのハッシュの一致までを確かめる。
+        [[nodiscard]] AssetPackageOpenResult FindEntry(const Container::AnsiString& resolvedPath,
+                                                       Container::AnsiStringView entryName,
+                                                       AssetPackageFourCC entryType,
+                                                       uint64_t expectedCookedHash,
+                                                       uint64_t maxPackageBytes = UINT64_MAX);
+        void Clear();
+
+    private:
+        struct EntryVerification
+        {
+            Thread::Mutex Mutex;
+            bool bVerified = false;
+        };
+
+        struct CachedPackage
+        {
+            Container::AnsiString Path;
+            uint64_t Size = 0;
+            uint64_t LastWriteTime = 0;
+            PackageIndex Index;
+            Container::TUniquePtr<EntryVerification[]> Verifications;
+            Container::VariableArray<size_t> VerificationBuckets;
+        };
+
+        struct CacheRecord
+        {
+            Container::AnsiString Path;
+            uint64_t Size = 0;
+            uint64_t LastWriteTime = 0;
+            Container::TSharedPtr<CachedPackage> Package;
+        };
+
+        struct PathHasher
+        {
+            [[nodiscard]] size_t operator()(const Container::AnsiString& path) const noexcept;
+        };
+
+        void Invalidate(const Container::AnsiString& path, const Container::TSharedPtr<CachedPackage>& package);
+        [[nodiscard]] Container::TSharedPtr<CachedPackage> Acquire(
+            const Container::AnsiString& path, uint64_t maxPackageBytes, AssetPackageOpenResult& result);
+        [[nodiscard]] AssetPackageOpenResult OpenInternal(const Container::AnsiString& resolvedPath,
+                                                          Container::AnsiStringView entryName,
+                                                          AssetPackageFourCC entryType,
+                                                          uint64_t expectedCookedHash,
+                                                          AssetVerifyMode verifyMode,
+                                                          uint64_t maxPackageBytes,
+                                                          bool bReadPayload);
+
+        Thread::Mutex m_Mutex;
+        FilePackageSourceCache m_Sources;
+        Container::UnorderedMap<Container::AnsiString, Container::TSharedPtr<CacheRecord>, PathHasher> m_Packages{0};
+    };
+} // namespace NorvesLib::Core::Asset

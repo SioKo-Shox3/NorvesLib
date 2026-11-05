@@ -53,6 +53,8 @@ set(PRIVATE_SOURCES
     Private/Asset/AssetSystem.cpp
     Private/Asset/PackageIndex.cpp
     Private/Asset/PackageSource.cpp
+    Private/Asset/AssetPackageStore.h
+    Private/Asset/AssetPackageStore.cpp
     Private/Object/Object.cpp
     Private/Object/UnknownImpl.cpp
     Private/Object/ObjectPropertyOps.cpp

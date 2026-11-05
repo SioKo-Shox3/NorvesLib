@@ -316,9 +316,18 @@ namespace NorvesLib::Core::Asset
 
     AssetReadResult AssetFileReader::ReadInternal(const AssetReadRequest &request, const RangeSpec *range) const
     {
-        const uint64_t *rangeOffset = range != nullptr ? &range->Offset : nullptr;
-        const size_t *rangeSize = range != nullptr ? &range->Size : nullptr;
+        const AssetReadResult resolved = ResolvePath(request);
+        if (resolved.Status != AssetReadStatus::Success)
+        {
+            return resolved;
+        }
+        return ReadResolvedPath(resolved.Path, request.MaxReadBytes,
+                                range != nullptr ? &range->Offset : nullptr,
+                                range != nullptr ? &range->Size : nullptr);
+    }
 
+    AssetReadResult AssetFileReader::ResolvePath(const AssetReadRequest &request) const
+    {
         if (request.InputPath.empty())
         {
             return MakeFailure(AssetReadStatus::InvalidRequest, AssetPath::Invalid(request.InputPath), "input path is empty");
@@ -343,7 +352,10 @@ namespace NorvesLib::Core::Asset
                 return MakeFailure(AssetReadStatus::InvalidPath, path, "absolute path is invalid");
             }
 
-            return ReadResolvedPath(path, request.MaxReadBytes, rangeOffset, rangeSize);
+            AssetReadResult result;
+            result.Status = AssetReadStatus::Success;
+            result.Path = path;
+            return result;
         }
 
         const Container::AnsiString &requestedRoot = request.AssetRoot.empty() ? m_DefaultAssetRoot : request.AssetRoot;
@@ -359,7 +371,10 @@ namespace NorvesLib::Core::Asset
             return MakeFailure(AssetReadStatus::InvalidPath, path, "relative path is invalid");
         }
 
-        return ReadResolvedPath(path, request.MaxReadBytes, rangeOffset, rangeSize);
+        AssetReadResult result;
+        result.Status = AssetReadStatus::Success;
+        result.Path = path;
+        return result;
     }
 
     AssetReadResult AssetFileReader::Read(Container::AnsiStringView inputPath) const

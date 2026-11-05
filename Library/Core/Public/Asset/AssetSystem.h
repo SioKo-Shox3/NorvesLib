@@ -8,14 +8,23 @@
 
 namespace NorvesLib::Core::Asset
 {
+    class AssetPackageStore;
+
+    enum class AssetPackageReadMode : uint8_t
+    {
+        Indexed,
+        WholeFile
+    };
+
     /**
-     * @brief Facade for resolving logical asset paths to cooked package entries or loose fallback blobs.
+     * @brief 論理パスをクック済みのエントリまたはばらのファイルへ解決する。
      *
-     * Thread contract:
-     * - ResolveAsset() and FindCookedVariant() are reentrant when no manifest mutation is running.
-     * - Concurrent SetManifest(), ResetManifest(), or LoadManifestFromJsonText() with ResolveAsset()
-     *   is not supported in Phase 7.
-     * - This facade does not create GPU resources and owns no package cache.
+     * スレッド契約:
+     * - マニフェストと設定を変更していなければ、解決と読み込みは複数スレッドから呼べる。
+     * - 解決中のマニフェストや設定の変更はサポートしない。
+     * - GPU 資源は作らず、同期された索引キャッシュを持つ。ファイルの大きさ・更新時刻が
+     *   変わった場合とマニフェストの差し替え時に無効化する。
+     * - TextureAssetResolver のスナップショットごとに作り直され、世代を越えて保持しない。
      */
     class AssetSystem
     {
@@ -49,8 +58,16 @@ namespace NorvesLib::Core::Asset
 
         [[nodiscard]] AssetResolveResult ResolveAsset(const AssetResolveRequest &request) const;
 
-        // クック済みのエントリの、パッケージファイル内の位置を求める。パッケージ全体を一度読んで位置を確かめるので、
-        // 作成時に1回だけ呼び、その後の読み込みは GetCookedFileReader() の範囲読みで行う。
+        [[nodiscard]] AssetCookedOpenResult OpenCookedEntry(const AssetCookedReference &reference,
+                                                            uint64_t maxPackageBytes = UINT64_MAX) const;
+        void SetPackageReadMode(AssetPackageReadMode mode) noexcept { m_PackageReadMode = mode; }
+        [[nodiscard]] AssetPackageReadMode GetPackageReadMode() const noexcept { return m_PackageReadMode; }
+        // 索引方式の検証方針。WholeFile と索引の対象外の形式は従来どおり全体を検証する。
+        void SetVerifyMode(AssetVerifyMode mode) noexcept { m_VerifyMode = mode; }
+        [[nodiscard]] AssetVerifyMode GetVerifyMode() const noexcept { return m_VerifyMode; }
+
+        // 索引からクック済みのエントリの位置を求める。Indexed ではペイロードを読まない。
+        // WholeFile または索引の対象外の形式では全体を読み、従来どおり検証する。
         // クック済みを使えない（ばらのファイルを読む・圧縮したエントリ・解決の失敗）ときは false。
         [[nodiscard]] bool TryResolveCookedRange(Container::AnsiStringView logicalPath,
                                                  AssetKind kind,
@@ -81,6 +98,15 @@ namespace NorvesLib::Core::Asset
         [[nodiscard]] const AssetCookedReference &GetAssetReference(size_t index) const noexcept;
 
     private:
+        [[nodiscard]] AssetCookedOpenResult OpenCookedEntryWholeFile(const AssetCookedReference &reference,
+                                                                     uint64_t maxPackageBytes) const;
+        [[nodiscard]] AssetCookedOpenResult OpenCookedEntryInternal(const AssetCookedReference &reference,
+                                                                    uint64_t maxPackageBytes,
+                                                                    bool bReadPayload) const;
+
+        Container::TSharedPtr<AssetPackageStore> m_PackageStore;
+        AssetPackageReadMode m_PackageReadMode = AssetPackageReadMode::Indexed;
+        AssetVerifyMode m_VerifyMode = GetDefaultAssetVerifyMode();
         AssetManifest m_Manifest;
         AssetFileReader m_FileReader;
         AssetFileReader m_LooseFileReader;

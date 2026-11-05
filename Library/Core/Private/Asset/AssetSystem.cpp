@@ -1,5 +1,6 @@
 ﻿#include "Asset/AssetSystem.h"
 
+#include "AssetPackageStore.h"
 #include "Asset/AssetPackageFormat.h"
 #include "Asset/AssetPath.h"
 #include "FileStream/Package.h"
@@ -151,13 +152,15 @@ namespace NorvesLib::Core::Asset
     }
 
     AssetSystem::AssetSystem()
-        : m_FileReader()
+        : m_PackageStore(Container::MakeShared<AssetPackageStore>())
+        , m_FileReader()
         , m_LooseFileReader()
     {
     }
 
     AssetSystem::AssetSystem(const Container::AnsiString &assetRoot)
-        : m_FileReader(assetRoot)
+        : m_PackageStore(Container::MakeShared<AssetPackageStore>())
+        , m_FileReader(assetRoot)
         , m_LooseFileReader(assetRoot)
         , m_AssetRoot(assetRoot)
     {
@@ -177,16 +180,19 @@ namespace NorvesLib::Core::Asset
 
     void AssetSystem::ResetManifest()
     {
+        m_PackageStore->Clear();
         m_Manifest.Reset();
     }
 
     void AssetSystem::SetManifest(const AssetManifest &manifest)
     {
+        m_PackageStore->Clear();
         m_Manifest = manifest;
     }
 
     bool AssetSystem::LoadManifestFromJsonText(const Container::String &jsonText, Container::AnsiStringView sourceName)
     {
+        m_PackageStore->Clear();
         return m_Manifest.LoadFromJsonText(jsonText, sourceName);
     }
 
@@ -257,11 +263,120 @@ namespace NorvesLib::Core::Asset
 
         result.CookedReference = manifestResult.Reference;
 
+        const AssetCookedOpenResult opened = OpenCookedEntry(result.CookedReference, request.MaxCookedPackageBytes);
+        result.PackageReadStatus = opened.PackageReadStatus;
+        result.PackageBytesRead = opened.PackageBytesRead;
+        result.Entry = opened.Entry;
+        result.bPayloadHashVerified = opened.bPayloadHashVerified;
+        if (!opened.Succeeded())
+        {
+            return ResolveCookedFailure(std::move(result), m_LooseFileReader, request,
+                                        opened.FailureKind, opened.Status, opened.Reason);
+        }
+        result.Status = opened.Status;
+        result.Source = AssetResolveSource::Cooked;
+        result.Blob = opened.Blob;
+        result.Reason = opened.Reason;
+        return result;
+    }
+
+    AssetCookedOpenResult AssetSystem::OpenCookedEntry(const AssetCookedReference &reference,
+                                                      uint64_t maxPackageBytes) const
+    {
+        return OpenCookedEntryInternal(reference, maxPackageBytes, true);
+    }
+
+    AssetCookedOpenResult AssetSystem::OpenCookedEntryInternal(const AssetCookedReference &reference,
+                                                              uint64_t maxPackageBytes,
+                                                              bool bReadPayload) const
+    {
+        if (m_PackageReadMode == AssetPackageReadMode::WholeFile)
+        {
+            return OpenCookedEntryWholeFile(reference, maxPackageBytes);
+        }
+        AssetReadRequest request;
+        request.InputPath = reference.CookedPackage;
+        request.bAllowAbsolutePath = false;
+        request.MaxReadBytes = maxPackageBytes;
+        const AssetReadResult path = m_FileReader.ResolvePath(request);
+        AssetCookedOpenResult result;
+        result.PackageReadStatus = path.Status;
+        if (path.Status != AssetReadStatus::Success)
+        {
+            result.Status = AssetResolveStatus::CookedPackageReadFailed;
+            result.FailureKind = GetPackageReadFailureKind(path.Status);
+            result.Reason = MakeReadFailureReason("cooked package read failed", reference.CookedPackage, path.Status);
+            return result;
+        }
+        const AssetPackageOpenResult opened = bReadPayload
+            ? m_PackageStore->OpenEntry(path.Path.GetResolvedPath(), reference.EntryName, reference.EntryType,
+                                        reference.CookedHash, m_VerifyMode, maxPackageBytes)
+            : m_PackageStore->FindEntry(path.Path.GetResolvedPath(), reference.EntryName, reference.EntryType,
+                                        reference.CookedHash, maxPackageBytes);
+        if (opened.Failure == AssetPackageOpenFailure::NotIndexed)
+        {
+            result = OpenCookedEntryWholeFile(reference, maxPackageBytes);
+            result.PackageBytesRead += opened.BytesRead;
+            return result;
+        }
+        result.PackageReadStatus = opened.ReadStatus;
+        result.PackageBytesRead = opened.BytesRead;
+        result.bPayloadHashVerified = opened.bPayloadHashVerified;
+        switch (opened.Failure)
+        {
+        case AssetPackageOpenFailure::ReadFailed:
+        case AssetPackageOpenFailure::FileNotFound:
+            result.Status = AssetResolveStatus::CookedPackageReadFailed;
+            result.FailureKind = GetPackageReadFailureKind(opened.ReadStatus);
+            result.Reason = MakeReadFailureReason("cooked package read failed", reference.CookedPackage, opened.ReadStatus);
+            return result;
+        case AssetPackageOpenFailure::ParseFailed:
+            result.Status = AssetResolveStatus::CookedPackageParseFailed;
+            result.FailureKind = AssetCookedFailureKind::PackageParseFailed;
+            result.Reason = "cooked package parse failed path=\"";
+            result.Reason += reference.CookedPackage;
+            result.Reason += "\"";
+            return result;
+        case AssetPackageOpenFailure::EntryMissing:
+            result.Status = AssetResolveStatus::CookedEntryMissing;
+            result.FailureKind = AssetCookedFailureKind::EntryMissing;
+            result.Reason = "cooked package entry missing package=\"";
+            break;
+        case AssetPackageOpenFailure::HashMismatch:
+            result.Status = AssetResolveStatus::CookedEntryHashMismatch;
+            result.FailureKind = AssetCookedFailureKind::EntryHashMismatch;
+            result.Reason = "cooked entry hash mismatch package=\"";
+            break;
+        case AssetPackageOpenFailure::None:
+            result.Status = AssetResolveStatus::SuccessCooked;
+            result.Entry.Name = opened.Entry.Name;
+            result.Entry.Type = opened.Entry.Type;
+            result.Entry.Compression = opened.Entry.Compression;
+            result.Entry.DataOffset = static_cast<size_t>(opened.Entry.DataOffset);
+            result.Entry.StoredSize = static_cast<size_t>(opened.Entry.StoredSize);
+            result.Entry.UncompressedSize = static_cast<size_t>(opened.Entry.UncompressedSize);
+            result.Entry.PayloadHash = opened.Entry.PayloadHash;
+            result.Blob = opened.Blob;
+            return result;
+        default:
+            return result;
+        }
+        result.Reason += reference.CookedPackage;
+        result.Reason += "\" entry=\"";
+        result.Reason += reference.EntryName;
+        result.Reason += "\"";
+        return result;
+    }
+
+    AssetCookedOpenResult AssetSystem::OpenCookedEntryWholeFile(const AssetCookedReference &reference,
+                                                               uint64_t maxPackageBytes) const
+    {
+        AssetCookedOpenResult result;
         AssetReadRequest packageReadRequest;
-        packageReadRequest.InputPath = result.CookedReference.CookedPackage;
+        packageReadRequest.InputPath = reference.CookedPackage;
         packageReadRequest.AssetRoot = {};
         packageReadRequest.bAllowAbsolutePath = false;
-        packageReadRequest.MaxReadBytes = request.MaxCookedPackageBytes;
+        packageReadRequest.MaxReadBytes = maxPackageBytes;
         const AssetReadResult packageRead = m_FileReader.Read(packageReadRequest);
         result.PackageReadStatus = packageRead.Status;
         result.PackageBytesRead = packageRead.BytesRead;
@@ -269,80 +384,69 @@ namespace NorvesLib::Core::Asset
         {
             const Container::AnsiString reason = MakeReadFailureReason(
                 "cooked package read failed",
-                result.CookedReference.CookedPackage,
+                reference.CookedPackage,
                 packageRead.Status);
-            return ResolveCookedFailure(std::move(result),
-                                        m_LooseFileReader,
-                                        request,
-                                        GetPackageReadFailureKind(packageRead.Status),
-                                        AssetResolveStatus::CookedPackageReadFailed,
-                                        reason);
+            result.FailureKind = GetPackageReadFailureKind(packageRead.Status);
+            result.Status = AssetResolveStatus::CookedPackageReadFailed;
+            result.Reason = reason;
+            return result;
         }
 
         NorvesLib::FileStream::Package package;
         if (!package.LoadFromMemory(packageRead.Blob.GetSpan()))
         {
             Container::AnsiString reason("cooked package parse failed path=\"");
-            reason += result.CookedReference.CookedPackage;
+            reason += reference.CookedPackage;
             reason += "\"";
-            return ResolveCookedFailure(std::move(result),
-                                        m_LooseFileReader,
-                                        request,
-                                        AssetCookedFailureKind::PackageParseFailed,
-                                        AssetResolveStatus::CookedPackageParseFailed,
-                                        reason);
+            result.FailureKind = AssetCookedFailureKind::PackageParseFailed;
+            result.Status = AssetResolveStatus::CookedPackageParseFailed;
+            result.Reason = reason;
+            return result;
         }
 
         NorvesLib::FileStream::PackageEntry entry;
-        if (!package.FindEntry(result.CookedReference.EntryName, result.CookedReference.EntryType, entry))
+        if (!package.FindEntry(reference.EntryName, reference.EntryType, entry))
         {
             Container::AnsiString reason("cooked package entry missing package=\"");
-            reason += result.CookedReference.CookedPackage;
+            reason += reference.CookedPackage;
             reason += "\" entry=\"";
-            reason += result.CookedReference.EntryName;
+            reason += reference.EntryName;
             reason += "\"";
-            return ResolveCookedFailure(std::move(result),
-                                        m_LooseFileReader,
-                                        request,
-                                        AssetCookedFailureKind::EntryMissing,
-                                        AssetResolveStatus::CookedEntryMissing,
-                                        reason);
+            result.FailureKind = AssetCookedFailureKind::EntryMissing;
+            result.Status = AssetResolveStatus::CookedEntryMissing;
+            result.Reason = reason;
+            return result;
         }
 
         AssetBlob cookedBlob = package.OpenEntry(entry);
         if (!cookedBlob.IsValid())
         {
             Container::AnsiString reason("cooked package entry open failed package=\"");
-            reason += result.CookedReference.CookedPackage;
+            reason += reference.CookedPackage;
             reason += "\" entry=\"";
-            reason += result.CookedReference.EntryName;
+            reason += reference.EntryName;
             reason += "\"";
-            return ResolveCookedFailure(std::move(result),
-                                        m_LooseFileReader,
-                                        request,
-                                        AssetCookedFailureKind::EntryMissing,
-                                        AssetResolveStatus::CookedEntryMissing,
-                                        reason);
+            result.FailureKind = AssetCookedFailureKind::EntryMissing;
+            result.Status = AssetResolveStatus::CookedEntryMissing;
+            result.Reason = reason;
+            return result;
         }
 
-        const uint64_t cookedHash = ComputeAssetPackagePayloadHash(cookedBlob.GetData(), cookedBlob.GetSize());
-        if (cookedHash != result.CookedReference.CookedHash)
+        result.bPayloadHashVerified = true;
+        if (entry.PayloadHash != reference.CookedHash)
         {
             Container::AnsiString reason("cooked entry hash mismatch package=\"");
-            reason += result.CookedReference.CookedPackage;
+            reason += reference.CookedPackage;
             reason += "\" entry=\"";
-            reason += result.CookedReference.EntryName;
+            reason += reference.EntryName;
             reason += "\"";
-            return ResolveCookedFailure(std::move(result),
-                                        m_LooseFileReader,
-                                        request,
-                                        AssetCookedFailureKind::EntryHashMismatch,
-                                        AssetResolveStatus::CookedEntryHashMismatch,
-                                        reason);
+            result.FailureKind = AssetCookedFailureKind::EntryHashMismatch;
+            result.Status = AssetResolveStatus::CookedEntryHashMismatch;
+            result.Reason = reason;
+            return result;
         }
 
         result.Status = AssetResolveStatus::SuccessCooked;
-        result.Source = AssetResolveSource::Cooked;
         result.Entry = entry;
         result.Blob = cookedBlob;
         result.Reason = {};
@@ -368,9 +472,37 @@ namespace NorvesLib::Core::Asset
                                             Container::AnsiString *pOutReason,
                                             Container::AnsiStringView variant) const
     {
-        const AssetResolveResult resolved =
-            ResolveAsset(logicalPath, kind, variant, AssetFallbackMode::FailOnCookedFailure);
-        return TryMakeCookedRange(resolved, outRange, pOutReason);
+        const AssetManifestResolveResult manifest = FindCookedVariant(logicalPath, kind, variant);
+        if (m_PackageReadMode == AssetPackageReadMode::WholeFile || !manifest.ShouldUseCooked())
+        {
+            const AssetResolveResult resolved =
+                ResolveAsset(logicalPath, kind, variant, AssetFallbackMode::FailOnCookedFailure);
+            return TryMakeCookedRange(resolved, outRange, pOutReason);
+        }
+        const AssetCookedOpenResult opened = OpenCookedEntryInternal(manifest.Reference, UINT64_MAX, false);
+        if (opened.Status != AssetResolveStatus::SuccessCooked)
+        {
+            if (pOutReason != nullptr)
+            {
+                *pOutReason = opened.Reason;
+            }
+            return false;
+        }
+        if (opened.Entry.Compression != AssetPackageCompression::None)
+        {
+            if (pOutReason != nullptr)
+            {
+                *pOutReason = "クック済みのエントリが圧縮されていて範囲読みできない";
+            }
+            return false;
+        }
+        outRange = AssetCookedRange();
+        outRange.Request.InputPath = manifest.Reference.CookedPackage;
+        outRange.Request.bAllowAbsolutePath = false;
+        outRange.BaseOffset = static_cast<uint64_t>(opened.Entry.DataOffset);
+        outRange.Size = static_cast<uint64_t>(opened.Entry.StoredSize);
+        outRange.Reference = manifest.Reference;
+        return true;
     }
 
     bool AssetSystem::TryMakeCookedRange(const AssetResolveResult &resolved,

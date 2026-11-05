@@ -56,6 +56,7 @@ namespace NorvesLib::Core::Asset
         uint64_t PackageBytesRead = 0;
         ::NorvesLib::FileStream::PackageEntry Entry;
         Container::AnsiString Reason;
+        bool bPayloadHashVerified = false;
 
         [[nodiscard]] bool Succeeded() const noexcept
         {
@@ -79,6 +80,24 @@ namespace NorvesLib::Core::Asset
         [[nodiscard]] bool RequiresExplicitLog() const noexcept
         {
             return FallbackDecision.bRequiresExplicitLog;
+        }
+    };
+
+    // クック済みの参照を一つ開いた結果。失敗時は Blob と Entry を持たない。
+    struct AssetCookedOpenResult
+    {
+        AssetResolveStatus Status = AssetResolveStatus::InvalidRequest;
+        AssetCookedFailureKind FailureKind = AssetCookedFailureKind::Unknown;
+        AssetReadStatus PackageReadStatus = AssetReadStatus::InvalidRequest;
+        uint64_t PackageBytesRead = 0;
+        ::NorvesLib::FileStream::PackageEntry Entry;
+        AssetBlob Blob;
+        Container::AnsiString Reason;
+        bool bPayloadHashVerified = false;
+
+        [[nodiscard]] bool Succeeded() const noexcept
+        {
+            return Status == AssetResolveStatus::SuccessCooked && Blob.IsValid();
         }
     };
 
