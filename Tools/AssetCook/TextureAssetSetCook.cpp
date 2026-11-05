@@ -5,9 +5,17 @@
 #include "CookOutputSetGuard.h"
 #include "CookOutputPaths.h"
 #include "CookPathIdentity.h"
+#include "CookManagedTransactionController.h"
+#include "Asset/AssetManifest.h"
+#include "Resource/ImportSettingsFile.h"
+#include "Resource/RigAuthoring.h"
+#include "Resource/RigGltfImportCapture.h"
+#include "Resource/SkeletalGltfDecode.h"
 #include "Text/JsonDocument.h"
+#include <algorithm>
 #include <fstream>
 #include <exception>
+#include <limits>
 #include <utility>
 namespace NorvesLib::Tools::AssetCook
 {
@@ -50,11 +58,188 @@ namespace NorvesLib::Tools::AssetCook
                 return Result::Error;
             }
         }
-        Result CookImpl(const TextureAssetSetCookRequest& request, CookManagedBootstrapOutcome& out, Text& error)
+        struct CookReportContext
+        {
+            std::filesystem::path Manifest;
+            Core::Container::VariableArray<SingleAssetCookRequest> Assets;
+        };
+
+        // 報告用の読み直しに上限を設けず、単体 cook と同じ大きさまで扱う。
+        bool ReadSkeletalSource(const std::filesystem::path& path, Bytes& bytes)
+        {
+            std::ifstream file(path, std::ios::binary | std::ios::ate);
+            const std::streamoff size = file.tellg();
+            if (!file || size <= 0 || static_cast<uintmax_t>(size) > std::numeric_limits<size_t>::max() ||
+                static_cast<uintmax_t>(size) > static_cast<uintmax_t>(std::numeric_limits<std::streamsize>::max()))
+            {
+                return false;
+            }
+            bytes.resize(static_cast<size_t>(size));
+            file.seekg(0);
+            file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+            return file && file.peek() == std::char_traits<char>::eof() && !file.bad();
+        }
+
+        void PopulateMissingTextures(const CookReportContext& context, CookBatchReport& report)
+        {
+            try
+            {
+                Bytes bytes;
+                Core::Asset::AssetManifest manifest;
+                Text error;
+                if (!ReadSpecBytes(context.Manifest, bytes) ||
+                    !Detail::ManagedTransaction::LoadManifest({bytes.data(), bytes.size()}, manifest, error))
+                {
+                    return;
+                }
+                Core::Container::VariableArray<Text> available;
+                for (const auto& asset : context.Assets)
+                {
+                    available.push_back(asset.LogicalPath);
+                }
+                for (size_t i = 0; i < manifest.GetReferenceCount(); ++i)
+                {
+                    const auto& reference = manifest.GetReference(i);
+                    if (reference.Kind == Core::Asset::AssetKind::Texture)
+                    {
+                        available.push_back(reference.LogicalPath);
+                    }
+                }
+                std::sort(available.begin(), available.end());
+                for (size_t i = 0; i < report.Assets.size(); ++i)
+                {
+                    auto& row = report.Assets[i];
+                    const auto& asset = context.Assets[i];
+                    if (!row.Metrics.Anomalies.bAnalyzed || asset.Kind != "model" ||
+                        (asset.Format.find("nvmesh.v0.") != 0 && asset.Format.find("nvmesh.v1.") != 0))
+                    {
+                        continue;
+                    }
+                    Core::Container::VariableArray<Text> missing;
+                    for (const auto& texture : row.Metrics.Anomalies.ReferencedTextures)
+                    {
+                        if (!std::binary_search(available.begin(), available.end(), texture))
+                        {
+                            missing.push_back(texture);
+                        }
+                    }
+                    row.MissingTextures = std::move(missing);
+                    row.bMissingTexturesKnown = true;
+                }
+            }
+            catch (...)
+            {
+                // 報告の読込や解析の失敗は cook の結果を変えない。
+            }
+        }
+
+        void PopulateLostWeights(const SingleAssetCookRequest& asset, CookAssetReportRow& row)
+        {
+            const bool bRigSplit = asset.Format == "nvskel.v1.skinmesh.pnujiw.u32";
+            if (!row.bProcessed || row.bSkipped ||
+                (asset.Format != "nvskel.v0.skinned.pnujiw.u32" && !bRigSplit))
+            {
+                return;
+            }
+            try
+            {
+                namespace I = Core::AssetImport;
+                namespace S = Core::Skeletal;
+                Bytes bytes;
+                if (!ReadSkeletalSource(asset.InputPath, bytes))
+                {
+                    return;
+                }
+                I::ImportSettingsFileOptions options;
+                options.OverridePath = asset.ImportSettingsOverridePath;
+                options.bDisabled = asset.bNoSidecar;
+                options.bRequired = asset.bRequireSidecar;
+                S::SkeletalGltfDecodeReport decodedReport;
+                if (bRigSplit)
+                {
+                    I::LoadedImportSettingsDocument document;
+                    if (I::LoadImportSettingsDocument(asset.InputPath, options, document).Result !=
+                        I::SettingsFileResult::Success)
+                    {
+                        return;
+                    }
+                    I::LoadedImportSettings geometry;
+                    geometry.Settings = document.Settings.Geometry;
+                    geometry.Path = document.Path;
+                    geometry.bPresent = document.bPresent;
+                    // RigSingleCook.cpp の BuildRigSingleOutputs と同じ設定を使う。
+                    S::RigV1Limits limits;
+                    limits.MaxJoints = 256;
+                    constexpr auto profile = S::RigImportProfile::StaticRootFrame256;
+                    S::RigAuthoringCpu rig;
+                    S::RigV1Report rigReport;
+                    S::RigGltfImportCapture capture;
+                    if (!S::DecodeRigAuthoringWithProfileNativePath(
+                            {bytes.data(), bytes.size()}, asset.InputPath, profile, rig, rigReport, limits, &geometry,
+                            &asset.SkeletalDecode, &capture))
+                    {
+                        return;
+                    }
+                    decodedReport = rig.GetData()->DecodeReport;
+                }
+                else
+                {
+                    options.AssetSetEmission = asset.AssetSetEmission;
+                    I::LoadedImportSettings settings;
+                    if (I::LoadImportSettingsFile(asset.InputPath, options, settings).Result !=
+                        I::SettingsFileResult::Success)
+                    {
+                        return;
+                    }
+                    const auto decoded = S::DecodeRigGltfNativePath(
+                        {bytes.data(), bytes.size()}, asset.InputPath, nullptr, &settings, &asset.SkeletalDecode);
+                    if (!decoded.Succeeded())
+                    {
+                        return;
+                    }
+                    decodedReport = decoded.Report;
+                }
+                if (asset.SkeletalDecode.InfluencePolicy == S::SkeletalInfluencePolicy::Strict)
+                {
+                    // Strict の成功時は追加の影響セットが拒否され、縮約による損失はない。
+                    row.LostWeightSum = 0;
+                    row.LostWeightMax = 0;
+                    row.bHasLostWeights = true;
+                }
+                else if (decodedReport.bInfluenceScanComplete)
+                {
+                    // 平均には縮約しなかった頂点も含まれる。
+                    row.LostWeightSum = decodedReport.MeanDroppedWeight * double(decodedReport.ProcessedVertexCount);
+                    row.LostWeightMax = decodedReport.MaximumDroppedWeight;
+                    row.bHasLostWeights = true;
+                }
+            }
+            catch (...)
+            {
+                // 走査できなければ値を不明のまま残す。
+            }
+        }
+
+        void PopulateCookReport(const CookReportContext& context, CookBatchReport& report)
+        {
+            if (!report.bEnabled || context.Assets.size() != report.Assets.size())
+            {
+                return;
+            }
+            PopulateMissingTextures(context, report);
+            for (size_t i = 0; i < report.Assets.size(); ++i)
+            {
+                PopulateLostWeights(context.Assets[i], report.Assets[i]);
+            }
+        }
+
+        Result CookImpl(const TextureAssetSetCookRequest& request, CookManagedBootstrapOutcome& out, Text& error,
+                        CookReportContext& reportContext)
         {
 #if !defined(_WIN32)
             (void)request;
             (void)out;
+            (void)reportContext;
             return Fail(error, "windows_required");
 #else
             if (request.SpecPath.empty() || request.RuntimeRoot.empty())
@@ -212,16 +397,24 @@ namespace NorvesLib::Tools::AssetCook
                 managed.Report = request.Report;
             }
             CookManagedBootstrapOutcome candidate;
+            const auto finish = [&](Result result)
+            {
+                out = std::move(candidate);
+                if (spec.Version == 2)
+                {
+                    reportContext.Manifest = std::move(manifest);
+                    reportContext.Assets = std::move(assets);
+                }
+                return result;
+            };
             if (observation.Owner.bFinalRuntimeRootPresent && observation.bRuntimeRootClaimed)
             {
                 switch (UpdateCookManagedAssetSet(managed, candidate, error))
                 {
                 case CookManagedUpdateResult::NoChange:
-                    out = std::move(candidate);
-                    return Result::NoChange;
+                    return finish(Result::NoChange);
                 case CookManagedUpdateResult::Updated:
-                    out = std::move(candidate);
-                    return Result::Updated;
+                    return finish(Result::Updated);
                 case CookManagedUpdateResult::NeedsRecovery:
                     return Result::NeedsRecovery;
                 case CookManagedUpdateResult::CommittedButError:
@@ -241,8 +434,7 @@ namespace NorvesLib::Tools::AssetCook
             switch (BootstrapCookManagedAssetSet(managed, candidate, error))
             {
             case CookManagedBootstrapResult::Created:
-                out = std::move(candidate);
-                return Result::Created;
+                return finish(Result::Created);
             case CookManagedBootstrapResult::NeedsRecovery:
                 return Result::NeedsRecovery;
             case CookManagedBootstrapResult::CommittedButError:
@@ -324,9 +516,14 @@ namespace NorvesLib::Tools::AssetCook
             auto selected = request;
             selected.Report = request.Report ? request.Report : &local;
             *selected.Report = {};
-            auto result = CookImpl(selected, out, error);
+            CookReportContext reportContext;
+            auto result = CookImpl(selected, out, error, reportContext);
             auto& report = *selected.Report;
             const bool succeeded = result == Result::Created || result == Result::Updated || result == Result::NoChange;
+            if (succeeded)
+            {
+                PopulateCookReport(reportContext, report);
+            }
             report.bFailed = !succeeded;
             report.Error = error;
             if (!succeeded && report.BudgetErrors && !report.bWarnBudget)

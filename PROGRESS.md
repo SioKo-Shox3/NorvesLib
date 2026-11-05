@@ -10146,3 +10146,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G12-GR45-DRYNESS-CPU): NaN と 1e999 は JsonDocument::TryParse が数値として受け付けないため、Restore の NonFinite の拒否は試験で直接は通していない（拒否の分岐は実装にある）。
 - U1 純関数 AnalyzeModelGeometry と ModelAnalysisTest: 着地(直し 0 回)
 - U2 cooked package から解析して報告の行に載せる: 着地(直し 0 回)
+- U3 asset-set の後処理で欠けたテクスチャと cook 時だけの重み損失を埋める: 着地(直し 1 回)
