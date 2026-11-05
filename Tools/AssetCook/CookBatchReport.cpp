@@ -3,6 +3,7 @@
 #include "CookManagedTransactionController.h"
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 namespace NorvesLib::Tools::AssetCook
 {
     namespace C = Core::Container;
@@ -22,6 +23,17 @@ namespace NorvesLib::Tools::AssetCook
             char b[32];
             const auto r = std::to_chars(b, b + sizeof(b), n);
             return C::AnsiString(C::AnsiStringView(b, size_t(r.ptr - b)));
+        }
+        C::AnsiString Real(double value)
+        {
+            if (!std::isfinite(value))
+            {
+                return "null";
+            }
+            char buffer[64];
+            const auto result = std::to_chars(buffer, buffer + sizeof(buffer), value);
+            return result.ec == std::errc{} ? C::AnsiString(C::AnsiStringView(buffer, size_t(result.ptr - buffer)))
+                                           : C::AnsiString("null");
         }
         C::AnsiString Limit(uint64_t value)
         {
@@ -52,6 +64,63 @@ namespace NorvesLib::Tools::AssetCook
             out += '"';
             return out;
         }
+        C::AnsiString MissingTextures(const CookAssetReportRow& row, bool bJson)
+        {
+            if (!row.bMissingTexturesKnown)
+            {
+                return "null";
+            }
+            C::AnsiString out = bJson ? "[" : "";
+            for (size_t i = 0; i < row.MissingTextures.size(); ++i)
+            {
+                if (i)
+                {
+                    out += ",";
+                }
+                out += bJson ? Quote(row.MissingTextures[i]) : row.MissingTextures[i];
+            }
+            if (bJson)
+            {
+                out += "]";
+            }
+            return out;
+        }
+        void AppendAnomalies(const CookAssetReportRow& row, C::AnsiString& json, C::AnsiString& md)
+        {
+            json += ",\"anomalies\":";
+            if (!row.Metrics.Anomalies.bAnalyzed)
+            {
+                json += "null";
+            }
+            else
+            {
+                const auto& g = row.Metrics.Anomalies.Geometry;
+                const auto invalidNormals = Number(g.InvalidNormalVertices);
+                const auto zeroArea = Number(g.ZeroAreaTriangles);
+                const auto uvOutOfRange = g.bHasTexCoords ? Number(g.UvOutOfRangeVertices) : C::AnsiString("null");
+                const auto uvCovered = g.bHasTexCoords ? Number(g.UvCoveredTexels) : C::AnsiString("null");
+                const auto uvOverlapped = g.bHasTexCoords ? Number(g.UvOverlappedTexels) : C::AnsiString("null");
+                const auto uvRatio = g.bHasTexCoords ? Real(g.UvOverlapRatio) : C::AnsiString("null");
+                const auto weightSumOff = g.bHasInfluences ? Number(g.WeightSumOffVertices) : C::AnsiString("null");
+                const auto zeroInfluence = g.bHasInfluences ? Number(g.ZeroInfluenceVertices) : C::AnsiString("null");
+                const auto quantizationError =
+                    g.bHasInfluences ? Real(g.MaxWeightQuantizationError) : C::AnsiString("null");
+                const auto lostSum = row.bHasLostWeights ? Real(row.LostWeightSum) : C::AnsiString("null");
+                const auto lostMax = row.bHasLostWeights ? Real(row.LostWeightMax) : C::AnsiString("null");
+                json += "{\"invalid_normals\":" + invalidNormals + ",\"zero_area_triangles\":" + zeroArea +
+                        ",\"uv_out_of_range\":" + uvOutOfRange + ",\"uv_covered_texels\":" + uvCovered +
+                        ",\"uv_overlapped_texels\":" + uvOverlapped + ",\"uv_overlap_ratio\":" + uvRatio +
+                        ",\"weight_sum_off\":" + weightSumOff + ",\"zero_influence\":" + zeroInfluence +
+                        ",\"max_weight_quantization_error\":" + quantizationError +
+                        ",\"lost_weight_sum\":" + lostSum + ",\"lost_weight_max\":" + lostMax + "}";
+                md += "  - anomalies: invalid_normals=" + invalidNormals + ", zero_area_triangles=" + zeroArea +
+                      ", uv_out_of_range=" + uvOutOfRange + ", uv_overlap_ratio=" + uvRatio +
+                      ", weight_sum_off=" + weightSumOff + ", zero_influence=" + zeroInfluence +
+                      ", max_weight_quantization_error=" + quantizationError + ", lost_weight_sum=" + lostSum +
+                      ", lost_weight_max=" + lostMax + ", missing_textures=" + MissingTextures(row, false) + "\n";
+            }
+            json += ",\"missing_textures\":" + MissingTextures(row, true);
+        }
         uint32_t Exceeded(const CookAssetMetrics& m, const CookAssetBudget& b)
         {
             return uint32_t(m.Triangles > b.MaxTriangles) + uint32_t(m.Joints > b.MaxJoints) +
@@ -67,6 +136,42 @@ namespace NorvesLib::Tools::AssetCook
             return false;
         }
         candidate.Joints = std::max(candidate.Joints, value.Joints);
+        if (value.Anomalies.bAnalyzed)
+        {
+            if (!candidate.Anomalies.bAnalyzed)
+            {
+                candidate.Anomalies = value.Anomalies;
+            }
+            else
+            {
+                auto& geometry = candidate.Anomalies.Geometry;
+                const auto& incoming = value.Anomalies.Geometry;
+                if (!Add(geometry.VertexCount, incoming.VertexCount) ||
+                    !Add(geometry.TriangleCount, incoming.TriangleCount) ||
+                    !Add(geometry.InvalidNormalVertices, incoming.InvalidNormalVertices) ||
+                    !Add(geometry.ZeroAreaTriangles, incoming.ZeroAreaTriangles) ||
+                    !Add(geometry.UvOutOfRangeVertices, incoming.UvOutOfRangeVertices) ||
+                    !Add(geometry.UvCoveredTexels, incoming.UvCoveredTexels) ||
+                    !Add(geometry.UvOverlappedTexels, incoming.UvOverlappedTexels) ||
+                    !Add(geometry.WeightSumOffVertices, incoming.WeightSumOffVertices) ||
+                    !Add(geometry.ZeroInfluenceVertices, incoming.ZeroInfluenceVertices))
+                {
+                    return false;
+                }
+                geometry.UvOverlapRatio = geometry.UvCoveredTexels == 0
+                                              ? 0
+                                              : double(geometry.UvOverlappedTexels) / double(geometry.UvCoveredTexels);
+                geometry.MaxWeightQuantizationError =
+                    std::max(geometry.MaxWeightQuantizationError, incoming.MaxWeightQuantizationError);
+                geometry.bHasTexCoords |= incoming.bHasTexCoords;
+                geometry.bHasInfluences |= incoming.bHasInfluences;
+                auto& textures = candidate.Anomalies.ReferencedTextures;
+                textures.insert(textures.end(), value.Anomalies.ReferencedTextures.begin(),
+                                value.Anomalies.ReferencedTextures.end());
+                std::sort(textures.begin(), textures.end());
+                textures.erase(std::unique(textures.begin(), textures.end()), textures.end());
+            }
+        }
         total = candidate;
         return true;
     }
@@ -122,12 +227,14 @@ namespace NorvesLib::Tools::AssetCook
                     ",\"max_triangles\":" + Limit(a.Budget.MaxTriangles) +
                     ",\"max_joints\":" + Limit(a.Budget.MaxJoints) +
                     ",\"max_texture_bytes\":" + Limit(a.Budget.MaxTextureBytes) +
-                    ",\"max_cooked_bytes\":" + Limit(a.Budget.MaxCookedBytes) + "}}";
+                    ",\"max_cooked_bytes\":" + Limit(a.Budget.MaxCookedBytes) + "}";
             md += "- " + a.LogicalPath + ": " +
                   (!a.bProcessed ? C::AnsiString("not_completed")
                                  : (a.bSkipped ? C::AnsiString("skipped") : C::AnsiString("cooked"))) +
                   ", triangles=" + Number(m.Triangles) + ", joints=" + Number(m.Joints) +
                   ", texture_bytes=" + Number(m.TextureBytes) + ", cooked_bytes=" + Number(m.CookedBytes) + "\n";
+            AppendAnomalies(a, json, md);
+            json += "}";
         }
         json += "],\"totals\":{\"triangles\":" + Number(report.Totals.Triangles) +
                 ",\"joints\":" + Number(report.Totals.Joints) +

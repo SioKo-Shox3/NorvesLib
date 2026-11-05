@@ -1,14 +1,23 @@
 ﻿#pragma once
 // cook済みpackageから得る統計。予算はcook形式のハード上限とは別に扱う。
+#include "ModelAnalysis.h"
 #include "Container/String.h"
 #include "Container/VariableArray.h"
 #include <filesystem>
 #include <cstdint>
 namespace NorvesLib::Tools::AssetCook
 {
+    struct CookModelAnomalies
+    {
+        bool bAnalyzed = false; // model・skeletal の payload を解析した。
+        ModelAnalysisResult Geometry;
+        // 材質が参照するテクスチャの論理パス。重複なし・辞書順。
+        Core::Container::VariableArray<Core::Container::AnsiString> ReferencedTextures;
+    };
     struct CookAssetMetrics
     {
         uint64_t Triangles = 0, Joints = 0, TextureBytes = 0, CookedBytes = 0;
+        CookModelAnomalies Anomalies;
     };
     struct CookAssetBudget
     {
@@ -22,6 +31,10 @@ namespace NorvesLib::Tools::AssetCook
         uint64_t SourceBytes = 0;
         CookAssetMetrics Metrics;
         CookAssetBudget Budget;
+        Core::Container::VariableArray<Core::Container::AnsiString> MissingTextures;
+        bool bMissingTexturesKnown = false; // テクスチャの論理パスを持たない形式は不明。
+        bool bHasLostWeights = false;       // cook 時だけ分かる。skipped・model の行は不明。
+        double LostWeightSum = 0, LostWeightMax = 0;
     };
     struct CookBatchReport
     {
