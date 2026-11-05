@@ -10076,3 +10076,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: 反復 1 の差し戻し（verify の再実行で `build` が無い）を直した。この作業ツリーで freetype のサブモジュールを取得し、`cmake -S . -B build -DNORVES_BUILD_TESTS=ON` で構成してから verify の 2 行を回した。実装の変更は無い。
 - 証拠: `.harness/runs/20261105-161354/verify-G12-GR09-BROADPHASE-S0S1-iter2.txt`（`cmake --build build --config Debug --target PhysicsDynamicsTest SceneQueryRaycastTest -- /m:1` の終了コード 0、ctest の 10 本 100% tests passed, 0 tests failed out of 10、PhysicsBroadphaseScaleTest 2.46 秒）。
 - Notes: Git Bash から回すと `/m:1` がパスに変換されて MSB1008 で落ちるので、`MSYS_NO_PATHCONV=1` を付けるか PowerShell・cmd で回す。アプリを起動する確かめは無い。
+
+- U1 GameModeScope に AddCleanup・非同期の補助・数の取得・漏れの検査を足す: 着地(直し 0 回)
+- U4 ProgressionState と ProgressSaveData の写し: 着地(直し 0 回)
+- U2 GameModeScopeLeakTest と試験の文書: 着地(直し 0 回)
+- U3 GameModeScopeResourceLeakVulkanTest(ビルドまで): 着地(直し 0 回)
+- U8 GameApplicationHandler の配線(引数・保存先・Update・進行の写し・生成関数): 着地(直し 1 回)
+- U6 Scripts/Test-GameReset.ps1 と仕上げの確かめ(タスクの verify): 着地(直し 0 回)
+## 2026-11-05 G8-GR76-RESET-LIFETIME（run 20261105-152759 の反復 2、完了）
+- 証拠: .harness/runs/20261105-152759/verify-G8-GR76-RESET-LIFETIME.txt（verify の 2 行: Debug の Game・GameModeStateMachineTest・RenderResourcesDomainContractTest のビルド EXIT_CODE 0、ctest の 4 件 GameModeRegistryTest・GameModeStateMachineTest・SubRoutineTest・GameModeScopeLeakTest が 100% Passed。ps1 の構文検査 PARSE_OK）。
+- Notes: ソークのベースラインは 1 回目のリセットの後（キャッシュが温まった後）。最初の Enter は sample=cold で出すだけ。最初の Enter ではセーブを読まない（前の起動の自動保存で既存のスモークの progression_preloaded を起こさないため）。
+- Notes: `SaveService::Update` は `OnUpdate`（PreUpdate）で `false` を渡して呼ぶ。状態機械の遷移は PreSimulation の Update の先頭で同期に適用されるので、その時点で遷移の途中ではない。死亡からのリセットは `FlushAndWait` で保存の完了を待ってから RequestReset する。
