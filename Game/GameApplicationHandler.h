@@ -132,6 +132,7 @@ namespace Game
         /**
          * @brief --scene・--scene-view の指定をシーンの一覧と照合して確定する（OnPreInitialize の最後に呼ぶ）。
          * @return 起動を続けてよいなら true。未知の id・視点はエラーをログに出して既定へ落とし、true を返す。
+         *         --ai-nav-smoke・--ai-scent-smoke との併用など、解決できない指定だけ false。
          */
         bool ResolveStartupScene();
         /**
