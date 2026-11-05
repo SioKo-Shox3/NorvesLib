@@ -10147,3 +10147,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 純関数 AnalyzeModelGeometry と ModelAnalysisTest: 着地(直し 0 回)
 - U2 cooked package から解析して報告の行に載せる: 着地(直し 0 回)
 - U3 asset-set の後処理で欠けたテクスチャと cook 時だけの重み損失を埋める: 着地(直し 1 回)
+- U4 fixture の一括 cook 試験・文書・タスクの verify: 着地(直し 1 回)

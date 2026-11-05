@@ -10,6 +10,7 @@
 #include "Tools/AssetCook/TextureAssetSetCook.h"
 #include "Tools/AssetCook/NativeCookPath.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -408,6 +409,178 @@ namespace TextureCliTest
         CHECK(!std::filesystem::exists(blocked.Runtime));
         CHECK((Read(reportBlock) == TestBytes{'h', 'e', 'l', 'd'}));
     }
+    void ModelAnalysisBatch(const std::filesystem::path& root)
+    {
+        const auto base = root / "model-analysis";
+        const auto source = base / "source";
+        CHECK(std::filesystem::create_directory(base));
+        CHECK(std::filesystem::create_directory(source));
+
+        // 既存試験と同様にソース位置または作業ディレクトリの祖先から fixture を見つける。
+        auto fixture = std::filesystem::path(__FILE__).parent_path() / "ModelAnalysisFixture/overlapping_uv.gltf";
+        if (!std::filesystem::is_regular_file(fixture))
+        {
+            auto cursor = std::filesystem::current_path();
+            for (size_t depth = 0; depth < 8; ++depth)
+            {
+                const auto candidate = cursor / "Test/Core/Asset/ModelAnalysisFixture/overlapping_uv.gltf";
+                if (std::filesystem::is_regular_file(candidate))
+                {
+                    fixture = candidate;
+                    break;
+                }
+                cursor = cursor.parent_path();
+            }
+        }
+        CHECK(std::filesystem::is_regular_file(fixture));
+        CHECK(std::filesystem::copy_file(fixture, source / "overlapping_uv.gltf"));
+        CHECK(std::filesystem::copy_file(fixture.parent_path() / "uncooked_albedo.png", source / "uncooked_albedo.png"));
+        CHECK(std::filesystem::is_regular_file(source / "uncooked_albedo.png"));
+        Write(base / "spec.json",
+              R"json({"version":2,"name":"model-analysis","package_root":"Cooked/Analysis","default_variant":"default","assets":[{"kind":"model","logical_path":"Models/Geometry/overlap.gltf","source_path":"overlapping_uv.gltf","format":"nvmesh.v0.mesh3d.pnt.u32.clustered","package_name":"mesh.nvpk","entry_name":"mesh"},{"kind":"skeletal","logical_path":"Models/Geometry/rig.gltf","source_path":"overlapping_uv.gltf","format":"nvskel.v0.skinned.pnujiw.u32","package_name":"skeletal.nvpk","entry_name":"skeletal"}]})json");
+
+        // テスト実行ファイルと同じ build ツリーから AssetCook を探す。
+        wchar_t module[32768]{};
+        const DWORD moduleLength = GetModuleFileNameW(nullptr, module, 32768);
+        CHECK(moduleLength && moduleLength < 32768);
+        const auto moduleDirectory = std::filesystem::path(module).parent_path();
+        const auto configuration = moduleDirectory.filename();
+        auto cursor = moduleDirectory;
+        std::filesystem::path executable;
+        for (size_t depth = 0; depth < 8; ++depth)
+        {
+            const auto toolDirectory = cursor / "Tools/AssetCook";
+            auto candidate = toolDirectory / configuration / "AssetCook.exe";
+            if (!std::filesystem::is_regular_file(candidate))
+            {
+                candidate = toolDirectory / "AssetCook.exe";
+            }
+            if (std::filesystem::is_regular_file(candidate))
+            {
+                executable = candidate;
+                break;
+            }
+            cursor = cursor.parent_path();
+        }
+        CHECK(!executable.empty());
+
+        std::filesystem::path firstReport;
+        for (unsigned run = 0; run < 2; ++run)
+        {
+            // 相対引数は ASCII に固定し、作業ディレクトリだけを Windows の native path で渡す。
+            const wchar_t arguments[] =
+                L"AssetCook --asset-set spec.json --source-root source --runtime-root Runtime";
+            Array<wchar_t> command(arguments, arguments + sizeof(arguments) / sizeof(arguments[0]));
+            STARTUPINFOW startup{};
+            startup.cb = sizeof(startup);
+            PROCESS_INFORMATION process{};
+            CHECK(CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                                 nullptr, base.c_str(), &startup, &process));
+            CHECK(CloseHandle(process.hThread));
+            CHECK(WaitForSingleObject(process.hProcess, INFINITE) == WAIT_OBJECT_0);
+            DWORD exitCode = 1;
+            CHECK(GetExitCodeProcess(process.hProcess, &exitCode));
+            CHECK(CloseHandle(process.hProcess));
+            const auto reportRoot = base / "Runtime.reports";
+            if (exitCode != 0)
+            {
+                std::fprintf(stderr, "MODEL_ANALYSIS_BATCH run=%u exit_code=%lu\n", run + 1,
+                             static_cast<unsigned long>(exitCode));
+                if (std::filesystem::is_directory(reportRoot))
+                {
+                    for (const auto& entry : std::filesystem::directory_iterator(reportRoot))
+                    {
+                        const auto failedReport = entry.path() / "cook_report.json";
+                        if (entry.is_directory() && std::filesystem::is_regular_file(failedReport))
+                        {
+                            const auto failure = Read(failedReport);
+                            std::fwrite(failure.data(), 1, failure.size(), stderr);
+                        }
+                    }
+                }
+            }
+            CHECK(exitCode == 0);
+
+            std::filesystem::path reportPath;
+            size_t reportCount = 0;
+            for (const auto& entry : std::filesystem::directory_iterator(reportRoot))
+            {
+                if (entry.is_directory())
+                {
+                    ++reportCount;
+                    const auto candidate = entry.path() / "cook_report.json";
+                    if (candidate != firstReport)
+                    {
+                        reportPath = candidate;
+                    }
+                }
+            }
+            CHECK(reportCount == run + 1 && !reportPath.empty());
+            if (run == 0)
+            {
+                firstReport = reportPath;
+            }
+            const auto bytes = Read(reportPath);
+            std::printf("MODEL_ANALYSIS_BATCH run=%u report=", run + 1);
+            CHECK(std::fwrite(bytes.data(), 1, bytes.size(), stdout) == bytes.size());
+            NorvesLib::Core::JsonDocument document;
+            CHECK(NorvesLib::Core::JsonDocument::TryParseUtf8({bytes.data(), bytes.size()}, document));
+            const auto assets = document.GetRoot().FindMember("assets");
+            CHECK(assets.IsArray() && assets.GetArraySize() == 2);
+            for (size_t i = 0; i < 2; ++i)
+            {
+                const auto row = assets.GetArrayElement(i);
+                CHECK(row.FindMember("logical_path").AsString() ==
+                      (i == 0 ? "Models/Geometry/overlap.gltf" : "Models/Geometry/rig.gltf"));
+                CHECK(row.FindMember("kind").AsString() == "model");
+                CHECK(row.FindMember("status").AsString() == (run == 0 ? "cooked" : "skipped"));
+                const auto anomalies = row.FindMember("anomalies");
+                CHECK(anomalies.IsObject());
+                const auto count = [&](const char* name, uint32_t expected)
+                {
+                    const auto value = anomalies.FindMember(name);
+                    CHECK(value.IsIntegerLiteral() && value.AsUInt32(UINT32_MAX) == expected);
+                };
+                count("invalid_normals", 0);
+                count("zero_area_triangles", 0);
+                count("uv_out_of_range", 0);
+                // 和集合は 768×512、共通部分は 256×512 texel。
+                count("uv_covered_texels", 393216);
+                count("uv_overlapped_texels", 131072);
+                const auto ratio = anomalies.FindMember("uv_overlap_ratio");
+                CHECK(ratio.IsNumber() && std::abs(ratio.AsNumber() - 1.0 / 3.0) < 1e-12);
+                const auto missing = row.FindMember("missing_textures");
+                if (i == 0)
+                {
+                    CHECK(missing.IsArray() && missing.GetArraySize() == 1 &&
+                          missing.GetArrayElement(0).AsString() == "Models/Geometry/uncooked_albedo.png");
+                    CHECK(anomalies.FindMember("weight_sum_off").IsNull());
+                    CHECK(anomalies.FindMember("zero_influence").IsNull());
+                    CHECK(anomalies.FindMember("max_weight_quantization_error").IsNull());
+                }
+                else
+                {
+                    CHECK(missing.IsNull());
+                    count("weight_sum_off", 0);
+                    count("zero_influence", 0);
+                    const auto quantization = anomalies.FindMember("max_weight_quantization_error");
+                    CHECK(quantization.IsNumber() && quantization.AsNumber() == 0);
+                }
+                for (const char* name : {"lost_weight_sum", "lost_weight_max"})
+                {
+                    const auto value = anomalies.FindMember(name);
+                    if (i == 1 && run == 0)
+                    {
+                        CHECK(value.IsNumber() && value.AsNumber() == 0);
+                    }
+                    else
+                    {
+                        CHECK(value.IsNull());
+                    }
+                }
+            }
+        }
+    }
     void BudgetWithoutReport(const std::filesystem::path& root)
     {
         Fixture f(root / "budget-no-report");
@@ -429,6 +602,7 @@ namespace TextureCliTest
     void Run(const std::filesystem::path& root)
     {
         MixedBatch(root);
+        ModelAnalysisBatch(root);
         BudgetWithoutReport(root);
         {
             Fixture f(root / "service");

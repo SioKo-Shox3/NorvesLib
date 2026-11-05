@@ -30,6 +30,25 @@ The final manifest defaults to:
 
 未所有の既存runtime rootは拒否する。新しいrootの初期化時には、その親に管理情報の `.norves-assetcook` が作られる。同じ入力での再実行は `unchanged` となり、runtimeのbytesと更新時刻を変えない。包みはnativeの標準出力を転送しないため、結果表示は直接呼び出して確認する。復旧が必要な場合は `AssetCook --recover --runtime-root <root>` を実行し、その親workspaceにある保留中の処理を復旧する。
 
+## 一括 cook のレポート
+
+spec v2 の `--asset-set` は、各実行の `<RuntimeRoot>.reports/<実行識別子>/cook_report.json` と `cook_report.md` に、資産ごとの状態・統計・予算・異常を記録する。`cooked` と `skipped` はいずれも cooked package を解析するため、package から求める異常値を記録する。解析対象は nvmesh v0/v1、nvskel v0、rig split の skinmesh で、それ以外の kind や解析できなかった行の `anomalies` は `null`。
+
+`anomalies` の各欄は次のとおり。件数は対象となる頂点・三角形または texel を数え、利用できない属性の欄は `null` になる。
+
+- `invalid_normals`: 長さが 1 から外れた、または非有限の法線を持つ頂点数。
+- `zero_area_triangles`: 面積が 0 または非有限の三角形数。
+- `uv_out_of_range`: UV が `[0,1]` の範囲外または非有限である頂点数。UV がないときは `null`。
+- `uv_covered_texels`: UV 三角形が覆う texel 数。`uv_overlapped_texels` は 2 枚以上に覆われた texel 数で、`uv_overlap_ratio` は覆われた texel に対する重複 texel の比率（被覆が 0 のときは 0）。UV がないときは 3 欄とも `null`。texel 中心と top-left 規則でラスタ化し、`[0,1]²` の外は数えない。
+- `weight_sum_off`: 正の影響を持ち、重みの合計が 1 から外れた、または非有限の重みを含む頂点数。`zero_influence` は正の重みがない頂点数。影響データがないときは両方 `null`。
+- `max_weight_quantization_error`: 重みを 8 bit の正規化整数に量子化して戻したときの最大絶対誤差。影響データがないときは `null`。
+- `lost_weight_sum`・`lost_weight_max`: cook の重み削減で失った重みの合計と、1 頂点あたりの最大値。これらは入力の cook 時だけに得られ、対象の skeletal を `cooked` した行で記録する。Strict で cook した場合は 0、`skipped` や対象外、取得できなかった場合は `null`。
+
+各行の `missing_textures` は、解析した model の nvmesh の材質参照から、spec のどの entry の論理パスにも、manifest の texture にも存在しない論理パスだけを列挙する。たとえば source に画像があっても、対応する texture を cook せず、これらの論理パスにも存在しなければ列挙される。欠落がなければ空配列。skeletal の材質枠はテクスチャの論理パスを持たないため `null`、対象外や判定できなかった行も `null` になる。
+外部画像の source ファイル自体がない場合は依存関係の収集で cook が失敗し、その画像は `missing_textures` に報告されない。
+
+法線の長さと重みの合計の許容差はそれぞれ `1e-3`、UV ラスタは `1024×1024`、重みの量子化は 8 bit。これらは要件の設計案における**仮の値**である。異常の検出は警告として扱い、終了コードを変えない。予算超過時の終了コード `2` とは別である。
+
 ## Current Silver Texture Formats
 
 The direct Rendering3DTest Silver asset set cooks these five textures from
