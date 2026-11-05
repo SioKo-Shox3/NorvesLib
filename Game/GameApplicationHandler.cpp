@@ -30,6 +30,7 @@
 #include "Gameplay/Physics/GamePhysicsLayers.h"
 #include "Input/GameHapticsSettings.h"
 #include "Input/GameInputActions.h"
+#include "Save/ProgressionSaveBridge.h"
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -819,6 +820,8 @@ namespace Game
 
         m_bHasTextureAssetRuntimeConfig = false;
         m_bAnimationDebugRequested = false;
+        m_bPoseModifiersOffRequested = false;
+        m_SaveDirectoryOverride = {};
         m_StartupSceneId = {};
         m_StartupSceneView = {};
         m_SceneReportPath = {};
@@ -826,6 +829,7 @@ namespace Game
         m_CameraPathTime = -1.0f;
         m_bCameraPathPlay = false;
 #if NORVES_BUILD_DEVELOPMENT
+        m_GrasslandScatterStressCount = 0;
         m_CameraPathCaptureTime = -1.0;
         m_CameraPathCapture = {};
         m_CameraPathCapturePngPath = {};
@@ -1223,6 +1227,22 @@ namespace Game
                 continue;
             }
 
+            String saveDirectoryOverride;
+            if (TryStripPrefix(args[i], TEXT("--save-dir="), saveDirectoryOverride))
+            {
+                if (!m_SaveDirectoryOverride.empty())
+                {
+                    LOG_ERROR("--save-dir が重複しています");
+                    return false;
+                }
+                if (saveDirectoryOverride.empty())
+                {
+                    LOG_ERROR("--save-dir にはセーブを置く根のディレクトリを指定してください");
+                    return false;
+                }
+                m_SaveDirectoryOverride = saveDirectoryOverride;
+                continue;
+            }
             String sceneValue;
             if (TryStripPrefix(args[i], kSceneOption, sceneValue))
             {
@@ -1370,6 +1390,24 @@ namespace Game
                 m_StressStreamPeriod = streamPeriod;
                 continue;
             }
+#if NORVES_BUILD_DEVELOPMENT
+            if (TryStripPrefix(args[i], TEXT("--grassland-scatter-stress="), sceneValue))
+            {
+                uint32_t count = 0;
+                if (m_GrasslandScatterStressCount != 0)
+                {
+                    LOG_ERROR("--grassland-scatter-stress が重複しています");
+                    return false;
+                }
+                if (!TryParseUInt32(sceneValue, count) || count == 0 || count > 2000000u)
+                {
+                    LOG_ERROR("--grassland-scatter-stress は 1〜2000000 の整数で指定してください");
+                    return false;
+                }
+                m_GrasslandScatterStressCount = count;
+                continue;
+            }
+#endif
             if (TryStripPrefix(args[i], kStressEntitiesOption, sceneValue))
             {
                 uint32_t stressEntityCount = 0;
@@ -2019,6 +2057,11 @@ namespace Game
             if (args[i] == TEXT("--animation-debug"))
             {
                 m_bAnimationDebugRequested = true;
+                continue;
+            }
+            if (args[i] == TEXT("--pose-modifiers-off"))
+            {
+                m_bPoseModifiersOffRequested = true;
                 continue;
             }
             if (args[i] == kStartupSkinnedProbeOption)
@@ -2921,6 +2964,11 @@ namespace Game
             LOG_WARNING("--geom-settle-trace は開発ビルドだけで使えます。無視します");
         }
 #endif
+        if (m_bPoseModifiersOffRequested && !m_bAnimationDebugRequested)
+        {
+            LOG_ERROR("--pose-modifiers-off には --animation-debug が必要です");
+            return false;
+        }
 #if !defined(NORVES_ENABLE_IMGUI)
         if (m_bAnimationDebugRequested)
         {
@@ -3154,7 +3202,24 @@ namespace Game
 
         NorvesLib::Core::GEngine.GetGameStateStore().LoadKeyLedgerFile("Assets/Data/state_keys.json");
         auto& saveService = NorvesLib::Core::GEngine.GetSaveService();
-        const String saveDirectory = Platform::GetUserDataDirectory("Game");
+        String saveDirectory;
+        if (!m_SaveDirectoryOverride.empty())
+        {
+            // 指定した根の下の NorvesLib/Game に保存し、ユーザーのセーブと分ける。
+            saveDirectory = Platform::GetUserDataDirectoryUnder(m_SaveDirectoryOverride, "Game");
+            if (saveDirectory.empty())
+            {
+                LOG_ERROR("セーブの保存先を作成できません: %s", m_SaveDirectoryOverride.c_str());
+            }
+            else
+            {
+                LOG_INFO("SAVE_DIR override=%s", saveDirectory.c_str());
+            }
+        }
+        else
+        {
+            saveDirectory = Platform::GetUserDataDirectory("Game");
+        }
         if (!saveDirectory.empty())
         {
             saveService.Configure(saveDirectory);
@@ -3175,6 +3240,13 @@ namespace Game
         snapshot.AppVersion = NorvesLib::Core::GEngine.GetVersion();
         snapshot.SavedAtUnix = static_cast<int64_t>(std::time(nullptr));
         Game::Save::CaptureStateStore(NorvesLib::Core::GEngine.GetGameStateStore(), snapshot);
+        if (auto* gameplay = NorvesLib::Modules::Gameplay::FindGameplayModule(Module::GetModuleRegistry()))
+        {
+            if (!Game::Save::CaptureProgression(gameplay->GetProgressionState(), snapshot))
+            {
+                LOG_WARNING("撃破状態をセーブへ写せませんでした。保持している撃破状態で保存を続けます");
+            }
+        }
         payloadUtf8 = Game::Save::ToJson(snapshot);
         return !payloadUtf8.empty();
     }
@@ -3190,6 +3262,14 @@ namespace Game
         }
         m_ProgressSaveData = std::move(loaded);
         Game::Save::ApplyToStateStore(m_ProgressSaveData, NorvesLib::Core::GEngine.GetGameStateStore());
+        if (auto* gameplay = NorvesLib::Modules::Gameplay::FindGameplayModule(Module::GetModuleRegistry()))
+        {
+            if (!Game::Save::ApplyProgression(m_ProgressSaveData, gameplay->GetProgressionState()))
+            {
+                LOG_WARNING("セーブの撃破状態を進行へ反映できませんでした");
+                return false;
+            }
+        }
         return true;
     }
 
@@ -3888,6 +3968,11 @@ namespace Game
         {
             m_SceneCycle.Update(*NorvesLib::Core::Engine::GEngine, *m_pGameModeStateMachine);
         }
+
+        // ApplicationProcessor は PreUpdate で OnUpdate、その後 PreSimulation で状態機械を更新する。
+        // 遷移は GameModeStateMachine::Update 先頭で同期的に適用されるため、ここでは遷移の途中ではない。
+        // 保留要求があってもまだ適用前であり、状態機械には保留の有無を取得する公開 API はない。
+        NorvesLib::Core::GEngine.GetSaveService().Update(false);
     }
 
     void GameApplicationHandler::OnLateUpdate(float deltaTime)
@@ -4482,6 +4567,7 @@ namespace Game
                     s_Rendering3DTestSkinnedProbeMaterialCount == 2u;
                 mode->GetData().m_StartupSkinnedProbeMaterialCount = s_Rendering3DTestSkinnedProbeMaterialCount;
                 mode->GetData().m_bAnimationDebug = m_bAnimationDebugRequested;
+                mode->GetData().m_bAnimationDebugPoseModifiersOff = m_bPoseModifiersOffRequested;
 #if defined(NORVES_ENABLE_IMGUI)
                 mode->GetData().m_bDebugImGui = m_bImGuiRequested;
 #endif
@@ -4675,9 +4761,11 @@ namespace Game
             Grassland,
             [viewName = m_StartupSceneView, scriptPath = m_CameraScriptPath, pathTime = m_CameraPathTime,
              bPathPlay = m_bCameraPathPlay, pauseMenu = &m_PauseMenu,
+             scatterStressCount = m_GrasslandScatterStressCount,
              viewSwitch = &m_SceneViewSwitch](const GameModeParams&) -> Container::TUniquePtr<IGameMode>
             {
                 auto mode = MakeUnique<GrasslandMode>();
+                mode->GetData().m_ScatterStressCount = scatterStressCount;
                 mode->GetData().m_ViewName = viewName;
                 mode->GetData().m_CameraScriptPath = scriptPath;
                 mode->GetData().m_CameraPathTime = pathTime;
