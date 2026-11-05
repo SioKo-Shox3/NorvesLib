@@ -819,6 +819,7 @@ namespace Game
 
         m_bHasTextureAssetRuntimeConfig = false;
         m_bAnimationDebugRequested = false;
+        m_bPoseModifiersOffRequested = false;
         m_StartupSceneId = {};
         m_StartupSceneView = {};
         m_SceneReportPath = {};
@@ -2040,6 +2041,11 @@ namespace Game
                 m_bAnimationDebugRequested = true;
                 continue;
             }
+            if (args[i] == TEXT("--pose-modifiers-off"))
+            {
+                m_bPoseModifiersOffRequested = true;
+                continue;
+            }
             if (args[i] == kStartupSkinnedProbeOption)
             {
                 s_bRendering3DTestSkinnedProbe = true;
@@ -2940,6 +2946,11 @@ namespace Game
             LOG_WARNING("--geom-settle-trace は開発ビルドだけで使えます。無視します");
         }
 #endif
+        if (m_bPoseModifiersOffRequested && !m_bAnimationDebugRequested)
+        {
+            LOG_ERROR("--pose-modifiers-off には --animation-debug が必要です");
+            return false;
+        }
 #if !defined(NORVES_ENABLE_IMGUI)
         if (m_bAnimationDebugRequested)
         {
@@ -4501,6 +4512,7 @@ namespace Game
                     s_Rendering3DTestSkinnedProbeMaterialCount == 2u;
                 mode->GetData().m_StartupSkinnedProbeMaterialCount = s_Rendering3DTestSkinnedProbeMaterialCount;
                 mode->GetData().m_bAnimationDebug = m_bAnimationDebugRequested;
+                mode->GetData().m_bAnimationDebugPoseModifiersOff = m_bPoseModifiersOffRequested;
 #if defined(NORVES_ENABLE_IMGUI)
                 mode->GetData().m_bDebugImGui = m_bImGuiRequested;
 #endif
