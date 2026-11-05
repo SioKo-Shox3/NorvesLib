@@ -5674,7 +5674,7 @@
 - notes: 設計はロードマップ 1592 行(関節のワールドの姿勢)・1596〜1598 行(HitboxComponent と AttackProfile)・1612 行(攻撃の種類はデータの差で表す)・1616 行の実装順 4)5)。GR131 の決定(ロードマップ 4266〜4282 行)で「CombatHitEvent から HitEffectHit への写しは GR16 の側で足す」とされたのをこの項目で行う(GAME-GR131-VFX は done なので after は満たされている)。ロードマップ 1853 行のリスク(BuildSkinnedMeshProxy が IsVisible で失敗する)は、今の `SkinnedMeshComponent` が「非表示でもゲーム用の姿勢は評価する」(`Docs/Architecture/TickStages.md` の「評価済みボーン姿勢」)ので当たらない。AI 由来の骨格の効かない骨(ロードマップ 1857 行)は (1) の警告で拾う。Release にデバッグの機能を入れない(作業合意の絶対規則 8)。危険地帯: アセットの読み込み(JSON のデータ)なので評価者を通す。やらないこと: AngelScript への公開(GR98)、表面の種類の登録(GR115)。
 
 ## G8-GR76-SETTINGS: 設定のファイル(音量・解像度・言語・キー割当)を作り、入力の割当の保存先をユーザーデータの領域へ移す
-- status: todo
+- status: done
 - after: G8-GR76-SAVE-STORAGE, G8-GR72-AUDIO-COMPONENT-BOOT
 - gr: GR76
 - needs-gr: GR03
