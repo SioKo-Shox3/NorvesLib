@@ -2,6 +2,7 @@
 
 #include "Asset/AssetBlob.h"
 #include "Asset/AssetFileReader.h"
+#include "Asset/AssetPackageFormat.h"
 #include "Asset/AssetReadRequest.h"
 #include "Container/PointerTypes.h"
 #include "Container/Span.h"
@@ -110,6 +111,9 @@ namespace NorvesLib::Core::Asset
             inline constexpr size_t Reserved1 = 28;   // uint32, reserved zero
         }
     }
+
+    static_assert(CookedTextureFormatV0::Fnv1a64OffsetBasis == AssetPackageFormatV1::Fnv1a64OffsetBasis);
+    static_assert(CookedTextureFormatV0::Fnv1a64Prime == AssetPackageFormatV1::Fnv1a64Prime);
 
     enum class CookedTexturePixelFormat : uint32_t
     {
@@ -493,8 +497,12 @@ namespace NorvesLib::Core::Asset
      *
      * v0.2 は bMaterializeRowMajor が true のとき各段を行優先へ展開し、GetMipBytes が v0.0 と同じに使える。
      * 1 タイルずつ読むストリーマは false にして、FindTile と範囲読みだけを使う。
+     * payload のハッシュは verifyMode が Full のときだけ検証する。
+     * パッケージの層で検証済みの呼び出し側は None を渡す。
      */
-    [[nodiscard]] CookedTextureParseResult ParseCookedTexture(AssetBlob sourceBlob, bool bMaterializeRowMajor = true);
+    [[nodiscard]] CookedTextureParseResult ParseCookedTexture(AssetBlob sourceBlob,
+                                                           bool bMaterializeRowMajor = true,
+                                                           AssetVerifyMode verifyMode = AssetVerifyMode::Full);
 
     /**
      * @brief .nvtex の先頭のバイト列（少なくとも 112 バイト）から、メタデータ（ヘッダ・ミップ表・タイルの表）の
