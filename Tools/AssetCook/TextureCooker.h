@@ -39,6 +39,9 @@ namespace NorvesLib::Tools::AssetCook
     [[nodiscard]] const char *GetTextureUsageName(TextureUsage usage) noexcept;
     // マニフェストの format 欄に書く名前(例: nvtex.v0.2.bc7.srgb)。
     [[nodiscard]] const char *GetTextureUsageManifestFormat(TextureUsage usage) noexcept;
+    // マニフェストの形式名に対応する用途を返す。未対応なら outUsage は変更しない。
+    [[nodiscard]] bool TryGetTextureUsageFromManifestFormat(Core::Container::AnsiStringView format,
+                                                            TextureUsage& outUsage) noexcept;
 
     struct TextureSourceImage
     {
@@ -77,6 +80,11 @@ namespace NorvesLib::Tools::AssetCook
                                            const TextureUsageCookParams &params,
                                            TextureCookResult &outResult,
                                            ErrorString &error);
+
+    // 詰めた RGBA8 を用途に応じて NVTEX v0.2 に焼く。Orm は詰め済み、Height16 は受け付けない。
+    [[nodiscard]] bool CookRgba8ForUsage(Core::Container::Span<const uint8_t> pixels, uint32_t width, uint32_t height,
+                                         const TextureUsageCookParams& params, TextureCookResult& out,
+                                         Core::Container::AnsiString& error);
 
     struct DecodedTextureRgba8
     {
