@@ -10087,3 +10087,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: .harness/runs/20261105-152759/verify-G8-GR76-RESET-LIFETIME.txt（verify の 2 行: Debug の Game・GameModeStateMachineTest・RenderResourcesDomainContractTest のビルド EXIT_CODE 0、ctest の 4 件 GameModeRegistryTest・GameModeStateMachineTest・SubRoutineTest・GameModeScopeLeakTest が 100% Passed。ps1 の構文検査 PARSE_OK）。
 - Notes: ソークのベースラインは 1 回目のリセットの後（キャッシュが温まった後）。最初の Enter は sample=cold で出すだけ。最初の Enter ではセーブを読まない（前の起動の自動保存で既存のスモークの progression_preloaded を起こさないため）。
 - Notes: `SaveService::Update` は `OnUpdate`（PreUpdate）で `false` を渡して呼ぶ。状態機械の遷移は PreSimulation の Update の先頭で同期に適用されるので、その時点で遷移の途中ではない。死亡からのリセットは `FlushAndWait` で保存の完了を待ってから RequestReset する。
+- U1 静的な AABB の木（StaticAabbTree）を新設し、CMake に足す: 着地(直し 0 回)
