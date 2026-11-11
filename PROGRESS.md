@@ -10119,3 +10119,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 モデルの画像を無圧縮のまま残す取り込みの指定を足す: 着地(直し 1 回)
 - U3 v1 の材質の経路と取り込みの報告を新しい形式にする: 着地(直し 1 回)
 - U4 旧の nvmesh.v0 の経路の形式を変え、occlusion と metallicRoughness を 1 枚の ORM に詰める: 着地(直し 1 回)
+- U8 レビュー済みの試験と fixture の差分をこの枠（CRLF の取り出し）で当て直し、タスクの verify を回す: 着地(直し 1 回)

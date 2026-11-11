@@ -1,9 +1,13 @@
 ﻿#include "Asset/CookedTextureFormat.h"
+#include "BlockCompressor.h"
 #include "Container/VariableArray.h"
+#include "MaterialImport.h"
+#include "TextureCooker.h"
 
 #include <algorithm>
 #include <cassert>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <cstdlib>
 #include <filesystem>
@@ -33,6 +37,7 @@ using namespace NorvesLib::Core::Asset::CookedTextureFormatV0;
 using NorvesLib::Core::Container::Span;
 using NorvesLib::Core::Container::VariableArray;
 using ByteArray = VariableArray<uint8_t>;
+namespace AssetCook = NorvesLib::Tools::AssetCook;
 
 namespace
 {
@@ -1302,6 +1307,120 @@ int main()
         assert(reader.ReadRange(request, 0, 0).Status == AssetReadStatus::InvalidRequest);
 
         std::filesystem::remove_all(root);
+    }
+
+    {
+        // 交互の単位法線を焼き、BC5 の往復とミップの再正規化を確かめる。
+        constexpr uint32_t width = 16;
+        constexpr uint32_t height = 16;
+        ByteArray pixels(width * height * 4, 255);
+        for (uint32_t y = 0; y < height; ++y)
+        {
+            for (uint32_t x = 0; x < width; ++x)
+            {
+                const size_t offset = (static_cast<size_t>(y) * width + x) * 4;
+                const bool bAlongX = ((x + y) & 1u) == 0;
+                pixels[offset] = bAlongX ? 255 : 128;
+                pixels[offset + 1] = 128;
+                pixels[offset + 2] = bAlongX ? 128 : 255;
+            }
+        }
+
+        AssetCook::TextureUsageCookParams params;
+        params.Usage = AssetCook::TextureUsage::Normal;
+        params.ThreadCount = 1;
+        AssetCook::TextureCookResult cooked;
+        AssetCook::ErrorString error;
+        assert(AssetCook::CookRgba8ForUsage(Span<const uint8_t>(pixels.data(), pixels.size()), width, height,
+                                            params, cooked, error));
+        const CookedTextureParseResult parsed = ParseCookedTexture(MakeBlob(cooked.NvtexBytes));
+        assert(parsed.Succeeded());
+        assert(parsed.Texture.VersionMinor == VersionMinorTiled && parsed.Texture.bTiled);
+        assert(parsed.Texture.PixelFormat == CookedTexturePixelFormat::BC5);
+        assert(parsed.Texture.ColorSpace == CookedTextureColorSpace::Linear);
+        assert(parsed.Texture.MipCount == 5 && parsed.Texture.Mips.size() == 5);
+        for (uint32_t mip = 0; mip < 5; ++mip)
+        {
+            assert(parsed.Texture.Mips[mip].Width == (width >> mip));
+            assert(parsed.Texture.Mips[mip].Height == (height >> mip));
+        }
+
+        const Span<const uint8_t> mip0 = parsed.Texture.GetMipBytes(0);
+        ByteArray decoded;
+        assert(AssetCook::DecompressToRGBA8(mip0.data(), mip0.size(), width, height,
+                                            AssetCook::BlockFormat::BC5, decoded, error));
+        assert(decoded.size() == pixels.size());
+        for (size_t offset = 0; offset < pixels.size(); offset += 4)
+        {
+            assert(std::abs(static_cast<int>(decoded[offset]) - static_cast<int>(pixels[offset])) <= 4);
+            assert(std::abs(static_cast<int>(decoded[offset + 1]) - static_cast<int>(pixels[offset + 1])) <= 4);
+        }
+
+        const Span<const uint8_t> mip1 = parsed.Texture.GetMipBytes(1);
+        assert(AssetCook::DecompressToRGBA8(mip1.data(), mip1.size(), width / 2, height / 2,
+                                            AssetCook::BlockFormat::BC5, decoded, error));
+        assert(decoded.size() == (width / 2) * (height / 2) * 4);
+        // 平均した (0.5, 0, 0.5) を正規化すると x と z は約 0.707 になる。
+        assert(std::abs(static_cast<int>(decoded[0]) - 218) <= 4);
+        assert(std::abs(static_cast<int>(decoded[1]) - 128) <= 4);
+        const float x = static_cast<float>(decoded[0]) * (2.0f / 255.0f) - 1.0f;
+        const float y = static_cast<float>(decoded[1]) * (2.0f / 255.0f) - 1.0f;
+        assert(x * x + y * y <= 1.0f);
+        const float z = std::sqrt(1.0f - x * x - y * y);
+        assert(std::fabs(z - 0.7071f) < 0.04f);
+        assert(std::fabs(std::sqrt(x * x + y * y + z * z) - 1.0f) < 0.01f);
+    }
+
+    {
+        // 別画像の AO・粗さ・金属度を係数なしで R・G・B に詰め、BC7 の復号後も照合する。
+        constexpr uint32_t width = 8;
+        constexpr uint32_t height = 8;
+        ByteArray occlusion(width * height * 4, 0);
+        ByteArray metallicRoughness(width * height * 4, 0);
+        for (size_t offset = 0; offset < occlusion.size(); offset += 4)
+        {
+            occlusion[offset] = 64;
+            occlusion[offset + 1] = 8;
+            occlusion[offset + 2] = 16;
+            metallicRoughness[offset + 1] = 128;
+            metallicRoughness[offset + 2] = 192;
+        }
+        ByteArray packed;
+        uint32_t packedWidth = 0;
+        uint32_t packedHeight = 0;
+        AssetCook::ErrorString error;
+        assert(AssetCook::PackGltfOrmRgba8({true, width, height, occlusion},
+                                           {true, width, height, metallicRoughness},
+                                           packed, packedWidth, packedHeight, error));
+        assert(packedWidth == width && packedHeight == height && packed.size() == occlusion.size());
+        for (size_t offset = 0; offset < packed.size(); offset += 4)
+        {
+            assert(packed[offset] == 64 && packed[offset + 1] == 128 && packed[offset + 2] == 192 &&
+                   packed[offset + 3] == 255);
+        }
+
+        AssetCook::TextureUsageCookParams params;
+        params.Usage = AssetCook::TextureUsage::Orm;
+        params.ThreadCount = 1;
+        AssetCook::TextureCookResult cooked;
+        assert(AssetCook::CookRgba8ForUsage(Span<const uint8_t>(packed.data(), packed.size()), width, height,
+                                            params, cooked, error));
+        const CookedTextureParseResult parsed = ParseCookedTexture(MakeBlob(cooked.NvtexBytes));
+        assert(parsed.Succeeded());
+        assert(parsed.Texture.VersionMinor == VersionMinorTiled && parsed.Texture.bTiled);
+        assert(parsed.Texture.PixelFormat == CookedTexturePixelFormat::BC7);
+        assert(parsed.Texture.ColorSpace == CookedTextureColorSpace::Linear);
+        const Span<const uint8_t> mip0 = parsed.Texture.GetMipBytes(0);
+        ByteArray decoded;
+        assert(AssetCook::DecompressToRGBA8(mip0.data(), mip0.size(), width, height,
+                                            AssetCook::BlockFormat::BC7, decoded, error));
+        assert(decoded.size() == packed.size());
+        for (size_t offset = 0; offset < decoded.size(); offset += 4)
+        {
+            assert(std::abs(static_cast<int>(decoded[offset]) - 64) <= 2);
+            assert(std::abs(static_cast<int>(decoded[offset + 1]) - 128) <= 2);
+            assert(std::abs(static_cast<int>(decoded[offset + 2]) - 192) <= 2);
+        }
     }
 
     std::cout << "CookedTextureTest passed\n";

@@ -84,7 +84,7 @@ $textures = @()
 for ($i=0; $i -lt 3; ++$i) {
     $logical = "Models/embedded_tri.glb.img$i.png"
     $entry = @($assets | Where-Object { $_.logical_path -eq $logical })
-    $format = if ($i -eq 0) { 'nvtex.v0.rgba8.srgb' } else { 'nvtex.v0.rgba8.linear' }
+    $format = @('nvtex.v0.2.bc7.srgb', 'nvtex.v0.2.bc5.linear', 'nvtex.v0.2.bc7.linear')[$i]
     if ($entry.Count -ne 1 -or $entry[0].kind -ne 'texture' -or $entry[0].variant -ne 'default' -or
         $entry[0].format -ne $format -or $entry[0].entry_type -ne 'Tex0') { throw "invalid texture $i" }
     if (-not [IO.File]::Exists((Join-Path $Root $entry[0].cooked_package))) { throw "missing texture package $i" }
@@ -149,6 +149,73 @@ if(NOT duplicate_before STREQUAL duplicate_after)
     message(FATAL_ERROR "duplicate manifest was modified")
 endif()
 file(WRITE "${MANIFEST}" "${good_manifest}")
+
+# 分離した ORM の統合と、明示した RGBA8 出力を独立した出力先で検査する。
+set(EXTRA_VERIFY_SCRIPT "${RUN_DIR}/verify-extra.ps1")
+file(WRITE "${EXTRA_VERIFY_SCRIPT}" [=[param([string]$Manifest,[string]$Root,[string]$Mode,[string]$Log)
+$ErrorActionPreference = 'Stop'
+$assets = @((Get-Content -LiteralPath $Manifest -Raw | ConvertFrom-Json).assets)
+if ($Mode -eq 'split') {
+    $modelLogical = 'Models/embedded_orm_split.glb'
+    $expected = @(
+        @{ logical='Models/embedded_orm_split.glb.img0.png'; format='nvtex.v0.2.bc7.srgb'; package='Cooked/model.nvpkg.img0.nvpkg'; source='png' }
+        @{ logical='Models/embedded_orm_split.glb.orm1_2.rgba8'; format='nvtex.v0.2.bc7.linear'; package='Cooked/model.nvpkg.img9223372041149743106.nvpkg'; source='rgba8' }
+    )
+} elseif ($Mode -eq 'rgba') {
+    $modelLogical = 'Models/embedded_tri.glb'
+    $expected = @(
+        @{ logical='Models/embedded_tri.glb.img0.png'; format='nvtex.v0.rgba8.srgb'; package='Cooked/model.nvpkg.img0.nvpkg' }
+        @{ logical='Models/embedded_tri.glb.img1.png'; format='nvtex.v0.rgba8.linear'; package='Cooked/model.nvpkg.img1.nvpkg' }
+        @{ logical='Models/embedded_tri.glb.img2.png'; format='nvtex.v0.rgba8.linear'; package='Cooked/model.nvpkg.img2.nvpkg' }
+    )
+} else { throw 'unknown verification mode' }
+if ($assets.Count -ne ($expected.Count + 1)) { throw 'unexpected asset count' }
+$model = @($assets | Where-Object { $_.logical_path -eq $modelLogical -and $_.kind -eq 'model' })
+if ($model.Count -ne 1 -or $model[0].cooked_package -ne 'Cooked/model.nvpkg' -or
+    -not [IO.File]::Exists((Join-Path $Root $model[0].cooked_package))) { throw 'missing model package' }
+$packages = @(Get-ChildItem -LiteralPath (Join-Path $Root 'Cooked') -Filter 'model.nvpkg.img*.nvpkg' -File)
+if ($packages.Count -ne $expected.Count) { throw 'unexpected texture package count' }
+if ($Mode -eq 'split') {
+    $lines = @(Get-Content -LiteralPath $Log | Where-Object { $_ -like 'AssetCook model texture *' })
+    if ($lines.Count -ne $expected.Count) { throw 'unexpected texture report count' }
+}
+foreach ($item in $expected) {
+    $entry = @($assets | Where-Object { $_.logical_path -eq $item.logical })
+    if ($entry.Count -ne 1 -or $entry[0].kind -ne 'texture' -or $entry[0].variant -ne 'default' -or
+        $entry[0].format -ne $item.format -or $entry[0].entry_type -ne 'Tex0' -or
+        $entry[0].cooked_package -ne $item.package -or
+        -not [IO.File]::Exists((Join-Path $Root $item.package))) { throw "invalid texture $($item.logical)" }
+    if ($Mode -eq 'split') {
+        $pattern = '^AssetCook model texture logical="' + [regex]::Escape($item.logical) + '" source=' + $item.source +
+            ' source_size=8x8 format=' + [regex]::Escape($item.format) + ' cooked_bytes=[1-9][0-9]*$'
+        if (@($lines | Where-Object { $_ -match $pattern }).Count -ne 1) { throw "invalid texture report $($item.logical)" }
+    }
+}
+Write-Output "AssetCookGlbSmoke extra PASS: $Mode"
+]=])
+function(cook_extra mode fixture logical)
+    set(case_dir "${RUN_DIR}/${mode}")
+    file(MAKE_DIRECTORY "${case_dir}/Cooked")
+    execute_process(COMMAND "${ASSET_COOK_EXE}"
+        --input "${FIXTURE_DIR}/${fixture}" --out "${case_dir}/Cooked/model.nvpkg"
+        --manifest "${case_dir}/manifest.json" --logical "${logical}" --kind model --entry "__mesh__"
+        --entry-type Msh0 --format "nvmesh.v0.mesh3d.pnt.u32.clustered" --variant default ${ARGN}
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "追加 GLB の cook に失敗: ${result}\n${output}\n${error}")
+    endif()
+    file(WRITE "${case_dir}/cook.log" "${output}")
+    execute_process(COMMAND powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass
+        -File "${EXTRA_VERIFY_SCRIPT}" -Manifest "${case_dir}/manifest.json" -Root "${case_dir}"
+        -Mode "${mode}" -Log "${case_dir}/cook.log"
+        RESULT_VARIABLE verify_result OUTPUT_VARIABLE verify_output ERROR_VARIABLE verify_error)
+    if(NOT verify_result EQUAL 0)
+        message(FATAL_ERROR "追加 GLB の検証に失敗: ${verify_output}\n${verify_error}")
+    endif()
+    message(STATUS "${verify_output}")
+endfunction()
+cook_extra(split "embedded_orm_split.glb" "Models/embedded_orm_split.glb")
+cook_extra(rgba "embedded_tri.glb" "Models/embedded_tri.glb" --model-textures=rgba8)
 
 if(WIN32)
     # どちらも未作成でも、派生textureとmanifestの大小文字aliasを拒否する。

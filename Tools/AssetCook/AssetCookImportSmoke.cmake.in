@@ -41,6 +41,26 @@ function(save_output)
     set(saved_manifest "${value}" PARENT_SCOPE)
 endfunction()
 cook_import(TRUE "")
+# 既定の画像形式が用途ごとの BC であることを、論理パスごとに確認する。
+set(FORMAT_VERIFY_SCRIPT "${RUN_DIR}/verify-formats.ps1")
+file(WRITE "${FORMAT_VERIFY_SCRIPT}" [=[param([string]$Manifest,[string]$Root)
+$ErrorActionPreference = 'Stop'
+$textures = @((Get-Content -LiteralPath $Manifest -Raw | ConvertFrom-Json).assets | Where-Object { $_.kind -eq 'texture' })
+if ($textures.Count -ne 3) { throw 'expected three textures' }
+$formats = @('nvtex.v0.2.bc7.srgb', 'nvtex.v0.2.bc5.linear', 'nvtex.v0.2.bc7.linear')
+for ($i = 0; $i -lt 3; ++$i) {
+    $logical = "Models/import.glb.img$i.png"
+    $entry = @($textures | Where-Object { $_.logical_path -eq $logical })
+    if ($entry.Count -ne 1 -or $entry[0].format -ne $formats[$i] -or
+        -not [IO.File]::Exists((Join-Path $Root $entry[0].cooked_package))) { throw "invalid texture $i" }
+}
+]=])
+execute_process(COMMAND powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass
+    -File "${FORMAT_VERIFY_SCRIPT}" -Manifest "${MANIFEST}" -Root "${RUN_DIR}"
+    RESULT_VARIABLE format_result OUTPUT_VARIABLE format_output ERROR_VARIABLE format_error)
+if(NOT format_result EQUAL 0)
+    message(FATAL_ERROR "画像形式の検証に失敗: ${format_output}\n${format_error}")
+endif()
 save_output()
 set(baseline_package "${saved_package}")
 set(baseline_manifest "${saved_manifest}")
@@ -107,6 +127,10 @@ foreach(path IN LISTS tracked_files)
         message(FATAL_ERROR "skip rewrote ${path}")
     endif()
 endforeach()
+# 符号化の変更を再 cook の条件に含め、同じ指定の再実行だけを skip する。
+expect_skip(FALSE --model-textures=rgba8)
+expect_skip(TRUE --model-textures=rgba8)
+expect_skip(FALSE)
 file(WRITE "${SIDECAR}" "{ \"meta\":{\"note\":\"only formatting\"},\"units\":{\"scale\":2},\"version\":1 }")
 expect_skip(TRUE)
 file(WRITE "${SIDECAR}" "{\"version\":1,\"units\":{\"scale\":3}}")
