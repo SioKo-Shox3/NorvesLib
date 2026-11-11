@@ -8,6 +8,7 @@
 #include "Rendering/FrameCaptureTypes.h"
 #include "Rendering/RTGIContract.h"
 #include "Rendering/GrassFieldRenderData.h"
+#include "Rendering/WorldFieldTypes.h"
 #include "Rendering/PointShadowSnapshot.h"
 #include "Debug/Stats.h"
 #include "Container/Containers.h"
@@ -282,6 +283,9 @@ namespace NorvesLib::Core::Rendering
         /** @brief 決定的な撮影（--capture-deterministic）のフレームか。経過時間は 1/60 秒の固定刻み。 */
         bool bDeterministicCapture = false;
 
+        /** @brief 試験だけで使う頂点アニメの正弦の揺れを許可する。 */
+        bool bVertexAnimationTestDisplacement = false;
+
         /** @brief 決定的な撮影のエポックの最初のフレームか。時間的な状態を捨てて数え直す合図。 */
         bool bTemporalEpochStart = false;
 
@@ -381,6 +385,9 @@ namespace NorvesLib::Core::Rendering
          */
         Container::TSharedPtr<const GrassFieldRenderData> GrassField;
 
+        /** @brief 最大32件の値の配列。SceneRevision に入れない（毎フレーム変わり RTGI の履歴を捨てるため）。 */
+        Container::VariableArray<WorldFieldInteractor> WorldFieldInteractors;
+
         Container::VariableArray<GPUSceneInstanceData> InstanceData;
 
         /** @brief デバッグライン頂点スナップショット（GameThreadで生成、RenderThreadで読み取り専用） */
@@ -431,6 +438,7 @@ namespace NorvesLib::Core::Rendering
             DeltaTime = 0.0f;
             TotalTime = 0.0;
             bDeterministicCapture = false;
+            bVertexAnimationTestDisplacement = false;
             bTemporalEpochStart = false;
             EpochFrameIndex = 0;
             bRTGIEnabled = true;
@@ -455,6 +463,7 @@ namespace NorvesLib::Core::Rendering
             OpaqueCommandRange = CommandRange{};
             SkinnedMeshFrameLeases.clear();
             GrassField.reset();
+            WorldFieldInteractors.clear();
             TransparentCommandRange = CommandRange{};
             InstanceData.clear();
             DebugLineVertices.clear();
@@ -598,7 +607,8 @@ namespace NorvesLib::Core::Rendering
                     std::memcmp(proxy.WorldTransform.values, data.World, sizeof(data.World)) != 0 ||
                     std::memcmp(proxy.PreviousWorldTransform.values, data.PreviousWorld,
                                 sizeof(data.PreviousWorld)) != 0 ||
-                    std::memcmp(proxy.CustomData, data.CustomData, sizeof(data.CustomData)) != 0)
+                    std::memcmp(proxy.CustomData, data.CustomData, sizeof(data.CustomData)) != 0 ||
+                    std::memcmp(proxy.ShadingParams, data.ShadingParams, sizeof(data.ShadingParams)) != 0)
                 {
                     continue;
                 }
