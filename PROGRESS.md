@@ -10132,3 +10132,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 AssetPackageStore と AssetSystem の読み込みの一本化(OpenCookedEntry): 着地(直し 1 回)
 - U5 TextureAssetLoader の重複した流れを OpenCookedEntry へ移す: 着地(直し 0 回)
 - U6 検証の方針の試験と新旧の経路の同値性の試験、タスクの verify: 着地(直し 0 回)
+- G12-GR111-PACKAGE-READ: 6 単位は着地済み。verify はビルドが通り、ctest は 14 本のうち ModelResourcesAssetCookSmoke だけが落ちる(「exactly three GPU buffers must be created」。be18928f で頂点・インデックス・クラスタが共有のジオメトリのプールへ移った後の古い期待で、この項目の変更の前からある)。試験の直しは BUILD-HEALTH-1109 の 41c1c20b にあり統合ブランチへ未着地なので、after に足して待つ。統合されたら統合ブランチを取り込み、verify の 2 行を回し直して done にする。
