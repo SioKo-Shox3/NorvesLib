@@ -10615,3 +10615,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G12-GR108-POSE-PARALLEL): modifier の付いた Animator と、PoseFinalize に居る他の型（QuadrupedLocomotion・CharacterBody など）は区間を切るので、足の IK などを持つキャラクターが並ぶ場面では並列の効きが小さい。
 - Notes(G12-GR108-POSE-PARALLEL): 起動引数の解釈は paths の外の `Game/GameApplicationHandler.h`・`.cpp` に足した（sandbox へ値を渡す既存の経路がそこだけのため）。ロガーの非同期の待ち行列は複数のスレッドから同時に書く前提ではないので、ワーカーで走る経路（`AnimGraphInstance::Evaluate`・`SkeletalPoseBuilder::Sample`/`BuildPose`。今はログ無し）にログを足さない。
 - U7 verify のビルド行で JobParallelForTest の実行ファイルも作られるようにし、タスクの verify を回し直す: 着地(直し 0 回)
+- Done(G12-GR108-POSE-PARALLEL 反復 1 の差し戻し): verify の ctest の `JobParallelForTest` の実行ファイル（`JobSystemShutdownTest` の束）を verify のビルド行が作らず、新しい枠の build で Not Run になっていた。`Test/Core/Rendering/CMakeLists.txt` で `SkeletalAnimationSamplingTest` を `JobSystemShutdownTest` に依存させ、verify のビルド行で必ず作られるようにした。
+- 証拠(G12-GR108-POSE-PARALLEL 反復 1): `.harness/runs/20261112-033212/verify-G12-GR108-POSE-PARALLEL-U7.txt`（古い `JobSystemShutdownTest.exe`・`.pdb` を消してから verify のビルド行が終了コード 0 で exe を作り直し、verify の ctest 6 本が 100% tests passed, 0 tests failed out of 6・終了コード 0、numstat の 2 通りが +3/-0 で一致）。
+- Next(G12-GR108-POSE-PARALLEL): ランナーの評価者の反証（ジョブ・Object の寿命の危険地帯）。並列の既定（有効・閾値・grain）は G12-GR108-PERF-CHECK の計測で決める。撮影・計測の確かめは回さない決まり。
