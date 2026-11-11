@@ -10155,3 +10155,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 閾値（法線 1e-3・重み 1e-3・UV 1024²）は仮の値。企画で決まったら `ModelAnalysis.h` の定数と `AssetCookWorkflow.md` を直す。
 - Notes: `missing_textures` は nvmesh の行だけ（skeletal の材質の枠はテクスチャの論理パスを持たないので null）。外部画像のファイルそのものが無いときは依存の収集で cook が失敗するので、出るのは「source にはあるが spec で cook されず manifest にも無い」画像。rig split の skinmesh の再 parse と lost weight の再 decode は `RigSingleCook.cpp` の profile・limits（StaticRootFrame256・256 関節）を写しており、共有の関数は無い。cook した skeletal の行は報告のために decode をもう 1 回行う（Strict の行は結果が 0 と決まっているので省ける）。
 - Notes: 要起票: rig split の profile と limits を cook と報告で共有する関数にする（今は `TextureAssetSetCook.cpp`・`CookOutputPackage.cpp` に値を写している）。
+
+## 2026-11-12 G2-GR96-MODEL-ANALYSIS（run 20261112-075910 の反復 1、完了）
+
+- Done: 実装は 11 月 5 日のコミット（cc1afdf6〜1a21d2fb）のまま。枠の再検証で verify の build（CookedMeshTest・AssetCook、終了コード 0）と ctest 9 本（全部 Passed、終了コード 0）が通った（`.harness/runs/20261112-075910/verify-build.txt`・`verify-ctest.txt`）。
+- Next: なし（閾値の仮の値の扱いは上の節の Next のとおり）。
+- Notes: 前回の再検証の失敗は CMake の再構成の途中で外から終了された（0x40010004）もので、コードの誤りではなかった。
