@@ -10774,3 +10774,21 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/runs/20261112-070251/verify-G12-GR108-ASYNC-JOBS-last-unit.txt`（最後の単位の確かめの写し。着地した a4a46e48 と同じ中身の作業ツリーで、verify のビルドの行が exit 0、verify の ctest が 100% tests passed, 0 tests failed out of 4（FrameAsyncQueueTest・JobSystemShutdownTest・JobParallelForTest・JobSystemIdleCpuTest）・exit 0、EntityTreeTest の束のビルドが exit 0 で World・ECS の 21 本が Passed、FrameAsyncQueueTest の 20 回の反復がすべて Passed。numstat の 2 通りが一致）
 - Next: ランナーの評価者の反証（ジョブ・Object の寿命の危険地帯）。経路探索（GR21・GR22、G13）がこの口に載る
 - Notes: 同じ World の中で Component を別の Entity へ付け替えても `InvalidateTickComponent` を通るので、その Component の要求は取り消される。破棄予約から回収までの間（段 LateTick の回収の後に印を付けたもの）に完了した要求は、次の段 Tick の先頭で回収より先に配送されうる（その時点で Component はまだ生きている）。同時の数の既定 4 はロードマップの例の値で実測ではない。見た目は変わらないので人が見る所は無い。撮影・計測の確かめは回さない決まり
+
+- U1 純関数 AnalyzeModelGeometry と ModelAnalysisTest: 着地(直し 0 回)
+- U2 cooked package から解析して報告の行に載せる: 着地(直し 0 回)
+- U3 asset-set の後処理で欠けたテクスチャと cook 時だけの重み損失を埋める: 着地(直し 1 回)
+- U4 fixture の一括 cook 試験・文書・タスクの verify: 着地(直し 1 回)
+
+## G2-GR96-MODEL-ANALYSIS（2026-11-05）
+
+- Done: `--asset-set`（spec v2）の `cook_report.json` の各行に `anomalies`（法線の異常・面積 0・UV の範囲外・UV の被覆と重なり率・重みの合計の異常・影響 0・8bit 量子化の最大誤差・縮約で失った重みの合計と最大）と `missing_textures` を出す。数は cooked の package から純関数 `AnalyzeModelGeometry`（`Tools/AssetCook/ModelAnalysis.{h,cpp}`）で求めるので、cooked と skipped の行で同じになる。縮約で失った重みは cook した skeletal の行だけ（Strict は定義上 0、skipped は null）。異常は警告で終了コードは変えない。試験は `ModelAnalysisTest`（literal の配列）と `TextureManagedCliTest` の `ModelAnalysisBatch`（小さな glTF を 2 回 cook）。verify の build と 9 本の ctest は通過（`.harness/runs/20261105-205859/verify-G2-GR96-MODEL-ANALYSIS-U4.txt`）。
+- Next: 閾値（法線 1e-3・重み 1e-3・UV 1024²）は仮の値。企画で決まったら `ModelAnalysis.h` の定数と `AssetCookWorkflow.md` を直す。
+- Notes: `missing_textures` は nvmesh の行だけ（skeletal の材質の枠はテクスチャの論理パスを持たないので null）。外部画像のファイルそのものが無いときは依存の収集で cook が失敗するので、出るのは「source にはあるが spec で cook されず manifest にも無い」画像。rig split の skinmesh の再 parse と lost weight の再 decode は `RigSingleCook.cpp` の profile・limits（StaticRootFrame256・256 関節）を写しており、共有の関数は無い。cook した skeletal の行は報告のために decode をもう 1 回行う（Strict の行は結果が 0 と決まっているので省ける）。
+- Notes: 要起票: rig split の profile と limits を cook と報告で共有する関数にする（今は `TextureAssetSetCook.cpp`・`CookOutputPackage.cpp` に値を写している）。
+
+## 2026-11-12 G2-GR96-MODEL-ANALYSIS（run 20261112-075910 の反復 1、完了）
+
+- Done: 実装は 11 月 5 日のコミット（cc1afdf6〜1a21d2fb）のまま。枠の再検証で verify の build（CookedMeshTest・AssetCook、終了コード 0）と ctest 9 本（全部 Passed、終了コード 0）が通った（`.harness/runs/20261112-075910/verify-build.txt`・`verify-ctest.txt`）。
+- Next: なし（閾値の仮の値の扱いは上の節の Next のとおり）。
+- Notes: 前回の再検証の失敗は CMake の再構成の途中で外から終了された（0x40010004）もので、コードの誤りではなかった。
