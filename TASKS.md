@@ -6230,7 +6230,7 @@
 - notes: ロードマップ 1946・1958 行、要件 `#### GR65` の設計案と受け入れ確認。ロードマップの「784B → 832B」は古く、今の `GPULightingParams` は 944 バイトなので、差分の +48 バイトを割り当て表に登録する形で書いた（「段階をまたぐ注意」4422・4470 行）。G11 の GR54 が IBL を GPU で混ぜるときは E_avg も同じ重みで線形に混ぜる、と `Docs/Architecture/RenderingFlow.md` に書く（4470 行。G11 の項目への申し送り）。シェーディングモデルの ID・GBuffer の符号化・PaleFlat の書き込み時の粗さ 1・金属度 0 は G5-GR26-GBUFFER-CONTRACT・G5-GR26-MATERIAL-PARAMS・G5-GR26-LIGHTING-MODELS が入れるので、ここは値と式だけ（要件の「足りないもの」のうち GR26 の分は G5）。選定課題 G10-S6（PaleFlat の見えの既定と適用範囲）は推奨どおり決めた: 6 つの値は `PaleFlatParameters` で変えられる形にし、既定は仮（色は提案の #E3E5DF。WrapMin などは要件の設計案の初期値）。濡れ（GR53）は PaleFlat に掛けない（安全側）。夕方・曇天・夜の許容は決めず、確認用の場面 の撮影の値を `PaleFlatAcceptance.md` に並べ、決めるのは作者。理由: 出所が企画で未定の提案『色と明度のルール』で、見ながら決めるのは作者（ロードマップの選定課題一覧の G10-S6）。G10 の中では `gbuffer.frag`・GBufferPass・`lighting.frag` を共有する GR65・GR64・GR60 を直列にする（ロードマップ 1977 行）ので、G10-GR64-GHOST-RENDER と G10-GR60-DISSOLVE はこの後。危険地帯（lighting.frag・GBuffer・GPULightingParams）なので評価者を通す。DefaultLit の画素は変えないので起動画面（絶対規則 7）は golden で守る。やらないこと: パストレーサーの PaleFlat（ロードマップの非ゴール）、校正の撮影（確認用の場面）。
 
 ## G10-GR64-GHOST-RENDER: スキンに不透明度を持たせ、アルファハッシュと TAA で半透明の残像として GBuffer へ描き、影は落とさない
-- status: todo
+- status: done
 - after: G5-GR27-MASKED-GBUFFER, G10-GR65-PALEFLAT, G5-GR27-MASKED-SHADOW, G5-GR30-VERTEX-ANIM-VELOCITY, G5-GR30-REACTIVE, G5-GR30-THIN-SPECULAR-AA
 - gr: GR64
 - needs-gr: GR27, GR30
