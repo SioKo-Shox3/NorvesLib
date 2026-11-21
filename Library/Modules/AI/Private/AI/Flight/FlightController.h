@@ -51,6 +51,7 @@ namespace NorvesLib::Modules::AI::Flight
         float WanderAltitude = 0.0f; // 地面から測る徘徊の目標高度（m）
         uint32_t WanderRng = 0;      // 高度の徘徊に使う個体ごとの乱数状態
         bool bInitialized = false;
+        Math::Vector3 LandingPerchPosition; // 着陸中に追っている、地形に合わせた止まり木の位置
     };
 
     struct FlightProbeHit
@@ -111,6 +112,9 @@ namespace NorvesLib::Modules::AI::Flight
     };
 
     /// 1 固定歩を積分する。未初期化または無効な刻みなら状態を保存し、速度 0 の結果を返す。
+    /// 止まり木からは離陸・移動の要求で上昇し、最低巡航高度で巡航へ移る。止まり木への接近後は
+    /// 真上から降り、到着半径内で掃引が通れば静止する。着陸を中断したときは高度に応じて
+    /// 上昇または巡航を再開する。モードの遷移は各歩で最大 1 回とする。
     /// 障害物の問い合わせを省くときは probe に nullptr を渡す。
     FlightStepResult StepFlight(FlightState& state, const FlightParams& params, const Math::Vector3& desiredVelocity,
                                 const FlightCommand& command, const INavTerrainSource& terrain,
