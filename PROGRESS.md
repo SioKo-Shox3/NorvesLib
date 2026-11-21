@@ -13020,3 +13020,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 FocusController(Manual・TrackEntity・TrackPoint・TrackSocket・Raycast、臨界減衰とラック): 着地(直し 0 回)
 - U2 BlendCameraProxy(位置・姿勢・焦点距離・ピント・絞り・露出・フレーミングの補間): 着地(直し 1 回)
 - U6 CameraDirector とモジュールからの取得口: 着地(直し 0 回)
+- U7 Game の結線(登録・OnLateUpdate の Commit・2 モードの SubmitGameCamera): 着地(直し 0 回)

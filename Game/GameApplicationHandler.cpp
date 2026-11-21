@@ -81,6 +81,8 @@
 #include "Audio/AudioGameModeOwner.h"
 #include "Audio/IAudioModule.h"
 #endif
+#include "Cinematic/CameraDirector.h"
+#include "Cinematic/ICinematicModule.h"
 
 // モジュールシステム第2段 B-i: --imgui ゲートで ImGui モジュールを登録する。
 // 別 static lib(NorvesModule_ImGui)の自由関数を明示参照し、Core 在駐の ModuleRegistry
@@ -3604,6 +3606,16 @@ namespace Game
         }
 #endif
 
+        if (NorvesLib::Modules::Cinematic::RegisterCinematicModule(
+                NorvesLib::Core::Module::GetModuleRegistry()) == nullptr)
+        {
+            LOG_WARNING("CINEMATIC_MODULE register=failed");
+        }
+        else
+        {
+            LOG_INFO("CINEMATIC_MODULE register=ok");
+        }
+
         // 第2段 B-i: --imgui 不変条件ゲート。値を取らない bare フラグの厳密一致を走査し、
         // NORVES_ENABLE_IMGUI ビルドで指定された場合のみ ImGui モジュールを登録する。
         // フラグ無し or OFF ビルドでは一切登録せず、overlay seam は完全 no-op を保つ。
@@ -5003,6 +5015,16 @@ namespace Game
     void GameApplicationHandler::OnLateUpdate(float deltaTime)
     {
         m_CameraLateUpdateSlot->Dispatch(deltaTime);
+
+        // 後段のカメラが提出したゲームカメラと演出のショットから、最終カメラをここで一度だけ確定する。
+        auto* engine = NorvesLib::Core::Engine::GEngine;
+        if (!engine) return;
+        if (auto* cinematic = NorvesLib::Modules::Cinematic::FindCinematicModule(NorvesLib::Core::Module::GetModuleRegistry()))
+        {
+            auto& director = cinematic->GetCameraDirector();
+            director.SetFocusContext({&engine->GetWorld(), &engine->GetSceneQuery()});
+            director.Commit(engine->GetTimeSystem().GetFrameTimes().Unscaled, engine->GetRenderWorld());
+        }
     }
 
     void GameApplicationHandler::OnPreRender()

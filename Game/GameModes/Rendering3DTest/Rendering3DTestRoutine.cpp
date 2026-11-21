@@ -11,6 +11,8 @@
 #include "Core/Public/Component/SpringArmComponent.h"
 #include "Core/Public/Component/TextComponent.h"
 #include "Core/Public/Debug/DebugConfig.h"
+#include "Cinematic/CameraDirector.h"
+#include "Cinematic/ICinematicModule.h"
 #include "Core/Public/Engine/Engine.h"
 #include "Core/Public/GameMode/GameModeScope.h"
 #include "Core/Public/Input/InputRouter.h"
@@ -3543,7 +3545,10 @@ namespace Game::GameModes
             }
             if (!cameraReady) return;
             ApplyStartupGrading(cameraProxy, state->bLensEffects, state->bLookLut);
-            renderWorld->SetMainCamera(cameraProxy);
+            if (auto* cinematic = NorvesLib::Modules::Cinematic::FindCinematicModule(NorvesLib::Core::Module::GetModuleRegistry()))
+                cinematic->GetCameraDirector().SubmitGameCamera(cameraProxy);
+            else
+                renderWorld->SetMainCamera(cameraProxy);
 #if NORVES_BUILD_DEVELOPMENT
             if (startupProbeData->m_StartupSkinnedProbeMaterialCount == 2u)
             {
