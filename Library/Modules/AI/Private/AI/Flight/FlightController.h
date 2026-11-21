@@ -67,7 +67,8 @@ namespace NorvesLib::Modules::AI::Flight
     {
     public:
         virtual ~IFlightObstacleProbe() = default;
-        /// 始点から単位方向へ球を掃引し、Hit のときだけ最初の当たりを outHit に返す。
+        /// 始点から単位方向へ球を掃引する。始点で触れて離れていく当たりを飛ばし、
+        /// Hit のときだけ、最初に動きを塞ぐ当たりを outHit に返す。
         virtual EFlightProbeResult SweepSphere(const Math::Vector3& origin, float radius, const Math::Vector3& direction,
                                                float maxDistance, FlightProbeHit& outHit) const = 0;
     };
