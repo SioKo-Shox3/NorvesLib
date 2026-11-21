@@ -14,8 +14,50 @@
 
 namespace NorvesLib::Core::Rendering
 {
-    /** @brief 散らすCoCの半径の上限（入力画像の画素）。gatherの探索範囲もこれで決まる。 */
+    /** @brief 被写界深度の品質。 */
+    enum class DepthOfFieldQuality : uint8_t
+    {
+        /** PT 参照との比較に使う全解像度の全探索。探索コストは半径の上限の 2 乗に比例する。 */
+        Reference,
+        /** 既定の品質。CoC の縮小、タイル最大値、Vogel 円板での収集、全解像度での合成の 4 パス。 */
+        Wide
+    };
+
+    /** @brief Wide で半解像度の各画素から集める標本数の既定値。 */
+    inline constexpr uint32_t DepthOfFieldWideDefaultSampleCount = 48u;
+    /** @brief タイルの一辺の長さ（半解像度の画素）。 */
+    inline constexpr uint32_t DepthOfFieldWideTileSize = 8u;
+
+    /** @brief カメラが割合を指定しないときの CoC 半径の上限（入力画像の画素）。 */
     inline constexpr float DepthOfFieldMaxCocRadiusPixels = 16.0f;
+
+    /** @brief Wide の標本数を 24、48、96 のうち最も近い値へ丸める。同距離なら小さい方を使う。 */
+    inline uint32_t SnapDepthOfFieldWideSampleCount(uint32_t count)
+    {
+        if (count <= 36u)
+        {
+            return 24u;
+        }
+        return count <= 72u ? 48u : 96u;
+    }
+
+    /** @brief 画像の高さに対する割合から、入力画像の画素単位で CoC 半径の上限を求める。 */
+    inline float ComputeDepthOfFieldMaxCocRadiusPixels(const CameraProxy& camera, uint32_t imageHeight)
+    {
+        const float fraction = camera.Cinematic.Bokeh.MaxCocRadiusFraction;
+        if (!std::isfinite(fraction) || fraction <= 0.0f || imageHeight == 0u)
+        {
+            return DepthOfFieldMaxCocRadiusPixels;
+        }
+        return std::fmax(std::fmin(fraction, 0.25f) * static_cast<float>(imageHeight), 0.5f);
+    }
+
+    /** @brief 絞り羽根が 3 枚未満なら円板を表す 0 を返す。 */
+    inline uint32_t ResolveDepthOfFieldBladeCount(const CameraProxy& camera)
+    {
+        const uint32_t count = camera.Cinematic.Bokeh.BladeCount;
+        return count >= 3u ? count : 0u;
+    }
 
     /**
      * @brief ラスタの被写界深度の薄レンズの値
@@ -83,7 +125,8 @@ namespace NorvesLib::Core::Rendering
     /**
      * @brief 深度からCoCを求め、前景と背景の2層のgatherでSceneColorをぼかすpass
      *
-     * 各画素のCoCの円板で散らした寄与を集め、中心へ届く標本のうち最も手前のCoCに近いものを前景、
+     * 品質は全解像度で全探索する Reference と、半解像度で標本を集める Wide（既定）を持つ。
+     * Reference では各画素のCoCの円板で散らした寄与を集め、中心へ届く標本のうち最も手前のCoCに近いものを前景、
      * 残りを背景に分ける。前景は散らした円板の被覆の和を不透明度として背景の上に重ね（前ボケの縁の
      * 半透明）、背景は正規化した平均で手前の面の後ろの穴を埋める。中心より奥の背景の広がりは中心のCoCまでに
      * 抑える（ピントの合った手前の物体へ奥のぼけが乗らない）。PTと同じ倍率の拡大はgatherの中で部分画素の
@@ -96,6 +139,16 @@ namespace NorvesLib::Core::Rendering
         ~DepthOfFieldPass() override;
 
         const char* GetName() const override { return "DepthOfFieldPass"; }
+
+        /** @brief 被写界深度の品質を設定する。 */
+        void SetQuality(DepthOfFieldQuality quality) { m_Quality = quality; }
+        /** @brief 設定された品質を返す。 */
+        DepthOfFieldQuality GetQuality() const { return m_Quality; }
+
+        /** @brief Wide の標本数を対応する値に丸めて設定する。 */
+        void SetWideSampleCount(uint32_t count) { m_WideSampleCount = SnapDepthOfFieldWideSampleCount(count); }
+        /** @brief 丸めた後の Wide の標本数を返す。 */
+        uint32_t GetWideSampleCount() const { return m_WideSampleCount; }
 
         bool Initialize(ViewRenderContext& context) override;
         void Shutdown() override;
@@ -117,6 +170,9 @@ namespace NorvesLib::Core::Rendering
 
     private:
         bool PrepareResources(const RHI::TexturePtr& sceneColor);
+
+        DepthOfFieldQuality m_Quality = DepthOfFieldQuality::Wide;
+        uint32_t m_WideSampleCount = DepthOfFieldWideDefaultSampleCount;
 
         RHI::IDevice* m_Device = nullptr;
         RHI::ShaderPtr m_VertexShader;
