@@ -62,6 +62,12 @@ namespace NorvesLib::Modules::Physics
         return m_LinearVelocity;
     }
 
+    bool RigidBodyComponent::HasStepStartPosition() const
+    {
+        const PhysicsModule* module = FindRegisteredPhysicsModule();
+        return module && module->HasBodyStepStartPosition(*this);
+    }
+
     void RigidBodyComponent::Initialize()
     {
         Core::Component::Component::Initialize();

@@ -1280,6 +1280,12 @@ namespace NorvesLib::Modules::Physics
             : EPhysicsResult::NotRegistered;
     }
 
+    bool PhysicsModule::HasBodyStepStartPosition(const RigidBodyComponent& component) const
+    {
+        return ValidateRigidBody(component) == EPhysicsResult::Success
+            && m_BodySlots[component.m_BodyHandle.Index].bHadPreStepSnapshot;
+    }
+
     uint32_t PhysicsModule::GetCallbackCount(const ColliderComponent& component) const
     {
         uint32_t count = 0;

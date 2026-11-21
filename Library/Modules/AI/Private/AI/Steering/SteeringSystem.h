@@ -61,12 +61,6 @@ namespace NorvesLib::Modules::AI
             Flight::FlightState Flight;
             // Kinematic であることを確認した剛体。
             Core::Scene::BodyHandle KinematicBody;
-            // 前の飛行歩で観測した剛体。
-            Core::Scene::BodyHandle ObservedBody;
-            // 前の飛行歩で観測した当たり。
-            Core::Scene::ColliderHandle ObservedCollider;
-            // 剛体と当たりの組を一度でも観測したか。
-            bool bObservedPhysics = false;
 #if NORVES_ENABLE_LOGGING
             bool bWarnedCharacterBody = false;
 #endif

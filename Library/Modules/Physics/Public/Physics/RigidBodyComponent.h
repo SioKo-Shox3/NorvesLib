@@ -20,6 +20,9 @@ namespace NorvesLib::Modules::Physics
         Core::Scene::BodyHandle GetBodyHandle() const;
         EPhysicsBodyType GetBodyType() const;
         Math::Vector3 GetLinearVelocity() const;
+        /// 物理がこの固定歩の開始位置を控えたかを返す。StepPreFixed の後から、その歩の物理の積分までの間に読む。
+        /// 控えがない歩に Kinematic の剛体を動かすと、物理は積分時にその歩の速度を 0 にする。
+        bool HasStepStartPosition() const;
 
         void Initialize() override;
         void Finalize() override;

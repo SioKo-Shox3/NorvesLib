@@ -13191,3 +13191,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証。行動の決定（GR24）が飛ぶ個体の要求（Perch・TakeOff・Wander）を使う。
 - Notes: 判断: 物理の照会先が無い（`Unavailable`）は空振りとして扱う（物理の無いシーンでも飛べるように）。既知の限界: 剛体や当たりを付け替えた歩は 1 歩だけ止まる。
 - U12 飛行の掃引で始点で触れて離れていく当たりを飛ばす: 着地(直し 0 回)
+- U13 物理の開始位置の控えを剛体の Component から読み、控えた歩だけ飛ぶ: 着地(直し 0 回)
