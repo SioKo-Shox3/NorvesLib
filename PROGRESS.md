@@ -13172,3 +13172,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 HandheldNoise(シードと絶対時刻の純関数の手持ちの揺れ): 着地(直し 0 回)
 - U4 FocusController(Manual・TrackEntity・TrackPoint・TrackSocket・Raycast、臨界減衰とラック): 着地(直し 0 回)
 - U2 BlendCameraProxy(位置・姿勢・焦点距離・ピント・絞り・露出・フレーミングの補間): 着地(直し 1 回)
+- U6 CameraDirector とモジュールからの取得口: 着地(直し 0 回)

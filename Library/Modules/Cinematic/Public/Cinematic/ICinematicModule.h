@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Cinematic/CameraDirector.h"
 #include "Container/PointerTypes.h"
 #include "Module/IModule.h"
 #include "Module/ModuleRegistry.h"
@@ -11,6 +12,7 @@ namespace NorvesLib::Modules::Cinematic
     {
     public:
         virtual ~ICinematicModule() = default;
+        virtual CameraDirector& GetCameraDirector() = 0;
     };
 
     [[nodiscard]] Core::Container::TUniquePtr<ICinematicModule> CreateCinematicModule();
