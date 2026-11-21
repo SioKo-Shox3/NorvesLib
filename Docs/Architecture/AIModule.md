@@ -142,8 +142,9 @@ step  = base + (base * extra) / 128
 | `NavProfileName` | `Medium` | 地上の経路・通行照会と分離半径に使うプロファイル |
 | `MotorProfilePath` | `AI/Locomotion/Wolf.json` | 四足運動の論理資産パス |
 | `WanderSeed` | 1 | 徘徊要求の開始時に使う種 |
+| `ArchetypePath` | 空文字列 | 飛行設定・群れの重み・止まり木候補を持つ JSON の論理資産パス |
 
-操舵系の登録簿は、個体の照合用に `SteeringAgentComponent` の非所有参照だけを保持する。登録時の重複判定と解除時の検索には、この参照を使う。`ComponentId` は公開プロパティで書き換えられるため、登録簿には保存しない。`Initialize` は個体を `AIModule` に登録し、運動プロファイルを取得して同じ Entity の CharacterBody への接続を試みる。`EndPlay`・`Finalize`・デストラクタはいずれもモーターの接続を外し、登録が残っていれば解除して経路枠を返す。[SteeringAgentComponent.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringAgentComponent.cpp)
+操舵系の登録簿は、個体の照合用に `SteeringAgentComponent` の非所有参照だけを保持する。登録時の重複判定と解除時の検索には、この参照を使う。`ComponentId` は公開プロパティで書き換えられるため、登録簿には保存しない。`Initialize` は個体を `AIModule` に登録し、運動プロファイルを取得する。`Ground` の個体では同じ Entity の CharacterBody への接続を試みる。`EndPlay`・`Finalize`・デストラクタはいずれもモーターの接続を外し、登録が残っていれば解除して経路枠を返す。[SteeringAgentComponent.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringAgentComponent.cpp)
 
 各固定歩の開始時に、各 Component の所有 Entity を調べ、Engine の World に属する個体だけを操舵する。World に入る前に `AddComponent` した個体も、入った後の最初の固定歩から操舵の対象になる。所有 Entity の `ObjectId` と `EntityHandle` は固定歩ごとの近傍収集で所有者から読む。同じ Entity に `SteeringAgentComponent` が複数ある場合、操舵、近傍の格子への追加、運動、Animator への公開、デバッグ描画は先頭のものだけを対象とする。運動の層は所有者の先頭、相手の速度を読む `ReadTarget` は相手の先頭の操舵 Component を使う。[SteeringSystem.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringSystem.cpp)
 
@@ -152,26 +153,28 @@ step  = base + (base * extra) / 128
 | 要求 API | 引数と動作 |
 |---|---|
 | `RequestIdle()` / `RequestWander()` | 主行動の希望速度を零にする、または個体のシードから徘徊を始める。 |
-| `RequestArrive(target, stopRadius)` / `RequestMoveTo(goal, stopRadius)` | ワールド位置へ直接到着する（既定 0.1 m）、またはナビ経路に沿って移動する（既定 0.3 m）。 |
+| `RequestArrive(target, stopRadius)` / `RequestMoveTo(goal, stopRadius)` | ワールド位置へ直接到着する（既定 0.1 m）、または地上のナビ経路に沿って移動する（既定 0.3 m）。飛行時はいずれも目標の高さを巡航の高度帯に収めて直接近づく。 |
 | `RequestPursue(target)` / `RequestFlee(threat)` | Entity ハンドルで相手を指定し、予測位置を追う、または現在位置から離れる。 |
 | `RequestKeepDistance(target, minDistance, maxDistance)` | 相手との水平距離を指定帯に保つ。距離は有限かつ非負で、下端は上端以下とする。 |
 | `RequestFollowTrail(leader, followDistance)` | 相手の軌跡を指定距離だけ後ろから追う（既定 2 m）。 |
+| `RequestPerch(perchPosition)` / `RequestPerchOn(perchEntity)` | 飛行専用。停止時の球の中心をワールド位置で指定するか、止まり木の Entity をハンドルで指定する。 |
+| `RequestPerchNearest()` / `RequestTakeOff()` | 飛行専用。アーキタイプの候補から最寄りの止まり木への着陸を求めるか、停止中の個体に離陸を求める。 |
 
-`GetRequest()` は現在の要求、`GetSteeringVelocity()` は直近の固定歩で確定した操舵速度を返す。`MoveTo` は成功・部分到達の折れ線を取り込み、経路が古ければ次の歩で再要求する。完走後、`Partial` は折れ線の終点へ `Arrive` する。`Succeeded` は終点と目的地の水平距離が 0.001 m 以下か、終点から目的地への `NavRaycast` が通れば目的地へ、それ以外は終点へ `Arrive` する。経路待ち・失敗・相手を解決できない場合は主行動の希望速度が零になる。どの要求にも近傍からの分離と速度変化の上限が適用される。[SteeringSystem.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringSystem.cpp)
+`GetRequest()` は現在の要求、`GetSteeringVelocity()` は直近の固定歩で確定した操舵速度を返す。`GetFlightMode()` と `GetFlightBankAngle()` は飛行モードとバンク角（rad）を返す。地上の `MoveTo` は成功・部分到達の折れ線を取り込み、経路が古ければ次の歩で再要求する。完走後、`Partial` は折れ線の終点へ `Arrive` する。`Succeeded` は終点と目的地の水平距離が 0.001 m 以下か、終点から目的地への `NavRaycast` が通れば目的地へ、それ以外は終点へ `Arrive` する。経路待ち・失敗・相手を解決できない場合は主行動の希望速度が零になる。地上ではどの要求にも群れの重みと速度変化の上限を適用する。[SteeringSystem.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringSystem.cpp)
 
 ## 近傍の格子と操舵の更新
 
-`SteeringSystem::Compute` は正の有限な固定刻みごとに、`SteeringSystem::CanSteer` を満たす個体の位置と前回の操舵速度を登録順に集める。所有 Entity は階層内で有効かつ Tick が有効で、操舵 Component は有効かつ Tick が有効で破棄予定でないことが条件となる。解決した個体がこの条件を外れたら、近傍の格子から除き、操舵速度を零に戻す。位置・速度は X、Y、Z ごとの配列（SoA）に保持し、位置の X、Z から `Spatial::UniformGridHash` を作り直す。セル幅の既定は 8 m。全個体を同じ入力から解き終えてから各 Component に結果を書き戻すため、先に解いた個体の新しい速度が後の個体に混ざらない。
+`SteeringSystem::Compute` は正の有限な固定刻みごとに、`Gather` で `SteeringSystem::CanSteer` を満たす個体の位置と前回の操舵速度を集める。`StepInput::FlightDepth` は飛行個体の所有 Entity から親をたどった段数で、地上の個体は常に 0。深さの昇順、同じ深さでは登録順に並べるため、飛ぶ親子は親が先になり、地上と最上位の飛行個体は互いの登録順を保つ。近傍の添字と `GetNeighborEntities()` の順もこれに一致する。所有 Entity は階層内で有効かつ Tick が有効で、操舵 Component は有効かつ Tick が有効で破棄予定でないことが条件となる。解決した個体がこの条件を外れたら、近傍の格子から除き、操舵速度を零に戻す。位置・速度は X、Y、Z ごとの配列（SoA）に保持し、位置の X、Z から `Spatial::UniformGridHash` を作り直す。セル幅の既定は 8 m。全個体を同じ入力から解き終えてから各 Component に結果を書き戻すため、先に解いた個体の新しい速度が後の個体に混ざらない。
 
 `QueryRadius(x, z, radius, out, excludeIndex)` は高さを無視し、倍精度で `dx² + dz² <= radius²` を満たす点の元の配列添字を昇順で返す。円周上の点も入り、自分の添字は指定して除ける。非有限の中心・半径や負の半径では結果は空。物理の AABB の木が衝突形状を扱うのに対し、この格子はエージェントだけを扱う。GR24 は `AIModule::GetNeighborHash()` で近傍を照会し、`AIModule::GetNeighborEntities()` の同じ添字から所有 Entity のハンドルを得る。`SteeringSystem` では、近傍の添字 `i` に対応する `GetNeighborEntities()[i]` と `GetNeighborObjectIds()[i]` は、その固定歩に所有 Entity から読んだ `EntityHandle` と `ObjectId` である。ECS の行がまだ無い個体も位置は格子に入り、ハンドルは無効になる。[UniformGridHash.h](../../Library/Modules/AI/Private/AI/Spatial/UniformGridHash.h)・[UniformGridHash.cpp](../../Library/Modules/AI/Private/AI/Spatial/UniformGridHash.cpp)
 
 `Gather` は `Pursue`・`KeepDistance`・`Flee`・`FollowTrail` の相手をハンドルで解決し、位置と速度を読む。相手に `SteeringAgentComponent` があれば、`CanSteer` を満たすときは前回の操舵速度、満たさないときは零を読む。この判定で、相手を収集する順番にかかわらず同じ速度が得られる。相手に操舵 Component が無ければ、破棄予定でない `CharacterBodyComponent` の速度を使う。`Flee` と `FollowTrail` の計算が使うのは相手の位置だけである。[SteeringSystem.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringSystem.cpp)
 
-操舵系は要求の希望速度と半径 `max(1 m, 2 * profile.Radius)` の分離速度を等しい重みで足す。地上ではさらに 16 方向のナビ照会（先読み 2～6 m）と半径 1.5 m の近傍で危険を評価し、最後に速度・旋回の上限を適用する。足元が未読み込みまたは通行不能ならナビ由来の危険は加えず、近傍の危険だけを使う。行動の選択は現在の要求の種類で決まり、行動木などの上位の決定は GR24 の範囲である。`Flight` は操舵の次元を切り替えるが、飛行する動物の運動と群れの制御は G13-GR22-FLIGHT-FLOCK の範囲である。
+`Solve` は要求の希望速度（重み 1）に、`FlockSettings` の重みで分離・整列・結合の速度を加え、`CombineWeighted` で速さを上限に収める。既定の重みは順に 1、0、0。整列と結合はそれぞれ重みが正のときだけ計算する。飛行個体は近傍を所有 Entity の `ObjectId` の昇順で加算する。地上では合成した速度をコンテキスト操舵の興味に渡し、16 方向のナビ照会（先読み 2～6 m）と半径 1.5 m の近傍で危険を評価し、最後に速度・旋回の上限を適用する。足元が未読み込みまたは通行不能ならナビ由来の危険は加えず、近傍の危険だけを使う。行動の選択は現在の要求の種類で決まり、行動木などの上位の決定は GR24 の範囲である。飛行時の近傍の選び方と、その希望速度から位置・姿勢を求める手順は「[飛行と群れ](#飛行と群れ)」を参照。
 
 ## 四足動物の運動と Animator への公開
 
-`AnimalMotor` は同じ Entity の `CharacterBodyComponent::BeforeSimulation` を購読する。プレハブやシーンの読み込みでは `Initialize` が所有 Entity の `ObjectId` の採番に先行するため、ID が 0 の間は接続を保留する。所有 Entity のハンドルを取得できない場合や、体の ECS 行の作成が予約中の場合も、購読を保留する。操舵系は各固定歩の開始時に `CanSteer` を満たす個体の接続を確認し、所有者の `ObjectId`、操舵 Component の `ComponentId`、体の ECS 行（番号と世代）のいずれかが変われば結び直す。別の体が同じ `ComponentId` を引き継いでも、行ができた最初の固定歩で新しい体を購読する。
+`AnimalMotor` は同じ Entity の `CharacterBodyComponent::BeforeSimulation` を購読する。プレハブやシーンの読み込みでは `Initialize` が所有 Entity の `ObjectId` の採番に先行するため、ID が 0 の間は接続を保留する。所有 Entity のハンドルを取得できない場合や、体の ECS 行の作成が予約中の場合も、購読を保留する。操舵系は各固定歩の開始時に `CanSteer` を満たす地上個体の接続を確認し、所有者の `ObjectId`、操舵 Component の `ComponentId`、体の ECS 行（番号と世代）のいずれかが変われば結び直す。別の体が同じ `ComponentId` を引き継いでも、行ができた最初の固定歩で新しい体を購読する。
 
 モーターは接続ごとに一意の番号を静的な通し番号から割り当てる。コールバックは購読時の `ObjectId` で所有 Entity を引き、操舵 Component の `ComponentId`、体の ECS 行、破棄状態、`CanSteer` に加え、接続時の番号が現在のモーターの番号と一致することを確認する。配信用にコピーされた古い呼び出しは、体が替われば行の違いで、操舵 Component が交代して再接続すれば接続番号の違いで退ける。[AnimalMotor.cpp](../../Library/Modules/AI/Private/AI/Motor/AnimalMotor.cpp)
 
@@ -179,10 +182,49 @@ step  = base + (base * extra) / 128
 
 1. `MakeIntent` は操舵の水平速が 0.001 m/s 未満なら移動入力を零にする。それ以上では速歩の上限（`Gaits[1].SpeedMax`）を超えたときだけ `bSprint` を立てる。操舵の単位方向に `min(speed / speedMax, 1)` を掛けて `LocomotionIntent::Move` に渡す。分母は通常なら速歩、スプリントなら襲歩（`Gaits[3].SpeedMax`）の上限。モデルは同じ上限を入力強度に掛けるので、平地でその場旋回をしていなければ、平滑化前の目標速は襲歩の上限まで操舵の水平速に一致する。
 2. `QuadrupedLocomotionModel::Step` に Body の接地・地面法線・速度・足場速度・重力と、持ち主の向きを渡す。モデルが足場に対する観測速度、上下のしきい値、最短滞在時間から歩様を選ぶ。斜面、旋回、加減速、衝突の結果により実際の速さは目標と異なり得る。[QuadrupedLocomotionModel.cpp](../../Library/Core/Private/Locomotion/QuadrupedLocomotionModel.cpp)
-3. Body の準備ができていてモデルが成功したら、`SetDesiredVelocity(Zero)` で速度入力の二重適用を防ぎ、`MoveDelta(output.PlanarDisplacement, output.DeltaYaw)` で同じ要求に水平変位と回転を渡す。両方を Body が受理したときだけ状態と出力を保存する。衝突と移動は CharacterBody が担うため、AI 独自の Kinematic 移動は持たない。歩様表と出力も Core のモデルで共有し、AI 用の `GaitTable` や独自の `LocomotionOutput` を重ねない。
+3. Body の準備ができていてモデルが成功したら、`SetDesiredVelocity(Zero)` で速度入力の二重適用を防ぎ、`MoveDelta(output.PlanarDisplacement, output.DeltaYaw)` で同じ要求に水平変位と回転を渡す。両方を Body が受理したときだけ状態と出力を保存する。衝突と移動は CharacterBody が担うため、四足運動では AI 側で Kinematic の位置を更新しない。歩様表と出力も Core のモデルで共有し、AI 用の `GaitTable` や独自の `LocomotionOutput` を重ねない。
 4. `PostLateTick.ModuleLateTick` は持ち主、次に直下の子の Animator を探す。`SetDriveSignals` にモデルの `Speed`・`TurnRate`・`bGrounded` と Body の `Velocity`・`GroundNormal` を渡し、名前付きパラメータ `GaitId`、`GaitWeight0`～`GaitWeight3`、`PitchAngle`、`BankAngle` を設定する。歩様の混合と姿勢をアニメ側で使えるため、再生速度だけを渡すアダプタは設けない。このフレームの Animation 群はすでに終了している。
 
 `LocomotionProfileCache` は論理パスごとに初回だけ資産を読み、Core の `QuadrupedLocomotionParams` を共有する。空パスは既定値、読み込み・解析失敗時は既定値をそのパスに保持する。`MotorProfilePath` のプロパティ適用時はそのパスで引き直し、モジュールの終了時にキャッシュを消す。配布するオオカミのプロファイルは `locomotion.v1` で、4 歩様の速度上限 1.8、4.5、9、15 m/s を含む値は仮の調整値である。[LocomotionProfileCache.cpp](../../Library/Modules/AI/Private/AI/Motor/LocomotionProfileCache.cpp)・[Wolf.json](../../Assets/AI/Locomotion/Wolf.json)
+
+## 飛行と群れ
+
+飛行個体は所有 Entity の `SteeringAgentComponent` を `Dimension = Flight` にし、飛行設定を使う場合は `ArchetypePath` に論理パス（例 `AI/Archetypes/Crow.json`）を指定する。物理に参加させる個体には、組み立てる側が Kinematic の `RigidBodyComponent` と球のコライダーを付ける。操舵系は既存の剛体のハンドルが有効になったら種別を確認し、必要なら Kinematic に変更する。確認または変更に成功すれば以後の飛行歩では繰り返さない。コライダーを自動で追加する処理はない。飛行中は四足の `AnimalMotor` を接続せず、地上から切り替えた際は既存の接続を外す。`CharacterBodyComponent` もある個体には、ログが有効な構成で位置更新が競合し得ることを 1 回警告する。[SteeringSystem.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringSystem.cpp)
+
+**固定歩での位置と速度。** 歩の開始位置を物理と操舵の両方が使う。
+
+1. World の `FixedBegin` で `Physics.FixedPre` が Kinematic の開始位置を控える。
+2. `AIModule::PreFixedTick` の `BeginStep` は要求が変わっても飛行個体の `FlightState` を引き継ぐ。モード、速度、方位、バンク、徘徊高度とその乱数状態は新しい要求でも続く。
+3. `Compute` は `Gather` で各個体の開始時のワールド姿勢（`StartTransform`）を控え、全個体の `Solve` を終えてから飛行個体だけに `StepFlight` を適用する。開始位置から速度を `dt` で積分し、高さと障害物を考慮して終点を決める。所有 Entity に終点と回転を書き、開始時のスケールを保つ。`SetSteeringVelocity` に渡すのは実際の `(終点 − 開始位置) / dt` で、止まり木に位置を合わせた歩の変位も含む。
+4. 続く `Physics.FixedStep` の積分で、物理側も Kinematic の速度を `(現在位置 − FixedBegin の開始位置) / dt` と求める。[AIModule.cpp](../../Library/Modules/AI/Private/AI/AIModule.cpp)・[PhysicsModule.cpp](../../Library/Modules/Physics/Private/Physics/PhysicsModule.cpp)
+
+**高度帯とバンク。** 巡航時の高度帯は `INavTerrainSource::SampleHeight(x, z)` に `MinAltitude`、`MaxAltitude` を足した範囲である。既定の `EngineNavTerrainSource` は Engine の `TerrainSystem::SampleGround` を使い、高さが得られなければ 0 m を返す。GameThread から `IAIModule::SetFlightTerrainSource(source)` で差し替えられる。呼び出し側が地形を外すまで保持し、`nullptr` で既定へ戻す。巡航は水平速度で先読みした地点の下限も使って上昇を促し、終点の XZ で高さを制限する。離着陸・停止中は最低高度を 0 m に緩め、球の中心に地面から半径分の余裕を取る。バンクの目標は水平速と旋回率から `atan(水平速 × 旋回率 / 9.81)` で求める。右旋回を正とし、角度は `±MaxBankAngle`、1 歩の変化量は `BankRate × dt` までとする。[IAIModule.h](../../Library/Modules/AI/Public/AI/IAIModule.h)・[EngineNavTerrainSource.cpp](../../Library/Modules/AI/Private/AI/Flight/EngineNavTerrainSource.cpp)・[FlightController.cpp](../../Library/Modules/AI/Private/AI/Flight/FlightController.cpp)
+
+**前方の掃引。** `SceneQueryFlightProbe` は半径 `BodyRadius` の `SweepSphere` で静的な障害物の最初の 1 件を取る。自分の Entity、トリガー、静的でない物体、HeightField は除く。最初は予定変位に `速さ × AvoidLookAheadTime` を足して先読みし、当たる面の内向き速度を除いて法線側に避ける。次に実際の移動方向を `AvoidSkin` 分だけ長く掃引し、当たればその隙間を残す位置まで変位を縮める。開始時に食い込んでいる場合や隙間が取れない場合は、法線に沿って離れる成分だけを採る。回避後の高度補正や着地の位置合わせも始点から掃引して通れるかを調べ、高度の補正や着地よりも障害物の通り抜け防止を優先する。[SceneQueryFlightProbe.cpp](../../Library/Modules/AI/Private/AI/Flight/SceneQueryFlightProbe.cpp)・[FlightController.cpp](../../Library/Modules/AI/Private/AI/Flight/FlightController.cpp)
+
+**離陸と止まり木。** 止まり木の位置は停止時の球の中心を表す。`RequestPerch` は指定したワールド位置を使う。`RequestPerchOn` は毎歩、指定 Entity の `FlightPerchComponent::LocalOffset` をワールド座標に変換する。印が無ければその Entity のワールド位置を使う。`RequestPerchNearest` は要求を取り込んだ時点の位置からアーキタイプの候補までの 3 次元距離を比べ、同距離なら配列の先頭側を選ぶ。候補が空か、指定 Entity を解決できないときは `Hold` を使う。[FlightPerchComponent.h](../../Library/Modules/AI/Public/AI/Flight/FlightPerchComponent.h)・[SteeringSystem.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringSystem.cpp)
+
+| モード | 移り方 |
+|---|---|
+| `Perched` | 初期の地上高が `MinAltitude / 2` 未満なら停止、それ以外は巡航から始める。離陸要求、零でない飛行希望速度（0.001 m/s 超）、または `PerchArriveRadius` より遠い止まり木への要求で `TakingOff` に入る。 |
+| `TakingOff` | `TakeoffClimbSpeed` と `MaxClimbRate` の小さい方を上昇の希望速度にする。巡航帯の下限に達すれば `Cruising` に入る。近い止まり木へは着陸開始の水平半径内で、進入高度に達するか、到着半径内の真上で止まり木以上の高さに達すれば直接 `Landing` に移れる。 |
+| `Cruising` | 止まり木を指定すると、その上方 `LandingApproachHeight` の進入点を巡航帯に収めて目指す。止まり木までの水平距離が `LandingStartRadius` 以下なら `Landing` に入る。 |
+| `Landing` | 水平距離が `PerchArriveRadius` に収まるまでは進入高度を保つよう補正し、下降速度を `LandingDescentSpeed` 以下にする。終点から止まり木までの 3 次元距離が `PerchArriveRadius` 以下で、始点から球が届く場合に位置を合わせて `Perched` に移る。着陸要求を取り消した場合や、新しい止まり木が着陸開始の水平半径外にある場合は、現在の高度に応じて巡航か離陸に戻る。 |
+
+**群れの範囲。** 既定では分離だけが効く（分離 1、整列 0、結合 0）。地上と空は同じ XZ 格子から自分を除き、同じ `Dimension` の個体だけを選ぶ。`FlockSettings::Radius` は水平半径で、既定の 0 なら地上は `max(1 m, 2 × profile.Radius)`、空は 3 m。空ではさらに高さの差の絶対値が `HeightBand`（既定 2 m）以下の相手に絞る。地上では群れの合成速度を 16 方向のコンテキスト操舵に渡す。空では分離・整列・結合を 3 次元で合成して飛行の希望速度に使う。分離の強さは空でも水平距離で決まる。[FlockSettings.h](../../Library/Modules/AI/Private/AI/Steering/FlockSettings.h)・[SteeringBehaviors.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringBehaviors.cpp)
+
+**アーキタイプの JSON。** ルートはオブジェクトで、必須の `schema` は文字列 `ai.steering-archetype.v1`。`flight`、`flock`、`perches` は省略できる。`flight` があれば省略した欄に `FlightParams` の既定値を使う。節ごと省略すれば、速度・加速度・旋回率には Component の設定を使う。
+
+| 節 | 受け付けるキーと値 |
+|---|---|
+| `flight` の高度・速度・姿勢 | `minAltitude`、`maxAltitude`、`cruiseAltitude`、`maxSpeed`、`minAirSpeed`、`maxAcceleration`、`turnRateBySpeed`（数値 4 個）、`maxClimbRate`、`maxDescentRate`、`maxBankAngle`、`bankRate` |
+| `flight` の回避・離着陸・徘徊 | `bodyRadius`、`avoidLookAheadTime`、`avoidSkin`、`altitudeLookAhead`、`takeoffClimbSpeed`、`landingApproachHeight`、`landingStartRadius`、`landingDescentSpeed`、`perchArriveRadius`、`wanderAltitudeRate` |
+| `flock` | 分離・整列・結合の重み `separation`、`alignment`、`cohesion` と、近傍の `radius`、`heightBand` |
+| `perches` | ワールド座標 `[x, y, z]` の配列。各要素は数値 3 個で、負の座標も使える。 |
+
+読み込み側は UTF-8 JSON の構文、入れ子の深さ（最大 16）、キーの重複・未知のキー、各値の型と配列長を検査する。数値は float の範囲に収まる有限値で、座標以外は非負とする。省略欄を既定値で補った上で `minAltitude < maxAltitude`、`minAltitude ≤ cruiseAltitude ≤ maxAltitude`、`0 < maxBankAngle < π/2`、正の `maxSpeed`・`bodyRadius`・`perchArriveRadius` を求める。違反が一つでもあれば設定全体を退ける。配布するカラスの高度帯 4～40 m、巡航高度 12 m、群れの重み 1.5・0.6・0.4 を含む値は仮の調整値である。[SteeringArchetype.cpp](../../Library/Modules/AI/Private/AI/Archetype/SteeringArchetype.cpp)・[Crow.json](../../Assets/AI/Archetypes/Crow.json)
+
+飛行は地形高と局所の障害物照会で進める。3 次元の経路探索、多層ナビゲーション、翼のアニメーションは対象外である。
 
 ## デバッグ描画と対象範囲
 
@@ -200,4 +242,4 @@ step  = base + (base * extra) / 128
 
 `IAIModule::SetSteeringDebugDrawEnabled` はナビの描画とは独立したスイッチで、既定は無効。`LateTick` でカメラから XZ 半径 60 m 以内の有効な個体に、上限適用後の操舵速度を緑、適用前の希望速度を黄で描く。目標は水色の球と個体からの線、`KeepDistance` の上下限は目標を中心とする 2 本の円、`MoveTo` の準備済み経路は青い折れ線で示す。要求の版が変わった直後は古い目標・帯・経路を描かない。Release ではスイッチは無効で `IsSteeringDebugDrawEnabled()` は常に `false`。[SteeringDebugDraw.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringDebugDraw.cpp)
 
-この格子が扱う障害物は静的な XZ 足跡である。動く障害物の更新、実地形データと地形ポートの接続、ベイク済みナビ資産の生成・読み込みは対象外。HPA* による階層探索は実測で必要性が示された場合に限る。同じ XZ に複数の歩行面を持つ橋の上下や建物内部の階層は、この単層表現の対象外である。
+この格子が扱う障害物は静的な XZ 足跡である。動く障害物の更新、格子ベイク用の地形ポートと実地形データの接続、ベイク済みナビ資産の生成・読み込みは対象外。HPA* による階層探索は実測で必要性が示された場合に限る。同じ XZ に複数の歩行面を持つ橋の上下や建物内部の階層は、この単層表現の対象外である。

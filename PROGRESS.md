@@ -13103,3 +13103,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 アーキタイプの JSON（Crow.json）と読み込み: 着地(直し 0 回)
 - U5 公開 API（飛行の要求・止まり木の印・地形の差し替え）: 着地(直し 0 回)
 - U6 飛行の統合（AIModule の PreFixedTick で位置を書く）: 着地(直し 0 回)
+- U7 文書と最終のビルド: 着地(直し 0 回)
