@@ -13018,3 +13018,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 Wide の CoC の縮小とタイルの最大のシェーダーを足す: 着地(直し 0 回)
 - U3 Wide の Vogel の円板の gather のシェーダーを足す: 着地(直し 0 回)
 - U4 Wide の全解像度の合成のシェーダーを足す: 着地(直し 0 回)
+- U5 Reference の全探索のシェーダーに多角形の絞りを足す: 着地(直し 0 回)
