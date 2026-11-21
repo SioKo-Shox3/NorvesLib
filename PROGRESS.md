@@ -13017,3 +13017,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 Cinematic モジュールの骨組み(CMake の 2 target・共通の型・モジュールの登録口・Game へのリンク): 着地(直し 0 回)
 - U5 LetterboxPass(PostProcessStack の最後に積むレターボックスとフェード): 着地(直し 0 回)
 - U3 HandheldNoise(シードと絶対時刻の純関数の手持ちの揺れ): 着地(直し 0 回)
+- U4 FocusController(Manual・TrackEntity・TrackPoint・TrackSocket・Raycast、臨界減衰とラック): 着地(直し 0 回)
