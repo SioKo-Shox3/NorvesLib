@@ -4,6 +4,8 @@
 #include "Component/MeshComponent.h"
 #include "DogMovementSmokeGeometry.h"
 #include "DogMovementSmokeMode.h"
+#include "Cinematic/CameraDirector.h"
+#include "Cinematic/ICinematicModule.h"
 #include "Engine/Engine.h"
 #include "FileStream/FileStream.h"
 #include "Game/Input/GameInputActions.h"
@@ -12,6 +14,7 @@
 #include "Gameplay/Camera/FollowCameraComponent.h"
 #include "Gameplay/Locomotion/QuadrupedLocomotionComponent.h"
 #include "Logging/LogMacros.h"
+#include "Module/ModuleRegistry.h"
 #include "Math/QuaternionUtils.h"
 #include "Physics/ColliderComponent.h"
 #include "Physics/RigidBodyComponent.h"
@@ -362,7 +365,10 @@ namespace Game::GameModes
             CameraProxy proxy;
             if (!state || !state->BuildSnapshot(*world, proxy))
                 return;
-            render->SetMainCamera(proxy);
+            if (auto* cinematic = NorvesLib::Modules::Cinematic::FindCinematicModule(NorvesLib::Core::Module::GetModuleRegistry()))
+                cinematic->GetCameraDirector().SubmitGameCamera(proxy);
+            else
+                render->SetMainCamera(proxy);
             auto* characterOwner = world->FindEntityByObjectId(state->CharacterId);
             auto* cameraOwner = world->FindEntityByObjectId(state->OwnerId);
             auto* body = characterOwner ? characterOwner->GetComponent<P::CharacterBodyComponent>() : nullptr;
