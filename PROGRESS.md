@@ -12961,3 +12961,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next(反復 5): ランナーの評価者の判定(危険地帯: Public API の `IAudioService`、SPI の `IAudioBackend`)。起動の確かめは G13-GR116-AUDIO-CHECK。
 - U6 更新器の初回の跳び・新しい声の選び方・リスナーの明示と GR73 の優先を直す: 着地(直し 0 回)
 - U7 評価器の設定の 1 フレームの予算の既定を 4 にそろえる: 着地(直し 0 回)
+- U8 更新器の駆動をサービスの Tick に集約し、モジュールは評価器と GR73 のリスナーを渡す: 着地(直し 0 回)
