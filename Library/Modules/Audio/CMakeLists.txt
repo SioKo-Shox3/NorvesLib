@@ -12,6 +12,7 @@ set(AUDIO_PUBLIC_HEADERS
     Public/Audio/AudioListenerComponent.h
     Public/Audio/AudioSpatial.h
     Public/Audio/AudioTypes.h
+    Public/Audio/FootstepSystem.h
     Public/Audio/IAudioModule.h
     Public/Audio/IAudioOcclusion.h
     Public/Audio/IAudioService.h
@@ -49,6 +50,7 @@ add_library(NorvesAudioDomain STATIC
     Private/Audio/AudioOcclusionUpdater.cpp
     Private/Audio/AudioSpatialHost.h
     Private/Audio/AudioSpatial.cpp
+    Private/Audio/FootfallPhaseAccumulator.cpp
     Private/Audio/SoundBank.h
     Private/Audio/SoundBank.cpp
     Private/Audio/AudioClipLoader.h
@@ -108,6 +110,7 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES
     Private/Audio/AudioOcclusionUpdater.cpp
     Private/Audio/AudioSpatialHost.h
     Private/Audio/AudioSpatial.cpp
+    Private/Audio/FootfallPhaseAccumulator.cpp
     Private/Audio/SoundBank.h
     Private/Audio/SoundBank.cpp
     Private/Audio/AudioClipLoader.h
