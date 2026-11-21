@@ -349,6 +349,10 @@ namespace NorvesLib::Modules::AI
         case ESteeringRequest::FollowTrail:
             RecordTrail(record.Trail, input.Target.Position, dt);
             return FollowTrail(self, record.Trail, limits, {.FollowDistance = request.FollowDistance}, plane);
+        case ESteeringRequest::Perch:
+        case ESteeringRequest::TakeOff:
+            // 飛行の統合時に StepFlight が受け持つ。
+            return {};
         }
         return {};
     }

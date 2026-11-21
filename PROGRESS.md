@@ -12948,3 +12948,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 群れの重みと近傍の絞り込み（地上と空）: 着地(直し 0 回)
 - U3 離陸・着陸・止まり木の状態の遷移: 着地(直し 0 回)
 - U4 アーキタイプの JSON（Crow.json）と読み込み: 着地(直し 0 回)
+- U5 公開 API（飛行の要求・止まり木の印・地形の差し替え）: 着地(直し 0 回)

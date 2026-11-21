@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "AI/IAIModule.h"
+#include "AI/Flight/EngineNavTerrainSource.h"
 #include "AI/Motor/LocomotionProfileCache.h"
 #include "AI/Navigation/NavigationService.h"
 #include "AI/Steering/SteeringSystem.h"
@@ -29,6 +30,8 @@ namespace NorvesLib::Modules::AI
 
         INavigationService& GetNavigation() override { return m_Navigation; }
         const INavigationService& GetNavigation() const override { return m_Navigation; }
+        void SetFlightTerrainSource(const INavTerrainSource* source) override;
+        const INavTerrainSource& GetFlightTerrainSource() const override;
         void SetNavDebugDrawEnabled(bool bEnabled) override;
         bool IsNavDebugDrawEnabled() const override;
         void SetSteeringDebugDrawEnabled(bool bEnabled) override;
@@ -49,6 +52,8 @@ namespace NorvesLib::Modules::AI
 
         const Thread::Thread::ThreadId m_OwnerThreadId = Thread::Thread::GetCurrentThreadId();
         Core::Engine::Engine* m_Engine = nullptr;
+        EngineNavTerrainSource m_EngineTerrain;
+        const INavTerrainSource* m_FlightTerrain = nullptr;
         NavigationService m_Navigation;
         LocomotionProfileCache m_LocomotionProfiles;
         SteeringSystem m_Steering;
