@@ -199,6 +199,12 @@ namespace NorvesLib::Modules::Audio::Private
         return AudioResult::Success;
     }
 
+    const SoundDefinition* SoundSystem::FindDefinition(SoundId id) const
+    {
+        const auto found = m_Definitions.find(id);
+        return found != m_Definitions.end() ? &found->second : nullptr;
+    }
+
     AudioResult SoundSystem::UnregisterDefinition(SoundId id)
     {
         if (!IsOwnerThread() || m_bShutdown)

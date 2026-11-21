@@ -53,6 +53,8 @@ add_library(NorvesAudioDomain STATIC
     Private/Audio/FootfallPhaseAccumulator.cpp
     Private/Audio/FootstepDefinition.h
     Private/Audio/FootstepDefinition.cpp
+    Private/Audio/FootstepSystemImpl.h
+    Private/Audio/FootstepSystemImpl.cpp
     Private/Audio/SoundBank.h
     Private/Audio/SoundBank.cpp
     Private/Audio/AudioClipLoader.h
@@ -115,6 +117,8 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES
     Private/Audio/FootfallPhaseAccumulator.cpp
     Private/Audio/FootstepDefinition.h
     Private/Audio/FootstepDefinition.cpp
+    Private/Audio/FootstepSystemImpl.h
+    Private/Audio/FootstepSystemImpl.cpp
     Private/Audio/SoundBank.h
     Private/Audio/SoundBank.cpp
     Private/Audio/AudioClipLoader.h
