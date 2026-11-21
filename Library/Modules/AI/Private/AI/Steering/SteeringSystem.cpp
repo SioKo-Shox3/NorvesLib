@@ -502,18 +502,24 @@ namespace NorvesLib::Modules::AI
         {
             items[itemCount++] = {Cohesion(self, scratch.Positions, limits, ArriveParams{}, plane), flock.CohesionWeight};
         }
-        auto desired = CombineWeighted({items, itemCount}, limits, plane);
-        if (plane == SteeringPlane::Ground)
+        const Core::Container::Span<const WeightedVelocity> velocities{items, itemCount};
+        if (plane == SteeringPlane::Flight)
         {
-            ContextMaps maps;
-            AddInterest(maps, desired, limits.MaxSpeed);
-            AddNavigationDanger(maps, self, nav, profile);
-            constexpr float neighborRadius = 1.5f;
-            GatherNeighbors(index, neighborRadius, scratch);
-            AddDangerFromNeighbors(maps, self.Position, scratch.Positions, neighborRadius);
-            desired = ResolveContext(maps, desired, limits.MaxSpeed, {}).Velocity;
-            m_Results[index] = ApplySteeringLimits(self.Velocity, desired, limits, dt, plane);
+            record.DesiredVelocity = primary;
+            record.FlockVelocity = CombineWeighted(velocities.subspan(1), limits, plane);
+            return;
         }
+
+        record.FlockVelocity = {};
+        auto desired = CombineWeighted(velocities, limits, plane);
+        ContextMaps maps;
+        AddInterest(maps, desired, limits.MaxSpeed);
+        AddNavigationDanger(maps, self, nav, profile);
+        constexpr float neighborRadius = 1.5f;
+        GatherNeighbors(index, neighborRadius, scratch);
+        AddDangerFromNeighbors(maps, self.Position, scratch.Positions, neighborRadius);
+        desired = ResolveContext(maps, desired, limits.MaxSpeed, {}).Velocity;
+        m_Results[index] = ApplySteeringLimits(self.Velocity, desired, limits, dt, plane);
         record.DesiredVelocity = desired;
     }
 
@@ -575,6 +581,7 @@ namespace NorvesLib::Modules::AI
         }
 
         Flight::FlightCommand command;
+        command.FlockVelocity = record.FlockVelocity;
         switch (agent.GetRequest().Kind)
         {
         case ESteeringRequest::Perch:
