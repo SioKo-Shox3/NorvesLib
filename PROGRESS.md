@@ -13110,3 +13110,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 今のランチャーのシーンには飛ぶ個体が置かれていないので、見るには Entity に `SteeringAgentComponent`（`Dimension = Flight`、`ArchetypePath = AI/Archetypes/Crow.json`）と Kinematic の `RigidBodyComponent`・球のコライダーを付けて置く。見どころは、起伏のある地形の上で帯（Crow は地面から 4〜40 m）を外れないこと、旋回で内側へ傾くこと、`RequestPerchNearest` で真上から降りて止まり木に止まり `RequestTakeOff` で上がること、壁や岩を通り抜けないこと、群れで重なったり散ったりしないこと。
 - Next: ランナーの評価者の反証（AI モジュールの公開 API・固定歩の順）。行動の決定（GR24）が飛ぶ個体の要求（Perch・TakeOff・Wander）を使う。
 - Notes: 判断: 前方の掃引は静的な物だけを見る（群れの仲間どうしは分離が受け持ち、先に動いた仲間の位置を読まないので 1 歩の結果が登録の順に依らない）。飛ぶ個体の近傍は `ObjectId` の昇順で足し、飛ぶ親子は親から先に解いて書く（`Gather` を親の深さで並べ替える。地上の個体の順は変わらない）。球のコライダーは自動では足さない（Entity を組む側が付ける）。`RequestPerchNearest` の候補は要求を受けた時点の位置で 1 回だけ選ぶ。既知の限界: 3D の経路探索・多層ナビは非ゴールなので、飛行は局所の回避だけで、袋小路の地形では回り込めないことがある。翼のアニメーションは無い。
+- U8 飛行の核の直し（塞がれた高度補正・照会の失敗・群れの速度の受け口・止まり木の接触）: 着地(直し 0 回)

@@ -132,6 +132,11 @@ namespace NorvesLib::Modules::AI::Flight
                                                                   -params.MaxDescentRate, params.MaxClimbRate));
             }
 
+            if (command.Kind != EFlightCommand::Perch)
+            {
+                desired = Steering::ClampLength(Offset(desired, command.FlockVelocity, 1.0), params.MaxSpeed);
+            }
+
             const Math::Vector3 ahead = Offset(p, {state.Velocity.x, 0.0f, state.Velocity.z}, params.AltitudeLookAhead);
             const auto aheadBand = SampleBand(ahead.x, ahead.z, terrain, params);
             const double floor = static_cast<double>(std::max(band.Min, aheadBand.Min)) + 0.5;
@@ -164,9 +169,14 @@ namespace NorvesLib::Modules::AI::Flight
                 {
                     desired = ApproachRequest(state, command.PerchPosition, params, terrain);
                 }
-                else if (command.Kind == EFlightCommand::Fly)
+                else
                 {
-                    desired = flyVelocity;
+                    if (command.Kind == EFlightCommand::Fly)
+                    {
+                        desired = {flyVelocity.x, 0.0f, flyVelocity.z};
+                    }
+                    const Math::Vector3 flock{command.FlockVelocity.x, 0.0f, command.FlockVelocity.z};
+                    desired = Steering::ClampLength(Offset(desired, flock, 1.0), params.MaxSpeed);
                 }
                 desired.y = std::min(params.TakeoffClimbSpeed, params.MaxClimbRate);
                 return desired;
@@ -203,21 +213,25 @@ namespace NorvesLib::Modules::AI::Flight
             return length;
         }
 
-        bool AvoidObstacles(const Math::Vector3& origin, const Math::Vector3& velocity, const FlightParams& params,
-                            const INavTerrainSource& terrain, const IFlightObstacleProbe& probe, float dt,
-                            Math::Vector3& end)
+        EFlightProbeResult AvoidObstacles(const Math::Vector3& origin, const Math::Vector3& velocity, const FlightParams& params,
+                                          const INavTerrainSource& terrain, const IFlightObstacleProbe& probe, float dt,
+                                          Math::Vector3& end)
         {
             Math::Vector3 direction;
             double distance = SweepDirection(origin, end, direction);
             if (distance <= 1e-6)
             {
-                return false;
+                return EFlightProbeResult::NoHit;
             }
             const double speed = std::sqrt(Dot(velocity, velocity));
             const float lookAhead = FiniteFloat(distance + speed * params.AvoidLookAheadTime);
             FlightProbeHit hit;
-            const bool predictedHit = probe.SweepSphere(origin, params.BodyRadius, direction, lookAhead, hit);
-            if (predictedHit)
+            const auto prediction = probe.SweepSphere(origin, params.BodyRadius, direction, lookAhead, hit);
+            if (prediction == EFlightProbeResult::Failed)
+            {
+                return prediction;
+            }
+            if (prediction == EFlightProbeResult::Hit)
             {
                 const auto normal = Steering::SafeNormalize(hit.Normal, {});
                 const double fraction = 1.0 - std::clamp<double>(FiniteOrZero(hit.Distance) / static_cast<double>(lookAhead), 0.0, 1.0);
@@ -228,9 +242,14 @@ namespace NorvesLib::Modules::AI::Flight
                 distance = SweepDirection(origin, end, direction);
             }
 
+            if (distance == 0.0)
+            {
+                return prediction;
+            }
             FlightProbeHit contact;
-            if (distance > 0.0 && probe.SweepSphere(origin, params.BodyRadius, direction,
-                                                    FiniteFloat(distance + params.AvoidSkin), contact))
+            const auto result = probe.SweepSphere(origin, params.BodyRadius, direction,
+                                                  FiniteFloat(distance + params.AvoidSkin), contact);
+            if (result == EFlightProbeResult::Hit)
             {
                 const double clearance = static_cast<double>(FiniteOrZero(contact.Distance)) - params.AvoidSkin;
                 if (contact.bStartPenetrating || clearance <= 0.0)
@@ -242,21 +261,28 @@ namespace NorvesLib::Modules::AI::Flight
                 {
                     end = Offset(origin, direction, clearance);
                 }
-                return true;
             }
-            return predictedHit;
+            return result == EFlightProbeResult::NoHit ? prediction : result;
         }
 
         // 高度補正や止まり木への位置合わせも、この歩の始点から球が実際に通れる変位だけを採る。
-        bool CanReach(const Math::Vector3& origin, const Math::Vector3& end, const FlightParams& params,
-                      const IFlightObstacleProbe& probe, float skin)
+        EFlightProbeResult SweepPath(const Math::Vector3& origin, const Math::Vector3& end, const FlightParams& params,
+                                     const IFlightObstacleProbe& probe, float skin)
         {
             Math::Vector3 direction;
             const double distance = SweepDirection(origin, end, direction);
-            FlightProbeHit hit;
             const float reach = FiniteFloat(distance + skin);
-            return distance == 0.0 || !probe.SweepSphere(origin, params.BodyRadius, direction, reach, hit)
-                   || (!hit.bStartPenetrating && FiniteOrZero(hit.Distance) >= reach);
+            if (distance == 0.0 || reach <= 0.0f)
+            {
+                return EFlightProbeResult::NoHit;
+            }
+            FlightProbeHit hit;
+            const auto result = probe.SweepSphere(origin, params.BodyRadius, direction, reach, hit);
+            if (result == EFlightProbeResult::Hit && !hit.bStartPenetrating && FiniteOrZero(hit.Distance) >= reach)
+            {
+                return EFlightProbeResult::NoHit;
+            }
+            return result;
         }
 
         void UpdateAttitude(FlightState& state, const FlightParams& params, float dt)
@@ -390,17 +416,19 @@ namespace NorvesLib::Modules::AI::Flight
         state.Position = origin;
         state.Velocity = CleanComponents(state.Velocity);
         state.WanderAltitude = std::clamp(FiniteOrZero(state.WanderAltitude), clean.MinAltitude, clean.MaxAltitude);
+        const FlightState initialState = state;
         auto groundParams = clean;
         groundParams.MinAltitude = 0.0f;
         const bool perching = command.Kind == EFlightCommand::Perch;
         FlightCommand request = command;
+        request.FlockVelocity = CleanComponents(command.FlockVelocity);
         if (perching)
         {
             request.PerchPosition = ConstrainHeight(CleanComponents(command.PerchPosition), terrain, groundParams);
         }
         const auto& perch = request.PerchPosition;
         const auto flyVelocity = CleanComponents(desiredVelocity);
-        const auto initialMode = state.Mode;
+        const auto initialMode = initialState.Mode;
         if (initialMode == EFlightMode::Perched)
         {
             state.Velocity = {};
@@ -434,10 +462,20 @@ namespace NorvesLib::Modules::AI::Flight
         };
 
         bool obstacleHit = false;
+        auto probeResult = EFlightProbeResult::NoHit;
         Math::Vector3 end;
         if (state.Mode == EFlightMode::Perched)
         {
             end = constrainEnd(origin);
+            if (probe && end != origin)
+            {
+                probeResult = SweepPath(origin, end, clean, *probe, clean.AvoidSkin);
+                if (probeResult == EFlightProbeResult::Hit)
+                {
+                    obstacleHit = true;
+                    end = origin;
+                }
+            }
         }
         else
         {
@@ -449,25 +487,31 @@ namespace NorvesLib::Modules::AI::Flight
             end = constrainEnd(Offset(origin, velocity, dt));
             if (probe)
             {
-                obstacleHit = AvoidObstacles(origin, velocity, heightParams, terrain, *probe, dt, end);
+                probeResult = AvoidObstacles(origin, velocity, heightParams, terrain, *probe, dt, end);
+                obstacleHit = probeResult == EFlightProbeResult::Hit;
                 if (obstacleHit)
                 {
                     const auto corrected = constrainEnd(end);
                     if (end != corrected)
                     {
-                        end = CanReach(origin, corrected, clean, *probe, clean.AvoidSkin)
-                                  ? corrected : ConstrainHeight(origin, terrain, heightParams);
+                        // 障害物を高度帯より優先し、補正先が塞がれていれば掃引で届いた終点を保つ。
+                        probeResult = SweepPath(origin, corrected, clean, *probe, clean.AvoidSkin);
+                        if (probeResult == EFlightProbeResult::NoHit)
+                        {
+                            end = corrected;
+                        }
                     }
                 }
             }
         }
 
-        if (state.Mode == initialMode)
+        if (probeResult != EFlightProbeResult::Failed && state.Mode == initialMode)
         {
             if (initialMode == EFlightMode::Landing && Distance(end, perch) <= clean.PerchArriveRadius)
             {
-                // 止まり木の表面に球がちょうど触れる終点は到達できる。
-                if (!probe || CanReach(origin, perch, clean, *probe, 0.0f))
+                // 位置合わせでは終点手前の AvoidSkin までを掃引し、止まり木との接触を許す。
+                probeResult = probe ? SweepPath(origin, perch, clean, *probe, -clean.AvoidSkin) : EFlightProbeResult::NoHit;
+                if (probeResult == EFlightProbeResult::NoHit)
                 {
                     end = perch;
                     state.Mode = EFlightMode::Perched;
@@ -499,6 +543,11 @@ namespace NorvesLib::Modules::AI::Flight
                     state.Mode = EFlightMode::Cruising;
                 }
             }
+        }
+        if (probeResult == EFlightProbeResult::Failed)
+        {
+            state = initialState;
+            return {origin, {}, FlightRotation(state.Heading, state.Bank), state.Bank, state.Mode, false, true};
         }
         if (state.Mode == EFlightMode::Landing)
         {

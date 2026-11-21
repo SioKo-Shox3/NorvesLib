@@ -18,8 +18,8 @@ namespace NorvesLib::Modules::AI::Flight
         void Bind(const Core::Scene::SceneQuery* sceneQuery) { m_SceneQuery = sceneQuery; }
         void SetIgnoreEntity(Core::EntityHandle entity) { m_IgnoreEntity = entity; }
 
-        bool SweepSphere(const Math::Vector3& origin, float radius, const Math::Vector3& direction,
-                         float maxDistance, FlightProbeHit& outHit) const override;
+        EFlightProbeResult SweepSphere(const Math::Vector3& origin, float radius, const Math::Vector3& direction,
+                                       float maxDistance, FlightProbeHit& outHit) const override;
 
     private:
         const Core::Scene::SceneQuery* m_SceneQuery = nullptr;
