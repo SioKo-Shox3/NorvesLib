@@ -13100,3 +13100,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 飛行の純関数の核（型・高度帯・バンク・前方の掃引・積分）: 着地(直し 0 回)
 - U2 群れの重みと近傍の絞り込み（地上と空）: 着地(直し 0 回)
 - U3 離陸・着陸・止まり木の状態の遷移: 着地(直し 0 回)
+- U4 アーキタイプの JSON（Crow.json）と読み込み: 着地(直し 0 回)
