@@ -85,6 +85,7 @@ namespace NorvesLib::Modules::AI
             Math::Vector3 LastTarget;
             bool bHasLastTarget = false;
             Math::Vector3 DesiredVelocity;
+            Math::Vector3 FlockVelocity; // 飛行個体の群れの速度（分離・整列・結合の重みつき和）
         };
 
         struct VectorColumns
