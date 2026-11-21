@@ -45,6 +45,16 @@ namespace NorvesLib::Modules::AI::Flight
             return static_cast<double>(a.x) * b.x + static_cast<double>(a.y) * b.y + static_cast<double>(a.z) * b.z;
         }
 
+        double HorizontalDistance(const Math::Vector3& a, const Math::Vector3& b)
+        {
+            return std::hypot(static_cast<double>(a.x) - b.x, static_cast<double>(a.z) - b.z);
+        }
+
+        double Distance(const Math::Vector3& a, const Math::Vector3& b)
+        {
+            return std::hypot(HorizontalDistance(a, b), static_cast<double>(a.y) - b.y);
+        }
+
         Math::Vector3 Forward(float heading)
         {
             return {std::sin(heading), 0.0f, std::cos(heading)};
@@ -88,6 +98,13 @@ namespace NorvesLib::Modules::AI::Flight
                                                                          params.MinAltitude, params.MaxAltitude));
         }
 
+        Math::Vector3 ApproachRequest(const FlightState& state, const Math::Vector3& perch,
+                                      const FlightParams& params, const INavTerrainSource& terrain)
+        {
+            const auto approach = Offset(perch, Math::Vector3::Up, params.LandingApproachHeight);
+            return FlightArrive({state.Position, state.Velocity}, approach, params.LandingStartRadius * 0.5f, params, terrain);
+        }
+
         Math::Vector3 CruiseRequest(FlightState& state, const FlightParams& params, const Math::Vector3& desiredVelocity,
                                     const FlightCommand& command, const INavTerrainSource& terrain, float dt)
         {
@@ -104,9 +121,12 @@ namespace NorvesLib::Modules::AI::Flight
                                                                       -params.MaxDescentRate, params.MaxClimbRate));
                 }
             }
+            else if (command.Kind == EFlightCommand::Perch)
+            {
+                desired = ApproachRequest(state, command.PerchPosition, params, terrain);
+            }
             else
             {
-                // 離陸と止まり木への命令も、専用の遷移が入るまでは空中待機として扱う。
                 desired = Forward(state.Heading) * params.MinAirSpeed;
                 desired.y = static_cast<float>(std::clamp<double>(params.CruiseAltitude - altitude,
                                                                   -params.MaxDescentRate, params.MaxClimbRate));
@@ -127,14 +147,46 @@ namespace NorvesLib::Modules::AI::Flight
             return desired;
         }
 
+        Math::Vector3 FlightRequest(FlightState& state, const FlightParams& params, const Math::Vector3& flyVelocity,
+                                    const FlightCommand& command, const INavTerrainSource& terrain, float dt)
+        {
+            if (state.Mode == EFlightMode::Landing)
+            {
+                auto desired = Steering::Arrive({state.Position, state.Velocity}, command.PerchPosition, ToSteeringLimits(params),
+                                                {.StopRadius = params.PerchArriveRadius * 0.5f}, Steering::SteeringPlane::Flight);
+                desired.y = std::clamp(desired.y, -params.LandingDescentSpeed, params.MaxClimbRate);
+                return desired;
+            }
+            if (state.Mode == EFlightMode::TakingOff)
+            {
+                Math::Vector3 desired;
+                if (command.Kind == EFlightCommand::Perch)
+                {
+                    desired = ApproachRequest(state, command.PerchPosition, params, terrain);
+                }
+                else if (command.Kind == EFlightCommand::Fly)
+                {
+                    desired = flyVelocity;
+                }
+                desired.y = std::min(params.TakeoffClimbSpeed, params.MaxClimbRate);
+                return desired;
+            }
+            return CruiseRequest(state, params, flyVelocity, command, terrain, dt);
+        }
+
+        Math::Vector3 ConstrainHeight(Math::Vector3 end, const INavTerrainSource& terrain, const FlightParams& params,
+                                      float approachFloor = std::numeric_limits<float>::lowest())
+        {
+            const auto band = SampleBand(end.x, end.z, terrain, params);
+            const float floor = std::max({band.Min, FiniteFloat(static_cast<double>(band.Ground) + params.BodyRadius), approachFloor});
+            end.y = std::clamp(end.y, std::min(floor, band.Max), band.Max);
+            return end;
+        }
+
         Math::Vector3 CruiseEndpoint(const Math::Vector3& origin, const Math::Vector3& velocity, float dt,
                                      const INavTerrainSource& terrain, const FlightParams& params)
         {
-            Math::Vector3 end = Offset(origin, velocity, dt);
-            const auto band = SampleBand(end.x, end.z, terrain, params);
-            const float floor = std::max(band.Min, FiniteFloat(static_cast<double>(band.Ground) + params.BodyRadius));
-            end.y = std::clamp(end.y, floor, band.Max);
-            return end;
+            return ConstrainHeight(Offset(origin, velocity, dt), terrain, params);
         }
 
         // 両端の差を float に丸めず、掃引の向きと長さを同じ変位から求める。
@@ -190,10 +242,21 @@ namespace NorvesLib::Modules::AI::Flight
                 {
                     end = Offset(origin, direction, clearance);
                 }
-                // 短縮した位置を高度帯に押し戻すと障害物へ入り得るため、最後の掃引を優先する。
                 return true;
             }
             return predictedHit;
+        }
+
+        // 高度補正や止まり木への位置合わせも、この歩の始点から球が実際に通れる変位だけを採る。
+        bool CanReach(const Math::Vector3& origin, const Math::Vector3& end, const FlightParams& params,
+                      const IFlightObstacleProbe& probe, float skin)
+        {
+            Math::Vector3 direction;
+            const double distance = SweepDirection(origin, end, direction);
+            FlightProbeHit hit;
+            const float reach = FiniteFloat(distance + skin);
+            return distance == 0.0 || !probe.SweepSphere(origin, params.BodyRadius, direction, reach, hit)
+                   || (!hit.bStartPenetrating && FiniteOrZero(hit.Distance) >= reach);
         }
 
         void UpdateAttitude(FlightState& state, const FlightParams& params, float dt)
@@ -327,29 +390,126 @@ namespace NorvesLib::Modules::AI::Flight
         state.Position = origin;
         state.Velocity = CleanComponents(state.Velocity);
         state.WanderAltitude = std::clamp(FiniteOrZero(state.WanderAltitude), clean.MinAltitude, clean.MaxAltitude);
-        bool obstacleHit = false;
-        // 止まり中は静止し、離陸中・着陸中は専用の遷移が入るまで巡航の一歩を使う。
-        if (state.Mode == EFlightMode::Perched)
+        auto groundParams = clean;
+        groundParams.MinAltitude = 0.0f;
+        const bool perching = command.Kind == EFlightCommand::Perch;
+        FlightCommand request = command;
+        if (perching)
+        {
+            request.PerchPosition = ConstrainHeight(CleanComponents(command.PerchPosition), terrain, groundParams);
+        }
+        const auto& perch = request.PerchPosition;
+        const auto flyVelocity = CleanComponents(desiredVelocity);
+        const auto initialMode = state.Mode;
+        if (initialMode == EFlightMode::Perched)
         {
             state.Velocity = {};
+            if (command.Kind == EFlightCommand::TakeOff ||
+                (command.Kind == EFlightCommand::Fly && Distance(flyVelocity, {}) > 1e-3f) ||
+                (perching && Distance(ConstrainHeight(origin, terrain, groundParams), perch) > clean.PerchArriveRadius))
+            {
+                state.Mode = EFlightMode::TakingOff;
+            }
+        }
+        else if (initialMode == EFlightMode::Landing &&
+                 (!perching || (perch != state.LandingPerchPosition && HorizontalDistance(origin, perch) > clean.LandingStartRadius)))
+        {
+            const auto band = SampleBand(origin.x, origin.z, terrain, clean);
+            state.Mode = origin.y >= band.Min ? EFlightMode::Cruising : EFlightMode::TakingOff;
+        }
+
+        const auto& heightParams = state.Mode == EFlightMode::Cruising ? clean : groundParams;
+        const auto constrainEnd = [&](const Math::Vector3& point)
+        {
+            float floor = std::numeric_limits<float>::lowest();
+            if (state.Mode == EFlightMode::Landing &&
+                (HorizontalDistance(origin, perch) > clean.PerchArriveRadius || HorizontalDistance(point, perch) > clean.PerchArriveRadius))
+            {
+                // 進入高度を下回って着陸へ移った場合は、上昇速度の範囲でその高さへ戻す。
+                const double approachY = static_cast<double>(perch.y) + clean.LandingApproachHeight;
+                const double climbY = origin.y + static_cast<double>(clean.MaxClimbRate) * dt;
+                floor = FiniteFloat(std::min(approachY, climbY));
+            }
+            return ConstrainHeight(point, terrain, heightParams, floor);
+        };
+
+        bool obstacleHit = false;
+        Math::Vector3 end;
+        if (state.Mode == EFlightMode::Perched)
+        {
+            end = constrainEnd(origin);
         }
         else
         {
-            const auto desired = CruiseRequest(state, clean, desiredVelocity, command, terrain, dt);
+            const auto desired = FlightRequest(state, clean, flyVelocity, request, terrain, dt);
+            const float descentRate = state.Mode == EFlightMode::Landing ? clean.LandingDescentSpeed : clean.MaxDescentRate;
             auto velocity = Steering::ApplySteeringLimits(state.Velocity, desired, ToSteeringLimits(clean), dt,
                                                          Steering::SteeringPlane::Flight);
-            velocity.y = std::clamp(velocity.y, -clean.MaxDescentRate, clean.MaxClimbRate);
-            auto end = CruiseEndpoint(origin, velocity, dt, terrain, clean);
+            velocity.y = std::clamp(velocity.y, -descentRate, clean.MaxClimbRate);
+            end = constrainEnd(Offset(origin, velocity, dt));
             if (probe)
             {
-                obstacleHit = AvoidObstacles(origin, velocity, clean, terrain, *probe, dt, end);
+                obstacleHit = AvoidObstacles(origin, velocity, heightParams, terrain, *probe, dt, end);
+                if (obstacleHit)
+                {
+                    const auto corrected = constrainEnd(end);
+                    if (end != corrected)
+                    {
+                        end = CanReach(origin, corrected, clean, *probe, clean.AvoidSkin)
+                                  ? corrected : ConstrainHeight(origin, terrain, heightParams);
+                    }
+                }
             }
-            state.Position = end;
-            state.Velocity = {FiniteFloat((static_cast<double>(end.x) - origin.x) / dt),
-                              FiniteFloat((static_cast<double>(end.y) - origin.y) / dt),
-                              FiniteFloat((static_cast<double>(end.z) - origin.z) / dt)};
         }
+
+        if (state.Mode == initialMode)
+        {
+            if (initialMode == EFlightMode::Landing && Distance(end, perch) <= clean.PerchArriveRadius)
+            {
+                // 止まり木の表面に球がちょうど触れる終点は到達できる。
+                if (!probe || CanReach(origin, perch, clean, *probe, 0.0f))
+                {
+                    end = perch;
+                    state.Mode = EFlightMode::Perched;
+                }
+                else
+                {
+                    obstacleHit = true;
+                }
+            }
+            else if (initialMode == EFlightMode::TakingOff || (initialMode == EFlightMode::Cruising && perching))
+            {
+                const auto band = SampleBand(end.x, end.z, terrain, clean);
+                bool startLanding = false;
+                if (perching)
+                {
+                    const double horizontal = HorizontalDistance(end, perch);
+                    const double approachY = std::min<double>(band.Max, static_cast<double>(perch.y) + clean.LandingApproachHeight);
+                    // 近い止まり木へ飛び移るときも、真上か進入高度へ達するまでは離陸の上昇を続ける。
+                    startLanding = horizontal <= clean.LandingStartRadius &&
+                                   (initialMode == EFlightMode::Cruising || end.y >= approachY ||
+                                    (horizontal <= clean.PerchArriveRadius && end.y >= perch.y));
+                }
+                if (startLanding)
+                {
+                    state.Mode = EFlightMode::Landing;
+                }
+                else if (initialMode == EFlightMode::TakingOff && end.y >= band.Min)
+                {
+                    state.Mode = EFlightMode::Cruising;
+                }
+            }
+        }
+        if (state.Mode == EFlightMode::Landing)
+        {
+            state.LandingPerchPosition = perch;
+        }
+        state.Position = end;
+        const Math::Vector3 movedVelocity{FiniteFloat((static_cast<double>(end.x) - origin.x) / dt),
+                                          FiniteFloat((static_cast<double>(end.y) - origin.y) / dt),
+                                          FiniteFloat((static_cast<double>(end.z) - origin.z) / dt)};
+        state.Velocity = state.Mode == EFlightMode::Perched ? Math::Vector3{} : movedVelocity;
         UpdateAttitude(state, clean, dt);
-        return {state.Position, state.Velocity, FlightRotation(state.Heading, state.Bank), state.Bank, state.Mode, obstacleHit};
+        return {end, movedVelocity, FlightRotation(state.Heading, state.Bank), state.Bank, state.Mode, obstacleHit};
     }
 }
