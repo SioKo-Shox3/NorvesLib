@@ -26,9 +26,12 @@ namespace NorvesLib::Modules::Cinematic
             }
 
             bool Initialize() override { return true; }
-            void Shutdown() override {}
+            void Shutdown() override { m_CameraDirector.Reset(); }
+
+            CameraDirector& GetCameraDirector() override { return m_CameraDirector; }
 
         private:
+            CameraDirector m_CameraDirector;
             Core::Engine::Engine* m_Engine = nullptr;
         };
     }
