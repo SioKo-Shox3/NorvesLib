@@ -1,11 +1,16 @@
 ﻿#include "AI/Steering/SteeringSystem.h"
 
+#include "AI/Archetype/SteeringArchetype.h"
+#include "AI/Flight/FlightPerchComponent.h"
+#include "AI/Flight/SceneQueryFlightProbe.h"
 #include "AI/Motor/AnimalMotor.h"
 #include "AI/Navigation/INavigationService.h"
 #include "AI/Steering/SteeringAgentComponent.h"
+#include "Logging/LogMacros.h"
 #include "Object/Entity.h"
 #include "Object/World.h"
 #include "Physics/CharacterBodyComponent.h"
+#include "Physics/RigidBodyComponent.h"
 
 #include <algorithm>
 #include <cmath>
@@ -27,8 +32,20 @@ namespace NorvesLib::Modules::AI
             return profile ? *profile : fallback;
         }
 
-        bool ReadTarget(const Core::Entity& owner, Core::EntityHandle handle, SteeringKinematics& target)
+        Flight::FlightParams ResolveFlightParams(const SteeringAgentComponent& agent, const SteeringArchetype* archetype)
         {
+            if (archetype && archetype->bHasFlight)
+            {
+                return archetype->Flight;
+            }
+            const auto& rates = *agent.getTurnRateBySpeed();
+            return {.MaxSpeed = *agent.getMaxSpeed(), .MaxAcceleration = *agent.getMaxAcceleration(),
+                    .TurnRateBySpeed = {rates.x, rates.y, rates.z, rates.w}};
+        }
+
+        bool ReadTarget(const Core::Entity& owner, const SteeringRequest& request, SteeringKinematics& target)
+        {
+            const auto handle = request.TargetEntity;
             if (!handle.IsValid() || !owner.GetWorld())
             {
                 return false;
@@ -39,6 +56,14 @@ namespace NorvesLib::Modules::AI
                 return false;
             }
             target.Position = entity->GetWorldTransform().position;
+            if (request.Kind == ESteeringRequest::Perch)
+            {
+                if (const auto* perch = entity->GetComponent<FlightPerchComponent>(); perch && !perch->IsPendingDestroy())
+                {
+                    target.Position = perch->GetPerchWorldPosition();
+                }
+                return true;
+            }
             if (const auto* agent = entity->GetComponent<SteeringAgentComponent>())
             {
                 target.Velocity = SteeringSystem::CanSteer(*agent) ? agent->GetSteeringVelocity() : Math::Vector3{};
@@ -162,10 +187,18 @@ namespace NorvesLib::Modules::AI
             {
                 continue;
             }
-            agent->EnsureMotorBinding();
+            const bool flying = agent->Dimension.Get() == ESteeringDimension::Flight;
+            if (!flying)
+            {
+                agent->EnsureMotorBinding();
+            }
+            else if (agent->m_Motor && agent->m_Motor->IsBound())
+            {
+                agent->m_Motor->Detach(agent->GetOwner(), &world);
+            }
             auto& record = m_Records[i];
             const auto& request = agent->GetRequest();
-            if (record.Revision == request.Revision && !record.bRepath)
+            if (record.Revision == request.Revision && record.bFlying == flying && !record.bRepath)
             {
                 continue;
             }
@@ -174,12 +207,23 @@ namespace NorvesLib::Modules::AI
                 nav.CancelPath(record.Path);
                 nav.ReleasePath(record.Path);
             }
-            record = AgentRecord{.Agent = record.Agent, .Revision = request.Revision};
+            // 要求固有の経路と目標を破棄しても、飛行中の姿勢・速度・徘徊の乱数は次の要求へ引き継ぐ。
+            const auto flight = flying ? record.Flight : Flight::FlightState{};
+            record = AgentRecord{.Agent = agent, .Revision = request.Revision, .bFlying = flying, .Flight = flight,
+                                 .bCheckedKinematic = flying && record.bCheckedKinematic,
+#if NORVES_ENABLE_LOGGING
+                                 .bWarnedCharacterBody = record.bWarnedCharacterBody,
+#endif
+            };
             if (request.Kind == ESteeringRequest::Wander)
             {
                 InitializeWander(record.Wander, agent->WanderSeed.Get());
             }
-            if (request.Kind == ESteeringRequest::MoveTo)
+            if (flying && request.Kind == ESteeringRequest::Perch && !request.TargetEntity.IsValid())
+            {
+                ResolveRequestedPerch(record, *agent);
+            }
+            if (!flying && request.Kind == ESteeringRequest::MoveTo)
             {
                 const auto start = agent->GetOwner()->GetWorldTransform().position;
                 record.Path = nav.RequestPath(start, request.TargetPosition, FindSteeringProfile(nav, *agent, fallback));
@@ -202,10 +246,35 @@ namespace NorvesLib::Modules::AI
         Z.push_back(value.z);
     }
 
-    FlockSettings SteeringSystem::ResolveFlock(const SteeringAgentComponent&) const
+    void SteeringSystem::ResolveRequestedPerch(AgentRecord& record, const SteeringAgentComponent& agent) const
     {
-        // 後続の実装では、個体のアーキタイプから群れの設定を取得する。
-        return FlockSettings{};
+        const auto& request = agent.GetRequest();
+        if (!request.bPerchNearest)
+        {
+            record.PerchPosition = request.TargetPosition;
+            record.bHasPerch = true;
+            return;
+        }
+        const auto* archetype = m_Archetypes.Find(agent.ArchetypePath.Get());
+        if (!archetype)
+        {
+            return;
+        }
+        const auto start = agent.GetOwner()->GetWorldTransform().position;
+        double bestDistanceSquared = 0.0;
+        for (const auto& perch : archetype->Perches)
+        {
+            const double dx = static_cast<double>(perch.x) - start.x;
+            const double dy = static_cast<double>(perch.y) - start.y;
+            const double dz = static_cast<double>(perch.z) - start.z;
+            const double distanceSquared = dx * dx + dy * dy + dz * dz;
+            if (!record.bHasPerch || distanceSquared < bestDistanceSquared)
+            {
+                bestDistanceSquared = distanceSquared;
+                record.PerchPosition = perch;
+                record.bHasPerch = true;
+            }
+        }
     }
 
     void SteeringSystem::Gather(const StepAgents& stepAgents)
@@ -229,16 +298,42 @@ namespace NorvesLib::Modules::AI
                 agent->SetSteeringVelocity(Math::Vector3{});
                 continue;
             }
-            const auto& owner = *agent->GetOwner();
-            m_NeighborEntities.push_back(owner.GetEntityHandle());
-            m_NeighborObjectIds.push_back(owner.GetObjectId());
-            m_Positions.Append(owner.GetWorldTransform().position);
-            m_Velocities.Append(agent->GetSteeringVelocity());
-            m_Dimensions.push_back(agent->Dimension.Get());
-            m_Flocks.push_back(SanitizeFlockSettings(ResolveFlock(*agent)));
             auto& input = m_Inputs.emplace_back();
             input.RecordIndex = i;
-            input.bHasTarget = ReadTarget(owner, agent->GetRequest().TargetEntity, input.Target);
+            if (agent->Dimension.Get() == ESteeringDimension::Flight)
+            {
+                for (auto* parent = agent->GetOwner()->GetParentEntity(); parent; parent = parent->GetParentEntity())
+                {
+                    ++input.FlightDepth;
+                }
+            }
+        }
+        // 親子がともに飛ぶ場合も、歩の開始姿勢から解いて親の新しい姿勢を先に反映する。
+        const auto parentFirst = [](const StepInput& a, const StepInput& b)
+        {
+            return a.FlightDepth == b.FlightDepth ? a.RecordIndex < b.RecordIndex : a.FlightDepth < b.FlightDepth;
+        };
+        if (!std::is_sorted(m_Inputs.begin(), m_Inputs.end(), parentFirst))
+        {
+            std::sort(m_Inputs.begin(), m_Inputs.end(), parentFirst);
+        }
+        for (auto& input : m_Inputs)
+        {
+            const auto* agent = stepAgents[input.RecordIndex];
+            const auto& owner = *agent->GetOwner();
+            input.StartTransform = owner.GetWorldTransform();
+            m_NeighborEntities.push_back(owner.GetEntityHandle());
+            m_NeighborObjectIds.push_back(owner.GetObjectId());
+            m_Positions.Append(input.StartTransform.position);
+            m_Velocities.Append(agent->GetSteeringVelocity());
+            m_Dimensions.push_back(agent->Dimension.Get());
+            const auto* archetype = m_Archetypes.Find(agent->ArchetypePath.Get());
+            m_Flocks.push_back(SanitizeFlockSettings(archetype && archetype->bHasFlock ? archetype->Flock : FlockSettings{}));
+            if (m_Dimensions.back() == ESteeringDimension::Flight)
+            {
+                input.FlightParams = ResolveFlightParams(*agent, archetype);
+            }
+            input.bHasTarget = ReadTarget(owner, agent->GetRequest(), input.Target);
         }
     }
 
@@ -249,6 +344,14 @@ namespace NorvesLib::Modules::AI
         scratch.Velocities.clear();
         scratch.Ids.clear();
         const auto dimension = m_Dimensions[index];
+        if (dimension == ESteeringDimension::Flight)
+        {
+            // 群れの加算順を、変わり得る登録順から切り離す。
+            std::sort(scratch.Indices.begin(), scratch.Indices.end(), [this](uint32_t a, uint32_t b)
+            {
+                return m_NeighborObjectIds[a] < m_NeighborObjectIds[b];
+            });
+        }
         for (uint32_t neighbor : scratch.Indices)
         {
             if (m_Dimensions[neighbor] != dimension)
@@ -319,14 +422,24 @@ namespace NorvesLib::Modules::AI
     Math::Vector3 SteeringSystem::SolveRequest(AgentRecord& record, const SteeringRequest& request, const StepInput& input,
                                                const SteeringKinematics& self, const SteeringLimits& limits,
                                                SteeringPlane plane, float dt, const INavigationService& nav,
-                                               const NavAgentProfile& profile)
+                                               const NavAgentProfile& profile, const INavTerrainSource& terrain)
     {
+        if (request.Kind == ESteeringRequest::Perch && request.TargetEntity.IsValid())
+        {
+            record.bHasPerch = input.bHasTarget;
+            record.PerchPosition = input.Target.Position;
+        }
         const bool hasDestination = request.Kind == ESteeringRequest::Arrive || request.Kind == ESteeringRequest::MoveTo;
         record.bHasLastTarget = hasDestination || input.bHasTarget;
         record.LastTarget = hasDestination ? request.TargetPosition : input.Target.Position;
         if (request.TargetEntity.IsValid() && !input.bHasTarget)
         {
             return {};
+        }
+
+        if (plane == SteeringPlane::Flight && hasDestination)
+        {
+            return Flight::FlightArrive(self, request.TargetPosition, request.StopRadius, input.FlightParams, terrain);
         }
 
         switch (request.Kind)
@@ -351,25 +464,25 @@ namespace NorvesLib::Modules::AI
             return FollowTrail(self, record.Trail, limits, {.FollowDistance = request.FollowDistance}, plane);
         case ESteeringRequest::Perch:
         case ESteeringRequest::TakeOff:
-            // 飛行の統合時に StepFlight が受け持つ。
+            // 離着陸の速度は StepFlight が決める。
             return {};
         }
         return {};
     }
 
-    Math::Vector3 SteeringSystem::Solve(uint32_t index, float dt, const INavigationService& nav,
-                                        const SteeringAgentComponent& agent, NeighborScratch& scratch)
+    void SteeringSystem::Solve(uint32_t index, float dt, const INavigationService& nav,
+                               const SteeringAgentComponent& agent, NeighborScratch& scratch, const INavTerrainSource& terrain)
     {
         const auto& input = m_Inputs[index];
         auto& record = m_Records[input.RecordIndex];
         const auto plane = m_Dimensions[index] == ESteeringDimension::Flight ? SteeringPlane::Flight : SteeringPlane::Ground;
         const auto& rates = agent.TurnRateBySpeed.Get();
-        const auto limits = SanitizeLimits({agent.MaxSpeed.Get(), agent.MaxAcceleration.Get(),
-                                            {rates.x, rates.y, rates.z, rates.w}});
+        const auto limits = plane == SteeringPlane::Flight ? Flight::ToSteeringLimits(input.FlightParams) :
+            SanitizeLimits({agent.MaxSpeed.Get(), agent.MaxAcceleration.Get(), {rates.x, rates.y, rates.z, rates.w}});
         const SteeringKinematics self{m_Positions.Get(index), m_Velocities.Get(index)};
         const NavAgentProfile fallback{};
         const auto& profile = FindSteeringProfile(nav, agent, fallback);
-        const auto primary = SolveRequest(record, agent.GetRequest(), input, self, limits, plane, dt, nav, profile);
+        const auto primary = SolveRequest(record, agent.GetRequest(), input, self, limits, plane, dt, nav, profile, terrain);
         const auto& flock = m_Flocks[index];
         const float defaultRadius = plane == SteeringPlane::Ground ? (std::max)(1.0f, 2.0f * profile.Radius) : kDefaultFlightFlockRadius;
         const float radius = flock.Radius > 0.0f ? flock.Radius : defaultRadius;
@@ -395,12 +508,74 @@ namespace NorvesLib::Modules::AI
             GatherNeighbors(index, neighborRadius, scratch);
             AddDangerFromNeighbors(maps, self.Position, scratch.Positions, neighborRadius);
             desired = ResolveContext(maps, desired, limits.MaxSpeed, {}).Velocity;
+            m_Results[index] = ApplySteeringLimits(self.Velocity, desired, limits, dt, plane);
         }
         record.DesiredVelocity = desired;
-        return ApplySteeringLimits(self.Velocity, desired, limits, dt, plane);
     }
 
-    void SteeringSystem::Compute(float dt, const INavigationService& nav, const StepAgents& stepAgents)
+    void SteeringSystem::AdvanceFlight(AgentRecord& record, SteeringAgentComponent& agent, const StepInput& input,
+                                       const INavTerrainSource& terrain, Flight::SceneQueryFlightProbe& probe, float dt)
+    {
+        auto& owner = *agent.GetOwner();
+        if (!record.bCheckedKinematic)
+        {
+            if (auto* body = owner.GetComponent<Physics::RigidBodyComponent>();
+                body && !body->IsPendingDestroy() && body->GetBodyHandle().IsValid())
+            {
+                record.bCheckedKinematic = body->GetBodyType() == Physics::EPhysicsBodyType::Kinematic ||
+                    body->SetBodyType(Physics::EPhysicsBodyType::Kinematic) == Physics::EPhysicsResult::Success;
+            }
+        }
+#if NORVES_ENABLE_LOGGING
+        if (!record.bWarnedCharacterBody && owner.GetComponent<Physics::CharacterBodyComponent>())
+        {
+            NORVES_LOG_WARNING("AI", "飛行個体に CharacterBodyComponent があり、飛行と物理の両方が位置を更新する可能性があります。");
+            record.bWarnedCharacterBody = true;
+        }
+#endif
+        const auto& transform = input.StartTransform;
+        const auto& params = input.FlightParams;
+        auto& state = record.Flight;
+        if (!state.bInitialized)
+        {
+            const auto forward = transform.rotation * Math::Vector3::Forward;
+            const float heading = std::atan2(forward.x, forward.z);
+            Flight::InitializeFlightState(state, transform.position, agent.GetSteeringVelocity(), heading,
+                                          agent.WanderSeed.Get(), terrain, params);
+        }
+        else
+        {
+            state.Position = transform.position;
+        }
+
+        Flight::FlightCommand command;
+        switch (agent.GetRequest().Kind)
+        {
+        case ESteeringRequest::Perch:
+            command.Kind = record.bHasPerch ? Flight::EFlightCommand::Perch : Flight::EFlightCommand::Hold;
+            command.PerchPosition = record.PerchPosition;
+            break;
+        case ESteeringRequest::TakeOff:
+            command.Kind = Flight::EFlightCommand::TakeOff;
+            break;
+        case ESteeringRequest::Idle:
+            command.Kind = Flight::EFlightCommand::Hold;
+            break;
+        case ESteeringRequest::Wander:
+            command.bVerticalWander = true;
+            break;
+        default:
+            break;
+        }
+        probe.SetIgnoreEntity(owner.GetEntityHandle());
+        const auto result = Flight::StepFlight(state, params, record.DesiredVelocity, command, terrain, &probe, dt);
+        owner.SetWorldTransform({result.Position, result.Rotation, transform.scale});
+        agent.SetSteeringVelocity(result.Velocity);
+        agent.SetFlightStatus(static_cast<ESteeringFlightMode>(result.Mode), result.Bank);
+    }
+
+    void SteeringSystem::Compute(float dt, const INavigationService& nav, const StepAgents& stepAgents,
+                                 const INavTerrainSource& terrain, Flight::SceneQueryFlightProbe& probe)
     {
         if (!std::isfinite(dt) || dt <= 0.0f)
         {
@@ -412,11 +587,20 @@ namespace NorvesLib::Modules::AI
         NeighborScratch scratch;
         for (uint32_t i = 0; i < m_Inputs.size(); ++i)
         {
-            m_Results[i] = Solve(i, dt, nav, *stepAgents[m_Inputs[i].RecordIndex], scratch);
+            Solve(i, dt, nav, *stepAgents[m_Inputs[i].RecordIndex], scratch, terrain);
         }
         for (size_t i = 0; i < m_Inputs.size(); ++i)
         {
-            stepAgents[m_Inputs[i].RecordIndex]->SetSteeringVelocity(m_Results[i]);
+            const auto& input = m_Inputs[i];
+            auto& agent = *stepAgents[input.RecordIndex];
+            if (m_Dimensions[i] == ESteeringDimension::Flight)
+            {
+                AdvanceFlight(m_Records[input.RecordIndex], agent, input, terrain, probe, dt);
+            }
+            else
+            {
+                agent.SetSteeringVelocity(m_Results[i]);
+            }
         }
     }
 }

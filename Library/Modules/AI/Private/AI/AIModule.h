@@ -1,7 +1,9 @@
 ﻿#pragma once
 
 #include "AI/IAIModule.h"
+#include "AI/Archetype/SteeringArchetype.h"
 #include "AI/Flight/EngineNavTerrainSource.h"
+#include "AI/Flight/SceneQueryFlightProbe.h"
 #include "AI/Motor/LocomotionProfileCache.h"
 #include "AI/Navigation/NavigationService.h"
 #include "AI/Steering/SteeringSystem.h"
@@ -56,7 +58,9 @@ namespace NorvesLib::Modules::AI
         const INavTerrainSource* m_FlightTerrain = nullptr;
         NavigationService m_Navigation;
         LocomotionProfileCache m_LocomotionProfiles;
-        SteeringSystem m_Steering;
+        SteeringArchetypeCache m_Archetypes;
+        Flight::SceneQueryFlightProbe m_FlightProbe;
+        SteeringSystem m_Steering{m_Archetypes};
         bool m_bInitialized = false;
 #if NORVES_ENABLE_DEBUG_OUTPUT
         bool m_bNavDebugDrawEnabled = false;

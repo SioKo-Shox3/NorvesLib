@@ -1,10 +1,12 @@
 ﻿#pragma once
 
+#include "AI/Flight/FlightController.h"
 #include "AI/Navigation/NavTypes.h"
 #include "AI/Spatial/UniformGridHash.h"
 #include "AI/Steering/FlockSettings.h"
 #include "AI/Steering/SteeringBehaviors.h"
 #include "Debug/DebugConfig.h"
+#include "Math/Transform.h"
 #include "Object/EntityHandle.h"
 
 namespace NorvesLib::Core
@@ -14,6 +16,8 @@ namespace NorvesLib::Core
 
 namespace NorvesLib::Modules::AI
 {
+    namespace Flight { class SceneQueryFlightProbe; }
+    class SteeringArchetypeCache;
     class INavigationService;
     class SteeringAgentComponent;
     enum class ESteeringDimension : uint8_t;
@@ -23,6 +27,8 @@ namespace NorvesLib::Modules::AI
     {
     public:
         using StepAgents = Core::Container::VariableArray<SteeringAgentComponent*>;
+
+        explicit SteeringSystem(SteeringArchetypeCache& archetypes) : m_Archetypes(archetypes) {}
 
         void RegisterAgent(SteeringAgentComponent& agent);
         void UnregisterAgent(SteeringAgentComponent& agent, INavigationService& nav);
@@ -36,7 +42,8 @@ namespace NorvesLib::Modules::AI
 #endif
 
         StepAgents BeginStep(INavigationService& nav, const Core::World& world);
-        void Compute(float dt, const INavigationService& nav, const StepAgents& stepAgents);
+        void Compute(float dt, const INavigationService& nav, const StepAgents& stepAgents,
+                     const INavTerrainSource& terrain, Flight::SceneQueryFlightProbe& probe);
         // 直近の固定歩で収集したハッシュの添字 i は GetNeighborEntities()[i]・GetNeighborObjectIds()[i] に対応する。
         // どちらもその歩に所有 Entity から読んだ値。ECS の行がまだ無い個体のハンドルは無効。
         const Spatial::UniformGridHash& GetNeighborHash() const { return m_NeighborHash; }
@@ -49,6 +56,14 @@ namespace NorvesLib::Modules::AI
             // 登録・解除の照合に使う Component の非所有参照。Initialize で登録し、EndPlay/Finalize/デストラクタで外す。
             SteeringAgentComponent* Agent = nullptr;
             uint32_t Revision = 0;
+            bool bFlying = false;
+            Flight::FlightState Flight;
+            bool bCheckedKinematic = false;
+#if NORVES_ENABLE_LOGGING
+            bool bWarnedCharacterBody = false;
+#endif
+            Math::Vector3 PerchPosition;
+            bool bHasPerch = false;
             Steering::KeepDistanceState KeepDistance;
             Steering::WanderState Wander;
             Steering::PathFollowState PathFollow;
@@ -75,6 +90,9 @@ namespace NorvesLib::Modules::AI
         struct StepInput
         {
             size_t RecordIndex;
+            size_t FlightDepth = 0;
+            Math::Transform StartTransform;
+            Flight::FlightParams FlightParams;
             Steering::SteeringKinematics Target;
             bool bHasTarget = false;
         };
@@ -88,18 +106,21 @@ namespace NorvesLib::Modules::AI
         };
 
         void Gather(const StepAgents& stepAgents);
-        Steering::FlockSettings ResolveFlock(const SteeringAgentComponent& agent) const;
+        void ResolveRequestedPerch(AgentRecord& record, const SteeringAgentComponent& agent) const;
+        static void AdvanceFlight(AgentRecord& record, SteeringAgentComponent& agent, const StepInput& input,
+                                  const INavTerrainSource& terrain, Flight::SceneQueryFlightProbe& probe, float dt);
         void GatherNeighbors(uint32_t index, float radius, NeighborScratch& scratch) const;
-        Math::Vector3 Solve(uint32_t index, float dt, const INavigationService& nav, const SteeringAgentComponent& agent,
-                            NeighborScratch& scratch);
+        void Solve(uint32_t index, float dt, const INavigationService& nav, const SteeringAgentComponent& agent,
+                   NeighborScratch& scratch, const INavTerrainSource& terrain);
         static Math::Vector3 SolveRequest(AgentRecord& record, const SteeringRequest& request, const StepInput& input,
                                           const Steering::SteeringKinematics& self, const Steering::SteeringLimits& limits,
                                           Steering::SteeringPlane plane, float dt, const INavigationService& nav,
-                                          const NavAgentProfile& profile);
+                                          const NavAgentProfile& profile, const INavTerrainSource& terrain);
         static Math::Vector3 FollowPath(AgentRecord& record, const SteeringRequest& request,
                                         const Steering::SteeringKinematics& self, const Steering::SteeringLimits& limits,
                                         Steering::SteeringPlane plane, const INavigationService& nav, const NavAgentProfile& profile);
 
+        SteeringArchetypeCache& m_Archetypes;
         Core::Container::VariableArray<AgentRecord> m_Records;
         Core::Container::VariableArray<Core::EntityHandle> m_NeighborEntities;
         Core::Container::VariableArray<uint64_t> m_NeighborObjectIds;
