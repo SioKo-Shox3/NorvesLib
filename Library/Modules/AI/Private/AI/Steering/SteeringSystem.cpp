@@ -10,6 +10,7 @@
 #include "Object/Entity.h"
 #include "Object/World.h"
 #include "Physics/CharacterBodyComponent.h"
+#include "Physics/ColliderComponent.h"
 #include "Physics/RigidBodyComponent.h"
 
 #include <algorithm>
@@ -210,7 +211,10 @@ namespace NorvesLib::Modules::AI
             // 要求固有の経路と目標を破棄しても、飛行中の姿勢・速度・徘徊の乱数は次の要求へ引き継ぐ。
             const auto flight = flying ? record.Flight : Flight::FlightState{};
             record = AgentRecord{.Agent = agent, .Revision = request.Revision, .bFlying = flying, .Flight = flight,
-                                 .bCheckedKinematic = flying && record.bCheckedKinematic,
+                                 .KinematicBody = flying ? record.KinematicBody : Core::Scene::BodyHandle{},
+                                 .ObservedBody = flying ? record.ObservedBody : Core::Scene::BodyHandle{},
+                                 .ObservedCollider = flying ? record.ObservedCollider : Core::Scene::ColliderHandle{},
+                                 .bObservedPhysics = flying && record.bObservedPhysics,
 #if NORVES_ENABLE_LOGGING
                                  .bWarnedCharacterBody = record.bWarnedCharacterBody,
 #endif
@@ -517,15 +521,30 @@ namespace NorvesLib::Modules::AI
                                        const INavTerrainSource& terrain, Flight::SceneQueryFlightProbe& probe, float dt)
     {
         auto& owner = *agent.GetOwner();
-        if (!record.bCheckedKinematic)
+        Core::Scene::BodyHandle bodyHandle;
+        if (auto* body = owner.GetComponent<Physics::RigidBodyComponent>();
+            body && !body->IsPendingDestroy() && body->GetBodyHandle().IsValid())
         {
-            if (auto* body = owner.GetComponent<Physics::RigidBodyComponent>();
-                body && !body->IsPendingDestroy() && body->GetBodyHandle().IsValid())
+            bodyHandle = body->GetBodyHandle();
+            if (bodyHandle != record.KinematicBody &&
+                (body->GetBodyType() == Physics::EPhysicsBodyType::Kinematic ||
+                 body->SetBodyType(Physics::EPhysicsBodyType::Kinematic) == Physics::EPhysicsResult::Success))
             {
-                record.bCheckedKinematic = body->GetBodyType() == Physics::EPhysicsBodyType::Kinematic ||
-                    body->SetBodyType(Physics::EPhysicsBodyType::Kinematic) == Physics::EPhysicsResult::Success;
+                record.KinematicBody = bodyHandle;
             }
         }
+        Core::Scene::ColliderHandle colliderHandle;
+        if (const auto* collider = owner.GetComponent<Physics::ColliderComponent>();
+            collider && !collider->IsPendingDestroy() && collider->GetColliderHandle().IsValid())
+        {
+            colliderHandle = collider->GetColliderHandle();
+        }
+        // 剛体と当たりの組を初めて見た歩では、物理が開始位置を記録するまで移動を待つ。
+        const bool missingStartPosition = !record.bObservedPhysics || bodyHandle != record.ObservedBody ||
+                                          colliderHandle != record.ObservedCollider;
+        record.ObservedBody = bodyHandle;
+        record.ObservedCollider = colliderHandle;
+        record.bObservedPhysics = true;
 #if NORVES_ENABLE_LOGGING
         if (!record.bWarnedCharacterBody && owner.GetComponent<Physics::CharacterBodyComponent>())
         {
@@ -546,6 +565,13 @@ namespace NorvesLib::Modules::AI
         else
         {
             state.Position = transform.position;
+        }
+
+        if (bodyHandle.IsValid() && missingStartPosition)
+        {
+            agent.SetSteeringVelocity({});
+            agent.SetFlightStatus(static_cast<ESteeringFlightMode>(state.Mode), state.Bank);
+            return;
         }
 
         Flight::FlightCommand command;
