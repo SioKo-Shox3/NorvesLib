@@ -1,4 +1,4 @@
-﻿// ラスタの被写界深度。深度からPTと同じ薄レンズの式でCoCを求め、SceneColorをその場でぼかす。
+﻿// ラスタの被写界深度。Wide の半解像度処理または Reference の全解像度探索で SceneColor をぼかす。
 #pragma once
 
 #include "Rendering/IViewPass.h"
@@ -123,9 +123,10 @@ namespace NorvesLib::Core::Rendering
     }
 
     /**
-     * @brief 深度からCoCを求め、前景と背景の2層のgatherでSceneColorをぼかすpass
+     * @brief 深度から符号付き CoC を求め、近景と背景のぼけを SceneColor へ書き戻す。
      *
-     * 品質は全解像度で全探索する Reference と、半解像度で標本を集める Wide（既定）を持つ。
+     * Wide（既定）は色と CoC を半解像度へ縮小し、タイルの最大半径を使って近景と背景を集め、
+     * 全解像度で合成する。Wide の資源を用意できないフレームでは Reference を使う。
      * Reference では各画素のCoCの円板で散らした寄与を集め、中心へ届く標本のうち最も手前のCoCに近いものを前景、
      * 残りを背景に分ける。前景は散らした円板の被覆の和を不透明度として背景の上に重ね（前ボケの縁の
      * 半透明）、背景は正規化した平均で手前の面の後ろの穴を埋める。中心より奥の背景の広がりは中心のCoCまでに
@@ -170,6 +171,33 @@ namespace NorvesLib::Core::Rendering
 
     private:
         bool PrepareResources(const RHI::TexturePtr& sceneColor);
+        bool PrepareWideResources(uint32_t width, uint32_t height);
+
+        struct WideStage
+        {
+            RHI::RenderPassPtr RenderPass;
+            RHI::FramebufferPtr Framebuffer;
+            RHI::PipelinePtr Pipeline;
+
+            bool Create(RHI::IDevice& device, const Container::VariableArray<RHI::TexturePtr>& targets,
+                        const RHI::ShaderPtr& vertexShader, const RHI::ShaderPtr& pixelShader,
+                        const RHI::DescriptorSetLayoutPtr& layout);
+        };
+
+        struct WideResources
+        {
+            uint32_t Width = 0u;
+            uint32_t Height = 0u;
+            RHI::TexturePtr HalfColor;
+            RHI::TexturePtr HalfCoc;
+            RHI::TexturePtr TileMax;
+            RHI::TexturePtr NearLayer;
+            RHI::TexturePtr FarLayer;
+            WideStage CocPass;
+            WideStage TileMaxPass;
+            WideStage GatherPass;
+            RHI::PipelinePtr CompositePipeline;
+        };
 
         DepthOfFieldQuality m_Quality = DepthOfFieldQuality::Wide;
         uint32_t m_WideSampleCount = DepthOfFieldWideDefaultSampleCount;
@@ -178,11 +206,20 @@ namespace NorvesLib::Core::Rendering
         RHI::ShaderPtr m_VertexShader;
         RHI::ShaderPtr m_GatherShader;
         RHI::ShaderPtr m_ResampleShader;
+        RHI::ShaderPtr m_WideCocShader;
+        RHI::ShaderPtr m_WideTileMaxShader;
+        RHI::ShaderPtr m_WideGatherShader;
+        RHI::ShaderPtr m_WideCompositeShader;
+        bool m_bWideAvailable = false;
+        WideResources m_WideResources;
         RHI::SamplerPtr m_PointSampler;
         RHI::SamplerPtr m_LinearSampler;
-        // 共有の記述子セットのレイアウト（定数と Gather・Resample の記述子セットは Apply ごとにフレームの持ち主から借りる）
+        // 同じ形のレイアウトはデバイスで共有し、各パスのセットは別々に借りる。
         RHI::DescriptorSetLayoutPtr m_GatherDescriptorSetLayout;
         RHI::DescriptorSetLayoutPtr m_ResampleDescriptorSetLayout;
+        RHI::DescriptorSetLayoutPtr m_WideTileMaxDescriptorSetLayout;
+        RHI::DescriptorSetLayoutPtr m_WideGatherDescriptorSetLayout;
+        RHI::DescriptorSetLayoutPtr m_WideCompositeDescriptorSetLayout;
         // 持ち主の無い文脈（RenderingCoordinator を通さない検査）で作った使い回さない定数と記述子セット。
         // 提出の完了を知る手段が無いので、パスを手放すまで持つ
         Container::VariableArray<RHI::BufferPtr> m_UnownedBuffers;

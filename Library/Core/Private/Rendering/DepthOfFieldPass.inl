@@ -1,4 +1,4 @@
-﻿// ラスタの被写界深度（DepthOfFieldPass）の実装。Coreの登録済みのSceneView.cppから取り込む。
+﻿// ラスタの被写界深度。Wide は半解像度でぼけを集め、Reference は全解像度で全探索する。
 #include "Rendering/DepthOfFieldPass.h"
 #include "Rendering/CameraViewConstants.h"
 #include "Rendering/FrameResourceOwner.h"
@@ -15,8 +15,10 @@
 #include "RHI/ITexture.h"
 #include "Logging/LogMacros.h"
 
-#include <algorithm>
 #include <cmath>
+#include <exception>
+#include <initializer_list>
+#include <utility>
 
 namespace NorvesLib::Core::Rendering
 {
@@ -41,44 +43,32 @@ namespace NorvesLib::Core::Rendering
 
         constexpr uint32_t ParamsBinding = 2u;
 
-        RHI::DescriptorSetDesc CreateGatherDescriptorSetDesc()
+        RHI::DescriptorSetDesc CreatePassLayout(std::initializer_list<uint32_t> imageBindings)
         {
             RHI::DescriptorSetDesc desc;
-            RHI::DescriptorBinding sceneColorBinding;
-            sceneColorBinding.binding = 0u;
-            sceneColorBinding.type = RHI::ResourceBindType::CombinedImageSampler;
-            sceneColorBinding.stages = RHI::ShaderStage::Pixel;
-            desc.bindings.push_back(sceneColorBinding);
-
-            RHI::DescriptorBinding sceneDepthBinding;
-            sceneDepthBinding.binding = 1u;
-            sceneDepthBinding.type = RHI::ResourceBindType::CombinedImageSampler;
-            sceneDepthBinding.stages = RHI::ShaderStage::Pixel;
-            desc.bindings.push_back(sceneDepthBinding);
-
-            RHI::DescriptorBinding paramsBinding;
-            paramsBinding.binding = ParamsBinding;
-            paramsBinding.type = RHI::ResourceBindType::ConstantBuffer;
-            paramsBinding.stages = RHI::ShaderStage::Pixel;
-            desc.bindings.push_back(paramsBinding);
+            for (uint32_t binding : imageBindings)
+            {
+                desc.bindings.push_back({binding, RHI::ResourceBindType::CombinedImageSampler, RHI::ShaderStage::Pixel});
+            }
+            desc.bindings.push_back({ParamsBinding, RHI::ResourceBindType::ConstantBuffer, RHI::ShaderStage::Pixel});
             return desc;
         }
 
-        RHI::DescriptorSetDesc CreateResampleDescriptorSetDesc()
+        uint32_t HalfExtent(uint32_t extent)
         {
-            RHI::DescriptorSetDesc desc;
-            RHI::DescriptorBinding gatherBinding;
-            gatherBinding.binding = 0u;
-            gatherBinding.type = RHI::ResourceBindType::CombinedImageSampler;
-            gatherBinding.stages = RHI::ShaderStage::Pixel;
-            desc.bindings.push_back(gatherBinding);
+            return extent / 2u + extent % 2u;
+        }
 
-            RHI::DescriptorBinding paramsBinding;
-            paramsBinding.binding = ParamsBinding;
-            paramsBinding.type = RHI::ResourceBindType::ConstantBuffer;
-            paramsBinding.stages = RHI::ShaderStage::Pixel;
-            desc.bindings.push_back(paramsBinding);
-            return desc;
+        uint32_t TileExtent(uint32_t halfExtent)
+        {
+            return (halfExtent + DepthOfFieldWideTileSize - 1u) / DepthOfFieldWideTileSize;
+        }
+
+        void BindImage(RHI::IDescriptorSet& set, uint32_t binding,
+                       const RHI::TexturePtr& texture, const RHI::SamplerPtr& sampler)
+        {
+            set.BindTexture(binding, texture);
+            set.BindSampler(binding, sampler);
         }
 
         RHI::SamplerPtr CreateClampSampler(RHI::IDevice& device, RHI::FilterMode filter)
@@ -93,19 +83,23 @@ namespace NorvesLib::Core::Rendering
             return device.CreateSampler(desc);
         }
 
-        // 全画素を上書きするfullscreen passのrender pass（読み込まず、ShaderResourceで終える）。
-        RHI::RenderPassPtr CreateOverwriteRenderPass(RHI::IDevice& device, RHI::Format format)
+        // 全画素を上書きし、色の各出力を次のパスで読める状態にする。
+        RHI::RenderPassPtr CreateOverwriteRenderPass(RHI::IDevice& device,
+                                                     const Container::VariableArray<RHI::Format>& formats)
         {
             RHI::RenderPassDesc desc;
             RHI::AttachmentDesc colorAttachment;
-            colorAttachment.format = format;
             colorAttachment.isDepthStencil = false;
             colorAttachment.clear = false;
             colorAttachment.loadOp = RHI::AttachmentLoadOp::DontCare;
             colorAttachment.storeOp = RHI::AttachmentStoreOp::Store;
             colorAttachment.initialState = RHI::ResourceState::RenderTarget;
             colorAttachment.finalState = RHI::ResourceState::ShaderResource;
-            desc.colorAttachments.push_back(colorAttachment);
+            for (RHI::Format format : formats)
+            {
+                colorAttachment.format = format;
+                desc.colorAttachments.push_back(colorAttachment);
+            }
             desc.hasDepthStencil = false;
             return device.CreateRenderPass(desc);
         }
@@ -114,7 +108,8 @@ namespace NorvesLib::Core::Rendering
                                                   const RHI::ShaderPtr& vertexShader,
                                                   const RHI::ShaderPtr& pixelShader,
                                                   const RHI::RenderPassPtr& renderPass,
-                                                  const RHI::DescriptorSetDesc& layout)
+                                                  const RHI::DescriptorSetDesc& layout,
+                                                  uint32_t colorTargetCount = 1u)
         {
             RHI::GraphicsPipelineDesc desc;
             desc.vertexShader = vertexShader;
@@ -130,7 +125,7 @@ namespace NorvesLib::Core::Rendering
             blendAttachment.blendEnable = false;
             blendAttachment.colorWriteMask = RHI::ColorWriteMask::R | RHI::ColorWriteMask::G |
                                              RHI::ColorWriteMask::B | RHI::ColorWriteMask::A;
-            desc.blendState.attachments.push_back(blendAttachment);
+            desc.blendState.attachments.assign(colorTargetCount, blendAttachment);
             desc.renderPass = renderPass;
             desc.descriptorSetLayouts.push_back(layout);
             return device.CreateGraphicsPipeline(desc);
@@ -174,9 +169,8 @@ namespace NorvesLib::Core::Rendering
         m_PointSampler = CreateClampSampler(*m_Device, RHI::FilterMode::Point);
         m_LinearSampler = CreateClampSampler(*m_Device, RHI::FilterMode::Linear);
         // 記述子セットのレイアウト（同じ形のパスと共有する 1 つずつをデバイスから引く。セットと定数は Apply ごとに借りる）
-        m_GatherDescriptorSetLayout = m_Device->GetOrCreateDescriptorSetLayout(CreateGatherDescriptorSetDesc());
-        m_ResampleDescriptorSetLayout =
-            m_Device->GetOrCreateDescriptorSetLayout(CreateResampleDescriptorSetDesc());
+        m_GatherDescriptorSetLayout = m_Device->GetOrCreateDescriptorSetLayout(CreatePassLayout({0u, 1u}));
+        m_ResampleDescriptorSetLayout = m_Device->GetOrCreateDescriptorSetLayout(CreatePassLayout({0u}));
         if (!m_VertexShader || !m_GatherShader || !m_ResampleShader || !m_PointSampler || !m_LinearSampler ||
             !m_GatherDescriptorSetLayout || !m_ResampleDescriptorSetLayout)
         {
@@ -184,12 +178,42 @@ namespace NorvesLib::Core::Rendering
             Shutdown();
             return false;
         }
+        try
+        {
+            m_WideCocShader = context.ShaderMgr->LoadShader("DepthOfFieldCoc.frag", RHI::ShaderStage::Pixel);
+            m_WideTileMaxShader = context.ShaderMgr->LoadShader("DepthOfFieldTileMax.frag", RHI::ShaderStage::Pixel);
+            m_WideGatherShader = context.ShaderMgr->LoadShader("DepthOfFieldGatherWide.frag", RHI::ShaderStage::Pixel);
+            m_WideCompositeShader = context.ShaderMgr->LoadShader("DepthOfFieldComposite.frag", RHI::ShaderStage::Pixel);
+            m_WideTileMaxDescriptorSetLayout = m_Device->GetOrCreateDescriptorSetLayout(CreatePassLayout({0u}));
+            m_WideGatherDescriptorSetLayout = m_Device->GetOrCreateDescriptorSetLayout(CreatePassLayout({0u, 1u, 3u}));
+            m_WideCompositeDescriptorSetLayout = m_Device->GetOrCreateDescriptorSetLayout(CreatePassLayout({0u, 1u, 3u, 4u}));
+            m_bWideAvailable = m_WideCocShader && m_WideTileMaxShader && m_WideGatherShader && m_WideCompositeShader &&
+                               m_WideTileMaxDescriptorSetLayout && m_WideGatherDescriptorSetLayout &&
+                               m_WideCompositeDescriptorSetLayout;
+        }
+        catch (const std::exception&)
+        {
+            m_bWideAvailable = false;
+        }
+        if (!m_bWideAvailable)
+        {
+            NORVES_LOG_WARNING("DepthOfFieldPass", "Wide のシェーダーまたは記述子レイアウトを作れないため Reference を使います");
+        }
         m_bInitialized = true;
         return true;
     }
 
     void DepthOfFieldPass::Shutdown()
     {
+        m_bWideAvailable = false;
+        m_WideResources = {};
+        m_WideCompositeDescriptorSetLayout.reset();
+        m_WideGatherDescriptorSetLayout.reset();
+        m_WideTileMaxDescriptorSetLayout.reset();
+        m_WideCompositeShader.reset();
+        m_WideGatherShader.reset();
+        m_WideTileMaxShader.reset();
+        m_WideCocShader.reset();
         m_ResamplePipeline.reset();
         m_ResampleFramebuffer.reset();
         m_ResampleRenderPass.reset();
@@ -336,20 +360,16 @@ namespace NorvesLib::Core::Rendering
         params.BokehParams[2] = static_cast<float>(m_WideSampleCount);
         params.BokehParams[3] = 0.0f;
 
-        const uint32_t halfWidth = width / 2u + width % 2u;
-        const uint32_t halfHeight = height / 2u + height % 2u;
+        const uint32_t halfWidth = HalfExtent(width);
+        const uint32_t halfHeight = HalfExtent(height);
         params.HalfSizeAndTiles[0] = static_cast<float>(halfWidth);
         params.HalfSizeAndTiles[1] = static_cast<float>(halfHeight);
-        params.HalfSizeAndTiles[2] = static_cast<float>((halfWidth + DepthOfFieldWideTileSize - 1u) / DepthOfFieldWideTileSize);
-        params.HalfSizeAndTiles[3] = static_cast<float>((halfHeight + DepthOfFieldWideTileSize - 1u) / DepthOfFieldWideTileSize);
+        params.HalfSizeAndTiles[2] = static_cast<float>(TileExtent(halfWidth));
+        params.HalfSizeAndTiles[3] = static_cast<float>(TileExtent(halfHeight));
 
-        // 定数と Gather・Resample の記述子セットはこの Apply の分をフレームの持ち主から借り、1 つの定数の切れ端を
-        // 両方に結ぶ。持ち主の無い文脈（RenderingCoordinator を通さない検査）では使い回さない定数と記述子セットを作り、
-        // 提出の完了を知る手段が無いのでパスを手放すまで持つ
+        // 全パスで同じ定数の範囲を読む。持ち主がいない場合は専用バッファをパスの寿命まで保持する。
         RHI::BufferPtr paramsBuffer;
         uint32_t paramsOffset = 0u;
-        RHI::DescriptorSetPtr gatherDescriptorSet;
-        RHI::DescriptorSetPtr resampleDescriptorSet;
         if (FrameResourceLane* frameResources = context.FrameResources)
         {
             const FrameUploadAllocation paramsAllocation = frameResources->AllocateConstants(params);
@@ -358,8 +378,6 @@ namespace NorvesLib::Core::Rendering
                 paramsBuffer = paramsAllocation.Buffer;
                 paramsOffset = paramsAllocation.GetOffset32();
             }
-            gatherDescriptorSet = frameResources->AllocateDescriptorSet(m_GatherDescriptorSetLayout).Set;
-            resampleDescriptorSet = frameResources->AllocateDescriptorSet(m_ResampleDescriptorSetLayout).Set;
         }
         else if (m_Device)
         {
@@ -372,18 +390,24 @@ namespace NorvesLib::Core::Rendering
                 paramsBuffer->Update(&params, sizeof(params));
                 m_UnownedBuffers.push_back(paramsBuffer);
             }
-            gatherDescriptorSet = m_Device->CreateDescriptorSet(CreateGatherDescriptorSetDesc());
-            resampleDescriptorSet = m_Device->CreateDescriptorSet(CreateResampleDescriptorSetDesc());
-            if (gatherDescriptorSet)
-            {
-                m_UnownedDescriptorSets.push_back(gatherDescriptorSet);
-            }
-            if (resampleDescriptorSet)
-            {
-                m_UnownedDescriptorSets.push_back(resampleDescriptorSet);
-            }
         }
-        if (!paramsBuffer || !gatherDescriptorSet || !resampleDescriptorSet)
+        const auto borrowDescriptorSet = [&](const RHI::DescriptorSetLayoutPtr& layout) -> RHI::DescriptorSetPtr
+        {
+            if (context.FrameResources)
+            {
+                return context.FrameResources->AllocateDescriptorSet(layout).Set;
+            }
+            auto set = m_Device->CreateDescriptorSet(layout->GetDesc());
+            if (set)
+            {
+                m_UnownedDescriptorSets.push_back(set);
+            }
+            return set;
+        };
+        // 先頭のセットは Wide では Coc、Reference では Gather に使える。書き戻しのセットも共通。
+        const auto firstSet = borrowDescriptorSet(m_GatherDescriptorSetLayout);
+        const auto resampleSet = borrowDescriptorSet(m_ResampleDescriptorSetLayout);
+        if (!paramsBuffer || !firstSet || !resampleSet)
         {
             NORVES_LOG_ERROR("DepthOfFieldPass",
                              "定数か記述子セットを借りられないため、このフレームは被写界深度を掛けません");
@@ -392,34 +416,91 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        gatherDescriptorSet->BindConstantBuffer(ParamsBinding, paramsBuffer, paramsOffset,
-                                                sizeof(GPUDepthOfFieldParams));
-        gatherDescriptorSet->BindTexture(0u, sceneColor);
-        gatherDescriptorSet->BindSampler(0u, m_PointSampler);
-        gatherDescriptorSet->BindTexture(1u, sceneDepth);
-        gatherDescriptorSet->BindSampler(1u, m_PointSampler);
-        gatherDescriptorSet->Update();
-        resampleDescriptorSet->BindConstantBuffer(ParamsBinding, paramsBuffer, paramsOffset,
-                                                  sizeof(GPUDepthOfFieldParams));
-        resampleDescriptorSet->BindTexture(0u, m_GatherTexture);
-        resampleDescriptorSet->BindSampler(0u, m_LinearSampler);
-        resampleDescriptorSet->Update();
+        const auto updateSet = [&](const RHI::DescriptorSetPtr& set)
+        {
+            set->BindConstantBuffer(ParamsBinding, paramsBuffer, paramsOffset, sizeof(params));
+            set->Update();
+        };
+        BindImage(*firstSet, 0u, sceneColor, m_PointSampler);
+        BindImage(*firstSet, 1u, sceneDepth, m_PointSampler);
+        updateSet(firstSet);
+        BindImage(*resampleSet, 0u, m_GatherTexture, m_LinearSampler);
+        updateSet(resampleSet);
 
-        const RHI::Viewport viewport = context.GetActiveLocalViewport();
-        const RHI::ScissorRect scissor = context.GetActiveLocalScissor();
-        // 1. SceneColorと深度から、PTと同じ倍率で拡大しながらぼかした色を中間textureへ書く
-        //    （中間の前の内容は捨てる）。
+        bool useWide = m_Quality == DepthOfFieldQuality::Wide && m_bWideAvailable && PrepareWideResources(width, height);
+        RHI::DescriptorSetPtr tileMaxSet, wideGatherSet, compositeSet;
+        const auto& wide = m_WideResources;
+        if (useWide)
+        {
+            try
+            {
+                tileMaxSet = borrowDescriptorSet(m_WideTileMaxDescriptorSetLayout);
+                wideGatherSet = borrowDescriptorSet(m_WideGatherDescriptorSetLayout);
+                compositeSet = borrowDescriptorSet(m_WideCompositeDescriptorSetLayout);
+                useWide = tileMaxSet && wideGatherSet && compositeSet;
+                if (useWide)
+                {
+                    BindImage(*tileMaxSet, 0u, wide.HalfCoc, m_PointSampler);
+                    updateSet(tileMaxSet);
+                    BindImage(*wideGatherSet, 0u, wide.HalfColor, m_LinearSampler);
+                    BindImage(*wideGatherSet, 1u, wide.HalfCoc, m_LinearSampler);
+                    BindImage(*wideGatherSet, 3u, wide.TileMax, m_PointSampler);
+                    updateSet(wideGatherSet);
+                    BindImage(*compositeSet, 0u, sceneColor, m_LinearSampler);
+                    BindImage(*compositeSet, 1u, sceneDepth, m_PointSampler);
+                    BindImage(*compositeSet, 3u, wide.NearLayer, m_LinearSampler);
+                    BindImage(*compositeSet, 4u, wide.FarLayer, m_LinearSampler);
+                    updateSet(compositeSet);
+                }
+            }
+            catch (const std::exception&)
+            {
+                useWide = false;
+            }
+        }
+
+        const auto discardTarget = [&](const RHI::TexturePtr& texture)
+        {
+            context.EnqueueTextureBarrier(texture, RHI::ResourceState::Undefined, RHI::ResourceState::RenderTarget);
+        };
         context.EnqueueTextureBarrier(sceneColor, RHI::ResourceState::RenderTarget,
                                       RHI::ResourceState::ShaderResource);
-        context.EnqueueTextureBarrier(m_GatherTexture, RHI::ResourceState::Undefined,
-                                      RHI::ResourceState::RenderTarget);
+        if (useWide)
+        {
+            const auto drawReduced = [&](const WideStage& stage, const RHI::DescriptorSetPtr& set,
+                                         uint32_t targetWidth, uint32_t targetHeight)
+            {
+                RHI::Viewport viewport;
+                viewport.width = static_cast<float>(targetWidth);
+                viewport.height = static_cast<float>(targetHeight);
+                RHI::ScissorRect scissor;
+                scissor.right = static_cast<int32_t>(targetWidth);
+                scissor.bottom = static_cast<int32_t>(targetHeight);
+                context.EnqueueFullscreenPass(stage.RenderPass, stage.Framebuffer, viewport, scissor, stage.Pipeline, set);
+            };
+            // Wide は色と CoC を縮小し、タイルの最大半径を求め、近景と背景を半解像度で集める。
+            discardTarget(wide.HalfColor);
+            discardTarget(wide.HalfCoc);
+            drawReduced(wide.CocPass, firstSet, halfWidth, halfHeight);
+            discardTarget(wide.TileMax);
+            drawReduced(wide.TileMaxPass, tileMaxSet, TileExtent(halfWidth), TileExtent(halfHeight));
+            discardTarget(wide.NearLayer);
+            discardTarget(wide.FarLayer);
+            drawReduced(wide.GatherPass, wideGatherSet, halfWidth, halfHeight);
+        }
+
+        // 全解像度の中間画像に Wide は合成結果を、Reference は全探索の結果を書く。
+        const RHI::Viewport viewport = context.GetActiveLocalViewport();
+        const RHI::ScissorRect scissor = context.GetActiveLocalScissor();
+        discardTarget(m_GatherTexture);
         context.EnqueueFullscreenPass(m_GatherRenderPass, m_GatherFramebuffer, viewport, scissor,
-                                      m_GatherPipeline, gatherDescriptorSet);
-        // 2. SceneColorへそのまま書き戻す。
+                                      useWide ? wide.CompositePipeline : m_GatherPipeline,
+                                      useWide ? compositeSet : firstSet);
+        // どちらの品質も同じ Resample で SceneColor へ書き戻す。
         context.EnqueueTextureBarrier(sceneColor, RHI::ResourceState::ShaderResource,
                                       RHI::ResourceState::RenderTarget);
         context.EnqueueFullscreenPass(m_ResampleRenderPass, m_ResampleFramebuffer, viewport,
-                                      scissor, m_ResamplePipeline, resampleDescriptorSet);
+                                      scissor, m_ResamplePipeline, resampleSet);
         return true;
     }
 
@@ -437,6 +518,8 @@ namespace NorvesLib::Core::Rendering
                                   m_CurrentHeight != height || m_CurrentFormat != format;
         if (bSizeChanged)
         {
+            // Composite は全解像度の中間画像の形式に依存する。
+            m_WideResources.CompositePipeline.reset();
             m_GatherPipeline.reset();
             m_GatherFramebuffer.reset();
             m_GatherRenderPass.reset();
@@ -451,7 +534,7 @@ namespace NorvesLib::Core::Rendering
 
             m_GatherTexture = m_Device->CreateTexture(
                 RHI::TextureDesc::RenderTarget(width, height, format, "DepthOfField.Gather"));
-            m_GatherRenderPass = m_GatherTexture ? CreateOverwriteRenderPass(*m_Device, format)
+            m_GatherRenderPass = m_GatherTexture ? CreateOverwriteRenderPass(*m_Device, {format})
                                                  : RHI::RenderPassPtr{};
             if (!m_GatherRenderPass)
             {
@@ -468,14 +551,14 @@ namespace NorvesLib::Core::Rendering
             m_GatherPipeline = m_GatherFramebuffer
                                    ? CreateFullscreenPipeline(*m_Device, m_VertexShader,
                                                               m_GatherShader, m_GatherRenderPass,
-                                                              CreateGatherDescriptorSetDesc())
+                                                              m_GatherDescriptorSetLayout->GetDesc())
                                    : RHI::PipelinePtr{};
-            m_ResampleRenderPass = CreateOverwriteRenderPass(*m_Device, format);
+            m_ResampleRenderPass = CreateOverwriteRenderPass(*m_Device, {format});
             m_ResamplePipeline = m_ResampleRenderPass
                                      ? CreateFullscreenPipeline(*m_Device, m_VertexShader,
                                                                 m_ResampleShader,
                                                                 m_ResampleRenderPass,
-                                                                CreateResampleDescriptorSetDesc())
+                                                                m_ResampleDescriptorSetLayout->GetDesc())
                                      : RHI::PipelinePtr{};
             if (!m_GatherPipeline || !m_ResamplePipeline)
             {
@@ -508,5 +591,97 @@ namespace NorvesLib::Core::Rendering
             }
         }
         return true;
+    }
+
+    bool DepthOfFieldPass::WideStage::Create(RHI::IDevice& device,
+                                             const Container::VariableArray<RHI::TexturePtr>& targets,
+                                             const RHI::ShaderPtr& vertexShader, const RHI::ShaderPtr& pixelShader,
+                                             const RHI::DescriptorSetLayoutPtr& layout)
+    {
+        using namespace DepthOfFieldPassDetail;
+        // 出力テクスチャの順序と枚数を、描画パス・フレームバッファ・ブレンド設定でそろえる。
+        Container::VariableArray<RHI::Format> formats;
+        for (const auto& target : targets)
+        {
+            formats.push_back(target->GetFormat());
+        }
+        RenderPass = CreateOverwriteRenderPass(device, formats);
+        if (!RenderPass)
+        {
+            return false;
+        }
+        RHI::FramebufferDesc desc;
+        desc.colorTargets = targets;
+        desc.width = targets.front()->GetWidth();
+        desc.height = targets.front()->GetHeight();
+        desc.renderPass = RenderPass;
+        Framebuffer = device.CreateFramebuffer(desc);
+        if (!Framebuffer)
+        {
+            return false;
+        }
+        Pipeline = CreateFullscreenPipeline(device, vertexShader, pixelShader, RenderPass,
+                                            layout->GetDesc(), static_cast<uint32_t>(targets.size()));
+        return Pipeline != nullptr;
+    }
+
+    bool DepthOfFieldPass::PrepareWideResources(uint32_t width, uint32_t height)
+    {
+        using namespace DepthOfFieldPassDetail;
+        const bool resize = m_WideResources.Width != width || m_WideResources.Height != height;
+        if (!resize && m_WideResources.CompositePipeline)
+        {
+            return true;
+        }
+        try
+        {
+            if (resize)
+            {
+                m_WideResources = {};
+                WideResources next;
+                const uint32_t halfWidth = HalfExtent(width);
+                const uint32_t halfHeight = HalfExtent(height);
+                const auto createHalf = [&](RHI::Format format, const char* name)
+                {
+                    return m_Device->CreateTexture(RHI::TextureDesc::RenderTarget(halfWidth, halfHeight, format, name));
+                };
+                const auto colorFormat = RHI::Format::R16G16B16A16_FLOAT;
+                next.HalfColor = createHalf(colorFormat, "DepthOfField.HalfColor");
+                next.HalfCoc = createHalf(RHI::Format::R16_FLOAT, "DepthOfField.HalfCoc");
+                next.TileMax = m_Device->CreateTexture(RHI::TextureDesc::RenderTarget(
+                    TileExtent(halfWidth), TileExtent(halfHeight), RHI::Format::R16G16_FLOAT, "DepthOfField.TileMax"));
+                next.NearLayer = createHalf(colorFormat, "DepthOfField.NearLayer");
+                next.FarLayer = createHalf(colorFormat, "DepthOfField.FarLayer");
+                if (!next.HalfColor || !next.HalfCoc || !next.TileMax || !next.NearLayer || !next.FarLayer)
+                {
+                    return false;
+                }
+
+                if (!next.CocPass.Create(*m_Device, {next.HalfColor, next.HalfCoc}, m_VertexShader,
+                                         m_WideCocShader, m_GatherDescriptorSetLayout) ||
+                    !next.TileMaxPass.Create(*m_Device, {next.TileMax}, m_VertexShader,
+                                             m_WideTileMaxShader, m_WideTileMaxDescriptorSetLayout) ||
+                    !next.GatherPass.Create(*m_Device, {next.NearLayer, next.FarLayer}, m_VertexShader,
+                                            m_WideGatherShader, m_WideGatherDescriptorSetLayout))
+                {
+                    return false;
+                }
+                next.Width = width;
+                next.Height = height;
+                m_WideResources = std::move(next);
+            }
+            m_WideResources.CompositePipeline = CreateFullscreenPipeline(
+                *m_Device, m_VertexShader, m_WideCompositeShader, m_GatherRenderPass, m_WideCompositeDescriptorSetLayout->GetDesc());
+            if (m_WideResources.CompositePipeline)
+            {
+                return true;
+            }
+        }
+        catch (const std::exception&)
+        {
+            // RHI が作成失敗を例外で返した場合も、呼び出し側で Reference に切り替える。
+        }
+        m_WideResources = {};
+        return false;
     }
 } // namespace NorvesLib::Core::Rendering
