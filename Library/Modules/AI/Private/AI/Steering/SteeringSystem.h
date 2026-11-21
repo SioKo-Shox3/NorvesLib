@@ -8,6 +8,7 @@
 #include "Debug/DebugConfig.h"
 #include "Math/Transform.h"
 #include "Object/EntityHandle.h"
+#include "Scene/PhysicsHandles.h"
 
 namespace NorvesLib::Core
 {
@@ -58,7 +59,14 @@ namespace NorvesLib::Modules::AI
             uint32_t Revision = 0;
             bool bFlying = false;
             Flight::FlightState Flight;
-            bool bCheckedKinematic = false;
+            // Kinematic であることを確認した剛体。
+            Core::Scene::BodyHandle KinematicBody;
+            // 前の飛行歩で観測した剛体。
+            Core::Scene::BodyHandle ObservedBody;
+            // 前の飛行歩で観測した当たり。
+            Core::Scene::ColliderHandle ObservedCollider;
+            // 剛体と当たりの組を一度でも観測したか。
+            bool bObservedPhysics = false;
 #if NORVES_ENABLE_LOGGING
             bool bWarnedCharacterBody = false;
 #endif
