@@ -13172,3 +13172,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 Wide の Vogel の円板の gather のシェーダーを足す: 着地(直し 0 回)
 - U4 Wide の全解像度の合成のシェーダーを足す: 着地(直し 0 回)
 - U5 Reference の全探索のシェーダーに多角形の絞りを足す: 着地(直し 0 回)
+- U6 DepthOfFieldPass に品質・標本数・半径の上限・絞り羽根の定数を足す(Reference のまま): 着地(直し 0 回)

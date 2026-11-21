@@ -24,15 +24,20 @@ namespace NorvesLib::Core::Rendering
     {
         struct alignas(16) GPUDepthOfFieldParams
         {
+            // 深度からワールド位置を復元する逆ビュー射影行列
             float InverseViewProjection[16];
             // xyz: カメラ位置、w: ピント距離（m）
             float CameraPositionAndFocusDistance[4];
             // xyz: 視線方向、w: 入力画像の画素でのCoCの直径の係数（CocScale × FilmScale）
             float CameraForwardAndCocScale[4];
-            // xy: 画像の寸法、z: CoCの半径の上限（入力画像の画素）、w: 最終画像の拡大の倍率（FilmScale、gatherが使う）
+            // xy: 全解像度の寸法、z: CoCの半径の上限（入力画像の画素）、w: 最終画像の拡大の倍率（FilmScale）
             float ImageSizeAndLimits[4];
+            // x: 絞り羽根の枚数（0 は円板）、y: 回転角（ラジアン）、z: Wide の標本数、w: 0
+            float BokehParams[4];
+            // xy: 半解像度の寸法、zw: 横と縦のタイル数
+            float HalfSizeAndTiles[4];
         };
-        static_assert(sizeof(GPUDepthOfFieldParams) == 112u);
+        static_assert(sizeof(GPUDepthOfFieldParams) == 144u);
 
         constexpr uint32_t ParamsBinding = 2u;
 
@@ -318,10 +323,25 @@ namespace NorvesLib::Core::Rendering
         params.CameraForwardAndCocScale[2] = forward[2];
         // 入力画像はピントの倍率で拡大する前の画角なので、出力画素のCoCをFilmScale倍して使う。
         params.CameraForwardAndCocScale[3] = lens.CocScale * lens.FilmScale;
-        params.ImageSizeAndLimits[0] = static_cast<float>(sceneColor->GetWidth());
-        params.ImageSizeAndLimits[1] = static_cast<float>(sceneColor->GetHeight());
-        params.ImageSizeAndLimits[2] = DepthOfFieldMaxCocRadiusPixels;
+        const uint32_t width = sceneColor->GetWidth();
+        const uint32_t height = sceneColor->GetHeight();
+        params.ImageSizeAndLimits[0] = static_cast<float>(width);
+        params.ImageSizeAndLimits[1] = static_cast<float>(height);
+        params.ImageSizeAndLimits[2] = ComputeDepthOfFieldMaxCocRadiusPixels(*camera, height);
         params.ImageSizeAndLimits[3] = lens.FilmScale;
+
+        const float bladeRotation = camera->Cinematic.Bokeh.BladeRotationRad;
+        params.BokehParams[0] = static_cast<float>(ResolveDepthOfFieldBladeCount(*camera));
+        params.BokehParams[1] = std::isfinite(bladeRotation) ? bladeRotation : 0.0f;
+        params.BokehParams[2] = static_cast<float>(m_WideSampleCount);
+        params.BokehParams[3] = 0.0f;
+
+        const uint32_t halfWidth = width / 2u + width % 2u;
+        const uint32_t halfHeight = height / 2u + height % 2u;
+        params.HalfSizeAndTiles[0] = static_cast<float>(halfWidth);
+        params.HalfSizeAndTiles[1] = static_cast<float>(halfHeight);
+        params.HalfSizeAndTiles[2] = static_cast<float>((halfWidth + DepthOfFieldWideTileSize - 1u) / DepthOfFieldWideTileSize);
+        params.HalfSizeAndTiles[3] = static_cast<float>((halfHeight + DepthOfFieldWideTileSize - 1u) / DepthOfFieldWideTileSize);
 
         // 定数と Gather・Resample の記述子セットはこの Apply の分をフレームの持ち主から借り、1 つの定数の切れ端を
         // 両方に結ぶ。持ち主の無い文脈（RenderingCoordinator を通さない検査）では使い回さない定数と記述子セットを作り、
