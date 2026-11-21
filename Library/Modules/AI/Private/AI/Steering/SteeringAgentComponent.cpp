@@ -53,7 +53,10 @@ namespace NorvesLib::Modules::AI
             module->RegisterAgent(*this);
         }
         ReloadMotorProfile();
-        EnsureMotorBinding();
+        if (Dimension.Get() == ESteeringDimension::Ground)
+        {
+            EnsureMotorBinding();
+        }
     }
 
     void SteeringAgentComponent::DetachMotorAndUnregister()
@@ -88,6 +91,11 @@ namespace NorvesLib::Modules::AI
     void SteeringAgentComponent::OnPropertyApplied(const Core::ClassProperty& property)
     {
         Core::Component::Component::OnPropertyApplied(property);
+        if (&property == s_PropertyPtr_Dimension && Dimension.Get() == ESteeringDimension::Flight && m_Motor && m_Motor->IsBound())
+        {
+            auto* module = Module();
+            m_Motor->Detach(GetOwner(), module ? module->GetEngineWorld() : nullptr);
+        }
         if (&property == s_PropertyPtr_MotorProfilePath)
         {
             ReloadMotorProfile();

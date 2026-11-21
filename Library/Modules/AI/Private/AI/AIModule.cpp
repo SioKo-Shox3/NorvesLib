@@ -136,7 +136,8 @@ namespace NorvesLib::Modules::AI
         {
             const auto stepAgents = m_Steering.BeginStep(m_Navigation, m_Engine->GetWorld());
             m_Navigation.RunBudget();
-            m_Steering.Compute(dt, m_Navigation, stepAgents);
+            m_FlightProbe.Bind(&m_Engine->GetSceneQuery());
+            m_Steering.Compute(dt, m_Navigation, stepAgents, GetFlightTerrainSource(), m_FlightProbe);
         }
     }
 
@@ -247,6 +248,8 @@ namespace NorvesLib::Modules::AI
         if (IsOwnerThread())
         {
             m_Steering.Reset(m_Navigation, GetEngineWorld());
+            m_FlightProbe.Bind(nullptr);
+            m_Archetypes.Clear();
             m_LocomotionProfiles.Clear();
             m_Navigation.Reset();
             m_bInitialized = false;
