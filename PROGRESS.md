@@ -13039,3 +13039,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 判断: 物理の照会先が無い（`Unavailable`）は空振りとして扱う（物理の無いシーンでも飛べるように）。既知の限界: 剛体や当たりを付け替えた歩は 1 歩だけ止まる。
 - U12 飛行の掃引で始点で触れて離れていく当たりを飛ばす: 着地(直し 0 回)
 - U13 物理の開始位置の控えを剛体の Component から読み、控えた歩だけ飛ぶ: 着地(直し 0 回)
+- U14 文書の更新と最終のビルド: 着地(直し 0 回)
