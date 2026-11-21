@@ -181,3 +181,30 @@ XAudio2 は遮断周波数 `f` を `2·sin(π·f/fs)` でフィルタ係数に�
 この 3 欄は `StolenVoiceCount` と同じく論理サウンド層が数え、ボイス層では 0 のままとする。`SoundSystemDiagnostics::ActiveInstanceCount` は休眠中を含む論理インスタンス数である。
 
 休眠・復帰の切替にフェードは掛けない。距離による切替点では距離利得が 0 であり、呼び出し側の指定では GR75 が −55 dB 未満で休眠させるため、切替の段差は聞こえない前提である。受入れの閾値は [GR73 3D 定位とリスナーの受入れ記録](../AudioValidation/GR73Acceptance.md#受入れの閾値)を参照。
+
+## GR75 の足音
+
+音声モジュールが足音の仕組みを所有し、`IAudioModule::GetFootstepSystem()` で `IFootstepSystem` を返す。定義の再読込、接地の通知、地表の照会、位相の累積、毎フレームの更新はすべて GameThread で行う。部品は `Library/Modules/Audio` の `NorvesAudioDomain` にある。
+
+| 置き場 | 役割 |
+|---|---|
+| `Public/Audio/FootstepSystem.h` | `IFootstepSystem` は接地と定義を受け取る。`FootfallEvent` は Entity、足の番号、足のワールド位置、速度、歩様の番号、強さを運ぶ。`ISurfaceQuery` は足の位置から地表名・濡れ・水深を返す。 |
+| `Public/Audio/FootstepSystem.h`、`Private/Audio/FootfallPhaseAccumulator.cpp` | `FootfallPhaseAccumulator` は接地の印がない動きで速度の大きさと歩幅から接地を求め、足の番号を順に返す。 |
+| `Private/Audio/FootstepDefinition.h` / `.cpp` | `FootstepDefinition` は足音の JSON を解析・検査し、接地の強さを音量とピッチに写す曲線を評価する。 |
+| `Private/Audio/FootstepSystemImpl.h` / `.cpp` | `FootstepSystemImpl` は地表に合う項目を引き、層ごとに音を選んで鳴らす。有効な定義と次の更新で使う定義を持つ。 |
+
+### 1 回の接地から再生まで
+
+1. GR11 のアニメーションの接地の印 `Foot.<脚>.Down`、または `FootfallPhaseAccumulator` が返した足の番号をもとに、呼び出し側が `FootfallEvent` を組み立てる。`SubmitFootfall` は有効な定義を使い、その場で接地を解決する。
+2. `SetSurfaceQuery` で借りた `ISurfaceQuery` の `Query(event.Position)` で足元を調べる。供給がなければ地表名は `default`、`Wetness` と `PuddleDepth` は 0 とする。空の地表名も `default` とする。
+3. `footstep.<歩様>.<地表>` → `footstep.<歩様>.default` → `footstep.default.<地表>` → `footstep.default.default` の順に引き、重複を飛ばして最初に見つかった項目を使う。`silent: true` は明示の無音である。最後まで見つからなければ鳴らさず、最初のキーを `LastUnresolvedKey` に記録して `Rejected` を返す。
+4. 項目の `dry` と `wet`、水しぶきの `splash` はそれぞれ別の袋を持つ。`Intensity` を [0, 1] に収め、曲線から音量と半音単位のピッチを求める。濡れに応じて乾いた層から濡れた層へ等パワーで移り、濡れた層がなければ乾いた層の利得を 1 に保つ。水しぶきは水深に応じた利得で重ねる。
+5. 音量 × 層の利得が 1e-4 を超える層だけ、袋から一つ引いて `ISoundSystem::PlayAt` を呼ぶ。`Spatialization` は `World3D`、再生位置は接地時の足のワールド位置、`Volume` は音量 × 層の利得、`PitchSemitones` は曲線で求めた値とする。
+
+歩様の識別子は `locomotion.v1` の歩様の番号（現在は名前のない 0..3）である。`locomotion.v1` の形式を保ち、音のキーに使う名前は足音の JSON の `gait_names[GaitId]` から引く。範囲外の番号は `default` とする。地表には表面の登録簿（`Scene/SurfaceTypes.h` の `SurfaceRegistry`）の名前を使い、ASCII の大文字小文字を区別しない。この照会に `SurfaceTagComponent` の新設や物理の公開型への欄の追加は要らない。
+
+### 再読込と 1 フレームの更新
+
+`Reload(bytes)` は現在の `SoundSystem` の定義に照らして JSON と参照先の音を検査する。通れば定義を保留し、不正なら有効な定義と保留中の定義を保ち、診断を返す。音声モジュールの `Tick` はリスナーと音源の位置を同期した後、`SoundSystem::Update` の直前に `FootstepSystemImpl::Update` を呼ぶ。ここで保留中の定義を有効にし、袋を作り直す。以降の接地から新しい定義を使う。
+
+既定の足音データと、気象の濡れ・地形の地表・アニメーションの接地・移動の歩様への接続は `G16-GR75-REAL-INPUTS`、定義ファイルの監視は G18 の GR99 が扱う。定義の例と受入れ条件は [GR75 足音の受入れ記録](../AudioValidation/GR75Acceptance.md)を参照。
