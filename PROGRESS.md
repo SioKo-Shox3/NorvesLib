@@ -13021,3 +13021,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 BlendCameraProxy(位置・姿勢・焦点距離・ピント・絞り・露出・フレーミングの補間): 着地(直し 1 回)
 - U6 CameraDirector とモジュールからの取得口: 着地(直し 0 回)
 - U7 Game の結線(登録・OnLateUpdate の Commit・2 モードの SubmitGameCamera): 着地(直し 0 回)
+## G14-GR62-DIRECTOR（2026-11-22）
+- 試験: done-when (8) の `CameraBlendTest`・`FocusControllerTest`・`HandheldNoiseTest`・`LetterboxPassVulkanTest` は試験を作らない決まりで作っていない。verify の ctest の行は回していない
+- 採った判断: 出力の `CutSerial` は「ゲームカメラの CutSerial ＋ Director のカットの数」にした（Director のカットが無いあいだは入力と一致してゲームカメラを bit そのまま通し、Cut・ショットの cut の出入り・入力の +1 でそれぞれ 1 増える）。PT の主ビュー（`SceneView::SetupPathTracingPipeline`）は自前の PostProcessStack（ToneMapping だけ）で共有しないので、レターボックスは掛けない。Cinematic の CMake はソースを `GLOB_RECURSE CONFIGURE_DEPENDS` で集める
+- Next: ランナーの評価者の反証（危険地帯: 新しい Public API の面・カメラの確定の順・モジュールの寿命）。ショットを出す側（カットシーンの GameMode）、G14-GR62-SCENES-CHECK、`CutSerial` を使う G14-GR62-DIRECTOR-P1
