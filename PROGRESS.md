@@ -13170,3 +13170,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 PT のレンズの標本を多角形の絞りへ写し、累積の署名に絞り羽根を足す: 着地(直し 0 回)
 - U2 Wide の CoC の縮小とタイルの最大のシェーダーを足す: 着地(直し 0 回)
 - U3 Wide の Vogel の円板の gather のシェーダーを足す: 着地(直し 0 回)
+- U4 Wide の全解像度の合成のシェーダーを足す: 着地(直し 0 回)
