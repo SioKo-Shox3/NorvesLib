@@ -37,6 +37,7 @@ namespace NorvesLib::Modules::AI
         NavProfileName = "Medium";
         MotorProfilePath = "AI/Locomotion/Wolf.json";
         WanderSeed = 1u;
+        ArchetypePath = "";
     }
 
     SteeringAgentComponent::~SteeringAgentComponent()
@@ -198,6 +199,35 @@ namespace NorvesLib::Modules::AI
     {
         return leader.IsValid() && IsValidDistance(followDistance) &&
                AcceptRequest({.Kind = ESteeringRequest::FollowTrail, .TargetEntity = leader, .FollowDistance = followDistance});
+    }
+
+    bool SteeringAgentComponent::RequestPerch(const Math::Vector3& perchPosition)
+    {
+        return Dimension.Get() == ESteeringDimension::Flight && IsFinite(perchPosition) &&
+               AcceptRequest({.Kind = ESteeringRequest::Perch, .TargetPosition = perchPosition});
+    }
+
+    bool SteeringAgentComponent::RequestPerchOn(Core::EntityHandle perchEntity)
+    {
+        return Dimension.Get() == ESteeringDimension::Flight && perchEntity.IsValid() &&
+               AcceptRequest({.Kind = ESteeringRequest::Perch, .TargetEntity = perchEntity});
+    }
+
+    bool SteeringAgentComponent::RequestPerchNearest()
+    {
+        return Dimension.Get() == ESteeringDimension::Flight &&
+               AcceptRequest({.Kind = ESteeringRequest::Perch, .bPerchNearest = true});
+    }
+
+    bool SteeringAgentComponent::RequestTakeOff()
+    {
+        return Dimension.Get() == ESteeringDimension::Flight && AcceptRequest({.Kind = ESteeringRequest::TakeOff});
+    }
+
+    void SteeringAgentComponent::SetFlightStatus(ESteeringFlightMode mode, float bankAngle)
+    {
+        m_FlightMode = mode;
+        m_FlightBankAngle = bankAngle;
     }
 
     void SteeringAgentComponent::SetSteeringVelocity(const Math::Vector3& velocity)

@@ -1,5 +1,6 @@
 ﻿#include "AI/AIModule.h"
 
+#include "AI/Flight/FlightPerchComponent.h"
 #include "AI/Steering/SteeringAgentComponent.h"
 #include "Asset/AssetFileReader.h"
 #include "Engine/Engine.h"
@@ -45,12 +46,14 @@ namespace NorvesLib::Modules::AI
             return false;
         }
         m_Engine = &engine;
+        m_EngineTerrain.Bind(&engine);
         return true;
     }
 
     void AIModule::RegisterReflectedTypes()
     {
         Core::ClassRegistry::Get().RegisterClass(SteeringAgentComponent::StaticClass());
+        Core::ClassRegistry::Get().RegisterClass(FlightPerchComponent::StaticClass());
     }
 
     const Core::World* AIModule::GetEngineWorld() const
@@ -135,6 +138,19 @@ namespace NorvesLib::Modules::AI
             m_Navigation.RunBudget();
             m_Steering.Compute(dt, m_Navigation, stepAgents);
         }
+    }
+
+    void AIModule::SetFlightTerrainSource(const INavTerrainSource* source)
+    {
+        if (IsOwnerThread())
+        {
+            m_FlightTerrain = source;
+        }
+    }
+
+    const INavTerrainSource& AIModule::GetFlightTerrainSource() const
+    {
+        return m_FlightTerrain ? *m_FlightTerrain : m_EngineTerrain;
     }
 
     void AIModule::SetNavDebugDrawEnabled(bool bEnabled)
@@ -247,6 +263,8 @@ namespace NorvesLib::Modules::AI
         {
             Shutdown();
         }
+        m_EngineTerrain.Bind(nullptr);
+        m_FlightTerrain = nullptr;
         m_Engine = nullptr;
     }
 
