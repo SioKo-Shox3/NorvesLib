@@ -25,6 +25,7 @@
 #include "Debug/CapturedFramePng.h"
 #include "Core/Public/Rendering/ToneMappingPass.h"
 #include "Core/Public/Resource/SkinnedMeshResource.h"
+#include "GameModes/AISmoke/AINavSmokeMode.h"
 #if NORVES_BUILD_DEVELOPMENT
 #include "Core/Public/Rendering/GpuParticle/GpuParticleFrame.h"
 #include "GameModes/AssetPreview/AssetPreviewMode.h"
@@ -1152,6 +1153,7 @@ namespace Game
         m_bHasTextureAssetRuntimeConfig = false;
         m_bAnimationDebugRequested = false;
         m_bPoseModifiersOffRequested = false;
+        m_bAINavSmoke = false;
         m_SaveDirectoryOverride = {};
         m_StartupSceneId = {};
         s_LoadScenePaths.clear();
@@ -1793,6 +1795,16 @@ namespace Game
                 continue;
             }
 
+            if (args[i] == TEXT("--ai-nav-smoke"))
+            {
+                if (m_bAINavSmoke)
+                {
+                    LOG_ERROR("--ai-nav-smoke が重複しています");
+                    return false;
+                }
+                m_bAINavSmoke = true;
+                continue;
+            }
             String saveDirectoryOverride;
             if (TryStripPrefix(args[i], TEXT("--save-dir="), saveDirectoryOverride))
             {
@@ -5298,6 +5310,20 @@ namespace Game
 
     bool GameApplicationHandler::ResolveStartupScene()
     {
+        if (m_bAINavSmoke)
+        {
+            if (!m_StartupSceneId.empty() || !m_StartupSceneView.empty())
+            {
+                LOG_ERROR("--scene・--scene-view は %s と併用できません", option);
+                return false;
+            }
+            if (m_SceneCycle.IsEnabled())
+            {
+                LOG_ERROR("--scene-cycle-smoke は %s と併用できません", option);
+                return false;
+            }
+            return true;
+        }
         if (m_SceneCycle.IsEnabled() && (!m_StartupSceneId.empty() || !m_StartupSceneView.empty()))
         {
             LOG_ERROR("--scene・--scene-view は --scene-cycle-smoke と併用できません");
@@ -5568,6 +5594,9 @@ namespace Game
         const bool bSkyOccluderDemo = s_bSkyOccluderDemo;
         const TSharedPtr<M9WorldAcceptanceConfig> m9WorldAcceptance = m_M9WorldAcceptance;
         const Container::TWeakPtr<CameraLateUpdateSlot> lateCameraSlot = m_CameraLateUpdateSlot;
+        registerMode(AINavSmoke, [](const GameModeParams&) -> Container::TUniquePtr<IGameMode> {
+            return MakeUnique<AINavSmokeMode>();
+        });
         registerMode(
             Rendering3DTest,
             [this, bUseCookedModel, bPhysicsSmoke, bSkyOccluderDemo, m9WorldAcceptance,
@@ -5928,6 +5957,10 @@ namespace Game
         // 起動するモード: AI の確認用の場面は専用の引数、ランチャーから始めるときはランチャー、それ以外は --scene のシーンの GameMode。
         const Scenes::SceneDescriptor *startupScene = Scenes::FindScene(m_StartupSceneId.c_str());
         NorvesLib::Core::GameMode::GameModeId startMode = Rendering3DTest;
+        if (m_bAINavSmoke)
+        {
+            startMode = AINavSmoke;
+        }
         else if (m_SceneCycle.IsEnabled())
         {
             // 周回の検査は、ランチャーから始める（シーンへは検査が RequestChange で入る）
@@ -5945,6 +5978,10 @@ namespace Game
         stateMachine->Start(startMode, params);
         m_pGameModeStateMachine = stateMachine.get();
 
+        if (m_bAINavSmoke)
+        {
+            LOG_INFO("AI のナビゲーション場面を開始します");
+        }
         else if (m_SceneCycle.IsEnabled())
         {
             LOG_INFO_F("シーンの周回の検査を開始します（周回数 %u）", m_SceneCycle.GetCycleCount());
