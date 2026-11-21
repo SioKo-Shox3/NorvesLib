@@ -12944,6 +12944,76 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: `AcousticTransmissionEvaluator`(`Engine::Engine` のメンバと `GetAcoustics()`。GameThread 専用)を Core に置いた。寄与源は登録型の `IAcousticMediumContributor` で、既定の 4 つ(静的幾何の `RaycastAll` の透過損失・草の区間ごとの吸収・地形の区間ごとの `RaycastGround` の照会・雨の騒音床による高域の損失)を持つ。距離の減衰は `AcousticDistance.h` を呼ぶ。値は `Assets/Data/Acoustics.json`(仮の値。既定は全クラス免除なし)、設計と地形の精度の仕様は `Docs/Architecture/AcousticTransmission.md`。統合ブランチの取り込みで `Engine.h` の衝突は、評価器と言語ごとの文字列表の両方を残して解いた。`cmake --build build --config Debug --target Game -- /m:1` は EXIT=0。
 - Next: 声への適用(G13-GR116-AUDIO-ACOUSTICS)と聴覚(GR24)からの呼び出し。
 - Notes: CPU から屋根の下かを引く口が無いので `IRainShelterSource` は既定(開けた空)のまま。評価の時間は未計測(案は 32 声・各 10 Hz で 1 フレーム 0.1 ms)。この評価器はまだどの声・AI からも呼ばれないので、ゲーム上の見どころは無い。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まり。
+
+- U1 物理レンズの値・FOV の確定・共有のシャッターの計算を足し、PT・DOF・パケットへ通す: 着地(直し 0 回)
+- U2 ラスタの動きぼけをカメラのシャッター角で掛け、長さの上限 64 と可変の標本数にする: 着地(直し 0 回)
+- U3 CameraComponent に物理レンズ・シャッター角・絞り羽根の PROPERTY を足し、ピント距離も保存する: 着地(直し 0 回)
+- U4 開発ビルドの起動引数 --camera-shutter-angle を Rendering3DTest のカメラへ掛ける(仕上げ): 着地(直し 0 回)
+## G14-GR62-LENS-SHUTTER（2026-11-21）
+- Done: `CameraProxy::Cinematic`（Lens: FocalLengthMm・SensorWidthMm・SensorHeightMm・GateFit・bFocusBreathing、Bokeh、Shutter: ShutterAngleDegrees・VirtualFrameRate、Framing）を足した。`ResolveCameraLens(camera, aspect)` を `GenerateDrawCommands` の main camera をパケットへ書く直前に置き、物理のレンズ（FocalLengthMm>0）だけ描画の縦横比とゲートフィットで垂直 FOV を確定する（確定後の SensorHeightMm は画像の縦に写る撮像面の高さ・GateFit=Vertical で冪等。前のカメラもパケットの値を引き継ぐ）。`PathTracingCameraDetail::FocalLength(fov, sensorHeightMeters)` と `CameraSensorHeightMeters`（24.0f / 1000.0f == 0.024f を static_assert）で PT の標本・CoC と DOF の薄レンズを揃え、bFocusBreathing=false で DOF の FilmScale と PT のフィルム倍率を 1 にした。`ResolveShutterSeconds` を PT とラスタが共有し、ラスタの動きぼけは `MotionBlurSettings::ShutterDuration>0` を優先、0 ならカメラのシャッター角（VirtualFrameRate=0 なら angle/360、それ以外は shutterSeconds / 実 dt を `MotionBlurMaxStretch`=2 で頭打ち）。`MotionBlurMaxLengthPixels`・`MotionBlurTileSize` を 64、`MotionBlur.frag` の標本数を最も長い動きに応じた 8〜64 の可変にした。`CameraComponent` に LensMode・FocalLengthMm・SensorWidthMm・SensorHeightMm・GateFit・ShutterAngleDegrees・BokehBladeCount と FocusDistance を PROPERTY で足した（旧いシーンは JSON にある項目だけを書き戻す寛容な読みで既定の FOV 60・LensMode=FieldOfView のまま）。開発ビルドの `--camera-shutter-angle=<度>` は Rendering3DTest のカメラにだけ掛かる。
+- 証拠: `.harness/runs/20261121-182206/verify-G14-GR62-LENS-SHUTTER-U4.txt`（全部の単位を入れた先頭で `cmake --build build --config Debug --target Game -- /m:1` がエラー 0・`cmake exit code: 0` で `Game.vcxproj -> ...Game.exe`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致）。MotionBlur.frag・MotionBlurTileMax.frag は BOM を外した写しで glslc が exit 0。
+- 人が見るときの見どころ: 起動画面（Rendering3DTest）を引数なしで動かし、今と見た目が変わらないこと（シャッター角の既定 0 で動きぼけは働かず、FOV モードの既定で FOV・CoC は今と同じ式）。`--camera-shutter-angle=180` を付けてカメラを回す（`--orbit-degrees-per-second=30` など）と、天球・地面・岩に動きの向きの筋が出ること。
+- Next: ランナーの評価者の反証（Public API の `CameraProxy`・RenderThread・PT = 危険地帯）。Bokeh・Framing の値を使う側は G14-GR62-DOF-WIDE と G14-GR62-DIRECTOR。PT 参照との比べは G14-GR62-REFERENCE-CHECK、起動画面とランチャーの撮影は G14-GR62-SCENES-CHECK。
+- Notes: 試験は作らない・回さない決まりで、Test/ は既に無いので done-when の (6) R8 の試験のケースと (7) CameraLensTest などは作っていない。採った判断: 物理のレンズのゲートフィットの既定は Fill（撮像面 36×24 mm で 16:9 なら縦 20.25 mm）、焦点距離の PROPERTY の既定は 35 mm、絞り羽根は 0 か 3〜16 枚、Framing の LetterboxAspect の既定は 2.39（Amount 0 で無効）。PT の連番の設定のシャッター（ShutterDuration>=0）はカメラのシャッター角より優先する（ApplyPathTracingSequenceOptics が角を 0 にする。露出は変えない）。PT はシャッターの割合を 0〜1 で頭打ちにするので、VirtualFrameRate が実フレーム率より低いときはラスタ（最大 2 倍）と長さが揃わない。起動引数を運ぶため paths の外の `Game/GameModes/Rendering3DTest/Rendering3DTestData.h` に 1 項目を足した。ラスタの動きぼけのパスを積むのは SceneView.cpp:1627（notes の RenderingCoordinator.cpp:2847 ではない。変えていない）。tile 64 の TileMax は 1 texel あたり 64×64 画素を読むので、シャッター角を入れたときの GPU 時間は REFERENCE-CHECK の記録で見る。
+- U5 ビューポートの描画計画とピッキングでも物理レンズの垂直 FOV を確定する(差し戻しの直し 1): 着地(直し 0 回)
+- U6 ピント呼吸を切ったときの CoC の分母をピント距離にし、ラスタの DOF と PT のぼけ径を揃える(差し戻しの直し 2): 着地(直し 0 回)
+- U7 起動引数のエラー文・動きぼけのシェーダーのコメント・Cinematic の doc を整える(仕上げ): 着地(直し 0 回)
+- Done（差し戻しの直し）: 物理レンズの垂直 FOV をパケットの MainCamera だけでなく `BuildViewportRenderPlan`（ビューポートの縦横比を決めた直後）でも `ResolveCameraLens` で確定し、RenderThread の描画・カリング（`PrepareDrawCommandsForViewport` は `ViewportSnapshot` = 計画のカメラ）・PT・DOF・前のカメラが同じ投影を使うようにした。`CameraPicking.cpp` の `BuildPickingRay`（矩形選択も通る）も写しにビューポートの縦横比で確定してから画角を使う。bFocusBreathing=false のときは `BuildDepthOfFieldLens` の CocScale と `ComputePathTracingCocPixels` の分母をピント距離にし、PT の光線（像面を焦点距離に固定）とぼけ径を揃えた（50 mm・撮像面高 24 mm・F16・ピント 0.1 m・被写体 1 m・画像高 96 画素で 5.625 画素。既定の true の式と演算順は今のまま）。`--camera-shutter-angle` のエラー文を日本語にし、`MotionBlurTileMax.frag` のシャッターの割合のコメントを `MotionBlur.frag` と揃え、`CameraProxy::Cinematic` に説明を付けた。
+- 証拠（差し戻しの直し）: `.harness/runs/20261121-182206/verify-G14-GR62-LENS-SHUTTER-U7.txt`（直しを全部入れた先頭で `cmake --build build --config Debug --target Game -- /m:1` がエラー 0・`exit_code=0` で `Game.vcxproj -> ...Game.exe`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致）。
+- 人が見るときの見どころ（差し戻しの直し）: FOV モードの既定では見た目は変わらない（`ResolveCameraLens` は FocalLengthMm=0 で何もしない）。CameraComponent の LensMode を Physical にして焦点距離を変えると、起動画面（Rendering3DTest）の画角が焦点距離どおりに変わり、カメラを動かしてもモーションブラー・TAA が画面全体で筋を引かないこと。エディタのピッキングがそのときも狙った物に当たること。
+- Notes（差し戻しの直し）: 採った判断: m_MainCamera・登録されたカメラ・`Viewport::SetCamera` には確定前の値を残し、縦横比が決まる使う所（パケット・描画計画・ピッキング）で確定する（同じカメラに 2 度掛けても変わらない）。既知の限界: 今の描画経路から呼ばれていない旧い `SceneView::Render()`（引数なし、`CullProxies(Viewport*)`）と `Viewport::UpdateMatrices` の行列は確定前の画角のままで、PT はシャッターの割合を 1 で頭打ちにする（VirtualFrameRate が実フレーム率より低いときラスタの最大 2 倍と揃わない）。`CameraPicking.cpp` は paths の外だが、ピッキングの画角を描画と揃える直しで 6 行だけ触った。
+## G14-GR62-LENS-SHUTTER 人の判断での再開の仕上げ（2026-11-22）
+- Done: 統合ブランチ feature/scene-launcher を取り込んだ（衝突は PROGRESS.md の追記だけで、両方の追記を残した）。判断役の判断に従い、2 周目の指摘（全画面でないビューポートでの前のカメラの画角のずれ）はコードを変えずに既知の限界として記録した。`MotionBlurTileMax.frag` のシャッターの割合のコメントは既に `MotionBlur.frag` の「最大 2」と揃っている。
+- 証拠: `.harness/runs/20261122-011236/verify-G14-GR62-LENS-SHUTTER-merge.txt`（取り込んだ先頭で `cmake --build build --config Debug --target Game -- /m:1` がエラー 0・`exit_code=0` で `Game.vcxproj -> ...Game.exe`。警告は LNK4099・C4996・C4244 だけ）。
+- 試験: 試験は作らず回していない（人の決まり）。done-when の試験の条件は判断役の書き換えで外れている。
+- 人が見るときの見どころ: 起動画面（Rendering3DTest）を引数なしで動かし、今と見た目が変わらないこと。`--camera-shutter-angle=180` を付けてカメラを回すと、天球・地面・岩に動きの向きの筋が出ること。CameraComponent の LensMode を Physical にすると焦点距離どおりに画角が変わり、カメラを動かしても画面全体に筋が出ないこと。
+- Next: ランナーの評価者の反証（Public API の `CameraProxy`・RenderThread・PT = 危険地帯）。Bokeh・Framing の値を使う側は G14-GR62-DOF-WIDE と G14-GR62-DIRECTOR。
+- Notes: 既知の限界: 物理レンズ（GateFit が Vertical 以外）を全画面でないビューポートで使うと、前のカメラはパケットで描画先全体の縦横比から確定するので、velocity・TAA・動きぼけの前後の画角がずれる。ピッキングもカメラの Viewport の矩形を使う。今は `Viewport::SetRect` の呼び出しが無く、起きない（前と今のカメラの画角の一致は、メインのビューポートが全画面の構成に限った）。分割画面など全画面でないビューポートを入れるときは、下の要起票を先に済ませる。
+- 要起票: 前のカメラの履歴をビューポートごとに確定済みで持ち、全画面でないビューポートでも物理レンズの前後の画角を揃え、ピッキングにもビューの矩形を渡す（今の前のカメラは `RenderingCoordinator.cpp` でパケットの `Scene.MainCamera` を描画先全体の縦横比で確定した値、`CameraPicking.cpp` はカメラの `Viewport` の矩形を使う）。
+- U8 明示したシャッター時間の倍率の上限も MotionBlurMaxStretch にする(差し戻しの直し 3): 着地(直し 0 回)
+## G14-GR62-LENS-SHUTTER 差し戻しの直しの仕上げ（2026-11-22）
+- Done: `MotionBlurSettings::ShutterDuration` を明示した経路の倍率の上限を 1 から `MotionBlurMaxStretch`（2）にし、カメラのシャッター角の経路と揃えた（`MotionBlurPass.h` の 1 引数の `ComputeMotionBlurShutterFraction`）。doc コメントと `MotionBlur.frag`・`MotionBlurTileMax.frag` の `imageSizeAndShutter.z` のコメントを両方の経路に当てはまる文にした。今のシーンで `MotionBlurPass::SetSettings` を呼ぶ所は無いので、見た目は変わらない。
+- 証拠: `.harness/runs/20261122-011236/verify-G14-GR62-LENS-SHUTTER-U8.txt`（Core を再コンパイルして `cmake --build build --config Debug --target Game -- /m:1` がエラー 0・`exit_code=0` で `Game.vcxproj -> ...Game.exe`。警告は LNK4099・C4996・C4244 だけ）。
+- 試験: 試験は作らず回していない（人の決まり）。
+- Next: ランナーの評価者の反証（危険地帯）。
+
+## G15-GR119-PAUSE-GATE 統合ブランチの取り込み（2026-11-22）
+- Done: `feature/scene-launcher` を取り込み、衝突を解いた。`Engine.cpp` は表面の provider の登録に使う `Component/GroundContactComponent.h`・`Logging/LogMacros.h` とモジュールの通知に使う `Module/ModuleRegistry.h` を両方残した。`Docs/Architecture/TickStages.md` のフレームの順序は `bBridgeAdvance` と `bWorldAdvance` の分割を保ったまま、統合側が足した AI の操舵の順序（`PreFixedTick` で操舵速度を確定・`AIModule::LateTick` で Animator へ公開）を足し、ポーズの分類表の AI の行を「経路探索と操舵」にして操舵の場所を書いた（どちらも `bWorldAdvance` の中で止まる）。
+- 証拠: `.harness/runs/20261122-015216/verify-merge-build.txt`（取り込んだ先頭で `cmake --build build --config Debug --target Game -- /m:1` がエラー 0・`EXIT=0` で `Core.vcxproj -> ...Core.lib`・`Game.vcxproj -> ...Game.exe`。警告は LNK4099 など前からのもの）。
+- 試験: 試験は作らず回していない（人の決まり）。撮影・起動の確かめは回さない決まり。
+- Next: ランナーの評価者の反証（危険地帯: World・Entity・Component の Public API と更新の順序、Object の寿命）。
+- U1 SimulationPauseState を Engine::Engine に置き、変化を IModule::OnPauseStateChanged へ配る: 着地(直し 0 回)
+- U2 Entity・Component の bTickWhenPaused と World::TickWhenPaused: 着地(直し 0 回)
+- U3 ApplicationProcessor のゲートを Bridge とワールドに分ける: 着地(直し 0 回)
+- U4 TickStages.md のポーズの節を実装に合わせて書き換え、全体をビルドで確かめる: 着地(直し 0 回)
+## G15-GR119-PAUSE-GATE（2026-11-21）
+- Done: (1) `Engine::Engine` のメンバ `SimulationPauseState`（`GetSimulationPauseState()`）: 理由（Menu・FocusLost・Minimized・Loading・Dialog）ごとに Push/Pop を数え、重なりも数える。Pop の過多は拒否して警告ログ。`IsWorldPaused()` は全部 0 のときだけ false。理由のビットの集合が変わったときだけ `OnChanged` を 1 回。(2) `ApplicationProcessor` のゲートを `bBridgeAdvance`（`ShouldAdvanceSimulation`、Bridge の全停止）と `bWorldAdvance`（かつ `!IsWorldPaused()`）に分けた。GameMode の状態機械は前者、World::Tick・Vegetation・粒子（GPU 粒子の時計を含む）・気象・固定ステップ・World::LateTick・PostLateTick・`TimeSystem::BeginFrame` の進行・`SetHapticsPaused` は後者。ゲーム内ポーズ中は `World::TickWhenPaused(Unscaled)` を呼ぶ。(3) `Entity`/`Component` の `SetTickWhenPaused`（既定 false。Entity の印は直下の Component だけ）、World は印の一覧を木に入る・出る・破棄で登録・解除し、`TickWhenPaused` は一覧だけを群の順に回して最後に `CleanupDestroyedObjects`。(4) `IModule::OnPauseStateChanged(uint32_t)`（既定は空）を `ModuleRegistry::DispatchPauseStateChanged` が状態の変化のときだけ呼ぶ。(5) `Docs/Architecture/TickStages.md` の「Bridge進行とポーズの3分類」を実装に合わせ、今ある更新の分類表と、後の段階（AIModule の FixedTick・音のダッキング）が同じ表へ載せる約束を書いた。
+- 証拠: `.harness/runs/20261121-184522/verify-G15-GR119-PAUSE-GATE-U4.txt`（全部の単位を入れた先頭で `cmake --build build --config Debug --target Game -- /m:1` がエラー 0・終了コード 0 で `Game.exe` を生成。numstat の 2 通りの比較も一致）。
+- 試験: done-when (6) の試験（`SimulationPauseStateTest`・`ApplicationPausePipelineTest`・`WorldTickWhenPausedTest`）と verify の ctest の行は、人の決まり（試験を作らない・回さない）により作らず回していない。既存の試験の登録は変えていない。
+- 人が見るときの見どころ: 今はポーズの理由を Push する呼び手が無い（フォーカス・最小化は G15-GR119-WINDOW-EVENTS、メニューのフローは G15-GR119-GAME-FLOW）ので、ランチャーと各シーンの動き・見た目は変わらない。ランチャーから Rendering3DTest などへ入って戻る流れと、Bridge の Paused/Stopped で全部止まることが従来どおりかを見る。
+- Notes: 採った判断: ストリーミング（`StreamingSystem::Update`）はゲーム内ポーズ中も回す（Loading の理由のポーズ中に読み込みが止まらないように。進むフレームは従来どおり `PostTick.Streaming`、Bridge の停止中は止まる）。`ModuleRegistry::DispatchPauseStateChanged` の宣言のため `Library/Core/Public/Module/ModuleRegistry.h`（paths の外）に 1 行足した。`bTickWhenPaused` は ECS の列・反映の PROPERTY にせず通常のメンバにした。ポーズ中の印の付いた本体には未スケールの dt を渡し、本体の中の `TryGetComponentTickDelta` も持ち主の時間倍率を掛けずに同じ秒を返す。done-when (5) の `UiSystem` はコードに無いので分類表に載せていない。`ApplicationProcessor::TickSimulation` の宣言（第 3 引数）は変えず、Bridge の進行として扱う。
+- U5 ポーズの状態の変化の通知を発生順に積んで配る: 着地(直し 0 回)
+- U6 ポーズ中の呼び先の候補を印と着脱のときだけ更新し、通常の更新と同じ順で呼ぶ: 着地(直し 0 回)
+- U7 ポーズ中の印の付いたものへ上限で丸める前の実経過秒を渡す: 着地(直し 0 回)
+- U8 TickStages.md を直しに合わせ、UiSystem の行を足し、全体をビルドで確かめる: 着地(直し 0 回)
+## G15-GR119-PAUSE-GATE 差し戻しの直し（2026-11-22）
+- Done: (1) `SimulationPauseState` は `OnChanged` の通知の中で `Push`・`Pop`・`Reset` が呼ばれて状態が変わっても、要求数とビットはその場で変え、通知は発生順に積んで、今の通知を全購読者へ配り終えてから次を配る（モジュール A の通知の中の `Pop(Menu)` で、後ろのモジュール B に `0` の後に古い `Menu` が届くことは無い）。(2) World はポーズ中に呼ぶ候補を「自分か持ち主の Entity の印が効いている Component」の集合で持ち、印の変更・Component の着脱・解除（`UnbindPausedTickComponent` は印の有無に関係なく外す）のときだけ更新する。印の付いた Entity の子 Entity を毎フレーム型判定する走査を無くした。(3) `World::TickWhenPaused` は通常の `World::Tick` と同じく、付け直しが要れば `SyncOrderedTicks` してから、各候補の順序付きの呼び先の記録（`m_OrderedTicks`）の群・本体・優先度・深さ優先の番号を使い、群ごとに優先度→番号の順で呼ぶ（ポーズに入っても同じ群の呼び順が変わらない）。(4) ゲーム内ポーズ中の印の付いたものへは `ClampVariableDeltaTime` の 100 ms の上限で丸める前の実経過秒（`rawDeltaNanoseconds` を秒にした値。0 以下なら 0）を渡す。GameMode・`TimeSystem`・固定ステップの秒は変えていない。(5) `Docs/Architecture/TickStages.md` に (1)〜(4) を書き、分類表に `UiSystem`（ゲート外・実装予定。`G15-GR68-UI-CORE` が足し、足すときに場所を書く）の行を足した。
+- 証拠: `.harness/runs/20261121-184522/verify-G15-GR119-PAUSE-GATE-U8.txt`（全部の直しを入れた先頭で `cmake --build build --config Debug --target Game -- /m:1` が `ExitCode=0`・エラー 0 で `Game.vcxproj -> ...Game.exe`。変えた `World.cpp`・`Entity.cpp`・`Component.cpp`・`ApplicationProcessor.cpp`・`Engine.cpp` が再コンパイルされている。各単位の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致）。
+- 人が見るときの見どころ: ポーズの理由を Push する呼び手がまだ無いので、ランチャーと各シーンの動き・見た目は変わらない。ランチャーから各シーンへ入って戻る流れと、Bridge の Paused/Stopped で全部止まることが従来どおりかを見る。
+- Next: ランナーの評価者の反証（危険地帯）。ポーズを使う側（G15-GR119-WINDOW-EVENTS のフォーカス・最小化、G15-GR119-GAME-FLOW のメニュー）。
+- Notes: 採った判断: ポーズ中の秒は丸めないので、デバッガの停止の後などには長い秒が 1 回渡る（印の付いたものは実時間で進む契約に合わせた）。`World::GetTickWhenPausedEntryCount()` は名前を変えず、候補の Component の数を返す（ほかに使う所は無い）。Running になった後に登録されたモジュールが、その時点のポーズの理由を受け取らないのは前のまま。
+- U9 印の付いた対象が無いポーズ中は順序の作り直しと収集を飛ばし、文書に作り直しの条件を書いてビルドで確かめる: 着地(直し 0 回)
+## G15-GR119-PAUSE-GATE 人の判断による再開の仕上げ（2026-11-22）
+- Done: `World::TickWhenPaused` は、印の付いた対象の集合が空なら順序の作り直し（`SyncOrderedTicks`）も呼び先の収集もせず、破棄予約の回収（`CleanupDestroyedObjects`）だけを行って抜ける。順序の汚れの印は下ろさず、再開後の通常の更新で付け直す。対象が 1 件以上あるときの流れは変えていない。`Docs/Architecture/TickStages.md` のポーズの節に、作り直しは対象があり木の構造・Tick の設定が変わったフレームだけで、費用は通常のフレームと同じことを書いた。書き換えた done-when の (1)〜(5) は前の反復までの実装とこの直しで満たし、(6) は下のビルド。
+- 証拠: `.harness/runs/20261122-015216/verify-G15-GR119-PAUSE-GATE-U9.txt`（`cmake --build build --config Debug --target Game -- /m:1` が `exit=0`、`Core.vcxproj -> ...Core.lib` と `Game.vcxproj -> ...\Game\Debug\Game.exe` まで生成、`World.cpp` 由来の警告 0 件。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は World.cpp 7/0・TickStages.md 1/1 で一致）。
+- 採った判断: 対象があるときに作り直しを飛ばすと、ポーズ中に足された対象を `m_OrderedTicks` から引けずに取りこぼすので、対象があり順序が汚れたフレームでは通常の更新と共通の `SyncOrderedTicks` を走らせる（変化の無いフレームでは走らず、毎フレームの全走査にはならない）。ポーズ用の順序を差分で別に保つ作りは、World と Object の寿命に第 2 の順序の仕組みを足すことになり、得るものに見合わないので採らなかった。試験は決まりにより足さず、回していない。
+- 人が見るときの見どころ: ポーズの理由を Push する呼び手がまだ無いので、ランチャーと各シーンの動き・見た目は変わらない。
+- Next: ランナーの評価者の反証（危険地帯）。ポーズを使う側（G15-GR119-WINDOW-EVENTS のフォーカス・最小化、G15-GR119-GAME-FLOW のメニュー）。
+- Notes: 要起票: Running になった後に登録したモジュールへ、そのときのポーズの理由を最初に 1 回届ける
+## G15-GR119-PAUSE-GATE 完了条件の欄を判断役の書き換えにそろえる（2026-11-22）
+- Done: 作業ブランチの `TASKS.md` にある自分の項目の done-when・verify・paths を、判断役が書き換えた統合ブランチ（`feature/scene-launcher`）の文面にそろえた。盤面の再開のコミットは status だけを戻しており、書き換えた欄が作業ブランチに届いていなかった。そろえた (3) は「集合が空のときは `SyncOrderedTicks` も収集もせずに抜ける」「集合が空でなく、順序が汚れたフレームに限り共通の `SyncOrderedTicks` で付け直してよい」で、今の実装（空の集合での早抜け）がこれを満たす。コードは変えていない。
+- 証拠: `.harness/runs/20261122-015216/verify-G15-GR119-PAUSE-GATE-U9.txt`（`cmake --build build --config Debug --target Game -- /m:1` が `exit=0`、`Game.vcxproj -> ...\Game\Debug\Game.exe` まで生成）。その後にコードの変更は無い。
+- 採った判断: 差し戻しが挙げた「対象が 1 件以上のときも一覧だけを回す」を満たすには、判断役が採らなかった作り（ポーズ用の順序を差分で別に保つ）が要る。判断役の判断（今の実装を正とし (3) を緩める）に従って実装は変えず、書き換えた欄を作業ブランチへ反映した。
 - U1 飛行の純関数の核（型・高度帯・バンク・前方の掃引・積分）: 着地(直し 0 回)
 - U2 群れの重みと近傍の絞り込み（地上と空）: 着地(直し 0 回)
 - U3 離陸・着陸・止まり木の状態の遷移: 着地(直し 0 回)
