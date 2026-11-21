@@ -143,6 +143,8 @@ namespace NorvesLib::Modules::AI
         m_Inputs.clear();
         m_Positions.Clear();
         m_Velocities.Clear();
+        m_Dimensions.clear();
+        m_Flocks.clear();
         m_Results.clear();
         m_NeighborHash.Clear();
     }
@@ -200,11 +202,19 @@ namespace NorvesLib::Modules::AI
         Z.push_back(value.z);
     }
 
+    FlockSettings SteeringSystem::ResolveFlock(const SteeringAgentComponent&) const
+    {
+        // 後続の実装では、個体のアーキタイプから群れの設定を取得する。
+        return FlockSettings{};
+    }
+
     void SteeringSystem::Gather(const StepAgents& stepAgents)
     {
         m_Inputs.clear();
         m_Positions.Clear();
         m_Velocities.Clear();
+        m_Dimensions.clear();
+        m_Flocks.clear();
         m_NeighborEntities.clear();
         m_NeighborObjectIds.clear();
         for (size_t i = 0; i < stepAgents.size(); ++i)
@@ -224,6 +234,8 @@ namespace NorvesLib::Modules::AI
             m_NeighborObjectIds.push_back(owner.GetObjectId());
             m_Positions.Append(owner.GetWorldTransform().position);
             m_Velocities.Append(agent->GetSteeringVelocity());
+            m_Dimensions.push_back(agent->Dimension.Get());
+            m_Flocks.push_back(SanitizeFlockSettings(ResolveFlock(*agent)));
             auto& input = m_Inputs.emplace_back();
             input.RecordIndex = i;
             input.bHasTarget = ReadTarget(owner, agent->GetRequest().TargetEntity, input.Target);
@@ -234,10 +246,25 @@ namespace NorvesLib::Modules::AI
     {
         m_NeighborHash.QueryRadius(m_Positions.X[index], m_Positions.Z[index], radius, scratch.Indices, index);
         scratch.Positions.clear();
+        scratch.Velocities.clear();
         scratch.Ids.clear();
+        const auto dimension = m_Dimensions[index];
         for (uint32_t neighbor : scratch.Indices)
         {
+            if (m_Dimensions[neighbor] != dimension)
+            {
+                continue;
+            }
+            if (dimension == ESteeringDimension::Flight)
+            {
+                const double dy = static_cast<double>(m_Positions.Y[neighbor]) - m_Positions.Y[index];
+                if (!(std::abs(dy) <= m_Flocks[index].HeightBand))
+                {
+                    continue;
+                }
+            }
             scratch.Positions.push_back(m_Positions.Get(neighbor));
+            scratch.Velocities.push_back(m_Velocities.Get(neighbor));
             scratch.Ids.push_back(m_NeighborObjectIds[neighbor]);
         }
     }
@@ -331,7 +358,7 @@ namespace NorvesLib::Modules::AI
     {
         const auto& input = m_Inputs[index];
         auto& record = m_Records[input.RecordIndex];
-        const auto plane = agent.Dimension.Get() == ESteeringDimension::Flight ? SteeringPlane::Flight : SteeringPlane::Ground;
+        const auto plane = m_Dimensions[index] == ESteeringDimension::Flight ? SteeringPlane::Flight : SteeringPlane::Ground;
         const auto& rates = agent.TurnRateBySpeed.Get();
         const auto limits = SanitizeLimits({agent.MaxSpeed.Get(), agent.MaxAcceleration.Get(),
                                             {rates.x, rates.y, rates.z, rates.w}});
@@ -339,11 +366,22 @@ namespace NorvesLib::Modules::AI
         const NavAgentProfile fallback{};
         const auto& profile = FindSteeringProfile(nav, agent, fallback);
         const auto primary = SolveRequest(record, agent.GetRequest(), input, self, limits, plane, dt, nav, profile);
-        const float radius = (std::max)(1.0f, 2.0f * profile.Radius);
+        const auto& flock = m_Flocks[index];
+        const float defaultRadius = plane == SteeringPlane::Ground ? (std::max)(1.0f, 2.0f * profile.Radius) : kDefaultFlightFlockRadius;
+        const float radius = flock.Radius > 0.0f ? flock.Radius : defaultRadius;
         GatherNeighbors(index, radius, scratch);
         const auto separation = Separation(self, scratch.Positions, radius, limits, plane, scratch.Ids, m_NeighborObjectIds[index]);
-        const WeightedVelocity items[] = {{primary, 1.0f}, {separation, 1.0f}};
-        auto desired = CombineWeighted(items, limits, plane);
+        WeightedVelocity items[4] = {{primary, 1.0f}, {separation, flock.SeparationWeight}};
+        size_t itemCount = 2;
+        if (flock.AlignmentWeight > 0.0f)
+        {
+            items[itemCount++] = {Alignment(self, scratch.Velocities, limits, plane), flock.AlignmentWeight};
+        }
+        if (flock.CohesionWeight > 0.0f)
+        {
+            items[itemCount++] = {Cohesion(self, scratch.Positions, limits, ArriveParams{}, plane), flock.CohesionWeight};
+        }
+        auto desired = CombineWeighted({items, itemCount}, limits, plane);
         if (plane == SteeringPlane::Ground)
         {
             ContextMaps maps;

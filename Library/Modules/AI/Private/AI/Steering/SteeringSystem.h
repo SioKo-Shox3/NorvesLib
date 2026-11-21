@@ -2,6 +2,7 @@
 
 #include "AI/Navigation/NavTypes.h"
 #include "AI/Spatial/UniformGridHash.h"
+#include "AI/Steering/FlockSettings.h"
 #include "AI/Steering/SteeringBehaviors.h"
 #include "Debug/DebugConfig.h"
 #include "Object/EntityHandle.h"
@@ -15,6 +16,7 @@ namespace NorvesLib::Modules::AI
 {
     class INavigationService;
     class SteeringAgentComponent;
+    enum class ESteeringDimension : uint8_t;
     struct SteeringRequest;
 
     class SteeringSystem
@@ -81,10 +83,12 @@ namespace NorvesLib::Modules::AI
         {
             Core::Container::VariableArray<uint32_t> Indices;
             Core::Container::VariableArray<Math::Vector3> Positions;
+            Core::Container::VariableArray<Math::Vector3> Velocities;
             Core::Container::VariableArray<uint64_t> Ids;
         };
 
         void Gather(const StepAgents& stepAgents);
+        Steering::FlockSettings ResolveFlock(const SteeringAgentComponent& agent) const;
         void GatherNeighbors(uint32_t index, float radius, NeighborScratch& scratch) const;
         Math::Vector3 Solve(uint32_t index, float dt, const INavigationService& nav, const SteeringAgentComponent& agent,
                             NeighborScratch& scratch);
@@ -100,6 +104,8 @@ namespace NorvesLib::Modules::AI
         Core::Container::VariableArray<Core::EntityHandle> m_NeighborEntities;
         Core::Container::VariableArray<uint64_t> m_NeighborObjectIds;
         VectorColumns m_Positions, m_Velocities;
+        Core::Container::VariableArray<ESteeringDimension> m_Dimensions;
+        Core::Container::VariableArray<Steering::FlockSettings> m_Flocks;
         Core::Container::VariableArray<StepInput> m_Inputs;
         Core::Container::VariableArray<Math::Vector3> m_Results;
         Spatial::UniformGridHash m_NeighborHash;
