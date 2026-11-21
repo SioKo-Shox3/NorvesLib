@@ -61,13 +61,15 @@ namespace NorvesLib::Modules::AI::Flight
         bool bStartPenetrating = false;
     };
 
+    enum class EFlightProbeResult : uint8_t { NoHit, Hit, Failed };
+
     class IFlightObstacleProbe
     {
     public:
         virtual ~IFlightObstacleProbe() = default;
-        /// 始点から単位方向へ球を掃引し、指定した距離内の最初の当たりを返す。
-        virtual bool SweepSphere(const Math::Vector3& origin, float radius, const Math::Vector3& direction,
-                                 float maxDistance, FlightProbeHit& outHit) const = 0;
+        /// 始点から単位方向へ球を掃引し、Hit のときだけ最初の当たりを outHit に返す。
+        virtual EFlightProbeResult SweepSphere(const Math::Vector3& origin, float radius, const Math::Vector3& direction,
+                                               float maxDistance, FlightProbeHit& outHit) const = 0;
     };
 
     enum class EFlightCommand : uint8_t { Fly, Hold, TakeOff, Perch };
@@ -77,6 +79,7 @@ namespace NorvesLib::Modules::AI::Flight
         EFlightCommand Kind = EFlightCommand::Fly;
         Math::Vector3 PerchPosition;  // 止まり木に着いたときの球の中心
         bool bVerticalWander = false; // 飛行中に目標高度を帯の中で揺らす
+        Math::Vector3 FlockVelocity;  // 群れの分離・整列・結合の重みつき和（m/s）
     };
 
     struct FlightAltitudeBand
@@ -109,12 +112,14 @@ namespace NorvesLib::Modules::AI::Flight
         float Bank = 0.0f;
         EFlightMode Mode = EFlightMode::Cruising;
         bool bObstacleHit = false;
+        bool bProbeFailed = false;
     };
 
     /// 1 固定歩を積分する。未初期化または無効な刻みなら状態を保存し、速度 0 の結果を返す。
     /// 止まり木からは離陸・移動の要求で上昇し、最低巡航高度で巡航へ移る。止まり木への接近後は
     /// 真上から降り、到着半径内で掃引が通れば静止する。着陸を中断したときは高度に応じて
     /// 上昇または巡航を再開する。モードの遷移は各歩で最大 1 回とする。
+    /// 掃引の照会が失敗した歩は状態を歩の前へ戻し、始点に留まる。
     /// 障害物の問い合わせを省くときは probe に nullptr を渡す。
     FlightStepResult StepFlight(FlightState& state, const FlightParams& params, const Math::Vector3& desiredVelocity,
                                 const FlightCommand& command, const INavTerrainSource& terrain,

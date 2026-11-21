@@ -5,13 +5,14 @@
 
 namespace NorvesLib::Modules::AI::Flight
 {
-    bool SceneQueryFlightProbe::SweepSphere(const Math::Vector3& origin, float radius, const Math::Vector3& direction,
-                                            float maxDistance, FlightProbeHit& outHit) const
+    EFlightProbeResult SceneQueryFlightProbe::SweepSphere(const Math::Vector3& origin, float radius,
+                                                          const Math::Vector3& direction, float maxDistance,
+                                                          FlightProbeHit& outHit) const
     {
         using namespace Core::Scene;
         if (!m_SceneQuery)
         {
-            return false;
+            return EFlightProbeResult::NoHit;
         }
         PhysicsQueryDesc query{};
         query.Kind = EPhysicsQueryKind::SweepSphere;
@@ -23,12 +24,21 @@ namespace NorvesLib::Modules::AI::Flight
         query.Filter.TriggerPolicy = EPhysicsQueryTriggerPolicy::Exclude;
         query.Filter.MobilityPolicy = EPhysicsQueryMobilityPolicy::StaticOnly;
         query.Filter.bExcludeHeightFields = true;
-        if (m_SceneQuery->ExecuteQuery(query, m_Hits) != EPhysicsSceneQueryResult::Success || m_Hits.empty())
+        const auto result = m_SceneQuery->ExecuteQuery(query, m_Hits);
+        if (result == EPhysicsSceneQueryResult::NoHit || result == EPhysicsSceneQueryResult::Unavailable)
         {
-            return false;
+            return EFlightProbeResult::NoHit;
+        }
+        if (result != EPhysicsSceneQueryResult::Success)
+        {
+            return EFlightProbeResult::Failed;
+        }
+        if (m_Hits.empty())
+        {
+            return EFlightProbeResult::NoHit;
         }
         const auto& hit = m_Hits.front();
         outHit = {hit.Distance, hit.Normal, hit.bStartPenetrating};
-        return true;
+        return EFlightProbeResult::Hit;
     }
 }
