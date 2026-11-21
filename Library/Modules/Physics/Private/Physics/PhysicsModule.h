@@ -161,6 +161,7 @@ namespace NorvesLib::Modules::Physics
         EPhysicsResult AddBodyImpulse(RigidBodyComponent& component, const Math::Vector3& impulse);
         EPhysicsResult ValidateCollider(const ColliderComponent& component) const;
         EPhysicsResult ValidateRigidBody(const RigidBodyComponent& component) const;
+        bool HasBodyStepStartPosition(const RigidBodyComponent& component) const;
         uint32_t GetCallbackCount(const ColliderComponent& component) const;
         EPhysicsResult GetColliderRegistrationResult(const ColliderComponent& component) const;
         float GetColliderRadius(const ColliderComponent& component) const;
