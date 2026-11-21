@@ -12959,3 +12959,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done(反復 5): 判断役の判断に従い、verify の `Scripts/Test-M9World.ps1 -ContractOnly`(c9226a9b で消えた試験の台本)を絶対規則 11 により無いものとして外し、`status: done` にした。同じ行を持つ G16 の未着手 9 件(G16-GR73-BUS-MIXER・G16-GR73-REVERB-OCCLUSION・G16-GR74-STREAM-VOICE・G16-GR74-SOUND-STREAM-WIRE・G16-GR75-EVENTS・G16-GR75-AMBIENCE・G16-GR75-REAL-INPUTS・G16-AUDIO-SMOKE-MODES・G16-GR73-ACOUSTICS-AI-WIRE)からも同じ行だけを外した(done-when は変えていない)。
 - 証拠(反復 5): `cmake --build build --config Debug --target Game -- /m:1` が exit=0・`Game.vcxproj -> build/Game/Debug/Game.exe` まで、エラー・警告 0 件(`.harness/runs/20261121-231859/verify-G13-GR116-AUDIO-ACOUSTICS-iter5-build.txt`)。ctest の行と試験の部分は絶対規則 11 で回していない。
 - Next(反復 5): ランナーの評価者の判定(危険地帯: Public API の `IAudioService`、SPI の `IAudioBackend`)。起動の確かめは G13-GR116-AUDIO-CHECK。
+- U6 更新器の初回の跳び・新しい声の選び方・リスナーの明示と GR73 の優先を直す: 着地(直し 0 回)
