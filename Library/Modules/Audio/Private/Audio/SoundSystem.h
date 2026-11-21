@@ -35,6 +35,8 @@ namespace NorvesLib::Modules::Audio::Private
         void SetAudioOcclusion(IAudioOcclusion* occlusion);
         AudioResult Shutdown();
         AudioResult RegisterDefinition(SoundDefinition definition);
+        /** 登録済みの定義を引く。無ければ nullptr。GameThread 専用。 */
+        [[nodiscard]] const SoundDefinition* FindDefinition(SoundId id) const;
         AudioResult UnregisterDefinition(SoundId id);
         AudioResult LoadBank(const Core::Asset::AssetSystem& assets,
                              Core::Container::AnsiStringView bankLogicalPath, SoundBankLoadReport& outReport) override;
