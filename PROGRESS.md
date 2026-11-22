@@ -13254,3 +13254,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(反復 4): 人が見るときの見どころは反復 3 の Notes のとおり（RadialFill の塗り 0.25 が画面の右上の四分の一を塗る、Opaque × マスクの板の外で下の板が見える、Point と Linear の切り替え）。既定（Point・Standard）の板はシェーダー・サンプラー・インスタンスのデータが変更前と同じなので、Rendering3DTest の Text の板の見た目は変わらない。
 - Next: G15-GR68-UI-CHECK（記録のたびのパイプラインの作成の費用、UI の縁の画素の確かめ）。
 - U1 UI の atlas と HUD の方針の資産、生成スクリプト: 着地(直し 0 回)
+- U2 UI の基礎の型・色・倍率と、UI の全ファイルの CMake の列挙・骨組み: 着地(直し 0 回)
