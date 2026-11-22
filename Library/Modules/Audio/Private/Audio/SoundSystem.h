@@ -58,6 +58,7 @@ namespace NorvesLib::Modules::Audio::Private
         void SetCategoryVolume(SoundCategory category, float volume) override;
         [[nodiscard]] float GetCategoryVolume(SoundCategory category) const override;
         [[nodiscard]] SoundSystemDiagnostics GetDiagnostics() const override;
+        void GetSpatialVoices(Core::Container::VariableArray<AudioSpatialVoiceRecord>& outVoices) const override;
 
     private:
         struct Instance

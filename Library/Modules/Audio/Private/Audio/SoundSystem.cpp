@@ -514,6 +514,8 @@ namespace NorvesLib::Modules::Audio::Private
         }
         instance.VoiceDesc = {definition.bLoop, definition.LoopBeginFrame, definition.LoopLengthFrames, 0,
             std::min(std::max(12.0f, pitch) + (instance.bSpatial ? 12.0f : 0.0f), kAudioMaxVoicePitchSemitones)};
+        // 3D の声だけリバーブへ送る。量は仮。
+        instance.VoiceDesc.ReverbSendGain = instance.bSpatial ? 1.0f : 0.0f;
         if (instance.bSpatial)
         {
             instance.MaxFrequencyRatio = std::exp2(instance.VoiceDesc.MaxPitchSemitones / 12.0f);
@@ -1291,6 +1293,33 @@ namespace NorvesLib::Modules::Audio::Private
         diagnostics.Voice.VirtualizeCount = m_Diagnostics.Voice.VirtualizeCount;
         diagnostics.Voice.DevirtualizeCount = m_Diagnostics.Voice.DevirtualizeCount;
         return diagnostics;
+    }
+
+    void SoundSystem::GetSpatialVoices(Core::Container::VariableArray<AudioSpatialVoiceRecord>& outVoices) const
+    {
+        outVoices.clear();
+        if (!IsOwnerThread() || m_bShutdown)
+        {
+            return;
+        }
+
+        for (uint32_t index = 0; index < m_Instances.size(); ++index)
+        {
+            const Instance& instance = m_Instances[index];
+            if (!instance.bActive || !instance.bSpatial || instance.bVirtual || instance.bStopVoiceIssued || !instance.Voice.IsValid())
+            {
+                continue;
+            }
+            outVoices.push_back(AudioSpatialVoiceRecord{
+                .Instance = SoundInstanceHandle{index, instance.Generation},
+                .Voice = instance.Voice,
+                .EmitterPosition = instance.Position,
+                .ListenerPosition = m_Listener.Position,
+                .OcclusionMode = instance.SpatialSettings.OcclusionMode,
+                .RearHighFrequencyFactor = instance.RearHighFrequencyFactor,
+                .SoundClass = instance.SoundClass,
+                .Priority = instance.Priority});
+        }
     }
 
     AudioResult SoundSystem::Shutdown()
