@@ -4,7 +4,6 @@
 
 // ラスタの被写界深度のgather。深度からPTと同じ薄レンズの式でCoCを求め、各画素が直径CoCの円板へ
 // 一様に散らした寄与を中心の画素で集める（scatter-as-gather）。
-// 絞り羽根が N ≥ 3 枚なら正 N 角形に散らし、ゲージ距離で被覆を求め、正 N 角形の面積で重みを正規化する。
 // 前景と背景の層: 中心へ届く標本のうち最も手前のCoCを求め、それに近い標本を前景、残りを背景に分ける
 // （ピント面の前後ではなく、その画素で最も手前の面を基準にする）。前景は重みの和（散らした被覆の密度）を
 // 不透明度として背景の上に重ね、背景は正規化した平均にする。前ボケの縁の外側と手前の面の後ろの穴は、
@@ -26,8 +25,6 @@ layout(std140, set = 0, binding = 2) uniform DepthOfFieldParams
     vec4 cameraPositionAndFocusDistance;
     vec4 cameraForwardAndCocScale;   // w: 入力画像の画素でのCoCの直径の係数
     vec4 imageSizeAndLimits;         // xy: 寸法、z: CoCの半径の上限、w: 拡大の倍率
-    vec4 bokehParams;                // x: 絞り羽根の枚数(3 未満は 0 = 円板)、y: 絞り羽根の回転(ラジアン)、z: Wide の標本数(24/48/96)、w: 0
-    vec4 halfSizeAndTiles;           // xy: 半解像度の寸法 ((W+1)/2, (H+1)/2)、zw: タイルの数 (ceil(半解像度 / 8))
 } params;
 
 const float Pi = 3.14159265358979;
@@ -72,34 +69,8 @@ float ScatterWeight(float radius, float distanceToCenter)
     return coverage / max(Pi * r * r, 1.0);
 }
 
-// 標本から中心へ向かうベクトルが正多角形の境界に乗るときの外接円の半径。
-float PolygonGauge(vec2 v, int bladeCount, float rotation)
-{
-    float distanceToCenter = length(v);
-    if (distanceToCenter == 0.0)
-    {
-        return 0.0;
-    }
-    float sector = 2.0 * Pi / float(bladeCount);
-    float halfAngle = Pi / float(bladeCount);
-    float local = mod(atan(-v.y, v.x) - rotation, sector);
-    return distanceToCenter * cos(local - halfAngle) / cos(halfAngle);
-}
-
-float ScatterWeightPolygon(float radius, float gaugeDistance, int bladeCount)
-{
-    float r = max(radius, 0.5);
-    float coverage = clamp(r + 0.5 - gaugeDistance, 0.0, 1.0);
-    float n = float(bladeCount);
-    float area = 0.5 * n * r * r * sin(2.0 * Pi / n);
-    return coverage / max(area, 1.0);
-}
-
 void main()
 {
-    int bladeCount = int(params.bokehParams.x + 0.5);
-    bool bPolygon = bladeCount >= 3;
-    float bladeRotation = params.bokehParams.y;
     ivec2 size = ivec2(params.imageSizeAndLimits.xy);
     float filmScale = params.imageSizeAndLimits.w;
     vec2 centerPosition = 0.5 * vec2(size) + (gl_FragCoord.xy - 0.5 * vec2(size)) * filmScale;
@@ -111,7 +82,7 @@ void main()
     float maxRadius = params.imageSizeAndLimits.z;
     int searchRadius = int(ceil(maxRadius + 1.0));
 
-    // 散らした光がこの画素へ届く標本のうち、最も手前のCoC。
+    // 散らした円板がこの画素へ届く標本のうち、最も手前のCoC。
     float nearestCoc = centerCoc;
     for (int dy = -searchRadius; dy <= searchRadius; ++dy)
     {
@@ -122,11 +93,9 @@ void main()
             {
                 continue;
             }
-            float shapeDistance = bPolygon ? PolygonGauge(subPixel - vec2(dx, dy), bladeCount, bladeRotation) : distanceToCenter;
             ivec2 texel = clamp(center + ivec2(dx, dy), ivec2(0), size - 1);
             float coc = SignedCocRadius(texel, size);
-            if ((bPolygon ? ScatterWeightPolygon(abs(coc), shapeDistance, bladeCount)
-                          : ScatterWeight(abs(coc), distanceToCenter)) > 0.0)
+            if (ScatterWeight(abs(coc), distanceToCenter) > 0.0)
             {
                 nearestCoc = min(nearestCoc, coc);
             }
@@ -146,13 +115,11 @@ void main()
             {
                 continue;
             }
-            float shapeDistance = bPolygon ? PolygonGauge(subPixel - vec2(dx, dy), bladeCount, bladeRotation) : distanceToCenter;
             ivec2 texel = clamp(center + ivec2(dx, dy), ivec2(0), size - 1);
             float coc = SignedCocRadius(texel, size);
             vec3 color = texelFetch(sceneColorTexture, texel, 0).rgb;
             float foregroundShare = 1.0 - smoothstep(0.0, ForegroundBand, coc - nearestCoc);
-            float weight = (bPolygon ? ScatterWeightPolygon(abs(coc), shapeDistance, bladeCount)
-                                     : ScatterWeight(abs(coc), distanceToCenter)) * foregroundShare;
+            float weight = ScatterWeight(abs(coc), distanceToCenter) * foregroundShare;
             foregroundSum += weight * color;
             foregroundWeight += weight;
             // CoCは深度に対して単調に増えるため、CoCの大小で前後を比べる。
@@ -161,8 +128,7 @@ void main()
             {
                 radius = min(radius, max(centerRadius + BehindSpreadSlack, 0.5));
             }
-            weight = (bPolygon ? ScatterWeightPolygon(radius, shapeDistance, bladeCount)
-                               : ScatterWeight(radius, distanceToCenter)) * (1.0 - foregroundShare);
+            weight = ScatterWeight(radius, distanceToCenter) * (1.0 - foregroundShare);
             backgroundSum += weight * color;
             backgroundWeight += weight;
         }
