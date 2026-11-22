@@ -13141,3 +13141,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 SPI とサービスにリバーブのパラメータと声ごとの送りを通す: 着地(直し 0 回)
 - U5 3D の声の記録の列挙と、3D の声のリバーブの送り: 着地(直し 0 回)
 - U3 XAudio2 のリバーブの submix と 2 本目の send: 着地(直し 0 回)
+- U4 ミキサーのリバーブの状態と Mixer.json の reverb_presets: 着地(直し 0 回)
