@@ -29,8 +29,14 @@ namespace NorvesLib::Modules::Cinematic
     class CameraDirector
     {
     public:
+        /// フレームの先頭でゲームの更新より前に一度呼ぶ。開発ビルドでは主カメラを控え、外からの書き込みを検知する。
+        /// 主カメラのバイト列が変わらない書き込みは検知できない。Release では何もしない。
+        void BeginFrame(Core::Rendering::RenderWorld& renderWorld);
         /// このフレームに使うゲームカメラを渡す。複数回呼んだ場合は最後の値を使う。
         void SubmitGameCamera(const Core::Rendering::CameraProxy& proxy);
+        /// GameMode の Enter で確定前に主カメラが必要なときに使う。ゲームカメラを提出し、
+        /// ショットもブレンドもなければ Director の書き込みとして描画側へすぐ渡す。
+        void SubmitGameCameraImmediate(const Core::Rendering::CameraProxy& proxy, Core::Rendering::RenderWorld& renderWorld);
         ShotHandle PushShot(const CameraShotState& state, const BlendSpec& blendIn);
         /// ショットの時刻とピントの履歴を保ったまま設定を差し替える。
         bool UpdateShot(ShotHandle handle, const CameraShotState& state);
@@ -39,6 +45,7 @@ namespace NorvesLib::Modules::Cinematic
         void SetFocusContext(const FocusContext& context) { m_FocusContext = context; }
 
         /// フレームの最後に一度呼ぶ。入力も遷移もないフレームでは描画側のカメラを保つ。
+        /// CutSerial は Director の通し番号。カットや入力番号の飛びがあると、素通しでも入力番号と異なることがある。
         void Commit(float unscaledDeltaSeconds, Core::Rendering::RenderWorld& renderWorld);
         void Reset();
 
@@ -62,6 +69,7 @@ namespace NorvesLib::Modules::Cinematic
             BlendSpec Spec;
             double ElapsedSeconds = 0.0;
             bool bWaitingForGameCamera = false;
+            bool bFromGameCamera = false;
         };
 
         void BeginTransition(const BlendSpec& spec);
@@ -75,11 +83,17 @@ namespace NorvesLib::Modules::Cinematic
         Transition m_Transition;
         Core::Rendering::CameraProxy m_LastOutput;
         bool m_bHasOutput = false;
-        uint32_t m_CutCount = 0;
+        uint32_t m_CutSerial = 0;
+        uint32_t m_LastInputCutSerial = 0;
+        bool m_bInputCutSerialKnown = false;
+        bool m_bCutSerialInitialized = false;
         FocusContext m_FocusContext;
 
 #if NORVES_BUILD_DEVELOPMENT
-        Core::Rendering::CameraProxy m_CameraAfterWrite;
+        void CheckExternalWrite(const Core::Rendering::CameraProxy& mainCamera, const char* order);
+        void RememberMainCamera(const Core::Rendering::CameraProxy& mainCamera);
+        unsigned char m_ExpectedMainCamera[sizeof(Core::Rendering::CameraProxy)]{};
+        bool m_bExpectedValid = false;
         bool m_bWrotePreviousCommit = false;
         bool m_bWarnedExternalWrite = false;
 #endif

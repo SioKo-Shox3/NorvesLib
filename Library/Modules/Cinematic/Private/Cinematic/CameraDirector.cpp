@@ -9,7 +9,8 @@
 #if NORVES_BUILD_DEVELOPMENT
 #include "Logging/LogMacros.h"
 #include "Rendering/RenderingCoordinator.h"
-#include <bit>
+#include <cstring>
+#include <type_traits>
 #endif
 
 namespace NorvesLib::Modules::Cinematic
@@ -17,26 +18,58 @@ namespace NorvesLib::Modules::Cinematic
     using Core::Rendering::CameraProxy;
 
 #if NORVES_BUILD_DEVELOPMENT
-    namespace
+    static_assert(std::is_trivially_copyable_v<CameraProxy>);
+
+    void CameraDirector::CheckExternalWrite(const CameraProxy& mainCamera, const char* order)
     {
-        bool SameCameraFields(const CameraProxy& a, const CameraProxy& b)
+        if (m_bExpectedValid && !m_bWarnedExternalWrite && std::memcmp(m_ExpectedMainCamera, &mainCamera, sizeof(mainCamera)) != 0)
         {
-            // 同じ NaN を保持しただけのフレームでも誤って警告しないよう、各値のビットを比べる。
-            const auto same = [](float x, float y) { return std::bit_cast<uint32_t>(x) == std::bit_cast<uint32_t>(y); };
-            return same(a.PositionX, b.PositionX) && same(a.PositionY, b.PositionY) && same(a.PositionZ, b.PositionZ)
-                && same(a.ForwardX, b.ForwardX) && same(a.ForwardY, b.ForwardY) && same(a.ForwardZ, b.ForwardZ)
-                && same(a.UpX, b.UpX) && same(a.UpY, b.UpY) && same(a.UpZ, b.UpZ)
-                && same(a.FieldOfView, b.FieldOfView) && same(a.FocusDistance, b.FocusDistance)
-                && a.CutSerial == b.CutSerial;
+            NORVES_LOG_WARNING("Cinematic", "CINEMATIC_DIRECTOR external_set_main_camera=1 order=%s 同じフレームに Director の外からも SetMainCamera が呼ばれました。", order);
+            m_bWarnedExternalWrite = true;
         }
     }
+
+    void CameraDirector::RememberMainCamera(const CameraProxy& mainCamera)
+    {
+        std::memcpy(m_ExpectedMainCamera, &mainCamera, sizeof(mainCamera));
+        m_bExpectedValid = true;
+    }
 #endif
+
+    void CameraDirector::BeginFrame([[maybe_unused]] Core::Rendering::RenderWorld& renderWorld)
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        const auto& mainCamera = renderWorld.GetRenderingCoordinator().GetMainCamera();
+        if (m_bWrotePreviousCommit)
+        {
+            CheckExternalWrite(mainCamera, "after_commit");
+        }
+        RememberMainCamera(mainCamera);
+        m_bWrotePreviousCommit = false;
+#endif
+    }
 
     void CameraDirector::SubmitGameCamera(const CameraProxy& proxy)
     {
         m_GameCamera = proxy;
         m_bGameCameraSubmitted = true;
         m_bHasGameCamera = true;
+    }
+
+    void CameraDirector::SubmitGameCameraImmediate(const CameraProxy& proxy, Core::Rendering::RenderWorld& renderWorld)
+    {
+        SubmitGameCamera(proxy);
+        if (!m_Shots.empty() || IsBlending())
+        {
+            return;
+        }
+#if NORVES_BUILD_DEVELOPMENT
+        CheckExternalWrite(renderWorld.GetRenderingCoordinator().GetMainCamera(), "before_immediate");
+#endif
+        renderWorld.SetMainCamera(proxy);
+#if NORVES_BUILD_DEVELOPMENT
+        RememberMainCamera(renderWorld.GetRenderingCoordinator().GetMainCamera());
+#endif
     }
 
     ShotHandle CameraDirector::PushShot(const CameraShotState& state, const BlendSpec& blendIn)
@@ -90,12 +123,17 @@ namespace NorvesLib::Modules::Cinematic
         {
             m_Transition = {m_LastOutput, spec, 0.0, m_Shots.empty()};
         }
+        else
+        {
+            m_Transition = {{}, spec, 0.0, m_Shots.empty(), true};
+        }
     }
 
     void CameraDirector::Cut()
     {
         m_Transition = {};
-        ++m_CutCount;
+        ++m_CutSerial;
+        m_bCutSerialInitialized = true;
     }
 
     CameraProxy CameraDirector::EvaluateShot(Shot& shot, float dt)
@@ -116,22 +154,68 @@ namespace NorvesLib::Modules::Cinematic
 
     void CameraDirector::Commit(float unscaledDeltaSeconds, Core::Rendering::RenderWorld& renderWorld)
     {
+        if (m_bGameCameraSubmitted)
+        {
+            const uint32_t input = m_GameCamera.CutSerial;
+            if (!m_bCutSerialInitialized)
+            {
+                m_CutSerial = input;
+            }
+            else if (m_bInputCutSerialKnown && input != m_LastInputCutSerial)
+            {
+                ++m_CutSerial;
+            }
+            m_LastInputCutSerial = input;
+            m_bInputCutSerialKnown = true;
+        }
+        if (IsBlending() && m_Transition.bFromGameCamera)
+        {
+            if (m_bHasGameCamera)
+            {
+                m_Transition.From = m_GameCamera;
+                m_Transition.bFromGameCamera = false;
+            }
+            else
+            {
+                m_Transition = {};
+            }
+        }
+
         const bool hasTarget = !m_Shots.empty() || m_bGameCameraSubmitted;
         m_bGameCameraSubmitted = false;
         if (!hasTarget && !IsBlending())
         {
 #if NORVES_BUILD_DEVELOPMENT
             m_bWrotePreviousCommit = false;
+            m_bExpectedValid = false;
 #endif
             return;
         }
 
         if (IsBlending() && m_Shots.empty())
         {
-            // 復帰の途中でも、ゲームカメラが届かなかったフレームは直前の出力と経過時間を保つ。
-            m_Transition.bWaitingForGameCamera = !hasTarget;
+            if (hasTarget)
+            {
+                m_Transition.bWaitingForGameCamera = false;
+            }
+            else if (!m_Transition.bWaitingForGameCamera)
+            {
+                // 提出が途切れたら、次の目標へは保持した出力から残り時間を使って復帰する。
+                const float remaining = static_cast<float>(m_Transition.Spec.DurationSeconds - m_Transition.ElapsedSeconds);
+                if (remaining > 0.0f)
+                {
+                    m_Transition.From = m_LastOutput;
+                    m_Transition.Spec.DurationSeconds = remaining;
+                    m_Transition.ElapsedSeconds = 0.0;
+                    m_Transition.bWaitingForGameCamera = true;
+                }
+                else
+                {
+                    m_Transition = {};
+                }
+            }
         }
-        if (!m_Transition.bWaitingForGameCamera)
+        if (hasTarget)
         {
             const float dt = std::isfinite(unscaledDeltaSeconds) && unscaledDeltaSeconds > 0.0f ? unscaledDeltaSeconds : 0.0f;
             CameraProxy camera = m_Shots.empty() ? m_GameCamera : EvaluateShot(m_Shots.back(), dt);
@@ -151,21 +235,18 @@ namespace NorvesLib::Modules::Cinematic
                 }
             }
             camera.SourceCameraId = sourceId;
-            camera.CutSerial = (m_bHasGameCamera ? m_GameCamera.CutSerial : 0u) + m_CutCount;
             m_LastOutput = camera;
         }
 
 #if NORVES_BUILD_DEVELOPMENT
         const auto& coordinator = renderWorld.GetRenderingCoordinator();
-        if (m_bWrotePreviousCommit && !m_bWarnedExternalWrite && !SameCameraFields(coordinator.GetMainCamera(), m_CameraAfterWrite))
-        {
-            NORVES_LOG_WARNING("Cinematic", "CINEMATIC_DIRECTOR external_set_main_camera=1 Director の外から SetMainCamera が呼ばれました。");
-            m_bWarnedExternalWrite = true;
-        }
+        CheckExternalWrite(coordinator.GetMainCamera(), "before_commit");
 #endif
+        m_LastOutput.CutSerial = m_CutSerial;
         renderWorld.SetMainCamera(m_LastOutput);
+        m_bCutSerialInitialized = true;
 #if NORVES_BUILD_DEVELOPMENT
-        m_CameraAfterWrite = coordinator.GetMainCamera();
+        RememberMainCamera(coordinator.GetMainCamera());
         m_bWrotePreviousCommit = true;
 #endif
         m_bHasOutput = true;
