@@ -269,6 +269,7 @@ namespace NorvesLib::Modules::Physics
                 Active = false;
             }
         } guard(m_bFixedTickInProgress);
+        UpdateKinematicVelocities(fixedDeltaTime);
         ReconcileActiveStates();
         IntegrateDynamics(fixedDeltaTime);
         ProcessCharacterBodies(fixedDeltaTime);
@@ -1445,6 +1446,31 @@ namespace NorvesLib::Modules::Physics
         }
     }
 
+    // Kinematic の剛体は、物理で有効でない歩も、開始位置の控えがあれば移動量 / dt、なければ 0 を速度にする。
+    // 照合で控えを捨てる前に、すべての Kinematic の剛体の速度をここで決める。
+    // 物理で有効な剛体は、IntegrateDynamics が同じ式で求め直す。
+    void PhysicsModule::UpdateKinematicVelocities(float fixedDeltaTime)
+    {
+        for (BodySlot& body : m_BodySlots)
+        {
+            if (!body.bOccupied || !body.Component || !body.Owner
+                || body.Component->m_BodyType != EPhysicsBodyType::Kinematic)
+            {
+                continue;
+            }
+
+            if (body.bHadPreStepSnapshot)
+            {
+                body.Component->m_LinearVelocity =
+                    (GetFreshWorldTransform(*body.Owner).position - body.PreStepPosition) / fixedDeltaTime;
+            }
+            else
+            {
+                body.Component->m_LinearVelocity = Math::Vector3();
+            }
+        }
+    }
+
     void PhysicsModule::IntegrateDynamics(float fixedDeltaTime)
     {
         const Math::Vector3 gravity(0.0f, -9.81f, 0.0f);
@@ -1463,6 +1489,7 @@ namespace NorvesLib::Modules::Physics
 
             if (body.Component->m_BodyType == EPhysicsBodyType::Kinematic)
             {
+                // 物理で有効な剛体は積分時の位置で求め直し、先に積分した親の移動を含む従来の速度を保つ。
                 if (body.bHadPreStepSnapshot)
                 {
                     body.Component->m_LinearVelocity =
