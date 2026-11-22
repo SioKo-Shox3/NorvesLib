@@ -12,6 +12,11 @@ namespace NorvesLib::Core::UI
         constexpr uint64_t kUiBoardIdPrefix = 0x5549000000000000ull;
     }
 
+    void UiDrawList::SetViewportHeight(float height)
+    {
+        m_ViewportHeight = height;
+    }
+
     void UiDrawList::Reset()
     {
         if (!m_ClipStack.empty() || !m_GroupAlphaStack.empty())
@@ -78,7 +83,7 @@ namespace NorvesLib::Core::UI
     bool UiDrawList::AddQuad(const UiQuad& quad)
     {
         const float alpha = quad.ColorLinear.w * GetGroupAlpha();
-        if (quad.RectPx.IsEmpty() || alpha <= 0.0f)
+        if (m_ViewportHeight <= 0.0f || quad.RectPx.IsEmpty() || alpha <= 0.0f)
         {
             return false;
         }
@@ -88,7 +93,8 @@ namespace NorvesLib::Core::UI
         const bool rotated = quad.RotationRadians != 0.0f;
         if (!rotated && HasClipRect())
         {
-            const UiRect visible = UiRect::Intersect(rect, GetClipRect());
+            const UiRect clip = GetClipRect();
+            const UiRect visible = UiRect::Intersect(rect, clip);
             if (visible.IsEmpty())
             {
                 return false;
@@ -101,6 +107,12 @@ namespace NorvesLib::Core::UI
                 uv.w *= visible.Height / rect.Height;
                 rect = visible;
             }
+            else if ((quad.ShaderKind == Rendering::BoardShaderKind::RadialFill ||
+                      quad.ShaderKind == Rendering::BoardShaderKind::CircleMask) &&
+                     (rect.X < clip.X || rect.Y < clip.Y || rect.Right() > clip.Right() || rect.Bottom() > clip.Bottom()))
+            {
+                return false;
+            }
         }
 
         Rendering::BoardProxy& proxy = m_Proxies.emplace_back();
@@ -111,7 +123,7 @@ namespace NorvesLib::Core::UI
         proxy.OrderInLayer = MakeUiOrderInLayer(quad.Category, sequence);
         proxy.SortKey = Rendering::BoardProxy::ComputeSortKey(proxy.LayerPriority, proxy.OrderInLayer);
         proxy.Texture = quad.Texture;
-        proxy.UVRect = uv;
+        proxy.UVRect = {uv.x, uv.y + uv.w, uv.z, -uv.w};
         proxy.Sampler = quad.Sampler;
         proxy.ShaderKind = quad.ShaderKind;
         proxy.ShaderParams = quad.ShaderParams;
@@ -124,15 +136,17 @@ namespace NorvesLib::Core::UI
 
         if (rotated)
         {
-            proxy.Pivot = quad.RotationPivot;
-            proxy.WorldTransform = Math::MatrixUtils::CreateRotationZ(quad.RotationRadians);
-            proxy.WorldTransform.SetTranslationRow({rect.X + rect.Width * proxy.Pivot.x,
-                                                   rect.Y + rect.Height * proxy.Pivot.y, 0.0f});
+            const auto& p = quad.RotationPivot;
+            proxy.Pivot = {p.x, 1.0f - p.y};
+            // Canvas が X 軸に使う第 0 行は (cosθ, -sinθ) なので、正の UI 角で右向きの軸が上を向くようにする。
+            proxy.WorldTransform = Math::MatrixUtils::CreateRotationZ(-quad.RotationRadians);
+            proxy.WorldTransform.SetTranslationRow({rect.X + rect.Width * p.x,
+                                                   m_ViewportHeight - (rect.Y + rect.Height * p.y), 0.0f});
         }
         else
         {
             proxy.Pivot = {0.0f, 0.0f};
-            proxy.WorldTransform.SetTranslationRow({rect.X, rect.Y, 0.0f});
+            proxy.WorldTransform.SetTranslationRow({rect.X, m_ViewportHeight - rect.Bottom(), 0.0f});
         }
         proxy.PreviousWorldTransform = proxy.WorldTransform;
         return true;

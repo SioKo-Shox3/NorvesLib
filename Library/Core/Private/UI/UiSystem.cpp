@@ -52,6 +52,7 @@ namespace NorvesLib::Core::UI
         }
 
         m_ScaleModel.SetViewport(desc.ViewportWidth, desc.ViewportHeight);
+        m_DrawList.SetViewportHeight(static_cast<float>(m_ScaleModel.GetViewportHeight()));
         SetUserScale(desc.UserScale);
         const float uiScale = m_ScaleModel.GetUiScale();
         LOG_INFO("UI の倍率を設定しました。uiScale=%g", uiScale);
@@ -132,6 +133,7 @@ namespace NorvesLib::Core::UI
         {
             m_ScaleModel.SetViewport(viewportWidth, viewportHeight);
         }
+        m_DrawList.SetViewportHeight(static_cast<float>(m_ScaleModel.GetViewportHeight()));
         m_Fade.Tick(realDeltaSeconds);
         m_HudChannels.Tick(realDeltaSeconds);
     }
@@ -145,6 +147,7 @@ namespace NorvesLib::Core::UI
             {
                 // ゲームが積んだクリップやグループの不透明度を全画面フェードに適用しない。
                 UiDrawList fadeList;
+                fadeList.SetViewportHeight(static_cast<float>(m_ScaleModel.GetViewportHeight()));
                 fadeList.SetLayer(UiLayer::Fade);
                 DrawPanel({fadeList, m_ScaleModel, m_Atlas}, m_ScaleModel.GetViewportRect(), m_Fade.GetBoardTintLinear());
                 fadeList.AppendTo(outProxies);

@@ -13266,3 +13266,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: done-when (6) の試験（`UiLayoutTest`・`UiDrawListBatchTest`・`UiFadeTest`）と `Test/Core/UI`・`Test/Core/Rendering/CMakeLists.txt`・`Docs/Testing.md` の更新は、試験を作らない決まりなので作っていない。ctest の verify も回していない。
 - Notes: 採った判断: 起動時に文字列表の使用言語が空なら `ja` を読み込んで選び、その文字集合で UI の文字 atlas を焼く（読めなければ基本文字だけで続行）。実行時の倍率の変更では文字 atlas を焼き直さず、Label が起動時の倍率との比で拡縮する。フェードの板はゲームの描画の列と別の列から出し、ゲームのクリップやグループの alpha を全画面のフェードに掛けない。`OnUpdate`（PreUpdate）で積んだ板は同じフレーム、`PostUpdate` のモジュールで積んだ板は次のフレームに Canvas へ渡る。
 - Notes: 人が見るときの見どころ: 今は UI を積む利用者がいないので、起動画面（Rendering3DTest）とランチャーの見た目は変わらないこと。ログに `UI の倍率を設定しました`・`UI の画像 atlas を読み込みました`・`UI の文字スタイルを構築しました` が出ること。`UiSystem::GetFade()` でフェードを始めると、ポーズ中でも全画面が実時間で暗くなって戻ること。
+- U9 UiDrawList で UI の左上原点の矩形を Canvas の左下原点の板へ変え、マスクの板の一部だけのクリップを捨てる: 着地(直し 0 回)
