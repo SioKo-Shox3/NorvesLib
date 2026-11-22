@@ -411,7 +411,10 @@ namespace Game::GameModes
         CameraProxy initial;
         if (!camera->BuildCameraProxy(initial))
             return GameModeEnterResult::Failed;
-        ctx.EngineRef.GetRenderWorld().SetMainCamera(initial);
+        if (auto* cinematic = NorvesLib::Modules::Cinematic::FindCinematicModule(NorvesLib::Core::Module::GetModuleRegistry()))
+            cinematic->GetCameraDirector().SubmitGameCameraImmediate(initial, ctx.EngineRef.GetRenderWorld());
+        else
+            ctx.EngineRef.GetRenderWorld().SetMainCamera(initial);
         if (data.bAutopilot)
         {
             data.Runner = Container::MakeUnique<DogMovementAutopilotRunner>();
