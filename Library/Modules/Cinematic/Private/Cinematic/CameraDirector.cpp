@@ -8,9 +8,6 @@
 
 #if NORVES_BUILD_DEVELOPMENT
 #include "Logging/LogMacros.h"
-#include "Rendering/RenderingCoordinator.h"
-#include <cstring>
-#include <type_traits>
 #endif
 
 namespace NorvesLib::Modules::Cinematic
@@ -18,20 +15,18 @@ namespace NorvesLib::Modules::Cinematic
     using Core::Rendering::CameraProxy;
 
 #if NORVES_BUILD_DEVELOPMENT
-    static_assert(std::is_trivially_copyable_v<CameraProxy>);
-
-    void CameraDirector::CheckExternalWrite(const CameraProxy& mainCamera, const char* order)
+    void CameraDirector::CheckExternalWrite(const Core::Rendering::RenderWorld& renderWorld, const char* order)
     {
-        if (m_bExpectedValid && !m_bWarnedExternalWrite && std::memcmp(m_ExpectedMainCamera, &mainCamera, sizeof(mainCamera)) != 0)
+        if (m_bExpectedValid && !m_bWarnedExternalWrite && renderWorld.GetMainCameraWriteCount() != m_ExpectedWriteCount)
         {
             NORVES_LOG_WARNING("Cinematic", "CINEMATIC_DIRECTOR external_set_main_camera=1 order=%s 同じフレームに Director の外からも SetMainCamera が呼ばれました。", order);
             m_bWarnedExternalWrite = true;
         }
     }
 
-    void CameraDirector::RememberMainCamera(const CameraProxy& mainCamera)
+    void CameraDirector::RememberWriteCount(const Core::Rendering::RenderWorld& renderWorld)
     {
-        std::memcpy(m_ExpectedMainCamera, &mainCamera, sizeof(mainCamera));
+        m_ExpectedWriteCount = renderWorld.GetMainCameraWriteCount();
         m_bExpectedValid = true;
     }
 #endif
@@ -39,12 +34,11 @@ namespace NorvesLib::Modules::Cinematic
     void CameraDirector::BeginFrame([[maybe_unused]] Core::Rendering::RenderWorld& renderWorld)
     {
 #if NORVES_BUILD_DEVELOPMENT
-        const auto& mainCamera = renderWorld.GetRenderingCoordinator().GetMainCamera();
         if (m_bWrotePreviousCommit)
         {
-            CheckExternalWrite(mainCamera, "after_commit");
+            CheckExternalWrite(renderWorld, "after_commit");
         }
-        RememberMainCamera(mainCamera);
+        RememberWriteCount(renderWorld);
         m_bWrotePreviousCommit = false;
 #endif
     }
@@ -63,13 +57,17 @@ namespace NorvesLib::Modules::Cinematic
         {
             return;
         }
+        ConsumeInputCutSerial(proxy.CutSerial);
+        CameraProxy camera = proxy;
+        camera.CutSerial = m_CutSerial;
 #if NORVES_BUILD_DEVELOPMENT
-        CheckExternalWrite(renderWorld.GetRenderingCoordinator().GetMainCamera(), "before_immediate");
+        CheckExternalWrite(renderWorld, "before_immediate");
 #endif
-        renderWorld.SetMainCamera(proxy);
+        renderWorld.SetMainCamera(camera);
 #if NORVES_BUILD_DEVELOPMENT
-        RememberMainCamera(renderWorld.GetRenderingCoordinator().GetMainCamera());
+        RememberWriteCount(renderWorld);
 #endif
+        m_bCutSerialInitialized = true;
     }
 
     ShotHandle CameraDirector::PushShot(const CameraShotState& state, const BlendSpec& blendIn)
@@ -152,21 +150,25 @@ namespace NorvesLib::Modules::Cinematic
         return camera;
     }
 
+    void CameraDirector::ConsumeInputCutSerial(uint32_t input)
+    {
+        if (!m_bCutSerialInitialized)
+        {
+            m_CutSerial = input;
+        }
+        else if (m_bInputCutSerialKnown && input != m_LastInputCutSerial)
+        {
+            ++m_CutSerial;
+        }
+        m_LastInputCutSerial = input;
+        m_bInputCutSerialKnown = true;
+    }
+
     void CameraDirector::Commit(float unscaledDeltaSeconds, Core::Rendering::RenderWorld& renderWorld)
     {
         if (m_bGameCameraSubmitted)
         {
-            const uint32_t input = m_GameCamera.CutSerial;
-            if (!m_bCutSerialInitialized)
-            {
-                m_CutSerial = input;
-            }
-            else if (m_bInputCutSerialKnown && input != m_LastInputCutSerial)
-            {
-                ++m_CutSerial;
-            }
-            m_LastInputCutSerial = input;
-            m_bInputCutSerialKnown = true;
+            ConsumeInputCutSerial(m_GameCamera.CutSerial);
         }
         if (IsBlending() && m_Transition.bFromGameCamera)
         {
@@ -238,17 +240,16 @@ namespace NorvesLib::Modules::Cinematic
             m_LastOutput = camera;
         }
 
-#if NORVES_BUILD_DEVELOPMENT
-        const auto& coordinator = renderWorld.GetRenderingCoordinator();
-        CheckExternalWrite(coordinator.GetMainCamera(), "before_commit");
-#endif
         m_LastOutput.CutSerial = m_CutSerial;
-        renderWorld.SetMainCamera(m_LastOutput);
-        m_bCutSerialInitialized = true;
 #if NORVES_BUILD_DEVELOPMENT
-        RememberMainCamera(coordinator.GetMainCamera());
+        CheckExternalWrite(renderWorld, "before_commit");
+#endif
+        renderWorld.SetMainCamera(m_LastOutput);
+#if NORVES_BUILD_DEVELOPMENT
+        RememberWriteCount(renderWorld);
         m_bWrotePreviousCommit = true;
 #endif
+        m_bCutSerialInitialized = true;
         m_bHasOutput = true;
     }
 
