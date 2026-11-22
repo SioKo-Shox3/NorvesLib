@@ -13199,3 +13199,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: ショットを出す呼び手はまだ無いので、ランチャー・Rendering3DTest（天球・地面・球・岩）・DogMovementSmoke の見た目と動きは変わらない。開発ビルドで、ランチャーから Rendering3DTest・DogMovementSmoke に入って動かし、ランチャーへ戻るまでのあいだ、ログに `CINEMATIC_DIRECTOR external_set_main_camera=1` の警告が出ないこと。
 - Next: ランナーの評価者の反証（危険地帯: Public API の面・カメラの確定の順・モジュールの寿命）。ショットを出す側（カットシーンの GameMode）を足すときは、ショットを残したまま GameMode を抜けたときの Leave での `Reset` が要る。G14-GR62-SCENES-CHECK。
 - Notes: 直さずに残した残課題（どちらも呼び手がまだ無い）: ショットを残したまま GameMode を抜けると Director が保持した値を書き続ける／ショットの最中に入力の CutSerial が変わるとショットの描画の履歴が切れる。
+- U12 初回ショットの始点・最初の入力より前のカットの CutSerial・警告のフレームごとの戻し・ピントの初回の経過 0 を直す(差し戻しの 1〜4): 着地(直し 0 回)

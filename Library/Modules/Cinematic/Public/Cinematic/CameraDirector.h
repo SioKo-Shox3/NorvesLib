@@ -30,7 +30,7 @@ namespace NorvesLib::Modules::Cinematic
     {
     public:
         /// フレームの先頭でゲームの更新より前に一度呼ぶ。開発ビルドでは主カメラの書き込み回数を控え、
-        /// 値にかかわらず外からの書き込みを検知する。Release では何もしない。
+        /// 値にかかわらず外からの書き込みを検知し、競合したフレームごとに 1 回警告する。Release では何もしない。
         void BeginFrame(Core::Rendering::RenderWorld& renderWorld);
         /// このフレームに使うゲームカメラを渡す。複数回呼んだ場合は最後の値を使う。
         void SubmitGameCamera(const Core::Rendering::CameraProxy& proxy);
@@ -42,6 +42,7 @@ namespace NorvesLib::Modules::Cinematic
         /// ショットの時刻とピントの履歴を保ったまま設定を差し替える。
         bool UpdateShot(ShotHandle handle, const CameraShotState& state);
         bool ReleaseShot(ShotHandle handle, const BlendSpec& blendOut);
+        /// 最初の入力を取り込む前のカットは、最初の入力の値に足す。
         void Cut();
         void SetFocusContext(const FocusContext& context) { m_FocusContext = context; }
 
@@ -74,7 +75,7 @@ namespace NorvesLib::Modules::Cinematic
         };
 
         void ConsumeInputCutSerial(uint32_t input);
-        void BeginTransition(const BlendSpec& spec);
+        void BeginTransition(const BlendSpec& spec, bool bFromPassThrough = false);
         Core::Rendering::CameraProxy EvaluateShot(Shot& shot, float dt);
 
         Core::Rendering::CameraProxy m_GameCamera;
@@ -86,6 +87,7 @@ namespace NorvesLib::Modules::Cinematic
         Core::Rendering::CameraProxy m_LastOutput;
         bool m_bHasOutput = false;
         uint32_t m_CutSerial = 0;
+        uint32_t m_PendingCutCount = 0;
         uint32_t m_LastInputCutSerial = 0;
         bool m_bInputCutSerialKnown = false;
         bool m_bCutSerialInitialized = false;
