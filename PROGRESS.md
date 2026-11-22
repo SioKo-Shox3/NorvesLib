@@ -13103,3 +13103,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 UI の基礎の型・色・倍率と、UI の全ファイルの CMake の列挙・骨組み: 着地(直し 0 回)
 - U3 UiDrawList(板の生成・層と順序・クリップ・グループの alpha): 着地(直し 0 回)
 - U4 UiAtlas(UI の atlas の読み込み)と UiTextStyles(文字のスタイル × 実効 px の atlas の焼き): 着地(直し 0 回)
+- U5 UiFade(画面のフェード)と UiHudChannel(HUD の名前付きの表示と方針): 着地(直し 0 回)
