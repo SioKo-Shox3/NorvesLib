@@ -29,13 +29,14 @@ namespace NorvesLib::Modules::Cinematic
     class CameraDirector
     {
     public:
-        /// フレームの先頭でゲームの更新より前に一度呼ぶ。開発ビルドでは主カメラを控え、外からの書き込みを検知する。
-        /// 主カメラのバイト列が変わらない書き込みは検知できない。Release では何もしない。
+        /// フレームの先頭でゲームの更新より前に一度呼ぶ。開発ビルドでは主カメラの書き込み回数を控え、
+        /// 値にかかわらず外からの書き込みを検知する。Release では何もしない。
         void BeginFrame(Core::Rendering::RenderWorld& renderWorld);
         /// このフレームに使うゲームカメラを渡す。複数回呼んだ場合は最後の値を使う。
         void SubmitGameCamera(const Core::Rendering::CameraProxy& proxy);
         /// GameMode の Enter で確定前に主カメラが必要なときに使う。ゲームカメラを提出し、
         /// ショットもブレンドもなければ Director の書き込みとして描画側へすぐ渡す。
+        /// CutSerial には Commit と同じ Director の通し番号を使い、同じ入力で二度増やさない。
         void SubmitGameCameraImmediate(const Core::Rendering::CameraProxy& proxy, Core::Rendering::RenderWorld& renderWorld);
         ShotHandle PushShot(const CameraShotState& state, const BlendSpec& blendIn);
         /// ショットの時刻とピントの履歴を保ったまま設定を差し替える。
@@ -72,6 +73,7 @@ namespace NorvesLib::Modules::Cinematic
             bool bFromGameCamera = false;
         };
 
+        void ConsumeInputCutSerial(uint32_t input);
         void BeginTransition(const BlendSpec& spec);
         Core::Rendering::CameraProxy EvaluateShot(Shot& shot, float dt);
 
@@ -90,9 +92,9 @@ namespace NorvesLib::Modules::Cinematic
         FocusContext m_FocusContext;
 
 #if NORVES_BUILD_DEVELOPMENT
-        void CheckExternalWrite(const Core::Rendering::CameraProxy& mainCamera, const char* order);
-        void RememberMainCamera(const Core::Rendering::CameraProxy& mainCamera);
-        unsigned char m_ExpectedMainCamera[sizeof(Core::Rendering::CameraProxy)]{};
+        void CheckExternalWrite(const Core::Rendering::RenderWorld& renderWorld, const char* order);
+        void RememberWriteCount(const Core::Rendering::RenderWorld& renderWorld);
+        uint64_t m_ExpectedWriteCount = 0;
         bool m_bExpectedValid = false;
         bool m_bWrotePreviousCommit = false;
         bool m_bWarnedExternalWrite = false;
