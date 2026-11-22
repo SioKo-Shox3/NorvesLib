@@ -288,6 +288,7 @@ namespace Game
 
         bool m_bAnimationDebugRequested = false;
         bool m_bPoseModifiersOffRequested = false;
+        bool m_bAINavSmoke = false;
         NorvesLib::Core::Container::String m_SaveDirectoryOverride;
         /// --scene=<id> で指定された起動シーンの id。空なら既定のシーン（ResolveStartupScene が決める）
         NorvesLib::Core::Container::String m_StartupSceneId;
