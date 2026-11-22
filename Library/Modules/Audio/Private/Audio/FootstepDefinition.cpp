@@ -52,7 +52,7 @@ namespace NorvesLib::Modules::Audio::Private
             });
         }
 
-        bool IsEntryKey(StringView key, const VariableArray<String>& names)
+        bool IsEntryKey(StringView key, const VariableArray<String>& names, StringView& gait, StringView& surface)
         {
             if (key.size() <= PrefixLength || key.substr(0, PrefixLength) != StringView(KeyPrefix))
             {
@@ -63,8 +63,9 @@ namespace NorvesLib::Modules::Audio::Private
             {
                 return false;
             }
-            const auto gait = key.substr(PrefixLength, separator - PrefixLength);
-            return (gait == StringView("default") || HasGait(names, gait)) && IsName(key.substr(separator + 1));
+            gait = key.substr(PrefixLength, separator - PrefixLength);
+            surface = key.substr(separator + 1);
+            return (gait == StringView("default") || HasGait(names, gait)) && IsName(surface);
         }
 
         String MemberPath(const String& parent, const String& name)
@@ -402,15 +403,20 @@ namespace NorvesLib::Modules::Audio::Private
                     const String entryPath = MemberPath(path, name);
                     FootstepEntry entry;
                     entry.Key = LowerName(name);
-                    if (!IsEntryKey(entry.Key, definition.GaitNames))
+                    StringView gait, surface;
+                    if (!IsEntryKey(entry.Key, definition.GaitNames, gait, surface))
                     {
                         Reject(Reason::InvalidKey, entryPath, "足音のキーの形式または歩様名が不正です");
                     }
-                    const auto hash = Core::IdentityHash(entry.Key.data(), entry.Key.size());
-                    const auto index = static_cast<uint32_t>(definition.Entries.size());
-                    if (!definition.EntryIndexByHash.emplace(hash, index).second)
+                    else
                     {
-                        Reject(Reason::DuplicateKey, entryPath, "小文字のキーまたはそのハッシュが重複しています");
+                        uint64_t hash;
+                        (void)ComputeFootstepKeyHash(gait, surface, hash);
+                        const auto index = static_cast<uint32_t>(definition.Entries.size());
+                        if (!definition.EntryIndexByHash.emplace(hash, index).second)
+                        {
+                            Reject(Reason::DuplicateKey, entryPath, "小文字のキーまたはそのハッシュが重複しています");
+                        }
                     }
                     ReadEntry(value.GetMemberValue(i), entryPath, entry);
                     definition.Entries.push_back(std::move(entry));
@@ -442,17 +448,22 @@ namespace NorvesLib::Modules::Audio::Private
 
     bool ComputeFootstepKeyHash(StringView gait, StringView surface, uint64_t& outHash)
     {
-        char key[64];
-        constexpr size_t available = sizeof(key) - PrefixLength - 1;
-        if (gait.size() > available || surface.size() > available - gait.size())
+        constexpr uint64_t prefixHash = Core::Fnv1aRaw(KeyPrefix, PrefixLength);
+        uint64_t hash = prefixHash;
+        auto appendByte = [&hash](char ch) {
+            hash ^= static_cast<uint64_t>(ch);
+            hash *= 1099511628211ULL;
+        };
+        for (char ch : gait)
         {
-            return false;
+            appendByte(LowerAscii(ch));
         }
-        auto next = std::copy_n(KeyPrefix, PrefixLength, key);
-        next = std::transform(gait.begin(), gait.end(), next, LowerAscii);
-        *next++ = '.';
-        next = std::transform(surface.begin(), surface.end(), next, LowerAscii);
-        outHash = Core::IdentityHash(key, static_cast<size_t>(next - key));
+        appendByte('.');
+        for (char ch : surface)
+        {
+            appendByte(LowerAscii(ch));
+        }
+        outHash = hash == 0 ? 1u : hash;
         return true;
     }
 
