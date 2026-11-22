@@ -43,6 +43,12 @@ namespace NorvesLib::Modules::Audio::Private
         AudioResult UnloadBank(Core::Container::AnsiStringView bankLogicalPath) override;
         AudioResult PlayGlobal(SoundId id, const SoundPlayParams& params, SoundInstanceHandle& outHandle) override;
         AudioResult PlayAt(SoundId id, const Math::Vector3& position, const SoundPlayParams& params, SoundInstanceHandle& outHandle) override;
+        /**
+         * 定義の clipIndex 番目のクリップを指定して位置で鳴らす。足音の袋など、呼び出し側が実クリップを選ぶときに使う。
+         * clipIndex が範囲外なら PlayAt と同じく定義の中から選ぶ。GameThread 専用。
+         */
+        AudioResult PlayAtClip(SoundId id, uint32_t clipIndex, const Math::Vector3& position,
+                               const SoundPlayParams& params, SoundInstanceHandle& outHandle);
         AudioResult Stop(SoundInstanceHandle handle, const SoundFade& fade) override;
         AudioResult StopOwner(uint64_t ownerKey, const SoundFade& fade) override;
         AudioResult ReleaseOwner(uint64_t ownerKey, const SoundFade& fade) override;
@@ -137,7 +143,7 @@ namespace NorvesLib::Modules::Audio::Private
                                      Core::Container::Span<const uint8_t> jsonBytes,
                                      const SoundBankClipResolver& resolveClip, SoundBankLoadReport& outReport);
         AudioResult Play(SoundId id, const Math::Vector3& position, bool bGlobal,
-                         const SoundPlayParams& params, SoundInstanceHandle& outHandle);
+                         const SoundPlayParams& params, SoundInstanceHandle& outHandle, uint32_t forcedClipIndex = UINT32_MAX);
         /**
          * 指定フレームからボイスを開始する。休眠からの復帰時も再開フレームを渡して作り直す。
          * ストリームのボイス（G16-GR74-STREAM-VOICE）では、この位置をデコーダの Seek に渡す。
@@ -156,7 +162,7 @@ namespace NorvesLib::Modules::Audio::Private
         [[nodiscard]] static bool IsLowerVoiceRank(const Instance& left, const Instance& right);
         AudioResult StealInstance(uint32_t index);
         void RecordPlay(SoundId id, const Math::Vector3& position, bool bGlobal);
-        Core::Container::TSharedPtr<AudioClipResource> SelectClip(const SoundDefinition& definition);
+        Core::Container::TSharedPtr<AudioClipResource> SelectClip(const SoundDefinition& definition, uint32_t forcedClipIndex = UINT32_MAX);
         uint32_t AcquireSlot();
         void ReleaseSlot(uint32_t index);
         Instance* Resolve(SoundInstanceHandle handle);

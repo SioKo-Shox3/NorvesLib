@@ -36,12 +36,25 @@ namespace NorvesLib::Modules::Audio::Private
             size_t Draw(Random::Generator& generator);
         };
 
-        struct EntryBags
+        struct ClipCandidate
         {
-            Bag Dry;
-            Bag Wet;
+            SoundId Sound;
+            uint32_t ClipIndex = UINT32_MAX; ///< 定義が未登録なら再生時に選ぶ。
         };
 
+        struct Layer
+        {
+            Core::Container::VariableArray<ClipCandidate> Candidates;
+            Bag Draws;
+        };
+
+        struct EntryLayers
+        {
+            Layer Dry;
+            Layer Wet;
+        };
+
+        [[nodiscard]] Layer BuildLayer(const Core::Container::VariableArray<SoundId>& sounds) const;
         [[nodiscard]] FootstepSoundInfo FindSound(SoundId id) const override;
         [[nodiscard]] uint32_t ResolveEntry(Core::Container::StringView gait, Core::Container::StringView surface) const;
         void RecordUnresolved(Core::Container::StringView gait, Core::Container::StringView surface);
@@ -53,8 +66,8 @@ namespace NorvesLib::Modules::Audio::Private
         FootstepDefinition m_Pending;
         bool m_bHasActive = false;
         bool m_bHasPending = false;
-        Core::Container::VariableArray<EntryBags> m_EntryBags;
-        Bag m_SplashBag;
+        Core::Container::VariableArray<EntryLayers> m_EntryLayers;
+        Layer m_Splash;
         Core::Container::UnorderedSet<uint64_t> m_WarnedKeys;
         FootstepRuntimeDiagnostics m_Diagnostics;
     };

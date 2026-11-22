@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <numeric>
 #include <utility>
 
@@ -38,6 +39,31 @@ namespace NorvesLib::Modules::Audio::Private
         float LayerFraction(float value, float begin, float end)
         {
             return std::clamp((value - begin) / (end - begin), 0.0f, 1.0f);
+        }
+
+        bool IsSameClip(const AudioClipResource* left, const AudioClipResource* right)
+        {
+            if (left == right)
+            {
+                return true;
+            }
+            if (!left || !right || !left->IsValid() || !right->IsValid())
+            {
+                return false;
+            }
+            const auto& a = left->GetFormat();
+            const auto& b = right->GetFormat();
+            if (a.SampleRate != b.SampleRate || a.ChannelCount != b.ChannelCount ||
+                a.BitsPerSample != b.BitsPerSample || a.BlockAlignment != b.BlockAlignment ||
+                left->GetFrameCount() != right->GetFrameCount())
+            {
+                return false;
+            }
+            const auto leftBytes = left->GetPcmBytes();
+            const auto rightBytes = right->GetPcmBytes();
+            return leftBytes.size() == rightBytes.size() &&
+                   (leftBytes.data() == rightBytes.data() ||
+                    std::memcmp(leftBytes.data(), rightBytes.data(), leftBytes.size()) == 0);
         }
     } // namespace
 
@@ -115,6 +141,40 @@ namespace NorvesLib::Modules::Audio::Private
         return Last;
     }
 
+    FootstepSystemImpl::Layer FootstepSystemImpl::BuildLayer(const Core::Container::VariableArray<SoundId>& sounds) const
+    {
+        Layer layer;
+        Core::Container::VariableArray<const AudioClipResource*> uniqueClips;
+        for (SoundId id : sounds)
+        {
+            const auto* definition = m_SoundSystem ? m_SoundSystem->FindDefinition(id) : nullptr;
+            if (!definition)
+            {
+                if (std::none_of(layer.Candidates.begin(), layer.Candidates.end(),
+                                 [id](const ClipCandidate& candidate) { return candidate.Sound == id; }))
+                {
+                    layer.Candidates.push_back({id, UINT32_MAX});
+                }
+                continue;
+            }
+            for (uint32_t i = 0; i < definition->Clips.size(); ++i)
+            {
+                const auto* clip = definition->Clips[i].get();
+                if (std::none_of(uniqueClips.begin(), uniqueClips.end(),
+                                 [clip](const auto* seen) { return IsSameClip(clip, seen); }))
+                {
+                    uniqueClips.push_back(clip);
+                    layer.Candidates.push_back({id, i});
+                }
+            }
+        }
+        if (m_Active.bNoRepeat)
+        {
+            layer.Draws.Reset(layer.Candidates.size());
+        }
+        return layer;
+    }
+
     void FootstepSystemImpl::Update(float)
     {
         if (!m_bHasPending)
@@ -124,17 +184,13 @@ namespace NorvesLib::Modules::Audio::Private
         m_Active = std::move(m_Pending);
         m_bHasPending = false;
         m_bHasActive = true;
-        m_EntryBags.clear();
-        m_EntryBags.resize(m_Active.Entries.size());
-        if (m_Active.bNoRepeat)
+        m_EntryLayers.resize(m_Active.Entries.size());
+        for (size_t i = 0; i < m_Active.Entries.size(); ++i)
         {
-            for (size_t i = 0; i < m_Active.Entries.size(); ++i)
-            {
-                m_EntryBags[i].Dry.Reset(m_Active.Entries[i].Dry.size());
-                m_EntryBags[i].Wet.Reset(m_Active.Entries[i].Wet.size());
-            }
+            m_EntryLayers[i].Dry = BuildLayer(m_Active.Entries[i].Dry);
+            m_EntryLayers[i].Wet = BuildLayer(m_Active.Entries[i].Wet);
         }
-        m_SplashBag.Reset(m_Active.bNoRepeat ? m_Active.Splash.size() : 0);
+        m_Splash = m_Active.bHasPuddle ? BuildLayer(m_Active.Splash) : Layer{};
         m_WarnedKeys.clear();
         ++m_Diagnostics.AppliedReloadCount;
     }
@@ -229,15 +285,18 @@ namespace NorvesLib::Modules::Audio::Private
 
         bool played = false;
         AudioResult result = AudioResult::Success;
-        auto playLayer = [&](const Core::Container::VariableArray<SoundId>& sounds, Bag& bag, float gain) {
-            params.Volume = volume * gain;
-            if (params.Volume <= 1e-4f || sounds.empty())
+        auto playLayer = [&](Layer& layer, float gain) {
+            if (!(gain > 0.0f) || !(volume > 0.0f) || layer.Candidates.empty())
             {
                 return;
             }
-            const size_t choice = m_Active.bNoRepeat ? bag.Draw(m_Generator) : RandomIndex(m_Generator, sounds.size() - 1);
+            params.Volume = volume * gain;
+            const size_t choice = m_Active.bNoRepeat ? layer.Draws.Draw(m_Generator) : RandomIndex(m_Generator, layer.Candidates.size() - 1);
+            const auto& candidate = layer.Candidates[choice];
             SoundInstanceHandle handle;
-            const AudioResult layerResult = m_SoundSystem->PlayAt(sounds[choice], position, params, handle);
+            const AudioResult layerResult = candidate.ClipIndex == UINT32_MAX
+                ? m_SoundSystem->PlayAt(candidate.Sound, position, params, handle)
+                : m_SoundSystem->PlayAtClip(candidate.Sound, candidate.ClipIndex, position, params, handle);
             if (layerResult == AudioResult::Success)
             {
                 played = true;
@@ -250,13 +309,16 @@ namespace NorvesLib::Modules::Audio::Private
         };
 
         const float wetness = std::isfinite(ground.Wetness) ? std::clamp(ground.Wetness, 0.0f, 1.0f) : 0.0f;
-        const float angle = entry.Wet.empty() ? 0.0f : Math::Constants::HALF_PI * LayerFraction(wetness, m_Active.WetBegin, m_Active.WetEnd);
-        playLayer(entry.Dry, m_EntryBags[index].Dry, std::cos(angle));
-        playLayer(entry.Wet, m_EntryBags[index].Wet, std::sin(angle));
+        const float fraction = entry.Wet.empty() ? 0.0f : LayerFraction(wetness, m_Active.WetBegin, m_Active.WetEnd);
+        const float angle = Math::Constants::HALF_PI * fraction;
+        const float dryGain = fraction >= 1.0f ? 0.0f : std::cos(angle);
+        const float wetGain = (fraction <= 0.0f || fraction >= 1.0f) ? fraction : std::sin(angle);
+        playLayer(m_EntryLayers[index].Dry, dryGain);
+        playLayer(m_EntryLayers[index].Wet, wetGain);
         if (m_Active.bHasPuddle)
         {
             const float depth = std::isfinite(ground.PuddleDepth) ? std::max(0.0f, ground.PuddleDepth) : 0.0f;
-            playLayer(m_Active.Splash, m_SplashBag, LayerFraction(depth, m_Active.PuddleBeginDepth, m_Active.PuddleFullDepth));
+            playLayer(m_Splash, LayerFraction(depth, m_Active.PuddleBeginDepth, m_Active.PuddleFullDepth));
         }
         if (played)
         {
