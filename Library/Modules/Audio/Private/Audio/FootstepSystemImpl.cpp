@@ -19,6 +19,14 @@ namespace NorvesLib::Modules::Audio::Private
     namespace
     {
         constexpr StringView DefaultName("default");
+        constexpr uint32_t kRefusalLimit = 3;
+
+        bool HasStereoClip(const SoundDefinition& definition)
+        {
+            return std::any_of(definition.Clips.begin(), definition.Clips.end(), [](const auto& clip) {
+                return clip && clip->IsValid() && clip->GetFormat().ChannelCount == 2;
+            });
+        }
 
         size_t RandomIndex(Random::Generator& generator, size_t last)
         {
@@ -75,6 +83,7 @@ namespace NorvesLib::Modules::Audio::Private
     void FootstepSystemImpl::SetSoundSystem(SoundSystem* soundSystem)
     {
         m_SoundSystem = soundSystem;
+        m_bCandidatesDirty = true;
     }
 
     void FootstepSystemImpl::SetSurfaceQuery(ISurfaceQuery* query)
@@ -89,10 +98,7 @@ namespace NorvesLib::Modules::Audio::Private
         {
             return {};
         }
-        const bool hasStereo = std::any_of(definition->Clips.begin(), definition->Clips.end(), [](const auto& clip) {
-            return clip && clip->IsValid() && clip->GetFormat().ChannelCount == 2;
-        });
-        return {true, hasStereo};
+        return {true, HasStereoClip(*definition)};
     }
 
     AudioResult FootstepSystemImpl::Reload(Core::Container::Span<const uint8_t> jsonBytes, FootstepReloadReport& outReport)
@@ -115,17 +121,18 @@ namespace NorvesLib::Modules::Audio::Private
         return AudioResult::Rejected;
     }
 
-    void FootstepSystemImpl::Bag::Reset(size_t count)
+    void FootstepSystemImpl::Bag::Reset(size_t count, size_t last)
     {
         Order.resize(count);
         std::iota(Order.begin(), Order.end(), size_t{0});
         Cursor = count;
-        Last = SIZE_MAX;
+        Last = last < count ? last : SIZE_MAX;
+        Refusals = 0;
     }
 
-    size_t FootstepSystemImpl::Bag::Draw(Random::Generator& generator)
+    size_t FootstepSystemImpl::Bag::Peek(Random::Generator& generator)
     {
-        if (Cursor == Order.size())
+        if (Cursor >= Order.size())
         {
             for (size_t count = Order.size(); count > 1; --count)
             {
@@ -137,62 +144,144 @@ namespace NorvesLib::Modules::Audio::Private
             }
             Cursor = 0;
         }
-        Last = Order[Cursor++];
-        return Last;
+        // 候補が二つ以上なら、有効な読み位置の候補は常に直前に再生できた Last と異なる。
+        return Order[Cursor];
     }
 
-    FootstepSystemImpl::Layer FootstepSystemImpl::BuildLayer(const Core::Container::VariableArray<SoundId>& sounds) const
+    void FootstepSystemImpl::Bag::Commit()
+    {
+        Last = Order[Cursor];
+        ++Cursor;
+        Refusals = 0;
+    }
+
+    void FootstepSystemImpl::Bag::Refuse(Random::Generator& generator)
+    {
+        if (Order.size() < 2 || ++Refusals < kRefusalLimit)
+        {
+            return;
+        }
+        Refusals = 0;
+        auto swapAlternative = [&](size_t begin, size_t end) {
+            size_t selected = Cursor;
+            size_t count = 0;
+            for (size_t i = begin; i < end; ++i)
+            {
+                // 入れ替え可能な候補を数え、各候補を最終的に同じ確率で選ぶ。
+                if (Order[i] != Last && RandomIndex(generator, count++) == 0)
+                {
+                    selected = i;
+                }
+            }
+            if (selected == Cursor)
+            {
+                return false;
+            }
+            std::swap(Order[Cursor], Order[selected]);
+            return true;
+        };
+        if (!swapAlternative(Cursor + 1, Order.size()))
+        {
+            swapAlternative(0, Cursor);
+        }
+    }
+
+    FootstepSystemImpl::Layer FootstepSystemImpl::BuildLayer(const Core::Container::VariableArray<SoundId>& sounds,
+                                                            Core::Container::TSharedPtr<AudioClipResource> lastPlayed) const
     {
         Layer layer;
         Core::Container::VariableArray<const AudioClipResource*> uniqueClips;
+        size_t last = SIZE_MAX;
         for (SoundId id : sounds)
         {
-            const auto* definition = m_SoundSystem ? m_SoundSystem->FindDefinition(id) : nullptr;
-            if (!definition)
+            const auto* definition = m_SoundSystem->FindDefinition(id);
+            if (!definition || HasStereoClip(*definition))
             {
-                if (std::none_of(layer.Candidates.begin(), layer.Candidates.end(),
-                                 [id](const ClipCandidate& candidate) { return candidate.Sound == id; }))
-                {
-                    layer.Candidates.push_back({id, UINT32_MAX});
-                }
+                LOG_WARNING_F("FOOTSTEP_SOUND_EXCLUDED sound=%s reason=%s 足音の候補から音を外しました",
+                              id.ToString().c_str(), definition ? "stereo" : "missing");
                 continue;
             }
             for (uint32_t i = 0; i < definition->Clips.size(); ++i)
             {
                 const auto* clip = definition->Clips[i].get();
+                if (!clip || !clip->IsValid())
+                {
+                    continue;
+                }
                 if (std::none_of(uniqueClips.begin(), uniqueClips.end(),
                                  [clip](const auto* seen) { return IsSameClip(clip, seen); }))
                 {
+                    if (IsSameClip(clip, lastPlayed.get()))
+                    {
+                        last = layer.Candidates.size();
+                    }
                     uniqueClips.push_back(clip);
                     layer.Candidates.push_back({id, i});
                 }
             }
         }
-        if (m_Active.bNoRepeat)
-        {
-            layer.Draws.Reset(layer.Candidates.size());
-        }
+        layer.Draws.Reset(layer.Candidates.size(), last);
+        layer.LastPlayed = std::move(lastPlayed);
+        layer.bHasSources = !sounds.empty();
         return layer;
     }
 
     void FootstepSystemImpl::Update(float)
     {
-        if (!m_bHasPending)
+        if (m_bHasPending)
         {
-            return;
+            ApplyPending();
         }
+        RefreshCandidates();
+    }
+
+    void FootstepSystemImpl::ApplyPending()
+    {
+        auto oldIndices = std::move(m_Active.EntryIndexByHash);
+        auto oldLayers = std::move(m_EntryLayers);
+        auto lastSplash = std::move(m_Splash.LastPlayed);
         m_Active = std::move(m_Pending);
         m_bHasPending = false;
         m_bHasActive = true;
         m_EntryLayers.resize(m_Active.Entries.size());
-        for (size_t i = 0; i < m_Active.Entries.size(); ++i)
+        for (const auto& [hash, oldIndex] : oldIndices)
         {
-            m_EntryLayers[i].Dry = BuildLayer(m_Active.Entries[i].Dry);
-            m_EntryLayers[i].Wet = BuildLayer(m_Active.Entries[i].Wet);
+            const auto found = m_Active.EntryIndexByHash.find(hash);
+            if (found != m_Active.EntryIndexByHash.end())
+            {
+                auto& layers = m_EntryLayers[found->second];
+                layers.Dry.LastPlayed = std::move(oldLayers[oldIndex].Dry.LastPlayed);
+                layers.Wet.LastPlayed = std::move(oldLayers[oldIndex].Wet.LastPlayed);
+            }
         }
-        m_Splash = m_Active.bHasPuddle ? BuildLayer(m_Active.Splash) : Layer{};
+        m_Splash = Layer{.LastPlayed = std::move(lastSplash)};
+        m_bCandidatesDirty = true;
         m_WarnedKeys.clear();
         ++m_Diagnostics.AppliedReloadCount;
+    }
+
+    void FootstepSystemImpl::RefreshCandidates()
+    {
+        if (!m_bHasActive || !m_SoundSystem)
+        {
+            return;
+        }
+        const uint64_t version = m_SoundSystem->GetDefinitionVersion();
+        if (!m_bCandidatesDirty && version == m_CandidateVersion)
+        {
+            return;
+        }
+        for (size_t i = 0; i < m_Active.Entries.size(); ++i)
+        {
+            auto& layers = m_EntryLayers[i];
+            layers.Dry = BuildLayer(m_Active.Entries[i].Dry, std::move(layers.Dry.LastPlayed));
+            layers.Wet = BuildLayer(m_Active.Entries[i].Wet, std::move(layers.Wet.LastPlayed));
+        }
+        auto lastSplash = std::move(m_Splash.LastPlayed);
+        m_Splash = m_Active.bHasPuddle ? BuildLayer(m_Active.Splash, std::move(lastSplash))
+                                       : Layer{.LastPlayed = std::move(lastSplash)};
+        m_CandidateVersion = version;
+        m_bCandidatesDirty = false;
     }
 
     uint32_t FootstepSystemImpl::ResolveEntry(StringView gait, StringView surface) const
@@ -275,6 +364,8 @@ namespace NorvesLib::Modules::Audio::Private
             return AudioResult::InvalidState;
         }
 
+        RefreshCandidates();
+
         const float intensity = std::clamp(event.Intensity, 0.0f, 1.0f);
         const float volume = m_Active.IntensityVolume.Evaluate(intensity);
         SoundPlayParams params;
@@ -286,25 +377,38 @@ namespace NorvesLib::Modules::Audio::Private
         bool played = false;
         AudioResult result = AudioResult::Success;
         auto playLayer = [&](Layer& layer, float gain) {
-            if (!(gain > 0.0f) || !(volume > 0.0f) || layer.Candidates.empty())
+            if (!(gain > 0.0f) || !(volume > 0.0f) || !layer.bHasSources)
             {
                 return;
             }
+            if (layer.Candidates.empty())
+            {
+                ++m_Diagnostics.PlayFailedCount;
+                result = AudioResult::InvalidState;
+                return;
+            }
             params.Volume = volume * gain;
-            const size_t choice = m_Active.bNoRepeat ? layer.Draws.Draw(m_Generator) : RandomIndex(m_Generator, layer.Candidates.size() - 1);
+            const size_t choice = m_Active.bNoRepeat ? layer.Draws.Peek(m_Generator) : RandomIndex(m_Generator, layer.Candidates.size() - 1);
             const auto& candidate = layer.Candidates[choice];
             SoundInstanceHandle handle;
-            const AudioResult layerResult = candidate.ClipIndex == UINT32_MAX
-                ? m_SoundSystem->PlayAt(candidate.Sound, position, params, handle)
-                : m_SoundSystem->PlayAtClip(candidate.Sound, candidate.ClipIndex, position, params, handle);
+            const AudioResult layerResult = m_SoundSystem->PlayAtClip(candidate.Sound, candidate.ClipIndex, position, params, handle);
             if (layerResult == AudioResult::Success)
             {
                 played = true;
+                if (m_Active.bNoRepeat)
+                {
+                    layer.Draws.Commit();
+                }
+                layer.LastPlayed = m_SoundSystem->FindDefinition(candidate.Sound)->Clips[candidate.ClipIndex];
             }
             else
             {
                 ++m_Diagnostics.PlayFailedCount;
                 result = layerResult;
+                if (m_Active.bNoRepeat)
+                {
+                    layer.Draws.Refuse(m_Generator);
+                }
             }
         };
 
