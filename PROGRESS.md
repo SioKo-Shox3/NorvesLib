@@ -13268,3 +13268,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 人が見るときの見どころ: 今は UI を積む利用者がいないので、起動画面（Rendering3DTest）とランチャーの見た目は変わらないこと。ログに `UI の倍率を設定しました`・`UI の画像 atlas を読み込みました`・`UI の文字スタイルを構築しました` が出ること。`UiSystem::GetFade()` でフェードを始めると、ポーズ中でも全画面が実時間で暗くなって戻ること。
 - U9 UiDrawList で UI の左上原点の矩形を Canvas の左下原点の板へ変え、マスクの板の一部だけのクリップを捨てる: 着地(直し 0 回)
 - U10 Label の色タグを sRGB から線形へ変え、字の原点をどの倍率でも整数 px に丸める: 着地(直し 0 回)
+- U11 UI の atlas の生成スクリプトを Pillow で描く形に書き直し、資産を作り直す: 着地(直し 0 回)

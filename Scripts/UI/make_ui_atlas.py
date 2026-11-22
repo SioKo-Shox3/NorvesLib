@@ -2,81 +2,97 @@
 import argparse
 import json
 from pathlib import Path
-import struct
-import zlib
+
+from PIL import Image, ImageDraw
 
 
 WIDTH = 256
 HEIGHT = 256
-SAMPLE_OFFSETS = (0.125, 0.375, 0.625, 0.875)
+SCALE = 4
+ICON_SIZE = 32
 
 
 def rounded_box(width, height, radius, stroke=None):
-    def contains(x, y):
-        # 角の円弧の中心を結ぶ矩形からの距離で、外周と枠の内周を判定する。
-        dx = max(radius - x, x - (width - radius), 0)
-        dy = max(radius - y, y - (height - radius), 0)
-        distance_sq = dx * dx + dy * dy
-        return distance_sq <= radius**2 and (
-            stroke is None or distance_sq >= (radius - stroke)**2
-        )
-
-    return contains
+    mask = Image.new("L", (width * SCALE, height * SCALE))
+    bounds = (0, 0, mask.width - 1, mask.height - 1)
+    draw = ImageDraw.Draw(mask)
+    if stroke is None:
+        draw.rounded_rectangle(bounds, radius * SCALE, fill=255)
+    else:
+        draw.rounded_rectangle(bounds, radius * SCALE, outline=255, width=stroke * SCALE)
+    return mask
 
 
-def segment(x, y, ax, ay, bx, by, radius):
-    dx, dy = bx - ax, by - ay
-    t = ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)
-    t = min(1, max(0, t))
-    return (x - ax - t * dx)**2 + (y - ay - t * dy)**2 <= radius**2
+def new_icon():
+    return Image.new("L", (ICON_SIZE * SCALE, ICON_SIZE * SCALE))
 
 
-def check_mark(x, y):
-    return segment(x, y, 5, 16, 12, 23, 2) or segment(x, y, 12, 23, 27, 8, 2)
+def circle_bounds(x, y, radius):
+    # Pillow の外接矩形は右端と下端の画素も含む。
+    return ((x - radius) * SCALE, (y - radius) * SCALE,
+            (x + radius) * SCALE - 1, (y + radius) * SCALE - 1)
 
 
-def cross(x, y):
-    return segment(x, y, 7, 7, 25, 25, 2) or segment(x, y, 25, 7, 7, 25, 2)
+def circle_icon(ring=False):
+    mask = new_icon()
+    draw = ImageDraw.Draw(mask)
+    draw.ellipse(circle_bounds(16, 16, 13), fill=255)
+    if ring:
+        draw.ellipse(circle_bounds(16, 16, 9), fill=0)
+    return mask
 
 
-def arrow_right(x, y):
-    return x >= 7 and 19 * abs(y - 16) <= 12 * (26 - x)
+def stroke_icon(*paths):
+    mask = new_icon()
+    draw = ImageDraw.Draw(mask)
+    for path in paths:
+        draw.line([(x * SCALE, y * SCALE) for x, y in path], fill=255, width=4 * SCALE)
+        # 端と折れ目を線幅と同じ直径の円で丸める。
+        for x, y in path:
+            draw.ellipse(circle_bounds(x, y, 2), fill=255)
+    return mask
+
+
+def right_arrow():
+    mask = new_icon()
+    vertices = [(7, 4), (26, 16), (7, 28)]
+    ImageDraw.Draw(mask).polygon([(x * SCALE, y * SCALE) for x, y in vertices], fill=255)
+    return mask
 
 
 def make_atlas():
-    pixels = bytearray(b"\xff\xff\xff\x00") * (WIDTH * HEIGHT)
+    coverage = Image.new("L", (WIDTH, HEIGHT))
     regions = {"white": {"rect": [1, 1, 1, 1]}}
-    for y in range(3):
-        for x in range(3):
-            pixels[(y * WIDTH + x) * 4 + 3] = 255
+    ImageDraw.Draw(coverage).rectangle((0, 0, 2, 2), fill=255)
 
-    def draw(name, rect, contains, border=None, padding=None):
-        region = {"rect": rect}
+    def add(name, left, top, mask, border=None, padding=None):
+        width, height = mask.width // SCALE, mask.height // SCALE
+        region = {"rect": [left, top, width, height]}
         if border is not None:
             region["border"] = border
         if padding is not None:
             region["padding"] = padding
         regions[name] = region
-        left, top, width, height = rect
-        for y in range(height):
-            for x in range(width):
-                covered = sum(
-                    contains(x + sx, y + sy)
-                    for sy in SAMPLE_OFFSETS for sx in SAMPLE_OFFSETS
-                )
-                pixels[((top + y) * WIDTH + left + x) * 4 + 3] = (255 * covered + 8) // 16
+        # 4×4 のサブピクセルを平均し、輪郭の被覆率をアルファに使う。
+        coverage.paste(mask.resize((width, height), Image.Resampling.BOX), (left, top))
 
-    draw("panel", (8, 0, 48, 48), rounded_box(48, 48, 12), [16]*4, [12]*4)
-    draw("panel_frame", (64, 0, 48, 48), rounded_box(48, 48, 12, stroke=2), [16]*4, [12]*4)
-    draw("button", (120, 0, 32, 32), rounded_box(32, 32, 8), [12]*4, [10, 6, 10, 6])
-    draw("gauge_track", (160, 0, 32, 16), rounded_box(32, 16, 8), [8]*4, [2]*4)
-    draw("icon_circle", (8, 56, 32, 32), lambda x, y: (x - 16)**2 + (y - 16)**2 <= 13**2)
-    draw("icon_ring", (48, 56, 32, 32), lambda x, y: 9**2 <= (x - 16)**2 + (y - 16)**2 <= 13**2)
-    draw("icon_check", (88, 56, 32, 32), check_mark)
-    draw("icon_cross", (128, 56, 32, 32), cross)
-    draw("icon_arrow_right", (168, 56, 32, 32), arrow_right)
-    draw("icon_arrow_down", (208, 56, 32, 32), lambda x, y: arrow_right(y, x))
-    return pixels, {
+    add("panel", 8, 0, rounded_box(48, 48, 12), [16]*4, [12]*4)
+    add("panel_frame", 64, 0, rounded_box(48, 48, 12, stroke=2), [16]*4, [12]*4)
+    add("button", 120, 0, rounded_box(32, 32, 8), [12]*4, [10, 6, 10, 6])
+    add("gauge_track", 160, 0, rounded_box(32, 16, 8), [8]*4, [2]*4)
+    add("icon_circle", 8, 56, circle_icon())
+    add("icon_ring", 48, 56, circle_icon(ring=True))
+    add("icon_check", 88, 56, stroke_icon([(5, 16), (12, 23), (27, 8)]))
+    add("icon_cross", 128, 56, stroke_icon([(7, 7), (25, 25)], [(25, 7), (7, 25)]))
+    arrow = right_arrow()
+    add("icon_arrow_right", 168, 56, arrow)
+    add("icon_arrow_down", 208, 56, arrow.transpose(Image.Transpose.TRANSPOSE))
+
+    img = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
+    # 線形補間で色が暗くならないよう、透明部分も RGB は白にそろえる。
+    img.paste("white", (0, 0, WIDTH, HEIGHT))
+    img.putalpha(coverage)
+    return img, {
         "version": 1,
         "image": "UI/ui_atlas.png",
         "width": WIDTH,
@@ -85,31 +101,14 @@ def make_atlas():
     }
 
 
-def png_chunk(kind, data):
-    payload = kind + data
-    return struct.pack(">I", len(data)) + payload + struct.pack(">I", zlib.crc32(payload))
-
-
-def encode_png(pixels):
-    header = struct.pack(">IIBBBBB", WIDTH, HEIGHT, 8, 6, 0, 0, 0)
-    stride = WIDTH * 4
-    rows = b"".join(b"\x00" + pixels[i:i + stride] for i in range(0, len(pixels), stride))
-    return (
-        b"\x89PNG\r\n\x1a\n"
-        + png_chunk(b"IHDR", header)
-        + png_chunk(b"IDAT", zlib.compress(rows, 9))
-        + png_chunk(b"IEND", b"")
-    )
-
-
 def main():
     parser = argparse.ArgumentParser(description="UI の図形アトラスと領域表を生成する。")
     parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parents[2] / "Assets/UI",
                         help="出力先のディレクトリ")
     out = parser.parse_args().out
-    pixels, atlas = make_atlas()
+    img, atlas = make_atlas()
     out.mkdir(parents=True, exist_ok=True)
-    (out / "ui_atlas.png").write_bytes(encode_png(pixels))
+    img.save(out / "ui_atlas.png", format="PNG")
     (out / "ui_atlas.json").write_text(json.dumps(atlas, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
