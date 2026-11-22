@@ -13028,3 +13028,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U8 FocusController の経過 0 のフレームのレンズの下限と、描画ログの日本語化(差し戻しの 5 と規約): 着地(直し 0 回)
 - U9 CameraDirector の CutSerial・外からの書き込みの検知・初回のブレンド・復帰の再開を直す(差し戻しの 1〜4): 着地(直し 1 回)
 - U10 Game の結線(フレーム頭の BeginFrame・2 モードの Enter の初期カメラを Director 経由に): 着地(直し 0 回)
+## G14-GR62-DIRECTOR の差し戻しの直し（2026-11-22）
+- Done: 評価の反例 5 点と規約の 1 点を直した。(1) 出力の `CutSerial` を Director が持つ通し番号にした（最初に出されたゲームカメラの番号で初期化し、以後は入力の番号が変わるたびに差に関係なく 1、`Cut()`・ショットの cut の出入りで 1 増やす）。(2) 開発ビルドで `CameraDirector::BeginFrame` を足し、Game の `OnUpdate` の頭で呼ぶ。主カメラのオブジェクト表現のバイト列をフレームの頭・Director の書き込みの前・書いた直後で比べ、同じフレームの外からの `SetMainCamera` を呼び出しの順に依らず（Commit の前でも後でも、`Aperture` だけの変化でも）1 回だけ警告する（`CINEMATIC_DIRECTOR external_set_main_camera=1 order=before_commit|after_commit|before_immediate`）。(3) 最初の `PushShot` の始点を、そのフレームに出されたゲームカメラにした（SubmitGameCamera(X=0)→PushShot(X=10, 線形 1 秒)→Commit(0.25) で X=2.5）。(4) ゲームカメラへの復帰の途中で提出が途切れたら、保持した出力を始点・残りの時間を長さに付け替える（0→10 の半分で 5 を保持し、X=20 が出た Commit(0) で 5、続く 0.25 秒で 12.5）。(5) `FocusController::Update` は経過 0・非有限のフレームでも時間を進めずに今のレンズの下限を当て、手動の 0 は経過に関係なくピントを切る。規約: 遅延の経路のログの説明部を日本語（`遅延の経路:`）にした
+- Next: ランナーの評価者の反証（危険地帯: Public API の面・カメラの確定の順・モジュールの寿命）。ショットを残したまま GameMode を抜けたときの解放（カットシーンの GameMode を足すときに Leave での解放かモードの切り替えでの `Reset`）は、ショットを出す側の項目で扱う
