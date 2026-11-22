@@ -38,6 +38,7 @@ namespace NorvesLib::Modules::Cinematic
         {
             CheckExternalWrite(renderWorld, "after_commit");
         }
+        m_bWarnedExternalWrite = false;
         RememberWriteCount(renderWorld);
         m_bWrotePreviousCommit = false;
 #endif
@@ -67,7 +68,6 @@ namespace NorvesLib::Modules::Cinematic
 #if NORVES_BUILD_DEVELOPMENT
         RememberWriteCount(renderWorld);
 #endif
-        m_bCutSerialInitialized = true;
     }
 
     ShotHandle CameraDirector::PushShot(const CameraShotState& state, const BlendSpec& blendIn)
@@ -77,11 +77,12 @@ namespace NorvesLib::Modules::Cinematic
         {
             ++m_NextShotId;
         }
+        const bool bFromPassThrough = m_Shots.empty() && !IsBlending();
         Shot& shot = m_Shots.emplace_back();
         shot.Handle.Id = m_NextShotId++;
         shot.State = state;
         shot.Focus.Reset();
-        BeginTransition(blendIn);
+        BeginTransition(blendIn, bFromPassThrough);
         return shot.Handle;
     }
 
@@ -111,13 +112,13 @@ namespace NorvesLib::Modules::Cinematic
         return true;
     }
 
-    void CameraDirector::BeginTransition(const BlendSpec& spec)
+    void CameraDirector::BeginTransition(const BlendSpec& spec, bool bFromPassThrough)
     {
         if (spec.IsCut())
         {
             Cut();
         }
-        else if (m_bHasOutput)
+        else if (m_bHasOutput && !bFromPassThrough)
         {
             m_Transition = {m_LastOutput, spec, 0.0, m_Shots.empty()};
         }
@@ -130,8 +131,14 @@ namespace NorvesLib::Modules::Cinematic
     void CameraDirector::Cut()
     {
         m_Transition = {};
-        ++m_CutSerial;
-        m_bCutSerialInitialized = true;
+        if (m_bCutSerialInitialized)
+        {
+            ++m_CutSerial;
+        }
+        else
+        {
+            ++m_PendingCutCount;
+        }
     }
 
     CameraProxy CameraDirector::EvaluateShot(Shot& shot, float dt)
@@ -154,7 +161,9 @@ namespace NorvesLib::Modules::Cinematic
     {
         if (!m_bCutSerialInitialized)
         {
-            m_CutSerial = input;
+            m_CutSerial = input + m_PendingCutCount;
+            m_PendingCutCount = 0;
+            m_bCutSerialInitialized = true;
         }
         else if (m_bInputCutSerialKnown && input != m_LastInputCutSerial)
         {
@@ -172,10 +181,18 @@ namespace NorvesLib::Modules::Cinematic
         }
         if (IsBlending() && m_Transition.bFromGameCamera)
         {
-            if (m_bHasGameCamera)
+            m_Transition.bFromGameCamera = false;
+            if (m_bGameCameraSubmitted)
             {
                 m_Transition.From = m_GameCamera;
-                m_Transition.bFromGameCamera = false;
+            }
+            else if (m_bHasOutput)
+            {
+                m_Transition.From = m_LastOutput;
+            }
+            else if (m_bHasGameCamera)
+            {
+                m_Transition.From = m_GameCamera;
             }
             else
             {
@@ -240,6 +257,12 @@ namespace NorvesLib::Modules::Cinematic
             m_LastOutput = camera;
         }
 
+        if (!m_bCutSerialInitialized)
+        {
+            m_CutSerial = m_PendingCutCount;
+            m_PendingCutCount = 0;
+            m_bCutSerialInitialized = true;
+        }
         m_LastOutput.CutSerial = m_CutSerial;
 #if NORVES_BUILD_DEVELOPMENT
         CheckExternalWrite(renderWorld, "before_commit");
@@ -249,7 +272,6 @@ namespace NorvesLib::Modules::Cinematic
         RememberWriteCount(renderWorld);
         m_bWrotePreviousCommit = true;
 #endif
-        m_bCutSerialInitialized = true;
         m_bHasOutput = true;
     }
 

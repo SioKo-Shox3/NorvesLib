@@ -167,6 +167,23 @@ namespace NorvesLib::Modules::Cinematic
         {
             if (bValidLens)
             {
+                if (unscaledDeltaSeconds == 0.0f && m_CurrentDiopters <= 0.0)
+                {
+                    TargetIdentity identity;
+                    float distance = 0.0f;
+                    if (ResolveDistance(settings, context, camera, identity, distance))
+                    {
+                        m_TargetDistance = std::fmax(distance, minimum);
+                        m_PreviousTarget = identity;
+                        const double target = 1.0 / m_TargetDistance;
+                        if (std::isfinite(target) && target > 0.0)
+                        {
+                            m_CurrentDiopters = target;
+                        }
+                        m_Velocity = 0.0;
+                        m_RackStartDiopters = 0.0;
+                    }
+                }
                 const double maxDiopters = 1.0 / minimum;
                 if (m_CurrentDiopters > maxDiopters)
                 {
