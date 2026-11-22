@@ -1,4 +1,4 @@
-﻿// ラスタの被写界深度。Wide の半解像度処理または Reference の全解像度探索で SceneColor をぼかす。
+﻿// ラスタの被写界深度。グラフから借りた画像に描き、結果を後段の SceneColor として渡す。
 #pragma once
 
 #include "Rendering/IViewPass.h"
@@ -28,8 +28,10 @@ namespace NorvesLib::Core::Rendering
     /** @brief タイルの一辺の長さ（半解像度の画素）。 */
     inline constexpr uint32_t DepthOfFieldWideTileSize = 8u;
 
-    /** @brief カメラが割合を指定しないときの CoC 半径の上限（入力画像の画素）。 */
+    /** @brief Reference および Wide の割合が無効なときの CoC 半径の上限（入力画像の画素）。 */
     inline constexpr float DepthOfFieldMaxCocRadiusPixels = 16.0f;
+
+    inline constexpr RHI::Format DepthOfFieldOutputFormat = RHI::Format::R16G16B16A16_FLOAT;
 
     /** @brief Wide の標本数を 24、48、96 のうち最も近い値へ丸める。同距離なら小さい方を使う。 */
     inline uint32_t SnapDepthOfFieldWideSampleCount(uint32_t count)
@@ -41,7 +43,7 @@ namespace NorvesLib::Core::Rendering
         return count <= 72u ? 48u : 96u;
     }
 
-    /** @brief 画像の高さに対する割合から、入力画像の画素単位で CoC 半径の上限を求める。 */
+    /** @brief 有限な正の割合と画像の高さの積を返す。割合が無効か高さが 0 なら従来の 16 画素を使う。 */
     inline float ComputeDepthOfFieldMaxCocRadiusPixels(const CameraProxy& camera, uint32_t imageHeight)
     {
         const float fraction = camera.Cinematic.Bokeh.MaxCocRadiusFraction;
@@ -49,7 +51,7 @@ namespace NorvesLib::Core::Rendering
         {
             return DepthOfFieldMaxCocRadiusPixels;
         }
-        return std::fmax(std::fmin(fraction, 0.25f) * static_cast<float>(imageHeight), 0.5f);
+        return fraction * static_cast<float>(imageHeight);
     }
 
     /** @brief 絞り羽根が 3 枚未満なら円板を表す 0 を返す。 */
@@ -123,16 +125,11 @@ namespace NorvesLib::Core::Rendering
     }
 
     /**
-     * @brief 深度から符号付き CoC を求め、近景と背景のぼけを SceneColor へ書き戻す。
+     * @brief 入力の色と深度からぼけを描き、入力の色と同じ名前で新しい SceneColor を後段に渡す。
      *
-     * Wide（既定）は色と CoC を半解像度へ縮小し、タイルの最大半径を使って近景と背景を集め、
-     * 全解像度で合成する。Wide の資源を用意できないフレームでは Reference を使う。
-     * Reference では各画素のCoCの円板で散らした寄与を集め、中心へ届く標本のうち最も手前のCoCに近いものを前景、
-     * 残りを背景に分ける。前景は散らした円板の被覆の和を不透明度として背景の上に重ね（前ボケの縁の
-     * 半透明）、背景は正規化した平均で手前の面の後ろの穴を埋める。中心より奥の背景の広がりは中心のCoCまでに
-     * 抑える（ピントの合った手前の物体へ奥のぼけが乗らない）。PTと同じ倍率の拡大はgatherの中で部分画素の
-     * 位置へ写して掛け、結果をSceneColorへ書き戻す。カメラのピント距離が0（ピンホール）か、検証表示中は
-     * 何もしない。
+     * Wide はグラフから中間画像を借り、CoC の算出と縮小、タイル最大値、近景と遠景の収集、
+     * 全解像度での合成を順に行う。Wide の準備に失敗した場合は半径 16 画素の円板で全探索する。
+     * 全探索もできない場合は入力の色を写す。ピンホールや検証表示では出力を宣言しない。
      */
     class DepthOfFieldPass : public IViewPass, public IRenderGraphPass
     {
@@ -158,87 +155,53 @@ namespace NorvesLib::Core::Rendering
         void Declare(RenderGraphBuilder& builder) override;
         void Execute(RenderGraphResources& resources, ViewRenderContext& context) override;
 
-        /**
-         * @brief sceneColor（RenderTarget状態）へ被写界深度を掛け、ShaderResource状態で返す
-         *
-         * sceneDepthはShaderResource状態の深度（0が手前、1が空）。R32_FLOATの色textureでもよい。
-         * 被写界深度が無効なときや資源を作れないときはfalseを返し、sceneColorは変えずに
-         * ShaderResource状態へ移す。
-         */
-        bool Apply(ViewRenderContext& context,
-                   const RHI::TexturePtr& sceneColor,
-                   const RHI::TexturePtr& sceneDepth);
-
     private:
-        bool PrepareResources(const RHI::TexturePtr& sceneColor);
-        bool PrepareWideResources(uint32_t width, uint32_t height);
+        // ハンドルだけを保持し、実際の画像は Execute の間だけ参照する。
+        template<typename T>
+        struct WideImages
+        {
+            T HalfColor;
+            T HalfCoc;
+            T FullCoc;
+            T TileMax;
+            T NearLayer;
+            T FarLayer;
+        };
 
         struct WideStage
         {
             RHI::RenderPassPtr RenderPass;
-            RHI::FramebufferPtr Framebuffer;
             RHI::PipelinePtr Pipeline;
-
-            bool Create(RHI::IDevice& device, const Container::VariableArray<RHI::TexturePtr>& targets,
-                        const RHI::ShaderPtr& vertexShader, const RHI::ShaderPtr& pixelShader,
-                        const RHI::DescriptorSetLayoutPtr& layout);
         };
 
-        struct WideResources
-        {
-            uint32_t Width = 0u;
-            uint32_t Height = 0u;
-            RHI::TexturePtr HalfColor;
-            RHI::TexturePtr HalfCoc;
-            RHI::TexturePtr TileMax;
-            RHI::TexturePtr NearLayer;
-            RHI::TexturePtr FarLayer;
-            WideStage CocPass;
-            WideStage TileMaxPass;
-            WideStage GatherPass;
-            RHI::PipelinePtr CompositePipeline;
-        };
+        struct FrameDraw;
 
         DepthOfFieldQuality m_Quality = DepthOfFieldQuality::Wide;
         uint32_t m_WideSampleCount = DepthOfFieldWideDefaultSampleCount;
-
         RHI::IDevice* m_Device = nullptr;
-        RHI::ShaderPtr m_VertexShader;
-        RHI::ShaderPtr m_GatherShader;
-        RHI::ShaderPtr m_ResampleShader;
-        RHI::ShaderPtr m_WideCocShader;
-        RHI::ShaderPtr m_WideTileMaxShader;
-        RHI::ShaderPtr m_WideGatherShader;
-        RHI::ShaderPtr m_WideCompositeShader;
-        bool m_bWideAvailable = false;
-        WideResources m_WideResources;
         RHI::SamplerPtr m_PointSampler;
         RHI::SamplerPtr m_LinearSampler;
-        // 同じ形のレイアウトはデバイスで共有し、各パスのセットは別々に借りる。
         RHI::DescriptorSetLayoutPtr m_GatherDescriptorSetLayout;
         RHI::DescriptorSetLayoutPtr m_ResampleDescriptorSetLayout;
-        RHI::DescriptorSetLayoutPtr m_WideTileMaxDescriptorSetLayout;
         RHI::DescriptorSetLayoutPtr m_WideGatherDescriptorSetLayout;
         RHI::DescriptorSetLayoutPtr m_WideCompositeDescriptorSetLayout;
-        // 持ち主の無い文脈（RenderingCoordinator を通さない検査）で作った使い回さない定数と記述子セット。
-        // 提出の完了を知る手段が無いので、パスを手放すまで持つ
+        RHI::RenderPassPtr m_OutputRenderPass;
+        RHI::PipelinePtr m_ReferencePipeline;
+        RHI::PipelinePtr m_ResamplePipeline;
+        RHI::PipelinePtr m_CompositePipeline;
+        WideStage m_CocStage;
+        WideStage m_TileMaxStage;
+        WideStage m_GatherWideStage;
+        bool m_bWideAvailable = false;
+
+        // フレームの持ち主がいない文脈で借りた定数とセットは、パスを手放すまで持つ。
         Container::VariableArray<RHI::BufferPtr> m_UnownedBuffers;
         Container::VariableArray<RHI::DescriptorSetPtr> m_UnownedDescriptorSets;
 
-        RHI::TexturePtr m_GatherTexture;
-        RHI::RenderPassPtr m_GatherRenderPass;
-        RHI::FramebufferPtr m_GatherFramebuffer;
-        RHI::PipelinePtr m_GatherPipeline;
-        RHI::RenderPassPtr m_ResampleRenderPass;
-        RHI::FramebufferPtr m_ResampleFramebuffer;
-        RHI::PipelinePtr m_ResamplePipeline;
-
-        RGResourceHandle m_SceneColorHandle;
-        RGResourceHandle m_SceneDepthHandle;
-
-        uint32_t m_CurrentWidth = 0u;
-        uint32_t m_CurrentHeight = 0u;
-        RHI::Format m_CurrentFormat = RHI::Format::UNKNOWN;
-        RHI::ITexture* m_FramebufferSceneColorTexture = nullptr;
+        RGTextureHandle m_SceneColorHandle;
+        RGTextureHandle m_SceneDepthHandle;
+        RGTextureHandle m_OutputHandle;
+        WideImages<RGTextureHandle> m_WideHandles;
+        bool m_bWideDeclared = false;
     };
 } // namespace NorvesLib::Core::Rendering

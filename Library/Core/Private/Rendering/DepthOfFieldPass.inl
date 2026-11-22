@@ -1,4 +1,4 @@
-﻿// ラスタの被写界深度。Wide は半解像度でぼけを集め、Reference は全解像度で全探索する。
+﻿// ラスタの被写界深度。グラフに宣言した SceneColor の新しい版へ、Wide の合成または全探索の結果を描く。
 #include "Rendering/DepthOfFieldPass.h"
 #include "Rendering/CameraViewConstants.h"
 #include "Rendering/FrameResourceOwner.h"
@@ -10,6 +10,7 @@
 #include "RHI/IBuffer.h"
 #include "RHI/IDescriptorSet.h"
 #include "RHI/IDevice.h"
+#include "RHI/IFramebuffer.h"
 #include "RHI/IPipeline.h"
 #include "RHI/ISampler.h"
 #include "RHI/ITexture.h"
@@ -18,7 +19,6 @@
 #include <cmath>
 #include <exception>
 #include <initializer_list>
-#include <utility>
 
 namespace NorvesLib::Core::Rendering
 {
@@ -158,38 +158,64 @@ namespace NorvesLib::Core::Rendering
         }
         if (!context.Device || !context.ShaderMgr)
         {
-            NORVES_LOG_ERROR("DepthOfFieldPass", "Device or ShaderManager is null");
+            NORVES_LOG_ERROR("DepthOfFieldPass", "デバイスまたはシェーダーマネージャーがありません");
             return false;
         }
+
         m_Device = context.Device;
-        m_VertexShader = context.ShaderMgr->LoadShader("fullscreen.vert", RHI::ShaderStage::Vertex);
-        m_GatherShader = context.ShaderMgr->LoadShader("DepthOfField.frag", RHI::ShaderStage::Pixel);
-        m_ResampleShader =
-            context.ShaderMgr->LoadShader("DepthOfFieldResample.frag", RHI::ShaderStage::Pixel);
-        m_PointSampler = CreateClampSampler(*m_Device, RHI::FilterMode::Point);
-        m_LinearSampler = CreateClampSampler(*m_Device, RHI::FilterMode::Linear);
-        // 記述子セットのレイアウト（同じ形のパスと共有する 1 つずつをデバイスから引く。セットと定数は Apply ごとに借りる）
-        m_GatherDescriptorSetLayout = m_Device->GetOrCreateDescriptorSetLayout(CreatePassLayout({0u, 1u}));
-        m_ResampleDescriptorSetLayout = m_Device->GetOrCreateDescriptorSetLayout(CreatePassLayout({0u}));
-        if (!m_VertexShader || !m_GatherShader || !m_ResampleShader || !m_PointSampler || !m_LinearSampler ||
-            !m_GatherDescriptorSetLayout || !m_ResampleDescriptorSetLayout)
+        RHI::ShaderPtr vertexShader;
+        const auto createPipeline = [&](const char* shaderName, const RHI::RenderPassPtr& renderPass,
+                                        const RHI::DescriptorSetLayoutPtr& layout, uint32_t targetCount = 1u)
         {
-            NORVES_LOG_ERROR("DepthOfFieldPass", "シェーダ・サンプラ・記述子セットのレイアウトのどれかを作れませんでした");
+            const auto shader = context.ShaderMgr->LoadShader(shaderName, RHI::ShaderStage::Pixel);
+            return vertexShader && shader && renderPass && layout
+                ? CreateFullscreenPipeline(*m_Device, vertexShader, shader, renderPass, layout->GetDesc(), targetCount)
+                : RHI::PipelinePtr{};
+        };
+        try
+        {
+            vertexShader = context.ShaderMgr->LoadShader("fullscreen.vert", RHI::ShaderStage::Vertex);
+            m_PointSampler = CreateClampSampler(*m_Device, RHI::FilterMode::Point);
+            m_GatherDescriptorSetLayout = m_Device->GetOrCreateDescriptorSetLayout(CreatePassLayout({0u, 1u}));
+            m_ResampleDescriptorSetLayout = m_Device->GetOrCreateDescriptorSetLayout(CreatePassLayout({0u}));
+            m_OutputRenderPass = CreateOverwriteRenderPass(*m_Device, {DepthOfFieldOutputFormat});
+            m_ReferencePipeline = createPipeline("DepthOfField.frag", m_OutputRenderPass, m_GatherDescriptorSetLayout);
+            m_ResamplePipeline = createPipeline("DepthOfFieldResample.frag", m_OutputRenderPass, m_ResampleDescriptorSetLayout);
+            m_bInitialized = m_PointSampler && m_ReferencePipeline && m_ResamplePipeline;
+        }
+        catch (const std::exception&)
+        {
+            m_bInitialized = false;
+        }
+        if (!m_bInitialized)
+        {
+            NORVES_LOG_ERROR("DepthOfFieldPass", "全探索または入力を写すための描画資源を作れませんでした");
             Shutdown();
             return false;
         }
+
         try
         {
-            m_WideCocShader = context.ShaderMgr->LoadShader("DepthOfFieldCoc.frag", RHI::ShaderStage::Pixel);
-            m_WideTileMaxShader = context.ShaderMgr->LoadShader("DepthOfFieldTileMax.frag", RHI::ShaderStage::Pixel);
-            m_WideGatherShader = context.ShaderMgr->LoadShader("DepthOfFieldGatherWide.frag", RHI::ShaderStage::Pixel);
-            m_WideCompositeShader = context.ShaderMgr->LoadShader("DepthOfFieldComposite.frag", RHI::ShaderStage::Pixel);
-            m_WideTileMaxDescriptorSetLayout = m_Device->GetOrCreateDescriptorSetLayout(CreatePassLayout({0u}));
+            m_LinearSampler = CreateClampSampler(*m_Device, RHI::FilterMode::Linear);
             m_WideGatherDescriptorSetLayout = m_Device->GetOrCreateDescriptorSetLayout(CreatePassLayout({0u, 1u, 3u}));
             m_WideCompositeDescriptorSetLayout = m_Device->GetOrCreateDescriptorSetLayout(CreatePassLayout({0u, 1u, 3u, 4u}));
-            m_bWideAvailable = m_WideCocShader && m_WideTileMaxShader && m_WideGatherShader && m_WideCompositeShader &&
-                               m_WideTileMaxDescriptorSetLayout && m_WideGatherDescriptorSetLayout &&
-                               m_WideCompositeDescriptorSetLayout;
+            const auto createStage = [&](WideStage& stage, const char* shaderName,
+                                         const RHI::DescriptorSetLayoutPtr& layout,
+                                         const Container::VariableArray<RHI::Format>& formats)
+            {
+                stage.RenderPass = CreateOverwriteRenderPass(*m_Device, formats);
+                stage.Pipeline = createPipeline(shaderName, stage.RenderPass, layout, static_cast<uint32_t>(formats.size()));
+            };
+            createStage(m_CocStage, "DepthOfFieldCoc.frag", m_GatherDescriptorSetLayout,
+                        {DepthOfFieldOutputFormat, RHI::Format::R16_FLOAT, DepthOfFieldOutputFormat});
+            createStage(m_TileMaxStage, "DepthOfFieldTileMax.frag", m_ResampleDescriptorSetLayout,
+                        {RHI::Format::R16G16_FLOAT});
+            createStage(m_GatherWideStage, "DepthOfFieldGatherWide.frag", m_WideGatherDescriptorSetLayout,
+                        {DepthOfFieldOutputFormat, DepthOfFieldOutputFormat});
+            m_CompositePipeline = createPipeline("DepthOfFieldComposite.frag", m_OutputRenderPass,
+                                                 m_WideCompositeDescriptorSetLayout);
+            m_bWideAvailable = m_LinearSampler && m_CocStage.Pipeline && m_TileMaxStage.Pipeline &&
+                               m_GatherWideStage.Pipeline && m_CompositePipeline;
         }
         catch (const std::exception&)
         {
@@ -197,47 +223,36 @@ namespace NorvesLib::Core::Rendering
         }
         if (!m_bWideAvailable)
         {
-            NORVES_LOG_WARNING("DepthOfFieldPass", "Wide のシェーダーまたは記述子レイアウトを作れないため Reference を使います");
+            NORVES_LOG_WARNING("DepthOfFieldPass", "Wide の描画資源を作れないため Reference を使います");
         }
-        m_bInitialized = true;
         return true;
     }
 
     void DepthOfFieldPass::Shutdown()
     {
+        m_bInitialized = false;
         m_bWideAvailable = false;
-        m_WideResources = {};
-        m_WideCompositeDescriptorSetLayout.reset();
-        m_WideGatherDescriptorSetLayout.reset();
-        m_WideTileMaxDescriptorSetLayout.reset();
-        m_WideCompositeShader.reset();
-        m_WideGatherShader.reset();
-        m_WideTileMaxShader.reset();
-        m_WideCocShader.reset();
-        m_ResamplePipeline.reset();
-        m_ResampleFramebuffer.reset();
-        m_ResampleRenderPass.reset();
-        m_GatherPipeline.reset();
-        m_GatherFramebuffer.reset();
-        m_GatherRenderPass.reset();
-        m_GatherTexture.reset();
+        m_bWideDeclared = false;
+        m_SceneColorHandle = {};
+        m_SceneDepthHandle = {};
+        m_OutputHandle = {};
+        m_WideHandles = {};
         m_UnownedDescriptorSets.clear();
         m_UnownedBuffers.clear();
+        m_CompositePipeline.reset();
+        m_GatherWideStage = {};
+        m_TileMaxStage = {};
+        m_CocStage = {};
+        m_ResamplePipeline.reset();
+        m_ReferencePipeline.reset();
+        m_OutputRenderPass.reset();
+        m_WideCompositeDescriptorSetLayout.reset();
+        m_WideGatherDescriptorSetLayout.reset();
         m_ResampleDescriptorSetLayout.reset();
         m_GatherDescriptorSetLayout.reset();
         m_LinearSampler.reset();
         m_PointSampler.reset();
-        m_ResampleShader.reset();
-        m_GatherShader.reset();
-        m_VertexShader.reset();
         m_Device = nullptr;
-        m_SceneColorHandle = {};
-        m_SceneDepthHandle = {};
-        m_CurrentWidth = 0u;
-        m_CurrentHeight = 0u;
-        m_CurrentFormat = RHI::Format::UNKNOWN;
-        m_FramebufferSceneColorTexture = nullptr;
-        m_bInitialized = false;
     }
 
     void DepthOfFieldPass::Setup(ViewRenderContext& /*context*/)
@@ -250,438 +265,345 @@ namespace NorvesLib::Core::Rendering
 
     void DepthOfFieldPass::Declare(RenderGraphBuilder& builder)
     {
+        using namespace DepthOfFieldPassDetail;
         m_SceneColorHandle = {};
         m_SceneDepthHandle = {};
+        m_OutputHandle = {};
+        m_WideHandles = {};
+        m_bWideDeclared = false;
         const ViewRenderContext* context = builder.GetContext();
-        if (!m_bEnabled || !context || !DepthOfFieldPassDetail::FindDepthOfFieldCamera(*context))
+        if (!m_bEnabled || !context || !FindDepthOfFieldCamera(*context))
         {
             return;
         }
-        RGTextureHandle sceneDepthHandle;
-        if (!builder.TryReadTexture(RenderGraphResourceNames::SceneDepth, sceneDepthHandle,
-                                    RHI::ResourceState::ShaderResource))
+        const uint32_t width = context->GetActiveRenderWidth();
+        const uint32_t height = context->GetActiveRenderHeight();
+        RGTextureHandle available;
+        if (!width || !height || !builder.TryGetTexture(RenderGraphResourceNames::SceneDepth, available))
         {
             return;
         }
-        // SSRがあれば、その出力（照明・SSR・フォグ・半透明の後の色）へ掛ける
-        RGTextureHandle sceneColorHandle;
-        const bool bHasSceneColor =
-            builder.TryLoadStoreColorAttachment(RenderGraphResourceNames::SSRSceneColor,
-                                                sceneColorHandle,
-                                                RHI::AttachmentLoadOp::Load,
-                                                RHI::AttachmentStoreOp::Store,
-                                                RHI::ResourceState::RenderTarget,
-                                                RHI::ResourceState::ShaderResource) ||
-            builder.TryLoadStoreColorAttachment(RenderGraphResourceNames::SceneColor,
-                                                sceneColorHandle,
-                                                RHI::AttachmentLoadOp::Load,
-                                                RHI::AttachmentStoreOp::Store,
-                                                RHI::ResourceState::RenderTarget,
-                                                RHI::ResourceState::ShaderResource);
-        if (!bHasSceneColor)
+        const Identity colorName = builder.TryGetTexture(RenderGraphResourceNames::SSRSceneColor, available)
+            ? RenderGraphResourceNames::SSRSceneColor : RenderGraphResourceNames::SceneColor;
+        constexpr auto readState = RHI::ResourceState::ShaderResource;
+        constexpr auto writeState = RHI::ResourceState::RenderTarget;
+        if (!builder.TryGetTexture(colorName, available) ||
+            !builder.TryReadTexture(RenderGraphResourceNames::SceneDepth, m_SceneDepthHandle, readState) ||
+            !builder.TryReadTexture(colorName, m_SceneColorHandle, readState))
         {
             return;
         }
-        m_SceneDepthHandle = sceneDepthHandle.ToResourceHandle();
-        m_SceneColorHandle = sceneColorHandle.ToResourceHandle();
+        auto desc = RGTextureDesc::RenderTarget(width, height, DepthOfFieldOutputFormat, "DepthOfField.Output");
+        desc.Usage = desc.Usage | RHI::ResourceUsage::TransferSrc;
+        m_OutputHandle = builder.WriteTexture(colorName, desc, writeState, readState);
+        if (!m_OutputHandle.IsValid())
+        {
+            return;
+        }
+        builder.ExportTexture(colorName, m_OutputHandle);
+        if (m_Quality == DepthOfFieldQuality::Wide && (!m_bInitialized || m_bWideAvailable))
+        {
+            const uint32_t halfWidth = HalfExtent(width);
+            const uint32_t halfHeight = HalfExtent(height);
+            const auto createTarget = [&](uint32_t w, uint32_t h, RHI::Format format, const char* name)
+            {
+                return builder.CreateTextureHandle(RGTextureDesc::RenderTarget(w, h, format, name));
+            };
+            auto& wide = m_WideHandles;
+            wide.HalfColor = createTarget(halfWidth, halfHeight, DepthOfFieldOutputFormat, "DepthOfField.HalfColor");
+            wide.HalfCoc = createTarget(halfWidth, halfHeight, RHI::Format::R16_FLOAT, "DepthOfField.HalfCoc");
+            wide.FullCoc = createTarget(halfWidth, halfHeight, DepthOfFieldOutputFormat, "DepthOfField.FullCoc");
+            wide.TileMax = createTarget(TileExtent(halfWidth), TileExtent(halfHeight),
+                                        RHI::Format::R16G16_FLOAT, "DepthOfField.TileMax");
+            wide.NearLayer = createTarget(halfWidth, halfHeight, DepthOfFieldOutputFormat, "DepthOfField.NearLayer");
+            wide.FarLayer = createTarget(halfWidth, halfHeight, DepthOfFieldOutputFormat, "DepthOfField.FarLayer");
+            m_bWideDeclared = wide.HalfColor.IsValid() && wide.HalfCoc.IsValid() && wide.FullCoc.IsValid() &&
+                              wide.TileMax.IsValid() && wide.NearLayer.IsValid() && wide.FarLayer.IsValid();
+            if (m_bWideDeclared)
+            {
+                for (const auto handle : {wide.HalfColor, wide.HalfCoc, wide.FullCoc, wide.TileMax, wide.NearLayer, wide.FarLayer})
+                {
+                    builder.Write(handle.ToResourceHandle(), writeState, readState);
+                }
+            }
+        }
         builder.PreserveInsertionOrder();
     }
 
-    void DepthOfFieldPass::Execute(RenderGraphResources& resources, ViewRenderContext& context)
+    // この Execute が借りた画像と定数を束ねる。描画コマンドがフレームバッファを保持する。
+    struct DepthOfFieldPass::FrameDraw
     {
-        if (!m_SceneColorHandle.IsValid() || !m_SceneDepthHandle.IsValid())
-        {
-            return;
-        }
-        const RHI::TexturePtr sceneColor = resources.GetTexture(m_SceneColorHandle);
-        const RHI::TexturePtr sceneDepth = resources.GetTexture(m_SceneDepthHandle);
-        if (!sceneColor)
-        {
-            return;
-        }
-        if (!m_bInitialized && !Initialize(context))
-        {
-            context.EnqueueTextureBarrier(sceneColor, RHI::ResourceState::RenderTarget,
-                                          RHI::ResourceState::ShaderResource);
-            return;
-        }
-        Apply(context, sceneColor, sceneDepth);
-    }
+        using Params = DepthOfFieldPassDetail::GPUDepthOfFieldParams;
 
-    bool DepthOfFieldPass::Apply(ViewRenderContext& context,
-                                 const RHI::TexturePtr& sceneColor,
-                                 const RHI::TexturePtr& sceneDepth)
-    {
-        using namespace DepthOfFieldPassDetail;
-        if (!sceneColor)
-        {
-            return false;
-        }
-        const CameraProxy* camera = FindDepthOfFieldCamera(context);
-        const DepthOfFieldLens lens =
-            camera ? BuildDepthOfFieldLens(*camera, sceneColor->GetHeight()) : DepthOfFieldLens{};
-        if (!m_bInitialized || !lens.bEnabled || !sceneDepth ||
-            sceneDepth->GetWidth() != sceneColor->GetWidth() ||
-            sceneDepth->GetHeight() != sceneColor->GetHeight() || !PrepareResources(sceneColor))
-        {
-            context.EnqueueTextureBarrier(sceneColor, RHI::ResourceState::RenderTarget,
-                                          RHI::ResourceState::ShaderResource);
-            return false;
-        }
+        DepthOfFieldPass& Pass;
+        ViewRenderContext& Context;
+        RHI::TexturePtr Color;
+        RHI::TexturePtr Depth;
+        RHI::TexturePtr Output;
+        WideImages<RHI::TexturePtr> Wide;
+        RHI::BufferPtr ParamsBuffer;
+        uint32_t ParamsOffset = 0u;
 
-        GPUDepthOfFieldParams params{};
-        const CameraViewConstants cameraConstants = CameraViewConstants::BuildForDevice(
-            *camera, context.GetActiveAspectRatio(), context.Device);
-        cameraConstants.CopyShaderInverseViewProjection(params.InverseViewProjection);
-        cameraConstants.CopyCameraPosition(params.CameraPositionAndFocusDistance, 3u);
-        params.CameraPositionAndFocusDistance[3] = lens.FocusDistance;
-        float forward[3] = {camera->ForwardX, camera->ForwardY, camera->ForwardZ};
-        if (!PathTracingCameraDetail::Normalize(forward))
+        bool BorrowConstants(const Params& params)
         {
-            context.EnqueueTextureBarrier(sceneColor, RHI::ResourceState::RenderTarget,
-                                          RHI::ResourceState::ShaderResource);
-            return false;
-        }
-        params.CameraForwardAndCocScale[0] = forward[0];
-        params.CameraForwardAndCocScale[1] = forward[1];
-        params.CameraForwardAndCocScale[2] = forward[2];
-        // 入力画像はピントの倍率で拡大する前の画角なので、出力画素のCoCをFilmScale倍して使う。
-        params.CameraForwardAndCocScale[3] = lens.CocScale * lens.FilmScale;
-        const uint32_t width = sceneColor->GetWidth();
-        const uint32_t height = sceneColor->GetHeight();
-        params.ImageSizeAndLimits[0] = static_cast<float>(width);
-        params.ImageSizeAndLimits[1] = static_cast<float>(height);
-        params.ImageSizeAndLimits[2] = ComputeDepthOfFieldMaxCocRadiusPixels(*camera, height);
-        params.ImageSizeAndLimits[3] = lens.FilmScale;
-
-        const float bladeRotation = camera->Cinematic.Bokeh.BladeRotationRad;
-        params.BokehParams[0] = static_cast<float>(ResolveDepthOfFieldBladeCount(*camera));
-        params.BokehParams[1] = std::isfinite(bladeRotation) ? bladeRotation : 0.0f;
-        params.BokehParams[2] = static_cast<float>(m_WideSampleCount);
-        params.BokehParams[3] = 0.0f;
-
-        const uint32_t halfWidth = HalfExtent(width);
-        const uint32_t halfHeight = HalfExtent(height);
-        params.HalfSizeAndTiles[0] = static_cast<float>(halfWidth);
-        params.HalfSizeAndTiles[1] = static_cast<float>(halfHeight);
-        params.HalfSizeAndTiles[2] = static_cast<float>(TileExtent(halfWidth));
-        params.HalfSizeAndTiles[3] = static_cast<float>(TileExtent(halfHeight));
-
-        // 全パスで同じ定数の範囲を読む。持ち主がいない場合は専用バッファをパスの寿命まで保持する。
-        RHI::BufferPtr paramsBuffer;
-        uint32_t paramsOffset = 0u;
-        if (FrameResourceLane* frameResources = context.FrameResources)
-        {
-            const FrameUploadAllocation paramsAllocation = frameResources->AllocateConstants(params);
-            if (paramsAllocation.IsValid())
+            if (Context.FrameResources)
             {
-                paramsBuffer = paramsAllocation.Buffer;
-                paramsOffset = paramsAllocation.GetOffset32();
+                const auto allocation = Context.FrameResources->AllocateConstants(params);
+                if (!allocation.IsValid())
+                {
+                    return false;
+                }
+                ParamsBuffer = allocation.Buffer;
+                ParamsOffset = allocation.GetOffset32();
+                return true;
             }
-        }
-        else if (m_Device)
-        {
-            paramsBuffer = m_Device->CreateBuffer(RHI::BufferDesc(sizeof(GPUDepthOfFieldParams),
-                                                                  RHI::ResourceUsage::ConstantBuffer,
-                                                                  true,
-                                                                  "DepthOfFieldParams.Unowned"));
-            if (paramsBuffer)
+            ParamsBuffer = Pass.m_Device->CreateBuffer(RHI::BufferDesc(sizeof(params), RHI::ResourceUsage::ConstantBuffer,
+                                                                       true, "DepthOfFieldParams.Unowned"));
+            if (!ParamsBuffer)
             {
-                paramsBuffer->Update(&params, sizeof(params));
-                m_UnownedBuffers.push_back(paramsBuffer);
+                return false;
             }
+            ParamsBuffer->Update(&params, sizeof(params));
+            Pass.m_UnownedBuffers.push_back(ParamsBuffer);
+            return true;
         }
-        const auto borrowDescriptorSet = [&](const RHI::DescriptorSetLayoutPtr& layout) -> RHI::DescriptorSetPtr
+
+        struct ImageBinding
         {
-            if (context.FrameResources)
+            uint32_t Binding;
+            const RHI::TexturePtr& Texture;
+            const RHI::SamplerPtr& Sampler;
+        };
+
+        RHI::DescriptorSetPtr PrepareSet(const RHI::DescriptorSetLayoutPtr& layout,
+                                         std::initializer_list<ImageBinding> images)
+        {
+            RHI::DescriptorSetPtr set;
+            if (Context.FrameResources)
             {
-                return context.FrameResources->AllocateDescriptorSet(layout).Set;
+                set = Context.FrameResources->AllocateDescriptorSet(layout).Set;
             }
-            auto set = m_Device->CreateDescriptorSet(layout->GetDesc());
+            else
+            {
+                set = Pass.m_Device->CreateDescriptorSet(layout->GetDesc());
+                if (set)
+                {
+                    Pass.m_UnownedDescriptorSets.push_back(set);
+                }
+            }
             if (set)
             {
-                m_UnownedDescriptorSets.push_back(set);
+                for (const auto& image : images)
+                {
+                    DepthOfFieldPassDetail::BindImage(*set, image.Binding, image.Texture, image.Sampler);
+                }
+                set->BindConstantBuffer(DepthOfFieldPassDetail::ParamsBinding, ParamsBuffer, ParamsOffset, sizeof(Params));
+                set->Update();
             }
             return set;
-        };
-        // 先頭のセットは Wide では Coc、Reference では Gather に使える。書き戻しのセットも共通。
-        const auto firstSet = borrowDescriptorSet(m_GatherDescriptorSetLayout);
-        const auto resampleSet = borrowDescriptorSet(m_ResampleDescriptorSetLayout);
-        if (!paramsBuffer || !firstSet || !resampleSet)
-        {
-            NORVES_LOG_ERROR("DepthOfFieldPass",
-                             "定数か記述子セットを借りられないため、このフレームは被写界深度を掛けません");
-            context.EnqueueTextureBarrier(sceneColor, RHI::ResourceState::RenderTarget,
-                                          RHI::ResourceState::ShaderResource);
-            return false;
         }
 
-        const auto updateSet = [&](const RHI::DescriptorSetPtr& set)
+        RHI::FramebufferPtr MakeFramebuffer(const RHI::RenderPassPtr& renderPass,
+                                            const Container::VariableArray<RHI::TexturePtr>& targets) const
         {
-            set->BindConstantBuffer(ParamsBinding, paramsBuffer, paramsOffset, sizeof(params));
-            set->Update();
-        };
-        BindImage(*firstSet, 0u, sceneColor, m_PointSampler);
-        BindImage(*firstSet, 1u, sceneDepth, m_PointSampler);
-        updateSet(firstSet);
-        BindImage(*resampleSet, 0u, m_GatherTexture, m_LinearSampler);
-        updateSet(resampleSet);
+            RHI::FramebufferDesc desc;
+            desc.renderPass = renderPass;
+            desc.colorTargets = targets;
+            desc.width = targets.front()->GetWidth();
+            desc.height = targets.front()->GetHeight();
+            return Pass.m_Device->CreateFramebuffer(desc);
+        }
 
-        bool useWide = m_Quality == DepthOfFieldQuality::Wide && m_bWideAvailable && PrepareWideResources(width, height);
-        RHI::DescriptorSetPtr tileMaxSet, wideGatherSet, compositeSet;
-        const auto& wide = m_WideResources;
-        if (useWide)
+        // 全探索と入力の写しは、ともに新しい SceneColor の全解像度へ直接描く。
+        bool DrawToOutput(const Params& params, const RHI::PipelinePtr& pipeline,
+                          const RHI::DescriptorSetLayoutPtr& layout, std::initializer_list<ImageBinding> images)
         {
+            RHI::DescriptorSetPtr set;
+            RHI::FramebufferPtr framebuffer;
             try
             {
-                tileMaxSet = borrowDescriptorSet(m_WideTileMaxDescriptorSetLayout);
-                wideGatherSet = borrowDescriptorSet(m_WideGatherDescriptorSetLayout);
-                compositeSet = borrowDescriptorSet(m_WideCompositeDescriptorSetLayout);
-                useWide = tileMaxSet && wideGatherSet && compositeSet;
-                if (useWide)
+                if (Output->GetFormat() != DepthOfFieldOutputFormat || !BorrowConstants(params))
                 {
-                    BindImage(*tileMaxSet, 0u, wide.HalfCoc, m_PointSampler);
-                    updateSet(tileMaxSet);
-                    BindImage(*wideGatherSet, 0u, wide.HalfColor, m_LinearSampler);
-                    BindImage(*wideGatherSet, 1u, wide.HalfCoc, m_LinearSampler);
-                    BindImage(*wideGatherSet, 3u, wide.TileMax, m_PointSampler);
-                    updateSet(wideGatherSet);
-                    BindImage(*compositeSet, 0u, sceneColor, m_LinearSampler);
-                    BindImage(*compositeSet, 1u, sceneDepth, m_PointSampler);
-                    BindImage(*compositeSet, 3u, wide.NearLayer, m_LinearSampler);
-                    BindImage(*compositeSet, 4u, wide.FarLayer, m_LinearSampler);
-                    updateSet(compositeSet);
+                    return false;
                 }
+                set = PrepareSet(layout, images);
+                framebuffer = MakeFramebuffer(Pass.m_OutputRenderPass, {Output});
             }
             catch (const std::exception&)
             {
-                useWide = false;
-            }
-        }
-
-        const auto discardTarget = [&](const RHI::TexturePtr& texture)
-        {
-            context.EnqueueTextureBarrier(texture, RHI::ResourceState::Undefined, RHI::ResourceState::RenderTarget);
-        };
-        context.EnqueueTextureBarrier(sceneColor, RHI::ResourceState::RenderTarget,
-                                      RHI::ResourceState::ShaderResource);
-        if (useWide)
-        {
-            const auto drawReduced = [&](const WideStage& stage, const RHI::DescriptorSetPtr& set,
-                                         uint32_t targetWidth, uint32_t targetHeight)
-            {
-                RHI::Viewport viewport;
-                viewport.width = static_cast<float>(targetWidth);
-                viewport.height = static_cast<float>(targetHeight);
-                RHI::ScissorRect scissor;
-                scissor.right = static_cast<int32_t>(targetWidth);
-                scissor.bottom = static_cast<int32_t>(targetHeight);
-                context.EnqueueFullscreenPass(stage.RenderPass, stage.Framebuffer, viewport, scissor, stage.Pipeline, set);
-            };
-            // Wide は色と CoC を縮小し、タイルの最大半径を求め、近景と背景を半解像度で集める。
-            discardTarget(wide.HalfColor);
-            discardTarget(wide.HalfCoc);
-            drawReduced(wide.CocPass, firstSet, halfWidth, halfHeight);
-            discardTarget(wide.TileMax);
-            drawReduced(wide.TileMaxPass, tileMaxSet, TileExtent(halfWidth), TileExtent(halfHeight));
-            discardTarget(wide.NearLayer);
-            discardTarget(wide.FarLayer);
-            drawReduced(wide.GatherPass, wideGatherSet, halfWidth, halfHeight);
-        }
-
-        // 全解像度の中間画像に Wide は合成結果を、Reference は全探索の結果を書く。
-        const RHI::Viewport viewport = context.GetActiveLocalViewport();
-        const RHI::ScissorRect scissor = context.GetActiveLocalScissor();
-        discardTarget(m_GatherTexture);
-        context.EnqueueFullscreenPass(m_GatherRenderPass, m_GatherFramebuffer, viewport, scissor,
-                                      useWide ? wide.CompositePipeline : m_GatherPipeline,
-                                      useWide ? compositeSet : firstSet);
-        // どちらの品質も同じ Resample で SceneColor へ書き戻す。
-        context.EnqueueTextureBarrier(sceneColor, RHI::ResourceState::ShaderResource,
-                                      RHI::ResourceState::RenderTarget);
-        context.EnqueueFullscreenPass(m_ResampleRenderPass, m_ResampleFramebuffer, viewport,
-                                      scissor, m_ResamplePipeline, resampleSet);
-        return true;
-    }
-
-    bool DepthOfFieldPass::PrepareResources(const RHI::TexturePtr& sceneColor)
-    {
-        using namespace DepthOfFieldPassDetail;
-        const uint32_t width = sceneColor->GetWidth();
-        const uint32_t height = sceneColor->GetHeight();
-        const RHI::Format format = sceneColor->GetFormat();
-        if (!m_Device || width == 0u || height == 0u)
-        {
-            return false;
-        }
-        const bool bSizeChanged = !m_GatherTexture || m_CurrentWidth != width ||
-                                  m_CurrentHeight != height || m_CurrentFormat != format;
-        if (bSizeChanged)
-        {
-            // Composite は全解像度の中間画像の形式に依存する。
-            m_WideResources.CompositePipeline.reset();
-            m_GatherPipeline.reset();
-            m_GatherFramebuffer.reset();
-            m_GatherRenderPass.reset();
-            m_GatherTexture.reset();
-            m_ResamplePipeline.reset();
-            m_ResampleFramebuffer.reset();
-            m_ResampleRenderPass.reset();
-            m_FramebufferSceneColorTexture = nullptr;
-            m_CurrentWidth = 0u;
-            m_CurrentHeight = 0u;
-            m_CurrentFormat = RHI::Format::UNKNOWN;
-
-            m_GatherTexture = m_Device->CreateTexture(
-                RHI::TextureDesc::RenderTarget(width, height, format, "DepthOfField.Gather"));
-            m_GatherRenderPass = m_GatherTexture ? CreateOverwriteRenderPass(*m_Device, {format})
-                                                 : RHI::RenderPassPtr{};
-            if (!m_GatherRenderPass)
-            {
-                NORVES_LOG_ERROR("DepthOfFieldPass", "Failed to create gather texture or render pass");
-                m_GatherTexture.reset();
                 return false;
             }
-            RHI::FramebufferDesc framebufferDesc;
-            framebufferDesc.renderPass = m_GatherRenderPass;
-            framebufferDesc.colorTargets.push_back(m_GatherTexture);
-            framebufferDesc.width = width;
-            framebufferDesc.height = height;
-            m_GatherFramebuffer = m_Device->CreateFramebuffer(framebufferDesc);
-            m_GatherPipeline = m_GatherFramebuffer
-                                   ? CreateFullscreenPipeline(*m_Device, m_VertexShader,
-                                                              m_GatherShader, m_GatherRenderPass,
-                                                              m_GatherDescriptorSetLayout->GetDesc())
-                                   : RHI::PipelinePtr{};
-            m_ResampleRenderPass = CreateOverwriteRenderPass(*m_Device, {format});
-            m_ResamplePipeline = m_ResampleRenderPass
-                                     ? CreateFullscreenPipeline(*m_Device, m_VertexShader,
-                                                                m_ResampleShader,
-                                                                m_ResampleRenderPass,
-                                                                m_ResampleDescriptorSetLayout->GetDesc())
-                                     : RHI::PipelinePtr{};
-            if (!m_GatherPipeline || !m_ResamplePipeline)
+            if (!set || !framebuffer)
             {
-                NORVES_LOG_ERROR("DepthOfFieldPass", "Failed to create framebuffer or pipelines");
-                m_GatherPipeline.reset();
-                m_GatherFramebuffer.reset();
-                m_GatherRenderPass.reset();
-                m_GatherTexture.reset();
-                m_ResamplePipeline.reset();
-                m_ResampleRenderPass.reset();
                 return false;
             }
-            m_CurrentWidth = width;
-            m_CurrentHeight = height;
-            m_CurrentFormat = format;
-        }
-        if (m_FramebufferSceneColorTexture != sceneColor.get() || !m_ResampleFramebuffer)
-        {
-            RHI::FramebufferDesc framebufferDesc;
-            framebufferDesc.renderPass = m_ResampleRenderPass;
-            framebufferDesc.colorTargets.push_back(sceneColor);
-            framebufferDesc.width = width;
-            framebufferDesc.height = height;
-            m_ResampleFramebuffer = m_Device->CreateFramebuffer(framebufferDesc);
-            m_FramebufferSceneColorTexture = m_ResampleFramebuffer ? sceneColor.get() : nullptr;
-            if (!m_ResampleFramebuffer)
-            {
-                NORVES_LOG_ERROR("DepthOfFieldPass", "Failed to create scene color framebuffer");
-                return false;
-            }
-        }
-        return true;
-    }
-
-    bool DepthOfFieldPass::WideStage::Create(RHI::IDevice& device,
-                                             const Container::VariableArray<RHI::TexturePtr>& targets,
-                                             const RHI::ShaderPtr& vertexShader, const RHI::ShaderPtr& pixelShader,
-                                             const RHI::DescriptorSetLayoutPtr& layout)
-    {
-        using namespace DepthOfFieldPassDetail;
-        // 出力テクスチャの順序と枚数を、描画パス・フレームバッファ・ブレンド設定でそろえる。
-        Container::VariableArray<RHI::Format> formats;
-        for (const auto& target : targets)
-        {
-            formats.push_back(target->GetFormat());
-        }
-        RenderPass = CreateOverwriteRenderPass(device, formats);
-        if (!RenderPass)
-        {
-            return false;
-        }
-        RHI::FramebufferDesc desc;
-        desc.colorTargets = targets;
-        desc.width = targets.front()->GetWidth();
-        desc.height = targets.front()->GetHeight();
-        desc.renderPass = RenderPass;
-        Framebuffer = device.CreateFramebuffer(desc);
-        if (!Framebuffer)
-        {
-            return false;
-        }
-        Pipeline = CreateFullscreenPipeline(device, vertexShader, pixelShader, RenderPass,
-                                            layout->GetDesc(), static_cast<uint32_t>(targets.size()));
-        return Pipeline != nullptr;
-    }
-
-    bool DepthOfFieldPass::PrepareWideResources(uint32_t width, uint32_t height)
-    {
-        using namespace DepthOfFieldPassDetail;
-        const bool resize = m_WideResources.Width != width || m_WideResources.Height != height;
-        if (!resize && m_WideResources.CompositePipeline)
-        {
+            Context.EnqueueFullscreenPass(Pass.m_OutputRenderPass, framebuffer, Context.GetActiveLocalViewport(),
+                                          Context.GetActiveLocalScissor(), pipeline, set);
             return true;
         }
-        try
-        {
-            if (resize)
-            {
-                m_WideResources = {};
-                WideResources next;
-                const uint32_t halfWidth = HalfExtent(width);
-                const uint32_t halfHeight = HalfExtent(height);
-                const auto createHalf = [&](RHI::Format format, const char* name)
-                {
-                    return m_Device->CreateTexture(RHI::TextureDesc::RenderTarget(halfWidth, halfHeight, format, name));
-                };
-                const auto colorFormat = RHI::Format::R16G16B16A16_FLOAT;
-                next.HalfColor = createHalf(colorFormat, "DepthOfField.HalfColor");
-                next.HalfCoc = createHalf(RHI::Format::R16_FLOAT, "DepthOfField.HalfCoc");
-                next.TileMax = m_Device->CreateTexture(RHI::TextureDesc::RenderTarget(
-                    TileExtent(halfWidth), TileExtent(halfHeight), RHI::Format::R16G16_FLOAT, "DepthOfField.TileMax"));
-                next.NearLayer = createHalf(colorFormat, "DepthOfField.NearLayer");
-                next.FarLayer = createHalf(colorFormat, "DepthOfField.FarLayer");
-                if (!next.HalfColor || !next.HalfCoc || !next.TileMax || !next.NearLayer || !next.FarLayer)
-                {
-                    return false;
-                }
 
-                if (!next.CocPass.Create(*m_Device, {next.HalfColor, next.HalfCoc}, m_VertexShader,
-                                         m_WideCocShader, m_GatherDescriptorSetLayout) ||
-                    !next.TileMaxPass.Create(*m_Device, {next.TileMax}, m_VertexShader,
-                                             m_WideTileMaxShader, m_WideTileMaxDescriptorSetLayout) ||
-                    !next.GatherPass.Create(*m_Device, {next.NearLayer, next.FarLayer}, m_VertexShader,
-                                            m_WideGatherShader, m_WideGatherDescriptorSetLayout))
+        bool DrawWide(const Params& params)
+        {
+            const auto& point = Pass.m_PointSampler;
+            const auto& linear = Pass.m_LinearSampler;
+            RHI::DescriptorSetPtr cocSet, tileSet, gatherSet, compositeSet;
+            RHI::FramebufferPtr cocFramebuffer, tileFramebuffer, gatherFramebuffer, outputFramebuffer;
+            // 準備に失敗したときに全探索から描き始められるよう、4 段ともそろってから記録する。
+            try
+            {
+                if (!BorrowConstants(params))
                 {
                     return false;
                 }
-                next.Width = width;
-                next.Height = height;
-                m_WideResources = std::move(next);
+                cocSet = PrepareSet(Pass.m_GatherDescriptorSetLayout, {{0u, Color, point}, {1u, Depth, point}});
+                tileSet = PrepareSet(Pass.m_ResampleDescriptorSetLayout, {{0u, Wide.HalfCoc, point}});
+                gatherSet = PrepareSet(Pass.m_WideGatherDescriptorSetLayout,
+                                       {{0u, Wide.HalfColor, linear}, {1u, Wide.HalfCoc, point}, {3u, Wide.TileMax, point}});
+                compositeSet = PrepareSet(Pass.m_WideCompositeDescriptorSetLayout,
+                                          {{0u, Color, linear}, {1u, Wide.FullCoc, point},
+                                           {3u, Wide.NearLayer, linear}, {4u, Wide.FarLayer, linear}});
+                cocFramebuffer = MakeFramebuffer(Pass.m_CocStage.RenderPass, {Wide.HalfColor, Wide.HalfCoc, Wide.FullCoc});
+                tileFramebuffer = MakeFramebuffer(Pass.m_TileMaxStage.RenderPass, {Wide.TileMax});
+                gatherFramebuffer = MakeFramebuffer(Pass.m_GatherWideStage.RenderPass, {Wide.NearLayer, Wide.FarLayer});
+                outputFramebuffer = MakeFramebuffer(Pass.m_OutputRenderPass, {Output});
             }
-            m_WideResources.CompositePipeline = CreateFullscreenPipeline(
-                *m_Device, m_VertexShader, m_WideCompositeShader, m_GatherRenderPass, m_WideCompositeDescriptorSetLayout->GetDesc());
-            if (m_WideResources.CompositePipeline)
+            catch (const std::exception&)
             {
-                return true;
+                return false;
             }
+            if (!cocSet || !tileSet || !gatherSet || !compositeSet ||
+                !cocFramebuffer || !tileFramebuffer || !gatherFramebuffer || !outputFramebuffer)
+            {
+                return false;
+            }
+            const auto drawReduced = [&](const WideStage& stage, const RHI::FramebufferPtr& framebuffer,
+                                         const RHI::DescriptorSetPtr& set)
+            {
+                RHI::Viewport viewport;
+                viewport.width = static_cast<float>(framebuffer->GetWidth());
+                viewport.height = static_cast<float>(framebuffer->GetHeight());
+                RHI::ScissorRect scissor;
+                scissor.right = static_cast<int32_t>(framebuffer->GetWidth());
+                scissor.bottom = static_cast<int32_t>(framebuffer->GetHeight());
+                Context.EnqueueFullscreenPass(stage.RenderPass, framebuffer, viewport, scissor, stage.Pipeline, set);
+            };
+            drawReduced(Pass.m_CocStage, cocFramebuffer, cocSet);
+            drawReduced(Pass.m_TileMaxStage, tileFramebuffer, tileSet);
+            drawReduced(Pass.m_GatherWideStage, gatherFramebuffer, gatherSet);
+            Context.EnqueueFullscreenPass(Pass.m_OutputRenderPass, outputFramebuffer, Context.GetActiveLocalViewport(),
+                                          Context.GetActiveLocalScissor(), Pass.m_CompositePipeline, compositeSet);
+            return true;
         }
-        catch (const std::exception&)
+
+        bool DrawDepthOfField()
         {
-            // RHI が作成失敗を例外で返した場合も、呼び出し側で Reference に切り替える。
+            using namespace DepthOfFieldPassDetail;
+            const uint32_t width = Color->GetWidth();
+            const uint32_t height = Color->GetHeight();
+            const auto hasSize = [](const RHI::TexturePtr& image, uint32_t w, uint32_t h)
+            {
+                return image && image->GetWidth() == w && image->GetHeight() == h;
+            };
+            const CameraProxy* camera = FindDepthOfFieldCamera(Context);
+            if (!camera || !width || !height || !hasSize(Depth, width, height) ||
+                !hasSize(Output, width, height) || Output->GetFormat() != DepthOfFieldOutputFormat)
+            {
+                return false;
+            }
+            const DepthOfFieldLens lens = BuildDepthOfFieldLens(*camera, height);
+            float forward[3] = {camera->ForwardX, camera->ForwardY, camera->ForwardZ};
+            if (!lens.bEnabled || !PathTracingCameraDetail::Normalize(forward))
+            {
+                return false;
+            }
+
+            Params params{};
+            const CameraViewConstants cameraConstants = CameraViewConstants::BuildForDevice(
+                *camera, Context.GetActiveAspectRatio(), Context.Device);
+            cameraConstants.CopyShaderInverseViewProjection(params.InverseViewProjection);
+            cameraConstants.CopyCameraPosition(params.CameraPositionAndFocusDistance, 3u);
+            params.CameraPositionAndFocusDistance[3] = lens.FocusDistance;
+            params.CameraForwardAndCocScale[0] = forward[0];
+            params.CameraForwardAndCocScale[1] = forward[1];
+            params.CameraForwardAndCocScale[2] = forward[2];
+            params.CameraForwardAndCocScale[3] = lens.CocScale * lens.FilmScale;
+            params.ImageSizeAndLimits[0] = static_cast<float>(width);
+            params.ImageSizeAndLimits[1] = static_cast<float>(height);
+            params.ImageSizeAndLimits[3] = lens.FilmScale;
+            params.BokehParams[2] = static_cast<float>(Pass.m_WideSampleCount);
+            const uint32_t halfWidth = HalfExtent(width);
+            const uint32_t halfHeight = HalfExtent(height);
+            const uint32_t tileWidth = TileExtent(halfWidth);
+            const uint32_t tileHeight = TileExtent(halfHeight);
+            params.HalfSizeAndTiles[0] = static_cast<float>(halfWidth);
+            params.HalfSizeAndTiles[1] = static_cast<float>(halfHeight);
+            params.HalfSizeAndTiles[2] = static_cast<float>(tileWidth);
+            params.HalfSizeAndTiles[3] = static_cast<float>(tileHeight);
+
+            if (Pass.m_Quality == DepthOfFieldQuality::Wide && Pass.m_bWideAvailable &&
+                hasSize(Wide.HalfColor, halfWidth, halfHeight) && hasSize(Wide.HalfCoc, halfWidth, halfHeight) &&
+                hasSize(Wide.FullCoc, halfWidth, halfHeight) && hasSize(Wide.TileMax, tileWidth, tileHeight) &&
+                hasSize(Wide.NearLayer, halfWidth, halfHeight) && hasSize(Wide.FarLayer, halfWidth, halfHeight))
+            {
+                params.ImageSizeAndLimits[2] = ComputeDepthOfFieldMaxCocRadiusPixels(*camera, height);
+                params.BokehParams[0] = static_cast<float>(ResolveDepthOfFieldBladeCount(*camera));
+                const float rotation = camera->Cinematic.Bokeh.BladeRotationRad;
+                params.BokehParams[1] = std::isfinite(rotation) ? rotation : 0.0f;
+                if (DrawWide(params))
+                {
+                    return true;
+                }
+            }
+
+            // Wide から切り替えた場合も、全探索専用の定数を新しく借りる。
+            params.ImageSizeAndLimits[2] = DepthOfFieldMaxCocRadiusPixels;
+            params.BokehParams[0] = 0.0f;
+            params.BokehParams[1] = 0.0f;
+            return DrawToOutput(params, Pass.m_ReferencePipeline, Pass.m_GatherDescriptorSetLayout,
+                                {{0u, Color, Pass.m_PointSampler}, {1u, Depth, Pass.m_PointSampler}});
         }
-        m_WideResources = {};
-        return false;
+
+        bool CopyInput()
+        {
+            Params params{};
+            params.ImageSizeAndLimits[0] = static_cast<float>(Color->GetWidth());
+            params.ImageSizeAndLimits[1] = static_cast<float>(Color->GetHeight());
+            return DrawToOutput(params, Pass.m_ResamplePipeline, Pass.m_ResampleDescriptorSetLayout,
+                                {{0u, Color, Pass.m_PointSampler}});
+        }
+    };
+
+    void DepthOfFieldPass::Execute(RenderGraphResources& resources, ViewRenderContext& context)
+    {
+        if (!m_OutputHandle.IsValid())
+        {
+            return;
+        }
+        FrameDraw draw{*this, context, resources.GetTexture(m_SceneColorHandle),
+                       resources.GetTexture(m_SceneDepthHandle), resources.GetTexture(m_OutputHandle)};
+        if (!draw.Output)
+        {
+            return;
+        }
+        if (m_bWideDeclared)
+        {
+            const auto& handles = m_WideHandles;
+            draw.Wide = {resources.GetTexture(handles.HalfColor), resources.GetTexture(handles.HalfCoc),
+                         resources.GetTexture(handles.FullCoc), resources.GetTexture(handles.TileMax),
+                         resources.GetTexture(handles.NearLayer), resources.GetTexture(handles.FarLayer)};
+        }
+        if ((!m_bInitialized && !Initialize(context)) || !draw.Color)
+        {
+            NORVES_LOG_ERROR("DepthOfFieldPass", "入力の色または描画資源がないため出力を描けませんでした");
+        }
+        else if (draw.DrawDepthOfField() || draw.CopyInput())
+        {
+            return;
+        }
+        else
+        {
+            NORVES_LOG_ERROR("DepthOfFieldPass", "被写界深度を描けず、入力の色も出力へ写せませんでした");
+        }
+        context.EnqueueTextureBarrier(draw.Output, RHI::ResourceState::RenderTarget, RHI::ResourceState::ShaderResource);
     }
 } // namespace NorvesLib::Core::Rendering
