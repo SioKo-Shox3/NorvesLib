@@ -8,6 +8,7 @@
 #include "Rendering/ShaderManager.h"
 #include "Rendering/ViewRenderContext.h"
 #include "RHI/IBuffer.h"
+#include "RHI/ICommandList.h"
 #include "RHI/IDescriptorSet.h"
 #include "RHI/IDevice.h"
 #include "RHI/IFramebuffer.h"
@@ -156,9 +157,19 @@ namespace NorvesLib::Core::Rendering
         {
             return true;
         }
+        const auto logInitializationFailure = [this](const char* message)
+        {
+#if NORVES_ENABLE_LOGGING
+            if (!m_bLoggedInitializationFailure)
+            {
+                NORVES_LOG_ERROR("DepthOfFieldPass", "%s", message);
+                m_bLoggedInitializationFailure = true;
+            }
+#endif
+        };
         if (!context.Device || !context.ShaderMgr)
         {
-            NORVES_LOG_ERROR("DepthOfFieldPass", "デバイスまたはシェーダーマネージャーがありません");
+            logInitializationFailure("デバイスまたはシェーダーマネージャーがありません");
             return false;
         }
 
@@ -189,7 +200,7 @@ namespace NorvesLib::Core::Rendering
         }
         if (!m_bInitialized)
         {
-            NORVES_LOG_ERROR("DepthOfFieldPass", "全探索または入力を写すための描画資源を作れませんでした");
+            logInitializationFailure("全探索または入力を写すための描画資源を作れませんでした");
             Shutdown();
             return false;
         }
@@ -294,7 +305,7 @@ namespace NorvesLib::Core::Rendering
             return;
         }
         auto desc = RGTextureDesc::RenderTarget(width, height, DepthOfFieldOutputFormat, "DepthOfField.Output");
-        desc.Usage = desc.Usage | RHI::ResourceUsage::TransferSrc;
+        desc.Usage = desc.Usage | RHI::ResourceUsage::TransferSrc | RHI::ResourceUsage::TransferDst;
         m_OutputHandle = builder.WriteTexture(colorName, desc, writeState, readState);
         if (!m_OutputHandle.IsValid())
         {
@@ -563,6 +574,28 @@ namespace NorvesLib::Core::Rendering
                                 {{0u, Color, Pass.m_PointSampler}, {1u, Depth, Pass.m_PointSampler}});
         }
 
+        bool CopyInputTexture() const
+        {
+            if (!Context.CommandList || !Color || !Output ||
+                Color->GetFormat() != Output->GetFormat() ||
+                Color->GetWidth() != Output->GetWidth() || Color->GetHeight() != Output->GetHeight() ||
+                (Color->GetUsage() & RHI::ResourceUsage::TransferSrc) == RHI::ResourceUsage::None ||
+                (Output->GetUsage() & RHI::ResourceUsage::TransferDst) == RHI::ResourceUsage::None)
+            {
+                return false;
+            }
+
+            // 写しと前後のバリアを同じコマンドリストに直接記録し、順序を保つ。
+            using RHI::ResourceState;
+            auto& commandList = *Context.CommandList;
+            commandList.TextureBarrier(Color, ResourceState::ShaderResource, ResourceState::CopySource);
+            commandList.TextureBarrier(Output, ResourceState::RenderTarget, ResourceState::CopyDest);
+            commandList.CopyTexture(Color, Output, Color->GetWidth(), Color->GetHeight());
+            commandList.TextureBarrier(Color, ResourceState::CopySource, ResourceState::ShaderResource);
+            commandList.TextureBarrier(Output, ResourceState::CopyDest, ResourceState::ShaderResource);
+            return true;
+        }
+
         bool CopyInput()
         {
             Params params{};
@@ -592,18 +625,32 @@ namespace NorvesLib::Core::Rendering
                          resources.GetTexture(handles.FullCoc), resources.GetTexture(handles.TileMax),
                          resources.GetTexture(handles.NearLayer), resources.GetTexture(handles.FarLayer)};
         }
-        if ((!m_bInitialized && !Initialize(context)) || !draw.Color)
-        {
-            NORVES_LOG_ERROR("DepthOfFieldPass", "入力の色または描画資源がないため出力を描けませんでした");
-        }
-        else if (draw.DrawDepthOfField() || draw.CopyInput())
+        // Wide が描けなければ全探索を試し、ぼけを描けなければ Resample で入力を写す。
+        const bool canDraw = (m_bInitialized || Initialize(context)) && draw.Color;
+        if (canDraw && (draw.DrawDepthOfField() || draw.CopyInput()))
         {
             return;
         }
-        else
+        // 初期化または描画に失敗した場合も、CopyTexture なら定数を借りずに写せる。
+        if (draw.CopyInputTexture())
         {
-            NORVES_LOG_ERROR("DepthOfFieldPass", "被写界深度を描けず、入力の色も出力へ写せませんでした");
+#if NORVES_ENABLE_LOGGING
+            if (!m_bLoggedTextureCopy)
+            {
+                NORVES_LOG_WARNING("DepthOfFieldPass", "被写界深度を描けないため入力の色をそのまま出力へ写しました");
+                m_bLoggedTextureCopy = true;
+            }
+#endif
+            return;
         }
+#if NORVES_ENABLE_LOGGING
+        if (!m_bLoggedOutputFailure)
+        {
+            NORVES_LOG_ERROR("DepthOfFieldPass", canDraw ? "被写界深度を描けず、入力の色も出力へ写せませんでした"
+                                                       : "入力の色または描画資源がないため出力を描けませんでした");
+            m_bLoggedOutputFailure = true;
+        }
+#endif
         context.EnqueueTextureBarrier(draw.Output, RHI::ResourceState::RenderTarget, RHI::ResourceState::ShaderResource);
     }
 } // namespace NorvesLib::Core::Rendering

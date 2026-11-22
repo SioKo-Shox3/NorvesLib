@@ -13191,3 +13191,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 既知の限界: 奇数の羽根の向き（前ボケと後ボケの反転）は PT と厳密には合わせていない。出力（後段の SceneColor）は常に R16G16B16A16_FLOAT になる。試験（done-when の (4)(5)）・撮影・GPU の計測は人の決まりで作らず回していない。
 - 人が見るときの見どころ: 上の節と同じ DogMovementSmoke。既定の割合 0.06 で 1080p なら半径の上限が約 65 画素になり、前ボケ・後ボケが前より大きく出る。ほかのシーンは FocusDistance=0 で見た目は変わらない。
 - Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK、シーンの見た目の確かめは G14-GR62-SCENES-CHECK。
+- U10 2 周目の差し戻しの直し: 近景のタイル探索の打ち切りを外し、描けないときは入力を CopyTexture で出力へ写し、Reference へ落ちる条件を書く: 着地(直し 0 回)

@@ -30,7 +30,6 @@ const float FocusBand = 1.0;           // 入力画像の画素
 const float BehindSpreadSlack = 0.35;  // 半解像度の画素
 const int MaxSampleCount = 96;
 const int TileSize = 8;
-const int MaxTileRange = 12;
 
 bool IsFinite(vec4 value)
 {
@@ -57,10 +56,17 @@ void MapToBlades(inout float radius, inout float phase)
 float FindNearRadius(vec2 cPos, float maxRadiusHalf)
 {
     ivec2 centerTile = ivec2(cPos) / TileSize;
-    // 最大半径は画像の高さに割合を掛けた値のままなので、1画素が読むタイル数を制限する。
-    int tileRange = min(int(ceil(maxRadiusHalf / float(TileSize))), MaxTileRange);
-    ivec2 firstTile = max(centerTile - tileRange, ivec2(0));
-    ivec2 lastTile = min(centerTile + tileRange, ivec2(params.halfSizeAndTiles.zw) - 1);
+    // 半径の上限と画像の端だけで範囲を決め、半径内にある近景を取りこぼさない。
+    maxRadiusHalf = (isnan(maxRadiusHalf) || isinf(maxRadiusHalf)) ? 0.0 : max(maxRadiusHalf, 0.0);
+    ivec2 firstTile = ivec2(0);
+    ivec2 lastTile = ivec2(params.halfSizeAndTiles.zw) - 1;
+    // 画像全体を覆う半径は整数に変換せず、そのまま両端まで探す。
+    if (maxRadiusHalf < float(max(lastTile.x, lastTile.y) * TileSize))
+    {
+        int tileRange = int(ceil(maxRadiusHalf / float(TileSize)));
+        firstTile = max(centerTile - tileRange, firstTile);
+        lastTile = min(centerTile + tileRange, lastTile);
+    }
     float nearMax = 0.0;
     for (int y = firstTile.y; y <= lastTile.y; ++y)
     {
