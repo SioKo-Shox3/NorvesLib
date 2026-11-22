@@ -8422,14 +8422,17 @@
 - notes: 選定課題 G14-S5（DOF の方式。ロードマップ 4569 行）は推奨の (a) を採る: 半解像度の新しい 4 パスを既定にし、今の全探索を Reference の品質として併存させる。理由: 今の全探索は上限の半径の二乗で標本が増え（要件の設計案の見積り、1080p で約 51 億標本）、要件の例（50mm・f/1.8・被写体 1.5 m・前景の草 0.4 m で半径約 59 画素）が上限 16 画素に収まらない。PT 参照（R8-P4 の規則）に収まらなければ、退路として Wide を半径 16 画素を超えるときだけに限る（G14-GR62-REFERENCE-CHECK で判定）。既定を Wide にして見た目が変わるのは、ピントを入れる FollowCameraComponent を使う 確認用のモード（ランチャーに載らない）だけ。ほかのシーンは FocusDistance=0 で DOF が働かない（Game での SetFocusDistance の呼び出しは FollowCameraComponent.cpp:314・361 だけ）。標本 48 のノイズと段は TAA を使わない設定で目立つので、Composite の後の小さなフィルタは必要なら入れる。アルファハッシュの草（GR27）・深度を書かない雨（GR58）の CoC は正しく出ない（ロードマップ 2888 行。範囲外）。GPU の時間は G14-GR62-REFERENCE-CHECK で記録だけ。試験を足す理由: Reference の品質の byte 一致が崩れると R8-P4 の参照比較の前提が黙って変わり、広い CoC の半径の取り違えは撮影では程度の差にしか見えない。危険地帯（RenderThread・シェーダー・PT）。評価者を通す。
 
 ## G14-GR62-DIRECTOR: Cinematic モジュールを新設し、ゲームカメラとショットを重ねて最終のカメラを Game の OnLateUpdate で 1 回だけ確定する CameraDirector・ブレンド・ピント・手持ちの揺れ・レターボックスを足す
-- status: blocked
+- status: todo
 - after: G14-GR62-LENS-SHUTTER
 - gr: GR62
 - needs-gr: GR13
 - done-when: (1) `Library/Modules/Cinematic`（`Public/Cinematic`・`Private/Cinematic`）に 2 つの target を足す。`NorvesCinematicDomain`（Core へ PUBLIC リンクの static lib。Physics・Audio・Game にはリンクしない）と、`NorvesModule_Cinematic`（`ICinematicModule`・`RegisterCinematicModule`・`FindCinematicModule`。`Library/Modules/Audio/Public/Audio/IAudioModule.h` と同じ形）。`Library/CMakeLists.txt` の Audio の行の隣で add_subdirectory し、`Game/CMakeLists.txt` でリンクし、`GameApplicationHandler.cpp` の Audio の登録の隣で登録する。
   (2) `CameraDirector`: `SubmitGameCamera(proxy)`（毎フレーム）・`PushShot(CameraShotState, BlendSpec)`（ShotHandle を返す）・`UpdateShot`・`ReleaseShot(handle, BlendSpec)`・`Cut()`・`Commit(unscaledDt, RenderWorld&)`。
   - Commit は、ショットもブレンドも無く、そのフレームにゲームカメラが出されていれば、それを `CutSerial` 以外 bit そのままで `SetMainCamera` に渡す。何も出されていなければ何もしない（`SetMainCamera` を直接呼ぶ既存のモード（FreeCameraRig・LauncherRoutine など）を壊さない）。
-  - 出力の `CutSerial` だけは bit 一致の例外で、Director が持つ通し番号を書く。最初に出されたゲームカメラの入力の値で始め、以後は Cut・ショットの cut の出入り・入力の CutSerial が前回の入力から変わったときに、それぞれ 1 だけ増える（入力の値そのものとは一致しなくてよい）。
+  - 出力の `CutSerial` だけは bit 一致の例外で、Director が持つ通し番号を書く。最初に出されたゲームカメラの入力の値で始め、以後は Cut・ショットの cut の出入り・入力の CutSerial が前回の入力から変わったときに、それぞれ 1 だけ増える（入力の値そのものとは一致しなくてよい。描画が見るのは前のフレームからの変化だけ）。
+  - CutSerial の境（1）: 最初の入力より前で、Director がまだ書いていない間の Cut・ショットの cut は、最初の入力の値に足す（入力 7 を出し、同じフレームで Cut して Commit すると 8）。
+  - CutSerial の境（2）: ゲームカメラが一度も出されないうちに Director が書く（ショットだけの Commit）ときは、0 にそれまでの Cut・ショットの cut の数を足した値で始める。後から最初の入力が来ても始め直さず（出力の番号を跳ばさない）、その入力の値は以後の変化を見る基準にだけ使う。
+  - CutSerial の境（3）: 1 フレームに `SubmitGameCamera` が複数回あれば、Commit の時点の最後の提出をそのフレームの入力とし、上書きされた提出は数えない。即時の提出（`SubmitGameCameraImmediate`）で Director が書いたときは、その入力を書いた時点で数え、同じ入力を Commit で 2 度数えない。
   - ショットの解放のあとゲームカメラが出されないフレームは、最後の出力を保つ。再び出された最初のフレームから、「保持値→ゲームカメラ」へ残りの時間でブレンドする。
   - 初回の PushShot は、そのフレームのゲームカメラから補間する。ブレンドの時間は Unscaled。
   (3) `BlendCameraProxy(a,b,w)`:
