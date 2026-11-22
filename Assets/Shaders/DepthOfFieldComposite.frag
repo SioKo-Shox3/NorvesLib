@@ -1,14 +1,13 @@
 ﻿// Wide の被写界深度の合成。PT と同じ FilmScale で出力画素を入力画像へ写し、
-// 全解像度の鮮鋭な色に半解像度の背景層と近景層を重ねて全解像度の中間画像へ書く。
+// 全解像度の鮮鋭な色に半解像度の背景層と近景層を重ねて後段の SceneColor になる全解像度のテクスチャへ書く。
+// CoC は Coc パスが詰めた全解像度の値を読み、求め直さない。
 #version 450
-
-#include "Common/DepthConvention.glsl"
 
 layout(location = 0) in vec2 fragUV;
 layout(location = 0) out vec4 outColor;
 
 layout(set = 0, binding = 0) uniform sampler2D sceneColorTexture;
-layout(set = 0, binding = 1) uniform sampler2D sceneDepthTexture;
+layout(set = 0, binding = 1) uniform sampler2D fullCocTexture;
 
 layout(std140, set = 0, binding = 2) uniform DepthOfFieldParams
 {
@@ -25,33 +24,6 @@ layout(set = 0, binding = 4) uniform sampler2D farLayerTexture;
 
 const float FocusBand = 1.0;
 
-// 符号付きのCoCの半径（入力画像の画素）。負はピント面より手前。空（クリア値の深度）は無限遠の値。
-float SignedCocRadius(ivec2 texel, ivec2 size)
-{
-    float depth = texelFetch(sceneDepthTexture, texel, 0).r;
-    float focusDistance = params.cameraPositionAndFocusDistance.w;
-    float cocScale = params.cameraForwardAndCocScale.w;
-    float maxRadius = params.imageSizeAndLimits.z;
-    if (isnan(depth) || isinf(depth) || IsBackgroundDepth(depth))
-    {
-        return min(0.5 * cocScale, maxRadius);
-    }
-    vec2 uv = (vec2(texel) + 0.5) / vec2(size);
-    vec4 world = params.inverseViewProjection * vec4(uv * 2.0 - 1.0, depth, 1.0);
-    if (abs(world.w) <= 1.0e-8)
-    {
-        return 0.0;
-    }
-    float viewDepth = dot(world.xyz / world.w - params.cameraPositionAndFocusDistance.xyz,
-                          params.cameraForwardAndCocScale.xyz);
-    if (!(viewDepth > 1.0e-4))
-    {
-        return -maxRadius;
-    }
-    float radius = 0.5 * cocScale * (viewDepth - focusDistance) / viewDepth;
-    return clamp(radius, -maxRadius, maxRadius);
-}
-
 // 半解像度の層を半画素ずつずらして読み、被覆を掛けた色と被覆を一緒に平均する。
 vec4 SampleTent(sampler2D layer, vec2 uv, vec2 texelStep)
 {
@@ -67,8 +39,10 @@ void main()
     float filmScale = params.imageSizeAndLimits.w;
     vec2 p = 0.5 * size + (gl_FragCoord.xy - 0.5 * size) * filmScale;
     ivec2 texel = clamp(ivec2(floor(p)), ivec2(0), ivec2(size) - 1);
+    vec4 packedCoc = texelFetch(fullCocTexture, texel / 2, 0);
+    int lane = (texel.x & 1) + 2 * (texel.y & 1);
+    float coc = packedCoc[lane];
     vec4 sharp = textureLod(sceneColorTexture, p / size, 0.0);
-    float coc = SignedCocRadius(texel, ivec2(size));
 
     vec2 halfSize = params.halfSizeAndTiles.xy;
     vec2 uv = p / (2.0 * halfSize);

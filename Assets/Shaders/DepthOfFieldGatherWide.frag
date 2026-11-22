@@ -1,4 +1,5 @@
 ﻿// Wide の被写界深度。半解像度の画素中心で色と符号付き CoC を読み、近景と背景を別々に出力する。
+// CoC は最寄りの画素から読み、深度の境界で近景と背景が混ざるのを防ぐ。
 // 中心まで近景のぼけが届くタイルの最大半径を近景の核に使う。背景の核は中心の CoC で決め、
 // 中心が近景なら、その後ろを埋めるため近景と同じ範囲を探す。
 // Vogel の円板標本を絞りの形に面積一様に写す。近景は散らした被覆を不透明度とし、
@@ -29,6 +30,7 @@ const float FocusBand = 1.0;           // 入力画像の画素
 const float BehindSpreadSlack = 0.35;  // 半解像度の画素
 const int MaxSampleCount = 96;
 const int TileSize = 8;
+const int MaxTileRange = 12;
 
 bool IsFinite(vec4 value)
 {
@@ -55,7 +57,8 @@ void MapToBlades(inout float radius, inout float phase)
 float FindNearRadius(vec2 cPos, float maxRadiusHalf)
 {
     ivec2 centerTile = ivec2(cPos) / TileSize;
-    int tileRange = int(ceil(maxRadiusHalf / float(TileSize)));
+    // 最大半径は画像の高さに割合を掛けた値のままなので、1画素が読むタイル数を制限する。
+    int tileRange = min(int(ceil(maxRadiusHalf / float(TileSize))), MaxTileRange);
     ivec2 firstTile = max(centerTile - tileRange, ivec2(0));
     ivec2 lastTile = min(centerTile + tileRange, ivec2(params.halfSizeAndTiles.zw) - 1);
     float nearMax = 0.0;
@@ -87,7 +90,7 @@ bool ReadDiskSample(vec2 cPos, float radius, int i, int n, out float g, out vec3
     vec2 q = cPos + offset;
     vec2 uv = q / params.halfSizeAndTiles.xy;
     c = textureLod(halfColor, uv, 0.0).rgb;
-    coc = textureLod(halfCoc, uv, 0.0).r;
+    coc = texelFetch(halfCoc, clamp(ivec2(floor(q)), ivec2(0), ivec2(params.halfSizeAndTiles.xy) - 1), 0).r;
     return IsFinite(vec4(c, coc));
 }
 
@@ -103,7 +106,7 @@ void main()
     vec2 cPos = gl_FragCoord.xy;
     vec2 halfSize = params.halfSizeAndTiles.xy;
     vec4 centerColor = textureLod(halfColor, cPos / halfSize, 0.0);
-    float centerCoc = textureLod(halfCoc, cPos / halfSize, 0.0).r;
+    float centerCoc = texelFetch(halfCoc, clamp(ivec2(cPos), ivec2(0), ivec2(halfSize) - 1), 0).r;
     bool centerIsNear = centerCoc < -FocusBand;
     float maxRadiusHalf = params.imageSizeAndLimits.z * 0.5;
     float rNear = FindNearRadius(cPos, maxRadiusHalf);
