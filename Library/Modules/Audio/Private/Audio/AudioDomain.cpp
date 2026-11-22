@@ -24,6 +24,10 @@ namespace NorvesLib::Modules::Audio
         {
             return false;
         }
+        if (!std::isfinite(desc.ReverbSendGain) || desc.ReverbSendGain < 0.0f || desc.ReverbSendGain > 1.0f)
+        {
+            return false;
+        }
         if (!desc.bLoop)
         {
             return desc.LoopBeginFrame == 0 && desc.LoopLengthFrames == 0;
@@ -156,6 +160,7 @@ namespace NorvesLib::Modules::Audio::Private
                     .Format = clip->GetFormat(),
                     .MaxFrequencyRatio = record.MaxFrequencyRatio,
                     .OutputBus = desc.OutputBus,
+                    .ReverbSendGain = desc.ReverbSendGain,
                 };
                 if (m_Backend->CreateVoice(handle, backendDesc, *record.Mailbox) != AudioResult::Success)
                 {
@@ -203,6 +208,17 @@ namespace NorvesLib::Modules::Audio::Private
                     return AudioResult::InvalidState;
                 }
                 return BusOperationResult(m_Backend->SetBusVolume(bus, gain));
+            }
+
+            AudioResult SetReverbParameters(const AudioReverbPreset& params) override
+            {
+                if (!m_bInitialized || m_bShutdown || !IsValidAudioReverbPreset(params))
+                {
+                    return AudioResult::InvalidState;
+                }
+                return m_Backend->SetReverbParameters(params) == AudioResult::Success
+                    ? AudioResult::Success
+                    : AudioResult::BackendFailure;
             }
 
             AudioResult SetVoiceVolume(VoiceHandle handle, float volume) override

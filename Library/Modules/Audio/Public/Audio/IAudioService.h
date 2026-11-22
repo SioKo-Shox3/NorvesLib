@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Audio/AudioReverb.h"
 #include "Audio/AudioTypes.h"
 #include "Container/PointerTypes.h"
 
@@ -26,7 +27,10 @@ namespace NorvesLib::Modules::Audio
         virtual AudioResult Shutdown() = 0;
         [[nodiscard]] virtual AudioDiagnostics GetDiagnostics() const = 0;
 
-        /** @brief 再生範囲、ピッチ上限、送り先を指定してボイスを作成する。送り先が未作成なら Master、次いで出力へ送る。 */
+        /**
+         * @brief 再生範囲、ピッチ上限、送り先を指定してボイスを作成する。送り先が未作成なら Master、次いで出力へ送る。
+         * @details desc.ReverbSendGain は有限で [0, 1]。非有限値や範囲外の値には InvalidState を返す。
+         */
         virtual AudioResult CreateVoice(const Core::Container::TSharedPtr<AudioClipResource>& clip,
                                         const AudioVoiceDesc& desc,
                                         VoiceHandle& outHandle) = 0;
@@ -86,5 +90,11 @@ namespace NorvesLib::Modules::Audio
          * バックエンドに触れず InvalidState を返す。無効なハンドルには StaleHandle を返す。
          */
         virtual AudioResult SetVoiceAcoustics(VoiceHandle handle, const VoiceAcousticParams& params) = 0;
+
+        /**
+         * @brief 初期化後に GameThread で、リバーブの値をバックエンドへ渡す。補間と送る間隔の間引きは呼び手（ミキサー）が行う。
+         * @details 未初期化・終了後・IsValidAudioReverbPreset が偽なら InvalidState。バックエンドが失敗したら BackendFailure。
+         */
+        virtual AudioResult SetReverbParameters(const AudioReverbPreset& params) = 0;
     };
 } // namespace NorvesLib::Modules::Audio
