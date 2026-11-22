@@ -13192,3 +13192,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 上の節と同じ DogMovementSmoke。既定の割合 0.06 で 1080p なら半径の上限が約 65 画素になり、前ボケ・後ボケが前より大きく出る。ほかのシーンは FocusDistance=0 で見た目は変わらない。
 - Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK、シーンの見た目の確かめは G14-GR62-SCENES-CHECK。
 - U10 2 周目の差し戻しの直し: 近景のタイル探索の打ち切りを外し、描けないときは入力を CopyTexture で出力へ写し、Reference へ落ちる条件を書く: 着地(直し 0 回)
+
+## G14-GR62-DOF-WIDE 2 周目の差し戻しの直しと仕上げ（2026-11-22、run 20261122-141849・反復 1）
+- Done: 判断役が書き換えた done-when に合わせて直した。`DepthOfFieldGatherWide.frag` の近景のタイル探索は固定のタイル数（12）で打ち切らず、上限の半径（半解像度）と画像の端だけで範囲を決める（高さ 4320・割合 0.06 でも上限の半径の内側の近景を取りこぼさない）。描けないとき（初期化の失敗・定数を借りられない）は、形式と寸法が同じで入力が転送元・出力が転送先に使えるなら、入力の色を `CopyTexture` で出力へ写し、後段が元の SceneColor を読めるようにした（写しと前後のバリアはコマンドリストへ直に記録する）。出力の用途に TransferDst を足した。
+- 採った判断: Reference（半径 16 画素の円板の全探索）へ切り替わるのは、Wide のパイプライン・シェーダーを作れないとき（`m_bWideAvailable`）と、そのフレームの定数・記述子セット・フレームバッファを用意できないときだけ。Wide の中間の画像は描画グラフの一時資源なので、その確保に失敗したときはグラフがフレームごと記録を止め（ほかのパスと同じ）、Reference へは切り替わらない。このことを `DepthOfFieldPass.h` のクラスのコメントに書いた。Reference の出力の byte 一致は、SceneColor が既定の R16G16B16A16_FLOAT のときに限る（ほかの形式は今どこからも設定されない）。初期化の失敗・写しの警告・出力の失敗のログは、パスごとに各 1 回だけ出す。
+- 証拠: `.harness/runs/20261122-141849/verify-G14-GR62-DOF-WIDE-U10.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit 0 で Game.exe まで生成、DOF のシェーダー 6 本の glslc が OK・exit 0、全探索のシェーダーは変更前（61f44404^）と一致、`MaxTileRange` が無い、numstat の 2 通りが一致）。
+- 既知の限界: 打ち切りを外したので、8K 級の解像度では近景のタイル探索の費用が増える（測っていない）。試験（元の done-when の (4)(5)）は作らない・回さない決まり。撮影・GPU の計測の確かめは回さない決まり。
+- 人が見るときの見どころ: DogMovementSmoke（ピントを入れる唯一の場面。ランチャーには載らない）で、犬を追うカメラの前ボケ・後ボケ。ほかのシーンは FocusDistance=0 で被写界深度が働かず、見た目は変わらない。
+- Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
+- Notes: 要起票: 被写界深度の Wide で奇数の羽根の近景のぼけの向きを PT に合わせて反転する
