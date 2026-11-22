@@ -173,6 +173,7 @@ namespace NorvesLib::Modules::Physics
         void DiscardBodyStepState(BodySlot& body);
         void ReconcileActiveStates();
         void UpdateRenderInterpolationDefault(BodySlot& body);
+        void UpdateKinematicVelocities(float fixedDeltaTime);
         void IntegrateDynamics(float fixedDeltaTime);
         void ResolveContacts(float fixedDeltaTime);
         void BuildEventQueue();

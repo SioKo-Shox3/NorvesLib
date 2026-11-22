@@ -19,9 +19,11 @@ namespace NorvesLib::Modules::Physics
         EPhysicsResult AddImpulse(const Math::Vector3& impulse);
         Core::Scene::BodyHandle GetBodyHandle() const;
         EPhysicsBodyType GetBodyType() const;
+        /// Kinematic の剛体では、固定歩の開始位置の控えがあればその歩の移動量 / dt、なければ 0 を返す。
+        /// コライダーがない、またはコライダーや剛体が無効で、物理で有効でない歩も同じ規則に従う。
         Math::Vector3 GetLinearVelocity() const;
         /// 物理がこの固定歩の開始位置を控えたかを返す。StepPreFixed の後から、その歩の物理の積分までの間に読む。
-        /// 控えがない歩に Kinematic の剛体を動かすと、物理は積分時にその歩の速度を 0 にする。
+        /// 控えがない歩に Kinematic の剛体を動かすと、物理はその歩の速度を 0 にする。
         bool HasStepStartPosition() const;
 
         void Initialize() override;
