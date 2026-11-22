@@ -23,6 +23,8 @@ namespace Game::GameModes
     /// 3Dレンダリングテストモードの GameModeId
     inline constexpr NorvesLib::Core::GameMode::GameModeId Rendering3DTest = "Rendering3DTest"_id;
 
+    inline constexpr NorvesLib::Core::GameMode::GameModeId AINavSmoke = "AINavSmoke"_id;
+
     /// メモリ寿命テストモードの GameModeId
     inline constexpr NorvesLib::Core::GameMode::GameModeId MemoryAgingTest = "MemoryAgingTest"_id;
 
