@@ -4891,6 +4891,12 @@ namespace Game
     void GameApplicationHandler::OnUpdate(float deltaTime)
     {
         m_CameraLateUpdateSlot->Reset();
+        // ゲームの更新前に主カメラを控え、外部からの書き込みを検知する。
+        if (auto* engine = NorvesLib::Core::Engine::GEngine)
+        {
+            if (auto* cinematic = NorvesLib::Modules::Cinematic::FindCinematicModule(NorvesLib::Core::Module::GetModuleRegistry()))
+                cinematic->GetCameraDirector().BeginFrame(engine->GetRenderWorld());
+        }
         UpdateAudioSmoke();
         // シーンの更新（カメラ・入力・ライト）はGameMode（Rendering3DTest）へ移動した。
         // ApplicationHandlerはアプリ全体の責務（boot/コマンドライン/テクスチャ設定/
