@@ -9,11 +9,11 @@ namespace NorvesLib::Core::UI
 {
     struct UiQuad
     {
-        /// 画面の左上を原点とする矩形。呼び出し側で整数 px に丸める。
+        /// 画面の左上を原点とし、Y が下に増える矩形。呼び出し側で整数 px に丸める。
         UiRect RectPx;
         /// 無効なハンドルもそのまま渡す。Canvas は 1×1 の白テクスチャで描く。
         Rendering::TextureHandle Texture = Rendering::TextureHandle::Invalid();
-        /// テクスチャ上の (u, v, 幅, 高さ)。
+        /// テクスチャの左上を基準とする (u, v, 幅, 高さ)。板に渡すときに V の向きを反転する。
         Math::Vector4 UVRect{0.0f, 0.0f, 1.0f, 1.0f};
         /// 線形色。alpha にだけグループの累積 alpha を掛ける。
         Math::Vector4 ColorLinear{1.0f, 1.0f, 1.0f, 1.0f};
@@ -29,13 +29,17 @@ namespace NorvesLib::Core::UI
     };
 
     /// GameThread 専用。毎フレーム Reset してから板を積み、AppendTo で一時の板の列へ足す。
+    /// 矩形とクリップを UI の左上原点で受け取り、Canvas の左下原点の板へ変換する。
     /// Canvas は各層で面、絵、文字の順に描き、同じ種別では追加順を保つ。テクスチャ、合成、
     /// パイプライン、サンプラー、シェーダーの種類が一致する板が続くとバッチにまとめられる。
-    /// クリップの交わりで無回転の標準の板は矩形と UV を詰める。他のシェーダーでは完全に
-    /// 外れた板だけを捨て、回転した板はクリップにかかわらず元の形で出す。
+    /// 無回転の標準の板はクリップに合わせて矩形と UV を詰める。円弧と円マスクの板は
+    /// 枠に完全に収まる場合だけ出す。板内の UV で円を測るため、矩形を詰めると円が歪み、
+    /// 元の円の座標を板に渡す欄がない。回転した板はクリップにかかわらず元の形で出す。
     class UiDrawList
     {
     public:
+        /// Canvas 座標への変換に使う画面の高さ（px）。Reset 後も保持し、0 以下の間は板を出さない。
+        void SetViewportHeight(float height);
         void Reset();
         void SetLayer(UiLayer layer);
         UiLayer GetLayer() const;
@@ -56,6 +60,7 @@ namespace NorvesLib::Core::UI
         size_t GetCount() const;
 
     private:
+        float m_ViewportHeight = 0.0f;
         UiLayer m_Layer = UiLayer::Hud;
         Container::VariableArray<UiRect> m_ClipStack;
         Container::VariableArray<float> m_GroupAlphaStack;

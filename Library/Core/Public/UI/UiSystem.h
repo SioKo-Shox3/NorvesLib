@@ -35,7 +35,7 @@ namespace NorvesLib::Core::UI
         void Shutdown(Rendering::TextureResources& textures);
         bool IsInitialized() const { return m_bInitialized; }
 
-        /// 画面の倍率、フェード、HUD を更新する。初期化前にも呼べる。
+        /// 画面の倍率を更新し、上限を掛けない実時間でフェードと HUD を進める。初期化前にも呼べる。
         /// 実行時の倍率変更では文字の atlas を焼き直さず、Label が起動時との倍率の比で拡縮する。
         void Tick(float realDeltaSeconds, uint32_t viewportWidth, uint32_t viewportHeight);
         void AppendBoardProxies(Container::VariableArray<Rendering::BoardProxy>& outProxies);
