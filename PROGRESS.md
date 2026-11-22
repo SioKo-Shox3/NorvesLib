@@ -13181,3 +13181,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: ショットを出す呼び手がまだ無いので、ランチャー・Rendering3DTest（天球・地面・球・岩）・DogMovementSmoke の見た目と動きは変わらない（ゲームカメラはそのまま通り、レターボックスは Amount と Fade が 0 のあいだパスを宣言しない）。開発ビルドのログに `CINEMATIC_MODULE register=ok` が出ること、Rendering3DTest と DogMovementSmoke を動かしても `CINEMATIC_DIRECTOR external_set_main_camera` が出ないこと
 - 採った判断: 出力の `CutSerial` は「ゲームカメラの CutSerial ＋ Director のカットの数」にした（Director のカットが無いあいだは入力と一致してゲームカメラを bit そのまま通し、Cut・ショットの cut の出入り・入力の +1 でそれぞれ 1 増える）。PT の主ビュー（`SceneView::SetupPathTracingPipeline`）は自前の PostProcessStack（ToneMapping だけ）で共有しないので、レターボックスは掛けない。Cinematic の CMake はソースを `GLOB_RECURSE CONFIGURE_DEPENDS` で集める
 - Next: ランナーの評価者の反証（危険地帯: 新しい Public API の面・カメラの確定の順・モジュールの寿命）。ショットを出す側（カットシーンの GameMode）、G14-GR62-SCENES-CHECK、`CutSerial` を使う G14-GR62-DIRECTOR-P1
+- U8 FocusController の経過 0 のフレームのレンズの下限と、描画ログの日本語化(差し戻しの 5 と規約): 着地(直し 0 回)
