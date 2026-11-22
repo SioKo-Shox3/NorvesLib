@@ -286,20 +286,23 @@ namespace NorvesLib::Modules::AI::Flight
         }
 
         EFlightProbeResult SweepToPerch(const Math::Vector3& origin, const Math::Vector3& perch, const FlightParams& params,
-                                        const IFlightObstacleProbe& probe)
+                                        const IFlightObstacleProbe& probe, Math::Vector3& outLanding)
         {
             constexpr double kPerchContactTolerance = 1e-3;
             Math::Vector3 direction;
             const double distance = SweepDirection(origin, perch, direction);
             if (distance == 0.0)
             {
+                outLanding = perch;
                 return EFlightProbeResult::NoHit;
             }
             FlightProbeHit hit;
             const auto result = probe.SweepSphere(origin, params.BodyRadius, direction, FiniteFloat(distance), hit);
-            const double tolerance = std::min<double>(kPerchContactTolerance, params.BodyRadius);
+            outLanding = result == EFlightProbeResult::NoHit ? perch : origin;
+            const double tolerance = std::min<double>({kPerchContactTolerance, params.BodyRadius, params.PerchArriveRadius});
             if (result == EFlightProbeResult::Hit && !hit.bStartPenetrating && hit.Distance >= distance - tolerance)
             {
+                outLanding = Offset(origin, direction, std::clamp<double>(hit.Distance, 0.0, distance));
                 return EFlightProbeResult::NoHit;
             }
             return result;
@@ -529,11 +532,13 @@ namespace NorvesLib::Modules::AI::Flight
         {
             if (initialMode == EFlightMode::Landing && Distance(end, perch) <= clean.PerchArriveRadius)
             {
-                // 位置合わせは始点から止まり木までの全距離を掃引し、止まり木で触れる当たりだけを許す。
-                probeResult = probe ? SweepToPerch(origin, perch, clean, *probe) : EFlightProbeResult::NoHit;
+                // 位置合わせは始点から止まり木までの全距離を掃引する。止まり木の手前で許容距離
+                // （1 mm、球の半径、到着半径の最小値）以内に触れたら、接触位置で止まる。
+                auto landing = perch;
+                probeResult = probe ? SweepToPerch(origin, perch, clean, *probe, landing) : EFlightProbeResult::NoHit;
                 if (probeResult == EFlightProbeResult::NoHit)
                 {
-                    end = perch;
+                    end = landing;
                     state.Mode = EFlightMode::Perched;
                 }
                 else
