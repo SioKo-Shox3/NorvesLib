@@ -130,7 +130,7 @@
 | 気象の解決値の書き出しと近距離の雨 | ゲート外 | `TickSimulation` が `EnvironmentSystem::PublishTo`、`UpdateRainNear` の順に呼ぶ。 |
 | 振動出力の更新 | ゲート外 | `TickSimulationAndHaptics` → `UpdateHapticsFrame` → `UpdateHaptics` に実経過秒を渡す。 |
 | 描画の同期 | ゲート外 | `ApplicationProcessor::Tick` → `World::SyncToSceneView` |
-| UI（`UiSystem`） | ゲート外（ポーズ中も更新する） | `ApplicationProcessor.cpp` の `GameThread.TransientBoards` で、一時の板の収集直前に `Tick` が画面倍率を更新し、`ClampVariableDeltaTime` 後の実時間でフェードと HUD を進める。収集直後に UI の板を追加して Canvas へ渡す。 |
+| UI（`UiSystem`） | ゲート外（ポーズ中も更新する） | `ApplicationProcessor.cpp` の `GameThread.TransientBoards` で、一時の板の収集直前に `Tick` が画面倍率を更新し、`ClampVariableDeltaTime` の上限（0.1 秒）を掛けない実時間（`rawDeltaNanoseconds` を秒にした値）でフェードと HUD を進める。収集直後に UI の板を追加して Canvas へ渡す。 |
 | 空間検索の境界更新 | ゲート外 | `ApplicationProcessor::Tick` → `SceneQuery::Update`（描画同期後） |
 | モジュールの通常更新 | ゲート外 | `PostUpdate.ModuleTick` → `ModuleRegistry::TickAll` |
 | ハンドラの描画前処理 | ゲート外 | `ApplicationProcessor::Tick` → `IApplicationHandler::OnPreRender`（`PostUpdate` の後） |
