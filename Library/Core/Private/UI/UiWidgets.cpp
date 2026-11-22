@@ -3,6 +3,7 @@
 
 #include "Resource/FontAtlas.h"
 #include "UI/UiAtlas.h"
+#include "UI/UiColor.h"
 #include "UI/UiDrawList.h"
 #include "UI/UiScaleModel.h"
 #include "UI/UiTextStyles.h"
@@ -144,7 +145,9 @@ namespace NorvesLib::Core::UI
         settings.MaxLines = params.MaxLines;
         settings.bEllipsis = params.bEllipsis;
         settings.LineSpacing = params.LineSpacing;
-        settings.DefaultColor = params.ColorLinear;
+        // 色タグが取らない負のアルファをタグ外の印にし、ラベル色が異なっても同じ組版を再利用する。
+        const Math::Vector4 untaggedColor{0.0f, 0.0f, 0.0f, -1.0f};
+        settings.DefaultColor = untaggedColor;
         const TextLayoutResult* layout = ctx.TextStyles->Layout(params.Style, utf8, settings);
         if (!layout)
         {
@@ -185,16 +188,14 @@ namespace NorvesLib::Core::UI
             {
                 continue;
             }
-            float x = originX + (placed.PenPx.x + glyph.BearingPx.x) * ratio;
-            float y = originY + (placed.PenPx.y - glyph.BearingPx.y) * ratio;
-            if (nativeSize)
-            {
-                x = UiScaleModel::SnapPx(x);
-                y = UiScaleModel::SnapPx(y);
-            }
+            const float x = UiScaleModel::SnapPx(originX + (placed.PenPx.x + glyph.BearingPx.x) * ratio);
+            const float y = UiScaleModel::SnapPx(originY + (placed.PenPx.y - glyph.BearingPx.y) * ratio);
             quad.RectPx = {x, y, glyph.SizePx.x * ratio, glyph.SizePx.y * ratio};
             quad.UVRect = glyph.UVRect;
-            quad.ColorLinear = placed.Color;
+            const auto& color = placed.Color;
+            quad.ColorLinear = color.w < 0.0f ? params.ColorLinear
+                : Math::Vector4{SrgbToLinear(color.x), SrgbToLinear(color.y), SrgbToLinear(color.z),
+                                color.w * params.ColorLinear.w};
             if (ctx.DrawList.AddQuad(quad))
             {
                 const UiRect visible = clipped ? UiRect::Intersect(clip, quad.RectPx) : quad.RectPx;
