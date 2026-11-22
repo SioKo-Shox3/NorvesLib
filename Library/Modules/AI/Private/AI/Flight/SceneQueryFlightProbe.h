@@ -1,4 +1,4 @@
-﻿// 飛行の障害物照会を物理シーンの球掃引へつなぐ。
+﻿// 飛行の障害物を物理シーンに照会し、進路を塞ぐ当たりと照会の失敗を区別する。
 #pragma once
 
 #include "AI/Flight/FlightController.h"

@@ -1,13 +1,15 @@
-﻿// 地形と動く物を除いて球を掃引し、始点で触れて離れていく当たりを飛ばして最初に動きを塞ぐ障害物を返す。
+﻿// 静的な障害物を球で掃引し、離れていく接触で結果が埋まれば上限を広げて進路を確かめる。
 #include "AI/Flight/SceneQueryFlightProbe.h"
 
 #include "Scene/SceneQuery.h"
+
+#include <cstdint>
 
 namespace NorvesLib::Modules::AI::Flight
 {
     namespace
     {
-        constexpr uint32_t kMaxSweepHits = 8;
+        constexpr uint32_t kInitialSweepHits = 8;
     }
 
     EFlightProbeResult SceneQueryFlightProbe::SweepSphere(const Math::Vector3& origin, float radius,
@@ -24,35 +26,51 @@ namespace NorvesLib::Modules::AI::Flight
         query.Sphere = {origin, radius};
         query.Direction = direction;
         query.MaxDistance = maxDistance;
-        query.MaxHits = kMaxSweepHits;
+        query.MaxHits = kInitialSweepHits;
         query.Filter.IgnoreEntity = m_IgnoreEntity;
         query.Filter.TriggerPolicy = EPhysicsQueryTriggerPolicy::Exclude;
         query.Filter.MobilityPolicy = EPhysicsQueryMobilityPolicy::StaticOnly;
         query.Filter.bExcludeHeightFields = true;
-        const auto result = m_SceneQuery->ExecuteQuery(query, m_Hits);
-        if (result == EPhysicsSceneQueryResult::NoHit || result == EPhysicsSceneQueryResult::Unavailable)
+        for (;;)
         {
-            return EFlightProbeResult::NoHit;
-        }
-        if (result != EPhysicsSceneQueryResult::Success)
-        {
-            return EFlightProbeResult::Failed;
-        }
-        if (m_Hits.empty())
-        {
-            return EFlightProbeResult::NoHit;
-        }
-        for (const auto& hit : m_Hits)
-        {
-            const bool atStart = hit.bStartPenetrating || hit.Distance <= Math::GeometrySweepSettings{}.DistanceTolerance;
-            if (atStart && Math::Vector3::Dot(hit.Normal, direction) > 0.0f)
+            const auto result = m_SceneQuery->ExecuteQuery(query, m_Hits);
+            if (result == EPhysicsSceneQueryResult::NoHit)
             {
-                continue;
+                return EFlightProbeResult::NoHit;
             }
-            outHit = {hit.Distance, hit.Normal, hit.bStartPenetrating};
-            return EFlightProbeResult::Hit;
+            if (result == EPhysicsSceneQueryResult::Unavailable)
+            {
+                // 照会先が未接続なら物理は無い。接続済みなら進路を確認できなかった。
+                uint64_t sequence{};
+                return m_SceneQuery->GetPublishedSnapshotSequence(sequence) == EPhysicsSceneQueryResult::Unavailable
+                    ? EFlightProbeResult::NoHit
+                    : EFlightProbeResult::Failed;
+            }
+            if (result != EPhysicsSceneQueryResult::Success)
+            {
+                return EFlightProbeResult::Failed;
+            }
+
+            for (const auto& hit : m_Hits)
+            {
+                const bool atStart = hit.bStartPenetrating || hit.Distance <= Math::GeometrySweepSettings{}.DistanceTolerance;
+                if (atStart && Math::Vector3::Dot(hit.Normal, direction) > 0.0f)
+                {
+                    continue;
+                }
+                outHit = {hit.Distance, hit.Normal, hit.bStartPenetrating};
+                return EFlightProbeResult::Hit;
+            }
+            if (m_Hits.size() < query.MaxHits)
+            {
+                return EFlightProbeResult::NoHit;
+            }
+            // 始点の接触で上限まで埋まると、その先にある障害物が結果から漏れることがある。
+            if (query.MaxHits == UINT32_MAX)
+            {
+                return EFlightProbeResult::Failed;
+            }
+            query.MaxHits = query.MaxHits > UINT32_MAX / 2 ? UINT32_MAX : query.MaxHits * 2;
         }
-        // 上限まで始点の当たりで埋まると、より先の障害物の有無を判定できない。
-        return m_Hits.size() == query.MaxHits ? EFlightProbeResult::Failed : EFlightProbeResult::NoHit;
     }
 }
