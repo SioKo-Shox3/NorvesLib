@@ -285,6 +285,26 @@ namespace NorvesLib::Modules::AI::Flight
             return result;
         }
 
+        EFlightProbeResult SweepToPerch(const Math::Vector3& origin, const Math::Vector3& perch, const FlightParams& params,
+                                        const IFlightObstacleProbe& probe)
+        {
+            constexpr double kPerchContactTolerance = 1e-3;
+            Math::Vector3 direction;
+            const double distance = SweepDirection(origin, perch, direction);
+            if (distance == 0.0)
+            {
+                return EFlightProbeResult::NoHit;
+            }
+            FlightProbeHit hit;
+            const auto result = probe.SweepSphere(origin, params.BodyRadius, direction, FiniteFloat(distance), hit);
+            const double tolerance = std::min<double>(kPerchContactTolerance, params.BodyRadius);
+            if (result == EFlightProbeResult::Hit && !hit.bStartPenetrating && hit.Distance >= distance - tolerance)
+            {
+                return EFlightProbeResult::NoHit;
+            }
+            return result;
+        }
+
         void UpdateAttitude(FlightState& state, const FlightParams& params, float dt)
         {
             const double speed = std::hypot(static_cast<double>(state.Velocity.x), static_cast<double>(state.Velocity.z));
@@ -509,8 +529,8 @@ namespace NorvesLib::Modules::AI::Flight
         {
             if (initialMode == EFlightMode::Landing && Distance(end, perch) <= clean.PerchArriveRadius)
             {
-                // 位置合わせでは終点手前の AvoidSkin までを掃引し、止まり木との接触を許す。
-                probeResult = probe ? SweepPath(origin, perch, clean, *probe, -clean.AvoidSkin) : EFlightProbeResult::NoHit;
+                // 位置合わせは始点から止まり木までの全距離を掃引し、止まり木で触れる当たりだけを許す。
+                probeResult = probe ? SweepToPerch(origin, perch, clean, *probe) : EFlightProbeResult::NoHit;
                 if (probeResult == EFlightProbeResult::NoHit)
                 {
                     end = perch;
