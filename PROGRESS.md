@@ -13218,3 +13218,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/runs/20261122-115228/verify-G16-GR75-FOOTSTEPS-U10-build.txt`(全部の直しが入った先頭で `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT=0、`error C`・`error LNK` なし、`Game.exe` までリンク。2 通りの numstat は一致)。試験は作らない・回さない決まり(絶対規則 11)なので ctest は回していない。
 - Next: ランナーの評価者の反証(差し戻しへの対応の差分)。実の入力は G16-GR75-REAL-INPUTS。人が聴く見どころは前の反復の Next のとおり。
 - Notes: 判断: 候補が 2 つで直前でない方が拒否され続けるときは、直前の候補を続けて鳴らさないことを優先し、その層は拒否が解けるまで鳴らない(既知の限界として `GR75Acceptance.md` に記載)。層は直前に鳴らした実クリップを共有参照で 1 つ持つので、バンクを外した後もそのクリップは次の再生の成功か足音の仕組みの破棄まで残る。前の反復の Notes の「候補は足音の定義を有効にするときだけ作る」は、版の比較による作り直しに置き換わった。
+- U12 拒否が続いたときの入れ替え先を未試行の候補へ優先して、前の候補にも届くようにする: 着地(直し 0 回)

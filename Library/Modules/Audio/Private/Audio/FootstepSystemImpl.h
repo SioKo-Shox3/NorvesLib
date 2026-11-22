@@ -30,6 +30,7 @@ namespace NorvesLib::Modules::Audio::Private
         struct Bag
         {
             Core::Container::VariableArray<size_t> Order;
+            Core::Container::VariableArray<uint8_t> Tried; ///< 今の読み位置で拒否された候補の印(候補の番号で引く)。
             size_t Cursor = 0;
             size_t Last = SIZE_MAX;
             uint32_t Refusals = 0; ///< 読み位置の候補が続けて再生できなかった回数。

@@ -124,6 +124,7 @@ namespace NorvesLib::Modules::Audio::Private
     void FootstepSystemImpl::Bag::Reset(size_t count, size_t last)
     {
         Order.resize(count);
+        Tried.assign(count, 0);
         std::iota(Order.begin(), Order.end(), size_t{0});
         Cursor = count;
         Last = last < count ? last : SIZE_MAX;
@@ -153,6 +154,7 @@ namespace NorvesLib::Modules::Audio::Private
         Last = Order[Cursor];
         ++Cursor;
         Refusals = 0;
+        std::fill(Tried.begin(), Tried.end(), 0);
     }
 
     void FootstepSystemImpl::Bag::Refuse(Random::Generator& generator)
@@ -162,13 +164,14 @@ namespace NorvesLib::Modules::Audio::Private
             return;
         }
         Refusals = 0;
-        auto swapAlternative = [&](size_t begin, size_t end) {
+        Tried[Order[Cursor]] = 1;
+        auto swapAlternative = [&](size_t begin, size_t end, bool untriedOnly) {
             size_t selected = Cursor;
             size_t count = 0;
             for (size_t i = begin; i < end; ++i)
             {
                 // 入れ替え可能な候補を数え、各候補を最終的に同じ確率で選ぶ。
-                if (Order[i] != Last && RandomIndex(generator, count++) == 0)
+                if (Order[i] != Last && (!untriedOnly || Tried[Order[i]] == 0) && RandomIndex(generator, count++) == 0)
                 {
                     selected = i;
                 }
@@ -180,9 +183,17 @@ namespace NorvesLib::Modules::Audio::Private
             std::swap(Order[Cursor], Order[selected]);
             return true;
         };
-        if (!swapAlternative(Cursor + 1, Order.size()))
+        // 直前に鳴った候補を除き、未試行の候補を巡の残り、読み位置より前の順に探す。
+        if (swapAlternative(Cursor + 1, Order.size(), true) || swapAlternative(0, Cursor, true))
         {
-            swapAlternative(0, Cursor);
+            return;
+        }
+        // 全部試したら印を消し、今拒否された候補にだけ印を付け直して同じ順でもう一巡する。
+        std::fill(Tried.begin(), Tried.end(), 0);
+        Tried[Order[Cursor]] = 1;
+        if (!swapAlternative(Cursor + 1, Order.size(), false))
+        {
+            swapAlternative(0, Cursor, false);
         }
     }
 
