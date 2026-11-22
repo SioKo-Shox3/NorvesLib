@@ -13207,3 +13207,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 判断: 試験と fixture は作らない決まり(絶対規則 11)なので `AudioFootstepTest` と `Test/Modules/Audio/Fixtures/` は作らず、ctest の行は回していない。`GR75Acceptance.md` は閾値と性質を固定した受入れの記録として書いた。`wetness`・`puddle` をオブジェクトで書いたときは両端を必須にした。明示の無音は `Success` を返して SilencedCount を数える。複数の層を鳴らしたときは 1 層でも鳴れば `Success`、全部失敗なら最後の `PlayAt` の結果を返す。64 バイトを超えるキーは実行時に引けない(見つからない扱い)。
 - U6 足音のキーのハッシュを長さの制限なしに、登録と検索で同じ計算にする: 着地(直し 0 回)
 - U7 no_repeat の袋を実クリップ単位にし、層の打ち切りを利得ゼロの端点だけにする: 着地(直し 0 回)
+- U8 足音の文書を直しの形に合わせ、Debug の全体のビルドで確かめる: 着地(直し 0 回)

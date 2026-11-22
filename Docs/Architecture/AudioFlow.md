@@ -197,14 +197,14 @@ XAudio2 は遮断周波数 `f` を `2·sin(π·f/fs)` でフィルタ係数に�
 
 1. GR11 のアニメーションの接地の印 `Foot.<脚>.Down`、または `FootfallPhaseAccumulator` が返した足の番号をもとに、呼び出し側が `FootfallEvent` を組み立てる。`SubmitFootfall` は有効な定義を使い、その場で接地を解決する。
 2. `SetSurfaceQuery` で借りた `ISurfaceQuery` の `Query(event.Position)` で足元を調べる。供給がなければ地表名は `default`、`Wetness` と `PuddleDepth` は 0 とする。空の地表名も `default` とする。
-3. `footstep.<歩様>.<地表>` → `footstep.<歩様>.default` → `footstep.default.<地表>` → `footstep.default.default` の順に引き、重複を飛ばして最初に見つかった項目を使う。`silent: true` は明示の無音である。最後まで見つからなければ鳴らさず、最初のキーを `LastUnresolvedKey` に記録して `Rejected` を返す。
-4. 項目の `dry` と `wet`、水しぶきの `splash` はそれぞれ別の袋を持つ。`Intensity` を [0, 1] に収め、曲線から音量と半音単位のピッチを求める。濡れに応じて乾いた層から濡れた層へ等パワーで移り、濡れた層がなければ乾いた層の利得を 1 に保つ。水しぶきは水深に応じた利得で重ねる。
-5. 音量 × 層の利得が 1e-4 を超える層だけ、袋から一つ引いて `ISoundSystem::PlayAt` を呼ぶ。`Spatialization` は `World3D`、再生位置は接地時の足のワールド位置、`Volume` は音量 × 層の利得、`PitchSemitones` は曲線で求めた値とする。
+3. `footstep.<歩様>.<地表>` → `footstep.<歩様>.default` → `footstep.default.<地表>` → `footstep.default.default` の順に引き、重複を飛ばして最初に見つかった項目を使う。`silent: true` は明示の無音である。最後まで見つからなければ鳴らさず、最初のキーを `LastUnresolvedKey` に記録して `Rejected` を返す。登録と検索には同じ FNV-1a ハッシュ関数を使い、キーの長さに制限はない。
+4. 足音の定義を有効にするとき、項目の `dry` と `wet`、水しぶきの `splash` の層ごとに、参照先の音の定義からクリップを集める。同じ資源を指すクリップ、または形式・フレーム数・PCM の内容がすべて等しいクリップは一つの候補にまとめる。`no_repeat` が true なら層ごとの袋から候補を引き、false なら毎回一様に選ぶ。`Intensity` を [0, 1] に収め、曲線から音量と半音単位のピッチを求める。濡れに応じて乾いた層から濡れた層へ等パワーで移り、濡れた層がなければ乾いた層の利得を 1 に保つ。水しぶきは水深に応じた利得で重ねる。
+5. 濡れの補間係数 t が 1 なら乾いた層、0 なら濡れた層、水深が `begin_depth` 以下なら水しぶきの利得が 0 になる。利得が 0 の層と、強さから求めた音量が 0 の層だけを飛ばす。正の層の音量は小さくてもそのまま渡し、選んだクリップを `SoundSystem::PlayAtClip` で指定して鳴らす。足音の定義を有効にした時点で定義を引けなかった音は、その音自体を一つの候補とし、選ばれたときは `PlayAt` に任せる。`Spatialization` は `World3D`、再生位置は接地時の足のワールド位置、`Volume` は音量 × 層の利得、`PitchSemitones` は曲線で求めた値とする。
 
 歩様の識別子は `locomotion.v1` の歩様の番号（現在は名前のない 0..3）である。`locomotion.v1` の形式を保ち、音のキーに使う名前は足音の JSON の `gait_names[GaitId]` から引く。範囲外の番号は `default` とする。地表には表面の登録簿（`Scene/SurfaceRegistry.h` の `SurfaceRegistry`）の名前を使い、ASCII の大文字小文字を区別しない。この照会に `SurfaceTagComponent` の新設や物理の公開型への欄の追加は要らない。
 
 ### 再読込と 1 フレームの更新
 
-`Reload(bytes)` は現在の `SoundSystem` の定義に照らして JSON と参照先の音を検査する。通れば定義を保留し、不正なら有効な定義と保留中の定義を保ち、診断を返す。音声モジュールの `Tick` はリスナーと音源の位置を同期した後、`SoundSystem::Update` の直前に `FootstepSystemImpl::Update` を呼ぶ。ここで保留中の定義を有効にし、袋を作り直す。以降の接地から新しい定義を使う。
+`Reload(bytes)` は現在の `SoundSystem` の定義に照らして JSON と参照先の音を検査する。通れば定義を保留し、不正なら有効な定義と保留中の定義を保ち、診断を返す。音声モジュールの `Tick` はリスナーと音源の位置を同期した後、`SoundSystem::Update` の直前に `FootstepSystemImpl::Update` を呼ぶ。ここで保留中の定義を有効にし、層ごとの候補と袋を作り直す。以降の接地から新しい定義を使う。
 
 既定の足音データと、気象の濡れ・地形の地表・アニメーションの接地・移動の歩様への接続は `G16-GR75-REAL-INPUTS`、定義ファイルの監視は G18 の GR99 が扱う。定義の例と受入れ条件は [GR75 足音の受入れ記録](../AudioValidation/GR75Acceptance.md)を参照。
