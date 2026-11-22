@@ -2414,10 +2414,13 @@ namespace NorvesLib::Core::Engine
             // Text のグリフと粒子の板を集め、空間に応じて各ビューへ渡す区間
             NorvesLib::Debug::ScopedStat transientScope("GameThread.TransientBoards", "GameThread");
             Container::VariableArray<Rendering::BoardProxy> frameTransient;
-            // UI はシミュレーションのゲートの外で実時間を使い、ポーズ中も更新する。
             uint32_t width, height;
             GEngine->GetRenderWorld().GetResolution(width, height);
-            GEngine->GetUiSystem().Tick(deltaTime, width, height);
+            // UI はシミュレーションのゲートの外で、ゲーム用の上限を掛けない実時間を使い、ポーズ中も更新する。
+            const float uiRealDeltaSeconds = rawDeltaNanoseconds > 0
+                ? static_cast<float>(static_cast<double>(rawDeltaNanoseconds) * 1e-9)
+                : 0.0f;
+            GEngine->GetUiSystem().Tick(uiRealDeltaSeconds, width, height);
             GEngine->GetWorld().CollectTransientBoardProxies(frameTransient);
             GEngine->GetUiSystem().AppendBoardProxies(frameTransient);
             GEngine->GetParticleSystem().AppendBoardProxies(frameTransient);
