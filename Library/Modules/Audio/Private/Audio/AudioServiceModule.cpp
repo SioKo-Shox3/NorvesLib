@@ -5,6 +5,7 @@
 #include "Audio/AudioListenerResolver.h"
 #include "Audio/AudioOcclusionUpdater.h"
 #include "Audio/AudioSpatialHost.h"
+#include "Audio/FootstepSystemImpl.h"
 #include "Audio/NullAudioBackend.h"
 #include "Audio/SoundSystem.h"
 #include "CoreTypes.h"
@@ -77,6 +78,7 @@ namespace NorvesLib::Modules::Audio::Private
                                         const AudioModuleOptions& options, bool bBackendCreateFailed)
                 : m_Service(std::move(service)), m_Options(options)
             {
+                m_FootstepSystem = Core::Container::MakeUnique<FootstepSystemImpl>(Random::Generator{});
                 if (bBackendCreateFailed)
                 {
                     SetFallbackStatus("backend_create_failed");
@@ -84,6 +86,7 @@ namespace NorvesLib::Modules::Audio::Private
                 if (m_Service)
                 {
                     m_SoundSystem = Core::Container::MakeUnique<SoundSystem>(*m_Service, Random::Generator{});
+                    m_FootstepSystem->SetSoundSystem(m_SoundSystem.get());
                     m_SoundSystem->SetAudioOcclusion(GetAudioServiceOcclusion(*m_Service));
                 }
             }
@@ -128,6 +131,7 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     const char* reason = GetFailureReason(result);
                     // SoundSystem の参照先を破棄する前に、参照する側を終了して外す。
+                    m_FootstepSystem->SetSoundSystem(nullptr);
                     m_SoundSystem->Shutdown();
                     m_SoundSystem.reset();
                     m_Service->Shutdown();
@@ -137,6 +141,7 @@ namespace NorvesLib::Modules::Audio::Private
                         SetAudioServiceAcousticsEvaluator(*m_Service, &m_Engine->GetAcoustics());
                     }
                     m_SoundSystem = Core::Container::MakeUnique<SoundSystem>(*m_Service, Random::Generator{});
+                    m_FootstepSystem->SetSoundSystem(m_SoundSystem.get());
                     m_SoundSystem->SetAudioOcclusion(GetAudioServiceOcclusion(*m_Service));
                     result = m_Service->Initialize();
                     if (result == AudioResult::Success)
@@ -180,6 +185,7 @@ namespace NorvesLib::Modules::Audio::Private
                     {
                         emitter->SyncSpatialEmitter(*m_SoundSystem);
                     }
+                    m_FootstepSystem->Update(deltaSeconds);
                     m_SoundSystem->Update(deltaSeconds);
                 }
             }
@@ -190,6 +196,8 @@ namespace NorvesLib::Modules::Audio::Private
                 m_Listeners.clear();
                 m_SpatialEmitters.clear();
                 m_ListenerResolver.Reset();
+                m_FootstepSystem->SetSurfaceQuery(nullptr);
+                m_FootstepSystem->SetSoundSystem(nullptr);
                 if (m_Service)
                 {
                     m_SoundSystem->Shutdown();
@@ -246,6 +254,11 @@ namespace NorvesLib::Modules::Audio::Private
                 return m_Service ? GetAudioServiceOcclusion(*m_Service) : nullptr;
             }
 
+            IFootstepSystem* GetFootstepSystem() override
+            {
+                return m_FootstepSystem.get();
+            }
+
             const AudioBackendStatus& GetBackendStatus() const override
             {
                 return m_BackendStatus;
@@ -262,6 +275,7 @@ namespace NorvesLib::Modules::Audio::Private
 
             Core::Container::TUniquePtr<IAudioService> m_Service;
             Core::Container::TUniquePtr<SoundSystem> m_SoundSystem;
+            Core::Container::TUniquePtr<FootstepSystemImpl> m_FootstepSystem;
             Core::Engine::Engine* m_Engine = nullptr;
             MainCameraAudioListenerSource m_CameraListenerSource;
             AudioListenerResolver m_ListenerResolver;

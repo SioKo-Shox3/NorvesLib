@@ -201,7 +201,7 @@ XAudio2 は遮断周波数 `f` を `2·sin(π·f/fs)` でフィルタ係数に�
 4. 項目の `dry` と `wet`、水しぶきの `splash` はそれぞれ別の袋を持つ。`Intensity` を [0, 1] に収め、曲線から音量と半音単位のピッチを求める。濡れに応じて乾いた層から濡れた層へ等パワーで移り、濡れた層がなければ乾いた層の利得を 1 に保つ。水しぶきは水深に応じた利得で重ねる。
 5. 音量 × 層の利得が 1e-4 を超える層だけ、袋から一つ引いて `ISoundSystem::PlayAt` を呼ぶ。`Spatialization` は `World3D`、再生位置は接地時の足のワールド位置、`Volume` は音量 × 層の利得、`PitchSemitones` は曲線で求めた値とする。
 
-歩様の識別子は `locomotion.v1` の歩様の番号（現在は名前のない 0..3）である。`locomotion.v1` の形式を保ち、音のキーに使う名前は足音の JSON の `gait_names[GaitId]` から引く。範囲外の番号は `default` とする。地表には表面の登録簿（`Scene/SurfaceTypes.h` の `SurfaceRegistry`）の名前を使い、ASCII の大文字小文字を区別しない。この照会に `SurfaceTagComponent` の新設や物理の公開型への欄の追加は要らない。
+歩様の識別子は `locomotion.v1` の歩様の番号（現在は名前のない 0..3）である。`locomotion.v1` の形式を保ち、音のキーに使う名前は足音の JSON の `gait_names[GaitId]` から引く。範囲外の番号は `default` とする。地表には表面の登録簿（`Scene/SurfaceRegistry.h` の `SurfaceRegistry`）の名前を使い、ASCII の大文字小文字を区別しない。この照会に `SurfaceTagComponent` の新設や物理の公開型への欄の追加は要らない。
 
 ### 再読込と 1 フレームの更新
 

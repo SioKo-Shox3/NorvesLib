@@ -13200,3 +13200,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 足音の流れの文書と受入れの記録: 着地(直し 0 回)
 - U2 足音の JSON の解析と検査: 着地(直し 0 回)
 - U3 足音の仕組みの実装: 着地(直し 0 回)
+- U4 モジュールへの組み込みと最終のビルド: 着地(直し 0 回)
