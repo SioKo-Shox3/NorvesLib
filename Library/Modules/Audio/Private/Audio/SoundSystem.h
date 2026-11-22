@@ -37,6 +37,8 @@ namespace NorvesLib::Modules::Audio::Private
         AudioResult RegisterDefinition(SoundDefinition definition);
         /** 登録済みの定義を引く。無ければ nullptr。GameThread 専用。 */
         [[nodiscard]] const SoundDefinition* FindDefinition(SoundId id) const;
+        /** 登録済みの定義の集合が変わるたびに増える版。足音が候補を作り直す時期を知るのに使う。GameThread 専用。 */
+        [[nodiscard]] uint64_t GetDefinitionVersion() const;
         AudioResult UnregisterDefinition(SoundId id);
         AudioResult LoadBank(const Core::Asset::AssetSystem& assets,
                              Core::Container::AnsiStringView bankLogicalPath, SoundBankLoadReport& outReport) override;
@@ -179,6 +181,7 @@ namespace NorvesLib::Modules::Audio::Private
         Random::Generator m_Generator;
         SoundSystemConfig m_Config;
         Core::Container::UnorderedMap<SoundId, SoundDefinition, SoundId::Hasher> m_Definitions;
+        uint64_t m_DefinitionVersion = 0;
         Core::Container::UnorderedMap<SoundId, DefinitionState, SoundId::Hasher> m_DefinitionStates;
         Core::Container::VariableArray<Instance> m_Instances;
         Core::Container::UnorderedMap<Core::Identity, Core::Container::VariableArray<SoundId>, Core::Identity::Hasher> m_Banks;

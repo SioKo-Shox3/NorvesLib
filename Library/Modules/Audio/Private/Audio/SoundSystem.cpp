@@ -195,6 +195,7 @@ namespace NorvesLib::Modules::Audio::Private
         }
         const SoundId id = definition.Id;
         m_Definitions.emplace(id, std::move(definition));
+        ++m_DefinitionVersion;
         m_DefinitionStates.emplace(id, DefinitionState{});
         return AudioResult::Success;
     }
@@ -203,6 +204,11 @@ namespace NorvesLib::Modules::Audio::Private
     {
         const auto found = m_Definitions.find(id);
         return found != m_Definitions.end() ? &found->second : nullptr;
+    }
+
+    uint64_t SoundSystem::GetDefinitionVersion() const
+    {
+        return m_DefinitionVersion;
     }
 
     AudioResult SoundSystem::UnregisterDefinition(SoundId id)
@@ -235,6 +241,7 @@ namespace NorvesLib::Modules::Audio::Private
             }
         }
         m_Definitions.erase(definition);
+        ++m_DefinitionVersion;
         m_DefinitionStates.erase(id);
         return AudioResult::Success;
     }
@@ -1257,6 +1264,7 @@ namespace NorvesLib::Modules::Audio::Private
         }
         m_Banks.clear();
         m_Definitions.clear();
+        ++m_DefinitionVersion;
         m_DefinitionStates.clear();
         return AudioResult::Success;
     }

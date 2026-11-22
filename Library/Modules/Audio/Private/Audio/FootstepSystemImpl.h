@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Audio/FootstepDefinition.h"
+#include "Container/PointerTypes.h"
 #include "Container/UnorderedSet.h"
 #include "Random/Random.h"
 
@@ -16,7 +17,7 @@ namespace NorvesLib::Modules::Audio::Private
         explicit FootstepSystemImpl(Random::Generator generator);
         /** 鳴らす先と定義の引き先を借りる。nullptr で外す。 */
         void SetSoundSystem(SoundSystem* soundSystem);
-        /** 保留の定義があれば有効へ移し、袋を作り直す。 */
+        /** 保留の足音定義を適用し、音の定義に変更があれば候補を作り直す。 */
         void Update(float deltaSeconds);
 
         AudioResult Reload(Core::Container::Span<const uint8_t> jsonBytes, FootstepReloadReport& outReport) override;
@@ -31,21 +32,26 @@ namespace NorvesLib::Modules::Audio::Private
             Core::Container::VariableArray<size_t> Order;
             size_t Cursor = 0;
             size_t Last = SIZE_MAX;
+            uint32_t Refusals = 0; ///< 読み位置の候補が続けて再生できなかった回数。
 
-            void Reset(size_t count);
-            size_t Draw(Random::Generator& generator);
+            void Reset(size_t count, size_t last);
+            [[nodiscard]] size_t Peek(Random::Generator& generator);
+            void Commit();
+            void Refuse(Random::Generator& generator);
         };
 
         struct ClipCandidate
         {
             SoundId Sound;
-            uint32_t ClipIndex = UINT32_MAX; ///< 定義が未登録なら再生時に選ぶ。
+            uint32_t ClipIndex;
         };
 
         struct Layer
         {
             Core::Container::VariableArray<ClipCandidate> Candidates;
             Bag Draws;
+            Core::Container::TSharedPtr<AudioClipResource> LastPlayed; ///< 候補を作り直すときに照合する、直前に再生できた実クリップ。
+            bool bHasSources = false; ///< 足音の定義がこの層に音を一つ以上挙げている。
         };
 
         struct EntryLayers
@@ -54,7 +60,10 @@ namespace NorvesLib::Modules::Audio::Private
             Layer Wet;
         };
 
-        [[nodiscard]] Layer BuildLayer(const Core::Container::VariableArray<SoundId>& sounds) const;
+        [[nodiscard]] Layer BuildLayer(const Core::Container::VariableArray<SoundId>& sounds,
+                                       Core::Container::TSharedPtr<AudioClipResource> lastPlayed) const;
+        void ApplyPending();
+        void RefreshCandidates();
         [[nodiscard]] FootstepSoundInfo FindSound(SoundId id) const override;
         [[nodiscard]] uint32_t ResolveEntry(Core::Container::StringView gait, Core::Container::StringView surface) const;
         void RecordUnresolved(Core::Container::StringView gait, Core::Container::StringView surface);
@@ -66,6 +75,8 @@ namespace NorvesLib::Modules::Audio::Private
         FootstepDefinition m_Pending;
         bool m_bHasActive = false;
         bool m_bHasPending = false;
+        uint64_t m_CandidateVersion = 0;
+        bool m_bCandidatesDirty = true;
         Core::Container::VariableArray<EntryLayers> m_EntryLayers;
         Layer m_Splash;
         Core::Container::UnorderedSet<uint64_t> m_WarnedKeys;
