@@ -64,7 +64,7 @@ namespace NorvesLib::Modules::Audio::Private
         Core::Container::UnorderedMap<uint64_t, uint32_t> EntryIndexByHash; ///< 小文字のキーの IdentityHash から項目の添字を引く表。
     };
 
-    /// 小文字の footstep.<gait>.<surface> をスタックの 64 バイトに組み、IdentityPool に登録せずハッシュを返す。収まらなければ false。
+    /// 登録と検索に使う小文字の footstep.<gait>.<surface> の IdentityHash を、文字列を連結せずに求める。常に true を返す。
     [[nodiscard]] bool ComputeFootstepKeyHash(Core::Container::StringView gait, Core::Container::StringView surface, uint64_t& outHash);
 
     /// 検査に通れば定義を置き換える。誤りはすべて報告に集め、以前の定義を保って false を返す。
