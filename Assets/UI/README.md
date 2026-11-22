@@ -2,11 +2,12 @@
 
 ## 図形アトラス
 
-`ui_atlas.png` は、`Scripts/UI/make_ui_atlas.py` が外部素材を使わずに描いた中立色の図形をまとめた画像です。透明な画素を含めて RGB は白で、アルファは図形が画素を覆う割合を表します。表示色は UI の板に指定する線形色の Tint で付けます。
+`ui_atlas.png` は、このリポジトリの `Scripts/UI/make_ui_atlas.py` が Pillow 13.0.0 で描いた中立色の図形をまとめた画像です。透明な画素を含めて RGB は白で、アルファは図形が画素を覆う割合を表します。表示色は UI の板に指定する線形色の Tint で付けます。
 
-リポジトリのルートで次のコマンドを実行すると、画像と領域表を再生成できます。
+Pillow のインストール後、リポジトリのルートで画像と領域表を再生成できます。
 
 ```sh
+python -m pip install --user Pillow
 python Scripts/UI/make_ui_atlas.py
 ```
 
