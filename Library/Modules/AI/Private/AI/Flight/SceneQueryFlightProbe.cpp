@@ -1,4 +1,4 @@
-﻿// 静的な障害物を球で掃引し、離れていく接触で結果が埋まれば上限を広げて進路を確かめる。
+﻿// 静的な障害物を球で掃引し、離れていく接触で結果が埋まれば上限を広げて進路を確かめ、照会が成立しない歩は失敗として返す。
 #include "AI/Flight/SceneQueryFlightProbe.h"
 
 #include "Scene/SceneQuery.h"
@@ -17,9 +17,11 @@ namespace NorvesLib::Modules::AI::Flight
                                                           FlightProbeHit& outHit) const
     {
         using namespace Core::Scene;
+        // 照会先が無い場合や、照会先が未対応（Unavailable）または準備前で答えられない場合は、進路を確かめられないので失敗にする。
+        // 物理の照会先が無い構成では、飛ぶ個体は動かない。
         if (!m_SceneQuery)
         {
-            return EFlightProbeResult::NoHit;
+            return EFlightProbeResult::Failed;
         }
         PhysicsQueryDesc query{};
         query.Kind = EPhysicsQueryKind::SweepSphere;
@@ -37,14 +39,6 @@ namespace NorvesLib::Modules::AI::Flight
             if (result == EPhysicsSceneQueryResult::NoHit)
             {
                 return EFlightProbeResult::NoHit;
-            }
-            if (result == EPhysicsSceneQueryResult::Unavailable)
-            {
-                // 照会先が未接続なら物理は無い。接続済みなら進路を確認できなかった。
-                uint64_t sequence{};
-                return m_SceneQuery->GetPublishedSnapshotSequence(sequence) == EPhysicsSceneQueryResult::Unavailable
-                    ? EFlightProbeResult::NoHit
-                    : EFlightProbeResult::Failed;
             }
             if (result != EPhysicsSceneQueryResult::Success)
             {
