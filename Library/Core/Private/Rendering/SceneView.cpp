@@ -1684,7 +1684,7 @@ namespace NorvesLib::Core::Rendering
         m_RenderExtensions.ReinsertAll();
 
         NORVES_LOG_INFO("SceneView",
-                        "Deferred pipeline: ShadowMap -> GBuffer -> SSAO -> Lighting -> SSR -> Volumetrics -> Forward(Transparent) -> TemporalAA(optional) -> AutoExposure -> Bloom -> ToneMapping -> Vignette -> FXAA -> Upscale -> DebugDraw -> Letterbox");
+                        "遅延の経路: ShadowMap -> GBuffer -> SSAO -> Lighting -> SSR -> Volumetrics -> Forward(Transparent) -> TemporalAA(optional) -> AutoExposure -> Bloom -> ToneMapping -> Vignette -> FXAA -> Upscale -> DebugDraw -> Letterbox");
     }
 
     void SceneView::SetupPathTracingPipeline(uint32_t samplesPerFrame,

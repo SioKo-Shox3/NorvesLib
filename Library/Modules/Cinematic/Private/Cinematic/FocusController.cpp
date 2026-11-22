@@ -153,23 +153,34 @@ namespace NorvesLib::Modules::Cinematic
     float FocusController::Update(const FocusSettings& settings, const FocusContext& context,
                                   const Core::Rendering::CameraProxy& camera, float unscaledDeltaSeconds)
     {
-        if (!std::isfinite(unscaledDeltaSeconds) || unscaledDeltaSeconds <= 0.0f)
-        {
-            return GetCurrentDistance();
-        }
         if (settings.Mode == FocusMode::Manual &&
             std::isfinite(settings.ManualDistance) && settings.ManualDistance <= 0.0f)
         {
             Reset();
             return 0.0f;
         }
-        if (!std::isfinite(settings.SmoothTimeSeconds) || !std::isfinite(settings.RackDurationSeconds))
-        {
-            return GetCurrentDistance();
-        }
 
         const float minimum = MinimumDistance(camera);
         const bool bValidLens = std::isfinite(minimum) && minimum > 0.0f;
+        if (!std::isfinite(unscaledDeltaSeconds) || unscaledDeltaSeconds <= 0.0f ||
+            !std::isfinite(settings.SmoothTimeSeconds) || !std::isfinite(settings.RackDurationSeconds))
+        {
+            if (bValidLens)
+            {
+                const double maxDiopters = 1.0 / minimum;
+                if (m_CurrentDiopters > maxDiopters)
+                {
+                    m_CurrentDiopters = maxDiopters;
+                    m_Velocity = 0.0;
+                }
+                if (m_TargetDistance > 0.0f && m_TargetDistance < minimum)
+                {
+                    m_TargetDistance = minimum;
+                }
+            }
+            return GetCurrentDistance();
+        }
+
         TargetIdentity identity;
         float distance = 0.0f;
         if (bValidLens && ResolveDistance(settings, context, camera, identity, distance))
