@@ -13255,3 +13255,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G15-GR68-UI-CHECK（記録のたびのパイプラインの作成の費用、UI の縁の画素の確かめ）。
 - U1 UI の atlas と HUD の方針の資産、生成スクリプト: 着地(直し 0 回)
 - U2 UI の基礎の型・色・倍率と、UI の全ファイルの CMake の列挙・骨組み: 着地(直し 0 回)
+- U3 UiDrawList(板の生成・層と順序・クリップ・グループの alpha): 着地(直し 0 回)
