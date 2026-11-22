@@ -3,6 +3,7 @@
 
 #include "Audio/AudioListenerComponent.h"
 #include "Audio/AudioListenerResolver.h"
+#include "Audio/AudioMixerDomain.h"
 #include "Audio/AudioOcclusionUpdater.h"
 #include "Audio/AudioSpatialHost.h"
 #include "Audio/FootstepSystemImpl.h"
@@ -76,16 +77,18 @@ namespace NorvesLib::Modules::Audio::Private
         public:
             explicit AudioServiceModule(Core::Container::TUniquePtr<IAudioService> service,
                                         const AudioModuleOptions& options, bool bBackendCreateFailed)
-                : m_Service(std::move(service)), m_Options(options)
+                : m_Service(std::move(service)), m_Mixer(Core::Container::MakeUnique<AudioMixerDomain>()), m_Options(options)
             {
                 m_FootstepSystem = Core::Container::MakeUnique<FootstepSystemImpl>(Random::Generator{});
                 if (bBackendCreateFailed)
                 {
                     SetFallbackStatus("backend_create_failed");
                 }
+                m_Mixer->BindService(m_Service.get());
                 if (m_Service)
                 {
                     m_SoundSystem = Core::Container::MakeUnique<SoundSystem>(*m_Service, Random::Generator{});
+                    m_SoundSystem->BindMixer(m_Mixer.get());
                     m_FootstepSystem->SetSoundSystem(m_SoundSystem.get());
                     m_SoundSystem->SetAudioOcclusion(GetAudioServiceOcclusion(*m_Service));
                 }
@@ -125,15 +128,17 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return false;
                 }
-                AudioResult result = m_Service->Initialize();
+                bool bServiceInitialized = false;
+                AudioResult result = InitializeServiceAndBuses(bServiceInitialized);
                 if (result != AudioResult::Success && m_Options.bAllowNullBackendFallback &&
                     m_BackendStatus.Kind != AudioBackendKind::Null)
                 {
-                    const char* reason = GetFailureReason(result);
+                    const char* reason = bServiceInitialized ? "bus_setup_failed" : GetFailureReason(result);
                     // SoundSystem の参照先を破棄する前に、参照する側を終了して外す。
                     m_FootstepSystem->SetSoundSystem(nullptr);
                     m_SoundSystem->Shutdown();
                     m_SoundSystem.reset();
+                    m_Mixer->BindService(nullptr);
                     m_Service->Shutdown();
                     m_Service = CreateAudioServiceForBackend(Core::Container::MakeUnique<NullAudioBackend>());
                     if (m_Engine)
@@ -141,9 +146,10 @@ namespace NorvesLib::Modules::Audio::Private
                         SetAudioServiceAcousticsEvaluator(*m_Service, &m_Engine->GetAcoustics());
                     }
                     m_SoundSystem = Core::Container::MakeUnique<SoundSystem>(*m_Service, Random::Generator{});
+                    m_SoundSystem->BindMixer(m_Mixer.get());
                     m_FootstepSystem->SetSoundSystem(m_SoundSystem.get());
                     m_SoundSystem->SetAudioOcclusion(GetAudioServiceOcclusion(*m_Service));
-                    result = m_Service->Initialize();
+                    result = InitializeServiceAndBuses(bServiceInitialized);
                     if (result == AudioResult::Success)
                     {
                         SetFallbackStatus(reason);
@@ -151,6 +157,11 @@ namespace NorvesLib::Modules::Audio::Private
                 }
                 if (result != AudioResult::Success)
                 {
+                    if (bServiceInitialized)
+                    {
+                        m_Mixer->BindService(nullptr);
+                        m_Service->Shutdown();
+                    }
                     return false;
                 }
                 m_bInitialized = true;
@@ -202,6 +213,7 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     m_SoundSystem->Shutdown();
                     m_SoundSystem->SetAudioOcclusion(nullptr);
+                    m_Mixer->Shutdown();
                     m_Service->Shutdown();
                 }
             }
@@ -249,6 +261,11 @@ namespace NorvesLib::Modules::Audio::Private
                 return *m_SoundSystem;
             }
 
+            IAudioMixer& GetMixer() override
+            {
+                return *m_Mixer;
+            }
+
             IAudioOcclusion* GetAudioOcclusion() override
             {
                 return m_Service ? GetAudioServiceOcclusion(*m_Service) : nullptr;
@@ -265,6 +282,23 @@ namespace NorvesLib::Modules::Audio::Private
             }
 
         private:
+            AudioResult InitializeServiceAndBuses(bool& bServiceInitialized)
+            {
+                AudioResult result = m_Service->Initialize();
+                bServiceInitialized = result == AudioResult::Success;
+                if (!bServiceInitialized)
+                {
+                    return result;
+                }
+                m_Mixer->BindService(m_Service.get());
+                result = m_Mixer->ReapplyBackendState();
+                if (result != AudioResult::Success)
+                {
+                    LOG_WARNING("AUDIO_MIXER bus_setup=failed result=%d", static_cast<int>(result));
+                }
+                return result;
+            }
+
             void SetFallbackStatus(const char* reason)
             {
                 m_BackendStatus.Kind = AudioBackendKind::Null;
@@ -274,6 +308,7 @@ namespace NorvesLib::Modules::Audio::Private
             }
 
             Core::Container::TUniquePtr<IAudioService> m_Service;
+            Core::Container::TUniquePtr<AudioMixerDomain> m_Mixer;
             Core::Container::TUniquePtr<SoundSystem> m_SoundSystem;
             Core::Container::TUniquePtr<FootstepSystemImpl> m_FootstepSystem;
             Core::Engine::Engine* m_Engine = nullptr;
