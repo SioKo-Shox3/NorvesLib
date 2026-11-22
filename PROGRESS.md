@@ -13137,3 +13137,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が後で見ること: done-when (3) の試験（1 万回の生成・破棄でカウンタが 0 に戻ること、物理との整合）と起動の台本 `Scripts/Test-AINav.ps1` は決まりにより外した。カウンタの漏れや塞ぎの取りこぼしは試験で裏付けていないので、`Game.exe --ai-nav-smoke` などの遊びで見えない壁や壁擦りとして出ないかを見る。
 - Next: 場面の起動の確かめ（G13-GR22-AI-SMOKE-CHECK）、地形からのベイク（G13-GR21-NVNAV-COOK）、タイルの出し入れ（G13-GR21-NAV-STREAMING）。
 - Notes: 既知の限界（扱っていない）: 経路が古くなった歩で `SteeringSystem::FollowPath` が 1 固定歩だけ速度 0 を返す。足跡の判定がセル中心なので OBB の角を斜めにかすめるセルが落ちうる。押印が毎歩変わり続けると後ろの経路の要求が待たされうる。押印が無いまま動く障害物（高さの帯の外を動く箱など）は毎歩塗り直す（押印が空なので版は進まない）。0.25 s・0.5 セルなどのしきい値は未計測の仮の値。
+- U1 リバーブの公開型と補間の純関数、AudioVoiceDesc のリバーブの送りの欄: 着地(直し 0 回)
