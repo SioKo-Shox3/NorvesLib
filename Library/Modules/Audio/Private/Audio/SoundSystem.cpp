@@ -260,6 +260,17 @@ namespace NorvesLib::Modules::Audio::Private
         return Play(id, position, false, params, outHandle);
     }
 
+    AudioResult SoundSystem::PlayAtClip(SoundId id, uint32_t clipIndex, const Math::Vector3& position,
+                                        const SoundPlayParams& params, SoundInstanceHandle& outHandle)
+    {
+        if (!IsOwnerThread() || m_bShutdown)
+        {
+            outHandle = {};
+            return AudioResult::InvalidState;
+        }
+        return Play(id, position, false, params, outHandle, clipIndex);
+    }
+
     AudioResult SoundSystem::CheckPlayAdmission(const SoundDefinition& definition, Instance& candidate, uint32_t& outStealIndex)
     {
         outStealIndex = SoundInstanceHandle::InvalidIndex;
@@ -405,12 +416,16 @@ namespace NorvesLib::Modules::Audio::Private
         state.RecentPlayCount = std::min(state.RecentPlayCount + 1, DefinitionState::RecentPlayCapacity);
     }
 
-    Core::Container::TSharedPtr<AudioClipResource> SoundSystem::SelectClip(const SoundDefinition& definition)
+    Core::Container::TSharedPtr<AudioClipResource> SoundSystem::SelectClip(const SoundDefinition& definition, uint32_t forcedClipIndex)
     {
         DefinitionState& state = m_DefinitionStates.at(definition.Id);
         const uint32_t count = static_cast<uint32_t>(definition.Clips.size());
         uint32_t selected = 0;
-        if (count > 1)
+        if (forcedClipIndex < count)
+        {
+            selected = forcedClipIndex;
+        }
+        else if (count > 1)
         {
             const bool bHasPrevious = state.LastClipIndex < count;
             selected = static_cast<uint32_t>(m_Generator.GetInt(0,
@@ -425,7 +440,7 @@ namespace NorvesLib::Modules::Audio::Private
     }
 
     AudioResult SoundSystem::Play(SoundId id, const Math::Vector3& position, bool bGlobal,
-                                  const SoundPlayParams& params, SoundInstanceHandle& outHandle)
+                                  const SoundPlayParams& params, SoundInstanceHandle& outHandle, uint32_t forcedClipIndex)
     {
         outHandle = {};
         const auto found = m_Definitions.find(id);
@@ -480,7 +495,7 @@ namespace NorvesLib::Modules::Audio::Private
         {
             instance.MaxFrequencyRatio = std::exp2(instance.VoiceDesc.MaxPitchSemitones / 12.0f);
             // 再生できない 3D 音源のために既存のボイスを奪わない。
-            instance.Clip = SelectClip(definition);
+            instance.Clip = SelectClip(definition, forcedClipIndex);
             if (!instance.Clip || !instance.Clip->IsValid() ||
                 !IsPlayableVoiceDesc(instance.Clip->GetFrameCount(), instance.Clip->GetPcmBlob().GetSize(), instance.VoiceDesc))
             {
@@ -510,7 +525,7 @@ namespace NorvesLib::Modules::Audio::Private
 
         if (!instance.bSpatial)
         {
-            instance.Clip = SelectClip(definition);
+            instance.Clip = SelectClip(definition, forcedClipIndex);
         }
         if (instance.Clip)
         {
