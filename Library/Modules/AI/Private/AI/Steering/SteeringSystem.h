@@ -62,6 +62,8 @@ namespace NorvesLib::Modules::AI
             // Kinematic であることを確認した剛体。
             Core::Scene::BodyHandle KinematicBody;
 #if NORVES_ENABLE_LOGGING
+            uint32_t ConsecutiveFlightWaitSteps = 0;
+            bool bWarnedFlightWait = false;
             bool bWarnedCharacterBody = false;
 #endif
             Math::Vector3 PerchPosition;

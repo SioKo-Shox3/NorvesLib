@@ -10,7 +10,6 @@
 #include "Object/Entity.h"
 #include "Object/World.h"
 #include "Physics/CharacterBodyComponent.h"
-#include "Physics/ColliderComponent.h"
 #include "Physics/RigidBodyComponent.h"
 
 #include <algorithm>
@@ -213,6 +212,8 @@ namespace NorvesLib::Modules::AI
             record = AgentRecord{.Agent = agent, .Revision = request.Revision, .bFlying = flying, .Flight = flight,
                                  .KinematicBody = flying ? record.KinematicBody : Core::Scene::BodyHandle{},
 #if NORVES_ENABLE_LOGGING
+                                 .ConsecutiveFlightWaitSteps = record.ConsecutiveFlightWaitSteps,
+                                 .bWarnedFlightWait = record.bWarnedFlightWait,
                                  .bWarnedCharacterBody = record.bWarnedCharacterBody,
 #endif
             };
@@ -558,17 +559,27 @@ namespace NorvesLib::Modules::AI
             state.Position = transform.position;
         }
 
-        // 当たりのある剛体は、物理がこの歩の開始位置を控えたときだけ動かす。
-        const auto* collider = owner.GetComponent<Physics::ColliderComponent>();
-        if (hasBody && body->IsActive() && collider && collider->IsActive() && !collider->IsPendingDestroy()
-            && collider->GetColliderHandle().IsValid() && !body->HasStepStartPosition())
+        // 登録済みの剛体は、物理がこの歩の開始位置を控えたときだけ動かす。
+        if (body && body->GetBodyHandle().IsValid() && !body->HasStepStartPosition())
         {
+#if NORVES_ENABLE_LOGGING
+            ++record.ConsecutiveFlightWaitSteps;
+            if (record.ConsecutiveFlightWaitSteps == 3 && !record.bWarnedFlightWait)
+            {
+                NORVES_LOG_WARNING("AI", "物理が飛行個体の剛体の開始位置を3歩続けて記録できず、飛行を止めて待っています。"
+                                         "コライダーの有無と有効状態、形状が未設定または高さ場かどうか、剛体の有効状態を確認してください。");
+                record.bWarnedFlightWait = true;
+            }
+#endif
             owner.SetWorldTransform(transform);
             agent.SetSteeringVelocity({});
             agent.SetFlightStatus(static_cast<ESteeringFlightMode>(state.Mode), state.Bank);
             return;
         }
 
+#if NORVES_ENABLE_LOGGING
+        record.ConsecutiveFlightWaitSteps = 0;
+#endif
         Flight::FlightCommand command;
         command.FlockVelocity = record.FlockVelocity;
         switch (agent.GetRequest().Kind)
