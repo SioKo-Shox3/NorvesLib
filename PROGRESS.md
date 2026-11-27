@@ -13202,3 +13202,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
 - Notes: 要起票: 被写界深度の Wide で奇数の羽根の近景のぼけの向きを PT に合わせて反転する
 - U11 3 周目の差し戻しの直し: Wide のフレーム内の準備の失敗で全探索へ切り替えず、入力の色をそのまま写す: 着地(直し 0 回)
+
+## G14-GR62-DOF-WIDE 3 周目の差し戻しの直しと仕上げ（2026-11-27、run 20261127-200643・反復 1）
+- Done: 作業ブランチの `TASKS.md` の完了条件・確かめ・範囲を、統合ブランチで判断役が決めた版（Reference の byte 一致は SceneColor が既定の R16G16B16A16_FLOAT のとき、試験の条件を外し Game のビルドで確かめる、SceneProxy.h を範囲に入れる）にそろえた。被写界深度の Wide を選んだフレーム（品質 Wide かつ `m_bWideAvailable`）で、中間の画像の寸法が合わない・定数・記述子セット・フレームバッファを用意できないときは、全探索へ切り替えず、入力の色を `CopyTexture`（できなければ Resample）でそのまま出力へ写すようにした（`FrameDraw::DrawDepthOfField` が `Drawn`・`NotDrawn`・`WideFailed` を返し、`Execute` が結果ごとに写し方を選ぶ）。
+- 採った判断: Reference（半径 16 画素の円板の全探索）を描くのは、品質が Reference のときと、Wide のシェーダー・パイプラインを作れないとき（`m_bWideAvailable` が false）だけ。前の節（2 周目）の「そのフレームの定数・記述子セット・フレームバッファを用意できないときも Reference へ切り替わる」はこの直しで無くなった。Wide の中間の画像は描画グラフの一時資源で、その確保に失敗したときはグラフがフレームごと記録を止める（ほかのパスと同じ）。`DepthOfFieldPass.h` のクラスのコメントを同じ条件に直した。Wide の準備の失敗で写したときは、Debug と RelWithDebInfo で 1 回だけ警告のログを出す。
+- 証拠: `.harness/runs/20261127-200643/verify-G14-GR62-DOF-WIDE-U11.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit 0 で SceneView.cpp を再コンパイルして Game.exe まで生成、DOF のシェーダー 6 本の glslc が OK・exit 0、全探索のシェーダーは変更前（61f44404^）と一致、変わったファイルは DepthOfFieldPass.inl・DepthOfFieldPass.h の 2 つ、numstat の 2 通りが一致）。
+- 既知の限界: Reference の byte 一致は SceneColor が既定の R16G16B16A16_FLOAT のときだけ（出力は R16G16B16A16_FLOAT 固定。ほかの形式は今どこからも設定されない）。Wide の準備の失敗のフレームはぼけの無い入力の色になる。試験は作らない・回さない決まり。撮影・GPU の計測の確かめは回さない決まり。
+- 人が見るときの見どころ: DogMovementSmoke（ピントを入れる唯一の場面。ランチャーには載らない）で、犬を追うカメラの前ボケ・後ボケ。ほかのシーンは FocusDistance=0 で被写界深度が働かず、見た目は変わらない。
+- Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
