@@ -13208,3 +13208,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 試験: 試験は作らない決まりで、足していない。ctest は回していない。
 - 人が見るときの見どころ: ショットを出す呼び手はまだ無いので、ランチャー・Rendering3DTest（天球・地面・球・岩）・DogMovementSmoke の見た目と動きは変わらない。開発ビルドで各シーンを出入りするあいだ、ログに `CINEMATIC_DIRECTOR external_set_main_camera=1` が出ないこと。
 - Next: ランナーの評価者の反証（危険地帯）。G14-GR62-SCENES-CHECK。
+- U14 CameraDirector.h に CutSerial の通し番号の決まりと 3 つの境を日本語のコメントで書く(U13 の切り直し。Codex の起動の失敗): 着地(直し 0 回)

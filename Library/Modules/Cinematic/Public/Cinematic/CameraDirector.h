@@ -26,6 +26,9 @@ namespace NorvesLib::Modules::Cinematic
     };
 
     /// GameThread 専用。最後に押されたショットを評価し、フレームのカメラを確定する。
+    /// ゲームカメラをそのまま出力するときも、CutSerial だけは入力とのビット一致の例外で、Director の通し番号を書く。
+    /// Cut()、時間 0 の PushShot / ReleaseShot によるショットの切り替え、取り込んだ入力の CutSerial が前回と異なる場合に、それぞれ 1 増える。
+    /// 描画側が見るのは前フレームからの変化だけなので、出力の番号は入力の値と一致しなくてもよい。
     class CameraDirector
     {
     public:
@@ -42,12 +45,16 @@ namespace NorvesLib::Modules::Cinematic
         /// ショットの時刻とピントの履歴を保ったまま設定を差し替える。
         bool UpdateShot(ShotHandle handle, const CameraShotState& state);
         bool ReleaseShot(ShotHandle handle, const BlendSpec& blendOut);
-        /// 最初の入力を取り込む前のカットは、最初の入力の値に足す。
+        /// Director の初出力にゲームカメラの入力があれば、最初の入力の CutSerial にそれまでの Cut() とショットのカットの回数を足して始める。
+        /// 例えば初回に 7 を提出し、同じフレームで Cut() を 1 回呼んで Commit すると 8 を出力する。
         void Cut();
         void SetFocusContext(const FocusContext& context) { m_FocusContext = context; }
 
         /// フレームの最後に一度呼ぶ。入力も遷移もないフレームでは描画側のカメラを保つ。
-        /// CutSerial は Director の通し番号。カットや入力番号の飛びがあると、素通しでも入力番号と異なることがある。
+        /// 同じフレームに SubmitGameCamera を複数回呼んだ場合は最後の提出だけを取り込み、上書きされた提出は数えない。
+        /// SubmitGameCameraImmediate で即時に書いた入力はその時点で取り込み、同じ入力を Commit で二度数えない。
+        /// ゲームカメラの提出前にショットだけで初出力するときは、0 にそれまでの Cut() とショットのカットの回数を足して始める。
+        /// 後から来た最初の入力は通し番号を変えず、その CutSerial を以後の入力の変化を見る基準にする。
         void Commit(float unscaledDeltaSeconds, Core::Rendering::RenderWorld& renderWorld);
         void Reset();
 
