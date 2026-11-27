@@ -13047,3 +13047,13 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 試験: 試験は作らない決まりで、足していない。ctest は回していない。
 - Next: ランナーの評価者の反証（危険地帯）。G14-GR62-SCENES-CHECK。
 - U14 CameraDirector.h に CutSerial の通し番号の決まりと 3 つの境を日本語のコメントで書く(U13 の切り直し。Codex の起動の失敗): 着地(直し 0 回)
+## G14-GR62-DIRECTOR 判断役の決定に合わせた CutSerial の決まりの明記（2026-11-27、run 20261127-200644 の反復 1）
+- Done: 判断役の決定（`blocked/resolved/G14-GR62-DIRECTOR-20261122-163430.md`）の 3 つの境が、今の `CameraDirector.cpp` と合っていることを確かめた。境(1) 最初の入力より前で Director がまだ書いていない間の `Cut()`・ショットの cut は最初の入力の値に足す（`Cut()` が保留数に積み、`ConsumeInputCutSerial` が `input + 保留数` で始める）。境(2) ゲームカメラが一度も出ないうちにショットだけで書くときは 0＋保留数で始め、後から来た最初の入力では始め直さずに以後の変化の基準にだけ使う。境(3) 1 フレームに複数回の提出は Commit の時点の最後の 1 つだけを数え、即時の提出で書いた入力は Commit で 2 度数えない。コードは変えず、`CameraDirector.h` の公開の説明に、出力の `CutSerial` の通し番号の決まりとこの 3 つの境を日本語のコメントで書いた。
+- 証拠: 単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` がエラー 0・`EXIT=0`（`CameraDirector.cpp`・`GameApplicationHandler.cpp`・両モードのソースが再コンパイルされ、`Game.vcxproj -> ...\Game\Debug\Game.exe` まで生成。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致）。
+- 採った判断: 判断役が書き直した完了条件 (2) の「CutSerial の境」の 3 項目は `TASKS.md` の項目に入っていなかった（ワーカーが書き換えてよいのは `status:` だけ）。そのため、同じ文を `CameraDirector.h` のコメントに仕様として置いた。codex の 2 つの反例の期待値（どちらも 8）は採らず、判断役の決定どおり今の実装を正とした。
+- 試験: 試験は作らない決まりで、足していない。ctest は回していない。
+- Next: ランナーの評価者の反証（危険地帯）。G14-GR62-SCENES-CHECK。
+- Notes:
+  - 要起票: ショットを重み 1 で出している間に入力の CutSerial が変わっても、出力の CutSerial を増やさない（今はショットの描画の履歴が切れる）
+  - 要起票: Letterbox.frag の centerUV の半画素の補正は gl_FragCoord が最初から画素の中心なので要らない。消す
+  - 要起票: G14-GR66-GAMEMODE で、カットシーンの GameMode の Leave のときに CameraDirector::Reset を呼ぶ（ショットを残したまま抜けると保持した値を書き続けるため）
