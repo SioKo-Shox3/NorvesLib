@@ -13053,3 +13053,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/runs/20261127-200643/verify-G14-GR62-DOF-WIDE-U11.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit 0 で SceneView.cpp を再コンパイルして Game.exe まで生成、DOF のシェーダー 6 本の glslc が OK・exit 0、全探索のシェーダーは変更前（61f44404^）と一致、変わったファイルは DepthOfFieldPass.inl・DepthOfFieldPass.h の 2 つ、numstat の 2 通りが一致）。
 - 既知の限界: Reference の byte 一致は SceneColor が既定の R16G16B16A16_FLOAT のときだけ（出力は R16G16B16A16_FLOAT 固定。ほかの形式は今どこからも設定されない）。Wide の準備の失敗のフレームはぼけの無い入力の色になる。試験は作らない・回さない決まり。撮影・GPU の計測の確かめは回さない決まり。
 - Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
+- U12 4 周目の差し戻しの直し: 線形サンプラーの失敗で全探索へ切り替えず、描けないときは品質によらず CopyTexture を先に試す: 着地(直し 0 回)

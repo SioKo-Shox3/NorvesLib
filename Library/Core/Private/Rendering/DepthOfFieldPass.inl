@@ -208,6 +208,14 @@ namespace NorvesLib::Core::Rendering
         try
         {
             m_LinearSampler = CreateClampSampler(*m_Device, RHI::FilterMode::Linear);
+        }
+        catch (const std::exception&)
+        {
+            m_LinearSampler.reset();
+        }
+
+        try
+        {
             m_WideGatherDescriptorSetLayout = m_Device->GetOrCreateDescriptorSetLayout(CreatePassLayout({0u, 1u, 3u}));
             m_WideCompositeDescriptorSetLayout = m_Device->GetOrCreateDescriptorSetLayout(CreatePassLayout({0u, 1u, 3u, 4u}));
             const auto createStage = [&](WideStage& stage, const char* shaderName,
@@ -225,7 +233,7 @@ namespace NorvesLib::Core::Rendering
                         {DepthOfFieldOutputFormat, DepthOfFieldOutputFormat});
             m_CompositePipeline = createPipeline("DepthOfFieldComposite.frag", m_OutputRenderPass,
                                                  m_WideCompositeDescriptorSetLayout);
-            m_bWideAvailable = m_LinearSampler && m_CocStage.Pipeline && m_TileMaxStage.Pipeline &&
+            m_bWideAvailable = m_CocStage.Pipeline && m_TileMaxStage.Pipeline &&
                                m_GatherWideStage.Pipeline && m_CompositePipeline;
         }
         catch (const std::exception&)
@@ -234,7 +242,11 @@ namespace NorvesLib::Core::Rendering
         }
         if (!m_bWideAvailable)
         {
-            NORVES_LOG_WARNING("DepthOfFieldPass", "Wide の描画資源を作れないため Reference を使います");
+            NORVES_LOG_WARNING("DepthOfFieldPass", "Wide のシェーダーまたはパイプラインを作れないため Reference を使います");
+        }
+        else if (!m_LinearSampler)
+        {
+            NORVES_LOG_WARNING("DepthOfFieldPass", "Wide の線形サンプラーを作れないため、Wide では入力の色をそのまま出力へ写します");
         }
         return true;
     }
@@ -312,7 +324,7 @@ namespace NorvesLib::Core::Rendering
             return;
         }
         builder.ExportTexture(colorName, m_OutputHandle);
-        if (m_Quality == DepthOfFieldQuality::Wide && (!m_bInitialized || m_bWideAvailable))
+        if (m_Quality == DepthOfFieldQuality::Wide && (!m_bInitialized || (m_bWideAvailable && m_LinearSampler)))
         {
             const uint32_t halfWidth = HalfExtent(width);
             const uint32_t halfHeight = HalfExtent(height);
@@ -560,6 +572,10 @@ namespace NorvesLib::Core::Rendering
 
             if (Pass.m_Quality == DepthOfFieldQuality::Wide && Pass.m_bWideAvailable)
             {
+                if (!Pass.m_LinearSampler)
+                {
+                    return DrawOutcome::WideFailed;
+                }
                 if (!hasSize(Wide.HalfColor, halfWidth, halfHeight) || !hasSize(Wide.HalfCoc, halfWidth, halfHeight) ||
                     !hasSize(Wide.FullCoc, halfWidth, halfHeight) || !hasSize(Wide.TileMax, tileWidth, tileHeight) ||
                     !hasSize(Wide.NearLayer, halfWidth, halfHeight) || !hasSize(Wide.FarLayer, halfWidth, halfHeight))
@@ -640,34 +656,28 @@ namespace NorvesLib::Core::Rendering
         {
             return;
         }
-        // Wide のフレーム内準備に失敗したときは、定数を必要としない転送を先に試す。
-        if (outcome == DrawOutcome::WideFailed)
+        // 描けないときは品質によらず定数の要らない転送を先に試し、転送できず描画資源があるときだけ Resample で写す。
+        if (draw.CopyInputTexture())
         {
-            if (draw.CopyInputTexture() || draw.CopyInput())
-            {
 #if NORVES_ENABLE_LOGGING
+            if (outcome == DrawOutcome::WideFailed)
+            {
                 if (!m_bLoggedWideFrameFailure)
                 {
                     NORVES_LOG_WARNING("DepthOfFieldPass", "Wide の準備に失敗したため、このフレームは入力の色をそのまま出力へ写しました");
                     m_bLoggedWideFrameFailure = true;
                 }
-#endif
-                return;
             }
-        }
-        else if (canDraw && draw.CopyInput())
-        {
-            return;
-        }
-        else if (draw.CopyInputTexture())
-        {
-#if NORVES_ENABLE_LOGGING
-            if (!m_bLoggedTextureCopy)
+            else if (!m_bLoggedTextureCopy)
             {
                 NORVES_LOG_WARNING("DepthOfFieldPass", "被写界深度を描けないため入力の色をそのまま出力へ写しました");
                 m_bLoggedTextureCopy = true;
             }
 #endif
+            return;
+        }
+        if (canDraw && draw.CopyInput())
+        {
             return;
         }
 #if NORVES_ENABLE_LOGGING
