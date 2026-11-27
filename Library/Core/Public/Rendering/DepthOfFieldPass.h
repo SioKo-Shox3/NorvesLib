@@ -128,11 +128,12 @@ namespace NorvesLib::Core::Rendering
      * @brief 入力の色と深度からぼけを描き、入力の色と同じ名前で新しい SceneColor を後段に渡す。
      *
      * Wide はグラフから中間画像を借り、CoC の算出と縮小、タイル最大値、近景と遠景の収集、
-     * 全解像度での合成を順に行う。Wide のシェーダーやパイプラインを作れない場合（m_bWideAvailable が false）、
-     * またはそのフレームの定数・記述子セット・フレームバッファを用意できない場合は、
+     * 全解像度での合成を順に行う。Wide のシェーダーやパイプラインを作れない場合（m_bWideAvailable が false）にだけ、
      * Reference に切り替えて半径 16 画素の円板で全探索する。
-     * 中間画像はグラフの一時資源であり、確保に失敗すると他のパスと同じくフレーム全体の記録が止まるため、Reference は実行されない。
-     * 全探索も描けない場合は Resample で入力の色を写す。それも描けない場合は形式と寸法が一致し、
+     * Wide でそのフレームの定数・記述子セット・フレームバッファを用意できない場合や、中間画像がないか寸法が合わない場合は、
+     * 入力の色を CopyTexture でそのまま出力へ写す。転送できない場合は Resample で写す。
+     * 中間画像はグラフの一時資源であり、確保に失敗すると他のパスと同じくフレーム全体の記録が止まる。
+     * Reference で全探索を描けない場合は Resample で入力の色を写す。それも描けない場合は形式と寸法が一致し、
      * 入出力が転送に対応していれば CopyTexture で写す。ピンホールや検証表示では出力を宣言しない。
      */
     class DepthOfFieldPass : public IViewPass, public IRenderGraphPass
@@ -200,6 +201,7 @@ namespace NorvesLib::Core::Rendering
 #if NORVES_ENABLE_LOGGING
         bool m_bLoggedInitializationFailure = false;
         bool m_bLoggedTextureCopy = false;
+        bool m_bLoggedWideFrameFailure = false;
         bool m_bLoggedOutputFailure = false;
 #endif
 
