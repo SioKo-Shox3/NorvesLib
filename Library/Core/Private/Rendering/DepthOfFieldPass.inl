@@ -459,7 +459,7 @@ namespace NorvesLib::Core::Rendering
             const auto& linear = Pass.m_LinearSampler;
             RHI::DescriptorSetPtr cocSet, tileSet, gatherSet, compositeSet;
             RHI::FramebufferPtr cocFramebuffer, tileFramebuffer, gatherFramebuffer, outputFramebuffer;
-            // 準備に失敗したときに全探索から描き始められるよう、4 段ともそろってから記録する。
+            // 準備に失敗したフレームでは入力の写しへ移れるよう、4 段ともそろってから描画を記録する。
             try
             {
                 if (!BorrowConstants(params))
@@ -506,7 +506,14 @@ namespace NorvesLib::Core::Rendering
             return true;
         }
 
-        bool DrawDepthOfField()
+        enum class DrawOutcome : uint8_t
+        {
+            Drawn,
+            NotDrawn,
+            WideFailed
+        };
+
+        DrawOutcome DrawDepthOfField()
         {
             using namespace DepthOfFieldPassDetail;
             const uint32_t width = Color->GetWidth();
@@ -519,13 +526,13 @@ namespace NorvesLib::Core::Rendering
             if (!camera || !width || !height || !hasSize(Depth, width, height) ||
                 !hasSize(Output, width, height) || Output->GetFormat() != DepthOfFieldOutputFormat)
             {
-                return false;
+                return DrawOutcome::NotDrawn;
             }
             const DepthOfFieldLens lens = BuildDepthOfFieldLens(*camera, height);
             float forward[3] = {camera->ForwardX, camera->ForwardY, camera->ForwardZ};
             if (!lens.bEnabled || !PathTracingCameraDetail::Normalize(forward))
             {
-                return false;
+                return DrawOutcome::NotDrawn;
             }
 
             Params params{};
@@ -551,27 +558,28 @@ namespace NorvesLib::Core::Rendering
             params.HalfSizeAndTiles[2] = static_cast<float>(tileWidth);
             params.HalfSizeAndTiles[3] = static_cast<float>(tileHeight);
 
-            if (Pass.m_Quality == DepthOfFieldQuality::Wide && Pass.m_bWideAvailable &&
-                hasSize(Wide.HalfColor, halfWidth, halfHeight) && hasSize(Wide.HalfCoc, halfWidth, halfHeight) &&
-                hasSize(Wide.FullCoc, halfWidth, halfHeight) && hasSize(Wide.TileMax, tileWidth, tileHeight) &&
-                hasSize(Wide.NearLayer, halfWidth, halfHeight) && hasSize(Wide.FarLayer, halfWidth, halfHeight))
+            if (Pass.m_Quality == DepthOfFieldQuality::Wide && Pass.m_bWideAvailable)
             {
+                if (!hasSize(Wide.HalfColor, halfWidth, halfHeight) || !hasSize(Wide.HalfCoc, halfWidth, halfHeight) ||
+                    !hasSize(Wide.FullCoc, halfWidth, halfHeight) || !hasSize(Wide.TileMax, tileWidth, tileHeight) ||
+                    !hasSize(Wide.NearLayer, halfWidth, halfHeight) || !hasSize(Wide.FarLayer, halfWidth, halfHeight))
+                {
+                    return DrawOutcome::WideFailed;
+                }
                 params.ImageSizeAndLimits[2] = ComputeDepthOfFieldMaxCocRadiusPixels(*camera, height);
                 params.BokehParams[0] = static_cast<float>(ResolveDepthOfFieldBladeCount(*camera));
                 const float rotation = camera->Cinematic.Bokeh.BladeRotationRad;
                 params.BokehParams[1] = std::isfinite(rotation) ? rotation : 0.0f;
-                if (DrawWide(params))
-                {
-                    return true;
-                }
+                return DrawWide(params) ? DrawOutcome::Drawn : DrawOutcome::WideFailed;
             }
 
-            // Wide から切り替えた場合も、全探索専用の定数を新しく借りる。
+            // 品質が Reference か Wide のパイプラインを作れない場合だけ、半径 16 画素の円板で全探索する。
             params.ImageSizeAndLimits[2] = DepthOfFieldMaxCocRadiusPixels;
             params.BokehParams[0] = 0.0f;
             params.BokehParams[1] = 0.0f;
-            return DrawToOutput(params, Pass.m_ReferencePipeline, Pass.m_GatherDescriptorSetLayout,
-                                {{0u, Color, Pass.m_PointSampler}, {1u, Depth, Pass.m_PointSampler}});
+            const bool drawn = DrawToOutput(params, Pass.m_ReferencePipeline, Pass.m_GatherDescriptorSetLayout,
+                                            {{0u, Color, Pass.m_PointSampler}, {1u, Depth, Pass.m_PointSampler}});
+            return drawn ? DrawOutcome::Drawn : DrawOutcome::NotDrawn;
         }
 
         bool CopyInputTexture() const
@@ -625,14 +633,33 @@ namespace NorvesLib::Core::Rendering
                          resources.GetTexture(handles.FullCoc), resources.GetTexture(handles.TileMax),
                          resources.GetTexture(handles.NearLayer), resources.GetTexture(handles.FarLayer)};
         }
-        // Wide が描けなければ全探索を試し、ぼけを描けなければ Resample で入力を写す。
         const bool canDraw = (m_bInitialized || Initialize(context)) && draw.Color;
-        if (canDraw && (draw.DrawDepthOfField() || draw.CopyInput()))
+        using DrawOutcome = FrameDraw::DrawOutcome;
+        const auto outcome = canDraw ? draw.DrawDepthOfField() : DrawOutcome::NotDrawn;
+        if (outcome == DrawOutcome::Drawn)
         {
             return;
         }
-        // 初期化または描画に失敗した場合も、CopyTexture なら定数を借りずに写せる。
-        if (draw.CopyInputTexture())
+        // Wide のフレーム内準備に失敗したときは、定数を必要としない転送を先に試す。
+        if (outcome == DrawOutcome::WideFailed)
+        {
+            if (draw.CopyInputTexture() || draw.CopyInput())
+            {
+#if NORVES_ENABLE_LOGGING
+                if (!m_bLoggedWideFrameFailure)
+                {
+                    NORVES_LOG_WARNING("DepthOfFieldPass", "Wide の準備に失敗したため、このフレームは入力の色をそのまま出力へ写しました");
+                    m_bLoggedWideFrameFailure = true;
+                }
+#endif
+                return;
+            }
+        }
+        else if (canDraw && draw.CopyInput())
+        {
+            return;
+        }
+        else if (draw.CopyInputTexture())
         {
 #if NORVES_ENABLE_LOGGING
             if (!m_bLoggedTextureCopy)

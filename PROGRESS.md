@@ -13201,3 +13201,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: DogMovementSmoke（ピントを入れる唯一の場面。ランチャーには載らない）で、犬を追うカメラの前ボケ・後ボケ。ほかのシーンは FocusDistance=0 で被写界深度が働かず、見た目は変わらない。
 - Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
 - Notes: 要起票: 被写界深度の Wide で奇数の羽根の近景のぼけの向きを PT に合わせて反転する
+- U11 3 周目の差し戻しの直し: Wide のフレーム内の準備の失敗で全探索へ切り替えず、入力の色をそのまま写す: 着地(直し 0 回)
