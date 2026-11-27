@@ -13054,3 +13054,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 既知の限界: Reference の byte 一致は SceneColor が既定の R16G16B16A16_FLOAT のときだけ（出力は R16G16B16A16_FLOAT 固定。ほかの形式は今どこからも設定されない）。Wide の準備の失敗のフレームはぼけの無い入力の色になる。試験は作らない・回さない決まり。撮影・GPU の計測の確かめは回さない決まり。
 - Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
 - U12 4 周目の差し戻しの直し: 線形サンプラーの失敗で全探索へ切り替えず、描けないときは品質によらず CopyTexture を先に試す: 着地(直し 0 回)
+
+## G14-GR62-DOF-WIDE 4 周目の差し戻しの直しと仕上げ（2026-11-27、run 20261127-200643・反復 2）
+- Done: Wide の線形サンプラーを作れないときに全探索へ切り替わる道を外した（`Initialize` でサンプラーを別に作り、`m_bWideAvailable` を Wide のシェーダー・パイプラインがそろったかだけで決める。品質 Wide でサンプラーだけ無いときは `DrawDepthOfField` が `WideFailed` を返して入力を写し、`Declare` は使わない中間の画像を借りない）。描けないとき（`Drawn` 以外）の写し方を品質・結果によらず「`CopyTexture` → 転送できず初期化済みなら Resample → エラーのログとバリアだけ」の順にそろえ、Reference の定数を借りられないときも `CopyTexture` を先に試すようにした。
+- 採った判断: Reference（半径 16 画素の円板の全探索）への切り替えは、Wide のシェーダー・パイプライン（とそれに要る描画パス・レイアウト）を作れないときだけ。線形サンプラーの失敗・フレーム内の準備の失敗・中間の画像の欠け・寸法の食い違いはどれも全探索へ切り替えず、入力の色をそのまま出力へ写す。初期化（点サンプラー・全探索・Resample の資源）に失敗したときも `CopyTexture` で写す。中間の画像は描画グラフの一時資源で、確保に失敗したときはグラフがフレームごと記録を止める（ほかのパスと同じ）。`DepthOfFieldPass.h` のクラスのコメントを同じ条件に直した。
+- 証拠: `.harness/runs/20261127-200643/verify-G14-GR62-DOF-WIDE-U12.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit 0 で SceneView.cpp を再コンパイルして Game.exe まで生成、`error` の行 0、DOF のシェーダー 6 本の glslc が OK・exit 0、全探索のシェーダーは変更前（61f44404^）と一致、変わったファイルは DepthOfFieldPass.inl・DepthOfFieldPass.h の 2 つ、numstat の 2 通りが一致）。
+- 既知の限界: Reference の byte 一致は SceneColor が既定の R16G16B16A16_FLOAT のときだけ。描けないフレームはぼけの無い入力の色になる。`CopyTexture` と Resample の両方で写せないときはバリアだけを積む。試験は作らない・回さない決まり。撮影・GPU の計測の確かめは回さない決まり。
+- Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
