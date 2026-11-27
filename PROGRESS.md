@@ -13046,3 +13046,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 採った判断: 警告の「1 回だけ」は、Director が書くフレームごとに 1 回と読んだ（競合が続けば毎フレーム出る）。ピントの初期化は経過がちょうど 0 のときだけ行い、負や非有限の経過は不正な入力として今どおり扱う（Director は経過を 0 以上の有限に丸めて渡す）。
 - 試験: 試験は作らない決まりで、足していない。ctest は回していない。
 - Next: ランナーの評価者の反証（危険地帯）。G14-GR62-SCENES-CHECK。
+- U14 CameraDirector.h に CutSerial の通し番号の決まりと 3 つの境を日本語のコメントで書く(U13 の切り直し。Codex の起動の失敗): 着地(直し 0 回)
