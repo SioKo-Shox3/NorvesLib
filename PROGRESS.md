@@ -13341,3 +13341,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 表示の窓とズームの状態 MapViewState: 着地(直し 0 回)
 - U5 シーンからマーカーを集める供給 MapMarkerSceneSource: 着地(直し 0 回)
 - U6 地図を開けない理由 CanOpenMap: 着地(直し 0 回)
+- U7 地図の進みを ProgressSaveData の mapMask へ保存・読み込みする: 着地(直し 0 回)
