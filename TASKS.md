@@ -8925,7 +8925,7 @@
 - notes: ロードマップ 2878 行（GR67 の完了条件の台本と手動の表）。画面を目で見て操作する確かめなので起動の確かめに分けた。台本の引数の名前は G14-GR67-EDITOR-UI が作った実物に合わせる。
 
 ## G15-GR71-TRAVEL-CORE: ファストトラベルの状態機械・ノードの表と到達済みの集合・テレポートの通知・禁止の理由を、偽のホストで試験できる形で作る
-- status: done
+- status: doing
 - after: G8-GR76-STATE-AUTOSAVE, G4-GR07-BODY-CASES
 - gr: GR71
 - needs-gr: GR07
