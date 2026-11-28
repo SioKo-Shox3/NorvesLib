@@ -41,5 +41,29 @@
     "reactionDelaySeconds": 0.3,
     "reactionJitterSeconds": 0.1,
     "memorySeconds": 10
+  },
+  "service": {
+    "raysPerStep": 64,
+    "grassSamplesPerStep": 4096,
+    "minUpdateHz": 5,
+    "maxUpdateHz": 10,
+    "hearingRayCost": 4
+  },
+  "noise": {
+    "metersPerSpeed": 4,
+    "minSpeed": 0.2,
+    "movementLifetimeSeconds": 0.25,
+    "maxLoudnessMeters": 80
+  },
+  "stimulus": {
+    "smellDetectionConcentration": 0.1,
+    "solidRayClearanceMeters": 0.02
+  },
+  "hint": {
+    "bearingSectors": 16,
+    "strengthMax": 1,
+    "strengthLevels": 8,
+    "smoothingSeconds": 0.3,
+    "minStrength": 0.05
   }
 }

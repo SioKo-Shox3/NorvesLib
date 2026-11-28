@@ -1,4 +1,4 @@
-﻿// 4 つの知覚モデルの調整値を既定値に重ねて読み込む。既定値と同梱 JSON の値はすべて仮の値。
+﻿// 知覚モデルと知覚の処理の調整値を既定値に重ねて読み込む。既定値と同梱 JSON の値はすべて仮の値。
 #include "AI/Perception/PerceptionTuning.h"
 
 #include "Asset/AssetFileReader.h"
@@ -11,13 +11,41 @@ namespace NorvesLib::Modules::AI::Perception
 {
     namespace
     {
-        enum class Range { Finite, NonNegative, Positive, Unit, PositiveUnit, AtLeastOne, FieldOfView };
+        enum class Range { Finite, NonNegative, Positive, Unit, PositiveUnit, AtLeastOne, FieldOfView, PositiveInteger, BearingSectors };
+
+        const char* GetRangeError(double value, Range allowed);
 
         struct Field
         {
             const char* Key;
-            float& Output;
-            Range Allowed;
+
+            Field(const char* key, float& output, Range allowed)
+                : Key(key), FloatOutput(&output), Allowed(allowed) {}
+
+            Field(const char* key, uint32_t& output, Range allowed = Range::PositiveInteger)
+                : Key(key), Allowed(allowed), IntegerOutput(&output) {}
+
+            const char* Assign(double value) const
+            {
+                if (const char* error = GetRangeError(value, Allowed))
+                {
+                    return error;
+                }
+                if (IntegerOutput)
+                {
+                    *IntegerOutput = static_cast<uint32_t>(value);
+                }
+                else
+                {
+                    *FloatOutput = static_cast<float>(value);
+                }
+                return nullptr;
+            }
+
+        private:
+            float* FloatOutput = nullptr;
+            Range Allowed = Range::Finite;
+            uint32_t* IntegerOutput = nullptr;
         };
 
         struct Section
@@ -37,6 +65,12 @@ namespace NorvesLib::Modules::AI::Perception
             const bool positive = static_cast<float>(value) > 0.0f;
             switch (allowed)
             {
+            case Range::PositiveInteger:
+                return value >= 1 && value <= std::numeric_limits<uint32_t>::max() && std::trunc(value) == value
+                    ? nullptr : "1 以上で uint32_t に収まる整数を指定してください。";
+            case Range::BearingSectors:
+                return value >= 8 && value <= 16 && std::trunc(value) == value
+                    ? nullptr : "8 以上 16 以下の整数を指定してください。";
             case Range::Finite:      return nullptr;
             case Range::NonNegative: return value >= 0.0 ? nullptr : "0 以上の値を指定してください。";
             case Range::Positive:    return positive ? nullptr : "正の値を指定してください。";
@@ -112,6 +146,30 @@ namespace NorvesLib::Modules::AI::Perception
                 {"reactionJitterSeconds", next.Awareness.ReactionJitterSeconds, Range::NonNegative},
                 {"memorySeconds", next.Awareness.MemorySeconds, Range::NonNegative},
             }},
+            {"service", {
+                {"raysPerStep", next.Service.RaysPerStep},
+                {"grassSamplesPerStep", next.Service.GrassSamplesPerStep},
+                {"minUpdateHz", next.Service.MinUpdateHz, Range::Positive},
+                {"maxUpdateHz", next.Service.MaxUpdateHz, Range::Positive},
+                {"hearingRayCost", next.Service.HearingRayCost},
+            }},
+            {"noise", {
+                {"metersPerSpeed", next.Noise.MetersPerSpeed, Range::Positive},
+                {"minSpeed", next.Noise.MinSpeed, Range::NonNegative},
+                {"movementLifetimeSeconds", next.Noise.MovementLifetimeSeconds, Range::Positive},
+                {"maxLoudnessMeters", next.Noise.MaxLoudnessMeters, Range::Positive},
+            }},
+            {"stimulus", {
+                {"smellDetectionConcentration", next.Stimulus.SmellDetectionConcentration, Range::Positive},
+                {"solidRayClearanceMeters", next.Stimulus.SolidRayClearanceMeters, Range::NonNegative},
+            }},
+            {"hint", {
+                {"bearingSectors", next.Hint.BearingSectors, Range::BearingSectors},
+                {"strengthMax", next.Hint.StrengthMax, Range::PositiveUnit},
+                {"strengthLevels", next.Hint.StrengthLevels},
+                {"smoothingSeconds", next.Hint.SmoothingSeconds, Range::NonNegative},
+                {"minStrength", next.Hint.MinStrength, Range::Unit},
+            }},
         };
         for (const auto& section : sections)
         {
@@ -131,13 +189,12 @@ namespace NorvesLib::Modules::AI::Perception
                 {
                     continue;
                 }
-                const char* error = member.IsNumber() ? GetRangeError(member.AsNumber(), field.Allowed)
+                const char* error = member.IsNumber() ? field.Assign(member.AsNumber())
                                                       : "数値を指定してください。";
                 if (error)
                 {
                     return {false, Core::Container::String(section.Key) + "." + field.Key + " には次の制約があります。" + error};
                 }
-                field.Output = static_cast<float>(member.AsNumber());
             }
         }
 
@@ -160,6 +217,14 @@ namespace NorvesLib::Modules::AI::Perception
         if (next.Awareness.Hysteresis >= next.Awareness.SuspiciousThreshold)
         {
             return {false, "awareness.hysteresis は awareness.suspiciousThreshold より小さくしてください。"};
+        }
+        if (next.Service.MinUpdateHz > next.Service.MaxUpdateHz)
+        {
+            return {false, "service.minUpdateHz は service.maxUpdateHz 以下にしてください。"};
+        }
+        if (next.Service.HearingRayCost > next.Service.RaysPerStep)
+        {
+            return {false, "service.hearingRayCost は service.raysPerStep 以下にしてください。"};
         }
         outTuning = next;
         return {true, {}};
