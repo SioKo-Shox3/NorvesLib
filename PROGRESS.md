@@ -13186,3 +13186,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 マーカーの表と可視性 MapMarkerRegistry と map_markers.json: 着地(直し 0 回)
 - U2 表示の窓とズームの状態 MapViewState: 着地(直し 0 回)
 - U5 シーンからマーカーを集める供給 MapMarkerSceneSource: 着地(直し 0 回)
+- U6 地図を開けない理由 CanOpenMap: 着地(直し 0 回)
