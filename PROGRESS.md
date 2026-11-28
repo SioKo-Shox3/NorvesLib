@@ -13183,3 +13183,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証（`GrassField` は Public API）。配線・`PerceptionTuning` の読み込み・固体の遮蔽は G13-GR24-PERCEPTION-SERVICE。
 - U1 Curves.h に centripetal Catmull-Rom と弦の誤差で密にする関数を足す: 着地(直し 0 回)
 - U2 匂いの痕跡のデータとサービス（照会・窓・強度の勾配・吸着し直し）を作る: 着地(直し 0 回)
+- U4 嗅ぐ操作の状態 ScentSniffState を作る: 着地(直し 0 回)
