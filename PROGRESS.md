@@ -13193,3 +13193,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 試験: done-when (6) の `MapProjectionTest`・`MapViewStateTest`・`DiscoveredGridTest`・`MapMarkerVisibilityTest` は作らず、試験は回していない（人の決まり。`Test/` は既に無い）。verify の `LoggerSinkTest`・`CameraViewConstantsTest` のターゲットも無いので、ビルドは `Game` だけ。
 - 人が見るときの見どころ: まだどの画面にもつないでいない（地図の画面・HUD の小地図・保存の前後の呼び出しは G15-GR70-MAP-SCREEN）ので、ゲームの見た目と動きは変わらない。
 - U8 地図の表示域を投影とクランプで共有し、横長・縦長の窓でもカーソルの下の点を保つ(差し戻し 1): 着地(直し 0 回)
+- U9 シーンの供給で同じ型の部品を全部集め、個別 ID が空の配置は GR93 の安定キーで出す(差し戻し 2): 着地(直し 0 回)
