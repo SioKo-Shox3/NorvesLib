@@ -13235,3 +13235,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/relay/G15-GR68-UI-CORE-U14-verify.txt`（`board2d.vert`・`board2d_ring.frag`・`board2d_circle.frag`・`board2d.frag` を BOM を外した一時の写しで glslc にかけて 4 本とも exit=0、`cmake --build build --config Debug --target Game -- /m:1` が exit=0 で `Core.lib` と `Game.exe` を生成、`git diff --numstat` と `--ignore-cr-at-eol --numstat` はともに 15/5 で一致、BOM と CRLF を維持）。ctest の verify は試験を回さない決まりで回していない。
 - Next: ランナーの評価者の反証（この対応の差分）。
 - Notes: 人が見るときの見どころは前の対応と同じ（`--game-flow`・`ui-gallery` の画面の円弧のゲージと円マスクの絵、ランチャー・粒子・Text の板が前と同じに見えること）。撮影・計測の確かめは回さない決まり。
+- Done: G15-GR68-UI-CORE の統合ブランチ feature/scene-launcher の取り込み後の verify の直し — 取り込みで Game に `Game/GameModes/AISmoke/AINavSmokeRoutine.cpp` が入り、最初のビルドの途中で `CONFIGURE_DEPENDS` の GLOB の食い違いから CMake が `Game.vcxproj` を作り直したが、MSBuild は作り直す前の構成を読んだまま進んだため、その .cpp をコンパイルせずに `AINavSmokeRoutine::Enter/Tick/Leave` の未解決の外部参照（LNK2019・LNK1120）で落ちていた。作り直した `Game.vcxproj` には .cpp が入っているので、コードは変えずにビルドを回し直した。
+- 証拠: `.harness/runs/20261129-060441/verify-G15-GR68-UI-CORE-3.txt`（`cmake --build build --config Debug --target Game -- /m:1` で `AINavSmokeRoutine.cpp` をコンパイルし、`Game.vcxproj -> ...\build\Game\Debug\Game.exe`、`exit=0`）。落ちた版は `.harness/runs/20261129-060441/sync-G15-GR68-UI-CORE-1.txt`。
+- Next: ランナーの評価者の反証。
+- Notes: 撮影・計測の確かめは回さない決まり。人が見るときの見どころは前の対応と同じ。
