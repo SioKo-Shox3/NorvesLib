@@ -13337,3 +13337,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証（`GrassField` は Public API）。配線・`PerceptionTuning` の読み込み・固体の遮蔽は G13-GR24-PERCEPTION-SERVICE。
 - U1 地図の座標の変換 MapProjection(世界⇄UV⇄窓): 着地(直し 0 回)
 - U3 発見済みの格子 DiscoveredGrid: 着地(直し 0 回)
+- U4 マーカーの表と可視性 MapMarkerRegistry と map_markers.json: 着地(直し 0 回)
