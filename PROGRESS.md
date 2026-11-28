@@ -13191,3 +13191,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: まだゲームへ配線していない（G15-GR71-TRAVEL-WIRE の受け持ち）ので、ゲームの見た目と動きは変わらない。
 - Next: ランナーの評価者の反証。ゲームへのつなぎ（ホストの実装・`RestPointComponent` からの Registry・地図と寝床からの選択・禁止の既定・スモーク）は G15-GR71-TRAVEL-WIRE。
 - Notes: 採った判断: (a) 寝床の既定の眠る時間を 480 分（`kFastTravelDefaultSleepMinutes`）にした（WIRE が `RestPointComponent` の bAdvancesTime から入れ直してよい）。(b) スナップロードの半径はホストが決める（`RequestSnapLoad(position)`。ストリーミングの常駐の輪）。(c) TimeSkip の後も `SettleFrames` だけ黒を保つ（空・露出の切り替えを黒の間に済ませる）。(d) Loading でのタイムアウトとスナップロードの失敗はテレポートせずに元の場所で暗転を解く（地面の無い所へ落とさない）。Settling でタイムアウトしたときは、時間をまだ進めていなければ進めてから解く。(e) ノードの位置・向き・到着の設定は確定（Confirm）の時点で写し、旅行の途中の Registry の変更に左右されない。既知の限界: Teleporting のまま `Shutdown` するとテレポートの要求がホストに残り得る（ホストに取り消しの口は無い）。
+- U4 差し戻しの直し（テレポートの確定・通知の中の終了）: 着地(直し 0 回)

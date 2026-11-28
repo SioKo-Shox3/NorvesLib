@@ -221,11 +221,9 @@ namespace Game::FastTravel
 
     void FastTravelController::BeginTeleport()
     {
-        // 登録解除や追加があっても、前後の通知を同じ相手に届ける。
-        m_AwaitingAfter = m_Listeners;
-        for (auto* listener : m_AwaitingAfter)
+        if (!NotifyBeforeTeleport())
         {
-            listener->OnBeforeTeleport(m_Event);
+            return;
         }
         if (!m_Host.RequestTeleport(m_Event.Position, m_Event.YawDegrees))
         {
@@ -238,17 +236,58 @@ namespace Game::FastTravel
         ReleasePause();
     }
 
-    void FastTravelController::NotifyAfterTeleport(bool bApplied)
+    bool FastTravelController::NotifyBeforeTeleport()
+    {
+        auto listeners = m_Listeners;
+        m_bNotifying = true;
+        for (auto* listener : listeners)
+        {
+            listener->OnBeforeTeleport(m_Event);
+        }
+        m_AwaitingAfter = std::move(listeners);
+        return FinishNotification();
+    }
+
+    bool FastTravelController::NotifyAfterTeleport(bool bApplied)
     {
         if (m_AwaitingAfter.empty())
         {
-            return;
+            return true;
         }
         auto listeners = std::move(m_AwaitingAfter);
         m_Event.bApplied = bApplied;
+        m_bNotifying = true;
         for (auto* listener : listeners)
         {
             listener->OnAfterTeleport(m_Event);
+        }
+        return FinishNotification();
+    }
+
+    bool FastTravelController::FinishNotification()
+    {
+        m_bNotifying = false;
+        if (m_bShutdownPending)
+        {
+            m_bShutdownPending = false;
+            Shutdown();
+            return false;
+        }
+        return true;
+    }
+
+    void FastTravelController::ResolvePendingTeleport()
+    {
+        if (m_State == EFastTravelState::Teleporting && m_Result.Outcome == EFastTravelOutcome::None)
+        {
+            if (m_Host.ResolveTeleport())
+            {
+                RecordArrival();
+            }
+            else
+            {
+                m_Result.Outcome = EFastTravelOutcome::Aborted;
+            }
         }
     }
 
@@ -273,7 +312,10 @@ namespace Game::FastTravel
     void FastTravelController::BeginFadeIn()
     {
         ReleasePause();
-        NotifyAfterTeleport(false);
+        if (!NotifyAfterTeleport(false))
+        {
+            return;
+        }
         FinishBlack();
         m_FadeElapsed = 0.0;
         m_State = EFastTravelState::FadingIn;
@@ -294,11 +336,13 @@ namespace Game::FastTravel
         {
             m_Host.CancelSnapLoad();
         }
-        if (m_State == EFastTravelState::Teleporting && m_Host.IsTeleportApplied())
+        if (m_State == EFastTravelState::Teleporting)
         {
-            // この更新の直前に移動が適用された場合も、実際に到着した事実を残す。
-            RecordArrival();
-            NotifyAfterTeleport(true);
+            ResolvePendingTeleport();
+            if (m_Result.Outcome == EFastTravelOutcome::Arrived && !NotifyAfterTeleport(true))
+            {
+                return;
+            }
         }
         if (m_Result.Outcome == EFastTravelOutcome::Arrived && m_State != EFastTravelState::TimeSkip && m_AdvanceTimeMinutes > 0.0)
         {
@@ -309,6 +353,10 @@ namespace Game::FastTravel
 
     void FastTravelController::Update(float realDeltaSeconds)
     {
+        if (m_bNotifying)
+        {
+            return;
+        }
         const double dt = std::isfinite(realDeltaSeconds) && realDeltaSeconds > 0.0f ? realDeltaSeconds : 0.0;
         if (m_State >= EFastTravelState::Loading && m_State <= EFastTravelState::TimeSkip)
         {
@@ -368,7 +416,10 @@ namespace Game::FastTravel
             if (m_Host.IsTeleportApplied())
             {
                 RecordArrival();
-                NotifyAfterTeleport(true);
+                if (!NotifyAfterTeleport(true))
+                {
+                    return;
+                }
                 m_State = EFastTravelState::Settling;
             }
             return;
@@ -415,19 +466,26 @@ namespace Game::FastTravel
 
     void FastTravelController::Shutdown()
     {
+        if (m_bShuttingDown)
+        {
+            return;
+        }
+        if (m_bNotifying)
+        {
+            m_bShutdownPending = true;
+            return;
+        }
         if (!IsTravelling())
         {
             Cancel();
             return;
         }
+        m_bShuttingDown = true;
         if (m_State == EFastTravelState::Loading)
         {
             m_Host.CancelSnapLoad();
         }
-        if (m_State == EFastTravelState::Teleporting && m_Host.IsTeleportApplied())
-        {
-            RecordArrival();
-        }
+        ResolvePendingTeleport();
         ReleasePause();
         NotifyAfterTeleport(m_Result.Outcome == EFastTravelOutcome::Arrived);
         if (m_State != EFastTravelState::FadingIn)
@@ -437,5 +495,6 @@ namespace Game::FastTravel
         SetFadeAlpha(0.0f);
         m_LastResult = m_Result;
         EnterIdle();
+        m_bShuttingDown = false;
     }
 }

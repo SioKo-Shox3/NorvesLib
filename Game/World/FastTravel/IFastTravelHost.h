@@ -41,6 +41,10 @@ namespace Game::FastTravel
         virtual bool RequestTeleport(const NorvesLib::Math::Vector3& position, float yawDegrees) = 0;
         /// 最後に受理したテレポートで位置が更新され、補間の履歴が切れたら true を返す。
         virtual bool IsTeleportApplied() const = 0;
+        /// 最後に受理したテレポートの結果を確定する。適用済みなら true を返す。
+        /// 未適用なら保留中の要求を取り消し、以後の物理ステップで適用されないようにしてから false を返す。
+        /// 要求を受理していなければ false を返す。
+        virtual bool ResolveTeleport() = 0;
 
         /// 描画側が描き終えたフレームの累計を返す。この値は単調に増える。
         virtual uint64_t GetRenderedFrameCount() const = 0;
