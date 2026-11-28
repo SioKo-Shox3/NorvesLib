@@ -26,18 +26,11 @@ namespace Game::UI::Map
             return {FiniteOr(x + window.Width * 0.5, x), FiniteOr(y + window.Height * 0.5, y)};
         }
 
-        MapWindowPoint PixelsPerUV(const MapProjection& projection, const MapWindow& window)
+        MapWindowPoint PixelsPerUV(const MapPixelRect& viewport, double zoom)
         {
-            if (!projection.IsValid() || !std::isfinite(window.Width) || !std::isfinite(window.Height) ||
-                window.Width <= 0.0 || window.Height <= 0.0)
-            {
-                return {};
-            }
-            const auto& transform = projection.GetTransform();
-            const double fit = (std::min)(window.Width / transform.ImageWidth, window.Height / transform.ImageHeight);
-            const double zoom = std::isfinite(window.Zoom) && window.Zoom > 0.0 ? window.Zoom : 1.0;
-            const double width = fit * transform.ImageWidth * zoom;
-            const double height = fit * transform.ImageHeight * zoom;
+            zoom = std::isfinite(zoom) && zoom > 0.0 ? zoom : 1.0;
+            const double width = viewport.Width * zoom;
+            const double height = viewport.Height * zoom;
             if (!std::isfinite(width) || !std::isfinite(height) || width <= 0.0 || height <= 0.0)
             {
                 return {};
@@ -143,19 +136,45 @@ namespace Game::UI::Map
         return uv.U >= 0.0 && uv.U <= 1.0 && uv.V >= 0.0 && uv.V <= 1.0;
     }
 
+    MapPixelRect MapProjection::ViewportRect(const MapWindow& window) const
+    {
+        const auto center = CenterPoint(window);
+        if (!m_bValid || !std::isfinite(window.Width) || !std::isfinite(window.Height) ||
+            window.Width <= 0.0 || window.Height <= 0.0)
+        {
+            return {center.X, center.Y, 0.0, 0.0};
+        }
+        const double fit = (std::min)(window.Width / m_Transform.ImageWidth, window.Height / m_Transform.ImageHeight);
+        const double width = fit * m_Transform.ImageWidth;
+        const double height = fit * m_Transform.ImageHeight;
+        if (!std::isfinite(width) || !std::isfinite(height) || width <= 0.0 || height <= 0.0)
+        {
+            return {center.X, center.Y, 0.0, 0.0};
+        }
+        return {center.X - width * 0.5, center.Y - height * 0.5, width, height};
+    }
+
+    bool MapProjection::IsInsideViewport(const MapWindowPoint& point, const MapWindow& window) const
+    {
+        const auto viewport = ViewportRect(window);
+        return viewport.Width > 0.0 && viewport.Height > 0.0 &&
+               point.X >= viewport.X && point.X <= viewport.X + viewport.Width &&
+               point.Y >= viewport.Y && point.Y <= viewport.Y + viewport.Height;
+    }
+
     double MapProjection::PixelsPerU(const MapWindow& window) const
     {
-        return PixelsPerUV(*this, window).X;
+        return PixelsPerUV(ViewportRect(window), window.Zoom).X;
     }
 
     double MapProjection::PixelsPerV(const MapWindow& window) const
     {
-        return PixelsPerUV(*this, window).Y;
+        return PixelsPerUV(ViewportRect(window), window.Zoom).Y;
     }
 
     MapWindowPoint MapProjection::UVToWindow(const Scene::MapUV& uv, const MapWindow& window) const
     {
-        const auto pixels = PixelsPerUV(*this, window);
+        const auto pixels = PixelsPerUV(ViewportRect(window), window.Zoom);
         const auto center = CenterUV(window);
         const auto point = CenterPoint(window);
         return {FiniteOr(point.X + (uv.U - center.U) * pixels.X, point.X),
@@ -165,7 +184,7 @@ namespace Game::UI::Map
     Scene::MapUV MapProjection::WindowToUV(const MapWindowPoint& point, const MapWindow& window) const
     {
         const auto center = CenterUV(window);
-        const auto pixels = PixelsPerUV(*this, window);
+        const auto pixels = PixelsPerUV(ViewportRect(window), window.Zoom);
         if (pixels.X == 0.0)
         {
             return center;
@@ -173,6 +192,21 @@ namespace Game::UI::Map
         const auto origin = CenterPoint(window);
         return {FiniteOr(center.U + (point.X - origin.X) / pixels.X, center.U),
                 FiniteOr(center.V + (point.Y - origin.Y) / pixels.Y, center.V)};
+    }
+
+    bool MapProjection::TryWindowToUV(const MapWindowPoint& point, const MapWindow& window, Scene::MapUV& out) const
+    {
+        if (!IsInsideViewport(point, window))
+        {
+            return false;
+        }
+        const auto uv = WindowToUV(point, window);
+        if (!IsInsideMap(uv))
+        {
+            return false;
+        }
+        out = uv;
+        return true;
     }
 
     MapWindowPoint MapProjection::WorldToWindow(double worldX, double worldZ, const MapWindow& window) const
@@ -188,13 +222,14 @@ namespace Game::UI::Map
     MapUVRect MapProjection::VisibleUVRect(const MapWindow& window) const
     {
         const auto center = CenterUV(window);
-        const auto pixels = PixelsPerUV(*this, window);
+        const auto viewport = ViewportRect(window);
+        const auto pixels = PixelsPerUV(viewport, window.Zoom);
         if (pixels.X == 0.0)
         {
             return {center.U, center.V, center.U, center.V};
         }
-        const double halfU = window.Width * 0.5 / pixels.X;
-        const double halfV = window.Height * 0.5 / pixels.Y;
+        const double halfU = viewport.Width * 0.5 / pixels.X;
+        const double halfV = viewport.Height * 0.5 / pixels.Y;
         return {center.U - halfU, center.V - halfV, center.U + halfU, center.V + halfV};
     }
 }

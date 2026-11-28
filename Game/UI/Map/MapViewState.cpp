@@ -104,8 +104,10 @@ namespace Game::UI::Map
         {
             return;
         }
-        m_AnchorPoint = cursor;
-        m_AnchorUV = m_Projection.WindowToUV(cursor, m_Current);
+        const auto viewport = GetViewportRect();
+        m_AnchorPoint = {std::clamp(cursor.X, viewport.X, viewport.X + viewport.Width),
+                         std::clamp(cursor.Y, viewport.Y, viewport.Y + viewport.Height)};
+        m_AnchorUV = m_Projection.WindowToUV(m_AnchorPoint, m_Current);
         m_bHasAnchor = true;
         m_Target.Zoom = std::clamp(zoom, 1.0, m_ZoomMax);
         ConstrainWindow(m_Target);
@@ -124,14 +126,15 @@ namespace Game::UI::Map
         }
         if (m_bHasAnchor)
         {
-            // 中心を原点にすると、逆変換の結果が窓の中心からカーソルまでの UV 差になる。
+            // 中心を原点にすると、逆変換の結果が窓の中心から錨までの UV 差になる。
             window.CenterU = window.CenterV = 0.0;
             const auto offset = m_Projection.WindowToUV(m_AnchorPoint, window);
             window.CenterU = m_AnchorUV.U - offset.U;
             window.CenterV = m_AnchorUV.V - offset.V;
         }
-        window.CenterU = ClampCenter(window.CenterU, window.Width * 0.5 / pixelsU);
-        window.CenterV = ClampCenter(window.CenterV, window.Height * 0.5 / pixelsV);
+        const auto viewport = m_Projection.ViewportRect(window);
+        window.CenterU = ClampCenter(window.CenterU, viewport.Width * 0.5 / pixelsU);
+        window.CenterV = ClampCenter(window.CenterV, viewport.Height * 0.5 / pixelsV);
     }
 
     void MapViewState::RefreshWindows()
@@ -185,10 +188,15 @@ namespace Game::UI::Map
         return m_Target;
     }
 
+    MapPixelRect MapViewState::GetViewportRect() const
+    {
+        return m_Projection.ViewportRect(m_Current);
+    }
+
     MapUVRect MapViewState::GetVisibleUVRect() const
     {
         const auto rect = m_Projection.VisibleUVRect(m_Current);
-        // 地図全体が収まって余白ができる軸は、地図と重なる部分だけを返す。
+        // 表示域の縁が丸め誤差で [0,1] を越えた分だけを切り詰める。
         return {std::clamp(rect.MinU, 0.0, 1.0), std::clamp(rect.MinV, 0.0, 1.0),
                 std::clamp(rect.MaxU, 0.0, 1.0), std::clamp(rect.MaxV, 0.0, 1.0)};
     }

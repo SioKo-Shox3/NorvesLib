@@ -13349,3 +13349,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: まだどの画面にもつないでいない（地図の画面・HUD の小地図・保存の前後の呼び出しは G15-GR70-MAP-SCREEN）ので、ゲームの見た目と動きは変わらない。
 - Next: G15-GR70-MAP-SCREEN（描画・操作・プレイヤーとシ者の供給・0.5 秒ごとの Reveal・保存の前後での `WriteMapProgress`/`ReadMapProgress` の呼び出し）。
 - Notes: 採った判断: 発見・噂の印は `Progress.Flags` ではなく `MapMask` の JSON に入れた（`CaptureStateStore` が Flags を毎回消して詰め直すため。要件のデータ形式の `markers` と同じ形）。`map_markers.json` の既定は G15-S10 の (b)（シ者は Hidden → 噂で Approximate 60 m → 発見で Exact）、Bed と Landmark も初期 Hidden で発見により Exact、Player と Destination は Exact。PoiMarker の `DiscoverRadius` が 0 なら近づいても発見にならない（既定 15 m）。地図の資産のパスは `AssetFileReader` の資産の根（`Assets/`）からの相対（`UI/map_markers.json`）。
+- U8 地図の表示域を投影とクランプで共有し、横長・縦長の窓でもカーソルの下の点を保つ(差し戻し 1): 着地(直し 0 回)
