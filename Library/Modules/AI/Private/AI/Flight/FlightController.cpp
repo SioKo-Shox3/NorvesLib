@@ -219,7 +219,8 @@ namespace NorvesLib::Modules::AI::Flight
         {
             Math::Vector3 direction;
             double distance = SweepDirection(origin, end, direction);
-            if (distance <= 1e-6)
+            // 変位が厳密に 0 の歩だけ掃引を省く。正の変位はどれほど小さくても掃引する。
+            if (distance == 0.0)
             {
                 return EFlightProbeResult::NoHit;
             }
@@ -359,7 +360,6 @@ namespace NorvesLib::Modules::AI::Flight
             clean.MaxAltitude = defaults.MaxAltitude;
         }
         clean.CruiseAltitude = std::clamp(clean.CruiseAltitude, clean.MinAltitude, clean.MaxAltitude);
-        clean.BodyRadius = std::min(clean.BodyRadius, clean.MaxAltitude);
         clean.MinAirSpeed = std::min(clean.MinAirSpeed, clean.MaxSpeed);
         clean.MaxBankAngle = std::clamp(clean.MaxBankAngle, std::numeric_limits<float>::epsilon(),
                                         std::nextafter(std::numbers::pi_v<float> * 0.5f, 0.0f));

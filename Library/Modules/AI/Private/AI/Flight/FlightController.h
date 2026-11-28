@@ -24,7 +24,7 @@ namespace NorvesLib::Modules::AI::Flight
         float MaxDescentRate = 5.0f;  // 下降速度の上限（m/s）
         float MaxBankAngle = 0.6f;    // バンク角の上限（rad）
         float BankRate = 2.5f;        // バンク角の変化率の上限（rad/s）
-        float BodyRadius = 0.25f;     // 掃引球の半径と中心の最低地上高（m）
+        float BodyRadius = 0.25f;     // 掃引球の半径と中心の最低地上高（m）。操舵系が所有者の球コライダーの半径と拡大率に合わせて置き換える。
         float AvoidLookAheadTime = 1.0f; // 障害物の先読み時間（s）
         float AvoidSkin = 0.02f;         // 障害物の手前に残す隙間（m）
         float AltitudeLookAhead = 1.0f;  // 地形の先読み時間（s）
