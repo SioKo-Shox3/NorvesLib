@@ -6,6 +6,7 @@
 #include "Engine/Engine.h"
 #include "Gameplay/Level/ScentTrailComponent.h"
 #include "Gameplay/Scent/ScentMarkerTrails.h"
+#include "Gameplay/Scent/ScentSniffComponent.h"
 #include "Gameplay/Scent/ScentWorldTerrainSource.h"
 #include "Object/Entity.h"
 #include "Object/World.h"
@@ -60,5 +61,6 @@ namespace Game::Gameplay::Scent
     void RegisterScentTicks(Core::World& world)
     {
         RegisterMarkerTick(world);
+        ScentSniffComponent::RegisterTick(world);
     }
 }
