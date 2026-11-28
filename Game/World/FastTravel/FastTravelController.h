@@ -64,6 +64,7 @@ namespace Game::FastTravel
         FastTravelController(IFastTravelHost& host, const FastTravelRegistry& registry,
                              const FastTravelSettings& settings = {});
         /// 進行中の旅行を終了してポーズと暗転を解く。
+        /// 通知の中で本体を破棄しないこと。
         ~FastTravelController();
         /// 進行中の旅行の複製を禁止する。
         FastTravelController(const FastTravelController&) = delete;
@@ -83,8 +84,10 @@ namespace Game::FastTravel
         /// 指定した禁止条件の登録を外す。
         bool RemoveCondition(const IFastTravelCondition* pCondition);
         /// 通知先を借りる。事前通知を受けた通知先は、事後通知まで生かすこと。
+        /// 通知の中で追加した相手には、次の旅行から通知する。
         bool AddTeleportListener(ITeleportListener* pListener);
         /// 以降の旅行の通知先から外す。既に送った事前通知には事後通知を届ける。
+        /// 通知の中で外しても今回の通知先には残るため、事後通知が終わるまで生かすこと。
         bool RemoveTeleportListener(ITeleportListener* pListener);
         /// 旅行中か、最初に該当した条件の理由を返す。
         FastTravelPermission CanFastTravel() const;
@@ -101,6 +104,7 @@ namespace Game::FastTravel
         /// 実時間の秒数を加算し、次の状態まで進める。
         void Update(float realDeltaSeconds);
         /// 待ちを打ち切り、到着時の時刻更新と保存を呼ばずに待機状態へ戻す。
+        /// 通知の中で呼ぶと、その通知を全員に届け終えてから終了する。
         void Shutdown();
 
         /// 現在の状態を返す。
@@ -123,8 +127,14 @@ namespace Game::FastTravel
         void ReleasePause();
         /// 事前通知を送り、テレポートを要求する。
         void BeginTeleport();
-        /// 事前通知と同じ通知先に、適用結果を一度だけ届ける。
-        void NotifyAfterTeleport(bool bApplied);
+        /// 今回の通知先を確定して事前通知を送り、旅行を続けられるか返す。
+        bool NotifyBeforeTeleport();
+        /// 事前通知と同じ通知先に適用結果を一度だけ届け、旅行を続けられるか返す。
+        bool NotifyAfterTeleport(bool bApplied);
+        /// 通知中に保留した終了を実行したら false を返す。
+        bool FinishNotification();
+        /// 適用待ちのテレポートを一度だけ確定し、到着または中断を記録する。
+        void ResolvePendingTeleport();
         /// 適用時点のフレーム数と到着を記録する。
         void RecordArrival();
         /// 現在の黒待ちを時間切れとして終了する。
@@ -147,6 +157,9 @@ namespace Game::FastTravel
         double m_AdvanceTimeMinutes = 0.0;
         bool m_bAutoSaveOnArrival = false;
         bool m_bPauseHeld = false;
+        bool m_bNotifying = false;
+        bool m_bShutdownPending = false;
+        bool m_bShuttingDown = false;
         float m_FadeAlpha = 0.0f;
         double m_FadeElapsed = 0.0;
         uint64_t m_AppliedFrame = 0;
