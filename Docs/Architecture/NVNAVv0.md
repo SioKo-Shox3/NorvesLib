@@ -82,4 +82,48 @@ NVNAV は、地形から焼いた動物のナビゲーション格子をタイ�
 
 ## cook の入力
 
-AssetCook の nav の cook が足す
+すべての参照パスは、それを記述する JSON ファイルのディレクトリを基準に解決する。次は `meadow.nav.json` の例。地形の `cooked_hash` には地形を焼いた manifest の値（16 桁の 16 進数）を転記する。
+
+```json
+{
+  "version": 0,
+  "terrain": { "path": "terrain.json", "cooked_hash": "0123456789abcdef" },
+  "profile": {
+    "cell_size_m": 0.5, "tile_cells": 64,
+    "max_walkable_slope_deg": 40.0, "cliff_step_height_m": 1.0,
+    "shallow_water_depth_m": 0.05, "deep_water_depth_m": 0.6,
+    "grass_reference_height_m": 0.6
+  },
+  "grass": { "path": "meadow.nvgfld", "species_table": "species.json" },
+  "statics": { "path": "placement/statics.json" },
+  "bounds_xz": [0, 0, 64, 64]
+}
+```
+
+`version`、`terrain`、`profile` は必須。`profile` は例の全項目を指定する。セル幅は有限の正数、タイルの一辺は 1..1024 セル。草の基準高が 0 以下の場合は草による追加コストが 0 になる。地形は NVTRN または地形 spec を指定でき、水深は地形の `WDP0` 層から読む。`grass` には NVGFLD または草の配置 JSON を指定できる。種別表に見つからない種には既定値を使い、該当する種名を標準エラーへ出す。種別表を省略すると全種に既定値を使う。
+
+`grass`、`statics`、`bounds_xz` は省略できる。範囲の指定があれば、地形との共通部分に面積を持つタイルを丸ごと焼く。省略時は地形全域を覆う。格子は地形の原点を保ち、タイルは Z、X の順に並ぶ。ナビを焼く座標は単精度なので、その精度で地形原点を保持できない場合はエラーを返す。
+
+`placement/statics.json` の例を示す。位置・回転・拡縮はワールド変換で、回転は四元数 `[x,y,z,w]`。回転の既定値は `[0,0,0,1]`、拡縮は `[1,1,1]`。散布は NVSCT または散布 spec の衝突形状を使う。
+
+```json
+{
+  "version": 0,
+  "colliders": [
+    { "owner": "entity", "shape": "box", "position": [5, 0, 3], "half_extents": [1, 2, 1] },
+    { "owner": "detached", "shape": "sphere", "position": [8, 1, 4], "radius": 1 },
+    { "owner": "entity", "shape": "capsule", "position": [2, 1, 9], "radius": 0.5, "half_height": 1.5 }
+  ],
+  "scatter": [{ "path": "rocks.nvsct" }]
+}
+```
+
+```shell
+AssetCook --input meadow.nav.json --out meadow.nvpkg --manifest manifest.json --logical world/meadow/nav --kind world --entry meadow.nvnav --entry-type Nav0 --format nvnav.v0
+```
+
+成功時は標準出力に次の 1 行を出す。`regions` はタイル内の連結成分数の合計、`bytes` は NVNAV 本体の長さ。`payload_hash` は NVNAV ヘッダのハッシュで、manifest の `cooked_hash` は NVNAV 全体を対象にする。`bake_ms` はタイルを焼いた所要時間で、資産には記録しない。
+
+```text
+NAV_COOKED tiles=<n> cells=<n> blocked_cells=<n> regions=<n> footprints=<n> water=layer|none grass=yes|no bytes=<n> payload_hash=<16桁> source_terrain_hash=<16桁> bake_ms=<整数>
+```
