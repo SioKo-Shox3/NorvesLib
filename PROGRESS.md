@@ -13182,3 +13182,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 試験: 試験は作らず回していない（人の決まり）。
 - Next: ランナーの評価者の反証（`GrassField` は Public API）。配線・`PerceptionTuning` の読み込み・固体の遮蔽は G13-GR24-PERCEPTION-SERVICE。
 - U1 IWindow と WindowsWindow に最小化の状態・通知と閉じる要求を足す: 着地(直し 0 回)
+- U2 IApplicationHandler に閉じる要求の問い合わせ OnCloseRequested を足す: 着地(直し 0 回)

@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include <cstdint>
+
 #include "Container/PointerTypes.h"
 #include "Container/String.h"
 #include "Container/VariableArray.h"
@@ -7,6 +9,12 @@
 
 namespace NorvesLib::Core::Application
 {
+
+    enum class ECloseRequestResponse : uint8_t
+    {
+        AllowExit = 0, ///< 終了コード 0 で終了する。
+        Defer,         ///< 実行を続け、確認後にゲームがエンジンの RequestExit を呼ぶ。
+    };
 
     /**
      * @brief アプリケーションライフサイクルイベントハンドラ インターフェース
@@ -98,6 +106,19 @@ namespace NorvesLib::Core::Application
          * @brief アプリケーションがフォーカスを失ったとき
          */
         virtual void OnFocusLost() = 0;
+
+        /**
+         * @brief 窓の × ボタンや Alt+F4 で閉じる要求が届くと、GameThread でプラットフォームのメッセージを処理した後に呼ばれる。
+         *
+         * Defer を返してからエンジンで設定した秒数以内に再び閉じる要求が届くと、
+         * ゲームが応答せず確認画面を表示できない場合に備え、確認を待たずに終了する。
+         * --exit-after-frames などによる自動終了はこの問い合わせを通らない。
+         * @return 既定は ECloseRequestResponse::AllowExit。
+         */
+        virtual ECloseRequestResponse OnCloseRequested()
+        {
+            return ECloseRequestResponse::AllowExit;
+        }
 
         /**
          * @brief アプリケーションがサスペンドされるとき（モバイル等）
