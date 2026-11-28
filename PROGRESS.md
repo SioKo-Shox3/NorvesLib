@@ -13352,3 +13352,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U8 地図の表示域を投影とクランプで共有し、横長・縦長の窓でもカーソルの下の点を保つ(差し戻し 1): 着地(直し 0 回)
 - U9 シーンの供給で同じ型の部品を全部集め、個別 ID が空の配置は GR93 の安定キーで出す(差し戻し 2): 着地(直し 0 回)
 - U10 CanOpenMap が最初の空でない理由のキーを返すようにし、全体のビルドを確かめる(差し戻し 3・仕上げ): 着地(直し 0 回)
+## G15-GR70-MAP-CORE 差し戻しの直しの仕上げ（2026-11-29、run 20261129-060501・反復 3、完了）
+- Done: 評価の差し戻し 3 件を直した。(1) `MapProjection` が窓の中で縦横比を保った地図の表示域の矩形を決め、`UVToWindow`/`WindowToUV`・`VisibleUVRect`・`MapViewState` の中心のクランプと `ZoomAt` の錨が同じ矩形を使う（800×400 の窓のような横長・縦長でも、カーソルの下の点がズームの前後で動かない）。(2) `MapMarkerSceneSource` が同じ Entity の `RestPointComponent`・`PoiMarkerComponent` を全部集め、`PointId`・`PoiId` が空の配置は `LevelMarkerComponent` の安定キーで ID を出す（GR93 の検証を通る配置を取りこぼさない）。(3) `CanOpenMap` が `BlockReasonKeys` の最初の空でないキーを返し、空のキーだけなら開ける扱いにする（開けないのに理由のキーが空になる経路を無くした）。
+- 証拠: `.harness/runs/20261129-060501/verify-G15-GR70-MAP-CORE-U10.txt`（直しを全部入れた先頭で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0・エラー 0。`Game/UI/Map` の 7 つの .cpp が Game にリンクされ `Game.exe` を更新。警告は既存の LNK4099・MSB8065 だけ）。verify の ctest の行と `LoggerSinkTest`・`CameraViewConstantsTest` のターゲットは試験を作らない・回さない決まりで回していない。
+- 人が見るときの見どころ: まだどの画面にもつないでいないので、ゲームの見た目と動きは変わらない（地図の画面は G15-GR70-MAP-SCREEN）。
+- Next: G15-GR70-MAP-SCREEN。`MapViewState` の `Tick` をポーズ中も UiSystem から回す配線と、窓の矩形を決めてから `CenterOn` を呼ぶ順番は画面側で受け持つ。
+- Notes: 窓の矩形が決まる前に `CenterOn` を呼ぶと中心は 0.5 に戻る（表示域が決まらないため）。
