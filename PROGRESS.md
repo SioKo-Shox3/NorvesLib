@@ -13342,3 +13342,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 Python の NVNAV の読み手と、配置の検査の --nav 切り替え: 着地(直し 0 回)
 - U5 NavTile と NVNAV の相互の写しを AI に足す: 着地(直し 0 回)
 - U6 AssetCook に NavCooker と --kind world --format nvnav.v0 の入口を足す: 着地(直し 0 回)
+## G13-GR21-NVNAV-COOK 仕上げ（2026-11-29、run 20261129-060446・反復 2）
+- Done: NVNAV v0 の形式と C++ の読み手・書き手（`CookedNavFormat.h`・`CookedNavLoader.cpp`。World の entry type `Nav0`・format `nvnav.v0` で運び、AssetKind は増やさない）、地形の読み口 2 つ（実行時の `EngineNavTerrainSource`、cook の時の `CookedTerrainNavSource`）と草のコスト `ComputeNavGrassQ`、コライダーと散布の衝突の形からの静的な足跡（描画のメッシュは使わない）、`NavTile` と NVNAV の相互の写し（`NavCookedTiles`）、AssetCook の `--kind world --entry-type Nav0 --format nvnav.v0`（`NavCooker`。nav の spec JSON と静的な物の一覧の JSON を読み、地形の cooked_hash が食い違えばエラー）、配置の検査 `validate_level.py --nav`（`nvnav_reader.py`。通行は Flags、寝床の到達はタイルをまたいで併合した Region。与えなければ今の格子の判定のまま）。入力の形は `Docs/Architecture/NVNAVv0.md`。
+- 証拠: `.harness/relay/G13-GR21-NVNAV-COOK-U6-verify.txt`（`cmake --build build --config Debug --target AssetCook Game -- /m:1` が build_exit=0・errors=0 で `AssetCook.exe`・`Game.exe` まで生成。使い捨ての cook（9×9 の平らな地形と箱 1 個）で `NAV_COOKED tiles=4 cells=256 blocked_cells=36 regions=4 footprints=1 water=none`、同じ指定で 2 回焼いたパッケージがバイト一致、cooked_hash を 1 桁変えると exit 1）。
+- 試験: done-when の `NavBakeFormatTest`・`AssetCookNavSmoke`・`test_validate_level.py` のケースは作らず回していない（人の決まり）。
+- 見どころ: ゲームの見た目と起動の流れは変えていない（cook と配置の検査の道具だけ）。
+- Next: ランナーの評価者の反証（アセットロードは危険地帯）。タイルの出し入れ（G13-GR21-NAV-STREAMING）は `ReadNavTileFromCookedNav` でタイルを戻す。
+- Notes(G13-GR21-NVNAV-COOK): 水域（川・湖）のデータを作る段階は今の一覧に無い。水深の層 `WDP0`（`terrain.water.depth`、R8/R16 UNorm × 8 m）を持つ NVTRN だけ WaterShallow/WaterDeep を焼き、無ければ水なし（`water=none`）。UNCERTAIN: 水域を作る段階が無いことは作者の確認待ち。
+- Notes(G13-GR21-NVNAV-COOK): `NavGridDesc` の原点が float なので、NVTRN の原点が float で正確に表せないとき cook はエラーにする。足跡はタイルごとに振り分けず全部を各タイルの焼きへ渡す。性能（100 万セル・200 m の経路の展開数・時間）は測っていない。
+- Notes(G13-GR21-NVNAV-COOK): `--nav` を与えたときだけ、持ち場の足元に通れない標本があれば (c) に `territory_impassable` を出す。配置の検査は numpy が要る（この機械の既定の python には無く、前からの事情）。
