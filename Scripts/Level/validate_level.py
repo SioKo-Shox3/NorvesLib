@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np
 
 import level_grid
+import nvnav_reader
 from level_inputs import LevelInputError, load_config, load_scene, load_terrain
 
 
@@ -124,14 +125,20 @@ def _terrain_warning(message, terrain):
 
 
 def validate(scene_path, terrain_spec_path, config_path,
-             traversable_fn=level_grid.default_traversable) -> dict:
-    """配置を検査する。GR21 の経路探索が入ったら traversable_fn を差し替える。"""
+             traversable_fn=level_grid.default_traversable, nav_path=None) -> dict:
+    """配置を検査する。ナビを指定した場合は焼いた通行判定と連結成分を使う。"""
     config = load_config(config_path)
     terrain = load_terrain(terrain_spec_path)
     scene = load_scene(scene_path)
     slope = level_grid.slope_deg(terrain.heights, terrain.cell_size_m)
     water = level_grid.water_mask(terrain.heights, config["water"], config["_base_dir"])
-    passable = np.asarray(traversable_fn(slope, water, config["traversal"]["max_slope_deg"]))
+    nav = nvnav_reader.load_nvnav(nav_path) if nav_path is not None else None
+    if nav is None:
+        passable = np.asarray(traversable_fn(slope, water, config["traversal"]["max_slope_deg"]))
+    else:
+        samples = (nav.passable_at(*terrain.cell_to_world(row, col))
+                   for row, col in np.ndindex(terrain.heights.shape))
+        passable = np.fromiter(samples, dtype=bool, count=terrain.heights.size).reshape(terrain.heights.shape)
     if passable.dtype != np.bool_ or passable.shape != terrain.heights.shape:
         raise ValueError("通行判定は高さ格子と同じ寸法の bool 配列を返してください。")
     markers = [entity for entity in scene.entities if "LevelMarkerComponent" in entity.components]
@@ -187,6 +194,8 @@ def validate(scene_path, terrain_spec_path, config_path,
                 add(issues, "c", "territory_off_ground", entity, "持ち場の中心が地面から離れています。",
                     difference_m=difference)
         cells, partial = _footprint(terrain, entity, zone)
+        if nav is not None and not np.all(passable[cells]):
+            add(issues, "c", "territory_impassable", entity, "持ち場の足元に通行できない標本があります。")
         maximum = float(np.max(slope[cells]))
         fraction = float(np.mean(water[cells]))
         if maximum > config["territory"]["max_slope_deg"]:
@@ -210,17 +219,25 @@ def validate(scene_path, terrain_spec_path, config_path,
     if not terrain.in_bounds(start_x, start_z):
         add(issues, "d", "start_out_of_bounds", None, "開始地点が地形の範囲外です。")
     else:
-        start = terrain.nearest_cell(start_x, start_z)
-        if not passable[start]:
+        if nav is None:
+            start = terrain.nearest_cell(start_x, start_z)
+            labels = level_grid.label_components(passable) if passable[start] else None
+
+            def region_at(x, z):
+                # 地形格子では通行不可が -1、最初の成分が 0 なので NVNAV の番号体系に合わせる。
+                return int(labels[terrain.nearest_cell(x, z)]) + 1 if labels is not None else 0
+        else:
+            region_at = nav.region_at
+        start_region = region_at(start_x, start_z)
+        if start_region == 0:
             add(issues, "d", "start_impassable", None, "開始地点の格子を通行できません。")
         else:
-            labels = level_grid.label_components(passable)
             for entity, record in zip(rests, rest_records):
                 x, _, z = entity.world_position
                 if not terrain.in_bounds(x, z):
                     add(issues, "d", "rest_point_out_of_bounds", entity, "寝床が地形の範囲外です。",
                         bFastTravel=record["bFastTravel"])
-                elif labels[terrain.nearest_cell(x, z)] != labels[start]:
+                elif region_at(x, z) != start_region:
                     add(issues, "d", "rest_point_unreachable", entity, "開始地点から寝床に到達できません。",
                         bFastTravel=record["bFastTravel"])
 
@@ -304,7 +321,7 @@ def validate(scene_path, terrain_spec_path, config_path,
             value = value[part]
         provisional.append({"key": key, "value": value, "note": "未採用の仮置き"})
     order = lambda entry: tuple(entry[key] for key in ("check", "code", "key", "message"))
-    return _rounded({
+    report = {
         "schema": "level_report/1", "status": "fail" if issues else "pass",
         "inputs": {"scene": Path(scene_path).name, "terrain_spec": Path(terrain_spec_path).name,
                    "config": Path(config_path).name},
@@ -318,7 +335,11 @@ def validate(scene_path, terrain_spec_path, config_path,
         "poi_travel_time_band_s": band,
         "issues": sorted(issues, key=order), "warnings": sorted(warnings, key=order), "poi_travel": travel,
         "summary": {"issues": len(issues), "warnings": len(warnings)},
-    })
+    }
+    if nav is not None:
+        report["nav"] = {"path": Path(nav_path).name, "source_terrain_hash": f"{nav.source_terrain_hash:016x}",
+                         "payload_hash": f"{nav.payload_hash:016x}"}
+    return _rounded(report)
 
 
 def _markdown(value):
@@ -386,9 +407,10 @@ def main(argv=None) -> int:
     for name, description in (("scene", "シーン JSON"), ("terrain", "地形仕様 JSON"),
                               ("config", "検査設定 JSON"), ("out", "報告の出力ディレクトリ")):
         parser.add_argument(f"--{name}", required=True, help=description)
+    parser.add_argument("--nav", help="cook した NVNAV（生のファイルか NVPKG）")
     args = parser.parse_args(argv)
     try:
-        report = validate(args.scene, args.terrain, args.config)
+        report = validate(args.scene, args.terrain, args.config, nav_path=args.nav)
         write_reports(report, args.out)
     except (LevelInputError, ValueError, OSError) as error:
         print(f"配置検査の入力または書き出しに不備があります: {error}", file=sys.stderr)
