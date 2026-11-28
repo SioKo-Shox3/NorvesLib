@@ -13335,3 +13335,23 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/runs/20261122-115223/verify-G13-GR24-SENSE-MODELS-U17.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0・エラー 0 で `Game.exe` まで生成）。
 - 試験: 試験は作らず回していない（人の決まり）。
 - Next: ランナーの評価者の反証（`GrassField` は Public API）。配線・`PerceptionTuning` の読み込み・固体の遮蔽は G13-GR24-PERCEPTION-SERVICE。
+
+- U1 ノードの型と FastTravelRegistry（定義・到達済みの集合・解放の条件・保存の往復）: 着地(直し 0 回)
+- U2 ホストの口・テレポートの通知・禁止の条件の口（ヘッダだけ）: 着地(直し 0 回)
+- U3 FastTravelController（状態機械・待ちの条件・タイムアウト・取り消し・禁止の理由）: 着地(直し 1 回)
+## G15-GR71-TRAVEL-CORE ファストトラベルの状態機械・ノードの表・テレポートの通知・禁止の理由（2026-11-29、run 20261129-060506・反復 1）
+- Done: `Game/World/FastTravel/` に次を足した。(1) `FastTravelNode`（ID・位置・向き（度）・種類 Bed/Landmark・解放の条件 Visit/Sleep/Always・名前のキー・`bAutoSaveOnArrival`・`AdvanceTimeMinutes`。既定は寝床を採る形（G15-S11 の (a)）で、Bed・到着でオートセーブ・到着で 480 分眠る）。`FastTravelRegistry`（追加・検索、到達済みの判定と印、Visit / Sleep の出来事による解放、`ProgressSaveData::Progress.UnlockedWaypoints` への書き出しと読み込み。Bed ↔ `WaypointKind::Bed`、Landmark ↔ `Poi`。他の仕組みの Checkpoint は順を保って残し、登録の無い Bed/Poi の ID は保持して書き戻す（別のシーンのノードの到達を失わない）。Always だけの到達は書かない）。(2) `IFastTravelHost`（フェード・`PushPause`/`PopPause`・スナップロードの要求と状態と取り消し・テレポートの要求と適用の確かめ・描画のフレーム数・保留の資産・時間のスキップ・オートセーブ）、`ITeleportListener`（OnBeforeTeleport 1 回につき OnAfterTeleport 1 回。`bApplied` で適用の有無）、`IFastTravelCondition`（禁止の理由のキー）。(3) `FastTravelController`: Idle → Selecting → Confirming → FadingOut（Loading のポーズを積み 0.45 秒で黒へ）→ Loading（止めたままスナップロードを要求し、Ready と保留の資産 0 を待つ）→ Teleporting（OnBeforeTeleport → テレポートの要求 → ポーズを外す → 適用を確かめて OnAfterTeleport）→ Settling（適用から 8 フレーム以上かつ黒の全体で 0.6 秒以上）→（TimeSkip: 時間を進めてさらに 8 フレーム）→ FadingIn（0.6 秒）→ 到着でオートセーブ → Idle。黒の間が 20 秒を超えたら `FAST_TRAVEL_TIMEOUT`（Loading ならスナップロードを取り消して元の場所で暗転を解き、テレポート済みなら到着として解く）。スナップロードの拒否・失敗（`FAST_TRAVEL_SNAP_FAILED`）とテレポートの拒否（`FAST_TRAVEL_TELEPORT_REJECTED`）は元の場所で暗転を解く。ポーズの解放と事後の通知はそれぞれ 1 か所の補助に集め、正常・タイムアウト・失敗・`Shutdown`・デストラクタの全経路から呼ぶ。確認の前（Selecting・Confirming）だけ取り消せ、二重の起動・二重の確定は無視する。`CanFastTravel()` は旅行中なら `fast_travel.blocked.busy`、それ以外は条件の列を登録の順に問い最初の理由のキーを返す。`CanFastTravelTo()` は未知の ID に `fast_travel.blocked.unknown_node`、未到達に `fast_travel.blocked.not_reached`。スモーク向けに最後の結果（Arrived / Aborted・タイムアウトの有無・保持のフレーム数・黒の秒）を返す。
+- 証拠: `.harness/runs/20261129-060506/verify-G15-GR71-TRAVEL-CORE-U3.txt`（`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0・`error C` 0・`error LNK` 0 で `FastTravelController.cpp` をコンパイルし `Game.exe` まで生成）。
+- 試験: 試験は作らず回していない（人の決まり）。done-when (4) の `FastTravelStateMachineTest`・`FastTravelRegistryTest`・`TeleportContractTest`、束の SOURCES への追加、`Docs/Testing.md` の追記は行っていない。
+- 人が見るときの見どころ: まだゲームへ配線していない（G15-GR71-TRAVEL-WIRE の受け持ち）ので、ゲームの見た目と動きは変わらない。
+- Next: ランナーの評価者の反証。ゲームへのつなぎ（ホストの実装・`RestPointComponent` からの Registry・地図と寝床からの選択・禁止の既定・スモーク）は G15-GR71-TRAVEL-WIRE。
+- Notes: 採った判断: (a) 寝床の既定の眠る時間を 480 分（`kFastTravelDefaultSleepMinutes`）にした（WIRE が `RestPointComponent` の bAdvancesTime から入れ直してよい）。(b) スナップロードの半径はホストが決める（`RequestSnapLoad(position)`。ストリーミングの常駐の輪）。(c) TimeSkip の後も `SettleFrames` だけ黒を保つ（空・露出の切り替えを黒の間に済ませる）。(d) Loading でのタイムアウトとスナップロードの失敗はテレポートせずに元の場所で暗転を解く（地面の無い所へ落とさない）。Settling でタイムアウトしたときは、時間をまだ進めていなければ進めてから解く。(e) ノードの位置・向き・到着の設定は確定（Confirm）の時点で写し、旅行の途中の Registry の変更に左右されない。既知の限界: Teleporting のまま `Shutdown` するとテレポートの要求がホストに残り得る（ホストに取り消しの口は無い）。
+- U4 差し戻しの直し（テレポートの確定・通知の中の終了）: 着地(直し 0 回)
+- U5 差し戻しの直し（到達記録の種類の照合）: 着地(直し 1 回)
+## G15-GR71-TRAVEL-CORE 差し戻しの直し（反復 2）
+- Done: (1) ホストに `ResolveTeleport()`（適用済みなら true、未適用なら保留の要求を取り消して false）を足し、Teleporting でのタイムアウトと `Shutdown()` はこれで到着か中断かを決める（中断にした後の物理の step で目的地へ動いてしまう経路を閉じた。前の反復の既知の限界は解消）。(2) 事前・事後の通知は通知先の写しを走査し、通知の中で呼ばれた `Shutdown()` は全員に届け終えてから 1 回だけ行う。通知の中の `Update()` は何もしない。終了が決まったら、テレポートの要求・Settling・時刻の更新・明転を続けない（全員に同じ行き先が届く）。(3) `FastTravelRegistry` の到達記録は ID と種類の組（Bed↔Bed、Landmark↔Poi）で照合する。同じ ID のチェックポイントで寝床を解放せず、書き出しでは Checkpoint を ID に関わらず元の順に残す。種類の合わない・未登録の寝床と目印は保持して書き戻す（`ReadReached` を通していない保存データへ書いても消さない）。
+- 証拠: `.harness/runs/20261129-060506/verify-G15-GR71-TRAVEL-CORE-final.txt`（両方の直しを入れた先頭で `cmake --build build --config Debug --target Game -- /m:1` が exit=0・`error C` 0・`error LNK` 0 で、`FastTravelController.cpp`・`FastTravelRegistry.cpp` をコンパイルし `Game.exe` まで生成）。
+- 試験: 試験は作らず回していない（人の決まり）。
+- 人が見るときの見どころ: まだゲームへ配線していない（G15-GR71-TRAVEL-WIRE）ので、ゲームの見た目と動きは変わらない。
+- Next: ランナーの評価者の反証。WIRE のホストは `ResolveTeleport()` を実装する（`CharacterBodyComponent` に取り消しの口は無いので、未適用なら今の位置へ `Teleport` し直して最後の要求を上書きするなど、以後の step で目的地へ動かない形にする）。
+- Notes: 採った判断: 通知の中でコントローラを破棄する場合は扱わない（デストラクタの doc コメントに書いた）。通知の中で足した通知先は次の旅行から通知し、通知の中で外した通知先にも今回の事後通知は届ける。
