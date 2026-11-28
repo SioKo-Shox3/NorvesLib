@@ -13186,3 +13186,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 嗅ぐ操作の状態 ScentSniffState を作る: 着地(直し 0 回)
 - U5 AI モジュールに痕跡のサービスを持たせる: 着地(直し 0 回)
 - U3 制御点と NavPath から痕跡を作る 2 系統の組み立てを作る: 着地(直し 0 回)
+- U7 匂いを手掛かりに Nav の経路から痕跡を作る要求を作る: 着地(直し 0 回)
