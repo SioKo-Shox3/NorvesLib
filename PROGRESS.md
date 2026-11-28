@@ -13184,3 +13184,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 Curves.h に centripetal Catmull-Rom と弦の誤差で密にする関数を足す: 着地(直し 0 回)
 - U2 匂いの痕跡のデータとサービス（照会・窓・強度の勾配・吸着し直し）を作る: 着地(直し 0 回)
 - U4 嗅ぐ操作の状態 ScentSniffState を作る: 着地(直し 0 回)
+- U5 AI モジュールに痕跡のサービスを持たせる: 着地(直し 0 回)
