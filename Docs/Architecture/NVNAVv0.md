@@ -1,0 +1,85 @@
+﻿# NVNAV v0 ナビゲーション格子
+
+NVNAV は、地形から焼いた動物のナビゲーション格子をタイル単位で格納する。すべての数値はリトルエンディアン。位置とサイズの単位はバイトで、ファイル内の位置は NVNAV の先頭から数える。
+
+## ヘッダ（128 バイト）
+
+| 位置 | 型 | 名前 | 内容 |
+|---:|---|---|---|
+| 0 | u8[8] | Magic | `N V N A V v 0` の 7 文字と終端の 0 |
+| 8 | u32 | HeaderSize | 128 |
+| 12 | u16 | VersionMajor | 0 |
+| 14 | u16 | VersionMinor | 0 |
+| 16 | u32 | EndianMarker | `0x01020304` |
+| 20 | u32 | Flags | 予約。0 |
+| 24 | u64 | FileSize | ファイル全体の実バイト数 |
+| 32 | u64 | PayloadHash | 位置 32..39 だけを飛ばし、残りのバイトをファイル順に数えた FNV-1a64 |
+| 40 | u64 | SourceTerrainHash | 元の NVTRN の `cooked_hash`。NVTRN 全体の `ComputeAssetPackagePayloadHash` |
+| 48 | f64 | OriginX | セル (0, 0) の角の世界座標 X [m]。有限 |
+| 56 | f64 | OriginZ | 同じ角の世界座標 Z [m]。有限 |
+| 64 | f32 | CellSize | セルの一辺 [m]。有限で正 |
+| 68 | u32 | TileCells | タイルの一辺のセル数。1..1024 |
+| 72 | i32 | TileMinX | タイル範囲の最小 X |
+| 76 | i32 | TileMinZ | タイル範囲の最小 Z |
+| 80 | u32 | TileCountX | X 方向の幅。1 以上 |
+| 84 | u32 | TileCountZ | Z 方向の幅。1 以上 |
+| 88 | u32 | TileRecordCount | 表の件数。1..`TileCountX * TileCountZ`。範囲内の欠けを許す |
+| 92 | u32 | TileRecordSize | 32 |
+| 96 | f32 | MaxWalkableSlopeDegrees | 歩行できる最大傾斜 [度]。有限で 0 以上 |
+| 100 | f32 | CliffStepHeight | 崖とみなす段差 [m]。有限で 0 以上 |
+| 104 | f32 | ShallowWaterDepth | 浅瀬の水深 [m]。有限で 0 以上 |
+| 108 | f32 | DeepWaterDepth | 深水の水深 [m]。有限で 0 以上 |
+| 112 | u64 | TileTableOffset | 128 |
+| 120 | u64 | PayloadOffset | `align64(128 + TileRecordCount * 32)` |
+
+`align64(x)` は x 以上の最小の 64 の倍数。FNV-1a64 は初期値 `0xcbf29ce484222325` に各バイトを順に XOR し、その都度 `0x100000001b3` を掛けて下位 64 ビットを保つ。ヘッダの `PayloadHash` 自身の 8 バイトは計算に含めない。
+
+## タイル表（1 件 32 バイト）
+
+各タイルは両軸とも `[TileMin, TileMin + TileCount)` に入る。書き手は入力タイルの外接範囲を取り、Z の昇順、同じ Z では X の昇順に並べる。座標は重複しない。
+
+| 位置 | 型 | 名前 | 内容 |
+|---:|---|---|---|
+| 0 | i32 | TileX | タイル座標 X |
+| 4 | i32 | TileZ | タイル座標 Z |
+| 8 | u64 | DataOffset | 本体の絶対位置。先頭は `PayloadOffset`、以後は `align64(直前の DataOffset + DataSize)` |
+| 16 | u64 | DataSize | `TileCells * TileCells * 10` |
+| 24 | u32 | RegionBase | このタイルより前の `RegionCount` の総和。先頭は 0 |
+| 28 | u16 | RegionCount | タイル内の連結成分数 |
+| 30 | u16 | Reserved | 予約。0 |
+
+表の末尾から最初の本体までと、隣り合う本体の間の詰め物はすべて 0。ファイルは最後の本体の終端で終わる。同じタイルと焼き設定からは、入力順にかかわらず同じバイト列を生成する。
+
+## セルのチャンネル
+
+`N = TileCells²` とし、各チャンネルに N セルを連続して格納する。セルの添字は `localZ * TileCells + localX`。行は +Z、行内は +X に進む。
+
+| 本体先頭からの位置 | 型 | チャンネル | 内容 |
+|---:|---|---|---|
+| 0 | f32[N] | Height | セル中心の地面の高さ [m]。通れない外側は NaN を許す |
+| 4N | u8[N] | Flags | `ENavCellFlags` のビット。`0x1F` 以外のビットは不正 |
+| 5N | u8[N] | SlopeQ | 量子化した傾斜 |
+| 6N | u8[N] | ClearanceQ | 量子化したクリアランス |
+| 7N | u8[N] | GrassQ | 量子化した草の値 |
+| 8N | u16[N] | Region | 0 は通れないセル。1..`RegionCount` はタイル内の 4 連結成分番号 |
+
+大域番号は `Region == 0 ? 0 : RegionBase + Region`。タイル境界をまたぐ成分の併合は読み手が行う。実行時は `NavGrid` が扱い、Python で読む場合も、隣接タイルの辺を挟んで 4 近傍にある通行可能なセル同士を併合する。
+
+## 読み手の検査順
+
+次の順で検査し、最初に該当する状態を返す。
+
+1. 無効・空の入力を `InvalidBlob`、128 バイト未満を `HeaderTooSmall` とする。続いて識別子、版、エンディアン、ヘッダ長、実ファイル長、ヘッダの予約ビットを確認する。対応する状態は順に `BadMagic`、`UnsupportedVersion`、`EndianMismatch`、`HeaderSizeMismatch`、`FileSizeMismatch`、`ReservedFieldNonZero`。
+2. ファイル全体のハッシュを照合する。不一致は `PayloadHashMismatch`。
+3. 格子の原点・セル寸法・タイル寸法・タイル数・件数を検査する（`InvalidGrid`）。続いて焼き設定（`InvalidBakeSettings`）、表の 1 件の長さ（`RecordSizeMismatch`）、表と本体の開始位置および表の収まり（`TableLayoutMismatch`）、配列の大きさが表現可能か（`IntegerOverflow`）を調べる。
+4. 表の順にタイルを検査する。予約欄と直前の詰め物（`ReservedFieldNonZero`）、座標範囲（`TileIndexOutOfRange`）、昇順と重複（`TileOrderMismatch`）、本体の位置・長さ・終端（`TileRangeMismatch`）、成分数の累積（`RegionBaseMismatch`、大域番号の桁あふれは `IntegerOverflow`）、未知のフラグ（`InvalidCellData`）、成分番号の上限（`RegionOutOfRange`）の順に確認する。
+
+成功時の状態は `Success`。読み手は入力の `AssetBlob` を保持する。座標から表の添字を引く配列では、欠けたタイルを `0xFFFFFFFF` で表す。
+
+## パッケージでの運び方
+
+`AssetKind::World` のエントリに NVNAV 全体を格納する。entry type は `Nav0`（`MakeAssetPackageFourCC('N','a','v','0')`）、manifest の `format` は `nvnav.v0` とする。
+
+## cook の入力
+
+AssetCook の nav の cook が足す
