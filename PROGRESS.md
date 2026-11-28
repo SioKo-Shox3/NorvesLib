@@ -13335,6 +13335,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/runs/20261122-115223/verify-G13-GR24-SENSE-MODELS-U17.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0・エラー 0 で `Game.exe` まで生成）。
 - 試験: 試験は作らず回していない（人の決まり）。
 - Next: ランナーの評価者の反証（`GrassField` は Public API）。配線・`PerceptionTuning` の読み込み・固体の遮蔽は G13-GR24-PERCEPTION-SERVICE。
+## G13-GR23-SCENT-MODEL 匂いの痕跡のデータと照会・嗅ぐ操作の状態・マーカーからの痕跡（2026-11-29、run 20261129-060451・反復 1）
+
 - U1 Curves.h に centripetal Catmull-Rom と弦の誤差で密にする関数を足す: 着地(直し 0 回)
 - U2 匂いの痕跡のデータとサービス（照会・窓・強度の勾配・吸着し直し）を作る: 着地(直し 0 回)
 - U4 嗅ぐ操作の状態 ScentSniffState を作る: 着地(直し 0 回)
@@ -13344,3 +13346,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 シーンの匂いの痕跡のマーカーを痕跡へ変換して登録する Game の接着: 着地(直し 1 回)
 - U8 犬の嗅ぐ操作（入力・状態・嗅ぎ音・鼻の視線）を作り犬へ付ける: 着地(直し 0 回)
 - U9 AI モジュールの文書に匂いの痕跡を足し、Game のビルドで仕上げを確かめる: 着地(直し 0 回)
+- Done: `Math/Curves.h` に求心 Catmull-Rom（α=0.5）の評価と、点の間隔・弦の誤差で密にする関数を足した。AI の `AI/Scent/` に `ScentTrail`・`ScentTrailService`（XZ の照会・ヒントの前後 5 m・目的地へ強まる勾配・`QueryNearestAny`・`SetTrailActive`・表示の窓の RDP（0.1 m・64 線分以下）・未吸着の吸着し直し）・`ScentTrailBuilder`（(A) 制御点、(B) Nav の経路）・`ScentSniffState`（0.4 s → 6 s → 0.4 s → 1 s を固定ステップで進め、開始・終了を通知）を作り、`INavTerrainSource::IsHeightAvailable` と `IAIModule::GetScentTrails()` を足した。Game の `Gameplay/Scent/` に、マーカーの Tick で読み込み後に痕跡を登録する接着・地形の源・Nav の経路の要求・犬の `ScentSniffComponent`（`Sniff` の入力・嗅ぎ音・鼻の視線）を作り、DogMovementSmoke の犬に付けた。文書は `Docs/Architecture/AIModule.md` の「匂いの痕跡」。
+- 証拠: 最後の単位の `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0・エラー 0（`Game.exe` まで生成）。
+- 試験: 試験は作らず回していない（人の決まり）。done-when (5) の `ScentTrailModelTest`・`ScentSniffStateTest`・`CurvesTest` のケースと `Test/Modules/Physics/CMakeLists.txt` の構成の時の検査は作っていない。気象に依らないことは、`AI/Scent/` のどのファイルも気象のヘッダ（`Environment/`・`Rendering/Wind.h`・`AI/Ports/IWindSource.h`）を include せず、気象の値を引数に取らない形で満たす。
+- 入力と音: `DefaultInputBindings.json` には既に Gameplay の `Sniff`（E・ゲームパッド y）があったので変えていない。音のバンクには嗅ぎ音の素材が無いので足していない（`Foley.SniffStart`・`Foley.SniffEnd` を名前で鳴らし、無ければ鳴らさない）。
+- 人が見るときの見どころ: DogMovementSmoke（犬の移動のシーン）で E を押すと嗅ぐ操作が始まる。今の犬はカプセルで AnimatorComponent が無く、そのシーンに匂いの痕跡のマーカーも無いので、鼻の視線と音は出ない。マーカーを置いたシーンに AnimatorComponent のある犬を置くと、嗅いでいる間だけ鼻の視線が最寄りの痕跡の点へ向く。
+- Notes: 採った判断: サービスの持ち主は AI モジュール（ナビゲーションと同じ形）。S は Path の 3D の弧長で、照会の射影は XZ。曲線は XZ だけで作り、Y と強度は区間の線形補間（制御点の Y で XZ の形が変わらない）。マーカーの登録は `ScentTrailComponent` の型の主群の Tick で行い、マーカーの Tick の設定は書き換えない。読み込み後にマーカーを動かしても痕跡は作り直さない（シーンを読み直すと反映）。地形の読み込みの通知が無いので、犬の Component が 0.5 s ごとに未吸着の痕跡を吸着し直し、消えたマーカーの痕跡を外す。犬への取り付けは、犬を作るのが `DogMovementSmokeRoutine.cpp` だけなので、`paths` の外のそのファイルに数行足した。G12 のマーカーのデバッグ表示は一様 Catmull-Rom で、痕跡は求心なので曲がり方が少し違う。時間・窓・跳び・横の上限（20 m）・視線の優先度（10）・固定ステップ（1/60 s）は仮の値。
+- Next: ランナーの評価者の反証（Public API・Object の寿命に触れる）。帯の描画は G13-GR23-SCENT-PASS。
