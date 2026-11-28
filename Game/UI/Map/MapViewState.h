@@ -29,6 +29,7 @@ namespace Game::UI::Map
 
         MapWindow GetCurrentWindow() const;
         MapWindow GetTargetWindow() const;
+        MapPixelRect GetViewportRect() const;
         MapUVRect GetVisibleUVRect() const;
         bool IsSettled() const;
 
