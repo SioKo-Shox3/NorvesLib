@@ -13122,3 +13122,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 採った判断: 円弧・円マスクの板はマスクを板の中の 0..1 の UV で測り、元の円の座標を渡す欄が `BoardProxy` に無い（足すには Canvas のシェーダーと `SceneProxy.h` の変更が要り、この項目の範囲の外）。寸法を詰めると円が歪むので、クリップに一部だけかかる無回転のマスクの板は出さない（はみ出しも歪みも出さない）。スクロールの一覧で縁にかかった円弧のゲージは消える。
 - Notes: 採った判断: atlas の生成に要る Pillow（13.0.0）を、この機械の Python 3.14 に `python -m pip install --user Pillow` で入れた。手順は `Assets/UI/README.md` に書いた。
 - Notes: 人が見るときの見どころ: 今は UI を積む利用者がいないので起動画面とランチャーは変わらない。UI を積む画面（G15-GR68-GAME-SCREENS など）が入ったら、上端に置いた HUD が画面の上に出ること、画像と字が正立していること、円弧のゲージが真上から時計回りに塗られることを見る。
+- U13 一部だけクリップにかかる円弧と円マスクの板を、元の板の中の範囲を Canvas へ渡して交差矩形まで詰めて出す: 着地(直し 0 回)
