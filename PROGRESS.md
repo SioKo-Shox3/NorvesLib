@@ -13281,3 +13281,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/runs/20261129-060441/G15-GR68-UI-CORE-U13-verify.txt` — `board2d.vert`（vert）と、組になる `board2d_ring.frag`・`board2d_circle.frag`（frag）を、BOM を外した一時の写しで `C:\VulkanSDK\1.4.309.0\Bin\glslc.exe` にかけて 3 本とも `exit=0`。`cmake --build build --config Debug --target Game -- /m:1` が `exit=0`（error 0 件、Core.lib と Game.exe まで）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 6 ファイルとも一致。試験は作らず、ctest も回していない（絶対規則 11）。
 - Next: ランナーの評価者の反証（この対応の差分）。
 - Notes: 人が見るときの見どころ: 既定の範囲の Canvas の板（ランチャー、`--game-flow`・`ui-gallery` の画面、粒子、Text）の見た目が前と変わらないこと。UI を積む画面（G15-GR68-GAME-SCREENS など）が入ったら、スクロールの一覧などでクリップの縁にかかった円弧のゲージと円のマスクが、歪まずに欠けて描かれること。撮影・計測の確かめは回さない決まり。
+- U14 Canvas の既定の板の ShadingParams を従来の -1 に戻し、元の板の UV 範囲は円弧と円マスクの板にだけ書く: 着地(直し 0 回)
