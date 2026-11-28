@@ -13183,3 +13183,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証（`GrassField` は Public API）。配線・`PerceptionTuning` の読み込み・固体の遮蔽は G13-GR24-PERCEPTION-SERVICE。
 - U1 知覚の公開の型と、予算・騒音・ヒントの調整値: 着地(直し 0 回)
 - U3 予算つきの知覚者の更新の配り役（ずらし・ラウンドロビン）: 着地(直し 0 回)
+- U2 固体の遮蔽の視線の問い合わせ（バッチ）: 着地(直し 1 回)
