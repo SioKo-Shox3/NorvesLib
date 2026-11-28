@@ -263,6 +263,37 @@ a = clamp(a + (Gain * I * Sensitivity - Decay * (1 - I)) * dt, 0, 1)
 調整値は `Assets/AI/PerceptionTuning.json` にあり、同梱値も組み込みの既定値も仮の値である。`LoadPerceptionTuningFromAssetFile` は指定の項目を既定値に重ね、検証に成功したときだけ `PerceptionTuning` を更新する。`vision.fieldOfViewEdgeDegrees` は有限の正の値だけを受け付ける。
 実行時にこのファイルを読み込んで各モデルを知覚処理につなぐことと、物理のレイによる固体の遮蔽判定は G13-GR24-PERCEPTION-SERVICE が担当する。[PerceptionTuning.json](../../Assets/AI/PerceptionTuning.json)
 
+## 匂いの痕跡
+
+AI モジュールが `ScentTrailService` と登録された `ScentTrail` を所有する。Game は GameThread で `IAIModule::GetScentTrails()` からサービスを借りる。痕跡・照会・嗅ぐ状態は気象の値を引数に取らず、気象のヘッダも include しない。
+
+| `ScentTrail` の項目 | 意味 |
+|---|---|
+| `Id`、`Name`、`DestinationKey`、`SourceObjectId` | 登録 ID（0 は無効）、名前、目的地のキー、作成元の ObjectId（作成元がなければ 0）。 |
+| `Path`、`Strengths`、`Width` | 始点から目的地へ並ぶ折れ線、各点の強度、痕跡の幅。`S` は始点から `Path` に沿って測る 3D の弧長（m）。 |
+| `StrengthFalloff` | 照会時は隣接点の強度を線形補間し、`lerp(StartFactor, 1, (S / 経路長)^Exponent)` を掛ける。既定の `StartFactor` は 0.25、`Exponent` は 1。 |
+| `bActive`、`bSnapped` | 最寄り点の照会対象か、全点が地面に吸着済みか。 |
+
+**痕跡の作り方**
+
+- **配置マーカー。** シーンの `ScentTrailComponent`（`TargetKey`、`Width`）と、子の並び順に取った `ScentTrailPointComponent`（位置、`Intensity`）が正本で、`*.scenttrail.json` は使わない。XZ だけを求心 Catmull–Rom 曲線（α = 0.5）で結び、水平間隔が最大 0.5 m、弦の誤差が 0.05 m 以下になるよう細分する。Y と強度は元の区間で線形補間する。シーン読み込み後、マーカーの主群の Tick で作成元ごとに 1 回登録する。登録後にマーカーを動かした場合は、シーンを読み直すと反映される。
+- **Nav 経路。** 目的地が設定されていれば、嗅ぎ始めに経路を 1 回だけ要求する。成功または部分到達の点列を同じ XZ 曲線で平滑化し、各点の強度を 1 として痕跡に写す。
+
+どちらも `INavTerrainSource::IsHeightAvailable` で高さを取得できる点を調べ、地面に吸着する。未ロードの点は補間した Y を保ち、痕跡全体は `bSnapped = false` のままとなる。`ResnapUnsnapped` が後から吸着し直す。
+
+**照会と表示**
+
+- `Query` は照会位置の Y を使わず、XZ の最寄り点を探す。有限の `hintS` があれば、候補をその前後 5 m の弧長区間に限り、8 の字の交差で離れた枝へ飛ぶのを防ぐ。水平距離が同じならヒントに近い `S`、さらに同じなら先の線分を採る。ヒントなしでは全線分を調べ、同距離なら小さい `S` を採る。`Tangent` は目的地へ向かう接線で、水平距離が `maxLateral` を超えれば結果は無効になる。
+- `QueryNearestAny` はアクティブな全痕跡から同じ横距離上限で最寄りのものを選ぶ。痕跡間で同距離なら登録順が早いものを採る。`SetTrailActive` で登録を保ったまま照会対象を切り替えられる。
+- `ExtractDisplayWindow` は最寄りの `S` を基準に [−5, +40] m を経路の範囲内で切り出す。両端はその弧長で評価した `Path` 上の点に固定し、内側を Ramer–Douglas–Peucker（RDP）法で間引く。弦の許容誤差は 0.1 m から始め、64 線分を超える間は 1.5 倍ずつ広げる。AI が返すのは表示用の点列までで、帯の描画は別に扱う。
+
+**犬の嗅ぐ操作。** `ScentSniffComponent` は Input 群で `Sniff` の押下を受け、ワールド時間を 1/60 s の固定ステップで進める。`ScentSniffState` はフェードイン 0.4 s → 保持 6 s → フェードアウト 0.4 s → クールダウン 1 s の順に進み、作動中とクールダウン中の再入力を無視する。ポーズ中は進まず、表示強度は前後の固定歩を補間する。
+
+- `OnSniffStarted` はフェードイン開始時、`OnSniffEnded` はフェードアウト終了時に通知する。Game はそれぞれ `Foley.SniffStart`、`Foley.SniffEnd` を名前で鳴らす。バンクにその音がなければ鳴らない。
+- 嗅いでいる間は直前の `S` をヒントに追跡し、結果が無効なら `QueryNearestAny` で探す。犬の横距離上限は 20 m。`AnimatorComponent::SetLookTarget` で鼻の視線を最寄り点に向ける（優先度 10）。0.5 s ごとに消えたマーカーの痕跡を外し、未吸着の痕跡を吸着し直す。
+
+時間、表示窓の前後幅、ヒントからの最大移動量、横距離上限はいずれも実測の根拠がない仮値である。現在の DogMovementSmoke の犬はカプセルで `AnimatorComponent` がなく、バンクにも嗅ぎ音がないため、このシーンでは鼻の視線と音は出ない。
+
 ## デバッグ描画と対象範囲
 
 格子の印はカメラ位置を中心とする XZ 円内だけを `DebugDrawQueue` に送る。既定半径は 24 m、地面からの高さは 0.05 m、1 回の上限は 4096 セル。複数のフラグがあれば表の上から最初に一致した色を使う。
