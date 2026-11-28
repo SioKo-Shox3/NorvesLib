@@ -13184,3 +13184,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 IWindow と WindowsWindow に最小化の状態・通知と閉じる要求を足す: 着地(直し 0 回)
 - U2 IApplicationHandler に閉じる要求の問い合わせ OnCloseRequested を足す: 着地(直し 0 回)
 - U3 音のモジュールがポーズの理由を受けて、全体か世界の音だけを一時停止する: 着地(直し 1 回)
+- U4 ApplicationProcessor で窓の出来事をポーズの理由と終了へつなぎ、偽の出来事の起動引数を足す: 着地(直し 0 回)

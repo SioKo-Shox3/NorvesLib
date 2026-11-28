@@ -100,6 +100,9 @@ namespace NorvesLib::Core::Engine
         void QueueInputDeviceFocus(bool focused, bool resetOperations, bool notifyRouter = false);
         bool ApplyPendingInputDeviceFocus();
         void DispatchInputFocusEvents();
+        void OnWindowMinimizedChanged(bool minimized) noexcept;
+        void DispatchMinimizedEvents();
+        void HandleCloseRequest(Engine* sourceEngine);
         bool SynchronizeInputCursorMode();
 
         /**
@@ -176,6 +179,17 @@ namespace NorvesLib::Core::Engine
         RHI::DevicePtr m_Device;
         Container::TSharedPtr<NorvesLib::IWindow> m_InputWindow;
         Delegate<void,bool> m_InputFocusSubscription;
+        Delegate<void,bool> m_MinimizedSubscription;
+        Container::VariableArray<bool> m_PendingMinimized;
+        bool m_bMinimizedQueueOverflow = false;
+        bool m_bLastMinimized = false;
+        bool m_bPauseOnFocusLoss = true;
+        bool m_bEverFocused = false;
+        bool m_bFocusLostPause = false;
+        bool m_bMinimizedPause = false;
+        bool m_bCloseDeferred = false;
+        int64_t m_CloseDeferredAtNanoseconds = 0;
+        int64_t m_CloseRequestForceExitNanoseconds = 0;
         Engine* m_InputEngine = nullptr; // GEngineとの一致確認用。非所有。
         Container::VariableArray<bool> m_PendingInputFocus;
         bool m_HasInputFocus = false;
@@ -209,6 +223,11 @@ namespace NorvesLib::Core::Engine
         float m_TargetFrameTime = 1.0f / 60.0f; // デフォルト60FPS
         uint64_t m_ExitAfterFrames = 0;         // 0は無効
         uint64_t m_ExitAfterRenderedFrames = 0;
+        uint64_t m_SimulateFocusLossFrame = 0;
+        uint64_t m_SimulateFocusGainFrame = 0;
+        uint64_t m_SimulateMinimizeFrame = 0;
+        uint64_t m_SimulateRestoreFrame = 0;
+        uint64_t m_SimulateCloseRequestFrame = 0;
         uint64_t m_AssetSettleRenderedBaseline = 0;
         bool m_bWaitForAssetSettle = false;
         bool m_bObservedPendingAssets = false;

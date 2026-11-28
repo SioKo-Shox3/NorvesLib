@@ -1,5 +1,6 @@
 ﻿#include "Engine/ApplicationProcessor.h"
 #include "Engine/FixedStepScheduler.h"
+#include "Engine/SimulationPauseState.h"
 #include "Ecs/EcsScheduler.h"
 #include "Engine/Engine.h"
 #include "Engine/NorvesEngine.h"
@@ -30,7 +31,9 @@
 #include "Scripting/ScriptRuntime.h"
 #include "FileStream/FileStream.h"
 #include "stb_image_write.h"
+#include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <cmath>
 #include <cstdlib>
 #include <limits>
@@ -530,6 +533,47 @@ namespace
     }
 
 #if NORVES_BUILD_DEVELOPMENT
+    void ParseSimulatedWindowEventFrame(const String& argument, const char* option, uint64_t& targetFrame)
+    {
+        const size_t length = std::strlen(option);
+        if (argument.size() < length || !std::equal(option, option + length, argument.begin()))
+        {
+            return;
+        }
+        if (argument.size() > length && argument[length] != TEXT('='))
+        {
+            return;
+        }
+        bool valid = false;
+        const uint64_t frame = ParsePositiveFrameCount(
+            argument.size() > length ? argument.c_str() + length + 1 : nullptr, valid);
+        if (valid)
+        {
+            targetFrame = frame;
+        }
+        else
+        {
+            LOG_WARNING("%s を無視しました。フレーム番号には正の整数を指定してください", option);
+        }
+    }
+
+    // 復帰までの 60 フレームは仮値。目標を消費してから通知し、同じ出来事を二重に送らない。
+    bool ConsumeSimulatedWindowEvent(uint64_t frame, uint64_t& target, const char* kind, uint64_t* recovery = nullptr)
+    {
+        if (target == 0 || frame < target)
+        {
+            return false;
+        }
+        constexpr uint64_t recoveryDelay = 60;
+        if (recovery && target <= std::numeric_limits<uint64_t>::max() - recoveryDelay)
+        {
+            *recovery = target + recoveryDelay;
+        }
+        target = 0;
+        LOG_INFO("WINDOW_EVENT kind=%s source=simulated frame=%llu", kind, static_cast<unsigned long long>(frame));
+        return true;
+    }
+
     // --depth-convention=reversed|standard: カメラの深度の規約（既定は逆 Z）
     bool TryParseDepthConventionOption(
         const String& argument,
@@ -1249,6 +1293,11 @@ namespace NorvesLib::Core::Engine
             m_TargetFrameTime = 1.0f / config.TargetFrameRate;
         }
 
+        m_bPauseOnFocusLoss = config.bPauseOnFocusLoss;
+        const double forceExitNanoseconds = std::fmax(0.0, config.CloseRequestForceExitSeconds) * 1.0e9;
+        m_CloseRequestForceExitNanoseconds = forceExitNanoseconds >= static_cast<double>(INT64_MAX)
+            ? INT64_MAX : static_cast<int64_t>(std::ceil(forceExitNanoseconds));
+
         // ApplicationHandlerを作成
         if (config.CreateHandler)
         {
@@ -1308,6 +1357,11 @@ namespace NorvesLib::Core::Engine
         bool bShadowProbe = false;
         bool bShadowProbePointOnly = false;
 #if NORVES_BUILD_DEVELOPMENT
+        m_SimulateFocusLossFrame = 0;
+        m_SimulateFocusGainFrame = 0;
+        m_SimulateMinimizeFrame = 0;
+        m_SimulateRestoreFrame = 0;
+        m_SimulateCloseRequestFrame = 0;
         Rendering::DepthConventionMode depthConventionMode = Rendering::DepthConventionMode::Reversed;
         bool bInvalidDepthConvention = false;
 #endif
@@ -1335,6 +1389,11 @@ namespace NorvesLib::Core::Engine
         }
         for (size_t i = 0; i < args.size(); ++i)
         {
+#if NORVES_BUILD_DEVELOPMENT
+            ParseSimulatedWindowEventFrame(args[i], "--simulate-focus-loss-at-frame", m_SimulateFocusLossFrame);
+            ParseSimulatedWindowEventFrame(args[i], "--simulate-minimize-at-frame", m_SimulateMinimizeFrame);
+            ParseSimulatedWindowEventFrame(args[i], "--simulate-close-request-at-frame", m_SimulateCloseRequestFrame);
+#endif
             bool bParsedMultiThreadedRendering = false;
             bool bMatchedRenderThread = false;
             const Detail::ExitFrameArgumentResult exitFrameArgument =
@@ -2658,13 +2717,37 @@ namespace NorvesLib::Core::Engine
 #endif
     }
 
+    // この接続が所有する 1 件だけを積み外す。理由の変更通知は同期なので、先に所有状態を更新する。
+    static void SetWindowPause(Engine& engine, EPauseReason reason, bool requested, bool& held)
+    {
+        if (requested == held)
+        {
+            return;
+        }
+        held = requested;
+        auto& state = engine.GetSimulationPauseState();
+        if (requested ? state.Push(reason) : state.Pop(reason))
+        {
+            LOG_INFO("WINDOW_PAUSE reason=%s op=%s 窓のポーズ理由を更新しました",
+                     reason == EPauseReason::FocusLost ? "FocusLost" : "Minimized", requested ? "push" : "pop");
+        }
+        else
+        {
+            held = false;
+        }
+    }
+
     void ApplicationProcessor::ConnectInputWindow(Container::TSharedPtr<NorvesLib::IWindow> window)
     {
         DisconnectInputWindow();
         if(!GEngine || !window) return;
+        m_InputWindow = std::move(window);
+        m_InputEngine = GEngine;
         m_InputFocusSubscription.Bind(this,&ApplicationProcessor::OnWindowInputFocusChanged);
-        window->OnInputFocusChanged().Add(m_InputFocusSubscription);
-        m_InputWindow=std::move(window);m_InputEngine=GEngine;
+        m_InputWindow->OnInputFocusChanged().Add(m_InputFocusSubscription);
+        m_MinimizedSubscription.Bind(this, &ApplicationProcessor::OnWindowMinimizedChanged);
+        m_InputWindow->OnMinimizedChanged().Add(m_MinimizedSubscription);
+        OnWindowMinimizedChanged(m_InputWindow->IsMinimized());
         OnWindowInputFocusChanged(m_InputWindow->IsInputFocused());
         if(!m_InputWindow->SetRawMouseEnabled(true))
             LOG_WARNING("Raw mouseを登録できないためlegacy入力で起動します");
@@ -2683,10 +2766,52 @@ namespace NorvesLib::Core::Engine
             (void)m_InputWindow->SetCursorMode(ECursorMode::Normal);
             (void)m_InputWindow->SetRawMouseEnabled(false);
             m_InputWindow->OnInputFocusChanged().Remove(m_InputFocusSubscription);
+            m_InputWindow->OnMinimizedChanged().Remove(m_MinimizedSubscription);
         }
         m_InputFocusSubscription.Clear();
+        m_MinimizedSubscription.Clear();
+        auto* sourceEngine = m_InputEngine;
+        bool heldFocusLost = m_bFocusLostPause;
+        bool heldMinimized = m_bMinimizedPause;
+        m_bFocusLostPause = false;
+        m_bMinimizedPause = false;
+        m_bEverFocused = false;
+        m_PendingMinimized.clear();
+        m_bMinimizedQueueOverflow = false;
+        m_bLastMinimized = false;
+        m_bCloseDeferred = false;
+        m_CloseDeferredAtNanoseconds = 0;
         m_InputWindow.reset();m_InputEngine=nullptr;m_PendingInputFocus.clear();m_HasInputFocus=false;
         ++m_InputFocusConnectionSerial;
+        if (sourceEngine && GEngine == sourceEngine)
+        {
+            SetWindowPause(*sourceEngine, EPauseReason::FocusLost, false, heldFocusLost);
+            if (GEngine == sourceEngine)
+            {
+                SetWindowPause(*sourceEngine, EPauseReason::Minimized, false, heldMinimized);
+            }
+        }
+    }
+
+    void ApplicationProcessor::OnWindowMinimizedChanged(bool minimized) noexcept
+    {
+        if (!GEngine || GEngine != m_InputEngine || !m_InputWindow || GEngine->GetMainWindow() != m_InputWindow.get())
+        {
+            return;
+        }
+        m_bLastMinimized = minimized;
+        if (!m_bMinimizedQueueOverflow)
+        {
+            try
+            {
+                m_PendingMinimized.push_back(minimized);
+            }
+            catch (...)
+            {
+                // OS の通知から例外を出さず、確保済みの通知の後に少なくとも最後の状態を反映する。
+                m_bMinimizedQueueOverflow = true;
+            }
+        }
     }
 
     void ApplicationProcessor::OnWindowInputFocusChanged(bool focused)
@@ -2833,12 +2958,79 @@ namespace NorvesLib::Core::Engine
         Container::VariableArray<bool> pending;
         pending.swap(m_PendingInputFocus);
         const auto handler=GEngine->GetApplicationHandlerShared();
+        const auto sameConnection = [&] {
+            return GEngine == sourceEngine && m_InputFocusConnectionSerial == sourceSerial &&
+                   sourceEngine->GetMainWindow() == sourceWindow.get();
+        };
         for(bool focused : pending)
         {
-            if(!handler || !GEngine || GEngine!=sourceEngine || m_InputFocusConnectionSerial!=sourceSerial ||
-                GEngine->GetMainWindow()!=sourceWindow.get()) break;
+            if (!sameConnection()) break;
+            m_bEverFocused = m_bEverFocused || focused;
+            SetWindowPause(*sourceEngine, EPauseReason::FocusLost,
+                           !focused && m_bPauseOnFocusLoss && m_bEverFocused, m_bFocusLostPause);
+            if (!sameConnection()) break;
+            if (!handler) continue;
             if(focused) handler->OnFocusGained();
             else handler->OnFocusLost();
+        }
+    }
+
+    void ApplicationProcessor::DispatchMinimizedEvents()
+    {
+        if (m_PendingMinimized.empty() && !m_bMinimizedQueueOverflow)
+        {
+            return;
+        }
+        Container::VariableArray<bool> pending;
+        pending.swap(m_PendingMinimized);
+        const bool overflow = m_bMinimizedQueueOverflow;
+        const bool lastMinimized = m_bLastMinimized;
+        m_bMinimizedQueueOverflow = false;
+        auto* sourceEngine = m_InputEngine;
+        const auto serial = m_InputFocusConnectionSerial;
+        const auto sameConnection = [&] {
+            return sourceEngine && GEngine == sourceEngine && serial == m_InputFocusConnectionSerial &&
+                   m_InputWindow && sourceEngine->GetMainWindow() == m_InputWindow.get();
+        };
+        for (bool minimized : pending)
+        {
+            if (!sameConnection()) return;
+            SetWindowPause(*sourceEngine, EPauseReason::Minimized, minimized, m_bMinimizedPause);
+        }
+        if (overflow && sameConnection())
+        {
+            SetWindowPause(*sourceEngine, EPauseReason::Minimized, lastMinimized, m_bMinimizedPause);
+        }
+    }
+
+    void ApplicationProcessor::HandleCloseRequest(Engine* sourceEngine)
+    {
+        const auto nowNanoseconds = [] {
+            return std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+        };
+        if (m_bCloseDeferred && (m_CloseRequestForceExitNanoseconds == 0 ||
+            nowNanoseconds() - m_CloseDeferredAtNanoseconds <= m_CloseRequestForceExitNanoseconds))
+        {
+            LOG_INFO("WINDOW_CLOSE_REQUEST response=forced 再要求を受けたため終了します");
+            sourceEngine->RequestExit(0);
+            return;
+        }
+        m_bCloseDeferred = false;
+        const auto serial = m_InputFocusConnectionSerial;
+        const auto handler = sourceEngine->GetApplicationHandlerShared();
+        const auto response = handler ? handler->OnCloseRequested() : Application::ECloseRequestResponse::AllowExit;
+        if (GEngine != sourceEngine) return;
+        if (response == Application::ECloseRequestResponse::AllowExit)
+        {
+            LOG_INFO("WINDOW_CLOSE_REQUEST response=allow 終了要求を受理しました");
+            sourceEngine->RequestExit(0);
+        }
+        else if (serial == m_InputFocusConnectionSerial)
+        {
+            m_CloseDeferredAtNanoseconds = nowNanoseconds();
+            m_bCloseDeferred = true;
+            LOG_INFO("WINDOW_CLOSE_REQUEST response=defer ゲームが終了を保留しました");
         }
     }
 
@@ -2847,12 +3039,15 @@ namespace NorvesLib::Core::Engine
         auto* sourceEngine=GEngine;
         auto* platformApp=sourceEngine ? sourceEngine->GetPlatformApp() : nullptr;
         bool exitRequested=false;int exitCode=0;
+        bool closeRequested = false;
         if(platformApp)
         {
             platformApp->PumpMessages();
+            if (GEngine != sourceEngine) return false;
             // WM_SIZE・WM_DPICHANGED で変わったクライアント領域の物理 px を描画へ渡す。同じ寸法なら RenderWorld::Resize は何もしない。
             if (auto* mainWindow = sourceEngine->GetMainWindow())
             {
+                closeRequested = mainWindow->ConsumeCloseRequest();
                 int clientWidth = 0;
                 int clientHeight = 0;
                 if (mainWindow->GetClientSize(clientWidth, clientHeight))
@@ -2863,7 +3058,32 @@ namespace NorvesLib::Core::Engine
             exitRequested=platformApp->IsExitRequested();
             if(exitRequested) exitCode=platformApp->GetExitCode();
         }
-        // focus通知中に生まれた次batchも、Handlerへ渡す前の安全地点で適用する。
+        const auto sourceSerial = m_InputFocusConnectionSerial;
+#if NORVES_BUILD_DEVELOPMENT
+        if (!sourceEngine) return false;
+        const uint64_t frame = sourceEngine->GetFrameCount();
+        if (!exitRequested)
+        {
+            if (ConsumeSimulatedWindowEvent(frame, m_SimulateFocusLossFrame, "focus_lost", &m_SimulateFocusGainFrame))
+            {
+                if (!m_InputFocused) OnWindowInputFocusChanged(true);
+                OnWindowInputFocusChanged(false);
+            }
+            if (ConsumeSimulatedWindowEvent(frame, m_SimulateFocusGainFrame, "focus_gained"))
+            {
+                OnWindowInputFocusChanged(true);
+            }
+            if (ConsumeSimulatedWindowEvent(frame, m_SimulateMinimizeFrame, "minimized", &m_SimulateRestoreFrame))
+            {
+                OnWindowMinimizedChanged(true);
+            }
+            if (ConsumeSimulatedWindowEvent(frame, m_SimulateRestoreFrame, "restored"))
+            {
+                OnWindowMinimizedChanged(false);
+            }
+        }
+#endif
+        // フォーカス通知中に生じた次の入力変更も、ハンドラに渡す前に適用する。
         (void)ApplyPendingInputDeviceFocus();
         // Handlerはここでwindow/platformを破棄し得るので、以後借用platformへ触れない。
         DispatchInputFocusEvents();
@@ -2872,6 +3092,21 @@ namespace NorvesLib::Core::Engine
         {
             GEngine->RequestExit(exitCode);return false;
         }
+        DispatchMinimizedEvents();
+        if (GEngine != sourceEngine) return false;
+        if (closeRequested && sourceSerial == m_InputFocusConnectionSerial)
+        {
+            HandleCloseRequest(sourceEngine);
+            if (GEngine != sourceEngine) return false;
+        }
+#if NORVES_BUILD_DEVELOPMENT
+        if (!sourceEngine->IsExitRequested() && sourceSerial == m_InputFocusConnectionSerial &&
+            ConsumeSimulatedWindowEvent(frame, m_SimulateCloseRequestFrame, "close_request"))
+        {
+            HandleCloseRequest(sourceEngine);
+            if (GEngine != sourceEngine) return false;
+        }
+#endif
         return !GEngine->IsExitRequested();
     }
 
