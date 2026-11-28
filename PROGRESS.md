@@ -13188,3 +13188,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 シーンからマーカーを集める供給 MapMarkerSceneSource: 着地(直し 0 回)
 - U6 地図を開けない理由 CanOpenMap: 着地(直し 0 回)
 - U7 地図の進みを ProgressSaveData の mapMask へ保存・読み込みする: 着地(直し 0 回)
+## G15-GR70-MAP-CORE 地図の核（2026-11-29、run 20261129-060501・反復 1）
+- 証拠: `.harness/runs/20261129-060501/verify-G15-GR70-MAP-CORE-U7.txt`（全単位を入れた作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0・エラー 0、`Game/UI/Map` の 7 つの .cpp のオブジェクトが最新で `Game.exe` まで生成。警告は既存の LNK4099 だけ）。
+- 試験: done-when (6) の `MapProjectionTest`・`MapViewStateTest`・`DiscoveredGridTest`・`MapMarkerVisibilityTest` は作らず、試験は回していない（人の決まり。`Test/` は既に無い）。verify の `LoggerSinkTest`・`CameraViewConstantsTest` のターゲットも無いので、ビルドは `Game` だけ。
+- 人が見るときの見どころ: まだどの画面にもつないでいない（地図の画面・HUD の小地図・保存の前後の呼び出しは G15-GR70-MAP-SCREEN）ので、ゲームの見た目と動きは変わらない。
