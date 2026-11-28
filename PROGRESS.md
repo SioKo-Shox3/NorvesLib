@@ -13181,6 +13181,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/runs/20261122-115223/verify-G13-GR24-SENSE-MODELS-U17.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0・エラー 0 で `Game.exe` まで生成）。
 - 試験: 試験は作らず回していない（人の決まり）。
 - Next: ランナーの評価者の反証（`GrassField` は Public API）。配線・`PerceptionTuning` の読み込み・固体の遮蔽は G13-GR24-PERCEPTION-SERVICE。
+## G13-GR23-SCENT-MODEL 匂いの痕跡のデータと照会・嗅ぐ操作の状態・マーカーからの痕跡（2026-11-29、run 20261129-060451・反復 1）
+
 - U1 Curves.h に centripetal Catmull-Rom と弦の誤差で密にする関数を足す: 着地(直し 0 回)
 - U2 匂いの痕跡のデータとサービス（照会・窓・強度の勾配・吸着し直し）を作る: 着地(直し 0 回)
 - U4 嗅ぐ操作の状態 ScentSniffState を作る: 着地(直し 0 回)
@@ -13190,3 +13192,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 シーンの匂いの痕跡のマーカーを痕跡へ変換して登録する Game の接着: 着地(直し 1 回)
 - U8 四足の嗅ぐ操作（入力・状態・嗅ぎ音・鼻の視線）を作り四足へ付ける: 着地(直し 0 回)
 - U9 AI モジュールの文書に匂いの痕跡を足し、Game のビルドで仕上げを確かめる: 着地(直し 0 回)
+- 証拠: 最後の単位の `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0・エラー 0（`Game.exe` まで生成）。
+- 試験: 試験は作らず回していない（人の決まり）。done-when (5) の `ScentTrailModelTest`・`ScentSniffStateTest`・`CurvesTest` のケースと `Test/Modules/Physics/CMakeLists.txt` の構成の時の検査は作っていない。気象に依らないことは、`AI/Scent/` のどのファイルも気象のヘッダ（`Environment/`・`Rendering/Wind.h`・`AI/Ports/IWindSource.h`）を include せず、気象の値を引数に取らない形で満たす。
+- 入力と音: `DefaultInputBindings.json` には既に Gameplay の `Sniff`（E・ゲームパッド y）があったので変えていない。音のバンクには嗅ぎ音の素材が無いので足していない（`Foley.SniffStart`・`Foley.SniffEnd` を名前で鳴らし、無ければ鳴らさない）。
+- Next: ランナーの評価者の反証（Public API・Object の寿命に触れる）。帯の描画は G13-GR23-SCENT-PASS。
