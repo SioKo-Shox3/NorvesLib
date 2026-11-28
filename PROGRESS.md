@@ -13183,3 +13183,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証（`GrassField` は Public API）。配線・`PerceptionTuning` の読み込み・固体の遮蔽は G13-GR24-PERCEPTION-SERVICE。
 - U1 ノードの型と FastTravelRegistry（定義・到達済みの集合・解放の条件・保存の往復）: 着地(直し 0 回)
 - U2 ホストの口・テレポートの通知・禁止の条件の口（ヘッダだけ）: 着地(直し 0 回)
+- U3 FastTravelController（状態機械・待ちの条件・タイムアウト・取り消し・禁止の理由）: 着地(直し 1 回)
