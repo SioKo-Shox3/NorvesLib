@@ -13336,3 +13336,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 試験: 試験は作らず回していない（人の決まり）。
 - Next: ランナーの評価者の反証（`GrassField` は Public API）。配線・`PerceptionTuning` の読み込み・固体の遮蔽は G13-GR24-PERCEPTION-SERVICE。
 - U1 NVNAV v0 の形式・読み手・書き手を Core に足す: 着地(直し 0 回)
+- U2 実行時と cook の時の地形の読み口（INavTerrainSource）と草のコストを AI に足す: 着地(直し 0 回)
