@@ -1,6 +1,8 @@
 ﻿#include "AI/AIModule.h"
 
 #include "AI/Navigation/NavObstacleComponent.h"
+#include "AI/Perception/PerceiverComponent.h"
+#include "AI/Perception/StimulusEmitterComponent.h"
 #include "AI/Steering/SteeringAgentComponent.h"
 #include "Asset/AssetFileReader.h"
 #include "Engine/Engine.h"
@@ -53,6 +55,8 @@ namespace NorvesLib::Modules::AI
     {
         Core::ClassRegistry::Get().RegisterClass(SteeringAgentComponent::StaticClass());
         Core::ClassRegistry::Get().RegisterClass(NavObstacleComponent::StaticClass());
+        Core::ClassRegistry::Get().RegisterClass(PerceiverComponent::StaticClass());
+        Core::ClassRegistry::Get().RegisterClass(StimulusEmitterComponent::StaticClass());
     }
 
     const Core::World* AIModule::GetEngineWorld() const
@@ -111,6 +115,38 @@ namespace NorvesLib::Modules::AI
         }
     }
 
+    void AIModule::RegisterPerceiver(PerceiverComponent& perceiver)
+    {
+        if (IsOwnerThread())
+        {
+            m_Perception.RegisterPerceiver(perceiver);
+        }
+    }
+
+    void AIModule::UnregisterPerceiver(PerceiverComponent& perceiver)
+    {
+        if (IsOwnerThread())
+        {
+            m_Perception.UnregisterPerceiver(perceiver);
+        }
+    }
+
+    void AIModule::RegisterEmitter(StimulusEmitterComponent& emitter)
+    {
+        if (IsOwnerThread())
+        {
+            m_Perception.RegisterEmitter(emitter);
+        }
+    }
+
+    void AIModule::UnregisterEmitter(StimulusEmitterComponent& emitter)
+    {
+        if (IsOwnerThread())
+        {
+            m_Perception.UnregisterEmitter(emitter);
+        }
+    }
+
     uint32_t AIModule::GetAgentCount() const
     {
         return IsOwnerThread() ? m_Steering.GetAgentCount() : 0u;
@@ -160,6 +196,13 @@ namespace NorvesLib::Modules::AI
             NORVES_LOG_WARNING("AI", "AI/NavProfiles.json を読み込めないため、組み込みのナビプロファイルを使います。");
         }
         m_Navigation.SetProfiles(std::move(profiles));
+        Perception::PerceptionTuning tuning;
+        const auto loaded = Perception::LoadPerceptionTuningFromAssetFile(tuning);
+        if (!loaded.Succeeded())
+        {
+            NORVES_LOG_WARNING("AI", "AI/PerceptionTuning.json を読み込めないため、知覚の既定の調整値を使います（%s）。", loaded.Detail.c_str());
+        }
+        m_Perception.Initialize(*m_Engine, tuning);
         m_bInitialized = true;
         return true;
     }
@@ -172,6 +215,7 @@ namespace NorvesLib::Modules::AI
             const auto stepAgents = m_Steering.BeginStep(m_Navigation, m_Engine->GetWorld());
             m_Navigation.RunBudget();
             m_Steering.Compute(dt, m_Navigation, stepAgents);
+            m_Perception.Step(dt);
         }
     }
 
@@ -268,6 +312,7 @@ namespace NorvesLib::Modules::AI
     {
         if (IsOwnerThread())
         {
+            m_Perception.Reset();
             m_Steering.Reset(m_Navigation, GetEngineWorld());
             m_Obstacles.Reset(m_Navigation);
             m_LocomotionProfiles.Clear();
@@ -282,7 +327,8 @@ namespace NorvesLib::Modules::AI
         {
             return;
         }
-        if (m_bInitialized || m_Steering.GetAgentCount() != 0 || m_Obstacles.HasRegisteredObstacles())
+        if (m_bInitialized || m_Steering.GetAgentCount() != 0 || m_Obstacles.HasRegisteredObstacles() ||
+            m_Perception.GetPerceiverCount() != 0 || m_Perception.GetEmitterCount() != 0)
         {
             Shutdown();
         }

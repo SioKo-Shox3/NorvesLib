@@ -4,6 +4,7 @@
 #include "AI/Motor/LocomotionProfileCache.h"
 #include "AI/Navigation/NavObstacleSystem.h"
 #include "AI/Navigation/NavigationService.h"
+#include "AI/Perception/PerceptionService.h"
 #include "AI/Steering/SteeringSystem.h"
 #include "Container/Span.h"
 #include "Debug/DebugConfig.h"
@@ -30,6 +31,8 @@ namespace NorvesLib::Modules::AI
 
         INavigationService& GetNavigation() override { return m_Navigation; }
         const INavigationService& GetNavigation() const override { return m_Navigation; }
+        IPerceptionService& GetPerception() override { return m_Perception; }
+        const IPerceptionService& GetPerception() const override { return m_Perception; }
         bool SetNavObstacleSettings(const NavObstacleSettings& settings) override;
         NavObstacleSettings GetNavObstacleSettings() const override;
         void SetNavDebugDrawEnabled(bool bEnabled) override;
@@ -42,6 +45,11 @@ namespace NorvesLib::Modules::AI
         void UnregisterObstacle(NavObstacleComponent& obstacle);
         void RegisterAgent(SteeringAgentComponent& agent);
         void UnregisterAgent(SteeringAgentComponent& agent);
+        void RegisterPerceiver(PerceiverComponent& perceiver);
+        void UnregisterPerceiver(PerceiverComponent& perceiver);
+        void RegisterEmitter(StimulusEmitterComponent& emitter);
+        void UnregisterEmitter(StimulusEmitterComponent& emitter);
+        Perception::PerceptionService& GetPerceptionService() { return m_Perception; }
         uint32_t GetAgentCount() const;
         Core::Locomotion::QuadrupedLocomotionParams GetLocomotionProfile(Core::Container::AnsiStringView path);
         const Spatial::UniformGridHash& GetNeighborHash() const { return m_Steering.GetNeighborHash(); }
@@ -59,6 +67,7 @@ namespace NorvesLib::Modules::AI
         NavObstacleSettings m_ObstacleSettings;
         LocomotionProfileCache m_LocomotionProfiles;
         SteeringSystem m_Steering;
+        Perception::PerceptionService m_Perception;
         bool m_bInitialized = false;
 #if NORVES_ENABLE_DEBUG_OUTPUT
         bool m_bNavDebugDrawEnabled = false;
