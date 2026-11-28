@@ -68,6 +68,12 @@ namespace NorvesLib::Modules::Physics
         return module && module->HasBodyStepStartPosition(*this);
     }
 
+    bool RigidBodyComponent::GetColliderWorldSphere(const Math::Transform& ownerTransform, Math::Vector3& outCenter, float& outRadius) const
+    {
+        const PhysicsModule* module = FindRegisteredPhysicsModule();
+        return module && module->GetBodyColliderWorldSphere(*this, ownerTransform, outCenter, outRadius);
+    }
+
     void RigidBodyComponent::Initialize()
     {
         Core::Component::Component::Initialize();

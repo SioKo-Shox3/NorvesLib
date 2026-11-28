@@ -1287,6 +1287,38 @@ namespace NorvesLib::Modules::Physics
             && m_BodySlots[component.m_BodyHandle.Index].bHadPreStepSnapshot;
     }
 
+    bool PhysicsModule::GetBodyColliderWorldSphere(const RigidBodyComponent& component, const Math::Transform& ownerTransform,
+                                                   Math::Vector3& outCenter, float& outRadius) const
+    {
+        if (ValidateRigidBody(component) != EPhysicsResult::Success)
+        {
+            return false;
+        }
+        const auto& body = m_BodySlots[component.m_BodyHandle.Index];
+        const auto it = m_ColliderSlotByOwner.find(body.Owner);
+        if (it == m_ColliderSlotByOwner.end())
+        {
+            return false;
+        }
+        const auto& slot = m_ColliderSlots[it->second];
+        const auto* collider = slot.Component;
+        if (slot.bDetached || !slot.bOccupied || slot.Owner != body.Owner || !collider ||
+            collider->HasFlag(Core::OF_PendingDestroy) || !collider->m_bHasShape ||
+            collider->m_Shape != ColliderComponent::EColliderShape::Sphere)
+        {
+            return false;
+        }
+        PhysicsShapeProxy proxy{};
+        if (!BuildColliderWorldShape(EPhysicsProxyShape::Sphere, collider->m_Radius, collider->m_CapsuleHalfHeight,
+                                     collider->m_HalfExtents, ownerTransform, collider->m_LocalPose, proxy))
+        {
+            return false;
+        }
+        outCenter = proxy.Sphere.Center;
+        outRadius = proxy.Sphere.Radius;
+        return true;
+    }
+
     uint32_t PhysicsModule::GetCallbackCount(const ColliderComponent& component) const
     {
         uint32_t count = 0;

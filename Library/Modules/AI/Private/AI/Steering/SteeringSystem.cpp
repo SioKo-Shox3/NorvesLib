@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace NorvesLib::Modules::AI
 {
@@ -41,6 +42,33 @@ namespace NorvesLib::Modules::AI
             const auto& rates = *agent.getTurnRateBySpeed();
             return {.MaxSpeed = *agent.getMaxSpeed(), .MaxAcceleration = *agent.getMaxAcceleration(),
                     .TurnRateBySpeed = {rates.x, rates.y, rates.z, rates.w}};
+        }
+
+        float ResolveFlightBodyRadius(const Physics::RigidBodyComponent* body, const Math::Transform& transform, float bodyRadius)
+        {
+            Math::Vector3 center;
+            float radius;
+            if (body && body->GetColliderWorldSphere(transform, center, radius))
+            {
+                const double dx = static_cast<double>(center.x) - transform.position.x;
+                const double dy = static_cast<double>(center.y) - transform.position.y;
+                const double dz = static_cast<double>(center.z) - transform.position.z;
+                const double offset = std::sqrt(dx * dx + dy * dy + dz * dz);
+                if (offset == 0.0)
+                {
+                    return radius;
+                }
+                const double enclosingRadius = offset + radius;
+                const float rounded = static_cast<float>(enclosingRadius);
+                return rounded < enclosingRadius ? std::nextafter(rounded, std::numeric_limits<float>::infinity()) : rounded;
+            }
+
+            const auto& scale = transform.scale;
+            if (!std::isfinite(scale.x) || !std::isfinite(scale.y) || !std::isfinite(scale.z))
+            {
+                return bodyRadius;
+            }
+            return bodyRadius * std::max({std::fabs(scale.x), std::fabs(scale.y), std::fabs(scale.z)});
         }
 
         bool ReadTarget(const Core::Entity& owner, const SteeringRequest& request, SteeringKinematics& target)
@@ -545,7 +573,7 @@ namespace NorvesLib::Modules::AI
         }
 #endif
         const auto& transform = input.StartTransform;
-        const auto& params = input.FlightParams;
+        auto params = input.FlightParams;
         auto& state = record.Flight;
         if (!state.bInitialized)
         {
@@ -601,6 +629,8 @@ namespace NorvesLib::Modules::AI
             break;
         }
         probe.SetIgnoreEntity(owner.GetEntityHandle());
+        // 掃引半径は所有者の原点を中心に登録済みの球を包む大きさとし、球がなければ BodyRadius に所有者の最大拡大率を掛ける。
+        params.BodyRadius = ResolveFlightBodyRadius(hasBody ? body : nullptr, transform, params.BodyRadius);
         const auto result = Flight::StepFlight(state, params, record.DesiredVelocity, command, terrain, &probe, dt);
         owner.SetWorldTransform({result.Position, result.Rotation, transform.scale});
         agent.SetSteeringVelocity(result.Velocity);
