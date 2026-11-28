@@ -13347,3 +13347,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 採った判断: (a) 寝床の既定の眠る時間を 480 分（`kFastTravelDefaultSleepMinutes`）にした（WIRE が `RestPointComponent` の bAdvancesTime から入れ直してよい）。(b) スナップロードの半径はホストが決める（`RequestSnapLoad(position)`。ストリーミングの常駐の輪）。(c) TimeSkip の後も `SettleFrames` だけ黒を保つ（空・露出の切り替えを黒の間に済ませる）。(d) Loading でのタイムアウトとスナップロードの失敗はテレポートせずに元の場所で暗転を解く（地面の無い所へ落とさない）。Settling でタイムアウトしたときは、時間をまだ進めていなければ進めてから解く。(e) ノードの位置・向き・到着の設定は確定（Confirm）の時点で写し、旅行の途中の Registry の変更に左右されない。既知の限界: Teleporting のまま `Shutdown` するとテレポートの要求がホストに残り得る（ホストに取り消しの口は無い）。
 - U4 差し戻しの直し（テレポートの確定・通知の中の終了）: 着地(直し 0 回)
 - U5 差し戻しの直し（到達記録の種類の照合）: 着地(直し 1 回)
+## G15-GR71-TRAVEL-CORE 差し戻しの直し（反復 2）
+- Done: (1) ホストに `ResolveTeleport()`（適用済みなら true、未適用なら保留の要求を取り消して false）を足し、Teleporting でのタイムアウトと `Shutdown()` はこれで到着か中断かを決める（中断にした後の物理の step で目的地へ動いてしまう経路を閉じた。前の反復の既知の限界は解消）。(2) 事前・事後の通知は通知先の写しを走査し、通知の中で呼ばれた `Shutdown()` は全員に届け終えてから 1 回だけ行う。通知の中の `Update()` は何もしない。終了が決まったら、テレポートの要求・Settling・時刻の更新・明転を続けない（全員に同じ行き先が届く）。(3) `FastTravelRegistry` の到達記録は ID と種類の組（Bed↔Bed、Landmark↔Poi）で照合する。同じ ID のチェックポイントで寝床を解放せず、書き出しでは Checkpoint を ID に関わらず元の順に残す。種類の合わない・未登録の寝床と目印は保持して書き戻す（`ReadReached` を通していない保存データへ書いても消さない）。
+- 証拠: `.harness/runs/20261129-060506/verify-G15-GR71-TRAVEL-CORE-final.txt`（両方の直しを入れた先頭で `cmake --build build --config Debug --target Game -- /m:1` が exit=0・`error C` 0・`error LNK` 0 で、`FastTravelController.cpp`・`FastTravelRegistry.cpp` をコンパイルし `Game.exe` まで生成）。
+- 試験: 試験は作らず回していない（人の決まり）。
+- 人が見るときの見どころ: まだゲームへ配線していない（G15-GR71-TRAVEL-WIRE）ので、ゲームの見た目と動きは変わらない。
+- Next: ランナーの評価者の反証。WIRE のホストは `ResolveTeleport()` を実装する（`CharacterBodyComponent` に取り消しの口は無いので、未適用なら今の位置へ `Teleport` し直して最後の要求を上書きするなど、以後の step で目的地へ動かない形にする）。
+- Notes: 採った判断: 通知の中でコントローラを破棄する場合は扱わない（デストラクタの doc コメントに書いた）。通知の中で足した通知先は次の旅行から通知し、通知の中で外した通知先にも今回の事後通知は届ける。
