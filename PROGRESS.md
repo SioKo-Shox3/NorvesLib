@@ -13340,3 +13340,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 コライダーと散布の衝突の形から静的な足跡を作る関数を AI に足す: 着地(直し 0 回)
 - Notes(G13-GR21-NVNAV-COOK): Entity つきの `ColliderComponent` には形・大きさ・トリガーを読む公開の口が無く（Physics は paths の外）、AI の private の写し（`NavPhysicsFootprints`）は `StaticColliderDesc` からだけにした。cook は静的な物の一覧の JSON（中立の `NavStaticCollider` の形）で Entity つきと detached の両方のコライダーを受ける。
 - U4 Python の NVNAV の読み手と、配置の検査の --nav 切り替え: 着地(直し 0 回)
+- U5 NavTile と NVNAV の相互の写しを AI に足す: 着地(直し 0 回)
