@@ -10,12 +10,44 @@ namespace Game::FastTravel
         {
             return kind == Game::Save::WaypointKind::Bed || kind == Game::Save::WaypointKind::Poi;
         }
+
+        Game::Save::WaypointKind ToWaypointKind(EFastTravelNodeKind kind)
+        {
+            return kind == EFastTravelNodeKind::Bed ? Game::Save::WaypointKind::Bed : Game::Save::WaypointKind::Poi;
+        }
+
+        auto FindWaypoint(Container::VariableArray<Game::Save::WaypointRef>& waypoints,
+                          const Container::String& id, Game::Save::WaypointKind kind)
+        {
+            return std::ranges::find_if(waypoints, [&](const auto& waypoint) {
+                return waypoint.Id == id && waypoint.Kind == kind;
+            });
+        }
+
+        void AppendUniqueWaypoint(Container::VariableArray<Game::Save::WaypointRef>& waypoints,
+                                  const Game::Save::WaypointRef& waypoint)
+        {
+            if (FindWaypoint(waypoints, waypoint.Id, waypoint.Kind) == waypoints.end())
+            {
+                waypoints.push_back(waypoint);
+            }
+        }
     }
 
     size_t FastTravelRegistry::FindNodeIndex(const Container::String& id) const
     {
         const auto found = std::ranges::find(m_Nodes, id, &FastTravelNode::Id);
         return static_cast<size_t>(found - m_Nodes.begin());
+    }
+
+    size_t FastTravelRegistry::FindWaypointNodeIndex(const Game::Save::WaypointRef& waypoint) const
+    {
+        const size_t index = FindNodeIndex(waypoint.Id);
+        if (index < m_Nodes.size() && ToWaypointKind(m_Nodes[index].Kind) == waypoint.Kind)
+        {
+            return index;
+        }
+        return m_Nodes.size();
     }
 
     bool FastTravelRegistry::AddNode(const FastTravelNode& node)
@@ -25,7 +57,7 @@ namespace Game::FastTravel
             return false;
         }
 
-        const auto retained = std::ranges::find(m_RetainedUnknown, node.Id, &Game::Save::WaypointRef::Id);
+        const auto retained = FindWaypoint(m_RetainedUnknown, node.Id, ToWaypointKind(node.Kind));
         const bool bRetained = retained != m_RetainedUnknown.end();
         m_ExplicitlyReached.reserve(m_Nodes.size() + 1);
         m_Nodes.push_back(node);
@@ -117,22 +149,27 @@ namespace Game::FastTravel
         Container::VariableArray<Game::Save::WaypointRef> waypoints;
         for (const auto& waypoint : data.Progress.UnlockedWaypoints)
         {
-            if (!IsFastTravelKind(waypoint.Kind) && !FindNode(waypoint.Id))
+            if (!IsFastTravelKind(waypoint.Kind))
             {
                 waypoints.push_back(waypoint);
+            }
+            else if (FindWaypointNodeIndex(waypoint) == m_Nodes.size())
+            {
+                AppendUniqueWaypoint(waypoints, waypoint);
             }
         }
         for (size_t index = 0; index < m_Nodes.size(); ++index)
         {
+            const auto& node = m_Nodes[index];
             if (m_ExplicitlyReached[index])
             {
-                const auto& node = m_Nodes[index];
-                const auto kind = node.Kind == EFastTravelNodeKind::Bed ? Game::Save::WaypointKind::Bed
-                                                                       : Game::Save::WaypointKind::Poi;
-                waypoints.push_back({node.Id, kind});
+                waypoints.push_back({node.Id, ToWaypointKind(node.Kind)});
             }
         }
-        waypoints.insert(waypoints.end(), m_RetainedUnknown.begin(), m_RetainedUnknown.end());
+        for (const auto& waypoint : m_RetainedUnknown)
+        {
+            AppendUniqueWaypoint(waypoints, waypoint);
+        }
         data.Progress.UnlockedWaypoints.swap(waypoints);
     }
 
@@ -142,19 +179,18 @@ namespace Game::FastTravel
         Container::VariableArray<Game::Save::WaypointRef> retained;
         for (const auto& waypoint : data.Progress.UnlockedWaypoints)
         {
-            if (waypoint.Id.empty())
+            if (!IsFastTravelKind(waypoint.Kind) || waypoint.Id.empty())
             {
                 continue;
             }
-            const size_t index = FindNodeIndex(waypoint.Id);
+            const size_t index = FindWaypointNodeIndex(waypoint);
             if (index < m_Nodes.size())
             {
                 reached[index] = 1;
             }
-            else if (IsFastTravelKind(waypoint.Kind)
-                     && std::ranges::find(retained, waypoint.Id, &Game::Save::WaypointRef::Id) == retained.end())
+            else
             {
-                retained.push_back(waypoint);
+                AppendUniqueWaypoint(retained, waypoint);
             }
         }
         m_ExplicitlyReached.swap(reached);
