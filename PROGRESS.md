@@ -13183,3 +13183,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証（`GrassField` は Public API）。配線・`PerceptionTuning` の読み込み・固体の遮蔽は G13-GR24-PERCEPTION-SERVICE。
 - U1 NVNAV v0 の形式・読み手・書き手を Core に足す: 着地(直し 0 回)
 - U2 実行時と cook の時の地形の読み口（INavTerrainSource）と草のコストを AI に足す: 着地(直し 0 回)
+- U3 コライダーと散布の衝突の形から静的な足跡を作る関数を AI に足す: 着地(直し 0 回)
