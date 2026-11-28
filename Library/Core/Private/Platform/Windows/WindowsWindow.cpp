@@ -88,12 +88,21 @@ namespace NorvesLib
                 case WM_KILLFOCUS:
                     if(pThis) pThis->SetInputFocused(false);
                     return 0;
+                case WM_CLOSE:
+                    if (pThis)
+                    {
+                        pThis->m_bCloseRequested = true;
+                        return 0;
+                    }
+                    break;
                 case WM_NCDESTROY:
                     if(pThis)
                     {
                         pThis->SetInputFocused(false);
                         (void)pThis->SetCursorMode(ECursorMode::Normal);
                         (void)pThis->SetRawMouseEnabled(false);
+                        pThis->m_bMinimized = false;
+                        pThis->m_bCloseRequested = false;
                         pThis->m_isActive=false;pThis->m_hWnd=nullptr;
                         SetWindowLongPtr(hWnd,GWLP_USERDATA,0);
                     }
@@ -121,10 +130,21 @@ namespace NorvesLib
                     return 0;
                 }
                 case WM_SIZE:
-                    if (pThis && wParam != SIZE_MINIMIZED)
+                    if (pThis)
                     {
-                        pThis->m_width = LOWORD(lParam);
-                        pThis->m_height = HIWORD(lParam);
+                        if (wParam == SIZE_MINIMIZED)
+                        {
+                            pThis->SetMinimized(true);
+                        }
+                        else
+                        {
+                            pThis->m_width = LOWORD(lParam);
+                            pThis->m_height = HIWORD(lParam);
+                            if (wParam == SIZE_RESTORED || wParam == SIZE_MAXIMIZED)
+                            {
+                                pThis->SetMinimized(false);
+                            }
+                        }
                     }
                     [[fallthrough]];
                 case WM_MOVE:
@@ -466,6 +486,26 @@ namespace NorvesLib
                     try { NORVES_LOG_ERROR("WindowsWindow","入力focus通知に失敗したため終了を要求しました"); }
                     catch(...) {}
                 }
+            }
+
+            void WindowsWindow::SetMinimized(bool minimized) noexcept
+            {
+                if (m_bMinimized == minimized) return;
+                m_bMinimized = minimized;
+                try { NotifyMinimizedChanged(minimized); }
+                catch (...)
+                {
+                    if (Engine::GEngine) Engine::GEngine->RequestExit(1);
+                    try { NORVES_LOG_ERROR("WindowsWindow", "最小化状態の通知に失敗したため終了を要求しました"); }
+                    catch (...) {}
+                }
+            }
+
+            bool WindowsWindow::ConsumeCloseRequest() noexcept
+            {
+                const bool requested = m_bCloseRequested;
+                m_bCloseRequested = false;
+                return requested;
             }
 
             bool WindowsWindow::RegisterWindowClass()

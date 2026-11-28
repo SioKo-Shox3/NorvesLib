@@ -89,6 +89,16 @@ public:
     /// 購読変更、再入配送、例外送出を行わない。一般処理はApplicationHandlerへ遅延する。
     Core::MulticastDelegate<bool>& OnInputFocusChanged() { return m_InputFocusChanged; }
 
+    /// ウィンドウが最小化されていれば true を返す。
+    virtual bool IsMinimized() const { return false; }
+    /// OS のメッセージ処理中に、変化後の最小化状態を通知する。
+    /// 購読側ではウィンドウの表示・アクティブ化・破棄、エンジンの破棄、購読の変更、再入配送、例外送出を行わない。
+    /// 一般の処理は ApplicationHandler に遅延する。
+    Core::MulticastDelegate<bool>& OnMinimizedChanged() { return m_MinimizedChanged; }
+
+    /// 前回の呼び出し以降に利用者がウィンドウを閉じようとした場合、一度だけ true を返して要求を消す。
+    virtual bool ConsumeCloseRequest() noexcept { return false; }
+
     /**
      * @brief ウィンドウハンドルの取得
      * @return プラットフォーム固有のウィンドウハンドル
@@ -108,9 +118,11 @@ public:
 
 protected:
     void NotifyInputFocusChanged(bool focused) { m_InputFocusChanged.Broadcast(focused); }
+    void NotifyMinimizedChanged(bool minimized) { m_MinimizedChanged.Broadcast(minimized); }
 
 private:
     Core::MulticastDelegate<bool> m_InputFocusChanged;
+    Core::MulticastDelegate<bool> m_MinimizedChanged;
 };
 
 } // namespace NorvesLib
