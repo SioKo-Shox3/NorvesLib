@@ -90,6 +90,7 @@ namespace NorvesLib::Core::UI
 
         UiRect rect = quad.RectPx;
         Math::Vector4 uv = quad.UVRect;
+        Math::Vector4 localUV(0.0f, 0.0f, 1.0f, 1.0f);
         const bool rotated = quad.RotationRadians != 0.0f;
         if (!rotated && HasClipRect())
         {
@@ -99,20 +100,13 @@ namespace NorvesLib::Core::UI
             {
                 return false;
             }
-            if (quad.ShaderKind == Rendering::BoardShaderKind::Standard)
-            {
-                uv.x += uv.z * ((visible.X - rect.X) / rect.Width);
-                uv.y += uv.w * ((visible.Y - rect.Y) / rect.Height);
-                uv.z *= visible.Width / rect.Width;
-                uv.w *= visible.Height / rect.Height;
-                rect = visible;
-            }
-            else if ((quad.ShaderKind == Rendering::BoardShaderKind::RadialFill ||
-                      quad.ShaderKind == Rendering::BoardShaderKind::CircleMask) &&
-                     (rect.X < clip.X || rect.Y < clip.Y || rect.Right() > clip.Right() || rect.Bottom() > clip.Bottom()))
-            {
-                return false;
-            }
+            localUV = {(visible.X - rect.X) / rect.Width, (rect.Bottom() - visible.Bottom()) / rect.Height,
+                       visible.Width / rect.Width, visible.Height / rect.Height};
+            uv.x += uv.z * localUV.x;
+            uv.y += uv.w * ((visible.Y - rect.Y) / rect.Height);
+            uv.z *= localUV.z;
+            uv.w *= localUV.w;
+            rect = visible;
         }
 
         Rendering::BoardProxy& proxy = m_Proxies.emplace_back();
@@ -124,6 +118,7 @@ namespace NorvesLib::Core::UI
         proxy.SortKey = Rendering::BoardProxy::ComputeSortKey(proxy.LayerPriority, proxy.OrderInLayer);
         proxy.Texture = quad.Texture;
         proxy.UVRect = {uv.x, uv.y + uv.w, uv.z, -uv.w};
+        proxy.LocalUVRect = localUV;
         proxy.Sampler = quad.Sampler;
         proxy.ShaderKind = quad.ShaderKind;
         proxy.ShaderParams = quad.ShaderParams;

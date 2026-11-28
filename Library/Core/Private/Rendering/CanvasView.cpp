@@ -273,10 +273,11 @@ namespace NorvesLib::Core::Rendering
                                         : static_cast<float>(viewportPlan.RenderHeight);
             outData.CustomData[2] = proxy.ShaderParams.z;
             outData.CustomData[3] = proxy.ShaderParams.w;
-            for (float &value : outData.ShadingParams)
-            {
-                value = -1.0f;
-            }
+            // board2d.vert が読む ShadingParams[0..3] に、元の板の UV 範囲を起点 x, y、幅、高さの順で格納する。
+            outData.ShadingParams[0] = proxy.LocalUVRect.x;
+            outData.ShadingParams[1] = proxy.LocalUVRect.y;
+            outData.ShadingParams[2] = proxy.LocalUVRect.z;
+            outData.ShadingParams[3] = proxy.LocalUVRect.w;
         }
 
         BoardBatchKey MakeBoardBatchKey(const BoardProxy &proxy)
