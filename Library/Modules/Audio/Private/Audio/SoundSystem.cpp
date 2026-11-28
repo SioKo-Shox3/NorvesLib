@@ -49,6 +49,11 @@ namespace NorvesLib::Modules::Audio::Private
             return AudioBusId::Se;
         }
 
+        bool IsWorldBus(AudioBusId bus)
+        {
+            return bus == AudioBusId::Se || bus == AudioBusId::Ambient;
+        }
+
         bool IsValidFade(const SoundFade& fade)
         {
             return std::isfinite(fade.Seconds) &&
@@ -84,6 +89,48 @@ namespace NorvesLib::Modules::Audio::Private
         , m_OwnerThreadId(Thread::Thread::GetCurrentThreadId())
 #endif
     {
+    }
+
+    void SoundSystem::SetPauseScope(SoundPauseScope scope)
+    {
+        if (!IsOwnerThread() || m_bShutdown || scope == m_PauseScope)
+        {
+            return;
+        }
+        m_PauseScope = scope;
+        for (Instance& instance : m_Instances)
+        {
+            if (instance.bActive && instance.Voice.IsValid() && !instance.bStopVoiceIssued)
+            {
+                ApplyWorldVoicePause(instance);
+            }
+        }
+    }
+
+    AudioResult SoundSystem::ApplyWorldVoicePause(Instance& instance)
+    {
+        const bool bPause = m_PauseScope != SoundPauseScope::None && IsWorldBus(instance.VoiceDesc.OutputBus);
+        if (bPause == instance.bPausedByScope)
+        {
+            return AudioResult::Success;
+        }
+        const AudioResult result = bPause ? m_Service.PauseVoice(instance.Voice) : m_Service.ResumeVoice(instance.Voice);
+        if (result == AudioResult::Success)
+        {
+            instance.bPausedByScope = bPause;
+        }
+        else if (result == AudioResult::AlreadyInState)
+        {
+            // ほかの呼び手が先に止めた声の再開は、その呼び手に任せる。
+            instance.bPausedByScope = false;
+        }
+        else
+        {
+            LOG_WARNING("AUDIO_PAUSE world_paused=%d voice=%u result=%d 世界の音の一時停止状態を変更できませんでした。",
+                        bPause, instance.Voice.Index, static_cast<int>(result));
+            return result;
+        }
+        return AudioResult::Success;
     }
 
     void SoundSystem::BindMixer(AudioMixerDomain* mixer)
@@ -615,6 +662,10 @@ namespace NorvesLib::Modules::Audio::Private
         {
             result = m_Service.StartVoice(instance.Voice);
         }
+        if (result == AudioResult::Success)
+        {
+            result = ApplyWorldVoicePause(instance);
+        }
         if (result != AudioResult::Success)
         {
             if (instance.Voice.IsValid())
@@ -668,6 +719,7 @@ namespace NorvesLib::Modules::Audio::Private
         // 奪取と同じく、声を手放すときだけ追跡を外す。
         UntrackVoice(instance);
         instance.Voice = {};
+        instance.bPausedByScope = false;
         instance.bVirtual = true;
         ++m_Diagnostics.Voice.VirtualVoiceCount;
         ++m_Diagnostics.Voice.VirtualizeCount;
@@ -1011,6 +1063,11 @@ namespace NorvesLib::Modules::Audio::Private
         {
             Instance& instance = m_Instances[index];
             if (!instance.bActive)
+            {
+                continue;
+            }
+            if (!instance.bStopRequested && (m_PauseScope == SoundPauseScope::All ||
+                (m_PauseScope == SoundPauseScope::World && IsWorldBus(instance.VoiceDesc.OutputBus))))
             {
                 continue;
             }
