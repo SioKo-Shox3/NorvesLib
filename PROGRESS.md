@@ -13338,3 +13338,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 地図の座標の変換 MapProjection(世界⇄UV⇄窓): 着地(直し 0 回)
 - U3 発見済みの格子 DiscoveredGrid: 着地(直し 0 回)
 - U4 マーカーの表と可視性 MapMarkerRegistry と map_markers.json: 着地(直し 0 回)
+- U2 表示の窓とズームの状態 MapViewState: 着地(直し 0 回)
