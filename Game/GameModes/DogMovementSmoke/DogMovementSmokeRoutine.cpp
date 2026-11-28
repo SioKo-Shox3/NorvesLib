@@ -11,6 +11,7 @@
 #include "GameMode/GameModeScope.h"
 #include "Gameplay/Camera/FollowCameraComponent.h"
 #include "Gameplay/Locomotion/QuadrupedLocomotionComponent.h"
+#include "Gameplay/Scent/ScentSniffComponent.h"
 #include "Logging/LogMacros.h"
 #include "Math/QuaternionUtils.h"
 #include "Physics/ColliderComponent.h"
@@ -64,8 +65,12 @@ namespace Game::GameModes
         if (auto slot = data.LateSlot.lock())
             slot->Reset();
         if (auto* owner = ctx.WorldRef.FindEntityByObjectId(data.CharacterId))
+        {
             if (auto* driver = owner->GetComponent<Gameplay::QuadrupedLocomotionComponent>())
                 driver->BindInput(nullptr);
+            if (auto* sniff = owner->GetComponent<Gameplay::Scent::ScentSniffComponent>())
+                sniff->BindInput(nullptr);
+        }
         if (auto* owner = ctx.WorldRef.FindEntityByObjectId(data.CameraOwnerId))
             if (auto* camera = owner->GetComponent<Gameplay::FollowCameraComponent>())
             {
@@ -236,6 +241,7 @@ namespace Game::GameModes
         auto* body = ctx.WorldRef.CreateComponent<P::RigidBodyComponent>(physical);
         auto* character = ctx.WorldRef.CreateComponent<P::CharacterBodyComponent>(physical);
         auto* driver = ctx.WorldRef.CreateComponent<Gameplay::QuadrupedLocomotionComponent>(physical);
+        auto* sniff = ctx.WorldRef.CreateComponent<Gameplay::Scent::ScentSniffComponent>(physical);
         auto* follow = ctx.WorldRef.CreateComponent<Gameplay::FollowCameraComponent>(cameraOwner);
         auto* camera = ctx.WorldRef.CreateComponent<Component::CameraComponent>(cameraOwner);
         auto* light = ctx.WorldRef.CreateComponent<Component::DirectionalLightComponent>(lightOwner);
@@ -319,6 +325,11 @@ namespace Game::GameModes
             data.PlatformId = platform->GetObjectId();
         }
         driver->BindInput(&mapper);
+        if (sniff)
+        {
+            sniff->BindInput(&mapper);
+            sniff->SetNoseSource(pose);
+        }
         follow->BindInput(&mapper);
         follow->BindSceneQuery(&ctx.EngineRef.GetSceneQuery());
         follow->SetTargetOffset({0, .5f, 0});
