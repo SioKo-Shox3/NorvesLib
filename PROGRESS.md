@@ -13128,3 +13128,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証（この対応の差分）。
 - Notes: 人が見るときの見どころ: 既定の範囲の Canvas の板（ランチャー、`--game-flow`・`ui-gallery` の画面、粒子、Text）の見た目が前と変わらないこと。UI を積む画面（G15-GR68-GAME-SCREENS など）が入ったら、スクロールの一覧などでクリップの縁にかかった円弧のゲージと円のマスクが、歪まずに欠けて描かれること。撮影・計測の確かめは回さない決まり。
 - U14 Canvas の既定の板の ShadingParams を従来の -1 に戻し、元の板の UV 範囲は円弧と円マスクの板にだけ書く: 着地(直し 0 回)
+- Done: G15-GR68-UI-CORE の 3 周目の差し戻しへの対応 — `CanvasView.cpp` の `FillBoardInstanceData` で、`ShadingParams[0..3]` を従来どおり 4 つとも -1 で埋めてから、`NormalizeBoardShaderKind` が RadialFill か CircleMask の板にだけ `LocalUVRect`（元の板の中で描く範囲）を書くようにした。Standard の板（Canvas の普通の板・粒子・Text）のインスタンスデータは基準（808b82bd）と同じ `{-1,-1,-1,-1}` に戻り、円弧と円マスクの板は前の対応のまま元の円の中心と半径でクリップの後も欠けて描かれる。`board2d.frag` は `fragLocalUV` を読まないので、Standard の板の見た目は変わらない。
+- 証拠: `.harness/relay/G15-GR68-UI-CORE-U14-verify.txt`（`board2d.vert`・`board2d_ring.frag`・`board2d_circle.frag`・`board2d.frag` を BOM を外した一時の写しで glslc にかけて 4 本とも exit=0、`cmake --build build --config Debug --target Game -- /m:1` が exit=0 で `Core.lib` と `Game.exe` を生成、`git diff --numstat` と `--ignore-cr-at-eol --numstat` はともに 15/5 で一致、BOM と CRLF を維持）。ctest の verify は試験を回さない決まりで回していない。
+- Next: ランナーの評価者の反証（この対応の差分）。
+- Notes: 人が見るときの見どころは前の対応と同じ（`--game-flow`・`ui-gallery` の画面の円弧のゲージと円マスクの絵、ランチャー・粒子・Text の板が前と同じに見えること）。撮影・計測の確かめは回さない決まり。
