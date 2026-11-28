@@ -13181,3 +13181,51 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/runs/20261122-115223/verify-G13-GR24-SENSE-MODELS-U17.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0・エラー 0 で `Game.exe` まで生成）。
 - 試験: 試験は作らず回していない（人の決まり）。
 - Next: ランナーの評価者の反証（`GrassField` は Public API）。配線・`PerceptionTuning` の読み込み・固体の遮蔽は G13-GR24-PERCEPTION-SERVICE。
+
+- U1 PT のレンズの標本を多角形の絞りへ写し、累積の署名に絞り羽根を足す: 着地(直し 0 回)
+- U2 Wide の CoC の縮小とタイルの最大のシェーダーを足す: 着地(直し 0 回)
+- U3 Wide の Vogel の円板の gather のシェーダーを足す: 着地(直し 0 回)
+- U4 Wide の全解像度の合成のシェーダーを足す: 着地(直し 0 回)
+- U5 Reference の全探索のシェーダーに多角形の絞りを足す: 着地(直し 0 回)
+- U6 DepthOfFieldPass に品質・標本数・半径の上限・絞り羽根の定数を足す(Reference のまま): 着地(直し 0 回)
+- U7 DepthOfFieldPass に Wide の 4 パスを組み、既定にする: 着地(直し 0 回)
+## G14-GR62-DOF-WIDE（2026-11-22）
+- Done: 被写界深度に品質 `DepthOfFieldQuality{Reference, Wide}` を足し、既定を Wide にした。Wide は半解像度の 4 パス（`DepthOfFieldCoc.frag`: 全解像度の深度から符号付きの CoC を求め、色を 1/(1+輝度) の重み・CoC を 4 画素の最も手前で半解像度へ縮小する。`DepthOfFieldTileMax.frag`: 半解像度の 8×8 タイルの近景・遠景の最大 CoC。`DepthOfFieldGatherWide.frag`: タイルの最大を近傍へ広げた核で、Vogel の円板（既定 48 点、`SetWideSampleCount` で 24/48/96）から近景と背景の 2 層を MRT へ書く。`DepthOfFieldComposite.frag`: FilmScale の拡大を掛けて全解像度で合成する）と、既存の Resample による SceneColor への書き戻し。Reference は今の全探索のまま（`SetQuality` で選ぶ。羽根 3 枚未満・半径の割合 0 の既定では式も GPU へ渡す値も変更前と同じ）。CoC の半径の上限は `ComputeDepthOfFieldMaxCocRadiusPixels`（画像の高さ × `MaxCocRadiusFraction`、0 なら 16 画素、高さの 1/4 で頭打ち）で両方の品質に効く。絞り羽根 3 枚以上で、PT のレンズの標本（`MapApertureSampleToBlades`）・Reference の散らし方（ゲージ距離と正多角形の面積）・Wide の標本の置き方を同じ正 N 角形の写像にし、PT の累積の署名に羽根の枚数と回転を足した。中間の texture は MotionBlurPass と同じくパスが寸法に合わせて持ち、定数と記述子セットはフレームの持ち主から借りる。Wide のシェーダーや資源が作れないときは Reference で描く。
+- 証拠: `.harness/runs/20261122-054132/verify-G14-GR62-DOF-WIDE-U7.txt`（全部の単位を入れた先頭で `cmake --build build --config Debug --target Game -- /m:1`（タスクの verify のビルドの行から試験のターゲットを外した形）が `cmake exit code: 0`・エラー 0 で `Game.vcxproj -> ...Game.exe` まで。DOF のシェーダー 6 本（DepthOfField・DepthOfFieldResample・Coc・TileMax・GatherWide・Composite）が glslc（BOM を外した写し、Vulkan 1.3）で全部 OK。numstat 2 通り一致）。シェーダーは実行時にコンパイルされるので、ビルドとは別に glslc で確かめた。
+- 採った判断: 多角形の写像は done-when の半径の式（境界）に、扇形の中の角を tan が一様になるように写す補正を足して面積一様にした（式のままだと角の近くの密度が下がる）。`MaxCocRadiusFraction` の既定は G14-GR62-LENS-SHUTTER の欄のとおり 0（= 16 画素）のままにした（SceneProxy.h は範囲外。0.06 はカメラが指定したときに効く）。ピントの帯（|CoC| ≤ 1 画素）の画素は Composite で鮮鋭な色をそのまま出す（FilmScale が 1 ならピント面は入力と一致する）。標本 48 のノイズと段を和らげるため、Composite で半解像度の層を 4 タップのテントで読む。手前の物体の後ろの穴は、核の中の背景の標本の平均で埋める。
+- 試験（done-when の (4)(5)）は人の決まりで作らず、回していない（Test/ は既に無い）。撮影・GPU の計測も回さない決まり。
+- 既知の限界: 奇数の羽根の向き（前ボケと後ボケの反転）は PT と厳密には合わせていない（G14-GR62-REFERENCE-CHECK は 6 枚で比べる）。アルファハッシュの草・深度を書かない雨の CoC は正しく出ない（範囲外）。Wide の資源の作成が失敗し続けると、毎フレーム作り直しを試みる。
+- Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK、シーンの見た目の確かめは G14-GR62-SCENES-CHECK。
+- U8 差し戻しの直し(シェーダー): CoC を 1 回だけ求めて詰め、合成はそれを読み、全探索を変更前へ戻す: 着地(直し 0 回)
+- U9 差し戻しの直し(C++): 既定の割合 0.06、Reference の固定、グラフの一時テクスチャと新しい head への出力: 着地(直し 0 回)
+## G14-GR62-DOF-WIDE 差し戻しの直し（2026-11-22）
+- Done: CoC の半径の上限の既定を `MaxCocRadiusFraction = 0.06`（SceneProxy.h。done-when の既定に要る定義なので変えた）にし、正の割合は 画像の高さ × 割合 をそのまま使う（上限・下限の丸めなし。0・負・非有限は 16 画素）。Reference は常に 16 画素・円板で描き、全探索のシェーダーは変更前（61f44404^）と同じ版に戻した（Wide から落ちたときも同じ定数）。Wide は描画 4 回（Coc → TileMax → GatherWide → Composite）で終え、CoC は Coc のパスで 1 回だけ求める（半解像度の CoC は色と同じ 1/(1+輝度) の重みで平均し、3 枚目の出力に全解像度の 4 画素の CoC を詰めて Composite が読む。GatherWide は CoC を texelFetch で読む）。中間の 6 枚はレンダーグラフの一時テクスチャ（フレームのプールから借りる）で宣言し、フレームバッファはそのフレームで作って手放す。出力は読んだ色の名前（SSR.SceneColor か Scene.Color）の新しい版として WriteTexture・ExportTexture で後段へ渡し、SceneColor への書き戻しの描画を無くした。描けないときは入力を出力へそのまま写す。公開の `Apply` とパスが持つ中間 texture は消した。Wide の資源が作れないときは初期化で 1 回だけ警告を出し、以後は Reference で描く（毎フレーム作り直さない）。
+- 証拠: `.harness/runs/20261122-054132/verify-G14-GR62-DOF-WIDE-U9.txt`（全部の単位を入れた先頭で `cmake --build build --config Debug --target Game -- /m:1`（タスクの verify のビルドの行から試験のターゲットを外した形）が `cmake exit code: 0`・エラー 0 で `Game.vcxproj -> ...Game.exe` まで。DOF のシェーダー 6 本の glslc が全部 OK。`DepthOfField.frag` は 61f44404^ と一致。`DepthOfFieldPass.inl` に `CreateTexture(` が無い。numstat 2 通り一致）。
+- 上の節の「採った判断」のうち `MaxCocRadiusFraction` の既定 0 と「中間の texture はパスが寸法に合わせて持つ」、「既知の限界」のうち毎フレームの作り直しは、この直しで置き換わった。
+- 既知の限界: 奇数の羽根の向き（前ボケと後ボケの反転）は PT と厳密には合わせていない。出力（後段の SceneColor）は常に R16G16B16A16_FLOAT になる。試験（done-when の (4)(5)）・撮影・GPU の計測は人の決まりで作らず回していない。
+- Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK、シーンの見た目の確かめは G14-GR62-SCENES-CHECK。
+- U10 2 周目の差し戻しの直し: 近景のタイル探索の打ち切りを外し、描けないときは入力を CopyTexture で出力へ写し、Reference へ落ちる条件を書く: 着地(直し 0 回)
+
+## G14-GR62-DOF-WIDE 2 周目の差し戻しの直しと仕上げ（2026-11-22、run 20261122-141849・反復 1）
+- Done: 判断役が書き換えた done-when に合わせて直した。`DepthOfFieldGatherWide.frag` の近景のタイル探索は固定のタイル数（12）で打ち切らず、上限の半径（半解像度）と画像の端だけで範囲を決める（高さ 4320・割合 0.06 でも上限の半径の内側の近景を取りこぼさない）。描けないとき（初期化の失敗・定数を借りられない）は、形式と寸法が同じで入力が転送元・出力が転送先に使えるなら、入力の色を `CopyTexture` で出力へ写し、後段が元の SceneColor を読めるようにした（写しと前後のバリアはコマンドリストへ直に記録する）。出力の用途に TransferDst を足した。
+- 採った判断: Reference（半径 16 画素の円板の全探索）へ切り替わるのは、Wide のパイプライン・シェーダーを作れないとき（`m_bWideAvailable`）と、そのフレームの定数・記述子セット・フレームバッファを用意できないときだけ。Wide の中間の画像は描画グラフの一時資源なので、その確保に失敗したときはグラフがフレームごと記録を止め（ほかのパスと同じ）、Reference へは切り替わらない。このことを `DepthOfFieldPass.h` のクラスのコメントに書いた。Reference の出力の byte 一致は、SceneColor が既定の R16G16B16A16_FLOAT のときに限る（ほかの形式は今どこからも設定されない）。初期化の失敗・写しの警告・出力の失敗のログは、パスごとに各 1 回だけ出す。
+- 証拠: `.harness/runs/20261122-141849/verify-G14-GR62-DOF-WIDE-U10.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit 0 で Game.exe まで生成、DOF のシェーダー 6 本の glslc が OK・exit 0、全探索のシェーダーは変更前（61f44404^）と一致、`MaxTileRange` が無い、numstat の 2 通りが一致）。
+- 既知の限界: 打ち切りを外したので、8K 級の解像度では近景のタイル探索の費用が増える（測っていない）。試験（元の done-when の (4)(5)）は作らない・回さない決まり。撮影・GPU の計測の確かめは回さない決まり。
+- Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
+- Notes: 要起票: 被写界深度の Wide で奇数の羽根の近景のぼけの向きを PT に合わせて反転する
+- U11 3 周目の差し戻しの直し: Wide のフレーム内の準備の失敗で全探索へ切り替えず、入力の色をそのまま写す: 着地(直し 0 回)
+
+## G14-GR62-DOF-WIDE 3 周目の差し戻しの直しと仕上げ（2026-11-27、run 20261127-200643・反復 1）
+- Done: 作業ブランチの `TASKS.md` の完了条件・確かめ・範囲を、統合ブランチで判断役が決めた版（Reference の byte 一致は SceneColor が既定の R16G16B16A16_FLOAT のとき、試験の条件を外し Game のビルドで確かめる、SceneProxy.h を範囲に入れる）にそろえた。被写界深度の Wide を選んだフレーム（品質 Wide かつ `m_bWideAvailable`）で、中間の画像の寸法が合わない・定数・記述子セット・フレームバッファを用意できないときは、全探索へ切り替えず、入力の色を `CopyTexture`（できなければ Resample）でそのまま出力へ写すようにした（`FrameDraw::DrawDepthOfField` が `Drawn`・`NotDrawn`・`WideFailed` を返し、`Execute` が結果ごとに写し方を選ぶ）。
+- 採った判断: Reference（半径 16 画素の円板の全探索）を描くのは、品質が Reference のときと、Wide のシェーダー・パイプラインを作れないとき（`m_bWideAvailable` が false）だけ。前の節（2 周目）の「そのフレームの定数・記述子セット・フレームバッファを用意できないときも Reference へ切り替わる」はこの直しで無くなった。Wide の中間の画像は描画グラフの一時資源で、その確保に失敗したときはグラフがフレームごと記録を止める（ほかのパスと同じ）。`DepthOfFieldPass.h` のクラスのコメントを同じ条件に直した。Wide の準備の失敗で写したときは、Debug と RelWithDebInfo で 1 回だけ警告のログを出す。
+- 証拠: `.harness/runs/20261127-200643/verify-G14-GR62-DOF-WIDE-U11.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit 0 で SceneView.cpp を再コンパイルして Game.exe まで生成、DOF のシェーダー 6 本の glslc が OK・exit 0、全探索のシェーダーは変更前（61f44404^）と一致、変わったファイルは DepthOfFieldPass.inl・DepthOfFieldPass.h の 2 つ、numstat の 2 通りが一致）。
+- 既知の限界: Reference の byte 一致は SceneColor が既定の R16G16B16A16_FLOAT のときだけ（出力は R16G16B16A16_FLOAT 固定。ほかの形式は今どこからも設定されない）。Wide の準備の失敗のフレームはぼけの無い入力の色になる。試験は作らない・回さない決まり。撮影・GPU の計測の確かめは回さない決まり。
+- Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
+- U12 4 周目の差し戻しの直し: 線形サンプラーの失敗で全探索へ切り替えず、描けないときは品質によらず CopyTexture を先に試す: 着地(直し 0 回)
+
+## G14-GR62-DOF-WIDE 4 周目の差し戻しの直しと仕上げ（2026-11-27、run 20261127-200643・反復 2）
+- Done: Wide の線形サンプラーを作れないときに全探索へ切り替わる道を外した（`Initialize` でサンプラーを別に作り、`m_bWideAvailable` を Wide のシェーダー・パイプラインがそろったかだけで決める。品質 Wide でサンプラーだけ無いときは `DrawDepthOfField` が `WideFailed` を返して入力を写し、`Declare` は使わない中間の画像を借りない）。描けないとき（`Drawn` 以外）の写し方を品質・結果によらず「`CopyTexture` → 転送できず初期化済みなら Resample → エラーのログとバリアだけ」の順にそろえ、Reference の定数を借りられないときも `CopyTexture` を先に試すようにした。
+- 採った判断: Reference（半径 16 画素の円板の全探索）への切り替えは、Wide のシェーダー・パイプライン（とそれに要る描画パス・レイアウト）を作れないときだけ。線形サンプラーの失敗・フレーム内の準備の失敗・中間の画像の欠け・寸法の食い違いはどれも全探索へ切り替えず、入力の色をそのまま出力へ写す。初期化（点サンプラー・全探索・Resample の資源）に失敗したときも `CopyTexture` で写す。中間の画像は描画グラフの一時資源で、確保に失敗したときはグラフがフレームごと記録を止める（ほかのパスと同じ）。`DepthOfFieldPass.h` のクラスのコメントを同じ条件に直した。
+- 証拠: `.harness/runs/20261127-200643/verify-G14-GR62-DOF-WIDE-U12.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit 0 で SceneView.cpp を再コンパイルして Game.exe まで生成、`error` の行 0、DOF のシェーダー 6 本の glslc が OK・exit 0、全探索のシェーダーは変更前（61f44404^）と一致、変わったファイルは DepthOfFieldPass.inl・DepthOfFieldPass.h の 2 つ、numstat の 2 通りが一致）。
+- 既知の限界: Reference の byte 一致は SceneColor が既定の R16G16B16A16_FLOAT のときだけ。描けないフレームはぼけの無い入力の色になる。`CopyTexture` と Resample の両方で写せないときはバリアだけを積む。試験は作らない・回さない決まり。撮影・GPU の計測の確かめは回さない決まり。
+- Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
