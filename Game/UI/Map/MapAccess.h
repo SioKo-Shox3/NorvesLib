@@ -12,6 +12,7 @@ namespace Game::UI::Map
     // 理由のキーは map.cannot_open.<理由> の形で Assets/Text/ja.strings.json に追加してから使う。
     struct MapOpenContext
     {
+        // 理由のキーは直接追加してもよい。判定時には空のキーを無視する。
         Container::VariableArray<Container::String> BlockReasonKeys;
 
         // 空のキーと登録済みのキーは無視する。
@@ -22,7 +23,7 @@ namespace Game::UI::Map
     struct MapOpenCheck
     {
         bool bCanOpen = true;
-        // 開けない場合は最初に登録したキー、開ける場合は空。
+        // 開けない場合は最初の空でない理由のキー、開ける場合は空。
         Container::String ReasonKey;
     };
 

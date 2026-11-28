@@ -27,11 +27,14 @@ namespace Game::UI::Map
 
     MapOpenCheck CanOpenMap(const MapOpenContext& context)
     {
-        if (context.BlockReasonKeys.empty())
+        for (const auto& key : context.BlockReasonKeys)
         {
-            return {};
+            if (!key.empty())
+            {
+                return {false, key};
+            }
         }
-        return {false, context.BlockReasonKeys.front()};
+        return {};
     }
 
     MapOpenCheck CanOpenMap()
