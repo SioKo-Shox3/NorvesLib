@@ -1,12 +1,17 @@
 ﻿// ワールドの配置階層を辿り、寝床と見どころを地図のマーカーに変換する。
 #include "MapMarkerSceneSource.h"
 
+#include "Gameplay/Level/LevelMarkerComponent.h"
 #include "Gameplay/Level/PoiMarkerComponent.h"
 #include "Gameplay/Level/RestPointComponent.h"
 #include "Object/Entity.h"
+#include "Object/ObjectCast.h"
 #include "Object/World.h"
 
+#include <charconv>
 #include <cmath>
+#include <limits>
+#include <utility>
 
 namespace Game::UI::Map
 {
@@ -33,6 +38,29 @@ namespace Game::UI::Map
             return true;
         }
 
+        Container::String MakeMarkerId(const char* type, const Container::String& id,
+                                       const Container::String& key, size_t& emptyIdCount)
+        {
+            if (!id.empty())
+            {
+                return Container::String(type) + ":" + id;
+            }
+            if (key.empty())
+            {
+                return {};
+            }
+
+            Container::String result = Container::String(type) + "@" + key;
+            if (++emptyIdCount > 1)
+            {
+                char digits[std::numeric_limits<size_t>::digits10 + 1];
+                const auto number = std::to_chars(digits, digits + sizeof(digits), emptyIdCount);
+                result += '#';
+                result.append(digits, number.ptr - digits);
+            }
+            return result;
+        }
+
         void CollectEntity(const Entity& entity, Container::VariableArray<MapMarkerDesc>& out)
         {
             if (entity.IsPendingDestroy())
@@ -43,13 +71,24 @@ namespace Game::UI::Map
             const auto position = entity.GetWorldTransform().position;
             if (std::isfinite(position.x) && std::isfinite(position.y) && std::isfinite(position.z))
             {
-                if (const auto* rest = entity.GetComponent<Level::RestPointComponent>())
+                Container::String key;
+                if (const auto* levelMarker = entity.GetComponent<Level::LevelMarkerComponent>())
                 {
-                    const Container::String& id = *rest->getPointId();
-                    if (!id.empty())
+                    key = levelMarker->getKey();
+                }
+                size_t emptyRestIdCount = 0;
+                size_t emptyPoiIdCount = 0;
+                for (const auto* inner : entity.GetInners())
+                {
+                    if (const auto* rest = NorvesLib::Core::CastTo<Level::RestPointComponent>(inner))
                     {
+                        auto id = MakeMarkerId("rest", *rest->getPointId(), key, emptyRestIdCount);
+                        if (id.empty())
+                        {
+                            continue;
+                        }
                         auto& marker = out.emplace_back();
-                        marker.Id = "rest:" + id;
+                        marker.Id = std::move(id);
                         marker.Category = MapMarkerCategory::Bed;
                         marker.LabelKey = *rest->getNameKey();
                         marker.WorldX = position.x;
@@ -57,14 +96,16 @@ namespace Game::UI::Map
                         const float yaw = rest->getArrivalYaw();
                         marker.YawDegrees = std::isfinite(yaw) ? yaw : 0.0;
                     }
-                }
-                if (const auto* poi = entity.GetComponent<Level::PoiMarkerComponent>(); poi && poi->getbShownOnMap())
-                {
-                    const Container::String& id = *poi->getPoiId();
-                    if (!id.empty())
+                    else if (const auto* poi = NorvesLib::Core::CastTo<Level::PoiMarkerComponent>(inner))
                     {
+                        // 地図での表示を切り替えても、後続の見どころの番号を保つ。
+                        auto id = MakeMarkerId("poi", *poi->getPoiId(), key, emptyPoiIdCount);
+                        if (!poi->getbShownOnMap() || id.empty())
+                        {
+                            continue;
+                        }
                         auto& marker = out.emplace_back();
-                        marker.Id = "poi:" + id;
+                        marker.Id = std::move(id);
                         marker.Category = IsDestination(*poi->getCategory())
                             ? MapMarkerCategory::Destination : MapMarkerCategory::Landmark;
                         marker.LabelKey = *poi->getNameKey();
