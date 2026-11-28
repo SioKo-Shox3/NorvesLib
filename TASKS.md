@@ -8585,7 +8585,7 @@
 - notes: ロードマップ 2854-2855 行、要件 `#### GR62` の設計案の 1・3・4。今の動きぼけは `MotionBlurPass` を常に積み（RenderingCoordinator.cpp:2847）、シャッター 0 で働かない。DOF は FollowCameraComponent（Game/Gameplay/Camera/FollowCameraComponent.cpp:314）だけがピントを入れる。動きぼけの既定はシャッター 0 のままなので、起動画面とランチャーのシーンは変わらない（G14-GR62-SCENES-CHECK で撮って確かめる）。シャッター角の既定値はロードマップ 2888 行のとおり GR14・GR85 の後に決めるので、ここでは既定 0（無効）のまま。PROPERTY を足すと Bridge の編集の対象にも出る（要件のリスク）。UNCERTAIN: 新しい enum の PROPERTY の登録の手順は `ProjectionType`・`RenderLayer` の登録の場所を読んで確かめる。Rendering3DTestRoutine.cpp と GameApplicationHandler.cpp は他の作業も触る共有のファイルなので、差分は引数の読み取りとカメラへの 1 か所の代入に絞る。試験を足す理由: FOV モードの bit 一致が崩れると PT の連番と golden の基準が全部動き、焦点距離の撮像面の取り違えは CoC だけが黙って変わる。危険地帯（Public API の CameraProxy・RenderThread・PT）。評価者を通す。
 
 ## G14-GR62-DOF-WIDE: 被写界深度に半解像度の広い CoC の方式（4 パス）と多角形の絞りを足し、今の全探索を Reference の品質として残す
-- status: doing
+- status: done
 - after: G14-GR62-LENS-SHUTTER
 - gr: GR62
 - done-when: (1) `DepthOfFieldPass`(DepthOfFieldPass.h・DepthOfFieldPass.inl)に品質 `DepthOfFieldQuality{Reference, Wide}` がある。Reference は今の `DepthOfField.frag` の全探索(半径 16 画素の円板に固定)で、SceneColor が既定の R16G16B16A16_FLOAT のとき、出力が変更前と byte 一致する。既定の Wide は 4 パス(`DepthOfFieldCoc.frag`・`DepthOfFieldTileMax.frag`・`DepthOfFieldGatherWide.frag`・`DepthOfFieldComposite.frag`)で、CoC は最初のパスで 1 回だけ求めて後段が読む。半径の上限は 画像の高さ × `MaxCocRadiusFraction`(既定 0.06、0 なら 16 画素 = `DepthOfFieldMaxCocRadiusPixels`)。`DepthOfFieldGatherWide.frag` の近景のタイル探索は、上限の半径と画像の端だけで範囲を決め、固定のタイル数で打ち切らない(上限の半径の内側の近景を取りこぼさない)。

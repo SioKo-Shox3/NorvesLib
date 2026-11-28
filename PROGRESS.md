@@ -13388,3 +13388,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 既知の限界: Reference の byte 一致は SceneColor が既定の R16G16B16A16_FLOAT のときだけ。描けないフレームはぼけの無い入力の色になる。`CopyTexture` と Resample の両方で写せないときはバリアだけを積む。試験は作らない・回さない決まり。撮影・GPU の計測の確かめは回さない決まり。
 - 人が見るときの見どころ: DogMovementSmoke（ピントを入れる唯一の場面。ランチャーには載らない）で、犬を追うカメラの前ボケ・後ボケ。ほかのシーンは FocusDistance=0 で被写界深度のパスを宣言せず、見た目は変わらない。
 - Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
+
+## G14-GR62-DOF-WIDE 4 周目の直しの評価を受け直す（2026-11-29、run 20261129-080233・反復 1）
+- Done: 4 周目の直し（線形サンプラーの失敗で全探索へ切り替えない・描けないときは品質によらず `CopyTexture` を先に試す）は着地済みで、前の run では評価者が回答を返さず評価を受けていなかった。実装は変えず、完了にして評価を受け直す。
+- 証拠: `.harness/runs/20261127-200643/verify-G14-GR62-DOF-WIDE-U12.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit 0 で Game.exe まで生成、DOF のシェーダー 6 本の glslc が OK・exit 0）。その後の統合ブランチの取り込み（cfa175a7）で DOF の範囲のファイルに入った変更は `SceneProxy.h` の Canvas の板の欄だけで、被写界深度の欄（`MaxCocRadiusFraction` の既定 0.06 など）は変わっていない。
+- Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
