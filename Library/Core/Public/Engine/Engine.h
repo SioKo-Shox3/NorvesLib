@@ -28,6 +28,7 @@
 #include "Input/InputRebindCaptureManager.h"
 #include "Input/InputDebugOverlayController.h"
 #include "Particle/ParticleSystem.h"
+#include "UI/UiSystem.h"
 #include "Environment/EnvironmentSystem.h"
 #include "Streaming/StreamingSystem.h"
 #include "Vegetation/Vegetation.h"
@@ -408,6 +409,16 @@ namespace NorvesLib::Core::Engine
             return m_ParticleSystem;
         }
 
+        UI::UiSystem& GetUiSystem()
+        {
+            return m_UiSystem;
+        }
+
+        const UI::UiSystem& GetUiSystem() const
+        {
+            return m_UiSystem;
+        }
+
         // GameThread の気象の正本を取得する。
         Environment::EnvironmentSystem& GetEnvironment()
         {
@@ -656,6 +667,8 @@ namespace NorvesLib::Core::Engine
         World m_World;
 
         Particle::ParticleSystem m_ParticleSystem;
+        /// GameThread で更新し、Canvas に板を渡す UI。
+        UI::UiSystem m_UiSystem;
         // GameThread の気象の正本。
         Environment::EnvironmentSystem m_EnvironmentSystem;
         Streaming::StreamingSystem m_StreamingSystem;
