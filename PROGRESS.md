@@ -13712,3 +13712,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G15-GR121-GLYPHS-PROMPT・再開): paths を広げ、すでに触っていた 6 ファイル（`Library/Core/Public/Application/IApplicationHandler.h`・`Library/Core/Private/Engine/ApplicationProcessor.cpp`・`Game/GameApplicationHandler.h`・`Library/Core/Public/Input/InputMapper.h`・`Game/Input/GameInputSettings.{h,cpp}`）を正式に入れた。どれもカーソルの方針とリバインドの通知を届けるための最小の差し込み。
 - Notes(G15-GR121-GLYPHS-PROMPT・再開): Game 側の組み込み（`InputGlyphSet::Load`・`InputGlyphResolver` の生成・`GameInputSettings::SetGlyphResolver`・`InputPromptComponent` の配置）は G15-GR121-INLINE-PROMPT の側。グリフの atlas の見た目と、パッドとキーボードでのカーソルの切り替わりは G15-GR121-PROMPT-CHECK で人がゲームを動かして見る（撮影・計測の確かめは回さない決まり）。
 - Next: G15-GR121-INLINE-PROMPT（文中の `{icon:Action}` と HUD の操作のプロンプト）。
+- U11 Entity の Initialize の中で登録したラベルも ComponentId で木から引く、と Game の Debug ビルド(タスクの verify): 着地(直し 0 回)

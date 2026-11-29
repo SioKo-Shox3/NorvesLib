@@ -8,6 +8,48 @@
 
 namespace NorvesLib::Core::Component
 {
+    namespace
+    {
+        TextComponent* FindLabelInEntity(const Entity* entity, uint64_t componentId)
+        {
+            if (!entity || entity->IsPendingDestroy())
+            {
+                return nullptr;
+            }
+
+            for (auto* inner : entity->GetInners())
+            {
+                auto* label = CastTo<TextComponent>(inner);
+                if (label && label->GetComponentId() == componentId)
+                {
+                    return label;
+                }
+            }
+            return nullptr;
+        }
+
+        TextComponent* FindLabelInSubtree(const Entity* entity, uint64_t componentId)
+        {
+            if (!entity || entity->IsPendingDestroy())
+            {
+                return nullptr;
+            }
+
+            if (auto* label = FindLabelInEntity(entity, componentId))
+            {
+                return label;
+            }
+            for (const auto* child : entity->GetChildEntities())
+            {
+                if (auto* label = FindLabelInSubtree(child, componentId))
+                {
+                    return label;
+                }
+            }
+            return nullptr;
+        }
+    }
+
     IMPLEMENT_CLASS(InputPromptComponent, BoardComponent)
 
     InputPromptComponent::InputPromptComponent() = default;
@@ -99,6 +141,11 @@ namespace NorvesLib::Core::Component
 
     TextComponent* InputPromptComponent::FindLabelComponent()
     {
+        if (m_LabelComponentId == 0)
+        {
+            return nullptr;
+        }
+
         const auto* owner = GetOwner();
         const auto* world = owner ? owner->GetWorld() : nullptr;
         if (!world)
@@ -106,31 +153,40 @@ namespace NorvesLib::Core::Component
             return nullptr;
         }
 
-        const Entity* entity = nullptr;
         if (m_LabelEntity.IsValid())
         {
-            entity = world->ResolveEntityHandle(m_LabelEntity);
+            return FindLabelInEntity(world->ResolveEntityHandle(m_LabelEntity), m_LabelComponentId);
         }
-        else if (m_LabelObjectId != 0)
+
+        TextComponent* label = nullptr;
+        if (m_LabelObjectId != 0)
         {
-            entity = world->FindEntityByObjectId(m_LabelObjectId);
-            if (entity && entity->GetEntityHandle().IsValid())
-            {
-                m_LabelEntity = entity->GetEntityHandle();
-            }
+            label = FindLabelInEntity(world->FindEntityByObjectId(m_LabelObjectId), m_LabelComponentId);
         }
-        if (entity)
+        if (!label)
         {
-            for (auto* inner : entity->GetInners())
+            // Initialize の時点では木に接続済みでも、行や ObjectId がまだ割り当てられていないことがある。
+            for (const auto* root : world->GetRootEntities())
             {
-                auto* label = CastTo<TextComponent>(inner);
-                if (label && label->GetComponentId() == m_LabelComponentId)
+                label = FindLabelInSubtree(root, m_LabelComponentId);
+                if (label)
                 {
-                    return label;
+                    break;
                 }
             }
         }
-        return nullptr;
+
+        if (label)
+        {
+            const auto* labelOwner = label->GetOwner();
+            const auto handle = labelOwner->GetEntityHandle();
+            if (handle.IsValid())
+            {
+                m_LabelEntity = handle;
+            }
+            m_LabelObjectId = labelOwner->GetObjectId();
+        }
+        return label;
     }
 
     void InputPromptComponent::SetStringTable(const StringTable* table)

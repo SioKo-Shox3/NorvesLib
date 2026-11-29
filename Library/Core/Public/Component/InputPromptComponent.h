@@ -31,7 +31,8 @@ namespace NorvesLib::Core::Component
         void BindInput(Input::InputSystem* input, Input::InputGlyphResolver* resolver);
         void SetAction(Identity context, Identity action);
         /// 同じ World の Entity が所有するラベルを指定する。World::CreateComponent の戻り値をそのまま渡せる。
-        /// 段の最中に作った Entity は、ECS の行ができるまで ObjectId で引く。
+        /// 段の最中に作った Entity のラベルは、その Initialize() で登録した場合も、
+        /// ECS の行ができるまで ObjectId または ComponentId で World の木から引く。
         /// 所有権は Entity に残り、先に破棄されたラベルには書き込まない。nullptr で外す。
         void SetLabelComponent(TextComponent* label);
         /// 未割当の訳を引く文字列表を借りる。使用中は生存させること。
