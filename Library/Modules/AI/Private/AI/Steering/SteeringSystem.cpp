@@ -14,7 +14,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 
 namespace NorvesLib::Modules::AI
 {
@@ -44,31 +43,30 @@ namespace NorvesLib::Modules::AI
                     .TurnRateBySpeed = {rates.x, rates.y, rates.z, rates.w}};
         }
 
-        float ResolveFlightBodyRadius(const Physics::RigidBodyComponent* body, const Math::Transform& transform, float bodyRadius)
+        bool ReadColliderSphere(const Physics::RigidBodyComponent* body, const Math::Transform& transform,
+                                Math::Vector3& center, float& radius)
         {
-            Math::Vector3 center;
-            float radius;
-            if (body && body->GetColliderWorldSphere(transform, center, radius))
+            return body && !body->IsPendingDestroy() && body->GetBodyHandle().IsValid() &&
+                   body->GetColliderWorldSphere(transform, center, radius);
+        }
+
+        // 戻り値は球の取得元を示す。物理の球を取得できない個体も、原点と飛行設定から掃引球を決める。
+        bool ResolveFlightSphere(const Physics::RigidBodyComponent* body, const Math::Transform& transform, float bodyRadius,
+                                 Math::Vector3& center, float& radius)
+        {
+            if (ReadColliderSphere(body, transform, center, radius))
             {
-                const double dx = static_cast<double>(center.x) - transform.position.x;
-                const double dy = static_cast<double>(center.y) - transform.position.y;
-                const double dz = static_cast<double>(center.z) - transform.position.z;
-                const double offset = std::sqrt(dx * dx + dy * dy + dz * dz);
-                if (offset == 0.0)
-                {
-                    return radius;
-                }
-                const double enclosingRadius = offset + radius;
-                const float rounded = static_cast<float>(enclosingRadius);
-                return rounded < enclosingRadius ? std::nextafter(rounded, std::numeric_limits<float>::infinity()) : rounded;
+                return true;
             }
 
+            center = transform.position;
+            radius = bodyRadius;
             const auto& scale = transform.scale;
-            if (!std::isfinite(scale.x) || !std::isfinite(scale.y) || !std::isfinite(scale.z))
+            if (std::isfinite(scale.x) && std::isfinite(scale.y) && std::isfinite(scale.z))
             {
-                return bodyRadius;
+                radius *= std::max({std::fabs(scale.x), std::fabs(scale.y), std::fabs(scale.z)});
             }
-            return bodyRadius * std::max({std::fabs(scale.x), std::fabs(scale.y), std::fabs(scale.z)});
+            return false;
         }
 
         bool ReadTarget(const Core::Entity& owner, const SteeringRequest& request, SteeringKinematics& target)
@@ -354,7 +352,6 @@ namespace NorvesLib::Modules::AI
             input.StartTransform = owner.GetWorldTransform();
             m_NeighborEntities.push_back(owner.GetEntityHandle());
             m_NeighborObjectIds.push_back(owner.GetObjectId());
-            m_Positions.Append(input.StartTransform.position);
             m_Velocities.Append(agent->GetSteeringVelocity());
             m_Dimensions.push_back(agent->Dimension.Get());
             const auto* archetype = m_Archetypes.Find(agent->ArchetypePath.Get());
@@ -362,6 +359,13 @@ namespace NorvesLib::Modules::AI
             if (m_Dimensions.back() == ESteeringDimension::Flight)
             {
                 input.FlightParams = ResolveFlightParams(*agent, archetype);
+                input.bFlightSphereFromCollider = ResolveFlightSphere(owner.GetComponent<Physics::RigidBodyComponent>(),
+                    input.StartTransform, input.FlightParams.BodyRadius, input.FlightCenter, input.FlightRadius);
+                m_Positions.Append(input.FlightCenter);
+            }
+            else
+            {
+                m_Positions.Append(input.StartTransform.position);
             }
             input.bHasTarget = ReadTarget(owner, agent->GetRequest(), input.Target);
         }
@@ -574,18 +578,26 @@ namespace NorvesLib::Modules::AI
 #endif
         const auto& transform = input.StartTransform;
         auto params = input.FlightParams;
+        params.BodyRadius = input.FlightRadius;
         auto& state = record.Flight;
         if (!state.bInitialized)
         {
             const auto forward = transform.rotation * Math::Vector3::Forward;
             const float heading = std::atan2(forward.x, forward.z);
-            Flight::InitializeFlightState(state, transform.position, agent.GetSteeringVelocity(), heading,
+            Flight::InitializeFlightState(state, input.FlightCenter, agent.GetSteeringVelocity(), heading,
                                           agent.WanderSeed.Get(), terrain, params);
         }
         else
         {
-            state.Position = transform.position;
+            state.Position = input.FlightCenter;
         }
+
+        const auto keepStartTransform = [&]()
+        {
+            owner.SetWorldTransform(transform);
+            agent.SetSteeringVelocity({});
+            agent.SetFlightStatus(static_cast<ESteeringFlightMode>(state.Mode), state.Bank);
+        };
 
         // 登録済みの剛体は、物理がこの歩の開始位置を控えたときだけ動かす。
         if (body && body->GetBodyHandle().IsValid() && !body->HasStepStartPosition())
@@ -599,9 +611,7 @@ namespace NorvesLib::Modules::AI
                 record.bWarnedFlightWait = true;
             }
 #endif
-            owner.SetWorldTransform(transform);
-            agent.SetSteeringVelocity({});
-            agent.SetFlightStatus(static_cast<ESteeringFlightMode>(state.Mode), state.Bank);
+            keepStartTransform();
             return;
         }
 
@@ -629,11 +639,35 @@ namespace NorvesLib::Modules::AI
             break;
         }
         probe.SetIgnoreEntity(owner.GetEntityHandle());
-        // 掃引半径は所有者の原点を中心に登録済みの球を包む大きさとし、球がなければ BodyRadius に所有者の最大拡大率を掛ける。
-        params.BodyRadius = ResolveFlightBodyRadius(hasBody ? body : nullptr, transform, params.BodyRadius);
+        // 飛行は掃引球の中心を動かし、新しい姿勢での中心のずれを引いて所有者の原点に戻す。
+        const auto before = state;
         const auto result = Flight::StepFlight(state, params, record.DesiredVelocity, command, terrain, &probe, dt);
-        owner.SetWorldTransform({result.Position, result.Rotation, transform.scale});
-        agent.SetSteeringVelocity(result.Velocity);
+        if (result.bProbeFailed)
+        {
+            keepStartTransform();
+            return;
+        }
+
+        Math::Vector3 offset{};
+        if (input.bFlightSphereFromCollider)
+        {
+            float radius;
+            if (!ReadColliderSphere(owner.GetComponent<Physics::RigidBodyComponent>(), {{}, result.Rotation, transform.scale}, offset, radius))
+            {
+                state = before;
+                keepStartTransform();
+                return;
+            }
+        }
+        const auto origin = result.Position - offset;
+        owner.SetWorldTransform({origin, result.Rotation, transform.scale});
+        const auto velocityComponent = [dt](float end, float start)
+        {
+            const float velocity = static_cast<float>((static_cast<double>(end) - start) / dt);
+            return std::isfinite(velocity) ? velocity : 0.0f;
+        };
+        agent.SetSteeringVelocity({velocityComponent(origin.x, transform.position.x), velocityComponent(origin.y, transform.position.y),
+                                   velocityComponent(origin.z, transform.position.z)});
         agent.SetFlightStatus(static_cast<ESteeringFlightMode>(result.Mode), result.Bank);
     }
 

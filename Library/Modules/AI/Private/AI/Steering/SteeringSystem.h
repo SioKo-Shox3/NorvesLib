@@ -98,6 +98,9 @@ namespace NorvesLib::Modules::AI
             size_t FlightDepth = 0;
             Math::Transform StartTransform;
             Flight::FlightParams FlightParams;
+            Math::Vector3 FlightCenter; // 歩の開始時の掃引球のワールド中心
+            float FlightRadius = 0.0f; // ワールド空間での掃引半径
+            bool bFlightSphereFromCollider = false; // 終点でもコライダーから原点と中心のずれを求める
             Steering::SteeringKinematics Target;
             bool bHasTarget = false;
         };
