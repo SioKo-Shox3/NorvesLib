@@ -13698,3 +13698,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G15-GR121-INLINE-PROMPT（文中の `{icon:Action}` と HUD の操作のプロンプト）。
 - U7 カーソルの方針の優先順を直す(非アクティブと入力の抑止を先に、メニューは装置だけで決める): 着地(直し 0 回)
 - U8 プロンプトのラベルを Entity のハンドルと ComponentId で持ち、割当の変更の通知で表示を更新する: 着地(直し 0 回)
+- Notes(G15-GR121-GLYPHS-PROMPT・反復 2): 差し戻しの直しで paths の外を 2 か所触った。`Library/Core/Public/Input/InputMapper.h` は読むだけの `IsInputSuppressed()` を public に移しただけ（カーソルの方針が抑止中の Normal を先に確定するため）。`Game/Input/GameInputSettings.{h,cpp}` は解決器を借りる `SetGlyphResolver` と、割当の確定の成功（初期化と `ApplyCandidate`）の後の `NotifyBindingsChanged` の呼び出し。`InputPromptComponent::BindInput` はグリフ表の引数を外し、表は解決器の `GetGlyphSet()` から引く。
