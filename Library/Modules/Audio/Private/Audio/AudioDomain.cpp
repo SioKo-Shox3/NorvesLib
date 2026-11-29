@@ -2,6 +2,7 @@
 
 #include "Audio/AudioClipResource.h"
 #include "Audio/AudioOcclusionUpdater.h"
+#include "Audio/ISoundSystem.h"
 #include "Container/VariableArray.h"
 #include "Math/MathTypes.h"
 #include "Thread/Atomic.h"
@@ -219,6 +220,15 @@ namespace NorvesLib::Modules::Audio::Private
                 return m_Backend->SetReverbParameters(params) == AudioResult::Success
                     ? AudioResult::Success
                     : AudioResult::BackendFailure;
+            }
+
+            void GetSpatialVoices(Core::Container::VariableArray<AudioSpatialVoiceRecord>& outVoices) const override
+            {
+                outVoices.clear();
+                if (m_SpatialVoiceSource)
+                {
+                    m_SpatialVoiceSource->GetSpatialVoices(outVoices);
+                }
             }
 
             AudioResult SetVoiceVolume(VoiceHandle handle, float volume) override
@@ -530,6 +540,11 @@ namespace NorvesLib::Modules::Audio::Private
                 m_AcousticsEvaluator = evaluator;
             }
 
+            void SetSpatialVoiceSource(const ISoundSystem* source)
+            {
+                m_SpatialVoiceSource = source;
+            }
+
             void Tick() override
             {
                 for (ActiveVoiceRecord& voice : m_Voices)
@@ -836,6 +851,7 @@ namespace NorvesLib::Modules::Audio::Private
             Core::Container::TUniquePtr<IAudioBackend> m_Backend;
             AudioOcclusionUpdater m_Occlusion;
             const Core::Scene::AcousticTransmissionEvaluator* m_AcousticsEvaluator = nullptr;
+            const ISoundSystem* m_SpatialVoiceSource = nullptr;
             std::chrono::steady_clock::time_point m_LastOcclusionTick{};
             bool m_bOcclusionClockStarted = false;
             Core::Container::VariableArray<ActiveVoiceRecord> m_Voices;
@@ -875,6 +891,14 @@ namespace NorvesLib::Modules::Audio::Private
         if (auto* concrete = dynamic_cast<AudioService*>(&service))
         {
             concrete->SetAcousticsEvaluator(evaluator);
+        }
+    }
+
+    void SetAudioServiceSpatialVoiceSource(IAudioService& service, const ISoundSystem* source)
+    {
+        if (auto* concrete = dynamic_cast<AudioService*>(&service))
+        {
+            concrete->SetSpatialVoiceSource(source);
         }
     }
 

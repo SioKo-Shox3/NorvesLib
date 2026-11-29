@@ -27,6 +27,8 @@ namespace NorvesLib::Modules::Audio::Private
     [[nodiscard]] AudioOcclusionUpdater* GetAudioServiceOcclusion(IAudioService& service);
     // モジュールがサービスの遮蔽更新器に評価器を渡すための内部の口。
     void SetAudioServiceAcousticsEvaluator(IAudioService& service, const Core::Scene::AcousticTransmissionEvaluator* evaluator);
+    // モジュールがサービスに 3D の声の記録の持ち主を結び付けるための内部の口。nullptr で外す。
+    void SetAudioServiceSpatialVoiceSource(IAudioService& service, const ISoundSystem* source);
 
     class AudioServiceTestAccess
     {

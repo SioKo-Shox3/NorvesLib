@@ -3,10 +3,12 @@
 #include "Audio/AudioReverb.h"
 #include "Audio/AudioTypes.h"
 #include "Container/PointerTypes.h"
+#include "Container/VariableArray.h"
 
 namespace NorvesLib::Modules::Audio
 {
     class AudioClipResource;
+    struct AudioSpatialVoiceRecord;
 
     /**
      * @brief Backend-neutral audio service driven on the GameThread.
@@ -96,5 +98,12 @@ namespace NorvesLib::Modules::Audio
          * @details 未初期化・終了後・IsValidAudioReverbPreset が偽なら InvalidState。バックエンドが失敗したら BackendFailure。
          */
         virtual AudioResult SetReverbParameters(const AudioReverbPreset& params) = 0;
+
+        /**
+         * @brief GameThread 専用。物理ボイスで鳴っている 3D の声の記録（遮蔽とリバーブの入力）を outVoices に詰め直す。
+         * @details 記録の持ち主は論理サウンド層で、内容は ISoundSystem::GetSpatialVoices と同じ。要素の型は Audio/ISoundSystem.h にある。
+         *          論理サウンド層が結び付いていなければ outVoices を空にする。
+         */
+        virtual void GetSpatialVoices(Core::Container::VariableArray<AudioSpatialVoiceRecord>& outVoices) const = 0;
     };
 } // namespace NorvesLib::Modules::Audio
