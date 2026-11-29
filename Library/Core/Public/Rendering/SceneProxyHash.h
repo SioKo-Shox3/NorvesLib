@@ -230,6 +230,7 @@ namespace NorvesLib::Core::Rendering
         h.Add(p.SizePx);
         h.Add(p.SizeWorld);
         h.Add(p.UVRect);
+        h.Add(p.LocalUVRect);
         h.Add(p.bVisible);
         return h.Value();
     }

@@ -8297,7 +8297,7 @@
 - notes: 設計は要件 `#### GR21` の【動的障害物】と P2、ロードマップ 2812・2823 行。動物は G13-GR22-STEERING-MOTOR の CharacterBody で動くので静的なコライダーとの接触は物理が解く（Kinematic の通り抜けの心配はロードマップ 2833 行の頃より小さい）が、ナビの塞ぎの取りこぼしは壁を擦る動きとして出るので、整合の試験は防波堤として残す。スモークの場面は代役が動くので G13-GR22-STEERING-MOTOR の後にした。0.25 s・0.5 セルのしきい値は要件の仮の値で未計測。`GameApplicationHandler.cpp`・`GameModeIds.h` は差分を小さくする。試験を足す理由: 反証する契約は「押印と解除の数が釣り合い、経路が古くなったら分かり、経路の上に固体が無い」こと。カウンタの漏れは見えない壁として遊んでいるときだけに出て、撮影・ログでは気づけず黙って起きる。やらないこと: 地形からのベイク（G13-GR21-NVNAV-COOK）、出し入れ（G13-GR21-NAV-STREAMING）。
 
 ## G13-GR22-FLIGHT-FLOCK: 飛ぶ動物の 3D の操舵（高度帯・バンク・離着陸・止まり木）と、地上と空の群れを作る
-- status: todo
+- status: done
 - after: G13-GR22-STEERING-MOTOR, G5-GR38-HEIGHTFIELD-QUERY, G5-GR38-PHYSICS-HEIGHTFIELD
 - gr: GR22
 - needs-gr: GR38
@@ -8335,10 +8335,15 @@
 - after: G13-GR24-SENSE-MODELS, G13-GR22-STEERING-MOTOR, G13-GR21-NAV-OBSTACLES, G13-GR115-GROUND-CONTACT, G12-GR09-BROADPHASE-S0S1, G12-GR09-STATIC-TREE, G12-GR09-DETACHED-COLLIDERS
 - gr: GR24
 - needs-gr: GR08, GR09
-- done-when: (1) `PerceiverComponent`（PROPERTY: 目の高さ（アーキタイプの寸法から。骨に依らない）・FOV・視聴嗅の感度・更新の周期）と `StimulusEmitterComponent`（PROPERTY: 可視点の高さの並び（立つ／伏せの組）・匂いの強さ・動きの騒音の係数）。動きの騒音は速さと、`GroundContactState`（GR115）の表面の `noiseLevelDb` から `NoiseEvent` を出す。ゲーム側が投げる口 `INoiseSink::Submit(NoiseEvent{Position, Loudness[m], Kind, SourceCollider, Lifetime})`。(2) `PerceptionService`（AIModule が所有）: AIModule の PreFixedTick で、知覚者ごとに 5〜10 Hz へ個体番号でずらして間引き、ステップごとの予算（レイ 64・草の標本 4096、仮）をラウンドロビンで公平に配る。近傍は `UniformGridHash`。固体の遮蔽 `LineOfSightQuery` は `SceneQuery::ExecuteBatch` の `RaycastClosest` を、自分のコライダーと対象のコライダーを `IgnoreColliders` に入れて撃ち、当たりがあれば T_solid=0。物理が NotReady の間は「見える」扱いでログに出す。結果は知覚者ごとの `PerceptionMemory`（PerceivedStimulus{Target, Sense, Strength, LastKnownPos, SinceSeconds, DirUncertainty}）に書き、Entity へ直接書かない。(3) プレイヤー向けの `PlayerHintSink`（借用）: 同じ関数を四足を聞き手・嗅ぎ手として他の動物の騒音・匂いに当て、上位 3 つの `HintSample{Kind, BearingRad（カメラ相対）, Strength, SourceId}` を平滑にして返す（方位は 8〜16 に量子化、強さの上限・量子化は調整値）。(4) 「見えるのに隠れられない」の検出: 一定の大きさ以上の描画物で衝突の形を持たない物を列挙する開発ビルドのコマンド（ログに一覧）。視線・可聴の範囲・風向を `DebugDrawQueue` で描く。(5) `Game/GameModes/AISmoke/` に `--ai-perception-smoke`（合成の草場: 密度 1.0・高さ 1.2 m の矩形。伏せた四足の代役が 8 m で未検知・立つと検知、風下 20 m で嗅覚の検知・風上で未検知を `AI_SMOKE mode=perception result=pass` で判定）と `Scripts/Test-AIPerception.ps1` を足し、ビルドできる（起動は G13-GR22-AI-SMOKE-CHECK）。(6) 試験（`PhysicsDynamicsTest` の束へ MEMBER）: `PerceptionSolidOcclusionTest` が、視線の上の箱で遮られ除くと見える、自分のカプセルの内側から撃っても自分で遮らない、対象を ColliderHandle で同定し Entity の無い静的なコライダー（G12）でも同じ、NotReady の間は「見える」でログが出る、バッチ版と単発版の結果が一致。`PerceptionBudgetTest` が、256 組の知覚者×刺激に対して予算（64 本/ステップ）で全組が K ステップ以内に 1 回以上評価され、結果が評価の順に依らず、2 回でビット一致。`PerceptionHintTest` が、四足を聞き手にしたヒントと、同じ配置で動物が四足を感じる計算の強さが一致し、量子化と上限が調整値どおり。
-- verify: `cmake --build build --config Debug --target PhysicsDynamicsTest Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(PerceptionSolidOcclusionTest|PerceptionBudgetTest|PerceptionHintTest|PerceptionVisionTest|PerceptionHearingTest|PerceptionSmellTest|PerceptionAwarenessTest|GroundContactStateTest)$" --no-tests=error --output-on-failure --timeout 300`
-- paths: Library/Modules/AI, Assets/AI/PerceptionTuning.json, Game/GameModes/AISmoke, Game/GameApplicationHandler.cpp, Scripts/Test-AIPerception.ps1, Test/Modules/AI, Test/Modules/Physics/CMakeLists.txt, Docs/Architecture/AIModule.md, Docs/Architecture/TickStages.md, Docs/Testing.md, TASKS.md, PROGRESS.md
+- done-when: (1) `PerceiverComponent`（PROPERTY: 目の高さ（アーキタイプの寸法から。骨に依らない）・FOV・視聴嗅の感度・更新の周期）と `StimulusEmitterComponent`（PROPERTY: 可視点の高さの並び（立つ／伏せの組）・匂いの強さ・動きの騒音の係数）。動きの騒音は速さと `GroundContactState`（GR115）の表面の `noiseLevelDb` から `NoiseEvent` を出す。ゲーム側が投げる口 `INoiseSink::Submit(NoiseEvent{Position, Loudness[m], Kind, SourceCollider, Lifetime})`。
+  (2) `PerceptionService`（AIModule が所有）: AIModule の PreFixedTick で、知覚者ごとに 5〜10 Hz へ個体番号でずらして間引き、ステップごとの予算（レイ 64・草の標本 4096、仮）をラウンドロビンで公平に配る。近傍は `UniformGridHash`。固体の遮蔽 `LineOfSightQuery` は `SceneQuery::ExecuteBatch` の `RaycastClosest` を、自分と対象のコライダーを `IgnoreColliders` に入れて撃ち、当たりがあれば T_solid=0。物理が NotReady の間は「見える」扱いでログに出す。結果は知覚者ごとの `PerceptionMemory`（PerceivedStimulus{Target, Sense, Strength, LastKnownPos, SinceSeconds, DirUncertainty}）に書き、Entity へ直接書かない。
+  (3) `PlayerHintSink`（借用）: 同じ関数で四足を聞き手・嗅ぎ手として他の動物の騒音・匂いに当て、上位 3 つの `HintSample{Kind, BearingRad（カメラ相対）, Strength, SourceId}` を平滑にして返す（方位は 8〜16 に量子化、強さの上限・量子化は調整値）。
+  (4) 開発ビルドで、一定の大きさ以上の描画物で衝突の形を持たない物をログに列挙するコマンドと、視線・可聴の範囲・風向の `DebugDrawQueue` の描画。
+  (5) `Game/GameModes/AISmoke/` の `--ai-perception-smoke`（合成の草場: 密度 1.0・高さ 1.2 m の矩形。伏せた四足の代役が 8 m で未検知・立つと検知、風下 20 m で嗅覚の検知・風上で未検知を `AI_SMOKE mode=perception result=pass` で判定）がビルドできる（起動しない。起動の確かめは G13-GR22-AI-SMOKE-CHECK）。
+  (6) 評価者の残り 2 件を直す: (a) 聞き手の登録・解除・交代と `SetPlayerHintSink` の差し替えを `m_Scheduler.Step` の前に見つけ、旧世代のヒントの組を配り役の待ち行列から外して予算を割り当てず、新しい聞き手の更新を同じ歩から始められる。(b) 匂い・聴覚の探索半径に渡す強さ × 感度を double で求め、有限の上界が得られないときは全件走査へ回し、有限で正の入力から半径 0・候補の空を出さない。あわせて `VisibleWithoutCollisionAudit.h` の説明を、祖先の Entity の形状を含む今の判定に直す。
+  Debug の Game のビルドが通る。試験と起動の台本は作らない・回さない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/AI, Assets/AI/PerceptionTuning.json, Game/GameModes/AISmoke, Game/GameApplicationHandler.cpp, Game/GameApplicationHandler.h, Docs/Architecture/AIModule.md, Docs/Architecture/TickStages.md, TASKS.md, PROGRESS.md
 - notes: 設計は要件 `#### GR24` の P2・P3・P4、ロードマップ 2814・2825 行。依存の向きは GR22 → GR24 の一方向（GR24 は行動を知らない）。足音の再生と騒音の列（GR75 の AudioNoiseQueue、G16）は後の段階なので、ここは `NoiseEvent` と `INoiseSink` まで（ロードマップ 2819 行）。G16 は GR75 の騒音をアダプタでこの口へ流す（段階をまたぐ注意 4477 行）。ヒントの表示（GR68、G15）は作らず `HintSample` まで。物理の問い合わせは前ステップのスナップショット（1 ステップの差は許す）。予算 64 本・4096 標本・5〜10 Hz は要件の仮の値で未計測。新しい Component は `Docs/Architecture/TickStages.md` の割当表に載せる。危険地帯（新しい Public API）なので評価者を通す。試験を足す理由: 反証する契約は「予算の内で全組を公平に、順に依らず決定的に評価し、自分や対象で遮らない」こと。外れると一部の動物だけ気づかない形で出て、撮影・ログでは気づけず黙って起きる。
 
 ## G13-GR22-BEHAVIOR-AFFINITY: 動物の行動（ブラックボード・階層状態機械・JSON の遷移）と好感の状態から距離・視線・体の向き・尾耳への写しを作り、追従のスモークの場面を作る
@@ -8410,7 +8415,7 @@
 - notes: ロードマップ 2854-2855 行、要件 `#### GR62` の設計案の 1・3・4。今の動きぼけは `MotionBlurPass` を常に積み（RenderingCoordinator.cpp:2847）、シャッター 0 で働かない。DOF は FollowCameraComponent（Game/Gameplay/Camera/FollowCameraComponent.cpp:314）だけがピントを入れる。動きぼけの既定はシャッター 0 のままなので、起動画面とランチャーのシーンは変わらない（G14-GR62-SCENES-CHECK で撮って確かめる）。シャッター角の既定値はロードマップ 2888 行のとおり GR14・GR85 の後に決めるので、ここでは既定 0（無効）のまま。PROPERTY を足すと Bridge の編集の対象にも出る（要件のリスク）。UNCERTAIN: 新しい enum の PROPERTY の登録の手順は `ProjectionType`・`RenderLayer` の登録の場所を読んで確かめる。Rendering3DTestRoutine.cpp と GameApplicationHandler.cpp は他の作業も触る共有のファイルなので、差分は引数の読み取りとカメラへの 1 か所の代入に絞る。試験を足す理由: FOV モードの bit 一致が崩れると PT の連番と golden の基準が全部動き、焦点距離の撮像面の取り違えは CoC だけが黙って変わる。危険地帯（Public API の CameraProxy・RenderThread・PT）。評価者を通す。
 
 ## G14-GR62-DOF-WIDE: 被写界深度に半解像度の広い CoC の方式（4 パス）と多角形の絞りを足し、今の全探索を Reference の品質として残す
-- status: todo
+- status: done
 - after: G14-GR62-LENS-SHUTTER
 - gr: GR62
 - done-when: (1) `DepthOfFieldPass`(DepthOfFieldPass.h・DepthOfFieldPass.inl)に品質 `DepthOfFieldQuality{Reference, Wide}` がある。Reference は今の `DepthOfField.frag` の全探索(半径 16 画素の円板に固定)で、SceneColor が既定の R16G16B16A16_FLOAT のとき、出力が変更前と byte 一致する。既定の Wide は 4 パス(`DepthOfFieldCoc.frag`・`DepthOfFieldTileMax.frag`・`DepthOfFieldGatherWide.frag`・`DepthOfFieldComposite.frag`)で、CoC は最初のパスで 1 回だけ求めて後段が読む。半径の上限は 画像の高さ × `MaxCocRadiusFraction`(既定 0.06、0 なら 16 画素 = `DepthOfFieldMaxCocRadiusPixels`)。`DepthOfFieldGatherWide.frag` の近景のタイル探索は、上限の半径と画像の端だけで範囲を決め、固定のタイル数で打ち切らない(上限の半径の内側の近景を取りこぼさない)。
@@ -8422,7 +8427,7 @@
 - notes: 選定課題 G14-S5（DOF の方式。ロードマップ 4569 行）は推奨の (a) を採る: 半解像度の新しい 4 パスを既定にし、今の全探索を Reference の品質として併存させる。理由: 今の全探索は上限の半径の二乗で標本が増え（要件の設計案の見積り、1080p で約 51 億標本）、要件の例（50mm・f/1.8・被写体 1.5 m・前景の草 0.4 m で半径約 59 画素）が上限 16 画素に収まらない。PT 参照（R8-P4 の規則）に収まらなければ、退路として Wide を半径 16 画素を超えるときだけに限る（G14-GR62-REFERENCE-CHECK で判定）。既定を Wide にして見た目が変わるのは、ピントを入れる FollowCameraComponent を使う 確認用のモード（ランチャーに載らない）だけ。ほかのシーンは FocusDistance=0 で DOF が働かない（Game での SetFocusDistance の呼び出しは FollowCameraComponent.cpp:314・361 だけ）。標本 48 のノイズと段は TAA を使わない設定で目立つので、Composite の後の小さなフィルタは必要なら入れる。アルファハッシュの草（GR27）・深度を書かない雨（GR58）の CoC は正しく出ない（ロードマップ 2888 行。範囲外）。GPU の時間は G14-GR62-REFERENCE-CHECK で記録だけ。試験を足す理由: Reference の品質の byte 一致が崩れると R8-P4 の参照比較の前提が黙って変わり、広い CoC の半径の取り違えは撮影では程度の差にしか見えない。危険地帯（RenderThread・シェーダー・PT）。評価者を通す。
 
 ## G14-GR62-DIRECTOR: Cinematic モジュールを新設し、ゲームカメラとショットを重ねて最終のカメラを Game の OnLateUpdate で 1 回だけ確定する CameraDirector・ブレンド・ピント・手持ちの揺れ・レターボックスを足す
-- status: todo
+- status: done
 - after: G14-GR62-LENS-SHUTTER
 - gr: GR62
 - needs-gr: GR13
@@ -8499,10 +8504,13 @@
 - after: G14-GR61-GRADE-PASS, G14-GR62-DIRECTOR, G7-GR49-ENV-PARAMS, G7-GR49-ENV-SYSTEM, G7-GR49-ENV-INTERFACES
 - gr: GR61
 - needs-gr: GR49
-- done-when: (1) Cinematic のサービス（G14-GR62-DIRECTOR の `ICinematicModule`）が `PostProcessProfileMixer` を 1 つ持ち、`CameraDirector::Commit`（Game の `OnLateUpdate`）で、最終のカメラの proxy にショットの上書き（`CameraShotState` の post の欄）を最上段にした畳み込みの結果を `PostProcess` として書く。どのレイヤーも空なら書かず bValid=false のまま（今の見た目）。Mixer の遷移は Commit と同じ Unscaled の dt で進める。(2) 場所: GameMode が `SetBaseProfile(name, seconds)` で基盤のレイヤーを置く。天候: GR49 の `EnvironmentState`（雨量・雲量・霧・時刻）から天候のレイヤーの重みを決める表 `Assets/PostProcess/weather.ppmap.json`（雨量・雲量の区間ごとのプロファイル名と重み。値は仮）を読み、`EnvironmentSystem` の解決の後に `BlendTo` する。霧・空との色合わせは、天候の側が地平線の空の色から決めた ShadowTint を値として渡す口（`SetWeatherTint`）までで、空の評価はしない。プロファイルと表は `TextAssetReloadTracker` でホットリロードする。(3) 開発ビルドの起動引数 `--postprocess-profile=<name>`（指定時だけ基盤のレイヤーを置く。G14-GR66-PLAYBACK-CHECK などの撮影用）。(4) 試験 `PostProcessLayerWiringTest`（`GameModeStateMachineTest` の束、偽の環境の値）: 雨量 0→1 の掃引で天候のレイヤーの重みが単調、ショットの上書きが天候より上、レイヤーが全部空なら Commit の後の proxy の PostProcess が bValid=false（既定の起動の経路で起動画面が変わらない）、ホットリロードで次の Commit から値が替わる、壊れた表は前の値を保つ。既存の `CameraBlendTest`・`PostProcessProfileMixerTest` が通り、Game が Debug でビルドできる。
-- verify: `cmake --build build --config Debug --target GameModeStateMachineTest CameraViewConstantsTest Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(PostProcessLayerWiringTest|CameraBlendTest|PostProcessProfileMixerTest|PostProcessProfileJsonTest|GameModeStateMachineTest)$" --no-tests=error --output-on-failure --timeout 300`
-- paths: Library/Modules/Cinematic, Library/Core/Public/Rendering/PostProcessProfile.h, Library/Core/Private/Rendering/PostProcessProfile.cpp, Game/GameApplicationHandler.cpp, Assets/PostProcess, Test/Modules/Cinematic, Test/Core/GameMode/CMakeLists.txt, TASKS.md, PROGRESS.md
+- done-when: (1) Cinematic のサービス(G14-GR62-DIRECTOR の `ICinematicModule`)が `PostProcessProfileMixer` を 1 つ持つ。`CameraDirector::Commit`(Game の `OnLateUpdate`)で、ショットの上書き(`CameraShotState` の post の欄)を最上段にした畳み込みの結果を、最終のカメラの proxy の `PostProcess` として書く。ショットもゲームカメラの提出もない、直接書き・据え置きの主カメラにも同じ結果を重ねる。どのレイヤーも空なら書かず、入力の PostProcess のままにする(既定のカメラは bValid=false で、今の見た目)。最後のレイヤーが外れたとき、主カメラが Director の書いた値のまま据え置かれていれば、上書きする前の入力の PostProcess へ戻す(固有の設定を持つカメラはその設定、既定のカメラは bValid=false)。`PostProcessSettings{}` は書かない。Mixer の遷移は Commit と同じ Unscaled の dt で進める。
+  (2) 場所: GameMode が `SetBaseProfile(name, seconds)` で基盤のレイヤーを置く。場所の表 `Assets/PostProcess/locations.pplocations.json` に載ったモードへ入ると置き、離れると外す。天候: GR49 の `EnvironmentState`(雨量・雲量・霧・時刻)から天候のレイヤーの重みを決める表 `Assets/PostProcess/weather.ppmap.json`(値は仮)を読み、`EnvironmentSystem` の解決の後に `BlendTo` する。霧・空との色合わせは `SetWeatherTint` の口までで、空の評価はしない。プロファイルと表は `TextAssetReloadTracker` でホットリロードする。
+  失敗からの復帰: 一度読めなかった名前でも、`SetBaseProfile`・`SetWeatherProfile` の明示の再指定と天候の表による再選択では、その時点のファイルを読み直し、読めれば適用する。天候の表が今と違う候補へ切り替えるのは、候補のファイルの最新の読み込みと解析が成功しているときだけにする。未配置・壊れている間は、以前に読めたことがあっても、今の天候のプロファイルと重みを保つ。候補は追い続け、読めたフレームで切り替える。適用中のプロファイル・表が壊れたときは前の値を保つ。
+  (3) 開発ビルドの起動引数 `--postprocess-profile=<name>`。指定したときだけ基盤のレイヤーを置く。
+  (4) Game が Debug でビルドできる。試験は作らない・回さない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/Cinematic, Library/Core/Public/Rendering/PostProcessProfile.h, Library/Core/Private/Rendering/PostProcessProfile.cpp, Library/Core/Private/Rendering/PostProcessProfileJson.cpp, Game/GameApplicationHandler.cpp, Assets/PostProcess, TASKS.md, PROGRESS.md
 - notes: 要件 `#### GR61` の設計案の 3（天候 GR49 がベース・天候のレイヤーを、カットシーン GR66 がショットのレイヤーを積む）と 6（霧との色合わせは値を運ぶだけ）。重ね合わせの結果を最終の proxy に書く場所を Director の Commit にしたのは、ショットの上書きと最終のカメラが同じ所で決まり、確定点を 1 つに保てるため（G14-GR62-DIRECTOR の notes、TickStages.md:117-118）。`needs-gr: GR49` は EnvironmentState と EnvironmentSystem（G7-GR49-ENV-SYSTEM が `Library/Core/Public/Environment` に足す）を読むため。G7 の名前・欄が違えば実物に合わせる。起動画面の metrics.json に輝度・彩度の統計を出す確かめ（要件の受け入れ確認の最後の行）は GR100（G18）の指標が前提なので、ここでは行わない。起動画面は基盤のレイヤーを置かないので変わらない。試験を足す理由: レイヤーが空のときに bValid=true の中立の値が書かれると、全シーンのトーンマップの経路が黙って替わる（中立でも ACES 2.0 LUT の演算子でグレーディングの有無が変わる）。危険地帯（カメラの確定の順）。評価者を通す。
 
 ## G14-GR66-TIMELINE-CORE: カットシーンのタイムラインのデータ型・補間の曲線・JSON の読み書きと検査・時刻の純関数の評価器を足す
@@ -8544,7 +8552,7 @@
 - notes: 設計は要件 `#### GR68` の制約 b・c・d と「GPUの処理」、実装の順の S1・S3（円弧はここへまとめた）。ロードマップのコミットの境界（2931 行: 起動まわり / Canvas 拡張 / UI 土台 / 円弧 / 画面）のうち Canvas 拡張と円弧をこの項目にした。既定の板の出力をバイトで固定するのは、起動画面（Rendering3DTest の Text の板）の見た目を保つ（作業合意の絶対規則 7）ため。試験を足す理由: 反証する契約は「サンプラー・シェーダーの違う板が混ざらない」「既定の板が変わらない」。混ざると地図が Point でジャギる・文字がぼけるだけで、撮る画面がまだ無く、黙って起きる。GPU の束を新しく作らずに既存の `RenderingHdrSceneCaptureTest` を束にするのは、全体の起動（`RenderingValidationApplication`。同 cpp の 3 行目の include）で BackBuffer を撮れる既存の GPU の試験がこれで、実行ファイルを増やさないため（`Docs/Testing.md` の「束ねた実行ファイル」）。同じ実行ファイルの中の ODR に注意する（無名名前空間の外で同じ名前を定義しない。約 8000 行の既存の cpp と同居する）。UNCERTAIN: `RenderingValidationApplication` が Canvas を有効にして起動できるか（`BootConfig::bEnableCanvasView` を渡せるか）は、`Test/Core/Rendering/RenderingValidation/` の起動の作りを読んで確かめる。渡せなければ口を足す。パイプラインと DescriptorSet の作り方を変えるので、記録のたびの作成の費用は G15-GR68-UI-CHECK で記録し、目標を超えたら永続のキャッシュを GR109 の項目として起票する（ロードマップ 2924 行）。危険地帯: 描画の RenderThread 側なので評価者を通す。
 
 ## G15-GR68-UI-CORE: Core に UiSystem（倍率・アンカー・描画の列・クリップ・UI の atlas・フェード・HUD の可視性）を作り、毎フレームの一時の板として Canvas へ出す
-- status: todo
+- status: done
 - after: G15-GR68-CANVAS-EXT, G15-GR69-STRINGTABLE-LAYOUT
 - gr: GR68
 - done-when: (1) `Library/Core/{Public,Private}/UI/`（namespace `NorvesLib::Core::UI`。`Library/Core/CMakeLists.txt` の明示の列挙へ足す）に `UiSystem`（Engine::Engine のメンバ。`GetParticleSystem` と同じ置き方でシングルトンにしない。GameThread 専用）。`ApplicationProcessor` のフレームで `CollectTransientBoardProxies` の直前に `UiSystem::Tick(実時間 dt)`、直後に `UiSystem::AppendBoardProxies(frameTransient)`（`ParticleSystem::AppendBoardProxies` と同じ形）。シミュレーションのゲートの外（ポーズ中も回る）。(2) `UiScaleModel`: dp（基準の高さ 1080）、UiScale = clamp(画面の高さ / 1080 × 利用者の倍率, 0.5, 2.5)、位置は整数 px へ丸める。`UiRect`・`UiInsets`・`UiAnchor`（min/max 0..1 + pivot + offset）、VStack・HStack。(3) `UiDrawList`: BoardProxy を作る（合成の ComponentId、`UiLayer` = Hud / Screen / Popup / Toast / Fade の LayerPriority、面 < 絵 < 文字の OrderInLayer）。CPU の矩形のクリップは、回転していない全部の種類で SizePx と UVRect を交差矩形へ同時に詰める。RadialFill と CircleMask の板は、元の板の中で残る範囲を `BoardProxy::LocalUVRect`（既定 {0,0,1,1}。板の hash に含める）で Canvas へ渡し、`board2d.vert` が `fragLocalUV` をその範囲で補間して元の中心と半径を保つ（例: 画面高 1080 で `PushClipRect({0,0,50,100})` の内側に `{0,0,100,100}` の `DrawGaugeArc` を塗り 1 で描くと、下地と塗りの 2 枚が出て、どちらも SizePx 50×100・LocalUVRect の横 0〜0.5）。完全に外の板は出さず、回転した板は切らない。既定の範囲の板（ほかの Canvas の板・粒子・Text）の描き方は変えない。グループの alpha、色は sRGB の 16 進から線形へ 1 か所の関数で変える（Tint は線形。既定の alpha 0.75 に頼らず必ず書く）。(4) `UiAtlas`（`Assets/UI/ui_atlas.png` と `ui_atlas.json`: 白 1px・9 スライスの枠と余白・アイコンの領域）。最初の絵は `Scripts/UI/make_ui_atlas.py`（Pillow で描く中立の図形）で作り、出所を `Assets/UI/README.md` に書く。文字は G15-GR69 の FontAtlas と TextLayout（スタイル × 実効 px の atlas を起動の時に同期で焼く）。(5) 部品: Panel・NineSlice・Label・Image・Gauge（Bar と RadialFill の Arc）。`UiFade`（Fade の層の全画面の板の Tint.a を実時間 dt で動かす。曲線・保持・完了の呼び戻しが 1 回）。`UiHudChannel`（名前付きの表示と `Assets/UI/ui_hud_policy.json` の可視性・アンカー・フェードの時間。既定は空）。(6) Debug の Game のビルドが通る。試験は作らない・回さない（絶対規則 11）。
@@ -8603,14 +8611,24 @@
 - notes: ロードマップ 2952・2995 行、要件 `#### GR73` の P3・P6。submix・send・`SetOutputMatrix` はこのリポジトリで未使用の API なので MSDN で確かめ、実機での確かめは G16-GR73-SPATIAL-CHECK(mastering voice が 2ch でない環境の行列は未確認。ロードマップ 3023 行)。この項目の XAudio2 の部分はビルドの確かめまで。ポーズ・フォーカス喪失・メニューのダッキングの駆動は G15 の GR119、設定の保存は G8 の GR76、デバイスの喪失からの復帰は G19 の GR118(ここは入口まで)。写像・ダッキングの量は聴感の値なので仮。G16-GR73-REVERB-OCCLUSION と G16-GR74-STREAM-VOICE も `CreateVoice` の記述と SPI を触るので、衝突を避けて直列にしてある。試験を足す前に `Docs/Testing.md` の 3 点を書く。危険地帯: Public API なので評価者を通す。
 
 ## G16-GR73-REVERB-OCCLUSION: リバーブ(プリセットと環境の補間を XAudio2 の reverb へ)を足し、遮蔽とリバーブの入力になる声ごとの位置・背後の高域の係数・遮蔽の方針を AudioSpatial の結果として持つ
-- status: todo
+- status: done
 - after: G16-GR73-BUS-MIXER, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT
 - gr: GR73
 - needs-gr: GR72
-- done-when: (1) リバーブ: `AudioReverbPreset`(I3DL2 相当の欄。屋外・森・屋内の 3 個で既定の値は仮)と補間の入力 `AudioReverbEnvironment{Enclosure, CanopyDensity}`(GR75 の環境とゾーンが供給する。ここでは手で与える)。ドメインが補間し、変化が閾値を超えたときだけ 100ms に 1 回以下でバックエンドへ渡す。SPI に追加だけで `SetReverbParameters` と voice ごとのウェットの量(リバーブの submix への 2 本目の send。`CreateVoice` の作成の記述に足す)。`XAudio2Backend` は `XAudio2CreateReverb` を専用の submix に付け `ReverbConvertI3DL2ToNative` で変換する。`FakeAudioBackend` はリバーブのパラメータと send を既存の `Operations` と別の欄に記録する。`Mixer.json` に reverb_presets を足し、欠落・不正なら既定。(2) 遮蔽の入力の持ち方: 3D の声ごとに、エミッタとリスナーの位置・`occlusion_mode`・`AudioSpatial` の背後の高域の係数を 1 つの記録にまとめ、ドメインの外から読める口(`AudioService` の 3D の声の列挙)を置く。G13 の GR116 の適用口(`TrackVoiceAcoustics`・`SetListenerPosition`)へ渡すのは G16-GR73-ACOUSTICS-AI-WIRE。この項目では声ごとのフィルタの SPI を作らない。(3) 試験 `AudioReverbTest`(`AudioBackendLifetimeTest` の束の MEMBER): 環境の入力を 0→1 に振ってもパラメータが常に有限・範囲内・連続で、バックエンドへの更新が 100ms に 1 回以下、voice の作成の記述にリバーブの send が入り Destroy で残らない、3D の声の列挙が Entity の移動に追従し休眠中の声を含まない、`Mixer.json` の reverb_presets の欠落で既定。既存の試験と M9 の契約が通る。
-- verify: `cmake --build build --config Debug --target Game AudioBackendLifetimeTest -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(AudioReverbTest|AudioMixerTest|AudioSpatialTest|AudioVirtualVoiceTest|AudioPlaybackTest|AudioBackendLifetimeTest|AudioModuleLifecycleTest|AudioModuleRegistryTest)$" --no-tests=error --output-on-failure --timeout 300`
-- verify: `powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/Test-M9World.ps1 -ContractOnly`
+- done-when: 次の 3 つがそろったら完了とする。
+  (1) リバーブ:
+  - `AudioReverbPreset` を I3DL2 相当の欄で持つ。屋外・森・屋内の 3 個で、既定の値は仮。補間の入力は `AudioReverbEnvironment{Enclosure, CanopyDensity}` で、ここでは手で与える。
+  - ドメインが補間し、前回送った値との差が閾値を超えたときだけ、100ms に 1 回以下でバックエンドへ渡す。無条件に送るのは初回とバックエンドの再初期化の後だけ。
+  - SPI に追加だけで `SetReverbParameters` と voice ごとのウェットの量を足す。ウェットはリバーブの submix への 2 本目の send で、`CreateVoice` の作成の記述に足す。
+  - ウェットにも、声の出力バスから Master の手前までのバスの音量を掛ける。
+  - `XAudio2Backend` は XAudio2 の reverb を専用の submix に付け、`ReverbConvertI3DL2ToNative` で変換する。reverb は `XAudio2CreateReverb` か、それが呼ぶ `CreateAudioReverb` で作る。
+  - `Mixer.json` に `reverb_presets` を足し、欠落・不正なら既定にする。
+  (2) 遮蔽の入力:
+  - 3D の声ごとに、エミッタとリスナーの位置・`occlusion_mode`・`AudioSpatial` の背後の高域の係数を 1 つの記録にまとめ、`IAudioService::GetSpatialVoices` と `ISoundSystem::GetSpatialVoices` で列挙する。
+  - 列挙には、呼んだ時点でサービスがその世代の物理 voice を `Playing` で持っている声だけを入れる。休眠中・停止を発行した後・2D の声と、`AbortVoice` の直後やサービスの `Shutdown` の直後の声は、次の `SoundSystem::Update` を待たずに入れない。
+  - G13 の適用口へ渡すのは G16-GR73-ACOUSTICS-AI-WIRE の仕事で、ここでは声ごとのフィルタの SPI を作らない。
+  (3) Debug の `Game` のビルドが通る。試験は作らない・回さない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Modules/Audio, Test/Modules/Audio, Assets/Audio/Mixer.json, Docs/Architecture/AudioFlow.md, Docs/AudioValidation/GR73Acceptance.md, Docs/Testing.md, TASKS.md, PROGRESS.md
 - notes: 選定課題 G16-S5(リバーブ)を決めた: (1) XAudio2 の reverb を専用の submix に付け、各 voice から 2 本目の send でウェットを送る。理由: 必要な機能は全部やる方針で (3) の縮小は採らず、(2) の自前の遅延網より実装と負荷の見通しが立つ。ドメインは抽象のプリセットと補間の入力だけを持つ。遮蔽の分担(選定課題 G16-S8)は G16-GR73-ACOUSTICS-AI-WIRE の notes: G13 の計画が声ごとのフィルタと遮蔽の適用の口(`G13-GR116-AUDIO-ACOUSTICS` の `SetVoiceAcoustics`・`SetVoiceFilter`・`AudioOcclusionUpdater`)を作るので、ここでは同じものを作らず、渡す入力だけを揃える(id は一覧に入った後に中身を変えたので、名前の OCCLUSION は「遮蔽の入力」を指す)。reverb の入出力のチャンネルの条件と I3DL2 の変換関数は未使用の API なので MSDN で確かめ、実機は G16-GR73-SPATIAL-CHECK。この項目の XAudio2 の部分はビルドの確かめまで。G16-GR74-STREAM-VOICE が `CreateVoice` の記述(バス・送り)の固まった後に入るよう、この項目を前に置いた。ロードマップ 2953・2996 行、要件 `#### GR73` の P4。試験を足す前に `Docs/Testing.md` の 3 点を書く。危険地帯: Public API なので評価者を通す。
 
@@ -8639,7 +8657,7 @@
 - notes: ロードマップ 2945・2960 行、要件 `#### GR95` の「runtime との分担」(AudioClipResource に Loop・Gain・Category を持たせる)と `#### GR74` の P5。`AudioClipLoader` は G8-GR72-SOUND-SYSTEM が作る。M9 の側の直の読み込み(`Game/GameApplicationHandler.cpp` の M9 のクリップの読み込み)はこの項目でも触らない(G8 の notes と同じ)。危険地帯: アセットの読み込みと Resource の寿命なので評価者を通す。
 
 ## G16-GR75-FOOTSTEPS: 足音の仕組み(接地の出来事・歩様と地表のキーの連鎖・同じ音を続けない袋・強さの写像・濡れの層・歩幅からの位相の累積)を、入力の seam の背後にデータ駆動で作る
-- status: todo
+- status: done
 - after: G16-GR73-SPATIAL-LISTENER, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT
 - gr: GR75
 - needs-gr: GR72
@@ -8741,16 +8759,20 @@
 - notes: 受け入れ確認はロードマップ 3014 行。音を鳴らすので、作者がほかのアプリを使っている間は回さない。
 
 ## G13-GR21-NVNAV-COOK: 地形・草・水・静的な物の足跡からナビを焼き、NVNAV v0 として World の資産に cook し、配置の検証もそれを読む
-- status: doing
+- status: todo
 - after: G13-GR21-NAV-OBSTACLES, G5-GR38-HEIGHTFIELD-QUERY, G5-GR38-PHYSICS-HEIGHTFIELD, G5-GR42-GRASS-FIELD-CORE, G5-GR42-GRASS-FIELD-ASSET, G5-GR89-TERRAIN-COOKER, G5-GR89-TERRAIN-MASKS, G5-GR90-SCATTER-BAKE, G5-GR90-SCATTER-RUNTIME, G12-GR09-BROADPHASE-S0S1, G12-GR09-STATIC-TREE, G12-GR09-DETACHED-COLLIDERS, G12-GR93-MARKERS-SNAP, G12-GR93-VALIDATE, G12-GR93-EDIT-VIEW, G12-GR93-PAINT
 - gr: GR21
 - needs-gr: GR38, GR42, GR89, GR90, GR09, GR93
-- done-when: (1) `INavTerrainSource` の実装を 2 つ足す: 実行時は `TerrainSystem`（GR38）の高さ・法線、cook の時は NVTRN（GR89）の高さの格子を読む。草のコストは `GrassField`（GR42）の密度と高さから GrassQ を焼く。水は地形の層の表（FourCC）に水深の層があればそれを、無ければ水なしで焼く。静的な障害物の足跡は、コライダー（Entity つきと G12 の Entity を作らない静的なコライダー）と散布（GR90）の衝突の形から作り、描画のメッシュは使わない。(2) Core に `Library/Core/Public/Asset/CookedNavFormat.h` と `Private/Asset/CookedNavLoader.cpp`: NVNAV v0（magic 'NVNAVv0\0'・版・EndianMarker・ヘッダ長・ファイル長・グリッドの記述・SourceTerrainHash（u64）・ペイロードの FNV-1a64・タイルの表（タイル番号・offset・size・Region の基数）・チャンネルごとに連続したタイルの本体・予約は 0）、書き手 `WriteCookedNav` と `ParseCookedNav`（理由を `CookedNavParseStatus` で返す）。AssetKind は増やさず、`World` の entry type `Nav0`・format `nvnav.v0` で運ぶ。(3) `Tools/AssetCook/NavCooker.{h,cpp}`（MeshCooker と同じ形）と `--kind world --format nvnav.v0`（入力は nav の spec JSON: 地形の資産の参照とその cooked_hash（食い違えばエラー）・プロファイル・静的な物の一覧の参照）。`AssetCookNavSmoke`（`Tools/AssetCook/CMakeLists.txt` の `AssetCookAudioSmoke` と同じ cmake -P の形）を足す。(4) `Scripts/Level/validate_level.py`（G12-GR93-VALIDATE）の通行の判定を、`--nav <NVNAV>` を与えたら NVNAV の Flags と Region で引く関数へ切り替える（与えなければ今の格子の判定のまま）。Python の読み手 `Scripts/Level/nvnav_reader.py` を足す。(5) 試験: `NavBakeFormatTest`（`CookedMeshTest` の束へ MEMBER。ソースは `Test/Core/Asset/`）が、ベイク → 書き出し → `ParseCookedNav` の往復で全チャンネルが一致、magic・ヘッダ長・予約・ペイロードのハッシュ・タイルの offset を壊した入力をそれぞれ別の状態で拒否、同じ入力を 2 回焼いてバイト一致、傾斜・崖・深い水が塞がり草のセルのコストが上がる。`AssetCookNavSmoke` が通る。`Scripts/Level/tests/test_validate_level.py` に NVNAV で到達できない寝床を検出するケースを足して通る。
-- verify: `cmake --build build --config Debug --target CookedMeshTest AssetCook PhysicsDynamicsTest Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(NavBakeFormatTest|AssetCookNavSmoke|CookedTerrainTest|AssetCookTerrainSmoke|NavGridPathfindingTest|NavPhysicsConsistencyTest)$" --no-tests=error --output-on-failure --timeout 600`
-- paths: Library/Modules/AI, Library/Core/Public/Asset/CookedNavFormat.h, Library/Core/Private/Asset/CookedNavLoader.cpp, Library/Core/CMakeLists.txt, Tools/AssetCook/NavCooker.h, Tools/AssetCook/NavCooker.cpp, Tools/AssetCook/Main.cpp, Tools/AssetCook/CMakeLists.txt, Tools/AssetCook/AssetCookNavSmoke.cmake.in, Assets/AI/NavSpecs, Scripts/Level, Test/Core/Asset, Test/Modules/AI, Docs/Architecture/NVNAVv0.md, Docs/Testing.md, TASKS.md, PROGRESS.md
+- done-when: (1) `INavTerrainSource` の実装を 2 つ足す: 実行時は `TerrainSystem`（GR38）の高さ・法線、cook の時は NVTRN（GR89）の高さの格子を読む。草のコストは `GrassField`（GR42）の密度と高さから GrassQ を焼く。水は地形の層の表（FourCC）に水深の層があればそれを、無ければ水なしで焼く。静的な障害物の足跡は、コライダー（Entity つきと G12 の Entity を作らない静的なコライダー）と散布（GR90）の衝突の形から、物理と同じ `Physics::BuildColliderWorldShape` で作り、描画のメッシュは使わない。Entity つきのコライダーの形・寸法・局所姿勢はシーンに保存されないので、ナビの静的な物の一覧に書いたものを使い、そのことを `Docs/Architecture/NVNAVv0.md` に書く。G12 の配置ファイルの散布の衝突の上書きは、その配置を中身に持つセルの水平の範囲を一覧の参照に必須で書かせ（欠ければ cook のエラー）、`StaticColliderPayloadHandler` と同じチャンクの AABB の除外と `Core::Streaming::ContainsHorizontalPoint` で選んだ個体にだけ掛ける。
+  (2) Core に `Library/Core/Public/Asset/CookedNavFormat.h` と `Private/Asset/CookedNavLoader.cpp`: NVNAV v0（magic 'NVNAVv0\0'・版・EndianMarker・ヘッダ長・ファイル長・グリッドの記述・SourceTerrainHash（u64）・ペイロードの FNV-1a64・タイルの表（タイル番号・offset・size・Region の基数）・チャンネルごとに連続したタイルの本体・予約は 0）、書き手 `WriteCookedNav` と `ParseCookedNav`（理由を `CookedNavParseStatus` で返す）。AssetKind は増やさず、`World` の entry type `Nav0`・format `nvnav.v0` で運ぶ。
+  (3) `Tools/AssetCook/NavCooker.{h,cpp}`（MeshCooker と同じ形）と `--kind world --format nvnav.v0`（入力は nav の spec JSON: 地形の資産の参照とその cooked_hash（食い違えばエラー）・プロファイル・静的な物の一覧の参照）。
+  (4) `Scripts/Level/validate_level.py`（G12-GR93-VALIDATE）の通行の判定を、`--nav <NVNAV>` を与えたら NVNAV の Flags と Region で引く関数へ切り替える（与えなければ今の格子の判定のまま）。持ち場の足元は、セルの中心ではなく、矩形が持ち場と地形の共通部分に重なる NVNAV のセルを全部数える（地形の端で中心が地形の外にあるセルも落とさない）。Python の読み手 `Scripts/Level/nvnav_reader.py` を足す。
+  (5) Debug の `AssetCook` と `Game` のビルドが通り、2 つの Python の台本が構文の検査を通る。試験は作らない・回さない。
+- verify: `cmake --build build --config Debug --target AssetCook Game -- /m:1`
+- verify: `python -m py_compile Scripts/Level/validate_level.py Scripts/Level/nvnav_reader.py`
+- paths: Library/Modules/AI, Library/Core/Public/Asset/CookedNavFormat.h, Library/Core/Private/Asset/CookedNavLoader.cpp, Library/Core/CMakeLists.txt, Tools/AssetCook/NavCooker.h, Tools/AssetCook/NavCooker.cpp, Tools/AssetCook/Main.cpp, Tools/AssetCook/CMakeLists.txt, Assets/AI/NavSpecs, Scripts/Level, Docs/Architecture/NVNAVv0.md, TASKS.md, PROGRESS.md
+- effort: xhigh
 - notes: 選定課題 G13-S2（NVNAV の運び方。ロードマップ 4558 行）は (b) を採る: G5 が `AssetKind::World = 7` を地形・草・散布の共用の種別として足す（`G5-GR89-NVTRN-FORMAT`。その notes の G5B-S3 が G13-S2 の (b) を前提にしている）ので、その entry type に `Nav0` を足す。理由: 地形・草・散布と同じ経路で読み書きでき、AssetKind の増減（危険地帯）を繰り返さず、GR111 の範囲読みにも載る。要件の `--kind raw --format nvnav.v0` は今の AssetCook が拒否する（4558 行）ので使わない。水: 今のコードと一覧のどのタスクにも水域（川・湖）のデータは無く、GR89 の MSK0 は湿り・枯れ草・道・岩だけ（`G5-GR89-TERRAIN-MASKS`）なので、WaterShallow/WaterDeep の旗は水深の層があるときだけ焼く。UNCERTAIN: 水域を作る段階が無いことは作者の確認待ち（PROGRESS.md に書く）。`Tools/AssetCook/Main.cpp` は大きい共有のファイルなので差分を入口の数行に絞る。GR93 の通行の格子の検査を NVNAV へ切り替えるのはロードマップ 2812 行の範囲。危険地帯（アセットロード）なので評価者を通す。試験を足す理由: 反証する契約は「壊れた NVNAV を種別つきで拒否し、正しいものは往復でバイトが一致する」こと。拒否の漏れは動物が崖へ歩く・通れる所を避けるだけで、撮影でもログでも気づきにくく、黙って起きる。性能（100 万セル・200 m の経路の展開数・時間・完了ステップ数）は RelWithDebInfo で記録だけして合否にしない（要件の受け入れ確認は Release と書くが、計測は AGENTS.md の絶対規則 8 に従う）。
-  2026-11-29 判断役: done-when (5) の試験(NavBakeFormatTest・AssetCookNavSmoke・test_validate_level.py のケース)と python の verify の行は、2026-11-14 のユーザー決定(TASKS.md 15 行目)により無いものとして扱う。
 
 ## G13-GR21-NAV-STREAMING: ナビのタイルをワールドのセルと一緒に出し入れし、重い経路の要求をジョブへ出せるようにする
 - status: todo
@@ -8764,7 +8786,7 @@
 - notes: 設計は要件 `#### GR21` の P3（タイル単位のロード/アンロード API）・P4（GR108 への移行）、ロードマップ 2812 行（GR40 のタイルの出し入れ）。ロードマップ 2818 行は「探索のジョブ並列化は実測で必要になったとき」とするが、G12 が経路探索の載る口を先に作っている（`G12-GR108-ASYNC-JOBS` の notes「GR21・GR22 が載る口だけを作る」）ので、口を使う実行の仕方だけを足し、既定は決定的な予算実行のままにする（作者の決定: 必要な機能は全部やる）。HPA* は実測の後（非ゴールのまま）。Physics が static-colliders の handler を Install で登録する形（`G12-GR40-WORLD-PAYLOADS`）に合わせる。危険地帯（ジョブ・Object の寿命）なので評価者を通す。試験を足す理由: 反証する契約は「出し入れしてもナビが同じに戻り、非同期でも同じ経路が 1 回だけ届く」こと。外れると遠くへ行って戻った後だけ動物が迷う形で出て、撮影・ログでは気づけず黙って起きる。
 
 ## G13-GR23-SCENT-MODEL: 匂いの痕跡のデータと照会・嗅ぐ操作の状態を作り、配置のマーカーと経路から痕跡を作れるようにする
-- status: todo
+- status: done
 - after: G13-GR21-AI-MODULE-NAV, G12-GR93-MARKERS-SNAP, G12-GR93-VALIDATE, G12-GR93-EDIT-VIEW, G12-GR93-PAINT, G9-GR15-SPRING-FOLLOW, G9-GR15-LEAN-SPINE-LOOK, G5-GR38-HEIGHTFIELD-QUERY, G5-GR38-PHYSICS-HEIGHTFIELD, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT
 - gr: GR23
 - needs-gr: GR93, GR03, GR15, GR38, GR72
@@ -8835,20 +8857,30 @@
 - after: G15-GR119-PAUSE-GATE, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT
 - gr: GR119
 - needs-gr: GR72
-- done-when: (1) `IWindow`（`Library/Core/Public/Application/IWindow.h`）に `IsMinimized()` と最小化の変化の通知（`OnInputFocusChanged`（90 行）と同じ MulticastDelegate の形）と、閉じる要求の `ConsumeCloseRequest()` を足す。`WindowsWindow` に `WM_SIZE` の SIZE_MINIMIZED/SIZE_RESTORED（今は 115 行でカーソルの適用だけ）と `WM_CLOSE`（`DestroyWindow` せずに要求を立てて 0 を返す。今は WM_CLOSE の処理が無く、閉じると `WM_DESTROY`（101 行）で即終了）を足す。`WM_QUERYENDSESSION` は止めない。(2) `IApplicationHandler::OnCloseRequested()`（新規。既定は AllowExit）。`ApplicationProcessor::ProcessPlatformMessages`（`ApplicationProcessor.cpp:2639`）が要求を見て handler に聞き、AllowExit なら `RequestExit(0)`、Defer ならループを続ける。Defer の上限: 最初の要求から一定の秒数（設定の値。既定 10 秒は根拠なしの仮）の内に 2 回目の閉じる要求が来たら確認を待たずに終える（固まって確認の画面が出ないときの逃げ道）。`--exit-after-frames` などの自動の終了は今のまま。(3) ポーズへつなぐ: フォーカスの喪失（G1 の `DispatchInputFocusEvents`（2610 行）の経路。入力の解除は G1 の `InputSystem::ReleaseAll` のまま）で、設定 `bPauseOnFocusLoss`（既定 true。GR118 の表示の設定が来るまで BootConfig の欄）に従い FocusLost を積み、復帰で外す。最小化で Minimized を積み、復元で外す。Menu の理由は自動で外さない。(4) 音: Audio のモジュールが `OnPauseStateChanged` を受け、FocusLost か Minimized のときは全体を一時停止、Menu だけのときは G8 の SoundSystem の世界の音（環境・SE）の区分を一時停止して UI の音は鳴らす（ダッキングの本実装は GR73）。(5) 開発用の引数 `--simulate-focus-loss-at-frame=<n>`・`--simulate-minimize-at-frame=<n>`・`--simulate-close-request-at-frame=<n>`（同じ経路へ偽の出来事を入れる。G15-GR119-FLOW-CHECK が使う）。(6) 試験 `WindowPausePipelineTest`（`ApplicationFixedStepPipelineTest` の束へ MEMBER。偽の IWindow）: フォーカスの喪失で OnFocusLost が 1 回・キーが全部解除・FocusLost の理由、復帰で FocusLost だけ消えて Menu は残る、最小化と復元で Minimized、close の要求で OnCloseRequested が Defer ならループが続き AllowExit なら終了コード 0、上限の内の 2 回目の要求で終わる、`bPauseOnFocusLoss=false` なら理由を積まない。`AudioPauseRoutingTest`（`AudioBackendLifetimeTest` の束へ MEMBER。`Test/Modules/Audio/CMakeLists.txt:24`。偽のバックエンド: 理由ごとに止まる区分）。既存の `InputFocusPipelineTest`・`InputDeviceLifecycleTest`・`AudioBackendLifetimeTest` が通る。
-- verify: `cmake --build build --config Debug --target ApplicationFixedStepPipelineTest AudioBackendLifetimeTest Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(WindowPausePipelineTest|AudioPauseRoutingTest|ApplicationPausePipelineTest|SimulationPauseStateTest|InputFocusPipelineTest|InputDeviceLifecycleTest|ApplicationFixedStepPipelineTest|AudioBackendLifetimeTest)$" --no-tests=error --output-on-failure --timeout 300`
-- paths: Library/Core/Public/Application/IWindow.h, Library/Core/Public/Application/IApplicationHandler.h, Library/Core/Public/Application/ApplicationHandlerBase.h, Library/Core/Private/Platform/Windows, Library/Core/Private/Engine/ApplicationProcessor.cpp, Library/Core/Public/Boot/BootConfig.h, Library/Modules/Audio, Game/GameApplicationHandler.cpp, Game/GameApplicationHandler.h, Test/Core/Engine, Test/Modules/Audio, Docs/Testing.md, TASKS.md, PROGRESS.md
+- done-when: (1) `IWindow`(`Library/Core/Public/Application/IWindow.h`)に次の 3 つを置く。
+  - `IsMinimized()`
+  - 最小化の変化の通知(`OnInputFocusChanged` と同じ MulticastDelegate の形)
+  - `ConsumeCloseRequests()`(前回の取り出しから届いた閉じる要求の回数を返して 0 に戻す。引数なし。`IApplication` も同じ形で全登録窓を合計する)
+  `WindowsWindow` は `WM_SIZE` の SIZE_MINIMIZED/SIZE_RESTORED と `WM_CLOSE` を扱う。`WM_CLOSE` では `DestroyWindow` せず、回数を 1 足して 0 を返す。`WM_QUERYENDSESSION` は止めない。
+  (2) `IApplicationHandler::OnCloseRequested()` を足す(既定は AllowExit。`ApplicationHandlerBase.h` にも既定を置く)。`ApplicationProcessor::ProcessPlatformMessages` は `PumpMessages` の後に回数を取る。時刻はそのフレームで 1 回取った steady_clock の値を全部の要求に使い、1 件ずつ次のように扱う。
+  - 保留中で、前の保留から上限(`CloseRequestForceExitSeconds`。既定 10 秒は根拠の無い仮の値)の内なら、確認を待たずに `RequestExit(0)`
+  - そうでなければ handler に聞き、AllowExit なら `RequestExit(0)`、Defer なら保留の時刻を記録してループを続ける
+  閉じる要求の経路(窓の記録・窓をまたぐ合計・配送)ではメモリを確保せず、確保の失敗の分岐(try/catch)を持たない。受信時刻の列・窓ごとの先頭の枠・配送の列は残さない。偽の閉じる要求は、実の要求を配り終えた後に、同じ時刻・同じ関数で配る。`--exit-after-frames` などの自動の終了は今のまま。
+  (3) フォーカスの喪失では、設定 `bPauseOnFocusLoss`(既定 true。BootConfig)に従って FocusLost を積み、復帰で外す。入力の解除は `InputSystem::ReleaseAll` のまま。最小化で Minimized を積み、復元で外す。Menu の理由は自動で外さない。
+  (4) Audio のモジュールが `OnPauseStateChanged` を受ける。FocusLost か Minimized のときは全体を一時停止する。Menu だけのときは、SoundSystem の世界の音の区分だけを止めて UI の音は鳴らす。
+  (5) 開発用の引数 `--simulate-focus-loss-at-frame=<n>`・`--simulate-minimize-at-frame=<n>`・`--simulate-close-request-at-frame=<n>` が、同じ経路へ偽の出来事を入れる。偽のフォーカスの喪失の間は、OS の入力を窓の入口で止める。
+  `PROGRESS.md` の既知の限界は、上の時刻の測り方に合わせる。Debug の Game のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Application/IWindow.h, Library/Core/Public/Application/IApplication.h, Library/Core/Public/Application/IApplicationHandler.h, Library/Core/Public/Application/ApplicationHandlerBase.h, Library/Core/Private/Platform/Windows, Library/Core/Private/Engine/ApplicationProcessor.cpp, Library/Core/Public/Engine/ApplicationProcessor.h, Library/Core/Public/Boot/BootConfig.h, Library/Modules/Audio, Game/GameApplicationHandler.cpp, Game/GameApplicationHandler.h, TASKS.md, PROGRESS.md
 - notes: 設計はロードマップ 2905 行と要件 `#### GR119` の設計 (3)〜(5)。今のコードで確かめた事実: フォーカスの配線は G1 で済んでいる（`WindowsWindow.cpp:77-91` の WM_ACTIVATE・WM_SETFOCUS・WM_KILLFOCUS → `IWindow::OnInputFocusChanged` → `ApplicationProcessor.cpp:2634-2635` で `OnFocusGained`/`OnFocusLost`）。「段階をまたぐ注意」（4481 行）のとおり G1 の名前（`ReleaseAll`・`OnInputFocusChanged`・`SetCursorMode`）を拡張し、ロードマップの `ConsumeFocusChange`・`ReleaseAllKeys` は作らない。WM_ACTIVATEAPP は足さない（G1 が WM_ACTIVATE と WM_SETFOCUS/KILLFOCUS で入力のフォーカスを決めており、経路が二重になる）。最小化の通知は GR118（G19）が最小化中の描画の停止を足すときに使う（ロードマップ 2922 行の分担: 検出は GR119、設定とバックグラウンドの制御は GR118）。閉じる要求の上限は要件のリスク 3（WM_CLOSE を握りつぶすと閉じられなくなる）への対策。音の一時停止は G8-GR72-AUDIO-SPI が足す一時停止の口を使うので needs-gr に GR72 を入れた。`OnCloseRequested` の既定は `Library/Core/Public/Application/ApplicationHandlerBase.h`（在ることを確かめた）にも置く。試験を足す理由: 反証する契約は「理由ごとに独立して積み外しする」「閉じる要求の Defer と上限」。破れると Alt+Tab から戻るとメニューが勝手に閉じる・× で閉じられなくなるが、実機の操作でしか出ず、黙って起きる。危険地帯: IWindow・IApplicationHandler の Public API なので評価者を通す。
 
 ## G15-GR70-MAP-CORE: 地図の座標の変換・表示の窓とズーム・発見済みの格子・マーカーの表と可視性・地図を開けない理由を、起動しないで試験できる形で作る
-- status: todo
+- status: done
 - after: G12-GR94-MAP-TRANSFORM-PLAN, G12-GR93-MARKERS-SNAP, G8-GR76-STATE-AUTOSAVE
 - gr: GR70
-- done-when: (1) `Game/UI/Map/MapProjection`: G12 の `MapTransform`（`Library/Core/Public/Scene/MapTransform.h` と `map_transform.json`。G12-GR94-MAP-TRANSFORM-PLAN が作る）を包み、`WorldToUV`/`UVToWorld` に窓の変換 `WorldToWindow`/`WindowToWorld` を足す（地図の形式を自前で持たない）。(2) `MapViewState`: center（UV）・zoom（1〜Zmax。Zmax の既定 8 は要件の案の値）・window（px）、`PanBy`、`ZoomAt`（カーソルの下の点が動かない）、窓が [0,1] を出ないクランプ、実時間 dt の指数の追従（ポーズ中も UiSystem が回す）。(3) `DiscoveredGrid`: w×h（既定 128×128。要件の初期案 64×64〜128×128 の上の値）のビット列、`Reveal(位置, 半径)`、dirty、行方向のラン結合、G8 の `ProgressSaveData` の `progress.mapMask` への保存と読み込み（`{"version":1,"grid":[w,h],"runs":[[row,start,len],...]}`。version の違いは拒否）。(4) `MapMarkerRegistry`: マーカー = {ID、カテゴリ（Player / Enemy / Bed / Landmark / Destination。文字列の ID）、位置、可視性（Hidden / Approximate(半径) / Exact）、アイコン、ラベルのキー、発見済み}。カテゴリの有効・初期の可視性・昇格の条件は `Assets/UI/map_markers.json`。供給の口を 1 つ置き、G12 の `RestPointComponent`・`PoiMarkerComponent`（GR93。`bShownOnMap`・`DiscoverRadius`）をシーンから集める供給を実装する（敵の供給は G15-GR70-MAP-SCREEN）。発見済みの印を ProgressSaveData へ。(5) `CanOpenMap()` が開けない理由の文字列キーを返す（既定は全状況で開ける）。(6) 試験（`LoggerSinkTest` の束。`Game/UI/Map` のソースを束の SOURCES へ足す）: `MapProjectionTest`（world → UV → world の往復が UV で 1e-4 以内、北の向きの 4 通りを非対称の目印で、範囲外の扱い）、`MapViewStateTest`（`ZoomAt` の前後でカーソルの下の点が 1e-3 px 以内、ズームと窓のクランプ、ポーズ中の実時間 dt でも追従）、`DiscoveredGridTest`（Reveal の半径とセルの被覆が一致、同じ位置の再実行で不変、ラン結合の後の枚数が期待以下、保存 → 読み込みがビット単位で一致、version の違いを拒否）、`MapMarkerVisibilityTest`（可視性 × カテゴリの無効の組み合わせで出るマーカーの数と半径、発見での昇格）。
-- verify: `cmake --build build --config Debug --target LoggerSinkTest CameraViewConstantsTest Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(MapProjectionTest|MapViewStateTest|DiscoveredGridTest|MapMarkerVisibilityTest|MapTransformTest|SaveServiceTest|LoggerSinkTest)$" --no-tests=error --output-on-failure --timeout 300`
-- paths: Game/UI/Map, Assets/UI/map_markers.json, Test/Game/Map, Test/Core/Logging/CMakeLists.txt, Docs/Testing.md, TASKS.md, PROGRESS.md
+- done-when: (1) `Game/UI/Map/MapProjection`: G12 の `MapTransform`(`Library/Core/Public/Scene/MapTransform.h` と `map_transform.json`)を包み、`WorldToUV`/`UVToWorld` に窓の変換 `WorldToWindow`/`WindowToWorld` を足す(地図の形式を自前で持たない)。窓の中で縦横比を保った表示域の矩形を、投影・逆投影・見える範囲・中心のクランプ・ズームの錨で共有する。(2) `MapViewState`: center(UV)・zoom(1〜Zmax。Zmax の既定 8)・window(px)、`PanBy`、`ZoomAt`、窓が [0,1] を出ないクランプ、実時間 dt の指数の追従(ポーズ中も回せる `Tick`。UiSystem への配線は G15-GR70-MAP-SCREEN)。`ZoomAt` は、クランプが掛からない限りカーソルの下の点を動かさない(ズームインでは常に保つ)。縮小で表示域が地図の縁にかかるときは [0,1] のクランプを優先し、カーソルの下の点はその分だけ動いてよい。(3) `DiscoveredGrid`: w×h(既定 128×128)のビット列、`Reveal(位置, 半径)`、dirty、行方向のラン結合、G8 の `ProgressSaveData` の `progress.mapMask` への保存と読み込み(`{"version":1,"grid":[w,h],"runs":[[row,start,len],...]}`。version の違いは拒否)。(4) `MapMarkerRegistry`: マーカー = {ID、カテゴリ(Player / Enemy / Bed / Landmark / Destination。文字列の ID)、位置、可視性(Hidden / Approximate(半径) / Exact)、アイコン、ラベルのキー、発見済み}。カテゴリの有効・初期の可視性・昇格の条件は `Assets/UI/map_markers.json`。供給の口を 1 つ置き、G12 の `RestPointComponent`・`PoiMarkerComponent`(GR93。`bShownOnMap`・`DiscoverRadius`)をシーンから集める供給を実装する(敵の供給は G15-GR70-MAP-SCREEN)。同じ Entity の同じ型の部品は全部集める。個別 ID がある部品は `<型>:<ID>` とする。個別 ID が空の部品は `LevelMarkerComponent` の Key から、1 つ目を `<型>@<Key>`、同じ型の 2 つ目から `<型>#<n>@<Key>`(連番を `@` の前に置く)とし、GR93 のキー検証を通る配置どうしで ID が重ならないようにする。発見済みの印を ProgressSaveData へ。(5) `CanOpenMap()` が開けない理由の文字列キーを返す(既定は全状況で開ける。最初の空でないキーを返し、空のキーだけなら開ける)。(6) Debug の `Game` のビルドが通る(試験は作らない・回さない)。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Game/UI/Map, Assets/UI/map_markers.json, TASKS.md, PROGRESS.md
 - notes: 試験のソースは `Test/Game/Map/` に置く（`Test/Game/Bridge` の前例）。設計はロードマップ 2906 行（GR70）と要件 `#### GR70` の設計 1・2・4・5・7・8、受け入れ確認の MapProjectionTest・MapViewStateTest・DiscoveredGridTest・MapMarkerVisibilityTest。要件の設計 1 は地図の情報を `Assets/Maps/<name>.map.json` に自前で持つが、G12-GR94-MAP-TRANSFORM-PLAN が `MapTransform` と `map_transform.json` を作り「GR70・GR71 が使う」と書いているので、それを正にする（地図の形式を二重に持たない）。マーカーの元の配置は G12 の GR93 のマーカー（`G12-GR93-MARKERS-SNAP` の `RestPointComponent`・`PoiMarkerComponent`）で、`Assets/Maps/<name>.markers.json` は作らない。保存は G8 の `ProgressSaveData` が既に `progress.mapMask` の欄を持つ（`G8-GR76-STATE-AUTOSAVE` の done-when (3)）のでそこへ載せる。選定課題 G15-S10（敵の地図の表示の既定）を決めた: (b) 初期は Hidden、発見・噂で Approximate → Exact（`map_markers.json` の既定のデータ）。理由: 推奨の案は文書に無い。(b) は (a)（カテゴリを最初から Exact にする）と (c)（カテゴリを無効にする）のどちらへもデータの書き換えだけで移れる中間で、地図・嗅覚のナビ・枯れた草地の重なり（作者の回答待ち）を先に決めずに済む。描画・拡縮・霧のコードはどの回答でも変わらない（ロードマップ 4584 行）。選定課題 G15-S12（地図を開けない状況）を決めた: 既定は全状況で開ける（決定事項「演出のために地図を消すなどユーザビリティを削ることはしない」）。禁止の範囲を足すときは `CanOpenMap()` の理由のキーで画面に出す。試験を足す理由: 反証する契約は「座標の往復と向き」「カーソルの下の点が動かないズーム」「発見済みの保存の往復」「可視性の規則」。左右・上下の反転や保存の欠けは、地図の画面がまだ無く撮影もしないので黙って起きる。やらないこと: 地図の画面と描画（G15-GR70-MAP-SCREEN）、ズームのタイル（G15-GR70-MAP-PYRAMID）。
 
 ## G13-GR22-AI-SMOKE-CHECK: 動物の AI のスモーク（ナビ・追従・知覚・嗅覚）を起動して通し、嗅覚の帯の GPU の試験と撮影、起動画面が変わらないことを確かめる（後回しにしたアプリの起動の確かめ）
@@ -8925,7 +8957,7 @@
 - notes: ロードマップ 2878 行（GR67 の完了条件の台本と手動の表）。画面を目で見て操作する確かめなので起動の確かめに分けた。台本の引数の名前は G14-GR67-EDITOR-UI が作った実物に合わせる。
 
 ## G15-GR71-TRAVEL-CORE: ファストトラベルの状態機械・ノードの表と到達済みの集合・テレポートの通知・禁止の理由を、偽のホストで試験できる形で作る
-- status: todo
+- status: done
 - after: G8-GR76-STATE-AUTOSAVE, G4-GR07-BODY-CASES
 - gr: GR71
 - needs-gr: GR07
