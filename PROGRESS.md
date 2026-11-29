@@ -13732,39 +13732,138 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い(再生と適用先の結線は G14-GR66-PLAYER・G14-GR66-GAMEMODE・G14-GR66-TRACKS)。
 - Next: G14-GR66-PLAYER がこの評価器と `CollectEvents` を使う。
 - Notes: 残課題(完了の判定から外したもの): CatmullRom の接線にキーの時刻の間隔が入らない。ブレンド中の注視先(`LookAtActorIndex`・`bLookAtPending`)は行き先のショットのものだけ。aperture が 0 以下でも lint を通り、そのとき露出は前の値のまま残る。位置を持たない構文エラー(Unicode のエスケープの不正など)は行 0。`showcase_basic` を読んで書き戻したときのバイト一致は実行して確かめていない。done-when (4) の試験と fixture は、試験を作らない決まりで作っていない。
-- U1 host の口（ICutsceneHost・分岐の解決・アクターの保存状態・復元の印）を足す: 着地(直し 0 回)
-- U3 アクターの借用と返却（ActorBinding）を足す: 着地(直し 1 回)
-- U2 再生の区間を進めて event・音・lifecycle・control を順に処理する関数を足す: 着地(直し 0 回)
-- U4 評価の結果を host へ書き、カメラのショットを持つ（CutsceneFrameWriter）を足す: 着地(直し 0 回)
-- U5 CutscenePlayer（状態機械・Tick・一時停止・シーク・スキップ・中断）を足して全体をビルドする: 着地(直し 0 回)
-## G14-GR66-PLAYER カットシーンのプレイヤー（再生・一時停止・シーク・スキップ・中断）・アクターの借用と返却・分岐（2026-11-30、run 20261130-013103 の反復 1〜3）
-- Done: `Library/Modules/Cinematic` に次を足した。`ICutsceneHost`（資源の要求と読み込みの状態、アクターの解決・生存・開始前の状態の保存・体の種別・姿勢の適用・復元・非表示・破棄、カメラの PushShot・UpdateShot・ReleaseShot・Cut、event・env・post・字幕・音・寿命の送出、終わりの通知、分岐の状態キーの読み取り）と任意の `ICutsceneBranchResolver`。`ActorBinding`（Preparing で論理名を解決して handle をキャッシュし、開始前の状態を保存して体を Kinematic にする。Tick の先頭で生存を確かめ、失ったアクターには書かない。Finished・Skipped は onEnd の keep・restore・hide・destroy で返し、Aborted は Host 由来を全部戻して Spawn 由来を破棄する。二度目の返却は何もしない）。`AdvanceCutscene`（区間の event・音・寿命・control を時刻→トラック→項目の順に 1 回ずつ処理し、branch・jump で飛んだら残りの予算でラベルの tick から続ける。窓は半開区間でつなぎ終端だけ閉じるので、dt の刻み方によらず同じ項目が同じ順に出る。Skip の方式は終端まで進めて onSkip=run の event・音だけを送る。飛びの回数に上限）。`CutsceneFrameWriter`（評価の結果をアクター→env→post→字幕→カメラの順に host へ書き、Director のショットを 1 本持つ。読み込み中は今のカメラに黒のフェードを重ねたショットで暗転し、ショットの切り替えがカットのときと不連続のときに Cut を出す）。`CutscenePlayer`（Idle → Preparing → Playing ⇄ Paused → Finished / Skipped / Aborted。Unscaled の dt×再生の倍率を整数 tick に換算し端数を持ち越す。Seek は event を出さない。Skip は通し再生と同じく「終端の tick で評価して書く→onEnd で返す→カメラを手放す→終わりを通知」の順。host のコールバックの中の操作はエラーのログを出して無視し、Abort だけは保留して戻った直後に全アクターを返す。デストラクタも Abort する）。
-- 確かめ: タスクの verify のビルドの行(試験のターゲットを外した形)`cmake --build build --config Debug -- /m:1` が終了コード 0、エラー 0 件で `NorvesCinematicDomain.lib`・`Game.exe` まで通った(Cinematic からの警告 0 件)。新しい 10 ファイルは BOM 付き・CRLF。verify の ctest の行と、done-when (5) の試験 `CutscenePlayerTest`・試験用の `FakeCutsceneHost` は、試験を作らない・回さない決まりで作っておらず回していない。
-- 人が見るときの見どころ: 画面に出る変更は無い(Game の host と GameMode への組み込みは G14-GR66-GAMEMODE、トラックの結線は G14-GR66-TRACKS)。
-- Next: G14-GR66-GAMEMODE が Game の host（分岐の状態キーを GR76 の GameStateStore から読み、体の種別を `PhysicsModule::SetBodyType` で切り替える）を書き、Pop・ResetStack で `CutscenePlayer::Abort` を呼ぶ。
-- Notes: 採った判断: 準備中の暗転から最初のショットへはカットで切り替える(黒からの戻りのフェードはタイムラインのショットの fade で書く)。返却の最中に host のコールバックから届いた Abort は、カメラの手放しと終わりの通知だけを Aborted にし、アクターは返し始めた onEnd のまま返す(host の口はコールバックの中からのプレイヤーの操作を禁じている)。スキップの分岐は、それより前に送った onSkip=run の event の後の状態キーで決まる。
-- U6 同じ handle に解決された論理名の借用を 1 件にまとめる（差し戻し 3）: 着地(直し 0 回)
-- U7 スキップの経路をたどって送る項目を集める関数を足す（差し戻し 1・2 の前半）: 着地(直し 0 回)
-- U8 プレイヤーのスキップを「経路→終端の書き込み→onSkip=run の送出→返却→カット」の順にし、開始のブレンドを直して全体をビルドする（差し戻し 1・2 の後半・4・5）: 着地(直し 0 回)
-## G14-GR66-PLAYER 差し戻しの直し（2026-11-30、run 20261130-055216 の反復 1）
-- Done: スキップを「control をたどって経路を決める（host へは送らない）→ 経路上の寿命の項目を順に反映 → 終端の tick で評価して終了の状態を書く → onSkip=run の event・音を経路の順に 1 回ずつ送る → onEnd で返す → カメラを手放す」の順にした（`CollectCutsceneSkipPath`・`CutscenePlayer::RunSkip`）。経路の項目はトラック番号と項目番号で 1 回だけ集め、各 control の op は 1 回だけ解決し、飛んだ op に再び着く輪とジャンプの上限は、副作用を送る前に Aborted で全アクターを返す。スキップで手放すショットが無い（カメラのトラックも準備中の暗転も無い）ときは `host.Cut()` を 1 回出す。資源が最初から Ready のときの最初のフレームはカットを指定せずに書き、tick 0 の最初のショットの `BlendIn` を `PushShot` へ渡す（暗転からの切り替え・シーク・分岐はカットのまま）。2 つの論理名が同じ handle に解決されたら、後の名前は先の名前の借用を共有し、保存・Kinematic への切り替え・生存の確認・返却は先の名前で 1 回だけ行う（返却は先の名前の onEnd）。`AdvanceCutscene` は通し再生だけにした。
-- 確かめ: `cmake --build build --config Debug -- /m:1`（タスクの verify のビルドの行を試験のターゲットを外した形）が EXIT=0、エラー 0 件、コンパイラ警告 0 件で `NorvesCinematicDomain.lib`・`NorvesModule_Cinematic.lib`・`Game.exe` まで通った（出力は `.harness/runs/20261130-055216/G14-GR66-PLAYER-U8-verify.txt`）。変えた 8 ファイルは BOM 付き・CRLF のままで、numstat の 2 通りが一致。verify の ctest の行と done-when (5) の試験・`FakeCutsceneHost` は、試験を作らない・回さない決まりで作っておらず回していない。
-- 人が見るときの見どころ: 画面に出る変更は無い（Game の host と GameMode への組み込みは G14-GR66-GAMEMODE）。
-- Next: G14-GR66-GAMEMODE が Game の host を書く。
-- Notes: 採った判断: スキップの分岐は、経路を決める時点（onSkip=run の event を送る前）の状態キーで決まる（前の反復の Notes の「送った event の後の状態キーで決まる」を置き換える）。寿命の項目は通し再生と同じく終端のフレームを書く前に反映し、event・音は終端の状態を書いた後に送る。終端の書き込みでカメラが無効になって既に手放したスキップでも Cut を 1 回足す（スキップの遷移はカットでよいため）。同じ handle を共有した名前の onEnd が違うときは警告のログ（`CUTSCENE_ACTOR shared_handle=1 on_end_differs=1`）を出し、先の名前の onEnd を使う。
-- U9 スキップの経路で resolver の分岐を着くたびに解き直し、ジャンプの上限を同じ op の再ジャンプだけで数える（差し戻し 1・2）: 着地(直し 0 回)
 
-## G14-GR66-PLAYER 差し戻しの直し（2026-11-30、run 20261130-055216 の反復 2）
-- Done: スキップの経路の収集（`CollectCutsceneSkipPath`）で、`ICutsceneBranchResolver` があるときは control の op に着くたびに分岐を解き直すようにした（resolver が無いときは、状態キーが経路をたどる間変わらないので、op を 1 回だけ解き、飛んだ op に再び着いたら輪として中断する今の形のまま）。ジャンプの上限（4096）は、スキップの経路と通常の再生の 1 回の前進（`AdvanceCutscene`）の両方で「この呼び出しの中で既に飛んだ op が再び飛んだ回数」で数える（初めて飛ぶ op は数えない）。resolver が 2 回目に違う値を返す分岐を通る経路と、輪の無い 4097 本以上のジャンプの前進の経路が、どちらも終端に届く。
-- 確かめ: `cmake --build build --config Debug -- /m:1`（タスクの verify のビルドの行を試験のターゲットを外した形）が EXIT=0 で `NorvesCinematicDomain.lib`・`NorvesModule_Cinematic.lib`・`Game.exe` まで通った（出力は `.harness/runs/20261130-055216/G14-GR66-PLAYER-U9-verify.txt`）。変えた 2 ファイルは BOM 付き・CRLF のままで、numstat の 2 通りが一致。verify の ctest の行と done-when (5) の試験・`FakeCutsceneHost` は、試験を作らない・回さない決まりで作っておらず回していない。
-- 人が見るときの見どころ: 画面に出る変更は無い（Game の host と GameMode への組み込みは G14-GR66-GAMEMODE）。
-- Next: G14-GR66-GAMEMODE が Game の host を書く。
-- Notes: 採った判断: resolver はスキップの経路を決める間にも、通常の再生と同じく制御命令に着くたびに呼ばれる（選択を順に返す resolver は、スキップでもその順で値を返す）。resolver がある輪は、同じ op の再ジャンプが 4096 回を超えたところで中断する。
-- U10 スキップの経路で寿命の項目（Lifecycle）を着くたびに集め、通し再生と同じ順の Spawn・Despawn にする（差し戻し 反復 2）: 着地(直し 0 回)
+- U7 NavGrid のタイルを共有の不変にし、格子をコピーできるようにする(U1 の渡し直し): 着地(直し 0 回)
+- U8 経路の結果に理由を持たせ、完了の処理を格子とオーバーレイを引数に取る形へ切り出す(U2 の渡し直し): 着地(直し 0 回)
+- U9 nav-tile の payload の handler を入れ、grassland のセルに nav-tile を足す(U3 のパッチ + U5): 着地(直し 0 回)
+- U4 経路の要求に実行の仕方を選ぶ欄を足し、Async を FrameAsyncQueue で回す: 着地(直し 0 回)
+- U6 AIModule.md にタイルの出し入れと非同期の経路を書き、Game をビルドする: 着地(直し 0 回)
 
-## G14-GR66-PLAYER 差し戻しの直し（2026-11-30、run 20261130-063351 の反復 1）
-- Done: スキップの経路の収集（`CollectCutsceneSkipPath`）で、寿命の項目（Lifecycle）を印で重複を除かず、経路の上で着くたびに集めるようにした。resolver で輪を何周かして抜ける経路でも、`RunSkip` が集めた順に `ApplyLifecycle` を送るので、登場・退場の順が通し再生と同じになり、終わりの可視が一致する（例: tick 0 の Spawn・tick 2 の Despawn・tick 3 から tick 0 へのジャンプを resolver で 1 周する経路は Spawn → Despawn → Spawn）。onSkip=run の event・音は今どおり項目ごとに 1 回だけ集める。
-- 確かめ: `cmake --build build --config Debug --target NorvesCinematicDomain -- /m:1` と `cmake --build build --config Debug --target Game -- /m:1`（タスクの verify）がどちらも終了コード 0 で、`CutsceneAdvance.cpp` がコンパイルされ `NorvesCinematicDomain.lib`・`Game.exe` まで通った。変えた 2 ファイルは BOM 付き・CRLF のままで、numstat の 2 通りが一致。done-when (5) のとおり試験は作っていない。
-- 人が見るときの見どころ: 画面に出る変更は無い（Game の host と GameMode への組み込みは G14-GR66-GAMEMODE）。
-- Next: G14-GR66-GAMEMODE が Game の host を書く。
-- Notes: resolver が無い経路で同じ寿命のキーに 2 回着くのは、飛んだ制御命令に再び着く輪のときだけなので、今までどおり送出の前に Aborted になる。既知の限界（直していない）: スキップでカメラが無効になったときのカットの重複、準備中の暗転の戻りのフェードが直後のカットで途切れること、最初のショットへのブレンドの秒数が `BlendIn.Duration` の全長になること、状態キーを待つ形のループをスキップすると Aborted になること。
+## G13-GR21-NAV-STREAMING（2026-11-30、run 20261130-005211・反復 2、完了）
+- Done: AI モジュールが `Install` で payload の種類 `nav-tile` の handler を StreamingSystem に登録する（`NavTilePayloadHandler`）。Prepare はワーカーで NVNAV を資産システムから解決して `ParseCookedNav` で検証し、中心がセルの XZ の半開区間に入るタイルだけを戻す。CommitStep・UnloadStep は 1 歩 1 タイル、外すのは記録時の世代と一致するタイルだけ、SetDormant はタイルを残す。外したタイルを通る経路は世代の不一致で `IsPathStale` が真になり、待機中の予算の要求は格子の版の変化で探し直す。`Assets/World/Grassland.cells.json` の 16 セルに nav-tile を足した。
+- Done: 経路の理由 `ENavPathReason`・`GetPathReason` を足した（載っていないタイルへの要求は落ちずに `Partial` か `Failed` になり、理由 `GoalTileNotLoaded`・`StartTileNotLoaded` を返す）。`NavGrid` のタイルを `TSharedPtr<const NavTile>` の共有の不変にし、格子を写せるようにした。
+- Done: `RequestPath` に `NavPathRequestOptions`（`ENavPathExecution::Budgeted` が既定・`Async`・持ち主の Component・優先度）を足した。Async は格子とオーバーレイの不変の写しを値で持つ仕事を World の `FrameAsyncQueue` へ出し、`Tick.DeliverFrameAsync` で枠へ受ける。持ち主の Component の破棄・`CancelPath` は配送しない、受付の拒否・World の終了は予算実行へ回す、配送の時に格子の版が変わっていれば新しい写しで出し直す（4 回まで、その後は予算実行）。探索は予算実行と同じ `NavPathfinder` と `FinishNavPath` を使う。`Docs/Architecture/AIModule.md` に節を足した。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が exit_code=0・error 0 件で `Game.exe` を生成（最後の単位の `.harness/unit-verify.txt`）。`NorvesModule_AI` のビルドも exit_code=0。編集したファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- Notes(G13-GR21-NAV-STREAMING): done-when (3) の試験（`NavStreamingTest`・`NavAsyncPathTest` の `PhysicsDynamicsTest` への追加）は、試験を作らない決まりにより作っていない。verify の ctest の行は回していない。`Docs/Testing.md`・`Test/Modules/AI`・`Test/Modules/Physics/CMakeLists.txt` は触っていない。
+- Notes(G13-GR21-NAV-STREAMING): `Game/GameModes/Grassland/GrasslandRoutine.cpp`（paths の外）の既知の payload の種類に `AI::kNavTilePayloadKind` を 1 つ足した。セルの JSON に nav-tile を足すと、Game 側の検証が `UnknownPayloadKind` で grassland の流し込みを止めるため（done-when (1) の帰結）。
+- Notes(G13-GR21-NAV-STREAMING): grassland の NVNAV（`Assets/Terrain/Grassland/Grassland.nvnav`）が焼かれていないときは、論理パスごとに警告を 1 回出してタイル 0 枚でセルを載せる（地形などほかの payload は止めない）。壊れた資産は Failed。今は Game から Async を選ぶ呼び出しは無く、既存の呼び出しはすべて予算実行のまま。
+- Notes(G13-GR21-NAV-STREAMING): 人が見るときの見どころは grassland のシーン。遠くへ行ってセルが外れ、戻ってセルが載り直した後も、動物がそれまでと同じように経路を辿ること。NVNAV が未焼成ならログに nav-tile の警告が 1 回だけ出ること。撮影・計測の確かめは回さない決まり。
+- Next: ランナーの評価者の反証（ジョブ・Object の寿命は危険地帯）。
+- U10 持ち主つきの非同期の要求を予算実行へ移さず、外したタイルを写しが抱え続けないようにする: 着地(直し 0 回)
+- U11 NVNAV を資産ごとに 1 回だけ検証してタイル表を控え、以後の Prepare は対象のタイルだけを範囲読みする: 着地(直し 1 回)
+- U12 AIModule.md に持ち主つきの要求・写しの手放し・NVNAV の控えと範囲読みを書き、Game をビルドする: 着地(直し 0 回)
+
+## G13-GR21-NAV-STREAMING（2026-11-30、run 20261130-005211・反復 3、差し戻しの直し・完了）
+- Done: Component を持ち主にした `Async` の経路の要求は、持ち主を追えなくなる場合（要求時に World が無い・受付の拒否・World の終了・`SetAsyncWorld` での切り替え）に予算実行へ移さず `Cancelled` にする。格子の版の違いでは回数の上限なしで持ち主のキーのまま非同期で出し直す。持ち主なし（サービス所有）は従来どおり予算実行へ移る。
+- Done: `LoadTile`・`UnloadTile`・`SetGridDesc` で格子が変わったときに、サービスが共有の写し `m_AsyncSnapshot` を手放す。外したタイルの本体は、実行中・配送待ちのジョブが写しを持つ間だけ残る。
+- Done: nav-tile の `Prepare` は、論理パスごとに最初の 1 回だけ NVNAV 全体を読んで `ParseCookedNav` で検証し、見出し・タイル表・範囲読みの場所（非圧縮のパッケージのエントリ、または絶対パスの個別ファイル）を控える。以後のセルは中心が入るタイルだけを `ReadRange` で読む。最初の構築は専用の錠で 1 本にし、控えは資産システムの差し替えで捨てる。範囲読みできないエントリ（圧縮・相対パスの個別ファイル）はパスごとに 1 回警告して従来の全量読みに戻す。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が exit_code=0 で `Game.exe` を生成（`.harness/relay/G13-GR21-NAV-STREAMING-U12-verify.txt`）。`NorvesModule_AI` のビルドも各単位で exit_code=0。変えたファイルは `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。
+- Notes(G13-GR21-NAV-STREAMING): 試験は作らない決まりにより、done-when (3) の試験は作っておらず、verify の ctest の行は回していない。撮影・起動の確かめも回していない。
+- Notes(G13-GR21-NAV-STREAMING): 残る既知の限界: 非同期の要求のたびに格子の版が変わっていれば写しを作り直す（性能だけの問題）。nav-tile の `LoadTile` が `Mismatch` で失敗するとセル全体のコミットが失敗する（NVNAV が未焼成の今は起きない）。範囲読みの控えはファイルの中身が変わらない前提で、同じ長さのファイルへの差し替えは検証し直さない。
+- Next: ランナーの評価者の反証（ジョブ・Object の寿命は危険地帯）。
+
+## G16-GR75-EVENTS（2026-11-30、run 20261130-005210・反復 4、完了）
+- U8 音の出来事の列と衝突の強さの写像の値の型(U1 の切り直し): 着地(直し 0 回)
+- U9 再生の引数でダッキングのタグを上書きできるようにする(U2 の切り直し): 着地(直し 0 回)
+- U3 再生の要求で音の出来事を積み、モジュールが列を持って貸す: 着地(直し 0 回)
+- U4 名前付きの音のイベントの定義の型と検査: 着地(直し 0 回)
+- U5 衝突の強さから音を鳴らす Game の側の結線: 着地(直し 0 回)
+- U6 音のイベントの実行時の仕組みとモジュールへの組み込み: 着地(直し 0 回)
+- U7 音の流れの文書と受入れの記録、タスクの確かめ: 着地(直し 0 回)
+- Done: 音のモジュールに 3 つを足した。(1) 名前付きの音のイベント: 公開の `IAudioEventBinding`(`Public/Audio/AudioEventBinding.h`)、版 1 の JSON(`{version:1, events:{<名前>:{sound, volume_db, pitch, 3d, duck_tag}}}`)を検査して定義へ写す `ParseAudioEventDefinition`(存在しない SoundId・3d のステレオ・未知のキー・範囲外の値を拒否し、不正なら前の定義を保つ)、`Reload` の保留を次の `Tick` で有効にし `Post(name, position, owner)` で 1 回だけ鳴らす `AudioEventBindingImpl`(未登録は無音で `UnknownEventCount`、警告は名前ごとに 1 回、`duck_tag` は `SoundPlayParams::DuckTag` で渡す)。`IAudioModule::GetEventBinding()` で貸す。(2) 衝突の音: `ImpactSoundMap`(法線方向の力積の float → 線形の音量とバリエーション。閾値未満は無音・単調非減少・上限でクランプ。Physics の型に依らない)と、Game の側の `Game/Gameplay/Audio/ImpactSoundBinding.{h,cpp}`(`ColliderComponent::AddOnHit` の `PhysicsContactEvent::NormalImpulse` を写し、接触点で `PlayAt`)。(3) 音の出来事: `AudioNoiseQueue`(`Public/Audio/AudioNoiseEvents.h`。固定 256 のリング・TTL 1 秒・読み手ごとのカーソル・溢れで `DroppedNoiseEventCount`)を音声モジュールのメンバに持ち、`SoundSystem::Play` の引数の検査の後・休眠の拒否と受付の前で、`noise_radius>0` の定義の再生ごとに 1 件積む。`IAudioModule::GetNoiseQueue()` で読み取り専用で貸す。`Docs/Architecture/AudioFlow.md` に 3 節と AI から見て最大 1 フレーム遅れる仕様を、`Docs/AudioValidation/GR75Acceptance.md` に受入れ条件を書いた。
+- 証拠: `.harness/runs/20261130-005210/verify-G16-GR75-EVENTS-U7-build.txt`(全部の単位が入った先頭で `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT_CODE=0・error C 0 件・error LNK 0 件で `Game.exe` を生成。文書 2 件の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致)。
+- Notes(G16-GR75-EVENTS): done-when (5) の試験 3 本と、それに伴う `Test/Modules/Physics/CMakeLists.txt`・`Docs/Testing.md` の変更は、試験を作らない決まりにより行っていない。verify の ctest の行と `Scripts/Test-M9World.ps1 -ContractOnly`(c9226a9b9 で台本ごと消えている)は回していない。
+- Notes(G16-GR75-EVENTS): 採った判断: `AudioNoiseEvent::Category` は Core の `ESoundClass`(定義の `sound_class`)。`Loudness` は 10^(volume_db/20) × 再生の `Volume`(揺らぎ・バス・マスター・ユーザーの音量を掛けない)。`PlayGlobal` の出来事の位置はその時点のリスナーの位置。溢れは最も古い未失効の出来事を上書きして数を増やす。イベントの定義は JSON のバイト列を `Reload` で受け、`Events.json` の資産は置いていない(`Assets/` は paths の外)。`NorvesAudioDomain` のリンク先は実物どおり `Core` と `NorvesAudioDecode` で、Physics には依らない。
+- Notes(G16-GR75-EVENTS): 人が見るときの見どころ: 今はイベントを送る側・衝突の結線のシーンへの取り付け・AI へのアダプタが無いので聴けない(`G16-GR75-REAL-INPUTS`・`G16-GR73-ACOUSTICS-AI-WIRE`)。結線の後に、同じ物を落とす強さを変えて弱い接触が無音のこと・音量が増えバリエーションが段で変わること、イベントの duck_tag で音楽などが下がることを聴く。
+- Next: なし(この項目は完了)。後の `G16-GR75-REAL-INPUTS`・`G16-GR73-ACOUSTICS-AI-WIRE` がこの対応表・結線・列を使う。
+- Done(反復 6): 判断役の判断(`blocked/resolved/G16-GR75-EVENTS.md`)に従い、verify の 3 行を `cmake --build build --config Debug --target Game -- /m:1` の 1 行に置き換えた(消えた台本 `Scripts/Test-M9World.ps1` の行、ctest の行、ソースの無い試験のターゲット `AudioBackendLifetimeTest`・`PhysicsDynamicsTest` を外した)。実装には手を入れず、done-when の (1)〜(4) はコミット c7bb1cba1〜937f45a7b で着地済み。(5) の試験は絶対規則 11 により無いものとして扱った。
+- 証拠(反復 6): `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・`error C`/`error LNK` 0 件で `Game.exe` までリンク(`.harness/runs/20261130-005210/iter6-G16-GR75-EVENTS-build.txt`)。
+- U10 衝突の結線の購読を Bind ごとの状態にし、解除済みの通知を結線に届けない: 着地(直し 0 回)
+- U11 未登録の音のイベントの警告済みの名前を、定義を適用し直しても保つ: 着地(直し 0 回)
+- U12 音の出来事の振幅を倍精度で計算し、float の有限の範囲に収める: 着地(直し 0 回)
+- U14 差し戻しの直しを文書に合わせ、タスクの確かめを回す(U13 の切り直し。実行枠が変わり取り込めなかった): 着地(直し 0 回)
+- Done(run 20261130-055212・反復 1): 評価の差し戻し 3 点を直した。(1) 衝突の結線の購読を `Bind` ごとの状態にし、`Unbind` で購読を無効にしてからコライダーの登録を外す(Physics が配送前に写した通知でも、無効な購読は結線に触れない。同じ配送中の付け替え・破棄で前のコライダーの接触が新しい結線を鳴らさない)。(2) 未登録の音のイベントの警告済みの名前を、定義を適用し直しても保つ(同じ名前の `AUDIO_EVENT_UNKNOWN` は 1 回だけ)。(3) 音の出来事の振幅を倍精度で求め、`Volume` が 0 なら 0、それ以外は float の最大の有限値で頭打ちにして積む(volume_db=800・Volume=1e-10 のような有限の入力で出来事を落とさない)。`AudioFlow.md`・`GR75Acceptance.md` をこれらと、出来事を積んだ後にも再生を断る段(ピッチの上限・クリップの選択・3D のステレオ)、`PlayGlobal` の位置(音声モジュールの `Tick` が `SetListener` で渡したリスナーの位置)に合わせた。
+- 証拠(run 20261130-055212): `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT_CODE=0・error C 0 件・error LNK 0 件で、音のソース 6 本(AudioEventDefinition・AudioEventBindingImpl・AudioNoiseQueue・ImpactSoundMap・SoundSystem・ImpactSoundBinding)をコンパイルして `Game.exe` までリンク(`.harness/runs/20261130-055212/iter1-G16-GR75-EVENTS-build.txt`)。文書 2 件の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- Next: なし(この項目は完了)。
+
+- U1 空中で当たった壁の法線を移動の結果に返し、足場から引き継いだ水平速度の壁へ向かう成分を消す: 着地(直し 0 回)
+
+## G4-GR05-COMPONENT-CASES-P1(空中で壁に当たったとき、足場から引き継いだ水平速度の壁へ向かう成分を消す)
+- Done: `CharacterMoveResult`(`CharacterMover.h`)に、歩けない面(壁)に当たったときの法線を水平へ写して単位化したもの `WallNormals`(最大 `MaxWallNormals` = 4、当たった順、ほぼ同じ向きは 1 つ)と `WallNormalCount` を足した。`CharacterMover` は滑り(足場の運搬・水平の移動・歩けない斜面への下降)で当たった面と、下降で当たった歩けない面を記録する。`PhysicsModuleCharacter.cpp` の空中の分岐では、離陸のときに足場の速度を引き継いだ後、毎ステップ、返った壁の法線へ向かう `m_InheritedVelocity` の成分(内積が負の分)を 2 周で消す。壁に沿う成分は残り、接地で 0 に戻すのは今まで通り。
+- 証拠(run 20261130-060927): `cmake --build build --config Debug -- /m:1` が BUILD_EXIT_CODE=0・error C 0 件・error LNK 0 件で、`CharacterMover.cpp`・`PhysicsModuleCharacter.cpp` をコンパイルして `Game.exe` までリンク(`.harness/runs/20261130-060927/iter1-G4-GR05-COMPONENT-CASES-P1-build.txt`)。3 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 試験の扱い: done-when のケース 28 の追加・`Docs/Testing.md` の 3 点・直す前の版で落ちることの確かめは、試験を作らない・回さない決まり(絶対規則 11)により行っていない(`Test/Modules/Physics/PhysicsFixedStepPipelineTest.cpp` は既に無い)。verify の ctest の行は回していない。
+- 人が見るときの見どころ: 動く Kinematic の足場から跳び、跳んだ頂点より低い壁に空中で当たる。当たった後は壁の上端を越えても着地まで前へ進まない。壁に斜めに当たると、壁に沿う向きには足場の速さの沿う分で進み続ける。
+- Notes: 空中で壁の上端の縁をかすめると、縁の丸みの法線(歩けない向き)も壁として数え、前へ向かう引き継ぎの速度を消す。2 枚の壁の間が 90° より狭い角では、2 周の後も一方の壁へ向かう成分が少し残ることがある。
+- Next: なし(この項目は完了)。
+
+- U1 グリフの表 InputGlyphSet(JSON と atlas の PNG を読み、範囲外と重複を拒否): 着地(直し 0 回)
+- U5 カーソルの方針 CursorPolicy と、窓へ適用する直前の差し込み口: 着地(直し 0 回)
+- U4 Generic のグリフの atlas を描く make_input_glyphs.py と、出力の PNG・JSON・README: 着地(直し 0 回)
+- U2 割当から引く InputGlyphResolver: 着地(直し 0 回)
+- U6 atlas の刻印の太さ(NotoSansJP を Regular に)と長い刻印の短縮: 着地(直し 0 回)
+- U3 プロンプトの板 InputPromptComponent と、全体の Game のビルド: 着地(直し 1 回)
+## G15-GR121-GLYPHS-PROMPT（2026-11-30、run 20261130-005212・反復 1、完了）
+- Done: (1) `InputGlyphSet`（`Library/Core/{Public,Private}/Resource/InputGlyphSet`）が `UI/InputGlyphs/input_glyphs.json` と atlas の PNG を読み、version・寸法・family・空のラベル・セルの範囲外・id の重複を拒否し（失敗したら前の表を保つ）、セルから UVRect を作ってテクスチャを登録する。(2) `InputGlyphResolver::Resolve(context, action, EInputDeviceKind)` は毎回 `InputBindingSet::FindAction` を引き、その装置の最初の割当を glyph id（`kb.<KeyNames>`・`mouse.left`・`pad.south` など）に変えて表から引く（キャッシュしないのでリバインドが直ちに出る）。未割当は `input.unassigned` のキー。family の解決は `GetGlyphFamily` の 1 か所。(3) `InputPromptComponent`（`BoardComponent` の派生）は `SetAction`・`BindInput` で `InputSystem::OnActiveDeviceKindChanged` を購読し、変わった Texture・UVRect・ラベル（TextComponent、UTF-8）だけを書く。グリフが無いときは板を出さない。破棄の途中ではほかの Component や World に触らない。(4) `Scripts/UI/make_input_glyphs.py` が Pillow でキー 101・マウス 7・汎用パッド 18 の 126 個のグリフを 1024×512 の atlas に描く（Inter と NotoSansJP をどちらも Regular で使う。形・明度の差・文字で区別し、色に頼らない）。出所と OFL は `Assets/UI/InputGlyphs/README.md`。(5) `Game/Input/CursorPolicy` の純関数 `EvaluateCursorMode`（窓が非アクティブ→Normal、パッドが最後→Hidden（文脈が Locked なら Locked）、キーとマウスでメニュー→Normal、ほかは文脈の要求どおり）を、`IApplicationHandler::ResolveCursorMode`（既定は素通し）経由で `ApplicationProcessor::SynchronizeInputCursorMode` が窓へ渡す直前に通す。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が error 0 で `Game.exe` を生成（全単位を含む版。`.harness/runs/20261130-005212/G15-GR121-GLYPHS-PROMPT-verify-build.txt`）。atlas は 2 回の生成で PNG・JSON の SHA-256 が一致し、id の欠落・重複・範囲外・空のラベルが 0 件。
+- Notes(G15-GR121-GLYPHS-PROMPT): done-when (6) の試験（`InputGlyphResolverTest`・`InputPromptComponentTest`・`CursorModePolicyTest`・`ActiveDeviceKindIntegrationTest` への追加）と `Docs/Testing.md` は、試験を作らない決まりにより行っていない。
+- Notes(G15-GR121-GLYPHS-PROMPT): カーソルの方針を窓へ届けるため、paths の外の `Library/Core/Public/Application/IApplicationHandler.h`（既定実装つきの仮想関数 `ResolveCursorMode`）・`Library/Core/Private/Engine/ApplicationProcessor.cpp`（同期の 2 行）・`Game/GameApplicationHandler.h`（override の宣言）を変えた。`SynchronizeInputCursorMode` が毎フレーム InputMapper の要求で窓を上書きするため、Game だけでは重ねられない。
+- Notes(G15-GR121-GLYPHS-PROMPT): グリフの表は Game でまだ読み込んでおらず、`InputPromptComponent` を置いた所も無い（`InputGlyphSet::Load` の呼び出しと所有、文字列表への `input.unassigned` の登録は、表を使い始める G15-GR121-INLINE-PROMPT の側）。Development ビルドでは `input.unassigned` が未登録のあいだ、未割当を初めて出したときに StringTable の警告が 1 回出て、表の既定の文字「(未割当)」を出す。
+- Notes(G15-GR121-GLYPHS-PROMPT): 人が見るときの見どころはカーソル: ポーズのメニュー（MenuContext）を開いてパッドを操作するとカーソルが消え、マウスを 2px より大きく動かすと戻る。別の窓へ切り替えると OS の通常のカーソルになる。グリフの絵は `Assets/UI/InputGlyphs/input_glyphs.png` を開いて見る。撮影・計測の確かめは回さない決まり。
+- Next: G15-GR121-INLINE-PROMPT（文中の `{icon:Action}` と HUD の操作のプロンプト）。
+- U7 カーソルの方針の優先順を直す(非アクティブと入力の抑止を先に、メニューは装置だけで決める): 着地(直し 0 回)
+- U8 プロンプトのラベルを Entity のハンドルと ComponentId で持ち、割当の変更の通知で表示を更新する: 着地(直し 0 回)
+- Notes(G15-GR121-GLYPHS-PROMPT・反復 2): 差し戻しの直しで paths の外を 2 か所触った。`Library/Core/Public/Input/InputMapper.h` は読むだけの `IsInputSuppressed()` を public に移しただけ（カーソルの方針が抑止中の Normal を先に確定するため）。`Game/Input/GameInputSettings.{h,cpp}` は解決器を借りる `SetGlyphResolver` と、割当の確定の成功（初期化と `ApplyCandidate`）の後の `NotifyBindingsChanged` の呼び出し。`InputPromptComponent::BindInput` はグリフ表の引数を外し、表は解決器の `GetGlyphSet()` から引く。
+## G15-GR121-GLYPHS-PROMPT（2026-11-30、run 20261130-005212・反復 3、完了）
+- Done: 差し戻しの 3 点を直した。(a) プロンプトのラベルは `SetLabelComponent(TextComponent*)` で受け、持ち主の `EntityHandle` と `ComponentId` で持って更新のたびに World から引き直す（`World::CreateComponent<TextComponent>` の返り値をそのまま渡せ、Entity の破棄と所有が競合しない）。(b) `InputGlyphResolver::OnBindingsChanged` を足し、`GameInputSettings` が割当の確定（初期化と `ApplyCandidate`。リバインドと既定へ戻すを含む）に成功した後に `NotifyBindingsChanged` を呼ぶので、表示中の板のセルとラベルがすぐ替わる。(c) `EvaluateCursorMode` は窓の非アクティブと入力の抑止（リバインドの捕捉・デバッグオーバーレイ）を先に Normal に決め、メニューの文脈ではパッドなら Hidden・キーボードとマウスなら Normal にする（メニューの文脈の Locked をパッドで引き継がない）。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0・error 0 で `Game.exe` を生成（直しを含む 481d8d0。`.harness/runs/20261130-005212/G15-GR121-GLYPHS-PROMPT-verify-build-iter3.txt`）。verify の ctest の行は試験を回さない決まりにより回していない。
+- Notes(G15-GR121-GLYPHS-PROMPT・反復 3): 解決器は Game でまだ作っていないため、`GameInputSettings::SetGlyphResolver` の呼び出し（と `InputPromptComponent::BindInput` に渡す解決器の所有）は、グリフの表を読み込む G15-GR121-INLINE-PROMPT の側。
+- Next: G15-GR121-INLINE-PROMPT（文中の `{icon:Action}` と HUD の操作のプロンプト）。
+- U10 Tick 中に作った Entity のラベルも ObjectId で引き直す(判断役の指示)と、include の並び、Game の Debug ビルド(タスクの verify): 着地(直し 0 回)
+## G15-GR121-GLYPHS-PROMPT（2026-11-30、run 20261130-055220・反復 1、人の判断で再開して完了）
+- Done: 段の最中（Tick 中）に作った Entity のラベルも更新されるようにした。`InputPromptComponent::SetLabelComponent` は持ち主の `EntityHandle`・`ComponentId` に加えて `ObjectId` を持ち、ハンドルが無効な間は同じ World の `FindEntityByObjectId` で持ち主を引き、持ち主のハンドルが有効になったら差し替えて以後はハンドルで引く。ハンドルで引けなくなった（破棄された）持ち主には書かない。`GameApplicationHandler.cpp` の `IWindow.h` の include を並びの位置へ移した。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` を生成（`.harness/runs/20261130-055220/G15-GR121-GLYPHS-PROMPT-verify-build.txt`）。編集した 3 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- Notes(G15-GR121-GLYPHS-PROMPT・再開): 再開の判断で done-when の (6) の試験一式（`InputGlyphResolverTest`・`InputPromptComponentTest`・`CursorModePolicyTest`・`ActiveDeviceKindIntegrationTest` への追加と既存の試験の合格）と verify の ctest の行を外した（`Test/` は TEST-REMOVE-1114 で消えている。試験は作らない・回さない）。グリフが無い状態から有る状態に変わる最初の 1 回は汚れの印が重なって付く。
+- Notes(G15-GR121-GLYPHS-PROMPT・再開): paths を広げ、すでに触っていた 6 ファイル（`Library/Core/Public/Application/IApplicationHandler.h`・`Library/Core/Private/Engine/ApplicationProcessor.cpp`・`Game/GameApplicationHandler.h`・`Library/Core/Public/Input/InputMapper.h`・`Game/Input/GameInputSettings.{h,cpp}`）を正式に入れた。どれもカーソルの方針とリバインドの通知を届けるための最小の差し込み。
+- Notes(G15-GR121-GLYPHS-PROMPT・再開): Game 側の組み込み（`InputGlyphSet::Load`・`InputGlyphResolver` の生成・`GameInputSettings::SetGlyphResolver`・`InputPromptComponent` の配置）は G15-GR121-INLINE-PROMPT の側。グリフの atlas の見た目と、パッドとキーボードでのカーソルの切り替わりは G15-GR121-PROMPT-CHECK で人がゲームを動かして見る（撮影・計測の確かめは回さない決まり）。
+- Next: G15-GR121-INLINE-PROMPT（文中の `{icon:Action}` と HUD の操作のプロンプト）。
+- U11 Entity の Initialize の中で登録したラベルも ComponentId で木から引く、と Game の Debug ビルド(タスクの verify): 着地(直し 0 回)
+## G15-GR121-GLYPHS-PROMPT（2026-11-30、run 20261130-055220・反復 2、完了）
+- Done: Entity の `Initialize()` の中で作ったラベルも引けるようにした。段の最中に `SpawnEntity` した Entity が自分の `Initialize()` の中でラベルを登録すると、その時点ではハンドルが無効で ObjectId も未発行になる。そのときは同じ World の Entity の木を破棄予約の Entity を飛ばしてたどり、ComponentId で `TextComponent` を引く。見つけたら持ち主のハンドル（有効なら）と ObjectId を保存し直し、以後はそれで引く。ハンドルで引いて null（破棄の後）なら木へ戻らず書かない。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` を生成（`.harness/runs/20261130-055220/G15-GR121-GLYPHS-PROMPT-verify-build-iter2.txt`）。編集した 2 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、CRLF と BOM を保っている。verify の ctest の行は試験を回さない決まりにより回していない。
+- Notes(G15-GR121-GLYPHS-PROMPT・反復 2): 持ち主を付け替えて ObjectId が振り直された場合も、ObjectId で引けなければ ComponentId で木から引き直す。木をたどるのは行ができる前か ID が振られる前だけで、更新は装置の切り替えと割当の変更のときだけ。
+- Next: G15-GR121-INLINE-PROMPT（文中の `{icon:Action}` と HUD の操作のプロンプト）。
+
+- U1 帯の描画データの値型とパスの公開ヘッダを置く: 着地(直し 1 回)
+- U2 帯のパスとシェーダーを実装する: 着地(直し 0 回)
+- U3 AI モジュールが嗅いでいる間だけ帯のデータを詰めて渡す: 着地(直し 0 回)
+- U7 撮影の比較のスクリプトと受け入れの文書を足す: 着地(直し 0 回)
+- U4 四足の嗅ぐ操作から表示の要求を出す: 着地(直し 0 回)
+- Notes(G13-GR23-SCENT-PASS): 帯のシェーダーは空の画素を `Common/DepthConvention.glsl` の `IsBackgroundDepth` で判定する（既定は逆 Z でクリア 0 のため、要件の「深度 0.999999 以上」は使わない）。世界の位置はカメラ相対の逆ビュー射影で戻し、線分も CPU でカメラ相対にして渡す（遠い座標での精度のため）。`PostTonemap` の段の色は既存の `ToneMappedColor` の名前で読み書きでき、RenderExtension の helpers は足していない。
+- U5 嗅覚のスモークの場面 --ai-scent-smoke を作る: 着地(直し 0 回)
+- U6 スモークに撮影とフォグの濃さの口を足し、仕上げのビルドを通す: 着地(直し 0 回)
+## G13-GR23-SCENT-PASS 完了（2026-11-30、run 20261130-005209・反復 2）
+- Done: (1) Core に `ScentTrailRenderData`（64 線分・強度・フェード・幅・ΔL 0.10・低彩度の色・高さの窓 −0.3／+1.5 m・流れの速さ）と `ScentTrailPass`（IViewPass と IRenderGraphPass）、`Assets/Shaders/scent_trail.frag`（空の画素は早く抜け、深度から世界の位置を戻し、線分群への XZ の最短距離を幅で smoothstep、高さの窓の外は塗らず、ハッシュの流れの破線、背景の輝度に対して ±ΔL、彩度はほぼ 0）を置いた。(2) パスは `Ext.AI.ScentTrail` として GR25 の `PostTonemap` の段（VignettePass の後・FXAA の前）に登録し、AI モジュールの LateTick が嗅いでいる間だけ窓の線分を詰めて `SetExtensionArray` で渡し、要求が無いフレームはデータを外して拡張を無効にする。四足の `ScentSniffComponent` が立ち上がり・保持・減衰の間だけ表示を求め、嗅ぎ終わり・無効化で取り消す。(4) `--ai-scent-smoke`（平地・手置きの痕跡 1 本・四足の代役が 1.5 m/s で歩き 1.0 秒で嗅ぐ。線分数 ≥ 2・窓の先頭の移動 ≥ 1 m・嗅ぎ終わりの後の消滅で `AI_SMOKE mode=scent result=pass`）、`--ai-scent-capture=<png>`（保持に入って 2.0 秒で 1 枚撮り、帯と参照の画素を `stage=capture` に出す）、`--ai-scent-fog=<密度>`、`Scripts/Test-AIScent.ps1`、`Docs/RenderingValidation/ScentTrailAcceptance.md` を足した。
+- 証拠: `.harness/runs/20261130-005209/G13-GR23-SCENT-PASS-U6-verify.txt`（タスクの確かめのビルド `cmake --build build --config Debug --target Game -- /m:1` が exit=0 で `Game.exe` を生成、`Scripts/Test-AIScent.ps1` の構文の解析が parse ok、`git diff --numstat` と `--ignore-cr-at-eol` が一致）。
+- 試験: done-when (3) の `ScentTrailPassVulkanTest`・`ScentTrailShaderCompileTest` は作らず、verify の ctest の行は回していない（人の決まり）。
+- 見どころ: `Game.exe --ai-scent-smoke` は平地を斜め上（0, 25, −19）から見下ろす固定の視点。橙の箱の四足が手置きの痕跡の上を歩き、開始 1 秒から約 6.8 秒の間だけ地面に灰色がかった明暗差の帯が出て、四足の移動に合わせて窓が進み、嗅ぎ終わりで消える。`Scripts/Test-AIScent.ps1 -CaptureDir <dir>` で晴れと濃いフォグの同じ視点の 2 枚と、帯と周りの輝度差の比が出る。撮影・計測の確かめは回さない決まり。
+- Next: ランナーの評価者の反証（RenderThread・パイプラインの構成は危険地帯）。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。ΔL・幅・高さの窓・窓の長さは仮の値で、GR100（G18）の指標で調整する。
+- Notes(G13-GR23-SCENT-PASS): パストレーサーの経路では拡張の登録簿が拡張を作らない（`RenderExtensionRegistry` の `bPathTracingPipeline`）ので、帯のパスは入らない。`--ai-scent-fog` は高さフォグ（`VolumetricFogParameters` の `DensityAtBaseHeight`。描画側の上限 10）を場面の間だけ有効にして密度を設定し、抜けるときに有効の状態を含めて元へ戻す。撮影はバックバッファ（表示の解像度）で、帯と参照の画素は撮影の寸法でカメラから射影する。
+- U8 帯の色を目標の輝度を持つ低彩度の色へマスクで補間する: 着地(直し 0 回)
+- U9 表示の窓の各点の元の弧長を保ち、線分の S0/S1 に使う: 着地(直し 0 回)
+- U10 帯の GPU 資源を初めて描くフレームまで作らず、描いた回数を数える口を足す: 着地(直し 0 回)
+- U11 スモークの合否に帯を描いた事実を足し、撮影の帯の点を破線の塗りの中央に取る: 着地(直し 0 回)
+## G13-GR23-SCENT-PASS 差し戻しの直し（2026-11-30、run 20261130-055214・反復 1）
+- Done: 評価の指摘 5 点を直した。(1) 帯の色は背景の輝度に ±ΔL を付けた目標の輝度を持つ低彩度の色を作り、マスクで背景から補間する（色の強い地面でも明暗差と低彩度を保つ）。(2) 表示の窓は間引いた各点の元の弧長を持ち、線分の S0/S1 に使う（窓が動いても破線の位相が痕跡に固定される）。(3) 帯のシェーダーと描画パイプラインは描けるデータが初めて来たフレームまで作らない（一度も嗅がない起動では作らない）。(4) 帯のパスが全画面の描画を積んだ回数を AI モジュールが持つ共有の記録で数え、`IAIModule::GetScentTrailRecordedDraws` で読む。スモークは嗅ぎ始めから回数が増えなければ `not_drawn` で落ち、合格の行に `draws=<n>` を出す。(5) 撮影の帯の点は、撮れたフレームの `GameTotalTime` をパスと同じに折り返し、シェーダーと同じ破線の式を CPU で計算して、塗りが 1 の区間の中央を表示の線分の上に取る（撮影の行に `band_s`・`game_time`・`dash` を足した）。
+- 証拠: `.harness/runs/20261130-055214/G13-GR23-SCENT-PASS-U11-verify.txt`（タスクの確かめのビルド `cmake --build build --config Debug --target Game -- /m:1` が exit=0 で `Game.exe` を生成、`git diff --numstat` と `--ignore-cr-at-eol` が一致）。
+- 試験: verify の ctest の 2 行は回していない（試験は作らない・回さない決まり）。撮影・起動の確かめもしていない（撮影・計測の確かめは回さない決まり）。
+- 見どころ: `Game.exe --ai-scent-smoke` の平地で、緑がかった地面の上でも帯が灰色寄りのまま明暗差を保つこと、破線が窓の移動で跳ばずに流れ続けること。`Scripts/Test-AIScent.ps1 -CaptureDir <dir>` のログの撮影の行で `dash=1.000` になり、晴れと濃霧で帯の点が破線の塗りに入ること。
+- Next: ランナーの評価者の反証（RenderThread・パイプラインの構成は危険地帯）。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。
+- Notes(G13-GR23-SCENT-PASS): 撮影の帯の点は撮影を要求した時の表示の線分の写しの上に取る。撮れるまでに窓が動く量（数フレームで数 cm）に対し、目標の弧長を窓の両端から 1.5 m 内側に収め、破線の中央は目標から 1 m 以内なので窓の内側に残る。
+- U12 表示の要求が無いフレームの更新で作業配列を作らずに抜ける: 着地(直し 0 回)
+- U13 帯の描画回数の記録とスモークの描画の判定を開発構成だけに限り、使われないフレーム番号を消す: 着地(直し 0 回)
+## G13-GR23-SCENT-PASS 差し戻しの直し 2（2026-11-30、run 20261130-055214・反復 3）
+- Done: 評価の指摘 2 点を直した。(1) `ScentTrailDisplay::Update` は表示の要求が無いフレームで作業配列を作らずに抜け、表示中なら拡張を無効にしてデータを外す（嗅いでいない Debug のフレームでメモリの確保と解放が起きない）。(2) 帯のパスが全画面の描画を積んだ回数の記録（`ScentTrailDrawFeedback`）、AI モジュールの記録の生成と `IAIModule::GetScentTrailRecordedDraws`、スモークの `not_drawn` の判定と合格の行の `draws=` を `NORVES_BUILD_DEVELOPMENT` の中に入れ、Release では記録も加算も判定も作らない。書くだけで読まれていなかったフレーム番号（`LastRecordedFrameNumber`）は消した（パスにフレームの通し番号を持ち込まない）。受け入れの文書に、描画回数の判定は開発構成だけと書いた。
+- 証拠: `.harness/runs/20261130-055214/G13-GR23-SCENT-PASS-U13-verify.txt`（タスクの確かめのビルド `cmake --build build --config Debug --target Game -- /m:1` が exit=0 で `Game.exe` を生成、`git diff --numstat` と `--ignore-cr-at-eol` が一致、変えた 3 つの .cpp を Release の設定・`NORVES_BUILD_DEVELOPMENT=0` で MSVC の `/Zs` にかけて 3 つとも exit=0）。
+- 試験: verify の ctest の 2 行は回していない（試験は作らない・回さない決まり）。撮影・起動の確かめもしていない（撮影・計測の確かめは回さない決まり）。
+- 見どころ: 前の反復と同じ（`Game.exe --ai-scent-smoke` の平地の帯と、Debug・RelWithDebInfo の合格の行の `draws=<n>`）。
+- Next: ランナーの評価者の反証（RenderThread・パイプラインの構成は危険地帯）。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。
