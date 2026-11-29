@@ -425,6 +425,18 @@ namespace NorvesLib::Core::Rendering
                    : 0;
     }
 
+    bool TextureResources::IsAcceptingAsyncTextureRequests() const
+    {
+        auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        return impl && impl->TextureAssets && impl->TextureAssets->IsAcceptingAsyncTextureRequests();
+    }
+
+    uint64_t TextureResources::GetAsyncTextureCancelSerial() const
+    {
+        auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        return impl && impl->TextureAssets ? impl->TextureAssets->GetAsyncTextureCancelSerial() : 0;
+    }
+
     uint32_t TextureResources::FlushCompletedTextureLoads()
     {
         auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;

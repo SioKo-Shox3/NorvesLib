@@ -13553,3 +13553,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 今は Game のどのシーンも UI の Label（`DrawLabel`）を描かず、実行時に言語を替える入口も無いので、目で見られるのは Label を出す画面が入ってから（G15-GR69-TEXT-CHECK など）。そのときは文字を出した画面でウィンドウの大きさを変え（UiScale はビューポートの高さから決まる）、約 0.25 秒後に文字が新しい atlas へ切り替わり、その間も文字が白い四角にならないことを見る。ログに「文字の atlas を差し替えました。styles=… uiScale=…」が出る。
 - Next: ランナーの評価者の反証（危険地帯: アセットの読み込みと Resource の寿命）。
 - Notes: 採った判断: 旧 atlas の解放の遅れは GameThread の `UiSystem::Tick` の回数で数える（描画を飛ばしたフレームも 1 回に数え、RenderThread の完了とは照合しない）。onReady は窓の中の GameThread で呼ばれるので、差し替えは呼び戻しの中でせず次の Tick で行う。JobSystem は `UiSystemInitDesc::Jobs` が null なら既存の `Thread::JobSystem::Get()` を使う。
+- U4 画素の要求の受付で長さと形式を検証し、転送の失敗を無効なハンドルで返し、受付の可否と取り消しの番号を公開する: 着地(直し 0 回)

@@ -7,6 +7,7 @@
 #include "Container/Containers.h"
 #include "Container/PointerTypes.h"
 #include "Delegate/Delegate.h"
+#include "Thread/Atomic.h"
 #include "Thread/ConditionVariable.h"
 #include "Thread/Mutex.h"
 
@@ -60,6 +61,8 @@ namespace NorvesLib::Core::Rendering
         uint32_t CreateTextureAsyncFromPixels(const TextureCreateInfo &createInfo,
                                               Container::VariableArray<uint8_t> pixels,
                                               NorvesLib::Core::Delegate<void, TextureHandle> onReady);
+        bool IsAcceptingAsyncTextureRequests() const;
+        uint64_t GetAsyncTextureCancelSerial() const;
         uint32_t FlushCompletedTextureLoads();
         uint32_t GetPendingAsyncLoadCount() const;
 
@@ -99,6 +102,7 @@ namespace NorvesLib::Core::Rendering
         friend struct AssetRuntimeSnapshotReloadTestAccess;
         friend struct TextureAssetRuntimeShutdownTestAccess;
 
+        [[nodiscard]] bool IsAcceptingAsyncTextureRequestsLocked() const;
         [[nodiscard]] bool CanReloadSnapshotLocked() const;
         void ApplyReloadSnapshotLocked(
             const Container::String& assetRoot,
@@ -134,6 +138,7 @@ namespace NorvesLib::Core::Rendering
         Container::TUniquePtr<TextureAsyncLoadQueue> m_TextureAsyncLoads;
         NorvesLib::Core::Delegate<void, const TextureAssetLoadPlan&> m_AsyncPlanBuiltBarrierForTesting;
         NorvesLib::Core::Delegate<void> m_AdmissionCloseHookForTesting;
+        Thread::Atomic<uint64_t> m_AsyncTextureCancelSerial{0};
         bool m_bAcceptingAsyncLoads = false;
         bool m_bTerminallyQuiesced = false;
         mutable Thread::Mutex m_TextureAssetMutex;
