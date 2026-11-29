@@ -13780,3 +13780,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 デコーダからチャンクを組み立てる AudioStreamFeeder を足す(ループの Seek・途中開始): 着地(直し 0 回)
 - U4 サービスに CreateStreamVoice を足し、Tick でストリームへ不足分を補う: 着地(直し 0 回)
 - U6 レビュー済みの AudioFlow.md と GR74Acceptance.md を置き、Game のビルドを通す: 着地(直し 0 回)
+
+## G16-GR74-STREAM-VOICE ストリームの voice（2026-11-29、run 20261129-195223・反復 1、完了）
+- Done: v1 の Vorbis を圧縮のまま持つ `AudioStreamResource`（`Public/Audio/AudioStreamResource.h`。`AudioClipResource` と別のクラスで、voice ごとにデコーダを作る。`GetMemorySize` は sizeof と圧縮のバイト数）、`IAudioService::CreateStreamVoice`（PCM と同じバックエンドの作成の経路で、バス・リバーブの送り・`XAUDIO2_VOICE_USEFILTER` を通す。ActiveVoiceRecord が資源とフィーダーを DestroyVoice まで持つ）、SPI の `SubmitVoiceChunk`・`GetVoiceQueuedBufferCount`（4096 frame × 12 本。XAudio2 は自分のスロットへ写して出す）、`AudioStreamFeeder`（ループ区間の終わりで LoopBegin へ Seek して同じチャンクの続きを詰め、StartFrame への Seek で途中から始める）、`AudioService::Tick` での GameThread の補充と `AudioDiagnostics.StreamUnderrunCount` を入れた。XAudio2 のストリームの voice は非最終の `OnBufferEnd` を通知せず、`XAUDIO2_END_OF_STREAM` を付けた最終のバッファの `OnStreamEnd` だけを Drained にする。消費はキューの数で見て、mailbox に流さない。流れは `Docs/Architecture/AudioFlow.md` の「GR74 のストリームの voice」、常駐の大きさの式は `Docs/AudioValidation/GR74Acceptance.md`。
+- 証拠: `.harness/runs/20261129-195223/verify-G16-GR74-STREAM-VOICE-U6.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit_code=0・error C 0 件・error LNK 0 件で `Game.exe` までリンク。警告は前からある shaderc の LNK4099 だけ）。
+- 回していないもの: done-when の (4) `FakeAudioBackend` の消費の模擬と (5) `AudioStreamTest` は作っていない（絶対規則 11）。`Test/` と `Scripts/Test-M9World.ps1` はリポジトリに無いので、ctest と M9 の契約の行は回していない。常駐の大きさは実測でなく式で記録した（60 秒・48 kHz ステレオの PCM は 11,520,000 バイトと固定分、ストリームは平均 192 kbps 以下なら 1/8 以下）。実際の Vorbis 資産の値は G16-GR74-VORBIS-COOK の後に記録する。
+- 人が見るときの見どころ: まだバンクからの再生につないでいないので、ゲームの音と動きは変わらない（配線は G16-GR74-SOUND-STREAM-WIRE、実機で聴くのは G16-GR74-STREAM-CHECK）。聴くときは GR74Acceptance.md の末尾のとおり、4096 の倍数でないループ区間のつなぎ目、約 1 秒以内のヒッチで途切れないこと、それを超えるヒッチで途切れたあと続きから鳴り StreamUnderrunCount が 1 増えることを見る。
+- Next: G16-GR74-SOUND-STREAM-WIRE。
+- Notes: 休眠からの復帰は `desc.StartFrame` に位置を渡して作り直す口までで、`SoundSystem::StartInstanceVoice` は今も PCM の `CreateVoice` だけを呼ぶ（つなぐのは G16-GR74-SOUND-STREAM-WIRE）。XAudio2 で停止と `FlushSourceBuffers` の後にキューの数がいつ 0 になるかは実機で未確認（G16-GR74-STREAM-CHECK）。voice を作るたびにデコーダが全 Ogg ページの CRC を調べ、最初に最大 12 本を復号するので、その時間は GameThread が受け持つ。
