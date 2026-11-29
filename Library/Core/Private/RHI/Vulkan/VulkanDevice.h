@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "RHI/IDevice.h"
+#include "RHI/RHIErrors.h"
 #include "RHI/FrameResourceWriteTracker.h"
 
 // Windowsプラットフォーム用Vulkan拡張
@@ -130,6 +131,8 @@ namespace NorvesLib::RHI::Vulkan
         bool BindSparse(const SparseBindRequest &request) override;
         // 同一デバイスのコマンド送信・コマンドプール操作と呼出側で直列化する。
         void WaitIdle() override;
+        bool IsDeviceLost() const override;
+        void MarkDeviceLost(RHI::DeviceLostKind kind) noexcept;
         API GetAPI() const override { return API::Vulkan; }
         bool IsFormatSupported(Format format, FormatUsage usage) const override;
         const DeviceCapabilities &GetCapabilities() const override { return m_Capabilities; }
@@ -313,6 +316,7 @@ namespace NorvesLib::RHI::Vulkan
             nullptr,
             VK_FALSE,
             VK_FALSE};
+        Thread::Atomic<bool> m_bDeviceLost{false};
         Thread::Atomic<bool> m_bDeviceFaultReported{false};
 
 #if defined(VK_EXT_device_address_binding_report)
@@ -494,7 +498,7 @@ namespace NorvesLib::RHI::Vulkan
         VariableArray<const char *> GetRequiredExtensions();
         VariableArray<const char *> GetDeviceExtensions();
         void FindQueueFamilies(vk::PhysicalDevice device);
-        void ReportDeviceFaultOnce();
+        void ReportDeviceFaultOnce() noexcept;
         VkResult WaitIdleInternal() noexcept;
 
 #if defined(VK_EXT_device_address_binding_report)

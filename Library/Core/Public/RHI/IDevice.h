@@ -422,6 +422,9 @@ namespace NorvesLib::RHI
          */
         virtual void WaitIdle() = 0;
 
+        /// @brief デバイスまたは描画サーフェスの喪失を記録していれば true を返す。
+        virtual bool IsDeviceLost() const { return false; }
+
         /**
          * @brief 使用しているAPIを取得
          * @return 使用中のRHI API

@@ -2,6 +2,7 @@
 
 #include "RHI/ISwapChain.h"
 #include "RHI/IDevice.h"
+#include "RHI/RHIErrors.h"
 
 // Windowsプラットフォーム用Vulkan拡張
 #ifdef _WIN32
@@ -32,6 +33,24 @@ namespace NorvesLib::RHI::Vulkan
                                         bool bHasFrameSync)
         {
             return width > 0 && height > 0 && bHasSwapChain && bHasFrameSync;
+        }
+
+        inline bool TryClassifyDeviceLost(vk::Result result, RHI::DeviceLostKind& outKind)
+        {
+            switch (result)
+            {
+            case vk::Result::eErrorDeviceLost:
+                outKind = RHI::DeviceLostKind::DeviceLost;
+                return true;
+            case vk::Result::eErrorSurfaceLostKHR:
+                outKind = RHI::DeviceLostKind::SurfaceLost;
+                return true;
+            case vk::Result::eErrorOutOfDeviceMemory:
+                outKind = RHI::DeviceLostKind::OutOfDeviceMemory;
+                return true;
+            default:
+                return false;
+            }
         }
 
         inline SwapChainBeginFrameStatus ClassifyFenceWaitResult(vk::Result result)
