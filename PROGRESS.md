@@ -13864,3 +13864,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし（この項目は完了）。
 - U7 NavGrid のタイルを共有の不変にし、格子をコピーできるようにする(U1 の渡し直し): 着地(直し 0 回)
 - U8 経路の結果に理由を持たせ、完了の処理を格子とオーバーレイを引数に取る形へ切り出す(U2 の渡し直し): 着地(直し 0 回)
+- U9 nav-tile の payload の handler を入れ、grassland のセルに nav-tile を足す(U3 のパッチ + U5): 着地(直し 0 回)
