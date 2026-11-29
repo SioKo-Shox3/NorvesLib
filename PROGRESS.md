@@ -13228,3 +13228,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: タイルの出し入れ（G13-GR21-NAV-STREAMING）。
 - Notes(G13-GR21-NVNAV-COOK): 要起票: ColliderComponent の形・寸法・局所姿勢をプロパティにしてシーンに保存し、ナビの cook が手書きの一覧でなくシーンの ColliderComponent を読むようにする
 - Notes(G13-GR21-NVNAV-COOK): Game の画面に新しく見えるものは無い（cook の道具と配置の検査の入口）。撮影・計測の確かめは回さない決まり。水域のデータを作る段が無い件（UNCERTAIN）は作者の確認待ちのまま。
+## G13-GR21-NVNAV-COOK 仕上げ（2026-11-29、run 20261129-195224・反復 1）
+- Done: 作業単位はすべて着地済みで、コードは前のランで確かめた版（096038610）と同じ。前のランの反復 2 で項目が doing に戻っていたので done に戻した。証拠: `cmake --build build --config Debug --target AssetCook Game -- /m:1` が exit=0・error=0 で `AssetCook.exe`・`Game.exe` を生成（run 20261129-162113 の U12 の確かめの出力とランナーの再検証）、`python -m py_compile Scripts/Level/validate_level.py Scripts/Level/nvnav_reader.py` が exit=0。試験は決まりどおり作っていない・回していない。
+- Next: タイルの出し入れ（G13-GR21-NAV-STREAMING）。
+- Notes(G13-GR21-NVNAV-COOK): 統合ブランチの `Library/Modules/AI/Public/AI/Ports/INavTerrainSource.h` は、このブランチの `SampleSurfaceSlopeDegrees` と統合ブランチ側の `IsHeightAvailable` が同じ場所に足されていて、取り込みで衝突する。どちらも既定の実装つきの別の仮想関数なので、両方を残せば解ける。
