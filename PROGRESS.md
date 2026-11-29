@@ -13225,3 +13225,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: C1060 は同じ機械で並列ワーカーのビルドが重なったときのメモリ不足と見る（空き物理メモリ 3.4 GB・16 GB の機械）。コードの直しは要らない。
 - U13 GR93 の検証に、同じ型の空でない個別 ID の重なり DuplicateMarkerId を足す(人の判断 A): 着地(直し 0 回)
 - U14 地図の供給の ID の振り直しを外し、個別 ID は常に <型>:<ID>、重なった後の配置は警告して省く(人の判断 A・仕上げ): 着地(直し 0 回)
+
+## G15-GR70-MAP-CORE 個別 ID の一意の決まりと配置検証（2026-11-29、run 20261129-145220・反復 4、完了）
+- Done: 人の判断（案 A）に従い、空でない個別 ID（寝床の `PointId`・見どころの `PoiId`）を型ごとに一意（同じ Entity の中も含む）を配置の決まりにした。GR93 の `ValidateLevelMarkers` は `ELevelMarkerIssue` の末尾に足した `DuplicateMarkerId` で、Entity 階層全体（`GetInners()` で同じ Entity の同じ型の部品も全部、`bShownOnMap=false` の見どころも含む。空の ID は除く）の 2 件目からを知らせ、`Key` に重なった個別 ID を入れる。地図の `MapMarkerSceneSource` は後段の振り直しを外し、個別 ID がある部品を常に `<型>:<ID>` で出す。ID の重なりはシーンの順で決め、最初の配置がその ID を持つ（表示しない見どころは ID だけ押さえて出さない）。後の配置は `NORVES_LOG_WARNING` で知らせて省く。個別 ID が空の部品の `<型>@<Key>`・`<型>#<n>@<Key>` は変えていない（Key が重なる検証前のシーンでも同じく警告して省く）。
+- 証拠: `.harness/runs/20261129-145220/verify-G15-GR70-MAP-CORE-U14.txt`（両方の変更を入れた先頭で `cmake --build build --config Debug --target Game -- /m:1` がエラー 0。`MapMarkerSceneSource.cpp` をコンパイルし `Game.exe` までリンク。`LevelMarkerValidation.cpp` は直前のビルドで `NorvesModule_Gameplay.lib` に入っている）。
+- 人が見るときの見どころ: まだどの画面にもつないでいないので、ゲームの見た目と動きは変わらない（地図の画面は G15-GR70-MAP-SCREEN）。
+- Next: G15-GR70-MAP-SCREEN。
+- Notes: 重なった個別 ID の後の配置は地図に出ない（配置の誤りとして検証が知らせる）。前の反復の「重なった組の 2 件目からを `<型>:<ID>@<Key>` に振り直す」形はやめた。表示を切り替えても発見の印が別の配置へ移らない。
