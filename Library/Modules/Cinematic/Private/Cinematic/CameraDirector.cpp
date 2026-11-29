@@ -71,8 +71,9 @@ namespace NorvesLib::Modules::Cinematic
         }
     }
 
-    void CameraDirector::WriteCamera(CameraProxy camera, Core::Rendering::RenderWorld& renderWorld) const
+    void CameraDirector::WriteCamera(CameraProxy camera, Core::Rendering::RenderWorld& renderWorld)
     {
+        m_AppliedPost.bValid = false;
         camera.CutSerial = m_CutSerial;
         if (m_PostProcessLayers)
         {
@@ -80,8 +81,48 @@ namespace NorvesLib::Modules::Cinematic
             if (post.bValid)
             {
                 camera.PostProcess = post;
+                m_AppliedPost = post;
             }
         }
+        renderWorld.SetMainCamera(camera);
+    }
+
+    void CameraDirector::ApplyLayersToMainCamera(Core::Rendering::RenderWorld& renderWorld)
+    {
+        if (!m_PostProcessLayers)
+        {
+            return;
+        }
+        const auto& current = renderWorld.GetRenderingCoordinator().GetMainCamera();
+        if (current.CameraId == 0)
+        {
+            return;
+        }
+
+        // 直接書き・据え置きの主カメラ（合成前のプロキシ）にも重ね、空になったら自分が載せた値だけを外す。
+        const auto& post = m_PostProcessLayers->GetOutput();
+        if (post.bValid)
+        {
+            m_AppliedPost = post;
+            if (current.PostProcess == post)
+            {
+                return;
+            }
+        }
+        else
+        {
+            const bool remove = m_AppliedPost.bValid && current.PostProcess == m_AppliedPost;
+            m_AppliedPost.bValid = false;
+            if (!remove)
+            {
+                return;
+            }
+        }
+
+        CameraProxy camera = current;
+        // CameraId を 0 にして SourceCameraId を保ち、TAA の履歴を切らない。
+        camera.CameraId = 0;
+        camera.PostProcess = post.bValid ? post : Core::Rendering::PostProcessSettings{};
         renderWorld.SetMainCamera(camera);
     }
 
@@ -273,6 +314,7 @@ namespace NorvesLib::Modules::Cinematic
             m_bWrotePreviousCommit = false;
             m_bExpectedValid = false;
 #endif
+            ApplyLayersToMainCamera(renderWorld);
             return;
         }
 
@@ -344,9 +386,11 @@ namespace NorvesLib::Modules::Cinematic
         // リセット前に渡したハンドルが直後のショットを指さないよう、採番は引き継ぐ。
         const uint32_t nextId = m_NextShotId;
         auto* layers = m_PostProcessLayers;
+        const auto appliedPost = m_AppliedPost;
         *this = CameraDirector{};
         m_NextShotId = nextId;
         m_PostProcessLayers = layers;
+        m_AppliedPost = appliedPost;
         if (layers)
         {
             layers->ClearShotOverride(0.0f, Core::Rendering::PostProcessBlendCurve::Linear);

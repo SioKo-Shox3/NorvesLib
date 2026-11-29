@@ -59,7 +59,7 @@ namespace NorvesLib::Modules::Cinematic
         void Cut();
         void SetFocusContext(const FocusContext& context) { m_FocusContext = context; }
 
-        /// フレームの最後に一度呼ぶ。入力も遷移もないフレームでは描画側のカメラを保つ。
+        /// フレームの最後に一度呼ぶ。入力も遷移もないフレームでは、描画側の主カメラにレイヤーの適用・解除だけを反映する。
         /// 同じフレームに SubmitGameCamera を複数回呼んだ場合は最後の提出だけを取り込み、上書きされた提出は数えない。
         /// SubmitGameCameraImmediate で即時に書いた入力はその時点で取り込み、同じ入力を Commit で二度数えない。
         /// ゲームカメラの提出前にショットだけで初出力するときは、0 にそれまでの Cut() とショットのカットの回数を足して始める。
@@ -92,12 +92,14 @@ namespace NorvesLib::Modules::Cinematic
         };
 
         void SyncShotOverride(const BlendSpec& spec, bool bExplicitSwitch);
-        void WriteCamera(Core::Rendering::CameraProxy camera, Core::Rendering::RenderWorld& renderWorld) const;
+        void WriteCamera(Core::Rendering::CameraProxy camera, Core::Rendering::RenderWorld& renderWorld);
+        void ApplyLayersToMainCamera(Core::Rendering::RenderWorld& renderWorld);
         void ConsumeInputCutSerial(uint32_t input);
         void BeginTransition(const BlendSpec& spec, bool bFromPassThrough = false);
         Core::Rendering::CameraProxy EvaluateShot(Shot& shot, float dt);
 
         PostProcessLayers* m_PostProcessLayers = nullptr;
+        Core::Rendering::PostProcessSettings m_AppliedPost;
         Core::Rendering::CameraProxy m_GameCamera;
         bool m_bGameCameraSubmitted = false;
         bool m_bHasGameCamera = false;
