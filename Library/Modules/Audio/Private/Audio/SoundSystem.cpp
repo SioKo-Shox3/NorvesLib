@@ -238,8 +238,20 @@ namespace NorvesLib::Modules::Audio::Private
         }
         const SoundId id = definition.Id;
         m_Definitions.emplace(id, std::move(definition));
+        ++m_DefinitionVersion;
         m_DefinitionStates.emplace(id, DefinitionState{});
         return AudioResult::Success;
+    }
+
+    const SoundDefinition* SoundSystem::FindDefinition(SoundId id) const
+    {
+        const auto found = m_Definitions.find(id);
+        return found != m_Definitions.end() ? &found->second : nullptr;
+    }
+
+    uint64_t SoundSystem::GetDefinitionVersion() const
+    {
+        return m_DefinitionVersion;
     }
 
     AudioResult SoundSystem::UnregisterDefinition(SoundId id)
@@ -272,6 +284,7 @@ namespace NorvesLib::Modules::Audio::Private
             }
         }
         m_Definitions.erase(definition);
+        ++m_DefinitionVersion;
         m_DefinitionStates.erase(id);
         return AudioResult::Success;
     }
@@ -295,6 +308,17 @@ namespace NorvesLib::Modules::Audio::Private
             return AudioResult::InvalidState;
         }
         return Play(id, position, false, params, outHandle);
+    }
+
+    AudioResult SoundSystem::PlayAtClip(SoundId id, uint32_t clipIndex, const Math::Vector3& position,
+                                        const SoundPlayParams& params, SoundInstanceHandle& outHandle)
+    {
+        if (!IsOwnerThread() || m_bShutdown)
+        {
+            outHandle = {};
+            return AudioResult::InvalidState;
+        }
+        return Play(id, position, false, params, outHandle, clipIndex, true);
     }
 
     AudioResult SoundSystem::CheckPlayAdmission(const SoundDefinition& definition, Instance& candidate, uint32_t& outStealIndex)
@@ -442,12 +466,16 @@ namespace NorvesLib::Modules::Audio::Private
         state.RecentPlayCount = std::min(state.RecentPlayCount + 1, DefinitionState::RecentPlayCapacity);
     }
 
-    Core::Container::TSharedPtr<AudioClipResource> SoundSystem::SelectClip(const SoundDefinition& definition)
+    Core::Container::TSharedPtr<AudioClipResource> SoundSystem::SelectClip(const SoundDefinition& definition, uint32_t forcedClipIndex)
     {
         DefinitionState& state = m_DefinitionStates.at(definition.Id);
         const uint32_t count = static_cast<uint32_t>(definition.Clips.size());
         uint32_t selected = 0;
-        if (count > 1)
+        if (forcedClipIndex < count)
+        {
+            selected = forcedClipIndex;
+        }
+        else if (count > 1)
         {
             const bool bHasPrevious = state.LastClipIndex < count;
             selected = static_cast<uint32_t>(m_Generator.GetInt(0,
@@ -462,7 +490,8 @@ namespace NorvesLib::Modules::Audio::Private
     }
 
     AudioResult SoundSystem::Play(SoundId id, const Math::Vector3& position, bool bGlobal,
-                                  const SoundPlayParams& params, SoundInstanceHandle& outHandle)
+                                  const SoundPlayParams& params, SoundInstanceHandle& outHandle, uint32_t forcedClipIndex,
+                                  bool bRequirePhysicalVoice)
     {
         outHandle = {};
         const auto found = m_Definitions.find(id);
@@ -500,6 +529,11 @@ namespace NorvesLib::Modules::Audio::Private
             }
             instance.ComputeSpatial(m_Listener);
             instance.bVirtual = instance.bVirtualByDistance;
+            // 物理ボイスでの開始を求める要求は、休眠で始まるなら受付前に断る。
+            if (bRequirePhysicalVoice && instance.bVirtual)
+            {
+                return AudioResult::Rejected;
+            }
         }
         uint32_t stealIndex;
         const AudioResult admission = CheckPlayAdmission(definition, instance, stealIndex);
@@ -518,7 +552,7 @@ namespace NorvesLib::Modules::Audio::Private
         {
             instance.MaxFrequencyRatio = std::exp2(instance.VoiceDesc.MaxPitchSemitones / 12.0f);
             // 再生できない 3D 音源のために既存のボイスを奪わない。
-            instance.Clip = SelectClip(definition);
+            instance.Clip = SelectClip(definition, forcedClipIndex);
             if (!instance.Clip || !instance.Clip->IsValid() ||
                 !IsPlayableVoiceDesc(instance.Clip->GetFrameCount(), instance.Clip->GetPcmBlob().GetSize(), instance.VoiceDesc))
             {
@@ -548,7 +582,7 @@ namespace NorvesLib::Modules::Audio::Private
 
         if (!instance.bSpatial)
         {
-            instance.Clip = SelectClip(definition);
+            instance.Clip = SelectClip(definition, forcedClipIndex);
         }
         if (instance.Clip)
         {
@@ -1318,6 +1352,7 @@ namespace NorvesLib::Modules::Audio::Private
         }
         m_Banks.clear();
         m_Definitions.clear();
+        ++m_DefinitionVersion;
         m_DefinitionStates.clear();
         return AudioResult::Success;
     }
