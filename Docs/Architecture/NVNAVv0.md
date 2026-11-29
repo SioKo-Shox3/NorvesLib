@@ -95,7 +95,10 @@ NVNAV は、地形から焼いた動物のナビゲーション格子をタイ�
     "grass_reference_height_m": 0.6
   },
   "grass": { "path": "meadow.nvgfld", "species_table": "species.json" },
-  "statics": { "path": "placement/statics.json" },
+  "statics": [
+    { "path": "placement/rocks.colliders.json", "scatter_sources": { "meadow": "scatter/meadow.nvsct" } },
+    { "path": "placement/statics.json" }
+  ],
   "bounds_xz": [0, 0, 64, 64]
 }
 ```
@@ -104,15 +107,34 @@ NVNAV は、地形から焼いた動物のナビゲーション格子をタイ�
 
 `grass`、`statics`、`bounds_xz` は省略できる。範囲の指定があれば、地形との共通部分に面積を持つタイルを丸ごと焼く。省略時は地形全域を覆う。格子は地形の原点を保ち、タイルは Z、X の順に並ぶ。ナビを焼く座標は単精度なので、その精度で地形原点を保持できない場合はエラーを返す。
 
-`placement/statics.json` の例を示す。位置・回転・拡縮はワールド変換で、回転は四元数 `[x,y,z,w]`。回転の既定値は `[0,0,0,1]`、拡縮は `[1,1,1]`。散布は NVSCT または散布 spec の衝突形状を使う。
+水深が正のセルだけを浅瀬・深水のしきい値と比較する。`WDP0` がない地形は水深 0 として扱うため、両方のしきい値が 0 でも乾いたセルに水のフラグは付かない。傾斜には、セル中心の高さの中心差分から求めた傾斜と、その地点の地表面の傾斜のうち大きい方を使う。
+
+`statics` には、単独の参照（例 `{"path": "placement/statics.json"}`）か、上の例のように参照の配列を指定する。各参照の足跡は指定順に加わる。地形に重ねる足跡は、物理が登録するワールドの衝突形状（`BuildColliderWorldShape`）を XZ 平面に投影して覆う矩形である。
+
+**G12 の配置ファイル**は物理に渡す detached の配置をそのまま使える。`placement/rocks.colliders.json` の例では箱を置き、散布 `meadow` の種 `rock` の各個体には球を使う。`scatter_sources` は参照ごとの対応表で、配置が使う散布名を NVSCT または散布 spec JSON の相対パスに結び付ける。この例の `scatter/meadow.nvsct` はナビ spec のディレクトリから読む。配置に散布がなければ対応表を省略できる。
+
+```json
+{
+  "format": "norves.static-colliders.v1",
+  "colliders": [
+    { "shape": "box", "position": [5, 0, 3], "halfExtents": [1, 2, 1], "surface": "Rock" }
+  ],
+  "scatter": [
+    { "name": "meadow", "species": "rock", "shape": "sphere", "radius": 1, "centerHeight": 0.5 }
+  ]
+}
+```
+
+**ナビの静的な物の一覧**は `version: 0` で指定する。`placement/statics.json` の例を以下に示す。Entity 付きのコライダーの形状はゲームコードが設定し、シーンに保存されない。作者は所有者の Entity の世界変換を `position`・`rotation`・`scale` に、ColliderComponent の局所姿勢を `local_position`・`local_rotation` に書く。局所位置と局所回転は省略でき、既定は原点と単位回転、局所拡大は常に 1。detached の位置・回転・拡大は `StaticColliderDesc::WorldTransform` に対応し、局所姿勢のキーは指定できない。回転は四元数 `[x,y,z,w]` で、世界回転の既定は `[0,0,0,1]`、拡大の既定は `[1,1,1]`。一覧内の `scatter[].path` はこの一覧からの相対パスで、NVSCT または散布 spec に記録された衝突形状を使う。
 
 ```json
 {
   "version": 0,
   "colliders": [
-    { "owner": "entity", "shape": "box", "position": [5, 0, 3], "half_extents": [1, 2, 1] },
-    { "owner": "detached", "shape": "sphere", "position": [8, 1, 4], "radius": 1 },
-    { "owner": "entity", "shape": "capsule", "position": [2, 1, 9], "radius": 0.5, "half_height": 1.5 }
+    { "owner": "entity", "shape": "capsule", "position": [2, 1, 9], "scale": [1, 2, 1],
+      "local_position": [0, 0.5, 0], "local_rotation": [0, 0, 0.7071068, 0.7071068],
+      "radius": 0.5, "half_height": 1.5 },
+    { "owner": "detached", "shape": "sphere", "position": [8, 1, 4], "radius": 1 }
   ],
   "scatter": [{ "path": "rocks.nvsct" }]
 }
