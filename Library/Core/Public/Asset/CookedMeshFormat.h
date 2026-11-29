@@ -30,6 +30,8 @@ namespace NorvesLib::Core::Asset
 
         inline constexpr size_t HeaderSize = 256;
         inline constexpr size_t VertexRecordSize = 32;
+        inline constexpr size_t ExtraVertexRecordSize = 16;
+        static_assert(ExtraVertexRecordSize == Rendering::MeshVertexExtraSize);
         inline constexpr size_t SubmeshRecordSize = 64;
         inline constexpr size_t MaterialRecordSize = 64;
         inline constexpr size_t ClusterRecordSize = 128;
@@ -58,6 +60,8 @@ namespace NorvesLib::Core::Asset
         inline constexpr uint32_t RootPageId = 0;
         inline constexpr uint32_t InvalidPageId = 0xffffffffu;
         inline constexpr uint32_t PageFlagRoot = 1u;
+        // v1.1 のヘッダの Flags の bit1。全ページが拡張の頂点の節を持つ。
+        inline constexpr uint32_t HeaderFlagVertexExtra = 2u;
 
         // v1.1 のグループの BVH。ヘッダの Flags の bit0 が立つとき、グループの表の節の後ろに続く
         // （節の大きさ = グループの記録 × 件数 + GroupBVHHeaderSize + 節の記録 × 節の数）。
@@ -173,8 +177,8 @@ namespace NorvesLib::Core::Asset
             inline constexpr size_t PageHash = 40;
         } // namespace PageTableRecordOffset
 
-        // ページの先頭（64B）。続けてクラスタのレコード・頂点・クラスタのインデックス・フォールバックのインデックスが並ぶ。
-        // オフセットはページの先頭からのバイト数。
+        // ページの先頭（64B）。続けてクラスタのレコード・頂点・クラスタのインデックス・フォールバックのインデックス・
+        // （ヘッダの旗が立つとき）拡張の頂点が並ぶ。オフセットはページの先頭からのバイト数。
         namespace PageHeaderOffset
         {
             inline constexpr size_t ClusterCount = 0;
@@ -187,7 +191,8 @@ namespace NorvesLib::Core::Asset
             inline constexpr size_t FallbackIndexOffset = 28;
             inline constexpr size_t PageId = 32;
             inline constexpr size_t Flags = 36;
-            inline constexpr size_t Reserved0 = 40;
+            inline constexpr size_t ExtraVertexOffset = 40;
+            inline constexpr size_t Reserved0 = 44;
             inline constexpr size_t Reserved1 = 48;
             inline constexpr size_t Reserved2 = 56;
         } // namespace PageHeaderOffset
@@ -514,6 +519,9 @@ namespace NorvesLib::Core::Asset
         uint32_t LODLevelCount = 1;
         float FallbackError = 0.0f;
         Container::VariableArray<CookedMeshVertex> Vertices;
+        // 空か Vertices と同じ数。空でなければ v1.1 の全ページに拡張の頂点の節を書く。
+        // v1.0 の書き出しでは空でなければ失敗する。
+        Container::VariableArray<Rendering::MeshVertexExtra> VertexExtras;
         Container::VariableArray<CookedMeshCluster> Clusters;
         Container::VariableArray<CookedMeshClusterGroup> Groups;
         // クラスタのインデックス（Clusters の IndexOffset の順に連続して並べる）
@@ -525,7 +533,7 @@ namespace NorvesLib::Core::Asset
         Container::AnsiStringView ArmTexture;
     };
 
-    // v1 のバイト列を組み立てる。件数が 32bit に収まらないときは false。
+    // v1.0 のバイト列を組み立てる。件数が 32bit に収まらないか、拡張の頂点が空でなければ false。
     [[nodiscard]] bool SerializeCookedMeshV1(const CookedMeshV1WriteInput& input,
                                              Container::VariableArray<uint8_t>& outBytes);
 
@@ -534,6 +542,8 @@ namespace NorvesLib::Core::Asset
     {
         Container::VariableArray<CookedMeshCluster> Clusters;
         Container::VariableArray<CookedMeshVertex> Vertices;
+        // 空か Vertices と同じ数。ページが拡張の頂点の節を持つときだけ埋まる。
+        Container::VariableArray<Rendering::MeshVertexExtra> VertexExtras;
         // クラスタのインデックス（クラスタの頂点の範囲の先頭からの相対）
         Container::VariableArray<uint32_t> Indices;
         // フォールバックのインデックス（根のページだけ。ページの頂点への添字）。根のページは、フォールバックの三角形の
@@ -542,7 +552,7 @@ namespace NorvesLib::Core::Asset
     };
 
     // v1.1 のページのバイト列（ページの表の FileOffset・Size の範囲）を単独で読んで検査する。
-    // 他のページや表を見ずに、ページの中の範囲・インデックス・クラスタの記録だけで検査できる。
+    // 他のページや表を見ずに、ページの中の範囲・インデックス・クラスタの記録・拡張の頂点を検査できる。
     // lodLevelCount・groupCount は、ヘッダの値（クラスタの段・グループの番号の範囲の検査に使う）。
     // bIsRoot は、ページの表の根の印（ページの先頭の flags と一致する）。
     [[nodiscard]] CookedMeshParseStatus ParseCookedMeshPage(Container::Span<const uint8_t> pageBytes,
@@ -595,7 +605,7 @@ namespace NorvesLib::Core::Asset
         uint32_t GroupBVHLevelCount = 0;
     };
 
-    // v1.1（ページに詰めた v1）のバイト列を組み立てる。入力は SerializeCookedMeshV1 と同じ（クラスタは段ごとに
+    // v1.1（ページに詰めた v1）のバイト列を組み立てる。拡張の頂点を受け付ける（クラスタは段ごとに
     // グループのメンバが連続して並ぶ平らな表）で、ここで次を行う。
     //   - 根のページ（0 番から連続した常駐のページ）: 最も粗い段と、収まる限りの粗い段のクラスタ、フォールバックの段
     //     （専用の頂点つき。ページの上限を超えるときはクラスタを持たない根のページへ続ける）
