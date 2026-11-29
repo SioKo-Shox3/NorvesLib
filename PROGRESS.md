@@ -13740,3 +13740,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U12 control.labels を書き出し、読み戻せない tick があれば保存を失敗にする: 着地(直し 0 回)
 - U13 到達できるラベルの解析・control.labels・profile・tick の範囲・四元数の長さを検査する: 着地(直し 0 回)
 - U15 レビュー済みの U14 の差分を当て、全体のビルドを通す: 着地(直し 0 回)
+## G14-GR66-TIMELINE-CORE 差し戻しの直し(2026-11-29、run 20261129-195221)
+- Done: Bezier の x から t の解は、Newton の結果が x を挟まなければ解を挟む区間で二分法を続け、誤差を保証する(x1=x2=0・x=1e-12 で t≈1e-4)。四元数のキーは、キーの上・Step・区間の外でも正規化して返す。評価器はブレンドのフォーカスの設定とアクターの番号を同じショットから採り、位置と回転の座標系を分けて持ち、絞りだけのキーでも露出一式を更新する。JSON の診断は入力の配列の添字(捨てたトラックも数える)と入力の行番号(必須の欄の欠落は親のオブジェクトの行)を持つ。ラベルの到達は tick 0 からの順次の再生・jump・branch でたどって判定する。animation のクリップの end は任意(省くと clipStart・clipEnd・rate から導き、loop は duration まで)。control.labels を読み書きする。空でない post.profile は論理 ID として検査する。時刻・長さの全欄を ±2^53 の範囲で検査し、範囲外を含むタイムラインの保存は失敗にする。長さが 1 から外れた四元数は警告する。
+- 確かめ: タスクの verify のビルドの行(試験のターゲットを外した形)`cmake --build build --config Debug -- /m:1` が終了コード 0、エラー 0 件で `Game.exe` まで通った(Cinematic からの警告 0 件)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。verify の ctest の行は、試験を回さない決まりで回していない。
+- 人が見るときの見どころ: 画面に出る変更は無い(再生と適用先の結線は G14-GR66-PLAYER・G14-GR66-GAMEMODE・G14-GR66-TRACKS)。
+- Next: G14-GR66-PLAYER がこの評価器と `CollectEvents` を使う。
+- Notes: 既知の限界として、CatmullRom の節点の間隔はキーの値の距離(求心)で決まり、キーの時刻の間隔は接線に入らない(キーの値は時刻どおりに通る)。
