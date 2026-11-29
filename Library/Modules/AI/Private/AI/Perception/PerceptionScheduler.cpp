@@ -1,5 +1,6 @@
-﻿// 知覚者ごとに期限をずらし、先着順で各更新の組をステップ予算に割り当てる。
+﻿// 知覚者ごとに期限をずらし、番を交代しながら各更新の組をステップ予算に割り当てる。
 #include "AI/Perception/PerceptionScheduler.h"
+#include "Logging/LogMacros.h"
 
 #include <algorithm>
 #include <cmath>
@@ -25,6 +26,7 @@ namespace NorvesLib::Modules::AI::Perception
     {
         m_Budget.RaysPerStep = std::max(1u, budget.RaysPerStep);
         m_Budget.GrassSamplesPerStep = std::max(1u, budget.GrassSamplesPerStep);
+        m_Budget.PairsPerTurn = std::max(1u, budget.PairsPerTurn);
     }
 
     void PerceptionScheduler::SetUpdateHzRange(float minHz, float maxHz)
@@ -136,16 +138,29 @@ namespace NorvesLib::Modules::AI::Perception
             }
 
             const uint32_t begin = perceiver.NextPair;
-            while (perceiver.NextPair < perceiver.PairCount)
+            bool bEndStep = false;
+            while (perceiver.NextPair < perceiver.PairCount && perceiver.NextPair - begin < m_Budget.PairsPerTurn)
             {
                 const auto cost = source.GetPairCost(perceiver.Id, perceiver.NextPair);
-                // そのステップの最初の 1 組だけは、単独で予算を超えても配る。
-                if (bTookPair && (cost.Rays > remaining.RaysPerStep || cost.GrassSamples > remaining.GrassSamplesPerStep))
+                if (cost.Rays > remaining.RaysPerStep || cost.GrassSamples > remaining.GrassSamplesPerStep)
                 {
+                    // まだ何も配っていなければ、残りはステップ全体の予算に等しい。
+                    if (!bTookPair)
+                    {
+                        if (!perceiver.bWarnedOverBudget)
+                        {
+                            NORVES_LOG_WARNING("AI", "知覚者 %llu の組 %u は予算を超えるため単独で評価します（費用／予算：レイ %u／%u、草の標本 %u／%u）",
+                                static_cast<unsigned long long>(perceiver.Id), perceiver.NextPair,
+                                cost.Rays, m_Budget.RaysPerStep, cost.GrassSamples, m_Budget.GrassSamplesPerStep);
+                            perceiver.bWarnedOverBudget = true;
+                        }
+                        ++perceiver.NextPair;
+                    }
+                    bEndStep = true;
                     break;
                 }
-                remaining.RaysPerStep -= std::min(remaining.RaysPerStep, cost.Rays);
-                remaining.GrassSamplesPerStep -= std::min(remaining.GrassSamplesPerStep, cost.GrassSamples);
+                remaining.RaysPerStep -= cost.Rays;
+                remaining.GrassSamplesPerStep -= cost.GrassSamples;
                 ++perceiver.NextPair;
                 bTookPair = true;
             }
@@ -160,24 +175,30 @@ namespace NorvesLib::Modules::AI::Perception
             item.PairEnd = perceiver.NextPair;
             item.bBeginsUpdate = begin == 0;
             item.bCompletesUpdate = perceiver.NextPair == perceiver.PairCount;
-            if (!item.bCompletesUpdate)
+            ++m_QueueHead;
+            if (item.bCompletesUpdate)
+            {
+                const double elapsed = perceiver.bHasCompleted ? perceiver.ElapsedSeconds : perceiver.PeriodSeconds;
+                item.UpdateDeltaSeconds = static_cast<float>(std::min<double>(elapsed, std::numeric_limits<float>::max()));
+                perceiver.ElapsedSeconds = 0.0;
+                perceiver.bHasCompleted = true;
+                perceiver.State = EUpdateState::Idle;
+            }
+            else
+            {
+                m_Queue.push_back(perceiver.Id);
+            }
+
+            // 同じステップで何度も積み直す場合も、取り出し済みの件数が残り以上なら詰める。
+            if (m_QueueHead >= m_Queue.size() - m_QueueHead)
+            {
+                m_Queue.erase(m_Queue.begin(), m_Queue.begin() + m_QueueHead);
+                m_QueueHead = 0;
+            }
+            if (bEndStep)
             {
                 break;
             }
-
-            const double elapsed = perceiver.bHasCompleted ? perceiver.ElapsedSeconds : perceiver.PeriodSeconds;
-            item.UpdateDeltaSeconds = static_cast<float>(std::min<double>(elapsed, std::numeric_limits<float>::max()));
-            perceiver.ElapsedSeconds = 0.0;
-            perceiver.bHasCompleted = true;
-            perceiver.State = EUpdateState::Idle;
-            ++m_QueueHead;
-        }
-
-        // 取り出し済みの件数が残り以上になったときにまとめて詰める。
-        if (m_QueueHead > 0 && m_QueueHead >= m_Queue.size() - m_QueueHead)
-        {
-            m_Queue.erase(m_Queue.begin(), m_Queue.begin() + m_QueueHead);
-            m_QueueHead = 0;
         }
     }
 }

@@ -8,8 +8,9 @@ namespace NorvesLib::Modules::AI::Perception
 {
     struct PerceptionBudget
     {
-        uint32_t RaysPerStep = 64;           // 固定ステップごとのレイの予算
-        uint32_t GrassSamplesPerStep = 4096; // 固定ステップごとの草の標本の予算
+        uint32_t RaysPerStep = 64;           // 1 ステップで配れるレイの本数
+        uint32_t GrassSamplesPerStep = 4096; // 1 ステップで配れる草の標本数
+        uint32_t PairsPerTurn = 8;           // 知覚者の 1 回の番で配れる組数
     };
 
     struct PerceptionWorkCost
@@ -41,6 +42,9 @@ namespace NorvesLib::Modules::AI::Perception
     };
 
     /// GameThread 専用。同じステップで期限を迎えた知覚者は番号順で末尾に並ぶ。
+    /// 先頭から順に番を与え、組を配っても未完なら評価位置を保って末尾へ戻す。
+    /// 次の組が残り予算に収まらなければ、そのステップを終える。何も配れなかった番は先頭に残す。
+    /// 例外として、ステップ全体の予算を超える組が最初の 1 組なら、その組だけを配る。
     class PerceptionScheduler
     {
     public:
@@ -79,6 +83,7 @@ namespace NorvesLib::Modules::AI::Perception
             uint32_t NextPair = 0;
             EUpdateState State = EUpdateState::Idle;
             bool bHasCompleted = false;
+            bool bWarnedOverBudget = false;
         };
 
         using PerceiverArray = Core::Container::VariableArray<Perceiver>;
