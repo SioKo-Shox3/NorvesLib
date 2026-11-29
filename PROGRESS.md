@@ -13551,4 +13551,3 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/runs/20261129-110145/verify-rerun.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit 0、`error` の行 0、`ScentGameplay.cpp` など匂いの 5 本をコンパイルして Game.exe まで生成）。
 - 人が見るときの見どころ: DogMovementSmoke（ランチャーには載らない）で、犬を追うカメラの前ボケ・後ボケ。ほかのシーンは FocusDistance=0 で見た目は変わらない。
 - Next: ランナーの評価者の反証（危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
-
