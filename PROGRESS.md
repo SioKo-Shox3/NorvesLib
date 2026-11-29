@@ -13976,3 +13976,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 空中で壁の上端の縁をかすめると、縁の丸みの法線(歩けない向き)も壁として数え、前へ向かう引き継ぎの速度を消す。2 枚の壁の間が 90° より狭い角では、2 周の後も一方の壁へ向かう成分が少し残ることがある。
 - Next: なし(この項目は完了)。
 - U1 NVCOL v0 の形式ヘッダと読み書き(SerializeCookedCollision・ParseCookedCollision): 着地(直し 0 回)
+- U2 当てはめの API と点の集合・箱・球・カプセル・骨ごとのカプセル: 着地(直し 1 回)
