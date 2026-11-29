@@ -415,6 +415,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/RayTracingShadowPass.cpp
     Private/Rendering/ToneMappingPass.cpp
     Private/Rendering/VignettePass.cpp
+    Private/Rendering/LetterboxPass.cpp
+    Private/Rendering/LetterboxPassGpuTypes.h
     Private/Rendering/BloomPass.cpp
     Private/Rendering/SSAOPass.cpp
     Private/Rendering/FXAAPass.cpp
@@ -930,6 +932,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/RayTracingShadowPass.h
     Public/Rendering/ToneMappingPass.h
     Public/Rendering/VignettePass.h
+    Public/Rendering/LetterboxPass.h
     Public/Rendering/BloomPass.h
     Public/Rendering/SSAOPass.h
     Public/Rendering/FXAAPass.h
