@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include <Windows.h>
 #include <xaudio2.h>
@@ -26,8 +27,9 @@ namespace NorvesLib::Modules::Audio::Private
         public:
             XAudio2VoiceCallback(XAudio2Backend& owner,
                                  VoiceHandle handle,
-                                 AudioBackendEventMailbox& mailbox)
-                : m_Owner(owner), m_Handle(handle), m_Mailbox(mailbox)
+                                 AudioBackendEventMailbox& mailbox,
+                                 bool bStreaming)
+                : m_Owner(owner), m_Handle(handle), m_Mailbox(mailbox), m_bStreaming(bStreaming)
             {
             }
 
@@ -43,6 +45,7 @@ namespace NorvesLib::Modules::Audio::Private
             XAudio2Backend& m_Owner;
             VoiceHandle m_Handle;
             AudioBackendEventMailbox& m_Mailbox;
+            bool m_bStreaming;
         };
 
         constexpr uint32_t kBusChannelCount = 2;
@@ -67,6 +70,10 @@ namespace NorvesLib::Modules::Audio::Private
             float ReverbLeftGain = 1.0f;
             float ReverbRightGain = 1.0f;
             Core::Container::TUniquePtr<XAudio2VoiceCallback> Callback;
+            bool bStreaming = false;
+            Core::Container::VariableArray<uint8_t> ChunkSlots;
+            uint32_t ChunkSlotBytes = 0;
+            uint32_t NextChunkSlot = 0;
         };
 
         class XAudio2Backend final : public IAudioBackend
@@ -243,7 +250,12 @@ namespace NorvesLib::Modules::Audio::Private
                     return AudioResult::BackendFailure;
                 }
 
-                auto callback = Core::Container::MakeUnique<XAudio2VoiceCallback>(*this, handle, mailbox);
+                auto callback = Core::Container::MakeUnique<XAudio2VoiceCallback>(*this, handle, mailbox, desc.bStreaming);
+                if (desc.bStreaming)
+                {
+                    record.ChunkSlotBytes = kAudioStreamChunkFrames * format.BlockAlignment;
+                    record.ChunkSlots.resize(kAudioStreamQueueDepth * record.ChunkSlotBytes);
+                }
                 WAVEFORMATEX waveFormat{};
                 waveFormat.wFormatTag = WAVE_FORMAT_PCM;
                 waveFormat.nChannels = format.ChannelCount;
@@ -265,8 +277,10 @@ namespace NorvesLib::Modules::Audio::Private
                 if (FAILED(m_Engine->CreateSourceVoice(&voice, &waveFormat, XAUDIO2_VOICE_USEFILTER, desc.MaxFrequencyRatio,
                                                        callback.get(), destination != nullptr ? &sends : nullptr)))
                 {
+                    record = {};
                     return AudioResult::BackendFailure;
                 }
+                record.bStreaming = desc.bStreaming;
                 record.BusDestination = destination;
                 record.OutputBus = outputBus;
                 record.ReverbSendGain = hasReverbSend ? desc.ReverbSendGain : 0.0f;
@@ -291,7 +305,7 @@ namespace NorvesLib::Modules::Audio::Private
                                     const AudioBufferDesc& bufferDesc) override
             {
                 XAudio2VoiceRecord* record = Resolve(handle);
-                if (record == nullptr || pcmBytes.empty() || pcmBytes.size() > XAUDIO2_MAX_BUFFER_BYTES)
+                if (record == nullptr || record->bStreaming || pcmBytes.empty() || pcmBytes.size() > XAUDIO2_MAX_BUFFER_BYTES)
                 {
                     return AudioResult::BackendFailure;
                 }
@@ -338,6 +352,50 @@ namespace NorvesLib::Modules::Audio::Private
                 return SUCCEEDED(record->Voice->SubmitSourceBuffer(&buffer))
                     ? AudioResult::Success
                     : AudioResult::BackendFailure;
+            }
+
+            AudioResult SubmitVoiceChunk(VoiceHandle handle, Core::Container::Span<const uint8_t> pcmBytes,
+                                         bool bEndOfStream) override
+            {
+                XAudio2VoiceRecord* record = Resolve(handle);
+                if (record == nullptr || !record->bStreaming || pcmBytes.empty() || pcmBytes.size() > record->ChunkSlotBytes ||
+                    pcmBytes.size() % (record->InputChannelCount * sizeof(int16_t)) != 0)
+                {
+                    return AudioResult::BackendFailure;
+                }
+                XAUDIO2_VOICE_STATE state{};
+                record->Voice->GetState(&state, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+                if (state.BuffersQueued >= kAudioStreamQueueDepth)
+                {
+                    return AudioResult::BackendFailure;
+                }
+                // 再生中もキューに含まれ、提出順に消費される。空きがあれば次の環状スロットはもう参照されていない。
+                uint8_t* slot = record->ChunkSlots.data() + record->NextChunkSlot * record->ChunkSlotBytes;
+                std::memcpy(slot, pcmBytes.data(), pcmBytes.size());
+                XAUDIO2_BUFFER buffer{};
+                buffer.Flags = bEndOfStream ? XAUDIO2_END_OF_STREAM : 0;
+                buffer.AudioBytes = static_cast<UINT32>(pcmBytes.size());
+                buffer.pAudioData = slot;
+                if (FAILED(record->Voice->SubmitSourceBuffer(&buffer)))
+                {
+                    return AudioResult::BackendFailure;
+                }
+                record->NextChunkSlot = (record->NextChunkSlot + 1) % kAudioStreamQueueDepth;
+                return AudioResult::Success;
+            }
+
+            AudioResult GetVoiceQueuedBufferCount(VoiceHandle handle, uint32_t& outCount) override
+            {
+                const XAudio2VoiceRecord* record = Resolve(handle);
+                if (record == nullptr)
+                {
+                    outCount = 0;
+                    return AudioResult::BackendFailure;
+                }
+                XAUDIO2_VOICE_STATE state{};
+                record->Voice->GetState(&state, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+                outCount = state.BuffersQueued;
+                return AudioResult::Success;
             }
 
             AudioResult SetVoiceVolume(VoiceHandle handle, float volume) override
@@ -658,7 +716,10 @@ namespace NorvesLib::Modules::Audio::Private
 
         void XAudio2VoiceCallback::OnBufferEnd(void*)
         {
-            m_Owner.Emit(m_Mailbox, m_Handle, AudioBackendEventKind::Drained);
+            if (!m_bStreaming)
+            {
+                m_Owner.Emit(m_Mailbox, m_Handle, AudioBackendEventKind::Drained);
+            }
         }
 
         void XAudio2VoiceCallback::OnVoiceError(void*, HRESULT)
