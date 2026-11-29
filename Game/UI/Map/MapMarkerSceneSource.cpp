@@ -1,9 +1,11 @@
 ﻿// ワールドの配置階層を辿り、寝床と見どころを地図のマーカーに変換する。
 #include "MapMarkerSceneSource.h"
 
+#include "Container/Set.h"
 #include "Gameplay/Level/LevelMarkerComponent.h"
 #include "Gameplay/Level/PoiMarkerComponent.h"
 #include "Gameplay/Level/RestPointComponent.h"
+#include "Logging/LogMacros.h"
 #include "Object/Entity.h"
 #include "Object/ObjectCast.h"
 #include "Object/World.h"
@@ -38,6 +40,14 @@ namespace Game::UI::Map
             return true;
         }
 
+        void AppendOrdinal(Container::String& id, size_t ordinal)
+        {
+            char digits[std::numeric_limits<size_t>::digits10 + 1];
+            const auto number = std::to_chars(digits, digits + sizeof(digits), ordinal);
+            id += '#';
+            id.append(digits, number.ptr - digits);
+        }
+
         Container::String MakeMarkerId(const char* type, const Container::String& id,
                                        const Container::String& key, size_t& emptyIdCount)
         {
@@ -53,17 +63,15 @@ namespace Game::UI::Map
             Container::String result(type);
             if (++emptyIdCount > 1)
             {
-                char digits[std::numeric_limits<size_t>::digits10 + 1];
-                const auto number = std::to_chars(digits, digits + sizeof(digits), emptyIdCount);
-                result += '#';
-                result.append(digits, number.ptr - digits);
+                AppendOrdinal(result, emptyIdCount);
             }
             result += '@';
             result += key;
             return result;
         }
 
-        void CollectEntity(const Entity& entity, Container::VariableArray<MapMarkerDesc>& out)
+        void CollectEntity(const Entity& entity, Container::VariableArray<MapMarkerDesc>& out,
+                           Container::VariableArray<Container::String>& keys)
         {
             if (entity.IsPendingDestroy())
             {
@@ -90,6 +98,7 @@ namespace Game::UI::Map
                             continue;
                         }
                         auto& marker = out.emplace_back();
+                        keys.push_back(key);
                         marker.Id = std::move(id);
                         marker.Category = MapMarkerCategory::Bed;
                         marker.LabelKey = *rest->getNameKey();
@@ -107,6 +116,7 @@ namespace Game::UI::Map
                             continue;
                         }
                         auto& marker = out.emplace_back();
+                        keys.push_back(key);
                         marker.Id = std::move(id);
                         marker.Category = IsDestination(*poi->getCategory())
                             ? MapMarkerCategory::Destination : MapMarkerCategory::Landmark;
@@ -121,7 +131,7 @@ namespace Game::UI::Map
 
             for (const Entity* child : entity.GetChildEntities())
             {
-                CollectEntity(*child, out);
+                CollectEntity(*child, out, keys);
             }
         }
     }
@@ -143,11 +153,53 @@ namespace Game::UI::Map
 
     void MapMarkerSceneSource::CollectMarkers(Container::VariableArray<MapMarkerDesc>& out) const
     {
-        if (m_World)
+        if (!m_World)
         {
-            for (const Entity* root : m_World->GetRootEntities())
+            return;
+        }
+
+        const size_t first = out.size();
+        Container::VariableArray<Container::String> keys;
+        for (const Entity* root : m_World->GetRootEntities())
+        {
+            CollectEntity(*root, out, keys);
+        }
+
+        // 後から現れる元の ID も予約し、重複した配置の代替 ID に使わせない。
+        Container::Set<Container::String> originalIds;
+        for (size_t i = first; i < out.size(); ++i)
+        {
+            originalIds.insert(out[i].Id);
+        }
+        Container::Set<Container::String> assignedIds;
+        for (size_t i = first; i < out.size(); ++i)
+        {
+            auto& id = out[i].Id;
+            if (assignedIds.insert(id).second)
             {
-                CollectEntity(*root, out);
+                continue;
+            }
+
+            const auto& key = keys[i - first];
+            for (size_t ordinal = key.empty() ? 2 : 1; ; ++ordinal)
+            {
+                Container::String candidate = id;
+                if (ordinal > 1)
+                {
+                    AppendOrdinal(candidate, ordinal);
+                }
+                if (!key.empty())
+                {
+                    candidate += '@';
+                    candidate += key;
+                }
+                if (!originalIds.contains(candidate) && assignedIds.insert(candidate).second)
+                {
+                    NORVES_LOG_WARNING("MapMarker", "マーカー ID %s が重複しています。Key「%s」の配置を %s として出します",
+                                       id.c_str(), key.c_str(), candidate.c_str());
+                    id = std::move(candidate);
+                    break;
+                }
             }
         }
     }
