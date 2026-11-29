@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Container/Span.h"
+#include "Container/VariableArray.h"
 #include "UI/UiInputTypes.h"
 
 namespace NorvesLib::Core::UI
@@ -54,5 +55,31 @@ namespace NorvesLib::Core::UI
         Container::Span<const UiFocusable> GetCompletedFocusables() const;
         void EndFrame();
         void Reset();
+
+    private:
+        struct ValueStepEntry
+        {
+            UiWidgetId Id;
+            int32_t Steps;
+        };
+
+        Container::VariableArray<UiFocusable> m_Current;
+        Container::VariableArray<UiFocusable> m_Completed;
+        Container::VariableArray<UiRect> m_HitClips;
+        Container::VariableArray<UiWidgetId> m_Activated;
+        Container::VariableArray<ValueStepEntry> m_ValueSteps;
+        uint32_t m_Scope = 0;
+        uint32_t m_InputScopeFloor = 0;
+        float m_PointerX = 0.0f;
+        float m_PointerY = 0.0f;
+        float m_Scroll = 0.0f;
+        UiWidgetId m_PressedId = kInvalidUiWidgetId;
+        UiWidgetId m_Hovered = kInvalidUiWidgetId;
+        UiWidgetId m_Focus = kInvalidUiWidgetId;
+        bool m_bPointerDown = false;
+        bool m_bFocusFromPointer = false;
+#ifdef _DEBUG
+        bool m_bWarnedDuplicate = false;
+#endif
     };
 } // namespace NorvesLib::Core::UI

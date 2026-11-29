@@ -13598,3 +13598,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 新しい UI の入力・画面・部品のヘッダの宣言と CMake の列挙: 着地(直し 0 回)
 - U2 フォーカスの移動(方向のコーン・明示のリンク・並びの順・当たり判定): 着地(直し 0 回)
 - U3 画面と画面の積み・ポーズの集約・ホストへの通知: 着地(直し 0 回)
+- U4 部品の操作の状態と Button・Slider・Toggle・ScrollList: 着地(直し 0 回)
