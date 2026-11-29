@@ -1,8 +1,9 @@
-﻿// 入力装置の切り替えを購読し、割当に対応するグリフと UTF-8 のラベルを更新する。
+﻿// 入力装置と割当の変更を購読し、割当に対応するグリフと UTF-8 のラベルを更新する。
 #include "Component/InputPromptComponent.h"
 #include "Component/TextComponent.h"
 #include "Input/InputBindingNames.h"
 #include "Input/InputSystem.h"
+#include "Object/World.h"
 #include "Text/StringTable.h"
 
 namespace NorvesLib::Core::Component
@@ -30,10 +31,9 @@ namespace NorvesLib::Core::Component
     {
         // 破棄の途中でほかのコンポーネントや World に触れないよう、表示を更新せずに参照を解放する。
         UnsubscribeInput();
-        m_Resolver = nullptr;
-        m_Glyphs = nullptr;
         m_StringTable = nullptr;
-        m_Label.reset();
+        m_LabelEntity = {};
+        m_LabelComponentId = 0;
         m_CurrentGlyph = {};
         BoardComponent::Finalize();
     }
@@ -45,19 +45,26 @@ namespace NorvesLib::Core::Component
             m_Input->OnActiveDeviceKindChanged().Remove(this, &InputPromptComponent::OnActiveDeviceKindChanged);
             m_Input = nullptr;
         }
+        if (m_Resolver)
+        {
+            m_Resolver->OnBindingsChanged().Remove(this, &InputPromptComponent::OnBindingsChanged);
+            m_Resolver = nullptr;
+        }
     }
 
-    void InputPromptComponent::BindInput(Input::InputSystem* input, const Input::InputGlyphResolver* resolver,
-                                         const Input::InputGlyphSet* glyphs)
+    void InputPromptComponent::BindInput(Input::InputSystem* input, Input::InputGlyphResolver* resolver)
     {
         UnsubscribeInput();
         m_Input = input;
         m_Resolver = input ? resolver : nullptr;
-        m_Glyphs = input ? glyphs : nullptr;
         if (m_Input)
         {
             m_Input->OnActiveDeviceKindChanged().Add(this, &InputPromptComponent::OnActiveDeviceKindChanged);
             m_DeviceKind = m_Input->GetActiveDeviceKind();
+        }
+        if (m_Resolver)
+        {
+            m_Resolver->OnBindingsChanged().Add(this, &InputPromptComponent::OnBindingsChanged);
         }
         RefreshPrompt();
     }
@@ -68,6 +75,11 @@ namespace NorvesLib::Core::Component
         RefreshPrompt();
     }
 
+    void InputPromptComponent::OnBindingsChanged()
+    {
+        RefreshPrompt();
+    }
+
     void InputPromptComponent::SetAction(Identity context, Identity action)
     {
         m_Context = context;
@@ -75,10 +87,31 @@ namespace NorvesLib::Core::Component
         RefreshPrompt();
     }
 
-    void InputPromptComponent::SetLabelComponent(const Container::TSharedPtr<TextComponent>& label)
+    void InputPromptComponent::SetLabelComponent(TextComponent* label)
     {
-        m_Label = label;
+        const auto* owner = label ? label->GetOwner() : nullptr;
+        m_LabelEntity = owner ? owner->GetEntityHandle() : EntityHandle{};
+        m_LabelComponentId = owner ? label->GetComponentId() : 0;
         RefreshPrompt();
+    }
+
+    TextComponent* InputPromptComponent::FindLabelComponent() const
+    {
+        const auto* owner = GetOwner();
+        const auto* world = owner ? owner->GetWorld() : nullptr;
+        const auto* entity = world ? world->ResolveEntityHandle(m_LabelEntity) : nullptr;
+        if (entity)
+        {
+            for (auto* inner : entity->GetInners())
+            {
+                auto* label = CastTo<TextComponent>(inner);
+                if (label && label->GetComponentId() == m_LabelComponentId)
+                {
+                    return label;
+                }
+            }
+        }
+        return nullptr;
     }
 
     void InputPromptComponent::SetStringTable(const StringTable* table)
@@ -112,18 +145,19 @@ namespace NorvesLib::Core::Component
                 return translation;
             }
         }
-        return m_Glyphs ? Container::StringView(m_Glyphs->GetUnassignedLabel()) : Container::StringView{};
+        const auto* glyphs = m_Resolver ? m_Resolver->GetGlyphSet() : nullptr;
+        return glyphs ? Container::StringView(glyphs->GetUnassignedLabel()) : Container::StringView{};
     }
 
     void InputPromptComponent::RefreshPrompt()
     {
         const bool hadGlyph = m_CurrentGlyph.Glyph != nullptr;
-        m_CurrentGlyph = m_Resolver && m_Glyphs ? m_Resolver->Resolve(m_Context, m_Action, m_DeviceKind)
-                                               : Input::InputGlyphRef{};
+        m_CurrentGlyph = m_Resolver ? m_Resolver->Resolve(m_Context, m_Action, m_DeviceKind) : Input::InputGlyphRef{};
         const auto* glyph = m_CurrentGlyph.Glyph;
         if (glyph)
         {
-            const auto texture = m_Glyphs->GetTexture();
+            const auto* glyphs = m_Resolver->GetGlyphSet();
+            const auto texture = glyphs->GetTexture();
             if (texture != GetTextureHandle())
             {
                 SetTextureHandle(texture);
@@ -134,15 +168,15 @@ namespace NorvesLib::Core::Component
             }
             if (GetSizePx() == Math::Vector2(0.0f, 0.0f))
             {
-                SetSizePx(Math::Vector2(static_cast<float>(m_Glyphs->GetCellWidth()),
-                                        static_cast<float>(m_Glyphs->GetCellHeight())));
+                SetSizePx(Math::Vector2(static_cast<float>(glyphs->GetCellWidth()),
+                                        static_cast<float>(glyphs->GetCellHeight())));
             }
         }
         if (hadGlyph != (glyph != nullptr))
         {
             MarkRenderStateDirty();
         }
-        if (const auto label = m_Label.lock())
+        if (auto* label = FindLabelComponent())
         {
             const auto text = GetLabelText();
             if (text != Container::StringView(label->GetText()))

@@ -1,6 +1,7 @@
 ﻿// アクションの現在の割当から、指定した入力装置のグリフを引く。
 #pragma once
 
+#include "Delegate/MulticastDelegate.h"
 #include "Input/ActiveDeviceKind.h"
 #include "Input/InputBindingSet.h"
 #include "Resource/InputGlyphSet.h"
@@ -25,8 +26,18 @@ namespace NorvesLib::Core::Input
         InputGlyphResolver() = default;
         InputGlyphResolver(const InputBindingSet& bindings, const InputGlyphSet& glyphs);
 
+        InputGlyphResolver(const InputGlyphResolver&) = delete;
+        InputGlyphResolver& operator=(const InputGlyphResolver&) = delete;
+        InputGlyphResolver(InputGlyphResolver&&) = delete;
+        InputGlyphResolver& operator=(InputGlyphResolver&&) = delete;
+
         /// 割当とグリフ表を借用する。どちらも参照中は生存していること。
         void Bind(const InputBindingSet* bindings, const InputGlyphSet* glyphs);
+        const InputGlyphSet* GetGlyphSet() const { return m_Glyphs; }
+        /// 割当かグリフ表が変わったときに通知する。GameThread 専用。
+        MulticastDelegate<>& OnBindingsChanged() { return m_OnBindingsChanged; }
+        /// 割当の持ち主が変更を確定した後に GameThread で呼ぶ。
+        void NotifyBindingsChanged() const;
         /// 呼び出し時点の割当順で、指定した装置に合う最初の入力源を使う。
         InputGlyphRef Resolve(Identity context, Identity action, EInputDeviceKind device) const;
 
@@ -37,6 +48,7 @@ namespace NorvesLib::Core::Input
         static bool BuildGlyphId(const InputPhysicalSource& source, Container::AnsiString& outId);
 
     private:
+        MulticastDelegate<> m_OnBindingsChanged;
         const InputBindingSet* m_Bindings = nullptr;
         const InputGlyphSet* m_Glyphs = nullptr;
     };

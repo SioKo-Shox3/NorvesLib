@@ -13877,3 +13877,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G15-GR121-GLYPHS-PROMPT): 人が見るときの見どころはカーソル: ポーズのメニュー（MenuContext）を開いてパッドを操作するとカーソルが消え、マウスを 2px より大きく動かすと戻る。別の窓へ切り替えると OS の通常のカーソルになる。グリフの絵は `Assets/UI/InputGlyphs/input_glyphs.png` を開いて見る。撮影・計測の確かめは回さない決まり。
 - Next: G15-GR121-INLINE-PROMPT（文中の `{icon:Action}` と HUD の操作のプロンプト）。
 - U7 カーソルの方針の優先順を直す(非アクティブと入力の抑止を先に、メニューは装置だけで決める): 着地(直し 0 回)
+- U8 プロンプトのラベルを Entity のハンドルと ComponentId で持ち、割当の変更の通知で表示を更新する: 着地(直し 0 回)

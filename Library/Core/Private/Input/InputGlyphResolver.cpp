@@ -13,11 +13,17 @@ namespace NorvesLib::Core::Input
     {
         m_Bindings = bindings;
         m_Glyphs = glyphs;
+        NotifyBindingsChanged();
+    }
+
+    void InputGlyphResolver::NotifyBindingsChanged() const
+    {
+        m_OnBindingsChanged.Broadcast();
     }
 
     InputGlyphRef InputGlyphResolver::Resolve(Identity context, Identity action, EInputDeviceKind device) const
     {
-        if (!m_Bindings || !m_Glyphs || !m_Glyphs->HasTable())
+        if (!m_Bindings)
         {
             return {};
         }
@@ -37,7 +43,7 @@ namespace NorvesLib::Core::Input
             result.bAssigned = true;
             result.Source = binding.Source;
             result.LabelKey = Identity{};
-            if (BuildGlyphId(result.Source, result.GlyphId))
+            if (BuildGlyphId(result.Source, result.GlyphId) && m_Glyphs && m_Glyphs->HasTable())
             {
                 const auto* glyph = m_Glyphs->FindGlyph(result.GlyphId);
                 if (glyph && glyph->Family == GetGlyphFamily(result.Source.Kind))

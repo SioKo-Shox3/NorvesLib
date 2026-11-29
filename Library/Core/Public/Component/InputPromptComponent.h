@@ -3,6 +3,7 @@
 
 #include "Component/BoardComponent.h"
 #include "Input/InputGlyphResolver.h"
+#include "Object/EntityHandle.h"
 
 namespace NorvesLib::Core
 {
@@ -25,15 +26,16 @@ namespace NorvesLib::Core::Component
         ~InputPromptComponent() override;
         void Finalize() override;
 
-        /// GameThread 専用。入力、解決器、その解決器が使うグリフ表を借りる。
-        /// それぞれこのコンポーネントより長く生存させる。input に nullptr を渡すと購読を外す。
-        void BindInput(Input::InputSystem* input, const Input::InputGlyphResolver* resolver,
-                       const Input::InputGlyphSet* glyphs);
+        /// GameThread 専用。入力と解決器はこのコンポーネントより長く生存させる。
+        /// 割当の変更は解決器の通知で自動的に反映する。input に nullptr を渡すと購読を外す。
+        void BindInput(Input::InputSystem* input, Input::InputGlyphResolver* resolver);
         void SetAction(Identity context, Identity action);
-        void SetLabelComponent(const Container::TSharedPtr<TextComponent>& label);
+        /// 同じ World の Entity が所有するラベルを指定する。World::CreateComponent の戻り値をそのまま渡せる。
+        /// 所有権は Entity に残り、先に破棄されたラベルには書き込まない。nullptr で外す。
+        void SetLabelComponent(TextComponent* label);
         /// 未割当の訳を引く文字列表を借りる。使用中は生存させること。
         void SetStringTable(const StringTable* table);
-        /// 割当やグリフ表、表示言語を変更した後に現在の表示を更新する。
+        /// グリフ表の中身や表示言語を変えた後に呼ぶ。
         void RefreshPrompt();
 
         Input::EInputDeviceKind GetDeviceKind() const { return m_DeviceKind; }
@@ -45,13 +47,15 @@ namespace NorvesLib::Core::Component
     private:
         void UnsubscribeInput();
         void OnActiveDeviceKindChanged(Input::EInputDeviceKind kind);
+        void OnBindingsChanged();
+        TextComponent* FindLabelComponent() const;
         Container::StringView GetLabelText() const;
 
         Input::InputSystem* m_Input = nullptr;
-        const Input::InputGlyphResolver* m_Resolver = nullptr;
-        const Input::InputGlyphSet* m_Glyphs = nullptr;
+        Input::InputGlyphResolver* m_Resolver = nullptr;
         const StringTable* m_StringTable = nullptr;
-        Container::TWeakPtr<TextComponent> m_Label;
+        EntityHandle m_LabelEntity;
+        uint64_t m_LabelComponentId = 0;
         Identity m_Context;
         Identity m_Action;
         Input::EInputDeviceKind m_DeviceKind = Input::EInputDeviceKind::KeyboardMouse;
