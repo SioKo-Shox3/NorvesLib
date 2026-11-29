@@ -13678,3 +13678,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 帯のパスとシェーダーを実装する: 着地(直し 0 回)
 - U3 AI モジュールが嗅いでいる間だけ帯のデータを詰めて渡す: 着地(直し 0 回)
 - U7 撮影の比較のスクリプトと受け入れの文書を足す: 着地(直し 0 回)
+- U4 四足の嗅ぐ操作から表示の要求を出す: 着地(直し 0 回)
