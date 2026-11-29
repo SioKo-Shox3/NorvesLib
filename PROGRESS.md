@@ -13880,3 +13880,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠(反復 6): `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・`error C`/`error LNK` 0 件で `Game.exe` までリンク(`.harness/runs/20261130-005210/iter6-G16-GR75-EVENTS-build.txt`)。
 - U10 衝突の結線の購読を Bind ごとの状態にし、解除済みの通知を結線に届けない: 着地(直し 0 回)
 - U11 未登録の音のイベントの警告済みの名前を、定義を適用し直しても保つ: 着地(直し 0 回)
+- U12 音の出来事の振幅を倍精度で計算し、float の有限の範囲に収める: 着地(直し 0 回)
