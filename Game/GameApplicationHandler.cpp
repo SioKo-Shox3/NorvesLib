@@ -25,12 +25,14 @@
 #include "Debug/CapturedFramePng.h"
 #include "Core/Public/Rendering/ToneMappingPass.h"
 #include "Core/Public/Resource/SkinnedMeshResource.h"
+#include "GameModes/AISmoke/AINavSmokeMode.h"
 #if NORVES_BUILD_DEVELOPMENT
 #include "Core/Public/Rendering/GpuParticle/GpuParticleFrame.h"
 #include "GameModes/AssetPreview/AssetPreviewMode.h"
 #endif
 #include "Gameplay/Camera/FollowCameraComponent.h"
 #include "Gameplay/Locomotion/QuadrupedLocomotionComponent.h"
+#include "Gameplay/Scent/ScentGameplay.h"
 #include "Gameplay/Physics/GamePhysicsLayers.h"
 #include "Input/GameHapticsSettings.h"
 #include "Input/GameInputActions.h"
@@ -81,6 +83,8 @@
 #include "Audio/AudioGameModeOwner.h"
 #include "Audio/IAudioModule.h"
 #endif
+#include "Cinematic/CameraDirector.h"
+#include "Cinematic/ICinematicModule.h"
 
 // モジュールシステム第2段 B-i: --imgui ゲートで ImGui モジュールを登録する。
 // 別 static lib(NorvesModule_ImGui)の自由関数を明示参照し、Core 在駐の ModuleRegistry
@@ -1155,6 +1159,7 @@ namespace Game
         m_bHasTextureAssetRuntimeConfig = false;
         m_bAnimationDebugRequested = false;
         m_bPoseModifiersOffRequested = false;
+        m_bAINavSmoke = false;
         m_SaveDirectoryOverride = {};
         m_StartupSceneId = {};
         s_LoadScenePaths.clear();
@@ -1810,6 +1815,16 @@ namespace Game
                 continue;
             }
 
+            if (args[i] == TEXT("--ai-nav-smoke"))
+            {
+                if (m_bAINavSmoke)
+                {
+                    LOG_ERROR("--ai-nav-smoke が重複しています");
+                    return false;
+                }
+                m_bAINavSmoke = true;
+                continue;
+            }
             String saveDirectoryOverride;
             if (TryStripPrefix(args[i], TEXT("--save-dir="), saveDirectoryOverride))
             {
@@ -3604,6 +3619,16 @@ namespace Game
         }
 #endif
 
+        if (NorvesLib::Modules::Cinematic::RegisterCinematicModule(
+                NorvesLib::Core::Module::GetModuleRegistry()) == nullptr)
+        {
+            LOG_WARNING("CINEMATIC_MODULE register=failed");
+        }
+        else
+        {
+            LOG_INFO("CINEMATIC_MODULE register=ok");
+        }
+
         // 第2段 B-i: --imgui 不変条件ゲート。値を取らない bare フラグの厳密一致を走査し、
         // NORVES_ENABLE_IMGUI ビルドで指定された場合のみ ImGui モジュールを登録する。
         // フラグ無し or OFF ビルドでは一切登録せず、overlay seam は完全 no-op を保つ。
@@ -4042,6 +4067,7 @@ namespace Game
             // Game の Component の毎フレームの処理を World の順序付きの系へ登録する（シーンが作る前に済ませる）
             Game::Gameplay::FollowCameraComponent::RegisterTick(engine->GetWorld());
             Game::Gameplay::QuadrupedLocomotionComponent::RegisterTick(engine->GetWorld());
+            Game::Gameplay::Scent::RegisterScentTicks(engine->GetWorld());
 
             NorvesLib::Core::Container::String hapticsError;
             if (!Game::Input::InitializeGameHaptics(engine->GetHapticsService(), hapticsError))
@@ -4879,6 +4905,12 @@ namespace Game
     void GameApplicationHandler::OnUpdate(float deltaTime)
     {
         m_CameraLateUpdateSlot->Reset();
+        // ゲームの更新前に主カメラを控え、外部からの書き込みを検知する。
+        if (auto* engine = NorvesLib::Core::Engine::GEngine)
+        {
+            if (auto* cinematic = NorvesLib::Modules::Cinematic::FindCinematicModule(NorvesLib::Core::Module::GetModuleRegistry()))
+                cinematic->GetCameraDirector().BeginFrame(engine->GetRenderWorld());
+        }
         UpdateAudioSmoke();
         // シーンの更新（カメラ・入力・ライト）はGameMode（Rendering3DTest）へ移動した。
         // ApplicationHandlerはアプリ全体の責務（boot/コマンドライン/テクスチャ設定/
@@ -5003,6 +5035,16 @@ namespace Game
     void GameApplicationHandler::OnLateUpdate(float deltaTime)
     {
         m_CameraLateUpdateSlot->Dispatch(deltaTime);
+
+        // 後段のカメラが提出したゲームカメラと演出のショットから、最終カメラをここで一度だけ確定する。
+        auto* engine = NorvesLib::Core::Engine::GEngine;
+        if (!engine) return;
+        if (auto* cinematic = NorvesLib::Modules::Cinematic::FindCinematicModule(NorvesLib::Core::Module::GetModuleRegistry()))
+        {
+            auto& director = cinematic->GetCameraDirector();
+            director.SetFocusContext({&engine->GetWorld(), &engine->GetSceneQuery()});
+            director.Commit(engine->GetTimeSystem().GetFrameTimes().Unscaled, engine->GetRenderWorld());
+        }
     }
 
     void GameApplicationHandler::OnPreRender()
@@ -5320,6 +5362,20 @@ namespace Game
 
     bool GameApplicationHandler::ResolveStartupScene()
     {
+        if (m_bAINavSmoke)
+        {
+            if (!m_StartupSceneId.empty() || !m_StartupSceneView.empty())
+            {
+                LOG_ERROR("--scene・--scene-view は %s と併用できません", option);
+                return false;
+            }
+            if (m_SceneCycle.IsEnabled())
+            {
+                LOG_ERROR("--scene-cycle-smoke は %s と併用できません", option);
+                return false;
+            }
+            return true;
+        }
         if (m_SceneCycle.IsEnabled() && (!m_StartupSceneId.empty() || !m_StartupSceneView.empty()))
         {
             LOG_ERROR("--scene・--scene-view は --scene-cycle-smoke と併用できません");
@@ -5590,6 +5646,9 @@ namespace Game
         const bool bSkyOccluderDemo = s_bSkyOccluderDemo;
         const TSharedPtr<M9WorldAcceptanceConfig> m9WorldAcceptance = m_M9WorldAcceptance;
         const Container::TWeakPtr<CameraLateUpdateSlot> lateCameraSlot = m_CameraLateUpdateSlot;
+        registerMode(AINavSmoke, [](const GameModeParams&) -> Container::TUniquePtr<IGameMode> {
+            return MakeUnique<AINavSmokeMode>();
+        });
         registerMode(
             Rendering3DTest,
             [this, bUseCookedModel, bPhysicsSmoke, bSkyOccluderDemo, m9WorldAcceptance,
@@ -5951,6 +6010,10 @@ namespace Game
         // 起動するモード: AI の確認用の場面は専用の引数、ランチャーから始めるときはランチャー、それ以外は --scene のシーンの GameMode。
         const Scenes::SceneDescriptor *startupScene = Scenes::FindScene(m_StartupSceneId.c_str());
         NorvesLib::Core::GameMode::GameModeId startMode = Rendering3DTest;
+        if (m_bAINavSmoke)
+        {
+            startMode = AINavSmoke;
+        }
         else if (m_SceneCycle.IsEnabled())
         {
             // 周回の検査は、ランチャーから始める（シーンへは検査が RequestChange で入る）
@@ -5968,6 +6031,10 @@ namespace Game
         stateMachine->Start(startMode, params);
         m_pGameModeStateMachine = stateMachine.get();
 
+        if (m_bAINavSmoke)
+        {
+            LOG_INFO("AI のナビゲーション場面を開始します");
+        }
         else if (m_SceneCycle.IsEnabled())
         {
             LOG_INFO_F("シーンの周回の検査を開始します（周回数 %u）", m_SceneCycle.GetCycleCount());

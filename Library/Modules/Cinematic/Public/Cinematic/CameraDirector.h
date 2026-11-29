@@ -1,0 +1,112 @@
+﻿// ゲームカメラと演出ショットから描画用のカメラを確定する。
+#pragma once
+
+#include "Cinematic/CinematicTypes.h"
+#include "Cinematic/FocusController.h"
+#include "Cinematic/HandheldNoise.h"
+#include "Container/VariableArray.h"
+#include "Debug/DebugConfig.h"
+#include "Rendering/SceneProxy.h"
+
+namespace NorvesLib::Core::Rendering
+{
+    class RenderWorld;
+}
+
+namespace NorvesLib::Modules::Cinematic
+{
+    struct CameraShotState
+    {
+        /// 姿勢、レンズ、露出、レターボックスとフェードを含むショットの基準カメラ。
+        Core::Rendering::CameraProxy Camera;
+        /// 有効なら揺れを適用した位置と向きからピントを求める。
+        bool bDriveFocus = false;
+        FocusSettings Focus;
+        HandheldSettings Handheld;
+    };
+
+    /// GameThread 専用。最後に押されたショットを評価し、フレームのカメラを確定する。
+    /// ゲームカメラをそのまま出力するときも、CutSerial だけは入力とのビット一致の例外で、Director の通し番号を書く。
+    /// Cut()、時間 0 の PushShot / ReleaseShot によるショットの切り替え、取り込んだ入力の CutSerial が前回と異なる場合に、それぞれ 1 増える。
+    /// 描画側が見るのは前フレームからの変化だけなので、出力の番号は入力の値と一致しなくてもよい。
+    class CameraDirector
+    {
+    public:
+        /// フレームの先頭でゲームの更新より前に一度呼ぶ。開発ビルドでは主カメラの書き込み回数を控え、
+        /// 値にかかわらず外からの書き込みを検知し、競合したフレームごとに 1 回警告する。Release では何もしない。
+        void BeginFrame(Core::Rendering::RenderWorld& renderWorld);
+        /// このフレームに使うゲームカメラを渡す。複数回呼んだ場合は最後の値を使う。
+        void SubmitGameCamera(const Core::Rendering::CameraProxy& proxy);
+        /// GameMode の Enter で確定前に主カメラが必要なときに使う。ゲームカメラを提出し、
+        /// ショットもブレンドもなければ Director の書き込みとして描画側へすぐ渡す。
+        /// CutSerial には Commit と同じ Director の通し番号を使い、同じ入力で二度増やさない。
+        void SubmitGameCameraImmediate(const Core::Rendering::CameraProxy& proxy, Core::Rendering::RenderWorld& renderWorld);
+        ShotHandle PushShot(const CameraShotState& state, const BlendSpec& blendIn);
+        /// ショットの時刻とピントの履歴を保ったまま設定を差し替える。
+        bool UpdateShot(ShotHandle handle, const CameraShotState& state);
+        bool ReleaseShot(ShotHandle handle, const BlendSpec& blendOut);
+        /// Director の初出力にゲームカメラの入力があれば、最初の入力の CutSerial にそれまでの Cut() とショットのカットの回数を足して始める。
+        /// 例えば初回に 7 を提出し、同じフレームで Cut() を 1 回呼んで Commit すると 8 を出力する。
+        void Cut();
+        void SetFocusContext(const FocusContext& context) { m_FocusContext = context; }
+
+        /// フレームの最後に一度呼ぶ。入力も遷移もないフレームでは描画側のカメラを保つ。
+        /// 同じフレームに SubmitGameCamera を複数回呼んだ場合は最後の提出だけを取り込み、上書きされた提出は数えない。
+        /// SubmitGameCameraImmediate で即時に書いた入力はその時点で取り込み、同じ入力を Commit で二度数えない。
+        /// ゲームカメラの提出前にショットだけで初出力するときは、0 にそれまでの Cut() とショットのカットの回数を足して始める。
+        /// 後から来た最初の入力は通し番号を変えず、その CutSerial を以後の入力の変化を見る基準にする。
+        void Commit(float unscaledDeltaSeconds, Core::Rendering::RenderWorld& renderWorld);
+        void Reset();
+
+        [[nodiscard]] bool HasOutput() const { return m_bHasOutput; }
+        [[nodiscard]] const Core::Rendering::CameraProxy& GetLastOutput() const { return m_LastOutput; }
+        [[nodiscard]] bool IsBlending() const { return !m_Transition.Spec.IsCut(); }
+        [[nodiscard]] size_t GetShotCount() const { return m_Shots.size(); }
+
+    private:
+        struct Shot
+        {
+            ShotHandle Handle;
+            CameraShotState State;
+            FocusController Focus;
+            double TimeSeconds = 0.0;
+        };
+
+        struct Transition
+        {
+            Core::Rendering::CameraProxy From;
+            BlendSpec Spec;
+            double ElapsedSeconds = 0.0;
+            bool bWaitingForGameCamera = false;
+            bool bFromGameCamera = false;
+        };
+
+        void ConsumeInputCutSerial(uint32_t input);
+        void BeginTransition(const BlendSpec& spec, bool bFromPassThrough = false);
+        Core::Rendering::CameraProxy EvaluateShot(Shot& shot, float dt);
+
+        Core::Rendering::CameraProxy m_GameCamera;
+        bool m_bGameCameraSubmitted = false;
+        bool m_bHasGameCamera = false;
+        Core::Container::VariableArray<Shot> m_Shots;
+        uint32_t m_NextShotId = 1;
+        Transition m_Transition;
+        Core::Rendering::CameraProxy m_LastOutput;
+        bool m_bHasOutput = false;
+        uint32_t m_CutSerial = 0;
+        uint32_t m_PendingCutCount = 0;
+        uint32_t m_LastInputCutSerial = 0;
+        bool m_bInputCutSerialKnown = false;
+        bool m_bCutSerialInitialized = false;
+        FocusContext m_FocusContext;
+
+#if NORVES_BUILD_DEVELOPMENT
+        void CheckExternalWrite(const Core::Rendering::RenderWorld& renderWorld, const char* order);
+        void RememberWriteCount(const Core::Rendering::RenderWorld& renderWorld);
+        uint64_t m_ExpectedWriteCount = 0;
+        bool m_bExpectedValid = false;
+        bool m_bWrotePreviousCommit = false;
+        bool m_bWarnedExternalWrite = false;
+#endif
+    };
+}
