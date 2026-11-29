@@ -13287,3 +13287,19 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: 前の走行（run 20261127-200644）の再検証が `exit=1` で落ちたのは、コンパイルやリンクの失敗ではなく、ビルドの途中での打ち切りだった。出力の標準出力は Game のソースのコンパイルの途中（`FreeCameraRig.cpp`）で切れていて、`error` の行もリンクの行も無い。走行の状態の止めた理由は `LOOP_STOP` の now（反復の切れ目で止めた）。U14 の確かめの後にコードの変更は無い（`PROGRESS.md`・`TASKS.md` だけ）ので、コードは直さず、verify のビルドだけをこの作業ツリーで取り直して完了に戻した。
 - 試験: 試験は作らない決まりで、足していない。ctest は回していない。
 - Next: ランナーの評価者の反証（危険地帯）。G14-GR62-SCENES-CHECK。
+
+## G13-GR23-SCENT-MODEL 匂いの痕跡のデータと照会・嗅ぐ操作の状態・マーカーからの痕跡（2026-11-29、run 20261129-060451・反復 1）
+
+- U1 Curves.h に centripetal Catmull-Rom と弦の誤差で密にする関数を足す: 着地(直し 0 回)
+- U2 匂いの痕跡のデータとサービス（照会・窓・強度の勾配・吸着し直し）を作る: 着地(直し 0 回)
+- U4 嗅ぐ操作の状態 ScentSniffState を作る: 着地(直し 0 回)
+- U5 AI モジュールに痕跡のサービスを持たせる: 着地(直し 0 回)
+- U3 制御点と NavPath から痕跡を作る 2 系統の組み立てを作る: 着地(直し 0 回)
+- U7 匂いを手掛かりに Nav の経路から痕跡を作る要求を作る: 着地(直し 0 回)
+- U6 シーンの匂いの痕跡のマーカーを痕跡へ変換して登録する Game の接着: 着地(直し 1 回)
+- U8 四足の嗅ぐ操作（入力・状態・嗅ぎ音・鼻の視線）を作り四足へ付ける: 着地(直し 0 回)
+- U9 AI モジュールの文書に匂いの痕跡を足し、Game のビルドで仕上げを確かめる: 着地(直し 0 回)
+- 証拠: 最後の単位の `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0・エラー 0（`Game.exe` まで生成）。
+- 試験: 試験は作らず回していない（人の決まり）。done-when (5) の `ScentTrailModelTest`・`ScentSniffStateTest`・`CurvesTest` のケースと `Test/Modules/Physics/CMakeLists.txt` の構成の時の検査は作っていない。気象に依らないことは、`AI/Scent/` のどのファイルも気象のヘッダ（`Environment/`・`Rendering/Wind.h`・`AI/Ports/IWindSource.h`）を include せず、気象の値を引数に取らない形で満たす。
+- 入力と音: `DefaultInputBindings.json` には既に Gameplay の `Sniff`（E・ゲームパッド y）があったので変えていない。音のバンクには嗅ぎ音の素材が無いので足していない（`Foley.SniffStart`・`Foley.SniffEnd` を名前で鳴らし、無ければ鳴らさない）。
+- Next: ランナーの評価者の反証（Public API・Object の寿命に触れる）。帯の描画は G13-GR23-SCENT-PASS。
