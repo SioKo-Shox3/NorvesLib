@@ -16,6 +16,15 @@ namespace NorvesLib::Modules::Cinematic
     inline constexpr int64_t TimelineTicksPerSecond = 48000;
     inline constexpr int64_t TimelineFormatVersion = 1;
 
+    /// JSON の数は double で読むため、絶対値が 2^53 を超える tick は正確な往復を保証できない。
+    inline constexpr TimelineTick TimelineMaxAbsTick = TimelineTick{1} << 53;
+
+    /// 読み込み・検査・書き出しで共通の tick 範囲を使う。両端を含む。
+    [[nodiscard]] constexpr bool IsTimelineTickInRange(TimelineTick tick)
+    {
+        return -TimelineMaxAbsTick <= tick && tick <= TimelineMaxAbsTick;
+    }
+
     [[nodiscard]] constexpr double TimelineTicksToSeconds(TimelineTick tick)
     {
         return static_cast<double>(tick) / TimelineTicksPerSecond;
@@ -169,6 +178,7 @@ namespace NorvesLib::Modules::Cinematic
     };
 
     /// タイムライン上の配置は [Start, End]（tick）、クリップ内の時刻は秒。
+    /// JSON の end は任意で、省くと DeriveTimelineAnimationClipEnd で導く。
     /// ClipEndSeconds が 0 の場合は終端を定めず、ループも終端への丸めも行わない。
     /// 重みは Start から BlendIn の間に直線で立ち上がり、End までの BlendOut の間に直線で下がる。
     struct TimelineAnimationClip
@@ -183,6 +193,12 @@ namespace NorvesLib::Modules::Cinematic
         TimelineTick BlendOut = 0;
         bool bLoop = false;
     };
+
+    /// 非ループで開始秒・終了秒・速度が有限、終了秒が開始秒より後、速度が正なら、
+    /// 秒数の差を速度で割って TimelineSecondsToTicks で丸め、Start に足す。和の上限は INT64_MAX。
+    /// 上の条件を満たさなければ Start と timelineDuration の大きい方を使う。
+    /// 非ループで開始 tick と開始秒が 0、終了秒と速度が 1 なら終端は 48000。
+    [[nodiscard]] TimelineTick DeriveTimelineAnimationClipEnd(const TimelineAnimationClip& clip, TimelineTick timelineDuration);
 
     struct TimelineAnimationTrack
     {
@@ -266,6 +282,8 @@ namespace NorvesLib::Modules::Cinematic
 
     /// Branch は状態キー Key の値を Targets と照合してラベルへ飛ぶ。
     /// 一致しなければ DefaultLabel へ飛び、空ならそのまま進む。Jump は Label へ飛ぶ。
+    /// 全 control トラックの op を tick、トラックの並び、トラック内の op の並びの順に実行する。
+    /// ラベルへ飛んだら、その tick 以上の最初の op から再開する。同じ tick の op も実行する。
     struct TimelineControlOp
     {
         TimelineTick Tick = 0;
@@ -276,9 +294,17 @@ namespace NorvesLib::Modules::Cinematic
         Container::String Label;
     };
 
+    struct TimelineLabel
+    {
+        Container::String Name;
+        TimelineTick Tick = 0;
+    };
+
     struct TimelineControlTrack
     {
         Container::VariableArray<TimelineControlOp> Ops;
+        /// このトラックに置くラベル。名前はルートの labels と全 control トラックの labels を合わせて一意。
+        Container::VariableArray<TimelineLabel> Labels;
     };
 
     enum class TimelineLifecycleAction : uint8_t { Spawn, Despawn };
@@ -293,12 +319,6 @@ namespace NorvesLib::Modules::Cinematic
     struct TimelineLifecycleTrack
     {
         Container::VariableArray<TimelineLifecycleKey> Keys;
-    };
-
-    struct TimelineLabel
-    {
-        Container::String Name;
-        TimelineTick Tick = 0;
     };
 
     /// Kind に対応する欄だけを使う。Name は tick と組にして乱数の種をハッシュするほか、
@@ -333,7 +353,10 @@ namespace NorvesLib::Modules::Cinematic
 
         /// 論理名に一致するアクターの添字。見つからなければ -1。
         [[nodiscard]] int32_t FindActorIndex(const Container::String& name) const;
-        /// 名前に一致するラベルの添字。見つからなければ -1。
+        /// ルートの labels だけを探し、名前に一致するラベルの添字を返す。見つからなければ -1。
         [[nodiscard]] int32_t FindLabelIndex(const Container::String& name) const;
+        /// ルート、続いて Tracks の並び順に各 control の labels を探し、最初に一致した tick を outTick に返す。
+        /// 見つからなければ outTick を変更せず false を返す。
+        [[nodiscard]] bool TryFindLabelTick(const Container::String& name, TimelineTick& outTick) const;
     };
 }
