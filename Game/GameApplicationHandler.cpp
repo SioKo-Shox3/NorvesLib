@@ -2,6 +2,7 @@
 #include "Core/Public/Animation/AnimationClipResource.h"
 #include "Core/Public/Animation/SkeletalAssetResource.h"
 #include "Core/Public/Animation/SkeletonResource.h"
+#include "Core/Public/Asset/AssetFileReader.h"
 #include "Core/Public/Asset/AssetSystem.h"
 #include "Core/Public/Asset/CookedAudioFormat.h"
 #include "Core/Public/Asset/CookedSkeletalFormat.h"
@@ -86,6 +87,7 @@
 #include "Cinematic/CameraDirector.h"
 #include "Cinematic/ICinematicModule.h"
 #include "Cinematic/PostProcessLayers.h"
+#include "Cinematic/PostProcessLocationGameMode.h"
 #include "Cinematic/PostProcessWeatherMap.h"
 
 // モジュールシステム第2段 B-i: --imgui ゲートで ImGui モジュールを登録する。
@@ -172,6 +174,7 @@ namespace Game
         uint32_t s_Rendering3DTestInstancedMeshCount = 0;
         bool s_bRendering3DTestLayerCompositeSmoke = false;
         bool s_bRendering3DTestPhysicsSmoke = false;
+        bool s_bPostProcessProfileArgument = false;
         bool s_bSkyOcclusion = false;
 #if NORVES_BUILD_DEVELOPMENT
         float s_SunShadowAutoDisableLux = -1.0f;
@@ -1244,6 +1247,7 @@ namespace Game
         s_Rendering3DTestInstancedMeshCount = 0;
         s_bRendering3DTestLayerCompositeSmoke = false;
         s_bRendering3DTestPhysicsSmoke = false;
+        s_bPostProcessProfileArgument = false;
         s_bSkyOcclusion = false;
 #if NORVES_BUILD_DEVELOPMENT
         s_SunShadowAutoDisableLux = -1.0f;
@@ -3653,6 +3657,7 @@ namespace Game
                     LOG_ERROR("--postprocess-profile のプロファイル %s を読み込めません", name.c_str());
                     return false;
                 }
+                s_bPostProcessProfileArgument = true;
                 LOG_INFO("POSTPROCESS_PROFILE base=%s", name.c_str());
             }
 #endif
@@ -5667,7 +5672,12 @@ namespace Game
         using namespace Game::GameModes;
 
         auto stateMachine = MakeUnique<GameModeStateMachine>();
-        const auto registerMode = [&stateMachine](GameModeId id, GameModeRegistry::Creator creator)
+        namespace Cinematic = NorvesLib::Modules::Cinematic;
+        Cinematic::PostProcessLocationTable locations;
+        auto* cinematic = Cinematic::FindCinematicModule(Module::GetModuleRegistry());
+        Cinematic::LoadPostProcessLocationTable(cinematic ? cinematic->GetPostProcessLayers().GetAssetRoot()
+                                                         : Asset::AssetFileReader::GetCompiledDefaultAssetRoot(), locations);
+        const auto registerMode = [&stateMachine, &locations](GameModeId id, GameModeRegistry::Creator creator)
         {
             if (HasEnvironmentArguments())
             {
@@ -5680,6 +5690,12 @@ namespace Game
 #if defined(NORVES_GAME_AUDIO)
             creator = NorvesLib::Modules::Audio::WrapGameModeCreatorWithAudioOwner(id, std::move(creator));
 #endif
+            // 場所の基盤はモードに入るときに置き、離れるときに外す。
+            // 撮影用の起動引数で基盤を指定したときはモードを包まない。
+            if (!s_bPostProcessProfileArgument)
+            {
+                creator = Cinematic::WrapGameModeCreatorWithPostProcessLocation(id, std::move(creator), locations);
+            }
             stateMachine->Registry().Register(id, std::move(creator));
         };
         const bool bUseCookedModel = m_bRendering3DTestUseCookedModel;
