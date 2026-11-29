@@ -13708,3 +13708,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G16-GR75-AMBIENCE): 採った判断: `SnapTo` の標本を保つ間に `SetEnvironmentSample` を呼ぶと、その値が目標になる（供給元より優先）。`bus` が変わる再読込では前の音を 0.5 秒でフェード停止して新しいバスで鳴らし直すので、その 0.5 秒は新旧が重なる。
 - 人が聴くときの見どころ: 既定の ambience.json と実の入力がまだ無いので、今はゲームの音は変わらない。G16-GR75-AMBIENCE-CHECK で、`SnapTo` で天気を跳ばしたときに雨の 2 層が途中で痩せずに移るか、屋内のゾーンで天気を切り替えても響きと屋内度が跳ばないか、`ambient` のバスを下げると環境音の層がすべて下がるかを聴く。
 - Next: なし（この項目は完了）。
+- U14 SnapTo の標本の専用の保持と group の無音の閾値の検査に合わせて環境音の文書を直す: 着地(直し 0 回)
