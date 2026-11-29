@@ -10,6 +10,7 @@ namespace Game::Input
     {
         NorvesLib::Core::Input::EInputDeviceKind LastDevice = NorvesLib::Core::Input::EInputDeviceKind::KeyboardMouse;
         bool bWindowActive = true;
+        bool bInputSuppressed = false;
         bool bMenuContext = false;
         NorvesLib::ECursorMode ContextMode = NorvesLib::ECursorMode::Normal;
     };
@@ -20,9 +21,11 @@ namespace Game::Input
      * | 条件 | 返すモード |
      * |------|------------|
      * | 窓が非アクティブ | Normal |
+     * | 入力の抑止中（リバインドの捕捉・デバッグオーバーレイ） | Normal |
+     * | メニューの文脈で、最後の装置がゲームパッド | Hidden |
+     * | メニューの文脈で、最後の装置がキーボード・マウス | Normal |
      * | 最後の装置がゲームパッドで、文脈の要求が Locked | Locked |
      * | 最後の装置がゲームパッド | Hidden |
-     * | 最後の装置がキーボード・マウスで、メニューの文脈 | Normal |
      * | その他 | 文脈の要求どおり |
      */
     NorvesLib::ECursorMode EvaluateCursorMode(const CursorPolicyInput &input);
