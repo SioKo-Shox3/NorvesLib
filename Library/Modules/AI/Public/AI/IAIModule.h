@@ -2,6 +2,7 @@
 
 #include "AI/Navigation/INavigationService.h"
 #include "AI/Navigation/NavObstacleSettings.h"
+#include "AI/Scent/ScentTrailService.h"
 #include "Module/IModule.h"
 #include "Module/ModuleRegistry.h"
 
@@ -16,6 +17,10 @@ namespace NorvesLib::Modules::AI
         /// モジュールが所有するサービスを GameThread で借りる。
         virtual INavigationService& GetNavigation() = 0;
         virtual const INavigationService& GetNavigation() const = 0;
+
+        /// モジュールが所有する匂いの痕跡のサービスを GameThread で借りる。
+        virtual ScentTrailService& GetScentTrails() = 0;
+        virtual const ScentTrailService& GetScentTrails() const = 0;
 
         /// 動的障害物の押印条件を変更する。不正な設定、または所有スレッド以外からの変更は false を返す。
         virtual bool SetNavObstacleSettings(const NavObstacleSettings& settings) = 0;
