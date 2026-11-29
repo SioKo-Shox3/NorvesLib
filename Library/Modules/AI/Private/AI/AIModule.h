@@ -45,7 +45,9 @@ namespace NorvesLib::Modules::AI
         void SubmitScentDisplay(uint64_t requesterId, const ScentDisplayRequest& request) override;
         void ClearScentDisplay(uint64_t requesterId) override;
         bool GetActiveScentDisplay(Core::Rendering::ScentTrailRenderData& outData) const override;
+#if NORVES_BUILD_DEVELOPMENT
         uint64_t GetScentTrailRecordedDraws() const override;
+#endif
         bool SetNavObstacleSettings(const NavObstacleSettings& settings) override;
         NavObstacleSettings GetNavObstacleSettings() const override;
         void SetNavDebugDrawEnabled(bool bEnabled) override;
@@ -75,8 +77,10 @@ namespace NorvesLib::Modules::AI
         NavigationService m_Navigation;
         ScentTrailService m_ScentTrails;
         ScentTrailDisplay m_ScentDisplay;
+#if NORVES_BUILD_DEVELOPMENT
         const Core::Container::TSharedPtr<Core::Rendering::ScentTrailDrawFeedback> m_ScentDrawFeedback =
             Core::Container::MakeShared<Core::Rendering::ScentTrailDrawFeedback>();
+#endif
         bool m_bScentExtensionRegistered = false;
         NavObstacleSystem m_Obstacles;
         NavObstacleSettings m_ObstacleSettings;

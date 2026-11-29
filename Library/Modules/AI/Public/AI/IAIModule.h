@@ -5,6 +5,7 @@
 #include "AI/Ports/INavTerrainSource.h"
 #include "AI/Scent/ScentDisplayRequest.h"
 #include "AI/Scent/ScentTrailService.h"
+#include "Debug/DebugConfig.h"
 #include "Module/IModule.h"
 #include "Module/ModuleRegistry.h"
 #include "Rendering/ScentTrailRenderData.h"
@@ -37,9 +38,11 @@ namespace NorvesLib::Modules::AI
         /// GameThread 専用。直近の LateTick で表示を有効にした帯を返す。無効なら false を返す。
         virtual bool GetActiveScentDisplay(Core::Rendering::ScentTrailRenderData& outData) const = 0;
 
-        /// GameThread 専用。匂いの帯のパスが全画面描画を積んだ通算回数を返す。
+#if NORVES_BUILD_DEVELOPMENT
+        /// 開発構成だけで使う GameThread 専用の関数。匂いの帯のパスが全画面描画を積んだ通算回数を返す。
         /// 回数は単調に増え、描画拡張を登録できなかった場合は 0 になる。
         virtual uint64_t GetScentTrailRecordedDraws() const = 0;
+#endif
 
         /// 動的障害物の押印条件を変更する。不正な設定、または所有スレッド以外からの変更は false を返す。
         virtual bool SetNavObstacleSettings(const NavObstacleSettings& settings) = 0;

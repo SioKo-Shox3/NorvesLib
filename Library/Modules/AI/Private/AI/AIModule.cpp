@@ -55,7 +55,11 @@ namespace NorvesLib::Modules::AI
 
     void AIModule::RegisterRenderExtensions(Core::Rendering::RenderExtensionRegistry& registry)
     {
+#if NORVES_BUILD_DEVELOPMENT
         m_bScentExtensionRegistered = Core::Rendering::RegisterScentTrailExtension(registry, &m_ScentDrawFeedback);
+#else
+        m_bScentExtensionRegistered = Core::Rendering::RegisterScentTrailExtension(registry);
+#endif
         if (m_bScentExtensionRegistered)
         {
             registry.SetEnabled(Core::Rendering::kScentTrailExtensionName, false);
@@ -115,10 +119,12 @@ namespace NorvesLib::Modules::AI
         return IsOwnerThread() && m_ScentDisplay.Get(outData);
     }
 
+#if NORVES_BUILD_DEVELOPMENT
     uint64_t AIModule::GetScentTrailRecordedDraws() const
     {
         return IsOwnerThread() && m_ScentDrawFeedback ? m_ScentDrawFeedback->RecordedDraws.Load() : 0;
     }
+#endif
 
     bool AIModule::SetNavObstacleSettings(const NavObstacleSettings& settings)
     {

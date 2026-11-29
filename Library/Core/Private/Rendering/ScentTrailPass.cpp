@@ -77,10 +77,14 @@ namespace NorvesLib::Core::Rendering
         }
     }
 
+#if NORVES_BUILD_DEVELOPMENT
     ScentTrailPass::ScentTrailPass(Container::TSharedPtr<ScentTrailDrawFeedback> feedback)
         : m_Feedback(std::move(feedback))
     {
     }
+#else
+    ScentTrailPass::ScentTrailPass() = default;
+#endif
 
     ScentTrailPass::~ScentTrailPass()
     {
@@ -318,26 +322,40 @@ namespace NorvesLib::Core::Rendering
         set->Update();
         context.EnqueueFullscreenPass(m_RenderPass, framebuffer, context.GetActiveLocalViewport(),
                                       context.GetActiveLocalScissor(), m_Pipeline, set);
+#if NORVES_BUILD_DEVELOPMENT
         if (m_Feedback)
         {
-            m_Feedback->LastRecordedFrameNumber.Store(context.ExtensionFrame.FrameNumber);
             m_Feedback->RecordedDraws.FetchAdd(1);
         }
+#endif
     }
 
     Container::TUniquePtr<IViewPass> CreateScentTrailPass(void* context)
     {
+#if NORVES_BUILD_DEVELOPMENT
         const auto* feedback = static_cast<const Container::TSharedPtr<ScentTrailDrawFeedback>*>(context);
         return Container::MakeUnique<ScentTrailPass>(feedback ? *feedback : nullptr);
+#else
+        (void)context;
+        return Container::MakeUnique<ScentTrailPass>();
+#endif
     }
 
+#if NORVES_BUILD_DEVELOPMENT
     bool RegisterScentTrailExtension(RenderExtensionRegistry& registry,
                                      const Container::TSharedPtr<ScentTrailDrawFeedback>* feedback)
+#else
+    bool RegisterScentTrailExtension(RenderExtensionRegistry& registry)
+#endif
     {
         RenderExtensionDesc desc;
         desc.Name = kScentTrailExtensionName;
         desc.Stage = RenderExtensionStage::PostTonemap;
         desc.Order = 0;
+#if NORVES_BUILD_DEVELOPMENT
         return registry.Register(desc, {CreateScentTrailPass, const_cast<Container::TSharedPtr<ScentTrailDrawFeedback>*>(feedback)});
+#else
+        return registry.Register(desc, {CreateScentTrailPass, nullptr});
+#endif
     }
 } // 名前空間 NorvesLib::Core::Rendering
