@@ -4,8 +4,13 @@
 #include "UI/UiAtlas.h"
 #include "UI/UiDrawList.h"
 #include "UI/UiFade.h"
+#include "UI/UiFocusNavigator.h"
 #include "UI/UiHudChannel.h"
+#include "UI/UiInputController.h"
+#include "UI/UiInteraction.h"
 #include "UI/UiScaleModel.h"
+#include "UI/UiScreen.h"
+#include "UI/UiScreenStack.h"
 #include "UI/UiTextStyles.h"
 #include "UI/UiWidgets.h"
 
@@ -25,6 +30,8 @@ namespace NorvesLib::Core::UI
     /// GameThread 専用。Engine::Engine が値として所有し、シングルトンにはしない。
     /// ポーズ中も実時間で更新し、PreUpdate の OnUpdate で積んだ板を同じフレームで Canvas に渡す。
     /// PostUpdate のモジュールの Tick で積んだ板は次のフレームで渡す。
+    /// Tick は前フレームの部品に入力を反映し、画面の積みを更新して下から順に OnTick を呼ぶ。
+    /// AppendBoardProxies で今フレームの部品登録を確定し、次の入力に使う。
     class UiSystem
     {
     public:
@@ -34,6 +41,11 @@ namespace NorvesLib::Core::UI
         /// 描画資源の登録先が生きている間に呼ぶ。
         void Shutdown(Rendering::TextureResources& textures);
         bool IsInitialized() const { return m_bInitialized; }
+
+        /// GameThread 専用。Engine の構築時に入力ルーターとポーズ状態を借用する。
+        void AttachServices(Input::InputRouter& router, Engine::SimulationPauseState& pauseState);
+        /// GameThread 専用。Engine の破棄時に借用先が生きている間に結線を外す。複数回呼べる。
+        void DetachServices();
 
         /// 画面の倍率を更新し、上限を掛けない実時間でフェードと HUD を進める。初期化前にも呼べる。
         /// 実行時の倍率変更では文字の atlas を焼き直さず、Label が起動時との倍率の比で拡縮する。
@@ -47,16 +59,40 @@ namespace NorvesLib::Core::UI
         UiTextStyles& GetTextStyles() { return m_TextStyles; }
         UiFade& GetFade() { return m_Fade; }
         UiHudChannels& GetHudChannels() { return m_HudChannels; }
+        /// GameThread 専用。画面の切り替えを要求するときに画面の積みを借りる。
+        UiScreenStack& GetScreenStack() { return m_Screens; }
+        /// GameThread 専用。現在の画面を調べるときに画面の積みを借りる。
+        const UiScreenStack& GetScreenStack() const { return m_Screens; }
+        /// GameThread 専用。HUD や画面の更新で部品を登録するときに操作状態を借りる。
+        UiInteraction& GetInteraction() { return m_Interaction; }
+        /// GameThread 専用。部品の更新でフォーカスや押下状態を調べるときに借りる。
+        const UiInteraction& GetInteraction() const { return m_Interaction; }
+        /// GameThread 専用。入力の割り当てやリピート設定を変更するときに借りる。
+        UiInputController& GetInputController() { return m_InputController; }
+        /// GameThread 専用。画面の更新で直近の入力機器や設定を調べるときに借りる。
+        const UiInputController& GetInputController() const { return m_InputController; }
+        /// GameThread 専用。方向入力によるフォーカス移動を調整するときに設定を借りる。
+        UiFocusNavSettings& GetFocusNavSettings() { return m_NavSettings; }
         UiWidgetContext MakeWidgetContext() { return {m_DrawList, m_ScaleModel, m_Atlas, &m_TextStyles}; }
         void SetUserScale(float userScale) { m_ScaleModel.SetUserScale(userScale); }
 
     private:
+        void ApplyInputEvent(const UiInputEvent& event);
+        void ApplyAction(UiAction action, Input::InputAction phase);
+        const UiFocusable* GetOperableFocus() const;
+
         UiScaleModel m_ScaleModel;
         UiDrawList m_DrawList;
         UiAtlas m_Atlas;
         UiTextStyles m_TextStyles;
         UiFade m_Fade;
         UiHudChannels m_HudChannels;
+        UiInteraction m_Interaction;
+        UiScreenStack m_Screens;
+        UiInputController m_InputController;
+        UiFocusNavSettings m_NavSettings;
+        Container::VariableArray<UiInputEvent> m_InputEvents;
+        Container::VariableArray<UiRect> m_InteractiveRects;
         bool m_bInitialized = false;
     };
 }
