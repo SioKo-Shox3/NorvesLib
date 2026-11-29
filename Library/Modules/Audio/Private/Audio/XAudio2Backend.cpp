@@ -52,6 +52,7 @@ namespace NorvesLib::Modules::Audio::Private
             IXAudio2SubmixVoice* Voice = nullptr;
             AudioBusId Parent = AudioBusId::Master;
             uint32_t Depth = 0;
+            float Volume = 1.0f;
         };
 
         struct XAudio2VoiceRecord
@@ -61,7 +62,10 @@ namespace NorvesLib::Modules::Audio::Private
             uint32_t DestinationChannelCount = 0;
             IXAudio2SourceVoice* Voice = nullptr;
             IXAudio2Voice* BusDestination = nullptr;
+            AudioBusId OutputBus = AudioBusId::Master;
             float ReverbSendGain = 0.0f;
+            float ReverbLeftGain = 1.0f;
+            float ReverbRightGain = 1.0f;
             Core::Container::TUniquePtr<XAudio2VoiceCallback> Callback;
         };
 
@@ -196,9 +200,23 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return AudioResult::BackendFailure;
                 }
-                return SUCCEEDED(m_Buses[index].Voice->SetVolume(gain))
-                    ? AudioResult::Success
-                    : AudioResult::BackendFailure;
+                if (FAILED(m_Buses[index].Voice->SetVolume(gain)))
+                {
+                    return AudioResult::BackendFailure;
+                }
+                m_Buses[index].Volume = gain;
+                AudioResult result = AudioResult::Success;
+                if (bus != AudioBusId::Master)
+                {
+                    for (const XAudio2VoiceRecord& record : m_Voices)
+                    {
+                        if (record.Voice != nullptr && FAILED(ApplyReverbSend(record, bus)))
+                        {
+                            result = AudioResult::BackendFailure;
+                        }
+                    }
+                }
+                return result;
             }
 
             using IAudioBackend::CreateVoice;
@@ -233,10 +251,12 @@ namespace NorvesLib::Modules::Audio::Private
                 waveFormat.wBitsPerSample = format.BitsPerSample;
                 waveFormat.nBlockAlign = format.BlockAlignment;
                 waveFormat.nAvgBytesPerSec = format.SampleRate * format.BlockAlignment;
+                AudioBusId outputBus = desc.OutputBus;
                 IXAudio2SubmixVoice* destination = m_Buses[busIndex].Voice;
                 if (destination == nullptr)
                 {
-                    destination = m_Buses[static_cast<uint32_t>(AudioBusId::Master)].Voice;
+                    outputBus = AudioBusId::Master;
+                    destination = m_Buses[static_cast<uint32_t>(outputBus)].Voice;
                 }
                 const bool hasReverbSend = desc.ReverbSendGain > 0.0f && m_ReverbVoice != nullptr && destination != nullptr;
                 XAUDIO2_SEND_DESCRIPTOR outputs[]{{0, destination}, {0, m_ReverbVoice}};
@@ -247,22 +267,22 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return AudioResult::BackendFailure;
                 }
-                if (hasReverbSend)
-                {
-                    const float gain = format.ChannelCount == 1 ? 0.70710678f * desc.ReverbSendGain : desc.ReverbSendGain;
-                    if (FAILED(SetReverbOutputMatrix(voice, format.ChannelCount, gain, gain)))
-                    {
-                        voice->DestroyVoice();
-                        return AudioResult::BackendFailure;
-                    }
-                }
                 record.BusDestination = destination;
+                record.OutputBus = outputBus;
                 record.ReverbSendGain = hasReverbSend ? desc.ReverbSendGain : 0.0f;
+                record.ReverbLeftGain = format.ChannelCount == 1 ? 0.70710678f : 1.0f;
+                record.ReverbRightGain = record.ReverbLeftGain;
                 record.Generation = handle.Generation;
                 record.InputChannelCount = format.ChannelCount;
                 record.DestinationChannelCount = destination != nullptr ? kBusChannelCount : m_OutputChannelCount;
                 record.Voice = voice;
                 record.Callback = std::move(callback);
+                if (FAILED(ApplyReverbSend(record)))
+                {
+                    voice->DestroyVoice();
+                    record = {};
+                    return AudioResult::BackendFailure;
+                }
                 return AudioResult::Success;
             }
 
@@ -386,14 +406,9 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return AudioResult::BackendFailure;
                 }
-                // ウェットはドライと同じ距離の利得とパンに従う。
-                if (record->ReverbSendGain > 0.0f &&
-                    FAILED(SetReverbOutputMatrix(record->Voice, sourceChannels,
-                                                 leftGain * record->ReverbSendGain, rightGain * record->ReverbSendGain)))
-                {
-                    return AudioResult::BackendFailure;
-                }
-                return AudioResult::Success;
+                record->ReverbLeftGain = leftGain;
+                record->ReverbRightGain = rightGain;
+                return SUCCEEDED(ApplyReverbSend(*record)) ? AudioResult::Success : AudioResult::BackendFailure;
             }
 
             AudioResult PauseVoice(VoiceHandle handle) override
@@ -566,6 +581,42 @@ namespace NorvesLib::Modules::Audio::Private
                     m_ReverbVoice = voice;
                 }
                 reverb->Release();
+            }
+
+            float GetReverbPathGain(AudioBusId bus, AudioBusId changedBus, bool& needsUpdate) const
+            {
+                // Master は全経路に共通し、その音量はリバーブの出力先で掛かる。
+                needsUpdate = changedBus == AudioBusId::Master;
+                float gain = 1.0f;
+                for (uint32_t i = 0; i < kAudioBusCount && bus != AudioBusId::Master; ++i)
+                {
+                    const uint32_t index = static_cast<uint32_t>(bus);
+                    if (index >= kAudioBusCount)
+                    {
+                        break;
+                    }
+                    needsUpdate = needsUpdate || bus == changedBus;
+                    gain *= m_Buses[index].Volume;
+                    bus = m_Buses[index].Parent;
+                }
+                return gain;
+            }
+
+            HRESULT ApplyReverbSend(const XAudio2VoiceRecord& record, AudioBusId changedBus = AudioBusId::Master)
+            {
+                if (record.ReverbSendGain == 0.0f)
+                {
+                    return S_OK;
+                }
+                bool needsUpdate;
+                const float pathGain = GetReverbPathGain(record.OutputBus, changedBus, needsUpdate);
+                if (!needsUpdate)
+                {
+                    return S_OK;
+                }
+                return SetReverbOutputMatrix(record.Voice, record.InputChannelCount,
+                                             record.ReverbLeftGain * record.ReverbSendGain * pathGain,
+                                             record.ReverbRightGain * record.ReverbSendGain * pathGain);
             }
 
             HRESULT SetReverbOutputMatrix(IXAudio2SourceVoice* voice, uint32_t sourceChannels, float leftGain, float rightGain)

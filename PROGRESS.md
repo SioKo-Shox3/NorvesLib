@@ -13316,3 +13316,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT_CODE=0・`error C`/`error LNK` 0 件・`Game.exe` を生成(`.harness/runs/20261129-095223/verify-G16-GR73-REVERB-OCCLUSION-build.txt`)。ctest の行は試験を回さない決まりで回していない。
 - Next: ランナーの評価者の判定(危険地帯: Public API の `IAudioService`・`ISoundSystem`・`IAudioMixer`、SPI の `IAudioBackend`)。
 - U7 リバーブの送信を閾値を超えたときだけにし、設定の再適用で送信の記録を消さない: 着地(直し 0 回)
+- U8 XAudio2 のウェットの送りに出力バスの経路の音量を掛ける: 着地(直し 0 回)
