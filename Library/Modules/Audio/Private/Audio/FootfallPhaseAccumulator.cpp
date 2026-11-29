@@ -1,4 +1,4 @@
-﻿// 移動距離を歩幅単位の位相に積み、接地した足の番号を順に出力する。
+﻿// 移動距離を積算し、接地した足の番号を順に出力する。
 #include "Audio/FootstepSystem.h"
 
 #include <cmath>
@@ -38,13 +38,25 @@ namespace NorvesLib::Modules::Audio
             return 0;
         }
 
-        // 足順が一巡する距離で先に分けると、大きな移動でも元の位相と足順を保てる。
         const uint8_t footCount = m_Settings.FootCount;
-        const double distance = speed * deltaSeconds;
+        const double distance = speed * static_cast<double>(deltaSeconds);
+        if (!std::isfinite(distance))
+        {
+            return 0;
+        }
+
+        // 足順が一巡する距離の端数を先に求め、一巡した分だけを回数に換算する。
         const double cycleLength = stride * footCount;
-        const double cycles = std::floor(distance / cycleLength);
-        const double phaseInCycle = m_Phase + std::fmod(distance, cycleLength) / stride;
-        const auto stepsInCycle = static_cast<uint32_t>(phaseInCycle);
+        const double rest = std::fmod(distance, cycleLength);
+        const double cycles = std::round((distance - rest) / cycleLength);
+        double remaining = m_Distance + rest;
+        uint32_t stepsInCycle = 0;
+        while (remaining >= stride)
+        {
+            remaining -= stride;
+            ++stepsInCycle;
+        }
+
         const double totalSteps = cycles * footCount + stepsInCycle;
         const double capacity = std::fmin(static_cast<double>(outFootIndices.size()), static_cast<double>(UINT32_MAX));
         const auto written = static_cast<uint32_t>(std::fmin(totalSteps, capacity));
@@ -57,20 +69,23 @@ namespace NorvesLib::Modules::Audio
         }
 
         m_NextFoot = static_cast<uint8_t>((m_NextFoot + stepsInCycle) % footCount);
-        // float への丸めで、まだ越えていない接地境界に達するのを防ぐ。
-        m_Phase = std::fmin(static_cast<float>(phaseInCycle - stepsInCycle), std::nextafter(1.0f, 0.0f));
+        m_Distance = remaining;
         return written;
     }
 
     void FootfallPhaseAccumulator::Reset()
     {
-        m_Phase = 0.0f;
+        m_Distance = 0.0;
         m_NextFoot = 0;
     }
 
     float FootfallPhaseAccumulator::GetPhase() const
     {
-        return m_Phase;
+        if (!(m_Distance > 0.0))
+        {
+            return 0.0f;
+        }
+        return std::fmin(static_cast<float>(m_Distance / m_Settings.StrideLength), std::nextafter(1.0f, 0.0f));
     }
 
     uint8_t FootfallPhaseAccumulator::GetNextFoot() const

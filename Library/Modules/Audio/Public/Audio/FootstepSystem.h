@@ -121,6 +121,7 @@ namespace NorvesLib::Modules::Audio
         /// 指定した設定で位相と次の足の番号を 0 に初期化する。
         explicit FootfallPhaseAccumulator(const FootfallPhaseSettings& settings = {});
         /// 接地した足の番号を順に書き、書いた数を返す。出力に収まらない接地も位相と足順に反映する。
+        /// 前の接地から進んだ距離を double で持ち越し、累計が歩幅以上になった時点で接地する。
         uint32_t Advance(const Math::Vector3& velocity, float deltaSeconds, Core::Container::Span<uint8_t> outFootIndices);
         /// 位相と次の足の番号を 0 に戻す。
         void Reset();
@@ -133,7 +134,7 @@ namespace NorvesLib::Modules::Audio
 
     private:
         FootfallPhaseSettings m_Settings; ///< 足の数を 1 以上に丸めた設定。
-        float m_Phase = 0.0f;             ///< 前の接地から進んだ歩幅の割合。
+        double m_Distance = 0.0;          ///< 前の接地から進んだ距離（m）。0 以上で歩幅未満。
         uint8_t m_NextFoot = 0;           ///< 次の接地で出力する足の番号。
     };
 } // namespace NorvesLib::Modules::Audio
