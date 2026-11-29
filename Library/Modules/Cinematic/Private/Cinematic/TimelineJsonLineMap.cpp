@@ -1,19 +1,17 @@
 ﻿// 解析済みの JSON 木と元のテキストを入力順にたどり、診断に使う行番号を記録する。
 #include "Cinematic/TimelineJsonLineMap.h"
-#include <cstdio>
+#include <algorithm>
+#include <charconv>
 
 namespace NorvesLib::Modules::Cinematic
 {
     namespace
     {
-        using Path = Container::VariableArray<TCHAR>;
-        using Lines = Container::Map<Path, uint32_t>;
-
-        template<typename Char>
+        template<typename Char, typename Nodes>
         struct LineScanner
         {
             Container::Span<const Char> Text;
-            Lines& Result;
+            Nodes& Result;
             size_t Position = 0;
             uint64_t Line = 1;
 
@@ -111,12 +109,12 @@ namespace NorvesLib::Modules::Cinematic
                 return true;
             }
 
-            bool Visit(const Core::JsonValue& value, Path& path)
+            bool Visit(const Core::JsonValue& value, uint32_t node)
             {
                 SkipWhitespace();
                 if (!value.IsValid() || Position == Text.size() || Line > UINT32_MAX)
                     return false;
-                Result.try_emplace(path, static_cast<uint32_t>(Line));
+                Result[node].Line = static_cast<uint32_t>(Line);
 
                 switch (value.GetType())
                 {
@@ -133,12 +131,18 @@ namespace NorvesLib::Modules::Cinematic
                 if (!Take(object ? '{' : '['))
                     return false;
                 const size_t count = object ? value.GetObjectSize() : value.GetArraySize();
-                for (size_t i = 0; i < count; ++i)
+                if (count > TimelineJsonLineMap::InvalidNode - Result.size())
+                    return false;
+                // 再帰で子孫を加える前に、直接の子の領域を入力順にまとめて確保する。
+                const auto firstChild = static_cast<uint32_t>(Result.size());
+                Result[node].FirstChild = firstChild;
+                Result[node].ChildCount = static_cast<uint32_t>(count);
+                Result.resize(Result.size() + count);
+                for (uint32_t i = 0; i < count; ++i)
                 {
                     SkipWhitespace();
                     if (i != 0 && !Take(','))
                         return false;
-                    const size_t parentLength = path.size();
                     if (object)
                     {
                         SkipWhitespace();
@@ -147,67 +151,115 @@ namespace NorvesLib::Modules::Cinematic
                         SkipWhitespace();
                         if (!Take(':'))
                             return false;
-
-                        // キーの綴りは読み飛ばし、同じ入力順の木から復号済みの名前を得る。
-                        const auto& name = value.GetMemberName(i);
-                        if (!path.empty())
-                            path.push_back('.');
-                        path.insert(path.end(), name.begin(), name.end());
                     }
-                    else
-                    {
-                        char suffix[32];
-                        const int length = std::snprintf(suffix, sizeof(suffix), "[%zu]", i);
-                        path.insert(path.end(), suffix, suffix + length);
-                    }
-                    if (!Visit(object ? value.GetMemberValue(i) : value.GetArrayElement(i), path))
+                    if (!Visit(object ? value.GetMemberValue(i) : value.GetArrayElement(i), firstChild + i))
                         return false;
-                    path.resize(parentLength);
                 }
                 SkipWhitespace();
                 return Take(object ? '}' : ']');
             }
         };
 
-        template<typename Char>
-        void BuildLines(const Core::JsonValue& root, Container::Span<const Char> text, Lines& lines)
+        template<typename Char, typename Nodes>
+        void BuildLines(const Core::JsonValue& root, Container::Span<const Char> text, Nodes& nodes)
         {
-            lines.clear();
-            LineScanner<Char> scanner{text, lines};
-            Path path;
-            const bool matched = scanner.Visit(root, path);
+            nodes.clear();
+            nodes.emplace_back();
+            LineScanner scanner{text, nodes};
+            const bool matched = scanner.Visit(root, 0);
             scanner.SkipWhitespace();
             if (!matched || scanner.Position != text.size())
-                lines.clear();
+                nodes.clear();
         }
+
+        struct PathSearch
+        {
+            const TimelineJsonLineMap& Lines;
+            const Container::String& Path;
+            uint32_t ClosestNode;
+            size_t ClosestDepth = 0;
+
+            bool Visit(const Core::JsonValue& value, uint32_t node, size_t offset, size_t depth)
+            {
+                if (node == TimelineJsonLineMap::InvalidNode)
+                    return false;
+                if (offset == Path.size() || depth > ClosestDepth)
+                {
+                    ClosestNode = node;
+                    ClosestDepth = depth;
+                }
+                if (offset == Path.size())
+                    return true;
+
+                if (value.IsArray() && Path[offset] == '[')
+                {
+                    const char* end = Path.data() + Path.size();
+                    size_t index;
+                    const auto [next, error] = std::from_chars(Path.data() + offset + 1, end, index);
+                    if (error != std::errc{} || next == end || *next != ']' || index >= value.GetArraySize() ||
+                        (next + 1 != end && next[1] != '.' && next[1] != '['))
+                        return false;
+                    return Visit(value.GetArrayElement(index), Lines.GetChild(node, index),
+                                 next + 1 - Path.data(), depth + 1);
+                }
+                if (!value.IsObject())
+                    return false;
+                if (depth != 0)
+                {
+                    if (Path[offset] != '.')
+                        return false;
+                    ++offset;
+                }
+
+                // 区切りまでの短い名前を優先し、同名なら後のメンバーから試す。
+                for (size_t end = offset; end <= Path.size(); ++end)
+                {
+                    if (end != Path.size() && Path[end] != '.' && Path[end] != '[')
+                        continue;
+                    for (size_t i = value.GetObjectSize(); i > 0; --i)
+                    {
+                        const auto& name = value.GetMemberName(i - 1);
+                        if (name.size() == end - offset && std::equal(name.begin(), name.end(), Path.data() + offset) &&
+                            Visit(value.GetMemberValue(i - 1), Lines.GetChild(node, i - 1), end, depth + 1))
+                            return true;
+                    }
+                }
+                return false;
+            }
+        };
     }
 
     void TimelineJsonLineMap::Build(const Core::JsonValue& root, const Container::String& text)
     {
-        BuildLines(root, Container::Span<const TCHAR>{text.data(), text.size()}, m_Lines);
+        BuildLines(root, Container::Span<const TCHAR>{text.data(), text.size()}, m_Nodes);
     }
 
     void TimelineJsonLineMap::Build(const Core::JsonValue& root, Container::Span<const uint8_t> text)
     {
-        BuildLines(root, text, m_Lines);
+        BuildLines(root, text, m_Nodes);
     }
 
-    uint32_t TimelineJsonLineMap::FindLine(const Container::String& path) const
+    uint32_t TimelineJsonLineMap::GetRoot() const
     {
-        Path candidate(path.begin(), path.end());
-        for (;;)
-        {
-            const auto found = m_Lines.find(candidate);
-            if (found != m_Lines.end())
-                return found->second;
-            if (candidate.empty())
-                return 0;
+        return m_Nodes.empty() ? InvalidNode : 0;
+    }
 
-            const auto separator = candidate.back() == ']' ? '[' : '.';
-            while (!candidate.empty() && candidate.back() != separator)
-                candidate.pop_back();
-            if (!candidate.empty())
-                candidate.pop_back();
-        }
+    uint32_t TimelineJsonLineMap::GetChild(uint32_t node, size_t index) const
+    {
+        if (node >= m_Nodes.size() || index >= m_Nodes[node].ChildCount)
+            return InvalidNode;
+        return m_Nodes[node].FirstChild + static_cast<uint32_t>(index);
+    }
+
+    uint32_t TimelineJsonLineMap::GetLine(uint32_t node) const
+    {
+        return node < m_Nodes.size() ? m_Nodes[node].Line : 0;
+    }
+
+    uint32_t TimelineJsonLineMap::FindLine(const Core::JsonValue& root, const Container::String& path) const
+    {
+        PathSearch search{*this, path, GetRoot()};
+        search.Visit(root, GetRoot(), 0, 0);
+        return GetLine(search.ClosestNode);
     }
 }
