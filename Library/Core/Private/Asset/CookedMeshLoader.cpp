@@ -99,6 +99,40 @@ namespace NorvesLib::Core::Asset
             return std::isfinite(value.X) && std::isfinite(value.Y) && std::isfinite(value.Z);
         }
 
+        // w が 0x0000 なら xyz もすべて 0x0000。w が ±1 なら符号ビットを除いて非ゼロの成分が必要。
+        // それ以外の w は拒否する。
+        bool CheckMeshVertexExtra(const Rendering::MeshVertexExtra& extra)
+        {
+            constexpr uint16_t halfExponentMask = 0x7C00u;
+            for (const uint16_t component : extra.Tangent)
+            {
+                if ((component & halfExponentMask) == halfExponentMask)
+                {
+                    return false;
+                }
+            }
+            for (const uint16_t component : extra.TexCoord1)
+            {
+                if ((component & halfExponentMask) == halfExponentMask)
+                {
+                    return false;
+                }
+            }
+
+            const auto& tangent = extra.Tangent;
+            const uint16_t handedness = tangent[3];
+            if (handedness == 0)
+            {
+                return tangent[0] == 0 && tangent[1] == 0 && tangent[2] == 0;
+            }
+
+            constexpr uint16_t halfMagnitudeMask = 0x7FFFu;
+            const bool bNonzeroTangent = (tangent[0] & halfMagnitudeMask) != 0 ||
+                                         (tangent[1] & halfMagnitudeMask) != 0 ||
+                                         (tangent[2] & halfMagnitudeMask) != 0;
+            return (handedness == 0x3C00u || handedness == 0xBC00u) && bNonzeroTangent;
+        }
+
         bool IsPrintableAscii(const uint8_t* data, size_t size)
         {
             for (size_t index = 0; index < size; ++index)
@@ -272,7 +306,8 @@ namespace NorvesLib::Core::Asset
         const uint32_t clusterCount = ReadLe32(data, HeaderOffset::ClusterCount);
         const uint32_t stringByteCount = ReadLe32(data, HeaderOffset::StringByteCount);
 
-        if (versionMajor != VersionMajor || versionMinor != VersionMinor)
+        const bool bHasVertexExtras = versionMinor == VersionMinorVertexExtra;
+        if (versionMajor != VersionMajor || (versionMinor != VersionMinor && !bHasVertexExtras))
         {
             return Fail(CookedMeshParseStatus::UnsupportedVersion);
         }
@@ -299,8 +334,11 @@ namespace NorvesLib::Core::Asset
             return Fail(CookedMeshParseStatus::FileSizeMismatch);
         }
 
-        if (ReadLe32(data, HeaderOffset::Flags) != 0 || ReadLe64(data, HeaderOffset::Reserved0) != 0 ||
-            ReadLe64(data, HeaderOffset::Reserved1) != 0 || ReadLe64(data, HeaderOffset::Reserved2) != 0 ||
+        const uint32_t expectedFlags = bHasVertexExtras ? HeaderFlagVertexExtra : 0;
+        if (ReadLe32(data, HeaderOffset::Flags) != expectedFlags ||
+            (!bHasVertexExtras &&
+             (ReadLe64(data, HeaderOffset::Reserved0) != 0 || ReadLe64(data, HeaderOffset::Reserved1) != 0)) ||
+            ReadLe64(data, HeaderOffset::Reserved2) != 0 ||
             ReadLe64(data, HeaderOffset::Reserved3) != 0 || ReadLe64(data, HeaderOffset::Reserved4) != 0)
         {
             return Fail(CookedMeshParseStatus::ReservedFieldNonZero);
@@ -311,13 +349,23 @@ namespace NorvesLib::Core::Asset
             return Fail(CookedMeshParseStatus::InvalidCounts);
         }
 
-        SectionRange sections[] = {
+        SectionRange sectionStorage[7] = {
             {ReadLe64(data, HeaderOffset::SubmeshTableOffset), ReadLe64(data, HeaderOffset::SubmeshTableSize)},
             {ReadLe64(data, HeaderOffset::MaterialTableOffset), ReadLe64(data, HeaderOffset::MaterialTableSize)},
             {ReadLe64(data, HeaderOffset::ClusterTableOffset), ReadLe64(data, HeaderOffset::ClusterTableSize)},
             {ReadLe64(data, HeaderOffset::StringTableOffset), ReadLe64(data, HeaderOffset::StringTableSize)},
-            {ReadLe64(data, HeaderOffset::VertexPayloadOffset), ReadLe64(data, HeaderOffset::VertexPayloadSize)},
-            {ReadLe64(data, HeaderOffset::IndexPayloadOffset), ReadLe64(data, HeaderOffset::IndexPayloadSize)}};
+            {ReadLe64(data, HeaderOffset::VertexPayloadOffset), ReadLe64(data, HeaderOffset::VertexPayloadSize)}};
+        SectionRange& extraVertexSection = sectionStorage[5];
+        const size_t indexSectionIndex = bHasVertexExtras ? 6 : 5;
+        SectionRange& indexSection = sectionStorage[indexSectionIndex];
+        if (bHasVertexExtras)
+        {
+            extraVertexSection = {ReadLe64(data, HeaderOffset::ExtraVertexOffset),
+                                  ReadLe64(data, HeaderOffset::ExtraVertexSize)};
+        }
+        indexSection = {ReadLe64(data, HeaderOffset::IndexPayloadOffset),
+                        ReadLe64(data, HeaderOffset::IndexPayloadSize)};
+        const Container::Span<SectionRange> sections(sectionStorage, indexSectionIndex + 1);
 
         uint64_t expectedSubmeshSize = 0;
         uint64_t expectedMaterialSize = 0;
@@ -335,7 +383,9 @@ namespace NorvesLib::Core::Asset
 
         if (sections[0].Size != expectedSubmeshSize || sections[1].Size != expectedMaterialSize ||
             sections[2].Size != expectedClusterSize || sections[3].Size != stringByteCount ||
-            sections[4].Size != expectedVertexSize || sections[5].Size != expectedIndexSize)
+            sections[4].Size != expectedVertexSize ||
+            (bHasVertexExtras && extraVertexSection.Size != static_cast<uint64_t>(vertexCount) * ExtraVertexRecordSize) ||
+            indexSection.Size != expectedIndexSize)
         {
             return Fail(CookedMeshParseStatus::InvalidCounts);
         }
@@ -388,13 +438,13 @@ namespace NorvesLib::Core::Asset
             cursor = section.End;
         }
 
-        if (sections[5].End != declaredFileSize)
+        if (indexSection.End != declaredFileSize)
         {
             return Fail(CookedMeshParseStatus::FileSizeMismatch);
         }
 
         const size_t payloadOffset = static_cast<size_t>(sections[0].Offset);
-        const size_t payloadSize = static_cast<size_t>(sections[5].End - sections[0].Offset);
+        const size_t payloadSize = static_cast<size_t>(indexSection.End - sections[0].Offset);
         if (ComputeCookedMeshPayloadHash(data + payloadOffset, payloadSize) != payloadHash)
         {
             return Fail(CookedMeshParseStatus::PayloadHashMismatch);
@@ -585,9 +635,38 @@ namespace NorvesLib::Core::Asset
             vertices.push_back(vertex);
         }
 
+        Container::VariableArray<Rendering::MeshVertexExtra> vertexExtras;
+        if (bHasVertexExtras)
+        {
+            namespace ExtraOffset = Rendering::MeshVertexExtraOffset;
+            vertexExtras.reserve(vertexCount);
+            const size_t extraVertexOffset = static_cast<size_t>(extraVertexSection.Offset);
+            for (uint32_t vertexIndex = 0; vertexIndex < vertexCount; ++vertexIndex)
+            {
+                const size_t recordOffset = extraVertexOffset + static_cast<size_t>(vertexIndex) * ExtraVertexRecordSize;
+                Rendering::MeshVertexExtra extra;
+                for (size_t component = 0; component < 4; ++component)
+                {
+                    extra.Tangent[component] =
+                        ReadLe16(data, recordOffset + ExtraOffset::Tangent + component * sizeof(uint16_t));
+                    extra.Color0[component] = data[recordOffset + ExtraOffset::Color0 + component];
+                }
+                for (size_t component = 0; component < 2; ++component)
+                {
+                    extra.TexCoord1[component] =
+                        ReadLe16(data, recordOffset + ExtraOffset::TexCoord1 + component * sizeof(uint16_t));
+                }
+                if (!CheckMeshVertexExtra(extra))
+                {
+                    return Fail(CookedMeshParseStatus::InvalidFloatOrBounds);
+                }
+                vertexExtras.push_back(extra);
+            }
+        }
+
         Container::VariableArray<uint32_t> indices;
         indices.reserve(indexCount);
-        const size_t indexPayloadOffset = static_cast<size_t>(sections[5].Offset);
+        const size_t indexPayloadOffset = static_cast<size_t>(indexSection.Offset);
         for (uint32_t index = 0; index < indexCount; ++index)
         {
             const uint32_t vertexIndex =
@@ -652,6 +731,7 @@ namespace NorvesLib::Core::Asset
         result.Mesh.FallbackIndexCount = indexCount;
         result.Mesh.FallbackError = 0.0f;
         result.Mesh.Vertices = std::move(vertices);
+        result.Mesh.VertexExtras = std::move(vertexExtras);
         result.Mesh.Submeshes.push_back(submesh);
         result.Mesh.Materials.push_back(material);
         result.Mesh.Clusters = std::move(clusters);

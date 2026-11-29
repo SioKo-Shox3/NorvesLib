@@ -13797,3 +13797,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし(この項目は完了)。
 - U1 半精度の変換を Math へ出し、16B の拡張の頂点の型を置く: 着地(直し 0 回)
 - U2 接線の生成と拡張の組み立ての共通の純関数を作る: 着地(直し 0 回)
+- U3 NVMESH v0 minor 1 の拡張の頂点の節を読む: 着地(直し 1 回)
