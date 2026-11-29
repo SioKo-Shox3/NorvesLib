@@ -5,6 +5,7 @@
 #include "AI/Flight/EngineNavTerrainSource.h"
 #include "AI/Flight/SceneQueryFlightProbe.h"
 #include "AI/Motor/LocomotionProfileCache.h"
+#include "AI/Navigation/NavObstacleSystem.h"
 #include "AI/Navigation/NavigationService.h"
 #include "AI/Steering/SteeringSystem.h"
 #include "Container/Span.h"
@@ -34,12 +35,18 @@ namespace NorvesLib::Modules::AI
         const INavigationService& GetNavigation() const override { return m_Navigation; }
         void SetFlightTerrainSource(const INavTerrainSource* source) override;
         const INavTerrainSource& GetFlightTerrainSource() const override;
+        ScentTrailService& GetScentTrails() override { return m_ScentTrails; }
+        const ScentTrailService& GetScentTrails() const override { return m_ScentTrails; }
+        bool SetNavObstacleSettings(const NavObstacleSettings& settings) override;
+        NavObstacleSettings GetNavObstacleSettings() const override;
         void SetNavDebugDrawEnabled(bool bEnabled) override;
         bool IsNavDebugDrawEnabled() const override;
         void SetSteeringDebugDrawEnabled(bool bEnabled) override;
         bool IsSteeringDebugDrawEnabled() const override;
 
         const Core::World* GetEngineWorld() const;
+        void RegisterObstacle(NavObstacleComponent& obstacle);
+        void UnregisterObstacle(NavObstacleComponent& obstacle);
         void RegisterAgent(SteeringAgentComponent& agent);
         void UnregisterAgent(SteeringAgentComponent& agent);
         uint32_t GetAgentCount() const;
@@ -57,6 +64,9 @@ namespace NorvesLib::Modules::AI
         EngineNavTerrainSource m_EngineTerrain;
         const INavTerrainSource* m_FlightTerrain = nullptr;
         NavigationService m_Navigation;
+        ScentTrailService m_ScentTrails;
+        NavObstacleSystem m_Obstacles;
+        NavObstacleSettings m_ObstacleSettings;
         LocomotionProfileCache m_LocomotionProfiles;
         SteeringArchetypeCache m_Archetypes;
         Flight::SceneQueryFlightProbe m_FlightProbe;

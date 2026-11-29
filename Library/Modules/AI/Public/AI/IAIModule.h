@@ -1,7 +1,9 @@
 ﻿#pragma once
 
 #include "AI/Navigation/INavigationService.h"
+#include "AI/Navigation/NavObstacleSettings.h"
 #include "AI/Ports/INavTerrainSource.h"
+#include "AI/Scent/ScentTrailService.h"
 #include "Module/IModule.h"
 #include "Module/ModuleRegistry.h"
 
@@ -21,6 +23,14 @@ namespace NorvesLib::Modules::AI
         virtual void SetFlightTerrainSource(const INavTerrainSource* source) = 0;
         /// GameThread で飛行用の地形を借りる。
         virtual const INavTerrainSource& GetFlightTerrainSource() const = 0;
+
+        /// モジュールが所有する匂いの痕跡のサービスを GameThread で借りる。
+        virtual ScentTrailService& GetScentTrails() = 0;
+        virtual const ScentTrailService& GetScentTrails() const = 0;
+
+        /// 動的障害物の押印条件を変更する。不正な設定、または所有スレッド以外からの変更は false を返す。
+        virtual bool SetNavObstacleSettings(const NavObstacleSettings& settings) = 0;
+        virtual NavObstacleSettings GetNavObstacleSettings() const = 0;
 
         /// 格子と経路の描画を切り替える。Release では常に無効。
         virtual void SetNavDebugDrawEnabled(bool bEnabled) = 0;

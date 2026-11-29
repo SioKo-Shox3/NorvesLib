@@ -6,7 +6,7 @@
 
 `Library/Modules/AI/CMakeLists.txt` は C++23 の静的ライブラリ `NorvesModule_AI` を定義し、`Core` と `NorvesModule_Physics` に `PRIVATE` リンクする。CharacterBody への依存は AI → Physics の一方向である。`Public/AI` にナビの型・照会・地形ポートと操舵の Component、`Private/AI` に格子の構築、探索、操舵、四足運動への接続、描画の実装を置く。ソースは `file(GLOB_RECURSE ... CONFIGURE_DEPENDS)` で `Public/*.h`、`Private/*.h`、`Private/*.cpp` から集める。
 
-モジュールとサービスの設計上の入口は `RegisterAIModule`、`FindAIModule`、`IAIModule::GetNavigation()` である。登録後はレジストリからモジュールを引き、そこから `INavigationService` を借りる。モジュールは `NavigationService` とその `NavGrid` を所有する。寿命の遷移、タイルの出し入れ、経路の要求・参照・解放はすべて GameThread で行う。[IModule.h](../../Library/Core/Public/Module/IModule.h)
+モジュールとサービスの設計上の入口は `RegisterAIModule`、`FindAIModule`、`IAIModule::GetNavigation()` である。登録後はレジストリからモジュールを引き、そこから `INavigationService` を借りる。モジュールは `NavigationService` とその `NavGrid`、動的オーバーレイを所有する。寿命の遷移、タイルの出し入れ、経路の要求・参照・解放はすべて GameThread で行う。[IModule.h](../../Library/Core/Public/Module/IModule.h)
 
 | 寿命の段 | AI モジュールの契約 |
 |---|---|
@@ -22,7 +22,7 @@
 | 1 歩の順序 | その歩で行うこと |
 |---|---|
 | 1. World の `FixedBegin` | Transform と補間履歴を準備し、`Physics.FixedPre` が Kinematic の歩の開始位置を控える。 |
-| 2. `FixedModulePre.PreFixedTick` | 全モジュールの前段を実行する。AI は `SteeringSystem::BeginStep` で要求の変更と経路の再要求を受け付け、`NavigationService::RunBudget` で探索を進め、`SteeringSystem::Compute` でその歩の操舵速度を確定する。 |
+| 2. `FixedModulePre.PreFixedTick` | 全モジュールの前段を実行する。AI は `NavObstacleSystem::Step` で動く障害物の押印を更新し、`SteeringSystem::BeginStep` で要求の変更と経路の再要求を受け付け、`NavigationService::RunBudget` で探索を進め、`SteeringSystem::Compute` でその歩の操舵速度を確定する。 |
 | 3. World の `FixedTick` | `Physics.CharacterFixed` が固定駆動の CharacterBody に要求を出す。要求内の `BeforeSimulation` でモーターがその歩の操舵速度を変位に写し、続く `Physics.FixedStep` が物理を進める。 |
 | 4. モジュールの `FixedTick` | 物理はすでに一歩進んでいる。AI はここで位置を書き換えない。 |
 | 5. World の `FixedEnd` | Transform を確定し、補間履歴を記録する。 |
@@ -82,14 +82,42 @@ step  = base + (base * extra) / 128
 | `GetPathStatus` | `Pending`、`Succeeded`、`Partial`、`Failed`、`Cancelled` を区別する。無効または解放済みの枠は `Invalid`。 |
 | `GetPath` / `BuildPathPolyline` | 成功または部分到達の平滑化済み点列を借りる。他の状態では点列は空。折れ線を手元に保持する場合は `BuildPathPolyline` でコピーする。 |
 | `CancelPath` / `ReleasePath` | 前者は `Pending` を中止して `Cancelled` にする。後者は状態を問わず枠を返す。解放後はハンドルのコピーも借りた点列も使えない。 |
-| `IsPathStale` | 経路のセル列に加え、返す折れ線の各線分で `Raycast` が通行を調べたセル（角の両脇や格子線の両側を含む）について、タイルの座標と世代を記録する。1 点の経路でもその点で照会する。記録したタイルが一枚でも置換または解放されていれば真。[NavigationService.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavigationService.cpp) |
+| `IsPathStale` | 経路のセル列に加え、返す折れ線の各線分で `Raycast` が通行を調べたセル（角の両脇や格子線の両側を含む）について、タイルの座標・世代・動的な版（`DynamicVersion`）を記録する。1 点の経路でもその点で照会する。記録したタイルが解放されたか、世代または動的な版が変われば真となる。探索中に通過タイルの動的な版が変わった経路は、完成時点ですでに古い。[NavigationService.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavigationService.cpp) |
 | `FindNearestWalkable` / `IsWalkable` | 指定の探索半径内で XZ 距離が最小の通行可能セル中心を地面高で返す（同距離なら Z、X の昇順）。後者は指定位置のセルを通れるか返す。どちらもエージェントの半径を使う。 |
 | `NavRaycast` / `SampleCost` | 線分が最初に当たるセル・位置・進行割合を返す。XZ の変位がゼロでも、始点が格子線上なら両側のセルが判定対象になる（格子点では 4 セル）。後者は指定セルに直進で入るコストを返し、通行不能なら `kNavCostImpassable` を返す。[NavGridQueries.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavGridQueries.cpp) |
 | `FindProfile` / `SetExpansionBudget` / `GetExpansionBudget` | 名前でプロファイルを引く。予算は固定ステップ 1 歩で展開できる節点の合計として設定・取得する。 |
 
-**探索中の版管理。** `PreFixedTick` では最も古い要求から 1 本ずつ進める。1 本が終われば残った展開数を次の要求に渡し、予算を使い切れば次の歩に持ち越す。既定の **1500 展開は未計測の仮値**。処理中に格子の版が変わった場合、サービスは新しい版で `Begin` し直す。`NavPathfinder::Step` 自体は版の不一致で追加展開せず `Failed` になる。完成後の `IsPathStale` では格子全体の版より細かい、通過タイルごとの世代を使う。
+**探索中の版管理。** `PreFixedTick` では最も古い要求から 1 本ずつ進める。1 本が終われば残った展開数を次の要求に渡し、予算を使い切れば次の歩に持ち越す。既定の **1500 展開は未計測の仮値**。処理中に格子の版が変わった場合、サービスは新しい版で `Begin` し直す。`NavPathfinder::Step` 自体は版の不一致で追加展開せず `Failed` になる。完成後の `IsPathStale` では格子全体の版より細かい、通過タイルごとの世代と動的な版を使う。
 
 **平滑化。** `SmoothNavPath` は地面高のセル中心を順に調べ、現在の点から最初に見通しが遮られる直前の中心までを 1 線分にする。成功時は各線分が探索と同じ半径で `NavRaycast` 相当の `NavGridQueries::Raycast` を通る。角や格子線では両側のセルも調べる。1 セルなら 1 点を返す。これは通行可能性の保証で、草や浅瀬のコストは平滑化では再評価しない。[NavPathSmoothing.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavPathSmoothing.cpp)
+
+## 動く障害物
+
+`NavObstacleComponent` は `Initialize` で AI モジュールに登録され、最初の固定歩で所有 Entity の足跡を動的オーバーレイに押す。寸法はメートルで指定し、Entity の拡大率は掛けない。[NavObstacleComponent.h](../../Library/Modules/AI/Public/AI/Navigation/NavObstacleComponent.h)
+
+| PROPERTY | 足跡への反映 |
+|---|---|
+| `Shape` | XZ 面の円（`Circle`）、カプセル（`Capsule`）、向き付きの箱（`Obb`）を選ぶ。 |
+| `Radius`・`HalfLength` | 円とカプセルの半径、カプセルの中心線の半分の長さを指定する。 |
+| `HalfExtents` | 箱の局所 X 軸・Z 軸に沿った半幅を指定する。 |
+| `MinHeight`・`MaxHeight` | 所有 Entity の Y 座標を基準に足跡の下端と上端を指定する。 |
+| `Mode`・`CostMultiplier` | `Block` はセルを塞ぐ。`Cost` はセルを通行可能なまま、倍率に応じて進入コストを加算する。 |
+
+**押印と解除。** オーバーレイはセルごとに塞いでいる足跡の数とコストの加算量を持つ。`Apply` は押したセルと寄与を記録し、`Revoke` はその記録分だけ引く。足跡が重なっても他の障害物の分は残る。カウンタの上限を超える押印は全体を取り消す。格子の取り替えや `NavigationService::Reset` で全消去すると世代が進み、以前の世代の押印記録は解除時に捨てる。次の固定歩で登録中の障害物を再評価し、移動条件を満たしていなければ前回の押印の位置・向きで塗り直す。[NavDynamicOverlay.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavDynamicOverlay.cpp)
+
+**押し直し。** `NavObstacleSystem::Step` は固定歩の `dt` を積算し、`Entity::GetTransformVersion()` で変換の変化を検出する。通常の移動では、前の押印から `MinRestampIntervalSeconds`（0.25 s）以上経ち、かつ `MinRestampDistanceCells`（0.5 セル）以上動いたときに押し直す。移動量には、上下を含む前の押印位置からの移動距離と、向きの変化を外接半径で弧長に換算した値の大きい方を使う。移動量だけ先に満たした場合は、間隔が満ちた歩で再判定する。前回の観測からの速さも上下を含む移動距離で求める。速さが `MaxStampSpeed`（3 m/s）を超える間は押印を外し、しきい値以下に戻った歩で再開する。タイルの読み込み・置換・解放で格子の版が変わったとき、オーバーレイの全消去で世代が変わったとき、または設定が変わったときは、登録中の全障害物を再評価する。公開の参照アクセサで押印のプロパティを直接書き換えた場合も、次の固定歩で前回評価した値との差を検出し、その障害物を再評価する。再評価でも、押印を今の位置・向きに移すには間隔と移動量の両方を満たす必要がある。条件がそろうまでは前回の押印の位置・向きで足跡を作り直し、押印の時刻・位置・向きは更新しない。同じ世代でセル集合・モード・コストの加算量が一致すれば押印を保ち、動的な版も進めない。初回、速すぎて押印を外した後、塗るセルが無かった後など、押印が無い障害物だけは移動条件を待たずに今の位置で塗る。足跡を `AgentPadding`（0.5 m）だけ広げ、セルの地面から `HeightBand`（2 m）までの帯が障害物の高さの範囲と重なるセルに押す。これらの設定は `IAIModule::SetNavObstacleSettings` と `GetNavObstacleSettings` で設定・取得する。[NavObstacleSystem.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavObstacleSystem.cpp)・[NavObstacleSettings.h](../../Library/Modules/AI/Public/AI/Navigation/NavObstacleSettings.h)
+
+**経路への反映。** A* は始点セルを除いて動的な塞ぎを調べ、進入コストにセルの加算量を含める。平滑化と通行・レイ・最寄り点・コストの照会も塞ぎを参照する。平滑化では、短絡する線分が触れるセル（角だけで触れるセルを含む）の動的な割増を合計し、元のセル列の同じ区間より割増が増える場合は折れ点を残す。どちらの合計でも区間の始点セルは除く。平滑化後の経路が 2 点以上なら、新しい線分が通れ、各線分の始点セルを除く動的な割増が元の線分より増えないときに、端点を要求の始点・目標（目標は探索成功時のみ）に差し替える。新しい線分が通れても割増が増えるときはセル中心を残し、セル中心と要求の座標を結ぶ線分が通れる場合だけ、始点を先頭に、目標を末尾に足す。カウンタが変わると全体の通し番号が進み、その値が変更タイルの `DynamicVersion` になる。探索または平滑化に失敗したとき、この通し番号が探索開始時と異なれば、要求を `Pending` に保ち、現在の版で探し直す。`IsPathStale` が通過タイルの世代または動的な版の変化を検出すると、操舵は経路を再要求する。[NavPathSmoothing.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavPathSmoothing.cpp)・[NavigationService.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavigationService.cpp)
+
+`--ai-nav-smoke` では、箱が始点と目標を結ぶ直線を横切る。代役は箱の `Block` の押印を避ける経路をたどる。走行中に押印を一度でも観測して目標に着くと `AI_SMOKE mode=nav result=pass` を出す。`obstacle_cells` はその時点の押印セル数、`obstacle_cells_max` は走行中の最大数である。[AINavSmokeRoutine.cpp](../../Game/GameModes/AISmoke/AINavSmokeRoutine.cpp)
+
+**既知の限界**
+
+- 動的な版の通し番号は `uint32_t` である。探索中に周回すると、探索開始時の番号との大小比較で変更を見落としうる。
+- 余白は全エージェント共通で、既定の 0.5 m は Medium の半径に相当する。半径 1.0 m の Large は押印の縁を擦りうる。
+- 可変の Tick で箱を動かし、同じフレームに固定歩が複数あると、最初の歩で速さを歩数倍に見積もりうる。その歩だけ押印が外れ、次の歩で戻ることがある。
+- 版の単位はタイルである。同じタイル内の押し直しは、そこを通るすべての経路を古くするため、引き直しが増える。
+- 間隔 0.25 s、移動量 0.5 セル、速さ 3 m/s、余白 0.5 m、高さの帯 2 m はいずれも未計測の仮値である。
 
 ## エージェントのプロファイル
 
@@ -238,6 +266,88 @@ AI は固定歩ごとに飛行用の probe を Engine の `SceneQuery` に結ぶ
 
 飛行は地形高と局所の障害物照会で進める。3 次元の経路探索、多層ナビゲーション、翼のアニメーションは対象外である。飛行する親子を同じ固定歩で子、親の順に動かす場合も対象外である。子の操舵速度を確定した後で親の移動が子のワールド変位に加わり、子の操舵速度と物理が求める速度が一致しない。
 
+## 知覚のモデル
+
+草と風は GameThread でポートを通して読む。どちらの Engine 実装も参照先を借りる。
+
+| ポート | 既定の値 | Engine 実装 |
+|---|---|---|
+| `IGrassFieldSource::QueryGrassPath` | 草なし。`GrassPathSample` の透過率 `Transmittance` は 1、草の先端の最大高さ `MaxTopHeight` は −∞ | `EngineGrassFieldSource` は `Vegetation` の枯れ度マップと `grass.opacityScale` を `GrassField::QueryOcclusion(a, b, stepMeters, pDryness, opacityScale, &maxTop)` に渡し、透過率と先端の最大高さを得る。 |
+| `IWindSource::SampleWind` | 無風。風速は零ベクトル | `EngineWindSource` は `EnvironmentSystem` が解決した `WindParameters`（`Resolve().Wind`）を使い、ワールド位置と描画と共通の風の時計を `EvaluateWind` に渡して風速（m/s）を得る。 |
+
+**視覚（`VisionModel`）。** 目から対象の各点までの可視度を求め、その最大値を採る。
+
+```text
+visibility = grassTransmittance * terrainClear * angleWeight * distanceWeight
+```
+
+`terrainClear` は地形が視線を遮ると 0、通れば 1。視野の縁と最大距離に近づくと、それぞれの重みが滑らかに 0 まで下がる。`FieldOfViewEdgeDegrees <= 0` または `FadeStartMeters >= MaxDistanceMeters` なら調整値が不正なため、可視度は 0 になる。
+`GrassField::QueryOcclusion` は密度・草丈・GR42 の種別表の `Opacity` から、視線に沿って光学的厚さ `τ` を積分する。倍率付きの多重定義は `τ` に `grass.opacityScale` を掛けてから指数関数を一度だけ適用し、透過率 `exp(-τ * grass.opacityScale)` を返す。2 引数版と 4 引数版の透過率は `exp(-τ)` である。
+草のある各積分点で、地面の高さに枯れ度を反映した草丈を足し、その最大値を `MaxTopHeight` とする。`VisionModel` は目の高さが `MaxTopHeight` 以上なら `grassTransmittance` を 1 とし、それより低ければ照会で得た透過率を使う。
+
+枯れ度は `QueryOcclusion` の積分の中で一度だけ反映する。描画と共通の `GrassEffectiveDryness` でマップと植生層の基礎枯れ度の大きい方を採り、種別の `DensityScale` と `HeightScale` に向けて密度・草丈の倍率を補間する。
+遠景の帯で草丈を潰す処理は描画に限る。踏み倒し（GR44）は GPU の場だけに記録され、CPU から読めないため、知覚の透過率には含まれない。
+
+**聴覚（`HearingModel`）。** 音響経路の利得と、開けた場所での可聴半径から得た閾値との差を線形の聴覚量に換算する。
+
+```text
+excessDb = GainDb - ThresholdDb
+amount = 10^(excessDb / 10) * WindFactor * MaskingFactor
+intensity = 1 - exp(-amount)
+```
+
+`WindFactor` は音源から聞き手へ向かう水平風の成分で増減し、設定の上下限に収める。雨音によるマスキングは、音響評価器の騒音床と受音レベルから求める。音クラスがマスキング免除（`bExemptFromMasking`）なら `MaskingFactor = 1` とし、騒音床は結果の `NoiseFloorDb` に記録する。
+`amount >= 1` で可聴とし、量が大きいほど音源方向の誤差の上限は小さくなる。
+
+**嗅覚（`SmellModel`）。** 源の強さを `S`、水平距離を `d` とする。平滑化した水平風速の `smoothstep` を重みに、無風の濃さ `S * exp(-d / Lcalm)` と次の風の分布を補間する。風下方向の符号付き距離を `a`、風の軸からの横距離を `c` とする。匂いの濃さは雨の影響を受けない。
+
+- 風下（`a >= 0`）では、煙の濃さ `S * exp(-a / L_down) * exp(-c² / (2σ²))` を使う。幅 `σ = base + spread * a` は風下ほど広がる。
+- 風上（`a < 0`）では、濃さは `S * UpwindFactor * exp(-d / L_up)` となる。
+
+**気づき（`AwarenessIntegrator`）。** 刺激の強さ `I` を 0～1 に収め、気づき `a` を時間刻み `dt`（秒）で更新する。個体の感度はこの積分の増加項だけに掛ける。
+
+```text
+a = clamp(a + (Gain * I * Sensitivity - Decay * (1 - I)) * dt, 0, 1)
+```
+
+`Suspicious` と `Alert` は昇格の保留を別々に持つ。各段階の閾値に達するまでの時間を、閾値と積分前の気づきの差を増加率で割って求める。その時点から、シードと反応回数で決まる遅れを数える。更新開始時にすでに閾値以上なら、更新の先頭から数える。`Suspicious` への昇格を待つ間も、`Alert` の閾値に達すればその遅れが進む。閾値からヒステリシス幅を引いた値を下回ると、その段階からの降格または保留解除が即座に起こる。
+閾値に達してから更新の終わりまでの時間も遅れに算入するため、更新間隔の分だけ余計に待つことはない。たとえば初期値 `a = 0`、`I = 1`、感度 10、`Gain = 1.5` なら、`Alert` の閾値 0.8 に約 0.053 秒で達する。遅れ 0.3 秒、ジッター 0、`dt = 0.2` 秒なら、開始から 0.4 秒の更新で `Alert` に昇格する。
+位置を伴う刺激が途絶えて `MemorySeconds` が経つと、最終既知位置を忘れる。
+
+調整値は `Assets/AI/PerceptionTuning.json` にあり、同梱値も組み込みの既定値も仮の値である。`LoadPerceptionTuningFromAssetFile` は指定の項目を既定値に重ね、検証に成功したときだけ `PerceptionTuning` を更新する。`vision.fieldOfViewEdgeDegrees` は有限の正の値だけを受け付ける。
+実行時にこのファイルを読み込んで各モデルを知覚処理につなぐことと、物理のレイによる固体の遮蔽判定は G13-GR24-PERCEPTION-SERVICE が担当する。[PerceptionTuning.json](../../Assets/AI/PerceptionTuning.json)
+
+## 匂いの痕跡
+
+AI モジュールが `ScentTrailService` と登録された `ScentTrail` を所有する。Game は GameThread で `IAIModule::GetScentTrails()` からサービスを借りる。痕跡・照会・嗅ぐ状態は気象の値を引数に取らず、気象のヘッダも include しない。
+
+| `ScentTrail` の項目 | 意味 |
+|---|---|
+| `Id`、`Name`、`DestinationKey`、`SourceObjectId` | 登録 ID（0 は無効）、名前、目的地のキー、作成元の ObjectId（作成元がなければ 0）。 |
+| `Path`、`Strengths`、`Width` | 始点から目的地へ並ぶ折れ線、各点の強度、痕跡の幅。`S` は始点から `Path` に沿って測る 3D の弧長（m）。 |
+| `StrengthFalloff` | 照会時は隣接点の強度を線形補間し、`lerp(StartFactor, 1, (S / 経路長)^Exponent)` を掛ける。既定の `StartFactor` は 0.25、`Exponent` は 1。 |
+| `bActive`、`bSnapped` | 最寄り点の照会対象か、全点が地面に吸着済みか。 |
+
+**痕跡の作り方**
+
+- **配置マーカー。** シーンの `ScentTrailComponent`（`TargetKey`、`Width`）と、子の並び順に取った `ScentTrailPointComponent`（位置、`Intensity`）が正本で、`*.scenttrail.json` は使わない。XZ だけを求心 Catmull–Rom 曲線（α = 0.5）で結び、水平間隔が最大 0.5 m、弦の誤差が 0.05 m 以下になるよう細分する。Y と強度は元の区間で線形補間する。シーン読み込み後、マーカーの主群の Tick で作成元ごとに 1 回登録する。登録後にマーカーを動かした場合は、シーンを読み直すと反映される。
+- **Nav 経路。** 目的地が設定されていれば、嗅ぎ始めに経路を 1 回だけ要求する。成功または部分到達の点列を同じ XZ 曲線で平滑化し、各点の強度を 1 として痕跡に写す。
+
+どちらも `INavTerrainSource::IsHeightAvailable` で高さを取得できる点を調べ、地面に吸着する。未ロードの点は補間した Y を保ち、痕跡全体は `bSnapped = false` のままとなる。`ResnapUnsnapped` が後から吸着し直す。
+
+**照会と表示**
+
+- `Query` は照会位置の Y を使わず、XZ の最寄り点を探す。有限の `hintS` があれば、候補をその前後 5 m の弧長区間に限り、8 の字の交差で離れた枝へ飛ぶのを防ぐ。水平距離が同じならヒントに近い `S`、さらに同じなら先の線分を採る。ヒントなしでは全線分を調べ、同距離なら小さい `S` を採る。`Tangent` は目的地へ向かう接線で、水平距離が `maxLateral` を超えれば結果は無効になる。
+- `QueryNearestAny` はアクティブな全痕跡から同じ横距離上限で最寄りのものを選ぶ。痕跡間で同距離なら登録順が早いものを採る。`SetTrailActive` で登録を保ったまま照会対象を切り替えられる。
+- `ExtractDisplayWindow` は最寄りの `S` を基準に [−5, +40] m を経路の範囲内で切り出す。両端はその弧長で評価した `Path` 上の点に固定し、内側を Ramer–Douglas–Peucker（RDP）法で間引く。弦の許容誤差は 0.1 m から始め、64 線分を超える間は 1.5 倍ずつ広げる。AI が返すのは表示用の点列までで、帯の描画は別に扱う。
+
+**犬の嗅ぐ操作。** `ScentSniffComponent` は Input 群で `Sniff` の押下を受け、ワールド時間を 1/60 s の固定ステップで進める。`ScentSniffState` はフェードイン 0.4 s → 保持 6 s → フェードアウト 0.4 s → クールダウン 1 s の順に進み、作動中とクールダウン中の再入力を無視する。ポーズ中は進まず、表示強度は前後の固定歩を補間する。
+
+- `OnSniffStarted` はフェードイン開始時、`OnSniffEnded` はフェードアウト終了時に通知する。Game はそれぞれ `Foley.SniffStart`、`Foley.SniffEnd` を名前で鳴らす。バンクにその音がなければ鳴らない。
+- 嗅いでいる間は直前の `S` をヒントに追跡し、結果が無効なら `QueryNearestAny` で探す。犬の横距離上限は 20 m。`AnimatorComponent::SetLookTarget` で鼻の視線を最寄り点に向ける（優先度 10）。0.5 s ごとに消えたマーカーの痕跡を外し、未吸着の痕跡を吸着し直す。
+
+時間、表示窓の前後幅、ヒントからの最大移動量、横距離上限はいずれも実測の根拠がない仮値である。現在の DogMovementSmoke の犬はカプセルで `AnimatorComponent` がなく、バンクにも嗅ぎ音がないため、このシーンでは鼻の視線と音は出ない。
+
 ## デバッグ描画と対象範囲
 
 格子の印はカメラ位置を中心とする XZ 円内だけを `DebugDrawQueue` に送る。既定半径は 24 m、地面からの高さは 0.05 m、1 回の上限は 4096 セル。複数のフラグがあれば表の上から最初に一致した色を使う。
@@ -254,4 +364,4 @@ AI は固定歩ごとに飛行用の probe を Engine の `SceneQuery` に結ぶ
 
 `IAIModule::SetSteeringDebugDrawEnabled` はナビの描画とは独立したスイッチで、既定は無効。`LateTick` でカメラから XZ 半径 60 m 以内の有効な個体に、上限適用後の操舵速度を緑、適用前の希望速度を黄で描く。目標は水色の球と個体からの線、`KeepDistance` の上下限は目標を中心とする 2 本の円、`MoveTo` の準備済み経路は青い折れ線で示す。要求の版が変わった直後は古い目標・帯・経路を描かない。Release ではスイッチは無効で `IsSteeringDebugDrawEnabled()` は常に `false`。[SteeringDebugDraw.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringDebugDraw.cpp)
 
-この格子が扱う障害物は静的な XZ 足跡である。動く障害物の更新、格子ベイク用の地形ポートと実地形データの接続、ベイク済みナビ資産の生成・読み込みは対象外。HPA* による階層探索は実測で必要性が示された場合に限る。同じ XZ に複数の歩行面を持つ橋の上下や建物内部の階層は、この単層表現の対象外である。
+静的な XZ 足跡は格子にベイクし、動く障害物の足跡はオーバーレイで更新する。格子ベイク用の地形ポートと実地形データの接続、ベイク済みナビ資産の生成・読み込みは対象外。HPA* による階層探索は実測で必要性が示された場合に限る。同じ XZ に複数の歩行面を持つ橋の上下や建物内部の階層は、この単層表現の対象外である。
