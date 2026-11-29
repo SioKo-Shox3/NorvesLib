@@ -13232,3 +13232,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証（新しい Public API の危険地帯）。`--ai-perception-smoke` の起動の確かめは G13-GR22-AI-SMOKE-CHECK。
 - Notes: 聞き手の世代が変わると、ヒントの更新はその歩で即座に始め直す（世代が変わらない耳の位置・感度の更新では始め直さない）。sink の差し替えでは、新しい sink の公開中のヒントも照合の歩で消す。合わせた半径が負になる調整値の欠けは格子の半径 0 のまま（読み込みの検査で弾かれる値）。予算・周期・`PairsPerTurn`・`minSmellStrength` はすべて仮で未計測。
 - U24 貸し先が変わったら今の貸し先のヒントを必ず消し、匂いの探索半径に単精度の丸めの余裕を含める: 着地(直し 0 回)
+
+## G13-GR24-PERCEPTION-SERVICE 評価者の残り 2 件の直し（2026-11-29、run 20261129-195220・反復 2）
+- Done: ヒントの貸し先の照合で、貸し先か聞き手の世代が変わったら今の貸し先があれば必ず公開中のヒントを消す（A→B→A と戻した場合や、世代の番号が以前と同じ別の貸し先でも、以前に公開した期限切れの音が残らない）。古い貸し先は借用なので触らない。匂いの探索半径 `ComputeSmellSearchRadius` は源の強さと感度を別々に受け、採用の判定で濃さと強さが単精度へ丸められて下限に届く分（正規化数の相対 2^-23・非正規化数の絶対 2^-149・倍精度の乗除と `exp`・`hypot`・`lerp` の誤差）を引いた濃さの下限から求め、下限が正にならなければ全件走査へ回す。半径には `1 + 2^-40` の余裕を掛ける。源の強さ・感度・検知の濃さ・採用下限が各 1、風下長 1e10 の設定では半径が約 2384 m となり全件走査に入るので、風下 200 m（濃さ 0.99999998 が単精度で 1 になり採用される）の源も候補に入る。既定値（源の強さ・感度 1）の嗅覚の半径は 211.9327 m のまま。`Docs/Architecture/AIModule.md` の嗅覚の探索半径とヒントの貸し先の照合の説明を合わせた。
+- 証拠: `.harness/relay/G13-GR24-PERCEPTION-SERVICE-U24-verify.txt`（`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、`error C`・`error LNK` 0 件、`PerceptionService.cpp`・`PerceptionTuning.cpp`・`StimulusEvaluation.cpp` をコンパイルして `Game.exe` を生成。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致）。ctest の行は回していない（試験を回さない決まり）。
+- 試験: 試験は作らず回していない（人の決まり）。撮影・計測・Game の起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 四足を操作してヒントの貸し先や聞き手を切り替える場面（`Game.exe --ai-perception-smoke` など）で、切り替えて戻した直後に消えたはずの足音・匂いのヒントが再び出ないこと。`AI_SMOKE mode=perception result=pass|fail` と F9 の `VISIBLE_WITHOUT_COLLISION count=` は前の反復と同じ見どころ。
+- Next: ランナーの評価者の反証（新しい Public API の危険地帯）。`--ai-perception-smoke` の起動の確かめは G13-GR22-AI-SMOKE-CHECK。
+- Notes: 非正規化数の領域の検知の濃さ・採用下限（余裕を引いた濃さの下限が正にならない設定）では、嗅覚は常に全件走査になる（費用は登録済みの刺激源の数に比例）。配り役の再開で `ElapsedSeconds` を戻さないため、聞き手を替えた直後の最初の更新の平滑化の時間に旧聞き手の経過が含まれる（追跡は消しているので、0 から立ち上がる速さだけに効く）。
