@@ -1167,6 +1167,8 @@ namespace Game
         m_bDogMovementSmoke = false;
         m_bAINavSmoke = false;
         m_bAIScentSmoke = false;
+        m_AIScentCapturePath.clear();
+        m_AIScentFogDensity = 0.0f;
         m_bCombatSmoke = false;
         m_bEncounterSmoke = false;
         m_bEnemySmoke = false;
@@ -1863,6 +1865,29 @@ namespace Game
                     return false;
                 }
                 m_bAIScentSmoke = true;
+                continue;
+            }
+            String scentValue;
+            if (args[i] == TEXT("--ai-scent-capture") ||
+                TryStripPrefix(args[i], TEXT("--ai-scent-capture="), scentValue))
+            {
+                if (!m_AIScentCapturePath.empty() || !ToFilesystemPath(scentValue).is_absolute())
+                {
+                    LOG_ERROR("--ai-scent-capture には PNG の絶対パスを一度だけ指定してください");
+                    return false;
+                }
+                m_AIScentCapturePath = scentValue;
+                continue;
+            }
+            if (args[i] == TEXT("--ai-scent-fog") || TryStripPrefix(args[i], TEXT("--ai-scent-fog="), scentValue))
+            {
+                if (m_AIScentFogDensity > 0.0f ||
+                    !TryParseBoundedFloat(scentValue, 0.0f, std::numeric_limits<float>::max(), m_AIScentFogDensity) ||
+                    m_AIScentFogDensity <= 0.0f)
+                {
+                    LOG_ERROR("--ai-scent-fog には正の有限の密度を一度だけ指定してください");
+                    return false;
+                }
                 continue;
             }
             if (args[i] == TEXT("--dog-movement-smoke"))
@@ -4253,6 +4278,11 @@ namespace Game
                 return false;
             }
         }
+        if (!m_bAIScentSmoke && (!m_AIScentCapturePath.empty() || m_AIScentFogDensity > 0.0f))
+        {
+            LOG_ERROR("--ai-scent-capture と --ai-scent-fog を使うには --ai-scent-smoke が必要です");
+            return false;
+        }
         if (m_bAINavSmoke && m_bAIScentSmoke)
         {
             LOG_ERROR("--ai-nav-smoke と --ai-scent-smoke は併用できません");
@@ -6122,9 +6152,13 @@ namespace Game
         registerMode(AINavSmoke, [](const GameModeParams&) -> Container::TUniquePtr<IGameMode> {
             return MakeUnique<AINavSmokeMode>();
         });
-        registerMode(AIScentSmoke, [](const GameModeParams&) -> Container::TUniquePtr<IGameMode> {
-            return MakeUnique<AIScentSmokeMode>();
-        });
+        registerMode(AIScentSmoke,
+            [capturePath = m_AIScentCapturePath, fogDensity = m_AIScentFogDensity](const GameModeParams&) -> Container::TUniquePtr<IGameMode> {
+                auto mode = MakeUnique<AIScentSmokeMode>();
+                mode->GetData().CapturePath = capturePath;
+                mode->GetData().FogDensity = fogDensity;
+                return mode;
+            });
         const auto dogDrive = m_DogDrive;
         const bool bDogAutopilot = m_bDogMovementAutopilot;
         const auto dogAutopilotPath = m_DogMovementAutopilotPath;

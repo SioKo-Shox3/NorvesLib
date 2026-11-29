@@ -1,8 +1,11 @@
 ﻿#pragma once
 
 #include "AI/Scent/ScentTrail.h"
+#include "Container/String.h"
 #include "GameMode/TGameMode.h"
 #include "Math/Vector2.h"
+#include "Rendering/SceneProxy.h"
+#include "Rendering/VolumetricFog.h"
 
 namespace Game::GameModes
 {
@@ -10,6 +13,21 @@ namespace Game::GameModes
     {
         NorvesLib::Modules::AI::ScentTrailId TrailId = NorvesLib::Modules::AI::kInvalidScentTrailId;
         uint64_t DogId = 0;
+        NorvesLib::Core::Container::String CapturePath;
+        float FogDensity = 0.0f;
+        NorvesLib::Core::Rendering::VolumetricFogParameters PreviousFog{};
+        NorvesLib::Core::Rendering::CameraProxy Camera{};
+        NorvesLib::Math::Vector3 BandPoint{};
+        NorvesLib::Math::Vector3 ReferencePoint{};
+        uint64_t CaptureRequestId = 0;
+        double CaptureRequestTime = 0;
+        bool CaptureSaved = false;
+        struct SmokeResult
+        {
+            bool Complete = false;
+            const char* Failure = nullptr;
+        };
+        SmokeResult Result{};
         double Elapsed = 0;
         double SniffStartTime = -1;
         uint32_t MaxSegments = 0;
