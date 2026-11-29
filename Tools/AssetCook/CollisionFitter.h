@@ -67,7 +67,7 @@ namespace NorvesLib::Tools::AssetCook
     {
         CollisionFitStatus Status = CollisionFitStatus::InvalidInput;
         Core::Container::VariableArray<CollisionFitShape> Shapes;
-        float SolidVolume = 0.0f;        // 中身の体積の見積もり。
+        float SolidVolume = 0.0f;        // 最長辺を 32 分割したボクセル格子による中身の体積の見積もり。
         float ShapeVolume = 0.0f;        // 当てはめた形の体積の和。
         float VolumeRatio = 0.0f;        // 中身の体積を形の体積で割った値。
         float HullVolumeRetained = 1.0f; // 凸包の間引き後の体積を間引き前の体積で割った値。

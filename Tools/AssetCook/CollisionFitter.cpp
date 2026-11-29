@@ -842,6 +842,442 @@ namespace NorvesLib::Tools::AssetCook
             }
             return shapes;
         }
+
+        constexpr int VoxelResolution = 32;
+
+        struct GridCoordinate
+        {
+            int Values[3]{};
+            int& operator[](size_t axis) { return Values[axis]; }
+            int operator[](size_t axis) const { return Values[axis]; }
+        };
+
+        struct GridLayout
+        {
+            GridCoordinate Size;
+
+            size_t GetCount() const
+            {
+                return static_cast<size_t>(Size[0] * Size[1] * Size[2]);
+            }
+
+            size_t GetIndex(int x, int y, int z) const
+            {
+                return static_cast<size_t>(x + Size[0] * (y + Size[1] * z));
+            }
+
+            GridCoordinate GetCoordinate(size_t index) const
+            {
+                const int cell = static_cast<int>(index);
+                const int row = cell / Size[0];
+                return {{cell % Size[0], row % Size[1], row / Size[1]}};
+            }
+
+            GridLayout Expanded(int extra) const
+            {
+                return {{{Size[0] + extra, Size[1] + extra, Size[2] + extra}}};
+            }
+        };
+
+        struct VoxelGrid
+        {
+            DoubleVector Origin;
+            GridLayout Layout;
+            double Side = 0.0;
+            VariableArray<size_t> Solid;
+
+            double GetVoxelVolume() const { return Side * Side * Side; }
+        };
+
+        enum class VoxelState : uint8_t { Empty, Surface, Outside };
+
+        DoubleVector ReadPosition(const CollisionFitInput& input, size_t vertex)
+        {
+            const size_t offset = vertex * 3;
+            return {{input.Positions[offset], input.Positions[offset + 1], input.Positions[offset + 2]}};
+        }
+
+        void MarkTriangleVoxels(const DoubleVector (&triangle)[3], const GridLayout& layout,
+                                const GridLayout& padded, VariableArray<VoxelState>& states)
+        {
+            // 格子座標では一辺が 1 なので、箱の各面を 1e-9 だけ広げる。
+            constexpr double padding = 1e-9;
+            constexpr double halfSide = 0.5 + padding;
+            GridCoordinate first;
+            GridCoordinate last;
+            for (size_t axis = 0; axis < 3; ++axis)
+            {
+                // 箱の 3 軸の分離判定を兼ねる。接する両側のセルを含める。
+                const auto bounds = std::minmax({triangle[0][axis], triangle[1][axis], triangle[2][axis]});
+                first[axis] = std::max(0, static_cast<int>(std::ceil(bounds.first - padding)) - 1);
+                last[axis] = std::min(layout.Size[axis] - 1, static_cast<int>(std::floor(bounds.second + padding)));
+            }
+            if (first[0] == last[0] && first[1] == last[1] && first[2] == last[2] &&
+                states[padded.GetIndex(first[0] + 1, first[1] + 1, first[2] + 1)] == VoxelState::Surface)
+            {
+                return;
+            }
+
+            const DoubleVector edges[] = {triangle[1] - triangle[0], triangle[2] - triangle[1], triangle[0] - triangle[2]};
+            constexpr DoubleVector boxAxes[] = {{{1.0, 0.0, 0.0}}, {{0.0, 1.0, 0.0}}, {{0.0, 0.0, 1.0}}};
+            constexpr size_t axisCount = 10;
+            DoubleVector axes[axisCount] = {Cross(edges[0], edges[1])};
+            size_t nextAxis = 1;
+            for (const DoubleVector& edge : edges)
+            {
+                for (const DoubleVector& boxAxis : boxAxes)
+                {
+                    axes[nextAxis++] = Cross(edge, boxAxis);
+                }
+            }
+
+            // 残る 10 軸では、広げた箱が重なる中心位置の範囲を先に求める。
+            ProjectionRange ranges[axisCount];
+            for (size_t axis = 0; axis < axisCount; ++axis)
+            {
+                for (const DoubleVector& point : triangle)
+                {
+                    ranges[axis].Include(Dot(point, axes[axis]));
+                }
+                const double radius = halfSide * (std::abs(axes[axis][0]) + std::abs(axes[axis][1]) + std::abs(axes[axis][2]));
+                ranges[axis].Min -= radius;
+                ranges[axis].Max += radius;
+            }
+
+            for (int z = first[2]; z <= last[2]; ++z)
+            {
+                for (int y = first[1]; y <= last[1]; ++y)
+                {
+                    for (int x = first[0]; x <= last[0]; ++x)
+                    {
+                        VoxelState& state = states[padded.GetIndex(x + 1, y + 1, z + 1)];
+                        if (state == VoxelState::Surface)
+                        {
+                            continue;
+                        }
+                        const DoubleVector center{{x + 0.5, y + 0.5, z + 0.5}};
+                        size_t axis = 0;
+                        for (; axis < axisCount; ++axis)
+                        {
+                            const double projection = Dot(center, axes[axis]);
+                            if (projection < ranges[axis].Min || projection > ranges[axis].Max)
+                            {
+                                break;
+                            }
+                        }
+                        if (axis == axisCount)
+                        {
+                            state = VoxelState::Surface;
+                        }
+                    }
+                }
+            }
+        }
+
+        void MarkOutsideVoxels(const GridLayout& padded, VariableArray<VoxelState>& states)
+        {
+            VariableArray<size_t> queue;
+            queue.reserve(states.size());
+            states[0] = VoxelState::Outside;
+            queue.push_back(0);
+            for (size_t head = 0; head < queue.size(); ++head)
+            {
+                const GridCoordinate cell = padded.GetCoordinate(queue[head]);
+                for (size_t axis = 0; axis < 3; ++axis)
+                {
+                    for (const int step : {-1, 1})
+                    {
+                        GridCoordinate neighbor = cell;
+                        neighbor[axis] += step;
+                        if (neighbor[axis] < 0 || neighbor[axis] >= padded.Size[axis])
+                        {
+                            continue;
+                        }
+                        const size_t index = padded.GetIndex(neighbor[0], neighbor[1], neighbor[2]);
+                        if (states[index] == VoxelState::Empty)
+                        {
+                            states[index] = VoxelState::Outside;
+                            queue.push_back(index);
+                        }
+                    }
+                }
+            }
+        }
+
+        VoxelGrid VoxelizeMesh(const CollisionFitInput& input)
+        {
+            VoxelGrid grid;
+            ProjectionRange bounds[3];
+            for (size_t vertex = 0; vertex < input.Positions.size() / 3; ++vertex)
+            {
+                const DoubleVector point = ReadPosition(input, vertex);
+                for (size_t axis = 0; axis < 3; ++axis)
+                {
+                    bounds[axis].Include(point[axis]);
+                }
+            }
+            grid.Side = std::max({bounds[0].Width(), bounds[1].Width(), bounds[2].Width()}) / VoxelResolution;
+            if (grid.Side == 0.0)
+            {
+                return grid;
+            }
+            for (size_t axis = 0; axis < 3; ++axis)
+            {
+                grid.Origin[axis] = bounds[axis].Min;
+                grid.Layout.Size[axis] = std::clamp(static_cast<int>(std::ceil(bounds[axis].Width() / grid.Side)), 1, VoxelResolution);
+            }
+
+            const GridLayout padded = grid.Layout.Expanded(2);
+            VariableArray<VoxelState> states(padded.GetCount(), VoxelState::Empty);
+            const double inverseSide = 1.0 / grid.Side;
+            for (size_t offset = 0; offset < input.Indices.size(); offset += 3)
+            {
+                DoubleVector triangle[3];
+                for (size_t corner = 0; corner < 3; ++corner)
+                {
+                    triangle[corner] = (ReadPosition(input, input.Indices[offset + corner]) - grid.Origin) * inverseSide;
+                }
+                MarkTriangleVoxels(triangle, grid.Layout, padded, states);
+            }
+            MarkOutsideVoxels(padded, states);
+
+            grid.Solid.reserve(grid.Layout.GetCount());
+            for (int z = 0; z < grid.Layout.Size[2]; ++z)
+            {
+                for (int y = 0; y < grid.Layout.Size[1]; ++y)
+                {
+                    for (int x = 0; x < grid.Layout.Size[0]; ++x)
+                    {
+                        if (states[padded.GetIndex(x + 1, y + 1, z + 1)] != VoxelState::Outside)
+                        {
+                            grid.Solid.push_back(grid.Layout.GetIndex(x, y, z));
+                        }
+                    }
+                }
+            }
+            return grid;
+        }
+
+        struct CompoundPart
+        {
+            VariableArray<size_t> Voxels;
+            CollisionFitShape Shape;
+            double VolumeRatio = 0.0;
+            bool bSplittable = true;
+        };
+
+        VariableArray<DoubleVector> GetVoxelCorners(const VoxelGrid& grid, Span<const size_t> voxels)
+        {
+            const GridLayout corners = grid.Layout.Expanded(1);
+            VariableArray<uint8_t> used(corners.GetCount(), 0);
+            for (const size_t voxel : voxels)
+            {
+                const GridCoordinate cell = grid.Layout.GetCoordinate(voxel);
+                for (int corner = 0; corner < 8; ++corner)
+                {
+                    used[corners.GetIndex(cell[0] + (corner & 1), cell[1] + ((corner >> 1) & 1),
+                                          cell[2] + (corner >> 2))] = 1;
+                }
+            }
+
+            VariableArray<DoubleVector> offsets;
+            offsets.reserve(std::min(used.size(), voxels.size() * 8));
+            for (size_t index = 0; index < used.size(); ++index)
+            {
+                if (used[index])
+                {
+                    const GridCoordinate corner = corners.GetCoordinate(index);
+                    offsets.push_back({{corner[0] * grid.Side, corner[1] * grid.Side, corner[2] * grid.Side}});
+                }
+            }
+            return offsets;
+        }
+
+        void EncloseBoxCorners(CollisionFitShape& box, Span<const DoubleVector> corners, const DoubleVector& origin)
+        {
+            const DoubleVector centerOffset = origin - ToDouble(box.Center);
+            const DoubleVector axes[] = {RotatedAxis(box.Rotation, Vector3::UnitX), RotatedAxis(box.Rotation, Vector3::UnitY),
+                                         RotatedAxis(box.Rotation, Vector3::UnitZ)};
+            DoubleVector half = ToDouble(box.Dimensions);
+            for (const DoubleVector& corner : corners)
+            {
+                const DoubleVector delta = corner + centerOffset;
+                for (size_t axis = 0; axis < 3; ++axis)
+                {
+                    half[axis] = std::max(half[axis], std::abs(Dot(delta, axes[axis])));
+                }
+            }
+            box.Dimensions = {RoundUpToFloat(half[0]), RoundUpToFloat(half[1]), RoundUpToFloat(half[2])};
+        }
+
+        void EncloseCapsuleCorners(CollisionFitShape& capsule, Span<const DoubleVector> corners, const DoubleVector& origin)
+        {
+            const DoubleVector centerOffset = origin - ToDouble(capsule.Center);
+            const DoubleVector axis = RotatedAxis(capsule.Rotation, Vector3::UnitY);
+            const double halfHeight = capsule.Dimensions.y;
+            const double radius = capsule.Dimensions.x;
+            double radiusSquared = radius * radius;
+            for (const DoubleVector& corner : corners)
+            {
+                // 球では半高が 0 なので、線分の最近点は中心になる。
+                const DoubleVector delta = corner + centerOffset;
+                const double along = std::clamp(Dot(delta, axis), -halfHeight, halfHeight);
+                radiusSquared = std::max(radiusSquared, LengthSquared(delta - axis * along));
+            }
+            capsule.Dimensions.x = RoundUpToFloat(std::sqrt(radiusSquared));
+        }
+
+        double GetVolumeRatio(double solidVolume, double shapeVolume)
+        {
+            return shapeVolume > 0.0 ? solidVolume / shapeVolume : 0.0;
+        }
+
+        void FitCompoundPart(const VoxelGrid& grid, CompoundPart& part)
+        {
+            const VariableArray<DoubleVector> corners = GetVoxelCorners(grid, part.Voxels);
+            const DoubleVector midpoint{{grid.Layout.Size[0] * grid.Side * 0.5, grid.Layout.Size[1] * grid.Side * 0.5,
+                                         grid.Layout.Size[2] * grid.Side * 0.5}};
+            // 格子の中央を基準にして、入力の平行移動で格子点の精度を落とさない。
+            VariableArray<Vector3> points;
+            points.reserve(corners.size());
+            for (const DoubleVector& corner : corners)
+            {
+                points.push_back(ToVector3(corner - midpoint));
+            }
+
+            CollisionFitShape box = FitBox(points, {});
+            CollisionFitShape capsule = FitCapsule(points, {CollisionCapsuleAxis::Pca, 1.0f});
+            box.Center = ToVector3(grid.Origin + (midpoint + ToDouble(box.Center)));
+            capsule.Center = ToVector3(grid.Origin + (midpoint + ToDouble(capsule.Center)));
+
+            // 出力に保存する中心と寸法で、格子点を包むように補正する。
+            const double solidVolume = static_cast<double>(part.Voxels.size()) * grid.GetVoxelVolume();
+            double boxRatio = 0.0;
+            if (IsFinite(box.Center) && IsFinite(box.Dimensions))
+            {
+                EncloseBoxCorners(box, corners, grid.Origin);
+                boxRatio = GetVolumeRatio(solidVolume, GetShapeVolume(box));
+            }
+            double capsuleRatio = 0.0;
+            if (IsFinite(capsule.Center) && IsFinite(capsule.Dimensions))
+            {
+                EncloseCapsuleCorners(capsule, corners, grid.Origin);
+                capsuleRatio = GetVolumeRatio(solidVolume, GetShapeVolume(capsule));
+            }
+            part.Shape = capsuleRatio > boxRatio ? std::move(capsule) : std::move(box);
+            part.VolumeRatio = std::max(boxRatio, capsuleRatio);
+        }
+
+        bool SplitCompoundPart(const GridLayout& layout, Span<const size_t> voxels,
+                               CompoundPart& left, CompoundPart& right)
+        {
+            int counts[3][VoxelResolution]{};
+            for (const size_t voxel : voxels)
+            {
+                const GridCoordinate cell = layout.GetCoordinate(voxel);
+                for (size_t axis = 0; axis < 3; ++axis)
+                {
+                    ++counts[axis][cell[axis]];
+                }
+            }
+
+            const int count = static_cast<int>(voxels.size());
+            int64_t variance[3]{};
+            for (size_t axis = 0; axis < 3; ++axis)
+            {
+                int64_t sum = 0;
+                int64_t sumSquares = 0;
+                for (int coordinate = 0; coordinate < layout.Size[axis]; ++coordinate)
+                {
+                    const int weighted = coordinate * counts[axis][coordinate];
+                    sum += weighted;
+                    sumSquares += coordinate * weighted;
+                }
+                // 共通の倍率を除いた分散。整数で計算し、同じ分散は同値になる。
+                variance[axis] = count * sumSquares - sum * sum;
+            }
+            size_t axes[] = {0, 1, 2};
+            std::sort(axes, axes + 3, [&variance](size_t a, size_t b)
+            {
+                return variance[a] == variance[b] ? a < b : variance[a] > variance[b];
+            });
+
+            for (const size_t axis : axes)
+            {
+                int cut = 0;
+                int leftCount = 0;
+                while (leftCount + counts[axis][cut] <= count / 2)
+                {
+                    leftCount += counts[axis][cut++];
+                }
+                if (leftCount == 0)
+                {
+                    // 中央値より小さい座標がなければ、中央値と同じ座標を左へ入れる。
+                    leftCount = counts[axis][cut++];
+                }
+                if (leftCount == count)
+                {
+                    continue;
+                }
+
+                left.Voxels.reserve(static_cast<size_t>(leftCount));
+                right.Voxels.reserve(static_cast<size_t>(count - leftCount));
+                for (const size_t voxel : voxels)
+                {
+                    const GridCoordinate cell = layout.GetCoordinate(voxel);
+                    (cell[axis] < cut ? left.Voxels : right.Voxels).push_back(voxel);
+                }
+                return true;
+            }
+            return false;
+        }
+
+        VariableArray<CollisionFitShape> FitCompound(VoxelGrid& grid, const CollisionCompoundOptions& options)
+        {
+            VariableArray<CompoundPart> parts;
+            parts.reserve(options.MaxParts);
+            parts.emplace_back().Voxels = std::move(grid.Solid);
+            FitCompoundPart(grid, parts.front());
+            while (parts.size() < options.MaxParts)
+            {
+                size_t selected = parts.size();
+                double lowestRatio = options.MinVolumeRatio;
+                for (size_t index = 0; index < parts.size(); ++index)
+                {
+                    const CompoundPart& part = parts[index];
+                    if (part.bSplittable && part.Voxels.size() >= 2 && part.VolumeRatio < lowestRatio)
+                    {
+                        selected = index;
+                        lowestRatio = part.VolumeRatio;
+                    }
+                }
+                if (selected == parts.size())
+                {
+                    break;
+                }
+
+                CompoundPart left;
+                CompoundPart right;
+                if (!SplitCompoundPart(grid.Layout, parts[selected].Voxels, left, right))
+                {
+                    parts[selected].bSplittable = false;
+                    continue;
+                }
+
+                FitCompoundPart(grid, left);
+                FitCompoundPart(grid, right);
+                parts[selected] = std::move(left);
+                parts.insert(parts.begin() + selected + 1, std::move(right));
+            }
+
+            VariableArray<CollisionFitShape> shapes;
+            shapes.reserve(parts.size());
+            for (CompoundPart& part : parts)
+            {
+                shapes.push_back(std::move(part.Shape));
+            }
+            return shapes;
+        }
     }
 
     CollisionFitResult FitCollision(const CollisionFitInput& input, const CollisionFitOptions& options)
@@ -857,11 +1293,6 @@ namespace NorvesLib::Tools::AssetCook
             result.Status = CollisionFitStatus::InvalidOptions;
             return result;
         }
-        if (options.Mode == CollisionFitMode::Compound || options.Mode == CollisionFitMode::Convex)
-        {
-            result.Status = CollisionFitStatus::NotImplemented;
-            return result;
-        }
         if (options.Mode == CollisionFitMode::PerBoneCapsules)
         {
             result.Status = ValidateSkin(input);
@@ -871,7 +1302,10 @@ namespace NorvesLib::Tools::AssetCook
             }
         }
 
-        const PointSet pointSet = BuildPointSet(input, options);
+        VoxelGrid grid = VoxelizeMesh(input);
+        const double solidVolume = static_cast<double>(grid.Solid.size()) * grid.GetVoxelVolume();
+        const bool bFitCompound = options.Mode == CollisionFitMode::Compound && grid.Side > 0.0;
+        const PointSet pointSet = bFitCompound || options.Mode == CollisionFitMode::Convex ? PointSet{} : BuildPointSet(input, options);
         const Span<const Vector3> points = pointSet.Points;
         switch (options.Mode)
         {
@@ -889,11 +1323,20 @@ namespace NorvesLib::Tools::AssetCook
             if (result.Shapes.empty())
             {
                 result.Status = CollisionFitStatus::NoBoneShapes;
-                return result;
             }
             break;
         case CollisionFitMode::Compound:
+            if (bFitCompound)
+            {
+                result.Shapes = FitCompound(grid, options.Compound);
+            }
+            else
+            {
+                result.Shapes.push_back(FitBox(points, options.Box));
+            }
+            break;
         case CollisionFitMode::Convex:
+            result.Status = CollisionFitStatus::NotImplemented;
             break;
         }
 
@@ -907,7 +1350,9 @@ namespace NorvesLib::Tools::AssetCook
             }
             totalVolume += GetShapeVolume(shape);
         }
+        result.SolidVolume = ToFloat(solidVolume);
         result.ShapeVolume = ToFloat(totalVolume);
+        result.VolumeRatio = ToFloat(GetVolumeRatio(solidVolume, totalVolume));
         return result;
     }
 
