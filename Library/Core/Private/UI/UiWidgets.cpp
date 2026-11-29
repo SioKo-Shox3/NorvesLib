@@ -132,7 +132,8 @@ namespace NorvesLib::Core::UI
             return {};
         }
         const FontAtlas* atlas = ctx.TextStyles->GetAtlas(params.Style);
-        if (!atlas)
+        const auto texture = ctx.TextStyles->GetTextureHandle(params.Style);
+        if (!atlas || !texture.IsValid())
         {
             return {};
         }
@@ -171,7 +172,7 @@ namespace NorvesLib::Core::UI
         const float originY = boxPx.Y + (boxPx.Height - layout->SizePx.y * ratio) * params.VerticalAlign;
         const bool nativeSize = ratio == 1.0f;
         UiQuad quad;
-        quad.Texture = atlas->GetTextureHandle();
+        quad.Texture = texture;
         quad.Category = UiDrawCategory::Text;
         quad.Sampler = nativeSize ? Rendering::BoardSampler::Point : Rendering::BoardSampler::LinearClamp;
         const bool clipped = ctx.DrawList.HasClipRect();

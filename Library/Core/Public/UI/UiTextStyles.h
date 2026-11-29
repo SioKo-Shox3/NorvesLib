@@ -2,7 +2,9 @@
 #pragma once
 
 #include "Container/PointerTypes.h"
+#include "Rendering/GpuResourceTypes.h"
 #include "Rendering/RenderResourcesFwd.h"
+#include "Resource/FontAtlas.h"
 #include "Text/FontAtlasTextMetrics.h"
 #include "Text/TextLayout.h"
 
@@ -14,9 +16,35 @@ namespace NorvesLib::Core
 
 namespace NorvesLib::Core::UI
 {
-    /// GameThread 専用。起動時に各スタイルの実効画素数で文字の atlas を同期で焼く。
-    /// Build の前に使う言語の文字列表を読み込む。訳文から収録するのは読み込み済みの言語の文字だけ。
-    /// 実行時の言語や倍率の差し替えは G15-GR69-ASYNC-ATLAS で扱う。
+    /// 1 スタイル分の焼きの入力。GameThread で文字列表から集める。
+    struct UiFontBakeInput
+    {
+        Container::AnsiString Style;
+        FontAtlasDesc Desc;
+    };
+
+    /// ワーカーが焼いた 1 スタイル分の結果。呼び出し側が Texture を設定し、GameThread で差し替える。
+    struct UiFontBakeResult
+    {
+        Container::AnsiString Style;
+        uint32_t EffectivePx = 0;
+        Container::TSharedPtr<FontAtlas> Atlas;
+        Container::TUniquePtr<FontAtlasTextMetrics> Metrics;
+        Rendering::TextureHandle Texture = Rendering::TextureHandle::Invalid();
+        bool bSucceeded = false;
+    };
+
+    /// 差し替えで外れた atlas。描画中のフレームが終わってから呼び出し側がテクスチャを解放する。
+    struct UiRetiredFont
+    {
+        Container::TSharedPtr<FontAtlas> Atlas;
+        Rendering::TextureHandle Texture = Rendering::TextureHandle::Invalid();
+    };
+
+    /// 起動時は読み込み済みの言語の文字列表から、各スタイルの実効画素数で atlas を同期で焼く。
+    /// 実行時に言語や倍率を変えるときは、UiFontService が CollectBakeInputs、ワーカーでの BakeCpu、
+    /// 描画資源を更新できる窓でのテクスチャ作成、ReplaceBakedStyles の順に進める。
+    /// 外れた atlas の解放は、描画中のフレームが終わってから呼び出し側が行う。
     class UiTextStyles
     {
     public:
@@ -30,14 +58,26 @@ namespace NorvesLib::Core::UI
         /// 一つでも焼ければ成功。構築後に再び呼ぶには先に登録元を渡して Shutdown する。
         bool Build(const Asset::AssetFileReader& reader, Rendering::TextureResources& textures,
                    const StringTable& strings, float uiScale, Container::AnsiStringView jsonPath = kDefaultJsonPath);
+        /// GameThread で入力を集める。bAllStyles が false なら実効画素数が変わらないスタイルを省く。
+        bool CollectBakeInputs(const StringTable& strings, float uiScale, bool bAllStyles,
+                               Container::VariableArray<UiFontBakeInput>& out) const;
+        /// GPU に触れずに焼く。入力と同じ順で、失敗したスタイルも結果に含める。
+        static void BakeCpu(const Container::VariableArray<UiFontBakeInput>& inputs, const Asset::AssetFileReader& reader,
+                            Container::VariableArray<UiFontBakeResult>& out);
+        static Rendering::TextureCreateInfo MakeAtlasTextureCreateInfo(const FontAtlas& atlas);
+        /// GameThread で登録済みの結果を反映し、外れた atlas とテクスチャを outRetired に追記する。
+        void ReplaceBakedStyles(Container::VariableArray<UiFontBakeResult>&& results, float uiScale,
+                                Container::VariableArray<UiRetiredFont>& outRetired);
         void Shutdown(Rendering::TextureResources& textures);
         static uint32_t ComputeEffectivePx(float basePx, float uiScale);
         float GetBakedUiScale() const { return m_BakedUiScale; }
+        bool HasDefinitions() const { return !m_Definitions.empty(); }
         bool HasStyle(Container::AnsiStringView style) const;
         const FontAtlas* GetAtlas(Container::AnsiStringView style) const;
+        Rendering::TextureHandle GetTextureHandle(Container::AnsiStringView style) const;
         const ITextMetrics* GetMetrics(Container::AnsiStringView style) const;
         uint32_t GetEffectivePx(Container::AnsiStringView style) const;
-        /// 結果は同じスタイルへの次の Layout または Shutdown まで有効。未構築なら nullptr。
+        /// 結果は同じスタイルへの次の Layout、差し替え、または Shutdown まで有効。未構築なら nullptr。
         const TextLayoutResult* Layout(Container::AnsiStringView style, Container::AnsiStringView utf8,
                                        const TextLayoutSettings& settings);
 
@@ -55,7 +95,8 @@ namespace NorvesLib::Core::UI
             Container::AnsiString Name;
             uint32_t EffectivePx = 0;
             Container::TSharedPtr<FontAtlas> Atlas;
-            FontAtlasTextMetrics Metrics;
+            Container::TUniquePtr<FontAtlasTextMetrics> Metrics;
+            Rendering::TextureHandle Texture = Rendering::TextureHandle::Invalid();
             TextLayoutCache Cache;
         };
 
