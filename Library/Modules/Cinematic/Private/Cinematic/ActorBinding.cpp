@@ -25,9 +25,25 @@ namespace NorvesLib::Modules::Cinematic
 
     void ActorBinding::BorrowAll(ICutsceneHost& host)
     {
-        for (Entry& entry : m_Entries)
+        for (size_t i = 0; i < m_Entries.size(); ++i)
         {
-            if (!entry.Handle.IsValid() || entry.bBorrowed)
+            Entry& entry = m_Entries[i];
+            if (!entry.Handle.IsValid() || entry.bBorrowed || entry.OwnerIndex >= 0)
+            {
+                continue;
+            }
+            for (size_t j = 0; j < i; ++j)
+            {
+                const Entry& owner = m_Entries[j];
+                if (owner.bBorrowed && owner.Handle == entry.Handle)
+                {
+                    entry.OwnerIndex = static_cast<int32_t>(j);
+                    NORVES_LOG_WARNING("Cinematic", "CUTSCENE_ACTOR shared_handle=1 name=%s owner=%s on_end_differs=%d 同じアクターの借用を共有し、返却には先の名前の終了設定を使います。",
+                                       entry.Name.c_str(), owner.Name.c_str(), entry.OnEnd != owner.OnEnd);
+                    break;
+                }
+            }
+            if (entry.OwnerIndex >= 0)
             {
                 continue;
             }
@@ -113,7 +129,8 @@ namespace NorvesLib::Modules::Cinematic
             return {};
         }
         const Entry& entry = m_Entries[static_cast<size_t>(actorIndex)];
-        return entry.bBorrowed ? entry.Handle : CutsceneActorHandle{};
+        const Entry& owner = entry.OwnerIndex >= 0 ? m_Entries[static_cast<size_t>(entry.OwnerIndex)] : entry;
+        return owner.bBorrowed ? owner.Handle : CutsceneActorHandle{};
     }
 
     size_t ActorBinding::GetActorCount() const

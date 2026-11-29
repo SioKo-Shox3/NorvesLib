@@ -16,6 +16,7 @@ namespace NorvesLib::Modules::Cinematic
         /// Preparing で論理名を解決する。前回の借用分は呼び出し側で先に ReturnAll すること。
         void Resolve(ICutsceneHost& host, const Timeline& timeline);
         /// 開始前の状態を保存できたアクターを借り、物理ボディがあれば Kinematic にする。
+        /// 同じハンドルに解決された名前は先に登録された名前の借用を共有し、通常終了・スキップ時は先の名前の onEnd で一度だけ返却する。
         void BorrowAll(ICutsceneHost& host);
         /// Tick の先頭で借用中のアクターの生存を確認し、失ったアクターを以後の操作から外す。
         void ValidateLiveness(ICutsceneHost& host);
@@ -38,6 +39,7 @@ namespace NorvesLib::Modules::Cinematic
             TimelineActorOnEnd OnEnd = TimelineActorOnEnd::Restore;
             Container::String Name;
             CutsceneActorState Saved;
+            int32_t OwnerIndex = -1;
             bool bBorrowed = false;
 
             /// 生存を確認できなくなった借用は、ハンドルごと無効にする。
