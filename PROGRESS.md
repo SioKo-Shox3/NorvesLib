@@ -13736,3 +13736,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 キーの編集の命令(追加・移動とスナップ・削除・補間・値): 着地(直し 0 回)
 - U3 トラック・クリップ・マーカーの命令: 着地(直し 0 回)
 - U4 コピー貼付と全体のビルド: 着地(直し 0 回)
+## G14-GR67-EDIT-MODEL 仕上げ(2026-11-30、run 20261130-055222)
+- Done: Cinematic の Domain に ImGui を知らない `TimelineEditModel`(`Public/Cinematic/TimelineEditModel.h`、実装は `Private/Cinematic/TimelineEditModel*.cpp` の 4 つ)を足した。命令は AddKey・MoveKeys(フレームにスナップ。スナップ後に同じ tick へ重なる移動は全体を拒む)・DeleteKeys・SetInterp・SetValue・AddTrack(Camera は全体を覆うショット 1 つ付き)・RemoveTrack・SetClipRange(clipStart・clipEnd・rate)・AddMarker・CopySelection・Paste(単一チャンネルの選択まで。起点だけをスナップし、キーの間隔・値・補間・イージング・接線を保つ。同じ tick のキーは上書き)。どの命令も写しを編集し、変わったときだけ確定して履歴へ積む。Undo・Redo は Timeline の値のスナップショットで、世代の上限は設定値 `TimelineEditModelSettings::MaxUndoGenerations`(既定 64、超えたら最古を捨てる)。保存は canonical の文字列を返す `BuildSaveText` まで(書き込みの成功は呼び出し側が `MarkSaved` で知らせ、Undo で保存時の版に戻ると未保存でなくなる)。`Lint` は G14-GR66-TIMELINE-CORE の検査を使う。`ReloadFrom(text)` は未保存の編集があれば上書きせず `KeptUnsavedEdits` を返す(canonical が同じなら `Unchanged` で履歴と選択を保つ)。選択・クリップボードは保存と履歴に入れない。
+- 確かめ: タスクの verify のビルドの行(試験のターゲットを外した形)`cmake --build build --config Debug -- /m:1` が終了コード 0、エラー 0 件で `NorvesCinematicDomain.lib`・`Game.exe` まで通った(コンパイラの警告 0 件)。公開ヘッダーで宣言した 49 の関数(自由関数 4・`TimelineKeyValue::From*` 4・`TimelineEditModel` のメンバー 41)すべてに定義がちょうど 1 つあることを照合した。
+- 人が見るときの見どころ: 画面に出る変更は無い(編集の画面とファイルの書き込みは G14-GR67-EDITOR-UI)。
+- Next: G14-GR67-EDITOR-UI がこのモデルの命令・`BuildSaveText`・`ReloadFrom` を ImGui から使う。
+- Notes: 試験は作らない・回さない決まりにより、done-when の `TimelineEditModelTest` と `Test/Core/GameMode/CMakeLists.txt` への登録は作っていない(verify の ctest の行は回していない)。新しい .cpp は Cinematic の CMake の `file(GLOB_RECURSE ... CONFIGURE_DEPENDS ...)` が拾うので CMakeLists.txt は変えていない。
