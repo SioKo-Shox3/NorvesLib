@@ -18,8 +18,8 @@ namespace NorvesLib::Modules::Audio::Private
         Core::Container::VariableArray<AmbienceCurvePoint> Points;
         /// 点の間は線形補間し、範囲外は近い端、非有限の入力は最初の点の値を返す。
         [[nodiscard]] float Evaluate(float x) const;
-        /// 全制御点の Y の最大値を返す。空の曲線は 0 とする。
-        [[nodiscard]] float GetMaxY() const;
+        /// [minX, maxX] での曲線の値の最大を返す。maxX が +∞ なら右端より外の値(最後の点の y)も含める。空の曲線は 0 とする。
+        [[nodiscard]] float GetMaxYInRange(float minX, float maxX) const;
     };
 
     struct AmbienceInputCurve

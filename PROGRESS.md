@@ -13700,3 +13700,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done(反復 3、run 20261130-005211): 前回の差し戻しは verify の 3 行目 `Scripts/Test-M9World.ps1 -ContractOnly` が「-File の引数が存在しません」で落ちたもの。台本は 2026-11-14 の c9226a9b(試験だけが使うスクリプトの削除)で消えている。判断役の決定(G16-GR73-BUS-MIXER の判断の 4 項。この項目を名指しで、その行だけ外してよい)は 47d624ff2 で一度当たったが、帳簿をそろえる c522ac355 で行が戻っていた。同じ決定を当て直してその行だけを外し、`status: done` に戻した。実装は 41eb1490 から変えていない。
 - 証拠: ランナーの再検証 `.harness/runs/20261130-005211/recheck-G16-GR75-AMBIENCE-2-1.txt`(今の HEAD の後に回したもの)で、ビルドの行が exit=0・`Game.exe` までリンク・`error C`/`error LNK` は 0 件。ctest の行は試験を回さない決まりで回していない(`-2-2.txt`)。撮影・計測の確かめは回さない決まり。
 - U10 休眠で始める再生の入口に送り先のバスを足し、環境音の層の bus を渡す: 着地(直し 0 回)
+- U11 group の重みが常に 0 かを、各入力の有効範囲の中で判定する: 着地(直し 0 回)

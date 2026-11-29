@@ -38,6 +38,26 @@ namespace NorvesLib::Modules::Audio
         {
             return std::isfinite(value) ? std::clamp(value, minValue, maxValue) : 0.0f;
         }
+
+        struct InputRange
+        {
+            float Min;
+            float Max;
+        };
+
+        // 入力の有効範囲は、この下の SanitizeAudioEnvironmentSample の丸め処理と揃える。
+        InputRange GetInputRange(AudioEnvironmentInput input) noexcept
+        {
+            switch (input)
+            {
+            case AudioEnvironmentInput::WindSpeed:
+                return {0.0f, std::numeric_limits<float>::infinity()};
+            case AudioEnvironmentInput::TimeOfDayHours:
+                return {0.0f, std::nextafter(24.0f, 0.0f)};
+            default:
+                return {0.0f, 1.0f};
+            }
+        }
     } // namespace
 
     const char* GetAudioEnvironmentInputName(AudioEnvironmentInput input) noexcept
@@ -337,10 +357,14 @@ namespace NorvesLib::Modules::Audio::Private
                     layer.GroupIndex = static_cast<uint32_t>(found - groups.begin());
                 }
 
-                // 最大値は非負なので、全因子が正の層が一つでもあれば総和は正。微小な重みの積のアンダーフローを避ける。
+                // 各入力は独立なので、全因子がそれぞれの有効範囲内で正になりうるなら、その積も正になりうる。
                 // 不正な曲線がある層は判定を保留し、「全層が常に 0」という二次的な診断を出さない。
                 if (!bValidGainCurves || std::all_of(layer.GainCurves.begin(), layer.GainCurves.end(),
-                    [](const AmbienceInputCurve& entry) { return entry.Curve.GetMaxY() > 0.0f; }))
+                    [](const AmbienceInputCurve& entry)
+                    {
+                        const auto range = GetInputRange(entry.Input);
+                        return entry.Curve.GetMaxYInRange(range.Min, range.Max) > 0.0f;
+                    }))
                 {
                     m_GroupCanPlay[layer.GroupIndex] = true;
                 }
@@ -464,14 +488,22 @@ namespace NorvesLib::Modules::Audio::Private
         return static_cast<float>(std::lerp(static_cast<double>(left.Y), static_cast<double>(right->Y), t));
     }
 
-    float AmbienceCurve::GetMaxY() const
+    float AmbienceCurve::GetMaxYInRange(float minX, float maxX) const
     {
         if (Points.empty())
         {
             return 0.0f;
         }
-        return std::max_element(Points.begin(), Points.end(),
-            [](const AmbienceCurvePoint& lhs, const AmbienceCurvePoint& rhs) { return lhs.Y < rhs.Y; })->Y;
+        const float rightY = maxX == std::numeric_limits<float>::infinity() ? Points.back().Y : Evaluate(maxX);
+        float maxY = (std::max)(Evaluate(minX), rightY);
+        for (const auto& point : Points)
+        {
+            if (minX < point.X && point.X < maxX)
+            {
+                maxY = (std::max)(maxY, point.Y);
+            }
+        }
+        return maxY;
     }
 
     float AmbienceLayerDefinition::EvaluateWeight(const AudioEnvironmentSample& sample) const
