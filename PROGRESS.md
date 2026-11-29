@@ -13359,3 +13359,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G15-GR70-MAP-SCREEN。`MapViewState` の `Tick` をポーズ中も UiSystem から回す配線と、窓の矩形を決めてから `CenterOn` を呼ぶ順番は画面側で受け持つ。
 - Notes: 窓の矩形が決まる前に `CenterOn` を呼ぶと中心は 0.5 に戻る（表示域が決まらないため）。
 - U11 名前の無いマーカーの ID の連番を @ の前に置き、Key の違う配置どうしで ID が重ならないようにする(差し戻し 4・仕上げ): 着地(直し 0 回)
+## G15-GR70-MAP-CORE 名前の無いマーカーの ID の直し（2026-11-29、run 20261129-113513・反復 1、完了）
+- Done: `MapMarkerSceneSource` で個別 ID（`PointId`・`PoiId`）が空の部品の ID を、1 つ目は `<型>@<Key>`（例 `poi@camp`）、同じ Entity の同じ型の 2 つ目からは `<型>#<n>@<Key>`（例 `poi#2@camp`）にした。連番を `@` の前に置くので、最初の `@` で型・連番と Key に分かれ、Key `camp` の 2 つ目と Key `camp#2` の 1 つ目が同じ ID になって `MapMarkerRegistry::RefreshFrom` に 1 件捨てられることが無くなった。個別 ID がある部品の `<型>:<ID>`（例 `poi:tower`）と、`bShownOnMap=false` でも連番を進める扱いは変えていない。`TASKS.md` の自分の項目の done-when・verify・paths を、判断役が書き換えて統合ブランチに入っている文言と同じにした（試験の条件 (6) と ctest の verify を外し、縮小のクランプ優先と ID の形を書き足した版）。
+- 証拠: `.harness/runs/20261129-113513/verify-G15-GR70-MAP-CORE-U11.txt`（`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0・エラー 0。`MapMarkerSceneSource.cpp` を再コンパイルして `Game.exe` までリンク。警告は既存の LNK4099 だけ）。
+- 人が見るときの見どころ: まだどの画面にもつないでいないので、ゲームの見た目と動きは変わらない（地図の画面は G15-GR70-MAP-SCREEN）。
+- Next: G15-GR70-MAP-SCREEN。
+- Notes: 縮小の挙動は決めた仕様: `MapViewState::ZoomAt` はクランプが掛からない限りカーソルの下の点を動かさず（ズームインでは常に保つ）、縮小で表示域が地図の縁にかかるときは [0,1] のクランプを優先して、カーソルの下の点はその分だけ動く（1 倍まで縮小できることをカーソルの固定より優先した判断。不具合ではない）。名前の無いマーカーの ID の形が `poi@camp#2` から `poi#2@camp` に替わったが、出荷したセーブはまだ無いので古い ID の移し替えはしない。
