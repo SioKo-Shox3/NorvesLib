@@ -166,6 +166,10 @@ namespace NorvesLib::Core::Rendering
         bool SetSource(const Container::AnsiString& assetRoot, Container::AnsiStringView path);
         /** @brief 前フレームからの秒数で変更を調べ、新しい正常値を採ったときだけ true を返す。 */
         bool Poll(double deltaSeconds);
+        /** @brief 追跡中のファイルを即座に読み直し、最新の内容が有効なら true を返す。 */
+        bool Reload();
+        /** @brief プロファイルを保持し、最新の読み込みと解析がともに成功していれば true を返す。 */
+        bool IsCurrentValid() const;
         bool HasProfile() const;
         const PostProcessProfile& GetProfile() const;
         const Container::String& GetLastError() const;
@@ -176,6 +180,7 @@ namespace NorvesLib::Core::Rendering
         Container::String m_LastError;
         bool m_bHasProfile = false;
         bool m_bReadFailed = false;
+        bool m_bParseFailed = false;
     };
 
     enum class PostProcessLayer : uint8_t
