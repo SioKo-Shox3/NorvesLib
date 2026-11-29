@@ -312,6 +312,25 @@ namespace NorvesLib::Core::AssetImport
         {
             return false;
         }
+        const bool bHasNodeTransform = !input.NodeMatrix.empty();
+        if (bHasNodeTransform)
+        {
+            if (input.NodeMatrix.size() != 16)
+            {
+                return FailVertexExtra("TANGENT", 0, "の node の変換行列の要素数が 16 ではない", outError);
+            }
+            for (double component : input.NodeMatrix)
+            {
+                if (!std::isfinite(component))
+                {
+                    return FailVertexExtra("TANGENT", 0, "の node の変換行列に非有限の要素がある", outError);
+                }
+            }
+            if (!std::isfinite(input.NodeDeterminant) || input.NodeDeterminant == 0.0)
+            {
+                return FailVertexExtra("TANGENT", 0, "の node の行列式が非有限または 0", outError);
+            }
+        }
         if (input.Tangents.empty() && input.Colors.empty() && input.TexCoords1.empty() &&
             !input.bMaterialHasNormalTexture)
         {
@@ -354,6 +373,29 @@ namespace NorvesLib::Core::AssetImport
                 if (!ReadImportTangent(input.Tangents.data() + vertexIndex * 4, vertexIndex, tangent, outError))
                 {
                     return false;
+                }
+                if (bHasNodeTransform)
+                {
+                    double direction[3];
+                    for (size_t row = 0; row < 3; ++row)
+                    {
+                        direction[row] = input.NodeMatrix[row] * tangent[0] +
+                                         input.NodeMatrix[4 + row] * tangent[1] +
+                                         input.NodeMatrix[8 + row] * tangent[2];
+                    }
+                    const double length = std::hypot(direction[0], direction[1], direction[2]);
+                    if (!std::isfinite(length) || length <= 1e-12)
+                    {
+                        return FailVertexExtra("TANGENT", vertexIndex, "の node の変換の後の長さが 0", outError);
+                    }
+                    for (size_t axis = 0; axis < 3; ++axis)
+                    {
+                        tangent[axis] = static_cast<float>(direction[axis] / length);
+                    }
+                    if (input.NodeDeterminant < 0.0)
+                    {
+                        tangent[3] = -tangent[3];
+                    }
                 }
             }
             else if (!generatedTangents.empty())
