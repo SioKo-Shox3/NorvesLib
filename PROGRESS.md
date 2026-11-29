@@ -13223,3 +13223,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証（新しい Public API の危険地帯）。`--ai-perception-smoke` の起動の確かめは G13-GR22-AI-SMOKE-CHECK。
 - Notes: 匂いの全件走査は、源の強さか感度が大きく探索半径が 2000 m に届く設定でだけ起き、そのときの費用は登録済みの刺激源の数に比例する（嗅覚の組はレイ・草の予算を使わない）。予算・周期・`PairsPerTurn`・`minSmellStrength` はすべて仮で未計測。
 - U23 ヒントの聞き手の交代を配り役の歩の前に見つけて旧世代の組を外し、探索半径を倍精度で求めて上界が有限でなければ全件走査する: 着地(直し 0 回)
+
+## G13-GR24-PERCEPTION-SERVICE 評価者の残り 2 件の直し（2026-11-29、run 20261129-195220・反復 1）
+- Done: サービスは `Step` で配り役を進める前に、借りている `PlayerHintSink` の差し替えと聞き手の世代の変化（登録・解除・交代）を照合し、変化があれば旧世代の更新の候補・追跡・風の平滑化を捨て、配り役の `RestartPerceiverUpdate` で番号 0 の仕事を待ち行列から外す。旧世代の組には予算を割り当てず、番号 0 はその歩の期限の判定で末尾に並ぶので、新しい聞き手の更新を同じ歩の配りから始められる。取り消しで更新の開始時刻を動かさず、新しい聞き手の初回の更新から風を取り込む。匂いの探索半径は強さ × 感度を乗算の前から倍精度で求め（`ComputeSmellSearchRadius` の入出力を double に）、聴覚の半径も倍精度で求める。嗅覚の半径が 2000 m 以上、視覚・聴覚の半径が非有限、または合わせた半径が float で表せないときは全件走査へ回し、格子へ渡す半径は float への丸めで小さくならないよう 1 つ上げる。`VisibleWithoutCollisionAudit.h` の説明を祖先の Entity が直接持つ形状を含む今の判定に直し、`Docs/Architecture/AIModule.md` の嗅覚の探索とヒントの聞き手の段落を今の仕組みに合わせた。
+- 証拠: `.harness/relay/G13-GR24-PERCEPTION-SERVICE-U23-verify.txt`（`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、`error C`・`error LNK` 0 件、`PerceptionScheduler.cpp`・`PerceptionService.cpp`・`StimulusEvaluation.cpp`・`VisibleWithoutCollisionAudit.cpp`・`AIModule.cpp` をコンパイルして `Game.exe` を生成。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致）。ctest の行は回していない（試験を回さない決まり）。
+- 試験: 試験は作らず回していない（人の決まり）。撮影・計測・Game の起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 四足を操作して聞き手を切り替える場面（`Game.exe --ai-perception-smoke` など）で、切り替えの直後から近くの足音・匂いのヒントが出ること。強さ・感度を大きくした匂いの源が遠くからでも候補に入ること。`AI_SMOKE mode=perception result=pass|fail` と F9 の `VISIBLE_WITHOUT_COLLISION count=` は前の反復と同じ見どころ。
+- Next: ランナーの評価者の反証（新しい Public API の危険地帯）。`--ai-perception-smoke` の起動の確かめは G13-GR22-AI-SMOKE-CHECK。
+- Notes: 聞き手の世代が変わると、ヒントの更新はその歩で即座に始め直す（世代が変わらない耳の位置・感度の更新では始め直さない）。sink の差し替えでは、新しい sink の公開中のヒントも照合の歩で消す。合わせた半径が負になる調整値の欠けは格子の半径 0 のまま（読み込みの検査で弾かれる値）。予算・周期・`PairsPerTurn`・`minSmellStrength` はすべて仮で未計測。
