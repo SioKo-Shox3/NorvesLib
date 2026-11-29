@@ -13686,3 +13686,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 カーソルの方針 CursorPolicy と、窓へ適用する直前の差し込み口: 着地(直し 0 回)
 - U4 Generic のグリフの atlas を描く make_input_glyphs.py と、出力の PNG・JSON・README: 着地(直し 0 回)
 - U2 割当から引く InputGlyphResolver: 着地(直し 0 回)
+- U6 atlas の刻印の太さ(NotoSansJP を Regular に)と長い刻印の短縮: 着地(直し 0 回)
