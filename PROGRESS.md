@@ -13181,18 +13181,109 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/runs/20261122-115223/verify-G13-GR24-SENSE-MODELS-U17.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0・エラー 0 で `Game.exe` まで生成）。
 - 試験: 試験は作らず回していない（人の決まり）。
 - Next: ランナーの評価者の反証（`GrassField` は Public API）。配線・`PerceptionTuning` の読み込み・固体の遮蔽は G13-GR24-PERCEPTION-SERVICE。
-## G13-GR23-SCENT-MODEL 匂いの痕跡のデータと照会・嗅ぐ操作の状態・マーカーからの痕跡（2026-11-29、run 20261129-060451・反復 1）
 
-- U1 Curves.h に centripetal Catmull-Rom と弦の誤差で密にする関数を足す: 着地(直し 0 回)
-- U2 匂いの痕跡のデータとサービス（照会・窓・強度の勾配・吸着し直し）を作る: 着地(直し 0 回)
-- U4 嗅ぐ操作の状態 ScentSniffState を作る: 着地(直し 0 回)
-- U5 AI モジュールに痕跡のサービスを持たせる: 着地(直し 0 回)
-- U3 制御点と NavPath から痕跡を作る 2 系統の組み立てを作る: 着地(直し 0 回)
-- U7 匂いを手掛かりに Nav の経路から痕跡を作る要求を作る: 着地(直し 0 回)
-- U6 シーンの匂いの痕跡のマーカーを痕跡へ変換して登録する Game の接着: 着地(直し 1 回)
-- U8 四足の嗅ぐ操作（入力・状態・嗅ぎ音・鼻の視線）を作り四足へ付ける: 着地(直し 0 回)
-- U9 AI モジュールの文書に匂いの痕跡を足し、Game のビルドで仕上げを確かめる: 着地(直し 0 回)
-- 証拠: 最後の単位の `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0・エラー 0（`Game.exe` まで生成）。
-- 試験: 試験は作らず回していない（人の決まり）。done-when (5) の `ScentTrailModelTest`・`ScentSniffStateTest`・`CurvesTest` のケースと `Test/Modules/Physics/CMakeLists.txt` の構成の時の検査は作っていない。気象に依らないことは、`AI/Scent/` のどのファイルも気象のヘッダ（`Environment/`・`Rendering/Wind.h`・`AI/Ports/IWindSource.h`）を include せず、気象の値を引数に取らない形で満たす。
-- 入力と音: `DefaultInputBindings.json` には既に Gameplay の `Sniff`（E・ゲームパッド y）があったので変えていない。音のバンクには嗅ぎ音の素材が無いので足していない（`Foley.SniffStart`・`Foley.SniffEnd` を名前で鳴らし、無ければ鳴らさない）。
-- Next: ランナーの評価者の反証（Public API・Object の寿命に触れる）。帯の描画は G13-GR23-SCENT-PASS。
+- U1 ノードの型と FastTravelRegistry（定義・到達済みの集合・解放の条件・保存の往復）: 着地(直し 0 回)
+- U2 ホストの口・テレポートの通知・禁止の条件の口（ヘッダだけ）: 着地(直し 0 回)
+- U3 FastTravelController（状態機械・待ちの条件・タイムアウト・取り消し・禁止の理由）: 着地(直し 1 回)
+## G15-GR71-TRAVEL-CORE ファストトラベルの状態機械・ノードの表・テレポートの通知・禁止の理由（2026-11-29、run 20261129-060506・反復 1）
+- Done: `Game/World/FastTravel/` に次を足した。(1) `FastTravelNode`（ID・位置・向き（度）・種類 Bed/Landmark・解放の条件 Visit/Sleep/Always・名前のキー・`bAutoSaveOnArrival`・`AdvanceTimeMinutes`。既定は寝床を採る形（G15-S11 の (a)）で、Bed・到着でオートセーブ・到着で 480 分眠る）。`FastTravelRegistry`（追加・検索、到達済みの判定と印、Visit / Sleep の出来事による解放、`ProgressSaveData::Progress.UnlockedWaypoints` への書き出しと読み込み。Bed ↔ `WaypointKind::Bed`、Landmark ↔ `Poi`。他の仕組みの Checkpoint は順を保って残し、登録の無い Bed/Poi の ID は保持して書き戻す（別のシーンのノードの到達を失わない）。Always だけの到達は書かない）。(2) `IFastTravelHost`（フェード・`PushPause`/`PopPause`・スナップロードの要求と状態と取り消し・テレポートの要求と適用の確かめ・描画のフレーム数・保留の資産・時間のスキップ・オートセーブ）、`ITeleportListener`（OnBeforeTeleport 1 回につき OnAfterTeleport 1 回。`bApplied` で適用の有無）、`IFastTravelCondition`（禁止の理由のキー）。(3) `FastTravelController`: Idle → Selecting → Confirming → FadingOut（Loading のポーズを積み 0.45 秒で黒へ）→ Loading（止めたままスナップロードを要求し、Ready と保留の資産 0 を待つ）→ Teleporting（OnBeforeTeleport → テレポートの要求 → ポーズを外す → 適用を確かめて OnAfterTeleport）→ Settling（適用から 8 フレーム以上かつ黒の全体で 0.6 秒以上）→（TimeSkip: 時間を進めてさらに 8 フレーム）→ FadingIn（0.6 秒）→ 到着でオートセーブ → Idle。黒の間が 20 秒を超えたら `FAST_TRAVEL_TIMEOUT`（Loading ならスナップロードを取り消して元の場所で暗転を解き、テレポート済みなら到着として解く）。スナップロードの拒否・失敗（`FAST_TRAVEL_SNAP_FAILED`）とテレポートの拒否（`FAST_TRAVEL_TELEPORT_REJECTED`）は元の場所で暗転を解く。ポーズの解放と事後の通知はそれぞれ 1 か所の補助に集め、正常・タイムアウト・失敗・`Shutdown`・デストラクタの全経路から呼ぶ。確認の前（Selecting・Confirming）だけ取り消せ、二重の起動・二重の確定は無視する。`CanFastTravel()` は旅行中なら `fast_travel.blocked.busy`、それ以外は条件の列を登録の順に問い最初の理由のキーを返す。`CanFastTravelTo()` は未知の ID に `fast_travel.blocked.unknown_node`、未到達に `fast_travel.blocked.not_reached`。スモーク向けに最後の結果（Arrived / Aborted・タイムアウトの有無・保持のフレーム数・黒の秒）を返す。
+- 証拠: `.harness/runs/20261129-060506/verify-G15-GR71-TRAVEL-CORE-U3.txt`（`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0・`error C` 0・`error LNK` 0 で `FastTravelController.cpp` をコンパイルし `Game.exe` まで生成）。
+- 試験: 試験は作らず回していない（人の決まり）。done-when (4) の `FastTravelStateMachineTest`・`FastTravelRegistryTest`・`TeleportContractTest`、束の SOURCES への追加、`Docs/Testing.md` の追記は行っていない。
+- 人が見るときの見どころ: まだゲームへ配線していない（G15-GR71-TRAVEL-WIRE の受け持ち）ので、ゲームの見た目と動きは変わらない。
+- Next: ランナーの評価者の反証。ゲームへのつなぎ（ホストの実装・`RestPointComponent` からの Registry・地図と寝床からの選択・禁止の既定・スモーク）は G15-GR71-TRAVEL-WIRE。
+- Notes: 採った判断: (a) 寝床の既定の眠る時間を 480 分（`kFastTravelDefaultSleepMinutes`）にした（WIRE が `RestPointComponent` の bAdvancesTime から入れ直してよい）。(b) スナップロードの半径はホストが決める（`RequestSnapLoad(position)`。ストリーミングの常駐の輪）。(c) TimeSkip の後も `SettleFrames` だけ黒を保つ（空・露出の切り替えを黒の間に済ませる）。(d) Loading でのタイムアウトとスナップロードの失敗はテレポートせずに元の場所で暗転を解く（地面の無い所へ落とさない）。Settling でタイムアウトしたときは、時間をまだ進めていなければ進めてから解く。(e) ノードの位置・向き・到着の設定は確定（Confirm）の時点で写し、旅行の途中の Registry の変更に左右されない。既知の限界: Teleporting のまま `Shutdown` するとテレポートの要求がホストに残り得る（ホストに取り消しの口は無い）。
+- U4 差し戻しの直し（テレポートの確定・通知の中の終了）: 着地(直し 0 回)
+- U5 差し戻しの直し（到達記録の種類の照合）: 着地(直し 1 回)
+## G15-GR71-TRAVEL-CORE 差し戻しの直し（反復 2）
+- Done: (1) ホストに `ResolveTeleport()`（適用済みなら true、未適用なら保留の要求を取り消して false）を足し、Teleporting でのタイムアウトと `Shutdown()` はこれで到着か中断かを決める（中断にした後の物理の step で目的地へ動いてしまう経路を閉じた。前の反復の既知の限界は解消）。(2) 事前・事後の通知は通知先の写しを走査し、通知の中で呼ばれた `Shutdown()` は全員に届け終えてから 1 回だけ行う。通知の中の `Update()` は何もしない。終了が決まったら、テレポートの要求・Settling・時刻の更新・明転を続けない（全員に同じ行き先が届く）。(3) `FastTravelRegistry` の到達記録は ID と種類の組（Bed↔Bed、Landmark↔Poi）で照合する。同じ ID のチェックポイントで寝床を解放せず、書き出しでは Checkpoint を ID に関わらず元の順に残す。種類の合わない・未登録の寝床と目印は保持して書き戻す（`ReadReached` を通していない保存データへ書いても消さない）。
+- 証拠: `.harness/runs/20261129-060506/verify-G15-GR71-TRAVEL-CORE-final.txt`（両方の直しを入れた先頭で `cmake --build build --config Debug --target Game -- /m:1` が exit=0・`error C` 0・`error LNK` 0 で、`FastTravelController.cpp`・`FastTravelRegistry.cpp` をコンパイルし `Game.exe` まで生成）。
+- 試験: 試験は作らず回していない（人の決まり）。
+- 人が見るときの見どころ: まだゲームへ配線していない（G15-GR71-TRAVEL-WIRE）ので、ゲームの見た目と動きは変わらない。
+- Next: ランナーの評価者の反証。WIRE のホストは `ResolveTeleport()` を実装する（`CharacterBodyComponent` に取り消しの口は無いので、未適用なら今の位置へ `Teleport` し直して最後の要求を上書きするなど、以後の step で目的地へ動かない形にする）。
+- Notes: 採った判断: 通知の中でコントローラを破棄する場合は扱わない（デストラクタの doc コメントに書いた）。通知の中で足した通知先は次の旅行から通知し、通知の中で外した通知先にも今回の事後通知は届ける。
+
+- U1 UI の atlas と HUD の方針の資産、生成スクリプト: 着地(直し 0 回)
+- U2 UI の基礎の型・色・倍率と、UI の全ファイルの CMake の列挙・骨組み: 着地(直し 0 回)
+- U3 UiDrawList(板の生成・層と順序・クリップ・グループの alpha): 着地(直し 0 回)
+- U4 UiAtlas(UI の atlas の読み込み)と UiTextStyles(文字のスタイル × 実効 px の atlas の焼き): 着地(直し 0 回)
+- U5 UiFade(画面のフェード)と UiHudChannel(HUD の名前付きの表示と方針): 着地(直し 0 回)
+- U6 UI の部品(Panel・NineSlice・Label・Image・Gauge の Bar と Arc): 着地(直し 0 回)
+- U8 確認済みの UiSystem と Engine への組み込みの差分を当て、Game をビルドする: 着地(直し 1 回)
+- Done: G15-GR68-UI-CORE — `Library/Core/{Public,Private}/UI/`（namespace `NorvesLib::Core::UI`、CMake の明示の列挙へ追加）に UI の土台を作った。(1) `UiSystem` は `Engine::Engine` の値メンバ（`GetUiSystem`、シングルトンにしない）。`ApplicationProcessor` の `GameThread.TransientBoards` で、`CollectTransientBoardProxies` の直前に `UiSystem::Tick`（`ClampVariableDeltaTime` 後の実時間 dt と `RenderWorld::GetResolution` の画面寸法）、直後に `UiSystem::AppendBoardProxies`。シミュレーションのゲートの外なのでポーズ中も回る。起動時は Canvas があるときだけ資源を読み、終了時は既定の文字 atlas より先にテクスチャを解放する。(2) `UiScaleModel`（基準の高さ 1080、UiScale = clamp(高さ / 1080 × 利用者の倍率, 0.5, 2.5)、整数 px への丸め）、`UiRect`・`UiInsets`・`UiAnchor`、VStack・HStack。(3) `UiDrawList`（合成の ObjectId/ComponentId、`UiLayer` の Hud / Screen / Popup / Toast / Fade を LayerPriority 1000 + 100 刻みへ、面 < 絵 < 文字の OrderInLayer、回転していない Standard の板の CPU クリップで SizePx と UVRect を同時に詰める、グループの alpha、Tint は毎回書く、色は `UiColor` の 1 か所で sRGB の 16 進から線形へ）。(4) `UiAtlas`（`Assets/UI/ui_atlas.png`・`ui_atlas.json`。`Scripts/UI/make_ui_atlas.py` は Pillow が無い環境のため標準ライブラリだけで PNG を書く。出所は `Assets/UI/README.md`）と `UiTextStyles`（`ui_text_styles.json` のスタイルごとに round(basePx × UiScale) の FontAtlas を起動時に同期で焼く）。(5) 部品の Panel・NineSlice・Label・Image・Gauge（Bar と RadialFill の Arc）、`UiFade`（実時間の曲線・保持・完了の呼び戻し 1 回、Fade の層の全画面の板）、`UiHudChannels`（`Assets/UI/ui_hud_policy.json`、既定は空）。`TickStages.md` の UI の行を「ポーズ中も更新する」と実装の場所に直した。
+- 証拠: `.harness/runs/20261122-115226/G15-GR68-UI-CORE-U8-verify.txt`（全部を載せた版で `cmake --build build --config Debug --target Game -- /m:1` が `build exit code = 0`、Core.lib と Game.exe まで。1 回目は別の枠の同時ビルドで空きメモリが 780 MB になり C1060 で落ち、`_CL_=/MP2` で取り直した。numstat の 2 通りは一致）。
+- Next: ランナーの評価者の反証（危険地帯: Engine の構成とフレームの順序）。操作の部品・フォーカス・入力は G15-GR68-UI-INTERACT、Game の画面は G15-GR119-GAME-FLOW・G15-GR68-GAME-SCREENS、実行時の文字 atlas の差し替えは G15-GR69-ASYNC-ATLAS。
+- Notes: done-when (6) の試験（`UiLayoutTest`・`UiDrawListBatchTest`・`UiFadeTest`）と `Test/Core/UI`・`Test/Core/Rendering/CMakeLists.txt`・`Docs/Testing.md` の更新は、試験を作らない決まりなので作っていない。ctest の verify も回していない。
+- Notes: 採った判断: 起動時に文字列表の使用言語が空なら `ja` を読み込んで選び、その文字集合で UI の文字 atlas を焼く（読めなければ基本文字だけで続行）。実行時の倍率の変更では文字 atlas を焼き直さず、Label が起動時の倍率との比で拡縮する。フェードの板はゲームの描画の列と別の列から出し、ゲームのクリップやグループの alpha を全画面のフェードに掛けない。`OnUpdate`（PreUpdate）で積んだ板は同じフレーム、`PostUpdate` のモジュールで積んだ板は次のフレームに Canvas へ渡る。
+- Notes: 人が見るときの見どころ: 今は UI を積む利用者がいないので、起動画面（Rendering3DTest）とランチャーの見た目は変わらないこと。ログに `UI の倍率を設定しました`・`UI の画像 atlas を読み込みました`・`UI の文字スタイルを構築しました` が出ること。`UiSystem::GetFade()` でフェードを始めると、ポーズ中でも全画面が実時間で暗くなって戻ること。
+- U9 UiDrawList で UI の左上原点の矩形を Canvas の左下原点の板へ変え、マスクの板の一部だけのクリップを捨てる: 着地(直し 0 回)
+- U10 Label の色タグを sRGB から線形へ変え、字の原点をどの倍率でも整数 px に丸める: 着地(直し 0 回)
+- U11 UI の atlas の生成スクリプトを Pillow で描く形に書き直し、資産を作り直す: 着地(直し 0 回)
+- U12 UI の更新に上限を掛けない実時間を渡し、TickStages.md を合わせ、Game をビルドする: 着地(直し 0 回)
+- Done: G15-GR68-UI-CORE の差し戻しへの対応 — (1) Canvas の板の画素は左下原点・Y 上向き（`board2d.vert` の `1 - 2y/H`、正の高さのビューポート、合成は場面と同じ UV）なので、`UiDrawList::AddQuad` が左上原点の UI の矩形を板へ変える 1 か所で、平行移動の Y を `H - 下端`、回転中心を `(p.x, 1 - p.y)`、UVRect を負の高さ（テクスチャの正立）に変える。高さは `UiSystem` が Initialize・Tick・全画面フェードの列で設定する。回転は `CreateRotationZ` の第 0 行が `(cosθ, -sinθ)` なので角度の符号を反転し、正の角度を画面の反時計回りに保つ。`bFlipY` は円弧のマスクの枠を逆にするので使わず、円弧は画面の真上から時計回りのまま。(2) 無回転の円弧・円マスクの板は、クリップに一部だけかかっても交差矩形まで詰めて出し、元の板の中で残る範囲を `BoardProxy::LocalUVRect` で渡して元の円の中心と半径を保つ（下の U13 の Done）。(3) `UiSystem::Tick` には `ClampVariableDeltaTime` の上限（0.1 秒）を掛けない実時間（`rawDeltaNanoseconds` を秒にした値）を渡し、`TickStages.md` を合わせた。(4) Label の色タグの色は `SrgbToLinear` で RGB を線形にし（alpha はタグ × ラベル）、タグの外の字はラベルの線形色のまま。(5) 字の原点の x・y はどの倍率でも整数 px に丸める（サンプラーは倍率 1 で Point、他で LinearClamp）。(6) `Scripts/UI/make_ui_atlas.py` は Pillow の `ImageDraw` で描き `Image.save` で書く形にし、atlas を作り直した（領域表は前と同じバイト列。差は図形の縁の alpha の 424 画素）。
+- 証拠: `.harness/runs/20261122-115226/G15-GR68-UI-CORE-U12-verify.txt`（4 つの直しを全部載せた版で `cmake --build build --config Debug --target Game -- /m:1` が `build exit code = 0`、Core.lib と Game.exe まで、error 0 件）。atlas の照合は `.harness/relay/G15-GR68-UI-CORE-U11-verify.txt`（256×256 の RGBA、11 領域が画像の内側、`white` が (255,255,255,255)）。
+- Next: ランナーの評価者の反証（2 周目、差し戻しへの対応の差分）。
+- Notes: 円弧・円マスクの板のクリップは、下の U13 の Done で `BoardProxy::LocalUVRect` を足して交差矩形まで詰める形に改めた（一部だけかかる板を消す扱いはやめた）。
+- Notes: 採った判断: atlas の生成に要る Pillow（13.0.0）を、この機械の Python 3.14 に `python -m pip install --user Pillow` で入れた。手順は `Assets/UI/README.md` に書いた。
+- Notes: 人が見るときの見どころ: 今は UI を積む利用者がいないので起動画面とランチャーは変わらない。UI を積む画面（G15-GR68-GAME-SCREENS など）が入ったら、上端に置いた HUD が画面の上に出ること、画像と字が正立していること、円弧のゲージが真上から時計回りに塗られることを見る。
+- U13 一部だけクリップにかかる円弧と円マスクの板を、元の板の中の範囲を Canvas へ渡して交差矩形まで詰めて出す: 着地(直し 0 回)
+- Done: G15-GR68-UI-CORE の 2 周目の差し戻しへの対応 — `BoardProxy` に `LocalUVRect`（元の板の中で描く範囲。x,y は起点、z,w は幅と高さ、板の中の UV は左下が 0、既定 {0,0,1,1}）を足して板の hash に含めた。`CanvasView::FillBoardInstanceData` は前に -1 を書いていた `ShadingParams[0..3]` にこれを詰め、`board2d.vert` は `fragLocalUV = localRect.xy + sampleUV * localRect.zw` にした（既定の範囲では前と同じ `sampleUV`。`board2d.frag` は `fragLocalUV` を読まないので標準の板・粒子・Text の描き方は変わらない）。`UiDrawList::AddQuad` はマスクの種類の「一部かかれば出さない」分岐を消し、回転していない全部の種類で矩形と UV を交差矩形へ詰め、`LocalUVRect` を下端から測って書く。完全に外の板は出さず、回転した板は切らない。例: 画面高 1080 で `PushClipRect({0,0,50,100})` の内側に `{0,0,100,100}` の `DrawGaugeArc` を塗り 1 で描くと、下地と塗りの 2 枚が SizePx 50×100・LocalUVRect {0,0,0.5,1} で出る（コードを手で追った値）。
+- 証拠: `.harness/runs/20261129-060441/G15-GR68-UI-CORE-U13-verify.txt` — `board2d.vert`（vert）と、組になる `board2d_ring.frag`・`board2d_circle.frag`（frag）を、BOM を外した一時の写しで `C:\VulkanSDK\1.4.309.0\Bin\glslc.exe` にかけて 3 本とも `exit=0`。`cmake --build build --config Debug --target Game -- /m:1` が `exit=0`（error 0 件、Core.lib と Game.exe まで）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 6 ファイルとも一致。試験は作らず、ctest も回していない（絶対規則 11）。
+- Next: ランナーの評価者の反証（この対応の差分）。
+- Notes: 人が見るときの見どころ: 既定の範囲の Canvas の板（ランチャー、`--game-flow`・`ui-gallery` の画面、粒子、Text）の見た目が前と変わらないこと。UI を積む画面（G15-GR68-GAME-SCREENS など）が入ったら、スクロールの一覧などでクリップの縁にかかった円弧のゲージと円のマスクが、歪まずに欠けて描かれること。撮影・計測の確かめは回さない決まり。
+- U14 Canvas の既定の板の ShadingParams を従来の -1 に戻し、元の板の UV 範囲は円弧と円マスクの板にだけ書く: 着地(直し 0 回)
+- Done: G15-GR68-UI-CORE の 3 周目の差し戻しへの対応 — `CanvasView.cpp` の `FillBoardInstanceData` で、`ShadingParams[0..3]` を従来どおり 4 つとも -1 で埋めてから、`NormalizeBoardShaderKind` が RadialFill か CircleMask の板にだけ `LocalUVRect`（元の板の中で描く範囲）を書くようにした。Standard の板（Canvas の普通の板・粒子・Text）のインスタンスデータは基準（808b82bd）と同じ `{-1,-1,-1,-1}` に戻り、円弧と円マスクの板は前の対応のまま元の円の中心と半径でクリップの後も欠けて描かれる。`board2d.frag` は `fragLocalUV` を読まないので、Standard の板の見た目は変わらない。
+- 証拠: `.harness/relay/G15-GR68-UI-CORE-U14-verify.txt`（`board2d.vert`・`board2d_ring.frag`・`board2d_circle.frag`・`board2d.frag` を BOM を外した一時の写しで glslc にかけて 4 本とも exit=0、`cmake --build build --config Debug --target Game -- /m:1` が exit=0 で `Core.lib` と `Game.exe` を生成、`git diff --numstat` と `--ignore-cr-at-eol --numstat` はともに 15/5 で一致、BOM と CRLF を維持）。ctest の verify は試験を回さない決まりで回していない。
+- Next: ランナーの評価者の反証（この対応の差分）。
+- Notes: 人が見るときの見どころは前の対応と同じ（`--game-flow`・`ui-gallery` の画面の円弧のゲージと円マスクの絵、ランチャー・粒子・Text の板が前と同じに見えること）。撮影・計測の確かめは回さない決まり。
+- Done: G15-GR68-UI-CORE の統合ブランチ feature/scene-launcher の取り込み後の verify の直し — 取り込みで Game に `Game/GameModes/AISmoke/AINavSmokeRoutine.cpp` が入り、最初のビルドの途中で `CONFIGURE_DEPENDS` の GLOB の食い違いから CMake が `Game.vcxproj` を作り直したが、MSBuild は作り直す前の構成を読んだまま進んだため、その .cpp をコンパイルせずに `AINavSmokeRoutine::Enter/Tick/Leave` の未解決の外部参照（LNK2019・LNK1120）で落ちていた。作り直した `Game.vcxproj` には .cpp が入っているので、コードは変えずにビルドを回し直した。
+- 証拠: `.harness/runs/20261129-060441/verify-G15-GR68-UI-CORE-3.txt`（`cmake --build build --config Debug --target Game -- /m:1` で `AINavSmokeRoutine.cpp` をコンパイルし、`Game.vcxproj -> ...\build\Game\Debug\Game.exe`、`exit=0`）。落ちた版は `.harness/runs/20261129-060441/sync-G15-GR68-UI-CORE-1.txt`。
+- Next: ランナーの評価者の反証。
+- Notes: 撮影・計測の確かめは回さない決まり。人が見るときの見どころは前の対応と同じ。
+
+- U1 Cinematic モジュールの骨組み(CMake の 2 target・共通の型・モジュールの登録口・Game へのリンク): 着地(直し 0 回)
+- U5 LetterboxPass(PostProcessStack の最後に積むレターボックスとフェード): 着地(直し 0 回)
+- U3 HandheldNoise(シードと絶対時刻の純関数の手持ちの揺れ): 着地(直し 0 回)
+- U4 FocusController(Manual・TrackEntity・TrackPoint・TrackSocket・Raycast、臨界減衰とラック): 着地(直し 0 回)
+- U2 BlendCameraProxy(位置・姿勢・焦点距離・ピント・絞り・露出・フレーミングの補間): 着地(直し 1 回)
+- U6 CameraDirector とモジュールからの取得口: 着地(直し 0 回)
+- U7 Game の結線(登録・OnLateUpdate の Commit・2 モードの SubmitGameCamera): 着地(直し 0 回)
+## G14-GR62-DIRECTOR（2026-11-22）
+- 試験: done-when (8) の `CameraBlendTest`・`FocusControllerTest`・`HandheldNoiseTest`・`LetterboxPassVulkanTest` は試験を作らない決まりで作っていない。verify の ctest の行は回していない
+- 採った判断: 出力の `CutSerial` は「ゲームカメラの CutSerial ＋ Director のカットの数」にした（Director のカットが無いあいだは入力と一致してゲームカメラを bit そのまま通し、Cut・ショットの cut の出入り・入力の +1 でそれぞれ 1 増える）。PT の主ビュー（`SceneView::SetupPathTracingPipeline`）は自前の PostProcessStack（ToneMapping だけ）で共有しないので、レターボックスは掛けない。Cinematic の CMake はソースを `GLOB_RECURSE CONFIGURE_DEPENDS` で集める
+- Next: ランナーの評価者の反証（危険地帯: 新しい Public API の面・カメラの確定の順・モジュールの寿命）。ショットを出す側（カットシーンの GameMode）、G14-GR62-SCENES-CHECK、`CutSerial` を使う G14-GR62-DIRECTOR-P1
+- U8 FocusController の経過 0 のフレームのレンズの下限と、描画ログの日本語化(差し戻しの 5 と規約): 着地(直し 0 回)
+- U9 CameraDirector の CutSerial・外からの書き込みの検知・初回のブレンド・復帰の再開を直す(差し戻しの 1〜4): 着地(直し 1 回)
+- U10 Game の結線(フレーム頭の BeginFrame・2 モードの Enter の初期カメラを Director 経由に): 着地(直し 0 回)
+## G14-GR62-DIRECTOR の差し戻しの直し（2026-11-22）
+- Done: 評価の反例 5 点と規約の 1 点を直した。(1) 出力の `CutSerial` を Director が持つ通し番号にした（最初に出されたゲームカメラの番号で初期化し、以後は入力の番号が変わるたびに差に関係なく 1、`Cut()`・ショットの cut の出入りで 1 増やす）。(2) 開発ビルドで `CameraDirector::BeginFrame` を足し、Game の `OnUpdate` の頭で呼ぶ。主カメラのオブジェクト表現のバイト列をフレームの頭・Director の書き込みの前・書いた直後で比べ、同じフレームの外からの `SetMainCamera` を呼び出しの順に依らず（Commit の前でも後でも、`Aperture` だけの変化でも）1 回だけ警告する（`CINEMATIC_DIRECTOR external_set_main_camera=1 order=before_commit|after_commit|before_immediate`）。(3) 最初の `PushShot` の始点を、そのフレームに出されたゲームカメラにした（SubmitGameCamera(X=0)→PushShot(X=10, 線形 1 秒)→Commit(0.25) で X=2.5）。(4) ゲームカメラへの復帰の途中で提出が途切れたら、保持した出力を始点・残りの時間を長さに付け替える（0→10 の半分で 5 を保持し、X=20 が出た Commit(0) で 5、続く 0.25 秒で 12.5）。(5) `FocusController::Update` は経過 0・非有限のフレームでも時間を進めずに今のレンズの下限を当て、手動の 0 は経過に関係なくピントを切る。規約: 遅延の経路のログの説明部を日本語（`遅延の経路:`）にした
+- Next: ランナーの評価者の反証（危険地帯: Public API の面・カメラの確定の順・モジュールの寿命）。ショットを残したまま GameMode を抜けたときの解放（カットシーンの GameMode を足すときに Leave での解放かモードの切り替えでの `Reset`）は、ショットを出す側の項目で扱う
+- U11 外からの SetMainCamera の検知を RenderWorld の書き込みの数に替え、即時の提出の CutSerial を通し番号にする(判断役の指示の 1〜4): 着地(直し 0 回)
+## G14-GR62-DIRECTOR 判断役の決定に合わせた直し（2026-11-22）
+- Done: 開発ビルドだけ `RenderWorld::SetMainCamera` が呼び出しを数え（`GetMainCameraWriteCount`）、`CameraDirector` は主カメラのバイト列の比較をやめてこの数の比較で外からの書き込みを検知する（フレーム頭・Enter の即時の提出の前・Commit の前に、自分が書いた直後の数から進んでいれば 1 回だけ警告。同じ値の書き戻しや、別の値を書いて戻した場合も見つかる）。`SubmitGameCameraImmediate` の `CutSerial` を Commit と同じ通し番号の規則で当て、同じフレームの Commit が同じ入力で 2 度増やさない（入力の番号の取り込みを `ConsumeInputCutSerial` に共通化）。遅延の経路のログの `optional` を日本語にした。作業ブランチの `TASKS.md` の自分の項目を、判断役が書き換えた統合ブランチ（`feature/scene-launcher`）の文面（done-when・verify・paths）にそろえた。
+- 証拠: `.harness/runs/20261122-115225/verify-G14-GR62-DIRECTOR-U11.txt`（`cmake --build build --config Debug --target Game -- /m:1`。1 回目はコンパイラのヒープ不足 C1060 で落ち、並列を 1 にした再実行でエラー 0・`EXIT=0`、`Game.vcxproj -> ...\Game\Debug\Game.exe` まで生成。`CameraDirector.cpp`・`RenderWorld.cpp`・`SceneView.cpp` が再コンパイルされた。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致）。
+- 試験: 試験は作らない決まりで、判断役の書き換えにより done-when から試験の項目を外した。ctest は回していない。
+- Next: ランナーの評価者の反証（危険地帯: Public API の面・カメラの確定の順・モジュールの寿命）。ショットを出す側（カットシーンの GameMode）を足すときは、ショットを残したまま GameMode を抜けたときの Leave での `Reset` が要る。G14-GR62-SCENES-CHECK。
+- Notes: 直さずに残した残課題（どちらも呼び手がまだ無い）: ショットを残したまま GameMode を抜けると Director が保持した値を書き続ける／ショットの最中に入力の CutSerial が変わるとショットの描画の履歴が切れる。
+- U12 初回ショットの始点・最初の入力より前のカットの CutSerial・警告のフレームごとの戻し・ピントの初回の経過 0 を直す(差し戻しの 1〜4): 着地(直し 0 回)
+
+## G14-GR62-DIRECTOR 評価の差し戻しの直し（2026-11-22）
+- Done: 素通しの状態（ショットもブレンドも無い）からのブレンド付きの `PushShot` は、Commit のときにそのフレームに提出されたゲームカメラを始点にする（提出が無ければ前回の出力、それも無ければ過去の提出）。最初の入力より前の `Cut()`（時間 0 の `PushShot` を含む）は保留して最初の入力の `CutSerial` に足す（ゲームカメラが一度も出ないままショットだけを書くときは 0 を基準にする）。外からの `SetMainCamera` の警告は、`BeginFrame` で前のフレームの `after_commit` を見た直後に警告済みの印を戻し、競合したフレームごとに 1 回出す。`FocusController` の初回の更新が経過 0 のときも、有効な目標から今のレンズの下限を当てた距離で始める（時間は進めない）。
+- 証拠: `.harness/runs/20261122-115225/verify-G14-GR62-DIRECTOR-U12.txt`（`cmake --build build --config Debug --target Game -- /m:1` がエラー 0・`EXIT=0`、`CameraDirector.cpp`・`FocusController.cpp` が再コンパイルされ `Game.vcxproj -> ...\Game\Debug\Game.exe` まで生成。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致）。
+- 採った判断: 警告の「1 回だけ」は、Director が書くフレームごとに 1 回と読んだ（競合が続けば毎フレーム出る）。ピントの初期化は経過がちょうど 0 のときだけ行い、負や非有限の経過は不正な入力として今どおり扱う（Director は経過を 0 以上の有限に丸めて渡す）。
+- 試験: 試験は作らない決まりで、足していない。ctest は回していない。
+- Next: ランナーの評価者の反証（危険地帯）。G14-GR62-SCENES-CHECK。
+- U14 CameraDirector.h に CutSerial の通し番号の決まりと 3 つの境を日本語のコメントで書く(U13 の切り直し。Codex の起動の失敗): 着地(直し 0 回)
+## G14-GR62-DIRECTOR 判断役の決定に合わせた CutSerial の決まりの明記（2026-11-27、run 20261127-200644 の反復 1）
+- Done: 判断役の決定（`blocked/resolved/G14-GR62-DIRECTOR-20261122-163430.md`）の 3 つの境が、今の `CameraDirector.cpp` と合っていることを確かめた。境(1) 最初の入力より前で Director がまだ書いていない間の `Cut()`・ショットの cut は最初の入力の値に足す（`Cut()` が保留数に積み、`ConsumeInputCutSerial` が `input + 保留数` で始める）。境(2) ゲームカメラが一度も出ないうちにショットだけで書くときは 0＋保留数で始め、後から来た最初の入力では始め直さずに以後の変化の基準にだけ使う。境(3) 1 フレームに複数回の提出は Commit の時点の最後の 1 つだけを数え、即時の提出で書いた入力は Commit で 2 度数えない。コードは変えず、`CameraDirector.h` の公開の説明に、出力の `CutSerial` の通し番号の決まりとこの 3 つの境を日本語のコメントで書いた。
+- 証拠: 単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` がエラー 0・`EXIT=0`（`CameraDirector.cpp`・`GameApplicationHandler.cpp`・両モードのソースが再コンパイルされ、`Game.vcxproj -> ...\Game\Debug\Game.exe` まで生成。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致）。
+- 採った判断: 判断役が書き直した完了条件 (2) の「CutSerial の境」の 3 項目は `TASKS.md` の項目に入っていなかった（ワーカーが書き換えてよいのは `status:` だけ）。そのため、同じ文を `CameraDirector.h` のコメントに仕様として置いた。codex の 2 つの反例の期待値（どちらも 8）は採らず、判断役の決定どおり今の実装を正とした。
+- 試験: 試験は作らない決まりで、足していない。ctest は回していない。
+- Next: ランナーの評価者の反証（危険地帯）。G14-GR62-SCENES-CHECK。
+- Notes:
+  - 要起票: ショットを重み 1 で出している間に入力の CutSerial が変わっても、出力の CutSerial を増やさない（今はショットの描画の履歴が切れる）
+  - 要起票: Letterbox.frag の centerUV の半画素の補正は gl_FragCoord が最初から画素の中心なので要らない。消す
+  - 要起票: G14-GR66-GAMEMODE で、カットシーンの GameMode の Leave のときに CameraDirector::Reset を呼ぶ（ショットを残したまま抜けると保持した値を書き続けるため）
+## G14-GR62-DIRECTOR 打ち切られた再検証のビルドの取り直し（2026-11-29、run 20261129-095222 の反復 1）
+- Done: 前の走行（run 20261127-200644）の再検証が `exit=1` で落ちたのは、コンパイルやリンクの失敗ではなく、ビルドの途中での打ち切りだった。出力の標準出力は Game のソースのコンパイルの途中（`FreeCameraRig.cpp`）で切れていて、`error` の行もリンクの行も無い。走行の状態の止めた理由は `LOOP_STOP` の now（反復の切れ目で止めた）。U14 の確かめの後にコードの変更は無い（`PROGRESS.md`・`TASKS.md` だけ）ので、コードは直さず、verify のビルドだけをこの作業ツリーで取り直して完了に戻した。
+- 試験: 試験は作らない決まりで、足していない。ctest は回していない。
+- Next: ランナーの評価者の反証（危険地帯）。G14-GR62-SCENES-CHECK。
