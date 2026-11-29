@@ -13585,3 +13585,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い(再生と適用先の結線は G14-GR66-PLAYER・G14-GR66-GAMEMODE・G14-GR66-TRACKS)。
 - Next: G14-GR66-PLAYER がこの評価器と `CollectEvents` を使う。
 - Notes: 残課題(完了の判定から外したもの): CatmullRom の接線にキーの時刻の間隔が入らない(節点の間隔はキーの値の距離で決まり、キーの値は時刻どおりに通る)。ブレンド中の注視先(`LookAtActorIndex`・`bLookAtPending`)は行き先のショットのものだけで、両方のショットから混ぜていない。aperture が 0 以下でも lint を通り、そのとき露出は前の値のまま残る。位置を持たない構文エラー(Unicode のエスケープの不正など)は行 0。`showcase_basic` を読んで書き戻したときのバイト一致は実行して確かめていない。done-when (4) の試験と fixture は、試験を作らない決まりで作っていない。利用者の名前が位置に入る `labels`・`args`・`targets` の鍵が `.` か `[` を含むときは、その親のオブジェクトの行を指す。
+- U20 labels・args・targets の写像ではパスの残り全体を 1 つの名前として照合し、値で止まった欄を最も近い祖先にしない: 着地(直し 0 回)

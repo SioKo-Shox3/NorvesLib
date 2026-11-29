@@ -176,6 +176,11 @@ namespace NorvesLib::Modules::Cinematic
                 nodes.clear();
         }
 
+        bool IsNamedMapField(const Container::String& name)
+        {
+            return name == "labels" || name == "args" || name == "targets";
+        }
+
         struct PathSearch
         {
             const TimelineJsonLineMap& Lines;
@@ -183,11 +188,11 @@ namespace NorvesLib::Modules::Cinematic
             uint32_t ClosestNode;
             size_t ClosestDepth = 0;
 
-            bool Visit(const Core::JsonValue& value, uint32_t node, size_t offset, size_t depth)
+            bool Visit(const Core::JsonValue& value, uint32_t node, size_t offset, size_t depth, bool isNamedMap = false)
             {
                 if (node == TimelineJsonLineMap::InvalidNode)
                     return false;
-                if (offset == Path.size() || depth > ClosestDepth)
+                if (offset == Path.size() || (depth > ClosestDepth && (value.IsObject() || value.IsArray())))
                 {
                     ClosestNode = node;
                     ClosestDepth = depth;
@@ -215,15 +220,19 @@ namespace NorvesLib::Modules::Cinematic
                     ++offset;
                 }
 
-                // 最初の区切りまでを欄名として照合し、同名なら後のメンバーから試す。
-                size_t end = offset;
-                while (end < Path.size() && Path[end] != '.' && Path[end] != '[')
-                    ++end;
+                // 写像では残り全体を名前とし、ほかは最初の区切りまでを欄名とする。同名なら後のメンバーから試す。
+                size_t end = Path.size();
+                if (!isNamedMap)
+                {
+                    end = offset;
+                    while (end < Path.size() && Path[end] != '.' && Path[end] != '[')
+                        ++end;
+                }
                 for (size_t i = value.GetObjectSize(); i > 0; --i)
                 {
                     const auto& name = value.GetMemberName(i - 1);
                     if (name.size() == end - offset && std::equal(name.begin(), name.end(), Path.data() + offset) &&
-                        Visit(value.GetMemberValue(i - 1), Lines.GetChild(node, i - 1), end, depth + 1))
+                        Visit(value.GetMemberValue(i - 1), Lines.GetChild(node, i - 1), end, depth + 1, IsNamedMapField(name)))
                         return true;
                 }
                 return false;

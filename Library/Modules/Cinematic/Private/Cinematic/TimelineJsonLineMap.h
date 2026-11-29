@@ -28,7 +28,9 @@ namespace NorvesLib::Modules::Cinematic
         [[nodiscard]] uint32_t GetChild(uint32_t node, size_t index) const;
         [[nodiscard]] uint32_t GetLine(uint32_t node) const;
 
-        /// パスまたは最も近い祖先の開始行を返す。表が空なら 0 を返す。
+        /// パスが指す値または最も近い祖先（オブジェクトか配列）の開始行を返す。表が空なら 0 を返す。
+        /// labels・args・targets の写像ではパスの残り全体を一つの名前として照合し、
+        /// ほかのオブジェクトでは最初の '.' か '[' までを欄名として照合する。
         [[nodiscard]] uint32_t FindLine(const Core::JsonValue& root, const Container::String& path) const;
 
     private:
