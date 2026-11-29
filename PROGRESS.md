@@ -13977,3 +13977,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし(この項目は完了)。
 - U1 NVCOL v0 の形式ヘッダと読み書き(SerializeCookedCollision・ParseCookedCollision): 着地(直し 0 回)
 - U2 当てはめの API と点の集合・箱・球・カプセル・骨ごとのカプセル: 着地(直し 1 回)
+- U3 NVCOLv0.md に配置と規則を書く: 着地(直し 0 回)
