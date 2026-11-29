@@ -62,10 +62,12 @@ Kinematic の速度は物理の一歩の中で `(現在位置 − 歩の開始�
   ハンドラは地形システムの `AssetSystem` を使う。`Install`、`Initialize`、初期化済みの各 `PreFixedTick` で参照を受け取り、地形側の差し替えに追従する。
 - 草原のマニフェストでは全 16 セルの `nav-tile` が同じ論理パス `Assets/Terrain/Grassland/Grassland.nvnav` を指す。
   `StartGrasslandStreaming` は地形・散布・静的コライダーとともに `nav-tile` を既知の種類としてマニフェストを読む。[Grassland.cells.json](../../Assets/World/Grassland.cells.json)
-- ワーカーの `Prepare` は論理パスを `AssetSystem::ResolveAsset(path, AssetKind::World)` で解決する。地形から資産システムを受け取っていない場合はハンドラ内の個別ファイル用のものを使う。
-  `ParseCookedNav` で NVNAV を検証し、対象セルに属するタイルだけを `ReadNavTileFromCookedNav` で復元する。
+- ワーカーの `Prepare` は、論理パスの控えがないときに `AssetSystem::ResolveAsset(path, AssetKind::World)` で NVNAV 全体を読み、`ParseCookedNav` で検証する。地形から資産システムを受け取っていない場合は、ハンドラの個別ファイル用の資産システムを使う。
+  最初のセルのタイルは読み込んだ全体から復元する。範囲読みできる場合は、論理パスごとに見出し・タイル表・読み出し先（個別ファイルの絶対パス、またはパッケージの読み出し要求と基点）を控え、全体のバイト列を手放す。
+  `m_IndexBuildMutex` は控えの確認から初回の構築・公開までを直列化する。以後は錠を解いてから、セルに入るタイルだけを `ReadRange` で基点とタイル表の位置・長さに従って読み、`ReadNavTileFromCookedNav` で復元する。範囲読みの場所を特定できないエントリは控えを作らず、セルごとに全体を読み直す。
+  `SetAssetSystem` で資産システムの参照が変わったときと、`SetAssetRoot` で個別ファイル用の資産システムを作り直したときに、すべての控えを捨てる。[NavTilePayloadHandler.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavTilePayloadHandler.cpp)
   各軸のタイル中心は `Origin + (TileCoord + 0.5) * TileCells * CellSize`。中心の X と Z がともにセル境界の半開区間 `[Min, Max)` に入るセルが受け持つ。
-- 草原の NVNAV が未ベイクで個別ファイルが見つからない場合（`LooseReadFailed` かつ `FileNotFound`）、論理パスごとに一度だけ警告し、タイル 0 枚で準備を終える。セルの他のペイロードは読み込める。
+- 草原の NVNAV が未ベイクで個別ファイルが見つからない場合（`LooseReadFailed` かつ `FileNotFound`）、論理パスごとに一度だけ警告し、タイル 0 枚で準備を終える。控えは作らず、次のセルでも同じ論理パスの解決から試す。セルの他のペイロードは読み込める。
   それ以外の資産解決エラー、NVNAV の検証失敗、対象タイルの復元失敗は `Failed` になる。
 - GameThread の `CommitStep` は 1 歩に 1 タイルを `LoadTile` で登録し、座標・登録後の世代・バイト数を控える。0 枚ならその歩で完了する。
   `SetDormant` はタイルを格子に残すため、休眠中のセルも経路が横切れる。
@@ -124,12 +126,13 @@ step  = base + (base * extra) / 128
 
 ### RequestPath の実行方式
 
-- `NavPathRequestOptions::Execution` の既定は `ENavPathExecution::Budgeted`。オプションを省いた呼び出しも、固定歩ごとの展開予算を到着順に使う。`Async` を指定すると World のワーカーに投入する。World が未設定なら予算実行に入る。
+- `NavPathRequestOptions::Execution` の既定は `ENavPathExecution::Budgeted`。オプションを省いた呼び出しも、固定歩ごとの展開予算を到着順に使う。`Async` は World のワーカーに投入する。`Owner` に Component を指定するとその Component が持ち主になり、`Owner == nullptr` はサービス所有となる。[NavTypes.h](../../Library/Modules/AI/Public/AI/Navigation/NavTypes.h)
 - 非同期要求は格子と動的オーバーレイの読み取り専用の写しを使う。格子の版・押印の通し番号・オーバーレイの世代がすべて同じ要求は写しを共有する。ジョブは始点・終点・探索条件を値で保持する。
+  `LoadTile`・`UnloadTile`・`SetGridDesc` が成功して格子の版が変わると、サービスは共有の写しを手放す。格子から外したタイルの本体は、実行中または配送待ちのジョブがその写しを持つ間だけ残る。[NavigationService.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavigationService.cpp)
 - ワーカーは専用の `NavPathfinder` で `Begin` し、`Step(4096)` を完了まで繰り返す。予算実行と同じ整数コスト・同順位の選択順で探索し、同じ `FinishNavPath` で平滑化・端点調整・理由の確定を行う。同じ格子・押印・入力が探索中も保たれれば、展開の区切りによらずセル列と経路点はビット単位で一致する。[NavAsyncPathJob.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavAsyncPathJob.cpp)
-- 完了通知は World の `Tick.DeliverFrameAsync` で GameThread に届く。サービスはハンドルの世代、`Pending`、実行方式、投入ごとの通し番号を照合してから結果を扱う。格子の版が違えば同じハンドル・持ち主のキー・優先度で最新の写しに出し直す。再投入は初回とは別に最大 4 回で、さらに版が違えば予算実行に移る。押印だけの変化では出し直さず、通過タイルの動的な版のずれは `IsPathStale` で分かる。
-- `Owner` に Component を指定すると、その破棄に伴い World が所有者キーで配送を取り消す。`Owner == nullptr` はサービス所有。破棄通知が `Cancelled` または `Stale` なら枠は `Cancelled` になる。`CancelPath` は待機中のジョブの通し番号を更新して World に取消を要求するため、遅れて届いた結果が枠を上書きすることはない。
-- World の終了通知（`Shutdown`）と受付拒否（`Rejected`）では、該当する要求を `Pending` のまま予算実行の列に移す。`SetAsyncWorld` で World を変更する際も、待機中の非同期要求を取り消して予算実行に移す。
+- 完了通知は World の `Tick.DeliverFrameAsync` で GameThread に届く。サービスはハンドルの世代、`Pending`、実行方式、投入ごとの通し番号を照合する。格子の版が違えば、同じハンドル・持ち主のキー・優先度で最新の写しに出し直す。Component 所有の要求は回数に上限を設けず、非同期のまま出し直す。サービス所有の要求は初回とは別に最大 4 回出し直し、それでも版が違えば予算実行に移る。押印だけの変化では出し直さず、通過タイルの動的な版のずれは `IsPathStale` で分かる。
+- Component が破棄されると、World は持ち主のキーで配送を取り消す。破棄通知が `Cancelled` または `Stale` なら枠は `Cancelled` になる。`CancelPath` は待機中のジョブの通し番号を更新して World に取消を要求するため、遅れて届いた結果が枠を上書きすることはない。
+- 要求時に World が未設定なら、Component 所有の非同期要求は `Cancelled` のハンドルを返し、サービス所有の要求は予算実行に入る。受付拒否（`Rejected`）と World の終了通知（`Shutdown`）でも、Component 所有なら `Cancelled` になり、サービス所有なら `Pending` のまま予算実行に移る。`SetAsyncWorld` で World が変わると、旧 World の待機中の非同期要求を取り消し、同じ扱いを適用する。
 - モジュールは `Initialize` で `SetAsyncWorld` に Engine の World を渡し、`Shutdown` では `Reset` 後に World の参照を外す。`Reset` は待機中のジョブを取り消し、古い配送の受け口を切り離す。共有していた写しを手放し、要求列・枠・格子・押印を消去して使用中だったハンドルを世代で失効させる。[AIModule.cpp](../../Library/Modules/AI/Private/AI/AIModule.cpp)・[NavigationService.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavigationService.cpp)
 
 ## 動く障害物

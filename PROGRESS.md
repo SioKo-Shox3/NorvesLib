@@ -13880,3 +13880,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証（ジョブ・Object の寿命は危険地帯）。
 - U10 持ち主つきの非同期の要求を予算実行へ移さず、外したタイルを写しが抱え続けないようにする: 着地(直し 0 回)
 - U11 NVNAV を資産ごとに 1 回だけ検証してタイル表を控え、以後の Prepare は対象のタイルだけを範囲読みする: 着地(直し 1 回)
+- U12 AIModule.md に持ち主つきの要求・写しの手放し・NVNAV の控えと範囲読みを書き、Game をビルドする: 着地(直し 0 回)
