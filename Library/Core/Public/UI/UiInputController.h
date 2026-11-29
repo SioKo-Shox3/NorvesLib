@@ -1,0 +1,101 @@
+﻿// UI の優先度で物理入力を受け、配送を止めるかを判定してイベントをキューに積む。
+#pragma once
+
+#include "Container/Span.h"
+#include "Container/VariableArray.h"
+#include "Input/IInputController.h"
+#include "Input/InputRouter.h"
+#include "Input/InputBindingTypes.h"
+#include "Text/IdentityPool.h"
+#include "UI/UiInputTypes.h"
+
+namespace NorvesLib::Core::Input
+{
+    class InputBindingSet;
+}
+
+namespace NorvesLib::Core::UI
+{
+    /// パッドの方向入力のリピート設定。既定値は仮の値で、設定で変更できる。
+    struct UiNavRepeatSettings
+    {
+        float InitialDelaySeconds = 0.4f; ///< 押してから最初のリピートまで（仮）。
+        float IntervalSeconds = 0.1f;     ///< 以後の間隔（仮）。
+        float StickThreshold = 0.5f;      ///< 左スティックを方向とみなす倒し量（仮）。
+    };
+
+    class UiNavRepeatTimer
+    {
+    public:
+        void Press(UiNavDirection direction);
+        void Release(UiNavDirection direction);
+        void Reset();
+        bool IsHeld() const;
+        UiNavDirection GetDirection() const;
+        /// 経過を進め、このフレームで出すリピートの回数（0 か 1）を返す。
+        uint32_t Advance(float realDeltaSeconds, const UiNavRepeatSettings& settings);
+    };
+
+    struct UiActionBindingSource
+    {
+        UiAction Action = UiAction::None;
+        Identity ActionId;
+    };
+
+    /// 物理入力から UiAction への表。Key・MouseButton・GamepadButton の束縛だけを使う。
+    class UiInputBindings
+    {
+    public:
+        UiInputBindings();
+        void SetDefaults();
+        void SetBindings(UiAction action, Container::Span<const Input::InputBinding> bindings);
+        Container::Span<const Input::InputBinding> GetBindings(UiAction action) const;
+        /// 入力設定の文脈（GR03 の Menu）から指定の操作の束縛を写す。見つかった操作だけ置き換え、その数を返す。
+        size_t LoadFromContext(const Input::InputBindingSet& set, Identity context, Container::Span<const UiActionBindingSource> sources);
+        UiAction FindKeyAction(Input::KeyCode code, Input::InputModifierMask modifiers) const;
+        UiAction FindGamepadAction(Input::GamepadButton button) const;
+    private:
+        Container::VariableArray<Input::InputBinding> m_Bindings[static_cast<size_t>(UiAction::Count)];
+    };
+
+    /// GameThread 専用。配送を止めるかは、直前に描き終えたフレームの状態
+    /// （SetModalOpen・SetInteractiveRects）を使って配送時に決める。
+    class UiInputController final : public Input::IInputController
+    {
+    public:
+        UiInputController() = default;
+        ~UiInputController() override;
+        UiInputController(const UiInputController&) = delete;
+        UiInputController& operator=(const UiInputController&) = delete;
+
+        void Attach(Input::InputRouter& router, int32_t priority = Input::InputRouter::PriorityUI);
+        void Detach();
+        bool IsAttached() const;
+
+        void SetModalOpen(bool bModalOpen);
+        bool IsModalOpen() const;
+        void SetInteractiveRects(Container::Span<const UiRect> rectsPx);
+
+        UiInputBindings& GetBindings();
+        const UiInputBindings& GetBindings() const;
+        UiNavRepeatSettings& GetRepeatSettings();
+        const UiNavRepeatSettings& GetRepeatSettings() const;
+        UiInputDevice GetLastDevice() const;
+
+        /// UiSystem::Tick から呼ぶ。積んだイベントとパッドのリピートを発生順に out の末尾へ移し、キューを空にする。
+        void Drain(float realDeltaSeconds, Container::VariableArray<UiInputEvent>& out);
+
+        bool OnKey(const Input::KeyEvent& event) override;
+        bool OnChar(const Input::CharEvent& event) override;
+        bool OnMouseButton(const Input::MouseButtonEvent& event) override;
+        bool OnMouseMove(const Input::MouseMoveEvent& event) override;
+        bool OnMouseScroll(const Input::MouseScrollEvent& event) override;
+        bool OnMouseRawMove(const Input::MouseRawMoveEvent& event) override;
+        bool OnGamepadButton(const Input::GamepadButtonEvent& event) override;
+        bool OnGamepadSample(const Input::GamepadSampleEvent& event) override;
+        void OnGamepadConnection(const Input::GamepadConnectionEvent& event) override;
+        void OnInputReset() override;
+        void OnInputFocusChanged(bool bFocused) override;
+        const char* DebugName() const override { return "UiInputController"; }
+    };
+} // namespace NorvesLib::Core::UI
