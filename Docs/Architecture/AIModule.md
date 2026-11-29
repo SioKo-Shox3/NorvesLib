@@ -319,7 +319,7 @@ a = clamp(a + (Gain * I * Sensitivity - Decay * (1 - I)) * dt, 0, 1)
 
 Debug と RelWithDebInfo では、どのシーンでも F9 を押すと `IAIModule::LogVisibleWithoutCollision()` が現在のワールドを調べ、`VISIBLE_WITHOUT_COLLISION count=<件数>` をログに出す。対象は有効な描画境界球の半径が下限（既定 0.5 m）以上の可視メッシュ。`MeshComponent` は描画の代理の境界（取得できなければワールド境界）、`SkinnedMeshComponent` は現在の姿勢から求めた境界を使う。
 
-各 Entity について、自分と子孫の `ColliderComponent` の有効なハンドルを集める。描画境界球との重なりをトリガーと高さ場を除いて照会し、集めたハンドルのどれかに当たればそのメッシュは一覧から外す。Entity の無いコライダーや他の物体だけに当たったメッシュ、所有する有効なハンドルが無いメッシュは候補に残る。照会できない場合と、所有形状を見つける前に当たりの上限（256 件）に達した場合は未確認として載せる。件数は Entity ごとに数え、先頭 64 件までの詳細をログに出す。Entity を持たない草や岩のインスタンス描画は一覧の対象外である。[VisibleWithoutCollisionAudit.cpp](../../Library/Modules/AI/Private/AI/Perception/VisibleWithoutCollisionAudit.cpp)
+各 Entity について、自分と子孫、および親をたどった祖先の Entity が直接持つ `ColliderComponent`（祖先のほかの子は含めない）の有効なハンドルを集める。描画境界球との重なりをトリガーと高さ場を除いて照会し、集めたハンドルのどれかに当たればそのメッシュは一覧から外す。親にコライダー、子にメッシュを置く配置でも、子の描画境界球が親の固体形状に重なれば一覧から外れる。Entity の無いコライダーや他の物体だけに当たったメッシュ、所有する有効なハンドルが無いメッシュは候補に残る。照会できない場合と、所有形状を見つける前に当たりの上限（256 件）に達した場合は未確認として載せる。件数は Entity ごとに数え、先頭 64 件までの詳細をログに出す。Entity を持たない草や岩のインスタンス描画は一覧の対象外である。[VisibleWithoutCollisionAudit.cpp](../../Library/Modules/AI/Private/AI/Perception/VisibleWithoutCollisionAudit.cpp)
 
 `IAIModule::SetPerceptionDebugDrawEnabled(true)` で知覚の描画を有効にする。既定は無効。`PreFixedTick` で視線を 0.25 秒保持し、`LateTick` で始点がカメラから XZ 半径 60 m 以内のものを描く。赤は固体による遮蔽、黄は物理が判定できず見える扱い、緑は視線が通り強さが正、灰は通っても強さが 0 の視線。音源が同じ半径内にあれば可聴半径を水色の円で、目が半径内にあれば視野の両端を白線、平滑化した風向を青線で示す。[PerceptionDebugDraw.cpp](../../Library/Modules/AI/Private/AI/Perception/PerceptionDebugDraw.cpp)
 

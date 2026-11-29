@@ -44,8 +44,21 @@ namespace NorvesLib::Modules::AI::Perception
             return {center.x, center.y, center.z, worldBox.HalfExtents().Length()};
         }
 
-        void CollectOwnedColliders(const Core::Entity& root, VariableArray<ColliderHandle>& handles)
+        // 自分と子孫、および祖先の Entity が直接持つコライダーを集める。
+        void CollectRelatedColliders(const Core::Entity& root, VariableArray<ColliderHandle>& handles)
         {
+            const auto collectCollider = [&handles](const Core::IUnknown* inner)
+            {
+                if (const auto* collider = Core::CastTo<Physics::ColliderComponent>(inner))
+                {
+                    const auto handle = collider->GetColliderHandle();
+                    if (handle.IsValid())
+                    {
+                        handles.push_back(handle);
+                    }
+                }
+            };
+
             VariableArray<const Core::Entity*> pending{&root};
             while (!pending.empty())
             {
@@ -57,14 +70,18 @@ namespace NorvesLib::Modules::AI::Perception
                     {
                         pending.push_back(child);
                     }
-                    else if (const auto* collider = Core::CastTo<Physics::ColliderComponent>(inner))
+                    else
                     {
-                        const auto handle = collider->GetColliderHandle();
-                        if (handle.IsValid())
-                        {
-                            handles.push_back(handle);
-                        }
+                        collectCollider(inner);
                     }
+                }
+            }
+
+            for (const auto* ancestor = root.GetParentEntity(); ancestor; ancestor = ancestor->GetParentEntity())
+            {
+                for (const auto* inner : ancestor->GetInners())
+                {
+                    collectCollider(inner);
                 }
             }
         }
@@ -158,7 +175,7 @@ namespace NorvesLib::Modules::AI::Perception
                 }
                 if (!bCollected)
                 {
-                    CollectOwnedColliders(*entity, handles);
+                    CollectRelatedColliders(*entity, handles);
                     bCollected = true;
                 }
                 const auto overlap = CheckSolidOverlap(query, bounds, handles, hits);
