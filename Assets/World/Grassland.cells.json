@@ -33,6 +33,10 @@
         {
           "kind": "static-colliders",
           "logicalPath": "World/Grassland.rocks.colliders.json"
+        },
+        {
+          "kind": "nav-tile",
+          "logicalPath": "Assets/Terrain/Grassland/Grassland.nvnav"
         }
       ]
     },
@@ -62,6 +66,10 @@
         {
           "kind": "static-colliders",
           "logicalPath": "World/Grassland.rocks.colliders.json"
+        },
+        {
+          "kind": "nav-tile",
+          "logicalPath": "Assets/Terrain/Grassland/Grassland.nvnav"
         }
       ]
     },
@@ -91,6 +99,10 @@
         {
           "kind": "static-colliders",
           "logicalPath": "World/Grassland.rocks.colliders.json"
+        },
+        {
+          "kind": "nav-tile",
+          "logicalPath": "Assets/Terrain/Grassland/Grassland.nvnav"
         }
       ]
     },
@@ -120,6 +132,10 @@
         {
           "kind": "static-colliders",
           "logicalPath": "World/Grassland.rocks.colliders.json"
+        },
+        {
+          "kind": "nav-tile",
+          "logicalPath": "Assets/Terrain/Grassland/Grassland.nvnav"
         }
       ]
     },
@@ -149,6 +165,10 @@
         {
           "kind": "static-colliders",
           "logicalPath": "World/Grassland.rocks.colliders.json"
+        },
+        {
+          "kind": "nav-tile",
+          "logicalPath": "Assets/Terrain/Grassland/Grassland.nvnav"
         }
       ]
     },
@@ -178,6 +198,10 @@
         {
           "kind": "static-colliders",
           "logicalPath": "World/Grassland.rocks.colliders.json"
+        },
+        {
+          "kind": "nav-tile",
+          "logicalPath": "Assets/Terrain/Grassland/Grassland.nvnav"
         }
       ]
     },
@@ -207,6 +231,10 @@
         {
           "kind": "static-colliders",
           "logicalPath": "World/Grassland.rocks.colliders.json"
+        },
+        {
+          "kind": "nav-tile",
+          "logicalPath": "Assets/Terrain/Grassland/Grassland.nvnav"
         }
       ]
     },
@@ -236,6 +264,10 @@
         {
           "kind": "static-colliders",
           "logicalPath": "World/Grassland.rocks.colliders.json"
+        },
+        {
+          "kind": "nav-tile",
+          "logicalPath": "Assets/Terrain/Grassland/Grassland.nvnav"
         }
       ]
     },
@@ -265,6 +297,10 @@
         {
           "kind": "static-colliders",
           "logicalPath": "World/Grassland.rocks.colliders.json"
+        },
+        {
+          "kind": "nav-tile",
+          "logicalPath": "Assets/Terrain/Grassland/Grassland.nvnav"
         }
       ]
     },
@@ -294,6 +330,10 @@
         {
           "kind": "static-colliders",
           "logicalPath": "World/Grassland.rocks.colliders.json"
+        },
+        {
+          "kind": "nav-tile",
+          "logicalPath": "Assets/Terrain/Grassland/Grassland.nvnav"
         }
       ]
     },
@@ -323,6 +363,10 @@
         {
           "kind": "static-colliders",
           "logicalPath": "World/Grassland.rocks.colliders.json"
+        },
+        {
+          "kind": "nav-tile",
+          "logicalPath": "Assets/Terrain/Grassland/Grassland.nvnav"
         }
       ]
     },
@@ -352,6 +396,10 @@
         {
           "kind": "static-colliders",
           "logicalPath": "World/Grassland.rocks.colliders.json"
+        },
+        {
+          "kind": "nav-tile",
+          "logicalPath": "Assets/Terrain/Grassland/Grassland.nvnav"
         }
       ]
     },
@@ -381,6 +429,10 @@
         {
           "kind": "static-colliders",
           "logicalPath": "World/Grassland.rocks.colliders.json"
+        },
+        {
+          "kind": "nav-tile",
+          "logicalPath": "Assets/Terrain/Grassland/Grassland.nvnav"
         }
       ]
     },
@@ -410,6 +462,10 @@
         {
           "kind": "static-colliders",
           "logicalPath": "World/Grassland.rocks.colliders.json"
+        },
+        {
+          "kind": "nav-tile",
+          "logicalPath": "Assets/Terrain/Grassland/Grassland.nvnav"
         }
       ]
     },
@@ -439,6 +495,10 @@
         {
           "kind": "static-colliders",
           "logicalPath": "World/Grassland.rocks.colliders.json"
+        },
+        {
+          "kind": "nav-tile",
+          "logicalPath": "Assets/Terrain/Grassland/Grassland.nvnav"
         }
       ]
     },
@@ -468,6 +528,10 @@
         {
           "kind": "static-colliders",
           "logicalPath": "World/Grassland.rocks.colliders.json"
+        },
+        {
+          "kind": "nav-tile",
+          "logicalPath": "Assets/Terrain/Grassland/Grassland.nvnav"
         }
       ]
     }
