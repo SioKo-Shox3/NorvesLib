@@ -13682,6 +13682,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G4-GR128-CLEANUP-CASES-P1): done-when の試験の部分（`MotionProcessingTest` への 2 件の追加と 420 行のコメントの直し・CHECK の追加）は、試験を作らない・直さない決まりにより行っていない。`Test/Core/Asset/MotionProcessingTest.cpp` は既に消えている。verify の ctest の行は回していない。
 - Notes(G4-GR128-CLEANUP-CASES-P1): 人が見るときの見どころは、1/120 s か 1/30 s の BVH を同じ fps で処理したときに、1 コマだけのスパイク（例: V01full の 21 コマ目）が半分残らず消えること。Game の画面に新しく出るものは無い。
 - Next: なし（この項目は完了）。
+## G16-GR75-EVENTS（2026-11-30、run 20261130-005210・反復 4、完了）
 - U8 音の出来事の列と衝突の強さの写像の値の型(U1 の切り直し): 着地(直し 0 回)
 - U9 再生の引数でダッキングのタグを上書きできるようにする(U2 の切り直し): 着地(直し 0 回)
 - U3 再生の要求で音の出来事を積み、モジュールが列を持って貸す: 着地(直し 0 回)
@@ -13689,3 +13690,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 衝突の強さから音を鳴らす Game の側の結線: 着地(直し 0 回)
 - U6 音のイベントの実行時の仕組みとモジュールへの組み込み: 着地(直し 0 回)
 - U7 音の流れの文書と受入れの記録、タスクの確かめ: 着地(直し 0 回)
+- Done: 音のモジュールに 3 つを足した。(1) 名前付きの音のイベント: 公開の `IAudioEventBinding`(`Public/Audio/AudioEventBinding.h`)、版 1 の JSON(`{version:1, events:{<名前>:{sound, volume_db, pitch, 3d, duck_tag}}}`)を検査して定義へ写す `ParseAudioEventDefinition`(存在しない SoundId・3d のステレオ・未知のキー・範囲外の値を拒否し、不正なら前の定義を保つ)、`Reload` の保留を次の `Tick` で有効にし `Post(name, position, owner)` で 1 回だけ鳴らす `AudioEventBindingImpl`(未登録は無音で `UnknownEventCount`、警告は名前ごとに 1 回、`duck_tag` は `SoundPlayParams::DuckTag` で渡す)。`IAudioModule::GetEventBinding()` で貸す。(2) 衝突の音: `ImpactSoundMap`(法線方向の力積の float → 線形の音量とバリエーション。閾値未満は無音・単調非減少・上限でクランプ。Physics の型に依らない)と、Game の側の `Game/Gameplay/Audio/ImpactSoundBinding.{h,cpp}`(`ColliderComponent::AddOnHit` の `PhysicsContactEvent::NormalImpulse` を写し、接触点で `PlayAt`)。(3) 音の出来事: `AudioNoiseQueue`(`Public/Audio/AudioNoiseEvents.h`。固定 256 のリング・TTL 1 秒・読み手ごとのカーソル・溢れで `DroppedNoiseEventCount`)を音声モジュールのメンバに持ち、`SoundSystem::Play` の引数の検査の後・休眠の拒否と受付の前で、`noise_radius>0` の定義の再生ごとに 1 件積む。`IAudioModule::GetNoiseQueue()` で読み取り専用で貸す。`Docs/Architecture/AudioFlow.md` に 3 節と AI から見て最大 1 フレーム遅れる仕様を、`Docs/AudioValidation/GR75Acceptance.md` に受入れ条件を書いた。
+- 証拠: `.harness/runs/20261130-005210/verify-G16-GR75-EVENTS-U7-build.txt`(全部の単位が入った先頭で `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT_CODE=0・error C 0 件・error LNK 0 件で `Game.exe` を生成。文書 2 件の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致)。
+- Notes(G16-GR75-EVENTS): done-when (5) の試験 3 本と、それに伴う `Test/Modules/Physics/CMakeLists.txt`・`Docs/Testing.md` の変更は、試験を作らない決まりにより行っていない。verify の ctest の行と `Scripts/Test-M9World.ps1 -ContractOnly`(c9226a9b9 で台本ごと消えている)は回していない。
+- Notes(G16-GR75-EVENTS): 採った判断: `AudioNoiseEvent::Category` は Core の `ESoundClass`(定義の `sound_class`)。`Loudness` は 10^(volume_db/20) × 再生の `Volume`(揺らぎ・バス・マスター・ユーザーの音量を掛けない)。`PlayGlobal` の出来事の位置はその時点のリスナーの位置。溢れは最も古い未失効の出来事を上書きして数を増やす。イベントの定義は JSON のバイト列を `Reload` で受け、`Events.json` の資産は置いていない(`Assets/` は paths の外)。`NorvesAudioDomain` のリンク先は実物どおり `Core` と `NorvesAudioDecode` で、Physics には依らない。
+- Notes(G16-GR75-EVENTS): 人が見るときの見どころ: 今はイベントを送る側・衝突の結線のシーンへの取り付け・AI へのアダプタが無いので聴けない(`G16-GR75-REAL-INPUTS`・`G16-GR73-ACOUSTICS-AI-WIRE`)。結線の後に、同じ物を落とす強さを変えて弱い接触が無音のこと・音量が増えバリエーションが段で変わること、イベントの duck_tag で音楽などが下がることを聴く。
+- Next: なし(この項目は完了)。後の `G16-GR75-REAL-INPUTS`・`G16-GR73-ACOUSTICS-AI-WIRE` がこの対応表・結線・列を使う。
