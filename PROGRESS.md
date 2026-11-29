@@ -13221,3 +13221,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G13-GR21-NVNAV-COOK): `dense_grid` はタイルの外接範囲全体に 1 セルあたり 9 バイトを使うので、疎で広いナビでは配置の検査のメモリが大きくなる。
 - U12 G12 の配置の散布の上書きを、参照に書いたセルの範囲の個体にだけ掛ける: 着地(直し 0 回)
 - U13 配置の検査の持ち場の足元を、持ち場と地形の共通部分に重なるナビのセルで数える: 着地(直し 0 回)
+
+## G13-GR21-NVNAV-COOK 差し戻しの直し（2026-11-29、run 20261129-162113・反復 1）
+- Done: 判断役の判断に従い、評価の残り 2 件を直した。(1) G12 の配置の散布の上書きは、参照に必須の `cell_bounds_xz`（その配置を中身に持つセルの manifest の `bounds` の X と Z。`[minX, minZ, maxX, maxZ]`）を `NavScatterColliderOverride::CellBounds` に入れ、物理の `StaticColliderPayloadHandler` と同じチャンクの AABB の除外と `Core::Streaming::ContainsHorizontalPoint` で選んだ個体にだけ掛ける。G12 の配置の参照で欠ければ、ナビの一覧の参照に書けば、cook はエラーにする。配置の `colliders` は物理と同じくセルの範囲で絞らない。(2) `validate_level.py --nav` の持ち場の足元は、セルの中心による地形の内外の除外をやめ、持ち場の外接矩形と地形の範囲の共通部分に重なり（境の接触を含む）NVNAV の格子の範囲にあるセルを全部数える。円の持ち場は、切った後の矩形までの距離で判定する。`Docs/Architecture/NVNAVv0.md` に、範囲の指定と、Entity つきのコライダーの形・寸法・局所姿勢はシーンに保存されないので一覧の値を使い、物理と同じ `Physics::BuildColliderWorldShape` で足跡にすることを書いた。上の反復 3 の Notes の「ナビは散布の全チャンクの個体を使う」は、この直しで物理と同じ選び方に変わった。
+- 証拠: `.harness/runs/20261129-162113/G13-GR21-NVNAV-COOK-U12-verify.txt`（`cmake --build build --config Debug --target AssetCook Game -- /m:1` が exit=0・error=0 で `AssetCook.exe`・`Game.exe` を生成。使い捨ての cook（9×9 の平らな地形、同じ種の個体を (2,2) と (6,2) に置いた NVSCT）で、範囲 [0,0,8,8]・[0,0,4,8]・[0,4,8,8] の `footprints` が 2・1・0、範囲を欠いた G12 の参照とナビの一覧の参照に範囲を書いたものはどちらも exit 1）、`.harness/runs/20261129-162113/G13-GR21-NVNAV-COOK-U13-verify.txt`（評価者の例: 地形 0〜8 m・セル 2.5 m・持ち場の X 7.0〜7.8 m で `cells = [(2, 1), (3, 1)]`・`blocked_count = 1`）、`.harness/runs/20261129-162113/G13-GR21-NVNAV-COOK-final-verify.txt`（項目のブランチで `python -m py_compile Scripts/Level/validate_level.py Scripts/Level/nvnav_reader.py` が exit=0、行末の numstat が 2 通りで一致）。試験は決まりどおり作っていない・回していない。
+- Next: タイルの出し入れ（G13-GR21-NAV-STREAMING）。
+- Notes(G13-GR21-NVNAV-COOK): 要起票: ColliderComponent の形・寸法・局所姿勢をプロパティにしてシーンに保存し、ナビの cook が手書きの一覧でなくシーンの ColliderComponent を読むようにする
+- Notes(G13-GR21-NVNAV-COOK): Game の画面に新しく見えるものは無い（cook の道具と配置の検査の入口）。撮影・計測の確かめは回さない決まり。水域のデータを作る段が無い件（UNCERTAIN）は作者の確認待ちのまま。
