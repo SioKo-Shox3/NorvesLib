@@ -13699,3 +13699,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U7 カーソルの方針の優先順を直す(非アクティブと入力の抑止を先に、メニューは装置だけで決める): 着地(直し 0 回)
 - U8 プロンプトのラベルを Entity のハンドルと ComponentId で持ち、割当の変更の通知で表示を更新する: 着地(直し 0 回)
 - Notes(G15-GR121-GLYPHS-PROMPT・反復 2): 差し戻しの直しで paths の外を 2 か所触った。`Library/Core/Public/Input/InputMapper.h` は読むだけの `IsInputSuppressed()` を public に移しただけ（カーソルの方針が抑止中の Normal を先に確定するため）。`Game/Input/GameInputSettings.{h,cpp}` は解決器を借りる `SetGlyphResolver` と、割当の確定の成功（初期化と `ApplyCandidate`）の後の `NotifyBindingsChanged` の呼び出し。`InputPromptComponent::BindInput` はグリフ表の引数を外し、表は解決器の `GetGlyphSet()` から引く。
+## G15-GR121-GLYPHS-PROMPT（2026-11-30、run 20261130-005212・反復 3、完了）
+- Done: 差し戻しの 3 点を直した。(a) プロンプトのラベルは `SetLabelComponent(TextComponent*)` で受け、持ち主の `EntityHandle` と `ComponentId` で持って更新のたびに World から引き直す（`World::CreateComponent<TextComponent>` の返り値をそのまま渡せ、Entity の破棄と所有が競合しない）。(b) `InputGlyphResolver::OnBindingsChanged` を足し、`GameInputSettings` が割当の確定（初期化と `ApplyCandidate`。リバインドと既定へ戻すを含む）に成功した後に `NotifyBindingsChanged` を呼ぶので、表示中の板のセルとラベルがすぐ替わる。(c) `EvaluateCursorMode` は窓の非アクティブと入力の抑止（リバインドの捕捉・デバッグオーバーレイ）を先に Normal に決め、メニューの文脈ではパッドなら Hidden・キーボードとマウスなら Normal にする（メニューの文脈の Locked をパッドで引き継がない）。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0・error 0 で `Game.exe` を生成（直しを含む 481d8d0。`.harness/runs/20261130-005212/G15-GR121-GLYPHS-PROMPT-verify-build-iter3.txt`）。verify の ctest の行は試験を回さない決まりにより回していない。
+- Notes(G15-GR121-GLYPHS-PROMPT・反復 3): 解決器は Game でまだ作っていないため、`GameInputSettings::SetGlyphResolver` の呼び出し（と `InputPromptComponent::BindInput` に渡す解決器の所有）は、グリフの表を読み込む G15-GR121-INLINE-PROMPT の側。
+- Next: G15-GR121-INLINE-PROMPT（文中の `{icon:Action}` と HUD の操作のプロンプト）。
