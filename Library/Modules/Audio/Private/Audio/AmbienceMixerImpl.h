@@ -65,6 +65,7 @@ namespace NorvesLib::Modules::Audio::Private
             float SmoothedWeight = -1.0f; ///< 新しい層は最初の目標値で初期化する。
             float NormalizedGain = 0.0f;
             float FadeStartGain = 0.0f;
+            double FadeEnergy = 0.0;
             float Gain = 0.0f;
             float Pitch = 0.0f;
         };
@@ -73,6 +74,7 @@ namespace NorvesLib::Modules::Audio::Private
         {
             size_t MemberCount = 0;
             double Norm = 0.0;
+            double FadeEnergy = 0.0;
             bool bHasHistory = true; ///< 再読込時には構成員全員の履歴を引き継げるか調べる。
         };
 
@@ -101,6 +103,8 @@ namespace NorvesLib::Modules::Audio::Private
         Core::Container::VariableArray<Group> m_Groups;
         BusFade m_BusFades[kAudioBusCount];
         bool m_bSnapPending = false;
+        bool m_bSnapHold = false;
+        double m_SnapHoldElapsed = 0.0;
         float m_SnapDuration = 0.0f;
 
         AudioEnvironmentSample m_Sample;

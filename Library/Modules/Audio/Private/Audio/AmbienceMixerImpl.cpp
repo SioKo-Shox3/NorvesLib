@@ -141,7 +141,15 @@ namespace NorvesLib::Modules::Audio::Private
             {
                 auto& previous = m_Layers[old - m_Active.Layers.begin()];
                 layers[i] = previous;
-                previous.Play.Handle = {}; // 引き継いだ音は止めない。
+                // 送り先はボイスの作成時に決まるので、バスが変わる層は鳴らし直す。
+                if (old->Bus != next.Bus)
+                {
+                    layers[i].Play = {};
+                }
+                else
+                {
+                    previous.Play.Handle = {};
+                }
             }
             if (next.GroupIndex != UINT32_MAX)
             {
@@ -186,6 +194,8 @@ namespace NorvesLib::Modules::Audio::Private
         SetEnvironmentSample(sample);
         m_SnapDuration = fadeSeconds;
         m_bSnapPending = true;
+        m_bSnapHold = true;
+        m_SnapHoldElapsed = 0.0;
         return AudioResult::Success;
     }
 
@@ -194,6 +204,7 @@ namespace NorvesLib::Modules::Audio::Private
         for (auto& group : m_Groups)
         {
             group.Norm = 0.0;
+            group.FadeEnergy = 0.0;
         }
         for (size_t i = 0; i < m_Layers.size(); ++i)
         {
@@ -265,8 +276,29 @@ namespace NorvesLib::Modules::Audio::Private
             {
                 layer.FadeStartGain = layer.Gain;
             }
-            const float gain = std::lerp(layer.FadeStartGain, layer.NormalizedGain, progress[static_cast<size_t>(definition.Bus)]);
-            layer.Gain = std::isfinite(gain) ? gain : 0.0f;
+            const float busProgress = progress[static_cast<size_t>(definition.Bus)];
+            if (definition.GroupIndex == UINT32_MAX)
+            {
+                const float gain = std::lerp(layer.FadeStartGain, layer.NormalizedGain, busProgress);
+                layer.Gain = std::isfinite(gain) ? gain : 0.0f;
+                continue;
+            }
+            const double start = layer.FadeStartGain;
+            const double target = layer.NormalizedGain;
+            const double energy = std::lerp(start * start, target * target, static_cast<double>(busProgress));
+            layer.FadeEnergy = std::isfinite(energy) ? energy : 0.0;
+            m_Groups[definition.GroupIndex].FadeEnergy += layer.FadeEnergy;
+        }
+        for (size_t i = 0; i < m_Layers.size(); ++i)
+        {
+            const auto groupIndex = m_Active.Layers[i].GroupIndex;
+            if (groupIndex != UINT32_MAX)
+            {
+                auto& layer = m_Layers[i];
+                const double total = m_Groups[groupIndex].FadeEnergy;
+                const float gain = total > 1e-12 ? static_cast<float>(std::sqrt(layer.FadeEnergy / total)) : layer.NormalizedGain;
+                layer.Gain = std::isfinite(gain) ? gain : 0.0f;
+            }
         }
         for (auto& group : m_Groups)
         {
@@ -385,9 +417,9 @@ namespace NorvesLib::Modules::Audio::Private
         {
             ApplyPending();
         }
-        auto sample = m_Source ? SanitizeAudioEnvironmentSample(m_Source->SampleEnvironment()) : m_Sample;
+        auto sample = m_Source && !m_bSnapHold ? SanitizeAudioEnvironmentSample(m_Source->SampleEnvironment()) : m_Sample;
         const float indoorTarget = m_Zone.bActive ? m_Zone.Indoor : sample.Indoor;
-        const float blend = !m_bHasEnvironment || m_bSnapPending ? 1.0f : SmoothingFactor(deltaSeconds, m_ZoneTimeConstant);
+        const float blend = !m_bHasEnvironment ? 1.0f : SmoothingFactor(deltaSeconds, m_ZoneTimeConstant);
         m_EffectiveIndoor = std::lerp(m_EffectiveIndoor, indoorTarget, blend);
         sample.Indoor = m_EffectiveIndoor;
         UpdateWeights(sample, deltaSeconds);
@@ -402,6 +434,14 @@ namespace NorvesLib::Modules::Audio::Private
         }
         UpdateReverb(indoorTarget, sample.CanopyDensity, blend);
         m_bSnapPending = false;
+        if (m_bSnapHold)
+        {
+            m_SnapHoldElapsed += deltaSeconds;
+            if (m_SnapHoldElapsed >= m_SnapDuration)
+            {
+                m_bSnapHold = false;
+            }
+        }
         m_bHasEnvironment = true;
 
         m_Diagnostics.ActiveLayerCount = 0;
