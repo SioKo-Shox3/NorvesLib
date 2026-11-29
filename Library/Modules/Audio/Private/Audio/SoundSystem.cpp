@@ -291,33 +291,29 @@ namespace NorvesLib::Modules::Audio::Private
 
     AudioResult SoundSystem::PlayGlobal(SoundId id, const SoundPlayParams& params, SoundInstanceHandle& outHandle)
     {
-        if (!IsOwnerThread() || m_bShutdown)
-        {
-            outHandle = {};
-            return AudioResult::InvalidState;
-        }
         return Play(id, Math::Vector3{}, true, params, outHandle);
     }
 
     AudioResult SoundSystem::PlayAt(SoundId id, const Math::Vector3& position,
                                     const SoundPlayParams& params, SoundInstanceHandle& outHandle)
     {
-        if (!IsOwnerThread() || m_bShutdown)
-        {
-            outHandle = {};
-            return AudioResult::InvalidState;
-        }
         return Play(id, position, false, params, outHandle);
+    }
+
+    AudioResult SoundSystem::PlayGlobalDormant(SoundId id, const SoundPlayParams& params, SoundInstanceHandle& outHandle)
+    {
+        return Play(id, Math::Vector3{}, true, params, outHandle, UINT32_MAX, false, true);
+    }
+
+    AudioResult SoundSystem::PlayAtDormant(SoundId id, const Math::Vector3& position,
+                                           const SoundPlayParams& params, SoundInstanceHandle& outHandle)
+    {
+        return Play(id, position, false, params, outHandle, UINT32_MAX, false, true);
     }
 
     AudioResult SoundSystem::PlayAtClip(SoundId id, uint32_t clipIndex, const Math::Vector3& position,
                                         const SoundPlayParams& params, SoundInstanceHandle& outHandle)
     {
-        if (!IsOwnerThread() || m_bShutdown)
-        {
-            outHandle = {};
-            return AudioResult::InvalidState;
-        }
         return Play(id, position, false, params, outHandle, clipIndex, true);
     }
 
@@ -491,9 +487,13 @@ namespace NorvesLib::Modules::Audio::Private
 
     AudioResult SoundSystem::Play(SoundId id, const Math::Vector3& position, bool bGlobal,
                                   const SoundPlayParams& params, SoundInstanceHandle& outHandle, uint32_t forcedClipIndex,
-                                  bool bRequirePhysicalVoice)
+                                  bool bRequirePhysicalVoice, bool bStartDormant)
     {
         outHandle = {};
+        if (!IsOwnerThread() || m_bShutdown)
+        {
+            return AudioResult::InvalidState;
+        }
         const auto found = m_Definitions.find(id);
         if (found == m_Definitions.end() || !IsValidVolume(params.Volume) ||
             !std::isfinite(params.PitchSemitones) || !IsValidFade(params.FadeIn) ||
@@ -528,12 +528,13 @@ namespace NorvesLib::Modules::Audio::Private
                 return AudioResult::InvalidState;
             }
             instance.ComputeSpatial(m_Listener);
-            instance.bVirtual = instance.bVirtualByDistance;
-            // 物理ボイスでの開始を求める要求は、休眠で始まるなら受付前に断る。
-            if (bRequirePhysicalVoice && instance.bVirtual)
-            {
-                return AudioResult::Rejected;
-            }
+        }
+        instance.bVirtualRequested = bStartDormant;
+        instance.bVirtual = instance.bVirtualByDistance || instance.bVirtualRequested;
+        // 物理ボイスでの開始を求める要求は、休眠で始まるなら受付前に断る。
+        if (bRequirePhysicalVoice && instance.bVirtual)
+        {
+            return AudioResult::Rejected;
         }
         uint32_t stealIndex;
         const AudioResult admission = CheckPlayAdmission(definition, instance, stealIndex);
@@ -553,14 +554,17 @@ namespace NorvesLib::Modules::Audio::Private
         if (instance.bSpatial)
         {
             instance.MaxFrequencyRatio = std::exp2(instance.VoiceDesc.MaxPitchSemitones / 12.0f);
-            // 再生できない 3D 音源のために既存のボイスを奪わない。
+        }
+        if (instance.bSpatial || bStartDormant)
+        {
+            // 3D 音源は奪取の前に、休眠で始める音源は物理ボイスの作成を待たずに検査する。
             instance.Clip = SelectClip(definition, forcedClipIndex);
             if (!instance.Clip || !instance.Clip->IsValid() ||
                 !IsPlayableVoiceDesc(instance.Clip->GetFrameCount(), instance.Clip->GetPcmBlob().GetSize(), instance.VoiceDesc))
             {
                 return AudioResult::InvalidState;
             }
-            if (instance.Clip->GetFormat().ChannelCount == 2)
+            if (instance.bSpatial && instance.Clip->GetFormat().ChannelCount == 2)
             {
                 return AudioResult::Rejected;
             }
@@ -582,7 +586,7 @@ namespace NorvesLib::Modules::Audio::Private
             }
         }
 
-        if (!instance.bSpatial)
+        if (!instance.Clip)
         {
             instance.Clip = SelectClip(definition, forcedClipIndex);
         }
@@ -1242,6 +1246,33 @@ namespace NorvesLib::Modules::Audio::Private
             return AudioResult::AlreadyInState;
         }
         instance->bVirtualRequested = bRequestVirtual;
+        return AudioResult::Success;
+    }
+
+    AudioResult SoundSystem::SetInstanceResumePhase(SoundInstanceHandle handle, float phase01)
+    {
+        if (!IsOwnerThread() || m_bShutdown)
+        {
+            return AudioResult::InvalidState;
+        }
+        Instance* instance = Resolve(handle);
+        if (instance == nullptr)
+        {
+            return AudioResult::StaleHandle;
+        }
+        if (instance->bStopRequested || instance->bStopVoiceIssued || !instance->bLoop ||
+            !instance->bVirtual || !std::isfinite(phase01))
+        {
+            return AudioResult::InvalidState;
+        }
+        const double beginFrame = instance->VoiceDesc.LoopBeginFrame;
+        const double endFrame = static_cast<double>(instance->GetPlaybackEndFrame());
+        if (endFrame <= beginFrame)
+        {
+            return AudioResult::InvalidState;
+        }
+        const double phase = std::clamp(static_cast<double>(phase01), 0.0, 1.0);
+        instance->PlayFrame = std::min(beginFrame + phase * (endFrame - beginFrame), std::nextafter(endFrame, beginFrame));
         return AudioResult::Success;
     }
 

@@ -13682,3 +13682,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G4-GR128-CLEANUP-CASES-P1): done-when の試験の部分（`MotionProcessingTest` への 2 件の追加と 420 行のコメントの直し・CHECK の追加）は、試験を作らない・直さない決まりにより行っていない。`Test/Core/Asset/MotionProcessingTest.cpp` は既に消えている。verify の ctest の行は回していない。
 - Notes(G4-GR128-CLEANUP-CASES-P1): 人が見るときの見どころは、1/120 s か 1/30 s の BVH を同じ fps で処理したときに、1 コマだけのスパイク（例: V01full の 21 コマ目）が半分残らず消えること。Game の画面に新しく出るものは無い。
 - Next: なし（この項目は完了）。
+- U7 SoundSystem に休眠で始める再生と、休眠中のループの復帰位相を置き直す口を足す(U1 の差分の当て直し): 着地(直し 0 回)

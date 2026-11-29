@@ -49,6 +49,14 @@ namespace NorvesLib::Modules::Audio::Private
         AudioResult PlayGlobal(SoundId id, const SoundPlayParams& params, SoundInstanceHandle& outHandle) override;
         AudioResult PlayAt(SoundId id, const Math::Vector3& position, const SoundPlayParams& params, SoundInstanceHandle& outHandle) override;
         /**
+         * SetInstanceAudible(handle, false) と同じ休眠要求を立て、物理ボイスを作らずに 2D 再生を始める。
+         * 仮想の再生位置は 0 から進み、SetInstanceAudible(handle, true) の後の Update でその位置から復帰する。
+         * 定義・音量・フェード・同時発音の受付の検査は PlayGlobal と同じ。GameThread 専用。
+         */
+        AudioResult PlayGlobalDormant(SoundId id, const SoundPlayParams& params, SoundInstanceHandle& outHandle);
+        /** PlayAt の休眠で始める版。3D の音源設定の検査とステレオの拒否は PlayAt と同じ。GameThread 専用。 */
+        AudioResult PlayAtDormant(SoundId id, const Math::Vector3& position, const SoundPlayParams& params, SoundInstanceHandle& outHandle);
+        /**
          * 定義の clipIndex 番目のクリップを指定して位置で鳴らす。足音の袋など、呼び出し側が実クリップを選ぶときに使う。
          * 3D でリスナーからの距離が MaxDistance × 1.05 を超え、開始時点で休眠になる場合は、インスタンスを作らず Rejected を返す。
          * この場合、乱数の状態と、クールダウン・重複抑止・クリップ選択の記録は変わらない。
@@ -63,6 +71,12 @@ namespace NorvesLib::Modules::Audio::Private
         AudioResult SetPitch(SoundInstanceHandle handle, float semitones) override;
         AudioResult SetEmitterPosition(SoundInstanceHandle handle, const Math::Vector3& position) override;
         AudioResult SetInstanceAudible(SoundInstanceHandle handle, bool bAudible) override;
+        /**
+         * 休眠中のループの仮想再生位置を、ループ区間の始め + phase01 × 区間長に置き直す。GameThread 専用。
+         * 負の位相は区間の始めに、1 以上の位相は終端の直前に丸める。
+         * @return 古いハンドルは StaleHandle。停止要求後・非ループ・休眠中以外・空の区間・非有限の位相は InvalidState。設定できれば Success。
+         */
+        AudioResult SetInstanceResumePhase(SoundInstanceHandle handle, float phase01);
         [[nodiscard]] bool IsPlaying(SoundInstanceHandle handle) const override;
         [[nodiscard]] bool IsAudible(SoundInstanceHandle handle) const override;
         void SetMasterVolume(float volume) override;
@@ -153,7 +167,7 @@ namespace NorvesLib::Modules::Audio::Private
                                      const SoundBankClipResolver& resolveClip, SoundBankLoadReport& outReport);
         AudioResult Play(SoundId id, const Math::Vector3& position, bool bGlobal,
                          const SoundPlayParams& params, SoundInstanceHandle& outHandle, uint32_t forcedClipIndex = UINT32_MAX,
-                         bool bRequirePhysicalVoice = false);
+                         bool bRequirePhysicalVoice = false, bool bStartDormant = false);
         /**
          * 指定フレームからボイスを開始する。休眠からの復帰時も再開フレームを渡して作り直す。
          * ストリームのボイス（G16-GR74-STREAM-VOICE）では、この位置をデコーダの Seek に渡す。
