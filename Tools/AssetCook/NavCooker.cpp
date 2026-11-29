@@ -9,6 +9,8 @@
 #include "AI/Navigation/NavStaticFootprints.h"
 #include "AI/Navigation/NavTerrainSources.h"
 #include "Asset/CookedGrassFieldFormat.h"
+#include "Container/Map.h"
+#include "Scene/SurfaceRegistry.h"
 #include "Vegetation/GrassField.h"
 #include "Vegetation/GrassFieldAsset.h"
 #include "Vegetation/GrassSpecies.h"
@@ -80,7 +82,8 @@ namespace NorvesLib::Tools::AssetCook
             return result;
         }
 
-        void CheckKeys(JsonValue object, std::initializer_list<const char*> allowed)
+        void CheckKeys(JsonValue object, std::initializer_list<const char*> allowed,
+                       std::initializer_list<const char*> extra = {})
         {
             if (!object.IsObject())
             {
@@ -89,8 +92,8 @@ namespace NorvesLib::Tools::AssetCook
             for (size_t i = 0; i < object.GetObjectSize(); ++i)
             {
                 const auto& name = object.GetMemberName(i);
-                if (std::none_of(allowed.begin(), allowed.end(), [&](const char* key)
-                    { return ScatterSpecInput::KeyEquals(name, key); }))
+                const auto matches = [&](const char* key) { return ScatterSpecInput::KeyEquals(name, key); };
+                if (std::none_of(allowed.begin(), allowed.end(), matches) && std::none_of(extra.begin(), extra.end(), matches))
                 {
                     throw InputError("未知のキーです: " + Detail::ToStdString(Utf8(name)));
                 }
@@ -291,49 +294,136 @@ namespace NorvesLib::Tools::AssetCook
             return field;
         }
 
-        void AppendCollider(JsonValue value, VariableArray<AI::NavObstacleFootprint>& footprints)
+        AI::ENavStaticShape ReadShape(JsonValue value)
+        {
+            const auto shape = Text(value, "shape");
+            if (shape == "box")
+            {
+                return AI::ENavStaticShape::Box;
+            }
+            if (shape == "sphere")
+            {
+                return AI::ENavStaticShape::Sphere;
+            }
+            if (shape == "capsule")
+            {
+                return AI::ENavStaticShape::Capsule;
+            }
+            throw InputError("コライダーの shape は sphere・box・capsule のいずれかを指定してください");
+        }
+
+        Math::Quaternion ReadRotation(JsonValue value, const char* key, bool bNormalize)
+        {
+            const auto q = ReadVector<4>(value, key);
+            if (!bNormalize)
+            {
+                return {q[0], q[1], q[2], q[3]};
+            }
+            // G12 の配置は物理の読み手と同じく、単精度の成分から倍精度で長さを求める。
+            double squared = 0.0;
+            for (float component : q)
+            {
+                squared += double(component) * component;
+            }
+            if (squared <= 0.0 || !std::isfinite(squared))
+            {
+                throw InputError("rotation の長さには有限の正数が必要です");
+            }
+            const double length = std::sqrt(squared);
+            return {static_cast<float>(q[0] / length), static_cast<float>(q[1] / length),
+                    static_cast<float>(q[2] / length), static_cast<float>(q[3] / length)};
+        }
+
+        void CheckPlacementSurface(JsonValue surface)
+        {
+            if (!surface.IsValid() || (surface.IsIntegerLiteral() && surface.AsNumber() >= 0 && surface.AsNumber() <= 255))
+            {
+                return;
+            }
+            const auto& name = surface.AsString();
+            if (surface.IsString() && !name.empty() && name.size() <= Core::Scene::SurfaceRegistry::MaximumNameBytes &&
+                std::all_of(name.begin(), name.end(), [](auto ch)
+                {
+                    return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+                           (ch >= '0' && ch <= '9') || ch == '_';
+                }))
+            {
+                return;
+            }
+            throw InputError("surface には 0..255 の整数か、英数字と下線からなる有効な表面名を指定してください");
+        }
+
+        void ReadNavOwner(JsonValue value, AI::NavStaticCollider& collider)
         {
             const auto owner = Text(value, "owner");
             if (owner != "entity" && owner != "detached")
             {
                 throw InputError("コライダーの owner は entity または detached を指定してください");
             }
+            collider.bHasEntity = owner == "entity";
+            const std::initializer_list<const char*> entityKeys = {"local_position", "local_rotation"};
+            const auto extra = collider.bHasEntity ? entityKeys : std::initializer_list<const char*>{};
+            switch (collider.Shape)
+            {
+            case AI::ENavStaticShape::Box:
+                CheckKeys(value, {"owner", "shape", "position", "rotation", "scale", "half_extents"}, extra);
+                break;
+            case AI::ENavStaticShape::Capsule:
+                CheckKeys(value, {"owner", "shape", "position", "rotation", "scale", "radius", "half_height"}, extra);
+                break;
+            case AI::ENavStaticShape::Sphere:
+                CheckKeys(value, {"owner", "shape", "position", "rotation", "scale", "radius"}, extra);
+                break;
+            }
+            if (value.HasMember("local_position"))
+            {
+                collider.LocalPose.position = ReadVec3(value, "local_position");
+            }
+            if (value.HasMember("local_rotation"))
+            {
+                collider.LocalPose.rotation = ReadRotation(value, "local_rotation", false);
+            }
+        }
+
+        void AppendCollider(JsonValue value, bool bPlacement, VariableArray<AI::NavObstacleFootprint>& footprints)
+        {
             AI::NavStaticCollider collider;
+            collider.Shape = ReadShape(value);
+            if (bPlacement)
+            {
+                CheckPlacementSurface(value.FindMember("surface"));
+            }
+            else
+            {
+                ReadNavOwner(value, collider);
+            }
+
             auto& transform = collider.WorldTransform;
             transform.position = ReadVec3(value, "position");
             if (value.HasMember("rotation"))
             {
-                const auto q = ReadVector<4>(value, "rotation");
-                transform.rotation = {q[0], q[1], q[2], q[3]};
+                transform.rotation = ReadRotation(value, "rotation", bPlacement);
             }
             if (value.HasMember("scale"))
             {
                 transform.scale = ReadVec3(value, "scale");
-            }
-            const auto shape = Text(value, "shape");
-            if (shape == "box")
-            {
-                CheckKeys(value, {"owner", "shape", "position", "rotation", "scale", "half_extents"});
-                collider.Shape = AI::ENavStaticShape::Box;
-                collider.HalfExtents = ReadVec3(value, "half_extents");
-            }
-            else if (shape == "capsule" || shape == "sphere")
-            {
-                collider.Radius = ReadFloat(value.FindMember("radius"), "radius");
-                if (shape == "capsule")
+                if (bPlacement && (transform.scale.x <= 0 || transform.scale.y <= 0 || transform.scale.z <= 0))
                 {
-                    CheckKeys(value, {"owner", "shape", "position", "rotation", "scale", "radius", "half_height"});
-                    collider.Shape = AI::ENavStaticShape::Capsule;
-                    collider.CapsuleHalfHeight = ReadFloat(value.FindMember("half_height"), "half_height");
+                    throw InputError("配置の scale には各成分が正の値を指定してください");
                 }
-                else
-                {
-                    CheckKeys(value, {"owner", "shape", "position", "rotation", "scale", "radius"});
-                }
+            }
+            if (collider.Shape == AI::ENavStaticShape::Box)
+            {
+                collider.HalfExtents = ReadVec3(value, bPlacement ? "halfExtents" : "half_extents");
             }
             else
             {
-                throw InputError("コライダーの shape は sphere・box・capsule のいずれかを指定してください");
+                collider.Radius = ReadFloat(value.FindMember("radius"), "radius");
+                if (collider.Shape == AI::ENavStaticShape::Capsule)
+                {
+                    const char* key = bPlacement ? "halfHeight" : "half_height";
+                    collider.CapsuleHalfHeight = ReadFloat(value.FindMember(key), key);
+                }
             }
             if (!AI::AppendNavColliderFootprint(collider, footprints))
             {
@@ -341,17 +431,98 @@ namespace NorvesLib::Tools::AssetCook
             }
         }
 
+        using ScatterSources = Core::Container::Map<AnsiString, Path>;
+
+        ScatterSources ReadScatterSources(const Path& dir, JsonValue sources)
+        {
+            ScatterSources result;
+            if (sources.IsValid() && !sources.IsObject())
+            {
+                throw InputError("scatter_sources には散布名と相対パスの対応を指定してください");
+            }
+            for (size_t i = 0; i < sources.GetObjectSize(); ++i)
+            {
+                const auto& name = sources.GetMemberName(i);
+                const auto value = sources.GetMemberValue(i);
+                if (name.empty() || !value.IsString() || value.AsString().empty())
+                {
+                    throw InputError("scatter_sources の散布名とパスには空でない文字列が必要です");
+                }
+                if (!result.emplace(Utf8(name), dir / RelativePath(Utf8(value.AsString()))).second)
+                {
+                    throw InputError("scatter_sources の散布名が重複しています");
+                }
+            }
+            return result;
+        }
+
+        Asset::CookedScatterData LoadScatter(const Path& path, uint64_t& sourceHash)
+        {
+            const auto bytes = ReadOrCook(path, ".nvsct", CookScatterSpecFile, sourceHash);
+            auto parsed = Asset::ParseCookedScatter(Asset::AssetBlob::CopyBytes(bytes));
+            if (!parsed.Succeeded())
+            {
+                throw InputError("散布の NVSCT を解析できません: " + Detail::DescribeCookPath(path));
+            }
+            return std::move(parsed.Scatter);
+        }
+
+        void AppendPlacementScatter(JsonValue value, const ScatterSources& sources,
+                                    VariableArray<AI::NavObstacleFootprint>& footprints, uint64_t& sourceHash)
+        {
+            const auto name = Text(value, "name");
+            AI::NavScatterColliderOverride entry;
+            entry.Species = Text(value, "species");
+            entry.Shape = ReadShape(value);
+            if (entry.Shape == AI::ENavStaticShape::Box)
+            {
+                throw InputError("散布の shape は sphere または capsule を指定してください");
+            }
+            entry.Radius = ReadFloat(value.FindMember("radius"), "radius");
+            if (entry.Shape == AI::ENavStaticShape::Capsule)
+            {
+                entry.HalfHeight = ReadFloat(value.FindMember("halfHeight"), "halfHeight");
+            }
+            if (value.HasMember("centerHeight"))
+            {
+                entry.CenterHeight = ReadFloat(value.FindMember("centerHeight"), "centerHeight");
+            }
+            const auto found = sources.find(name);
+            if (found == sources.end())
+            {
+                throw InputError("散布 " + Detail::ToStdString(name) + " の NVSCT を statics の scatter_sources で指定してください");
+            }
+            uint32_t appended = 0;
+            if (!AI::AppendNavScatterOverrideFootprints(LoadScatter(found->second, sourceHash), entry, footprints, appended))
+            {
+                throw InputError("散布 " + Detail::ToStdString(name) + " の種または上書きした衝突形状が不正です");
+            }
+        }
+
         void LoadStatics(const Path& dir, JsonValue reference, VariableArray<AI::NavObstacleFootprint>& footprints,
                          uint64_t& sourceHash)
         {
-            CheckKeys(reference, {"path"});
+            CheckKeys(reference, {"path", "scatter_sources"});
+            const auto sources = ReadScatterSources(dir, reference.FindMember("scatter_sources"));
             const auto path = dir / RelativePath(Text(reference, "path"));
             const auto bytes = ReadBytes(path);
             MixFile(sourceHash, bytes);
             const auto doc = ParseJson(path, bytes);
             const auto root = doc.GetRoot();
-            CheckKeys(root, {"version", "colliders", "scatter"});
-            CheckVersion(root);
+            const auto format = root.FindMember("format");
+            const bool bPlacement = format.IsValid();
+            if (bPlacement)
+            {
+                if (!format.IsString() || format.AsString() != "norves.static-colliders.v1")
+                {
+                    throw InputError("配置の format は norves.static-colliders.v1 を指定してください");
+                }
+            }
+            else
+            {
+                CheckKeys(root, {"version", "colliders", "scatter"});
+                CheckVersion(root);
+            }
             for (const char* key : {"colliders", "scatter"})
             {
                 const auto array = root.FindMember(key);
@@ -363,21 +534,22 @@ namespace NorvesLib::Tools::AssetCook
             const auto colliders = root.FindMember("colliders");
             for (size_t i = 0; i < colliders.GetArraySize(); ++i)
             {
-                AppendCollider(colliders.GetArrayElement(i), footprints);
+                AppendCollider(colliders.GetArrayElement(i), bPlacement, footprints);
             }
             const auto scatter = root.FindMember("scatter");
             for (size_t i = 0; i < scatter.GetArraySize(); ++i)
             {
                 const auto ref = scatter.GetArrayElement(i);
-                CheckKeys(ref, {"path"});
-                const auto scatterPath = path.parent_path() / RelativePath(Text(ref, "path"));
-                const auto cooked = ReadOrCook(scatterPath, ".nvsct", CookScatterSpecFile, sourceHash);
-                const auto parsed = Asset::ParseCookedScatter(Asset::AssetBlob::CopyBytes(cooked));
-                if (!parsed.Succeeded())
+                if (bPlacement)
                 {
-                    throw InputError("散布の NVSCT を解析できません: " + Detail::DescribeCookPath(scatterPath));
+                    AppendPlacementScatter(ref, sources, footprints, sourceHash);
                 }
-                AI::AppendNavScatterFootprints(parsed.Scatter, footprints);
+                else
+                {
+                    CheckKeys(ref, {"path"});
+                    const auto scatterPath = path.parent_path() / RelativePath(Text(ref, "path"));
+                    AI::AppendNavScatterFootprints(LoadScatter(scatterPath, sourceHash), footprints);
+                }
             }
         }
 
@@ -496,9 +668,17 @@ namespace NorvesLib::Tools::AssetCook
             result.HasGrass = grass != nullptr;
             result.HasWater = source.HasWaterLayer();
             VariableArray<AI::NavObstacleFootprint> obstacles;
-            if (root.HasMember("statics"))
+            const auto statics = root.FindMember("statics");
+            if (statics.IsArray())
             {
-                LoadStatics(path.parent_path(), root.FindMember("statics"), obstacles, result.SourceHash);
+                for (size_t i = 0; i < statics.GetArraySize(); ++i)
+                {
+                    LoadStatics(path.parent_path(), statics.GetArrayElement(i), obstacles, result.SourceHash);
+                }
+            }
+            else if (statics.IsValid())
+            {
+                LoadStatics(path.parent_path(), statics, obstacles, result.SourceHash);
             }
             result.FootprintCount = obstacles.size();
             bake.Terrain = &source;

@@ -13363,3 +13363,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U8 Python の NVNAV の読み手の整合の検査と、配置の検査の通行の判定をナビのセルで引く: 着地(直し 0 回)
 - U9 焼きの水深のしきい値を正の水深だけで比べ、地表の面の傾斜を地形の読み口から取る: 着地(直し 0 回)
 - U10 静的な足跡を物理と同じワールドの衝突形状から作る: 着地(直し 0 回)
+- U11 cook の静的な物の入力に G12 の配置ファイルと Entity の局所姿勢を足す: 着地(直し 0 回)
