@@ -1,7 +1,9 @@
 ﻿#include "AI/Navigation/NavigationService.h"
 
+#include "AI/Navigation/NavAsyncPathJob.h"
 #include "AI/Navigation/NavPathSmoothing.h"
 #include "Container/UnorderedSet.h"
+#include "Object/World.h"
 
 #include <algorithm>
 #include <cmath>
@@ -23,8 +25,14 @@ namespace NorvesLib::Modules::AI
     }
 
     NavigationService::NavigationService()
+        : m_AsyncSink(Core::Container::MakeShared<NavAsyncSink>(this))
     {
         m_Overlay.Reset(m_Grid.GetDesc());
+    }
+
+    NavigationService::~NavigationService()
+    {
+        m_AsyncSink->Service = nullptr;
     }
 
     ENavTileResult NavigationService::LoadTile(NavTile&& tile)
@@ -61,6 +69,12 @@ namespace NorvesLib::Modules::AI
 
     PathHandle NavigationService::RequestPath(const Math::Vector3& start, const Math::Vector3& goal,
                                               const NavAgentProfile& profile, float epsilon)
+    {
+        return RequestPath(start, goal, profile, epsilon, {});
+    }
+
+    PathHandle NavigationService::RequestPath(const Math::Vector3& start, const Math::Vector3& goal,
+                                              const NavAgentProfile& profile, float epsilon, const NavPathRequestOptions& options)
     {
         if (!IsFinite(start) || !IsFinite(goal) || !std::isfinite(epsilon)
             || !std::isfinite(profile.Radius) || profile.Radius < 0.0f)
@@ -103,9 +117,135 @@ namespace NorvesLib::Modules::AI
             slot.Status = ENavPathStatus::Failed;
             return handle;
         }
-        m_Pending.push_back(index);
         slot.Status = ENavPathStatus::Pending;
+        if (options.Execution == ENavPathExecution::Async && m_AsyncWorld)
+        {
+            slot.Execution = ENavPathExecution::Async;
+            slot.AsyncOwnerKey = options.Owner ? Core::World::FrameAsyncOwnerKeyOf(*options.Owner) : m_AsyncOwnerKey;
+            slot.AsyncPriority = options.Priority;
+            SubmitAsyncPath(handle, options.Owner);
+        }
+        else
+        {
+            QueueBudgetedPath(index);
+        }
         return handle;
+    }
+
+    void NavigationService::QueueBudgetedPath(uint32_t index)
+    {
+        m_Slots[index].Execution = ENavPathExecution::Budgeted;
+        m_Slots[index].AsyncRequest = {};
+        m_Pending.push_back(index);
+    }
+
+    void NavigationService::SubmitAsyncPath(PathHandle handle, Core::Component::Component* owner)
+    {
+        const uint64_t gridVersion = m_Grid.GetVersion();
+        const uint32_t overlaySerial = m_Overlay.GetSerial();
+        // オーバーレイの全消去は押印の通し番号を保つので、その世代も照合する。
+        if (!m_AsyncSnapshot || m_AsyncSnapshot->GridVersion != gridVersion || m_AsyncSnapshot->OverlaySerial != overlaySerial
+            || m_AsyncSnapshot->Overlay.GetGeneration() != m_Overlay.GetGeneration())
+        {
+            m_AsyncSnapshot = Core::Container::MakeShared<const NavAsyncSnapshot>(m_Grid, m_Overlay, gridVersion, overlaySerial);
+        }
+        PathSlot& slot = m_Slots[handle.Index];
+        slot.Query.Start = m_Grid.WorldToCell(slot.Start.x, slot.Start.z);
+        slot.Query.Goal = m_Grid.WorldToCell(slot.Goal.x, slot.Goal.z);
+        // 受付拒否は SubmitFrameAsync の中で通知されるので、照合する番号を先に確定する。
+        m_AsyncSerial = NextGeneration(m_AsyncSerial);
+        slot.AsyncSerial = m_AsyncSerial;
+        auto job = Core::Container::MakeUnique<NavAsyncPathJob>(m_AsyncSnapshot, m_AsyncSink, handle, slot.AsyncSerial,
+                                                                slot.Start, slot.Goal, slot.Query);
+        const auto id = owner
+            ? m_AsyncWorld->SubmitFrameAsync(*owner, std::move(job), slot.AsyncPriority)
+            : m_AsyncWorld->SubmitFrameAsync(Thread::FrameAsyncOwner{slot.AsyncOwnerKey, 0}, std::move(job), slot.AsyncPriority);
+        if (id.IsValid())
+        {
+            slot.AsyncRequest = id;
+        }
+    }
+
+    bool NavigationService::MatchesAsyncPath(const NavAsyncPathJob& job) const
+    {
+        if (GetPathStatus(job.m_Handle) != ENavPathStatus::Pending)
+        {
+            return false;
+        }
+        const PathSlot& slot = m_Slots[job.m_Handle.Index];
+        return slot.Execution == ENavPathExecution::Async && slot.AsyncSerial == job.m_Serial;
+    }
+
+    void NavigationService::DeliverAsyncPath(NavAsyncPathJob& job)
+    {
+        if (!MatchesAsyncPath(job))
+        {
+            return;
+        }
+        const PathHandle handle = job.m_Handle;
+        PathSlot& slot = m_Slots[handle.Index];
+        slot.AsyncRequest = {};
+        if (m_Grid.GetVersion() != job.m_Snapshot->GridVersion)
+        {
+            constexpr uint8_t kMaxAsyncResubmits = 4;
+            if (slot.AsyncResubmits < kMaxAsyncResubmits)
+            {
+                ++slot.AsyncResubmits;
+                SubmitAsyncPath(handle);
+            }
+            else
+            {
+                QueueBudgetedPath(handle.Index);
+            }
+            return;
+        }
+        if (job.m_bFinished)
+        {
+            StorePathFinish(slot, std::move(job.m_Result));
+        }
+        else
+        {
+            slot.Status = ENavPathStatus::Failed;
+            slot.Reason = ENavPathReason::NoPath;
+        }
+    }
+
+    void NavigationService::DiscardAsyncPath(const NavAsyncPathJob& job, Thread::FrameAsyncOutcome outcome)
+    {
+        if (!MatchesAsyncPath(job))
+        {
+            return;
+        }
+        PathSlot& slot = m_Slots[job.m_Handle.Index];
+        slot.AsyncRequest = {};
+        switch (outcome)
+        {
+        case Thread::FrameAsyncOutcome::Cancelled:
+        case Thread::FrameAsyncOutcome::Stale:
+            slot.Status = ENavPathStatus::Cancelled;
+            break;
+        case Thread::FrameAsyncOutcome::Rejected:
+        case Thread::FrameAsyncOutcome::Shutdown:
+            QueueBudgetedPath(job.m_Handle.Index);
+            break;
+        case Thread::FrameAsyncOutcome::Failed:
+            slot.Status = ENavPathStatus::Failed;
+            slot.Reason = ENavPathReason::NoPath;
+            break;
+        case Thread::FrameAsyncOutcome::Delivered:
+            break; // 成功の通知は Deliver に届く。
+        }
+    }
+
+    void NavigationService::CancelAsyncRequest(PathSlot& slot)
+    {
+        m_AsyncSerial = NextGeneration(m_AsyncSerial);
+        slot.AsyncSerial = m_AsyncSerial;
+        if (m_AsyncWorld)
+        {
+            m_AsyncWorld->CancelFrameAsync(slot.AsyncRequest);
+        }
+        slot.AsyncRequest = {};
     }
 
     bool NavigationService::HasSlot(PathHandle handle) const
@@ -150,7 +290,12 @@ namespace NorvesLib::Modules::AI
         {
             return false;
         }
-        if (m_Pending.front() == handle.Index)
+        PathSlot& slot = m_Slots[handle.Index];
+        if (slot.Execution == ENavPathExecution::Async)
+        {
+            CancelAsyncRequest(slot);
+        }
+        else if (m_Pending.front() == handle.Index)
         {
             m_Pathfinder.Reset();
             m_Pending.pop_front();
@@ -159,7 +304,7 @@ namespace NorvesLib::Modules::AI
         {
             m_Pending.erase(std::find(m_Pending.begin(), m_Pending.end(), handle.Index));
         }
-        m_Slots[handle.Index].Status = ENavPathStatus::Cancelled;
+        slot.Status = ENavPathStatus::Cancelled;
         return true;
     }
 
@@ -235,13 +380,18 @@ namespace NorvesLib::Modules::AI
         {
             return false;
         }
+        StorePathFinish(slot, std::move(result));
+        return true;
+    }
+
+    void NavigationService::StorePathFinish(PathSlot& slot, NavPathFinish&& result)
+    {
         slot.Status = result.Status;
         slot.Reason = result.Reason;
         slot.bDynamicStaleAtFinish = result.bDynamicStaleAtFinish;
         slot.Cells = std::move(result.Cells);
         slot.Points = std::move(result.Points);
         slot.Tiles = std::move(result.Tiles);
-        return true;
     }
 
     bool FinishNavPath(const NavGrid& grid, const NavDynamicOverlay& overlay, const NavPathfinder& pathfinder,
@@ -455,8 +605,37 @@ namespace NorvesLib::Modules::AI
         }
     }
 
+    void NavigationService::SetAsyncWorld(Core::World* world)
+    {
+        if (world == m_AsyncWorld)
+        {
+            return;
+        }
+        for (uint32_t i = 0; i < GetPathSlotCount(); ++i)
+        {
+            PathSlot& slot = m_Slots[i];
+            if (slot.Status == ENavPathStatus::Pending && slot.Execution == ENavPathExecution::Async)
+            {
+                CancelAsyncRequest(slot);
+                QueueBudgetedPath(i);
+            }
+        }
+        m_AsyncWorld = world;
+        m_AsyncOwnerKey = world ? world->AllocateFrameAsyncOwnerKey() : 0;
+    }
+
     void NavigationService::Reset()
     {
+        for (PathSlot& slot : m_Slots)
+        {
+            if (slot.Status == ENavPathStatus::Pending && slot.Execution == ENavPathExecution::Async)
+            {
+                CancelAsyncRequest(slot);
+            }
+        }
+        m_AsyncSink->Service = nullptr;
+        m_AsyncSink = Core::Container::MakeShared<NavAsyncSink>(this);
+        m_AsyncSnapshot.reset();
         m_Pathfinder = NavPathfinder{};
         m_Pending.clear();
         m_FreeSlots.clear();

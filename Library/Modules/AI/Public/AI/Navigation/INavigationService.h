@@ -24,6 +24,9 @@ namespace NorvesLib::Modules::AI
         /// 非有限の座標・重み・半径、または負の半径には無効なハンドルを返す。
         virtual PathHandle RequestPath(const Math::Vector3& start, const Math::Vector3& goal,
                                        const NavAgentProfile& profile, float epsilon = 1.2f) = 0;
+        /// 実行の仕方を選んで経路を要求する。Async は World が無い場合や受付拒否時に予算実行へ切り替える。
+        virtual PathHandle RequestPath(const Math::Vector3& start, const Math::Vector3& goal,
+                                       const NavAgentProfile& profile, float epsilon, const NavPathRequestOptions& options) = 0;
         virtual ENavPathStatus GetPathStatus(PathHandle handle) const = 0;
         /// Partial・Failed の理由を返す。Succeeded・Pending・Cancelled と無効なハンドルでは None。
         virtual ENavPathReason GetPathReason(PathHandle handle) const = 0;

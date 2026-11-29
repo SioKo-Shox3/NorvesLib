@@ -169,6 +169,7 @@ namespace NorvesLib::Modules::AI
             NORVES_LOG_WARNING("AI", "AI/NavProfiles.json を読み込めないため、組み込みのナビプロファイルを使います。");
         }
         m_Navigation.SetProfiles(std::move(profiles));
+        m_Navigation.SetAsyncWorld(&m_Engine->GetWorld());
         m_bInitialized = true;
         return true;
     }
@@ -299,6 +300,7 @@ namespace NorvesLib::Modules::AI
             m_LocomotionProfiles.Clear();
             m_ScentTrails.Clear();
             m_Navigation.Reset();
+            m_Navigation.SetAsyncWorld(nullptr);
             m_bInitialized = false;
         }
     }
