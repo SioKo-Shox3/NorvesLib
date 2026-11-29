@@ -8625,7 +8625,7 @@
 - notes: 選定課題 G16-S5(リバーブ)を決めた: (1) XAudio2 の reverb を専用の submix に付け、各 voice から 2 本目の send でウェットを送る。理由: 必要な機能は全部やる方針で (3) の縮小は採らず、(2) の自前の遅延網より実装と負荷の見通しが立つ。ドメインは抽象のプリセットと補間の入力だけを持つ。遮蔽の分担(選定課題 G16-S8)は G16-GR73-ACOUSTICS-AI-WIRE の notes: G13 の計画が声ごとのフィルタと遮蔽の適用の口(`G13-GR116-AUDIO-ACOUSTICS` の `SetVoiceAcoustics`・`SetVoiceFilter`・`AudioOcclusionUpdater`)を作るので、ここでは同じものを作らず、渡す入力だけを揃える(id は一覧に入った後に中身を変えたので、名前の OCCLUSION は「遮蔽の入力」を指す)。reverb の入出力のチャンネルの条件と I3DL2 の変換関数は未使用の API なので MSDN で確かめ、実機は G16-GR73-SPATIAL-CHECK。この項目の XAudio2 の部分はビルドの確かめまで。G16-GR74-STREAM-VOICE が `CreateVoice` の記述(バス・送り)の固まった後に入るよう、この項目を前に置いた。ロードマップ 2953・2996 行、要件 `#### GR73` の P4。試験を足す前に `Docs/Testing.md` の 3 点を書く。危険地帯: Public API なので評価者を通す。
 
 ## G16-GR74-STREAM-VOICE: 圧縮のまま常駐する音を GameThread で少しずつ復号して流すストリームの voice(AudioStreamResource・CreateStreamVoice・チャンクの SPI)を作る
-- status: done
+- status: doing
 - after: G16-GR74-VORBIS-DECODER, G16-GR95-NVAUD-V1-FORMAT, G16-GR73-REVERB-OCCLUSION, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT
 - gr: GR74
 - needs-gr: GR72
