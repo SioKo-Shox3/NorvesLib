@@ -13689,3 +13689,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 環境音のミキサー本体(曲線の積・平滑・group の等パワー・休眠と復帰・SnapTo・ピッチ・ゾーンの上書き・リバーブの環境)を作る: 着地(直し 1 回)
 - U6 環境音の流れと受入れ・Tick の割当の表を文書にする: 着地(直し 1 回)
 - U5 音声モジュールに環境音のミキサーとゾーンを結線し、タスクの確かめを回す: 着地(直し 0 回)
+
+### G16-GR75-AMBIENCE 環境音のミキサーと AudioZoneComponent（2026-11-30、run 20261130-005211 の反復 1〜2、完了）
+- Done: 公開の `AmbienceMixer.h`（`AudioEnvironmentSample`・`IAudioEnvironmentSource`・`IAmbienceMixer`）、`AmbienceDefinition`（`*.ambience.json` 版 1 の解析と検査: 存在しない音・ループでない音・3D のステレオ・group の重みが常に 0・曲線の x が単調でない）、`AmbienceMixerImpl`（曲線の積 → 1 次平滑 → group の等パワー → バスごとの `SnapTo` のフェード → −55dB で休眠・−52dB で復帰と固定シードの位相 → ゾーンで屋内度とリバーブの環境を寄せて `SetReverbEnvironment` へ）、`AudioZoneComponent`（Box/Sphere・Indoor・リバーブの上書き・Priority・時定数）と物理に依らない `SelectAudioZone` を足し、音声モジュールに結んだ（`IAudioModule::GetAmbienceMixer()`、`RegisterReflectedTypes`、Tick で足音の後・`SoundSystem::Update` の前に更新）。`SoundSystem` に休眠で始める再生と休眠中のループの復帰位相を置く口を足した。文書は `AudioFlow.md` の「GR75 の環境音」、`TickStages.md` の割り当て表の `AudioZoneComponent`、`GR75Acceptance.md` の環境音の節。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT=0 で `Game.exe` をリンク、エラー 0 件（`.harness/runs/20261130-005211/verify-G16-GR75-AMBIENCE-U5-build.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は各単位で一致。
+- Notes(G16-GR75-AMBIENCE): done-when (4) の `AudioAmbienceTest` は試験を作らない決まりにより作っていない（`Docs/Testing.md` の 3 点も書いていない）。verify の ctest の行は回していない。`Scripts/Test-M9World.ps1 -ContractOnly` は c9226a9b で消えているので回していない。
+- Notes(G16-GR75-AMBIENCE): 採った判断: ゾーンの Priority が同じなら持ち主の ObjectId の小さい方（リスナーの選択と同じ）、それも同じなら登録の早い方。group の全員の重みが 0 に近いときは直前の比を保ち、履歴が無ければ等配分。定義を最初に当てた層は目標のゲインから始める（立ち上がりの傾斜なし）。再読込で消えた層は 0.5 秒（仮）で止める。リバーブの環境は環境音のミキサーが持ち主で、変わったときだけ渡す。ゾーンの箱は持ち主の拡縮を掛けない。`tau_sec` の 0 はパーサーが受け付けない。
+- 人が聴くときの見どころ: 既定の ambience.json と実の入力（天気・時刻・草）がまだ無いので、今はゲームの音は変わらない。G16-GR75-REAL-INPUTS の後に、G16-GR75-AMBIENCE-CHECK で、雨を強めたときの軽い雨から強い雨への移り、屋内のゾーンへ出入りしたときの屋内度とリバーブの寄り（0.8 秒）、時刻・天気の跳びでの `SnapTo` のフェード（1.5 秒）、草地を歩いたときの草擦れを聴く。
+- Next: なし（この項目は完了）。
