@@ -444,7 +444,14 @@ namespace NorvesLib::Core::Animation
         }
         if (settings.SpikeThresholdRadians > 0)
         {
-            const double frameCount = std::ceil(source.DurationSeconds / source.SourceIntervalSeconds) + 1;
+            // 長さが float に丸められると、比が整数をわずかに超えることがある。
+            // そのまま切り上げると 1 コマ増え、標本の間隔が入力のコマ間隔とずれる。
+            constexpr double RelativeIntervalTolerance = 1e-6;
+            const double ratio = source.DurationSeconds / source.SourceIntervalSeconds;
+            const double nearest = std::round(ratio);
+            const double intervalCount =
+                nearest >= 1 && std::abs(ratio - nearest) <= RelativeIntervalTolerance * nearest ? nearest : std::ceil(ratio);
+            const double frameCount = intervalCount + 1;
             if (frameCount > settings.MaximumSamples || frameCount + 2 > settings.MaximumPoseEvaluations ||
                 frameCount * source.JointIndices.size() > settings.MaximumOutputKeys)
                 return Status::LimitExceeded;
