@@ -3,6 +3,7 @@
 
 #include "Logging/LogMacros.h"
 #include "Text/StringTable.h"
+#include "Thread/JobSystem.h"
 #if NORVES_ENABLE_LOGGING
 #include "Asset/AssetFileReader.h"
 #include "Container/UnorderedSet.h"
@@ -104,6 +105,12 @@ namespace NorvesLib::Core::UI
             LOG_WARNING("UI の文字スタイルを構築できませんでした。styles=0");
         }
 
+        const UiFontServiceDesc fontServiceDesc{
+            *desc.Reader, desc.Textures, strings, desc.Jobs ? desc.Jobs : &Thread::JobSystem::Get(),
+            desc.FontRebuildDebounceSeconds};
+        const float bakedUiScale = m_TextStyles.GetBakedUiScale();
+        m_FontService.Bind(fontServiceDesc, m_TextStyles, bakedUiScale > 0.0f ? bakedUiScale : uiScale);
+
         if (m_HudChannels.LoadPolicy(*desc.Reader))
         {
             LOG_INFO("HUD の表示方針を初期化しました");
@@ -122,6 +129,7 @@ namespace NorvesLib::Core::UI
         m_DrawList.Reset();
         m_Fade = UiFade{};
         m_HudChannels.Clear();
+        m_FontService.Shutdown(textures);
         m_TextStyles.Shutdown(textures);
         m_Atlas.Shutdown(textures);
         m_bInitialized = false;
@@ -134,6 +142,10 @@ namespace NorvesLib::Core::UI
             m_ScaleModel.SetViewport(viewportWidth, viewportHeight);
         }
         m_DrawList.SetViewportHeight(static_cast<float>(m_ScaleModel.GetViewportHeight()));
+        if (m_bInitialized)
+        {
+            m_FontService.Tick(realDeltaSeconds, m_ScaleModel.GetUiScale());
+        }
         m_Fade.Tick(realDeltaSeconds);
         m_HudChannels.Tick(realDeltaSeconds);
     }

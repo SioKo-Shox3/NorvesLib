@@ -13545,3 +13545,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 採った判断: 飛行個体の操舵の内側の速度(自分と群れの近傍)は掃引球の中心の速度、外へ公開する操舵速度は所有者の原点の速度として分ける。既知の限界の追加: 追跡・距離保ち・逃走・跡追いの相手が飛行個体でも、相手の位置は所有 Entity の原点、速度は公開する操舵速度で読むので、球の中心が原点からずれた相手では、相手の球の中心ではなく原点を追う。`FlightSeek` はどこからも呼ばれていない。前の記録の既知の限界のうち「`RequestPerchNearest` の候補選びは所有者の原点からの距離で決める」は無くなり、ほかはそのまま。
 - U1 CPU の画素から作る非同期のテクスチャの要求を TextureAssetRuntime と TextureResources に足す: 着地(直し 0 回)
 - U2 UiTextStyles の焼きを「入力の収集・CPU の焼き・差し替え」に分け、テクスチャのハンドルをスタイルが持つ: 着地(直し 0 回)
+- U3 UiFontService（デバウンス・JobSystem の焼き・非同期の差し替え・遅らせての解放）を作り、UiSystem へ配線する: 着地(直し 1 回)
