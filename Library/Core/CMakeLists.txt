@@ -89,6 +89,15 @@ set(PRIVATE_SOURCES
     Private/Particle/DefeatBloodPresenter.cpp
     Private/Particle/VanishEffectDefinition.cpp
     Private/Particle/VanishEffect.cpp
+    Private/UI/UiColor.cpp
+    Private/UI/UiScaleModel.cpp
+    Private/UI/UiDrawList.cpp
+    Private/UI/UiAtlas.cpp
+    Private/UI/UiTextStyles.cpp
+    Private/UI/UiFade.cpp
+    Private/UI/UiHudChannel.cpp
+    Private/UI/UiWidgets.cpp
+    Private/UI/UiSystem.cpp
     # Animation
     Private/Animation/AnimationClipResource.cpp
     Private/Animation/SkeletalJointIndex.h
@@ -725,6 +734,16 @@ set(PUBLIC_HEADERS
     Public/Particle/DefeatBloodPresenter.h
     Public/Particle/VanishEffectDefinition.h
     Public/Particle/VanishEffect.h
+    Public/UI/UiTypes.h
+    Public/UI/UiColor.h
+    Public/UI/UiScaleModel.h
+    Public/UI/UiDrawList.h
+    Public/UI/UiAtlas.h
+    Public/UI/UiTextStyles.h
+    Public/UI/UiFade.h
+    Public/UI/UiHudChannel.h
+    Public/UI/UiWidgets.h
+    Public/UI/UiSystem.h
     Public/Engine/ApplicationProcessor.h
     Public/Engine/FixedStepSettings.h
     # Animation
