@@ -13893,3 +13893,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G15-GR121-GLYPHS-PROMPT・再開): Game 側の組み込み（`InputGlyphSet::Load`・`InputGlyphResolver` の生成・`GameInputSettings::SetGlyphResolver`・`InputPromptComponent` の配置）は G15-GR121-INLINE-PROMPT の側。グリフの atlas の見た目と、パッドとキーボードでのカーソルの切り替わりは G15-GR121-PROMPT-CHECK で人がゲームを動かして見る（撮影・計測の確かめは回さない決まり）。
 - Next: G15-GR121-INLINE-PROMPT（文中の `{icon:Action}` と HUD の操作のプロンプト）。
 - U11 Entity の Initialize の中で登録したラベルも ComponentId で木から引く、と Game の Debug ビルド(タスクの verify): 着地(直し 0 回)
+## G15-GR121-GLYPHS-PROMPT（2026-11-30、run 20261130-055220・反復 2、完了）
+- Done: Entity の `Initialize()` の中で作ったラベルも引けるようにした。段の最中に `SpawnEntity` した Entity が自分の `Initialize()` の中でラベルを登録すると、その時点ではハンドルが無効で ObjectId も未発行になる。そのときは同じ World の Entity の木を破棄予約の Entity を飛ばしてたどり、ComponentId で `TextComponent` を引く。見つけたら持ち主のハンドル（有効なら）と ObjectId を保存し直し、以後はそれで引く。ハンドルで引いて null（破棄の後）なら木へ戻らず書かない。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` を生成（`.harness/runs/20261130-055220/G15-GR121-GLYPHS-PROMPT-verify-build-iter2.txt`）。編集した 2 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、CRLF と BOM を保っている。verify の ctest の行は試験を回さない決まりにより回していない。
+- Notes(G15-GR121-GLYPHS-PROMPT・反復 2): 持ち主を付け替えて ObjectId が振り直された場合も、ObjectId で引けなければ ComponentId で木から引き直す。木をたどるのは行ができる前か ID が振られる前だけで、更新は装置の切り替えと割当の変更のときだけ。
+- Next: G15-GR121-INLINE-PROMPT（文中の `{icon:Action}` と HUD の操作のプロンプト）。
