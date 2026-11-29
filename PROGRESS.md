@@ -13201,3 +13201,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: まだどの画面にもつないでいないので、ゲームの見た目と動きは変わらない（地図の画面は G15-GR70-MAP-SCREEN）。
 - Next: G15-GR70-MAP-SCREEN。`MapViewState` の `Tick` をポーズ中も UiSystem から回す配線と、窓の矩形を決めてから `CenterOn` を呼ぶ順番は画面側で受け持つ。
 - Notes: 窓の矩形が決まる前に `CenterOn` を呼ぶと中心は 0.5 に戻る（表示域が決まらないため）。
+- U11 名前の無いマーカーの ID の連番を @ の前に置き、Key の違う配置どうしで ID が重ならないようにする(差し戻し 4・仕上げ): 着地(直し 0 回)

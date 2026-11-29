@@ -50,7 +50,7 @@ namespace Game::UI::Map
                 return {};
             }
 
-            Container::String result = Container::String(type) + "@" + key;
+            Container::String result(type);
             if (++emptyIdCount > 1)
             {
                 char digits[std::numeric_limits<size_t>::digits10 + 1];
@@ -58,6 +58,8 @@ namespace Game::UI::Map
                 result += '#';
                 result.append(digits, number.ptr - digits);
             }
+            result += '@';
+            result += key;
             return result;
         }
 
