@@ -1,4 +1,4 @@
-﻿// バスの音量と規則ごとのダッキングの状態をドメインで保持する。
+﻿// バスの音量、規則ごとのダッキング、環境リバーブの状態をドメインで保持する。
 #pragma once
 
 #include "Audio/AudioMixer.h"
@@ -26,11 +26,11 @@ namespace NorvesLib::Modules::Audio::Private
 
         /** 反映先を借りる。nullptr で結合を外し、設定値を保持する。 */
         void BindService(IAudioService* service);
-        /** 基準音量・ポーズ対象・規則をまとめて替える。不正な値があれば前の設定を保つ。 */
+        /** 基準音量・ポーズ対象・規則・リバーブのプリセットをまとめて替える。不正な値があれば前の設定を保つ。 */
         void ApplyConfig(const AudioMixerConfig& config);
         /** 明示読み込みも含めて初回の試行前なら、既定の論理パスから設定を読む。 */
         void EnsureDefaultConfigLoaded(const Core::Asset::AssetSystem& assets);
-        /** 現在の活動からダッキングを進め、音量の差分を反映する。 */
+        /** ダッキングと環境リバーブの補間を進め、音量とリバーブの変化を反映する。 */
         void Update(float deltaSeconds, const AudioMixerActivity& activity);
         /** 全規則のダッキングを即座に 0 dB へ戻し、保持時間を捨てる。SoundSystem の終了時に呼ぶ。 */
         void ResetActivity();
@@ -48,6 +48,9 @@ namespace NorvesLib::Modules::Audio::Private
         [[nodiscard]] float GetBusVolume(AudioBusId bus) const override;
         [[nodiscard]] float GetEffectiveBusGain(AudioBusId bus) const override;
         AudioResult ReapplyBackendState() override;
+        AudioResult SetReverbEnvironment(const AudioReverbEnvironment& environment) override;
+        [[nodiscard]] AudioReverbEnvironment GetReverbEnvironment() const override;
+        [[nodiscard]] AudioReverbPreset GetReverbParameters() const override;
 
     private:
         struct BusState
@@ -69,10 +72,18 @@ namespace NorvesLib::Modules::Audio::Private
 
         bool ReplaceDuckRules(Core::Container::Span<const AudioDuckRule> rules);
         void ClearDucking();
+        void UpdateReverb(double dtSeconds);
         AudioResult SendChangedVolumes();
 
         BusState m_Buses[kAudioBusCount];
         Core::Container::VariableArray<DuckState> m_DuckStates;
+        AudioReverbPreset m_ReverbPresets[kAudioReverbPresetCount];
+        AudioReverbEnvironment m_ReverbTarget;
+        AudioReverbEnvironment m_ReverbCurrent;
+        AudioReverbPreset m_ReverbParameters;
+        AudioReverbPreset m_LastSentReverb;
+        bool m_bReverbSent = false;
+        double m_SecondsSinceReverbSend = kAudioReverbMinUpdateIntervalSeconds;
         float m_PauseGain = 1.0f;
         bool m_bConfigLoadAttempted = false;
         IAudioService* m_Service = nullptr;
