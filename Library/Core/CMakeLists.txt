@@ -541,6 +541,7 @@ set(PRIVATE_SOURCES
     Private/Component/SkyOccluderComponent.cpp
     Private/Component/LocalFogVolumeComponent.cpp
     Private/Component/TextComponent.cpp
+    Private/Component/InputPromptComponent.cpp
     Private/Component/BillboardComponent.cpp
     Private/Component/ImpostorComponent.cpp
     Private/Component/MeshComponent.cpp
@@ -1026,6 +1027,7 @@ set(PUBLIC_HEADERS
     Public/Component/TickGroup.h
     Public/Component/BoardComponent.h
     Public/Component/TextComponent.h
+    Public/Component/InputPromptComponent.h
     Public/Component/BillboardComponent.h
     Public/Component/ImpostorComponent.h
     Public/Component/MeshComponent.h
