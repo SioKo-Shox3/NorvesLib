@@ -8949,7 +8949,7 @@
 - notes: 設計は要件 `#### GR21` の P3（タイル単位のロード/アンロード API）・P4（GR108 への移行）、ロードマップ 2812 行（GR40 のタイルの出し入れ）。ロードマップ 2818 行は「探索のジョブ並列化は実測で必要になったとき」とするが、G12 が経路探索の載る口を先に作っている（`G12-GR108-ASYNC-JOBS` の notes「GR21・GR22 が載る口だけを作る」）ので、口を使う実行の仕方だけを足し、既定は決定的な予算実行のままにする（作者の決定: 必要な機能は全部やる）。HPA* は実測の後（非ゴールのまま）。Physics が static-colliders の handler を Install で登録する形（`G12-GR40-WORLD-PAYLOADS`）に合わせる。危険地帯（ジョブ・Object の寿命）なので評価者を通す。試験を足す理由: 反証する契約は「出し入れしてもナビが同じに戻り、非同期でも同じ経路が 1 回だけ届く」こと。外れると遠くへ行って戻った後だけ動物が迷う形で出て、撮影・ログでは気づけず黙って起きる。
 
 ## G13-GR23-SCENT-MODEL: 匂いの痕跡のデータと照会・嗅ぐ操作の状態を作り、配置のマーカーと経路から痕跡を作れるようにする
-- status: todo
+- status: done
 - after: G13-GR21-AI-MODULE-NAV, G12-GR93-MARKERS-SNAP, G12-GR93-VALIDATE, G12-GR93-EDIT-VIEW, G12-GR93-PAINT, G9-GR15-SPRING-FOLLOW, G9-GR15-LEAN-SPINE-LOOK, G5-GR38-HEIGHTFIELD-QUERY, G5-GR38-PHYSICS-HEIGHTFIELD, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT
 - gr: GR23
 - needs-gr: GR93, GR03, GR15, GR38, GR72

@@ -13454,76 +13454,21 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 振る舞いは前の反復から変わらない。ランチャー・Rendering3DTest（天球・地面・球・岩）・DogMovementSmoke の見た目と動きは変わらない。
 - Next: ランナーの評価者の反証（危険地帯）。G14-GR62-SCENES-CHECK。
 
-- U1 PT のレンズの標本を多角形の絞りへ写し、累積の署名に絞り羽根を足す: 着地(直し 0 回)
-- U2 Wide の CoC の縮小とタイルの最大のシェーダーを足す: 着地(直し 0 回)
-- U3 Wide の Vogel の円板の gather のシェーダーを足す: 着地(直し 0 回)
-- U4 Wide の全解像度の合成のシェーダーを足す: 着地(直し 0 回)
-- U5 Reference の全探索のシェーダーに多角形の絞りを足す: 着地(直し 0 回)
-- U6 DepthOfFieldPass に品質・標本数・半径の上限・絞り羽根の定数を足す(Reference のまま): 着地(直し 0 回)
-- U7 DepthOfFieldPass に Wide の 4 パスを組み、既定にする: 着地(直し 0 回)
-## G14-GR62-DOF-WIDE（2026-11-22）
-- Done: 被写界深度に品質 `DepthOfFieldQuality{Reference, Wide}` を足し、既定を Wide にした。Wide は半解像度の 4 パス（`DepthOfFieldCoc.frag`: 全解像度の深度から符号付きの CoC を求め、色を 1/(1+輝度) の重み・CoC を 4 画素の最も手前で半解像度へ縮小する。`DepthOfFieldTileMax.frag`: 半解像度の 8×8 タイルの近景・遠景の最大 CoC。`DepthOfFieldGatherWide.frag`: タイルの最大を近傍へ広げた核で、Vogel の円板（既定 48 点、`SetWideSampleCount` で 24/48/96）から近景と背景の 2 層を MRT へ書く。`DepthOfFieldComposite.frag`: FilmScale の拡大を掛けて全解像度で合成する）と、既存の Resample による SceneColor への書き戻し。Reference は今の全探索のまま（`SetQuality` で選ぶ。羽根 3 枚未満・半径の割合 0 の既定では式も GPU へ渡す値も変更前と同じ）。CoC の半径の上限は `ComputeDepthOfFieldMaxCocRadiusPixels`（画像の高さ × `MaxCocRadiusFraction`、0 なら 16 画素、高さの 1/4 で頭打ち）で両方の品質に効く。絞り羽根 3 枚以上で、PT のレンズの標本（`MapApertureSampleToBlades`）・Reference の散らし方（ゲージ距離と正多角形の面積）・Wide の標本の置き方を同じ正 N 角形の写像にし、PT の累積の署名に羽根の枚数と回転を足した。中間の texture は MotionBlurPass と同じくパスが寸法に合わせて持ち、定数と記述子セットはフレームの持ち主から借りる。Wide のシェーダーや資源が作れないときは Reference で描く。
-- 証拠: `.harness/runs/20261122-054132/verify-G14-GR62-DOF-WIDE-U7.txt`（全部の単位を入れた先頭で `cmake --build build --config Debug --target Game -- /m:1`（タスクの verify のビルドの行から試験のターゲットを外した形）が `cmake exit code: 0`・エラー 0 で `Game.vcxproj -> ...Game.exe` まで。DOF のシェーダー 6 本（DepthOfField・DepthOfFieldResample・Coc・TileMax・GatherWide・Composite）が glslc（BOM を外した写し、Vulkan 1.3）で全部 OK。numstat 2 通り一致）。シェーダーは実行時にコンパイルされるので、ビルドとは別に glslc で確かめた。
-- 採った判断: 多角形の写像は done-when の半径の式（境界）に、扇形の中の角を tan が一様になるように写す補正を足して面積一様にした（式のままだと角の近くの密度が下がる）。`MaxCocRadiusFraction` の既定は G14-GR62-LENS-SHUTTER の欄のとおり 0（= 16 画素）のままにした（SceneProxy.h は範囲外。0.06 はカメラが指定したときに効く）。ピントの帯（|CoC| ≤ 1 画素）の画素は Composite で鮮鋭な色をそのまま出す（FilmScale が 1 ならピント面は入力と一致する）。標本 48 のノイズと段を和らげるため、Composite で半解像度の層を 4 タップのテントで読む。手前の物体の後ろの穴は、核の中の背景の標本の平均で埋める。
-- 試験（done-when の (4)(5)）は人の決まりで作らず、回していない（Test/ は既に無い）。撮影・GPU の計測も回さない決まり。
-- 人が見るときの見どころ: ピントを入れる FollowCameraComponent を使う DogMovementSmoke（ランチャーに載らない。`--scene=` で直接入る）で、犬の手前と奥のぼけ（前ボケの縁の半透明・背景の明るい点の広がり・ピント面の鮮鋭さ）。ほかのシーンは FocusDistance=0 で DOF が働かず、見た目は変わらない。
-- 既知の限界: 奇数の羽根の向き（前ボケと後ボケの反転）は PT と厳密には合わせていない（G14-GR62-REFERENCE-CHECK は 6 枚で比べる）。アルファハッシュの草・深度を書かない雨の CoC は正しく出ない（範囲外）。Wide の資源の作成が失敗し続けると、毎フレーム作り直しを試みる。
-- Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK、シーンの見た目の確かめは G14-GR62-SCENES-CHECK。
-- U8 差し戻しの直し(シェーダー): CoC を 1 回だけ求めて詰め、合成はそれを読み、全探索を変更前へ戻す: 着地(直し 0 回)
-- U9 差し戻しの直し(C++): 既定の割合 0.06、Reference の固定、グラフの一時テクスチャと新しい head への出力: 着地(直し 0 回)
-## G14-GR62-DOF-WIDE 差し戻しの直し（2026-11-22）
-- Done: CoC の半径の上限の既定を `MaxCocRadiusFraction = 0.06`（SceneProxy.h。done-when の既定に要る定義なので変えた）にし、正の割合は 画像の高さ × 割合 をそのまま使う（上限・下限の丸めなし。0・負・非有限は 16 画素）。Reference は常に 16 画素・円板で描き、全探索のシェーダーは変更前（61f44404^）と同じ版に戻した（Wide から落ちたときも同じ定数）。Wide は描画 4 回（Coc → TileMax → GatherWide → Composite）で終え、CoC は Coc のパスで 1 回だけ求める（半解像度の CoC は色と同じ 1/(1+輝度) の重みで平均し、3 枚目の出力に全解像度の 4 画素の CoC を詰めて Composite が読む。GatherWide は CoC を texelFetch で読む）。中間の 6 枚はレンダーグラフの一時テクスチャ（フレームのプールから借りる）で宣言し、フレームバッファはそのフレームで作って手放す。出力は読んだ色の名前（SSR.SceneColor か Scene.Color）の新しい版として WriteTexture・ExportTexture で後段へ渡し、SceneColor への書き戻しの描画を無くした。描けないときは入力を出力へそのまま写す。公開の `Apply` とパスが持つ中間 texture は消した。Wide の資源が作れないときは初期化で 1 回だけ警告を出し、以後は Reference で描く（毎フレーム作り直さない）。
-- 証拠: `.harness/runs/20261122-054132/verify-G14-GR62-DOF-WIDE-U9.txt`（全部の単位を入れた先頭で `cmake --build build --config Debug --target Game -- /m:1`（タスクの verify のビルドの行から試験のターゲットを外した形）が `cmake exit code: 0`・エラー 0 で `Game.vcxproj -> ...Game.exe` まで。DOF のシェーダー 6 本の glslc が全部 OK。`DepthOfField.frag` は 61f44404^ と一致。`DepthOfFieldPass.inl` に `CreateTexture(` が無い。numstat 2 通り一致）。
-- 上の節の「採った判断」のうち `MaxCocRadiusFraction` の既定 0 と「中間の texture はパスが寸法に合わせて持つ」、「既知の限界」のうち毎フレームの作り直しは、この直しで置き換わった。
-- 既知の限界: 奇数の羽根の向き（前ボケと後ボケの反転）は PT と厳密には合わせていない。出力（後段の SceneColor）は常に R16G16B16A16_FLOAT になる。試験（done-when の (4)(5)）・撮影・GPU の計測は人の決まりで作らず回していない。
-- 人が見るときの見どころ: 上の節と同じ DogMovementSmoke。既定の割合 0.06 で 1080p なら半径の上限が約 65 画素になり、前ボケ・後ボケが前より大きく出る。ほかのシーンは FocusDistance=0 で見た目は変わらない。
-- Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK、シーンの見た目の確かめは G14-GR62-SCENES-CHECK。
-- U10 2 周目の差し戻しの直し: 近景のタイル探索の打ち切りを外し、描けないときは入力を CopyTexture で出力へ写し、Reference へ落ちる条件を書く: 着地(直し 0 回)
+## G13-GR23-SCENT-MODEL 匂いの痕跡のデータと照会・嗅ぐ操作の状態・マーカーからの痕跡（2026-11-29、run 20261129-060451・反復 1）
 
-## G14-GR62-DOF-WIDE 2 周目の差し戻しの直しと仕上げ（2026-11-22、run 20261122-141849・反復 1）
-- Done: 判断役が書き換えた done-when に合わせて直した。`DepthOfFieldGatherWide.frag` の近景のタイル探索は固定のタイル数（12）で打ち切らず、上限の半径（半解像度）と画像の端だけで範囲を決める（高さ 4320・割合 0.06 でも上限の半径の内側の近景を取りこぼさない）。描けないとき（初期化の失敗・定数を借りられない）は、形式と寸法が同じで入力が転送元・出力が転送先に使えるなら、入力の色を `CopyTexture` で出力へ写し、後段が元の SceneColor を読めるようにした（写しと前後のバリアはコマンドリストへ直に記録する）。出力の用途に TransferDst を足した。
-- 採った判断: Reference（半径 16 画素の円板の全探索）へ切り替わるのは、Wide のパイプライン・シェーダーを作れないとき（`m_bWideAvailable`）と、そのフレームの定数・記述子セット・フレームバッファを用意できないときだけ。Wide の中間の画像は描画グラフの一時資源なので、その確保に失敗したときはグラフがフレームごと記録を止め（ほかのパスと同じ）、Reference へは切り替わらない。このことを `DepthOfFieldPass.h` のクラスのコメントに書いた。Reference の出力の byte 一致は、SceneColor が既定の R16G16B16A16_FLOAT のときに限る（ほかの形式は今どこからも設定されない）。初期化の失敗・写しの警告・出力の失敗のログは、パスごとに各 1 回だけ出す。
-- 証拠: `.harness/runs/20261122-141849/verify-G14-GR62-DOF-WIDE-U10.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit 0 で Game.exe まで生成、DOF のシェーダー 6 本の glslc が OK・exit 0、全探索のシェーダーは変更前（61f44404^）と一致、`MaxTileRange` が無い、numstat の 2 通りが一致）。
-- 既知の限界: 打ち切りを外したので、8K 級の解像度では近景のタイル探索の費用が増える（測っていない）。試験（元の done-when の (4)(5)）は作らない・回さない決まり。撮影・GPU の計測の確かめは回さない決まり。
-- 人が見るときの見どころ: DogMovementSmoke（ピントを入れる唯一の場面。ランチャーには載らない）で、犬を追うカメラの前ボケ・後ボケ。ほかのシーンは FocusDistance=0 で被写界深度が働かず、見た目は変わらない。
-- Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
-- Notes: 要起票: 被写界深度の Wide で奇数の羽根の近景のぼけの向きを PT に合わせて反転する
-- U11 3 周目の差し戻しの直し: Wide のフレーム内の準備の失敗で全探索へ切り替えず、入力の色をそのまま写す: 着地(直し 0 回)
-
-## G14-GR62-DOF-WIDE 3 周目の差し戻しの直しと仕上げ（2026-11-27、run 20261127-200643・反復 1）
-- Done: 作業ブランチの `TASKS.md` の完了条件・確かめ・範囲を、統合ブランチで判断役が決めた版（Reference の byte 一致は SceneColor が既定の R16G16B16A16_FLOAT のとき、試験の条件を外し Game のビルドで確かめる、SceneProxy.h を範囲に入れる）にそろえた。被写界深度の Wide を選んだフレーム（品質 Wide かつ `m_bWideAvailable`）で、中間の画像の寸法が合わない・定数・記述子セット・フレームバッファを用意できないときは、全探索へ切り替えず、入力の色を `CopyTexture`（できなければ Resample）でそのまま出力へ写すようにした（`FrameDraw::DrawDepthOfField` が `Drawn`・`NotDrawn`・`WideFailed` を返し、`Execute` が結果ごとに写し方を選ぶ）。
-- 採った判断: Reference（半径 16 画素の円板の全探索）を描くのは、品質が Reference のときと、Wide のシェーダー・パイプラインを作れないとき（`m_bWideAvailable` が false）だけ。前の節（2 周目）の「そのフレームの定数・記述子セット・フレームバッファを用意できないときも Reference へ切り替わる」はこの直しで無くなった。Wide の中間の画像は描画グラフの一時資源で、その確保に失敗したときはグラフがフレームごと記録を止める（ほかのパスと同じ）。`DepthOfFieldPass.h` のクラスのコメントを同じ条件に直した。Wide の準備の失敗で写したときは、Debug と RelWithDebInfo で 1 回だけ警告のログを出す。
-- 証拠: `.harness/runs/20261127-200643/verify-G14-GR62-DOF-WIDE-U11.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit 0 で SceneView.cpp を再コンパイルして Game.exe まで生成、DOF のシェーダー 6 本の glslc が OK・exit 0、全探索のシェーダーは変更前（61f44404^）と一致、変わったファイルは DepthOfFieldPass.inl・DepthOfFieldPass.h の 2 つ、numstat の 2 通りが一致）。
-- 既知の限界: Reference の byte 一致は SceneColor が既定の R16G16B16A16_FLOAT のときだけ（出力は R16G16B16A16_FLOAT 固定。ほかの形式は今どこからも設定されない）。Wide の準備の失敗のフレームはぼけの無い入力の色になる。試験は作らない・回さない決まり。撮影・GPU の計測の確かめは回さない決まり。
-- 人が見るときの見どころ: DogMovementSmoke（ピントを入れる唯一の場面。ランチャーには載らない）で、犬を追うカメラの前ボケ・後ボケ。ほかのシーンは FocusDistance=0 で被写界深度が働かず、見た目は変わらない。
-- Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
-- U12 4 周目の差し戻しの直し: 線形サンプラーの失敗で全探索へ切り替えず、描けないときは品質によらず CopyTexture を先に試す: 着地(直し 0 回)
-
-## G14-GR62-DOF-WIDE 4 周目の差し戻しの直しと仕上げ（2026-11-27、run 20261127-200643・反復 2）
-- Done: Wide の線形サンプラーを作れないときに全探索へ切り替わる道を外した（`Initialize` でサンプラーを別に作り、`m_bWideAvailable` を Wide のシェーダー・パイプラインがそろったかだけで決める。品質 Wide でサンプラーだけ無いときは `DrawDepthOfField` が `WideFailed` を返して入力を写し、`Declare` は使わない中間の画像を借りない）。描けないとき（`Drawn` 以外）の写し方を品質・結果によらず「`CopyTexture` → 転送できず初期化済みなら Resample → エラーのログとバリアだけ」の順にそろえ、Reference の定数を借りられないときも `CopyTexture` を先に試すようにした。
-- 採った判断: Reference（半径 16 画素の円板の全探索）への切り替えは、Wide のシェーダー・パイプライン（とそれに要る描画パス・レイアウト）を作れないときだけ。線形サンプラーの失敗・フレーム内の準備の失敗・中間の画像の欠け・寸法の食い違いはどれも全探索へ切り替えず、入力の色をそのまま出力へ写す。初期化（点サンプラー・全探索・Resample の資源）に失敗したときも `CopyTexture` で写す。中間の画像は描画グラフの一時資源で、確保に失敗したときはグラフがフレームごと記録を止める（ほかのパスと同じ）。`DepthOfFieldPass.h` のクラスのコメントを同じ条件に直した。
-- 証拠: `.harness/runs/20261127-200643/verify-G14-GR62-DOF-WIDE-U12.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit 0 で SceneView.cpp を再コンパイルして Game.exe まで生成、`error` の行 0、DOF のシェーダー 6 本の glslc が OK・exit 0、全探索のシェーダーは変更前（61f44404^）と一致、変わったファイルは DepthOfFieldPass.inl・DepthOfFieldPass.h の 2 つ、numstat の 2 通りが一致）。
-- 既知の限界: Reference の byte 一致は SceneColor が既定の R16G16B16A16_FLOAT のときだけ。描けないフレームはぼけの無い入力の色になる。`CopyTexture` と Resample の両方で写せないときはバリアだけを積む。試験は作らない・回さない決まり。撮影・GPU の計測の確かめは回さない決まり。
-- 人が見るときの見どころ: DogMovementSmoke（ピントを入れる唯一の場面。ランチャーには載らない）で、犬を追うカメラの前ボケ・後ボケ。ほかのシーンは FocusDistance=0 で被写界深度のパスを宣言せず、見た目は変わらない。
-- Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
-
-## G14-GR62-DOF-WIDE 4 周目の直しの評価を受け直す（2026-11-29、run 20261129-080233・反復 1）
-- Done: 4 周目の直し（線形サンプラーの失敗で全探索へ切り替えない・描けないときは品質によらず `CopyTexture` を先に試す）は着地済みで、前の run では評価者が回答を返さず評価を受けていなかった。実装は変えず、完了にして評価を受け直す。
-- 証拠: `.harness/runs/20261127-200643/verify-G14-GR62-DOF-WIDE-U12.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit 0 で Game.exe まで生成、DOF のシェーダー 6 本の glslc が OK・exit 0）。その後の統合ブランチの取り込み（cfa175a7）で DOF の範囲のファイルに入った変更は `SceneProxy.h` の Canvas の板の欄だけで、被写界深度の欄（`MaxCocRadiusFraction` の既定 0.06 など）は変わっていない。
-- Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
-
-## G14-GR62-DOF-WIDE 再確認のビルドの失敗の切り分けと仕上げ（2026-11-29、run 20261129-095221・反復 1）
-- Done: 前の run の再確認（NorvesLib-5 の実行枠）のビルドの失敗は、実装ではなく実行枠のビルドの設定の古さによる。前のタスクで生成した `build/Game/Game.vcxproj` が、この枝に無い `Game/UI/Map/*.cpp` を挙げたまま残っていた。`file(GLOB_RECURSE … CONFIGURE_DEPENDS)` の照合で CMake は同じビルドの中で設定を作り直すが、MSBuild はすでに読んだ古い vcxproj のまま続けるので、枝を切り替えた後の 1 回目のビルドだけ「ソース ファイルを開けません」（C1083）で落ちる。この実行枠でも同じ形（前のタスクの `Game/Gameplay/Scent/*.cpp`）が出て、作り直された設定での 2 回目のビルドは通った。コードの変更はなし。
-- 証拠: `.harness/runs/20261129-095221/verify-G14-GR62-DOF-WIDE-final2.txt`（HEAD 3716d96c で `cmake --build build --config Debug --target Game -- /m:1` が exit 0、`error` の行 0、Game.exe まで生成。続けて DOF のシェーダー 6 本の glslc が、エンジン（VulkanShaderCompiler.cpp・ShaderManager.cpp）と同じく先頭の BOM を除いた写しで全部 OK・exit 0）。1 回目の失敗の出力は `verify-G14-GR62-DOF-WIDE-final.txt`。
-- 人が見るときの見どころ: DogMovementSmoke（ピントを入れる唯一の場面。ランチャーには載らない）で、犬を追うカメラの前ボケ・後ボケ。ほかのシーンは FocusDistance=0 で被写界深度が働かず、見た目は変わらない。
-- Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
-- Notes: 要起票: 実行枠で枝を切り替えた後の 1 回目の `cmake --build` が、前の枝の GLOB で生成された vcxproj のまま C1083 で落ちる（NorvesLib-5 の `.harness/runs/20261129-080233/recheck-G14-GR62-DOF-WIDE-1-1.txt` の `Game/UI/Map`、NorvesLib-3 の `.harness/runs/20261129-095221/verify-G14-GR62-DOF-WIDE-final.txt` の `Game/Gameplay/Scent`。同じコマンドの 2 回目は通る）
-- U13 5 周目の差し戻しの直し: 多角形の絞りの写像を位相を保つ完了条件の式そのものにする(Wide と PT): 着地(直し 0 回)
-
-## G14-GR62-DOF-WIDE 5 周目の差し戻しの直しと仕上げ（2026-11-29、run 20261129-095221・反復 2）
-- Done: 多角形の絞りの写像を done-when の式そのものにした。Wide（`DepthOfFieldGatherWide.frag` の `MapToBlades`）と PT（`PathTracingCamera.h` の `MapApertureSampleToBlades`）の両方で、扇形の中の角を atan/tan で付け替える補正を外し、標本の位相 φ はそのまま、半径だけを r·cos(π/N) / cos(mod(φ − BladeRotationRad, 2π/N) − π/N) に伸ばす（羽根 3 枚未満は何もしない。PT の回転角が有限でなければ 0）。例: 羽根 4 枚・回転 0・r=√0.5・φ=120° で半径 0.517638・位相 120°。Reference は円板の全探索のまま（変更前と同じシェーダー）。
-- 採った判断: 最初の節（2026-11-22）の「扇形の中の角を tan が一様になるように写す補正を足して面積一様にした」はこの直しで無くなった。半径だけを伸ばすので、多角形の中の標本の密度は辺の中点の向きで高く頂点の向きで低い（円板の上の密度の cos²(δ)/cos²(π/N) 倍、δ = mod(φ − 回転角, 2π/N) − π/N）。Wide と PT は同じ写像なので、両者のぼけの形と明るさの偏りはそろう。
-- 証拠: `.harness/runs/20261129-095221/verify-G14-GR62-DOF-WIDE-U13.txt`（`cmake --build build --config Debug --target Game -- /m:1` の 1 回目は実行枠の古い vcxproj による `Game/Gameplay/Scent/*.cpp` の C1083 で落ちたが、その回で PathTracingCamera.h を含む CameraPicking.cpp・SceneView.cpp・RenderingCoordinator.cpp を再コンパイルして Core.lib まで生成。同じコマンドの 2 回目は exit 0・`error` の行 0 で Game.exe まで生成。DOF のシェーダー 6 本の glslc が OK・exit 0、全探索のシェーダーは変更前（61f44404^）と一致、変わったファイルは GatherWide.frag・PathTracingCamera.h の 2 つ、numstat の 2 通りが一致）。
-- 既知の限界: 多角形のぼけは面積一様ではない（頂点の向きが暗め。6 枚で約 0.75 倍）。奇数の羽根の前ボケと後ボケの向きの反転は PT と厳密には合わせていない。試験は作らない・回さない決まり。撮影・GPU の計測の確かめは回さない決まり。
-- 人が見るときの見どころ: DogMovementSmoke（ピントを入れる唯一の場面。ランチャーには載らない）で、犬を追うカメラの前ボケ・後ボケ（羽根を 3 枚以上にしたときの多角形の形）。ほかのシーンは FocusDistance=0 で被写界深度が働かず、見た目は変わらない。
-- Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
+- U1 Curves.h に centripetal Catmull-Rom と弦の誤差で密にする関数を足す: 着地(直し 0 回)
+- U2 匂いの痕跡のデータとサービス（照会・窓・強度の勾配・吸着し直し）を作る: 着地(直し 0 回)
+- U4 嗅ぐ操作の状態 ScentSniffState を作る: 着地(直し 0 回)
+- U5 AI モジュールに痕跡のサービスを持たせる: 着地(直し 0 回)
+- U3 制御点と NavPath から痕跡を作る 2 系統の組み立てを作る: 着地(直し 0 回)
+- U7 匂いを手掛かりに Nav の経路から痕跡を作る要求を作る: 着地(直し 0 回)
+- U6 シーンの匂いの痕跡のマーカーを痕跡へ変換して登録する Game の接着: 着地(直し 1 回)
+- U8 犬の嗅ぐ操作（入力・状態・嗅ぎ音・鼻の視線）を作り犬へ付ける: 着地(直し 0 回)
+- U9 AI モジュールの文書に匂いの痕跡を足し、Game のビルドで仕上げを確かめる: 着地(直し 0 回)
+- Done: `Math/Curves.h` に求心 Catmull-Rom（α=0.5）の評価と、点の間隔・弦の誤差で密にする関数を足した。AI の `AI/Scent/` に `ScentTrail`・`ScentTrailService`（XZ の照会・ヒントの前後 5 m・目的地へ強まる勾配・`QueryNearestAny`・`SetTrailActive`・表示の窓の RDP（0.1 m・64 線分以下）・未吸着の吸着し直し）・`ScentTrailBuilder`（(A) 制御点、(B) Nav の経路）・`ScentSniffState`（0.4 s → 6 s → 0.4 s → 1 s を固定ステップで進め、開始・終了を通知）を作り、`INavTerrainSource::IsHeightAvailable` と `IAIModule::GetScentTrails()` を足した。Game の `Gameplay/Scent/` に、マーカーの Tick で読み込み後に痕跡を登録する接着・地形の源・Nav の経路の要求・犬の `ScentSniffComponent`（`Sniff` の入力・嗅ぎ音・鼻の視線）を作り、DogMovementSmoke の犬に付けた。文書は `Docs/Architecture/AIModule.md` の「匂いの痕跡」。
+- 証拠: 最後の単位の `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0・エラー 0（`Game.exe` まで生成）。
+- 試験: 試験は作らず回していない（人の決まり）。done-when (5) の `ScentTrailModelTest`・`ScentSniffStateTest`・`CurvesTest` のケースと `Test/Modules/Physics/CMakeLists.txt` の構成の時の検査は作っていない。気象に依らないことは、`AI/Scent/` のどのファイルも気象のヘッダ（`Environment/`・`Rendering/Wind.h`・`AI/Ports/IWindSource.h`）を include せず、気象の値を引数に取らない形で満たす。
+- 入力と音: `DefaultInputBindings.json` には既に Gameplay の `Sniff`（E・ゲームパッド y）があったので変えていない。音のバンクには嗅ぎ音の素材が無いので足していない（`Foley.SniffStart`・`Foley.SniffEnd` を名前で鳴らし、無ければ鳴らさない）。
+- 人が見るときの見どころ: DogMovementSmoke（犬の移動のシーン）で E を押すと嗅ぐ操作が始まる。今の犬はカプセルで AnimatorComponent が無く、そのシーンに匂いの痕跡のマーカーも無いので、鼻の視線と音は出ない。マーカーを置いたシーンに AnimatorComponent のある犬を置くと、嗅いでいる間だけ鼻の視線が最寄りの痕跡の点へ向く。
+- Notes: 採った判断: サービスの持ち主は AI モジュール（ナビゲーションと同じ形）。S は Path の 3D の弧長で、照会の射影は XZ。曲線は XZ だけで作り、Y と強度は区間の線形補間（制御点の Y で XZ の形が変わらない）。マーカーの登録は `ScentTrailComponent` の型の主群の Tick で行い、マーカーの Tick の設定は書き換えない。読み込み後にマーカーを動かしても痕跡は作り直さない（シーンを読み直すと反映）。地形の読み込みの通知が無いので、犬の Component が 0.5 s ごとに未吸着の痕跡を吸着し直し、消えたマーカーの痕跡を外す。犬への取り付けは、犬を作るのが `DogMovementSmokeRoutine.cpp` だけなので、`paths` の外のそのファイルに数行足した。G12 のマーカーのデバッグ表示は一様 Catmull-Rom で、痕跡は求心なので曲がり方が少し違う。時間・窓・跳び・横の上限（20 m）・視線の優先度（10）・固定ステップ（1/60 s）は仮の値。
+- Next: ランナーの評価者の反証（Public API・Object の寿命に触れる）。帯の描画は G13-GR23-SCENT-PASS。
