@@ -13599,3 +13599,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 バックエンドにストリームの voice の口(チャンクの提出・キューの数)を足す: 着地(直し 0 回)
 - U3 デコーダからチャンクを組み立てる AudioStreamFeeder を足す(ループの Seek・途中開始): 着地(直し 0 回)
 - U4 サービスに CreateStreamVoice を足し、Tick でストリームへ不足分を補う: 着地(直し 0 回)
+- U6 レビュー済みの AudioFlow.md と GR74Acceptance.md を置き、Game のビルドを通す: 着地(直し 0 回)

@@ -21,11 +21,12 @@ IAudioBackend → XAudio2Backend または NullAudioBackend
 |---|---|
 | `NorvesAudioDomain` | バックエンド非依存の静的ライブラリ。`Library/Modules/Audio/CMakeLists.txt` に構成がある。 |
 | `IAudioMixer` / `AudioMixerDomain` | 音声モジュールが所有するミキサーの公開窓口と実装。バスの構成・音量・ダッキングの状態を保持し、サービスに反映する。 |
-| `IAudioService` | voice の生成・再生・停止・破棄、世代付きハンドル、PCM の保持とイベントを管理する。 |
+| `IAudioService` | voice の生成・再生・停止・破棄、世代付きハンドル、PCM の保持とイベントを管理し、ストリームの voice の補充を行う。 |
 | `ISoundSystem` / `SoundSystem` | 音の定義とバンク、フェード、同時発音の制限と奪取、cooldown・dedupe、持ち主のキーを扱う。 |
 | `SoundBank` | JSON のバンクを解析し、音の定義とクリップの参照を検証する。 |
 | `AudioClipLoader` | 解決された cook 済みの nvaud を読み、cook 資産を使わない解決が成功した場合はばらの PCM16 WAV を読む。 |
-| `NullAudioBackend` | 音を出さずに voice を扱う。ワンショットの開始時とループの停止時に終端通知を発行する。 |
+| `AudioStreamResource` | NVAUD v1 の Vorbis ペイロードを圧縮のまま保持し、voice ごとに独立したデコーダを作る。 |
+| `NullAudioBackend` | 音を出さずに voice を扱う。ワンショットの開始時とループの停止時に終端通知を発行する。ストリームではチャンクを消費せず、提出された本数だけを数え、同じタイミングで `Drained` を通知する。 |
 | `AudioComponent` | Entity に属する音の再生と持ち主の寿命を結び付ける。 |
 | `AudioGameModeOwner` | GameMode を包み、退場後にそのモードのキーに属する音を停止する。 |
 | `NorvesAudioBackend_XAudio2` | XAudio2 を使って voice を実出力するプラットフォーム側のアダプタ。 |
@@ -162,7 +163,7 @@ XAudio2 の callback は別スレッドから届きうるが、voice の状態�
 2. `ApplicationProcessor` は `OnPostInitialize` より前に `InstallAll` を呼ぶ。失敗した場合は到達した段階に応じて逆順にロールバックする。
 3. 毎フレームの `PostUpdate.ModuleTick` は `ModuleRegistry::TickAll` を呼ぶ。登録は `GameThreadOnly` で、描画用の World 同期とスクリプト後処理の後、`OnPreRender` と描画の前に実行する。
 4. この通常の Module Tick はシミュレーションの進行 gate の外にある。音声の `Tick` は `IAudioService::Tick()`、次いで `SoundSystem::Update(deltaSeconds)` を呼ぶ。
-5. サービスの `Tick` は callback が各 voice のメールボックスに入れた `Drained` / `VoiceError` を消費して状態を進め、古い世代や終了後の通知を扱う。
+5. サービスの `Tick` は callback が各 voice のメールボックスに入れた `Drained` / `VoiceError` を消費して状態を進め、古い世代や終了後の通知を扱う。メールボックスを消費した後、遮蔽を更新する前に、ストリームの voice ごとにキューの不足分を補う。
 6. 続く `SoundSystem::Update` は `Drained` の voice を破棄して論理インスタンスを回収し、残った音のフェードと音量、停止を進める。休眠への移行と復帰もここで行う。時間には上限付きの可変フレーム delta を使う。
 7. 終了時は `ModuleRegistry::ShutdownAll` が登録の逆順で終了する。音声モジュールは `SoundSystem` を終了し、ミキサーとサービスの結合を外してからサービスを終了する。サービスは callback を静止させてから voice とバックエンドを破棄する。
 
@@ -277,6 +278,26 @@ XAudio2 は遮断周波数 `f` を `2·sin(π·f/fs)` でフィルタ係数に�
 この 3 欄は `StolenVoiceCount` と同じく論理サウンド層が数え、ボイス層では 0 のままとする。`SoundSystemDiagnostics::ActiveInstanceCount` は休眠中を含む論理インスタンス数である。
 
 休眠・復帰の切替にフェードは掛けない。距離による切替点では距離利得が 0 であり、呼び出し側の指定では GR75 が −55 dB 未満で休眠させるため、切替の段差は聞こえない前提である。受入れの閾値は [GR73 3D 定位とリスナーの受入れ記録](../AudioValidation/GR73Acceptance.md#受入れの閾値)を参照。
+
+## GR74 のストリームの voice
+
+**作成。** `AudioStreamResource` は `AudioClipResource` とは独立した資源で、NVAUD v1 の `CookedAudioData` を圧縮のまま保持する。`Load` はコーデックが Vorbis であること、復号後の PCM16 の形式、総フレーム数、ループ指定時の範囲を検査する。さらにデコーダを一度開き、`SampleRate`・`ChannelCount`・`TotalFrames` が資産のヘッダと一致することを確かめる。`GetMemorySize()` は `sizeof(AudioStreamResource) + PayloadSize` を返す。
+
+`IAudioService::CreateStreamVoice(stream, desc, outHandle)` は PCM と同じ条件で再生指定を検査する。PCM サイズの上限はチャンク 1 本分に適用する。`CreateDecoder()` で voice 専用のデコーダを作り、`AudioStreamFeeder` が `desc.StartFrame` へシークする。共通のバックエンド作成経路に `bStreaming` と `bStreamLoop` を渡すので、XAudio2 の出力バス、リバーブへの送り、`XAUDIO2_VOICE_USEFILTER` は PCM と同じである。`Created` の間に 1 本最大 4096 フレームを復号し、12 本または音源の終端までキューを満たしてから `Submitted` に進む。
+
+**補充。** GameThread の `Tick` はメールボックスを消費した後、遮蔽の更新前に `PumpStreams` を呼ぶ。`GetVoiceQueuedBufferCount(handle, outCount)` で残数を読み、12 本に足りるまでチャンクを 1 本ずつ復号する。`SubmitVoiceChunk(handle, span, bEndOfStream)` を受けた XAudio2 は空きのある環状キューの次のスロットへ PCM を写して提出するので、フィーダーは同じ復号領域を再利用できる。補充の提出に失敗した voice は停止処理に移す。
+
+復号と補充を GameThread に置くのは、専用スレッドからのアクセスが XAudio2 バックエンドの `m_Voices` の再配置や `DestroyVoice` と競合するのを避けるためである。キューの深さは仮に 12 本とし、48 kHz・等速なら満杯で 1.024 秒分を保持する。
+
+**終わり。** ワンショットは最後の実データを含むチャンクに終端の印を付ける。復号やループのシークに失敗したら、そのチャンクで復号済みのフレームを終端とし、まだ 1 フレームもなければ無音 1 フレームを提出する。XAudio2 のストリームでは `OnBufferEnd` から通知を送らず、自然終了は `XAUDIO2_END_OF_STREAM` を付けた最終チャンクの `OnStreamEnd` だけで `Drained` とする。メールボックスは同じ voice の未処理通知を 1 件に合流するため、チャンクの消費まで送ると先の消費通知が最後の `Drained` を飲み込む。消費はキューの残数から読み、停止中（`Stopping`）も残数が 0 になれば `Drained` に進む。
+
+**アンダーラン。** 復号するデータが残り、一時停止していない `Playing` の voice のキューが空なら、`AudioDiagnostics.StreamUnderrunCount` を 1 増やす。空の間は無音で時間が進み、同じ途切れを重ねて数えない。補充が成功すると、飛ばさずに次のフレームから鳴り、次のアンダーランを数えられる。GameThread がキューの保持時間を超えて止まると、その間は音が途切れる。
+
+**ループ。** フィーダーは区間の終端を含めずに復号し、終端で `LoopBeginFrame` にシークして同じチャンクの残りを埋める。`LoopLengthFrames` が 0 なら音源の末尾を終端とする。区間長が 4096 の倍数でなくても、終端直前と先頭のフレームは隙間なく並ぶ。
+
+**休眠からの復帰。** 再開位置を `desc.StartFrame` に渡してストリームの voice を作り直すと、新しいデコーダはそのフレームから復号する。`SoundSystem` のバンク再生と復帰をこの経路につなぐ作業は `G16-GR74-SOUND-STREAM-WIRE`、実機での確認は `G16-GR74-STREAM-CHECK` が扱う。
+
+**寿命。** `ActiveVoiceRecord` は `DestroyVoice`・`AbortVoice`・`Shutdown` で voice を回収するまで、資源の参照とフィーダーを保持する。デコーダは圧縮バイト列を借りるため、この間は資源のロード状態を保ち、解放時にはフィーダーを先に、資源の参照を後に手放す。常駐量の式と聴感の確認項目は [GR74 ストリームの voice の受入れ記録](../AudioValidation/GR74Acceptance.md)を参照。
 
 ## GR75 の足音
 
