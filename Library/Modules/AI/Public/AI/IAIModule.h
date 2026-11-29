@@ -3,9 +3,11 @@
 #include "AI/Navigation/INavigationService.h"
 #include "AI/Navigation/NavObstacleSettings.h"
 #include "AI/Ports/INavTerrainSource.h"
+#include "AI/Scent/ScentDisplayRequest.h"
 #include "AI/Scent/ScentTrailService.h"
 #include "Module/IModule.h"
 #include "Module/ModuleRegistry.h"
+#include "Rendering/ScentTrailRenderData.h"
 
 namespace NorvesLib::Modules::AI
 {
@@ -27,6 +29,13 @@ namespace NorvesLib::Modules::AI
         /// モジュールが所有する匂いの痕跡のサービスを GameThread で借りる。
         virtual ScentTrailService& GetScentTrails() = 0;
         virtual const ScentTrailService& GetScentTrails() const = 0;
+
+        /// GameThread 専用。出し手の表示要求を置き換え、解除するまで保持する。
+        virtual void SubmitScentDisplay(uint64_t requesterId, const ScentDisplayRequest& request) = 0;
+        /// GameThread 専用。出し手の表示要求を取り消す。描画への反映は次の LateTick で行う。
+        virtual void ClearScentDisplay(uint64_t requesterId) = 0;
+        /// GameThread 専用。直近の LateTick で表示を有効にした帯を返す。無効なら false を返す。
+        virtual bool GetActiveScentDisplay(Core::Rendering::ScentTrailRenderData& outData) const = 0;
 
         /// 動的障害物の押印条件を変更する。不正な設定、または所有スレッド以外からの変更は false を返す。
         virtual bool SetNavObstacleSettings(const NavObstacleSettings& settings) = 0;

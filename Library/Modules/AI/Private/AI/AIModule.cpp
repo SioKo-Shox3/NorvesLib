@@ -7,12 +7,14 @@
 #include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
 #include "Object/IClass.h"
+#include "Rendering/RenderExtension/RenderExtension.h"
+#include "Rendering/RenderWorld.h"
+#include "Rendering/ScentTrailPass.h"
 
 #if NORVES_ENABLE_DEBUG_OUTPUT
 #include "AI/Navigation/NavDebugDraw.h"
 #include "AI/Steering/SteeringDebugDraw.h"
 #include "Engine/NorvesEngine.h"
-#include "Rendering/RenderWorld.h"
 #include "Rendering/RenderingCoordinator.h"
 #endif
 
@@ -51,6 +53,19 @@ namespace NorvesLib::Modules::AI
         return true;
     }
 
+    void AIModule::RegisterRenderExtensions(Core::Rendering::RenderExtensionRegistry& registry)
+    {
+        m_bScentExtensionRegistered = Core::Rendering::RegisterScentTrailExtension(registry);
+        if (m_bScentExtensionRegistered)
+        {
+            registry.SetEnabled(Core::Rendering::kScentTrailExtensionName, false);
+        }
+        else
+        {
+            NORVES_LOG_WARNING("AI", "匂いの帯の描画拡張を登録できませんでした。");
+        }
+    }
+
     void AIModule::RegisterReflectedTypes()
     {
         Core::ClassRegistry::Get().RegisterClass(SteeringAgentComponent::StaticClass());
@@ -77,6 +92,27 @@ namespace NorvesLib::Modules::AI
         {
             m_Obstacles.Unregister(obstacle, m_Navigation);
         }
+    }
+
+    void AIModule::SubmitScentDisplay(uint64_t requesterId, const ScentDisplayRequest& request)
+    {
+        if (IsOwnerThread())
+        {
+            m_ScentDisplay.Submit(requesterId, request);
+        }
+    }
+
+    void AIModule::ClearScentDisplay(uint64_t requesterId)
+    {
+        if (IsOwnerThread())
+        {
+            m_ScentDisplay.Clear(requesterId);
+        }
+    }
+
+    bool AIModule::GetActiveScentDisplay(Core::Rendering::ScentTrailRenderData& outData) const
+    {
+        return IsOwnerThread() && m_ScentDisplay.Get(outData);
     }
 
     bool AIModule::SetNavObstacleSettings(const NavObstacleSettings& settings)
@@ -251,34 +287,37 @@ namespace NorvesLib::Modules::AI
         }
 
 #if NORVES_ENABLE_DEBUG_OUTPUT
-        if (!m_bNavDebugDrawEnabled && !m_bSteeringDebugDrawEnabled)
+        if (m_bNavDebugDrawEnabled || m_bSteeringDebugDrawEnabled)
         {
-            return;
-        }
-        const auto& camera = m_Engine->GetRenderWorld().GetRenderingCoordinator().GetMainCamera();
-        const Math::Vector3 center(camera.PositionX, camera.PositionY, camera.PositionZ);
-        auto& queue = Core::GEngine.GetDebugDraw();
-        if (m_bNavDebugDrawEnabled)
-        {
-            const NavDebugDrawSettings settings{};
-            SubmitNavGridDebug(m_Navigation.GetGrid(), center, settings, queue);
-            const Math::Vector4 green(0.0f, 1.0f, 0.0f, 1.0f);
-            const Math::Vector4 yellow(1.0f, 1.0f, 0.0f, 1.0f);
-            for (uint32_t i = 0; i < m_Navigation.GetPathSlotCount(); ++i)
+            const auto& camera = m_Engine->GetRenderWorld().GetRenderingCoordinator().GetMainCamera();
+            const Math::Vector3 center(camera.PositionX, camera.PositionY, camera.PositionZ);
+            auto& queue = Core::GEngine.GetDebugDraw();
+            if (m_bNavDebugDrawEnabled)
             {
-                const auto status = m_Navigation.GetSlotStatus(i);
-                if (status == ENavPathStatus::Succeeded || status == ENavPathStatus::Partial)
+                const NavDebugDrawSettings settings{};
+                SubmitNavGridDebug(m_Navigation.GetGrid(), center, settings, queue);
+                const Math::Vector4 green(0.0f, 1.0f, 0.0f, 1.0f);
+                const Math::Vector4 yellow(1.0f, 1.0f, 0.0f, 1.0f);
+                for (uint32_t i = 0; i < m_Navigation.GetPathSlotCount(); ++i)
                 {
-                    SubmitNavPathDebug(m_Navigation.GetSlotPath(i), center, settings,
-                                       status == ENavPathStatus::Partial ? yellow : green, queue);
+                    const auto status = m_Navigation.GetSlotStatus(i);
+                    if (status == ENavPathStatus::Succeeded || status == ENavPathStatus::Partial)
+                    {
+                        SubmitNavPathDebug(m_Navigation.GetSlotPath(i), center, settings,
+                                           status == ENavPathStatus::Partial ? yellow : green, queue);
+                    }
                 }
             }
-        }
-        if (m_bSteeringDebugDrawEnabled)
-        {
-            SubmitSteeringDebug(m_Steering, world, center, {}, queue);
+            if (m_bSteeringDebugDrawEnabled)
+            {
+                SubmitSteeringDebug(m_Steering, world, center, {}, queue);
+            }
         }
 #endif
+        if (m_bScentExtensionRegistered)
+        {
+            m_ScentDisplay.Update(m_ScentTrails, m_Engine->GetRenderWorld());
+        }
     }
 
     void AIModule::Shutdown()
@@ -290,6 +329,20 @@ namespace NorvesLib::Modules::AI
             m_Archetypes.Clear();
             m_Obstacles.Reset(m_Navigation);
             m_LocomotionProfiles.Clear();
+            if (m_Engine)
+            {
+                auto& renderWorld = m_Engine->GetRenderWorld();
+                m_ScentDisplay.Shutdown(renderWorld);
+                if (m_bScentExtensionRegistered)
+                {
+                    renderWorld.UnregisterRenderExtension(Core::Rendering::kScentTrailExtensionName);
+                    m_bScentExtensionRegistered = false;
+                }
+            }
+            else
+            {
+                m_ScentDisplay.ClearAll();
+            }
             m_ScentTrails.Clear();
             m_Navigation.Reset();
             m_bInitialized = false;
@@ -302,7 +355,7 @@ namespace NorvesLib::Modules::AI
         {
             return;
         }
-        if (m_bInitialized || m_Steering.GetAgentCount() != 0 || m_Obstacles.HasRegisteredObstacles())
+        if (m_bInitialized || m_bScentExtensionRegistered || m_Steering.GetAgentCount() != 0 || m_Obstacles.HasRegisteredObstacles())
         {
             Shutdown();
         }

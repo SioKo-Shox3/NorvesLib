@@ -13856,3 +13856,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G13-GR21-NVNAV-COOK): 統合ブランチの `Library/Modules/AI/Public/AI/Ports/INavTerrainSource.h` は、このブランチの `SampleSurfaceSlopeDegrees` と統合ブランチ側の `IsHeightAvailable` が同じ場所に足されていて、取り込みで衝突する。どちらも既定の実装つきの別の仮想関数なので、両方を残せば解ける。
 - U1 帯の描画データの値型とパスの公開ヘッダを置く: 着地(直し 1 回)
 - U2 帯のパスとシェーダーを実装する: 着地(直し 0 回)
+- U3 AI モジュールが嗅いでいる間だけ帯のデータを詰めて渡す: 着地(直し 0 回)

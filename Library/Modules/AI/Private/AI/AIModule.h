@@ -7,22 +7,26 @@
 #include "AI/Motor/LocomotionProfileCache.h"
 #include "AI/Navigation/NavObstacleSystem.h"
 #include "AI/Navigation/NavigationService.h"
+#include "AI/Scent/ScentTrailDisplay.h"
 #include "AI/Steering/SteeringSystem.h"
 #include "Container/Span.h"
 #include "Debug/DebugConfig.h"
+#include "Module/IRenderModule.h"
 #include "Thread/Thread.h"
 
 namespace NorvesLib::Modules::AI
 {
     class SteeringAgentComponent;
 
-    class AIModule final : public IAIModule
+    class AIModule final : public IAIModule, public Core::Module::IRenderModule
     {
     public:
         Core::Identity GetModuleId() const override;
         const char* GetName() const override;
 
         bool Install(Core::Engine::Engine& engine) override;
+        void RegisterRenderExtensions(Core::Rendering::RenderExtensionRegistry& registry) override;
+        Core::Rendering::IViewPass* GetOverlayPass() override { return nullptr; }
         void RegisterReflectedTypes() override;
         bool Initialize() override;
         // World の固定更新がモーターを動かす前に、この歩の操舵速度を確定する。
@@ -37,6 +41,9 @@ namespace NorvesLib::Modules::AI
         const INavTerrainSource& GetFlightTerrainSource() const override;
         ScentTrailService& GetScentTrails() override { return m_ScentTrails; }
         const ScentTrailService& GetScentTrails() const override { return m_ScentTrails; }
+        void SubmitScentDisplay(uint64_t requesterId, const ScentDisplayRequest& request) override;
+        void ClearScentDisplay(uint64_t requesterId) override;
+        bool GetActiveScentDisplay(Core::Rendering::ScentTrailRenderData& outData) const override;
         bool SetNavObstacleSettings(const NavObstacleSettings& settings) override;
         NavObstacleSettings GetNavObstacleSettings() const override;
         void SetNavDebugDrawEnabled(bool bEnabled) override;
@@ -65,6 +72,8 @@ namespace NorvesLib::Modules::AI
         const INavTerrainSource* m_FlightTerrain = nullptr;
         NavigationService m_Navigation;
         ScentTrailService m_ScentTrails;
+        ScentTrailDisplay m_ScentDisplay;
+        bool m_bScentExtensionRegistered = false;
         NavObstacleSystem m_Obstacles;
         NavObstacleSettings m_ObstacleSettings;
         LocomotionProfileCache m_LocomotionProfiles;
