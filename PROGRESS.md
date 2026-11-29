@@ -13689,3 +13689,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 見どころ: `Game.exe --ai-scent-smoke` は平地を斜め上（0, 25, −19）から見下ろす固定の視点。橙の箱の四足が手置きの痕跡の上を歩き、開始 1 秒から約 6.8 秒の間だけ地面に灰色がかった明暗差の帯が出て、四足の移動に合わせて窓が進み、嗅ぎ終わりで消える。`Scripts/Test-AIScent.ps1 -CaptureDir <dir>` で晴れと濃いフォグの同じ視点の 2 枚と、帯と周りの輝度差の比が出る。撮影・計測の確かめは回さない決まり。
 - Next: ランナーの評価者の反証（RenderThread・パイプラインの構成は危険地帯）。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。ΔL・幅・高さの窓・窓の長さは仮の値で、GR100（G18）の指標で調整する。
 - Notes(G13-GR23-SCENT-PASS): パストレーサーの経路では拡張の登録簿が拡張を作らない（`RenderExtensionRegistry` の `bPathTracingPipeline`）ので、帯のパスは入らない。`--ai-scent-fog` は高さフォグ（`VolumetricFogParameters` の `DensityAtBaseHeight`。描画側の上限 10）を場面の間だけ有効にして密度を設定し、抜けるときに有効の状態を含めて元へ戻す。撮影はバックバッファ（表示の解像度）で、帯と参照の画素は撮影の寸法でカメラから射影する。
+- U8 帯の色を目標の輝度を持つ低彩度の色へマスクで補間する: 着地(直し 0 回)

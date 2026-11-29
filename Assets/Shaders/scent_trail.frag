@@ -102,7 +102,21 @@ void main()
     {
         return;
     }
+    // 背景を指定の輝度差だけ明るくし、上限を超える場合は暗くする。
     float luminance = dot(outColor.rgb, luminanceWeights);
     float delta = luminance + params.contrastDelta <= 1.0 ? params.contrastDelta : -params.contrastDelta;
-    outColor.rgb = max(vec3(0.0), outColor.rgb + (params.tint / tintLuminance) * (delta * mask));
+    float targetLuminance = clamp(luminance + delta, 0.0, 1.0);
+    vec3 target = (params.tint / tintLuminance) * targetLuminance;
+
+    // 表示域を超えた色は、同じ輝度の灰色に寄せて最大成分を 1 に収める。
+    float maxChannel = max(target.r, max(target.g, target.b));
+    if (maxChannel > 1.0)
+    {
+        float span = maxChannel - targetLuminance;
+        float k = span > 0.0 ? (1.0 - targetLuminance) / span : 0.0;
+        target = mix(vec3(targetLuminance), target, clamp(k, 0.0, 1.0));
+    }
+
+    // 背景から目標色へ補間し、マスクの強さに比例した輝度差を付ける。
+    outColor.rgb = mix(outColor.rgb, target, clamp(mask, 0.0, 1.0));
 }
