@@ -13547,3 +13547,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 補間の関数（イージング・Bezier の解・Slerp・チャンネルの標本）を実装する: 着地(直し 0 回)
 - U3 タイムラインを canonical な JSON に書き出す: 着地(直し 0 回)
 - U4 JSON からタイムラインを読み、構造の誤りと未知の欄を診断に積む: 着地(直し 0 回)
+- U5 読み込んだタイムラインの意味の検査（lint）を実装する: 着地(直し 0 回)
