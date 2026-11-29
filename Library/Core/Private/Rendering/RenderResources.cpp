@@ -414,6 +414,17 @@ namespace NorvesLib::Core::Rendering
                    : 0;
     }
 
+    uint32_t TextureResources::CreateTextureAsyncFromPixels(
+        const TextureCreateInfo &createInfo,
+        Container::VariableArray<uint8_t> pixels,
+        NorvesLib::Core::Delegate<void, TextureHandle> onReady)
+    {
+        auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        return impl && impl->TextureAssets
+                   ? impl->TextureAssets->CreateTextureAsyncFromPixels(createInfo, std::move(pixels), std::move(onReady))
+                   : 0;
+    }
+
     uint32_t TextureResources::FlushCompletedTextureLoads()
     {
         auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;

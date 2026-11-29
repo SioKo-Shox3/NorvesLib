@@ -108,6 +108,13 @@ namespace NorvesLib::Core::Rendering
         uint32_t LoadTextureAsync(const Container::String &path,
                                   NorvesLib::Core::Delegate<void, TextureHandle> callback = {},
                                   TextureColorEncoding colorEncoding = TextureColorEncoding::Default);
+        /// CPU の画素からテクスチャを作る要求を積む。GameThread がアセットの GPU の窓の外で作成するのを防ぐ。
+        /// FlushCompletedTextureLoads が窓の中で作成し、onReady を 1 回呼ぶ。作成に失敗したときは無効なハンドルを渡す。
+        /// 作成した匿名テクスチャは所有者が ReleaseTexture で手放す。保留中の要求は GetPendingAsyncLoadCount に数える。
+        /// 受け付けなければ 0 を返す。受付拒否、シャットダウン、資源の消去で取り消した要求の onReady は呼ばない。
+        uint32_t CreateTextureAsyncFromPixels(const TextureCreateInfo &createInfo,
+                                              Container::VariableArray<uint8_t> pixels,
+                                              NorvesLib::Core::Delegate<void, TextureHandle> onReady);
         uint32_t FlushCompletedTextureLoads();
         uint32_t GetPendingAsyncLoadCount() const;
 

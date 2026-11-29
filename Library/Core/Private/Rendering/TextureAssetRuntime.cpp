@@ -738,6 +738,100 @@ namespace NorvesLib::Core::Rendering
         return requestId;
     }
 
+    uint32_t TextureAssetRuntime::CreateTextureAsyncFromPixels(
+        const TextureCreateInfo &createInfo,
+        Container::VariableArray<uint8_t> pixels,
+        NorvesLib::Core::Delegate<void, TextureHandle> onReady)
+    {
+        if (createInfo.Width == 0 || createInfo.Height == 0 || pixels.empty())
+        {
+            return 0;
+        }
+
+        Thread::ScopedLock assetLock(m_TextureAssetMutex);
+        if (!IsBound() || !m_bAcceptingAsyncLoads || m_bTerminallyQuiesced)
+        {
+            return 0;
+        }
+
+        Thread::ScopedLock pixelLock(m_PixelTextureMutex);
+        const uint32_t requestId = m_NextPixelTextureRequestId;
+        m_PendingPixelTextures.emplace_back(requestId, createInfo, std::move(pixels), std::move(onReady));
+        if (++m_NextPixelTextureRequestId == 0)
+        {
+            m_NextPixelTextureRequestId = 1;
+        }
+        return requestId;
+    }
+
+    uint32_t TextureAssetRuntime::FlushPendingPixelTextures()
+    {
+        // 資源消去は、切り離した要求の呼び戻しとその破棄が済むまで待つ。
+        struct PixelTextureBatch
+        {
+            TextureAssetRuntime &Runtime;
+            Container::VariableArray<PendingPixelTexture> Requests;
+
+            ~PixelTextureBatch()
+            {
+                if (Requests.empty())
+                {
+                    return;
+                }
+
+                Requests.clear();
+                Thread::ScopedLock pixelLock(Runtime.m_PixelTextureMutex);
+                if (--Runtime.m_ActivePixelTextureFlushes == 0)
+                {
+                    Runtime.m_PixelTextureFlushFinished.NotifyAll();
+                }
+            }
+        } batch{*this, {}};
+
+        {
+            Thread::ScopedLock pixelLock(m_PixelTextureMutex);
+            if (m_PendingPixelTextures.empty())
+            {
+                return 0;
+            }
+
+            batch.Requests.swap(m_PendingPixelTextures);
+            ++m_ActivePixelTextureFlushes;
+        }
+
+        for (auto &request : batch.Requests)
+        {
+            TextureHandle handle = TextureHandle::Invalid();
+            try
+            {
+                handle = CreateTexture(request.CreateInfo, request.Pixels.data(), request.Pixels.size());
+            }
+            catch (...)
+            {
+                NORVES_LOG_ERROR("TextureResources", "画素からのテクスチャ作成中に例外が発生しました（要求 %u）", request.RequestId);
+            }
+
+            if (request.OnReady.IsBound())
+            {
+                try
+                {
+                    TextureAsyncLoadQueue::CallbackContextGuard callbackContext;
+                    request.OnReady.Invoke(handle);
+                }
+                catch (...)
+                {
+                    NORVES_LOG_ERROR("TextureResources", "テクスチャの呼び戻し中に例外が発生しました（要求 %u）", request.RequestId);
+                }
+            }
+            else if (handle.IsValid())
+            {
+                ReleaseTexture(handle);
+            }
+        }
+
+        return static_cast<uint32_t>(batch.Requests.size());
+    }
+
     uint32_t TextureAssetRuntime::FlushCompletedTextureLoads()
     {
         if (!IsBound())
@@ -760,6 +854,7 @@ namespace NorvesLib::Core::Rendering
             }
             detachMs = LoadProfileElapsedMs(detachStartTime);
         }
+        const uint32_t processedPixelCount = FlushPendingPixelTextures();
         auto &completedRequests = completedBatch.Requests;
 
         auto isGenerationCurrent = [this](uint64_t generation)
@@ -960,7 +1055,7 @@ namespace NorvesLib::Core::Rendering
                             LoadProfileElapsedMs(flushStartTime));
         }
 
-        return processedCount;
+        return processedCount + processedPixelCount;
     }
 
     uint32_t TextureAssetRuntime::GetPendingAsyncLoadCount() const
@@ -970,42 +1065,65 @@ namespace NorvesLib::Core::Rendering
             return 0;
         }
 
-        return m_TextureAsyncLoads ? m_TextureAsyncLoads->GetPendingCount() : 0;
+        const uint32_t loadCount = m_TextureAsyncLoads ? m_TextureAsyncLoads->GetPendingCount() : 0;
+        Thread::ScopedLock pixelLock(m_PixelTextureMutex);
+        return loadCount + static_cast<uint32_t>(m_PendingPixelTextures.size());
+    }
+
+    void TextureAssetRuntime::TakePendingPixelTextures(Container::VariableArray<PendingPixelTexture> &requests)
+    {
+        Thread::ScopedLock pixelLock(m_PixelTextureMutex);
+        requests.swap(m_PendingPixelTextures);
+    }
+
+    void TextureAssetRuntime::WaitForPixelTextureFlushes()
+    {
+        Thread::ScopedLock pixelLock(m_PixelTextureMutex);
+        m_PixelTextureFlushFinished.Wait(m_PixelTextureMutex, [this] { return m_ActivePixelTextureFlushes == 0; });
     }
 
     void TextureAssetRuntime::CloseAndWait()
     {
+        Container::VariableArray<PendingPixelTexture> canceled;
         Delegate<void> closeHook;
         TextureAsyncLoadQueue* pQueue = nullptr;
         {
             Thread::ScopedLock assetLock(m_TextureAssetMutex);
             m_bTerminallyQuiesced = true;
             m_bAcceptingAsyncLoads = false;
+            TakePendingPixelTextures(canceled);
             closeHook = std::move(m_AdmissionCloseHookForTesting);
             m_AdmissionCloseHookForTesting.Clear();
             pQueue = m_TextureAsyncLoads.get();
         }
 
+        canceled.clear();
         closeHook.InvokeIfBound();
         if (pQueue)
         {
             pQueue->CloseCancelAllAndWait();
         }
+        WaitForPixelTextureFlushes();
     }
 
     void TextureAssetRuntime::CloseForResourceClear()
     {
+        Container::VariableArray<PendingPixelTexture> canceled;
         TextureAsyncLoadQueue* pQueue = nullptr;
         {
             Thread::ScopedLock assetLock(m_TextureAssetMutex);
             m_bAcceptingAsyncLoads = false;
+            TakePendingPixelTextures(canceled);
             pQueue = m_TextureAsyncLoads.get();
         }
+
+        canceled.clear();
 
         if (pQueue)
         {
             pQueue->CloseCancelAllAndWait();
         }
+        WaitForPixelTextureFlushes();
     }
 
     void TextureAssetRuntime::ReopenAfterClose()

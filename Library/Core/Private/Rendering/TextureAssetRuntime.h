@@ -7,6 +7,7 @@
 #include "Container/Containers.h"
 #include "Container/PointerTypes.h"
 #include "Delegate/Delegate.h"
+#include "Thread/ConditionVariable.h"
 #include "Thread/Mutex.h"
 
 #include <cstddef>
@@ -56,6 +57,9 @@ namespace NorvesLib::Core::Rendering
             const Container::String &path,
             NorvesLib::Core::Delegate<void, TextureHandle> callback = {},
             TextureColorEncoding colorEncoding = TextureColorEncoding::Default);
+        uint32_t CreateTextureAsyncFromPixels(const TextureCreateInfo &createInfo,
+                                              Container::VariableArray<uint8_t> pixels,
+                                              NorvesLib::Core::Delegate<void, TextureHandle> onReady);
         uint32_t FlushCompletedTextureLoads();
         uint32_t GetPendingAsyncLoadCount() const;
 
@@ -104,6 +108,17 @@ namespace NorvesLib::Core::Rendering
         TextureHandle RegisterUploadedTexture(Container::TSharedPtr<RHI::ITexture> rhiTexture,
                                               const TextureCreateInfo &createInfo);
         void ReleaseTexture(TextureHandle handle);
+        struct PendingPixelTexture
+        {
+            uint32_t RequestId;
+            TextureCreateInfo CreateInfo;
+            Container::VariableArray<uint8_t> Pixels;
+            NorvesLib::Core::Delegate<void, TextureHandle> OnReady;
+        };
+
+        uint32_t FlushPendingPixelTextures();
+        void TakePendingPixelTextures(Container::VariableArray<PendingPixelTexture> &requests);
+        void WaitForPixelTextureFlushes();
         void CloseAndWait();
         void CloseForResourceClear();
         void ReopenAfterClose();
@@ -112,7 +127,8 @@ namespace NorvesLib::Core::Rendering
         RHI::IDevice *m_pDevice = nullptr;
         GpuResourceStore *m_pGpuResources = nullptr;
 
-        // Lock order when nested: texture asset -> async queue -> texture cache.
+        // ロックはアセット、非同期キュー、テクスチャキャッシュの順に取る。
+        // 画素要求のロックはアセットの下でも取れる。保持中に他のロックを取らず、呼び戻しも行わない。
         Container::TUniquePtr<TextureAssetResolver> m_TextureAssetResolver;
         Container::TUniquePtr<TextureHandleCache> m_TextureHandleCache;
         Container::TUniquePtr<TextureAsyncLoadQueue> m_TextureAsyncLoads;
@@ -121,5 +137,10 @@ namespace NorvesLib::Core::Rendering
         bool m_bAcceptingAsyncLoads = false;
         bool m_bTerminallyQuiesced = false;
         mutable Thread::Mutex m_TextureAssetMutex;
+        mutable Thread::Mutex m_PixelTextureMutex;
+        Thread::ConditionVariable m_PixelTextureFlushFinished;
+        uint32_t m_ActivePixelTextureFlushes = 0;
+        uint32_t m_NextPixelTextureRequestId = 1;
+        Container::VariableArray<PendingPixelTexture> m_PendingPixelTextures;
     };
 }
