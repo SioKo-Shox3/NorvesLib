@@ -4,12 +4,14 @@
 #include "AI/Perception/EngineGrassFieldSource.h"
 #include "AI/Perception/EngineWindSource.h"
 #include "AI/Perception/IPerceptionService.h"
+#include "AI/Perception/LineOfSightQuery.h"
 #include "AI/Perception/PerceptionScheduler.h"
 #include "AI/Perception/PerceptionTuning.h"
 #include "AI/Spatial/UniformGridHash.h"
 #include "Container/Map.h"
 #include "Container/Span.h"
 #include "Container/VariableArray.h"
+#include "Debug/DebugConfig.h"
 
 namespace NorvesLib::Core
 {
@@ -28,6 +30,31 @@ namespace NorvesLib::Modules::AI
 
 namespace NorvesLib::Modules::AI::Perception
 {
+#if NORVES_ENABLE_DEBUG_OUTPUT
+    /// 直近の固定ステップで固体の遮蔽を照会した視線と、その判定前の可視度・判定後の強さ。
+    struct PerceptionSightLine
+    {
+        Math::Vector3 From, To;
+        float Visibility;
+        ELineOfSightResult Result;
+        float Strength;
+    };
+
+    /// 騒音の発生位置、無風時の可聴半径（m）、消滅までの時間（秒）。
+    struct PerceptionDebugNoise
+    {
+        Math::Vector3 Position;
+        float Loudness, RemainingSeconds;
+    };
+
+    /// 知覚者の目の位置、前方、嗅覚に使う平滑化済みの風、視野の全角（度）。
+    struct PerceptionDebugPerceiver
+    {
+        Math::Vector3 Eye, Forward, FilteredWind;
+        float FieldOfViewDegrees;
+    };
+#endif
+
     struct ActiveNoise
     {
         NoiseEvent Event;
@@ -62,6 +89,12 @@ namespace NorvesLib::Modules::AI::Perception
         const IWindSource& GetWindSource() const;
         const PerceptionTuning& GetTuning() const { return m_Tuning; }
 
+#if NORVES_ENABLE_DEBUG_OUTPUT
+        Core::Container::Span<const PerceptionSightLine> GetDebugSightLines() const { return m_DebugSightLines; }
+        void GetDebugAudibleNoises(Core::Container::VariableArray<PerceptionDebugNoise>& out) const;
+        void GetDebugPerceivers(Core::Container::VariableArray<PerceptionDebugPerceiver>& out) const;
+#endif
+
     private:
         struct EmitterSnapshot
         {
@@ -88,6 +121,19 @@ namespace NorvesLib::Modules::AI::Perception
             PerceptionWorkCost Cost;
             Core::Scene::ESoundClass SoundClass{};
             uint64_t NoiseSequence = 0;
+            Math::Vector3 TargetPoints[3]{};
+        };
+
+        struct PendingSight
+        {
+            uint64_t PerceiverId;
+            PerceptionTargetId Target;
+            float Visibility;
+        };
+
+        struct DetectedStimulus : PerceivedStimulus
+        {
+            uint64_t NoiseSequence = 0;
         };
 
         struct TargetLess
@@ -99,13 +145,14 @@ namespace NorvesLib::Modules::AI::Perception
         {
             PerceptionMemory Memory;
             ListenerSnapshot Current{}, Listener{};
+            VisionTuning Vision;
             bool bResolved = false, bUpdateResolved = false;
             float UpdateHz = 0.0f;
             double LastBeginSeconds = 0.0;
             WindDirectionFilter WindFilter;
             Math::Vector3 Wind;
             Core::Container::VariableArray<Pair> Pairs;
-            Core::Container::VariableArray<PerceivedStimulus> Detected;
+            Core::Container::VariableArray<DetectedStimulus> Detected;
             Core::Container::Map<PerceptionTargetId, AwarenessState, TargetLess> Awareness;
         };
 
@@ -114,6 +161,7 @@ namespace NorvesLib::Modules::AI::Perception
         void GatherEmitters(const Core::World& world, float dt);
         void GatherListeners(const Core::World& world, float dt);
         void EvaluatePair(MemoryRecord& record, const Pair& pair);
+        void ResolveSightLines();
         void CompleteUpdate(MemoryRecord& record, float dt);
 
         Core::Engine::Engine* m_Engine = nullptr;
@@ -134,6 +182,13 @@ namespace NorvesLib::Modules::AI::Perception
         Core::Container::VariableArray<float> m_Xs, m_Zs;
         Core::Container::VariableArray<uint32_t> m_Neighbors;
         Core::Container::VariableArray<PerceptionWorkItem> m_Items;
+        LineOfSightQuery m_LineOfSight;
+        Core::Container::VariableArray<LineOfSightRequest> m_SightRequests;
+        Core::Container::VariableArray<PendingSight> m_PendingSights;
+        Core::Container::VariableArray<ELineOfSightResult> m_SightResults;
+#if NORVES_ENABLE_DEBUG_OUTPUT
+        Core::Container::VariableArray<PerceptionSightLine> m_DebugSightLines;
+#endif
         Core::Container::VariableArray<PerceivedStimulus> m_NextStimuli;
         double m_ElapsedSeconds = 0.0;
         uint64_t m_NoiseSequence = 0;

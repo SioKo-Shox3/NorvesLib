@@ -87,6 +87,13 @@ namespace NorvesLib::Modules::AI::Perception
         m_Zs.clear();
         m_Neighbors.clear();
         m_Items.clear();
+        m_LineOfSight = {};
+        m_SightRequests.clear();
+        m_PendingSights.clear();
+        m_SightResults.clear();
+#if NORVES_ENABLE_DEBUG_OUTPUT
+        m_DebugSightLines.clear();
+#endif
         m_NextStimuli.clear();
         m_ElapsedSeconds = 0.0;
         m_NoiseSequence = 0;
@@ -213,6 +220,39 @@ namespace NorvesLib::Modules::AI::Perception
         return m_WindSource ? *m_WindSource : m_EngineWind;
     }
 
+#if NORVES_ENABLE_DEBUG_OUTPUT
+    void PerceptionService::GetDebugAudibleNoises(Core::Container::VariableArray<PerceptionDebugNoise>& out) const
+    {
+        out.clear();
+        for (const auto& noise : m_ActiveNoises)
+        {
+            out.push_back({noise.Event.Position, noise.Event.Loudness, noise.RemainingSeconds});
+        }
+        for (const auto& source : m_Sources)
+        {
+            const auto& noise = source.MovementNoise;
+            if (noise.RemainingSeconds > 0.0f)
+            {
+                out.push_back({noise.Event.Position, noise.Event.Loudness, noise.RemainingSeconds});
+            }
+        }
+    }
+
+    void PerceptionService::GetDebugPerceivers(Core::Container::VariableArray<PerceptionDebugPerceiver>& out) const
+    {
+        out.clear();
+        for (const auto& [id, record] : m_Memories)
+        {
+            if (record.bResolved)
+            {
+                const auto& listener = record.Current;
+                const auto vision = MakePerceiverVisionTuning(m_Tuning.Vision, listener.FieldOfViewDegrees);
+                out.push_back({listener.Eye, listener.Forward, record.WindFilter.Filtered, vision.FieldOfViewDegrees});
+            }
+        }
+    }
+#endif
+
     void PerceptionService::GatherEmitters(const Core::World& world, float dt)
     {
         m_PreviousSources.swap(m_Sources);
@@ -223,7 +263,10 @@ namespace NorvesLib::Modules::AI::Perception
         for (size_t i = 0; i < m_Emitters.size(); ++i)
         {
             const auto* emitter = ResolveEmitter(i, world);
-            if (!emitter) continue;
+            if (!emitter)
+            {
+                continue;
+            }
             const auto& owner = *emitter->GetOwner();
             m_Sources.push_back({{owner.GetObjectId(), GetCollider(owner)}, owner.GetWorldTransform().position,
                 emitter->IsProne() ? emitter->PronePointHeights.Get() : emitter->StandingPointHeights.Get(),
@@ -233,7 +276,10 @@ namespace NorvesLib::Modules::AI::Perception
         auto previous = m_PreviousSources.begin();
         for (auto& source : m_Sources)
         {
-            while (previous != m_PreviousSources.end() && previous->Target.ObjectId < source.Target.ObjectId) ++previous;
+            while (previous != m_PreviousSources.end() && previous->Target.ObjectId < source.Target.ObjectId)
+            {
+                ++previous;
+            }
             if (previous != m_PreviousSources.end() && previous->Target.ObjectId == source.Target.ObjectId)
             {
                 source.Speed = (source.Position - previous->Position).Length() / dt;
@@ -248,7 +294,10 @@ namespace NorvesLib::Modules::AI::Perception
             }
             m_Xs.push_back(source.Position.x);
             m_Zs.push_back(source.Position.z);
-            if (source.Target.Collider.IsValid()) m_ColliderTargets.push_back(source.Target);
+            if (source.Target.Collider.IsValid())
+            {
+                m_ColliderTargets.push_back(source.Target);
+            }
         }
         m_Grid.Build(m_Xs, m_Zs);
         std::sort(m_ColliderTargets.begin(), m_ColliderTargets.end(), [](const auto& a, const auto& b)
@@ -267,7 +316,10 @@ namespace NorvesLib::Modules::AI::Perception
         for (size_t i = 0; i < m_Perceivers.size(); ++i)
         {
             const auto* perceiver = ResolvePerceiver(i, world);
-            if (!perceiver) continue;
+            if (!perceiver)
+            {
+                continue;
+            }
             const auto& owner = *perceiver->GetOwner();
             const auto id = owner.GetObjectId();
             auto& record = m_Memories.at(id);
@@ -291,13 +343,20 @@ namespace NorvesLib::Modules::AI::Perception
         record.Pairs.clear();
         record.Detected.clear();
         record.bUpdateResolved = record.bResolved;
-        if (!record.bResolved) return 0;
+        if (!record.bResolved)
+        {
+            return 0;
+        }
         record.Listener = record.Current;
         const auto& listener = record.Listener;
+        record.Vision = MakePerceiverVisionTuning(m_Tuning.Vision, listener.FieldOfViewDegrees);
         const auto addNoise = [&](const ActiveNoise& noise, PerceptionTargetId target)
         {
             const auto& event = noise.Event;
-            if (target.ObjectId == id || (event.SourceCollider.IsValid() && event.SourceCollider == listener.Target.Collider)) return;
+            if (target.ObjectId == id || (event.SourceCollider.IsValid() && event.SourceCollider == listener.Target.Collider))
+            {
+                return;
+            }
             const double dx = static_cast<double>(event.Position.x) - listener.Eye.x;
             const double dz = static_cast<double>(event.Position.z) - listener.Eye.z;
             const double radius = static_cast<double>(event.Loudness) * m_Tuning.Hearing.WindFactorMax;
@@ -314,13 +373,33 @@ namespace NorvesLib::Modules::AI::Perception
                 [](const auto& target, auto handle) { return target.Collider < handle; });
             addNoise(noise, source != m_ColliderTargets.end() && source->Collider == collider ? *source : PerceptionTargetId{0, collider});
         }
-        m_Grid.QueryRadius(listener.Eye.x, listener.Eye.z, std::max(m_Tuning.Vision.MaxDistanceMeters, m_Tuning.Noise.MaxLoudnessMeters), m_Neighbors);
+        const float hearingRadius = m_Tuning.Noise.MaxLoudnessMeters * m_Tuning.Hearing.WindFactorMax;
+        m_Grid.QueryRadius(listener.Eye.x, listener.Eye.z, std::max(m_Tuning.Vision.MaxDistanceMeters, hearingRadius), m_Neighbors);
+        const bool hasVision = std::isfinite(listener.VisionSensitivity) && listener.VisionSensitivity > 0.0f;
         for (const auto index : m_Neighbors)
         {
             const auto& source = m_Sources[index];
-            if (source.Target.ObjectId == id) continue;
-            // 視覚の組はここで姿勢に応じた可視点から作る。
-            if (source.MovementNoise.RemainingSeconds > 0.0f) addNoise(source.MovementNoise, source.Target);
+            if (source.Target.ObjectId == id)
+            {
+                continue;
+            }
+            if (hasVision)
+            {
+                Pair pair{source.Target, EPerceptionSense::Vision};
+                const auto& heights = source.PointHeights;
+                pair.TargetPoints[0] = source.Position + Math::Vector3{0.0f, heights.x, 0.0f};
+                pair.TargetPoints[1] = source.Position + Math::Vector3{0.0f, heights.y, 0.0f};
+                pair.TargetPoints[2] = source.Position + Math::Vector3{0.0f, heights.z, 0.0f};
+                pair.Cost = EstimateVisionPairCost(listener.Eye, pair.TargetPoints, record.Vision);
+                if (pair.Cost.GrassSamples > 0)
+                {
+                    record.Pairs.push_back(pair);
+                }
+            }
+            if (source.MovementNoise.RemainingSeconds > 0.0f)
+            {
+                addNoise(source.MovementNoise, source.Target);
+            }
             if (source.ScentStrength > 0.0f)
             {
                 record.Pairs.push_back({source.Target, EPerceptionSense::Smell, source.Position, source.ScentStrength, GetSmellPairCost()});
@@ -344,6 +423,18 @@ namespace NorvesLib::Modules::AI::Perception
         PerceivedStimulus stimulus{pair.Target, pair.Sense, 0.0f, pair.Source, true};
         switch (pair.Sense)
         {
+        case EPerceptionSense::Vision:
+        {
+            const VisionQuery query{listener.Eye, listener.Forward, pair.TargetPoints, &GetGrassFieldSource(), &m_Engine->GetTerrainSystem()};
+            const auto vision = EvaluateVision(query, record.Vision);
+            if (vision.Visibility > 0.0f)
+            {
+                m_SightRequests.push_back({listener.Eye, pair.TargetPoints[vision.BestPointIndex],
+                                           {listener.Target.Collider, pair.Target.Collider}});
+                m_PendingSights.push_back({listener.Target.ObjectId, pair.Target, vision.Visibility});
+            }
+            return;
+        }
         case EPerceptionSense::Hearing:
         {
             const auto seed = MakeStimulusSeed(listener.Target.ObjectId, MakePerceptionSourceKey(pair.Target), pair.Sense);
@@ -361,20 +452,49 @@ namespace NorvesLib::Modules::AI::Perception
         }
         default: return;
         }
-        if (stimulus.Strength <= 0.0f) return;
-        auto& detected = record.Detected;
-        if (detected.empty() || detected.back().Target != pair.Target || detected.back().Sense != pair.Sense)
+        if (stimulus.Strength > 0.0f)
         {
-            detected.push_back(stimulus);
+            record.Detected.push_back({stimulus, pair.NoiseSequence});
         }
-        else if (stimulus.Strength > detected.back().Strength)
+    }
+
+    void PerceptionService::ResolveSightLines()
+    {
+        m_LineOfSight.ExecuteBatch(m_Engine->GetSceneQuery(), m_SightRequests,
+                                   {.ClearanceMeters = m_Tuning.Stimulus.SolidRayClearanceMeters}, m_SightResults);
+        for (size_t i = 0; i < m_PendingSights.size(); ++i)
         {
-            detected.back() = stimulus;
+            const auto& sight = m_PendingSights[i];
+            const auto& request = m_SightRequests[i];
+            const auto result = m_SightResults[i];
+            auto& record = m_Memories.at(sight.PerceiverId);
+            const float strength = ComputeVisionStrength(sight.Visibility, GetSolidTransmittance(result), record.Listener.VisionSensitivity);
+            if (strength > 0.0f)
+            {
+                record.Detected.push_back({{sight.Target, EPerceptionSense::Vision, strength, request.To, true}});
+            }
+#if NORVES_ENABLE_DEBUG_OUTPUT
+            m_DebugSightLines.push_back({request.From, request.To, sight.Visibility, result, strength});
+#endif
         }
     }
 
     void PerceptionService::CompleteUpdate(MemoryRecord& record, float dt)
     {
+        // 対象と感覚ごとに最も強い刺激を残す。同じ強さの騒音は発生順の早い方を採る。
+        auto& detected = record.Detected;
+        std::sort(detected.begin(), detected.end(), [](const DetectedStimulus& a, const DetectedStimulus& b)
+        {
+            if (a.Target != b.Target || a.Sense != b.Sense)
+            {
+                return StimulusLess(a, b);
+            }
+            return a.Strength != b.Strength ? a.Strength > b.Strength : a.NoiseSequence < b.NoiseSequence;
+        });
+        detected.erase(std::unique(detected.begin(), detected.end(), [](const DetectedStimulus& a, const DetectedStimulus& b)
+        {
+            return a.Target == b.Target && a.Sense == b.Sense;
+        }), detected.end());
         auto& memory = record.Memory;
         m_NextStimuli.clear();
         auto old = memory.Stimuli.begin();
@@ -383,7 +503,10 @@ namespace NorvesLib::Modules::AI::Perception
         {
             if (fresh != record.Detected.end() && (old == memory.Stimuli.end() || !StimulusLess(*old, *fresh)))
             {
-                if (old != memory.Stimuli.end() && !StimulusLess(*fresh, *old)) ++old;
+                if (old != memory.Stimuli.end() && !StimulusLess(*fresh, *old))
+                {
+                    ++old;
+                }
                 record.Awareness.try_emplace(fresh->Target);
                 m_NextStimuli.push_back(*fresh++);
             }
@@ -392,7 +515,10 @@ namespace NorvesLib::Modules::AI::Perception
                 auto faded = *old++;
                 faded.Strength = 0.0f;
                 faded.SinceSeconds += dt;
-                if (faded.SinceSeconds < m_Tuning.Awareness.MemorySeconds) m_NextStimuli.push_back(faded);
+                if (faded.SinceSeconds < m_Tuning.Awareness.MemorySeconds)
+                {
+                    m_NextStimuli.push_back(faded);
+                }
             }
         }
         memory.Stimuli.swap(m_NextStimuli);
@@ -428,7 +554,15 @@ namespace NorvesLib::Modules::AI::Perception
 
     void PerceptionService::Step(float dt)
     {
-        if (!m_Engine || !std::isfinite(dt) || dt <= 0.0f) return;
+        if (!m_Engine || !std::isfinite(dt) || dt <= 0.0f)
+        {
+            return;
+        }
+        m_SightRequests.clear();
+        m_PendingSights.clear();
+#if NORVES_ENABLE_DEBUG_OUTPUT
+        m_DebugSightLines.clear();
+#endif
         m_ElapsedSeconds += dt;
         const auto& world = m_Engine->GetWorld();
         GatherEmitters(world, dt);
@@ -437,25 +571,54 @@ namespace NorvesLib::Modules::AI::Perception
         for (const auto& item : m_Items)
         {
             auto& record = m_Memories.at(item.PerceiverId);
-            if (!record.bResolved) record.bUpdateResolved = false;
-            if (!record.bUpdateResolved) continue;
+            if (!record.bResolved)
+            {
+                record.bUpdateResolved = false;
+            }
+            if (!record.bUpdateResolved)
+            {
+                continue;
+            }
             record.Wind = GetWindSource().SampleWind(record.Listener.Eye, m_ElapsedSeconds);
             if (item.bBeginsUpdate)
             {
                 record.WindFilter.Update(record.Wind, static_cast<float>(m_ElapsedSeconds - record.LastBeginSeconds), m_Tuning.Smell.WindFilterSeconds);
                 record.LastBeginSeconds = m_ElapsedSeconds;
             }
-            for (uint32_t i = item.PairBegin; i < item.PairEnd; ++i) EvaluatePair(record, record.Pairs[i]);
-            if (item.bCompletesUpdate) CompleteUpdate(record, item.UpdateDeltaSeconds);
+            for (uint32_t i = item.PairBegin; i < item.PairEnd; ++i)
+            {
+                EvaluatePair(record, record.Pairs[i]);
+            }
+        }
+        ResolveSightLines();
+        for (const auto& item : m_Items)
+        {
+            if (item.bCompletesUpdate)
+            {
+                auto& record = m_Memories.at(item.PerceiverId);
+                if (record.bUpdateResolved)
+                {
+                    CompleteUpdate(record, item.UpdateDeltaSeconds);
+                }
+            }
         }
         for (auto& source : m_Sources)
         {
             auto& noise = source.MovementNoise;
-            if (noise.RemainingSeconds <= 0.0f) continue;
+            if (noise.RemainingSeconds <= 0.0f)
+            {
+                continue;
+            }
             noise.RemainingSeconds -= dt;
-            if (noise.RemainingSeconds <= 0.0f) noise = {};
+            if (noise.RemainingSeconds <= 0.0f)
+            {
+                noise = {};
+            }
         }
-        for (auto& noise : m_ActiveNoises) noise.RemainingSeconds -= dt;
+        for (auto& noise : m_ActiveNoises)
+        {
+            noise.RemainingSeconds -= dt;
+        }
         std::erase_if(m_ActiveNoises, [](const ActiveNoise& noise) { return noise.RemainingSeconds <= 0.0f; });
     }
 }
