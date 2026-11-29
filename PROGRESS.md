@@ -13198,3 +13198,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G13-GR21-NVNAV-COOK): `NavGridDesc` の原点が float なので、NVTRN の原点が float で正確に表せないとき cook はエラーにする。足跡はタイルごとに振り分けず全部を各タイルの焼きへ渡す。性能（100 万セル・200 m の経路の展開数・時間）は測っていない。
 - Notes(G13-GR21-NVNAV-COOK): `--nav` を与えたときだけ、持ち場の足元に通れない標本があれば (c) に `territory_impassable` を出す。配置の検査は numpy が要る（この機械の既定の python には無く、前からの事情）。
 - Notes(G13-GR21-NVNAV-COOK): 反復 1(run 20261129-104018): verify の `python -m unittest discover -s Scripts/Level/tests -v` は TEST-REMOVE-1114 で消した `Scripts/Level/tests` を指していて、試験を作らずには通らない(ランナーが「回していない」として外すのは ctest の行だけ)。この行の扱いの判断を `blocked/G13-GR21-NVNAV-COOK.md` に書いた(推奨: この verify の行を項目から消して done にする)。
+
+## G13-GR21-NVNAV-COOK 完了（2026-11-29、run 20261129-104018・反復 2）
+- Done: 判断役の判断（案 A）どおり、TASKS.md のこの項目の verify から `python -m unittest discover -s Scripts/Level/tests -v` の行を外し、notes に「done-when (5) の試験と python の verify の行は 2026-11-14 のユーザー決定により無いものとして扱う」を 1 行足して done にした。実装は U1〜U6 で着地済み（上の「仕上げ」の節）。
+- 証拠: `.harness/runs/20261129-104018/G13-GR21-NVNAV-COOK-build.txt`（`cmake --build build --config Debug --target AssetCook Game -- /m:1` が build_exit=0・エラー 0 件で `AssetCook.exe`・`Game.exe` まで生成）。ctest の行と試験は決まりどおり回していない。
+- Next: タイルの出し入れ（G13-GR21-NAV-STREAMING）。
+- Notes(G13-GR21-NVNAV-COOK): Game の画面に新しく見えるものは無い（cook の道具と配置の検査の入口）。人が試すなら、nav の spec JSON（`Docs/Architecture/NVNAVv0.md`）を `AssetCook --kind world --entry-type Nav0 --format nvnav.v0` で焼き、できた NVNAV を `Scripts/Level/validate_level.py --nav <NVNAV>` に渡す。水域データの UNCERTAIN（上の節）は作者の確認待ちのまま。
+- 要起票: 同じ形の verify（`python -m unittest discover -s Scripts/{Level,Map,Accessibility}/tests -v`）が TASKS.md の G12-GR93-VALIDATE（6659 行）・G12-GR94-MAP-COMPOSE-COOK（6688 行）・G15-GR70-MAP-PYRAMID（9276 行）・G15-GR120-COLOR-FLASH（9338 行）に残っている。指す `tests` のフォルダは TEST-REMOVE-1114 で消えているので、`ImportError: Start directory is not importable` で必ず落ちる。ランナーの NO_TESTS を `python -m unittest`・`pytest` の行にも広げる（MyWorkflow の `loop.mjs` の変更）か、各項目の行を同じ扱いで外す。
