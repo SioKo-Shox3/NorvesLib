@@ -13206,3 +13206,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G13-GR21-NVNAV-COOK): Game の画面に新しく見えるものは無い（cook の道具と配置の検査の入口）。人が試すなら、nav の spec JSON（`Docs/Architecture/NVNAVv0.md`）を `AssetCook --kind world --entry-type Nav0 --format nvnav.v0` で焼き、できた NVNAV を `Scripts/Level/validate_level.py --nav <NVNAV>` に渡す。水域データの UNCERTAIN（上の節）は作者の確認待ちのまま。
 - 要起票: 同じ形の verify（`python -m unittest discover -s Scripts/{Level,Map,Accessibility}/tests -v`）が TASKS.md の G12-GR93-VALIDATE（6659 行）・G12-GR94-MAP-COMPOSE-COOK（6688 行）・G15-GR70-MAP-PYRAMID（9276 行）・G15-GR120-COLOR-FLASH（9338 行）に残っている。指す `tests` のフォルダは TEST-REMOVE-1114 で消えているので、`ImportError: Start directory is not importable` で必ず落ちる。ランナーの NO_TESTS を `python -m unittest`・`pytest` の行にも広げる（MyWorkflow の `loop.mjs` の変更）か、各項目の行を同じ扱いで外す。
 - U7 NVNAV の Flags と Region の整合を C++ の書き手と読み手で検査する: 着地(直し 0 回)
+- U8 Python の NVNAV の読み手の整合の検査と、配置の検査の通行の判定をナビのセルで引く: 着地(直し 0 回)
