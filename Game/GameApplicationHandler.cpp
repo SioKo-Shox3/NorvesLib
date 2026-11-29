@@ -2,6 +2,7 @@
 #include "Core/Public/Animation/AnimationClipResource.h"
 #include "Core/Public/Animation/SkeletalAssetResource.h"
 #include "Core/Public/Animation/SkeletonResource.h"
+#include "Core/Public/Application/IWindow.h"
 #include "Core/Public/Asset/AssetSystem.h"
 #include "Core/Public/Asset/CookedAudioFormat.h"
 #include "Core/Public/Asset/CookedSkeletalFormat.h"
@@ -34,6 +35,7 @@
 #include "Gameplay/Locomotion/QuadrupedLocomotionComponent.h"
 #include "Gameplay/Scent/ScentGameplay.h"
 #include "Gameplay/Physics/GamePhysicsLayers.h"
+#include "Input/CursorPolicy.h"
 #include "Input/GameHapticsSettings.h"
 #include "Input/GameInputActions.h"
 #include "Save/ProgressionSaveBridge.h"
@@ -5345,6 +5347,26 @@ namespace Game
         // - リソースの解放
         // - オーディオシステムの終了
         // - ネットワーク切断
+    }
+
+    NorvesLib::ECursorMode GameApplicationHandler::ResolveCursorMode(NorvesLib::ECursorMode requested) const
+    {
+        const auto *engine = NorvesLib::Core::Engine::GEngine;
+        if (!engine)
+        {
+            return requested;
+        }
+        const auto window = engine->GetMainWindowShared();
+        if (!window)
+        {
+            return requested;
+        }
+        return Input::EvaluateCursorMode({
+            .LastDevice = engine->GetInputSystem().GetActiveDeviceKind(),
+            .bWindowActive = window->IsInputFocused(),
+            .bInputSuppressed = engine->GetInputMapper().IsInputSuppressed(),
+            .bMenuContext = engine->GetInputMapper().GetActiveContext() == InputActions::MenuContext,
+            .ContextMode = requested});
     }
 
     void GameApplicationHandler::OnFocusGained()

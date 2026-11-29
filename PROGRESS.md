@@ -13795,3 +13795,40 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 動く Kinematic の足場から跳び、跳んだ頂点より低い壁に空中で当たる。当たった後は壁の上端を越えても着地まで前へ進まない。壁に斜めに当たると、壁に沿う向きには足場の速さの沿う分で進み続ける。
 - Notes: 空中で壁の上端の縁をかすめると、縁の丸みの法線(歩けない向き)も壁として数え、前へ向かう引き継ぎの速度を消す。2 枚の壁の間が 90° より狭い角では、2 周の後も一方の壁へ向かう成分が少し残ることがある。
 - Next: なし(この項目は完了)。
+
+- U1 グリフの表 InputGlyphSet(JSON と atlas の PNG を読み、範囲外と重複を拒否): 着地(直し 0 回)
+- U5 カーソルの方針 CursorPolicy と、窓へ適用する直前の差し込み口: 着地(直し 0 回)
+- U4 Generic のグリフの atlas を描く make_input_glyphs.py と、出力の PNG・JSON・README: 着地(直し 0 回)
+- U2 割当から引く InputGlyphResolver: 着地(直し 0 回)
+- U6 atlas の刻印の太さ(NotoSansJP を Regular に)と長い刻印の短縮: 着地(直し 0 回)
+- U3 プロンプトの板 InputPromptComponent と、全体の Game のビルド: 着地(直し 1 回)
+## G15-GR121-GLYPHS-PROMPT（2026-11-30、run 20261130-005212・反復 1、完了）
+- Done: (1) `InputGlyphSet`（`Library/Core/{Public,Private}/Resource/InputGlyphSet`）が `UI/InputGlyphs/input_glyphs.json` と atlas の PNG を読み、version・寸法・family・空のラベル・セルの範囲外・id の重複を拒否し（失敗したら前の表を保つ）、セルから UVRect を作ってテクスチャを登録する。(2) `InputGlyphResolver::Resolve(context, action, EInputDeviceKind)` は毎回 `InputBindingSet::FindAction` を引き、その装置の最初の割当を glyph id（`kb.<KeyNames>`・`mouse.left`・`pad.south` など）に変えて表から引く（キャッシュしないのでリバインドが直ちに出る）。未割当は `input.unassigned` のキー。family の解決は `GetGlyphFamily` の 1 か所。(3) `InputPromptComponent`（`BoardComponent` の派生）は `SetAction`・`BindInput` で `InputSystem::OnActiveDeviceKindChanged` を購読し、変わった Texture・UVRect・ラベル（TextComponent、UTF-8）だけを書く。グリフが無いときは板を出さない。破棄の途中ではほかの Component や World に触らない。(4) `Scripts/UI/make_input_glyphs.py` が Pillow でキー 101・マウス 7・汎用パッド 18 の 126 個のグリフを 1024×512 の atlas に描く（Inter と NotoSansJP をどちらも Regular で使う。形・明度の差・文字で区別し、色に頼らない）。出所と OFL は `Assets/UI/InputGlyphs/README.md`。(5) `Game/Input/CursorPolicy` の純関数 `EvaluateCursorMode`（窓が非アクティブ→Normal、パッドが最後→Hidden（文脈が Locked なら Locked）、キーとマウスでメニュー→Normal、ほかは文脈の要求どおり）を、`IApplicationHandler::ResolveCursorMode`（既定は素通し）経由で `ApplicationProcessor::SynchronizeInputCursorMode` が窓へ渡す直前に通す。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が error 0 で `Game.exe` を生成（全単位を含む版。`.harness/runs/20261130-005212/G15-GR121-GLYPHS-PROMPT-verify-build.txt`）。atlas は 2 回の生成で PNG・JSON の SHA-256 が一致し、id の欠落・重複・範囲外・空のラベルが 0 件。
+- Notes(G15-GR121-GLYPHS-PROMPT): done-when (6) の試験（`InputGlyphResolverTest`・`InputPromptComponentTest`・`CursorModePolicyTest`・`ActiveDeviceKindIntegrationTest` への追加）と `Docs/Testing.md` は、試験を作らない決まりにより行っていない。
+- Notes(G15-GR121-GLYPHS-PROMPT): カーソルの方針を窓へ届けるため、paths の外の `Library/Core/Public/Application/IApplicationHandler.h`（既定実装つきの仮想関数 `ResolveCursorMode`）・`Library/Core/Private/Engine/ApplicationProcessor.cpp`（同期の 2 行）・`Game/GameApplicationHandler.h`（override の宣言）を変えた。`SynchronizeInputCursorMode` が毎フレーム InputMapper の要求で窓を上書きするため、Game だけでは重ねられない。
+- Notes(G15-GR121-GLYPHS-PROMPT): グリフの表は Game でまだ読み込んでおらず、`InputPromptComponent` を置いた所も無い（`InputGlyphSet::Load` の呼び出しと所有、文字列表への `input.unassigned` の登録は、表を使い始める G15-GR121-INLINE-PROMPT の側）。Development ビルドでは `input.unassigned` が未登録のあいだ、未割当を初めて出したときに StringTable の警告が 1 回出て、表の既定の文字「(未割当)」を出す。
+- Notes(G15-GR121-GLYPHS-PROMPT): 人が見るときの見どころはカーソル: ポーズのメニュー（MenuContext）を開いてパッドを操作するとカーソルが消え、マウスを 2px より大きく動かすと戻る。別の窓へ切り替えると OS の通常のカーソルになる。グリフの絵は `Assets/UI/InputGlyphs/input_glyphs.png` を開いて見る。撮影・計測の確かめは回さない決まり。
+- Next: G15-GR121-INLINE-PROMPT（文中の `{icon:Action}` と HUD の操作のプロンプト）。
+- U7 カーソルの方針の優先順を直す(非アクティブと入力の抑止を先に、メニューは装置だけで決める): 着地(直し 0 回)
+- U8 プロンプトのラベルを Entity のハンドルと ComponentId で持ち、割当の変更の通知で表示を更新する: 着地(直し 0 回)
+- Notes(G15-GR121-GLYPHS-PROMPT・反復 2): 差し戻しの直しで paths の外を 2 か所触った。`Library/Core/Public/Input/InputMapper.h` は読むだけの `IsInputSuppressed()` を public に移しただけ（カーソルの方針が抑止中の Normal を先に確定するため）。`Game/Input/GameInputSettings.{h,cpp}` は解決器を借りる `SetGlyphResolver` と、割当の確定の成功（初期化と `ApplyCandidate`）の後の `NotifyBindingsChanged` の呼び出し。`InputPromptComponent::BindInput` はグリフ表の引数を外し、表は解決器の `GetGlyphSet()` から引く。
+## G15-GR121-GLYPHS-PROMPT（2026-11-30、run 20261130-005212・反復 3、完了）
+- Done: 差し戻しの 3 点を直した。(a) プロンプトのラベルは `SetLabelComponent(TextComponent*)` で受け、持ち主の `EntityHandle` と `ComponentId` で持って更新のたびに World から引き直す（`World::CreateComponent<TextComponent>` の返り値をそのまま渡せ、Entity の破棄と所有が競合しない）。(b) `InputGlyphResolver::OnBindingsChanged` を足し、`GameInputSettings` が割当の確定（初期化と `ApplyCandidate`。リバインドと既定へ戻すを含む）に成功した後に `NotifyBindingsChanged` を呼ぶので、表示中の板のセルとラベルがすぐ替わる。(c) `EvaluateCursorMode` は窓の非アクティブと入力の抑止（リバインドの捕捉・デバッグオーバーレイ）を先に Normal に決め、メニューの文脈ではパッドなら Hidden・キーボードとマウスなら Normal にする（メニューの文脈の Locked をパッドで引き継がない）。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0・error 0 で `Game.exe` を生成（直しを含む 481d8d0。`.harness/runs/20261130-005212/G15-GR121-GLYPHS-PROMPT-verify-build-iter3.txt`）。verify の ctest の行は試験を回さない決まりにより回していない。
+- Notes(G15-GR121-GLYPHS-PROMPT・反復 3): 解決器は Game でまだ作っていないため、`GameInputSettings::SetGlyphResolver` の呼び出し（と `InputPromptComponent::BindInput` に渡す解決器の所有）は、グリフの表を読み込む G15-GR121-INLINE-PROMPT の側。
+- Next: G15-GR121-INLINE-PROMPT（文中の `{icon:Action}` と HUD の操作のプロンプト）。
+- U10 Tick 中に作った Entity のラベルも ObjectId で引き直す(判断役の指示)と、include の並び、Game の Debug ビルド(タスクの verify): 着地(直し 0 回)
+## G15-GR121-GLYPHS-PROMPT（2026-11-30、run 20261130-055220・反復 1、人の判断で再開して完了）
+- Done: 段の最中（Tick 中）に作った Entity のラベルも更新されるようにした。`InputPromptComponent::SetLabelComponent` は持ち主の `EntityHandle`・`ComponentId` に加えて `ObjectId` を持ち、ハンドルが無効な間は同じ World の `FindEntityByObjectId` で持ち主を引き、持ち主のハンドルが有効になったら差し替えて以後はハンドルで引く。ハンドルで引けなくなった（破棄された）持ち主には書かない。`GameApplicationHandler.cpp` の `IWindow.h` の include を並びの位置へ移した。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` を生成（`.harness/runs/20261130-055220/G15-GR121-GLYPHS-PROMPT-verify-build.txt`）。編集した 3 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- Notes(G15-GR121-GLYPHS-PROMPT・再開): 再開の判断で done-when の (6) の試験一式（`InputGlyphResolverTest`・`InputPromptComponentTest`・`CursorModePolicyTest`・`ActiveDeviceKindIntegrationTest` への追加と既存の試験の合格）と verify の ctest の行を外した（`Test/` は TEST-REMOVE-1114 で消えている。試験は作らない・回さない）。グリフが無い状態から有る状態に変わる最初の 1 回は汚れの印が重なって付く。
+- Notes(G15-GR121-GLYPHS-PROMPT・再開): paths を広げ、すでに触っていた 6 ファイル（`Library/Core/Public/Application/IApplicationHandler.h`・`Library/Core/Private/Engine/ApplicationProcessor.cpp`・`Game/GameApplicationHandler.h`・`Library/Core/Public/Input/InputMapper.h`・`Game/Input/GameInputSettings.{h,cpp}`）を正式に入れた。どれもカーソルの方針とリバインドの通知を届けるための最小の差し込み。
+- Notes(G15-GR121-GLYPHS-PROMPT・再開): Game 側の組み込み（`InputGlyphSet::Load`・`InputGlyphResolver` の生成・`GameInputSettings::SetGlyphResolver`・`InputPromptComponent` の配置）は G15-GR121-INLINE-PROMPT の側。グリフの atlas の見た目と、パッドとキーボードでのカーソルの切り替わりは G15-GR121-PROMPT-CHECK で人がゲームを動かして見る（撮影・計測の確かめは回さない決まり）。
+- Next: G15-GR121-INLINE-PROMPT（文中の `{icon:Action}` と HUD の操作のプロンプト）。
+- U11 Entity の Initialize の中で登録したラベルも ComponentId で木から引く、と Game の Debug ビルド(タスクの verify): 着地(直し 0 回)
+## G15-GR121-GLYPHS-PROMPT（2026-11-30、run 20261130-055220・反復 2、完了）
+- Done: Entity の `Initialize()` の中で作ったラベルも引けるようにした。段の最中に `SpawnEntity` した Entity が自分の `Initialize()` の中でラベルを登録すると、その時点ではハンドルが無効で ObjectId も未発行になる。そのときは同じ World の Entity の木を破棄予約の Entity を飛ばしてたどり、ComponentId で `TextComponent` を引く。見つけたら持ち主のハンドル（有効なら）と ObjectId を保存し直し、以後はそれで引く。ハンドルで引いて null（破棄の後）なら木へ戻らず書かない。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` を生成（`.harness/runs/20261130-055220/G15-GR121-GLYPHS-PROMPT-verify-build-iter2.txt`）。編集した 2 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、CRLF と BOM を保っている。verify の ctest の行は試験を回さない決まりにより回していない。
+- Notes(G15-GR121-GLYPHS-PROMPT・反復 2): 持ち主を付け替えて ObjectId が振り直された場合も、ObjectId で引けなければ ComponentId で木から引き直す。木をたどるのは行ができる前か ID が振られる前だけで、更新は装置の切り替えと割当の変更のときだけ。
+- Next: G15-GR121-INLINE-PROMPT（文中の `{icon:Action}` と HUD の操作のプロンプト）。

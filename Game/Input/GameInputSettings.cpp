@@ -1,5 +1,6 @@
 ﻿#include "GameInputSettings.h"
 #include "GameInputActions.h"
+#include "Core/Public/Input/InputGlyphResolver.h"
 #include "Core/Public/Platform/PlatformPaths.h"
 #include "Core/Public/Thread/Atomic.h"
 #include <utility>
@@ -92,7 +93,15 @@ namespace Game::Input
         {
             m_LastError="起動用Debug入力contextを構成できません";return false;
         }
-        m_Configuration=std::move(candidate);m_Store=std::move(store);m_Ready=true;m_Revision=revision;m_LastError.clear();
+        m_Configuration = std::move(candidate);
+        m_Store = std::move(store);
+        m_Ready = true;
+        m_Revision = revision;
+        m_LastError.clear();
+        if (m_GlyphResolver)
+        {
+            m_GlyphResolver->NotifyBindingsChanged();
+        }
         return true;
     }
     bool GameInputSettings::ApplyCandidate(CoreInput::InputMapper& mapper,CoreInput::InputBindingSet candidate)
@@ -110,7 +119,14 @@ namespace Game::Input
         {
             m_LastError="現在のcontextを維持したまま入力設定を反映できません";return false;
         }
-        m_Configuration.Current=std::move(candidate);m_Revision=revision;m_LastError.clear();return true;
+        m_Configuration.Current = std::move(candidate);
+        m_Revision = revision;
+        m_LastError.clear();
+        if (m_GlyphResolver)
+        {
+            m_GlyphResolver->NotifyBindingsChanged();
+        }
+        return true;
     }
     bool GameInputSettings::ApplyActionBindings(CoreInput::InputMapper& mapper,
         NorvesLib::Core::Identity context,NorvesLib::Core::Identity action,
