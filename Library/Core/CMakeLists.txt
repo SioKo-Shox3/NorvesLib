@@ -531,6 +531,7 @@ set(PRIVATE_SOURCES
     Private/Resource/SkinnedMaterialBuilder.cpp
     Private/Resource/ModelMaterialStaging.cpp
     Private/Resource/ModelStaging.cpp
+    Private/Resource/VertexTangentGeneration.cpp
     # Component
     Private/Component/Component.cpp
     Private/Component/WorldFieldInteractorComponent.cpp
