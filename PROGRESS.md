@@ -13319,3 +13319,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U8 XAudio2 のウェットの送りに出力バスの経路の音量を掛ける: 着地(直し 0 回)
 - U9 音声サービスから 3D の声の記録を列挙できるようにする: 着地(直し 0 回)
 - U10 文書を直しに合わせ、タスクの確かめのビルドを回す: 着地(直し 0 回)
+- Done(反復 2、run 20261129-095223): 評価の差し戻し 3 点を直した。(1) ミキサーのリバーブの送信は、送信済みのあとは前回成功値との差が閾値 0.005 を超えたときだけにした(目標にそろった時点の閾値以下の最終送信を外した)。`ApplyConfig`(`Mixer.json` の再読み込みを含む)は送信の記録を消さず前回成功値と比べる。無条件の送信は結び付けた直後の初回と `ReapplyBackendState()` の後だけ。
+- Done(反復 2): (2) XAudio2 のウェットの行列 = ドライと同じ左右の係数 × `ReverbSendGain` × 声の出力バスから Master の手前までのバスの音量の積(ミキサーが送るバスの音量はダッキングとポーズの倍率を含む)。声の作成時・`SetVoiceOutputGains`・`SetBusVolume`(Master 以外で経路にそのバスを含む声)で張り直す。Se を 0 にすると新しく鳴らした 3D 効果音の残響も出ない。
+- Done(反復 2): (3) `IAudioService::GetSpatialVoices(outVoices)` を足した(記録の型は前方宣言)。記録の持ち主は `SoundSystem` のままで、モジュールが SoundSystem の作成のたびに内部の口 `SetAudioServiceSpatialVoiceSource` で結び付け、Null への切り替えでの破棄と `Shutdown()` の前に外す。結び付いていなければ空を返す。`AudioFlow.md`・`GR73Acceptance.md` を同じ内容にそろえた。
+- 証拠(反復 2): `cmake --build build --config Debug --target Game -- /m:1` が exit_code=0・`error C`/`error LNK`/`error MSB` 0 件。`AudioDomain.cpp`・`AudioMixerDomain.cpp`・`AudioServiceModule.cpp`・`SoundSystem.cpp`・`XAudio2Backend.cpp`・`AudioModule.cpp` を再コンパイルし `Game.exe` を生成。警告は既存の LNK4099・MSB8065 だけ(`.harness/runs/20261129-095223/verify-G16-GR73-REVERB-OCCLUSION-U10-build.txt`)。ctest の行は試験を回さない決まりで回していない。
+- 人が聴くときの見どころ(追加): `GR73Acceptance.md` の「リバーブと遮蔽の入力の受入れ」の 4 点目。Se のスライダーを 0 にし、それまでの残響が消えてから Se バスで 3D の足音を鳴らすと、新しい足音の残響が聞こえないこと。
+- Next: ランナーの評価者の判定(危険地帯: Public API の `IAudioService`・`ISoundSystem`・`IAudioMixer`、SPI の `IAudioBackend`)。3D の声の記録を G13 の遮蔽の適用口へ渡すのは G16-GR73-ACOUSTICS-AI-WIRE(`IAudioService::GetSpatialVoices` からも読める)。
+- Notes(反復 2): 反復 1 の Notes の既知の限界「ウェットは Master のバスにだけ従い、子のバスの音量・ダッキング・ポーズの倍率は掛からない」は解消した。残る既知の限界: 環境の入力が目標に達しても、バックエンドの値には閾値以下の差が残ることがある。リバーブの submix に入った後の残響の尾は、バスを下げた後も鳴り終わるまで残る。
