@@ -14085,3 +14085,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G14-GR66-GAMEMODE が Game の host を書く。
 - Notes: resolver が無い経路で同じ寿命のキーに 2 回着くのは、飛んだ制御命令に再び着く輪のときだけなので、今までどおり送出の前に Aborted になる。既知の限界（直していない）: スキップでカメラが無効になったときのカットの重複、準備中の暗転の戻りのフェードが直後のカットで途切れること、最初のショットへのブレンドの秒数が `BlendIn.Duration` の全長になること、状態キーを待つ形のループをスキップすると Aborted になること。
 - U1 入力の文脈 Cutscene に CutsceneSkip（長押し）と CutscenePause を足す: 着地(直し 0 回)
+- U2 カットシーンの再生中に入力を overlay の順位で受けて InputMapper へだけ渡す controller を足す: 着地(直し 1 回)
