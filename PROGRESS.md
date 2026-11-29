@@ -13201,3 +13201,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証（新しい Public API の危険地帯）。`--ai-perception-smoke` の起動の確かめは G13-GR22-AI-SMOKE-CHECK。
 - Notes: 採った判断: `--ai-perception-smoke` の引数の印は `Game/GameApplicationHandler.h` に 1 行足した（paths の外、`m_bAINavSmoke` と同じ形）。モードの ID は AISmoke のヘッダに置いた。「開発ビルドのコマンド」はコンソールの仕組みが無いので `IAIModule::LogVisibleWithoutCollision(float)`（`NORVES_ENABLE_DEBUG_OUTPUT` の外では何もしない）にし、スモークの入場で 1 回呼ぶ。単発版の固体の照会は作っていない（バッチ版との一致の試験のためだけのもの）。ヒントは聞き手 1 人なので知覚者の予算の外で `MaxUpdateHz` ごとに評価する（可聴の範囲の騒音 N 件で音響の評価は最大 10N 回/秒、1 回で静的形状のレイ最大 1・地形のレイ最大 48）。ヒントの方位は座標系の手の向きに依らないよう、カメラの前方と右の両方を受け取って求める。予算・周期・騒音・ヒントの値はすべて仮で未計測。
 - U13 知覚者の更新を順番に回す（未完の知覚者を列の末尾へ戻す）: 着地(直し 0 回)
+- U14 「見えるのに隠れられない」の判定を自分の固体形状で行い、全シーンから呼べる入口を足す: 着地(直し 0 回)

@@ -4273,6 +4273,18 @@ namespace Game
         return true;
     }
 
+#if NORVES_BUILD_DEVELOPMENT
+    bool GameApplicationHandler::CollisionAuditInput::OnKey(const NorvesLib::Core::Input::KeyEvent& event)
+    {
+        using namespace NorvesLib::Core::Input;
+        if (event.Code == KeyCode::F9 && event.Action == InputAction::Pressed)
+        {
+            bRequested = true;
+        }
+        return false;
+    }
+#endif
+
     void GameApplicationHandler::OnPostInitialize()
     {
         LOG_INFO("GameApplicationHandler::OnPostInitialize()");
@@ -4504,6 +4516,14 @@ namespace Game
             m_PauseMenu.SetEnabled(true);
             m_bPauseMenuRegistered = true;
             LOG_INFO("ポーズメニューを登録しました");
+        }
+#endif
+#if NORVES_BUILD_DEVELOPMENT
+        if (auto* engine = NorvesLib::Core::Engine::GEngine)
+        {
+            // メニューがキーボード入力を受け取る間も、F9 の押下を先に観測する。
+            engine->GetInputRouter().RegisterController(&m_CollisionAuditInput,
+                NorvesLib::Core::Input::InputRouter::PriorityOverlay + 1);
         }
 #endif
     }
@@ -4924,6 +4944,19 @@ namespace Game
         UpdatePauseMenu();
         ApplyPendingEnvironment();
 #if NORVES_BUILD_DEVELOPMENT
+        if (m_CollisionAuditInput.bRequested)
+        {
+            m_CollisionAuditInput.bRequested = false;
+            if (auto* ai = NorvesLib::Modules::AI::FindAIModule(Module::GetModuleRegistry()))
+            {
+                const auto count = ai->LogVisibleWithoutCollision();
+                LOG_INFO("VISIBLE_WITHOUT_COLLISION count=%u", count);
+            }
+            else
+            {
+                LOG_WARNING("AI モジュールが見つからず、可視メッシュの衝突形状を調べられませんでした");
+            }
+        }
         if (s_bCloudCoverSweepActive)
         {
             auto* engine = NorvesLib::Core::Engine::GEngine;
@@ -5254,6 +5287,14 @@ namespace Game
         m_pGameModeStateMachine = nullptr;
         m_M6ScriptSmokeController.Shutdown();
         LOG_INFO("GameApplicationHandler::OnPreShutdown()");
+
+#if NORVES_BUILD_DEVELOPMENT
+        if (auto* engine = NorvesLib::Core::Engine::GEngine)
+        {
+            engine->GetInputRouter().UnregisterController(&m_CollisionAuditInput);
+        }
+        m_CollisionAuditInput.bRequested = false;
+#endif
 
 #if defined(NORVES_ENABLE_IMGUI)
         if (m_bEngineStatsImGuiViewRegistered)

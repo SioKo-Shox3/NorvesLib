@@ -152,6 +152,11 @@ namespace Game::GameModes
                             AI::EPerceptionSense sense, uint64_t& id)
         {
             auto* actor = SpawnActor(ctx, position, material);
+            if (!actor)
+            {
+                NORVES_LOG_ERROR("AIPerceptionSmoke", "知覚者の生成に失敗しました");
+                return false;
+            }
             auto* perceiver = ctx.WorldRef.CreateComponent<AI::PerceiverComponent>(actor);
             if (!perceiver || !perceiver->IsRegisteredToModule())
             {
@@ -176,6 +181,11 @@ namespace Game::GameModes
                       float scentStrength, bool bProne, uint64_t& id)
         {
             auto* actor = SpawnActor(ctx, position, material);
+            if (!actor)
+            {
+                NORVES_LOG_ERROR("AIPerceptionSmoke", "四足の生成に失敗しました");
+                return false;
+            }
             auto* emitter = ctx.WorldRef.CreateComponent<AI::StimulusEmitterComponent>(actor);
             if (!emitter || !emitter->IsRegisteredToModule())
             {

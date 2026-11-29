@@ -17,7 +17,8 @@ namespace NorvesLib::Core
 
 namespace NorvesLib::Modules::AI::Perception
 {
-    /// 境界球が下限以上で衝突形状のない Entity をログに出し、該当する Entity の総数を返す。
+    /// 下限半径以上の可視メッシュで、描画境界球に自身または子孫の有効な固体形状が重なると確認できない Entity を列挙し、総数を返す。
+    /// 他の Entity の形状や Entity を持たないコライダーとの重なりでは一覧から外さない。
     /// 草や岩など、Entity を持たないインスタンス描画は対象外。
     uint32_t AuditVisibleWithoutCollision(const Core::World& world, const Core::Scene::SceneQuery& query, float minBoundingRadiusMeters);
 }

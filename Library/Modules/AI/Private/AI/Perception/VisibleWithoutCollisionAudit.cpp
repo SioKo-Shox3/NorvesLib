@@ -1,32 +1,121 @@
-﻿#include "AI/Perception/VisibleWithoutCollisionAudit.h"
+﻿// 可視メッシュの描画境界と、その物体が所有する固体コライダーの重なりを調べる。
+#include "AI/Perception/VisibleWithoutCollisionAudit.h"
 
 #if NORVES_ENABLE_DEBUG_OUTPUT
 #include "Component/MeshComponent.h"
+#include "Component/SkinnedMeshComponent.h"
 #include "Container/VariableArray.h"
+#include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
 #include "Object/Entity.h"
 #include "Object/World.h"
 #include "Physics/ColliderComponent.h"
+#include "Rendering/RenderResources.h"
+#include "Rendering/SkinnedLodSelection.h"
 #include "Scene/PhysicsQueryTypes.h"
 #include "Scene/SceneQuery.h"
+#include <algorithm>
 
 namespace NorvesLib::Modules::AI::Perception
 {
-    uint32_t AuditVisibleWithoutCollision(const Core::World& world, const Core::Scene::SceneQuery& query, float minBoundingRadiusMeters)
+    namespace
     {
         using namespace Core::Scene;
+        using Core::Container::VariableArray;
+
+        Core::Rendering::BoundingSphere GetDrawBounds(Core::Component::MeshComponent& mesh,
+                                                      const Core::Rendering::MeshResources* meshes)
+        {
+            mesh.RefreshRenderTransformCache();
+            Core::Rendering::MeshProxy proxy;
+            return mesh.BuildMeshProxy(proxy, nullptr, meshes) ? proxy.WorldBounds : mesh.GetWorldBounds();
+        }
+
+        Core::Rendering::BoundingSphere GetDrawBounds(Core::Component::SkinnedMeshComponent& mesh)
+        {
+            Core::Rendering::SkinnedMeshProxy proxy;
+            Math::AABB worldBox;
+            if (!mesh.BuildSkinnedMeshProxy(proxy) ||
+                !Core::Rendering::ComputeSkinnedWorldBounds(proxy.AnimatedBounds, proxy.WorldTransform, worldBox))
+            {
+                return {};
+            }
+            const auto center = worldBox.Center();
+            return {center.x, center.y, center.z, worldBox.HalfExtents().Length()};
+        }
+
+        void CollectOwnedColliders(const Core::Entity& root, VariableArray<ColliderHandle>& handles)
+        {
+            VariableArray<const Core::Entity*> pending{&root};
+            while (!pending.empty())
+            {
+                const auto* entity = pending.back();
+                pending.pop_back();
+                for (const auto* inner : entity->GetInners())
+                {
+                    if (const auto* child = Core::CastTo<Core::Entity>(inner))
+                    {
+                        pending.push_back(child);
+                    }
+                    else if (const auto* collider = Core::CastTo<Physics::ColliderComponent>(inner))
+                    {
+                        const auto handle = collider->GetColliderHandle();
+                        if (handle.IsValid())
+                        {
+                            handles.push_back(handle);
+                        }
+                    }
+                }
+            }
+        }
+
+        enum class SolidOverlap { Found, Missing, QueryFailed, HitLimit };
+
+        SolidOverlap CheckSolidOverlap(const SceneQuery& query, const Core::Rendering::BoundingSphere& bounds,
+                                       const VariableArray<ColliderHandle>& handles, VariableArray<PhysicsQueryHit>& hits)
+        {
+            if (handles.empty())
+            {
+                return SolidOverlap::Missing;
+            }
+
+            PhysicsQueryDesc desc{};
+            desc.Kind = EPhysicsQueryKind::OverlapSphere;
+            desc.Sphere = {{bounds.CenterX, bounds.CenterY, bounds.CenterZ}, bounds.Radius};
+            desc.Filter.TriggerPolicy = EPhysicsQueryTriggerPolicy::Exclude;
+            desc.Filter.bExcludeHeightFields = true;
+            desc.MaxHits = 256;
+            const auto result = query.ExecuteQuery(desc, hits);
+            if (result == EPhysicsSceneQueryResult::NoHit)
+            {
+                return SolidOverlap::Missing;
+            }
+            if (result != EPhysicsSceneQueryResult::Success)
+            {
+                return SolidOverlap::QueryFailed;
+            }
+            for (const auto& hit : hits)
+            {
+                if (std::find(handles.begin(), handles.end(), hit.Collider) != handles.end())
+                {
+                    return SolidOverlap::Found;
+                }
+            }
+            return hits.size() >= desc.MaxHits ? SolidOverlap::HitLimit : SolidOverlap::Missing;
+        }
+    }
+
+    uint32_t AuditVisibleWithoutCollision(const Core::World& world, const Core::Scene::SceneQuery& query, float minBoundingRadiusMeters)
+    {
         constexpr uint32_t maxDetailLines = 64;
         uint32_t meshCount = 0;
         uint32_t entityCount = 0;
-        bool bQueried = false;
-        bool bQueryFailed = false;
-
-        PhysicsQueryDesc desc{};
-        desc.Kind = EPhysicsQueryKind::OverlapSphere;
-        desc.Filter.TriggerPolicy = EPhysicsQueryTriggerPolicy::Exclude;
-        desc.Filter.bExcludeHeightFields = true;
-        desc.MaxHits = 1;
-        Core::Container::VariableArray<PhysicsQueryHit> hits;
+        uint32_t unconfirmedCount = 0;
+        auto* engine = Core::Engine::GEngine;
+        const auto* meshes = engine && &engine->GetWorld() == &world
+            ? &engine->GetRenderResources().Meshes() : nullptr;
+        VariableArray<ColliderHandle> handles;
+        VariableArray<PhysicsQueryHit> hits;
         auto pending = world.GetRootEntities();
         while (!pending.empty())
         {
@@ -35,56 +124,68 @@ namespace NorvesLib::Modules::AI::Perception
             const auto children = entity->GetChildEntities();
             pending.insert(pending.end(), children.begin(), children.end());
 
-            const bool bHasCollider = entity->GetComponent<Physics::ColliderComponent>() != nullptr;
+            handles.clear();
+            bool bCollected = false;
             bool bListed = false;
-            for (const auto* component : entity->GetComponents())
+            for (auto* component : entity->GetComponents())
             {
-                const auto* mesh = Core::CastTo<Core::Component::MeshComponent>(component);
-                if (!mesh)
+                Core::Rendering::BoundingSphere bounds;
+                if (auto* mesh = Core::CastTo<Core::Component::MeshComponent>(component))
+                {
+                    ++meshCount;
+                    if (bListed || !mesh->IsVisible())
+                    {
+                        continue;
+                    }
+                    bounds = GetDrawBounds(*mesh, meshes);
+                }
+                else if (auto* skinned = Core::CastTo<Core::Component::SkinnedMeshComponent>(component))
+                {
+                    ++meshCount;
+                    if (bListed || !skinned->IsVisible())
+                    {
+                        continue;
+                    }
+                    bounds = GetDrawBounds(*skinned);
+                }
+                else
                 {
                     continue;
                 }
-                ++meshCount;
-                if (bHasCollider || bListed || !mesh->IsVisible())
-                {
-                    continue;
-                }
-                const auto& bounds = mesh->GetWorldBounds();
                 if (!bounds.IsValid() || !(bounds.Radius >= minBoundingRadiusMeters))
                 {
                     continue;
                 }
-
-                desc.Sphere = {{bounds.CenterX, bounds.CenterY, bounds.CenterZ}, bounds.Radius * 0.5f};
-                bQueried = true;
-                const auto result = query.ExecuteQuery(desc, hits);
-                if (result == EPhysicsSceneQueryResult::Success && !hits.empty())
+                if (!bCollected)
+                {
+                    CollectOwnedColliders(*entity, handles);
+                    bCollected = true;
+                }
+                const auto overlap = CheckSolidOverlap(query, bounds, handles, hits);
+                if (overlap == SolidOverlap::Found)
                 {
                     continue;
                 }
-                if (result != EPhysicsSceneQueryResult::Success && result != EPhysicsSceneQueryResult::NoHit)
-                {
-                    bQueryFailed = true;
-                }
 
+                const char* status = "自分の固体形状との重なりなし";
+                if (overlap != SolidOverlap::Missing)
+                {
+                    ++unconfirmedCount;
+                    status = overlap == SolidOverlap::QueryFailed ? "物理を照会できず未確認" : "当たりが多く未確認";
+                }
                 bListed = true;
                 ++entityCount;
                 if (entityCount <= maxDetailLines)
                 {
-                    NORVES_LOG_WARNING("AI", "視線を遮る衝突形状が見つかりません。ObjectId=%llu 中心=(%.2f, %.2f, %.2f) 半径=%.2f m",
-                                       entity->GetObjectId(), bounds.CenterX, bounds.CenterY, bounds.CenterZ, bounds.Radius);
+                    NORVES_LOG_WARNING("AI", "可視メッシュ：%s。ObjectId=%llu 中心=(%.2f, %.2f, %.2f) 半径=%.2f m",
+                                       status, entity->GetObjectId(), bounds.CenterX, bounds.CenterY, bounds.CenterZ, bounds.Radius);
                 }
             }
         }
 
-        const char* queryStatus = bQueried ? "照会済み" : "対象なし";
-        if (bQueryFailed)
-        {
-            queryStatus = "物理を照会できず、該当箇所で Entity の無いコライダーは確かめていません";
-        }
         const uint32_t omitted = entityCount > maxDetailLines ? entityCount - maxDetailLines : 0;
-        NORVES_LOG_INFO("AI", "視線を遮る衝突形状の確認：調べたメッシュ=%u 件、一覧=%u 件（詳細省略=%u 件）、下限半径=%.2f m、物理照会=%s",
-                        meshCount, entityCount, omitted, minBoundingRadiusMeters, queryStatus);
+        NORVES_LOG_INFO("AI", "視線を遮る衝突形状の確認：調べたメッシュ=%u 件、一覧=%u 件、未確認=%u 件、詳細省略=%u 件、下限半径=%.2f m",
+                        meshCount, entityCount, unconfirmedCount, omitted, minBoundingRadiusMeters);
         return entityCount;
     }
 }
