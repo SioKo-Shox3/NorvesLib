@@ -36,6 +36,7 @@
 #endif
 #include "Gameplay/Camera/FollowCameraComponent.h"
 #include "Gameplay/Locomotion/QuadrupedLocomotionComponent.h"
+#include "Gameplay/Scent/ScentGameplay.h"
 #include "Gameplay/Physics/GamePhysicsLayers.h"
 #include "Input/GameHapticsSettings.h"
 #include "Input/GameInputActions.h"
@@ -86,6 +87,8 @@
 #include "Audio/AudioGameModeOwner.h"
 #include "Audio/IAudioModule.h"
 #endif
+#include "Cinematic/CameraDirector.h"
+#include "Cinematic/ICinematicModule.h"
 
 // モジュールシステム第2段 B-i: --imgui ゲートで ImGui モジュールを登録する。
 // 別 static lib(NorvesModule_ImGui)の自由関数を明示参照し、Core 在駐の ModuleRegistry
@@ -3920,6 +3923,16 @@ namespace Game
         }
 #endif
 
+        if (NorvesLib::Modules::Cinematic::RegisterCinematicModule(
+                NorvesLib::Core::Module::GetModuleRegistry()) == nullptr)
+        {
+            LOG_WARNING("CINEMATIC_MODULE register=failed");
+        }
+        else
+        {
+            LOG_INFO("CINEMATIC_MODULE register=ok");
+        }
+
         // 第2段 B-i: --imgui 不変条件ゲート。値を取らない bare フラグの厳密一致を走査し、
         // NORVES_ENABLE_IMGUI ビルドで指定された場合のみ ImGui モジュールを登録する。
         // フラグ無し or OFF ビルドでは一切登録せず、overlay seam は完全 no-op を保つ。
@@ -4467,6 +4480,7 @@ namespace Game
             // Game の Component の毎フレームの処理を World の順序付きの系へ登録する（シーンが作る前に済ませる）
             Game::Gameplay::FollowCameraComponent::RegisterTick(engine->GetWorld());
             Game::Gameplay::QuadrupedLocomotionComponent::RegisterTick(engine->GetWorld());
+            Game::Gameplay::Scent::RegisterScentTicks(engine->GetWorld());
 
             NorvesLib::Core::Container::String hapticsError;
             if (!Game::Input::InitializeGameHaptics(engine->GetHapticsService(), hapticsError))
@@ -5308,6 +5322,12 @@ namespace Game
     void GameApplicationHandler::OnUpdate(float deltaTime)
     {
         m_CameraLateUpdateSlot->Reset();
+        // ゲームの更新前に主カメラを控え、外部からの書き込みを検知する。
+        if (auto* engine = NorvesLib::Core::Engine::GEngine)
+        {
+            if (auto* cinematic = NorvesLib::Modules::Cinematic::FindCinematicModule(NorvesLib::Core::Module::GetModuleRegistry()))
+                cinematic->GetCameraDirector().BeginFrame(engine->GetRenderWorld());
+        }
         UpdateAudioSmoke();
         // シーンの更新（カメラ・入力・ライト）はGameMode（Rendering3DTest）へ移動した。
         // ApplicationHandlerはアプリ全体の責務（boot/コマンドライン/テクスチャ設定/
@@ -5432,6 +5452,16 @@ namespace Game
     void GameApplicationHandler::OnLateUpdate(float deltaTime)
     {
         m_CameraLateUpdateSlot->Dispatch(deltaTime);
+
+        // 後段のカメラが提出したゲームカメラと演出のショットから、最終カメラをここで一度だけ確定する。
+        auto* engine = NorvesLib::Core::Engine::GEngine;
+        if (!engine) return;
+        if (auto* cinematic = NorvesLib::Modules::Cinematic::FindCinematicModule(NorvesLib::Core::Module::GetModuleRegistry()))
+        {
+            auto& director = cinematic->GetCameraDirector();
+            director.SetFocusContext({&engine->GetWorld(), &engine->GetSceneQuery()});
+            director.Commit(engine->GetTimeSystem().GetFrameTimes().Unscaled, engine->GetRenderWorld());
+        }
     }
 
     void GameApplicationHandler::OnPreRender()

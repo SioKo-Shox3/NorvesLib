@@ -4,6 +4,8 @@
 #include "Component/MeshComponent.h"
 #include "DogMovementSmokeGeometry.h"
 #include "DogMovementSmokeMode.h"
+#include "Cinematic/CameraDirector.h"
+#include "Cinematic/ICinematicModule.h"
 #include "Engine/Engine.h"
 #include "FileStream/FileStream.h"
 #include "Game/Input/GameInputActions.h"
@@ -11,7 +13,9 @@
 #include "GameMode/GameModeScope.h"
 #include "Gameplay/Camera/FollowCameraComponent.h"
 #include "Gameplay/Locomotion/QuadrupedLocomotionComponent.h"
+#include "Gameplay/Scent/ScentSniffComponent.h"
 #include "Logging/LogMacros.h"
+#include "Module/ModuleRegistry.h"
 #include "Math/QuaternionUtils.h"
 #include "Physics/ColliderComponent.h"
 #include "Physics/RigidBodyComponent.h"
@@ -64,8 +68,12 @@ namespace Game::GameModes
         if (auto slot = data.LateSlot.lock())
             slot->Reset();
         if (auto* owner = ctx.WorldRef.FindEntityByObjectId(data.CharacterId))
+        {
             if (auto* driver = owner->GetComponent<Gameplay::QuadrupedLocomotionComponent>())
                 driver->BindInput(nullptr);
+            if (auto* sniff = owner->GetComponent<Gameplay::Scent::ScentSniffComponent>())
+                sniff->BindInput(nullptr);
+        }
         if (auto* owner = ctx.WorldRef.FindEntityByObjectId(data.CameraOwnerId))
             if (auto* camera = owner->GetComponent<Gameplay::FollowCameraComponent>())
             {
@@ -236,6 +244,7 @@ namespace Game::GameModes
         auto* body = ctx.WorldRef.CreateComponent<P::RigidBodyComponent>(physical);
         auto* character = ctx.WorldRef.CreateComponent<P::CharacterBodyComponent>(physical);
         auto* driver = ctx.WorldRef.CreateComponent<Gameplay::QuadrupedLocomotionComponent>(physical);
+        auto* sniff = ctx.WorldRef.CreateComponent<Gameplay::Scent::ScentSniffComponent>(physical);
         auto* follow = ctx.WorldRef.CreateComponent<Gameplay::FollowCameraComponent>(cameraOwner);
         auto* camera = ctx.WorldRef.CreateComponent<Component::CameraComponent>(cameraOwner);
         auto* light = ctx.WorldRef.CreateComponent<Component::DirectionalLightComponent>(lightOwner);
@@ -319,6 +328,11 @@ namespace Game::GameModes
             data.PlatformId = platform->GetObjectId();
         }
         driver->BindInput(&mapper);
+        if (sniff)
+        {
+            sniff->BindInput(&mapper);
+            sniff->SetNoseSource(pose);
+        }
         follow->BindInput(&mapper);
         follow->BindSceneQuery(&ctx.EngineRef.GetSceneQuery());
         follow->SetTargetOffset({0, .5f, 0});
@@ -362,7 +376,10 @@ namespace Game::GameModes
             CameraProxy proxy;
             if (!state || !state->BuildSnapshot(*world, proxy))
                 return;
-            render->SetMainCamera(proxy);
+            if (auto* cinematic = NorvesLib::Modules::Cinematic::FindCinematicModule(NorvesLib::Core::Module::GetModuleRegistry()))
+                cinematic->GetCameraDirector().SubmitGameCamera(proxy);
+            else
+                render->SetMainCamera(proxy);
             auto* characterOwner = world->FindEntityByObjectId(state->CharacterId);
             auto* cameraOwner = world->FindEntityByObjectId(state->OwnerId);
             auto* body = characterOwner ? characterOwner->GetComponent<P::CharacterBodyComponent>() : nullptr;
@@ -405,7 +422,10 @@ namespace Game::GameModes
         CameraProxy initial;
         if (!camera->BuildCameraProxy(initial))
             return GameModeEnterResult::Failed;
-        ctx.EngineRef.GetRenderWorld().SetMainCamera(initial);
+        if (auto* cinematic = NorvesLib::Modules::Cinematic::FindCinematicModule(NorvesLib::Core::Module::GetModuleRegistry()))
+            cinematic->GetCameraDirector().SubmitGameCameraImmediate(initial, ctx.EngineRef.GetRenderWorld());
+        else
+            ctx.EngineRef.GetRenderWorld().SetMainCamera(initial);
         if (data.bAutopilot)
         {
             data.Runner = Container::MakeUnique<DogMovementAutopilotRunner>();

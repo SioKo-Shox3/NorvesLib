@@ -273,9 +273,20 @@ namespace NorvesLib::Core::Rendering
                                         : static_cast<float>(viewportPlan.RenderHeight);
             outData.CustomData[2] = proxy.ShaderParams.z;
             outData.CustomData[3] = proxy.ShaderParams.w;
+            // Standard の board2d.frag は fragLocalUV を読まないため、従来の -1 を保つ。
             for (float &value : outData.ShadingParams)
             {
                 value = -1.0f;
+            }
+
+            // 円弧と円マスクにだけ、board2d.vert が fragLocalUV の補間に使う元の板の UV 範囲（起点 x, y、幅、高さ）を渡す。
+            const BoardShaderKind shaderKind = NormalizeBoardShaderKind(proxy.ShaderKind);
+            if (shaderKind == BoardShaderKind::RadialFill || shaderKind == BoardShaderKind::CircleMask)
+            {
+                outData.ShadingParams[0] = proxy.LocalUVRect.x;
+                outData.ShadingParams[1] = proxy.LocalUVRect.y;
+                outData.ShadingParams[2] = proxy.LocalUVRect.z;
+                outData.ShadingParams[3] = proxy.LocalUVRect.w;
             }
         }
 
