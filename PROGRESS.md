@@ -13212,3 +13212,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: どのシーンでも開発ビルドで F9 を押し、ログの `VISIBLE_WITHOUT_COLLISION count=` と一覧（形を持たない大きな描画物）を見る。`Game.exe --ai-perception-smoke` の `AI_SMOKE mode=perception result=pass|fail` の行は前の反復と同じ見どころ。腰の高さの箱の陰に立つ対象は、上の可視点が見えていれば気づかれる。
 - Next: ランナーの評価者の反証（新しい Public API の危険地帯）。`--ai-perception-smoke` の起動の確かめは G13-GR22-AI-SMOKE-CHECK。
 - Notes: 上の反復 4 の Notes の「ヒントは知覚者の予算の外で評価する」は、この反復で予算の内へ移したので古い。ヒントの公開は更新の完了ごと（最大 10 Hz）になり、貸し先を変えた直後の 1 更新は公開しない。コライダー由来の源（ObjectId 0）は乱数の種の値が変わる（知覚者とヒントで同じ種になることは保つ）。予算・周期・`PairsPerTurn`・`minSmellStrength` はすべて仮で未計測。
+- U19 視覚の草の標本数の見積もりを草場の積分と同じ単精度の計算にし、1 組の上限を実際の数の上界にする: 着地(直し 0 回)

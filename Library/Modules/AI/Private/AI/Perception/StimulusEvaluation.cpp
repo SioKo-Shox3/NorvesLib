@@ -8,6 +8,7 @@ namespace NorvesLib::Modules::AI::Perception
 {
     namespace
     {
+        constexpr uint32_t kMaxGrassPathSamples = 1u << 20;
         constexpr uint32_t kMaxGrassSamples = std::numeric_limits<uint32_t>::max();
 
         bool IsPositiveFinite(float value)
@@ -18,6 +19,28 @@ namespace NorvesLib::Modules::AI::Perception
         bool IsFinitePoint(const Math::Vector3& point)
         {
             return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z);
+        }
+
+        // GrassField.cpp の QueryOpticalDepth と同じ式。変えたら両方直す。
+        uint32_t CountGrassPathSamples(const Math::Vector3& a, const Math::Vector3& b, float stepMeters)
+        {
+            if (!IsFinitePoint(a) || !IsFinitePoint(b))
+            {
+                return 0u;
+            }
+            const Math::Vector3 delta = b - a;
+            const float length = std::sqrt(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z);
+            if (!std::isfinite(length) || length == 0.0f)
+            {
+                return 0u;
+            }
+            if (!std::isfinite(stepMeters) || stepMeters <= 0.0f)
+            {
+                stepMeters = 0.5f;
+            }
+            const double stepCount = std::ceil(static_cast<double>(length) / static_cast<double>(stepMeters));
+            const uint32_t limitedCount = static_cast<uint32_t>(std::min(stepCount, static_cast<double>(kMaxGrassPathSamples)));
+            return std::max(1u, limitedCount);
         }
 
         // SmellModel.cpp の IsValidTuning と同じ範囲で探索半径を求める。
@@ -42,14 +65,14 @@ namespace NorvesLib::Modules::AI::Perception
             {
                 return {};
             }
-            if (distance == 0.0 || !IsPositiveFinite(tuning.GrassStepMeters) || !std::isfinite(tuning.FieldOfViewDegrees) ||
+            if (distance == 0.0 || !std::isfinite(tuning.GrassStepMeters) || !std::isfinite(tuning.FieldOfViewDegrees) ||
                 !std::isfinite(tuning.FieldOfViewEdgeDegrees) || !std::isfinite(tuning.FadeStartMeters) ||
-                !std::isfinite(tuning.GrassOpacityScale) || !std::isfinite(tuning.TerrainClearanceMeters))
+                !std::isfinite(tuning.TerrainClearanceMeters) || tuning.FieldOfViewEdgeDegrees <= 0.0f ||
+                tuning.FadeStartMeters >= tuning.MaxDistanceMeters)
             {
                 return {2u, 0u};
             }
-            const double count = std::ceil(distance / tuning.GrassStepMeters);
-            return {2u, static_cast<uint32_t>(std::min(count, static_cast<double>(kMaxGrassSamples)))};
+            return {2u, CountGrassPathSamples(eye, point, tuning.GrassStepMeters)};
         }
 
         float ClampStrength(double value)
@@ -126,10 +149,15 @@ namespace NorvesLib::Modules::AI::Perception
     {
         constexpr uint32_t pointCount = 3u;
         uint32_t grassSamples = 0u;
-        if (IsPositiveFinite(vision.MaxDistanceMeters) && IsPositiveFinite(vision.GrassStepMeters))
+        if (IsPositiveFinite(vision.MaxDistanceMeters) && std::isfinite(vision.GrassStepMeters))
         {
-            const double perPoint = std::ceil(static_cast<double>(vision.MaxDistanceMeters) / vision.GrassStepMeters);
-            grassSamples = static_cast<uint32_t>(std::min(pointCount * perPoint, static_cast<double>(kMaxGrassSamples)));
+            const double maxDistance = vision.MaxDistanceMeters;
+            const double stepMeters = vision.GrassStepMeters > 0.0f ? vision.GrassStepMeters : 0.5f;
+            // 3 成分の二乗が非正規化数に丸まる絶対誤差を、二乗和に最小刻みの 3 倍を足して覆う。
+            // 差・二乗和・平方根の相対誤差を 2^-20 の余裕で覆い、草場と同じ刻みで切り上げて上限を適用する。
+            const double maxLength = std::sqrt(maxDistance * maxDistance + 3.0 * std::numeric_limits<float>::denorm_min()) * (1.0 + 0x1p-20);
+            const double perPoint = std::ceil(maxLength / stepMeters);
+            grassSamples = pointCount * static_cast<uint32_t>(std::min(perPoint, static_cast<double>(kMaxGrassPathSamples)));
         }
         return {std::max(2u * pointCount, kMaxHearingPairCost.Rays), std::max(grassSamples, kMaxHearingPairCost.GrassSamples)};
     }
