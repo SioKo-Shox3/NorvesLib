@@ -96,7 +96,8 @@ NVNAV は、地形から焼いた動物のナビゲーション格子をタイ�
   },
   "grass": { "path": "meadow.nvgfld", "species_table": "species.json" },
   "statics": [
-    { "path": "placement/rocks.colliders.json", "scatter_sources": { "meadow": "scatter/meadow.nvsct" } },
+    { "path": "placement/rocks.colliders.json", "cell_bounds_xz": [0, 0, 64, 64],
+      "scatter_sources": { "meadow": "scatter/meadow.nvsct" } },
     { "path": "placement/statics.json" }
   ],
   "bounds_xz": [0, 0, 64, 64]
@@ -111,7 +112,9 @@ NVNAV は、地形から焼いた動物のナビゲーション格子をタイ�
 
 `statics` には、単独の参照（例 `{"path": "placement/statics.json"}`）か、上の例のように参照の配列を指定する。各参照の足跡は指定順に加わる。地形に重ねる足跡は、物理が登録するワールドの衝突形状（`BuildColliderWorldShape`）を XZ 平面に投影して覆う矩形である。
 
-**G12 の配置ファイル**は物理に渡す detached の配置をそのまま使える。`placement/rocks.colliders.json` の例では箱を置き、散布 `meadow` の種 `rock` の各個体には球を使う。`scatter_sources` は参照ごとの対応表で、配置が使う散布名を NVSCT または散布 spec JSON の相対パスに結び付ける。この例の `scatter/meadow.nvsct` はナビ spec のディレクトリから読む。配置に散布がなければ対応表を省略できる。
+**G12 の配置ファイル**は物理に渡す detached の配置をそのまま使える。G12 の配置への参照には `cell_bounds_xz` が必須で、省略すると cook はエラーを返す。その配置を中身に持つセルの manifest の `bounds.min` と `bounds.max` から、水平の範囲を `[minX, minZ, maxX, maxZ]` の順に指定する。ナビの一覧への参照には指定できない。
+
+`placement/rocks.colliders.json` の例では箱を置き、散布 `meadow` の種 `rock` には球を使う。散布の上書きでは、物理の `StaticColliderPayloadHandler` と同じく範囲に触れないチャンクを除き、X と Z の両方が半開区間 `[min, max)` に入る個体にだけ球またはカプセルを付ける。`colliders` に直接書いた形状はセルの範囲で絞らない。`scatter_sources` は参照ごとの対応表で、配置が使う散布名を NVSCT または散布 spec JSON の相対パスに結び付ける。この例の `scatter/meadow.nvsct` はナビ spec のディレクトリから読む。配置に散布がなければ対応表を省略できる。
 
 ```json
 {
@@ -125,7 +128,9 @@ NVNAV は、地形から焼いた動物のナビゲーション格子をタイ�
 }
 ```
 
-**ナビの静的な物の一覧**は `version: 0` で指定する。`placement/statics.json` の例を以下に示す。Entity 付きのコライダーの形状はゲームコードが設定し、シーンに保存されない。作者は所有者の Entity の世界変換を `position`・`rotation`・`scale` に、ColliderComponent の局所姿勢を `local_position`・`local_rotation` に書く。局所位置と局所回転は省略でき、既定は原点と単位回転、局所拡大は常に 1。detached の位置・回転・拡大は `StaticColliderDesc::WorldTransform` に対応し、局所姿勢のキーは指定できない。回転は四元数 `[x,y,z,w]` で、世界回転の既定は `[0,0,0,1]`、拡大の既定は `[1,1,1]`。一覧内の `scatter[].path` はこの一覧からの相対パスで、NVSCT または散布 spec に記録された衝突形状を使う。
+**ナビの静的な物の一覧**は `version: 0` で指定する。`placement/statics.json` の例を以下に示す。Entity 付きのコライダーの形・寸法・局所姿勢はゲームコードが設定する。`ColliderComponent` のプロパティは `SurfaceName` だけで、形・寸法・局所姿勢はシーンに保存されない。cook はこの一覧の値を使い、Entity 付きも detached も物理と同じ `Physics::BuildColliderWorldShape` でワールドの衝突形状に変換してから足跡を作る。ゲームコードで形・寸法・局所姿勢を変えたら、この一覧も更新する。
+
+作者は所有者の Entity の世界変換を `position`・`rotation`・`scale` に、ColliderComponent の局所姿勢を `local_position`・`local_rotation` に書く。局所位置と局所回転は省略でき、既定は原点と単位回転、局所拡大は常に 1。detached の位置・回転・拡大は `StaticColliderDesc::WorldTransform` に対応し、局所姿勢のキーは指定できない。回転は四元数 `[x,y,z,w]` で、世界回転の既定は `[0,0,0,1]`、拡大の既定は `[1,1,1]`。一覧内の `scatter[].path` はこの一覧からの相対パスで、NVSCT または散布 spec に記録された衝突形状を使う。
 
 ```json
 {

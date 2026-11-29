@@ -467,11 +467,35 @@ namespace NorvesLib::Tools::AssetCook
             return std::move(parsed.Scatter);
         }
 
-        void AppendPlacementScatter(JsonValue value, const ScatterSources& sources,
+        Core::Streaming::StreamingBounds ReadCellBounds(JsonValue bounds)
+        {
+            if (!bounds.IsArray() || bounds.GetArraySize() != 4)
+            {
+                throw InputError("G12 の配置を参照するときは、cell_bounds_xz にその配置を中身に持つセルの水平の範囲 [minX, minZ, maxX, maxZ] を指定してください");
+            }
+            const auto readAxis = [&](size_t axis, float& min, float& max)
+            {
+                const auto low = bounds.GetArrayElement(axis);
+                const auto high = bounds.GetArrayElement(axis + 2);
+                min = ReadFloat(low, "cell_bounds_xz");
+                max = ReadFloat(high, "cell_bounds_xz");
+                if (low.AsNumber() >= high.AsNumber() || min >= max)
+                {
+                    throw InputError("cell_bounds_xz の各軸は最小値が最大値より小さく、単精度でもその大小関係を保つ必要があります");
+                }
+            };
+            Core::Streaming::StreamingBounds result{{0, 0, 0}, {0, 0, 0}};
+            readAxis(0, result.Min.x, result.Max.x);
+            readAxis(1, result.Min.z, result.Max.z);
+            return result;
+        }
+
+        void AppendPlacementScatter(JsonValue value, const ScatterSources& sources, const Core::Streaming::StreamingBounds& cellBounds,
                                     VariableArray<AI::NavObstacleFootprint>& footprints, uint64_t& sourceHash)
         {
             const auto name = Text(value, "name");
             AI::NavScatterColliderOverride entry;
+            entry.CellBounds = cellBounds;
             entry.Species = Text(value, "species");
             entry.Shape = ReadShape(value);
             if (entry.Shape == AI::ENavStaticShape::Box)
@@ -502,7 +526,7 @@ namespace NorvesLib::Tools::AssetCook
         void LoadStatics(const Path& dir, JsonValue reference, VariableArray<AI::NavObstacleFootprint>& footprints,
                          uint64_t& sourceHash)
         {
-            CheckKeys(reference, {"path", "scatter_sources"});
+            CheckKeys(reference, {"path", "scatter_sources", "cell_bounds_xz"});
             const auto sources = ReadScatterSources(dir, reference.FindMember("scatter_sources"));
             const auto path = dir / RelativePath(Text(reference, "path"));
             const auto bytes = ReadBytes(path);
@@ -511,15 +535,21 @@ namespace NorvesLib::Tools::AssetCook
             const auto root = doc.GetRoot();
             const auto format = root.FindMember("format");
             const bool bPlacement = format.IsValid();
+            Core::Streaming::StreamingBounds cellBounds;
             if (bPlacement)
             {
                 if (!format.IsString() || format.AsString() != "norves.static-colliders.v1")
                 {
                     throw InputError("配置の format は norves.static-colliders.v1 を指定してください");
                 }
+                cellBounds = ReadCellBounds(reference.FindMember("cell_bounds_xz"));
             }
             else
             {
+                if (reference.HasMember("cell_bounds_xz"))
+                {
+                    throw InputError("cell_bounds_xz は G12 の配置の参照にだけ指定できます");
+                }
                 CheckKeys(root, {"version", "colliders", "scatter"});
                 CheckVersion(root);
             }
@@ -542,7 +572,7 @@ namespace NorvesLib::Tools::AssetCook
                 const auto ref = scatter.GetArrayElement(i);
                 if (bPlacement)
                 {
-                    AppendPlacementScatter(ref, sources, footprints, sourceHash);
+                    AppendPlacementScatter(ref, sources, cellBounds, footprints, sourceHash);
                 }
                 else
                 {

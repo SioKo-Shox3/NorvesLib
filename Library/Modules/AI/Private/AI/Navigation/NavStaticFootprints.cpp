@@ -135,7 +135,10 @@ namespace NorvesLib::Modules::AI
                                             VariableArray<NavObstacleFootprint>& out, uint32_t& outAppended)
     {
         outAppended = 0;
-        if ((entry.Shape != ENavStaticShape::Sphere && entry.Shape != ENavStaticShape::Capsule) ||
+        const auto& bounds = entry.CellBounds;
+        if (!std::isfinite(bounds.Min.x) || !std::isfinite(bounds.Max.x) || bounds.Min.x >= bounds.Max.x ||
+            !std::isfinite(bounds.Min.z) || !std::isfinite(bounds.Max.z) || bounds.Min.z >= bounds.Max.z ||
+            (entry.Shape != ENavStaticShape::Sphere && entry.Shape != ENavStaticShape::Capsule) ||
             !std::isfinite(entry.Radius) || entry.Radius <= 0.0f || !std::isfinite(entry.CenterHeight) ||
             (entry.Shape == ENavStaticShape::Capsule && (!std::isfinite(entry.HalfHeight) || entry.HalfHeight <= 0.0f)))
         {
@@ -152,9 +155,15 @@ namespace NorvesLib::Modules::AI
         }
 
         const size_t initialSize = out.size();
-        // 物理はセルの境界で個体を絞るが、ナビの焼き込みでは全チャンクを使う。
+        // 物理と同じく、セルに重なるチャンクを選んでから、個体の中心を水平範囲で絞る。
         for (uint32_t chunkIndex = 0; chunkIndex < scatter.Chunks.size(); ++chunkIndex)
         {
+            const auto& chunk = scatter.Chunks[chunkIndex];
+            if (chunk.AabbMax[0] < bounds.Min.x || chunk.AabbMin[0] >= bounds.Max.x ||
+                chunk.AabbMax[2] < bounds.Min.z || chunk.AabbMin[2] >= bounds.Max.z)
+            {
+                continue;
+            }
             const auto bytes = scatter.GetInstances(chunkIndex, speciesIndex);
             constexpr size_t recordSize = sizeof(Core::Asset::InstanceRecord16);
             const size_t rangeIndex = size_t(chunkIndex) * scatter.Species.size() + speciesIndex;
@@ -174,13 +183,18 @@ namespace NorvesLib::Modules::AI
                     out.resize(initialSize);
                     return false;
                 }
+                const float x = static_cast<float>(value.PositionX);
+                const float z = static_cast<float>(value.PositionZ);
+                if (!Core::Streaming::ContainsHorizontalPoint(bounds, x, z))
+                {
+                    continue;
+                }
                 NavStaticCollider collider;
                 collider.Shape = entry.Shape;
                 collider.Radius = entry.Radius * value.Scale;
                 collider.CapsuleHalfHeight = entry.HalfHeight * value.Scale;
-                collider.WorldTransform.position = Vector3(static_cast<float>(value.PositionX),
-                    static_cast<float>(value.PositionY + double(entry.CenterHeight) * value.Scale),
-                    static_cast<float>(value.PositionZ));
+                collider.WorldTransform.position = Vector3(x,
+                    static_cast<float>(value.PositionY + double(entry.CenterHeight) * value.Scale), z);
                 if (!AppendNavColliderFootprint(collider, out))
                 {
                     out.resize(initialSize);

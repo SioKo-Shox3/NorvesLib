@@ -5,6 +5,7 @@
 #include "Container/String.h"
 #include "Container/VariableArray.h"
 #include "Math/Transform.h"
+#include "Streaming/StreamingTypes.h"
 
 #include <cstdint>
 
@@ -43,6 +44,8 @@ namespace NorvesLib::Modules::AI
         float Radius = 1.0f;
         float HalfHeight = 1.0f;   // カプセルの線分の半長。
         float CenterHeight = 0.0f; // 個体の位置から中心までの高さ。個体の拡大を掛ける。
+        /// その配置を中身に持つセルの範囲。X と Z の半開区間 [Min, Max) で個体を選び、Y は使わない。
+        Core::Streaming::StreamingBounds CellBounds;
     };
 
     /// コライダーの投影を覆う回転箱を一つ追加する。形状や寸法が不正なら出力を保持する。
@@ -53,8 +56,9 @@ namespace NorvesLib::Modules::AI
     uint32_t AppendNavScatterFootprints(const Core::Asset::CookedScatterData& scatter,
                                         Core::Container::VariableArray<NavObstacleFootprint>& out);
 
-    /// 指定した種の全個体に配置の上書きを適用し、追加数を outAppended に返す。
-    /// 種の欠落・復号失敗・不正な形状では false を返し、足跡を保持して追加数を 0 にする。
+    /// 指定した種のうち CellBounds に入る個体だけに配置の上書きを適用し、追加数を outAppended に返す。
+    /// 種の欠落・復号失敗・不正な形状、または X・Z のいずれかの境界が非有限か Min >= Max の場合は、
+    /// false を返し、足跡を保持して追加数を 0 にする。
     bool AppendNavScatterOverrideFootprints(const Core::Asset::CookedScatterData& scatter,
                                             const NavScatterColliderOverride& entry,
                                             Core::Container::VariableArray<NavObstacleFootprint>& out, uint32_t& outAppended);
