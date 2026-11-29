@@ -14012,3 +14012,38 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` を生成（`.harness/runs/20261130-055220/G15-GR121-GLYPHS-PROMPT-verify-build-iter2.txt`）。編集した 2 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、CRLF と BOM を保っている。verify の ctest の行は試験を回さない決まりにより回していない。
 - Notes(G15-GR121-GLYPHS-PROMPT・反復 2): 持ち主を付け替えて ObjectId が振り直された場合も、ObjectId で引けなければ ComponentId で木から引き直す。木をたどるのは行ができる前か ID が振られる前だけで、更新は装置の切り替えと割当の変更のときだけ。
 - Next: G15-GR121-INLINE-PROMPT（文中の `{icon:Action}` と HUD の操作のプロンプト）。
+
+- U1 帯の描画データの値型とパスの公開ヘッダを置く: 着地(直し 1 回)
+- U2 帯のパスとシェーダーを実装する: 着地(直し 0 回)
+- U3 AI モジュールが嗅いでいる間だけ帯のデータを詰めて渡す: 着地(直し 0 回)
+- U7 撮影の比較のスクリプトと受け入れの文書を足す: 着地(直し 0 回)
+- U4 犬の嗅ぐ操作から表示の要求を出す: 着地(直し 0 回)
+- Notes(G13-GR23-SCENT-PASS): 帯のシェーダーは空の画素を `Common/DepthConvention.glsl` の `IsBackgroundDepth` で判定する（既定は逆 Z でクリア 0 のため、要件の「深度 0.999999 以上」は使わない）。世界の位置はカメラ相対の逆ビュー射影で戻し、線分も CPU でカメラ相対にして渡す（遠い座標での精度のため）。`PostTonemap` の段の色は既存の `ToneMappedColor` の名前で読み書きでき、RenderExtension の helpers は足していない。
+- U5 嗅覚のスモークの場面 --ai-scent-smoke を作る: 着地(直し 0 回)
+- U6 スモークに撮影とフォグの濃さの口を足し、仕上げのビルドを通す: 着地(直し 0 回)
+## G13-GR23-SCENT-PASS 完了（2026-11-30、run 20261130-005209・反復 2）
+- Done: (1) Core に `ScentTrailRenderData`（64 線分・強度・フェード・幅・ΔL 0.10・低彩度の色・高さの窓 −0.3／+1.5 m・流れの速さ）と `ScentTrailPass`（IViewPass と IRenderGraphPass）、`Assets/Shaders/scent_trail.frag`（空の画素は早く抜け、深度から世界の位置を戻し、線分群への XZ の最短距離を幅で smoothstep、高さの窓の外は塗らず、ハッシュの流れの破線、背景の輝度に対して ±ΔL、彩度はほぼ 0）を置いた。(2) パスは `Ext.AI.ScentTrail` として GR25 の `PostTonemap` の段（VignettePass の後・FXAA の前）に登録し、AI モジュールの LateTick が嗅いでいる間だけ窓の線分を詰めて `SetExtensionArray` で渡し、要求が無いフレームはデータを外して拡張を無効にする。犬の `ScentSniffComponent` が立ち上がり・保持・減衰の間だけ表示を求め、嗅ぎ終わり・無効化で取り消す。(4) `--ai-scent-smoke`（平地・手置きの痕跡 1 本・犬の代役が 1.5 m/s で歩き 1.0 秒で嗅ぐ。線分数 ≥ 2・窓の先頭の移動 ≥ 1 m・嗅ぎ終わりの後の消滅で `AI_SMOKE mode=scent result=pass`）、`--ai-scent-capture=<png>`（保持に入って 2.0 秒で 1 枚撮り、帯と参照の画素を `stage=capture` に出す）、`--ai-scent-fog=<密度>`、`Scripts/Test-AIScent.ps1`、`Docs/RenderingValidation/ScentTrailAcceptance.md` を足した。
+- 証拠: `.harness/runs/20261130-005209/G13-GR23-SCENT-PASS-U6-verify.txt`（タスクの確かめのビルド `cmake --build build --config Debug --target Game -- /m:1` が exit=0 で `Game.exe` を生成、`Scripts/Test-AIScent.ps1` の構文の解析が parse ok、`git diff --numstat` と `--ignore-cr-at-eol` が一致）。
+- 試験: done-when (3) の `ScentTrailPassVulkanTest`・`ScentTrailShaderCompileTest` は作らず、verify の ctest の行は回していない（人の決まり）。
+- 見どころ: `Game.exe --ai-scent-smoke` は平地を斜め上（0, 25, −19）から見下ろす固定の視点。橙の箱の犬が手置きの痕跡の上を歩き、開始 1 秒から約 6.8 秒の間だけ地面に灰色がかった明暗差の帯が出て、犬の移動に合わせて窓が進み、嗅ぎ終わりで消える。`Scripts/Test-AIScent.ps1 -CaptureDir <dir>` で晴れと濃いフォグの同じ視点の 2 枚と、帯と周りの輝度差の比が出る。撮影・計測の確かめは回さない決まり。
+- Next: ランナーの評価者の反証（RenderThread・パイプラインの構成は危険地帯）。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。ΔL・幅・高さの窓・窓の長さは仮の値で、GR100（G18）の指標で調整する。
+- Notes(G13-GR23-SCENT-PASS): パストレーサーの経路では拡張の登録簿が拡張を作らない（`RenderExtensionRegistry` の `bPathTracingPipeline`）ので、帯のパスは入らない。`--ai-scent-fog` は高さフォグ（`VolumetricFogParameters` の `DensityAtBaseHeight`。描画側の上限 10）を場面の間だけ有効にして密度を設定し、抜けるときに有効の状態を含めて元へ戻す。撮影はバックバッファ（表示の解像度）で、帯と参照の画素は撮影の寸法でカメラから射影する。
+- U8 帯の色を目標の輝度を持つ低彩度の色へマスクで補間する: 着地(直し 0 回)
+- U9 表示の窓の各点の元の弧長を保ち、線分の S0/S1 に使う: 着地(直し 0 回)
+- U10 帯の GPU 資源を初めて描くフレームまで作らず、描いた回数を数える口を足す: 着地(直し 0 回)
+- U11 スモークの合否に帯を描いた事実を足し、撮影の帯の点を破線の塗りの中央に取る: 着地(直し 0 回)
+## G13-GR23-SCENT-PASS 差し戻しの直し（2026-11-30、run 20261130-055214・反復 1）
+- Done: 評価の指摘 5 点を直した。(1) 帯の色は背景の輝度に ±ΔL を付けた目標の輝度を持つ低彩度の色を作り、マスクで背景から補間する（色の強い地面でも明暗差と低彩度を保つ）。(2) 表示の窓は間引いた各点の元の弧長を持ち、線分の S0/S1 に使う（窓が動いても破線の位相が痕跡に固定される）。(3) 帯のシェーダーと描画パイプラインは描けるデータが初めて来たフレームまで作らない（一度も嗅がない起動では作らない）。(4) 帯のパスが全画面の描画を積んだ回数を AI モジュールが持つ共有の記録で数え、`IAIModule::GetScentTrailRecordedDraws` で読む。スモークは嗅ぎ始めから回数が増えなければ `not_drawn` で落ち、合格の行に `draws=<n>` を出す。(5) 撮影の帯の点は、撮れたフレームの `GameTotalTime` をパスと同じに折り返し、シェーダーと同じ破線の式を CPU で計算して、塗りが 1 の区間の中央を表示の線分の上に取る（撮影の行に `band_s`・`game_time`・`dash` を足した）。
+- 証拠: `.harness/runs/20261130-055214/G13-GR23-SCENT-PASS-U11-verify.txt`（タスクの確かめのビルド `cmake --build build --config Debug --target Game -- /m:1` が exit=0 で `Game.exe` を生成、`git diff --numstat` と `--ignore-cr-at-eol` が一致）。
+- 試験: verify の ctest の 2 行は回していない（試験は作らない・回さない決まり）。撮影・起動の確かめもしていない（撮影・計測の確かめは回さない決まり）。
+- 見どころ: `Game.exe --ai-scent-smoke` の平地で、緑がかった地面の上でも帯が灰色寄りのまま明暗差を保つこと、破線が窓の移動で跳ばずに流れ続けること。`Scripts/Test-AIScent.ps1 -CaptureDir <dir>` のログの撮影の行で `dash=1.000` になり、晴れと濃霧で帯の点が破線の塗りに入ること。
+- Next: ランナーの評価者の反証（RenderThread・パイプラインの構成は危険地帯）。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。
+- Notes(G13-GR23-SCENT-PASS): 撮影の帯の点は撮影を要求した時の表示の線分の写しの上に取る。撮れるまでに窓が動く量（数フレームで数 cm）に対し、目標の弧長を窓の両端から 1.5 m 内側に収め、破線の中央は目標から 1 m 以内なので窓の内側に残る。
+- U12 表示の要求が無いフレームの更新で作業配列を作らずに抜ける: 着地(直し 0 回)
+- U13 帯の描画回数の記録とスモークの描画の判定を開発構成だけに限り、使われないフレーム番号を消す: 着地(直し 0 回)
+## G13-GR23-SCENT-PASS 差し戻しの直し 2（2026-11-30、run 20261130-055214・反復 3）
+- Done: 評価の指摘 2 点を直した。(1) `ScentTrailDisplay::Update` は表示の要求が無いフレームで作業配列を作らずに抜け、表示中なら拡張を無効にしてデータを外す（嗅いでいない Debug のフレームでメモリの確保と解放が起きない）。(2) 帯のパスが全画面の描画を積んだ回数の記録（`ScentTrailDrawFeedback`）、AI モジュールの記録の生成と `IAIModule::GetScentTrailRecordedDraws`、スモークの `not_drawn` の判定と合格の行の `draws=` を `NORVES_BUILD_DEVELOPMENT` の中に入れ、Release では記録も加算も判定も作らない。書くだけで読まれていなかったフレーム番号（`LastRecordedFrameNumber`）は消した（パスにフレームの通し番号を持ち込まない）。受け入れの文書に、描画回数の判定は開発構成だけと書いた。
+- 証拠: `.harness/runs/20261130-055214/G13-GR23-SCENT-PASS-U13-verify.txt`（タスクの確かめのビルド `cmake --build build --config Debug --target Game -- /m:1` が exit=0 で `Game.exe` を生成、`git diff --numstat` と `--ignore-cr-at-eol` が一致、変えた 3 つの .cpp を Release の設定・`NORVES_BUILD_DEVELOPMENT=0` で MSVC の `/Zs` にかけて 3 つとも exit=0）。
+- 試験: verify の ctest の 2 行は回していない（試験は作らない・回さない決まり）。撮影・起動の確かめもしていない（撮影・計測の確かめは回さない決まり）。
+- 見どころ: 前の反復と同じ（`Game.exe --ai-scent-smoke` の平地の帯と、Debug・RelWithDebInfo の合格の行の `draws=<n>`）。
+- Next: ランナーの評価者の反証（RenderThread・パイプラインの構成は危険地帯）。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。

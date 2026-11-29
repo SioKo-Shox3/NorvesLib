@@ -8966,7 +8966,7 @@
 - notes: 選定課題 G13-S5（痕跡データの正本。ロードマップ 4561 行）は推奨 (A) を採る（G12 の `G12-GR93-MARKERS-SNAP` の notes が既に (A) に合わせて決めている）: GR93 の匂いの痕跡のマーカー（親の TargetKey・Width、子の点列の Intensity、補間は Catmull-Rom）を正本にし、読み込みで `ScentTrail` へ変換する。要件の `*.scenttrail.json` は正本にしない。理由: エディタの配置・Key の参照の検査・到達性の検査が付き、シ者の場所の Key が地図・枯れ度と食い違わない。変換を Game の接着に置く理由: マーカーは `Library/Modules/Gameplay` にあり、AI が Gameplay にリンクしない方針（G8-S5）に合わせ、Game が両方を結ぶ。CPU の試験は Entity なしの `ScentTrail` で書ける。曲線: 段階をまたぐ注意（4476 行）のとおり、`Curves.h` は新しく作らず既にある物（入力と振動の曲線を共通化した `Math/Curves.h`）に足す。一本の道か複数か・窓の長さは企画で未定なので TrailId と設定で受ける。「雨で追跡しにくくなる案」は取り下げ済みなので、感度を雨で下げる分岐を作らない（要件の【気象に依存させない設計】）。音は G8 の論理サウンド層（GR72）の名前で鳴らす。時間・窓・跳びの値は要件の仮の値で根拠は無い。`DefaultInputBindings.json`・`GameApplicationHandler.cpp` は共有なので差分を小さくする。試験を足す理由: 反証する契約は「最寄り点と向きが総当たりと一致し、8 の字で枝を飛ばず、ポーズで嗅ぎの時間が進まない」こと。外れると犬が別の枝へ導かれる・ポーズ明けに表示が消えているだけで、撮影では気づきにくく黙って起きる。やらないこと: 帯の描画（G13-GR23-SCENT-PASS）、粒子の表示（ロードマップ 2820 行の非ゴール）。
 
 ## G13-GR23-SCENT-PASS: 嗅いでいる間だけ地面沿いの帯を背景との明度差で描くパスを描画の拡張の段に足し、嗅覚のスモークの場面を作る
-- status: todo
+- status: done
 - after: G13-GR23-SCENT-MODEL, G13-GR21-NAV-OBSTACLES, G5-GR25-STAGE-REGISTRY, G5-GR25-EXTENSION-DATA, G5-GR25-SHADOW-CASTER-STAGE, G7-GR51-HEIGHTFOG-INCLUDE, G7-GR51-FORWARD-FOG
 - gr: GR23
 - needs-gr: GR25, GR51

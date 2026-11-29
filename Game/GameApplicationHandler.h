@@ -292,6 +292,9 @@ namespace Game
         bool m_bPoseModifiersOffRequested = false;
         bool m_bDogMovementSmoke = false;
         bool m_bAINavSmoke = false;
+        bool m_bAIScentSmoke = false;
+        NorvesLib::Core::Container::String m_AIScentCapturePath;
+        float m_AIScentFogDensity = 0.0f;
         bool m_bCombatSmoke = false;
         bool m_bEncounterSmoke = false;
         bool m_bEnemySmoke = false;
