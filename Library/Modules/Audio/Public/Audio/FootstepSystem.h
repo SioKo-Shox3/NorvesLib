@@ -80,7 +80,7 @@ namespace NorvesLib::Modules::Audio
         uint64_t PlayedCount = 0;              ///< 一つ以上の層を再生できた接地の数。
         uint64_t SilencedCount = 0;            ///< 明示的な無音の項目に一致した接地の数。
         uint64_t UnresolvedCount = 0;          ///< 代替キーをすべて調べても解決できなかった接地の数。
-        uint64_t PlayFailedCount = 0;          ///< PlayAt が Success 以外を返した層の数。
+        uint64_t PlayFailedCount = 0;          ///< PlayAtClip が Success 以外を返した層と、鳴らせる候補がなかった層の数。聞こえる距離の外で休眠から始まるために断られた層も含む。
         uint64_t DroppedNoDefinitionCount = 0; ///< 有効な定義がなく破棄した接地の数。
         uint32_t AppliedReloadCount = 0;       ///< 再読込した定義を適用した回数。
         uint32_t RejectedReloadCount = 0;      ///< 定義の再読込を拒否した回数。
