@@ -2,7 +2,6 @@
 #include "Cinematic/TimelineCurves.h"
 
 #include "Math/Curves.h"
-#include "Math/QuaternionUtils.h"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -35,7 +34,7 @@ namespace NorvesLib::Modules::Cinematic
             bool Normalize()
             {
                 const double length = std::sqrt(Dot(*this));
-                if (length == 0.0)
+                if (length == 0.0 || !std::isfinite(length))
                 {
                     return false;
                 }
@@ -106,19 +105,8 @@ namespace NorvesLib::Modules::Cinematic
 
         Math::Quaternion SampleKeyValue(const Math::Quaternion& value)
         {
-            const float lengthSquared = Math::QuaternionUtils::LengthSquared(value);
-            if (lengthSquared <= 0.0f || !std::isfinite(lengthSquared))
-            {
-                return Math::Quaternion::Identity;
-            }
-            const float length = std::sqrt(lengthSquared);
-            if (length <= Math::Constants::EPSILON)
-            {
-                // 実数の四元数を掛けて長さだけを拡大し、Normalize の下限で回転が失われるのを防ぐ。
-                const Math::Quaternion scale(0.0f, 0.0f, 0.0f, 1.0f / length);
-                return Math::QuaternionUtils::Normalize(value * scale);
-            }
-            return Math::QuaternionUtils::Normalize(value);
+            DoubleQuaternion key{value.x, value.y, value.z, value.w};
+            return key.Normalize() ? key.ToQuaternion() : Math::Quaternion::Identity;
         }
 
         template <typename T>
