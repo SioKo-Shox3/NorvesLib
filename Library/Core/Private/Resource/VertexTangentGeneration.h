@@ -30,9 +30,15 @@ namespace NorvesLib::Core::AssetImport
         Container::Span<const uint32_t> Indices;
         bool bMaterialHasNormalTexture = false;
         const ImportSettings* Import = nullptr;
+        // 位置・法線に焼いた node と同じ変換。空なら適用せず、指定時は glTF と同じ列優先の 4x4。
+        // 読み込んだ TANGENT の xyz に左上 3x3 を掛けて正規化し、
+        // 鏡映で接線空間の向きが裏返るため、行列式が負なら w を反転する。
+        Container::Span<const double> NodeMatrix;
+        double NodeDeterminant = 1.0;
     };
 
     /** @brief 属性を検証して拡張頂点を組み立てる。
+     * 読み込んだ接線を使う場合は、指定された node の変換を適用してから符号化する。
      * 属性と法線テクスチャがすべて無ければ空にする。失敗時は理由を outError に入れ、outExtras を保持する。
      */
     [[nodiscard]] bool BuildMeshVertexExtras(const VertexExtraInput& input,
