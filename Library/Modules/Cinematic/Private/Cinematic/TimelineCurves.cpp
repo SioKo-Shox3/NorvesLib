@@ -2,6 +2,7 @@
 #include "Cinematic/TimelineCurves.h"
 
 #include "Math/Curves.h"
+#include "Math/QuaternionUtils.h"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -98,6 +99,29 @@ namespace NorvesLib::Modules::Cinematic
         }
 
         template <typename T>
+        T SampleKeyValue(const T& value)
+        {
+            return value;
+        }
+
+        Math::Quaternion SampleKeyValue(const Math::Quaternion& value)
+        {
+            const float lengthSquared = Math::QuaternionUtils::LengthSquared(value);
+            if (lengthSquared <= 0.0f || !std::isfinite(lengthSquared))
+            {
+                return Math::Quaternion::Identity;
+            }
+            const float length = std::sqrt(lengthSquared);
+            if (length <= Math::Constants::EPSILON)
+            {
+                // 実数の四元数を掛けて長さだけを拡大し、Normalize の下限で回転が失われるのを防ぐ。
+                const Math::Quaternion scale(0.0f, 0.0f, 0.0f, 1.0f / length);
+                return Math::QuaternionUtils::Normalize(value * scale);
+            }
+            return Math::QuaternionUtils::Normalize(value);
+        }
+
+        template <typename T>
         T SampleChannel(const TimelineChannel<T>& channel, TimelineTick tick, const T& fallback)
         {
             const auto& keys = channel.Keys;
@@ -107,11 +131,11 @@ namespace NorvesLib::Modules::Cinematic
             }
             if (tick <= keys.front().Tick)
             {
-                return keys.front().Value;
+                return SampleKeyValue(keys.front().Value);
             }
             if (tick >= keys.back().Tick)
             {
-                return keys.back().Value;
+                return SampleKeyValue(keys.back().Value);
             }
 
             const auto right = std::upper_bound(keys.begin(), keys.end(), tick,
@@ -125,7 +149,7 @@ namespace NorvesLib::Modules::Cinematic
             {
                 if (tick == left->Tick || left->Interp == TimelineInterp::Step)
                 {
-                    return left->Value;
+                    return SampleKeyValue(left->Value);
                 }
                 const double u = TickDistance(left->Tick, tick) / TickDistance(left->Tick, right->Tick);
                 double weight = u;
@@ -149,7 +173,7 @@ namespace NorvesLib::Modules::Cinematic
 
                 if constexpr (std::is_same_v<T, Math::Quaternion>)
                 {
-                    return SlerpTimelineShortest(left->Value, right->Value, weight);
+                    return SlerpTimelineShortest(SampleKeyValue(left->Value), SampleKeyValue(right->Value), weight);
                 }
                 else
                 {
@@ -204,39 +228,63 @@ namespace NorvesLib::Modules::Cinematic
             return x;
         }
 
-        constexpr double tolerance = 1e-12;
+        const auto residual = [x1, x2, x](double s)
+        {
+            const double t = 1.0 - s;
+            if (s < 0.25)
+            {
+                return BezierCoordinate(x1, x2, s) - x;
+            }
+            if (s > 0.75)
+            {
+                // 右端では 1 からの距離を比べ、小さな差を保つ。
+                return (1.0 - x) - BezierCoordinate(1.0 - x2, 1.0 - x1, t);
+            }
+            // 制御点が (1, 0) のときの曲線 0.5 + 4(s - 0.5)³ を基準に、停留点付近での桁落ちを防ぐ。
+            const double offset = s - 0.5;
+            return ((0.5 - x) + 4.0 * offset * offset * offset) + 3.0 * s * t * (t * (x1 - 1.0) + s * x2);
+        };
+
+        double low = 0.0;
+        double high = 1.0;
         double s = x;
-        double error = BezierCoordinate(x1, x2, s) - x;
         for (int step = 0; step < 8; ++step)
         {
-            if (std::abs(error) <= tolerance)
+            const double error = residual(s);
+            if (error < 0.0)
             {
-                return s;
+                low = s;
             }
+            else
+            {
+                high = s;
+            }
+
             const double t = 1.0 - s;
             const double slope = 3.0 * (t * t * x1 + 2.0 * t * s * (x2 - x1) + s * s * (1.0 - x2));
-            if (std::abs(slope) < tolerance)
+            if (std::abs(slope) >= 1e-12)
             {
-                break;
+                const double next = s - error / slope;
+                if (low <= next && next <= high)
+                {
+                    s = next;
+                    continue;
+                }
             }
-            s -= error / slope;
-            if (s < 0.0 || s > 1.0)
-            {
-                break;
-            }
-            error = BezierCoordinate(x1, x2, s) - x;
+            s = (low + high) * 0.5;
         }
-        if (std::abs(error) <= tolerance)
+
+        constexpr double parameterTolerance = 1e-7;
+        if (residual((std::max)(0.0, s - parameterTolerance)) <= 0.0 &&
+            residual((std::min)(1.0, s + parameterTolerance)) >= 0.0)
         {
             return s;
         }
 
-        double low = 0.0;
-        double high = 1.0;
-        for (int step = 0; step < 60; ++step)
+        for (int step = 0; step < 60 && high - low > 1e-9; ++step)
         {
             const double mid = (low + high) * 0.5;
-            if (BezierCoordinate(x1, x2, mid) < x)
+            if (residual(mid) < 0.0)
             {
                 low = mid;
             }
