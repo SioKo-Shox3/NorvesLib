@@ -236,6 +236,7 @@ namespace NorvesLib::Modules::AI
             // 要求固有の経路と目標を破棄しても、飛行中の姿勢・速度・徘徊の乱数は次の要求へ引き継ぐ。
             const auto flight = flying ? record.Flight : Flight::FlightState{};
             record = AgentRecord{.Agent = agent, .Revision = request.Revision, .bFlying = flying, .Flight = flight,
+                                 .FlightCenterVelocity = flying ? record.FlightCenterVelocity : Math::Vector3{},
                                  .KinematicBody = flying ? record.KinematicBody : Core::Scene::BodyHandle{},
 #if NORVES_ENABLE_LOGGING
                                  .ConsecutiveFlightWaitSteps = record.ConsecutiveFlightWaitSteps,
@@ -288,7 +289,12 @@ namespace NorvesLib::Modules::AI
         {
             return;
         }
-        const auto start = agent.GetOwner()->GetWorldTransform().position;
+        const auto& owner = *agent.GetOwner();
+        const auto& transform = owner.GetWorldTransform();
+        Math::Vector3 center;
+        float radius;
+        const auto start = ReadColliderSphere(owner.GetComponent<Physics::RigidBodyComponent>(), transform, center, radius)
+                               ? center : transform.position;
         double bestDistanceSquared = 0.0;
         for (const auto& perch : archetype->Perches)
         {
@@ -319,10 +325,12 @@ namespace NorvesLib::Modules::AI
             auto* agent = stepAgents[i];
             if (!agent)
             {
+                m_Records[i].FlightCenterVelocity = {};
                 continue;
             }
             if (!CanSteer(*agent))
             {
+                m_Records[i].FlightCenterVelocity = {};
                 agent->SetSteeringVelocity(Math::Vector3{});
                 continue;
             }
@@ -352,11 +360,14 @@ namespace NorvesLib::Modules::AI
             input.StartTransform = owner.GetWorldTransform();
             m_NeighborEntities.push_back(owner.GetEntityHandle());
             m_NeighborObjectIds.push_back(owner.GetObjectId());
-            m_Velocities.Append(agent->GetSteeringVelocity());
-            m_Dimensions.push_back(agent->Dimension.Get());
+            const auto dimension = agent->Dimension.Get();
+            const auto& record = m_Records[input.RecordIndex];
+            m_Velocities.Append(dimension == ESteeringDimension::Flight && record.Flight.bInitialized
+                                    ? record.FlightCenterVelocity : agent->GetSteeringVelocity());
+            m_Dimensions.push_back(dimension);
             const auto* archetype = m_Archetypes.Find(agent->ArchetypePath.Get());
             m_Flocks.push_back(SanitizeFlockSettings(archetype && archetype->bHasFlock ? archetype->Flock : FlockSettings{}));
-            if (m_Dimensions.back() == ESteeringDimension::Flight)
+            if (dimension == ESteeringDimension::Flight)
             {
                 input.FlightParams = ResolveFlightParams(*agent, archetype);
                 input.bFlightSphereFromCollider = ResolveFlightSphere(owner.GetComponent<Physics::RigidBodyComponent>(),
@@ -595,6 +606,7 @@ namespace NorvesLib::Modules::AI
         const auto keepStartTransform = [&]()
         {
             owner.SetWorldTransform(transform);
+            record.FlightCenterVelocity = {};
             agent.SetSteeringVelocity({});
             agent.SetFlightStatus(static_cast<ESteeringFlightMode>(state.Mode), state.Bank);
         };
@@ -666,6 +678,7 @@ namespace NorvesLib::Modules::AI
             const float velocity = static_cast<float>((static_cast<double>(end) - start) / dt);
             return std::isfinite(velocity) ? velocity : 0.0f;
         };
+        record.FlightCenterVelocity = result.Velocity;
         agent.SetSteeringVelocity({velocityComponent(origin.x, transform.position.x), velocityComponent(origin.y, transform.position.y),
                                    velocityComponent(origin.z, transform.position.z)});
         agent.SetFlightStatus(static_cast<ESteeringFlightMode>(result.Mode), result.Bank);

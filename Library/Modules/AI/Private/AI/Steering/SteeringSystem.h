@@ -59,6 +59,8 @@ namespace NorvesLib::Modules::AI
             uint32_t Revision = 0;
             bool bFlying = false;
             Flight::FlightState Flight;
+            // 直前の歩の掃引球の中心の変位 / dt。待機、照会やずれの取得の失敗、操舵不能の歩は 0。
+            Math::Vector3 FlightCenterVelocity{};
             // Kinematic であることを確認した剛体。
             Core::Scene::BodyHandle KinematicBody;
 #if NORVES_ENABLE_LOGGING
