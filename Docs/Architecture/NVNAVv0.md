@@ -61,9 +61,9 @@ NVNAV は、地形から焼いた動物のナビゲーション格子をタイ�
 | 5N | u8[N] | SlopeQ | 量子化した傾斜 |
 | 6N | u8[N] | ClearanceQ | 量子化したクリアランス |
 | 7N | u8[N] | GrassQ | 量子化した草の値 |
-| 8N | u16[N] | Region | 0 は通れないセル。1..`RegionCount` はタイル内の 4 連結成分番号 |
+| 8N | u16[N] | Region | 通れないセル（`(Flags & 0x1D) != 0`）は 0。通れるセルは 1..`RegionCount` のタイル内の 4 連結成分番号 |
 
-大域番号は `Region == 0 ? 0 : RegionBase + Region`。タイル境界をまたぐ成分の併合は読み手が行う。実行時は `NavGrid` が扱い、Python で読む場合も、隣接タイルの辺を挟んで 4 近傍にある通行可能なセル同士を併合する。
+大域番号は `Region == 0 ? 0 : RegionBase + Region`。実行時の `NavGrid` と Python の読み手は、タイル境界を挟んで辺を共有する両方のセルが通れるときだけ、その成分を併合する。
 
 ## 読み手の検査順
 
@@ -72,7 +72,7 @@ NVNAV は、地形から焼いた動物のナビゲーション格子をタイ�
 1. 無効・空の入力を `InvalidBlob`、128 バイト未満を `HeaderTooSmall` とする。続いて識別子、版、エンディアン、ヘッダ長、実ファイル長、ヘッダの予約ビットを確認する。対応する状態は順に `BadMagic`、`UnsupportedVersion`、`EndianMismatch`、`HeaderSizeMismatch`、`FileSizeMismatch`、`ReservedFieldNonZero`。
 2. ファイル全体のハッシュを照合する。不一致は `PayloadHashMismatch`。
 3. 格子の原点・セル寸法・タイル寸法・タイル数・件数を検査する（`InvalidGrid`）。続いて焼き設定（`InvalidBakeSettings`）、表の 1 件の長さ（`RecordSizeMismatch`）、表と本体の開始位置および表の収まり（`TableLayoutMismatch`）、配列の大きさが表現可能か（`IntegerOverflow`）を調べる。
-4. 表の順にタイルを検査する。予約欄と直前の詰め物（`ReservedFieldNonZero`）、座標範囲（`TileIndexOutOfRange`）、昇順と重複（`TileOrderMismatch`）、本体の位置・長さ・終端（`TileRangeMismatch`）、成分数の累積（`RegionBaseMismatch`、大域番号の桁あふれは `IntegerOverflow`）、未知のフラグ（`InvalidCellData`）、成分番号の上限（`RegionOutOfRange`）の順に確認する。
+4. 表の順にタイルを検査する。予約欄と直前の詰め物（`ReservedFieldNonZero`）、座標範囲（`TileIndexOutOfRange`）、昇順と重複（`TileOrderMismatch`）、本体の位置・長さ・終端（`TileRangeMismatch`）、成分数の累積（`RegionBaseMismatch`、大域番号の桁あふれは `IntegerOverflow`）、未知のフラグ（`InvalidCellData`）の順に確認する。続いてセルごとに成分番号の上限（`RegionOutOfRange`）、旗と成分番号の整合（`RegionFlagsMismatch`）の順に確認する。書き手も同じ規則で旗と成分番号の食い違いに `RegionFlagsMismatch` を返す。
 
 成功時の状態は `Success`。読み手は入力の `AssetBlob` を保持する。座標から表の添字を引く配列では、欠けたタイルを `0xFFFFFFFF` で表す。
 

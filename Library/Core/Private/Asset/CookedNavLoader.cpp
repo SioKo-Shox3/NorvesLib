@@ -97,6 +97,12 @@ namespace NorvesLib::Core::Asset
 
         bool HasUnknownFlags(uint8_t flags) noexcept { return (flags & ~KnownCellFlagsMask) != 0; }
 
+        bool RegionMatchesFlags(uint8_t flags, uint16_t region) noexcept
+        {
+            const bool blocked = (flags & BlockingCellFlagsMask) != 0;
+            return blocked == (region == 0);
+        }
+
         template<class T>
         T ReadCell(Container::Span<const uint8_t> channel, uint32_t cellIndex, T fallback) noexcept
         {
@@ -309,9 +315,14 @@ namespace NorvesLib::Core::Asset
             const uint8_t* regions = body + GetCookedNavChannelOffset(Channel::Region, cells);
             for (uint32_t cell = 0; cell < cells; ++cell)
             {
-                if (ReadLe<uint16_t>(regions + cell * 2) > tile.RegionCount)
+                const uint16_t region = ReadLe<uint16_t>(regions + cell * 2);
+                if (region > tile.RegionCount)
                 {
                     return {ParseStatus::RegionOutOfRange};
+                }
+                if (!RegionMatchesFlags(flags[cell], region))
+                {
+                    return {ParseStatus::RegionFlagsMismatch};
                 }
             }
             nav.Tiles.push_back(tile);
@@ -363,6 +374,7 @@ namespace NorvesLib::Core::Asset
         case ParseStatus::RegionBaseMismatch: return "RegionBaseMismatch";
         case ParseStatus::InvalidCellData: return "InvalidCellData";
         case ParseStatus::RegionOutOfRange: return "RegionOutOfRange";
+        case ParseStatus::RegionFlagsMismatch: return "RegionFlagsMismatch";
         }
         return "Unknown";
     }
@@ -438,9 +450,17 @@ namespace NorvesLib::Core::Asset
             {
                 return fail(WriteStatus::InvalidCellData);
             }
-            if (std::any_of(tile.Region.begin(), tile.Region.end(), [&](uint16_t id) { return id > tile.RegionCount; }))
+            for (uint32_t cell = 0; cell < cells; ++cell)
             {
-                return fail(WriteStatus::RegionOutOfRange);
+                const uint16_t region = tile.Region[cell];
+                if (region > tile.RegionCount)
+                {
+                    return fail(WriteStatus::RegionOutOfRange);
+                }
+                if (!RegionMatchesFlags(tile.Flags[cell], region))
+                {
+                    return fail(WriteStatus::RegionFlagsMismatch);
+                }
             }
             regionTotal += tile.RegionCount;
             if (regionTotal > UINT32_MAX)

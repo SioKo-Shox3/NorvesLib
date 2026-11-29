@@ -24,6 +24,8 @@ namespace NorvesLib::Core::Asset
         inline constexpr uint32_t BytesPerCell = 10;
         inline constexpr uint32_t MaxTileCells = 1024;
         inline constexpr uint8_t KnownCellFlagsMask = 0x1F;
+        // 通行を阻む旗の集合は AI の kNavBlockingFlags と同じ値。
+        inline constexpr uint8_t BlockingCellFlagsMask = 0x1D;
         inline constexpr AssetPackageFourCC PackageEntryType = MakeAssetPackageFourCC('N', 'a', 'v', '0');
         inline constexpr const char* ManifestFormat = "nvnav.v0";
 
@@ -131,6 +133,7 @@ namespace NorvesLib::Core::Asset
         RegionBaseMismatch,
         InvalidCellData,
         RegionOutOfRange,
+        RegionFlagsMismatch,
     };
 
     struct CookedNavBakeSettings
@@ -231,7 +234,7 @@ namespace NorvesLib::Core::Asset
     enum class CookedNavWriteStatus : uint8_t
     {
         Success, InvalidGrid, InvalidBakeSettings, NoTiles, DuplicateTile, ChannelSizeMismatch,
-        InvalidCellData, RegionOutOfRange, IntegerOverflow
+        InvalidCellData, RegionOutOfRange, IntegerOverflow, RegionFlagsMismatch
     };
 
     // (TileZ, TileX) の昇順に書き出す。失敗時は outBytes を空にする。
