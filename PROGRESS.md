@@ -13374,3 +13374,44 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: 統合ブランチ feature/scene-launcher の取り込み（5a6d069d8）の後の verify の失敗（`ScentSniffComponent` の LNK2019 が 5 件）は、取り込んだ `Game/Gameplay/Scent/*.cpp` が古い `build/Game/Game.vcxproj` に載っておらず、`CONFIGURE_DEPENDS` の作り直しと同じビルドでは MSBuild がそれを読まないことによる（Notes の既存の要起票と同じ形）。作り直された設定での同じコマンドは通った。コードの変更はなし。取り込みはこのタスクの paths（DOF のパス・シェーダー・PT・Core の CMakeLists）に触れていない（`git diff 5a6d069d8^1 HEAD -- <paths>` が空）。
 - 証拠: `.harness/runs/20261129-110145/verify-rerun.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit 0、`error` の行 0、`ScentGameplay.cpp` など匂いの 5 本をコンパイルして Game.exe まで生成）。
 - Next: ランナーの評価者の反証（危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
+
+- U1 リバーブの公開型と補間の純関数、AudioVoiceDesc のリバーブの送りの欄: 着地(直し 0 回)
+- U2 SPI とサービスにリバーブのパラメータと声ごとの送りを通す: 着地(直し 0 回)
+- U5 3D の声の記録の列挙と、3D の声のリバーブの送り: 着地(直し 0 回)
+- U3 XAudio2 のリバーブの submix と 2 本目の send: 着地(直し 0 回)
+- U4 ミキサーのリバーブの状態と Mixer.json の reverb_presets: 着地(直し 0 回)
+- U6 文書を実装にそろえ、タスクの確かめのビルドを回す: 着地(直し 0 回)
+## G16-GR73-REVERB-OCCLUSION（2026-11-22）
+- Done: リバーブの公開型 `AudioReverb.h`（I3DL2 相当の 13 欄の `AudioReverbPreset`、屋外・森・屋内の id と既定値（I3DL2 の PLAIN・FOREST・ROOM、値は仮）、`AudioReverbEnvironment{Enclosure, CanopyDensity}`、検査・丸め・補間・変化量の純関数）。`AudioVoiceDesc`・`AudioBackendVoiceDesc` に `ReverbSendGain`（有限の [0, 1]）。
+- Done: SPI の `IAudioBackend::SetReverbParameters`（既定の実装つきで追加だけ。Null は既定を使う）と `IAudioService::SetReverbParameters`。`CreateVoice` は送りの量を検査してバックエンドへ写す。
+- Done: XAudio2 は Master のバスの作成の後に、エンジンと同じ DLL から動的に取った `CreateAudioReverb` を効果に持つ専用の 2 ch の submix を作って Master へ送り、`ReverbConvertI3DL2ToNative` で変換して当てる。送りのある声は 2 本目の send でリバーブへ送る（ウェットはドライと同じ距離の利得とパンに従う）。
+- Done: ミキサーが環境の入力（`IAudioMixer::SetReverbEnvironment`、GR75 の入口）を時定数 0.25 秒で寄せてから補間し、変化量が 0.5 % を超えたときだけ 0.1 秒に 1 回以下でサービスへ送る。再初期化の後は次の更新で再送する。`Mixer.json` の `reverb_presets` を読み、欠落なら既定、不正なら既存の診断を出して全体を既定へ戻す。
+- Done: 遮蔽の入力の口 `ISoundSystem::GetSpatialVoices`（`IAudioModule::GetSoundSystem()` から読める）。`AudioSpatialVoiceRecord` に声・インスタンス・エミッタとリスナーの位置・遮蔽の方針・背後の高域の係数・分類・優先度を持ち、物理ボイスを持ち停止を発行していない 3D の声だけを詰める（休眠中は含まない）。3D の声の送りの量は 1、2D は 0。
+- Done: `Docs/Architecture/AudioFlow.md` にリバーブの流れ・`reverb_presets` の書式・3D の声の記録の口、`Docs/AudioValidation/GR73Acceptance.md` にリバーブと遮蔽の入力の受入れを足した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT_CODE=0・`error C` 0 件・`error LNK` 0 件（`Game.exe` を生成。`.harness/runs/20261122-115229/verify-G16-GR73-REVERB-OCCLUSION-U6-build.txt`）。
+- done-when (3) の試験 `AudioReverbTest`・`FakeAudioBackend` の記録、verify の ctest の行と `Scripts/Test-M9World.ps1 -ContractOnly` は、試験を作らない・回さない決まり（絶対規則 11）で外した。`Test/Modules/Audio` は無く、消した試験は無い。
+- 人が聴くときの見どころ: `GR73Acceptance.md` の「リバーブと遮蔽の入力の受入れ」の 3 点（環境の入力を手で 0 → 1 に振ったとき屋外 → 森 → 屋内へ残響が途切れずに移る、屋内で 3D の足音の近い壁の初期反射、2D の UI 音に残響が付かない）。実機は G16-GR73-SPATIAL-CHECK。
+- Next: 3D の声の記録を G13 の遮蔽の適用口へ渡すのは G16-GR73-ACOUSTICS-AI-WIRE。環境の入力の供給は GR75 の環境とゾーン。プリセットの値の聴感での確定は G16-GR73-SPATIAL-CHECK。
+- Notes: 既知の限界: ウェットは Master のバスにだけ従い、Se・Ambient などの子のバスの音量・ダッキング・ポーズの倍率は掛からない。リバーブの submix が作れなかったときはドライだけで鳴り、`SetReverbParameters` は `BackendFailure` を返してミキサーが 0.1 秒ごとに再試行する。声ごとの送りの量は作成時の記述だけで後から変えない。
+- Done(反復 1、run 20261127-200646): 前回の差し戻し(verify の 3 行目 `Scripts/Test-M9World.ps1 -ContractOnly` が「-File の引数が存在しません」で落ちた)は、台本が c9226a9b(2026-11-14、試験だけが使うスクリプトの削除)で消えていることによる。判断役の判断(`blocked/resolved/G16-GR73-BUS-MIXER.md` の 4 項: 同じ行を持つ音の項目はその行だけ外してよい)と絶対規則 11 に従い、`TASKS.md` のこの項目の verify からその行だけを外して `status: done` に戻した。done-when と実装は変えていない(6207427a 以降のコードの差分は無い)。
+- 証拠: 同じコードで `cmake --build build --config Debug --target Game AudioBackendLifetimeTest -- /m:1` が exit=0・`Game.exe` まで(前回のランナーの再検証 `recheck-G16-GR73-REVERB-OCCLUSION-4-1.txt`)、`cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT_CODE=0・`error C`/`error LNK` 0 件(`verify-G16-GR73-REVERB-OCCLUSION-U6-build.txt`)。ctest の行は試験を回さない決まりで回していない。
+- Notes: G13-GR116-AUDIO-ACOUSTICS の反復 5 の記録はこの項目からも同じ行を外したとあるが、統合ブランチの `TASKS.md` には残っていた。
+- Done(反復 1、run 20261129-095223): 前回の評価が停止の依頼で中断され、状態が doing に戻っていた。U1〜U6 は全部着地済みで、cb809c2d 以降のコードの差分は無い。今の HEAD で確かめのビルドを回し直して `status: done` にした。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT_CODE=0・`error C`/`error LNK` 0 件・`Game.exe` を生成(`.harness/runs/20261129-095223/verify-G16-GR73-REVERB-OCCLUSION-build.txt`)。ctest の行は試験を回さない決まりで回していない。
+- Next: ランナーの評価者の判定(危険地帯: Public API の `IAudioService`・`ISoundSystem`・`IAudioMixer`、SPI の `IAudioBackend`)。
+- U7 リバーブの送信を閾値を超えたときだけにし、設定の再適用で送信の記録を消さない: 着地(直し 0 回)
+- U8 XAudio2 のウェットの送りに出力バスの経路の音量を掛ける: 着地(直し 0 回)
+- U9 音声サービスから 3D の声の記録を列挙できるようにする: 着地(直し 0 回)
+- U10 文書を直しに合わせ、タスクの確かめのビルドを回す: 着地(直し 0 回)
+- Done(反復 2、run 20261129-095223): 評価の差し戻し 3 点を直した。(1) ミキサーのリバーブの送信は、送信済みのあとは前回成功値との差が閾値 0.005 を超えたときだけにした(目標にそろった時点の閾値以下の最終送信を外した)。`ApplyConfig`(`Mixer.json` の再読み込みを含む)は送信の記録を消さず前回成功値と比べる。無条件の送信は結び付けた直後の初回と `ReapplyBackendState()` の後だけ。
+- Done(反復 2): (2) XAudio2 のウェットの行列 = ドライと同じ左右の係数 × `ReverbSendGain` × 声の出力バスから Master の手前までのバスの音量の積(ミキサーが送るバスの音量はダッキングとポーズの倍率を含む)。声の作成時・`SetVoiceOutputGains`・`SetBusVolume`(Master 以外で経路にそのバスを含む声)で張り直す。Se を 0 にすると新しく鳴らした 3D 効果音の残響も出ない。
+- Done(反復 2): (3) `IAudioService::GetSpatialVoices(outVoices)` を足した(記録の型は前方宣言)。記録の持ち主は `SoundSystem` のままで、モジュールが SoundSystem の作成のたびに内部の口 `SetAudioServiceSpatialVoiceSource` で結び付け、Null への切り替えでの破棄と `Shutdown()` の前に外す。結び付いていなければ空を返す。`AudioFlow.md`・`GR73Acceptance.md` を同じ内容にそろえた。
+- 証拠(反復 2): `cmake --build build --config Debug --target Game -- /m:1` が exit_code=0・`error C`/`error LNK`/`error MSB` 0 件。`AudioDomain.cpp`・`AudioMixerDomain.cpp`・`AudioServiceModule.cpp`・`SoundSystem.cpp`・`XAudio2Backend.cpp`・`AudioModule.cpp` を再コンパイルし `Game.exe` を生成。警告は既存の LNK4099・MSB8065 だけ(`.harness/runs/20261129-095223/verify-G16-GR73-REVERB-OCCLUSION-U10-build.txt`)。ctest の行は試験を回さない決まりで回していない。
+- 人が聴くときの見どころ(追加): `GR73Acceptance.md` の「リバーブと遮蔽の入力の受入れ」の 4 点目。Se のスライダーを 0 にし、それまでの残響が消えてから Se バスで 3D の足音を鳴らすと、新しい足音の残響が聞こえないこと。
+- Next: ランナーの評価者の判定(危険地帯: Public API の `IAudioService`・`ISoundSystem`・`IAudioMixer`、SPI の `IAudioBackend`)。3D の声の記録を G13 の遮蔽の適用口へ渡すのは G16-GR73-ACOUSTICS-AI-WIRE(`IAudioService::GetSpatialVoices` からも読める)。
+- Notes(反復 2): 反復 1 の Notes の既知の限界「ウェットは Master のバスにだけ従い、子のバスの音量・ダッキング・ポーズの倍率は掛からない」は解消した。残る既知の限界: 環境の入力が目標に達しても、バックエンドの値には閾値以下の差が残ることがある。リバーブの submix に入った後の残響の尾は、バスを下げた後も鳴り終わるまで残る。
+- U11 3D の声の列挙を、サービスがその世代を Playing で持つ声だけにする: 着地(直し 0 回)
+- Done(反復 1、run 20261129-105854): 評価の残り 1 件を直した。`SoundSystem::GetSpatialVoices` は旗の検査の後、配列に足す直前に `IAudioService::GetVoiceState` を照合し、`Success` かつ `Playing` の声だけを入れる。`AbortVoice` の直後とサービスの `Shutdown` の直後(記録は解放か隔離になる)の声は、次の `SoundSystem::Update` を待たずに列挙から外れる。一時停止中の声(状態は `Playing` のまま)と停止の発行前のフェードアウト中の声は残る。`AudioService::GetSpatialVoices` は終了したサービスでは空で返す。`Docs/Architecture/AudioFlow.md` の列挙の規則に同じ条件を足した。
+- 証拠(反復 1、run 20261129-105854): `cmake --build build --config Debug --target Game -- /m:1` が exit code 0・`error C`/`error LNK`/`error MSB` 0 件。`AudioDomain.cpp`・`SoundSystem.cpp` を再コンパイルし `Game.exe` を生成(警告は libwebsockets の前からある MSB8065 の 1 件)。試験は作らない・回さない決まり(絶対規則 11)で、done-when (3) の試験と verify の ctest の行は無いものとした。
+- Next: ランナーの評価者の判定(危険地帯: Public API の `IAudioService`・`ISoundSystem`・`IAudioMixer`、SPI の `IAudioBackend`)。3D の声の記録を G13 の遮蔽の適用口へ渡すのは G16-GR73-ACOUSTICS-AI-WIRE、実機で鳴らしての確かめは G16-GR73-SPATIAL-CHECK。
+- Notes: 要起票: XAudio2Backend::SetBusVolume がバスの音量の設定に成功してもウェットの張り直しの一部の失敗で BackendFailure を返し、ミキサーが毎フレーム送り直す
