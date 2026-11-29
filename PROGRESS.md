@@ -13755,3 +13755,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い(再生と適用先の結線は G14-GR66-PLAYER・G14-GR66-GAMEMODE・G14-GR66-TRACKS)。
 - Next: G14-GR66-PLAYER がこの評価器と `CollectEvents` を使う。
 - Notes: 位置の無い構文エラー(Unicode の表現が不正など)とメモリ上のタイムラインの lint の診断の行は 0 のまま。done-when (4) の試験と fixture は、試験を作らない決まりで作っていない。
+- U19 改行を LF・CRLF・単独の CR で 1 つと数え、`.` か `[` を含む欄を行の引き当てから外し、構文エラーの文を日本語だけにする: 着地(直し 0 回)

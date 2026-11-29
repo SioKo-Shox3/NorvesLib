@@ -7,6 +7,14 @@ namespace NorvesLib::Modules::Cinematic
 {
     namespace Container = Core::Container;
 
+    template<typename Input>
+    [[nodiscard]] size_t GetTimelineJsonLineBreakLength(const Input& text, size_t position)
+    {
+        if (text[position] == '\r')
+            return position + 1 < text.size() && text[position + 1] == '\n' ? 2 : 1;
+        return text[position] == '\n' ? 1 : 0;
+    }
+
     class TimelineJsonLineMap
     {
     public:
