@@ -8681,7 +8681,7 @@
 - notes: 選定課題 G16-S7 の音の出来事を決めた: (E3) `AudioNoiseQueue` を Audio に置き、G13 の GR24 の `INoiseSink`(`G13-GR24-PERCEPTION-SERVICE`)へは Game の側の薄いアダプタで橋渡しする(G13 の計画が「G16 がアダプタで流す」と書くので、アダプタは G16-GR73-ACOUSTICS-AI-WIRE で作る。AI は Audio にリンクしない)。理由: Audio と AI の依存を Core までに保ち、音を実際に出すかと AI に聞こえるかを分ける(ロードマップ 4594 行の推奨)。距離の関数は G16-GR73-SPATIAL-LISTENER の Core の `AcousticDistance`。衝突の結線を Game に置く理由: `NorvesAudioDomain` は Core だけにリンクし(`Library/Modules/Audio/CMakeLists.txt:16`)、`PhysicsContactEvent` は Physics のモジュールの型(`PhysicsTypes.h:50`)。Game のソースは GLOB で拾われ(`Game/CMakeLists.txt:4`)、試験の束が Game のソースを SOURCES で組み込む前例は `Test/Modules/Physics/CMakeLists.txt:70-74`。『濡れた毛』の身震いの SE も専用の部品は作らず、この対応表と濡れの層で表す(ロードマップ 2964 行)。ダッキング(duck_tag)を使うので G16-GR73-BUS-MIXER の後にした。`PhysicsDynamicsTest` の束へ Audio のリンクを最初に足すのはこの項目で、後の G16-GR75-REAL-INPUTS・G16-GR73-ACOUSTICS-AI-WIRE はそれを使う。共有の `Test/Modules/Physics/CMakeLists.txt` は差分を小さくする。試験を足す前に `Docs/Testing.md` の 3 点を書く。ロードマップ 2964〜2965・3010〜3012 行。危険地帯: Public API なので評価者を通す。
 
 ## G16-GR75-AMBIENCE: 環境音のミキサー(入力 → 層のゲインの曲線・グループの等パワー・平滑・−55dB の休眠・切替のフェード)と、リスナーの居場所で屋内度とリバーブを上書きする AudioZoneComponent を作る
-- status: todo
+- status: done
 - after: G16-GR73-REVERB-OCCLUSION, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT
 - gr: GR75
 - needs-gr: GR72

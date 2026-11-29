@@ -13710,3 +13710,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし（この項目は完了）。
 - U14 SnapTo の標本の専用の保持と group の無音の閾値の検査に合わせて環境音の文書を直す: 着地(直し 0 回)
 - U15 SnapTo の標本をミキサーが専用に保ち、group の重みの検査を実行時と同じ float の積と共有の無音の閾値で行い、タスクの確かめを回す: 着地(直し 0 回)
+
+## G16-GR75-AMBIENCE 差し戻しの直し（2026-11-30、run 20261130-055946・反復 1、完了）
+
+- Done: 反復 4 の評価の差し戻し 2 件を直した。(1) `SnapTo` の標本をミキサーが専用に保ち（`m_SnapSample`）、フェードが終わる Update まで `SetEnvironmentSample`・`IAudioEnvironmentSource` のどちらの値が来てもその標本から各層の目標を求める。フェード中は層の重みの平滑を飛ばすので、フェードの終わりの Update の各層のゲインは目標（group は正規化後のゲイン）に一致する。通常の入力はフェードが終わった次の Update から効く。(2) group の無音の閾値を `kAmbienceGroupSilenceWeight`（1e-6、`Private/Audio/AmbienceDefinition.h`）にして検査と実行時の正規化で共有し、`AmbienceLayerDefinition::EvaluateMaxWeight()`（各曲線の有効範囲内の最大値を `EvaluateWeight` と同じ順序・float で掛けて [0,1] に丸める）が group のどの層でも閾値以下なら `GroupZeroWeight` で拒否する。新しいファイルの名前空間の閉じのコメントを日本語にした。`AudioFlow.md`・`GR75Acceptance.md` を同じ中身に直した。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT=0 で `Game.exe` をリンク、`error C`/`error LNK`/`error MSB` 0 件（`.harness/runs/20261130-055946/verify-G16-GR75-AMBIENCE-U15-build.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。verify の ctest の行は試験を回さない決まりにより回していない。
+- Notes(G16-GR75-AMBIENCE): 反復 4 の Notes の「`SnapTo` の標本を保つ間に `SetEnvironmentSample` を呼ぶと、その値が目標になる」は取り消し。今は SnapTo の標本がフェードの終わりまで目標を決め、手動の標本はフェードの後に効く。屋内度は今までどおりゾーンの時定数で寄せ、フェード中の目標はその屋内度で評価する。
+- 人が聴くときの見どころ: 前と同じ。既定の ambience.json と実の入力がまだ無いので、今はゲームの音は変わらない。G16-GR75-AMBIENCE-CHECK で、`SnapTo` で天気を跳ばした直後に手動の標本を変えても、指定の秒数で切替後の音に着くかを聴く。
+- Next: なし（この項目は完了）。
