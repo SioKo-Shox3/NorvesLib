@@ -33,6 +33,8 @@ namespace NorvesLib::Modules::Cinematic
 
     /// GameThread 専用。最後に押されたショットを評価し、フレームのカメラを確定する。
     /// 描画へ渡すカメラには有効な重ね合わせだけを書き、どのレイヤーも空なら入力の PostProcess を保つ。
+    /// 最後のレイヤーが外れたとき、主カメラが Director の書いた値のままなら、上書き前の入力の PostProcess に戻す。
+    /// 既定のカメラは bValid=false に、固有の設定を持つカメラはその設定に戻る。
     /// ゲームカメラをそのまま出力するときも、CutSerial には Director の通し番号を書く。
     /// Cut()、時間 0 の PushShot / ReleaseShot によるショットの切り替え、取り込んだ入力の CutSerial が前回と異なる場合に、それぞれ 1 増える。
     /// 描画側が見るのは前フレームからの変化だけなので、出力の番号は入力の値と一致しなくてもよい。
@@ -99,6 +101,8 @@ namespace NorvesLib::Modules::Cinematic
         Core::Rendering::CameraProxy EvaluateShot(Shot& shot, float dt);
 
         PostProcessLayers* m_PostProcessLayers = nullptr;
+        /// Director が上書きする前の入力の PostProcess。
+        Core::Rendering::PostProcessSettings m_InputPost;
         Core::Rendering::PostProcessSettings m_AppliedPost;
         Core::Rendering::CameraProxy m_GameCamera;
         bool m_bGameCameraSubmitted = false;
