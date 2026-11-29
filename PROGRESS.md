@@ -13702,3 +13702,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G13-GR23-SCENT-PASS): 撮影の帯の点は撮影を要求した時の表示の線分の写しの上に取る。撮れるまでに窓が動く量（数フレームで数 cm）に対し、目標の弧長を窓の両端から 1.5 m 内側に収め、破線の中央は目標から 1 m 以内なので窓の内側に残る。
 - U12 表示の要求が無いフレームの更新で作業配列を作らずに抜ける: 着地(直し 0 回)
 - U13 帯の描画回数の記録とスモークの描画の判定を開発構成だけに限り、使われないフレーム番号を消す: 着地(直し 0 回)
+## G13-GR23-SCENT-PASS 差し戻しの直し 2（2026-11-30、run 20261130-055214・反復 3）
+- Done: 評価の指摘 2 点を直した。(1) `ScentTrailDisplay::Update` は表示の要求が無いフレームで作業配列を作らずに抜け、表示中なら拡張を無効にしてデータを外す（嗅いでいない Debug のフレームでメモリの確保と解放が起きない）。(2) 帯のパスが全画面の描画を積んだ回数の記録（`ScentTrailDrawFeedback`）、AI モジュールの記録の生成と `IAIModule::GetScentTrailRecordedDraws`、スモークの `not_drawn` の判定と合格の行の `draws=` を `NORVES_BUILD_DEVELOPMENT` の中に入れ、Release では記録も加算も判定も作らない。書くだけで読まれていなかったフレーム番号（`LastRecordedFrameNumber`）は消した（パスにフレームの通し番号を持ち込まない）。受け入れの文書に、描画回数の判定は開発構成だけと書いた。
+- 証拠: `.harness/runs/20261130-055214/G13-GR23-SCENT-PASS-U13-verify.txt`（タスクの確かめのビルド `cmake --build build --config Debug --target Game -- /m:1` が exit=0 で `Game.exe` を生成、`git diff --numstat` と `--ignore-cr-at-eol` が一致、変えた 3 つの .cpp を Release の設定・`NORVES_BUILD_DEVELOPMENT=0` で MSVC の `/Zs` にかけて 3 つとも exit=0）。
+- 試験: verify の ctest の 2 行は回していない（試験は作らない・回さない決まり）。撮影・起動の確かめもしていない（撮影・計測の確かめは回さない決まり）。
+- 見どころ: 前の反復と同じ（`Game.exe --ai-scent-smoke` の平地の帯と、Debug・RelWithDebInfo の合格の行の `draws=<n>`）。
+- Next: ランナーの評価者の反証（RenderThread・パイプラインの構成は危険地帯）。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。
