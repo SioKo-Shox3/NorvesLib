@@ -26,6 +26,7 @@
 #include "Core/Public/Rendering/ToneMappingPass.h"
 #include "Core/Public/Resource/SkinnedMeshResource.h"
 #include "GameModes/AISmoke/AINavSmokeMode.h"
+#include "GameModes/AISmoke/AIScentSmokeMode.h"
 #include "GameModes/DogMovementSmoke/DogMovementSmokeMode.h"
 #include "GameModes/CombatSlice/CombatSliceMode.h"
 #if NORVES_BUILD_DEVELOPMENT
@@ -1165,6 +1166,7 @@ namespace Game
         m_bPoseModifiersOffRequested = false;
         m_bDogMovementSmoke = false;
         m_bAINavSmoke = false;
+        m_bAIScentSmoke = false;
         m_bCombatSmoke = false;
         m_bEncounterSmoke = false;
         m_bEnemySmoke = false;
@@ -1851,6 +1853,16 @@ namespace Game
                     return false;
                 }
                 m_bAINavSmoke = true;
+                continue;
+            }
+            if (args[i] == TEXT("--ai-scent-smoke"))
+            {
+                if (m_bAIScentSmoke)
+                {
+                    LOG_ERROR("--ai-scent-smoke が重複しています");
+                    return false;
+                }
+                m_bAIScentSmoke = true;
                 continue;
             }
             if (args[i] == TEXT("--dog-movement-smoke"))
@@ -4241,10 +4253,16 @@ namespace Game
                 return false;
             }
         }
-        if (m_bAINavSmoke && (m_bDogMovementSmoke || combatSliceSmokeCount != 0 || m_SoakResetCount > 0 ||
-                              m_bAnimationDebugRequested))
+        if (m_bAINavSmoke && m_bAIScentSmoke)
         {
-            LOG_ERROR("--ai-nav-smoke は犬の移動比較・戦闘スモーク・--soak-reset・--animation-debug と併用できません");
+            LOG_ERROR("--ai-nav-smoke と --ai-scent-smoke は併用できません");
+            return false;
+        }
+        if ((m_bAINavSmoke || m_bAIScentSmoke) && (m_bDogMovementSmoke || combatSliceSmokeCount != 0 ||
+                                                   m_SoakResetCount > 0 || m_bAnimationDebugRequested))
+        {
+            LOG_ERROR("%s は犬の移動比較・戦闘スモーク・--soak-reset・--animation-debug と併用できません",
+                      m_bAIScentSmoke ? "--ai-scent-smoke" : "--ai-nav-smoke");
             return false;
         }
         if (combatSliceSmokeCount > 1)
@@ -5779,6 +5797,9 @@ namespace Game
 
     bool GameApplicationHandler::ResolveStartupScene()
     {
+        const char* smokeOption = m_bAIScentSmoke ? "--ai-scent-smoke" :
+                                  m_bAINavSmoke ? "--ai-nav-smoke" :
+                                  m_bDogMovementSmoke ? "--dog-movement-smoke" : nullptr;
 #if NORVES_BUILD_DEVELOPMENT
         if (!m_ShishaShowcaseScene.empty())
         {
@@ -5792,25 +5813,24 @@ namespace Game
                 LOG_ERROR("--scene-cycle-smoke は --shisha-showcase と併用できません");
                 return false;
             }
-            if (m_bDogMovementSmoke || m_bAINavSmoke)
+            if (smokeOption)
             {
-                LOG_ERROR("%s は --shisha-showcase と併用できません", m_bAINavSmoke ? "--ai-nav-smoke" : "--dog-movement-smoke");
+                LOG_ERROR("%s は --shisha-showcase と併用できません", smokeOption);
                 return false;
             }
             return true;
         }
 #endif
-        if (m_bDogMovementSmoke || m_bAINavSmoke)
+        if (smokeOption)
         {
-            const char* option = m_bAINavSmoke ? "--ai-nav-smoke" : "--dog-movement-smoke";
             if (!m_StartupSceneId.empty() || !m_StartupSceneView.empty())
             {
-                LOG_ERROR("--scene・--scene-view は %s と併用できません", option);
+                LOG_ERROR("--scene・--scene-view は %s と併用できません", smokeOption);
                 return false;
             }
             if (m_SceneCycle.IsEnabled())
             {
-                LOG_ERROR("--scene-cycle-smoke は %s と併用できません", option);
+                LOG_ERROR("--scene-cycle-smoke は %s と併用できません", smokeOption);
                 return false;
             }
             return true;
@@ -6101,6 +6121,9 @@ namespace Game
         const Container::TWeakPtr<CameraLateUpdateSlot> lateCameraSlot = m_CameraLateUpdateSlot;
         registerMode(AINavSmoke, [](const GameModeParams&) -> Container::TUniquePtr<IGameMode> {
             return MakeUnique<AINavSmokeMode>();
+        });
+        registerMode(AIScentSmoke, [](const GameModeParams&) -> Container::TUniquePtr<IGameMode> {
+            return MakeUnique<AIScentSmokeMode>();
         });
         const auto dogDrive = m_DogDrive;
         const bool bDogAutopilot = m_bDogMovementAutopilot;
@@ -6520,6 +6543,10 @@ namespace Game
         {
             startMode = AINavSmoke;
         }
+        else if (m_bAIScentSmoke)
+        {
+            startMode = AIScentSmoke;
+        }
         else if (m_bCombatSmoke || m_bEncounterSmoke || m_bEnemySmoke || m_SoakResetCount > 0)
         {
             startMode = CombatSlice;
@@ -6554,6 +6581,10 @@ namespace Game
         else if (m_bAINavSmoke)
         {
             LOG_INFO("AI のナビゲーション場面を開始します");
+        }
+        else if (m_bAIScentSmoke)
+        {
+            LOG_INFO("AI の嗅覚を確かめる場面を開始します");
         }
         else if (m_bCombatSmoke || m_bEncounterSmoke || m_bEnemySmoke || m_SoakResetCount > 0)
         {

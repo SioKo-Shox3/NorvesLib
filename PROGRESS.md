@@ -13860,3 +13860,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U7 撮影の比較のスクリプトと受け入れの文書を足す: 着地(直し 0 回)
 - U4 犬の嗅ぐ操作から表示の要求を出す: 着地(直し 0 回)
 - Notes(G13-GR23-SCENT-PASS): 帯のシェーダーは空の画素を `Common/DepthConvention.glsl` の `IsBackgroundDepth` で判定する（既定は逆 Z でクリア 0 のため、要件の「深度 0.999999 以上」は使わない）。世界の位置はカメラ相対の逆ビュー射影で戻し、線分も CPU でカメラ相対にして渡す（遠い座標での精度のため）。`PostTonemap` の段の色は既存の `ToneMappedColor` の名前で読み書きでき、RenderExtension の helpers は足していない。
+- U5 嗅覚のスモークの場面 --ai-scent-smoke を作る: 着地(直し 0 回)
