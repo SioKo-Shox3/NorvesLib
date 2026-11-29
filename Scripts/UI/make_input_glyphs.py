@@ -23,6 +23,9 @@ KEY_LEGENDS = {
     "NumpadAdd": "+", "NumpadSubtract": "−", "NumpadMultiply": "*",
     "NumpadDivide": "/", "NumpadDecimal": ".", "NumpadEnter": "Enter",
 }
+SHORT_KEY_LEGENDS = {
+    "Backspace": "BkSp", "CapsLock": "Caps", "NumLock": "NumLk", "ScrollLock": "ScrLk",
+}
 PUNCTUATION = {
     "Semicolon": (";", "セミコロン"), "Equal": ("=", "イコール"),
     "Comma": (",", "コンマ"), "Minus": ("-", "マイナス"),
@@ -53,8 +56,18 @@ def px(*coordinates):
 
 @lru_cache(maxsize=32)
 def load_font(filename, size):
-    return ImageFont.truetype(ROOT / "Assets/Fonts" / filename, size,
+    font = ImageFont.truetype(ROOT / "Assets/Fonts" / filename, size,
                               layout_engine=ImageFont.Layout.BASIC)
+    try:
+        axes = font.get_variation_axes()
+    except OSError:
+        # 固定フォントには可変軸がない。
+        return font
+    if any(axis.get("name") == b"Weight" for axis in axes):
+        font.set_variation_by_axes([
+            400 if axis.get("name") == b"Weight" else axis["default"] for axis in axes
+        ])
+    return font
 
 
 def engrave(draw, text, box, size, fill):
@@ -86,7 +99,8 @@ def keyboard_names():
 
 
 def draw_key(draw, name):
-    legend = label = KEY_LEGENDS.get(name, name)
+    label = KEY_LEGENDS.get(name, name)
+    legend = SHORT_KEY_LEGENDS.get(name, label)
     mark = ""
     if name in PUNCTUATION:
         legend, label = PUNCTUATION[name]

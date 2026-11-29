@@ -5,7 +5,7 @@
 
 ## 刻印と図形
 
-英字と数字には [Inter Regular](../../Fonts/Inter-Regular.ttf)、日本語と記号には [Noto Sans JP](../../Fonts/NotoSansJP.ttf) を使っています。両フォントのライセンスは SIL Open Font License 1.1 です。[Inter のライセンス](../../Fonts/OFL-Inter.txt)・[Noto Sans JP のライセンス](../../Fonts/OFL-NotoSansJP.txt)
+英字と数字には [Inter Regular](../../Fonts/Inter-Regular.ttf)、日本語と記号には [Noto Sans JP](../../Fonts/NotoSansJP.ttf) を使っています。どちらのフォントも刻印の太さは Regular（400）です。両フォントのライセンスは SIL Open Font License 1.1 です。[Inter のライセンス](../../Fonts/OFL-Inter.txt)・[Noto Sans JP のライセンス](../../Fonts/OFL-NotoSansJP.txt)
 
 グリフは形、明度、刻印で区別できます。キーには明るい面と暗い下縁があり、左右の修飾キーやテンキーには補助刻印が付きます。マウスは押す領域を暗く塗り、移動とスクロールは矢印で示します。パッドの正面ボタンでは、位置名と、菱形に並ぶ四つの丸のうち塗りつぶした丸が同じ方向を指します。十字キーでは該当する腕を塗り、ショルダーとトリガーは横長と縦長の形で、スティック押し込みは円内の下向き矢印で示します。
 
