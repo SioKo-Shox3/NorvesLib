@@ -13699,3 +13699,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done(反復 6): 判断役の判断(`blocked/resolved/G16-GR75-EVENTS.md`)に従い、verify の 3 行を `cmake --build build --config Debug --target Game -- /m:1` の 1 行に置き換えた(消えた台本 `Scripts/Test-M9World.ps1` の行、ctest の行、ソースの無い試験のターゲット `AudioBackendLifetimeTest`・`PhysicsDynamicsTest` を外した)。実装には手を入れず、done-when の (1)〜(4) はコミット c7bb1cba1〜937f45a7b で着地済み。(5) の試験は絶対規則 11 により無いものとして扱った。
 - 証拠(反復 6): `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・`error C`/`error LNK` 0 件で `Game.exe` までリンク(`.harness/runs/20261130-005210/iter6-G16-GR75-EVENTS-build.txt`)。
 - U10 衝突の結線の購読を Bind ごとの状態にし、解除済みの通知を結線に届けない: 着地(直し 0 回)
+- U11 未登録の音のイベントの警告済みの名前を、定義を適用し直しても保つ: 着地(直し 0 回)
