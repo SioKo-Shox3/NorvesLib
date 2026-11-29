@@ -33,6 +33,7 @@ namespace NorvesLib::Modules::Cinematic
     PostProcessLayers::PostProcessLayers()
         : m_AssetRoot(Core::Asset::AssetFileReader::GetCompiledDefaultAssetRoot())
     {
+        ResetWeatherMapSource();
     }
 
     PostProcessLayers::~PostProcessLayers() = default;
@@ -44,6 +45,7 @@ namespace NorvesLib::Modules::Cinematic
             return;
         }
         m_AssetRoot = assetRoot;
+        ResetWeatherMapSource();
         for (auto& target : m_Targets)
         {
             target.Source = nullptr;
@@ -178,6 +180,50 @@ namespace NorvesLib::Modules::Cinematic
         ClearTarget(Layer::Weather, seconds, Curve::SmoothStep);
     }
 
+    void PostProcessLayers::SetWeatherInputs(const PostProcessWeatherInputs* inputs)
+    {
+        m_WeatherInputState = inputs ? WeatherInputState::Enabled : WeatherInputState::Disabled;
+        if (inputs)
+        {
+            m_WeatherInputs = *inputs;
+        }
+    }
+
+    void PostProcessLayers::ResetWeatherMapSource()
+    {
+        m_WeatherMapSource.SetSource(m_AssetRoot, "PostProcess/weather.ppmap.json");
+        m_FailedWeatherProfile.clear();
+    }
+
+    void PostProcessLayers::UpdateWeatherFromMap(float dt)
+    {
+        if (m_WeatherMapSource.Poll(dt))
+        {
+            m_FailedWeatherProfile.clear();
+        }
+        if (m_WeatherInputState == WeatherInputState::Unset)
+        {
+            return;
+        }
+
+        // 未読時の GetMap() は既定の空の表を返し、解除には既定の 4 秒を使う。
+        const auto& map = m_WeatherMapSource.GetMap();
+        if (m_WeatherInputState == WeatherInputState::Enabled && m_WeatherMapSource.HasMap())
+        {
+            const auto choice = EvaluatePostProcessWeatherMap(map, m_WeatherInputs);
+            if (choice.bFound && choice.Profile != AnsiStringView(m_FailedWeatherProfile))
+            {
+                if (SetWeatherProfile(choice.Profile, choice.Weight, map.BlendSeconds))
+                {
+                    m_FailedWeatherProfile.clear();
+                    return;
+                }
+                m_FailedWeatherProfile = choice.Profile;
+            }
+        }
+        ClearWeather(map.BlendSeconds);
+    }
+
     void PostProcessLayers::SetWeatherTint(const float shadowTint[3])
     {
         float tint[3];
@@ -219,12 +265,20 @@ namespace NorvesLib::Modules::Cinematic
 
     void PostProcessLayers::ClearShotOverride(float seconds, Curve curve)
     {
+        // カットやリセットでは、既に解除へ向かっているショットも即時に外す。
+        if (seconds == 0.0f && !Target(Layer::Shot).bAssigned && m_Mixer.IsTransitioning(Layer::Shot))
+        {
+            Target(Layer::Shot) = LayerTarget{};
+            m_Mixer.ClearLayer(Layer::Shot);
+            return;
+        }
         ClearTarget(Layer::Shot, seconds, curve);
     }
 
     void PostProcessLayers::Advance(float unscaledDt)
     {
         const float dt = unscaledDt > 0.0f ? unscaledDt : 0.0f;
+        UpdateWeatherFromMap(dt);
         auto& base = Target(Layer::Base);
         auto& weather = Target(Layer::Weather);
         const bool baseChanged = base.Source && base.Source->Source.Poll(dt);
@@ -266,6 +320,9 @@ namespace NorvesLib::Modules::Cinematic
 
     void PostProcessLayers::Reset()
     {
+        ResetWeatherMapSource();
+        m_WeatherInputState = WeatherInputState::Unset;
+        m_WeatherInputs = {};
         m_Mixer = {};
         for (auto& target : m_Targets)
         {

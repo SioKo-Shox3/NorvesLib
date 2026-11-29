@@ -2,6 +2,7 @@
 #include "Cinematic/CameraDirector.h"
 
 #include "Cinematic/CameraBlend.h"
+#include "Cinematic/PostProcessLayers.h"
 #include "Rendering/RenderWorld.h"
 #include <algorithm>
 #include <cmath>
@@ -31,6 +32,59 @@ namespace NorvesLib::Modules::Cinematic
     }
 #endif
 
+    namespace
+    {
+        Core::Rendering::PostProcessBlendCurve ToPostProcessCurve(BlendCurve curve)
+        {
+            using Core::Rendering::PostProcessBlendCurve;
+            switch (curve)
+            {
+            case BlendCurve::Linear: return PostProcessBlendCurve::Linear;
+            case BlendCurve::EaseIn: return PostProcessBlendCurve::EaseIn;
+            case BlendCurve::EaseOut: return PostProcessBlendCurve::EaseOut;
+            case BlendCurve::EaseInOut: return PostProcessBlendCurve::SmoothStep;
+            }
+            return PostProcessBlendCurve::Linear;
+        }
+    }
+
+    void CameraDirector::SetPostProcessLayers(PostProcessLayers* layers)
+    {
+        m_PostProcessLayers = layers;
+    }
+
+    void CameraDirector::SyncShotOverride(const BlendSpec& spec)
+    {
+        if (!m_PostProcessLayers)
+        {
+            return;
+        }
+        const float seconds = spec.IsCut() ? 0.0f : spec.DurationSeconds;
+        const auto curve = ToPostProcessCurve(spec.Curve);
+        if (!m_Shots.empty() && m_Shots.back().State.bOverridePost)
+        {
+            m_PostProcessLayers->SetShotOverride(m_Shots.back().State.Post, seconds, curve);
+        }
+        else
+        {
+            m_PostProcessLayers->ClearShotOverride(seconds, curve);
+        }
+    }
+
+    void CameraDirector::WriteCamera(CameraProxy camera, Core::Rendering::RenderWorld& renderWorld) const
+    {
+        camera.CutSerial = m_CutSerial;
+        if (m_PostProcessLayers)
+        {
+            const auto& post = m_PostProcessLayers->GetOutput();
+            if (post.bValid)
+            {
+                camera.PostProcess = post;
+            }
+        }
+        renderWorld.SetMainCamera(camera);
+    }
+
     void CameraDirector::BeginFrame([[maybe_unused]] Core::Rendering::RenderWorld& renderWorld)
     {
 #if NORVES_BUILD_DEVELOPMENT
@@ -59,12 +113,10 @@ namespace NorvesLib::Modules::Cinematic
             return;
         }
         ConsumeInputCutSerial(proxy.CutSerial);
-        CameraProxy camera = proxy;
-        camera.CutSerial = m_CutSerial;
 #if NORVES_BUILD_DEVELOPMENT
         CheckExternalWrite(renderWorld, "before_immediate");
 #endif
-        renderWorld.SetMainCamera(camera);
+        WriteCamera(proxy, renderWorld);
 #if NORVES_BUILD_DEVELOPMENT
         RememberWriteCount(renderWorld);
 #endif
@@ -83,6 +135,7 @@ namespace NorvesLib::Modules::Cinematic
         shot.State = state;
         shot.Focus.Reset();
         BeginTransition(blendIn, bFromPassThrough);
+        SyncShotOverride(blendIn);
         return shot.Handle;
     }
 
@@ -93,7 +146,13 @@ namespace NorvesLib::Modules::Cinematic
         {
             return false;
         }
+        const bool hadOverride = shot->State.bOverridePost;
         shot->State = state;
+        // 上書きなしのままなら、ショット切り替えで始めた解除を続ける。
+        if (shot->Handle == m_Shots.back().Handle && (hadOverride || state.bOverridePost))
+        {
+            SyncShotOverride({});
+        }
         return true;
     }
 
@@ -108,6 +167,7 @@ namespace NorvesLib::Modules::Cinematic
         if (next == m_Shots.end())
         {
             BeginTransition(blendOut);
+            SyncShotOverride(blendOut);
         }
         return true;
     }
@@ -175,6 +235,11 @@ namespace NorvesLib::Modules::Cinematic
 
     void CameraDirector::Commit(float unscaledDeltaSeconds, Core::Rendering::RenderWorld& renderWorld)
     {
+        const float dt = std::isfinite(unscaledDeltaSeconds) && unscaledDeltaSeconds > 0.0f ? unscaledDeltaSeconds : 0.0f;
+        if (m_PostProcessLayers)
+        {
+            m_PostProcessLayers->Advance(dt);
+        }
         if (m_bGameCameraSubmitted)
         {
             ConsumeInputCutSerial(m_GameCamera.CutSerial);
@@ -236,7 +301,6 @@ namespace NorvesLib::Modules::Cinematic
         }
         if (hasTarget)
         {
-            const float dt = std::isfinite(unscaledDeltaSeconds) && unscaledDeltaSeconds > 0.0f ? unscaledDeltaSeconds : 0.0f;
             CameraProxy camera = m_Shots.empty() ? m_GameCamera : EvaluateShot(m_Shots.back(), dt);
             const auto sourceId = m_bHasGameCamera ? m_GameCamera.SourceCameraId : camera.SourceCameraId;
             if (IsBlending())
@@ -267,7 +331,7 @@ namespace NorvesLib::Modules::Cinematic
 #if NORVES_BUILD_DEVELOPMENT
         CheckExternalWrite(renderWorld, "before_commit");
 #endif
-        renderWorld.SetMainCamera(m_LastOutput);
+        WriteCamera(m_LastOutput, renderWorld);
 #if NORVES_BUILD_DEVELOPMENT
         RememberWriteCount(renderWorld);
         m_bWrotePreviousCommit = true;
@@ -279,7 +343,13 @@ namespace NorvesLib::Modules::Cinematic
     {
         // リセット前に渡したハンドルが直後のショットを指さないよう、採番は引き継ぐ。
         const uint32_t nextId = m_NextShotId;
+        auto* layers = m_PostProcessLayers;
         *this = CameraDirector{};
         m_NextShotId = nextId;
+        m_PostProcessLayers = layers;
+        if (layers)
+        {
+            layers->ClearShotOverride(0.0f, Core::Rendering::PostProcessBlendCurve::Linear);
+        }
     }
 }

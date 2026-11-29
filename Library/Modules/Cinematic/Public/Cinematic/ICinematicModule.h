@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "Cinematic/CameraDirector.h"
+#include "Cinematic/PostProcessLayers.h"
 #include "Container/PointerTypes.h"
 #include "Module/IModule.h"
 #include "Module/ModuleRegistry.h"
@@ -13,6 +14,7 @@ namespace NorvesLib::Modules::Cinematic
     public:
         virtual ~ICinematicModule() = default;
         virtual CameraDirector& GetCameraDirector() = 0;
+        virtual PostProcessLayers& GetPostProcessLayers() = 0;
     };
 
     [[nodiscard]] Core::Container::TUniquePtr<ICinematicModule> CreateCinematicModule();

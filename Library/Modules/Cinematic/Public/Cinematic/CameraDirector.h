@@ -6,6 +6,7 @@
 #include "Cinematic/HandheldNoise.h"
 #include "Container/VariableArray.h"
 #include "Debug/DebugConfig.h"
+#include "Rendering/PostProcessProfile.h"
 #include "Rendering/SceneProxy.h"
 
 namespace NorvesLib::Core::Rendering
@@ -15,6 +16,8 @@ namespace NorvesLib::Core::Rendering
 
 namespace NorvesLib::Modules::Cinematic
 {
+    class PostProcessLayers;
+
     struct CameraShotState
     {
         /// 姿勢、レンズ、露出、レターボックスとフェードを含むショットの基準カメラ。
@@ -23,10 +26,14 @@ namespace NorvesLib::Modules::Cinematic
         bool bDriveFocus = false;
         FocusSettings Focus;
         HandheldSettings Handheld;
+        /// 有効ならショットのレイヤー（最上段）にこのプロファイルを置く。
+        bool bOverridePost = false;
+        Core::Rendering::PostProcessProfile Post;
     };
 
     /// GameThread 専用。最後に押されたショットを評価し、フレームのカメラを確定する。
-    /// ゲームカメラをそのまま出力するときも、CutSerial だけは入力とのビット一致の例外で、Director の通し番号を書く。
+    /// 描画へ渡すカメラには有効な重ね合わせだけを書き、どのレイヤーも空なら入力の PostProcess を保つ。
+    /// ゲームカメラをそのまま出力するときも、CutSerial には Director の通し番号を書く。
     /// Cut()、時間 0 の PushShot / ReleaseShot によるショットの切り替え、取り込んだ入力の CutSerial が前回と異なる場合に、それぞれ 1 増える。
     /// 描画側が見るのは前フレームからの変化だけなので、出力の番号は入力の値と一致しなくてもよい。
     class CameraDirector
@@ -41,6 +48,8 @@ namespace NorvesLib::Modules::Cinematic
         /// ショットもブレンドもなければ Director の書き込みとして描画側へすぐ渡す。
         /// CutSerial には Commit と同じ Director の通し番号を使い、同じ入力で二度増やさない。
         void SubmitGameCameraImmediate(const Core::Rendering::CameraProxy& proxy, Core::Rendering::RenderWorld& renderWorld);
+        /// 重ね合わせに使う束を借りる。nullptr なら入力の PostProcess をそのまま渡す。
+        void SetPostProcessLayers(PostProcessLayers* layers);
         ShotHandle PushShot(const CameraShotState& state, const BlendSpec& blendIn);
         /// ショットの時刻とピントの履歴を保ったまま設定を差し替える。
         bool UpdateShot(ShotHandle handle, const CameraShotState& state);
@@ -59,6 +68,7 @@ namespace NorvesLib::Modules::Cinematic
         void Reset();
 
         [[nodiscard]] bool HasOutput() const { return m_bHasOutput; }
+        /// 重ね合わせを掛ける前の、次のカメラブレンドの起点を返す。
         [[nodiscard]] const Core::Rendering::CameraProxy& GetLastOutput() const { return m_LastOutput; }
         [[nodiscard]] bool IsBlending() const { return !m_Transition.Spec.IsCut(); }
         [[nodiscard]] size_t GetShotCount() const { return m_Shots.size(); }
@@ -81,10 +91,13 @@ namespace NorvesLib::Modules::Cinematic
             bool bFromGameCamera = false;
         };
 
+        void SyncShotOverride(const BlendSpec& spec);
+        void WriteCamera(Core::Rendering::CameraProxy camera, Core::Rendering::RenderWorld& renderWorld) const;
         void ConsumeInputCutSerial(uint32_t input);
         void BeginTransition(const BlendSpec& spec, bool bFromPassThrough = false);
         Core::Rendering::CameraProxy EvaluateShot(Shot& shot, float dt);
 
+        PostProcessLayers* m_PostProcessLayers = nullptr;
         Core::Rendering::CameraProxy m_GameCamera;
         bool m_bGameCameraSubmitted = false;
         bool m_bHasGameCamera = false;

@@ -1,6 +1,7 @@
 ﻿// GameThread 専用。Base → Weather → Shot（最上段）の順に重ね、全部空なら bValid=false を返す。
 #pragma once
 
+#include "Cinematic/PostProcessWeatherMap.h"
 #include "Container/PointerTypes.h"
 #include "Container/String.h"
 #include "Container/StringView.h"
@@ -26,6 +27,8 @@ namespace NorvesLib::Modules::Cinematic
         void ClearBaseProfile(float seconds);
         bool SetWeatherProfile(Core::Container::AnsiStringView name, float weight, float seconds);
         void ClearWeather(float seconds);
+        /// 環境入力をコピーする。nullptr なら天候を解除し、初回の指定までは手動の天候を保つ。
+        void SetWeatherInputs(const PostProcessWeatherInputs* inputs);
         void SetWeatherTint(const float shadowTint[3]);
         void ClearWeatherTint();
         void SetShotOverride(const Core::Rendering::PostProcessProfile& profile, float seconds, Core::Rendering::PostProcessBlendCurve curve);
@@ -42,6 +45,8 @@ namespace NorvesLib::Modules::Cinematic
         using Curve = Core::Rendering::PostProcessBlendCurve;
         using Profile = Core::Rendering::PostProcessProfile;
 
+        enum class WeatherInputState { Unset, Disabled, Enabled };
+
         struct NamedSource
         {
             Core::Container::AnsiString Name;
@@ -57,6 +62,8 @@ namespace NorvesLib::Modules::Cinematic
             Curve BlendCurve = Curve::SmoothStep;
         };
 
+        void ResetWeatherMapSource();
+        void UpdateWeatherFromMap(float dt);
         NamedSource* FindOrLoad(Core::Container::AnsiStringView name);
         LayerTarget& Target(Layer layer);
         bool SetNamedProfile(Layer layer, Core::Container::AnsiStringView name, float seconds);
@@ -64,6 +71,10 @@ namespace NorvesLib::Modules::Cinematic
         void ClearTarget(Layer layer, float seconds, Curve curve);
 
         Core::Container::AnsiString m_AssetRoot;
+        PostProcessWeatherMapSource m_WeatherMapSource;
+        PostProcessWeatherInputs m_WeatherInputs;
+        WeatherInputState m_WeatherInputState = WeatherInputState::Unset;
+        Core::Container::AnsiString m_FailedWeatherProfile;
         Core::Container::VariableArray<Core::Container::TUniquePtr<NamedSource>> m_Sources;
         Core::Rendering::PostProcessProfileMixer m_Mixer;
         LayerTarget m_Targets[static_cast<unsigned>(Layer::Count)];
