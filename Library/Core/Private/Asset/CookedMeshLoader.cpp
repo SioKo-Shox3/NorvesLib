@@ -133,6 +133,36 @@ namespace NorvesLib::Core::Asset
             return (handedness == 0x3C00u || handedness == 0xBC00u) && bNonzeroTangent;
         }
 
+        CookedMeshParseStatus ReadMeshVertexExtras(const uint8_t* data, size_t extraVertexOffset, uint32_t vertexCount,
+                                                   Container::VariableArray<Rendering::MeshVertexExtra>& outExtras)
+        {
+            namespace ExtraOffset = Rendering::MeshVertexExtraOffset;
+            outExtras.reserve(vertexCount);
+            for (uint32_t vertexIndex = 0; vertexIndex < vertexCount; ++vertexIndex)
+            {
+                const size_t recordOffset =
+                    extraVertexOffset + static_cast<size_t>(vertexIndex) * Rendering::MeshVertexExtraSize;
+                Rendering::MeshVertexExtra extra;
+                for (size_t component = 0; component < 4; ++component)
+                {
+                    extra.Tangent[component] =
+                        ReadLe16(data, recordOffset + ExtraOffset::Tangent + component * sizeof(uint16_t));
+                    extra.Color0[component] = data[recordOffset + ExtraOffset::Color0 + component];
+                }
+                for (size_t component = 0; component < 2; ++component)
+                {
+                    extra.TexCoord1[component] =
+                        ReadLe16(data, recordOffset + ExtraOffset::TexCoord1 + component * sizeof(uint16_t));
+                }
+                if (!CheckMeshVertexExtra(extra))
+                {
+                    return CookedMeshParseStatus::InvalidFloatOrBounds;
+                }
+                outExtras.push_back(extra);
+            }
+            return CookedMeshParseStatus::Success;
+        }
+
         bool IsPrintableAscii(const uint8_t* data, size_t size)
         {
             for (size_t index = 0; index < size; ++index)
@@ -638,29 +668,11 @@ namespace NorvesLib::Core::Asset
         Container::VariableArray<Rendering::MeshVertexExtra> vertexExtras;
         if (bHasVertexExtras)
         {
-            namespace ExtraOffset = Rendering::MeshVertexExtraOffset;
-            vertexExtras.reserve(vertexCount);
-            const size_t extraVertexOffset = static_cast<size_t>(extraVertexSection.Offset);
-            for (uint32_t vertexIndex = 0; vertexIndex < vertexCount; ++vertexIndex)
+            const CookedMeshParseStatus extraStatus =
+                ReadMeshVertexExtras(data, static_cast<size_t>(extraVertexSection.Offset), vertexCount, vertexExtras);
+            if (extraStatus != CookedMeshParseStatus::Success)
             {
-                const size_t recordOffset = extraVertexOffset + static_cast<size_t>(vertexIndex) * ExtraVertexRecordSize;
-                Rendering::MeshVertexExtra extra;
-                for (size_t component = 0; component < 4; ++component)
-                {
-                    extra.Tangent[component] =
-                        ReadLe16(data, recordOffset + ExtraOffset::Tangent + component * sizeof(uint16_t));
-                    extra.Color0[component] = data[recordOffset + ExtraOffset::Color0 + component];
-                }
-                for (size_t component = 0; component < 2; ++component)
-                {
-                    extra.TexCoord1[component] =
-                        ReadLe16(data, recordOffset + ExtraOffset::TexCoord1 + component * sizeof(uint16_t));
-                }
-                if (!CheckMeshVertexExtra(extra))
-                {
-                    return Fail(CookedMeshParseStatus::InvalidFloatOrBounds);
-                }
-                vertexExtras.push_back(extra);
+                return Fail(extraStatus);
             }
         }
 
@@ -1141,8 +1153,10 @@ namespace NorvesLib::Core::Asset
         const uint32_t vertexCount = ReadLe32(data, PageHeaderOffset::VertexCount);
         const uint32_t indexCount = ReadLe32(data, PageHeaderOffset::IndexCount);
         const uint32_t fallbackIndexCount = ReadLe32(data, PageHeaderOffset::FallbackIndexCount);
+        const uint32_t extraVertexOffset = ReadLe32(data, PageHeaderOffset::ExtraVertexOffset);
+        const bool bExtras = extraVertexOffset != 0;
 
-        if (ReadLe64(data, PageHeaderOffset::Reserved0) != 0 || ReadLe64(data, PageHeaderOffset::Reserved1) != 0 ||
+        if (ReadLe32(data, PageHeaderOffset::Reserved0) != 0 || ReadLe64(data, PageHeaderOffset::Reserved1) != 0 ||
             ReadLe64(data, PageHeaderOffset::Reserved2) != 0)
         {
             return CookedMeshParseStatus::ReservedFieldNonZero;
@@ -1156,23 +1170,29 @@ namespace NorvesLib::Core::Asset
             return CookedMeshParseStatus::InvalidPageData;
         }
 
-        // ページの中の並び: header -> cluster -> vertex -> index -> fallback index（8 バイトに詰める）
+        // フォールバックのインデックスの末尾を 8 バイトに揃え、節があればそこから拡張の頂点が続く。
         const uint64_t clusterOffset = PageHeaderSize;
         const uint64_t vertexOffset = clusterOffset + static_cast<uint64_t>(clusterCount) * ClusterRecordSize;
         const uint64_t indexOffset = vertexOffset + static_cast<uint64_t>(vertexCount) * VertexRecordSize;
         const uint64_t fallbackOffset = indexOffset + static_cast<uint64_t>(indexCount) * sizeof(uint32_t);
         const uint64_t contentEnd = fallbackOffset + static_cast<uint64_t>(fallbackIndexCount) * sizeof(uint32_t);
+        const uint64_t alignedContentEnd =
+            (contentEnd + SectionAlignment - 1) & ~static_cast<uint64_t>(SectionAlignment - 1);
+        const uint64_t pageEnd =
+            alignedContentEnd + (bExtras ? static_cast<uint64_t>(vertexCount) * ExtraVertexRecordSize : 0);
         if (ReadLe32(data, PageHeaderOffset::ClusterOffset) != clusterOffset ||
             ReadLe32(data, PageHeaderOffset::VertexOffset) != vertexOffset ||
             ReadLe32(data, PageHeaderOffset::IndexOffset) != indexOffset ||
             ReadLe32(data, PageHeaderOffset::FallbackIndexOffset) != fallbackOffset ||
             contentEnd > std::numeric_limits<uint32_t>::max() ||
-            static_cast<uint64_t>(pageBytes.size()) != ((contentEnd + SectionAlignment - 1) & ~(SectionAlignment - 1)))
+            (bExtras && (vertexCount == 0 || extraVertexOffset != alignedContentEnd ||
+                         pageEnd > std::numeric_limits<uint32_t>::max())) ||
+            static_cast<uint64_t>(pageBytes.size()) != pageEnd)
         {
             return CookedMeshParseStatus::InvalidPageData;
         }
 
-        for (uint64_t paddingOffset = contentEnd; paddingOffset < pageBytes.size(); ++paddingOffset)
+        for (uint64_t paddingOffset = contentEnd; paddingOffset < alignedContentEnd; ++paddingOffset)
         {
             if (data[static_cast<size_t>(paddingOffset)] != 0)
             {
@@ -1231,6 +1251,15 @@ namespace NorvesLib::Core::Asset
                 return CookedMeshParseStatus::InvalidIndexRange;
             }
             content.FallbackIndices.push_back(vertexIndex);
+        }
+
+        if (bExtras)
+        {
+            status = ReadMeshVertexExtras(data, extraVertexOffset, vertexCount, content.VertexExtras);
+            if (status != CookedMeshParseStatus::Success)
+            {
+                return status;
+            }
         }
 
         outContent = std::move(content);
@@ -1350,9 +1379,10 @@ namespace NorvesLib::Core::Asset
                                             const SectionRange& regionSection, uint32_t lodLevelCount,
                                             uint32_t groupCount, uint32_t clusterCount, uint32_t vertexCount,
                                             uint32_t indexCount, uint32_t fallbackIndexOffset,
-                                            uint32_t fallbackIndexCount,
+                                            uint32_t fallbackIndexCount, bool bExtras,
                                             Container::VariableArray<CookedMeshCluster>& outClusters,
                                             Container::VariableArray<CookedMeshVertex>& outVertices,
+                                            Container::VariableArray<Rendering::MeshVertexExtra>& outVertexExtras,
                                             Container::VariableArray<uint32_t>& outIndices,
                                             Container::VariableArray<CookedMeshPage>& outPages)
         {
@@ -1436,6 +1466,11 @@ namespace NorvesLib::Core::Asset
                     return pageStatus;
                 }
 
+                if (bExtras != !content.VertexExtras.empty())
+                {
+                    return CookedMeshParseStatus::InvalidPageData;
+                }
+
                 // 表の件数と、ページの中の件数が一致する
                 if (content.Clusters.size() != page.ClusterCount || content.Vertices.size() != page.VertexCount ||
                     content.Indices.size() != page.IndexCount)
@@ -1460,6 +1495,10 @@ namespace NorvesLib::Core::Asset
                 for (const CookedMeshVertex& vertex : content.Vertices)
                 {
                     outVertices.push_back(vertex);
+                }
+                for (const Rendering::MeshVertexExtra& extra : content.VertexExtras)
+                {
+                    outVertexExtras.push_back(extra);
                 }
                 for (const uint32_t index : content.Indices)
                 {
@@ -1609,13 +1648,15 @@ namespace NorvesLib::Core::Asset
             return Fail(CookedMeshParseStatus::FileSizeMismatch);
         }
 
-        // v1.1 だけが、グループの BVH を持つ（Flags の bit0）。それ以外のビットは予約
+        // グループの BVH（bit0）と拡張の頂点（bit1）の旗は v1.1 だけで有効。
         const uint32_t headerFlags = ReadLe32(data, HeaderOffset::Flags);
-        if ((headerFlags & ~HeaderFlagGroupBVH) != 0 || ((headerFlags & HeaderFlagGroupBVH) != 0 && !bPaged))
+        const uint32_t allowedFlags = bPaged ? (HeaderFlagGroupBVH | HeaderFlagVertexExtra) : 0u;
+        if ((headerFlags & ~allowedFlags) != 0)
         {
             return Fail(CookedMeshParseStatus::ReservedFieldNonZero);
         }
         const bool bGroupBVH = (headerFlags & HeaderFlagGroupBVH) != 0;
+        const bool bExtras = (headerFlags & HeaderFlagVertexExtra) != 0;
 
         if (submeshCount != 1 || materialCount != 1 || clusterCount == 0 || groupCount > clusterCount ||
             indexCount % 3 != 0 || lodLevelCount == 0 || lodLevelCount > MaxLODLevels)
@@ -1871,6 +1912,7 @@ namespace NorvesLib::Core::Asset
 
         Container::VariableArray<CookedMeshCluster> clusters;
         Container::VariableArray<CookedMeshVertex> vertices;
+        Container::VariableArray<Rendering::MeshVertexExtra> vertexExtras;
         Container::VariableArray<uint32_t> indices;
         Container::VariableArray<CookedMeshPage> pages;
         Container::VariableArray<CookedMeshClusterGroup> groups;
@@ -1884,7 +1926,8 @@ namespace NorvesLib::Core::Asset
             // v1.1: ページの表のとおりに各ページを読み、v1.0 と同じ形の全体の配列へ組み直す
             const CookedMeshParseStatus pageStatus =
                 DecodeV1Pages(data, sections[2], sections[5], lodLevelCount, groupCount, clusterCount, vertexCount,
-                              indexCount, fallbackIndexOffset, fallbackIndexCount, clusters, vertices, indices, pages);
+                              indexCount, fallbackIndexOffset, fallbackIndexCount, bExtras, clusters, vertices,
+                              vertexExtras, indices, pages);
             if (pageStatus != CookedMeshParseStatus::Success)
             {
                 return Fail(pageStatus);
@@ -1987,6 +2030,7 @@ namespace NorvesLib::Core::Asset
         result.Mesh.FallbackIndexCount = fallbackIndexCount;
         result.Mesh.FallbackError = fallbackError;
         result.Mesh.Vertices = std::move(vertices);
+        result.Mesh.VertexExtras = std::move(vertexExtras);
         result.Mesh.Submeshes.push_back(submesh);
         result.Mesh.Materials.push_back(material);
         result.Mesh.Clusters = std::move(clusters);
@@ -2086,6 +2130,22 @@ namespace NorvesLib::Core::Asset
             WriteLeFloat(bytes, recordOffset + VertexRecordOffset::TexCoordV, vertex.TexCoord.V);
         }
 
+        void WriteMeshVertexExtra(WriteBuffer& bytes, size_t recordOffset, const Rendering::MeshVertexExtra& extra)
+        {
+            namespace ExtraOffset = Rendering::MeshVertexExtraOffset;
+            for (size_t component = 0; component < 4; ++component)
+            {
+                WriteLe16(bytes, recordOffset + ExtraOffset::Tangent + component * sizeof(uint16_t),
+                          extra.Tangent[component]);
+                bytes[recordOffset + ExtraOffset::Color0 + component] = extra.Color0[component];
+            }
+            for (size_t component = 0; component < 2; ++component)
+            {
+                WriteLe16(bytes, recordOffset + ExtraOffset::TexCoord1 + component * sizeof(uint16_t),
+                          extra.TexCoord1[component]);
+            }
+        }
+
         // 材質の3つのテクスチャの参照と文字列の節を書く。文字列は albedo・normal・arm の順に詰める。空の参照は (0, 0)
         void WriteV1MaterialStrings(WriteBuffer& bytes, size_t materialTableOffset, size_t stringTableOffset,
                                     const CookedMeshV1WriteInput& input)
@@ -2122,6 +2182,10 @@ namespace NorvesLib::Core::Asset
         using namespace CookedMeshFormatV1;
 
         outBytes.clear();
+        if (!input.VertexExtras.empty())
+        {
+            return false;
+        }
 
         constexpr uint64_t max32 = std::numeric_limits<uint32_t>::max();
         const uint64_t indexTotal = static_cast<uint64_t>(input.ClusterIndices.size()) + input.FallbackIndices.size();
@@ -2251,7 +2315,7 @@ namespace NorvesLib::Core::Asset
             uint32_t FirstCluster = 0;
             uint32_t ClusterCount = 0;
             uint32_t Level = 0;
-            // ページの中で占めるバイト数（クラスタの記録・頂点・インデックス）
+            // ページの中で占めるバイト数（クラスタの記録・頂点・インデックス・拡張の頂点）
             uint32_t Bytes = 0;
             uint32_t GroupIndex = CookedMeshFormatV1::InvalidGroupId;
         };
@@ -2262,19 +2326,19 @@ namespace NorvesLib::Core::Asset
             uint32_t Level = 0;
             uint32_t ItemBegin = 0;
             uint32_t ItemEnd = 0;
-            // items の範囲のバイト数（クラスタの記録・頂点・インデックス）
+            // items の範囲のバイト数（拡張の頂点を含む）
             uint64_t ContentBytes = 0;
-            // フォールバックの三角形の範囲（三角形の番号。ページが持つ頂点を含めたバイト数も数える）
+            // フォールバックの三角形の範囲（三角形の番号）。専用の頂点とその拡張もバイト数に含める。
             uint32_t FallbackTriangleBegin = 0;
             uint32_t FallbackTriangleEnd = 0;
             uint64_t FallbackBytes = 0;
         };
 
         uint64_t PageContentBytes(uint64_t clusterCount, uint64_t vertexCount, uint64_t indexCount,
-                                  uint64_t fallbackIndexCount)
+                                  uint64_t fallbackIndexCount, uint64_t vertexRecordBytes)
         {
             using namespace CookedMeshFormatV1;
-            return PageHeaderSize + clusterCount * ClusterRecordSize + vertexCount * VertexRecordSize +
+            return PageHeaderSize + clusterCount * ClusterRecordSize + vertexCount * vertexRecordBytes +
                    (indexCount + fallbackIndexCount) * sizeof(uint32_t);
         }
 
@@ -2295,6 +2359,13 @@ namespace NorvesLib::Core::Asset
 
         outBytes.clear();
         outInfo = {};
+
+        const bool bExtras = !input.VertexExtras.empty();
+        if (bExtras && input.VertexExtras.size() != input.Vertices.size())
+        {
+            return CookedMeshPagedWriteStatus::InvalidInput;
+        }
+        const size_t vertexRecordBytes = VertexRecordSize + (bExtras ? ExtraVertexRecordSize : 0);
 
         constexpr uint64_t max32 = std::numeric_limits<uint32_t>::max();
         const uint64_t indexTotal = static_cast<uint64_t>(input.ClusterIndices.size()) + input.FallbackIndices.size();
@@ -2358,11 +2429,11 @@ namespace NorvesLib::Core::Asset
         }
 
         // 詰める単位（グループ、またはグループを持たないクラスタ）。粗い段から、段の中は元の並びで並べる
-        const auto clusterBytes = [&input](uint32_t clusterIndex) -> uint32_t
+        const auto clusterBytes = [&input, vertexRecordBytes](uint32_t clusterIndex) -> uint64_t
         {
             const CookedMeshCluster& cluster = input.Clusters[clusterIndex];
-            return static_cast<uint32_t>(ClusterRecordSize + static_cast<size_t>(cluster.VertexCount) * VertexRecordSize +
-                                         static_cast<size_t>(cluster.IndexCount) * sizeof(uint32_t));
+            return ClusterRecordSize + static_cast<uint64_t>(cluster.VertexCount) * vertexRecordBytes +
+                   static_cast<uint64_t>(cluster.IndexCount) * sizeof(uint32_t);
         };
         Container::VariableArray<PageItem> items;
         items.reserve(clusterCount);
@@ -2379,10 +2450,10 @@ namespace NorvesLib::Core::Asset
             for (uint32_t member = group.ClusterOffset; member < group.ClusterOffset + group.ClusterCount; ++member)
             {
                 bytes += clusterBytes(member);
-            }
-            if (bytes > max32)
-            {
-                return CookedMeshPagedWriteStatus::TooLarge;
+                if (bytes > max32)
+                {
+                    return CookedMeshPagedWriteStatus::TooLarge;
+                }
             }
             item.Bytes = static_cast<uint32_t>(bytes);
             levelBytes[item.Level] += bytes;
@@ -2398,7 +2469,12 @@ namespace NorvesLib::Core::Asset
             item.FirstCluster = clusterIndex;
             item.ClusterCount = 1;
             item.Level = input.Clusters[clusterIndex].LODLevel;
-            item.Bytes = clusterBytes(clusterIndex);
+            const uint64_t bytes = clusterBytes(clusterIndex);
+            if (bytes > max32)
+            {
+                return CookedMeshPagedWriteStatus::TooLarge;
+            }
+            item.Bytes = static_cast<uint32_t>(bytes);
             levelBytes[item.Level] += item.Bytes;
             items.push_back(item);
         }
@@ -2432,6 +2508,8 @@ namespace NorvesLib::Core::Asset
         //   - 根のページ: 根に入る段のグループを、1つのグループが1つのページに収まるように順に詰め、続けてフォールバックの
         //     三角形を（その三角形が使う頂点つきで）空きから順に入れる。入りきらなければクラスタを持たない根のページを足す
         //   - 他のページ: 1つの段のグループを順に詰める（段が変わるか、入りきらなければ次のページ）
+        // 拡張の節は 8 バイトの倍数なので、先に拡張分を足して揃えても、拡張の手前を揃えてから足す場合と同じ。
+        static_assert(ExtraVertexRecordSize % SectionAlignment == 0);
         const auto alignedPageBytes = [](uint64_t contentBytes) -> uint64_t
         { return (contentBytes + SectionAlignment - 1) & ~static_cast<uint64_t>(SectionAlignment - 1); };
         for (const PageItem& item : items)
@@ -2488,8 +2566,8 @@ namespace NorvesLib::Core::Asset
             {
                 const uint32_t* triangle = input.FallbackIndices.data() + static_cast<size_t>(triangleIndex) * 3;
                 size_t pageIndex = assignments.size() - 1;
-                uint64_t triangleBytes =
-                    3 * sizeof(uint32_t) + static_cast<uint64_t>(newVertexCount(triangle, pageIndex)) * VertexRecordSize;
+                uint64_t triangleBytes = 3 * sizeof(uint32_t) +
+                                         static_cast<uint64_t>(newVertexCount(triangle, pageIndex)) * vertexRecordBytes;
                 if (alignedPageBytes(PageHeaderSize + assignments[pageIndex].ContentBytes +
                                      assignments[pageIndex].FallbackBytes + triangleBytes) > options.PageSizeBytes)
                 {
@@ -2500,7 +2578,7 @@ namespace NorvesLib::Core::Asset
                     assignments.push_back(page);
                     pageIndex = assignments.size() - 1;
                     triangleBytes = 3 * sizeof(uint32_t) +
-                                    static_cast<uint64_t>(newVertexCount(triangle, pageIndex)) * VertexRecordSize;
+                                    static_cast<uint64_t>(newVertexCount(triangle, pageIndex)) * vertexRecordBytes;
                     if (alignedPageBytes(PageHeaderSize + triangleBytes) > options.PageSizeBytes)
                     {
                         outInfo.LargestGroupBytes = static_cast<uint32_t>(triangleBytes);
@@ -2586,6 +2664,7 @@ namespace NorvesLib::Core::Asset
         {
             Container::VariableArray<CookedMeshCluster> pageClusters;
             Container::VariableArray<CookedMeshVertex> pageVertices;
+            Container::VariableArray<Rendering::MeshVertexExtra> pageVertexExtras;
             Container::VariableArray<uint32_t> pageIndices;
             Container::VariableArray<uint32_t> pageFallback;
             const bool bResident = pageIndex < residentPageCount;
@@ -2596,7 +2675,12 @@ namespace NorvesLib::Core::Asset
                 CookedMeshCluster cluster = input.Clusters[newOrder[order]];
                 for (uint32_t vertex = 0; vertex < cluster.VertexCount; ++vertex)
                 {
-                    pageVertices.push_back(input.Vertices[cluster.VertexOffset + vertex]);
+                    const uint32_t sourceVertex = cluster.VertexOffset + vertex;
+                    pageVertices.push_back(input.Vertices[sourceVertex]);
+                    if (bExtras)
+                    {
+                        pageVertexExtras.push_back(input.VertexExtras[sourceVertex]);
+                    }
                 }
                 for (uint32_t index = 0; index < cluster.IndexCount; ++index)
                 {
@@ -2622,13 +2706,18 @@ namespace NorvesLib::Core::Asset
                         fallbackPageOfVertex[sourceVertex] = static_cast<uint32_t>(pageIndex);
                         fallbackLocalIndex[sourceVertex] = static_cast<uint32_t>(pageVertices.size());
                         pageVertices.push_back(input.Vertices[sourceVertex]);
+                        if (bExtras)
+                        {
+                            pageVertexExtras.push_back(input.VertexExtras[sourceVertex]);
+                        }
                     }
                     pageFallback.push_back(fallbackLocalIndex[sourceVertex]);
                 }
             }
 
             const uint64_t contentBytes =
-                PageContentBytes(pageClusters.size(), pageVertices.size(), pageIndices.size(), pageFallback.size());
+                PageContentBytes(pageClusters.size(), pageVertices.size(), pageIndices.size(), pageFallback.size(),
+                                 vertexRecordBytes);
             const uint64_t pageSize = alignedPageBytes(contentBytes);
             if (pageSize > max32 || pageVertices.size() > max32)
             {
@@ -2639,6 +2728,8 @@ namespace NorvesLib::Core::Asset
             const size_t vertexOffset = clusterOffset + pageClusters.size() * ClusterRecordSize;
             const size_t indexOffset = vertexOffset + pageVertices.size() * VertexRecordSize;
             const size_t fallbackOffset = indexOffset + pageIndices.size() * sizeof(uint32_t);
+            const size_t extraVertexOffset =
+                bExtras ? AlignUp(fallbackOffset + pageFallback.size() * sizeof(uint32_t), SectionAlignment) : 0;
             WriteBuffer page(static_cast<size_t>(pageSize), 0);
             WriteLe32(page, PageHeaderOffset::ClusterCount, static_cast<uint32_t>(pageClusters.size()));
             WriteLe32(page, PageHeaderOffset::VertexCount, static_cast<uint32_t>(pageVertices.size()));
@@ -2650,6 +2741,7 @@ namespace NorvesLib::Core::Asset
             WriteLe32(page, PageHeaderOffset::FallbackIndexOffset, static_cast<uint32_t>(fallbackOffset));
             WriteLe32(page, PageHeaderOffset::PageId, static_cast<uint32_t>(pageIndex));
             WriteLe32(page, PageHeaderOffset::Flags, bResident ? PageFlagRoot : 0u);
+            WriteLe32(page, PageHeaderOffset::ExtraVertexOffset, static_cast<uint32_t>(extraVertexOffset));
             for (size_t clusterIndex = 0; clusterIndex < pageClusters.size(); ++clusterIndex)
             {
                 WriteV1ClusterRecord(page, clusterOffset + clusterIndex * ClusterRecordSize, pageClusters[clusterIndex]);
@@ -2665,6 +2757,12 @@ namespace NorvesLib::Core::Asset
             for (size_t index = 0; index < pageFallback.size(); ++index)
             {
                 WriteLe32(page, fallbackOffset + index * sizeof(uint32_t), pageFallback[index]);
+            }
+
+            for (size_t vertexIndex = 0; vertexIndex < pageVertexExtras.size(); ++vertexIndex)
+            {
+                WriteMeshVertexExtra(page, extraVertexOffset + vertexIndex * ExtraVertexRecordSize,
+                                     pageVertexExtras[vertexIndex]);
             }
 
             pageVertexCount[pageIndex] = static_cast<uint32_t>(pageVertices.size());
@@ -2765,7 +2863,7 @@ namespace NorvesLib::Core::Asset
         WriteLe64(bytes, HeaderOffset::IndexPayloadSize, 0);
         WriteLe32(bytes, HeaderOffset::VertexCount, static_cast<uint32_t>(totalVertices));
         WriteLe32(bytes, HeaderOffset::IndexCount, static_cast<uint32_t>(indexTotal));
-        WriteLe32(bytes, HeaderOffset::Flags, HeaderFlagGroupBVH);
+        WriteLe32(bytes, HeaderOffset::Flags, HeaderFlagGroupBVH | (bExtras ? HeaderFlagVertexExtra : 0u));
         WriteLe32(bytes, HeaderOffset::SubmeshCount, 1);
         WriteLe32(bytes, HeaderOffset::MaterialCount, 1);
         WriteLe32(bytes, HeaderOffset::ClusterCount, static_cast<uint32_t>(clusterCount));

@@ -13979,3 +13979,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 接線の生成と拡張の組み立ての共通の純関数を作る: 着地(直し 0 回)
 - U3 NVMESH v0 minor 1 の拡張の頂点の節を読む: 着地(直し 1 回)
 - U9 読んだ TANGENT に glTF の node の変換を当てる: 着地(直し 0 回)
+- U4 NVMESH v1.1 のページに拡張の頂点の節を足して読み書きする: 着地(直し 0 回)
