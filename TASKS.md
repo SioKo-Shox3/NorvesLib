@@ -8603,7 +8603,7 @@
 - notes: ロードマップ 2952・2995 行、要件 `#### GR73` の P3・P6。submix・send・`SetOutputMatrix` はこのリポジトリで未使用の API なので MSDN で確かめ、実機での確かめは G16-GR73-SPATIAL-CHECK(mastering voice が 2ch でない環境の行列は未確認。ロードマップ 3023 行)。この項目の XAudio2 の部分はビルドの確かめまで。ポーズ・フォーカス喪失・メニューのダッキングの駆動は G15 の GR119、設定の保存は G8 の GR76、デバイスの喪失からの復帰は G19 の GR118(ここは入口まで)。写像・ダッキングの量は聴感の値なので仮。G16-GR73-REVERB-OCCLUSION と G16-GR74-STREAM-VOICE も `CreateVoice` の記述と SPI を触るので、衝突を避けて直列にしてある。試験を足す前に `Docs/Testing.md` の 3 点を書く。危険地帯: Public API なので評価者を通す。
 
 ## G16-GR73-REVERB-OCCLUSION: リバーブ(プリセットと環境の補間を XAudio2 の reverb へ)を足し、遮蔽とリバーブの入力になる声ごとの位置・背後の高域の係数・遮蔽の方針を AudioSpatial の結果として持つ
-- status: todo
+- status: blocked
 - after: G16-GR73-BUS-MIXER, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT
 - gr: GR73
 - needs-gr: GR72
