@@ -244,6 +244,7 @@ XAudio2 は遮断周波数 `f` を `2·sin(π·f/fs)` でフィルタ係数に�
 ### 休眠(virtual voice)
 
 1 voice に渡せる PCM は 2 GiB（`kAudioMaxVoicePcmBytes`、XAudio2 の単一バッファの上限）までとする。上限を超えると `IsPlayableVoiceDesc` の検査により開始時の距離にかかわらず `InvalidState` を返し、休眠のハンドルも発行しない。
+開始時の距離が `MaxDistance` × 1.05 を超える 3D の要求は、足音が使う `PlayAtClip` ではインスタンスとハンドルを作らずに `Rejected` で断り、ほかの再生の口では距離による休眠からの開始を許す。
 休眠中も論理インスタンスと `SoundInstanceHandle` は有効である。`SoundSystem::Instance` は定義から写した値、選んだ clip（`TSharedPtr<AudioClipResource> Clip`）、音量・ピッチ・位置を保持する。物理の voice は手放し、`Voice` は無効の値になる。
 再生開始時に PCM の所有権を共有し、形式とフレーム数を控える。元の clip が `Unload()` された後も、この控えで再生位置を進め、復帰時には同じ PCM から clip を作り直す。
 
@@ -276,3 +277,36 @@ XAudio2 は遮断周波数 `f` を `2·sin(π·f/fs)` でフィルタ係数に�
 この 3 欄は `StolenVoiceCount` と同じく論理サウンド層が数え、ボイス層では 0 のままとする。`SoundSystemDiagnostics::ActiveInstanceCount` は休眠中を含む論理インスタンス数である。
 
 休眠・復帰の切替にフェードは掛けない。距離による切替点では距離利得が 0 であり、呼び出し側の指定では GR75 が −55 dB 未満で休眠させるため、切替の段差は聞こえない前提である。受入れの閾値は [GR73 3D 定位とリスナーの受入れ記録](../AudioValidation/GR73Acceptance.md#受入れの閾値)を参照。
+
+## GR75 の足音
+
+音声モジュールが足音の仕組みを所有し、`IAudioModule::GetFootstepSystem()` で `IFootstepSystem` を返す。定義の再読込、接地の通知、地表の照会、位相の累積、毎フレームの更新はすべて GameThread で行う。部品は `Library/Modules/Audio` の `NorvesAudioDomain` にある。
+
+| 置き場 | 役割 |
+|---|---|
+| `Public/Audio/FootstepSystem.h` | `IFootstepSystem` は接地と定義を受け取る。`FootfallEvent` は Entity、足の番号、足のワールド位置、速度、歩様の番号、強さを運ぶ。`ISurfaceQuery` は足の位置から地表名・濡れ・水深を返す。 |
+| `Public/Audio/FootstepSystem.h`、`Private/Audio/FootfallPhaseAccumulator.cpp` | `FootfallPhaseAccumulator` は接地の印がない動きで前の接地からの距離を `double` で持ち越し、速度の大きさ × 経過秒数を加える。累計が歩幅以上になるたびに接地し、足の番号を順に返す。 |
+| `Private/Audio/FootstepDefinition.h` / `.cpp` | `FootstepDefinition` は足音の JSON を解析・検査し、接地の強さを音量とピッチに写す曲線を評価する。 |
+| `Private/Audio/FootstepSystemImpl.h` / `.cpp` | `FootstepSystemImpl` は地表に合う項目を引き、層ごとに音を選んで鳴らす。有効な定義と次の更新で使う定義を持つ。 |
+
+### 1 回の接地から再生まで
+
+1. GR11 のアニメーションの接地の印 `Foot.<脚>.Down`、または `FootfallPhaseAccumulator` が返した足の番号をもとに、呼び出し側が `FootfallEvent` を組み立てる。`SubmitFootfall` は有効な定義を使い、その場で接地を解決する。
+2. `SetSurfaceQuery` で借りた `ISurfaceQuery` の `Query(event.Position)` で足元を調べる。供給がなければ地表名は `default`、`Wetness` と `PuddleDepth` は 0 とする。空の地表名も `default` とする。
+3. `footstep.<歩様>.<地表>` → `footstep.<歩様>.default` → `footstep.default.<地表>` → `footstep.default.default` の順に引き、重複を飛ばして最初に見つかった項目を使う。`silent: true` は明示の無音である。最後まで見つからなければ鳴らさず、最初のキーを `LastUnresolvedKey` に記録して `Rejected` を返す。登録と検索には同じ FNV-1a ハッシュ関数を使い、キーの長さに制限はない。
+4. 各項目の `dry` と `wet`、水しぶきの `splash` の層ごとに、有効なクリップを `(SoundId, クリップの添字)` の組で集める。定義を引けない音と、有効なステレオクリップを一つでも含む音は丸ごと外し、`FOOTSTEP_SOUND_EXCLUDED` で警告する。無効なクリップは飛ばす。同じ資源を指すクリップ、または形式・フレーム数・PCM の内容がすべて等しいクリップは一つの候補にまとめる。
+5. `Intensity` を [0, 1] に収め、曲線から音量と半音単位のピッチを求める。濡れに応じて乾いた層から濡れた層へ等パワーで移り、補間係数 t が 1 なら乾いた層、0 なら濡れた層の利得は 0 になる。濡れた層がなければ乾いた層の利得は 1 である。水しぶきは水深に応じて重ね、水深が `begin_depth` 以下なら利得は 0 である。音を指定した層で利得と音量がともに正なら再生の対象となる。候補が空なら、その層を鳴らさずに `PlayFailedCount` を増やす。
+6. `no_repeat` が true なら層ごとの袋の読み位置にある候補を取り出し、false なら毎回独立に一様に選ぶ。選んだクリップを `SoundSystem::PlayAtClip` で指定し、`World3D` で接地時の足のワールド位置に鳴らす。`Volume` は音量 × 層の利得、`PitchSemitones` は曲線で求めた値とする。
+7. 袋の読み位置は取り出した時点で保ち、再生に成功したときだけ直前の候補を更新して一つ進める。クールダウン、重複の抑止、発音数の上限などで失敗した層は `PlayFailedCount` に数え、その接地では別の候補を試さずに見送る。聞こえる距離の外で休眠から始まるために `PlayAtClip` が `Rejected` で断った層も同様に扱う。同じ読み位置で失敗が `kRefusalLimit`（3）回続くと、読み位置を保ったまま候補を入れ替える。交換先からは直前に鳴った候補を除き、同じ読み位置でまだ試していない候補を優先する。まずその巡の残りを探し、なければ読み位置より前を探す。直前以外の候補を全部試したら、今拒否された候補の印だけを残し、同じ順でもう一巡する。再生に成功したときと候補を作り直したときは、すべての印を消す。交換先がなければ同じ候補を次の接地で試す。候補が二つ以上なら、袋を混ぜ直すときも先頭を直前に鳴った候補と異なるものにする。
+
+歩様の識別子は `locomotion.v1` の歩様の番号（現在は名前のない 0..3）である。`locomotion.v1` の形式を保ち、音のキーに使う名前は足音の JSON の `gait_names[GaitId]` から引く。範囲外の番号は `default` とする。地表には表面の登録簿（`Scene/SurfaceRegistry.h` の `SurfaceRegistry`）の名前を使い、ASCII の大文字小文字を区別しない。この照会に `SurfaceTagComponent` の新設や物理の公開型への欄の追加は要らない。
+
+### 再読込と 1 フレームの更新
+
+`Reload(bytes)` は現在の `SoundSystem` の定義に照らして JSON と参照先の音を検査する。通れば定義を保留し、不正なら有効な定義と保留中の定義を保ち、診断を返す。音声モジュールの `Tick` はリスナーと音源の位置を同期した後、`SoundSystem::Update` の直前に `FootstepSystemImpl::Update` を呼ぶ。ここで保留中の定義を有効にし、層ごとの候補と袋を作り直す。以降の接地から新しい定義を使う。
+
+`SoundSystem` は `RegisterDefinition` で登録したとき、`UnregisterDefinition` で登録を外したとき、`Shutdown` で定義を消去したときに、`GetDefinitionVersion` が返す版を増やす。`LoadBank`・`UnloadBank` による登録・解除もこの版に反映される。足音は `Update` と各接地の再生前に版を比べ、変わっていれば全層の候補と袋を作り直す。`SetSoundSystem` で結び直した後も、次の更新または再生前に作り直す。
+
+各層は直前に再生に成功したクリップの PCM・形式・フレーム数の写しを持ち、候補を作り直すときにその中身を候補のクリップと比べる。元のクリップが `Unload` された後に同じ中身のクリップが登録し直されても、直前に鳴ったものとみなす。足音の定義を切り替えるときは、同じキーの項目の `dry` と `wet` がそれぞれの写しを引き継ぎ、水しぶきの写しは共通の `splash` が引き継ぐ。`no_repeat` が true で異なる候補が二つ以上あれば、候補や袋を作り直した後の最初の再生でも、そのクリップが続かない。音声モジュールの `Shutdown` は `FootstepSystemImpl::Shutdown` を呼び、`SoundSystem` と地表の照会を外し、各層の候補と直前のクリップの写しを手放す。足音の定義と診断は保つ。`Initialize` の中で `SoundSystem` を作り直すときは `SetSoundSystem` で結び直し、各層の直前のクリップの写しを引き継ぐ。
+
+既定の足音データと、気象の濡れ・地形の地表・アニメーションの接地・移動の歩様への接続は `G16-GR75-REAL-INPUTS`、定義ファイルの監視は G18 の GR99 が扱う。定義の例と受入れ条件は [GR75 足音の受入れ記録](../AudioValidation/GR75Acceptance.md)を参照。
