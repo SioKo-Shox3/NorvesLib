@@ -13736,3 +13736,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 アクターの借用と返却（ActorBinding）を足す: 着地(直し 1 回)
 - U2 再生の区間を進めて event・音・lifecycle・control を順に処理する関数を足す: 着地(直し 0 回)
 - U4 評価の結果を host へ書き、カメラのショットを持つ（CutsceneFrameWriter）を足す: 着地(直し 0 回)
+- U5 CutscenePlayer（状態機械・Tick・一時停止・シーク・スキップ・中断）を足して全体をビルドする: 着地(直し 0 回)
