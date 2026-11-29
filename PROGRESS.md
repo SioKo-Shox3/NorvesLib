@@ -13351,3 +13351,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G13-GR21-NVNAV-COOK): 水域（川・湖）のデータを作る段階は今の一覧に無い。水深の層 `WDP0`（`terrain.water.depth`、R8/R16 UNorm × 8 m）を持つ NVTRN だけ WaterShallow/WaterDeep を焼き、無ければ水なし（`water=none`）。UNCERTAIN: 水域を作る段階が無いことは作者の確認待ち。
 - Notes(G13-GR21-NVNAV-COOK): `NavGridDesc` の原点が float なので、NVTRN の原点が float で正確に表せないとき cook はエラーにする。足跡はタイルごとに振り分けず全部を各タイルの焼きへ渡す。性能（100 万セル・200 m の経路の展開数・時間）は測っていない。
 - Notes(G13-GR21-NVNAV-COOK): `--nav` を与えたときだけ、持ち場の足元に通れない標本があれば (c) に `territory_impassable` を出す。配置の検査は numpy が要る（この機械の既定の python には無く、前からの事情）。
+- Notes(G13-GR21-NVNAV-COOK): 反復 1(run 20261129-104018): verify の `python -m unittest discover -s Scripts/Level/tests -v` は TEST-REMOVE-1114 で消した `Scripts/Level/tests` を指していて、試験を作らずには通らない(ランナーが「回していない」として外すのは ctest の行だけ)。この行の扱いの判断を `blocked/G13-GR21-NVNAV-COOK.md` に書いた(推奨: この verify の行を項目から消して done にする)。
