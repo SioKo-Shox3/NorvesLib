@@ -1,4 +1,4 @@
-﻿// タイムラインを形式バージョン 1 の規定順で JSON に書き出す。
+﻿// tick の範囲を確認し、ルートと control のラベルを名前のバイト順に並べて形式バージョン 1 の JSON に書き出す。
 #include "Cinematic/TimelineJson.h"
 #include "Cinematic/TimelineJsonNames.h"
 #include "Text/JsonWriter.h"
@@ -11,8 +11,33 @@ namespace NorvesLib::Modules::Cinematic
     {
         using Core::JsonWriter;
 
+        class TimelineJsonWriter : public JsonWriter
+        {
+        public:
+            TimelineJsonWriter() : JsonWriter(true) {}
+
+            void WriteTick(const char* field, TimelineTick tick)
+            {
+                if (IsTimelineTickInRange(tick))
+                    WriteInt64(field, tick);
+                else
+                    m_bTickOutOfRange = true;
+            }
+
+            void WriteOptionalTick(const char* field, TimelineTick tick, TimelineTick defaultValue)
+            {
+                if (tick != defaultValue)
+                    WriteTick(field, tick);
+            }
+
+            bool CanSave() const { return !m_bTickOutOfRange && IsComplete(); }
+
+        private:
+            bool m_bTickOutOfRange = false;
+        };
+
         template <typename T, typename WriteFields>
-        void WriteObjects(JsonWriter& writer, const char* field, const Container::VariableArray<T>& entries,
+        void WriteObjects(TimelineJsonWriter& writer, const char* field, const Container::VariableArray<T>& entries,
                           WriteFields writeFields)
         {
             writer.BeginArray(field);
@@ -34,7 +59,7 @@ namespace NorvesLib::Modules::Cinematic
         }
 
         template <typename T, typename WriteValue>
-        void WriteMap(JsonWriter& writer, const char* field, const Container::VariableArray<T>& entries,
+        void WriteMap(TimelineJsonWriter& writer, const char* field, const Container::VariableArray<T>& entries,
                       Container::String T::*name, WriteValue writeValue)
         {
             Container::VariableArray<const T*> sorted;
@@ -55,6 +80,15 @@ namespace NorvesLib::Modules::Cinematic
                 writeValue(writer, key.find('\0') == Container::String::npos ? key.c_str() : nullptr, *entry);
             }
             writer.EndObject();
+        }
+
+        void WriteLabels(TimelineJsonWriter& writer, const Container::VariableArray<TimelineLabel>& labels)
+        {
+            WriteMap(writer, "labels", labels, &TimelineLabel::Name,
+                     [](TimelineJsonWriter& output, const char* key, const TimelineLabel& label)
+                     {
+                         output.WriteTick(key, label.Tick);
+                     });
         }
 
         void WriteOptionalNumber(JsonWriter& writer, const char* field, float value, float defaultValue)
@@ -131,10 +165,10 @@ namespace NorvesLib::Modules::Cinematic
         }
 
         template <typename T>
-        void WriteKey(JsonWriter& writer, const TimelineKey<T>& key)
+        void WriteKey(TimelineJsonWriter& writer, const TimelineKey<T>& key)
         {
             const TimelineKey<T> defaults{};
-            writer.WriteInt64("t", key.Tick);
+            writer.WriteTick("t", key.Tick);
             WriteValue(writer, "v", key.Value);
             WriteOptionalEnum(writer, "interp", key.Interp, defaults.Interp);
             WriteOptionalEnum(writer, "ease", key.Ease, defaults.Ease);
@@ -143,7 +177,7 @@ namespace NorvesLib::Modules::Cinematic
         }
 
         template <typename T>
-        void WriteChannel(JsonWriter& writer, const char* field, const TimelineChannel<T>& channel)
+        void WriteChannel(TimelineJsonWriter& writer, const char* field, const TimelineChannel<T>& channel)
         {
             if (!channel.IsEmpty())
                 WriteObjects(writer, field, channel.Keys, WriteKey<T>);
@@ -158,7 +192,7 @@ namespace NorvesLib::Modules::Cinematic
             WriteOptionalEnum(writer, "onEnd", actor.OnEnd, defaults.OnEnd);
         }
 
-        void WriteBlend(JsonWriter& writer, const TimelineShotBlend& blend)
+        void WriteBlend(TimelineJsonWriter& writer, const TimelineShotBlend& blend)
         {
             const TimelineShotBlend defaults{};
             if (blend.Mode == defaults.Mode && blend.Duration == defaults.Duration && blend.Curve == defaults.Curve)
@@ -166,7 +200,7 @@ namespace NorvesLib::Modules::Cinematic
 
             writer.BeginObject("blendIn");
             WriteOptionalEnum(writer, "mode", blend.Mode, defaults.Mode);
-            WriteOptionalInt(writer, "duration", blend.Duration, defaults.Duration);
+            writer.WriteOptionalTick("duration", blend.Duration, defaults.Duration);
             WriteOptionalEnum(writer, "curve", blend.Curve, defaults.Curve);
             writer.EndObject();
         }
@@ -182,7 +216,7 @@ namespace NorvesLib::Modules::Cinematic
             writer.EndObject();
         }
 
-        void WriteFocus(JsonWriter& writer, const TimelineShotFocus& focus)
+        void WriteFocus(TimelineJsonWriter& writer, const TimelineShotFocus& focus)
         {
             const TimelineShotFocus defaults{};
             if (focus.Mode == defaults.Mode)
@@ -214,11 +248,11 @@ namespace NorvesLib::Modules::Cinematic
             writer.EndObject();
         }
 
-        void WriteShot(JsonWriter& writer, const TimelineCameraShot& shot)
+        void WriteShot(TimelineJsonWriter& writer, const TimelineCameraShot& shot)
         {
             const TimelineCameraShot defaults{};
-            writer.WriteInt64("start", shot.Start);
-            writer.WriteInt64("end", shot.End);
+            writer.WriteTick("start", shot.Start);
+            writer.WriteTick("end", shot.End);
             WriteBlend(writer, shot.BlendIn);
             WriteChannel(writer, "position", shot.Position);
             WriteChannel(writer, "rotation", shot.Rotation);
@@ -235,34 +269,34 @@ namespace NorvesLib::Modules::Cinematic
             WriteOptionalTriple(writer, "fadeColor", shot.FadeColor, defaults.FadeColor);
         }
 
-        void WriteAnimationClip(JsonWriter& writer, const TimelineAnimationClip& clip)
+        void WriteAnimationClip(TimelineJsonWriter& writer, const TimelineAnimationClip& clip)
         {
             const TimelineAnimationClip defaults{};
-            writer.WriteInt64("start", clip.Start);
-            writer.WriteInt64("end", clip.End);
+            writer.WriteTick("start", clip.Start);
+            writer.WriteTick("end", clip.End);
             writer.WriteString("clip", clip.Clip);
             WriteOptionalNumber(writer, "clipStart", clip.ClipStartSeconds, defaults.ClipStartSeconds);
             WriteOptionalNumber(writer, "clipEnd", clip.ClipEndSeconds, defaults.ClipEndSeconds);
             WriteOptionalNumber(writer, "rate", clip.Rate, defaults.Rate);
-            WriteOptionalInt(writer, "blendIn", clip.BlendIn, defaults.BlendIn);
-            WriteOptionalInt(writer, "blendOut", clip.BlendOut, defaults.BlendOut);
+            writer.WriteOptionalTick("blendIn", clip.BlendIn, defaults.BlendIn);
+            writer.WriteOptionalTick("blendOut", clip.BlendOut, defaults.BlendOut);
             if (clip.bLoop != defaults.bLoop)
                 writer.WriteBool("loop", clip.bLoop);
         }
 
-        void WriteAudioCue(JsonWriter& writer, const TimelineAudioCue& cue)
+        void WriteAudioCue(TimelineJsonWriter& writer, const TimelineAudioCue& cue)
         {
             const TimelineAudioCue defaults{};
-            writer.WriteInt64("t", cue.Tick);
+            writer.WriteTick("t", cue.Tick);
             writer.WriteString("clip", cue.Clip);
             WriteOptionalNumber(writer, "volume", cue.Volume, defaults.Volume);
             WriteOptionalEnum(writer, "onSkip", cue.OnSkip, defaults.OnSkip);
         }
 
-        void WriteSubtitleCue(JsonWriter& writer, const TimelineSubtitleCue& cue)
+        void WriteSubtitleCue(TimelineJsonWriter& writer, const TimelineSubtitleCue& cue)
         {
-            writer.WriteInt64("t", cue.Tick);
-            writer.WriteInt64("duration", cue.Duration);
+            writer.WriteTick("t", cue.Tick);
+            writer.WriteTick("duration", cue.Duration);
             writer.WriteString("textId", cue.TextId);
         }
 
@@ -282,18 +316,18 @@ namespace NorvesLib::Modules::Cinematic
             }
         }
 
-        void WriteEvent(JsonWriter& writer, const TimelineEvent& event)
+        void WriteEvent(TimelineJsonWriter& writer, const TimelineEvent& event)
         {
-            writer.WriteInt64("t", event.Tick);
+            writer.WriteTick("t", event.Tick);
             writer.WriteString("name", event.Name);
             if (!event.Args.empty())
                 WriteMap(writer, "args", event.Args, &TimelineEventArg::Key, WriteEventArg);
             writer.WriteString("onSkip", ToTimelineJsonName(event.OnSkip));
         }
 
-        void WriteControlOp(JsonWriter& writer, const TimelineControlOp& op)
+        void WriteControlOp(TimelineJsonWriter& writer, const TimelineControlOp& op)
         {
-            writer.WriteInt64("t", op.Tick);
+            writer.WriteTick("t", op.Tick);
             writer.WriteString("op", ToTimelineJsonName(op.Op));
             WriteNonEmptyString(writer, "key", op.Key);
             if (!op.Targets.empty())
@@ -308,14 +342,14 @@ namespace NorvesLib::Modules::Cinematic
             WriteNonEmptyString(writer, "target", op.Label);
         }
 
-        void WriteLifecycleKey(JsonWriter& writer, const TimelineLifecycleKey& key)
+        void WriteLifecycleKey(TimelineJsonWriter& writer, const TimelineLifecycleKey& key)
         {
-            writer.WriteInt64("t", key.Tick);
+            writer.WriteTick("t", key.Tick);
             writer.WriteString("action", ToTimelineJsonName(key.Action));
             writer.WriteString("actor", key.Actor);
         }
 
-        void WriteTrack(JsonWriter& writer, const TimelineTrack& track)
+        void WriteTrack(TimelineJsonWriter& writer, const TimelineTrack& track)
         {
             if (track.Kind == TimelineTrackKind::VideoClip)
                 return;
@@ -360,6 +394,8 @@ namespace NorvesLib::Modules::Cinematic
                 WriteObjects(writer, "events", track.Event.Events, WriteEvent);
                 break;
             case TimelineTrackKind::Control:
+                if (!track.Control.Labels.empty())
+                    WriteLabels(writer, track.Control.Labels);
                 WriteObjects(writer, "ops", track.Control.Ops, WriteControlOp);
                 break;
             case TimelineTrackKind::Lifecycle:
@@ -372,15 +408,16 @@ namespace NorvesLib::Modules::Cinematic
         }
     }
 
+    /// 書き出す tick が範囲外の場合、または JSON の構築に失敗した場合は、outText を空にして false を返す。
     bool WriteTimelineJson(const Timeline& timeline, Container::String& outText)
     {
-        Core::JsonWriter writer(true);
+        TimelineJsonWriter writer;
         writer.BeginObject();
         writer.WriteInt64("formatVersion", TimelineFormatVersion);
         writer.WriteString("id", timeline.Id);
         writer.WriteInt64("ticksPerSecond", TimelineTicksPerSecond);
         writer.WriteInt64("frameRate", timeline.FrameRate);
-        writer.WriteInt64("duration", timeline.Duration);
+        writer.WriteTick("duration", timeline.Duration);
         writer.WriteInt64("seed", timeline.Seed);
         writer.BeginObject("requires");
         WriteStrings(writer, "models", timeline.Requires.Models);
@@ -392,14 +429,10 @@ namespace NorvesLib::Modules::Cinematic
         for (const auto& track : timeline.Tracks)
             WriteTrack(writer, track);
         writer.EndArray();
-        WriteMap(writer, "labels", timeline.Labels, &TimelineLabel::Name,
-                 [](Core::JsonWriter& output, const char* key, const TimelineLabel& label)
-                 {
-                     output.WriteInt64(key, label.Tick);
-                 });
+        WriteLabels(writer, timeline.Labels);
         writer.EndObject();
 
-        if (!writer.IsComplete())
+        if (!writer.CanSave())
         {
             outText.clear();
             return false;
