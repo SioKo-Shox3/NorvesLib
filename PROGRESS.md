@@ -13682,3 +13682,53 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G4-GR128-CLEANUP-CASES-P1): done-when の試験の部分（`MotionProcessingTest` への 2 件の追加と 420 行のコメントの直し・CHECK の追加）は、試験を作らない・直さない決まりにより行っていない。`Test/Core/Asset/MotionProcessingTest.cpp` は既に消えている。verify の ctest の行は回していない。
 - Notes(G4-GR128-CLEANUP-CASES-P1): 人が見るときの見どころは、1/120 s か 1/30 s の BVH を同じ fps で処理したときに、1 コマだけのスパイク（例: V01full の 21 コマ目）が半分残らず消えること。Game の画面に新しく出るものは無い。
 - Next: なし（この項目は完了）。
+
+- U1 タイムラインのデータ型・補間・JSON の API を宣言するヘッダーと、それを取り込む翻訳単位を足す: 着地(直し 0 回)
+- U2 補間の関数（イージング・Bezier の解・Slerp・チャンネルの標本）を実装する: 着地(直し 0 回)
+- U3 タイムラインを canonical な JSON に書き出す: 着地(直し 0 回)
+- U4 JSON からタイムラインを読み、構造の誤りと未知の欄を診断に積む: 着地(直し 0 回)
+- U5 読み込んだタイムラインの意味の検査（lint）を実装する: 着地(直し 0 回)
+- U6 時刻の純関数の評価器・イベントの取り出し・状態を持たない乱数を足す: 着地(直し 0 回)
+- U7 見本のカットシーン showcase_basic を足し、全体のビルドを通す: 着地(直し 0 回)
+## G14-GR66-TIMELINE-CORE 仕上げ(2026-11-29、run 20261129-145222)
+- Done: カットシーンのタイムラインの核を `Library/Modules/Cinematic` に足した。データ型(`Timeline.h`。時刻は整数 tick で 1 tick = 1/48000 秒、トラック 12 種を予約し videoClip は形式の予約だけ)、補間(`TimelineCurves.h/.cpp`。Step・Linear・名前付きのイージング 11 種・Bezier(x から曲線の媒介変数を Newton 最大 8 回と二分法 60 回の退避で解く)・非等間隔の求心 CatmullRom・最短経路の Slerp)、canonical な JSON の書き出し(`TimelineJsonWrite.cpp`)・読み込み(`TimelineJsonRead.cpp`)・検査(`TimelineLint.cpp`)、時刻の純関数の評価器(`TimelineEvaluator.h/.cpp`。`Evaluate`・`CollectEvents`・SplitMix64(seed ^ ハッシュ(トラック名, tick)) の `TimelineRandom`)、見本 `Assets/Cutscenes/showcase_basic.cutscene.json`(camera・transform・visibility・event)。
+- 確かめ: タスクの verify のビルドの行(試験のターゲットを外した形)`cmake --build build --config Debug -- /m:1` が終了コード 0、エラー 0 件で `Game.exe` まで。ヘッダーで宣言だけの関数 17 件すべてに同じ引数の型の定義が 1 つずつあり、`NorvesCinematicDomain.lib` の Cinematic の外部参照 14 種がすべて同じ lib で定義されている(dumpbin)。見本の JSON は文法が通る。
+- 人が見るときの見どころ: 画面に出る変更は無い(再生と適用先の結線は G14-GR66-PLAYER・G14-GR66-GAMEMODE・G14-GR66-TRACKS)。
+- Next: G14-GR66-PLAYER(再生・一時停止・スキップの状態機械)がこの評価器と `CollectEvents` を使う。
+- Notes: 試験は作らない・回さない決まりにより、done-when (4) の `TimelineCurveTest`・`TimelineJsonTest`・`TimelineEvaluatorDeterminismTest` と `Test/Modules/Cinematic/Fixtures` は作っていない(verify の ctest の行は回していない)。採った判断: 診断の位置は JSON のパス(例 `tracks[2].shots[0].position[3].t`)で示す(JsonDocument が行番号を持たないため)。見本の JSON は書き出しの canonical の形(LF・BOM なし・末尾に改行 1 つ)で手書きし、読み→書きで同じバイト列になるかは実行して確かめていない。選定課題 G14-S6 は (a)(JSON だけ。リリースでは AssetCook の kind=raw で包む)、G14-S9 は (a)(subtitle は形式と textId の検査まで。画面に出さない)を採った。tick の整数は絶対値 2^53 までとし、double で範囲の端に丸まる 2^53+1 は非整数として拒否する。重なったショットは Start の大きいものが勝ち、ブレンドの元は同じトラックで Start が直前のショット。
+- U9 評価器のフォーカスの組・位置と回転の座標系・絞りだけの露出を直す: 着地(直し 0 回)
+- U8 Bezier の x から t の解を区間で保証し、四元数のキーを正規化して返す: 着地(直し 1 回)
+- U10 ラベルの置き場・tick の範囲・クリップの終端の導出・診断の行の宣言と形式の注釈を足す: 着地(直し 1 回)
+- U11 解析済みの JSON テキストから JSON パスごとの行番号の表を作る: 着地(直し 0 回)
+- U12 control.labels を書き出し、読み戻せない tick があれば保存を失敗にする: 着地(直し 0 回)
+- U13 到達できるラベルの解析・control.labels・profile・tick の範囲・四元数の長さを検査する: 着地(直し 0 回)
+- U15 レビュー済みの U14 の差分を当て、全体のビルドを通す: 着地(直し 0 回)
+## G14-GR66-TIMELINE-CORE 差し戻しの直し(2026-11-29、run 20261129-195221)
+- Done: Bezier の x から t の解は、Newton の結果が x を挟まなければ解を挟む区間で二分法を続け、誤差を保証する(x1=x2=0・x=1e-12 で t≈1e-4)。四元数のキーは、キーの上・Step・区間の外でも正規化して返す。評価器はブレンドのフォーカスの設定とアクターの番号を同じショットから採り、位置と回転の座標系を分けて持ち、絞りだけのキーでも露出一式を更新する。JSON の診断は入力の配列の添字(捨てたトラックも数える)と入力の行番号(必須の欄の欠落は親のオブジェクトの行)を持つ。ラベルの到達は tick 0 からの順次の再生・jump・branch でたどって判定する。animation のクリップの end は任意(省くと clipStart・clipEnd・rate から導き、loop は duration まで)。control.labels を読み書きする。空でない post.profile は論理 ID として検査する。時刻・長さの全欄を ±2^53 の範囲で検査し、範囲外を含むタイムラインの保存は失敗にする。長さが 1 から外れた四元数は警告する。
+- 確かめ: タスクの verify のビルドの行(試験のターゲットを外した形)`cmake --build build --config Debug -- /m:1` が終了コード 0、エラー 0 件で `Game.exe` まで通った(Cinematic からの警告 0 件)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。verify の ctest の行は、試験を回さない決まりで回していない。
+- 人が見るときの見どころ: 画面に出る変更は無い(再生と適用先の結線は G14-GR66-PLAYER・G14-GR66-GAMEMODE・G14-GR66-TRACKS)。
+- Next: G14-GR66-PLAYER がこの評価器と `CollectEvents` を使う。
+- Notes: 既知の限界として、CatmullRom の節点の間隔はキーの値の距離(求心)で決まり、キーの時刻の間隔は接線に入らない(キーの値は時刻どおりに通る)。
+- U16 順に再生して通るラベルも到達として数える: 着地(直し 0 回)
+- U17 読み込みの診断の行を入力のノードに結び付け、構文エラーにも行を付ける: 着地(直し 0 回)
+- U18 四元数のキーを double で正規化し、全体のビルドを通す: 着地(直し 0 回)
+## G14-GR66-TIMELINE-CORE 差し戻しの直し 2(2026-11-29、run 20261129-195221)
+- Done: ラベルの到達は、再生の開始・飛び先への着地・空の default の後から次に実行する op の tick まで(無ければ duration まで)の区間を通るラベルも数え、到達しないラベルだけを警告する(参照の有無で文言を分ける)。読み込みの診断の行は入力のノードに結び付けた: 行の表を JSON 木と同じ形のノードの木にし、読み手が出す診断はその場でノードの行(欠落はその欄を持つべきオブジェクトの行、同名の欄の食い違いや版の不一致はその欄の行)を持ち、lint の診断はパスを木の上でたどって(区切りで切った短い名前を先に、同名なら後の欄を先に)行を引く。JSON の構文エラー(NaN など)は位置から行を求める。四元数のキーは double で正規化し、[1e20,0,0,0] や [1e-30,0,0,0] でも回転を保つ。
+- 確かめ: タスクの verify のビルドの行(試験のターゲットを外した形)`cmake --build build --config Debug -- /m:1` が終了コード 0、エラー 0 件で `NorvesCinematicDomain.lib`・`Game.exe` まで通った(Cinematic からの警告 0 件)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。verify の ctest の行は、試験を回さない決まりで回していない。
+- 人が見るときの見どころ: 画面に出る変更は無い(再生と適用先の結線は G14-GR66-PLAYER・G14-GR66-GAMEMODE・G14-GR66-TRACKS)。
+- Next: G14-GR66-PLAYER がこの評価器と `CollectEvents` を使う。
+- Notes: 位置の無い構文エラー(Unicode の表現が不正など)とメモリ上のタイムラインの lint の診断の行は 0 のまま。done-when (4) の試験と fixture は、試験を作らない決まりで作っていない。
+- U19 改行を LF・CRLF・単独の CR で 1 つと数え、`.` か `[` を含む欄を行の引き当てから外し、構文エラーの文を日本語だけにする: 着地(直し 0 回)
+## G14-GR66-TIMELINE-CORE 差し戻しの直し 3(2026-11-30、run 20261130-005209)
+- Done: 読み込みの診断の行で、LF・CRLF・単独の CR をどれも改行 1 つと数える(構文エラーの行と、解析したノードの行の表で同じ関数を使う)。lint の位置を入力の行へ引くとき、名前に `.` か `[` を含む未知の欄は候補にしない(`focus` の中の `actor` が欠け、同じオブジェクトに未知の欄 `"focus.actor"` があるとき、エラーは `focus` の行を指す)。JSON の構文エラーの診断文は「JSON の構文が正しくありません」だけにし、パーサーの英語の文を付けない(行は今どおりパーサーが止まった位置から求める)。
+- 確かめ: タスクの verify のビルドの行(試験のターゲットを外した形)`cmake --build build --config Debug -- /m:1` が終了コード 0、エラー 0 件で、変更した翻訳単位を再コンパイルして `NorvesCinematicDomain.lib`・`Game.exe` まで通った(Cinematic からの警告 0 件)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。`Library/Modules/Cinematic` で文字定数(LF と CR)を使うのは改行の長さを返す関数だけ。verify の ctest の行は、試験を回さない決まりで回していない。
+- 人が見るときの見どころ: 画面に出る変更は無い(再生と適用先の結線は G14-GR66-PLAYER・G14-GR66-GAMEMODE・G14-GR66-TRACKS)。
+- Next: G14-GR66-PLAYER がこの評価器と `CollectEvents` を使う。
+- Notes: 残課題(完了の判定から外したもの): CatmullRom の接線にキーの時刻の間隔が入らない(節点の間隔はキーの値の距離で決まり、キーの値は時刻どおりに通る)。ブレンド中の注視先(`LookAtActorIndex`・`bLookAtPending`)は行き先のショットのものだけで、両方のショットから混ぜていない。aperture が 0 以下でも lint を通り、そのとき露出は前の値のまま残る。位置を持たない構文エラー(Unicode のエスケープの不正など)は行 0。`showcase_basic` を読んで書き戻したときのバイト一致は実行して確かめていない。done-when (4) の試験と fixture は、試験を作らない決まりで作っていない。利用者の名前が位置に入る `labels`・`args`・`targets` の鍵が `.` か `[` を含むときは、その親のオブジェクトの行を指す。
+- U20 labels・args・targets の写像ではパスの残り全体を 1 つの名前として照合し、値で止まった欄を最も近い祖先にしない: 着地(直し 0 回)
+## G14-GR66-TIMELINE-CORE 差し戻しの直し 4(2026-11-30、run 20261130-005209)
+- Done: lint の位置を入力の行へ引くとき、利用者が名前を付ける写像(ルートと control トラックの `labels`、event の `args`、branch の `targets`)の中では、パスの残り全体を 1 つの名前として照合する(`"labels": {"intro": 0, "intro.alt": -1}` の「ラベルの時刻が負です」は `"intro.alt"` の行を指す)。形式で欄が決まったオブジェクトは今どおり最初の `.` か `[` までを欄名として照合する(`focus.actor` の欠落は `focus` の行のまま)。最も近い祖先として記録するのはオブジェクトか配列だけにし、数・文字列の値でパスが残ったときはその値の行を返さない。`FindLine` と `TimelineDiagnostic::Line` の注釈を同じ決まりに直した。
+- 確かめ: タスクの verify のビルドの行(試験のターゲットを外した形)`cmake --build build --config Debug -- /m:1` が終了コード 0、エラー 0 件で、`TimelineJsonLineMap.cpp` と `TimelineJson.h` を取り込む翻訳単位を再コンパイルして `NorvesCinematicDomain.lib`・`Game.exe` まで通った(Cinematic からの警告 0 件)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、変えた 3 ファイルは BOM 付きの CRLF のまま。verify の ctest の行は、試験を回さない決まりで回していない。
+- 人が見るときの見どころ: 画面に出る変更は無い(再生と適用先の結線は G14-GR66-PLAYER・G14-GR66-GAMEMODE・G14-GR66-TRACKS)。
+- Next: G14-GR66-PLAYER がこの評価器と `CollectEvents` を使う。
+- Notes: 残課題(完了の判定から外したもの): CatmullRom の接線にキーの時刻の間隔が入らない。ブレンド中の注視先(`LookAtActorIndex`・`bLookAtPending`)は行き先のショットのものだけ。aperture が 0 以下でも lint を通り、そのとき露出は前の値のまま残る。位置を持たない構文エラー(Unicode のエスケープの不正など)は行 0。`showcase_basic` を読んで書き戻したときのバイト一致は実行して確かめていない。done-when (4) の試験と fixture は、試験を作らない決まりで作っていない。
