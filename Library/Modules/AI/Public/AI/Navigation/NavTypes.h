@@ -198,6 +198,17 @@ namespace NorvesLib::Modules::AI
         Cancelled
     };
 
+    /// 経路が終点に届かなかった理由。
+    enum class ENavPathReason : uint8_t
+    {
+        None = 0,           // 成功・待機中・取り消し・無効なハンドルには理由がない。
+        StartTileNotLoaded, // 始点のタイルが読み込まれていない。
+        StartBlocked,       // 始点のタイルはあるが始点を通れない。要求時は半径 2 m 内にも候補がない。
+        GoalTileNotLoaded,  // 終点のタイルが読み込まれておらず、部分経路または失敗を返した。
+        GoalUnreachable,    // 終点のタイルはあるが、探索で終点に届かなかった。
+        NoPath              // 平滑化の失敗などで経路を確定できなかった。
+    };
+
     /// タイルの読み込み結果。
     enum class ENavTileResult : uint8_t
     {

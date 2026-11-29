@@ -13863,3 +13863,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G4-GR128-CLEANUP-CASES-P1): 人が見るときの見どころは、1/120 s か 1/30 s の BVH を同じ fps で処理したときに、1 コマだけのスパイク（例: V01full の 21 コマ目）が半分残らず消えること。Game の画面に新しく出るものは無い。
 - Next: なし（この項目は完了）。
 - U7 NavGrid のタイルを共有の不変にし、格子をコピーできるようにする(U1 の渡し直し): 着地(直し 0 回)
+- U8 経路の結果に理由を持たせ、完了の処理を格子とオーバーレイを引数に取る形へ切り出す(U2 の渡し直し): 着地(直し 0 回)
