@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Audio/AudioNoiseEvents.h"
 #include "Audio/IAudioOcclusion.h"
 #include "Audio/ISoundSystem.h"
 #include "Audio/SoundBank.h"
@@ -36,6 +37,8 @@ namespace NorvesLib::Modules::Audio::Private
         void SetListener(const AudioListenerState& listener);
         /** 3D の声の遮蔽の追跡先を借用する。nullptr で外す。寿命はモジュールが持つ。 */
         void SetAudioOcclusion(IAudioOcclusion* occlusion);
+        /** モジュールが所有する音の出来事の列を借用する。nullptr で外す。 */
+        void SetNoiseQueue(AudioNoiseQueue* queue);
         AudioResult Shutdown();
         AudioResult RegisterDefinition(SoundDefinition definition);
         /** 登録済みの定義を引く。無ければ nullptr。GameThread 専用。 */
@@ -154,6 +157,8 @@ namespace NorvesLib::Modules::Audio::Private
         AudioResult Play(SoundId id, const Math::Vector3& position, bool bGlobal,
                          const SoundPlayParams& params, SoundInstanceHandle& outHandle, uint32_t forcedClipIndex = UINT32_MAX,
                          bool bRequirePhysicalVoice = false);
+        void PushNoiseEvent(const SoundDefinition& definition, const Math::Vector3& position, bool bGlobal,
+                            const SoundPlayParams& params);
         /**
          * 指定フレームからボイスを開始する。休眠からの復帰時も再開フレームを渡して作り直す。
          * ストリームのボイス（G16-GR74-STREAM-VOICE）では、この位置をデコーダの Seek に渡す。
@@ -187,6 +192,7 @@ namespace NorvesLib::Modules::Audio::Private
         IAudioService& m_Service;
         AudioMixerDomain* m_Mixer = nullptr;
         IAudioOcclusion* m_Occlusion = nullptr;
+        AudioNoiseQueue* m_NoiseQueue = nullptr;
         Random::Generator m_Generator;
         SoundSystemConfig m_Config;
         Core::Container::UnorderedMap<SoundId, SoundDefinition, SoundId::Hasher> m_Definitions;
