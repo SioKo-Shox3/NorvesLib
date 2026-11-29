@@ -1310,6 +1310,13 @@ namespace NorvesLib::Modules::Audio::Private
             {
                 continue;
             }
+            // サービスがこの世代の物理 voice を手放したら、次の Update を待たずに列挙から外す。
+            AudioVoiceState state = AudioVoiceState::Destroyed;
+            if (m_Service.GetVoiceState(instance.Voice, state) != AudioResult::Success ||
+                state != AudioVoiceState::Playing)
+            {
+                continue;
+            }
             outVoices.push_back(AudioSpatialVoiceRecord{
                 .Instance = SoundInstanceHandle{index, instance.Generation},
                 .Voice = instance.Voice,

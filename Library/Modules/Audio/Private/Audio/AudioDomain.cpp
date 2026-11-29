@@ -225,6 +225,11 @@ namespace NorvesLib::Modules::Audio::Private
             void GetSpatialVoices(Core::Container::VariableArray<AudioSpatialVoiceRecord>& outVoices) const override
             {
                 outVoices.clear();
+                // 終了したサービスは物理 voice を持たないので空で返す。
+                if (m_bShutdown)
+                {
+                    return;
+                }
                 if (m_SpatialVoiceSource)
                 {
                     m_SpatialVoiceSource->GetSpatialVoices(outVoices);
