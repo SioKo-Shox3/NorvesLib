@@ -99,13 +99,13 @@ GR76 の設定は `SoundSystem::SetMasterVolume` から Master のスライダ�
 
 1. `UpdateReverb` はフレームごとに閉鎖度と樹冠密度を個別に平滑化する。各入力を `x += (目標 − x) × (1 − exp(−dt / τ))` で寄せる（dt は秒、τ = 0.25 秒）。更新後の目標との差が 1e-4 未満なら目標にそろえる。
 2. 平滑化した樹冠密度を c、閉鎖度を e とし、13 欄のそれぞれで `lerp(lerp(Outdoor, Forest, c), Indoor, e)` を求める。ここで `lerp(a, b, t) = a + (b − a) × t`。e = 1 なら樹冠密度にかかわらず屋内の値になる。
-3. 送信は前回の試行から 0.1 秒以上空ける。未送信なら現在値を送る。送信成功後は、各欄の「前回成功値との差の絶対値 ÷ その欄の範囲幅」の最大値が 0.005 を超えたときに送る。両入力が目標にそろった時点では、閾値以下でも差が残れば最終値を一度送る。再初期化後の `ReapplyBackendState()` は未送信に戻し、待ち時間を満たした状態にするため、次の更新で現在値を再送する。
+3. 送信は前回の試行から 0.1 秒以上空ける。サービスに結び付けた後の初回と `ReapplyBackendState()` の後だけは、変化量を問わず現在値を送る。`ReapplyBackendState()` は待ち時間も満たした状態に戻す。送信成功後は、各欄の「前回成功値との差の絶対値 ÷ その欄の範囲幅」の最大値が 0.005 を超えたときだけ送る。`ApplyConfig` や `Mixer.json` の再読み込みでも前回成功値を保持し、同じ基準で比較する。両入力が目標に達しても、バックエンドの値には閾値以下の差が残ることがある。
 
 `IAudioService::SetReverbParameters` はサービスの状態と 13 欄の値を検査し、バックエンドの SPI `IAudioBackend::SetReverbParameters` に渡す。XAudio2 は Master バスの作成時に、エンジンと同じ DLL から `CreateAudioReverb` を動的に取得する。生成したリバーブ効果を専用の 2 ch・48 kHz の submix に載せ、その出力を Master バスに送る。更新時は mB の値を整数に丸め、I3DL2 の値をネイティブ形式に変換して効果に適用する。
 
-`SoundSystem` は voice の作成時に `AudioVoiceDesc::ReverbSendGain` を 3D では 1、2D では 0 に設定し、サービスがその値をバックエンドへ渡す。3D の声はドライ音を選択した出力バスに送り、2 本目の send でリバーブの submix に送る。ウェット側の左右の利得は、ドライ側の距離利得とパンを含む左右の利得に `ReverbSendGain` を掛けた値。2D の声には 2 本目の send を作らない。
+`SoundSystem` は voice の作成時に `AudioVoiceDesc::ReverbSendGain` を 3D では 1、2D では 0 に設定し、サービスがその値をバックエンドへ渡す。3D の声はドライ音を選択した出力バスに送り、2 本目の send でリバーブの submix に送る。ウェット側の行列は、距離利得とパンを含むドライ側の左右の係数に、`ReverbSendGain` と、声の出力バスから Master の手前までの各バスの音量の積を掛ける。経路上のバスの音量が変わると、XAudio2 はそのバスを経由する声のウェット側の行列を更新する。2D の声には 2 本目の send を作らない。
 
-ウェット音が通るバスは Master だけなので、Se・Ambient など子バスの音量、ダッキング、ポーズの倍率はウェット音に掛からない。XAudio2 がリバーブの submix を作れなかった場合も、声はドライ音だけで鳴る。この場合、`SetReverbParameters` は `BackendFailure` を返す。ミキサーは未送信のまま、前回の試行から 0.1 秒経過した最初の更新でパラメータの送信を再試行する。
+Se・Ambient などのバスにミキサーが設定する音量には、ダッキングとポーズの倍率が含まれる。子バスの音量を下げるとリバーブへの送りも下がるが、すでに submix に入った音の残響は減衰し終わるまで残る。Master の音量は submix の出力が Master を通るときに掛かる。XAudio2 がリバーブの submix を作れなかった場合も、声はドライ音だけで鳴る。この場合、`SetReverbParameters` は `BackendFailure` を返す。ミキサーは未送信のまま、前回の試行から 0.1 秒経過した最初の更新でパラメータの送信を再試行する。
 
 ### Mixer.json の書式と読み込み
 
@@ -216,7 +216,7 @@ XAudio2 の callback は別スレッドから届きうるが、voice の状態�
 
 ### 遮蔽とローパス
 
-`ISoundSystem::GetSpatialVoices(outVoices)` は出力配列をクリアし、活動中の 3D インスタンスのうち、有効な物理 voice を持ち、休眠中でも停止発行済みでもないものを 1 声 1 件で格納する。フェードアウト中でも物理 voice への停止発行前なら含む。`OcclusionMode` の値で列挙対象を絞り込まない。所有スレッド以外からの呼び出しや終了後は出力配列が空になる。
+`ISoundSystem::GetSpatialVoices(outVoices)` は出力配列をクリアし、活動中の 3D インスタンスのうち、有効な物理 voice を持ち、休眠中でも停止発行済みでもないものを 1 声 1 件で格納する。フェードアウト中でも物理 voice への停止発行前なら含む。`OcclusionMode` の値で列挙対象を絞り込まない。所有スレッド以外からの呼び出しや終了後は出力配列が空になる。記録は論理サウンド層の `SoundSystem` が所有する。モジュールが `SoundSystem` をサービスに結び付けている間は、`IAudioService::GetSpatialVoices(outVoices)` からも同じ記録を列挙できる。結び付いていなければ出力配列は空になる。
 
 | `AudioSpatialVoiceRecord` の欄 | 内容 |
 |---|---|
