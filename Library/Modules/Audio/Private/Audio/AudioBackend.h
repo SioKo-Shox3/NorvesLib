@@ -9,6 +9,10 @@
 
 namespace NorvesLib::Modules::Audio::Private
 {
+    inline constexpr uint32_t kAudioStreamChunkFrames = 4096;
+    // キューの深さは仮の値。48 kHz で各チャンクが最大長なら約 1 秒分を保持する。
+    inline constexpr uint32_t kAudioStreamQueueDepth = 12;
+
     enum class AudioBackendEventKind : uint8_t
     {
         Drained,
@@ -189,6 +193,8 @@ namespace NorvesLib::Modules::Audio::Private
         float MaxFrequencyRatio = 2.0f;
         AudioBusId OutputBus = AudioBusId::Se;
         float ReverbSendGain = 0.0f; ///< リバーブの submix への送りの線形倍率 [0, 1]。0 なら送らない。
+        bool bStreaming = false; ///< PCM チャンクを順に受け取るボイスか。
+        bool bStreamLoop = false; ///< ストリームがループするか。出力装置のないバックエンドが終端を判定するために使う。
     };
 
     class IAudioBackend
@@ -212,9 +218,21 @@ namespace NorvesLib::Modules::Audio::Private
             desc.OutputBus = AudioBusId::Se;
             return CreateVoice(handle, desc, mailbox);
         }
+        /** @brief PCM を一括で提出する。ストリームのボイスでは BackendFailure を返す。 */
         virtual AudioResult SubmitVoice(VoiceHandle handle,
                                         Core::Container::Span<const uint8_t> pcmBytes,
                                         const AudioBufferDesc& bufferDesc) = 0;
+        /**
+         * @brief ストリームのボイスに PCM16 のチャンクを提出する。
+         * pcmBytes は空でなく、バイト数は BlockAlignment の倍数で、長さは kAudioStreamChunkFrames フレーム以下とする。
+         * バックエンドのスロットへコピーするため、呼び出し元は復帰後すぐに pcmBytes を再利用できる。
+         * キューが kAudioStreamQueueDepth 本で満ちていれば BackendFailure を返す。
+         * bEndOfStream を指定したチャンクの再生完了時だけ、Drained を 1 回通知する。
+         */
+        virtual AudioResult SubmitVoiceChunk(VoiceHandle handle, Core::Container::Span<const uint8_t> pcmBytes,
+                                             bool bEndOfStream) = 0;
+        /** @brief 再生中の 1 本を含む未再生完了のチャンク数を返す。無効なハンドルでは outCount を 0 にして BackendFailure を返す。 */
+        virtual AudioResult GetVoiceQueuedBufferCount(VoiceHandle handle, uint32_t& outCount) = 0;
         virtual AudioResult SetVoiceVolume(VoiceHandle handle, float volume) = 0;
         virtual AudioResult SetVoiceFrequencyRatio(VoiceHandle handle, float ratio) = 0;
         // ドメインは常にステレオの左右係数を渡し、バックエンドが出力のスピーカー配置へ展開する。

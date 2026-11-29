@@ -56,7 +56,8 @@ namespace NorvesLib::Modules::Audio::Private
             {
                 m_Voices.resize(static_cast<size_t>(handle.Index) + 1);
             }
-            m_Voices[handle.Index] = Voice{handle, &mailbox};
+            m_Voices[handle.Index] = Voice{.Handle = handle, .Mailbox = &mailbox,
+                                          .bStreaming = desc.bStreaming, .bStreamLoop = desc.bStreamLoop};
         }
         return AudioResult::Success;
     }
@@ -66,10 +67,33 @@ namespace NorvesLib::Modules::Audio::Private
     {
         if (Voice* voice = Resolve(handle))
         {
+            if (voice->bStreaming)
+            {
+                return AudioResult::BackendFailure;
+            }
             voice->bSubmitted = true;
             voice->bLoop = bufferDesc.bLoop;
         }
         return AudioResult::Success;
+    }
+
+    AudioResult NullAudioBackend::SubmitVoiceChunk(VoiceHandle handle, Core::Container::Span<const uint8_t> pcmBytes, bool)
+    {
+        Voice* voice = Resolve(handle);
+        if (voice == nullptr || !voice->bStreaming || pcmBytes.empty() || voice->QueuedChunks >= kAudioStreamQueueDepth)
+        {
+            return AudioResult::BackendFailure;
+        }
+        ++voice->QueuedChunks;
+        voice->bSubmitted = true;
+        return AudioResult::Success;
+    }
+
+    AudioResult NullAudioBackend::GetVoiceQueuedBufferCount(VoiceHandle handle, uint32_t& outCount)
+    {
+        const Voice* voice = Resolve(handle);
+        outCount = voice != nullptr ? voice->QueuedChunks : 0;
+        return voice != nullptr ? AudioResult::Success : AudioResult::BackendFailure;
     }
 
     AudioResult NullAudioBackend::SetVoiceVolume(VoiceHandle, float)
@@ -104,7 +128,7 @@ namespace NorvesLib::Modules::Audio::Private
 
     AudioResult NullAudioBackend::StartVoice(VoiceHandle handle)
     {
-        if (Voice* voice = Resolve(handle); voice != nullptr && !voice->bLoop)
+        if (Voice* voice = Resolve(handle); voice != nullptr && !(voice->bStreaming ? voice->bStreamLoop : voice->bLoop))
         {
             PublishDrained(*voice);
         }
@@ -116,6 +140,7 @@ namespace NorvesLib::Modules::Audio::Private
         if (Voice* voice = Resolve(handle))
         {
             // ループもここで終端にし、ドメインの Stopping 状態を回収可能にする。
+            voice->QueuedChunks = 0;
             PublishDrained(*voice);
         }
         return {AudioResult::Success, true, true};
