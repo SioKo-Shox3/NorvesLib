@@ -300,15 +300,16 @@ namespace NorvesLib::Modules::Audio::Private
         return Play(id, position, false, params, outHandle);
     }
 
-    AudioResult SoundSystem::PlayGlobalDormant(SoundId id, const SoundPlayParams& params, SoundInstanceHandle& outHandle)
+    AudioResult SoundSystem::PlayGlobalDormant(SoundId id, AudioBusId outputBus,
+                                               const SoundPlayParams& params, SoundInstanceHandle& outHandle)
     {
-        return Play(id, Math::Vector3{}, true, params, outHandle, UINT32_MAX, false, true);
+        return Play(id, Math::Vector3{}, true, params, outHandle, UINT32_MAX, false, true, &outputBus);
     }
 
-    AudioResult SoundSystem::PlayAtDormant(SoundId id, const Math::Vector3& position,
+    AudioResult SoundSystem::PlayAtDormant(SoundId id, const Math::Vector3& position, AudioBusId outputBus,
                                            const SoundPlayParams& params, SoundInstanceHandle& outHandle)
     {
-        return Play(id, position, false, params, outHandle, UINT32_MAX, false, true);
+        return Play(id, position, false, params, outHandle, UINT32_MAX, false, true, &outputBus);
     }
 
     AudioResult SoundSystem::PlayAtClip(SoundId id, uint32_t clipIndex, const Math::Vector3& position,
@@ -487,7 +488,7 @@ namespace NorvesLib::Modules::Audio::Private
 
     AudioResult SoundSystem::Play(SoundId id, const Math::Vector3& position, bool bGlobal,
                                   const SoundPlayParams& params, SoundInstanceHandle& outHandle, uint32_t forcedClipIndex,
-                                  bool bRequirePhysicalVoice, bool bStartDormant)
+                                  bool bRequirePhysicalVoice, bool bStartDormant, const AudioBusId* outputBusOverride)
     {
         outHandle = {};
         if (!IsOwnerThread() || m_bShutdown)
@@ -496,8 +497,8 @@ namespace NorvesLib::Modules::Audio::Private
         }
         const auto found = m_Definitions.find(id);
         if (found == m_Definitions.end() || !IsValidVolume(params.Volume) ||
-            !std::isfinite(params.PitchSemitones) || !IsValidFade(params.FadeIn) ||
-            !IsFiniteVector(position))
+            !std::isfinite(params.PitchSemitones) || !IsValidFade(params.FadeIn) || !IsFiniteVector(position) ||
+            (outputBusOverride != nullptr && (*outputBusOverride == AudioBusId::Master || static_cast<uint32_t>(*outputBusOverride) >= kAudioBusCount)))
         {
             return AudioResult::InvalidState;
         }
@@ -592,7 +593,7 @@ namespace NorvesLib::Modules::Audio::Private
         }
         if (instance.Clip)
         {
-            instance.VoiceDesc.OutputBus = ResolveOutputBus(definition, *instance.Clip);
+            instance.VoiceDesc.OutputBus = outputBusOverride != nullptr ? *outputBusOverride : ResolveOutputBus(definition, *instance.Clip);
             instance.PcmBlob = instance.Clip->GetPcmBlob();
             instance.Format = instance.Clip->GetFormat();
             instance.FrameCount = instance.Clip->GetFrameCount();

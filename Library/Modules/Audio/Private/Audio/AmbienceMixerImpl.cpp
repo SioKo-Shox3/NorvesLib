@@ -293,11 +293,11 @@ namespace NorvesLib::Modules::Audio::Private
             if (spatial)
             {
                 params.Spatialization = AudioSpatialization::World3D;
-                result = m_SoundSystem->PlayAtDormant(definition.Sound, position, params, play.Handle);
+                result = m_SoundSystem->PlayAtDormant(definition.Sound, position, definition.Bus, params, play.Handle);
             }
             else
             {
-                result = m_SoundSystem->PlayGlobalDormant(definition.Sound, params, play.Handle);
+                result = m_SoundSystem->PlayGlobalDormant(definition.Sound, definition.Bus, params, play.Handle);
             }
             if (result != AudioResult::Success)
             {

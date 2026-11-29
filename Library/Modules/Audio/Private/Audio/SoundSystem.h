@@ -50,12 +50,19 @@ namespace NorvesLib::Modules::Audio::Private
         AudioResult PlayAt(SoundId id, const Math::Vector3& position, const SoundPlayParams& params, SoundInstanceHandle& outHandle) override;
         /**
          * SetInstanceAudible(handle, false) と同じ休眠要求を立て、物理ボイスを作らずに 2D 再生を始める。
+         * ボイスの送り先には outputBus を使い、バンクの bus とクリップのカテゴリより優先する。
+         * 休眠からの復帰時も同じ送り先でボイスを作り直す。outputBus が Master か範囲外なら InvalidState を返す。
          * 仮想の再生位置は 0 から進み、SetInstanceAudible(handle, true) の後の Update でその位置から復帰する。
          * 定義・音量・フェード・同時発音の受付の検査は PlayGlobal と同じ。GameThread 専用。
          */
-        AudioResult PlayGlobalDormant(SoundId id, const SoundPlayParams& params, SoundInstanceHandle& outHandle);
-        /** PlayAt の休眠で始める版。3D の音源設定の検査とステレオの拒否は PlayAt と同じ。GameThread 専用。 */
-        AudioResult PlayAtDormant(SoundId id, const Math::Vector3& position, const SoundPlayParams& params, SoundInstanceHandle& outHandle);
+        AudioResult PlayGlobalDormant(SoundId id, AudioBusId outputBus, const SoundPlayParams& params, SoundInstanceHandle& outHandle);
+        /**
+         * PlayAt の休眠で始める版。3D の音源設定の検査とステレオの拒否は PlayAt と同じ。GameThread 専用。
+         * ボイスの送り先には outputBus を使い、バンクの bus とクリップのカテゴリより優先する。
+         * 休眠からの復帰時も同じ送り先でボイスを作り直す。outputBus が Master か範囲外なら InvalidState を返す。
+         */
+        AudioResult PlayAtDormant(SoundId id, const Math::Vector3& position, AudioBusId outputBus,
+                                  const SoundPlayParams& params, SoundInstanceHandle& outHandle);
         /**
          * 定義の clipIndex 番目のクリップを指定して位置で鳴らす。足音の袋など、呼び出し側が実クリップを選ぶときに使う。
          * 3D でリスナーからの距離が MaxDistance × 1.05 を超え、開始時点で休眠になる場合は、インスタンスを作らず Rejected を返す。
@@ -167,7 +174,7 @@ namespace NorvesLib::Modules::Audio::Private
                                      const SoundBankClipResolver& resolveClip, SoundBankLoadReport& outReport);
         AudioResult Play(SoundId id, const Math::Vector3& position, bool bGlobal,
                          const SoundPlayParams& params, SoundInstanceHandle& outHandle, uint32_t forcedClipIndex = UINT32_MAX,
-                         bool bRequirePhysicalVoice = false, bool bStartDormant = false);
+                         bool bRequirePhysicalVoice = false, bool bStartDormant = false, const AudioBusId* outputBusOverride = nullptr);
         /**
          * 指定フレームからボイスを開始する。休眠からの復帰時も再開フレームを渡して作り直す。
          * ストリームのボイス（G16-GR74-STREAM-VOICE）では、この位置をデコーダの Seek に渡す。
