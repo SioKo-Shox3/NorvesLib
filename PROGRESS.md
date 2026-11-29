@@ -13700,3 +13700,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 見どころ: `Game.exe --ai-scent-smoke` の平地で、緑がかった地面の上でも帯が灰色寄りのまま明暗差を保つこと、破線が窓の移動で跳ばずに流れ続けること。`Scripts/Test-AIScent.ps1 -CaptureDir <dir>` のログの撮影の行で `dash=1.000` になり、晴れと濃霧で帯の点が破線の塗りに入ること。
 - Next: ランナーの評価者の反証（RenderThread・パイプラインの構成は危険地帯）。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。
 - Notes(G13-GR23-SCENT-PASS): 撮影の帯の点は撮影を要求した時の表示の線分の写しの上に取る。撮れるまでに窓が動く量（数フレームで数 cm）に対し、目標の弧長を窓の両端から 1.5 m 内側に収め、破線の中央は目標から 1 m 以内なので窓の内側に残る。
+- U12 表示の要求が無いフレームの更新で作業配列を作らずに抜ける: 着地(直し 0 回)
