@@ -1,6 +1,7 @@
 ﻿// UI の資源を初期化し、実時間で更新した UI を Canvas の一時の板へ渡す。
 #include "UI/UiSystem.h"
 
+#include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
 #include "Text/StringTable.h"
 #include "Thread/JobSystem.h"
@@ -105,9 +106,14 @@ namespace NorvesLib::Core::UI
             LOG_WARNING("UI の文字スタイルを構築できませんでした。styles=0");
         }
 
+        auto* renderWorld = desc.RenderWorld;
+        if (!renderWorld && Engine::GEngine)
+        {
+            renderWorld = &Engine::GEngine->GetRenderWorld();
+        }
         const UiFontServiceDesc fontServiceDesc{
-            *desc.Reader, desc.Textures, strings, desc.Jobs ? desc.Jobs : &Thread::JobSystem::Get(),
-            desc.FontRebuildDebounceSeconds};
+            *desc.Reader, desc.Textures, desc.Strings, desc.Jobs ? desc.Jobs : &Thread::JobSystem::Get(),
+            desc.FontRebuildDebounceSeconds, renderWorld};
         const float bakedUiScale = m_TextStyles.GetBakedUiScale();
         m_FontService.Bind(fontServiceDesc, m_TextStyles, bakedUiScale > 0.0f ? bakedUiScale : uiScale);
 

@@ -5,6 +5,7 @@
 #include "Logging/LogMacros.h"
 #include "Rendering/FramePacket.h"
 #include "Rendering/RenderResources.h"
+#include "Rendering/RenderWorld.h"
 #include "Text/StringTable.h"
 #include "Thread/JobSystem.h"
 #include "UI/UiTextStyles.h"
@@ -23,6 +24,20 @@ namespace NorvesLib::Core::UI
             float UiScale;
             Container::VariableArray<UiFontBakeInput> Inputs;
             Container::VariableArray<UiFontBakeResult> Results;
+            uint64_t TextureCancelSerial = 0;
+            // 受付が閉じていて拒否された要求があれば、再開後に全スタイルを焼き直す。
+            bool HadClosedRejection = false;
+
+            void ReleaseAtlases(Rendering::TextureResources& textures)
+            {
+                for (const auto& result : Results)
+                {
+                    if (result.Atlas)
+                    {
+                        result.Atlas->Shutdown(textures);
+                    }
+                }
+            }
         };
 
         // 呼び戻しはこの印と結果の添字を保持する。画素や焼きの結果の寿命は延ばさない。
@@ -36,7 +51,8 @@ namespace NorvesLib::Core::UI
         struct RetiredFont
         {
             UiRetiredFont Font;
-            uint32_t FramesLeft = UiFontService::kRetireDelayFrames;
+            uint64_t RenderedFramesAtRetirement;
+            uint32_t TicksLeft = UiFontService::kRetireDelayFrames;
         };
 
         void ReleaseRetiredFont(UiRetiredFont& font, Rendering::TextureResources& textures)
@@ -129,13 +145,25 @@ namespace NorvesLib::Core::UI
             return;
         }
         auto& state = *m_State;
+        const auto* renderWorld = state.Desc.RenderWorld;
+        const uint64_t renderedFrames = renderWorld ? renderWorld->GetRenderedFrameCount() : 0;
         for (auto& retired : state.Retired)
         {
-            --retired.FramesLeft;
+            if (retired.TicksLeft > 0)
+            {
+                --retired.TicksLeft;
+            }
+            retired.RenderedFramesAtRetirement = (std::min)(retired.RenderedFramesAtRetirement, renderedFrames);
         }
-        while (!state.Retired.empty() && state.Retired.front().FramesLeft == 0)
+        while (!state.Retired.empty())
         {
-            ReleaseRetiredFont(state.Retired.front().Font, *state.Desc.Textures);
+            auto& retired = state.Retired.front();
+            if (retired.TicksLeft > 0 ||
+                (renderWorld && renderedFrames - retired.RenderedFramesAtRetirement < kRetireDelayFrames))
+            {
+                break;
+            }
+            ReleaseRetiredFont(retired.Font, *state.Desc.Textures);
             state.Retired.pop_front();
         }
         if (!state.Styles.HasDefinitions())
@@ -163,11 +191,22 @@ namespace NorvesLib::Core::UI
                 QueueTextures();
             }
         }
+        else if (state.Bake && state.PendingTextures > 0 &&
+                 state.Bake->TextureCancelSerial != state.Desc.Textures->GetAsyncTextureCancelSerial())
+        {
+            ++state.Lifetime->Generation;
+            state.Bake->ReleaseAtlases(*state.Desc.Textures);
+            state.Bake.reset();
+            state.PendingTextures = 0;
+            LOG_WARNING("文字のテクスチャ要求が取り消されたため、全スタイルを焼き直します");
+            state.RequestRebuild(true);
+        }
         else if (state.Bake && state.PendingTextures == 0)
         {
-            ApplyTextures();
+            ApplyTextures(renderedFrames);
         }
-        if (!state.Bake && state.RebuildRequested && state.ElapsedSeconds >= state.Desc.DebounceSeconds)
+        if (!state.Bake && state.RebuildRequested && state.ElapsedSeconds >= state.Desc.DebounceSeconds &&
+            state.Desc.Textures->IsAcceptingAsyncTextureRequests())
         {
             StartBake();
         }
@@ -178,6 +217,23 @@ namespace NorvesLib::Core::UI
         auto& state = *m_State;
         state.RebuildRequested = false;
         const bool allStyles = std::exchange(state.AllStyles, false);
+        const auto retryAfterJobFailure = [&state, allStyles]
+        {
+            if (!state.WarnedAboutJobs)
+            {
+                LOG_WARNING("文字の焼き直しをジョブに渡せないため、旧 atlas を使い、待ち時間の後に提出し直します");
+                state.WarnedAboutJobs = true;
+            }
+            state.Bake.reset();
+            state.RebuildRequested = true;
+            state.AllStyles |= allStyles;
+            state.ElapsedSeconds = 0.0f;
+        };
+        if (!state.Desc.Jobs)
+        {
+            retryAfterJobFailure();
+            return;
+        }
         const StringTable basicCharacters;
         Container::VariableArray<UiFontBakeInput> inputs;
         if (!state.Styles.CollectBakeInputs(state.Desc.Strings ? *state.Desc.Strings : basicCharacters,
@@ -194,31 +250,23 @@ namespace NorvesLib::Core::UI
         }
 
         state.Bake = Container::MakeShared<FontBake>(state.Desc.Reader, state.TargetUiScale, std::move(inputs));
-        const auto bakeCpu = [bake = state.Bake]
+        auto task = Thread::Task::Create([bake = state.Bake]
         {
             UiTextStyles::BakeCpu(bake->Inputs, bake->Reader, bake->Results);
-        };
-        if (state.Desc.Jobs)
+        });
+        if (!state.Desc.Jobs->SubmitTask(task))
         {
-            auto task = Thread::Task::Create(bakeCpu);
-            if (state.Desc.Jobs->SubmitTask(task))
-            {
-                state.BakeTask = std::move(task);
-                return;
-            }
+            retryAfterJobFailure();
+            return;
         }
-        if (!state.WarnedAboutJobs)
-        {
-            LOG_WARNING("文字の焼き直しをジョブに渡せないため、ゲームスレッドで焼きます");
-            state.WarnedAboutJobs = true;
-        }
-        bakeCpu();
-        QueueTextures();
+        state.WarnedAboutJobs = false;
+        state.BakeTask = std::move(task);
     }
 
     void UiFontService::QueueTextures()
     {
         auto& state = *m_State;
+        state.Bake->TextureCancelSerial = state.Desc.Textures->GetAsyncTextureCancelSerial();
         const auto& results = state.Bake->Results;
         const uint64_t generation = ++state.Lifetime->Generation;
         for (size_t i = 0; i < results.size(); ++i)
@@ -250,10 +298,19 @@ namespace NorvesLib::Core::UI
             {
                 ++state.PendingTextures;
             }
+            else if (state.Desc.Textures->IsAcceptingAsyncTextureRequests())
+            {
+                LOG_WARNING("文字のテクスチャ要求が形の検証で拒否されたため、旧 atlas のまま出し直しません。style=%s", result.Style.c_str());
+            }
+            else
+            {
+                state.Bake->HadClosedRejection = true;
+                LOG_WARNING("文字のテクスチャ要求の受付が閉じているため、受付再開後に出し直します。style=%s", result.Style.c_str());
+            }
         }
     }
 
-    void UiFontService::ApplyTextures()
+    void UiFontService::ApplyTextures(uint64_t renderedFrames)
     {
         auto& state = *m_State;
         auto bake = std::move(state.Bake);
@@ -271,6 +328,10 @@ namespace NorvesLib::Core::UI
         // 省略したスタイルと失敗したスタイルを区別できるよう、失敗も含めて渡す。
         Container::VariableArray<UiRetiredFont> retired;
         state.Styles.ReplaceBakedStyles(std::move(results), bake->UiScale, retired);
+        if (bake->HadClosedRejection)
+        {
+            state.RequestRebuild(true);
+        }
         if (count == 0)
         {
             LOG_WARNING("文字の焼き直しに失敗したため旧 atlas で描き続けます");
@@ -278,7 +339,7 @@ namespace NorvesLib::Core::UI
         }
         for (auto& font : retired)
         {
-            state.Retired.emplace_back(std::move(font));
+            state.Retired.emplace_back(std::move(font), renderedFrames);
         }
         LOG_INFO("文字の atlas を差し替えました。styles=%zu uiScale=%g", count, bake->UiScale);
     }
@@ -301,13 +362,7 @@ namespace NorvesLib::Core::UI
         state.Lifetime->Owner = nullptr;
         if (state.Bake)
         {
-            for (const auto& result : state.Bake->Results)
-            {
-                if (result.Atlas)
-                {
-                    result.Atlas->Shutdown(textures);
-                }
-            }
+            state.Bake->ReleaseAtlases(textures);
         }
         for (auto& retired : state.Retired)
         {

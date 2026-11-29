@@ -23,6 +23,8 @@ namespace NorvesLib::Core::UI
         Container::AnsiStringView DefaultLanguage = "ja"; ///< 使用言語が未設定のときに読み込む言語。
         Thread::JobSystem* Jobs = nullptr;
         float FontRebuildDebounceSeconds = UiFontService::kDefaultDebounceSeconds;
+        /// 旧 atlas の解放に使う描画先。省略時はエンジンの描画先を使う。
+        const Rendering::RenderWorld* RenderWorld = nullptr;
     };
 
     /// GameThread 専用。Engine::Engine が値として所有し、シングルトンにはしない。

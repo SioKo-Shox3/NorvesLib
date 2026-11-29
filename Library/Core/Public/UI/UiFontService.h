@@ -15,6 +15,11 @@ namespace NorvesLib::Core
     class StringTable;
 }
 
+namespace NorvesLib::Core::Rendering
+{
+    class RenderWorld;
+}
+
 namespace NorvesLib::Core::UI
 {
     class UiTextStyles;
@@ -28,8 +33,9 @@ namespace NorvesLib::Core::UI
         /// 初期化時は UiSystemInitDesc::FontRebuildDebounceSeconds または UiFontServiceDesc::DebounceSeconds で、
         /// Bind 後は SetDebounceSeconds で変更できる。
         static constexpr float kDefaultDebounceSeconds = 0.25f;
-        /// 差し替えで外れた旧 atlas のテクスチャを手放すまでの Tick の回数（FRAME_PACKET_BUFFER_COUNT + 2）。
-        /// 描画中のフレームの板が旧ハンドルを参照し終わるまで保持する。すぐ手放すと代替の白いテクスチャが使われ、文字が白い四角になる。
+        /// 旧 atlas の解放に必要な Tick 数と描画済みフレーム数（FRAME_PACKET_BUFFER_COUNT + 2）。
+        /// 差し替え前に送ったパケットは待機中の FRAME_PACKET_BUFFER_COUNT 枚と描画中の 1 枚までで、
+        /// RenderThread がそれを超える枚数を処理するまでに描画されるか、古いパケットとして捨てられる。
         static const uint32_t kRetireDelayFrames;
 
         UiFontService();
@@ -43,7 +49,8 @@ namespace NorvesLib::Core::UI
         /// 言語変更の購読を解除し、実行中の CPU 焼きを待って、到着済みで未反映のテクスチャと解放待ちの旧 atlas をすぐに手放す。
         /// 終了後に届いたハンドルは呼び戻し側で手放す。複数回呼び出せる。
         void Shutdown(Rendering::TextureResources& textures);
-        /// GameThread で毎フレーム 1 回呼ぶ。旧 atlas を解放するまでの回数を数え、倍率の変化を検出する。
+        /// GameThread で毎フレーム 1 回呼ぶ。差し替え後の Tick と描画の両方が進むまで旧 atlas を保持する。
+        /// RenderWorld がないときは Tick のみを数える。描画済みフレーム数が巻き戻ったときはその値から数え直す。
         /// 最後の変化から待ち時間が経つと CPU 焼きを始め、焼き終わったスタイルのテクスチャを要求する。
         /// 呼び戻しでは結果を受け取り、すべての要求の成否が判明した次の Tick で成功分を差し替える。
         void Tick(float realDeltaSeconds, float currentUiScale);
@@ -56,7 +63,7 @@ namespace NorvesLib::Core::UI
         void HandleLanguageChanged(Container::AnsiStringView language);
         void StartBake();
         void QueueTextures();
-        void ApplyTextures();
+        void ApplyTextures(uint64_t renderedFrames);
 
         struct State;
         Container::TUniquePtr<State> m_State;
@@ -70,9 +77,11 @@ namespace NorvesLib::Core::UI
         Rendering::TextureResources* Textures = nullptr;
         /// 使用言語の変更を購読する文字列表。null のときは言語を監視せず、基本の文字で焼く。
         StringTable* Strings = nullptr;
-        /// CPU 焼きのジョブの提出先。null の場合や提出を拒否された場合は GameThread で焼く。
+        /// CPU 焼きのジョブの提出先。null や提出拒否では警告し、旧 atlas を使いながら待ち時間ごとに提出し直す。
         Thread::JobSystem* Jobs = nullptr;
         /// 最後に言語または倍率が変わってから焼き直しを始めるまでの待ち時間（秒）。
         float DebounceSeconds = UiFontService::kDefaultDebounceSeconds;
+        /// 旧 atlas の解放に使う描画済みフレーム数の取得先。Bind から Shutdown まで有効なものを渡す。
+        const Rendering::RenderWorld* RenderWorld = nullptr;
     };
 }
