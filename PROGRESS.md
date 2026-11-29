@@ -13222,5 +13222,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/runs/20261129-145219/verify-G15-GR119-WINDOW-EVENTS-U10.txt`（`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0・コンパイラの警告 0 で、`ApplicationProcessor.cpp`・`WindowsWindow.cpp`・`WindowsApplication.cpp` をコンパイルして `Game.exe` を生成）。2 通りの numstat は 6 ファイルすべてで一致。verify の ctest の行は試験を回さない決まりで回していない。
 - 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、`--simulate-focus-loss-at-frame=<n>` で起動すると、n フレームから 60 フレームの間はキー・マウスを押してもカメラや操作が動かず、戻った後は押し直すと動く。× を続けて押したときの動きは前のまま（Game の handler は AllowExit なので 1 回目で終わる）。
 - Next: ランナーの評価者の反証（前回の指摘への対応差分 d299fcf）。
-- Notes: 既知の限界: 確保の失敗で窓の列から外した時刻が、別の窓の要求とだけ上限の内の組を作っていた場合、その組は見落とし得る（窓ごとの列の中の最も短い間隔は残す）。外した窓が取り出し済みだった閉じる要求は、その窓とともに捨てる。窓のカーソルの適用（固定・非表示）の判定は実際のフォーカスのままで、抑止では変えていない。
+- Notes: 既知の限界: 窓のカーソルの適用（固定・非表示）の判定は実際のフォーカスのままで、抑止では変えていない。（閉じる要求の時刻の扱いは下の節で作り直した。）
 - U11 閉じる要求を窓ごとの回数だけにし、時刻はメッセージを回したフレームで 1 回だけ測る: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 閉じる要求の経路の作り直し（2026-11-29、run 20261129-204505・反復 1。上の U11 はこの項目の単位）
+- Done: 閉じる要求の経路を、メモリを確保しない形に作り直した。`IWindow`・`IApplication` の口を `uint32_t ConsumeCloseRequests() noexcept`（前回の取り出しから届いた回数を返して 0 に戻す。`IWindow` の既定は 0）にした。`WindowsWindow` は `WM_CLOSE` で `DestroyWindow` せずに回数を 1 足して（`UINT32_MAX` で飽和）0 を返し、`WM_NCDESTROY` の後片付けで 0 に戻す。`WindowsApplication` は登録された窓の回数を足し合わせるだけにした（窓ごとの先頭の枠と、登録時のその巻き戻しを消した）。`ApplicationProcessor::ProcessPlatformMessages` は `PumpMessages` の後に回数を 1 回取り、steady_clock の時刻を 1 回だけ測って、回数の分だけ同じ時刻で `HandleCloseRequest` を呼ぶ。判定は前のまま（保留中で前の保留から `CloseRequestForceExitSeconds` の内なら確認を待たずに `RequestExit(0)`、それ以外は handler に聞き、AllowExit なら `RequestExit(0)`、Defer なら保留の時刻を記録してループを続ける）。偽の閉じる要求は、実の要求を配り終えた後に同じ時刻で配る。受信時刻の列・間引き・配送の列・確保の失敗の分岐（try/catch）は無くなった。(1) の最小化と (3)〜(5) は変えていない。
+- 証拠: `.harness/runs/20261129-204505/verify-G15-GR119-WINDOW-EVENTS-U11.txt`（`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0 で `Core.lib` と `Game.exe` まで生成。警告は変えていないファイルの既存のものと shaderc の LNK4099 だけ。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 7 ファイルで一致。旧い `ConsumeCloseRequest`・`CloseRequestHead`・`m_CloseRequestTimes`・`RecordCloseRequest`・`hasUnbufferedRequest` の残りは 0 件）。ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、窓の × で終わる（既定の handler は AllowExit）。`--simulate-close-request-at-frame=<n>` で起動すると n フレームで閉じる要求が入り、同じく終わる。
+- Next: ランナーの評価者の反証（IWindow・IApplication の Public API が変わったので危険地帯）。
+- Notes: 既知の限界: 閉じる要求の時刻は要求ごとには測らず、メッセージを回した後にフレームごとに 1 回測った値でまとめて扱う。WM_CLOSE はスレッドがメッセージを回して DefWindowProc が SC_CLOSE を処理したときにしか届かないので、1 回の回しの中の要求どうしの差は ms の単位で、上限（既定 10 秒）よりずっと短い。そのため同じフレームに 2 件届いて 1 件目が Defer なら、2 件目は上限の内として確認を待たずに終える。回数は `WM_CLOSE` を受けた窓の後片付け（`WM_NCDESTROY`）で 0 に戻すので、登録を外す前に破棄した窓の取り出していない要求は捨てる。
