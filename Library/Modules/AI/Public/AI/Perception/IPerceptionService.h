@@ -7,6 +7,8 @@
 
 namespace NorvesLib::Modules::AI
 {
+    class PlayerHintSink;
+
     /// 知覚の処理の公開の窓口。GameThread 専用。騒音は INoiseSink::Submit で受ける。
     class IPerceptionService : public INoiseSink
     {
@@ -17,6 +19,8 @@ namespace NorvesLib::Modules::AI
         virtual void SetGrassFieldSource(const IGrassFieldSource* source) = 0;
         /// 風のポートを差し替える。寿命は呼び出し側が保証する。nullptr でエンジンの環境に戻す。
         virtual void SetWindSource(const IWindSource* source) = 0;
+        /// ゲーム所有のヒントの出力先を借りる。呼び出し側は破棄の前に nullptr で外す。
+        virtual void SetPlayerHintSink(PlayerHintSink* sink) = 0;
         virtual uint32_t GetPerceiverCount() const = 0;
         virtual uint32_t GetEmitterCount() const = 0;
     };

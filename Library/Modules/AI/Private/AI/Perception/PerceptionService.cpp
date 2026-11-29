@@ -36,6 +36,14 @@ namespace NorvesLib::Modules::AI::Perception
                              surfaces.GetDesc(sample.Secondary).Audio.NoiseLevelDb, sample.SecondaryWeight);
         }
 
+        bool InHearingRange(const NoiseEvent& event, const Math::Vector3& ear, float windFactorMax)
+        {
+            const double dx = static_cast<double>(event.Position.x) - ear.x;
+            const double dz = static_cast<double>(event.Position.z) - ear.z;
+            const double radius = static_cast<double>(event.Loudness) * windFactorMax;
+            return dx * dx + dz * dz <= radius * radius;
+        }
+
         bool StimulusLess(const auto& a, const auto& b)
         {
             return a.Target == b.Target ? a.Sense < b.Sense : IsPerceptionTargetLess(a.Target, b.Target);
@@ -97,6 +105,7 @@ namespace NorvesLib::Modules::AI::Perception
         m_NextStimuli.clear();
         m_ElapsedSeconds = 0.0;
         m_NoiseSequence = 0;
+        SetPlayerHintSink(nullptr);
         m_GrassSource = nullptr;
         m_WindSource = nullptr;
         m_EngineGrass.SetVegetation(nullptr);
@@ -337,6 +346,36 @@ namespace NorvesLib::Modules::AI::Perception
         }
     }
 
+    void PerceptionService::SetPlayerHintSink(PlayerHintSink* sink)
+    {
+        if (sink == m_HintSink)
+        {
+            return;
+        }
+        m_HintSink = sink;
+        m_HintTracker.Reset();
+        m_HintWindFilter.Reset();
+        m_HintElapsedSeconds = 0.0f;
+        m_HintCandidates.clear();
+        m_HintTop.clear();
+    }
+
+    PerceptionTargetId PerceptionService::ResolveNoiseTarget(Core::Scene::ColliderHandle collider) const
+    {
+        const auto source = std::lower_bound(m_ColliderTargets.begin(), m_ColliderTargets.end(), collider,
+            [](const auto& target, auto handle)
+            {
+                return target.Collider < handle;
+            });
+        return source != m_ColliderTargets.end() && source->Collider == collider ? *source : PerceptionTargetId{0, collider};
+    }
+
+    void PerceptionService::QueryNearbySources(const Math::Vector3& position)
+    {
+        const float hearingRadius = m_Tuning.Noise.MaxLoudnessMeters * m_Tuning.Hearing.WindFactorMax;
+        m_Grid.QueryRadius(position.x, position.z, std::max(m_Tuning.Vision.MaxDistanceMeters, hearingRadius), m_Neighbors);
+    }
+
     uint32_t PerceptionService::BeginPerceiverUpdate(uint64_t id)
     {
         auto& record = m_Memories.at(id);
@@ -357,10 +396,7 @@ namespace NorvesLib::Modules::AI::Perception
             {
                 return;
             }
-            const double dx = static_cast<double>(event.Position.x) - listener.Eye.x;
-            const double dz = static_cast<double>(event.Position.z) - listener.Eye.z;
-            const double radius = static_cast<double>(event.Loudness) * m_Tuning.Hearing.WindFactorMax;
-            if (dx * dx + dz * dz <= radius * radius)
+            if (InHearingRange(event, listener.Eye, m_Tuning.Hearing.WindFactorMax))
             {
                 record.Pairs.push_back({target, EPerceptionSense::Hearing, event.Position, event.Loudness,
                     GetHearingPairCost(m_Tuning.Service.HearingRayCost), event.Kind, noise.Sequence});
@@ -368,13 +404,9 @@ namespace NorvesLib::Modules::AI::Perception
         };
         for (const auto& noise : m_ActiveNoises)
         {
-            const auto collider = noise.Event.SourceCollider;
-            const auto source = std::lower_bound(m_ColliderTargets.begin(), m_ColliderTargets.end(), collider,
-                [](const auto& target, auto handle) { return target.Collider < handle; });
-            addNoise(noise, source != m_ColliderTargets.end() && source->Collider == collider ? *source : PerceptionTargetId{0, collider});
+            addNoise(noise, ResolveNoiseTarget(noise.Event.SourceCollider));
         }
-        const float hearingRadius = m_Tuning.Noise.MaxLoudnessMeters * m_Tuning.Hearing.WindFactorMax;
-        m_Grid.QueryRadius(listener.Eye.x, listener.Eye.z, std::max(m_Tuning.Vision.MaxDistanceMeters, hearingRadius), m_Neighbors);
+        QueryNearbySources(listener.Eye);
         const bool hasVision = std::isfinite(listener.VisionSensitivity) && listener.VisionSensitivity > 0.0f;
         for (const auto index : m_Neighbors)
         {
@@ -552,6 +584,87 @@ namespace NorvesLib::Modules::AI::Perception
         ++memory.UpdateCount;
     }
 
+    void PerceptionService::UpdatePlayerHints(float dt)
+    {
+        if (!m_HintSink)
+        {
+            return;
+        }
+        const auto* listener = m_HintSink->GetListener();
+        if (!listener || !std::isfinite(listener->EarPosition.x) || !std::isfinite(listener->EarPosition.y) ||
+            !std::isfinite(listener->EarPosition.z))
+        {
+            m_HintTracker.Reset();
+            m_HintWindFilter.Reset();
+            m_HintElapsedSeconds = 0.0f;
+            m_HintSink->Publish({}, m_Tuning.Hint.BearingSectors);
+            return;
+        }
+        m_HintElapsedSeconds += dt;
+        if (m_HintElapsedSeconds < 1.0f / m_Tuning.Service.MaxUpdateHz)
+        {
+            return;
+        }
+        const float hintDt = m_HintElapsedSeconds;
+        m_HintElapsedSeconds = 0.0f;
+        m_HintCandidates.clear();
+        const auto& ear = listener->EarPosition;
+        const auto wind = GetWindSource().SampleWind(ear, m_ElapsedSeconds);
+        const auto filteredWind = m_HintWindFilter.Update(wind, hintDt, m_Tuning.Smell.WindFilterSeconds);
+        const auto isListener = [&](uint64_t objectId, Core::Scene::ColliderHandle collider)
+        {
+            return (listener->ObjectId != 0 && objectId == listener->ObjectId) ||
+                   (collider.IsValid() && collider == listener->Collider);
+        };
+        const auto addNoise = [&](const NoiseEvent& event, const PerceptionTargetId& target)
+        {
+            if (isListener(target.ObjectId, event.SourceCollider) || !InHearingRange(event, ear, m_Tuning.Hearing.WindFactorMax))
+            {
+                return;
+            }
+            const auto sourceId = MakePerceptionSourceKey(target);
+            const auto seed = MakeStimulusSeed(listener->ObjectId, sourceId, EPerceptionSense::Hearing);
+            const HearingQuery query{event.Position, ear, event.Loudness, event.Kind, wind, seed};
+            const auto heard = EvaluateHearingStimulus(m_Engine->GetAcoustics(), query, listener->HearingSensitivity, m_Tuning.Hearing);
+            if (heard.Strength > 0.0f)
+            {
+                m_HintCandidates.push_back({EHintKind::Sound, sourceId, heard.PerceivedDirection, heard.Strength});
+            }
+        };
+        for (const auto& noise : m_ActiveNoises)
+        {
+            addNoise(noise.Event, ResolveNoiseTarget(noise.Event.SourceCollider));
+        }
+        QueryNearbySources(ear);
+        for (const auto index : m_Neighbors)
+        {
+            const auto& source = m_Sources[index];
+            if (source.MovementNoise.RemainingSeconds > 0.0f)
+            {
+                addNoise(source.MovementNoise.Event, source.Target);
+            }
+            if (!(source.ScentStrength > 0.0f) || isListener(source.Target.ObjectId, source.Target.Collider))
+            {
+                continue;
+            }
+            const SmellQuery query{source.Position, ear, source.ScentStrength, filteredWind};
+            const auto smell = EvaluateSmellStimulus(query, listener->SmellSensitivity, m_Tuning.Smell, m_Tuning.Stimulus);
+            if (smell.Strength > 0.0f)
+            {
+                const double dx = static_cast<double>(source.Position.x) - ear.x;
+                const double dz = static_cast<double>(source.Position.z) - ear.z;
+                const double distance = std::hypot(dx, dz);
+                if (distance > 0.0)
+                {
+                    const Math::Vector3 direction{static_cast<float>(dx / distance), 0.0f, static_cast<float>(dz / distance)};
+                    m_HintCandidates.push_back({EHintKind::Scent, MakePerceptionSourceKey(source.Target), direction, smell.Strength});
+                }
+            }
+        }
+        m_HintTracker.Update(m_HintCandidates, hintDt, m_Tuning.Hint, m_HintTop);
+        m_HintSink->Publish(m_HintTop, m_Tuning.Hint.BearingSectors);
+    }
+
     void PerceptionService::Step(float dt)
     {
         if (!m_Engine || !std::isfinite(dt) || dt <= 0.0f)
@@ -602,6 +715,7 @@ namespace NorvesLib::Modules::AI::Perception
                 }
             }
         }
+        UpdatePlayerHints(dt);
         for (auto& source : m_Sources)
         {
             auto& noise = source.MovementNoise;

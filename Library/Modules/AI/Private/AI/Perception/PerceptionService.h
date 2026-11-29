@@ -7,6 +7,7 @@
 #include "AI/Perception/LineOfSightQuery.h"
 #include "AI/Perception/PerceptionScheduler.h"
 #include "AI/Perception/PerceptionTuning.h"
+#include "AI/Perception/PlayerHintTracker.h"
 #include "AI/Spatial/UniformGridHash.h"
 #include "Container/Map.h"
 #include "Container/Span.h"
@@ -85,6 +86,7 @@ namespace NorvesLib::Modules::AI::Perception
 
         void SetGrassFieldSource(const IGrassFieldSource* source) override { m_GrassSource = source; }
         void SetWindSource(const IWindSource* source) override { m_WindSource = source; }
+        void SetPlayerHintSink(PlayerHintSink* sink) override;
         const IGrassFieldSource& GetGrassFieldSource() const;
         const IWindSource& GetWindSource() const;
         const PerceptionTuning& GetTuning() const { return m_Tuning; }
@@ -161,6 +163,10 @@ namespace NorvesLib::Modules::AI::Perception
         void GatherEmitters(const Core::World& world, float dt);
         void GatherListeners(const Core::World& world, float dt);
         void EvaluatePair(MemoryRecord& record, const Pair& pair);
+        PerceptionTargetId ResolveNoiseTarget(Core::Scene::ColliderHandle collider) const;
+        void QueryNearbySources(const Math::Vector3& position);
+        /// 聞き手 1 人のヒントを、知覚者の予算の外で MaxUpdateHz ごとに更新する。
+        void UpdatePlayerHints(float dt);
         void ResolveSightLines();
         void CompleteUpdate(MemoryRecord& record, float dt);
 
@@ -173,6 +179,12 @@ namespace NorvesLib::Modules::AI::Perception
         Core::Container::VariableArray<PerceiverComponent*> m_Perceivers;
         Core::Container::VariableArray<StimulusEmitterComponent*> m_Emitters;
         Core::Container::VariableArray<ActiveNoise> m_ActiveNoises;
+        PlayerHintSink* m_HintSink = nullptr;
+        PlayerHintTracker m_HintTracker;
+        WindDirectionFilter m_HintWindFilter;
+        float m_HintElapsedSeconds = 0.0f;
+        Core::Container::VariableArray<PlayerHintCandidate> m_HintCandidates;
+        Core::Container::VariableArray<PlayerHintSource> m_HintTop;
         // 知覚者番号順に保持し、他の知覚者の追加・解除をまたいで記憶のアドレスを保つ。
         Core::Container::Map<uint64_t, MemoryRecord> m_Memories;
         PerceptionScheduler m_Scheduler;
