@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace NorvesLib::Modules::AI::Perception
 {
@@ -474,13 +475,18 @@ namespace NorvesLib::Modules::AI::Perception
         {
         case EPerceptionSense::Vision:
         {
-            const VisionQuery query{listener.Eye, listener.Forward, pair.TargetPoints, &GetGrassFieldSource(), &m_Engine->GetTerrainSystem()};
-            const auto vision = EvaluateVision(query, record.Vision);
-            if (vision.Visibility > 0.0f)
+            const size_t pairBegin = m_SightRequests.size();
+            const auto& grass = GetGrassFieldSource();
+            const auto& terrain = m_Engine->GetTerrainSystem();
+            for (uint32_t pointIndex = 0; pointIndex < std::size(pair.TargetPoints); ++pointIndex)
             {
-                m_SightRequests.push_back({listener.Eye, pair.TargetPoints[vision.BestPointIndex],
-                                           {listener.Target.Collider, pair.Target.Collider}});
-                m_PendingSights.push_back({listener.Target.ObjectId, pair.Target, vision.Visibility});
+                const auto& point = pair.TargetPoints[pointIndex];
+                const auto vision = EvaluateVisionPoint(listener.Eye, listener.Forward, point, &grass, &terrain, record.Vision);
+                if (vision.Visibility > 0.0f)
+                {
+                    m_SightRequests.push_back({listener.Eye, point, {listener.Target.Collider, pair.Target.Collider}});
+                    m_PendingSights.push_back({listener.Target.ObjectId, pair.Target, vision.Visibility, pointIndex, pairBegin});
+                }
             }
             return;
         }
@@ -511,20 +517,34 @@ namespace NorvesLib::Modules::AI::Perception
     {
         m_LineOfSight.ExecuteBatch(m_Engine->GetSceneQuery(), m_SightRequests,
                                    {.ClearanceMeters = m_Tuning.Stimulus.SolidRayClearanceMeters}, m_SightResults);
-        for (size_t i = 0; i < m_PendingSights.size(); ++i)
+        size_t i = 0;
+        while (i < m_PendingSights.size())
         {
-            const auto& sight = m_PendingSights[i];
-            const auto& request = m_SightRequests[i];
-            const auto result = m_SightResults[i];
-            auto& record = m_Memories.at(sight.PerceiverId);
-            const float strength = ComputeVisionStrength(sight.Visibility, GetSolidTransmittance(result), record.Listener.VisionSensitivity);
-            if (strength > 0.0f)
+            const auto& first = m_PendingSights[i];
+            auto& record = m_Memories.at(first.PerceiverId);
+            size_t bestIndex = i;
+            float bestStrength = 0.0f;
+            do
             {
-                record.Detected.push_back({{sight.Target, EPerceptionSense::Vision, strength, request.To, true}});
-            }
+                const auto& sight = m_PendingSights[i];
+                const auto result = m_SightResults[i];
+                const float strength = ComputeVisionStrength(sight.Visibility, GetSolidTransmittance(result), record.Listener.VisionSensitivity);
+                if (strength > bestStrength || (strength == bestStrength && sight.PointIndex < m_PendingSights[bestIndex].PointIndex))
+                {
+                    bestStrength = strength;
+                    bestIndex = i;
+                }
 #if NORVES_ENABLE_DEBUG_OUTPUT
-            m_DebugSightLines.push_back({request.From, request.To, sight.Visibility, result, strength});
+                const auto& request = m_SightRequests[i];
+                m_DebugSightLines.push_back({request.From, request.To, sight.Visibility, result, strength});
 #endif
+                ++i;
+            } while (i < m_PendingSights.size() && m_PendingSights[i].PairBegin == first.PairBegin);
+
+            if (bestStrength > 0.0f)
+            {
+                record.Detected.push_back({{first.Target, EPerceptionSense::Vision, bestStrength, m_SightRequests[bestIndex].To, true}});
+            }
         }
     }
 

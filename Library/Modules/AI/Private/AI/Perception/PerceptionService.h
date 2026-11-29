@@ -32,7 +32,7 @@ namespace NorvesLib::Modules::AI
 namespace NorvesLib::Modules::AI::Perception
 {
 #if NORVES_ENABLE_DEBUG_OUTPUT
-    /// 直近の固定ステップで固体の遮蔽を照会した視線と、その判定前の可視度・判定後の強さ。
+    /// 直近の固定ステップで固体の遮蔽を照会した可視点ごとの視線と、その判定前の可視度・判定後の強さ。
     struct PerceptionSightLine
     {
         Math::Vector3 From, To;
@@ -126,11 +126,14 @@ namespace NorvesLib::Modules::AI::Perception
             Math::Vector3 TargetPoints[3]{};
         };
 
+        /// 同じ添字の視線要求に対応する可視点。同じ組の点は連続して並ぶ。
         struct PendingSight
         {
             uint64_t PerceiverId;
             PerceptionTargetId Target;
             float Visibility;
+            uint32_t PointIndex;
+            size_t PairBegin; // 組の最初の要求の添字を、一括照会内の組番号として使う。
         };
 
         struct DetectedStimulus : PerceivedStimulus
