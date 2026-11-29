@@ -15,6 +15,9 @@ namespace Game::UI::Map
     // 寝床と見どころの保存用 ID は、それぞれ rest: と poi: に個別 ID を続ける。
     // 個別 ID が空なら同じ Entity の LevelMarkerComponent の Key を使い、Key も空ならマーカーを省く。
     // 個別 ID が空の同型部品を配置順に数え、最初は rest@<Key>・poi@<Key>、2つ目からは rest#2@<Key>・poi#2@<Key> の形にする。
+    // GR93 のキー検証は個別 ID の重なりを調べないため、地図側で ID を一意にする。
+    // 重なった最初の配置は元の ID を保つ。2件目以降は <元の ID>@<Key> を試し、空きがなければ
+    // <元の ID>#<n>@<Key>、Key が空なら <元の ID>#<n> を使う。n は 2 から数え、割り当てた ID を警告ログで知らせる。
     class MapMarkerSceneSource final : public IMapMarkerSource
     {
     public:
