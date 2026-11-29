@@ -62,11 +62,19 @@ namespace NorvesLib::Modules::AI
             size_t operator()(const Core::Container::AnsiString& path) const noexcept;
         };
 
+        struct NavAssetIndex;
+        Core::Streaming::EStreamingPrepareResult PrepareFirstCell(const Core::Streaming::StreamingPayloadContext& context,
+            const Core::Streaming::StreamingCancelToken& cancel,
+            const Core::Container::TSharedPtr<const Core::Asset::AssetSystem>& assets, PreparedTiles& prepared);
+
         NavigationService& m_Navigation;
+        Thread::Mutex m_IndexBuildMutex;
         mutable Thread::Mutex m_Mutex;
         Core::Container::TSharedPtr<const Core::Asset::AssetSystem> m_AssetSystem;
         Core::Container::TSharedPtr<const Core::Asset::AssetSystem> m_LooseAssets;
+        Core::Container::UnorderedMap<Core::Container::AnsiString, Core::Container::TSharedPtr<const NavAssetIndex>, PathHash> m_AssetIndices;
         Core::Container::UnorderedSet<Core::Container::AnsiString, PathHash> m_WarnedPaths;
+        Core::Container::UnorderedSet<Core::Container::AnsiString, PathHash> m_WarnedRangePaths;
         Core::Container::UnorderedMap<uint64_t, PreparedTiles> m_Prepared;
         Core::Container::UnorderedMap<uint64_t, PayloadState> m_States;
     };
