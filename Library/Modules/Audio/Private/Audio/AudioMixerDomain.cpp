@@ -199,7 +199,6 @@ namespace NorvesLib::Modules::Audio::Private
 
         std::copy_n(config.ReverbPresets, kAudioReverbPresetCount, m_ReverbPresets);
         m_ReverbParameters = InterpolateAudioReverb(m_ReverbPresets, m_ReverbCurrent);
-        m_bReverbSent = false;
 
         // 作成済みのサブミックスは送り先を張り替えられないため、親は構築時の既定を保つ。
         for (uint32_t index = 0; index < kAudioBusCount; ++index)
@@ -318,10 +317,7 @@ namespace NorvesLib::Modules::Audio::Private
         if (m_bReverbSent)
         {
             const float change = ComputeAudioReverbChange(m_ReverbParameters, m_LastSentReverb);
-            const bool atTarget = m_ReverbCurrent.Enclosure == m_ReverbTarget.Enclosure &&
-                                  m_ReverbCurrent.CanopyDensity == m_ReverbTarget.CanopyDensity;
-            // 目標に揃った時点で、閾値以下の残りの差も一度だけ送る。
-            if (!(change > kAudioReverbChangeThreshold || (atTarget && change > 0.0f)))
+            if (!(change > kAudioReverbChangeThreshold))
             {
                 return;
             }
