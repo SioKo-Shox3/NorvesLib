@@ -13684,3 +13684,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし（この項目は完了）。
 - U7 SoundSystem に休眠で始める再生と、休眠中のループの復帰位相を置き直す口を足す(U1 の差分の当て直し): 着地(直し 0 回)
 - U8 環境音の公開ヘッダと ambience.json の解析・検査を作る(U2 の差分の当て直し): 着地(直し 0 回)
+- U9 環境音のミキサーとゾーンの新しいファイルを空の形で作り、ビルドに登録する: 着地(直し 0 回)
