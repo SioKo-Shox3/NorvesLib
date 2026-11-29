@@ -13926,3 +13926,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 同じ handle に解決された論理名の借用を 1 件にまとめる（差し戻し 3）: 着地(直し 0 回)
 - U7 スキップの経路をたどって送る項目を集める関数を足す（差し戻し 1・2 の前半）: 着地(直し 0 回)
 - U8 プレイヤーのスキップを「経路→終端の書き込み→onSkip=run の送出→返却→カット」の順にし、開始のブレンドを直して全体をビルドする（差し戻し 1・2 の後半・4・5）: 着地(直し 0 回)
+## G14-GR66-PLAYER 差し戻しの直し（2026-11-30、run 20261130-055216 の反復 1）
+- Done: スキップを「control をたどって経路を決める（host へは送らない）→ 経路上の寿命の項目を順に反映 → 終端の tick で評価して終了の状態を書く → onSkip=run の event・音を経路の順に 1 回ずつ送る → onEnd で返す → カメラを手放す」の順にした（`CollectCutsceneSkipPath`・`CutscenePlayer::RunSkip`）。経路の項目はトラック番号と項目番号で 1 回だけ集め、各 control の op は 1 回だけ解決し、飛んだ op に再び着く輪とジャンプの上限は、副作用を送る前に Aborted で全アクターを返す。スキップで手放すショットが無い（カメラのトラックも準備中の暗転も無い）ときは `host.Cut()` を 1 回出す。資源が最初から Ready のときの最初のフレームはカットを指定せずに書き、tick 0 の最初のショットの `BlendIn` を `PushShot` へ渡す（暗転からの切り替え・シーク・分岐はカットのまま）。2 つの論理名が同じ handle に解決されたら、後の名前は先の名前の借用を共有し、保存・Kinematic への切り替え・生存の確認・返却は先の名前で 1 回だけ行う（返却は先の名前の onEnd）。`AdvanceCutscene` は通し再生だけにした。
+- 確かめ: `cmake --build build --config Debug -- /m:1`（タスクの verify のビルドの行を試験のターゲットを外した形）が EXIT=0、エラー 0 件、コンパイラ警告 0 件で `NorvesCinematicDomain.lib`・`NorvesModule_Cinematic.lib`・`Game.exe` まで通った（出力は `.harness/runs/20261130-055216/G14-GR66-PLAYER-U8-verify.txt`）。変えた 8 ファイルは BOM 付き・CRLF のままで、numstat の 2 通りが一致。verify の ctest の行と done-when (5) の試験・`FakeCutsceneHost` は、試験を作らない・回さない決まりで作っておらず回していない。
+- 人が見るときの見どころ: 画面に出る変更は無い（Game の host と GameMode への組み込みは G14-GR66-GAMEMODE）。
+- Next: G14-GR66-GAMEMODE が Game の host を書く。
+- Notes: 採った判断: スキップの分岐は、経路を決める時点（onSkip=run の event を送る前）の状態キーで決まる（前の反復の Notes の「送った event の後の状態キーで決まる」を置き換える）。寿命の項目は通し再生と同じく終端のフレームを書く前に反映し、event・音は終端の状態を書いた後に送る。終端の書き込みでカメラが無効になって既に手放したスキップでも Cut を 1 回足す（スキップの遷移はカットでよいため）。同じ handle を共有した名前の onEnd が違うときは警告のログ（`CUTSCENE_ACTOR shared_handle=1 on_end_differs=1`）を出し、先の名前の onEnd を使う。
