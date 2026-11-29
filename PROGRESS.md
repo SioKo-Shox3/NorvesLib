@@ -13546,3 +13546,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 U1 で書いてレビュー済みのレイヤーの束を、この実行枠へ写して着地できる形にする: 着地(直し 0 回)
 - U6 U2 で書いてレビュー済みの天候の表の部品と仮のデータを、この実行枠へ写して着地できる形にする: 着地(直し 0 回)
 - U3 天候の表をレイヤーの束へつなぎ、Cinematic のモジュールに持たせ、Director の確定で最終のカメラへ書く: 着地(直し 0 回)
+- U4 Game で環境の状態を毎フレームの確定の前に渡し、開発ビルドの起動引数 --postprocess-profile を足す: 着地(直し 0 回)

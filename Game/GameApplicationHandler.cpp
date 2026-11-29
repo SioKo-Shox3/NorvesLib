@@ -85,6 +85,8 @@
 #endif
 #include "Cinematic/CameraDirector.h"
 #include "Cinematic/ICinematicModule.h"
+#include "Cinematic/PostProcessLayers.h"
+#include "Cinematic/PostProcessWeatherMap.h"
 
 // モジュールシステム第2段 B-i: --imgui ゲートで ImGui モジュールを登録する。
 // 別 static lib(NorvesModule_ImGui)の自由関数を明示参照し、Core 在駐の ModuleRegistry
@@ -464,6 +466,10 @@ namespace Game
         constexpr const TCHAR* kCloudCoverOption = TEXT("--cloud-cover=");
         constexpr const TCHAR* kWindOption = TEXT("--wind=");
         constexpr const TCHAR* kEnvironmentPresetOption = TEXT("--environment-preset=");
+#if NORVES_BUILD_DEVELOPMENT
+        // 撮影用。指定時だけ基盤のレイヤーに Assets/PostProcess/<name>.ppprofile.json を置く。
+        constexpr const TCHAR* kPostProcessProfileOption = TEXT("--postprocess-profile=");
+#endif
         bool s_bHasRain = false;
         bool s_bHasWetness = false;
         bool s_bHasCloudCover = false;
@@ -3619,14 +3625,37 @@ namespace Game
         }
 #endif
 
-        if (NorvesLib::Modules::Cinematic::RegisterCinematicModule(
-                NorvesLib::Core::Module::GetModuleRegistry()) == nullptr)
+        auto* cinematic = NorvesLib::Modules::Cinematic::RegisterCinematicModule(
+            NorvesLib::Core::Module::GetModuleRegistry());
+        if (cinematic == nullptr)
         {
             LOG_WARNING("CINEMATIC_MODULE register=failed");
         }
         else
         {
             LOG_INFO("CINEMATIC_MODULE register=ok");
+#if NORVES_BUILD_DEVELOPMENT
+            for (const auto& argument : args)
+            {
+                String value;
+                if (!TryStripPrefix(argument, kPostProcessProfileOption, value) && argument != TEXT("--postprocess-profile"))
+                {
+                    continue;
+                }
+                if (value.empty())
+                {
+                    LOG_ERROR("--postprocess-profile には = に続けてプロファイル名を指定してください");
+                    return false;
+                }
+                const AnsiString name(value.c_str());
+                if (!cinematic->GetPostProcessLayers().SetBaseProfile(name, 0.0f))
+                {
+                    LOG_ERROR("--postprocess-profile のプロファイル %s を読み込めません", name.c_str());
+                    return false;
+                }
+                LOG_INFO("POSTPROCESS_PROFILE base=%s", name.c_str());
+            }
+#endif
         }
 
         // 第2段 B-i: --imgui 不変条件ゲート。値を取らない bare フラグの厳密一致を走査し、
@@ -5043,6 +5072,18 @@ namespace Game
         {
             auto& director = cinematic->GetCameraDirector();
             director.SetFocusContext({&engine->GetWorld(), &engine->GetSceneQuery()});
+            // 環境の解決後、確定前に天候の入力を渡す。天候表の評価と遷移は Commit 内で同じ Unscaled の dt で進む。
+            auto& layers = cinematic->GetPostProcessLayers();
+            const auto& environment = engine->GetEnvironment();
+            if (environment.IsEnabled())
+            {
+                const auto inputs = NorvesLib::Modules::Cinematic::MakePostProcessWeatherInputs(environment.GetState());
+                layers.SetWeatherInputs(&inputs);
+            }
+            else
+            {
+                layers.SetWeatherInputs(nullptr);
+            }
             director.Commit(engine->GetTimeSystem().GetFrameTimes().Unscaled, engine->GetRenderWorld());
         }
     }
