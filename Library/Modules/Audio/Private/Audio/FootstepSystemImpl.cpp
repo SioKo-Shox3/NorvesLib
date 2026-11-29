@@ -49,6 +49,20 @@ namespace NorvesLib::Modules::Audio::Private
             return std::clamp((value - begin) / (end - begin), 0.0f, 1.0f);
         }
 
+        bool HasSameClipContent(const AudioPcmFormat& a, uint64_t leftFrames, Core::Container::Span<const uint8_t> leftBytes,
+                                const AudioPcmFormat& b, uint64_t rightFrames, Core::Container::Span<const uint8_t> rightBytes)
+        {
+            if (a.SampleRate != b.SampleRate || a.ChannelCount != b.ChannelCount ||
+                a.BitsPerSample != b.BitsPerSample || a.BlockAlignment != b.BlockAlignment ||
+                leftFrames != rightFrames)
+            {
+                return false;
+            }
+            return leftBytes.size() == rightBytes.size() &&
+                   (leftBytes.data() == rightBytes.data() ||
+                    std::memcmp(leftBytes.data(), rightBytes.data(), leftBytes.size()) == 0);
+        }
+
         bool IsSameClip(const AudioClipResource* left, const AudioClipResource* right)
         {
             if (left == right)
@@ -59,19 +73,8 @@ namespace NorvesLib::Modules::Audio::Private
             {
                 return false;
             }
-            const auto& a = left->GetFormat();
-            const auto& b = right->GetFormat();
-            if (a.SampleRate != b.SampleRate || a.ChannelCount != b.ChannelCount ||
-                a.BitsPerSample != b.BitsPerSample || a.BlockAlignment != b.BlockAlignment ||
-                left->GetFrameCount() != right->GetFrameCount())
-            {
-                return false;
-            }
-            const auto leftBytes = left->GetPcmBytes();
-            const auto rightBytes = right->GetPcmBytes();
-            return leftBytes.size() == rightBytes.size() &&
-                   (leftBytes.data() == rightBytes.data() ||
-                    std::memcmp(leftBytes.data(), rightBytes.data(), leftBytes.size()) == 0);
+            return HasSameClipContent(left->GetFormat(), left->GetFrameCount(), left->GetPcmBytes(),
+                                      right->GetFormat(), right->GetFrameCount(), right->GetPcmBytes());
         }
     } // namespace
 
@@ -211,7 +214,7 @@ namespace NorvesLib::Modules::Audio::Private
     }
 
     FootstepSystemImpl::Layer FootstepSystemImpl::BuildLayer(const Core::Container::VariableArray<SoundId>& sounds,
-                                                            Core::Container::TSharedPtr<AudioClipResource> lastPlayed) const
+                                                            PlayedClip lastPlayed) const
     {
         Layer layer;
         Core::Container::VariableArray<const AudioClipResource*> uniqueClips;
@@ -235,7 +238,9 @@ namespace NorvesLib::Modules::Audio::Private
                 if (std::none_of(uniqueClips.begin(), uniqueClips.end(),
                                  [clip](const auto* seen) { return IsSameClip(clip, seen); }))
                 {
-                    if (IsSameClip(clip, lastPlayed.get()))
+                    if (lastPlayed.Pcm.IsValid() && !lastPlayed.Pcm.IsEmpty() &&
+                        HasSameClipContent(clip->GetFormat(), clip->GetFrameCount(), clip->GetPcmBytes(),
+                                           lastPlayed.Format, lastPlayed.FrameCount, lastPlayed.Pcm.GetSpan()))
                     {
                         last = layer.Candidates.size();
                     }
@@ -263,7 +268,7 @@ namespace NorvesLib::Modules::Audio::Private
     {
         auto oldIndices = std::move(m_Active.EntryIndexByHash);
         auto oldLayers = std::move(m_EntryLayers);
-        auto lastSplash = std::move(m_Splash.LastPlayed);
+        auto lastSplash = std::exchange(m_Splash.LastPlayed, PlayedClip{});
         m_Active = std::move(m_Pending);
         m_bHasPending = false;
         m_bHasActive = true;
@@ -274,11 +279,11 @@ namespace NorvesLib::Modules::Audio::Private
             if (found != m_Active.EntryIndexByHash.end())
             {
                 auto& layers = m_EntryLayers[found->second];
-                layers.Dry.LastPlayed = std::move(oldLayers[oldIndex].Dry.LastPlayed);
-                layers.Wet.LastPlayed = std::move(oldLayers[oldIndex].Wet.LastPlayed);
+                layers.Dry.LastPlayed = std::exchange(oldLayers[oldIndex].Dry.LastPlayed, PlayedClip{});
+                layers.Wet.LastPlayed = std::exchange(oldLayers[oldIndex].Wet.LastPlayed, PlayedClip{});
             }
         }
-        m_Splash = Layer{.LastPlayed = std::move(lastSplash)};
+        m_Splash = Layer{.LastPlayed = std::exchange(lastSplash, PlayedClip{})};
         m_bCandidatesDirty = true;
         m_WarnedKeys.clear();
         ++m_Diagnostics.AppliedReloadCount;
@@ -298,12 +303,12 @@ namespace NorvesLib::Modules::Audio::Private
         for (size_t i = 0; i < m_Active.Entries.size(); ++i)
         {
             auto& layers = m_EntryLayers[i];
-            layers.Dry = BuildLayer(m_Active.Entries[i].Dry, std::move(layers.Dry.LastPlayed));
-            layers.Wet = BuildLayer(m_Active.Entries[i].Wet, std::move(layers.Wet.LastPlayed));
+            layers.Dry = BuildLayer(m_Active.Entries[i].Dry, std::exchange(layers.Dry.LastPlayed, PlayedClip{}));
+            layers.Wet = BuildLayer(m_Active.Entries[i].Wet, std::exchange(layers.Wet.LastPlayed, PlayedClip{}));
         }
-        auto lastSplash = std::move(m_Splash.LastPlayed);
-        m_Splash = m_Active.bHasPuddle ? BuildLayer(m_Active.Splash, std::move(lastSplash))
-                                       : Layer{.LastPlayed = std::move(lastSplash)};
+        auto lastSplash = std::exchange(m_Splash.LastPlayed, PlayedClip{});
+        m_Splash = m_Active.bHasPuddle ? BuildLayer(m_Active.Splash, std::exchange(lastSplash, PlayedClip{}))
+                                       : Layer{.LastPlayed = std::exchange(lastSplash, PlayedClip{})};
         m_CandidateVersion = version;
         m_bCandidatesDirty = false;
     }
@@ -423,7 +428,8 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     layer.Draws.Commit();
                 }
-                layer.LastPlayed = m_SoundSystem->FindDefinition(candidate.Sound)->Clips[candidate.ClipIndex];
+                const auto& clip = m_SoundSystem->FindDefinition(candidate.Sound)->Clips[candidate.ClipIndex];
+                layer.LastPlayed = {clip->GetPcmBlob(), clip->GetFormat(), clip->GetFrameCount()};
             }
             else
             {

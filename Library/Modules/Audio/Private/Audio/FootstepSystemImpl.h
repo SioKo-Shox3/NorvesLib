@@ -1,6 +1,8 @@
 ﻿// 足音の定義の切り替えと、接地ごとの音の選択・再生を受け持つ。
 #pragma once
 
+#include "Asset/AssetBlob.h"
+#include "Audio/AudioTypes.h"
 #include "Audio/FootstepDefinition.h"
 #include "Container/PointerTypes.h"
 #include "Container/UnorderedSet.h"
@@ -20,7 +22,7 @@ namespace NorvesLib::Modules::Audio::Private
         /** 保留の足音定義を適用し、音の定義に変更があれば候補を作り直す。 */
         void Update(float deltaSeconds);
         /**
-         * 音声モジュールの終了時に、借りている SoundSystem と地表の照会を外し、各層の候補と直前のクリップの参照を手放す。
+         * 音声モジュールの終了時に、借りている SoundSystem と地表の照会を外し、各層の候補と直前のクリップの写し（PCM の共有参照）を手放す。
          * 足音の定義と診断は保持する。
          */
         void Shutdown();
@@ -52,11 +54,19 @@ namespace NorvesLib::Modules::Audio::Private
             uint32_t ClipIndex;
         };
 
+        /** 再生に成功した時点のクリップの写し。元のクリップが Unload されても候補との照合に使える。 */
+        struct PlayedClip
+        {
+            Core::Asset::AssetBlob Pcm;
+            AudioPcmFormat Format;
+            uint64_t FrameCount = 0;
+        };
+
         struct Layer
         {
             Core::Container::VariableArray<ClipCandidate> Candidates;
             Bag Draws;
-            Core::Container::TSharedPtr<AudioClipResource> LastPlayed; ///< 候補を作り直すときに照合する、直前に再生できた実クリップ。
+            PlayedClip LastPlayed; ///< 直前に再生できたクリップの写し。候補を作り直すときに中身で照合する。
             bool bHasSources = false; ///< 足音の定義がこの層に音を一つ以上挙げている。
         };
 
@@ -67,7 +77,7 @@ namespace NorvesLib::Modules::Audio::Private
         };
 
         [[nodiscard]] Layer BuildLayer(const Core::Container::VariableArray<SoundId>& sounds,
-                                       Core::Container::TSharedPtr<AudioClipResource> lastPlayed) const;
+                                       PlayedClip lastPlayed) const;
         void ApplyPending();
         void RefreshCandidates();
         [[nodiscard]] FootstepSoundInfo FindSound(SoundId id) const override;
