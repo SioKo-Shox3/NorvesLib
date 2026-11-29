@@ -13201,3 +13201,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、鳴っている音があるときに Alt+Tab で離れて戻ると音が止まってから鳴り直し、離れている間に要求された単発の音は戻ったときに鳴る。× を続けて 2 回押しても 1 回目で終わる（Game の handler は AllowExit）。
 - Next: ランナーの評価者の反証（前回の指摘への対応差分 659e9ad・615e1ad）。
 - Notes: `Library/Core/Public/Application/IApplication.h`（paths の外。Application の同じ公開の型の並び）に、全ての登録窓の閉じる要求を集める純粋仮想の `ConsumeCloseRequest` を足した（実装は WindowsApplication だけ）。既知の限界: 背面で起動した直後、最初の配送の前に未フォーカスと最初のフォーカスの獲得が続けて届くと、配送の中で `FocusLost` が一度積まれてすぐ外れる（配送の後の状態は正しい）。前の反復の単位の作業ツリーが別のタスクに使い回されたので、レビュー済みの差分を当て直した（適用後の中身のハッシュが元と一致）。
+- U9 偽のフォーカスの喪失で獲得を挟まず、閉じる要求を公開の口で全ての窓から失わずに集める: 着地(直し 0 回)

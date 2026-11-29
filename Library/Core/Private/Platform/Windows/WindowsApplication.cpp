@@ -51,6 +51,7 @@ namespace NorvesLib
                     }
 
                     m_windows.clear();
+                    m_PendingCloseRequests.clear();
                     m_mainWindow = nullptr;
                     m_isRunning = false;
                 }
@@ -133,19 +134,36 @@ namespace NorvesLib
 
             bool WindowsApplication::ConsumeCloseRequest(int64_t& outRequestedAtNanoseconds) noexcept
             {
-                WindowsWindow* earliestWindow = nullptr;
-                int64_t earliestTime = 0;
+                auto& pending = m_PendingCloseRequests;
                 for (const auto& window : m_windows)
                 {
-                    auto* native = dynamic_cast<WindowsWindow*>(window.get());
+                    if (!window) continue;
                     int64_t requestedAt;
-                    if (native && native->PeekCloseRequest(requestedAt) && (!earliestWindow || requestedAt < earliestTime))
+                    while (window->ConsumeCloseRequest(requestedAt))
                     {
-                        earliestWindow = native;
-                        earliestTime = requestedAt;
+                        const auto position = std::upper_bound(pending.begin(), pending.end(), requestedAt);
+                        try
+                        {
+                            pending.insert(position, requestedAt);
+                        }
+                        catch (...)
+                        {
+                            // 古い方を先に返し、もう一方は確保済みの列に時刻順で残す。
+                            outRequestedAtNanoseconds = requestedAt;
+                            if (!pending.empty() && pending.front() < requestedAt)
+                            {
+                                outRequestedAtNanoseconds = pending.front();
+                                std::move(pending.begin() + 1, position, pending.begin());
+                                *(position - 1) = requestedAt;
+                            }
+                            return true;
+                        }
                     }
                 }
-                return earliestWindow && earliestWindow->ConsumeCloseRequest(outRequestedAtNanoseconds);
+                if (pending.empty()) return false;
+                outRequestedAtNanoseconds = pending.front();
+                pending.erase(pending.begin());
+                return true;
             }
 
             bool WindowsApplication::IsExitRequested() const

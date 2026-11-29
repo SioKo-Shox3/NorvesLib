@@ -6,6 +6,7 @@
 #include "Platform/NativeWindowHandle.h"
 #include "Container/String.h"
 #include "Container/PointerTypes.h"
+#include "Container/VariableArray.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -52,7 +53,6 @@ namespace NorvesLib
                 bool IsInputFocused() const override { return m_InputFocused; }
                 bool IsMinimized() const override { return m_bMinimized; }
                 bool ConsumeCloseRequest(int64_t& outRequestedAtNanoseconds) noexcept override;
-                bool PeekCloseRequest(int64_t& outRequestedAtNanoseconds) const noexcept;
                 bool SetRawMouseEnabled(bool enabled) noexcept override;
                 bool IsRawMouseEnabled() const noexcept override { return m_RawMouseEnabled; }
                 bool SetCursorMode(ECursorMode mode) noexcept override;
@@ -108,9 +108,7 @@ namespace NorvesLib
                 HINSTANCE m_hInstance;         // アプリケーションインスタンスハンドル
                 bool m_InputFocused = false;
                 bool m_bMinimized = false;
-                static constexpr int CloseRequestCapacity = 8;
-                int64_t m_CloseRequestTimes[CloseRequestCapacity]{};
-                int m_CloseRequestCount = 0;
+                Core::Container::VariableArray<int64_t> m_CloseRequestTimes;
                 WindowsKeyRepeatGate m_KeyRepeatGate;
                 bool m_RawMouseEnabled = false;
                 bool m_OwnsRawMouseRegistration = false;

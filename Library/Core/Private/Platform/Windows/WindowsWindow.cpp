@@ -23,6 +23,7 @@ namespace NorvesLib
             WindowsWindow::WindowsWindow()
                 : m_hWnd(nullptr), m_hInstance(GetModuleHandle(nullptr)), m_isActive(false), m_title(TEXT("NorvesLib Window")), m_width(800), m_height(600)
             {
+                m_CloseRequestTimes.reserve(8);
             }
 
             WindowsWindow::~WindowsWindow()
@@ -92,11 +93,16 @@ namespace NorvesLib
                 case WM_CLOSE:
                     if (pThis)
                     {
-                        if (pThis->m_CloseRequestCount < CloseRequestCapacity)
+                        const int64_t requestedAt = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch()).count();
+                        try
                         {
-                            pThis->m_CloseRequestTimes[pThis->m_CloseRequestCount++] =
-                                std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                    std::chrono::steady_clock::now().time_since_epoch()).count();
+                            pThis->m_CloseRequestTimes.push_back(requestedAt);
+                        }
+                        catch (...)
+                        {
+                            // 列を伸ばせないときも、期限内の再要求を判定できるよう最新の時刻を残す。
+                            pThis->m_CloseRequestTimes.back() = requestedAt;
                         }
                         return 0;
                     }
@@ -108,7 +114,7 @@ namespace NorvesLib
                         (void)pThis->SetCursorMode(ECursorMode::Normal);
                         (void)pThis->SetRawMouseEnabled(false);
                         pThis->m_bMinimized = false;
-                        pThis->m_CloseRequestCount = 0;
+                        pThis->m_CloseRequestTimes.clear();
                         pThis->m_isActive=false;pThis->m_hWnd=nullptr;
                         SetWindowLongPtr(hWnd,GWLP_USERDATA,0);
                     }
@@ -507,21 +513,11 @@ namespace NorvesLib
                 }
             }
 
-            bool WindowsWindow::PeekCloseRequest(int64_t& outRequestedAtNanoseconds) const noexcept
-            {
-                if (m_CloseRequestCount == 0) return false;
-                outRequestedAtNanoseconds = m_CloseRequestTimes[0];
-                return true;
-            }
-
             bool WindowsWindow::ConsumeCloseRequest(int64_t& outRequestedAtNanoseconds) noexcept
             {
-                if (!PeekCloseRequest(outRequestedAtNanoseconds)) return false;
-                --m_CloseRequestCount;
-                for (int i = 0; i < m_CloseRequestCount; ++i)
-                {
-                    m_CloseRequestTimes[i] = m_CloseRequestTimes[i + 1];
-                }
+                if (m_CloseRequestTimes.empty()) return false;
+                outRequestedAtNanoseconds = m_CloseRequestTimes.front();
+                m_CloseRequestTimes.erase(m_CloseRequestTimes.begin());
                 return true;
             }
 

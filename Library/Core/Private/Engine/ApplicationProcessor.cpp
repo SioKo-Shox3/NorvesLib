@@ -3107,23 +3107,23 @@ namespace NorvesLib::Core::Engine
             if (ConsumeSimulatedWindowEvent(frame, m_SimulateFocusLossFrame, "focus_lost", &m_SimulateFocusGainFrame))
             {
                 m_bSimulatedFocusLoss = true;
-                if (!m_InputFocused) OnWindowInputFocusChanged(true);
-                OnWindowInputFocusChanged(false);
+                // 実際のフォーカス喪失中は、獲得通知を挟むと音声の一時停止が解除される。
+                OnWindowInputFocusChanged(m_bRealInputFocused && !m_bSimulatedFocusLoss);
             }
             if (ConsumeSimulatedWindowEvent(frame, m_SimulateFocusGainFrame, "focus_gained"))
             {
                 m_bSimulatedFocusLoss = false;
-                OnWindowInputFocusChanged(m_bRealInputFocused);
+                OnWindowInputFocusChanged(m_bRealInputFocused && !m_bSimulatedFocusLoss);
             }
             if (ConsumeSimulatedWindowEvent(frame, m_SimulateMinimizeFrame, "minimized", &m_SimulateRestoreFrame))
             {
                 m_bSimulatedMinimize = true;
-                OnWindowMinimizedChanged(true);
+                OnWindowMinimizedChanged(m_bRealMinimized || m_bSimulatedMinimize);
             }
             if (ConsumeSimulatedWindowEvent(frame, m_SimulateRestoreFrame, "restored"))
             {
                 m_bSimulatedMinimize = false;
-                OnWindowMinimizedChanged(m_bRealMinimized);
+                OnWindowMinimizedChanged(m_bRealMinimized || m_bSimulatedMinimize);
             }
         }
 #endif
