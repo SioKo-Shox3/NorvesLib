@@ -13234,3 +13234,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: 4 周目の直し（線形サンプラーの失敗で全探索へ切り替えない・描けないときは品質によらず `CopyTexture` を先に試す）は着地済みで、前の run では評価者が回答を返さず評価を受けていなかった。実装は変えず、完了にして評価を受け直す。
 - 証拠: `.harness/runs/20261127-200643/verify-G14-GR62-DOF-WIDE-U12.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit 0 で Game.exe まで生成、DOF のシェーダー 6 本の glslc が OK・exit 0）。その後の統合ブランチの取り込み（cfa175a7）で DOF の範囲のファイルに入った変更は `SceneProxy.h` の Canvas の板の欄だけで、被写界深度の欄（`MaxCocRadiusFraction` の既定 0.06 など）は変わっていない。
 - Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
+
+## G14-GR62-DOF-WIDE 再確認のビルドの失敗の切り分けと仕上げ（2026-11-29、run 20261129-095221・反復 1）
+- Done: 前の run の再確認（NorvesLib-5 の実行枠）のビルドの失敗は、実装ではなく実行枠のビルドの設定の古さによる。前のタスクで生成した `build/Game/Game.vcxproj` が、この枝に無い `Game/UI/Map/*.cpp` を挙げたまま残っていた。`file(GLOB_RECURSE … CONFIGURE_DEPENDS)` の照合で CMake は同じビルドの中で設定を作り直すが、MSBuild はすでに読んだ古い vcxproj のまま続けるので、枝を切り替えた後の 1 回目のビルドだけ「ソース ファイルを開けません」（C1083）で落ちる。この実行枠でも同じ形（前のタスクの `Game/Gameplay/Scent/*.cpp`）が出て、作り直された設定での 2 回目のビルドは通った。コードの変更はなし。
+- 証拠: `.harness/runs/20261129-095221/verify-G14-GR62-DOF-WIDE-final2.txt`（HEAD 3716d96c で `cmake --build build --config Debug --target Game -- /m:1` が exit 0、`error` の行 0、Game.exe まで生成。続けて DOF のシェーダー 6 本の glslc が、エンジン（VulkanShaderCompiler.cpp・ShaderManager.cpp）と同じく先頭の BOM を除いた写しで全部 OK・exit 0）。1 回目の失敗の出力は `verify-G14-GR62-DOF-WIDE-final.txt`。
+- Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
+- Notes: 要起票: 実行枠で枝を切り替えた後の 1 回目の `cmake --build` が、前の枝の GLOB で生成された vcxproj のまま C1083 で落ちる（NorvesLib-5 の `.harness/runs/20261129-080233/recheck-G14-GR62-DOF-WIDE-1-1.txt` の `Game/UI/Map`、NorvesLib-3 の `.harness/runs/20261129-095221/verify-G14-GR62-DOF-WIDE-final.txt` の `Game/Gameplay/Scent`。同じコマンドの 2 回目は通る）
