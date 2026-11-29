@@ -6,6 +6,10 @@
 
 namespace NorvesLib::Modules::Audio::Private
 {
+    /// グループの平滑後の重みの二乗和の平方根がこの値以下なら、そのグループを無音とみなす。
+    /// 定義の検査と実行時の正規化で共有する。
+    inline constexpr double kAmbienceGroupSilenceWeight = 1e-6;
+
     struct AmbienceCurvePoint
     {
         float X = 0.0f;
@@ -42,6 +46,9 @@ namespace NorvesLib::Modules::Audio::Private
 
         /// ゲイン曲線の値の積を [0, 1] に丸める。
         [[nodiscard]] float EvaluateWeight(const AudioEnvironmentSample& sample) const;
+        /// 各ゲイン曲線の入力の有効範囲内の最大値を、EvaluateWeight と同じ順序で float のまま掛け、[0, 1] に丸める。
+        /// 各入力は独立なので、実行時の重みの上限になる。
+        [[nodiscard]] float EvaluateMaxWeight() const;
         /// ピッチ曲線の値の和を [-12, 12] に丸めた半音を返す。
         [[nodiscard]] float EvaluatePitchSemitones(const AudioEnvironmentSample& sample) const;
     };
@@ -70,4 +77,4 @@ namespace NorvesLib::Modules::Audio::Private
     /// 検査を通れば outDefinition を置き換える。誤りはすべて outReport に集め、以前の定義を保って false を返す。
     [[nodiscard]] bool ParseAmbienceDefinition(Core::Container::Span<const uint8_t> jsonBytes, const IAmbienceSoundLookup& lookup,
                                                AmbienceDefinition& outDefinition, AmbienceReloadReport& outReport);
-} // namespace NorvesLib::Modules::Audio::Private
+} // 名前空間 NorvesLib::Modules::Audio::Private

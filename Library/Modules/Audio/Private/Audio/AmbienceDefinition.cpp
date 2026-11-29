@@ -58,7 +58,7 @@ namespace NorvesLib::Modules::Audio
                 return {0.0f, 1.0f};
             }
         }
-    } // namespace
+    } // 無名名前空間
 
     const char* GetAudioEnvironmentInputName(AudioEnvironmentInput input) noexcept
     {
@@ -106,7 +106,7 @@ namespace NorvesLib::Modules::Audio
             .Wetness = ClampFinite(sample.Wetness, 0.0f, 1.0f),
         };
     }
-} // namespace NorvesLib::Modules::Audio
+} // 名前空間 NorvesLib::Modules::Audio
 
 namespace NorvesLib::Modules::Audio::Private
 {
@@ -174,7 +174,7 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     if (!m_GroupCanPlay[i])
                     {
-                        Reject(Reason::GroupZeroWeight, MemberPath("groups", definition.Groups[i]), "全層の重みが常に 0 です");
+                        Reject(Reason::GroupZeroWeight, MemberPath("groups", definition.Groups[i]), "全層の最大の重みが無音の閾値以下です");
                     }
                 }
             }
@@ -357,14 +357,9 @@ namespace NorvesLib::Modules::Audio::Private
                     layer.GroupIndex = static_cast<uint32_t>(found - groups.begin());
                 }
 
-                // 各入力は独立なので、全因子がそれぞれの有効範囲内で正になりうるなら、その積も正になりうる。
-                // 不正な曲線がある層は判定を保留し、「全層が常に 0」という二次的な診断を出さない。
-                if (!bValidGainCurves || std::all_of(layer.GainCurves.begin(), layer.GainCurves.end(),
-                    [](const AmbienceInputCurve& entry)
-                    {
-                        const auto range = GetInputRange(entry.Input);
-                        return entry.Curve.GetMaxYInRange(range.Min, range.Max) > 0.0f;
-                    }))
+                // 実行時と同じ float の積で最大の重みが無音の閾値を超える層があれば、グループは鳴りうる。
+                // 不正な曲線がある層は判定を保留し、二次的な診断を出さない。
+                if (!bValidGainCurves || static_cast<double>(layer.EvaluateMaxWeight()) > kAmbienceGroupSilenceWeight)
                 {
                     m_GroupCanPlay[layer.GroupIndex] = true;
                 }
@@ -461,7 +456,7 @@ namespace NorvesLib::Modules::Audio::Private
                 definition.Layers.push_back(std::move(layer));
             }
         };
-    } // namespace
+    } // 無名名前空間
 
     float AmbienceCurve::Evaluate(float x) const
     {
@@ -516,6 +511,17 @@ namespace NorvesLib::Modules::Audio::Private
         return ClampFinite(weight, 0.0f, 1.0f);
     }
 
+    float AmbienceLayerDefinition::EvaluateMaxWeight() const
+    {
+        float weight = 1.0f;
+        for (const auto& entry : GainCurves)
+        {
+            const auto range = GetInputRange(entry.Input);
+            weight *= entry.Curve.GetMaxYInRange(range.Min, range.Max);
+        }
+        return ClampFinite(weight, 0.0f, 1.0f);
+    }
+
     float AmbienceLayerDefinition::EvaluatePitchSemitones(const AudioEnvironmentSample& sample) const
     {
         float semitones = 0.0f;
@@ -557,4 +563,4 @@ namespace NorvesLib::Modules::Audio::Private
         outReport.LayerCount = static_cast<uint32_t>(outDefinition.Layers.size());
         return true;
     }
-} // namespace NorvesLib::Modules::Audio::Private
+} // 名前空間 NorvesLib::Modules::Audio::Private

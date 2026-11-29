@@ -66,7 +66,7 @@ namespace NorvesLib::Modules::Audio
         NonLoopingSound,    ///< 参照した音がループでない。
         SpatialStereoClip,  ///< 3D の音にステレオのクリップが含まれる。
         NonMonotonicCurve,  ///< 曲線の x が狭義単調増加でない。
-        GroupZeroWeight,    ///< グループの全層の重みが、各入力の有効範囲の中で常に 0 になる。
+        GroupZeroWeight,    ///< グループのどの層でも、各入力の有効範囲内の最大の重みが無音の閾値以下になる。
         NoSoundSystem,      ///< 音の参照を検査するサウンドシステムがない。
     };
 
@@ -130,10 +130,12 @@ namespace NorvesLib::Modules::Audio
         /// 入力の供給元を借用する。nullptr で外し、SetEnvironmentSample の値を使う。
         virtual void SetEnvironmentSource(IAudioEnvironmentSource* source) = 0;
         /// 供給元がないときの入力を与える。入力は SanitizeAudioEnvironmentSample で丸め、各層の時定数で寄せる。
+        /// SnapTo のフェード中に与えた値は、供給元がなければフェードが終わった次の Update から効く。
         virtual void SetEnvironmentSample(const AudioEnvironmentSample& sample) = 0;
-        /// 層の重みの平滑化を飛ばし、バスごとに現在のゲインから新しいゲインへ移す。
+        /// 指定した標本を専用に保持し、フェードが終わる Update まで SetEnvironmentSample や供給元の値に依らず、この標本から各層の目標を求める。
+        /// フェード中は層の重みの平滑化を飛ばし、バスごとに現在のゲインから目標のゲインへ移す。フェードの終わりにゲインは目標に一致する。
         /// グループ内ではゲインの二乗を補間し、ゲインの二乗和を 1 に保つ。
-        /// フェードが終わる Update まで指定した標本を優先し、次の Update から供給元に戻る。
+        /// 次の Update から供給元の値を使う。供給元がなければ最後に置いた標本を使う。
         /// 屋内度とリバーブはゾーンの時定数で寄せ続ける。
         /// fadeSeconds が非有限または負なら状態を保ち InvalidState を返す。0 なら次の Update で即座に移す。
         virtual AudioResult SnapTo(const AudioEnvironmentSample& sample, float fadeSeconds = kAmbienceDefaultSnapFadeSeconds) = 0;
@@ -146,4 +148,4 @@ namespace NorvesLib::Modules::Audio
         [[nodiscard]] virtual AudioReverbEnvironment GetReverbEnvironment() const = 0;
         [[nodiscard]] virtual AmbienceRuntimeDiagnostics GetDiagnostics() const = 0;
     };
-} // namespace NorvesLib::Modules::Audio
+} // 名前空間 NorvesLib::Modules::Audio

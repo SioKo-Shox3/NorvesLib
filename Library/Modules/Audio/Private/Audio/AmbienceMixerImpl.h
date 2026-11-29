@@ -108,6 +108,8 @@ namespace NorvesLib::Modules::Audio::Private
         float m_SnapDuration = 0.0f;
 
         AudioEnvironmentSample m_Sample;
+        /// SnapTo の標本。フェードが終わる Update まで各層の目標をこの標本から求める。
+        AudioEnvironmentSample m_SnapSample;
         Math::Vector3 m_ListenerPosition;
         AmbienceZoneOverride m_Zone;
         float m_ZoneTimeConstant = kAudioZoneDefaultTimeConstantSeconds;
@@ -118,4 +120,4 @@ namespace NorvesLib::Modules::Audio::Private
         bool m_bSentReverb = false;
         AmbienceRuntimeDiagnostics m_Diagnostics;
     };
-} // namespace NorvesLib::Modules::Audio::Private
+} // 名前空間 NorvesLib::Modules::Audio::Private

@@ -17,7 +17,6 @@ namespace NorvesLib::Modules::Audio::Private
         constexpr uint64_t kAmbienceOwnerKey = 0x414D4249454E4345ull;
         constexpr float kRemovedLayerFadeSeconds = 0.5f;
         constexpr double kPlayRetrySeconds = 1.0;
-        constexpr double kGroupSilence = 1e-6;
 
         float SmoothingFactor(float seconds, float timeConstant)
         {
@@ -191,7 +190,8 @@ namespace NorvesLib::Modules::Audio::Private
         {
             return AudioResult::InvalidState;
         }
-        SetEnvironmentSample(sample);
+        m_SnapSample = SanitizeAudioEnvironmentSample(sample);
+        m_Sample = m_SnapSample;
         m_SnapDuration = fadeSeconds;
         m_bSnapPending = true;
         m_bSnapHold = true;
@@ -211,7 +211,7 @@ namespace NorvesLib::Modules::Audio::Private
             const auto& definition = m_Active.Layers[i];
             auto& layer = m_Layers[i];
             layer.TargetWeight = definition.EvaluateWeight(sample);
-            const float blend = m_bSnapPending || layer.SmoothedWeight < 0.0f
+            const float blend = m_bSnapHold || layer.SmoothedWeight < 0.0f
                                     ? 1.0f : SmoothingFactor(deltaSeconds, definition.TimeConstantSeconds);
             layer.SmoothedWeight = std::lerp(layer.SmoothedWeight, layer.TargetWeight, blend);
             layer.Pitch = definition.EvaluatePitchSemitones(sample);
@@ -262,7 +262,7 @@ namespace NorvesLib::Modules::Audio::Private
             else
             {
                 const auto& group = m_Groups[definition.GroupIndex];
-                if (group.Norm > kGroupSilence)
+                if (group.Norm > kAmbienceGroupSilenceWeight)
                 {
                     layer.NormalizedGain = static_cast<float>(layer.SmoothedWeight / group.Norm);
                 }
@@ -417,7 +417,12 @@ namespace NorvesLib::Modules::Audio::Private
         {
             ApplyPending();
         }
-        auto sample = m_Source && !m_bSnapHold ? SanitizeAudioEnvironmentSample(m_Source->SampleEnvironment()) : m_Sample;
+        // フェードが終わる Update まで、手動の入力や供給元にかかわらず SnapTo の標本を使う。
+        auto sample = m_bSnapHold ? m_SnapSample : m_Sample;
+        if (!m_bSnapHold && m_Source)
+        {
+            sample = SanitizeAudioEnvironmentSample(m_Source->SampleEnvironment());
+        }
         const float indoorTarget = m_Zone.bActive ? m_Zone.Indoor : sample.Indoor;
         const float blend = !m_bHasEnvironment ? 1.0f : SmoothingFactor(deltaSeconds, m_ZoneTimeConstant);
         m_EffectiveIndoor = std::lerp(m_EffectiveIndoor, indoorTarget, blend);
@@ -493,4 +498,4 @@ namespace NorvesLib::Modules::Audio::Private
     {
         return m_Diagnostics;
     }
-} // namespace NorvesLib::Modules::Audio::Private
+} // 名前空間 NorvesLib::Modules::Audio::Private
