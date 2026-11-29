@@ -13703,3 +13703,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U11 group の重みが常に 0 かを、各入力の有効範囲の中で判定する: 着地(直し 0 回)
 - U13 差し戻しの直しに合わせて環境音の文書を直す: 着地(直し 0 回)
 - U12 ミキサーの SnapTo の標本の保持・group の等パワーのフェード・bus の変わる再読込・ゾーンの平滑の独立を直し、タスクの確かめを回す: 着地(直し 0 回)
+- Done(反復 4、run 20261130-005211): 評価の差し戻し 5 件を直した。(1) `SnapTo` の標本をフェードが終わる Update まで `IAudioEnvironmentSource` より優先して目標に使い、次の Update から供給元に戻す。(2) `SnapTo` のフェード中、group の層は二乗ゲインを補間して group 内で二乗和 1 に正規化する（フェード中も Σg² = 1）。(3) 休眠で始める再生 `PlayGlobalDormant` / `PlayAtDormant` に送り先のバスを渡し、層の `bus` を初回の再生と休眠からの復帰の出力先にした。再読込で `bus` が変わった層は重みの履歴を保って鳴らし直す。(4) 屋内度とリバーブの平滑から `SnapTo` の即時を外し、ゾーンの時定数で寄せ続ける。(5) `GroupZeroWeight` を各入力の有効範囲（`rain` などは [0, 1]、`wind_speed` は [0, +∞)、`time_of_day_hours` は [0, 24)）の中で判定する。`AudioFlow.md` と `GR75Acceptance.md` を合わせた。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT=0 で `Game.exe` をリンク、エラー 0 件（`.harness/runs/20261130-005211/verify-G16-GR75-AMBIENCE-U12-build.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は全単位で一致。verify の ctest の行は試験を回さない決まりで回していない。
+- Notes(G16-GR75-AMBIENCE): 採った判断: `SnapTo` の標本を保つ間に `SetEnvironmentSample` を呼ぶと、その値が目標になる（供給元より優先）。`bus` が変わる再読込では前の音を 0.5 秒でフェード停止して新しいバスで鳴らし直すので、その 0.5 秒は新旧が重なる。
+- 人が聴くときの見どころ: 既定の ambience.json と実の入力がまだ無いので、今はゲームの音は変わらない。G16-GR75-AMBIENCE-CHECK で、`SnapTo` で天気を跳ばしたときに雨の 2 層が途中で痩せずに移るか、屋内のゾーンで天気を切り替えても響きと屋内度が跳ばないか、`ambient` のバスを下げると環境音の層がすべて下がるかを聴く。
+- Next: なし（この項目は完了）。
