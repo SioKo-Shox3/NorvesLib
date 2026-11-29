@@ -5,6 +5,11 @@
 #include <cmath>
 #include <cstdint>
 
+namespace NorvesLib::Core::Component
+{
+    class Component;
+}
+
 namespace NorvesLib::Modules::AI
 {
     /// XZ 平面上の格子の原点、セルの大きさ、タイルの一辺のセル数。
@@ -170,6 +175,21 @@ namespace NorvesLib::Modules::AI
         const uint64_t cost = base + static_cast<uint64_t>(base) * extraPer128 / kNavCostOrthogonal;
         return cost >= kNavCostImpassable ? kNavCostImpassable : static_cast<uint32_t>(cost);
     }
+
+    /// 経路の要求の実行の仕方。
+    enum class ENavPathExecution : uint8_t
+    {
+        Budgeted = 0, // PreFixedTick の展開予算の中で到着順に探す。
+        Async         // World のワーカーで、要求時の格子とオーバーレイの写しを探す。
+    };
+
+    /// 経路の要求の付帯の設定。
+    struct NavPathRequestOptions
+    {
+        ENavPathExecution Execution = ENavPathExecution::Budgeted;
+        Core::Component::Component* Owner = nullptr; // Async の持ち主。破棄時に配送を取り消す。null はサービス所有。
+        int32_t Priority = 0;                        // Async の優先度。大きいほど先に実行する。
+    };
 
     /// 経路を添字と世代番号で識別するハンドル。
     struct PathHandle
