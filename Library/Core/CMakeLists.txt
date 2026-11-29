@@ -398,6 +398,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/DDGIProbePass.cpp
     Private/Rendering/VolumetricsPass.cpp
     Private/Rendering/RainCurtainPass.cpp
+    Private/Rendering/ScentTrailPass.cpp
     Private/Rendering/SkyAtmospherePass.cpp
     Private/Rendering/IblGeneration.h
     Private/Rendering/IblGeneration.cpp
@@ -936,6 +937,8 @@ set(PUBLIC_HEADERS
     Public/Rendering/RayTracingShadowPass.h
     Public/Rendering/ToneMappingPass.h
     Public/Rendering/VignettePass.h
+    Public/Rendering/ScentTrailRenderData.h
+    Public/Rendering/ScentTrailPass.h
     Public/Rendering/LetterboxPass.h
     Public/Rendering/BloomPass.h
     Public/Rendering/SSAOPass.h
