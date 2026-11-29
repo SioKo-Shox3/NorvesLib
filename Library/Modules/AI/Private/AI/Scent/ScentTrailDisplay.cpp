@@ -46,6 +46,13 @@ namespace NorvesLib::Modules::AI
 
     void ScentTrailDisplay::Update(const ScentTrailService& trails, RenderWorld& world)
     {
+        // 要求が無いフレームは作業配列を作らずに抜け、表示中なら解除する。
+        if (m_Requests.empty())
+        {
+            Disable(world);
+            return;
+        }
+
         const ScentWindowSettings settings{};
         static_assert(ScentWindowSettings{}.MaxSegments <= kScentTrailMaxSegments);
         const ScentDisplayRequest* best = nullptr;
