@@ -17,6 +17,9 @@ namespace NorvesLib::Modules::Audio::Private
         AudioResult SetBusVolume(AudioBusId bus, float gain) override;
         AudioResult SubmitVoice(VoiceHandle handle, Core::Container::Span<const uint8_t> pcmBytes,
                                 const AudioBufferDesc& bufferDesc) override;
+        AudioResult SubmitVoiceChunk(VoiceHandle handle, Core::Container::Span<const uint8_t> pcmBytes,
+                                     bool bEndOfStream) override;
+        AudioResult GetVoiceQueuedBufferCount(VoiceHandle handle, uint32_t& outCount) override;
         AudioResult SetVoiceVolume(VoiceHandle handle, float volume) override;
         AudioResult SetVoiceFilter(VoiceHandle handle, float lowpassCutoffHz, float oneOverQ) override;
         AudioResult SetVoiceFrequencyRatio(VoiceHandle handle, float ratio) override;
@@ -42,6 +45,11 @@ namespace NorvesLib::Modules::Audio::Private
             AudioBackendEventMailbox* Mailbox = nullptr;
             bool bSubmitted = false;
             bool bLoop = false;
+            bool bStreaming = false;
+            bool bStarted = false;
+            bool bPaused = false;
+            bool bEndOfStreamQueued = false;
+            uint32_t QueuedChunks = 0;
         };
 
         Voice* Resolve(VoiceHandle handle);

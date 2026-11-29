@@ -47,6 +47,7 @@ set(PRIVATE_SOURCES
     Private/Asset/CookedGrassFieldLoader.cpp
     Private/Asset/CookedScatterWriter.cpp
     Private/Asset/CookedScatterLoader.cpp
+    Private/Asset/CookedNavLoader.cpp
     Private/Asset/AssetFileReader.cpp
     Private/Asset/TextAssetReloadTracker.cpp
     Private/Asset/AssetManifest.cpp
