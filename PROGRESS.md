@@ -13867,3 +13867,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U9 nav-tile の payload の handler を入れ、grassland のセルに nav-tile を足す(U3 のパッチ + U5): 着地(直し 0 回)
 - U4 経路の要求に実行の仕方を選ぶ欄を足し、Async を FrameAsyncQueue で回す: 着地(直し 0 回)
 - U6 AIModule.md にタイルの出し入れと非同期の経路を書き、Game をビルドする: 着地(直し 0 回)
+
+## G13-GR21-NAV-STREAMING（2026-11-30、run 20261130-005211・反復 2、完了）
+- Done: AI モジュールが `Install` で payload の種類 `nav-tile` の handler を StreamingSystem に登録する（`NavTilePayloadHandler`）。Prepare はワーカーで NVNAV を資産システムから解決して `ParseCookedNav` で検証し、中心がセルの XZ の半開区間に入るタイルだけを戻す。CommitStep・UnloadStep は 1 歩 1 タイル、外すのは記録時の世代と一致するタイルだけ、SetDormant はタイルを残す。外したタイルを通る経路は世代の不一致で `IsPathStale` が真になり、待機中の予算の要求は格子の版の変化で探し直す。`Assets/World/Grassland.cells.json` の 16 セルに nav-tile を足した。
+- Done: 経路の理由 `ENavPathReason`・`GetPathReason` を足した（載っていないタイルへの要求は落ちずに `Partial` か `Failed` になり、理由 `GoalTileNotLoaded`・`StartTileNotLoaded` を返す）。`NavGrid` のタイルを `TSharedPtr<const NavTile>` の共有の不変にし、格子を写せるようにした。
+- Done: `RequestPath` に `NavPathRequestOptions`（`ENavPathExecution::Budgeted` が既定・`Async`・持ち主の Component・優先度）を足した。Async は格子とオーバーレイの不変の写しを値で持つ仕事を World の `FrameAsyncQueue` へ出し、`Tick.DeliverFrameAsync` で枠へ受ける。持ち主の Component の破棄・`CancelPath` は配送しない、受付の拒否・World の終了は予算実行へ回す、配送の時に格子の版が変わっていれば新しい写しで出し直す（4 回まで、その後は予算実行）。探索は予算実行と同じ `NavPathfinder` と `FinishNavPath` を使う。`Docs/Architecture/AIModule.md` に節を足した。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が exit_code=0・error 0 件で `Game.exe` を生成（最後の単位の `.harness/unit-verify.txt`）。`NorvesModule_AI` のビルドも exit_code=0。編集したファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- Notes(G13-GR21-NAV-STREAMING): done-when (3) の試験（`NavStreamingTest`・`NavAsyncPathTest` の `PhysicsDynamicsTest` への追加）は、試験を作らない決まりにより作っていない。verify の ctest の行は回していない。`Docs/Testing.md`・`Test/Modules/AI`・`Test/Modules/Physics/CMakeLists.txt` は触っていない。
+- Notes(G13-GR21-NAV-STREAMING): `Game/GameModes/Grassland/GrasslandRoutine.cpp`（paths の外）の既知の payload の種類に `AI::kNavTilePayloadKind` を 1 つ足した。セルの JSON に nav-tile を足すと、Game 側の検証が `UnknownPayloadKind` で grassland の流し込みを止めるため（done-when (1) の帰結）。
+- Notes(G13-GR21-NAV-STREAMING): grassland の NVNAV（`Assets/Terrain/Grassland/Grassland.nvnav`）が焼かれていないときは、論理パスごとに警告を 1 回出してタイル 0 枚でセルを載せる（地形などほかの payload は止めない）。壊れた資産は Failed。今は Game から Async を選ぶ呼び出しは無く、既存の呼び出しはすべて予算実行のまま。
+- Notes(G13-GR21-NAV-STREAMING): 人が見るときの見どころは grassland のシーン。遠くへ行ってセルが外れ、戻ってセルが載り直した後も、動物がそれまでと同じように経路を辿ること。NVNAV が未焼成ならログに nav-tile の警告が 1 回だけ出ること。撮影・計測の確かめは回さない決まり。
+- Next: ランナーの評価者の反証（ジョブ・Object の寿命は危険地帯）。
