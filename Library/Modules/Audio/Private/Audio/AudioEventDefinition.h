@@ -29,7 +29,7 @@ namespace NorvesLib::Modules::Audio::Private
         float VolumeDb = 0.0f;
         float PitchSemitones = 0.0f;
         bool bSpatial = false;
-        Core::Identity DuckTag; ///< 空ならダッキングを掛けない。
+        Core::Identity DuckTag; ///< 空なら音の定義の duck_tag を使う(SoundPlayParams::DuckTag に渡す)。
     };
 
     struct AudioEventDefinition

@@ -53,6 +53,8 @@ add_library(NorvesAudioDomain STATIC
     Private/Audio/AudioDomain.h
     Private/Audio/AudioEventDefinition.h
     Private/Audio/AudioEventDefinition.cpp
+    Private/Audio/AudioEventBindingImpl.h
+    Private/Audio/AudioEventBindingImpl.cpp
     Private/Audio/AudioMixerConfig.cpp
     Private/Audio/AudioMixerConfig.h
     Private/Audio/AudioMixerDomain.cpp
@@ -128,6 +130,8 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES
     Private/Audio/AudioDomain.h
     Private/Audio/AudioEventDefinition.h
     Private/Audio/AudioEventDefinition.cpp
+    Private/Audio/AudioEventBindingImpl.h
+    Private/Audio/AudioEventBindingImpl.cpp
     Private/Audio/AudioMixerConfig.cpp
     Private/Audio/AudioMixerConfig.h
     Private/Audio/AudioMixerDomain.cpp
