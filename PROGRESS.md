@@ -13192,3 +13192,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U10 知覚のスモークの場面 `--ai-perception-smoke`: 着地(直し 0 回)
 - U8 プレイヤー向けのヒント: 着地(直し 0 回)
 - U9 知覚のデバッグ描画: 着地(直し 0 回)
+- U11 知覚の文書と仕上げのビルド: 着地(直し 0 回)
