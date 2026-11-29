@@ -56,6 +56,8 @@ namespace NorvesLib::Modules::AI::Perception
         void AddPerceiver(uint64_t perceiverId, float updateHz);
         /// 周期を変更し、次の期限までの残り時間を新しい周期以下に詰める。
         void SetPerceiverUpdateHz(uint64_t perceiverId, float updateHz);
+        /// 登録済みの仕事を取り除き、次の Step の期限の判定で直ちに待ち行列の末尾に入れる。
+        void RestartPerceiverUpdate(uint64_t perceiverId);
         /// 待機中・進行中の仕事も取り除く。
         void RemovePerceiver(uint64_t perceiverId);
         /// 知覚者と待ち行列を空にし、予算と周波数範囲を保つ。
@@ -88,6 +90,7 @@ namespace NorvesLib::Modules::AI::Perception
 
         using PerceiverArray = Core::Container::VariableArray<Perceiver>;
         PerceiverArray::size_type LowerBoundIndex(uint64_t perceiverId) const;
+        void RemoveQueuedWork(const Perceiver& perceiver);
         double GetPeriodSeconds(float updateHz) const;
 
         PerceptionBudget m_Budget;

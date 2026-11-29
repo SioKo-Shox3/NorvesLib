@@ -64,6 +64,30 @@ namespace NorvesLib::Modules::AI::Perception
         }
     }
 
+    void PerceptionScheduler::RemoveQueuedWork(const Perceiver& perceiver)
+    {
+        if (perceiver.State != EUpdateState::Idle)
+        {
+            const auto queued = std::find(m_Queue.begin() + m_QueueHead, m_Queue.end(), perceiver.Id);
+            m_Queue.erase(queued);
+        }
+    }
+
+    void PerceptionScheduler::RestartPerceiverUpdate(uint64_t perceiverId)
+    {
+        const auto index = LowerBoundIndex(perceiverId);
+        if (index == m_Perceivers.size() || m_Perceivers[index].Id != perceiverId)
+        {
+            return;
+        }
+        auto& perceiver = m_Perceivers[index];
+        RemoveQueuedWork(perceiver);
+        perceiver.State = EUpdateState::Idle;
+        perceiver.PairCount = 0;
+        perceiver.NextPair = 0;
+        perceiver.RemainingSeconds = 0.0;
+    }
+
     void PerceptionScheduler::RemovePerceiver(uint64_t perceiverId)
     {
         const auto index = LowerBoundIndex(perceiverId);
@@ -71,11 +95,7 @@ namespace NorvesLib::Modules::AI::Perception
         {
             return;
         }
-        if (m_Perceivers[index].State != EUpdateState::Idle)
-        {
-            const auto queued = std::find(m_Queue.begin() + m_QueueHead, m_Queue.end(), perceiverId);
-            m_Queue.erase(queued);
-        }
+        RemoveQueuedWork(m_Perceivers[index]);
         m_Perceivers.erase(m_Perceivers.begin() + index);
     }
 

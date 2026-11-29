@@ -175,6 +175,7 @@ namespace NorvesLib::Modules::AI::Perception
         static void SortPairs(Core::Container::VariableArray<Pair>& pairs);
         /// 聞き手と刺激を開始時に控え、知覚者と共通の固定歩予算でヒントを評価する。
         uint32_t BeginHintUpdate();
+        void SyncHintListener();
         void CancelHintUpdate();
         void CancelHintUpdateIfListenerChanged();
         void EvaluateHintPair(const Pair& pair);
@@ -192,6 +193,8 @@ namespace NorvesLib::Modules::AI::Perception
         Core::Container::VariableArray<StimulusEmitterComponent*> m_Emitters;
         Core::Container::VariableArray<ActiveNoise> m_ActiveNoises;
         PlayerHintSink* m_HintSink = nullptr;
+        const PlayerHintSink* m_ObservedHintSink = nullptr;
+        uint32_t m_ObservedHintListenerGeneration = 0;
         PlayerHintTracker m_HintTracker;
         WindDirectionFilter m_HintWindFilter;
         double m_HintLastBeginSeconds = 0.0;

@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <limits>
 
 namespace NorvesLib::Modules::AI::Perception
 {
@@ -125,6 +126,8 @@ namespace NorvesLib::Modules::AI::Perception
         m_ElapsedSeconds = 0.0;
         m_NoiseSequence = 0;
         SetPlayerHintSink(nullptr);
+        m_ObservedHintSink = nullptr;
+        m_ObservedHintListenerGeneration = 0;
         m_GrassSource = nullptr;
         m_WindSource = nullptr;
         m_EngineGrass.SetVegetation(nullptr);
@@ -376,17 +379,35 @@ namespace NorvesLib::Modules::AI::Perception
         {
             return;
         }
+        // 次の歩までに元の貸し先に戻っても、途中で取り消した仕事を配り直す。
+        m_ObservedHintSink = m_HintSink;
         m_HintSink = sink;
         CancelHintUpdate();
+    }
+
+    void PerceptionService::SyncHintListener()
+    {
+        const uint32_t generation = m_HintSink ? m_HintSink->GetListenerGeneration() : 0;
+        if (m_HintSink == m_ObservedHintSink && generation == m_ObservedHintListenerGeneration)
+        {
+            return;
+        }
+        CancelHintUpdate();
+        if (m_HintSink && generation != m_ObservedHintListenerGeneration)
+        {
+            m_HintSink->Clear();
+        }
+        m_Scheduler.RestartPerceiverUpdate(kPlayerHintWorkId);
+        m_ObservedHintSink = m_HintSink;
+        m_ObservedHintListenerGeneration = generation;
     }
 
     void PerceptionService::CancelHintUpdate()
     {
         m_HintTracker.Reset();
         m_HintWindFilter.Reset();
-        // 配り役が保持する組の添字は、次の更新が始まるまで有効にしておく。
+        // 貸し先の差し替えから次の Step の照合までは配り役が古い添字を持つため、m_HintPairs は残す。
         m_HintState = EHintUpdateState::Cancelled;
-        m_HintLastBeginSeconds = m_ElapsedSeconds;
         m_HintCandidates.clear();
         m_HintTop.clear();
     }
@@ -416,8 +437,13 @@ namespace NorvesLib::Modules::AI::Perception
 
     void PerceptionService::QueryNearbySources(const Math::Vector3& position, float smellSensitivity)
     {
-        const float smellRadius = ComputeSmellSearchRadius(m_Tuning.Smell, m_Tuning.Stimulus, m_MaxScentStrength * smellSensitivity);
-        if (!(smellRadius < kMaxSmellSearchRadiusMeters))
+        const double smellRadius = ComputeSmellSearchRadius(m_Tuning.Smell, m_Tuning.Stimulus,
+            static_cast<double>(m_MaxScentStrength) * smellSensitivity);
+        const double hearingRadius = static_cast<double>(m_Tuning.Noise.MaxLoudnessMeters) * m_Tuning.Hearing.WindFactorMax;
+        const double visionRadius = m_Tuning.Vision.MaxDistanceMeters;
+        const double radius = std::fmax(visionRadius, std::fmax(hearingRadius, smellRadius));
+        if (smellRadius >= kMaxSmellSearchRadiusMeters || !std::isfinite(visionRadius) || !std::isfinite(hearingRadius) ||
+            radius > std::numeric_limits<float>::max())
         {
             m_Neighbors.clear();
             for (uint32_t i = 0; i < m_Sources.size(); ++i)
@@ -430,8 +456,12 @@ namespace NorvesLib::Modules::AI::Perception
             return;
         }
 
-        const float hearingRadius = m_Tuning.Noise.MaxLoudnessMeters * m_Tuning.Hearing.WindFactorMax;
-        m_Grid.QueryRadius(position.x, position.z, std::max({m_Tuning.Vision.MaxDistanceMeters, hearingRadius, smellRadius}), m_Neighbors);
+        float gridRadius = static_cast<float>(radius);
+        if (gridRadius < radius)
+        {
+            gridRadius = std::nextafter(gridRadius, std::numeric_limits<float>::infinity());
+        }
+        m_Grid.QueryRadius(position.x, position.z, gridRadius, m_Neighbors);
     }
 
     void PerceptionService::AddHearingPair(Core::Container::VariableArray<Pair>& pairs, const ActiveNoise& noise,
@@ -788,6 +818,7 @@ namespace NorvesLib::Modules::AI::Perception
         const auto& world = m_Engine->GetWorld();
         GatherEmitters(world, dt);
         GatherListeners(world, dt);
+        SyncHintListener();
         m_Scheduler.Step(dt, *this, m_Items);
         for (const auto& item : m_Items)
         {

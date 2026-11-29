@@ -13222,3 +13222,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 試験: 試験は作らず回していない（人の決まり）。done-when (6) の 3 本と `Scripts/Test-AIPerception.ps1` は作っていない。撮影・計測の確かめは回さない決まり。
 - Next: ランナーの評価者の反証（新しい Public API の危険地帯）。`--ai-perception-smoke` の起動の確かめは G13-GR22-AI-SMOKE-CHECK。
 - Notes: 匂いの全件走査は、源の強さか感度が大きく探索半径が 2000 m に届く設定でだけ起き、そのときの費用は登録済みの刺激源の数に比例する（嗅覚の組はレイ・草の予算を使わない）。予算・周期・`PairsPerTurn`・`minSmellStrength` はすべて仮で未計測。
+- U23 ヒントの聞き手の交代を配り役の歩の前に見つけて旧世代の組を外し、探索半径を倍精度で求めて上界が有限でなければ全件走査する: 着地(直し 0 回)

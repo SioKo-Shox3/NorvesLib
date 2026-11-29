@@ -65,9 +65,9 @@ namespace NorvesLib::Modules::AI::Perception
 
     /// 上界を絞れないか、この半径（m）以上を探す必要があるときの戻り値。呼び出し側は近傍検索をやめて全件を走査する。
     inline constexpr float kMaxSmellSearchRadiusMeters = 2000.0f;
-    /// 匂いの強さと感度の積から、刺激の採用下限に届きうる水平距離を見積もる。
+    /// 倍精度で求めた匂いの強さと感度の積から、刺激の採用下限に届きうる水平距離を倍精度で返す。
     /// kMaxSmellSearchRadiusMeters が返った場合は、登録済みの刺激源を全件走査する。
-    float ComputeSmellSearchRadius(const SmellTuning& smell, const StimulusTuning& stimulus, float sourceStrengthTimesSensitivity);
+    double ComputeSmellSearchRadius(const SmellTuning& smell, const StimulusTuning& stimulus, double sourceStrengthTimesSensitivity);
 
     /// 動きの可聴半径（m）= min(MaxLoudnessMeters, MetersPerSpeed × 速さ × 係数 × 10^(表面の dB / 20))。
     /// 速さが非有限・MinSpeed 未満、係数が非有限・0 以下なら 0。表面の dB が非有限なら 0 dB とみなす。

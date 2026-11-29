@@ -11,9 +11,9 @@ namespace NorvesLib::Modules::AI::Perception
         constexpr uint32_t kMaxGrassPathSamples = 1u << 20;
         constexpr uint32_t kMaxGrassSamples = std::numeric_limits<uint32_t>::max();
 
-        bool IsPositiveFinite(float value)
+        bool IsPositiveFinite(double value)
         {
-            return std::isfinite(value) && value > 0.0f;
+            return std::isfinite(value) && value > 0.0;
         }
 
         bool IsFinitePoint(const Math::Vector3& point)
@@ -188,7 +188,7 @@ namespace NorvesLib::Modules::AI::Perception
         return result;
     }
 
-    float ComputeSmellSearchRadius(const SmellTuning& smell, const StimulusTuning& stimulus, float sourceStrengthTimesSensitivity)
+    double ComputeSmellSearchRadius(const SmellTuning& smell, const StimulusTuning& stimulus, double sourceStrengthTimesSensitivity)
     {
         if (!IsPositiveFinite(sourceStrengthTimesSensitivity) || !IsValidSmellTuning(smell) ||
             !IsPositiveFinite(stimulus.SmellDetectionConcentration) || !IsPositiveFinite(stimulus.MinSmellStrength))
@@ -219,7 +219,7 @@ namespace NorvesLib::Modules::AI::Perception
         {
             return kMaxSmellSearchRadiusMeters;
         }
-        return static_cast<float>(radius);
+        return radius;
     }
 
     float ComputeMovementLoudness(float speed, float surfaceNoiseLevelDb, float noiseCoefficient, const NoiseTuning& tuning)
