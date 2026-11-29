@@ -4,8 +4,15 @@
 #include "Delegate/Delegate.h"
 #include "Physics/ColliderComponent.h"
 
+#include <utility>
+
 namespace Game::Gameplay::Audio
 {
+    struct ImpactSoundBinding::HitSubscription
+    {
+        ImpactSoundBinding* Owner = nullptr;
+    };
+
     ImpactSoundBinding::~ImpactSoundBinding()
     {
         Unbind();
@@ -28,16 +35,28 @@ namespace Game::Gameplay::Audio
     {
         Unbind();
 
+        auto subscription = NorvesLib::Core::Container::MakeShared<HitSubscription>();
+        subscription->Owner = this;
         PhysicsModule::PhysicsCallbackHandle handle;
         const auto result = collider.AddOnHit(
-            NorvesLib::Core::Delegate<void, const PhysicsModule::PhysicsContactEvent&>(this, &ImpactSoundBinding::OnHit),
+            [subscription](const PhysicsModule::PhysicsContactEvent& event)
+            {
+                if (subscription->Owner)
+                {
+                    subscription->Owner->OnHit(event);
+                }
+            },
             handle);
-        if (result == PhysicsModule::EPhysicsResult::Success)
+        if (result != PhysicsModule::EPhysicsResult::Success)
         {
-            m_Collider = &collider;
-            m_SoundSystem = &soundSystem;
-            m_HitHandle = handle;
+            subscription->Owner = nullptr;
+            return result;
         }
+
+        m_Subscription = std::move(subscription);
+        m_Collider = &collider;
+        m_SoundSystem = &soundSystem;
+        m_HitHandle = handle;
         return result;
     }
 
@@ -45,6 +64,8 @@ namespace Game::Gameplay::Audio
     {
         if (IsBound())
         {
+            m_Subscription->Owner = nullptr;
+            m_Subscription.reset();
             m_Collider->RemoveOnHit(m_HitHandle);
             m_Collider = nullptr;
             m_SoundSystem = nullptr;
