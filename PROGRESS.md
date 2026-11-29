@@ -13728,3 +13728,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が聴くときの見どころ: 前と同じ。既定の ambience.json と実の入力がまだ無いので、今はゲームの音は変わらない。G16-GR75-AMBIENCE-CHECK で聴く。
 - Next: なし（この項目は完了）。
 - U17 group の無音の閾値を厳密な 0 にし、検査・実行時・公開ヘッダ・文書の記述をそろえ、タスクの確かめを回す: 着地(直し 0 回)
+
+## G16-GR75-AMBIENCE 人の判断による再開（2026-11-30、run 20261130-064843・反復 1、完了）
+
+- Done: 人の判断に従い、group の無音の閾値 `kAmbienceGroupSilenceWeight`（`Private/Audio/AmbienceDefinition.h`）を 1e-6 から厳密な 0 にした。定義の検査は、各曲線の有効範囲内の最大値を実行時の `EvaluateWeight` と同じ順序・float で掛けた層の最大の重みが group のどの層でも 0（float の積が 0 に丸まる場合を含む）のときだけ `GroupZeroWeight` で拒否し、正の重みの層が 1 つでもあれば受理する。実行時は group の層の平滑後の重みの最大が 0 を超えれば二乗和の平方根（double）で割って正規化し、全層が 0 のときだけ直前のゲイン比を保つ（履歴が無ければ等配分）。判定は `ExceedsAmbienceGroupSilence` と値 0 の定数を検査と実行時で共有する。公開ヘッダの `GroupZeroWeight` と `Gain` の説明、`GroupZeroWeight` の診断文、`AudioFlow.md`・`GR75Acceptance.md` をこの判定に合わせた（同じ group の `[[0, 6e-7]]` と `[[0, 9e-7]]` の 2 層は受理され、`(0.5547002, 0.8320503)` で鳴る）。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT=0 で `Game.exe` をリンク、`error C`/`error LNK`/`error MSB` 0 件（`.harness/runs/20261130-064843/verify-G16-GR75-AMBIENCE-U17-build.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。verify の ctest の行は試験を回さない決まりにより回していない。試験は作っていない（done-when の書き換えどおり）。
+- Notes(G16-GR75-AMBIENCE): 既知の限界として `GR75Acceptance.md` に 2 点を書いた。等パワーの group は全体の音量を持たないので、全層の入力が 0 に向かっても直前の比で鳴り続ける（雨が止んでも雨の group は消えない。消えるべき層を group に入れないなど、G16-GR75-REAL-INPUTS のデータの作り方で扱う）。1e-6 以下のような極小の重みだけの group も拒否されず、比で等パワーに鳴る。
+- 人が聴くときの見どころ: 既定の ambience.json と実の入力がまだ無いので、今はゲームの音は変わらない。G16-GR75-AMBIENCE-CHECK で、雨を止めたときに雨の group の層が消えるか（group に入れた層は直前の比で鳴り続ける）を聴く。
+- Next: なし（この項目は完了）。
