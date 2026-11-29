@@ -13683,3 +13683,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G4-GR128-CLEANUP-CASES-P1): 人が見るときの見どころは、1/120 s か 1/30 s の BVH を同じ fps で処理したときに、1 コマだけのスパイク（例: V01full の 21 コマ目）が半分残らず消えること。Game の画面に新しく出るものは無い。
 - Next: なし（この項目は完了）。
 - U1 グリフの表 InputGlyphSet(JSON と atlas の PNG を読み、範囲外と重複を拒否): 着地(直し 0 回)
+- U5 カーソルの方針 CursorPolicy と、窓へ適用する直前の差し込み口: 着地(直し 0 回)
