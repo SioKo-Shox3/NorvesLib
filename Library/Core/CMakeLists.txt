@@ -933,6 +933,8 @@ set(PUBLIC_HEADERS
     Public/Rendering/RayTracingShadowPass.h
     Public/Rendering/ToneMappingPass.h
     Public/Rendering/VignettePass.h
+    Public/Rendering/ScentTrailRenderData.h
+    Public/Rendering/ScentTrailPass.h
     Public/Rendering/LetterboxPass.h
     Public/Rendering/BloomPass.h
     Public/Rendering/SSAOPass.h

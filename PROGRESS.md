@@ -13674,3 +13674,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 ## G13-GR21-NVNAV-COOK 仕上げ（2026-11-29、run 20261129-195224・反復 1）
 - Done: 作業単位はすべて着地済みで、コードは前のランで確かめた版（096038610）と同じ。前のランの反復 2 で項目が doing に戻っていたので done に戻した。証拠: `cmake --build build --config Debug --target AssetCook Game -- /m:1` が exit=0・error=0 で `AssetCook.exe`・`Game.exe` を生成（run 20261129-162113 の U12 の確かめの出力とランナーの再検証）、`python -m py_compile Scripts/Level/validate_level.py Scripts/Level/nvnav_reader.py` が exit=0。試験は決まりどおり作っていない・回していない。
 - Notes(G13-GR21-NVNAV-COOK): 統合ブランチの `Library/Modules/AI/Public/AI/Ports/INavTerrainSource.h` は、このブランチの `SampleSurfaceSlopeDegrees` と統合ブランチ側の `IsHeightAvailable` が同じ場所に足されていて、取り込みで衝突する。どちらも既定の実装つきの別の仮想関数なので、両方を残せば解ける。
+- U1 帯の描画データの値型とパスの公開ヘッダを置く: 着地(直し 1 回)
