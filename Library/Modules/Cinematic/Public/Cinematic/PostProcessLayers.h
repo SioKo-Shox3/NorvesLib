@@ -31,7 +31,8 @@ namespace NorvesLib::Modules::Cinematic
         void SetWeatherInputs(const PostProcessWeatherInputs* inputs);
         void SetWeatherTint(const float shadowTint[3]);
         void ClearWeatherTint();
-        void SetShotOverride(const Core::Rendering::PostProcessProfile& profile, float seconds, Core::Rendering::PostProcessBlendCurve curve);
+        void SetShotOverride(const Core::Rendering::PostProcessProfile& profile, float seconds, Core::Rendering::PostProcessBlendCurve curve,
+            bool bForceSnapOnCut = false);
         void ClearShotOverride(float seconds, Core::Rendering::PostProcessBlendCurve curve);
         void Advance(float unscaledDt);
         const Core::Rendering::PostProcessSettings& GetOutput() const;
@@ -63,8 +64,8 @@ namespace NorvesLib::Modules::Cinematic
         };
 
         void ResetWeatherMapSource();
-        void UpdateWeatherFromMap(float dt);
-        NamedSource* FindOrLoad(Core::Container::AnsiStringView name);
+        NamedSource* UpdateWeatherFromMap(float dt);
+        NamedSource* FindOrLoad(Core::Container::AnsiStringView name, bool* bCreated = nullptr);
         LayerTarget& Target(Layer layer);
         bool SetNamedProfile(Layer layer, Core::Container::AnsiStringView name, float seconds);
         void ApplyTarget(Layer layer);
@@ -74,7 +75,7 @@ namespace NorvesLib::Modules::Cinematic
         PostProcessWeatherMapSource m_WeatherMapSource;
         PostProcessWeatherInputs m_WeatherInputs;
         WeatherInputState m_WeatherInputState = WeatherInputState::Unset;
-        Core::Container::AnsiString m_FailedWeatherProfile;
+        Core::Container::VariableArray<Core::Container::AnsiString> m_InvalidWeatherProfiles;
         Core::Container::VariableArray<Core::Container::TUniquePtr<NamedSource>> m_Sources;
         Core::Rendering::PostProcessProfileMixer m_Mixer;
         LayerTarget m_Targets[static_cast<unsigned>(Layer::Count)];

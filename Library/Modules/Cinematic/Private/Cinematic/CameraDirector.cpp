@@ -53,7 +53,7 @@ namespace NorvesLib::Modules::Cinematic
         m_PostProcessLayers = layers;
     }
 
-    void CameraDirector::SyncShotOverride(const BlendSpec& spec)
+    void CameraDirector::SyncShotOverride(const BlendSpec& spec, bool bExplicitSwitch)
     {
         if (!m_PostProcessLayers)
         {
@@ -63,7 +63,7 @@ namespace NorvesLib::Modules::Cinematic
         const auto curve = ToPostProcessCurve(spec.Curve);
         if (!m_Shots.empty() && m_Shots.back().State.bOverridePost)
         {
-            m_PostProcessLayers->SetShotOverride(m_Shots.back().State.Post, seconds, curve);
+            m_PostProcessLayers->SetShotOverride(m_Shots.back().State.Post, seconds, curve, bExplicitSwitch);
         }
         else
         {
@@ -135,7 +135,7 @@ namespace NorvesLib::Modules::Cinematic
         shot.State = state;
         shot.Focus.Reset();
         BeginTransition(blendIn, bFromPassThrough);
-        SyncShotOverride(blendIn);
+        SyncShotOverride(blendIn, true);
         return shot.Handle;
     }
 
@@ -151,7 +151,7 @@ namespace NorvesLib::Modules::Cinematic
         // 上書きなしのままなら、ショット切り替えで始めた解除を続ける。
         if (shot->Handle == m_Shots.back().Handle && (hadOverride || state.bOverridePost))
         {
-            SyncShotOverride({});
+            SyncShotOverride({}, false);
         }
         return true;
     }
@@ -167,7 +167,7 @@ namespace NorvesLib::Modules::Cinematic
         if (next == m_Shots.end())
         {
             BeginTransition(blendOut);
-            SyncShotOverride(blendOut);
+            SyncShotOverride(blendOut, true);
         }
         return true;
     }

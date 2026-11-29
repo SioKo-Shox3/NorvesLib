@@ -58,8 +58,12 @@ namespace NorvesLib::Modules::Cinematic
         return m_AssetRoot;
     }
 
-    PostProcessLayers::NamedSource* PostProcessLayers::FindOrLoad(AnsiStringView name)
+    PostProcessLayers::NamedSource* PostProcessLayers::FindOrLoad(AnsiStringView name, bool* bCreated)
     {
+        if (bCreated)
+        {
+            *bCreated = false;
+        }
         if (!IsValidName(name))
         {
             NORVES_LOG_WARNING_F("PostProcess", "POSTPROCESS_LAYER load_failed=1 name=%s プロファイル名には英数字・ハイフン・アンダースコアを1～64文字で指定してください",
@@ -79,11 +83,19 @@ namespace NorvesLib::Modules::Cinematic
         AnsiString path("PostProcess/");
         path += entry->Name;
         path += ".ppprofile.json";
-        if (!entry->Source.SetSource(m_AssetRoot, path) || !entry->Source.Poll(0.0))
+        const bool hasSource = entry->Source.SetSource(m_AssetRoot, path);
+        if (!hasSource || !entry->Source.Poll(0.0))
         {
             NORVES_LOG_WARNING_F("PostProcess", "POSTPROCESS_LAYER load_failed=1 name=%s プロファイルを読み込めませんでした。%s",
                 entry->Name.c_str(), entry->Source.GetLastError().c_str());
-            return nullptr;
+            if (!hasSource)
+            {
+                return nullptr;
+            }
+        }
+        if (bCreated)
+        {
+            *bCreated = true;
         }
         return m_Sources.emplace_back(std::move(entry)).get();
     }
@@ -124,7 +136,7 @@ namespace NorvesLib::Modules::Cinematic
             return true;
         }
         auto* source = FindOrLoad(name);
-        if (!source)
+        if (!source || !source->Source.HasProfile())
         {
             return false;
         }
@@ -192,36 +204,65 @@ namespace NorvesLib::Modules::Cinematic
     void PostProcessLayers::ResetWeatherMapSource()
     {
         m_WeatherMapSource.SetSource(m_AssetRoot, "PostProcess/weather.ppmap.json");
-        m_FailedWeatherProfile.clear();
+        m_InvalidWeatherProfiles.clear();
     }
 
-    void PostProcessLayers::UpdateWeatherFromMap(float dt)
+    PostProcessLayers::NamedSource* PostProcessLayers::UpdateWeatherFromMap(float dt)
     {
         if (m_WeatherMapSource.Poll(dt))
         {
-            m_FailedWeatherProfile.clear();
+            m_InvalidWeatherProfiles.clear();
         }
         if (m_WeatherInputState == WeatherInputState::Unset)
         {
-            return;
+            return nullptr;
         }
 
         // 未読時の GetMap() は既定の空の表を返し、解除には既定の 4 秒を使う。
         const auto& map = m_WeatherMapSource.GetMap();
-        if (m_WeatherInputState == WeatherInputState::Enabled && m_WeatherMapSource.HasMap())
+        const auto choice = m_WeatherInputState == WeatherInputState::Enabled && m_WeatherMapSource.HasMap() ?
+            EvaluatePostProcessWeatherMap(map, m_WeatherInputs) : PostProcessWeatherChoice{};
+        if (!choice.bFound || !(choice.Weight > 0.0f))
         {
-            const auto choice = EvaluatePostProcessWeatherMap(map, m_WeatherInputs);
-            if (choice.bFound && choice.Profile != AnsiStringView(m_FailedWeatherProfile))
+            ClearWeather(map.BlendSeconds);
+            return nullptr;
+        }
+
+        const auto* current = Target(Layer::Weather).Source;
+        if (current && choice.Profile == AnsiStringView(current->Name))
+        {
+            SetWeatherProfile(choice.Profile, choice.Weight, map.BlendSeconds);
+            return nullptr;
+        }
+        for (const auto& invalidName : m_InvalidWeatherProfiles)
+        {
+            if (choice.Profile == AnsiStringView(invalidName))
             {
-                if (SetWeatherProfile(choice.Profile, choice.Weight, map.BlendSeconds))
-                {
-                    m_FailedWeatherProfile.clear();
-                    return;
-                }
-                m_FailedWeatherProfile = choice.Profile;
+                return nullptr;
             }
         }
-        ClearWeather(map.BlendSeconds);
+        bool created = false;
+        auto* candidate = FindOrLoad(choice.Profile, &created);
+        if (!candidate)
+        {
+            if (!IsValidName(choice.Profile))
+            {
+                m_InvalidWeatherProfiles.emplace_back(choice.Profile);
+            }
+            return nullptr;
+        }
+
+        // 候補が読めるまでは今の天候と重みを保ち、読めたフレームの二重の Poll を避ける。
+        const bool retry = !created && !candidate->Source.HasProfile();
+        if (retry)
+        {
+            candidate->Source.Poll(dt);
+        }
+        if (candidate->Source.HasProfile())
+        {
+            SetWeatherProfile(choice.Profile, choice.Weight, map.BlendSeconds);
+        }
+        return created || retry ? candidate : nullptr;
     }
 
     void PostProcessLayers::SetWeatherTint(const float shadowTint[3])
@@ -249,10 +290,12 @@ namespace NorvesLib::Modules::Cinematic
         }
     }
 
-    void PostProcessLayers::SetShotOverride(const Profile& profile, float seconds, Curve curve)
+    void PostProcessLayers::SetShotOverride(const Profile& profile, float seconds, Curve curve, bool bForceSnapOnCut)
     {
         auto& target = Target(Layer::Shot);
-        if (target.bAssigned && target.Original == profile)
+        // 明示のカットでは、同じ目標へブレンド中でもその場で確定する。
+        const bool snap = bForceSnapOnCut && seconds == 0.0f;
+        if (!snap && target.bAssigned && target.Original == profile)
         {
             return;
         }
@@ -278,13 +321,13 @@ namespace NorvesLib::Modules::Cinematic
     void PostProcessLayers::Advance(float unscaledDt)
     {
         const float dt = unscaledDt > 0.0f ? unscaledDt : 0.0f;
-        UpdateWeatherFromMap(dt);
+        const auto* polledWeather = UpdateWeatherFromMap(dt);
         auto& base = Target(Layer::Base);
         auto& weather = Target(Layer::Weather);
         const bool baseChanged = base.Source && base.Source->Source.Poll(dt);
         // 同じファイルを使う場合は一度だけ時刻を進め、変更を両方に反映する。
         const bool weatherChanged = weather.Source == base.Source ? baseChanged :
-            weather.Source && weather.Source->Source.Poll(dt);
+            weather.Source && weather.Source != polledWeather && weather.Source->Source.Poll(dt);
         if (baseChanged)
         {
             base.Original = base.Source->Source.GetProfile();

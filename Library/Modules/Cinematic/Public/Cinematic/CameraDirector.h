@@ -91,7 +91,7 @@ namespace NorvesLib::Modules::Cinematic
             bool bFromGameCamera = false;
         };
 
-        void SyncShotOverride(const BlendSpec& spec);
+        void SyncShotOverride(const BlendSpec& spec, bool bExplicitSwitch);
         void WriteCamera(Core::Rendering::CameraProxy camera, Core::Rendering::RenderWorld& renderWorld) const;
         void ConsumeInputCutSerial(uint32_t input);
         void BeginTransition(const BlendSpec& spec, bool bFromPassThrough = false);
