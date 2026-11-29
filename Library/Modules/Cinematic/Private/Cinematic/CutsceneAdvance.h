@@ -25,6 +25,7 @@ namespace NorvesLib::Modules::Cinematic
                                                 ICutsceneBranchResolver* resolver, TimelineTick& outTargetTick);
 
     /// スキップの経路を position から終端までたどり、送る項目を経路の順に outItems へ集める。
+    /// 寿命の項目は着くたびに、onSkip=run のイベント・音は項目ごとに一回だけ集める。
     /// host からは分岐の値だけを読む。resolver があれば制御命令に着くたびに飛び先を解決する。
     /// resolver がない場合は飛んだ命令に再び着くと打ち切り、ある場合は再ジャンプの上限を超えると打ち切る。
     /// 打ち切った場合は outItems を空にして false を返す。

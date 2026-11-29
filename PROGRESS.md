@@ -13760,3 +13760,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い（Game の host と GameMode への組み込みは G14-GR66-GAMEMODE）。
 - Next: G14-GR66-GAMEMODE が Game の host を書く。
 - Notes: 採った判断: resolver はスキップの経路を決める間にも、通常の再生と同じく制御命令に着くたびに呼ばれる（選択を順に返す resolver は、スキップでもその順で値を返す）。resolver がある輪は、同じ op の再ジャンプが 4096 回を超えたところで中断する。
+- U10 スキップの経路で寿命の項目（Lifecycle）を着くたびに集め、通し再生と同じ順の Spawn・Despawn にする（差し戻し 反復 2）: 着地(直し 0 回)
