@@ -13205,3 +13205,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U15 組の費用を実際の照会数で見積もり、1 組が予算を超えないことを保証し、嗅覚の探索半径を分ける: 着地(直し 0 回)
 - U16 視覚の可視点ごとに固体の遮蔽を判定し、最大を強さにする: 着地(直し 0 回)
 - U18 U17 の差分を当て直し、ヒントの更新の開始の死んだ分岐を消す: 着地(直し 0 回)
+## G13-GR24-PERCEPTION-SERVICE 差し戻しの直し（2026-11-29、run 20261129-145218・反復 1）
+- Done: 知覚者の更新を 1 回の番で最大 `PairsPerTurn`（既定 8、仮）組まで残りの予算の内で配り、未完の知覚者を評価位置を保って列の末尾へ戻す。組の費用を実際の照会数で見積もる（聴覚 = 静的形状 1 本 + 地形の往復 2n 本・草 n 標本、n は音響評価器の区間数で最大 24。視覚 = 距離内の可視点ごとに地形と固体の 2 本・草は各点の見積もりの和。嗅覚 0）。読み込みで 1 組が 1 歩の予算を超える調整値を拒否し、コードから直接渡された調整値はサービスが予算を引き上げて警告する。視覚は可視度が正の可視点すべてへ固体のレイを撃ち、可視度 × 透過率 × 感度の最大を強さ、その点を最後に見た位置にする。嗅覚は `stimulus.minSmellStrength`（既定 0.05、仮）と嗅覚モデルの上界から探索半径を求め（強さと感度が 1 で約 212 m、上限 2000 m）、近傍を視覚・聴覚・嗅覚の最大の半径で引く。プレイヤー向けのヒントは配り役の番号 0 の参加者として知覚者と同じ予算と周期（`MaxUpdateHz`）で評価し、更新の完了で公開する（途中で貸し先が変わった更新は打ち切る）。ヒントの追跡は（種類, `PerceptionTargetId`）で突き合わせ、公開の `SourceId` は Entity の無い源で最上位ビットを立てて Entity の `ObjectId` と分ける。「見えるのに隠れられない」の一覧は自分と子孫の `ColliderComponent` の有効なハンドルが描画の境界球の重なりの照会に現れるかで判定し、開発ビルドではどのシーンでも F9 で現在のワールドを調べて `VISIBLE_WITHOUT_COLLISION count=<件数>` をログに出す。`Docs/Architecture/AIModule.md` の知覚の処理の節を今の仕組みに直した。
+- 証拠: `.harness/relay/G13-GR24-PERCEPTION-SERVICE-U18-verify.txt`（`cmake --build build --config Debug --target Game -- /m:1` は 1 回目がコンパイラのヒープ不足 `C1060` で落ち、`_CL_=/MP1` で同じコマンドを回し直して終了コード 0、`error C`・`error LNK` 0 件、`Game.exe` を生成。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致）。
+- 試験: 試験は作らず回していない（人の決まり）。done-when (6) の 3 本と `Scripts/Test-AIPerception.ps1` は作っていない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: どのシーンでも開発ビルドで F9 を押し、ログの `VISIBLE_WITHOUT_COLLISION count=` と一覧（形を持たない大きな描画物）を見る。`Game.exe --ai-perception-smoke` の `AI_SMOKE mode=perception result=pass|fail` の行は前の反復と同じ見どころ。腰の高さの箱の陰に立つ対象は、上の可視点が見えていれば気づかれる。
+- Next: ランナーの評価者の反証（新しい Public API の危険地帯）。`--ai-perception-smoke` の起動の確かめは G13-GR22-AI-SMOKE-CHECK。
+- Notes: 上の反復 4 の Notes の「ヒントは知覚者の予算の外で評価する」は、この反復で予算の内へ移したので古い。ヒントの公開は更新の完了ごと（最大 10 Hz）になり、貸し先を変えた直後の 1 更新は公開しない。コライダー由来の源（ObjectId 0）は乱数の種の値が変わる（知覚者とヒントで同じ種になることは保つ）。予算・周期・`PairsPerTurn`・`minSmellStrength` はすべて仮で未計測。
