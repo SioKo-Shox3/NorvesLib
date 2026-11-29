@@ -2,27 +2,35 @@
 #pragma once
 
 #include "Container/PointerTypes.h"
+#include "Debug/DebugConfig.h"
 #include "Rendering/IViewPass.h"
 #include "Rendering/RenderGraph/IRenderGraphPass.h"
 #include "RHI/IDescriptorSet.h"
+#if NORVES_BUILD_DEVELOPMENT
 #include "Thread/Atomic.h"
 #include <cstdint>
+#endif
 
 namespace NorvesLib::Core::Rendering
 {
     class RenderExtensionRegistry;
 
-    /** 帯の全画面描画の記録。描画スレッドが書き、ゲームスレッドが読む。値は単調に増える。 */
+#if NORVES_BUILD_DEVELOPMENT
+    /** 開発構成だけで使う帯の全画面描画の記録。描画スレッドが加算し、ゲームスレッドが読む。 */
     struct ScentTrailDrawFeedback
     {
-        Thread::Atomic<uint64_t> RecordedDraws{0};            ///< 全画面描画コマンドを積んだ回数。
-        Thread::Atomic<uint64_t> LastRecordedFrameNumber{0};  ///< 最後に積んだときのフレーム番号。
+        Thread::Atomic<uint64_t> RecordedDraws{0}; ///< 全画面描画コマンドを積んだ回数。
     };
+#endif
 
     class ScentTrailPass final : public IViewPass, public IRenderGraphPass
     {
     public:
+#if NORVES_BUILD_DEVELOPMENT
         explicit ScentTrailPass(Container::TSharedPtr<ScentTrailDrawFeedback> feedback = nullptr);
+#else
+        ScentTrailPass();
+#endif
         ~ScentTrailPass() override;
 
         /** パス名 ScentTrailPass を返す。 */
@@ -37,7 +45,9 @@ namespace NorvesLib::Core::Rendering
     private:
         bool CreateResources(const ViewRenderContext& context);
 
+#if NORVES_BUILD_DEVELOPMENT
         Container::TSharedPtr<ScentTrailDrawFeedback> m_Feedback;
+#endif
         bool m_bResourceCreationFailed = false;
         RHI::SamplerPtr m_PointSampler;
         RHI::DescriptorSetLayoutPtr m_DescriptorSetLayout;
@@ -48,13 +58,17 @@ namespace NorvesLib::Core::Rendering
         RGTextureHandle m_OutputColor;
     };
 
-    /** context が null でなければ const TSharedPtr<ScentTrailDrawFeedback>* として読み、パスに写しを持たせる。 */
+    /** 帯の描画パスを生成する。開発構成では context が指す描画回数記録用の共有ポインタを、渡された場合にパスへコピーする。 */
     Container::TUniquePtr<IViewPass> CreateScentTrailPass(void* context);
 
     /** kScentTrailExtensionName を PostTonemap の VignettePass の後、FXAAPass の前に登録する。
-     *  feedback が指す共有ポインタは登録解除の反映まで有効に保ち、登録の後は書き換えない。
+     *  描画回数の記録は開発構成だけで行う。feedback を渡した場合は、その共有ポインタを登録解除の反映まで有効に保ち、登録の後は書き換えない。
      *  パスは作られた時に共有ポインタを写して持つ。
      */
+#if NORVES_BUILD_DEVELOPMENT
     bool RegisterScentTrailExtension(RenderExtensionRegistry& registry,
                                      const Container::TSharedPtr<ScentTrailDrawFeedback>* feedback = nullptr);
+#else
+    bool RegisterScentTrailExtension(RenderExtensionRegistry& registry);
+#endif
 } // 名前空間 NorvesLib::Core::Rendering

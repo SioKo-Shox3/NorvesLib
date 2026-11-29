@@ -279,7 +279,9 @@ namespace Game::GameModes
                     return {true, "sniff_start"};
                 }
                 data.SniffStartTime = data.Elapsed;
+#if NORVES_BUILD_DEVELOPMENT
                 data.DrawsAtSniffStart = ai->GetScentTrailRecordedDraws();
+#endif
                 NORVES_LOG_INFO("AIScentSmoke", "AI_SMOKE mode=scent stage=sniff_start time=%.3f", data.SniffStartTime);
             }
 
@@ -348,10 +350,12 @@ namespace Game::GameModes
             }
             if (!data.CapturePath.empty() && data.CaptureRequestId == 0)
                 return {true, "capture"};
+#if NORVES_BUILD_DEVELOPMENT
             const uint64_t recordedDraws = ai->GetScentTrailRecordedDraws();
             if (recordedDraws <= data.DrawsAtSniffStart)
                 return {true, "not_drawn"};
             data.DrawsDuringSniff = recordedDraws - data.DrawsAtSniffStart;
+#endif
             return {true};
         }
     }
@@ -421,8 +425,13 @@ namespace Game::GameModes
             return;
         }
         data.Finished = true;
+#if NORVES_BUILD_DEVELOPMENT
         NORVES_LOG_INFO("AIScentSmoke", "AI_SMOKE mode=scent result=pass time=%.3f segments_max=%u window_shift=%.3f cleared=1 draws=%llu",
                         data.Elapsed, data.MaxSegments, data.MaxWindowShift, static_cast<unsigned long long>(data.DrawsDuringSniff));
+#else
+        NORVES_LOG_INFO("AIScentSmoke", "AI_SMOKE mode=scent result=pass time=%.3f segments_max=%u window_shift=%.3f cleared=1",
+                        data.Elapsed, data.MaxSegments, data.MaxWindowShift);
+#endif
         ctx.EngineRef.RequestExit(0);
     }
 

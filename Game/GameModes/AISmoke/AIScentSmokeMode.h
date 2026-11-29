@@ -2,6 +2,7 @@
 
 #include "AI/Scent/ScentTrail.h"
 #include "Container/String.h"
+#include "Debug/DebugConfig.h"
 #include "GameMode/TGameMode.h"
 #include "Math/Vector2.h"
 #include "Rendering/SceneProxy.h"
@@ -33,8 +34,10 @@ namespace Game::GameModes
         SmokeResult Result{};
         double Elapsed = 0;
         double SniffStartTime = -1;
+#if NORVES_BUILD_DEVELOPMENT
         uint64_t DrawsAtSniffStart = 0;
         uint64_t DrawsDuringSniff = 0;
+#endif
         uint32_t MaxSegments = 0;
         NorvesLib::Math::Vector2 FirstWindowHead{};
         float MaxWindowShift = 0;
