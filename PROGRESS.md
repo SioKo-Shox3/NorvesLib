@@ -13794,3 +13794,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/runs/20261129-195223/build-G16-GR74-STREAM-VOICE-iter3.txt`（`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、error C・error LNK・error MSB 0 件、`Game.vcxproj -> build\Game\Debug\Game.exe`）。
 - 人が見るときの見どころ: 反復 1 の記録のとおり（バンクからの再生への配線は G16-GR74-SOUND-STREAM-WIRE、実機で聴くのは G16-GR74-STREAM-CHECK）。
 - Next: G16-GR74-SOUND-STREAM-WIRE。
+- U7 差し戻しの直し — ストリームの voice が圧縮データを持ち、Null は最終チャンクの消費で Drained を出す: 着地(直し 0 回)

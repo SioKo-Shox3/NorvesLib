@@ -26,7 +26,7 @@ IAudioBackend → XAudio2Backend または NullAudioBackend
 | `SoundBank` | JSON のバンクを解析し、音の定義とクリップの参照を検証する。 |
 | `AudioClipLoader` | 解決された cook 済みの nvaud を読み、cook 資産を使わない解決が成功した場合はばらの PCM16 WAV を読む。 |
 | `AudioStreamResource` | NVAUD v1 の Vorbis ペイロードを圧縮のまま保持し、voice ごとに独立したデコーダを作る。 |
-| `NullAudioBackend` | 音を出さずに voice を扱う。ワンショットの開始時とループの停止時に終端通知を発行する。ストリームではチャンクを消費せず、提出された本数だけを数え、同じタイミングで `Drained` を通知する。 |
+| `NullAudioBackend` | 音を出さずに voice を扱う。PCM はワンショットの開始時とループの停止時に終端を通知する。ストリームは開始後、一時停止していない間だけ、`GetVoiceQueuedBufferCount` の問い合わせごとに提出済みのチャンクを 1 本消費する。自然終了の `Drained` は終端の印が付いたチャンクを消費したときだけ通知する。 |
 | `AudioComponent` | Entity に属する音の再生と持ち主の寿命を結び付ける。 |
 | `AudioGameModeOwner` | GameMode を包み、退場後にそのモードのキーに属する音を停止する。 |
 | `NorvesAudioBackend_XAudio2` | XAudio2 を使って voice を実出力するプラットフォーム側のアダプタ。 |
@@ -289,7 +289,7 @@ XAudio2 は遮断周波数 `f` を `2·sin(π·f/fs)` でフィルタ係数に�
 
 復号と補充を GameThread に置くのは、専用スレッドからのアクセスが XAudio2 バックエンドの `m_Voices` の再配置や `DestroyVoice` と競合するのを避けるためである。キューの深さは仮に 12 本とし、48 kHz・等速なら満杯で 1.024 秒分を保持する。
 
-**終わり。** ワンショットは最後の実データを含むチャンクに終端の印を付ける。復号やループのシークに失敗したら、そのチャンクで復号済みのフレームを終端とし、まだ 1 フレームもなければ無音 1 フレームを提出する。XAudio2 のストリームでは `OnBufferEnd` から通知を送らず、自然終了は `XAUDIO2_END_OF_STREAM` を付けた最終チャンクの `OnStreamEnd` だけで `Drained` とする。メールボックスは同じ voice の未処理通知を 1 件に合流するため、チャンクの消費まで送ると先の消費通知が最後の `Drained` を飲み込む。消費はキューの残数から読み、停止中（`Stopping`）も残数が 0 になれば `Drained` に進む。
+**終わり。** ワンショットは最後の実データを含むチャンクに終端の印を付ける。復号やループのシークに失敗したら、そのチャンクで復号済みのフレームを終端とし、まだ 1 フレームもなければ無音 1 フレームを提出する。XAudio2 のストリームでは `OnBufferEnd` から通知を送らず、自然終了は `XAUDIO2_END_OF_STREAM` を付けた最終チャンクの `OnStreamEnd` だけで `Drained` とする。メールボックスは同じ voice の未処理通知を 1 件に合流するため、チャンクの消費まで送ると先の消費通知が最後の `Drained` を飲み込む。消費はキューの残数から読み、停止中（`Stopping`）も残数が 0 になれば `Drained` に進む。開始前（`Submitted`）の補充に失敗した voice は通知もキューの消費も起きないため、すぐに `Drained` にする。
 
 **アンダーラン。** 復号するデータが残り、一時停止していない `Playing` の voice のキューが空なら、`AudioDiagnostics.StreamUnderrunCount` を 1 増やす。空の間は無音で時間が進み、同じ途切れを重ねて数えない。補充が成功すると、飛ばさずに次のフレームから鳴り、次のアンダーランを数えられる。GameThread がキューの保持時間を超えて止まると、その間は音が途切れる。
 
@@ -297,7 +297,7 @@ XAudio2 は遮断周波数 `f` を `2·sin(π·f/fs)` でフィルタ係数に�
 
 **休眠からの復帰。** 再開位置を `desc.StartFrame` に渡してストリームの voice を作り直すと、新しいデコーダはそのフレームから復号する。`SoundSystem` のバンク再生と復帰をこの経路につなぐ作業は `G16-GR74-SOUND-STREAM-WIRE`、実機での確認は `G16-GR74-STREAM-CHECK` が扱う。
 
-**寿命。** `ActiveVoiceRecord` は `DestroyVoice`・`AbortVoice`・`Shutdown` で voice を回収するまで、資源の参照とフィーダーを保持する。デコーダは圧縮バイト列を借りるため、この間は資源のロード状態を保ち、解放時にはフィーダーを先に、資源の参照を後に手放す。常駐量の式と聴感の確認項目は [GR74 ストリームの voice の受入れ記録](../AudioValidation/GR74Acceptance.md)を参照。
+**寿命。** `ActiveVoiceRecord` は `DestroyVoice`・`AbortVoice`・`Shutdown` で voice を回収するまで、資源の参照、圧縮ペイロードを含む `AssetBlob` の写し、フィーダーを保持する。写しは圧縮バイト列を複製せずに所有権を共有するため、再生中に資源が `Unload` されてもデコーダはバイト列を読める。解放時にはフィーダーを先に、写しと資源の参照を後に手放す。常駐量の式と聴感の確認項目は [GR74 ストリームの voice の受入れ記録](../AudioValidation/GR74Acceptance.md)を参照。
 
 ## GR75 の足音
 

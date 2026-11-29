@@ -76,6 +76,7 @@ namespace NorvesLib::Modules::Audio::Private
             Core::Container::TSharedPtr<AudioClipResource> Clip;
             Core::Asset::AssetBlob PcmPayload;
             Core::Container::TSharedPtr<AudioStreamResource> Stream;
+            Core::Asset::AssetBlob StreamPayload;
             AudioStreamFeeder StreamFeeder;
             Core::Container::TUniquePtr<AudioBackendEventMailbox> Mailbox;
             float MaxFrequencyRatio = 2.0f;
@@ -188,6 +189,7 @@ namespace NorvesLib::Modules::Audio::Private
                 const VoiceHandle handle = AcquireSlot(desc);
                 ActiveVoiceRecord& record = m_Voices[handle.Index];
                 record.Stream = stream;
+                record.StreamPayload = stream->GetSourceBlob();
                 record.bStreaming = true;
                 const AudioStreamFeederDesc feederDesc{
                     .TotalFrames = totalFrames,
@@ -794,7 +796,6 @@ namespace NorvesLib::Modules::Audio::Private
                     .OutputBus = desc.OutputBus,
                     .ReverbSendGain = desc.ReverbSendGain,
                     .bStreaming = record.bStreaming,
-                    .bStreamLoop = record.bStreaming && desc.bLoop,
                 };
                 if (m_Backend->CreateVoice(handle, backendDesc, *record.Mailbox) != AudioResult::Success)
                 {
@@ -882,7 +883,10 @@ namespace NorvesLib::Modules::Audio::Private
                     {
                         if (record.State == AudioVoiceState::Submitted)
                         {
-                            record.State = AudioVoiceState::Stopping;
+                            // 開始前は通知もキューの消費も起きず、Stopping では残数が 0 にならない。
+                            // DestroyVoice で回収できるよう、ここで終端にする。
+                            record.State = AudioVoiceState::Drained;
+                            record.bPaused = false;
                         }
                         else if (StopVoice(handle) != AudioResult::Success)
                         {
@@ -900,8 +904,9 @@ namespace NorvesLib::Modules::Audio::Private
                 record.State = AudioVoiceState::Destroyed;
                 record.Clip.reset();
                 record.PcmPayload = Core::Asset::AssetBlob::Invalid();
-                // デコーダはストリームの圧縮バイト列を借用しているので、先にデコーダを解放する。
+                // デコーダは StreamPayload のバイト列を借りるため、先にデコーダを、後に写しと資源を手放す。
                 record.StreamFeeder.Reset();
+                record.StreamPayload = Core::Asset::AssetBlob::Invalid();
                 record.Stream.reset();
                 record.bStreaming = false;
                 record.bStreamUnderrun = false;

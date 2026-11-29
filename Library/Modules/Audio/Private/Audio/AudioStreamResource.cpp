@@ -121,6 +121,11 @@ namespace NorvesLib::Modules::Audio
         return m_Audio.Category;
     }
 
+    const Core::Asset::AssetBlob& AudioStreamResource::GetSourceBlob() const noexcept
+    {
+        return m_Audio.SourceBlob;
+    }
+
     Core::Container::Span<const uint8_t> AudioStreamResource::GetEncodedBytes() const noexcept
     {
         return m_Audio.GetEncodedBytes();

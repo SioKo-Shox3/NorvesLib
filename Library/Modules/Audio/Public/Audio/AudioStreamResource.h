@@ -35,10 +35,12 @@ namespace NorvesLib::Modules::Audio
         /// ループ範囲に含まれない最初のフレーム番号を返す。
         [[nodiscard]] uint64_t GetLoopEndFrame() const noexcept;
         [[nodiscard]] Core::Asset::CookedAudioCategory GetCookedCategory() const noexcept;
+        /// 圧縮ペイロードを含む元の AssetBlob を返す。写しはバイト列の所有権を共有する。
+        [[nodiscard]] const Core::Asset::AssetBlob& GetSourceBlob() const noexcept;
         [[nodiscard]] Core::Container::Span<const uint8_t> GetEncodedBytes() const noexcept;
 
         /// ボイスごとに独立したデコーダを作る。資源が無効な場合や生成に失敗した場合は空を返す。
-        /// デコーダは圧縮バイト列を借用するため、呼び出し側はデコーダを破棄するまで資源の参照とロード状態を保つこと。
+        /// デコーダが借りるバイト列を Unload 後も保持するため、デコーダを破棄するまで GetSourceBlob() の写しを保つこと。
         [[nodiscard]] Core::Container::TUniquePtr<IAudioDecoder> CreateDecoder() const;
 
     private:

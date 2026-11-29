@@ -46,7 +46,9 @@ namespace NorvesLib::Modules::Audio::Private
             bool bSubmitted = false;
             bool bLoop = false;
             bool bStreaming = false;
-            bool bStreamLoop = false;
+            bool bStarted = false;
+            bool bPaused = false;
+            bool bEndOfStreamQueued = false;
             uint32_t QueuedChunks = 0;
         };
 
