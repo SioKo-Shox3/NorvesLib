@@ -13223,3 +13223,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: まだどの画面にもつないでいないので、ゲームの見た目と動きは変わらない（地図の画面は G15-GR70-MAP-SCREEN）。
 - Next: G15-GR70-MAP-SCREEN。
 - Notes: C1060 は同じ機械で並列ワーカーのビルドが重なったときのメモリ不足と見る（空き物理メモリ 3.4 GB・16 GB の機械）。コードの直しは要らない。
+- U13 GR93 の検証に、同じ型の空でない個別 ID の重なり DuplicateMarkerId を足す(人の判断 A): 着地(直し 0 回)
