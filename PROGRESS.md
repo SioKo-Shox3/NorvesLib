@@ -13562,3 +13562,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U11 解析済みの JSON テキストから JSON パスごとの行番号の表を作る: 着地(直し 0 回)
 - U12 control.labels を書き出し、読み戻せない tick があれば保存を失敗にする: 着地(直し 0 回)
 - U13 到達できるラベルの解析・control.labels・profile・tick の範囲・四元数の長さを検査する: 着地(直し 0 回)
+- U15 レビュー済みの U14 の差分を当て、全体のビルドを通す: 着地(直し 0 回)

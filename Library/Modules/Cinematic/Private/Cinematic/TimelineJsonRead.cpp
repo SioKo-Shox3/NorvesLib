@@ -1,8 +1,10 @@
-﻿// タイムライン JSON の構造を検査し、入力上の位置とともに診断を返す。
+﻿// タイムライン JSON を読み、クリップの終了時刻を補い、読み込みと lint の診断に入力の添字と行番号を付ける。
 #include "Cinematic/TimelineJson.h"
+#include "Cinematic/TimelineJsonLineMap.h"
 #include "Cinematic/TimelineJsonNames.h"
 #include "Text/JsonDocument.h"
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <type_traits>
@@ -72,6 +74,25 @@ namespace NorvesLib::Modules::Cinematic
             return parent.empty() ? name : parent + TEXT(".") + name;
         }
 
+        void RestoreInputTrackIndex(String& path, const VariableArray<size_t>& inputIndices)
+        {
+            constexpr char prefix[] = "tracks[";
+            if (path.find(prefix) != 0)
+                return;
+            const char* first = path.data() + sizeof(prefix) - 1;
+            const char* end = path.data() + path.size();
+            size_t index;
+            const auto [next, error] = std::from_chars(first, end, index);
+            if (error != std::errc{} || next == end || *next != ']' ||
+                (next + 1 != end && next[1] != '.' && next[1] != '['))
+                return;
+            if (index >= inputIndices.size() || inputIndices[index] == index)
+                return;
+            char number[32];
+            std::snprintf(number, sizeof(number), "%zu", inputIndices[index]);
+            path.replace(sizeof(prefix) - 1, next - first, number);
+        }
+
         template <typename T>
         struct Field
         {
@@ -89,22 +110,26 @@ namespace NorvesLib::Modules::Cinematic
 
         struct TickRate {};
 
+        // 入力可能な tick の範囲外を使い、ルートを読み終えてから省略された end を埋める。
+        constexpr TimelineTick OmittedClipEnd = TimelineMaxAbsTick + 1;
+
         struct Reader
         {
             JsonValue Value;
             String Path;
             TimelineDiagnostics& Diagnostics;
+            VariableArray<size_t>& InputTrackIndices;
 
             Reader Member(size_t index) const
             {
-                return {Value.GetMemberValue(index), MemberPath(Path, Value.GetMemberName(index)), Diagnostics};
+                return {Value.GetMemberValue(index), MemberPath(Path, Value.GetMemberName(index)), Diagnostics, InputTrackIndices};
             }
 
             Reader Element(size_t index) const
             {
                 char suffix[32];
                 std::snprintf(suffix, sizeof(suffix), "[%zu]", index);
-                return {Value.GetArrayElement(index), Path + suffix, Diagnostics};
+                return {Value.GetArrayElement(index), Path + suffix, Diagnostics, InputTrackIndices};
             }
 
             void Error(const String& message) const { Diagnostics.AddError(Path, message); }
@@ -240,7 +265,7 @@ namespace NorvesLib::Modules::Cinematic
 
             bool Read(TimelineTick& out) const
             {
-                constexpr double limit = 0x1p53;
+                constexpr double limit = static_cast<double>(TimelineMaxAbsTick);
                 const double number = Value.AsNumber();
                 if (!Value.IsIntegerLiteral() || !std::isfinite(number) || std::abs(number) > limit)
                 {
@@ -387,7 +412,9 @@ namespace NorvesLib::Modules::Cinematic
 
             void Read(TimelineAnimationClip& clip) const
             {
-                Object(Required("start", clip.Start), Required("end", clip.End), Required("clip", clip.Clip),
+                if (!Value.HasMember("end"))
+                    clip.End = OmittedClipEnd;
+                Object(Required("start", clip.Start), Optional("end", clip.End), Required("clip", clip.Clip),
                        Optional("clipStart", clip.ClipStartSeconds), Optional("clipEnd", clip.ClipEndSeconds),
                        Optional("rate", clip.Rate), Optional("blendIn", clip.BlendIn), Optional("blendOut", clip.BlendOut),
                        Optional("loop", clip.bLoop));
@@ -478,7 +505,7 @@ namespace NorvesLib::Modules::Cinematic
                 Object(Required("t", key.Tick), Required("action", key.Action), Required("actor", key.Actor));
             }
 
-            void ReadTrack(VariableArray<TimelineTrack>& tracks) const
+            void ReadTrack(VariableArray<TimelineTrack>& tracks, size_t inputIndex) const
             {
                 String kindName;
                 if (!ReadSelector("kind", kindName))
@@ -496,6 +523,7 @@ namespace NorvesLib::Modules::Cinematic
                 }
 
                 auto& track = tracks.emplace_back();
+                InputTrackIndices.push_back(inputIndex);
                 track.Kind = kind;
                 auto fields = [&](auto... specific)
                 {
@@ -533,7 +561,7 @@ namespace NorvesLib::Modules::Cinematic
                     fields(Required("events", track.Event.Events));
                     break;
                 case TimelineTrackKind::Control:
-                    fields(Required("ops", track.Control.Ops));
+                    fields(Optional("labels", track.Control.Labels), Required("ops", track.Control.Ops));
                     break;
                 case TimelineTrackKind::Lifecycle:
                     fields(Required("keys", track.Lifecycle.Keys));
@@ -548,8 +576,9 @@ namespace NorvesLib::Modules::Cinematic
                 if (!IsArray())
                     return;
                 tracks.clear();
+                InputTrackIndices.clear();
                 for (size_t i = 0; i < Value.GetArraySize(); ++i)
-                    Element(i).ReadTrack(tracks);
+                    Element(i).ReadTrack(tracks, i);
             }
 
             void Read(Timeline& timeline) const
@@ -567,6 +596,16 @@ namespace NorvesLib::Modules::Cinematic
                             Required("frameRate", timeline.FrameRate), Required("duration", timeline.Duration),
                             Required("seed", timeline.Seed), Required("requires", timeline.Requires),
                             Required("actors", timeline.Actors), Required("tracks", timeline.Tracks), Required("labels", timeline.Labels));
+                for (auto& track : timeline.Tracks)
+                {
+                    if (track.Kind != TimelineTrackKind::Animation)
+                        continue;
+                    for (auto& clip : track.Animation.Clips)
+                    {
+                        if (clip.End == OmittedClipEnd)
+                            clip.End = DeriveTimelineAnimationClipEnd(clip, timeline.Duration);
+                    }
+                }
             }
         };
 
@@ -592,9 +631,20 @@ namespace NorvesLib::Modules::Cinematic
                 diagnostics.AddError({}, TEXT("JSON を解析できませんでした: ") + error);
                 return false;
             }
-            Reader{document.GetRoot(), {}, diagnostics}.Read(timeline);
+            const auto root = document.GetRoot();
+            TimelineJsonLineMap lines;
+            lines.Build(root, input);
+            VariableArray<size_t> inputTrackIndices;
+            Reader{root, {}, diagnostics, inputTrackIndices}.Read(timeline);
             if (!diagnostics.HasErrors())
+            {
+                const size_t firstLint = diagnostics.Entries.size();
                 (void)LintTimeline(timeline, diagnostics);
+                for (size_t i = firstLint; i < diagnostics.Entries.size(); ++i)
+                    RestoreInputTrackIndex(diagnostics.Entries[i].Path, inputTrackIndices);
+            }
+            for (auto& entry : diagnostics.Entries)
+                entry.Line = lines.FindLine(entry.Path);
             if (diagnostics.HasErrors())
             {
                 timeline = Timeline{};
