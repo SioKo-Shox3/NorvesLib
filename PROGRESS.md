@@ -13552,43 +13552,53 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: DogMovementSmoke（ランチャーには載らない）で、犬を追うカメラの前ボケ・後ボケ。ほかのシーンは FocusDistance=0 で見た目は変わらない。
 - Next: ランナーの評価者の反証（危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
 
-- U1 リバーブの公開型と補間の純関数、AudioVoiceDesc のリバーブの送りの欄: 着地(直し 0 回)
-- U2 SPI とサービスにリバーブのパラメータと声ごとの送りを通す: 着地(直し 0 回)
-- U5 3D の声の記録の列挙と、3D の声のリバーブの送り: 着地(直し 0 回)
-- U3 XAudio2 のリバーブの submix と 2 本目の send: 着地(直し 0 回)
-- U4 ミキサーのリバーブの状態と Mixer.json の reverb_presets: 着地(直し 0 回)
-- U6 文書を実装にそろえ、タスクの確かめのビルドを回す: 着地(直し 0 回)
-## G16-GR73-REVERB-OCCLUSION（2026-11-22）
-- Done: リバーブの公開型 `AudioReverb.h`（I3DL2 相当の 13 欄の `AudioReverbPreset`、屋外・森・屋内の id と既定値（I3DL2 の PLAIN・FOREST・ROOM、値は仮）、`AudioReverbEnvironment{Enclosure, CanopyDensity}`、検査・丸め・補間・変化量の純関数）。`AudioVoiceDesc`・`AudioBackendVoiceDesc` に `ReverbSendGain`（有限の [0, 1]）。
-- Done: SPI の `IAudioBackend::SetReverbParameters`（既定の実装つきで追加だけ。Null は既定を使う）と `IAudioService::SetReverbParameters`。`CreateVoice` は送りの量を検査してバックエンドへ写す。
-- Done: XAudio2 は Master のバスの作成の後に、エンジンと同じ DLL から動的に取った `CreateAudioReverb` を効果に持つ専用の 2 ch の submix を作って Master へ送り、`ReverbConvertI3DL2ToNative` で変換して当てる。送りのある声は 2 本目の send でリバーブへ送る（ウェットはドライと同じ距離の利得とパンに従う）。
-- Done: ミキサーが環境の入力（`IAudioMixer::SetReverbEnvironment`、GR75 の入口）を時定数 0.25 秒で寄せてから補間し、変化量が 0.5 % を超えたときだけ 0.1 秒に 1 回以下でサービスへ送る。再初期化の後は次の更新で再送する。`Mixer.json` の `reverb_presets` を読み、欠落なら既定、不正なら既存の診断を出して全体を既定へ戻す。
-- Done: 遮蔽の入力の口 `ISoundSystem::GetSpatialVoices`（`IAudioModule::GetSoundSystem()` から読める）。`AudioSpatialVoiceRecord` に声・インスタンス・エミッタとリスナーの位置・遮蔽の方針・背後の高域の係数・分類・優先度を持ち、物理ボイスを持ち停止を発行していない 3D の声だけを詰める（休眠中は含まない）。3D の声の送りの量は 1、2D は 0。
-- Done: `Docs/Architecture/AudioFlow.md` にリバーブの流れ・`reverb_presets` の書式・3D の声の記録の口、`Docs/AudioValidation/GR73Acceptance.md` にリバーブと遮蔽の入力の受入れを足した。
-- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT_CODE=0・`error C` 0 件・`error LNK` 0 件（`Game.exe` を生成。`.harness/runs/20261122-115229/verify-G16-GR73-REVERB-OCCLUSION-U6-build.txt`）。
-- done-when (3) の試験 `AudioReverbTest`・`FakeAudioBackend` の記録、verify の ctest の行と `Scripts/Test-M9World.ps1 -ContractOnly` は、試験を作らない・回さない決まり（絶対規則 11）で外した。`Test/Modules/Audio` は無く、消した試験は無い。
-- 人が聴くときの見どころ: `GR73Acceptance.md` の「リバーブと遮蔽の入力の受入れ」の 3 点（環境の入力を手で 0 → 1 に振ったとき屋外 → 森 → 屋内へ残響が途切れずに移る、屋内で 3D の足音の近い壁の初期反射、2D の UI 音に残響が付かない）。実機は G16-GR73-SPATIAL-CHECK。
-- Next: 3D の声の記録を G13 の遮蔽の適用口へ渡すのは G16-GR73-ACOUSTICS-AI-WIRE。環境の入力の供給は GR75 の環境とゾーン。プリセットの値の聴感での確定は G16-GR73-SPATIAL-CHECK。
-- Notes: 既知の限界: ウェットは Master のバスにだけ従い、Se・Ambient などの子のバスの音量・ダッキング・ポーズの倍率は掛からない。リバーブの submix が作れなかったときはドライだけで鳴り、`SetReverbParameters` は `BackendFailure` を返してミキサーが 0.1 秒ごとに再試行する。声ごとの送りの量は作成時の記述だけで後から変えない。
-- Done(反復 1、run 20261127-200646): 前回の差し戻し(verify の 3 行目 `Scripts/Test-M9World.ps1 -ContractOnly` が「-File の引数が存在しません」で落ちた)は、台本が c9226a9b(2026-11-14、試験だけが使うスクリプトの削除)で消えていることによる。判断役の判断(`blocked/resolved/G16-GR73-BUS-MIXER.md` の 4 項: 同じ行を持つ音の項目はその行だけ外してよい)と絶対規則 11 に従い、`TASKS.md` のこの項目の verify からその行だけを外して `status: done` に戻した。done-when と実装は変えていない(6207427a 以降のコードの差分は無い)。
-- 証拠: 同じコードで `cmake --build build --config Debug --target Game AudioBackendLifetimeTest -- /m:1` が exit=0・`Game.exe` まで(前回のランナーの再検証 `recheck-G16-GR73-REVERB-OCCLUSION-4-1.txt`)、`cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT_CODE=0・`error C`/`error LNK` 0 件(`verify-G16-GR73-REVERB-OCCLUSION-U6-build.txt`)。ctest の行は試験を回さない決まりで回していない。
-- Notes: G13-GR116-AUDIO-ACOUSTICS の反復 5 の記録はこの項目からも同じ行を外したとあるが、統合ブランチの `TASKS.md` には残っていた。
-- Done(反復 1、run 20261129-095223): 前回の評価が停止の依頼で中断され、状態が doing に戻っていた。U1〜U6 は全部着地済みで、cb809c2d 以降のコードの差分は無い。今の HEAD で確かめのビルドを回し直して `status: done` にした。
-- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT_CODE=0・`error C`/`error LNK` 0 件・`Game.exe` を生成(`.harness/runs/20261129-095223/verify-G16-GR73-REVERB-OCCLUSION-build.txt`)。ctest の行は試験を回さない決まりで回していない。
-- Next: ランナーの評価者の判定(危険地帯: Public API の `IAudioService`・`ISoundSystem`・`IAudioMixer`、SPI の `IAudioBackend`)。
-- U7 リバーブの送信を閾値を超えたときだけにし、設定の再適用で送信の記録を消さない: 着地(直し 0 回)
-- U8 XAudio2 のウェットの送りに出力バスの経路の音量を掛ける: 着地(直し 0 回)
-- U9 音声サービスから 3D の声の記録を列挙できるようにする: 着地(直し 0 回)
-- U10 文書を直しに合わせ、タスクの確かめのビルドを回す: 着地(直し 0 回)
-- Done(反復 2、run 20261129-095223): 評価の差し戻し 3 点を直した。(1) ミキサーのリバーブの送信は、送信済みのあとは前回成功値との差が閾値 0.005 を超えたときだけにした(目標にそろった時点の閾値以下の最終送信を外した)。`ApplyConfig`(`Mixer.json` の再読み込みを含む)は送信の記録を消さず前回成功値と比べる。無条件の送信は結び付けた直後の初回と `ReapplyBackendState()` の後だけ。
-- Done(反復 2): (2) XAudio2 のウェットの行列 = ドライと同じ左右の係数 × `ReverbSendGain` × 声の出力バスから Master の手前までのバスの音量の積(ミキサーが送るバスの音量はダッキングとポーズの倍率を含む)。声の作成時・`SetVoiceOutputGains`・`SetBusVolume`(Master 以外で経路にそのバスを含む声)で張り直す。Se を 0 にすると新しく鳴らした 3D 効果音の残響も出ない。
-- Done(反復 2): (3) `IAudioService::GetSpatialVoices(outVoices)` を足した(記録の型は前方宣言)。記録の持ち主は `SoundSystem` のままで、モジュールが SoundSystem の作成のたびに内部の口 `SetAudioServiceSpatialVoiceSource` で結び付け、Null への切り替えでの破棄と `Shutdown()` の前に外す。結び付いていなければ空を返す。`AudioFlow.md`・`GR73Acceptance.md` を同じ内容にそろえた。
-- 証拠(反復 2): `cmake --build build --config Debug --target Game -- /m:1` が exit_code=0・`error C`/`error LNK`/`error MSB` 0 件。`AudioDomain.cpp`・`AudioMixerDomain.cpp`・`AudioServiceModule.cpp`・`SoundSystem.cpp`・`XAudio2Backend.cpp`・`AudioModule.cpp` を再コンパイルし `Game.exe` を生成。警告は既存の LNK4099・MSB8065 だけ(`.harness/runs/20261129-095223/verify-G16-GR73-REVERB-OCCLUSION-U10-build.txt`)。ctest の行は試験を回さない決まりで回していない。
-- 人が聴くときの見どころ(追加): `GR73Acceptance.md` の「リバーブと遮蔽の入力の受入れ」の 4 点目。Se のスライダーを 0 にし、それまでの残響が消えてから Se バスで 3D の足音を鳴らすと、新しい足音の残響が聞こえないこと。
-- Next: ランナーの評価者の判定(危険地帯: Public API の `IAudioService`・`ISoundSystem`・`IAudioMixer`、SPI の `IAudioBackend`)。3D の声の記録を G13 の遮蔽の適用口へ渡すのは G16-GR73-ACOUSTICS-AI-WIRE(`IAudioService::GetSpatialVoices` からも読める)。
-- Notes(反復 2): 反復 1 の Notes の既知の限界「ウェットは Master のバスにだけ従い、子のバスの音量・ダッキング・ポーズの倍率は掛からない」は解消した。残る既知の限界: 環境の入力が目標に達しても、バックエンドの値には閾値以下の差が残ることがある。リバーブの submix に入った後の残響の尾は、バスを下げた後も鳴り終わるまで残る。
-- U11 3D の声の列挙を、サービスがその世代を Playing で持つ声だけにする: 着地(直し 0 回)
-- Done(反復 1、run 20261129-105854): 評価の残り 1 件を直した。`SoundSystem::GetSpatialVoices` は旗の検査の後、配列に足す直前に `IAudioService::GetVoiceState` を照合し、`Success` かつ `Playing` の声だけを入れる。`AbortVoice` の直後とサービスの `Shutdown` の直後(記録は解放か隔離になる)の声は、次の `SoundSystem::Update` を待たずに列挙から外れる。一時停止中の声(状態は `Playing` のまま)と停止の発行前のフェードアウト中の声は残る。`AudioService::GetSpatialVoices` は終了したサービスでは空で返す。`Docs/Architecture/AudioFlow.md` の列挙の規則に同じ条件を足した。
-- 証拠(反復 1、run 20261129-105854): `cmake --build build --config Debug --target Game -- /m:1` が exit code 0・`error C`/`error LNK`/`error MSB` 0 件。`AudioDomain.cpp`・`SoundSystem.cpp` を再コンパイルし `Game.exe` を生成(警告は libwebsockets の前からある MSB8065 の 1 件)。試験は作らない・回さない決まり(絶対規則 11)で、done-when (3) の試験と verify の ctest の行は無いものとした。
-- Next: ランナーの評価者の判定(危険地帯: Public API の `IAudioService`・`ISoundSystem`・`IAudioMixer`、SPI の `IAudioBackend`)。3D の声の記録を G13 の遮蔽の適用口へ渡すのは G16-GR73-ACOUSTICS-AI-WIRE、実機で鳴らしての確かめは G16-GR73-SPATIAL-CHECK。
-- Notes: 要起票: XAudio2Backend::SetBusVolume がバスの音量の設定に成功してもウェットの張り直しの一部の失敗で BackendFailure を返し、ミキサーが毎フレーム送り直す
+## G16-GR75-FOOTSTEPS 足音の仕組みの実装と差し戻しの直し（2026-11-22、run 20261122-073224・20261122-115228。統合ブランチの取り込みで消えた行を戻した）
+- U1 公開ヘッダと位相の累積: 着地(直し 0 回)
+- U5 足音の流れの文書と受入れの記録: 着地(直し 0 回)
+- U2 足音の JSON の解析と検査: 着地(直し 0 回)
+- U3 足音の仕組みの実装: 着地(直し 0 回)
+- U4 モジュールへの組み込みと最終のビルド: 着地(直し 0 回)
+- Done(G16-GR75-FOOTSTEPS、run 20261122-073224): 足音の仕組みを音のモジュールに足した。公開の型(`Public/Audio/FootstepSystem.h` の `FootfallEvent`・seam の `ISurfaceQuery`・診断・`IFootstepSystem`)と `FootfallPhaseAccumulator`(速度と歩幅で位相を進め、左右を交互にし、閾値未満の速度では進めない)、版 1 の足音の JSON の解析と検査(`FootstepDefinition`。未知の鍵・版・歩様名・濡れと水深の区間・曲線の単調性と値域・キーの形と小文字での重複・無音と層の組・存在しない SoundId・3D のステレオを場所つきで全部集めて拒否)、`FootstepSystemImpl`(`footstep.<歩様>.<地表>` → `<歩様>.default` → `default.<地表>` → `default.default` の連鎖を IdentityPool に登録せずハッシュで引く、層ごとの no-repeat の袋、強さ → 音量とピッチの区分線形の写像、乾きと濡れの等パワー、水深による水しぶき、足の位置へ `PlayAt` の World3D)。`Reload(bytes)` は通れば保留にし、次の `Update` で有効へ移して袋を作り直す。不正なら前の定義を保って `FOOTSTEP_RELOAD_REJECTED` を出す。`IAudioModule::GetFootstepSystem()` で返し、モジュールの Tick で `SoundSystem::Update` の直前に更新する。`SoundSystem` には定義を引く `FindDefinition` を 1 つ足しただけ。
+- 証拠: `.harness/runs/20261122-073224/verify-G16-GR75-FOOTSTEPS-build.txt`(`cmake --build build --config Debug --target Game -- /m:1` と、タスクの verify のビルドの行から試験のターゲットを外した `cmake --build build --config Debug -- /m:1` がどちらも `BUILD_EXIT=0`、エラーの行なし)。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致、新規ソースは UTF-8 + BOM + CRLF。
+- Next: ランナーの評価者の反証(危険地帯: Public API の `IAudioModule`・`FootstepSystem.h`)。実の入力(既定の足音の JSON・地表の照会・接地の印)は G16-GR75-REAL-INPUTS。呼び出し元と既定のデータがまだ無いので、今はゲームの音に変化は無い(人が聴く見どころは `Docs/AudioValidation/GR75Acceptance.md` の末尾。REAL-INPUTS の後に荒野で歩様と地表・濡れを変えて歩かせる)。
+- Notes: 判断: 試験と fixture は作らない決まり(絶対規則 11)なので `AudioFootstepTest` と `Test/Modules/Audio/Fixtures/` は作らず、ctest の行は回していない。`GR75Acceptance.md` は閾値と性質を固定した受入れの記録として書いた。`wetness`・`puddle` をオブジェクトで書いたときは両端を必須にした。明示の無音は `Success` を返して SilencedCount を数える。複数の層を鳴らしたときは 1 層でも鳴れば `Success`、全部失敗なら最後の `PlayAt` の結果を返す。64 バイトを超えるキーは実行時に引けない(見つからない扱い)。
+- U6 足音のキーのハッシュを長さの制限なしに、登録と検索で同じ計算にする: 着地(直し 0 回)
+- U7 no_repeat の袋を実クリップ単位にし、層の打ち切りを利得ゼロの端点だけにする: 着地(直し 0 回)
+- U8 足音の文書を直しの形に合わせ、Debug の全体のビルドで確かめる: 着地(直し 0 回)
+- Done(G16-GR75-FOOTSTEPS の差し戻しの直し、run 20261122-073224 反復 3): 評価の 3 つの反例を直した。(1) キーのハッシュ `ComputeFootstepKeyHash` は固定長の配列に組まず FNV-1a を流して `Core::IdentityHash` と同じ値を返し、`Reload` の登録も同じ関数でハッシュするので、64 バイトの地表名(キー 78 バイト)も登録した項目に当たる。(2) 定義を有効にするときに層ごとに (SoundId, クリップの添字) の候補を作り、同じ資源か形式・フレーム数・PCM の中身が等しいクリップを 1 つにまとめ、`no_repeat` の袋はその候補を引いて `SoundSystem::PlayAtClip`(足した仮想でない口。範囲外の添字は通常の選択)で指定のクリップを鳴らす(A=[X]・B=[X, Y] でも X と Y が交互)。(3) 層の利得を端点で厳密に 0/1 にし、`1e-4` の打ち切りをやめて利得か強さの音量が 0 以下の層だけを飛ばす(音量 0.00012・濡れ 0.5 でも両層が鳴る)。`AudioFlow.md` と `GR75Acceptance.md` をこの形に合わせた。
+- 証拠: `.harness/runs/20261122-073224/verify-G16-GR75-FOOTSTEPS-build-iter3.txt`(3 つの直しが入った先頭で `cmake --build build --config Debug --target Game -- /m:1` と、タスクの verify のビルドの行から試験のターゲットを外した `cmake --build build --config Debug -- /m:1` がどちらも `BUILD_EXIT=0`、`error C`・`error LNK` の行なし)。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。
+- Next: ランナーの評価者の反証(2 周目。差し戻しへの対応の差分)。実の入力は G16-GR75-REAL-INPUTS。人が聴く見どころは前の反復の Next のとおり(REAL-INPUTS の後に荒野で歩様と地表・濡れを変えて歩かせ、同じ足音が続かないこと・濡れの途中で乾いた音と濡れた音が両方聞こえることを聴く)。
+- Notes: 判断: 候補は足音の定義を有効にするときだけ作るので、音のバンクだけを差し替えたときは次の足音の定義の有効化まで前の候補と添字を使う(添字が範囲外なら `PlayAtClip` が定義の中から選ぶ)。定義を有効にした時点で引けなかった音は 1 つの候補として残し、選ばれたら `PlayAt` に任せて失敗を `PlayFailedCount` に数える。前の反復の Notes の「64 バイトを超えるキーは実行時に引けない」は解消した。不正な JSON の診断に含まれるパーサーの英文(`Expected string` など)は Core の `JsonDocument` の文言で、このタスクの paths の外なのでそのまま。
+- U11 U9 のレビュー済みの差分を当て、Debug の Game のビルドで確かめる: 着地(直し 0 回)
+- U10 足音の文書を袋の決まりに合わせ、Debug の Game のビルドで確かめる: 着地(直し 0 回)
+- Done(G16-GR75-FOOTSTEPS の差し戻しの直し、run 20261122-115228 反復 1): 書き換えた done-when の (1a) と評価の 2 つの反例を直した。(1) no_repeat の袋を取り出し(`Peek`)・確定(`Commit`)・拒否(`Refuse`)に分け、再生に成功したときだけ直前の候補と読み位置を進める。クールダウン・重複の抑止・発音数で拒否された接地は袋を進めず、その層を見送る。同じ読み位置の候補が 3 回(`kRefusalLimit`)続けて拒否されたら、読み位置を保ったまま直前以外の候補と入れ替える。(2) `SoundSystem` に定義の集合の版 `GetDefinitionVersion()` を足し(`RegisterDefinition`・`UnregisterDefinition` とそれを通る `LoadBank`・`UnloadBank`、`Shutdown` で増える)、足音は `Update` と各接地の再生の前に版を比べて全層の候補を作り直す。`SetSoundSystem` の結び直しと足音の定義の切り替えでも作り直す。消えた定義・ステレオを含む定義・無効なクリップは候補から外して `FOOTSTEP_SOUND_EXCLUDED` を出し、再生は常に `PlayAtClip` で選んだクリップを指定する。層ごとに直前に再生に成功した実クリップを持ち、作り直しの後も同じクリップから始めない。`AudioFlow.md` の「GR75 の足音」と `GR75Acceptance.md` を同じ決まりに合わせ、受入れを満たすべき性質の記述にそろえた。
+- 証拠: `.harness/runs/20261122-115228/verify-G16-GR75-FOOTSTEPS-U10-build.txt`(全部の直しが入った先頭で `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT=0、`error C`・`error LNK` なし、`Game.exe` までリンク。2 通りの numstat は一致)。試験は作らない・回さない決まり(絶対規則 11)なので ctest は回していない。
+- Next: ランナーの評価者の反証(差し戻しへの対応の差分)。実の入力は G16-GR75-REAL-INPUTS。人が聴く見どころは前の反復の Next のとおり。
+- Notes: 判断: 候補が 2 つで直前でない方が拒否され続けるときは、直前の候補を続けて鳴らさないことを優先し、その層は拒否が解けるまで鳴らない(既知の限界として `GR75Acceptance.md` に記載)。層は直前に鳴らした実クリップを共有参照で 1 つ持つので、バンクを外した後もそのクリップは次の再生の成功か足音の仕組みの破棄まで残る。前の反復の Notes の「候補は足音の定義を有効にするときだけ作る」は、版の比較による作り直しに置き換わった。
+- U12 拒否が続いたときの入れ替え先を未試行の候補へ優先して、前の候補にも届くようにする: 着地(直し 0 回)
+- Done(G16-GR75-FOOTSTEPS の差し戻しの直し、run 20261122-115228 反復 2): no_repeat の袋で、同じ読み位置の候補の拒否が続いたときの入れ替え先を直した。`Bag` に候補ごとの「今の読み位置で拒否された」印 `Tried` を持たせ、`Refuse` は直前に鳴った候補を除いた未試行の候補を、巡の残り→読み位置より前の順に一様に選ぶ。直前以外を全部試したら、今拒否された候補の印だけを残してもう一巡する。印は再生に成功したとき(`Commit`)と候補を作り直したとき(`Reset`)に消す。これで、後ろの拒否され続ける候補どうし(`[A,B,C,D]` の C と D)を回り続けず、前の再生できる候補 A に届く(B の成功の後、7 回目の接地で A を試す)。`AudioFlow.md` と `GR75Acceptance.md` の袋の記述を同じ決まりにそろえた。
+- 証拠: `.harness/runs/20261122-115228/verify-G16-GR75-FOOTSTEPS-U12-build.txt`(直しの入った先頭で `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT=0、`FootstepSystemImpl.cpp` を作り直して `Game.exe` までリンク、`error C`・`error LNK` なし。2 通りの numstat は一致)。試験は作らない・回さない決まり(ctest は回していない)。
+- Next: ランナーの評価者の反証(差し戻しへの対応の差分)。実の入力は G16-GR75-REAL-INPUTS。人が聴く見どころは前の反復の Next のとおり。
+- Notes: 判断: 拒否された候補を読み位置より前の候補と入れ替えると、その巡では入れ替えた候補が 2 回鳴り、拒否された候補は飛ばされる(受入れの「一巡で各 1 回」は候補が毎回再生できる間の性質なので矛盾しない)。候補が 2 つで直前でない方が拒否され続ける場合の既知の限界は変わらない。
+## G16-GR75-FOOTSTEPS 取り込み後の仕上げ（2026-11-27、run 20261127-200647・反復 1）
+- Done: 前の走り(run 20261122-115228)の反復 2 で評価が通った後、反復 3 で統合ブランチを取り込み(6848b3f9)、`IAudioModule.h` と `AudioServiceModule.cpp` の衝突を解いて Debug の Game のビルドを通したところで利用枠の上限(429)で止まり、`status:` が統合側の `todo` のまま残っていた。取り込みの解き方を読み直して正しいと確かめた: `AudioServiceModule` は SoundSystem を作るときと Null の後ろへ作り直すときに、ミキサーの紐付け(`BindMixer`)と足音への受け渡し(`SetSoundSystem`)を両方行い、SoundSystem を破棄する前に足音から外す。Tick では `SoundSystem::Update` の直前に足音を更新し、`Shutdown` では地表の照会と SoundSystem を足音から先に外す。統合側から自動で入った SoundSystem のミキサーの処理は私有の `Play` の先にあり、足音の `PlayAtClip` は `PlayAt` と同じ検査を通って同じ `Play` にクリップの添字を足して渡すだけなので、足音の再生にもそのまま効く。取り込みで統合側の版を採って消えていたこの項目の進捗の行(上の節)を戻し、`status:` を `done` にした。
+- 証拠: `.harness/runs/20261122-115228/verify-G16-GR75-FOOTSTEPS-merge.txt`(取り込みのコミットの後の先頭で `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0。`AudioServiceModule.cpp`・`FootstepDefinition.cpp`・`FootstepSystemImpl.cpp`・`SoundSystem.cpp` を作り直して `Game.exe` までリンクし、`error C`・`error LNK` の行は 0)。その後、先頭(6848b3f9)のコードは変わっていない(作業ツリーはきれいで、統合側の増分は盤面の `TASKS.md` の 3 コミットだけ)。統合ブランチとの差分 12 ファイルで `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致し、どれも CRLF、新しいソースは BOM つき。試験は作らない・回さない決まり(ctest は回していない)。
+- 人が聴くときの見どころ: 呼び出し元(接地の印・地表の照会)と既定の足音の JSON がまだ無いので、今はゲームの音は変わらない。G16-GR75-REAL-INPUTS の後に、G16-GR75-AMBIENCE-CHECK で歩様をそろえて地表の異なる 3 か所を歩き、足音の違い・雨で足元が濡れるにつれて乾いた層から濡れた層へ移る変化・同じ足音が続かないことを聴く(`Docs/AudioValidation/GR75Acceptance.md` の末尾)。
+- Next: ランナーの評価者の反証(危険地帯: Public API の `IAudioModule`・`FootstepSystem.h`)。実の入力と既定のデータは G16-GR75-REAL-INPUTS。
+- Notes: 既知の限界(`GR75Acceptance.md` の「既知の限界」): 候補が 2 つで直前でない方が拒否され続ける層は、拒否が解けるまで鳴らない。範囲外のまま残したもの: 不正な JSON の診断に入るパーサーの英文(Core の `JsonDocument` の文言)と、有限でない接地を捨てた理由を数える値(判断役の指示でこの項目では直さない)。
+- U13 休眠で始まる足音の再生を断り、音声モジュールの終了で層の参照を手放す: 着地(直し 0 回)
+- U14 位相の累積を前の接地からの距離の double で持ち、歩幅にちょうど達した接地を取りこぼさない: 着地(直し 0 回)
+- U15 足音の文書と診断のコメントを直しに合わせ、Debug の Game のビルドで確かめる: 着地(直し 0 回)
+## G16-GR75-FOOTSTEPS 評価の差し戻しの直し（2026-11-29、run 20261129-095224・反復 1）
+- Done(評価の 2 つの反例と残課題の 2 つ): (1) 足音が使う `SoundSystem::PlayAtClip` は、3D でリスナーからの距離が `MaxDistance` × 1.05 を超えて開始時点で休眠になる要求を、インスタンスとハンドルを作らず、乱数・クールダウンと重複の記録・クリップの選択の記録も変えずに `Rejected` で断る(私有の `Play` に既定値つきの `bRequirePhysicalVoice` を足し、`PlayAtClip` だけが真を渡す。`PlayAt`・`PlayGlobal` は今までどおり休眠で始める)。足音の層はほかの拒否と同じく袋を進めずに `PlayFailedCount` に数えるので、近くで A・60 m で接地・近くで接地の並びは A → B と鳴る。距離 50〜52.5 m の帯の新しい接地は今までどおり物理の voice で始まる。(2) `FootfallPhaseAccumulator` は前の接地からの距離を `double` で持ち越し、足順の一巡の端数を `fmod`、一巡の回数を `round` で求め、一巡の中は残りが歩幅以上なら歩幅を引いて数える。歩幅 0.75 m・1 m/s で 0.75 秒を 1 回でも、0.625 秒と 0.125 秒に分けても接地 1 回(足 0)。`GetPhase()` は距離 ÷ 歩幅を 1 未満に収めて返す。(3) `FootstepSystemImpl::Shutdown()` を足し、音声モジュールの `Shutdown` で SoundSystem と地表の照会を外し、各層の候補と直前のクリップの参照を手放す(層の配列の要素数・足音の定義・診断は保つ。`Initialize` の中の作り直しは今までどおり `SetSoundSystem` で結び直して直前のクリップを引き継ぐ)。(4) `AudioFlow.md`・`GR75Acceptance.md` と `PlayFailedCount` のコメントを直しに合わせ、受入れ記録の「`gait_names` の既定の名前」を、例と既定データで使う仮の名前であり、`gait_names` は必須でコードに既定の名前は無い、という書き方に直した。
+- 証拠: `.harness/runs/20261129-095224/verify-G16-GR75-FOOTSTEPS-U15-build.txt`(3 つの直しが入った先頭 fbff0529 に文書の直しを載せた作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT=0。`AudioServiceModule.cpp`・`FootfallPhaseAccumulator.cpp`・`FootstepDefinition.cpp`・`FootstepSystemImpl.cpp`・`SoundSystem.cpp` を作り直して `Game.exe` までリンクし、`error C`・`error LNK`・C の警告の行は 0)。直しごとのビルドも BUILD_EXIT=0(同じ置き場の `verify-G16-GR75-FOOTSTEPS-U13-build.txt`・`-U14-build.txt`)。この走りで変えた 10 ファイルで `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致し、どれも全行 CRLF・BOM つき。試験は作らない・回さない決まり(ctest は回していない)。
+- 人が聴くときの見どころ: 呼び出し元(接地の印・地表の照会)と既定の足音の JSON がまだ無いので、今はゲームの音は変わらない。G16-GR75-REAL-INPUTS の後に、G16-GR75-AMBIENCE-CHECK で聴く(`Docs/AudioValidation/GR75Acceptance.md` の末尾)。
+- Next: ランナーの評価者の反証(危険地帯: Public API の `FootstepSystem.h`、Resource の寿命)。実の入力と既定のデータは G16-GR75-REAL-INPUTS。
+- Notes: 範囲外のまま残したもの(前と同じ): 不正な JSON の診断に入るパーサーの英文(Core の `JsonDocument` の文言)。
+- U16 層の直前のクリップを再生に成功した時点の PCM・形式・フレーム数の写しで持ち、元のクリップが Unload されても候補を中身で照合する: 着地(直し 0 回)
+## G16-GR75-FOOTSTEPS 評価の差し戻しの直し（2026-11-29、run 20261129-095224・反復 2）
+- Done(評価の反例 1 つ): 足音の各層(dry・wet・splash)は、直前に鳴ったクリップを資源の共有参照ではなく、再生に成功した時点の PCM(`AssetBlob` の複写)・形式・フレーム数の写しで持つ。候補を作り直すときは、候補のクリップと写しの形式の 4 欄・フレーム数・PCM のバイト列を比べて袋の直前の候補を決める。定義を外して元のクリップを `Unload()` し、同じ中身のクリップ A′ と別の B を `[A′, B]` で登録し直しても、A′ が直前の候補に当たり、新しい袋の先頭は B になる。写しを移す箇所(`ApplyPending`・`RefreshCandidates`)は `std::exchange` で元を空に戻す(`AssetBlob` の暗黙の移動は元の側に有効の印と data のポインタを残すため)。層は `AudioClipResource` のオブジェクトを持たなくなった。`AudioFlow.md` と `GR75Acceptance.md` の直前のクリップの記述を写しの形に直した。
+- 証拠: `.harness/runs/20261129-095224/verify-G16-GR75-FOOTSTEPS-U16-build.txt`(f2ee8f9a に直しを載せた作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT=0。`FootstepSystemImpl.cpp`・`AudioServiceModule.cpp` を作り直して `Game.exe` までリンクし、`error C`・`error LNK` は無い。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、4 ファイルとも BOM つきで全行 CRLF)。
+- 人が聴くときの見どころ: 前と同じ。呼び出し元(接地の印・地表の照会)と既定の足音の JSON がまだ無いので、今はゲームの音は変わらない。G16-GR75-REAL-INPUTS の後に G16-GR75-AMBIENCE-CHECK で聴く。
+- Next: ランナーの評価者の反証(危険地帯: Public API の `FootstepSystem.h`、Resource の寿命)。実の入力と既定のデータは G16-GR75-REAL-INPUTS。
+- Notes: 層の写しは PCM の共有参照なので、バンクを外したり元のクリップを `Unload` したりしても、その層の次の再生か音声モジュールの `Shutdown` まで PCM のメモリが残る(PCM が音声ファイルの一部を指すならファイルの中身全体。`GR75Acceptance.md` の既知の限界)。範囲外のまま残したもの(前と同じ): 不正な JSON の診断に入るパーサーの英文(Core の `JsonDocument` の文言)。
