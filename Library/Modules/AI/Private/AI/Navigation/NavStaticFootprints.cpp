@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 
 namespace NorvesLib::Modules::AI
 {
@@ -13,98 +12,6 @@ namespace NorvesLib::Modules::AI
     {
         using Core::Container::VariableArray;
         using Math::Vector3;
-        constexpr double kMinProjectedLength = 1.0e-6;
-
-        bool IsFinite(const Vector3& value)
-        {
-            return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
-        }
-
-        bool IsPositive(double value)
-        {
-            return std::isfinite(value) && value > 0.0;
-        }
-
-        // 焼き込みが使う float に幅を戻すとき、丸めで障害物の端を切り落とさない。
-        float RoundExtentUp(double extent)
-        {
-            const float rounded = static_cast<float>(extent);
-            return rounded < extent ? std::nextafter(rounded, std::numeric_limits<float>::infinity()) : rounded;
-        }
-
-        bool AppendBox(const Vector3& center, float yaw, double halfX, double halfZ,
-                       VariableArray<NavObstacleFootprint>& out)
-        {
-            constexpr double maxExtent = std::numeric_limits<float>::max();
-            if (!IsFinite(center) || !std::isfinite(yaw) || !IsPositive(halfX) || !IsPositive(halfZ) ||
-                halfX > maxExtent || halfZ > maxExtent)
-            {
-                return false;
-            }
-            out.push_back({center.x, center.z, RoundExtentUp(halfX), RoundExtentUp(halfZ), yaw});
-            return true;
-        }
-
-        bool AppendCapsule(const Vector3& a, const Vector3& b, double radius, VariableArray<NavObstacleFootprint>& out)
-        {
-            if (!IsFinite(a) || !IsFinite(b) || !IsPositive(radius))
-            {
-                return false;
-            }
-            const Vector3 center(static_cast<float>((double(a.x) + b.x) * 0.5), 0.0f,
-                                 static_cast<float>((double(a.z) + b.z) * 0.5));
-            const double dx = double(b.x) - a.x;
-            const double dz = double(b.z) - a.z;
-            const double length = std::hypot(dx, dz);
-            if (length <= kMinProjectedLength)
-            {
-                return AppendBox(center, 0.0f, radius, radius, out);
-            }
-
-            const float yaw = static_cast<float>(std::atan2(dx, dz));
-            // 保存した中心と角度の丸め誤差も幅に含め、両端の円盤を覆う。
-            const double sine = std::sin(double(yaw));
-            const double cosine = std::cos(double(yaw));
-            const double ax = double(a.x) - center.x, az = double(a.z) - center.z;
-            const double bx = double(b.x) - center.x, bz = double(b.z) - center.z;
-            return AppendBox(center, yaw,
-                std::max(std::abs(ax * cosine - az * sine), std::abs(bx * cosine - bz * sine)) + radius,
-                std::max(std::abs(ax * sine + az * cosine), std::abs(bx * sine + bz * cosine)) + radius, out);
-        }
-
-        bool AppendBoxCorners(const Math::Transform& transform, const Vector3& half,
-                              VariableArray<NavObstacleFootprint>& out)
-        {
-            if (!IsFinite(half) || half.x <= 0 || half.y <= 0 || half.z <= 0 ||
-                transform.scale.x == 0 || transform.scale.y == 0 || transform.scale.z == 0)
-            {
-                return false;
-            }
-            Vector3 axis = transform.TransformDirection(Vector3::UnitZ);
-            if (std::hypot(axis.x, axis.z) <= kMinProjectedLength)
-            {
-                axis = transform.TransformDirection(Vector3::UnitX);
-            }
-            const float yaw = std::atan2(axis.x, axis.z);
-            const double cosine = std::cos(double(yaw));
-            const double sine = std::sin(double(yaw));
-            double halfX = 0.0, halfZ = 0.0;
-            // 対角の隅は中心対称なので、最小値は最大値の負で中心は箱の位置に一致する。
-            // ワールド中心からの差のまま投影し、遠方の小さな箱でも幅を保つ。
-            for (int i = 0; i < 8; ++i)
-            {
-                const Vector3 corner((i & 1) ? half.x : -half.x, (i & 2) ? half.y : -half.y,
-                                     (i & 4) ? half.z : -half.z);
-                const Vector3 delta = transform.TransformVector(corner);
-                if (!IsFinite(transform.position + delta))
-                {
-                    return false;
-                }
-                halfX = std::max(halfX, std::abs(delta.x * cosine - delta.z * sine));
-                halfZ = std::max(halfZ, std::abs(delta.x * sine + delta.z * cosine));
-            }
-            return AppendBox(transform.position, yaw, halfX, halfZ, out);
-        }
 
         Math::Quaternion InstanceRotation(const Core::Asset::ScatterInstanceValue& value, float slopeFollow)
         {
@@ -123,54 +30,65 @@ namespace NorvesLib::Modules::AI
         bool AppendScatterShape(const Core::Asset::CookedScatterCollisionShape& shape, const Math::Transform& instance,
                                 VariableArray<NavObstacleFootprint>& out)
         {
-            const Vector3 a = instance.TransformPoint({shape.A[0], shape.A[1], shape.A[2]});
-            const Vector3 b(shape.B[0], shape.B[1], shape.B[2]);
-            const double radius = double(shape.Radius) * instance.scale.x;
+            NavStaticCollider collider;
+            const float scale = instance.scale.x;
+            const Vector3 worldA = instance.TransformPoint({shape.A[0], shape.A[1], shape.A[2]});
+            collider.WorldTransform.position = worldA;
             switch (shape.Type)
             {
             case Core::Asset::ScatterCollisionShapeType::Sphere:
-                return AppendBox(a, 0.0f, radius, radius, out);
+                collider.Shape = ENavStaticShape::Sphere;
+                collider.Radius = shape.Radius * scale;
+                break;
             case Core::Asset::ScatterCollisionShapeType::Capsule:
-                return AppendCapsule(a, instance.TransformPoint(b), radius, out);
+            {
+                const Vector3 worldB = instance.TransformPoint({shape.B[0], shape.B[1], shape.B[2]});
+                const double dx = double(worldB.x) - worldA.x;
+                const double dy = double(worldB.y) - worldA.y;
+                const double dz = double(worldB.z) - worldA.z;
+                const double length = std::hypot(dx, dy, dz);
+                collider.Radius = shape.Radius * scale;
+                collider.WorldTransform.position = worldA * 0.5f + worldB * 0.5f;
+                if (length <= 1.0e-6)
+                {
+                    collider.Shape = ENavStaticShape::Sphere;
+                    break;
+                }
+                collider.Shape = ENavStaticShape::Capsule;
+                collider.CapsuleHalfHeight = static_cast<float>(length * 0.5);
+                const double horizontal = std::hypot(dx, dz);
+                if (horizontal > 0.0)
+                {
+                    const Vector3 axis(static_cast<float>(dz / horizontal), 0.0f, static_cast<float>(-dx / horizontal));
+                    collider.WorldTransform.rotation = Math::Quaternion(axis, static_cast<float>(std::atan2(horizontal, dy)));
+                }
+                else if (dy < 0.0)
+                {
+                    collider.WorldTransform.rotation = Math::Quaternion(Vector3::UnitX, Math::Constants::PI);
+                }
+                break;
+            }
             case Core::Asset::ScatterCollisionShapeType::Box:
-                return AppendBoxCorners({a, instance.rotation, instance.scale}, b, out);
+                collider.Shape = ENavStaticShape::Box;
+                collider.HalfExtents = Vector3(shape.B[0], shape.B[1], shape.B[2]) * scale;
+                collider.WorldTransform.rotation = instance.rotation;
+                break;
             default:
                 return false;
             }
+            return AppendNavColliderFootprint(collider, out);
+        }
+
+        bool DecodeInstance(const Core::Asset::CookedScatterData& scatter, uint32_t chunkIndex, uint32_t speciesIndex,
+                            Core::Container::Span<const uint8_t> bytes, Core::Asset::ScatterInstanceValue& value)
+        {
+            Core::Asset::InstanceRecord16 record;
+            return Core::Asset::ReadScatterInstance(bytes, record) &&
+                   Core::Asset::DecodeScatterInstance(record, scatter.Chunks[chunkIndex], scatter.Species[speciesIndex],
+                                                      scatter.ChunkSizeMeters, scatter.OriginX, scatter.OriginZ, value) &&
+                   std::isfinite(value.Scale) && value.Scale > 0.0f;
         }
     } // namespace
-
-    bool AppendNavColliderFootprint(const NavStaticCollider& collider, VariableArray<NavObstacleFootprint>& out)
-    {
-        const auto& transform = collider.WorldTransform;
-        const auto& q = transform.rotation;
-        if (!IsFinite(transform.position) || !IsFinite(transform.scale) ||
-            !std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z) || !std::isfinite(q.w) ||
-            (q.x == 0 && q.y == 0 && q.z == 0 && q.w == 0))
-        {
-            return false;
-        }
-        const double radius = double(collider.Radius) * std::max({std::abs(transform.scale.x),
-            std::abs(transform.scale.y), std::abs(transform.scale.z)});
-        switch (collider.Shape)
-        {
-        case ENavStaticShape::Sphere:
-            return AppendBox(transform.position, 0.0f, radius, radius, out);
-        case ENavStaticShape::Capsule:
-        {
-            const float h = collider.CapsuleHalfHeight;
-            if (!IsPositive(h))
-            {
-                return false;
-            }
-            return AppendCapsule(transform.TransformPoint({0, -h, 0}), transform.TransformPoint({0, h, 0}), radius, out);
-        }
-        case ENavStaticShape::Box:
-            return AppendBoxCorners(transform, collider.HalfExtents, out);
-        default:
-            return false;
-        }
-    }
 
     uint32_t AppendNavScatterFootprints(const Core::Asset::CookedScatterData& scatter, VariableArray<NavObstacleFootprint>& out)
     {
@@ -190,11 +108,8 @@ namespace NorvesLib::Modules::AI
                 constexpr size_t recordSize = sizeof(InstanceRecord16);
                 for (size_t i = 0; i < bytes.size() / recordSize; ++i)
                 {
-                    InstanceRecord16 record;
                     ScatterInstanceValue value;
-                    if (!ReadScatterInstance(bytes.subspan(i * recordSize, recordSize), record) ||
-                        !DecodeScatterInstance(record, scatter.Chunks[chunkIndex], species, scatter.ChunkSizeMeters,
-                                               scatter.OriginX, scatter.OriginZ, value) || !IsPositive(value.Scale))
+                    if (!DecodeInstance(scatter, chunkIndex, speciesIndex, bytes.subspan(i * recordSize, recordSize), value))
                     {
                         continue;
                     }
@@ -213,5 +128,67 @@ namespace NorvesLib::Modules::AI
             }
         }
         return appended;
+    }
+
+    bool AppendNavScatterOverrideFootprints(const Core::Asset::CookedScatterData& scatter,
+                                            const NavScatterColliderOverride& entry,
+                                            VariableArray<NavObstacleFootprint>& out, uint32_t& outAppended)
+    {
+        outAppended = 0;
+        if ((entry.Shape != ENavStaticShape::Sphere && entry.Shape != ENavStaticShape::Capsule) ||
+            !std::isfinite(entry.Radius) || entry.Radius <= 0.0f || !std::isfinite(entry.CenterHeight) ||
+            (entry.Shape == ENavStaticShape::Capsule && (!std::isfinite(entry.HalfHeight) || entry.HalfHeight <= 0.0f)))
+        {
+            return false;
+        }
+        uint32_t speciesIndex = 0;
+        while (speciesIndex < scatter.Species.size() && scatter.Species[speciesIndex].Name != entry.Species)
+        {
+            ++speciesIndex;
+        }
+        if (speciesIndex == scatter.Species.size())
+        {
+            return false;
+        }
+
+        const size_t initialSize = out.size();
+        // 物理はセルの境界で個体を絞るが、ナビの焼き込みでは全チャンクを使う。
+        for (uint32_t chunkIndex = 0; chunkIndex < scatter.Chunks.size(); ++chunkIndex)
+        {
+            const auto bytes = scatter.GetInstances(chunkIndex, speciesIndex);
+            constexpr size_t recordSize = sizeof(Core::Asset::InstanceRecord16);
+            const size_t rangeIndex = size_t(chunkIndex) * scatter.Species.size() + speciesIndex;
+            const size_t count = bytes.size() / recordSize;
+            // 読み出せない範囲も空になるため、宣言された個体数と照合する。
+            if (rangeIndex >= scatter.SpeciesRanges.size() || count != scatter.SpeciesRanges[rangeIndex].Count ||
+                count > UINT32_MAX - (out.size() - initialSize))
+            {
+                out.resize(initialSize);
+                return false;
+            }
+            for (size_t offset = 0; offset < bytes.size(); offset += recordSize)
+            {
+                Core::Asset::ScatterInstanceValue value;
+                if (!DecodeInstance(scatter, chunkIndex, speciesIndex, bytes.subspan(offset, recordSize), value))
+                {
+                    out.resize(initialSize);
+                    return false;
+                }
+                NavStaticCollider collider;
+                collider.Shape = entry.Shape;
+                collider.Radius = entry.Radius * value.Scale;
+                collider.CapsuleHalfHeight = entry.HalfHeight * value.Scale;
+                collider.WorldTransform.position = Vector3(static_cast<float>(value.PositionX),
+                    static_cast<float>(value.PositionY + double(entry.CenterHeight) * value.Scale),
+                    static_cast<float>(value.PositionZ));
+                if (!AppendNavColliderFootprint(collider, out))
+                {
+                    out.resize(initialSize);
+                    return false;
+                }
+            }
+        }
+        outAppended = static_cast<uint32_t>(out.size() - initialSize);
+        return true;
     }
 } // namespace NorvesLib::Modules::AI
