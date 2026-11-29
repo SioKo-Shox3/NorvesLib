@@ -13881,3 +13881,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U10 持ち主つきの非同期の要求を予算実行へ移さず、外したタイルを写しが抱え続けないようにする: 着地(直し 0 回)
 - U11 NVNAV を資産ごとに 1 回だけ検証してタイル表を控え、以後の Prepare は対象のタイルだけを範囲読みする: 着地(直し 1 回)
 - U12 AIModule.md に持ち主つきの要求・写しの手放し・NVNAV の控えと範囲読みを書き、Game をビルドする: 着地(直し 0 回)
+
+## G13-GR21-NAV-STREAMING（2026-11-30、run 20261130-005211・反復 3、差し戻しの直し・完了）
+- Done: Component を持ち主にした `Async` の経路の要求は、持ち主を追えなくなる場合（要求時に World が無い・受付の拒否・World の終了・`SetAsyncWorld` での切り替え）に予算実行へ移さず `Cancelled` にする。格子の版の違いでは回数の上限なしで持ち主のキーのまま非同期で出し直す。持ち主なし（サービス所有）は従来どおり予算実行へ移る。
+- Done: `LoadTile`・`UnloadTile`・`SetGridDesc` で格子が変わったときに、サービスが共有の写し `m_AsyncSnapshot` を手放す。外したタイルの本体は、実行中・配送待ちのジョブが写しを持つ間だけ残る。
+- Done: nav-tile の `Prepare` は、論理パスごとに最初の 1 回だけ NVNAV 全体を読んで `ParseCookedNav` で検証し、見出し・タイル表・範囲読みの場所（非圧縮のパッケージのエントリ、または絶対パスの個別ファイル）を控える。以後のセルは中心が入るタイルだけを `ReadRange` で読む。最初の構築は専用の錠で 1 本にし、控えは資産システムの差し替えで捨てる。範囲読みできないエントリ（圧縮・相対パスの個別ファイル）はパスごとに 1 回警告して従来の全量読みに戻す。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が exit_code=0 で `Game.exe` を生成（`.harness/relay/G13-GR21-NAV-STREAMING-U12-verify.txt`）。`NorvesModule_AI` のビルドも各単位で exit_code=0。変えたファイルは `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。
+- Notes(G13-GR21-NAV-STREAMING): 試験は作らない決まりにより、done-when (3) の試験は作っておらず、verify の ctest の行は回していない。撮影・起動の確かめも回していない。
+- Notes(G13-GR21-NAV-STREAMING): 残る既知の限界: 非同期の要求のたびに格子の版が変わっていれば写しを作り直す（性能だけの問題）。nav-tile の `LoadTile` が `Mismatch` で失敗するとセル全体のコミットが失敗する（NVNAV が未焼成の今は起きない）。範囲読みの控えはファイルの中身が変わらない前提で、同じ長さのファイルへの差し替えは検証し直さない。
+- Next: ランナーの評価者の反証（ジョブ・Object の寿命は危険地帯）。
