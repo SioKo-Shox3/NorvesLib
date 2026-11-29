@@ -13,8 +13,8 @@ namespace Game::UI::Map
     // World は呼び出し側が所有し、この供給元より長く保持する。
     // シーンの読み込み後と配置を変更したときに、呼び出し側が MapMarkerRegistry::RefreshFrom で更新する。
     // 寝床と見どころの保存用 ID は、それぞれ rest: と poi: に個別 ID を続ける。
-    // 個別 ID が空なら rest@ と poi@ に同じ Entity の LevelMarkerComponent の Key を続ける。
-    // Key がなければ省き、あれば個別 ID が空の同型部品を配置順に数え、2つ目から #2、#3… を付ける。
+    // 個別 ID が空なら同じ Entity の LevelMarkerComponent の Key を使い、Key も空ならマーカーを省く。
+    // 個別 ID が空の同型部品を配置順に数え、最初は rest@<Key>・poi@<Key>、2つ目からは rest#2@<Key>・poi#2@<Key> の形にする。
     class MapMarkerSceneSource final : public IMapMarkerSource
     {
     public:
