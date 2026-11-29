@@ -736,7 +736,14 @@ namespace NorvesLib::RHI::Vulkan
             const VkResult result = VULKAN_HPP_DEFAULT_DISPATCHER.vkDeviceWaitIdle(static_cast<VkDevice>(device));
             if (result != VK_SUCCESS)
             {
-                NORVES_LOG_ERROR("Vulkan", "vkDeviceWaitIdle failed context=%s result=%d", context, static_cast<int32_t>(result));
+                try
+                {
+                    NORVES_LOG_ERROR("Vulkan", "vkDeviceWaitIdle failed context=%s result=%d", context, static_cast<int32_t>(result));
+                }
+                catch (...)
+                {
+                    // ログの失敗で待機結果の伝達を止めない。
+                }
             }
             return result;
         }
@@ -2255,6 +2262,14 @@ namespace NorvesLib::RHI::Vulkan
                 ReportDeviceFaultOnce();
             }
             m_device.freeCommandBuffers(commandPool, 1, &commandBuffer);
+            if (submitResult == vk::Result::eErrorDeviceLost)
+            {
+                throw RHI::DeviceLostError(RHI::DeviceLostKind::DeviceLost, "キューへの送信に失敗しました");
+            }
+            if (submitResult == vk::Result::eErrorOutOfDeviceMemory)
+            {
+                throw RHI::DeviceLostError(RHI::DeviceLostKind::OutOfDeviceMemory, "キューへの送信に失敗しました");
+            }
             throw std::runtime_error("キューへの送信に失敗しました");
         }
 
@@ -2282,7 +2297,8 @@ namespace NorvesLib::RHI::Vulkan
 #endif
             queueWaitResult = bInjectWaitFailure
                 ? vk::Result::eErrorOutOfHostMemory
-                : m_graphicsQueue.waitIdle();
+                : static_cast<vk::Result>(
+                      VULKAN_HPP_DEFAULT_DISPATCHER.vkQueueWaitIdle(static_cast<VkQueue>(m_graphicsQueue)));
 #if NORVES_ENABLE_STATS
             gpuWaitMs = ElapsedImmediateSubmitMs(gpuWaitStart);
 #endif
@@ -2305,7 +2321,7 @@ namespace NorvesLib::RHI::Vulkan
                 CancelDeferredCommandBufferSlot();
                 m_device.freeCommandBuffers(commandPool, 1, &commandBuffer);
                 ReportDeviceFaultOnce();
-                throw std::runtime_error("キューの完了待機に失敗しました");
+                throw RHI::DeviceLostError(RHI::DeviceLostKind::DeviceLost, "キューの完了待機に失敗しました");
             }
 
             const VkResult deviceWaitResult =
@@ -2319,6 +2335,7 @@ namespace NorvesLib::RHI::Vulkan
                 if (deviceWaitResult == VK_ERROR_DEVICE_LOST)
                 {
                     ReportDeviceFaultOnce();
+                    throw RHI::DeviceLostError(RHI::DeviceLostKind::DeviceLost, "キューの完了待機に失敗しました");
                 }
             }
             else
@@ -3865,8 +3882,31 @@ namespace NorvesLib::RHI::Vulkan
 #endif
     }
 
-    void VulkanDevice::ReportDeviceFaultOnce()
+    bool VulkanDevice::IsDeviceLost() const
     {
+        return m_bDeviceLost.Load();
+    }
+
+    void VulkanDevice::MarkDeviceLost(RHI::DeviceLostKind kind) noexcept
+    {
+        if ((kind == RHI::DeviceLostKind::DeviceLost || kind == RHI::DeviceLostKind::SurfaceLost) &&
+            !m_bDeviceLost.Exchange(true))
+        {
+            try
+            {
+                NORVES_LOG_ERROR("Vulkan", "DEVICE_LOST kind=%s", RHI::ToString(kind));
+            }
+            catch (...)
+            {
+                // ログの確保に失敗しても喪失の記録は残す。
+            }
+        }
+    }
+
+    void VulkanDevice::ReportDeviceFaultOnce() noexcept
+    try
+    {
+        MarkDeviceLost(RHI::DeviceLostKind::DeviceLost);
         if (m_bDeviceFaultReported.Exchange(true))
         {
             return;
@@ -3967,6 +4007,11 @@ namespace NorvesLib::RHI::Vulkan
                 static_cast<unsigned long long>(vendorInfo.vendorFaultCode),
                 static_cast<unsigned long long>(vendorInfo.vendorFaultData));
         }
+    }
+
+    catch (...)
+    {
+        // 診断ログの失敗が待機や後始末に影響しないようにする。
     }
 
     IGPUResourceAllocator* VulkanDevice::GetResourceAllocator()
