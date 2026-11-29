@@ -552,8 +552,8 @@ namespace NorvesLib::Core::Rendering
         uint32_t BladeCount = 0;
         /** @brief 絞り羽根の回転角（ラジアン）。 */
         float BladeRotationRad = 0.0f;
-        /** @brief 画像の高さに対する錯乱円の最大半径の割合。0 は従来の 16 画素。 */
-        float MaxCocRadiusFraction = 0.0f;
+        /** @brief 画像の高さに対する錯乱円の最大半径の割合。既定 0.06。0 は従来の 16 画素。 */
+        float MaxCocRadiusFraction = 0.06f;
     };
 
     /** @brief 動きぼけ用のシャッター。露出の計算は独立した ShutterSpeed を使う。 */
