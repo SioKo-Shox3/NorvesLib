@@ -6,6 +6,7 @@ endif()
 
 set(AUDIO_PUBLIC_HEADERS
     Public/Audio/AudioClipResource.h
+    Public/Audio/AudioStreamResource.h
     Public/Audio/AudioComponent.h
     Public/Audio/AudioGameModeOwner.h
     Public/Audio/AudioListener.h
@@ -40,6 +41,9 @@ add_library(NorvesAudioDomain STATIC
     Private/Audio/NullAudioBackend.h
     Private/Audio/NullAudioBackend.cpp
     Private/Audio/AudioClipResource.cpp
+    Private/Audio/AudioStreamResource.cpp
+    Private/Audio/AudioStreamFeeder.h
+    Private/Audio/AudioStreamFeeder.cpp
     Private/Audio/AudioComponent.cpp
     Private/Audio/AudioGameModeOwner.cpp
     Private/Audio/AudioDomain.cpp
@@ -108,6 +112,9 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES
     Private/Audio/NullAudioBackend.cpp
     Private/Audio/AudioBackendFactory.h
     Private/Audio/AudioClipResource.cpp
+    Private/Audio/AudioStreamResource.cpp
+    Private/Audio/AudioStreamFeeder.h
+    Private/Audio/AudioStreamFeeder.cpp
     Private/Audio/AudioComponent.cpp
     Private/Audio/AudioGameModeOwner.cpp
     Private/Audio/AudioDomain.cpp

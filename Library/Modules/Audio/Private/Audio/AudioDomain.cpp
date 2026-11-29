@@ -2,6 +2,8 @@
 
 #include "Audio/AudioClipResource.h"
 #include "Audio/AudioOcclusionUpdater.h"
+#include "Audio/AudioStreamFeeder.h"
+#include "Audio/AudioStreamResource.h"
 #include "Audio/ISoundSystem.h"
 #include "Container/VariableArray.h"
 #include "Math/MathTypes.h"
@@ -73,11 +75,16 @@ namespace NorvesLib::Modules::Audio::Private
             AudioVoiceState State = AudioVoiceState::Destroyed;
             Core::Container::TSharedPtr<AudioClipResource> Clip;
             Core::Asset::AssetBlob PcmPayload;
+            Core::Container::TSharedPtr<AudioStreamResource> Stream;
+            Core::Asset::AssetBlob StreamPayload;
+            AudioStreamFeeder StreamFeeder;
             Core::Container::TUniquePtr<AudioBackendEventMailbox> Mailbox;
             float MaxFrequencyRatio = 2.0f;
             float UserVolume = 1.0f;   ///< 呼び手が指定した線形音量。
             float AcousticGain = 1.0f; ///< 遮蔽による線形利得。
             bool bPaused = false;
+            bool bStreaming = false;
+            bool bStreamUnderrun = false;
             bool bBackendVoiceCreated = false;
             bool bCountedActive = false;
             bool bRetired = false;
@@ -147,48 +154,64 @@ namespace NorvesLib::Modules::Audio::Private
                     return AudioResult::InvalidState;
                 }
 
-                const uint32_t index = AcquireSlot();
-                ActiveVoiceRecord& record = m_Voices[index];
+                const VoiceHandle handle = AcquireSlot(desc);
+                ActiveVoiceRecord& record = m_Voices[handle.Index];
                 record.Clip = clip;
                 record.PcmPayload = clip->GetPcmBlob();
-                record.State = AudioVoiceState::Created;
-                record.UserVolume = 1.0f;
-                record.AcousticGain = 1.0f;
-                record.MaxFrequencyRatio = std::exp2(desc.MaxPitchSemitones / 12.0f);
-                const VoiceHandle handle{index, record.Generation};
-
-                const AudioBackendVoiceDesc backendDesc{
-                    .Format = clip->GetFormat(),
-                    .MaxFrequencyRatio = record.MaxFrequencyRatio,
-                    .OutputBus = desc.OutputBus,
-                    .ReverbSendGain = desc.ReverbSendGain,
-                };
-                if (m_Backend->CreateVoice(handle, backendDesc, *record.Mailbox) != AudioResult::Success)
+                if (CreateBackendVoice(handle, clip->GetFormat(), desc) != AudioResult::Success)
                 {
-                    ReleaseSlot(index);
                     return AudioResult::BackendFailure;
                 }
-                record.bBackendVoiceCreated = true;
 
                 const AudioBufferDesc bufferDesc{desc.bLoop, desc.LoopBeginFrame, desc.LoopLengthFrames, desc.StartFrame};
-                if (m_Backend->SubmitVoice(handle, record.PcmPayload.GetSpan(), bufferDesc) != AudioResult::Success)
+                const AudioResult result = m_Backend->SubmitVoice(handle, record.PcmPayload.GetSpan(), bufferDesc);
+                return FinishVoiceSubmission(handle, result, outHandle);
+            }
+
+            AudioResult CreateStreamVoice(const Core::Container::TSharedPtr<AudioStreamResource>& stream,
+                                          const AudioVoiceDesc& desc,
+                                          VoiceHandle& outHandle) override
+            {
+                outHandle = {};
+                if (!m_bInitialized || m_bShutdown || !stream || !stream->IsValid())
                 {
-                    if (m_Backend->DestroyVoice(handle) == AudioResult::Success)
-                    {
-                        ReleaseSlot(index);
-                    }
-                    else
-                    {
-                        QuarantineSlot(index);
-                    }
-                    return AudioResult::BackendFailure;
+                    return AudioResult::InvalidState;
                 }
 
-                record.State = AudioVoiceState::Submitted;
-                record.bCountedActive = true;
-                ++m_ActiveVoiceCount;
-                outHandle = handle;
-                return AudioResult::Success;
+                const uint64_t totalFrames = stream->GetFrameCount();
+                const AudioPcmFormat& format = stream->GetFormat();
+                // ストリームはチャンク単位で提出するので、PCM のサイズ上限はチャンク 1 本分で検査する。
+                if (!IsPlayableVoiceDesc(totalFrames, static_cast<uint64_t>(kAudioStreamChunkFrames) * format.BlockAlignment, desc))
+                {
+                    return AudioResult::InvalidState;
+                }
+
+                const VoiceHandle handle = AcquireSlot(desc);
+                ActiveVoiceRecord& record = m_Voices[handle.Index];
+                record.Stream = stream;
+                record.StreamPayload = stream->GetSourceBlob();
+                record.bStreaming = true;
+                const AudioStreamFeederDesc feederDesc{
+                    .TotalFrames = totalFrames,
+                    .ChannelCount = format.ChannelCount,
+                    .StartFrame = desc.StartFrame,
+                    .bLoop = desc.bLoop,
+                    .LoopBeginFrame = desc.LoopBeginFrame,
+                    .LoopEndFrame = desc.LoopLengthFrames == 0
+                        ? totalFrames
+                        : static_cast<uint64_t>(desc.LoopBeginFrame) + desc.LoopLengthFrames,
+                    .ChunkFrames = kAudioStreamChunkFrames,
+                };
+                if (!record.StreamFeeder.Initialize(stream->CreateDecoder(), feederDesc))
+                {
+                    ReleaseSlot(handle.Index);
+                    return AudioResult::InvalidState;
+                }
+                if (CreateBackendVoice(handle, format, desc) != AudioResult::Success)
+                {
+                    return AudioResult::BackendFailure;
+                }
+                return FinishVoiceSubmission(handle, FillStreamQueue(handle, 0), outHandle);
             }
 
             AudioResult CreateBus(AudioBusId bus, AudioBusId parent) override
@@ -610,6 +633,7 @@ namespace NorvesLib::Modules::Audio::Private
                     return;
                 }
 
+                PumpStreams();
                 const auto now = std::chrono::steady_clock::now();
                 float dt = 0.0f;
                 if (m_bOcclusionClockStarted)
@@ -696,6 +720,7 @@ namespace NorvesLib::Modules::Audio::Private
                 diagnostics.DroppedEventCount = m_DroppedEventCount.Load();
                 diagnostics.QuarantinedVoiceCount = m_QuarantinedVoiceCount;
                 diagnostics.PendingEventCount = GetPendingEventCount();
+                diagnostics.StreamUnderrunCount = m_StreamUnderrunCount;
                 return diagnostics;
             }
 
@@ -733,7 +758,7 @@ namespace NorvesLib::Modules::Audio::Private
                 --m_InFlightCallbacks;
             }
 
-            uint32_t AcquireSlot()
+            VoiceHandle AcquireSlot(const AudioVoiceDesc& desc)
             {
                 uint32_t index = 0;
                 if (!m_FreeIndices.empty())
@@ -753,8 +778,122 @@ namespace NorvesLib::Modules::Audio::Private
                     record.Mailbox = Core::Container::MakeUnique<AudioBackendEventMailbox>();
                     ++m_MailboxAllocationCount;
                 }
-                record.Mailbox->Configure(VoiceHandle{index, record.Generation}, m_ShutdownEpoch);
-                return index;
+                const VoiceHandle handle{index, record.Generation};
+                record.Mailbox->Configure(handle, m_ShutdownEpoch);
+                record.State = AudioVoiceState::Created;
+                record.UserVolume = 1.0f;
+                record.AcousticGain = 1.0f;
+                record.MaxFrequencyRatio = std::exp2(desc.MaxPitchSemitones / 12.0f);
+                return handle;
+            }
+
+            AudioResult CreateBackendVoice(VoiceHandle handle, const AudioPcmFormat& format, const AudioVoiceDesc& desc)
+            {
+                ActiveVoiceRecord& record = m_Voices[handle.Index];
+                const AudioBackendVoiceDesc backendDesc{
+                    .Format = format,
+                    .MaxFrequencyRatio = record.MaxFrequencyRatio,
+                    .OutputBus = desc.OutputBus,
+                    .ReverbSendGain = desc.ReverbSendGain,
+                    .bStreaming = record.bStreaming,
+                };
+                if (m_Backend->CreateVoice(handle, backendDesc, *record.Mailbox) != AudioResult::Success)
+                {
+                    ReleaseSlot(handle.Index);
+                    return AudioResult::BackendFailure;
+                }
+                record.bBackendVoiceCreated = true;
+                return AudioResult::Success;
+            }
+
+            AudioResult FinishVoiceSubmission(VoiceHandle handle, AudioResult result, VoiceHandle& outHandle)
+            {
+                if (result != AudioResult::Success)
+                {
+                    if (m_Backend->DestroyVoice(handle) == AudioResult::Success)
+                    {
+                        ReleaseSlot(handle.Index);
+                    }
+                    else
+                    {
+                        QuarantineSlot(handle.Index);
+                    }
+                    return AudioResult::BackendFailure;
+                }
+                ActiveVoiceRecord& record = m_Voices[handle.Index];
+                record.State = AudioVoiceState::Submitted;
+                record.bCountedActive = true;
+                ++m_ActiveVoiceCount;
+                outHandle = handle;
+                return AudioResult::Success;
+            }
+
+            AudioResult FillStreamQueue(VoiceHandle handle, uint32_t queued)
+            {
+                ActiveVoiceRecord& record = m_Voices[handle.Index];
+                while (queued < kAudioStreamQueueDepth && !record.StreamFeeder.IsFinished())
+                {
+                    const AudioStreamChunk chunk = record.StreamFeeder.ProduceChunk();
+                    if (m_Backend->SubmitVoiceChunk(handle, chunk.Bytes, chunk.bEndOfStream) != AudioResult::Success)
+                    {
+                        return AudioResult::BackendFailure;
+                    }
+                    ++queued;
+                    record.bStreamUnderrun = false;
+                }
+                return AudioResult::Success;
+            }
+
+            void PumpStreams()
+            {
+                for (uint32_t index = 0; index < m_Voices.size(); ++index)
+                {
+                    ActiveVoiceRecord& record = m_Voices[index];
+                    if (!record.bStreaming || (record.State != AudioVoiceState::Submitted &&
+                        record.State != AudioVoiceState::Playing && record.State != AudioVoiceState::Stopping))
+                    {
+                        continue;
+                    }
+                    const VoiceHandle handle{index, record.Generation};
+                    uint32_t queued = 0;
+                    if (m_Backend->GetVoiceQueuedBufferCount(handle, queued) != AudioResult::Success)
+                    {
+                        continue;
+                    }
+                    if (record.State == AudioVoiceState::Stopping)
+                    {
+                        // 停止とフラッシュの後、非最終チャンクの終了通知は届かないのでキューの残数で完了を判定する。
+                        if (queued == 0)
+                        {
+                            record.State = AudioVoiceState::Drained;
+                            record.bPaused = false;
+                        }
+                        continue;
+                    }
+                    if (record.StreamFeeder.IsFinished())
+                    {
+                        continue;
+                    }
+                    if (record.State == AudioVoiceState::Playing && !record.bPaused && queued == 0 && !record.bStreamUnderrun)
+                    {
+                        ++m_StreamUnderrunCount;
+                        record.bStreamUnderrun = true;
+                    }
+                    if (FillStreamQueue(handle, queued) != AudioResult::Success)
+                    {
+                        if (record.State == AudioVoiceState::Submitted)
+                        {
+                            // 開始前は通知もキューの消費も起きず、Stopping では残数が 0 にならない。
+                            // DestroyVoice で回収できるよう、ここで終端にする。
+                            record.State = AudioVoiceState::Drained;
+                            record.bPaused = false;
+                        }
+                        else if (StopVoice(handle) != AudioResult::Success)
+                        {
+                            QuarantineSlot(index);
+                        }
+                    }
+                }
             }
 
             void ReleaseSlot(uint32_t index)
@@ -765,6 +904,12 @@ namespace NorvesLib::Modules::Audio::Private
                 record.State = AudioVoiceState::Destroyed;
                 record.Clip.reset();
                 record.PcmPayload = Core::Asset::AssetBlob::Invalid();
+                // デコーダは StreamPayload のバイト列を借りるため、先にデコーダを、後に写しと資源を手放す。
+                record.StreamFeeder.Reset();
+                record.StreamPayload = Core::Asset::AssetBlob::Invalid();
+                record.Stream.reset();
+                record.bStreaming = false;
+                record.bStreamUnderrun = false;
                 record.MaxFrequencyRatio = kDefaultMaxFrequencyRatio;
                 record.bPaused = false;
                 record.bBackendVoiceCreated = false;
@@ -868,6 +1013,7 @@ namespace NorvesLib::Modules::Audio::Private
             uint64_t m_ShutdownEpoch = 0;
             Thread::Atomic<uint64_t> m_StaleEventCount{0};
             uint32_t m_ActiveVoiceCount = 0;
+            uint64_t m_StreamUnderrunCount = 0;
             uint32_t m_QuarantinedVoiceCount = 0;
             size_t m_MailboxAllocationCount = 0;
             bool m_bInitialized = false;
