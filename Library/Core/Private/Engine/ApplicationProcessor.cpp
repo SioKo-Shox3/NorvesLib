@@ -2831,7 +2831,9 @@ namespace NorvesLib::Core::Engine
         if(!GEngine) return false;
         const auto window=GEngine->GetMainWindowShared();
         if(!window) return true;
-        const bool success=window->SetCursorMode(GEngine->GetInputMapper().GetRequestedCursorMode());
+        const auto requested = GEngine->GetInputMapper().GetRequestedCursorMode();
+        const auto *handler = GEngine->GetApplicationHandler();
+        const bool success = window->SetCursorMode(handler ? handler->ResolveCursorMode(requested) : requested);
         if(!success && !m_CursorFailureWarned) LOG_WARNING("カーソルmodeを適用できません。次frameで再試行します");
         m_CursorFailureWarned=!success;
         return success;
