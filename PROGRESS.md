@@ -13202,3 +13202,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証（前回の指摘への対応差分 659e9ad・615e1ad）。
 - Notes: `Library/Core/Public/Application/IApplication.h`（paths の外。Application の同じ公開の型の並び）に、全ての登録窓の閉じる要求を集める純粋仮想の `ConsumeCloseRequest` を足した（実装は WindowsApplication だけ）。既知の限界: 背面で起動した直後、最初の配送の前に未フォーカスと最初のフォーカスの獲得が続けて届くと、配送の中で `FocusLost` が一度積まれてすぐ外れる（配送の後の状態は正しい）。前の反復の単位の作業ツリーが別のタスクに使い回されたので、レビュー済みの差分を当て直した（適用後の中身のハッシュが元と一致）。
 - U9 偽のフォーカスの喪失で獲得を挟まず、閉じる要求を公開の口で全ての窓から失わずに集める: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 差し戻しの直し（2026-11-29、run 20261129-145219・反復 1。上の U9 はこの項目の単位）
+- Done: 評価の差し戻し 3 点を直した。(1) 実際にフォーカスを失っている間に `--simulate-focus-loss-at-frame` の偽の喪失が来ても、獲得の通知を挟まず実効の状態（実際のフォーカス && !偽の喪失）だけを送るので、`FocusLost` の理由が一度も外れず、止めている音が開始されない。偽の復帰・最小化・復元も同じ実効の状態の形にそろえた（前回の既知の限界「背面での起動時に偽の喪失が先に獲得を入れる」もこれで無くなった）。(2) `WindowsApplication::ConsumeCloseRequest` は具象型で絞らず、登録された全ての `IWindow` から公開の `ConsumeCloseRequest` で要求を出し切ってアプリ側の受信時刻の昇順の列へ移し、先頭から返す（独自の `IWindow` の × もハンドラに届く。列を伸ばせないときも取り出した要求を失わない）。(3) `WindowsWindow` の閉じる要求の列を 8 件固定から伸びる列（構築時に 8 件分を予約）にし、1 回のメッセージ処理で 9 件以上届いても期限内の再要求を捨てない（伸ばせないときは最後の要素を最新の受信時刻で上書きする）。
+- 証拠: `.harness/runs/20261129-145219/verify-G15-GR119-WINDOW-EVENTS-U9.txt`（`cmake --build build --config Debug --target Game -- /m:1`。1 回目は実行枠の古いビルドの GLOB が今の木に無い `AIPerceptionSmokeRoutine.cpp` を指して EXIT=1、CMake の再生成の後の 2 回目が EXIT=0・エラー 0 で `Core.lib`・`Game.exe` まで生成。`ApplicationProcessor.cpp`・`WindowsWindow.cpp`・`WindowsApplication.cpp` は 1 回目でエラーなくコンパイル済み）。2 通りの numstat は 5 ファイルすべてで一致。verify の ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、Alt+Tab で離れている間は音が止まったままで、戻ると鳴り直す。× を続けて 2 回押しても 1 回目で終わる（Game の handler は AllowExit）。
+- Next: ランナーの評価者の反証（前回の指摘への対応差分 f8a4e8d）。
+- Notes: 1 回目のビルドの失敗は実行枠のビルドのフォルダに残っていた古いプロジェクトの参照で、この項目の変更とは関係ない（再生成で消えた）。
