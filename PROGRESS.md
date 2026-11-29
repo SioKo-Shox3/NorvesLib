@@ -13761,3 +13761,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G14-GR66-GAMEMODE が Game の host を書く。
 - Notes: 採った判断: resolver はスキップの経路を決める間にも、通常の再生と同じく制御命令に着くたびに呼ばれる（選択を順に返す resolver は、スキップでもその順で値を返す）。resolver がある輪は、同じ op の再ジャンプが 4096 回を超えたところで中断する。
 - U10 スキップの経路で寿命の項目（Lifecycle）を着くたびに集め、通し再生と同じ順の Spawn・Despawn にする（差し戻し 反復 2）: 着地(直し 0 回)
+
+## G14-GR66-PLAYER 差し戻しの直し（2026-11-30、run 20261130-063351 の反復 1）
+- Done: スキップの経路の収集（`CollectCutsceneSkipPath`）で、寿命の項目（Lifecycle）を印で重複を除かず、経路の上で着くたびに集めるようにした。resolver で輪を何周かして抜ける経路でも、`RunSkip` が集めた順に `ApplyLifecycle` を送るので、登場・退場の順が通し再生と同じになり、終わりの可視が一致する（例: tick 0 の Spawn・tick 2 の Despawn・tick 3 から tick 0 へのジャンプを resolver で 1 周する経路は Spawn → Despawn → Spawn）。onSkip=run の event・音は今どおり項目ごとに 1 回だけ集める。
+- 確かめ: `cmake --build build --config Debug --target NorvesCinematicDomain -- /m:1` と `cmake --build build --config Debug --target Game -- /m:1`（タスクの verify）がどちらも終了コード 0 で、`CutsceneAdvance.cpp` がコンパイルされ `NorvesCinematicDomain.lib`・`Game.exe` まで通った。変えた 2 ファイルは BOM 付き・CRLF のままで、numstat の 2 通りが一致。done-when (5) のとおり試験は作っていない。
+- 人が見るときの見どころ: 画面に出る変更は無い（Game の host と GameMode への組み込みは G14-GR66-GAMEMODE）。
+- Next: G14-GR66-GAMEMODE が Game の host を書く。
+- Notes: resolver が無い経路で同じ寿命のキーに 2 回着くのは、飛んだ制御命令に再び着く輪のときだけなので、今までどおり送出の前に Aborted になる。既知の限界（直していない）: スキップでカメラが無効になったときのカットの重複、準備中の暗転の戻りのフェードが直後のカットで途切れること、最初のショットへのブレンドの秒数が `BlendIn.Duration` の全長になること、状態キーを待つ形のループをスキップすると Aborted になること。
