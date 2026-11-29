@@ -6,6 +6,7 @@
 #include "AI/Flight/SceneQueryFlightProbe.h"
 #include "AI/Motor/LocomotionProfileCache.h"
 #include "AI/Navigation/NavObstacleSystem.h"
+#include "AI/Navigation/NavTilePayloadHandler.h"
 #include "AI/Navigation/NavigationService.h"
 #include "AI/Steering/SteeringSystem.h"
 #include "Container/Span.h"
@@ -64,6 +65,7 @@ namespace NorvesLib::Modules::AI
         EngineNavTerrainSource m_EngineTerrain;
         const INavTerrainSource* m_FlightTerrain = nullptr;
         NavigationService m_Navigation;
+        NavTilePayloadHandler m_NavTilePayloads{m_Navigation};
         ScentTrailService m_ScentTrails;
         NavObstacleSystem m_Obstacles;
         NavObstacleSettings m_ObstacleSettings;
