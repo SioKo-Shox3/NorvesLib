@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Audio/AmbienceMixer.h"
 #include "Audio/AudioMixer.h"
 #include "Audio/FootstepSystem.h"
 #include "Audio/IAudioOcclusion.h"
@@ -46,6 +47,8 @@ namespace NorvesLib::Modules::Audio
         [[nodiscard]] virtual IAudioOcclusion* GetAudioOcclusion() { return nullptr; }
         /** @brief 足音の仕組みを返す。持たないモジュールは nullptr。 */
         [[nodiscard]] virtual IFootstepSystem* GetFootstepSystem() { return nullptr; }
+        /** @brief 環境音のミキサーを返す。持たないモジュールは nullptr。 */
+        [[nodiscard]] virtual IAmbienceMixer* GetAmbienceMixer() { return nullptr; }
     };
 
     [[nodiscard]] Core::Container::TUniquePtr<IAudioModule> CreateAudioModule(const AudioModuleOptions& options = {});

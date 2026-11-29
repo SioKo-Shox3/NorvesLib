@@ -1,11 +1,14 @@
 ﻿#include "Audio/AudioDomain.h"
 #include "Audio/AudioComponent.h"
 
+#include "Audio/AmbienceMixerImpl.h"
 #include "Audio/AudioListenerComponent.h"
 #include "Audio/AudioListenerResolver.h"
 #include "Audio/AudioMixerDomain.h"
 #include "Audio/AudioOcclusionUpdater.h"
 #include "Audio/AudioSpatialHost.h"
+#include "Audio/AudioZoneComponent.h"
+#include "Audio/AudioZoneResolver.h"
 #include "Audio/FootstepSystemImpl.h"
 #include "Audio/NullAudioBackend.h"
 #include "Audio/SoundSystem.h"
@@ -72,7 +75,7 @@ namespace NorvesLib::Modules::Audio::Private
             }
         }
 
-        class AudioServiceModule final : public IAudioModule, public IAudioSpatialHost
+        class AudioServiceModule final : public IAudioModule, public IAudioSpatialHost, public IAudioZoneHost
         {
         public:
             explicit AudioServiceModule(Core::Container::TUniquePtr<IAudioService> service,
@@ -80,6 +83,8 @@ namespace NorvesLib::Modules::Audio::Private
                 : m_Service(std::move(service)), m_Mixer(Core::Container::MakeUnique<AudioMixerDomain>()), m_Options(options)
             {
                 m_FootstepSystem = Core::Container::MakeUnique<FootstepSystemImpl>(Random::Generator{});
+                m_AmbienceMixer = Core::Container::MakeUnique<AmbienceMixerImpl>(kAmbiencePhaseSeed);
+                m_AmbienceMixer->SetReverbTarget(m_Mixer.get());
                 if (bBackendCreateFailed)
                 {
                     SetFallbackStatus("backend_create_failed");
@@ -91,6 +96,7 @@ namespace NorvesLib::Modules::Audio::Private
                     SetAudioServiceSpatialVoiceSource(*m_Service, m_SoundSystem.get());
                     m_SoundSystem->BindMixer(m_Mixer.get());
                     m_FootstepSystem->SetSoundSystem(m_SoundSystem.get());
+                    m_AmbienceMixer->SetSoundSystem(m_SoundSystem.get());
                     m_SoundSystem->SetAudioOcclusion(GetAudioServiceOcclusion(*m_Service));
                 }
             }
@@ -121,6 +127,7 @@ namespace NorvesLib::Modules::Audio::Private
             {
                 Core::ClassRegistry::Get().RegisterClass(AudioComponent::StaticClass());
                 Core::ClassRegistry::Get().RegisterClass(AudioListenerComponent::StaticClass());
+                Core::ClassRegistry::Get().RegisterClass(AudioZoneComponent::StaticClass());
             }
 
             bool Initialize() override
@@ -137,6 +144,7 @@ namespace NorvesLib::Modules::Audio::Private
                     const char* reason = bServiceInitialized ? "bus_setup_failed" : GetFailureReason(result);
                     // SoundSystem の参照先を破棄する前に、参照する側を終了して外す。
                     m_FootstepSystem->SetSoundSystem(nullptr);
+                    m_AmbienceMixer->SetSoundSystem(nullptr);
                     m_SoundSystem->Shutdown();
                     SetAudioServiceSpatialVoiceSource(*m_Service, nullptr);
                     m_SoundSystem.reset();
@@ -151,6 +159,7 @@ namespace NorvesLib::Modules::Audio::Private
                     SetAudioServiceSpatialVoiceSource(*m_Service, m_SoundSystem.get());
                     m_SoundSystem->BindMixer(m_Mixer.get());
                     m_FootstepSystem->SetSoundSystem(m_SoundSystem.get());
+                    m_AmbienceMixer->SetSoundSystem(m_SoundSystem.get());
                     m_SoundSystem->SetAudioOcclusion(GetAudioServiceOcclusion(*m_Service));
                     result = InitializeServiceAndBuses(bServiceInitialized);
                     if (result == AudioResult::Success)
@@ -199,7 +208,40 @@ namespace NorvesLib::Modules::Audio::Private
                     {
                         emitter->SyncSpatialEmitter(*m_SoundSystem);
                     }
+
+                    AmbienceZoneOverride zone;
+                    if (!m_ListenerResolver.IsUsingFallback())
+                    {
+                        const auto* selected = SelectAudioZone(
+                            Core::Container::Span<AudioZoneComponent* const>(m_Zones), listener.Position);
+                        if (selected)
+                        {
+                            zone.bActive = true;
+                            zone.Indoor = *selected->getIndoor();
+                            zone.TimeConstantSeconds = *selected->getTimeConstantSeconds();
+                            switch (*selected->getReverbOverride())
+                            {
+                            case AudioZoneReverbOverride::None:
+                                break;
+                            case AudioZoneReverbOverride::Outdoor:
+                                zone.ReverbPreset = AudioReverbPresetId::Outdoor;
+                                zone.bHasReverbPreset = true;
+                                break;
+                            case AudioZoneReverbOverride::Forest:
+                                zone.ReverbPreset = AudioReverbPresetId::Forest;
+                                zone.bHasReverbPreset = true;
+                                break;
+                            case AudioZoneReverbOverride::Indoor:
+                                zone.ReverbPreset = AudioReverbPresetId::Indoor;
+                                zone.bHasReverbPreset = true;
+                                break;
+                            }
+                        }
+                    }
+                    m_AmbienceMixer->SetListenerPosition(listener.Position);
+                    m_AmbienceMixer->SetZoneOverride(zone);
                     m_FootstepSystem->Update(deltaSeconds);
+                    m_AmbienceMixer->Update(deltaSeconds);
                     m_SoundSystem->Update(deltaSeconds);
                 }
             }
@@ -208,9 +250,11 @@ namespace NorvesLib::Modules::Audio::Private
             {
                 m_bShutdown = true;
                 m_Listeners.clear();
+                m_Zones.clear();
                 m_SpatialEmitters.clear();
                 m_ListenerResolver.Reset();
                 m_FootstepSystem->Shutdown();
+                m_AmbienceMixer->Shutdown();
                 if (m_Service)
                 {
                     m_SoundSystem->Shutdown();
@@ -242,6 +286,16 @@ namespace NorvesLib::Modules::Audio::Private
             void UnregisterListener(AudioListenerComponent& listener) override
             {
                 UnregisterComponent(m_Listeners, listener);
+            }
+
+            void RegisterZone(AudioZoneComponent& zone) override
+            {
+                RegisterComponent(m_Zones, zone);
+            }
+
+            void UnregisterZone(AudioZoneComponent& zone) override
+            {
+                UnregisterComponent(m_Zones, zone);
             }
 
             void RegisterSpatialEmitter(AudioComponent& emitter) override
@@ -279,6 +333,11 @@ namespace NorvesLib::Modules::Audio::Private
                 return m_FootstepSystem.get();
             }
 
+            IAmbienceMixer* GetAmbienceMixer() override
+            {
+                return m_AmbienceMixer.get();
+            }
+
             const AudioBackendStatus& GetBackendStatus() const override
             {
                 return m_BackendStatus;
@@ -314,10 +373,12 @@ namespace NorvesLib::Modules::Audio::Private
             Core::Container::TUniquePtr<AudioMixerDomain> m_Mixer;
             Core::Container::TUniquePtr<SoundSystem> m_SoundSystem;
             Core::Container::TUniquePtr<FootstepSystemImpl> m_FootstepSystem;
+            Core::Container::TUniquePtr<AmbienceMixerImpl> m_AmbienceMixer;
             Core::Engine::Engine* m_Engine = nullptr;
             MainCameraAudioListenerSource m_CameraListenerSource;
             AudioListenerResolver m_ListenerResolver;
             Core::Container::VariableArray<AudioListenerComponent*> m_Listeners;
+            Core::Container::VariableArray<AudioZoneComponent*> m_Zones;
             Core::Container::VariableArray<AudioComponent*> m_SpatialEmitters;
             AudioModuleOptions m_Options;
             AudioBackendStatus m_BackendStatus;
