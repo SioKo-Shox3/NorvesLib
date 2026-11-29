@@ -164,7 +164,7 @@ namespace NorvesLib::Modules::AI::Perception
         void GatherListeners(const Core::World& world, float dt);
         void EvaluatePair(MemoryRecord& record, const Pair& pair);
         PerceptionTargetId ResolveNoiseTarget(Core::Scene::ColliderHandle collider) const;
-        void QueryNearbySources(const Math::Vector3& position);
+        void QueryNearbySources(const Math::Vector3& position, float smellSensitivity);
         /// 聞き手 1 人のヒントを、知覚者の予算の外で MaxUpdateHz ごとに更新する。
         void UpdatePlayerHints(float dt);
         void ResolveSightLines();
@@ -190,6 +190,7 @@ namespace NorvesLib::Modules::AI::Perception
         PerceptionScheduler m_Scheduler;
         Spatial::UniformGridHash m_Grid;
         Core::Container::VariableArray<EmitterSnapshot> m_Sources, m_PreviousSources;
+        float m_MaxScentStrength = 0.0f;
         Core::Container::VariableArray<PerceptionTargetId> m_ColliderTargets;
         Core::Container::VariableArray<float> m_Xs, m_Zs;
         Core::Container::VariableArray<uint32_t> m_Neighbors;

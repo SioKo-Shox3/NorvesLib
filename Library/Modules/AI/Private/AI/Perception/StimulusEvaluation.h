@@ -23,15 +23,16 @@ namespace NorvesLib::Modules::AI::Perception
     /// 入力が非有限、距離が 0 または MaxDistanceMeters 以上、刻みが 0 以下なら 0。
     uint32_t EstimateGrassSamples(const Math::Vector3& eye, const Math::Vector3& point, const VisionTuning& tuning);
 
-    /// 視覚の一組の費用。Rays = 固体遮蔽用の 1 本、GrassSamples = 各可視点の見積もりの和（uint32_t の上限まで）。
+    /// 視覚の一組の費用。Rays = 距離内の可視点ごとに地形・固体の 2 本、GrassSamples = 各可視点の見積もりの和（uint32_t の上限まで）。
     PerceptionWorkCost EstimateVisionPairCost(const Math::Vector3& eye, Core::Container::Span<const Math::Vector3> points,
                                               const VisionTuning& tuning);
 
-    /// 聴覚の一組の費用。Rays = hearingRayCost、GrassSamples = 0。
-    constexpr PerceptionWorkCost GetHearingPairCost(uint32_t hearingRayCost)
-    {
-        return {hearingRayCost, 0u};
-    }
+    /// 聴覚は静的形状に 1 本、最大 24 区間のそれぞれに地形のレイ 2 本と草の標本 1 点を使う。
+    inline constexpr PerceptionWorkCost kMaxHearingPairCost{49u, 24u};
+    PerceptionWorkCost EstimateHearingPairCost(const Math::Vector3& source, const Math::Vector3& listener);
+
+    /// 可視点 3 点の視覚と聴覚のうち、一組に必要なレイと草の標本それぞれの最大数。
+    PerceptionWorkCost GetMaxPerceptionPairCost(const VisionTuning& vision);
 
     /// 嗅覚の一組の費用。Rays = 0、GrassSamples = 0。
     constexpr PerceptionWorkCost GetSmellPairCost()
@@ -58,9 +59,14 @@ namespace NorvesLib::Modules::AI::Perception
     };
 
     /// EvaluateSmell の濃さを検知の濃さと感度で強さに換算する。
-    /// 感度が非有限・負、または検知の濃さが正の有限値でなければ強さは 0。
+    /// 感度・検知の濃さ・採用の下限が正の有限値でない場合や、換算した強さが下限未満の場合は強さを 0 とする。
     SmellStimulus EvaluateSmellStimulus(const SmellQuery& query, float sensitivity, const SmellTuning& smell,
                                         const StimulusTuning& stimulus);
+
+    /// 嗅覚の探索半径の上限（m、仮の値）。
+    inline constexpr float kMaxSmellSearchRadiusMeters = 2000.0f;
+    /// 匂いの強さと感度の積から、刺激の採用下限に届きうる水平距離を見積もる。
+    float ComputeSmellSearchRadius(const SmellTuning& smell, const StimulusTuning& stimulus, float sourceStrengthTimesSensitivity);
 
     /// 動きの可聴半径（m）= min(MaxLoudnessMeters, MetersPerSpeed × 速さ × 係数 × 10^(表面の dB / 20))。
     /// 速さが非有限・MinSpeed 未満、係数が非有限・0 以下なら 0。表面の dB が非有限なら 0 dB とみなす。

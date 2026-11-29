@@ -1,7 +1,9 @@
 ﻿// 知覚モデルと知覚の処理の調整値を既定値に重ねて読み込む。既定値と同梱 JSON の値はすべて仮の値。
 #include "AI/Perception/PerceptionTuning.h"
 
+#include "AI/Perception/StimulusEvaluation.h"
 #include "Asset/AssetFileReader.h"
+#include "Container/StringBuilder.h"
 #include "Text/JsonDocument.h"
 #include <cmath>
 #include <initializer_list>
@@ -151,7 +153,6 @@ namespace NorvesLib::Modules::AI::Perception
                 {"grassSamplesPerStep", next.Service.GrassSamplesPerStep},
                 {"minUpdateHz", next.Service.MinUpdateHz, Range::Positive},
                 {"maxUpdateHz", next.Service.MaxUpdateHz, Range::Positive},
-                {"hearingRayCost", next.Service.HearingRayCost},
             }},
             {"noise", {
                 {"metersPerSpeed", next.Noise.MetersPerSpeed, Range::Positive},
@@ -161,6 +162,7 @@ namespace NorvesLib::Modules::AI::Perception
             }},
             {"stimulus", {
                 {"smellDetectionConcentration", next.Stimulus.SmellDetectionConcentration, Range::Positive},
+                {"minSmellStrength", next.Stimulus.MinSmellStrength, Range::PositiveUnit},
                 {"solidRayClearanceMeters", next.Stimulus.SolidRayClearanceMeters, Range::NonNegative},
             }},
             {"hint", {
@@ -222,9 +224,18 @@ namespace NorvesLib::Modules::AI::Perception
         {
             return {false, "service.minUpdateHz は service.maxUpdateHz 以下にしてください。"};
         }
-        if (next.Service.HearingRayCost > next.Service.RaysPerStep)
+        const auto required = GetMaxPerceptionPairCost(next.Vision);
+        if (next.Service.RaysPerStep < required.Rays)
         {
-            return {false, "service.hearingRayCost は service.raysPerStep 以下にしてください。"};
+            Core::Container::AnsiStringBuilder error;
+            error.AppendFormat("service.raysPerStep は知覚の 1 組に必要な最大のレイ数 %u 本以上にしてください。", required.Rays);
+            return {false, error.ToString()};
+        }
+        if (next.Service.GrassSamplesPerStep < required.GrassSamples)
+        {
+            Core::Container::AnsiStringBuilder error;
+            error.AppendFormat("service.grassSamplesPerStep は知覚の 1 組に必要な最大の草の標本数 %u 以上にしてください。", required.GrassSamples);
+            return {false, error.ToString()};
         }
         outTuning = next;
         return {true, {}};

@@ -7,6 +7,7 @@
 #include "Component/GroundContactComponent.h"
 #include "Physics/ColliderComponent.h"
 #include "Engine/Engine.h"
+#include "Logging/LogMacros.h"
 #include "Object/Entity.h"
 
 #include <algorithm>
@@ -68,7 +69,16 @@ namespace NorvesLib::Modules::AI::Perception
         m_EngineGrass.SetVegetation(&engine.GetVegetation());
         m_EngineWind.SetEnvironment(&engine.GetEnvironment());
         m_Tuning = tuning;
-        m_Scheduler.SetBudget({tuning.Service.RaysPerStep, tuning.Service.GrassSamplesPerStep});
+        const auto required = GetMaxPerceptionPairCost(tuning.Vision);
+        auto& service = m_Tuning.Service;
+        if (service.RaysPerStep < required.Rays || service.GrassSamplesPerStep < required.GrassSamples)
+        {
+            service.RaysPerStep = std::max(service.RaysPerStep, required.Rays);
+            service.GrassSamplesPerStep = std::max(service.GrassSamplesPerStep, required.GrassSamples);
+            NORVES_LOG_WARNING("AI", "知覚の 1 組が固定ステップの予算に収まるよう調整しました。レイ %u → %u 本、草の標本 %u → %u 点。",
+                tuning.Service.RaysPerStep, service.RaysPerStep, tuning.Service.GrassSamplesPerStep, service.GrassSamplesPerStep);
+        }
+        m_Scheduler.SetBudget({service.RaysPerStep, service.GrassSamplesPerStep});
         m_Scheduler.SetUpdateHzRange(tuning.Service.MinUpdateHz, tuning.Service.MaxUpdateHz);
     }
 
@@ -90,6 +100,7 @@ namespace NorvesLib::Modules::AI::Perception
         m_Grid.Clear();
         m_Sources.clear();
         m_PreviousSources.clear();
+        m_MaxScentStrength = 0.0f;
         m_ColliderTargets.clear();
         m_Xs.clear();
         m_Zs.clear();
@@ -264,6 +275,7 @@ namespace NorvesLib::Modules::AI::Perception
 
     void PerceptionService::GatherEmitters(const Core::World& world, float dt)
     {
+        m_MaxScentStrength = 0.0f;
         m_PreviousSources.swap(m_Sources);
         m_Sources.clear();
         m_Xs.clear();
@@ -300,6 +312,10 @@ namespace NorvesLib::Modules::AI::Perception
                 const float lifetime = m_Tuning.Noise.MovementLifetimeSeconds;
                 source.MovementNoise = {{source.Position, radius, Core::Scene::ESoundClass::Footstep, source.Target.Collider, lifetime},
                                         lifetime, ++m_NoiseSequence};
+            }
+            if (std::isfinite(source.ScentStrength) && source.ScentStrength > m_MaxScentStrength)
+            {
+                m_MaxScentStrength = source.ScentStrength;
             }
             m_Xs.push_back(source.Position.x);
             m_Zs.push_back(source.Position.z);
@@ -370,10 +386,11 @@ namespace NorvesLib::Modules::AI::Perception
         return source != m_ColliderTargets.end() && source->Collider == collider ? *source : PerceptionTargetId{0, collider};
     }
 
-    void PerceptionService::QueryNearbySources(const Math::Vector3& position)
+    void PerceptionService::QueryNearbySources(const Math::Vector3& position, float smellSensitivity)
     {
         const float hearingRadius = m_Tuning.Noise.MaxLoudnessMeters * m_Tuning.Hearing.WindFactorMax;
-        m_Grid.QueryRadius(position.x, position.z, std::max(m_Tuning.Vision.MaxDistanceMeters, hearingRadius), m_Neighbors);
+        const float smellRadius = ComputeSmellSearchRadius(m_Tuning.Smell, m_Tuning.Stimulus, m_MaxScentStrength * smellSensitivity);
+        m_Grid.QueryRadius(position.x, position.z, std::max({m_Tuning.Vision.MaxDistanceMeters, hearingRadius, smellRadius}), m_Neighbors);
     }
 
     uint32_t PerceptionService::BeginPerceiverUpdate(uint64_t id)
@@ -399,14 +416,14 @@ namespace NorvesLib::Modules::AI::Perception
             if (InHearingRange(event, listener.Eye, m_Tuning.Hearing.WindFactorMax))
             {
                 record.Pairs.push_back({target, EPerceptionSense::Hearing, event.Position, event.Loudness,
-                    GetHearingPairCost(m_Tuning.Service.HearingRayCost), event.Kind, noise.Sequence});
+                    EstimateHearingPairCost(event.Position, listener.Eye), event.Kind, noise.Sequence});
             }
         };
         for (const auto& noise : m_ActiveNoises)
         {
             addNoise(noise, ResolveNoiseTarget(noise.Event.SourceCollider));
         }
-        QueryNearbySources(listener.Eye);
+        QueryNearbySources(listener.Eye, listener.SmellSensitivity);
         const bool hasVision = std::isfinite(listener.VisionSensitivity) && listener.VisionSensitivity > 0.0f;
         for (const auto index : m_Neighbors)
         {
@@ -635,7 +652,7 @@ namespace NorvesLib::Modules::AI::Perception
         {
             addNoise(noise.Event, ResolveNoiseTarget(noise.Event.SourceCollider));
         }
-        QueryNearbySources(ear);
+        QueryNearbySources(ear, listener->SmellSensitivity);
         for (const auto index : m_Neighbors)
         {
             const auto& source = m_Sources[index];

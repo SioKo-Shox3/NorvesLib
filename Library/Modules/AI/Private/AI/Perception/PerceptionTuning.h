@@ -18,7 +18,6 @@ namespace NorvesLib::Modules::AI::Perception
         uint32_t GrassSamplesPerStep = 4096; ///< 固定ステップごとの草の標本の予算。
         float MinUpdateHz = 5.0f; ///< 知覚者の更新周波数の下限（Hz）。
         float MaxUpdateHz = 10.0f; ///< 知覚者の更新周波数の上限（Hz）。
-        uint32_t HearingRayCost = 4; ///< 聴覚の一組で消費するレイの予算（本）。音の評価器がレイを撃ち直す上限に合わせる。
     };
 
     /// 動きの騒音の調整値。既定値はすべて仮の値。
@@ -35,6 +34,7 @@ namespace NorvesLib::Modules::AI::Perception
     {
         float SmellDetectionConcentration = 0.1f; ///< 嗅覚の強さ 1 に相当する濃さ（源の強さと同じ単位）。
         float SolidRayClearanceMeters = 0.02f; ///< 固体へのレイを可視点の手前で止める余裕（m）。
+        float MinSmellStrength = 0.05f; ///< 嗅覚の刺激として採る強さの下限。
     };
 
     /// プレイヤー向けのヒントの調整値。既定値はすべて仮の値。
