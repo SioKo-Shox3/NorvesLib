@@ -13216,3 +13216,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証（前回の指摘への対応差分 f8a4e8d）。
 - Notes: なし。
 - U10 偽のフォーカスの喪失中は窓の入口で OS の入力を止め、閉じる要求の時刻を確保の失敗でも期限判定に要る分だけ残す: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 差し戻しの直し（2026-11-29、run 20261129-145219・反復 3。上の U10 はこの項目の単位）
+- Done: 評価の差し戻し 2 点を直した。(1) `--simulate-focus-loss-at-frame` の偽の喪失の間は、実際の窓にフォーカスがあっても OS の入力（キー・文字・マウスのボタン・移動・ホイール・raw mouse）を窓の入口で入力系へ渡さない: `IWindow::SetInputSuppressed()`（既定は何もしない）を足し、`WindowsWindow` は抑止中の入力の分岐と WM_CHAR を作る前の判定（`ShouldTranslateKeyMessage`）を止める。抑止の切り替えではキーの repeat と raw mouse の履歴を消し、抑止の前から押し続けたキーの repeat だけで操作を再開させない。`ApplicationProcessor` は偽の喪失の開始・終了と窓の接続を切るときに切り替える。(2) 閉じる要求の期限判定がメモリの確保の失敗で誤らない: `WindowsWindow` は WM_CLOSE の列を伸ばせないとき、先頭（前の保留との間隔に使う）・新しい時刻・最も短い隣の間隔の両端を残して途中の 1 件を外し、空いた枠へ入れる（期限の判定は隣どうしの間隔のどれかが上限の内かで決まるので、判定は変わらない）。`WindowsApplication` は集約の列をやめ、登録時に窓ごとの先頭 1 件の枠を用意して、回収では確保せずに各窓の先頭の最小（同じ時刻なら登録の早い窓）を返す。
+- 証拠: `.harness/runs/20261129-145219/verify-G15-GR119-WINDOW-EVENTS-U10.txt`（`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0・コンパイラの警告 0 で、`ApplicationProcessor.cpp`・`WindowsWindow.cpp`・`WindowsApplication.cpp` をコンパイルして `Game.exe` を生成）。2 通りの numstat は 6 ファイルすべてで一致。verify の ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、`--simulate-focus-loss-at-frame=<n>` で起動すると、n フレームから 60 フレームの間はキー・マウスを押してもカメラや操作が動かず、戻った後は押し直すと動く。× を続けて押したときの動きは前のまま（Game の handler は AllowExit なので 1 回目で終わる）。
+- Next: ランナーの評価者の反証（前回の指摘への対応差分 d299fcf）。
+- Notes: 既知の限界: 確保の失敗で窓の列から外した時刻が、別の窓の要求とだけ上限の内の組を作っていた場合、その組は見落とし得る（窓ごとの列の中の最も短い間隔は残す）。外した窓が取り出し済みだった閉じる要求は、その窓とともに捨てる。窓のカーソルの適用（固定・非表示）の判定は実際のフォーカスのままで、抑止では変えていない。
