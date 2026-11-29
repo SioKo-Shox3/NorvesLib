@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace NorvesLib::Modules::Audio::Private
@@ -489,6 +490,25 @@ namespace NorvesLib::Modules::Audio::Private
         return definition.Clips[selected];
     }
 
+    void SoundSystem::PushNoiseEvent(const SoundDefinition& definition, const Math::Vector3& position, bool bGlobal,
+                                     const SoundPlayParams& params)
+    {
+        if (m_NoiseQueue && definition.NoiseRadius > 0.0f)
+        {
+            // 途中のあふれで出来事を落とさないよう、振幅は倍精度で求めて float の最大有限値で頭打ちにする。
+            const double amplitude = params.Volume <= 0.0f ? 0.0 :
+                std::pow(10.0, static_cast<double>(definition.VolumeDb) / 20.0) * static_cast<double>(params.Volume);
+            constexpr float maxLoudness = std::numeric_limits<float>::max();
+            m_NoiseQueue->Push({
+                .Position = bGlobal ? m_Listener.Position : position,
+                .RadiusMeters = definition.NoiseRadius,
+                .Loudness = amplitude >= maxLoudness ? maxLoudness : static_cast<float>(amplitude),
+                .Category = definition.SoundClass,
+                .SourceObjectId = params.OwnerKey,
+            });
+        }
+    }
+
     AudioResult SoundSystem::Play(SoundId id, const Math::Vector3& position, bool bGlobal,
                                   const SoundPlayParams& params, SoundInstanceHandle& outHandle, uint32_t forcedClipIndex,
                                   bool bRequirePhysicalVoice)
@@ -504,7 +524,7 @@ namespace NorvesLib::Modules::Audio::Private
         const SoundDefinition& definition = found->second;
         Instance instance;
         instance.DefinitionId = id;
-        instance.DuckTag = definition.DuckTag;
+        instance.DuckTag = params.DuckTag.IsValid() ? params.DuckTag : definition.DuckTag;
         instance.Params = params;
         instance.OwnerKey = params.OwnerKey;
         instance.Position = position;
@@ -527,6 +547,10 @@ namespace NorvesLib::Modules::Audio::Private
             {
                 return AudioResult::InvalidState;
             }
+        }
+        PushNoiseEvent(definition, position, bGlobal, params);
+        if (instance.bSpatial)
+        {
             instance.ComputeSpatial(m_Listener);
             instance.bVirtual = instance.bVirtualByDistance;
             // 物理ボイスでの開始を求める要求は、休眠で始まるなら受付前に断る。
@@ -972,6 +996,14 @@ namespace NorvesLib::Modules::Audio::Private
             m_Service.SetVoiceFrequencyRatio(instance.Voice, ratio) == AudioResult::Success)
         {
             instance.LastFrequencyRatio = ratio;
+        }
+    }
+
+    void SoundSystem::SetNoiseQueue(AudioNoiseQueue* queue)
+    {
+        if (IsOwnerThread() && !m_bShutdown)
+        {
+            m_NoiseQueue = queue;
         }
     }
 
