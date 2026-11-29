@@ -13871,3 +13871,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G13-GR23-SCENT-PASS): パストレーサーの経路では拡張の登録簿が拡張を作らない（`RenderExtensionRegistry` の `bPathTracingPipeline`）ので、帯のパスは入らない。`--ai-scent-fog` は高さフォグ（`VolumetricFogParameters` の `DensityAtBaseHeight`。描画側の上限 10）を場面の間だけ有効にして密度を設定し、抜けるときに有効の状態を含めて元へ戻す。撮影はバックバッファ（表示の解像度）で、帯と参照の画素は撮影の寸法でカメラから射影する。
 - U8 帯の色を目標の輝度を持つ低彩度の色へマスクで補間する: 着地(直し 0 回)
 - U9 表示の窓の各点の元の弧長を保ち、線分の S0/S1 に使う: 着地(直し 0 回)
+- U10 帯の GPU 資源を初めて描くフレームまで作らず、描いた回数を数える口を足す: 着地(直し 0 回)

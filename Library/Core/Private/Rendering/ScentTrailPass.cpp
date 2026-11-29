@@ -12,6 +12,7 @@
 #include "RHI/IDevice.h"
 #include <cmath>
 #include <cstddef>
+#include <utility>
 
 namespace NorvesLib::Core::Rendering
 {
@@ -76,7 +77,10 @@ namespace NorvesLib::Core::Rendering
         }
     }
 
-    ScentTrailPass::ScentTrailPass() = default;
+    ScentTrailPass::ScentTrailPass(Container::TSharedPtr<ScentTrailDrawFeedback> feedback)
+        : m_Feedback(std::move(feedback))
+    {
+    }
 
     ScentTrailPass::~ScentTrailPass()
     {
@@ -100,6 +104,12 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
+        m_bInitialized = true;
+        return true;
+    }
+
+    bool ScentTrailPass::CreateResources(const ViewRenderContext& context)
+    {
         RHI::GraphicsPipelineDesc pipeline;
         pipeline.vertexShader = context.ShaderMgr->LoadShader("fullscreen.vert", RHI::ShaderStage::Vertex);
         pipeline.pixelShader = context.ShaderMgr->LoadShader("scent_trail.frag", RHI::ShaderStage::Pixel);
@@ -113,10 +123,10 @@ namespace NorvesLib::Core::Rendering
         layout.bindings.push_back({0, RHI::ResourceBindType::CombinedImageSampler, RHI::ShaderStage::Pixel});
         layout.bindings.push_back({1, RHI::ResourceBindType::CombinedImageSampler, RHI::ShaderStage::Pixel});
         layout.bindings.push_back({2, RHI::ResourceBindType::ConstantBuffer, RHI::ShaderStage::Pixel});
-        m_DescriptorSetLayout = context.Device->GetOrCreateDescriptorSetLayout(layout);
+        auto descriptorSetLayout = context.Device->GetOrCreateDescriptorSetLayout(layout);
         RHI::SamplerDesc sampler;
         sampler.addressU = sampler.addressV = sampler.addressW = RHI::TextureAddressMode::Clamp;
-        m_PointSampler = context.Device->CreateSampler(sampler);
+        auto pointSampler = context.Device->CreateSampler(sampler);
 
         RHI::AttachmentDesc color;
         color.format = OutputFormat;
@@ -127,15 +137,14 @@ namespace NorvesLib::Core::Rendering
         color.finalState = RHI::ResourceState::ShaderResource;
         RHI::RenderPassDesc renderPass;
         renderPass.colorAttachments.push_back(color);
-        m_RenderPass = context.Device->CreateRenderPass(renderPass);
-        if (!m_RenderPass || !m_DescriptorSetLayout || !m_PointSampler)
+        auto trailRenderPass = context.Device->CreateRenderPass(renderPass);
+        if (!trailRenderPass || !descriptorSetLayout || !pointSampler)
         {
             NORVES_LOG_ERROR("ScentTrailPass", "レンダーパス、記述子の配置、サンプラーを用意できませんでした");
-            Shutdown();
             return false;
         }
 
-        pipeline.renderPass = m_RenderPass;
+        pipeline.renderPass = trailRenderPass;
         pipeline.descriptorSetLayouts.push_back(layout);
         pipeline.rasterState.cullMode = RHI::CullMode::None;
         pipeline.depthStencilState.depthTestEnable = false;
@@ -145,10 +154,11 @@ namespace NorvesLib::Core::Rendering
         if (!m_Pipeline)
         {
             NORVES_LOG_ERROR("ScentTrailPass", "匂いの帯の描画パイプラインを作れませんでした");
-            Shutdown();
             return false;
         }
-        m_bInitialized = true;
+        m_RenderPass = std::move(trailRenderPass);
+        m_DescriptorSetLayout = std::move(descriptorSetLayout);
+        m_PointSampler = std::move(pointSampler);
         return true;
     }
 
@@ -161,6 +171,7 @@ namespace NorvesLib::Core::Rendering
         m_InputColor = {};
         m_Depth = {};
         m_OutputColor = {};
+        m_bResourceCreationFailed = false;
         m_bInitialized = false;
     }
 
@@ -179,12 +190,12 @@ namespace NorvesLib::Core::Rendering
         m_Depth = {};
         m_OutputColor = {};
         const ViewRenderContext* context = builder.GetContext();
-        if (!context)
+        if (!context || !m_bInitialized || m_bResourceCreationFailed)
         {
             return;
         }
         const auto trails = context->FindExtensionArray(kScentTrailRenderDataKey);
-        if (trails.size() != 1 || !CanDrawTrail(trails[0]) || !m_bInitialized ||
+        if (trails.size() != 1 || !CanDrawTrail(trails[0]) ||
             !context->FrameResources || !context->GetActiveCamera() ||
             !std::isfinite(context->ExtensionFrame.GameTotalTime))
         {
@@ -192,10 +203,26 @@ namespace NorvesLib::Core::Rendering
         }
         const uint32_t width = context->GetActiveRenderWidth();
         const uint32_t height = context->GetActiveRenderHeight();
-        // 深度の有無だけを先に調べ、色も読めた場合だけ両方の名前付き読み取りを残す。
         RGTextureHandle depth;
-        if (!width || !height || !builder.TryGetTexture(RenderGraphResourceNames::SceneDepth, depth) ||
-            !builder.TryReadTexture(RenderGraphResourceNames::ToneMappedColor, m_InputColor))
+        if (!width || !height || !builder.TryGetTexture(RenderGraphResourceNames::SceneDepth, depth))
+        {
+            return;
+        }
+        if (!m_Pipeline)
+        {
+            // 初回は色の有無も宣言前に調べ、資源がそろってから読み取りを登録する。
+            RGTextureHandle color;
+            if (!builder.TryGetTexture(RenderGraphResourceNames::ToneMappedColor, color))
+            {
+                return;
+            }
+            if (!CreateResources(*context))
+            {
+                m_bResourceCreationFailed = true;
+                return;
+            }
+        }
+        if (!builder.TryReadTexture(RenderGraphResourceNames::ToneMappedColor, m_InputColor))
         {
             return;
         }
@@ -217,7 +244,8 @@ namespace NorvesLib::Core::Rendering
         }
         const auto trails = context.FindExtensionArray(kScentTrailRenderDataKey);
         const CameraProxy* camera = context.GetActiveCamera();
-        if (trails.size() != 1 || !camera || !context.FrameResources)
+        if (trails.size() != 1 || !camera || !context.FrameResources ||
+            (!context.PendingFrameCommands && !(context.Renderer && context.CommandList)))
         {
             return;
         }
@@ -290,19 +318,26 @@ namespace NorvesLib::Core::Rendering
         set->Update();
         context.EnqueueFullscreenPass(m_RenderPass, framebuffer, context.GetActiveLocalViewport(),
                                       context.GetActiveLocalScissor(), m_Pipeline, set);
+        if (m_Feedback)
+        {
+            m_Feedback->LastRecordedFrameNumber.Store(context.ExtensionFrame.FrameNumber);
+            m_Feedback->RecordedDraws.FetchAdd(1);
+        }
     }
 
-    Container::TUniquePtr<IViewPass> CreateScentTrailPass(void*)
+    Container::TUniquePtr<IViewPass> CreateScentTrailPass(void* context)
     {
-        return Container::MakeUnique<ScentTrailPass>();
+        const auto* feedback = static_cast<const Container::TSharedPtr<ScentTrailDrawFeedback>*>(context);
+        return Container::MakeUnique<ScentTrailPass>(feedback ? *feedback : nullptr);
     }
 
-    bool RegisterScentTrailExtension(RenderExtensionRegistry& registry)
+    bool RegisterScentTrailExtension(RenderExtensionRegistry& registry,
+                                     const Container::TSharedPtr<ScentTrailDrawFeedback>* feedback)
     {
         RenderExtensionDesc desc;
         desc.Name = kScentTrailExtensionName;
         desc.Stage = RenderExtensionStage::PostTonemap;
         desc.Order = 0;
-        return registry.Register(desc, {CreateScentTrailPass, nullptr});
+        return registry.Register(desc, {CreateScentTrailPass, const_cast<Container::TSharedPtr<ScentTrailDrawFeedback>*>(feedback)});
     }
 } // 名前空間 NorvesLib::Core::Rendering
