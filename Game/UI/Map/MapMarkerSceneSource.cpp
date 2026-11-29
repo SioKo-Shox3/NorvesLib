@@ -70,8 +70,24 @@ namespace Game::UI::Map
             return result;
         }
 
+        bool ReserveMarkerId(Container::Set<Container::String>& seen, const Container::String& id,
+                             const Container::String& key)
+        {
+            if (id.empty())
+            {
+                return false;
+            }
+            if (!seen.insert(id).second)
+            {
+                NORVES_LOG_WARNING("MapMarker", "マーカー ID %s が重複しています。Key「%s」の配置は地図に出しません",
+                                   id.c_str(), key.c_str());
+                return false;
+            }
+            return true;
+        }
+
         void CollectEntity(const Entity& entity, Container::VariableArray<MapMarkerDesc>& out,
-                           Container::VariableArray<Container::String>& keys)
+                           Container::Set<Container::String>& seen)
         {
             if (entity.IsPendingDestroy())
             {
@@ -93,12 +109,11 @@ namespace Game::UI::Map
                     if (const auto* rest = NorvesLib::Core::CastTo<Level::RestPointComponent>(inner))
                     {
                         auto id = MakeMarkerId("rest", *rest->getPointId(), key, emptyRestIdCount);
-                        if (id.empty())
+                        if (!ReserveMarkerId(seen, id, key))
                         {
                             continue;
                         }
                         auto& marker = out.emplace_back();
-                        keys.push_back(key);
                         marker.Id = std::move(id);
                         marker.Category = MapMarkerCategory::Bed;
                         marker.LabelKey = *rest->getNameKey();
@@ -109,14 +124,13 @@ namespace Game::UI::Map
                     }
                     else if (const auto* poi = NorvesLib::Core::CastTo<Level::PoiMarkerComponent>(inner))
                     {
-                        // 地図での表示を切り替えても、後続の見どころの番号を保つ。
+                        // 非表示でも ID を確保し、発見の印が後の配置へ移るのを防ぐ。
                         auto id = MakeMarkerId("poi", *poi->getPoiId(), key, emptyPoiIdCount);
-                        if (!poi->getbShownOnMap() || id.empty())
+                        if (!ReserveMarkerId(seen, id, key) || !poi->getbShownOnMap())
                         {
                             continue;
                         }
                         auto& marker = out.emplace_back();
-                        keys.push_back(key);
                         marker.Id = std::move(id);
                         marker.Category = IsDestination(*poi->getCategory())
                             ? MapMarkerCategory::Destination : MapMarkerCategory::Landmark;
@@ -131,7 +145,7 @@ namespace Game::UI::Map
 
             for (const Entity* child : entity.GetChildEntities())
             {
-                CollectEntity(*child, out, keys);
+                CollectEntity(*child, out, seen);
             }
         }
     }
@@ -158,49 +172,10 @@ namespace Game::UI::Map
             return;
         }
 
-        const size_t first = out.size();
-        Container::VariableArray<Container::String> keys;
+        Container::Set<Container::String> seen;
         for (const Entity* root : m_World->GetRootEntities())
         {
-            CollectEntity(*root, out, keys);
-        }
-
-        // 後から現れる元の ID も予約し、重複した配置の代替 ID に使わせない。
-        Container::Set<Container::String> originalIds;
-        for (size_t i = first; i < out.size(); ++i)
-        {
-            originalIds.insert(out[i].Id);
-        }
-        Container::Set<Container::String> assignedIds;
-        for (size_t i = first; i < out.size(); ++i)
-        {
-            auto& id = out[i].Id;
-            if (assignedIds.insert(id).second)
-            {
-                continue;
-            }
-
-            const auto& key = keys[i - first];
-            for (size_t ordinal = key.empty() ? 2 : 1; ; ++ordinal)
-            {
-                Container::String candidate = id;
-                if (ordinal > 1)
-                {
-                    AppendOrdinal(candidate, ordinal);
-                }
-                if (!key.empty())
-                {
-                    candidate += '@';
-                    candidate += key;
-                }
-                if (!originalIds.contains(candidate) && assignedIds.insert(candidate).second)
-                {
-                    NORVES_LOG_WARNING("MapMarker", "マーカー ID %s が重複しています。Key「%s」の配置を %s として出します",
-                                       id.c_str(), key.c_str(), candidate.c_str());
-                    id = std::move(candidate);
-                    break;
-                }
-            }
+            CollectEntity(*root, out, seen);
         }
     }
 }
