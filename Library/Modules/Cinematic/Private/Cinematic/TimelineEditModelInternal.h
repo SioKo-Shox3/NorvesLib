@@ -192,4 +192,67 @@ namespace NorvesLib::Modules::Cinematic::TimelineEditInternal
         }
         return static_cast<int32_t>(it - keys.begin());
     }
+
+    /// 有限で、四元数なら少なくとも一つの成分が非ゼロの値だけを受け付ける。
+    inline bool IsUsableKeyValue(const TimelineKeyValue& value)
+    {
+        const auto& rotation = value.Rotation;
+        return IsFiniteKeyValue(value) &&
+               (value.Type != TimelineKeyValueType::Quaternion ||
+                rotation.x != 0.0f || rotation.y != 0.0f || rotation.z != 0.0f || rotation.w != 0.0f);
+    }
+
+    inline bool AreKeyValuesEqual(float a, float b)
+    {
+        return a == b;
+    }
+
+    inline bool AreKeyValuesEqual(const Math::Vector3& a, const Math::Vector3& b)
+    {
+        return a.x == b.x && a.y == b.y && a.z == b.z;
+    }
+
+    inline bool AreKeyValuesEqual(const Math::Quaternion& a, const Math::Quaternion& b)
+    {
+        return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w;
+    }
+
+    inline bool AreKeyValuesEqual(bool a, bool b)
+    {
+        return a == b;
+    }
+
+    /// 時刻と値に加え、補間で使う欄も成分ごとに比較する。
+    template <typename T>
+    bool AreKeysEqual(const TimelineKey<T>& a, const TimelineKey<T>& b)
+    {
+        return a.Tick == b.Tick && AreKeyValuesEqual(a.Value, b.Value) &&
+               a.Interp == b.Interp && a.Ease == b.Ease &&
+               a.TangentIn.X == b.TangentIn.X && a.TangentIn.Y == b.TangentIn.Y &&
+               a.TangentOut.X == b.TangentOut.X && a.TangentOut.Y == b.TangentOut.Y;
+    }
+
+    /// 同時刻のキーを丸ごと置き換えるか、昇順を保って挿入する。
+    template <typename T>
+    bool UpsertKey(TimelineChannel<T>& channel, const TimelineKey<T>& key)
+    {
+        auto& keys = channel.Keys;
+        const auto it = std::lower_bound(keys.begin(), keys.end(), key.Tick, [](const auto& existing, TimelineTick tick)
+        {
+            return existing.Tick < tick;
+        });
+        if (it != keys.end() && it->Tick == key.Tick)
+        {
+            if (AreKeysEqual(*it, key))
+            {
+                return false;
+            }
+            *it = key;
+        }
+        else
+        {
+            keys.insert(it, key);
+        }
+        return true;
+    }
 } // namespace NorvesLib::Modules::Cinematic::TimelineEditInternal
