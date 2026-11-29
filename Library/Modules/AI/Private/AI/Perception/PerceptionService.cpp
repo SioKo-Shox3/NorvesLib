@@ -393,7 +393,8 @@ namespace NorvesLib::Modules::AI::Perception
             return;
         }
         CancelHintUpdate();
-        if (m_HintSink && generation != m_ObservedHintListenerGeneration)
+        // 貸し先を替えたときも元に戻したときも、世代番号が同じでも今の貸し先に以前公開したヒントを消す。
+        if (m_HintSink)
         {
             m_HintSink->Clear();
         }
@@ -438,7 +439,7 @@ namespace NorvesLib::Modules::AI::Perception
     void PerceptionService::QueryNearbySources(const Math::Vector3& position, float smellSensitivity)
     {
         const double smellRadius = ComputeSmellSearchRadius(m_Tuning.Smell, m_Tuning.Stimulus,
-            static_cast<double>(m_MaxScentStrength) * smellSensitivity);
+            m_MaxScentStrength, smellSensitivity);
         const double hearingRadius = static_cast<double>(m_Tuning.Noise.MaxLoudnessMeters) * m_Tuning.Hearing.WindFactorMax;
         const double visionRadius = m_Tuning.Vision.MaxDistanceMeters;
         const double radius = std::fmax(visionRadius, std::fmax(hearingRadius, smellRadius));

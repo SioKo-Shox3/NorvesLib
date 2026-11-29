@@ -188,18 +188,29 @@ namespace NorvesLib::Modules::AI::Perception
         return result;
     }
 
-    double ComputeSmellSearchRadius(const SmellTuning& smell, const StimulusTuning& stimulus, double sourceStrengthTimesSensitivity)
+    double ComputeSmellSearchRadius(const SmellTuning& smell, const StimulusTuning& stimulus, double sourceStrength, double sensitivity)
     {
-        if (!IsPositiveFinite(sourceStrengthTimesSensitivity) || !IsValidSmellTuning(smell) ||
+        if (!IsPositiveFinite(sourceStrength) || !IsPositiveFinite(sensitivity) || !IsValidSmellTuning(smell) ||
             !IsPositiveFinite(stimulus.SmellDetectionConcentration) || !IsPositiveFinite(stimulus.MinSmellStrength))
         {
-            return 0.0f;
+            return 0.0;
+        }
+
+        // 強さと濃さを単精度に丸めるときの相対誤差と、非正規化数の領域での絶対誤差を覆う。
+        constexpr double floatLowerFactor = 1.0 - 0x1p-23;
+        constexpr double floatAbsoluteMargin = 0x1p-149;
+        const double minStrength = stimulus.MinSmellStrength * floatLowerFactor - floatAbsoluteMargin;
+        // 感度と検出濃度による換算には倍精度の乗除の余裕を、濃さには exp・hypot・lerp の余裕を含める。
+        const double minConcentrationFloat = minStrength * stimulus.SmellDetectionConcentration / sensitivity * (1.0 - 0x1p-50);
+        const double minConcentration = (minConcentrationFloat * floatLowerFactor - floatAbsoluteMargin) * (1.0 - 0x1p-40);
+        if (minStrength <= 0.0 || minConcentration <= 0.0)
+        {
+            return kMaxSmellSearchRadiusMeters;
         }
 
         // 無風と風ありの補間は両者の最大値以下。水平距離 d で無風・風上の減衰は exp(−d/L) で、
         // 風上の項だけに UpwindFactor が掛かる。各項が採用下限に達する距離を求める。
-        const double k = sourceStrengthTimesSensitivity /
-            (static_cast<double>(stimulus.SmellDetectionConcentration) * stimulus.MinSmellStrength);
+        const double k = sourceStrength / minConcentration;
         const double logK = k > 1.0 ? std::log(k) : 0.0;
         const double upwindK = smell.UpwindFactor * k;
         const double upwindRadius = upwindK > 1.0 ? smell.UpwindLengthMeters * std::log(upwindK) : 0.0;
@@ -214,7 +225,9 @@ namespace NorvesLib::Modules::AI::Perception
             return kMaxSmellSearchRadiusMeters;
         }
         const double crossRadius = smell.CrossSigmaBaseMeters * q / (1.0 - spread);
-        const double radius = std::max({smell.CalmLengthMeters * logK, upwindRadius, smell.DownwindLengthMeters * logK, crossRadius});
+        // log の誤差と、格子の二乗距離と嗅覚モデルの hypot の丸めの差を覆う。
+        const double radius = std::max({smell.CalmLengthMeters * logK, upwindRadius, smell.DownwindLengthMeters * logK, crossRadius})
+            * (1.0 + 0x1p-40);
         if (!std::isfinite(radius) || radius >= kMaxSmellSearchRadiusMeters)
         {
             return kMaxSmellSearchRadiusMeters;
