@@ -829,6 +829,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/TextureAsyncTypes.h
     Public/Rendering/VertexLayout.h
     Public/Rendering/MeshTypes.h
+    Public/Rendering/MeshVertexExtra.h
     Public/Rendering/SkinnedMeshTypes.h
     Public/Rendering/FurTypes.h
     Public/Rendering/FurShellLod.h
@@ -1040,6 +1041,7 @@ set(PUBLIC_HEADERS
     Public/Component/SpotLightComponent.h
     Public/Component/CameraComponent.h
     # Math
+    Public/Math/HalfFloat.h
     Public/Math/MathForward.h
     Public/Math/MathTypes.h
     Public/Math/Matrix4x4.h
