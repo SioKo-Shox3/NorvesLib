@@ -24,7 +24,6 @@ namespace NorvesLib::Modules::Audio::Private
             m_Pending = {};
             m_bHasPending = false;
             m_bHasActive = true;
-            m_WarnedNames.clear();
             ++m_Diagnostics.AppliedReloadCount;
         }
     }

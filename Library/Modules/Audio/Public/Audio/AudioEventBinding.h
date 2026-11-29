@@ -67,7 +67,7 @@ namespace NorvesLib::Modules::Audio
         virtual AudioResult Reload(Core::Container::Span<const uint8_t> jsonBytes, AudioEventReloadReport& outReport) = 0;
 
         /// 有効な定義がなければ無音とし、DroppedNoDefinitionCount を増やして InvalidState を返す。
-        /// 未登録の名前は無音とし、UnknownEventCount を増やして Rejected を返す。警告は名前ごとに初回だけ出す。
+        /// 未登録の名前は無音とし、UnknownEventCount を増やして Rejected を返す。警告は名前ごとに初回だけ出し、定義を適用し直しても同じ名前で再び警告しない。
         /// 登録済みなら 3d 指定時は position で 3D 再生し、それ以外は 2D 再生する。再生は一回で、その結果を返す。
         /// duck_tag があれば、そのタグでダッキングを掛ける。ownerKey は再生の持ち主を示し、音の出来事の SourceObjectId にも使う。
         virtual AudioResult Post(Core::Identity eventName, const Math::Vector3& position, uint64_t ownerKey) = 0;
