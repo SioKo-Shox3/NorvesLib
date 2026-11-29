@@ -13572,3 +13572,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U16 順に再生して通るラベルも到達として数える: 着地(直し 0 回)
 - U17 読み込みの診断の行を入力のノードに結び付け、構文エラーにも行を付ける: 着地(直し 0 回)
 - U18 四元数のキーを double で正規化し、全体のビルドを通す: 着地(直し 0 回)
+## G14-GR66-TIMELINE-CORE 差し戻しの直し 2(2026-11-29、run 20261129-195221)
+- Done: ラベルの到達は、再生の開始・飛び先への着地・空の default の後から次に実行する op の tick まで(無ければ duration まで)の区間を通るラベルも数え、到達しないラベルだけを警告する(参照の有無で文言を分ける)。読み込みの診断の行は入力のノードに結び付けた: 行の表を JSON 木と同じ形のノードの木にし、読み手が出す診断はその場でノードの行(欠落はその欄を持つべきオブジェクトの行、同名の欄の食い違いや版の不一致はその欄の行)を持ち、lint の診断はパスを木の上でたどって(区切りで切った短い名前を先に、同名なら後の欄を先に)行を引く。JSON の構文エラー(NaN など)は位置から行を求める。四元数のキーは double で正規化し、[1e20,0,0,0] や [1e-30,0,0,0] でも回転を保つ。
+- 確かめ: タスクの verify のビルドの行(試験のターゲットを外した形)`cmake --build build --config Debug -- /m:1` が終了コード 0、エラー 0 件で `NorvesCinematicDomain.lib`・`Game.exe` まで通った(Cinematic からの警告 0 件)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。verify の ctest の行は、試験を回さない決まりで回していない。
+- 人が見るときの見どころ: 画面に出る変更は無い(再生と適用先の結線は G14-GR66-PLAYER・G14-GR66-GAMEMODE・G14-GR66-TRACKS)。
+- Next: G14-GR66-PLAYER がこの評価器と `CollectEvents` を使う。
+- Notes: 位置の無い構文エラー(Unicode の表現が不正など)とメモリ上のタイムラインの lint の診断の行は 0 のまま。done-when (4) の試験と fixture は、試験を作らない決まりで作っていない。
