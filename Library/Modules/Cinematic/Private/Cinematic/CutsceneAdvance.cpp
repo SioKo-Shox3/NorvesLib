@@ -121,6 +121,13 @@ namespace NorvesLib::Modules::Cinematic
 
             for (const auto& ref : refs)
             {
+                // 再訪した寿命のキーも、通し再生と同じ順で反映する。
+                if (ref.Kind == TimelineTrackKind::Lifecycle)
+                {
+                    outItems.push_back(ref);
+                    continue;
+                }
+
                 const auto& track = timeline.Tracks[ref.TrackIndex];
                 size_t itemCount;
                 switch (ref.Kind)
@@ -139,7 +146,6 @@ namespace NorvesLib::Modules::Cinematic
                     }
                     itemCount = track.Audio.Cues.size();
                     break;
-                case TimelineTrackKind::Lifecycle: itemCount = track.Lifecycle.Keys.size(); break;
                 case TimelineTrackKind::Control:   itemCount = track.Control.Ops.size(); break;
                 default: continue;
                 }
