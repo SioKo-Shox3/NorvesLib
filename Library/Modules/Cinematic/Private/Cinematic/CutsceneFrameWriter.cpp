@@ -87,13 +87,13 @@ namespace NorvesLib::Modules::Cinematic
         m_LastShotIndex = camera.ShotIndex;
     }
 
-    void CutsceneFrameWriter::ReleaseCamera(ICutsceneHost& host, const BlendSpec& blendOut)
+    bool CutsceneFrameWriter::ReleaseCamera(ICutsceneHost& host, const BlendSpec& blendOut)
     {
-        if (HasCameraShot())
-        {
-            host.ReleaseShot(m_Shot, blendOut);
-            Reset();
-        }
+        if (!HasCameraShot())
+            return false;
+        const bool released = host.ReleaseShot(m_Shot, blendOut);
+        Reset();
+        return released;
     }
 
     void CutsceneFrameWriter::Reset()

@@ -49,7 +49,8 @@ namespace NorvesLib::Modules::Cinematic
         bool Resume();
         /// 再生中または一時停止中に、イベントを送らず指定時刻の状態を反映する。
         bool Seek(TimelineTick tick);
-        /// スキップ時に必要なイベントを実行して終端を反映する。準備中なら実行を予約する。
+        /// 終端までの経路を決めて終了の状態を書き、onSkip=run の項目を順に送ってアクターを返す。
+        /// 経路が終端に届かなければ中断する。準備中なら実行を予約する。
         bool Skip();
         /// 活動中の再生を中断する。ホストの処理中は安全に返却できるまで保留する。
         void Abort();
@@ -78,12 +79,14 @@ namespace NorvesLib::Modules::Cinematic
         bool RejectReentry(const char* operation) const;
         /// 保留された中断を処理したら true を返す。
         bool ApplyPendingAbort();
-        /// 資源の準備状態を調べ、開始できれば先頭フレームを反映する。
+        /// 資源の準備が整ったら、予約されたスキップを実行するか先頭フレームを反映する。
         void TickPreparing();
         /// 端数を次回に持ち越しながら実時間を整数 tick に換算する。
         TimelineTick ConsumeTicks(float unscaledDeltaSeconds);
         /// 区間内のイベントを送り、到達した時刻の状態を反映する。
-        void Advance(TimelineTick budget, bool skipping);
+        void Advance(TimelineTick budget);
+        /// 経路上の寿命操作、終端の状態、イベントと音声の順に反映して再生を終える。
+        void RunSkip();
         /// 現在の時刻を評価してホストに書き込む。
         void WriteFrame(bool discontinuity);
         /// アクターとカメラの返却後、ホストへ一度だけ終了を通知する。

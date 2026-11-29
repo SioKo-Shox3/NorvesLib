@@ -87,7 +87,7 @@ namespace NorvesLib::Modules::Cinematic
 
         const TimelineTick ticks = ConsumeTicks(unscaledDeltaSeconds);
         if (ticks > 0)
-            Advance(ticks, false);
+            Advance(ticks);
     }
 
     void CutscenePlayer::TickPreparing()
@@ -116,15 +116,15 @@ namespace NorvesLib::Modules::Cinematic
             return;
         m_Tick = 0;
         m_TickRemainder = 0.0;
-        WriteFrame(true);
-        if (ApplyPendingAbort())
-            return;
         m_State = CutscenePlayerState::Playing;
         if (m_bSkipPending)
         {
             m_bSkipPending = false;
-            Advance(0, true);
+            RunSkip();
+            return;
         }
+        WriteFrame(false);
+        ApplyPendingAbort();
     }
 
     TimelineTick CutscenePlayer::ConsumeTicks(float unscaledDeltaSeconds)
@@ -197,30 +197,68 @@ namespace NorvesLib::Modules::Cinematic
         PlaybackOperation operation(m_bBusy);
         m_Actors.ValidateLiveness(*m_Host);
         if (!ApplyPendingAbort())
-            Advance(0, true);
+            RunSkip();
         return true;
     }
 
-    void CutscenePlayer::Advance(TimelineTick budget, bool skipping)
+    void CutscenePlayer::Advance(TimelineTick budget)
     {
-        const auto mode = skipping ? CutsceneAdvanceMode::Skip : CutsceneAdvanceMode::Play;
-        const auto result = AdvanceCutscene(m_Timeline, m_Tick, budget, mode, *m_Host, m_Resolver, m_Actors);
+        const auto result = AdvanceCutscene(m_Timeline, m_Tick, budget, *m_Host, m_Resolver, m_Actors);
         if (ApplyPendingAbort())
             return;
         if (result.bJumpLimitExceeded)
         {
-            if (!skipping)
-            {
-                NORVES_LOG_ERROR("Cinematic", "CUTSCENE_PLAYER jump_limit=1 ジャンプ回数の上限に達したため再生を中断します。");
-                EndPlayback(CutsceneEndReason::Aborted);
-                return;
-            }
-            NORVES_LOG_WARNING("Cinematic", "CUTSCENE_PLAYER jump_limit=1 ジャンプ回数の上限に達したため終端の状態を反映します。");
+            NORVES_LOG_ERROR("Cinematic", "CUTSCENE_PLAYER jump_limit=1 ジャンプ回数の上限に達したため再生を中断します。");
+            EndPlayback(CutsceneEndReason::Aborted);
+            return;
         }
-        m_Tick = skipping ? std::max(m_Timeline.Duration, TimelineTick{0}) : result.Position;
-        WriteFrame(skipping || result.bJumped);
-        if (!ApplyPendingAbort() && (skipping || result.bReachedEnd))
-            EndPlayback(skipping ? CutsceneEndReason::Skipped : CutsceneEndReason::Finished);
+        m_Tick = result.Position;
+        WriteFrame(result.bJumped);
+        if (!ApplyPendingAbort() && result.bReachedEnd)
+            EndPlayback(CutsceneEndReason::Finished);
+    }
+
+    void CutscenePlayer::RunSkip()
+    {
+        Container::VariableArray<TimelineEventRef> items;
+        const bool reachedEnd = CollectCutsceneSkipPath(m_Timeline, m_Tick, *m_Host, m_Resolver, items);
+        if (ApplyPendingAbort())
+            return;
+        if (!reachedEnd)
+        {
+            NORVES_LOG_ERROR("Cinematic", "CUTSCENE_PLAYER skip_unresolved=1 スキップの経路が終端に届かないため再生を中断します。");
+            EndPlayback(CutsceneEndReason::Aborted);
+            return;
+        }
+
+        for (const auto& ref : items)
+        {
+            if (ref.Kind != TimelineTrackKind::Lifecycle)
+                continue;
+            const auto& key = m_Timeline.Tracks[ref.TrackIndex].Lifecycle.Keys[ref.ItemIndex];
+            const auto handle = m_Actors.GetUsableHandle(m_Timeline.FindActorIndex(key.Actor));
+            if (handle.IsValid())
+                m_Host->ApplyLifecycle(handle, key.Action, {ref.Tick, true});
+        }
+        if (ApplyPendingAbort())
+            return;
+
+        m_Tick = std::max(m_Timeline.Duration, TimelineTick{0});
+        m_TickRemainder = 0.0;
+        WriteFrame(true);
+        if (ApplyPendingAbort())
+            return;
+
+        for (const auto& ref : items)
+        {
+            const auto& track = m_Timeline.Tracks[ref.TrackIndex];
+            if (ref.Kind == TimelineTrackKind::Event)
+                m_Host->DispatchEvent(track.Event.Events[ref.ItemIndex], {ref.Tick, true});
+            else if (ref.Kind == TimelineTrackKind::Audio)
+                m_Host->PlayAudioCue(track.Audio.Cues[ref.ItemIndex], {ref.Tick, true});
+        }
+        if (!ApplyPendingAbort())
+            EndPlayback(CutsceneEndReason::Skipped);
     }
 
     void CutscenePlayer::WriteFrame(bool discontinuity)
@@ -261,7 +299,9 @@ namespace NorvesLib::Modules::Cinematic
             blendOut = &m_Settings.EndBlendOut;
         else if (reason == CutsceneEndReason::Skipped)
             blendOut = &m_Settings.SkipBlendOut;
-        m_Writer.ReleaseCamera(*m_Host, *blendOut);
+        const bool released = m_Writer.ReleaseCamera(*m_Host, *blendOut);
+        if (!released && reason == CutsceneEndReason::Skipped && !m_bAbortPending)
+            m_Host->Cut();
 
         if (m_bAbortPending)
             reason = CutsceneEndReason::Aborted;
