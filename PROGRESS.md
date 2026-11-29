@@ -13560,3 +13560,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U8 Bezier の x から t の解を区間で保証し、四元数のキーを正規化して返す: 着地(直し 1 回)
 - U10 ラベルの置き場・tick の範囲・クリップの終端の導出・診断の行の宣言と形式の注釈を足す: 着地(直し 1 回)
 - U11 解析済みの JSON テキストから JSON パスごとの行番号の表を作る: 着地(直し 0 回)
+- U12 control.labels を書き出し、読み戻せない tick があれば保存を失敗にする: 着地(直し 0 回)
