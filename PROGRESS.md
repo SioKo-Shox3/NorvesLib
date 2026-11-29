@@ -13216,3 +13216,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: まだどの画面にもつないでいないので、ゲームの見た目と動きは変わらない（地図の画面は G15-GR70-MAP-SCREEN）。
 - Next: G15-GR70-MAP-SCREEN。
 - Notes: 個別 ID の重なりは配置の誤りとして扱い、地図側では落とさずに別のマーカーとして出して警告する形にした（GR93 の検証を変えるのは `paths:` の外）。重なった組のどれが元の ID を保つかは配置の順で決まるので、重なった配置の片方を消すと、残った方の ID が元の ID に替わり、消した方の発見の印を引き継ぐ。
+
+## G15-GR70-MAP-CORE ビルドの取り直し（2026-11-29、run 20261129-145220・反復 2、完了）
+- Done: コードは変えていない。反復 1 の後のランナーの再検証は、この実行枠の古い `build` で Core を作り直す途中に、コンパイラのヒープが尽きて（`error C1060`。`GameModeStateMachine.cpp` などの Core の翻訳単位で、地図のファイルではない）終了コード 1 で落ちた。同じ verify をこの実行枠で回し直して通した。
+- 証拠: `.harness/runs/20261129-145220/verify-G15-GR70-MAP-CORE-rerun.txt`（`cmake --build build --config Debug --target Game -- /m:1` が `exit=0`・エラー 0・C1060 は 0 件。`Game/UI/Map` の 7 本の .cpp をコンパイルして `Game.exe` までリンク。警告は既存の LNK4099 だけ）。試験は作らない・回さない決まり。
+- 人が見るときの見どころ: まだどの画面にもつないでいないので、ゲームの見た目と動きは変わらない（地図の画面は G15-GR70-MAP-SCREEN）。
+- Next: G15-GR70-MAP-SCREEN。
+- Notes: C1060 は同じ機械で並列ワーカーのビルドが重なったときのメモリ不足と見る（空き物理メモリ 3.4 GB・16 GB の機械）。コードの直しは要らない。
