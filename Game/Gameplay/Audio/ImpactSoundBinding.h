@@ -4,6 +4,7 @@
 #include "Audio/AudioSpatial.h"
 #include "Audio/ImpactSoundMap.h"
 #include "Audio/ISoundSystem.h"
+#include "Container/PointerTypes.h"
 #include "Physics/PhysicsTypes.h"
 
 #include <cstdint>
@@ -35,6 +36,8 @@ namespace Game::Gameplay::Audio
 
     /// GameThread 専用。コライダーと音声システムは借用する。
     /// 呼び手はコライダーの登録解除と音声モジュールの破棄に先立ち、Unbind するか本オブジェクトを破棄する。
+    /// Bind ごとに購読の状態を作り、Unbind・付け替え・破棄で無効にする。
+    /// Physics が配送前に複製した通知も、購読が無効なら結線に触れない。
     class ImpactSoundBinding
     {
     public:
@@ -58,6 +61,8 @@ namespace Game::Gameplay::Audio
         [[nodiscard]] bool IsBound() const;
 
     private:
+        struct HitSubscription;
+
         void OnHit(const PhysicsModule::PhysicsContactEvent& event);
 
         AudioModule::ImpactSoundMap m_Map;
@@ -66,6 +71,7 @@ namespace Game::Gameplay::Audio
         PhysicsModule::ColliderComponent* m_Collider = nullptr;
         AudioModule::ISoundSystem* m_SoundSystem = nullptr;
         PhysicsModule::PhysicsCallbackHandle m_HitHandle;
+        NorvesLib::Core::Container::TSharedPtr<HitSubscription> m_Subscription;
         ImpactSoundBindingDiagnostics m_Diagnostics;
     };
 }
