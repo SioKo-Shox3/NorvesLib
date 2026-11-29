@@ -13370,3 +13370,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/runs/20261129-095221/verify-G14-GR62-DOF-WIDE-U13.txt`（`cmake --build build --config Debug --target Game -- /m:1` の 1 回目は実行枠の古い vcxproj による `Game/Gameplay/Scent/*.cpp` の C1083 で落ちたが、その回で PathTracingCamera.h を含む CameraPicking.cpp・SceneView.cpp・RenderingCoordinator.cpp を再コンパイルして Core.lib まで生成。同じコマンドの 2 回目は exit 0・`error` の行 0 で Game.exe まで生成。DOF のシェーダー 6 本の glslc が OK・exit 0、全探索のシェーダーは変更前（61f44404^）と一致、変わったファイルは GatherWide.frag・PathTracingCamera.h の 2 つ、numstat の 2 通りが一致）。
 - 既知の限界: 多角形のぼけは面積一様ではない（頂点の向きが暗め。6 枚で約 0.75 倍）。奇数の羽根の前ボケと後ボケの向きの反転は PT と厳密には合わせていない。試験は作らない・回さない決まり。撮影・GPU の計測の確かめは回さない決まり。
 - Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
+## G14-GR62-DOF-WIDE 統合ブランチの取り込み後の verify の確かめ（2026-11-29、run 20261129-110145・反復 1）
+- Done: 統合ブランチ feature/scene-launcher の取り込み（5a6d069d8）の後の verify の失敗（`ScentSniffComponent` の LNK2019 が 5 件）は、取り込んだ `Game/Gameplay/Scent/*.cpp` が古い `build/Game/Game.vcxproj` に載っておらず、`CONFIGURE_DEPENDS` の作り直しと同じビルドでは MSBuild がそれを読まないことによる（Notes の既存の要起票と同じ形）。作り直された設定での同じコマンドは通った。コードの変更はなし。取り込みはこのタスクの paths（DOF のパス・シェーダー・PT・Core の CMakeLists）に触れていない（`git diff 5a6d069d8^1 HEAD -- <paths>` が空）。
+- 証拠: `.harness/runs/20261129-110145/verify-rerun.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit 0、`error` の行 0、`ScentGameplay.cpp` など匂いの 5 本をコンパイルして Game.exe まで生成）。
+- Next: ランナーの評価者の反証（危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
+
