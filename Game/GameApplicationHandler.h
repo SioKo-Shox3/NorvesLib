@@ -75,6 +75,7 @@ namespace Game
         // フォーカスイベント
         virtual void OnFocusGained() override;
         virtual void OnFocusLost() override;
+        virtual NorvesLib::ECursorMode ResolveCursorMode(NorvesLib::ECursorMode requested) const override;
 
         // GameModeステートマシン作成
         virtual NorvesLib::Core::Container::TUniquePtr<NorvesLib::Core::GameMode::IStateMachine>
