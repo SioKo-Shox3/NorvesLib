@@ -33,6 +33,8 @@ namespace NorvesLib::Modules::AI
         void SetListener(const PlayerHintListener& listener);
         void ClearListener();
         const PlayerHintListener* GetListener() const;
+        /// 聞き手の登録・解除、または ObjectId・Collider の変更で世代が増える。耳の位置や感度だけの変更では変わらない。
+        uint32_t GetListenerGeneration() const { return m_ListenerGeneration; }
         void SetCameraBasis(const Math::Vector3& forward, const Math::Vector3& right);
         /// 強い順の先頭から最大 3 件を写す。方位の分割数が 0 なら連続値を使う。
         void Publish(Core::Container::Span<const PlayerHintSource> sources, uint32_t bearingSectors);
@@ -44,6 +46,7 @@ namespace NorvesLib::Modules::AI
         void UpdateBearings();
 
         PlayerHintListener m_Listener;
+        uint32_t m_ListenerGeneration = 0;
         bool m_bHasListener = false;
         Math::Vector3 m_Forward{0.0f, 0.0f, 1.0f};
         Math::Vector3 m_Right{1.0f, 0.0f, 0.0f};

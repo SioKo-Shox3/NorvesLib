@@ -175,6 +175,8 @@ namespace NorvesLib::Modules::AI::Perception
         static void SortPairs(Core::Container::VariableArray<Pair>& pairs);
         /// 聞き手と刺激を開始時に控え、知覚者と共通の固定歩予算でヒントを評価する。
         uint32_t BeginHintUpdate();
+        void CancelHintUpdate();
+        void CancelHintUpdateIfListenerChanged();
         void EvaluateHintPair(const Pair& pair);
         void CompleteHintUpdate(float dt);
         void ResolveSightLines();
@@ -195,6 +197,7 @@ namespace NorvesLib::Modules::AI::Perception
         double m_HintLastBeginSeconds = 0.0;
         EHintUpdateState m_HintState = EHintUpdateState::Cancelled;
         PlayerHintListener m_HintListener;
+        uint32_t m_HintListenerGeneration = 0;
         Math::Vector3 m_HintWind;
         Core::Container::VariableArray<Pair> m_HintPairs;
         Core::Container::VariableArray<PlayerHintCandidate> m_HintCandidates;

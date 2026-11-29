@@ -23,12 +23,21 @@ namespace NorvesLib::Modules::AI
 
     void PlayerHintSink::SetListener(const PlayerHintListener& listener)
     {
+        if (!m_bHasListener || listener.ObjectId != m_Listener.ObjectId || listener.Collider != m_Listener.Collider)
+        {
+            ++m_ListenerGeneration;
+            Clear();
+        }
         m_Listener = listener;
         m_bHasListener = true;
     }
 
     void PlayerHintSink::ClearListener()
     {
+        if (m_bHasListener)
+        {
+            ++m_ListenerGeneration;
+        }
         m_bHasListener = false;
         Clear();
     }

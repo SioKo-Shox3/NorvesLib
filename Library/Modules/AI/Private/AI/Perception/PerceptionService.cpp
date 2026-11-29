@@ -377,6 +377,11 @@ namespace NorvesLib::Modules::AI::Perception
             return;
         }
         m_HintSink = sink;
+        CancelHintUpdate();
+    }
+
+    void PerceptionService::CancelHintUpdate()
+    {
         m_HintTracker.Reset();
         m_HintWindFilter.Reset();
         // 配り役が保持する組の添字は、次の更新が始まるまで有効にしておく。
@@ -384,6 +389,19 @@ namespace NorvesLib::Modules::AI::Perception
         m_HintLastBeginSeconds = m_ElapsedSeconds;
         m_HintCandidates.clear();
         m_HintTop.clear();
+    }
+
+    void PerceptionService::CancelHintUpdateIfListenerChanged()
+    {
+        if (m_HintState == EHintUpdateState::Ready &&
+            (!m_HintSink || m_HintSink->GetListenerGeneration() != m_HintListenerGeneration))
+        {
+            CancelHintUpdate();
+            if (m_HintSink)
+            {
+                m_HintSink->Clear();
+            }
+        }
     }
 
     PerceptionTargetId PerceptionService::ResolveNoiseTarget(Core::Scene::ColliderHandle collider) const
@@ -398,8 +416,21 @@ namespace NorvesLib::Modules::AI::Perception
 
     void PerceptionService::QueryNearbySources(const Math::Vector3& position, float smellSensitivity)
     {
-        const float hearingRadius = m_Tuning.Noise.MaxLoudnessMeters * m_Tuning.Hearing.WindFactorMax;
         const float smellRadius = ComputeSmellSearchRadius(m_Tuning.Smell, m_Tuning.Stimulus, m_MaxScentStrength * smellSensitivity);
+        if (!(smellRadius < kMaxSmellSearchRadiusMeters))
+        {
+            m_Neighbors.clear();
+            for (uint32_t i = 0; i < m_Sources.size(); ++i)
+            {
+                if (std::isfinite(m_Xs[i]) && std::isfinite(m_Zs[i]))
+                {
+                    m_Neighbors.push_back(i);
+                }
+            }
+            return;
+        }
+
+        const float hearingRadius = m_Tuning.Noise.MaxLoudnessMeters * m_Tuning.Hearing.WindFactorMax;
         m_Grid.QueryRadius(position.x, position.z, std::max({m_Tuning.Vision.MaxDistanceMeters, hearingRadius, smellRadius}), m_Neighbors);
     }
 
@@ -646,6 +677,8 @@ namespace NorvesLib::Modules::AI::Perception
         m_HintPairs.clear();
         m_HintCandidates.clear();
         const float dt = static_cast<float>(m_ElapsedSeconds - m_HintLastBeginSeconds);
+        // 更新の合間に聞き手が交代した場合も、前の聞き手の平滑化を引き継がない。
+        CancelHintUpdateIfListenerChanged();
         m_HintLastBeginSeconds = m_ElapsedSeconds;
         const auto* listener = m_HintSink ? m_HintSink->GetListener() : nullptr;
         if (!listener || !std::isfinite(listener->EarPosition.x) || !std::isfinite(listener->EarPosition.y) ||
@@ -657,6 +690,7 @@ namespace NorvesLib::Modules::AI::Perception
 
         m_HintState = EHintUpdateState::Ready;
         m_HintListener = *listener;
+        m_HintListenerGeneration = m_HintSink->GetListenerGeneration();
         const PerceptionTargetId self{m_HintListener.ObjectId, m_HintListener.Collider};
         const auto& ear = m_HintListener.EarPosition;
         m_HintWind = GetWindSource().SampleWind(ear, m_ElapsedSeconds);
@@ -717,6 +751,7 @@ namespace NorvesLib::Modules::AI::Perception
 
     void PerceptionService::CompleteHintUpdate(float dt)
     {
+        CancelHintUpdateIfListenerChanged();
         if (m_HintState == EHintUpdateState::Cancelled)
         {
             return;
@@ -758,6 +793,7 @@ namespace NorvesLib::Modules::AI::Perception
         {
             if (item.PerceiverId == kPlayerHintWorkId)
             {
+                CancelHintUpdateIfListenerChanged();
                 for (uint32_t i = item.PairBegin; i < item.PairEnd && m_HintState == EHintUpdateState::Ready; ++i)
                 {
                     EvaluateHintPair(m_HintPairs[i]);

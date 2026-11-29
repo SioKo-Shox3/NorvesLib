@@ -63,9 +63,10 @@ namespace NorvesLib::Modules::AI::Perception
     SmellStimulus EvaluateSmellStimulus(const SmellQuery& query, float sensitivity, const SmellTuning& smell,
                                         const StimulusTuning& stimulus);
 
-    /// 嗅覚の探索半径の上限（m、仮の値）。
+    /// 上界を絞れないか、この半径（m）以上を探す必要があるときの戻り値。呼び出し側は近傍検索をやめて全件を走査する。
     inline constexpr float kMaxSmellSearchRadiusMeters = 2000.0f;
     /// 匂いの強さと感度の積から、刺激の採用下限に届きうる水平距離を見積もる。
+    /// kMaxSmellSearchRadiusMeters が返った場合は、登録済みの刺激源を全件走査する。
     float ComputeSmellSearchRadius(const SmellTuning& smell, const StimulusTuning& stimulus, float sourceStrengthTimesSensitivity);
 
     /// 動きの可聴半径（m）= min(MaxLoudnessMeters, MetersPerSpeed × 速さ × 係数 × 10^(表面の dB / 20))。
