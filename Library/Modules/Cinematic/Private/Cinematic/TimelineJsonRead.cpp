@@ -85,9 +85,13 @@ namespace NorvesLib::Modules::Cinematic
 
             const size_t limit = std::min(position, input.size());
             uint64_t line = 1;
-            for (size_t i = 0; i < limit; ++i)
-                if (input[i] == '\n')
+            for (size_t i = 0; i < limit;)
+            {
+                const size_t length = GetTimelineJsonLineBreakLength(input, i);
+                if (length != 0)
                     ++line;
+                i += length != 0 ? length : 1;
+            }
             return line <= UINT32_MAX ? static_cast<uint32_t>(line) : 0;
         }
 
@@ -659,7 +663,7 @@ namespace NorvesLib::Modules::Cinematic
                 String error;
                 if (parse(buffer, document, &error))
                     return true;
-                diagnostics.AddError({}, TEXT("JSON を解析できませんでした: ") + error);
+                diagnostics.AddError({}, TEXT("JSON の構文が正しくありません"));
                 diagnostics.Entries.back().Line = ParseErrorLine(buffer, error);
                 return false;
             };

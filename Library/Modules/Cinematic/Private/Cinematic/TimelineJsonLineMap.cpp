@@ -30,14 +30,18 @@ namespace NorvesLib::Modules::Cinematic
 
             void SkipWhitespace()
             {
-                for (;; ++Position)
+                while (Position < Text.size())
                 {
-                    switch (Peek())
+                    const size_t length = GetTimelineJsonLineBreakLength(Text, Position);
+                    if (length != 0)
                     {
-                    case '\n': ++Line; break;
-                    case ' ': case '\t': case '\r': break;
-                    default: return;
+                        Position += length;
+                        ++Line;
                     }
+                    else if (Text[Position] == ' ' || Text[Position] == '\t')
+                        ++Position;
+                    else
+                        return;
                 }
             }
 
@@ -211,18 +215,16 @@ namespace NorvesLib::Modules::Cinematic
                     ++offset;
                 }
 
-                // 区切りまでの短い名前を優先し、同名なら後のメンバーから試す。
-                for (size_t end = offset; end <= Path.size(); ++end)
+                // 最初の区切りまでを欄名として照合し、同名なら後のメンバーから試す。
+                size_t end = offset;
+                while (end < Path.size() && Path[end] != '.' && Path[end] != '[')
+                    ++end;
+                for (size_t i = value.GetObjectSize(); i > 0; --i)
                 {
-                    if (end != Path.size() && Path[end] != '.' && Path[end] != '[')
-                        continue;
-                    for (size_t i = value.GetObjectSize(); i > 0; --i)
-                    {
-                        const auto& name = value.GetMemberName(i - 1);
-                        if (name.size() == end - offset && std::equal(name.begin(), name.end(), Path.data() + offset) &&
-                            Visit(value.GetMemberValue(i - 1), Lines.GetChild(node, i - 1), end, depth + 1))
-                            return true;
-                    }
+                    const auto& name = value.GetMemberName(i - 1);
+                    if (name.size() == end - offset && std::equal(name.begin(), name.end(), Path.data() + offset) &&
+                        Visit(value.GetMemberValue(i - 1), Lines.GetChild(node, i - 1), end, depth + 1))
+                        return true;
                 }
                 return false;
             }
