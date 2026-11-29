@@ -7,6 +7,29 @@
 
 namespace NorvesLib::Modules::AI
 {
+    struct NavPathTileStamp
+    {
+        NavTileCoord Coord;
+        uint32_t Generation;
+        uint32_t DynamicVersion;
+    };
+
+    /// 平滑化した経路と、経路が通ったタイルの完了時点の印。
+    struct NavPathFinish
+    {
+        ENavPathStatus Status = ENavPathStatus::Failed;
+        ENavPathReason Reason = ENavPathReason::None;
+        bool bDynamicStaleAtFinish = false;
+        Core::Container::VariableArray<NavCellCoord> Cells;
+        Core::Container::VariableArray<Math::Vector3> Points;
+        Core::Container::VariableArray<NavPathTileStamp> Tiles;
+    };
+
+    /// 予算実行と非同期実行で共通の結果を作る。押印の変化で再探索が必要なら false を返し、out は使わない。
+    bool FinishNavPath(const NavGrid& grid, const NavDynamicOverlay& overlay, const NavPathfinder& pathfinder,
+                       ENavSearchState state, const Math::Vector3& start, const Math::Vector3& goal,
+                       const NavPathQuery& query, NavPathFinish& out);
+
     /// GameThread 上で格子と経路要求を所有する。探索中の格子のアドレスは固定する。
     class NavigationService final : public INavigationService
     {
@@ -23,6 +46,7 @@ namespace NorvesLib::Modules::AI
         PathHandle RequestPath(const Math::Vector3& start, const Math::Vector3& goal,
                                const NavAgentProfile& profile, float epsilon = 1.2f) override;
         ENavPathStatus GetPathStatus(PathHandle handle) const override;
+        ENavPathReason GetPathReason(PathHandle handle) const override;
         Core::Container::Span<const Math::Vector3> GetPath(PathHandle handle) const override;
         bool BuildPathPolyline(PathHandle handle, Math::PolylinePath& outPath) const override;
         bool CancelPath(PathHandle handle) override;
@@ -51,13 +75,6 @@ namespace NorvesLib::Modules::AI
         Core::Container::Span<const Math::Vector3> GetSlotPath(uint32_t i) const;
 
     private:
-        struct TileStamp
-        {
-            NavTileCoord Coord;
-            uint32_t Generation;
-            uint32_t DynamicVersion;
-        };
-
         struct PathSlot
         {
             // 枠配列の拡張で、貸し出し中の点列をコピーして移動元を破棄することを防ぐ。
@@ -66,13 +83,14 @@ namespace NorvesLib::Modules::AI
             PathSlot& operator=(PathSlot&&) = default;
 
             ENavPathStatus Status = ENavPathStatus::Invalid;
+            ENavPathReason Reason = ENavPathReason::None;
             bool bDynamicStaleAtFinish = false;
             Math::Vector3 Start;
             Math::Vector3 Goal;
             NavPathQuery Query;
             Core::Container::VariableArray<NavCellCoord> Cells;
             Core::Container::VariableArray<Math::Vector3> Points;
-            Core::Container::VariableArray<TileStamp> Tiles;
+            Core::Container::VariableArray<NavPathTileStamp> Tiles;
         };
 
         bool HasSlot(PathHandle handle) const;

@@ -97,6 +97,9 @@ namespace NorvesLib::Modules::AI
         if (!NavGridQueries::IsWalkable(m_Grid, start, profile.Radius)
             && !NavGridQueries::FindNearestWalkable(m_Grid, start, profile.Radius, 2.0f, slot.Start))
         {
+            const NavCellCoord cell = m_Grid.WorldToCell(start.x, start.z);
+            slot.Reason = m_Grid.FindTile(m_Grid.CellToTile(cell))
+                ? ENavPathReason::StartBlocked : ENavPathReason::StartTileNotLoaded;
             slot.Status = ENavPathStatus::Failed;
             return handle;
         }
@@ -114,6 +117,11 @@ namespace NorvesLib::Modules::AI
     ENavPathStatus NavigationService::GetPathStatus(PathHandle handle) const
     {
         return HasSlot(handle) ? m_Slots[handle.Index].Status : ENavPathStatus::Invalid;
+    }
+
+    ENavPathReason NavigationService::GetPathReason(PathHandle handle) const
+    {
+        return HasSlot(handle) ? m_Slots[handle.Index].Reason : ENavPathReason::None;
     }
 
     Core::Container::Span<const Math::Vector3> NavigationService::GetPath(PathHandle handle) const
@@ -179,7 +187,7 @@ namespace NorvesLib::Modules::AI
         {
             return true;
         }
-        for (const TileStamp& tile : slot.Tiles)
+        for (const NavPathTileStamp& tile : slot.Tiles)
         {
             if (m_Grid.GetTileGeneration(tile.Coord) != tile.Generation
                 || m_Overlay.GetTileVersion(tile.Coord) != tile.DynamicVersion)
@@ -222,32 +230,73 @@ namespace NorvesLib::Modules::AI
 
     bool NavigationService::TryFinishPath(PathSlot& slot, ENavSearchState state)
     {
-        const uint32_t serialAtBegin = m_Pathfinder.GetDynamicSerialAtBegin();
-        const auto cells = m_Pathfinder.GetPathCells();
-        const float radius = slot.Query.Profile.Radius;
-        if ((state != ENavSearchState::Succeeded && state != ENavSearchState::Partial)
-            || !SmoothNavPath(m_Grid, cells, radius, slot.Points, &m_Overlay))
+        NavPathFinish result;
+        if (!FinishNavPath(m_Grid, m_Overlay, m_Pathfinder, state, slot.Start, slot.Goal, slot.Query, result))
         {
-            if (m_Overlay.GetSerial() != serialAtBegin)
+            return false;
+        }
+        slot.Status = result.Status;
+        slot.Reason = result.Reason;
+        slot.bDynamicStaleAtFinish = result.bDynamicStaleAtFinish;
+        slot.Cells = std::move(result.Cells);
+        slot.Points = std::move(result.Points);
+        slot.Tiles = std::move(result.Tiles);
+        return true;
+    }
+
+    bool FinishNavPath(const NavGrid& grid, const NavDynamicOverlay& overlay, const NavPathfinder& pathfinder,
+                       ENavSearchState state, const Math::Vector3& start, const Math::Vector3& goal,
+                       const NavPathQuery& query, NavPathFinish& out)
+    {
+        out = NavPathFinish{};
+        const uint32_t serialAtBegin = pathfinder.GetDynamicSerialAtBegin();
+        const auto cells = pathfinder.GetPathCells();
+        const float radius = query.Profile.Radius;
+        const auto unreachableReason = [&]()
+        {
+            if (!grid.FindTile(grid.CellToTile(query.Goal)))
             {
-                slot.Points.clear();
+                return ENavPathReason::GoalTileNotLoaded;
+            }
+            if (state == ENavSearchState::Failed)
+            {
+                if (!grid.FindTile(grid.CellToTile(query.Start)))
+                {
+                    return ENavPathReason::StartTileNotLoaded;
+                }
+                // 探索開始時と同じく、始点では動的な塞ぎを無視する。
+                const auto threshold = NavClearanceThresholdQ(radius, grid.GetDesc().CellSize);
+                if (!NavGridQueries::IsCellPassable(grid, query.Start, threshold))
+                {
+                    return ENavPathReason::StartBlocked;
+                }
+            }
+            return ENavPathReason::GoalUnreachable;
+        };
+        if ((state != ENavSearchState::Succeeded && state != ENavSearchState::Partial)
+            || !SmoothNavPath(grid, cells, radius, out.Points, &overlay))
+        {
+            if (overlay.GetSerial() != serialAtBegin)
+            {
+                out.Points.clear();
                 return false;
             }
-            slot.Status = ENavPathStatus::Failed;
+            out.Reason = state == ENavSearchState::Failed ? unreachableReason() : ENavPathReason::NoPath;
+            out.Status = ENavPathStatus::Failed;
             return true;
         }
-        slot.Cells.assign(cells.begin(), cells.end());
-        if (slot.Points.size() > 1)
+        out.Cells.assign(cells.begin(), cells.end());
+        if (out.Points.size() > 1)
         {
             enum class EndpointAction { KeepCenter, ReplaceCenter, KeepBoth };
-            const bool bCheckCost = !m_Overlay.IsEmpty();
+            const bool bCheckCost = !overlay.IsEmpty();
             const auto chooseEndpointAction = [&](const Math::Vector3& oldFrom, const Math::Vector3& oldTo,
                                                   const Math::Vector3& newFrom, const Math::Vector3& newTo)
             {
                 uint64_t newExtra = 0;
                 const auto ray = bCheckCost
-                    ? NavGridQueries::Raycast(m_Grid, newFrom, newTo, radius, m_Overlay, newExtra)
-                    : NavGridQueries::Raycast(m_Grid, newFrom, newTo, radius, &m_Overlay);
+                    ? NavGridQueries::Raycast(grid, newFrom, newTo, radius, overlay, newExtra)
+                    : NavGridQueries::Raycast(grid, newFrom, newTo, radius, &overlay);
                 if (ray.bHit)
                 {
                     return EndpointAction::KeepCenter;
@@ -256,7 +305,7 @@ namespace NorvesLib::Modules::AI
                 if (bCheckCost)
                 {
                     uint64_t oldExtra = 0;
-                    NavGridQueries::Raycast(m_Grid, oldFrom, oldTo, radius, m_Overlay, oldExtra);
+                    NavGridQueries::Raycast(grid, oldFrom, oldTo, radius, overlay, oldExtra);
                     if (newExtra > oldExtra)
                     {
                         return EndpointAction::KeepBoth;
@@ -265,72 +314,76 @@ namespace NorvesLib::Modules::AI
                 return EndpointAction::ReplaceCenter;
             };
 
-            const auto startAction = chooseEndpointAction(slot.Points.front(), slot.Points[1], slot.Start, slot.Points[1]);
+            const auto startAction = chooseEndpointAction(out.Points.front(), out.Points[1], start, out.Points[1]);
             if (startAction == EndpointAction::ReplaceCenter)
             {
-                slot.Points.front() = slot.Start;
+                out.Points.front() = start;
             }
             else if (startAction == EndpointAction::KeepBoth
-                     && !NavGridQueries::Raycast(m_Grid, slot.Start, slot.Points.front(), radius, &m_Overlay).bHit)
+                     && !NavGridQueries::Raycast(grid, start, out.Points.front(), radius, &overlay).bHit)
             {
-                slot.Points.insert(slot.Points.begin(), slot.Start);
+                out.Points.insert(out.Points.begin(), start);
             }
 
             if (state == ENavSearchState::Succeeded)
             {
-                const auto& previous = slot.Points[slot.Points.size() - 2];
-                const auto& last = slot.Points.back();
-                const auto goalAction = chooseEndpointAction(previous, last, previous, slot.Goal);
+                const auto& previous = out.Points[out.Points.size() - 2];
+                const auto& last = out.Points.back();
+                const auto goalAction = chooseEndpointAction(previous, last, previous, goal);
                 if (goalAction == EndpointAction::ReplaceCenter)
                 {
-                    slot.Points.back() = slot.Goal;
+                    out.Points.back() = goal;
                 }
                 else if (goalAction == EndpointAction::KeepBoth
-                         && !NavGridQueries::Raycast(m_Grid, last, slot.Goal, radius, &m_Overlay).bHit)
+                         && !NavGridQueries::Raycast(grid, last, goal, radius, &overlay).bHit)
                 {
-                    slot.Points.push_back(slot.Goal);
+                    out.Points.push_back(goal);
                 }
             }
         }
 
-        slot.Tiles.clear();
+        out.Tiles.clear();
         Core::Container::UnorderedSet<uint64_t> seen;
         const auto recordTile = [&](NavTileCoord coord)
         {
             if (seen.insert(coord.ToKey()).second)
             {
-                const uint32_t version = m_Overlay.GetTileVersion(coord);
-                slot.Tiles.push_back({coord, m_Grid.GetTileGeneration(coord), version});
+                const uint32_t version = overlay.GetTileVersion(coord);
+                out.Tiles.push_back({coord, grid.GetTileGeneration(coord), version});
                 if (version > serialAtBegin)
                 {
-                    slot.bDynamicStaleAtFinish = true;
+                    out.bDynamicStaleAtFinish = true;
                 }
             }
         };
-        for (NavCellCoord cell : slot.Cells)
+        for (NavCellCoord cell : out.Cells)
         {
-            recordTile(m_Grid.CellToTile(cell));
+            recordTile(grid.CellToTile(cell));
         }
 
         Core::Container::VariableArray<NavTileCoord> testedTiles;
         const auto recordSegment = [&](const Math::Vector3& from, const Math::Vector3& to)
         {
             testedTiles.clear();
-            NavGridQueries::Raycast(m_Grid, from, to, radius, testedTiles, &m_Overlay);
+            NavGridQueries::Raycast(grid, from, to, radius, testedTiles, &overlay);
             for (NavTileCoord coord : testedTiles)
             {
                 recordTile(coord);
             }
         };
-        if (slot.Points.size() == 1)
+        if (out.Points.size() == 1)
         {
-            recordSegment(slot.Points.front(), slot.Points.front());
+            recordSegment(out.Points.front(), out.Points.front());
         }
-        for (size_t i = 1; i < slot.Points.size(); ++i)
+        for (size_t i = 1; i < out.Points.size(); ++i)
         {
-            recordSegment(slot.Points[i - 1], slot.Points[i]);
+            recordSegment(out.Points[i - 1], out.Points[i]);
         }
-        slot.Status = state == ENavSearchState::Succeeded ? ENavPathStatus::Succeeded : ENavPathStatus::Partial;
+        out.Status = state == ENavSearchState::Succeeded ? ENavPathStatus::Succeeded : ENavPathStatus::Partial;
+        if (state == ENavSearchState::Partial)
+        {
+            out.Reason = unreachableReason();
+        }
         return true;
     }
 

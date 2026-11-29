@@ -25,6 +25,8 @@ namespace NorvesLib::Modules::AI
         virtual PathHandle RequestPath(const Math::Vector3& start, const Math::Vector3& goal,
                                        const NavAgentProfile& profile, float epsilon = 1.2f) = 0;
         virtual ENavPathStatus GetPathStatus(PathHandle handle) const = 0;
+        /// Partial・Failed の理由を返す。Succeeded・Pending・Cancelled と無効なハンドルでは None。
+        virtual ENavPathReason GetPathReason(PathHandle handle) const = 0;
         /// Succeeded・Partial の平滑化した点列を貸し出す。他の状態では空。解放またはサービス終了まで有効。
         virtual Core::Container::Span<const Math::Vector3> GetPath(PathHandle handle) const = 0;
         /// 点列を折れ線に写す。点がなければ false を返す。
