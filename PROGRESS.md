@@ -13785,3 +13785,13 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done(run 20261130-055212・反復 1): 評価の差し戻し 3 点を直した。(1) 衝突の結線の購読を `Bind` ごとの状態にし、`Unbind` で購読を無効にしてからコライダーの登録を外す(Physics が配送前に写した通知でも、無効な購読は結線に触れない。同じ配送中の付け替え・破棄で前のコライダーの接触が新しい結線を鳴らさない)。(2) 未登録の音のイベントの警告済みの名前を、定義を適用し直しても保つ(同じ名前の `AUDIO_EVENT_UNKNOWN` は 1 回だけ)。(3) 音の出来事の振幅を倍精度で求め、`Volume` が 0 なら 0、それ以外は float の最大の有限値で頭打ちにして積む(volume_db=800・Volume=1e-10 のような有限の入力で出来事を落とさない)。`AudioFlow.md`・`GR75Acceptance.md` をこれらと、出来事を積んだ後にも再生を断る段(ピッチの上限・クリップの選択・3D のステレオ)、`PlayGlobal` の位置(音声モジュールの `Tick` が `SetListener` で渡したリスナーの位置)に合わせた。
 - 証拠(run 20261130-055212): `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT_CODE=0・error C 0 件・error LNK 0 件で、音のソース 6 本(AudioEventDefinition・AudioEventBindingImpl・AudioNoiseQueue・ImpactSoundMap・SoundSystem・ImpactSoundBinding)をコンパイルして `Game.exe` までリンク(`.harness/runs/20261130-055212/iter1-G16-GR75-EVENTS-build.txt`)。文書 2 件の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
 - Next: なし(この項目は完了)。
+
+- U1 空中で当たった壁の法線を移動の結果に返し、足場から引き継いだ水平速度の壁へ向かう成分を消す: 着地(直し 0 回)
+
+## G4-GR05-COMPONENT-CASES-P1(空中で壁に当たったとき、足場から引き継いだ水平速度の壁へ向かう成分を消す)
+- Done: `CharacterMoveResult`(`CharacterMover.h`)に、歩けない面(壁)に当たったときの法線を水平へ写して単位化したもの `WallNormals`(最大 `MaxWallNormals` = 4、当たった順、ほぼ同じ向きは 1 つ)と `WallNormalCount` を足した。`CharacterMover` は滑り(足場の運搬・水平の移動・歩けない斜面への下降)で当たった面と、下降で当たった歩けない面を記録する。`PhysicsModuleCharacter.cpp` の空中の分岐では、離陸のときに足場の速度を引き継いだ後、毎ステップ、返った壁の法線へ向かう `m_InheritedVelocity` の成分(内積が負の分)を 2 周で消す。壁に沿う成分は残り、接地で 0 に戻すのは今まで通り。
+- 証拠(run 20261130-060927): `cmake --build build --config Debug -- /m:1` が BUILD_EXIT_CODE=0・error C 0 件・error LNK 0 件で、`CharacterMover.cpp`・`PhysicsModuleCharacter.cpp` をコンパイルして `Game.exe` までリンク(`.harness/runs/20261130-060927/iter1-G4-GR05-COMPONENT-CASES-P1-build.txt`)。3 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 試験の扱い: done-when のケース 28 の追加・`Docs/Testing.md` の 3 点・直す前の版で落ちることの確かめは、試験を作らない・回さない決まり(絶対規則 11)により行っていない(`Test/Modules/Physics/PhysicsFixedStepPipelineTest.cpp` は既に無い)。verify の ctest の行は回していない。
+- 人が見るときの見どころ: 動く Kinematic の足場から跳び、跳んだ頂点より低い壁に空中で当たる。当たった後は壁の上端を越えても着地まで前へ進まない。壁に斜めに当たると、壁に沿う向きには足場の速さの沿う分で進み続ける。
+- Notes: 空中で壁の上端の縁をかすめると、縁の丸みの法線(歩けない向き)も壁として数え、前へ向かう引き継ぎの速度を消す。2 枚の壁の間が 90° より狭い角では、2 周の後も一方の壁へ向かう成分が少し残ることがある。
+- Next: なし(この項目は完了)。
