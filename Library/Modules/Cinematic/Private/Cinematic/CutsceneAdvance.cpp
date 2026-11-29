@@ -10,6 +10,33 @@ namespace NorvesLib::Modules::Cinematic
 {
     namespace
     {
+        enum VisitMark : uint8_t { Unseen, Processed, JumpTaken };
+        using TrackVisitMarks = Container::VariableArray<Container::VariableArray<uint8_t>>;
+
+        uint8_t& GetVisitMark(TrackVisitMarks& marks, size_t trackCount, const TimelineEventRef& ref, size_t itemCount)
+        {
+            if (marks.empty())
+            {
+                marks.resize(trackCount);
+            }
+            auto& trackMarks = marks[ref.TrackIndex];
+            if (trackMarks.empty())
+            {
+                trackMarks.resize(itemCount, Unseen);
+            }
+            return trackMarks[ref.ItemIndex];
+        }
+
+        bool RecordJumpAndCheckLimit(uint8_t& mark, uint32_t& repeatJumps)
+        {
+            if (mark == JumpTaken)
+            {
+                return ++repeatJumps > CutsceneMaxJumpsPerAdvance;
+            }
+            mark = JumpTaken;
+            return false;
+        }
+
         // 最大 tick の次は半開区間の上端で表せない。終端の項目だけをトラック順、項目順に補う。
         void AppendMaxTickEvents(const Timeline& timeline, Container::VariableArray<TimelineEventRef>& refs)
         {
@@ -79,10 +106,9 @@ namespace NorvesLib::Modules::Cinematic
         const bool includeMaxTick = end == std::numeric_limits<TimelineTick>::max();
         const TimelineTick upper = includeMaxTick ? end : end + 1;
 
-        enum VisitMark : uint8_t { Unseen, Processed, JumpTaken };
-        Container::VariableArray<Container::VariableArray<uint8_t>> marks(timeline.Tracks.size());
+        TrackVisitMarks marks;
         Container::VariableArray<TimelineEventRef> refs;
-        uint32_t jumps = 0;
+        uint32_t repeatJumps = 0;
         bool jumped;
         do
         {
@@ -118,36 +144,38 @@ namespace NorvesLib::Modules::Cinematic
                 default: continue;
                 }
 
-                auto& trackMarks = marks[ref.TrackIndex];
-                if (trackMarks.empty())
-                {
-                    trackMarks.resize(itemCount, Unseen);
-                }
-                auto& mark = trackMarks[ref.ItemIndex];
-                if (mark == JumpTaken)
-                {
-                    NORVES_LOG_WARNING("Cinematic", "CUTSCENE_SKIP loop=1 track=%u item=%u スキップの経路が輪になり終端に届きません。", ref.TrackIndex, ref.ItemIndex);
-                    outItems.clear();
-                    return false;
-                }
-                if (mark == Processed)
-                {
-                    continue;
-                }
-                mark = Processed;
+                auto& mark = GetVisitMark(marks, timeline.Tracks.size(), ref, itemCount);
                 if (ref.Kind != TimelineTrackKind::Control)
                 {
-                    outItems.push_back(ref);
+                    if (mark == Unseen)
+                    {
+                        mark = Processed;
+                        outItems.push_back(ref);
+                    }
                     continue;
+                }
+
+                if (!resolver)
+                {
+                    if (mark == JumpTaken)
+                    {
+                        NORVES_LOG_WARNING("Cinematic", "CUTSCENE_SKIP loop=1 track=%u item=%u スキップの経路が輪になり終端に届きません。", ref.TrackIndex, ref.ItemIndex);
+                        outItems.clear();
+                        return false;
+                    }
+                    if (mark == Processed)
+                    {
+                        continue;
+                    }
+                    mark = Processed;
                 }
 
                 TimelineTick destination = 0;
                 if (ResolveCutsceneControlOp(timeline, track.Control.Ops[ref.ItemIndex], host, resolver, destination))
                 {
-                    mark = JumpTaken;
-                    if (++jumps > CutsceneMaxJumpsPerAdvance)
+                    if (RecordJumpAndCheckLimit(mark, repeatJumps))
                     {
-                        NORVES_LOG_WARNING("Cinematic", "CUTSCENE_SKIP jump_limit=%u ジャンプ回数の上限を超えたためスキップを中止しました。", CutsceneMaxJumpsPerAdvance);
+                        NORVES_LOG_WARNING("Cinematic", "CUTSCENE_SKIP jump_limit=%u 同じ制御命令からの再ジャンプの回数が上限を超えたためスキップを中止しました。", CutsceneMaxJumpsPerAdvance);
                         outItems.clear();
                         return false;
                     }
@@ -172,7 +200,8 @@ namespace NorvesLib::Modules::Cinematic
         }
 
         int64_t remaining = budgetTicks;
-        uint32_t jumps = 0;
+        uint32_t repeatJumps = 0;
+        TrackVisitMarks marks;
         Container::VariableArray<TimelineEventRef> refs;
         for (;;)
         {
@@ -218,9 +247,10 @@ namespace NorvesLib::Modules::Cinematic
                         position = std::clamp(destination, TimelineTick{0}, end);
                         result.bJumped = true;
                         jumped = true;
-                        if (++jumps > CutsceneMaxJumpsPerAdvance)
+                        auto& mark = GetVisitMark(marks, timeline.Tracks.size(), ref, track.Control.Ops.size());
+                        if (RecordJumpAndCheckLimit(mark, repeatJumps))
                         {
-                            NORVES_LOG_WARNING("Cinematic", "CUTSCENE_CONTROL jump_limit=%u ジャンプ回数の上限を超えたため前進を停止しました。", CutsceneMaxJumpsPerAdvance);
+                            NORVES_LOG_WARNING("Cinematic", "CUTSCENE_CONTROL jump_limit=%u 同じ制御命令からの再ジャンプの回数が上限を超えたため前進を停止しました。", CutsceneMaxJumpsPerAdvance);
                             result.bJumpLimitExceeded = true;
                             result.Position = position;
                             return result;
