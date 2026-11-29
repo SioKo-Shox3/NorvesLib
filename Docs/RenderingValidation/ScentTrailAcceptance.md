@@ -27,17 +27,17 @@
 | `--ai-scent-capture=<PNG の絶対パス>` | 嗅ぎを保持している途中の決まった時刻に 1 枚保存する。`--ai-scent-smoke` が必要。 |
 | `--ai-scent-fog=<密度>` | 場面の間だけ高さフォグの密度を変更する。正の有限値を指定する。`--ai-scent-smoke` が必要。 |
 
-`Game.log` のカテゴリは `AIScentSmoke`。撮影を指定した場合は、帯の中心と、そこから横に全幅の 2 倍以上離れた同じ地面上の点を PNG の画素座標で報告する。
+`Game.log` のカテゴリは `AIScentSmoke`。撮影を指定すると、帯と参照の 2 点を PNG の画素座標で報告する。帯の点は、撮影要求時の表示線分上で、撮れたフレームのゲーム時刻に破線の塗りが最大になる区間の中央に取る。参照の点は、そこから線分の横に帯の全幅の 2 倍離れた、同じ高さの地面上に取る。
 
 ```text
 AI_SMOKE mode=scent stage=ready trail_points=<n> fog=<密度 or default>
 AI_SMOKE mode=scent stage=sniff_start time=<秒>
-AI_SMOKE mode=scent stage=capture path=<png> band=<x>,<y> reference=<x>,<y> size=<幅>x<高さ>
-AI_SMOKE mode=scent result=pass time=<秒> segments_max=<n> window_shift=<m> cleared=1
+AI_SMOKE mode=scent stage=capture path=<png> band=<x>,<y> reference=<x>,<y> size=<幅>x<高さ> band_s=<m> game_time=<秒> dash=<0〜1>
+AI_SMOKE mode=scent result=pass time=<秒> segments_max=<n> window_shift=<m> cleared=1 draws=<n>
 AI_SMOKE mode=scent result=fail reason=<理由の英語のキー>
 ```
 
-合格には、嗅いでいる間に `GetActiveScentDisplay` が真になって 2 本以上の線分を返し、四足の移動に合わせて窓の先頭が 1 m 以上動き、嗅ぎ終わりのクールダウン後に偽へ戻ることが必要になる。Game は結果を 1 行出し、合格なら終了コード 0、失敗なら 1 で終了する。
+合格には、嗅いでいる間に `GetActiveScentDisplay` が真になって 2 本以上の線分を返し、四足の移動に合わせて窓の先頭が 1 m 以上動き、嗅ぎ終わりのクールダウン後に偽へ戻ることが必要になる。さらに、嗅ぎ始めてから帯のパスが全画面描画を 1 回以上積んだことを求める。この回数が増えなければ `not_drawn` で失敗する。撮影時に表示の弧長が 3 m に満たないか、帯の点に対応する線分が見つからなければ `capture_window`、破線の塗りの中央でマスクが 0.999 に届かなければ `capture_dash` で失敗する。Game は結果を 1 行出し、合格なら終了コード 0、失敗なら 1 で終了する。
 
 ## 晴れと濃霧を比べる
 
@@ -56,7 +56,7 @@ AI_SMOKE mode=scent result=fail reason=<理由の英語のキー>
 | --- | --- |
 | `configuration`、`failures` | ビルド構成と失敗理由の配列。成功時の配列は空。 |
 | `views[].view`、`views[].scene_ready` | 条件名は `clear` と `fog`。その回の撮影行があれば `true`。 |
-| `views[].band_luminance`、`views[].reference_luminance` | 帯の中心と帯の外の平均線形輝度。 |
+| `views[].band_luminance`、`views[].reference_luminance` | 撮れたフレームで破線の塗りが最大になる区間の中央（表示線分上）と、そこから横に全幅の 2 倍離れた参照点での平均線形輝度。 |
 | `views[].delta_luminance` | 2 点の平均輝度の差の絶対値 ΔL。 |
 | `scent.delta_clear`、`scent.delta_fog`、`scent.fog_to_clear_ratio` | 晴れの ΔL、濃霧の ΔL、濃霧の ΔL ÷ 晴れの ΔL。 |
 
