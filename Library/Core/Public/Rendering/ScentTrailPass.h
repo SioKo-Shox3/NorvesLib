@@ -4,6 +4,7 @@
 #include "Container/PointerTypes.h"
 #include "Rendering/IViewPass.h"
 #include "Rendering/RenderGraph/IRenderGraphPass.h"
+#include "RHI/IDescriptorSet.h"
 
 namespace NorvesLib::Core::Rendering
 {
@@ -23,6 +24,15 @@ namespace NorvesLib::Core::Rendering
         void Execute(ViewRenderContext& context) override;
         void Declare(RenderGraphBuilder& builder) override;
         void Execute(RenderGraphResources& resources, ViewRenderContext& context) override;
+
+    private:
+        RHI::SamplerPtr m_PointSampler;
+        RHI::DescriptorSetLayoutPtr m_DescriptorSetLayout;
+        RHI::RenderPassPtr m_RenderPass;
+        RHI::PipelinePtr m_Pipeline;
+        RGTextureHandle m_InputColor;
+        RGTextureHandle m_Depth;
+        RGTextureHandle m_OutputColor;
     };
 
     /** 拡張の登録表のファクトリ。context は使わない。 */
