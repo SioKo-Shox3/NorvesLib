@@ -51,18 +51,21 @@ namespace NorvesLib::Modules::AI
         const ScentDisplayRequest* best = nullptr;
         double bestScore = -1.0;
         Core::Container::VariableArray<Math::Vector3> points;
+        Core::Container::VariableArray<float> arcLengths;
         Core::Container::VariableArray<Math::Vector3> bestPoints;
+        Core::Container::VariableArray<float> bestArcLengths;
         for (const Entry& entry : m_Requests)
         {
             const auto& request = entry.Request;
             const double score = static_cast<double>(request.Intensity) * request.Strength;
             // 同じ強さなら登録順を保つ。窓が取れない要求は候補に数えない。
-            if (score > bestScore && trails.ExtractDisplayWindow(request.TrailId, request.S, settings, points)
+            if (score > bestScore && trails.ExtractDisplayWindow(request.TrailId, request.S, settings, points, &arcLengths)
                 && points.size() >= 2)
             {
                 best = &request;
                 bestScore = score;
                 bestPoints.swap(points);
+                bestArcLengths.swap(arcLengths);
             }
         }
         if (!best)
@@ -71,9 +74,6 @@ namespace NorvesLib::Modules::AI
             return;
         }
 
-        const auto& path = trails.FindTrail(best->TrailId)->Path;
-        const float center = std::clamp(best->S, 0.0f, path.GetLength());
-        float arcLength = (std::max)(0.0f, center - settings.Behind);
         m_Data = ScentTrailRenderData{};
         m_Data.Strength = best->Strength;
         m_Data.Alpha = best->Intensity;
@@ -83,8 +83,7 @@ namespace NorvesLib::Modules::AI
             const auto& a = bestPoints[i];
             const auto& b = bestPoints[i + 1];
             auto& segment = m_Data.Segments[i];
-            segment = {{a.x, a.y, a.z}, arcLength, {b.x, b.y, b.z}, arcLength + (b - a).Length()};
-            arcLength = segment.S1;
+            segment = {{a.x, a.y, a.z}, bestArcLengths[i], {b.x, b.y, b.z}, bestArcLengths[i + 1]};
         }
         world.SetExtensionArray(kScentTrailRenderDataKey, {&m_Data, 1});
         if (!m_bEnabled)
