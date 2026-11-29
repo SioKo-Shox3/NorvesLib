@@ -51,7 +51,8 @@ namespace NorvesLib
                 virtual bool IsActive() const override;
                 bool IsInputFocused() const override { return m_InputFocused; }
                 bool IsMinimized() const override { return m_bMinimized; }
-                bool ConsumeCloseRequest() noexcept override;
+                bool ConsumeCloseRequest(int64_t& outRequestedAtNanoseconds) noexcept override;
+                bool PeekCloseRequest(int64_t& outRequestedAtNanoseconds) const noexcept;
                 bool SetRawMouseEnabled(bool enabled) noexcept override;
                 bool IsRawMouseEnabled() const noexcept override { return m_RawMouseEnabled; }
                 bool SetCursorMode(ECursorMode mode) noexcept override;
@@ -107,7 +108,9 @@ namespace NorvesLib
                 HINSTANCE m_hInstance;         // アプリケーションインスタンスハンドル
                 bool m_InputFocused = false;
                 bool m_bMinimized = false;
-                bool m_bCloseRequested = false;
+                static constexpr int CloseRequestCapacity = 8;
+                int64_t m_CloseRequestTimes[CloseRequestCapacity]{};
+                int m_CloseRequestCount = 0;
                 WindowsKeyRepeatGate m_KeyRepeatGate;
                 bool m_RawMouseEnabled = false;
                 bool m_OwnsRawMouseRegistration = false;

@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <windowsx.h>
 #include <cstddef>
+#include <chrono>
 
 using namespace NorvesLib::Core::Container;
 
@@ -91,7 +92,12 @@ namespace NorvesLib
                 case WM_CLOSE:
                     if (pThis)
                     {
-                        pThis->m_bCloseRequested = true;
+                        if (pThis->m_CloseRequestCount < CloseRequestCapacity)
+                        {
+                            pThis->m_CloseRequestTimes[pThis->m_CloseRequestCount++] =
+                                std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                    std::chrono::steady_clock::now().time_since_epoch()).count();
+                        }
                         return 0;
                     }
                     break;
@@ -102,7 +108,7 @@ namespace NorvesLib
                         (void)pThis->SetCursorMode(ECursorMode::Normal);
                         (void)pThis->SetRawMouseEnabled(false);
                         pThis->m_bMinimized = false;
-                        pThis->m_bCloseRequested = false;
+                        pThis->m_CloseRequestCount = 0;
                         pThis->m_isActive=false;pThis->m_hWnd=nullptr;
                         SetWindowLongPtr(hWnd,GWLP_USERDATA,0);
                     }
@@ -501,11 +507,22 @@ namespace NorvesLib
                 }
             }
 
-            bool WindowsWindow::ConsumeCloseRequest() noexcept
+            bool WindowsWindow::PeekCloseRequest(int64_t& outRequestedAtNanoseconds) const noexcept
             {
-                const bool requested = m_bCloseRequested;
-                m_bCloseRequested = false;
-                return requested;
+                if (m_CloseRequestCount == 0) return false;
+                outRequestedAtNanoseconds = m_CloseRequestTimes[0];
+                return true;
+            }
+
+            bool WindowsWindow::ConsumeCloseRequest(int64_t& outRequestedAtNanoseconds) noexcept
+            {
+                if (!PeekCloseRequest(outRequestedAtNanoseconds)) return false;
+                --m_CloseRequestCount;
+                for (int i = 0; i < m_CloseRequestCount; ++i)
+                {
+                    m_CloseRequestTimes[i] = m_CloseRequestTimes[i + 1];
+                }
+                return true;
             }
 
             bool WindowsWindow::RegisterWindowClass()

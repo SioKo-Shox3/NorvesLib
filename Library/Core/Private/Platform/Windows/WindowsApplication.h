@@ -39,6 +39,7 @@ namespace NorvesLib
                 virtual void RegisterWindow(Core::Container::TSharedPtr<NorvesLib::IWindow> window) override;
                 virtual void UnregisterWindow(Core::Container::TSharedPtr<NorvesLib::IWindow> window) override;
                 virtual void PumpMessages() override;
+                bool ConsumeCloseRequest(int64_t& outRequestedAtNanoseconds) noexcept override;
                 virtual bool IsExitRequested() const override;
                 virtual int GetExitCode() const override;
 

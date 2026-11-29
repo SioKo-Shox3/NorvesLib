@@ -131,6 +131,23 @@ namespace NorvesLib
                 }
             }
 
+            bool WindowsApplication::ConsumeCloseRequest(int64_t& outRequestedAtNanoseconds) noexcept
+            {
+                WindowsWindow* earliestWindow = nullptr;
+                int64_t earliestTime = 0;
+                for (const auto& window : m_windows)
+                {
+                    auto* native = dynamic_cast<WindowsWindow*>(window.get());
+                    int64_t requestedAt;
+                    if (native && native->PeekCloseRequest(requestedAt) && (!earliestWindow || requestedAt < earliestTime))
+                    {
+                        earliestWindow = native;
+                        earliestTime = requestedAt;
+                    }
+                }
+                return earliestWindow && earliestWindow->ConsumeCloseRequest(outRequestedAtNanoseconds);
+            }
+
             bool WindowsApplication::IsExitRequested() const
             {
                 return m_bExitRequested;

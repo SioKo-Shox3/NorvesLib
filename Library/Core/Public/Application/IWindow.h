@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include <cstdint>
 #include "Container/String.h"
 #include "Platform/NativeWindowHandle.h"
 #include "Application/CursorMode.h"
@@ -96,8 +97,9 @@ public:
     /// 一般の処理は ApplicationHandler に遅延する。
     Core::MulticastDelegate<bool>& OnMinimizedChanged() { return m_MinimizedChanged; }
 
-    /// 前回の呼び出し以降に利用者がウィンドウを閉じようとした場合、一度だけ true を返して要求を消す。
-    virtual bool ConsumeCloseRequest() noexcept { return false; }
+    /// 最も古い閉じる要求を消し、受信時刻を std::chrono::steady_clock::now().time_since_epoch() のナノ秒で返す。
+    /// 要求が無ければ引数を変更せず false を返す。
+    virtual bool ConsumeCloseRequest(int64_t& outRequestedAtNanoseconds) noexcept { return false; }
 
     /**
      * @brief ウィンドウハンドルの取得

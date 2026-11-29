@@ -96,13 +96,15 @@ namespace NorvesLib::Core::Engine
         friend struct ApplicationHapticsTestAccess;
         void ConnectInputWindow(Container::TSharedPtr<NorvesLib::IWindow> window);
         void DisconnectInputWindow();
+        void OnRealWindowInputFocusChanged(bool focused);
+        void OnRealWindowMinimizedChanged(bool minimized) noexcept;
         void OnWindowInputFocusChanged(bool focused);
         void QueueInputDeviceFocus(bool focused, bool resetOperations, bool notifyRouter = false);
         bool ApplyPendingInputDeviceFocus();
         void DispatchInputFocusEvents();
         void OnWindowMinimizedChanged(bool minimized) noexcept;
         void DispatchMinimizedEvents();
-        void HandleCloseRequest(Engine* sourceEngine);
+        void HandleCloseRequest(Engine* sourceEngine, int64_t requestedAtNanoseconds);
         bool SynchronizeInputCursorMode();
 
         /**
@@ -185,6 +187,10 @@ namespace NorvesLib::Core::Engine
         bool m_bLastMinimized = false;
         bool m_bPauseOnFocusLoss = true;
         bool m_bEverFocused = false;
+        bool m_bRealInputFocused = false;
+        bool m_bRealMinimized = false;
+        bool m_bSimulatedFocusLoss = false;
+        bool m_bSimulatedMinimize = false;
         bool m_bFocusLostPause = false;
         bool m_bMinimizedPause = false;
         bool m_bCloseDeferred = false;
