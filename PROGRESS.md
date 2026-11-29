@@ -13776,8 +13776,31 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G15-GR70-MAP-SCREEN。
 - Notes: 重なった個別 ID の後の配置は地図に出ない（配置の誤りとして検証が知らせる）。前の反復の「重なった組の 2 件目からを `<型>:<ID>@<Key>` に振り直す」形はやめた。表示を切り替えても発見の印が別の配置へ移らない。
 
-## G13-GR21-NVNAV-COOK 統合ブランチの取り込み（2026-11-29、run 20261129-195224・反復 2）
-- Done: `feature/scene-launcher` を取り込み、`Library/Modules/AI/Public/AI/Ports/INavTerrainSource.h` の衝突を解いた。このブランチの `SampleSurfaceSlopeDegrees`（ナビの焼きが面の傾斜を読む）と統合ブランチの `IsHeightAvailable`（匂いの道が読み込み済みの高さだけを使う）は、どちらも既定の実装つきの別の仮想関数なので両方を残した。`TASKS.md`・`PROGRESS.md` は統合ブランチ側を採り、この項目の status を done に戻した。
-- 証拠: 取り込んだ先頭で `cmake --build build --config Debug --target AssetCook Game -- /m:1` が EXIT=0・error 0 で `AssetCook.exe`・`Game.exe` を生成、`python -m py_compile Scripts/Level/validate_level.py Scripts/Level/nvnav_reader.py` が EXIT=0。試験は決まりどおり作っていない・回していない。
-- Next: タイルの出し入れ（G13-GR21-NAV-STREAMING）。
-- Notes(G13-GR21-NVNAV-COOK): Game の画面に新しく見えるものは無い。撮影・計測の確かめは回さない決まり。
+- U1 AudioStreamResource(v1 の Vorbis を圧縮のまま持つ資源)を足す: 着地(直し 0 回)
+- U2 バックエンドにストリームの voice の口(チャンクの提出・キューの数)を足す: 着地(直し 0 回)
+- U3 デコーダからチャンクを組み立てる AudioStreamFeeder を足す(ループの Seek・途中開始): 着地(直し 0 回)
+- U4 サービスに CreateStreamVoice を足し、Tick でストリームへ不足分を補う: 着地(直し 0 回)
+- U6 レビュー済みの AudioFlow.md と GR74Acceptance.md を置き、Game のビルドを通す: 着地(直し 0 回)
+
+## G16-GR74-STREAM-VOICE ストリームの voice（2026-11-29、run 20261129-195223・反復 1、完了）
+- Done: v1 の Vorbis を圧縮のまま持つ `AudioStreamResource`（`Public/Audio/AudioStreamResource.h`。`AudioClipResource` と別のクラスで、voice ごとにデコーダを作る。`GetMemorySize` は sizeof と圧縮のバイト数）、`IAudioService::CreateStreamVoice`（PCM と同じバックエンドの作成の経路で、バス・リバーブの送り・`XAUDIO2_VOICE_USEFILTER` を通す。ActiveVoiceRecord が資源とフィーダーを DestroyVoice まで持つ）、SPI の `SubmitVoiceChunk`・`GetVoiceQueuedBufferCount`（4096 frame × 12 本。XAudio2 は自分のスロットへ写して出す）、`AudioStreamFeeder`（ループ区間の終わりで LoopBegin へ Seek して同じチャンクの続きを詰め、StartFrame への Seek で途中から始める）、`AudioService::Tick` での GameThread の補充と `AudioDiagnostics.StreamUnderrunCount` を入れた。XAudio2 のストリームの voice は非最終の `OnBufferEnd` を通知せず、`XAUDIO2_END_OF_STREAM` を付けた最終のバッファの `OnStreamEnd` だけを Drained にする。消費はキューの数で見て、mailbox に流さない。流れは `Docs/Architecture/AudioFlow.md` の「GR74 のストリームの voice」、常駐の大きさの式は `Docs/AudioValidation/GR74Acceptance.md`。
+- 証拠: `.harness/runs/20261129-195223/verify-G16-GR74-STREAM-VOICE-U6.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit_code=0・error C 0 件・error LNK 0 件で `Game.exe` までリンク。警告は前からある shaderc の LNK4099 だけ）。
+- 回していないもの: done-when の (4) `FakeAudioBackend` の消費の模擬と (5) `AudioStreamTest` は作っていない（絶対規則 11）。`Test/` と `Scripts/Test-M9World.ps1` はリポジトリに無いので、ctest と M9 の契約の行は回していない。常駐の大きさは実測でなく式で記録した（60 秒・48 kHz ステレオの PCM は 11,520,000 バイトと固定分、ストリームは平均 192 kbps 以下なら 1/8 以下）。実際の Vorbis 資産の値は G16-GR74-VORBIS-COOK の後に記録する。
+- 人が見るときの見どころ: まだバンクからの再生につないでいないので、ゲームの音と動きは変わらない（配線は G16-GR74-SOUND-STREAM-WIRE、実機で聴くのは G16-GR74-STREAM-CHECK）。聴くときは GR74Acceptance.md の末尾のとおり、4096 の倍数でないループ区間のつなぎ目、約 1 秒以内のヒッチで途切れないこと、それを超えるヒッチで途切れたあと続きから鳴り StreamUnderrunCount が 1 増えることを見る。
+- Next: G16-GR74-SOUND-STREAM-WIRE。
+- Notes: 休眠からの復帰は `desc.StartFrame` に位置を渡して作り直す口までで、`SoundSystem::StartInstanceVoice` は今も PCM の `CreateVoice` だけを呼ぶ（つなぐのは G16-GR74-SOUND-STREAM-WIRE）。XAudio2 で停止と `FlushSourceBuffers` の後にキューの数がいつ 0 になるかは実機で未確認（G16-GR74-STREAM-CHECK）。voice を作るたびにデコーダが全 Ogg ページの CRC を調べ、最初に最大 12 本を復号するので、その時間は GameThread が受け持つ。
+
+### G16-GR74-STREAM-VOICE を閉じる（2026-11-29、run 20261129-195223 の反復 3）
+- Done: 判断役の判断に従い、この項目の verify を `cmake --build build --config Debug --target Game -- /m:1` の 1 行にし、done-when から試験の部分（`FakeAudioBackend`・`AudioStreamTest`・M9 の契約）を外した（絶対規則 11。`Scripts/Test-M9World.ps1` は c9226a9b9 で消えた試験の台本）。(1) `AudioStreamResource`、(2) `CreateStreamVoice`・SPI・Tick の補充・Seek によるループと途中開始、(3) 終わりとアンダーランの扱い、常駐の大きさの記録は中身そのままで残し、コードの行で照らし合わせた: `AudioStreamResource.cpp` の `GetMemorySize` = sizeof + `PayloadSize`、`AudioDomain.cpp` の `CreateStreamVoice` は PCM と同じ `CreateBackendVoice` を通り（`XAudio2Backend.cpp` の `CreateSourceVoice` に `XAUDIO2_VOICE_USEFILTER` とバス・リバーブの送り）、`ReleaseSlot` でフィーダー（デコーダ）を先に放してから資源の pin を外す、`FillStreamQueue`・`PumpStreams` が 12 本まで補い Stopping はキューの数 0 で Drained、`XAudio2VoiceCallback::OnBufferEnd` はストリームでは通知しない。チャンクのスロットはバックエンドの記録の `VariableArray` にあり、`m_Voices` の再確保は move でバッファを引き継ぐので XAudio2 に渡したポインタは動かない。
+- 証拠: `.harness/runs/20261129-195223/build-G16-GR74-STREAM-VOICE-iter3.txt`（`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、error C・error LNK・error MSB 0 件、`Game.vcxproj -> build\Game\Debug\Game.exe`）。
+- 人が見るときの見どころ: 反復 1 の記録のとおり（バンクからの再生への配線は G16-GR74-SOUND-STREAM-WIRE、実機で聴くのは G16-GR74-STREAM-CHECK）。
+- Next: G16-GR74-SOUND-STREAM-WIRE。
+- U7 差し戻しの直し — ストリームの voice が圧縮データを持ち、Null は最終チャンクの消費で Drained を出す: 着地(直し 0 回)
+
+### G16-GR74-STREAM-VOICE の差し戻しを直して閉じる（2026-11-29、run 20261129-195223 の反復 4）
+
+- Done: 評価の差し戻し 2 点を直した（959d25f39）。(1) 再生中の資源の `Unload` で圧縮バイト列が解放される件: `AudioStreamResource::GetSourceBlob()` を足し、`ActiveVoiceRecord::StreamPayload` が AssetBlob の写しを持つ（所有権の共有で、バイトは複製しない）。`ReleaseSlot` はフィーダー → 写し → 資源の順に放す。(2) `NullAudioBackend` がストリームの開始時に `Drained` を出す件: 開始後・一時停止していない間だけ `GetVoiceQueuedBufferCount` の問い合わせ 1 回につき 1 本消費したことにし、終端の印つきのチャンクを消費したときだけ `Drained` を 1 回出す（ループ中の復号失敗の終端でも終われる）。使い手の無くなった `AudioBackendVoiceDesc::bStreamLoop` は消した。あわせて、開始前（`Submitted`）の補充に失敗した voice は通知もキューの消費も起きないので `Stopping` でなく `Drained` にし、`DestroyVoice` で回収できるようにした。`AudioFlow.md` の Null の行・「終わり」・「寿命」を直した。
+- 証拠: `.harness/runs/20261129-195223/verify-G16-GR74-STREAM-VOICE-U7-iter4.txt`（`cmake --build build --config Debug --target Game -- /m:1` が build_exit_code=0、error C・error LNK 0 件、`AudioDomain.cpp`・`AudioStreamResource.cpp`・`NullAudioBackend.cpp`・`XAudio2Backend.cpp`・`AudioModule.cpp` をコンパイルして `Game.vcxproj -> ...\Game\Debug\Game.exe`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致、`Library` に `bStreamLoop` は 0 件）。
+- 人が見るときの見どころ: 反復 1 の記録のとおり。出力装置の無い環境（Null）でも、ワンショットのストリームは最後のチャンクまで提出してから終わる。
+- Next: G16-GR74-SOUND-STREAM-WIRE。
+- Notes: Null のストリームは時間の代わりに Tick ごとに 1 本（4096 フレーム）進むので、実時間より速く終わる。XAudio2 の部分（`BuffersQueued` を空きの合図に使うこと、停止とフラッシュの後に本数が 0 になる時期）は実機で G16-GR74-STREAM-CHECK が確かめる。撮影・計測・試験は回さない決まり。
