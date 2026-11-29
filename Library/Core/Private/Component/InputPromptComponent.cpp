@@ -33,6 +33,7 @@ namespace NorvesLib::Core::Component
         UnsubscribeInput();
         m_StringTable = nullptr;
         m_LabelEntity = {};
+        m_LabelObjectId = 0;
         m_LabelComponentId = 0;
         m_CurrentGlyph = {};
         BoardComponent::Finalize();
@@ -91,15 +92,33 @@ namespace NorvesLib::Core::Component
     {
         const auto* owner = label ? label->GetOwner() : nullptr;
         m_LabelEntity = owner ? owner->GetEntityHandle() : EntityHandle{};
+        m_LabelObjectId = owner ? owner->GetObjectId() : 0;
         m_LabelComponentId = owner ? label->GetComponentId() : 0;
         RefreshPrompt();
     }
 
-    TextComponent* InputPromptComponent::FindLabelComponent() const
+    TextComponent* InputPromptComponent::FindLabelComponent()
     {
         const auto* owner = GetOwner();
         const auto* world = owner ? owner->GetWorld() : nullptr;
-        const auto* entity = world ? world->ResolveEntityHandle(m_LabelEntity) : nullptr;
+        if (!world)
+        {
+            return nullptr;
+        }
+
+        const Entity* entity = nullptr;
+        if (m_LabelEntity.IsValid())
+        {
+            entity = world->ResolveEntityHandle(m_LabelEntity);
+        }
+        else if (m_LabelObjectId != 0)
+        {
+            entity = world->FindEntityByObjectId(m_LabelObjectId);
+            if (entity && entity->GetEntityHandle().IsValid())
+            {
+                m_LabelEntity = entity->GetEntityHandle();
+            }
+        }
         if (entity)
         {
             for (auto* inner : entity->GetInners())

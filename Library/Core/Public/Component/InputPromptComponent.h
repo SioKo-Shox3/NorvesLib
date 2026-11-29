@@ -31,6 +31,7 @@ namespace NorvesLib::Core::Component
         void BindInput(Input::InputSystem* input, Input::InputGlyphResolver* resolver);
         void SetAction(Identity context, Identity action);
         /// 同じ World の Entity が所有するラベルを指定する。World::CreateComponent の戻り値をそのまま渡せる。
+        /// 段の最中に作った Entity は、ECS の行ができるまで ObjectId で引く。
         /// 所有権は Entity に残り、先に破棄されたラベルには書き込まない。nullptr で外す。
         void SetLabelComponent(TextComponent* label);
         /// 未割当の訳を引く文字列表を借りる。使用中は生存させること。
@@ -48,13 +49,14 @@ namespace NorvesLib::Core::Component
         void UnsubscribeInput();
         void OnActiveDeviceKindChanged(Input::EInputDeviceKind kind);
         void OnBindingsChanged();
-        TextComponent* FindLabelComponent() const;
+        TextComponent* FindLabelComponent();
         Container::StringView GetLabelText() const;
 
         Input::InputSystem* m_Input = nullptr;
         Input::InputGlyphResolver* m_Resolver = nullptr;
         const StringTable* m_StringTable = nullptr;
         EntityHandle m_LabelEntity;
+        uint64_t m_LabelObjectId = 0;
         uint64_t m_LabelComponentId = 0;
         Identity m_Context;
         Identity m_Action;
