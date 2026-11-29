@@ -8918,7 +8918,7 @@
 - notes: ロードマップ 2877 行（GR66 の完了条件の GPU・Reference の段と RenderCutscene.ps1 の屋外 240 フレーム）、要件 `#### GR66` の受け入れ確認の最後の 3 行。台本の引数の名前（`-Cutscene`・`-Frames`・`-ExpectStages` など）は G14-GR66-GAMEMODE・G14-GR66-SEQUENCE が作った台本の実物に合わせて直してよい。PT の連番は GPU を長く占有するので GPU を占有する確かめにした。差が出たら原因を記録する（直すのは別のタスク）。
 
 ## G14-GR67-EDIT-MODEL: タイムラインの編集モデル（操作のコマンド・Undo/Redo・スナップ・選択・コピー貼付・canonical の保存の文字列）を ImGui に依らずに足す
-- status: doing
+- status: done
 - after: G14-GR66-TIMELINE-CORE
 - gr: GR67
 - done-when: Cinematic の Domain に `TimelineEditModel`（ImGui を知らない）を足す: AddKey・MoveKeys（フレームにスナップ）・DeleteKeys・SetInterp・SetValue・AddTrack・RemoveTrack・SetClipRange（clipStart・clipEnd・rate）・選択・コピー貼付・マーカーの追加を、Timeline を編集するコマンドとして持つ。Undo・Redo は Timeline の値のスナップショット（最大 64 世代。上限は要件の設計案の値で、根拠の実測は無いので設定値にする）。保存は canonical の文字列を返すまで（ファイルの書き込みは G14-GR67-EDITOR-UI）。lint の一覧を返す（G14-GR66-TIMELINE-CORE の検査を再利用）。外部の変更の取り込み `ReloadFrom(text)` は未保存の編集があれば上書きせず、その状態を返す。試験 `TimelineEditModelTest`（`GameModeStateMachineTest` の束）: 操作列（追加・移動・削除・スナップ・コピー貼付）の結果が期待の Timeline と一致、100 操作の Undo・Redo の往復で元と同一、65 世代目で最古が捨てられる、保存→読込→保存が byte 一致、未保存の編集があると ReloadFrom が上書きしない。
