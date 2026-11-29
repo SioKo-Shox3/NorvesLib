@@ -14,7 +14,8 @@ namespace NorvesLib::Core::UI
     class IUiHost;
     class UiScreen;
 
-    /// GameThread 専用。画面は借用する。Request* は ApplyPending で順に反映し、
+    /// GameThread 専用。画面は借用するため、所有者は破棄前に RemoveNow で外す。
+    /// Request* は ApplyPending で順に反映し、
     /// 入力の配送の中で OnEnter、OnLeave やホストの呼び出しを起こさない。
     class UiScreenStack
     {
@@ -68,8 +69,14 @@ namespace NorvesLib::Core::UI
             UiScreen* Screen = nullptr;
         };
 
+        size_t FindScreenIndex(const UiScreen& screen) const;
+        void LeaveAt(size_t index);
+        void NotifyAggregates();
+        void SetPausePushed(bool bRequested);
+
         Container::VariableArray<Entry> m_Entries;
         Container::VariableArray<Request> m_Pending;
+        size_t m_NextRequest = 0; ///< 反映中に RemoveNow が取り消せるのは、この添字以降の要求。
         IUiHost* m_Host = nullptr;
         Engine::SimulationPauseState* m_PauseState = nullptr;
         uint32_t m_NextScope = 1;
