@@ -13868,3 +13868,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 名前付きの音のイベントの定義の型と検査: 着地(直し 0 回)
 - U5 衝突の強さから音を鳴らす Game の側の結線: 着地(直し 0 回)
 - U6 音のイベントの実行時の仕組みとモジュールへの組み込み: 着地(直し 0 回)
+- U7 音の流れの文書と受入れの記録、タスクの確かめ: 着地(直し 0 回)
