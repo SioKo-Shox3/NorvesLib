@@ -8844,7 +8844,7 @@
 - notes: ロードマップ 2963・3009 行、段階をまたぐ注意 4419・4458・4486 行(歩様の識別子の正本は GR05 の歩様の表、接地は GR11 の `Foot.<脚>.Down`)。今の locomotion.v1 の歩様は名前の無い 4 つの番号(`QuadrupedLocomotionJson.cpp:123-126`・`QuadrupedLocomotionParams.h:16`)で、Animator には `GaitId` のパラメータで渡る(G4-GR05-COMPONENT-CASES)。そこで番号を正本にし、音のキーの名前への写しは足音の JSON に持つと決めた(G4 の locomotion.v1 の形は変えない)。地表の名前は G5 の GR38 の SurfaceId の表の名前に合わせる。`SurfaceTagComponent` は作らず、物理の公開の型に欄を足さない(ロードマップ 2963 行)。共有の `SoundSystem` の PlayAt の周りは差分を小さくする。実の入力は G16-GR75-REAL-INPUTS。試験を足す前に `Docs/Testing.md` の 3 点を書く。
 
 ## G16-GR75-EVENTS: 名前付きの音のイベントの対応表・衝突の強さから音への写像・AI に渡す音の出来事の待ち行列を作る
-- status: todo
+- status: done
 - after: G16-GR73-REVERB-OCCLUSION, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT, G16-GR73-BUS-MIXER
 - gr: GR75
 - needs-gr: GR72
