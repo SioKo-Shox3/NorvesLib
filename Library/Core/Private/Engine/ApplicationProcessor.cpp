@@ -1903,6 +1903,20 @@ namespace NorvesLib::Core::Engine
                 GEngine->SetDefaultFontAtlas(atlas);
             }
 #endif
+
+            if (coordinator.GetCanvasView())
+            {
+                Asset::AssetFileReader reader;
+                UI::UiSystemInitDesc desc;
+                desc.Reader = &reader;
+                desc.Textures = &GEngine->GetRenderResources().Textures();
+                desc.Strings = &GEngine->GetStringTable();
+                GEngine->GetRenderWorld().GetResolution(desc.ViewportWidth, desc.ViewportHeight);
+                if (!GEngine->GetUiSystem().Initialize(desc))
+                {
+                    LOG_WARNING("UI の画像 atlas を利用できないため、利用可能な UI 機能で起動を続けます");
+                }
+            }
         }
 
         // ゲームワールドを初期化
@@ -2221,6 +2235,8 @@ namespace NorvesLib::Core::Engine
                 lifecycle.bScriptRuntime = false;
             }
 
+            GEngine->GetUiSystem().Shutdown(GEngine->GetRenderResources().Textures());
+
             if (auto atlas = GEngine->GetDefaultFontAtlas())
             {
                 atlas->Shutdown(GEngine->GetRenderResources().Textures());
@@ -2398,7 +2414,15 @@ namespace NorvesLib::Core::Engine
             // Text のグリフと粒子の板を集め、空間に応じて各ビューへ渡す区間
             NorvesLib::Debug::ScopedStat transientScope("GameThread.TransientBoards", "GameThread");
             Container::VariableArray<Rendering::BoardProxy> frameTransient;
+            uint32_t width, height;
+            GEngine->GetRenderWorld().GetResolution(width, height);
+            // UI はシミュレーションのゲートの外で、ゲーム用の上限を掛けない実時間を使い、ポーズ中も更新する。
+            const float uiRealDeltaSeconds = rawDeltaNanoseconds > 0
+                ? static_cast<float>(static_cast<double>(rawDeltaNanoseconds) * 1e-9)
+                : 0.0f;
+            GEngine->GetUiSystem().Tick(uiRealDeltaSeconds, width, height);
             GEngine->GetWorld().CollectTransientBoardProxies(frameTransient);
+            GEngine->GetUiSystem().AppendBoardProxies(frameTransient);
             GEngine->GetParticleSystem().AppendBoardProxies(frameTransient);
             Rendering::GpuParticleScene gpuParticles;
             GEngine->GetParticleSystem().BuildGpuParticleFrame(gpuParticles);

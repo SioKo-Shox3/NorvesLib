@@ -34,6 +34,7 @@
 #include "Rendering/ToneMappingPass.h"
 #include "Rendering/VignettePass.h"
 #include "Rendering/DebugDrawPass.h"
+#include "Rendering/LetterboxPass.h"
 #include "Rendering/SSAOPass.h"
 #include "Rendering/FXAAPass.h"
 #include "Rendering/UpscalePass.h"
@@ -1626,7 +1627,7 @@ namespace NorvesLib::Core::Rendering
         // 動きぼけは被写界深度の後のSceneColorへ掛ける。シャッター時間が0（既定）なら働かない。
         AddPass(Container::MakeUnique<MotionBlurPass>());
 
-        // PostProcessStack: TemporalAA -> AutoExposure -> Bloom -> ToneMapping -> Vignette -> FXAA -> Upscale -> DebugDraw
+        // PostProcessStack: TemporalAA -> AutoExposure -> Bloom -> ToneMapping -> Vignette -> FXAA -> Upscale -> DebugDraw -> Letterbox
         auto postProcessStack = MakeUnique<PostProcessStack>();
 
         // TemporalAA（ライティング・SSR・半透明の後、ブルームの前。既定は無効で、カメラが TAA を選んだ
@@ -1677,12 +1678,13 @@ namespace NorvesLib::Core::Rendering
         // DebugDraw（Upscale後の最終解像度のdisplay-linear色へ、ジッタを外したカメラで描き、SceneDepthで深度遮蔽）
         auto debugDrawPass = MakeUnique<DebugDrawPass>();
         postProcessStack->AddPass(std::move(debugDrawPass));
+        postProcessStack->AddPass(MakeUnique<LetterboxPass>());
 
         SetPostProcessStack(std::move(postProcessStack));
         m_RenderExtensions.ReinsertAll();
 
         NORVES_LOG_INFO("SceneView",
-                        "Deferred pipeline: ShadowMap -> GBuffer -> SSAO -> Lighting -> SSR -> Volumetrics -> Forward(Transparent) -> TemporalAA(optional) -> AutoExposure -> Bloom -> ToneMapping -> Vignette -> FXAA -> Upscale -> DebugDraw");
+                        "遅延の経路: ShadowMap -> GBuffer -> SSAO -> Lighting -> SSR -> Volumetrics -> Forward(Transparent) -> TemporalAA(任意) -> AutoExposure -> Bloom -> ToneMapping -> Vignette -> FXAA -> Upscale -> DebugDraw -> Letterbox");
     }
 
     void SceneView::SetupPathTracingPipeline(uint32_t samplesPerFrame,
