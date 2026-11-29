@@ -30,6 +30,8 @@ namespace NorvesLib::Modules::AI
 
         INavigationService& GetNavigation() override { return m_Navigation; }
         const INavigationService& GetNavigation() const override { return m_Navigation; }
+        ScentTrailService& GetScentTrails() override { return m_ScentTrails; }
+        const ScentTrailService& GetScentTrails() const override { return m_ScentTrails; }
         bool SetNavObstacleSettings(const NavObstacleSettings& settings) override;
         NavObstacleSettings GetNavObstacleSettings() const override;
         void SetNavDebugDrawEnabled(bool bEnabled) override;
@@ -55,6 +57,7 @@ namespace NorvesLib::Modules::AI
         const Thread::Thread::ThreadId m_OwnerThreadId = Thread::Thread::GetCurrentThreadId();
         Core::Engine::Engine* m_Engine = nullptr;
         NavigationService m_Navigation;
+        ScentTrailService m_ScentTrails;
         NavObstacleSystem m_Obstacles;
         NavObstacleSettings m_ObstacleSettings;
         LocomotionProfileCache m_LocomotionProfiles;

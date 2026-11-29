@@ -271,6 +271,7 @@ namespace NorvesLib::Modules::AI
             m_Steering.Reset(m_Navigation, GetEngineWorld());
             m_Obstacles.Reset(m_Navigation);
             m_LocomotionProfiles.Clear();
+            m_ScentTrails.Clear();
             m_Navigation.Reset();
             m_bInitialized = false;
         }
