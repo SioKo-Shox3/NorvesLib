@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Audio/AudioReverb.h"
 #include "Audio/AudioTypes.h"
 #include "Container/Span.h"
 #include "Thread/Atomic.h"
@@ -187,6 +188,7 @@ namespace NorvesLib::Modules::Audio::Private
         AudioPcmFormat Format;
         float MaxFrequencyRatio = 2.0f;
         AudioBusId OutputBus = AudioBusId::Se;
+        float ReverbSendGain = 0.0f; ///< リバーブの submix への送りの線形倍率 [0, 1]。0 なら送らない。
     };
 
     class IAudioBackend
@@ -241,5 +243,13 @@ namespace NorvesLib::Modules::Audio::Private
         virtual AudioResult SetBusVolume(AudioBusId bus, float gain) = 0;
         // ローパスの遮断周波数 (Hz) と 1/Q を設定する。ドメインは Created・Submitted・Playing の声にだけ呼ぶ。
         virtual AudioResult SetVoiceFilter(VoiceHandle handle, float lowpassCutoffHz, float oneOverQ) = 0;
+
+        // リバーブの submix の値を当てる。ドメインが検査済み（IsValidAudioReverbPreset）の値だけを渡す。
+        // リバーブを持たないバックエンドは既定の実装で受け取って捨て、Success を返す。
+        virtual AudioResult SetReverbParameters(const AudioReverbPreset& params)
+        {
+            (void)params;
+            return AudioResult::Success;
+        }
     };
 } // namespace NorvesLib::Modules::Audio::Private

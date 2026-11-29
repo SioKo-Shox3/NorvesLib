@@ -38,12 +38,24 @@ namespace NorvesLib::Modules::Audio::Private
         void SetAudioOcclusion(IAudioOcclusion* occlusion);
         AudioResult Shutdown();
         AudioResult RegisterDefinition(SoundDefinition definition);
+        /** 登録済みの定義を引く。無ければ nullptr。GameThread 専用。 */
+        [[nodiscard]] const SoundDefinition* FindDefinition(SoundId id) const;
+        /** 登録済みの定義の集合が変わるたびに増える版。足音が候補を作り直す時期を知るのに使う。GameThread 専用。 */
+        [[nodiscard]] uint64_t GetDefinitionVersion() const;
         AudioResult UnregisterDefinition(SoundId id);
         AudioResult LoadBank(const Core::Asset::AssetSystem& assets,
                              Core::Container::AnsiStringView bankLogicalPath, SoundBankLoadReport& outReport) override;
         AudioResult UnloadBank(Core::Container::AnsiStringView bankLogicalPath) override;
         AudioResult PlayGlobal(SoundId id, const SoundPlayParams& params, SoundInstanceHandle& outHandle) override;
         AudioResult PlayAt(SoundId id, const Math::Vector3& position, const SoundPlayParams& params, SoundInstanceHandle& outHandle) override;
+        /**
+         * 定義の clipIndex 番目のクリップを指定して位置で鳴らす。足音の袋など、呼び出し側が実クリップを選ぶときに使う。
+         * 3D でリスナーからの距離が MaxDistance × 1.05 を超え、開始時点で休眠になる場合は、インスタンスを作らず Rejected を返す。
+         * この場合、乱数の状態と、クールダウン・重複抑止・クリップ選択の記録は変わらない。
+         * clipIndex が範囲外なら PlayAt と同じく定義の中から選ぶ。GameThread 専用。
+         */
+        AudioResult PlayAtClip(SoundId id, uint32_t clipIndex, const Math::Vector3& position,
+                               const SoundPlayParams& params, SoundInstanceHandle& outHandle);
         AudioResult Stop(SoundInstanceHandle handle, const SoundFade& fade) override;
         AudioResult StopOwner(uint64_t ownerKey, const SoundFade& fade) override;
         AudioResult ReleaseOwner(uint64_t ownerKey, const SoundFade& fade) override;
@@ -58,6 +70,7 @@ namespace NorvesLib::Modules::Audio::Private
         void SetCategoryVolume(SoundCategory category, float volume) override;
         [[nodiscard]] float GetCategoryVolume(SoundCategory category) const override;
         [[nodiscard]] SoundSystemDiagnostics GetDiagnostics() const override;
+        void GetSpatialVoices(Core::Container::VariableArray<AudioSpatialVoiceRecord>& outVoices) const override;
 
     private:
         struct Instance
@@ -139,7 +152,8 @@ namespace NorvesLib::Modules::Audio::Private
                                      Core::Container::Span<const uint8_t> jsonBytes,
                                      const SoundBankClipResolver& resolveClip, SoundBankLoadReport& outReport);
         AudioResult Play(SoundId id, const Math::Vector3& position, bool bGlobal,
-                         const SoundPlayParams& params, SoundInstanceHandle& outHandle);
+                         const SoundPlayParams& params, SoundInstanceHandle& outHandle, uint32_t forcedClipIndex = UINT32_MAX,
+                         bool bRequirePhysicalVoice = false);
         /**
          * 指定フレームからボイスを開始する。休眠からの復帰時も再開フレームを渡して作り直す。
          * ストリームのボイス（G16-GR74-STREAM-VOICE）では、この位置をデコーダの Seek に渡す。
@@ -158,7 +172,7 @@ namespace NorvesLib::Modules::Audio::Private
         [[nodiscard]] static bool IsLowerVoiceRank(const Instance& left, const Instance& right);
         AudioResult StealInstance(uint32_t index);
         void RecordPlay(SoundId id, const Math::Vector3& position, bool bGlobal);
-        Core::Container::TSharedPtr<AudioClipResource> SelectClip(const SoundDefinition& definition);
+        Core::Container::TSharedPtr<AudioClipResource> SelectClip(const SoundDefinition& definition, uint32_t forcedClipIndex = UINT32_MAX);
         uint32_t AcquireSlot();
         void ReleaseSlot(uint32_t index);
         Instance* Resolve(SoundInstanceHandle handle);
@@ -176,6 +190,7 @@ namespace NorvesLib::Modules::Audio::Private
         Random::Generator m_Generator;
         SoundSystemConfig m_Config;
         Core::Container::UnorderedMap<SoundId, SoundDefinition, SoundId::Hasher> m_Definitions;
+        uint64_t m_DefinitionVersion = 0;
         Core::Container::UnorderedMap<SoundId, DefinitionState, SoundId::Hasher> m_DefinitionStates;
         Core::Container::VariableArray<Instance> m_Instances;
         Core::Container::UnorderedMap<Core::Identity, Core::Container::VariableArray<SoundId>, Core::Identity::Hasher> m_Banks;
