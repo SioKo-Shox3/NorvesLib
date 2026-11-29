@@ -8,6 +8,7 @@ set(AUDIO_PUBLIC_HEADERS
     Public/Audio/AudioClipResource.h
     Public/Audio/AudioStreamResource.h
     Public/Audio/AudioComponent.h
+    Public/Audio/AudioEventBinding.h
     Public/Audio/AudioGameModeOwner.h
     Public/Audio/AudioListener.h
     Public/Audio/AudioListenerComponent.h
@@ -50,6 +51,8 @@ add_library(NorvesAudioDomain STATIC
     Private/Audio/AudioGameModeOwner.cpp
     Private/Audio/AudioDomain.cpp
     Private/Audio/AudioDomain.h
+    Private/Audio/AudioEventDefinition.h
+    Private/Audio/AudioEventDefinition.cpp
     Private/Audio/AudioMixerConfig.cpp
     Private/Audio/AudioMixerConfig.h
     Private/Audio/AudioMixerDomain.cpp
@@ -123,6 +126,8 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES
     Private/Audio/AudioGameModeOwner.cpp
     Private/Audio/AudioDomain.cpp
     Private/Audio/AudioDomain.h
+    Private/Audio/AudioEventDefinition.h
+    Private/Audio/AudioEventDefinition.cpp
     Private/Audio/AudioMixerConfig.cpp
     Private/Audio/AudioMixerConfig.h
     Private/Audio/AudioMixerDomain.cpp
