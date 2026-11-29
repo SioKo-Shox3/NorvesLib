@@ -1,6 +1,7 @@
-﻿// Entity 階層全体のマーカーのキーと配置条件を検証する。
+﻿// Entity 階層全体のマーカーのキー、個別 ID、配置条件を検証する。
 #include "Gameplay/Level/LevelMarkerValidation.h"
 
+#include "Container/Set.h"
 #include "Gameplay/Level/AnimalSpawnPointComponent.h"
 #include "Gameplay/Level/LevelMarkerComponent.h"
 #include "Gameplay/Level/PoiMarkerComponent.h"
@@ -9,6 +10,7 @@
 #include "Gameplay/Level/TerritoryMarkerComponent.h"
 #include "Gameplay/World/EncounterZoneComponent.h"
 #include "Object/Entity.h"
+#include "Object/ObjectCast.h"
 #include "Object/World.h"
 
 namespace NorvesLib::Modules::Gameplay::Level
@@ -16,6 +18,8 @@ namespace NorvesLib::Modules::Gameplay::Level
     namespace
     {
         void ValidateEntity(Core::Entity& entity, Core::Container::VariableArray<Core::Container::String>& keys,
+                            Core::Container::Set<Core::Container::String>& restPointIds,
+                            Core::Container::Set<Core::Container::String>& poiIds,
                             Core::Container::VariableArray<LevelMarkerIssue>& outIssues)
         {
             const auto* marker = entity.GetComponent<LevelMarkerComponent>();
@@ -60,9 +64,28 @@ namespace NorvesLib::Modules::Gameplay::Level
                 }
             }
 
+            const auto checkMarkerId = [&](const Core::Container::String& id, Core::Container::Set<Core::Container::String>& seenIds)
+            {
+                if (!id.empty() && !seenIds.insert(id).second)
+                {
+                    outIssues.push_back({ELevelMarkerIssue::DuplicateMarkerId, &entity, id});
+                }
+            };
+            for (const auto* inner : entity.GetInners())
+            {
+                if (const auto* rest = Core::CastTo<RestPointComponent>(inner))
+                {
+                    checkMarkerId(*rest->getPointId(), restPointIds);
+                }
+                else if (const auto* poi = Core::CastTo<PoiMarkerComponent>(inner))
+                {
+                    checkMarkerId(*poi->getPoiId(), poiIds);
+                }
+            }
+
             for (Core::Entity* child : entity.GetChildEntities())
             {
-                ValidateEntity(*child, keys, outIssues);
+                ValidateEntity(*child, keys, restPointIds, poiIds, outIssues);
             }
         }
     }
@@ -71,9 +94,11 @@ namespace NorvesLib::Modules::Gameplay::Level
     {
         outIssues.clear();
         Core::Container::VariableArray<Core::Container::String> keys;
+        Core::Container::Set<Core::Container::String> restPointIds;
+        Core::Container::Set<Core::Container::String> poiIds;
         for (Core::Entity* root : world.GetRootEntities())
         {
-            ValidateEntity(*root, keys, outIssues);
+            ValidateEntity(*root, keys, restPointIds, poiIds, outIssues);
         }
         return outIssues.empty();
     }
