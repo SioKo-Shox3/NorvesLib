@@ -85,6 +85,43 @@ def _footprint(terrain, entity, zone):
     return selected, partial
 
 
+def _nav_footprint(terrain, nav, entity, zone):
+    """足元に接し、中心が地形内にあるナビセルを行順に返す。該当がなければ持ち場の中心を使う。"""
+    x, _, z = entity.world_position
+    shape, radius, extents = zone
+    hx, hz = (extents[0], extents[2]) if shape == 1 else (radius, radius)
+    half = nav.cell_size * 0.5
+    # 地形の端より半セル外で接する場合も、セルの中心は地形内にあり得る。
+    low_x = max(x - hx, terrain.origin_x - half)
+    low_z = max(z - hz, terrain.origin_z - half)
+    high_x = min(x + hx, terrain.origin_x + terrain.size_x_m() + half)
+    high_z = min(z + hz, terrain.origin_z + terrain.size_z_m() + half)
+    found = False
+    if low_x <= high_x and low_z <= high_z:
+        gx0, gz0 = nav.world_to_global_cell(low_x, low_z)
+        gx1, gz1 = nav.world_to_global_cell(high_x, high_z)
+        # 下限がセル境界に一致するときは、その一つ前のセルも足元に接する。
+        for gz in range(gz0 - 1, gz1 + 1):
+            bottom = nav.origin_z + gz * nav.cell_size
+            top = nav.origin_z + (gz + 1) * nav.cell_size
+            if top < z - hz or bottom > z + hz:
+                continue
+            for gx in range(gx0 - 1, gx1 + 1):
+                left = nav.origin_x + gx * nav.cell_size
+                right = nav.origin_x + (gx + 1) * nav.cell_size
+                if right < x - hx or left > x + hx:
+                    continue
+                if not terrain.in_bounds(*nav.global_cell_center(gx, gz)):
+                    continue
+                if shape != 1 and math.hypot(max(left - x, 0, x - right),
+                                             max(bottom - z, 0, z - top)) > radius:
+                    continue
+                found = True
+                yield gx, gz
+    if not found:
+        yield nav.world_to_global_cell(x, z)
+
+
 def _trail_samples(points, step):
     """端の隣を複製する一様 Catmull-Rom を区間ごとの弦長に従って標本化する。"""
     points = np.asarray(points, dtype=np.float64)
@@ -135,12 +172,13 @@ def validate(scene_path, terrain_spec_path, config_path,
     nav = nvnav_reader.load_nvnav(nav_path) if nav_path is not None else None
     if nav is None:
         passable = np.asarray(traversable_fn(slope, water, config["traversal"]["max_slope_deg"]))
+        if passable.dtype != np.bool_ or passable.shape != terrain.heights.shape:
+            raise ValueError("通行判定は高さ格子と同じ寸法の bool 配列を返してください。")
+
+        def passable_at(x, z):
+            return passable[terrain.nearest_cell(x, z)]
     else:
-        samples = (nav.passable_at(*terrain.cell_to_world(row, col))
-                   for row, col in np.ndindex(terrain.heights.shape))
-        passable = np.fromiter(samples, dtype=bool, count=terrain.heights.size).reshape(terrain.heights.shape)
-    if passable.dtype != np.bool_ or passable.shape != terrain.heights.shape:
-        raise ValueError("通行判定は高さ格子と同じ寸法の bool 配列を返してください。")
+        passable_at = nav.passable_at
     markers = [entity for entity in scene.entities if "LevelMarkerComponent" in entity.components]
     owners = [entity for entity in markers
               if _text(entity.components["LevelMarkerComponent"], "Tag") == config["owner_tag"]]
@@ -194,8 +232,17 @@ def validate(scene_path, terrain_spec_path, config_path,
                 add(issues, "c", "territory_off_ground", entity, "持ち場の中心が地面から離れています。",
                     difference_m=difference)
         cells, partial = _footprint(terrain, entity, zone)
-        if nav is not None and not np.all(passable[cells]):
-            add(issues, "c", "territory_impassable", entity, "持ち場の足元に通行できない標本があります。")
+        if nav is not None:
+            blocked_count = 0
+            first_blocked = None
+            for gx, gz in _nav_footprint(terrain, nav, entity, zone):
+                if nav.region_at_global(gx, gz) == 0:
+                    blocked_count += 1
+                    if first_blocked is None:
+                        first_blocked = nav.global_cell_center(gx, gz)
+            if blocked_count:
+                add(issues, "c", "territory_impassable", entity, "持ち場の足元に通行できない標本があります。",
+                    count=blocked_count, first_position=first_blocked)
         maximum = float(np.max(slope[cells]))
         fraction = float(np.mean(water[cells]))
         if maximum > config["territory"]["max_slope_deg"]:
@@ -250,13 +297,27 @@ def validate(scene_path, terrain_spec_path, config_path,
         else:
             add(issues, "e", "poi_out_of_bounds", entity, "見どころが地形の範囲外です。")
     nearest = [[] for _ in valid_pois]
+    nav_grid = None
     for i, j in combinations(range(len(valid_pois)), 2):
         first, second = valid_pois[i], valid_pois[j]
         ax, _, az = first.world_position
         bx, _, bz = second.world_position
-        path = level_grid.astar(terrain.heights, passable, terrain.cell_size_m,
-                               terrain.nearest_cell(ax, az), terrain.nearest_cell(bx, bz),
-                               config["travel"]["slope_cost"])
+        if nav is None:
+            path = level_grid.astar(terrain.heights, passable, terrain.cell_size_m,
+                                    terrain.nearest_cell(ax, az), terrain.nearest_cell(bx, bz),
+                                    config["travel"]["slope_cost"])
+        else:
+            path = None
+            region = nav.region_at(ax, az)
+            if region and region == nav.region_at(bx, bz):
+                if nav_grid is None:
+                    nav_grid = nav.dense_grid()
+                heights, nav_passable, gx0, gz0 = nav_grid
+                agx, agz = nav.world_to_global_cell(ax, az)
+                bgx, bgz = nav.world_to_global_cell(bx, bz)
+                path = level_grid.astar(heights, nav_passable, nav.cell_size,
+                                        (agz - gz0, agx - gx0), (bgz - gz0, bgx - gx0),
+                                        config["travel"]["slope_cost"])
         time = path.cost_m / config["travel"]["cruise_speed_mps"] if path else None
         travel.append({"from": _key(first), "to": _key(second),
                        "straight_m": math.hypot(bx - ax, bz - az) if path else None,
@@ -290,7 +351,7 @@ def validate(scene_path, terrain_spec_path, config_path,
                     outside_count += 1
                     if first_outside is None:
                         first_outside = sample.tolist()
-                elif not passable[terrain.nearest_cell(x, z)]:
+                elif not passable_at(x, z):
                     blocked_count += 1
                     if first_blocked is None:
                         first_blocked = sample.tolist()

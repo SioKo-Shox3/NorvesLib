@@ -51,8 +51,9 @@ def _merge_regions(tiles):
         return region
 
     def join_edges(first, second, edge, opposite):
-        for left, right in zip(first.region[edge], second.region[opposite]):
-            if left and right:
+        for left, right, left_flags, right_flags in zip(first.region[edge], second.region[opposite],
+                                                        first.flags[edge], second.flags[opposite]):
+            if left and right and not ((left_flags | right_flags) & _BLOCKING_FLAGS):
                 a = root(first.region_base + int(left))
                 b = root(second.region_base + int(right))
                 if a != b:
@@ -92,16 +93,29 @@ class NvnavGrid:
     def __post_init__(self):
         self._regions = _merge_regions(self.tiles)
 
-    def cell_at(self, x, z):
-        """世界座標にある (タイル, 行, 列) を返す。タイルがない位置は None。"""
+    def world_to_global_cell(self, x, z):
+        """世界座標を大域セル座標 (X, Z) に変換する。非有限の座標には None を返す。"""
         cx = (x - self.origin_x) / self.cell_size
         cz = (z - self.origin_z) / self.cell_size
         if not math.isfinite(cx) or not math.isfinite(cz):
             return None
-        tile_x, col = divmod(math.floor(cx), self.tile_cells)
-        tile_z, row = divmod(math.floor(cz), self.tile_cells)
+        return math.floor(cx), math.floor(cz)
+
+    def global_cell_center(self, gx, gz):
+        """大域セルの中心を世界座標 (X, Z) で返す。"""
+        return (self.origin_x + (gx + 0.5) * self.cell_size,
+                self.origin_z + (gz + 0.5) * self.cell_size)
+
+    def _cell_at_global(self, gx, gz):
+        tile_x, col = divmod(gx, self.tile_cells)
+        tile_z, row = divmod(gz, self.tile_cells)
         tile = self.tiles.get((tile_x, tile_z))
         return None if tile is None else (tile, row, col)
+
+    def cell_at(self, x, z):
+        """世界座標にある (タイル, 行, 列) を返す。タイルがない位置は None。"""
+        coords = self.world_to_global_cell(x, z)
+        return None if coords is None else self._cell_at_global(*coords)
 
     def flags_at(self, x, z):
         """セルの Flags を返す。タイルがない位置は 0。"""
@@ -116,7 +130,12 @@ class NvnavGrid:
 
     def region_at(self, x, z):
         """通れるセルの大域成分番号を返す。通れない位置は 0。"""
-        cell = self.cell_at(x, z)
+        coords = self.world_to_global_cell(x, z)
+        return 0 if coords is None else self.region_at_global(*coords)
+
+    def region_at_global(self, gx, gz):
+        """大域セルの併合済み成分番号を返す。タイルがないセルや通れないセルは 0。"""
+        cell = self._cell_at_global(gx, gz)
         if cell is None:
             return 0
         tile, row, col = cell
@@ -125,6 +144,23 @@ class NvnavGrid:
             return 0
         region = tile.region_base + local
         return self._regions.get(region, region)
+
+    def dense_grid(self):
+        """タイルの外接範囲を覆う高さ・通行格子（行 Z、列 X）と左上の大域セル座標を返す。"""
+        side = self.tile_cells
+        gx0, gz0 = self.tile_min_x * side, self.tile_min_z * side
+        shape = (self.tile_count_z * side, self.tile_count_x * side)
+        heights = np.zeros(shape, dtype=np.float64)
+        passable = np.zeros(shape, dtype=bool)
+        for (tx, tz), tile in self.tiles.items():
+            row, col = tz * side - gz0, tx * side - gx0
+            cells = np.s_[row:row + side, col:col + side]
+            walkable = (tile.region > 0) & ((tile.flags & _BLOCKING_FLAGS) == 0)
+            if np.any(walkable & ~np.isfinite(tile.height)):
+                raise NvnavError("InvalidCellData", "通れるナビセルの高さが非有限です。")
+            passable[cells] = walkable
+            np.copyto(heights[cells], tile.height, where=walkable)
+        return heights, passable, gx0, gz0
 
 
 def _fnv1a(*parts):
@@ -256,6 +292,9 @@ def _read_nav(data):
             raise NvnavError("InvalidCellData")
         if np.any(tile.region > regions):
             raise NvnavError("RegionOutOfRange")
+        blocked = (tile.flags & _BLOCKING_FLAGS) != 0
+        if np.any(blocked & (tile.region != 0)) or np.any(~blocked & (tile.region == 0)):
+            raise NvnavError("RegionFlagsMismatch")
         tiles[x, z] = tile
         previous_end = end
         previous_coord = (z, x)
