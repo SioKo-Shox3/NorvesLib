@@ -6,9 +6,15 @@
 
 namespace NorvesLib::Modules::Audio::Private
 {
-    /// グループの平滑後の重みの二乗和の平方根がこの値以下なら、そのグループを無音とみなす。
+    /// グループの層の平滑後の重みの最大がこの値以下なら、そのグループを無音とみなす。
     /// 定義の検査と実行時の正規化で共有する。
     inline constexpr double kAmbienceGroupSilenceWeight = 1e-6;
+
+    /// 層の重みがグループの無音の閾値を超えるか。定義の検査と実行時の無音判定で共有する。
+    [[nodiscard]] inline bool ExceedsAmbienceGroupSilence(float weight)
+    {
+        return static_cast<double>(weight) > kAmbienceGroupSilenceWeight;
+    }
 
     struct AmbienceCurvePoint
     {

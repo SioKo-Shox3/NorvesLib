@@ -204,6 +204,7 @@ namespace NorvesLib::Modules::Audio::Private
         for (auto& group : m_Groups)
         {
             group.Norm = 0.0;
+            group.MaxWeight = 0.0f;
             group.FadeEnergy = 0.0;
         }
         for (size_t i = 0; i < m_Layers.size(); ++i)
@@ -217,7 +218,9 @@ namespace NorvesLib::Modules::Audio::Private
             layer.Pitch = definition.EvaluatePitchSemitones(sample);
             if (definition.GroupIndex != UINT32_MAX)
             {
-                m_Groups[definition.GroupIndex].Norm += static_cast<double>(layer.SmoothedWeight) * layer.SmoothedWeight;
+                auto& group = m_Groups[definition.GroupIndex];
+                group.Norm += static_cast<double>(layer.SmoothedWeight) * layer.SmoothedWeight;
+                group.MaxWeight = std::max(group.MaxWeight, layer.SmoothedWeight);
             }
         }
         for (auto& group : m_Groups)
@@ -262,7 +265,7 @@ namespace NorvesLib::Modules::Audio::Private
             else
             {
                 const auto& group = m_Groups[definition.GroupIndex];
-                if (group.Norm > kAmbienceGroupSilenceWeight)
+                if (ExceedsAmbienceGroupSilence(group.MaxWeight))
                 {
                     layer.NormalizedGain = static_cast<float>(layer.SmoothedWeight / group.Norm);
                 }

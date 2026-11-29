@@ -67,6 +67,7 @@ namespace NorvesLib::Modules::Audio
         SpatialStereoClip,  ///< 3D の音にステレオのクリップが含まれる。
         NonMonotonicCurve,  ///< 曲線の x が狭義単調増加でない。
         GroupZeroWeight,    ///< グループのどの層でも、各入力の有効範囲内の最大の重みが無音の閾値以下になる。
+                            ///< 実行時も層の平滑後の重みの最大を同じ閾値と比べるため、常に無音と判定される。
         NoSoundSystem,      ///< 音の参照を検査するサウンドシステムがない。
     };
 

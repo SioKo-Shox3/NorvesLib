@@ -13718,3 +13718,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G16-GR75-AMBIENCE): 反復 4 の Notes の「`SnapTo` の標本を保つ間に `SetEnvironmentSample` を呼ぶと、その値が目標になる」は取り消し。今は SnapTo の標本がフェードの終わりまで目標を決め、手動の標本はフェードの後に効く。屋内度は今までどおりゾーンの時定数で寄せ、フェード中の目標はその屋内度で評価する。
 - 人が聴くときの見どころ: 前と同じ。既定の ambience.json と実の入力がまだ無いので、今はゲームの音は変わらない。G16-GR75-AMBIENCE-CHECK で、`SnapTo` で天気を跳ばした直後に手動の標本を変えても、指定の秒数で切替後の音に着くかを聴く。
 - Next: なし（この項目は完了）。
+- U16 group の無音の判定を検査と実行時で同じ「層の最大の重み」にそろえ、タスクの確かめを回す: 着地(直し 0 回)

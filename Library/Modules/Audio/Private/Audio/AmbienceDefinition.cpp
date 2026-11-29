@@ -357,9 +357,10 @@ namespace NorvesLib::Modules::Audio::Private
                     layer.GroupIndex = static_cast<uint32_t>(found - groups.begin());
                 }
 
-                // 実行時と同じ float の積で最大の重みが無音の閾値を超える層があれば、グループは鳴りうる。
+                // 実行時と同じ float の積で求めた最大の重みが無音の閾値を超える層があれば、グループは鳴りうる。
+                // 実行時もグループの層の重みの最大で無音を判定する。
                 // 不正な曲線がある層は判定を保留し、二次的な診断を出さない。
-                if (!bValidGainCurves || static_cast<double>(layer.EvaluateMaxWeight()) > kAmbienceGroupSilenceWeight)
+                if (!bValidGainCurves || ExceedsAmbienceGroupSilence(layer.EvaluateMaxWeight()))
                 {
                     m_GroupCanPlay[layer.GroupIndex] = true;
                 }
