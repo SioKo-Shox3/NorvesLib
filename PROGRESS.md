@@ -13366,3 +13366,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G15-GR70-MAP-SCREEN。
 - Notes: 縮小の挙動は決めた仕様: `MapViewState::ZoomAt` はクランプが掛からない限りカーソルの下の点を動かさず（ズームインでは常に保つ）、縮小で表示域が地図の縁にかかるときは [0,1] のクランプを優先して、カーソルの下の点はその分だけ動く（1 倍まで縮小できることをカーソルの固定より優先した判断。不具合ではない）。名前の無いマーカーの ID の形が `poi@camp#2` から `poi#2@camp` に替わったが、出荷したセーブはまだ無いので古い ID の移し替えはしない。
 - U12 個別 ID が重なる配置も別のマーカーとして出し、シーンの中で ID を一意にする(差し戻し 5・仕上げ): 着地(直し 0 回)
+
+## G15-GR70-MAP-CORE 個別 ID が重なるマーカーの直し（2026-11-29、run 20261129-145220・反復 1、完了）
+- Done: `MapMarkerSceneSource::CollectMarkers` を 2 段にし、シーンの中でマーカーの ID を必ず一意にした。GR93 のキー検証は `LevelMarkerComponent::Key` だけを調べ、個別 ID（`PoiId`・`PointId`）の重なりは調べないので、Key の違う 2 つの Entity が同じ `PoiId="tower"` を持つと両方 `poi:tower` になって 1 件が落ちていた。今は、重なった組の最初の配置が元の ID を保ち、2 件目からは `<元の ID>@<Key>`（例 `poi:tower@south`）、使われていれば `<元の ID>#<n>@<Key>`（同じ Entity `camp` に 3 個なら `poi:tower`・`poi:tower@camp`・`poi:tower#2@camp`）、Key が空なら `<元の ID>#<n>` にする。代わりの ID は、そのシーンのどの元の ID とも、振り終えた ID とも重ならないものを選ぶので、個別 ID が重ならない部品は `<型>:<ID>` のまま、名前の無い部品は `<型>@<Key>`・`<型>#<n>@<Key>` のまま。代わりの ID を振ったときは `MapMarker` の警告ログで元の ID・Key・振った ID を知らせる。
+- 証拠: `.harness/runs/20261129-145220/verify-G15-GR70-MAP-CORE-U12.txt`（`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0・エラー 0。`MapMarkerSceneSource.cpp` を再コンパイルして `Game.exe` までリンク。警告は既存の MSB8065・LNK4099 だけ。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致）。試験は作らない・回さない決まりなので、確かめはビルドだけ。
+- 人が見るときの見どころ: まだどの画面にもつないでいないので、ゲームの見た目と動きは変わらない（地図の画面は G15-GR70-MAP-SCREEN）。
+- Next: G15-GR70-MAP-SCREEN。
+- Notes: 個別 ID の重なりは配置の誤りとして扱い、地図側では落とさずに別のマーカーとして出して警告する形にした（GR93 の検証を変えるのは `paths:` の外）。重なった組のどれが元の ID を保つかは配置の順で決まるので、重なった配置の片方を消すと、残った方の ID が元の ID に替わり、消した方の発見の印を引き継ぐ。
