@@ -2,7 +2,7 @@
 // CoC は最寄りの画素から読み、深度の境界で近景と背景が混ざるのを防ぐ。
 // 中心まで近景のぼけが届くタイルの最大半径を近景の核に使う。背景の核は中心の CoC で決め、
 // 中心が近景なら、その後ろを埋めるため近景と同じ範囲を探す。
-// Vogel の円板標本を絞りの形に面積一様に写す。近景は散らした被覆を不透明度とし、
+// Vogel の円板標本は位相を保ち、半径だけを正 N 角形の境界に合わせて写す。近景は散らした被覆を不透明度とし、
 // 背景は中心より奥の広がりを抑えて平均する。近景の後ろでは背景の標本を等しい重みで平均する。
 #version 450
 
@@ -36,7 +36,9 @@ bool IsFinite(vec4 value)
     return !any(isnan(value)) && !any(isinf(value));
 }
 
-void MapToBlades(inout float radius, inout float phase)
+// 位相 φ を保ち、半径 r を r·cos(π/N) / cos(mod(φ − 回転角, 2π/N) − π/N) に写す。
+// PathTracingCamera.h の MapApertureSampleToBlades と同じ写像で、円周が各辺に対応する。
+void MapToBlades(inout float radius, float phase)
 {
     int bladeCount = int(params.bokehParams.x + 0.5);
     if (bladeCount < 3)
@@ -47,10 +49,7 @@ void MapToBlades(inout float radius, inout float phase)
     float sector = 2.0 * Pi / float(bladeCount);
     float halfAngle = 0.5 * sector;
     float local = mod(phase - params.bokehParams.y, sector);
-    float u = local / sector;
-    float theta = atan(tan(halfAngle) * (2.0 * u - 1.0));
-    phase = phase - local + halfAngle + theta;
-    radius *= cos(halfAngle) / cos(theta);
+    radius *= cos(halfAngle) / cos(local - halfAngle);
 }
 
 float FindNearRadius(vec2 cPos, float maxRadiusHalf)

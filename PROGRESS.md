@@ -13240,3 +13240,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/runs/20261129-095221/verify-G14-GR62-DOF-WIDE-final2.txt`（HEAD 3716d96c で `cmake --build build --config Debug --target Game -- /m:1` が exit 0、`error` の行 0、Game.exe まで生成。続けて DOF のシェーダー 6 本の glslc が、エンジン（VulkanShaderCompiler.cpp・ShaderManager.cpp）と同じく先頭の BOM を除いた写しで全部 OK・exit 0）。1 回目の失敗の出力は `verify-G14-GR62-DOF-WIDE-final.txt`。
 - Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
 - Notes: 要起票: 実行枠で枝を切り替えた後の 1 回目の `cmake --build` が、前の枝の GLOB で生成された vcxproj のまま C1083 で落ちる（NorvesLib-5 の `.harness/runs/20261129-080233/recheck-G14-GR62-DOF-WIDE-1-1.txt` の `Game/UI/Map`、NorvesLib-3 の `.harness/runs/20261129-095221/verify-G14-GR62-DOF-WIDE-final.txt` の `Game/Gameplay/Scent`。同じコマンドの 2 回目は通る）
+- U13 5 周目の差し戻しの直し: 多角形の絞りの写像を位相を保つ完了条件の式そのものにする(Wide と PT): 着地(直し 0 回)

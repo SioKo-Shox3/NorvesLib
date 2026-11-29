@@ -198,14 +198,16 @@ namespace NorvesLib::Core::Rendering
     }
 
     /**
-     * @brief 単位円板の極座標標本（半径 0〜1、位相）を、外接円の半径が 1 の正 N 角形へ面積一様に写す。
+     * @brief 単位円板の極座標標本（半径 0〜1、位相 φ）の位相を保ち、半径を外接円の半径が 1 の正 N 角形へ写す。
      *
-     * 頂点の位相は回転角 + k·2π/N。扇形の中心からの角 θ は tan(θ) が一様になるように選び、
-     * 半径 r を r·cos(π/N) / cos(θ) に写す。これにより円周は各辺に写り、各三角形内の面積密度は一定になる。
-     * 羽根が 3 枚未満なら半径と位相をそのまま返す。回転角が有限でなければ 0 として扱う。
-     * ラスタの被写界深度シェーダーも同じ写像を使う。
+     * 頂点の位相は回転角 + k·2π/N。δ = mod(φ − 回転角, 2π/N) − π/N とすると、
+     * 半径 r は r·cos(π/N) / cos(δ) になり、円周は各辺に写る。
+     * 半径だけを変えるため、単位面積あたりの標本密度は円板上の密度の cos²(δ) / cos²(π/N) 倍になり、
+     * 辺の中点の向きで最も高く、頂点の向きで最も低くなる。
+     * 羽根が 3 枚未満なら半径をそのまま返す。回転角が有限でなければ 0 として扱う。
+     * ラスタの被写界深度（Wide）も同じ写像を使う。
      */
-    inline void MapApertureSampleToBlades(uint32_t bladeCount, float bladeRotationRad, float& radius, float& phase)
+    inline void MapApertureSampleToBlades(uint32_t bladeCount, float bladeRotationRad, float& radius, float phase)
     {
         if (bladeCount < 3u)
         {
@@ -219,11 +221,8 @@ namespace NorvesLib::Core::Rendering
         {
             local += sector;
         }
-        const float u = local / sector;
         const float halfAngle = PathTracingCameraDetail::Pi / n;
-        const float theta = std::atan(std::tan(halfAngle) * (2.0f * u - 1.0f));
-        phase = phase - local + 0.5f * sector + theta;
-        radius = radius * std::cos(halfAngle) / std::cos(theta);
+        radius = radius * std::cos(halfAngle) / std::cos(local - halfAngle);
     }
 
     inline PathTracingCameraSample SamplePathTracingCamera(
