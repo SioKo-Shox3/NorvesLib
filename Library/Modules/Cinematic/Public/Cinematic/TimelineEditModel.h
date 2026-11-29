@@ -81,8 +81,10 @@ namespace NorvesLib::Modules::Cinematic
 
     /// タイムラインの文書、編集履歴、選択、クリップボードを管理する。
     /// 文書を変える命令は写しを編集し、検証に通って変更があったときだけ確定して true を返す。
-    /// 失敗や変更なしでは false を返し、文書も履歴も保つ。編集先の tick はスナップ設定に従い、
-    /// 0 以上で IsTimelineTickInRange を満たす。選択は保存や履歴の対象に含めない。
+    /// 保存した JSON を読み戻せるよう、lint エラーの無い文書にエラーを生じさせる編集は拒む。
+    /// エラーのある文書は修正を続けられる。失敗や変更なしでは false を返し、文書・履歴・選択を保つ。
+    /// 編集先の tick はスナップ設定に従い、0 以上で IsTimelineTickInRange を満たす。
+    /// 選択は保存や履歴の対象に含めない。
     class TimelineEditModel
     {
     public:
@@ -113,6 +115,7 @@ namespace NorvesLib::Modules::Cinematic
         /// 1 フレームの tick 数。フレームレートが 0 または 48000 の約数でなければ 1。
         [[nodiscard]] TimelineTick GetTicksPerFrame() const;
         /// スナップが有効なら最近傍のフレーム境界に丸める。中間は正負ともゼロから遠い側を選ぶ。
+        /// IsTimelineTickInRange の範囲外の tick はそのまま返す。
         [[nodiscard]] TimelineTick SnapTick(TimelineTick tick) const;
 
         /// 直前の版に戻せるかを返す。
@@ -147,18 +150,22 @@ namespace NorvesLib::Modules::Cinematic
         [[nodiscard]] const Container::VariableArray<TimelineKeyRef>& GetSelection() const;
 
         /// 型が一致する有限値を tick 順に既定の補間で挿入する。同じ tick なら値だけを置き換える。
+        /// ピント距離にキーが入ると、ショットのピントモードを None から Keys へ同じ編集で切り替える。
         bool AddKey(const TimelineChannelRef& channel, TimelineTick tick, const TimelineKeyValue& value);
         /// 選択キーを移動し、各移動先をスナップする。未選択キーや移動先同士の衝突は全体を拒み、成功時は選択も移す。
         bool MoveKeys(TimelineTick deltaTicks);
         /// 選択キーを削除し、選択を空にする。
+        /// ピント距離のキーが無くなると、ショットのピントモードを Keys から None へ同じ編集で切り替える。
         bool DeleteKeys();
         /// 選択キーの補間方式とイージングを設定する。
         bool SetInterp(TimelineInterp interp, TimelineEase ease);
         /// 指定キーの値を、型が一致する有限値に置き換える。
         bool SetValue(const TimelineKeyRef& key, const TimelineKeyValue& value);
 
-        /// トラックを末尾に足す。VideoClip は拒み、Camera には [0, Duration] を覆うショットを一つ作る。
-        bool AddTrack(TimelineTrackKind kind, const Container::String& name);
+        /// トラックを末尾に足す。Transform・Visibility・Animation には定義済みの空でない actor が必要。
+        /// ほかの種別では actor を空にする。VideoClip は拒む。
+        /// Camera には [0, Duration] のショットを一つ作り、tick 0 に原点の位置と単位四元数の回転を既定の補間で置く。
+        bool AddTrack(TimelineTrackKind kind, const Container::String& name, const Container::String& actor = {});
         /// トラックとそのキーの選択を除き、後続トラックの選択の添字を詰める。
         bool RemoveTrack(int32_t trackIndex);
         /// Animation クリップの開始秒・終了秒・速度を設定する。全て有限で、速度は正、開始は 0 以上、
@@ -172,6 +179,7 @@ namespace NorvesLib::Modules::Cinematic
         /// 貼り付け可能なキーを保持しているかを返す。
         [[nodiscard]] bool HasClipboard() const;
         /// 同じ値型のチャンネルへ SnapTick(tick) を起点に間隔を保って貼る。同時刻のキーは上書きし、貼ったキーを選択する。
+        /// ピント距離にキーが入ると、ショットのピントモードを None から Keys へ同じ編集で切り替える。
         bool Paste(const TimelineChannelRef& channel, TimelineTick tick);
 
     private:
@@ -193,8 +201,9 @@ namespace NorvesLib::Modules::Cinematic
             TimelineBezierHandle TangentOut = TimelineDefaultTangentOut;
         };
 
-        /// 編集前の版を上限まで履歴に残し、Redo を空にして検証済みの文書に新しい版を発行する。
-        void CommitEdit(Timeline edited);
+        /// 保存した JSON を読み戻せるよう、編集後だけに lint エラーがある場合は確定せず false を返す。
+        /// 確定時は編集前の版を上限まで履歴に残し、Redo を空にして新しい版を発行し true を返す。
+        [[nodiscard]] bool CommitEdit(Timeline edited);
         /// 現在の文書に存在しなくなったキーを選択から外す。
         void PruneSelection();
 

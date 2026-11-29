@@ -110,7 +110,11 @@ namespace NorvesLib::Modules::Cinematic
             return false;
         }
 
-        CommitEdit(std::move(edited));
+        TimelineEditInternal::SyncFocusModeWithDistance(edited, channel);
+        if (!CommitEdit(std::move(edited)))
+        {
+            return false;
+        }
         m_Selection = std::move(pasted);
         return true;
     }
