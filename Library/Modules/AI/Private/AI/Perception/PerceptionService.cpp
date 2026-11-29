@@ -1,20 +1,45 @@
-﻿// 知覚者と刺激を解決し、騒音の受理と知覚の記憶の検索を行う。
+﻿// 固定ステップで刺激を収集し、知覚者の更新が完了した時点の記憶を公開する。
 #include "AI/Perception/PerceptionService.h"
 
 #include "AI/Perception/PerceiverComponent.h"
 #include "AI/Perception/StimulusEmitterComponent.h"
+#include "AI/Perception/StimulusEvaluation.h"
+#include "Component/GroundContactComponent.h"
+#include "Physics/ColliderComponent.h"
 #include "Engine/Engine.h"
 #include "Object/Entity.h"
 
 #include <algorithm>
 #include <cmath>
-#include <utility>
 
 namespace NorvesLib::Modules::AI::Perception
 {
     namespace
     {
         constexpr size_t kMaxActiveNoises = 1024;
+
+        Core::Scene::ColliderHandle GetCollider(const Core::Entity& owner)
+        {
+            const auto* collider = owner.GetComponent<Physics::ColliderComponent>();
+            return collider ? collider->GetColliderHandle() : Core::Scene::ColliderHandle{};
+        }
+
+        float GetSurfaceDb(const Core::Entity& owner, const Core::Scene::SurfaceRegistry& surfaces)
+        {
+            const auto* contact = owner.GetComponent<Core::Component::GroundContactComponent>();
+            if (!contact || !contact->GetGroundContactState().Body.bHit)
+            {
+                return 0.0f;
+            }
+            const auto& sample = contact->GetGroundContactState().Body.Surface;
+            return std::lerp(surfaces.GetDesc(sample.Primary).Audio.NoiseLevelDb,
+                             surfaces.GetDesc(sample.Secondary).Audio.NoiseLevelDb, sample.SecondaryWeight);
+        }
+
+        bool StimulusLess(const auto& a, const auto& b)
+        {
+            return a.Target == b.Target ? a.Sense < b.Sense : IsPerceptionTargetLess(a.Target, b.Target);
+        }
 
         template<typename T>
         T* ResolveComponent(const Core::Container::VariableArray<T*>& components, size_t index, const Core::World& world)
@@ -35,6 +60,8 @@ namespace NorvesLib::Modules::AI::Perception
         m_EngineGrass.SetVegetation(&engine.GetVegetation());
         m_EngineWind.SetEnvironment(&engine.GetEnvironment());
         m_Tuning = tuning;
+        m_Scheduler.SetBudget({tuning.Service.RaysPerStep, tuning.Service.GrassSamplesPerStep});
+        m_Scheduler.SetUpdateHzRange(tuning.Service.MinUpdateHz, tuning.Service.MaxUpdateHz);
     }
 
     void PerceptionService::Reset()
@@ -51,6 +78,18 @@ namespace NorvesLib::Modules::AI::Perception
         m_Emitters.clear();
         m_ActiveNoises.clear();
         m_Memories.clear();
+        m_Scheduler.Clear();
+        m_Grid.Clear();
+        m_Sources.clear();
+        m_PreviousSources.clear();
+        m_ColliderTargets.clear();
+        m_Xs.clear();
+        m_Zs.clear();
+        m_Neighbors.clear();
+        m_Items.clear();
+        m_NextStimuli.clear();
+        m_ElapsedSeconds = 0.0;
+        m_NoiseSequence = 0;
         m_GrassSource = nullptr;
         m_WindSource = nullptr;
         m_EngineGrass.SetVegetation(nullptr);
@@ -64,6 +103,14 @@ namespace NorvesLib::Modules::AI::Perception
         {
             m_Perceivers.push_back(&perceiver);
             perceiver.m_bRegistered = true;
+            const auto id = perceiver.GetOwnerId();
+            auto [it, inserted] = m_Memories.try_emplace(id);
+            if (inserted)
+            {
+                const auto* primary = perceiver.GetOwner()->GetComponent<PerceiverComponent>();
+                it->second.UpdateHz = primary ? primary->UpdateHz.Get() : perceiver.UpdateHz.Get();
+                m_Scheduler.AddPerceiver(id, it->second.UpdateHz);
+            }
         }
     }
 
@@ -87,15 +134,23 @@ namespace NorvesLib::Modules::AI::Perception
             const auto id = owner->GetObjectId();
             if (!hasPerceiver(id))
             {
-                RemoveMemory(id);
+                m_Scheduler.RemovePerceiver(id);
+                m_Memories.erase(id);
             }
         }
         else
         {
             // Entity から先に外された場合も、登録者がいなくなった記憶を取り除く。
-            const auto unused = std::remove_if(m_Memories.begin(), m_Memories.end(),
-                [&hasPerceiver](const auto& record) { return !hasPerceiver(record->PerceiverObjectId); });
-            m_Memories.erase(unused, m_Memories.end());
+            for (auto record = m_Memories.begin(); record != m_Memories.end();)
+            {
+                if (hasPerceiver(record->first))
+                {
+                    ++record;
+                    continue;
+                }
+                m_Scheduler.RemovePerceiver(record->first);
+                record = m_Memories.erase(record);
+            }
         }
     }
 
@@ -138,47 +193,14 @@ namespace NorvesLib::Modules::AI::Perception
         {
             return false;
         }
-        m_ActiveNoises.push_back({event, event.Lifetime});
+        m_ActiveNoises.push_back({event, event.Lifetime, ++m_NoiseSequence});
         return true;
     }
 
-    size_t PerceptionService::LowerBoundMemory(uint64_t id) const
+    const PerceptionMemory* PerceptionService::FindMemory(uint64_t id) const
     {
-        const auto it = std::lower_bound(m_Memories.begin(), m_Memories.end(), id,
-            [](const auto& record, uint64_t key) { return record->PerceiverObjectId < key; });
-        return static_cast<size_t>(it - m_Memories.begin());
-    }
-
-    const PerceptionMemory* PerceptionService::FindMemory(uint64_t perceiverObjectId) const
-    {
-        const size_t index = LowerBoundMemory(perceiverObjectId);
-        if (index == m_Memories.size() || m_Memories[index]->PerceiverObjectId != perceiverObjectId)
-        {
-            return nullptr;
-        }
-        const auto& memory = m_Memories[index]->Memory;
-        return memory.UpdateCount > 0 ? &memory : nullptr;
-    }
-
-    PerceptionMemory& PerceptionService::GetOrAddMemory(uint64_t id)
-    {
-        const size_t index = LowerBoundMemory(id);
-        if (index == m_Memories.size() || m_Memories[index]->PerceiverObjectId != id)
-        {
-            auto record = Core::Container::MakeUnique<MemoryRecord>();
-            record->PerceiverObjectId = id;
-            m_Memories.insert(m_Memories.begin() + index, std::move(record));
-        }
-        return m_Memories[index]->Memory;
-    }
-
-    void PerceptionService::RemoveMemory(uint64_t id)
-    {
-        const size_t index = LowerBoundMemory(id);
-        if (index < m_Memories.size() && m_Memories[index]->PerceiverObjectId == id)
-        {
-            m_Memories.erase(m_Memories.begin() + index);
-        }
+        const auto it = m_Memories.find(id);
+        return it != m_Memories.end() && it->second.Memory.UpdateCount > 0 ? &it->second.Memory : nullptr;
     }
 
     const IGrassFieldSource& PerceptionService::GetGrassFieldSource() const
@@ -191,8 +213,249 @@ namespace NorvesLib::Modules::AI::Perception
         return m_WindSource ? *m_WindSource : m_EngineWind;
     }
 
+    void PerceptionService::GatherEmitters(const Core::World& world, float dt)
+    {
+        m_PreviousSources.swap(m_Sources);
+        m_Sources.clear();
+        m_Xs.clear();
+        m_Zs.clear();
+        m_ColliderTargets.clear();
+        for (size_t i = 0; i < m_Emitters.size(); ++i)
+        {
+            const auto* emitter = ResolveEmitter(i, world);
+            if (!emitter) continue;
+            const auto& owner = *emitter->GetOwner();
+            m_Sources.push_back({{owner.GetObjectId(), GetCollider(owner)}, owner.GetWorldTransform().position,
+                emitter->IsProne() ? emitter->PronePointHeights.Get() : emitter->StandingPointHeights.Get(),
+                emitter->ScentStrength, emitter->MovementNoiseCoefficient, GetSurfaceDb(owner, m_Engine->GetSurfaceRegistry())});
+        }
+        std::sort(m_Sources.begin(), m_Sources.end(), [](const auto& a, const auto& b) { return IsPerceptionTargetLess(a.Target, b.Target); });
+        auto previous = m_PreviousSources.begin();
+        for (auto& source : m_Sources)
+        {
+            while (previous != m_PreviousSources.end() && previous->Target.ObjectId < source.Target.ObjectId) ++previous;
+            if (previous != m_PreviousSources.end() && previous->Target.ObjectId == source.Target.ObjectId)
+            {
+                source.Speed = (source.Position - previous->Position).Length() / dt;
+                source.MovementNoise = previous->MovementNoise;
+            }
+            const float radius = ComputeMovementLoudness(source.Speed, source.SurfaceDb, source.NoiseCoefficient, m_Tuning.Noise);
+            if (radius > 0.0f)
+            {
+                const float lifetime = m_Tuning.Noise.MovementLifetimeSeconds;
+                source.MovementNoise = {{source.Position, radius, Core::Scene::ESoundClass::Footstep, source.Target.Collider, lifetime},
+                                        lifetime, ++m_NoiseSequence};
+            }
+            m_Xs.push_back(source.Position.x);
+            m_Zs.push_back(source.Position.z);
+            if (source.Target.Collider.IsValid()) m_ColliderTargets.push_back(source.Target);
+        }
+        m_Grid.Build(m_Xs, m_Zs);
+        std::sort(m_ColliderTargets.begin(), m_ColliderTargets.end(), [](const auto& a, const auto& b)
+        {
+            return a.Collider == b.Collider ? a.ObjectId < b.ObjectId : a.Collider < b.Collider;
+        });
+    }
+
+    void PerceptionService::GatherListeners(const Core::World& world, float dt)
+    {
+        for (auto& [id, record] : m_Memories)
+        {
+            record.bResolved = false;
+            record.Memory.SinceUpdateSeconds += dt;
+        }
+        for (size_t i = 0; i < m_Perceivers.size(); ++i)
+        {
+            const auto* perceiver = ResolvePerceiver(i, world);
+            if (!perceiver) continue;
+            const auto& owner = *perceiver->GetOwner();
+            const auto id = owner.GetObjectId();
+            auto& record = m_Memories.at(id);
+            const auto transform = owner.GetWorldTransform();
+            record.Current = {{id, GetCollider(owner)}, transform.position, transform.rotation * Math::Vector3::UnitZ,
+                transform.position + Math::Vector3{0.0f, perceiver->EyeHeight, 0.0f}, perceiver->VisionSensitivity,
+                perceiver->HearingSensitivity, perceiver->SmellSensitivity, perceiver->FieldOfViewDegrees};
+            record.bResolved = true;
+            const float hz = perceiver->UpdateHz;
+            if (hz != record.UpdateHz && !(std::isnan(hz) && std::isnan(record.UpdateHz)))
+            {
+                m_Scheduler.SetPerceiverUpdateHz(id, hz);
+                record.UpdateHz = hz;
+            }
+        }
+    }
+
+    uint32_t PerceptionService::BeginPerceiverUpdate(uint64_t id)
+    {
+        auto& record = m_Memories.at(id);
+        record.Pairs.clear();
+        record.Detected.clear();
+        record.bUpdateResolved = record.bResolved;
+        if (!record.bResolved) return 0;
+        record.Listener = record.Current;
+        const auto& listener = record.Listener;
+        const auto addNoise = [&](const ActiveNoise& noise, PerceptionTargetId target)
+        {
+            const auto& event = noise.Event;
+            if (target.ObjectId == id || (event.SourceCollider.IsValid() && event.SourceCollider == listener.Target.Collider)) return;
+            const double dx = static_cast<double>(event.Position.x) - listener.Eye.x;
+            const double dz = static_cast<double>(event.Position.z) - listener.Eye.z;
+            const double radius = static_cast<double>(event.Loudness) * m_Tuning.Hearing.WindFactorMax;
+            if (dx * dx + dz * dz <= radius * radius)
+            {
+                record.Pairs.push_back({target, EPerceptionSense::Hearing, event.Position, event.Loudness,
+                    GetHearingPairCost(m_Tuning.Service.HearingRayCost), event.Kind, noise.Sequence});
+            }
+        };
+        for (const auto& noise : m_ActiveNoises)
+        {
+            const auto collider = noise.Event.SourceCollider;
+            const auto source = std::lower_bound(m_ColliderTargets.begin(), m_ColliderTargets.end(), collider,
+                [](const auto& target, auto handle) { return target.Collider < handle; });
+            addNoise(noise, source != m_ColliderTargets.end() && source->Collider == collider ? *source : PerceptionTargetId{0, collider});
+        }
+        m_Grid.QueryRadius(listener.Eye.x, listener.Eye.z, std::max(m_Tuning.Vision.MaxDistanceMeters, m_Tuning.Noise.MaxLoudnessMeters), m_Neighbors);
+        for (const auto index : m_Neighbors)
+        {
+            const auto& source = m_Sources[index];
+            if (source.Target.ObjectId == id) continue;
+            // 視覚の組はここで姿勢に応じた可視点から作る。
+            if (source.MovementNoise.RemainingSeconds > 0.0f) addNoise(source.MovementNoise, source.Target);
+            if (source.ScentStrength > 0.0f)
+            {
+                record.Pairs.push_back({source.Target, EPerceptionSense::Smell, source.Position, source.ScentStrength, GetSmellPairCost()});
+            }
+        }
+        std::sort(record.Pairs.begin(), record.Pairs.end(), [](const Pair& a, const Pair& b)
+        {
+            return a.Target == b.Target && a.Sense == b.Sense ? a.NoiseSequence < b.NoiseSequence : StimulusLess(a, b);
+        });
+        return static_cast<uint32_t>(record.Pairs.size());
+    }
+
+    PerceptionWorkCost PerceptionService::GetPairCost(uint64_t id, uint32_t index) const
+    {
+        return m_Memories.at(id).Pairs[index].Cost;
+    }
+
+    void PerceptionService::EvaluatePair(MemoryRecord& record, const Pair& pair)
+    {
+        const auto& listener = record.Listener;
+        PerceivedStimulus stimulus{pair.Target, pair.Sense, 0.0f, pair.Source, true};
+        switch (pair.Sense)
+        {
+        case EPerceptionSense::Hearing:
+        {
+            const auto seed = MakeStimulusSeed(listener.Target.ObjectId, MakePerceptionSourceKey(pair.Target), pair.Sense);
+            const HearingQuery query{pair.Source, listener.Eye, pair.Magnitude, pair.SoundClass, record.Wind, seed};
+            const auto heard = EvaluateHearingStimulus(m_Engine->GetAcoustics(), query, listener.HearingSensitivity, m_Tuning.Hearing);
+            stimulus.Strength = heard.Strength;
+            stimulus.DirUncertainty = heard.DirUncertainty;
+            break;
+        }
+        case EPerceptionSense::Smell:
+        {
+            const SmellQuery query{pair.Source, listener.Eye, pair.Magnitude, record.WindFilter.Filtered};
+            stimulus.Strength = EvaluateSmellStimulus(query, listener.SmellSensitivity, m_Tuning.Smell, m_Tuning.Stimulus).Strength;
+            break;
+        }
+        default: return;
+        }
+        if (stimulus.Strength <= 0.0f) return;
+        auto& detected = record.Detected;
+        if (detected.empty() || detected.back().Target != pair.Target || detected.back().Sense != pair.Sense)
+        {
+            detected.push_back(stimulus);
+        }
+        else if (stimulus.Strength > detected.back().Strength)
+        {
+            detected.back() = stimulus;
+        }
+    }
+
+    void PerceptionService::CompleteUpdate(MemoryRecord& record, float dt)
+    {
+        auto& memory = record.Memory;
+        m_NextStimuli.clear();
+        auto old = memory.Stimuli.begin();
+        auto fresh = record.Detected.begin();
+        while (old != memory.Stimuli.end() || fresh != record.Detected.end())
+        {
+            if (fresh != record.Detected.end() && (old == memory.Stimuli.end() || !StimulusLess(*old, *fresh)))
+            {
+                if (old != memory.Stimuli.end() && !StimulusLess(*fresh, *old)) ++old;
+                record.Awareness.try_emplace(fresh->Target);
+                m_NextStimuli.push_back(*fresh++);
+            }
+            else
+            {
+                auto faded = *old++;
+                faded.Strength = 0.0f;
+                faded.SinceSeconds += dt;
+                if (faded.SinceSeconds < m_Tuning.Awareness.MemorySeconds) m_NextStimuli.push_back(faded);
+            }
+        }
+        memory.Stimuli.swap(m_NextStimuli);
+        memory.Targets.clear();
+        auto stimulus = memory.Stimuli.begin();
+        for (auto it = record.Awareness.begin(); it != record.Awareness.end();)
+        {
+            auto& [target, state] = *it;
+            const bool hasStimulus = stimulus != memory.Stimuli.end() && stimulus->Target == target;
+            AwarenessInput input;
+            while (stimulus != memory.Stimuli.end() && stimulus->Target == target)
+            {
+                if (stimulus->Strength > input.Intensity)
+                {
+                    input = {stimulus->Strength, 1.0f, true, stimulus->LastKnownPos};
+                }
+                ++stimulus;
+            }
+            const auto seed = MakeStimulusSeed(record.Listener.Target.ObjectId, MakePerceptionSourceKey(target), EPerceptionSense::Vision);
+            UpdateAwareness(state, input, m_Tuning.Awareness, dt, seed);
+            if (!hasStimulus && state.Awareness == 0.0f && state.Level == EAwarenessLevel::Unaware && !state.bHasLastKnownPosition)
+            {
+                it = record.Awareness.erase(it);
+                continue;
+            }
+            memory.Targets.push_back({target, state.Awareness, static_cast<EPerceptionAwareness>(state.Level),
+                state.LastKnownPosition, state.bHasLastKnownPosition, state.SecondsSinceStimulus});
+            ++it;
+        }
+        memory.SinceUpdateSeconds = 0.0f;
+        ++memory.UpdateCount;
+    }
+
     void PerceptionService::Step(float dt)
     {
-        (void)dt;
+        if (!m_Engine || !std::isfinite(dt) || dt <= 0.0f) return;
+        m_ElapsedSeconds += dt;
+        const auto& world = m_Engine->GetWorld();
+        GatherEmitters(world, dt);
+        GatherListeners(world, dt);
+        m_Scheduler.Step(dt, *this, m_Items);
+        for (const auto& item : m_Items)
+        {
+            auto& record = m_Memories.at(item.PerceiverId);
+            if (!record.bResolved) record.bUpdateResolved = false;
+            if (!record.bUpdateResolved) continue;
+            record.Wind = GetWindSource().SampleWind(record.Listener.Eye, m_ElapsedSeconds);
+            if (item.bBeginsUpdate)
+            {
+                record.WindFilter.Update(record.Wind, static_cast<float>(m_ElapsedSeconds - record.LastBeginSeconds), m_Tuning.Smell.WindFilterSeconds);
+                record.LastBeginSeconds = m_ElapsedSeconds;
+            }
+            for (uint32_t i = item.PairBegin; i < item.PairEnd; ++i) EvaluatePair(record, record.Pairs[i]);
+            if (item.bCompletesUpdate) CompleteUpdate(record, item.UpdateDeltaSeconds);
+        }
+        for (auto& source : m_Sources)
+        {
+            auto& noise = source.MovementNoise;
+            if (noise.RemainingSeconds <= 0.0f) continue;
+            noise.RemainingSeconds -= dt;
+            if (noise.RemainingSeconds <= 0.0f) noise = {};
+        }
+        for (auto& noise : m_ActiveNoises) noise.RemainingSeconds -= dt;
+        std::erase_if(m_ActiveNoises, [](const ActiveNoise& noise) { return noise.RemainingSeconds <= 0.0f; });
     }
 }

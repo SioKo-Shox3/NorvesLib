@@ -13187,3 +13187,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 刺激の強さの共通関数（知覚とヒントで共用）: 着地(直し 0 回)
 - U5 知覚者・刺激の Component と知覚のサービスの骨組み: 着地(直し 0 回)
 - U12 「見えるのに隠れられない」の一覧（開発ビルドの関数）: 着地(直し 0 回)
+- U6 固定ステップの知覚の処理（聴覚・嗅覚・記憶・気づき）: 着地(直し 0 回)
