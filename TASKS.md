@@ -8946,7 +8946,7 @@
 - notes: 選定課題 G13-S2（NVNAV の運び方。ロードマップ 4558 行）は (b) を採る: G5 が `AssetKind::World = 7` を地形・草・散布の共用の種別として足す（`G5-GR89-NVTRN-FORMAT`。その notes の G5B-S3 が G13-S2 の (b) を前提にしている）ので、その entry type に `Nav0` を足す。理由: 地形・草・散布と同じ経路で読み書きでき、AssetKind の増減（危険地帯）を繰り返さず、GR111 の範囲読みにも載る。要件の `--kind raw --format nvnav.v0` は今の AssetCook が拒否する（4558 行）ので使わない。水: 今のコードと一覧のどのタスクにも水域（川・湖）のデータは無く、GR89 の MSK0 は湿り・枯れ草・道・岩だけ（`G5-GR89-TERRAIN-MASKS`）なので、WaterShallow/WaterDeep の旗は水深の層があるときだけ焼く。UNCERTAIN: 水域を作る段階が無いことは作者の確認待ち（PROGRESS.md に書く）。`Tools/AssetCook/Main.cpp` は大きい共有のファイルなので差分を入口の数行に絞る。GR93 の通行の格子の検査を NVNAV へ切り替えるのはロードマップ 2812 行の範囲。危険地帯（アセットロード）なので評価者を通す。試験を足す理由: 反証する契約は「壊れた NVNAV を種別つきで拒否し、正しいものは往復でバイトが一致する」こと。拒否の漏れは動物が崖へ歩く・通れる所を避けるだけで、撮影でもログでも気づきにくく、黙って起きる。性能（100 万セル・200 m の経路の展開数・時間・完了ステップ数）は RelWithDebInfo で記録だけして合否にしない（要件の受け入れ確認は Release と書くが、計測は AGENTS.md の絶対規則 8 に従う）。
 
 ## G13-GR21-NAV-STREAMING: ナビのタイルをワールドのセルと一緒に出し入れし、重い経路の要求をジョブへ出せるようにする
-- status: todo
+- status: done
 - after: G13-GR21-NVNAV-COOK, G12-GR40-CELL-CORE, G12-GR40-GAMEMODE-ASYNC, G12-GR40-WORLD-PAYLOADS, G12-GR40-SNAP-PREFETCH, G12-GR40-SCENE-PAYLOAD, G12-GR108-JOBSYSTEM-WAIT, G12-GR108-POSE-PARALLEL, G12-GR108-CULL-PARALLEL, G12-GR108-ASYNC-JOBS
 - gr: GR21
 - needs-gr: GR40, GR108
