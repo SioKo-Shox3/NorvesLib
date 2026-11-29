@@ -13569,3 +13569,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い(再生と適用先の結線は G14-GR66-PLAYER・G14-GR66-GAMEMODE・G14-GR66-TRACKS)。
 - Next: G14-GR66-PLAYER がこの評価器と `CollectEvents` を使う。
 - Notes: 既知の限界として、CatmullRom の節点の間隔はキーの値の距離(求心)で決まり、キーの時刻の間隔は接線に入らない(キーの値は時刻どおりに通る)。
+- U16 順に再生して通るラベルも到達として数える: 着地(直し 0 回)

@@ -85,9 +85,10 @@ namespace NorvesLib::Modules::Cinematic
             {
                 TimelineTick Tick = 0;
                 bool Resolved = false;
-                bool Reachable = false;
+                bool LandingVisited = false;
             };
             Container::Map<String, LabelReference> ReferencedLabels;
+            Set<String> ReachableLabels;
             Set<String> TransformActors;
             Set<String> VisibilityActors;
             bool HasCamera = false;
@@ -153,11 +154,16 @@ namespace NorvesLib::Modules::Cinematic
 
             void MarkReachableLabels()
             {
+                VariableArray<const TimelineLabel*> labels;
+                for (const auto& label : Data.Labels)
+                    labels.push_back(&label);
                 VariableArray<const TimelineControlOp*> ops;
                 for (const auto& track : Data.Tracks)
                 {
                     if (track.Kind == TimelineTrackKind::Control)
                     {
+                        for (const auto& label : track.Control.Labels)
+                            labels.push_back(&label);
                         for (const auto& op : track.Control.Ops)
                             ops.push_back(&op);
                     }
@@ -176,9 +182,16 @@ namespace NorvesLib::Modules::Cinematic
 
                 VariableArray<uint8_t> visited(ops.size(), 0);
                 VariableArray<size_t> pending;
-                const auto enqueue = [&](size_t index)
+                const auto followPlayback = [&](TimelineTick start, size_t index)
                 {
-                    if (index < ops.size() && ops[index]->Tick <= Data.Duration && !visited[index])
+                    const bool hasNextOp = index < ops.size() && ops[index]->Tick <= Data.Duration;
+                    const TimelineTick end = hasNextOp ? ops[index]->Tick : Data.Duration;
+                    for (const auto* label : labels)
+                    {
+                        if (start <= label->Tick && label->Tick <= end)
+                            ReachableLabels.insert(label->Name);
+                    }
+                    if (hasNextOp && !visited[index])
                     {
                         visited[index] = 1;
                         pending.push_back(index);
@@ -187,15 +200,15 @@ namespace NorvesLib::Modules::Cinematic
                 const auto followLabel = [&](const String& name)
                 {
                     const auto it = ReferencedLabels.find(name);
-                    if (it != ReferencedLabels.end() && it->second.Resolved && !it->second.Reachable)
+                    if (it != ReferencedLabels.end() && it->second.Resolved && !it->second.LandingVisited)
                     {
-                        // 最後の op より後のラベルにも飛べる。その場合は再開する op がない。
-                        it->second.Reachable = true;
-                        enqueue(firstOpAtOrAfter(it->second.Tick));
+                        it->second.LandingVisited = true;
+                        const TimelineTick start = it->second.Tick;
+                        followPlayback(start, firstOpAtOrAfter(start));
                     }
                 };
 
-                enqueue(firstOpAtOrAfter(0));
+                followPlayback(0, firstOpAtOrAfter(0));
                 while (!pending.empty())
                 {
                     const size_t index = pending.back();
@@ -209,7 +222,7 @@ namespace NorvesLib::Modules::Cinematic
                     for (const auto& target : op.Targets)
                         followLabel(target.Label);
                     if (op.DefaultLabel.empty())
-                        enqueue(index + 1);
+                        followPlayback(op.Tick, index + 1);
                     else
                         followLabel(op.DefaultLabel);
                 }
@@ -229,11 +242,13 @@ namespace NorvesLib::Modules::Cinematic
                     if (label.Tick < 0)
                         Diagnostics.AddError(path, TEXT("ラベルの時刻が負です"));
                     CheckDuration(label.Tick > Data.Duration, path, warned);
+                    if (ReachableLabels.contains(label.Name))
+                        continue;
                     const auto it = ReferencedLabels.find(label.Name);
                     if (it == ReferencedLabels.end() || !it->second.Resolved)
-                        Diagnostics.AddWarning(path, TEXT("このラベルを参照する分岐やジャンプがありません"));
-                    else if (!it->second.Reachable)
-                        Diagnostics.AddWarning(path, TEXT("到達できる分岐やジャンプから飛ばれません"));
+                        Diagnostics.AddWarning(path, TEXT("このラベルを参照する分岐やジャンプがなく、再生でも通りません"));
+                    else
+                        Diagnostics.AddWarning(path, TEXT("到達できる分岐やジャンプから飛ばれず、再生でも通りません"));
                 }
             }
 
