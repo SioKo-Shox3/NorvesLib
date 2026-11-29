@@ -504,7 +504,7 @@ namespace NorvesLib::Modules::Audio::Private
         const SoundDefinition& definition = found->second;
         Instance instance;
         instance.DefinitionId = id;
-        instance.DuckTag = definition.DuckTag;
+        instance.DuckTag = params.DuckTag.IsValid() ? params.DuckTag : definition.DuckTag;
         instance.Params = params;
         instance.OwnerKey = params.OwnerKey;
         instance.Position = position;
