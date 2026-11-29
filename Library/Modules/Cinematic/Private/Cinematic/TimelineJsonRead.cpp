@@ -69,6 +69,28 @@ namespace NorvesLib::Modules::Cinematic
             }
         }
 
+        template <typename Input>
+        uint32_t ParseErrorLine(const Input& input, const String& error)
+        {
+            constexpr char marker[] = " at position ";
+            const size_t found = error.FindLast(marker, sizeof(marker) - 1);
+            if (found == String::npos)
+                return 0;
+            const char* end = error.data() + error.size();
+            size_t position;
+            const char* digits = error.data() + (found + sizeof(marker) - 1);
+            const auto [next, status] = std::from_chars(digits, end, position);
+            if (status != std::errc{} || next != end)
+                return 0;
+
+            const size_t limit = std::min(position, input.size());
+            uint64_t line = 1;
+            for (size_t i = 0; i < limit; ++i)
+                if (input[i] == '\n')
+                    ++line;
+            return line <= UINT32_MAX ? static_cast<uint32_t>(line) : 0;
+        }
+
         String MemberPath(const String& parent, const String& name)
         {
             return parent.empty() ? name : parent + TEXT(".") + name;
@@ -119,20 +141,35 @@ namespace NorvesLib::Modules::Cinematic
             String Path;
             TimelineDiagnostics& Diagnostics;
             VariableArray<size_t>& InputTrackIndices;
+            const TimelineJsonLineMap& Lines;
+            uint32_t Node;
 
             Reader Member(size_t index) const
             {
-                return {Value.GetMemberValue(index), MemberPath(Path, Value.GetMemberName(index)), Diagnostics, InputTrackIndices};
+                return {Value.GetMemberValue(index), MemberPath(Path, Value.GetMemberName(index)),
+                        Diagnostics, InputTrackIndices, Lines, Lines.GetChild(Node, index)};
             }
 
             Reader Element(size_t index) const
             {
                 char suffix[32];
                 std::snprintf(suffix, sizeof(suffix), "[%zu]", index);
-                return {Value.GetArrayElement(index), Path + suffix, Diagnostics, InputTrackIndices};
+                return {Value.GetArrayElement(index), Path + suffix, Diagnostics, InputTrackIndices, Lines, Lines.GetChild(Node, index)};
             }
 
-            void Error(const String& message) const { Diagnostics.AddError(Path, message); }
+            void Error(const String& path, const String& message) const
+            {
+                Diagnostics.AddError(path, message);
+                Diagnostics.Entries.back().Line = Lines.GetLine(Node);
+            }
+
+            void Error(const String& message) const { Error(Path, message); }
+
+            void Warning(const String& message) const
+            {
+                Diagnostics.AddWarning(Path, message);
+                Diagnostics.Entries.back().Line = Lines.GetLine(Node);
+            }
 
             bool IsObject() const
             {
@@ -152,12 +189,12 @@ namespace NorvesLib::Modules::Cinematic
 
             void Missing(const char* name) const
             {
-                Diagnostics.AddError(MemberPath(Path, name), TEXT("必須の欄がありません"));
+                Error(MemberPath(Path, name), TEXT("必須の欄がありません"));
             }
 
             // 版と種別は入力順にかかわらず先に確定する。同名の指定が食い違えば形式を決められない。
             template <typename T>
-            bool ReadSelector(const char* name, T& result) const
+            bool ReadSelector(const char* name, T& result, size_t& lastIndex) const
             {
                 if (!IsObject())
                     return false;
@@ -177,6 +214,7 @@ namespace NorvesLib::Modules::Cinematic
                         valid = false;
                     }
                     result = std::move(next);
+                    lastIndex = i;
                     seen = true;
                 }
                 if (!seen)
@@ -204,7 +242,7 @@ namespace NorvesLib::Modules::Cinematic
                         continue;
                     const Reader child = Member(i);
                     if (!(child.ReadField(name, fields) || ...))
-                        Diagnostics.AddWarning(child.Path, TEXT("知らない欄 \"") + name + TEXT("\" を捨てた"));
+                        child.Warning(TEXT("知らない欄 \"") + name + TEXT("\" を捨てた"));
                 }
                 auto checkPresence = [this](const auto& field)
                 {
@@ -508,17 +546,18 @@ namespace NorvesLib::Modules::Cinematic
             void ReadTrack(VariableArray<TimelineTrack>& tracks, size_t inputIndex) const
             {
                 String kindName;
-                if (!ReadSelector("kind", kindName))
+                size_t kindIndex;
+                if (!ReadSelector("kind", kindName, kindIndex))
                     return;
                 TimelineTrackKind kind;
                 if (!TryParseTimelineJsonName(kindName, kind))
                 {
-                    Diagnostics.AddWarning(MemberPath(Path, TEXT("kind")), TEXT("知らないトラック種別 \"") + kindName + TEXT("\" を捨てた"));
+                    Member(kindIndex).Warning(TEXT("知らないトラック種別 \"") + kindName + TEXT("\" を捨てた"));
                     return;
                 }
                 if (kind == TimelineTrackKind::VideoClip)
                 {
-                    Diagnostics.AddWarning(MemberPath(Path, TEXT("kind")), TEXT("未対応のトラック種別 \"") + kindName + TEXT("\" を捨てた"));
+                    Member(kindIndex).Warning(TEXT("未対応のトラック種別 \"") + kindName + TEXT("\" を捨てた"));
                     return;
                 }
 
@@ -584,11 +623,12 @@ namespace NorvesLib::Modules::Cinematic
             void Read(Timeline& timeline) const
             {
                 TimelineTick version;
-                if (!ReadSelector("formatVersion", version))
+                size_t versionIndex;
+                if (!ReadSelector("formatVersion", version, versionIndex))
                     return;
                 if (version != TimelineFormatVersion)
                 {
-                    Diagnostics.AddError(TEXT("formatVersion"), TEXT("対応する形式の版は 1 です"));
+                    Member(versionIndex).Error(TEXT("対応する形式の版は 1 です"));
                     return;
                 }
                 TickRate rate;
@@ -614,37 +654,43 @@ namespace NorvesLib::Modules::Cinematic
         {
             diagnostics.Clear();
             JsonDocument document;
-            String error;
-            // 構文エラーの文字位置は元の入力で取得する。
-            bool parsed = parse(input, document, &error);
+            auto parseBuffer = [&](const auto& buffer)
+            {
+                String error;
+                if (parse(buffer, document, &error))
+                    return true;
+                diagnostics.AddError({}, TEXT("JSON を解析できませんでした: ") + error);
+                diagnostics.Entries.back().Line = ParseErrorLine(buffer, error);
+                return false;
+            };
+            bool parsed = parseBuffer(input);
             if (parsed)
             {
                 Buffer marked;
                 MarkRoundedIntegers(input, marked);
                 if (!marked.empty())
-                    parsed = parse(marked, document, &error);
+                    parsed = parseBuffer(marked);
             }
 
             timeline = Timeline{};
             if (!parsed)
-            {
-                diagnostics.AddError({}, TEXT("JSON を解析できませんでした: ") + error);
                 return false;
-            }
             const auto root = document.GetRoot();
             TimelineJsonLineMap lines;
             lines.Build(root, input);
             VariableArray<size_t> inputTrackIndices;
-            Reader{root, {}, diagnostics, inputTrackIndices}.Read(timeline);
+            Reader{root, {}, diagnostics, inputTrackIndices, lines, lines.GetRoot()}.Read(timeline);
             if (!diagnostics.HasErrors())
             {
                 const size_t firstLint = diagnostics.Entries.size();
                 (void)LintTimeline(timeline, diagnostics);
                 for (size_t i = firstLint; i < diagnostics.Entries.size(); ++i)
-                    RestoreInputTrackIndex(diagnostics.Entries[i].Path, inputTrackIndices);
+                {
+                    auto& entry = diagnostics.Entries[i];
+                    RestoreInputTrackIndex(entry.Path, inputTrackIndices);
+                    entry.Line = lines.FindLine(root, entry.Path);
+                }
             }
-            for (auto& entry : diagnostics.Entries)
-                entry.Line = lines.FindLine(entry.Path);
             if (diagnostics.HasErrors())
             {
                 timeline = Timeline{};
