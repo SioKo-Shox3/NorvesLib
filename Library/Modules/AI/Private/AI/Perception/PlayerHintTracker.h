@@ -11,6 +11,7 @@ namespace NorvesLib::Modules::AI::Perception
     struct PlayerHintCandidate
     {
         EHintKind Kind;
+        PerceptionTargetId Target;
         uint64_t SourceId;
         Math::Vector3 Direction;
         float Strength;
@@ -24,7 +25,7 @@ namespace NorvesLib::Modules::AI::Perception
                     Core::Container::VariableArray<PlayerHintSource>& outTop);
 
     private:
-        // 記録と今回の候補を種類・発生源の昇順で突き合わせ、次の記録を書き込む。
+        // 記録と今回の候補を種類・対象の昇順で突き合わせ、次の記録を書き込む。
         Core::Container::VariableArray<PlayerHintCandidate> m_Records;
         Core::Container::VariableArray<PlayerHintCandidate> m_SortedCandidates;
         Core::Container::VariableArray<PlayerHintCandidate> m_NextRecords;

@@ -72,7 +72,7 @@ namespace NorvesLib::Modules::AI::Perception
     /// 速さが非有限・MinSpeed 未満、係数が非有限・0 以下なら 0。表面の dB が非有限なら 0 dB とみなす。
     float ComputeMovementLoudness(float speed, float surfaceNoiseLevelDb, float noiseCoefficient, const NoiseTuning& tuning);
 
-    /// 源の番号は ObjectId。ObjectId が 0 のときはコライダーの (Index << 32) | Generation。
+    /// 持ち主の ObjectId。Entity の無い源は最上位ビットを立て、続く 31 ビットにコライダーの Index、下位 32 ビットに Generation を格納する。
     uint64_t MakePerceptionSourceKey(const PerceptionTargetId& target);
 
     /// 聞き手（嗅ぎ手）の番号・源の番号・感覚を順に混ぜ、上位と下位の 32 ビットの排他的論理和を種とする。

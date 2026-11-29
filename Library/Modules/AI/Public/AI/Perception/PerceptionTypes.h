@@ -123,6 +123,6 @@ namespace NorvesLib::Modules::AI
         EHintKind Kind = EHintKind::Sound;
         float BearingRad = 0.0f; ///< カメラの前方を 0、上から見て右回りを正とする (−π, π] の量子化した方位。
         float Strength = 0.0f; ///< 上限と段数で丸めた強さ（0〜1）。
-        uint64_t SourceId = 0; ///< 刺激の持ち主の ObjectId。騒音だけの源はコライダーの Index と Generation を詰めた値。
+        uint64_t SourceId = 0; ///< 持ち主の ObjectId。Entity の無い源は最上位ビットを立て、続く 31 ビットにコライダーの Index、下位 32 ビットに Generation を格納する。
     };
 }

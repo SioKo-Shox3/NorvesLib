@@ -11,12 +11,12 @@ namespace NorvesLib::Modules::AI::Perception
     {
         bool KeyLess(const PlayerHintCandidate& a, const PlayerHintCandidate& b)
         {
-            return a.Kind == b.Kind ? a.SourceId < b.SourceId : a.Kind < b.Kind;
+            return a.Kind == b.Kind ? IsPerceptionTargetLess(a.Target, b.Target) : a.Kind < b.Kind;
         }
 
         bool CandidateLess(const PlayerHintCandidate& a, const PlayerHintCandidate& b)
         {
-            if (a.Kind != b.Kind || a.SourceId != b.SourceId)
+            if (a.Kind != b.Kind || a.Target != b.Target)
             {
                 return KeyLess(a, b);
             }
@@ -62,7 +62,7 @@ namespace NorvesLib::Modules::AI::Perception
         std::sort(m_SortedCandidates.begin(), m_SortedCandidates.end(), CandidateLess);
         auto freshEnd = std::unique(m_SortedCandidates.begin(), m_SortedCandidates.end(), [](const auto& a, const auto& b)
         {
-            return a.Kind == b.Kind && a.SourceId == b.SourceId;
+            return a.Kind == b.Kind && a.Target == b.Target;
         });
 
         const float alpha = tuning.SmoothingSeconds <= 0.0f ? 1.0f : -std::expm1(-dt / tuning.SmoothingSeconds);

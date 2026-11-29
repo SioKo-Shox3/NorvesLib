@@ -214,7 +214,8 @@ namespace NorvesLib::Modules::AI::Perception
         {
             return target.ObjectId;
         }
-        return (static_cast<uint64_t>(target.Collider.Index) << 32) | target.Collider.Generation;
+        // ObjectId は World が 1 から振るので最上位ビットに届かない。コライダーの Index は 2^31 未満を前提にする。
+        return (1ull << 63) | (static_cast<uint64_t>(target.Collider.Index & 0x7fffffffu) << 32) | target.Collider.Generation;
     }
 
     uint32_t MakeStimulusSeed(uint64_t receiverKey, uint64_t sourceKey, EPerceptionSense sense)

@@ -20,7 +20,7 @@ namespace NorvesLib::Modules::AI
     struct PlayerHintSource
     {
         EHintKind Kind;
-        uint64_t SourceId;
+        uint64_t SourceId; ///< 持ち主の ObjectId。Entity の無い源は最上位ビットを立て、続く 31 ビットにコライダーの Index、下位 32 ビットに Generation を格納する。
         Math::Vector3 Direction; ///< 世界座標で聞き手から源へ向く水平単位ベクトル。
         float Strength; ///< 上限と段数で丸めた強さ。
     };

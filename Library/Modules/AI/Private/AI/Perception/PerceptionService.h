@@ -161,6 +161,8 @@ namespace NorvesLib::Modules::AI::Perception
             Core::Container::Map<PerceptionTargetId, AwarenessState, TargetLess> Awareness;
         };
 
+        enum class EHintUpdateState : uint8_t { Cancelled, NoListener, Ready };
+
         uint32_t BeginPerceiverUpdate(uint64_t id) override;
         PerceptionWorkCost GetPairCost(uint64_t id, uint32_t index) const override;
         void GatherEmitters(const Core::World& world, float dt);
@@ -168,8 +170,13 @@ namespace NorvesLib::Modules::AI::Perception
         void EvaluatePair(MemoryRecord& record, const Pair& pair);
         PerceptionTargetId ResolveNoiseTarget(Core::Scene::ColliderHandle collider) const;
         void QueryNearbySources(const Math::Vector3& position, float smellSensitivity);
-        /// 聞き手 1 人のヒントを、知覚者の予算の外で MaxUpdateHz ごとに更新する。
-        void UpdatePlayerHints(float dt);
+        void AddHearingPair(Core::Container::VariableArray<Pair>& pairs, const ActiveNoise& noise, const PerceptionTargetId& target,
+                            const PerceptionTargetId& listener, const Math::Vector3& ear) const;
+        static void SortPairs(Core::Container::VariableArray<Pair>& pairs);
+        /// 聞き手と刺激を開始時に控え、知覚者と共通の固定歩予算でヒントを評価する。
+        uint32_t BeginHintUpdate();
+        void EvaluateHintPair(const Pair& pair);
+        void CompleteHintUpdate(float dt);
         void ResolveSightLines();
         void CompleteUpdate(MemoryRecord& record, float dt);
 
@@ -185,7 +192,11 @@ namespace NorvesLib::Modules::AI::Perception
         PlayerHintSink* m_HintSink = nullptr;
         PlayerHintTracker m_HintTracker;
         WindDirectionFilter m_HintWindFilter;
-        float m_HintElapsedSeconds = 0.0f;
+        double m_HintLastBeginSeconds = 0.0;
+        EHintUpdateState m_HintState = EHintUpdateState::Cancelled;
+        PlayerHintListener m_HintListener;
+        Math::Vector3 m_HintWind;
+        Core::Container::VariableArray<Pair> m_HintPairs;
         Core::Container::VariableArray<PlayerHintCandidate> m_HintCandidates;
         Core::Container::VariableArray<PlayerHintSource> m_HintTop;
         // 知覚者番号順に保持し、他の知覚者の追加・解除をまたいで記憶のアドレスを保つ。
