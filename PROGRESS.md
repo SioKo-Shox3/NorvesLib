@@ -13879,3 +13879,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G13-GR21-NAV-STREAMING): 人が見るときの見どころは grassland のシーン。遠くへ行ってセルが外れ、戻ってセルが載り直した後も、動物がそれまでと同じように経路を辿ること。NVNAV が未焼成ならログに nav-tile の警告が 1 回だけ出ること。撮影・計測の確かめは回さない決まり。
 - Next: ランナーの評価者の反証（ジョブ・Object の寿命は危険地帯）。
 - U10 持ち主つきの非同期の要求を予算実行へ移さず、外したタイルを写しが抱え続けないようにする: 着地(直し 0 回)
+- U11 NVNAV を資産ごとに 1 回だけ検証してタイル表を控え、以後の Prepare は対象のタイルだけを範囲読みする: 着地(直し 1 回)
