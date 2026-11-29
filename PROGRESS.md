@@ -13726,3 +13726,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 JSON からタイムラインを読み、構造の誤りと未知の欄を診断に積む: 着地(直し 0 回)
 - U5 読み込んだタイムラインの意味の検査（lint）を実装する: 着地(直し 0 回)
 - U6 時刻の純関数の評価器・イベントの取り出し・状態を持たない乱数を足す: 着地(直し 0 回)
+- U7 見本のカットシーン showcase_basic を足し、全体のビルドを通す: 着地(直し 0 回)
