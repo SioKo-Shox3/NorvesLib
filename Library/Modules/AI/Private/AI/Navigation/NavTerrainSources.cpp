@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <new>
+#include <numbers>
 #include <stdexcept>
 #include <utility>
 
@@ -20,6 +21,8 @@ namespace NorvesLib::Modules::AI
 
     namespace
     {
+        constexpr float kDegreesPerRadian = 180.0f / std::numbers::pi_v<float>;
+
         uint8_t SampleGrass(const Core::Vegetation::GrassField* grass, const NavGrassCostSettings& settings,
                             float x, float z)
         {
@@ -126,6 +129,17 @@ namespace NorvesLib::Modules::AI
         return m_pTerrain && m_pTerrain->SampleGround(x, z, sample) ? sample.Height : Terrain::kOutOfRangeHeight;
     }
 
+    bool EngineNavTerrainSource::SampleSurfaceSlopeDegrees(float x, float z, float& outDegrees) const
+    {
+        Terrain::GroundSample sample;
+        if (!m_pTerrain || !m_pTerrain->SampleGround(x, z, sample) || !std::isfinite(sample.SlopeRadians))
+        {
+            return false;
+        }
+        outDegrees = sample.SlopeRadians * kDegreesPerRadian;
+        return true;
+    }
+
     float EngineNavTerrainSource::SampleWaterDepth(float, float) const
     {
         return 0.0f;
@@ -173,6 +187,21 @@ namespace NorvesLib::Modules::AI
     float CookedTerrainNavSource::SampleHeight(float x, float z) const
     {
         return m_HeightField ? m_HeightField->SampleHeight(x, z) : Terrain::kOutOfRangeHeight;
+    }
+
+    bool CookedTerrainNavSource::SampleSurfaceSlopeDegrees(float x, float z, float& outDegrees) const
+    {
+        if (!m_HeightField || !m_HeightField->Contains(x, z))
+        {
+            return false;
+        }
+        const auto normal = m_HeightField->SampleNormal(x, z, Terrain::TerrainNormalKind::Face, 0u);
+        if (!std::isfinite(normal.Y))
+        {
+            return false;
+        }
+        outDegrees = std::acos(std::clamp(normal.Y, -1.0f, 1.0f)) * kDegreesPerRadian;
+        return true;
     }
 
     float CookedTerrainNavSource::SampleWaterDepth(float x, float z) const

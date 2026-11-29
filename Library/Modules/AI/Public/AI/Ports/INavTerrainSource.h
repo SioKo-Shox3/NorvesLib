@@ -4,7 +4,7 @@
 
 namespace NorvesLib::Modules::AI
 {
-    /// ワールドの XZ 座標から地形の高さ、水深、草の密度を取得するインターフェース。
+    /// ワールドの XZ 座標から地形の高さ、面の傾斜、水深、草の密度を取得するインターフェース。
     class INavTerrainSource
     {
     public:
@@ -13,6 +13,12 @@ namespace NorvesLib::Modules::AI
 
         /// 指定した位置の地面の高さをメートルで返す。
         virtual float SampleHeight(float x, float z) const = 0;
+
+        /// 地表の面の傾斜を度で返す。取得できない場合は false を返し、焼きは高さの差分だけを使う。
+        virtual bool SampleSurfaceSlopeDegrees(float, float, float&) const
+        {
+            return false;
+        }
 
         /// 指定した位置の水深をメートルで返す。既定は 0。
         virtual float SampleWaterDepth(float, float) const

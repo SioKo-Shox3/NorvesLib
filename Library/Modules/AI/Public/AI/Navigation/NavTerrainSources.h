@@ -52,6 +52,7 @@ namespace NorvesLib::Modules::AI
                                         const NavGrassCostSettings& settings = {});
 
         float SampleHeight(float x, float z) const override;
+        bool SampleSurfaceSlopeDegrees(float x, float z, float& outDegrees) const override;
         float SampleWaterDepth(float x, float z) const override;
         uint8_t SampleGrassDensity(float x, float z) const override;
 
@@ -71,6 +72,7 @@ namespace NorvesLib::Modules::AI
         bool HasWaterLayer() const { return !m_WaterDepths.empty(); }
 
         float SampleHeight(float x, float z) const override;
+        bool SampleSurfaceSlopeDegrees(float x, float z, float& outDegrees) const override;
         float SampleWaterDepth(float x, float z) const override;
         uint8_t SampleGrassDensity(float x, float z) const override;
 
