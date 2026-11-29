@@ -13862,3 +13862,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G4-GR128-CLEANUP-CASES-P1): done-when の試験の部分（`MotionProcessingTest` への 2 件の追加と 420 行のコメントの直し・CHECK の追加）は、試験を作らない・直さない決まりにより行っていない。`Test/Core/Asset/MotionProcessingTest.cpp` は既に消えている。verify の ctest の行は回していない。
 - Notes(G4-GR128-CLEANUP-CASES-P1): 人が見るときの見どころは、1/120 s か 1/30 s の BVH を同じ fps で処理したときに、1 コマだけのスパイク（例: V01full の 21 コマ目）が半分残らず消えること。Game の画面に新しく出るものは無い。
 - Next: なし（この項目は完了）。
+- U1 グリフの表 InputGlyphSet(JSON と atlas の PNG を読み、範囲外と重複を拒否): 着地(直し 0 回)
