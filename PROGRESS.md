@@ -13933,3 +13933,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G14-GR66-GAMEMODE が Game の host を書く。
 - Notes: 採った判断: スキップの分岐は、経路を決める時点（onSkip=run の event を送る前）の状態キーで決まる（前の反復の Notes の「送った event の後の状態キーで決まる」を置き換える）。寿命の項目は通し再生と同じく終端のフレームを書く前に反映し、event・音は終端の状態を書いた後に送る。終端の書き込みでカメラが無効になって既に手放したスキップでも Cut を 1 回足す（スキップの遷移はカットでよいため）。同じ handle を共有した名前の onEnd が違うときは警告のログ（`CUTSCENE_ACTOR shared_handle=1 on_end_differs=1`）を出し、先の名前の onEnd を使う。
 - U9 スキップの経路で resolver の分岐を着くたびに解き直し、ジャンプの上限を同じ op の再ジャンプだけで数える（差し戻し 1・2）: 着地(直し 0 回)
+
+## G14-GR66-PLAYER 差し戻しの直し（2026-11-30、run 20261130-055216 の反復 2）
+- Done: スキップの経路の収集（`CollectCutsceneSkipPath`）で、`ICutsceneBranchResolver` があるときは control の op に着くたびに分岐を解き直すようにした（resolver が無いときは、状態キーが経路をたどる間変わらないので、op を 1 回だけ解き、飛んだ op に再び着いたら輪として中断する今の形のまま）。ジャンプの上限（4096）は、スキップの経路と通常の再生の 1 回の前進（`AdvanceCutscene`）の両方で「この呼び出しの中で既に飛んだ op が再び飛んだ回数」で数える（初めて飛ぶ op は数えない）。resolver が 2 回目に違う値を返す分岐を通る経路と、輪の無い 4097 本以上のジャンプの前進の経路が、どちらも終端に届く。
+- 確かめ: `cmake --build build --config Debug -- /m:1`（タスクの verify のビルドの行を試験のターゲットを外した形）が EXIT=0 で `NorvesCinematicDomain.lib`・`NorvesModule_Cinematic.lib`・`Game.exe` まで通った（出力は `.harness/runs/20261130-055216/G14-GR66-PLAYER-U9-verify.txt`）。変えた 2 ファイルは BOM 付き・CRLF のままで、numstat の 2 通りが一致。verify の ctest の行と done-when (5) の試験・`FakeCutsceneHost` は、試験を作らない・回さない決まりで作っておらず回していない。
+- 人が見るときの見どころ: 画面に出る変更は無い（Game の host と GameMode への組み込みは G14-GR66-GAMEMODE）。
+- Next: G14-GR66-GAMEMODE が Game の host を書く。
+- Notes: 採った判断: resolver はスキップの経路を決める間にも、通常の再生と同じく制御命令に着くたびに呼ばれる（選択を順に返す resolver は、スキップでもその順で値を返す）。resolver がある輪は、同じ op の再ジャンプが 4096 回を超えたところで中断する。
