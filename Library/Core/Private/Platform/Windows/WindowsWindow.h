@@ -6,7 +6,6 @@
 #include "Platform/NativeWindowHandle.h"
 #include "Container/String.h"
 #include "Container/PointerTypes.h"
-#include "Container/VariableArray.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -52,7 +51,7 @@ namespace NorvesLib
                 virtual bool IsActive() const override;
                 bool IsInputFocused() const override { return m_InputFocused; }
                 bool IsMinimized() const override { return m_bMinimized; }
-                bool ConsumeCloseRequest(int64_t& outRequestedAtNanoseconds) noexcept override;
+                uint32_t ConsumeCloseRequests() noexcept override;
                 void SetInputSuppressed(bool suppressed) noexcept override;
                 bool SetRawMouseEnabled(bool enabled) noexcept override;
                 bool IsRawMouseEnabled() const noexcept override { return m_RawMouseEnabled; }
@@ -82,7 +81,6 @@ namespace NorvesLib
                 bool RegisterWindowClass();
                 void SetInputFocused(bool focused) noexcept;
                 bool AcceptsInput() const noexcept { return m_InputFocused && !m_bInputSuppressed; }
-                void RecordCloseRequest(int64_t requestedAtNanoseconds) noexcept;
                 void SetMinimized(bool minimized) noexcept;
                 void HandleRawMouseInput(HRAWINPUT handle,Input::InputSystem& input);
                 bool HasNativeInputFocus() const noexcept;
@@ -112,7 +110,7 @@ namespace NorvesLib
                 bool m_InputFocused = false;
                 bool m_bInputSuppressed = false;
                 bool m_bMinimized = false;
-                Core::Container::VariableArray<int64_t> m_CloseRequestTimes;
+                uint32_t m_CloseRequestCount = 0; // 前回の取り出しから届いた閉じる要求の回数
                 WindowsKeyRepeatGate m_KeyRepeatGate;
                 bool m_RawMouseEnabled = false;
                 bool m_OwnsRawMouseRegistration = false;

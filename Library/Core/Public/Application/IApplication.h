@@ -60,8 +60,8 @@ namespace NorvesLib
          */
         virtual void PumpMessages() = 0;
 
-        /// 登録された全てのウィンドウの閉じる要求のうち、受信の最も早い 1 件を返して消す。
-        virtual bool ConsumeCloseRequest(int64_t& outRequestedAtNanoseconds) noexcept = 0;
+        /// 登録された全てのウィンドウの閉じる要求の回数を合計して返し、各ウィンドウの回数を 0 に戻す。
+        virtual uint32_t ConsumeCloseRequests() noexcept = 0;
 
         /**
          * @brief 終了要求（WM_QUITなど）が発生しているかを返す

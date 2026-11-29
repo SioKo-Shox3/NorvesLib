@@ -39,7 +39,7 @@ namespace NorvesLib
                 virtual void RegisterWindow(Core::Container::TSharedPtr<NorvesLib::IWindow> window) override;
                 virtual void UnregisterWindow(Core::Container::TSharedPtr<NorvesLib::IWindow> window) override;
                 virtual void PumpMessages() override;
-                bool ConsumeCloseRequest(int64_t& outRequestedAtNanoseconds) noexcept override;
+                uint32_t ConsumeCloseRequests() noexcept override;
                 virtual bool IsExitRequested() const override;
                 virtual int GetExitCode() const override;
 
@@ -56,15 +56,8 @@ namespace NorvesLib
                 const Core::Container::VariableArray<Core::Container::String> &GetCommandLineArgs() const;
 
             private:
-                struct CloseRequestHead
-                {
-                    bool bPending = false;              // 窓から取り出して、まだ返していない要求がある
-                    int64_t RequestedAtNanoseconds = 0; // その要求の受信時刻
-                };
-
                 HINSTANCE m_hInstance;                                                                     // アプリケーションインスタンスハンドル
                 Core::Container::VariableArray<Core::Container::TSharedPtr<NorvesLib::IWindow>> m_windows; // ウィンドウリスト
-                Core::Container::VariableArray<CloseRequestHead> m_CloseRequestHeads;                      // m_windows と同じ添字に各窓の最古の要求を保持
                 Core::Container::TSharedPtr<NorvesLib::IWindow> m_mainWindow;                              // メインウィンドウ
                 bool m_isRunning;                                                                          // 実行中フラグ
                 Core::Container::VariableArray<Core::Container::String> m_args;                            // コマンドライン引数

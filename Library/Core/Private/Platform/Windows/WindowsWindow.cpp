@@ -7,7 +7,6 @@
 #include <windowsx.h>
 #include <cstddef>
 #include <cstdint>
-#include <chrono>
 
 using namespace NorvesLib::Core::Container;
 
@@ -24,7 +23,6 @@ namespace NorvesLib
             WindowsWindow::WindowsWindow()
                 : m_hWnd(nullptr), m_hInstance(GetModuleHandle(nullptr)), m_isActive(false), m_title(TEXT("NorvesLib Window")), m_width(800), m_height(600)
             {
-                m_CloseRequestTimes.reserve(8);
             }
 
             WindowsWindow::~WindowsWindow()
@@ -94,9 +92,10 @@ namespace NorvesLib
                 case WM_CLOSE:
                     if (pThis)
                     {
-                        const int64_t requestedAt = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                            std::chrono::steady_clock::now().time_since_epoch()).count();
-                        pThis->RecordCloseRequest(requestedAt);
+                        if (pThis->m_CloseRequestCount < UINT32_MAX)
+                        {
+                            ++pThis->m_CloseRequestCount;
+                        }
                         return 0;
                     }
                     break;
@@ -108,7 +107,7 @@ namespace NorvesLib
                         (void)pThis->SetRawMouseEnabled(false);
                         pThis->m_bMinimized = false;
                         pThis->m_bInputSuppressed = false;
-                        pThis->m_CloseRequestTimes.clear();
+                        pThis->m_CloseRequestCount = 0;
                         pThis->m_isActive=false;pThis->m_hWnd=nullptr;
                         SetWindowLongPtr(hWnd,GWLP_USERDATA,0);
                     }
@@ -515,50 +514,11 @@ namespace NorvesLib
                 }
             }
 
-            void WindowsWindow::RecordCloseRequest(int64_t requestedAtNanoseconds) noexcept
+            uint32_t WindowsWindow::ConsumeCloseRequests() noexcept
             {
-                auto& times = m_CloseRequestTimes;
-                try
-                {
-                    times.push_back(requestedAtNanoseconds);
-                    return;
-                }
-                catch (...)
-                {
-                    // 容量を増やせない場合は、確保済みの枠に時刻を残す。
-                }
-
-                // 前の保留と比較する先頭、新しい時刻、最短の隣接間隔の両端を残す。
-                const size_t count = times.size();
-                size_t shortestIndex = 0;
-                int64_t shortestGap = INT64_MAX;
-                for (size_t i = 0; i < count; ++i)
-                {
-                    const int64_t next = i + 1 < count ? times[i + 1] : requestedAtNanoseconds;
-                    const int64_t gap = next - times[i];
-                    if (gap < shortestGap)
-                    {
-                        shortestGap = gap;
-                        shortestIndex = i;
-                    }
-                }
-                for (size_t i = 1; i < count; ++i)
-                {
-                    if (i == shortestIndex || i == shortestIndex + 1) continue;
-                    times.erase(times.begin() + static_cast<std::ptrdiff_t>(i));
-                    times.push_back(requestedAtNanoseconds);
-                    return;
-                }
-                // 構築時に 8 件分を予約するため、通常ここに来ることはない。
-                if (!times.empty()) times.back() = requestedAtNanoseconds;
-            }
-
-            bool WindowsWindow::ConsumeCloseRequest(int64_t& outRequestedAtNanoseconds) noexcept
-            {
-                if (m_CloseRequestTimes.empty()) return false;
-                outRequestedAtNanoseconds = m_CloseRequestTimes.front();
-                m_CloseRequestTimes.erase(m_CloseRequestTimes.begin());
-                return true;
+                const uint32_t count = m_CloseRequestCount;
+                m_CloseRequestCount = 0;
+                return count;
             }
 
             bool WindowsWindow::RegisterWindowClass()

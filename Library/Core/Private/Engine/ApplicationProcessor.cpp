@@ -3066,26 +3066,12 @@ namespace NorvesLib::Core::Engine
         auto* sourceEngine=GEngine;
         auto* platformApp=sourceEngine ? sourceEngine->GetPlatformApp() : nullptr;
         bool exitRequested=false;int exitCode=0;
-        Container::VariableArray<int64_t> closeRequests;
-        int64_t requestedAt = 0;
-        bool hasUnbufferedRequest = false;
+        uint32_t closeRequestCount = 0;
         if(platformApp)
         {
             platformApp->PumpMessages();
             if (GEngine != sourceEngine) return false;
-            while (platformApp->ConsumeCloseRequest(requestedAt))
-            {
-                try
-                {
-                    closeRequests.push_back(requestedAt);
-                }
-                catch (...)
-                {
-                    // 列を伸ばせなくても、取り出した最後の要求は requestedAt から配る。
-                    hasUnbufferedRequest = true;
-                    break;
-                }
-            }
+            closeRequestCount = platformApp->ConsumeCloseRequests();
             // WM_SIZE・WM_DPICHANGED で変わったクライアント領域の物理 px を描画へ渡す。同じ寸法なら RenderWorld::Resize は何もしない。
             if (auto* mainWindow = sourceEngine->GetMainWindow())
             {
@@ -3099,6 +3085,9 @@ namespace NorvesLib::Core::Engine
             exitRequested=platformApp->IsExitRequested();
             if(exitRequested) exitCode=platformApp->GetExitCode();
         }
+        // WM_CLOSE はメッセージを回す間に届くので、このフレームの全ての閉じる要求に同じ時刻を使う。
+        const int64_t closeRequestedAt = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
         const auto sourceSerial = m_InputFocusConnectionSerial;
 #if NORVES_BUILD_DEVELOPMENT
         if (!sourceEngine) return false;
@@ -3141,21 +3130,18 @@ namespace NorvesLib::Core::Engine
         }
         DispatchMinimizedEvents();
         if (GEngine != sourceEngine) return false;
-        const auto closeRequestCount = closeRequests.size() + (hasUnbufferedRequest ? 1 : 0);
-        for (size_t i = 0; i < closeRequestCount; ++i)
+        for (uint32_t i = 0; i < closeRequestCount; ++i)
         {
             if (GEngine != sourceEngine) return false;
             if (sourceEngine->IsExitRequested() || sourceSerial != m_InputFocusConnectionSerial) break;
-            HandleCloseRequest(sourceEngine, i < closeRequests.size() ? closeRequests[i] : requestedAt);
+            HandleCloseRequest(sourceEngine, closeRequestedAt);
         }
         if (GEngine != sourceEngine) return false;
 #if NORVES_BUILD_DEVELOPMENT
         if (!sourceEngine->IsExitRequested() && sourceSerial == m_InputFocusConnectionSerial &&
             ConsumeSimulatedWindowEvent(frame, m_SimulateCloseRequestFrame, "close_request"))
         {
-            const int64_t simulatedAt = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count();
-            HandleCloseRequest(sourceEngine, simulatedAt);
+            HandleCloseRequest(sourceEngine, closeRequestedAt);
             if (GEngine != sourceEngine) return false;
         }
 #endif

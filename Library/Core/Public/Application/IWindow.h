@@ -97,9 +97,8 @@ public:
     /// 一般の処理は ApplicationHandler に遅延する。
     Core::MulticastDelegate<bool>& OnMinimizedChanged() { return m_MinimizedChanged; }
 
-    /// 最も古い閉じる要求を消し、受信時刻を std::chrono::steady_clock::now().time_since_epoch() のナノ秒で返す。
-    /// 要求が無ければ引数を変更せず false を返す。
-    virtual bool ConsumeCloseRequest(int64_t& outRequestedAtNanoseconds) noexcept { return false; }
+    /// 前回の取り出しから届いた閉じる要求の回数を返し、回数を 0 に戻す。
+    virtual uint32_t ConsumeCloseRequests() noexcept { return 0; }
 
     /// 開発用にフォーカス喪失を再現する間、実際のフォーカスがあっても
     /// OS のキー・文字・マウス・ホイール・raw mouse 入力を入力系へ渡さないようにする。

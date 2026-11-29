@@ -51,7 +51,6 @@ namespace NorvesLib
                     }
 
                     m_windows.clear();
-                    m_CloseRequestHeads.clear();
                     m_mainWindow = nullptr;
                     m_isRunning = false;
                 }
@@ -66,15 +65,6 @@ namespace NorvesLib
             {
                 // 新しいウィンドウを登録
                 m_windows.push_back(window);
-                try
-                {
-                    m_CloseRequestHeads.push_back({});
-                }
-                catch (...)
-                {
-                    m_windows.pop_back();
-                    throw;
-                }
 
                 // メインウィンドウが未設定の場合は、最初のウィンドウをメインウィンドウとして設定
                 if (!m_mainWindow)
@@ -95,12 +85,7 @@ namespace NorvesLib
                         m_mainWindow = nullptr;
                     }
 
-                    const auto index = it - m_windows.begin();
                     m_windows.erase(it);
-                    if (static_cast<size_t>(index) < m_CloseRequestHeads.size())
-                    {
-                        m_CloseRequestHeads.erase(m_CloseRequestHeads.begin() + index);
-                    }
                 }
             }
 
@@ -146,32 +131,18 @@ namespace NorvesLib
                 }
             }
 
-            bool WindowsApplication::ConsumeCloseRequest(int64_t& outRequestedAtNanoseconds) noexcept
+            uint32_t WindowsApplication::ConsumeCloseRequests() noexcept
             {
-                const size_t count = (std::min)(m_windows.size(), m_CloseRequestHeads.size());
-                size_t oldest = count;
-                for (size_t i = 0; i < count; ++i)
+                uint32_t total = 0;
+                for (const auto& window : m_windows)
                 {
-                    auto& head = m_CloseRequestHeads[i];
-                    if (!head.bPending && m_windows[i])
+                    if (window)
                     {
-                        int64_t requestedAt;
-                        if (m_windows[i]->ConsumeCloseRequest(requestedAt))
-                        {
-                            head = {true, requestedAt};
-                        }
-                    }
-                    if (head.bPending && (oldest == count || head.RequestedAtNanoseconds < m_CloseRequestHeads[oldest].RequestedAtNanoseconds))
-                    {
-                        oldest = i;
+                        const uint32_t count = window->ConsumeCloseRequests();
+                        total += (std::min)(count, UINT32_MAX - total);
                     }
                 }
-
-                if (oldest == count) return false;
-                auto& head = m_CloseRequestHeads[oldest];
-                outRequestedAtNanoseconds = head.RequestedAtNanoseconds;
-                head.bPending = false;
-                return true;
+                return total;
             }
 
             bool WindowsApplication::IsExitRequested() const
