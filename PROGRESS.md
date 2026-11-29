@@ -13913,3 +13913,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G14-GR66-PLAYER がこの評価器と `CollectEvents` を使う。
 - Notes: 残課題(完了の判定から外したもの): CatmullRom の接線にキーの時刻の間隔が入らない。ブレンド中の注視先(`LookAtActorIndex`・`bLookAtPending`)は行き先のショットのものだけ。aperture が 0 以下でも lint を通り、そのとき露出は前の値のまま残る。位置を持たない構文エラー(Unicode のエスケープの不正など)は行 0。`showcase_basic` を読んで書き戻したときのバイト一致は実行して確かめていない。done-when (4) の試験と fixture は、試験を作らない決まりで作っていない。
 - U1 編集モデルの公開ヘッダー・内部の補助・文書と履歴と選択の土台: 着地(直し 0 回)
+- U2 キーの編集の命令(追加・移動とスナップ・削除・補間・値): 着地(直し 0 回)
