@@ -13696,3 +13696,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G15-GR121-GLYPHS-PROMPT): グリフの表は Game でまだ読み込んでおらず、`InputPromptComponent` を置いた所も無い（`InputGlyphSet::Load` の呼び出しと所有、文字列表への `input.unassigned` の登録は、表を使い始める G15-GR121-INLINE-PROMPT の側）。Development ビルドでは `input.unassigned` が未登録のあいだ、未割当を初めて出したときに StringTable の警告が 1 回出て、表の既定の文字「(未割当)」を出す。
 - Notes(G15-GR121-GLYPHS-PROMPT): 人が見るときの見どころはカーソル: ポーズのメニュー（MenuContext）を開いてパッドを操作するとカーソルが消え、マウスを 2px より大きく動かすと戻る。別の窓へ切り替えると OS の通常のカーソルになる。グリフの絵は `Assets/UI/InputGlyphs/input_glyphs.png` を開いて見る。撮影・計測の確かめは回さない決まり。
 - Next: G15-GR121-INLINE-PROMPT（文中の `{icon:Action}` と HUD の操作のプロンプト）。
+- U7 カーソルの方針の優先順を直す(非アクティブと入力の抑止を先に、メニューは装置だけで決める): 着地(直し 0 回)

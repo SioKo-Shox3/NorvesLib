@@ -5364,6 +5364,7 @@ namespace Game
         return Input::EvaluateCursorMode({
             .LastDevice = engine->GetInputSystem().GetActiveDeviceKind(),
             .bWindowActive = window->IsInputFocused(),
+            .bInputSuppressed = engine->GetInputMapper().IsInputSuppressed(),
             .bMenuContext = engine->GetInputMapper().GetActiveContext() == InputActions::MenuContext,
             .ContextMode = requested});
     }

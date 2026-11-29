@@ -6,14 +6,19 @@ namespace Game::Input
     NorvesLib::ECursorMode EvaluateCursorMode(const CursorPolicyInput &input)
     {
         using NorvesLib::ECursorMode;
-        if (!input.bWindowActive)
+        if (!input.bWindowActive || input.bInputSuppressed)
         {
             return ECursorMode::Normal;
         }
-        if (input.LastDevice == NorvesLib::Core::Input::EInputDeviceKind::Gamepad)
+        const bool bGamepad = input.LastDevice == NorvesLib::Core::Input::EInputDeviceKind::Gamepad;
+        if (input.bMenuContext)
+        {
+            return bGamepad ? ECursorMode::Hidden : ECursorMode::Normal;
+        }
+        if (bGamepad)
         {
             return input.ContextMode == ECursorMode::Locked ? ECursorMode::Locked : ECursorMode::Hidden;
         }
-        return input.bMenuContext ? ECursorMode::Normal : input.ContextMode;
+        return input.ContextMode;
     }
 }
