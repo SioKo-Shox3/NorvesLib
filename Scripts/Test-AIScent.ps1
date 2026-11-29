@@ -65,7 +65,7 @@ function Invoke-ScentRun($View, [string]$OutputDir)
 
     if (-not [IO.File]::Exists($gamePath)) { throw "実行ファイルが見つかりません。$gamePath" }
     [IO.File]::Delete($gameLog)
-    $process = Start-Process -FilePath $gamePath -ArgumentList $arguments -WorkingDirectory $repoRoot -WindowStyle Hidden -PassThru
+    $process = Start-Process -FilePath $gamePath -ArgumentList $arguments -WorkingDirectory $repoRoot -PassThru
     try
     {
         [void]$process.Handle

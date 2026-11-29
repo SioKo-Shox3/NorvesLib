@@ -5,12 +5,14 @@
 #include "Component/CameraComponent.h"
 #include "Component/DirectionalLightComponent.h"
 #include "Component/MeshComponent.h"
+#include "Debug/CapturedFramePng.h"
 #include "Engine/Engine.h"
 #include "GameMode/GameModeContext.h"
 #include "GameMode/GameModeScope.h"
 #include "Gameplay/Scent/ScentSniffComponent.h"
 #include "Logging/LogMacros.h"
 #include "Math/QuaternionUtils.h"
+#include "Rendering/CameraViewConstants.h"
 #include "Rendering/RenderResources.h"
 #include "Rendering/RenderWorld.h"
 #include "Rendering/ScentTrailRenderData.h"
@@ -40,6 +42,8 @@ namespace Game::GameModes
         constexpr float DogHeight = .7f;
         constexpr double SniffAt = 1.0;
         constexpr double Timeout = 20.0;
+        constexpr float CaptureHoldSeconds = 2.0f;
+        constexpr double CaptureWaitSeconds = 30.0;
         constexpr uint32_t ClearGraceFrames = 3;
 
         Entity* SpawnBox(GameModeContext& ctx, const M::Vector3& size, const M::Vector3& color)
@@ -89,7 +93,7 @@ namespace Game::GameModes
             return true;
         }
 
-        bool CreateView(GameModeContext& ctx)
+        bool CreateView(GameModeContext& ctx, CameraProxy& proxy)
         {
             auto* eye = ctx.ScopeRef.SpawnObject<Entity>();
             auto* sun = ctx.ScopeRef.SpawnObject<Entity>();
@@ -111,11 +115,55 @@ namespace Game::GameModes
             sun->SetRotation(M::QuaternionUtils::LookRotation(M::Vector3(-.4f, -1, -.3f), M::Vector3::UnitY));
             light->SetIntensity(60000);
             ctx.WorldRef.UpdateWorldTransforms();
-            CameraProxy proxy;
             if (!camera->BuildCameraProxy(proxy))
                 return false;
             ctx.EngineRef.GetRenderWorld().SetMainCamera(proxy);
             return true;
+        }
+
+        struct CapturePixel
+        {
+            uint32_t X, Y;
+        };
+
+        bool ProjectSample(const M::Matrix4x4& viewProjection, const M::Vector3& point,
+                           uint32_t width, uint32_t height, CapturePixel& pixel)
+        {
+            const auto clip = viewProjection * M::Vector4(point, 1.0f);
+            if (!(clip.w > 0.0f && clip.z >= 0.0f && clip.z <= clip.w))
+                return false;
+            // デバイスの射影行列は Y 反転済み。画像の左上がクリップ座標の (-1, -1) に当たる。
+            const double x = (static_cast<double>(clip.x) / clip.w * .5 + .5) * width;
+            const double y = (static_cast<double>(clip.y) / clip.w * .5 + .5) * height;
+            if (!(x >= 2.0 && x < width - 2.0 && y >= 2.0 && y < height - 2.0))
+                return false;
+            pixel = {static_cast<uint32_t>(x), static_cast<uint32_t>(y)};
+            return true;
+        }
+
+        const char* PollCapture(RenderWorld& render, AIScentSmokeData& data)
+        {
+            CapturedFrame frame;
+            if (!render.TryConsumeCapturedFrame(frame))
+                return data.Elapsed - data.CaptureRequestTime >= CaptureWaitSeconds ? "capture" : nullptr;
+            if (frame.RequestId != data.CaptureRequestId || !frame.IsSuccess() || !frame.Width || !frame.Height)
+                return "capture";
+
+            const auto device = render.GetRenderingCoordinator().GetDevice();
+            if (!device)
+                return "capture";
+            const float aspect = static_cast<float>(frame.Width) / static_cast<float>(frame.Height);
+            const auto view = CameraViewConstants::BuildForDevice(data.Camera, aspect, device.get());
+            CapturePixel band{}, reference{};
+            if (!ProjectSample(view.ViewProjectionMatrix, data.BandPoint, frame.Width, frame.Height, band) ||
+                !ProjectSample(view.ViewProjectionMatrix, data.ReferencePoint, frame.Width, frame.Height, reference))
+                return "capture_point_offscreen";
+            if (!Game::Debug::SaveCapturedFramePng(frame, data.CapturePath))
+                return "capture";
+            data.CaptureSaved = true;
+            NORVES_LOG_INFO("AIScentSmoke", "AI_SMOKE mode=scent stage=capture path=%s band=%u,%u reference=%u,%u size=%ux%u",
+                            data.CapturePath.c_str(), band.X, band.Y, reference.X, reference.Y, frame.Width, frame.Height);
+            return nullptr;
         }
 
         void Fail(GameModeContext& ctx, AIScentSmokeData& data, const char* reason)
@@ -124,6 +172,93 @@ namespace Game::GameModes
             NORVES_LOG_ERROR("AIScentSmoke", "AI_SMOKE mode=scent result=fail reason=%s", reason);
             ctx.EngineRef.RequestExit(1);
         }
+
+        AIScentSmokeData::SmokeResult ObserveSmoke(GameModeContext& ctx, AIScentSmokeData& data)
+        {
+            if (data.Elapsed >= Timeout)
+                return {true, "timeout"};
+            auto* ai = AI::FindAIModule(Module::GetModuleRegistry());
+            const auto* trail = ai ? ai->GetScentTrails().FindTrail(data.TrailId) : nullptr;
+            auto* dog = ctx.WorldRef.FindEntityByObjectId(data.DogId);
+            auto* sniff = dog ? dog->GetComponent<ScentSniffComponent>() : nullptr;
+            if (!trail || !sniff)
+            {
+                return {true, "setup"};
+            }
+            const float dogDistance = StartDistance + WalkSpeed * static_cast<float>(data.Elapsed);
+            PlaceDog(*dog, trail->Path, dogDistance);
+            if (data.SniffStartTime < 0)
+            {
+                if (data.Elapsed < SniffAt)
+                    return {};
+                if (!sniff->RequestSniff())
+                {
+                    return {true, "sniff_start"};
+                }
+                data.SniffStartTime = data.Elapsed;
+                NORVES_LOG_INFO("AIScentSmoke", "AI_SMOKE mode=scent stage=sniff_start time=%.3f", data.SniffStartTime);
+            }
+
+            ScentTrailRenderData display;
+            const bool visible = ai->GetActiveScentDisplay(display);
+            const auto& state = sniff->GetSniffState();
+            if (state.IsSniffing() && visible && display.SegmentCount > 0)
+            {
+                data.MaxSegments = (std::max)(data.MaxSegments, display.SegmentCount);
+                const auto& p = display.Segments[0].P0;
+                const M::Vector2 head{p[0], p[2]};
+                if (!data.SawDisplay)
+                {
+                    data.FirstWindowHead = head;
+                    data.SawDisplay = true;
+                }
+                data.MaxWindowShift = (std::max)(data.MaxWindowShift, (head - data.FirstWindowHead).Length());
+            }
+            if (!data.CapturePath.empty() && data.CaptureRequestId == 0 &&
+                state.GetPhase() == AI::EScentSniffPhase::Hold && state.GetPhaseElapsed() >= CaptureHoldSeconds)
+            {
+                if (!visible || display.SegmentCount == 0)
+                {
+                    return {true, "capture"};
+                }
+                const float s = std::clamp(dogDistance + 3.0f, display.Segments[0].S0,
+                                           display.Segments[display.SegmentCount - 1].S1);
+                data.BandPoint = trail->Path.Evaluate(s);
+                const auto lateral = M::Vector3::Cross(M::Vector3::UnitY, trail->Path.GetTangent(s)).Normalized();
+                data.ReferencePoint = data.BandPoint + lateral * (2.0f * display.BandWidth);
+                FrameCaptureRequest request;
+                request.SourceKind = FrameCaptureSourceKind::BackBuffer;
+                const auto result = ctx.EngineRef.GetRenderWorld().RequestFrameCapture(request);
+                if (!result.IsAccepted())
+                {
+                    return {true, "capture"};
+                }
+                data.CaptureRequestId = result.RequestId;
+                data.CaptureRequestTime = data.Elapsed;
+            }
+            if (!state.IsCoolingDown() && data.CooldownFrames == 0)
+                return {};
+
+            // 表示は直近の LateTick の結果なので、再入力待ちへの遷移後も数フレーム観測する。
+            ++data.CooldownFrames;
+            if (visible)
+            {
+                if (data.CooldownFrames >= ClearGraceFrames)
+                    return {true, "not_cleared"};
+                return {};
+            }
+            if (data.MaxSegments < 2)
+            {
+                return {true, "segments"};
+            }
+            if (data.MaxWindowShift < 1.0f)
+            {
+                return {true, "window_shift"};
+            }
+            if (!data.CapturePath.empty() && data.CaptureRequestId == 0)
+                return {true, "capture"};
+            return {true};
+        }
     }
 
     GameModeEnterResult AIScentSmokeRoutine::Enter(GameModeContext& ctx, AIScentSmokeData& data)
@@ -131,7 +266,7 @@ namespace Game::GameModes
         auto* ai = AI::FindAIModule(Module::GetModuleRegistry());
         AI::ScentTrail trail;
         if (!ai || !AI::BuildScentTrailFromControlPoints(ControlPoints, nullptr, {}, trail) ||
-            !CreateCourse(ctx, trail.Path, data) || !CreateView(ctx))
+            !CreateCourse(ctx, trail.Path, data) || !CreateView(ctx, data.Camera))
         {
             Fail(ctx, data, "setup");
             return GameModeEnterResult::Failed;
@@ -147,7 +282,21 @@ namespace Game::GameModes
             Fail(ctx, data, "trail");
             return GameModeEnterResult::Failed;
         }
-        NORVES_LOG_INFO("AIScentSmoke", "AI_SMOKE mode=scent stage=ready trail_points=%u fog=default", pointCount);
+        if (data.FogDensity > 0.0f)
+        {
+            auto& render = ctx.EngineRef.GetRenderWorld();
+            data.PreviousFog = render.GetRenderingCoordinator().GetVolumetricFogParameters();
+            auto fog = data.PreviousFog;
+            fog.bEnabled = true;
+            fog.DensityAtBaseHeight = data.FogDensity;
+            render.SetVolumetricFogParameters(fog);
+            NORVES_LOG_INFO("AIScentSmoke", "AI_SMOKE mode=scent stage=ready trail_points=%u fog=%.9g", pointCount,
+                            render.GetRenderingCoordinator().GetVolumetricFogParameters().DensityAtBaseHeight);
+        }
+        else
+        {
+            NORVES_LOG_INFO("AIScentSmoke", "AI_SMOKE mode=scent stage=ready trail_points=%u fog=default", pointCount);
+        }
         return GameModeEnterResult::Succeeded;
     }
 
@@ -156,68 +305,24 @@ namespace Game::GameModes
         if (data.Finished)
             return;
         data.Elapsed += dt;
-        if (data.Elapsed >= Timeout)
+        // 嗅ぎ終わりの判定をその時点で確定し、撮影の読み戻しには独立した期限を使う。
+        if (!data.Result.Complete)
+            data.Result = ObserveSmoke(ctx, data);
+        if (data.CaptureRequestId != 0 && !data.CaptureSaved)
         {
-            Fail(ctx, data, "timeout");
-            return;
-        }
-        auto* ai = AI::FindAIModule(Module::GetModuleRegistry());
-        const auto* trail = ai ? ai->GetScentTrails().FindTrail(data.TrailId) : nullptr;
-        auto* dog = ctx.WorldRef.FindEntityByObjectId(data.DogId);
-        auto* sniff = dog ? dog->GetComponent<ScentSniffComponent>() : nullptr;
-        if (!trail || !sniff)
-        {
-            Fail(ctx, data, "setup");
-            return;
-        }
-        PlaceDog(*dog, trail->Path, StartDistance + WalkSpeed * static_cast<float>(data.Elapsed));
-        if (data.SniffStartTime < 0)
-        {
-            if (data.Elapsed < SniffAt)
-                return;
-            if (!sniff->RequestSniff())
+            if (const char* error = PollCapture(ctx.EngineRef.GetRenderWorld(), data))
             {
-                Fail(ctx, data, "sniff_start");
+                Fail(ctx, data, error);
                 return;
             }
-            data.SniffStartTime = data.Elapsed;
-            NORVES_LOG_INFO("AIScentSmoke", "AI_SMOKE mode=scent stage=sniff_start time=%.3f", data.SniffStartTime);
+            if (!data.CaptureSaved)
+                return;
         }
-
-        ScentTrailRenderData display;
-        const bool visible = ai->GetActiveScentDisplay(display);
-        const auto& state = sniff->GetSniffState();
-        if (state.IsSniffing() && visible && display.SegmentCount > 0)
-        {
-            data.MaxSegments = (std::max)(data.MaxSegments, display.SegmentCount);
-            const auto& p = display.Segments[0].P0;
-            const M::Vector2 head{p[0], p[2]};
-            if (!data.SawDisplay)
-            {
-                data.FirstWindowHead = head;
-                data.SawDisplay = true;
-            }
-            data.MaxWindowShift = (std::max)(data.MaxWindowShift, (head - data.FirstWindowHead).Length());
-        }
-        if (!state.IsCoolingDown() && data.CooldownFrames == 0)
+        if (!data.Result.Complete)
             return;
-
-        // 表示は直近の LateTick の結果なので、再入力待ちへの遷移後も数フレーム観測する。
-        ++data.CooldownFrames;
-        if (visible)
+        if (data.Result.Failure)
         {
-            if (data.CooldownFrames >= ClearGraceFrames)
-                Fail(ctx, data, "not_cleared");
-            return;
-        }
-        if (data.MaxSegments < 2)
-        {
-            Fail(ctx, data, "segments");
-            return;
-        }
-        if (data.MaxWindowShift < 1.0f)
-        {
-            Fail(ctx, data, "window_shift");
+            Fail(ctx, data, data.Result.Failure);
             return;
         }
         data.Finished = true;
@@ -226,8 +331,10 @@ namespace Game::GameModes
         ctx.EngineRef.RequestExit(0);
     }
 
-    void AIScentSmokeRoutine::Leave(GameModeContext&, AIScentSmokeData& data, GameModeExitReason)
+    void AIScentSmokeRoutine::Leave(GameModeContext& ctx, AIScentSmokeData& data, GameModeExitReason)
     {
+        if (data.FogDensity > 0.0f)
+            ctx.EngineRef.GetRenderWorld().SetVolumetricFogParameters(data.PreviousFog);
         if (data.TrailId != AI::kInvalidScentTrailId)
             if (auto* ai = AI::FindAIModule(Module::GetModuleRegistry()))
                 ai->GetScentTrails().RemoveTrail(data.TrailId);
