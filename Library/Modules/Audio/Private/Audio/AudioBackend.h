@@ -194,7 +194,6 @@ namespace NorvesLib::Modules::Audio::Private
         AudioBusId OutputBus = AudioBusId::Se;
         float ReverbSendGain = 0.0f; ///< リバーブの submix への送りの線形倍率 [0, 1]。0 なら送らない。
         bool bStreaming = false; ///< PCM チャンクを順に受け取るボイスか。
-        bool bStreamLoop = false; ///< ストリームがループするか。出力装置のないバックエンドが終端を判定するために使う。
     };
 
     class IAudioBackend
