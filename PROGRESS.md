@@ -13215,3 +13215,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が聴くときの見どころ: 呼び出し元(接地の印・地表の照会)と既定の足音の JSON がまだ無いので、今はゲームの音は変わらない。G16-GR75-REAL-INPUTS の後に、G16-GR75-AMBIENCE-CHECK で歩様をそろえて地表の異なる 3 か所を歩き、足音の違い・雨で足元が濡れるにつれて乾いた層から濡れた層へ移る変化・同じ足音が続かないことを聴く(`Docs/AudioValidation/GR75Acceptance.md` の末尾)。
 - Next: ランナーの評価者の反証(危険地帯: Public API の `IAudioModule`・`FootstepSystem.h`)。実の入力と既定のデータは G16-GR75-REAL-INPUTS。
 - Notes: 既知の限界(`GR75Acceptance.md` の「既知の限界」): 候補が 2 つで直前でない方が拒否され続ける層は、拒否が解けるまで鳴らない。範囲外のまま残したもの: 不正な JSON の診断に入るパーサーの英文(Core の `JsonDocument` の文言)と、有限でない接地を捨てた理由を数える値(判断役の指示でこの項目では直さない)。
+- U13 休眠で始まる足音の再生を断り、音声モジュールの終了で層の参照を手放す: 着地(直し 0 回)

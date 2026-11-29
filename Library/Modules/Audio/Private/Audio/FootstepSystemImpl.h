@@ -19,6 +19,11 @@ namespace NorvesLib::Modules::Audio::Private
         void SetSoundSystem(SoundSystem* soundSystem);
         /** 保留の足音定義を適用し、音の定義に変更があれば候補を作り直す。 */
         void Update(float deltaSeconds);
+        /**
+         * 音声モジュールの終了時に、借りている SoundSystem と地表の照会を外し、各層の候補と直前のクリップの参照を手放す。
+         * 足音の定義と診断は保持する。
+         */
+        void Shutdown();
 
         AudioResult Reload(Core::Container::Span<const uint8_t> jsonBytes, FootstepReloadReport& outReport) override;
         void SetSurfaceQuery(ISurfaceQuery* query) override;

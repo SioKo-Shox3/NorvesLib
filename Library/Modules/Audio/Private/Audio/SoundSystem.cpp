@@ -318,7 +318,7 @@ namespace NorvesLib::Modules::Audio::Private
             outHandle = {};
             return AudioResult::InvalidState;
         }
-        return Play(id, position, false, params, outHandle, clipIndex);
+        return Play(id, position, false, params, outHandle, clipIndex, true);
     }
 
     AudioResult SoundSystem::CheckPlayAdmission(const SoundDefinition& definition, Instance& candidate, uint32_t& outStealIndex)
@@ -490,7 +490,8 @@ namespace NorvesLib::Modules::Audio::Private
     }
 
     AudioResult SoundSystem::Play(SoundId id, const Math::Vector3& position, bool bGlobal,
-                                  const SoundPlayParams& params, SoundInstanceHandle& outHandle, uint32_t forcedClipIndex)
+                                  const SoundPlayParams& params, SoundInstanceHandle& outHandle, uint32_t forcedClipIndex,
+                                  bool bRequirePhysicalVoice)
     {
         outHandle = {};
         const auto found = m_Definitions.find(id);
@@ -528,6 +529,11 @@ namespace NorvesLib::Modules::Audio::Private
             }
             instance.ComputeSpatial(m_Listener);
             instance.bVirtual = instance.bVirtualByDistance;
+            // 物理ボイスでの開始を求める要求は、休眠で始まるなら受付前に断る。
+            if (bRequirePhysicalVoice && instance.bVirtual)
+            {
+                return AudioResult::Rejected;
+            }
         }
         uint32_t stealIndex;
         const AudioResult admission = CheckPlayAdmission(definition, instance, stealIndex);

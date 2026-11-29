@@ -91,6 +91,19 @@ namespace NorvesLib::Modules::Audio::Private
         m_SurfaceQuery = query;
     }
 
+    void FootstepSystemImpl::Shutdown()
+    {
+        m_SoundSystem = nullptr;
+        m_SurfaceQuery = nullptr;
+        for (auto& layers : m_EntryLayers)
+        {
+            layers.Dry = Layer{};
+            layers.Wet = Layer{};
+        }
+        m_Splash = Layer{};
+        m_bCandidatesDirty = true;
+    }
+
     FootstepSoundInfo FootstepSystemImpl::FindSound(SoundId id) const
     {
         const auto* definition = m_SoundSystem->FindDefinition(id);

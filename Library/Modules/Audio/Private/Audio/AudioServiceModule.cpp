@@ -207,8 +207,7 @@ namespace NorvesLib::Modules::Audio::Private
                 m_Listeners.clear();
                 m_SpatialEmitters.clear();
                 m_ListenerResolver.Reset();
-                m_FootstepSystem->SetSurfaceQuery(nullptr);
-                m_FootstepSystem->SetSoundSystem(nullptr);
+                m_FootstepSystem->Shutdown();
                 if (m_Service)
                 {
                     m_SoundSystem->Shutdown();
