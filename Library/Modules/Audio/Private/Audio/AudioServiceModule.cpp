@@ -88,6 +88,7 @@ namespace NorvesLib::Modules::Audio::Private
                 if (m_Service)
                 {
                     m_SoundSystem = Core::Container::MakeUnique<SoundSystem>(*m_Service, Random::Generator{});
+                    SetAudioServiceSpatialVoiceSource(*m_Service, m_SoundSystem.get());
                     m_SoundSystem->BindMixer(m_Mixer.get());
                     m_FootstepSystem->SetSoundSystem(m_SoundSystem.get());
                     m_SoundSystem->SetAudioOcclusion(GetAudioServiceOcclusion(*m_Service));
@@ -137,6 +138,7 @@ namespace NorvesLib::Modules::Audio::Private
                     // SoundSystem の参照先を破棄する前に、参照する側を終了して外す。
                     m_FootstepSystem->SetSoundSystem(nullptr);
                     m_SoundSystem->Shutdown();
+                    SetAudioServiceSpatialVoiceSource(*m_Service, nullptr);
                     m_SoundSystem.reset();
                     m_Mixer->BindService(nullptr);
                     m_Service->Shutdown();
@@ -146,6 +148,7 @@ namespace NorvesLib::Modules::Audio::Private
                         SetAudioServiceAcousticsEvaluator(*m_Service, &m_Engine->GetAcoustics());
                     }
                     m_SoundSystem = Core::Container::MakeUnique<SoundSystem>(*m_Service, Random::Generator{});
+                    SetAudioServiceSpatialVoiceSource(*m_Service, m_SoundSystem.get());
                     m_SoundSystem->BindMixer(m_Mixer.get());
                     m_FootstepSystem->SetSoundSystem(m_SoundSystem.get());
                     m_SoundSystem->SetAudioOcclusion(GetAudioServiceOcclusion(*m_Service));
@@ -211,6 +214,7 @@ namespace NorvesLib::Modules::Audio::Private
                 if (m_Service)
                 {
                     m_SoundSystem->Shutdown();
+                    SetAudioServiceSpatialVoiceSource(*m_Service, nullptr);
                     m_SoundSystem->SetAudioOcclusion(nullptr);
                     m_Mixer->Shutdown();
                     m_Service->Shutdown();
