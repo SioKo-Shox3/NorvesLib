@@ -26,6 +26,7 @@
 #include "Core/Public/Rendering/ToneMappingPass.h"
 #include "Core/Public/Resource/SkinnedMeshResource.h"
 #include "GameModes/AISmoke/AINavSmokeMode.h"
+#include "GameModes/AISmoke/AIPerceptionSmokeMode.h"
 #if NORVES_BUILD_DEVELOPMENT
 #include "Core/Public/Rendering/GpuParticle/GpuParticleFrame.h"
 #include "GameModes/AssetPreview/AssetPreviewMode.h"
@@ -1157,6 +1158,7 @@ namespace Game
         m_bAnimationDebugRequested = false;
         m_bPoseModifiersOffRequested = false;
         m_bAINavSmoke = false;
+        m_bAIPerceptionSmoke = false;
         m_SaveDirectoryOverride = {};
         m_StartupSceneId = {};
         s_LoadScenePaths.clear();
@@ -1820,6 +1822,16 @@ namespace Game
                     return false;
                 }
                 m_bAINavSmoke = true;
+                continue;
+            }
+            if (args[i] == TEXT("--ai-perception-smoke"))
+            {
+                if (m_bAIPerceptionSmoke)
+                {
+                    LOG_ERROR("--ai-perception-smoke が重複しています");
+                    return false;
+                }
+                m_bAIPerceptionSmoke = true;
                 continue;
             }
             String saveDirectoryOverride;
@@ -3906,6 +3918,11 @@ namespace Game
             LOG_WARNING("--geom-settle-trace は開発ビルドだけで使えます。無視します");
         }
 #endif
+        if (m_bAINavSmoke && m_bAIPerceptionSmoke)
+        {
+            LOG_ERROR("--ai-nav-smoke は --ai-perception-smoke と併用できません");
+            return false;
+        }
         if (m_bPoseModifiersOffRequested && !m_bAnimationDebugRequested)
         {
             LOG_ERROR("--pose-modifiers-off には --animation-debug が必要です");
@@ -5332,16 +5349,25 @@ namespace Game
 
     bool GameApplicationHandler::ResolveStartupScene()
     {
+        const char* smokeOption = nullptr;
         if (m_bAINavSmoke)
+        {
+            smokeOption = "--ai-nav-smoke";
+        }
+        else if (m_bAIPerceptionSmoke)
+        {
+            smokeOption = "--ai-perception-smoke";
+        }
+        if (smokeOption)
         {
             if (!m_StartupSceneId.empty() || !m_StartupSceneView.empty())
             {
-                LOG_ERROR("--scene・--scene-view は %s と併用できません", option);
+                LOG_ERROR("--scene・--scene-view は %s と併用できません", smokeOption);
                 return false;
             }
             if (m_SceneCycle.IsEnabled())
             {
-                LOG_ERROR("--scene-cycle-smoke は %s と併用できません", option);
+                LOG_ERROR("--scene-cycle-smoke は %s と併用できません", smokeOption);
                 return false;
             }
             return true;
@@ -5618,6 +5644,10 @@ namespace Game
         const Container::TWeakPtr<CameraLateUpdateSlot> lateCameraSlot = m_CameraLateUpdateSlot;
         registerMode(AINavSmoke, [](const GameModeParams&) -> Container::TUniquePtr<IGameMode> {
             return MakeUnique<AINavSmokeMode>();
+        });
+        registerMode(AIPerceptionSmoke, [](const GameModeParams&) -> Container::TUniquePtr<IGameMode>
+        {
+            return MakeUnique<AIPerceptionSmokeMode>();
         });
         registerMode(
             Rendering3DTest,
@@ -5984,6 +6014,10 @@ namespace Game
         {
             startMode = AINavSmoke;
         }
+        else if (m_bAIPerceptionSmoke)
+        {
+            startMode = AIPerceptionSmoke;
+        }
         else if (m_SceneCycle.IsEnabled())
         {
             // 周回の検査は、ランチャーから始める（シーンへは検査が RequestChange で入る）
@@ -6004,6 +6038,10 @@ namespace Game
         if (m_bAINavSmoke)
         {
             LOG_INFO("AI のナビゲーション場面を開始します");
+        }
+        else if (m_bAIPerceptionSmoke)
+        {
+            LOG_INFO("AI の知覚の場面を開始します");
         }
         else if (m_SceneCycle.IsEnabled())
         {

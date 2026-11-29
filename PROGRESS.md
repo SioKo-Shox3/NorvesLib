@@ -13189,3 +13189,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U12 「見えるのに隠れられない」の一覧（開発ビルドの関数）: 着地(直し 0 回)
 - U6 固定ステップの知覚の処理（聴覚・嗅覚・記憶・気づき）: 着地(直し 0 回)
 - U7 視覚の組（草・地形・固体の遮蔽）とデバッグ用の読み出し: 着地(直し 0 回)
+- U10 知覚のスモークの場面 `--ai-perception-smoke`: 着地(直し 0 回)
