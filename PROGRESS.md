@@ -13599,3 +13599,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 フォーカスの移動(方向のコーン・明示のリンク・並びの順・当たり判定): 着地(直し 0 回)
 - U3 画面と画面の積み・ポーズの集約・ホストへの通知: 着地(直し 0 回)
 - U4 部品の操作の状態と Button・Slider・Toggle・ScrollList: 着地(直し 0 回)
+- U5 UI の入力の取り込み(consume・押しっぱなし・束縛の表・パッドのリピート): 着地(直し 1 回)

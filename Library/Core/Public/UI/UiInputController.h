@@ -34,6 +34,11 @@ namespace NorvesLib::Core::UI
         UiNavDirection GetDirection() const;
         /// 経過を進め、このフレームで出すリピートの回数（0 か 1）を返す。
         uint32_t Advance(float realDeltaSeconds, const UiNavRepeatSettings& settings);
+    private:
+        UiNavDirection m_Direction = UiNavDirection::Up;
+        double m_ElapsedSeconds = 0.0;
+        bool m_bHeld = false;
+        bool m_bRepeating = false;
     };
 
     struct UiActionBindingSource
@@ -63,7 +68,7 @@ namespace NorvesLib::Core::UI
     class UiInputController final : public Input::IInputController
     {
     public:
-        UiInputController() = default;
+        UiInputController();
         ~UiInputController() override;
         UiInputController(const UiInputController&) = delete;
         UiInputController& operator=(const UiInputController&) = delete;
@@ -97,5 +102,30 @@ namespace NorvesLib::Core::UI
         void OnInputReset() override;
         void OnInputFocusChanged(bool bFocused) override;
         const char* DebugName() const override { return "UiInputController"; }
+
+    private:
+        bool IsOverInteractiveRect(float x, float y) const;
+        Input::InputModifierMask UpdateModifiers(const Input::KeyEvent& event);
+        void QueueEvent(const UiInputEvent& event) noexcept;
+
+        Input::InputRouter* m_Router = nullptr;
+        int32_t m_Priority = Input::InputRouter::PriorityUI;
+        bool m_bModalOpen = false;
+        Container::VariableArray<UiRect> m_InteractiveRects;
+        UiInputBindings m_Bindings;
+        UiNavRepeatSettings m_RepeatSettings;
+        UiInputDevice m_LastDevice = UiInputDevice::KeyboardMouse;
+        static constexpr size_t kMaxQueuedEvents = 256;
+        Container::VariableArray<UiInputEvent> m_Queue;
+        uint32_t m_DroppedEvents = 0;
+        bool m_ConsumedKeys[static_cast<size_t>(Input::KeyCode::Count)]{};
+        bool m_ConsumedMouseButtons[static_cast<size_t>(Input::MouseButton::Count)]{};
+        uint16_t m_ConsumedPadButtons[Input::GamepadSlotCount]{};
+        Input::InputModifierMask m_LeftModifiers = 0;
+        Input::InputModifierMask m_RightModifiers = 0;
+        float m_PointerX = 0.0f;
+        float m_PointerY = 0.0f;
+        UiNavRepeatTimer m_DpadRepeat;
+        UiNavRepeatTimer m_StickRepeat; ///< 保持中の方向が現在のスティックの方向を兼ねる。
     };
 } // namespace NorvesLib::Core::UI
