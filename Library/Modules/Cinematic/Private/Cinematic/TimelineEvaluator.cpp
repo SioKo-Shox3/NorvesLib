@@ -18,13 +18,15 @@ namespace NorvesLib::Modules::Cinematic
         }
 
         template <typename T>
-        void SampleIfKeyed(const TimelineChannel<T>& channel, TimelineTick tick, T& value, bool& hasValue)
+        bool SampleIfKeyed(const TimelineChannel<T>& channel, TimelineTick tick, T& value, bool& hasValue)
         {
             if (!channel.IsEmpty())
             {
                 value = SampleTimelineChannel(channel, tick, value);
                 hasValue = true;
+                return true;
             }
+            return false;
         }
 
         float RampWeight(uint64_t elapsed, TimelineTick duration)
@@ -119,11 +121,12 @@ namespace NorvesLib::Modules::Cinematic
             {
                 const int32_t index = timeline.FindActorIndex(shot.LookAt.Actor);
                 result.LookAtActorIndex = index;
-                if (index >= 0 && frame.Actors[index].Space == TimelineSpace::World && frame.Actors[index].bHasPosition)
+                const auto* actor = index >= 0 ? &frame.Actors[index] : nullptr;
+                if (actor && actor->bHasPosition && actor->PositionSpace == TimelineSpace::World &&
+                    (!actor->bHasRotation || actor->RotationSpace == TimelineSpace::World))
                 {
-                    const auto& actor = frame.Actors[index];
-                    const auto& actorRotation = actor.bHasRotation ? actor.Rotation : Math::Quaternion::Identity;
-                    const auto target = actor.Position + actorRotation * shot.LookAt.Offset;
+                    const auto& actorRotation = actor->bHasRotation ? actor->Rotation : Math::Quaternion::Identity;
+                    const auto target = actor->Position + actorRotation * shot.LookAt.Offset;
                     AimAt(target - position, forward, right, up);
                 }
                 else
@@ -181,17 +184,22 @@ namespace NorvesLib::Modules::Cinematic
             auto& camera = result.Shot.Camera;
             auto& lens = camera.Cinematic.Lens;
             lens.FocalLengthMm = SampleTimelineChannel(shot.FocalLengthMm, frame.Tick, lens.FocalLengthMm);
-            camera.Aperture = SampleTimelineChannel(shot.Aperture, frame.Tick, camera.Aperture);
+            const float aperture = SampleTimelineChannel(shot.Aperture, frame.Tick, camera.Aperture);
             if (!shot.ExposureEV100.IsEmpty())
             {
                 const float ev = SampleTimelineChannel(shot.ExposureEV100, frame.Tick, camera.EV100);
-                const double aperture = camera.Aperture;
-                const float shutter = static_cast<float>(aperture * aperture * 100.0 / (camera.ISO * std::exp2(double(ev))));
+                camera.Aperture = aperture;
+                const float shutter = static_cast<float>(double(aperture) * aperture * 100.0 / (camera.ISO * std::exp2(double(ev))));
                 if (!Core::Component::CameraComponent::TryBuildExposureSnapshot(camera.Aperture, shutter, camera.ISO,
                                                                                camera.ExposureCompensation, camera))
                 {
                     camera.EV100 = ev;
                 }
+            }
+            else if (!shot.Aperture.IsEmpty())
+            {
+                Core::Component::CameraComponent::TryBuildExposureSnapshot(aperture, camera.ShutterSpeed, camera.ISO,
+                                                                           camera.ExposureCompensation, camera);
             }
 
             // 揺れは CameraDirector が自身の時刻で評価する。ここで渡すのは設定と決定済みの種だけ。
@@ -276,6 +284,7 @@ namespace NorvesLib::Modules::Cinematic
                     {
                         result.Shot.Focus = from.Shot.Focus;
                         result.Shot.bDriveFocus = from.Shot.bDriveFocus;
+                        result.FocusActorIndex = from.FocusActorIndex;
                         result.Shot.Handheld = from.Shot.Handheld;
                     }
                 }
@@ -304,12 +313,17 @@ namespace NorvesLib::Modules::Cinematic
             {
                 const auto& transform = track.Transform;
                 const auto actorIndex = timeline.FindActorIndex(transform.Actor);
-                if (actorIndex >= 0 && (!transform.Position.IsEmpty() || !transform.Rotation.IsEmpty()))
+                if (actorIndex >= 0)
                 {
                     auto& actor = outFrame.Actors[actorIndex];
-                    SampleIfKeyed(transform.Position, tick, actor.Position, actor.bHasPosition);
-                    SampleIfKeyed(transform.Rotation, tick, actor.Rotation, actor.bHasRotation);
-                    actor.Space = transform.Space;
+                    if (SampleIfKeyed(transform.Position, tick, actor.Position, actor.bHasPosition))
+                    {
+                        actor.PositionSpace = transform.Space;
+                    }
+                    if (SampleIfKeyed(transform.Rotation, tick, actor.Rotation, actor.bHasRotation))
+                    {
+                        actor.RotationSpace = transform.Space;
+                    }
                 }
                 break;
             }
