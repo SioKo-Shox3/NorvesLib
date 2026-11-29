@@ -43,7 +43,7 @@ namespace NorvesLib::Modules::Audio::Private
         constexpr float kDefaultMaxFrequencyRatio = 2.0f;
         constexpr float kMinFrequencyRatio = kAudioMinVoiceFrequencyRatio;
 
-        [[nodiscard]] constexpr bool CanSetVoiceParameters(AudioVoiceState state) noexcept
+        [[nodiscard]] constexpr bool CanControlVoice(AudioVoiceState state) noexcept
         {
             return state == AudioVoiceState::Created || state == AudioVoiceState::Submitted ||
                    state == AudioVoiceState::Playing;
@@ -75,6 +75,7 @@ namespace NorvesLib::Modules::Audio::Private
             float AcousticGain = 1.0f; ///< 遮蔽による線形利得。
             bool bPaused = false;        ///< 呼び手が一時停止を要求している。
             bool bSuspendPaused = false; ///< 全体停止の解除時にこのボイスを再開する。
+            bool bBackendStarted = false; ///< バックエンドで一度でも開始に成功した。
             bool bBackendVoiceCreated = false;
             bool bCountedActive = false;
             bool bRetired = false;
@@ -214,7 +215,7 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return AudioResult::StaleHandle;
                 }
-                if (!std::isfinite(volume) || volume < 0.0f || !CanSetVoiceParameters(record->State))
+                if (!std::isfinite(volume) || volume < 0.0f || !CanControlVoice(record->State))
                 {
                     return AudioResult::InvalidState;
                 }
@@ -234,7 +235,7 @@ namespace NorvesLib::Modules::Audio::Private
                     return AudioResult::StaleHandle;
                 }
                 if (!std::isfinite(params.TargetGainDb) || !std::isfinite(params.LowpassCutoffHz) ||
-                    !CanSetVoiceParameters(record->State))
+                    !CanControlVoice(record->State))
                 {
                     return AudioResult::InvalidState;
                 }
@@ -259,7 +260,7 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return AudioResult::StaleHandle;
                 }
-                if (!std::isfinite(semitones) || !CanSetVoiceParameters(record->State))
+                if (!std::isfinite(semitones) || !CanControlVoice(record->State))
                 {
                     return AudioResult::InvalidState;
                 }
@@ -279,7 +280,7 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return AudioResult::StaleHandle;
                 }
-                if (!std::isfinite(pan) || !CanSetVoiceParameters(record->State))
+                if (!std::isfinite(pan) || !CanControlVoice(record->State))
                 {
                     return AudioResult::InvalidState;
                 }
@@ -298,7 +299,7 @@ namespace NorvesLib::Modules::Audio::Private
                     return AudioResult::StaleHandle;
                 }
                 if (!std::isfinite(leftGain) || leftGain < 0.0f || !std::isfinite(rightGain) || rightGain < 0.0f ||
-                    !CanSetVoiceParameters(record->State))
+                    !CanControlVoice(record->State))
                 {
                     return AudioResult::InvalidState;
                 }
@@ -314,7 +315,7 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return AudioResult::StaleHandle;
                 }
-                if (!std::isfinite(ratio) || ratio <= 0.0f || !CanSetVoiceParameters(record->State))
+                if (!std::isfinite(ratio) || ratio <= 0.0f || !CanControlVoice(record->State))
                 {
                     return AudioResult::InvalidState;
                 }
@@ -359,7 +360,7 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return AudioResult::StaleHandle;
                 }
-                if (record->State != AudioVoiceState::Playing)
+                if (!CanControlVoice(record->State))
                 {
                     return AudioResult::InvalidState;
                 }
@@ -367,7 +368,8 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return AudioResult::AlreadyInState;
                 }
-                if (!record->bSuspendPaused && m_Backend->PauseVoice(handle) != AudioResult::Success)
+                if (record->State == AudioVoiceState::Playing && !record->bSuspendPaused &&
+                    PauseBackendVoice(handle, *record) != AudioResult::Success)
                 {
                     return AudioResult::BackendFailure;
                 }
@@ -383,7 +385,7 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return AudioResult::StaleHandle;
                 }
-                if (record->State != AudioVoiceState::Playing)
+                if (!CanControlVoice(record->State))
                 {
                     return AudioResult::InvalidState;
                 }
@@ -396,12 +398,13 @@ namespace NorvesLib::Modules::Audio::Private
                     }
                     return AudioResult::AlreadyInState;
                 }
-                if (!m_bSuspended && m_Backend->ResumeVoice(handle) != AudioResult::Success)
+                if (record->State == AudioVoiceState::Playing && !m_bSuspended &&
+                    ResumeOrStartBackendVoice(handle, *record) != AudioResult::Success)
                 {
                     return AudioResult::BackendFailure;
                 }
                 record->bPaused = false;
-                record->bSuspendPaused = m_bSuspended;
+                record->bSuspendPaused = record->State == AudioVoiceState::Playing && m_bSuspended;
                 return AudioResult::Success;
             }
 
@@ -420,7 +423,13 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return AudioResult::InvalidState;
                 }
-                if (m_Backend->StartVoice(handle) != AudioResult::Success)
+                if (m_bSuspended || record->bPaused)
+                {
+                    record->State = AudioVoiceState::Playing;
+                    record->bSuspendPaused = m_bSuspended && !record->bPaused;
+                    return AudioResult::Success;
+                }
+                if (ResumeOrStartBackendVoice(handle, *record) != AudioResult::Success)
                 {
                     if (m_Backend->DestroyVoice(handle) == AudioResult::Success)
                     {
@@ -433,11 +442,6 @@ namespace NorvesLib::Modules::Audio::Private
                     return AudioResult::BackendFailure;
                 }
                 record->State = AudioVoiceState::Playing;
-                if (m_bSuspended && ApplySuspendPause(handle, *record) != AudioResult::Success)
-                {
-                    AbortVoice(handle);
-                    return AudioResult::BackendFailure;
-                }
                 return AudioResult::Success;
             }
 
@@ -710,9 +714,28 @@ namespace NorvesLib::Modules::Audio::Private
             }
 
         private:
+            AudioResult PauseBackendVoice(VoiceHandle handle, const ActiveVoiceRecord& record)
+            {
+                return record.bBackendStarted ? m_Backend->PauseVoice(handle) : AudioResult::Success;
+            }
+
+            AudioResult ResumeOrStartBackendVoice(VoiceHandle handle, ActiveVoiceRecord& record)
+            {
+                if (record.bBackendStarted)
+                {
+                    return m_Backend->ResumeVoice(handle);
+                }
+                const AudioResult result = m_Backend->StartVoice(handle);
+                if (result == AudioResult::Success)
+                {
+                    record.bBackendStarted = true;
+                }
+                return result;
+            }
+
             AudioResult ApplySuspendPause(VoiceHandle handle, ActiveVoiceRecord& record)
             {
-                const AudioResult result = m_bSuspended ? m_Backend->PauseVoice(handle) : m_Backend->ResumeVoice(handle);
+                const AudioResult result = m_bSuspended ? PauseBackendVoice(handle, record) : ResumeOrStartBackendVoice(handle, record);
                 if (result != AudioResult::Success)
                 {
                     LOG_WARNING("AUDIO_PAUSE suspended=%d voice=%u result=%d ボイスの一時停止状態を変更できませんでした。",
@@ -791,6 +814,7 @@ namespace NorvesLib::Modules::Audio::Private
                 record.MaxFrequencyRatio = kDefaultMaxFrequencyRatio;
                 record.bPaused = false;
                 record.bSuspendPaused = false;
+                record.bBackendStarted = false;
                 record.bBackendVoiceCreated = false;
                 if (record.bCountedActive && m_ActiveVoiceCount > 0)
                 {
@@ -818,6 +842,7 @@ namespace NorvesLib::Modules::Audio::Private
                     record.State = AudioVoiceState::Quarantined;
                     record.bPaused = false;
                     record.bSuspendPaused = false;
+                    record.bBackendStarted = false;
                     ++m_QuarantinedVoiceCount;
                 }
                 if (record.bCountedActive && m_ActiveVoiceCount > 0)

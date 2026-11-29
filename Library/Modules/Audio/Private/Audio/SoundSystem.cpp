@@ -660,11 +660,11 @@ namespace NorvesLib::Modules::Audio::Private
         }
         if (result == AudioResult::Success)
         {
-            result = m_Service.StartVoice(instance.Voice);
+            result = ApplyWorldVoicePause(instance);
         }
         if (result == AudioResult::Success)
         {
-            result = ApplyWorldVoicePause(instance);
+            result = m_Service.StartVoice(instance.Voice);
         }
         if (result != AudioResult::Success)
         {
@@ -673,6 +673,7 @@ namespace NorvesLib::Modules::Audio::Private
                 UntrackVoice(instance);
                 m_Service.AbortVoice(instance.Voice);
                 instance.Voice = {};
+                instance.bPausedByScope = false;
             }
             return result;
         }

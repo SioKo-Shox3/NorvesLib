@@ -13192,3 +13192,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、Alt+Tab で別の窓へ移るとゲームの時間が止まって音が消え、戻ると動き出す。最小化と復元でも同じ。× ボタン・Alt+F4 では今までどおりすぐ終わる（Game の handler は既定の AllowExit）。ログに `WINDOW_PAUSE reason=FocusLost op=push` などが出る。
 - Next: ランナーの評価者の反証（IWindow・IApplicationHandler は Public API）。Defer を返す終了の確認の画面と、偽の出来事を使う確かめは G15-GR119-FLOW-CHECK など後続の項目。
 - Notes: 採った判断: 接続の後に一度もフォーカスを得ていない窓の喪失（`--window-background` での起動）ではポーズしない。閉じる要求の上限が 0 のときは時間に関係なく 2 回目で終え、上限を過ぎた後の要求は新しい最初の要求として handler に聞き直す。偽のフォーカスの喪失は、今フォーカスが無ければ先に獲得を入れてから喪失を入れる。窓の接続の切り替え・終了では、その接続が積んだ FocusLost・Minimized だけを外す。既知の限界: 偽の出来事の復帰までの 60 フレームは仮の値。偽のフォーカスの獲得は本物の窓の状態と食い違ってよい（開発用）。
+- U7 停止中に要求された音を、停止の理由が外れるまでバックエンドで開始しない（保存した差分を当てる）: 着地(直し 0 回)
