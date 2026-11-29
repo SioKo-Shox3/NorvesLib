@@ -1,6 +1,8 @@
 ﻿// メモリ上のタイムラインの値、時刻、参照を検査し、JSON パス付きの診断を追記する。
 #include "Cinematic/TimelineJson.h"
+#include "Math/QuaternionUtils.h"
 #include "Text/Utf8.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <type_traits>
@@ -79,10 +81,22 @@ namespace NorvesLib::Modules::Cinematic
         {
             const Timeline& Data;
             TimelineDiagnostics& Diagnostics;
-            Set<String> ReferencedLabels;
+            struct LabelReference
+            {
+                TimelineTick Tick = 0;
+                bool Resolved = false;
+                bool Reachable = false;
+            };
+            Container::Map<String, LabelReference> ReferencedLabels;
             Set<String> TransformActors;
             Set<String> VisibilityActors;
             bool HasCamera = false;
+
+            void CheckTickRange(TimelineTick tick, const String& path) const
+            {
+                if (!IsTimelineTickInRange(tick))
+                    Diagnostics.AddError(path, TEXT("時刻と長さは絶対値 2^53 以下の整数で指定してください"));
+            }
 
             void CheckDuration(bool exceedsDuration, const String& path, bool& alreadyWarned) const
             {
@@ -101,10 +115,12 @@ namespace NorvesLib::Modules::Cinematic
 
             void CheckLabelReference(const String& name, const String& path)
             {
-                if (name.empty() || Data.FindLabelIndex(name) < 0)
+                auto [entry, inserted] = ReferencedLabels.try_emplace(name);
+                auto& reference = entry->second;
+                if (inserted && !name.empty())
+                    reference.Resolved = Data.TryFindLabelTick(name, reference.Tick);
+                if (!reference.Resolved)
                     Diagnostics.AddError(path, TEXT("定義済みのラベル名を指定してください"));
-                else
-                    ReferencedLabels.insert(name);
             }
 
             void CheckAsset(const String& id, const String& path) const
@@ -135,22 +151,89 @@ namespace NorvesLib::Modules::Cinematic
                 }
             }
 
-            void CheckLabels() const
+            void MarkReachableLabels()
             {
-                Set<String> names;
-                bool warned = false;
-                for (const auto& label : Data.Labels)
+                VariableArray<const TimelineControlOp*> ops;
+                for (const auto& track : Data.Tracks)
                 {
-                    const String path = "labels." + label.Name;
+                    if (track.Kind == TimelineTrackKind::Control)
+                    {
+                        for (const auto& op : track.Control.Ops)
+                            ops.push_back(&op);
+                    }
+                }
+                // 同じ tick では、収集時のトラック順とトラック内の op 順を保つ。
+                std::stable_sort(ops.begin(), ops.end(), [](const auto* lhs, const auto* rhs)
+                {
+                    return lhs->Tick < rhs->Tick;
+                });
+                const auto firstOpAtOrAfter = [&](TimelineTick tick) -> size_t
+                {
+                    const auto first = std::lower_bound(ops.begin(), ops.end(), tick,
+                        [](const auto* op, TimelineTick start) { return op->Tick < start; });
+                    return static_cast<size_t>(first - ops.begin());
+                };
+
+                VariableArray<uint8_t> visited(ops.size(), 0);
+                VariableArray<size_t> pending;
+                const auto enqueue = [&](size_t index)
+                {
+                    if (index < ops.size() && ops[index]->Tick <= Data.Duration && !visited[index])
+                    {
+                        visited[index] = 1;
+                        pending.push_back(index);
+                    }
+                };
+                const auto followLabel = [&](const String& name)
+                {
+                    const auto it = ReferencedLabels.find(name);
+                    if (it != ReferencedLabels.end() && it->second.Resolved && !it->second.Reachable)
+                    {
+                        // 最後の op より後のラベルにも飛べる。その場合は再開する op がない。
+                        it->second.Reachable = true;
+                        enqueue(firstOpAtOrAfter(it->second.Tick));
+                    }
+                };
+
+                enqueue(firstOpAtOrAfter(0));
+                while (!pending.empty())
+                {
+                    const size_t index = pending.back();
+                    pending.pop_back();
+                    const auto& op = *ops[index];
+                    if (op.Op == TimelineControlOpKind::Jump)
+                    {
+                        followLabel(op.Label);
+                        continue;
+                    }
+                    for (const auto& target : op.Targets)
+                        followLabel(target.Label);
+                    if (op.DefaultLabel.empty())
+                        enqueue(index + 1);
+                    else
+                        followLabel(op.DefaultLabel);
+                }
+            }
+
+            void CheckLabels(const VariableArray<TimelineLabel>& labels, const String& labelsPath, Set<String>& names) const
+            {
+                bool warned = false;
+                for (const auto& label : labels)
+                {
+                    const String path = labelsPath + "." + label.Name;
                     if (label.Name.empty())
                         Diagnostics.AddError(path, TEXT("ラベル名が空です"));
                     if (!names.insert(label.Name).second)
                         Diagnostics.AddError(path, TEXT("ラベル名が重複しています"));
+                    CheckTickRange(label.Tick, path);
                     if (label.Tick < 0)
                         Diagnostics.AddError(path, TEXT("ラベルの時刻が負です"));
                     CheckDuration(label.Tick > Data.Duration, path, warned);
-                    if (!ReferencedLabels.contains(label.Name))
+                    const auto it = ReferencedLabels.find(label.Name);
+                    if (it == ReferencedLabels.end() || !it->second.Resolved)
                         Diagnostics.AddWarning(path, TEXT("このラベルを参照する分岐やジャンプがありません"));
+                    else if (!it->second.Reachable)
+                        Diagnostics.AddWarning(path, TEXT("到達できる分岐やジャンプから飛ばれません"));
                 }
             }
 
@@ -165,6 +248,7 @@ namespace NorvesLib::Modules::Cinematic
                     const auto& item = items[i];
                     const String itemPath = IndexedPath(path, i);
                     const String tickPath = itemPath + ".t";
+                    CheckTickRange(item.Tick, tickPath);
                     if (item.Tick < 0)
                         Diagnostics.AddError(tickPath, TEXT("時刻が負です"));
                     if (i > 0 && item.Tick < items[i - 1].Tick)
@@ -187,6 +271,8 @@ namespace NorvesLib::Modules::Cinematic
                 {
                     const auto& range = ranges[i];
                     const String itemPath = IndexedPath(path, i);
+                    CheckTickRange(range.Start, itemPath + ".start");
+                    CheckTickRange(range.End, itemPath + ".end");
                     if (range.Start < 0)
                         Diagnostics.AddError(itemPath + ".start", TEXT("開始時刻が負です"));
                     if (i > 0 && range.Start < ranges[i - 1].Start)
@@ -229,6 +315,8 @@ namespace NorvesLib::Modules::Cinematic
                         CheckFinite(key.Value.w, keyPath + ".v[3]");
                         if (key.Value.x == 0 && key.Value.y == 0 && key.Value.z == 0 && key.Value.w == 0)
                             Diagnostics.AddError(keyPath + ".v", TEXT("四元数の長さが 0 です"));
+                        else if (std::abs(Math::QuaternionUtils::Length(key.Value) - 1.0f) > 1e-3f)
+                            Diagnostics.AddWarning(keyPath + ".v", TEXT("四元数の長さが 1 ではありません。正規化して使います"));
                         if (key.Interp == TimelineInterp::CatmullRom)
                             Diagnostics.AddWarning(keyPath + ".interp", TEXT("四元数の CatmullRom は線形の Slerp として扱います"));
                     }
@@ -266,6 +354,7 @@ namespace NorvesLib::Modules::Cinematic
                     CheckActor(shot.Focus.Actor, path + ".focus.actor");
                 if (shot.Focus.Mode == TimelineFocusMode::Keys && shot.Focus.Distance.IsEmpty())
                     Diagnostics.AddError(path + ".focus.distance", TEXT("ピントを合わせる距離のキーが必要です"));
+                CheckTickRange(shot.BlendIn.Duration, path + ".blendIn.duration");
                 if (shot.BlendIn.Duration < 0)
                     Diagnostics.AddError(path + ".blendIn.duration", TEXT("ブレンド時間が負です"));
                 CheckHandheld(shot.Handheld, path + ".handheld");
@@ -288,6 +377,8 @@ namespace NorvesLib::Modules::Cinematic
                 CheckAsset(clip.Clip, path + ".clip");
                 if (!std::isfinite(clip.Rate) || clip.Rate <= 0)
                     Diagnostics.AddError(path + ".rate", TEXT("再生速度は正の有限の数で指定してください"));
+                CheckTickRange(clip.BlendIn, path + ".blendIn");
+                CheckTickRange(clip.BlendOut, path + ".blendOut");
                 if (clip.BlendIn < 0)
                     Diagnostics.AddError(path + ".blendIn", TEXT("ブレンドイン時間が負です"));
                 if (clip.BlendOut < 0)
@@ -377,6 +468,8 @@ namespace NorvesLib::Modules::Cinematic
                     CheckChannel(track.Env.Fog, path + ".fog");
                     break;
                 case TimelineTrackKind::Post:
+                    if (!track.Post.Profile.empty())
+                        CheckAsset(track.Post.Profile, path + ".profile");
                     CheckChannel(track.Post.ExposureCompensation, path + ".exposureCompensation");
                     break;
                 case TimelineTrackKind::Audio:
@@ -390,6 +483,7 @@ namespace NorvesLib::Modules::Cinematic
                 case TimelineTrackKind::Subtitle:
                     CheckTimedItems(track.Subtitle.Cues, path + ".cues", false, [&](const auto& cue, const String& cuePath)
                     {
+                        CheckTickRange(cue.Duration, cuePath + ".duration");
                         if (cue.Duration <= 0)
                             Diagnostics.AddError(cuePath + ".duration", TEXT("字幕の表示時間は正の値で指定してください"));
                         if (!IsTextId(cue.TextId))
@@ -424,6 +518,7 @@ namespace NorvesLib::Modules::Cinematic
             {
                 if (Data.Id.empty())
                     Diagnostics.AddError("id", TEXT("タイムラインの ID が空です"));
+                CheckTickRange(Data.Duration, "duration");
                 if (Data.Duration < 0)
                     Diagnostics.AddError("duration", TEXT("タイムラインの長さが負です"));
                 if (Data.FrameRate == 0 || TimelineTicksPerSecond % Data.FrameRate != 0)
@@ -435,7 +530,15 @@ namespace NorvesLib::Modules::Cinematic
                 CheckActors();
                 for (size_t i = 0; i < Data.Tracks.size(); ++i)
                     CheckTrack(Data.Tracks[i], IndexedPath("tracks", i));
-                CheckLabels();
+                MarkReachableLabels();
+                Set<String> labelNames;
+                CheckLabels(Data.Labels, "labels", labelNames);
+                for (size_t i = 0; i < Data.Tracks.size(); ++i)
+                {
+                    const auto& track = Data.Tracks[i];
+                    if (track.Kind == TimelineTrackKind::Control)
+                        CheckLabels(track.Control.Labels, IndexedPath("tracks", i) + ".labels", labelNames);
+                }
             }
         };
     }
