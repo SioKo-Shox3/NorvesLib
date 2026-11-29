@@ -6,11 +6,11 @@
 
 namespace NorvesLib::Modules::Audio::Private
 {
-    /// グループの層の平滑後の重みの最大がこの値以下なら、そのグループを無音とみなす。
+    /// グループの全層の重みが 0 のときだけ無音とみなす。
     /// 定義の検査と実行時の正規化で共有する。
-    inline constexpr double kAmbienceGroupSilenceWeight = 1e-6;
+    inline constexpr double kAmbienceGroupSilenceWeight = 0.0;
 
-    /// 層の重みがグループの無音の閾値を超えるか。定義の検査と実行時の無音判定で共有する。
+    /// 検査では層の最大の重み、実行時はグループ内の平滑後の重みの最大が 0 を超えるかを判定する。
     [[nodiscard]] inline bool ExceedsAmbienceGroupSilence(float weight)
     {
         return static_cast<double>(weight) > kAmbienceGroupSilenceWeight;

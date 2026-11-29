@@ -13727,3 +13727,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G16-GR75-AMBIENCE): 判定の量を検査の側（done-when が名指しする層ごとの最大の重み）に合わせ、実行時の側を変えた。最大の重みが閾値を超えれば二乗和の平方根も超えるので、正規化の割り算は今までどおり安全。閾値の値（1e-6）は変えていない。
 - 人が聴くときの見どころ: 前と同じ。既定の ambience.json と実の入力がまだ無いので、今はゲームの音は変わらない。G16-GR75-AMBIENCE-CHECK で聴く。
 - Next: なし（この項目は完了）。
+- U17 group の無音の閾値を厳密な 0 にし、検査・実行時・公開ヘッダ・文書の記述をそろえ、タスクの確かめを回す: 着地(直し 0 回)

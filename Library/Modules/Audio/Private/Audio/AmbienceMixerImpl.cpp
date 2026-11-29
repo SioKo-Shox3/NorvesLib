@@ -265,6 +265,8 @@ namespace NorvesLib::Modules::Audio::Private
             else
             {
                 const auto& group = m_Groups[definition.GroupIndex];
+                // 平滑後の重みの最大が 0 を超えれば、二乗和の平方根を double で使って正規化し、小さい重みどうしの比も保つ。
+                // 全層が 0 のときだけ直前のゲイン比を保ち、履歴がなければ等配分する。
                 if (ExceedsAmbienceGroupSilence(group.MaxWeight))
                 {
                     layer.NormalizedGain = static_cast<float>(layer.SmoothedWeight / group.Norm);

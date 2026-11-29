@@ -174,7 +174,7 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     if (!m_GroupCanPlay[i])
                     {
-                        Reject(Reason::GroupZeroWeight, MemberPath("groups", definition.Groups[i]), "全層の最大の重みが無音の閾値以下です");
+                        Reject(Reason::GroupZeroWeight, MemberPath("groups", definition.Groups[i]), "全層の最大の重みが 0 です");
                     }
                 }
             }
@@ -357,8 +357,8 @@ namespace NorvesLib::Modules::Audio::Private
                     layer.GroupIndex = static_cast<uint32_t>(found - groups.begin());
                 }
 
-                // 実行時と同じ float の積で求めた最大の重みが無音の閾値を超える層があれば、グループは鳴りうる。
-                // 実行時もグループの層の重みの最大で無音を判定する。
+                // 実行時と同じ float の積で求めた最大の重みが正の層が 1 つでもあれば、グループは鳴りうる。
+                // 積が 0 に丸まる層は鳴らない。
                 // 不正な曲線がある層は判定を保留し、二次的な診断を出さない。
                 if (!bValidGainCurves || ExceedsAmbienceGroupSilence(layer.EvaluateMaxWeight()))
                 {

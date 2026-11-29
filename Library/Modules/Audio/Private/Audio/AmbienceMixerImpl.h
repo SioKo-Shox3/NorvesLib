@@ -75,7 +75,7 @@ namespace NorvesLib::Modules::Audio::Private
             size_t MemberCount = 0;
             double Norm = 0.0;
             double FadeEnergy = 0.0;
-            float MaxWeight = 0.0f; ///< 平滑後の重みの最大。無音の判定に使う。
+            float MaxWeight = 0.0f; ///< 平滑後の重みの最大。0 のときだけグループを無音とみなす。
             bool bHasHistory = true; ///< 再読込時には構成員全員の履歴を引き継げるか調べる。
         };
 

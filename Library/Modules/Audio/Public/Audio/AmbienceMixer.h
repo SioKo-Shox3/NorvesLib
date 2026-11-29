@@ -66,8 +66,9 @@ namespace NorvesLib::Modules::Audio
         NonLoopingSound,    ///< 参照した音がループでない。
         SpatialStereoClip,  ///< 3D の音にステレオのクリップが含まれる。
         NonMonotonicCurve,  ///< 曲線の x が狭義単調増加でない。
-        GroupZeroWeight,    ///< グループのどの層でも、各入力の有効範囲内の最大の重みが無音の閾値以下になる。
-                            ///< 実行時も層の平滑後の重みの最大を同じ閾値と比べるため、常に無音と判定される。
+        GroupZeroWeight,    ///< 各入力の有効範囲内の最大値を実行時と同じ順序で float として掛け、[0, 1] に丸めた層の最大の重みが全層で 0 になる。
+                            ///< float の積が 0 に丸まる場合も含む。正の重みを持つ層が 1 つでもあればこの検査を通る。
+                            ///< 実行時はグループ内の平滑後の重みの最大が 0 のときだけ無音とみなす。
         NoSoundSystem,      ///< 音の参照を検査するサウンドシステムがない。
     };
 
@@ -95,7 +96,10 @@ namespace NorvesLib::Modules::Audio
         AudioBusId Bus = AudioBusId::Ambient;
         float TargetWeight = 0.0f;   ///< 平滑化する前の曲線の積。
         float SmoothedWeight = 0.0f; ///< 一次平滑化した重み。
-        float Gain = 0.0f;           ///< グループの正規化と SnapTo のフェードを反映した線形ゲイン。
+        /// グループの正規化と SnapTo のフェードを反映した線形ゲイン。
+        /// グループ内の平滑後の重みの最大が正なら、二乗和の平方根で割って正規化する。
+        /// 全層の重みが 0 のときだけ直前のゲイン比を保ち、履歴がなければ等配分する。
+        float Gain = 0.0f;
         float PitchSemitones = 0.0f;
         bool bDormant = true;        ///< 休眠中。
         bool bPlaying = false;       ///< 再生インスタンスを持つ。
