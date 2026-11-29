@@ -13173,3 +13173,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の判定(危険地帯: Public API の `IAudioService`・`ISoundSystem`・`IAudioMixer`、SPI の `IAudioBackend`)。3D の声の記録を G13 の遮蔽の適用口へ渡すのは G16-GR73-ACOUSTICS-AI-WIRE(`IAudioService::GetSpatialVoices` からも読める)。
 - Notes(反復 2): 反復 1 の Notes の既知の限界「ウェットは Master のバスにだけ従い、子のバスの音量・ダッキング・ポーズの倍率は掛からない」は解消した。残る既知の限界: 環境の入力が目標に達しても、バックエンドの値には閾値以下の差が残ることがある。リバーブの submix に入った後の残響の尾は、バスを下げた後も鳴り終わるまで残る。
 - U11 3D の声の列挙を、サービスがその世代を Playing で持つ声だけにする: 着地(直し 0 回)
+- Done(反復 1、run 20261129-105854): 評価の残り 1 件を直した。`SoundSystem::GetSpatialVoices` は旗の検査の後、配列に足す直前に `IAudioService::GetVoiceState` を照合し、`Success` かつ `Playing` の声だけを入れる。`AbortVoice` の直後とサービスの `Shutdown` の直後(記録は解放か隔離になる)の声は、次の `SoundSystem::Update` を待たずに列挙から外れる。一時停止中の声(状態は `Playing` のまま)と停止の発行前のフェードアウト中の声は残る。`AudioService::GetSpatialVoices` は終了したサービスでは空で返す。`Docs/Architecture/AudioFlow.md` の列挙の規則に同じ条件を足した。
+- 証拠(反復 1、run 20261129-105854): `cmake --build build --config Debug --target Game -- /m:1` が exit code 0・`error C`/`error LNK`/`error MSB` 0 件。`AudioDomain.cpp`・`SoundSystem.cpp` を再コンパイルし `Game.exe` を生成(警告は libwebsockets の前からある MSB8065 の 1 件)。試験は作らない・回さない決まり(絶対規則 11)で、done-when (3) の試験と verify の ctest の行は無いものとした。
+- Next: ランナーの評価者の判定(危険地帯: Public API の `IAudioService`・`ISoundSystem`・`IAudioMixer`、SPI の `IAudioBackend`)。3D の声の記録を G13 の遮蔽の適用口へ渡すのは G16-GR73-ACOUSTICS-AI-WIRE、実機で鳴らしての確かめは G16-GR73-SPATIAL-CHECK。
+- Notes: 要起票: XAudio2Backend::SetBusVolume がバスの音量の設定に成功してもウェットの張り直しの一部の失敗で BackendFailure を返し、ミキサーが毎フレーム送り直す
