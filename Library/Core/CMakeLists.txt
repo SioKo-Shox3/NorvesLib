@@ -601,6 +601,7 @@ set(PRIVATE_SOURCES
     Private/Input/WorkingDirectoryInputBindingStore.cpp
     Private/Input/SettingsInputBindingStore.cpp
     Private/Input/InputMapper.cpp
+    Private/Input/InputGlyphResolver.cpp
     Private/Input/InputRebindCaptureManager.cpp
     Private/Input/InputDebugOverlayController.cpp
     Private/Input/InputSystem.cpp
@@ -1137,6 +1138,7 @@ set(PUBLIC_HEADERS
     Public/Input/IInputBindingStore.h
     Public/Input/InputBindingPersistence.h
     Public/Input/InputMapper.h
+    Public/Input/InputGlyphResolver.h
     Public/Input/InputRebindCaptureManager.h
     Public/Input/InputDebugOverlayController.h
     Public/Input/InputDebugOverlayState.h
