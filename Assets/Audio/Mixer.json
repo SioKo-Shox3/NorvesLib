@@ -7,5 +7,52 @@
     "music":   { "volume_db": 0.0, "pause": true },
     "ui":      { "volume_db": 0.0, "pause": false }
   },
-  "ducking": []
+  "ducking": [],
+  "reverb_presets": {
+    "outdoor": {
+      "wet_dry_mix": 100.0,
+      "room": -1000.0,
+      "room_hf": -2000.0,
+      "room_rolloff_factor": 0.0,
+      "decay_time": 1.49,
+      "decay_hf_ratio": 0.50,
+      "reflections": -2466.0,
+      "reflections_delay": 0.179,
+      "reverb": -2514.0,
+      "reverb_delay": 0.100,
+      "diffusion": 21.0,
+      "density": 100.0,
+      "hf_reference": 5000.0
+    },
+    "forest": {
+      "wet_dry_mix": 100.0,
+      "room": -1000.0,
+      "room_hf": -3300.0,
+      "room_rolloff_factor": 0.0,
+      "decay_time": 1.49,
+      "decay_hf_ratio": 0.54,
+      "reflections": -2560.0,
+      "reflections_delay": 0.162,
+      "reverb": -613.0,
+      "reverb_delay": 0.088,
+      "diffusion": 79.0,
+      "density": 100.0,
+      "hf_reference": 5000.0
+    },
+    "indoor": {
+      "wet_dry_mix": 100.0,
+      "room": -1000.0,
+      "room_hf": -454.0,
+      "room_rolloff_factor": 0.0,
+      "decay_time": 0.40,
+      "decay_hf_ratio": 0.83,
+      "reflections": -1646.0,
+      "reflections_delay": 0.002,
+      "reverb": 53.0,
+      "reverb_delay": 0.003,
+      "diffusion": 100.0,
+      "density": 100.0,
+      "hf_reference": 5000.0
+    }
+  }
 }
