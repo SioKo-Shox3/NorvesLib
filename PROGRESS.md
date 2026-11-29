@@ -13239,3 +13239,51 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/runs/20261129-060441/verify-G15-GR68-UI-CORE-3.txt`（`cmake --build build --config Debug --target Game -- /m:1` で `AINavSmokeRoutine.cpp` をコンパイルし、`Game.vcxproj -> ...\build\Game\Debug\Game.exe`、`exit=0`）。落ちた版は `.harness/runs/20261129-060441/sync-G15-GR68-UI-CORE-1.txt`。
 - Next: ランナーの評価者の反証。
 - Notes: 撮影・計測の確かめは回さない決まり。人が見るときの見どころは前の対応と同じ。
+
+- U1 Cinematic モジュールの骨組み(CMake の 2 target・共通の型・モジュールの登録口・Game へのリンク): 着地(直し 0 回)
+- U5 LetterboxPass(PostProcessStack の最後に積むレターボックスとフェード): 着地(直し 0 回)
+- U3 HandheldNoise(シードと絶対時刻の純関数の手持ちの揺れ): 着地(直し 0 回)
+- U4 FocusController(Manual・TrackEntity・TrackPoint・TrackSocket・Raycast、臨界減衰とラック): 着地(直し 0 回)
+- U2 BlendCameraProxy(位置・姿勢・焦点距離・ピント・絞り・露出・フレーミングの補間): 着地(直し 1 回)
+- U6 CameraDirector とモジュールからの取得口: 着地(直し 0 回)
+- U7 Game の結線(登録・OnLateUpdate の Commit・2 モードの SubmitGameCamera): 着地(直し 0 回)
+## G14-GR62-DIRECTOR（2026-11-22）
+- 試験: done-when (8) の `CameraBlendTest`・`FocusControllerTest`・`HandheldNoiseTest`・`LetterboxPassVulkanTest` は試験を作らない決まりで作っていない。verify の ctest の行は回していない
+- 採った判断: 出力の `CutSerial` は「ゲームカメラの CutSerial ＋ Director のカットの数」にした（Director のカットが無いあいだは入力と一致してゲームカメラを bit そのまま通し、Cut・ショットの cut の出入り・入力の +1 でそれぞれ 1 増える）。PT の主ビュー（`SceneView::SetupPathTracingPipeline`）は自前の PostProcessStack（ToneMapping だけ）で共有しないので、レターボックスは掛けない。Cinematic の CMake はソースを `GLOB_RECURSE CONFIGURE_DEPENDS` で集める
+- Next: ランナーの評価者の反証（危険地帯: 新しい Public API の面・カメラの確定の順・モジュールの寿命）。ショットを出す側（カットシーンの GameMode）、G14-GR62-SCENES-CHECK、`CutSerial` を使う G14-GR62-DIRECTOR-P1
+- U8 FocusController の経過 0 のフレームのレンズの下限と、描画ログの日本語化(差し戻しの 5 と規約): 着地(直し 0 回)
+- U9 CameraDirector の CutSerial・外からの書き込みの検知・初回のブレンド・復帰の再開を直す(差し戻しの 1〜4): 着地(直し 1 回)
+- U10 Game の結線(フレーム頭の BeginFrame・2 モードの Enter の初期カメラを Director 経由に): 着地(直し 0 回)
+## G14-GR62-DIRECTOR の差し戻しの直し（2026-11-22）
+- Done: 評価の反例 5 点と規約の 1 点を直した。(1) 出力の `CutSerial` を Director が持つ通し番号にした（最初に出されたゲームカメラの番号で初期化し、以後は入力の番号が変わるたびに差に関係なく 1、`Cut()`・ショットの cut の出入りで 1 増やす）。(2) 開発ビルドで `CameraDirector::BeginFrame` を足し、Game の `OnUpdate` の頭で呼ぶ。主カメラのオブジェクト表現のバイト列をフレームの頭・Director の書き込みの前・書いた直後で比べ、同じフレームの外からの `SetMainCamera` を呼び出しの順に依らず（Commit の前でも後でも、`Aperture` だけの変化でも）1 回だけ警告する（`CINEMATIC_DIRECTOR external_set_main_camera=1 order=before_commit|after_commit|before_immediate`）。(3) 最初の `PushShot` の始点を、そのフレームに出されたゲームカメラにした（SubmitGameCamera(X=0)→PushShot(X=10, 線形 1 秒)→Commit(0.25) で X=2.5）。(4) ゲームカメラへの復帰の途中で提出が途切れたら、保持した出力を始点・残りの時間を長さに付け替える（0→10 の半分で 5 を保持し、X=20 が出た Commit(0) で 5、続く 0.25 秒で 12.5）。(5) `FocusController::Update` は経過 0・非有限のフレームでも時間を進めずに今のレンズの下限を当て、手動の 0 は経過に関係なくピントを切る。規約: 遅延の経路のログの説明部を日本語（`遅延の経路:`）にした
+- Next: ランナーの評価者の反証（危険地帯: Public API の面・カメラの確定の順・モジュールの寿命）。ショットを残したまま GameMode を抜けたときの解放（カットシーンの GameMode を足すときに Leave での解放かモードの切り替えでの `Reset`）は、ショットを出す側の項目で扱う
+- U11 外からの SetMainCamera の検知を RenderWorld の書き込みの数に替え、即時の提出の CutSerial を通し番号にする(判断役の指示の 1〜4): 着地(直し 0 回)
+## G14-GR62-DIRECTOR 判断役の決定に合わせた直し（2026-11-22）
+- Done: 開発ビルドだけ `RenderWorld::SetMainCamera` が呼び出しを数え（`GetMainCameraWriteCount`）、`CameraDirector` は主カメラのバイト列の比較をやめてこの数の比較で外からの書き込みを検知する（フレーム頭・Enter の即時の提出の前・Commit の前に、自分が書いた直後の数から進んでいれば 1 回だけ警告。同じ値の書き戻しや、別の値を書いて戻した場合も見つかる）。`SubmitGameCameraImmediate` の `CutSerial` を Commit と同じ通し番号の規則で当て、同じフレームの Commit が同じ入力で 2 度増やさない（入力の番号の取り込みを `ConsumeInputCutSerial` に共通化）。遅延の経路のログの `optional` を日本語にした。作業ブランチの `TASKS.md` の自分の項目を、判断役が書き換えた統合ブランチ（`feature/scene-launcher`）の文面（done-when・verify・paths）にそろえた。
+- 証拠: `.harness/runs/20261122-115225/verify-G14-GR62-DIRECTOR-U11.txt`（`cmake --build build --config Debug --target Game -- /m:1`。1 回目はコンパイラのヒープ不足 C1060 で落ち、並列を 1 にした再実行でエラー 0・`EXIT=0`、`Game.vcxproj -> ...\Game\Debug\Game.exe` まで生成。`CameraDirector.cpp`・`RenderWorld.cpp`・`SceneView.cpp` が再コンパイルされた。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致）。
+- 試験: 試験は作らない決まりで、判断役の書き換えにより done-when から試験の項目を外した。ctest は回していない。
+- Next: ランナーの評価者の反証（危険地帯: Public API の面・カメラの確定の順・モジュールの寿命）。ショットを出す側（カットシーンの GameMode）を足すときは、ショットを残したまま GameMode を抜けたときの Leave での `Reset` が要る。G14-GR62-SCENES-CHECK。
+- Notes: 直さずに残した残課題（どちらも呼び手がまだ無い）: ショットを残したまま GameMode を抜けると Director が保持した値を書き続ける／ショットの最中に入力の CutSerial が変わるとショットの描画の履歴が切れる。
+- U12 初回ショットの始点・最初の入力より前のカットの CutSerial・警告のフレームごとの戻し・ピントの初回の経過 0 を直す(差し戻しの 1〜4): 着地(直し 0 回)
+
+## G14-GR62-DIRECTOR 評価の差し戻しの直し（2026-11-22）
+- Done: 素通しの状態（ショットもブレンドも無い）からのブレンド付きの `PushShot` は、Commit のときにそのフレームに提出されたゲームカメラを始点にする（提出が無ければ前回の出力、それも無ければ過去の提出）。最初の入力より前の `Cut()`（時間 0 の `PushShot` を含む）は保留して最初の入力の `CutSerial` に足す（ゲームカメラが一度も出ないままショットだけを書くときは 0 を基準にする）。外からの `SetMainCamera` の警告は、`BeginFrame` で前のフレームの `after_commit` を見た直後に警告済みの印を戻し、競合したフレームごとに 1 回出す。`FocusController` の初回の更新が経過 0 のときも、有効な目標から今のレンズの下限を当てた距離で始める（時間は進めない）。
+- 証拠: `.harness/runs/20261122-115225/verify-G14-GR62-DIRECTOR-U12.txt`（`cmake --build build --config Debug --target Game -- /m:1` がエラー 0・`EXIT=0`、`CameraDirector.cpp`・`FocusController.cpp` が再コンパイルされ `Game.vcxproj -> ...\Game\Debug\Game.exe` まで生成。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致）。
+- 採った判断: 警告の「1 回だけ」は、Director が書くフレームごとに 1 回と読んだ（競合が続けば毎フレーム出る）。ピントの初期化は経過がちょうど 0 のときだけ行い、負や非有限の経過は不正な入力として今どおり扱う（Director は経過を 0 以上の有限に丸めて渡す）。
+- 試験: 試験は作らない決まりで、足していない。ctest は回していない。
+- Next: ランナーの評価者の反証（危険地帯）。G14-GR62-SCENES-CHECK。
+- U14 CameraDirector.h に CutSerial の通し番号の決まりと 3 つの境を日本語のコメントで書く(U13 の切り直し。Codex の起動の失敗): 着地(直し 0 回)
+## G14-GR62-DIRECTOR 判断役の決定に合わせた CutSerial の決まりの明記（2026-11-27、run 20261127-200644 の反復 1）
+- Done: 判断役の決定（`blocked/resolved/G14-GR62-DIRECTOR-20261122-163430.md`）の 3 つの境が、今の `CameraDirector.cpp` と合っていることを確かめた。境(1) 最初の入力より前で Director がまだ書いていない間の `Cut()`・ショットの cut は最初の入力の値に足す（`Cut()` が保留数に積み、`ConsumeInputCutSerial` が `input + 保留数` で始める）。境(2) ゲームカメラが一度も出ないうちにショットだけで書くときは 0＋保留数で始め、後から来た最初の入力では始め直さずに以後の変化の基準にだけ使う。境(3) 1 フレームに複数回の提出は Commit の時点の最後の 1 つだけを数え、即時の提出で書いた入力は Commit で 2 度数えない。コードは変えず、`CameraDirector.h` の公開の説明に、出力の `CutSerial` の通し番号の決まりとこの 3 つの境を日本語のコメントで書いた。
+- 証拠: 単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` がエラー 0・`EXIT=0`（`CameraDirector.cpp`・`GameApplicationHandler.cpp`・両モードのソースが再コンパイルされ、`Game.vcxproj -> ...\Game\Debug\Game.exe` まで生成。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致）。
+- 採った判断: 判断役が書き直した完了条件 (2) の「CutSerial の境」の 3 項目は `TASKS.md` の項目に入っていなかった（ワーカーが書き換えてよいのは `status:` だけ）。そのため、同じ文を `CameraDirector.h` のコメントに仕様として置いた。codex の 2 つの反例の期待値（どちらも 8）は採らず、判断役の決定どおり今の実装を正とした。
+- 試験: 試験は作らない決まりで、足していない。ctest は回していない。
+- Next: ランナーの評価者の反証（危険地帯）。G14-GR62-SCENES-CHECK。
+- Notes:
+  - 要起票: ショットを重み 1 で出している間に入力の CutSerial が変わっても、出力の CutSerial を増やさない（今はショットの描画の履歴が切れる）
+  - 要起票: Letterbox.frag の centerUV の半画素の補正は gl_FragCoord が最初から画素の中心なので要らない。消す
+  - 要起票: G14-GR66-GAMEMODE で、カットシーンの GameMode の Leave のときに CameraDirector::Reset を呼ぶ（ショットを残したまま抜けると保持した値を書き続けるため）
+## G14-GR62-DIRECTOR 打ち切られた再検証のビルドの取り直し（2026-11-29、run 20261129-095222 の反復 1）
+- Done: 前の走行（run 20261127-200644）の再検証が `exit=1` で落ちたのは、コンパイルやリンクの失敗ではなく、ビルドの途中での打ち切りだった。出力の標準出力は Game のソースのコンパイルの途中（`FreeCameraRig.cpp`）で切れていて、`error` の行もリンクの行も無い。走行の状態の止めた理由は `LOOP_STOP` の now（反復の切れ目で止めた）。U14 の確かめの後にコードの変更は無い（`PROGRESS.md`・`TASKS.md` だけ）ので、コードは直さず、verify のビルドだけをこの作業ツリーで取り直して完了に戻した。
+- 試験: 試験は作らない決まりで、足していない。ctest は回していない。
+- Next: ランナーの評価者の反証（危険地帯）。G14-GR62-SCENES-CHECK。
