@@ -23,6 +23,19 @@ namespace NorvesLib::Modules::Cinematic
         return static_cast<TimelineTick>(ticks);
     }
 
+    TimelineTick DeriveTimelineAnimationClipEnd(const TimelineAnimationClip& clip, TimelineTick timelineDuration)
+    {
+        const double startSeconds = clip.ClipStartSeconds;
+        const double endSeconds = clip.ClipEndSeconds;
+        const double rate = clip.Rate;
+        if (clip.bLoop || !std::isfinite(startSeconds) || !std::isfinite(endSeconds) || !std::isfinite(rate) ||
+            endSeconds <= startSeconds || rate <= 0.0)
+            return clip.Start > timelineDuration ? clip.Start : timelineDuration;
+
+        const TimelineTick length = TimelineSecondsToTicks((endSeconds - startSeconds) / rate);
+        return clip.Start > INT64_MAX - length ? INT64_MAX : clip.Start + length;
+    }
+
     int32_t Timeline::FindActorIndex(const Container::String& name) const
     {
         for (size_t i = 0; i < Actors.size(); ++i)
@@ -41,5 +54,30 @@ namespace NorvesLib::Modules::Cinematic
                 return static_cast<int32_t>(i);
         }
         return -1;
+    }
+
+    bool Timeline::TryFindLabelTick(const Container::String& name, TimelineTick& outTick) const
+    {
+        const auto findTick = [&](const Container::VariableArray<TimelineLabel>& labels)
+        {
+            for (const auto& label : labels)
+            {
+                if (label.Name == name)
+                {
+                    outTick = label.Tick;
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        if (findTick(Labels))
+            return true;
+        for (const auto& track : Tracks)
+        {
+            if (track.Kind == TimelineTrackKind::Control && findTick(track.Control.Labels))
+                return true;
+        }
+        return false;
     }
 }

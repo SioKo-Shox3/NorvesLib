@@ -13735,3 +13735,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 試験は作らない・回さない決まりにより、done-when (4) の `TimelineCurveTest`・`TimelineJsonTest`・`TimelineEvaluatorDeterminismTest` と `Test/Modules/Cinematic/Fixtures` は作っていない(verify の ctest の行は回していない)。採った判断: 診断の位置は JSON のパス(例 `tracks[2].shots[0].position[3].t`)で示す(JsonDocument が行番号を持たないため)。見本の JSON は書き出しの canonical の形(LF・BOM なし・末尾に改行 1 つ)で手書きし、読み→書きで同じバイト列になるかは実行して確かめていない。選定課題 G14-S6 は (a)(JSON だけ。リリースでは AssetCook の kind=raw で包む)、G14-S9 は (a)(subtitle は形式と textId の検査まで。画面に出さない)を採った。tick の整数は絶対値 2^53 までとし、double で範囲の端に丸まる 2^53+1 は非整数として拒否する。重なったショットは Start の大きいものが勝ち、ブレンドの元は同じトラックで Start が直前のショット。
 - U9 評価器のフォーカスの組・位置と回転の座標系・絞りだけの露出を直す: 着地(直し 0 回)
 - U8 Bezier の x から t の解を区間で保証し、四元数のキーを正規化して返す: 着地(直し 1 回)
+- U10 ラベルの置き場・tick の範囲・クリップの終端の導出・診断の行の宣言と形式の注釈を足す: 着地(直し 1 回)

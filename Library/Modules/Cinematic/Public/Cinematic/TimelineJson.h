@@ -11,6 +11,9 @@
  * 配列は与えられた順を保つ。JsonWriter（bPretty=true）の出力の末尾に LF を一つ足す。
  * 数は WriteNumber で double の max_digits10 桁まで書き、float も正確に往復させる。
  * tick と整数には WriteInt64 を使う。読み込み時、未知の欄は SceneSerializer と同じく警告して捨てる。
+ * 全ての tick 欄は絶対値 2^53 以下とする。ルートの duration、ラベル、チャンネルのキーの t、
+ * start・end、ショットの blendIn の duration、clips の blendIn・blendOut、cues・events・ops・keys の t、
+ * 字幕の duration に適用する。範囲外の値は読み込みを拒否し、lint はエラー、WriteTimelineJson は false を返す。
  *
  * ルートの欄は次の順ですべて必須。
  *   1. formatVersion は整数 1。
@@ -59,7 +62,8 @@
  *
  * transform は actor（必須）、space（既定 "world"）、position と rotation（チャンネル）。
  * visibility は actor（必須）、keys（bool チャンネル）。
- * animation は actor（必須）、clips（必須の配列）。各要素は start、end、clip が必須。
+ * animation は actor（必須）、clips（必須の配列）。各要素は start（必須）、end（任意）、clip（必須）の順。
+ *   end を省くと DeriveTimelineAnimationClipEnd で導く。書き出しでは常に end を書く。
  *   続いて clipStart（既定 0）、clipEnd（既定 0）、rate（既定 1）、blendIn（既定 0）、
  *   blendOut（既定 0）、loop（既定 false）。clipStart と clipEnd の単位は秒。
  * env は sunAltitude、sunAzimuth、fog の各チャンネル。
@@ -68,7 +72,9 @@
  * subtitle の cues は必須の配列。各要素は t、duration、textId がすべて必須。
  * event の events は必須の配列。各要素は t（必須）、name（必須）、args（既定 {}）、onSkip（必須）。
  *   args は名前から文字列・数・真偽値のいずれかへの写像。
- * control の ops は必須の配列。各要素は t（必須）、op（必須）、key（既定 ""）、targets（既定 {}）、
+ * control は labels（既定 {}）、ops（必須の配列）の順。labels は { "<ラベル名>": tick } で、
+ *   名前のバイト順に書き、空なら省く。名前はルートと全 control トラックの labels を合わせて一意。
+ *   branch と jump はどちらに置いたラベルにも飛べる。ops の各要素は t（必須）、op（必須）、key（既定 ""）、targets（既定 {}）、
  *   default（既定 ""）、target（既定 ""）。targets は { "<値>": "<ラベル>" }。
  *   branch は key、targets、default を使い、jump は target を使う。
  * lifecycle の keys は必須の配列。各要素は t、action、actor がすべて必須。
@@ -80,13 +86,22 @@
  *   （NaN は JSON の文法違反でもある）、非整数の tick、必須欄の欠落（event の onSkip を含む）、
  *   列挙値の綴り違い（未対応の kind は下記の警告）、チャンネルのキー時刻の逆順・重複、負の時刻、
  *   未定義のアクター・ラベルの参照、Bezier の取っ手の x が [0,1] の外、アセットにパスの直書き、
- *   空の textId。
+ *   空でない post.profile へのパスの直書き、ラベル名の重複（ルートと control の間を含む）、
+ *   tick の範囲外、空の textId。
  * 読み込みを続ける警告
  *   未知の欄（捨てる）、未対応のトラック種別（トラックを無視する）、duration を超える時刻、
- *   どの control の op からも飛ばれないラベル。
+ *   長さが 1 から 1e-3 より大きく外れた四元数のキー（値はそのまま保ち、標本を求めるときに正規化して使う）。
+ *   ラベルへの到達性は tick 0 からたどる。全 control の op を tick、トラックの並び、op の並びの順で
+ *   実行し、duration を超える op は実行しない。飛び先ではラベルの tick 以上の最初の op から再開する。
+ *   jump は飛び先だけへ進む。branch は targets の各ラベルと空でない default へ飛びうる。
+ *   default が空なら次の op へも進みうる。こうしてたどれる op のどれからも飛ばれないラベルは警告する。
+ *   どの op からも参照されないラベルも含む。
+ *
+ * 読み込みの診断は入力の行（Line）と、入力での添字を使った JSON パス（Path）を持つ。
  */
 
 #include "Cinematic/Timeline.h"
+#include <cstdio>
 #include <utility>
 
 namespace NorvesLib::Modules::Cinematic
@@ -96,10 +111,13 @@ namespace NorvesLib::Modules::Cinematic
     struct TimelineDiagnostic
     {
         TimelineDiagnosticSeverity Severity = TimelineDiagnosticSeverity::Error;
-        /// JsonDocument は行番号を保持しないため JSON パスで示す。例は tracks[2].shots[0].position[3].t。
-        /// ルートの診断は空文字とする。
+        /// JSON パスの添字は入力での位置とし、読み込みで捨てたトラックも数える。
+        /// 例は tracks[2].shots[0].position[3].t。ルートでは空文字とする。
         Container::String Path;
         Container::String Message;
+        /// 入力の行（1 始まり）。必須欄の欠落は、その欄を持つべきオブジェクトの行を指す。
+        /// メモリ上のタイムラインの lint や、位置が分からない JSON 構文エラーでは 0。
+        uint32_t Line = 0;
     };
 
     struct TimelineDiagnostics
@@ -150,11 +168,18 @@ namespace NorvesLib::Modules::Cinematic
             return count;
         }
 
-        /// 一件を「エラー: パス: 説明」または「警告: パス: 説明」に整形する。ルートではパスの部分を省く。
+        /// 例は「エラー: 12 行目: tracks[1].actor: 説明」。行が 0 なら行の部分を、ルートならパスの部分を省く。
         [[nodiscard]] Container::String FormatLine(size_t index) const
         {
             const auto& entry = Entries.at(index);
             Container::String line = entry.Severity == TimelineDiagnosticSeverity::Error ? TEXT("エラー: ") : TEXT("警告: ");
+            if (entry.Line != 0)
+            {
+                char number[11];
+                std::snprintf(number, sizeof(number), "%u", static_cast<unsigned>(entry.Line));
+                line += number;
+                line += TEXT(" 行目: ");
+            }
             if (!entry.Path.empty())
             {
                 line += entry.Path;
@@ -173,6 +198,7 @@ namespace NorvesLib::Modules::Cinematic
     [[nodiscard]] bool ReadTimelineJsonUtf8(Container::Span<const uint8_t> bytes, Timeline& outTimeline,
                                             TimelineDiagnostics& outDiagnostics);
     /// 同じ内容から常に同じバイト列を生成する。非有限の数などで JsonWriter が失敗すれば false。
+    /// tick の欄が一つでも IsTimelineTickInRange の範囲外なら false を返す。
     [[nodiscard]] bool WriteTimelineJson(const Timeline& timeline, Container::String& outText);
     /// 診断を追記し、この呼び出しでエラーを一件も追加しなければ true。
     [[nodiscard]] bool LintTimeline(const Timeline& timeline, TimelineDiagnostics& inOutDiagnostics);
