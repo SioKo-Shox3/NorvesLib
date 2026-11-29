@@ -161,14 +161,12 @@ namespace NorvesLib::Modules::Cinematic
     }
 
     CutsceneAdvanceResult AdvanceCutscene(const Timeline& timeline, TimelineTick position, int64_t budgetTicks,
-                                          CutsceneAdvanceMode mode, ICutsceneHost& host,
-                                          ICutsceneBranchResolver* resolver, const ActorBinding& actors)
+                                          ICutsceneHost& host, ICutsceneBranchResolver* resolver, const ActorBinding& actors)
     {
         const TimelineTick end = std::max(timeline.Duration, TimelineTick{0});
         position = std::clamp(position, TimelineTick{0}, end);
         CutsceneAdvanceResult result{position};
-        const bool skipping = mode == CutsceneAdvanceMode::Skip;
-        if (!skipping && budgetTicks <= 0)
+        if (budgetTicks <= 0)
         {
             return result;
         }
@@ -178,7 +176,7 @@ namespace NorvesLib::Modules::Cinematic
         Container::VariableArray<TimelineEventRef> refs;
         for (;;)
         {
-            const bool reachEnd = skipping || remaining >= end - position;
+            const bool reachEnd = remaining >= end - position;
             const TimelineTick target = reachEnd ? end : position + remaining;
             const bool includeMaxTick = reachEnd && end == std::numeric_limits<TimelineTick>::max();
             const TimelineTick upper = reachEnd && !includeMaxTick ? end + 1 : target;
@@ -192,27 +190,15 @@ namespace NorvesLib::Modules::Cinematic
             for (const auto& ref : refs)
             {
                 const auto& track = timeline.Tracks[ref.TrackIndex];
-                const CutsceneDispatchContext context{ref.Tick, skipping};
+                const CutsceneDispatchContext context{ref.Tick, false};
                 switch (ref.Kind)
                 {
                 case TimelineTrackKind::Event:
-                {
-                    const auto& event = track.Event.Events[ref.ItemIndex];
-                    if (!skipping || event.OnSkip == TimelineOnSkip::Run)
-                    {
-                        host.DispatchEvent(event, context);
-                    }
+                    host.DispatchEvent(track.Event.Events[ref.ItemIndex], context);
                     break;
-                }
                 case TimelineTrackKind::Audio:
-                {
-                    const auto& cue = track.Audio.Cues[ref.ItemIndex];
-                    if (!skipping || cue.OnSkip == TimelineOnSkip::Run)
-                    {
-                        host.PlayAudioCue(cue, context);
-                    }
+                    host.PlayAudioCue(track.Audio.Cues[ref.ItemIndex], context);
                     break;
-                }
                 case TimelineTrackKind::Lifecycle:
                 {
                     const auto& key = track.Lifecycle.Keys[ref.ItemIndex];
@@ -228,10 +214,7 @@ namespace NorvesLib::Modules::Cinematic
                     TimelineTick destination = 0;
                     if (ResolveCutsceneControlOp(timeline, track.Control.Ops[ref.ItemIndex], host, resolver, destination))
                     {
-                        if (!skipping)
-                        {
-                            remaining -= ref.Tick - position;
-                        }
+                        remaining -= ref.Tick - position;
                         position = std::clamp(destination, TimelineTick{0}, end);
                         result.bJumped = true;
                         jumped = true;

@@ -1,4 +1,4 @@
-﻿// カットシーンの通常再生とスキップに共通する区間処理と分岐の結果を定める。
+﻿// カットシーンの通常再生の区間処理とスキップの経路収集を定める。
 #pragma once
 
 #include "Cinematic/TimelineEvaluator.h"
@@ -8,8 +8,6 @@ namespace NorvesLib::Modules::Cinematic
     class ActorBinding;
     class ICutsceneBranchResolver;
     class ICutsceneHost;
-
-    enum class CutsceneAdvanceMode : uint8_t { Play, Skip };
 
     /// 1 回の前進で許すジャンプの回数。同じ tick に戻り続ける分岐などを打ち切る。
     inline constexpr uint32_t CutsceneMaxJumpsPerAdvance = 4096;
@@ -31,8 +29,8 @@ namespace NorvesLib::Modules::Cinematic
     [[nodiscard]] bool CollectCutsceneSkipPath(const Timeline& timeline, TimelineTick position, const ICutsceneHost& host,
                                                ICutsceneBranchResolver* resolver, Container::VariableArray<TimelineEventRef>& outItems);
 
-    /// position から budgetTicks だけ進める。スキップ時は終端まで進める。
+    /// 通常再生を position から budgetTicks だけ進め、区間内の項目を順に処理する。
     [[nodiscard]] CutsceneAdvanceResult AdvanceCutscene(const Timeline& timeline, TimelineTick position, int64_t budgetTicks,
-                                                        CutsceneAdvanceMode mode, ICutsceneHost& host,
-                                                        ICutsceneBranchResolver* resolver, const ActorBinding& actors);
+                                                        ICutsceneHost& host, ICutsceneBranchResolver* resolver,
+                                                        const ActorBinding& actors);
 }
