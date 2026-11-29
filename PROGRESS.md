@@ -13885,3 +13885,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G15-GR121-GLYPHS-PROMPT・反復 3): 解決器は Game でまだ作っていないため、`GameInputSettings::SetGlyphResolver` の呼び出し（と `InputPromptComponent::BindInput` に渡す解決器の所有）は、グリフの表を読み込む G15-GR121-INLINE-PROMPT の側。
 - Next: G15-GR121-INLINE-PROMPT（文中の `{icon:Action}` と HUD の操作のプロンプト）。
 - U10 Tick 中に作った Entity のラベルも ObjectId で引き直す(判断役の指示)と、include の並び、Game の Debug ビルド(タスクの verify): 着地(直し 0 回)
+## G15-GR121-GLYPHS-PROMPT（2026-11-30、run 20261130-055220・反復 1、人の判断で再開して完了）
+- Done: 段の最中（Tick 中）に作った Entity のラベルも更新されるようにした。`InputPromptComponent::SetLabelComponent` は持ち主の `EntityHandle`・`ComponentId` に加えて `ObjectId` を持ち、ハンドルが無効な間は同じ World の `FindEntityByObjectId` で持ち主を引き、持ち主のハンドルが有効になったら差し替えて以後はハンドルで引く。ハンドルで引けなくなった（破棄された）持ち主には書かない。`GameApplicationHandler.cpp` の `IWindow.h` の include を並びの位置へ移した。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` を生成（`.harness/runs/20261130-055220/G15-GR121-GLYPHS-PROMPT-verify-build.txt`）。編集した 3 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- Notes(G15-GR121-GLYPHS-PROMPT・再開): 再開の判断で done-when の (6) の試験一式（`InputGlyphResolverTest`・`InputPromptComponentTest`・`CursorModePolicyTest`・`ActiveDeviceKindIntegrationTest` への追加と既存の試験の合格）と verify の ctest の行を外した（`Test/` は TEST-REMOVE-1114 で消えている。試験は作らない・回さない）。グリフが無い状態から有る状態に変わる最初の 1 回は汚れの印が重なって付く。
+- Notes(G15-GR121-GLYPHS-PROMPT・再開): paths を広げ、すでに触っていた 6 ファイル（`Library/Core/Public/Application/IApplicationHandler.h`・`Library/Core/Private/Engine/ApplicationProcessor.cpp`・`Game/GameApplicationHandler.h`・`Library/Core/Public/Input/InputMapper.h`・`Game/Input/GameInputSettings.{h,cpp}`）を正式に入れた。どれもカーソルの方針とリバインドの通知を届けるための最小の差し込み。
+- Notes(G15-GR121-GLYPHS-PROMPT・再開): Game 側の組み込み（`InputGlyphSet::Load`・`InputGlyphResolver` の生成・`GameInputSettings::SetGlyphResolver`・`InputPromptComponent` の配置）は G15-GR121-INLINE-PROMPT の側。グリフの atlas の見た目と、パッドとキーボードでのカーソルの切り替わりは G15-GR121-PROMPT-CHECK で人がゲームを動かして見る（撮影・計測の確かめは回さない決まり）。
+- Next: G15-GR121-INLINE-PROMPT（文中の `{icon:Action}` と HUD の操作のプロンプト）。
