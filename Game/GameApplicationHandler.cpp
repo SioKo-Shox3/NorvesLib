@@ -2,6 +2,7 @@
 #include "Core/Public/Animation/AnimationClipResource.h"
 #include "Core/Public/Animation/SkeletalAssetResource.h"
 #include "Core/Public/Animation/SkeletonResource.h"
+#include "Core/Public/Application/IWindow.h"
 #include "Core/Public/Asset/AssetSystem.h"
 #include "Core/Public/Asset/CookedAudioFormat.h"
 #include "Core/Public/Asset/CookedSkeletalFormat.h"
@@ -26,6 +27,7 @@
 #include "Core/Public/Rendering/ToneMappingPass.h"
 #include "Core/Public/Resource/SkinnedMeshResource.h"
 #include "GameModes/AISmoke/AINavSmokeMode.h"
+#include "GameModes/AISmoke/AIScentSmokeMode.h"
 #if NORVES_BUILD_DEVELOPMENT
 #include "Core/Public/Rendering/GpuParticle/GpuParticleFrame.h"
 #include "GameModes/AssetPreview/AssetPreviewMode.h"
@@ -34,6 +36,7 @@
 #include "Gameplay/Locomotion/QuadrupedLocomotionComponent.h"
 #include "Gameplay/Scent/ScentGameplay.h"
 #include "Gameplay/Physics/GamePhysicsLayers.h"
+#include "Input/CursorPolicy.h"
 #include "Input/GameHapticsSettings.h"
 #include "Input/GameInputActions.h"
 #include "Save/ProgressionSaveBridge.h"
@@ -1160,6 +1163,9 @@ namespace Game
         m_bAnimationDebugRequested = false;
         m_bPoseModifiersOffRequested = false;
         m_bAINavSmoke = false;
+        m_bAIScentSmoke = false;
+        m_AIScentCapturePath.clear();
+        m_AIScentFogDensity = 0.0f;
         m_SaveDirectoryOverride = {};
         m_StartupSceneId = {};
         s_LoadScenePaths.clear();
@@ -1823,6 +1829,39 @@ namespace Game
                     return false;
                 }
                 m_bAINavSmoke = true;
+                continue;
+            }
+            if (args[i] == TEXT("--ai-scent-smoke"))
+            {
+                if (m_bAIScentSmoke)
+                {
+                    LOG_ERROR("--ai-scent-smoke が重複しています");
+                    return false;
+                }
+                m_bAIScentSmoke = true;
+                continue;
+            }
+            String scentValue;
+            if (args[i] == TEXT("--ai-scent-capture") ||
+                TryStripPrefix(args[i], TEXT("--ai-scent-capture="), scentValue))
+            {
+                if (!m_AIScentCapturePath.empty() || !ToFilesystemPath(scentValue).is_absolute())
+                {
+                    LOG_ERROR("--ai-scent-capture には PNG の絶対パスを一度だけ指定してください");
+                    return false;
+                }
+                m_AIScentCapturePath = scentValue;
+                continue;
+            }
+            if (args[i] == TEXT("--ai-scent-fog") || TryStripPrefix(args[i], TEXT("--ai-scent-fog="), scentValue))
+            {
+                if (m_AIScentFogDensity > 0.0f ||
+                    !TryParseBoundedFloat(scentValue, 0.0f, std::numeric_limits<float>::max(), m_AIScentFogDensity) ||
+                    m_AIScentFogDensity <= 0.0f)
+                {
+                    LOG_ERROR("--ai-scent-fog には正の有限の密度を一度だけ指定してください");
+                    return false;
+                }
                 continue;
             }
             String saveDirectoryOverride;
@@ -3919,6 +3958,22 @@ namespace Game
             LOG_WARNING("--geom-settle-trace は開発ビルドだけで使えます。無視します");
         }
 #endif
+        if (!m_bAIScentSmoke && (!m_AIScentCapturePath.empty() || m_AIScentFogDensity > 0.0f))
+        {
+            LOG_ERROR("--ai-scent-capture と --ai-scent-fog を使うには --ai-scent-smoke が必要です");
+            return false;
+        }
+        if (m_bAINavSmoke && m_bAIScentSmoke)
+        {
+            LOG_ERROR("--ai-nav-smoke と --ai-scent-smoke は併用できません");
+            return false;
+        }
+        if ((m_bAINavSmoke || m_bAIScentSmoke) && m_bAnimationDebugRequested)
+        {
+            LOG_ERROR("%s は --animation-debug と併用できません",
+                      m_bAIScentSmoke ? "--ai-scent-smoke" : "--ai-nav-smoke");
+            return false;
+        }
         if (m_bPoseModifiersOffRequested && !m_bAnimationDebugRequested)
         {
             LOG_ERROR("--pose-modifiers-off には --animation-debug が必要です");
@@ -5347,6 +5402,26 @@ namespace Game
         // - ネットワーク切断
     }
 
+    NorvesLib::ECursorMode GameApplicationHandler::ResolveCursorMode(NorvesLib::ECursorMode requested) const
+    {
+        const auto *engine = NorvesLib::Core::Engine::GEngine;
+        if (!engine)
+        {
+            return requested;
+        }
+        const auto window = engine->GetMainWindowShared();
+        if (!window)
+        {
+            return requested;
+        }
+        return Input::EvaluateCursorMode({
+            .LastDevice = engine->GetInputSystem().GetActiveDeviceKind(),
+            .bWindowActive = window->IsInputFocused(),
+            .bInputSuppressed = engine->GetInputMapper().IsInputSuppressed(),
+            .bMenuContext = engine->GetInputMapper().GetActiveContext() == InputActions::MenuContext,
+            .ContextMode = requested});
+    }
+
     void GameApplicationHandler::OnFocusGained()
     {
         LOG_INFO("GameApplicationHandler::OnFocusGained()");
@@ -5362,16 +5437,18 @@ namespace Game
 
     bool GameApplicationHandler::ResolveStartupScene()
     {
-        if (m_bAINavSmoke)
+        const char* smokeOption = m_bAIScentSmoke ? "--ai-scent-smoke" :
+                                  m_bAINavSmoke ? "--ai-nav-smoke" : nullptr;
+        if (smokeOption)
         {
             if (!m_StartupSceneId.empty() || !m_StartupSceneView.empty())
             {
-                LOG_ERROR("--scene・--scene-view は %s と併用できません", option);
+                LOG_ERROR("--scene・--scene-view は %s と併用できません", smokeOption);
                 return false;
             }
             if (m_SceneCycle.IsEnabled())
             {
-                LOG_ERROR("--scene-cycle-smoke は %s と併用できません", option);
+                LOG_ERROR("--scene-cycle-smoke は %s と併用できません", smokeOption);
                 return false;
             }
             return true;
@@ -5649,6 +5726,13 @@ namespace Game
         registerMode(AINavSmoke, [](const GameModeParams&) -> Container::TUniquePtr<IGameMode> {
             return MakeUnique<AINavSmokeMode>();
         });
+        registerMode(AIScentSmoke,
+            [capturePath = m_AIScentCapturePath, fogDensity = m_AIScentFogDensity](const GameModeParams&) -> Container::TUniquePtr<IGameMode> {
+                auto mode = MakeUnique<AIScentSmokeMode>();
+                mode->GetData().CapturePath = capturePath;
+                mode->GetData().FogDensity = fogDensity;
+                return mode;
+            });
         registerMode(
             Rendering3DTest,
             [this, bUseCookedModel, bPhysicsSmoke, bSkyOccluderDemo, m9WorldAcceptance,
@@ -6014,6 +6098,10 @@ namespace Game
         {
             startMode = AINavSmoke;
         }
+        else if (m_bAIScentSmoke)
+        {
+            startMode = AIScentSmoke;
+        }
         else if (m_SceneCycle.IsEnabled())
         {
             // 周回の検査は、ランチャーから始める（シーンへは検査が RequestChange で入る）
@@ -6034,6 +6122,10 @@ namespace Game
         if (m_bAINavSmoke)
         {
             LOG_INFO("AI のナビゲーション場面を開始します");
+        }
+        else if (m_bAIScentSmoke)
+        {
+            LOG_INFO("AI の嗅覚を確かめる場面を開始します");
         }
         else if (m_SceneCycle.IsEnabled())
         {

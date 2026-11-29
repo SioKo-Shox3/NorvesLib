@@ -56,6 +56,26 @@ Kinematic の速度は物理の一歩の中で `(現在位置 − 歩の開始�
 4. 余白を含む遮蔽セルを種として、行・列の順に厳密なユークリッド二乗距離変換を行う。中心間距離をセル単位で求め、半セルを引いて `ClearanceQ` に量子化する。計算範囲に種が一つもなければ 255 を格納する。この余白により、タイル内の `ClearanceQ` が表せる上限まで、余白の外の遮蔽セルを見落として値を過大にすることはない。
 5. 余白を除いたタイルに属性を格納し、最後に 4 連結の `Region` を付ける。傾斜の量子化は地形分類時、クリアランスの量子化はタイルへの格納時に済む。[NavGridBaker.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavGridBaker.cpp)
 
+## タイルの出し入れ(nav-tile)
+
+- `AIModule::Install` は `kNavTilePayloadKind`（`nav-tile`）のハンドラをストリーミングシステムに登録する。`Uninstall` で登録と資産システムへの参照を解除する。
+  ハンドラは地形システムの `AssetSystem` を使う。`Install`、`Initialize`、初期化済みの各 `PreFixedTick` で参照を受け取り、地形側の差し替えに追従する。
+- 草原のマニフェストでは全 16 セルの `nav-tile` が同じ論理パス `Assets/Terrain/Grassland/Grassland.nvnav` を指す。
+  `StartGrasslandStreaming` は地形・散布・静的コライダーとともに `nav-tile` を既知の種類としてマニフェストを読む。[Grassland.cells.json](../../Assets/World/Grassland.cells.json)
+- ワーカーの `Prepare` は、論理パスの控えがないときに `AssetSystem::ResolveAsset(path, AssetKind::World)` で NVNAV 全体を読み、`ParseCookedNav` で検証する。地形から資産システムを受け取っていない場合は、ハンドラの個別ファイル用の資産システムを使う。
+  最初のセルのタイルは読み込んだ全体から復元する。範囲読みできる場合は、論理パスごとに見出し・タイル表・読み出し先（個別ファイルの絶対パス、またはパッケージの読み出し要求と基点）を控え、全体のバイト列を手放す。
+  `m_IndexBuildMutex` は控えの確認から初回の構築・公開までを直列化する。以後は錠を解いてから、セルに入るタイルだけを `ReadRange` で基点とタイル表の位置・長さに従って読み、`ReadNavTileFromCookedNav` で復元する。範囲読みの場所を特定できないエントリは控えを作らず、セルごとに全体を読み直す。
+  `SetAssetSystem` で資産システムの参照が変わったときと、`SetAssetRoot` で個別ファイル用の資産システムを作り直したときに、すべての控えを捨てる。[NavTilePayloadHandler.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavTilePayloadHandler.cpp)
+  各軸のタイル中心は `Origin + (TileCoord + 0.5) * TileCells * CellSize`。中心の X と Z がともにセル境界の半開区間 `[Min, Max)` に入るセルが受け持つ。
+- 草原の NVNAV が未ベイクで個別ファイルが見つからない場合（`LooseReadFailed` かつ `FileNotFound`）、論理パスごとに一度だけ警告し、タイル 0 枚で準備を終える。控えは作らず、次のセルでも同じ論理パスの解決から試す。セルの他のペイロードは読み込める。
+  それ以外の資産解決エラー、NVNAV の検証失敗、対象タイルの復元失敗は `Failed` になる。
+- GameThread の `CommitStep` は 1 歩に 1 タイルを `LoadTile` で登録し、座標・登録後の世代・バイト数を控える。0 枚ならその歩で完了する。
+  `SetDormant` はタイルを格子に残すため、休眠中のセルも経路が横切れる。
+- `UnloadStep` は 1 歩に登録記録を末尾から 1 件取り出し、格子の同じ座標が記録時の世代であればタイルを外す。後から置換されたタイルは残る。
+  タイルを外すと、そこを通る確定済み経路は世代の不一致で `IsPathStale` が真になる。待機中の予算探索は格子の版が変わると探し直し、非同期要求は配送時に版を照合する。
+- `GetResidentBytes` の CPU 常駐量は、準備済みまたは登録待ちの分と、登録済みで世代が今も一致する分の合計である。
+  各タイルでは `Height`（float）、`Flags`・`SlopeQ`・`ClearanceQ`・`GrassQ`（各 1 バイト）、`Region`（16 ビット）の要素のバイト数を足す。GPU 分は 0。[NavTilePayloadHandler.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavTilePayloadHandler.cpp)
+
 ## 整数コストの経路探索
 
 `NavPathfinder::Begin` は格子の版を控え、始点と目標を調べる。始点を通れない場合、または両端とも通れるのに格子全体の連結成分が違う場合は、展開数 0 で状態が `Failed` になる。通れる始点と目標が同じなら 1 点で成功する。目標が遮蔽されている場合や未読み込みの場合は探索を続ける。
@@ -90,6 +110,30 @@ step  = base + (base * extra) / 128
 **探索中の版管理。** `PreFixedTick` では最も古い要求から 1 本ずつ進める。1 本が終われば残った展開数を次の要求に渡し、予算を使い切れば次の歩に持ち越す。既定の **1500 展開は未計測の仮値**。処理中に格子の版が変わった場合、サービスは新しい版で `Begin` し直す。`NavPathfinder::Step` 自体は版の不一致で追加展開せず `Failed` になる。完成後の `IsPathStale` では格子全体の版より細かい、通過タイルごとの世代と動的な版を使う。
 
 **平滑化。** `SmoothNavPath` は地面高のセル中心を順に調べ、現在の点から最初に見通しが遮られる直前の中心までを 1 線分にする。成功時は各線分が探索と同じ半径で `NavRaycast` 相当の `NavGridQueries::Raycast` を通る。角や格子線では両側のセルも調べる。1 セルなら 1 点を返す。これは通行可能性の保証で、草や浅瀬のコストは平滑化では再評価しない。[NavPathSmoothing.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavPathSmoothing.cpp)
+
+### 経路が終点に届かなかった理由
+
+`GetPathReason(handle)` は `Partial` または `Failed` の理由を返す。要求時の始点補正と、探索後の `FinishNavPath` では判定の順序が異なる。[NavTypes.h](../../Library/Modules/AI/Public/AI/Navigation/NavTypes.h)・[NavigationService.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavigationService.cpp)
+
+| `ENavPathReason` | 決まり方 |
+|---|---|
+| `None` | `Succeeded`、`Pending`、`Cancelled`、または無効・解放済みのハンドル。 |
+| `StartTileNotLoaded` | 要求時に静的に通れる始点が 2 m 以内にもなく、元の始点タイルが未読込。探索が `Failed` で終点タイルがある場合も、探索始点のタイルがなければこの理由になる。 |
+| `StartBlocked` | 同じ始点判定でタイルはあるが、半径に対して静的に通れない。要求時は 2 m 以内の補正先も見つからなかった場合。 |
+| `GoalTileNotLoaded` | 探索が `Partial` または `Failed` で、終点タイルが未読込。探索結果から未到達の理由を選ぶときは終点タイルの有無を最初に調べる。 |
+| `GoalUnreachable` | 終点タイルはあるが部分到達に終わった場合、または探索が失敗し、上記の始点の理由にも該当しない場合。 |
+| `NoPath` | 成功・部分到達のセル列を平滑化できず経路を確定できない場合。予算探索は失敗時に押印の通し番号が変わっていれば先に探し直す。非同期ジョブの失敗や未確定の結果にもこの理由を使う。 |
+
+### RequestPath の実行方式
+
+- `NavPathRequestOptions::Execution` の既定は `ENavPathExecution::Budgeted`。オプションを省いた呼び出しも、固定歩ごとの展開予算を到着順に使う。`Async` は World のワーカーに投入する。`Owner` に Component を指定するとその Component が持ち主になり、`Owner == nullptr` はサービス所有となる。[NavTypes.h](../../Library/Modules/AI/Public/AI/Navigation/NavTypes.h)
+- 非同期要求は格子と動的オーバーレイの読み取り専用の写しを使う。格子の版・押印の通し番号・オーバーレイの世代がすべて同じ要求は写しを共有する。ジョブは始点・終点・探索条件を値で保持する。
+  `LoadTile`・`UnloadTile`・`SetGridDesc` が成功して格子の版が変わると、サービスは共有の写しを手放す。格子から外したタイルの本体は、実行中または配送待ちのジョブがその写しを持つ間だけ残る。[NavigationService.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavigationService.cpp)
+- ワーカーは専用の `NavPathfinder` で `Begin` し、`Step(4096)` を完了まで繰り返す。予算実行と同じ整数コスト・同順位の選択順で探索し、同じ `FinishNavPath` で平滑化・端点調整・理由の確定を行う。同じ格子・押印・入力が探索中も保たれれば、展開の区切りによらずセル列と経路点はビット単位で一致する。[NavAsyncPathJob.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavAsyncPathJob.cpp)
+- 完了通知は World の `Tick.DeliverFrameAsync` で GameThread に届く。サービスはハンドルの世代、`Pending`、実行方式、投入ごとの通し番号を照合する。格子の版が違えば、同じハンドル・持ち主のキー・優先度で最新の写しに出し直す。Component 所有の要求は回数に上限を設けず、非同期のまま出し直す。サービス所有の要求は初回とは別に最大 4 回出し直し、それでも版が違えば予算実行に移る。押印だけの変化では出し直さず、通過タイルの動的な版のずれは `IsPathStale` で分かる。
+- Component が破棄されると、World は持ち主のキーで配送を取り消す。破棄通知が `Cancelled` または `Stale` なら枠は `Cancelled` になる。`CancelPath` は待機中のジョブの通し番号を更新して World に取消を要求するため、遅れて届いた結果が枠を上書きすることはない。
+- 要求時に World が未設定なら、Component 所有の非同期要求は `Cancelled` のハンドルを返し、サービス所有の要求は予算実行に入る。受付拒否（`Rejected`）と World の終了通知（`Shutdown`）でも、Component 所有なら `Cancelled` になり、サービス所有なら `Pending` のまま予算実行に移る。`SetAsyncWorld` で World が変わると、旧 World の待機中の非同期要求を取り消し、同じ扱いを適用する。
+- モジュールは `Initialize` で `SetAsyncWorld` に Engine の World を渡し、`Shutdown` では `Reset` 後に World の参照を外す。`Reset` は待機中のジョブを取り消し、古い配送の受け口を切り離す。共有していた写しを手放し、要求列・枠・格子・押印を消去して使用中だったハンドルを世代で失効させる。[AIModule.cpp](../../Library/Modules/AI/Private/AI/AIModule.cpp)・[NavigationService.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavigationService.cpp)
 
 ## 動く障害物
 
