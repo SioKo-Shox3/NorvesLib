@@ -13932,3 +13932,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い（Game の host と GameMode への組み込みは G14-GR66-GAMEMODE）。
 - Next: G14-GR66-GAMEMODE が Game の host を書く。
 - Notes: 採った判断: スキップの分岐は、経路を決める時点（onSkip=run の event を送る前）の状態キーで決まる（前の反復の Notes の「送った event の後の状態キーで決まる」を置き換える）。寿命の項目は通し再生と同じく終端のフレームを書く前に反映し、event・音は終端の状態を書いた後に送る。終端の書き込みでカメラが無効になって既に手放したスキップでも Cut を 1 回足す（スキップの遷移はカットでよいため）。同じ handle を共有した名前の onEnd が違うときは警告のログ（`CUTSCENE_ACTOR shared_handle=1 on_end_differs=1`）を出し、先の名前の onEnd を使う。
+- U9 スキップの経路で resolver の分岐を着くたびに解き直し、ジャンプの上限を同じ op の再ジャンプだけで数える（差し戻し 1・2）: 着地(直し 0 回)

@@ -9,7 +9,7 @@ namespace NorvesLib::Modules::Cinematic
     class ICutsceneBranchResolver;
     class ICutsceneHost;
 
-    /// 1 回の前進で許すジャンプの回数。同じ tick に戻り続ける分岐などを打ち切る。
+    /// 1 回の前進またはスキップの経路収集で、既に飛んだ制御命令から許す再ジャンプの合計回数。
     inline constexpr uint32_t CutsceneMaxJumpsPerAdvance = 4096;
 
     struct CutsceneAdvanceResult
@@ -17,7 +17,7 @@ namespace NorvesLib::Modules::Cinematic
         TimelineTick Position = 0;       // 次に処理する tick。終端まで処理した場合は Duration。
         bool bJumped = false;            // 制御トラックで 1 回以上ジャンプした。
         bool bReachedEnd = false;        // 終端の tick にある項目まで処理した。
-        bool bJumpLimitExceeded = false; // ジャンプの上限を超え、飛び先の処理前に停止した。
+        bool bJumpLimitExceeded = false; // 再ジャンプの上限を超え、飛び先の処理前に停止した。
     };
 
     /// 制御命令の飛び先を解決できたとき、その tick を返す。
@@ -25,7 +25,9 @@ namespace NorvesLib::Modules::Cinematic
                                                 ICutsceneBranchResolver* resolver, TimelineTick& outTargetTick);
 
     /// スキップの経路を position から終端までたどり、送る項目を経路の順に outItems へ集める。
-    /// host からは分岐の値だけを読む。終端に届かなければ outItems を空にして false を返す。
+    /// host からは分岐の値だけを読む。resolver があれば制御命令に着くたびに飛び先を解決する。
+    /// resolver がない場合は飛んだ命令に再び着くと打ち切り、ある場合は再ジャンプの上限を超えると打ち切る。
+    /// 打ち切った場合は outItems を空にして false を返す。
     [[nodiscard]] bool CollectCutsceneSkipPath(const Timeline& timeline, TimelineTick position, const ICutsceneHost& host,
                                                ICutsceneBranchResolver* resolver, Container::VariableArray<TimelineEventRef>& outItems);
 
