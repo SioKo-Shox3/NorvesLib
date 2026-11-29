@@ -13608,3 +13608,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: まだバンクからの再生につないでいないので、ゲームの音と動きは変わらない（配線は G16-GR74-SOUND-STREAM-WIRE、実機で聴くのは G16-GR74-STREAM-CHECK）。聴くときは GR74Acceptance.md の末尾のとおり、4096 の倍数でないループ区間のつなぎ目、約 1 秒以内のヒッチで途切れないこと、それを超えるヒッチで途切れたあと続きから鳴り StreamUnderrunCount が 1 増えることを見る。
 - Next: G16-GR74-SOUND-STREAM-WIRE。
 - Notes: 休眠からの復帰は `desc.StartFrame` に位置を渡して作り直す口までで、`SoundSystem::StartInstanceVoice` は今も PCM の `CreateVoice` だけを呼ぶ（つなぐのは G16-GR74-SOUND-STREAM-WIRE）。XAudio2 で停止と `FlushSourceBuffers` の後にキューの数がいつ 0 になるかは実機で未確認（G16-GR74-STREAM-CHECK）。voice を作るたびにデコーダが全 Ogg ページの CRC を調べ、最初に最大 12 本を復号するので、その時間は GameThread が受け持つ。
+
+### G16-GR74-STREAM-VOICE を閉じる（2026-11-29、run 20261129-195223 の反復 3）
+- Done: 判断役の判断に従い、この項目の verify を `cmake --build build --config Debug --target Game -- /m:1` の 1 行にし、done-when から試験の部分（`FakeAudioBackend`・`AudioStreamTest`・M9 の契約）を外した（絶対規則 11。`Scripts/Test-M9World.ps1` は c9226a9b9 で消えた試験の台本）。(1) `AudioStreamResource`、(2) `CreateStreamVoice`・SPI・Tick の補充・Seek によるループと途中開始、(3) 終わりとアンダーランの扱い、常駐の大きさの記録は中身そのままで残し、コードの行で照らし合わせた: `AudioStreamResource.cpp` の `GetMemorySize` = sizeof + `PayloadSize`、`AudioDomain.cpp` の `CreateStreamVoice` は PCM と同じ `CreateBackendVoice` を通り（`XAudio2Backend.cpp` の `CreateSourceVoice` に `XAUDIO2_VOICE_USEFILTER` とバス・リバーブの送り）、`ReleaseSlot` でフィーダー（デコーダ）を先に放してから資源の pin を外す、`FillStreamQueue`・`PumpStreams` が 12 本まで補い Stopping はキューの数 0 で Drained、`XAudio2VoiceCallback::OnBufferEnd` はストリームでは通知しない。チャンクのスロットはバックエンドの記録の `VariableArray` にあり、`m_Voices` の再確保は move でバッファを引き継ぐので XAudio2 に渡したポインタは動かない。
+- 証拠: `.harness/runs/20261129-195223/build-G16-GR74-STREAM-VOICE-iter3.txt`（`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、error C・error LNK・error MSB 0 件、`Game.vcxproj -> build\Game\Debug\Game.exe`）。
+- 人が見るときの見どころ: 反復 1 の記録のとおり（バンクからの再生への配線は G16-GR74-SOUND-STREAM-WIRE、実機で聴くのは G16-GR74-STREAM-CHECK）。
+- Next: G16-GR74-SOUND-STREAM-WIRE。
