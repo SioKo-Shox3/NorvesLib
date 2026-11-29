@@ -5,12 +5,14 @@
 #include "Container/Span.h"
 #include "Container/StringView.h"
 #include "Container/VariableArray.h"
+#include "Rendering/MeshVertexExtra.h"
 
 #include <cstddef>
 #include <cstdint>
 
 namespace NorvesLib::Core::Asset
 {
+    static_assert(CookedMeshFormatV0::ExtraVertexRecordSize == Rendering::MeshVertexExtraSize);
 
     // v1: LOD の階層（クラスタの DAG）を持つ形式。形式は
     // Docs/Architecture/NVMESHv1.md を参照。
@@ -443,6 +445,9 @@ namespace NorvesLib::Core::Asset
         uint32_t FallbackIndexCount = 0;
         float FallbackError = 0.0f;
         Container::VariableArray<CookedMeshVertex> Vertices;
+        // 頂点と同じ数か空。v0 minor 1 と v1.1 で拡張頂点の節を持つときだけ埋まる。
+        // GPU への転送は後の項目で扱う。
+        Container::VariableArray<Rendering::MeshVertexExtra> VertexExtras;
         Container::VariableArray<CookedMeshSubmesh> Submeshes;
         Container::VariableArray<CookedMeshMaterial> Materials;
         Container::VariableArray<CookedMeshCluster> Clusters;
