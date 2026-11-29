@@ -9228,7 +9228,7 @@
 - notes: 受け入れ確認はロードマップ 2918 行と要件 `#### GR120` の受け入れ確認（GPU・撮影受入・手動）。要件は既存の golden（RenderingGoldenIndoor/Outdoor）が不変を確かめると書くが、その試験はもう無い（BRIEF の第 1 波の事実。`Test/Core/Rendering/CMakeLists.txt` に無い）ので、今ある `RenderingHdrSceneCaptureTest` の場面の試験と起動画面の撮影で代える。設定の JSON の見本は G15-GR120-POST-MULTIPLIERS が置く。酔い・光過敏の乗数の効きの手動の確認（高速のカメラの移動と急な明暗）は作者の確認として手順だけを文書に書く。GPU の試験の時間は計測しないので `gpu: exclusive` は付けない。失敗したら原因を PROGRESS.md に書き、直す項目を TASKS.md に足す（この項目でコードを直さない）。撮影の PNG は開いて見る。
 
 ## G15-GR121-GLYPHS-PROMPT: 入力の装置に合わせたボタンのグリフの表と、割当から引く解決、プロンプトの板の Component、装置と画面に合わせたカーソルの方針を作る
-- status: todo
+- status: blocked
 - after: G15-GR69-UTF8-FONTATLAS
 - gr: GR121
 - needs-gr: GR03, GR04
