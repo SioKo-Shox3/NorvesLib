@@ -13701,3 +13701,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: ランナーの再検証 `.harness/runs/20261130-005211/recheck-G16-GR75-AMBIENCE-2-1.txt`(今の HEAD の後に回したもの)で、ビルドの行が exit=0・`Game.exe` までリンク・`error C`/`error LNK` は 0 件。ctest の行は試験を回さない決まりで回していない(`-2-2.txt`)。撮影・計測の確かめは回さない決まり。
 - U10 休眠で始める再生の入口に送り先のバスを足し、環境音の層の bus を渡す: 着地(直し 0 回)
 - U11 group の重みが常に 0 かを、各入力の有効範囲の中で判定する: 着地(直し 0 回)
+- U13 差し戻しの直しに合わせて環境音の文書を直す: 着地(直し 0 回)
