@@ -13732,3 +13732,32 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い(再生と適用先の結線は G14-GR66-PLAYER・G14-GR66-GAMEMODE・G14-GR66-TRACKS)。
 - Next: G14-GR66-PLAYER がこの評価器と `CollectEvents` を使う。
 - Notes: 残課題(完了の判定から外したもの): CatmullRom の接線にキーの時刻の間隔が入らない。ブレンド中の注視先(`LookAtActorIndex`・`bLookAtPending`)は行き先のショットのものだけ。aperture が 0 以下でも lint を通り、そのとき露出は前の値のまま残る。位置を持たない構文エラー(Unicode のエスケープの不正など)は行 0。`showcase_basic` を読んで書き戻したときのバイト一致は実行して確かめていない。done-when (4) の試験と fixture は、試験を作らない決まりで作っていない。
+
+- U7 NavGrid のタイルを共有の不変にし、格子をコピーできるようにする(U1 の渡し直し): 着地(直し 0 回)
+- U8 経路の結果に理由を持たせ、完了の処理を格子とオーバーレイを引数に取る形へ切り出す(U2 の渡し直し): 着地(直し 0 回)
+- U9 nav-tile の payload の handler を入れ、grassland のセルに nav-tile を足す(U3 のパッチ + U5): 着地(直し 0 回)
+- U4 経路の要求に実行の仕方を選ぶ欄を足し、Async を FrameAsyncQueue で回す: 着地(直し 0 回)
+- U6 AIModule.md にタイルの出し入れと非同期の経路を書き、Game をビルドする: 着地(直し 0 回)
+
+## G13-GR21-NAV-STREAMING（2026-11-30、run 20261130-005211・反復 2、完了）
+- Done: AI モジュールが `Install` で payload の種類 `nav-tile` の handler を StreamingSystem に登録する（`NavTilePayloadHandler`）。Prepare はワーカーで NVNAV を資産システムから解決して `ParseCookedNav` で検証し、中心がセルの XZ の半開区間に入るタイルだけを戻す。CommitStep・UnloadStep は 1 歩 1 タイル、外すのは記録時の世代と一致するタイルだけ、SetDormant はタイルを残す。外したタイルを通る経路は世代の不一致で `IsPathStale` が真になり、待機中の予算の要求は格子の版の変化で探し直す。`Assets/World/Grassland.cells.json` の 16 セルに nav-tile を足した。
+- Done: 経路の理由 `ENavPathReason`・`GetPathReason` を足した（載っていないタイルへの要求は落ちずに `Partial` か `Failed` になり、理由 `GoalTileNotLoaded`・`StartTileNotLoaded` を返す）。`NavGrid` のタイルを `TSharedPtr<const NavTile>` の共有の不変にし、格子を写せるようにした。
+- Done: `RequestPath` に `NavPathRequestOptions`（`ENavPathExecution::Budgeted` が既定・`Async`・持ち主の Component・優先度）を足した。Async は格子とオーバーレイの不変の写しを値で持つ仕事を World の `FrameAsyncQueue` へ出し、`Tick.DeliverFrameAsync` で枠へ受ける。持ち主の Component の破棄・`CancelPath` は配送しない、受付の拒否・World の終了は予算実行へ回す、配送の時に格子の版が変わっていれば新しい写しで出し直す（4 回まで、その後は予算実行）。探索は予算実行と同じ `NavPathfinder` と `FinishNavPath` を使う。`Docs/Architecture/AIModule.md` に節を足した。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が exit_code=0・error 0 件で `Game.exe` を生成（最後の単位の `.harness/unit-verify.txt`）。`NorvesModule_AI` のビルドも exit_code=0。編集したファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- Notes(G13-GR21-NAV-STREAMING): done-when (3) の試験（`NavStreamingTest`・`NavAsyncPathTest` の `PhysicsDynamicsTest` への追加）は、試験を作らない決まりにより作っていない。verify の ctest の行は回していない。`Docs/Testing.md`・`Test/Modules/AI`・`Test/Modules/Physics/CMakeLists.txt` は触っていない。
+- Notes(G13-GR21-NAV-STREAMING): `Game/GameModes/Grassland/GrasslandRoutine.cpp`（paths の外）の既知の payload の種類に `AI::kNavTilePayloadKind` を 1 つ足した。セルの JSON に nav-tile を足すと、Game 側の検証が `UnknownPayloadKind` で grassland の流し込みを止めるため（done-when (1) の帰結）。
+- Notes(G13-GR21-NAV-STREAMING): grassland の NVNAV（`Assets/Terrain/Grassland/Grassland.nvnav`）が焼かれていないときは、論理パスごとに警告を 1 回出してタイル 0 枚でセルを載せる（地形などほかの payload は止めない）。壊れた資産は Failed。今は Game から Async を選ぶ呼び出しは無く、既存の呼び出しはすべて予算実行のまま。
+- Notes(G13-GR21-NAV-STREAMING): 人が見るときの見どころは grassland のシーン。遠くへ行ってセルが外れ、戻ってセルが載り直した後も、動物がそれまでと同じように経路を辿ること。NVNAV が未焼成ならログに nav-tile の警告が 1 回だけ出ること。撮影・計測の確かめは回さない決まり。
+- Next: ランナーの評価者の反証（ジョブ・Object の寿命は危険地帯）。
+- U10 持ち主つきの非同期の要求を予算実行へ移さず、外したタイルを写しが抱え続けないようにする: 着地(直し 0 回)
+- U11 NVNAV を資産ごとに 1 回だけ検証してタイル表を控え、以後の Prepare は対象のタイルだけを範囲読みする: 着地(直し 1 回)
+- U12 AIModule.md に持ち主つきの要求・写しの手放し・NVNAV の控えと範囲読みを書き、Game をビルドする: 着地(直し 0 回)
+
+## G13-GR21-NAV-STREAMING（2026-11-30、run 20261130-005211・反復 3、差し戻しの直し・完了）
+- Done: Component を持ち主にした `Async` の経路の要求は、持ち主を追えなくなる場合（要求時に World が無い・受付の拒否・World の終了・`SetAsyncWorld` での切り替え）に予算実行へ移さず `Cancelled` にする。格子の版の違いでは回数の上限なしで持ち主のキーのまま非同期で出し直す。持ち主なし（サービス所有）は従来どおり予算実行へ移る。
+- Done: `LoadTile`・`UnloadTile`・`SetGridDesc` で格子が変わったときに、サービスが共有の写し `m_AsyncSnapshot` を手放す。外したタイルの本体は、実行中・配送待ちのジョブが写しを持つ間だけ残る。
+- Done: nav-tile の `Prepare` は、論理パスごとに最初の 1 回だけ NVNAV 全体を読んで `ParseCookedNav` で検証し、見出し・タイル表・範囲読みの場所（非圧縮のパッケージのエントリ、または絶対パスの個別ファイル）を控える。以後のセルは中心が入るタイルだけを `ReadRange` で読む。最初の構築は専用の錠で 1 本にし、控えは資産システムの差し替えで捨てる。範囲読みできないエントリ（圧縮・相対パスの個別ファイル）はパスごとに 1 回警告して従来の全量読みに戻す。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が exit_code=0 で `Game.exe` を生成（`.harness/relay/G13-GR21-NAV-STREAMING-U12-verify.txt`）。`NorvesModule_AI` のビルドも各単位で exit_code=0。変えたファイルは `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。
+- Notes(G13-GR21-NAV-STREAMING): 試験は作らない決まりにより、done-when (3) の試験は作っておらず、verify の ctest の行は回していない。撮影・起動の確かめも回していない。
+- Notes(G13-GR21-NAV-STREAMING): 残る既知の限界: 非同期の要求のたびに格子の版が変わっていれば写しを作り直す（性能だけの問題）。nav-tile の `LoadTile` が `Mismatch` で失敗するとセル全体のコミットが失敗する（NVNAV が未焼成の今は起きない）。範囲読みの控えはファイルの中身が変わらない前提で、同じ長さのファイルへの差し替えは検証し直さない。
+- Next: ランナーの評価者の反証（ジョブ・Object の寿命は危険地帯）。
