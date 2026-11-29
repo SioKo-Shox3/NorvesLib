@@ -13597,3 +13597,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 重なった個別 ID の後の配置は地図に出ない（配置の誤りとして検証が知らせる）。前の反復の「重なった組の 2 件目からを `<型>:<ID>@<Key>` に振り直す」形はやめた。表示を切り替えても発見の印が別の配置へ移らない。
 - U1 AudioStreamResource(v1 の Vorbis を圧縮のまま持つ資源)を足す: 着地(直し 0 回)
 - U2 バックエンドにストリームの voice の口(チャンクの提出・キューの数)を足す: 着地(直し 0 回)
+- U3 デコーダからチャンクを組み立てる AudioStreamFeeder を足す(ループの Seek・途中開始): 着地(直し 0 回)
