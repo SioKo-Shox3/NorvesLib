@@ -13241,3 +13241,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
 - Notes: 要起票: 実行枠で枝を切り替えた後の 1 回目の `cmake --build` が、前の枝の GLOB で生成された vcxproj のまま C1083 で落ちる（NorvesLib-5 の `.harness/runs/20261129-080233/recheck-G14-GR62-DOF-WIDE-1-1.txt` の `Game/UI/Map`、NorvesLib-3 の `.harness/runs/20261129-095221/verify-G14-GR62-DOF-WIDE-final.txt` の `Game/Gameplay/Scent`。同じコマンドの 2 回目は通る）
 - U13 5 周目の差し戻しの直し: 多角形の絞りの写像を位相を保つ完了条件の式そのものにする(Wide と PT): 着地(直し 0 回)
+
+## G14-GR62-DOF-WIDE 5 周目の差し戻しの直しと仕上げ（2026-11-29、run 20261129-095221・反復 2）
+- Done: 多角形の絞りの写像を done-when の式そのものにした。Wide（`DepthOfFieldGatherWide.frag` の `MapToBlades`）と PT（`PathTracingCamera.h` の `MapApertureSampleToBlades`）の両方で、扇形の中の角を atan/tan で付け替える補正を外し、標本の位相 φ はそのまま、半径だけを r·cos(π/N) / cos(mod(φ − BladeRotationRad, 2π/N) − π/N) に伸ばす（羽根 3 枚未満は何もしない。PT の回転角が有限でなければ 0）。例: 羽根 4 枚・回転 0・r=√0.5・φ=120° で半径 0.517638・位相 120°。Reference は円板の全探索のまま（変更前と同じシェーダー）。
+- 採った判断: 最初の節（2026-11-22）の「扇形の中の角を tan が一様になるように写す補正を足して面積一様にした」はこの直しで無くなった。半径だけを伸ばすので、多角形の中の標本の密度は辺の中点の向きで高く頂点の向きで低い（円板の上の密度の cos²(δ)/cos²(π/N) 倍、δ = mod(φ − 回転角, 2π/N) − π/N）。Wide と PT は同じ写像なので、両者のぼけの形と明るさの偏りはそろう。
+- 証拠: `.harness/runs/20261129-095221/verify-G14-GR62-DOF-WIDE-U13.txt`（`cmake --build build --config Debug --target Game -- /m:1` の 1 回目は実行枠の古い vcxproj による `Game/Gameplay/Scent/*.cpp` の C1083 で落ちたが、その回で PathTracingCamera.h を含む CameraPicking.cpp・SceneView.cpp・RenderingCoordinator.cpp を再コンパイルして Core.lib まで生成。同じコマンドの 2 回目は exit 0・`error` の行 0 で Game.exe まで生成。DOF のシェーダー 6 本の glslc が OK・exit 0、全探索のシェーダーは変更前（61f44404^）と一致、変わったファイルは GatherWide.frag・PathTracingCamera.h の 2 つ、numstat の 2 通りが一致）。
+- 既知の限界: 多角形のぼけは面積一様ではない（頂点の向きが暗め。6 枚で約 0.75 倍）。奇数の羽根の前ボケと後ボケの向きの反転は PT と厳密には合わせていない。試験は作らない・回さない決まり。撮影・GPU の計測の確かめは回さない決まり。
+- Next: ランナーの評価者の反証（RenderThread・シェーダー・PT = 危険地帯）。PT 参照との比べと GPU の時間の記録は G14-GR62-REFERENCE-CHECK。
