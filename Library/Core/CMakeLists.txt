@@ -245,6 +245,7 @@ set(PRIVATE_SOURCES
     Private/Platform/Windows/WindowsPlatformFile.cpp
     Private/Platform/Windows/WindowsPlatformConsole.cpp
     Private/Platform/Windows/WindowsPlatformGraphics.cpp
+    Private/Platform/Windows/WindowsPlatformDialog.cpp
     Private/Boot/AppLauncher.cpp
     Private/Engine/Engine.cpp
     Private/Engine/NorvesEngine.cpp
@@ -699,6 +700,7 @@ set(PUBLIC_HEADERS
     Public/Platform/PlatformPaths.h
     Public/Platform/PlatformFile.h
     Public/Platform/PlatformConsole.h
+    Public/Platform/PlatformDialog.h
     Public/Boot/AppLauncher.h
     Public/Boot/BootConfig.h
     Public/Boot/EntryPoint.h
