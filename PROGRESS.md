@@ -13687,3 +13687,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U9 環境音のミキサーとゾーンの新しいファイルを空の形で作り、ビルドに登録する: 着地(直し 0 回)
 - U4 AudioZoneComponent とリスナーの位置から勝つゾーンを選ぶ解決器を作る: 着地(直し 0 回)
 - U3 環境音のミキサー本体(曲線の積・平滑・group の等パワー・休眠と復帰・SnapTo・ピッチ・ゾーンの上書き・リバーブの環境)を作る: 着地(直し 1 回)
+- U6 環境音の流れと受入れ・Tick の割当の表を文書にする: 着地(直し 1 回)
