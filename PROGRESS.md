@@ -13543,3 +13543,55 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 前の記録の見どころに加えて、球のコライダーの局所の位置を横へずらしたカラスを整列の重みを付けて並べたとき、旋回やバンクの戻りで所有者の原点が動いても、隣のカラスがつられて動き出さないこと。
 - Next: 行動の決定(GR24)から飛ぶ個体の要求(Perch・TakeOff・Wander)を使う。
 - Notes: 採った判断: 飛行個体の操舵の内側の速度(自分と群れの近傍)は掃引球の中心の速度、外へ公開する操舵速度は所有者の原点の速度として分ける。既知の限界の追加: 追跡・距離保ち・逃走・跡追いの相手が飛行個体でも、相手の位置は所有 Entity の原点、速度は公開する操舵速度で読むので、球の中心が原点からずれた相手では、相手の球の中心ではなく原点を追う。`FlightSeek` はどこからも呼ばれていない。前の記録の既知の限界のうち「`RequestPerchNearest` の候補選びは所有者の原点からの距離で決める」は無くなり、ほかはそのまま。
+
+- U1 地図の座標の変換 MapProjection(世界⇄UV⇄窓): 着地(直し 0 回)
+- U3 発見済みの格子 DiscoveredGrid: 着地(直し 0 回)
+- U4 マーカーの表と可視性 MapMarkerRegistry と map_markers.json: 着地(直し 0 回)
+- U2 表示の窓とズームの状態 MapViewState: 着地(直し 0 回)
+- U5 シーンからマーカーを集める供給 MapMarkerSceneSource: 着地(直し 0 回)
+- U6 地図を開けない理由 CanOpenMap: 着地(直し 0 回)
+- U7 地図の進みを ProgressSaveData の mapMask へ保存・読み込みする: 着地(直し 0 回)
+## G15-GR70-MAP-CORE 地図の核（2026-11-29、run 20261129-060501・反復 1）
+- 証拠: `.harness/runs/20261129-060501/verify-G15-GR70-MAP-CORE-U7.txt`（全単位を入れた作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0・エラー 0、`Game/UI/Map` の 7 つの .cpp のオブジェクトが最新で `Game.exe` まで生成。警告は既存の LNK4099 だけ）。
+- 試験: done-when (6) の `MapProjectionTest`・`MapViewStateTest`・`DiscoveredGridTest`・`MapMarkerVisibilityTest` は作らず、試験は回していない（人の決まり。`Test/` は既に無い）。verify の `LoggerSinkTest`・`CameraViewConstantsTest` のターゲットも無いので、ビルドは `Game` だけ。
+- 人が見るときの見どころ: まだどの画面にもつないでいない（地図の画面・HUD の小地図・保存の前後の呼び出しは G15-GR70-MAP-SCREEN）ので、ゲームの見た目と動きは変わらない。
+- U8 地図の表示域を投影とクランプで共有し、横長・縦長の窓でもカーソルの下の点を保つ(差し戻し 1): 着地(直し 0 回)
+- U9 シーンの供給で同じ型の部品を全部集め、個別 ID が空の配置は GR93 の安定キーで出す(差し戻し 2): 着地(直し 0 回)
+- U10 CanOpenMap が最初の空でない理由のキーを返すようにし、全体のビルドを確かめる(差し戻し 3・仕上げ): 着地(直し 0 回)
+## G15-GR70-MAP-CORE 差し戻しの直しの仕上げ（2026-11-29、run 20261129-060501・反復 3、完了）
+- Done: 評価の差し戻し 3 件を直した。(1) `MapProjection` が窓の中で縦横比を保った地図の表示域の矩形を決め、`UVToWindow`/`WindowToUV`・`VisibleUVRect`・`MapViewState` の中心のクランプと `ZoomAt` の錨が同じ矩形を使う（800×400 の窓のような横長・縦長でも、カーソルの下の点がズームの前後で動かない）。(2) `MapMarkerSceneSource` が同じ Entity の `RestPointComponent`・`PoiMarkerComponent` を全部集め、`PointId`・`PoiId` が空の配置は `LevelMarkerComponent` の安定キーで ID を出す（GR93 の検証を通る配置を取りこぼさない）。(3) `CanOpenMap` が `BlockReasonKeys` の最初の空でないキーを返し、空のキーだけなら開ける扱いにする（開けないのに理由のキーが空になる経路を無くした）。
+- 証拠: `.harness/runs/20261129-060501/verify-G15-GR70-MAP-CORE-U10.txt`（直しを全部入れた先頭で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0・エラー 0。`Game/UI/Map` の 7 つの .cpp が Game にリンクされ `Game.exe` を更新。警告は既存の LNK4099・MSB8065 だけ）。verify の ctest の行と `LoggerSinkTest`・`CameraViewConstantsTest` のターゲットは試験を作らない・回さない決まりで回していない。
+- 人が見るときの見どころ: まだどの画面にもつないでいないので、ゲームの見た目と動きは変わらない（地図の画面は G15-GR70-MAP-SCREEN）。
+- Next: G15-GR70-MAP-SCREEN。`MapViewState` の `Tick` をポーズ中も UiSystem から回す配線と、窓の矩形を決めてから `CenterOn` を呼ぶ順番は画面側で受け持つ。
+- Notes: 窓の矩形が決まる前に `CenterOn` を呼ぶと中心は 0.5 に戻る（表示域が決まらないため）。
+- U11 名前の無いマーカーの ID の連番を @ の前に置き、Key の違う配置どうしで ID が重ならないようにする(差し戻し 4・仕上げ): 着地(直し 0 回)
+## G15-GR70-MAP-CORE 名前の無いマーカーの ID の直し（2026-11-29、run 20261129-113513・反復 1、完了）
+- Done: `MapMarkerSceneSource` で個別 ID（`PointId`・`PoiId`）が空の部品の ID を、1 つ目は `<型>@<Key>`（例 `poi@camp`）、同じ Entity の同じ型の 2 つ目からは `<型>#<n>@<Key>`（例 `poi#2@camp`）にした。連番を `@` の前に置くので、最初の `@` で型・連番と Key に分かれ、Key `camp` の 2 つ目と Key `camp#2` の 1 つ目が同じ ID になって `MapMarkerRegistry::RefreshFrom` に 1 件捨てられることが無くなった。個別 ID がある部品の `<型>:<ID>`（例 `poi:tower`）と、`bShownOnMap=false` でも連番を進める扱いは変えていない。`TASKS.md` の自分の項目の done-when・verify・paths を、判断役が書き換えて統合ブランチに入っている文言と同じにした（試験の条件 (6) と ctest の verify を外し、縮小のクランプ優先と ID の形を書き足した版）。
+- 証拠: `.harness/runs/20261129-113513/verify-G15-GR70-MAP-CORE-U11.txt`（`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0・エラー 0。`MapMarkerSceneSource.cpp` を再コンパイルして `Game.exe` までリンク。警告は既存の LNK4099 だけ）。
+- 人が見るときの見どころ: まだどの画面にもつないでいないので、ゲームの見た目と動きは変わらない（地図の画面は G15-GR70-MAP-SCREEN）。
+- Next: G15-GR70-MAP-SCREEN。
+- Notes: 縮小の挙動は決めた仕様: `MapViewState::ZoomAt` はクランプが掛からない限りカーソルの下の点を動かさず（ズームインでは常に保つ）、縮小で表示域が地図の縁にかかるときは [0,1] のクランプを優先して、カーソルの下の点はその分だけ動く（1 倍まで縮小できることをカーソルの固定より優先した判断。不具合ではない）。名前の無いマーカーの ID の形が `poi@camp#2` から `poi#2@camp` に替わったが、出荷したセーブはまだ無いので古い ID の移し替えはしない。
+- U12 個別 ID が重なる配置も別のマーカーとして出し、シーンの中で ID を一意にする(差し戻し 5・仕上げ): 着地(直し 0 回)
+
+## G15-GR70-MAP-CORE 個別 ID が重なるマーカーの直し（2026-11-29、run 20261129-145220・反復 1、完了）
+- Done: `MapMarkerSceneSource::CollectMarkers` を 2 段にし、シーンの中でマーカーの ID を必ず一意にした。GR93 のキー検証は `LevelMarkerComponent::Key` だけを調べ、個別 ID（`PoiId`・`PointId`）の重なりは調べないので、Key の違う 2 つの Entity が同じ `PoiId="tower"` を持つと両方 `poi:tower` になって 1 件が落ちていた。今は、重なった組の最初の配置が元の ID を保ち、2 件目からは `<元の ID>@<Key>`（例 `poi:tower@south`）、使われていれば `<元の ID>#<n>@<Key>`（同じ Entity `camp` に 3 個なら `poi:tower`・`poi:tower@camp`・`poi:tower#2@camp`）、Key が空なら `<元の ID>#<n>` にする。代わりの ID は、そのシーンのどの元の ID とも、振り終えた ID とも重ならないものを選ぶので、個別 ID が重ならない部品は `<型>:<ID>` のまま、名前の無い部品は `<型>@<Key>`・`<型>#<n>@<Key>` のまま。代わりの ID を振ったときは `MapMarker` の警告ログで元の ID・Key・振った ID を知らせる。
+- 証拠: `.harness/runs/20261129-145220/verify-G15-GR70-MAP-CORE-U12.txt`（`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0・エラー 0。`MapMarkerSceneSource.cpp` を再コンパイルして `Game.exe` までリンク。警告は既存の MSB8065・LNK4099 だけ。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致）。試験は作らない・回さない決まりなので、確かめはビルドだけ。
+- 人が見るときの見どころ: まだどの画面にもつないでいないので、ゲームの見た目と動きは変わらない（地図の画面は G15-GR70-MAP-SCREEN）。
+- Next: G15-GR70-MAP-SCREEN。
+- Notes: 個別 ID の重なりは配置の誤りとして扱い、地図側では落とさずに別のマーカーとして出して警告する形にした（GR93 の検証を変えるのは `paths:` の外）。重なった組のどれが元の ID を保つかは配置の順で決まるので、重なった配置の片方を消すと、残った方の ID が元の ID に替わり、消した方の発見の印を引き継ぐ。
+
+## G15-GR70-MAP-CORE ビルドの取り直し（2026-11-29、run 20261129-145220・反復 2、完了）
+- Done: コードは変えていない。反復 1 の後のランナーの再検証は、この実行枠の古い `build` で Core を作り直す途中に、コンパイラのヒープが尽きて（`error C1060`。`GameModeStateMachine.cpp` などの Core の翻訳単位で、地図のファイルではない）終了コード 1 で落ちた。同じ verify をこの実行枠で回し直して通した。
+- 証拠: `.harness/runs/20261129-145220/verify-G15-GR70-MAP-CORE-rerun.txt`（`cmake --build build --config Debug --target Game -- /m:1` が `exit=0`・エラー 0・C1060 は 0 件。`Game/UI/Map` の 7 本の .cpp をコンパイルして `Game.exe` までリンク。警告は既存の LNK4099 だけ）。試験は作らない・回さない決まり。
+- 人が見るときの見どころ: まだどの画面にもつないでいないので、ゲームの見た目と動きは変わらない（地図の画面は G15-GR70-MAP-SCREEN）。
+- Next: G15-GR70-MAP-SCREEN。
+- Notes: C1060 は同じ機械で並列ワーカーのビルドが重なったときのメモリ不足と見る（空き物理メモリ 3.4 GB・16 GB の機械）。コードの直しは要らない。
+- U13 GR93 の検証に、同じ型の空でない個別 ID の重なり DuplicateMarkerId を足す(人の判断 A): 着地(直し 0 回)
+- U14 地図の供給の ID の振り直しを外し、個別 ID は常に <型>:<ID>、重なった後の配置は警告して省く(人の判断 A・仕上げ): 着地(直し 0 回)
+
+## G15-GR70-MAP-CORE 個別 ID の一意の決まりと配置検証（2026-11-29、run 20261129-145220・反復 4、完了）
+- Done: 人の判断（案 A）に従い、空でない個別 ID（寝床の `PointId`・見どころの `PoiId`）を型ごとに一意（同じ Entity の中も含む）を配置の決まりにした。GR93 の `ValidateLevelMarkers` は `ELevelMarkerIssue` の末尾に足した `DuplicateMarkerId` で、Entity 階層全体（`GetInners()` で同じ Entity の同じ型の部品も全部、`bShownOnMap=false` の見どころも含む。空の ID は除く）の 2 件目からを知らせ、`Key` に重なった個別 ID を入れる。地図の `MapMarkerSceneSource` は後段の振り直しを外し、個別 ID がある部品を常に `<型>:<ID>` で出す。ID の重なりはシーンの順で決め、最初の配置がその ID を持つ（表示しない見どころは ID だけ押さえて出さない）。後の配置は `NORVES_LOG_WARNING` で知らせて省く。個別 ID が空の部品の `<型>@<Key>`・`<型>#<n>@<Key>` は変えていない（Key が重なる検証前のシーンでも同じく警告して省く）。
+- 証拠: `.harness/runs/20261129-145220/verify-G15-GR70-MAP-CORE-U14.txt`（両方の変更を入れた先頭で `cmake --build build --config Debug --target Game -- /m:1` がエラー 0。`MapMarkerSceneSource.cpp` をコンパイルし `Game.exe` までリンク。`LevelMarkerValidation.cpp` は直前のビルドで `NorvesModule_Gameplay.lib` に入っている）。
+- 人が見るときの見どころ: まだどの画面にもつないでいないので、ゲームの見た目と動きは変わらない（地図の画面は G15-GR70-MAP-SCREEN）。
+- Next: G15-GR70-MAP-SCREEN。
+- Notes: 重なった個別 ID の後の配置は地図に出ない（配置の誤りとして検証が知らせる）。前の反復の「重なった組の 2 件目からを `<型>:<ID>@<Key>` に振り直す」形はやめた。表示を切り替えても発見の印が別の配置へ移らない。
