@@ -13216,3 +13216,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証(危険地帯: Public API の `IAudioModule`・`FootstepSystem.h`)。実の入力と既定のデータは G16-GR75-REAL-INPUTS。
 - Notes: 既知の限界(`GR75Acceptance.md` の「既知の限界」): 候補が 2 つで直前でない方が拒否され続ける層は、拒否が解けるまで鳴らない。範囲外のまま残したもの: 不正な JSON の診断に入るパーサーの英文(Core の `JsonDocument` の文言)と、有限でない接地を捨てた理由を数える値(判断役の指示でこの項目では直さない)。
 - U13 休眠で始まる足音の再生を断り、音声モジュールの終了で層の参照を手放す: 着地(直し 0 回)
+- U14 位相の累積を前の接地からの距離の double で持ち、歩幅にちょうど達した接地を取りこぼさない: 着地(直し 0 回)
