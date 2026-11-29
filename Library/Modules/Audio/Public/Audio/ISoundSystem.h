@@ -69,6 +69,19 @@ namespace NorvesLib::Modules::Audio
         }
     };
 
+    /** 物理ボイスで鳴っている 3D の声 1 本の、遮蔽とリバーブの入力。値は直近の Update の時点のもの。 */
+    struct AudioSpatialVoiceRecord
+    {
+        SoundInstanceHandle Instance;
+        VoiceHandle Voice;
+        Math::Vector3 EmitterPosition;
+        Math::Vector3 ListenerPosition;
+        AudioOcclusionMode OcclusionMode = AudioOcclusionMode::None;
+        float RearHighFrequencyFactor = 1.0f; ///< AudioSpatialResult の背後の高域の係数。1 で減衰なし。
+        Core::Scene::ESoundClass SoundClass = Core::Scene::ESoundClass::Ambient;
+        uint8_t Priority = 128; ///< 大きいほど残す。
+    };
+
     struct SoundFade
     {
         float Seconds = -1.0f; // 負は定義の既定値。
@@ -142,5 +155,11 @@ namespace NorvesLib::Modules::Audio
         virtual void SetCategoryVolume(SoundCategory category, float volume) = 0;
         [[nodiscard]] virtual float GetCategoryVolume(SoundCategory category) const = 0;
         [[nodiscard]] virtual SoundSystemDiagnostics GetDiagnostics() const = 0;
+        /**
+         * @brief GameThread 専用。物理ボイスで鳴っている 3D の声を outVoices に詰める（先に空にする）。
+         * @details 休眠中・停止を発行した後・2D の声は含めない。位置は直近の Update で反映したもので、
+         * SetEmitterPosition の未反映の位置は次の Update の後に現れる。遮蔽の適用口へ渡すのは呼び手の役目。
+         */
+        virtual void GetSpatialVoices(Core::Container::VariableArray<AudioSpatialVoiceRecord>& outVoices) const = 0;
     };
 } // namespace NorvesLib::Modules::Audio

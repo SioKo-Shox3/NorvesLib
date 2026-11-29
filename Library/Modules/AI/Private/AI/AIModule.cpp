@@ -1,5 +1,6 @@
 ﻿#include "AI/AIModule.h"
 
+#include "AI/Flight/FlightPerchComponent.h"
 #include "AI/Navigation/NavObstacleComponent.h"
 #include "AI/Perception/PerceiverComponent.h"
 #include "AI/Perception/StimulusEmitterComponent.h"
@@ -49,12 +50,14 @@ namespace NorvesLib::Modules::AI
             return false;
         }
         m_Engine = &engine;
+        m_EngineTerrain.Bind(&engine);
         return true;
     }
 
     void AIModule::RegisterReflectedTypes()
     {
         Core::ClassRegistry::Get().RegisterClass(SteeringAgentComponent::StaticClass());
+        Core::ClassRegistry::Get().RegisterClass(FlightPerchComponent::StaticClass());
         Core::ClassRegistry::Get().RegisterClass(NavObstacleComponent::StaticClass());
         Core::ClassRegistry::Get().RegisterClass(PerceiverComponent::StaticClass());
         Core::ClassRegistry::Get().RegisterClass(StimulusEmitterComponent::StaticClass());
@@ -229,7 +232,8 @@ namespace NorvesLib::Modules::AI
             m_Obstacles.Step(dt, m_Navigation, m_Engine->GetWorld(), m_ObstacleSettings);
             const auto stepAgents = m_Steering.BeginStep(m_Navigation, m_Engine->GetWorld());
             m_Navigation.RunBudget();
-            m_Steering.Compute(dt, m_Navigation, stepAgents);
+            m_FlightProbe.Bind(&m_Engine->GetSceneQuery());
+            m_Steering.Compute(dt, m_Navigation, stepAgents, GetFlightTerrainSource(), m_FlightProbe);
             m_Perception.Step(dt);
 #if NORVES_ENABLE_DEBUG_OUTPUT
             if (m_bPerceptionDebugDrawEnabled)
@@ -238,6 +242,19 @@ namespace NorvesLib::Modules::AI
             }
 #endif
         }
+    }
+
+    void AIModule::SetFlightTerrainSource(const INavTerrainSource* source)
+    {
+        if (IsOwnerThread())
+        {
+            m_FlightTerrain = source;
+        }
+    }
+
+    const INavTerrainSource& AIModule::GetFlightTerrainSource() const
+    {
+        return m_FlightTerrain ? *m_FlightTerrain : m_EngineTerrain;
     }
 
     void AIModule::SetNavDebugDrawEnabled(bool bEnabled)
@@ -367,8 +384,11 @@ namespace NorvesLib::Modules::AI
 #endif
             m_Perception.Reset();
             m_Steering.Reset(m_Navigation, GetEngineWorld());
+            m_FlightProbe.Bind(nullptr);
+            m_Archetypes.Clear();
             m_Obstacles.Reset(m_Navigation);
             m_LocomotionProfiles.Clear();
+            m_ScentTrails.Clear();
             m_Navigation.Reset();
             m_bInitialized = false;
         }
@@ -385,6 +405,8 @@ namespace NorvesLib::Modules::AI
         {
             Shutdown();
         }
+        m_EngineTerrain.Bind(nullptr);
+        m_FlightTerrain = nullptr;
         m_Engine = nullptr;
     }
 

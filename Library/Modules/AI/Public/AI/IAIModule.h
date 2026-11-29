@@ -3,6 +3,8 @@
 #include "AI/Navigation/INavigationService.h"
 #include "AI/Navigation/NavObstacleSettings.h"
 #include "AI/Perception/IPerceptionService.h"
+#include "AI/Ports/INavTerrainSource.h"
+#include "AI/Scent/ScentTrailService.h"
 #include "Module/IModule.h"
 #include "Module/ModuleRegistry.h"
 
@@ -25,6 +27,15 @@ namespace NorvesLib::Modules::AI
         /// 描画されても衝突形状がなく視線を遮らない Entity をワールドから列挙し、ログに出して件数を返す。
         /// 草や岩など、Entity を持たないインスタンス描画は対象外。GameThread 専用で、Release では何もせず 0 を返す。
         virtual uint32_t LogVisibleWithoutCollision(float minBoundingRadiusMeters = 0.5f) = 0;
+
+        /// GameThread で飛行用の地形を差し替える。呼び出し側は外すまで地形を保持し、nullptr でエンジンの地形へ戻す。
+        virtual void SetFlightTerrainSource(const INavTerrainSource* source) = 0;
+        /// GameThread で飛行用の地形を借りる。
+        virtual const INavTerrainSource& GetFlightTerrainSource() const = 0;
+
+        /// モジュールが所有する匂いの痕跡のサービスを GameThread で借りる。
+        virtual ScentTrailService& GetScentTrails() = 0;
+        virtual const ScentTrailService& GetScentTrails() const = 0;
 
         /// 動的障害物の押印条件を変更する。不正な設定、または所有スレッド以外からの変更は false を返す。
         virtual bool SetNavObstacleSettings(const NavObstacleSettings& settings) = 0;

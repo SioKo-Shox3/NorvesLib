@@ -1145,6 +1145,10 @@ namespace NorvesLib::Core::Rendering
                                         sizeof(cinematic.Lens.SensorHeightMm));
         cameraSignature = HashPathBytes(cameraSignature, &cinematic.Lens.bFocusBreathing,
                                         sizeof(cinematic.Lens.bFocusBreathing));
+        cameraSignature = HashPathBytes(cameraSignature, &cinematic.Bokeh.BladeCount,
+                                        sizeof(cinematic.Bokeh.BladeCount));
+        cameraSignature = HashPathBytes(cameraSignature, &cinematic.Bokeh.BladeRotationRad,
+                                        sizeof(cinematic.Bokeh.BladeRotationRad));
         // 発光と環境はプリエクスポージャを掛けて累積するため、露出の変化でも履歴を捨てる。
         cameraSignature = HashPathBytes(cameraSignature, &activeCamera.PreExposure,
                                         sizeof(activeCamera.PreExposure));

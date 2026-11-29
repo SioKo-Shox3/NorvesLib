@@ -312,6 +312,9 @@ namespace NorvesLib::Core::Rendering
 
     void RenderWorld::SetMainCamera(const CameraProxy &camera)
     {
+#if NORVES_BUILD_DEVELOPMENT
+        ++m_MainCameraWriteCount;
+#endif
         m_RenderingCoordinator.SetMainCamera(camera);
     }
 

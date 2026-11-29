@@ -22,6 +22,7 @@
 #include "Platform/NativeWindowHandle.h"
 #include "Container/Containers.h"
 #include "Container/PointerTypes.h"
+#include "Debug/DebugConfig.h"
 #include "Thread/Atomic.h"
 #include <cstdint>
 
@@ -183,6 +184,10 @@ namespace NorvesLib::Core::Rendering
          * @param camera メインカメラ情報
          */
         void SetMainCamera(const CameraProxy &camera);
+#if NORVES_BUILD_DEVELOPMENT
+        /// 開発ビルドで SetMainCamera が呼ばれた回数を返す。同じ値の書き込みも数える。
+        [[nodiscard]] uint64_t GetMainCameraWriteCount() const { return m_MainCameraWriteCount; }
+#endif
 
         /**
          * @brief 空パラメータを設定（GameThread）
@@ -667,6 +672,9 @@ namespace NorvesLib::Core::Rendering
 
         // レンダリングコーディネーター（描画フロー管理）
         RenderingCoordinator m_RenderingCoordinator;
+#if NORVES_BUILD_DEVELOPMENT
+        uint64_t m_MainCameraWriteCount = 0;
+#endif
 
         // 出どころごとの草・低木の束（GameThread 専用）
         FoliageScene m_FoliageSources[static_cast<uint32_t>(FoliageSourceSlot::Count)];

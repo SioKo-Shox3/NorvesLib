@@ -197,6 +197,34 @@ namespace NorvesLib::Core::Rendering
         return std::min(shutter.ShutterAngleDegrees, 360.0f) / 360.0f * period;
     }
 
+    /**
+     * @brief 単位円板の極座標標本（半径 0〜1、位相 φ）の位相を保ち、半径を外接円の半径が 1 の正 N 角形へ写す。
+     *
+     * 頂点の位相は回転角 + k·2π/N。δ = mod(φ − 回転角, 2π/N) − π/N とすると、
+     * 半径 r は r·cos(π/N) / cos(δ) になり、円周は各辺に写る。
+     * 半径だけを変えるため、単位面積あたりの標本密度は円板上の密度の cos²(δ) / cos²(π/N) 倍になり、
+     * 辺の中点の向きで最も高く、頂点の向きで最も低くなる。
+     * 羽根が 3 枚未満なら半径をそのまま返す。回転角が有限でなければ 0 として扱う。
+     * ラスタの被写界深度（Wide）も同じ写像を使う。
+     */
+    inline void MapApertureSampleToBlades(uint32_t bladeCount, float bladeRotationRad, float& radius, float phase)
+    {
+        if (bladeCount < 3u)
+        {
+            return;
+        }
+        const float rotation = std::isfinite(bladeRotationRad) ? bladeRotationRad : 0.0f;
+        const float n = static_cast<float>(bladeCount);
+        const float sector = 2.0f * PathTracingCameraDetail::Pi / n;
+        float local = std::fmod(phase - rotation, sector);
+        if (local < 0.0f)
+        {
+            local += sector;
+        }
+        const float halfAngle = PathTracingCameraDetail::Pi / n;
+        radius = radius * std::cos(halfAngle) / std::cos(local - halfAngle);
+    }
+
     inline PathTracingCameraSample SamplePathTracingCamera(
         const CameraProxy& current, const CameraProxy* previous,
         float frameDeltaTime, uint32_t sampleIndex)
@@ -282,10 +310,12 @@ namespace NorvesLib::Core::Rendering
         up[1] = right[2] * forward[0] - right[0] * forward[2];
         up[2] = right[0] * forward[1] - right[1] * forward[0];
         const float lensRadius = focalLength / (2.0f * current.Aperture);
-        const float radius = lensRadius * std::sqrt(
-            PathTracingCameraDetail::Halton(sequenceIndex, 2u));
-        const float phase = 2.0f * PathTracingCameraDetail::Pi *
+        float unitRadius = std::sqrt(PathTracingCameraDetail::Halton(sequenceIndex, 2u));
+        float phase = 2.0f * PathTracingCameraDetail::Pi *
             PathTracingCameraDetail::Halton(sequenceIndex, 3u);
+        MapApertureSampleToBlades(current.Cinematic.Bokeh.BladeCount, current.Cinematic.Bokeh.BladeRotationRad,
+                                  unitRadius, phase);
+        const float radius = lensRadius * unitRadius;
         for (uint32_t axis = 0u; axis < 3u; ++axis)
         {
             result.LensOffset[axis] = radius *

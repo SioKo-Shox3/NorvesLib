@@ -11,6 +11,8 @@
 #include "Core/Public/Component/SpringArmComponent.h"
 #include "Core/Public/Component/TextComponent.h"
 #include "Core/Public/Debug/DebugConfig.h"
+#include "Cinematic/CameraDirector.h"
+#include "Cinematic/ICinematicModule.h"
 #include "Core/Public/Engine/Engine.h"
 #include "Core/Public/GameMode/GameModeScope.h"
 #include "Core/Public/Input/InputRouter.h"
@@ -1682,7 +1684,10 @@ namespace Game::GameModes
             data.m_bLensEffects = ReadStartupLensEffectsEnabled();
             data.m_bLookLut = ReadStartupLookLutEnabled();
             ApplyStartupGrading(initialCamera, data.m_bLensEffects, data.m_bLookLut);
-            ctx.EngineRef.GetRenderWorld().SetMainCamera(initialCamera);
+            if (auto* cinematic = NorvesLib::Modules::Cinematic::FindCinematicModule(NorvesLib::Core::Module::GetModuleRegistry()))
+                cinematic->GetCameraDirector().SubmitGameCameraImmediate(initialCamera, ctx.EngineRef.GetRenderWorld());
+            else
+                ctx.EngineRef.GetRenderWorld().SetMainCamera(initialCamera);
             // 起動画面の間接光はRTGI（レイトレが使えない環境では環境光（IBL）へ落ちる）。
             // 環境変数 NORVES_STARTUP_RTGI=0 で切り、IBLだけの画面と撮り比べられる。
             // M9 の受入れでは、フレームごとに乱数と履歴で変わる RTGI を切り、陰性対照を IBL の画面で取る。
@@ -3543,7 +3548,10 @@ namespace Game::GameModes
             }
             if (!cameraReady) return;
             ApplyStartupGrading(cameraProxy, state->bLensEffects, state->bLookLut);
-            renderWorld->SetMainCamera(cameraProxy);
+            if (auto* cinematic = NorvesLib::Modules::Cinematic::FindCinematicModule(NorvesLib::Core::Module::GetModuleRegistry()))
+                cinematic->GetCameraDirector().SubmitGameCamera(cameraProxy);
+            else
+                renderWorld->SetMainCamera(cameraProxy);
 #if NORVES_BUILD_DEVELOPMENT
             if (startupProbeData->m_StartupSkinnedProbeMaterialCount == 2u)
             {

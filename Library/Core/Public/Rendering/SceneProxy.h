@@ -343,6 +343,9 @@ namespace NorvesLib::Core::Rendering
         BoardShaderKind ShaderKind = BoardShaderKind::Standard;
         /// Canvas の板だけが使う、シェーダーの種類に応じた板ごとの値。
         Math::Vector4 ShaderParams = Math::Vector4(0.0f, 0.0f, 0.0f, 0.0f);
+        /// Canvas の板だけが使う、元の板の中で描く範囲。x,y は起点、z,w は幅と高さで、板の中の UV は左下が 0。
+        /// 円弧と円マスクのシェーダーはこの範囲の UV で元の円を測る。既定は板の全体。
+        Math::Vector4 LocalUVRect = Math::Vector4(0.0f, 0.0f, 1.0f, 1.0f);
 
         bool bVisible = true;
 
@@ -549,8 +552,8 @@ namespace NorvesLib::Core::Rendering
         uint32_t BladeCount = 0;
         /** @brief 絞り羽根の回転角（ラジアン）。 */
         float BladeRotationRad = 0.0f;
-        /** @brief 画像の高さに対する錯乱円の最大半径の割合。0 は従来の 16 画素。 */
-        float MaxCocRadiusFraction = 0.0f;
+        /** @brief 画像の高さに対する錯乱円の最大半径の割合。既定 0.06。0 は従来の 16 画素。 */
+        float MaxCocRadiusFraction = 0.06f;
     };
 
     /** @brief 動きぼけ用のシャッター。露出の計算は独立した ShutterSpeed を使う。 */

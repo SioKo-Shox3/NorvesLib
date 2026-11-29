@@ -7,9 +7,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include <Windows.h>
 #include <xaudio2.h>
+#include <xaudio2fx.h>
 
 namespace NorvesLib::Modules::Audio::Private
 {
@@ -25,8 +27,9 @@ namespace NorvesLib::Modules::Audio::Private
         public:
             XAudio2VoiceCallback(XAudio2Backend& owner,
                                  VoiceHandle handle,
-                                 AudioBackendEventMailbox& mailbox)
-                : m_Owner(owner), m_Handle(handle), m_Mailbox(mailbox)
+                                 AudioBackendEventMailbox& mailbox,
+                                 bool bStreaming)
+                : m_Owner(owner), m_Handle(handle), m_Mailbox(mailbox), m_bStreaming(bStreaming)
             {
             }
 
@@ -42,6 +45,7 @@ namespace NorvesLib::Modules::Audio::Private
             XAudio2Backend& m_Owner;
             VoiceHandle m_Handle;
             AudioBackendEventMailbox& m_Mailbox;
+            bool m_bStreaming;
         };
 
         constexpr uint32_t kBusChannelCount = 2;
@@ -51,6 +55,7 @@ namespace NorvesLib::Modules::Audio::Private
             IXAudio2SubmixVoice* Voice = nullptr;
             AudioBusId Parent = AudioBusId::Master;
             uint32_t Depth = 0;
+            float Volume = 1.0f;
         };
 
         struct XAudio2VoiceRecord
@@ -59,7 +64,16 @@ namespace NorvesLib::Modules::Audio::Private
             uint32_t InputChannelCount = 0;
             uint32_t DestinationChannelCount = 0;
             IXAudio2SourceVoice* Voice = nullptr;
+            IXAudio2Voice* BusDestination = nullptr;
+            AudioBusId OutputBus = AudioBusId::Master;
+            float ReverbSendGain = 0.0f;
+            float ReverbLeftGain = 1.0f;
+            float ReverbRightGain = 1.0f;
             Core::Container::TUniquePtr<XAudio2VoiceCallback> Callback;
+            bool bStreaming = false;
+            Core::Container::VariableArray<uint8_t> ChunkSlots;
+            uint32_t ChunkSlotBytes = 0;
+            uint32_t NextChunkSlot = 0;
         };
 
         class XAudio2Backend final : public IAudioBackend
@@ -136,7 +150,54 @@ namespace NorvesLib::Modules::Audio::Private
                     return AudioResult::BackendFailure;
                 }
                 record = {voice, bus == AudioBusId::Master ? AudioBusId::Master : parent, depth};
+                if (bus == AudioBusId::Master)
+                {
+                    CreateReverbSubmix(voice);
+                }
                 return AudioResult::Success;
+            }
+
+            AudioResult SetReverbParameters(const AudioReverbPreset& params) override
+            {
+                if (m_ReverbVoice == nullptr || !std::isfinite(params.WetDryMix) ||
+                    !std::isfinite(params.Room) || !std::isfinite(params.RoomHF) ||
+                    !std::isfinite(params.RoomRolloffFactor) || !std::isfinite(params.DecayTime) ||
+                    !std::isfinite(params.DecayHFRatio) || !std::isfinite(params.Reflections) ||
+                    !std::isfinite(params.ReflectionsDelay) || !std::isfinite(params.Reverb) ||
+                    !std::isfinite(params.ReverbDelay) || !std::isfinite(params.Diffusion) ||
+                    !std::isfinite(params.Density) || !std::isfinite(params.HFReference))
+                {
+                    return AudioResult::BackendFailure;
+                }
+
+                const auto millibels = [](float value, float upper) -> INT32
+                {
+                    return static_cast<INT32>(std::lround(std::clamp(value, -10000.0f, upper)));
+                };
+                XAUDIO2FX_REVERB_I3DL2_PARAMETERS i3dl2{};
+                i3dl2.WetDryMix = std::clamp(params.WetDryMix, 0.0f, 100.0f);
+                i3dl2.Room = millibels(params.Room, 0.0f);
+                i3dl2.RoomHF = millibels(params.RoomHF, 0.0f);
+                i3dl2.RoomRolloffFactor = std::clamp(params.RoomRolloffFactor, 0.0f, 10.0f);
+                i3dl2.DecayTime = std::clamp(params.DecayTime, 0.1f, 20.0f);
+                i3dl2.DecayHFRatio = std::clamp(params.DecayHFRatio, 0.1f, 2.0f);
+                i3dl2.Reflections = millibels(params.Reflections, 1000.0f);
+                i3dl2.ReflectionsDelay = std::clamp(params.ReflectionsDelay, 0.0f, 0.3f);
+                i3dl2.Reverb = millibels(params.Reverb, 2000.0f);
+                i3dl2.ReverbDelay = std::clamp(params.ReverbDelay, 0.0f, 0.1f);
+                i3dl2.Diffusion = std::clamp(params.Diffusion, 0.0f, 100.0f);
+                i3dl2.Density = std::clamp(params.Density, 0.0f, 100.0f);
+                i3dl2.HFReference = std::clamp(params.HFReference, 20.0f, 20000.0f);
+
+                XAUDIO2FX_REVERB_PARAMETERS native{};
+#if _WIN32_WINNT >= _WIN32_WINNT_WIN10
+                ReverbConvertI3DL2ToNative(&i3dl2, &native, FALSE);
+#else
+                ReverbConvertI3DL2ToNative(&i3dl2, &native);
+#endif
+                return SUCCEEDED(m_ReverbVoice->SetEffectParameters(0, &native, sizeof(native)))
+                    ? AudioResult::Success
+                    : AudioResult::BackendFailure;
             }
 
             AudioResult SetBusVolume(AudioBusId bus, float gain) override
@@ -146,9 +207,23 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return AudioResult::BackendFailure;
                 }
-                return SUCCEEDED(m_Buses[index].Voice->SetVolume(gain))
-                    ? AudioResult::Success
-                    : AudioResult::BackendFailure;
+                if (FAILED(m_Buses[index].Voice->SetVolume(gain)))
+                {
+                    return AudioResult::BackendFailure;
+                }
+                m_Buses[index].Volume = gain;
+                AudioResult result = AudioResult::Success;
+                if (bus != AudioBusId::Master)
+                {
+                    for (const XAudio2VoiceRecord& record : m_Voices)
+                    {
+                        if (record.Voice != nullptr && FAILED(ApplyReverbSend(record, bus)))
+                        {
+                            result = AudioResult::BackendFailure;
+                        }
+                    }
+                }
+                return result;
             }
 
             using IAudioBackend::CreateVoice;
@@ -160,7 +235,8 @@ namespace NorvesLib::Modules::Audio::Private
                 const uint32_t busIndex = static_cast<uint32_t>(desc.OutputBus);
                 if (m_Engine == nullptr || !format.IsSupported() || !handle.IsValid() || busIndex >= kAudioBusCount ||
                     !std::isfinite(desc.MaxFrequencyRatio) || desc.MaxFrequencyRatio < XAUDIO2_MIN_FREQ_RATIO ||
-                    desc.MaxFrequencyRatio > XAUDIO2_MAX_FREQ_RATIO)
+                    desc.MaxFrequencyRatio > XAUDIO2_MAX_FREQ_RATIO || !std::isfinite(desc.ReverbSendGain) ||
+                    desc.ReverbSendGain < 0.0f || desc.ReverbSendGain > 1.0f)
                 {
                     return AudioResult::BackendFailure;
                 }
@@ -174,7 +250,12 @@ namespace NorvesLib::Modules::Audio::Private
                     return AudioResult::BackendFailure;
                 }
 
-                auto callback = Core::Container::MakeUnique<XAudio2VoiceCallback>(*this, handle, mailbox);
+                auto callback = Core::Container::MakeUnique<XAudio2VoiceCallback>(*this, handle, mailbox, desc.bStreaming);
+                if (desc.bStreaming)
+                {
+                    record.ChunkSlotBytes = kAudioStreamChunkFrames * format.BlockAlignment;
+                    record.ChunkSlots.resize(kAudioStreamQueueDepth * record.ChunkSlotBytes);
+                }
                 WAVEFORMATEX waveFormat{};
                 waveFormat.wFormatTag = WAVE_FORMAT_PCM;
                 waveFormat.nChannels = format.ChannelCount;
@@ -182,24 +263,40 @@ namespace NorvesLib::Modules::Audio::Private
                 waveFormat.wBitsPerSample = format.BitsPerSample;
                 waveFormat.nBlockAlign = format.BlockAlignment;
                 waveFormat.nAvgBytesPerSec = format.SampleRate * format.BlockAlignment;
+                AudioBusId outputBus = desc.OutputBus;
                 IXAudio2SubmixVoice* destination = m_Buses[busIndex].Voice;
                 if (destination == nullptr)
                 {
-                    destination = m_Buses[static_cast<uint32_t>(AudioBusId::Master)].Voice;
+                    outputBus = AudioBusId::Master;
+                    destination = m_Buses[static_cast<uint32_t>(outputBus)].Voice;
                 }
-                XAUDIO2_SEND_DESCRIPTOR send{0, destination};
-                const XAUDIO2_VOICE_SENDS sends{1, &send};
+                const bool hasReverbSend = desc.ReverbSendGain > 0.0f && m_ReverbVoice != nullptr && destination != nullptr;
+                XAUDIO2_SEND_DESCRIPTOR outputs[]{{0, destination}, {0, m_ReverbVoice}};
+                const XAUDIO2_VOICE_SENDS sends{hasReverbSend ? 2u : 1u, outputs};
                 IXAudio2SourceVoice* voice = nullptr;
                 if (FAILED(m_Engine->CreateSourceVoice(&voice, &waveFormat, XAUDIO2_VOICE_USEFILTER, desc.MaxFrequencyRatio,
                                                        callback.get(), destination != nullptr ? &sends : nullptr)))
                 {
+                    record = {};
                     return AudioResult::BackendFailure;
                 }
+                record.bStreaming = desc.bStreaming;
+                record.BusDestination = destination;
+                record.OutputBus = outputBus;
+                record.ReverbSendGain = hasReverbSend ? desc.ReverbSendGain : 0.0f;
+                record.ReverbLeftGain = format.ChannelCount == 1 ? 0.70710678f : 1.0f;
+                record.ReverbRightGain = record.ReverbLeftGain;
                 record.Generation = handle.Generation;
                 record.InputChannelCount = format.ChannelCount;
                 record.DestinationChannelCount = destination != nullptr ? kBusChannelCount : m_OutputChannelCount;
                 record.Voice = voice;
                 record.Callback = std::move(callback);
+                if (FAILED(ApplyReverbSend(record)))
+                {
+                    voice->DestroyVoice();
+                    record = {};
+                    return AudioResult::BackendFailure;
+                }
                 return AudioResult::Success;
             }
 
@@ -208,7 +305,7 @@ namespace NorvesLib::Modules::Audio::Private
                                     const AudioBufferDesc& bufferDesc) override
             {
                 XAudio2VoiceRecord* record = Resolve(handle);
-                if (record == nullptr || pcmBytes.empty() || pcmBytes.size() > XAUDIO2_MAX_BUFFER_BYTES)
+                if (record == nullptr || record->bStreaming || pcmBytes.empty() || pcmBytes.size() > XAUDIO2_MAX_BUFFER_BYTES)
                 {
                     return AudioResult::BackendFailure;
                 }
@@ -255,6 +352,50 @@ namespace NorvesLib::Modules::Audio::Private
                 return SUCCEEDED(record->Voice->SubmitSourceBuffer(&buffer))
                     ? AudioResult::Success
                     : AudioResult::BackendFailure;
+            }
+
+            AudioResult SubmitVoiceChunk(VoiceHandle handle, Core::Container::Span<const uint8_t> pcmBytes,
+                                         bool bEndOfStream) override
+            {
+                XAudio2VoiceRecord* record = Resolve(handle);
+                if (record == nullptr || !record->bStreaming || pcmBytes.empty() || pcmBytes.size() > record->ChunkSlotBytes ||
+                    pcmBytes.size() % (record->InputChannelCount * sizeof(int16_t)) != 0)
+                {
+                    return AudioResult::BackendFailure;
+                }
+                XAUDIO2_VOICE_STATE state{};
+                record->Voice->GetState(&state, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+                if (state.BuffersQueued >= kAudioStreamQueueDepth)
+                {
+                    return AudioResult::BackendFailure;
+                }
+                // 再生中もキューに含まれ、提出順に消費される。空きがあれば次の環状スロットはもう参照されていない。
+                uint8_t* slot = record->ChunkSlots.data() + record->NextChunkSlot * record->ChunkSlotBytes;
+                std::memcpy(slot, pcmBytes.data(), pcmBytes.size());
+                XAUDIO2_BUFFER buffer{};
+                buffer.Flags = bEndOfStream ? XAUDIO2_END_OF_STREAM : 0;
+                buffer.AudioBytes = static_cast<UINT32>(pcmBytes.size());
+                buffer.pAudioData = slot;
+                if (FAILED(record->Voice->SubmitSourceBuffer(&buffer)))
+                {
+                    return AudioResult::BackendFailure;
+                }
+                record->NextChunkSlot = (record->NextChunkSlot + 1) % kAudioStreamQueueDepth;
+                return AudioResult::Success;
+            }
+
+            AudioResult GetVoiceQueuedBufferCount(VoiceHandle handle, uint32_t& outCount) override
+            {
+                const XAudio2VoiceRecord* record = Resolve(handle);
+                if (record == nullptr)
+                {
+                    outCount = 0;
+                    return AudioResult::BackendFailure;
+                }
+                XAUDIO2_VOICE_STATE state{};
+                record->Voice->GetState(&state, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+                outCount = state.BuffersQueued;
+                return AudioResult::Success;
             }
 
             AudioResult SetVoiceVolume(VoiceHandle handle, float volume) override
@@ -319,9 +460,13 @@ namespace NorvesLib::Modules::Audio::Private
                     levels[0] = leftGain;
                     levels[sourceChannels + (sourceChannels == 1 ? 0 : 1)] = rightGain;
                 }
-                return SUCCEEDED(record->Voice->SetOutputMatrix(nullptr, sourceChannels, record->DestinationChannelCount, levels))
-                    ? AudioResult::Success
-                    : AudioResult::BackendFailure;
+                if (FAILED(record->Voice->SetOutputMatrix(record->BusDestination, sourceChannels, record->DestinationChannelCount, levels)))
+                {
+                    return AudioResult::BackendFailure;
+                }
+                record->ReverbLeftGain = leftGain;
+                record->ReverbRightGain = rightGain;
+                return SUCCEEDED(ApplyReverbSend(*record)) ? AudioResult::Success : AudioResult::BackendFailure;
             }
 
             AudioResult PauseVoice(VoiceHandle handle) override
@@ -396,8 +541,7 @@ namespace NorvesLib::Modules::Audio::Private
                     return AudioResult::BackendFailure;
                 }
                 record->Voice->DestroyVoice();
-                record->Voice = nullptr;
-                record->Callback.reset();
+                *record = {};
                 return AudioResult::Success;
             }
 
@@ -410,9 +554,13 @@ namespace NorvesLib::Modules::Audio::Private
                     if (record.Voice != nullptr)
                     {
                         record.Voice->DestroyVoice();
-                        record.Voice = nullptr;
-                        record.Callback.reset();
+                        record = {};
                     }
+                }
+                if (m_ReverbVoice != nullptr)
+                {
+                    m_ReverbVoice->DestroyVoice();
+                    m_ReverbVoice = nullptr;
                 }
                 // 子から親へ破棄し、送り先を参照するボイスが残らないようにする。
                 for (uint32_t depth = kAudioBusCount; depth > 0; --depth)
@@ -435,6 +583,11 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     m_Engine->Release();
                     m_Engine = nullptr;
+                }
+                if (m_XAudio2Module != nullptr)
+                {
+                    FreeLibrary(m_XAudio2Module);
+                    m_XAudio2Module = nullptr;
                 }
                 m_OutputChannelCount = 0;
                 m_OutputSampleRate = 0;
@@ -460,6 +613,78 @@ namespace NorvesLib::Modules::Audio::Private
             }
 
         private:
+            void CreateReverbSubmix(IXAudio2SubmixVoice* masterBus)
+            {
+                // エンジンと同じ DLL から、その版のパラメータ構造体を受け取る効果を作る。
+                m_XAudio2Module = LoadLibraryEx(XAUDIO2_DLL, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+                if (m_XAudio2Module == nullptr)
+                {
+                    return;
+                }
+                using CreateReverbFn = HRESULT (__stdcall*)(IUnknown**);
+                const auto createReverb = reinterpret_cast<CreateReverbFn>(GetProcAddress(m_XAudio2Module, "CreateAudioReverb"));
+                IUnknown* reverb = nullptr;
+                if (createReverb == nullptr || FAILED(createReverb(&reverb)))
+                {
+                    return;
+                }
+
+                XAUDIO2_EFFECT_DESCRIPTOR effect{reverb, TRUE, kBusChannelCount};
+                const XAUDIO2_EFFECT_CHAIN chain{1, &effect};
+                XAUDIO2_SEND_DESCRIPTOR send{0, masterBus};
+                const XAUDIO2_VOICE_SENDS sends{1, &send};
+                IXAudio2SubmixVoice* voice = nullptr;
+                if (SUCCEEDED(m_Engine->CreateSubmixVoice(&voice, kBusChannelCount, 48000, 0, kAudioBusCount - 1, &sends, &chain)))
+                {
+                    m_ReverbVoice = voice;
+                }
+                reverb->Release();
+            }
+
+            float GetReverbPathGain(AudioBusId bus, AudioBusId changedBus, bool& needsUpdate) const
+            {
+                // Master は全経路に共通し、その音量はリバーブの出力先で掛かる。
+                needsUpdate = changedBus == AudioBusId::Master;
+                float gain = 1.0f;
+                for (uint32_t i = 0; i < kAudioBusCount && bus != AudioBusId::Master; ++i)
+                {
+                    const uint32_t index = static_cast<uint32_t>(bus);
+                    if (index >= kAudioBusCount)
+                    {
+                        break;
+                    }
+                    needsUpdate = needsUpdate || bus == changedBus;
+                    gain *= m_Buses[index].Volume;
+                    bus = m_Buses[index].Parent;
+                }
+                return gain;
+            }
+
+            HRESULT ApplyReverbSend(const XAudio2VoiceRecord& record, AudioBusId changedBus = AudioBusId::Master)
+            {
+                if (record.ReverbSendGain == 0.0f)
+                {
+                    return S_OK;
+                }
+                bool needsUpdate;
+                const float pathGain = GetReverbPathGain(record.OutputBus, changedBus, needsUpdate);
+                if (!needsUpdate)
+                {
+                    return S_OK;
+                }
+                return SetReverbOutputMatrix(record.Voice, record.InputChannelCount,
+                                             record.ReverbLeftGain * record.ReverbSendGain * pathGain,
+                                             record.ReverbRightGain * record.ReverbSendGain * pathGain);
+            }
+
+            HRESULT SetReverbOutputMatrix(IXAudio2SourceVoice* voice, uint32_t sourceChannels, float leftGain, float rightGain)
+            {
+                float levels[2 * kBusChannelCount]{};
+                levels[0] = leftGain;
+                levels[sourceChannels * kBusChannelCount - 1] = rightGain;
+                return voice->SetOutputMatrix(m_ReverbVoice, sourceChannels, kBusChannelCount, levels);
+            }
+
             XAudio2VoiceRecord* Resolve(VoiceHandle handle)
             {
                 if (!handle.IsValid() || handle.Index >= m_Voices.size())
@@ -473,6 +698,8 @@ namespace NorvesLib::Modules::Audio::Private
             XAudio2BusRecord m_Buses[kAudioBusCount]{};
             IXAudio2* m_Engine = nullptr;
             IXAudio2MasteringVoice* m_MasteringVoice = nullptr;
+            IXAudio2SubmixVoice* m_ReverbVoice = nullptr;
+            HMODULE m_XAudio2Module = nullptr;
             uint32_t m_OutputChannelCount = 0;
             uint32_t m_OutputSampleRate = 0;
             Thread::Atomic<IAudioBackendEventSink*> m_EventSink{nullptr};
@@ -489,7 +716,10 @@ namespace NorvesLib::Modules::Audio::Private
 
         void XAudio2VoiceCallback::OnBufferEnd(void*)
         {
-            m_Owner.Emit(m_Mailbox, m_Handle, AudioBackendEventKind::Drained);
+            if (!m_bStreaming)
+            {
+                m_Owner.Emit(m_Mailbox, m_Handle, AudioBackendEventKind::Drained);
+            }
         }
 
         void XAudio2VoiceCallback::OnVoiceError(void*, HRESULT)

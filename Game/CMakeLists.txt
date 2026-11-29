@@ -30,6 +30,7 @@ target_link_libraries(NorvesGameSources
     INTERFACE
         Core
         NorvesModule_Audio
+        NorvesModule_Cinematic
         # モジュールシステム第1段1C-ii: 描画ダミーモジュール lib。--dummy-overlay 時に
         # GameApplicationHandler が RegisterDummyRenderModule を明示参照するため、
         # その自由関数を含む別 static lib をリンク引込する(PUBLIC include で
