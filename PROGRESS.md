@@ -13867,3 +13867,40 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 試験: verify の ctest の 2 行は回していない（試験は作らない・回さない決まり）。撮影・起動の確かめもしていない（撮影・計測の確かめは回さない決まり）。
 - 見どころ: 前の反復と同じ（`Game.exe --ai-scent-smoke` の平地の帯と、Debug・RelWithDebInfo の合格の行の `draws=<n>`）。
 - Next: ランナーの評価者の反証（RenderThread・パイプラインの構成は危険地帯）。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。
+
+- U1 host の口（ICutsceneHost・分岐の解決・アクターの保存状態・復元の印）を足す: 着地(直し 0 回)
+- U3 アクターの借用と返却（ActorBinding）を足す: 着地(直し 1 回)
+- U2 再生の区間を進めて event・音・lifecycle・control を順に処理する関数を足す: 着地(直し 0 回)
+- U4 評価の結果を host へ書き、カメラのショットを持つ（CutsceneFrameWriter）を足す: 着地(直し 0 回)
+- U5 CutscenePlayer（状態機械・Tick・一時停止・シーク・スキップ・中断）を足して全体をビルドする: 着地(直し 0 回)
+## G14-GR66-PLAYER カットシーンのプレイヤー（再生・一時停止・シーク・スキップ・中断）・アクターの借用と返却・分岐（2026-11-30、run 20261130-013103 の反復 1〜3）
+- Done: `Library/Modules/Cinematic` に次を足した。`ICutsceneHost`（資源の要求と読み込みの状態、アクターの解決・生存・開始前の状態の保存・体の種別・姿勢の適用・復元・非表示・破棄、カメラの PushShot・UpdateShot・ReleaseShot・Cut、event・env・post・字幕・音・寿命の送出、終わりの通知、分岐の状態キーの読み取り）と任意の `ICutsceneBranchResolver`。`ActorBinding`（Preparing で論理名を解決して handle をキャッシュし、開始前の状態を保存して体を Kinematic にする。Tick の先頭で生存を確かめ、失ったアクターには書かない。Finished・Skipped は onEnd の keep・restore・hide・destroy で返し、Aborted は Host 由来を全部戻して Spawn 由来を破棄する。二度目の返却は何もしない）。`AdvanceCutscene`（区間の event・音・寿命・control を時刻→トラック→項目の順に 1 回ずつ処理し、branch・jump で飛んだら残りの予算でラベルの tick から続ける。窓は半開区間でつなぎ終端だけ閉じるので、dt の刻み方によらず同じ項目が同じ順に出る。Skip の方式は終端まで進めて onSkip=run の event・音だけを送る。飛びの回数に上限）。`CutsceneFrameWriter`（評価の結果をアクター→env→post→字幕→カメラの順に host へ書き、Director のショットを 1 本持つ。読み込み中は今のカメラに黒のフェードを重ねたショットで暗転し、ショットの切り替えがカットのときと不連続のときに Cut を出す）。`CutscenePlayer`（Idle → Preparing → Playing ⇄ Paused → Finished / Skipped / Aborted。Unscaled の dt×再生の倍率を整数 tick に換算し端数を持ち越す。Seek は event を出さない。Skip は通し再生と同じく「終端の tick で評価して書く→onEnd で返す→カメラを手放す→終わりを通知」の順。host のコールバックの中の操作はエラーのログを出して無視し、Abort だけは保留して戻った直後に全アクターを返す。デストラクタも Abort する）。
+- 確かめ: タスクの verify のビルドの行(試験のターゲットを外した形)`cmake --build build --config Debug -- /m:1` が終了コード 0、エラー 0 件で `NorvesCinematicDomain.lib`・`Game.exe` まで通った(Cinematic からの警告 0 件)。新しい 10 ファイルは BOM 付き・CRLF。verify の ctest の行と、done-when (5) の試験 `CutscenePlayerTest`・試験用の `FakeCutsceneHost` は、試験を作らない・回さない決まりで作っておらず回していない。
+- 人が見るときの見どころ: 画面に出る変更は無い(Game の host と GameMode への組み込みは G14-GR66-GAMEMODE、トラックの結線は G14-GR66-TRACKS)。
+- Next: G14-GR66-GAMEMODE が Game の host（分岐の状態キーを GR76 の GameStateStore から読み、体の種別を `PhysicsModule::SetBodyType` で切り替える）を書き、Pop・ResetStack で `CutscenePlayer::Abort` を呼ぶ。
+- Notes: 採った判断: 準備中の暗転から最初のショットへはカットで切り替える(黒からの戻りのフェードはタイムラインのショットの fade で書く)。返却の最中に host のコールバックから届いた Abort は、カメラの手放しと終わりの通知だけを Aborted にし、アクターは返し始めた onEnd のまま返す(host の口はコールバックの中からのプレイヤーの操作を禁じている)。スキップの分岐は、それより前に送った onSkip=run の event の後の状態キーで決まる。
+- U6 同じ handle に解決された論理名の借用を 1 件にまとめる（差し戻し 3）: 着地(直し 0 回)
+- U7 スキップの経路をたどって送る項目を集める関数を足す（差し戻し 1・2 の前半）: 着地(直し 0 回)
+- U8 プレイヤーのスキップを「経路→終端の書き込み→onSkip=run の送出→返却→カット」の順にし、開始のブレンドを直して全体をビルドする（差し戻し 1・2 の後半・4・5）: 着地(直し 0 回)
+## G14-GR66-PLAYER 差し戻しの直し（2026-11-30、run 20261130-055216 の反復 1）
+- Done: スキップを「control をたどって経路を決める（host へは送らない）→ 経路上の寿命の項目を順に反映 → 終端の tick で評価して終了の状態を書く → onSkip=run の event・音を経路の順に 1 回ずつ送る → onEnd で返す → カメラを手放す」の順にした（`CollectCutsceneSkipPath`・`CutscenePlayer::RunSkip`）。経路の項目はトラック番号と項目番号で 1 回だけ集め、各 control の op は 1 回だけ解決し、飛んだ op に再び着く輪とジャンプの上限は、副作用を送る前に Aborted で全アクターを返す。スキップで手放すショットが無い（カメラのトラックも準備中の暗転も無い）ときは `host.Cut()` を 1 回出す。資源が最初から Ready のときの最初のフレームはカットを指定せずに書き、tick 0 の最初のショットの `BlendIn` を `PushShot` へ渡す（暗転からの切り替え・シーク・分岐はカットのまま）。2 つの論理名が同じ handle に解決されたら、後の名前は先の名前の借用を共有し、保存・Kinematic への切り替え・生存の確認・返却は先の名前で 1 回だけ行う（返却は先の名前の onEnd）。`AdvanceCutscene` は通し再生だけにした。
+- 確かめ: `cmake --build build --config Debug -- /m:1`（タスクの verify のビルドの行を試験のターゲットを外した形）が EXIT=0、エラー 0 件、コンパイラ警告 0 件で `NorvesCinematicDomain.lib`・`NorvesModule_Cinematic.lib`・`Game.exe` まで通った（出力は `.harness/runs/20261130-055216/G14-GR66-PLAYER-U8-verify.txt`）。変えた 8 ファイルは BOM 付き・CRLF のままで、numstat の 2 通りが一致。verify の ctest の行と done-when (5) の試験・`FakeCutsceneHost` は、試験を作らない・回さない決まりで作っておらず回していない。
+- 人が見るときの見どころ: 画面に出る変更は無い（Game の host と GameMode への組み込みは G14-GR66-GAMEMODE）。
+- Next: G14-GR66-GAMEMODE が Game の host を書く。
+- Notes: 採った判断: スキップの分岐は、経路を決める時点（onSkip=run の event を送る前）の状態キーで決まる（前の反復の Notes の「送った event の後の状態キーで決まる」を置き換える）。寿命の項目は通し再生と同じく終端のフレームを書く前に反映し、event・音は終端の状態を書いた後に送る。終端の書き込みでカメラが無効になって既に手放したスキップでも Cut を 1 回足す（スキップの遷移はカットでよいため）。同じ handle を共有した名前の onEnd が違うときは警告のログ（`CUTSCENE_ACTOR shared_handle=1 on_end_differs=1`）を出し、先の名前の onEnd を使う。
+- U9 スキップの経路で resolver の分岐を着くたびに解き直し、ジャンプの上限を同じ op の再ジャンプだけで数える（差し戻し 1・2）: 着地(直し 0 回)
+
+## G14-GR66-PLAYER 差し戻しの直し（2026-11-30、run 20261130-055216 の反復 2）
+- Done: スキップの経路の収集（`CollectCutsceneSkipPath`）で、`ICutsceneBranchResolver` があるときは control の op に着くたびに分岐を解き直すようにした（resolver が無いときは、状態キーが経路をたどる間変わらないので、op を 1 回だけ解き、飛んだ op に再び着いたら輪として中断する今の形のまま）。ジャンプの上限（4096）は、スキップの経路と通常の再生の 1 回の前進（`AdvanceCutscene`）の両方で「この呼び出しの中で既に飛んだ op が再び飛んだ回数」で数える（初めて飛ぶ op は数えない）。resolver が 2 回目に違う値を返す分岐を通る経路と、輪の無い 4097 本以上のジャンプの前進の経路が、どちらも終端に届く。
+- 確かめ: `cmake --build build --config Debug -- /m:1`（タスクの verify のビルドの行を試験のターゲットを外した形）が EXIT=0 で `NorvesCinematicDomain.lib`・`NorvesModule_Cinematic.lib`・`Game.exe` まで通った（出力は `.harness/runs/20261130-055216/G14-GR66-PLAYER-U9-verify.txt`）。変えた 2 ファイルは BOM 付き・CRLF のままで、numstat の 2 通りが一致。verify の ctest の行と done-when (5) の試験・`FakeCutsceneHost` は、試験を作らない・回さない決まりで作っておらず回していない。
+- 人が見るときの見どころ: 画面に出る変更は無い（Game の host と GameMode への組み込みは G14-GR66-GAMEMODE）。
+- Next: G14-GR66-GAMEMODE が Game の host を書く。
+- Notes: 採った判断: resolver はスキップの経路を決める間にも、通常の再生と同じく制御命令に着くたびに呼ばれる（選択を順に返す resolver は、スキップでもその順で値を返す）。resolver がある輪は、同じ op の再ジャンプが 4096 回を超えたところで中断する。
+- U10 スキップの経路で寿命の項目（Lifecycle）を着くたびに集め、通し再生と同じ順の Spawn・Despawn にする（差し戻し 反復 2）: 着地(直し 0 回)
+
+## G14-GR66-PLAYER 差し戻しの直し（2026-11-30、run 20261130-063351 の反復 1）
+- Done: スキップの経路の収集（`CollectCutsceneSkipPath`）で、寿命の項目（Lifecycle）を印で重複を除かず、経路の上で着くたびに集めるようにした。resolver で輪を何周かして抜ける経路でも、`RunSkip` が集めた順に `ApplyLifecycle` を送るので、登場・退場の順が通し再生と同じになり、終わりの可視が一致する（例: tick 0 の Spawn・tick 2 の Despawn・tick 3 から tick 0 へのジャンプを resolver で 1 周する経路は Spawn → Despawn → Spawn）。onSkip=run の event・音は今どおり項目ごとに 1 回だけ集める。
+- 確かめ: `cmake --build build --config Debug --target NorvesCinematicDomain -- /m:1` と `cmake --build build --config Debug --target Game -- /m:1`（タスクの verify）がどちらも終了コード 0 で、`CutsceneAdvance.cpp` がコンパイルされ `NorvesCinematicDomain.lib`・`Game.exe` まで通った。変えた 2 ファイルは BOM 付き・CRLF のままで、numstat の 2 通りが一致。done-when (5) のとおり試験は作っていない。
+- 人が見るときの見どころ: 画面に出る変更は無い（Game の host と GameMode への組み込みは G14-GR66-GAMEMODE）。
+- Next: G14-GR66-GAMEMODE が Game の host を書く。
+- Notes: resolver が無い経路で同じ寿命のキーに 2 回着くのは、飛んだ制御命令に再び着く輪のときだけなので、今までどおり送出の前に Aborted になる。既知の限界（直していない）: スキップでカメラが無効になったときのカットの重複、準備中の暗転の戻りのフェードが直後のカットで途切れること、最初のショットへのブレンドの秒数が `BlendIn.Duration` の全長になること、状態キーを待つ形のループをスキップすると Aborted になること。
