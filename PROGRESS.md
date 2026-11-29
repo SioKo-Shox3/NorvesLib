@@ -13210,3 +13210,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U9 焼きの水深のしきい値を正の水深だけで比べ、地表の面の傾斜を地形の読み口から取る: 着地(直し 0 回)
 - U10 静的な足跡を物理と同じワールドの衝突形状から作る: 着地(直し 0 回)
 - U11 cook の静的な物の入力に G12 の配置ファイルと Entity の局所姿勢を足す: 着地(直し 0 回)
+
+## G13-GR21-NVNAV-COOK 差し戻しの直し（2026-11-29、run 20261129-104018・反復 3）
+- Done: 評価の指摘 5 件を直した。(1) `validate_level.py --nav` は匂いの痕跡を標本の実座標、持ち場の足元を重なるナビのセル、見どころの間の経路をナビの通行セルの格子（`NvnavGrid.dense_grid`）と連結成分で判定し、地形の節点へ丸めない。(2) 焼きは水深が正のセルだけを浅瀬・深水のしきい値と比べる（しきい値 0 でも乾いた地面は水にならない）。(3) `INavTerrainSource::SampleSurfaceSlopeDegrees` を足し、実行時は `TerrainSystem::SampleGround` の傾斜、cook の時は `TerrainHeightField::SampleNormal(Face, 0)` を返し、焼きは高さの中心差分との大きい方で SlopeQ・SteepSlope を決める。(4) 静的な足跡は Physics の `BuildColliderWorldShape`（Entity つきは所有者の変換と局所姿勢、detached は世界変換）で作った形状の投影にし、散布も物理の `BuildScatterCollider` と同じ形を通す。cook の `statics` は参照の配列と、G12 の配置ファイル（`format: "norves.static-colliders.v1"`、物理と同じ読み方。散布名は `scatter_sources` で NVSCT を引く）を受け、Entity つきは `local_position`・`local_rotation` を受ける。使われていなかった `MakeNavStaticCollider` は外した。(5) 通れないセル（Flags & 0x1D）は Region 0・通れるセルは 1 以上でなければ、C++ の書き手と読み手・Python の読み手が `RegionFlagsMismatch` で拒み、Python のタイル境界の併合は境の両セルが通れるときだけにした。
+- 証拠: 最後の単位の確かめ（`cmake --build build --config Debug --target AssetCook Game -- /m:1` が exit 0・error 0）と、使い捨ての cook（9×9 の平らな地形）: 直立のカプセル（半径 0.5）の拡大 [1,10,1] と [1,1,1] がどちらも `blocked_cells=9`、G12 の配置ファイル（箱と球）を直に渡して `footprints=2`、水深のしきい値を両方 0 にしても `blocked_cells=8`（静的な物だけ）・`water=none`、2 回焼いたパッケージ 1008 バイトが一致。配置の検査は、numpy を作業ツリーの中に入れた使い捨ての確かめで、境の接点を塞いだ 2 タイルが別の成分、0.25 m のナビの列 5 だけを塞ぐと `x=1.375` が通れない、その列を越える A* の経路が無いことを見た。試験は決まりどおり作っていない・回していない。
+- Next: タイルの出し入れ（G13-GR21-NAV-STREAMING）。
+- Notes(G13-GR21-NVNAV-COOK): AI は物理と同じ形状の合成を使うため、`Library/Modules/AI/CMakeLists.txt` の private の include に `Library/Modules/Physics/Private` を足した（`ColliderShapeTransform.h` を読むだけ）。
+- Notes(G13-GR21-NVNAV-COOK): Entity つきのコライダーの形はゲームのコードが設定してシーンに保存されないので、cook では作者がナビの静的な物の一覧に Entity の世界変換と ColliderComponent の局所姿勢を書く。G12 の配置の散布の上書きは、物理がセルの境界で個体を絞るのに対し、ナビは散布の全チャンクの個体を使う。
+- Notes(G13-GR21-NVNAV-COOK): `NavCooker.cpp` のエラーの接頭辞 `AssetCook error:` は AssetCook 全体で機械が照合する接頭辞（`CookedTerrainQuery.cpp` と同じ）なので英語のまま、理由の文は日本語。`std::string`・`std::vector` は AssetCook の既存の `Detail::` の API の型に合わせた所だけで使う。
+- Notes(G13-GR21-NVNAV-COOK): `dense_grid` はタイルの外接範囲全体に 1 セルあたり 9 バイトを使うので、疎で広いナビでは配置の検査のメモリが大きくなる。
