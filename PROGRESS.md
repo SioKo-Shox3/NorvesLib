@@ -13923,3 +13923,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い(Game の host と GameMode への組み込みは G14-GR66-GAMEMODE、トラックの結線は G14-GR66-TRACKS)。
 - Next: G14-GR66-GAMEMODE が Game の host（分岐の状態キーを GR76 の GameStateStore から読み、体の種別を `PhysicsModule::SetBodyType` で切り替える）を書き、Pop・ResetStack で `CutscenePlayer::Abort` を呼ぶ。
 - Notes: 採った判断: 準備中の暗転から最初のショットへはカットで切り替える(黒からの戻りのフェードはタイムラインのショットの fade で書く)。返却の最中に host のコールバックから届いた Abort は、カメラの手放しと終わりの通知だけを Aborted にし、アクターは返し始めた onEnd のまま返す(host の口はコールバックの中からのプレイヤーの操作を禁じている)。スキップの分岐は、それより前に送った onSkip=run の event の後の状態キーで決まる。
+- U6 同じ handle に解決された論理名の借用を 1 件にまとめる（差し戻し 3）: 着地(直し 0 回)
