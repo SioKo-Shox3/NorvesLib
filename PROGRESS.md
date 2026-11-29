@@ -13216,3 +13216,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U20 匂いの探索半径が上限に達したら登録済みの刺激源を全件走査し、ヒントの聞き手の解除・交代で評価途中の更新を捨てる: 着地(直し 0 回)
 - U21 「見えるのに隠れられない」の判定に祖先の Entity が直接持つコライダーを含める: 着地(直し 0 回)
 - U22 知覚の文書を草の標本数・匂いの全件走査・聞き手の世代に合わせ、仕上げのビルドを通す: 着地(直し 0 回)
+
+## G13-GR24-PERCEPTION-SERVICE 差し戻しの直しの仕上げ（2026-11-29、run 20261129-145218・反復 3）
+- 証拠: `.harness/relay/G13-GR24-PERCEPTION-SERVICE-U22-verify.txt`（`cmake --build build --config Debug --target Game -- /m:1` が 1 回目で終了コード 0、`error C`・`error LNK` 0 件、`Game.exe` を生成。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致）。ctest の行は回していない（試験を回さない決まり）。
+- 試験: 試験は作らず回していない（人の決まり）。done-when (6) の 3 本と `Scripts/Test-AIPerception.ps1` は作っていない。撮影・計測の確かめは回さない決まり。
+- Next: ランナーの評価者の反証（新しい Public API の危険地帯）。`--ai-perception-smoke` の起動の確かめは G13-GR22-AI-SMOKE-CHECK。
+- Notes: 匂いの全件走査は、源の強さか感度が大きく探索半径が 2000 m に届く設定でだけ起き、そのときの費用は登録済みの刺激源の数に比例する（嗅覚の組はレイ・草の予算を使わない）。予算・周期・`PairsPerTurn`・`minSmellStrength` はすべて仮で未計測。
