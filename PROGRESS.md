@@ -13208,3 +13208,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U7 NVNAV の Flags と Region の整合を C++ の書き手と読み手で検査する: 着地(直し 0 回)
 - U8 Python の NVNAV の読み手の整合の検査と、配置の検査の通行の判定をナビのセルで引く: 着地(直し 0 回)
 - U9 焼きの水深のしきい値を正の水深だけで比べ、地表の面の傾斜を地形の読み口から取る: 着地(直し 0 回)
+- U10 静的な足跡を物理と同じワールドの衝突形状から作る: 着地(直し 0 回)
