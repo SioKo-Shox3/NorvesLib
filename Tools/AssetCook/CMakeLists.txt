@@ -121,6 +121,8 @@ add_library(AssetCookLib STATIC
     HeightfieldImport.h
     GrassFieldCooker.cpp
     GrassFieldCooker.h
+    NavCooker.cpp
+    NavCooker.h
     ScatterPlacement.cpp
     ScatterPlacement.h
     ScatterBaker.cpp
@@ -198,6 +200,7 @@ add_library(AssetCookLib STATIC
 )
 target_link_libraries(AssetCookLib PUBLIC Core AssetCookTextureCooker AssetCookMeshOptimizer)
 target_link_libraries(AssetCookLib PRIVATE NorvesThirdParty_TinyEXR)
+target_link_libraries(AssetCookLib PRIVATE NorvesModule_AI)
 if(WIN32)
     target_link_libraries(AssetCookLib PRIVATE bcrypt shell32 psapi)
 endif()
