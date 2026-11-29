@@ -13220,3 +13220,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 要起票: ショットを重み 1 で出している間に入力の CutSerial が変わっても、出力の CutSerial を増やさない（今はショットの描画の履歴が切れる）
   - 要起票: Letterbox.frag の centerUV の半画素の補正は gl_FragCoord が最初から画素の中心なので要らない。消す
   - 要起票: G14-GR66-GAMEMODE で、カットシーンの GameMode の Leave のときに CameraDirector::Reset を呼ぶ（ショットを残したまま抜けると保持した値を書き続けるため）
+## G14-GR62-DIRECTOR 打ち切られた再検証のビルドの取り直し（2026-11-29、run 20261129-095222 の反復 1）
+- Done: 前の走行（run 20261127-200644）の再検証が `exit=1` で落ちたのは、コンパイルやリンクの失敗ではなく、ビルドの途中での打ち切りだった。出力の標準出力は Game のソースのコンパイルの途中（`FreeCameraRig.cpp`）で切れていて、`error` の行もリンクの行も無い。走行の状態の止めた理由は `LOOP_STOP` の now（反復の切れ目で止めた）。U14 の確かめの後にコードの変更は無い（`PROGRESS.md`・`TASKS.md` だけ）ので、コードは直さず、verify のビルドだけをこの作業ツリーで取り直して完了に戻した。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が `EXIT=0`、`error C`・`error LNK`・`fatal error` は 0 件。`LetterboxPass.cpp`・`CameraDirector.cpp`・`GameApplicationHandler.cpp`・`DogMovementSmokeRoutine.cpp`・`Rendering3DTestRoutine.cpp` が再コンパイルされ、`NorvesCinematicDomain.lib`・`NorvesModule_Cinematic.lib` を経て `Game.vcxproj -> ...\Game\Debug\Game.exe` まで生成された。
+- 試験: 試験は作らない決まりで、足していない。ctest は回していない。
+- 人が見るときの見どころ: 振る舞いは前の反復から変わらない。ランチャー・Rendering3DTest（天球・地面・球・岩）・DogMovementSmoke の見た目と動きは変わらない。
+- Next: ランナーの評価者の反証（危険地帯）。G14-GR62-SCENES-CHECK。
