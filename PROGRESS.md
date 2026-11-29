@@ -13727,3 +13727,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 読み込んだタイムラインの意味の検査（lint）を実装する: 着地(直し 0 回)
 - U6 時刻の純関数の評価器・イベントの取り出し・状態を持たない乱数を足す: 着地(直し 0 回)
 - U7 見本のカットシーン showcase_basic を足し、全体のビルドを通す: 着地(直し 0 回)
+## G14-GR66-TIMELINE-CORE 仕上げ(2026-11-29、run 20261129-145222)
+- Done: カットシーンのタイムラインの核を `Library/Modules/Cinematic` に足した。データ型(`Timeline.h`。時刻は整数 tick で 1 tick = 1/48000 秒、トラック 12 種を予約し videoClip は形式の予約だけ)、補間(`TimelineCurves.h/.cpp`。Step・Linear・名前付きのイージング 11 種・Bezier(x から曲線の媒介変数を Newton 最大 8 回と二分法 60 回の退避で解く)・非等間隔の求心 CatmullRom・最短経路の Slerp)、canonical な JSON の書き出し(`TimelineJsonWrite.cpp`)・読み込み(`TimelineJsonRead.cpp`)・検査(`TimelineLint.cpp`)、時刻の純関数の評価器(`TimelineEvaluator.h/.cpp`。`Evaluate`・`CollectEvents`・SplitMix64(seed ^ ハッシュ(トラック名, tick)) の `TimelineRandom`)、見本 `Assets/Cutscenes/showcase_basic.cutscene.json`(camera・transform・visibility・event)。
+- 確かめ: タスクの verify のビルドの行(試験のターゲットを外した形)`cmake --build build --config Debug -- /m:1` が終了コード 0、エラー 0 件で `Game.exe` まで。ヘッダーで宣言だけの関数 17 件すべてに同じ引数の型の定義が 1 つずつあり、`NorvesCinematicDomain.lib` の Cinematic の外部参照 14 種がすべて同じ lib で定義されている(dumpbin)。見本の JSON は文法が通る。
+- 人が見るときの見どころ: 画面に出る変更は無い(再生と適用先の結線は G14-GR66-PLAYER・G14-GR66-GAMEMODE・G14-GR66-TRACKS)。
+- Next: G14-GR66-PLAYER(再生・一時停止・スキップの状態機械)がこの評価器と `CollectEvents` を使う。
+- Notes: 試験は作らない・回さない決まりにより、done-when (4) の `TimelineCurveTest`・`TimelineJsonTest`・`TimelineEvaluatorDeterminismTest` と `Test/Modules/Cinematic/Fixtures` は作っていない(verify の ctest の行は回していない)。採った判断: 診断の位置は JSON のパス(例 `tracks[2].shots[0].position[3].t`)で示す(JsonDocument が行番号を持たないため)。見本の JSON は書き出しの canonical の形(LF・BOM なし・末尾に改行 1 つ)で手書きし、読み→書きで同じバイト列になるかは実行して確かめていない。選定課題 G14-S6 は (a)(JSON だけ。リリースでは AssetCook の kind=raw で包む)、G14-S9 は (a)(subtitle は形式と textId の検査まで。画面に出さない)を採った。tick の整数は絶対値 2^53 までとし、double で範囲の端に丸まる 2^53+1 は非整数として拒否する。重なったショットは Start の大きいものが勝ち、ブレンドの元は同じトラックで Start が直前のショット。
