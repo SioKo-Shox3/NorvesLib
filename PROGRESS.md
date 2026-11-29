@@ -13884,3 +13884,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0・error 0 で `Game.exe` を生成（直しを含む 481d8d0。`.harness/runs/20261130-005212/G15-GR121-GLYPHS-PROMPT-verify-build-iter3.txt`）。verify の ctest の行は試験を回さない決まりにより回していない。
 - Notes(G15-GR121-GLYPHS-PROMPT・反復 3): 解決器は Game でまだ作っていないため、`GameInputSettings::SetGlyphResolver` の呼び出し（と `InputPromptComponent::BindInput` に渡す解決器の所有）は、グリフの表を読み込む G15-GR121-INLINE-PROMPT の側。
 - Next: G15-GR121-INLINE-PROMPT（文中の `{icon:Action}` と HUD の操作のプロンプト）。
+- U10 Tick 中に作った Entity のラベルも ObjectId で引き直す(判断役の指示)と、include の並び、Game の Debug ビルド(タスクの verify): 着地(直し 0 回)
