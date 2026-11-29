@@ -13756,3 +13756,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G14-GR66-PLAYER がこの評価器と `CollectEvents` を使う。
 - Notes: 位置の無い構文エラー(Unicode の表現が不正など)とメモリ上のタイムラインの lint の診断の行は 0 のまま。done-when (4) の試験と fixture は、試験を作らない決まりで作っていない。
 - U19 改行を LF・CRLF・単独の CR で 1 つと数え、`.` か `[` を含む欄を行の引き当てから外し、構文エラーの文を日本語だけにする: 着地(直し 0 回)
+## G14-GR66-TIMELINE-CORE 差し戻しの直し 3(2026-11-30、run 20261130-005209)
+- Done: 読み込みの診断の行で、LF・CRLF・単独の CR をどれも改行 1 つと数える(構文エラーの行と、解析したノードの行の表で同じ関数を使う)。lint の位置を入力の行へ引くとき、名前に `.` か `[` を含む未知の欄は候補にしない(`focus` の中の `actor` が欠け、同じオブジェクトに未知の欄 `"focus.actor"` があるとき、エラーは `focus` の行を指す)。JSON の構文エラーの診断文は「JSON の構文が正しくありません」だけにし、パーサーの英語の文を付けない(行は今どおりパーサーが止まった位置から求める)。
+- 確かめ: タスクの verify のビルドの行(試験のターゲットを外した形)`cmake --build build --config Debug -- /m:1` が終了コード 0、エラー 0 件で、変更した翻訳単位を再コンパイルして `NorvesCinematicDomain.lib`・`Game.exe` まで通った(Cinematic からの警告 0 件)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。`Library/Modules/Cinematic` で文字定数(LF と CR)を使うのは改行の長さを返す関数だけ。verify の ctest の行は、試験を回さない決まりで回していない。
+- 人が見るときの見どころ: 画面に出る変更は無い(再生と適用先の結線は G14-GR66-PLAYER・G14-GR66-GAMEMODE・G14-GR66-TRACKS)。
+- Next: G14-GR66-PLAYER がこの評価器と `CollectEvents` を使う。
+- Notes: 残課題(完了の判定から外したもの): CatmullRom の接線にキーの時刻の間隔が入らない(節点の間隔はキーの値の距離で決まり、キーの値は時刻どおりに通る)。ブレンド中の注視先(`LookAtActorIndex`・`bLookAtPending`)は行き先のショットのものだけで、両方のショットから混ぜていない。aperture が 0 以下でも lint を通り、そのとき露出は前の値のまま残る。位置を持たない構文エラー(Unicode のエスケープの不正など)は行 0。`showcase_basic` を読んで書き戻したときのバイト一致は実行して確かめていない。done-when (4) の試験と fixture は、試験を作らない決まりで作っていない。利用者の名前が位置に入る `labels`・`args`・`targets` の鍵が `.` か `[` を含むときは、その親のオブジェクトの行を指す。
