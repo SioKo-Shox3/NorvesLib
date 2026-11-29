@@ -13719,3 +13719,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が聴くときの見どころ: 前と同じ。既定の ambience.json と実の入力がまだ無いので、今はゲームの音は変わらない。G16-GR75-AMBIENCE-CHECK で、`SnapTo` で天気を跳ばした直後に手動の標本を変えても、指定の秒数で切替後の音に着くかを聴く。
 - Next: なし（この項目は完了）。
 - U16 group の無音の判定を検査と実行時で同じ「層の最大の重み」にそろえ、タスクの確かめを回す: 着地(直し 0 回)
+
+## G16-GR75-AMBIENCE 差し戻しの直し（2026-11-30、run 20261130-055946・反復 2、完了）
+
+- Done: 反復 1 の評価の差し戻しを直した。group の無音の判定が、定義の検査（層ごとの最大の重みと閾値）と実行時（平滑後の重みの二乗和の平方根と閾値）で違う量を見ていたので、実行時も group の層の平滑後の重みの最大で無音を判定するようにした（正規化の割り算は今のまま二乗和の平方根）。閾値との比べ方は `ExceedsAmbienceGroupSilence`（`Private/Audio/AmbienceDefinition.h`）1 つにまとめ、検査と実行時の両方から呼ぶ。これで「group のどの層でも最大の重みが閾値以下」で拒否する条件が、実行時にどの入力でも無音になる条件とちょうど一致する（例: 同じ group の `[[0, 6e-7]]` と `[[0, 9e-7]]` の 2 層は拒否し、実行時でも無音の扱い）。公開ヘッダの `GroupZeroWeight` の説明・`AudioFlow.md`・`GR75Acceptance.md` を同じ中身に直した。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT=0 で `Game.exe` をリンク、`error C`/`error LNK`/`error MSB` 0 件（`.harness/runs/20261130-055946/verify-G16-GR75-AMBIENCE-U16-build.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。verify の ctest の行は試験を回さない決まりにより回していない。
+- Notes(G16-GR75-AMBIENCE): 判定の量を検査の側（done-when が名指しする層ごとの最大の重み）に合わせ、実行時の側を変えた。最大の重みが閾値を超えれば二乗和の平方根も超えるので、正規化の割り算は今までどおり安全。閾値の値（1e-6）は変えていない。
+- 人が聴くときの見どころ: 前と同じ。既定の ambience.json と実の入力がまだ無いので、今はゲームの音は変わらない。G16-GR75-AMBIENCE-CHECK で聴く。
+- Next: なし（この項目は完了）。
