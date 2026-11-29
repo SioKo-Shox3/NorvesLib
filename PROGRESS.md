@@ -13602,3 +13602,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 UI の入力の取り込み(consume・押しっぱなし・束縛の表・パッドのリピート): 着地(直し 1 回)
 - U6 UiSystem への組み込みと Engine での結線: 着地(直し 0 回)
 - U7 入力の規約と UI の更新の順の文書・仕上げの確かめ: 着地(直し 1 回)
+
+## G15-GR68-UI-INTERACT UI の操作の部品・フォーカスの移動・UI の入力の取り込み・画面の積みとポーズの要求（2026-11-29、run 20261129-195222・反復 2、完了）
+- Done: `Library/Core/Public/UI/` に操作の部品（`UiControls`: Button・Slider・Toggle・CPU のクリップの ScrollList）と操作の状態（`UiInteraction`）、フォーカスの移動（`UiFocusNavigator`: 方向のコーンの中で中心の距離 + 直交のずれ × 重みが最小、明示のリンクを優先、Tab/Shift+Tab は登録順、無効の部品は飛ばす）、UI の入力の取り込み（`UiInputController`: `InputRouter::PriorityUI` に登録し、consume は前のフレームのモーダルと操作できる矩形で決め、UI が受けた Pressed の Released だけを止める。パッドの方向は自前のリピート。Menu の文脈から写す口は `UiInputBindings::LoadFromContext`）、画面の積み（`UiScreen`・`UiScreenStack`・`IUiHost`。ポーズする画面が 1 つ以上ある間だけ `SimulationPauseState` の Menu を 1 回積む）を置いた。`UiSystem::Tick` が入力の反映 → 積みの反映 → 各画面の `OnTick` を回し、`AppendBoardProxies` が部品の登録を確定して consume の状態を更新する。Engine の構築と破棄で Router とポーズの状態を結び、外す。規約は `Docs/Architecture/InputFoundation.md` の「製品の UI の入力（GR68）」と `Docs/Architecture/TickStages.md`。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`Game.exe` までリンク）。試験は作らない・回さない決まりなので、done-when (4) の `UiFocusNavigationTest`・`UiInputRoutingTest`・`UiPauseGateTest` は作っていない。
+- 人が見るときの見どころ: Game の `IUiHost` の実装と画面はまだ無い（G15-GR119-GAME-FLOW）ので、ゲームの見た目と操作は変わらない。モーダルの画面が無い間は UI の入力の受け手がキーもマウスも止めないので、既存のポーズのメニュー（Esc）の開閉とカメラの操作が今までどおり動くこと。
+- Next: G15-GR119-GAME-FLOW（Game が `IUiHost` を実装し、`OnInputContextChanged(true)` で `InputMapper::PushContext(MenuContext)` と `InputSystem::ReleaseAll` を呼び、`UiInputBindings::LoadFromContext` で Menu の文脈の Confirm・Cancel を写す）。
+- Notes: パッドのリピート（初回 0.4 秒・以後 0.1 秒・スティック 0.5）とフォーカスのコーン（半角 45 度・直交の重み 2）は根拠のない仮の値。`UiSystem::Tick` はシミュレーションの後に回るので、ポーズの画面を開いたフレームは進み、次のフレームから止まる。モーダルの間にフォーカスが操作できる部品に無ければ最初の有効な部品へ置く（キーとパッドで開いた直後から操作できる）。Engine の結線は `Library/Core/Private/Engine/Engine.cpp`（paths の外）に 4 行だけ足した。
