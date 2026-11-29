@@ -161,6 +161,9 @@ namespace NorvesLib::Modules::Physics
         EPhysicsResult AddBodyImpulse(RigidBodyComponent& component, const Math::Vector3& impulse);
         EPhysicsResult ValidateCollider(const ColliderComponent& component) const;
         EPhysicsResult ValidateRigidBody(const RigidBodyComponent& component) const;
+        bool HasBodyStepStartPosition(const RigidBodyComponent& component) const;
+        bool GetBodyColliderWorldSphere(const RigidBodyComponent& component, const Math::Transform& ownerTransform,
+                                        Math::Vector3& outCenter, float& outRadius) const;
         uint32_t GetCallbackCount(const ColliderComponent& component) const;
         EPhysicsResult GetColliderRegistrationResult(const ColliderComponent& component) const;
         float GetColliderRadius(const ColliderComponent& component) const;
@@ -172,6 +175,7 @@ namespace NorvesLib::Modules::Physics
         void DiscardBodyStepState(BodySlot& body);
         void ReconcileActiveStates();
         void UpdateRenderInterpolationDefault(BodySlot& body);
+        void UpdateKinematicVelocities(float fixedDeltaTime);
         void IntegrateDynamics(float fixedDeltaTime);
         void ResolveContacts(float fixedDeltaTime);
         void BuildEventQueue();

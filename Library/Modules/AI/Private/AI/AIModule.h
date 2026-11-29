@@ -1,6 +1,9 @@
 ﻿#pragma once
 
 #include "AI/IAIModule.h"
+#include "AI/Archetype/SteeringArchetype.h"
+#include "AI/Flight/EngineNavTerrainSource.h"
+#include "AI/Flight/SceneQueryFlightProbe.h"
 #include "AI/Motor/LocomotionProfileCache.h"
 #include "AI/Navigation/NavObstacleSystem.h"
 #include "AI/Navigation/NavigationService.h"
@@ -30,6 +33,8 @@ namespace NorvesLib::Modules::AI
 
         INavigationService& GetNavigation() override { return m_Navigation; }
         const INavigationService& GetNavigation() const override { return m_Navigation; }
+        void SetFlightTerrainSource(const INavTerrainSource* source) override;
+        const INavTerrainSource& GetFlightTerrainSource() const override;
         ScentTrailService& GetScentTrails() override { return m_ScentTrails; }
         const ScentTrailService& GetScentTrails() const override { return m_ScentTrails; }
         bool SetNavObstacleSettings(const NavObstacleSettings& settings) override;
@@ -56,12 +61,16 @@ namespace NorvesLib::Modules::AI
 
         const Thread::Thread::ThreadId m_OwnerThreadId = Thread::Thread::GetCurrentThreadId();
         Core::Engine::Engine* m_Engine = nullptr;
+        EngineNavTerrainSource m_EngineTerrain;
+        const INavTerrainSource* m_FlightTerrain = nullptr;
         NavigationService m_Navigation;
         ScentTrailService m_ScentTrails;
         NavObstacleSystem m_Obstacles;
         NavObstacleSettings m_ObstacleSettings;
         LocomotionProfileCache m_LocomotionProfiles;
-        SteeringSystem m_Steering;
+        SteeringArchetypeCache m_Archetypes;
+        Flight::SceneQueryFlightProbe m_FlightProbe;
+        SteeringSystem m_Steering{m_Archetypes};
         bool m_bInitialized = false;
 #if NORVES_ENABLE_DEBUG_OUTPUT
         bool m_bNavDebugDrawEnabled = false;
