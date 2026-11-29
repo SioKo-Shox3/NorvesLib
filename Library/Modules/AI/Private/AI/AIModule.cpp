@@ -231,6 +231,12 @@ namespace NorvesLib::Modules::AI
             m_Navigation.RunBudget();
             m_Steering.Compute(dt, m_Navigation, stepAgents);
             m_Perception.Step(dt);
+#if NORVES_ENABLE_DEBUG_OUTPUT
+            if (m_bPerceptionDebugDrawEnabled)
+            {
+                m_PerceptionSightLineHistory.Capture(m_Perception.GetDebugSightLines(), dt, m_PerceptionDebugDrawSettings.HoldSeconds);
+            }
+#endif
         }
     }
 
@@ -276,6 +282,31 @@ namespace NorvesLib::Modules::AI
 #endif
     }
 
+    void AIModule::SetPerceptionDebugDrawEnabled(bool bEnabled)
+    {
+#if NORVES_ENABLE_DEBUG_OUTPUT
+        if (IsOwnerThread())
+        {
+            m_bPerceptionDebugDrawEnabled = bEnabled;
+            if (!bEnabled)
+            {
+                m_PerceptionSightLineHistory.Clear();
+            }
+        }
+#else
+        (void)bEnabled;
+#endif
+    }
+
+    bool AIModule::IsPerceptionDebugDrawEnabled() const
+    {
+#if NORVES_ENABLE_DEBUG_OUTPUT
+        return IsOwnerThread() && m_bPerceptionDebugDrawEnabled;
+#else
+        return false;
+#endif
+    }
+
     void AIModule::LateTick(float)
     {
         if (!IsOwnerThread() || !m_bInitialized)
@@ -293,7 +324,7 @@ namespace NorvesLib::Modules::AI
         }
 
 #if NORVES_ENABLE_DEBUG_OUTPUT
-        if (!m_bNavDebugDrawEnabled && !m_bSteeringDebugDrawEnabled)
+        if (!m_bNavDebugDrawEnabled && !m_bSteeringDebugDrawEnabled && !m_bPerceptionDebugDrawEnabled)
         {
             return;
         }
@@ -320,6 +351,10 @@ namespace NorvesLib::Modules::AI
         {
             SubmitSteeringDebug(m_Steering, world, center, {}, queue);
         }
+        if (m_bPerceptionDebugDrawEnabled)
+        {
+            SubmitPerceptionDebug(m_Perception, m_PerceptionSightLineHistory, center, m_PerceptionDebugDrawSettings, queue);
+        }
 #endif
     }
 
@@ -327,6 +362,9 @@ namespace NorvesLib::Modules::AI
     {
         if (IsOwnerThread())
         {
+#if NORVES_ENABLE_DEBUG_OUTPUT
+            m_PerceptionSightLineHistory.Clear();
+#endif
             m_Perception.Reset();
             m_Steering.Reset(m_Navigation, GetEngineWorld());
             m_Obstacles.Reset(m_Navigation);

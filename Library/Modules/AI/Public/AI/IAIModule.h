@@ -38,6 +38,11 @@ namespace NorvesLib::Modules::AI
         virtual void SetSteeringDebugDrawEnabled(bool bEnabled) = 0;
         /// 所有スレッドで操舵の描画が有効かを返す。Release では常に false。
         virtual bool IsSteeringDebugDrawEnabled() const = 0;
+
+        /// 視線・可聴範囲・視野の端・風向の描画を切り替える。Release では常に無効。
+        virtual void SetPerceptionDebugDrawEnabled(bool bEnabled) = 0;
+        /// 所有スレッドで知覚の描画が有効かを返す。Release では常に false。
+        virtual bool IsPerceptionDebugDrawEnabled() const = 0;
     };
 
     /// モジュールを登録して借用ポインタを返す。登録済みなら同じモジュールを返す。

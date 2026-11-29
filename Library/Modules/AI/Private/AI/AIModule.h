@@ -10,6 +10,10 @@
 #include "Debug/DebugConfig.h"
 #include "Thread/Thread.h"
 
+#if NORVES_ENABLE_DEBUG_OUTPUT
+#include "AI/Perception/PerceptionDebugDraw.h"
+#endif
+
 namespace NorvesLib::Modules::AI
 {
     class SteeringAgentComponent;
@@ -40,6 +44,8 @@ namespace NorvesLib::Modules::AI
         bool IsNavDebugDrawEnabled() const override;
         void SetSteeringDebugDrawEnabled(bool bEnabled) override;
         bool IsSteeringDebugDrawEnabled() const override;
+        void SetPerceptionDebugDrawEnabled(bool bEnabled) override;
+        bool IsPerceptionDebugDrawEnabled() const override;
 
         const Core::World* GetEngineWorld() const;
         void RegisterObstacle(NavObstacleComponent& obstacle);
@@ -73,6 +79,9 @@ namespace NorvesLib::Modules::AI
 #if NORVES_ENABLE_DEBUG_OUTPUT
         bool m_bNavDebugDrawEnabled = false;
         bool m_bSteeringDebugDrawEnabled = false;
+        bool m_bPerceptionDebugDrawEnabled = false;
+        PerceptionSightLineHistory m_PerceptionSightLineHistory;
+        PerceptionDebugDrawSettings m_PerceptionDebugDrawSettings;
 #endif
     };
 } // namespace NorvesLib::Modules::AI

@@ -13191,3 +13191,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U7 視覚の組（草・地形・固体の遮蔽）とデバッグ用の読み出し: 着地(直し 0 回)
 - U10 知覚のスモークの場面 `--ai-perception-smoke`: 着地(直し 0 回)
 - U8 プレイヤー向けのヒント: 着地(直し 0 回)
+- U9 知覚のデバッグ描画: 着地(直し 0 回)
