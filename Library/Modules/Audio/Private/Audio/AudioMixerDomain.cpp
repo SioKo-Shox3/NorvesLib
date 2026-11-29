@@ -63,6 +63,10 @@ namespace NorvesLib::Modules::Audio
         AudioMixerConfig config;
         config.Buses[BusIndex(AudioBusId::Master)].bPauseAffected = false;
         config.Buses[BusIndex(AudioBusId::Ui)].bPauseAffected = false;
+        for (uint32_t index = 0; index < kAudioReverbPresetCount; ++index)
+        {
+            config.ReverbPresets[index] = MakeDefaultAudioReverbPreset(static_cast<AudioReverbPresetId>(index));
+        }
         return config;
     }
 }
@@ -120,6 +124,7 @@ namespace NorvesLib::Modules::Audio::Private
     void AudioMixerDomain::BindService(IAudioService* service)
     {
         m_Service = service;
+        m_bReverbSent = false;
         for (auto& bus : m_Buses)
         {
             bus.LastSentGain = -1.0f;
@@ -180,10 +185,20 @@ namespace NorvesLib::Modules::Audio::Private
                 return;
             }
         }
+        for (const auto& preset : config.ReverbPresets)
+        {
+            if (!IsValidAudioReverbPreset(preset))
+            {
+                return;
+            }
+        }
         if (!ReplaceDuckRules(config.DuckRules))
         {
             return;
         }
+
+        std::copy_n(config.ReverbPresets, kAudioReverbPresetCount, m_ReverbPresets);
+        m_ReverbParameters = InterpolateAudioReverb(m_ReverbPresets, m_ReverbCurrent);
 
         // 作成済みのサブミックスは送り先を張り替えられないため、親は構築時の既定を保つ。
         for (uint32_t index = 0; index < kAudioBusCount; ++index)
@@ -224,7 +239,8 @@ namespace NorvesLib::Modules::Audio::Private
 
     void AudioMixerDomain::Update(float deltaSeconds, const AudioMixerActivity& activity)
     {
-        const double dtMs = std::isfinite(deltaSeconds) && deltaSeconds > 0.0f ? deltaSeconds * 1000.0 : 0.0;
+        const double dtSeconds = std::isfinite(deltaSeconds) && deltaSeconds > 0.0f ? deltaSeconds : 0.0;
+        const double dtMs = dtSeconds * 1000.0;
         float deepestDb[kAudioBusCount] = {};
         for (auto& state : m_DuckStates)
         {
@@ -258,6 +274,60 @@ namespace NorvesLib::Modules::Audio::Private
             m_Buses[index].DuckGain = DbToGain(deepestDb[index]);
         }
         SendChangedVolumes();
+        UpdateReverb(dtSeconds);
+    }
+
+    AudioResult AudioMixerDomain::SetReverbEnvironment(const AudioReverbEnvironment& environment)
+    {
+        if (!std::isfinite(environment.Enclosure) || !std::isfinite(environment.CanopyDensity))
+        {
+            return AudioResult::InvalidState;
+        }
+        m_ReverbTarget = SanitizeAudioReverbEnvironment(environment);
+        return AudioResult::Success;
+    }
+
+    AudioReverbEnvironment AudioMixerDomain::GetReverbEnvironment() const
+    {
+        return m_ReverbTarget;
+    }
+
+    AudioReverbPreset AudioMixerDomain::GetReverbParameters() const
+    {
+        return m_ReverbParameters;
+    }
+
+    void AudioMixerDomain::UpdateReverb(double dtSeconds)
+    {
+        const double weight = -std::expm1(-dtSeconds / kAudioReverbEnvironmentTimeConstantSeconds);
+        const auto approach = [weight](float current, float target)
+        {
+            const double next = current + (static_cast<double>(target) - current) * weight;
+            return std::abs(target - next) < 1e-4 ? target : static_cast<float>(next);
+        };
+        m_ReverbCurrent.Enclosure = approach(m_ReverbCurrent.Enclosure, m_ReverbTarget.Enclosure);
+        m_ReverbCurrent.CanopyDensity = approach(m_ReverbCurrent.CanopyDensity, m_ReverbTarget.CanopyDensity);
+        m_ReverbParameters = InterpolateAudioReverb(m_ReverbPresets, m_ReverbCurrent);
+
+        m_SecondsSinceReverbSend += dtSeconds;
+        if (!m_Service || m_SecondsSinceReverbSend < kAudioReverbMinUpdateIntervalSeconds)
+        {
+            return;
+        }
+        if (m_bReverbSent)
+        {
+            const float change = ComputeAudioReverbChange(m_ReverbParameters, m_LastSentReverb);
+            if (!(change > kAudioReverbChangeThreshold))
+            {
+                return;
+            }
+        }
+        m_SecondsSinceReverbSend = 0.0;
+        if (m_Service->SetReverbParameters(m_ReverbParameters) == AudioResult::Success)
+        {
+            m_LastSentReverb = m_ReverbParameters;
+            m_bReverbSent = true;
+        }
     }
 
     void AudioMixerDomain::ClearDucking()
@@ -377,6 +447,8 @@ namespace NorvesLib::Modules::Audio::Private
 
     AudioResult AudioMixerDomain::ReapplyBackendState()
     {
+        m_bReverbSent = false;
+        m_SecondsSinceReverbSend = kAudioReverbMinUpdateIntervalSeconds;
         if (!m_Service)
         {
             return AudioResult::InvalidState;

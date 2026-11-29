@@ -33,19 +33,30 @@ namespace NorvesLib::Modules::AI
         Flee,
         KeepDistance,
         Wander,
-        FollowTrail
+        FollowTrail,
+        Perch,
+        TakeOff
+    };
+
+    enum class ESteeringFlightMode : uint8_t
+    {
+        Perched,
+        TakingOff,
+        Cruising,
+        Landing
     };
 
     struct SteeringRequest
     {
         ESteeringRequest Kind = ESteeringRequest::Idle;
-        Math::Vector3 TargetPosition;      // Arrive・MoveTo の目的地
-        Core::EntityHandle TargetEntity;   // 追跡・逃走・距離維持・追従の相手
+        Math::Vector3 TargetPosition;      // Arrive・MoveTo の目的地、または止まり木のワールド位置
+        Core::EntityHandle TargetEntity;   // 追跡・逃走・距離維持・追従の相手、または止まり木の所有 Entity
         float StopRadius = 0.1f;
         float MinDistance = 6.0f;
         float MaxDistance = 10.0f;
         float FollowDistance = 2.0f;
         uint32_t Revision = 0;             // 未要求は 0。受理ごとに更新する。
+        bool bPerchNearest = false;        // Perch で TargetEntity が無効なら、最寄りの候補を選ぶ。偽なら TargetPosition を使う。
     };
 
     /// 動物の操舵設定と現在の要求を保持する。
@@ -64,6 +75,8 @@ namespace NorvesLib::Modules::AI
         PROPERTY(Core::Container::String, NavProfileName)
         PROPERTY(Core::Container::String, MotorProfilePath)
         PROPERTY(uint32_t, WanderSeed)
+        /// 飛行の設定・群れの重み・止まり木の候補を持つアーキタイプの論理パス。
+        PROPERTY(Core::Container::String, ArchetypePath)
 
     public:
         void Initialize() override;
@@ -80,7 +93,16 @@ namespace NorvesLib::Modules::AI
         bool RequestKeepDistance(Core::EntityHandle target, float minDistance, float maxDistance);
         bool RequestWander();
         bool RequestFollowTrail(Core::EntityHandle leader, float followDistance = 2.0f);
+        // 飛行個体に着地または離陸を要求する。
+        bool RequestPerch(const Math::Vector3& perchPosition);
+        bool RequestPerchOn(Core::EntityHandle perchEntity);
+        bool RequestPerchNearest();
+        bool RequestTakeOff();
         const SteeringRequest& GetRequest() const { return m_Request; }
+
+        ESteeringFlightMode GetFlightMode() const { return m_FlightMode; }
+        /// 飛行中のバンク角（rad）。
+        float GetFlightBankAngle() const { return m_FlightBankAngle; }
 
         /// AIModule が固定ステップで決めたワールド座標系の操舵速度（m/s）。
         const Math::Vector3& GetSteeringVelocity() const { return m_SteeringVelocity; }
@@ -95,6 +117,7 @@ namespace NorvesLib::Modules::AI
         bool AcceptRequest(SteeringRequest request);
         void DetachMotorAndUnregister();
         void SetSteeringVelocity(const Math::Vector3& velocity);
+        void SetFlightStatus(ESteeringFlightMode mode, float bankAngle);
         AnimalMotor& GetOrCreateMotor();
         bool EnsureMotorBinding();
         void StepMotor(float dt);
@@ -104,6 +127,8 @@ namespace NorvesLib::Modules::AI
         SteeringRequest m_Request;
         Core::Container::TUniquePtr<AnimalMotor> m_Motor;
         Math::Vector3 m_SteeringVelocity;
+        ESteeringFlightMode m_FlightMode = ESteeringFlightMode::Cruising;
+        float m_FlightBankAngle = 0.0f;
         bool m_bRegistered = false;
     };
 }

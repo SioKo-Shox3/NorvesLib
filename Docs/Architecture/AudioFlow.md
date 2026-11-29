@@ -91,9 +91,25 @@ GR76 の設定は `SoundSystem::SetMasterVolume` から Master のスライダ�
 
 `SoundSystem::Shutdown` が呼ぶ `ResetActivity()` とミキサーの `Shutdown()` は、全規則の減衰を 0 dB、残りの保持時間を 0 ms、全バスのダッキングの線形利得を 1 に即座に戻す。
 
+### リバーブ
+
+屋外・森・屋内の 3 プリセットは、それぞれ I3DL2 の `PLAIN`・`FOREST`・`ROOM` を基にした 13 欄の値を持つ。`MakeDefaultAudioReverbPreset` が返す既定値と、同梱の `Assets/Audio/Mixer.json` の値は一致する。
+
+`IAudioMixer::SetReverbEnvironment` に `AudioReverbEnvironment{Enclosure, CanopyDensity}` を渡す。閉鎖度 `Enclosure` は屋外で 0、屋内で 1、樹冠密度 `CanopyDensity` は開けた場所で 0、密な森で 1 とする。初期値はどちらも 0。GR75 の環境とゾーンがこの入力を供給するまでは手動で与える。ミキサーは有限値を [0, 1] に収めて目標として保存する。どちらかが非有限なら両方の目標を保ち、`InvalidState` を返す。
+
+1. `UpdateReverb` はフレームごとに閉鎖度と樹冠密度を個別に平滑化する。各入力を `x += (目標 − x) × (1 − exp(−dt / τ))` で寄せる（dt は秒、τ = 0.25 秒）。更新後の目標との差が 1e-4 未満なら目標にそろえる。
+2. 平滑化した樹冠密度を c、閉鎖度を e とし、13 欄のそれぞれで `lerp(lerp(Outdoor, Forest, c), Indoor, e)` を求める。ここで `lerp(a, b, t) = a + (b − a) × t`。e = 1 なら樹冠密度にかかわらず屋内の値になる。
+3. 送信は前回の試行から 0.1 秒以上空ける。サービスに結び付けた後の初回と `ReapplyBackendState()` の後だけは、変化量を問わず現在値を送る。`ReapplyBackendState()` は待ち時間も満たした状態に戻す。送信成功後は、各欄の「前回成功値との差の絶対値 ÷ その欄の範囲幅」の最大値が 0.005 を超えたときだけ送る。`ApplyConfig` や `Mixer.json` の再読み込みでも前回成功値を保持し、同じ基準で比較する。両入力が目標に達しても、バックエンドの値には閾値以下の差が残ることがある。
+
+`IAudioService::SetReverbParameters` はサービスの状態と 13 欄の値を検査し、バックエンドの SPI `IAudioBackend::SetReverbParameters` に渡す。XAudio2 は Master バスの作成時に、エンジンと同じ DLL から `CreateAudioReverb` を動的に取得する。生成したリバーブ効果を専用の 2 ch・48 kHz の submix に載せ、その出力を Master バスに送る。更新時は mB の値を整数に丸め、I3DL2 の値をネイティブ形式に変換して効果に適用する。
+
+`SoundSystem` は voice の作成時に `AudioVoiceDesc::ReverbSendGain` を 3D では 1、2D では 0 に設定し、サービスがその値をバックエンドへ渡す。3D の声はドライ音を選択した出力バスに送り、2 本目の send でリバーブの submix に送る。ウェット側の行列は、距離利得とパンを含むドライ側の左右の係数に、`ReverbSendGain` と、声の出力バスから Master の手前までの各バスの音量の積を掛ける。経路上のバスの音量が変わると、XAudio2 はそのバスを経由する声のウェット側の行列を更新する。2D の声には 2 本目の send を作らない。
+
+Se・Ambient などのバスにミキサーが設定する音量には、ダッキングとポーズの倍率が含まれる。子バスの音量を下げるとリバーブへの送りも下がるが、すでに submix に入った音の残響は減衰し終わるまで残る。Master の音量は submix の出力が Master を通るときに掛かる。XAudio2 がリバーブの submix を作れなかった場合も、声はドライ音だけで鳴る。この場合、`SetReverbParameters` は `BackendFailure` を返す。ミキサーは未送信のまま、前回の試行から 0.1 秒経過した最初の更新でパラメータの送信を再試行する。
+
 ### Mixer.json の書式と読み込み
 
-最初の `SoundSystem::LoadBank` で、バンクと同じ AssetSystem から論理パス `Audio/Mixer.json`（実ファイル `Assets/Audio/Mixer.json`）を一度だけ読む。明示的に `IAudioMixer::LoadConfig` を試行済みなら自動読み込みは省く。UTF-8 の JSON オブジェクトで、`version` は数値の 1 が必須。`buses` と `ducking` は省略できる。リバーブの欄は `G16-GR73-REVERB-OCCLUSION` で追加する。
+最初の `SoundSystem::LoadBank` で、バンクと同じ AssetSystem から論理パス `Audio/Mixer.json`（実ファイル `Assets/Audio/Mixer.json`）を一度だけ読む。明示的に `IAudioMixer::LoadConfig` を試行済みなら自動読み込みは省く。UTF-8 の JSON オブジェクトで、`version` は数値の 1 が必須。`buses`、`ducking`、`reverb_presets` は省略できる。
 
 | 欄 | 値と省略時の扱い |
 |---|---|
@@ -104,7 +120,21 @@ GR76 の設定は `SoundSystem::SetMasterVolume` から Master のスライダ�
 | `target` / `duck_db` | 下げるバスの小文字名と、目標の減衰量（−96 ～ 0 dB）。両方必須 |
 | `attack_ms` / `hold_ms` / `release_ms` | 各 0 ～ 60000 の整数。省略時は順に 100、0、500 ms |
 
-ファイルが見つからない場合や、未知のキー・重複・値の範囲外など不正な項目が一つでもある場合は、設定全体に既定値を適用して再生を続ける。診断ごとに `AUDIO_MIXER config=default reason=... detail=...` を記録する。
+`reverb_presets` は `outdoor`、`forest`、`indoor` をキーとするオブジェクトで、各プリセットもオブジェクトである。プリセットと個々の欄は省略でき、省いた部分には該当するプリセットの既定値を使う。各欄は有限の数値で、下表の範囲には両端を含む。
+
+| キー | 内容 | 範囲 |
+|---|---|---|
+| `wet_dry_mix` | 効果の出力に占めるウェット音の割合 | 0 ～ 100 % |
+| `room` / `room_hf` | 室内の残響レベル / その高域の相対レベル | 各 −10000 ～ 0 mB |
+| `room_rolloff_factor` | 残響の距離減衰係数 | 0 ～ 10 |
+| `decay_time` | 残響の減衰時間 | 0.1 ～ 20 秒 |
+| `decay_hf_ratio` | 高域の減衰時間の比 | 0.1 ～ 2 |
+| `reflections` / `reflections_delay` | 初期反射のレベル / 遅延 | −10000 ～ 1000 mB / 0 ～ 0.3 秒 |
+| `reverb` / `reverb_delay` | 後期残響のレベル / 遅延 | −10000 ～ 2000 mB / 0 ～ 0.1 秒 |
+| `diffusion` / `density` | 残響の拡散度 / 密度 | 各 0 ～ 100 % |
+| `hf_reference` | 高域の基準周波数 | 20 ～ 20000 Hz |
+
+ファイルが見つからない場合や、未知のプリセット名・未知の欄・キーの重複・型違い・範囲外の値など不正な項目が一つでもある場合は、設定全体に既定値を適用して再生を続ける。診断ごとに `AUDIO_MIXER config=default reason=... detail=...` を記録する。
 
 `ReapplyBackendState()` は Master から順に全バスの作成を試み、続いて全バスの現在の音量を再送する。音声モジュールの初期化は、サービスの初期化後に全バスの作成と音量の反映が成功したときだけ完了する。バスの設定に失敗すると `AUDIO_MIXER bus_setup=failed result=<n>` を記録する。使用中のバックエンドが Null 以外で、切替が許可されていれば、`bus_setup_failed` を理由に Null バックエンドへ切り替え、全バスの作成と音量の反映をやり直す。切替できない場合や再試行にも失敗した場合は、初期化済みのサービスを停止し、モジュールの初期化は失敗を返す。
 
@@ -186,6 +216,17 @@ XAudio2 の callback は別スレッドから届きうるが、voice の状態�
 
 ### 遮蔽とローパス
 
+`ISoundSystem::GetSpatialVoices(outVoices)` は出力配列をクリアし、活動中の 3D インスタンスのうち、有効な物理 voice を持ち、休眠中でも停止発行済みでもないものを 1 声 1 件で格納する。列挙時点でサービスがその世代の物理 voice を `Playing` で保持している声だけを含む。`AbortVoice` の直後やサービスの `Shutdown` の直後には、次の `SoundSystem::Update` を待たずに対象から外れる。一時停止中の声は状態が `Playing` のままなので含む。フェードアウト中でも物理 voice への停止発行前なら含む。`OcclusionMode` の値で列挙対象を絞り込まない。所有スレッド以外からの呼び出しや終了後は出力配列が空になる。記録は論理サウンド層の `SoundSystem` が所有する。モジュールが `SoundSystem` をサービスに結び付けている間は、`IAudioService::GetSpatialVoices(outVoices)` からも同じ記録を列挙できる。結び付いていなければ出力配列は空になる。サービスの終了後も `IAudioService::GetSpatialVoices` は空の配列を返す。
+
+| `AudioSpatialVoiceRecord` の欄 | 内容 |
+|---|---|
+| `Instance` / `Voice` | 論理インスタンス / 物理 voice のハンドル |
+| `EmitterPosition` / `ListenerPosition` | 音源の反映済み位置 / 現在のリスナー位置。`SetEmitterPosition` で予約した位置は次の `Update` 後に現れる |
+| `OcclusionMode` / `RearHighFrequencyFactor` | 遮蔽モード / 背後の音の高域に掛ける係数（1 で減衰なし） |
+| `SoundClass` / `Priority` | 声の音響分類 / 優先度（大きいほど優先） |
+
+この記録を読み、遮蔽の適用口へ渡す処理は `G16-GR73-ACOUSTICS-AI-WIRE` の範囲とする。
+
 `SoundSystem` は 3D の定義から物理 voice を開始すると、`IAudioOcclusion::TrackVoiceAcoustics` に音源の位置、定義の `sound_class`（既定は `ambient`）、優先度を渡して追跡を始める。声の奪取・休眠で停止に失敗して声が鳴り続ける間は、遮蔽の追跡と平滑化中の値を保ち、声を実際に手放すときだけ追跡を外す。
 
 音声モジュールは毎 Tick、GR73 が解決したリスナー位置を `SetResolvedListenerPosition` で更新器へ渡す。`MainCamera` では主カメラの位置、`Entity` と `Hybrid` では選んだ `AudioListenerComponent` の Entity の位置を使う。既定の姿勢へ退避したときは `ClearResolvedListenerPosition` で解決位置を外す。呼び手が `IAudioOcclusion::SetListenerPosition` で明示した位置は、次に 1 声以上を評価する更新で優先して使い、その更新で消費する。評価する声が無い更新では明示位置を保留する。明示位置がなければ解決位置を使い、どちらもなければ経路を評価しない。
@@ -203,6 +244,7 @@ XAudio2 は遮断周波数 `f` を `2·sin(π·f/fs)` でフィルタ係数に�
 ### 休眠(virtual voice)
 
 1 voice に渡せる PCM は 2 GiB（`kAudioMaxVoicePcmBytes`、XAudio2 の単一バッファの上限）までとする。上限を超えると `IsPlayableVoiceDesc` の検査により開始時の距離にかかわらず `InvalidState` を返し、休眠のハンドルも発行しない。
+開始時の距離が `MaxDistance` × 1.05 を超える 3D の要求は、足音が使う `PlayAtClip` ではインスタンスとハンドルを作らずに `Rejected` で断り、ほかの再生の口では距離による休眠からの開始を許す。
 休眠中も論理インスタンスと `SoundInstanceHandle` は有効である。`SoundSystem::Instance` は定義から写した値、選んだ clip（`TSharedPtr<AudioClipResource> Clip`）、音量・ピッチ・位置を保持する。物理の voice は手放し、`Voice` は無効の値になる。
 再生開始時に PCM の所有権を共有し、形式とフレーム数を控える。元の clip が `Unload()` された後も、この控えで再生位置を進め、復帰時には同じ PCM から clip を作り直す。
 
@@ -235,3 +277,36 @@ XAudio2 は遮断周波数 `f` を `2·sin(π·f/fs)` でフィルタ係数に�
 この 3 欄は `StolenVoiceCount` と同じく論理サウンド層が数え、ボイス層では 0 のままとする。`SoundSystemDiagnostics::ActiveInstanceCount` は休眠中を含む論理インスタンス数である。
 
 休眠・復帰の切替にフェードは掛けない。距離による切替点では距離利得が 0 であり、呼び出し側の指定では GR75 が −55 dB 未満で休眠させるため、切替の段差は聞こえない前提である。受入れの閾値は [GR73 3D 定位とリスナーの受入れ記録](../AudioValidation/GR73Acceptance.md#受入れの閾値)を参照。
+
+## GR75 の足音
+
+音声モジュールが足音の仕組みを所有し、`IAudioModule::GetFootstepSystem()` で `IFootstepSystem` を返す。定義の再読込、接地の通知、地表の照会、位相の累積、毎フレームの更新はすべて GameThread で行う。部品は `Library/Modules/Audio` の `NorvesAudioDomain` にある。
+
+| 置き場 | 役割 |
+|---|---|
+| `Public/Audio/FootstepSystem.h` | `IFootstepSystem` は接地と定義を受け取る。`FootfallEvent` は Entity、足の番号、足のワールド位置、速度、歩様の番号、強さを運ぶ。`ISurfaceQuery` は足の位置から地表名・濡れ・水深を返す。 |
+| `Public/Audio/FootstepSystem.h`、`Private/Audio/FootfallPhaseAccumulator.cpp` | `FootfallPhaseAccumulator` は接地の印がない動きで前の接地からの距離を `double` で持ち越し、速度の大きさ × 経過秒数を加える。累計が歩幅以上になるたびに接地し、足の番号を順に返す。 |
+| `Private/Audio/FootstepDefinition.h` / `.cpp` | `FootstepDefinition` は足音の JSON を解析・検査し、接地の強さを音量とピッチに写す曲線を評価する。 |
+| `Private/Audio/FootstepSystemImpl.h` / `.cpp` | `FootstepSystemImpl` は地表に合う項目を引き、層ごとに音を選んで鳴らす。有効な定義と次の更新で使う定義を持つ。 |
+
+### 1 回の接地から再生まで
+
+1. GR11 のアニメーションの接地の印 `Foot.<脚>.Down`、または `FootfallPhaseAccumulator` が返した足の番号をもとに、呼び出し側が `FootfallEvent` を組み立てる。`SubmitFootfall` は有効な定義を使い、その場で接地を解決する。
+2. `SetSurfaceQuery` で借りた `ISurfaceQuery` の `Query(event.Position)` で足元を調べる。供給がなければ地表名は `default`、`Wetness` と `PuddleDepth` は 0 とする。空の地表名も `default` とする。
+3. `footstep.<歩様>.<地表>` → `footstep.<歩様>.default` → `footstep.default.<地表>` → `footstep.default.default` の順に引き、重複を飛ばして最初に見つかった項目を使う。`silent: true` は明示の無音である。最後まで見つからなければ鳴らさず、最初のキーを `LastUnresolvedKey` に記録して `Rejected` を返す。登録と検索には同じ FNV-1a ハッシュ関数を使い、キーの長さに制限はない。
+4. 各項目の `dry` と `wet`、水しぶきの `splash` の層ごとに、有効なクリップを `(SoundId, クリップの添字)` の組で集める。定義を引けない音と、有効なステレオクリップを一つでも含む音は丸ごと外し、`FOOTSTEP_SOUND_EXCLUDED` で警告する。無効なクリップは飛ばす。同じ資源を指すクリップ、または形式・フレーム数・PCM の内容がすべて等しいクリップは一つの候補にまとめる。
+5. `Intensity` を [0, 1] に収め、曲線から音量と半音単位のピッチを求める。濡れに応じて乾いた層から濡れた層へ等パワーで移り、補間係数 t が 1 なら乾いた層、0 なら濡れた層の利得は 0 になる。濡れた層がなければ乾いた層の利得は 1 である。水しぶきは水深に応じて重ね、水深が `begin_depth` 以下なら利得は 0 である。音を指定した層で利得と音量がともに正なら再生の対象となる。候補が空なら、その層を鳴らさずに `PlayFailedCount` を増やす。
+6. `no_repeat` が true なら層ごとの袋の読み位置にある候補を取り出し、false なら毎回独立に一様に選ぶ。選んだクリップを `SoundSystem::PlayAtClip` で指定し、`World3D` で接地時の足のワールド位置に鳴らす。`Volume` は音量 × 層の利得、`PitchSemitones` は曲線で求めた値とする。
+7. 袋の読み位置は取り出した時点で保ち、再生に成功したときだけ直前の候補を更新して一つ進める。クールダウン、重複の抑止、発音数の上限などで失敗した層は `PlayFailedCount` に数え、その接地では別の候補を試さずに見送る。聞こえる距離の外で休眠から始まるために `PlayAtClip` が `Rejected` で断った層も同様に扱う。同じ読み位置で失敗が `kRefusalLimit`（3）回続くと、読み位置を保ったまま候補を入れ替える。交換先からは直前に鳴った候補を除き、同じ読み位置でまだ試していない候補を優先する。まずその巡の残りを探し、なければ読み位置より前を探す。直前以外の候補を全部試したら、今拒否された候補の印だけを残し、同じ順でもう一巡する。再生に成功したときと候補を作り直したときは、すべての印を消す。交換先がなければ同じ候補を次の接地で試す。候補が二つ以上なら、袋を混ぜ直すときも先頭を直前に鳴った候補と異なるものにする。
+
+歩様の識別子は `locomotion.v1` の歩様の番号（現在は名前のない 0..3）である。`locomotion.v1` の形式を保ち、音のキーに使う名前は足音の JSON の `gait_names[GaitId]` から引く。範囲外の番号は `default` とする。地表には表面の登録簿（`Scene/SurfaceRegistry.h` の `SurfaceRegistry`）の名前を使い、ASCII の大文字小文字を区別しない。この照会に `SurfaceTagComponent` の新設や物理の公開型への欄の追加は要らない。
+
+### 再読込と 1 フレームの更新
+
+`Reload(bytes)` は現在の `SoundSystem` の定義に照らして JSON と参照先の音を検査する。通れば定義を保留し、不正なら有効な定義と保留中の定義を保ち、診断を返す。音声モジュールの `Tick` はリスナーと音源の位置を同期した後、`SoundSystem::Update` の直前に `FootstepSystemImpl::Update` を呼ぶ。ここで保留中の定義を有効にし、層ごとの候補と袋を作り直す。以降の接地から新しい定義を使う。
+
+`SoundSystem` は `RegisterDefinition` で登録したとき、`UnregisterDefinition` で登録を外したとき、`Shutdown` で定義を消去したときに、`GetDefinitionVersion` が返す版を増やす。`LoadBank`・`UnloadBank` による登録・解除もこの版に反映される。足音は `Update` と各接地の再生前に版を比べ、変わっていれば全層の候補と袋を作り直す。`SetSoundSystem` で結び直した後も、次の更新または再生前に作り直す。
+
+各層は直前に再生に成功したクリップの PCM・形式・フレーム数の写しを持ち、候補を作り直すときにその中身を候補のクリップと比べる。元のクリップが `Unload` された後に同じ中身のクリップが登録し直されても、直前に鳴ったものとみなす。足音の定義を切り替えるときは、同じキーの項目の `dry` と `wet` がそれぞれの写しを引き継ぎ、水しぶきの写しは共通の `splash` が引き継ぐ。`no_repeat` が true で異なる候補が二つ以上あれば、候補や袋を作り直した後の最初の再生でも、そのクリップが続かない。音声モジュールの `Shutdown` は `FootstepSystemImpl::Shutdown` を呼び、`SoundSystem` と地表の照会を外し、各層の候補と直前のクリップの写しを手放す。足音の定義と診断は保つ。`Initialize` の中で `SoundSystem` を作り直すときは `SetSoundSystem` で結び直し、各層の直前のクリップの写しを引き継ぐ。
+
+既定の足音データと、気象の濡れ・地形の地表・アニメーションの接地・移動の歩様への接続は `G16-GR75-REAL-INPUTS`、定義ファイルの監視は G18 の GR99 が扱う。定義の例と受入れ条件は [GR75 足音の受入れ記録](../AudioValidation/GR75Acceptance.md)を参照。

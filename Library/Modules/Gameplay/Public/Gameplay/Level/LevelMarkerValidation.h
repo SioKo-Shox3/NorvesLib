@@ -20,7 +20,9 @@ namespace NorvesLib::Modules::Gameplay::Level
         DuplicateKey,
         MissingLevelMarker,
         TerritoryWithoutZone,
-        OrphanTrailPoint
+        OrphanTrailPoint,
+        /// 寝床の PointId と見どころの PoiId は型ごとに検証し、同じ Entity 内も含め、空でない ID の2件目以降はその ID を Key に入れる。
+        DuplicateMarkerId
     };
 
     struct LevelMarkerIssue

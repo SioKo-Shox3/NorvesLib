@@ -11,8 +11,10 @@ set(AUDIO_PUBLIC_HEADERS
     Public/Audio/AudioListener.h
     Public/Audio/AudioListenerComponent.h
     Public/Audio/AudioMixer.h
+    Public/Audio/AudioReverb.h
     Public/Audio/AudioSpatial.h
     Public/Audio/AudioTypes.h
+    Public/Audio/FootstepSystem.h
     Public/Audio/IAudioModule.h
     Public/Audio/IAudioOcclusion.h
     Public/Audio/IAudioService.h
@@ -46,6 +48,7 @@ add_library(NorvesAudioDomain STATIC
     Private/Audio/AudioMixerConfig.h
     Private/Audio/AudioMixerDomain.cpp
     Private/Audio/AudioMixerDomain.h
+    Private/Audio/AudioReverb.cpp
     Private/Audio/AudioServiceModule.cpp
     Private/Audio/AudioListenerComponent.cpp
     Private/Audio/AudioListenerResolver.cpp
@@ -54,6 +57,11 @@ add_library(NorvesAudioDomain STATIC
     Private/Audio/AudioOcclusionUpdater.cpp
     Private/Audio/AudioSpatialHost.h
     Private/Audio/AudioSpatial.cpp
+    Private/Audio/FootfallPhaseAccumulator.cpp
+    Private/Audio/FootstepDefinition.h
+    Private/Audio/FootstepDefinition.cpp
+    Private/Audio/FootstepSystemImpl.h
+    Private/Audio/FootstepSystemImpl.cpp
     Private/Audio/SoundBank.h
     Private/Audio/SoundBank.cpp
     Private/Audio/AudioClipLoader.h
@@ -108,6 +116,7 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES
     Private/Audio/AudioMixerConfig.h
     Private/Audio/AudioMixerDomain.cpp
     Private/Audio/AudioMixerDomain.h
+    Private/Audio/AudioReverb.cpp
     Private/Audio/AudioModule.cpp
     Private/Audio/AudioServiceModule.cpp
     Private/Audio/AudioListenerComponent.cpp
@@ -117,6 +126,11 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES
     Private/Audio/AudioOcclusionUpdater.cpp
     Private/Audio/AudioSpatialHost.h
     Private/Audio/AudioSpatial.cpp
+    Private/Audio/FootfallPhaseAccumulator.cpp
+    Private/Audio/FootstepDefinition.h
+    Private/Audio/FootstepDefinition.cpp
+    Private/Audio/FootstepSystemImpl.h
+    Private/Audio/FootstepSystemImpl.cpp
     Private/Audio/SoundBank.h
     Private/Audio/SoundBank.cpp
     Private/Audio/AudioClipLoader.h
