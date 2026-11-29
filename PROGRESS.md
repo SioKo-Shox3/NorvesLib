@@ -13804,3 +13804,53 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 反復 1 の記録のとおり。出力装置の無い環境（Null）でも、ワンショットのストリームは最後のチャンクまで提出してから終わる。
 - Next: G16-GR74-SOUND-STREAM-WIRE。
 - Notes: Null のストリームは時間の代わりに Tick ごとに 1 本（4096 フレーム）進むので、実時間より速く終わる。XAudio2 の部分（`BuffersQueued` を空きの合図に使うこと、停止とフラッシュの後に本数が 0 になる時期）は実機で G16-GR74-STREAM-CHECK が確かめる。撮影・計測・試験は回さない決まり。
+
+## G13-GR21-NVNAV-COOK 統合ブランチの取り込み（2026-11-29、run 20261129-195224・反復 2）
+- Done: `feature/scene-launcher` を取り込み、`Library/Modules/AI/Public/AI/Ports/INavTerrainSource.h` の衝突を解いた。このブランチの `SampleSurfaceSlopeDegrees`（ナビの焼きが面の傾斜を読む）と統合ブランチの `IsHeightAvailable`（匂いの道が読み込み済みの高さだけを使う）は、どちらも既定の実装つきの別の仮想関数なので両方を残した。`TASKS.md`・`PROGRESS.md` は統合ブランチ側を採り、この項目の status を done に戻した。
+- 証拠: 取り込んだ先頭で `cmake --build build --config Debug --target AssetCook Game -- /m:1` が EXIT=0・error 0 で `AssetCook.exe`・`Game.exe` を生成、`python -m py_compile Scripts/Level/validate_level.py Scripts/Level/nvnav_reader.py` が EXIT=0。試験は決まりどおり作っていない・回していない。
+- Next: タイルの出し入れ（G13-GR21-NAV-STREAMING）。
+- Notes(G13-GR21-NVNAV-COOK): Game の画面に新しく見えるものは無い。撮影・計測の確かめは回さない決まり。
+- U1 NVNAV v0 の形式・読み手・書き手を Core に足す: 着地(直し 0 回)
+- U2 実行時と cook の時の地形の読み口（INavTerrainSource）と草のコストを AI に足す: 着地(直し 0 回)
+- U3 コライダーと散布の衝突の形から静的な足跡を作る関数を AI に足す: 着地(直し 0 回)
+- Notes(G13-GR21-NVNAV-COOK): Entity つきの `ColliderComponent` には形・大きさ・トリガーを読む公開の口が無く（Physics は paths の外）、AI の private の写し（`NavPhysicsFootprints`）は `StaticColliderDesc` からだけにした。cook は静的な物の一覧の JSON（中立の `NavStaticCollider` の形）で Entity つきと detached の両方のコライダーを受ける。
+- U4 Python の NVNAV の読み手と、配置の検査の --nav 切り替え: 着地(直し 0 回)
+- U5 NavTile と NVNAV の相互の写しを AI に足す: 着地(直し 0 回)
+- U6 AssetCook に NavCooker と --kind world --format nvnav.v0 の入口を足す: 着地(直し 0 回)
+## G13-GR21-NVNAV-COOK 仕上げ（2026-11-29、run 20261129-060446・反復 2）
+- Done: NVNAV v0 の形式と C++ の読み手・書き手（`CookedNavFormat.h`・`CookedNavLoader.cpp`。World の entry type `Nav0`・format `nvnav.v0` で運び、AssetKind は増やさない）、地形の読み口 2 つ（実行時の `EngineNavTerrainSource`、cook の時の `CookedTerrainNavSource`）と草のコスト `ComputeNavGrassQ`、コライダーと散布の衝突の形からの静的な足跡（描画のメッシュは使わない）、`NavTile` と NVNAV の相互の写し（`NavCookedTiles`）、AssetCook の `--kind world --entry-type Nav0 --format nvnav.v0`（`NavCooker`。nav の spec JSON と静的な物の一覧の JSON を読み、地形の cooked_hash が食い違えばエラー）、配置の検査 `validate_level.py --nav`（`nvnav_reader.py`。通行は Flags、寝床の到達はタイルをまたいで併合した Region。与えなければ今の格子の判定のまま）。入力の形は `Docs/Architecture/NVNAVv0.md`。
+- 証拠: `.harness/relay/G13-GR21-NVNAV-COOK-U6-verify.txt`（`cmake --build build --config Debug --target AssetCook Game -- /m:1` が build_exit=0・errors=0 で `AssetCook.exe`・`Game.exe` まで生成。使い捨ての cook（9×9 の平らな地形と箱 1 個）で `NAV_COOKED tiles=4 cells=256 blocked_cells=36 regions=4 footprints=1 water=none`、同じ指定で 2 回焼いたパッケージがバイト一致、cooked_hash を 1 桁変えると exit 1）。
+- 試験: done-when の `NavBakeFormatTest`・`AssetCookNavSmoke`・`test_validate_level.py` のケースは作らず回していない（人の決まり）。
+- 見どころ: ゲームの見た目と起動の流れは変えていない（cook と配置の検査の道具だけ）。
+- Next: ランナーの評価者の反証（アセットロードは危険地帯）。タイルの出し入れ（G13-GR21-NAV-STREAMING）は `ReadNavTileFromCookedNav` でタイルを戻す。
+- Notes(G13-GR21-NVNAV-COOK): 水域（川・湖）のデータを作る段階は今の一覧に無い。水深の層 `WDP0`（`terrain.water.depth`、R8/R16 UNorm × 8 m）を持つ NVTRN だけ WaterShallow/WaterDeep を焼き、無ければ水なし（`water=none`）。UNCERTAIN: 水域を作る段階が無いことは作者の確認待ち。
+- Notes(G13-GR21-NVNAV-COOK): `NavGridDesc` の原点が float なので、NVTRN の原点が float で正確に表せないとき cook はエラーにする。足跡はタイルごとに振り分けず全部を各タイルの焼きへ渡す。性能（100 万セル・200 m の経路の展開数・時間）は測っていない。
+- Notes(G13-GR21-NVNAV-COOK): `--nav` を与えたときだけ、持ち場の足元に通れない標本があれば (c) に `territory_impassable` を出す。配置の検査は numpy が要る（この機械の既定の python には無く、前からの事情）。
+- Notes(G13-GR21-NVNAV-COOK): 反復 1(run 20261129-104018): verify の `python -m unittest discover -s Scripts/Level/tests -v` は TEST-REMOVE-1114 で消した `Scripts/Level/tests` を指していて、試験を作らずには通らない(ランナーが「回していない」として外すのは ctest の行だけ)。この行の扱いの判断を `blocked/G13-GR21-NVNAV-COOK.md` に書いた(推奨: この verify の行を項目から消して done にする)。
+## G13-GR21-NVNAV-COOK 完了（2026-11-29、run 20261129-104018・反復 2）
+- Done: 判断役の判断（案 A）どおり、TASKS.md のこの項目の verify から `python -m unittest discover -s Scripts/Level/tests -v` の行を外し、notes に「done-when (5) の試験と python の verify の行は 2026-11-14 のユーザー決定により無いものとして扱う」を 1 行足して done にした。実装は U1〜U6 で着地済み（上の「仕上げ」の節）。
+- 証拠: `.harness/runs/20261129-104018/G13-GR21-NVNAV-COOK-build.txt`（`cmake --build build --config Debug --target AssetCook Game -- /m:1` が build_exit=0・エラー 0 件で `AssetCook.exe`・`Game.exe` まで生成）。ctest の行と試験は決まりどおり回していない。
+- Notes(G13-GR21-NVNAV-COOK): Game の画面に新しく見えるものは無い（cook の道具と配置の検査の入口）。人が試すなら、nav の spec JSON（`Docs/Architecture/NVNAVv0.md`）を `AssetCook --kind world --entry-type Nav0 --format nvnav.v0` で焼き、できた NVNAV を `Scripts/Level/validate_level.py --nav <NVNAV>` に渡す。水域データの UNCERTAIN（上の節）は作者の確認待ちのまま。
+- 要起票: 同じ形の verify（`python -m unittest discover -s Scripts/{Level,Map,Accessibility}/tests -v`）が TASKS.md の G12-GR93-VALIDATE（6659 行）・G12-GR94-MAP-COMPOSE-COOK（6688 行）・G15-GR70-MAP-PYRAMID（9276 行）・G15-GR120-COLOR-FLASH（9338 行）に残っている。指す `tests` のフォルダは TEST-REMOVE-1114 で消えているので、`ImportError: Start directory is not importable` で必ず落ちる。ランナーの NO_TESTS を `python -m unittest`・`pytest` の行にも広げる（MyWorkflow の `loop.mjs` の変更）か、各項目の行を同じ扱いで外す。
+- U7 NVNAV の Flags と Region の整合を C++ の書き手と読み手で検査する: 着地(直し 0 回)
+- U8 Python の NVNAV の読み手の整合の検査と、配置の検査の通行の判定をナビのセルで引く: 着地(直し 0 回)
+- U9 焼きの水深のしきい値を正の水深だけで比べ、地表の面の傾斜を地形の読み口から取る: 着地(直し 0 回)
+- U10 静的な足跡を物理と同じワールドの衝突形状から作る: 着地(直し 0 回)
+- U11 cook の静的な物の入力に G12 の配置ファイルと Entity の局所姿勢を足す: 着地(直し 0 回)
+## G13-GR21-NVNAV-COOK 差し戻しの直し（2026-11-29、run 20261129-104018・反復 3）
+- Done: 評価の指摘 5 件を直した。(1) `validate_level.py --nav` は匂いの痕跡を標本の実座標、持ち場の足元を重なるナビのセル、見どころの間の経路をナビの通行セルの格子（`NvnavGrid.dense_grid`）と連結成分で判定し、地形の節点へ丸めない。(2) 焼きは水深が正のセルだけを浅瀬・深水のしきい値と比べる（しきい値 0 でも乾いた地面は水にならない）。(3) `INavTerrainSource::SampleSurfaceSlopeDegrees` を足し、実行時は `TerrainSystem::SampleGround` の傾斜、cook の時は `TerrainHeightField::SampleNormal(Face, 0)` を返し、焼きは高さの中心差分との大きい方で SlopeQ・SteepSlope を決める。(4) 静的な足跡は Physics の `BuildColliderWorldShape`（Entity つきは所有者の変換と局所姿勢、detached は世界変換）で作った形状の投影にし、散布も物理の `BuildScatterCollider` と同じ形を通す。cook の `statics` は参照の配列と、G12 の配置ファイル（`format: "norves.static-colliders.v1"`、物理と同じ読み方。散布名は `scatter_sources` で NVSCT を引く）を受け、Entity つきは `local_position`・`local_rotation` を受ける。使われていなかった `MakeNavStaticCollider` は外した。(5) 通れないセル（Flags & 0x1D）は Region 0・通れるセルは 1 以上でなければ、C++ の書き手と読み手・Python の読み手が `RegionFlagsMismatch` で拒み、Python のタイル境界の併合は境の両セルが通れるときだけにした。
+- 証拠: 最後の単位の確かめ（`cmake --build build --config Debug --target AssetCook Game -- /m:1` が exit 0・error 0）と、使い捨ての cook（9×9 の平らな地形）: 直立のカプセル（半径 0.5）の拡大 [1,10,1] と [1,1,1] がどちらも `blocked_cells=9`、G12 の配置ファイル（箱と球）を直に渡して `footprints=2`、水深のしきい値を両方 0 にしても `blocked_cells=8`（静的な物だけ）・`water=none`、2 回焼いたパッケージ 1008 バイトが一致。配置の検査は、numpy を作業ツリーの中に入れた使い捨ての確かめで、境の接点を塞いだ 2 タイルが別の成分、0.25 m のナビの列 5 だけを塞ぐと `x=1.375` が通れない、その列を越える A* の経路が無いことを見た。試験は決まりどおり作っていない・回していない。
+- Notes(G13-GR21-NVNAV-COOK): AI は物理と同じ形状の合成を使うため、`Library/Modules/AI/CMakeLists.txt` の private の include に `Library/Modules/Physics/Private` を足した（`ColliderShapeTransform.h` を読むだけ）。
+- Notes(G13-GR21-NVNAV-COOK): Entity つきのコライダーの形はゲームのコードが設定してシーンに保存されないので、cook では作者がナビの静的な物の一覧に Entity の世界変換と ColliderComponent の局所姿勢を書く。G12 の配置の散布の上書きは、物理がセルの境界で個体を絞るのに対し、ナビは散布の全チャンクの個体を使う。
+- Notes(G13-GR21-NVNAV-COOK): `NavCooker.cpp` のエラーの接頭辞 `AssetCook error:` は AssetCook 全体で機械が照合する接頭辞（`CookedTerrainQuery.cpp` と同じ）なので英語のまま、理由の文は日本語。`std::string`・`std::vector` は AssetCook の既存の `Detail::` の API の型に合わせた所だけで使う。
+- Notes(G13-GR21-NVNAV-COOK): `dense_grid` はタイルの外接範囲全体に 1 セルあたり 9 バイトを使うので、疎で広いナビでは配置の検査のメモリが大きくなる。
+- U12 G12 の配置の散布の上書きを、参照に書いたセルの範囲の個体にだけ掛ける: 着地(直し 0 回)
+- U13 配置の検査の持ち場の足元を、持ち場と地形の共通部分に重なるナビのセルで数える: 着地(直し 0 回)
+## G13-GR21-NVNAV-COOK 差し戻しの直し（2026-11-29、run 20261129-162113・反復 1）
+- Done: 判断役の判断に従い、評価の残り 2 件を直した。(1) G12 の配置の散布の上書きは、参照に必須の `cell_bounds_xz`（その配置を中身に持つセルの manifest の `bounds` の X と Z。`[minX, minZ, maxX, maxZ]`）を `NavScatterColliderOverride::CellBounds` に入れ、物理の `StaticColliderPayloadHandler` と同じチャンクの AABB の除外と `Core::Streaming::ContainsHorizontalPoint` で選んだ個体にだけ掛ける。G12 の配置の参照で欠ければ、ナビの一覧の参照に書けば、cook はエラーにする。配置の `colliders` は物理と同じくセルの範囲で絞らない。(2) `validate_level.py --nav` の持ち場の足元は、セルの中心による地形の内外の除外をやめ、持ち場の外接矩形と地形の範囲の共通部分に重なり（境の接触を含む）NVNAV の格子の範囲にあるセルを全部数える。円の持ち場は、切った後の矩形までの距離で判定する。`Docs/Architecture/NVNAVv0.md` に、範囲の指定と、Entity つきのコライダーの形・寸法・局所姿勢はシーンに保存されないので一覧の値を使い、物理と同じ `Physics::BuildColliderWorldShape` で足跡にすることを書いた。上の反復 3 の Notes の「ナビは散布の全チャンクの個体を使う」は、この直しで物理と同じ選び方に変わった。
+- 証拠: `.harness/runs/20261129-162113/G13-GR21-NVNAV-COOK-U12-verify.txt`（`cmake --build build --config Debug --target AssetCook Game -- /m:1` が exit=0・error=0 で `AssetCook.exe`・`Game.exe` を生成。使い捨ての cook（9×9 の平らな地形、同じ種の個体を (2,2) と (6,2) に置いた NVSCT）で、範囲 [0,0,8,8]・[0,0,4,8]・[0,4,8,8] の `footprints` が 2・1・0、範囲を欠いた G12 の参照とナビの一覧の参照に範囲を書いたものはどちらも exit 1）、`.harness/runs/20261129-162113/G13-GR21-NVNAV-COOK-U13-verify.txt`（評価者の例: 地形 0〜8 m・セル 2.5 m・持ち場の X 7.0〜7.8 m で `cells = [(2, 1), (3, 1)]`・`blocked_count = 1`）、`.harness/runs/20261129-162113/G13-GR21-NVNAV-COOK-final-verify.txt`（項目のブランチで `python -m py_compile Scripts/Level/validate_level.py Scripts/Level/nvnav_reader.py` が exit=0、行末の numstat が 2 通りで一致）。試験は決まりどおり作っていない・回していない。
+- Notes(G13-GR21-NVNAV-COOK): 要起票: ColliderComponent の形・寸法・局所姿勢をプロパティにしてシーンに保存し、ナビの cook が手書きの一覧でなくシーンの ColliderComponent を読むようにする
+- Notes(G13-GR21-NVNAV-COOK): Game の画面に新しく見えるものは無い（cook の道具と配置の検査の入口）。撮影・計測の確かめは回さない決まり。水域のデータを作る段が無い件（UNCERTAIN）は作者の確認待ちのまま。
+## G13-GR21-NVNAV-COOK 仕上げ（2026-11-29、run 20261129-195224・反復 1）
+- Done: 作業単位はすべて着地済みで、コードは前のランで確かめた版（096038610）と同じ。前のランの反復 2 で項目が doing に戻っていたので done に戻した。証拠: `cmake --build build --config Debug --target AssetCook Game -- /m:1` が exit=0・error=0 で `AssetCook.exe`・`Game.exe` を生成（run 20261129-162113 の U12 の確かめの出力とランナーの再検証）、`python -m py_compile Scripts/Level/validate_level.py Scripts/Level/nvnav_reader.py` が exit=0。試験は決まりどおり作っていない・回していない。
+- Notes(G13-GR21-NVNAV-COOK): 統合ブランチの `Library/Modules/AI/Public/AI/Ports/INavTerrainSource.h` は、このブランチの `SampleSurfaceSlopeDegrees` と統合ブランチ側の `IsHeightAvailable` が同じ場所に足されていて、取り込みで衝突する。どちらも既定の実装つきの別の仮想関数なので、両方を残せば解ける。
