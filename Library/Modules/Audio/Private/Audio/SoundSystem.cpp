@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace NorvesLib::Modules::Audio::Private
@@ -494,10 +495,14 @@ namespace NorvesLib::Modules::Audio::Private
     {
         if (m_NoiseQueue && definition.NoiseRadius > 0.0f)
         {
+            // 途中のあふれで出来事を落とさないよう、振幅は倍精度で求めて float の最大有限値で頭打ちにする。
+            const double amplitude = params.Volume <= 0.0f ? 0.0 :
+                std::pow(10.0, static_cast<double>(definition.VolumeDb) / 20.0) * static_cast<double>(params.Volume);
+            constexpr float maxLoudness = std::numeric_limits<float>::max();
             m_NoiseQueue->Push({
                 .Position = bGlobal ? m_Listener.Position : position,
                 .RadiusMeters = definition.NoiseRadius,
-                .Loudness = std::pow(10.0f, definition.VolumeDb / 20.0f) * params.Volume,
+                .Loudness = amplitude >= maxLoudness ? maxLoudness : static_cast<float>(amplitude),
                 .Category = definition.SoundClass,
                 .SourceObjectId = params.OwnerKey,
             });
