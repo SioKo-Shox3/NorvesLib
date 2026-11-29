@@ -216,7 +216,7 @@ XAudio2 の callback は別スレッドから届きうるが、voice の状態�
 
 ### 遮蔽とローパス
 
-`ISoundSystem::GetSpatialVoices(outVoices)` は出力配列をクリアし、活動中の 3D インスタンスのうち、有効な物理 voice を持ち、休眠中でも停止発行済みでもないものを 1 声 1 件で格納する。フェードアウト中でも物理 voice への停止発行前なら含む。`OcclusionMode` の値で列挙対象を絞り込まない。所有スレッド以外からの呼び出しや終了後は出力配列が空になる。記録は論理サウンド層の `SoundSystem` が所有する。モジュールが `SoundSystem` をサービスに結び付けている間は、`IAudioService::GetSpatialVoices(outVoices)` からも同じ記録を列挙できる。結び付いていなければ出力配列は空になる。
+`ISoundSystem::GetSpatialVoices(outVoices)` は出力配列をクリアし、活動中の 3D インスタンスのうち、有効な物理 voice を持ち、休眠中でも停止発行済みでもないものを 1 声 1 件で格納する。列挙時点でサービスがその世代の物理 voice を `Playing` で保持している声だけを含む。`AbortVoice` の直後やサービスの `Shutdown` の直後には、次の `SoundSystem::Update` を待たずに対象から外れる。一時停止中の声は状態が `Playing` のままなので含む。フェードアウト中でも物理 voice への停止発行前なら含む。`OcclusionMode` の値で列挙対象を絞り込まない。所有スレッド以外からの呼び出しや終了後は出力配列が空になる。記録は論理サウンド層の `SoundSystem` が所有する。モジュールが `SoundSystem` をサービスに結び付けている間は、`IAudioService::GetSpatialVoices(outVoices)` からも同じ記録を列挙できる。結び付いていなければ出力配列は空になる。サービスの終了後も `IAudioService::GetSpatialVoices` は空の配列を返す。
 
 | `AudioSpatialVoiceRecord` の欄 | 内容 |
 |---|---|
