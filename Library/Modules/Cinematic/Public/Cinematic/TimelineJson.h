@@ -120,6 +120,8 @@ namespace NorvesLib::Modules::Cinematic
         Container::String Message;
         /// 入力の行は 1 から数え、LF・CRLF・単独の CR はどれも改行 1 つと数える。
         /// 必須欄の欠落は親オブジェクトの行、JSON 構文エラーはパーサーが止まった位置の行を指す。
+        /// lint の行を引くとき、labels・args・targets の写像ではパスの残り全体を一つの名前として照合する。
+        /// ほかのオブジェクトでは最初の '.' か '[' までを欄名として照合する。
         /// メモリ上のタイムラインの lint や、構文エラーの位置が分からない場合は 0。
         uint32_t Line = 0;
     };
