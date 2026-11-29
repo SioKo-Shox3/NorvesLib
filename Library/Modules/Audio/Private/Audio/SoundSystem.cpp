@@ -489,6 +489,21 @@ namespace NorvesLib::Modules::Audio::Private
         return definition.Clips[selected];
     }
 
+    void SoundSystem::PushNoiseEvent(const SoundDefinition& definition, const Math::Vector3& position, bool bGlobal,
+                                     const SoundPlayParams& params)
+    {
+        if (m_NoiseQueue && definition.NoiseRadius > 0.0f)
+        {
+            m_NoiseQueue->Push({
+                .Position = bGlobal ? m_Listener.Position : position,
+                .RadiusMeters = definition.NoiseRadius,
+                .Loudness = std::pow(10.0f, definition.VolumeDb / 20.0f) * params.Volume,
+                .Category = definition.SoundClass,
+                .SourceObjectId = params.OwnerKey,
+            });
+        }
+    }
+
     AudioResult SoundSystem::Play(SoundId id, const Math::Vector3& position, bool bGlobal,
                                   const SoundPlayParams& params, SoundInstanceHandle& outHandle, uint32_t forcedClipIndex,
                                   bool bRequirePhysicalVoice)
@@ -527,6 +542,10 @@ namespace NorvesLib::Modules::Audio::Private
             {
                 return AudioResult::InvalidState;
             }
+        }
+        PushNoiseEvent(definition, position, bGlobal, params);
+        if (instance.bSpatial)
+        {
             instance.ComputeSpatial(m_Listener);
             instance.bVirtual = instance.bVirtualByDistance;
             // 物理ボイスでの開始を求める要求は、休眠で始まるなら受付前に断る。
@@ -972,6 +991,14 @@ namespace NorvesLib::Modules::Audio::Private
             m_Service.SetVoiceFrequencyRatio(instance.Voice, ratio) == AudioResult::Success)
         {
             instance.LastFrequencyRatio = ratio;
+        }
+    }
+
+    void SoundSystem::SetNoiseQueue(AudioNoiseQueue* queue)
+    {
+        if (IsOwnerThread() && !m_bShutdown)
+        {
+            m_NoiseQueue = queue;
         }
     }
 

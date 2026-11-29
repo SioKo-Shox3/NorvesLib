@@ -92,6 +92,7 @@ namespace NorvesLib::Modules::Audio::Private
                     m_SoundSystem->BindMixer(m_Mixer.get());
                     m_FootstepSystem->SetSoundSystem(m_SoundSystem.get());
                     m_SoundSystem->SetAudioOcclusion(GetAudioServiceOcclusion(*m_Service));
+                    m_SoundSystem->SetNoiseQueue(&m_NoiseQueue);
                 }
             }
 
@@ -152,6 +153,7 @@ namespace NorvesLib::Modules::Audio::Private
                     m_SoundSystem->BindMixer(m_Mixer.get());
                     m_FootstepSystem->SetSoundSystem(m_SoundSystem.get());
                     m_SoundSystem->SetAudioOcclusion(GetAudioServiceOcclusion(*m_Service));
+                    m_SoundSystem->SetNoiseQueue(&m_NoiseQueue);
                     result = InitializeServiceAndBuses(bServiceInitialized);
                     if (result == AudioResult::Success)
                     {
@@ -177,6 +179,7 @@ namespace NorvesLib::Modules::Audio::Private
 
             void Tick(float deltaSeconds) override
             {
+                m_NoiseQueue.Advance(deltaSeconds);
                 if (m_Service)
                 {
                     m_Service->Tick();
@@ -207,6 +210,7 @@ namespace NorvesLib::Modules::Audio::Private
             void Shutdown() override
             {
                 m_bShutdown = true;
+                m_NoiseQueue.Clear();
                 m_Listeners.clear();
                 m_SpatialEmitters.clear();
                 m_ListenerResolver.Reset();
@@ -279,6 +283,11 @@ namespace NorvesLib::Modules::Audio::Private
                 return m_FootstepSystem.get();
             }
 
+            const AudioNoiseQueue* GetNoiseQueue() const override
+            {
+                return &m_NoiseQueue;
+            }
+
             const AudioBackendStatus& GetBackendStatus() const override
             {
                 return m_BackendStatus;
@@ -312,6 +321,7 @@ namespace NorvesLib::Modules::Audio::Private
 
             Core::Container::TUniquePtr<IAudioService> m_Service;
             Core::Container::TUniquePtr<AudioMixerDomain> m_Mixer;
+            AudioNoiseQueue m_NoiseQueue;
             Core::Container::TUniquePtr<SoundSystem> m_SoundSystem;
             Core::Container::TUniquePtr<FootstepSystemImpl> m_FootstepSystem;
             Core::Engine::Engine* m_Engine = nullptr;
