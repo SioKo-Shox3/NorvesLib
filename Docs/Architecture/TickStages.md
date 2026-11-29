@@ -93,6 +93,8 @@
 
 `Engine::Engine` が持つ `SimulationPauseState` は `GetSimulationPauseState()` で取得する。`Push` と `Pop` は `Menu`、`FocusLost`、`Minimized`、`Loading`、`Dialog` ごとに要求を数える。同じ理由を 2 回要求すると、2 回解除するまでその理由は有効。件数が 0 の理由を `Pop` すると警告を記録し、`false` を返す。`IsWorldPaused()` が `false` になるのは全理由が 0 件のときだけ。有効な理由のビット集合が変わるたびに `OnChanged` を 1 回通知し、変更後の集合を渡す。通知中の `Push`・`Pop`・`Reset` は要求数とビット集合に即座に反映され、ビット集合に変化があれば、その時点の集合を保留し、今の通知を全購読者に配り終えてから発生順に通知する。`ModuleRegistry::DispatchPauseStateChanged` はレジストリが `Running` のとき、登録順に `IModule::OnPauseStateChanged(reasons)` を呼ぶ。
 
+`UiScreenStack` は `bPausesSimulation` の画面が 0→1 個になったときだけ `SimulationPauseState` に `Menu` を 1 回積み、1→0 個になったときだけ外す。UI のトークンは `ShouldAdvanceSimulation` に AND せず、Bridge の `Paused` はシミュレーション全体を止める。`UiSystem::Tick` はシミュレーションの後に画面の出入りを反映するため、ポーズ画面を開いたフレームの進行判定は変わらず、通常のワールド更新は次のフレームから止まる。
+
 | 分類 | 進行条件 | 対象 |
 |---|---|---|
 | Bridge の進行に従う | `bBridgeAdvance` | ゲームモードの状態機械とストリーミングはゲーム内ポーズ中も進む。 |
@@ -131,7 +133,7 @@
 | 気象の解決値の書き出しと近距離の雨 | ゲート外 | `TickSimulation` が `EnvironmentSystem::PublishTo`、`UpdateRainNear` の順に呼ぶ。 |
 | 振動出力の更新 | ゲート外 | `TickSimulationAndHaptics` → `UpdateHapticsFrame` → `UpdateHaptics` に実経過秒を渡す。 |
 | 描画の同期 | ゲート外 | `ApplicationProcessor::Tick` → `World::SyncToSceneView` |
-| UI（`UiSystem`） | ゲート外（ポーズ中も更新する） | `ApplicationProcessor.cpp` の `GameThread.TransientBoards` で、一時の板の収集直前に `Tick` が画面倍率を更新し、`ClampVariableDeltaTime` の上限（0.1 秒）を掛けない実時間（`rawDeltaNanoseconds` を秒にした値）でフェードと HUD を進める。収集直後に UI の板を追加して Canvas へ渡す。 |
+| UI（`UiSystem`） | ゲート外（ポーズ中も更新する） | `GameThread.TransientBoards` の `UiSystem::Tick` は `ClampVariableDeltaTime` の上限（0.1 秒）を掛けない実時間（`rawDeltaNanoseconds` の秒換算）を使う。画面倍率を更新し、直前に登録を終えた部品に入力を反映する。続いて `UiScreenStack::ApplyPending` が画面の出入り、ホストへの通知、ポーズ理由を反映する。各画面の `OnTick` を下から呼び、フェードと HUD を進める。一時の板の収集直後に `UiSystem::AppendBoardProxies` が UI の板を追加し、部品登録を確定して入力配送用のモーダル状態と当たり矩形を更新する。モーダル中に操作可能なフォーカス先がなければ、入力範囲内の最初の有効な部品に移す。 |
 | 空間検索の境界更新 | ゲート外 | `ApplicationProcessor::Tick` → `SceneQuery::Update`（描画同期後） |
 | モジュールの通常更新 | ゲート外 | `PostUpdate.ModuleTick` → `ModuleRegistry::TickAll` |
 | ハンドラの描画前処理 | ゲート外 | `ApplicationProcessor::Tick` → `IApplicationHandler::OnPreRender`（`PostUpdate` の後） |

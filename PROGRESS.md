@@ -13601,3 +13601,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 部品の操作の状態と Button・Slider・Toggle・ScrollList: 着地(直し 0 回)
 - U5 UI の入力の取り込み(consume・押しっぱなし・束縛の表・パッドのリピート): 着地(直し 1 回)
 - U6 UiSystem への組み込みと Engine での結線: 着地(直し 0 回)
+- U7 入力の規約と UI の更新の順の文書・仕上げの確かめ: 着地(直し 1 回)
