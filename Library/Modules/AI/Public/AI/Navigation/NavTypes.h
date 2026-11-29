@@ -187,8 +187,10 @@ namespace NorvesLib::Modules::AI
     struct NavPathRequestOptions
     {
         ENavPathExecution Execution = ENavPathExecution::Budgeted;
-        Core::Component::Component* Owner = nullptr; // Async の持ち主。破棄時に配送を取り消す。null はサービス所有。
-        int32_t Priority = 0;                        // Async の優先度。大きいほど先に実行する。
+        // Async の持ち主。破棄時に配送を取り消す。World が無い場合、受付拒否、World の終了・切り替えでは Cancelled になる。
+        // null はサービス所有で、これらの場合は予算実行へ移る。
+        Core::Component::Component* Owner = nullptr;
+        int32_t Priority = 0; // Async の優先度。大きいほど先に実行する。
     };
 
     /// 経路を添字と世代番号で識別するハンドル。

@@ -41,6 +41,7 @@ namespace NorvesLib::Modules::AI
         const ENavTileResult result = m_Grid.LoadTile(std::move(tile));
         if (result == ENavTileResult::Ok)
         {
+            m_AsyncSnapshot.reset();
             // 空の格子は最初のタイルから設定を取り込む。
             SyncOverlayGridDesc(previous);
         }
@@ -49,7 +50,12 @@ namespace NorvesLib::Modules::AI
 
     bool NavigationService::UnloadTile(NavTileCoord coord)
     {
-        return m_Grid.UnloadTile(coord);
+        if (!m_Grid.UnloadTile(coord))
+        {
+            return false;
+        }
+        m_AsyncSnapshot.reset();
+        return true;
     }
 
     const NavGrid& NavigationService::GetGrid() const
@@ -104,6 +110,13 @@ namespace NorvesLib::Modules::AI
 
         const PathHandle handle{index, m_Generations[index]};
         PathSlot& slot = m_Slots[index];
+        slot.bAsyncOwned = options.Execution == ENavPathExecution::Async && options.Owner != nullptr;
+        if (slot.bAsyncOwned && !m_AsyncWorld)
+        {
+            slot.Status = ENavPathStatus::Cancelled;
+            slot.Reason = ENavPathReason::None;
+            return handle;
+        }
         slot.Start = start;
         slot.Goal = goal;
         slot.Query.Profile = profile;
@@ -137,6 +150,17 @@ namespace NorvesLib::Modules::AI
         m_Slots[index].Execution = ENavPathExecution::Budgeted;
         m_Slots[index].AsyncRequest = {};
         m_Pending.push_back(index);
+    }
+
+    void NavigationService::CancelOrQueueBudgetedPath(uint32_t index)
+    {
+        PathSlot& slot = m_Slots[index];
+        if (slot.bAsyncOwned)
+        {
+            slot.Status = ENavPathStatus::Cancelled;
+            return;
+        }
+        QueueBudgetedPath(index);
     }
 
     void NavigationService::SubmitAsyncPath(PathHandle handle, Core::Component::Component* owner)
@@ -188,15 +212,16 @@ namespace NorvesLib::Modules::AI
         if (m_Grid.GetVersion() != job.m_Snapshot->GridVersion)
         {
             constexpr uint8_t kMaxAsyncResubmits = 4;
-            if (slot.AsyncResubmits < kMaxAsyncResubmits)
+            if (!slot.bAsyncOwned)
             {
+                if (slot.AsyncResubmits >= kMaxAsyncResubmits)
+                {
+                    QueueBudgetedPath(handle.Index);
+                    return;
+                }
                 ++slot.AsyncResubmits;
-                SubmitAsyncPath(handle);
             }
-            else
-            {
-                QueueBudgetedPath(handle.Index);
-            }
+            SubmitAsyncPath(handle);
             return;
         }
         if (job.m_bFinished)
@@ -226,7 +251,7 @@ namespace NorvesLib::Modules::AI
             break;
         case Thread::FrameAsyncOutcome::Rejected:
         case Thread::FrameAsyncOutcome::Shutdown:
-            QueueBudgetedPath(job.m_Handle.Index);
+            CancelOrQueueBudgetedPath(job.m_Handle.Index);
             break;
         case Thread::FrameAsyncOutcome::Failed:
             slot.Status = ENavPathStatus::Failed;
@@ -591,6 +616,7 @@ namespace NorvesLib::Modules::AI
         {
             return false;
         }
+        m_AsyncSnapshot.reset();
         SyncOverlayGridDesc(previous);
         return true;
     }
@@ -617,7 +643,7 @@ namespace NorvesLib::Modules::AI
             if (slot.Status == ENavPathStatus::Pending && slot.Execution == ENavPathExecution::Async)
             {
                 CancelAsyncRequest(slot);
-                QueueBudgetedPath(i);
+                CancelOrQueueBudgetedPath(i);
             }
         }
         m_AsyncWorld = world;

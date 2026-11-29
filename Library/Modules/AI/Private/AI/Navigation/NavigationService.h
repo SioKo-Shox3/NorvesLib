@@ -105,7 +105,8 @@ namespace NorvesLib::Modules::AI
             Thread::FrameAsyncRequestId AsyncRequest;
             uint32_t AsyncSerial = 0;
             uint8_t AsyncResubmits = 0;
-            // 再投入でも同じ持ち主と優先度を使う。Component のポインタは保存しない。
+            // Component 所有の要求は予算実行へ移さず、同じキーと優先度で再投入する。
+            bool bAsyncOwned = false;
             uint64_t AsyncOwnerKey = 0;
             int32_t AsyncPriority = 0;
             bool bDynamicStaleAtFinish = false;
@@ -123,6 +124,7 @@ namespace NorvesLib::Modules::AI
         void DeliverAsyncPath(NavAsyncPathJob& job);
         void DiscardAsyncPath(const NavAsyncPathJob& job, Thread::FrameAsyncOutcome outcome);
         void QueueBudgetedPath(uint32_t index);
+        void CancelOrQueueBudgetedPath(uint32_t index);
         void CancelAsyncRequest(PathSlot& slot);
         static void StorePathFinish(PathSlot& slot, NavPathFinish&& result);
         /// 探索中に押印が変わり、現在の版で探し直す場合は false を返す。
