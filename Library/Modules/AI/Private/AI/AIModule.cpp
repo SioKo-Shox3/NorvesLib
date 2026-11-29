@@ -48,6 +48,11 @@ namespace NorvesLib::Modules::AI
         }
         m_Engine = &engine;
         m_EngineTerrain.Bind(&engine);
+        m_NavTilePayloads.SetAssetSystem(engine.GetTerrainSystem().GetAssetSystem());
+        if (!engine.GetStreamingSystem().RegisterHandler(&m_NavTilePayloads))
+        {
+            NORVES_LOG_WARNING("AI", "NAV_TILE_HANDLER_SKIPPED マニフェストが既にあるか、同じ種類のハンドラが登録済みです");
+        }
         return true;
     }
 
@@ -139,6 +144,7 @@ namespace NorvesLib::Modules::AI
         {
             return false;
         }
+        m_NavTilePayloads.SetAssetSystem(m_Engine->GetTerrainSystem().GetAssetSystem());
         if (m_bInitialized)
         {
             return true;
@@ -163,6 +169,7 @@ namespace NorvesLib::Modules::AI
             NORVES_LOG_WARNING("AI", "AI/NavProfiles.json を読み込めないため、組み込みのナビプロファイルを使います。");
         }
         m_Navigation.SetProfiles(std::move(profiles));
+        m_Navigation.SetAsyncWorld(&m_Engine->GetWorld());
         m_bInitialized = true;
         return true;
     }
@@ -171,6 +178,7 @@ namespace NorvesLib::Modules::AI
     {
         if (IsOwnerThread() && m_bInitialized)
         {
+            m_NavTilePayloads.SetAssetSystem(m_Engine->GetTerrainSystem().GetAssetSystem());
             m_Obstacles.Step(dt, m_Navigation, m_Engine->GetWorld(), m_ObstacleSettings);
             const auto stepAgents = m_Steering.BeginStep(m_Navigation, m_Engine->GetWorld());
             m_Navigation.RunBudget();
@@ -292,11 +300,12 @@ namespace NorvesLib::Modules::AI
             m_LocomotionProfiles.Clear();
             m_ScentTrails.Clear();
             m_Navigation.Reset();
+            m_Navigation.SetAsyncWorld(nullptr);
             m_bInitialized = false;
         }
     }
 
-    void AIModule::Uninstall(Core::Engine::Engine&)
+    void AIModule::Uninstall(Core::Engine::Engine& engine)
     {
         if (!IsOwnerThread())
         {
@@ -306,6 +315,8 @@ namespace NorvesLib::Modules::AI
         {
             Shutdown();
         }
+        engine.GetStreamingSystem().UnregisterHandler(&m_NavTilePayloads);
+        m_NavTilePayloads.SetAssetSystem(nullptr);
         m_EngineTerrain.Bind(nullptr);
         m_FlightTerrain = nullptr;
         m_Engine = nullptr;

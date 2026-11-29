@@ -3,6 +3,7 @@
 #include "AI/Navigation/NavTile.h"
 #include "Container/PointerTypes.h"
 #include "Math/Vector3.h"
+#include "Thread/Atomic.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -22,13 +23,19 @@ namespace NorvesLib::Modules::AI
         }
     };
 
-    /// タイルとその連結成分を管理する。スレッド安全ではないため GameThread で使う。
-    /// タイルの置き換えや解放でそのタイルへの参照が無効になり、Clear で全タイルへの参照が無効になる。
+    /// タイルとその連結成分を管理する。コピーは読み込み後に変更しないタイルを共有する。
+    /// 写しは複数スレッドから同時に読める。LoadTile・UnloadTile・Clear・SetDesc による書き換えは
+    /// 持ち主のスレッドだけが行い、同じ格子を読み取る処理とは重ねない。
+    /// 格子から得たタイル参照の有効期間は、その格子でのタイルの置き換え・解放または Clear まで。
     class NavGrid
     {
     public:
         /// 指定した格子設定で空の格子を作る。
         explicit NavGrid(const NavGridDesc& desc = {});
+        NavGrid(const NavGrid& other);
+        NavGrid& operator=(const NavGrid& other);
+        NavGrid(NavGrid&& other) noexcept;
+        NavGrid& operator=(NavGrid&& other) noexcept;
 
         /// 現在の格子設定を返す。
         const NavGridDesc& GetDesc() const;
@@ -85,10 +92,12 @@ namespace NorvesLib::Modules::AI
         /// 所有するタイルと世代番号、タイル内の成分番号から格子全体の成分番号への対応表。
         struct TileEntry
         {
-            Core::Container::TUniquePtr<NavTile> Tile;
+            Core::Container::TSharedPtr<const NavTile> Tile;
             uint32_t Generation = 0;
             Core::Container::VariableArray<uint32_t> Connectivity;
         };
+
+        const TileEntry* FindTileEntry(NavTileCoord coord) const;
 
         /// 二分探索で指定座標のタイルの挿入位置を求める。
         size_t FindTileIndex(NavTileCoord coord) const;
@@ -100,6 +109,7 @@ namespace NorvesLib::Modules::AI
         Core::Container::VariableArray<TileEntry> m_Tiles;
         uint32_t m_LastTileGeneration = 0;
         uint64_t m_Version = 0;
-        mutable size_t m_CachedTileIndex = static_cast<size_t>(-1);
+        static constexpr size_t kInvalidTileIndex = static_cast<size_t>(-1);
+        mutable Thread::Atomic<size_t> m_CachedTileIndex{kInvalidTileIndex};
     };
 } // namespace NorvesLib::Modules::AI
