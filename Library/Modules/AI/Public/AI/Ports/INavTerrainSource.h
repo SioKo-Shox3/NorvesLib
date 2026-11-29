@@ -14,6 +14,9 @@ namespace NorvesLib::Modules::AI
         /// 指定した位置の地面の高さをメートルで返す。
         virtual float SampleHeight(float x, float z) const = 0;
 
+        /// 指定した位置の高さが読み込み済みで使えるなら true を返す。既定は常に true。
+        virtual bool IsHeightAvailable(float, float) const { return true; }
+
         /// 指定した位置の水深をメートルで返す。既定は 0。
         virtual float SampleWaterDepth(float, float) const
         {
