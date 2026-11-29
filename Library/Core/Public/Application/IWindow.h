@@ -101,6 +101,10 @@ public:
     /// 要求が無ければ引数を変更せず false を返す。
     virtual bool ConsumeCloseRequest(int64_t& outRequestedAtNanoseconds) noexcept { return false; }
 
+    /// 開発用にフォーカス喪失を再現する間、実際のフォーカスがあっても
+    /// OS のキー・文字・マウス・ホイール・raw mouse 入力を入力系へ渡さないようにする。
+    virtual void SetInputSuppressed(bool suppressed) noexcept { (void)suppressed; }
+
     /**
      * @brief ウィンドウハンドルの取得
      * @return プラットフォーム固有のウィンドウハンドル

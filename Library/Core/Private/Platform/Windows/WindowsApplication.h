@@ -56,9 +56,15 @@ namespace NorvesLib
                 const Core::Container::VariableArray<Core::Container::String> &GetCommandLineArgs() const;
 
             private:
+                struct CloseRequestHead
+                {
+                    bool bPending = false;              // 窓から取り出して、まだ返していない要求がある
+                    int64_t RequestedAtNanoseconds = 0; // その要求の受信時刻
+                };
+
                 HINSTANCE m_hInstance;                                                                     // アプリケーションインスタンスハンドル
                 Core::Container::VariableArray<Core::Container::TSharedPtr<NorvesLib::IWindow>> m_windows; // ウィンドウリスト
-                Core::Container::VariableArray<int64_t> m_PendingCloseRequests;                            // 受信時刻の昇順
+                Core::Container::VariableArray<CloseRequestHead> m_CloseRequestHeads;                      // m_windows と同じ添字に各窓の最古の要求を保持
                 Core::Container::TSharedPtr<NorvesLib::IWindow> m_mainWindow;                              // メインウィンドウ
                 bool m_isRunning;                                                                          // 実行中フラグ
                 Core::Container::VariableArray<Core::Container::String> m_args;                            // コマンドライン引数

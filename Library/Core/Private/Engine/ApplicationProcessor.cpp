@@ -2765,6 +2765,7 @@ namespace NorvesLib::Core::Engine
         {
             (void)m_InputWindow->SetCursorMode(ECursorMode::Normal);
             (void)m_InputWindow->SetRawMouseEnabled(false);
+            m_InputWindow->SetInputSuppressed(false);
             m_InputWindow->OnInputFocusChanged().Remove(m_InputFocusSubscription);
             m_InputWindow->OnMinimizedChanged().Remove(m_MinimizedSubscription);
         }
@@ -3107,12 +3108,14 @@ namespace NorvesLib::Core::Engine
             if (ConsumeSimulatedWindowEvent(frame, m_SimulateFocusLossFrame, "focus_lost", &m_SimulateFocusGainFrame))
             {
                 m_bSimulatedFocusLoss = true;
+                if (m_InputWindow) m_InputWindow->SetInputSuppressed(m_bSimulatedFocusLoss);
                 // 実際のフォーカス喪失中は、獲得通知を挟むと音声の一時停止が解除される。
                 OnWindowInputFocusChanged(m_bRealInputFocused && !m_bSimulatedFocusLoss);
             }
             if (ConsumeSimulatedWindowEvent(frame, m_SimulateFocusGainFrame, "focus_gained"))
             {
                 m_bSimulatedFocusLoss = false;
+                if (m_InputWindow) m_InputWindow->SetInputSuppressed(m_bSimulatedFocusLoss);
                 OnWindowInputFocusChanged(m_bRealInputFocused && !m_bSimulatedFocusLoss);
             }
             if (ConsumeSimulatedWindowEvent(frame, m_SimulateMinimizeFrame, "minimized", &m_SimulateRestoreFrame))

@@ -51,7 +51,7 @@ namespace NorvesLib
                     }
 
                     m_windows.clear();
-                    m_PendingCloseRequests.clear();
+                    m_CloseRequestHeads.clear();
                     m_mainWindow = nullptr;
                     m_isRunning = false;
                 }
@@ -66,6 +66,15 @@ namespace NorvesLib
             {
                 // 新しいウィンドウを登録
                 m_windows.push_back(window);
+                try
+                {
+                    m_CloseRequestHeads.push_back({});
+                }
+                catch (...)
+                {
+                    m_windows.pop_back();
+                    throw;
+                }
 
                 // メインウィンドウが未設定の場合は、最初のウィンドウをメインウィンドウとして設定
                 if (!m_mainWindow)
@@ -86,7 +95,12 @@ namespace NorvesLib
                         m_mainWindow = nullptr;
                     }
 
+                    const auto index = it - m_windows.begin();
                     m_windows.erase(it);
+                    if (static_cast<size_t>(index) < m_CloseRequestHeads.size())
+                    {
+                        m_CloseRequestHeads.erase(m_CloseRequestHeads.begin() + index);
+                    }
                 }
             }
 
@@ -134,35 +148,29 @@ namespace NorvesLib
 
             bool WindowsApplication::ConsumeCloseRequest(int64_t& outRequestedAtNanoseconds) noexcept
             {
-                auto& pending = m_PendingCloseRequests;
-                for (const auto& window : m_windows)
+                const size_t count = (std::min)(m_windows.size(), m_CloseRequestHeads.size());
+                size_t oldest = count;
+                for (size_t i = 0; i < count; ++i)
                 {
-                    if (!window) continue;
-                    int64_t requestedAt;
-                    while (window->ConsumeCloseRequest(requestedAt))
+                    auto& head = m_CloseRequestHeads[i];
+                    if (!head.bPending && m_windows[i])
                     {
-                        const auto position = std::upper_bound(pending.begin(), pending.end(), requestedAt);
-                        try
+                        int64_t requestedAt;
+                        if (m_windows[i]->ConsumeCloseRequest(requestedAt))
                         {
-                            pending.insert(position, requestedAt);
-                        }
-                        catch (...)
-                        {
-                            // 古い方を先に返し、もう一方は確保済みの列に時刻順で残す。
-                            outRequestedAtNanoseconds = requestedAt;
-                            if (!pending.empty() && pending.front() < requestedAt)
-                            {
-                                outRequestedAtNanoseconds = pending.front();
-                                std::move(pending.begin() + 1, position, pending.begin());
-                                *(position - 1) = requestedAt;
-                            }
-                            return true;
+                            head = {true, requestedAt};
                         }
                     }
+                    if (head.bPending && (oldest == count || head.RequestedAtNanoseconds < m_CloseRequestHeads[oldest].RequestedAtNanoseconds))
+                    {
+                        oldest = i;
+                    }
                 }
-                if (pending.empty()) return false;
-                outRequestedAtNanoseconds = pending.front();
-                pending.erase(pending.begin());
+
+                if (oldest == count) return false;
+                auto& head = m_CloseRequestHeads[oldest];
+                outRequestedAtNanoseconds = head.RequestedAtNanoseconds;
+                head.bPending = false;
                 return true;
             }
 

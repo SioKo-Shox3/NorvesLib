@@ -53,6 +53,7 @@ namespace NorvesLib
                 bool IsInputFocused() const override { return m_InputFocused; }
                 bool IsMinimized() const override { return m_bMinimized; }
                 bool ConsumeCloseRequest(int64_t& outRequestedAtNanoseconds) noexcept override;
+                void SetInputSuppressed(bool suppressed) noexcept override;
                 bool SetRawMouseEnabled(bool enabled) noexcept override;
                 bool IsRawMouseEnabled() const noexcept override { return m_RawMouseEnabled; }
                 bool SetCursorMode(ECursorMode mode) noexcept override;
@@ -80,6 +81,8 @@ namespace NorvesLib
                  */
                 bool RegisterWindowClass();
                 void SetInputFocused(bool focused) noexcept;
+                bool AcceptsInput() const noexcept { return m_InputFocused && !m_bInputSuppressed; }
+                void RecordCloseRequest(int64_t requestedAtNanoseconds) noexcept;
                 void SetMinimized(bool minimized) noexcept;
                 void HandleRawMouseInput(HRAWINPUT handle,Input::InputSystem& input);
                 bool HasNativeInputFocus() const noexcept;
@@ -107,6 +110,7 @@ namespace NorvesLib
                 HWND m_hWnd;                   // ウィンドウハンドル
                 HINSTANCE m_hInstance;         // アプリケーションインスタンスハンドル
                 bool m_InputFocused = false;
+                bool m_bInputSuppressed = false;
                 bool m_bMinimized = false;
                 Core::Container::VariableArray<int64_t> m_CloseRequestTimes;
                 WindowsKeyRepeatGate m_KeyRepeatGate;

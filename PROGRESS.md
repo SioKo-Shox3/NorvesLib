@@ -13215,3 +13215,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/runs/20261129-145219/aux-G15-GR119-WINDOW-EVENTS-rebuild-after-C1060.txt`（同じ実行枠で同じコマンドを回し直し EXIT=0・エラー 0・コンパイラの警告 0。`Core.lib`・`NorvesAudioDomain.lib`・`NorvesModule_Audio.lib`・`Game.exe` まで生成）。verify の ctest の行は試験を回さない決まりで回していない（Test のフォルダは既に無く、`IApplication`・`IWindow` を継承する試験の偽物も無い）。
 - Next: ランナーの評価者の反証（前回の指摘への対応差分 f8a4e8d）。
 - Notes: なし。
+- U10 偽のフォーカスの喪失中は窓の入口で OS の入力を止め、閉じる要求の時刻を確保の失敗でも期限判定に要る分だけ残す: 着地(直し 0 回)
