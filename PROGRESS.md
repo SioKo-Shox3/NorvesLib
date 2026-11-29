@@ -13209,3 +13209,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、Alt+Tab で離れている間は音が止まったままで、戻ると鳴り直す。× を続けて 2 回押しても 1 回目で終わる（Game の handler は AllowExit）。
 - Next: ランナーの評価者の反証（前回の指摘への対応差分 f8a4e8d）。
 - Notes: 1 回目のビルドの失敗は実行枠のビルドのフォルダに残っていた古いプロジェクトの参照で、この項目の変更とは関係ない（再生成で消えた）。
+
+## G15-GR119-WINDOW-EVENTS 再検証の失敗の確かめ（2026-11-29、run 20261129-145219・反復 2）
+- Done: 反復 1 の後のランナーの再検証（`cmake --build build --config Debug --target Game -- /m:1`）は、`Core` の並列コンパイル中に `error C1060`（コンパイラのヒープ切れ）で EXIT=1 だった。落ちた翻訳単位は `World.cpp`（この項目で触っていない。再ビルドで再コンパイルされたのはこの 1 本だけで、`ApplicationProcessor.cpp`・`WindowsWindow.cpp`・`WindowsApplication.cpp` の .obj は再検証の中でエラーなく生成済み）。ほかの実行枠のコンパイルと重なった空きメモリの不足で、コードの変更は要らない。
+- 証拠: `.harness/runs/20261129-145219/aux-G15-GR119-WINDOW-EVENTS-rebuild-after-C1060.txt`（同じ実行枠で同じコマンドを回し直し EXIT=0・エラー 0・コンパイラの警告 0。`Core.lib`・`NorvesAudioDomain.lib`・`NorvesModule_Audio.lib`・`Game.exe` まで生成）。verify の ctest の行は試験を回さない決まりで回していない（Test のフォルダは既に無く、`IApplication`・`IWindow` を継承する試験の偽物も無い）。
+- Next: ランナーの評価者の反証（前回の指摘への対応差分 f8a4e8d）。
+- Notes: なし。
