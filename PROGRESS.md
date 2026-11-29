@@ -13595,3 +13595,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: まだどの画面にもつないでいないので、ゲームの見た目と動きは変わらない（地図の画面は G15-GR70-MAP-SCREEN）。
 - Next: G15-GR70-MAP-SCREEN。
 - Notes: 重なった個別 ID の後の配置は地図に出ない（配置の誤りとして検証が知らせる）。前の反復の「重なった組の 2 件目からを `<型>:<ID>@<Key>` に振り直す」形はやめた。表示を切り替えても発見の印が別の配置へ移らない。
+
+## G13-GR21-NVNAV-COOK 統合ブランチの取り込み（2026-11-29、run 20261129-195224・反復 2）
+- Done: `feature/scene-launcher` を取り込み、`Library/Modules/AI/Public/AI/Ports/INavTerrainSource.h` の衝突を解いた。このブランチの `SampleSurfaceSlopeDegrees`（ナビの焼きが面の傾斜を読む）と統合ブランチの `IsHeightAvailable`（匂いの道が読み込み済みの高さだけを使う）は、どちらも既定の実装つきの別の仮想関数なので両方を残した。`TASKS.md`・`PROGRESS.md` は統合ブランチ側を採り、この項目の status を done に戻した。
+- 証拠: 取り込んだ先頭で `cmake --build build --config Debug --target AssetCook Game -- /m:1` が EXIT=0・error 0 で `AssetCook.exe`・`Game.exe` を生成、`python -m py_compile Scripts/Level/validate_level.py Scripts/Level/nvnav_reader.py` が EXIT=0。試験は決まりどおり作っていない・回していない。
+- Next: タイルの出し入れ（G13-GR21-NAV-STREAMING）。
+- Notes(G13-GR21-NVNAV-COOK): Game の画面に新しく見えるものは無い。撮影・計測の確かめは回さない決まり。
