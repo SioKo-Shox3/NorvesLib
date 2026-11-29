@@ -13225,3 +13225,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証(危険地帯: Public API の `FootstepSystem.h`、Resource の寿命)。実の入力と既定のデータは G16-GR75-REAL-INPUTS。
 - Notes: 範囲外のまま残したもの(前と同じ): 不正な JSON の診断に入るパーサーの英文(Core の `JsonDocument` の文言)。
 - U16 層の直前のクリップを再生に成功した時点の PCM・形式・フレーム数の写しで持ち、元のクリップが Unload されても候補を中身で照合する: 着地(直し 0 回)
+## G16-GR75-FOOTSTEPS 評価の差し戻しの直し（2026-11-29、run 20261129-095224・反復 2）
+- Done(評価の反例 1 つ): 足音の各層(dry・wet・splash)は、直前に鳴ったクリップを資源の共有参照ではなく、再生に成功した時点の PCM(`AssetBlob` の複写)・形式・フレーム数の写しで持つ。候補を作り直すときは、候補のクリップと写しの形式の 4 欄・フレーム数・PCM のバイト列を比べて袋の直前の候補を決める。定義を外して元のクリップを `Unload()` し、同じ中身のクリップ A′ と別の B を `[A′, B]` で登録し直しても、A′ が直前の候補に当たり、新しい袋の先頭は B になる。写しを移す箇所(`ApplyPending`・`RefreshCandidates`)は `std::exchange` で元を空に戻す(`AssetBlob` の暗黙の移動は元の側に有効の印と data のポインタを残すため)。層は `AudioClipResource` のオブジェクトを持たなくなった。`AudioFlow.md` と `GR75Acceptance.md` の直前のクリップの記述を写しの形に直した。
+- 証拠: `.harness/runs/20261129-095224/verify-G16-GR75-FOOTSTEPS-U16-build.txt`(f2ee8f9a に直しを載せた作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT=0。`FootstepSystemImpl.cpp`・`AudioServiceModule.cpp` を作り直して `Game.exe` までリンクし、`error C`・`error LNK` は無い。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、4 ファイルとも BOM つきで全行 CRLF)。
+- 人が聴くときの見どころ: 前と同じ。呼び出し元(接地の印・地表の照会)と既定の足音の JSON がまだ無いので、今はゲームの音は変わらない。G16-GR75-REAL-INPUTS の後に G16-GR75-AMBIENCE-CHECK で聴く。
+- Next: ランナーの評価者の反証(危険地帯: Public API の `FootstepSystem.h`、Resource の寿命)。実の入力と既定のデータは G16-GR75-REAL-INPUTS。
+- Notes: 層の写しは PCM の共有参照なので、バンクを外したり元のクリップを `Unload` したりしても、その層の次の再生か音声モジュールの `Shutdown` まで PCM のメモリが残る(PCM が音声ファイルの一部を指すならファイルの中身全体。`GR75Acceptance.md` の既知の限界)。範囲外のまま残したもの(前と同じ): 不正な JSON の診断に入るパーサーの英文(Core の `JsonDocument` の文言)。
