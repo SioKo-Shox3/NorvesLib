@@ -13186,3 +13186,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 固体の遮蔽の視線の問い合わせ（バッチ）: 着地(直し 1 回)
 - U4 刺激の強さの共通関数（知覚とヒントで共用）: 着地(直し 0 回)
 - U5 知覚者・刺激の Component と知覚のサービスの骨組み: 着地(直し 0 回)
+- U12 「見えるのに隠れられない」の一覧（開発ビルドの関数）: 着地(直し 0 回)

@@ -11,6 +11,7 @@
 
 #if NORVES_ENABLE_DEBUG_OUTPUT
 #include "AI/Navigation/NavDebugDraw.h"
+#include "AI/Perception/VisibleWithoutCollisionAudit.h"
 #include "AI/Steering/SteeringDebugDraw.h"
 #include "Engine/NorvesEngine.h"
 #include "Rendering/RenderWorld.h"
@@ -145,6 +146,20 @@ namespace NorvesLib::Modules::AI
         {
             m_Perception.UnregisterEmitter(emitter);
         }
+    }
+
+    uint32_t AIModule::LogVisibleWithoutCollision(float minBoundingRadiusMeters)
+    {
+#if NORVES_ENABLE_DEBUG_OUTPUT
+        if (!IsOwnerThread() || !m_bInitialized)
+        {
+            return 0;
+        }
+        return Perception::AuditVisibleWithoutCollision(m_Engine->GetWorld(), m_Engine->GetSceneQuery(), minBoundingRadiusMeters);
+#else
+        (void)minBoundingRadiusMeters;
+        return 0;
+#endif
     }
 
     uint32_t AIModule::GetAgentCount() const

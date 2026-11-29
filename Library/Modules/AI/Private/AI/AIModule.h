@@ -33,6 +33,7 @@ namespace NorvesLib::Modules::AI
         const INavigationService& GetNavigation() const override { return m_Navigation; }
         IPerceptionService& GetPerception() override { return m_Perception; }
         const IPerceptionService& GetPerception() const override { return m_Perception; }
+        uint32_t LogVisibleWithoutCollision(float minBoundingRadiusMeters) override;
         bool SetNavObstacleSettings(const NavObstacleSettings& settings) override;
         NavObstacleSettings GetNavObstacleSettings() const override;
         void SetNavDebugDrawEnabled(bool bEnabled) override;

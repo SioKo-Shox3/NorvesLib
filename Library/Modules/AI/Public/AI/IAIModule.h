@@ -22,6 +22,10 @@ namespace NorvesLib::Modules::AI
         virtual IPerceptionService& GetPerception() = 0;
         virtual const IPerceptionService& GetPerception() const = 0;
 
+        /// 描画されても衝突形状がなく視線を遮らない Entity をワールドから列挙し、ログに出して件数を返す。
+        /// 草や岩など、Entity を持たないインスタンス描画は対象外。GameThread 専用で、Release では何もせず 0 を返す。
+        virtual uint32_t LogVisibleWithoutCollision(float minBoundingRadiusMeters = 0.5f) = 0;
+
         /// 動的障害物の押印条件を変更する。不正な設定、または所有スレッド以外からの変更は false を返す。
         virtual bool SetNavObstacleSettings(const NavObstacleSettings& settings) = 0;
         virtual NavObstacleSettings GetNavObstacleSettings() const = 0;
