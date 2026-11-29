@@ -70,6 +70,96 @@ namespace NorvesLib::Modules::Cinematic
         return !op.DefaultLabel.empty() && findLabel(op.DefaultLabel);
     }
 
+    bool CollectCutsceneSkipPath(const Timeline& timeline, TimelineTick position, const ICutsceneHost& host,
+                                 ICutsceneBranchResolver* resolver, Container::VariableArray<TimelineEventRef>& outItems)
+    {
+        outItems.clear();
+        const TimelineTick end = std::max(timeline.Duration, TimelineTick{0});
+        position = std::clamp(position, TimelineTick{0}, end);
+        const bool includeMaxTick = end == std::numeric_limits<TimelineTick>::max();
+        const TimelineTick upper = includeMaxTick ? end : end + 1;
+
+        enum VisitMark : uint8_t { Unseen, Processed, JumpTaken };
+        Container::VariableArray<Container::VariableArray<uint8_t>> marks(timeline.Tracks.size());
+        Container::VariableArray<TimelineEventRef> refs;
+        uint32_t jumps = 0;
+        bool jumped;
+        do
+        {
+            jumped = false;
+            TimelineEvaluator::CollectEvents(timeline, position, upper, refs);
+            if (includeMaxTick)
+            {
+                AppendMaxTickEvents(timeline, refs);
+            }
+
+            for (const auto& ref : refs)
+            {
+                const auto& track = timeline.Tracks[ref.TrackIndex];
+                size_t itemCount;
+                switch (ref.Kind)
+                {
+                case TimelineTrackKind::Event:
+                    if (track.Event.Events[ref.ItemIndex].OnSkip != TimelineOnSkip::Run)
+                    {
+                        continue;
+                    }
+                    itemCount = track.Event.Events.size();
+                    break;
+                case TimelineTrackKind::Audio:
+                    if (track.Audio.Cues[ref.ItemIndex].OnSkip != TimelineOnSkip::Run)
+                    {
+                        continue;
+                    }
+                    itemCount = track.Audio.Cues.size();
+                    break;
+                case TimelineTrackKind::Lifecycle: itemCount = track.Lifecycle.Keys.size(); break;
+                case TimelineTrackKind::Control:   itemCount = track.Control.Ops.size(); break;
+                default: continue;
+                }
+
+                auto& trackMarks = marks[ref.TrackIndex];
+                if (trackMarks.empty())
+                {
+                    trackMarks.resize(itemCount, Unseen);
+                }
+                auto& mark = trackMarks[ref.ItemIndex];
+                if (mark == JumpTaken)
+                {
+                    NORVES_LOG_WARNING("Cinematic", "CUTSCENE_SKIP loop=1 track=%u item=%u スキップの経路が輪になり終端に届きません。", ref.TrackIndex, ref.ItemIndex);
+                    outItems.clear();
+                    return false;
+                }
+                if (mark == Processed)
+                {
+                    continue;
+                }
+                mark = Processed;
+                if (ref.Kind != TimelineTrackKind::Control)
+                {
+                    outItems.push_back(ref);
+                    continue;
+                }
+
+                TimelineTick destination = 0;
+                if (ResolveCutsceneControlOp(timeline, track.Control.Ops[ref.ItemIndex], host, resolver, destination))
+                {
+                    mark = JumpTaken;
+                    if (++jumps > CutsceneMaxJumpsPerAdvance)
+                    {
+                        NORVES_LOG_WARNING("Cinematic", "CUTSCENE_SKIP jump_limit=%u ジャンプ回数の上限を超えたためスキップを中止しました。", CutsceneMaxJumpsPerAdvance);
+                        outItems.clear();
+                        return false;
+                    }
+                    position = std::clamp(destination, TimelineTick{0}, end);
+                    jumped = true;
+                    break;
+                }
+            }
+        } while (jumped);
+        return true;
+    }
+
     CutsceneAdvanceResult AdvanceCutscene(const Timeline& timeline, TimelineTick position, int64_t budgetTicks,
                                           CutsceneAdvanceMode mode, ICutsceneHost& host,
                                           ICutsceneBranchResolver* resolver, const ActorBinding& actors)

@@ -1,7 +1,7 @@
 ﻿// カットシーンの通常再生とスキップに共通する区間処理と分岐の結果を定める。
 #pragma once
 
-#include "Cinematic/Timeline.h"
+#include "Cinematic/TimelineEvaluator.h"
 
 namespace NorvesLib::Modules::Cinematic
 {
@@ -25,6 +25,11 @@ namespace NorvesLib::Modules::Cinematic
     /// 制御命令の飛び先を解決できたとき、その tick を返す。
     [[nodiscard]] bool ResolveCutsceneControlOp(const Timeline& timeline, const TimelineControlOp& op, const ICutsceneHost& host,
                                                 ICutsceneBranchResolver* resolver, TimelineTick& outTargetTick);
+
+    /// スキップの経路を position から終端までたどり、送る項目を経路の順に outItems へ集める。
+    /// host からは分岐の値だけを読む。終端に届かなければ outItems を空にして false を返す。
+    [[nodiscard]] bool CollectCutsceneSkipPath(const Timeline& timeline, TimelineTick position, const ICutsceneHost& host,
+                                               ICutsceneBranchResolver* resolver, Container::VariableArray<TimelineEventRef>& outItems);
 
     /// position から budgetTicks だけ進める。スキップ時は終端まで進める。
     [[nodiscard]] CutsceneAdvanceResult AdvanceCutscene(const Timeline& timeline, TimelineTick position, int64_t budgetTicks,
