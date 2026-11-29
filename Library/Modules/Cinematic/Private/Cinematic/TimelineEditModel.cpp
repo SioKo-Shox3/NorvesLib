@@ -195,6 +195,11 @@ namespace NorvesLib::Modules::Cinematic
 
     TimelineTick TimelineEditModel::SnapTick(TimelineTick tick) const
     {
+        if (!IsTimelineTickInRange(tick))
+        {
+            return tick;
+        }
+
         const TimelineTick step = GetTicksPerFrame();
         if (!m_Settings.bSnapToFrame || step == 1)
         {
@@ -235,8 +240,15 @@ namespace NorvesLib::Modules::Cinematic
         return m_RedoHistory.size();
     }
 
-    void TimelineEditModel::CommitEdit(Timeline edited)
+    bool TimelineEditModel::CommitEdit(Timeline edited)
     {
+        TimelineDiagnostics diagnostics;
+        (void)LintTimeline(edited, diagnostics);
+        if (diagnostics.HasErrors() && Lint(diagnostics))
+        {
+            return false;
+        }
+
         if (m_Settings.MaxUndoGenerations > 0)
         {
             m_UndoHistory.push_back({std::move(m_Timeline), m_Revision});
@@ -249,6 +261,7 @@ namespace NorvesLib::Modules::Cinematic
         m_Timeline = std::move(edited);
         m_Revision = m_NextRevision++;
         PruneSelection();
+        return true;
     }
 
     bool TimelineEditModel::Undo()

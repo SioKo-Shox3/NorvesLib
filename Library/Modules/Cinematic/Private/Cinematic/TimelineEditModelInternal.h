@@ -95,6 +95,32 @@ namespace NorvesLib::Modules::Cinematic::TimelineEditInternal
         return VisitChannelImpl(timeline, ref, visitor);
     }
 
+    /// ピント距離のキーの有無に合わせてショットの None と Keys を切り替える。
+    inline void SyncFocusModeWithDistance(Timeline& timeline, const TimelineChannelRef& ref)
+    {
+        if (ref.Channel != TimelineChannelId::CameraFocusDistance ||
+            ref.TrackIndex < 0 || static_cast<size_t>(ref.TrackIndex) >= timeline.Tracks.size())
+        {
+            return;
+        }
+        auto& track = timeline.Tracks[ref.TrackIndex];
+        if (track.Kind != TimelineTrackKind::Camera ||
+            ref.ShotIndex < 0 || static_cast<size_t>(ref.ShotIndex) >= track.Camera.Shots.size())
+        {
+            return;
+        }
+
+        auto& focus = track.Camera.Shots[ref.ShotIndex].Focus;
+        if (focus.Mode == TimelineFocusMode::None && !focus.Distance.IsEmpty())
+        {
+            focus.Mode = TimelineFocusMode::Keys;
+        }
+        else if (focus.Mode == TimelineFocusMode::Keys && focus.Distance.IsEmpty())
+        {
+            focus.Mode = TimelineFocusMode::None;
+        }
+    }
+
     inline bool ToKeyValue(const float& value, TimelineKeyValue& out)
     {
         out = TimelineKeyValue::FromFloat(value);

@@ -13742,3 +13742,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い(編集の画面とファイルの書き込みは G14-GR67-EDITOR-UI)。
 - Next: G14-GR67-EDITOR-UI がこのモデルの命令・`BuildSaveText`・`ReloadFrom` を ImGui から使う。
 - Notes: 試験は作らない・回さない決まりにより、done-when の `TimelineEditModelTest` と `Test/Core/GameMode/CMakeLists.txt` への登録は作っていない(verify の ctest の行は回していない)。新しい .cpp は Cinematic の CMake の `file(GLOB_RECURSE ... CONFIGURE_DEPENDS ...)` が拾うので CMakeLists.txt は変えていない。
+- U5 編集の結果を保存して読み戻せる形に保つ(差し戻しの直し): 着地(直し 0 回)

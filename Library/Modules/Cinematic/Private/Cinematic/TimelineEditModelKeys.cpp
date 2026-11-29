@@ -102,8 +102,8 @@ namespace NorvesLib::Modules::Cinematic
         {
             return false;
         }
-        CommitEdit(std::move(edited));
-        return true;
+        TimelineEditInternal::SyncFocusModeWithDistance(edited, channel);
+        return CommitEdit(std::move(edited));
     }
 
     bool TimelineEditModel::MoveKeys(TimelineTick deltaTicks)
@@ -174,8 +174,18 @@ namespace NorvesLib::Modules::Cinematic
             }
         }
 
+        for (const auto& selected : movedSelection)
+        {
+            TimelineEditInternal::SyncFocusModeWithDistance(edited, selected.Channel);
+        }
+
+        auto previousSelection = std::move(m_Selection);
         m_Selection = std::move(movedSelection);
-        CommitEdit(std::move(edited));
+        if (!CommitEdit(std::move(edited)))
+        {
+            m_Selection = std::move(previousSelection);
+            return false;
+        }
         return true;
     }
 
@@ -196,10 +206,9 @@ namespace NorvesLib::Modules::Cinematic
             {
                 return false;
             }
+            TimelineEditInternal::SyncFocusModeWithDistance(edited, ref.Channel);
         }
-        CommitEdit(std::move(edited));
-        ClearSelection();
-        return true;
+        return CommitEdit(std::move(edited));
     }
 
     bool TimelineEditModel::SetInterp(TimelineInterp interp, TimelineEase ease)
@@ -227,13 +236,13 @@ namespace NorvesLib::Modules::Cinematic
             {
                 return false;
             }
+            TimelineEditInternal::SyncFocusModeWithDistance(edited, ref.Channel);
         }
         if (!bChanged)
         {
             return false;
         }
-        CommitEdit(std::move(edited));
-        return true;
+        return CommitEdit(std::move(edited));
     }
 
     bool TimelineEditModel::SetValue(const TimelineKeyRef& key, const TimelineKeyValue& value)
@@ -253,7 +262,7 @@ namespace NorvesLib::Modules::Cinematic
         {
             return false;
         }
-        CommitEdit(std::move(edited));
-        return true;
+        TimelineEditInternal::SyncFocusModeWithDistance(edited, key.Channel);
+        return CommitEdit(std::move(edited));
     }
 } // namespace NorvesLib::Modules::Cinematic

@@ -1,14 +1,21 @@
 ﻿// タイムラインのトラックの追加・削除、クリップ範囲の変更とマーカーの追加を実装する。
-#include "Cinematic/TimelineEditModel.h"
+#include "Cinematic/TimelineEditModelInternal.h"
 
 #include <cmath>
 #include <utility>
 
 namespace NorvesLib::Modules::Cinematic
 {
-    bool TimelineEditModel::AddTrack(TimelineTrackKind kind, const Container::String& name)
+    bool TimelineEditModel::AddTrack(TimelineTrackKind kind, const Container::String& name, const Container::String& actor)
     {
         if (static_cast<uint8_t>(kind) >= static_cast<uint8_t>(TimelineTrackKind::VideoClip))
+        {
+            return false;
+        }
+
+        const bool bNeedsActor = kind == TimelineTrackKind::Transform || kind == TimelineTrackKind::Visibility ||
+                                 kind == TimelineTrackKind::Animation;
+        if (bNeedsActor ? (actor.empty() || m_Timeline.FindActorIndex(actor) < 0) : !actor.empty())
         {
             return false;
         }
@@ -17,14 +24,30 @@ namespace NorvesLib::Modules::Cinematic
         auto& track = edited.Tracks.emplace_back();
         track.Kind = kind;
         track.Name = name;
-        if (kind == TimelineTrackKind::Camera)
+        switch (kind)
+        {
+        case TimelineTrackKind::Camera:
         {
             auto& shot = track.Camera.Shots.emplace_back();
             shot.Start = 0;
             shot.End = edited.Duration;
+            TimelineEditInternal::UpsertKey(shot.Position, TimelineKey<Math::Vector3>{0, Math::Vector3{0, 0, 0}});
+            TimelineEditInternal::UpsertKey(shot.Rotation, TimelineKey<Math::Quaternion>{0, Math::Quaternion::Identity});
+            break;
         }
-        CommitEdit(std::move(edited));
-        return true;
+        case TimelineTrackKind::Transform:
+            track.Transform.Actor = actor;
+            break;
+        case TimelineTrackKind::Visibility:
+            track.Visibility.Actor = actor;
+            break;
+        case TimelineTrackKind::Animation:
+            track.Animation.Actor = actor;
+            break;
+        default:
+            break;
+        }
+        return CommitEdit(std::move(edited));
     }
 
     bool TimelineEditModel::RemoveTrack(int32_t trackIndex)
@@ -52,8 +75,13 @@ namespace NorvesLib::Modules::Cinematic
             }
             selection.push_back(key);
         }
+        auto previousSelection = std::move(m_Selection);
         m_Selection = std::move(selection);
-        CommitEdit(std::move(edited));
+        if (!CommitEdit(std::move(edited)))
+        {
+            m_Selection = std::move(previousSelection);
+            return false;
+        }
         return true;
     }
 
@@ -86,8 +114,7 @@ namespace NorvesLib::Modules::Cinematic
         clip.ClipStartSeconds = clipStartSeconds;
         clip.ClipEndSeconds = clipEndSeconds;
         clip.Rate = rate;
-        CommitEdit(std::move(edited));
-        return true;
+        return CommitEdit(std::move(edited));
     }
 
     bool TimelineEditModel::AddMarker(const Container::String& name, TimelineTick tick)
@@ -109,7 +136,6 @@ namespace NorvesLib::Modules::Cinematic
 
         Timeline edited = m_Timeline;
         edited.Labels.push_back({name, snapped});
-        CommitEdit(std::move(edited));
-        return true;
+        return CommitEdit(std::move(edited));
     }
 }
