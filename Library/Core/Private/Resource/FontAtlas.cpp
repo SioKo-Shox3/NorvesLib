@@ -443,6 +443,17 @@ namespace NorvesLib::Core
         return m_bBuilt;
     }
 
+    bool FontAtlas::AdoptTexture(Rendering::TextureHandle texture)
+    {
+        if (!m_bCpuBuilt || m_bBuilt || m_Texture.IsValid() || !texture.IsValid())
+        {
+            return false;
+        }
+        m_Texture = texture;
+        m_bBuilt = true;
+        return true;
+    }
+
     bool FontAtlas::Build(const FontAtlasDesc& desc,
                           const Asset::AssetFileReader& reader,
                           Rendering::TextureResources& textures)

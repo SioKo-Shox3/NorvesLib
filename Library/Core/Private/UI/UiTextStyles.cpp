@@ -165,19 +165,15 @@ namespace NorvesLib::Core::UI
             {
                 continue;
             }
-            const auto& atlas = *result.Atlas;
-            const auto& pixels = atlas.GetPixels();
-            result.Texture = textures.CreateTexture(MakeAtlasTextureCreateInfo(atlas), pixels.data(), pixels.size());
-            if (!result.Texture.IsValid())
+            if (!result.Atlas->Upload(textures))
             {
-                NORVES_LOG_ERROR("FontAtlas", "フォントアトラスのテクスチャを登録できません");
                 LOG_WARNING("文字スタイルを構築できません。style=%s px=%u", result.Style.c_str(), result.EffectivePx);
                 continue;
             }
             bAnyUploaded = true;
             LOG_INFO("文字スタイルを構築しました。style=%s px=%u atlas=%ux%u glyphs=%zu",
-                     result.Style.c_str(), result.EffectivePx, atlas.GetWidth(), atlas.GetHeight(),
-                     CountBakedGlyphs(atlas, inputs[i].Desc));
+                     result.Style.c_str(), result.EffectivePx, result.Atlas->GetWidth(), result.Atlas->GetHeight(),
+                     CountBakedGlyphs(*result.Atlas, inputs[i].Desc));
         }
         if (!bAnyUploaded)
         {
@@ -257,16 +253,26 @@ namespace NorvesLib::Core::UI
     void UiTextStyles::ReplaceBakedStyles(Container::VariableArray<UiFontBakeResult>&& results, float uiScale,
                                           Container::VariableArray<UiRetiredFont>& outRetired)
     {
+        // 焼き直しを省いたスタイルも、同じ実効画素数なら新しい倍率で等倍表示する。
+        for (const auto& definition : m_Definitions)
+        {
+            auto* style = FindBakedStyle(definition.Name);
+            if (style && style->EffectivePx == ComputeEffectivePx(definition.BasePx, uiScale) &&
+                std::none_of(results.begin(), results.end(), [&](const UiFontBakeResult& result) { return result.Style == definition.Name; }))
+            {
+                style->BakedUiScale = uiScale;
+            }
+        }
         for (auto& result : results)
         {
-            if (!result.bSucceeded || !result.Texture.IsValid())
+            if (!result.bSucceeded || !result.Atlas || !result.Atlas->IsValid())
             {
                 continue;
             }
             auto* style = FindBakedStyle(result.Style);
             if (style)
             {
-                outRetired.push_back({std::move(style->Atlas), style->Texture});
+                outRetired.push_back({std::move(style->Atlas)});
                 style->Cache.Clear();
                 style->Metrics->Unbind();
             }
@@ -279,7 +285,7 @@ namespace NorvesLib::Core::UI
             style->EffectivePx = result.EffectivePx;
             style->Atlas = std::move(result.Atlas);
             style->Metrics = std::move(result.Metrics);
-            style->Texture = std::exchange(result.Texture, Rendering::TextureHandle::Invalid());
+            style->BakedUiScale = uiScale;
         }
         m_BakedUiScale = uiScale;
     }
@@ -290,10 +296,6 @@ namespace NorvesLib::Core::UI
         {
             style->Cache.Clear();
             style->Metrics->Unbind();
-            if (style->Texture.IsValid())
-            {
-                textures.ReleaseTexture(style->Texture);
-            }
             style->Atlas->Shutdown(textures);
         }
         m_BakedStyles.clear();
@@ -327,13 +329,19 @@ namespace NorvesLib::Core::UI
     Rendering::TextureHandle UiTextStyles::GetTextureHandle(Container::AnsiStringView style) const
     {
         const auto* baked = FindBakedStyle(style);
-        return baked ? baked->Texture : Rendering::TextureHandle::Invalid();
+        return baked ? baked->Atlas->GetTextureHandle() : Rendering::TextureHandle::Invalid();
     }
 
     const ITextMetrics* UiTextStyles::GetMetrics(Container::AnsiStringView style) const
     {
         const auto* baked = FindBakedStyle(style);
         return baked ? baked->Metrics.get() : nullptr;
+    }
+
+    float UiTextStyles::GetBakedUiScale(Container::AnsiStringView style) const
+    {
+        const auto* baked = FindBakedStyle(style);
+        return baked ? baked->BakedUiScale : 0.0f;
     }
 
     uint32_t UiTextStyles::GetEffectivePx(Container::AnsiStringView style) const

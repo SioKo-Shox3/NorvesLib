@@ -41,11 +41,6 @@ namespace NorvesLib::Core::UI
 
         void ReleaseRetiredFont(UiRetiredFont& font, Rendering::TextureResources& textures)
         {
-            // CPU で焼いた atlas の登録ハンドルは、スタイル表が別に所有する。
-            if (font.Texture.IsValid())
-            {
-                textures.ReleaseTexture(font.Texture);
-            }
             font.Atlas->Shutdown(textures);
         }
     }
@@ -244,7 +239,10 @@ namespace NorvesLib::Core::UI
                     return;
                 }
                 auto& active = *life->Owner->m_State;
-                active.Bake->Results[i].Texture = handle;
+                if (!active.Bake->Results[i].Atlas->AdoptTexture(handle) && handle.IsValid())
+                {
+                    life->Textures->ReleaseTexture(handle);
+                }
                 --active.PendingTextures;
             };
             if (state.Desc.Textures->CreateTextureAsyncFromPixels(
@@ -260,24 +258,24 @@ namespace NorvesLib::Core::UI
         auto& state = *m_State;
         auto bake = std::move(state.Bake);
         auto& results = bake->Results;
-        const auto invalid = std::remove_if(results.begin(), results.end(), [](const UiFontBakeResult& result)
+        const size_t count = std::count_if(results.begin(), results.end(), [](const UiFontBakeResult& result)
         {
-            if (result.bSucceeded && !result.Texture.IsValid())
+            const bool ready = result.bSucceeded && result.Atlas && result.Atlas->IsValid();
+            if (result.bSucceeded && !ready)
             {
                 LOG_WARNING("文字のテクスチャを作成できないため旧 atlas を使います。style=%s", result.Style.c_str());
             }
-            return !result.Texture.IsValid();
+            return ready;
         });
-        results.erase(invalid, results.end());
-        if (results.empty())
+
+        // 省略したスタイルと失敗したスタイルを区別できるよう、失敗も含めて渡す。
+        Container::VariableArray<UiRetiredFont> retired;
+        state.Styles.ReplaceBakedStyles(std::move(results), bake->UiScale, retired);
+        if (count == 0)
         {
             LOG_WARNING("文字の焼き直しに失敗したため旧 atlas で描き続けます");
             return;
         }
-
-        Container::VariableArray<UiRetiredFont> retired;
-        [[maybe_unused]] const size_t count = results.size();
-        state.Styles.ReplaceBakedStyles(std::move(results), bake->UiScale, retired);
         for (auto& font : retired)
         {
             state.Retired.emplace_back(std::move(font));
@@ -305,9 +303,9 @@ namespace NorvesLib::Core::UI
         {
             for (const auto& result : state.Bake->Results)
             {
-                if (result.Texture.IsValid())
+                if (result.Atlas)
                 {
-                    textures.ReleaseTexture(result.Texture);
+                    result.Atlas->Shutdown(textures);
                 }
             }
         }

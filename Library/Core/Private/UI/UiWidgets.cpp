@@ -138,7 +138,7 @@ namespace NorvesLib::Core::UI
             return {};
         }
 
-        const float bakedScale = ctx.TextStyles->GetBakedUiScale();
+        const float bakedScale = ctx.TextStyles->GetBakedUiScale(params.Style);
         const float ratio = bakedScale > 0.0f ? ctx.Scale.GetUiScale() / bakedScale : 1.0f;
         TextLayoutSettings settings;
         settings.MaxWidthPx = params.bWrap ? boxPx.Width / ratio : 0.0f;

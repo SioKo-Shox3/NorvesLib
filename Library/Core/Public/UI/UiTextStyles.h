@@ -23,22 +23,20 @@ namespace NorvesLib::Core::UI
         FontAtlasDesc Desc;
     };
 
-    /// ワーカーが焼いた 1 スタイル分の結果。呼び出し側が Texture を設定し、GameThread で差し替える。
+    /// ワーカーが焼いた 1 スタイル分の結果。atlas にテクスチャを登録してから GameThread で差し替える。
     struct UiFontBakeResult
     {
         Container::AnsiString Style;
         uint32_t EffectivePx = 0;
         Container::TSharedPtr<FontAtlas> Atlas;
         Container::TUniquePtr<FontAtlasTextMetrics> Metrics;
-        Rendering::TextureHandle Texture = Rendering::TextureHandle::Invalid();
         bool bSucceeded = false;
     };
 
-    /// 差し替えで外れた atlas。描画中のフレームが終わってから呼び出し側がテクスチャを解放する。
+    /// 差し替えで外れた atlas。描画中のフレームが終わってから呼び出し側が Atlas->Shutdown(textures) で解放する。
     struct UiRetiredFont
     {
         Container::TSharedPtr<FontAtlas> Atlas;
-        Rendering::TextureHandle Texture = Rendering::TextureHandle::Invalid();
     };
 
     /// 起動時は読み込み済みの言語の文字列表から、各スタイルの実効画素数で atlas を同期で焼く。
@@ -65,12 +63,13 @@ namespace NorvesLib::Core::UI
         static void BakeCpu(const Container::VariableArray<UiFontBakeInput>& inputs, const Asset::AssetFileReader& reader,
                             Container::VariableArray<UiFontBakeResult>& out);
         static Rendering::TextureCreateInfo MakeAtlasTextureCreateInfo(const FontAtlas& atlas);
-        /// GameThread で登録済みの結果を反映し、外れた atlas とテクスチャを outRetired に追記する。
+        /// GameThread で登録済みの結果を反映し、外れた atlas を outRetired に追記する。
         void ReplaceBakedStyles(Container::VariableArray<UiFontBakeResult>&& results, float uiScale,
                                 Container::VariableArray<UiRetiredFont>& outRetired);
         void Shutdown(Rendering::TextureResources& textures);
         static uint32_t ComputeEffectivePx(float basePx, float uiScale);
         float GetBakedUiScale() const { return m_BakedUiScale; }
+        float GetBakedUiScale(Container::AnsiStringView style) const;
         bool HasDefinitions() const { return !m_Definitions.empty(); }
         bool HasStyle(Container::AnsiStringView style) const;
         const FontAtlas* GetAtlas(Container::AnsiStringView style) const;
@@ -96,7 +95,7 @@ namespace NorvesLib::Core::UI
             uint32_t EffectivePx = 0;
             Container::TSharedPtr<FontAtlas> Atlas;
             Container::TUniquePtr<FontAtlasTextMetrics> Metrics;
-            Rendering::TextureHandle Texture = Rendering::TextureHandle::Invalid();
+            float BakedUiScale = 0.0f;
             TextLayoutCache Cache;
         };
 
