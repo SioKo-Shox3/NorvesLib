@@ -13686,3 +13686,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U8 経路の結果に理由を持たせ、完了の処理を格子とオーバーレイを引数に取る形へ切り出す(U2 の渡し直し): 着地(直し 0 回)
 - U9 nav-tile の payload の handler を入れ、grassland のセルに nav-tile を足す(U3 のパッチ + U5): 着地(直し 0 回)
 - U4 経路の要求に実行の仕方を選ぶ欄を足し、Async を FrameAsyncQueue で回す: 着地(直し 0 回)
+- U6 AIModule.md にタイルの出し入れと非同期の経路を書き、Game をビルドする: 着地(直し 0 回)
