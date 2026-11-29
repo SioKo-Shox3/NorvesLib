@@ -13882,3 +13882,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U11 未登録の音のイベントの警告済みの名前を、定義を適用し直しても保つ: 着地(直し 0 回)
 - U12 音の出来事の振幅を倍精度で計算し、float の有限の範囲に収める: 着地(直し 0 回)
 - U14 差し戻しの直しを文書に合わせ、タスクの確かめを回す(U13 の切り直し。実行枠が変わり取り込めなかった): 着地(直し 0 回)
+- Done(run 20261130-055212・反復 1): 評価の差し戻し 3 点を直した。(1) 衝突の結線の購読を `Bind` ごとの状態にし、`Unbind` で購読を無効にしてからコライダーの登録を外す(Physics が配送前に写した通知でも、無効な購読は結線に触れない。同じ配送中の付け替え・破棄で前のコライダーの接触が新しい結線を鳴らさない)。(2) 未登録の音のイベントの警告済みの名前を、定義を適用し直しても保つ(同じ名前の `AUDIO_EVENT_UNKNOWN` は 1 回だけ)。(3) 音の出来事の振幅を倍精度で求め、`Volume` が 0 なら 0、それ以外は float の最大の有限値で頭打ちにして積む(volume_db=800・Volume=1e-10 のような有限の入力で出来事を落とさない)。`AudioFlow.md`・`GR75Acceptance.md` をこれらと、出来事を積んだ後にも再生を断る段(ピッチの上限・クリップの選択・3D のステレオ)、`PlayGlobal` の位置(音声モジュールの `Tick` が `SetListener` で渡したリスナーの位置)に合わせた。
+- 証拠(run 20261130-055212): `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT_CODE=0・error C 0 件・error LNK 0 件で、音のソース 6 本(AudioEventDefinition・AudioEventBindingImpl・AudioNoiseQueue・ImpactSoundMap・SoundSystem・ImpactSoundBinding)をコンパイルして `Game.exe` までリンク(`.harness/runs/20261130-055212/iter1-G16-GR75-EVENTS-build.txt`)。文書 2 件の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- Next: なし(この項目は完了)。
