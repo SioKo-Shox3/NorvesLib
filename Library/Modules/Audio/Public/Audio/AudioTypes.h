@@ -1,4 +1,5 @@
-﻿#pragma once
+﻿// 音声サービスで共有するボイス、バス、再生形式の型を定義する。
+#pragma once
 
 #include <cstddef>
 #include <cstdint>
@@ -115,5 +116,6 @@ namespace NorvesLib::Modules::Audio
         uint32_t StartFrame = 0;
         float MaxPitchSemitones = 12.0f; // 上げられるピッチの上限。12 半音は周波数比 2.0。
         AudioBusId OutputBus = AudioBusId::Se; ///< 作成時の送り先のバス。
+        float ReverbSendGain = 0.0f; ///< リバーブの submix への送りの線形倍率 [0, 1]。0 なら送らない。作成時だけ使う。
     };
 } // namespace NorvesLib::Modules::Audio
