@@ -54,6 +54,7 @@ namespace NorvesLib::Modules::Cinematic
         /// 注視対象のワールド位置をタイムラインから得られず、呼び出し側で向きを決める。
         bool bLookAtPending = false;
         /// 呼び出し側がフォーカスの ObjectId を解決するアクターの番号。
+        /// Shot.Focus・Shot.bDriveFocus・FocusActorIndex は常に同じショットから採る。
         int32_t FocusActorIndex = -1;
     };
 
@@ -69,7 +70,9 @@ namespace NorvesLib::Modules::Cinematic
     {
         bool bHasPosition = false;
         bool bHasRotation = false;
-        TimelineSpace Space = TimelineSpace::World;
+        /// 位置と回転は、それぞれを最後に書いたトラックの座標系を持つ。
+        TimelineSpace PositionSpace = TimelineSpace::World;
+        TimelineSpace RotationSpace = TimelineSpace::World;
         Math::Vector3 Position{0, 0, 0};
         Math::Quaternion Rotation;
         bool bHasVisibility = false;
