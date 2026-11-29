@@ -5,6 +5,7 @@
 #include "GameMode/TGameMode.h"
 #include "Math/Vector2.h"
 #include "Rendering/SceneProxy.h"
+#include "Rendering/ScentTrailRenderData.h"
 #include "Rendering/VolumetricFog.h"
 
 namespace Game::GameModes
@@ -17,6 +18,8 @@ namespace Game::GameModes
         float FogDensity = 0.0f;
         NorvesLib::Core::Rendering::VolumetricFogParameters PreviousFog{};
         NorvesLib::Core::Rendering::CameraProxy Camera{};
+        NorvesLib::Core::Rendering::ScentTrailRenderData CaptureDisplay{};
+        float CaptureTargetS = 0.0f;
         NorvesLib::Math::Vector3 BandPoint{};
         NorvesLib::Math::Vector3 ReferencePoint{};
         uint64_t CaptureRequestId = 0;
@@ -30,6 +33,8 @@ namespace Game::GameModes
         SmokeResult Result{};
         double Elapsed = 0;
         double SniffStartTime = -1;
+        uint64_t DrawsAtSniffStart = 0;
+        uint64_t DrawsDuringSniff = 0;
         uint32_t MaxSegments = 0;
         NorvesLib::Math::Vector2 FirstWindowHead{};
         float MaxWindowShift = 0;

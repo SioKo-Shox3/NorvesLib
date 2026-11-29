@@ -12,6 +12,7 @@
 #include "Container/Span.h"
 #include "Debug/DebugConfig.h"
 #include "Module/IRenderModule.h"
+#include "Rendering/ScentTrailPass.h"
 #include "Thread/Thread.h"
 
 namespace NorvesLib::Modules::AI
@@ -44,6 +45,7 @@ namespace NorvesLib::Modules::AI
         void SubmitScentDisplay(uint64_t requesterId, const ScentDisplayRequest& request) override;
         void ClearScentDisplay(uint64_t requesterId) override;
         bool GetActiveScentDisplay(Core::Rendering::ScentTrailRenderData& outData) const override;
+        uint64_t GetScentTrailRecordedDraws() const override;
         bool SetNavObstacleSettings(const NavObstacleSettings& settings) override;
         NavObstacleSettings GetNavObstacleSettings() const override;
         void SetNavDebugDrawEnabled(bool bEnabled) override;
@@ -73,6 +75,8 @@ namespace NorvesLib::Modules::AI
         NavigationService m_Navigation;
         ScentTrailService m_ScentTrails;
         ScentTrailDisplay m_ScentDisplay;
+        const Core::Container::TSharedPtr<Core::Rendering::ScentTrailDrawFeedback> m_ScentDrawFeedback =
+            Core::Container::MakeShared<Core::Rendering::ScentTrailDrawFeedback>();
         bool m_bScentExtensionRegistered = false;
         NavObstacleSystem m_Obstacles;
         NavObstacleSettings m_ObstacleSettings;

@@ -19,6 +19,7 @@
 #include "Resource/MeshResource.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace Game::GameModes
@@ -141,6 +142,68 @@ namespace Game::GameModes
             return true;
         }
 
+        // scent_trail.frag と同じ 256 区間の破線を使う。
+        float HashUnit(uint32_t value)
+        {
+            const uint32_t state = value * 747796405u + 2891336453u;
+            const uint32_t word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+            return static_cast<float>(((word >> 22u) ^ word) >> 8u) / 16777216.0f;
+        }
+
+        struct DashInterval
+        {
+            float Start, End;
+        };
+
+        DashInterval GetDashInterval(float floorAlong)
+        {
+            const auto cell = static_cast<uint32_t>(floorAlong - 256.0f * std::floor(floorAlong / 256.0f));
+            const float position = HashUnit(cell);
+            const float length = HashUnit(cell ^ 0x68bc21ebu);
+            const float start = 0.05f * (1.0f - position) + 0.23f * position;
+            const float span = 0.38f * (1.0f - length) + 0.68f * length;
+            return {start, start + span};
+        }
+
+        float SmoothStep(float lo, float hi, float x)
+        {
+            const float t = std::clamp((x - lo) / (hi - lo), 0.0f, 1.0f);
+            return t * t * (3.0f - 2.0f * t);
+        }
+
+        float DashMask(float arcLength, float flowOffset)
+        {
+            const float along = arcLength - flowOffset;
+            const float floorAlong = std::floor(along);
+            const auto [start, end] = GetDashInterval(floorAlong);
+            const float phase = along - floorAlong;
+            return SmoothStep(start, start + 0.06f, phase) * (1.0f - SmoothStep(end - 0.06f, end, phase));
+        }
+
+        bool PlaceCapturePoints(AIScentSmokeData& data, float sBand)
+        {
+            const auto& display = data.CaptureDisplay;
+            for (uint32_t i = 0; i < display.SegmentCount; ++i)
+            {
+                const auto& segment = display.Segments[i];
+                if (segment.S0 == segment.S1 || sBand < (std::min)(segment.S0, segment.S1) ||
+                    sBand > (std::max)(segment.S0, segment.S1))
+                    continue;
+
+                const M::Vector3 p0{segment.P0[0], segment.P0[1], segment.P0[2]};
+                const M::Vector3 p1{segment.P1[0], segment.P1[1], segment.P1[2]};
+                const auto dir = p1 - p0;
+                if (dir.x == 0.0f && dir.z == 0.0f)
+                    continue;
+                const float t = (sBand - segment.S0) / (segment.S1 - segment.S0);
+                data.BandPoint = p0 + dir * t;
+                const auto lateral = M::Vector3::Cross(M::Vector3::UnitY, dir).Normalized();
+                data.ReferencePoint = data.BandPoint + lateral * (2.0f * display.BandWidth);
+                return true;
+            }
+            return false;
+        }
+
         const char* PollCapture(RenderWorld& render, AIScentSmokeData& data)
         {
             CapturedFrame frame;
@@ -148,6 +211,25 @@ namespace Game::GameModes
                 return data.Elapsed - data.CaptureRequestTime >= CaptureWaitSeconds ? "capture" : nullptr;
             if (frame.RequestId != data.CaptureRequestId || !frame.IsSuccess() || !frame.Width || !frame.Height)
                 return "capture";
+
+            if (!std::isfinite(frame.GameTotalTime))
+                return "capture_dash";
+            const float flowSpeed = data.CaptureDisplay.FlowSpeed;
+            float gameTime = 0.0f;
+            if (flowSpeed != 0.0f)
+            {
+                const double period = 256.0 / std::abs(static_cast<double>(flowSpeed));
+                gameTime = static_cast<float>(std::fmod(frame.GameTotalTime, period));
+            }
+            const float flowOffset = flowSpeed * gameTime;
+            const float floorAlong = std::floor(data.CaptureTargetS - flowOffset);
+            const auto [start, end] = GetDashInterval(floorAlong);
+            const float sBand = floorAlong + 0.5f * (start + end) + flowOffset;
+            const float dash = DashMask(sBand, flowOffset);
+            if (dash < 0.999f)
+                return "capture_dash";
+            if (!PlaceCapturePoints(data, sBand))
+                return "capture_window";
 
             const auto device = render.GetRenderingCoordinator().GetDevice();
             if (!device)
@@ -161,8 +243,9 @@ namespace Game::GameModes
             if (!Game::Debug::SaveCapturedFramePng(frame, data.CapturePath))
                 return "capture";
             data.CaptureSaved = true;
-            NORVES_LOG_INFO("AIScentSmoke", "AI_SMOKE mode=scent stage=capture path=%s band=%u,%u reference=%u,%u size=%ux%u",
-                            data.CapturePath.c_str(), band.X, band.Y, reference.X, reference.Y, frame.Width, frame.Height);
+            NORVES_LOG_INFO("AIScentSmoke", "AI_SMOKE mode=scent stage=capture path=%s band=%u,%u reference=%u,%u size=%ux%u band_s=%.3f game_time=%.3f dash=%.3f",
+                            data.CapturePath.c_str(), band.X, band.Y, reference.X, reference.Y, frame.Width, frame.Height,
+                            sBand, frame.GameTotalTime, dash);
             return nullptr;
         }
 
@@ -196,6 +279,7 @@ namespace Game::GameModes
                     return {true, "sniff_start"};
                 }
                 data.SniffStartTime = data.Elapsed;
+                data.DrawsAtSniffStart = ai->GetScentTrailRecordedDraws();
                 NORVES_LOG_INFO("AIScentSmoke", "AI_SMOKE mode=scent stage=sniff_start time=%.3f", data.SniffStartTime);
             }
 
@@ -221,11 +305,18 @@ namespace Game::GameModes
                 {
                     return {true, "capture"};
                 }
-                const float s = std::clamp(dogDistance + 3.0f, display.Segments[0].S0,
-                                           display.Segments[display.SegmentCount - 1].S1);
-                data.BandPoint = trail->Path.Evaluate(s);
-                const auto lateral = M::Vector3::Cross(M::Vector3::UnitY, trail->Path.GetTangent(s)).Normalized();
-                data.ReferencePoint = data.BandPoint + lateral * (2.0f * display.BandWidth);
+                float sMin = display.Segments[0].S0;
+                float sMax = sMin;
+                for (uint32_t i = 0; i < display.SegmentCount; ++i)
+                {
+                    const auto& segment = display.Segments[i];
+                    sMin = (std::min)(sMin, (std::min)(segment.S0, segment.S1));
+                    sMax = (std::max)(sMax, (std::max)(segment.S0, segment.S1));
+                }
+                if (sMax - sMin < 3.0f)
+                    return {true, "capture_window"};
+                data.CaptureTargetS = std::clamp(dogDistance + 3.0f, sMin + 1.5f, sMax - 1.5f);
+                data.CaptureDisplay = display;
                 FrameCaptureRequest request;
                 request.SourceKind = FrameCaptureSourceKind::BackBuffer;
                 const auto result = ctx.EngineRef.GetRenderWorld().RequestFrameCapture(request);
@@ -257,6 +348,10 @@ namespace Game::GameModes
             }
             if (!data.CapturePath.empty() && data.CaptureRequestId == 0)
                 return {true, "capture"};
+            const uint64_t recordedDraws = ai->GetScentTrailRecordedDraws();
+            if (recordedDraws <= data.DrawsAtSniffStart)
+                return {true, "not_drawn"};
+            data.DrawsDuringSniff = recordedDraws - data.DrawsAtSniffStart;
             return {true};
         }
     }
@@ -326,8 +421,8 @@ namespace Game::GameModes
             return;
         }
         data.Finished = true;
-        NORVES_LOG_INFO("AIScentSmoke", "AI_SMOKE mode=scent result=pass time=%.3f segments_max=%u window_shift=%.3f cleared=1",
-                        data.Elapsed, data.MaxSegments, data.MaxWindowShift);
+        NORVES_LOG_INFO("AIScentSmoke", "AI_SMOKE mode=scent result=pass time=%.3f segments_max=%u window_shift=%.3f cleared=1 draws=%llu",
+                        data.Elapsed, data.MaxSegments, data.MaxWindowShift, static_cast<unsigned long long>(data.DrawsDuringSniff));
         ctx.EngineRef.RequestExit(0);
     }
 
