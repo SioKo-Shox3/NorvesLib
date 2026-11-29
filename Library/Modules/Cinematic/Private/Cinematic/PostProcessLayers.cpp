@@ -130,23 +130,39 @@ namespace NorvesLib::Modules::Cinematic
 
     bool PostProcessLayers::SetNamedProfile(Layer layer, AnsiStringView name, float seconds)
     {
-        auto& target = Target(layer);
+        const auto& target = Target(layer);
         if (target.Source && name.data() && name == AnsiStringView(target.Source->Name))
         {
             return true;
         }
-        auto* source = FindOrLoad(name);
-        if (!source || !source->Source.HasProfile())
+        bool created = false;
+        auto* source = FindOrLoad(name, &created);
+        if (!source)
         {
             return false;
         }
+        const bool assigned = source == Target(Layer::Base).Source || source == Target(Layer::Weather).Source;
+        if (!created && (!assigned || !source->Source.IsCurrentValid()))
+        {
+            source->Source.Reload();
+        }
+        if (!source->Source.IsCurrentValid())
+        {
+            return false;
+        }
+        AssignNamedProfile(layer, source, seconds);
+        return true;
+    }
+
+    void PostProcessLayers::AssignNamedProfile(Layer layer, NamedSource* source, float seconds)
+    {
+        auto& target = Target(layer);
         target.Source = source;
         target.Original = source->Source.GetProfile();
         target.bAssigned = true;
         target.Remaining = seconds > 0.0f ? seconds : 0.0;
         target.BlendCurve = Curve::SmoothStep;
         ApplyTarget(layer);
-        return true;
     }
 
     void PostProcessLayers::ClearTarget(Layer layer, float seconds, Curve curve)
@@ -203,6 +219,7 @@ namespace NorvesLib::Modules::Cinematic
 
     void PostProcessLayers::ResetWeatherMapSource()
     {
+        m_PendingWeather = nullptr;
         m_WeatherMapSource.SetSource(m_AssetRoot, "PostProcess/weather.ppmap.json");
         m_InvalidWeatherProfiles.clear();
     }
@@ -224,6 +241,7 @@ namespace NorvesLib::Modules::Cinematic
             EvaluatePostProcessWeatherMap(map, m_WeatherInputs) : PostProcessWeatherChoice{};
         if (!choice.bFound || !(choice.Weight > 0.0f))
         {
+            m_PendingWeather = nullptr;
             ClearWeather(map.BlendSeconds);
             return nullptr;
         }
@@ -231,13 +249,15 @@ namespace NorvesLib::Modules::Cinematic
         const auto* current = Target(Layer::Weather).Source;
         if (current && choice.Profile == AnsiStringView(current->Name))
         {
-            SetWeatherProfile(choice.Profile, choice.Weight, map.BlendSeconds);
+            m_PendingWeather = nullptr;
+            m_Mixer.SetLayerWeight(Layer::Weather, choice.Weight);
             return nullptr;
         }
         for (const auto& invalidName : m_InvalidWeatherProfiles)
         {
             if (choice.Profile == AnsiStringView(invalidName))
             {
+                m_PendingWeather = nullptr;
                 return nullptr;
             }
         }
@@ -245,6 +265,7 @@ namespace NorvesLib::Modules::Cinematic
         auto* candidate = FindOrLoad(choice.Profile, &created);
         if (!candidate)
         {
+            m_PendingWeather = nullptr;
             if (!IsValidName(choice.Profile))
             {
                 m_InvalidWeatherProfiles.emplace_back(choice.Profile);
@@ -252,17 +273,25 @@ namespace NorvesLib::Modules::Cinematic
             return nullptr;
         }
 
-        // 候補が読めるまでは今の天候と重みを保ち、読めたフレームの二重の Poll を避ける。
-        const bool retry = !created && !candidate->Source.HasProfile();
-        if (retry)
+        if (candidate == m_PendingWeather)
         {
             candidate->Source.Poll(dt);
         }
-        if (candidate->Source.HasProfile())
+        else if (!created)
         {
-            SetWeatherProfile(choice.Profile, choice.Weight, map.BlendSeconds);
+            candidate->Source.Reload();
         }
-        return created || retry ? candidate : nullptr;
+        if (candidate->Source.IsCurrentValid())
+        {
+            AssignNamedProfile(Layer::Weather, candidate, map.BlendSeconds);
+            m_Mixer.SetLayerWeight(Layer::Weather, choice.Weight);
+            m_PendingWeather = nullptr;
+        }
+        else
+        {
+            m_PendingWeather = candidate;
+        }
+        return candidate;
     }
 
     void PostProcessLayers::SetWeatherTint(const float shadowTint[3])
@@ -322,21 +351,27 @@ namespace NorvesLib::Modules::Cinematic
     {
         const float dt = unscaledDt > 0.0f ? unscaledDt : 0.0f;
         const auto* polledWeather = UpdateWeatherFromMap(dt);
-        auto& base = Target(Layer::Base);
-        auto& weather = Target(Layer::Weather);
-        const bool baseChanged = base.Source && base.Source->Source.Poll(dt);
-        // 同じファイルを使う場合は一度だけ時刻を進め、変更を両方に反映する。
-        const bool weatherChanged = weather.Source == base.Source ? baseChanged :
-            weather.Source && weather.Source != polledWeather && weather.Source->Source.Poll(dt);
-        if (baseChanged)
+        const NamedSource* polledLayer = nullptr;
+        for (const auto layer : {Layer::Base, Layer::Weather})
         {
-            base.Original = base.Source->Source.GetProfile();
-            ApplyTarget(Layer::Base);
-        }
-        if (weatherChanged)
-        {
-            weather.Original = weather.Source->Source.GetProfile();
-            ApplyTarget(Layer::Weather);
+            auto& target = Target(layer);
+            auto* source = target.Source;
+            if (!source)
+            {
+                continue;
+            }
+            if (source != polledWeather && source != polledLayer)
+            {
+                source->Source.Poll(dt);
+                polledLayer = source;
+            }
+            // 別のレイヤーが先に読み直した場合も、最後の正常値を取り込む。
+            const auto& profile = source->Source.GetProfile();
+            if (target.Original != profile)
+            {
+                target.Original = profile;
+                ApplyTarget(layer);
+            }
         }
 
         m_Mixer.Advance(dt);

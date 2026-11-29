@@ -64,10 +64,13 @@ namespace NorvesLib::Modules::Cinematic
         };
 
         void ResetWeatherMapSource();
+        /// 天候表を適用し、このフレームで既に読み込みを確認した候補を返す。
         NamedSource* UpdateWeatherFromMap(float dt);
         NamedSource* FindOrLoad(Core::Container::AnsiStringView name, bool* bCreated = nullptr);
         LayerTarget& Target(Layer layer);
         bool SetNamedProfile(Layer layer, Core::Container::AnsiStringView name, float seconds);
+        /// 検証済みの読み込み元をレイヤーに割り当て、指定した秒数で遷移する。
+        void AssignNamedProfile(Layer layer, NamedSource* source, float seconds);
         void ApplyTarget(Layer layer);
         void ClearTarget(Layer layer, float seconds, Curve curve);
 
@@ -77,6 +80,7 @@ namespace NorvesLib::Modules::Cinematic
         WeatherInputState m_WeatherInputState = WeatherInputState::Unset;
         Core::Container::VariableArray<Core::Container::AnsiString> m_InvalidWeatherProfiles;
         Core::Container::VariableArray<Core::Container::TUniquePtr<NamedSource>> m_Sources;
+        NamedSource* m_PendingWeather = nullptr; // 天候表で選ばれ、正常に読めるのを待っている候補。
         Core::Rendering::PostProcessProfileMixer m_Mixer;
         LayerTarget m_Targets[static_cast<unsigned>(Layer::Count)];
         float m_ShadowTint[3] = {1.0f, 1.0f, 1.0f};
