@@ -86,32 +86,32 @@ def _footprint(terrain, entity, zone):
 
 
 def _nav_footprint(terrain, nav, entity, zone):
-    """足元に接し、中心が地形内にあるナビセルを行順に返す。該当がなければ持ち場の中心を使う。"""
+    """持ち場と地形の共通部分に接するナビセルを行順に返す。該当がなければ持ち場の中心のセルを返す。"""
     x, _, z = entity.world_position
     shape, radius, extents = zone
     hx, hz = (extents[0], extents[2]) if shape == 1 else (radius, radius)
-    half = nav.cell_size * 0.5
-    # 地形の端より半セル外で接する場合も、セルの中心は地形内にあり得る。
-    low_x = max(x - hx, terrain.origin_x - half)
-    low_z = max(z - hz, terrain.origin_z - half)
-    high_x = min(x + hx, terrain.origin_x + terrain.size_x_m() + half)
-    high_z = min(z + hz, terrain.origin_z + terrain.size_z_m() + half)
+    low_x = max(x - hx, terrain.origin_x)
+    low_z = max(z - hz, terrain.origin_z)
+    high_x = min(x + hx, terrain.origin_x + terrain.size_x_m())
+    high_z = min(z + hz, terrain.origin_z + terrain.size_z_m())
     found = False
     if low_x <= high_x and low_z <= high_z:
         gx0, gz0 = nav.world_to_global_cell(low_x, low_z)
         gx1, gz1 = nav.world_to_global_cell(high_x, high_z)
         # 下限がセル境界に一致するときは、その一つ前のセルも足元に接する。
-        for gz in range(gz0 - 1, gz1 + 1):
-            bottom = nav.origin_z + gz * nav.cell_size
-            top = nav.origin_z + (gz + 1) * nav.cell_size
-            if top < z - hz or bottom > z + hz:
+        cols = range(max(gx0 - 1, nav.tile_min_x * nav.tile_cells),
+                     min(gx1 + 1, (nav.tile_min_x + nav.tile_count_x) * nav.tile_cells))
+        rows = range(max(gz0 - 1, nav.tile_min_z * nav.tile_cells),
+                     min(gz1 + 1, (nav.tile_min_z + nav.tile_count_z) * nav.tile_cells))
+        for gz in rows:
+            bottom = max(nav.origin_z + gz * nav.cell_size, low_z)
+            top = min(nav.origin_z + (gz + 1) * nav.cell_size, high_z)
+            if bottom > top:
                 continue
-            for gx in range(gx0 - 1, gx1 + 1):
-                left = nav.origin_x + gx * nav.cell_size
-                right = nav.origin_x + (gx + 1) * nav.cell_size
-                if right < x - hx or left > x + hx:
-                    continue
-                if not terrain.in_bounds(*nav.global_cell_center(gx, gz)):
+            for gx in cols:
+                left = max(nav.origin_x + gx * nav.cell_size, low_x)
+                right = min(nav.origin_x + (gx + 1) * nav.cell_size, high_x)
+                if left > right:
                     continue
                 if shape != 1 and math.hypot(max(left - x, 0, x - right),
                                              max(bottom - z, 0, z - top)) > radius:

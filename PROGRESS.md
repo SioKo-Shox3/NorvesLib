@@ -13374,3 +13374,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G13-GR21-NVNAV-COOK): `NavCooker.cpp` のエラーの接頭辞 `AssetCook error:` は AssetCook 全体で機械が照合する接頭辞（`CookedTerrainQuery.cpp` と同じ）なので英語のまま、理由の文は日本語。`std::string`・`std::vector` は AssetCook の既存の `Detail::` の API の型に合わせた所だけで使う。
 - Notes(G13-GR21-NVNAV-COOK): `dense_grid` はタイルの外接範囲全体に 1 セルあたり 9 バイトを使うので、疎で広いナビでは配置の検査のメモリが大きくなる。
 - U12 G12 の配置の散布の上書きを、参照に書いたセルの範囲の個体にだけ掛ける: 着地(直し 0 回)
+- U13 配置の検査の持ち場の足元を、持ち場と地形の共通部分に重なるナビのセルで数える: 着地(直し 0 回)
