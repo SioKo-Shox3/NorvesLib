@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "CoreTypes.h"
+#include "Container/String.h"
 
 #include <cstdint>
 
@@ -53,6 +54,39 @@ namespace NorvesLib::Core
         EScriptRuntimeResult LastResult = EScriptRuntimeResult::NotInitialized;
     };
 
+    /// コンパイル・登録の診断の種類（AngelScript の asEMsgType を写したもの）
+    enum class EScriptDiagnosticType : uint8_t
+    {
+        Error,
+        Warning,
+        Information
+    };
+
+    /// AngelScript がコンパイル・登録で出した診断 1 件
+    struct ScriptDiagnostic
+    {
+        /// AddScriptSection に渡した名前（スクリプトの論理パス）。エンジンへの登録の診断では空
+        Container::String Section;
+        /// 行（1 から。位置の無い診断は 0）
+        int32_t Row = 0;
+        /// 列（1 から。位置の無い診断は 0）
+        int32_t Column = 0;
+        EScriptDiagnosticType Type = EScriptDiagnosticType::Error;
+        /// 診断の本文
+        Container::String Text;
+        /// 記録の通し番号（1 から。Initialize で数え直す）
+        uint64_t Serial = 0;
+    };
+
+    /// スクリプトの 1 回の呼び出しに付ける上限
+    struct ScriptExecutionLimits
+    {
+        /// 1 回の呼び出し（BeginPlay・Tick・FixedTick・EndPlay）の時間の上限（ミリ秒）。0 で無制限。既定の 2 ms は仮の値
+        float TimeBudgetMilliseconds = 2.0f;
+        /// スクリプトのスタックの上限（バイト。asEP_MAX_STACK_SIZE）。0 は AngelScript の既定（無制限）
+        uint32_t MaxStackBytes = 1024u * 1024u;
+    };
+
     class ScriptRuntime final
     {
     public:
@@ -73,8 +107,22 @@ namespace NorvesLib::Core
         EScriptRuntimeResult BindComponent(Component::ScriptComponent& component, ScriptBindingHandle& outHandle);
         EScriptRuntimeResult UnbindComponent(ScriptBindingHandle& handle);
         EScriptRuntimeResult TickComponent(const ScriptBindingHandle& handle, float deltaSeconds);
+        /// 固定ステップの 1 歩で、束縛のスクリプトの FixedTick を呼ぶ。FixedTick を持たない束縛は何もせず Success
+        EScriptRuntimeResult FixedTickComponent(const ScriptBindingHandle& handle, float fixedDeltaSeconds);
+        /// 束ねた World の束縛を slot の番号順に回し、FixedTick を持つものを呼ぶ（World の段 FixedTick の系 Script.FixedTick から呼ぶ）。
+        /// 1 つの束縛の失敗でほかを止めない。どれかが失敗したら ExecutionFailed
+        EScriptRuntimeResult DispatchFixedTick(World& world, float fixedDeltaSeconds);
+        /// 実行の上限を変える。初期化の前にも呼べて値を覚える。時間が負・NaN・無限なら InvalidArgument
+        EScriptRuntimeResult SetExecutionLimits(const ScriptExecutionLimits& limits);
+        const ScriptExecutionLimits& GetExecutionLimits() const;
         bool IsInitialized() const;
         const ScriptRuntimeDiagnostics& GetDiagnostics() const;
+        /// 最後に記録したコンパイル・登録の診断の通し番号（0 は未記録）。増えたかで新しい診断を知る
+        uint64_t GetLatestDiagnosticSerial() const;
+        /// 輪に残っている診断の件数（最大 64）
+        uint32_t GetRecentDiagnosticCount() const;
+        /// 新しい順に診断を取り出す。0 が最新。範囲外は false
+        bool GetRecentDiagnostic(uint32_t indexFromNewest, ScriptDiagnostic& outDiagnostic) const;
 
     private:
         class Impl;
