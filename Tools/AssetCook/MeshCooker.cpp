@@ -30,6 +30,7 @@
 #include "Resource/SkeletalLimits.h"
 #include "Resource/SkeletalSubmeshBounds.h"
 #include "Resource/SkeletalSubmeshLayout.h"
+#include "Resource/VertexTangentGeneration.h"
 #include "Text/JsonDocument.h"
 #include "Sha256Digest.h"
 #include "Asset/CookedTerrainFormat.h"
@@ -81,6 +82,7 @@ namespace NorvesLib::Tools::AssetCook
             u8"unsupported_source_format: fbx（FBX は直接取り込まない。Blender で glTF/GLB に書き出してから渡す）";
 
         constexpr uint32_t GltfFloatComponent = 5126;
+        constexpr uint32_t GltfUInt8Component = 5121;
         constexpr uint32_t GltfUInt16Component = 5123;
         constexpr uint32_t GltfUInt32Component = 5125;
         constexpr uint32_t GltfTrianglesMode = 4;
@@ -118,6 +120,7 @@ namespace NorvesLib::Tools::AssetCook
             uint32_t ComponentType = 0;
             uint32_t Count = 0;
             AnsiString Type;
+            bool bNormalized = false;
         };
 
         struct BufferViewInfo
@@ -137,6 +140,12 @@ namespace NorvesLib::Tools::AssetCook
             uint32_t IndexAccessor = 0;
             uint32_t MaterialIndex = 0;
             bool bHasMaterial = false;
+            uint32_t TangentAccessor = 0;
+            bool bHasTangent = false;
+            uint32_t ColorAccessor = 0;
+            bool bHasColor = false;
+            uint32_t TexCoord1Accessor = 0;
+            bool bHasTexCoord1 = false;
         };
 
         struct AccessorLayout
@@ -526,10 +535,14 @@ namespace NorvesLib::Tools::AssetCook
                 }
 
                 const JsonValue normalized = value.FindMember("normalized");
-                if (normalized.IsValid() && (!normalized.IsBoolean() || normalized.AsBool()))
+                if (normalized.IsValid())
                 {
-                    error = "normalized glTF accessors are not supported";
-                    return false;
+                    if (!normalized.IsBoolean())
+                    {
+                        error = "normalized glTF accessors are not supported";
+                        return false;
+                    }
+                    accessor.bNormalized = normalized.AsBool();
                 }
                 outAccessors.push_back(std::move(accessor));
             }
@@ -633,6 +646,23 @@ namespace NorvesLib::Tools::AssetCook
                 !TryReadOptionalUInt32(primitive, "material", 0, outPrimitive.MaterialIndex, &outPrimitive.bHasMaterial))
             {
                 error = "glTF primitive must be indexed TRIANGLES with POSITION, NORMAL and TEXCOORD_0";
+                return false;
+            }
+            if (!TryReadOptionalUInt32(attributes, "TANGENT", 0, outPrimitive.TangentAccessor,
+                                       &outPrimitive.bHasTangent))
+            {
+                error = "TANGENT の accessor 番号が不正";
+                return false;
+            }
+            if (!TryReadOptionalUInt32(attributes, "COLOR_0", 0, outPrimitive.ColorAccessor, &outPrimitive.bHasColor))
+            {
+                error = "COLOR_0 の accessor 番号が不正";
+                return false;
+            }
+            if (!TryReadOptionalUInt32(attributes, "TEXCOORD_1", 0, outPrimitive.TexCoord1Accessor,
+                                       &outPrimitive.bHasTexCoord1))
+            {
+                error = "TEXCOORD_1 の accessor 番号が不正";
                 return false;
             }
             return true;
@@ -769,7 +799,8 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
 
-            const size_t componentSize = requiredComponentType == GltfUInt16Component ? 2 : 4;
+            const size_t componentSize = requiredComponentType == GltfUInt8Component
+                ? 1 : (requiredComponentType == GltfUInt16Component ? 2 : 4);
             size_t elementSize = 0;
             if (!CheckedMultiply(componentSize, componentCount, elementSize))
             {
@@ -884,6 +915,11 @@ namespace NorvesLib::Tools::AssetCook
             const AccessorInfo& normals = accessors[primitive.NormalAccessor];
             const AccessorInfo& texCoords = accessors[primitive.TexCoordAccessor];
             const AccessorInfo& indices = accessors[primitive.IndexAccessor];
+            if (positions.bNormalized || normals.bNormalized || texCoords.bNormalized || indices.bNormalized)
+            {
+                error = "normalized glTF accessors are not supported";
+                return false;
+            }
             if (positions.Count == 0 || positions.Count != normals.Count || positions.Count != texCoords.Count)
             {
                 error = "glTF vertex attribute counts must match and be non-zero";
@@ -980,6 +1016,97 @@ namespace NorvesLib::Tools::AssetCook
             for (size_t index = 0; index < outIndices.size(); index += 3)
             {
                 std::swap(outIndices[index + 1], outIndices[index + 2]);
+            }
+            return true;
+        }
+
+        enum class VertexExtraAttribute : uint8_t
+        {
+            Tangent,
+            Color0,
+            TexCoord1,
+        };
+
+        bool ExtractVertexExtraAttribute(const VariableArray<AccessorInfo>& accessors,
+                                         const VariableArray<BufferViewInfo>& bufferViews,
+                                         const Gltf::BufferSet& buffers, uint32_t accessorIndex, uint32_t vertexCount,
+                                         VertexExtraAttribute attribute, VariableArray<float>& outValues,
+                                         AnsiString& error)
+        {
+            const bool bTangent = attribute == VertexExtraAttribute::Tangent;
+            const bool bColor = attribute == VertexExtraAttribute::Color0;
+            const char* label = bTangent ? "TANGENT" : (bColor ? "COLOR_0" : "TEXCOORD_1");
+            if (accessorIndex >= accessors.size())
+            {
+                error = AnsiString(label) + " の accessor 番号が範囲外";
+                return false;
+            }
+
+            const AccessorInfo& accessor = accessors[accessorIndex];
+            if (accessor.Count != vertexCount)
+            {
+                error = AnsiString(label) + " の accessor の要素数が POSITION と一致しない";
+                return false;
+            }
+
+            const AnsiStringView type(accessor.Type);
+            const bool bColorVec3 = bColor && type == AnsiStringView("VEC3");
+            const size_t outputComponentCount = bTangent || bColor ? 4 : 2;
+            const size_t componentCount = bColorVec3 ? 3 : outputComponentCount;
+            const AnsiStringView requiredType = bColorVec3 ? "VEC3" : (outputComponentCount == 4 ? "VEC4" : "VEC2");
+            const bool bFloat = accessor.ComponentType == GltfFloatComponent && !accessor.bNormalized;
+            const bool bUnorm8 = !bTangent && accessor.ComponentType == GltfUInt8Component && accessor.bNormalized;
+            const bool bUnorm16 = !bTangent && accessor.ComponentType == GltfUInt16Component && accessor.bNormalized;
+            if (type != requiredType || (!bFloat && !bUnorm8 && !bUnorm16))
+            {
+                error = AnsiString(label) + " の accessor の型が対応外";
+                return false;
+            }
+
+            AccessorLayout layout;
+            if (!ValidateAccessorLayout(accessor, bufferViews, buffers, accessor.ComponentType, requiredType,
+                                        componentCount, label, AccessorUsage::VertexAttribute, layout, error))
+            {
+                error = AnsiString(label) + " の accessor の配置が不正";
+                return false;
+            }
+
+            size_t outputSize = 0;
+            if (!CheckedMultiply(vertexCount, outputComponentCount * sizeof(float), outputSize))
+            {
+                error = AnsiString(label) + " の展開後の属性サイズが上限を超える";
+                return false;
+            }
+            outValues.resize(outputSize / sizeof(float));
+            static_assert(std::endian::native == std::endian::little);
+            for (size_t vertexIndex = 0; vertexIndex < vertexCount; ++vertexIndex)
+            {
+                const uint8_t* source = layout.pData + vertexIndex * layout.Stride;
+                float* destination = outValues.data() + vertexIndex * outputComponentCount;
+                if (bFloat)
+                {
+                    std::memcpy(destination, source, componentCount * sizeof(float));
+                }
+                else if (bUnorm8)
+                {
+                    for (size_t component = 0; component < componentCount; ++component)
+                    {
+                        destination[component] = source[component] / 255.0f;
+                    }
+                }
+                else
+                {
+                    for (size_t component = 0; component < componentCount; ++component)
+                    {
+                        uint16_t value;
+                        std::memcpy(&value, source + component * sizeof(value), sizeof(value));
+                        destination[component] = value / 65535.0f;
+                    }
+                }
+                if (bColorVec3)
+                {
+                    destination[3] = 1.0f;
+                }
             }
             return true;
         }
@@ -1487,9 +1614,21 @@ namespace NorvesLib::Tools::AssetCook
                               const MaterialReferences& materialReferences, MeshByteArray& outBytes, AnsiString& error,
                               const MeshMaterialV1Plan* materialV1 = nullptr,
                               const MeshMaterialV1SetPlan* materialSet = nullptr,
-                              Core::Container::Span<const Core::Asset::CookedMeshSubmesh> submeshes = {})
+                              Core::Container::Span<const Core::Asset::CookedMeshSubmesh> submeshes = {},
+                              Core::Container::Span<const Core::Rendering::MeshVertexExtra> vertexExtras = {})
         {
             const bool bV1 = materialV1 || materialSet;
+            const bool bHasVertexExtras = !vertexExtras.empty();
+            if (bHasVertexExtras && bV1)
+            {
+                error = "clustered NVMESH v1 は拡張頂点に対応していない";
+                return false;
+            }
+            if (bHasVertexExtras && vertexExtras.size() != vertices.size())
+            {
+                error = "NVMESH の拡張頂点数が通常の頂点数と一致しない";
+                return false;
+            }
             const size_t materialCount = materialSet ? materialSet->Materials.size() : 1;
             const size_t submeshCount = materialSet ? submeshes.size() : 1;
             if ((materialV1 && materialSet) || materialCount == 0 || materialCount > UINT32_MAX || submeshCount == 0 ||
@@ -1558,11 +1697,13 @@ namespace NorvesLib::Tools::AssetCook
             size_t submeshTableSize = 0, materialTableSize = 0;
             size_t clusterTableSize = 0;
             size_t vertexPayloadSize = 0;
+            size_t extraVertexSize = 0;
             size_t indexPayloadSize = 0;
             if (!CheckedMultiply(submeshCount, Format::SubmeshRecordSize, submeshTableSize) ||
                 !CheckedMultiply(materialCount, materialRecordSize, materialTableSize) ||
                 !CheckedMultiply(clusters.size(), clusterRecordSize, clusterTableSize) ||
                 !CheckedMultiply(vertices.size(), Format::VertexRecordSize, vertexPayloadSize) ||
+                !CheckedMultiply(vertexExtras.size(), Format::ExtraVertexRecordSize, extraVertexSize) ||
                 !CheckedMultiply(indices.size(), sizeof(uint32_t), indexPayloadSize))
             {
                 error = "mesh section size overflow";
@@ -1574,6 +1715,7 @@ namespace NorvesLib::Tools::AssetCook
             size_t clusterTableOffset = 0;
             size_t stringTableOffset = 0;
             size_t vertexPayloadOffset = 0;
+            size_t extraVertexOffset = 0;
             size_t indexPayloadOffset = 0;
             size_t fileSize = 0;
             size_t sectionEnd = 0;
@@ -1586,6 +1728,9 @@ namespace NorvesLib::Tools::AssetCook
                 !CheckedAdd(stringTableOffset, stringTable.size(), sectionEnd) ||
                 !AlignUp(sectionEnd, Format::SectionAlignment, vertexPayloadOffset) ||
                 !CheckedAdd(vertexPayloadOffset, vertexPayloadSize, sectionEnd) ||
+                (bHasVertexExtras &&
+                 (!AlignUp(sectionEnd, Format::SectionAlignment, extraVertexOffset) ||
+                  !CheckedAdd(extraVertexOffset, extraVertexSize, sectionEnd))) ||
                 !AlignUp(sectionEnd, Format::SectionAlignment, indexPayloadOffset) ||
                 !CheckedAdd(indexPayloadOffset, indexPayloadSize, fileSize))
             {
@@ -1607,7 +1752,8 @@ namespace NorvesLib::Tools::AssetCook
             WriteLe32(outBytes, HeaderOffset::HeaderSize, static_cast<uint32_t>(Format::HeaderSize));
             WriteLe16(outBytes, HeaderOffset::VersionMajor,
                       bV1 ? Core::Asset::CookedMeshClusteredFormatV1::VersionMajor : Format::VersionMajor);
-            WriteLe16(outBytes, HeaderOffset::VersionMinor, Format::VersionMinor);
+            WriteLe16(outBytes, HeaderOffset::VersionMinor,
+                      bHasVertexExtras ? Format::VersionMinorVertexExtra : Format::VersionMinor);
             WriteLe32(outBytes, HeaderOffset::EndianMarker, Format::EndianMarker);
             WriteLe32(outBytes, HeaderOffset::VertexRecordSize, static_cast<uint32_t>(Format::VertexRecordSize));
             WriteLe32(outBytes, HeaderOffset::SubmeshRecordSize, static_cast<uint32_t>(Format::SubmeshRecordSize));
@@ -1642,6 +1788,12 @@ namespace NorvesLib::Tools::AssetCook
             WriteLe32(outBytes, HeaderOffset::ClusterMaxTriangles, Format::ClusterMaxTriangles);
             WriteLe32(outBytes, HeaderOffset::ClusterMaxVertices, Format::ClusterMaxVertices);
             WriteLe32(outBytes, HeaderOffset::ClusterSettingsFlags, Format::ClusterSettingsFlags);
+            if (bHasVertexExtras)
+            {
+                WriteLe32(outBytes, HeaderOffset::Flags, Format::HeaderFlagVertexExtra);
+                WriteLe64(outBytes, HeaderOffset::ExtraVertexOffset, extraVertexOffset);
+                WriteLe64(outBytes, HeaderOffset::ExtraVertexSize, extraVertexSize);
+            }
 
             if (materialSet)
             {
@@ -1758,6 +1910,24 @@ namespace NorvesLib::Tools::AssetCook
                 WriteFloat32(outBytes, recordOffset + VertexRecordOffset::NormalZ, vertex.Normal[2]);
                 WriteFloat32(outBytes, recordOffset + VertexRecordOffset::TexCoordU, vertex.TexCoord[0]);
                 WriteFloat32(outBytes, recordOffset + VertexRecordOffset::TexCoordV, vertex.TexCoord[1]);
+            }
+
+            namespace ExtraOffset = Core::Rendering::MeshVertexExtraOffset;
+            for (size_t vertexIndex = 0; vertexIndex < vertexExtras.size(); ++vertexIndex)
+            {
+                const Core::Rendering::MeshVertexExtra& extra = vertexExtras[vertexIndex];
+                const size_t recordOffset = extraVertexOffset + vertexIndex * Format::ExtraVertexRecordSize;
+                for (size_t component = 0; component < 4; ++component)
+                {
+                    WriteLe16(outBytes, recordOffset + ExtraOffset::Tangent + component * sizeof(uint16_t),
+                              extra.Tangent[component]);
+                    outBytes[recordOffset + ExtraOffset::Color0 + component] = extra.Color0[component];
+                }
+                for (size_t component = 0; component < 2; ++component)
+                {
+                    WriteLe16(outBytes, recordOffset + ExtraOffset::TexCoord1 + component * sizeof(uint16_t),
+                              extra.TexCoord1[component]);
+                }
             }
 
             for (size_t index = 0; index < indices.size(); ++index)
@@ -2660,6 +2830,54 @@ namespace NorvesLib::Tools::AssetCook
                 }
             }
 
+            VariableArray<Core::Rendering::MeshVertexExtra> vertexExtras;
+            if (!bV1)
+            {
+                VariableArray<float> tangents;
+                VariableArray<float> colors;
+                VariableArray<float> texCoords1;
+                const uint32_t vertexCount = accessors[primitive.PositionAccessor].Count;
+                if ((primitive.bHasTangent &&
+                     !ExtractVertexExtraAttribute(accessors, bufferViews, buffers, primitive.TangentAccessor,
+                                                  vertexCount, VertexExtraAttribute::Tangent, tangents, error)) ||
+                    (primitive.bHasColor &&
+                     !ExtractVertexExtraAttribute(accessors, bufferViews, buffers, primitive.ColorAccessor,
+                                                  vertexCount, VertexExtraAttribute::Color0, colors, error)) ||
+                    (primitive.bHasTexCoord1 &&
+                     !ExtractVertexExtraAttribute(accessors, bufferViews, buffers, primitive.TexCoord1Accessor,
+                                                  vertexCount, VertexExtraAttribute::TexCoord1, texCoords1, error)))
+                {
+                    return false;
+                }
+
+                AssetImport::VertexExtraInput input;
+                input.VertexCount = vertices.size();
+                input.Tangents = tangents;
+                input.Colors = colors;
+                input.TexCoords1 = texCoords1;
+                input.VertexBytes = {reinterpret_cast<const uint8_t*>(vertices.data()),
+                                     vertices.size() * sizeof(MeshVertexPnt)};
+                input.Layout = layout;
+                input.Indices = indices;
+                const JsonValue materials = root.FindMember("materials");
+                input.bMaterialHasNormalTexture = primitive.bHasMaterial && materials.IsArray() &&
+                    primitive.MaterialIndex < materials.GetArraySize() &&
+                    materials.GetArrayElement(primitive.MaterialIndex).FindMember("normalTexture").IsObject();
+                input.Import = loadedImport.bPresent ? &loadedImport.Settings : nullptr;
+                if (!nodeTransform.bIdentity)
+                {
+                    input.NodeMatrix = {nodeTransform.Matrix, 16};
+                    input.NodeDeterminant = nodeTransform.Determinant;
+                }
+
+                AnsiString extraError;
+                if (!AssetImport::BuildMeshVertexExtras(input, vertexExtras, extraError))
+                {
+                    error = extraError;
+                    return false;
+                }
+            }
+
             MeshCookResult result;
             MaterialReferences materialReferences;
             if (bV1)
@@ -2758,7 +2976,7 @@ namespace NorvesLib::Tools::AssetCook
             }
 
             if (!BuildNvmeshBytes(vertices, finalClusters, finalIndices, materialReferences, result.NvmeshBytes, error,
-                                  bV1 ? &materialV1 : nullptr))
+                                  bV1 ? &materialV1 : nullptr, nullptr, {}, vertexExtras))
             {
                 return false;
             }
