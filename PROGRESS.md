@@ -13922,3 +13922,32 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い(編集の画面とファイルの書き込みは G14-GR67-EDITOR-UI)。
 - Next: G14-GR67-EDITOR-UI は、Transform・Visibility・Animation のトラックを足すときにアクターを選ばせて `AddTrack` に渡す。命令が false を返したら、lint の一覧(`Lint`)で理由を見せられる。
 - Notes: lint の検査で新たに拒むようになった編集の例: ショットの最後の位置のキーを消す `DeleteKeys`、別のトラックの jump・branch が参照するラベルを持つ Control トラックの `RemoveTrack`。編集のたびに lint を編集の前と後の 2 回回すので、命令の費用は文書の大きさに比例する(写しの作成と同じ桁)。
+
+## G17-GR81-FIT-CORE(メッシュから衝突形状を決定的に当てはめる純関数と、衝突形状の資産の形式 NVCOL v0)
+- U1 NVCOL v0 の形式ヘッダと読み書き(SerializeCookedCollision・ParseCookedCollision): 着地(直し 0 回)
+- U2 当てはめの API と点の集合・箱・球・カプセル・骨ごとのカプセル: 着地(直し 1 回)
+- U3 NVCOLv0.md に配置と規則を書く: 着地(直し 0 回)
+- U4 32³ のボクセル化・compound・体積比: 着地(直し 0 回)
+- U5 凸包(QuickHull と体積の減りが最小の頂点からの間引き)と仕上げのビルド: 着地(直し 0 回)
+- Done(run 20261130-105211): `Library/Core/Public/Asset/CookedCollisionFormat.h`・`Library/Core/Private/Asset/CookedCollisionLoader.cpp` に NVCOL v0(magic `NVCOLv0`・版・エンディアンの印・flags は 0 必須・形の表・凸包の頂点と平面・文字列の表・ペイロードの FNV-1a64)の `SerializeCookedCollision` と `ParseCookedCollision` を足した。NaN・Inf、未知の形の種類、凸包の範囲外、予約が 0 でない、hash の不一致、未知の flags を拒否する。`Tools/AssetCook/CollisionFitter.{h,cpp}`(AssetCookLib)の `FitCollision` に、溶接した頂点＋面積に比例した表面の標本(固定の種)の点の集合と、box(PCA の OBB と AABB の小さい方・yawOnly・aabb)、sphere(Ritter＋反復)、capsule(up/pca・百分位の半径・球への退化)、compound(32³ のボクセル化から最大の分散の軸の中央値で再帰に分ける)、per_bone_capsules(関節の名前つき)、convex(溶接した頂点の QuickHull・体積の減りが最小の頂点からの間引き・同じ平面の面の併合)を足した。全方式の結果に中身の体積・形の体積の和・体積比を入れる。`Docs/Architecture/NVCOLv0.md` に置き場(FourCC `Col0`・`nvcol.v0.shapes`・`<モデルの論理パス>.collision`・`AssetKind::Collision` = 9)と区画の配置・拒否の規則を書いた。
+- 証拠(run 20261130-105211): `cmake --build build --config Debug --target AssetCook -- /m:1` と `cmake --build build --config Debug --target Game -- /m:1` がともに終了コード 0(`CollisionFitter.cpp` の警告なし)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(`.harness/runs/20261130-105211/iter1-G17-GR81-FIT-CORE-build.txt`)。
+- 試験の扱い: done-when (3) の `CollisionFitterTest`・`CookedCollisionTest` と `Docs/Testing.md` の 3 点は、試験を作らない・回さない決まり(絶対規則 11)により作っていない。verify の ctest の行は回していない。
+- 人が見るときの見どころ: この項目は cook・実行時のどちらにも接続していないので、ゲームの画面には出ない(接続は G17-GR81-COOK-ENTRY・G17-GR81-CONVEX-RUNTIME の後)。
+- Notes: `AssetKind::Collision` とマニフェストの `collision` はまだ無い(G17-GR81-COOK-ENTRY で足す)。凸包の QuickHull が面の張り替えで整合を失うと、許容を変えてやり直さずに `DegenerateHull` を返す。間引きで局所の張り替えが成り立たない頂点は全体を作り直して減りを比べるので、そういう頂点が多い入力では遅くなる(数千頂点の実入力での処理時間は測っていない)。compound の中身の埋め方は、格子の一辺より細い隙間で格子の解像度に依存する。
+- Next: なし(この項目は完了)。
+- U6 NVCOL のペイロードの hash をヘッダの後ろだけにし、名前空間の閉じの英語のコメントを直す: 着地(直し 0 回)
+- U7 当てはめの差し戻し 4 件(箱の選択・寸法の下限・骨の点群・凸包の許容)と仕上げのビルド: 着地(直し 0 回)
+- Done(run 20261130-105211・反復 2): 差し戻しの 5 件を直した。NVCOL の `PayloadHash` を `[HeaderSize, FileSize)` の FNV-1a64(`ComputeCookedCollisionPayloadHash`。読み書きで共用し、`Docs/Architecture/NVCOLv0.md` も同じ範囲)にした。通常の box は主軸の OBB を返す(中心か寸法が有限でないときだけ軸平行へ落とす。compound の部分だけ、主軸の箱・軸平行の箱・カプセルを格子点を包んだ後の体積比で比べる)。箱の半寸法とカプセル・球の半径の下限は、float にして 0 になるときだけ掛ける。骨ごとのカプセルは空でない関節の点群を全部当てはめる(2 点は線分の向きのカプセル、1 点は球)。凸包の距離の許容を各軸の広がりの和 × 1e-10 にした(平行移動に依らない)。使われない `CollisionFitStatus::NotImplemented` を消した。
+- 証拠(run 20261130-105211・反復 2): `cmake --build build --config Debug --target AssetCook -- /m:1` と `cmake --build build --config Debug --target Game -- /m:1` がともに終了コード 0(`CollisionFitter.cpp`・`CookedCollisionLoader.cpp` の警告なし)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(`.harness/runs/20261130-105211/iter2-G17-GR81-FIT-CORE-U7-verify.txt`)。verify の ctest の行は試験を作らない・回さない決まりにより回していない。
+- Notes: 前の hash の範囲で書いた NVCOL は `PayloadHashMismatch` になる(cook にまだ接続していないので、書かれた資産は無い)。共分散が 3 軸とも等しい入力(立方体など)の箱の軸は Jacobi の結果のまま(非対角が許容以下なら世界の軸)。3 点以上の同一直線上の点群のカプセルは、回転を float に丸めた分だけの小さな正の半径になる。
+- Next: なし(この項目は完了)。
+- U8 3 本の固有値が近い箱は Jacobi の軸の箱と軸平行の箱の小さい方を返し、仕上げのビルドを通す: 着地(直し 0 回)
+- Done(run 20261130-120254): 判断役の決定で書き直した box の規則に合わせた。`RefinePcaBoxAxes` が「固有値が 3 本とも近い(最大 − 最小 ≤ 最大 × 0.05)」ことを返し、そのとき `FitBox` は固有軸の箱と軸平行の箱を `GetShapeVolume` で比べて厳密に小さい方を返す(同じなら軸平行。固有軸の箱が有限でなければ軸平行)。2 本だけ近いときの断面の 1° 刻みの走査と、固有値が離れているときの主軸の OBB は変えていない。
+- 判断(box の規則): 2 本の固有値が近い組は断面を回して投影面積が最小の向き、3 本とも近いときは軸平行の箱と比べて小さい方、とした。固有値が近い軸の向きは表面の標本のばらつきで決まり(立方体では種や三角形の向きで体積比 3.6〜4.6 に揺れた)、厳密な「主軸の OBB」は衝突形状として役に立たないため。断面の走査は 0°(主軸)から始めるので主軸の箱より大きくならない。
+- コードでたどった確かめ(実行はしていない): (a) 半寸法 0.5 の軸に沿った立方体は、既定の標本数 20000 でも点が全部 [−0.5, 0.5]³ にあり頂点を含むので、軸平行の箱は中心 0・半寸法 0.5(`RoundUpToFloat` で増えない)で体積 1。立方体を包む箱は体積 1 以上なので固有軸の箱が厳密に小さくなることはなく、軸平行の正確な箱が返る。(b) XY 断面 `(0,0), (4,0), (0,2)`・Z が 0 と 1 の三角柱(標本 0)は固有値が約 3.825・0.620・0.25 で 5% 以内の組が無く、主軸の OBB(XY 面で約 −16.85°)のまま。(c) XY 断面 `(100,0), (0,99), (-100,0), (0,-99)`・Z が ±300 の角柱(標本 0)は共分散 `diag(5000, 4900.5, 90000)` で 3 本は近くないが X・Y の組が 1.99% で近く、断面の走査で 45° の箱(XY の半寸法 約 70.71)になる。
+- 証拠(run 20261130-120254): `cmake --build build --config Debug --target AssetCook -- /m:1` と `cmake --build build --config Debug --target Game -- /m:1` がともに終了コード 0(`CollisionFitter.cpp` がコンパイルされ警告なし)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(`.harness/runs/20261130-120254/iter1-G17-GR81-FIT-CORE-U8-verify.txt`)。完了条件の (3) と verify の ctest の行は判断役の書き換えで外れた(試験を作らない決まり)。
+- Notes: 当てはめの数値(寸法の誤差・体積比)は試験を作らない決まりにより確かめていない。表面の標本のばらつきで、軸に沿った直方体 (0.5, 1, 1.5) でも箱が約 0.56° 傾き最短の軸が約 +2.4% 太る見込み、板 (1, 1, 0.25) は体積比 約 1.024(評価者の再現の値)。3 本の固有値が近い形がモデルの空間で回っている(斜めに置いた立方体など)と、固有軸の箱も軸平行の箱もゆるくなりうる。共分散を三角形の面積で解析的に求めれば標本のばらつきは消える。
+- Next: なし(この項目は完了)。
+- Done(run 20261130-155224): 盤面の再開(評価者の枠切れで作業中に戻った)を受け、作業単位 U1〜U8 が全部着地済みで、書き換えた done-when の box の規則(2 本の固有値が近い組は断面を 0〜89° の 1° 刻みで回して投影面積が最小の向き、3 本とも近いときは固有軸の箱と軸平行の箱の体積の小さい方、同じなら軸平行)と寸法の下限(0 への退化のときだけ)が `Tools/AssetCook/CollisionFitter.cpp` の `RefinePcaBoxAxes`・`FitBox`・`FitOrientedBox` にあることを確かめた。コードの変更はない。
+- 証拠(run 20261130-155224): 最後の単位の確かめ `iter1-G17-GR81-FIT-CORE-U8-verify.txt`(run 20261130-120254)で `cmake --build build --config Debug --target AssetCook -- /m:1` が終了コード 0、`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。verify の ctest の行は試験を作らない決まりにより回していない。
+- Next: なし(この項目は完了)。
