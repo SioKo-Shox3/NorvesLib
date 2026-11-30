@@ -10556,7 +10556,7 @@
 - from: G8-GR76-RESET-LIFETIME
 
 ## G9-GR15-POSE-MODIFIER-BASE-P1: グラフの付け替えで、設定ファイルから作った姿勢の後処理を新しい骨格とパラメータに解決し直し、解決できないものは警告を出して外す
-- status: todo
+- status: blocked
 - after: G9-GR15-POSE-MODIFIER-BASE
 - done-when: (1) `AnimatorComponent` は、最後に `ApplyPoseModifiersJson` / `ApplyPoseModifiersFile` で当てた設定の元（JSON の文字列と型の表の写し）を持つ。型の表は呼び出し側の配列の寿命に頼らず、項目を値で写して持つ。`SetGraph` が成功したら（`Detach` の後に付け直す場合も含む）、その元を新しい骨格とパラメータ（`m_BoundSkeleton`・`m_Instance.Parameters()`）でもう一度解析し、modifier 群を差し替える。(2) 骨格 A で設定を当ててから、関節の並びが違う骨格 B へ `SetGraph` すると、試験だけの型が受け取る関節の添字が B の `FindJointIndex` と一致する。B に無い関節名を含む設定なら設定の modifier を外し、最後の解決の報告を読む口（例: `GetPoseModifierConfigReport()`）から `UnknownJoint` とそのパスが読める。そのとき姿勢は modifier なしで出る（`EvaluateAnimation` が true を返し、`SubmitLocalPose` まで届く）。`SetGraph` そのものは失敗にしない。(3) 重みの `param` を定義しないグラフへ付け替えた場合も同じく外れ、`UnknownParam` が読め、姿勢は毎フレーム出続ける。(4) modifier の `Apply` が false を返して姿勢を出さないフレームでは、成功から失敗に変わったときだけ `Logging/LogMacros.h` で警告を 1 回出す（何番目の modifier か、その Order を含める）。続けて失敗する間は出し直さず、Release では出さない。失敗したときの扱い（そのフレームの姿勢を出さない）は今のまま変えない。既存の `AnimGraphRuntimeTest` と `PoseModifierBaseTest` にある modifier の順序と失敗時のケースは書き換えずに通る。(5) 足した試験ごとに、反証する契約・ほかの手段で気づけるか・黙って失敗するかの 3 点を `Docs/Testing.md` に書き、付け替えのときの規則を `Docs/Architecture/AnimationRuntime.md` に書く。(6) 下の verify が通る。
 - verify: `cmake --build build --config Debug --target SkeletalAnimationSamplingTest GLTFSkeletalAnalyzerTest ResourceRegistryTest -- /m:1`
