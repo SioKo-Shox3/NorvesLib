@@ -9296,7 +9296,7 @@
   `VertexLayout.h:21-26・301` の `Tangent`・`Color0`・`TexCoord1` の語彙は記述に使ってよい（`CreateExtended` は呼び出し元が無い）。共有のファイル（`MeshCooker.cpp`・`GLTFAnalyzer.cpp`・`Tools/AssetCook/CMakeLists.txt`・`Test/Core/Asset/CMakeLists.txt`）は差分を小さくする。危険地帯（アセットの形式・アセットロード・Public API）なので評価者を通す。試験を足す理由: 反証する契約は「属性の読みが値どおりで、無い資産の出力は 1 バイトも変わらず、新しいファイルを旧い loader が黙って誤読しない」。誤った正規化や接線の符号は法線マップの陰影がわずかに変わるだけで、撮影でもログでも気づきにくく黙って起きる。ロードマップ 3044〜3060・3194〜3196 行、要件 `#### GR33`。やらないこと: GPU への載せと描画（後の 2 項目）。
 
 ## G17-GR33-SKINNED-IMPORT: スキンメッシュの取り込みと cook が接線・頂点カラー・第 2 UV を読み、NVSKEL の拡張の頂点の節で運ぶ
-- status: todo
+- status: blocked
 - after: G17-GR33-STATIC-IMPORT
 - gr: GR33
 - needs-gr: GR32, GR82, GR86
