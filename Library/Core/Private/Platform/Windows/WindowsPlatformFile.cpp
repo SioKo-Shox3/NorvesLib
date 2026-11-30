@@ -1,9 +1,11 @@
 ﻿#include "Platform/PlatformFile.h"
+#include "Platform/PlatformString.h"
 #include <climits>
 #include <cstring>
 #include <cwchar>
 #include <limits>
 #include <Windows.h>
+#include <share.h>
 
 namespace NorvesLib::Core::Platform
 {
@@ -68,45 +70,6 @@ namespace NorvesLib::Core::Platform
                 break;
             }
             return result;
-        }
-
-        uint32_t ResolvePath(const Container::String& text, Container::WideString& out)
-        {
-            if (text.empty() || text.size() > INT_MAX)
-            {
-                return ERROR_INVALID_NAME;
-            }
-            for (const char value : text)
-            {
-                if (value == '\0')
-                {
-                    return ERROR_INVALID_NAME;
-                }
-            }
-            const int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), nullptr, 0);
-            if (count == 0)
-            {
-                return GetLastError();
-            }
-            Container::VariableArray<wchar_t> wide(static_cast<size_t>(count) + 1, L'\0');
-            if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), wide.data(), count) != count)
-            {
-                return GetLastError();
-            }
-            // 相対パスを一度だけ絶対化し、途中の作業ディレクトリ変更の影響を避ける。
-            Container::VariableArray<wchar_t> buffer(32768);
-            const DWORD length = GetFullPathNameW(wide.data(), static_cast<DWORD>(buffer.size()), buffer.data(), nullptr);
-            if (length == 0)
-            {
-                return GetLastError();
-            }
-            if (length >= buffer.size())
-            {
-                return ERROR_FILENAME_EXCED_RANGE;
-            }
-            out.clear();
-            out.append(buffer.data(), length);
-            return ERROR_SUCCESS;
         }
 
         class WindowsFileOperations final : public IFileOperations
@@ -298,7 +261,7 @@ namespace NorvesLib::Core::Platform
         bool bKeepBackup, IFileOperations& ops)
     {
         Container::WideString target;
-        uint32_t error = ResolvePath(path, target);
+        uint32_t error = ToNativePath(path, target);
         if (error != ERROR_SUCCESS)
         {
             return Failure(error, "保存先のパスが無効です");
@@ -402,7 +365,7 @@ namespace NorvesLib::Core::Platform
     FileOperationResult ReadFileBytes(const Container::String& path, Container::VariableArray<uint8_t>& outBytes, IFileOperations& ops)
     {
         Container::WideString wide;
-        uint32_t error = ResolvePath(path, wide);
+        uint32_t error = ToNativePath(path, wide);
         if (error != ERROR_SUCCESS)
         {
             return Failure(error, "読み込み先のパスが無効です");
@@ -420,7 +383,7 @@ namespace NorvesLib::Core::Platform
     uint32_t CleanupAtomicWriteTemporaries(const Container::String& directory)
     {
         Container::WideString wide;
-        if (ResolvePath(directory, wide) != ERROR_SUCCESS)
+        if (ToNativePath(directory, wide) != ERROR_SUCCESS)
         {
             return 0;
         }
@@ -456,7 +419,7 @@ namespace NorvesLib::Core::Platform
     bool FileExists(const Container::String& path)
     {
         Container::WideString wide;
-        if (ResolvePath(path, wide) != ERROR_SUCCESS)
+        if (ToNativePath(path, wide) != ERROR_SUCCESS)
         {
             return false;
         }
@@ -468,10 +431,10 @@ namespace NorvesLib::Core::Platform
     {
         Container::WideString source;
         Container::WideString target;
-        uint32_t error = ResolvePath(from, source);
+        uint32_t error = ToNativePath(from, source);
         if (error == ERROR_SUCCESS)
         {
-            error = ResolvePath(to, target);
+            error = ToNativePath(to, target);
         }
         if (error != ERROR_SUCCESS)
         {
@@ -487,7 +450,7 @@ namespace NorvesLib::Core::Platform
     FileOperationResult DeleteFileIfExists(const Container::String& path)
     {
         Container::WideString wide;
-        uint32_t error = ResolvePath(path, wide);
+        uint32_t error = ToNativePath(path, wide);
         if (error != ERROR_SUCCESS)
         {
             return Failure(error, "削除するファイルのパスが無効です");
@@ -496,6 +459,199 @@ namespace NorvesLib::Core::Platform
         if (error != ERROR_SUCCESS && error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
         {
             return Failure(error, "ファイルを削除できません");
+        }
+        return Success();
+    }
+
+    uint32_t ToNativePath(const Container::String& path, Container::WideString& outPath)
+    {
+        outPath.clear();
+        if (path.empty() || path.size() > INT_MAX || path.find('\0') != Container::String::npos)
+        {
+            return ERROR_INVALID_NAME;
+        }
+
+        Container::WideString wide;
+        if (!Utf8ToWide(path, wide))
+        {
+            return ERROR_NO_UNICODE_TRANSLATION;
+        }
+        // 前置き付きの入力も含め、区切りを絶対化の前にそろえる。
+        for (wchar_t& value : wide)
+        {
+            if (value == L'/')
+            {
+                value = L'\\';
+            }
+        }
+
+        // 相対パスを一度だけ絶対化し、途中の作業ディレクトリ変更の影響を避ける。
+        Container::VariableArray<wchar_t> buffer(32768);
+        const DWORD length = GetFullPathNameW(wide.c_str(), static_cast<DWORD>(buffer.size()), buffer.data(), nullptr);
+        if (length == 0)
+        {
+            return GetLastError();
+        }
+        if (length >= buffer.size())
+        {
+            return ERROR_FILENAME_EXCED_RANGE;
+        }
+
+        const wchar_t* prefix = L"\\\\?\\";
+        size_t offset = 0;
+        if (std::wcsncmp(buffer.data(), L"\\\\?\\", 4) == 0 || std::wcsncmp(buffer.data(), L"\\\\.\\", 4) == 0)
+        {
+            prefix = L"";
+        }
+        else if (std::wcsncmp(buffer.data(), L"\\\\", 2) == 0)
+        {
+            prefix = L"\\\\?\\UNC\\";
+            offset = 2;
+        }
+
+        const size_t pathLength = length - offset;
+        const size_t prefixLength = std::wcslen(prefix);
+        if (prefixLength + pathLength >= 32767)
+        {
+            return ERROR_FILENAME_EXCED_RANGE;
+        }
+        outPath.append(prefix, prefixLength);
+        outPath.append(buffer.data() + offset, pathLength);
+        return ERROR_SUCCESS;
+    }
+
+    std::FILE* OpenFileUtf8(const Container::String& path, const char* mode)
+    {
+        Container::WideString native;
+        if (ToNativePath(path, native) != ERROR_SUCCESS || !mode || *mode == '\0')
+        {
+            return nullptr;
+        }
+
+        size_t length = 0;
+        for (; mode[length] != '\0'; ++length)
+        {
+            if (static_cast<unsigned char>(mode[length]) > 0x7f)
+            {
+                return nullptr;
+            }
+        }
+        Container::WideString wideMode;
+        if (!Utf8ToWide(mode, length, wideMode))
+        {
+            return nullptr;
+        }
+        return _wfsopen(native.c_str(), wideMode.c_str(), _SH_DENYNO);
+    }
+
+    bool DirectoryExists(const Container::String& path)
+    {
+        Container::WideString native;
+        if (ToNativePath(path, native) != ERROR_SUCCESS)
+        {
+            return false;
+        }
+        const DWORD attributes = GetFileAttributesW(native.c_str());
+        return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    }
+
+    FileOperationResult CreateDirectories(const Container::String& path)
+    {
+        Container::WideString native;
+        const uint32_t pathError = ToNativePath(path, native);
+        if (pathError != ERROR_SUCCESS)
+        {
+            return Failure(pathError, "作成するディレクトリのパスが無効です");
+        }
+
+        // ドライブの根や UNC の共有名までは作成対象に含めない。
+        const bool bUnc = _wcsnicmp(native.c_str() + 4, L"UNC\\", 4) == 0;
+        size_t rootEnd = native.find(L'\\', 4);
+        if (bUnc)
+        {
+            const size_t serverEnd = native.find(L'\\', 8);
+            if (serverEnd == Container::WideString::npos || serverEnd == 8 ||
+                serverEnd + 1 == native.size() || native[serverEnd + 1] == L'\\')
+            {
+                return Failure(ERROR_INVALID_NAME, "UNC パスにサーバー名または共有名がありません");
+            }
+            rootEnd = native.find(L'\\', serverEnd + 1);
+        }
+        const size_t rootLength = rootEnd == Container::WideString::npos ? native.size() : rootEnd + 1;
+        while (native.size() > rootLength && native.back() == L'\\')
+        {
+            native.pop_back();
+        }
+        if (native.size() == rootLength)
+        {
+            if (bUnc)
+            {
+                // 共有の根には属性取得を使えないため、共有にアクセスできるかで確かめる。
+                if (native.back() != L'\\')
+                {
+                    native.push_back(L'\\');
+                }
+                ULARGE_INTEGER availableBytes{};
+                if (GetDiskFreeSpaceExW(native.c_str(), &availableBytes, nullptr, nullptr))
+                {
+                    return Success();
+                }
+                return Failure(GetLastError(), "UNC 共有を確認できません");
+            }
+
+            const DWORD attributes = GetFileAttributesW(native.c_str());
+            if (attributes == INVALID_FILE_ATTRIBUTES)
+            {
+                return Failure(GetLastError(), "ディレクトリの根を確認できません");
+            }
+            if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
+            {
+                return Failure(ERROR_DIRECTORY, "パスの根がディレクトリではありません");
+            }
+            return Success();
+        }
+
+        for (size_t index = rootLength; index <= native.size(); ++index)
+        {
+            if (index != native.size() && native[index] != L'\\')
+            {
+                continue;
+            }
+            const Container::WideString directory = native.Substring(0, index);
+            if (CreateDirectoryW(directory.c_str(), nullptr))
+            {
+                continue;
+            }
+            const uint32_t error = GetLastError();
+            if (error == ERROR_ALREADY_EXISTS)
+            {
+                const DWORD attributes = GetFileAttributesW(directory.c_str());
+                if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+                {
+                    continue;
+                }
+            }
+            return Failure(error, "ディレクトリを作成できません");
+        }
+        return Success();
+    }
+
+    FileOperationResult MoveFileReplace(const Container::String& from, const Container::String& to)
+    {
+        Container::WideString source;
+        Container::WideString target;
+        uint32_t error = ToNativePath(from, source);
+        if (error == ERROR_SUCCESS)
+        {
+            error = ToNativePath(to, target);
+        }
+        if (error != ERROR_SUCCESS)
+        {
+            return Failure(error, "移動元または移動先のパスが無効です");
+        }
+        if (!MoveFileExW(source.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        {
+            return Failure(GetLastError(), "ファイルを置き換えて移動できません");
         }
         return Success();
     }
