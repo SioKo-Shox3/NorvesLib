@@ -691,9 +691,11 @@ set(PUBLIC_HEADERS
     Public/Logging/Logger.h
     Public/Logging/LogMacros.h
     Public/Debug/DebugConfig.h
+    Public/Debug/DebugLabelQueue.h
     Public/Debug/DebugOutput.h
     Public/Debug/EngineChecks.h
     Public/Debug/Stats.h
+    Public/Debug/DebugVisFlags.h
     Public/Ecs/EcsCommandBuffer.h
     Public/Ecs/EcsScheduler.h
     Public/Ecs/EcsTypes.h
