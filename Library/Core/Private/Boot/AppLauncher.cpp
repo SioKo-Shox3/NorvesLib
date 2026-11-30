@@ -116,13 +116,15 @@ namespace
         NorvesLib::Core::Container::String execDir = NorvesLib::Core::Platform::GetExecutableDirectory();
         if (execDir.empty())
         {
-            NORVES_LOG_WARNING("AppLauncher", "Failed to get executable directory. Working directory not changed.");
+            NORVES_LOG_WARNING("AppLauncher", "実行ファイルのディレクトリを取得できません。現在の作業ディレクトリで続行します。");
         }
         else
         {
-            if (!NorvesLib::Core::Platform::SetWorkingDirectory(execDir))
+            uint32_t error;
+            if (!NorvesLib::Core::Platform::SetWorkingDirectory(execDir, error))
             {
-                NORVES_LOG_ERROR("AppLauncher", "Failed to set working directory to: %s", execDir.c_str());
+                NORVES_LOG_ERROR("AppLauncher", "作業ディレクトリを設定できません: path=%s error=%lu",
+                                 execDir.c_str(), static_cast<unsigned long>(error));
                 return false;
             }
         }
