@@ -442,14 +442,14 @@ namespace NorvesLib::Tools::AssetCook
             return range;
         }
 
-        void RefinePcaBoxAxes(Span<const Vector3> points, const double (&eigenvalues)[3], DoubleVector (&axes)[3])
+        bool RefinePcaBoxAxes(Span<const Vector3> points, const double (&eigenvalues)[3], DoubleVector (&axes)[3])
         {
             constexpr double relativeTolerance = 0.05;
             const auto extrema = std::minmax_element(eigenvalues, eigenvalues + 3);
             if (*extrema.second - *extrema.first <= *extrema.second * relativeTolerance)
             {
-                // 3 本とも近い場合は、回転の基準にする固有軸が定まらない。
-                return;
+                // 3 本とも近い場合は、呼び手が固有軸の箱と軸平行の箱を比べる。
+                return true;
             }
 
             size_t first = 0;
@@ -476,7 +476,7 @@ namespace NorvesLib::Tools::AssetCook
             }
             if (first == second)
             {
-                return;
+                return false;
             }
 
             const DoubleVector u = axes[first];
@@ -501,6 +501,7 @@ namespace NorvesLib::Tools::AssetCook
                     axes[second] = rotatedV;
                 }
             }
+            return false;
         }
 
         CollisionFitShape FitOrientedBox(Span<const Vector3> points, const Quaternion& rotation)
@@ -578,9 +579,20 @@ namespace NorvesLib::Tools::AssetCook
 
             const PrincipalAxes principal = GetPrincipalAxes(points);
             DoubleVector axes[] = {principal.Vectors[0], principal.Vectors[1], principal.Vectors[2]};
-            RefinePcaBoxAxes(points, principal.Eigenvalues, axes);
+            const bool nearlyIsotropic = RefinePcaBoxAxes(points, principal.Eigenvalues, axes);
             CollisionFitShape obb = FitOrientedBox(points, GetAlignedBoxRotation(axes));
-            if (IsFinite(obb.Center) && IsFinite(obb.Dimensions))
+            const bool finiteObb = IsFinite(obb.Center) && IsFinite(obb.Dimensions);
+            if (nearlyIsotropic)
+            {
+                // 固有値が 3 本とも近いと固有軸の向きが標本のばらつきで決まるため、軸平行の箱と比べる。
+                CollisionFitShape aligned = FitOrientedBox(points, Quaternion::Identity);
+                if (finiteObb && GetShapeVolume(obb) < GetShapeVolume(aligned))
+                {
+                    return obb;
+                }
+                return aligned;
+            }
+            if (finiteObb)
             {
                 return obb;
             }
