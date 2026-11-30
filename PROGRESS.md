@@ -14084,66 +14084,50 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い（Game の host と GameMode への組み込みは G14-GR66-GAMEMODE）。
 - Next: G14-GR66-GAMEMODE が Game の host を書く。
 - Notes: resolver が無い経路で同じ寿命のキーに 2 回着くのは、飛んだ制御命令に再び着く輪のときだけなので、今までどおり送出の前に Aborted になる。既知の限界（直していない）: スキップでカメラが無効になったときのカットの重複、準備中の暗転の戻りのフェードが直後のカットで途切れること、最初のショットへのブレンドの秒数が `BlendIn.Duration` の全長になること、状態キーを待つ形のループをスキップすると Aborted になること。
-- U1 入力の文脈 Cutscene に CutsceneSkip（長押し）と CutscenePause を足す: 着地(直し 0 回)
-- U2 カットシーンの再生中に入力を overlay の順位で受けて InputMapper へだけ渡す controller を足す: 着地(直し 1 回)
-- U3 最上段のモードを止めない短い演出の CutsceneSubRoutine を足す: 着地(直し 1 回)
-- U4 CutsceneGameMode と RegisterCutsceneGameMode を足し、GameModeParams に CutsceneId を足す: 着地(直し 0 回)
-- U5 Game のカットシーンの橋渡し（アクターの論理名の表・event と終わりの受け手・スキップの時刻）とタイムラインの読み込みを足す: 着地(直し 0 回)
-- U8 起動して印の順を確かめる台本 Scripts/Test-CinematicShowcase.ps1 を足す: 着地(直し 0 回)
-- U7 確かめの GameMode CinematicShowcase と場面 basic を足し、showcase_basic に 2 つ目の箱のアクターを足す: 着地(直し 0 回)
-- U6 Game の host（GameCutsceneHost）で transform・visibility・camera・event と物理の体の Kinematic 化を結線する: 着地(直し 1 回)
-- U9 Game に CutsceneMode と CinematicShowcase を登録し、--cinematic-showcase と --cinematic-showcase-skip-at の引数を足す: 着地(直し 0 回)
 
-## G14-GR66-GAMEMODE カットシーンを GameMode とサブルーチンで再生し、スキップ・一時停止の入力とゲームカメラへの復帰をつなぎ、確かめの場面を足す（2026-11-30、run 20261130-105210 の反復 1）
-- Done: (1) Cinematic の module に `CutsceneGameMode`（`TGameMode<CutsceneRoutine, CutsceneData>`。Suspend・Resume を routine へ渡す）と `RegisterCutsceneGameMode(registry, id, config)`、`CutsceneSubRoutine`（最上段を止めない短い演出）を足した。ホストの生成・タイムラインの読み込み・入力の文脈と action の ID は登録のときに Game が渡す（Core と module にゲームの名前を置かない）。`GameModeParams` に `CutsceneId`（Identity）を足した。Leave（Pop・Change・ResetStack・Shutdown）で controller を外し、活動中なら `Abort` して全アクターを返し、文脈を外してから player → controller → host の順に壊す。Enter が失敗したときは状態機械が Leave を呼ばないので、Enter の中で取り付けを戻す。(2) `DefaultInputBindings.json` の `Cutscene` の文脈に `CutsceneSkip`（Space・Enter・パッドの a の 1.0 秒の長押し。秒は仮）と `CutscenePause`（P・パッドの start）を足し、`GameInputActions.h` に ID を足した。CutsceneMode の Enter で文脈を積み、`InputRouter::PriorityOverlay` の `CutsceneInputController` が入力を InputMapper へだけ渡す。長押しの成立（`HoldStarted`）で Skip、押下で一時停止の切り替え。上に別のモードが積まれると Suspend で controller を外して player を止め、Resume で続ける。入力の文脈の最上段が Cutscene でない間も止める。(3) `Game/Cutscene/`: 論理名の表と event・終わりの通知の窓口 `GameCutsceneBridge`（GameApplicationHandler の値のメンバ）、`Assets/Cutscenes/<名前>.cutscene.json` を読んで検査する `LoadGameCutsceneTimeline`、ホスト `GameCutsceneHost`（論理名 → `World::FindEntityByObjectId` を Preparing でキャッシュし、生存を確かめてから使う。transform（ワールド・親の空間）・visibility（Mesh・SkinnedMesh・Board の SetVisible）・camera（CameraDirector）・event（橋渡しの Delegate）・体の種別（`RigidBodyComponent::SetBodyType` で Kinematic にして戻す）・状態キー（GameStateStore）を結線。ほかの種別は種別ごとに 1 回警告して無視）。終わりはプレイヤーが `ReleaseShot` でゲームカメラへブレンドで戻す。(4) 確かめの GameMode `CinematicShowcase`（`Game/GameModes/CinematicShowcase/`。開発ビルドだけ。ランチャーと SceneCatalog には載せない）と場面 `basic`（灰色の地面・太陽・橙の箱 `hero`・青の箱 `crate`・固定のゲームカメラ）。始まると `showcase_basic` を CutsceneMode の Push で再生し、終わるとゲームカメラへ戻る。場面の表は GameMode のフォルダの中にあり、場面を増やすときは場面のファイルと表の 1 行を足す。`showcase_basic` に 2 つ目の箱 `crate` と transform のトラック `crate_move` を足した。起動の引数 `--cinematic-showcase=<場面>`・`--cinematic-showcase-skip-at=<秒>`（重複・空・未知の場面・読めない秒・前提の欠け・`--scene`・`--scene-view`・`--scene-cycle-smoke`・smoke の引数・`--shisha-showcase` との併用を拒否）。印は `CINEMATIC_SHOWCASE scene=<場面> stage=<ready|cutscene_push|event|cutscene_end|resumed|camera_returned|failed> key=value` の 1 形式。台本 `Scripts/Test-CinematicShowcase.ps1`（時間切れの管理・`-Scene`・`-Configuration`・`-GameArgs`・`-ExpectStages`・`-CapturePng`）。
-- 確かめ: 最後の単位の作業ツリー（全単位を含む先頭）で `cmake --build build --config Debug --target Game -- /m:1`（タスクの verify のビルドの行を試験のターゲットを外した形）が `Exit code: 0`、`GameApplicationHandler.cpp` が再コンパイルされ `Game.exe` までリンクした。台本の構文の検査（タスクの verify の 3 行目）も `Exit code: 0`。2 通りの numstat は一致（`.harness/runs/20261130-105210/G14-GR66-GAMEMODE-final-verify.txt`）。
-- 試験: 試験は作らない決まりで、done-when (5) の `CutsceneGameModeTest` は作っていない。verify の ctest の行は回していない。Game.exe の起動・台本の実行・撮影はしていない（回さない決まり）。
-- 人が見るときの見どころ: 開発ビルド（Debug・RelWithDebInfo）で `Game.exe --cinematic-showcase=basic`。地面の上に橙の箱と青の箱が見え、カットシーン（4 秒）が始まると、カメラが箱の手前から寄り、2 つ目のショットで橙の箱を注視しながら回り込む。橙の箱は 0.5 秒で現れて右奥へ動き、青の箱も左へ動く。終わると固定のゲームカメラへブレンドで戻り、箱は元の位置へ戻る。再生中に Space か Enter を 1 秒長押しするとスキップ、P で一時停止と再開。`--cinematic-showcase-skip-at=1.5` で 1.5 秒にスキップが入る。ログの `CINEMATIC_SHOWCASE` の印が `ready → cutscene_push → cutscene_end → resumed → camera_returned` の順に出る。ランチャーと各シーンの見た目は変わらない。
-- Next: ランナーの評価者の反証（危険地帯: GameMode の寿命・入力・Public API）。G14-GR66-TRACKS（アニメーション・env・post・字幕・音・寿命の操作の結線、配置データの安定した名前の解決、敵の思考の停止の契約）。
-- Notes:
-  - 採った判断: Host 由来のアクターに `OnEnd: destroy` が来ても World から消さず、非表示にして 1 回警告する。Host 由来のアクターは下の段のモードの `GameModeScope` が生の指し先で追跡しており、ホストが消すと、その段の Cleanup が解放後の指し先を触るため。Spawn 由来は CutsceneMode 自身の段の Cleanup が片付ける。
-  - 採った判断: CutsceneMode は `registerMode` の環境の引数の包み（`PrepareEnvironmentForGameMode`）を通さず `RegisterCutsceneGameMode` で直に登録した（Push で上に積むモードに掛けると下のモードの環境を変えるため）。音の持ち主の包み（`WrapGameModeCreatorWithAudioOwner`）も通っていない。カットの音はまだ鳴らさない（host が警告して無視する）ので、音を結線する G14-GR66-TRACKS で包むかを決める。
-  - 採った判断: 前の項目の Notes の「CutsceneMode の Leave で `CameraDirector::Reset` を呼ぶ」は採らなかった。Leave では player の `Abort`（または終端）の `EndPlayback` が `ReleaseShot` でショットを手放すのでショットは残らず、Reset を呼ぶとゲームカメラへの戻りのブレンドが切れる。
-  - 既知の限界: 注視の対象が World の空間の位置のトラックを持たないとき（`bLookAtPending`）、ホストはアクターのワールド位置へ向けるが、`lookAt.offset` は `EvaluatedCamera` に無いので足していない。`showcase_basic` の `hero` は World の空間なので評価器が offset 付きで向きを決める。
-  - 既知の限界: Spawn 由来のアクターは空の Entity を作るだけで、`actor.Asset` のモデルはまだ読まない（警告を出す）。アニメーションのクリップ・env・post・字幕・音・寿命の操作は警告して無視する（G14-GR66-TRACKS）。
-  - 既知の限界: 既存のポーズメニューが `Start` の押下を InputMapper より先に受ける場合、パッドの start による一時停止はポーズのモードを積む経路になる（その場合も Suspend で player は止まる）。
+- U1 編集モデルの公開ヘッダー・内部の補助・文書と履歴と選択の土台: 着地(直し 0 回)
+- U2 キーの編集の命令(追加・移動とスナップ・削除・補間・値): 着地(直し 0 回)
+- U3 トラック・クリップ・マーカーの命令: 着地(直し 0 回)
+- U4 コピー貼付と全体のビルド: 着地(直し 0 回)
+## G14-GR67-EDIT-MODEL 仕上げ(2026-11-30、run 20261130-055222)
+- Done: Cinematic の Domain に ImGui を知らない `TimelineEditModel`(`Public/Cinematic/TimelineEditModel.h`、実装は `Private/Cinematic/TimelineEditModel*.cpp` の 4 つ)を足した。命令は AddKey・MoveKeys(フレームにスナップ。スナップ後に同じ tick へ重なる移動は全体を拒む)・DeleteKeys・SetInterp・SetValue・AddTrack(Camera は全体を覆うショット 1 つ付き)・RemoveTrack・SetClipRange(clipStart・clipEnd・rate)・AddMarker・CopySelection・Paste(単一チャンネルの選択まで。起点だけをスナップし、キーの間隔・値・補間・イージング・接線を保つ。同じ tick のキーは上書き)。どの命令も写しを編集し、変わったときだけ確定して履歴へ積む。Undo・Redo は Timeline の値のスナップショットで、世代の上限は設定値 `TimelineEditModelSettings::MaxUndoGenerations`(既定 64、超えたら最古を捨てる)。保存は canonical の文字列を返す `BuildSaveText` まで(書き込みの成功は呼び出し側が `MarkSaved` で知らせ、Undo で保存時の版に戻ると未保存でなくなる)。`Lint` は G14-GR66-TIMELINE-CORE の検査を使う。`ReloadFrom(text)` は未保存の編集があれば上書きせず `KeptUnsavedEdits` を返す(canonical が同じなら `Unchanged` で履歴と選択を保つ)。選択・クリップボードは保存と履歴に入れない。
+- 確かめ: タスクの verify のビルドの行(試験のターゲットを外した形)`cmake --build build --config Debug -- /m:1` が終了コード 0、エラー 0 件で `NorvesCinematicDomain.lib`・`Game.exe` まで通った(コンパイラの警告 0 件)。公開ヘッダーで宣言した 49 の関数(自由関数 4・`TimelineKeyValue::From*` 4・`TimelineEditModel` のメンバー 41)すべてに定義がちょうど 1 つあることを照合した。
+- 人が見るときの見どころ: 画面に出る変更は無い(編集の画面とファイルの書き込みは G14-GR67-EDITOR-UI)。
+- Next: G14-GR67-EDITOR-UI がこのモデルの命令・`BuildSaveText`・`ReloadFrom` を ImGui から使う。
+- Notes: 試験は作らない・回さない決まりにより、done-when の `TimelineEditModelTest` と `Test/Core/GameMode/CMakeLists.txt` への登録は作っていない(verify の ctest の行は回していない)。新しい .cpp は Cinematic の CMake の `file(GLOB_RECURSE ... CONFIGURE_DEPENDS ...)` が拾うので CMakeLists.txt は変えていない。
+- U5 編集の結果を保存して読み戻せる形に保つ(差し戻しの直し): 着地(直し 0 回)
+## G14-GR67-EDIT-MODEL 差し戻しの直し(2026-11-30、run 20261130-055222)
+- Done: 編集の命令が成功したのに、保存の文字列(`BuildSaveText`)から編集が消える・保存の文字列を読み戻せない形を無くした。ピント距離のチャンネル(`CameraFocusDistance`)を編集したら、ショットのピントのモードを同じ確定(同じ Undo の世代)で合わせる(None でキーが付けば Keys、Keys でキーが無くなれば None。Actor・Point は触らない)。`AddTrack(kind, name, actor = {})` にアクター名を足し、Transform・Visibility・Animation は定義済みのアクターだけを受け、ほかの種別はアクターを空に限る。Camera のショットには tick 0 に原点の位置と単位四元数の回転のキーを置く。`CommitEdit` は、lint のエラーが無い文書を lint のエラーがある文書にする編集を確定せず false を返し、文書・履歴・選択を保つ(もとからエラーのある文書は直す編集を続けられる)。`SnapTick` は `IsTimelineTickInRange` の範囲外の tick をそのまま返し、符号付きの溢れを無くした。
+- 確かめ: `cmake --build build --config Debug --target NorvesCinematicDomain -- /m:1` とタスクの verify のビルドの行(試験のターゲットを外した形)`cmake --build build --config Debug -- /m:1` がどちらも終了コード 0、エラー 0 件・警告 0 件で、編集モデルの .cpp 4 つを再コンパイルして `NorvesCinematicDomain.lib`・`Game.exe` まで通った。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。`showcase_basic` の先頭ショット(focus を省いた None)の距離のキー、`AddTrack(Transform, "追加", "hero")` の actor、Camera の初期キーが書き出し・読み込み・lint の経路を通ることは、コードの照合で確かめた(実行はしていない)。verify の ctest の行は、試験を回さない決まりで回していない。
+- 人が見るときの見どころ: 画面に出る変更は無い(編集の画面とファイルの書き込みは G14-GR67-EDITOR-UI)。
+- Next: G14-GR67-EDITOR-UI は、Transform・Visibility・Animation のトラックを足すときにアクターを選ばせて `AddTrack` に渡す。命令が false を返したら、lint の一覧(`Lint`)で理由を見せられる。
+- Notes: lint の検査で新たに拒むようになった編集の例: ショットの最後の位置のキーを消す `DeleteKeys`、別のトラックの jump・branch が参照するラベルを持つ Control トラックの `RemoveTrack`。編集のたびに lint を編集の前と後の 2 回回すので、命令の費用は文書の大きさに比例する(写しの作成と同じ桁)。
 
-## G14-GR66-GAMEMODE の再検証の直し（2026-11-30、run 20261130-105210 の反復 2）
-- Done: ランナーの再検証でのリンクの失敗（`GameApplicationHandler.obj` の `GameCutsceneHost`・`GameCutsceneBridge`・`CinematicShowcaseMode` などの未解決の外部参照 9 件）はコードの欠けではなかった。新しい .cpp が加わった後の最初のビルドで CMake が GLOB の差（`-- GLOB mismatch!`）を見て作り直しても、MSBuild は同じ呼び出しの中で読み込み済みの古い `Game.vcxproj` のまま進むため、`Game/Cutscene/*.cpp`・`Game/GameModes/CinematicShowcase/*.cpp` がコンパイルされずにリンクした（最後の単位の作業ツリーでも 1 回目は同じ失敗で、2 回目に通っていた）。コードは変えていない。
-- 確かめ: 作り直された後のこの枠で `cmake --build build --config Debug --target Game -- /m:1` が `exit=0`・エラー 0 件。`GameCutsceneBridge.cpp`・`GameCutsceneHost.cpp`・`GameCutsceneLibrary.cpp`・`CinematicShowcaseBasicScene.cpp`・`CinematicShowcaseRoutine.cpp`・`CinematicShowcaseScenes.cpp` がコンパイルされ `Game.exe` までリンクした（`.harness/runs/20261130-105210/G14-GR66-GAMEMODE-final-verify-iter2.txt`）。台本の構文の検査は `parse_errors=0`（同 `-iter2-parse.txt`）。
-- Notes:
-  - 既知の限界: Game は `file(GLOB_RECURSE ... CONFIGURE_DEPENDS)` でソースを集めるので、新しいファイルを足した直後の 1 回目の `cmake --build`（Visual Studio の生成器）は、作り直しの印が出たうえでリンクが落ちることがある。2 回目は通る。
-- U10 スキップの復帰ブレンドを通常終了と同じにし、引数の排他に --m9-world-compare を足し、印の resumed・camera_returned に値を出す: 着地(直し 0 回)
-- U11 Library にポーズの通知・アクターの深さの口・注視のオフセットを足し、親を子より先に書く: 着地(直し 0 回)
-- U12 ホストでコンポーネントごとの可視を保存・復元し、残すアクターの剛体の種別を戻し、借りたアクターを世代付きのハンドルで引く: 着地(直し 0 回)
-- U13 ホストで深さ・注視のオフセット・ポーズの通知を結線し、タスクの verify を回す: 着地(直し 0 回)
-
-## G14-GR66-GAMEMODE の直し（2026-11-30、run 20261130-105210 の反復 3）
-- Done:
-  - スキップ（長押し・`--cinematic-showcase-skip-at`）でも、ゲームカメラへ通常の終わりと同じ 0.5 秒の EaseInOut のブレンドで戻る（Game の登録で `PlayerSettings.SkipBlendOut` を `EndBlendOut` と同じにした。Library の既定値は 0 のまま）。
-  - 借りたアクターの可視を Mesh・SkinnedMesh・Board のコンポーネントごと（`GetComponentId`）に保存し、返すときは生きている同じコンポーネントへ戻す。`onEnd=destroy` で World に残す Game 所有のアクターは、非表示にしたうえで借りる前の剛体の種別へ戻す。
-  - `ICutsceneHost::OnPlaybackPauseChanged(bool)` を足し、`CutscenePlayer::Pause`・`Resume` が状態を変えたときだけ呼ぶ（Suspend・Resume・P の一時停止・入力の文脈が外れたときは、どれもこの経路を通る）。Game のホストは状態を持ち、`GameCutsceneBridge::SetPauseHandler` の受け手へ送る。
-  - `CutsceneFrameWriter::Write` はアクターを `ICutsceneHost::GetActorDepth`（Game は親の数）の浅い順に書く（同じ深さは表の順）。子をワールドの空間で書くと、親の最終の姿勢に対して決まる。
-  - `EvaluatedCamera::LookAtOffset` を足し、保留の注視点（位置のトラックが無い・親の空間のアクター）では、対象のワールド回転を掛けたオフセットを足して狙う。
-  - ホストは借りたアクターを `World::GetEntityHandle` のハンドルで O(1) で引き、引けないとき（Spawn の直後で行がまだ無い・行の作り直し）だけ `FindEntityByObjectId` で確かめてハンドルを取り直す。
-  - `--cinematic-showcase` と `--m9-world-compare` の併用を拒否する。印の `resumed` に `reason=<finished|skipped|aborted>`、`camera_returned` に `elapsed=<秒>` を出す。
-- 確かめ: 全単位を含む先頭の枠で `cmake --build build --config Debug --target Game -- /m:1` が `exit_code=0`（Cinematic の `ActorBinding.cpp`・`CutsceneFrameWriter.cpp`・`CutscenePlayer.cpp`・`TimelineEvaluator.cpp` などと、Game の `GameCutsceneHost.cpp`・`GameCutsceneBridge.cpp`・`GameApplicationHandler.cpp`・`CinematicShowcaseRoutine.cpp` がコンパイルされ `Game.exe` までリンクした）。台本の構文の検査も `exit_code=0`。2 通りの numstat は一致（`.harness/runs/20261130-105210/G14-GR66-GAMEMODE-final-verify-iter3.txt`）。ctest・Game.exe の起動・撮影は回していない（決まり）。
-- 人が見るときの見どころ: `Game.exe --cinematic-showcase=basic` の再生中に Space か Enter を 1 秒長押しすると、パッと切り替わらずに 0.5 秒かけて固定のゲームカメラへ戻る（`--cinematic-showcase-skip-at=1.5` でも同じ）。ログに `CINEMATIC_SHOWCASE scene=basic stage=resumed reason=skipped` と `stage=camera_returned elapsed=...` が出て、P の一時停止・再開で `CUTSCENE_HOST stage=pause paused=1`・`paused=0` が出る。
-- Next: G14-GR66-TRACKS（音のトラックは `GameCutsceneBridge::SetPauseHandler` の受け手で演出の音を止め・続ける。CutsceneMode を音の持ち主の包みに通すかもここで決める）。
-- Notes:
-  - 既知の限界: 音の一時停止は通知の口までで、受け手はまだ誰も束縛していない。`ISoundSystem` に一時停止の操作が無く（Stop・StopOwner・SetInstanceAudible など）、カットの音もまだ鳴らさないため。
-  - 訂正: 反復 1 の Notes の「ポーズメニューが Start を InputMapper より先に受ける場合」は誤り。ポーズメニューの順位は `PriorityGame + 100` で、カットシーンの controller（`PriorityOverlay` = 1000）より下なので、再生中は Esc も Start もポーズメニューに届かない。Game にはポーズの GameMode もまだ無いので、Suspend・Resume の経路は今はコードからだけ通る。
-  - 既知の限界: カットシーンの controller はすべての入力を消費するので、再生中は `PriorityOverlay` より下の controller（製品の UI・ゲーム・ポーズメニュー）に入力が届かない。
-  - 反復 1 の既知の限界の「`lookAt.offset` を足していない」は解消した。
-  - 採った判断: 浅い順の並べ替えは、書き出し側が持つ作業用の配列の挿入ソートにした（アクターは少なく、毎フレームの確保を避ける）。
-- U14 スキップの終端の書き込みでカメラを解放せず、EndPlayback で 1 回だけ SkipBlendOut で解放する: 着地(直し 0 回)
-- U15 回転キーの無いワールドの位置だけのアクターへの注視で、オフセットが 0 でなければ保留にする: 着地(直し 0 回)
-- U16 ショットの間のブレンドで、元と先のショットの保留の注視を解決してから重みで合成する: 着地(直し 0 回)
-
-## G14-GR66-GAMEMODE の直し（2026-11-30、run 20261130-160522）
-- Done: スキップは終端のアクターの状態と lifecycle を反映したうえで、終端の書き込みではショットを手放さず、`EndPlayback` で 1 回だけ `SkipBlendOut`（通常の終了と同じ 0.5 秒）で解放する。終端にショットの無い台本でも、次のフレームからゲームカメラへのブレンドが進む。回転キーの無いワールドの位置だけのアクターへの注視は、オフセットが 0 でなければ評価器で確定せず、ホストがアクターの実際のワールド回転でオフセットを回して注視点を求める。同じトラックのショットの間のブレンドで、元か先のどちらかの注視がホストでの解決を要するときは、評価器は合成せずに元のカメラと注視の情報を渡し、書き手が両方を `ResolveCameraActors` で解決してから `BlendCameraProxy` で重みどおりに合成する（重み 0 で元、重み 1 で先の解決後の向きに一致し、ブレンドの始まりで向きが飛ばない）。
-- 確かめ: 全単位を含む先頭の枠で `cmake --build build --config Debug --target Game -- /m:1` が `Exit code: 0`（`CutsceneFrameWriter.cpp`・`TimelineEvaluator.cpp` がコンパイルされ `Game.exe` までリンク、コンパイラの警告 0 件）。`DefaultInputBindings.json`・`showcase_basic.cutscene.json` の JSON の読み込みも `Exit code: 0`。2 通りの numstat は一致（`.harness/runs/20261130-160522/G14-GR66-GAMEMODE-final-verify.txt`）。ctest・Game.exe の起動・撮影は回していない（決まり）。
-- 人が見るときの見どころ: `Game.exe --cinematic-showcase=basic` の 2.0 秒目から、カメラが 0.5 秒かけて `hero` の箱（頭の高さ 1.5 m）を注視するショットへ移る。ブレンドの始まりで向きが跳ねず、正面の向きから滑らかに箱へ回る。`--cinematic-showcase-skip-at=1.5`（最初のショットの途中）でも、パッと切り替わらずに 0.5 秒かけて固定のゲームカメラへ戻る。
-- Next: G14-GR66-TRACKS。
-- Notes:
-  - 採った判断: 合成を書き手へ回すのは、元か先のどちらかの注視が保留のときだけにした。どちらも評価器で確定できるブレンドは今どおり評価器で合成する。重み 0.5 未満でフォーカス・手ぶれ・フォーカスの対象を元のショットから採る決まりは変えていない。
+## G17-GR81-FIT-CORE(メッシュから衝突形状を決定的に当てはめる純関数と、衝突形状の資産の形式 NVCOL v0)
+- U1 NVCOL v0 の形式ヘッダと読み書き(SerializeCookedCollision・ParseCookedCollision): 着地(直し 0 回)
+- U2 当てはめの API と点の集合・箱・球・カプセル・骨ごとのカプセル: 着地(直し 1 回)
+- U3 NVCOLv0.md に配置と規則を書く: 着地(直し 0 回)
+- U4 32³ のボクセル化・compound・体積比: 着地(直し 0 回)
+- U5 凸包(QuickHull と体積の減りが最小の頂点からの間引き)と仕上げのビルド: 着地(直し 0 回)
+- Done(run 20261130-105211): `Library/Core/Public/Asset/CookedCollisionFormat.h`・`Library/Core/Private/Asset/CookedCollisionLoader.cpp` に NVCOL v0(magic `NVCOLv0`・版・エンディアンの印・flags は 0 必須・形の表・凸包の頂点と平面・文字列の表・ペイロードの FNV-1a64)の `SerializeCookedCollision` と `ParseCookedCollision` を足した。NaN・Inf、未知の形の種類、凸包の範囲外、予約が 0 でない、hash の不一致、未知の flags を拒否する。`Tools/AssetCook/CollisionFitter.{h,cpp}`(AssetCookLib)の `FitCollision` に、溶接した頂点＋面積に比例した表面の標本(固定の種)の点の集合と、box(PCA の OBB と AABB の小さい方・yawOnly・aabb)、sphere(Ritter＋反復)、capsule(up/pca・百分位の半径・球への退化)、compound(32³ のボクセル化から最大の分散の軸の中央値で再帰に分ける)、per_bone_capsules(関節の名前つき)、convex(溶接した頂点の QuickHull・体積の減りが最小の頂点からの間引き・同じ平面の面の併合)を足した。全方式の結果に中身の体積・形の体積の和・体積比を入れる。`Docs/Architecture/NVCOLv0.md` に置き場(FourCC `Col0`・`nvcol.v0.shapes`・`<モデルの論理パス>.collision`・`AssetKind::Collision` = 9)と区画の配置・拒否の規則を書いた。
+- 証拠(run 20261130-105211): `cmake --build build --config Debug --target AssetCook -- /m:1` と `cmake --build build --config Debug --target Game -- /m:1` がともに終了コード 0(`CollisionFitter.cpp` の警告なし)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(`.harness/runs/20261130-105211/iter1-G17-GR81-FIT-CORE-build.txt`)。
+- 試験の扱い: done-when (3) の `CollisionFitterTest`・`CookedCollisionTest` と `Docs/Testing.md` の 3 点は、試験を作らない・回さない決まり(絶対規則 11)により作っていない。verify の ctest の行は回していない。
+- 人が見るときの見どころ: この項目は cook・実行時のどちらにも接続していないので、ゲームの画面には出ない(接続は G17-GR81-COOK-ENTRY・G17-GR81-CONVEX-RUNTIME の後)。
+- Notes: `AssetKind::Collision` とマニフェストの `collision` はまだ無い(G17-GR81-COOK-ENTRY で足す)。凸包の QuickHull が面の張り替えで整合を失うと、許容を変えてやり直さずに `DegenerateHull` を返す。間引きで局所の張り替えが成り立たない頂点は全体を作り直して減りを比べるので、そういう頂点が多い入力では遅くなる(数千頂点の実入力での処理時間は測っていない)。compound の中身の埋め方は、格子の一辺より細い隙間で格子の解像度に依存する。
+- Next: なし(この項目は完了)。
+- U6 NVCOL のペイロードの hash をヘッダの後ろだけにし、名前空間の閉じの英語のコメントを直す: 着地(直し 0 回)
+- U7 当てはめの差し戻し 4 件(箱の選択・寸法の下限・骨の点群・凸包の許容)と仕上げのビルド: 着地(直し 0 回)
+- Done(run 20261130-105211・反復 2): 差し戻しの 5 件を直した。NVCOL の `PayloadHash` を `[HeaderSize, FileSize)` の FNV-1a64(`ComputeCookedCollisionPayloadHash`。読み書きで共用し、`Docs/Architecture/NVCOLv0.md` も同じ範囲)にした。通常の box は主軸の OBB を返す(中心か寸法が有限でないときだけ軸平行へ落とす。compound の部分だけ、主軸の箱・軸平行の箱・カプセルを格子点を包んだ後の体積比で比べる)。箱の半寸法とカプセル・球の半径の下限は、float にして 0 になるときだけ掛ける。骨ごとのカプセルは空でない関節の点群を全部当てはめる(2 点は線分の向きのカプセル、1 点は球)。凸包の距離の許容を各軸の広がりの和 × 1e-10 にした(平行移動に依らない)。使われない `CollisionFitStatus::NotImplemented` を消した。
+- 証拠(run 20261130-105211・反復 2): `cmake --build build --config Debug --target AssetCook -- /m:1` と `cmake --build build --config Debug --target Game -- /m:1` がともに終了コード 0(`CollisionFitter.cpp`・`CookedCollisionLoader.cpp` の警告なし)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(`.harness/runs/20261130-105211/iter2-G17-GR81-FIT-CORE-U7-verify.txt`)。verify の ctest の行は試験を作らない・回さない決まりにより回していない。
+- Notes: 前の hash の範囲で書いた NVCOL は `PayloadHashMismatch` になる(cook にまだ接続していないので、書かれた資産は無い)。共分散が 3 軸とも等しい入力(立方体など)の箱の軸は Jacobi の結果のまま(非対角が許容以下なら世界の軸)。3 点以上の同一直線上の点群のカプセルは、回転を float に丸めた分だけの小さな正の半径になる。
+- Next: なし(この項目は完了)。
+- U8 3 本の固有値が近い箱は Jacobi の軸の箱と軸平行の箱の小さい方を返し、仕上げのビルドを通す: 着地(直し 0 回)
+- Done(run 20261130-120254): 判断役の決定で書き直した box の規則に合わせた。`RefinePcaBoxAxes` が「固有値が 3 本とも近い(最大 − 最小 ≤ 最大 × 0.05)」ことを返し、そのとき `FitBox` は固有軸の箱と軸平行の箱を `GetShapeVolume` で比べて厳密に小さい方を返す(同じなら軸平行。固有軸の箱が有限でなければ軸平行)。2 本だけ近いときの断面の 1° 刻みの走査と、固有値が離れているときの主軸の OBB は変えていない。
+- 判断(box の規則): 2 本の固有値が近い組は断面を回して投影面積が最小の向き、3 本とも近いときは軸平行の箱と比べて小さい方、とした。固有値が近い軸の向きは表面の標本のばらつきで決まり(立方体では種や三角形の向きで体積比 3.6〜4.6 に揺れた)、厳密な「主軸の OBB」は衝突形状として役に立たないため。断面の走査は 0°(主軸)から始めるので主軸の箱より大きくならない。
+- コードでたどった確かめ(実行はしていない): (a) 半寸法 0.5 の軸に沿った立方体は、既定の標本数 20000 でも点が全部 [−0.5, 0.5]³ にあり頂点を含むので、軸平行の箱は中心 0・半寸法 0.5(`RoundUpToFloat` で増えない)で体積 1。立方体を包む箱は体積 1 以上なので固有軸の箱が厳密に小さくなることはなく、軸平行の正確な箱が返る。(b) XY 断面 `(0,0), (4,0), (0,2)`・Z が 0 と 1 の三角柱(標本 0)は固有値が約 3.825・0.620・0.25 で 5% 以内の組が無く、主軸の OBB(XY 面で約 −16.85°)のまま。(c) XY 断面 `(100,0), (0,99), (-100,0), (0,-99)`・Z が ±300 の角柱(標本 0)は共分散 `diag(5000, 4900.5, 90000)` で 3 本は近くないが X・Y の組が 1.99% で近く、断面の走査で 45° の箱(XY の半寸法 約 70.71)になる。
+- 証拠(run 20261130-120254): `cmake --build build --config Debug --target AssetCook -- /m:1` と `cmake --build build --config Debug --target Game -- /m:1` がともに終了コード 0(`CollisionFitter.cpp` がコンパイルされ警告なし)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(`.harness/runs/20261130-120254/iter1-G17-GR81-FIT-CORE-U8-verify.txt`)。完了条件の (3) と verify の ctest の行は判断役の書き換えで外れた(試験を作らない決まり)。
+- Notes: 当てはめの数値(寸法の誤差・体積比)は試験を作らない決まりにより確かめていない。表面の標本のばらつきで、軸に沿った直方体 (0.5, 1, 1.5) でも箱が約 0.56° 傾き最短の軸が約 +2.4% 太る見込み、板 (1, 1, 0.25) は体積比 約 1.024(評価者の再現の値)。3 本の固有値が近い形がモデルの空間で回っている(斜めに置いた立方体など)と、固有軸の箱も軸平行の箱もゆるくなりうる。共分散を三角形の面積で解析的に求めれば標本のばらつきは消える。
+- Next: なし(この項目は完了)。
+- Done(run 20261130-155224): 盤面の再開(評価者の枠切れで作業中に戻った)を受け、作業単位 U1〜U8 が全部着地済みで、書き換えた done-when の box の規則(2 本の固有値が近い組は断面を 0〜89° の 1° 刻みで回して投影面積が最小の向き、3 本とも近いときは固有軸の箱と軸平行の箱の体積の小さい方、同じなら軸平行)と寸法の下限(0 への退化のときだけ)が `Tools/AssetCook/CollisionFitter.cpp` の `RefinePcaBoxAxes`・`FitBox`・`FitOrientedBox` にあることを確かめた。コードの変更はない。
+- 証拠(run 20261130-155224): 最後の単位の確かめ `iter1-G17-GR81-FIT-CORE-U8-verify.txt`(run 20261130-120254)で `cmake --build build --config Debug --target AssetCook -- /m:1` が終了コード 0、`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。verify の ctest の行は試験を作らない決まりにより回していない。
+- Next: なし(この項目は完了)。
