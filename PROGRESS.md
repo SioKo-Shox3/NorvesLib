@@ -13934,3 +13934,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 試験は作らない・回さない決まりにより、done-when (5) の `RandomStreamTest`・`RandomHashTest`・`RandomHashVulkanTest` は作っていない（Test の木も無い）。既存の草・風・粒子・フィルムグレイン・RTGI の局所のハッシュと `Random::Generator` は変えていない。`--seed=` を複数渡すと最後の値を使い、最後が不正なら時刻に倒す。
 - U7 レビュー済みの U5 の差分（パッチ）をこの実行枠で当てる: 着地(直し 0 回)
 - U6 NextFloatRange の桁あふれと --seed の桁数の制限を直す: 着地(直し 0 回)
+## G18-GR126-RANDOM-STREAMS（2026-11-30、run 20261130-155226 の反復 2。差し戻しの直し）
+- Done: 差し戻しの 3 点を直した。(1) `NvHashPosition` のセルを除算の丸めに頼らず、座標とセルの大きさの浮動小数点のビット列から uint32 の整数演算だけで求める手順にし、CPU（`RandomHash.h`/`.cpp`）と GLSL（`Hash.glsl`）で同じ手順にした（例の `position=41, cellSize=41` も両方でセル 1）。NaN・無限大・範囲外・正でないセルの大きさも決まった値にし、`Determinism.md` の「境界の数 ULP 以内で別のセル」の記述を直した。(2) `--seed=` の 20 桁の長さの制限を外し、範囲は桁ごとの桁あふれの検査で拒むようにした（`--seed=000000000000000000001` は 1、`18446744073709551615` は UINT64_MAX、`18446744073709551616` は拒否）。(3) `NextFloatRange` を double で補間して .cpp へ移し、有限の両端（±FLT_MAX）でも有限の値を返す。`min < max` なら [min, max)、等しければ min、`min > max` なら (max, min] で、どの場合も状態を 1 回だけ進める。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで。エラーの行 0）。編集した既存ファイルは `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。リポジトリ外の一時の Node で `NextFloatRange` の 6 例（`Math.fround` で float の丸めを写す）と `--seed` の 3 例（BigInt）を照合して全件合格。セルの手順は BigInt の厳密な floor と 100000 点で一致。
+- 人が見るときの見どころ: 画面に出る変更は無い。`--seed=000000000000000000001` で起動するとログが `RANDOM_MASTER_SEED seed=1 source=arg` になる。
+- Next: ゲームプレイ・AI の乱数は `GEngine->GetRandomStreams().GetStream(ERandomStreamId::Gameplay)` などから引く。セーブ（GR76）は Gameplay・AI の `RandomStreamState` と MasterSeed を残す。
+- Notes: 試験は作らない・回さない決まりにより、done-when (5) の `RandomStreamTest`・`RandomHashTest`・`RandomHashVulkanTest` は作っていない。
