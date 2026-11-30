@@ -1,6 +1,6 @@
 ﻿#include "../Public/Logging/Logger.h"
+#include "Platform/PlatformFile.h"
 #include <thread>
-#include <filesystem>
 #include <format>
 #include <algorithm>
 #include <cassert>
@@ -286,20 +286,20 @@ namespace NorvesLib::Core::Logging
             String oldFile = GenerateBackupFileName(i - 1);
             String newFile = GenerateBackupFileName(i);
 
-            if (std::filesystem::exists(oldFile.c_str()))
+            if (Platform::FileExists(oldFile))
             {
-                if (std::filesystem::exists(newFile.c_str()))
+                if (Platform::FileExists(newFile))
                 {
-                    std::filesystem::remove(newFile.c_str());
+                    (void)Platform::DeleteFileIfExists(newFile);
                 }
-                std::filesystem::rename(oldFile.c_str(), newFile.c_str());
+                (void)Platform::RenameFileNoReplace(oldFile, newFile);
             }
         }
 
         // 現在のファイルを .1 にリネーム
-        if (std::filesystem::exists(m_config.logFilePath.c_str()))
+        if (Platform::FileExists(m_config.logFilePath))
         {
-            std::filesystem::rename(m_config.logFilePath.c_str(), GenerateBackupFileName(0).c_str());
+            (void)Platform::MoveFileReplace(m_config.logFilePath, GenerateBackupFileName(0));
         }
 
         // 新しいファイルを開く
@@ -429,9 +429,29 @@ namespace NorvesLib::Core::Logging
 
     String Logger::GenerateBackupFileName(uint32_t index) const
     {
-        std::filesystem::path logPath(m_config.logFilePath.c_str());
-        String stem = String(logPath.stem().string());
-        String extension = String(logPath.extension().string());
+        const StringView logPath(m_config.logFilePath.c_str());
+        const size_t lastSeparator = logPath.find_last_of("/\\");
+        size_t filenameStart = 0;
+        if (lastSeparator != StringView::npos)
+        {
+            const bool bUncRoot = lastSeparator == 1 && (logPath[0] == '/' || logPath[0] == '\\');
+            filenameStart = bUncRoot ? logPath.size() : lastSeparator + 1;
+        }
+        else if (logPath.size() >= 2 && logPath[1] == ':' &&
+                 ((logPath[0] >= 'A' && logPath[0] <= 'Z') || (logPath[0] >= 'a' && logPath[0] <= 'z')))
+        {
+            filenameStart = 2;
+        }
+
+        StringView filename = logPath.substr(filenameStart);
+        filename = filename.substr(0, filename.find(':'));
+        size_t extensionStart = filename.find_last_of('.');
+        if (extensionStart == StringView::npos || extensionStart == 0 || filename == StringView(".."))
+        {
+            extensionStart = filename.size();
+        }
+        const String stem(filename.substr(0, extensionStart));
+        const String extension(filename.substr(extensionStart));
 
         return stem + "." + String(std::to_string(index + 1)) + extension;
     }
