@@ -14106,3 +14106,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U8 実行ファイルのパスと作業ディレクトリを wide の API にし、起動時の失敗の理由を残す: 着地(直し 0 回)
 - U2 FileStream・AssetFileReader・Logger のローテーションを wide のパスにする: 着地(直し 0 回)
 - U4 スクリプトのソースと glTF の資産のパスを wide から作る: 着地(直し 0 回)
+- U5 統計のトレースの出力を UTF-8 のパスで開く: 着地(直し 0 回)
