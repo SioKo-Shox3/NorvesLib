@@ -14105,3 +14105,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 PCG32 の乱数ストリームと CPU の位置のハッシュを Core に足す: 着地(直し 0 回)
 - U2 GLSL の位置のハッシュ（CPU と同じ式）を足す: 着地(直し 0 回)
 - U3 決定論の方針の文書を足す: 着地(直し 0 回)
+- U4 用途別のストリームの登録簿を Engine に置き、--seed を解釈する: 着地(直し 0 回)
