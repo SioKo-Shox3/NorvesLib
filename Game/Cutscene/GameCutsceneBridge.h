@@ -16,6 +16,7 @@ namespace Game::Cutscene
         using EventHandler = NorvesLib::Core::Delegate<void, const NorvesLib::Modules::Cinematic::TimelineEvent&,
                                                        const NorvesLib::Modules::Cinematic::CutsceneDispatchContext&>;
         using EndHandler = NorvesLib::Core::Delegate<void, NorvesLib::Modules::Cinematic::CutsceneEndReason>;
+        using PauseHandler = NorvesLib::Core::Delegate<void, bool>;
 
         /// 論理名に Entity の ObjectId を結ぶ。同じ名前は後勝ち。空の名前と 0 は拒否して false を返す。
         bool RegisterActor(const NorvesLib::Core::Container::String& logicalName, uint64_t objectId);
@@ -30,11 +31,16 @@ namespace Game::Cutscene
         void SetEventHandler(EventHandler handler);
         /// 終わりの理由の受け手を差し替える。未束縛の Delegate で解除する。
         void SetEndHandler(EndHandler handler);
+        /// 一時停止（true）と再開（false）の受け手を差し替える。未束縛の Delegate で解除する。
+        /// 演出が所有する再生中の音を止めたり、再開したりするために使う。
+        void SetPauseHandler(PauseHandler handler);
         /// 受け手が束縛されていれば event を送る。
         void NotifyEvent(const NorvesLib::Modules::Cinematic::TimelineEvent& event,
                          const NorvesLib::Modules::Cinematic::CutsceneDispatchContext& context) const;
         /// 受け手が束縛されていれば終わりの理由を送る。
         void NotifyEnded(NorvesLib::Modules::Cinematic::CutsceneEndReason reason) const;
+        /// 受け手が束縛されていれば一時停止または再開を送る。
+        void NotifyPauseChanged(bool bPaused) const;
 
         /// 確かめ用に再生開始からスキップまでの実時間を秒で設定する。負の値（既定 -1）で無効にする。
         void SetSkipAtSeconds(double seconds);
@@ -52,6 +58,7 @@ namespace Game::Cutscene
         NorvesLib::Core::Container::VariableArray<ActorRegistration> m_Actors;
         EventHandler m_EventHandler;
         EndHandler m_EndHandler;
+        PauseHandler m_PauseHandler;
         double m_SkipAtSeconds = -1.0;
     };
 } // namespace Game::Cutscene

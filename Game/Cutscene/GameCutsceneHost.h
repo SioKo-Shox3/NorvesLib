@@ -39,6 +39,7 @@ namespace Game::Cutscene
         [[nodiscard]] NorvesLib::Modules::Cinematic::CutsceneActorHandle ResolveActor(
             const NorvesLib::Modules::Cinematic::TimelineActor& actor) override;
         [[nodiscard]] bool IsActorAlive(NorvesLib::Modules::Cinematic::CutsceneActorHandle actor) const override;
+        [[nodiscard]] uint32_t GetActorDepth(NorvesLib::Modules::Cinematic::CutsceneActorHandle actor) const override;
         bool CaptureActorState(NorvesLib::Modules::Cinematic::CutsceneActorHandle actor,
                                NorvesLib::Modules::Cinematic::CutsceneActorState& outState) override;
         void SetActorBodyType(NorvesLib::Modules::Cinematic::CutsceneActorHandle actor,
@@ -77,6 +78,7 @@ namespace Game::Cutscene
         void ApplyLifecycle(NorvesLib::Modules::Cinematic::CutsceneActorHandle actor,
                             NorvesLib::Modules::Cinematic::TimelineLifecycleAction action,
                             const NorvesLib::Modules::Cinematic::CutsceneDispatchContext& context) override;
+        void OnPlaybackPauseChanged(bool bPaused) override;
         void OnCutsceneEnded(NorvesLib::Modules::Cinematic::CutsceneEndReason reason) override;
         [[nodiscard]] bool TryReadStateKey(const NorvesLib::Core::Container::String& key,
                                           NorvesLib::Core::Container::String& outValue) const override;
@@ -109,6 +111,7 @@ namespace Game::Cutscene
         NorvesLib::Core::Engine::Engine& m_Engine;
         NorvesLib::Core::GameMode::GameModeScope& m_Scope;
         NorvesLib::Core::Container::VariableArray<ActorEntry> m_Actors;
+        bool m_bPlaybackPaused = false;
         bool m_bWarnedAssets = false;
         bool m_bWarnedAnimation = false;
         bool m_bWarnedEnv = false;

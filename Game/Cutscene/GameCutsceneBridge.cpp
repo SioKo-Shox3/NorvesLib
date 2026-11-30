@@ -66,6 +66,11 @@ namespace Game::Cutscene
         m_EndHandler = std::move(handler);
     }
 
+    void GameCutsceneBridge::SetPauseHandler(PauseHandler handler)
+    {
+        m_PauseHandler = std::move(handler);
+    }
+
     void GameCutsceneBridge::NotifyEvent(const TimelineEvent& event, const CutsceneDispatchContext& context) const
     {
         m_EventHandler.InvokeIfBound(event, context);
@@ -74,6 +79,11 @@ namespace Game::Cutscene
     void GameCutsceneBridge::NotifyEnded(CutsceneEndReason reason) const
     {
         m_EndHandler.InvokeIfBound(reason);
+    }
+
+    void GameCutsceneBridge::NotifyPauseChanged(bool bPaused) const
+    {
+        m_PauseHandler.InvokeIfBound(bPaused);
     }
 
     void GameCutsceneBridge::SetSkipAtSeconds(double seconds)
