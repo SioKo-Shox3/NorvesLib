@@ -14339,3 +14339,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い。Game を起動するとログに `RANDOM_MASTER_SEED seed=<n> source=clock` が 1 行出て、`--seed=<n>` を付けると `source=arg` になる。
 - Next: GPU と CPU のハッシュの一致と起動のシードのログを実機で確かめる作業は `G18-GR126-CHECK` に残っている。ゲームプレイ・AI の乱数は `GEngine->GetRandomStreams().GetStream(ERandomStreamId::Gameplay)` などから引く。
 - Notes: 非正規化数（|x| < 1.2e-38）の座標とセルの大きさは正確な floor を求めずセル 0 とする。GPU は非正規化数を 0 に切り捨てることがあり、切り捨てた座標は ±0 でセル 0 に入るので、正確な floor にすると負の非正規化数で CPU が -1・GPU が 0 と食い違う。今の規定なら CPU と GLSL がどの入力のビット列でも同じセルを返す。done-when の (5) の試験（`RandomStreamTest`・`RandomHashTest`・`RandomHashVulkanTest`）は、試験を作らない・回さない決まりにより外した。
+## G19-GR123-UTF8-PATHS 仕上げ(2026-11-30、run 20261130-205217)
+- Done: 判断役の判断に従い、コードは変えずにこの項目を閉じた。統合ブランチを取り込み、`TASKS.md` のこの項目の欄を書き換え後の done-when・verify・paths に合わせた。paths の外に残る 21 ファイル・37 件は、許可の表に件数つきで載せたまま増加だけを止める。`git diff 7c9b1f30e HEAD^1 -- Library Game Scripts Docs Tools` が空で、検査とパスの扱いの実装は前回の着地から変わっていない。
+- 確かめ: 取り込み後の HEAD で `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(エラー 0 件。`Game.exe` まで通った)。`powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/CheckNarrowFileApis.ps1` が EXIT=0(51 ファイル・111 件を許可の表で許す。取り込んだ他の項目の分で件数は増えていない)。
+- 人が見るときの見どころ: 見た目の変更は無い。Game を日本語・簡体字・絵文字を含むフォルダへ置いて起動し、ランチャーが出てログが同じフォルダに書かれること。manifest の無い経路では、paths の外の箇所(シーン・Prefab・マーカーの保存、アニメのメタデータとソケット、環境データと気象のプリセット、Vulkan のシンボルの場所、XAudio2 の DLL、ランチャーのサムネイルとカメラの台本)が非 ASCII の場所で失敗しうる。
+- Next: G19-GR123-UTF8-MANIFEST(manifest の activeCodePage と longPathAware、`/utf-8`、AssetCook の `--logical` の非 ASCII の拒否)。
+- Notes: 試験(先に再現・`NonAsciiPathNoManifestTest`・ctest の登録)は試験を作らない決まりにより作っていない。
+- Notes: 要起票: paths の外に残る narrow のファイル API(NarrowFileApiAllowlist.txt の末尾の節、21 ファイル・37 件: Scene の保存・Gameplay のマーカー・Animation・Environment・VulkanDevice・XAudio2・Game の各シーンとカメラの台本・ImpostorBaker)を Platform の UTF-8 の関数へ移し、許可の表から外す。計画とブリーフは .harness/relay/G19-GR123-UTF8-PATHS.md の U15〜U21 と -U15〜-U21.brief.md
