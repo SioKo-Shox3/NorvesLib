@@ -13932,3 +13932,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G16-GR75-REAL-INPUTS が実の入力と既定の ambience.json をつなぎ、G16-GR75-AMBIENCE-CHECK で起動して聴く。
 - Notes(G16-GR75-AMBIENCE): 取り込みで PROGRESS.md の衝突を統合ブランチ側で解いたため、このブランチの前の反復の記録（run 20261130-005211・055946・064843）は統合の前に帳簿をそろえるときに履歴から拾い直される。撮影・計測の確かめは回さない決まり、試験は作らない決まりにより、done-when の試験は作っていない。
 - U19 差し戻しの直しに合わせて、環境音の文書の group の無音・音量の送り方・リバーブの結線・二次診断の記述を直す: 着地(直し 1 回)
+- U20 group の全層 0 で直前に出したゲインを保ち、SnapTo のフェードの終わりと値の止まった層には音量とピッチを正確に送り、タスクの確かめを回す: 着地(直し 0 回)

@@ -54,6 +54,9 @@ namespace NorvesLib::Modules::Audio::Private
             float PendingPhase = -1.0f; ///< 復帰まで保持する位相。負なら未抽選。
             float LastVolume = -1.0f; ///< 初回に必ず送るため有効範囲の外から始める。
             float LastPitch = -13.0f;
+            bool bSendExact = false; ///< SnapTo のフェードが終わった Update から、送った音量とピッチが層の値にそろうまで真。
+            float PreviousGain = -1.0f; ///< 前の Update のゲイン。初回は変わったとみなすため有効範囲の外から始める。
+            float PreviousPitch = -13.0f; ///< 前の Update のピッチ（半音）。
             double RetryRemaining = 0.0;
             uint64_t FailedVersion = 0;
         };
@@ -89,7 +92,7 @@ namespace NorvesLib::Modules::Audio::Private
         void ApplyPending();
         void UpdateWeights(const AudioEnvironmentSample& sample, float deltaSeconds);
         void UpdateGains(float deltaSeconds);
-        void UpdatePlayback(const AmbienceLayerDefinition& definition, Layer& layer, float deltaSeconds, uint64_t version);
+        void UpdatePlayback(const AmbienceLayerDefinition& definition, Layer& layer, float deltaSeconds, uint64_t version, bool bSnapFadeEnds);
         void UpdateReverb(float indoorTarget, float canopy, float blend);
 
         SoundSystem* m_SoundSystem = nullptr;

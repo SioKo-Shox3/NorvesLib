@@ -98,7 +98,7 @@ namespace NorvesLib::Modules::Audio
         float SmoothedWeight = 0.0f; ///< 一次平滑化した重み。
         /// グループの正規化と SnapTo のフェードを反映した線形ゲイン。
         /// グループ内の平滑後の重みの最大が正なら、二乗和の平方根で割って正規化する。
-        /// 全層の重みが 0 のときだけ直前のゲイン比を保ち、履歴がなければ等配分する。
+        /// 全層の重みが 0 のときだけ直前の Update のゲインを保ち（SnapTo のフェードの途中ならその時点の比で止まる）、履歴がなければ等配分する。
         float Gain = 0.0f;
         float PitchSemitones = 0.0f;
         bool bDormant = true;        ///< 休眠中。
@@ -139,6 +139,7 @@ namespace NorvesLib::Modules::Audio
         virtual void SetEnvironmentSample(const AudioEnvironmentSample& sample) = 0;
         /// 指定した標本を専用に保持し、フェードが終わる Update まで SetEnvironmentSample や供給元の値に依らず、この標本から各層の目標を求める。
         /// フェード中は層の重みの平滑化を飛ばし、バスごとに現在のゲインから目標のゲインへ移す。フェードの終わりにゲインは目標に一致する。
+        /// フェードが終わる Update では、起きている層の再生に終点のゲインとピッチを送る。送れなければ次の Update で送り直す。
         /// グループ内ではゲインの二乗を補間し、ゲインの二乗和を 1 に保つ。
         /// 次の Update から供給元の値を使う。供給元がなければ最後に置いた標本を使う。
         /// 屋内度とリバーブはゾーンの時定数で寄せ続ける。

@@ -266,7 +266,7 @@ namespace NorvesLib::Modules::Audio::Private
             {
                 const auto& group = m_Groups[definition.GroupIndex];
                 // 平滑後の重みの最大が 0 を超えれば、二乗和の平方根を double で使って正規化し、小さい重みどうしの比も保つ。
-                // 全層が 0 のときだけ直前のゲイン比を保ち、履歴がなければ等配分する。
+                // 全層が 0 のときだけ直前の Update のゲインを保ち（フェードの途中ならその時点の比で止める）、履歴がなければ等配分する。
                 if (ExceedsAmbienceGroupSilence(group.MaxWeight))
                 {
                     layer.NormalizedGain = static_cast<float>(layer.SmoothedWeight / group.Norm);
@@ -274,6 +274,11 @@ namespace NorvesLib::Modules::Audio::Private
                 else if (!group.bHasHistory)
                 {
                     layer.NormalizedGain = static_cast<float>(1.0 / std::sqrt(static_cast<double>(group.MemberCount)));
+                }
+                else
+                {
+                    layer.NormalizedGain = layer.Gain;
+                    layer.FadeStartGain = layer.Gain;
                 }
             }
 
@@ -311,7 +316,7 @@ namespace NorvesLib::Modules::Audio::Private
         }
     }
 
-    void AmbienceMixerImpl::UpdatePlayback(const AmbienceLayerDefinition& definition, Layer& layer, float deltaSeconds, uint64_t version)
+    void AmbienceMixerImpl::UpdatePlayback(const AmbienceLayerDefinition& definition, Layer& layer, float deltaSeconds, uint64_t version, bool bSnapFadeEnds)
     {
         auto& play = layer.Play;
         const bool spatial = definition.Spatial == SoundSpatialMode::ThreeD;
@@ -343,6 +348,11 @@ namespace NorvesLib::Modules::Audio::Private
                 play.RetryRemaining = kPlayRetrySeconds;
                 return;
             }
+        }
+
+        if (bSnapFadeEnds)
+        {
+            play.bSendExact = true;
         }
 
         const float db = layer.Gain > 0.0f ? 20.0f * std::log10(layer.Gain) : -std::numeric_limits<float>::infinity();
@@ -378,17 +388,27 @@ namespace NorvesLib::Modules::Audio::Private
         }
         if (!play.bDormant)
         {
-            if (std::abs(layer.Gain - play.LastVolume) >= 1e-4f &&
-                m_SoundSystem->SetVolume(play.Handle, layer.Gain) == AudioResult::Success)
+            const bool bVolumeChanged = (play.bSendExact || layer.Gain == play.PreviousGain)
+                                            ? layer.Gain != play.LastVolume
+                                            : std::abs(layer.Gain - play.LastVolume) >= 1e-4f;
+            if (bVolumeChanged && m_SoundSystem->SetVolume(play.Handle, layer.Gain) == AudioResult::Success)
             {
                 play.LastVolume = layer.Gain;
             }
-            if (std::abs(layer.Pitch - play.LastPitch) >= 1e-3f &&
-                m_SoundSystem->SetPitch(play.Handle, layer.Pitch) == AudioResult::Success)
+            const bool bPitchChanged = (play.bSendExact || layer.Pitch == play.PreviousPitch)
+                                           ? layer.Pitch != play.LastPitch
+                                           : std::abs(layer.Pitch - play.LastPitch) >= 1e-3f;
+            if (bPitchChanged && m_SoundSystem->SetPitch(play.Handle, layer.Pitch) == AudioResult::Success)
             {
                 play.LastPitch = layer.Pitch;
             }
+            if (play.LastVolume == layer.Gain && play.LastPitch == layer.Pitch)
+            {
+                play.bSendExact = false;
+            }
         }
+        play.PreviousGain = layer.Gain;
+        play.PreviousPitch = layer.Pitch;
     }
 
     void AmbienceMixerImpl::UpdateReverb(float indoorTarget, float canopy, float blend)
@@ -434,12 +454,13 @@ namespace NorvesLib::Modules::Audio::Private
         sample.Indoor = m_EffectiveIndoor;
         UpdateWeights(sample, deltaSeconds);
         UpdateGains(deltaSeconds);
+        const bool bSnapFadeEnds = m_bSnapHold && m_SnapHoldElapsed + deltaSeconds >= m_SnapDuration;
         if (m_SoundSystem)
         {
             const uint64_t version = m_SoundSystem->GetDefinitionVersion();
             for (size_t i = 0; i < m_Layers.size(); ++i)
             {
-                UpdatePlayback(m_Active.Layers[i], m_Layers[i], deltaSeconds, version);
+                UpdatePlayback(m_Active.Layers[i], m_Layers[i], deltaSeconds, version, bSnapFadeEnds);
             }
         }
         UpdateReverb(indoorTarget, sample.CanopyDensity, blend);
@@ -447,10 +468,7 @@ namespace NorvesLib::Modules::Audio::Private
         if (m_bSnapHold)
         {
             m_SnapHoldElapsed += deltaSeconds;
-            if (m_SnapHoldElapsed >= m_SnapDuration)
-            {
-                m_bSnapHold = false;
-            }
+            m_bSnapHold = !bSnapFadeEnds;
         }
         m_bHasEnvironment = true;
 
