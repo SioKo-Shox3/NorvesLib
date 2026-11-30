@@ -26,11 +26,15 @@
 #include "Debug/CapturedFramePng.h"
 #include "Core/Public/Rendering/ToneMappingPass.h"
 #include "Core/Public/Resource/SkinnedMeshResource.h"
+#include "Cutscene/GameCutsceneHost.h"
+#include "Cutscene/GameCutsceneLibrary.h"
 #include "GameModes/AISmoke/AINavSmokeMode.h"
 #include "GameModes/AISmoke/AIScentSmokeMode.h"
 #if NORVES_BUILD_DEVELOPMENT
 #include "Core/Public/Rendering/GpuParticle/GpuParticleFrame.h"
 #include "GameModes/AssetPreview/AssetPreviewMode.h"
+#include "GameModes/CinematicShowcase/CinematicShowcaseMode.h"
+#include "GameModes/CinematicShowcase/CinematicShowcaseScenes.h"
 #endif
 #include "Gameplay/Camera/FollowCameraComponent.h"
 #include "Gameplay/Locomotion/QuadrupedLocomotionComponent.h"
@@ -41,6 +45,7 @@
 #include "Input/GameInputActions.h"
 #include "Save/ProgressionSaveBridge.h"
 #include "Save/VegetationSaveBridge.h"
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -87,6 +92,7 @@
 #include "Audio/IAudioModule.h"
 #endif
 #include "Cinematic/CameraDirector.h"
+#include "Cinematic/CutsceneGameMode.h"
 #include "Cinematic/ICinematicModule.h"
 
 // モジュールシステム第2段 B-i: --imgui ゲートで ImGui モジュールを登録する。
@@ -855,6 +861,33 @@ namespace Game
             outValue = value;
             return true;
         }
+
+        bool TryParseCinematicShowcaseSkipAt(const String& text, double& outSeconds)
+        {
+            constexpr StringView decimalCharacters(TEXT("0123456789+-.eE"));
+            TString<char> buffer;
+            buffer.reserve(text.size());
+            for (const TCHAR character : text)
+            {
+                if (decimalCharacters.find(character) == StringView::npos)
+                {
+                    return false;
+                }
+                buffer.push_back(static_cast<char>(character));
+            }
+
+            const char* begin = buffer.c_str();
+            char* end = nullptr;
+            errno = 0;
+            const double seconds = std::strtod(begin, &end);
+            if (end == begin || *end != '\0' || !std::isfinite(seconds) || seconds < 0.0 ||
+                (errno == ERANGE && std::signbit(seconds)))
+            {
+                return false;
+            }
+            outSeconds = seconds;
+            return true;
+        }
 #endif
 
         /**
@@ -1167,6 +1200,11 @@ namespace Game
         m_AIScentCapturePath.clear();
         m_AIScentFogDensity = 0.0f;
         m_SaveDirectoryOverride = {};
+#if NORVES_BUILD_DEVELOPMENT
+        m_CinematicShowcaseScene = {};
+        m_CinematicShowcaseSkipAtSeconds = -1.0;
+        m_bCinematicShowcaseSkipAtSet = false;
+#endif
         m_StartupSceneId = {};
         s_LoadScenePaths.clear();
         m_StartupSceneView = {};
@@ -1878,6 +1916,64 @@ namespace Game
                     return false;
                 }
                 m_SaveDirectoryOverride = saveDirectoryOverride;
+                continue;
+            }
+            String cinematicValue;
+            if (args[i] == TEXT("--cinematic-showcase") ||
+                TryStripPrefix(args[i], TEXT("--cinematic-showcase="), cinematicValue))
+            {
+#if NORVES_BUILD_DEVELOPMENT
+                if (!m_CinematicShowcaseScene.empty())
+                {
+                    LOG_ERROR("--cinematic-showcase が重複しています");
+                    return false;
+                }
+                if (cinematicValue.empty())
+                {
+                    LOG_ERROR("--cinematic-showcase には場面の名前を指定してください");
+                    return false;
+                }
+                if (Game::GameModes::FindCinematicShowcaseScene(cinematicValue.c_str()) == nullptr)
+                {
+                    String sceneNames;
+                    for (size_t index = 0; index < Game::GameModes::GetCinematicShowcaseSceneCount(); ++index)
+                    {
+                        if (index > 0)
+                        {
+                            sceneNames += ", ";
+                        }
+                        sceneNames += Game::GameModes::GetCinematicShowcaseScene(index)->Name;
+                    }
+                    LOG_ERROR("--cinematic-showcase の場面 %s は存在しません。指定できる場面: %s",
+                              cinematicValue.c_str(), sceneNames.c_str());
+                    return false;
+                }
+                m_CinematicShowcaseScene = cinematicValue;
+#else
+                LOG_ERROR("--cinematic-showcase は開発ビルドだけで使えます");
+                return false;
+#endif
+                continue;
+            }
+            if (args[i] == TEXT("--cinematic-showcase-skip-at") ||
+                TryStripPrefix(args[i], TEXT("--cinematic-showcase-skip-at="), cinematicValue))
+            {
+#if NORVES_BUILD_DEVELOPMENT
+                if (m_bCinematicShowcaseSkipAtSet)
+                {
+                    LOG_ERROR("--cinematic-showcase-skip-at が重複しています");
+                    return false;
+                }
+                if (!TryParseCinematicShowcaseSkipAt(cinematicValue, m_CinematicShowcaseSkipAtSeconds))
+                {
+                    LOG_ERROR("--cinematic-showcase-skip-at には 0 以上の有限の秒数を 10 進数で指定してください");
+                    return false;
+                }
+                m_bCinematicShowcaseSkipAtSet = true;
+#else
+                LOG_ERROR("--cinematic-showcase-skip-at は開発ビルドだけで使えます");
+                return false;
+#endif
                 continue;
             }
             String sceneValue;
@@ -3588,6 +3684,17 @@ namespace Game
                 break;
             }
         }
+#if NORVES_BUILD_DEVELOPMENT
+        if (!m_CinematicShowcaseScene.empty() &&
+            (m_bAudioSmoke || bM9WorldSmoke || m_M6ScriptSmokeController.IsEnabled() ||
+             bHasRendering3DTestBoardSmokeCount || bHasRendering3DTestBillboardSmokeCount ||
+             bHasRendering3DTestImpostorSmokeCount || s_bRendering3DTestLayerCompositeSmoke ||
+             bHasRendering3DTestPhysicsSmoke))
+        {
+            LOG_ERROR("スモーク用の引数は --cinematic-showcase と併用できません");
+            return false;
+        }
+#endif
         if (m_bAudioSmoke && (bM9WorldSmoke || bM9WorldCompare))
         {
             FailAudioSmoke("incompatible_options");
@@ -3974,6 +4081,13 @@ namespace Game
                       m_bAIScentSmoke ? "--ai-scent-smoke" : "--ai-nav-smoke");
             return false;
         }
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_bCinematicShowcaseSkipAtSet && m_CinematicShowcaseScene.empty())
+        {
+            LOG_ERROR("--cinematic-showcase-skip-at には --cinematic-showcase が必要です");
+            return false;
+        }
+#endif
         if (m_bPoseModifiersOffRequested && !m_bAnimationDebugRequested)
         {
             LOG_ERROR("--pose-modifiers-off には --animation-debug が必要です");
@@ -5439,6 +5553,27 @@ namespace Game
     {
         const char* smokeOption = m_bAIScentSmoke ? "--ai-scent-smoke" :
                                   m_bAINavSmoke ? "--ai-nav-smoke" : nullptr;
+#if NORVES_BUILD_DEVELOPMENT
+        if (!m_CinematicShowcaseScene.empty())
+        {
+            if (!m_StartupSceneId.empty() || !m_StartupSceneView.empty())
+            {
+                LOG_ERROR("--scene・--scene-view は --cinematic-showcase と併用できません");
+                return false;
+            }
+            if (m_SceneCycle.IsEnabled())
+            {
+                LOG_ERROR("--scene-cycle-smoke は --cinematic-showcase と併用できません");
+                return false;
+            }
+            if (smokeOption)
+            {
+                LOG_ERROR("%s は --cinematic-showcase と併用できません", smokeOption);
+                return false;
+            }
+            return true;
+        }
+#endif
         if (smokeOption)
         {
             if (!m_StartupSceneId.empty() || !m_StartupSceneView.empty())
@@ -5703,6 +5838,25 @@ namespace Game
         using namespace Game::GameModes;
 
         auto stateMachine = MakeUnique<GameModeStateMachine>();
+        NorvesLib::Modules::Cinematic::CutsceneGameModeConfig cutsceneConfig;
+        cutsceneConfig.CreateHost.Bind([bridge = &m_CutsceneBridge](GameModeContext& ctx)
+        {
+            return MakeUnique<Game::Cutscene::GameCutsceneHost>(*bridge, ctx);
+        });
+        cutsceneConfig.LoadTimeline.Bind(&Game::Cutscene::LoadGameCutsceneTimeline);
+        cutsceneConfig.InputContext = Game::InputActions::CutsceneContext;
+        cutsceneConfig.SkipAction = Game::InputActions::CutsceneSkip;
+        cutsceneConfig.PauseAction = Game::InputActions::CutscenePause;
+        cutsceneConfig.ExternalSkip.Bind([bridge = &m_CutsceneBridge](double elapsed)
+        {
+            return bridge->ShouldSkip(elapsed);
+        });
+        // Push で下のモードの環境設定に触れないよう、レジストリに直接登録する。
+        if (!NorvesLib::Modules::Cinematic::RegisterCutsceneGameMode(stateMachine->Registry(), CutsceneMode, cutsceneConfig))
+        {
+            LOG_ERROR("カットシーンのモードを登録できませんでした");
+        }
+
         const auto registerMode = [&stateMachine](GameModeId id, GameModeRegistry::Creator creator)
         {
             if (HasEnvironmentArguments())
@@ -5733,6 +5887,18 @@ namespace Game
                 mode->GetData().FogDensity = fogDensity;
                 return mode;
             });
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_bCinematicShowcaseSkipAtSet)
+        {
+            m_CutsceneBridge.SetSkipAtSeconds(m_CinematicShowcaseSkipAtSeconds);
+        }
+        registerMode(
+            CinematicShowcase,
+            [bridge = &m_CutsceneBridge, sceneName = m_CinematicShowcaseScene](const GameModeParams&)
+            {
+                return MakeUnique<CinematicShowcaseMode>(*bridge, sceneName);
+            });
+#endif
         registerMode(
             Rendering3DTest,
             [this, bUseCookedModel, bPhysicsSmoke, bSkyOccluderDemo, m9WorldAcceptance,
@@ -6102,6 +6268,12 @@ namespace Game
         {
             startMode = AIScentSmoke;
         }
+#if NORVES_BUILD_DEVELOPMENT
+        else if (!m_CinematicShowcaseScene.empty())
+        {
+            startMode = CinematicShowcase;
+        }
+#endif
         else if (m_SceneCycle.IsEnabled())
         {
             // 周回の検査は、ランチャーから始める（シーンへは検査が RequestChange で入る）
@@ -6127,6 +6299,20 @@ namespace Game
         {
             LOG_INFO("AI の嗅覚を確かめる場面を開始します");
         }
+#if NORVES_BUILD_DEVELOPMENT
+        else if (!m_CinematicShowcaseScene.empty())
+        {
+            if (m_bCinematicShowcaseSkipAtSet)
+            {
+                LOG_INFO_F("カットシーンの確かめのモードを場面 %s で開始します（スキップ: %g 秒）",
+                           m_CinematicShowcaseScene.c_str(), m_CinematicShowcaseSkipAtSeconds);
+            }
+            else
+            {
+                LOG_INFO_F("カットシーンの確かめのモードを場面 %s で開始します", m_CinematicShowcaseScene.c_str());
+            }
+        }
+#endif
         else if (m_SceneCycle.IsEnabled())
         {
             LOG_INFO_F("シーンの周回の検査を開始します（周回数 %u）", m_SceneCycle.GetCycleCount());
