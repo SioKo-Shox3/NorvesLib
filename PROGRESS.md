@@ -13808,3 +13808,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: この項目は cook・実行時のどちらにも接続していないので、ゲームの画面には出ない(接続は G17-GR81-COOK-ENTRY・G17-GR81-CONVEX-RUNTIME の後)。
 - Notes: `AssetKind::Collision` とマニフェストの `collision` はまだ無い(G17-GR81-COOK-ENTRY で足す)。凸包の QuickHull が面の張り替えで整合を失うと、許容を変えてやり直さずに `DegenerateHull` を返す。間引きで局所の張り替えが成り立たない頂点は全体を作り直して減りを比べるので、そういう頂点が多い入力では遅くなる(数千頂点の実入力での処理時間は測っていない)。compound の中身の埋め方は、格子の一辺より細い隙間で格子の解像度に依存する。
 - Next: なし(この項目は完了)。
+- U6 NVCOL のペイロードの hash をヘッダの後ろだけにし、名前空間の閉じの英語のコメントを直す: 着地(直し 0 回)
