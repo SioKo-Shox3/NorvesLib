@@ -13975,8 +13975,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 動く Kinematic の足場から跳び、跳んだ頂点より低い壁に空中で当たる。当たった後は壁の上端を越えても着地まで前へ進まない。壁に斜めに当たると、壁に沿う向きには足場の速さの沿う分で進み続ける。
 - Notes: 空中で壁の上端の縁をかすめると、縁の丸みの法線(歩けない向き)も壁として数え、前へ向かう引き継ぎの速度を消す。2 枚の壁の間が 90° より狭い角では、2 周の後も一方の壁へ向かう成分が少し残ることがある。
 - Next: なし(この項目は完了)。
+
+## G17-GR81-FIT-CORE(メッシュから衝突形状を決定的に当てはめる純関数と、衝突形状の資産の形式 NVCOL v0)
 - U1 NVCOL v0 の形式ヘッダと読み書き(SerializeCookedCollision・ParseCookedCollision): 着地(直し 0 回)
 - U2 当てはめの API と点の集合・箱・球・カプセル・骨ごとのカプセル: 着地(直し 1 回)
 - U3 NVCOLv0.md に配置と規則を書く: 着地(直し 0 回)
 - U4 32³ のボクセル化・compound・体積比: 着地(直し 0 回)
 - U5 凸包(QuickHull と体積の減りが最小の頂点からの間引き)と仕上げのビルド: 着地(直し 0 回)
+- Done(run 20261130-105211): `Library/Core/Public/Asset/CookedCollisionFormat.h`・`Library/Core/Private/Asset/CookedCollisionLoader.cpp` に NVCOL v0(magic `NVCOLv0`・版・エンディアンの印・flags は 0 必須・形の表・凸包の頂点と平面・文字列の表・ペイロードの FNV-1a64)の `SerializeCookedCollision` と `ParseCookedCollision` を足した。NaN・Inf、未知の形の種類、凸包の範囲外、予約が 0 でない、hash の不一致、未知の flags を拒否する。`Tools/AssetCook/CollisionFitter.{h,cpp}`(AssetCookLib)の `FitCollision` に、溶接した頂点＋面積に比例した表面の標本(固定の種)の点の集合と、box(PCA の OBB と AABB の小さい方・yawOnly・aabb)、sphere(Ritter＋反復)、capsule(up/pca・百分位の半径・球への退化)、compound(32³ のボクセル化から最大の分散の軸の中央値で再帰に分ける)、per_bone_capsules(関節の名前つき)、convex(溶接した頂点の QuickHull・体積の減りが最小の頂点からの間引き・同じ平面の面の併合)を足した。全方式の結果に中身の体積・形の体積の和・体積比を入れる。`Docs/Architecture/NVCOLv0.md` に置き場(FourCC `Col0`・`nvcol.v0.shapes`・`<モデルの論理パス>.collision`・`AssetKind::Collision` = 9)と区画の配置・拒否の規則を書いた。
+- 証拠(run 20261130-105211): `cmake --build build --config Debug --target AssetCook -- /m:1` と `cmake --build build --config Debug --target Game -- /m:1` がともに終了コード 0(`CollisionFitter.cpp` の警告なし)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(`.harness/runs/20261130-105211/iter1-G17-GR81-FIT-CORE-build.txt`)。
+- 試験の扱い: done-when (3) の `CollisionFitterTest`・`CookedCollisionTest` と `Docs/Testing.md` の 3 点は、試験を作らない・回さない決まり(絶対規則 11)により作っていない。verify の ctest の行は回していない。
+- 人が見るときの見どころ: この項目は cook・実行時のどちらにも接続していないので、ゲームの画面には出ない(接続は G17-GR81-COOK-ENTRY・G17-GR81-CONVEX-RUNTIME の後)。
+- Notes: `AssetKind::Collision` とマニフェストの `collision` はまだ無い(G17-GR81-COOK-ENTRY で足す)。凸包の QuickHull が面の張り替えで整合を失うと、許容を変えてやり直さずに `DegenerateHull` を返す。間引きで局所の張り替えが成り立たない頂点は全体を作り直して減りを比べるので、そういう頂点が多い入力では遅くなる(数千頂点の実入力での処理時間は測っていない)。compound の中身の埋め方は、格子の一辺より細い隙間で格子の解像度に依存する。
+- Next: なし(この項目は完了)。
