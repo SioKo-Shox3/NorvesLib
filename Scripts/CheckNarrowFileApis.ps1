@@ -65,6 +65,17 @@ $patterns = [ordered]@{
     'fstream' = [regex]'\b(?:std::)?w?[io]?fstream\b'
     'fopen' = [regex]'\b(?:fopen|fopen_s|freopen|freopen_s|_fsopen|_sopen|_sopen_s|_open)\s*\('
     'filesystem-path' = [regex]'\b(?:std::filesystem|fs)::path(?:\s+\w+)?\s*[({]\s*(?=[^\s)}])(?!(?:L["'']|const\s|std::filesystem::path\b|&|\w*[Ww]ide))'
+    'filesystem-path-copy' = [regex]@'
+(?x)
+\b(?:std::filesystem|fs)::path\s+[A-Za-z_]\w*\s*=\s*
+(?:
+    (?:(?:u8)?"(?:\\[^\n]|[^"\\\n])*"\s*)+
+  | [A-Z_][A-Z0-9_]*
+  | (?:(?!\w*[Ww]ide)[A-Za-z_]\w*\s*(?:\(\s*\)\s*)?(?:\.|->|::)\s*)*
+    (?!\w*[Ww]ide)[A-Za-z_]\w*\s*(?:\(\s*\)\s*)?\.\s*(?:c_str|data|string)\s*\(\s*\)
+)
+(?=\s*[;,])
+'@
     'filesystem-narrow-arg' = [regex]'\b(?:std::filesystem|fs)::(?!path\b)\w+\s*\(\s*(?:"|(?!\w*[Ww]ide)[A-Za-z_]\w*\.c_str\s*\(\s*\)(?=\s*[,)]))'
     'win32-narrow' = [regex]('\b(?:{0})A?\s*\(' -f $win32Names)
 }
