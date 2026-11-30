@@ -14213,3 +14213,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G14-GR66-TRACKS。
 - Notes:
   - 採った判断: 合成を書き手へ回すのは、元か先のどちらかの注視が保留のときだけにした。どちらも評価器で確定できるブレンドは今どおり評価器で合成する。重み 0.5 未満でフォーカス・手ぶれ・フォーカスの対象を元のショットから採る決まりは変えていない。
+## G18-GR126-RANDOM-STREAMS 仕上げ（2026-11-30、run 20261130-171137 の反復 1）
+- Done: `NvFloorToCell` で座標かセルの大きさが非正規化数のときにセル 0 とする今の規定を仕様として確定し、実装と文書は変えずに閉じた。`git diff ac3daff06 HEAD -- Library Assets Docs` の差は統合ブランチから入った `Library/Core/CMakeLists.txt` の 2 行（`CookedCollisionLoader.cpp`・`CookedCollisionFormat.h`）だけで、`Library/Core/Public/Random`・`Library/Core/Private/Random`・`Assets/Shaders/Common/Hash.glsl`・`Docs/Architecture/Determinism.md` は ac3daff06 と同一。
+- 確かめ: 統合ブランチを取り込んだ後に、タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`RandomStream.cpp`・`RandomStreamRegistry.cpp`・`RandomHash.cpp`・`ApplicationProcessor.cpp` を再コンパイルして `Game.exe` まで。エラーの行 0、コンパイラの警告 0）。
+- 人が見るときの見どころ: 画面に出る変更は無い。Game を起動するとログに `RANDOM_MASTER_SEED seed=<n> source=clock` が 1 行出て、`--seed=<n>` を付けると `source=arg` になる。
+- Next: GPU と CPU のハッシュの一致と起動のシードのログを実機で確かめる作業は `G18-GR126-CHECK` に残っている。ゲームプレイ・AI の乱数は `GEngine->GetRandomStreams().GetStream(ERandomStreamId::Gameplay)` などから引く。
+- Notes: 非正規化数（|x| < 1.2e-38）の座標とセルの大きさは正確な floor を求めずセル 0 とする。GPU は非正規化数を 0 に切り捨てることがあり、切り捨てた座標は ±0 でセル 0 に入るので、正確な floor にすると負の非正規化数で CPU が -1・GPU が 0 と食い違う。今の規定なら CPU と GLSL がどの入力のビット列でも同じセルを返す。done-when の (5) の試験（`RandomStreamTest`・`RandomHashTest`・`RandomHashVulkanTest`）は、試験を作らない・回さない決まりにより外した。
