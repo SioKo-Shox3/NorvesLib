@@ -1027,7 +1027,7 @@ namespace
         }
 
         const String value = argument.substr(prefix.size());
-        if (value.empty() || value.size() > 20u)
+        if (value.empty())
         {
             return false;
         }

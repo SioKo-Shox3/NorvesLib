@@ -59,10 +59,10 @@ namespace NorvesLib::Random
             return uint32_t(m >> 32u);
         }
 
-        float NextFloatRange(float minValue, float maxValue)
-        {
-            return minValue + (maxValue - minValue) * NextFloat01();
-        }
+        // minValue < maxValue なら [minValue, maxValue)、等しければ minValue、
+        // minValue > maxValue なら (maxValue, minValue] の値を返す。
+        // どの場合も乱数の状態をちょうど 1 回進める。
+        float NextFloatRange(float minValue, float maxValue);
 
         RandomStreamState Save() const;
 

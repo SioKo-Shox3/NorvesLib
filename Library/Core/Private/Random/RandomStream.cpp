@@ -1,5 +1,7 @@
 ﻿#include "Random/RandomStream.h"
 
+#include <cmath>
+
 namespace NorvesLib::Random
 {
     namespace
@@ -54,6 +56,22 @@ namespace NorvesLib::Random
         NextU32();
         m_State.State += seed;
         NextU32();
+    }
+
+    float RandomStream::NextFloatRange(float minValue, float maxValue)
+    {
+        const double t = double(NextFloat01());
+        if (minValue == maxValue)
+        {
+            return minValue;
+        }
+
+        const float value = float(double(minValue) + (double(maxValue) - double(minValue)) * t);
+        if (value == maxValue)
+        {
+            return std::nextafter(maxValue, minValue);
+        }
+        return value;
     }
 
     RandomStreamState RandomStream::Save() const

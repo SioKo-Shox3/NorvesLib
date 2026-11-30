@@ -13933,3 +13933,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 乱数を引くゲームプレイ・AI のコードは `GEngine->GetRandomStreams().GetStream(ERandomStreamId::Gameplay)` などから引く。セーブ（GR76）は Gameplay・AI の `RandomStreamState` と MasterSeed を残す。
 - Notes: 試験は作らない・回さない決まりにより、done-when (5) の `RandomStreamTest`・`RandomHashTest`・`RandomHashVulkanTest` は作っていない（Test の木も無い）。既存の草・風・粒子・フィルムグレイン・RTGI の局所のハッシュと `Random::Generator` は変えていない。`--seed=` を複数渡すと最後の値を使い、最後が不正なら時刻に倒す。
 - U7 レビュー済みの U5 の差分（パッチ）をこの実行枠で当てる: 着地(直し 0 回)
+- U6 NextFloatRange の桁あふれと --seed の桁数の制限を直す: 着地(直し 0 回)
