@@ -283,7 +283,7 @@ namespace NorvesLib::Core::Asset
             default: return WriteStatus::IntegerOverflow;
             }
         }
-    } // namespace
+    } // 無名の名前空間
 
     CookedCollisionParseResult ParseCookedCollision(Container::Span<const uint8_t> bytes)
     {
@@ -351,7 +351,7 @@ namespace NorvesLib::Core::Asset
             return {ParseStatus::ReservedFieldNonZero};
         }
         const auto payloadHash = ReadLe<uint64_t>(file + H::PayloadHash);
-        if (ComputeCookedCollisionFileHash(bytes) != payloadHash)
+        if (ComputeCookedCollisionPayloadHash(bytes.subspan(HeaderSize)) != payloadHash)
         {
             return {ParseStatus::PayloadHashMismatch};
         }
@@ -515,7 +515,8 @@ namespace NorvesLib::Core::Asset
             planeBytes += PlaneSize;
         }
 
-        WriteLe(file + H::PayloadHash, ComputeCookedCollisionFileHash(serialized));
+        const auto payload = Container::Span<const uint8_t>(serialized).subspan(HeaderSize);
+        WriteLe(file + H::PayloadHash, ComputeCookedCollisionPayloadHash(payload));
         outBytes = std::move(serialized);
         return WriteStatus::Success;
     }
@@ -567,4 +568,4 @@ namespace NorvesLib::Core::Asset
         }
         return "Unknown";
     }
-} // namespace NorvesLib::Core::Asset
+} // NorvesLib::Core::Asset

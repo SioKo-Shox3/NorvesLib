@@ -51,7 +51,7 @@ namespace NorvesLib::Core::Asset
             inline constexpr size_t ConvexVertexOffset = 72;
             inline constexpr size_t ConvexPlaneOffset = 80;
             inline constexpr size_t StringTableOffset = 88;
-        } // namespace HeaderOffset
+        } // HeaderOffset
 
         namespace ShapeRecordOffset
         {
@@ -67,12 +67,12 @@ namespace NorvesLib::Core::Asset
             inline constexpr size_t ConvexPlaneFirst = 60;
             inline constexpr size_t ConvexPlaneCount = 64;
             inline constexpr size_t Reserved1 = 68;
-        } // namespace ShapeRecordOffset
+        } // ShapeRecordOffset
 
         static_assert(MagicSize == HeaderOffset::HeaderSize);
         static_assert(HeaderOffset::StringTableOffset + sizeof(uint64_t) == HeaderSize);
         static_assert(ShapeRecordOffset::Reserved1 + sizeof(uint32_t) == ShapeRecordSize);
-    } // namespace CookedCollisionFormatV0
+    } // CookedCollisionFormatV0
 
     enum class CookedCollisionShapeKind : uint8_t
     {
@@ -156,19 +156,13 @@ namespace NorvesLib::Core::Asset
         }
     };
 
-    // ハッシュ欄が全て収まるときは、その欄だけを飛ばして FNV-1a64 を適用する。
-    [[nodiscard]] constexpr uint64_t ComputeCookedCollisionFileHash(Container::Span<const uint8_t> bytes) noexcept
+    // ヘッダの直後からファイルの終わりまでのペイロードに FNV-1a64 を適用する。
+    [[nodiscard]] constexpr uint64_t ComputeCookedCollisionPayloadHash(Container::Span<const uint8_t> payload) noexcept
     {
-        constexpr size_t hashOffset = CookedCollisionFormatV0::HeaderOffset::PayloadHash;
-        constexpr size_t hashEnd = hashOffset + sizeof(uint64_t);
         uint64_t hash = AssetPackageFormatV1::Fnv1a64OffsetBasis;
-        for (size_t i = 0; i < bytes.size(); ++i)
+        for (size_t i = 0; i < payload.size(); ++i)
         {
-            if (bytes.size() >= hashEnd && i >= hashOffset && i < hashEnd)
-            {
-                continue;
-            }
-            hash ^= bytes[i];
+            hash ^= payload[i];
             hash *= AssetPackageFormatV1::Fnv1a64Prime;
         }
         return hash;
@@ -180,4 +174,4 @@ namespace NorvesLib::Core::Asset
     [[nodiscard]] CookedCollisionParseResult ParseCookedCollision(Container::Span<const uint8_t> bytes);
     [[nodiscard]] const char* GetCookedCollisionParseStatusName(CookedCollisionParseStatus status) noexcept;
     [[nodiscard]] const char* GetCookedCollisionWriteStatusName(CookedCollisionWriteStatus status) noexcept;
-} // namespace NorvesLib::Core::Asset
+} // NorvesLib::Core::Asset

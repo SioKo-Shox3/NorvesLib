@@ -43,7 +43,7 @@ NVCOL v0 は、取り込み時にモデルへ当てはめた衝突形状（球�
 | 16 | u32 | EndianMarker | `0x01020304` |
 | 20 | u32 | Flags | 予約。0 |
 | 24 | u64 | FileSize | ファイル全体の実バイト数 |
-| 32 | u64 | PayloadHash | 位置 32..39 を飛ばして求めたファイル全体の FNV-1a64 |
+| 32 | u64 | PayloadHash | 位置 96（HeaderSize）からファイルの終端（FileSize）までのペイロードの FNV-1a64。ヘッダは含めない |
 | 40 | u32 | ShapeCount | 形の件数。1..4096 |
 | 44 | u32 | ShapeRecordSize | 72 |
 | 48 | u32 | ConvexVertexCount | 凸包の頂点の総数 |
@@ -55,7 +55,7 @@ NVCOL v0 は、取り込み時にモデルへ当てはめた衝突形状（球�
 | 80 | u64 | ConvexPlaneOffset | 凸包の平面表の絶対位置 |
 | 88 | u64 | StringTableOffset | 文字列表の絶対位置 |
 
-`ComputeCookedCollisionFileHash` は初期値 `0xcbf29ce484222325` に各バイトをファイル順に XOR し、その都度 `0x100000001b3` を掛けて下位 64 ビットを保つ。`PayloadHash` 自身の 8 バイトだけを飛ばし、予約欄と詰め物も含める。
+`ComputeCookedCollisionPayloadHash` は、ヘッダの直後からファイルの終わりまでの範囲 `[HeaderSize, FileSize)` に FNV-1a64 を適用する。初期値 `0xcbf29ce484222325` に各バイトをファイル順に XOR し、その都度 `0x100000001b3` を掛けて下位 64 ビットを保つ。区画間の詰め物と区画内の予約欄を含み、ヘッダの欄はすべて対象外とする。
 
 ## 形の表（1 件 72 バイト）
 
@@ -110,7 +110,7 @@ FileSize           = StringTableOffset + StringTableSize
 1. **ヘッダ**。入力長が 96 未満なら `HeaderTooSmall`、96 以上でデータポインタが null なら `InvalidBlob`。続いて `Magic`、版、`EndianMarker`、`HeaderSize`、`Flags`、`FileSize`、`ShapeRecordSize` を検査する。不一致の状態は順に `BadMagic`、`UnsupportedVersion`、`EndianMismatch`、`HeaderSizeMismatch`、`UnknownFlags`、`FileSizeMismatch`、`RecordSizeMismatch`。
 2. **件数と区画の配置**。形の数が 0 または `MaxShapeCount`（4096）超、頂点総数が `ShapeCount * MaxConvexVerticesPerShape`（1 形あたり 256）超、平面総数が `ShapeCount * MaxConvexPlanesPerShape`（1 形あたり 512）超なら `CountOutOfRange`。4 区画の開始位置または式で求めたファイル長が一致しなければ `TableLayoutMismatch`。
 3. **ヘッダの予約欄と詰め物**。`Reserved0` または区画間の詰め物に 0 以外があれば `ReservedFieldNonZero`。
-4. **ハッシュ**。`PayloadHash` が計算値と一致しなければ `PayloadHashMismatch`。
+4. **ハッシュ**。`PayloadHash` が `ComputeCookedCollisionPayloadHash` の計算値と一致しなければ `PayloadHashMismatch`。
 5. **形レコードの予約欄**。全レコードについて `Reserved0` と `Reserved1` を検査し、0 以外があれば `ReservedFieldNonZero`。
 6. **形の中身**。形の順に次を検査する。
    1. `Kind` が 0..3 の範囲外なら `UnknownShapeKind`。`Position`・`Rotation`・`Dimensions` に非有限値があれば `NonFiniteValue`。
