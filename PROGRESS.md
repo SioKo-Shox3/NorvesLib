@@ -14102,6 +14102,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い(編集の画面とファイルの書き込みは G14-GR67-EDITOR-UI)。
 - Next: G14-GR67-EDITOR-UI は、Transform・Visibility・Animation のトラックを足すときにアクターを選ばせて `AddTrack` に渡す。命令が false を返したら、lint の一覧(`Lint`)で理由を見せられる。
 - Notes: lint の検査で新たに拒むようになった編集の例: ショットの最後の位置のキーを消す `DeleteKeys`、別のトラックの jump・branch が参照するラベルを持つ Control トラックの `RemoveTrack`。編集のたびに lint を編集の前と後の 2 回回すので、命令の費用は文書の大きさに比例する(写しの作成と同じ桁)。
+## G19-GR123-UTF8-PATHS(2026-11-30、run 20261130-105213)
 - U1 Platform の UTF-8 ⇔ wide の変換と、UTF-8 のパスで使うファイルの共通関数: 着地(直し 0 回)
 - U8 実行ファイルのパスと作業ディレクトリを wide の API にし、起動時の失敗の理由を残す: 着地(直し 0 回)
 - U2 FileStream・AssetFileReader・Logger のローテーションを wide のパスにする: 着地(直し 0 回)
@@ -14110,3 +14111,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 Game の起動処理のファイルとパスの扱いを UTF-8 にする: 着地(直し 0 回)
 - U3 描画と Vulkan のシェーダーの読み書きを Platform の関数へ寄せる: 着地(直し 1 回)
 - U7 narrow のファイル API の静的な検査・許可の表・文字コードの設計の文書と、タスクの verify: 着地(直し 0 回)
+- Done: 内部のパスは UTF-8 の `Container::String`、Win32 の境界で wide へ変える規則にそろえた。`Platform/PlatformString.h` に `Utf8ToWide`・`WideToUtf8`（不正な入力は失敗）、`PlatformFile.h` に `ToNativePath`（絶対化して `\\?\`・`\\?\UNC\` を付け、manifest 無しで 260 文字を超えるパスを扱う）・`OpenFileUtf8`・`DirectoryExists`・`CreateDirectories`・`MoveFileReplace` を足し、G8 の変換をここへ寄せた。`FileStream::Open` は wide のパスで開き、`AssetFileReader` は `UNICODE` 限定の変換を消して `DiagnoseOpenFailure` を `GetFileAttributesW` にした。`GetExecutablePath` は `GetModuleFileNameW`（32767 文字まで）、`SetWorkingDirectory` は `SetCurrentDirectoryW` とエラーコードを返す多重定義、`AppLauncher::InitializePlatform` は失敗のパスとエラーコードをログに残して失敗を返す。ログのローテーション、EXR の出力（一時ファイルも UTF-8 のパスで開いて `exr_writer_begin_stream` に渡す）、色の LUT・NeuralBRDF・シェーダーのソース（`ReadFileBytes`）、描画グラフのダンプ、スクリプトのソース、glTF の資産のパス（wide から `std::filesystem::path` を作る）、統計のトレース、`GameApplicationHandler.cpp` を直した。`Scripts/CheckNarrowFileApis.ps1` と `Scripts/NarrowFileApiAllowlist.txt`（52 ファイル・112 件）、`Docs/Architecture/TextEncodingAndPaths.md` を足した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（エラー 0 件。`Game.exe` まで通った）。`powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/CheckNarrowFileApis.ps1` が EXIT=0「問題なし（52 ファイル・112 件を許可の表で許す）」。一時のディレクトリの `Game/Probe.cpp` に narrow の 3 行と wide の 2 行を書いて回すと narrow の 3 件だけが出て EXIT=1。出力は `.harness/runs/20261130-105213/G19-GR123-UTF8-PATHS-U7-verify.txt`。
+- 扱わなかったもの: done-when の (0)・(4) の試験 `NonAsciiPathNoManifestTest` と、検査の ctest `NarrowFileApiCheckTest` の登録は、試験を作らない決まりで作っていない。verify の ctest の行は回していない。
+- 人が見るときの見どころ: 見た目の変更は無い。Game を日本語（CP932 で表せる）・簡体字・絵文字を含むフォルダへ置いて起動し、ランチャーが出て各シーンへ入れること、`Logs/` のログのローテーション、セーブとロードが動くことを見る。
+- Next: G19-GR123-UTF8-MANIFEST（manifest の activeCodePage と longPathAware、`/utf-8`、AssetCook の `--logical` の非 ASCII の拒否）。
+- Notes: 既存の `std::filesystem::path` は wide から作る形に止め、Platform の関数への置き換えはしていない（`GltfBufferFile.cpp` の `std::ifstream` は wide のパスで開き、読む前に大きさの上限を確かめるために残した）。許可の表には Platform・FileStream の共通の実装と wide のパスで開く経路のほか、`Tools/AssetCook` の既存の箇所と、この項目の paths の外の既存の箇所（Animation・Environment・Scene・VulkanDevice・Game の各シーン・Modules・ImpostorBaker）を件数つきで載せた（paths の外は直さない決まりのため）。シェーダーのソースはバイナリで読むので CRLF のまま shaderc・Slang に渡る（前はテキストモードで LF に変わっていた）。Slang SDK の無い構成でビルドしたので Slang の経路はコードの確認まで。実行ファイルのディレクトリが MAX_PATH 以上のときは、manifest が無いと作業ディレクトリを設定できず、ログを残して起動を失敗で止める（前はパスを取れずに警告を出して続けていた）。
