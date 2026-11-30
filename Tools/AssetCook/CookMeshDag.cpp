@@ -27,6 +27,7 @@ namespace NorvesLib::Tools::AssetCook
         using Core::Container::VariableArray;
         using Core::Rendering::MegaGeometry::MeshCluster;
         using Core::Rendering::MegaGeometry::MeshClusterizer;
+        using Core::Rendering::MeshVertexExtra;
         namespace Format = Core::Asset::CookedMeshFormatV1;
 
         constexpr size_t ClusterMaxTriangles = Format::ClusterMaxTriangles;
@@ -135,9 +136,20 @@ namespace NorvesLib::Tools::AssetCook
             uint32_t RelaxedGroups = 0;
         };
 
+        // 拡張がある場合は、基本頂点と拡張を続けて並べてビット列で比較する。
+        struct WeldVertexWithExtra
+        {
+            CookedMeshVertex Vertex;
+            MeshVertexExtra Extra;
+        };
+        static_assert(sizeof(WeldVertexWithExtra) == 48);
+        static_assert(offsetof(WeldVertexWithExtra, Extra) == 32);
+
         struct WeldedMesh
         {
             VariableArray<CookedMeshVertex> Vertices;
+            // 拡張が無ければ空。拡張があれば Vertices と同じ並び。
+            VariableArray<MeshVertexExtra> VertexExtras;
             // float3 / float5(法線 3 + UV 2)を頂点の順に並べたもの
             VariableArray<float> Positions;
             VariableArray<float> Attributes;
@@ -482,7 +494,8 @@ namespace NorvesLib::Tools::AssetCook
         }
 
         bool BuildWeldedMesh(const CookedMeshVertex* vertices, size_t vertexCount, const uint32_t* indices,
-                             size_t indexCount, WeldedMesh& outMesh, AnsiString& error)
+                             size_t indexCount, const MeshVertexExtra* vertexExtras, WeldedMesh& outMesh,
+                             AnsiString& error)
         {
             if (vertices == nullptr || indices == nullptr || vertexCount == 0 || indexCount == 0 || indexCount % 3 != 0)
             {
@@ -503,8 +516,10 @@ namespace NorvesLib::Tools::AssetCook
                 }
             }
 
+            const bool bHasVertexExtras = vertexExtras != nullptr;
+            VariableArray<CookedMeshVertex> source(bHasVertexExtras ? 0 : vertexCount);
+            VariableArray<WeldVertexWithExtra> sourceWithExtras(bHasVertexExtras ? vertexCount : 0);
             // -0.0 と 0.0 が別の頂点にならないよう、0 を足して正の 0 にそろえる(ビット列で比べて溶接するため)
-            VariableArray<CookedMeshVertex> source(vertexCount);
             for (size_t v = 0; v < vertexCount; ++v)
             {
                 CookedMeshVertex vertex = vertices[v];
@@ -519,14 +534,36 @@ namespace NorvesLib::Tools::AssetCook
                     }
                     *value += 0.0f;
                 }
-                source[v] = vertex;
+                if (bHasVertexExtras)
+                {
+                    sourceWithExtras[v] = {vertex, vertexExtras[v]};
+                }
+                else
+                {
+                    source[v] = vertex;
+                }
             }
 
             VariableArray<uint32_t> remap(vertexCount, 0u);
-            const size_t uniqueCount = meshopt_generateVertexRemap(remap.data(), indices, indexCount, source.data(),
-                                                                   vertexCount, sizeof(CookedMeshVertex));
-            VariableArray<CookedMeshVertex> unique(uniqueCount);
-            meshopt_remapVertexBuffer(unique.data(), source.data(), vertexCount, sizeof(CookedMeshVertex), remap.data());
+            VariableArray<CookedMeshVertex> unique;
+            VariableArray<WeldVertexWithExtra> uniqueWithExtras;
+            size_t uniqueCount;
+            if (bHasVertexExtras)
+            {
+                uniqueCount = meshopt_generateVertexRemap(remap.data(), indices, indexCount, sourceWithExtras.data(),
+                                                          vertexCount, sizeof(WeldVertexWithExtra));
+                uniqueWithExtras.resize(uniqueCount);
+                meshopt_remapVertexBuffer(uniqueWithExtras.data(), sourceWithExtras.data(), vertexCount,
+                                          sizeof(WeldVertexWithExtra), remap.data());
+            }
+            else
+            {
+                uniqueCount = meshopt_generateVertexRemap(remap.data(), indices, indexCount, source.data(),
+                                                          vertexCount, sizeof(CookedMeshVertex));
+                unique.resize(uniqueCount);
+                meshopt_remapVertexBuffer(unique.data(), source.data(), vertexCount, sizeof(CookedMeshVertex),
+                                          remap.data());
+            }
             VariableArray<uint32_t> remapped(indexCount, 0u);
             meshopt_remapIndexBuffer(remapped.data(), indices, indexCount, remap.data());
 
@@ -547,7 +584,15 @@ namespace NorvesLib::Tools::AssetCook
                     if (compactOf[vertex] == InvalidIndex)
                     {
                         compactOf[vertex] = static_cast<uint32_t>(outMesh.Vertices.size());
-                        outMesh.Vertices.push_back(unique[vertex]);
+                        if (bHasVertexExtras)
+                        {
+                            outMesh.Vertices.push_back(uniqueWithExtras[vertex].Vertex);
+                            outMesh.VertexExtras.push_back(uniqueWithExtras[vertex].Extra);
+                        }
+                        else
+                        {
+                            outMesh.Vertices.push_back(unique[vertex]);
+                        }
                     }
                     outMesh.Indices.push_back(compactOf[vertex]);
                 }
@@ -1050,7 +1095,8 @@ namespace NorvesLib::Tools::AssetCook
                         uint32_t fallbackMinTriangles,
                         uint32_t rootMaxClusters,
                         uint32_t rootMinTriangles,
-                        bool bLockOpenBoundary)
+                        bool bLockOpenBoundary,
+                        const MeshVertexExtra* vertexExtras)
     {
         outResult = CookMeshDagResult{};
         const bool bRootLimited = rootMaxClusters > 0;
@@ -1058,7 +1104,7 @@ namespace NorvesLib::Tools::AssetCook
         const uint64_t minProgressPercent = bRootLimited ? RootLimitedMinProgressPercent : MinProgressPercent;
 
         WeldedMesh mesh;
-        if (!BuildWeldedMesh(vertices, vertexCount, indices, indexCount, mesh, error))
+        if (!BuildWeldedMesh(vertices, vertexCount, indices, indexCount, vertexExtras, mesh, error))
         {
             return false;
         }
@@ -1303,6 +1349,10 @@ namespace NorvesLib::Tools::AssetCook
             for (size_t local = 0; local < localCount; ++local)
             {
                 out.Vertices.push_back(mesh.Vertices[localVertices[local]]);
+                if (!mesh.VertexExtras.empty())
+                {
+                    out.VertexExtras.push_back(mesh.VertexExtras[localVertices[local]]);
+                }
             }
             for (size_t i = 0; i < source.Indices.size(); ++i)
             {
@@ -1412,6 +1462,12 @@ namespace NorvesLib::Tools::AssetCook
         stats.FallbackTriangles = fallbackTriangles;
         stats.FallbackTargetTriangles = static_cast<uint32_t>(target);
         stats.bReachedSingleRoot = rootCount == 1;
+
+        if (!mesh.VertexExtras.empty() && out.VertexExtras.size() != out.Vertices.size())
+        {
+            error = "LOD の階層の出力で頂点数と拡張頂点数が一致しません";
+            return false;
+        }
         return true;
     }
 }

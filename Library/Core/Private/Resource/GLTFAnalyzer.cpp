@@ -10,10 +10,12 @@
 #include "Resource/ImportSettingsFile.h"
 #include "Resource/ImportSettingsHash.h"
 #include "Resource/ImportTransform.h"
+#include "Resource/VertexTangentGeneration.h"
 #include "Asset/AssetPackageFormat.h"
 #include <limits>
 #include "Resource/SkeletalGltfDecode.h"
 
+#include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
 #include "Platform/PlatformFile.h"
 #include "Rendering/MegaGeometry/MeshClusterizer.h"
@@ -39,6 +41,7 @@ namespace NorvesLib::Core::ResourceIO
     namespace
     {
         constexpr uint32_t GLTF_FLOAT_COMPONENT = 5126;
+        constexpr uint32_t GLTF_UINT8_COMPONENT = 5121;
         constexpr uint32_t GLTF_UINT16_COMPONENT = 5123;
         constexpr uint32_t GLTF_UINT32_COMPONENT = 5125;
         constexpr uint32_t INVALID_GLTF_INDEX = UINT32_MAX;
@@ -62,6 +65,11 @@ namespace NorvesLib::Core::ResourceIO
             uint32_t ComponentType = 0;
             uint32_t Count = 0;
             String Type;
+            bool bNormalized = false;
+            bool bNormalizedValid = true;
+            bool bSparse = false;
+            // 任意の頂点属性を読む際に使う数値欄の検査結果。
+            bool bNumbersValid = true;
         };
 
         struct BufferViewInfo
@@ -70,6 +78,10 @@ namespace NorvesLib::Core::ResourceIO
             size_t ByteLength = 0;
             size_t ByteOffset = 0;
             size_t ByteStride = 0;
+            // byteStride の省略と明示された 0 を区別する。
+            bool bHasByteStride = false;
+            // 任意の頂点属性を読む際に使う数値欄の検査結果。
+            bool bNumbersValid = true;
         };
 
         struct PrimitiveInfo
@@ -77,8 +89,15 @@ namespace NorvesLib::Core::ResourceIO
             uint32_t PositionAccessor = INVALID_GLTF_INDEX;
             uint32_t NormalAccessor = INVALID_GLTF_INDEX;
             uint32_t TexCoordAccessor = INVALID_GLTF_INDEX;
+            uint32_t TangentAccessor = INVALID_GLTF_INDEX;
+            uint32_t Color0Accessor = INVALID_GLTF_INDEX;
+            uint32_t TexCoord1Accessor = INVALID_GLTF_INDEX;
             uint32_t IndexAccessor = INVALID_GLTF_INDEX;
             uint32_t MaterialIndex = INVALID_GLTF_INDEX;
+            bool bHasTangent = false;
+            bool bHasColor0 = false;
+            bool bHasTexCoord1 = false;
+            bool bHasMaterial = false;
             String MeshName;
         };
 
@@ -193,6 +212,8 @@ namespace NorvesLib::Core::ResourceIO
                 return 4;
             case GLTF_UINT16_COMPONENT:
                 return 2;
+            case GLTF_UINT8_COMPONENT:
+                return 1;
             default:
                 return 0;
             }
@@ -233,15 +254,18 @@ namespace NorvesLib::Core::ResourceIO
                                     const BufferViewInfo& bufferView,
                                     Container::Span<const uint8_t> bufferData,
                                     size_t declaredBufferSize,
-                                    const char* label)
+                                    const char* label,
+                                    bool bOptionalAttribute = false)
         {
-            const size_t elementSize = GetComponentSize(accessor.ComponentType) * GetComponentCount(accessor.Type);
+            const size_t componentSize = !bOptionalAttribute && accessor.ComponentType == GLTF_UINT8_COMPONENT
+                ? 0 : GetComponentSize(accessor.ComponentType);
+            const size_t elementSize = componentSize * GetComponentCount(accessor.Type);
             const size_t stride = GetAccessorStride(accessor, bufferView);
             const auto range = Gltf::ComputeAccessorByteRange(bufferData.size(), declaredBufferSize,
                 bufferView.ByteOffset, bufferView.ByteLength, accessor.ByteOffset, accessor.Count, elementSize, stride);
             if (!range.bValid)
             {
-                NORVES_LOG_ERROR("GLTFAnalyzer", "Invalid accessor layout or declared range: %s", label);
+                NORVES_LOG_ERROR("GLTFAnalyzer", "%s の accessor のレイアウトまたは宣言のバイト範囲が不正", label);
                 return false;
             }
             return true;
@@ -266,6 +290,23 @@ namespace NorvesLib::Core::ResourceIO
             uint32_t value = 0;
             std::memcpy(&value, pData, sizeof(uint32_t));
             return value;
+        }
+
+        bool IsGltfUInt32(const JsonValue& member)
+        {
+            if (!member.IsNumber())
+            {
+                return false;
+            }
+
+            const double value = member.AsNumber();
+            return std::isfinite(value) && value >= 0.0 && std::floor(value) == value && value <= UINT32_MAX;
+        }
+
+        bool IsValidGltfUInt32Member(const JsonValue& object, const char* name, bool bRequired)
+        {
+            const JsonValue member = object.FindMember(name);
+            return member.IsValid() ? IsGltfUInt32(member) : !bRequired;
         }
 
         bool ParseAccessors(const JsonValue& root, VariableArray<AccessorInfo>& outAccessors)
@@ -295,6 +336,14 @@ namespace NorvesLib::Core::ResourceIO
                 accessor.ComponentType = accessorValue.FindMember("componentType").AsUInt32();
                 accessor.Count = accessorValue.FindMember("count").AsUInt32();
                 accessor.Type = accessorValue.FindMember("type").AsString();
+                const JsonValue normalized = accessorValue.FindMember("normalized");
+                accessor.bNormalized = normalized.AsBool(false);
+                accessor.bNormalizedValid = !normalized.IsValid() || normalized.IsBoolean();
+                accessor.bSparse = accessorValue.FindMember("sparse").IsValid();
+                accessor.bNumbersValid = IsValidGltfUInt32Member(accessorValue, "bufferView", true) &&
+                    IsValidGltfUInt32Member(accessorValue, "byteOffset", false) &&
+                    IsValidGltfUInt32Member(accessorValue, "componentType", true) &&
+                    IsValidGltfUInt32Member(accessorValue, "count", true);
                 outAccessors.push_back(std::move(accessor));
             }
 
@@ -327,9 +376,32 @@ namespace NorvesLib::Core::ResourceIO
                 bufferView.ByteLength = static_cast<size_t>(bufferViewValue.FindMember("byteLength").AsUInt32());
                 bufferView.ByteOffset = static_cast<size_t>(bufferViewValue.FindMember("byteOffset").AsUInt32(0));
                 bufferView.ByteStride = static_cast<size_t>(bufferViewValue.FindMember("byteStride").AsUInt32(0));
+                bufferView.bHasByteStride = bufferViewValue.FindMember("byteStride").IsValid();
+                bufferView.bNumbersValid = IsValidGltfUInt32Member(bufferViewValue, "buffer", true) &&
+                    IsValidGltfUInt32Member(bufferViewValue, "byteLength", true) &&
+                    IsValidGltfUInt32Member(bufferViewValue, "byteOffset", false) &&
+                    IsValidGltfUInt32Member(bufferViewValue, "byteStride", false);
                 outBufferViews.push_back(std::move(bufferView));
             }
 
+            return true;
+        }
+
+        bool TryReadOptionalGltfIndex(const JsonValue& object, const char* name, uint32_t& outIndex, bool& bOutPresent)
+        {
+            const JsonValue member = object.FindMember(name);
+            bOutPresent = member.IsValid();
+            if (!bOutPresent)
+            {
+                outIndex = INVALID_GLTF_INDEX;
+                return true;
+            }
+            if (!IsGltfUInt32(member))
+            {
+                return false;
+            }
+
+            outIndex = static_cast<uint32_t>(member.AsNumber());
             return true;
         }
 
@@ -362,7 +434,30 @@ namespace NorvesLib::Core::ResourceIO
             outPrimitiveInfo.NormalAccessor = attributesValue.FindMember("NORMAL").AsUInt32(INVALID_GLTF_INDEX);
             outPrimitiveInfo.TexCoordAccessor = attributesValue.FindMember("TEXCOORD_0").AsUInt32(INVALID_GLTF_INDEX);
             outPrimitiveInfo.IndexAccessor = primitiveValue.FindMember("indices").AsUInt32(INVALID_GLTF_INDEX);
-            outPrimitiveInfo.MaterialIndex = primitiveValue.FindMember("material").AsUInt32(INVALID_GLTF_INDEX);
+            if (!TryReadOptionalGltfIndex(attributesValue, "TANGENT", outPrimitiveInfo.TangentAccessor,
+                                          outPrimitiveInfo.bHasTangent))
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer", "%s の accessor 番号が非負の整数ではない", "TANGENT");
+                return false;
+            }
+            if (!TryReadOptionalGltfIndex(attributesValue, "COLOR_0", outPrimitiveInfo.Color0Accessor,
+                                          outPrimitiveInfo.bHasColor0))
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer", "%s の accessor 番号が非負の整数ではない", "COLOR_0");
+                return false;
+            }
+            if (!TryReadOptionalGltfIndex(attributesValue, "TEXCOORD_1", outPrimitiveInfo.TexCoord1Accessor,
+                                          outPrimitiveInfo.bHasTexCoord1))
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer", "%s の accessor 番号が非負の整数ではない", "TEXCOORD_1");
+                return false;
+            }
+            if (!TryReadOptionalGltfIndex(primitiveValue, "material", outPrimitiveInfo.MaterialIndex,
+                                          outPrimitiveInfo.bHasMaterial))
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer", "primitive の material が非負の整数ではない");
+                return false;
+            }
             outPrimitiveInfo.MeshName = meshValue.FindMember("name").AsString();
 
             if (outPrimitiveInfo.PositionAccessor == INVALID_GLTF_INDEX ||
@@ -419,6 +514,25 @@ namespace NorvesLib::Core::ResourceIO
             return Gltf::MatchesEmbeddedImageMime(bytes, source.GetMime());
         }
 
+        JsonValue SelectPrimitiveMaterial(const JsonValue& root, uint32_t materialIndex, bool bWarnOutOfRange)
+        {
+            const auto materials = root.FindMember("materials");
+            if (!materials.IsArray() || materials.GetArraySize() == 0)
+            {
+                return {};
+            }
+            const size_t selected = materialIndex == INVALID_GLTF_INDEX ? 0 : materialIndex;
+            if (selected >= materials.GetArraySize())
+            {
+                if (bWarnOutOfRange)
+                {
+                    NORVES_LOG_WARNING("GLTFAnalyzer", "材質の番号が範囲外: %u", materialIndex);
+                }
+                return {};
+            }
+            return materials.GetArrayElement(selected);
+        }
+
         bool ParseMaterialTextures(const JsonValue& root,
                                    const String& gltfRequestPath,
                                    const String& gltfDirectory,
@@ -426,18 +540,11 @@ namespace NorvesLib::Core::ResourceIO
                                    MaterialTextureInfo& outMaterialInfo, MaterialImageSources& outImages)
         {
             outMaterialInfo = {};
-            const auto materials = root.FindMember("materials");
-            if (!materials.IsArray() || materials.GetArraySize() == 0)
+            const auto material = SelectPrimitiveMaterial(root, materialIndex, true);
+            if (!material.IsValid())
             {
                 return true;
             }
-            const size_t selected = materialIndex == INVALID_GLTF_INDEX ? 0 : materialIndex;
-            if (selected >= materials.GetArraySize())
-            {
-                NORVES_LOG_WARNING("GLTFAnalyzer", "Material index is out of range: %u", materialIndex);
-                return true;
-            }
-            const auto material = materials.GetArrayElement(selected);
             outMaterialInfo.bDoubleSided = material.FindMember("doubleSided").AsBool(false);
             const auto pbr = material.FindMember("pbrMetallicRoughness");
             return ResolveMaterialImage(root, material.FindMember("normalTexture"), buffers,
@@ -458,6 +565,141 @@ namespace NorvesLib::Core::ResourceIO
                 return StageStandardTextureBytes(image.GetBytes(buffers), name, outTexture, role, requestId);
             }
             return StageStandardTexture(reference, name, outTexture, role, requestId);
+        }
+
+        enum class OptionalVertexAttribute
+        {
+            Tangent,
+            Color0,
+            TexCoord1
+        };
+
+        bool ReadOptionalVertexAttribute(const VariableArray<AccessorInfo>& accessors,
+                                         const VariableArray<BufferViewInfo>& bufferViews,
+                                         const Gltf::BufferSet& buffers, uint32_t accessorIndex,
+                                         OptionalVertexAttribute attribute, size_t vertexCount,
+                                         VariableArray<float>& outValues)
+        {
+            const bool bTangent = attribute == OptionalVertexAttribute::Tangent;
+            const bool bColor = attribute == OptionalVertexAttribute::Color0;
+            const char* label = bTangent ? "TANGENT" : (bColor ? "COLOR_0" : "TEXCOORD_1");
+            if (accessorIndex >= accessors.size())
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer", "%s の accessor 番号が範囲外", label);
+                return false;
+            }
+            const auto& accessor = accessors[accessorIndex];
+            if (!accessor.bNumbersValid)
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer",
+                                 "%s の accessor の bufferView・byteOffset・componentType・count に、必須欄の欠落または 0 以上 UINT32_MAX 以下の整数でない値がある",
+                                 label);
+                return false;
+            }
+            if (!accessor.bNormalizedValid)
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer", "%s の accessor の normalized が真偽値ではない", label);
+                return false;
+            }
+            if (accessor.bSparse)
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer", "%s の sparse の accessor は対応外", label);
+                return false;
+            }
+            if (accessor.BufferView >= bufferViews.size())
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer", "%s の bufferView 番号が範囲外", label);
+                return false;
+            }
+            const auto& bufferView = bufferViews[accessor.BufferView];
+            if (!bufferView.bNumbersValid)
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer",
+                                 "%s の bufferView の buffer・byteOffset・byteLength・byteStride に、必須欄の欠落または 0 以上 UINT32_MAX 以下の整数でない値がある",
+                                 label);
+                return false;
+            }
+            if (bufferView.Buffer >= buffers.GetCount())
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer", "%s の buffer 番号が範囲外", label);
+                return false;
+            }
+
+            const size_t componentCount = GetComponentCount(accessor.Type);
+            const size_t outputComponentCount = attribute == OptionalVertexAttribute::TexCoord1 ? 2 : 4;
+            const bool bFillAlpha = bColor && componentCount == 3;
+            const bool bFloat = accessor.ComponentType == GLTF_FLOAT_COMPONENT && !accessor.bNormalized;
+            const bool bUnorm = !bTangent && accessor.bNormalized &&
+                (accessor.ComponentType == GLTF_UINT8_COMPONENT || accessor.ComponentType == GLTF_UINT16_COMPONENT);
+            if ((componentCount != outputComponentCount && !bFillAlpha) || (!bFloat && !bUnorm))
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer", "%s の accessor の型が対応外", label);
+                return false;
+            }
+            if (accessor.Count != vertexCount)
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer", "%s の accessor の個数が POSITION と一致しない", label);
+                return false;
+            }
+
+            const size_t componentSize = GetComponentSize(accessor.ComponentType);
+            const size_t elementSize = componentSize * componentCount;
+            if (bufferView.bHasByteStride &&
+                (bufferView.ByteStride < 4 || bufferView.ByteStride > 252 ||
+                 bufferView.ByteStride % 4 != 0 || bufferView.ByteStride < elementSize))
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer",
+                                 "%s の bufferView の byteStride が 4〜252 の 4 の倍数でないか、要素の大きさより小さい",
+                                 label);
+                return false;
+            }
+            if (accessor.ByteOffset % componentSize != 0 || accessor.ByteOffset % 4 != 0)
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer", "%s の accessor の byteOffset が部品の大きさと 4 の両方の倍数ではない", label);
+                return false;
+            }
+            if ((bufferView.ByteOffset + accessor.ByteOffset) % componentSize != 0)
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer", "%s の bufferView と accessor の byteOffset の合計が部品の大きさの倍数ではない", label);
+                return false;
+            }
+
+            const auto buffer = buffers.GetBytes(bufferView.Buffer);
+            if (!ValidateAccessorBounds(accessor, bufferView, buffer,
+                                        buffers.GetDeclaredByteLength(bufferView.Buffer), label, true))
+            {
+                return false;
+            }
+
+            const size_t stride = GetAccessorStride(accessor, bufferView);
+            const uint8_t* pBase = buffer.data() + bufferView.ByteOffset + accessor.ByteOffset;
+            outValues.resize(vertexCount * outputComponentCount);
+            for (size_t vertexIndex = 0; vertexIndex < vertexCount; ++vertexIndex)
+            {
+                const uint8_t* pElement = pBase + vertexIndex * stride;
+                float* pValues = outValues.data() + vertexIndex * outputComponentCount;
+                for (size_t component = 0; component < componentCount; ++component)
+                {
+                    const uint8_t* pValue = pElement + component * componentSize;
+                    if (bFloat)
+                    {
+                        pValues[component] = ReadFloatValue(pValue);
+                    }
+                    else if (accessor.ComponentType == GLTF_UINT8_COMPONENT)
+                    {
+                        pValues[component] = *pValue / 255.0f;
+                    }
+                    else
+                    {
+                        pValues[component] = ReadUInt16Value(pValue) / 65535.0f;
+                    }
+                }
+                if (bFillAlpha)
+                {
+                    pValues[3] = 1.0f;
+                }
+            }
+            return true;
         }
 
         bool ExtractMeshData(const VariableArray<AccessorInfo>& accessors,
@@ -824,6 +1066,50 @@ namespace NorvesLib::Core::ResourceIO
                 role, static_cast<unsigned int>(requestId), sidecarPath.c_str(),
                 loadedImport.bPresent ? 1 : 0, static_cast<unsigned long long>(settingsHash));
 
+            VariableArray<float> tangents;
+            VariableArray<float> colors;
+            VariableArray<float> texCoords1;
+            if ((primitiveInfo.bHasTangent &&
+                 !ReadOptionalVertexAttribute(accessors, bufferViews, buffers, primitiveInfo.TangentAccessor,
+                                              OptionalVertexAttribute::Tangent, vertices.size(), tangents)) ||
+                (primitiveInfo.bHasColor0 &&
+                 !ReadOptionalVertexAttribute(accessors, bufferViews, buffers, primitiveInfo.Color0Accessor,
+                                              OptionalVertexAttribute::Color0, vertices.size(), colors)) ||
+                (primitiveInfo.bHasTexCoord1 &&
+                 !ReadOptionalVertexAttribute(accessors, bufferViews, buffers, primitiveInfo.TexCoord1Accessor,
+                                              OptionalVertexAttribute::TexCoord1, vertices.size(), texCoords1)))
+            {
+                return false;
+            }
+
+            const JsonValue materials = root.FindMember("materials");
+            AssetImport::VertexExtraInput extraInput;
+            extraInput.VertexCount = vertices.size();
+            extraInput.Tangents = tangents;
+            extraInput.Colors = colors;
+            extraInput.TexCoords1 = texCoords1;
+            extraInput.VertexBytes = {reinterpret_cast<const uint8_t*>(vertices.data()),
+                vertices.size() * sizeof(Rendering::Mesh3DVertex)};
+            extraInput.Layout = layout;
+            extraInput.Indices = indices;
+            extraInput.bMaterialHasNormalTexture = primitiveInfo.bHasMaterial && materials.IsArray() &&
+                primitiveInfo.MaterialIndex < materials.GetArraySize() &&
+                materials.GetArrayElement(primitiveInfo.MaterialIndex).FindMember("normalTexture").IsObject();
+            extraInput.Import = loadedImport.bPresent ? &loadedImport.Settings : nullptr;
+            if (!nodeTransform.bIdentity)
+            {
+                extraInput.NodeMatrix = {nodeTransform.Matrix, 16};
+                extraInput.NodeDeterminant = nodeTransform.Determinant;
+            }
+
+            VariableArray<Rendering::MeshVertexExtra> extras;
+            AnsiString extraError;
+            if (!AssetImport::BuildMeshVertexExtras(extraInput, extras, extraError))
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer", "拡張の頂点の属性を拒否: %s", extraError.c_str());
+                return false;
+            }
+
             VariableArray<Rendering::MegaGeometry::MeshCluster> clusters;
             VariableArray<uint32_t> clusterizedIndices;
             auto clusterizeStartTime = LoadProfileNow();
@@ -918,6 +1204,7 @@ namespace NorvesLib::Core::ResourceIO
             }
 
             outStaging.Vertices = std::move(vertices);
+            outStaging.VertexExtras = std::move(extras);
             outStaging.ClusterizedIndices = std::move(clusterizedIndices);
             outStaging.Clusters = std::move(clusters);
             outStaging.TotalBounds = totalBounds;
@@ -1175,6 +1462,10 @@ namespace NorvesLib::Core::ResourceIO
             }
             if (request->Result.bSuccess)
             {
+                if (Engine::GEngine)
+                {
+                    Engine::GEngine->NoteGpuUploadAsset(request->ResolvedPath.c_str());
+                }
                 modelHandle = FinalizeModelStaging(
                     request->Result.Staging,
                     resources,

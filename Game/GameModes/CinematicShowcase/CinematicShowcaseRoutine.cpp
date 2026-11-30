@@ -1,0 +1,171 @@
+﻿// 場面を用意してカットシーンを積み、終了通知とゲームカメラへの復帰を記録する。
+#include "GameModes/CinematicShowcase/CinematicShowcaseMode.h"
+
+#include "Cinematic/ICinematicModule.h"
+#include "Core/Public/Engine/Engine.h"
+#include "Core/Public/GameMode/IGameModeController.h"
+#include "Core/Public/Text/IdentityPool.h"
+#include "Cutscene/GameCutsceneBridge.h"
+#include "GameModes/CinematicShowcase/CinematicShowcaseMarker.h"
+#include "GameModes/GameModeIds.h"
+
+#include <cstdio>
+
+namespace Game::GameModes
+{
+    using namespace NorvesLib::Core;
+    using namespace NorvesLib::Core::GameMode;
+    using namespace NorvesLib::Modules::Cinematic;
+
+    namespace
+    {
+        const char* GetEndReasonValues(CutsceneEndReason reason)
+        {
+            switch (reason)
+            {
+            case CutsceneEndReason::Finished: return "reason=finished";
+            case CutsceneEndReason::Skipped: return "reason=skipped";
+            case CutsceneEndReason::Aborted: return "reason=aborted";
+            }
+            return "reason=unknown";
+        }
+
+        GameModeEnterResult FailEnter(CinematicShowcaseData& data, const char* scene, const char* reason)
+        {
+            data.m_bFailed = true;
+            LogCinematicShowcaseMarker(scene, "failed", reason);
+            return GameModeEnterResult::Failed;
+        }
+    } // namespace
+
+    GameModeEnterResult CinematicShowcaseRoutine::Enter(GameModeContext& ctx, CinematicShowcaseData& data)
+    {
+        const Container::AnsiString name(data.m_SceneName.c_str());
+        if (data.m_pBridge == nullptr)
+        {
+            return FailEnter(data, name.c_str(), "reason=missing_bridge");
+        }
+        data.m_pScene = FindCinematicShowcaseScene(name.c_str());
+        if (data.m_pScene == nullptr)
+        {
+            return FailEnter(data, name.c_str(), "reason=unknown_scene");
+        }
+        auto* cinematic = FindCinematicModule(Module::GetModuleRegistry());
+        if (cinematic == nullptr)
+        {
+            return FailEnter(data, data.m_pScene->Name, "reason=missing_cinematic_module");
+        }
+
+        auto& bridge = *data.m_pBridge;
+        CinematicShowcaseSceneContext sceneContext{ctx, data, bridge};
+        if (!data.m_pScene->Build(sceneContext))
+        {
+            // Enter に失敗すると Leave が呼ばれないため、途中まで登録したアクターを外す。
+            bridge.ClearActors();
+            return FailEnter(data, data.m_pScene->Name, "reason=assembly_failed");
+        }
+
+        bridge.SetEventHandler([scene = data.m_pScene->Name](const TimelineEvent& event,
+                                                          const CutsceneDispatchContext& dispatch)
+        {
+            Container::AnsiString values("name=");
+            values += event.Name.c_str();
+            char suffix[64]{};
+            std::snprintf(suffix, sizeof(suffix), " tick=%lld skipping=%d",
+                          static_cast<long long>(dispatch.Tick), dispatch.bSkipping ? 1 : 0);
+            values += suffix;
+            LogCinematicShowcaseMarker(scene, "event", values.c_str());
+        });
+        bridge.SetEndHandler([&data](CutsceneEndReason reason)
+        {
+            data.m_EndReason = reason;
+            data.m_bEndReceived = true;
+            LogCinematicShowcaseMarker(data.m_pScene->Name, "cutscene_end", GetEndReasonValues(reason));
+        });
+
+        cinematic->GetCameraDirector().SubmitGameCameraImmediate(data.m_GameCamera, ctx.EngineRef.GetRenderWorld());
+        data.m_bReady = true;
+        char values[32]{};
+        std::snprintf(values, sizeof(values), "actors=%zu", data.m_ActorIds.size());
+        LogCinematicShowcaseMarker(data.m_pScene->Name, "ready", values);
+        return GameModeEnterResult::Succeeded;
+    }
+
+    void CinematicShowcaseRoutine::Tick(GameModeContext& ctx, CinematicShowcaseData& data, float deltaTime)
+    {
+        data.m_ElapsedSeconds += deltaTime;
+        auto* cinematic = FindCinematicModule(Module::GetModuleRegistry());
+        if (cinematic == nullptr)
+        {
+            return;
+        }
+        auto& director = cinematic->GetCameraDirector();
+        director.SubmitGameCamera(data.m_GameCamera);
+
+        const auto& scene = *data.m_pScene;
+        if (data.m_bReady && !data.m_bPushRequested)
+        {
+            GameModeParams params;
+            params.CutsceneId = Identity(scene.CutsceneName);
+            data.m_bPushRequested = true;
+            ctx.ControllerRef.RequestPush(CutsceneMode, params);
+            Container::AnsiString values("cutscene=");
+            values += scene.CutsceneName;
+            LogCinematicShowcaseMarker(scene.Name, "cutscene_push", values.c_str());
+        }
+        if (data.m_bResumed && !data.m_bCameraReturned && director.GetShotCount() == 0 && !director.IsBlending())
+        {
+            data.m_bCameraReturned = true;
+            char values[64]{};
+            std::snprintf(values, sizeof(values), "elapsed=%.3f", data.m_ElapsedSeconds);
+            LogCinematicShowcaseMarker(scene.Name, "camera_returned", values);
+        }
+    }
+
+    void CinematicShowcaseRoutine::Suspend(GameModeContext&, CinematicShowcaseData&)
+    {
+    }
+
+    void CinematicShowcaseRoutine::Resume(GameModeContext& ctx, CinematicShowcaseData& data)
+    {
+        if (data.m_bEndReceived)
+        {
+            data.m_bResumed = true;
+            LogCinematicShowcaseMarker(data.m_pScene->Name, "resumed", GetEndReasonValues(data.m_EndReason));
+        }
+        else
+        {
+            data.m_bFailed = true;
+            LogCinematicShowcaseMarker(data.m_pScene->Name, "failed", "reason=cutscene_enter_failed");
+        }
+
+        if (auto* cinematic = FindCinematicModule(Module::GetModuleRegistry()))
+        {
+            cinematic->GetCameraDirector().SubmitGameCameraImmediate(data.m_GameCamera, ctx.EngineRef.GetRenderWorld());
+        }
+    }
+
+    void CinematicShowcaseRoutine::Leave(GameModeContext&, CinematicShowcaseData& data, GameModeExitReason)
+    {
+        auto& bridge = *data.m_pBridge;
+        bridge.SetEventHandler({});
+        bridge.SetEndHandler({});
+        bridge.ClearActors();
+    }
+
+    CinematicShowcaseMode::CinematicShowcaseMode(Cutscene::GameCutsceneBridge& bridge, const Container::String& sceneName)
+    {
+        m_Data.m_pBridge = &bridge;
+        m_Data.m_SceneName = sceneName;
+    }
+
+    void CinematicShowcaseMode::Suspend(GameModeContext& ctx)
+    {
+        m_Routine.Suspend(ctx, m_Data);
+    }
+
+    void CinematicShowcaseMode::Resume(GameModeContext& ctx)
+    {
+        m_Routine.Resume(ctx, m_Data);
+    }
+} // namespace Game::GameModes

@@ -13953,3 +13953,208 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: 判断役の判断(案 A)に従い、`TASKS.md` のこの項目の `paths` に、許可の表の「paths の外にある既存コード」の 21 ファイルをファイル単位で足した。
 - In progress: 移行を 7 単位に切った。U15 シーン・Prefab・マーカーの保存を `WriteFileAtomic` に、U16 Animation・Environment の読み込みを FileStream に、U17 `VulkanDevice` のシンボルの検索パスと診断のディレクトリ・XAudio2 の DLL を wide に、U18 ランチャー・カメラの台本・戦闘の撮影先を UTF-8 に、U19 Rendering3DTest・荒野・MegaStress の読み込みを UTF-8 に、U20 ImpostorBaker の入出力を UTF-8 に、U21 許可の表を共通の実装と AssetCook だけにして検査と Game・ImpostorBaker・AssetCook のビルドを通す。
 - Notes: U15〜U17 を渡したが、Codex の利用枠が尽きていて(「2026-12-03 20:43 まで」)何も変えずに終わった。3 つは `review`(変更 0)のまま残っている。再開したら `fix`(同じブリーフ)で渡し直すか、drop して切り直す。U18〜U21 は `todo`。
+
+## G17-GR81-FIT-CORE(メッシュから衝突形状を決定的に当てはめる純関数と、衝突形状の資産の形式 NVCOL v0)
+- U1 NVCOL v0 の形式ヘッダと読み書き(SerializeCookedCollision・ParseCookedCollision): 着地(直し 0 回)
+- U2 当てはめの API と点の集合・箱・球・カプセル・骨ごとのカプセル: 着地(直し 1 回)
+- U3 NVCOLv0.md に配置と規則を書く: 着地(直し 0 回)
+- U4 32³ のボクセル化・compound・体積比: 着地(直し 0 回)
+- U5 凸包(QuickHull と体積の減りが最小の頂点からの間引き)と仕上げのビルド: 着地(直し 0 回)
+- Done(run 20261130-105211): `Library/Core/Public/Asset/CookedCollisionFormat.h`・`Library/Core/Private/Asset/CookedCollisionLoader.cpp` に NVCOL v0(magic `NVCOLv0`・版・エンディアンの印・flags は 0 必須・形の表・凸包の頂点と平面・文字列の表・ペイロードの FNV-1a64)の `SerializeCookedCollision` と `ParseCookedCollision` を足した。NaN・Inf、未知の形の種類、凸包の範囲外、予約が 0 でない、hash の不一致、未知の flags を拒否する。`Tools/AssetCook/CollisionFitter.{h,cpp}`(AssetCookLib)の `FitCollision` に、溶接した頂点＋面積に比例した表面の標本(固定の種)の点の集合と、box(PCA の OBB と AABB の小さい方・yawOnly・aabb)、sphere(Ritter＋反復)、capsule(up/pca・百分位の半径・球への退化)、compound(32³ のボクセル化から最大の分散の軸の中央値で再帰に分ける)、per_bone_capsules(関節の名前つき)、convex(溶接した頂点の QuickHull・体積の減りが最小の頂点からの間引き・同じ平面の面の併合)を足した。全方式の結果に中身の体積・形の体積の和・体積比を入れる。`Docs/Architecture/NVCOLv0.md` に置き場(FourCC `Col0`・`nvcol.v0.shapes`・`<モデルの論理パス>.collision`・`AssetKind::Collision` = 9)と区画の配置・拒否の規則を書いた。
+- 証拠(run 20261130-105211): `cmake --build build --config Debug --target AssetCook -- /m:1` と `cmake --build build --config Debug --target Game -- /m:1` がともに終了コード 0(`CollisionFitter.cpp` の警告なし)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(`.harness/runs/20261130-105211/iter1-G17-GR81-FIT-CORE-build.txt`)。
+- 試験の扱い: done-when (3) の `CollisionFitterTest`・`CookedCollisionTest` と `Docs/Testing.md` の 3 点は、試験を作らない・回さない決まり(絶対規則 11)により作っていない。verify の ctest の行は回していない。
+- 人が見るときの見どころ: この項目は cook・実行時のどちらにも接続していないので、ゲームの画面には出ない(接続は G17-GR81-COOK-ENTRY・G17-GR81-CONVEX-RUNTIME の後)。
+- Notes: `AssetKind::Collision` とマニフェストの `collision` はまだ無い(G17-GR81-COOK-ENTRY で足す)。凸包の QuickHull が面の張り替えで整合を失うと、許容を変えてやり直さずに `DegenerateHull` を返す。間引きで局所の張り替えが成り立たない頂点は全体を作り直して減りを比べるので、そういう頂点が多い入力では遅くなる(数千頂点の実入力での処理時間は測っていない)。compound の中身の埋め方は、格子の一辺より細い隙間で格子の解像度に依存する。
+- Next: なし(この項目は完了)。
+- U6 NVCOL のペイロードの hash をヘッダの後ろだけにし、名前空間の閉じの英語のコメントを直す: 着地(直し 0 回)
+- U7 当てはめの差し戻し 4 件(箱の選択・寸法の下限・骨の点群・凸包の許容)と仕上げのビルド: 着地(直し 0 回)
+- Done(run 20261130-105211・反復 2): 差し戻しの 5 件を直した。NVCOL の `PayloadHash` を `[HeaderSize, FileSize)` の FNV-1a64(`ComputeCookedCollisionPayloadHash`。読み書きで共用し、`Docs/Architecture/NVCOLv0.md` も同じ範囲)にした。通常の box は主軸の OBB を返す(中心か寸法が有限でないときだけ軸平行へ落とす。compound の部分だけ、主軸の箱・軸平行の箱・カプセルを格子点を包んだ後の体積比で比べる)。箱の半寸法とカプセル・球の半径の下限は、float にして 0 になるときだけ掛ける。骨ごとのカプセルは空でない関節の点群を全部当てはめる(2 点は線分の向きのカプセル、1 点は球)。凸包の距離の許容を各軸の広がりの和 × 1e-10 にした(平行移動に依らない)。使われない `CollisionFitStatus::NotImplemented` を消した。
+- 証拠(run 20261130-105211・反復 2): `cmake --build build --config Debug --target AssetCook -- /m:1` と `cmake --build build --config Debug --target Game -- /m:1` がともに終了コード 0(`CollisionFitter.cpp`・`CookedCollisionLoader.cpp` の警告なし)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(`.harness/runs/20261130-105211/iter2-G17-GR81-FIT-CORE-U7-verify.txt`)。verify の ctest の行は試験を作らない・回さない決まりにより回していない。
+- Notes: 前の hash の範囲で書いた NVCOL は `PayloadHashMismatch` になる(cook にまだ接続していないので、書かれた資産は無い)。共分散が 3 軸とも等しい入力(立方体など)の箱の軸は Jacobi の結果のまま(非対角が許容以下なら世界の軸)。3 点以上の同一直線上の点群のカプセルは、回転を float に丸めた分だけの小さな正の半径になる。
+- Next: なし(この項目は完了)。
+- U8 3 本の固有値が近い箱は Jacobi の軸の箱と軸平行の箱の小さい方を返し、仕上げのビルドを通す: 着地(直し 0 回)
+- Done(run 20261130-120254): 判断役の決定で書き直した box の規則に合わせた。`RefinePcaBoxAxes` が「固有値が 3 本とも近い(最大 − 最小 ≤ 最大 × 0.05)」ことを返し、そのとき `FitBox` は固有軸の箱と軸平行の箱を `GetShapeVolume` で比べて厳密に小さい方を返す(同じなら軸平行。固有軸の箱が有限でなければ軸平行)。2 本だけ近いときの断面の 1° 刻みの走査と、固有値が離れているときの主軸の OBB は変えていない。
+- 判断(box の規則): 2 本の固有値が近い組は断面を回して投影面積が最小の向き、3 本とも近いときは軸平行の箱と比べて小さい方、とした。固有値が近い軸の向きは表面の標本のばらつきで決まり(立方体では種や三角形の向きで体積比 3.6〜4.6 に揺れた)、厳密な「主軸の OBB」は衝突形状として役に立たないため。断面の走査は 0°(主軸)から始めるので主軸の箱より大きくならない。
+- コードでたどった確かめ(実行はしていない): (a) 半寸法 0.5 の軸に沿った立方体は、既定の標本数 20000 でも点が全部 [−0.5, 0.5]³ にあり頂点を含むので、軸平行の箱は中心 0・半寸法 0.5(`RoundUpToFloat` で増えない)で体積 1。立方体を包む箱は体積 1 以上なので固有軸の箱が厳密に小さくなることはなく、軸平行の正確な箱が返る。(b) XY 断面 `(0,0), (4,0), (0,2)`・Z が 0 と 1 の三角柱(標本 0)は固有値が約 3.825・0.620・0.25 で 5% 以内の組が無く、主軸の OBB(XY 面で約 −16.85°)のまま。(c) XY 断面 `(100,0), (0,99), (-100,0), (0,-99)`・Z が ±300 の角柱(標本 0)は共分散 `diag(5000, 4900.5, 90000)` で 3 本は近くないが X・Y の組が 1.99% で近く、断面の走査で 45° の箱(XY の半寸法 約 70.71)になる。
+- 証拠(run 20261130-120254): `cmake --build build --config Debug --target AssetCook -- /m:1` と `cmake --build build --config Debug --target Game -- /m:1` がともに終了コード 0(`CollisionFitter.cpp` がコンパイルされ警告なし)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(`.harness/runs/20261130-120254/iter1-G17-GR81-FIT-CORE-U8-verify.txt`)。完了条件の (3) と verify の ctest の行は判断役の書き換えで外れた(試験を作らない決まり)。
+- Notes: 当てはめの数値(寸法の誤差・体積比)は試験を作らない決まりにより確かめていない。表面の標本のばらつきで、軸に沿った直方体 (0.5, 1, 1.5) でも箱が約 0.56° 傾き最短の軸が約 +2.4% 太る見込み、板 (1, 1, 0.25) は体積比 約 1.024(評価者の再現の値)。3 本の固有値が近い形がモデルの空間で回っている(斜めに置いた立方体など)と、固有軸の箱も軸平行の箱もゆるくなりうる。共分散を三角形の面積で解析的に求めれば標本のばらつきは消える。
+- Next: なし(この項目は完了)。
+- Done(run 20261130-155224): 盤面の再開(評価者の枠切れで作業中に戻った)を受け、作業単位 U1〜U8 が全部着地済みで、書き換えた done-when の box の規則(2 本の固有値が近い組は断面を 0〜89° の 1° 刻みで回して投影面積が最小の向き、3 本とも近いときは固有軸の箱と軸平行の箱の体積の小さい方、同じなら軸平行)と寸法の下限(0 への退化のときだけ)が `Tools/AssetCook/CollisionFitter.cpp` の `RefinePcaBoxAxes`・`FitBox`・`FitOrientedBox` にあることを確かめた。コードの変更はない。
+- 証拠(run 20261130-155224): 最後の単位の確かめ `iter1-G17-GR81-FIT-CORE-U8-verify.txt`(run 20261130-120254)で `cmake --build build --config Debug --target AssetCook -- /m:1` が終了コード 0、`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。verify の ctest の行は試験を作らない決まりにより回していない。
+- Next: なし(この項目は完了)。
+
+- U1 入力の文脈 Cutscene に CutsceneSkip（長押し）と CutscenePause を足す: 着地(直し 0 回)
+- U2 カットシーンの再生中に入力を overlay の順位で受けて InputMapper へだけ渡す controller を足す: 着地(直し 1 回)
+- U3 最上段のモードを止めない短い演出の CutsceneSubRoutine を足す: 着地(直し 1 回)
+- U4 CutsceneGameMode と RegisterCutsceneGameMode を足し、GameModeParams に CutsceneId を足す: 着地(直し 0 回)
+- U5 Game のカットシーンの橋渡し（アクターの論理名の表・event と終わりの受け手・スキップの時刻）とタイムラインの読み込みを足す: 着地(直し 0 回)
+- U8 起動して印の順を確かめる台本 Scripts/Test-CinematicShowcase.ps1 を足す: 着地(直し 0 回)
+- U7 確かめの GameMode CinematicShowcase と場面 basic を足し、showcase_basic に 2 つ目の箱のアクターを足す: 着地(直し 0 回)
+- U6 Game の host（GameCutsceneHost）で transform・visibility・camera・event と物理の体の Kinematic 化を結線する: 着地(直し 1 回)
+- U9 Game に CutsceneMode と CinematicShowcase を登録し、--cinematic-showcase と --cinematic-showcase-skip-at の引数を足す: 着地(直し 0 回)
+
+## G14-GR66-GAMEMODE カットシーンを GameMode とサブルーチンで再生し、スキップ・一時停止の入力とゲームカメラへの復帰をつなぎ、確かめの場面を足す（2026-11-30、run 20261130-105210 の反復 1）
+- 確かめ: 最後の単位の作業ツリー（全単位を含む先頭）で `cmake --build build --config Debug --target Game -- /m:1`（タスクの verify のビルドの行を試験のターゲットを外した形）が `Exit code: 0`、`GameApplicationHandler.cpp` が再コンパイルされ `Game.exe` までリンクした。台本の構文の検査（タスクの verify の 3 行目）も `Exit code: 0`。2 通りの numstat は一致（`.harness/runs/20261130-105210/G14-GR66-GAMEMODE-final-verify.txt`）。
+- 試験: 試験は作らない決まりで、done-when (5) の `CutsceneGameModeTest` は作っていない。verify の ctest の行は回していない。Game.exe の起動・台本の実行・撮影はしていない（回さない決まり）。
+- 人が見るときの見どころ: 開発ビルド（Debug・RelWithDebInfo）で `Game.exe --cinematic-showcase=basic`。地面の上に橙の箱と青の箱が見え、カットシーン（4 秒）が始まると、カメラが箱の手前から寄り、2 つ目のショットで橙の箱を注視しながら回り込む。橙の箱は 0.5 秒で現れて右奥へ動き、青の箱も左へ動く。終わると固定のゲームカメラへブレンドで戻り、箱は元の位置へ戻る。再生中に Space か Enter を 1 秒長押しするとスキップ、P で一時停止と再開。`--cinematic-showcase-skip-at=1.5` で 1.5 秒にスキップが入る。ログの `CINEMATIC_SHOWCASE` の印が `ready → cutscene_push → cutscene_end → resumed → camera_returned` の順に出る。ランチャーと各シーンの見た目は変わらない。
+- Next: ランナーの評価者の反証（危険地帯: GameMode の寿命・入力・Public API）。G14-GR66-TRACKS（アニメーション・env・post・字幕・音・寿命の操作の結線、配置データの安定した名前の解決、敵の思考の停止の契約）。
+- Notes:
+  - 採った判断: Host 由来のアクターに `OnEnd: destroy` が来ても World から消さず、非表示にして 1 回警告する。Host 由来のアクターは下の段のモードの `GameModeScope` が生の指し先で追跡しており、ホストが消すと、その段の Cleanup が解放後の指し先を触るため。Spawn 由来は CutsceneMode 自身の段の Cleanup が片付ける。
+  - 採った判断: CutsceneMode は `registerMode` の環境の引数の包み（`PrepareEnvironmentForGameMode`）を通さず `RegisterCutsceneGameMode` で直に登録した（Push で上に積むモードに掛けると下のモードの環境を変えるため）。音の持ち主の包み（`WrapGameModeCreatorWithAudioOwner`）も通っていない。カットの音はまだ鳴らさない（host が警告して無視する）ので、音を結線する G14-GR66-TRACKS で包むかを決める。
+  - 採った判断: 前の項目の Notes の「CutsceneMode の Leave で `CameraDirector::Reset` を呼ぶ」は採らなかった。Leave では player の `Abort`（または終端）の `EndPlayback` が `ReleaseShot` でショットを手放すのでショットは残らず、Reset を呼ぶとゲームカメラへの戻りのブレンドが切れる。
+  - 既知の限界: 注視の対象が World の空間の位置のトラックを持たないとき（`bLookAtPending`）、ホストはアクターのワールド位置へ向けるが、`lookAt.offset` は `EvaluatedCamera` に無いので足していない。`showcase_basic` の `hero` は World の空間なので評価器が offset 付きで向きを決める。
+  - 既知の限界: Spawn 由来のアクターは空の Entity を作るだけで、`actor.Asset` のモデルはまだ読まない（警告を出す）。アニメーションのクリップ・env・post・字幕・音・寿命の操作は警告して無視する（G14-GR66-TRACKS）。
+  - 既知の限界: 既存のポーズメニューが `Start` の押下を InputMapper より先に受ける場合、パッドの start による一時停止はポーズのモードを積む経路になる（その場合も Suspend で player は止まる）。
+
+## G14-GR66-GAMEMODE の再検証の直し（2026-11-30、run 20261130-105210 の反復 2）
+- Done: ランナーの再検証でのリンクの失敗（`GameApplicationHandler.obj` の `GameCutsceneHost`・`GameCutsceneBridge`・`CinematicShowcaseMode` などの未解決の外部参照 9 件）はコードの欠けではなかった。新しい .cpp が加わった後の最初のビルドで CMake が GLOB の差（`-- GLOB mismatch!`）を見て作り直しても、MSBuild は同じ呼び出しの中で読み込み済みの古い `Game.vcxproj` のまま進むため、`Game/Cutscene/*.cpp`・`Game/GameModes/CinematicShowcase/*.cpp` がコンパイルされずにリンクした（最後の単位の作業ツリーでも 1 回目は同じ失敗で、2 回目に通っていた）。コードは変えていない。
+- 確かめ: 作り直された後のこの枠で `cmake --build build --config Debug --target Game -- /m:1` が `exit=0`・エラー 0 件。`GameCutsceneBridge.cpp`・`GameCutsceneHost.cpp`・`GameCutsceneLibrary.cpp`・`CinematicShowcaseBasicScene.cpp`・`CinematicShowcaseRoutine.cpp`・`CinematicShowcaseScenes.cpp` がコンパイルされ `Game.exe` までリンクした（`.harness/runs/20261130-105210/G14-GR66-GAMEMODE-final-verify-iter2.txt`）。台本の構文の検査は `parse_errors=0`（同 `-iter2-parse.txt`）。
+- Notes:
+  - 既知の限界: Game は `file(GLOB_RECURSE ... CONFIGURE_DEPENDS)` でソースを集めるので、新しいファイルを足した直後の 1 回目の `cmake --build`（Visual Studio の生成器）は、作り直しの印が出たうえでリンクが落ちることがある。2 回目は通る。
+- U10 スキップの復帰ブレンドを通常終了と同じにし、引数の排他に --m9-world-compare を足し、印の resumed・camera_returned に値を出す: 着地(直し 0 回)
+- U11 Library にポーズの通知・アクターの深さの口・注視のオフセットを足し、親を子より先に書く: 着地(直し 0 回)
+- U12 ホストでコンポーネントごとの可視を保存・復元し、残すアクターの剛体の種別を戻し、借りたアクターを世代付きのハンドルで引く: 着地(直し 0 回)
+- U13 ホストで深さ・注視のオフセット・ポーズの通知を結線し、タスクの verify を回す: 着地(直し 0 回)
+
+## G14-GR66-GAMEMODE の直し（2026-11-30、run 20261130-105210 の反復 3）
+- Done:
+  - スキップ（長押し・`--cinematic-showcase-skip-at`）でも、ゲームカメラへ通常の終わりと同じ 0.5 秒の EaseInOut のブレンドで戻る（Game の登録で `PlayerSettings.SkipBlendOut` を `EndBlendOut` と同じにした。Library の既定値は 0 のまま）。
+  - 借りたアクターの可視を Mesh・SkinnedMesh・Board のコンポーネントごと（`GetComponentId`）に保存し、返すときは生きている同じコンポーネントへ戻す。`onEnd=destroy` で World に残す Game 所有のアクターは、非表示にしたうえで借りる前の剛体の種別へ戻す。
+  - `ICutsceneHost::OnPlaybackPauseChanged(bool)` を足し、`CutscenePlayer::Pause`・`Resume` が状態を変えたときだけ呼ぶ（Suspend・Resume・P の一時停止・入力の文脈が外れたときは、どれもこの経路を通る）。Game のホストは状態を持ち、`GameCutsceneBridge::SetPauseHandler` の受け手へ送る。
+  - `CutsceneFrameWriter::Write` はアクターを `ICutsceneHost::GetActorDepth`（Game は親の数）の浅い順に書く（同じ深さは表の順）。子をワールドの空間で書くと、親の最終の姿勢に対して決まる。
+  - `EvaluatedCamera::LookAtOffset` を足し、保留の注視点（位置のトラックが無い・親の空間のアクター）では、対象のワールド回転を掛けたオフセットを足して狙う。
+  - ホストは借りたアクターを `World::GetEntityHandle` のハンドルで O(1) で引き、引けないとき（Spawn の直後で行がまだ無い・行の作り直し）だけ `FindEntityByObjectId` で確かめてハンドルを取り直す。
+  - `--cinematic-showcase` と `--m9-world-compare` の併用を拒否する。印の `resumed` に `reason=<finished|skipped|aborted>`、`camera_returned` に `elapsed=<秒>` を出す。
+- 確かめ: 全単位を含む先頭の枠で `cmake --build build --config Debug --target Game -- /m:1` が `exit_code=0`（Cinematic の `ActorBinding.cpp`・`CutsceneFrameWriter.cpp`・`CutscenePlayer.cpp`・`TimelineEvaluator.cpp` などと、Game の `GameCutsceneHost.cpp`・`GameCutsceneBridge.cpp`・`GameApplicationHandler.cpp`・`CinematicShowcaseRoutine.cpp` がコンパイルされ `Game.exe` までリンクした）。台本の構文の検査も `exit_code=0`。2 通りの numstat は一致（`.harness/runs/20261130-105210/G14-GR66-GAMEMODE-final-verify-iter3.txt`）。ctest・Game.exe の起動・撮影は回していない（決まり）。
+- 人が見るときの見どころ: `Game.exe --cinematic-showcase=basic` の再生中に Space か Enter を 1 秒長押しすると、パッと切り替わらずに 0.5 秒かけて固定のゲームカメラへ戻る（`--cinematic-showcase-skip-at=1.5` でも同じ）。ログに `CINEMATIC_SHOWCASE scene=basic stage=resumed reason=skipped` と `stage=camera_returned elapsed=...` が出て、P の一時停止・再開で `CUTSCENE_HOST stage=pause paused=1`・`paused=0` が出る。
+- Next: G14-GR66-TRACKS（音のトラックは `GameCutsceneBridge::SetPauseHandler` の受け手で演出の音を止め・続ける。CutsceneMode を音の持ち主の包みに通すかもここで決める）。
+- Notes:
+  - 既知の限界: 音の一時停止は通知の口までで、受け手はまだ誰も束縛していない。`ISoundSystem` に一時停止の操作が無く（Stop・StopOwner・SetInstanceAudible など）、カットの音もまだ鳴らさないため。
+  - 訂正: 反復 1 の Notes の「ポーズメニューが Start を InputMapper より先に受ける場合」は誤り。ポーズメニューの順位は `PriorityGame + 100` で、カットシーンの controller（`PriorityOverlay` = 1000）より下なので、再生中は Esc も Start もポーズメニューに届かない。Game にはポーズの GameMode もまだ無いので、Suspend・Resume の経路は今はコードからだけ通る。
+  - 既知の限界: カットシーンの controller はすべての入力を消費するので、再生中は `PriorityOverlay` より下の controller（製品の UI・ゲーム・ポーズメニュー）に入力が届かない。
+  - 反復 1 の既知の限界の「`lookAt.offset` を足していない」は解消した。
+  - 採った判断: 浅い順の並べ替えは、書き出し側が持つ作業用の配列の挿入ソートにした（アクターは少なく、毎フレームの確保を避ける）。
+- U14 スキップの終端の書き込みでカメラを解放せず、EndPlayback で 1 回だけ SkipBlendOut で解放する: 着地(直し 0 回)
+- U15 回転キーの無いワールドの位置だけのアクターへの注視で、オフセットが 0 でなければ保留にする: 着地(直し 0 回)
+- U16 ショットの間のブレンドで、元と先のショットの保留の注視を解決してから重みで合成する: 着地(直し 0 回)
+
+## G14-GR66-GAMEMODE の直し（2026-11-30、run 20261130-160522）
+- Done: スキップは終端のアクターの状態と lifecycle を反映したうえで、終端の書き込みではショットを手放さず、`EndPlayback` で 1 回だけ `SkipBlendOut`（通常の終了と同じ 0.5 秒）で解放する。終端にショットの無い台本でも、次のフレームからゲームカメラへのブレンドが進む。回転キーの無いワールドの位置だけのアクターへの注視は、オフセットが 0 でなければ評価器で確定せず、ホストがアクターの実際のワールド回転でオフセットを回して注視点を求める。同じトラックのショットの間のブレンドで、元か先のどちらかの注視がホストでの解決を要するときは、評価器は合成せずに元のカメラと注視の情報を渡し、書き手が両方を `ResolveCameraActors` で解決してから `BlendCameraProxy` で重みどおりに合成する（重み 0 で元、重み 1 で先の解決後の向きに一致し、ブレンドの始まりで向きが飛ばない）。
+- 確かめ: 全単位を含む先頭の枠で `cmake --build build --config Debug --target Game -- /m:1` が `Exit code: 0`（`CutsceneFrameWriter.cpp`・`TimelineEvaluator.cpp` がコンパイルされ `Game.exe` までリンク、コンパイラの警告 0 件）。`DefaultInputBindings.json`・`showcase_basic.cutscene.json` の JSON の読み込みも `Exit code: 0`。2 通りの numstat は一致（`.harness/runs/20261130-160522/G14-GR66-GAMEMODE-final-verify.txt`）。ctest・Game.exe の起動・撮影は回していない（決まり）。
+- 人が見るときの見どころ: `Game.exe --cinematic-showcase=basic` の 2.0 秒目から、カメラが 0.5 秒かけて `hero` の箱（頭の高さ 1.5 m）を注視するショットへ移る。ブレンドの始まりで向きが跳ねず、正面の向きから滑らかに箱へ回る。`--cinematic-showcase-skip-at=1.5`（最初のショットの途中）でも、パッと切り替わらずに 0.5 秒かけて固定のゲームカメラへ戻る。
+- Next: G14-GR66-TRACKS。
+- Notes:
+  - 採った判断: 合成を書き手へ回すのは、元か先のどちらかの注視が保留のときだけにした。どちらも評価器で確定できるブレンドは今どおり評価器で合成する。重み 0.5 未満でフォーカス・手ぶれ・フォーカスの対象を元のショットから採る決まりは変えていない。
+
+- U1 半精度の変換を Math へ出し、16B の拡張の頂点の型を置く: 着地(直し 0 回)
+- U2 接線の生成と拡張の組み立ての共通の純関数を作る: 着地(直し 0 回)
+- U3 NVMESH v0 minor 1 の拡張の頂点の節を読む: 着地(直し 1 回)
+- U9 読んだ TANGENT に glTF の node の変換を当てる: 着地(直し 0 回)
+- U4 NVMESH v1.1 のページに拡張の頂点の節を足して読み書きする: 着地(直し 0 回)
+- U6 LOD の階層の溶接と出力が拡張の頂点を持ち回る: 着地(直し 0 回)
+- U5 loose の glTF の読みが 3 属性を読み、ステージングに拡張を持たせる: 着地(直し 0 回)
+- U7 cook の glTF の読みが 3 属性を読み、v0 に拡張の節を書く: 着地(直し 0 回)
+- U8 lodgraph の cook が拡張を LOD の階層とページへ渡し、全体のビルドを通す: 着地(直し 0 回)
+
+## G17-GR33-STATIC-IMPORT(静的メッシュの取り込みと cook が接線・頂点カラー・第 2 UV を読み、NVMESH の拡張の頂点の節で運ぶ。2026-11-30、run 20261130-105211)
+- Done: 16B の `MeshVertexExtra`(Tangent = half4 @0、Color0 = RGBA8 unorm のリニア @8、TexCoord1 = half2 @12。大きさ・オフセットの static_assert)を `Library/Core/Public/Rendering/MeshVertexExtra.h` に、半精度の変換を `Library/Core/Public/Math/HalfFloat.h` に置いた。DfgLut は共有の `FloatToHalfRne` を呼ぶだけにし、焼く値はビット単位で同じ。
+- Done: 接線の生成(Lengyel の累積、法線に対する Gram-Schmidt、glTF の w の約束、UV の退化した三角形の除外、寄与 0 の頂点は w=0)と拡張の組み立て(個数・非有限・範囲・tangent.w の検査、無い属性の既定値〔接線 w=0・白・UV1 = UV0〕、sidecar の向きの変換と glTF の node の変換の当て方)を、cook と loose が共有する `Library/Core/Private/Resource/VertexTangentGeneration.{h,cpp}` に置いた。
+- Done: NVMESH v0 minor 1(Flags bit0、Reserved0/1 = 拡張の節の位置と大きさ、節は vertex → extra vertex → index)と、v1.1 のページの拡張の頂点の節(ヘッダの Flags bit1、ページの先頭 40 の ExtraVertexOffset、ページの末尾の節。128 KiB の上限は拡張を含めて数える)を読み書きし、`CookedMeshData::VertexExtras` を頂点と同じ並びで組む。旧い loader は v0 の minor が 0 でない版と v1 の未知の旗で拒否する。配置と値の規則(MikkTSpace 互換でないことを含む)は `Docs/Architecture/NVMESHv0.md`・`NVMESHv1LodGraph.md` に書いた。
+- Done: cook(`Tools/AssetCook/MeshCooker.cpp`)と loose(`GLTFAnalyzer.cpp`)が TANGENT・COLOR_0・TEXCOORD_1 を任意に読み、型・個数・範囲・非有限・tangent.w の外れを理由つきで拒否し、`ModelStagingData::VertexExtras`・v0 minor 1・lodgraph の v1.1 のページへ運ぶ。LOD の階層の溶接(`BakeMeshLodDag`)は拡張を鍵に入れ、出力の頂点と同じ並びで拡張を持ち回る。3 属性とも無く材質が normalTexture を持たない glTF は拡張が空で、`BakeMeshLodDag` に nullptr が渡り、v0 は minor 0・v1.1 は旗なしのまま今とバイト一致(差分の照合による。実資産の cook はしていない)。
+- 証拠: `cmake --build build --config Debug --target AssetCook Game -- /m:1` が BUILD_EXIT_CODE=0・error C 0 件・error LNK 0 件で、`MeshCooker.cpp`・`CookMeshDag.cpp` をコンパイルして `AssetCook.exe`・`Game.exe` までリンク(`.harness/runs/20261130-105211/iter2-G17-GR33-STATIC-IMPORT-U8-verify.txt`)。`MeshCooker.cpp` の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 試験の扱い: done-when (5) の `MeshVertexExtraImportTest`・v0 minor 1 と v1 の往復の試験・`AssetCookVertexExtraSmoke` と fixture は、試験を作らない・回さない決まり(絶対規則 11)により作っていない。verify の ctest の行は回していない。
+- Notes: verify のビルド行は、ランナーが試験のターゲットを外しても、6a8daafd0 で登録ごと消えた `AssetCookMeshSimplifySmoke` が残り、`MSB1009: プロジェクト ファイルが存在しません。` で終了コード 1 になる。verify を通せないので done にせず止めた(`blocked/G17-GR33-STATIC-IMPORT.md`。推奨は verify を `cmake --build build --config Debug --target AssetCook Game -- /m:1` の 1 行にすること)。
+- Notes: 判断: 拡張が空になるのは、3 属性とも無く、かつ材質が normalTexture を持たないときだけ(done-when (3) の接線の生成は TANGENT の無い normalTexture の材質すべてに効くので、その資産の出力は v0 minor 1・v1.1 の旗つきに変わる)。sidecar が向き(Up・Forward・鏡映・UV の反転)を変えるときは、読んだ TANGENT を捨てて変換後の頂点から作り直す。clustered v1(`nvmesh.v1.mesh3d.pnt.u32.clustered`)と多 primitive の v1 は拡張を運ばない。
+- 人が見るときの見どころ: 拡張を GPU へ載せて描くのは G17-GR33-RASTER-STREAM・G17-GR33-VISBUFFER-MEGA なので、この項目では画面の変化は無い。
+- Next: verify の扱いの判断が出たら、ビルドを確かめて done にする。その後にランナーの評価者の反証(危険地帯: アセットの形式・アセットロード・Public API)。
+- Done: 判断役の判断(verify を `cmake --build build --config Debug --target AssetCook Game -- /m:1` の 1 行にする)に従って verify を置き換え、項目を done にした。done-when (1)〜(4) は fd227072d〜6eb32d673 で入っている。
+- 証拠: HEAD eec28e10a で `cmake --build build --config Debug --target AssetCook Game -- /m:1` が BUILD_EXIT_CODE=0・error C 0 件・error LNK 0 件・error MSB 0 件で、`Core.lib`・`AssetCook.exe`・`Game.exe` までリンク(`.harness/runs/20261130-105211/iter3-G17-GR33-STATIC-IMPORT-final-verify.txt`)。
+- 既知の限界: done-when (5) の試験(`MeshVertexExtraImportTest`、v0 minor 1 と v1 の往復、Flags が 0 でない v0 minor 0 の拒否)・smoke(`AssetCookVertexExtraSmoke`)・fixture は、試験を作らない・回さない決まり(絶対規則 11)により作っていない。
+- 既知の限界: 「3 属性も normalTexture も無い glTF の出力が今とバイト一致」は差分を読んで確かめただけで、実際の資産では cook していない。
+- Next: 拡張の頂点を GPU へ載せて描くのは G17-GR33-RASTER-STREAM・G17-GR33-VISBUFFER-MEGA。この項目は危険地帯(アセットの形式・アセットロード・Public API)なので、ランナーの評価者の反証を通す。
+- U10 読んだ接線に sidecar の向きの変換を当て、接線の生成の閾値を入力の大きさに対する相対値にする: 着地(直し 0 回)
+- U11 loose の glTF の読みで任意の属性の番号・normalized・sparse を検査し、接線の生成を primitive の参照する材質で決める: 着地(直し 0 回)
+- U12 cook の normalized の拒否の文を日本語にして実際の条件に合わせ、全体のビルドを通す: 着地(直し 0 回)
+- Done: 評価の差し戻し(反復 3)の 4 点を直した。(a) sidecar が向きを変えても読んだ TANGENT を捨てず、node の変換の後に ImportTransform と同じ符号付き置換の回転を xyz に当て、MirrorX で w を、FlipU で xyz と w を、FlipV で w を反転する(生成は TANGENT が無く normalTexture があるときだけ)。(b) loose は TANGENT・COLOR_0・TEXCOORD_1 と material の番号を有無と値に分けて読み、非負の整数でなければ拒否し、3 属性の accessor の normalized が真偽値でないものと sparse を理由つきで拒否する。(c) loose の接線の生成の判定は primitive が実際に参照する材質で決める(cook と同じ。テクスチャの選び方は今のまま材質 0)。(d) UV の退化は |du1·dv2|+|du2·dv1| に対する相対値、直交化の後の長さは三角形ごとの寄与の長さの和に対する相対値、node の変換の後の長さは左上 3x3 のフロベニウスノルムに対する相対値で判定する。この項目で触った英語の診断文 4 つ(`GLTFAnalyzer.cpp` 2・`MeshCooker.cpp` 2)を日本語にし、cook の normalized が真偽値でないときの文を実際の条件に合わせた。
+- 証拠: f40506d10〜d224ea906 の木で `cmake --build build --config Debug --target AssetCook Game -- /m:1` が BUILD_EXIT_CODE=0・error C 0 件・error LNK 0 件・error MSB 0 件で、`GLTFAnalyzer.cpp`・`MeshCooker.cpp` をコンパイルし `Core.lib`・`AssetCook.exe`・`Game.exe` までリンク(`.harness/runs/20261130-105211/iter4-G17-GR33-STATIC-IMPORT-final-verify.txt`)。各単位の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- Notes: 判断: 前の Notes の「sidecar が向きを変えるときは読んだ TANGENT を捨てて作り直す」は改めた(上の (a))。loose で primitive に material が無いとき、材質 0 の normalTexture による接線の生成はしなくなった(glTF の既定の材質に合わせた。拡張が空になるので出力は今の minor 0 と同じ)。loose で material が非負の整数でない glTF は拒否する(cook と同じ)。
+- 既知の限界: 試験は作らない決まりにより、差し戻しの 4 つの入力(flipV と TANGENT=(1,0,0,1)、属性番号 4294967295・文字列・非整数、material の無い primitive、UV 1e-7 の三角形)は差分と式を読んで確かめただけで、実際の資産では cook・読み込みをしていない。
+- Next: ランナーの評価者の反証(危険地帯: アセットの形式・アセットロード・Public API)。拡張を GPU へ載せて描くのは G17-GR33-RASTER-STREAM・G17-GR33-VISBUFFER-MEGA。
+- U14 読んだ接線の node の変換の後の拒否を、長さが非有限か 0 以下のときだけにする: 着地(直し 0 回)
+- U13 loose の任意の属性の accessor・bufferView の数値を整数と範囲で検査して拒否する: 着地(直し 0 回)
+- U15 model の cook の版を 5 に上げ、全体のビルドを通す: 着地(直し 0 回)
+
+## G17-GR33-STATIC-IMPORT(2 周目の差し戻しの直し。2026-11-30、run 20261130-155223)
+- Done: 読んだ TANGENT に node の変換を当てた後の拒否を、長さが 0 か有限でないときだけにした(`1e-12·フロベニウスノルム` の閾値を外した。node の正則性は `GltfNodeTransform.cpp` で検査済み。TANGENT=(1,0,0,1) で node の Y 軸だけを 2^40 倍しても +X・w=+1 で残る)。
+- Done: loose(`GLTFAnalyzer.cpp`)で、TANGENT・COLOR_0・TEXCOORD_1 の accessor の bufferView・byteOffset・componentType・count と、参照する bufferView の buffer・byteOffset・byteLength・byteStride が、数値・有限・非負・整数・UINT32_MAX 以下でないとき(必須の欄が無いときも)は理由つきで拒否する(count が 3.5、byteOffset が 4294967296 など)。省略できる欄(byteOffset・byteStride)は省略のときだけ既定値 0。必須の属性(POSITION・NORMAL・TEXCOORD_0)とインデックスの読みは変えていない。
+- Done: `CookerRevisions::Model` を 5 に上げた(拡張の頂点の節で model の cook の出力が変わるため)。次の asset-set の cook では model の全項目が焼き直しになる。
+- 証拠: b2f1fff13 の木で `cmake --build build --config Debug --target AssetCook Game -- /m:1` が EXIT=0・error C/LNK/MSB 0 件で、`VertexTangentGeneration.cpp`・`MeshCooker.cpp` をコンパイルし `AssetCook.exe`・`Game.exe` までリンクした(`.harness/runs/20261130-155223/iter1-G17-GR33-STATIC-IMPORT-final-verify.txt`)。`GLTFAnalyzer.cpp` は同じ作業ツリーで直前の `--target Core` のビルドでコンパイル済み(EXIT=0・error 0 件)。各単位の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 既知の限界: 試験は作らない決まりにより、属性の読みの期待値・拒否の各場合・解析の接線との一致・往復・3 属性の無い資産の出力のバイト一致は、差分と式を読んで確かめただけで、実際の資産では cook・読み込みをしていない。見た目は変わらない(拡張はまだ GPU へ載らない)。
+- Notes: 要起票: ModelCookCache が NVMESH の副版の変化で無効にならず、cook 済みの資産が拡張なしのまま残る
+- Notes: 要起票: loose の必須の属性とインデックスの accessor・bufferView の数値も切り捨てで読む(cook は拒否する)
+- Notes: 要起票: loose で "material": 4294967295 のとき、材質 0 のテクスチャを選び、警告も出さない
+- Next: 拡張の頂点を GPU へ載せて描くのは G17-GR33-RASTER-STREAM・G17-GR33-VISBUFFER-MEGA(`ModelAssetLoader` が `VertexExtras` を写すのもそこで足す)。
+- U16 loose の任意の属性の byteStride と byteOffset の整列を cook と同じ基準で検査して拒否し、全体のビルドを通す: 着地(直し 0 回)
+
+## G17-GR33-STATIC-IMPORT(反復 1 の差し戻しの直し。2026-11-30、run 20261130-155223)
+- Done: loose(`GLTFAnalyzer.cpp`)で、TANGENT・COLOR_0・TEXCOORD_1 の bufferView の byteStride が明示されているとき、4〜252 の 4 の倍数でないか要素の大きさより小さければ理由つきで拒否する(明示の 0・256 も拒否。省略のときだけ要素の大きさで読む)。あわせて、accessor の byteOffset が部品の大きさと 4 の両方の倍数でないとき、bufferView と accessor の byteOffset の合計が部品の大きさの倍数でないときも拒否し、cook の `ValidateAccessorLayout` と同じ基準にした。必須の属性(POSITION・NORMAL・TEXCOORD_0)とインデックスの読みは変えていない。
+- 証拠: 2dd970426 と同じ木(単位の作業ツリー)で `cmake --build build --config Debug --target AssetCook Game -- /m:1` が EXIT=0・error C/LNK/MSB 0 件で、`GLTFAnalyzer.cpp` をコンパイルし `Core.lib`・`AssetCook.exe`・`Game.exe` までリンクした(`.harness/relay/G17-GR33-STATIC-IMPORT-U16-verify.txt`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(25/1)。
+- 既知の限界: 試験は作らない決まりにより、拒否の各場合は差分を読んで確かめただけで、実際の glTF では読み込みをしていない。見た目は変わらない(拡張はまだ GPU へ載らない)。
+- Next: 拡張の頂点を GPU へ載せて描くのは G17-GR33-RASTER-STREAM・G17-GR33-VISBUFFER-MEGA。
+
+- U2 致命的なエラーの窓の Platform の関数(MessageBoxW): 着地(直し 0 回)
+- U1 RHI の DeviceLostError の型と、VulkanDevice・VulkanSwapChain での印付けと送出: 着地(直し 0 回)
+- U3 FatalErrorInfo を Engine に持たせ、RenderThread・ST の描画・アップロードの窓の例外を 1 本の関数へ流す: 着地(直し 0 回)
+- U4 デバイスロストの注入(NORVESLIB_FORCE_DEVICE_LOST=submit|acquire。開発ビルドだけ): 着地(直し 0 回)
+- U5 AppLauncher で Run の後に記録を取り、Shutdown の後に窓を出して終了コード 1 にする: 着地(直し 0 回)
+## G19-GR118-FATAL-ERROR（2026-11-30、run 20261130-105212・反復 1、完了）
+- Done: 致命的なエラーに型を付けて 1 本の経路で終えるようにした。(1) `RHI::DeviceLostError`（`Public/RHI/RHIErrors.h`。種別 DeviceLost・SurfaceLost・OutOfDeviceMemory）と `IDevice::IsDeviceLost()`。VulkanDevice は `ReportDeviceFaultOnce`・単発コマンドの送信と待ち、スワップチェーンのフェンス待ち・acquire・submit・present の喪失で印を付けて投げる。(2) `Engine::Engine::ReportFatalError` が最初の 1 件だけを `FatalErrorInfo`（種別・メッセージ・直前のアップロードの段・GPU の名前）に記録し、`FATAL_ERROR` の 1 行を出して `RequestExit(1)` する（2 件目は `FATAL_ERROR_IGNORED` だけ）。RenderThread の例外ハンドラと、`ApplicationProcessor::Tick` の描画のブロック（ST の描画と GameThread のアップロードの窓）の try/catch から呼び、例外を `Run` の外へ出さない。(3) `Platform::ShowFatalErrorDialog`（MessageBoxW）。`AppLauncher::RunApplication` が Shutdown の後に記録があれば窓を出して 1 を返す。`--no-dialog`・`NORVES_NO_DIALOG=1`・`--exit-after-frames=`・`--exit-after-rendered-frames=`・`--capture-png=` のときは窓を出さず、`FATAL_ERROR_EXIT ... dialog=suppressed` をログに書く。(4) 開発ビルドだけ `NORVESLIB_FORCE_DEVICE_LOST=submit|acquire` で 1 回だけ喪失を起こす（Release では環境変数を読まない）。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` を生成（全部の変更が入った版。`.harness/runs/20261130-105212/verify-G19-GR118-FATAL-ERROR-U5-build.txt`）。編集したファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は変更ごとに一致。verify の ctest の行は試験を回さない決まりにより回していない。
+- Notes(G19-GR118-FATAL-ERROR): done-when の (5) の試験（FatalErrorRouteTest・DeviceLostInjectionVulkanTest）、(6) の `Scripts/Test-FatalErrorRoute.ps1`、`Test/TestSupport/NorvesTestNoDialog.cpp`、窓の関数の試験用の差し替え口、`Docs/Testing.md` は作っていない（`Test/` は TEST-REMOVE-1114 で消えている。試験は作らない・回さない）。
+- Notes(G19-GR118-FATAL-ERROR): 既知の限界: Release はログを出さないので、窓に出すログのパスのファイルはできない。`Tick` は描画のブロックで例外を捕まえたフレームの OnPostRender・入力の EndFrame・統計の EndFrame を飛ばして戻る（直後に終わるため）。
+- Notes(G19-GR118-FATAL-ERROR): 人が見るときの見どころ（G19-GR118-RUNTIME-CHECK）: Debug の Game を `NORVESLIB_FORCE_DEVICE_LOST=submit`（または `acquire`）で起動すると、ランチャーの最初のフレームで終わり、題「エラー」の窓に「GPU ドライバーのエラーでゲームを終了します。」とログの絶対パスが出る。終了コードは 1 で、Game.log に `DEVICE_LOST_INJECTION armed`・`FATAL_ERROR kind=GpuDeviceLost`・`FATAL_ERROR_EXIT` の行が残る。`--no-dialog` を付けると窓は出ない。撮影・計測の確かめは回さない決まり。
+- Next: G19-GR118-RUNTIME-CHECK（実機での注入と窓の確かめ）。
+- U6 すべての提出の経路で vk::Result を保ち、致命的な結果の分類と 1 回限りの注入を共有する: 着地(直し 0 回)
+- U8 描画スレッドの合流の後で記録を写してランチャーへ渡し、取りこぼした喪失も記録し、ログが無いときは場所を出さない: 着地(直し 0 回)
+- U7 アップロードの汎用の catch で DeviceLostError を投げ直し、直前に載せたアセットの名前を個々の転送の前に記録する: 着地(直し 0 回)
+## G19-GR118-FATAL-ERROR（2026-11-30、run 20261130-105212・反復 2、差し戻しへの対応、完了）
+- Done: 評価の差し戻しの 5 点を直した。(a) 提出の経路: 単発のコマンド・直接の `Submit`・束の `SubmitBatchAndWait`・スワップチェーンの全部で `vk::Result` を保ち、`VulkanDevice::ThrowIfFatalResult` で分類して `DeviceLostError` を投げる（デバイスロストは `ReportDeviceFaultOnce` で印、サーフェスの喪失は印、メモリ不足は印なし）。単発のコマンドの待ちのメモリ不足も型付きにした。`submit` の注入はこの 4 経路のうち最初の 1 回の提出で効く（単発は本物の待ちの後、直接・束は帳簿の後、スワップチェーンは本物の提出の後）。(b) 終了の順: ApplicationProcessor が描画スレッドの合流の後・`DestroyEngine` の直前に記録を写し（`ApplicationProcessor::TryGetFatalErrorInfo`）、ランチャーは Shutdown の後にこれを見て窓と終了コード 1 にする（初期化の失敗で片付けたときも同じ）。描画スレッドは待つ側を起こす前に報告する。(c) 取りこぼし: デバイスに喪失の印があるのに記録が無いと、Tick（1 フレーム待ってから）と Shutdown（描画の待ちの後）で `GpuDeviceLost` として記録する。(d) アップロード: `CreateAndUploadCookedTexture` と全ミップの転送の catch で `DeviceLostError` を投げ直して `Tick` まで届け、直前のアップロードにはテクスチャ・MegaGeometry のモデル・glTF の個々の転送の前にそのパスを残す（転送の無いフレームは前の名前のまま）。(e) 窓: ログのファイルへの出力を始められたときだけ「ログ: <パス>」を出し、無いとき（Release・ファイルを開けなかったとき）は種別の文だけにする。描画スレッドの診断と「不明な例外」の文言を日本語にした。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` を生成（3 つの直しが全部入った版で回した）。変えたファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は変更ごとに一致。verify の ctest の行は試験を回さない決まりにより回していない。
+- Notes(G19-GR118-FATAL-ERROR): `paths:` の外を小さく直した: `VulkanCommandList.cpp`（直接・束の提出）、`ApplicationProcessor.h`（写しの取得）、`CookedTextureUpload.cpp`・`GpuResourceStore.cpp`（投げ直し）、`TextureAssetRuntime.cpp`・`ModelAssetRuntime.cpp`・`GLTFAnalyzer.cpp`（アセットの名前）。どれも done-when の (1)(2)(4) を満たすのに要る。
+- Notes(G19-GR118-FATAL-ERROR): 判断: Release にログが無いことと窓の文面の両立は、ログのファイルがあるときだけ場所を出す形にした。記録のメッセージは窓に入れない（Core に /utf-8 が付くまでは日本語のリテラルが CP932 で、UTF-8 として wide に直すと化けるため）。
+- Notes(G19-GR118-FATAL-ERROR): 既知の限界: `TerrainComponent.cpp` の 245・734 行の汎用の catch は `DeviceLostError` を警告に変える。`bindSparse` の喪失は印を付けて false を返すだけで例外を投げない。どちらも装置が最初の致命的な結果の種別を覚えているので、Tick の拾い上げ（描画スレッドの報告を 1 フレーム待ってから）で記録されて終わる（1〜2 フレーム遅れ、記録のメッセージは拾い上げの文言になる）。
+- Notes(G19-GR118-FATAL-ERROR): 人が見るときの見どころの訂正（G19-GR118-RUNTIME-CHECK）: `NORVESLIB_FORCE_DEVICE_LOST=submit` は最初の提出で効くので、初期化中の単発のコマンド（テクスチャの転送など）で起きることがある。そのときはランチャーが出る前に終わり、同じ窓と終了コード 1、Game.log に `FATAL_ERROR kind=GpuDeviceLost` が残る。`acquire` は最初のフレームで終わる。Release では窓にログの行が出ない。
+- Next: G19-GR118-RUNTIME-CHECK（実機での注入と窓の確かめ）。
+- U12 保存したパッチ(注入・フェンスの型付け・種別の記録・テクスチャのパス)を当て、拾い上げを装置が覚えた種別で行い、Debug と Release の Game をビルドする: 着地(直し 0 回)
+
+## G19-GR118-FATAL-ERROR（2026-11-30、run 20261130-155224・反復 1、再開後の直し、完了）
+- Done: 判断役の再開の指示（`blocked/resolved/G19-GR118-FATAL-ERROR.md` の書き換えた done-when）どおりに直した。(a) 注入（`NORVESLIB_FORCE_DEVICE_LOST=submit|acquire`）は `VulkanDevice::ThrowForcedDeviceLost` で喪失の印を立てて `DeviceLostError(DeviceLost)` を投げるだけにし、`vkGetDeviceFaultInfoEXT` を呼ぶ `ReportDeviceFaultOnce` は実際に `eErrorDeviceLost` を受けたときだけ通る。(b) `VulkanCommandList::Begin()` のフェンス待ちと、直接・束・スワップチェーンの提出の `resetFences` の結果を、元の `vk::Result` のまま `ThrowIfFatalResult` に渡す。(c) 装置が最初の致命的な結果の種別（DeviceLost・SurfaceLost・OutOfDeviceMemory）を覚え、`IDevice::TryGetFatalResultKind`（既定 false）で返す。`ApplicationProcessor::ReportUnrecordedDeviceLost`・Tick の拾い上げ・`Engine::ReportFatalError` の Unknown の補正はこの種別で記録する（メモリ不足は GpuOutOfMemory）。`VulkanAccelerationStructure::Build` は汎用の catch の前で `DeviceLostError` を投げ直す。(d) Shutdown は `RenderWorld::Shutdown()` の後・`m_Device.reset()` の直前でも拾う（記録の写しはその後なので、窓と終了コード 1 に載る）。(e) 準備済みのテクスチャ（`TextureAssetRuntime::FinalizePreparedTextureAsset`）と同期の `LoadTexture` の転送の直前に、そのテクスチャのパスを直前のアップロードとして残す。`RenderWorld.cpp` の使っていない `#include "Engine/Engine.h"` を消した。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` と `cmake --build build --config Release --target Game -- /m:1` がどちらも終了コード 0 で `Game.exe` を生成（全部の変更が入った版。Release は注入の `#else` の側を含めて初めてビルドした。`.harness/runs/20261130-155224/verify-G19-GR118-FATAL-ERROR-U12-build.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は HEAD 基準・`feature/scene-launcher` との merge-base 基準とも一致。試験・試験用の差し替え口・`NorvesTestNoDialog.cpp`・起動の台本は、書き換えた done-when のとおり作っていない。
+- Notes(G19-GR118-FATAL-ERROR): 既知の限界: `WaitIdle`（`WaitIdleInternal`）と `bindSparse` が返すデバイスメモリの不足は種別として覚えない（喪失だけを覚える）。終了処理の `RenderWorld::Shutdown()` の後で拾った記録は GPU の名前が空になることがある。提出と待ちで出たメモリ不足は、途中の catch に飲まれても次の Tick で致命として終わる扱いにした。
+- Notes(G19-GR118-FATAL-ERROR): 人が見るときの見どころは上の反復 2 の訂正のまま（G19-GR118-RUNTIME-CHECK。注入は Debug と RelWithDebInfo だけ効く）。
+- Next: G19-GR118-RUNTIME-CHECK（実機での注入と窓の確かめ）。
+
+- U1 PCG32 の乱数ストリームと CPU の位置のハッシュを Core に足す: 着地(直し 0 回)
+- U2 GLSL の位置のハッシュ（CPU と同じ式）を足す: 着地(直し 0 回)
+- U3 決定論の方針の文書を足す: 着地(直し 0 回)
+- U4 用途別のストリームの登録簿を Engine に置き、--seed を解釈する: 着地(直し 0 回)
+## G18-GR126-RANDOM-STREAMS（2026-11-30、run 20261130-112819 の反復 1）
+- Done: 用途別の乱数ストリームとハッシュを足した。`Random/RandomStream.h`（PCG32。`RandomStreamState` は trivially copyable、`Save`/`Restore` と 32 桁の 16 進の往復、`NextUIntBelow` は Lemire の方式）、`Random/RandomHash.h`・`Assets/Shaders/Common/Hash.glsl`（32bit の整数だけの `NvHash32`・`NvHashCombine`・`NvHashCell`・`NvHashToUnit`・`NvHashPosition`。GLSL は uint だけ）、`Random/RandomStreamRegistry.h`（`ERandomStreamId{Gameplay, AI, Cosmetic, Audio}`、MasterSeed と ID のハッシュから派生、`Engine::Engine::GetRandomStreams()` のメンバ。Debug・RelWithDebInfo では初期化前と GameThread 以外からの `GetStream` をエラーのログにして nullptr）。起動引数 `--seed=<uint64>` を ApplicationProcessor で読み、未指定・不正なら時刻から作り、`RANDOM_MASTER_SEED seed=<n> source=arg|clock` を 1 行出す。方針は `Docs/Architecture/Determinism.md`。
+- 確かめ: タスクの verify のビルドの行（試験のターゲットを外した形）`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで）。編集した既存ファイル（CMakeLists.txt・Engine.h・ApplicationProcessor.cpp）は `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。`Hash.glsl` は BOM を外した写しを glslangValidator で SPIR-V まで通した（BOM はエンジンの `ShaderManager.cpp` が外すので、Common の他の include と同じく BOM 付きのまま）。
+- 人が見るときの見どころ: 画面に出る変更は無い。Game を起動するとログに `RANDOM_MASTER_SEED seed=<n> source=clock` が 1 行出て、`--seed=<n>` を付けると `source=arg` になる。
+- Next: 乱数を引くゲームプレイ・AI のコードは `GEngine->GetRandomStreams().GetStream(ERandomStreamId::Gameplay)` などから引く。セーブ（GR76）は Gameplay・AI の `RandomStreamState` と MasterSeed を残す。
+- Notes: 試験は作らない・回さない決まりにより、done-when (5) の `RandomStreamTest`・`RandomHashTest`・`RandomHashVulkanTest` は作っていない（Test の木も無い）。既存の草・風・粒子・フィルムグレイン・RTGI の局所のハッシュと `Random::Generator` は変えていない。`--seed=` を複数渡すと最後の値を使い、最後が不正なら時刻に倒す。
+- U7 レビュー済みの U5 の差分（パッチ）をこの実行枠で当てる: 着地(直し 0 回)
+- U6 NextFloatRange の桁あふれと --seed の桁数の制限を直す: 着地(直し 0 回)
+## G18-GR126-RANDOM-STREAMS（2026-11-30、run 20261130-155226 の反復 2。差し戻しの直し）
+- Done: 差し戻しの 3 点を直した。(1) `NvHashPosition` のセルを除算の丸めに頼らず、座標とセルの大きさの浮動小数点のビット列から uint32 の整数演算だけで求める手順にし、CPU（`RandomHash.h`/`.cpp`）と GLSL（`Hash.glsl`）で同じ手順にした（例の `position=41, cellSize=41` も両方でセル 1）。NaN・無限大・範囲外・正でないセルの大きさも決まった値にし、`Determinism.md` の「境界の数 ULP 以内で別のセル」の記述を直した。(2) `--seed=` の 20 桁の長さの制限を外し、範囲は桁ごとの桁あふれの検査で拒むようにした（`--seed=000000000000000000001` は 1、`18446744073709551615` は UINT64_MAX、`18446744073709551616` は拒否）。(3) `NextFloatRange` を double で補間して .cpp へ移し、有限の両端（±FLT_MAX）でも有限の値を返す。`min < max` なら [min, max)、等しければ min、`min > max` なら (max, min] で、どの場合も状態を 1 回だけ進める。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで。エラーの行 0）。編集した既存ファイルは `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。リポジトリ外の一時の Node で `NextFloatRange` の 6 例（`Math.fround` で float の丸めを写す）と `--seed` の 3 例（BigInt）を照合して全件合格。セルの手順は BigInt の厳密な floor と 100000 点で一致。
+- 人が見るときの見どころ: 画面に出る変更は無い。`--seed=000000000000000000001` で起動するとログが `RANDOM_MASTER_SEED seed=1 source=arg` になる。
+- Next: ゲームプレイ・AI の乱数は `GEngine->GetRandomStreams().GetStream(ERandomStreamId::Gameplay)` などから引く。セーブ（GR76）は Gameplay・AI の `RandomStreamState` と MasterSeed を残す。
+- Notes: 試験は作らない・回さない決まりにより、done-when (5) の `RandomStreamTest`・`RandomHashTest`・`RandomHashVulkanTest` は作っていない。
+## G18-GR126-RANDOM-STREAMS 仕上げ（2026-11-30、run 20261130-171137 の反復 1）
+- Done: `NvFloorToCell` で座標かセルの大きさが非正規化数のときにセル 0 とする今の規定を仕様として確定し、実装と文書は変えずに閉じた。`git diff ac3daff06 HEAD -- Library Assets Docs` の差は統合ブランチから入った `Library/Core/CMakeLists.txt` の 2 行（`CookedCollisionLoader.cpp`・`CookedCollisionFormat.h`）だけで、`Library/Core/Public/Random`・`Library/Core/Private/Random`・`Assets/Shaders/Common/Hash.glsl`・`Docs/Architecture/Determinism.md` は ac3daff06 と同一。
+- 確かめ: 統合ブランチを取り込んだ後に、タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`RandomStream.cpp`・`RandomStreamRegistry.cpp`・`RandomHash.cpp`・`ApplicationProcessor.cpp` を再コンパイルして `Game.exe` まで。エラーの行 0、コンパイラの警告 0）。
+- 人が見るときの見どころ: 画面に出る変更は無い。Game を起動するとログに `RANDOM_MASTER_SEED seed=<n> source=clock` が 1 行出て、`--seed=<n>` を付けると `source=arg` になる。
+- Next: GPU と CPU のハッシュの一致と起動のシードのログを実機で確かめる作業は `G18-GR126-CHECK` に残っている。ゲームプレイ・AI の乱数は `GEngine->GetRandomStreams().GetStream(ERandomStreamId::Gameplay)` などから引く。
+- Notes: 非正規化数（|x| < 1.2e-38）の座標とセルの大きさは正確な floor を求めずセル 0 とする。GPU は非正規化数を 0 に切り捨てることがあり、切り捨てた座標は ±0 でセル 0 に入るので、正確な floor にすると負の非正規化数で CPU が -1・GPU が 0 と食い違う。今の規定なら CPU と GLSL がどの入力のビット列でも同じセルを返す。done-when の (5) の試験（`RandomStreamTest`・`RandomHashTest`・`RandomHashVulkanTest`）は、試験を作らない・回さない決まりにより外した。
