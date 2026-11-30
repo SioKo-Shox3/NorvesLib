@@ -1,0 +1,1145 @@
+{
+  "version": 1,
+  "atlas": "UI/InputGlyphs/input_glyphs.png",
+  "width": 1024,
+  "height": 512,
+  "cell_width": 64,
+  "cell_height": 64,
+  "unassigned_label": "(未割当)",
+  "glyphs": [
+    {
+      "id": "kb.A",
+      "family": "keyboard",
+      "cell": [
+        0,
+        0
+      ],
+      "label": "A"
+    },
+    {
+      "id": "kb.B",
+      "family": "keyboard",
+      "cell": [
+        1,
+        0
+      ],
+      "label": "B"
+    },
+    {
+      "id": "kb.C",
+      "family": "keyboard",
+      "cell": [
+        2,
+        0
+      ],
+      "label": "C"
+    },
+    {
+      "id": "kb.D",
+      "family": "keyboard",
+      "cell": [
+        3,
+        0
+      ],
+      "label": "D"
+    },
+    {
+      "id": "kb.E",
+      "family": "keyboard",
+      "cell": [
+        4,
+        0
+      ],
+      "label": "E"
+    },
+    {
+      "id": "kb.F",
+      "family": "keyboard",
+      "cell": [
+        5,
+        0
+      ],
+      "label": "F"
+    },
+    {
+      "id": "kb.G",
+      "family": "keyboard",
+      "cell": [
+        6,
+        0
+      ],
+      "label": "G"
+    },
+    {
+      "id": "kb.H",
+      "family": "keyboard",
+      "cell": [
+        7,
+        0
+      ],
+      "label": "H"
+    },
+    {
+      "id": "kb.I",
+      "family": "keyboard",
+      "cell": [
+        8,
+        0
+      ],
+      "label": "I"
+    },
+    {
+      "id": "kb.J",
+      "family": "keyboard",
+      "cell": [
+        9,
+        0
+      ],
+      "label": "J"
+    },
+    {
+      "id": "kb.K",
+      "family": "keyboard",
+      "cell": [
+        10,
+        0
+      ],
+      "label": "K"
+    },
+    {
+      "id": "kb.L",
+      "family": "keyboard",
+      "cell": [
+        11,
+        0
+      ],
+      "label": "L"
+    },
+    {
+      "id": "kb.M",
+      "family": "keyboard",
+      "cell": [
+        12,
+        0
+      ],
+      "label": "M"
+    },
+    {
+      "id": "kb.N",
+      "family": "keyboard",
+      "cell": [
+        13,
+        0
+      ],
+      "label": "N"
+    },
+    {
+      "id": "kb.O",
+      "family": "keyboard",
+      "cell": [
+        14,
+        0
+      ],
+      "label": "O"
+    },
+    {
+      "id": "kb.P",
+      "family": "keyboard",
+      "cell": [
+        15,
+        0
+      ],
+      "label": "P"
+    },
+    {
+      "id": "kb.Q",
+      "family": "keyboard",
+      "cell": [
+        0,
+        1
+      ],
+      "label": "Q"
+    },
+    {
+      "id": "kb.R",
+      "family": "keyboard",
+      "cell": [
+        1,
+        1
+      ],
+      "label": "R"
+    },
+    {
+      "id": "kb.S",
+      "family": "keyboard",
+      "cell": [
+        2,
+        1
+      ],
+      "label": "S"
+    },
+    {
+      "id": "kb.T",
+      "family": "keyboard",
+      "cell": [
+        3,
+        1
+      ],
+      "label": "T"
+    },
+    {
+      "id": "kb.U",
+      "family": "keyboard",
+      "cell": [
+        4,
+        1
+      ],
+      "label": "U"
+    },
+    {
+      "id": "kb.V",
+      "family": "keyboard",
+      "cell": [
+        5,
+        1
+      ],
+      "label": "V"
+    },
+    {
+      "id": "kb.W",
+      "family": "keyboard",
+      "cell": [
+        6,
+        1
+      ],
+      "label": "W"
+    },
+    {
+      "id": "kb.X",
+      "family": "keyboard",
+      "cell": [
+        7,
+        1
+      ],
+      "label": "X"
+    },
+    {
+      "id": "kb.Y",
+      "family": "keyboard",
+      "cell": [
+        8,
+        1
+      ],
+      "label": "Y"
+    },
+    {
+      "id": "kb.Z",
+      "family": "keyboard",
+      "cell": [
+        9,
+        1
+      ],
+      "label": "Z"
+    },
+    {
+      "id": "kb.Num0",
+      "family": "keyboard",
+      "cell": [
+        10,
+        1
+      ],
+      "label": "0"
+    },
+    {
+      "id": "kb.Num1",
+      "family": "keyboard",
+      "cell": [
+        11,
+        1
+      ],
+      "label": "1"
+    },
+    {
+      "id": "kb.Num2",
+      "family": "keyboard",
+      "cell": [
+        12,
+        1
+      ],
+      "label": "2"
+    },
+    {
+      "id": "kb.Num3",
+      "family": "keyboard",
+      "cell": [
+        13,
+        1
+      ],
+      "label": "3"
+    },
+    {
+      "id": "kb.Num4",
+      "family": "keyboard",
+      "cell": [
+        14,
+        1
+      ],
+      "label": "4"
+    },
+    {
+      "id": "kb.Num5",
+      "family": "keyboard",
+      "cell": [
+        15,
+        1
+      ],
+      "label": "5"
+    },
+    {
+      "id": "kb.Num6",
+      "family": "keyboard",
+      "cell": [
+        0,
+        2
+      ],
+      "label": "6"
+    },
+    {
+      "id": "kb.Num7",
+      "family": "keyboard",
+      "cell": [
+        1,
+        2
+      ],
+      "label": "7"
+    },
+    {
+      "id": "kb.Num8",
+      "family": "keyboard",
+      "cell": [
+        2,
+        2
+      ],
+      "label": "8"
+    },
+    {
+      "id": "kb.Num9",
+      "family": "keyboard",
+      "cell": [
+        3,
+        2
+      ],
+      "label": "9"
+    },
+    {
+      "id": "kb.F1",
+      "family": "keyboard",
+      "cell": [
+        4,
+        2
+      ],
+      "label": "F1"
+    },
+    {
+      "id": "kb.F2",
+      "family": "keyboard",
+      "cell": [
+        5,
+        2
+      ],
+      "label": "F2"
+    },
+    {
+      "id": "kb.F3",
+      "family": "keyboard",
+      "cell": [
+        6,
+        2
+      ],
+      "label": "F3"
+    },
+    {
+      "id": "kb.F4",
+      "family": "keyboard",
+      "cell": [
+        7,
+        2
+      ],
+      "label": "F4"
+    },
+    {
+      "id": "kb.F5",
+      "family": "keyboard",
+      "cell": [
+        8,
+        2
+      ],
+      "label": "F5"
+    },
+    {
+      "id": "kb.F6",
+      "family": "keyboard",
+      "cell": [
+        9,
+        2
+      ],
+      "label": "F6"
+    },
+    {
+      "id": "kb.F7",
+      "family": "keyboard",
+      "cell": [
+        10,
+        2
+      ],
+      "label": "F7"
+    },
+    {
+      "id": "kb.F8",
+      "family": "keyboard",
+      "cell": [
+        11,
+        2
+      ],
+      "label": "F8"
+    },
+    {
+      "id": "kb.F9",
+      "family": "keyboard",
+      "cell": [
+        12,
+        2
+      ],
+      "label": "F9"
+    },
+    {
+      "id": "kb.F10",
+      "family": "keyboard",
+      "cell": [
+        13,
+        2
+      ],
+      "label": "F10"
+    },
+    {
+      "id": "kb.F11",
+      "family": "keyboard",
+      "cell": [
+        14,
+        2
+      ],
+      "label": "F11"
+    },
+    {
+      "id": "kb.F12",
+      "family": "keyboard",
+      "cell": [
+        15,
+        2
+      ],
+      "label": "F12"
+    },
+    {
+      "id": "kb.LeftShift",
+      "family": "keyboard",
+      "cell": [
+        0,
+        3
+      ],
+      "label": "Shift"
+    },
+    {
+      "id": "kb.RightShift",
+      "family": "keyboard",
+      "cell": [
+        1,
+        3
+      ],
+      "label": "Shift"
+    },
+    {
+      "id": "kb.LeftCtrl",
+      "family": "keyboard",
+      "cell": [
+        2,
+        3
+      ],
+      "label": "Ctrl"
+    },
+    {
+      "id": "kb.RightCtrl",
+      "family": "keyboard",
+      "cell": [
+        3,
+        3
+      ],
+      "label": "Ctrl"
+    },
+    {
+      "id": "kb.LeftAlt",
+      "family": "keyboard",
+      "cell": [
+        4,
+        3
+      ],
+      "label": "Alt"
+    },
+    {
+      "id": "kb.RightAlt",
+      "family": "keyboard",
+      "cell": [
+        5,
+        3
+      ],
+      "label": "Alt"
+    },
+    {
+      "id": "kb.Space",
+      "family": "keyboard",
+      "cell": [
+        6,
+        3
+      ],
+      "label": "スペース"
+    },
+    {
+      "id": "kb.Escape",
+      "family": "keyboard",
+      "cell": [
+        7,
+        3
+      ],
+      "label": "Esc"
+    },
+    {
+      "id": "kb.Tab",
+      "family": "keyboard",
+      "cell": [
+        8,
+        3
+      ],
+      "label": "Tab"
+    },
+    {
+      "id": "kb.Enter",
+      "family": "keyboard",
+      "cell": [
+        9,
+        3
+      ],
+      "label": "Enter"
+    },
+    {
+      "id": "kb.Backspace",
+      "family": "keyboard",
+      "cell": [
+        10,
+        3
+      ],
+      "label": "BackSpace"
+    },
+    {
+      "id": "kb.Delete",
+      "family": "keyboard",
+      "cell": [
+        11,
+        3
+      ],
+      "label": "Delete"
+    },
+    {
+      "id": "kb.Insert",
+      "family": "keyboard",
+      "cell": [
+        12,
+        3
+      ],
+      "label": "Insert"
+    },
+    {
+      "id": "kb.Home",
+      "family": "keyboard",
+      "cell": [
+        13,
+        3
+      ],
+      "label": "Home"
+    },
+    {
+      "id": "kb.End",
+      "family": "keyboard",
+      "cell": [
+        14,
+        3
+      ],
+      "label": "End"
+    },
+    {
+      "id": "kb.PageUp",
+      "family": "keyboard",
+      "cell": [
+        15,
+        3
+      ],
+      "label": "PgUp"
+    },
+    {
+      "id": "kb.PageDown",
+      "family": "keyboard",
+      "cell": [
+        0,
+        4
+      ],
+      "label": "PgDn"
+    },
+    {
+      "id": "kb.Up",
+      "family": "keyboard",
+      "cell": [
+        1,
+        4
+      ],
+      "label": "↑"
+    },
+    {
+      "id": "kb.Down",
+      "family": "keyboard",
+      "cell": [
+        2,
+        4
+      ],
+      "label": "↓"
+    },
+    {
+      "id": "kb.Left",
+      "family": "keyboard",
+      "cell": [
+        3,
+        4
+      ],
+      "label": "←"
+    },
+    {
+      "id": "kb.Right",
+      "family": "keyboard",
+      "cell": [
+        4,
+        4
+      ],
+      "label": "→"
+    },
+    {
+      "id": "kb.Numpad0",
+      "family": "keyboard",
+      "cell": [
+        5,
+        4
+      ],
+      "label": "0"
+    },
+    {
+      "id": "kb.Numpad1",
+      "family": "keyboard",
+      "cell": [
+        6,
+        4
+      ],
+      "label": "1"
+    },
+    {
+      "id": "kb.Numpad2",
+      "family": "keyboard",
+      "cell": [
+        7,
+        4
+      ],
+      "label": "2"
+    },
+    {
+      "id": "kb.Numpad3",
+      "family": "keyboard",
+      "cell": [
+        8,
+        4
+      ],
+      "label": "3"
+    },
+    {
+      "id": "kb.Numpad4",
+      "family": "keyboard",
+      "cell": [
+        9,
+        4
+      ],
+      "label": "4"
+    },
+    {
+      "id": "kb.Numpad5",
+      "family": "keyboard",
+      "cell": [
+        10,
+        4
+      ],
+      "label": "5"
+    },
+    {
+      "id": "kb.Numpad6",
+      "family": "keyboard",
+      "cell": [
+        11,
+        4
+      ],
+      "label": "6"
+    },
+    {
+      "id": "kb.Numpad7",
+      "family": "keyboard",
+      "cell": [
+        12,
+        4
+      ],
+      "label": "7"
+    },
+    {
+      "id": "kb.Numpad8",
+      "family": "keyboard",
+      "cell": [
+        13,
+        4
+      ],
+      "label": "8"
+    },
+    {
+      "id": "kb.Numpad9",
+      "family": "keyboard",
+      "cell": [
+        14,
+        4
+      ],
+      "label": "9"
+    },
+    {
+      "id": "kb.NumpadAdd",
+      "family": "keyboard",
+      "cell": [
+        15,
+        4
+      ],
+      "label": "+"
+    },
+    {
+      "id": "kb.NumpadSubtract",
+      "family": "keyboard",
+      "cell": [
+        0,
+        5
+      ],
+      "label": "−"
+    },
+    {
+      "id": "kb.NumpadMultiply",
+      "family": "keyboard",
+      "cell": [
+        1,
+        5
+      ],
+      "label": "*"
+    },
+    {
+      "id": "kb.NumpadDivide",
+      "family": "keyboard",
+      "cell": [
+        2,
+        5
+      ],
+      "label": "/"
+    },
+    {
+      "id": "kb.NumpadDecimal",
+      "family": "keyboard",
+      "cell": [
+        3,
+        5
+      ],
+      "label": "."
+    },
+    {
+      "id": "kb.NumpadEnter",
+      "family": "keyboard",
+      "cell": [
+        4,
+        5
+      ],
+      "label": "Enter"
+    },
+    {
+      "id": "kb.CapsLock",
+      "family": "keyboard",
+      "cell": [
+        5,
+        5
+      ],
+      "label": "CapsLock"
+    },
+    {
+      "id": "kb.NumLock",
+      "family": "keyboard",
+      "cell": [
+        6,
+        5
+      ],
+      "label": "NumLock"
+    },
+    {
+      "id": "kb.ScrollLock",
+      "family": "keyboard",
+      "cell": [
+        7,
+        5
+      ],
+      "label": "ScrollLock"
+    },
+    {
+      "id": "kb.PrintScreen",
+      "family": "keyboard",
+      "cell": [
+        8,
+        5
+      ],
+      "label": "PrtSc"
+    },
+    {
+      "id": "kb.Pause",
+      "family": "keyboard",
+      "cell": [
+        9,
+        5
+      ],
+      "label": "Pause"
+    },
+    {
+      "id": "kb.Semicolon",
+      "family": "keyboard",
+      "cell": [
+        10,
+        5
+      ],
+      "label": "セミコロン"
+    },
+    {
+      "id": "kb.Equal",
+      "family": "keyboard",
+      "cell": [
+        11,
+        5
+      ],
+      "label": "イコール"
+    },
+    {
+      "id": "kb.Comma",
+      "family": "keyboard",
+      "cell": [
+        12,
+        5
+      ],
+      "label": "コンマ"
+    },
+    {
+      "id": "kb.Minus",
+      "family": "keyboard",
+      "cell": [
+        13,
+        5
+      ],
+      "label": "マイナス"
+    },
+    {
+      "id": "kb.Period",
+      "family": "keyboard",
+      "cell": [
+        14,
+        5
+      ],
+      "label": "ピリオド"
+    },
+    {
+      "id": "kb.Slash",
+      "family": "keyboard",
+      "cell": [
+        15,
+        5
+      ],
+      "label": "スラッシュ"
+    },
+    {
+      "id": "kb.GraveAccent",
+      "family": "keyboard",
+      "cell": [
+        0,
+        6
+      ],
+      "label": "バッククォート"
+    },
+    {
+      "id": "kb.LeftBracket",
+      "family": "keyboard",
+      "cell": [
+        1,
+        6
+      ],
+      "label": "左角括弧"
+    },
+    {
+      "id": "kb.Backslash",
+      "family": "keyboard",
+      "cell": [
+        2,
+        6
+      ],
+      "label": "バックスラッシュ"
+    },
+    {
+      "id": "kb.RightBracket",
+      "family": "keyboard",
+      "cell": [
+        3,
+        6
+      ],
+      "label": "右角括弧"
+    },
+    {
+      "id": "kb.Apostrophe",
+      "family": "keyboard",
+      "cell": [
+        4,
+        6
+      ],
+      "label": "アポストロフィ"
+    },
+    {
+      "id": "mouse.left",
+      "family": "mouse",
+      "cell": [
+        5,
+        6
+      ],
+      "label": "左クリック"
+    },
+    {
+      "id": "mouse.right",
+      "family": "mouse",
+      "cell": [
+        6,
+        6
+      ],
+      "label": "右クリック"
+    },
+    {
+      "id": "mouse.middle",
+      "family": "mouse",
+      "cell": [
+        7,
+        6
+      ],
+      "label": "ホイールクリック"
+    },
+    {
+      "id": "mouse.x1",
+      "family": "mouse",
+      "cell": [
+        8,
+        6
+      ],
+      "label": "サイドボタン1"
+    },
+    {
+      "id": "mouse.x2",
+      "family": "mouse",
+      "cell": [
+        9,
+        6
+      ],
+      "label": "サイドボタン2"
+    },
+    {
+      "id": "mouse.move",
+      "family": "mouse",
+      "cell": [
+        10,
+        6
+      ],
+      "label": "マウス移動"
+    },
+    {
+      "id": "mouse.wheel",
+      "family": "mouse",
+      "cell": [
+        11,
+        6
+      ],
+      "label": "ホイール"
+    },
+    {
+      "id": "pad.south",
+      "family": "gamepad_generic",
+      "cell": [
+        12,
+        6
+      ],
+      "label": "South"
+    },
+    {
+      "id": "pad.east",
+      "family": "gamepad_generic",
+      "cell": [
+        13,
+        6
+      ],
+      "label": "East"
+    },
+    {
+      "id": "pad.west",
+      "family": "gamepad_generic",
+      "cell": [
+        14,
+        6
+      ],
+      "label": "West"
+    },
+    {
+      "id": "pad.north",
+      "family": "gamepad_generic",
+      "cell": [
+        15,
+        6
+      ],
+      "label": "North"
+    },
+    {
+      "id": "pad.dpad_up",
+      "family": "gamepad_generic",
+      "cell": [
+        0,
+        7
+      ],
+      "label": "十字キー上"
+    },
+    {
+      "id": "pad.dpad_down",
+      "family": "gamepad_generic",
+      "cell": [
+        1,
+        7
+      ],
+      "label": "十字キー下"
+    },
+    {
+      "id": "pad.dpad_left",
+      "family": "gamepad_generic",
+      "cell": [
+        2,
+        7
+      ],
+      "label": "十字キー左"
+    },
+    {
+      "id": "pad.dpad_right",
+      "family": "gamepad_generic",
+      "cell": [
+        3,
+        7
+      ],
+      "label": "十字キー右"
+    },
+    {
+      "id": "pad.start",
+      "family": "gamepad_generic",
+      "cell": [
+        4,
+        7
+      ],
+      "label": "スタート"
+    },
+    {
+      "id": "pad.back",
+      "family": "gamepad_generic",
+      "cell": [
+        5,
+        7
+      ],
+      "label": "バック"
+    },
+    {
+      "id": "pad.left_shoulder",
+      "family": "gamepad_generic",
+      "cell": [
+        6,
+        7
+      ],
+      "label": "左ショルダー"
+    },
+    {
+      "id": "pad.right_shoulder",
+      "family": "gamepad_generic",
+      "cell": [
+        7,
+        7
+      ],
+      "label": "右ショルダー"
+    },
+    {
+      "id": "pad.left_trigger",
+      "family": "gamepad_generic",
+      "cell": [
+        8,
+        7
+      ],
+      "label": "左トリガー"
+    },
+    {
+      "id": "pad.right_trigger",
+      "family": "gamepad_generic",
+      "cell": [
+        9,
+        7
+      ],
+      "label": "右トリガー"
+    },
+    {
+      "id": "pad.left_stick",
+      "family": "gamepad_generic",
+      "cell": [
+        10,
+        7
+      ],
+      "label": "左スティック"
+    },
+    {
+      "id": "pad.right_stick",
+      "family": "gamepad_generic",
+      "cell": [
+        11,
+        7
+      ],
+      "label": "右スティック"
+    },
+    {
+      "id": "pad.left_thumb",
+      "family": "gamepad_generic",
+      "cell": [
+        12,
+        7
+      ],
+      "label": "左スティック押し込み"
+    },
+    {
+      "id": "pad.right_thumb",
+      "family": "gamepad_generic",
+      "cell": [
+        13,
+        7
+      ],
+      "label": "右スティック押し込み"
+    }
+  ]
+}

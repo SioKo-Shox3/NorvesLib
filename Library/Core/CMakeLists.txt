@@ -399,6 +399,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/DDGIProbePass.cpp
     Private/Rendering/VolumetricsPass.cpp
     Private/Rendering/RainCurtainPass.cpp
+    Private/Rendering/ScentTrailPass.cpp
     Private/Rendering/SkyAtmospherePass.cpp
     Private/Rendering/IblGeneration.h
     Private/Rendering/IblGeneration.cpp
@@ -517,6 +518,7 @@ set(PRIVATE_SOURCES
     Private/Resource/GltfBufferJson.cpp
     Private/Resource/SkinnedMeshResource.cpp
     Private/Resource/FontAtlas.cpp
+    Private/Resource/InputGlyphSet.cpp
     Private/Resource/FontFaceCache.cpp
     Private/Resource/ModelAssetLoader.cpp
     Private/Resource/SkeletalAssetLoader.cpp
@@ -541,6 +543,7 @@ set(PRIVATE_SOURCES
     Private/Component/SkyOccluderComponent.cpp
     Private/Component/LocalFogVolumeComponent.cpp
     Private/Component/TextComponent.cpp
+    Private/Component/InputPromptComponent.cpp
     Private/Component/BillboardComponent.cpp
     Private/Component/ImpostorComponent.cpp
     Private/Component/MeshComponent.cpp
@@ -601,6 +604,7 @@ set(PRIVATE_SOURCES
     Private/Input/WorkingDirectoryInputBindingStore.cpp
     Private/Input/SettingsInputBindingStore.cpp
     Private/Input/InputMapper.cpp
+    Private/Input/InputGlyphResolver.cpp
     Private/Input/InputRebindCaptureManager.cpp
     Private/Input/InputDebugOverlayController.cpp
     Private/Input/InputSystem.cpp
@@ -935,6 +939,8 @@ set(PUBLIC_HEADERS
     Public/Rendering/RayTracingShadowPass.h
     Public/Rendering/ToneMappingPass.h
     Public/Rendering/VignettePass.h
+    Public/Rendering/ScentTrailRenderData.h
+    Public/Rendering/ScentTrailPass.h
     Public/Rendering/LetterboxPass.h
     Public/Rendering/BloomPass.h
     Public/Rendering/SSAOPass.h
@@ -1018,6 +1024,7 @@ set(PUBLIC_HEADERS
     Public/Resource/SkeletalMaterialBindings.h
     Public/Resource/SkinnedMeshResource.h
     Public/Resource/FontAtlas.h
+    Public/Resource/InputGlyphSet.h
     Public/Resource/FontFaceCache.h
     # Component
     Public/Component/Component.h
@@ -1025,6 +1032,7 @@ set(PUBLIC_HEADERS
     Public/Component/TickGroup.h
     Public/Component/BoardComponent.h
     Public/Component/TextComponent.h
+    Public/Component/InputPromptComponent.h
     Public/Component/BillboardComponent.h
     Public/Component/ImpostorComponent.h
     Public/Component/MeshComponent.h
@@ -1137,6 +1145,7 @@ set(PUBLIC_HEADERS
     Public/Input/IInputBindingStore.h
     Public/Input/InputBindingPersistence.h
     Public/Input/InputMapper.h
+    Public/Input/InputGlyphResolver.h
     Public/Input/InputRebindCaptureManager.h
     Public/Input/InputDebugOverlayController.h
     Public/Input/InputDebugOverlayState.h
