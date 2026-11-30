@@ -1,4 +1,5 @@
 ﻿#include "Resource/GltfBufferFile.h"
+#include "Platform/PlatformString.h"
 #include <fstream>
 #include <limits>
 #include <system_error>
@@ -18,6 +19,12 @@ namespace NorvesLib::Core::Gltf
         {
             return ExternalBufferReadResult::InvalidPath;
         }
+        Container::WideString wideUri;
+        if (!Platform::Utf8ToWide(reinterpret_cast<const char*>(uri.data()), uri.size(), wideUri))
+        {
+            return ExternalBufferReadResult::InvalidPath;
+        }
+
         auto& fileContext = *static_cast<BufferFileContext*>(context);
         const auto& source = fileContext.SourceFile;
         if (source.empty() || !source.has_filename() || source.filename() == "." || source.filename() == "..")
@@ -35,9 +42,8 @@ namespace NorvesLib::Core::Gltf
         {
             return ExternalBufferReadResult::SourcePathError;
         }
-        const std::filesystem::path relative(reinterpret_cast<const char*>(uri.data()),
-            reinterpret_cast<const char*>(uri.data()+uri.size()));
-        const auto candidate = std::filesystem::weakly_canonical(directory/relative,error);
+        const std::filesystem::path wideRelative(wideUri.c_str());
+        const auto candidate = std::filesystem::weakly_canonical(directory/wideRelative,error);
         if (error)
         {
             return ExternalBufferReadResult::OutsideDirectory;

@@ -9,6 +9,7 @@
 #include "Object/ResourceRegistry.h"
 #include "Debug/Stats.h"
 #include "Logging/LogMacros.h"
+#include "Platform/PlatformString.h"
 #include <exception>
 #include <filesystem>
 #include <type_traits>
@@ -243,19 +244,11 @@ namespace NorvesLib::Core::ResourceIO
                 if (resolved.LoosePath.HasResolvedPath())
                 {
                     const auto& sourcePath = resolved.LoosePath.GetResolvedPath();
-                    const auto decode = [&](const auto& path)
-                    {
-                        return Skeletal::DecodeRigGltfNativePath(
-                            resolved.Blob.GetSpan(), std::filesystem::path(path.begin(), path.end()));
-                    };
-#if defined(UNICODE)
-                    // AssetFileReaderと同様にUTF-8を優先し、失敗時はローカルコードページを使う。
-                    C::String widePath;
-                    auto decoded = ResourcePath(sourcePath, widePath) ? decode(widePath) : decode(sourcePath);
-#else
-                    // narrow版のAssetFileReaderは、読み取りに使ったbytesをそのまま渡す。
-                    auto decoded = decode(sourcePath);
-#endif
+                    C::WideString widePath;
+                    const auto nativePath = Platform::Utf8ToWide(sourcePath, widePath)
+                        ? std::filesystem::path(widePath.begin(), widePath.end())
+                        : std::filesystem::path{};
+                    auto decoded = Skeletal::DecodeRigGltfNativePath(resolved.Blob.GetSpan(), nativePath);
                     if (decoded.Succeeded() && PrepareLooseSkeletal(decoded.Data))
                     {
                         parsed.Status = Asset::CookedSkeletalParseStatus::Success;
