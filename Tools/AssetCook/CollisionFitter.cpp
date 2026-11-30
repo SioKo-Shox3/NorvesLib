@@ -531,9 +531,17 @@ namespace NorvesLib::Tools::AssetCook
                 const double midpoint = Dot(centerOffset, axes[axis]);
                 half[axis] = std::max(ranges[axis].Max - midpoint, midpoint - ranges[axis].Min);
             }
-            const double minimum = std::max(1e-6, std::max({half[0], half[1], half[2]}) * 1e-4);
-            shape.Dimensions = {RoundUpToFloat(std::max(half[0], minimum)), RoundUpToFloat(std::max(half[1], minimum)),
-                                RoundUpToFloat(std::max(half[2], minimum))};
+            const float minimum = RoundUpToFloat(std::max(1e-6, std::max({half[0], half[1], half[2]}) * 1e-4));
+            float dimensions[3];
+            for (size_t axis = 0; axis < 3; ++axis)
+            {
+                dimensions[axis] = RoundUpToFloat(half[axis]);
+                if (dimensions[axis] <= 0.0f)
+                {
+                    dimensions[axis] = minimum;
+                }
+            }
+            shape.Dimensions = {dimensions[0], dimensions[1], dimensions[2]};
             return shape;
         }
 
@@ -572,12 +580,11 @@ namespace NorvesLib::Tools::AssetCook
             DoubleVector axes[] = {principal.Vectors[0], principal.Vectors[1], principal.Vectors[2]};
             RefinePcaBoxAxes(points, principal.Eigenvalues, axes);
             CollisionFitShape obb = FitOrientedBox(points, GetAlignedBoxRotation(axes));
-            CollisionFitShape aabb = FitOrientedBox(points, Quaternion::Identity);
-            if (IsFinite(obb.Center) && IsFinite(obb.Dimensions) && GetShapeVolume(obb) < GetShapeVolume(aabb))
+            if (IsFinite(obb.Center) && IsFinite(obb.Dimensions))
             {
                 return obb;
             }
-            return aabb;
+            return FitOrientedBox(points, Quaternion::Identity);
         }
 
         CollisionFitShape MakeSphere(const DoubleVector& center, double radius)
@@ -585,7 +592,11 @@ namespace NorvesLib::Tools::AssetCook
             CollisionFitShape shape;
             shape.Kind = CollisionFitShapeKind::Sphere;
             shape.Center = ToVector3(center);
-            shape.Dimensions.x = std::max(ToFloat(radius), RoundUpToFloat(MinimumRadius));
+            shape.Dimensions.x = RoundUpToFloat(radius);
+            if (shape.Dimensions.x <= 0.0f)
+            {
+                shape.Dimensions.x = RoundUpToFloat(MinimumRadius);
+            }
             return shape;
         }
 
@@ -684,10 +695,8 @@ namespace NorvesLib::Tools::AssetCook
             return shape;
         }
 
-        Quaternion GetCapsulePcaRotation(const PrincipalAxes& principal)
+        Quaternion GetCapsulePcaRotation(DoubleVector direction)
         {
-            const size_t axis = std::max_element(principal.Eigenvalues, principal.Eigenvalues + 3) - principal.Eigenvalues;
-            DoubleVector direction = principal.Vectors[axis];
             size_t closest = 0;
             for (size_t component = 1; component < 3; ++component)
             {
@@ -713,14 +722,44 @@ namespace NorvesLib::Tools::AssetCook
             return Math::QuaternionUtils::FromAxisAngle(rotationAxis, angle);
         }
 
+        CollisionFitShape MakeCapsule(const DoubleVector& center, const Quaternion& rotation,
+                                      double axialHalfLength, double radius)
+        {
+            float fittedRadius = RoundUpToFloat(radius);
+            if (fittedRadius <= 0.0f)
+            {
+                fittedRadius = RoundUpToFloat(std::max(MinimumRadius, axialHalfLength * 1e-4));
+            }
+            const double halfHeight = axialHalfLength - fittedRadius;
+            if (halfHeight < 0.0)
+            {
+                return MakeSphere(center, fittedRadius);
+            }
+            CollisionFitShape shape;
+            shape.Kind = CollisionFitShapeKind::Capsule;
+            shape.Center = ToVector3(center);
+            shape.Rotation = rotation;
+            shape.Dimensions = {fittedRadius, ToFloat(halfHeight), 0.0f};
+            return shape;
+        }
+
         CollisionFitShape FitCapsule(Span<const Vector3> points, const CollisionCapsuleOptions& options)
         {
             Quaternion rotation;
             DoubleVector centroid;
             if (options.Axis == CollisionCapsuleAxis::Pca)
             {
+                if (points.size() == 2)
+                {
+                    // 線分そのものが最長軸。回転を float に丸めた誤差を半径に含めない。
+                    const DoubleVector start = ToDouble(points.front());
+                    const DoubleVector edge = ToDouble(points.back()) - start;
+                    return MakeCapsule(start + edge * 0.5, GetCapsulePcaRotation(edge),
+                                       std::sqrt(LengthSquared(edge)) * 0.5, 0.0);
+                }
                 const PrincipalAxes principal = GetPrincipalAxes(points);
-                rotation = GetCapsulePcaRotation(principal);
+                const auto longest = std::max_element(principal.Eigenvalues, principal.Eigenvalues + 3);
+                rotation = GetCapsulePcaRotation(principal.Vectors[longest - principal.Eigenvalues]);
                 centroid = principal.Centroid;
             }
             else
@@ -744,20 +783,8 @@ namespace NorvesLib::Tools::AssetCook
             const double rank = std::ceil(static_cast<double>(options.RadiusPercentile) * static_cast<double>(points.size()));
             const size_t index = static_cast<size_t>(std::clamp(rank, 1.0, static_cast<double>(points.size()))) - 1;
             const double axialHalfLength = axial.Width() * 0.5;
-            const double minimumRadius = std::max(MinimumRadius, axialHalfLength * 1e-4);
-            const double radius = std::max(std::sqrt(squaredDistances[index]), minimumRadius);
-            const double halfHeight = axialHalfLength - radius;
             const DoubleVector center = centroid + axis * axial.Midpoint();
-            if (halfHeight < 0.0)
-            {
-                return MakeSphere(center, std::max(radius, axialHalfLength));
-            }
-            CollisionFitShape shape;
-            shape.Kind = CollisionFitShapeKind::Capsule;
-            shape.Center = ToVector3(center);
-            shape.Rotation = rotation;
-            shape.Dimensions = {std::max(ToFloat(radius), RoundUpToFloat(minimumRadius)), ToFloat(halfHeight), 0.0f};
-            return shape;
+            return MakeCapsule(center, rotation, axialHalfLength, std::sqrt(squaredDistances[index]));
         }
 
         struct VertexJoints
@@ -834,7 +861,7 @@ namespace NorvesLib::Tools::AssetCook
             const CollisionCapsuleOptions capsule{CollisionCapsuleAxis::Pca, options.Capsule.RadiusPercentile};
             for (size_t joint = 0; joint < jointPoints.size(); ++joint)
             {
-                if (jointPoints[joint].size() >= 4)
+                if (!jointPoints[joint].empty())
                 {
                     CollisionFitShape shape = FitCapsule(jointPoints[joint], capsule);
                     shape.JointName = input.JointNames[joint];
@@ -1146,26 +1173,35 @@ namespace NorvesLib::Tools::AssetCook
                 points.push_back(ToVector3(corner - midpoint));
             }
 
-            CollisionFitShape box = FitBox(points, {});
+            CollisionFitShape boxes[] = {FitBox(points, {.Aabb = true}), FitBox(points, {})};
             CollisionFitShape capsule = FitCapsule(points, {CollisionCapsuleAxis::Pca, 1.0f});
-            box.Center = ToVector3(grid.Origin + (midpoint + ToDouble(box.Center)));
-            capsule.Center = ToVector3(grid.Origin + (midpoint + ToDouble(capsule.Center)));
 
-            // 出力に保存する中心と寸法で、格子点を包むように補正する。
+            // 出力に保存する中心と寸法で格子点を包む。同率なら軸平行の箱、主軸の箱、カプセルの順に優先する。
             const double solidVolume = static_cast<double>(part.Voxels.size()) * grid.GetVoxelVolume();
+            CollisionFitShape* bestBox = &boxes[0];
             double boxRatio = 0.0;
-            if (IsFinite(box.Center) && IsFinite(box.Dimensions))
+            for (CollisionFitShape& box : boxes)
             {
-                EncloseBoxCorners(box, corners, grid.Origin);
-                boxRatio = GetVolumeRatio(solidVolume, GetShapeVolume(box));
+                box.Center = ToVector3(grid.Origin + (midpoint + ToDouble(box.Center)));
+                if (IsFinite(box.Center) && IsFinite(box.Dimensions))
+                {
+                    EncloseBoxCorners(box, corners, grid.Origin);
+                    const double ratio = GetVolumeRatio(solidVolume, GetShapeVolume(box));
+                    if (ratio > boxRatio)
+                    {
+                        bestBox = &box;
+                        boxRatio = ratio;
+                    }
+                }
             }
+            capsule.Center = ToVector3(grid.Origin + (midpoint + ToDouble(capsule.Center)));
             double capsuleRatio = 0.0;
             if (IsFinite(capsule.Center) && IsFinite(capsule.Dimensions))
             {
                 EncloseCapsuleCorners(capsule, corners, grid.Origin);
                 capsuleRatio = GetVolumeRatio(solidVolume, GetShapeVolume(capsule));
             }
-            part.Shape = capsuleRatio > boxRatio ? std::move(capsule) : std::move(box);
+            part.Shape = capsuleRatio > boxRatio ? std::move(capsule) : std::move(*bestBox);
             part.VolumeRatio = std::max(boxRatio, capsuleRatio);
         }
 
@@ -2062,7 +2098,7 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     support = std::max(support, Dot(roundedNormal, ToDouble(vertex)));
                 }
-                // 頂点と法線を float に丸めた後で支持点を取り、定数項を外向きに丸める。
+                // 保存済みの局所頂点と法線から支持値を求め、定数項を外向きに丸める。
                 const float offset = -RoundUpToFloat(support);
                 if (!std::isfinite(offset))
                 {
@@ -2081,7 +2117,7 @@ namespace NorvesLib::Tools::AssetCook
             VariableArray<size_t> vertices;
             points.reserve(vertexCount);
             vertices.reserve(vertexCount);
-            DoubleVector maxCoordinate;
+            ProjectionRange bounds[3];
             for (size_t vertex = 0; vertex < vertexCount; ++vertex)
             {
                 const DoubleVector point = ReadPosition(input, vertex);
@@ -2089,11 +2125,11 @@ namespace NorvesLib::Tools::AssetCook
                 vertices.push_back(vertex);
                 for (size_t axis = 0; axis < 3; ++axis)
                 {
-                    maxCoordinate[axis] = std::max(maxCoordinate[axis], std::abs(point[axis]));
+                    bounds[axis].Include(point[axis]);
                 }
             }
-            // 入力座標に比例する距離許容。double の丸め誤差に余裕を持たせつつ、薄い形状を判別する。
-            const double tolerance = 1e-10 * (maxCoordinate[0] + maxCoordinate[1] + maxCoordinate[2]);
+            // 各軸の広がりの和から、入力を平行移動しても変わらない距離許容を求める。
+            const double tolerance = 1e-10 * (bounds[0].Width() + bounds[1].Width() + bounds[2].Width());
             VariableArray<HullFace> faces;
             if (BuildQuickHull(points, vertices, tolerance, faces) != HullBuildStatus::Solid)
             {
@@ -2244,7 +2280,6 @@ namespace NorvesLib::Tools::AssetCook
         case CollisionFitStatus::MissingSkin: return "MissingSkin";
         case CollisionFitStatus::NoBoneShapes: return "NoBoneShapes";
         case CollisionFitStatus::DegenerateHull: return "DegenerateHull";
-        case CollisionFitStatus::NotImplemented: return "NotImplemented";
         }
         return "Unknown";
     }

@@ -60,7 +60,7 @@ namespace NorvesLib::Tools::AssetCook
 
     enum class CollisionFitStatus : uint8_t
     {
-        Success, InvalidInput, InvalidOptions, NoGeometry, MissingSkin, NoBoneShapes, DegenerateHull, NotImplemented
+        Success, InvalidInput, InvalidOptions, NoGeometry, MissingSkin, NoBoneShapes, DegenerateHull
     };
 
     struct CollisionFitResult
