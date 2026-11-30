@@ -14166,3 +14166,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR123-UTF8-MANIFEST(manifest の activeCodePage と longPathAware、`/utf-8`、AssetCook の `--logical` の非 ASCII の拒否)。
 - Notes: 試験(先に再現・`NonAsciiPathNoManifestTest`・ctest の登録)は試験を作らない決まりにより作っていない。
 - Notes: 要起票: paths の外に残る narrow のファイル API(NarrowFileApiAllowlist.txt の末尾の節、21 ファイル・37 件: Scene の保存・Gameplay のマーカー・Animation・Environment・VulkanDevice・XAudio2・Game の各シーンとカメラの台本・ImpostorBaker)を Platform の UTF-8 の関数へ移し、許可の表から外す。計画とブリーフは .harness/relay/G19-GR123-UTF8-PATHS.md の U15〜U21 と -U15〜-U21.brief.md
+
+## G9-GR15-POSE-MODIFIER-BASE-P1(2026-12-01、run 20261201-020142・反復 1)
+- In progress: 1 単位に切った。U1 は AnimatorComponent に最後に成功した設定の元(JSON と型の表の項目の写し)・設定から作った modifier の一覧・最後の解決の報告(`GetPoseModifierConfigReport`)を持たせ、`SetGraph` の成功時に新しい骨格とパラメータで解決し直して設定の分だけ差し替え(解決できなければ外して警告し、`SetGraph` は true のまま)、Apply の成功→失敗の変わり目だけ警告を出し、`AnimationRuntime.md` に付け替えの規則を書く。確かめは Debug の全体ビルドと numstat の 2 通り。
+- Notes: U1 を渡したが、Codex の利用枠が尽きていて(「2026-12-03 20:43 まで」)何も変えずに終わった。U1 は `review`(変更 0)のまま残っている。再開したら `fix`(同じブリーフ `.harness/relay/G9-GR15-POSE-MODIFIER-BASE-P1-U1.brief.md`)で渡し直す。
+- Notes: done-when の試験の部分((2)(3) の試験だけの型による確かめ、(5) の `Docs/Testing.md` の 3 点)は、試験を作らない決まりにより作らない(`Test/` は既に無い)。
