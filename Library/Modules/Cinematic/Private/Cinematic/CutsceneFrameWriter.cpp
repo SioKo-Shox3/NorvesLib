@@ -30,7 +30,7 @@ namespace NorvesLib::Modules::Cinematic
     }
 
     void CutsceneFrameWriter::Write(ICutsceneHost& host, const Timeline& timeline, const EvaluatedFrame& frame,
-                                    const ActorBinding& actors, bool bDiscontinuity)
+                                    const ActorBinding& actors, bool bDiscontinuity, bool bKeepShotWhenInactive)
     {
         m_ActorWriteOrder.clear();
         for (size_t i = 0; i < frame.Actors.size(); ++i)
@@ -65,7 +65,10 @@ namespace NorvesLib::Modules::Cinematic
         const auto& camera = frame.Camera;
         if (!camera.bActive)
         {
-            ReleaseCamera(host, m_bPreparingFade ? m_PreparingFade : BlendSpec{});
+            if (!bKeepShotWhenInactive)
+            {
+                ReleaseCamera(host, m_bPreparingFade ? m_PreparingFade : BlendSpec{});
+            }
             return;
         }
         CameraShotState state = camera.Shot;
