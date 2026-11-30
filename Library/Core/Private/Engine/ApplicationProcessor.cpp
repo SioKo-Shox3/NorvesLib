@@ -33,6 +33,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <exception>
 #include <limits>
 
 #ifdef _WIN32
@@ -2486,27 +2487,40 @@ namespace NorvesLib::Core::Engine
                                                      bSceneAssembling,
                                                  m_bObservedPendingAssets, m_bAssetSettleBaselineLatched);
                 }
+                try
                 {
-                    // 描画の受け渡し（パケットの確保・待ち・投入）の区間
-                    NorvesLib::Debug::ScopedStat beginFrameScope("GameThread.RenderWorld.BeginFrame", "GameThread");
-                    if (m_FixedFrameClock.IsEnabled() && !bDeterministicCapture)
                     {
-                        renderWorld.SetFixedFrameTime(
-                            m_FixedFrameClock.GetDeltaSeconds(), m_FixedFrameClock.GetTotalSeconds());
+                        // 描画の受け渡し（パケットの確保・待ち・投入）の区間
+                        NorvesLib::Debug::ScopedStat beginFrameScope("GameThread.RenderWorld.BeginFrame", "GameThread");
+                        if (m_FixedFrameClock.IsEnabled() && !bDeterministicCapture)
+                        {
+                            renderWorld.SetFixedFrameTime(
+                                m_FixedFrameClock.GetDeltaSeconds(), m_FixedFrameClock.GetTotalSeconds());
+                        }
+                        renderWorld.BeginFrame();
                     }
-                    renderWorld.BeginFrame();
+                    // BeginFrame で書き込み中パケットが確保された後に overlay 集合を載せる
+                    // (同一フレームで RenderFrame が消費・1 フレーム遅延なし)。空なら完全 no-op。
+                    renderWorld.GetRenderingCoordinator().SetOverlayPassesForNextFrame(
+                        Container::Span<Rendering::IViewPass *>(overlayPasses.data(), overlayPasses.size()));
+                    {
+                        NorvesLib::Debug::ScopedStat renderScope("GameThread.RenderWorld.Render", "GameThread");
+                        renderWorld.Render();
+                    }
+                    {
+                        NorvesLib::Debug::ScopedStat endFrameScope("GameThread.RenderWorld.EndFrame", "GameThread");
+                        renderWorld.EndFrame();
+                    }
                 }
-                // BeginFrame で書き込み中パケットが確保された後に overlay 集合を載せる
-                // (同一フレームで RenderFrame が消費・1 フレーム遅延なし)。空なら完全 no-op。
-                renderWorld.GetRenderingCoordinator().SetOverlayPassesForNextFrame(
-                    Container::Span<Rendering::IViewPass *>(overlayPasses.data(), overlayPasses.size()));
+                catch (const std::exception& exception)
                 {
-                    NorvesLib::Debug::ScopedStat renderScope("GameThread.RenderWorld.Render", "GameThread");
-                    renderWorld.Render();
+                    GEngine->ReportFatalError(&exception, exception.what());
+                    return;
                 }
+                catch (...)
                 {
-                    NorvesLib::Debug::ScopedStat endFrameScope("GameThread.RenderWorld.EndFrame", "GameThread");
-                    renderWorld.EndFrame();
+                    GEngine->ReportFatalError(nullptr, "unknown exception");
+                    return;
                 }
                 renderedFrameCount = renderWorld.GetRenderedFrameCount();
                 if (m_ExitAfterRenderedFrames > 0)
