@@ -15,6 +15,7 @@
 #include "Bridge/BridgeRuntimeState.h"
 #include "Bridge/BridgeServerHost.h"
 #include "Bridge/NorvesLibBridgeAdapter.h"
+#include "Cutscene/GameCutsceneBridge.h"
 #include "Debug/CameraScriptCapture.h"
 #include "Debug/GeometrySettleTrace.h"
 #include "Debug/MapCapture.h"
@@ -292,6 +293,9 @@ namespace Game
         bool m_bPoseModifiersOffRequested = false;
         bool m_bDogMovementSmoke = false;
         bool m_bAINavSmoke = false;
+        bool m_bAIScentSmoke = false;
+        NorvesLib::Core::Container::String m_AIScentCapturePath;
+        float m_AIScentFogDensity = 0.0f;
         bool m_bCombatSmoke = false;
         bool m_bEncounterSmoke = false;
         bool m_bEnemySmoke = false;
@@ -321,6 +325,9 @@ namespace Game
         bool m_bShishaCameraOrbitSet = false;
         bool m_bShishaScaleSet = false;
         bool m_bShishaSunElevationSet = false;
+        NorvesLib::Core::Container::String m_CinematicShowcaseScene;
+        double m_CinematicShowcaseSkipAtSeconds = -1.0;
+        bool m_bCinematicShowcaseSkipAtSet = false;
 #endif
         /// --scene=<id> で指定された起動シーンの id。空なら既定のシーン（ResolveStartupScene が決める）
         NorvesLib::Core::Container::String m_StartupSceneId;
@@ -415,6 +422,8 @@ namespace Game
 #if defined(NORVES_ENABLE_IMGUI)
         Game::Pause::PauseMenuView m_PauseMenuView{&m_PauseMenu};
 #endif
+        /// Engine がステートマシンを解放するまで、カットシーンのホストが借りる通知窓口を保持する。
+        Game::Cutscene::GameCutsceneBridge m_CutsceneBridge;
         /// CreateGameModeStateMachine が作ったステートマシン（非所有。Engine が所有する。OnPreShutdown で外す）
         NorvesLib::Core::GameMode::GameModeStateMachine *m_pGameModeStateMachine = nullptr;
         NorvesLib::Modules::Physics::CharacterDriveMode m_DogDrive =
