@@ -123,11 +123,13 @@ namespace NorvesLib::Modules::Cinematic
                 result.LookAtActorIndex = index;
                 result.LookAtOffset = shot.LookAt.Offset;
                 const auto* actor = index >= 0 ? &frame.Actors[index] : nullptr;
+                const auto& offset = result.LookAtOffset;
+                const bool bHasOffset = offset.x != 0.0f || offset.y != 0.0f || offset.z != 0.0f;
+                // 回転キーが無いと実際のワールド回転は台本から分からないため、オフセットがあればホストで解決する。
                 if (actor && actor->bHasPosition && actor->PositionSpace == TimelineSpace::World &&
-                    (!actor->bHasRotation || actor->RotationSpace == TimelineSpace::World))
+                    (actor->bHasRotation ? actor->RotationSpace == TimelineSpace::World : !bHasOffset))
                 {
-                    const auto& actorRotation = actor->bHasRotation ? actor->Rotation : Math::Quaternion::Identity;
-                    const auto target = actor->Position + actorRotation * result.LookAtOffset;
+                    const auto target = actor->bHasRotation ? actor->Position + actor->Rotation * offset : actor->Position;
                     AimAt(target - position, forward, right, up);
                 }
                 else
