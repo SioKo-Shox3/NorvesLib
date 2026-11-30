@@ -13994,3 +13994,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠(run 20261130-105211・反復 2): `cmake --build build --config Debug --target AssetCook -- /m:1` と `cmake --build build --config Debug --target Game -- /m:1` がともに終了コード 0(`CollisionFitter.cpp`・`CookedCollisionLoader.cpp` の警告なし)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(`.harness/runs/20261130-105211/iter2-G17-GR81-FIT-CORE-U7-verify.txt`)。verify の ctest の行は試験を作らない・回さない決まりにより回していない。
 - Notes: 前の hash の範囲で書いた NVCOL は `PayloadHashMismatch` になる(cook にまだ接続していないので、書かれた資産は無い)。共分散が 3 軸とも等しい入力(立方体など)の箱の軸は Jacobi の結果のまま(非対角が許容以下なら世界の軸)。3 点以上の同一直線上の点群のカプセルは、回転を float に丸めた分だけの小さな正の半径になる。
 - Next: なし(この項目は完了)。
+- U8 3 本の固有値が近い箱は Jacobi の軸の箱と軸平行の箱の小さい方を返し、仕上げのビルドを通す: 着地(直し 0 回)
