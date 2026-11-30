@@ -13,6 +13,7 @@
 
 #include <angelscript.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <new>
@@ -76,6 +77,112 @@ namespace NorvesLib::Core
             }
             return false;
         }
+
+        /// スクリプトのクラスの入口のメソッド。Tick だけ必須で、ほかは無ければ null
+        struct ScriptClassMethods
+        {
+            asIScriptFunction* BeginPlay = nullptr;
+            asIScriptFunction* Tick = nullptr;
+            asIScriptFunction* EndPlay = nullptr;
+            asIScriptFunction* FixedTick = nullptr;
+        };
+
+        /// 初回の束縛と再読込の候補で同じ探し方をするための 1 か所。type が null なら全部 null
+        ScriptClassMethods ResolveClassMethods(asITypeInfo* type)
+        {
+            ScriptClassMethods methods;
+            if (type == nullptr)
+            {
+                return methods;
+            }
+
+            methods.BeginPlay = type->GetMethodByDecl("void BeginPlay(EntityRef)");
+            methods.Tick = type->GetMethodByDecl("void Tick(EntityRef, float)");
+            methods.EndPlay = type->GetMethodByDecl("void EndPlay(EntityRef)");
+            methods.FixedTick = type->GetMethodByDecl("void FixedTick(EntityRef, float)");
+            return methods;
+        }
+
+        /// 1 回の呼び出しの見張り。Execute の間だけコンテキストのユーザーデータに置く
+        struct ScriptExecutionWatch
+        {
+            std::chrono::steady_clock::time_point Start;
+            std::chrono::steady_clock::time_point Deadline;
+            uint32_t LinesUntilClockCheck = 0;
+            bool bHasDeadline = false;
+            bool bTimedOut = false;
+        };
+
+        /// 見張りを置くユーザーデータの種類の番号（AngelScript のアドオンの番号と重ならない値）
+        constexpr asPWORD kExecutionWatchUserDataType = 0x4E4C5357u;
+        /// 時計を読む間隔（行の数）。期限を越えてから止めるまでに進むのは最大でこの行数
+        constexpr uint32_t kLinesPerClockCheck = 8;
+        /// 上限の時間の換算で溢れないよう、これより長い上限は 1 日に丸める
+        constexpr double kMaxTimeBudgetMilliseconds = 86400000.0;
+
+        void StartExecutionWatch(ScriptExecutionWatch& watch, float timeBudgetMilliseconds)
+        {
+            watch.Start = std::chrono::steady_clock::now();
+            watch.LinesUntilClockCheck = 0;
+            watch.bTimedOut = false;
+            watch.bHasDeadline = timeBudgetMilliseconds > 0.0f;
+            if (watch.bHasDeadline)
+            {
+                const double budget = static_cast<double>(timeBudgetMilliseconds) < kMaxTimeBudgetMilliseconds
+                    ? static_cast<double>(timeBudgetMilliseconds)
+                    : kMaxTimeBudgetMilliseconds;
+                watch.Deadline = watch.Start + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                                   std::chrono::duration<double, std::milli>(budget));
+            }
+        }
+
+        double GetElapsedMilliseconds(const ScriptExecutionWatch& watch)
+        {
+            return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - watch.Start).count();
+        }
+
+        /// 行のコールバック。期限を過ぎたら印を立てて止める（無限ループで Game を固めない）
+        void ScriptLineCallback(asIScriptContext* context, void*)
+        {
+            if (context == nullptr)
+            {
+                return;
+            }
+
+            auto* watch = static_cast<ScriptExecutionWatch*>(context->GetUserData(kExecutionWatchUserDataType));
+            if (watch == nullptr || !watch->bHasDeadline || watch->bTimedOut)
+            {
+                return;
+            }
+            if (watch->LinesUntilClockCheck > 0)
+            {
+                --watch->LinesUntilClockCheck;
+                return;
+            }
+
+            watch->LinesUntilClockCheck = kLinesPerClockCheck - 1;
+            if (std::chrono::steady_clock::now() >= watch->Deadline)
+            {
+                watch->bTimedOut = true;
+                context->Abort();
+            }
+        }
+
+        /// 行のコールバックを付けたコンテキストを作る（束縛ごとの使い回しと、入れ子の一時の呼び出しで使う）
+        asIScriptContext* CreateWatchedContext(asIScriptEngine& engine)
+        {
+            asIScriptContext* context = engine.CreateContext();
+            if (context == nullptr)
+            {
+                return nullptr;
+            }
+            if (context->SetLineCallback(asFUNCTION(ScriptLineCallback), nullptr, asCALL_CDECL) < 0)
+            {
+                context->Release();
+                return nullptr;
+            }
+            return context;
+        }
     }
 
     class ScriptRuntime::Impl
@@ -89,6 +196,9 @@ namespace NorvesLib::Core
             asIScriptFunction* BeginPlay = nullptr;
             asIScriptFunction* Tick = nullptr;
             asIScriptFunction* EndPlay = nullptr;
+            asIScriptFunction* FixedTick = nullptr;
+            /// 束縛ごとに使い回すコンテキスト（最初の呼び出しで作り、slot が 1 つ参照を持つ。解放は ReleaseSlot）
+            asIScriptContext* Context = nullptr;
             Container::AnsiString ModuleName;
             uint32_t Generation = 0;
             bool bFaulted = false;
@@ -111,6 +221,7 @@ namespace NorvesLib::Core
             asIScriptFunction* BeginPlay = nullptr;
             asIScriptFunction* Tick = nullptr;
             asIScriptFunction* EndPlay = nullptr;
+            asIScriptFunction* FixedTick = nullptr;
             Container::AnsiString ModuleName;
             Container::String NormalizedComponentPath;
             Scripting::ScriptSourceApproval TrackerApproval;
@@ -613,6 +724,36 @@ namespace NorvesLib::Core
             return true;
         }
 
+        /// 固定ステップの 1 歩で FixedTick を呼んでよい束縛か。条件は World の順序付きの Tick と同じ
+        /// （持ち主の Entity が同じ World・Tick 可・階層で有効、Component が有効・Tick 可・破棄予約なし）。
+        /// generationLimit より新しい束縛（この歩の途中で束ねたもの）は次の歩から呼ぶ
+        static bool CanDispatchFixedTick(const BindingSlot& slot, const World& world, uint32_t generationLimit)
+        {
+            const Component::ScriptComponent* component = slot.Component;
+            if (component == nullptr || slot.Object == nullptr || slot.FixedTick == nullptr || slot.bFaulted ||
+                slot.Generation > generationLimit)
+            {
+                return false;
+            }
+            if (!component->bBegunPlay || !component->IsActive() || !component->IsTickEnabled() ||
+                component->IsPendingDestroy())
+            {
+                return false;
+            }
+
+            const Entity* owner = component->GetOwner();
+            return owner != nullptr && owner->GetWorld() == &world && owner->IsTickEnabled() &&
+                   !owner->IsPendingDestroy() && owner->IsActiveInHierarchy();
+        }
+
+        /// スクリプトのスタックの上限をエンジンへ当てる（深い再帰を例外で止める）
+        bool ApplyStackLimit()
+        {
+            asIScriptEngine* engine = m_EngineOwner.GetEngine();
+            return engine != nullptr &&
+                   engine->SetEngineProperty(asEP_MAX_STACK_SIZE, static_cast<asPWORD>(m_ExecutionLimits.MaxStackBytes)) >= 0;
+        }
+
         class ContextReleaseGuard final
         {
         public:
@@ -633,15 +774,92 @@ namespace NorvesLib::Core
             asIScriptContext* m_Context = nullptr;
         };
 
-        EScriptRuntimeResult Invoke(BindingSlot& slot, uint32_t slotIndex, asIScriptFunction* function, float deltaSeconds, bool bTick)
+        /// slot のコンテキストを借りる。返したコンテキストは呼び手が 1 つ参照を持つ（ContextReleaseGuard で返す）。
+        /// 同じ束縛の呼び出しの中から呼ばれた（入れ子）ときは、その呼び出しだけ一時のコンテキストを作る
+        asIScriptContext* AcquireContext(BindingSlot& slot)
+        {
+            asIScriptEngine* engine = m_EngineOwner.GetEngine();
+            if (engine == nullptr)
+            {
+                return nullptr;
+            }
+
+            if (slot.Context != nullptr)
+            {
+                const asEContextState state = slot.Context->GetState();
+                if (state != asEXECUTION_ACTIVE && state != asEXECUTION_SUSPENDED)
+                {
+                    slot.Context->AddRef();
+                    return slot.Context;
+                }
+                return CreateWatchedContext(*engine);
+            }
+
+            asIScriptContext* context = CreateWatchedContext(*engine);
+            if (context == nullptr)
+            {
+                return nullptr;
+            }
+            slot.Context = context;
+            context->AddRef();
+            return context;
+        }
+
+        /// 呼び出しの後に slot を引き直す。スクリプトの中から束縛が増えると Slots の配列が付け替わり得るので、参照を持ち越さない
+        BindingSlot* FindSlotAfterCall(uint32_t slotIndex, uint32_t generation)
+        {
+            if (m_BindingStorage == nullptr || slotIndex >= m_BindingStorage->Slots.size())
+            {
+                return nullptr;
+            }
+            BindingSlot& slot = m_BindingStorage->Slots[slotIndex];
+            return slot.Generation == generation && slot.Component != nullptr ? &slot : nullptr;
+        }
+
+        void LogTimeout(const BindingSlot* slot, const char* functionName, double elapsedMilliseconds) const
+        {
+            const Container::String path = slot != nullptr ? slot->Component->ScriptPath.Get() : Container::String();
+            const Container::String className =
+                slot != nullptr ? slot->Component->ScriptClassName.Get() : Container::String();
+            NORVES_LOG_WARNING("Scripting",
+                               "SCRIPT_TIMEOUT path=%s class=%s function=%s budget_ms=%.3f elapsed_ms=%.3f",
+                               path.c_str(), className.c_str(), functionName,
+                               static_cast<double>(m_ExecutionLimits.TimeBudgetMilliseconds), elapsedMilliseconds);
+        }
+
+        void LogException(const BindingSlot* slot, const char* functionName, int line, const char* text) const
+        {
+            const Container::String path = slot != nullptr ? slot->Component->ScriptPath.Get() : Container::String();
+            const Container::String className =
+                slot != nullptr ? slot->Component->ScriptClassName.Get() : Container::String();
+            NORVES_LOG_WARNING("Scripting", "SCRIPT_EXCEPTION path=%s class=%s function=%s line=%d text=%s",
+                               path.c_str(), className.c_str(), functionName, line, text != nullptr ? text : "");
+        }
+
+        /// slot のスクリプトの関数を 1 回呼ぶ。時間の上限を越えたら止め、失敗したらその束縛だけ fault にする（ほかの束縛は止めない）
+        EScriptRuntimeResult Invoke(uint32_t slotIndex, asIScriptFunction* function, float deltaSeconds, bool bHasDeltaArgument)
         {
             if (function == nullptr)
             {
                 return EScriptRuntimeResult::Success;
             }
+            if (m_BindingStorage == nullptr || slotIndex >= m_BindingStorage->Slots.size())
+            {
+                return EScriptRuntimeResult::ExecutionFailed;
+            }
 
-            asIScriptEngine* engine = m_EngineOwner.GetEngine();
-            asIScriptContext* context = engine != nullptr ? engine->CreateContext() : nullptr;
+            BindingSlot& slot = m_BindingStorage->Slots[slotIndex];
+            const uint32_t generation = slot.Generation;
+            asIScriptObject* object = slot.Object;
+            asIScriptContext* context = nullptr;
+            try
+            {
+                context = AcquireContext(slot);
+            }
+            catch (...)
+            {
+                context = nullptr;
+            }
             if (context == nullptr)
             {
                 slot.bFaulted = true;
@@ -649,30 +867,83 @@ namespace NorvesLib::Core
             }
             ContextReleaseGuard contextReleaseGuard(context);
 
+            ScriptExecutionWatch watch;
+            int executionResult = asEXECUTION_ERROR;
+            int exceptionLine = 0;
+            Container::AnsiString exceptionText;
+            Container::AnsiString functionName;
+            double elapsedMilliseconds = 0.0;
             try
             {
                 EntityRef ownerReference;
                 ownerReference.Runtime = this;
                 ownerReference.SlotIndex = slotIndex;
-                ownerReference.Generation = slot.Generation;
+                ownerReference.Generation = generation;
                 const bool bPrepared = context->Prepare(function) >= 0;
-                const bool bBoundObject = bPrepared && context->SetObject(slot.Object) >= 0;
+                const bool bBoundObject = bPrepared && context->SetObject(object) >= 0;
                 const bool bBoundOwner = bBoundObject && context->SetArgObject(0, &ownerReference) >= 0;
-                const bool bBoundDelta = !bTick || (bBoundOwner && context->SetArgFloat(1, deltaSeconds) >= 0);
-                const int executionResult = bBoundDelta ? context->Execute() : asEXECUTION_ERROR;
-
+                const bool bBoundDelta = bBoundOwner && (!bHasDeltaArgument || context->SetArgFloat(1, deltaSeconds) >= 0);
+                if (bBoundDelta)
+                {
+                    StartExecutionWatch(watch, m_ExecutionLimits.TimeBudgetMilliseconds);
+                    context->SetUserData(&watch, kExecutionWatchUserDataType);
+                    executionResult = context->Execute();
+                    elapsedMilliseconds = GetElapsedMilliseconds(watch);
+                    context->SetUserData(nullptr, kExecutionWatchUserDataType);
+                }
                 if (executionResult != asEXECUTION_FINISHED)
                 {
-                    slot.bFaulted = true;
-                    return EScriptRuntimeResult::ExecutionFailed;
+                    // Unprepare の後は関数が捨てられ得るので、ログに使う名前と例外の中身をここで写す
+                    const char* name = function->GetName();
+                    functionName = name != nullptr ? name : "";
                 }
-                return EScriptRuntimeResult::Success;
+                if (executionResult == asEXECUTION_EXCEPTION)
+                {
+                    exceptionLine = context->GetExceptionLineNumber();
+                    const char* text = context->GetExceptionString();
+                    exceptionText = text != nullptr ? text : "";
+                }
             }
             catch (...)
             {
-                slot.bFaulted = true;
-                return EScriptRuntimeResult::ExecutionFailed;
+                executionResult = asEXECUTION_ERROR;
             }
+
+            // 関数とオブジェクトの参照を離す（再読込で古いモジュールを捨てられるように）
+            try
+            {
+                context->SetUserData(nullptr, kExecutionWatchUserDataType);
+                context->Unprepare();
+            }
+            catch (...)
+            {
+            }
+
+            if (executionResult == asEXECUTION_FINISHED)
+            {
+                return EScriptRuntimeResult::Success;
+            }
+
+            BindingSlot* currentSlot = FindSlotAfterCall(slotIndex, generation);
+            try
+            {
+                if (executionResult == asEXECUTION_ABORTED && watch.bTimedOut)
+                {
+                    LogTimeout(currentSlot, functionName.c_str(), elapsedMilliseconds);
+                }
+                else if (executionResult == asEXECUTION_EXCEPTION)
+                {
+                    LogException(currentSlot, functionName.c_str(), exceptionLine, exceptionText.c_str());
+                }
+            }
+            catch (...)
+            {
+            }
+            if (currentSlot != nullptr)
+            {
+                currentSlot->bFaulted = true;
+            }
+            return EScriptRuntimeResult::ExecutionFailed;
         }
 
         void ReturnAvailableSlot(uint32_t slotIndex)
@@ -685,26 +956,39 @@ namespace NorvesLib::Core
 
         bool ReleaseSlot(uint32_t slotIndex, bool bInvokeEndPlay, bool bRecycleSlot = true)
         {
-            BindingSlot& slot = m_BindingStorage->Slots[slotIndex];
-            if (slot.Component == nullptr)
+            if (m_BindingStorage->Slots[slotIndex].Component == nullptr)
             {
                 return true;
             }
 
-            if (bInvokeEndPlay && slot.Object != nullptr && slot.EndPlay != nullptr &&
-                !slot.bFaulted && slot.Component->bBegunPlay)
             {
-                Invoke(slot, slotIndex, slot.EndPlay, 0.0f, false);
+                BindingSlot& endPlaySlot = m_BindingStorage->Slots[slotIndex];
+                if (bInvokeEndPlay && endPlaySlot.Object != nullptr && endPlaySlot.EndPlay != nullptr &&
+                    !endPlaySlot.bFaulted && endPlaySlot.Component->bBegunPlay)
+                {
+                    const uint32_t generation = endPlaySlot.Generation;
+                    Invoke(slotIndex, endPlaySlot.EndPlay, 0.0f, false);
+                    // EndPlay の中で同じ束縛が先に解放されていれば、ここでは何もしない
+                    if (FindSlotAfterCall(slotIndex, generation) == nullptr)
+                    {
+                        return true;
+                    }
+                }
             }
 
+            // EndPlay の呼び出しで Slots の配列が付け替わり得るので、ここで引き直す
+            BindingSlot& slot = m_BindingStorage->Slots[slotIndex];
             Component::ScriptComponent* component = slot.Component;
             asIScriptObject* object = slot.Object;
+            asIScriptContext* context = slot.Context;
             Container::AnsiString moduleName = std::move(slot.ModuleName);
             slot.Object = nullptr;
             slot.Type = nullptr;
             slot.BeginPlay = nullptr;
             slot.Tick = nullptr;
             slot.EndPlay = nullptr;
+            slot.FixedTick = nullptr;
+            slot.Context = nullptr;
 
             if (component->m_BindingHandle.SlotIndex == slotIndex &&
                 component->m_BindingHandle.Generation == slot.Generation)
@@ -733,6 +1017,19 @@ namespace NorvesLib::Core
                     bPhysicalCleanupSucceeded = false;
                 }
             }
+            if (context != nullptr)
+            {
+                // 実行中の呼び出し（入れ子の解放）は自分の参照を持っているので、ここでは slot の分だけ返す
+                try
+                {
+                    context->Release();
+                }
+                catch (...)
+                {
+                    NORVES_LOG_ERROR("Scripting", "ScriptRuntime のコンテキストを解放できません");
+                    bPhysicalCleanupSucceeded = false;
+                }
+            }
             if (!moduleName.empty())
             {
                 try
@@ -753,55 +1050,15 @@ namespace NorvesLib::Core
             return bPhysicalCleanupSucceeded;
         }
 
-        EScriptRuntimeResult InvokeReloadLifecycle(
-            BindingSlot& slot,
-            uint32_t slotIndex,
-            asIScriptFunction* function) noexcept
+        /// 再読込の EndPlay・BeginPlay を slot のコンテキストで呼ぶ（時間の上限も同じに付く）
+        EScriptRuntimeResult InvokeReloadLifecycle(uint32_t slotIndex, asIScriptFunction* function) noexcept
         {
-            if (function == nullptr)
-            {
-                return EScriptRuntimeResult::Success;
-            }
-
-            asIScriptContext* context = nullptr;
             try
             {
-                asIScriptEngine* engine = m_EngineOwner.GetEngine();
-                context = engine != nullptr ? engine->CreateContext() : nullptr;
-                if (context == nullptr)
-                {
-                    return EScriptRuntimeResult::ExecutionFailed;
-                }
-
-                EntityRef ownerReference;
-                ownerReference.Runtime = this;
-                ownerReference.SlotIndex = slotIndex;
-                ownerReference.Generation = slot.Generation;
-                const bool bPrepared = context->Prepare(function) >= 0;
-                const bool bBoundObject = bPrepared && context->SetObject(slot.Object) >= 0;
-                const bool bBoundOwner = bBoundObject && context->SetArgObject(0, &ownerReference) >= 0;
-                const int executionResult = bBoundOwner ? context->Execute() : asEXECUTION_ERROR;
-                asIScriptContext* contextToRelease = context;
-                context = nullptr;
-                contextToRelease->Release();
-                return executionResult == asEXECUTION_FINISHED
-                    ? EScriptRuntimeResult::Success
-                    : EScriptRuntimeResult::ExecutionFailed;
+                return Invoke(slotIndex, function, 0.0f, false);
             }
             catch (...)
             {
-                if (context != nullptr)
-                {
-                    asIScriptContext* contextToRelease = context;
-                    context = nullptr;
-                    try
-                    {
-                        contextToRelease->Release();
-                    }
-                    catch (...)
-                    {
-                    }
-                }
                 return EScriptRuntimeResult::ExecutionFailed;
             }
         }
@@ -854,6 +1111,7 @@ namespace NorvesLib::Core
             slot.BeginPlay = nullptr;
             slot.Tick = nullptr;
             slot.EndPlay = nullptr;
+            slot.FixedTick = nullptr;
             slot.ModuleName.clear();
             return bDiscarded;
         }
@@ -872,6 +1130,7 @@ namespace NorvesLib::Core
             candidate.BeginPlay = nullptr;
             candidate.Tick = nullptr;
             candidate.EndPlay = nullptr;
+            candidate.FixedTick = nullptr;
 
             bool bCleanupSucceeded = true;
             if (object != nullptr)
@@ -1026,15 +1285,11 @@ namespace NorvesLib::Core
             }
 
             outCandidate.Type = module->GetTypeInfoByName(change.ScriptClassName.c_str());
-            outCandidate.Tick = outCandidate.Type != nullptr
-                ? outCandidate.Type->GetMethodByDecl("void Tick(EntityRef, float)")
-                : nullptr;
-            outCandidate.BeginPlay = outCandidate.Type != nullptr
-                ? outCandidate.Type->GetMethodByDecl("void BeginPlay(EntityRef)")
-                : nullptr;
-            outCandidate.EndPlay = outCandidate.Type != nullptr
-                ? outCandidate.Type->GetMethodByDecl("void EndPlay(EntityRef)")
-                : nullptr;
+            const ScriptClassMethods methods = ResolveClassMethods(outCandidate.Type);
+            outCandidate.BeginPlay = methods.BeginPlay;
+            outCandidate.Tick = methods.Tick;
+            outCandidate.EndPlay = methods.EndPlay;
+            outCandidate.FixedTick = methods.FixedTick;
             if (outCandidate.Type == nullptr || outCandidate.Tick == nullptr ||
                 !HasPublicDefaultConstructor(outCandidate.Type))
             {
@@ -1182,6 +1437,8 @@ namespace NorvesLib::Core
         Scripting::ScriptSourceTracker m_SourceTracker;
         Scripting::ScriptSourcePollBatch m_PollBatch;
         Container::VariableArray<Scripting::ScriptSourceBindingView> m_BindingViews;
+        /// 実行の上限（初期化の前に設定でき、Shutdown・再初期化をまたいで残る）
+        ScriptExecutionLimits m_ExecutionLimits;
         uint32_t m_LastIssuedBindingGeneration = 0;
         Thread::Thread::ThreadId m_OwnerThreadId;
         bool m_bOwnerThreadCaptured = false;
@@ -1246,6 +1503,13 @@ namespace NorvesLib::Core
                 return EScriptRuntimeResult::LoadFailed;
             }
 
+            // 当てられなくても時間の上限が深い再帰も止めるので、警告にして続ける
+            if (!m_Impl->ApplyStackLimit())
+            {
+                NORVES_LOG_WARNING("Scripting", "スクリプトのスタックの上限を当てられません: max_stack_bytes=%u",
+                                   m_Impl->m_ExecutionLimits.MaxStackBytes);
+            }
+
             if (!m_Impl->RegisterTypes())
             {
                 if (m_Impl->m_EngineOwner.Shutdown())
@@ -1262,6 +1526,9 @@ namespace NorvesLib::Core
             m_Impl->m_BindingViews.clear();
             // 束ねた World の順序付きの系に ScriptComponent の本体を載せる（別の World の ScriptComponent は束ねられないので呼ばない）
             Component::ScriptComponent::RegisterTick(world);
+            // 固定ステップの段 FixedTick の系。段の中は登録の順に走り、ここはモジュールの導入（物理の系の登録）より前なので、
+            // スクリプトの FixedTick は物理の Physics.CharacterFixed・Physics.FixedStep より先に走る。登録できなくても初期化は続ける
+            Component::ScriptComponent::RegisterFixedTick(world);
             m_Impl->m_World = &world;
             m_Impl->m_EnvironmentSystem = environment;
             m_Impl->m_bInitialized = true;
@@ -1446,10 +1713,10 @@ namespace NorvesLib::Core
             bool bLifecycleFailed = false;
             for (const Container::TUniquePtr<Impl::CompiledBindingCandidate>& candidate : candidates)
             {
-                Impl::BindingSlot& slot = m_Impl->m_BindingStorage->Slots[candidate->SlotIndex];
+                const Impl::BindingSlot& slot = m_Impl->m_BindingStorage->Slots[candidate->SlotIndex];
                 const EScriptRuntimeResult lifecycleResult =
                     slot.EndPlay != nullptr && !slot.bFaulted && slot.Component->bBegunPlay
-                    ? m_Impl->InvokeReloadLifecycle(slot, candidate->SlotIndex, slot.EndPlay)
+                    ? m_Impl->InvokeReloadLifecycle(candidate->SlotIndex, slot.EndPlay)
                     : EScriptRuntimeResult::Success;
                 lifecycleResults.push_back(lifecycleResult);
                 bLifecycleFailed = bLifecycleFailed || lifecycleResult != EScriptRuntimeResult::Success;
@@ -1475,6 +1742,7 @@ namespace NorvesLib::Core
                 slot.BeginPlay = candidate->BeginPlay;
                 slot.Tick = candidate->Tick;
                 slot.EndPlay = candidate->EndPlay;
+                slot.FixedTick = candidate->FixedTick;
                 slot.ModuleName = std::move(candidate->ModuleName);
                 slot.Generation = candidate->FreshGeneration;
                 slot.bFaulted = false;
@@ -1485,6 +1753,7 @@ namespace NorvesLib::Core
                 candidate->BeginPlay = nullptr;
                 candidate->Tick = nullptr;
                 candidate->EndPlay = nullptr;
+                candidate->FixedTick = nullptr;
                 candidate->ModuleName.clear();
                 candidate->bTransferred = true;
             }
@@ -1502,12 +1771,12 @@ namespace NorvesLib::Core
 
             for (const Container::TUniquePtr<Impl::CompiledBindingCandidate>& candidate : candidates)
             {
-                Impl::BindingSlot& slot = m_Impl->m_BindingStorage->Slots[candidate->SlotIndex];
-                const EScriptRuntimeResult lifecycleResult =
-                    m_Impl->InvokeReloadLifecycle(slot, candidate->SlotIndex, slot.BeginPlay);
+                const EScriptRuntimeResult lifecycleResult = m_Impl->InvokeReloadLifecycle(
+                    candidate->SlotIndex, m_Impl->m_BindingStorage->Slots[candidate->SlotIndex].BeginPlay);
                 if (lifecycleResult != EScriptRuntimeResult::Success)
                 {
-                    slot.bFaulted = true;
+                    // 呼び出しの間に Slots の配列が付け替わり得るので、引き直してから印を立てる
+                    m_Impl->m_BindingStorage->Slots[candidate->SlotIndex].bFaulted = true;
                     bLifecycleFailed = true;
                 }
             }
@@ -1664,14 +1933,12 @@ namespace NorvesLib::Core
             }
 
             asITypeInfo* type = module->GetTypeInfoByName(component.ScriptClassName.Get().c_str());
-            asIScriptFunction* tick = type != nullptr ? type->GetMethodByDecl("void Tick(EntityRef, float)") : nullptr;
-            asIScriptFunction* beginPlay = type != nullptr ? type->GetMethodByDecl("void BeginPlay(EntityRef)") : nullptr;
-            asIScriptFunction* endPlay = type != nullptr ? type->GetMethodByDecl("void EndPlay(EntityRef)") : nullptr;
+            const ScriptClassMethods methods = ResolveClassMethods(type);
             asIScriptObject* object = HasPublicDefaultConstructor(type)
                 ? static_cast<asIScriptObject*>(engine->CreateScriptObject(type))
                 : nullptr;
             candidate.SetObject(object);
-            if (type == nullptr || tick == nullptr || object == nullptr)
+            if (type == nullptr || methods.Tick == nullptr || object == nullptr)
             {
                 m_Impl->SetResult(EScriptRuntimeResult::BindFailed);
                 return EScriptRuntimeResult::BindFailed;
@@ -1682,9 +1949,10 @@ namespace NorvesLib::Core
             slot.Component = &component;
             slot.Object = object;
             slot.Type = type;
-            slot.BeginPlay = beginPlay;
-            slot.Tick = tick;
-            slot.EndPlay = endPlay;
+            slot.BeginPlay = methods.BeginPlay;
+            slot.Tick = methods.Tick;
+            slot.EndPlay = methods.EndPlay;
+            slot.FixedTick = methods.FixedTick;
             slot.Generation = nextGeneration;
             slot.bFaulted = false;
             candidate.MarkSlotInitialized();
@@ -1692,7 +1960,7 @@ namespace NorvesLib::Core
             component.m_BindingHandle.Generation = nextGeneration;
             m_Impl->m_EngineOwner.SetActiveBindingCount(m_Impl->m_EngineOwner.GetDiagnostics().ActiveBindingCount + 1);
 
-            const EScriptRuntimeResult beginResult = m_Impl->Invoke(slot, slotIndex, slot.BeginPlay, 0.0f, false);
+            const EScriptRuntimeResult beginResult = m_Impl->Invoke(slotIndex, slot.BeginPlay, 0.0f, false);
             if (beginResult != EScriptRuntimeResult::Success)
             {
                 component.GetOwner()->SetPosition(ownerPosition);
@@ -1783,7 +2051,7 @@ namespace NorvesLib::Core
                 return EScriptRuntimeResult::InvalidHandle;
             }
 
-            const EScriptRuntimeResult result = m_Impl->Invoke(*slot, handle.SlotIndex, slot->Tick, deltaSeconds, true);
+            const EScriptRuntimeResult result = m_Impl->Invoke(handle.SlotIndex, slot->Tick, deltaSeconds, true);
             m_Impl->SetResult(result);
             return result;
         }
@@ -1794,6 +2062,137 @@ namespace NorvesLib::Core
         }
     }
 
+    EScriptRuntimeResult ScriptRuntime::FixedTickComponent(const ScriptBindingHandle& handle, float fixedDeltaSeconds)
+    {
+        if (m_Impl->m_bOwnerThreadCaptured && !m_Impl->IsOwnerThread())
+        {
+            m_Impl->SetResult(EScriptRuntimeResult::WrongThread);
+            return EScriptRuntimeResult::WrongThread;
+        }
+        try
+        {
+            if (!m_Impl->m_bInitialized)
+            {
+                return EScriptRuntimeResult::NotInitialized;
+            }
+            Impl::BindingSlot* slot = nullptr;
+            if (!m_Impl->IsValidSlot(handle, slot) || slot->bFaulted)
+            {
+                return EScriptRuntimeResult::InvalidHandle;
+            }
+            if (slot->FixedTick == nullptr)
+            {
+                return EScriptRuntimeResult::Success;
+            }
+
+            const EScriptRuntimeResult result =
+                m_Impl->Invoke(handle.SlotIndex, slot->FixedTick, fixedDeltaSeconds, true);
+            m_Impl->SetResult(result);
+            return result;
+        }
+        catch (...)
+        {
+            m_Impl->SetResult(EScriptRuntimeResult::ExecutionFailed);
+            return EScriptRuntimeResult::ExecutionFailed;
+        }
+    }
+
+    EScriptRuntimeResult ScriptRuntime::DispatchFixedTick(World& world, float fixedDeltaSeconds)
+    {
+        if (m_Impl->m_bOwnerThreadCaptured && !m_Impl->IsOwnerThread())
+        {
+            m_Impl->SetResult(EScriptRuntimeResult::WrongThread);
+            return EScriptRuntimeResult::WrongThread;
+        }
+        try
+        {
+            if (!m_Impl->m_bInitialized)
+            {
+                return EScriptRuntimeResult::NotInitialized;
+            }
+            if (&world != m_Impl->m_World)
+            {
+                return EScriptRuntimeResult::InvalidArgument;
+            }
+            if (m_Impl->m_BindingStorage == nullptr)
+            {
+                return EScriptRuntimeResult::Success;
+            }
+
+            NORVES_STAT_SCOPE_CATEGORY("ScriptRuntime::DispatchFixedTick", "Scripting");
+            // この歩の途中で増えた束縛は次の歩から呼ぶ。slot は毎回番号で引き直す（スクリプトの中から束縛が増えると配列が付け替わり得る）
+            const uint32_t slotCount = static_cast<uint32_t>(m_Impl->m_BindingStorage->Slots.size());
+            const uint32_t generationLimit = m_Impl->m_LastIssuedBindingGeneration;
+            bool bInvoked = false;
+            bool bFailed = false;
+            for (uint32_t slotIndex = 0; slotIndex < slotCount; ++slotIndex)
+            {
+                if (m_Impl->m_BindingStorage == nullptr || slotIndex >= m_Impl->m_BindingStorage->Slots.size())
+                {
+                    break;
+                }
+
+                const Impl::BindingSlot& slot = m_Impl->m_BindingStorage->Slots[slotIndex];
+                if (!Impl::CanDispatchFixedTick(slot, world, generationLimit))
+                {
+                    continue;
+                }
+
+                bInvoked = true;
+                const EScriptRuntimeResult result = m_Impl->Invoke(slotIndex, slot.FixedTick, fixedDeltaSeconds, true);
+                bFailed = bFailed || result != EScriptRuntimeResult::Success;
+            }
+
+            // FixedTick を持つ束縛が無い歩は、最後の結果を変えない（FixedTick を持たないスクリプトは今のまま）
+            if (!bInvoked)
+            {
+                return EScriptRuntimeResult::Success;
+            }
+            const EScriptRuntimeResult result =
+                bFailed ? EScriptRuntimeResult::ExecutionFailed : EScriptRuntimeResult::Success;
+            m_Impl->SetResult(result);
+            return result;
+        }
+        catch (...)
+        {
+            m_Impl->SetResult(EScriptRuntimeResult::ExecutionFailed);
+            return EScriptRuntimeResult::ExecutionFailed;
+        }
+    }
+
+    EScriptRuntimeResult ScriptRuntime::SetExecutionLimits(const ScriptExecutionLimits& limits)
+    {
+        if (m_Impl->m_bOwnerThreadCaptured && !m_Impl->IsOwnerThread())
+        {
+            m_Impl->SetResult(EScriptRuntimeResult::WrongThread);
+            return EScriptRuntimeResult::WrongThread;
+        }
+        if (!std::isfinite(limits.TimeBudgetMilliseconds) || limits.TimeBudgetMilliseconds < 0.0f)
+        {
+            return EScriptRuntimeResult::InvalidArgument;
+        }
+        try
+        {
+            m_Impl->m_ExecutionLimits = limits;
+            if (m_Impl->m_bInitialized && !m_Impl->ApplyStackLimit())
+            {
+                m_Impl->SetResult(EScriptRuntimeResult::ExecutionFailed);
+                return EScriptRuntimeResult::ExecutionFailed;
+            }
+            return EScriptRuntimeResult::Success;
+        }
+        catch (...)
+        {
+            m_Impl->SetResult(EScriptRuntimeResult::ExecutionFailed);
+            return EScriptRuntimeResult::ExecutionFailed;
+        }
+    }
+
+    const ScriptExecutionLimits& ScriptRuntime::GetExecutionLimits() const
+    {
+        return m_Impl->m_ExecutionLimits;
+    }
+
     bool ScriptRuntime::IsInitialized() const
     {
         return m_Impl->m_bInitialized;
@@ -1802,5 +2201,20 @@ namespace NorvesLib::Core
     const ScriptRuntimeDiagnostics& ScriptRuntime::GetDiagnostics() const
     {
         return m_Impl->m_EngineOwner.GetDiagnostics();
+    }
+
+    uint64_t ScriptRuntime::GetLatestDiagnosticSerial() const
+    {
+        return m_Impl->m_EngineOwner.GetScriptDiagnostics().GetLatestSerial();
+    }
+
+    uint32_t ScriptRuntime::GetRecentDiagnosticCount() const
+    {
+        return m_Impl->m_EngineOwner.GetScriptDiagnostics().GetCount();
+    }
+
+    bool ScriptRuntime::GetRecentDiagnostic(uint32_t indexFromNewest, ScriptDiagnostic& outDiagnostic) const
+    {
+        return m_Impl->m_EngineOwner.GetScriptDiagnostics().GetFromNewest(indexFromNewest, outDiagnostic);
     }
 } // namespace NorvesLib::Core
