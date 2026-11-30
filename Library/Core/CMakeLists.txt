@@ -243,6 +243,7 @@ set(PRIVATE_SOURCES
     Private/Platform/Windows/WindowsPlatformProcess.cpp
     Private/Platform/Windows/WindowsPlatformPaths.cpp
     Private/Platform/Windows/WindowsPlatformFile.cpp
+    Private/Platform/Windows/WindowsPlatformString.cpp
     Private/Platform/Windows/WindowsPlatformConsole.cpp
     Private/Platform/Windows/WindowsPlatformGraphics.cpp
     Private/Boot/AppLauncher.cpp
@@ -699,6 +700,7 @@ set(PUBLIC_HEADERS
     Public/Platform/PlatformProcess.h
     Public/Platform/PlatformPaths.h
     Public/Platform/PlatformFile.h
+    Public/Platform/PlatformString.h
     Public/Platform/PlatformConsole.h
     Public/Boot/AppLauncher.h
     Public/Boot/BootConfig.h

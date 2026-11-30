@@ -4,6 +4,7 @@
 #include "Container/String.h"
 #include "Container/VariableArray.h"
 #include <cstdint>
+#include <cstdio>
 
 namespace NorvesLib::Core::Platform
 {
@@ -64,4 +65,22 @@ namespace NorvesLib::Core::Platform
     bool FileExists(const Container::String& path);
     FileOperationResult RenameFileNoReplace(const Container::String& from, const Container::String& to);
     FileOperationResult DeleteFileIfExists(const Container::String& path);
+
+    /**
+     * @brief UTF-8 のパスを Win32 の wide のパスへ変える。相対パスは今の作業ディレクトリで一度だけ絶対化し、区切りを逆斜線にそろえ、
+     * manifest の無い環境でも MAX_PATH を超えて扱えるよう \\?\（UNC は \\?\UNC\）を付ける。戻り値は Win32 のエラーコードで 0 は成功。
+     */
+    uint32_t ToNativePath(const Container::String& path, Container::WideString& outPath);
+
+    /** @brief UTF-8 のパスでファイルを開く。mode は fopen で有効な ASCII の文字列（"rb" など）。失敗時は nullptr。閉じるのは fclose。 */
+    std::FILE* OpenFileUtf8(const Container::String& path, const char* mode);
+
+    /** @brief パスがディレクトリとして在れば true。 */
+    bool DirectoryExists(const Container::String& path);
+
+    /** @brief 途中のディレクトリも含めて作る。既にディレクトリとして在れば成功。 */
+    FileOperationResult CreateDirectories(const Container::String& path);
+
+    /** @brief 移動先が在れば置き換えて移す（MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH）。 */
+    FileOperationResult MoveFileReplace(const Container::String& from, const Container::String& to);
 } // namespace NorvesLib::Core::Platform
