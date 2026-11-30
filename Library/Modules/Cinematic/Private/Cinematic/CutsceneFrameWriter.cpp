@@ -2,6 +2,7 @@
 #include "Cinematic/CutsceneFrameWriter.h"
 
 #include "Cinematic/ActorBinding.h"
+#include "Cinematic/CameraBlend.h"
 #include "Debug/DebugConfig.h"
 
 #if NORVES_BUILD_DEVELOPMENT
@@ -30,15 +31,33 @@ namespace NorvesLib::Modules::Cinematic
     }
 
     void CutsceneFrameWriter::Write(ICutsceneHost& host, const Timeline& timeline, const EvaluatedFrame& frame,
-                                    const ActorBinding& actors, bool bDiscontinuity)
+                                    const ActorBinding& actors, bool bDiscontinuity, bool bKeepShotWhenInactive)
     {
+        m_ActorWriteOrder.clear();
         for (size_t i = 0; i < frame.Actors.size(); ++i)
         {
             const auto handle = actors.GetUsableHandle(static_cast<int32_t>(i));
             if (handle.IsValid())
             {
-                host.ApplyActorFrame(handle, frame.Actors[i]);
+                m_ActorWriteOrder.push_back({i, handle, host.GetActorDepth(handle)});
             }
+        }
+
+        // 浅いアクターから書き、同じ深さではタイムラインの登録順を保つ。
+        for (size_t i = 1; i < m_ActorWriteOrder.size(); ++i)
+        {
+            const auto entry = m_ActorWriteOrder[i];
+            size_t position = i;
+            while (position > 0 && m_ActorWriteOrder[position - 1].Depth > entry.Depth)
+            {
+                m_ActorWriteOrder[position] = m_ActorWriteOrder[position - 1];
+                --position;
+            }
+            m_ActorWriteOrder[position] = entry;
+        }
+        for (const auto& entry : m_ActorWriteOrder)
+        {
+            host.ApplyActorFrame(entry.Handle, frame.Actors[entry.Index]);
         }
         host.ApplyEnv(frame.Env);
         host.ApplyPost(timeline, frame.Post);
@@ -47,12 +66,27 @@ namespace NorvesLib::Modules::Cinematic
         const auto& camera = frame.Camera;
         if (!camera.bActive)
         {
-            ReleaseCamera(host, m_bPreparingFade ? m_PreparingFade : BlendSpec{});
+            if (!bKeepShotWhenInactive)
+            {
+                ReleaseCamera(host, m_bPreparingFade ? m_PreparingFade : BlendSpec{});
+            }
             return;
         }
         CameraShotState state = camera.Shot;
         host.ResolveCameraActors(camera, actors.GetUsableHandle(camera.LookAtActorIndex),
                                  actors.GetUsableHandle(camera.FocusActorIndex), state);
+        if (camera.bBlendPending)
+        {
+            EvaluatedCamera from{};
+            from.LookAtActorIndex = camera.BlendFromLookAtActorIndex;
+            from.LookAtOffset = camera.BlendFromLookAtOffset;
+            from.bLookAtPending = camera.bBlendFromLookAtPending;
+
+            CameraShotState fromState{};
+            fromState.Camera = camera.BlendFromCamera;
+            host.ResolveCameraActors(from, actors.GetUsableHandle(from.LookAtActorIndex), {}, fromState);
+            state.Camera = BlendCameraProxy(fromState.Camera, state.Camera, camera.BlendWeight);
+        }
         if (!HasCameraShot())
         {
             BlendSpec blendIn;
