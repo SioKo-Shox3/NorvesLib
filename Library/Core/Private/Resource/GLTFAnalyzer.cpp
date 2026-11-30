@@ -5,6 +5,7 @@
 #include "Resource/GltfBufferJson.h"
 #include "Resource/GltfBufferFile.h"
 #include "Resource/GltfImageSource.h"
+#include "Resource/GltfNativePath.h"
 #include "Resource/GltfNodeTransform.h"
 #include "Resource/ImportSettingsFile.h"
 #include "Resource/ImportSettingsHash.h"
@@ -14,7 +15,7 @@
 #include "Resource/SkeletalGltfDecode.h"
 
 #include "Logging/LogMacros.h"
-#include "Platform/PlatformString.h"
+#include "Platform/PlatformFile.h"
 #include "Rendering/MegaGeometry/MeshClusterizer.h"
 #include "Rendering/ProceduralMeshGenerator.h"
 #include "Text/JsonDocument.h"
@@ -28,7 +29,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
-#include <filesystem>
 #include <utility>
 
 namespace NorvesLib::Core::ResourceIO
@@ -145,30 +145,6 @@ namespace NorvesLib::Core::ResourceIO
             return resolvedPath;
         }
 
-        String PathToUtf8(const std::filesystem::path& path)
-        {
-            String utf8Path;
-            Platform::WideToUtf8(path.native().c_str(), path.native().size(), utf8Path);
-            return utf8Path;
-        }
-
-        String GenericPathToUtf8(const std::filesystem::path& path)
-        {
-            String utf8Path = PathToUtf8(path);
-            std::replace(utf8Path.begin(), utf8Path.end(), '\\', '/');
-            return utf8Path;
-        }
-
-        String NormalizePath(const std::filesystem::path& path)
-        {
-            return PathToUtf8(path.lexically_normal());
-        }
-
-        String NormalizeGenericPath(const std::filesystem::path& path)
-        {
-            return GenericPathToUtf8(path.lexically_normal());
-        }
-
         bool IsAbsoluteLikePath(const String& path)
         {
             return !path.empty() &&
@@ -183,7 +159,7 @@ namespace NorvesLib::Core::ResourceIO
         }
 
         TextureReference BuildTextureReference(const String& gltfRequestPath,
-                                               const std::filesystem::path& resolvedGltfDirectory,
+                                               const String& gltfDirectory,
                                                const String& uri)
         {
             TextureReference reference;
@@ -192,27 +168,19 @@ namespace NorvesLib::Core::ResourceIO
                 return reference;
             }
 
-            WideString wideUri;
-            WideString wideRequest;
-            if (!Platform::Utf8ToWide(uri, wideUri) || !Platform::Utf8ToWide(gltfRequestPath, wideRequest))
-            {
-                return reference;
-            }
-
-            reference.ResolvedFallbackPath = NormalizePath(resolvedGltfDirectory / wideUri.c_str());
+            reference.ResolvedFallbackPath = Platform::NormalizePathLexically(Platform::JoinPath(gltfDirectory, uri));
             if (IsAbsoluteLikePath(gltfRequestPath) || IsAbsoluteLikePath(uri))
             {
                 return reference;
             }
 
-            const std::filesystem::path wideRequestPath(wideRequest.c_str());
-            const std::filesystem::path requestDirectory = wideRequestPath.parent_path();
+            const String requestDirectory = Platform::GetParentPath(gltfRequestPath);
             if (requestDirectory.empty())
             {
                 return reference;
             }
 
-            reference.RequestPath = NormalizeGenericPath(requestDirectory / wideUri.c_str());
+            reference.RequestPath = Platform::NormalizePathLexically(Platform::JoinPath(requestDirectory, uri), '/');
             return reference;
         }
 
@@ -418,7 +386,7 @@ namespace NorvesLib::Core::ResourceIO
 
         bool ResolveMaterialImage(const JsonValue& root, const JsonValue& textureInfo,
                                   const Gltf::BufferSet& buffers, const String& requestPath,
-                                  const std::filesystem::path& directory, TextureReference& reference,
+                                  const String& gltfDirectory, TextureReference& reference,
                                   Gltf::ImageSource& source)
         {
             if (!textureInfo.IsObject())
@@ -443,7 +411,7 @@ namespace NorvesLib::Core::ResourceIO
                 {
                     uri.push_back(static_cast<String::value_type>(value));
                 }
-                reference = BuildTextureReference(requestPath, directory, uri);
+                reference = BuildTextureReference(requestPath, gltfDirectory, uri);
                 return reference.HasReference();
             }
             // 埋込み画像のRequestPathは空のままにし、finalize時のmanifest検索へ渡さない。
@@ -453,7 +421,7 @@ namespace NorvesLib::Core::ResourceIO
 
         bool ParseMaterialTextures(const JsonValue& root,
                                    const String& gltfRequestPath,
-                                   const std::filesystem::path& gltfDirectory,
+                                   const String& gltfDirectory,
                                    uint32_t materialIndex, const Gltf::BufferSet& buffers,
                                    MaterialTextureInfo& outMaterialInfo, MaterialImageSources& outImages)
         {
@@ -718,13 +686,12 @@ namespace NorvesLib::Core::ResourceIO
                 return false;
             }
 
-            WideString wideGltfFile;
-            if (!Platform::Utf8ToWide(resolvedGltfPath, wideGltfFile))
+            Gltf::BufferFileContext bufferContext{Gltf::MakeNativeSourcePath(resolvedGltfPath)};
+            if (bufferContext.SourceFile.empty())
             {
                 return false;
             }
-            const std::filesystem::path wideGltfFilePath(wideGltfFile.c_str());
-            const std::filesystem::path gltfDirectory = wideGltfFilePath.parent_path();
+            const String gltfDirectory = Platform::GetParentPath(resolvedGltfPath);
 
             VariableArray<AccessorInfo> accessors;
             VariableArray<BufferViewInfo> bufferViews;
@@ -739,7 +706,6 @@ namespace NorvesLib::Core::ResourceIO
                 return false;
             }
             Gltf::BufferSet buffers;
-            Gltf::BufferFileContext bufferContext{wideGltfFilePath};
             const auto bufferStart = LoadProfileNow();
             const auto bufferResult = Gltf::ResolveJsonBuffers(root, container,
                 Gltf::ReadBufferFile, &bufferContext, buffers);
@@ -827,7 +793,7 @@ namespace NorvesLib::Core::ResourceIO
 
             AssetImport::LoadedImportSettings loadedImport;
             const AssetImport::ImportSettingsFileOptions automaticImport;
-            const auto settingsResult = AssetImport::LoadImportSettingsFile(wideGltfFilePath,
+            const auto settingsResult = AssetImport::LoadImportSettingsFile(bufferContext.SourceFile,
                 importOptions != nullptr ? *importOptions : automaticImport, loadedImport);
             if (settingsResult.Result != AssetImport::SettingsFileResult::Success)
             {
@@ -850,7 +816,9 @@ namespace NorvesLib::Core::ResourceIO
                 settingsHash = AssetImport::AppendImportSettingsHash(
                     Asset::AssetPackageFormatV1::Fnv1a64OffsetBasis, true, loadedImport.Settings).Value;
             }
-            const String sidecarPath = GenericPathToUtf8(loadedImport.Path);
+            String sidecarPath;
+            (void)Gltf::NativeSourcePathToUtf8(loadedImport.Path, sidecarPath);
+            std::replace(sidecarPath.begin(), sidecarPath.end(), '\\', '/');
             NORVES_LOG_INFO("AssetLoadProfile",
                 "stage=gltf_import_settings role=%s request_id=%u sidecar=\"%s\" present=%d settings_hash=%llu",
                 role, static_cast<unsigned int>(requestId), sidecarPath.c_str(),
@@ -920,7 +888,7 @@ namespace NorvesLib::Core::ResourceIO
             String debugName = primitiveInfo.MeshName;
             if (debugName.empty())
             {
-                debugName = PathToUtf8(wideGltfFilePath.stem());
+                (void)Gltf::NativeSourcePathToUtf8(bufferContext.SourceFile.stem(), debugName);
             }
 
             MaterialTextureInfo materialInfo;
