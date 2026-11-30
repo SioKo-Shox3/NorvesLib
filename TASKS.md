@@ -9281,7 +9281,7 @@
 - notes: 原因は `PhysicsModuleCharacter.cpp` の 271〜274 行。空中では毎ステップ、変位に `m_InheritedVelocity * dt` を足すが、この値を 0 に戻すのは着地とテレポートのときだけ（376 行・153 行）。そのため壁に当たっても壁へ向かう成分が残り、壁の縁を越えると急にまた足場の速さで進む。今の `CharacterMoveResult`（`CharacterMover.h` の 22〜34 行）は壁の法線を返していない。G4-GR07-BODY-CASES の Notes（PROGRESS.md 9518 行）に「空中で壁に当たっても引き継いだ足場の水平速度は消えない」と記録がある。足場の離脱のケースは `TestCharacterPlatformDepartureVelocity`（1561 行）、壁に押し付ける足場のケースは `TestCharacterPlatformPushedAgainstWall`（1956 行）なので、組み方はこれに倣う。G4-GR05-COMPONENT-CASES と同じ試験ファイルを触るので、同時には走らない。やらないこと: 空中の操作の制御、壁での摩擦、小物を押す処理の変更。
 
 ## G17-GR33-STATIC-IMPORT: 静的メッシュの取り込みと cook が接線・頂点カラー・第 2 UV を読み、NVMESH の拡張の頂点の節で運ぶ
-- status: doing
+- status: done
 - after: G2-GR79-SKIN-BASECOLOR-BAKE, G2-GR79-SKINNED-MATERIAL-BUILDER, G2-GR79-EMISSIVE-NORMALSCALE
 - gr: GR33
 - needs-gr: GR77, GR79
