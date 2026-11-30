@@ -20,8 +20,9 @@ namespace NorvesLib::Modules::Cinematic
         /// ショットを持っていなければ、現在のカメラを fadeIn の指定で黒へ暗転させる。
         void BeginPreparingFade(ICutsceneHost& host, const BlendSpec& fadeIn);
         /// 評価結果を書く。シーク・分岐・スキップで時刻が飛ぶときは bDiscontinuity でカットを指定する。
+        /// bKeepShotWhenInactive はスキップ終端でカメラが非アクティブなときにショットを保持し、解放を EndPlayback に任せる。
         void Write(ICutsceneHost& host, const Timeline& timeline, const EvaluatedFrame& frame, const ActorBinding& actors,
-                   bool bDiscontinuity);
+                   bool bDiscontinuity, bool bKeepShotWhenInactive);
         /// 所有するショットを blendOut の指定で手放し、ホストが解放できたときだけ true を返す。
         bool ReleaseCamera(ICutsceneHost& host, const BlendSpec& blendOut);
         [[nodiscard]] bool HasCameraShot() const { return m_Shot.IsValid(); }

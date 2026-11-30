@@ -90,7 +90,8 @@ namespace NorvesLib::Modules::Cinematic
         /// 経路上の寿命操作、終端の状態、イベントと音声の順に反映して再生を終える。
         void RunSkip();
         /// 現在の時刻を評価してホストに書き込む。
-        void WriteFrame(bool discontinuity);
+        /// スキップ終端だけ bKeepShotWhenInactive を指定し、非アクティブ時のショットの解放を EndPlayback に任せる。
+        void WriteFrame(bool discontinuity, bool bKeepShotWhenInactive = false);
         /// アクターとカメラの返却後、ホストへ一度だけ終了を通知する。
         void EndPlayback(CutsceneEndReason reason);
 
