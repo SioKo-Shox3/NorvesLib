@@ -13929,3 +13929,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 統計のトレースの出力を UTF-8 のパスで開く: 着地(直し 0 回)
 - U6 Game の起動処理のファイルとパスの扱いを UTF-8 にする: 着地(直し 0 回)
 - U3 描画と Vulkan のシェーダーの読み書きを Platform の関数へ寄せる: 着地(直し 1 回)
+- U7 narrow のファイル API の静的な検査・許可の表・文字コードの設計の文書と、タスクの verify: 着地(直し 0 回)

@@ -1,0 +1,62 @@
+﻿# 相対パス 許す件数 理由
+# パスは / 区切り。区分は共通実装、wide のパスを使う既存経路、AssetCook、移行範囲外の既存コード。
+# TinyEXR など ThirdParty 配下は走査対象外。移行に合わせて許す件数を減らす。
+
+# Platform と FileStream の共通実装
+Library/Core/Private/Platform/Windows/WindowsPlatformConsole.cpp 3 デバッグコンソールの標準入出力を固定のデバイス名 CONIN$ と CONOUT$ に接続する。
+Library/Core/Public/FileStream/FileStream.h 1 FileStream の内部ストリーム型。FileStream.cpp は ToNativePath で変換した wide のパスで開く。
+
+# wide のパスで開く既存のストリーム
+Library/Core/Private/Resource/GltfBufferFile.cpp 1 UTF-8 の URI を wide に変換して組んだ候補パスで開き、読み込み前に大きさの上限を確かめる。
+Library/Core/Private/Resource/ImportSettingsFile.cpp 1 Windows で wide を保持する std::filesystem::path で設定ファイルを開き、検査済みの長さで読む。
+
+# AssetCook の既存コード
+Tools/AssetCook/AssetCookOutput.cpp 6 既存のストリーム型を使う。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/ClipOptimizeCliOptions.h 1 既存のパスの構築として検出される。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/CookCacheDecision.cpp 6 既存のストリーム型とパスの構築を含む。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/CookDependencySnapshot.cpp 1 既存のストリーム型を使う。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/CookedTerrainQuery.cpp 7 既存のストリーム型とパスの構築を含む。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/CookManagedStoreNative.h 2 既存のパスの構築として検出される。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/CookManagedStoreObservation.cpp 3 既存のパスの構築として検出される。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/CookManagedTransactionController.cpp 4 既存のパスの構築として検出される。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/CookManagedTransactionController.h 3 既存のパスの構築として検出される。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/CookManagedUpdateInventory.cpp 2 既存のパスの構築として検出される。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/CookPathIdentity.cpp 2 既存のパスの構築として検出される。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/CookStateFile.cpp 2 既存のパスの構築として検出される。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/GrassFieldCooker.cpp 1 既存のパスの構築として検出される。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/Main.cpp 1 既存のストリーム型を使う。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/MeshCooker.cpp 4 既存のストリーム型とパスの構築を含む。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/ModelCookCache.cpp 3 既存のストリーム型とパスの構築を含む。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/RigRetargetCook.cpp 3 既存のストリーム型を使う。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/RigSingleCook.cpp 1 既存のストリーム型を使う。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/RigSplitFileCook.cpp 3 既存のストリーム型とパスの構築を含む。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/RigSplitImageInputs.cpp 1 既存のパスの構築として検出される。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/ScatterSpec.cpp 2 既存のストリーム型とパスの構築を含む。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/SingleAssetCook.cpp 3 既存のストリーム型とパスの構築を含む。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/SkeletalRoleFileCook.cpp 1 既存のストリーム型を使う。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/SkeletalRoleFileInput.cpp 1 既存のストリーム型を使う。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/TerrainSpec.cpp 2 既存のストリーム型とパスの構築を含む。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/TextureAssetSetCook.cpp 1 既存のストリーム型を使う。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/TextureAssetSetGenerators.cpp 2 既存のストリーム型とパスの構築を含む。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+Tools/AssetCook/VfxEffectCookCli.cpp 2 既存のストリーム型とパスの構築を含む。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
+
+# 移行範囲外の既存コード
+Game/GameModes/Launcher/LauncherRoutine.cpp 2 未移行。Platform の関数へ移すまで件数を増やさない。
+Game/GameModes/Launcher/LauncherView.cpp 2 未移行。Platform の関数へ移すまで件数を増やさない。
+Game/GameModes/MegaStress/MegaStressRoutine.cpp 1 未移行。Platform の関数へ移すまで件数を増やさない。
+Game/GameModes/Rendering3DTest/M9WorldAcceptance.cpp 2 未移行。Platform の関数へ移すまで件数を増やさない。
+Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp 1 未移行。Platform の関数へ移すまで件数を増やさない。
+Game/GameModes/Wasteland/WastelandCliffScan.cpp 1 未移行。Platform の関数へ移すまで件数を増やさない。
+Game/GameModes/Wasteland/WastelandCommonLight.cpp 1 未移行。Platform の関数へ移すまで件数を増やさない。
+Game/GameModes/Wasteland/WastelandPlacementExport.cpp 1 未移行。Platform の関数へ移すまで件数を増やさない。
+Game/Input/CameraScript.cpp 1 未移行。Platform の関数へ移すまで件数を増やさない。
+Library/Core/Private/Animation/AnimationClipResource.cpp 2 未移行。Platform の関数へ移すまで件数を増やさない。
+Library/Core/Private/Animation/SocketTypes.cpp 2 未移行。Platform の関数へ移すまで件数を増やさない。
+Library/Core/Private/Environment/EnvironmentDataFile.cpp 4 未移行。Platform の関数へ移すまで件数を増やさない。
+Library/Core/Private/Environment/EnvironmentState.cpp 4 未移行。Platform の関数へ移すまで件数を増やさない。
+Library/Core/Private/RHI/Vulkan/VulkanDevice.cpp 2 未移行。Platform の関数へ移すまで件数を増やさない。
+Library/Core/Private/Scene/SceneSerializer.cpp 4 未移行。Platform の関数へ移すまで件数を増やさない。
+Library/Modules/Audio/Private/Audio/XAudio2Backend.cpp 1 未移行。Platform の関数へ移すまで件数を増やさない。
+Library/Modules/Gameplay/Private/Gameplay/Level/LevelEditOperations.cpp 2 未移行。Platform の関数へ移すまで件数を増やさない。
+Tools/ImpostorBaker/ImpostorBakerMeshInput.cpp 1 Windows で wide を保持する std::filesystem::path で開く。未移行。Platform の関数へ移すまで件数を増やさない。
+Tools/ImpostorBaker/ImpostorBakerOutput.cpp 1 Windows で wide を保持する std::filesystem::path で開く。未移行。Platform の関数へ移すまで件数を増やさない。
