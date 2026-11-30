@@ -427,6 +427,7 @@ namespace NorvesLib::RHI::Vulkan
             1, &m_fence, vk::True, UINT64_MAX);
         if (waitResult != vk::Result::eSuccess)
         {
+            m_device->ThrowIfFatalResult(waitResult, "コマンドフェンスの待機に失敗しました");
             throw std::runtime_error("コマンドフェンスの待機に失敗しました");
         }
 
@@ -845,6 +846,8 @@ namespace NorvesLib::RHI::Vulkan
         vk::Queue queue = m_device->GetGraphicsQueue();
 #if NORVES_ENABLE_STATS
         uint64_t submittedSerial = 0u;
+        vk::Result resetResult = vk::Result::eSuccess;
+        vk::Result submitResult = vk::Result::eSuccess;
         const Detail::GPUTimestampSubmissionSequenceStatus submissionStatus =
             Detail::ExecuteGPUTimestampSubmissionSequence(
                 this,
@@ -858,11 +861,13 @@ namespace NorvesLib::RHI::Vulkan
                 },
                 [&]()
                 {
-                    return m_device->GetVkDevice().resetFences(1, &m_fence) == vk::Result::eSuccess;
+                    resetResult = m_device->GetVkDevice().resetFences(1, &m_fence);
+                    return resetResult == vk::Result::eSuccess;
                 },
                 [&]()
                 {
-                    const bool bSubmitted = queue.submit(1, &submitInfo, m_fence) == vk::Result::eSuccess;
+                    submitResult = queue.submit(1, &submitInfo, m_fence);
+                    const bool bSubmitted = submitResult == vk::Result::eSuccess;
                     if (bSubmitted)
                     {
                         submitScope.Commit();
@@ -876,23 +881,28 @@ namespace NorvesLib::RHI::Vulkan
         }
         if (submissionStatus == Detail::GPUTimestampSubmissionSequenceStatus::FenceResetFailed)
         {
+            m_device->ThrowIfFatalResult(resetResult, "コマンドフェンスのリセットに失敗しました");
             throw std::runtime_error("コマンドフェンスのリセットに失敗しました");
         }
         if (submissionStatus != Detail::GPUTimestampSubmissionSequenceStatus::Success)
         {
+            m_device->ThrowIfFatalResult(submitResult, "コマンドの送信に失敗しました");
             throw std::runtime_error("コマンドの送信に失敗しました");
         }
 
         m_DirectNextSubmissionSerial = submittedSerial;
         m_DirectFrameSlotSubmissionSerials[m_currentFrameIndex] = submittedSerial;
 #else
-        if (m_device->GetVkDevice().resetFences(1, &m_fence) != vk::Result::eSuccess)
+        const vk::Result resetResult = m_device->GetVkDevice().resetFences(1, &m_fence);
+        if (resetResult != vk::Result::eSuccess)
         {
+            m_device->ThrowIfFatalResult(resetResult, "コマンドフェンスのリセットに失敗しました");
             throw std::runtime_error("コマンドフェンスのリセットに失敗しました");
         }
-        auto result = queue.submit(1, &submitInfo, m_fence);
+        const vk::Result result = queue.submit(1, &submitInfo, m_fence);
         if (result != vk::Result::eSuccess)
         {
+            m_device->ThrowIfFatalResult(result, "コマンドの送信に失敗しました");
             throw std::runtime_error("コマンドの送信に失敗しました");
         }
         submitScope.Commit();
@@ -908,12 +918,20 @@ namespace NorvesLib::RHI::Vulkan
                 1, &m_fence, vk::True, UINT64_MAX);
             if (waitResult != vk::Result::eSuccess)
             {
+                m_device->ThrowIfFatalResult(waitResult, "コマンド送信完了の待機に失敗しました");
                 throw std::runtime_error("コマンド送信完了の待機に失敗しました");
             }
 #if NORVES_ENABLE_STATS
             NotifyGPUTimestampFrameSlotCompleted(m_currentFrameIndex, submittedSerial);
 #endif
         }
+
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_device->ConsumeForcedDeviceLost(ForcedDeviceLostPoint::Submit))
+        {
+            m_device->ThrowForcedDeviceLost("コマンドの送信に失敗しました（注入）");
+        }
+#endif
     }
 
     void VulkanCommandList::ThrowIfCurrentFrameSlotPending() const
@@ -1031,9 +1049,11 @@ namespace NorvesLib::RHI::Vulkan
         }
 
         // 窓口のフェンスで前の提出（直接の提出を含む）の完了を待ってから使う
-        if (m_device->GetVkDevice().waitForFences(1, &m_fence, vk::True, UINT64_MAX) != vk::Result::eSuccess)
+        const vk::Result previousWaitResult = m_device->GetVkDevice().waitForFences(1, &m_fence, vk::True, UINT64_MAX);
+        if (previousWaitResult != vk::Result::eSuccess)
         {
             AbortSubmissionBatch(commandLists, commandListCount);
+            m_device->ThrowIfFatalResult(previousWaitResult, "束の提出の前の待機に失敗しました");
             return 0u;
         }
 
@@ -1073,6 +1093,8 @@ namespace NorvesLib::RHI::Vulkan
 
         vk::Queue queue = m_device->GetGraphicsQueue();
         uint64_t submittedSerial = 0u;
+        vk::Result resetResult = vk::Result::eSuccess;
+        vk::Result submitResult = vk::Result::eSuccess;
         const Detail::GPUTimestampSubmissionSequenceStatus submissionStatus =
             Detail::ExecuteCommandListBatchSubmissionSequence(
                 batchLists,
@@ -1085,11 +1107,13 @@ namespace NorvesLib::RHI::Vulkan
                 },
                 [&]()
                 {
-                    return m_device->GetVkDevice().resetFences(1, &m_fence) == vk::Result::eSuccess;
+                    resetResult = m_device->GetVkDevice().resetFences(1, &m_fence);
+                    return resetResult == vk::Result::eSuccess;
                 },
                 [&]()
                 {
-                    const bool bSubmitted = queue.submit(1, &submitInfo, m_fence) == vk::Result::eSuccess;
+                    submitResult = queue.submit(1, &submitInfo, m_fence);
+                    const bool bSubmitted = submitResult == vk::Result::eSuccess;
                     if (bSubmitted)
                     {
                         submitScope.Commit();
@@ -1099,12 +1123,16 @@ namespace NorvesLib::RHI::Vulkan
                 submittedSerial);
         if (submissionStatus != Detail::GPUTimestampSubmissionSequenceStatus::Success)
         {
+            m_device->ThrowIfFatalResult(resetResult, "束の提出の前のフェンスのリセットに失敗しました");
+            m_device->ThrowIfFatalResult(submitResult, "束の提出に失敗しました");
             return 0u;
         }
         m_BatchNextSubmissionSerial = submittedSerial;
 
-        if (m_device->GetVkDevice().waitForFences(1, &m_fence, vk::True, UINT64_MAX) != vk::Result::eSuccess)
+        const vk::Result waitResult = m_device->GetVkDevice().waitForFences(1, &m_fence, vk::True, UINT64_MAX);
+        if (waitResult != vk::Result::eSuccess)
         {
+            m_device->ThrowIfFatalResult(waitResult, "束の提出の完了の待機に失敗しました");
             throw std::runtime_error("束の提出の完了の待機に失敗しました");
         }
         for (VulkanCommandList *list : batchLists)
@@ -1115,6 +1143,13 @@ namespace NorvesLib::RHI::Vulkan
             list->NotifyGPUTimestampFrameSlotCompleted(list->m_currentFrameIndex, submittedSerial);
 #endif
         }
+
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_device->ConsumeForcedDeviceLost(ForcedDeviceLostPoint::Submit))
+        {
+            m_device->ThrowForcedDeviceLost("束の提出に失敗しました（注入）");
+        }
+#endif
         return submittedSerial;
     }
 
