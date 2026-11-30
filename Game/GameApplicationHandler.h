@@ -74,6 +74,7 @@ namespace Game
         // フォーカスイベント
         virtual void OnFocusGained() override;
         virtual void OnFocusLost() override;
+        virtual NorvesLib::ECursorMode ResolveCursorMode(NorvesLib::ECursorMode requested) const override;
 
         // GameModeステートマシン作成
         virtual NorvesLib::Core::Container::TUniquePtr<NorvesLib::Core::GameMode::IStateMachine>
@@ -289,6 +290,9 @@ namespace Game
         bool m_bAnimationDebugRequested = false;
         bool m_bPoseModifiersOffRequested = false;
         bool m_bAINavSmoke = false;
+        bool m_bAIScentSmoke = false;
+        NorvesLib::Core::Container::String m_AIScentCapturePath;
+        float m_AIScentFogDensity = 0.0f;
         NorvesLib::Core::Container::String m_SaveDirectoryOverride;
         /// --scene=<id> で指定された起動シーンの id。空なら既定のシーン（ResolveStartupScene が決める）
         NorvesLib::Core::Container::String m_StartupSceneId;
