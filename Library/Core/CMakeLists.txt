@@ -1212,8 +1212,8 @@ target_include_directories(${MODULE_NAME}
         ${CMAKE_SOURCE_DIR}/Library/ThirdParty/tinyexr/include
 )
 
-# 表示文字列はキーだけを扱い、日本語のログは UTF-8 のコンソールにそのまま出力する。
-# Core のヘッダを使う側も実行時の文字コードを UTF-8 にそろえる。
+# NorvesLib の全ターゲット(Core・Modules・Game・Tools)の /utf-8 はここ 1 か所で付け、Core をリンクする側へ PUBLIC で届ける。
+# ThirdParty は Core をリンクしないので付かない。ソースと実行時の文字コードを UTF-8 にそろえ、日本語のログは UTF-8 のまま出す。
 if(MSVC)
     target_compile_options(${MODULE_NAME} PUBLIC $<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>)
 endif()
