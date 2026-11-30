@@ -27,9 +27,9 @@
 
 ## CPU と GPU のハッシュ
 
-- CPU の `Library/Core/Public/Random/RandomHash.h` と GPU の `Assets/Shaders/Common/Hash.glsl` では、同じ入力に対する `NvHash32`（PCG hash）、`NvHashCombine`、`NvHashCell(int3, seed)` の整数結果が完全に一致する。GLSL のハッシュ計算は 32 ビットの `uint` で行い、`shaderInt64` は不要。
+- CPU の `Library/Core/Public/Random/RandomHash.h` と GPU の `Assets/Shaders/Common/Hash.glsl` では、同じ入力に対する `NvHash32`（PCG hash）、`NvHashCombine`、`NvHashCell(int3, seed)`、`NvFloorToCell`、`NvHashPosition` の整数結果が完全に一致する。GLSL のハッシュ計算は 32 ビットの `uint` で行い、`shaderInt64` は不要。
 - `NvHashToUnit` はハッシュ値 `x` の上位 24 ビット（`x >> 8`）に 2⁻²⁴ を掛ける。同じハッシュ値から CPU と GPU で同じ `[0, 1)` の値を得る。
-- `NvHashPosition` は座標をセルの大きさで割ってセルを決める。セル境界から数 ULP 以内では、除算の丸めの差で CPU と GPU が別のセルを選ぶことがある。セルを厳密に一致させる必要がある場合は、同じ整数座標を `NvHashCell` に渡す。
+- `NvHashPosition` は `NvFloorToCell` を使い、座標とセルの大きさのビット列から実数の商を 32 ビット整数演算だけで切り下げてセルを決める。浮動小数点の除算を使わないため、入力のビット列が同じなら CPU と GPU で同じセルになる。無限大や int32 の範囲外は端の値に飽和する。座標が ±0・非正規化数・NaN の場合や、`cellSize` が正の正規化数でない場合はセル 0 になる。GPU で座標を計算したときに丸めで入力のビット列が変わる場合は、保証の対象外。
 - GLSL の共通ハッシュ関数には `Nv` を付ける。`RTGI/DiffuseIndirect.comp` 内の `Hash32(uvec2)` との名前の衝突を防ぎ、同じシェーダーに共通ファイルをインクルードできるようにする。
 
 ## 既存の利用者（今は変えないもの）

@@ -14112,3 +14112,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い。Game を起動するとログに `RANDOM_MASTER_SEED seed=<n> source=clock` が 1 行出て、`--seed=<n>` を付けると `source=arg` になる。
 - Next: 乱数を引くゲームプレイ・AI のコードは `GEngine->GetRandomStreams().GetStream(ERandomStreamId::Gameplay)` などから引く。セーブ（GR76）は Gameplay・AI の `RandomStreamState` と MasterSeed を残す。
 - Notes: 試験は作らない・回さない決まりにより、done-when (5) の `RandomStreamTest`・`RandomHashTest`・`RandomHashVulkanTest` は作っていない（Test の木も無い）。既存の草・風・粒子・フィルムグレイン・RTGI の局所のハッシュと `Random::Generator` は変えていない。`--seed=` を複数渡すと最後の値を使い、最後が不正なら時刻に倒す。
+- U7 レビュー済みの U5 の差分（パッチ）をこの実行枠で当てる: 着地(直し 0 回)
