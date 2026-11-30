@@ -18,7 +18,6 @@
 #include "Core/Public/Object/World.h"
 #include "Core/Public/Platform/PlatformFile.h"
 #include "Core/Public/Platform/PlatformPaths.h"
-#include "Core/Public/Platform/PlatformString.h"
 #include "Core/Public/Save/GameStateStore.h"
 #include "Core/Public/Save/SaveService.h"
 #include "Core/Public/Rendering/PostProcessStack.h"
@@ -48,10 +47,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
-#include <filesystem>
 #include <limits>
 #include <string>
-#include <system_error>
 #include <utility>
 
 // GameMode関連
@@ -494,9 +491,6 @@ namespace Game
         float s_SunSweepElapsedSeconds = 0.0f;
 #endif
 
-        std::filesystem::path ToFilesystemPath(const String& value);
-        String FromFilesystemPath(const std::filesystem::path& path);
-
         String ResolveEnvironmentPresetRoot()
         {
             // 作業ディレクトリは実行ファイルのディレクトリなので、資産が無ければリポジトリの根を使う。
@@ -505,7 +499,7 @@ namespace Game
                 return {};
             }
 #if defined(NORVES_SOURCE_ASSET_DIR)
-            return FromFilesystemPath(ToFilesystemPath(String(NORVES_SOURCE_ASSET_DIR)).parent_path());
+            return Platform::GetParentPath(String(NORVES_SOURCE_ASSET_DIR));
 #else
             return {};
 #endif
@@ -1109,29 +1103,6 @@ namespace Game
             outValue = nextArgument;
             ++index;
             return true;
-        }
-
-        std::filesystem::path ToFilesystemPath(const String& value)
-        {
-            WideString wide;
-            if (!Platform::Utf8ToWide(value, wide))
-            {
-                return {};
-            }
-
-            return std::filesystem::path(wide.c_str());
-        }
-
-        String FromFilesystemPath(const std::filesystem::path& path)
-        {
-            const auto& wide = path.native();
-            String value;
-            if (!Platform::WideToUtf8(wide.data(), wide.size(), value))
-            {
-                return {};
-            }
-
-            return value;
         }
 
         String MakeStringFromUtf8Bytes(const std::string &bytes)
@@ -1860,7 +1831,7 @@ namespace Game
             if (args[i] == TEXT("--ai-scent-capture") ||
                 TryStripPrefix(args[i], TEXT("--ai-scent-capture="), scentValue))
             {
-                if (!m_AIScentCapturePath.empty() || !ToFilesystemPath(scentValue).is_absolute())
+                if (!m_AIScentCapturePath.empty() || !Platform::IsAbsolutePath(scentValue))
                 {
                     LOG_ERROR("--ai-scent-capture には PNG の絶対パスを一度だけ指定してください");
                     return false;
@@ -2942,15 +2913,13 @@ namespace Game
 #if defined(NORVES_SOURCE_ASSET_DIR)
                 {
                     // 作業ディレクトリは実行ファイルのディレクトリなので、相対パスで見つからなければリポジトリのルートを基準に探す。
-                    std::error_code existsError;
-                    const std::filesystem::path given = ToFilesystemPath(sceneValue);
-                    if (!given.empty() && given.is_relative() && !std::filesystem::exists(given, existsError))
+                    if (!Platform::IsAbsolutePath(sceneValue) && !Platform::PathExists(sceneValue))
                     {
-                        const std::filesystem::path fromRepo =
-                            ToFilesystemPath(String(NORVES_SOURCE_ASSET_DIR)).parent_path() / given;
-                        if (std::filesystem::exists(fromRepo, existsError))
+                        const String fromRepo =
+                            Platform::JoinPath(Platform::GetParentPath(String(NORVES_SOURCE_ASSET_DIR)), sceneValue);
+                        if (Platform::PathExists(fromRepo))
                         {
-                            m_CameraScriptPath = FromFilesystemPath(fromRepo);
+                            m_CameraScriptPath = fromRepo;
                         }
                     }
                 }
@@ -3476,8 +3445,7 @@ namespace Game
             // マニフェストにない項目は Assets/ のばらの元画像を無圧縮で読む。
             const String cookedRoot(NORVES_COOKED_ASSET_DIR);
             const String cookedManifest = cookedRoot + "/manifest.json";
-            std::error_code manifestError;
-            if (std::filesystem::is_regular_file(ToFilesystemPath(cookedManifest), manifestError) && !manifestError)
+            if (Platform::FileExists(cookedManifest))
             {
                 m_TextureAssetRoot = cookedRoot;
                 m_TextureAssetManifestPath = cookedManifest;
@@ -4597,35 +4565,28 @@ namespace Game
             return false;
         }
 
-        const std::filesystem::path rootPath = ToFilesystemPath(m_TextureAssetRoot);
-        const std::filesystem::path manifestPath = ToFilesystemPath(m_TextureAssetManifestPath);
-
-        std::error_code errorCode;
-        if (!std::filesystem::exists(rootPath, errorCode) || errorCode)
+        if (!Platform::PathExists(m_TextureAssetRoot))
         {
             LOG_ERROR("Asset runtime snapshot reload failed: root does not exist path=\"%s\"",
                       m_TextureAssetRoot.c_str());
             return false;
         }
 
-        errorCode = {};
-        if (!std::filesystem::is_directory(rootPath, errorCode) || errorCode)
+        if (!Platform::DirectoryExists(m_TextureAssetRoot))
         {
             LOG_ERROR("Asset runtime snapshot reload failed: root is not a directory path=\"%s\"",
                       m_TextureAssetRoot.c_str());
             return false;
         }
 
-        errorCode = {};
-        if (!std::filesystem::exists(manifestPath, errorCode) || errorCode)
+        if (!Platform::PathExists(m_TextureAssetManifestPath))
         {
             LOG_ERROR("Asset runtime snapshot reload failed: manifest does not exist path=\"%s\"",
                       m_TextureAssetManifestPath.c_str());
             return false;
         }
 
-        errorCode = {};
-        if (!std::filesystem::is_regular_file(manifestPath, errorCode) || errorCode)
+        if (!Platform::FileExists(m_TextureAssetManifestPath))
         {
             LOG_ERROR("Asset runtime snapshot reload failed: manifest is not a regular file path=\"%s\"",
                       m_TextureAssetManifestPath.c_str());
@@ -5579,14 +5540,13 @@ namespace Game
 
         for (std::size_t index = 0; index < scene->RequiredAssetCount; ++index)
         {
-            std::error_code existsError;
             const char *assetPath = scene->RequiredAssets[index];
-            std::filesystem::path resolvedPath = ToFilesystemPath(String(assetPath));
+            String resolvedPath(assetPath);
 #if defined(NORVES_SOURCE_ASSET_DIR)
             // 作業ディレクトリは実行ファイルのディレクトリなので、リポジトリの Assets を基準に探す。
-            resolvedPath = ToFilesystemPath(String(NORVES_SOURCE_ASSET_DIR)).parent_path() / resolvedPath;
+            resolvedPath = Platform::JoinPath(Platform::GetParentPath(String(NORVES_SOURCE_ASSET_DIR)), resolvedPath);
 #endif
-            if (!std::filesystem::exists(resolvedPath, existsError) || existsError)
+            if (!Platform::PathExists(resolvedPath))
             {
                 LOG_WARNING_F("SCENE_ASSET_MISSING scene=%s path=%s", scene->Id, assetPath);
                 sceneReport += String("missing_asset=") + assetPath + "\n";
