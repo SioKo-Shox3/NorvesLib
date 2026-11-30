@@ -409,15 +409,6 @@ namespace NorvesLib::Core::AssetImport
         const bool bValidImportTransform = !bUseImportTangents || !input.Import ||
             BuildImportTangentTransform(*input.Import, importTransform);
 
-        double frobenius = 0.0;
-        if (bUseImportTangents && bHasNodeTransform)
-        {
-            const auto& matrix = input.NodeMatrix;
-            frobenius = std::hypot(std::hypot(matrix[0], matrix[1], matrix[2]),
-                                   std::hypot(matrix[4], matrix[5], matrix[6]),
-                                   std::hypot(matrix[8], matrix[9], matrix[10]));
-        }
-
         Container::VariableArray<float> generatedTangents;
         if (!bUseImportTangents && input.bMaterialHasNormalTexture)
         {
@@ -445,9 +436,9 @@ namespace NorvesLib::Core::AssetImport
                                          input.NodeMatrix[8 + row] * tangent[2];
                     }
                     const double length = std::hypot(direction[0], direction[1], direction[2]);
-                    if (!std::isfinite(length) || length <= 1e-12 * frobenius)
+                    if (!std::isfinite(length) || length <= 0.0)
                     {
-                        return FailVertexExtra("TANGENT", vertexIndex, "の node の変換の後の長さが 0", outError);
+                        return FailVertexExtra("TANGENT", vertexIndex, "の node の変換の後の長さが 0 か有限でない", outError);
                     }
                     for (size_t axis = 0; axis < 3; ++axis)
                     {

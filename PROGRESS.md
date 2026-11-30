@@ -13829,3 +13829,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 判断: 前の Notes の「sidecar が向きを変えるときは読んだ TANGENT を捨てて作り直す」は改めた(上の (a))。loose で primitive に material が無いとき、材質 0 の normalTexture による接線の生成はしなくなった(glTF の既定の材質に合わせた。拡張が空になるので出力は今の minor 0 と同じ)。loose で material が非負の整数でない glTF は拒否する(cook と同じ)。
 - 既知の限界: 試験は作らない決まりにより、差し戻しの 4 つの入力(flipV と TANGENT=(1,0,0,1)、属性番号 4294967295・文字列・非整数、material の無い primitive、UV 1e-7 の三角形)は差分と式を読んで確かめただけで、実際の資産では cook・読み込みをしていない。
 - Next: ランナーの評価者の反証(危険地帯: アセットの形式・アセットロード・Public API)。拡張を GPU へ載せて描くのは G17-GR33-RASTER-STREAM・G17-GR33-VISBUFFER-MEGA。
+- U14 読んだ接線の node の変換の後の拒否を、長さが非有限か 0 以下のときだけにする: 着地(直し 0 回)
