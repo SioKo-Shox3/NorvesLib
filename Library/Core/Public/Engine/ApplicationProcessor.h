@@ -6,6 +6,7 @@
 #include "RHI/RHITypes.h"
 #include "Delegate/Delegate.h"
 #include "Engine/DeterministicCapture.h"
+#include "Engine/FatalErrorInfo.h"
 
 #include <cstdint>
 
@@ -79,6 +80,9 @@ namespace NorvesLib::Core::Engine
          */
         void Shutdown();
 
+        /// GEngine を破棄する直前に写した最初の致命的エラーを返す。無ければ false。
+        bool TryGetFatalErrorInfo(FatalErrorInfo& outInfo) const;
+
         /**
          * @brief シングルトンインスタンスを取得
          */
@@ -106,6 +110,8 @@ namespace NorvesLib::Core::Engine
          * @brief 1フレームの処理を実行
          */
         void Tick();
+
+        bool ReportUnrecordedDeviceLost(const char* message) noexcept;
 
         /**
          * @brief プラットフォームメッセージを処理
@@ -174,6 +180,11 @@ namespace NorvesLib::Core::Engine
     private:
         // ApplicationProcessor がデバイス寿命を管理。RenderWorld 終了後に解放。
         RHI::DevicePtr m_Device;
+        // GEngine の破棄後にランチャーへ渡す最初の致命的エラーと、その写しの有無。
+        FatalErrorInfo m_FatalErrorSnapshot;
+        bool m_bHasFatalErrorSnapshot = false;
+        // 喪失が例外として報告されるのを次のフレームまで待つ。
+        bool m_bDeviceLostAwaitingReport = false;
         Container::TSharedPtr<NorvesLib::IWindow> m_InputWindow;
         Delegate<void,bool> m_InputFocusSubscription;
         Engine* m_InputEngine = nullptr; // GEngineとの一致確認用。非所有。
