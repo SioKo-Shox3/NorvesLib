@@ -22,6 +22,7 @@
 #include "Resource/FontAtlas.h"
 #include "Module/ModuleRegistry.h"
 #include "RHI/RHIDeviceFactory.h"
+#include "RHI/RHIErrors.h"
 #include "Platform/PlatformInputDevices.h"
 #include "Debug/DebugConfig.h"
 #include "Debug/Stats.h"
@@ -33,6 +34,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <exception>
 #include <limits>
 
 #ifdef _WIN32
@@ -1218,6 +1220,9 @@ namespace NorvesLib::Core::Engine
         if (!m_FixedStepScheduler->SetRate(fixedRate))
         { LOG_ERROR("固定更新の設定が不正か、既に実行中です");return false; }
         GApplicationLifecycleState = {};
+        m_FatalErrorSnapshot = {};
+        m_bHasFatalErrorSnapshot = false;
+        m_bDeviceLostAwaitingReport = false;
         GApplicationLifecycleState.Processor = this;
         ApplicationInitializeTransaction transaction(*this);
 
@@ -2126,6 +2131,38 @@ namespace NorvesLib::Core::Engine
         return GEngine ? GEngine->GetExitCode() : 0;
     }
 
+    bool ApplicationProcessor::TryGetFatalErrorInfo(FatalErrorInfo& outInfo) const
+    {
+        if (!m_bHasFatalErrorSnapshot)
+        {
+            return false;
+        }
+
+        outInfo = m_FatalErrorSnapshot;
+        return true;
+    }
+
+    bool ApplicationProcessor::ReportUnrecordedDeviceLost(const char* message) noexcept
+    {
+        try
+        {
+            RHI::DeviceLostKind kind{};
+            if (GEngine && m_Device && m_Device->TryGetFatalResultKind(kind))
+            {
+                FatalErrorInfo fatalError;
+                if (!GEngine->TryGetFatalErrorInfo(fatalError))
+                {
+                    const RHI::DeviceLostError error(kind, message);
+                    return GEngine->ReportFatalError(&error, error.what());
+                }
+            }
+        }
+        catch (...)
+        {
+        }
+        return false;
+    }
+
     void ApplicationProcessor::Shutdown()
     {
         LOG_INFO("ApplicationProcessor::Shutdown() - Starting shutdown");
@@ -2181,6 +2218,7 @@ namespace NorvesLib::Core::Engine
                 GEngine->GetRenderWorld().WaitForRender();
                 GEngine->GetRenderWorld().QuiesceAsyncAssetProducersAndWait();
             }
+            ReportUnrecordedDeviceLost("GPU の致命的なエラーが記録されないまま終了処理に入りました");
             // Prepare を待ち、GameMode・World・描画資源を片付ける前にセルを解放する。
             GEngine->GetStreamingSystem().Shutdown();
             if (lifecycle.bJobSystem)
@@ -2253,6 +2291,7 @@ namespace NorvesLib::Core::Engine
             // RHI終了（エンジン層の責務）
             if (lifecycle.bDevice)
             {
+                ReportUnrecordedDeviceLost("終了処理の最後の GPU の待機で致命的なエラーを受けました");
                 m_Device.reset();
                 lifecycle.bDevice = false;
             }
@@ -2320,6 +2359,17 @@ namespace NorvesLib::Core::Engine
         // GEngineを破棄
         if (lifecycle.bEngine)
         {
+            if (GEngine && !m_bHasFatalErrorSnapshot)
+            {
+                try
+                {
+                    m_bHasFatalErrorSnapshot = GEngine->TryGetFatalErrorInfo(m_FatalErrorSnapshot);
+                }
+                catch (...)
+                {
+                    // 写しを作れなくても終了処理を続ける。
+                }
+            }
             DestroyEngine();
             lifecycle.bEngine = false;
         }
@@ -2486,27 +2536,56 @@ namespace NorvesLib::Core::Engine
                                                      bSceneAssembling,
                                                  m_bObservedPendingAssets, m_bAssetSettleBaselineLatched);
                 }
+                try
                 {
-                    // 描画の受け渡し（パケットの確保・待ち・投入）の区間
-                    NorvesLib::Debug::ScopedStat beginFrameScope("GameThread.RenderWorld.BeginFrame", "GameThread");
-                    if (m_FixedFrameClock.IsEnabled() && !bDeterministicCapture)
                     {
-                        renderWorld.SetFixedFrameTime(
-                            m_FixedFrameClock.GetDeltaSeconds(), m_FixedFrameClock.GetTotalSeconds());
+                        // 描画の受け渡し（パケットの確保・待ち・投入）の区間
+                        NorvesLib::Debug::ScopedStat beginFrameScope("GameThread.RenderWorld.BeginFrame", "GameThread");
+                        if (m_FixedFrameClock.IsEnabled() && !bDeterministicCapture)
+                        {
+                            renderWorld.SetFixedFrameTime(
+                                m_FixedFrameClock.GetDeltaSeconds(), m_FixedFrameClock.GetTotalSeconds());
+                        }
+                        renderWorld.BeginFrame();
                     }
-                    renderWorld.BeginFrame();
+                    // BeginFrame で書き込み中パケットが確保された後に overlay 集合を載せる
+                    // (同一フレームで RenderFrame が消費・1 フレーム遅延なし)。空なら完全 no-op。
+                    renderWorld.GetRenderingCoordinator().SetOverlayPassesForNextFrame(
+                        Container::Span<Rendering::IViewPass *>(overlayPasses.data(), overlayPasses.size()));
+                    {
+                        NorvesLib::Debug::ScopedStat renderScope("GameThread.RenderWorld.Render", "GameThread");
+                        renderWorld.Render();
+                    }
+                    {
+                        NorvesLib::Debug::ScopedStat endFrameScope("GameThread.RenderWorld.EndFrame", "GameThread");
+                        renderWorld.EndFrame();
+                    }
                 }
-                // BeginFrame で書き込み中パケットが確保された後に overlay 集合を載せる
-                // (同一フレームで RenderFrame が消費・1 フレーム遅延なし)。空なら完全 no-op。
-                renderWorld.GetRenderingCoordinator().SetOverlayPassesForNextFrame(
-                    Container::Span<Rendering::IViewPass *>(overlayPasses.data(), overlayPasses.size()));
+                catch (const std::exception& exception)
                 {
-                    NorvesLib::Debug::ScopedStat renderScope("GameThread.RenderWorld.Render", "GameThread");
-                    renderWorld.Render();
+                    GEngine->ReportFatalError(&exception, exception.what());
+                    return;
                 }
+                catch (...)
                 {
-                    NorvesLib::Debug::ScopedStat endFrameScope("GameThread.RenderWorld.EndFrame", "GameThread");
-                    renderWorld.EndFrame();
+                    GEngine->ReportFatalError(nullptr, "不明な例外");
+                    return;
+                }
+                RHI::DeviceLostKind kind{};
+                if (m_Device && m_Device->TryGetFatalResultKind(kind))
+                {
+                    FatalErrorInfo fatalError;
+                    if (!GEngine->TryGetFatalErrorInfo(fatalError))
+                    {
+                        if (m_bDeviceLostAwaitingReport)
+                        {
+                            ReportUnrecordedDeviceLost("GPU の致命的なエラーが例外として届かないまま次のフレームに入りました");
+                            return;
+                        }
+
+                        // 描画スレッドが実際の例外の文言で先に記録できるよう、次のフレームまで待つ。
+                        m_bDeviceLostAwaitingReport = true;
+                    }
                 }
                 renderedFrameCount = renderWorld.GetRenderedFrameCount();
                 if (m_ExitAfterRenderedFrames > 0)
