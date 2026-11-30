@@ -14011,3 +14011,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証(危険地帯: アセットの形式・アセットロード・Public API)。拡張を GPU へ載せて描くのは G17-GR33-RASTER-STREAM・G17-GR33-VISBUFFER-MEGA。
 - U14 読んだ接線の node の変換の後の拒否を、長さが非有限か 0 以下のときだけにする: 着地(直し 0 回)
 - U13 loose の任意の属性の accessor・bufferView の数値を整数と範囲で検査して拒否する: 着地(直し 0 回)
+- U15 model の cook の版を 5 に上げ、全体のビルドを通す: 着地(直し 0 回)
