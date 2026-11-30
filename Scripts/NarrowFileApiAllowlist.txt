@@ -7,8 +7,6 @@ Library/Core/Private/Platform/Windows/WindowsPlatformConsole.cpp 3 デバッグ�
 Library/Core/Public/FileStream/FileStream.h 1 FileStream の内部ストリーム型。FileStream.cpp は ToNativePath で変換した wide のパスで開く。
 
 # wide のパスで開く既存のストリーム
-Library/Core/Private/Resource/GltfBufferFile.cpp 1 UTF-8 の URI を wide に変換して組んだ候補パスで開き、読み込み前に大きさの上限を確かめる。
-Library/Core/Private/Resource/ImportSettingsFile.cpp 1 Windows で wide を保持する std::filesystem::path で設定ファイルを開き、検査済みの長さで読む。
 
 # AssetCook の既存コード
 Tools/AssetCook/AssetCookOutput.cpp 6 既存のストリーム型を使う。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
@@ -40,7 +38,7 @@ Tools/AssetCook/TextureAssetSetCook.cpp 1 既存のストリーム型を使う�
 Tools/AssetCook/TextureAssetSetGenerators.cpp 2 既存のストリーム型とパスの構築を含む。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
 Tools/AssetCook/VfxEffectCookCli.cpp 2 既存のストリーム型とパスの構築を含む。UTF-8 マニフェストは G19-GR123-UTF8-MANIFEST で導入する。
 
-# 移行範囲外の既存コード
+# このタスクの paths の外にある既存コード。移すかは別に決める。件数を増やさない
 Game/GameModes/Launcher/LauncherRoutine.cpp 2 未移行。Platform の関数へ移すまで件数を増やさない。
 Game/GameModes/Launcher/LauncherView.cpp 2 未移行。Platform の関数へ移すまで件数を増やさない。
 Game/GameModes/MegaStress/MegaStressRoutine.cpp 1 未移行。Platform の関数へ移すまで件数を増やさない。
@@ -60,3 +58,4 @@ Library/Modules/Audio/Private/Audio/XAudio2Backend.cpp 1 未移行。Platform �
 Library/Modules/Gameplay/Private/Gameplay/Level/LevelEditOperations.cpp 2 未移行。Platform の関数へ移すまで件数を増やさない。
 Tools/ImpostorBaker/ImpostorBakerMeshInput.cpp 1 Windows で wide を保持する std::filesystem::path で開く。未移行。Platform の関数へ移すまで件数を増やさない。
 Tools/ImpostorBaker/ImpostorBakerOutput.cpp 1 Windows で wide を保持する std::filesystem::path で開く。未移行。Platform の関数へ移すまで件数を増やさない。
+Tools/ImpostorBaker/Main.cpp 1 NORVES_ASSET_DIR の narrow 文字列リテラルで std::filesystem::path をコピー初期化する。

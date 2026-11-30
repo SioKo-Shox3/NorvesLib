@@ -13942,3 +13942,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U12 Game の起動処理のパスの扱いから std::filesystem を外す: 着地(直し 0 回)
 - U13 glTF のパスの組み立てを UTF-8 にし、native path の層への出入りを 1 か所にまとめる: 着地(直し 0 回)
 - U10 ログのローテーションを初期化時に確定したディレクトリで行い、移動の失敗で元のログを失わない: 着地(直し 1 回)
+- U14 検査にコピー初期化を足し、許可の表と文字コードの文書を今の形にそろえ、タスクの verify を回す: 着地(直し 0 回)
