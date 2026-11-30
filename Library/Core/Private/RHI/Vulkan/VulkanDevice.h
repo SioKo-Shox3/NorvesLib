@@ -48,6 +48,27 @@ namespace NorvesLib::RHI::Vulkan
     class VulkanSharedDescriptorSetLayout;
     class VulkanGPUResourceAllocator;
 
+    namespace Detail
+    {
+        inline bool TryClassifyDeviceLost(vk::Result result, RHI::DeviceLostKind& outKind)
+        {
+            switch (result)
+            {
+            case vk::Result::eErrorDeviceLost:
+                outKind = RHI::DeviceLostKind::DeviceLost;
+                return true;
+            case vk::Result::eErrorSurfaceLostKHR:
+                outKind = RHI::DeviceLostKind::SurfaceLost;
+                return true;
+            case vk::Result::eErrorOutOfDeviceMemory:
+                outKind = RHI::DeviceLostKind::OutOfDeviceMemory;
+                return true;
+            default:
+                return false;
+            }
+        }
+    } // namespace Detail
+
     enum class ForcedDeviceLostPoint : uint8_t
     {
         None,
@@ -141,6 +162,7 @@ namespace NorvesLib::RHI::Vulkan
         bool IsDeviceLost() const override;
         void MarkDeviceLost(RHI::DeviceLostKind kind) noexcept;
         bool ConsumeForcedDeviceLost(ForcedDeviceLostPoint point) noexcept;
+        void ThrowIfFatalResult(vk::Result result, const char* message);
         API GetAPI() const override { return API::Vulkan; }
         bool IsFormatSupported(Format format, FormatUsage usage) const override;
         const DeviceCapabilities &GetCapabilities() const override { return m_Capabilities; }
