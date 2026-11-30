@@ -15,7 +15,7 @@
 #include "RHI/IGPUResourceAllocator.h"
 #include "RHI/TransientResourcePool.h"
 #include "Logging/LogMacros.h"
-#include "Platform/PlatformFile.h"
+#include "FileStream/FileStream.h"
 
 #include <algorithm>
 #include <cmath>
@@ -97,21 +97,22 @@ namespace NorvesLib::Core::Rendering
                            Lut3dHeader& outHeader,
                            Container::VariableArray<uint8_t>& outTexels)
         {
-            Container::VariableArray<uint8_t> bytes;
-            if (!Platform::ReadFileBytes(path, bytes).bSuccess)
+            auto file = FileStream::FileStream::CreateUnique(
+                path, FileStream::FileMode::Read, FileStream::FileAccess::Read, FileStream::FileShare::ReadWrite);
+            const int64_t fileSize = file && file->IsOpen() ? file->GetSize() : -1;
+            if (fileSize < 0)
             {
                 NORVES_LOG_ERROR("ToneMappingPass", "色のLUTを開けません: %s", path.c_str());
                 return false;
             }
 
             outHeader = {};
-            if (bytes.size() < Lut3dHeaderSize)
+            if (fileSize < Lut3dHeaderSize ||
+                file->Read(&outHeader, sizeof(outHeader)) != sizeof(outHeader))
             {
                 NORVES_LOG_ERROR("ToneMappingPass", "色のLUTの見出しが途中で切れています: %s", path.c_str());
                 return false;
             }
-
-            std::memcpy(&outHeader, bytes.data(), sizeof(outHeader));
 
             const uint64_t lutSize = outHeader.Size;
             const uint64_t payloadSize = lutSize * lutSize * lutSize * Lut3dBytesPerTexel;
@@ -119,7 +120,7 @@ namespace NorvesLib::Core::Rendering
                 outHeader.Size < 2u || outHeader.Size > 256u ||
                 outHeader.Channels != 4u ||
                 outHeader.Format != Lut3dFormatRgba16F ||
-                bytes.size() != Lut3dHeaderSize + payloadSize)
+                static_cast<uint64_t>(fileSize) != Lut3dHeaderSize + payloadSize)
             {
                 NORVES_LOG_ERROR("ToneMappingPass", "色のLUTの見出しが想定の並びと一致しません: %s",
                                  path.c_str());
@@ -127,7 +128,11 @@ namespace NorvesLib::Core::Rendering
             }
 
             outTexels.resize(static_cast<size_t>(payloadSize));
-            std::memcpy(outTexels.data(), bytes.data() + Lut3dHeaderSize, outTexels.size());
+            if (file->Read(outTexels.data(), payloadSize) != payloadSize)
+            {
+                NORVES_LOG_ERROR("ToneMappingPass", "色のLUTのテクセルを読めません: %s", path.c_str());
+                return false;
+            }
             return true;
         }
 

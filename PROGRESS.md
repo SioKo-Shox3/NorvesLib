@@ -14117,3 +14117,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 見た目の変更は無い。Game を日本語（CP932 で表せる）・簡体字・絵文字を含むフォルダへ置いて起動し、ランチャーが出て各シーンへ入れること、`Logs/` のログのローテーション、セーブとロードが動くことを見る。
 - Next: G19-GR123-UTF8-MANIFEST（manifest の activeCodePage と longPathAware、`/utf-8`、AssetCook の `--logical` の非 ASCII の拒否）。
 - Notes: 既存の `std::filesystem::path` は wide から作る形に止め、Platform の関数への置き換えはしていない（`GltfBufferFile.cpp` の `std::ifstream` は wide のパスで開き、読む前に大きさの上限を確かめるために残した）。許可の表には Platform・FileStream の共通の実装と wide のパスで開く経路のほか、`Tools/AssetCook` の既存の箇所と、この項目の paths の外の既存の箇所（Animation・Environment・Scene・VulkanDevice・Game の各シーン・Modules・ImpostorBaker）を件数つきで載せた（paths の外は直さない決まりのため）。シェーダーのソースはバイナリで読むので CRLF のまま shaderc・Slang に渡る（前はテキストモードで LF に変わっていた）。Slang SDK の無い構成でビルドしたので Slang の経路はコードの確認まで。実行ファイルのディレクトリが MAX_PATH 以上のときは、manifest が無いと作業ディレクトリを設定できず、ログを残して起動を失敗で止める（前はパスを取れずに警告を出して続けていた）。
+- U11 色の LUT を長さと見出しを確かめてからテクセルへ直に読む: 着地(直し 0 回)
