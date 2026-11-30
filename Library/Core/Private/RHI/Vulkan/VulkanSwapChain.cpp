@@ -252,6 +252,13 @@ namespace NorvesLib::RHI::Vulkan
         // 完了した通し番号以下で積んだ RHI の資源を破棄する
         m_device->NotifyDeferredDestroyCompleted(m_completedSubmissionSerial);
 
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_device->ConsumeForcedDeviceLost(ForcedDeviceLostPoint::Acquire))
+        {
+            ThrowIfDeviceLost(*m_device, vk::Result::eErrorDeviceLost, "スワップチェーンの画像取得に失敗しました（注入）");
+        }
+#endif
+
         // 次の画像を取得（RenderThread の区間 RT.AcquireImage）
         uint32_t imageIndex = 0;
         const vk::Result acquireResult = [this, &imageIndex]()
@@ -411,6 +418,14 @@ namespace NorvesLib::RHI::Vulkan
         {
             slotCommandLists.push_back(commandLists[index]);
         }
+
+#if NORVES_BUILD_DEVELOPMENT
+        // 終了処理のフェンス待ちが戻るよう、実際に提出してフェンスが通知される状態にしてから注入する。
+        if (m_device->ConsumeForcedDeviceLost(ForcedDeviceLostPoint::Submit))
+        {
+            ThrowIfDeviceLost(*m_device, vk::Result::eErrorDeviceLost, "フレームの送信に失敗しました（注入）");
+        }
+#endif
 
         // プレゼント（RenderThread の区間 RT.Present。作り直しも含める）
         submitStage.End();

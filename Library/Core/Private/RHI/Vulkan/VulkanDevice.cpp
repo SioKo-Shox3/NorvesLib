@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <limits>
 #include <cstring>
+#include <cstdlib>
 #include "Container/Containers.h"
 #include "Thread/Mutex.h"
 #include "Debug/Stats.h"
@@ -1131,6 +1132,38 @@ namespace NorvesLib::RHI::Vulkan
         }
         PickPhysicalDevice();
         CreateLogicalDevice();
+#if NORVES_BUILD_DEVELOPMENT
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#endif
+        const char* forcedDeviceLostValue = std::getenv("NORVESLIB_FORCE_DEVICE_LOST");
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+        if (forcedDeviceLostValue && forcedDeviceLostValue[0] != '\0')
+        {
+            ForcedDeviceLostPoint point = ForcedDeviceLostPoint::None;
+            if (std::strcmp(forcedDeviceLostValue, "submit") == 0)
+            {
+                point = ForcedDeviceLostPoint::Submit;
+            }
+            else if (std::strcmp(forcedDeviceLostValue, "acquire") == 0)
+            {
+                point = ForcedDeviceLostPoint::Acquire;
+            }
+
+            if (point != ForcedDeviceLostPoint::None)
+            {
+                m_forcedDeviceLostPoint.Store(point);
+                NORVES_LOG_WARNING("Vulkan", "DEVICE_LOST_INJECTION armed point=%s", forcedDeviceLostValue);
+            }
+            else
+            {
+                NORVES_LOG_WARNING("Vulkan", "DEVICE_LOST_INJECTION ignored value=%s", forcedDeviceLostValue);
+            }
+        }
+#endif
 #if defined(VK_EXT_device_address_binding_report)
         if (m_bValidationEnabled &&
             m_addressBindingReportFeatures.reportAddressBinding == VK_TRUE)
@@ -3901,6 +3934,17 @@ namespace NorvesLib::RHI::Vulkan
                 // ログの確保に失敗しても喪失の記録は残す。
             }
         }
+    }
+
+    bool VulkanDevice::ConsumeForcedDeviceLost(ForcedDeviceLostPoint point) noexcept
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        return point != ForcedDeviceLostPoint::None &&
+               m_forcedDeviceLostPoint.CompareExchangeStrong(point, ForcedDeviceLostPoint::None);
+#else
+        (void)point;
+        return false;
+#endif
     }
 
     void VulkanDevice::ReportDeviceFaultOnce() noexcept

@@ -13835,3 +13835,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 致命的なエラーの窓の Platform の関数(MessageBoxW): 着地(直し 0 回)
 - U1 RHI の DeviceLostError の型と、VulkanDevice・VulkanSwapChain での印付けと送出: 着地(直し 0 回)
 - U3 FatalErrorInfo を Engine に持たせ、RenderThread・ST の描画・アップロードの窓の例外を 1 本の関数へ流す: 着地(直し 0 回)
+- U4 デバイスロストの注入(NORVESLIB_FORCE_DEVICE_LOST=submit|acquire。開発ビルドだけ): 着地(直し 0 回)
