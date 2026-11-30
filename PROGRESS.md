@@ -13940,3 +13940,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が聴くときの見どころ: 前と同じ。既定の ambience.json と実の入力（天気・時刻・草）がまだ無いので、今はゲームの音は変わらない。G16-GR75-AMBIENCE-CHECK で `Docs/AudioValidation/GR75Acceptance.md` の「環境音」の「作者が聴くときの見どころ」を聴く。
 - Next: G16-GR75-REAL-INPUTS が実の入力と既定の ambience.json をつなぎ、G16-GR75-AMBIENCE-CHECK で起動して聴く。
 - Notes(G16-GR75-AMBIENCE): 全層 0 の group がフェードの途中で 0 になり、同じフェードの中で再び正の重みに戻ると、フェードの残りは止めた時点のゲインから進み具合の分だけ一度に寄る（フェードが終わる `Update` のゲインは目標に一致する）。フェード中に変わる入力は屋内度だけなので、屋内度だけで書いた group が時定数 0 のゾーンを出入りしたときに起こりうる。撮影・計測の確かめは回さない決まり、試験は作らない決まりにより、done-when の試験は作っていない。
+- U21 group の全層 0 の保持の比を、全層 0 に入った Update で 1 度だけ決める形に直し、公開ヘッダと文書をそろえ、タスクの確かめを回す: 着地(直し 1 回)

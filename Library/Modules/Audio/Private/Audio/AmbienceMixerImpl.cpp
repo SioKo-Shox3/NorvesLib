@@ -152,11 +152,12 @@ namespace NorvesLib::Modules::Audio::Private
             }
             if (next.GroupIndex != UINT32_MAX)
             {
-                // 並べ替えは履歴を保つ。構成員が変われば、新しい組には過去の等パワー比がない。
+                // 名前と構成員が同じグループは、履歴と保持の状態を引き継ぐ。
                 auto& group = groups[next.GroupIndex];
                 group.bHasHistory = group.bHasHistory && old != m_Active.Layers.end() && old->GroupIndex != UINT32_MAX &&
                                     m_Active.Groups[old->GroupIndex] == m_Pending.Groups[next.GroupIndex] &&
                                     m_Groups[old->GroupIndex].MemberCount == group.MemberCount;
+                group.bHolding = group.bHasHistory && m_Groups[old->GroupIndex].bHolding;
             }
         }
         for (const auto& previous : m_Layers)
@@ -254,6 +255,32 @@ namespace NorvesLib::Modules::Audio::Private
             }
         }
 
+        // 各層を処理する前に、保持に入るかをグループごとに一度だけ判定し、正の重みに戻ったら保持を解く。
+        // 保持に入る Update だけ、各層の目標を直前のゲイン（履歴がなければ等配分）、始点を直前のゲインに置く。
+        // 全層が 0 の間は保持の比を決め直さない。
+        for (auto& group : m_Groups)
+        {
+            const bool bAllZero = !ExceedsAmbienceGroupSilence(group.MaxWeight);
+            group.bEnteringHold = bAllZero && !group.bHolding;
+            group.bHolding = bAllZero && group.bHolding;
+        }
+        for (size_t i = 0; i < m_Layers.size(); ++i)
+        {
+            const auto groupIndex = m_Active.Layers[i].GroupIndex;
+            if (groupIndex != UINT32_MAX && m_Groups[groupIndex].bEnteringHold)
+            {
+                const auto& group = m_Groups[groupIndex];
+                auto& layer = m_Layers[i];
+                layer.HoldGain = group.bHasHistory ? layer.Gain
+                                                   : static_cast<float>(1.0 / std::sqrt(static_cast<double>(group.MemberCount)));
+                layer.FadeStartGain = layer.Gain;
+            }
+        }
+        for (auto& group : m_Groups)
+        {
+            group.bHolding = group.bHolding || group.bEnteringHold;
+        }
+
         for (size_t i = 0; i < m_Layers.size(); ++i)
         {
             const auto& definition = m_Active.Layers[i];
@@ -266,19 +293,14 @@ namespace NorvesLib::Modules::Audio::Private
             {
                 const auto& group = m_Groups[definition.GroupIndex];
                 // 平滑後の重みの最大が 0 を超えれば、二乗和の平方根を double で使って正規化し、小さい重みどうしの比も保つ。
-                // 全層が 0 のときだけ直前の Update のゲインを保ち（フェードの途中ならその時点の比で止める）、履歴がなければ等配分する。
+                // 全層が 0 のときは、保持に入った Update で一度だけ決めた比を目標にする。
                 if (ExceedsAmbienceGroupSilence(group.MaxWeight))
                 {
                     layer.NormalizedGain = static_cast<float>(layer.SmoothedWeight / group.Norm);
                 }
-                else if (!group.bHasHistory)
-                {
-                    layer.NormalizedGain = static_cast<float>(1.0 / std::sqrt(static_cast<double>(group.MemberCount)));
-                }
                 else
                 {
-                    layer.NormalizedGain = layer.Gain;
-                    layer.FadeStartGain = layer.Gain;
+                    layer.NormalizedGain = layer.HoldGain;
                 }
             }
 

@@ -67,6 +67,7 @@ namespace NorvesLib::Modules::Audio::Private
             float TargetWeight = 0.0f;
             float SmoothedWeight = -1.0f; ///< 新しい層は最初の目標値で初期化する。
             float NormalizedGain = 0.0f;
+            float HoldGain = 0.0f; ///< グループの全層が 0 の間の目標。保持に入った Update で一度だけ決める。
             float FadeStartGain = 0.0f;
             double FadeEnergy = 0.0;
             float Gain = 0.0f;
@@ -80,6 +81,8 @@ namespace NorvesLib::Modules::Audio::Private
             double FadeEnergy = 0.0;
             float MaxWeight = 0.0f; ///< 平滑後の重みの最大。0 のときだけグループを無音とみなす。
             bool bHasHistory = true; ///< 再読込時には構成員全員の履歴を引き継げるか調べる。
+            bool bHolding = false; ///< 全層 0 の保持中。各層の保持のゲインは正の重みに戻るまで決め直さない。
+            bool bEnteringHold = false; ///< この Update で各層の保持のゲインとフェードの始点を決める。
         };
 
         struct BusFade
