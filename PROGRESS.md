@@ -14070,3 +14070,28 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: 2dd970426 と同じ木(単位の作業ツリー)で `cmake --build build --config Debug --target AssetCook Game -- /m:1` が EXIT=0・error C/LNK/MSB 0 件で、`GLTFAnalyzer.cpp` をコンパイルし `Core.lib`・`AssetCook.exe`・`Game.exe` までリンクした(`.harness/relay/G17-GR33-STATIC-IMPORT-U16-verify.txt`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(25/1)。
 - 既知の限界: 試験は作らない決まりにより、拒否の各場合は差分を読んで確かめただけで、実際の glTF では読み込みをしていない。見た目は変わらない(拡張はまだ GPU へ載らない)。
 - Next: 拡張の頂点を GPU へ載せて描くのは G17-GR33-RASTER-STREAM・G17-GR33-VISBUFFER-MEGA。
+
+- U1 PCG32 の乱数ストリームと CPU の位置のハッシュを Core に足す: 着地(直し 0 回)
+- U2 GLSL の位置のハッシュ（CPU と同じ式）を足す: 着地(直し 0 回)
+- U3 決定論の方針の文書を足す: 着地(直し 0 回)
+- U4 用途別のストリームの登録簿を Engine に置き、--seed を解釈する: 着地(直し 0 回)
+## G18-GR126-RANDOM-STREAMS（2026-11-30、run 20261130-112819 の反復 1）
+- Done: 用途別の乱数ストリームとハッシュを足した。`Random/RandomStream.h`（PCG32。`RandomStreamState` は trivially copyable、`Save`/`Restore` と 32 桁の 16 進の往復、`NextUIntBelow` は Lemire の方式）、`Random/RandomHash.h`・`Assets/Shaders/Common/Hash.glsl`（32bit の整数だけの `NvHash32`・`NvHashCombine`・`NvHashCell`・`NvHashToUnit`・`NvHashPosition`。GLSL は uint だけ）、`Random/RandomStreamRegistry.h`（`ERandomStreamId{Gameplay, AI, Cosmetic, Audio}`、MasterSeed と ID のハッシュから派生、`Engine::Engine::GetRandomStreams()` のメンバ。Debug・RelWithDebInfo では初期化前と GameThread 以外からの `GetStream` をエラーのログにして nullptr）。起動引数 `--seed=<uint64>` を ApplicationProcessor で読み、未指定・不正なら時刻から作り、`RANDOM_MASTER_SEED seed=<n> source=arg|clock` を 1 行出す。方針は `Docs/Architecture/Determinism.md`。
+- 確かめ: タスクの verify のビルドの行（試験のターゲットを外した形）`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで）。編集した既存ファイル（CMakeLists.txt・Engine.h・ApplicationProcessor.cpp）は `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。`Hash.glsl` は BOM を外した写しを glslangValidator で SPIR-V まで通した（BOM はエンジンの `ShaderManager.cpp` が外すので、Common の他の include と同じく BOM 付きのまま）。
+- 人が見るときの見どころ: 画面に出る変更は無い。Game を起動するとログに `RANDOM_MASTER_SEED seed=<n> source=clock` が 1 行出て、`--seed=<n>` を付けると `source=arg` になる。
+- Next: 乱数を引くゲームプレイ・AI のコードは `GEngine->GetRandomStreams().GetStream(ERandomStreamId::Gameplay)` などから引く。セーブ（GR76）は Gameplay・AI の `RandomStreamState` と MasterSeed を残す。
+- Notes: 試験は作らない・回さない決まりにより、done-when (5) の `RandomStreamTest`・`RandomHashTest`・`RandomHashVulkanTest` は作っていない（Test の木も無い）。既存の草・風・粒子・フィルムグレイン・RTGI の局所のハッシュと `Random::Generator` は変えていない。`--seed=` を複数渡すと最後の値を使い、最後が不正なら時刻に倒す。
+- U7 レビュー済みの U5 の差分（パッチ）をこの実行枠で当てる: 着地(直し 0 回)
+- U6 NextFloatRange の桁あふれと --seed の桁数の制限を直す: 着地(直し 0 回)
+## G18-GR126-RANDOM-STREAMS（2026-11-30、run 20261130-155226 の反復 2。差し戻しの直し）
+- Done: 差し戻しの 3 点を直した。(1) `NvHashPosition` のセルを除算の丸めに頼らず、座標とセルの大きさの浮動小数点のビット列から uint32 の整数演算だけで求める手順にし、CPU（`RandomHash.h`/`.cpp`）と GLSL（`Hash.glsl`）で同じ手順にした（例の `position=41, cellSize=41` も両方でセル 1）。NaN・無限大・範囲外・正でないセルの大きさも決まった値にし、`Determinism.md` の「境界の数 ULP 以内で別のセル」の記述を直した。(2) `--seed=` の 20 桁の長さの制限を外し、範囲は桁ごとの桁あふれの検査で拒むようにした（`--seed=000000000000000000001` は 1、`18446744073709551615` は UINT64_MAX、`18446744073709551616` は拒否）。(3) `NextFloatRange` を double で補間して .cpp へ移し、有限の両端（±FLT_MAX）でも有限の値を返す。`min < max` なら [min, max)、等しければ min、`min > max` なら (max, min] で、どの場合も状態を 1 回だけ進める。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで。エラーの行 0）。編集した既存ファイルは `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。リポジトリ外の一時の Node で `NextFloatRange` の 6 例（`Math.fround` で float の丸めを写す）と `--seed` の 3 例（BigInt）を照合して全件合格。セルの手順は BigInt の厳密な floor と 100000 点で一致。
+- 人が見るときの見どころ: 画面に出る変更は無い。`--seed=000000000000000000001` で起動するとログが `RANDOM_MASTER_SEED seed=1 source=arg` になる。
+- Next: ゲームプレイ・AI の乱数は `GEngine->GetRandomStreams().GetStream(ERandomStreamId::Gameplay)` などから引く。セーブ（GR76）は Gameplay・AI の `RandomStreamState` と MasterSeed を残す。
+- Notes: 試験は作らない・回さない決まりにより、done-when (5) の `RandomStreamTest`・`RandomHashTest`・`RandomHashVulkanTest` は作っていない。
+## G18-GR126-RANDOM-STREAMS 仕上げ（2026-11-30、run 20261130-171137 の反復 1）
+- Done: `NvFloorToCell` で座標かセルの大きさが非正規化数のときにセル 0 とする今の規定を仕様として確定し、実装と文書は変えずに閉じた。`git diff ac3daff06 HEAD -- Library Assets Docs` の差は統合ブランチから入った `Library/Core/CMakeLists.txt` の 2 行（`CookedCollisionLoader.cpp`・`CookedCollisionFormat.h`）だけで、`Library/Core/Public/Random`・`Library/Core/Private/Random`・`Assets/Shaders/Common/Hash.glsl`・`Docs/Architecture/Determinism.md` は ac3daff06 と同一。
+- 確かめ: 統合ブランチを取り込んだ後に、タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`RandomStream.cpp`・`RandomStreamRegistry.cpp`・`RandomHash.cpp`・`ApplicationProcessor.cpp` を再コンパイルして `Game.exe` まで。エラーの行 0、コンパイラの警告 0）。
+- 人が見るときの見どころ: 画面に出る変更は無い。Game を起動するとログに `RANDOM_MASTER_SEED seed=<n> source=clock` が 1 行出て、`--seed=<n>` を付けると `source=arg` になる。
+- Next: GPU と CPU のハッシュの一致と起動のシードのログを実機で確かめる作業は `G18-GR126-CHECK` に残っている。ゲームプレイ・AI の乱数は `GEngine->GetRandomStreams().GetStream(ERandomStreamId::Gameplay)` などから引く。
+- Notes: 非正規化数（|x| < 1.2e-38）の座標とセルの大きさは正確な floor を求めずセル 0 とする。GPU は非正規化数を 0 に切り捨てることがあり、切り捨てた座標は ±0 でセル 0 に入るので、正確な floor にすると負の非正規化数で CPU が -1・GPU が 0 と食い違う。今の規定なら CPU と GLSL がどの入力のビット列でも同じセルを返す。done-when の (5) の試験（`RandomStreamTest`・`RandomHashTest`・`RandomHashVulkanTest`）は、試験を作らない・回さない決まりにより外した。
