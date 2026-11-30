@@ -14308,3 +14308,42 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い。Game を起動するとログに `RANDOM_MASTER_SEED seed=<n> source=clock` が 1 行出て、`--seed=<n>` を付けると `source=arg` になる。
 - Next: GPU と CPU のハッシュの一致と起動のシードのログを実機で確かめる作業は `G18-GR126-CHECK` に残っている。ゲームプレイ・AI の乱数は `GEngine->GetRandomStreams().GetStream(ERandomStreamId::Gameplay)` などから引く。
 - Notes: 非正規化数（|x| < 1.2e-38）の座標とセルの大きさは正確な floor を求めずセル 0 とする。GPU は非正規化数を 0 に切り捨てることがあり、切り捨てた座標は ±0 でセル 0 に入るので、正確な floor にすると負の非正規化数で CPU が -1・GPU が 0 と食い違う。今の規定なら CPU と GLSL がどの入力のビット列でも同じセルを返す。done-when の (5) の試験（`RandomStreamTest`・`RandomHashTest`・`RandomHashVulkanTest`）は、試験を作らない・回さない決まりにより外した。
+
+## G19-GR123-UTF8-PATHS(2026-11-30、run 20261130-105213)
+- U1 Platform の UTF-8 ⇔ wide の変換と、UTF-8 のパスで使うファイルの共通関数: 着地(直し 0 回)
+- U8 実行ファイルのパスと作業ディレクトリを wide の API にし、起動時の失敗の理由を残す: 着地(直し 0 回)
+- U2 FileStream・AssetFileReader・Logger のローテーションを wide のパスにする: 着地(直し 0 回)
+- U4 スクリプトのソースと glTF の資産のパスを wide から作る: 着地(直し 0 回)
+- U5 統計のトレースの出力を UTF-8 のパスで開く: 着地(直し 0 回)
+- U6 Game の起動処理のファイルとパスの扱いを UTF-8 にする: 着地(直し 0 回)
+- U3 描画と Vulkan のシェーダーの読み書きを Platform の関数へ寄せる: 着地(直し 1 回)
+- U7 narrow のファイル API の静的な検査・許可の表・文字コードの設計の文書と、タスクの verify: 着地(直し 0 回)
+- Done: 内部のパスは UTF-8 の `Container::String`、Win32 の境界で wide へ変える規則にそろえた。`Platform/PlatformString.h` に `Utf8ToWide`・`WideToUtf8`（不正な入力は失敗）、`PlatformFile.h` に `ToNativePath`（絶対化して `\\?\`・`\\?\UNC\` を付け、manifest 無しで 260 文字を超えるパスを扱う）・`OpenFileUtf8`・`DirectoryExists`・`CreateDirectories`・`MoveFileReplace` を足し、G8 の変換をここへ寄せた。`FileStream::Open` は wide のパスで開き、`AssetFileReader` は `UNICODE` 限定の変換を消して `DiagnoseOpenFailure` を `GetFileAttributesW` にした。`GetExecutablePath` は `GetModuleFileNameW`（32767 文字まで）、`SetWorkingDirectory` は `SetCurrentDirectoryW` とエラーコードを返す多重定義、`AppLauncher::InitializePlatform` は失敗のパスとエラーコードをログに残して失敗を返す。ログのローテーション、EXR の出力（一時ファイルも UTF-8 のパスで開いて `exr_writer_begin_stream` に渡す）、色の LUT・NeuralBRDF・シェーダーのソース（`ReadFileBytes`）、描画グラフのダンプ、スクリプトのソース、glTF の資産のパス（wide から `std::filesystem::path` を作る）、統計のトレース、`GameApplicationHandler.cpp` を直した。`Scripts/CheckNarrowFileApis.ps1` と `Scripts/NarrowFileApiAllowlist.txt`（52 ファイル・112 件）、`Docs/Architecture/TextEncodingAndPaths.md` を足した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（エラー 0 件。`Game.exe` まで通った）。`powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/CheckNarrowFileApis.ps1` が EXIT=0「問題なし（52 ファイル・112 件を許可の表で許す）」。一時のディレクトリの `Game/Probe.cpp` に narrow の 3 行と wide の 2 行を書いて回すと narrow の 3 件だけが出て EXIT=1。出力は `.harness/runs/20261130-105213/G19-GR123-UTF8-PATHS-U7-verify.txt`。
+- 扱わなかったもの: done-when の (0)・(4) の試験 `NonAsciiPathNoManifestTest` と、検査の ctest `NarrowFileApiCheckTest` の登録は、試験を作らない決まりで作っていない。verify の ctest の行は回していない。
+- 人が見るときの見どころ: 見た目の変更は無い。Game を日本語（CP932 で表せる）・簡体字・絵文字を含むフォルダへ置いて起動し、ランチャーが出て各シーンへ入れること、`Logs/` のログのローテーション、セーブとロードが動くことを見る。
+- Next: G19-GR123-UTF8-MANIFEST（manifest の activeCodePage と longPathAware、`/utf-8`、AssetCook の `--logical` の非 ASCII の拒否）。
+- Notes: 既存の `std::filesystem::path` は wide から作る形に止め、Platform の関数への置き換えはしていない（`GltfBufferFile.cpp` の `std::ifstream` は wide のパスで開き、読む前に大きさの上限を確かめるために残した）。許可の表には Platform・FileStream の共通の実装と wide のパスで開く経路のほか、`Tools/AssetCook` の既存の箇所と、この項目の paths の外の既存の箇所（Animation・Environment・Scene・VulkanDevice・Game の各シーン・Modules・ImpostorBaker）を件数つきで載せた（paths の外は直さない決まりのため）。シェーダーのソースはバイナリで読むので CRLF のまま shaderc・Slang に渡る（前はテキストモードで LF に変わっていた）。Slang SDK の無い構成でビルドしたので Slang の経路はコードの確認まで。実行ファイルのディレクトリが MAX_PATH 以上のときは、manifest が無いと作業ディレクトリを設定できず、ログを残して起動を失敗で止める（前はパスを取れずに警告を出して続けていた）。
+- U11 色の LUT を長さと見出しを確かめてからテクセルへ直に読む: 着地(直し 0 回)
+- U9 Platform の UTF-8 のパスの関数・長い入力の絶対化・作業ディレクトリの短い名前への退避: 着地(直し 0 回)
+- U12 Game の起動処理のパスの扱いから std::filesystem を外す: 着地(直し 0 回)
+- U13 glTF のパスの組み立てを UTF-8 にし、native path の層への出入りを 1 か所にまとめる: 着地(直し 0 回)
+- U10 ログのローテーションを初期化時に確定したディレクトリで行い、移動の失敗で元のログを失わない: 着地(直し 1 回)
+- U14 検査にコピー初期化を足し、許可の表と文字コードの文書を今の形にそろえ、タスクの verify を回す: 着地(直し 0 回)
+## G19-GR123-UTF8-PATHS 差し戻しの直し(2026-11-30、run 20261130-155225)
+- Done: ログは初期化でパスを `Platform::GetAbsolutePath` で絶対パスに確定し、全世代のバックアップをログと同じディレクトリに置く（前は作業ディレクトリに作っていた）。現在のログを移せなければ切り詰めずに追記で開き直し、標準エラーに理由とパスを出す。`UpdateConfig` はファイルを開き直さないので、開いているログのパスを保つ。`ToNativePath` は UTF-16 で MAX_PATH 未満の入力だけを `GetFullPathNameW` に渡し、長い入力は字面の正規化（区切り・`.`・`..`、Win32 と同じ末尾の `.` と空白の扱い）と現在のディレクトリの結合で絶対化してから `\\?\` を付ける。`SetWorkingDirectory` は長さで設定できないとき `GetShortPathNameW` の 8.3 の短い名前で設定し直す。UTF-8 のままパスを組む `GetAbsolutePath`・`IsAbsolutePath`・`GetParentPath`・`JoinPath`・`NormalizePathLexically`・`PathExists` を `PlatformFile.h` に足し、`GameApplicationHandler.cpp` と `GLTFAnalyzer.cpp` のパスの組み立てをこれにして、`std::filesystem` を扱う中継の関数（`ToFilesystemPath`・`FromFilesystemPath`・`PathToUtf8`・`GenericPathToUtf8`）を消した。glTF の native path の層（AssetCook と共有し、前から `std::filesystem::path` で組む）との変換は `Resource/GltfNativePath.h` の `MakeNativeSourcePath`・`NativeSourcePathToUtf8` の 2 つにまとめ、`GltfBufferFile.cpp`・`ImportSettingsFile.cpp` は `FileStream` で開いて長さと上限を確かめてから読む。色の LUT は `FileStream` で開き、長さと見出しを確かめてからテクセルへ直に読む（全体を先に読む形をやめた）。検査に `std::filesystem::path x = <narrow>` のコピー初期化（文字列リテラル・大文字のマクロ・`.c_str()`・`.data()`・`.string()` で終わる式）を足し、許可の表は 51 ファイル・111 件（`GltfBufferFile.cpp`・`ImportSettingsFile.cpp` を外し、`Tools/ImpostorBaker/Main.cpp` を足した）。`Docs/Architecture/TextEncodingAndPaths.md` を今の実装にそろえた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（`Game.exe` まで通った）。`powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/CheckNarrowFileApis.ps1` が EXIT=0「問題なし（51 ファイル・111 件を許可の表で許す）」。一時ファイルにコピー初期化の narrow の 4 行と、wide・パスの式の 5 行を書いて回すと narrow の 4 件だけが出て EXIT=1（一時ファイルは消した）。glTF の変更は Core と AssetCook の Debug のビルド（EXIT=0）で確かめた。出力は `.harness/runs/20261130-155225/G19-GR123-UTF8-PATHS-U14-verify.txt`。verify の ctest の行は、試験を回さない決まりで回していない。
+- 人が見るときの見どころ: 見た目の変更は無い。Game を 260 文字を超える深さのフォルダ（日本語・簡体字・絵文字を含む）に置いて起動し、ランチャーが出て各シーンへ入れること（作業ディレクトリは 8.3 の短い名前で設定される）、ログが大きくなったときのバックアップがログと同じフォルダにできることを見る。
+- Notes: `ToNativePath` の長い経路では `NUL` などの予約のデバイス名を写像しない。8.3 の短い名前を作らないボリュームに MAX_PATH を超える深さで置くと、manifest の longPathAware が無い限り作業ディレクトリを設定できず、ログを残して起動を止める。許可の表の「このタスクの paths の外にある既存コード」の 21 ファイル・37 件（Game の各シーン・`CameraScript.cpp`・Animation・Environment・Scene・`VulkanDevice.cpp`・Modules の Audio と Gameplay・ImpostorBaker）は移していない。done-when (3) は許可の表を Platform と AssetCook に限るが、これらは paths の外にあるので、移すかを `blocked/G19-GR123-UTF8-PATHS.md` で決めてもらう。
+## G19-GR123-UTF8-PATHS paths の外の 21 ファイルの移行(2026-11-30、run 20261130-155225・反復 2)
+- Done: 判断役の判断(案 A)に従い、`TASKS.md` のこの項目の `paths` に、許可の表の「paths の外にある既存コード」の 21 ファイルをファイル単位で足した。
+- In progress: 移行を 7 単位に切った。U15 シーン・Prefab・マーカーの保存を `WriteFileAtomic` に、U16 Animation・Environment の読み込みを FileStream に、U17 `VulkanDevice` のシンボルの検索パスと診断のディレクトリ・XAudio2 の DLL を wide に、U18 ランチャー・カメラの台本・戦闘の撮影先を UTF-8 に、U19 Rendering3DTest・荒野・MegaStress の読み込みを UTF-8 に、U20 ImpostorBaker の入出力を UTF-8 に、U21 許可の表を共通の実装と AssetCook だけにして検査と Game・ImpostorBaker・AssetCook のビルドを通す。
+- Notes: U15〜U17 を渡したが、Codex の利用枠が尽きていて(「2026-12-03 20:43 まで」)何も変えずに終わった。3 つは `review`(変更 0)のまま残っている。再開したら `fix`(同じブリーフ)で渡し直すか、drop して切り直す。U18〜U21 は `todo`。
+
+## G19-GR123-UTF8-PATHS 仕上げ(2026-11-30、run 20261130-205217)
+- Done: 判断役の判断に従い、コードは変えずにこの項目を閉じた。統合ブランチを取り込み、`TASKS.md` のこの項目の欄を書き換え後の done-when・verify・paths に合わせた。paths の外に残る 21 ファイル・37 件は、許可の表に件数つきで載せたまま増加だけを止める。`git diff 7c9b1f30e HEAD^1 -- Library Game Scripts Docs Tools` が空で、検査とパスの扱いの実装は前回の着地から変わっていない。
+- 確かめ: 取り込み後の HEAD で `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(エラー 0 件。`Game.exe` まで通った)。`powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/CheckNarrowFileApis.ps1` が EXIT=0(51 ファイル・111 件を許可の表で許す。取り込んだ他の項目の分で件数は増えていない)。
+- 人が見るときの見どころ: 見た目の変更は無い。Game を日本語・簡体字・絵文字を含むフォルダへ置いて起動し、ランチャーが出てログが同じフォルダに書かれること。manifest の無い経路では、paths の外の箇所(シーン・Prefab・マーカーの保存、アニメのメタデータとソケット、環境データと気象のプリセット、Vulkan のシンボルの場所、XAudio2 の DLL、ランチャーのサムネイルとカメラの台本)が非 ASCII の場所で失敗しうる。
+- Next: G19-GR123-UTF8-MANIFEST(manifest の activeCodePage と longPathAware、`/utf-8`、AssetCook の `--logical` の非 ASCII の拒否)。
+- Notes: 試験(先に再現・`NonAsciiPathNoManifestTest`・ctest の登録)は試験を作らない決まりにより作っていない。
+- Notes: 要起票: paths の外に残る narrow のファイル API(NarrowFileApiAllowlist.txt の末尾の節、21 ファイル・37 件: Scene の保存・Gameplay のマーカー・Animation・Environment・VulkanDevice・XAudio2・Game の各シーンとカメラの台本・ImpostorBaker)を Platform の UTF-8 の関数へ移し、許可の表から外す。計画とブリーフは .harness/relay/G19-GR123-UTF8-PATHS.md の U15〜U21 と -U15〜-U21.brief.md
