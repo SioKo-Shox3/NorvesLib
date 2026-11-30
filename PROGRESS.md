@@ -14026,3 +14026,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR118-RUNTIME-CHECK（実機での注入と窓の確かめ）。
 - U6 すべての提出の経路で vk::Result を保ち、致命的な結果の分類と 1 回限りの注入を共有する: 着地(直し 0 回)
 - U8 描画スレッドの合流の後で記録を写してランチャーへ渡し、取りこぼした喪失も記録し、ログが無いときは場所を出さない: 着地(直し 0 回)
+- U7 アップロードの汎用の catch で DeviceLostError を投げ直し、直前に載せたアセットの名前を個々の転送の前に記録する: 着地(直し 0 回)
