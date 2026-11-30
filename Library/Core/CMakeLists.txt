@@ -619,6 +619,7 @@ set(PRIVATE_SOURCES
     Private/Random/RandomDistributions.cpp
     Private/Random/RandomUtility.cpp
     Private/Random/RandomStream.cpp
+    Private/Random/RandomStreamRegistry.cpp
     Private/Random/RandomHash.cpp
     # FileStream
     Private/FileStream/FileStream.cpp
@@ -1122,6 +1123,7 @@ set(PUBLIC_HEADERS
     Public/Random/RandomDistributions.h
     Public/Random/RandomUtility.h
     Public/Random/RandomStream.h
+    Public/Random/RandomStreamRegistry.h
     Public/Random/RandomHash.h
     # FileStream
     Public/FileStream/IFileStream.h

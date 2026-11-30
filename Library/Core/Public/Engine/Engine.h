@@ -4,6 +4,7 @@
 #include "Debug/EngineChecks.h"
 #include "Engine/DeterministicCapture.h"
 #include "Engine/TimeSystem.h"
+#include "Random/RandomStreamRegistry.h"
 #include "Engine/SimulationPauseState.h"
 #include "Engine/FixedStepFrameTiming.h"
 #include "GameMode/IStateMachine.h"
@@ -578,6 +579,15 @@ namespace NorvesLib::Core::Engine
         {
             return m_TimeSystem;
         }
+        // 用途別の乱数ストリーム。GameThread 専用。
+        NorvesLib::Random::RandomStreamRegistry& GetRandomStreams()
+        {
+            return m_RandomStreams;
+        }
+        const NorvesLib::Random::RandomStreamRegistry& GetRandomStreams() const
+        {
+            return m_RandomStreams;
+        }
         SimulationPauseState& GetSimulationPauseState()
         {
             return m_SimulationPauseState;
@@ -674,6 +684,7 @@ namespace NorvesLib::Core::Engine
         Streaming::StreamingSystem m_StreamingSystem;
         Vegetation::Vegetation m_Vegetation;
         TimeSystem m_TimeSystem;
+        NorvesLib::Random::RandomStreamRegistry m_RandomStreams;
         SimulationPauseState m_SimulationPauseState;
 
         // シーン空間検索（GEngine配下で実体保持）

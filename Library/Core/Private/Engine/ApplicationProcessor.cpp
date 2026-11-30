@@ -1016,6 +1016,41 @@ namespace
         return true;
     }
 
+    bool TryParseSeedOption(const String& argument, uint64_t& outSeed, bool& bMatched)
+    {
+        const String prefix = TEXT("--seed=");
+        bMatched = argument.size() >= prefix.size() &&
+                   argument.substr(0, prefix.size()) == prefix;
+        if (!bMatched)
+        {
+            return false;
+        }
+
+        const String value = argument.substr(prefix.size());
+        if (value.empty() || value.size() > 20u)
+        {
+            return false;
+        }
+
+        uint64_t parsed = 0u;
+        for (const auto character : value)
+        {
+            if (character < TEXT('0') || character > TEXT('9'))
+            {
+                return false;
+            }
+            const uint64_t digit = static_cast<uint64_t>(character - TEXT('0'));
+            if (parsed > (UINT64_MAX - digit) / 10u)
+            {
+                return false;
+            }
+            parsed = parsed * 10u + digit;
+        }
+
+        outSeed = parsed;
+        return true;
+    }
+
     // --sw-raster-max-px=<正の数>（ソフトウェアラスタへ振り分けるクラスタの画面上の半径（画素）のしきい値）
     bool TryParseSwRasterMaxPixelsOption(const String& argument, float& outMaxPixels, bool& bMatched)
     {
@@ -1333,8 +1368,21 @@ namespace NorvesLib::Core::Engine
         {
             LOG_INFO("ApplicationProcessor boot option enable_canvas_view=true");
         }
+        uint64_t masterSeed = 0u;
+        bool bSeedFromArgument = false;
         for (size_t i = 0; i < args.size(); ++i)
         {
+            bool bMatchedSeed = false;
+            const bool bParsedSeed = TryParseSeedOption(args[i], masterSeed, bMatchedSeed);
+            if (bMatchedSeed)
+            {
+                bSeedFromArgument = bParsedSeed;
+                if (!bParsedSeed)
+                {
+                    LOG_WARNING("ApplicationProcessor の起動引数 --seed を無視します。uint64 の範囲の10進整数を指定してください");
+                }
+            }
+
             bool bParsedMultiThreadedRendering = false;
             bool bMatchedRenderThread = false;
             const Detail::ExitFrameArgumentResult exitFrameArgument =
@@ -1665,6 +1713,17 @@ namespace NorvesLib::Core::Engine
                 LOG_WARNING("ApplicationProcessor runtime option --window-size ignored: <幅>x<高さ>（幅は 64 から 7680、高さは 64 から 4320）で指定する");
             }
         }
+
+        const auto seedSource = bSeedFromArgument
+                                    ? NorvesLib::Random::ERandomSeedSource::Argument
+                                    : NorvesLib::Random::ERandomSeedSource::Clock;
+        if (!bSeedFromArgument)
+        {
+            masterSeed = NorvesLib::Random::RandomStreamRegistry::MakeClockSeed();
+        }
+        GEngine->GetRandomStreams().Initialize(masterSeed, seedSource);
+        LOG_INFO("RANDOM_MASTER_SEED seed=%llu source=%s",
+                 static_cast<unsigned long long>(masterSeed), bSeedFromArgument ? "arg" : "clock");
 
         // 決定的な撮影: 経過時間を 1/60 秒に固定し、描画は1フレームずつGameThreadで行う（RenderThread が
         // フレームを飛ばしたり遅れたりして、撮る瞬間の履歴が変わらないようにする）。
