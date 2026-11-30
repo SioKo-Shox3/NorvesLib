@@ -1,7 +1,6 @@
 ﻿#include "Boot/AppLauncher.h"
 #include "Boot/BootConfig.h"
 #include "Engine/ApplicationProcessor.h"
-#include "Engine/Engine.h"
 #include "Debug/DebugConfig.h"
 #include "Debug/Stats.h"
 #include "Logging/LoggingModule.h"
@@ -168,9 +167,15 @@ namespace NorvesLib::Core::Boot
 
     int RunApplication(const BootConfig& config)
     {
-        // ロガーがファイルを開いた時点の作業ディレクトリで絶対パスにする。
-        const Container::String logFullPath = Platform::ResolveFullPathForDisplay(
-            Logging::Logger::GetInstance().GetConfig().logFilePath);
+        Container::String logFullPath;
+#if NORVES_ENABLE_LOGGING
+        const auto& logConfig = Logging::Logger::GetInstance().GetConfig();
+        if (logConfig.outputType == Logging::LogOutput::File || logConfig.outputType == Logging::LogOutput::Both)
+        {
+            // ロガーがファイルを開いた時点の作業ディレクトリで絶対パスにする。
+            logFullPath = Platform::ResolveFullPathForDisplay(logConfig.logFilePath);
+        }
+#endif
 
         // プラットフォーム初期化（作業ディレクトリ設定）
         if (!InitializePlatform(config))
@@ -197,20 +202,16 @@ namespace NorvesLib::Core::Boot
         // ApplicationProcessor を使用
         auto& processor = Engine::ApplicationProcessor::GetInstance();
 
-        if (!processor.Initialize(effectiveConfig))
+        const bool bInitialized = processor.Initialize(effectiveConfig);
+        int exitCode = -1;
+        if (bInitialized)
         {
-            Engine::ApplicationProcessor::DestroyInstance();
-            ShutdownPlatform(config);
-            return -1;
+            exitCode = processor.Run();
+            processor.Shutdown();
         }
 
-        int exitCode = processor.Run();
-
-        // Shutdown でエンジンが破棄される前に致命的エラーを写す。
         Engine::FatalErrorInfo fatalError;
-        const bool hasFatalError = Engine::GEngine && Engine::GEngine->TryGetFatalErrorInfo(fatalError);
-
-        processor.Shutdown();
+        const bool hasFatalError = processor.TryGetFatalErrorInfo(fatalError);
         Engine::ApplicationProcessor::DestroyInstance();
 
         ShutdownPlatform(config);
@@ -225,11 +226,15 @@ namespace NorvesLib::Core::Boot
             {
                 const bool gpuError = fatalError.Kind == Engine::FatalErrorKind::GpuDeviceLost ||
                                       fatalError.Kind == Engine::FatalErrorKind::GpuOutOfMemory;
-                const char8_t* messagePrefix = gpuError
-                                                  ? u8"GPU ドライバーのエラーでゲームを終了します。\nログ: "
-                                                  : u8"予期しないエラーでゲームを終了します。\nログ: ";
-                Container::String message(reinterpret_cast<const char*>(messagePrefix));
-                message += logFullPath;
+                const char8_t* messageText = gpuError
+                                                 ? u8"GPU ドライバーのエラーでゲームを終了します。"
+                                                 : u8"予期しないエラーでゲームを終了します。";
+                Container::String message(reinterpret_cast<const char*>(messageText));
+                if (!logFullPath.empty())
+                {
+                    message += reinterpret_cast<const char*>(u8"\nログ: ");
+                    message += logFullPath;
+                }
                 Platform::ShowFatalErrorDialog(reinterpret_cast<const char*>(u8"エラー"), message.c_str());
             }
 

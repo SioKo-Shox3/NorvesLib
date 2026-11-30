@@ -22,6 +22,7 @@
 #include "Resource/FontAtlas.h"
 #include "Module/ModuleRegistry.h"
 #include "RHI/RHIDeviceFactory.h"
+#include "RHI/RHIErrors.h"
 #include "Platform/PlatformInputDevices.h"
 #include "Debug/DebugConfig.h"
 #include "Debug/Stats.h"
@@ -1219,6 +1220,9 @@ namespace NorvesLib::Core::Engine
         if (!m_FixedStepScheduler->SetRate(fixedRate))
         { LOG_ERROR("固定更新の設定が不正か、既に実行中です");return false; }
         GApplicationLifecycleState = {};
+        m_FatalErrorSnapshot = {};
+        m_bHasFatalErrorSnapshot = false;
+        m_bDeviceLostAwaitingReport = false;
         GApplicationLifecycleState.Processor = this;
         ApplicationInitializeTransaction transaction(*this);
 
@@ -2127,6 +2131,37 @@ namespace NorvesLib::Core::Engine
         return GEngine ? GEngine->GetExitCode() : 0;
     }
 
+    bool ApplicationProcessor::TryGetFatalErrorInfo(FatalErrorInfo& outInfo) const
+    {
+        if (!m_bHasFatalErrorSnapshot)
+        {
+            return false;
+        }
+
+        outInfo = m_FatalErrorSnapshot;
+        return true;
+    }
+
+    bool ApplicationProcessor::ReportUnrecordedDeviceLost(const char* message) noexcept
+    {
+        try
+        {
+            if (GEngine && m_Device && m_Device->IsDeviceLost())
+            {
+                FatalErrorInfo fatalError;
+                if (!GEngine->TryGetFatalErrorInfo(fatalError))
+                {
+                    const RHI::DeviceLostError error(RHI::DeviceLostKind::DeviceLost, message);
+                    return GEngine->ReportFatalError(&error, error.what());
+                }
+            }
+        }
+        catch (...)
+        {
+        }
+        return false;
+    }
+
     void ApplicationProcessor::Shutdown()
     {
         LOG_INFO("ApplicationProcessor::Shutdown() - Starting shutdown");
@@ -2182,6 +2217,7 @@ namespace NorvesLib::Core::Engine
                 GEngine->GetRenderWorld().WaitForRender();
                 GEngine->GetRenderWorld().QuiesceAsyncAssetProducersAndWait();
             }
+            ReportUnrecordedDeviceLost("デバイスの喪失が記録されないまま終了処理に入りました");
             // Prepare を待ち、GameMode・World・描画資源を片付ける前にセルを解放する。
             GEngine->GetStreamingSystem().Shutdown();
             if (lifecycle.bJobSystem)
@@ -2321,6 +2357,17 @@ namespace NorvesLib::Core::Engine
         // GEngineを破棄
         if (lifecycle.bEngine)
         {
+            if (GEngine && !m_bHasFatalErrorSnapshot)
+            {
+                try
+                {
+                    m_bHasFatalErrorSnapshot = GEngine->TryGetFatalErrorInfo(m_FatalErrorSnapshot);
+                }
+                catch (...)
+                {
+                    // 写しを作れなくても終了処理を続ける。
+                }
+            }
             DestroyEngine();
             lifecycle.bEngine = false;
         }
@@ -2519,8 +2566,23 @@ namespace NorvesLib::Core::Engine
                 }
                 catch (...)
                 {
-                    GEngine->ReportFatalError(nullptr, "unknown exception");
+                    GEngine->ReportFatalError(nullptr, "不明な例外");
                     return;
+                }
+                if (m_Device && m_Device->IsDeviceLost())
+                {
+                    FatalErrorInfo fatalError;
+                    if (!GEngine->TryGetFatalErrorInfo(fatalError))
+                    {
+                        if (m_bDeviceLostAwaitingReport)
+                        {
+                            ReportUnrecordedDeviceLost("デバイスの喪失が例外として届かないまま次のフレームに入りました");
+                            return;
+                        }
+
+                        // 描画スレッドが実際の例外の文言で先に記録できるよう、次のフレームまで待つ。
+                        m_bDeviceLostAwaitingReport = true;
+                    }
                 }
                 renderedFrameCount = renderWorld.GetRenderedFrameCount();
                 if (m_ExitAfterRenderedFrames > 0)
