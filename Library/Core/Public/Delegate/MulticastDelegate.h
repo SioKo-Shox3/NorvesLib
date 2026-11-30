@@ -1,16 +1,28 @@
 ﻿#pragma once
 
 #include "Delegate.h"
+#include "../Container/PointerTypes.h"
 #include "../Container/VariableArray.h"
+#include "../Thread/Atomic.h"
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <utility>
 
 namespace NorvesLib::Core
 {
 
 /**
  * @brief 複数の関数を登録して一括呼び出しするためのマルチキャストデリゲートクラス
- * @tparam RetType 戻り値の型（戻り値は無視されるためvoidのみサポート）
  * @tparam Args 引数の型...
+ *
+ * 配送(Broadcast)の最中に購読を変えても次が成り立つ。
+ * - 配送中に受け手を Remove・Clear しても未定義の動作にならない。外した受け手は、その配送の残りでは呼ばれない。
+ * - 配送を始めた時点で登録されていて外されなかった受け手は、登録の順に 1 回ずつ呼ばれる。
+ * - 配送中に Add した受け手は、その配送では呼ばれず、後から始まる配送(入れ子の配送を含む)から呼ばれる。
+ * - 受け手の中から同じデリゲートの Broadcast を呼んでも(入れ子の配送)上の 3 つが成り立つ。
+ *   配送中に外した項目は、一番外の配送が終わってから配列から詰める。
+ * 配送中のこのデリゲート自身の破棄と、配送中のデリゲートを move の元にすることは対象外(呼び出し側が局所の複製で備える)。
  */
 template<typename... Args>
 class MulticastDelegate
@@ -18,40 +30,184 @@ class MulticastDelegate
 private:
     // マルチキャストデリゲートでは戻り値を扱わないため、内部的にはvoidを返すデリゲートを使用
     using DelegateType = Delegate<void, Args...>;
-    
-    // 登録された関数のリスト
-    NorvesLib::Core::Container::VariableArray<DelegateType> m_Delegates;
-    
+
+    // 登録された 1 件。配送中に配列が再確保されても呼び出し中の受け手が動かないよう、ヒープに置いて住所を固定する
+    struct Entry
+    {
+        template<typename... CtorArgs>
+        explicit Entry(CtorArgs&&... ctorArgs)
+            : Callback(std::forward<CtorArgs>(ctorArgs)...)
+        {
+        }
+
+        DelegateType Callback;
+        // 配送中に外された印。印の付いた項目は呼ばれず、一番外の配送の終わりに詰める
+        bool bRemoved = false;
+    };
+
+    using EntryArray = NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::TUniquePtr<Entry>>;
+
+    // 配送の深さを数え、一番外の配送の終わりに外した項目を詰める(受け手が例外を投げても走る)
+    class BroadcastScope
+    {
+    public:
+        explicit BroadcastScope(const MulticastDelegate& owner) noexcept
+            : m_Owner(owner)
+        {
+            m_Owner.m_BroadcastDepth.FetchAdd(1, std::memory_order_relaxed);
+        }
+
+        ~BroadcastScope()
+        {
+            if (m_Owner.m_BroadcastDepth.FetchSub(1, std::memory_order_relaxed) == 1 && m_Owner.m_RemovedCount > 0)
+            {
+                m_Owner.CompactRemovedEntries();
+            }
+        }
+
+        BroadcastScope(const BroadcastScope&) = delete;
+        BroadcastScope& operator=(const BroadcastScope&) = delete;
+
+    private:
+        const MulticastDelegate& m_Owner;
+    };
+
+    // 登録された関数のリスト(const の Broadcast の終わりに詰めるため mutable)
+    mutable EntryArray m_Entries;
+    // 印の付いた項目の数(配送中でなければ 0)
+    mutable std::size_t m_RemovedCount = 0;
+    // 入れ子を含めた配送の深さ。配送中でない並行の Broadcast どうしを競合させないためアトミックで数える
+    mutable NorvesLib::Thread::Atomic<std::uint32_t> m_BroadcastDepth{0};
+
 public:
     /**
      * @brief デフォルトコンストラクタ
      */
     MulticastDelegate() = default;
-    
+
     /**
-     * @brief デリゲートにバインドされている関数の数を取得
+     * @brief 複製の構築。外されていない受け手だけを登録の順に複製する
+     * @param other 複製元
+     */
+    MulticastDelegate(const MulticastDelegate& other)
+        : m_Entries(CopyLiveEntries(other))
+    {
+    }
+
+    /**
+     * @brief move の構築。相手の受け手を引き取り、相手を空にする
+     * @param other move 元
+     */
+    MulticastDelegate(MulticastDelegate&& other) noexcept
+        : m_Entries(std::move(other.m_Entries))
+        , m_RemovedCount(std::exchange(other.m_RemovedCount, 0))
+    {
+        other.m_Entries.clear();
+    }
+
+    ~MulticastDelegate() = default;
+
+    /**
+     * @brief 複製の代入。配送中なら今の受け手に印を付けて残し、相手の受け手の複製を末尾へ足す
+     * @param other 複製元
+     * @return 自身への参照
+     */
+    MulticastDelegate& operator=(const MulticastDelegate& other)
+    {
+        if (this != &other)
+        {
+            EntryArray copied = CopyLiveEntries(other);
+            if (IsBroadcasting())
+            {
+                // 先に確保しておき、印を付けた後の追加では失敗しないようにする
+                m_Entries.reserve(m_Entries.size() + copied.size());
+                Clear();
+                for (auto& entry : copied)
+                {
+                    m_Entries.push_back(std::move(entry));
+                }
+            }
+            else
+            {
+                m_Entries = std::move(copied);
+                m_RemovedCount = 0;
+            }
+        }
+        return *this;
+    }
+
+    /**
+     * @brief move の代入。配送中なら今の受け手に印を付けて残し、相手の受け手を末尾へ移す
+     * @param other move 元(空になる)
+     * @return 自身への参照
+     * @note 配送中の代入は末尾への追加に確保が要り、確保に失敗すると noexcept によって終了する
+     */
+    MulticastDelegate& operator=(MulticastDelegate&& other) noexcept
+    {
+        if (this != &other)
+        {
+            if (IsBroadcasting())
+            {
+                m_Entries.reserve(m_Entries.size() + other.GetSize());
+                Clear();
+                for (auto& entry : other.m_Entries)
+                {
+                    if (!entry->bRemoved)
+                    {
+                        m_Entries.push_back(std::move(entry));
+                    }
+                }
+            }
+            else
+            {
+                m_Entries = std::move(other.m_Entries);
+                m_RemovedCount = other.m_RemovedCount;
+            }
+            other.m_Entries.clear();
+            other.m_RemovedCount = 0;
+        }
+        return *this;
+    }
+
+    /**
+     * @brief デリゲートにバインドされている関数の数を取得(配送中に外した受け手は数えない)
      * @return 登録されている関数の数
      */
     size_t GetSize() const
     {
-        return m_Delegates.size();
+        return m_Entries.size() - m_RemovedCount;
     }
-    
+
     /**
      * @brief デリゲートが空かどうか確認
      * @return 関数が一つも登録されていない場合true
      */
     bool IsEmpty() const
     {
-        return m_Delegates.empty();
+        return GetSize() == 0;
     }
-    
+
     /**
      * @brief すべての登録された関数をクリア
+     *
+     * 配送中は呼び出し中の受け手を破棄しないよう印だけを付け、一番外の配送の終わりに詰める。
      */
     void Clear()
     {
-        m_Delegates.clear();
+        if (IsBroadcasting())
+        {
+            for (const auto& entry : m_Entries)
+            {
+                if (!entry->bRemoved)
+                {
+                    entry->bRemoved = true;
+                    ++m_RemovedCount;
+                }
+            }
+            return;
+        }
+        m_Entries.clear();
+        m_RemovedCount = 0;
     }
     
     /**
@@ -61,7 +217,7 @@ public:
      */
     MulticastDelegate& Add(void(*function)(Args...))
     {
-        m_Delegates.emplace_back(function);
+        m_Entries.push_back(NorvesLib::Core::Container::MakeUnique<Entry>(function));
         return *this;
     }
     
@@ -74,7 +230,7 @@ public:
     {
         if (delegate.IsBound())
         {
-            m_Delegates.push_back(delegate);
+            m_Entries.push_back(NorvesLib::Core::Container::MakeUnique<Entry>(delegate));
         }
         return *this;
     }
@@ -88,7 +244,7 @@ public:
     template<typename F>
     MulticastDelegate& Add(F&& functor)
     {
-        m_Delegates.emplace_back(std::forward<F>(functor));
+        m_Entries.push_back(NorvesLib::Core::Container::MakeUnique<Entry>(std::forward<F>(functor)));
         return *this;
     }
     
@@ -103,7 +259,7 @@ public:
     template<typename T, typename Method>
     MulticastDelegate& Add(T* instance, Method method)
     {
-        m_Delegates.emplace_back(instance, method);
+        m_Entries.push_back(NorvesLib::Core::Container::MakeUnique<Entry>(instance, method));
         return *this;
     }
     
@@ -148,13 +304,23 @@ public:
     
     /**
      * @brief マルチキャストデリゲートに登録されたすべての関数を実行
-     * @param args 関数に渡す引数
+     * @param args 関数に渡す引数(各受け手へ同じ値を lvalue で渡す)
+     *
+     * 始めた時点で登録されていた受け手を登録の順に呼ぶ。途中で外された受け手は飛ばし、途中で足された受け手は呼ばない。
+     * 受け手の中から Add・Remove・Clear・Broadcast を呼んでよい。
      */
     void Broadcast(Args... args) const
     {
-        for (const auto& delegate : m_Delegates)
+        BroadcastScope scope(*this);
+        const std::size_t count = m_Entries.size();
+        // 配送中の Add で配列が再確保されても添字は有効なので、毎回取り直す。詰めるのは一番外の配送の終わりだけ
+        for (std::size_t index = 0; index < count && index < m_Entries.size(); ++index)
         {
-            delegate.InvokeIfBound(std::forward<Args>(args)...);
+            const Entry* entry = m_Entries[index].get();
+            if (!entry->bRemoved)
+            {
+                entry->Callback.InvokeIfBound(args...);
+            }
         }
     }
     
@@ -209,21 +375,82 @@ public:
     
 private:
     /**
+     * @brief 配送中かどうか(入れ子の配送を含む)
+     */
+    bool IsBroadcasting() const
+    {
+        return m_BroadcastDepth.Load(std::memory_order_relaxed) != 0;
+    }
+
+    /**
      * @brief デリゲートをリストから削除する内部関数
      * @param delegate 削除するデリゲート
+     *
+     * 一致する項目を全部外す。配送中は印だけを付け、一番外の配送の終わりに詰める。
      */
     void RemoveDelegate(const DelegateType& delegate)
     {
-        m_Delegates.erase(
-            std::remove_if(
-                m_Delegates.begin(), 
-                m_Delegates.end(), 
-                [&delegate](const DelegateType& item) {
-                    return item == delegate;
+        if (IsBroadcasting())
+        {
+            for (const auto& entry : m_Entries)
+            {
+                if (!entry->bRemoved && entry->Callback == delegate)
+                {
+                    entry->bRemoved = true;
+                    ++m_RemovedCount;
                 }
-            ), 
-            m_Delegates.end()
+            }
+            return;
+        }
+        m_Entries.erase(
+            std::remove_if(
+                m_Entries.begin(),
+                m_Entries.end(),
+                [&delegate](const auto& entry) {
+                    return entry->bRemoved || entry->Callback == delegate;
+                }
+            ),
+            m_Entries.end()
         );
+        m_RemovedCount = 0;
+    }
+
+    /**
+     * @brief 印の付いた項目を配列から詰める(一番外の配送の終わりに呼ぶ)
+     */
+    void CompactRemovedEntries() const noexcept
+    {
+        m_Entries.erase(
+            std::remove_if(
+                m_Entries.begin(),
+                m_Entries.end(),
+                [](const auto& entry) {
+                    return entry->bRemoved;
+                }
+            ),
+            m_Entries.end()
+        );
+        m_RemovedCount = 0;
+    }
+
+    /**
+     * @brief 外されていない受け手を登録の順に複製する
+     * @param source 複製元
+     * @return 複製した項目の配列
+     */
+    static EntryArray CopyLiveEntries(const MulticastDelegate& source)
+    {
+        EntryArray copied;
+        copied.reserve(source.GetSize());
+        for (const auto& entry : source.m_Entries)
+        {
+            const Entry& sourceEntry = *entry;
+            if (!sourceEntry.bRemoved)
+            {
+                copied.push_back(NorvesLib::Core::Container::MakeUnique<Entry>(sourceEntry.Callback));
+            }
+        }
+        return copied;
     }
 };
 
