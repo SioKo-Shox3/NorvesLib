@@ -1,20 +1,20 @@
 ﻿// ラスタのIBLとパストレーサーが共有するsplit-sum DFG LUTの生成。
 #pragma once
 
+#include "Math/HalfFloat.h"
+
 #include <cstdint>
 
 namespace NorvesLib::Core::Rendering
 {
+    // 共有の半精度変換を、既存の呼び出し元のためにこの名前空間でも公開する。
+    using ::NorvesLib::Math::FloatToHalfRne;
+
     /** @brief DFG LUTの一辺（横=NdotV、縦=roughness） */
     inline constexpr uint32_t DfgLutSize = 256u;
 
     /** @brief LUT各画素を積分するHammersley試料数 */
     inline constexpr uint32_t DfgLutSampleCount = 4096u;
-
-    /**
-     * @brief float32をfloat16へ最近接偶数丸めで変換する。
-     */
-    uint16_t FloatToHalfRne(float value);
 
     /**
      * @brief GGX（Smith k=roughness^2/2）のsplit-sum係数A・BをR16G16_FLOATで並べたLUTを返す。
