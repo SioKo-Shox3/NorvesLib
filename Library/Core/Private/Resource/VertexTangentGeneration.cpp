@@ -15,7 +15,64 @@ namespace NorvesLib::Core::AssetImport
         {
             double Tangent[3] = {};
             double Bitangent[3] = {};
+            double Magnitude = 0.0;
         };
+
+        struct ImportTangentTransform
+        {
+            size_t SourceAxis[3];
+            float DirectionSign[3];
+            bool bFlipW;
+        };
+
+        /** @brief 取り込みの回転・鏡映と UV 反転を接線の成分の対応にまとめる。 */
+        bool BuildImportTangentTransform(const ImportSettings& settings, ImportTangentTransform& outTransform)
+        {
+            const auto up = static_cast<uint8_t>(settings.Up);
+            const auto forward = static_cast<uint8_t>(settings.Forward);
+            if (up / 2 >= 3 || forward / 2 >= 3)
+            {
+                return false;
+            }
+
+            // ImportTransform.cpp の BuildRotation と同じ行列を組み立てる。
+            float rotation[3][3] = {};
+            rotation[1][up / 2] = up % 2 == 0 ? 1.0f : -1.0f;
+            rotation[2][forward / 2] = forward % 2 == 0 ? 1.0f : -1.0f;
+            const auto& u = rotation[1];
+            const auto& f = rotation[2];
+            rotation[0][0] = u[1] * f[2] - u[2] * f[1];
+            rotation[0][1] = u[2] * f[0] - u[0] * f[2];
+            rotation[0][2] = u[0] * f[1] - u[1] * f[0];
+            if (settings.bMirrorX)
+            {
+                for (float& value : rotation[0])
+                {
+                    value = -value;
+                }
+            }
+
+            const float uvSign = settings.bFlipU ? -1.0f : 1.0f;
+            for (size_t row = 0; row < 3; ++row)
+            {
+                size_t column = 0;
+                while (column < 3 && rotation[row][column] == 0.0f)
+                {
+                    ++column;
+                }
+                if (column == 3)
+                {
+                    return false;
+                }
+                outTransform.SourceAxis[row] = column;
+                outTransform.DirectionSign[row] = rotation[row][column] * uvSign;
+            }
+
+            // MirrorX は行列式を負にして接線空間を裏返す。FlipU は接線だけ、FlipV は従法線だけを逆にする。
+            // いずれも cross(N, T) * w を変換後の従法線にそろえるため w を反転する。
+            outTransform.bFlipW = (settings.bMirrorX != settings.bFlipU) != settings.bFlipV;
+            return true;
+        }
 
         /** @brief 頂点のフィールド全体がストライド内に収まるか調べる。 */
         bool HasVertexField(size_t offset, size_t size, size_t stride)
@@ -106,7 +163,7 @@ namespace NorvesLib::Core::AssetImport
             const double product1 = du1 * dv2;
             const double product2 = du2 * dv1;
             const double determinant = product1 - product2;
-            const double tolerance = 1e-12 * std::max(1.0, std::abs(product1) + std::abs(product2));
+            const double tolerance = 1e-12 * (std::abs(product1) + std::abs(product2));
             if (!std::isfinite(determinant) || std::abs(determinant) <= tolerance)
             {
                 return;
@@ -125,8 +182,10 @@ namespace NorvesLib::Core::AssetImport
                 }
             }
 
+            const double magnitude = std::hypot(directions.Tangent[0], directions.Tangent[1], directions.Tangent[2]);
             for (uint32_t index : triangle)
             {
+                sums[index].Magnitude += magnitude;
                 for (size_t axis = 0; axis < 3; ++axis)
                 {
                     sums[index].Tangent[axis] += directions.Tangent[axis];
@@ -152,9 +211,15 @@ namespace NorvesLib::Core::AssetImport
             {
                 tangent[axis] = sums.Tangent[axis] - normal[axis] * projection;
             }
-            if (!Normalize(tangent, 1e-8))
+            const double length = std::sqrt(Dot(tangent, tangent));
+            if (!(sums.Magnitude > 0.0) || !std::isfinite(sums.Magnitude) ||
+                !std::isfinite(length) || length <= 1e-6 * sums.Magnitude)
             {
                 return;
+            }
+            for (double& component : tangent)
+            {
+                component /= length;
             }
 
             const double cross[3] = {
@@ -339,22 +404,18 @@ namespace NorvesLib::Core::AssetImport
             return true;
         }
 
-        const bool bDiscardImportTangents = input.Import &&
-            (input.Import->Up != SignedAxis::PositiveY || input.Import->Forward != SignedAxis::PositiveZ ||
-             input.Import->bMirrorX || input.Import->bFlipU || input.Import->bFlipV);
-        const bool bUseImportTangents = !input.Tangents.empty() && !bDiscardImportTangents;
+        const bool bUseImportTangents = !input.Tangents.empty();
+        ImportTangentTransform importTransform = {};
+        const bool bValidImportTransform = !bUseImportTangents || !input.Import ||
+            BuildImportTangentTransform(*input.Import, importTransform);
 
-        // 変換前の接線を破棄する場合も、その値を検証する。
-        if (bDiscardImportTangents && !input.Tangents.empty())
+        double frobenius = 0.0;
+        if (bUseImportTangents && bHasNodeTransform)
         {
-            for (size_t vertexIndex = 0; vertexIndex < input.VertexCount; ++vertexIndex)
-            {
-                float tangent[4];
-                if (!ReadImportTangent(input.Tangents.data() + vertexIndex * 4, vertexIndex, tangent, outError))
-                {
-                    return false;
-                }
-            }
+            const auto& matrix = input.NodeMatrix;
+            frobenius = std::hypot(std::hypot(matrix[0], matrix[1], matrix[2]),
+                                   std::hypot(matrix[4], matrix[5], matrix[6]),
+                                   std::hypot(matrix[8], matrix[9], matrix[10]));
         }
 
         Container::VariableArray<float> generatedTangents;
@@ -384,7 +445,7 @@ namespace NorvesLib::Core::AssetImport
                                          input.NodeMatrix[8 + row] * tangent[2];
                     }
                     const double length = std::hypot(direction[0], direction[1], direction[2]);
-                    if (!std::isfinite(length) || length <= 1e-12)
+                    if (!std::isfinite(length) || length <= 1e-12 * frobenius)
                     {
                         return FailVertexExtra("TANGENT", vertexIndex, "の node の変換の後の長さが 0", outError);
                     }
@@ -393,6 +454,22 @@ namespace NorvesLib::Core::AssetImport
                         tangent[axis] = static_cast<float>(direction[axis] / length);
                     }
                     if (input.NodeDeterminant < 0.0)
+                    {
+                        tangent[3] = -tangent[3];
+                    }
+                }
+                if (input.Import)
+                {
+                    if (!bValidImportTransform)
+                    {
+                        return FailVertexExtra("TANGENT", vertexIndex, "の import の向きの設定が回転にならない", outError);
+                    }
+                    const float direction[3] = {tangent[0], tangent[1], tangent[2]};
+                    for (size_t axis = 0; axis < 3; ++axis)
+                    {
+                        tangent[axis] = importTransform.DirectionSign[axis] * direction[importTransform.SourceAxis[axis]];
+                    }
+                    if (importTransform.bFlipW)
                     {
                         tangent[3] = -tangent[3];
                     }
