@@ -1,5 +1,7 @@
 ﻿#include "CookedTextureUpload.h"
 
+#include "RHI/RHIErrors.h"
+
 #include <exception>
 #include <limits>
 #include <utility>
@@ -346,6 +348,10 @@ namespace NorvesLib::Core::Rendering
                     result.UploadedBytes += slicePitch;
                 }
             }
+        }
+        catch (const RHI::DeviceLostError &)
+        {
+            throw;
         }
         catch (const std::exception &)
         {

@@ -9458,7 +9458,7 @@
 - notes: GR81 の手順 (3)（ロードマップ 3095 行）。ロードマップの前提「ColliderComponent に局所姿勢を足す SetLocalPose と BuildBroadphase での合成」は済んでいる（`ColliderComponent.h:22-26`、`PhysicsModule.cpp:639-672・1338`。回転つきは非一様な拡大を保守的に包む）。形状は球・箱・カプセルだけ（`ColliderComponent.h` の `EColliderShape`）。「Dynamic ボディは親を持つと無効になる」は推定（ロードマップ 3095 行）なので、Dynamic＋複合を拒否する形にして推定に頼らない。ColliderComponent の形は PROPERTY でないのでシーンの保存では戻らない（3252 行）ため、資産からの組み立ては読み込みのたびに行う（GR92 の `G12-GR92-ASSET-BIND` の束縛の口に載せるのは G12 の範囲）。非同期の読み込み・セルの出し入れ（GR40）への載せは G12 の範囲で、ここは同期の読みまで。危険地帯（Public API・Object の寿命・アセットロード）なので評価者を通す。共有のファイル（試験の束の `CMakeLists.txt`）は差分を小さくする。試験を足す理由: 子の局所の姿勢・Remove の漏れは、見えない壁か素通りとして遊んでいるときにだけ出て、撮影・ログでは気づけず黙って起きる。
 
 ## G19-GR118-FATAL-ERROR: GPU のデバイスロストなどの致命的なエラーに型を付けて 1 本の経路で終了させ、ログの場所を知らせる窓を出す
-- status: todo
+- status: done
 - gr: GR118
 - done-when: (1) 型:
   - `Library/Core/Public/RHI/RHIErrors.h` に `RHI::DeviceLostError`(`std::runtime_error` 派生。種別 DeviceLost・SurfaceLost・OutOfDeviceMemory)を置き、`IDevice::IsDeviceLost()`(既定 false)と `VulkanDevice::MarkDeviceLost()` を持つ。

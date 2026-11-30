@@ -14,6 +14,7 @@
 #include <limits>
 #include "Resource/SkeletalGltfDecode.h"
 
+#include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
 #include "Rendering/MegaGeometry/MeshClusterizer.h"
 #include "Rendering/ProceduralMeshGenerator.h"
@@ -1466,6 +1467,10 @@ namespace NorvesLib::Core::ResourceIO
             }
             if (request->Result.bSuccess)
             {
+                if (Engine::GEngine)
+                {
+                    Engine::GEngine->NoteGpuUploadAsset(request->ResolvedPath.c_str());
+                }
                 modelHandle = FinalizeModelStaging(
                     request->Result.Staging,
                     resources,
