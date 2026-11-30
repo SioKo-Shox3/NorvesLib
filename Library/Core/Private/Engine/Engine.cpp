@@ -5,7 +5,10 @@
 #include "Component/GroundContactComponent.h"
 #include "Logging/LogMacros.h"
 #include "Module/ModuleRegistry.h"
+#include "RHI/IDevice.h"
+#include "RHI/RHIErrors.h"
 #include <cmath>
+#include <cstring>
 
 namespace NorvesLib::Core::Engine
 {
@@ -80,6 +83,102 @@ namespace NorvesLib::Core::Engine
         {
             Module::GetModuleRegistry().DispatchPauseStateChanged(reasons);
         });
+    }
+
+    bool Engine::ReportFatalError(const std::exception* exception, const char* fallbackMessage) noexcept
+    {
+        const char* message = exception ? exception->what() : (fallbackMessage ? fallbackMessage : "");
+        const char* gpuName = "";
+        char lastGpuUploadAsset[sizeof(m_LastGpuUploadAsset)]{};
+        FatalErrorKind kind = FatalErrorKind::Unknown;
+        bool bRecorded = false;
+
+        try
+        {
+            Container::TSharedPtr<RHI::IDevice> device;
+            {
+                Thread::ScopedLock lock(m_FatalErrorMutex);
+                if (!m_bHasFatalErrorInfo)
+                {
+                    if (const auto* deviceError = dynamic_cast<const RHI::DeviceLostError*>(exception))
+                    {
+                        kind = deviceError->GetKind() == RHI::DeviceLostKind::OutOfDeviceMemory
+                            ? FatalErrorKind::GpuOutOfMemory
+                            : FatalErrorKind::GpuDeviceLost;
+                    }
+
+                    std::memcpy(lastGpuUploadAsset, m_LastGpuUploadAsset, sizeof(lastGpuUploadAsset));
+                    try
+                    {
+                        device = GetRenderWorld().GetRenderingCoordinator().GetDevice();
+                        if (device)
+                        {
+                            if (kind == FatalErrorKind::Unknown && device->IsDeviceLost())
+                            {
+                                kind = FatalErrorKind::GpuDeviceLost;
+                            }
+                            gpuName = device->GetCapabilities().DeviceName;
+                        }
+
+                        m_FatalErrorInfo.Message = message;
+                        m_FatalErrorInfo.LastGpuUploadAsset = lastGpuUploadAsset;
+                        m_FatalErrorInfo.GpuName = gpuName;
+                    }
+                    catch (...)
+                    {
+                        // 文字列の確保に失敗しても、種別と確保できた項目を残す。
+                    }
+
+                    m_FatalErrorInfo.Kind = kind;
+                    m_bHasFatalErrorInfo = true;
+                    bRecorded = true;
+                }
+            }
+
+            if (bRecorded)
+            {
+                NORVES_LOG_ERROR("Engine",
+                                 "FATAL_ERROR kind=%s gpu=\"%s\" last_upload=\"%s\" message=\"%s\"",
+                                 ToString(kind), gpuName, lastGpuUploadAsset, message);
+            }
+            else
+            {
+                NORVES_LOG_ERROR("Engine", "FATAL_ERROR_IGNORED");
+            }
+        }
+        catch (...)
+        {
+            // 記録やログ出力で例外が発生しても、終了要求は発行する。
+        }
+
+        RequestExit(1);
+        return bRecorded;
+    }
+
+    bool Engine::TryGetFatalErrorInfo(FatalErrorInfo& outInfo) const
+    {
+        Thread::ScopedLock lock(m_FatalErrorMutex);
+        if (!m_bHasFatalErrorInfo)
+        {
+            return false;
+        }
+
+        outInfo = m_FatalErrorInfo;
+        return true;
+    }
+
+    void Engine::NoteGpuUploadAsset(const char* name)
+    {
+        Thread::ScopedLock lock(m_FatalErrorMutex);
+        size_t index = 0;
+        if (name)
+        {
+            for (; index < sizeof(m_LastGpuUploadAsset) - 1 && name[index] != '\0'; ++index)
+            {
+                m_LastGpuUploadAsset[index] = name[index];
+            }
+        }
+        m_LastGpuUploadAsset[index] = '\0';
     }
 
     void Engine::UpdateWorldFieldInteractors()

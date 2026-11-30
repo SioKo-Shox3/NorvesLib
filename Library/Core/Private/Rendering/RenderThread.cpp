@@ -466,11 +466,19 @@ namespace NorvesLib::Core::Rendering
                     }
                     m_Coordinator->ReleasePacket(packetToRecycle);
                 };
-                auto handleFatalRenderThreadFailure = [this, packet, &recyclePacket](const char* message)
+                auto handleFatalRenderThreadFailure = [this, packet, &recyclePacket](
+                    const std::exception* exception, const char* message)
                 {
-                    NORVES_LOG_ERROR("Rendering",
-                                     "RenderThread stopped after an unhandled exception: %s",
-                                     message);
+                    try
+                    {
+                        NORVES_LOG_ERROR("Rendering",
+                                         "RenderThread stopped after an unhandled exception: %s",
+                                         message);
+                    }
+                    catch (...)
+                    {
+                        // 診断ログを出せなくても、パケットの回収と致命的エラーの報告を続ける。
+                    }
                     m_bShouldExit.Store(true, std::memory_order_release);
                     recyclePacket(packet);
 
@@ -486,7 +494,7 @@ namespace NorvesLib::Core::Rendering
 
                     if (Engine::GEngine)
                     {
-                        Engine::GEngine->RequestExit(1);
+                        Engine::GEngine->ReportFatalError(exception, message);
                     }
                     m_IdleCondition.NotifyAll();
                 };
@@ -556,11 +564,11 @@ namespace NorvesLib::Core::Rendering
                 }
                 catch (const std::exception& exception)
                 {
-                    handleFatalRenderThreadFailure(exception.what());
+                    handleFatalRenderThreadFailure(&exception, exception.what());
                 }
                 catch (...)
                 {
-                    handleFatalRenderThreadFailure("unknown exception");
+                    handleFatalRenderThreadFailure(nullptr, "unknown exception");
                 }
             }
 
