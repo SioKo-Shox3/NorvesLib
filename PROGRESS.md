@@ -13832,3 +13832,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U14 読んだ接線の node の変換の後の拒否を、長さが非有限か 0 以下のときだけにする: 着地(直し 0 回)
 - U13 loose の任意の属性の accessor・bufferView の数値を整数と範囲で検査して拒否する: 着地(直し 0 回)
 - U15 model の cook の版を 5 に上げ、全体のビルドを通す: 着地(直し 0 回)
+
+## G17-GR33-STATIC-IMPORT(2 周目の差し戻しの直し。2026-11-30、run 20261130-155223)
+- Done: 読んだ TANGENT に node の変換を当てた後の拒否を、長さが 0 か有限でないときだけにした(`1e-12·フロベニウスノルム` の閾値を外した。node の正則性は `GltfNodeTransform.cpp` で検査済み。TANGENT=(1,0,0,1) で node の Y 軸だけを 2^40 倍しても +X・w=+1 で残る)。
+- Done: loose(`GLTFAnalyzer.cpp`)で、TANGENT・COLOR_0・TEXCOORD_1 の accessor の bufferView・byteOffset・componentType・count と、参照する bufferView の buffer・byteOffset・byteLength・byteStride が、数値・有限・非負・整数・UINT32_MAX 以下でないとき(必須の欄が無いときも)は理由つきで拒否する(count が 3.5、byteOffset が 4294967296 など)。省略できる欄(byteOffset・byteStride)は省略のときだけ既定値 0。必須の属性(POSITION・NORMAL・TEXCOORD_0)とインデックスの読みは変えていない。
+- Done: `CookerRevisions::Model` を 5 に上げた(拡張の頂点の節で model の cook の出力が変わるため)。次の asset-set の cook では model の全項目が焼き直しになる。
+- 証拠: b2f1fff13 の木で `cmake --build build --config Debug --target AssetCook Game -- /m:1` が EXIT=0・error C/LNK/MSB 0 件で、`VertexTangentGeneration.cpp`・`MeshCooker.cpp` をコンパイルし `AssetCook.exe`・`Game.exe` までリンクした(`.harness/runs/20261130-155223/iter1-G17-GR33-STATIC-IMPORT-final-verify.txt`)。`GLTFAnalyzer.cpp` は同じ作業ツリーで直前の `--target Core` のビルドでコンパイル済み(EXIT=0・error 0 件)。各単位の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 既知の限界: 試験は作らない決まりにより、属性の読みの期待値・拒否の各場合・解析の接線との一致・往復・3 属性の無い資産の出力のバイト一致は、差分と式を読んで確かめただけで、実際の資産では cook・読み込みをしていない。見た目は変わらない(拡張はまだ GPU へ載らない)。
+- Notes: 要起票: ModelCookCache が NVMESH の副版の変化で無効にならず、cook 済みの資産が拡張なしのまま残る
+- Notes: 要起票: loose の必須の属性とインデックスの accessor・bufferView の数値も切り捨てで読む(cook は拒否する)
+- Notes: 要起票: loose で "material": 4294967295 のとき、材質 0 のテクスチャを選び、警告も出さない
+- Next: 拡張の頂点を GPU へ載せて描くのは G17-GR33-RASTER-STREAM・G17-GR33-VISBUFFER-MEGA(`ModelAssetLoader` が `VertexExtras` を写すのもそこで足す)。
