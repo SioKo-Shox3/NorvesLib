@@ -3686,12 +3686,12 @@ namespace Game
         }
 #if NORVES_BUILD_DEVELOPMENT
         if (!m_CinematicShowcaseScene.empty() &&
-            (m_bAudioSmoke || bM9WorldSmoke || m_M6ScriptSmokeController.IsEnabled() ||
+            (m_bAudioSmoke || bM9WorldSmoke || bM9WorldCompare || m_M6ScriptSmokeController.IsEnabled() ||
              bHasRendering3DTestBoardSmokeCount || bHasRendering3DTestBillboardSmokeCount ||
              bHasRendering3DTestImpostorSmokeCount || s_bRendering3DTestLayerCompositeSmoke ||
              bHasRendering3DTestPhysicsSmoke))
         {
-            LOG_ERROR("スモーク用の引数は --cinematic-showcase と併用できません");
+            LOG_ERROR("スモーク用・M9 比較用の引数は --cinematic-showcase と併用できません");
             return false;
         }
 #endif
@@ -5847,6 +5847,8 @@ namespace Game
         cutsceneConfig.InputContext = Game::InputActions::CutsceneContext;
         cutsceneConfig.SkipAction = Game::InputActions::CutsceneSkip;
         cutsceneConfig.PauseAction = Game::InputActions::CutscenePause;
+        // スキップでも通常の終わりと同じブレンドでゲームカメラへ戻す。
+        cutsceneConfig.PlayerSettings.SkipBlendOut = cutsceneConfig.PlayerSettings.EndBlendOut;
         cutsceneConfig.ExternalSkip.Bind([bridge = &m_CutsceneBridge](double elapsed)
         {
             return bridge->ShouldSkip(elapsed);
