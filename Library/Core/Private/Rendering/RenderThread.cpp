@@ -472,12 +472,16 @@ namespace NorvesLib::Core::Rendering
                     try
                     {
                         NORVES_LOG_ERROR("Rendering",
-                                         "RenderThread stopped after an unhandled exception: %s",
+                                         "描画スレッドが処理されない例外で止まりました: %s",
                                          message);
                     }
                     catch (...)
                     {
                         // 診断ログを出せなくても、パケットの回収と致命的エラーの報告を続ける。
+                    }
+                    if (Engine::GEngine)
+                    {
+                        Engine::GEngine->ReportFatalError(exception, message);
                     }
                     m_bShouldExit.Store(true, std::memory_order_release);
                     recyclePacket(packet);
@@ -491,11 +495,6 @@ namespace NorvesLib::Core::Rendering
                     m_bAssetGpuFlushWindowReady = false;
                     m_FrameMutex.Unlock();
                     recyclePacket(pendingPacket);
-
-                    if (Engine::GEngine)
-                    {
-                        Engine::GEngine->ReportFatalError(exception, message);
-                    }
                     m_IdleCondition.NotifyAll();
                 };
 
@@ -568,7 +567,7 @@ namespace NorvesLib::Core::Rendering
                 }
                 catch (...)
                 {
-                    handleFatalRenderThreadFailure(nullptr, "unknown exception");
+                    handleFatalRenderThreadFailure(nullptr, "不明な例外");
                 }
             }
 
