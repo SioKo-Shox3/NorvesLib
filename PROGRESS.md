@@ -14354,3 +14354,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 見た目の変更は無い。Game を日本語と CP932 の外の文字を含むフォルダへ置いて起動し、ランチャーから各シーンへ入れること、高 DPI の画面でぼやけない(Per-Monitor V2 のまま)こと、`Logs/` のログの日本語が UTF-8 で読めること。AssetCook に非 ASCII の `--logical` を渡すと理由つきで止まり、非 ASCII の `--input`・`--out`・`--manifest` では焼けること。
 - Next: G19-GR123-NONASCII-CHECK(非 ASCII のフォルダでの起動と、activeCodePage の下の Slang・シェーダーのコンパイラのファイルの読みの確かめ)。
 - Notes: done-when の試験 3 本・軽い段の ctest・`Scripts/Test-NonAsciiInstall.ps1`・試験の実行ファイルへの manifest の付与は、試験を作らない・アプリを起動しない決まりで作っていない。撮影・計測の確かめは回さない決まり。対象の OS は Windows 10 1903 以降とした(それより前は Core・Game が L2 の wide 変換で動き、narrow の API を残す AssetCook は非 ASCII のパスを扱えない)。`.gitignore` の `*.manifest` に `NorvesApp.manifest` だけを外す 1 行を足した(無いとソースの manifest が追跡されない)。
+
+## G5-GR42-GRASS-FIELD-ASSET-P2(2026-12-01、run 20261201-021038)
+- Done: コードは変えずにこの項目を閉じた。対象の試験 `AssetManifestTest`・`GrassFieldQueryTest` と、その実行ファイルのターゲット `AssetSystemTest`・`MathGeometryTest` は、35bd3391c(2026-11-14「Test/ を消し、最上位の CMake から試験の構成を外す」)で `Test/` ごと消えていて、今の統合ブランチには無い。試験を作らない・回さない決まりで、done-when の試験の部分(2 本の試験の再ビルドと実行、通った試験の名前と件数の記録)は無いものとして扱った。
+- 確かめ: HEAD 829344653 で `cmake --build build --config Debug -- /m:1` が EXIT=0(エラー 0 件・警告 0 件。Core・AssetCook・Game・ImpostorBaker まで通った。MSBuild の判定で再コンパイルは無く、草の場の `GrassField.obj`・`GrassFieldAsset.obj`・`TerrainGroundHeightSource.obj` は Core のビルドで 2026-11-29 に作られ、`Public/Vegetation/GroundHeightSource.h` とこれらのソースの最後の変更より新しい)。出力は `.harness/runs/20261201-021038/verify-build-debug.txt`。ctest の行は回していない。
+- 人が見るときの見どころ: 見た目の変更は無い(この項目はコードを変えていない)。
+- Notes: 撮影・計測の確かめは回さない決まり。Git Bash から `cmake --build ... -- /m:1` を回すと `/m:1` がパスに書き換わり MSBuild が MSB1008 で止まる。`MSYS_NO_PATHCONV=1` を付けるか PowerShell から回す。
