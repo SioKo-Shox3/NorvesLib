@@ -2611,8 +2611,15 @@ namespace NorvesLib::Tools::AssetCook
         bool CookLodGraphMesh(const VariableArray<MeshVertexPnt>& vertices, const VariableArray<uint32_t>& indices,
                               const MaterialReferences& materialReferences, MeshCookResult& outResult,
                               AnsiString& error, uint32_t fallbackMinTriangles, uint32_t dagRootMaxClusters,
-                              uint32_t dagRootMinTriangles = 0, bool bLockOpenBoundary = false)
+                              uint32_t dagRootMinTriangles = 0, bool bLockOpenBoundary = false,
+                              Core::Container::Span<const Core::Rendering::MeshVertexExtra> vertexExtras = {})
         {
+            if (!vertexExtras.empty() && vertexExtras.size() != vertices.size())
+            {
+                error = "LOD の階層へ渡す拡張の頂点の数が頂点の数と一致しません";
+                return false;
+            }
+
             const auto bakeStart = std::chrono::steady_clock::now();
 
             VariableArray<NorvesLib::Core::Asset::CookedMeshVertex> cookedVertices;
@@ -2630,7 +2637,7 @@ namespace NorvesLib::Tools::AssetCook
             AnsiString dagError;
             if (!BakeMeshLodDag(cookedVertices.data(), cookedVertices.size(), indices.data(), indices.size(), dag,
                                 dagError, fallbackMinTriangles, dagRootMaxClusters, dagRootMinTriangles,
-                                bLockOpenBoundary))
+                                bLockOpenBoundary, vertexExtras.empty() ? nullptr : vertexExtras.data()))
             {
                 error = AnsiString("LOD の階層の焼き込みに失敗しました: ") + dagError;
                 return false;
@@ -2928,7 +2935,7 @@ namespace NorvesLib::Tools::AssetCook
             {
                 MeshCookResult v1Result;
                 if (!CookLodGraphMesh(vertices, indices, materialReferences, v1Result, error, fallbackMinTriangles,
-                                    dagRootMaxClusters))
+                                    dagRootMaxClusters, 0, false, vertexExtras))
                 {
                     return false;
                 }
