@@ -13990,3 +13990,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし(この項目は完了)。
 - U6 NVCOL のペイロードの hash をヘッダの後ろだけにし、名前空間の閉じの英語のコメントを直す: 着地(直し 0 回)
 - U7 当てはめの差し戻し 4 件(箱の選択・寸法の下限・骨の点群・凸包の許容)と仕上げのビルド: 着地(直し 0 回)
+- Done(run 20261130-105211・反復 2): 差し戻しの 5 件を直した。NVCOL の `PayloadHash` を `[HeaderSize, FileSize)` の FNV-1a64(`ComputeCookedCollisionPayloadHash`。読み書きで共用し、`Docs/Architecture/NVCOLv0.md` も同じ範囲)にした。通常の box は主軸の OBB を返す(中心か寸法が有限でないときだけ軸平行へ落とす。compound の部分だけ、主軸の箱・軸平行の箱・カプセルを格子点を包んだ後の体積比で比べる)。箱の半寸法とカプセル・球の半径の下限は、float にして 0 になるときだけ掛ける。骨ごとのカプセルは空でない関節の点群を全部当てはめる(2 点は線分の向きのカプセル、1 点は球)。凸包の距離の許容を各軸の広がりの和 × 1e-10 にした(平行移動に依らない)。使われない `CollisionFitStatus::NotImplemented` を消した。
+- 証拠(run 20261130-105211・反復 2): `cmake --build build --config Debug --target AssetCook -- /m:1` と `cmake --build build --config Debug --target Game -- /m:1` がともに終了コード 0(`CollisionFitter.cpp`・`CookedCollisionLoader.cpp` の警告なし)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(`.harness/runs/20261130-105211/iter2-G17-GR81-FIT-CORE-U7-verify.txt`)。verify の ctest の行は試験を作らない・回さない決まりにより回していない。
+- Notes: 前の hash の範囲で書いた NVCOL は `PayloadHashMismatch` になる(cook にまだ接続していないので、書かれた資産は無い)。共分散が 3 軸とも等しい入力(立方体など)の箱の軸は Jacobi の結果のまま(非対角が許容以下なら世界の軸)。3 点以上の同一直線上の点群のカプセルは、回転を float に丸めた分だけの小さな正の半径になる。
+- Next: なし(この項目は完了)。
