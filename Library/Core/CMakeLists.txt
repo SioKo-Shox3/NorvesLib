@@ -243,6 +243,7 @@ set(PRIVATE_SOURCES
     Private/Platform/Windows/WindowsEntryPoint.cpp
     Private/Platform/Windows/WindowsPlatformProcess.cpp
     Private/Platform/Windows/WindowsPlatformPaths.cpp
+    Private/Platform/RuntimePaths.cpp
     Private/Platform/Windows/WindowsPlatformFile.cpp
     Private/Platform/Windows/WindowsPlatformString.cpp
     Private/Platform/Windows/WindowsPlatformConsole.cpp
@@ -706,6 +707,7 @@ set(PUBLIC_HEADERS
     Public/Platform/PlatformInputDevices.h
     Public/Platform/PlatformProcess.h
     Public/Platform/PlatformPaths.h
+    Public/Platform/RuntimePaths.h
     Public/Platform/PlatformFile.h
     Public/Platform/PlatformString.h
     Public/Platform/PlatformConsole.h
@@ -1285,6 +1287,12 @@ target_compile_definitions(${MODULE_NAME}
         VULKAN_HPP_NO_EXCEPTIONS
         NORVES_SHADER_DIR="${NORVES_SHADER_DIR}"
         NORVES_ASSET_DIR="${NORVES_ASSET_DIR}"
+)
+
+# cook の出力のディレクトリ（開発の構成の既定。読むのは RuntimePaths.cpp だけなので、そのファイルにだけ定義する）
+string(REPLACE "\\" "/" NORVES_COOKED_ASSET_DIR "${CMAKE_BINARY_DIR}/CookedAssets")
+set_source_files_properties(Private/Platform/RuntimePaths.cpp
+    PROPERTIES COMPILE_DEFINITIONS "NORVES_COOKED_ASSET_DIR=\"${NORVES_COOKED_ASSET_DIR}\""
 )
 
 # C++23の設定
