@@ -242,7 +242,7 @@ namespace NorvesLib::RHI::Vulkan
 #if NORVES_BUILD_DEVELOPMENT
         if (m_device->ConsumeForcedDeviceLost(ForcedDeviceLostPoint::Acquire))
         {
-            m_device->ThrowIfFatalResult(vk::Result::eErrorDeviceLost, "スワップチェーンの画像取得に失敗しました（注入）");
+            m_device->ThrowForcedDeviceLost("スワップチェーンの画像取得に失敗しました（注入）");
         }
 #endif
 
@@ -345,6 +345,7 @@ namespace NorvesLib::RHI::Vulkan
         submitInfo.signalSemaphoreCount = signalCount;
         submitInfo.pSignalSemaphores = signalSemaphores;
 
+        vk::Result resetResult = vk::Result::eSuccess;
         vk::Result submitResult = vk::Result::eSuccess;
         uint64_t submittedSerial = 0u;
         const Detail::GPUTimestampSubmissionSequenceStatus submissionStatus =
@@ -359,8 +360,8 @@ namespace NorvesLib::RHI::Vulkan
                 },
                 [&]()
                 {
-                    return m_device->GetVkDevice().resetFences(
-                               m_inFlightFences[m_currentFrame]) == vk::Result::eSuccess;
+                    resetResult = m_device->GetVkDevice().resetFences(m_inFlightFences[m_currentFrame]);
+                    return resetResult == vk::Result::eSuccess;
                 },
                 [&]()
                 {
@@ -383,6 +384,7 @@ namespace NorvesLib::RHI::Vulkan
         if (submissionStatus == Detail::GPUTimestampSubmissionSequenceStatus::FenceResetFailed)
         {
             m_device->NotifyDeferredDestroyFrameRecordingAborted();
+            m_device->ThrowIfFatalResult(resetResult, "フレームのフェンスのリセットに失敗しました");
             result.Status = SwapChainEndFrameStatus::FenceResetFailed;
             return result;
         }
@@ -410,7 +412,7 @@ namespace NorvesLib::RHI::Vulkan
         // 終了処理のフェンス待ちが戻るよう、実際に提出してフェンスが通知される状態にしてから注入する。
         if (m_device->ConsumeForcedDeviceLost(ForcedDeviceLostPoint::Submit))
         {
-            m_device->ThrowIfFatalResult(vk::Result::eErrorDeviceLost, "フレームの送信に失敗しました（注入）");
+            m_device->ThrowForcedDeviceLost("フレームの送信に失敗しました（注入）");
         }
 #endif
 

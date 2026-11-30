@@ -13855,3 +13855,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G19-GR118-FATAL-ERROR): 既知の限界: `TerrainComponent.cpp` の 245・734 行の汎用の catch は `DeviceLostError` を警告に変える。デバイスの印は残るので、Tick の取りこぼしの記録で 1 フレーム遅れて終わる（記録のメッセージは取りこぼしの文言になる）。メモリ不足はデバイスに印を付けないので、途中の catch が飲むと記録されない。Shutdown の描画の待ちより後で初めて起きた喪失は記録に載らない。
 - Notes(G19-GR118-FATAL-ERROR): 人が見るときの見どころの訂正（G19-GR118-RUNTIME-CHECK）: `NORVESLIB_FORCE_DEVICE_LOST=submit` は最初の提出で効くので、初期化中の単発のコマンド（テクスチャの転送など）で起きることがある。そのときはランチャーが出る前に終わり、同じ窓と終了コード 1、Game.log に `FATAL_ERROR kind=GpuDeviceLost` が残る。`acquire` は最初のフレームで終わる。Release では窓にログの行が出ない。
 - Next: G19-GR118-RUNTIME-CHECK（実機での注入と窓の確かめ）。
+- U12 保存したパッチ(注入・フェンスの型付け・種別の記録・テクスチャのパス)を当て、拾い上げを装置が覚えた種別で行い、Debug と Release の Game をビルドする: 着地(直し 0 回)

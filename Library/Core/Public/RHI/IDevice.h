@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "RHITypes.h"
+#include "RHIErrors.h"
 #include "DeviceCapabilities.h"
 #include "IGPUResourceAllocator.h"
 #include "ITexture.h"
@@ -424,6 +425,9 @@ namespace NorvesLib::RHI
 
         /// @brief デバイスまたは描画サーフェスの喪失を記録していれば true を返す。
         virtual bool IsDeviceLost() const { return false; }
+
+        /// @brief 最初に受けた致命的な結果の種別を返す。途中の catch に例外が飲まれても後から取り出せる。記録が無ければ false を返す。
+        virtual bool TryGetFatalResultKind(DeviceLostKind& outKind) const { (void)outKind; return false; }
 
         /**
          * @brief 使用しているAPIを取得

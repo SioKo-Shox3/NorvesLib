@@ -1084,6 +1084,10 @@ namespace NorvesLib::RHI::Vulkan
             }
             return true;
         }
+        catch (const RHI::DeviceLostError&)
+        {
+            throw;
+        }
         catch (const std::exception& error)
         {
             NORVES_LOG_ERROR("VulkanAccelerationStructure", "加速構造の構築に失敗しました: %s", error.what());
@@ -2340,7 +2344,9 @@ namespace NorvesLib::RHI::Vulkan
         // 実際の待機が完了してから注入し、コマンドバッファを解放できるようにする。
         if (queueWaitResult == vk::Result::eSuccess && ConsumeForcedDeviceLost(ForcedDeviceLostPoint::Submit))
         {
-            queueWaitResult = vk::Result::eErrorDeviceLost;
+            CancelDeferredCommandBufferSlot();
+            m_device.freeCommandBuffers(commandPool, 1, &commandBuffer);
+            ThrowForcedDeviceLost("キューの完了待機に失敗しました（注入）");
         }
 #endif
         if (queueWaitResult != vk::Result::eSuccess)
@@ -3915,10 +3921,31 @@ namespace NorvesLib::RHI::Vulkan
         return m_bDeviceLost.Load();
     }
 
+    bool VulkanDevice::TryGetFatalResultKind(RHI::DeviceLostKind& outKind) const
+    {
+        const uint8_t kind = m_firstFatalResultKind.Load();
+        if (kind == NoFatalResultKind)
+        {
+            return false;
+        }
+        outKind = static_cast<RHI::DeviceLostKind>(kind);
+        return true;
+    }
+
+    void VulkanDevice::RecordFatalResultKind(RHI::DeviceLostKind kind) noexcept
+    {
+        uint8_t expected = NoFatalResultKind;
+        m_firstFatalResultKind.CompareExchangeStrong(expected, static_cast<uint8_t>(kind));
+    }
+
     void VulkanDevice::MarkDeviceLost(RHI::DeviceLostKind kind) noexcept
     {
-        if ((kind == RHI::DeviceLostKind::DeviceLost || kind == RHI::DeviceLostKind::SurfaceLost) &&
-            !m_bDeviceLost.Exchange(true))
+        if (kind != RHI::DeviceLostKind::DeviceLost && kind != RHI::DeviceLostKind::SurfaceLost)
+        {
+            return;
+        }
+        RecordFatalResultKind(kind);
+        if (!m_bDeviceLost.Exchange(true))
         {
             try
             {
@@ -3946,6 +3973,10 @@ namespace NorvesLib::RHI::Vulkan
         {
             MarkDeviceLost(kind);
         }
+        else
+        {
+            RecordFatalResultKind(kind);
+        }
         throw RHI::DeviceLostError(kind, message);
     }
 
@@ -3959,6 +3990,14 @@ namespace NorvesLib::RHI::Vulkan
         return false;
 #endif
     }
+
+#if NORVES_BUILD_DEVELOPMENT
+    void VulkanDevice::ThrowForcedDeviceLost(const char* message)
+    {
+        MarkDeviceLost(RHI::DeviceLostKind::DeviceLost);
+        throw RHI::DeviceLostError(RHI::DeviceLostKind::DeviceLost, message);
+    }
+#endif
 
     void VulkanDevice::ReportDeviceFaultOnce() noexcept
     try

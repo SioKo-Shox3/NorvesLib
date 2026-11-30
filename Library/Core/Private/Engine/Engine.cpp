@@ -113,9 +113,19 @@ namespace NorvesLib::Core::Engine
                         device = GetRenderWorld().GetRenderingCoordinator().GetDevice();
                         if (device)
                         {
-                            if (kind == FatalErrorKind::Unknown && device->IsDeviceLost())
+                            if (kind == FatalErrorKind::Unknown)
                             {
-                                kind = FatalErrorKind::GpuDeviceLost;
+                                RHI::DeviceLostKind deviceKind{};
+                                if (device->TryGetFatalResultKind(deviceKind))
+                                {
+                                    kind = deviceKind == RHI::DeviceLostKind::OutOfDeviceMemory
+                                        ? FatalErrorKind::GpuOutOfMemory
+                                        : FatalErrorKind::GpuDeviceLost;
+                                }
+                                else if (device->IsDeviceLost())
+                                {
+                                    kind = FatalErrorKind::GpuDeviceLost;
+                                }
                             }
                             gpuName = device->GetCapabilities().DeviceName;
                         }

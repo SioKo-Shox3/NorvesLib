@@ -6,7 +6,6 @@
 #include "Resource/GLTFAnalyzer.h"
 #include "RHI/IDevice.h"
 #include "Debug/Stats.h"
-#include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
 #include <chrono>
 #include <utility>

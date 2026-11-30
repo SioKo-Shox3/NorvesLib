@@ -160,8 +160,12 @@ namespace NorvesLib::RHI::Vulkan
         // 同一デバイスのコマンド送信・コマンドプール操作と呼出側で直列化する。
         void WaitIdle() override;
         bool IsDeviceLost() const override;
+        bool TryGetFatalResultKind(RHI::DeviceLostKind& outKind) const override;
         void MarkDeviceLost(RHI::DeviceLostKind kind) noexcept;
         bool ConsumeForcedDeviceLost(ForcedDeviceLostPoint point) noexcept;
+#if NORVES_BUILD_DEVELOPMENT
+        [[noreturn]] void ThrowForcedDeviceLost(const char* message);
+#endif
         void ThrowIfFatalResult(vk::Result result, const char* message);
         API GetAPI() const override { return API::Vulkan; }
         bool IsFormatSupported(Format format, FormatUsage usage) const override;
@@ -346,6 +350,8 @@ namespace NorvesLib::RHI::Vulkan
             nullptr,
             VK_FALSE,
             VK_FALSE};
+        static constexpr uint8_t NoFatalResultKind = UINT8_MAX;
+        Thread::Atomic<uint8_t> m_firstFatalResultKind{NoFatalResultKind};
         Thread::Atomic<bool> m_bDeviceLost{false};
 #if NORVES_BUILD_DEVELOPMENT
         Thread::Atomic<ForcedDeviceLostPoint> m_forcedDeviceLostPoint{ForcedDeviceLostPoint::None};
@@ -531,6 +537,7 @@ namespace NorvesLib::RHI::Vulkan
         VariableArray<const char *> GetRequiredExtensions();
         VariableArray<const char *> GetDeviceExtensions();
         void FindQueueFamilies(vk::PhysicalDevice device);
+        void RecordFatalResultKind(RHI::DeviceLostKind kind) noexcept;
         void ReportDeviceFaultOnce() noexcept;
         VkResult WaitIdleInternal() noexcept;
 

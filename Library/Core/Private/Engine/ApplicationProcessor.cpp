@@ -2146,12 +2146,13 @@ namespace NorvesLib::Core::Engine
     {
         try
         {
-            if (GEngine && m_Device && m_Device->IsDeviceLost())
+            RHI::DeviceLostKind kind{};
+            if (GEngine && m_Device && m_Device->TryGetFatalResultKind(kind))
             {
                 FatalErrorInfo fatalError;
                 if (!GEngine->TryGetFatalErrorInfo(fatalError))
                 {
-                    const RHI::DeviceLostError error(RHI::DeviceLostKind::DeviceLost, message);
+                    const RHI::DeviceLostError error(kind, message);
                     return GEngine->ReportFatalError(&error, error.what());
                 }
             }
@@ -2217,7 +2218,7 @@ namespace NorvesLib::Core::Engine
                 GEngine->GetRenderWorld().WaitForRender();
                 GEngine->GetRenderWorld().QuiesceAsyncAssetProducersAndWait();
             }
-            ReportUnrecordedDeviceLost("デバイスの喪失が記録されないまま終了処理に入りました");
+            ReportUnrecordedDeviceLost("GPU の致命的なエラーが記録されないまま終了処理に入りました");
             // Prepare を待ち、GameMode・World・描画資源を片付ける前にセルを解放する。
             GEngine->GetStreamingSystem().Shutdown();
             if (lifecycle.bJobSystem)
@@ -2290,6 +2291,7 @@ namespace NorvesLib::Core::Engine
             // RHI終了（エンジン層の責務）
             if (lifecycle.bDevice)
             {
+                ReportUnrecordedDeviceLost("終了処理の最後の GPU の待機で致命的なエラーを受けました");
                 m_Device.reset();
                 lifecycle.bDevice = false;
             }
@@ -2569,14 +2571,15 @@ namespace NorvesLib::Core::Engine
                     GEngine->ReportFatalError(nullptr, "不明な例外");
                     return;
                 }
-                if (m_Device && m_Device->IsDeviceLost())
+                RHI::DeviceLostKind kind{};
+                if (m_Device && m_Device->TryGetFatalResultKind(kind))
                 {
                     FatalErrorInfo fatalError;
                     if (!GEngine->TryGetFatalErrorInfo(fatalError))
                     {
                         if (m_bDeviceLostAwaitingReport)
                         {
-                            ReportUnrecordedDeviceLost("デバイスの喪失が例外として届かないまま次のフレームに入りました");
+                            ReportUnrecordedDeviceLost("GPU の致命的なエラーが例外として届かないまま次のフレームに入りました");
                             return;
                         }
 
