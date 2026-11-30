@@ -48,6 +48,13 @@ namespace NorvesLib::RHI::Vulkan
     class VulkanSharedDescriptorSetLayout;
     class VulkanGPUResourceAllocator;
 
+    enum class ForcedDeviceLostPoint : uint8_t
+    {
+        None,
+        Submit,
+        Acquire,
+    };
+
     /**
      * @brief Vulkan初期化パラメータ
      */
@@ -133,6 +140,7 @@ namespace NorvesLib::RHI::Vulkan
         void WaitIdle() override;
         bool IsDeviceLost() const override;
         void MarkDeviceLost(RHI::DeviceLostKind kind) noexcept;
+        bool ConsumeForcedDeviceLost(ForcedDeviceLostPoint point) noexcept;
         API GetAPI() const override { return API::Vulkan; }
         bool IsFormatSupported(Format format, FormatUsage usage) const override;
         const DeviceCapabilities &GetCapabilities() const override { return m_Capabilities; }
@@ -317,6 +325,9 @@ namespace NorvesLib::RHI::Vulkan
             VK_FALSE,
             VK_FALSE};
         Thread::Atomic<bool> m_bDeviceLost{false};
+#if NORVES_BUILD_DEVELOPMENT
+        Thread::Atomic<ForcedDeviceLostPoint> m_forcedDeviceLostPoint{ForcedDeviceLostPoint::None};
+#endif
         Thread::Atomic<bool> m_bDeviceFaultReported{false};
 
 #if defined(VK_EXT_device_address_binding_report)
