@@ -46,6 +46,7 @@ namespace NorvesLib::Modules::Cinematic
         bool bActive = false;
         int32_t TrackIndex = -1;
         int32_t ShotIndex = -1;
+        /// bBlendPending が true のとき、Shot.Camera は先のショットの合成前のカメラ。
         CameraShotState Shot;
         /// 重みが 1 未満で元ショットが -1 のとき、Director がゲームカメラからブレンドする。
         int32_t BlendFromShotIndex = -1;
@@ -56,6 +57,18 @@ namespace NorvesLib::Modules::Cinematic
         /// 呼び出し側がフォーカスの ObjectId を解決するアクターの番号。
         /// Shot.Focus・Shot.bDriveFocus・FocusActorIndex は常に同じショットから採る。
         int32_t FocusActorIndex = -1;
+        /// 注視対象のローカルオフセット。bLookAtPending が true なら、呼び出し側が
+        /// 対象のワールド回転をこのオフセットに掛け、対象のワールド位置に足して注視点を求める。
+        Math::Vector3 LookAtOffset{0, 0, 0};
+        /// 両ショットの注視をホストで解決してから、書き手が BlendWeight でカメラを合成する。
+        bool bBlendPending = false;
+        /// 元のショットの合成前のカメラ。評価器で確定できた向きも含む。
+        Core::Rendering::CameraProxy BlendFromCamera;
+        /// 元のショットの注視対象の番号とローカルオフセット。
+        int32_t BlendFromLookAtActorIndex = -1;
+        Math::Vector3 BlendFromLookAtOffset{0, 0, 0};
+        /// 元のショットの注視をホストで解決する。
+        bool bBlendFromLookAtPending = false;
     };
 
     struct EvaluatedAnimationClip

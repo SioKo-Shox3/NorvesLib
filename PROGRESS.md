@@ -14132,58 +14132,66 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠(run 20261130-155224): 最後の単位の確かめ `iter1-G17-GR81-FIT-CORE-U8-verify.txt`(run 20261130-120254)で `cmake --build build --config Debug --target AssetCook -- /m:1` が終了コード 0、`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。verify の ctest の行は試験を作らない決まりにより回していない。
 - Next: なし(この項目は完了)。
 
-- U1 半精度の変換を Math へ出し、16B の拡張の頂点の型を置く: 着地(直し 0 回)
-- U2 接線の生成と拡張の組み立ての共通の純関数を作る: 着地(直し 0 回)
-- U3 NVMESH v0 minor 1 の拡張の頂点の節を読む: 着地(直し 1 回)
-- U9 読んだ TANGENT に glTF の node の変換を当てる: 着地(直し 0 回)
-- U4 NVMESH v1.1 のページに拡張の頂点の節を足して読み書きする: 着地(直し 0 回)
-- U6 LOD の階層の溶接と出力が拡張の頂点を持ち回る: 着地(直し 0 回)
-- U5 loose の glTF の読みが 3 属性を読み、ステージングに拡張を持たせる: 着地(直し 0 回)
-- U7 cook の glTF の読みが 3 属性を読み、v0 に拡張の節を書く: 着地(直し 0 回)
-- U8 lodgraph の cook が拡張を LOD の階層とページへ渡し、全体のビルドを通す: 着地(直し 0 回)
+- U1 入力の文脈 Cutscene に CutsceneSkip（長押し）と CutscenePause を足す: 着地(直し 0 回)
+- U2 カットシーンの再生中に入力を overlay の順位で受けて InputMapper へだけ渡す controller を足す: 着地(直し 1 回)
+- U3 最上段のモードを止めない短い演出の CutsceneSubRoutine を足す: 着地(直し 1 回)
+- U4 CutsceneGameMode と RegisterCutsceneGameMode を足し、GameModeParams に CutsceneId を足す: 着地(直し 0 回)
+- U5 Game のカットシーンの橋渡し（アクターの論理名の表・event と終わりの受け手・スキップの時刻）とタイムラインの読み込みを足す: 着地(直し 0 回)
+- U8 起動して印の順を確かめる台本 Scripts/Test-CinematicShowcase.ps1 を足す: 着地(直し 0 回)
+- U7 確かめの GameMode CinematicShowcase と場面 basic を足し、showcase_basic に 2 つ目の箱のアクターを足す: 着地(直し 0 回)
+- U6 Game の host（GameCutsceneHost）で transform・visibility・camera・event と物理の体の Kinematic 化を結線する: 着地(直し 1 回)
+- U9 Game に CutsceneMode と CinematicShowcase を登録し、--cinematic-showcase と --cinematic-showcase-skip-at の引数を足す: 着地(直し 0 回)
 
-## G17-GR33-STATIC-IMPORT(静的メッシュの取り込みと cook が接線・頂点カラー・第 2 UV を読み、NVMESH の拡張の頂点の節で運ぶ。2026-11-30、run 20261130-105211)
-- Done: 16B の `MeshVertexExtra`(Tangent = half4 @0、Color0 = RGBA8 unorm のリニア @8、TexCoord1 = half2 @12。大きさ・オフセットの static_assert)を `Library/Core/Public/Rendering/MeshVertexExtra.h` に、半精度の変換を `Library/Core/Public/Math/HalfFloat.h` に置いた。DfgLut は共有の `FloatToHalfRne` を呼ぶだけにし、焼く値はビット単位で同じ。
-- Done: 接線の生成(Lengyel の累積、法線に対する Gram-Schmidt、glTF の w の約束、UV の退化した三角形の除外、寄与 0 の頂点は w=0)と拡張の組み立て(個数・非有限・範囲・tangent.w の検査、無い属性の既定値〔接線 w=0・白・UV1 = UV0〕、sidecar の向きの変換と glTF の node の変換の当て方)を、cook と loose が共有する `Library/Core/Private/Resource/VertexTangentGeneration.{h,cpp}` に置いた。
-- Done: NVMESH v0 minor 1(Flags bit0、Reserved0/1 = 拡張の節の位置と大きさ、節は vertex → extra vertex → index)と、v1.1 のページの拡張の頂点の節(ヘッダの Flags bit1、ページの先頭 40 の ExtraVertexOffset、ページの末尾の節。128 KiB の上限は拡張を含めて数える)を読み書きし、`CookedMeshData::VertexExtras` を頂点と同じ並びで組む。旧い loader は v0 の minor が 0 でない版と v1 の未知の旗で拒否する。配置と値の規則(MikkTSpace 互換でないことを含む)は `Docs/Architecture/NVMESHv0.md`・`NVMESHv1LodGraph.md` に書いた。
-- Done: cook(`Tools/AssetCook/MeshCooker.cpp`)と loose(`GLTFAnalyzer.cpp`)が TANGENT・COLOR_0・TEXCOORD_1 を任意に読み、型・個数・範囲・非有限・tangent.w の外れを理由つきで拒否し、`ModelStagingData::VertexExtras`・v0 minor 1・lodgraph の v1.1 のページへ運ぶ。LOD の階層の溶接(`BakeMeshLodDag`)は拡張を鍵に入れ、出力の頂点と同じ並びで拡張を持ち回る。3 属性とも無く材質が normalTexture を持たない glTF は拡張が空で、`BakeMeshLodDag` に nullptr が渡り、v0 は minor 0・v1.1 は旗なしのまま今とバイト一致(差分の照合による。実資産の cook はしていない)。
-- 証拠: `cmake --build build --config Debug --target AssetCook Game -- /m:1` が BUILD_EXIT_CODE=0・error C 0 件・error LNK 0 件で、`MeshCooker.cpp`・`CookMeshDag.cpp` をコンパイルして `AssetCook.exe`・`Game.exe` までリンク(`.harness/runs/20261130-105211/iter2-G17-GR33-STATIC-IMPORT-U8-verify.txt`)。`MeshCooker.cpp` の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
-- 試験の扱い: done-when (5) の `MeshVertexExtraImportTest`・v0 minor 1 と v1 の往復の試験・`AssetCookVertexExtraSmoke` と fixture は、試験を作らない・回さない決まり(絶対規則 11)により作っていない。verify の ctest の行は回していない。
-- Notes: verify のビルド行は、ランナーが試験のターゲットを外しても、6a8daafd0 で登録ごと消えた `AssetCookMeshSimplifySmoke` が残り、`MSB1009: プロジェクト ファイルが存在しません。` で終了コード 1 になる。verify を通せないので done にせず止めた(`blocked/G17-GR33-STATIC-IMPORT.md`。推奨は verify を `cmake --build build --config Debug --target AssetCook Game -- /m:1` の 1 行にすること)。
-- Notes: 判断: 拡張が空になるのは、3 属性とも無く、かつ材質が normalTexture を持たないときだけ(done-when (3) の接線の生成は TANGENT の無い normalTexture の材質すべてに効くので、その資産の出力は v0 minor 1・v1.1 の旗つきに変わる)。sidecar が向き(Up・Forward・鏡映・UV の反転)を変えるときは、読んだ TANGENT を捨てて変換後の頂点から作り直す。clustered v1(`nvmesh.v1.mesh3d.pnt.u32.clustered`)と多 primitive の v1 は拡張を運ばない。
-- 人が見るときの見どころ: 拡張を GPU へ載せて描くのは G17-GR33-RASTER-STREAM・G17-GR33-VISBUFFER-MEGA なので、この項目では画面の変化は無い。
-- Next: verify の扱いの判断が出たら、ビルドを確かめて done にする。その後にランナーの評価者の反証(危険地帯: アセットの形式・アセットロード・Public API)。
-- Done: 判断役の判断(verify を `cmake --build build --config Debug --target AssetCook Game -- /m:1` の 1 行にする)に従って verify を置き換え、項目を done にした。done-when (1)〜(4) は fd227072d〜6eb32d673 で入っている。
-- 証拠: HEAD eec28e10a で `cmake --build build --config Debug --target AssetCook Game -- /m:1` が BUILD_EXIT_CODE=0・error C 0 件・error LNK 0 件・error MSB 0 件で、`Core.lib`・`AssetCook.exe`・`Game.exe` までリンク(`.harness/runs/20261130-105211/iter3-G17-GR33-STATIC-IMPORT-final-verify.txt`)。
-- 既知の限界: done-when (5) の試験(`MeshVertexExtraImportTest`、v0 minor 1 と v1 の往復、Flags が 0 でない v0 minor 0 の拒否)・smoke(`AssetCookVertexExtraSmoke`)・fixture は、試験を作らない・回さない決まり(絶対規則 11)により作っていない。
-- 既知の限界: 「3 属性も normalTexture も無い glTF の出力が今とバイト一致」は差分を読んで確かめただけで、実際の資産では cook していない。
-- Next: 拡張の頂点を GPU へ載せて描くのは G17-GR33-RASTER-STREAM・G17-GR33-VISBUFFER-MEGA。この項目は危険地帯(アセットの形式・アセットロード・Public API)なので、ランナーの評価者の反証を通す。
-- U10 読んだ接線に sidecar の向きの変換を当て、接線の生成の閾値を入力の大きさに対する相対値にする: 着地(直し 0 回)
-- U11 loose の glTF の読みで任意の属性の番号・normalized・sparse を検査し、接線の生成を primitive の参照する材質で決める: 着地(直し 0 回)
-- U12 cook の normalized の拒否の文を日本語にして実際の条件に合わせ、全体のビルドを通す: 着地(直し 0 回)
-- Done: 評価の差し戻し(反復 3)の 4 点を直した。(a) sidecar が向きを変えても読んだ TANGENT を捨てず、node の変換の後に ImportTransform と同じ符号付き置換の回転を xyz に当て、MirrorX で w を、FlipU で xyz と w を、FlipV で w を反転する(生成は TANGENT が無く normalTexture があるときだけ)。(b) loose は TANGENT・COLOR_0・TEXCOORD_1 と material の番号を有無と値に分けて読み、非負の整数でなければ拒否し、3 属性の accessor の normalized が真偽値でないものと sparse を理由つきで拒否する。(c) loose の接線の生成の判定は primitive が実際に参照する材質で決める(cook と同じ。テクスチャの選び方は今のまま材質 0)。(d) UV の退化は |du1·dv2|+|du2·dv1| に対する相対値、直交化の後の長さは三角形ごとの寄与の長さの和に対する相対値、node の変換の後の長さは左上 3x3 のフロベニウスノルムに対する相対値で判定する。この項目で触った英語の診断文 4 つ(`GLTFAnalyzer.cpp` 2・`MeshCooker.cpp` 2)を日本語にし、cook の normalized が真偽値でないときの文を実際の条件に合わせた。
-- 証拠: f40506d10〜d224ea906 の木で `cmake --build build --config Debug --target AssetCook Game -- /m:1` が BUILD_EXIT_CODE=0・error C 0 件・error LNK 0 件・error MSB 0 件で、`GLTFAnalyzer.cpp`・`MeshCooker.cpp` をコンパイルし `Core.lib`・`AssetCook.exe`・`Game.exe` までリンク(`.harness/runs/20261130-105211/iter4-G17-GR33-STATIC-IMPORT-final-verify.txt`)。各単位の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
-- Notes: 判断: 前の Notes の「sidecar が向きを変えるときは読んだ TANGENT を捨てて作り直す」は改めた(上の (a))。loose で primitive に material が無いとき、材質 0 の normalTexture による接線の生成はしなくなった(glTF の既定の材質に合わせた。拡張が空になるので出力は今の minor 0 と同じ)。loose で material が非負の整数でない glTF は拒否する(cook と同じ)。
-- 既知の限界: 試験は作らない決まりにより、差し戻しの 4 つの入力(flipV と TANGENT=(1,0,0,1)、属性番号 4294967295・文字列・非整数、material の無い primitive、UV 1e-7 の三角形)は差分と式を読んで確かめただけで、実際の資産では cook・読み込みをしていない。
-- Next: ランナーの評価者の反証(危険地帯: アセットの形式・アセットロード・Public API)。拡張を GPU へ載せて描くのは G17-GR33-RASTER-STREAM・G17-GR33-VISBUFFER-MEGA。
-- U14 読んだ接線の node の変換の後の拒否を、長さが非有限か 0 以下のときだけにする: 着地(直し 0 回)
-- U13 loose の任意の属性の accessor・bufferView の数値を整数と範囲で検査して拒否する: 着地(直し 0 回)
-- U15 model の cook の版を 5 に上げ、全体のビルドを通す: 着地(直し 0 回)
+## G14-GR66-GAMEMODE カットシーンを GameMode とサブルーチンで再生し、スキップ・一時停止の入力とゲームカメラへの復帰をつなぎ、確かめの場面を足す（2026-11-30、run 20261130-105210 の反復 1）
+- Done: (1) Cinematic の module に `CutsceneGameMode`（`TGameMode<CutsceneRoutine, CutsceneData>`。Suspend・Resume を routine へ渡す）と `RegisterCutsceneGameMode(registry, id, config)`、`CutsceneSubRoutine`（最上段を止めない短い演出）を足した。ホストの生成・タイムラインの読み込み・入力の文脈と action の ID は登録のときに Game が渡す（Core と module にゲームの名前を置かない）。`GameModeParams` に `CutsceneId`（Identity）を足した。Leave（Pop・Change・ResetStack・Shutdown）で controller を外し、活動中なら `Abort` して全アクターを返し、文脈を外してから player → controller → host の順に壊す。Enter が失敗したときは状態機械が Leave を呼ばないので、Enter の中で取り付けを戻す。(2) `DefaultInputBindings.json` の `Cutscene` の文脈に `CutsceneSkip`（Space・Enter・パッドの a の 1.0 秒の長押し。秒は仮）と `CutscenePause`（P・パッドの start）を足し、`GameInputActions.h` に ID を足した。CutsceneMode の Enter で文脈を積み、`InputRouter::PriorityOverlay` の `CutsceneInputController` が入力を InputMapper へだけ渡す。長押しの成立（`HoldStarted`）で Skip、押下で一時停止の切り替え。上に別のモードが積まれると Suspend で controller を外して player を止め、Resume で続ける。入力の文脈の最上段が Cutscene でない間も止める。(3) `Game/Cutscene/`: 論理名の表と event・終わりの通知の窓口 `GameCutsceneBridge`（GameApplicationHandler の値のメンバ）、`Assets/Cutscenes/<名前>.cutscene.json` を読んで検査する `LoadGameCutsceneTimeline`、ホスト `GameCutsceneHost`（論理名 → `World::FindEntityByObjectId` を Preparing でキャッシュし、生存を確かめてから使う。transform（ワールド・親の空間）・visibility（Mesh・SkinnedMesh・Board の SetVisible）・camera（CameraDirector）・event（橋渡しの Delegate）・体の種別（`RigidBodyComponent::SetBodyType` で Kinematic にして戻す）・状態キー（GameStateStore）を結線。ほかの種別は種別ごとに 1 回警告して無視）。終わりはプレイヤーが `ReleaseShot` でゲームカメラへブレンドで戻す。(4) 確かめの GameMode `CinematicShowcase`（`Game/GameModes/CinematicShowcase/`。開発ビルドだけ。ランチャーと SceneCatalog には載せない）と場面 `basic`（灰色の地面・太陽・橙の箱 `hero`・青の箱 `crate`・固定のゲームカメラ）。始まると `showcase_basic` を CutsceneMode の Push で再生し、終わるとゲームカメラへ戻る。場面の表は GameMode のフォルダの中にあり、場面を増やすときは場面のファイルと表の 1 行を足す。`showcase_basic` に 2 つ目の箱 `crate` と transform のトラック `crate_move` を足した。起動の引数 `--cinematic-showcase=<場面>`・`--cinematic-showcase-skip-at=<秒>`（重複・空・未知の場面・読めない秒・前提の欠け・`--scene`・`--scene-view`・`--scene-cycle-smoke`・smoke の引数・`--shisha-showcase` との併用を拒否）。印は `CINEMATIC_SHOWCASE scene=<場面> stage=<ready|cutscene_push|event|cutscene_end|resumed|camera_returned|failed> key=value` の 1 形式。台本 `Scripts/Test-CinematicShowcase.ps1`（時間切れの管理・`-Scene`・`-Configuration`・`-GameArgs`・`-ExpectStages`・`-CapturePng`）。
+- 確かめ: 最後の単位の作業ツリー（全単位を含む先頭）で `cmake --build build --config Debug --target Game -- /m:1`（タスクの verify のビルドの行を試験のターゲットを外した形）が `Exit code: 0`、`GameApplicationHandler.cpp` が再コンパイルされ `Game.exe` までリンクした。台本の構文の検査（タスクの verify の 3 行目）も `Exit code: 0`。2 通りの numstat は一致（`.harness/runs/20261130-105210/G14-GR66-GAMEMODE-final-verify.txt`）。
+- 試験: 試験は作らない決まりで、done-when (5) の `CutsceneGameModeTest` は作っていない。verify の ctest の行は回していない。Game.exe の起動・台本の実行・撮影はしていない（回さない決まり）。
+- 人が見るときの見どころ: 開発ビルド（Debug・RelWithDebInfo）で `Game.exe --cinematic-showcase=basic`。地面の上に橙の箱と青の箱が見え、カットシーン（4 秒）が始まると、カメラが箱の手前から寄り、2 つ目のショットで橙の箱を注視しながら回り込む。橙の箱は 0.5 秒で現れて右奥へ動き、青の箱も左へ動く。終わると固定のゲームカメラへブレンドで戻り、箱は元の位置へ戻る。再生中に Space か Enter を 1 秒長押しするとスキップ、P で一時停止と再開。`--cinematic-showcase-skip-at=1.5` で 1.5 秒にスキップが入る。ログの `CINEMATIC_SHOWCASE` の印が `ready → cutscene_push → cutscene_end → resumed → camera_returned` の順に出る。ランチャーと各シーンの見た目は変わらない。
+- Next: ランナーの評価者の反証（危険地帯: GameMode の寿命・入力・Public API）。G14-GR66-TRACKS（アニメーション・env・post・字幕・音・寿命の操作の結線、配置データの安定した名前の解決、敵の思考の停止の契約）。
+- Notes:
+  - 採った判断: Host 由来のアクターに `OnEnd: destroy` が来ても World から消さず、非表示にして 1 回警告する。Host 由来のアクターは下の段のモードの `GameModeScope` が生の指し先で追跡しており、ホストが消すと、その段の Cleanup が解放後の指し先を触るため。Spawn 由来は CutsceneMode 自身の段の Cleanup が片付ける。
+  - 採った判断: CutsceneMode は `registerMode` の環境の引数の包み（`PrepareEnvironmentForGameMode`）を通さず `RegisterCutsceneGameMode` で直に登録した（Push で上に積むモードに掛けると下のモードの環境を変えるため）。音の持ち主の包み（`WrapGameModeCreatorWithAudioOwner`）も通っていない。カットの音はまだ鳴らさない（host が警告して無視する）ので、音を結線する G14-GR66-TRACKS で包むかを決める。
+  - 採った判断: 前の項目の Notes の「CutsceneMode の Leave で `CameraDirector::Reset` を呼ぶ」は採らなかった。Leave では player の `Abort`（または終端）の `EndPlayback` が `ReleaseShot` でショットを手放すのでショットは残らず、Reset を呼ぶとゲームカメラへの戻りのブレンドが切れる。
+  - 既知の限界: 注視の対象が World の空間の位置のトラックを持たないとき（`bLookAtPending`）、ホストはアクターのワールド位置へ向けるが、`lookAt.offset` は `EvaluatedCamera` に無いので足していない。`showcase_basic` の `hero` は World の空間なので評価器が offset 付きで向きを決める。
+  - 既知の限界: Spawn 由来のアクターは空の Entity を作るだけで、`actor.Asset` のモデルはまだ読まない（警告を出す）。アニメーションのクリップ・env・post・字幕・音・寿命の操作は警告して無視する（G14-GR66-TRACKS）。
+  - 既知の限界: 既存のポーズメニューが `Start` の押下を InputMapper より先に受ける場合、パッドの start による一時停止はポーズのモードを積む経路になる（その場合も Suspend で player は止まる）。
 
-## G17-GR33-STATIC-IMPORT(2 周目の差し戻しの直し。2026-11-30、run 20261130-155223)
-- Done: 読んだ TANGENT に node の変換を当てた後の拒否を、長さが 0 か有限でないときだけにした(`1e-12·フロベニウスノルム` の閾値を外した。node の正則性は `GltfNodeTransform.cpp` で検査済み。TANGENT=(1,0,0,1) で node の Y 軸だけを 2^40 倍しても +X・w=+1 で残る)。
-- Done: loose(`GLTFAnalyzer.cpp`)で、TANGENT・COLOR_0・TEXCOORD_1 の accessor の bufferView・byteOffset・componentType・count と、参照する bufferView の buffer・byteOffset・byteLength・byteStride が、数値・有限・非負・整数・UINT32_MAX 以下でないとき(必須の欄が無いときも)は理由つきで拒否する(count が 3.5、byteOffset が 4294967296 など)。省略できる欄(byteOffset・byteStride)は省略のときだけ既定値 0。必須の属性(POSITION・NORMAL・TEXCOORD_0)とインデックスの読みは変えていない。
-- Done: `CookerRevisions::Model` を 5 に上げた(拡張の頂点の節で model の cook の出力が変わるため)。次の asset-set の cook では model の全項目が焼き直しになる。
-- 証拠: b2f1fff13 の木で `cmake --build build --config Debug --target AssetCook Game -- /m:1` が EXIT=0・error C/LNK/MSB 0 件で、`VertexTangentGeneration.cpp`・`MeshCooker.cpp` をコンパイルし `AssetCook.exe`・`Game.exe` までリンクした(`.harness/runs/20261130-155223/iter1-G17-GR33-STATIC-IMPORT-final-verify.txt`)。`GLTFAnalyzer.cpp` は同じ作業ツリーで直前の `--target Core` のビルドでコンパイル済み(EXIT=0・error 0 件)。各単位の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
-- 既知の限界: 試験は作らない決まりにより、属性の読みの期待値・拒否の各場合・解析の接線との一致・往復・3 属性の無い資産の出力のバイト一致は、差分と式を読んで確かめただけで、実際の資産では cook・読み込みをしていない。見た目は変わらない(拡張はまだ GPU へ載らない)。
-- Notes: 要起票: ModelCookCache が NVMESH の副版の変化で無効にならず、cook 済みの資産が拡張なしのまま残る
-- Notes: 要起票: loose の必須の属性とインデックスの accessor・bufferView の数値も切り捨てで読む(cook は拒否する)
-- Notes: 要起票: loose で "material": 4294967295 のとき、材質 0 のテクスチャを選び、警告も出さない
-- Next: 拡張の頂点を GPU へ載せて描くのは G17-GR33-RASTER-STREAM・G17-GR33-VISBUFFER-MEGA(`ModelAssetLoader` が `VertexExtras` を写すのもそこで足す)。
-- U16 loose の任意の属性の byteStride と byteOffset の整列を cook と同じ基準で検査して拒否し、全体のビルドを通す: 着地(直し 0 回)
+## G14-GR66-GAMEMODE の再検証の直し（2026-11-30、run 20261130-105210 の反復 2）
+- Done: ランナーの再検証でのリンクの失敗（`GameApplicationHandler.obj` の `GameCutsceneHost`・`GameCutsceneBridge`・`CinematicShowcaseMode` などの未解決の外部参照 9 件）はコードの欠けではなかった。新しい .cpp が加わった後の最初のビルドで CMake が GLOB の差（`-- GLOB mismatch!`）を見て作り直しても、MSBuild は同じ呼び出しの中で読み込み済みの古い `Game.vcxproj` のまま進むため、`Game/Cutscene/*.cpp`・`Game/GameModes/CinematicShowcase/*.cpp` がコンパイルされずにリンクした（最後の単位の作業ツリーでも 1 回目は同じ失敗で、2 回目に通っていた）。コードは変えていない。
+- 確かめ: 作り直された後のこの枠で `cmake --build build --config Debug --target Game -- /m:1` が `exit=0`・エラー 0 件。`GameCutsceneBridge.cpp`・`GameCutsceneHost.cpp`・`GameCutsceneLibrary.cpp`・`CinematicShowcaseBasicScene.cpp`・`CinematicShowcaseRoutine.cpp`・`CinematicShowcaseScenes.cpp` がコンパイルされ `Game.exe` までリンクした（`.harness/runs/20261130-105210/G14-GR66-GAMEMODE-final-verify-iter2.txt`）。台本の構文の検査は `parse_errors=0`（同 `-iter2-parse.txt`）。
+- Notes:
+  - 既知の限界: Game は `file(GLOB_RECURSE ... CONFIGURE_DEPENDS)` でソースを集めるので、新しいファイルを足した直後の 1 回目の `cmake --build`（Visual Studio の生成器）は、作り直しの印が出たうえでリンクが落ちることがある。2 回目は通る。
+- U10 スキップの復帰ブレンドを通常終了と同じにし、引数の排他に --m9-world-compare を足し、印の resumed・camera_returned に値を出す: 着地(直し 0 回)
+- U11 Library にポーズの通知・アクターの深さの口・注視のオフセットを足し、親を子より先に書く: 着地(直し 0 回)
+- U12 ホストでコンポーネントごとの可視を保存・復元し、残すアクターの剛体の種別を戻し、借りたアクターを世代付きのハンドルで引く: 着地(直し 0 回)
+- U13 ホストで深さ・注視のオフセット・ポーズの通知を結線し、タスクの verify を回す: 着地(直し 0 回)
 
-## G17-GR33-STATIC-IMPORT(反復 1 の差し戻しの直し。2026-11-30、run 20261130-155223)
-- Done: loose(`GLTFAnalyzer.cpp`)で、TANGENT・COLOR_0・TEXCOORD_1 の bufferView の byteStride が明示されているとき、4〜252 の 4 の倍数でないか要素の大きさより小さければ理由つきで拒否する(明示の 0・256 も拒否。省略のときだけ要素の大きさで読む)。あわせて、accessor の byteOffset が部品の大きさと 4 の両方の倍数でないとき、bufferView と accessor の byteOffset の合計が部品の大きさの倍数でないときも拒否し、cook の `ValidateAccessorLayout` と同じ基準にした。必須の属性(POSITION・NORMAL・TEXCOORD_0)とインデックスの読みは変えていない。
-- 証拠: 2dd970426 と同じ木(単位の作業ツリー)で `cmake --build build --config Debug --target AssetCook Game -- /m:1` が EXIT=0・error C/LNK/MSB 0 件で、`GLTFAnalyzer.cpp` をコンパイルし `Core.lib`・`AssetCook.exe`・`Game.exe` までリンクした(`.harness/relay/G17-GR33-STATIC-IMPORT-U16-verify.txt`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(25/1)。
-- 既知の限界: 試験は作らない決まりにより、拒否の各場合は差分を読んで確かめただけで、実際の glTF では読み込みをしていない。見た目は変わらない(拡張はまだ GPU へ載らない)。
-- Next: 拡張の頂点を GPU へ載せて描くのは G17-GR33-RASTER-STREAM・G17-GR33-VISBUFFER-MEGA。
+## G14-GR66-GAMEMODE の直し（2026-11-30、run 20261130-105210 の反復 3）
+- Done:
+  - スキップ（長押し・`--cinematic-showcase-skip-at`）でも、ゲームカメラへ通常の終わりと同じ 0.5 秒の EaseInOut のブレンドで戻る（Game の登録で `PlayerSettings.SkipBlendOut` を `EndBlendOut` と同じにした。Library の既定値は 0 のまま）。
+  - 借りたアクターの可視を Mesh・SkinnedMesh・Board のコンポーネントごと（`GetComponentId`）に保存し、返すときは生きている同じコンポーネントへ戻す。`onEnd=destroy` で World に残す Game 所有のアクターは、非表示にしたうえで借りる前の剛体の種別へ戻す。
+  - `ICutsceneHost::OnPlaybackPauseChanged(bool)` を足し、`CutscenePlayer::Pause`・`Resume` が状態を変えたときだけ呼ぶ（Suspend・Resume・P の一時停止・入力の文脈が外れたときは、どれもこの経路を通る）。Game のホストは状態を持ち、`GameCutsceneBridge::SetPauseHandler` の受け手へ送る。
+  - `CutsceneFrameWriter::Write` はアクターを `ICutsceneHost::GetActorDepth`（Game は親の数）の浅い順に書く（同じ深さは表の順）。子をワールドの空間で書くと、親の最終の姿勢に対して決まる。
+  - `EvaluatedCamera::LookAtOffset` を足し、保留の注視点（位置のトラックが無い・親の空間のアクター）では、対象のワールド回転を掛けたオフセットを足して狙う。
+  - ホストは借りたアクターを `World::GetEntityHandle` のハンドルで O(1) で引き、引けないとき（Spawn の直後で行がまだ無い・行の作り直し）だけ `FindEntityByObjectId` で確かめてハンドルを取り直す。
+  - `--cinematic-showcase` と `--m9-world-compare` の併用を拒否する。印の `resumed` に `reason=<finished|skipped|aborted>`、`camera_returned` に `elapsed=<秒>` を出す。
+- 確かめ: 全単位を含む先頭の枠で `cmake --build build --config Debug --target Game -- /m:1` が `exit_code=0`（Cinematic の `ActorBinding.cpp`・`CutsceneFrameWriter.cpp`・`CutscenePlayer.cpp`・`TimelineEvaluator.cpp` などと、Game の `GameCutsceneHost.cpp`・`GameCutsceneBridge.cpp`・`GameApplicationHandler.cpp`・`CinematicShowcaseRoutine.cpp` がコンパイルされ `Game.exe` までリンクした）。台本の構文の検査も `exit_code=0`。2 通りの numstat は一致（`.harness/runs/20261130-105210/G14-GR66-GAMEMODE-final-verify-iter3.txt`）。ctest・Game.exe の起動・撮影は回していない（決まり）。
+- 人が見るときの見どころ: `Game.exe --cinematic-showcase=basic` の再生中に Space か Enter を 1 秒長押しすると、パッと切り替わらずに 0.5 秒かけて固定のゲームカメラへ戻る（`--cinematic-showcase-skip-at=1.5` でも同じ）。ログに `CINEMATIC_SHOWCASE scene=basic stage=resumed reason=skipped` と `stage=camera_returned elapsed=...` が出て、P の一時停止・再開で `CUTSCENE_HOST stage=pause paused=1`・`paused=0` が出る。
+- Next: G14-GR66-TRACKS（音のトラックは `GameCutsceneBridge::SetPauseHandler` の受け手で演出の音を止め・続ける。CutsceneMode を音の持ち主の包みに通すかもここで決める）。
+- Notes:
+  - 既知の限界: 音の一時停止は通知の口までで、受け手はまだ誰も束縛していない。`ISoundSystem` に一時停止の操作が無く（Stop・StopOwner・SetInstanceAudible など）、カットの音もまだ鳴らさないため。
+  - 訂正: 反復 1 の Notes の「ポーズメニューが Start を InputMapper より先に受ける場合」は誤り。ポーズメニューの順位は `PriorityGame + 100` で、カットシーンの controller（`PriorityOverlay` = 1000）より下なので、再生中は Esc も Start もポーズメニューに届かない。Game にはポーズの GameMode もまだ無いので、Suspend・Resume の経路は今はコードからだけ通る。
+  - 既知の限界: カットシーンの controller はすべての入力を消費するので、再生中は `PriorityOverlay` より下の controller（製品の UI・ゲーム・ポーズメニュー）に入力が届かない。
+  - 反復 1 の既知の限界の「`lookAt.offset` を足していない」は解消した。
+  - 採った判断: 浅い順の並べ替えは、書き出し側が持つ作業用の配列の挿入ソートにした（アクターは少なく、毎フレームの確保を避ける）。
+- U14 スキップの終端の書き込みでカメラを解放せず、EndPlayback で 1 回だけ SkipBlendOut で解放する: 着地(直し 0 回)
+- U15 回転キーの無いワールドの位置だけのアクターへの注視で、オフセットが 0 でなければ保留にする: 着地(直し 0 回)
+- U16 ショットの間のブレンドで、元と先のショットの保留の注視を解決してから重みで合成する: 着地(直し 0 回)
+
+## G14-GR66-GAMEMODE の直し（2026-11-30、run 20261130-160522）
+- Done: スキップは終端のアクターの状態と lifecycle を反映したうえで、終端の書き込みではショットを手放さず、`EndPlayback` で 1 回だけ `SkipBlendOut`（通常の終了と同じ 0.5 秒）で解放する。終端にショットの無い台本でも、次のフレームからゲームカメラへのブレンドが進む。回転キーの無いワールドの位置だけのアクターへの注視は、オフセットが 0 でなければ評価器で確定せず、ホストがアクターの実際のワールド回転でオフセットを回して注視点を求める。同じトラックのショットの間のブレンドで、元か先のどちらかの注視がホストでの解決を要するときは、評価器は合成せずに元のカメラと注視の情報を渡し、書き手が両方を `ResolveCameraActors` で解決してから `BlendCameraProxy` で重みどおりに合成する（重み 0 で元、重み 1 で先の解決後の向きに一致し、ブレンドの始まりで向きが飛ばない）。
+- 確かめ: 全単位を含む先頭の枠で `cmake --build build --config Debug --target Game -- /m:1` が `Exit code: 0`（`CutsceneFrameWriter.cpp`・`TimelineEvaluator.cpp` がコンパイルされ `Game.exe` までリンク、コンパイラの警告 0 件）。`DefaultInputBindings.json`・`showcase_basic.cutscene.json` の JSON の読み込みも `Exit code: 0`。2 通りの numstat は一致（`.harness/runs/20261130-160522/G14-GR66-GAMEMODE-final-verify.txt`）。ctest・Game.exe の起動・撮影は回していない（決まり）。
+- 人が見るときの見どころ: `Game.exe --cinematic-showcase=basic` の 2.0 秒目から、カメラが 0.5 秒かけて `hero` の箱（頭の高さ 1.5 m）を注視するショットへ移る。ブレンドの始まりで向きが跳ねず、正面の向きから滑らかに箱へ回る。`--cinematic-showcase-skip-at=1.5`（最初のショットの途中）でも、パッと切り替わらずに 0.5 秒かけて固定のゲームカメラへ戻る。
+- Next: G14-GR66-TRACKS。
+- Notes:
+  - 採った判断: 合成を書き手へ回すのは、元か先のどちらかの注視が保留のときだけにした。どちらも評価器で確定できるブレンドは今どおり評価器で合成する。重み 0.5 未満でフォーカス・手ぶれ・フォーカスの対象を元のショットから採る決まりは変えていない。
