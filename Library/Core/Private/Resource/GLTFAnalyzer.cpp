@@ -76,6 +76,8 @@ namespace NorvesLib::Core::ResourceIO
             size_t ByteLength = 0;
             size_t ByteOffset = 0;
             size_t ByteStride = 0;
+            // byteStride の省略と明示された 0 を区別する。
+            bool bHasByteStride = false;
             // 任意の頂点属性を読む際に使う数値欄の検査結果。
             bool bNumbersValid = true;
         };
@@ -383,6 +385,7 @@ namespace NorvesLib::Core::ResourceIO
                 bufferView.ByteLength = static_cast<size_t>(bufferViewValue.FindMember("byteLength").AsUInt32());
                 bufferView.ByteOffset = static_cast<size_t>(bufferViewValue.FindMember("byteOffset").AsUInt32(0));
                 bufferView.ByteStride = static_cast<size_t>(bufferViewValue.FindMember("byteStride").AsUInt32(0));
+                bufferView.bHasByteStride = bufferViewValue.FindMember("byteStride").IsValid();
                 bufferView.bNumbersValid = IsValidGltfUInt32Member(bufferViewValue, "buffer", true) &&
                     IsValidGltfUInt32Member(bufferViewValue, "byteLength", true) &&
                     IsValidGltfUInt32Member(bufferViewValue, "byteOffset", false) &&
@@ -648,6 +651,28 @@ namespace NorvesLib::Core::ResourceIO
                 return false;
             }
 
+            const size_t componentSize = GetComponentSize(accessor.ComponentType);
+            const size_t elementSize = componentSize * componentCount;
+            if (bufferView.bHasByteStride &&
+                (bufferView.ByteStride < 4 || bufferView.ByteStride > 252 ||
+                 bufferView.ByteStride % 4 != 0 || bufferView.ByteStride < elementSize))
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer",
+                                 "%s の bufferView の byteStride が 4〜252 の 4 の倍数でないか、要素の大きさより小さい",
+                                 label);
+                return false;
+            }
+            if (accessor.ByteOffset % componentSize != 0 || accessor.ByteOffset % 4 != 0)
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer", "%s の accessor の byteOffset が部品の大きさと 4 の両方の倍数ではない", label);
+                return false;
+            }
+            if ((bufferView.ByteOffset + accessor.ByteOffset) % componentSize != 0)
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer", "%s の bufferView と accessor の byteOffset の合計が部品の大きさの倍数ではない", label);
+                return false;
+            }
+
             const auto buffer = buffers.GetBytes(bufferView.Buffer);
             if (!ValidateAccessorBounds(accessor, bufferView, buffer,
                                         buffers.GetDeclaredByteLength(bufferView.Buffer), label, true))
@@ -656,7 +681,6 @@ namespace NorvesLib::Core::ResourceIO
             }
 
             const size_t stride = GetAccessorStride(accessor, bufferView);
-            const size_t componentSize = GetComponentSize(accessor.ComponentType);
             const uint8_t* pBase = buffer.data() + bufferView.ByteOffset + accessor.ByteOffset;
             outValues.resize(vertexCount * outputComponentCount);
             for (size_t vertexIndex = 0; vertexIndex < vertexCount; ++vertexIndex)
