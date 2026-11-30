@@ -13983,3 +13983,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 LOD の階層の溶接と出力が拡張の頂点を持ち回る: 着地(直し 0 回)
 - U5 loose の glTF の読みが 3 属性を読み、ステージングに拡張を持たせる: 着地(直し 0 回)
 - U7 cook の glTF の読みが 3 属性を読み、v0 に拡張の節を書く: 着地(直し 0 回)
+- U8 lodgraph の cook が拡張を LOD の階層とページへ渡し、全体のビルドを通す: 着地(直し 0 回)
