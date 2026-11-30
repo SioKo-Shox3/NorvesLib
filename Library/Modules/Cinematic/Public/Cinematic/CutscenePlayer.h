@@ -44,8 +44,10 @@ namespace NorvesLib::Modules::Cinematic
         /// ゲームの時間倍率を掛ける前の経過秒数で、準備または再生を進める。
         void Tick(float unscaledDeltaSeconds);
         /// 再生中なら現在の時刻で一時停止する。
+        /// 状態が変わったときだけホストへ通知する。
         bool Pause();
         /// 一時停止中なら再生を再開する。
+        /// 状態が変わったときだけホストへ通知する。
         bool Resume();
         /// 再生中または一時停止中に、イベントを送らず指定時刻の状態を反映する。
         bool Seek(TimelineTick tick);
@@ -88,7 +90,8 @@ namespace NorvesLib::Modules::Cinematic
         /// 経路上の寿命操作、終端の状態、イベントと音声の順に反映して再生を終える。
         void RunSkip();
         /// 現在の時刻を評価してホストに書き込む。
-        void WriteFrame(bool discontinuity);
+        /// スキップ終端だけ bKeepShotWhenInactive を指定し、非アクティブ時のショットの解放を EndPlayback に任せる。
+        void WriteFrame(bool discontinuity, bool bKeepShotWhenInactive = false);
         /// アクターとカメラの返却後、ホストへ一度だけ終了を通知する。
         void EndPlayback(CutsceneEndReason reason);
 

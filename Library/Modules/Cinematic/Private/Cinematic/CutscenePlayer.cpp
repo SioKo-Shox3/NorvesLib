@@ -157,7 +157,10 @@ namespace NorvesLib::Modules::Cinematic
     {
         if (RejectReentry("Pause") || m_State != CutscenePlayerState::Playing)
             return false;
+        PlaybackOperation operation(m_bBusy);
         m_State = CutscenePlayerState::Paused;
+        m_Host->OnPlaybackPauseChanged(true);
+        ApplyPendingAbort();
         return true;
     }
 
@@ -165,7 +168,10 @@ namespace NorvesLib::Modules::Cinematic
     {
         if (RejectReentry("Resume") || m_State != CutscenePlayerState::Paused)
             return false;
+        PlaybackOperation operation(m_bBusy);
         m_State = CutscenePlayerState::Playing;
+        m_Host->OnPlaybackPauseChanged(false);
+        ApplyPendingAbort();
         return true;
     }
 
@@ -245,7 +251,7 @@ namespace NorvesLib::Modules::Cinematic
 
         m_Tick = std::max(m_Timeline.Duration, TimelineTick{0});
         m_TickRemainder = 0.0;
-        WriteFrame(true);
+        WriteFrame(true, /*bKeepShotWhenInactive=*/true);
         if (ApplyPendingAbort())
             return;
 
@@ -261,10 +267,10 @@ namespace NorvesLib::Modules::Cinematic
             EndPlayback(CutsceneEndReason::Skipped);
     }
 
-    void CutscenePlayer::WriteFrame(bool discontinuity)
+    void CutscenePlayer::WriteFrame(bool discontinuity, bool bKeepShotWhenInactive)
     {
         TimelineEvaluator::Evaluate(m_Timeline, m_Tick, m_Frame);
-        m_Writer.Write(*m_Host, m_Timeline, m_Frame, m_Actors, discontinuity);
+        m_Writer.Write(*m_Host, m_Timeline, m_Frame, m_Actors, discontinuity, bKeepShotWhenInactive);
     }
 
     void CutscenePlayer::Abort()
