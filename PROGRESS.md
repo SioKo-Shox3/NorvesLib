@@ -13804,3 +13804,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 loose の glTF の読みが 3 属性を読み、ステージングに拡張を持たせる: 着地(直し 0 回)
 - U7 cook の glTF の読みが 3 属性を読み、v0 に拡張の節を書く: 着地(直し 0 回)
 - U8 lodgraph の cook が拡張を LOD の階層とページへ渡し、全体のビルドを通す: 着地(直し 0 回)
+
+## G17-GR33-STATIC-IMPORT(静的メッシュの取り込みと cook が接線・頂点カラー・第 2 UV を読み、NVMESH の拡張の頂点の節で運ぶ。2026-11-30、run 20261130-105211)
+- Done: 16B の `MeshVertexExtra`(Tangent = half4 @0、Color0 = RGBA8 unorm のリニア @8、TexCoord1 = half2 @12。大きさ・オフセットの static_assert)を `Library/Core/Public/Rendering/MeshVertexExtra.h` に、半精度の変換を `Library/Core/Public/Math/HalfFloat.h` に置いた。DfgLut は共有の `FloatToHalfRne` を呼ぶだけにし、焼く値はビット単位で同じ。
+- Done: 接線の生成(Lengyel の累積、法線に対する Gram-Schmidt、glTF の w の約束、UV の退化した三角形の除外、寄与 0 の頂点は w=0)と拡張の組み立て(個数・非有限・範囲・tangent.w の検査、無い属性の既定値〔接線 w=0・白・UV1 = UV0〕、sidecar の向きの変換と glTF の node の変換の当て方)を、cook と loose が共有する `Library/Core/Private/Resource/VertexTangentGeneration.{h,cpp}` に置いた。
+- Done: NVMESH v0 minor 1(Flags bit0、Reserved0/1 = 拡張の節の位置と大きさ、節は vertex → extra vertex → index)と、v1.1 のページの拡張の頂点の節(ヘッダの Flags bit1、ページの先頭 40 の ExtraVertexOffset、ページの末尾の節。128 KiB の上限は拡張を含めて数える)を読み書きし、`CookedMeshData::VertexExtras` を頂点と同じ並びで組む。旧い loader は v0 の minor が 0 でない版と v1 の未知の旗で拒否する。配置と値の規則(MikkTSpace 互換でないことを含む)は `Docs/Architecture/NVMESHv0.md`・`NVMESHv1LodGraph.md` に書いた。
+- Done: cook(`Tools/AssetCook/MeshCooker.cpp`)と loose(`GLTFAnalyzer.cpp`)が TANGENT・COLOR_0・TEXCOORD_1 を任意に読み、型・個数・範囲・非有限・tangent.w の外れを理由つきで拒否し、`ModelStagingData::VertexExtras`・v0 minor 1・lodgraph の v1.1 のページへ運ぶ。LOD の階層の溶接(`BakeMeshLodDag`)は拡張を鍵に入れ、出力の頂点と同じ並びで拡張を持ち回る。3 属性とも無く材質が normalTexture を持たない glTF は拡張が空で、`BakeMeshLodDag` に nullptr が渡り、v0 は minor 0・v1.1 は旗なしのまま今とバイト一致(差分の照合による。実資産の cook はしていない)。
+- 証拠: `cmake --build build --config Debug --target AssetCook Game -- /m:1` が BUILD_EXIT_CODE=0・error C 0 件・error LNK 0 件で、`MeshCooker.cpp`・`CookMeshDag.cpp` をコンパイルして `AssetCook.exe`・`Game.exe` までリンク(`.harness/runs/20261130-105211/iter2-G17-GR33-STATIC-IMPORT-U8-verify.txt`)。`MeshCooker.cpp` の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 試験の扱い: done-when (5) の `MeshVertexExtraImportTest`・v0 minor 1 と v1 の往復の試験・`AssetCookVertexExtraSmoke` と fixture は、試験を作らない・回さない決まり(絶対規則 11)により作っていない。verify の ctest の行は回していない。
+- Notes: verify のビルド行は、ランナーが試験のターゲットを外しても、6a8daafd0 で登録ごと消えた `AssetCookMeshSimplifySmoke` が残り、`MSB1009: プロジェクト ファイルが存在しません。` で終了コード 1 になる。verify を通せないので done にせず止めた(`blocked/G17-GR33-STATIC-IMPORT.md`。推奨は verify を `cmake --build build --config Debug --target AssetCook Game -- /m:1` の 1 行にすること)。
+- Notes: 判断: 拡張が空になるのは、3 属性とも無く、かつ材質が normalTexture を持たないときだけ(done-when (3) の接線の生成は TANGENT の無い normalTexture の材質すべてに効くので、その資産の出力は v0 minor 1・v1.1 の旗つきに変わる)。sidecar が向き(Up・Forward・鏡映・UV の反転)を変えるときは、読んだ TANGENT を捨てて変換後の頂点から作り直す。clustered v1(`nvmesh.v1.mesh3d.pnt.u32.clustered`)と多 primitive の v1 は拡張を運ばない。
+- 人が見るときの見どころ: 拡張を GPU へ載せて描くのは G17-GR33-RASTER-STREAM・G17-GR33-VISBUFFER-MEGA なので、この項目では画面の変化は無い。
+- Next: verify の扱いの判断が出たら、ビルドを確かめて done にする。その後にランナーの評価者の反証(危険地帯: アセットの形式・アセットロード・Public API)。
