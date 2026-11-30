@@ -236,17 +236,20 @@ namespace Game::Cutscene
             return nullptr;
 
         const auto& entry = m_Actors[static_cast<size_t>(actor.Value - 1)];
-        const bool bHasHandle = entry.Handle.IsValid();
-        auto* entity = bHasHandle ? m_World.ResolveEntityHandle(entry.Handle)
-                                  : m_World.FindEntityByObjectId(entry.ObjectId);
+        auto* entity = entry.Handle.IsValid() ? m_World.ResolveEntityHandle(entry.Handle) : nullptr;
+        const bool bRefreshHandle = entity == nullptr;
+        if (bRefreshHandle)
+        {
+            entity = m_World.FindEntityByObjectId(entry.ObjectId);
+        }
         if (!entity || entity != entry.CachedEntity || entity->IsPendingDestroy())
         {
             return nullptr;
         }
 
-        if (!bHasHandle)
+        if (bRefreshHandle)
         {
-            // 生成直後は ECS の行が未登録の場合がある。登録でき次第ハンドルで引く。
+            // ECS の行を作り直した場合も、同じアクターから現在のハンドルを取る。
             entry.Handle = m_World.GetEntityHandle(*entity);
         }
         return entity;
@@ -255,6 +258,18 @@ namespace Game::Cutscene
     bool GameCutsceneHost::IsActorAlive(CutsceneActorHandle actor) const
     {
         return FindLiveActor(actor) != nullptr;
+    }
+
+    uint32_t GameCutsceneHost::GetActorDepth(CutsceneActorHandle actor) const
+    {
+        const auto* entity = FindLiveActor(actor);
+        uint32_t depth = 0;
+        for (const auto* parent = entity ? entity->GetParentEntity() : nullptr;
+             parent; parent = parent->GetParentEntity())
+        {
+            ++depth;
+        }
+        return depth;
     }
 
     bool GameCutsceneHost::CaptureActorState(CutsceneActorHandle actor, CutsceneActorState& outState)
@@ -431,7 +446,10 @@ namespace Game::Cutscene
         if (camera.bLookAtPending)
         {
             if (const auto* entity = FindLiveActor(lookAtActor))
-                AimCamera(inOutState.Camera, ReadCurrentWorldTransform(*entity).position);
+            {
+                const auto world = ReadCurrentWorldTransform(*entity);
+                AimCamera(inOutState.Camera, world.position + world.rotation * camera.LookAtOffset);
+            }
         }
         if (const auto* entity = FindLiveActor(focusActor))
         {
@@ -471,6 +489,13 @@ namespace Game::Cutscene
     void GameCutsceneHost::ApplyLifecycle(CutsceneActorHandle, TimelineLifecycleAction, const CutsceneDispatchContext&)
     {
         WarnUnsupported(m_bWarnedLifecycle, "lifecycle");
+    }
+
+    void GameCutsceneHost::OnPlaybackPauseChanged(bool bPaused)
+    {
+        m_bPlaybackPaused = bPaused;
+        NORVES_LOG_INFO("Cutscene", "CUTSCENE_HOST stage=pause paused=%d", static_cast<int>(m_bPlaybackPaused));
+        m_Bridge.NotifyPauseChanged(bPaused);
     }
 
     void GameCutsceneHost::OnCutsceneEnded(CutsceneEndReason reason)
