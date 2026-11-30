@@ -2,6 +2,7 @@
 #include "Cinematic/CutsceneFrameWriter.h"
 
 #include "Cinematic/ActorBinding.h"
+#include "Cinematic/CameraBlend.h"
 #include "Debug/DebugConfig.h"
 
 #if NORVES_BUILD_DEVELOPMENT
@@ -74,6 +75,18 @@ namespace NorvesLib::Modules::Cinematic
         CameraShotState state = camera.Shot;
         host.ResolveCameraActors(camera, actors.GetUsableHandle(camera.LookAtActorIndex),
                                  actors.GetUsableHandle(camera.FocusActorIndex), state);
+        if (camera.bBlendPending)
+        {
+            EvaluatedCamera from{};
+            from.LookAtActorIndex = camera.BlendFromLookAtActorIndex;
+            from.LookAtOffset = camera.BlendFromLookAtOffset;
+            from.bLookAtPending = camera.bBlendFromLookAtPending;
+
+            CameraShotState fromState{};
+            fromState.Camera = camera.BlendFromCamera;
+            host.ResolveCameraActors(from, actors.GetUsableHandle(from.LookAtActorIndex), {}, fromState);
+            state.Camera = BlendCameraProxy(fromState.Camera, state.Camera, camera.BlendWeight);
+        }
         if (!HasCameraShot())
         {
             BlendSpec blendIn;

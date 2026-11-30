@@ -282,7 +282,18 @@ namespace NorvesLib::Modules::Cinematic
                 {
                     const auto from = EvaluateShot(timeline, track, shots[previous], frame);
                     result.BlendFromShotIndex = previous;
-                    result.Shot.Camera = BlendCameraProxy(from.Shot.Camera, result.Shot.Camera, result.BlendWeight);
+                    if (from.bLookAtPending || result.bLookAtPending)
+                    {
+                        result.bBlendPending = true;
+                        result.BlendFromCamera = from.Shot.Camera;
+                        result.BlendFromLookAtActorIndex = from.LookAtActorIndex;
+                        result.BlendFromLookAtOffset = from.LookAtOffset;
+                        result.bBlendFromLookAtPending = from.bLookAtPending;
+                    }
+                    else
+                    {
+                        result.Shot.Camera = BlendCameraProxy(from.Shot.Camera, result.Shot.Camera, result.BlendWeight);
+                    }
                     if (result.BlendWeight < 0.5f)
                     {
                         result.Shot.Focus = from.Shot.Focus;
