@@ -251,6 +251,16 @@ TAA はリアクティブに応じて現在の色の割合を 1 へ寄せ、前�
 - `GBuffer` の段では `GBufferTargetBinder` を使える。パスの `Initialize` でデバイスを渡し、`Declare` で 5 枚の色と深度の Load/Store を宣言する。`Execute` で `Prepare` が成功したら `BeginRenderPass(GetRenderPass(), GetFramebuffer())` へ進む。描画先が替わると Framebuffer、形式が替わると RenderPass も作り直す。RenderPass が替わったらパス側のパイプラインも作り直し、`Shutdown` では `Reset` する。
 - `PostTemporalAA` の段では `ResolveHdrChainHead(builder)` が `SSR.SceneColor`、次に `Scene.Color` の順で存在する資源名を返す。どちらも無ければ空の `Identity` を返す。アクセスは宣言しないので、パス自身が戻り値を使って必要な読み書きを宣言する。
 
+## RT の無い経路（必須）
+
+- 新しい描画の機能は、RT（加速構造・レイクエリ・RT パイプライン）の無い GPU でも描ける経路を必ず持つ。RT の経路は上乗せとして足し、RT が無いとフレームが壊れる形や、機能が黙って消える形にしない（RT が無いことで機能を切るときは、理由をログに出す）。
+- 分岐は `IDevice::GetCapabilities()` が返す `DeviceCapabilities` の `RayTracing`（`RayTracingCapabilities` の `bAccelerationStructure`・`bRayQuery`・`bRayTracingPipeline`）で行い、GPU の型番や種別（離散か統合か）で分けない。
+- 今ある例:
+  - DDGI: `DDGIProbePass` と `LightingPass` の `SupportsDDGILighting` は、`bAccelerationStructure`・`bRayQuery` がそろうときだけ DDGI を使う。
+  - RT の影: `RayTracingShadowPass` は、`bAccelerationStructure`・`bRayTracingPipeline` が無ければパイプラインを作らない。
+  - パストレーサー: `PathTracingPass::IsSupported` が偽なら、`RenderingCoordinator` が警告を出して既定の Deferred の経路で描く。
+- 対応の段（RT の無い離散 GPU・統合 GPU）は [`Docs/Platform/HardwareRequirements.md`](../Platform/HardwareRequirements.md) を見る。
+
 ## 今後の拡張方針
 
 - pass 間の texture state と lifetime は RenderGraph を正とし、`SharedResourceRegistry` へ戻さない。
