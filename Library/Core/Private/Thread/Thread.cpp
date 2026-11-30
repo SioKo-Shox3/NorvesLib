@@ -158,6 +158,17 @@ namespace NorvesLib::Thread
         };
 #pragma pack(pop)
 
+        // OS にも名前を付ける(GetThreadDescription で引けるようにし、統計のタイムラインがスレッドの名前に使う)。
+        // 名前は UTF-8 から UTF-16 へ変え、入りきらなければ切り詰める。失敗は無視する
+        wchar_t wideName[128] = {};
+        if (MultiByteToWideChar(CP_UTF8, 0, m_name.c_str(), -1, wideName, static_cast<int>(sizeof(wideName) / sizeof(wideName[0]))) == 0)
+        {
+            const int copied = MultiByteToWideChar(CP_UTF8, 0, m_name.c_str(), static_cast<int>(m_name.size() < 127 ? m_name.size() : 127),
+                                                   wideName, 127);
+            wideName[copied > 0 ? copied : 0] = L'\0';
+        }
+        SetThreadDescription(reinterpret_cast<HANDLE>(m_thread.native_handle()), wideName);
+
         THREADNAME_INFO info;
         info.dwType = 0x1000;
         info.szName = m_name.c_str();

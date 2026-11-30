@@ -1230,6 +1230,10 @@ namespace NorvesLib::Core::Engine
     bool ApplicationProcessor::Initialize(const Boot::BootConfig &config) try
     {
         LOG_INFO("ApplicationProcessor::Initialize() - Starting initialization");
+#if NORVES_ENABLE_STATS
+        // Tick を回すこのスレッドを、タイムラインで GameThread と呼ぶ
+        Debug::StatsManager::Get().GetFrameTimeline().SetCurrentThreadName("GameThread");
+#endif
         // active sessionを初期化receiptの上書きで失わない。
         if (NorvesLib::Core::GEngine.GetSkeletalAssetSession().IsActive())
         {
@@ -2449,6 +2453,8 @@ namespace NorvesLib::Core::Engine
     {
 #if NORVES_ENABLE_STATS
         auto &statsManager = Debug::StatsManager::Get();
+        // フレームの境目をタイムラインへ付ける(トレースの CSV の有無に関係なく)
+        statsManager.GetFrameTimeline().BeginFrame(GEngine->GetFrameCount());
         const bool bTraceActive = statsManager.IsTraceActive();
         std::chrono::high_resolution_clock::time_point gameThreadStartTime;
         if (bTraceActive)
