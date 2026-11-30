@@ -1,6 +1,7 @@
 ﻿#include "Resource/SkeletalAssetLoader.h"
 #include "Resource/SkeletalAssetLoaderTestAccess.h"
 #include "Resource/SkeletalGltfDecode.h"
+#include "Resource/GltfNativePath.h"
 #include "Resource/SkeletalSubmeshBounds.h"
 #include "Resource/SkeletalSubmeshLayout.h"
 #include "Resource/SkeletalLimits.h"
@@ -9,9 +10,7 @@
 #include "Object/ResourceRegistry.h"
 #include "Debug/Stats.h"
 #include "Logging/LogMacros.h"
-#include "Platform/PlatformString.h"
 #include <exception>
-#include <filesystem>
 #include <type_traits>
 #include <utility>
 
@@ -244,10 +243,7 @@ namespace NorvesLib::Core::ResourceIO
                 if (resolved.LoosePath.HasResolvedPath())
                 {
                     const auto& sourcePath = resolved.LoosePath.GetResolvedPath();
-                    C::WideString widePath;
-                    const auto nativePath = Platform::Utf8ToWide(sourcePath, widePath)
-                        ? std::filesystem::path(widePath.begin(), widePath.end())
-                        : std::filesystem::path{};
+                    const auto nativePath = Gltf::MakeNativeSourcePath(sourcePath);
                     auto decoded = Skeletal::DecodeRigGltfNativePath(resolved.Blob.GetSpan(), nativePath);
                     if (decoded.Succeeded() && PrepareLooseSkeletal(decoded.Data))
                     {

@@ -1,6 +1,6 @@
 ﻿#include "Resource/GltfBufferFile.h"
-#include "Platform/PlatformString.h"
-#include <fstream>
+#include "Resource/GltfNativePath.h"
+#include "FileStream/FileStream.h"
 #include <limits>
 #include <system_error>
 
@@ -19,8 +19,10 @@ namespace NorvesLib::Core::Gltf
         {
             return ExternalBufferReadResult::InvalidPath;
         }
-        Container::WideString wideUri;
-        if (!Platform::Utf8ToWide(reinterpret_cast<const char*>(uri.data()), uri.size(), wideUri))
+        Container::String utf8Uri;
+        utf8Uri.append(reinterpret_cast<const char*>(uri.data()), uri.size());
+        const auto relative = Gltf::MakeNativeSourcePath(utf8Uri);
+        if (relative.empty())
         {
             return ExternalBufferReadResult::InvalidPath;
         }
@@ -42,8 +44,7 @@ namespace NorvesLib::Core::Gltf
         {
             return ExternalBufferReadResult::SourcePathError;
         }
-        const std::filesystem::path wideRelative(wideUri.c_str());
-        const auto candidate = std::filesystem::weakly_canonical(directory/wideRelative,error);
+        const auto candidate = std::filesystem::weakly_canonical(directory/relative,error);
         if (error)
         {
             return ExternalBufferReadResult::OutsideDirectory;
@@ -65,13 +66,18 @@ namespace NorvesLib::Core::Gltf
         {
             return ExternalBufferReadResult::InvalidFileType;
         }
-        std::ifstream input(candidate,std::ios::binary);
-        if (!input.is_open())
+        Container::String utf8Path;
+        if (!Gltf::NativeSourcePathToUtf8(candidate, utf8Path))
         {
             return ExternalBufferReadResult::OpenFailed;
         }
-        input.seekg(0,std::ios::end);
-        const std::streamoff size = input.tellg();
+        auto input = NorvesLib::FileStream::FileStream::CreateUnique(utf8Path,
+            FileStream::FileMode::Read, FileStream::FileAccess::Read, FileStream::FileShare::ReadWrite);
+        if (!input)
+        {
+            return ExternalBufferReadResult::OpenFailed;
+        }
+        const int64_t size = input->GetSize();
         if (size < 0 || static_cast<uint64_t>(size) > std::numeric_limits<size_t>::max() ||
             static_cast<uint64_t>(size) > static_cast<uint64_t>(std::numeric_limits<std::streamsize>::max()))
         {
@@ -85,20 +91,15 @@ namespace NorvesLib::Core::Gltf
             return ExternalBufferReadResult::InvalidSize;
         }
         bytes.resize(static_cast<size_t>(size));
-        input.seekg(0,std::ios::beg);
-        if (!input)
+        if (input->Tell() != 0)
         {
             bytes.clear();
             return ExternalBufferReadResult::ReadFailed;
         }
-        if (!bytes.empty())
+        if (!bytes.empty() && input->Read(bytes.data(), bytes.size()) != bytes.size())
         {
-            input.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(bytes.size()));
-            if (input.gcount() != static_cast<std::streamsize>(bytes.size()))
-            {
-                bytes.clear();
-                return ExternalBufferReadResult::ReadFailed;
-            }
+            bytes.clear();
+            return ExternalBufferReadResult::ReadFailed;
         }
         if (fileContext.MaxReadBytes != UINT64_MAX)
         {
