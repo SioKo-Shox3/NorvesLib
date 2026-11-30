@@ -708,6 +708,7 @@ set(PUBLIC_HEADERS
     Public/Application/CursorMode.h
     Public/Application/ApplicationHandlerBase.h
     Public/Engine/Engine.h
+    Public/Engine/FatalErrorInfo.h
     Public/Particle/ParticleSystem.h
     Public/Streaming/StreamingTypes.h
     Public/Streaming/ITerrainTileSite.h
@@ -1100,6 +1101,7 @@ set(PUBLIC_HEADERS
     Public/RHI/IPipeline.h
     Public/RHI/IDescriptorSet.h
     Public/RHI/IDevice.h
+    Public/RHI/RHIErrors.h
     Public/RHI/DeviceCapabilities.h
     Public/RHI/IShaderCompiler.h
     Public/RHI/IGPUResourceAllocator.h
