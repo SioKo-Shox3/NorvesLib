@@ -13830,3 +13830,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 既知の限界: 試験は作らない決まりにより、差し戻しの 4 つの入力(flipV と TANGENT=(1,0,0,1)、属性番号 4294967295・文字列・非整数、material の無い primitive、UV 1e-7 の三角形)は差分と式を読んで確かめただけで、実際の資産では cook・読み込みをしていない。
 - Next: ランナーの評価者の反証(危険地帯: アセットの形式・アセットロード・Public API)。拡張を GPU へ載せて描くのは G17-GR33-RASTER-STREAM・G17-GR33-VISBUFFER-MEGA。
 - U14 読んだ接線の node の変換の後の拒否を、長さが非有限か 0 以下のときだけにする: 着地(直し 0 回)
+- U13 loose の任意の属性の accessor・bufferView の数値を整数と範囲で検査して拒否する: 着地(直し 0 回)
