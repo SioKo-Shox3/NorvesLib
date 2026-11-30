@@ -13941,3 +13941,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U9 Platform の UTF-8 のパスの関数・長い入力の絶対化・作業ディレクトリの短い名前への退避: 着地(直し 0 回)
 - U12 Game の起動処理のパスの扱いから std::filesystem を外す: 着地(直し 0 回)
 - U13 glTF のパスの組み立てを UTF-8 にし、native path の層への出入りを 1 か所にまとめる: 着地(直し 0 回)
+- U10 ログのローテーションを初期化時に確定したディレクトリで行い、移動の失敗で元のログを失わない: 着地(直し 1 回)

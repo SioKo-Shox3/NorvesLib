@@ -63,6 +63,15 @@ namespace NorvesLib::Core::Logging
         } // ファイル出力の初期化
         if (m_config.outputType == LogOutput::File || m_config.outputType == LogOutput::Both)
         {
+            if (!m_config.logFilePath.empty())
+            {
+                String absolutePath;
+                if (Platform::GetAbsolutePath(m_config.logFilePath, absolutePath) == 0)
+                {
+                    m_config.logFilePath = absolutePath;
+                }
+            }
+
             // まずWriteモードでファイルを開いて古いデータをクリア
             m_logFileStream = NorvesLib::FileStream::FileStream::Create(
                 m_config.logFilePath,
@@ -199,7 +208,13 @@ namespace NorvesLib::Core::Logging
     void Logger::UpdateConfig(const LogConfig &config)
     {
         NorvesLib::Thread::ScopedLock lock(m_mutex);
+        const String logFilePath = m_config.logFilePath;
         m_config = config;
+        if (m_logFileStream)
+        {
+            // ファイルは開き直さないので、開いているログのパスを保つ
+            m_config.logFilePath = logFilePath;
+        }
     }
 
     void Logger::SetFormatter(LogFormatterPtr formatter)
@@ -296,18 +311,27 @@ namespace NorvesLib::Core::Logging
             }
         }
 
-        // 現在のファイルを .1 にリネーム
+        auto fileMode = NorvesLib::FileStream::FileMode::Write;
+
+        // 現在のファイルを第1世代のバックアップに移す
         if (Platform::FileExists(m_config.logFilePath))
         {
-            (void)Platform::MoveFileReplace(m_config.logFilePath, GenerateBackupFileName(0));
+            const Platform::FileOperationResult result =
+                Platform::MoveFileReplace(m_config.logFilePath, GenerateBackupFileName(0));
+            if (!result.bSuccess)
+            {
+                fileMode = NorvesLib::FileStream::FileMode::Append;
+                std::cerr << "ログのローテーションで移動に失敗したため、元のログを追記モードで開き直します（パス "
+                          << m_config.logFilePath.c_str() << "、エラー " << result.NativeError << "）" << std::endl;
+            }
         }
 
-        // 新しいファイルを開く
         m_logFileStream = NorvesLib::FileStream::FileStream::Create(
             m_config.logFilePath,
-            NorvesLib::FileStream::FileMode::Write,
+            fileMode,
             NorvesLib::FileStream::FileAccess::Write);
 
+        // 移動に失敗した場合も、次に書いた分からサイズを数える
         m_currentFileSize.Store(0);
     }
 
@@ -453,6 +477,7 @@ namespace NorvesLib::Core::Logging
         const String stem(filename.substr(0, extensionStart));
         const String extension(filename.substr(extensionStart));
 
-        return stem + "." + String(std::to_string(index + 1)) + extension;
+        const String directory(logPath.substr(0, filenameStart));
+        return directory + stem + "." + String(std::to_string(index + 1)) + extension;
     }
 } // namespace NorvesLib::Core::Logging
