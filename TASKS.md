@@ -9417,7 +9417,7 @@
 - notes: 計測は RelWithDebInfo（AGENTS.md の絶対規則 8）。CPU を長く使うので、利用者がほかのアプリを使っていない時に回す。`r30.import.json` などの sidecar はこの項目で書く（version 1 に `repair` と `lod.targetRatio` を入れた形。欄は G17-GR80-SIMPLIFY が決めた名前に合わせる。verify の cook の行は 0.3 の 1 本で、ほかの 2 通りは sidecar と出力のディレクトリを替えて同じ形で回す）。実行ファイルのパスは `ctest --test-dir build -C RelWithDebInfo -N -V -R "^MeshSimplifyTest$"` で確かめてから直してよい。撮影の行の `-GameArgs` は、cook した manifest をシーンに渡す引数（G2-GR83-ASSET-PREVIEW-SCENE の決めた形）に合わせて直してよい。実物の資産も cooked もコミットしない。
 
 ## G17-GR81-FIT-CORE: メッシュから箱・カプセル・球・複合・骨ごとのカプセル・凸包を決定的に当てはめる純関数と、衝突形状の資産の形式 NVCOL v0 を作る
-- status: todo
+- status: blocked
 - gr: GR81
 - done-when: (1) 新規 `Tools/AssetCook/CollisionFitter.{h,cpp}`（AssetCookLib。入力は位置で溶接した頂点・三角形と、任意で頂点ごとの関節の影響。純関数で、固定の種で決定的）: 点の集合は溶接した頂点＋面積に比例した表面の標本（約 2 万点）。box: 重心と共分散の固有ベクトル（Jacobi）で主軸の OBB、`yawOnly`（Y 軸回りを 0〜90° の 1° 刻みで走査し XZ の投影面積が最小の角度）、`aabb`。capsule: 軸は `up` か `pca` の最長軸、半径は軸からの距離の百分位（既定 p90）、halfHeight は軸の長さ/2 − 半径（負なら球へ退化）。sphere: Ritter と反復の改善。compound: 32³ のボクセル化から最大の分散の軸の中央値で再帰に分け、各部の箱かカプセルの体積比が `minVolumeRatio`（既定 0.8）以上か `maxParts`（既定 8・最大 32）に達するまで。per_bone_capsules: 関節ごとに重みが `minWeight`（既定 0.3）を超える頂点で当てはめ、関節の名前を持たせる。convex: QuickHull の後、体積の減りが最小の頂点から除いて `maxVertices`（既定 64）以下にする。
   (2) NVCOL v0（新規 `Library/Core/Public/Asset/CookedCollisionFormat.h`、`Library/Core/Private/Asset/CookedCollisionLoader.cpp`）: magic `NVCOLv0`、版、エンディアンの印、flags（0 必須）、形の数、形のレコード（種類 sphere・box・capsule・convex、局所の位置と回転の四元数、寸法、関節の名前の文字列の参照、凸包の頂点と面の範囲）、凸包の頂点と面の平面、文字列の表、ペイロードの FNV-1a64。`SerializeCookedCollision` と `ParseCookedCollision`。NaN・Inf、未知の形の種類、凸包の範囲外、予約が 0 でない、hash の不一致、未知の flags を拒否する。`Docs/Architecture/NVCOLv0.md`（新規）に配置と規則を書く。
