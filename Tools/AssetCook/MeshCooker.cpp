@@ -539,7 +539,7 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     if (!normalized.IsBoolean())
                     {
-                        error = "normalized glTF accessors are not supported";
+                        error = AnsiString("glTF の accessor ") + FormatInteger(index) + " の normalized が真偽値ではない";
                         return false;
                     }
                     accessor.bNormalized = normalized.AsBool();
@@ -917,7 +917,7 @@ namespace NorvesLib::Tools::AssetCook
             const AccessorInfo& indices = accessors[primitive.IndexAccessor];
             if (positions.bNormalized || normals.bNormalized || texCoords.bNormalized || indices.bNormalized)
             {
-                error = "normalized glTF accessors are not supported";
+                error = "POSITION・NORMAL・TEXCOORD_0・indices の accessor は normalized に対応しない";
                 return false;
             }
             if (positions.Count == 0 || positions.Count != normals.Count || positions.Count != texCoords.Count)

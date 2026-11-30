@@ -13823,3 +13823,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 拡張の頂点を GPU へ載せて描くのは G17-GR33-RASTER-STREAM・G17-GR33-VISBUFFER-MEGA。この項目は危険地帯(アセットの形式・アセットロード・Public API)なので、ランナーの評価者の反証を通す。
 - U10 読んだ接線に sidecar の向きの変換を当て、接線の生成の閾値を入力の大きさに対する相対値にする: 着地(直し 0 回)
 - U11 loose の glTF の読みで任意の属性の番号・normalized・sparse を検査し、接線の生成を primitive の参照する材質で決める: 着地(直し 0 回)
+- U12 cook の normalized の拒否の文を日本語にして実際の条件に合わせ、全体のビルドを通す: 着地(直し 0 回)
