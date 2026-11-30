@@ -13951,3 +13951,66 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done(run 20261130-155224): 盤面の再開(評価者の枠切れで作業中に戻った)を受け、作業単位 U1〜U8 が全部着地済みで、書き換えた done-when の box の規則(2 本の固有値が近い組は断面を 0〜89° の 1° 刻みで回して投影面積が最小の向き、3 本とも近いときは固有軸の箱と軸平行の箱の体積の小さい方、同じなら軸平行)と寸法の下限(0 への退化のときだけ)が `Tools/AssetCook/CollisionFitter.cpp` の `RefinePcaBoxAxes`・`FitBox`・`FitOrientedBox` にあることを確かめた。コードの変更はない。
 - 証拠(run 20261130-155224): 最後の単位の確かめ `iter1-G17-GR81-FIT-CORE-U8-verify.txt`(run 20261130-120254)で `cmake --build build --config Debug --target AssetCook -- /m:1` が終了コード 0、`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。verify の ctest の行は試験を作らない決まりにより回していない。
 - Next: なし(この項目は完了)。
+
+- U1 入力の文脈 Cutscene に CutsceneSkip（長押し）と CutscenePause を足す: 着地(直し 0 回)
+- U2 カットシーンの再生中に入力を overlay の順位で受けて InputMapper へだけ渡す controller を足す: 着地(直し 1 回)
+- U3 最上段のモードを止めない短い演出の CutsceneSubRoutine を足す: 着地(直し 1 回)
+- U4 CutsceneGameMode と RegisterCutsceneGameMode を足し、GameModeParams に CutsceneId を足す: 着地(直し 0 回)
+- U5 Game のカットシーンの橋渡し（アクターの論理名の表・event と終わりの受け手・スキップの時刻）とタイムラインの読み込みを足す: 着地(直し 0 回)
+- U8 起動して印の順を確かめる台本 Scripts/Test-CinematicShowcase.ps1 を足す: 着地(直し 0 回)
+- U7 確かめの GameMode CinematicShowcase と場面 basic を足し、showcase_basic に 2 つ目の箱のアクターを足す: 着地(直し 0 回)
+- U6 Game の host（GameCutsceneHost）で transform・visibility・camera・event と物理の体の Kinematic 化を結線する: 着地(直し 1 回)
+- U9 Game に CutsceneMode と CinematicShowcase を登録し、--cinematic-showcase と --cinematic-showcase-skip-at の引数を足す: 着地(直し 0 回)
+
+## G14-GR66-GAMEMODE カットシーンを GameMode とサブルーチンで再生し、スキップ・一時停止の入力とゲームカメラへの復帰をつなぎ、確かめの場面を足す（2026-11-30、run 20261130-105210 の反復 1）
+- 確かめ: 最後の単位の作業ツリー（全単位を含む先頭）で `cmake --build build --config Debug --target Game -- /m:1`（タスクの verify のビルドの行を試験のターゲットを外した形）が `Exit code: 0`、`GameApplicationHandler.cpp` が再コンパイルされ `Game.exe` までリンクした。台本の構文の検査（タスクの verify の 3 行目）も `Exit code: 0`。2 通りの numstat は一致（`.harness/runs/20261130-105210/G14-GR66-GAMEMODE-final-verify.txt`）。
+- 試験: 試験は作らない決まりで、done-when (5) の `CutsceneGameModeTest` は作っていない。verify の ctest の行は回していない。Game.exe の起動・台本の実行・撮影はしていない（回さない決まり）。
+- 人が見るときの見どころ: 開発ビルド（Debug・RelWithDebInfo）で `Game.exe --cinematic-showcase=basic`。地面の上に橙の箱と青の箱が見え、カットシーン（4 秒）が始まると、カメラが箱の手前から寄り、2 つ目のショットで橙の箱を注視しながら回り込む。橙の箱は 0.5 秒で現れて右奥へ動き、青の箱も左へ動く。終わると固定のゲームカメラへブレンドで戻り、箱は元の位置へ戻る。再生中に Space か Enter を 1 秒長押しするとスキップ、P で一時停止と再開。`--cinematic-showcase-skip-at=1.5` で 1.5 秒にスキップが入る。ログの `CINEMATIC_SHOWCASE` の印が `ready → cutscene_push → cutscene_end → resumed → camera_returned` の順に出る。ランチャーと各シーンの見た目は変わらない。
+- Next: ランナーの評価者の反証（危険地帯: GameMode の寿命・入力・Public API）。G14-GR66-TRACKS（アニメーション・env・post・字幕・音・寿命の操作の結線、配置データの安定した名前の解決、敵の思考の停止の契約）。
+- Notes:
+  - 採った判断: Host 由来のアクターに `OnEnd: destroy` が来ても World から消さず、非表示にして 1 回警告する。Host 由来のアクターは下の段のモードの `GameModeScope` が生の指し先で追跡しており、ホストが消すと、その段の Cleanup が解放後の指し先を触るため。Spawn 由来は CutsceneMode 自身の段の Cleanup が片付ける。
+  - 採った判断: CutsceneMode は `registerMode` の環境の引数の包み（`PrepareEnvironmentForGameMode`）を通さず `RegisterCutsceneGameMode` で直に登録した（Push で上に積むモードに掛けると下のモードの環境を変えるため）。音の持ち主の包み（`WrapGameModeCreatorWithAudioOwner`）も通っていない。カットの音はまだ鳴らさない（host が警告して無視する）ので、音を結線する G14-GR66-TRACKS で包むかを決める。
+  - 採った判断: 前の項目の Notes の「CutsceneMode の Leave で `CameraDirector::Reset` を呼ぶ」は採らなかった。Leave では player の `Abort`（または終端）の `EndPlayback` が `ReleaseShot` でショットを手放すのでショットは残らず、Reset を呼ぶとゲームカメラへの戻りのブレンドが切れる。
+  - 既知の限界: 注視の対象が World の空間の位置のトラックを持たないとき（`bLookAtPending`）、ホストはアクターのワールド位置へ向けるが、`lookAt.offset` は `EvaluatedCamera` に無いので足していない。`showcase_basic` の `hero` は World の空間なので評価器が offset 付きで向きを決める。
+  - 既知の限界: Spawn 由来のアクターは空の Entity を作るだけで、`actor.Asset` のモデルはまだ読まない（警告を出す）。アニメーションのクリップ・env・post・字幕・音・寿命の操作は警告して無視する（G14-GR66-TRACKS）。
+  - 既知の限界: 既存のポーズメニューが `Start` の押下を InputMapper より先に受ける場合、パッドの start による一時停止はポーズのモードを積む経路になる（その場合も Suspend で player は止まる）。
+
+## G14-GR66-GAMEMODE の再検証の直し（2026-11-30、run 20261130-105210 の反復 2）
+- Done: ランナーの再検証でのリンクの失敗（`GameApplicationHandler.obj` の `GameCutsceneHost`・`GameCutsceneBridge`・`CinematicShowcaseMode` などの未解決の外部参照 9 件）はコードの欠けではなかった。新しい .cpp が加わった後の最初のビルドで CMake が GLOB の差（`-- GLOB mismatch!`）を見て作り直しても、MSBuild は同じ呼び出しの中で読み込み済みの古い `Game.vcxproj` のまま進むため、`Game/Cutscene/*.cpp`・`Game/GameModes/CinematicShowcase/*.cpp` がコンパイルされずにリンクした（最後の単位の作業ツリーでも 1 回目は同じ失敗で、2 回目に通っていた）。コードは変えていない。
+- 確かめ: 作り直された後のこの枠で `cmake --build build --config Debug --target Game -- /m:1` が `exit=0`・エラー 0 件。`GameCutsceneBridge.cpp`・`GameCutsceneHost.cpp`・`GameCutsceneLibrary.cpp`・`CinematicShowcaseBasicScene.cpp`・`CinematicShowcaseRoutine.cpp`・`CinematicShowcaseScenes.cpp` がコンパイルされ `Game.exe` までリンクした（`.harness/runs/20261130-105210/G14-GR66-GAMEMODE-final-verify-iter2.txt`）。台本の構文の検査は `parse_errors=0`（同 `-iter2-parse.txt`）。
+- Notes:
+  - 既知の限界: Game は `file(GLOB_RECURSE ... CONFIGURE_DEPENDS)` でソースを集めるので、新しいファイルを足した直後の 1 回目の `cmake --build`（Visual Studio の生成器）は、作り直しの印が出たうえでリンクが落ちることがある。2 回目は通る。
+- U10 スキップの復帰ブレンドを通常終了と同じにし、引数の排他に --m9-world-compare を足し、印の resumed・camera_returned に値を出す: 着地(直し 0 回)
+- U11 Library にポーズの通知・アクターの深さの口・注視のオフセットを足し、親を子より先に書く: 着地(直し 0 回)
+- U12 ホストでコンポーネントごとの可視を保存・復元し、残すアクターの剛体の種別を戻し、借りたアクターを世代付きのハンドルで引く: 着地(直し 0 回)
+- U13 ホストで深さ・注視のオフセット・ポーズの通知を結線し、タスクの verify を回す: 着地(直し 0 回)
+
+## G14-GR66-GAMEMODE の直し（2026-11-30、run 20261130-105210 の反復 3）
+- Done:
+  - スキップ（長押し・`--cinematic-showcase-skip-at`）でも、ゲームカメラへ通常の終わりと同じ 0.5 秒の EaseInOut のブレンドで戻る（Game の登録で `PlayerSettings.SkipBlendOut` を `EndBlendOut` と同じにした。Library の既定値は 0 のまま）。
+  - 借りたアクターの可視を Mesh・SkinnedMesh・Board のコンポーネントごと（`GetComponentId`）に保存し、返すときは生きている同じコンポーネントへ戻す。`onEnd=destroy` で World に残す Game 所有のアクターは、非表示にしたうえで借りる前の剛体の種別へ戻す。
+  - `ICutsceneHost::OnPlaybackPauseChanged(bool)` を足し、`CutscenePlayer::Pause`・`Resume` が状態を変えたときだけ呼ぶ（Suspend・Resume・P の一時停止・入力の文脈が外れたときは、どれもこの経路を通る）。Game のホストは状態を持ち、`GameCutsceneBridge::SetPauseHandler` の受け手へ送る。
+  - `CutsceneFrameWriter::Write` はアクターを `ICutsceneHost::GetActorDepth`（Game は親の数）の浅い順に書く（同じ深さは表の順）。子をワールドの空間で書くと、親の最終の姿勢に対して決まる。
+  - `EvaluatedCamera::LookAtOffset` を足し、保留の注視点（位置のトラックが無い・親の空間のアクター）では、対象のワールド回転を掛けたオフセットを足して狙う。
+  - ホストは借りたアクターを `World::GetEntityHandle` のハンドルで O(1) で引き、引けないとき（Spawn の直後で行がまだ無い・行の作り直し）だけ `FindEntityByObjectId` で確かめてハンドルを取り直す。
+  - `--cinematic-showcase` と `--m9-world-compare` の併用を拒否する。印の `resumed` に `reason=<finished|skipped|aborted>`、`camera_returned` に `elapsed=<秒>` を出す。
+- 確かめ: 全単位を含む先頭の枠で `cmake --build build --config Debug --target Game -- /m:1` が `exit_code=0`（Cinematic の `ActorBinding.cpp`・`CutsceneFrameWriter.cpp`・`CutscenePlayer.cpp`・`TimelineEvaluator.cpp` などと、Game の `GameCutsceneHost.cpp`・`GameCutsceneBridge.cpp`・`GameApplicationHandler.cpp`・`CinematicShowcaseRoutine.cpp` がコンパイルされ `Game.exe` までリンクした）。台本の構文の検査も `exit_code=0`。2 通りの numstat は一致（`.harness/runs/20261130-105210/G14-GR66-GAMEMODE-final-verify-iter3.txt`）。ctest・Game.exe の起動・撮影は回していない（決まり）。
+- 人が見るときの見どころ: `Game.exe --cinematic-showcase=basic` の再生中に Space か Enter を 1 秒長押しすると、パッと切り替わらずに 0.5 秒かけて固定のゲームカメラへ戻る（`--cinematic-showcase-skip-at=1.5` でも同じ）。ログに `CINEMATIC_SHOWCASE scene=basic stage=resumed reason=skipped` と `stage=camera_returned elapsed=...` が出て、P の一時停止・再開で `CUTSCENE_HOST stage=pause paused=1`・`paused=0` が出る。
+- Next: G14-GR66-TRACKS（音のトラックは `GameCutsceneBridge::SetPauseHandler` の受け手で演出の音を止め・続ける。CutsceneMode を音の持ち主の包みに通すかもここで決める）。
+- Notes:
+  - 既知の限界: 音の一時停止は通知の口までで、受け手はまだ誰も束縛していない。`ISoundSystem` に一時停止の操作が無く（Stop・StopOwner・SetInstanceAudible など）、カットの音もまだ鳴らさないため。
+  - 訂正: 反復 1 の Notes の「ポーズメニューが Start を InputMapper より先に受ける場合」は誤り。ポーズメニューの順位は `PriorityGame + 100` で、カットシーンの controller（`PriorityOverlay` = 1000）より下なので、再生中は Esc も Start もポーズメニューに届かない。Game にはポーズの GameMode もまだ無いので、Suspend・Resume の経路は今はコードからだけ通る。
+  - 既知の限界: カットシーンの controller はすべての入力を消費するので、再生中は `PriorityOverlay` より下の controller（製品の UI・ゲーム・ポーズメニュー）に入力が届かない。
+  - 反復 1 の既知の限界の「`lookAt.offset` を足していない」は解消した。
+  - 採った判断: 浅い順の並べ替えは、書き出し側が持つ作業用の配列の挿入ソートにした（アクターは少なく、毎フレームの確保を避ける）。
+- U14 スキップの終端の書き込みでカメラを解放せず、EndPlayback で 1 回だけ SkipBlendOut で解放する: 着地(直し 0 回)
+- U15 回転キーの無いワールドの位置だけのアクターへの注視で、オフセットが 0 でなければ保留にする: 着地(直し 0 回)
+- U16 ショットの間のブレンドで、元と先のショットの保留の注視を解決してから重みで合成する: 着地(直し 0 回)
+
+## G14-GR66-GAMEMODE の直し（2026-11-30、run 20261130-160522）
+- Done: スキップは終端のアクターの状態と lifecycle を反映したうえで、終端の書き込みではショットを手放さず、`EndPlayback` で 1 回だけ `SkipBlendOut`（通常の終了と同じ 0.5 秒）で解放する。終端にショットの無い台本でも、次のフレームからゲームカメラへのブレンドが進む。回転キーの無いワールドの位置だけのアクターへの注視は、オフセットが 0 でなければ評価器で確定せず、ホストがアクターの実際のワールド回転でオフセットを回して注視点を求める。同じトラックのショットの間のブレンドで、元か先のどちらかの注視がホストでの解決を要するときは、評価器は合成せずに元のカメラと注視の情報を渡し、書き手が両方を `ResolveCameraActors` で解決してから `BlendCameraProxy` で重みどおりに合成する（重み 0 で元、重み 1 で先の解決後の向きに一致し、ブレンドの始まりで向きが飛ばない）。
+- 確かめ: 全単位を含む先頭の枠で `cmake --build build --config Debug --target Game -- /m:1` が `Exit code: 0`（`CutsceneFrameWriter.cpp`・`TimelineEvaluator.cpp` がコンパイルされ `Game.exe` までリンク、コンパイラの警告 0 件）。`DefaultInputBindings.json`・`showcase_basic.cutscene.json` の JSON の読み込みも `Exit code: 0`。2 通りの numstat は一致（`.harness/runs/20261130-160522/G14-GR66-GAMEMODE-final-verify.txt`）。ctest・Game.exe の起動・撮影は回していない（決まり）。
+- 人が見るときの見どころ: `Game.exe --cinematic-showcase=basic` の 2.0 秒目から、カメラが 0.5 秒かけて `hero` の箱（頭の高さ 1.5 m）を注視するショットへ移る。ブレンドの始まりで向きが跳ねず、正面の向きから滑らかに箱へ回る。`--cinematic-showcase-skip-at=1.5`（最初のショットの途中）でも、パッと切り替わらずに 0.5 秒かけて固定のゲームカメラへ戻る。
+- Next: G14-GR66-TRACKS。
+- Notes:
+  - 採った判断: 合成を書き手へ回すのは、元か先のどちらかの注視が保留のときだけにした。どちらも評価器で確定できるブレンドは今どおり評価器で合成する。重み 0.5 未満でフォーカス・手ぶれ・フォーカスの対象を元のショットから採る決まりは変えていない。
