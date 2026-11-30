@@ -8836,7 +8836,7 @@
 - notes: 要件 `#### GR66` の設計案の 5（トラックの適用先）・7・8・10。ロードマップ 2882 行の硬い依存（G3 GR10・G7 GR49・G8 GR72・GR76）と 2889-2890 行（敵の停止 GR17、配置の論理名 GR93）を needs-gr に書いた。後の段階への軟い依存（ロードマップ 2884 行）は代えでしのぐ: 字幕 GR69 は表示しない（G14-S9）、長い音声 GR74 は PCM16 の全読み、スクリプトのコルーチン GR98 は Tick でのハンドルのポーリング、ポーズ GR119 は GameMode の Suspend。UNCERTAIN: SkinnedMeshComponent に外から作った姿勢を渡す口があるかは、`Animation/SkeletalPoseBuilder.h`・`PoseOps.h` と Animator の評価の経路を読んで確かめる。無ければ Animator のパラメータでクリップと時刻を直接指す口を足す（Animator の Public API を触るので評価者に回す）。ScriptRuntime の登録の口は Public API。共有のファイル（ScriptRuntime.cpp。G7-GR49-ENV-INTERFACES も触る）は差分を小さくする。試験を足す理由: Skip で鳴らすべきでない音・二重の set は、通しの再生では起きず、スキップのときだけ黙って進行をずらす。危険地帯（Public API・アクターの借用・スクリプトの寿命）。評価者を通す。
 
 ## G14-GR66-SEQUENCE: Game でカットシーンを決めた刻みで進めて EXR の連番に書き出す（--render-cutscene）と、カットの境界を知る連番の検査を足す
-- status: todo
+- status: blocked
 - after: G14-GR66-GAMEMODE
 - gr: GR66
 - needs-gr: GR02
