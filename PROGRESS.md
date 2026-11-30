@@ -13844,3 +13844,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G19-GR118-FATAL-ERROR): 既知の限界: Shutdown の中で初めて起きた致命的なエラーは記録を写した後なので窓と終了コードに載らない。Release はログを出さないので、窓に出すログのパスのファイルはできない。`Tick` は描画のブロックで例外を捕まえたフレームの OnPostRender・入力の EndFrame・統計の EndFrame を飛ばして戻る（直後に終わるため）。直前のアップロードはアセットごとの名前ではなく段の名前（texture_flush・mega_geometry_model_flush・model_flush）。
 - Notes(G19-GR118-FATAL-ERROR): 人が見るときの見どころ（G19-GR118-RUNTIME-CHECK）: Debug の Game を `NORVESLIB_FORCE_DEVICE_LOST=submit`（または `acquire`）で起動すると、ランチャーの最初のフレームで終わり、題「エラー」の窓に「GPU ドライバーのエラーでゲームを終了します。」とログの絶対パスが出る。終了コードは 1 で、Game.log に `DEVICE_LOST_INJECTION armed`・`FATAL_ERROR kind=GpuDeviceLost`・`FATAL_ERROR_EXIT` の行が残る。`--no-dialog` を付けると窓は出ない。撮影・計測の確かめは回さない決まり。
 - Next: G19-GR118-RUNTIME-CHECK（実機での注入と窓の確かめ）。
+- U6 すべての提出の経路で vk::Result を保ち、致命的な結果の分類と 1 回限りの注入を共有する: 着地(直し 0 回)

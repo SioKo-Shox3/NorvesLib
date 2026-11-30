@@ -24,19 +24,6 @@ namespace NorvesLib::RHI::Vulkan
 
     namespace
     {
-        void ThrowIfDeviceLost(VulkanDevice& device, vk::Result result, const char* message)
-        {
-            RHI::DeviceLostKind kind{};
-            if (Detail::TryClassifyDeviceLost(result, kind))
-            {
-                if (kind != RHI::DeviceLostKind::OutOfDeviceMemory)
-                {
-                    device.MarkDeviceLost(kind);
-                }
-                throw RHI::DeviceLostError(kind, message);
-            }
-        }
-
         // RenderThread のフレームの区間（Debug/Stats.h の区間と同じ記録）。End で破棄より前に閉じられる。
         class FrameStageScope
         {
@@ -241,7 +228,7 @@ namespace NorvesLib::RHI::Vulkan
         const SwapChainBeginFrameStatus fenceStatus = Detail::ClassifyFenceWaitResult(waitResult);
         if (fenceStatus != SwapChainBeginFrameStatus::Success)
         {
-            ThrowIfDeviceLost(*m_device, waitResult, "フレームのフェンス待機に失敗しました");
+            m_device->ThrowIfFatalResult(waitResult, "フレームのフェンス待機に失敗しました");
             return fenceStatus;
         }
         if (m_frameSlotSubmissionSerials[m_currentFrame] > m_completedSubmissionSerial)
@@ -255,7 +242,7 @@ namespace NorvesLib::RHI::Vulkan
 #if NORVES_BUILD_DEVELOPMENT
         if (m_device->ConsumeForcedDeviceLost(ForcedDeviceLostPoint::Acquire))
         {
-            ThrowIfDeviceLost(*m_device, vk::Result::eErrorDeviceLost, "スワップチェーンの画像取得に失敗しました（注入）");
+            m_device->ThrowIfFatalResult(vk::Result::eErrorDeviceLost, "スワップチェーンの画像取得に失敗しました（注入）");
         }
 #endif
 
@@ -280,7 +267,7 @@ namespace NorvesLib::RHI::Vulkan
         }
         if (acquireStatus != SwapChainBeginFrameStatus::Success)
         {
-            ThrowIfDeviceLost(*m_device, acquireResult, "スワップチェーンの画像取得に失敗しました");
+            m_device->ThrowIfFatalResult(acquireResult, "スワップチェーンの画像取得に失敗しました");
             return acquireStatus;
         }
 
@@ -403,7 +390,7 @@ namespace NorvesLib::RHI::Vulkan
         {
             // リセット済みのフェンスが未通知のため、このスワップチェーンは再利用できない。
             m_device->NotifyDeferredDestroyFrameRecordingAborted();
-            ThrowIfDeviceLost(*m_device, submitResult, "フレームの送信に失敗しました");
+            m_device->ThrowIfFatalResult(submitResult, "フレームの送信に失敗しました");
             result.Status = SwapChainEndFrameStatus::SubmitFailed;
             return result;
         }
@@ -423,7 +410,7 @@ namespace NorvesLib::RHI::Vulkan
         // 終了処理のフェンス待ちが戻るよう、実際に提出してフェンスが通知される状態にしてから注入する。
         if (m_device->ConsumeForcedDeviceLost(ForcedDeviceLostPoint::Submit))
         {
-            ThrowIfDeviceLost(*m_device, vk::Result::eErrorDeviceLost, "フレームの送信に失敗しました（注入）");
+            m_device->ThrowIfFatalResult(vk::Result::eErrorDeviceLost, "フレームの送信に失敗しました（注入）");
         }
 #endif
 
@@ -450,7 +437,7 @@ namespace NorvesLib::RHI::Vulkan
         }
         else if (presentResult != vk::Result::eSuccess)
         {
-            ThrowIfDeviceLost(*m_device, presentResult, "フレームの表示に失敗しました");
+            m_device->ThrowIfFatalResult(presentResult, "フレームの表示に失敗しました");
             result.Status = SwapChainEndFrameStatus::PresentationFailed;
             return result;
         }

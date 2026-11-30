@@ -2290,19 +2290,8 @@ namespace NorvesLib::RHI::Vulkan
             {
                 g_textureUpdateLayoutRollbackRequested = true;
             }
-            if (submitResult == vk::Result::eErrorDeviceLost)
-            {
-                ReportDeviceFaultOnce();
-            }
             m_device.freeCommandBuffers(commandPool, 1, &commandBuffer);
-            if (submitResult == vk::Result::eErrorDeviceLost)
-            {
-                throw RHI::DeviceLostError(RHI::DeviceLostKind::DeviceLost, "キューへの送信に失敗しました");
-            }
-            if (submitResult == vk::Result::eErrorOutOfDeviceMemory)
-            {
-                throw RHI::DeviceLostError(RHI::DeviceLostKind::OutOfDeviceMemory, "キューへの送信に失敗しました");
-            }
+            ThrowIfFatalResult(submitResult, "キューへの送信に失敗しました");
             throw std::runtime_error("キューへの送信に失敗しました");
         }
 
@@ -2347,14 +2336,20 @@ namespace NorvesLib::RHI::Vulkan
         {
         }
 #endif
+#if NORVES_BUILD_DEVELOPMENT
+        // 実際の待機が完了してから注入し、コマンドバッファを解放できるようにする。
+        if (queueWaitResult == vk::Result::eSuccess && ConsumeForcedDeviceLost(ForcedDeviceLostPoint::Submit))
+        {
+            queueWaitResult = vk::Result::eErrorDeviceLost;
+        }
+#endif
         if (queueWaitResult != vk::Result::eSuccess)
         {
             if (queueWaitResult == vk::Result::eErrorDeviceLost)
             {
                 CancelDeferredCommandBufferSlot();
                 m_device.freeCommandBuffers(commandPool, 1, &commandBuffer);
-                ReportDeviceFaultOnce();
-                throw RHI::DeviceLostError(RHI::DeviceLostKind::DeviceLost, "キューの完了待機に失敗しました");
+                ThrowIfFatalResult(queueWaitResult, "キューの完了待機に失敗しました");
             }
 
             const VkResult deviceWaitResult =
@@ -2367,8 +2362,7 @@ namespace NorvesLib::RHI::Vulkan
                 m_device.freeCommandBuffers(commandPool, 1, &commandBuffer);
                 if (deviceWaitResult == VK_ERROR_DEVICE_LOST)
                 {
-                    ReportDeviceFaultOnce();
-                    throw RHI::DeviceLostError(RHI::DeviceLostKind::DeviceLost, "キューの完了待機に失敗しました");
+                    ThrowIfFatalResult(static_cast<vk::Result>(deviceWaitResult), "キューの完了待機に失敗しました");
                 }
             }
             else
@@ -2379,6 +2373,7 @@ namespace NorvesLib::RHI::Vulkan
                     g_textureUpdateStagingDeferralRequested = true;
                 }
             }
+            ThrowIfFatalResult(queueWaitResult, "キューの完了待機に失敗しました");
             throw std::runtime_error("キューの完了待機に失敗しました");
         }
 
@@ -3934,6 +3929,24 @@ namespace NorvesLib::RHI::Vulkan
                 // ログの確保に失敗しても喪失の記録は残す。
             }
         }
+    }
+
+    void VulkanDevice::ThrowIfFatalResult(vk::Result result, const char* message)
+    {
+        RHI::DeviceLostKind kind{};
+        if (!Detail::TryClassifyDeviceLost(result, kind))
+        {
+            return;
+        }
+        if (kind == RHI::DeviceLostKind::DeviceLost)
+        {
+            ReportDeviceFaultOnce();
+        }
+        else if (kind == RHI::DeviceLostKind::SurfaceLost)
+        {
+            MarkDeviceLost(kind);
+        }
+        throw RHI::DeviceLostError(kind, message);
     }
 
     bool VulkanDevice::ConsumeForcedDeviceLost(ForcedDeviceLostPoint point) noexcept
