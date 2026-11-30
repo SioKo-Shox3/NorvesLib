@@ -14024,3 +14024,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 要起票: loose で "material": 4294967295 のとき、材質 0 のテクスチャを選び、警告も出さない
 - Next: 拡張の頂点を GPU へ載せて描くのは G17-GR33-RASTER-STREAM・G17-GR33-VISBUFFER-MEGA(`ModelAssetLoader` が `VertexExtras` を写すのもそこで足す)。
 - U16 loose の任意の属性の byteStride と byteOffset の整列を cook と同じ基準で検査して拒否し、全体のビルドを通す: 着地(直し 0 回)
+
+## G17-GR33-STATIC-IMPORT(反復 1 の差し戻しの直し。2026-11-30、run 20261130-155223)
+- Done: loose(`GLTFAnalyzer.cpp`)で、TANGENT・COLOR_0・TEXCOORD_1 の bufferView の byteStride が明示されているとき、4〜252 の 4 の倍数でないか要素の大きさより小さければ理由つきで拒否する(明示の 0・256 も拒否。省略のときだけ要素の大きさで読む)。あわせて、accessor の byteOffset が部品の大きさと 4 の両方の倍数でないとき、bufferView と accessor の byteOffset の合計が部品の大きさの倍数でないときも拒否し、cook の `ValidateAccessorLayout` と同じ基準にした。必須の属性(POSITION・NORMAL・TEXCOORD_0)とインデックスの読みは変えていない。
+- 証拠: 2dd970426 と同じ木(単位の作業ツリー)で `cmake --build build --config Debug --target AssetCook Game -- /m:1` が EXIT=0・error C/LNK/MSB 0 件で、`GLTFAnalyzer.cpp` をコンパイルし `Core.lib`・`AssetCook.exe`・`Game.exe` までリンクした(`.harness/relay/G17-GR33-STATIC-IMPORT-U16-verify.txt`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(25/1)。
+- 既知の限界: 試験は作らない決まりにより、拒否の各場合は差分を読んで確かめただけで、実際の glTF では読み込みをしていない。見た目は変わらない(拡張はまだ GPU へ載らない)。
+- Next: 拡張の頂点を GPU へ載せて描くのは G17-GR33-RASTER-STREAM・G17-GR33-VISBUFFER-MEGA。
+
