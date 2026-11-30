@@ -32,13 +32,31 @@ namespace NorvesLib::Modules::Cinematic
     void CutsceneFrameWriter::Write(ICutsceneHost& host, const Timeline& timeline, const EvaluatedFrame& frame,
                                     const ActorBinding& actors, bool bDiscontinuity)
     {
+        m_ActorWriteOrder.clear();
         for (size_t i = 0; i < frame.Actors.size(); ++i)
         {
             const auto handle = actors.GetUsableHandle(static_cast<int32_t>(i));
             if (handle.IsValid())
             {
-                host.ApplyActorFrame(handle, frame.Actors[i]);
+                m_ActorWriteOrder.push_back({i, handle, host.GetActorDepth(handle)});
             }
+        }
+
+        // 浅いアクターから書き、同じ深さではタイムラインの登録順を保つ。
+        for (size_t i = 1; i < m_ActorWriteOrder.size(); ++i)
+        {
+            const auto entry = m_ActorWriteOrder[i];
+            size_t position = i;
+            while (position > 0 && m_ActorWriteOrder[position - 1].Depth > entry.Depth)
+            {
+                m_ActorWriteOrder[position] = m_ActorWriteOrder[position - 1];
+                --position;
+            }
+            m_ActorWriteOrder[position] = entry;
+        }
+        for (const auto& entry : m_ActorWriteOrder)
+        {
+            host.ApplyActorFrame(entry.Handle, frame.Actors[entry.Index]);
         }
         host.ApplyEnv(frame.Env);
         host.ApplyPost(timeline, frame.Post);

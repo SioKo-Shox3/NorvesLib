@@ -56,6 +56,9 @@ namespace NorvesLib::Modules::Cinematic
         /// 呼び出し側がフォーカスの ObjectId を解決するアクターの番号。
         /// Shot.Focus・Shot.bDriveFocus・FocusActorIndex は常に同じショットから採る。
         int32_t FocusActorIndex = -1;
+        /// 注視対象のローカルオフセット。bLookAtPending が true なら、呼び出し側が
+        /// 対象のワールド回転をこのオフセットに掛け、対象のワールド位置に足して注視点を求める。
+        Math::Vector3 LookAtOffset{0, 0, 0};
     };
 
     struct EvaluatedAnimationClip

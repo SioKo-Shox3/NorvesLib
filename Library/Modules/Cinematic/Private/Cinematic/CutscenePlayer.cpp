@@ -157,7 +157,10 @@ namespace NorvesLib::Modules::Cinematic
     {
         if (RejectReentry("Pause") || m_State != CutscenePlayerState::Playing)
             return false;
+        PlaybackOperation operation(m_bBusy);
         m_State = CutscenePlayerState::Paused;
+        m_Host->OnPlaybackPauseChanged(true);
+        ApplyPendingAbort();
         return true;
     }
 
@@ -165,7 +168,10 @@ namespace NorvesLib::Modules::Cinematic
     {
         if (RejectReentry("Resume") || m_State != CutscenePlayerState::Paused)
             return false;
+        PlaybackOperation operation(m_bBusy);
         m_State = CutscenePlayerState::Playing;
+        m_Host->OnPlaybackPauseChanged(false);
+        ApplyPendingAbort();
         return true;
     }
 
