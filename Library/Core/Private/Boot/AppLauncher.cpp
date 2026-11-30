@@ -7,17 +7,11 @@
 #include "Logging/LogMacros.h"
 #include "Platform/PlatformProcess.h"
 #include "Platform/PlatformConsole.h"
+#include "Platform/PlatformDialog.h"
 #include "Container/Containers.h"
 
 namespace
 {
-
-#if NORVES_ENABLE_STATS
-    struct TraceLaunchOptions
-    {
-        bool bEnableTrace = false;
-        NorvesLib::Core::Container::String TraceFilePath = TEXT("NorvesLib.trace.csv");
-    };
 
     bool StartsWithStr(const NorvesLib::Core::Container::String& value, const TCHAR* prefix)
     {
@@ -28,6 +22,13 @@ namespace
         }
         return value.substr(0, prefixStr.size()).compare(prefixStr) == 0;
     }
+
+#if NORVES_ENABLE_STATS
+    struct TraceLaunchOptions
+    {
+        bool bEnableTrace = false;
+        NorvesLib::Core::Container::String TraceFilePath = TEXT("NorvesLib.trace.csv");
+    };
 
     TraceLaunchOptions ParseTraceLaunchOptions(const NorvesLib::Core::Boot::BootConfig& config)
     {
@@ -68,6 +69,22 @@ namespace
         return options;
     }
 #endif
+
+    bool ShouldSuppressFatalErrorDialog(const NorvesLib::Core::Boot::BootConfig& config)
+    {
+        for (const auto& arg : config.Arguments)
+        {
+            if (arg == TEXT("--no-dialog") ||
+                StartsWithStr(arg, TEXT("--exit-after-frames=")) ||
+                StartsWithStr(arg, TEXT("--exit-after-rendered-frames=")) ||
+                StartsWithStr(arg, TEXT("--capture-png=")))
+            {
+                return true;
+            }
+        }
+
+        return NorvesLib::Core::Platform::IsDialogSuppressedByEnvironment();
+    }
 
     // --window-background（自動の検証の起動）が付いているか。付いていれば、新しいコンソールの窓が前面に出て
     // 使っている人のフォーカスを奪わないように、デバッグ用のコンソールを開かない（ログはファイルへ出る）。
@@ -152,6 +169,16 @@ namespace NorvesLib::Core::Boot
 
     int RunApplication(const BootConfig& config)
     {
+        Container::String logFullPath;
+#if NORVES_ENABLE_LOGGING
+        const auto& logConfig = Logging::Logger::GetInstance().GetConfig();
+        if (logConfig.outputType == Logging::LogOutput::File || logConfig.outputType == Logging::LogOutput::Both)
+        {
+            // ロガーがファイルを開いた時点の作業ディレクトリで絶対パスにする。
+            logFullPath = Platform::ResolveFullPathForDisplay(logConfig.logFilePath);
+        }
+#endif
+
         // プラットフォーム初期化（作業ディレクトリ設定）
         if (!InitializePlatform(config))
         {
@@ -177,19 +204,44 @@ namespace NorvesLib::Core::Boot
         // ApplicationProcessor を使用
         auto& processor = Engine::ApplicationProcessor::GetInstance();
 
-        if (!processor.Initialize(effectiveConfig))
+        const bool bInitialized = processor.Initialize(effectiveConfig);
+        int exitCode = -1;
+        if (bInitialized)
         {
-            Engine::ApplicationProcessor::DestroyInstance();
-            ShutdownPlatform(config);
-            return -1;
+            exitCode = processor.Run();
+            processor.Shutdown();
         }
 
-        int exitCode = processor.Run();
-
-        processor.Shutdown();
+        Engine::FatalErrorInfo fatalError;
+        const bool hasFatalError = processor.TryGetFatalErrorInfo(fatalError);
         Engine::ApplicationProcessor::DestroyInstance();
 
         ShutdownPlatform(config);
+
+        if (hasFatalError)
+        {
+            const bool suppressDialog = ShouldSuppressFatalErrorDialog(config);
+            NORVES_LOG_ERROR("AppLauncher", "FATAL_ERROR_EXIT kind=%s dialog=%s log=\"%s\"",
+                             Engine::ToString(fatalError.Kind), suppressDialog ? "suppressed" : "shown", logFullPath.c_str());
+
+            if (!suppressDialog)
+            {
+                const bool gpuError = fatalError.Kind == Engine::FatalErrorKind::GpuDeviceLost ||
+                                      fatalError.Kind == Engine::FatalErrorKind::GpuOutOfMemory;
+                const char8_t* messageText = gpuError
+                                                 ? u8"GPU ドライバーのエラーでゲームを終了します。"
+                                                 : u8"予期しないエラーでゲームを終了します。";
+                Container::String message(reinterpret_cast<const char*>(messageText));
+                if (!logFullPath.empty())
+                {
+                    message += reinterpret_cast<const char*>(u8"\nログ: ");
+                    message += logFullPath;
+                }
+                Platform::ShowFatalErrorDialog(reinterpret_cast<const char*>(u8"エラー"), message.c_str());
+            }
+
+            return 1;
+        }
 
         return exitCode;
     }

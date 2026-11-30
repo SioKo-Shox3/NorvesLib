@@ -48,6 +48,7 @@ set(PRIVATE_SOURCES
     Private/Asset/CookedScatterWriter.cpp
     Private/Asset/CookedScatterLoader.cpp
     Private/Asset/CookedNavLoader.cpp
+    Private/Asset/CookedCollisionLoader.cpp
     Private/Asset/AssetFileReader.cpp
     Private/Asset/TextAssetReloadTracker.cpp
     Private/Asset/AssetManifest.cpp
@@ -246,6 +247,7 @@ set(PRIVATE_SOURCES
     Private/Platform/Windows/WindowsPlatformString.cpp
     Private/Platform/Windows/WindowsPlatformConsole.cpp
     Private/Platform/Windows/WindowsPlatformGraphics.cpp
+    Private/Platform/Windows/WindowsPlatformDialog.cpp
     Private/Boot/AppLauncher.cpp
     Private/Engine/Engine.cpp
     Private/Engine/NorvesEngine.cpp
@@ -534,6 +536,7 @@ set(PRIVATE_SOURCES
     Private/Resource/SkinnedMaterialBuilder.cpp
     Private/Resource/ModelMaterialStaging.cpp
     Private/Resource/ModelStaging.cpp
+    Private/Resource/VertexTangentGeneration.cpp
     # Component
     Private/Component/Component.cpp
     Private/Component/WorldFieldInteractorComponent.cpp
@@ -619,6 +622,9 @@ set(PRIVATE_SOURCES
     Private/Random/Random.cpp
     Private/Random/RandomDistributions.cpp
     Private/Random/RandomUtility.cpp
+    Private/Random/RandomStream.cpp
+    Private/Random/RandomStreamRegistry.cpp
+    Private/Random/RandomHash.cpp
     # FileStream
     Private/FileStream/FileStream.cpp
     Private/FileStream/AsyncFileStream.cpp
@@ -649,6 +655,7 @@ set(PUBLIC_HEADERS
     Public/Asset/CookedTerrainFormat.h
     Public/Asset/CookedGrassFieldFormat.h
     Public/Asset/CookedScatterFormat.h
+    Public/Asset/CookedCollisionFormat.h
     Public/Asset/AssetFileReader.h
     Public/Asset/TextAssetReloadTracker.h
     Public/Asset/AssetManifest.h
@@ -702,6 +709,7 @@ set(PUBLIC_HEADERS
     Public/Platform/PlatformFile.h
     Public/Platform/PlatformString.h
     Public/Platform/PlatformConsole.h
+    Public/Platform/PlatformDialog.h
     Public/Boot/AppLauncher.h
     Public/Boot/BootConfig.h
     Public/Boot/EntryPoint.h
@@ -709,6 +717,7 @@ set(PUBLIC_HEADERS
     Public/Application/CursorMode.h
     Public/Application/ApplicationHandlerBase.h
     Public/Engine/Engine.h
+    Public/Engine/FatalErrorInfo.h
     Public/Particle/ParticleSystem.h
     Public/Streaming/StreamingTypes.h
     Public/Streaming/ITerrainTileSite.h
@@ -835,6 +844,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/TextureAsyncTypes.h
     Public/Rendering/VertexLayout.h
     Public/Rendering/MeshTypes.h
+    Public/Rendering/MeshVertexExtra.h
     Public/Rendering/SkinnedMeshTypes.h
     Public/Rendering/FurTypes.h
     Public/Rendering/FurShellLod.h
@@ -1050,6 +1060,7 @@ set(PUBLIC_HEADERS
     Public/Component/SpotLightComponent.h
     Public/Component/CameraComponent.h
     # Math
+    Public/Math/HalfFloat.h
     Public/Math/MathForward.h
     Public/Math/MathTypes.h
     Public/Math/Matrix4x4.h
@@ -1103,6 +1114,7 @@ set(PUBLIC_HEADERS
     Public/RHI/IPipeline.h
     Public/RHI/IDescriptorSet.h
     Public/RHI/IDevice.h
+    Public/RHI/RHIErrors.h
     Public/RHI/DeviceCapabilities.h
     Public/RHI/IShaderCompiler.h
     Public/RHI/IGPUResourceAllocator.h
@@ -1121,6 +1133,9 @@ set(PUBLIC_HEADERS
     Public/Random/Random.h
     Public/Random/RandomDistributions.h
     Public/Random/RandomUtility.h
+    Public/Random/RandomStream.h
+    Public/Random/RandomStreamRegistry.h
+    Public/Random/RandomHash.h
     # FileStream
     Public/FileStream/IFileStream.h
     Public/FileStream/FileStream.h

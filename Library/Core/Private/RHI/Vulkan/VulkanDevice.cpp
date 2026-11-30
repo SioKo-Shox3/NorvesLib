@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <limits>
 #include <cstring>
+#include <cstdlib>
 #include "Container/Containers.h"
 #include "Thread/Mutex.h"
 #include "Debug/Stats.h"
@@ -736,7 +737,14 @@ namespace NorvesLib::RHI::Vulkan
             const VkResult result = VULKAN_HPP_DEFAULT_DISPATCHER.vkDeviceWaitIdle(static_cast<VkDevice>(device));
             if (result != VK_SUCCESS)
             {
-                NORVES_LOG_ERROR("Vulkan", "vkDeviceWaitIdle failed context=%s result=%d", context, static_cast<int32_t>(result));
+                try
+                {
+                    NORVES_LOG_ERROR("Vulkan", "vkDeviceWaitIdle failed context=%s result=%d", context, static_cast<int32_t>(result));
+                }
+                catch (...)
+                {
+                    // ログの失敗で待機結果の伝達を止めない。
+                }
             }
             return result;
         }
@@ -1076,6 +1084,10 @@ namespace NorvesLib::RHI::Vulkan
             }
             return true;
         }
+        catch (const RHI::DeviceLostError&)
+        {
+            throw;
+        }
         catch (const std::exception& error)
         {
             NORVES_LOG_ERROR("VulkanAccelerationStructure", "加速構造の構築に失敗しました: %s", error.what());
@@ -1124,6 +1136,38 @@ namespace NorvesLib::RHI::Vulkan
         }
         PickPhysicalDevice();
         CreateLogicalDevice();
+#if NORVES_BUILD_DEVELOPMENT
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#endif
+        const char* forcedDeviceLostValue = std::getenv("NORVESLIB_FORCE_DEVICE_LOST");
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+        if (forcedDeviceLostValue && forcedDeviceLostValue[0] != '\0')
+        {
+            ForcedDeviceLostPoint point = ForcedDeviceLostPoint::None;
+            if (std::strcmp(forcedDeviceLostValue, "submit") == 0)
+            {
+                point = ForcedDeviceLostPoint::Submit;
+            }
+            else if (std::strcmp(forcedDeviceLostValue, "acquire") == 0)
+            {
+                point = ForcedDeviceLostPoint::Acquire;
+            }
+
+            if (point != ForcedDeviceLostPoint::None)
+            {
+                m_forcedDeviceLostPoint.Store(point);
+                NORVES_LOG_WARNING("Vulkan", "DEVICE_LOST_INJECTION armed point=%s", forcedDeviceLostValue);
+            }
+            else
+            {
+                NORVES_LOG_WARNING("Vulkan", "DEVICE_LOST_INJECTION ignored value=%s", forcedDeviceLostValue);
+            }
+        }
+#endif
 #if defined(VK_EXT_device_address_binding_report)
         if (m_bValidationEnabled &&
             m_addressBindingReportFeatures.reportAddressBinding == VK_TRUE)
@@ -2250,11 +2294,8 @@ namespace NorvesLib::RHI::Vulkan
             {
                 g_textureUpdateLayoutRollbackRequested = true;
             }
-            if (submitResult == vk::Result::eErrorDeviceLost)
-            {
-                ReportDeviceFaultOnce();
-            }
             m_device.freeCommandBuffers(commandPool, 1, &commandBuffer);
+            ThrowIfFatalResult(submitResult, "キューへの送信に失敗しました");
             throw std::runtime_error("キューへの送信に失敗しました");
         }
 
@@ -2282,7 +2323,8 @@ namespace NorvesLib::RHI::Vulkan
 #endif
             queueWaitResult = bInjectWaitFailure
                 ? vk::Result::eErrorOutOfHostMemory
-                : m_graphicsQueue.waitIdle();
+                : static_cast<vk::Result>(
+                      VULKAN_HPP_DEFAULT_DISPATCHER.vkQueueWaitIdle(static_cast<VkQueue>(m_graphicsQueue)));
 #if NORVES_ENABLE_STATS
             gpuWaitMs = ElapsedImmediateSubmitMs(gpuWaitStart);
 #endif
@@ -2298,14 +2340,22 @@ namespace NorvesLib::RHI::Vulkan
         {
         }
 #endif
+#if NORVES_BUILD_DEVELOPMENT
+        // 実際の待機が完了してから注入し、コマンドバッファを解放できるようにする。
+        if (queueWaitResult == vk::Result::eSuccess && ConsumeForcedDeviceLost(ForcedDeviceLostPoint::Submit))
+        {
+            CancelDeferredCommandBufferSlot();
+            m_device.freeCommandBuffers(commandPool, 1, &commandBuffer);
+            ThrowForcedDeviceLost("キューの完了待機に失敗しました（注入）");
+        }
+#endif
         if (queueWaitResult != vk::Result::eSuccess)
         {
             if (queueWaitResult == vk::Result::eErrorDeviceLost)
             {
                 CancelDeferredCommandBufferSlot();
                 m_device.freeCommandBuffers(commandPool, 1, &commandBuffer);
-                ReportDeviceFaultOnce();
-                throw std::runtime_error("キューの完了待機に失敗しました");
+                ThrowIfFatalResult(queueWaitResult, "キューの完了待機に失敗しました");
             }
 
             const VkResult deviceWaitResult =
@@ -2318,7 +2368,7 @@ namespace NorvesLib::RHI::Vulkan
                 m_device.freeCommandBuffers(commandPool, 1, &commandBuffer);
                 if (deviceWaitResult == VK_ERROR_DEVICE_LOST)
                 {
-                    ReportDeviceFaultOnce();
+                    ThrowIfFatalResult(static_cast<vk::Result>(deviceWaitResult), "キューの完了待機に失敗しました");
                 }
             }
             else
@@ -2329,6 +2379,7 @@ namespace NorvesLib::RHI::Vulkan
                     g_textureUpdateStagingDeferralRequested = true;
                 }
             }
+            ThrowIfFatalResult(queueWaitResult, "キューの完了待機に失敗しました");
             throw std::runtime_error("キューの完了待機に失敗しました");
         }
 
@@ -3865,8 +3916,93 @@ namespace NorvesLib::RHI::Vulkan
 #endif
     }
 
-    void VulkanDevice::ReportDeviceFaultOnce()
+    bool VulkanDevice::IsDeviceLost() const
     {
+        return m_bDeviceLost.Load();
+    }
+
+    bool VulkanDevice::TryGetFatalResultKind(RHI::DeviceLostKind& outKind) const
+    {
+        const uint8_t kind = m_firstFatalResultKind.Load();
+        if (kind == NoFatalResultKind)
+        {
+            return false;
+        }
+        outKind = static_cast<RHI::DeviceLostKind>(kind);
+        return true;
+    }
+
+    void VulkanDevice::RecordFatalResultKind(RHI::DeviceLostKind kind) noexcept
+    {
+        uint8_t expected = NoFatalResultKind;
+        m_firstFatalResultKind.CompareExchangeStrong(expected, static_cast<uint8_t>(kind));
+    }
+
+    void VulkanDevice::MarkDeviceLost(RHI::DeviceLostKind kind) noexcept
+    {
+        if (kind != RHI::DeviceLostKind::DeviceLost && kind != RHI::DeviceLostKind::SurfaceLost)
+        {
+            return;
+        }
+        RecordFatalResultKind(kind);
+        if (!m_bDeviceLost.Exchange(true))
+        {
+            try
+            {
+                NORVES_LOG_ERROR("Vulkan", "DEVICE_LOST kind=%s", RHI::ToString(kind));
+            }
+            catch (...)
+            {
+                // ログの確保に失敗しても喪失の記録は残す。
+            }
+        }
+    }
+
+    void VulkanDevice::ThrowIfFatalResult(vk::Result result, const char* message)
+    {
+        RHI::DeviceLostKind kind{};
+        if (!Detail::TryClassifyDeviceLost(result, kind))
+        {
+            return;
+        }
+        if (kind == RHI::DeviceLostKind::DeviceLost)
+        {
+            ReportDeviceFaultOnce();
+        }
+        else if (kind == RHI::DeviceLostKind::SurfaceLost)
+        {
+            MarkDeviceLost(kind);
+        }
+        else
+        {
+            RecordFatalResultKind(kind);
+        }
+        throw RHI::DeviceLostError(kind, message);
+    }
+
+    bool VulkanDevice::ConsumeForcedDeviceLost(ForcedDeviceLostPoint point) noexcept
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        return point != ForcedDeviceLostPoint::None &&
+               m_forcedDeviceLostPoint.CompareExchangeStrong(point, ForcedDeviceLostPoint::None);
+#else
+        (void)point;
+        return false;
+#endif
+    }
+
+#if NORVES_BUILD_DEVELOPMENT
+    void VulkanDevice::ThrowForcedDeviceLost(const char* message)
+    {
+        MarkDeviceLost(RHI::DeviceLostKind::DeviceLost);
+        throw RHI::DeviceLostError(RHI::DeviceLostKind::DeviceLost, message);
+    }
+#endif
+
+    void VulkanDevice::ReportDeviceFaultOnce() noexcept
+    try
+    {
+        MarkDeviceLost(RHI::DeviceLostKind::DeviceLost);
         if (m_bDeviceFaultReported.Exchange(true))
         {
             return;
@@ -3967,6 +4103,11 @@ namespace NorvesLib::RHI::Vulkan
                 static_cast<unsigned long long>(vendorInfo.vendorFaultCode),
                 static_cast<unsigned long long>(vendorInfo.vendorFaultData));
         }
+    }
+
+    catch (...)
+    {
+        // 診断ログの失敗が待機や後始末に影響しないようにする。
     }
 
     IGPUResourceAllocator* VulkanDevice::GetResourceAllocator()

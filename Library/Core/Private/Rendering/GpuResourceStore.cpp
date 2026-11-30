@@ -10,6 +10,7 @@
 #include "RHI/IShader.h"
 #include "RHI/ISampler.h"
 #include "RHI/ITexture.h"
+#include "RHI/RHIErrors.h"
 #include "Logging/LogMacros.h"
 
 #include <algorithm>
@@ -190,6 +191,10 @@ namespace NorvesLib::Core::Rendering
                     width = std::max(1u, width / 2);
                     height = std::max(1u, height / 2);
                 }
+            }
+            catch (const RHI::DeviceLostError &)
+            {
+                throw;
             }
             catch (const std::exception &exception)
             {

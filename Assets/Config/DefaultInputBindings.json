@@ -264,7 +264,43 @@
     {
       "id": "Cutscene",
       "cursor": "normal",
-      "actions": []
+      "actions": [
+        {
+          "id": "CutsceneSkip",
+          "type": "button",
+          "timing": {
+            "hold": 1.0
+          },
+          "bindings": [
+            {
+              "source": "key",
+              "code": "Space"
+            },
+            {
+              "source": "key",
+              "code": "Enter"
+            },
+            {
+              "source": "gamepad_button",
+              "code": "a"
+            }
+          ]
+        },
+        {
+          "id": "CutscenePause",
+          "type": "button",
+          "bindings": [
+            {
+              "source": "key",
+              "code": "P"
+            },
+            {
+              "source": "gamepad_button",
+              "code": "start"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

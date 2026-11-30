@@ -215,11 +215,12 @@ namespace NorvesLib::RHI::Vulkan
         }
 
         // 現在のフレームのフェンスが完了するまで待機（RenderThread の区間 RT.WaitFrameFence）
-        auto waitResult = [this]()
+        const vk::Result waitResult = [this]()
         {
             NORVES_STAT_SCOPE_CATEGORY("RT.WaitFrameFence", "RenderThread");
             return m_device->GetVkDevice().waitForFences(
-                m_inFlightFences[m_currentFrame],
+                1,
+                &m_inFlightFences[m_currentFrame],
                 VK_TRUE,
                 UINT64_MAX);
         }();
@@ -227,6 +228,7 @@ namespace NorvesLib::RHI::Vulkan
         const SwapChainBeginFrameStatus fenceStatus = Detail::ClassifyFenceWaitResult(waitResult);
         if (fenceStatus != SwapChainBeginFrameStatus::Success)
         {
+            m_device->ThrowIfFatalResult(waitResult, "フレームのフェンス待機に失敗しました");
             return fenceStatus;
         }
         if (m_frameSlotSubmissionSerials[m_currentFrame] > m_completedSubmissionSerial)
@@ -237,18 +239,27 @@ namespace NorvesLib::RHI::Vulkan
         // 完了した通し番号以下で積んだ RHI の資源を破棄する
         m_device->NotifyDeferredDestroyCompleted(m_completedSubmissionSerial);
 
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_device->ConsumeForcedDeviceLost(ForcedDeviceLostPoint::Acquire))
+        {
+            m_device->ThrowForcedDeviceLost("スワップチェーンの画像取得に失敗しました（注入）");
+        }
+#endif
+
         // 次の画像を取得（RenderThread の区間 RT.AcquireImage）
-        auto acquireResult = [this]()
+        uint32_t imageIndex = 0;
+        const vk::Result acquireResult = [this, &imageIndex]()
         {
             NORVES_STAT_SCOPE_CATEGORY("RT.AcquireImage", "RenderThread");
             return m_device->GetVkDevice().acquireNextImageKHR(
                 m_swapChain,
                 UINT64_MAX,
                 m_imageAvailableSemaphores[m_currentFrame],
-                nullptr);
+                nullptr,
+                &imageIndex);
         }();
 
-        const SwapChainBeginFrameStatus acquireStatus = Detail::ClassifyAcquireResult(acquireResult.result);
+        const SwapChainBeginFrameStatus acquireStatus = Detail::ClassifyAcquireResult(acquireResult);
         if (acquireStatus == SwapChainBeginFrameStatus::OutOfDate)
         {
             Resize(m_width, m_height);
@@ -256,10 +267,11 @@ namespace NorvesLib::RHI::Vulkan
         }
         if (acquireStatus != SwapChainBeginFrameStatus::Success)
         {
+            m_device->ThrowIfFatalResult(acquireResult, "スワップチェーンの画像取得に失敗しました");
             return acquireStatus;
         }
 
-        m_currentImageIndex = acquireResult.value;
+        m_currentImageIndex = imageIndex;
         // ここから提出までは記録中（WaitIdle の後も、この記録が提出される通し番号で積んだ分を残す）
         m_device->NotifyDeferredDestroyFrameRecordingBegan();
 
@@ -333,6 +345,8 @@ namespace NorvesLib::RHI::Vulkan
         submitInfo.signalSemaphoreCount = signalCount;
         submitInfo.pSignalSemaphores = signalSemaphores;
 
+        vk::Result resetResult = vk::Result::eSuccess;
+        vk::Result submitResult = vk::Result::eSuccess;
         uint64_t submittedSerial = 0u;
         const Detail::GPUTimestampSubmissionSequenceStatus submissionStatus =
             Detail::ExecuteCommandListBatchSubmissionSequence(
@@ -346,20 +360,19 @@ namespace NorvesLib::RHI::Vulkan
                 },
                 [&]()
                 {
-                    return m_device->GetVkDevice().resetFences(
-                               m_inFlightFences[m_currentFrame]) == vk::Result::eSuccess;
+                    resetResult = m_device->GetVkDevice().resetFences(m_inFlightFences[m_currentFrame]);
+                    return resetResult == vk::Result::eSuccess;
                 },
                 [&]()
                 {
-                    const bool bSubmitted = m_device->GetGraphicsQueue().submit(
-                                                1,
-                                                &submitInfo,
-                                                m_inFlightFences[m_currentFrame]) == vk::Result::eSuccess;
-                    if (bSubmitted)
+                    submitResult = m_device->GetGraphicsQueue().submit(
+                        1, &submitInfo, m_inFlightFences[m_currentFrame]);
+                    if (submitResult != vk::Result::eSuccess)
                     {
-                        submitScope.Commit();
+                        return false;
                     }
-                    return bSubmitted;
+                    submitScope.Commit();
+                    return true;
                 },
                 submittedSerial);
         if (submissionStatus == Detail::GPUTimestampSubmissionSequenceStatus::SerialAllocationFailed)
@@ -371,13 +384,15 @@ namespace NorvesLib::RHI::Vulkan
         if (submissionStatus == Detail::GPUTimestampSubmissionSequenceStatus::FenceResetFailed)
         {
             m_device->NotifyDeferredDestroyFrameRecordingAborted();
+            m_device->ThrowIfFatalResult(resetResult, "フレームのフェンスのリセットに失敗しました");
             result.Status = SwapChainEndFrameStatus::FenceResetFailed;
             return result;
         }
         if (submissionStatus == Detail::GPUTimestampSubmissionSequenceStatus::QueueSubmitFailed)
         {
-            // reset済みfenceは未signalのため、このswapchainでの継続利用はfatal扱い。
+            // リセット済みのフェンスが未通知のため、このスワップチェーンは再利用できない。
             m_device->NotifyDeferredDestroyFrameRecordingAborted();
+            m_device->ThrowIfFatalResult(submitResult, "フレームの送信に失敗しました");
             result.Status = SwapChainEndFrameStatus::SubmitFailed;
             return result;
         }
@@ -393,6 +408,14 @@ namespace NorvesLib::RHI::Vulkan
             slotCommandLists.push_back(commandLists[index]);
         }
 
+#if NORVES_BUILD_DEVELOPMENT
+        // 終了処理のフェンス待ちが戻るよう、実際に提出してフェンスが通知される状態にしてから注入する。
+        if (m_device->ConsumeForcedDeviceLost(ForcedDeviceLostPoint::Submit))
+        {
+            m_device->ThrowForcedDeviceLost("フレームの送信に失敗しました（注入）");
+        }
+#endif
+
         // プレゼント（RenderThread の区間 RT.Present。作り直しも含める）
         submitStage.End();
         FrameStageScope presentStage("RT.Present");
@@ -407,7 +430,7 @@ namespace NorvesLib::RHI::Vulkan
         {
             // 提出と同じキューなので、描画の提出・待機と同時に触らない
             Thread::ScopedLock queueLock(m_device->GetGraphicsQueueMutex());
-            presentResult = m_device->GetPresentQueue().presentKHR(presentInfo);
+            presentResult = m_device->GetPresentQueue().presentKHR(&presentInfo);
         }
 
         if (presentResult == vk::Result::eErrorOutOfDateKHR || presentResult == vk::Result::eSuboptimalKHR)
@@ -416,6 +439,7 @@ namespace NorvesLib::RHI::Vulkan
         }
         else if (presentResult != vk::Result::eSuccess)
         {
+            m_device->ThrowIfFatalResult(presentResult, "フレームの表示に失敗しました");
             result.Status = SwapChainEndFrameStatus::PresentationFailed;
             return result;
         }
