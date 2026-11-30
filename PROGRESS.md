@@ -13801,3 +13801,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U9 読んだ TANGENT に glTF の node の変換を当てる: 着地(直し 0 回)
 - U4 NVMESH v1.1 のページに拡張の頂点の節を足して読み書きする: 着地(直し 0 回)
 - U6 LOD の階層の溶接と出力が拡張の頂点を持ち回る: 着地(直し 0 回)
+- U5 loose の glTF の読みが 3 属性を読み、ステージングに拡張を持たせる: 着地(直し 0 回)
