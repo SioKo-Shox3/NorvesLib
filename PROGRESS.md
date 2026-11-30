@@ -13816,3 +13816,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 判断: 拡張が空になるのは、3 属性とも無く、かつ材質が normalTexture を持たないときだけ(done-when (3) の接線の生成は TANGENT の無い normalTexture の材質すべてに効くので、その資産の出力は v0 minor 1・v1.1 の旗つきに変わる)。sidecar が向き(Up・Forward・鏡映・UV の反転)を変えるときは、読んだ TANGENT を捨てて変換後の頂点から作り直す。clustered v1(`nvmesh.v1.mesh3d.pnt.u32.clustered`)と多 primitive の v1 は拡張を運ばない。
 - 人が見るときの見どころ: 拡張を GPU へ載せて描くのは G17-GR33-RASTER-STREAM・G17-GR33-VISBUFFER-MEGA なので、この項目では画面の変化は無い。
 - Next: verify の扱いの判断が出たら、ビルドを確かめて done にする。その後にランナーの評価者の反証(危険地帯: アセットの形式・アセットロード・Public API)。
+- Done: 判断役の判断(verify を `cmake --build build --config Debug --target AssetCook Game -- /m:1` の 1 行にする)に従って verify を置き換え、項目を done にした。done-when (1)〜(4) は fd227072d〜6eb32d673 で入っている。
+- 証拠: HEAD eec28e10a で `cmake --build build --config Debug --target AssetCook Game -- /m:1` が BUILD_EXIT_CODE=0・error C 0 件・error LNK 0 件・error MSB 0 件で、`Core.lib`・`AssetCook.exe`・`Game.exe` までリンク(`.harness/runs/20261130-105211/iter3-G17-GR33-STATIC-IMPORT-final-verify.txt`)。
+- 既知の限界: done-when (5) の試験(`MeshVertexExtraImportTest`、v0 minor 1 と v1 の往復、Flags が 0 でない v0 minor 0 の拒否)・smoke(`AssetCookVertexExtraSmoke`)・fixture は、試験を作らない・回さない決まり(絶対規則 11)により作っていない。
+- 既知の限界: 「3 属性も normalTexture も無い glTF の出力が今とバイト一致」は差分を読んで確かめただけで、実際の資産では cook していない。
+- Next: 拡張の頂点を GPU へ載せて描くのは G17-GR33-RASTER-STREAM・G17-GR33-VISBUFFER-MEGA。この項目は危険地帯(アセットの形式・アセットロード・Public API)なので、ランナーの評価者の反証を通す。
