@@ -1,7 +1,9 @@
 ﻿#include "Platform/PlatformProcess.h"
+#include "Platform/PlatformFile.h"
 #include "Platform/PlatformString.h"
 #include "Container/VariableArray.h"
 
+#include <cwchar>
 #include <Windows.h>
 
 namespace NorvesLib::Core::Platform
@@ -58,13 +60,73 @@ namespace NorvesLib::Core::Platform
             outError = ERROR_NO_UNICODE_TRANSLATION;
             return false;
         }
-        if (!SetCurrentDirectoryW(widePath.c_str()))
+        for (wchar_t& value : widePath)
         {
-            outError = GetLastError();
-            return false;
+            if (value == L'/')
+            {
+                value = L'\\';
+            }
+        }
+        if (SetCurrentDirectoryW(widePath.c_str()))
+        {
+            outError = ERROR_SUCCESS;
+            return true;
         }
 
-        outError = 0;
+        outError = GetLastError();
+        constexpr DWORD directoryLengthLimit = MAX_PATH - 1;
+        if (outError != ERROR_FILENAME_EXCED_RANGE && widePath.size() < directoryLengthLimit)
+        {
+            return false;
+        }
+        Container::WideString native;
+        const uint32_t pathError = ToNativePath(path, native);
+        if (pathError != ERROR_SUCCESS)
+        {
+            if (pathError == ERROR_FILENAME_EXCED_RANGE)
+            {
+                outError = pathError;
+            }
+            return false;
+        }
+        Container::VariableArray<wchar_t> buffer(MAX_PATH);
+        DWORD length;
+        for (;;)
+        {
+            length = GetShortPathNameW(native.c_str(), buffer.data(), static_cast<DWORD>(buffer.size()));
+            if (length == 0)
+            {
+                return false;
+            }
+            if (length < buffer.size())
+            {
+                break;
+            }
+            buffer.resize(length);
+        }
+
+        Container::WideString shortPath;
+        shortPath.append(buffer.data(), length);
+        if (_wcsnicmp(shortPath.c_str(), L"\\\\?\\UNC\\", 8) == 0)
+        {
+            shortPath.replace(0, 8, L"\\\\");
+        }
+        else if (shortPath.size() >= 7 && shortPath[5] == L':' && shortPath[6] == L'\\' &&
+            std::wcsncmp(shortPath.c_str(), L"\\\\?\\", 4) == 0)
+        {
+            shortPath.replace(0, 4, {});
+        }
+
+        if (shortPath.size() >= directoryLengthLimit)
+        {
+            outError = ERROR_FILENAME_EXCED_RANGE;
+            return false;
+        }
+        if (!SetCurrentDirectoryW(shortPath.c_str()))
+        {
+            return false;
+        }
+        outError = ERROR_SUCCESS;
         return true;
     }
 
