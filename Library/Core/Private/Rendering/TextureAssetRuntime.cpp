@@ -431,6 +431,10 @@ namespace NorvesLib::Core::Rendering
 
         auto payload = prepared.Payload;
         auto uploadStartTime = LoadProfileNow();
+        if (Engine::GEngine)
+        {
+            Engine::GEngine->NoteGpuUploadAsset(prepared.RequestPath.c_str());
+        }
         CookedTextureUploadResult uploadResult = CreateAndUploadCookedTexture(
             m_pDevice,
             payload->Texture,
@@ -573,6 +577,10 @@ namespace NorvesLib::Core::Rendering
         auto uploadCpuTexture = [this, &cacheTextureIfCurrent](const TextureAssetLoadPlan &loadPlan,
                                                                TextureAssetCpuLoadResult &loadResult)
         {
+            if (Engine::GEngine)
+            {
+                Engine::GEngine->NoteGpuUploadAsset(loadPlan.RequestPath.c_str());
+            }
             TextureHandle handle = CreateTexture(
                 loadResult.CreateInfo,
                 loadResult.GetPixelData(),
@@ -598,6 +606,10 @@ namespace NorvesLib::Core::Rendering
         }
 
         auto uploadStartTime = LoadProfileNow();
+        if (Engine::GEngine)
+        {
+            Engine::GEngine->NoteGpuUploadAsset(plan.RequestPath.c_str());
+        }
         CookedTextureUploadResult uploadResult = CreateAndUploadCookedTexture(
             m_pDevice,
             loadResult.CookedTexture->Texture,

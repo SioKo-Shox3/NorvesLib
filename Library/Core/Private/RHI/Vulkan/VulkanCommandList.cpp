@@ -427,6 +427,7 @@ namespace NorvesLib::RHI::Vulkan
             1, &m_fence, vk::True, UINT64_MAX);
         if (waitResult != vk::Result::eSuccess)
         {
+            m_device->ThrowIfFatalResult(waitResult, "コマンドフェンスの待機に失敗しました");
             throw std::runtime_error("コマンドフェンスの待機に失敗しました");
         }
 
@@ -845,6 +846,7 @@ namespace NorvesLib::RHI::Vulkan
         vk::Queue queue = m_device->GetGraphicsQueue();
 #if NORVES_ENABLE_STATS
         uint64_t submittedSerial = 0u;
+        vk::Result resetResult = vk::Result::eSuccess;
         vk::Result submitResult = vk::Result::eSuccess;
         const Detail::GPUTimestampSubmissionSequenceStatus submissionStatus =
             Detail::ExecuteGPUTimestampSubmissionSequence(
@@ -859,7 +861,8 @@ namespace NorvesLib::RHI::Vulkan
                 },
                 [&]()
                 {
-                    return m_device->GetVkDevice().resetFences(1, &m_fence) == vk::Result::eSuccess;
+                    resetResult = m_device->GetVkDevice().resetFences(1, &m_fence);
+                    return resetResult == vk::Result::eSuccess;
                 },
                 [&]()
                 {
@@ -878,6 +881,7 @@ namespace NorvesLib::RHI::Vulkan
         }
         if (submissionStatus == Detail::GPUTimestampSubmissionSequenceStatus::FenceResetFailed)
         {
+            m_device->ThrowIfFatalResult(resetResult, "コマンドフェンスのリセットに失敗しました");
             throw std::runtime_error("コマンドフェンスのリセットに失敗しました");
         }
         if (submissionStatus != Detail::GPUTimestampSubmissionSequenceStatus::Success)
@@ -889,8 +893,10 @@ namespace NorvesLib::RHI::Vulkan
         m_DirectNextSubmissionSerial = submittedSerial;
         m_DirectFrameSlotSubmissionSerials[m_currentFrameIndex] = submittedSerial;
 #else
-        if (m_device->GetVkDevice().resetFences(1, &m_fence) != vk::Result::eSuccess)
+        const vk::Result resetResult = m_device->GetVkDevice().resetFences(1, &m_fence);
+        if (resetResult != vk::Result::eSuccess)
         {
+            m_device->ThrowIfFatalResult(resetResult, "コマンドフェンスのリセットに失敗しました");
             throw std::runtime_error("コマンドフェンスのリセットに失敗しました");
         }
         const vk::Result result = queue.submit(1, &submitInfo, m_fence);
@@ -923,7 +929,7 @@ namespace NorvesLib::RHI::Vulkan
 #if NORVES_BUILD_DEVELOPMENT
         if (m_device->ConsumeForcedDeviceLost(ForcedDeviceLostPoint::Submit))
         {
-            m_device->ThrowIfFatalResult(vk::Result::eErrorDeviceLost, "コマンドの送信に失敗しました（注入）");
+            m_device->ThrowForcedDeviceLost("コマンドの送信に失敗しました（注入）");
         }
 #endif
     }
@@ -1087,6 +1093,7 @@ namespace NorvesLib::RHI::Vulkan
 
         vk::Queue queue = m_device->GetGraphicsQueue();
         uint64_t submittedSerial = 0u;
+        vk::Result resetResult = vk::Result::eSuccess;
         vk::Result submitResult = vk::Result::eSuccess;
         const Detail::GPUTimestampSubmissionSequenceStatus submissionStatus =
             Detail::ExecuteCommandListBatchSubmissionSequence(
@@ -1100,7 +1107,8 @@ namespace NorvesLib::RHI::Vulkan
                 },
                 [&]()
                 {
-                    return m_device->GetVkDevice().resetFences(1, &m_fence) == vk::Result::eSuccess;
+                    resetResult = m_device->GetVkDevice().resetFences(1, &m_fence);
+                    return resetResult == vk::Result::eSuccess;
                 },
                 [&]()
                 {
@@ -1115,6 +1123,7 @@ namespace NorvesLib::RHI::Vulkan
                 submittedSerial);
         if (submissionStatus != Detail::GPUTimestampSubmissionSequenceStatus::Success)
         {
+            m_device->ThrowIfFatalResult(resetResult, "束の提出の前のフェンスのリセットに失敗しました");
             m_device->ThrowIfFatalResult(submitResult, "束の提出に失敗しました");
             return 0u;
         }
@@ -1138,7 +1147,7 @@ namespace NorvesLib::RHI::Vulkan
 #if NORVES_BUILD_DEVELOPMENT
         if (m_device->ConsumeForcedDeviceLost(ForcedDeviceLostPoint::Submit))
         {
-            m_device->ThrowIfFatalResult(vk::Result::eErrorDeviceLost, "束の提出に失敗しました（注入）");
+            m_device->ThrowForcedDeviceLost("束の提出に失敗しました（注入）");
         }
 #endif
         return submittedSerial;
