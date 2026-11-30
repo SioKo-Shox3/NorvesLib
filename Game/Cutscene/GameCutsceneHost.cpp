@@ -190,7 +190,7 @@ namespace Game::Cutscene
                                actor.Asset.c_str());
             if (auto* entity = m_Scope.SpawnObject<Entity>())
             {
-                m_Actors.push_back({entity->GetObjectId(), entity, true});
+                m_Actors.push_back({entity->GetObjectId(), entity, true, m_World.GetEntityHandle(*entity)});
                 return {m_Actors.size()};
             }
             NORVES_LOG_WARNING("Cutscene",
@@ -215,13 +215,18 @@ namespace Game::Cutscene
                                actor.Name.c_str());
             return {};
         }
+        const auto handle = m_World.GetEntityHandle(*entity);
         for (size_t i = 0; i < m_Actors.size(); ++i)
         {
             const auto& entry = m_Actors[i];
-            if (entry.ObjectId == objectId && entry.CachedEntity == entity)
+            if (entry.ObjectId == objectId && entry.CachedEntity == entity &&
+                (!entry.Handle.IsValid() || entry.Handle == handle))
+            {
+                entry.Handle = handle;
                 return {i + 1};
+            }
         }
-        m_Actors.push_back({objectId, entity, false});
+        m_Actors.push_back({objectId, entity, false, handle});
         return {m_Actors.size()};
     }
 
@@ -231,8 +236,20 @@ namespace Game::Cutscene
             return nullptr;
 
         const auto& entry = m_Actors[static_cast<size_t>(actor.Value - 1)];
-        auto* entity = m_World.FindEntityByObjectId(entry.ObjectId);
-        return entity && entity == entry.CachedEntity && !entity->IsPendingDestroy() ? entity : nullptr;
+        const bool bHasHandle = entry.Handle.IsValid();
+        auto* entity = bHasHandle ? m_World.ResolveEntityHandle(entry.Handle)
+                                  : m_World.FindEntityByObjectId(entry.ObjectId);
+        if (!entity || entity != entry.CachedEntity || entity->IsPendingDestroy())
+        {
+            return nullptr;
+        }
+
+        if (!bHasHandle)
+        {
+            // 生成直後は ECS の行が未登録の場合がある。登録でき次第ハンドルで引く。
+            entry.Handle = m_World.GetEntityHandle(*entity);
+        }
+        return entity;
     }
 
     bool GameCutsceneHost::IsActorAlive(CutsceneActorHandle actor) const
@@ -252,13 +269,24 @@ namespace Game::Cutscene
         outState.LocalPosition = transform.position;
         outState.LocalRotation = transform.rotation;
         outState.LocalScale = transform.scale;
-        outState.bHasVisibility = VisitVisibilityComponents(*entity, [&outState](const auto& component)
+        auto& entry = m_Actors[static_cast<size_t>(actor.Value - 1)];
+        entry.SavedVisibilities.clear();
+        VisitVisibilityComponents(*entity, [&entry, &outState](const auto& component)
         {
             // コンポーネントの有効状態とは独立した、SetVisible が書き換える値を保存する。
-            outState.bVisible = component.getbVisible().Get();
-            return true;
+            const bool bVisible = component.getbVisible().Get();
+            entry.SavedVisibilities.push_back({component.GetComponentId(), bVisible});
+            if (!outState.bHasVisibility)
+            {
+                outState.bHasVisibility = true;
+                outState.bVisible = bVisible;
+            }
+            return false;
         });
+        entry.bHasSavedVisibility = true;
         outState.BodyType = ReadBodyType(*entity);
+        entry.SavedBodyType = outState.BodyType;
+        entry.bHasSavedBodyType = true;
         return true;
     }
 
@@ -307,8 +335,30 @@ namespace Game::Cutscene
             entity->SetLocalRotation(state.LocalRotation);
             entity->SetLocalScale(state.LocalScale);
         }
-        if (state.bHasVisibility && HasAnyRestoreBits(mask, CutsceneRestoreMask::Visibility))
-            SetVisibility(*entity, state.bVisible);
+        if (HasAnyRestoreBits(mask, CutsceneRestoreMask::Visibility))
+        {
+            const auto& entry = m_Actors[static_cast<size_t>(actor.Value - 1)];
+            if (entry.bHasSavedVisibility)
+            {
+                VisitVisibilityComponents(*entity, [&entry](auto& component)
+                {
+                    const auto componentId = component.GetComponentId();
+                    for (const SavedVisibility& saved : entry.SavedVisibilities)
+                    {
+                        if (saved.ComponentId == componentId)
+                        {
+                            component.SetVisible(saved.bVisible);
+                            break;
+                        }
+                    }
+                    return false;
+                });
+            }
+            else if (state.bHasVisibility)
+            {
+                SetVisibility(*entity, state.bVisible);
+            }
+        }
         if (HasAnyRestoreBits(mask, CutsceneRestoreMask::Body))
             ApplyBodyType(*entity, state.BodyType);
     }
@@ -327,7 +377,15 @@ namespace Game::Cutscene
 
         SetVisibility(*entity, false);
         const auto& entry = m_Actors[static_cast<size_t>(actor.Value - 1)];
-        if (!entry.bSpawned && !m_bWarnedDestroyHostActor)
+        if (entry.bSpawned)
+        {
+            return;
+        }
+        if (entry.bHasSavedBodyType && entry.SavedBodyType != CutsceneBodyType::None)
+        {
+            ApplyBodyType(*entity, entry.SavedBodyType);
+        }
+        if (!m_bWarnedDestroyHostActor)
         {
             m_bWarnedDestroyHostActor = true;
             NORVES_LOG_WARNING("Cutscene",

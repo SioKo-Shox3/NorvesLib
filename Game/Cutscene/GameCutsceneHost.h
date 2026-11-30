@@ -3,6 +3,7 @@
 
 #include "Cinematic/ICutsceneHost.h"
 #include "Core/Public/Container/VariableArray.h"
+#include "Core/Public/Object/EntityHandle.h"
 
 namespace NorvesLib::Core
 {
@@ -81,11 +82,23 @@ namespace Game::Cutscene
                                           NorvesLib::Core::Container::String& outValue) const override;
 
     private:
+        struct SavedVisibility
+        {
+            uint64_t ComponentId;
+            bool bVisible;
+        };
+
         struct ActorEntry
         {
             uint64_t ObjectId;
             NorvesLib::Core::Entity* CachedEntity;
             bool bSpawned;
+            mutable NorvesLib::Core::EntityHandle Handle;
+            NorvesLib::Modules::Cinematic::CutsceneBodyType SavedBodyType =
+                NorvesLib::Modules::Cinematic::CutsceneBodyType::None;
+            bool bHasSavedBodyType = false;
+            NorvesLib::Core::Container::VariableArray<SavedVisibility> SavedVisibilities{};
+            bool bHasSavedVisibility = false;
         };
 
         [[nodiscard]] NorvesLib::Core::Entity* FindLiveActor(
