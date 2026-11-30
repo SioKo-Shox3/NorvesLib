@@ -13926,3 +13926,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 GLSL の位置のハッシュ（CPU と同じ式）を足す: 着地(直し 0 回)
 - U3 決定論の方針の文書を足す: 着地(直し 0 回)
 - U4 用途別のストリームの登録簿を Engine に置き、--seed を解釈する: 着地(直し 0 回)
+## G18-GR126-RANDOM-STREAMS（2026-11-30、run 20261130-112819 の反復 1）
+- Done: 用途別の乱数ストリームとハッシュを足した。`Random/RandomStream.h`（PCG32。`RandomStreamState` は trivially copyable、`Save`/`Restore` と 32 桁の 16 進の往復、`NextUIntBelow` は Lemire の方式）、`Random/RandomHash.h`・`Assets/Shaders/Common/Hash.glsl`（32bit の整数だけの `NvHash32`・`NvHashCombine`・`NvHashCell`・`NvHashToUnit`・`NvHashPosition`。GLSL は uint だけ）、`Random/RandomStreamRegistry.h`（`ERandomStreamId{Gameplay, AI, Cosmetic, Audio}`、MasterSeed と ID のハッシュから派生、`Engine::Engine::GetRandomStreams()` のメンバ。Debug・RelWithDebInfo では初期化前と GameThread 以外からの `GetStream` をエラーのログにして nullptr）。起動引数 `--seed=<uint64>` を ApplicationProcessor で読み、未指定・不正なら時刻から作り、`RANDOM_MASTER_SEED seed=<n> source=arg|clock` を 1 行出す。方針は `Docs/Architecture/Determinism.md`。
+- 確かめ: タスクの verify のビルドの行（試験のターゲットを外した形）`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで）。編集した既存ファイル（CMakeLists.txt・Engine.h・ApplicationProcessor.cpp）は `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。`Hash.glsl` は BOM を外した写しを glslangValidator で SPIR-V まで通した（BOM はエンジンの `ShaderManager.cpp` が外すので、Common の他の include と同じく BOM 付きのまま）。
+- 人が見るときの見どころ: 画面に出る変更は無い。Game を起動するとログに `RANDOM_MASTER_SEED seed=<n> source=clock` が 1 行出て、`--seed=<n>` を付けると `source=arg` になる。
+- Next: 乱数を引くゲームプレイ・AI のコードは `GEngine->GetRandomStreams().GetStream(ERandomStreamId::Gameplay)` などから引く。セーブ（GR76）は Gameplay・AI の `RandomStreamState` と MasterSeed を残す。
+- Notes: 試験は作らない・回さない決まりにより、done-when (5) の `RandomStreamTest`・`RandomHashTest`・`RandomHashVulkanTest` は作っていない（Test の木も無い）。既存の草・風・粒子・フィルムグレイン・RTGI の局所のハッシュと `Random::Generator` は変えていない。`--seed=` を複数渡すと最後の値を使い、最後が不正なら時刻に倒す。
