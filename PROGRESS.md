@@ -13923,3 +13923,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G14-GR67-EDITOR-UI は、Transform・Visibility・Animation のトラックを足すときにアクターを選ばせて `AddTrack` に渡す。命令が false を返したら、lint の一覧(`Lint`)で理由を見せられる。
 - Notes: lint の検査で新たに拒むようになった編集の例: ショットの最後の位置のキーを消す `DeleteKeys`、別のトラックの jump・branch が参照するラベルを持つ Control トラックの `RemoveTrack`。編集のたびに lint を編集の前と後の 2 回回すので、命令の費用は文書の大きさに比例する(写しの作成と同じ桁)。
 - U18 環境音の受入れ記録の既知の限界に、平滑が極小の目標の重みに届かないことがある点を足し、タスクの確かめを回す: 着地(直し 0 回)
+
+## G16-GR75-AMBIENCE 仕上げ（2026-11-30、run 20261130-105209・反復 1、完了）
+- Done: 前の走行で取り込んだ統合ブランチ（85b4f9a2）の衝突の解き方を読み直した。衝突した 5 つ（`IAudioModule.h`・`SoundSystem.h`・`AudioServiceModule.cpp`・`AudioFlow.md`・`GR75Acceptance.md`）はどれも両側の変更を残しており、音声モジュールの Tick の順は `FootstepSystemImpl` → `AudioEventBindingImpl` → `AmbienceMixerImpl` → `SoundSystem` の `Update`。判断役の指示 (c) の 1 点目（平滑の `std::lerp` が 0 から非正規化数ほど小さい目標の重みに届かないことがあり、`SnapTo` では届く）を `GR75Acceptance.md` の環境音の既知の限界に足した（2 点目は前の反復で記載済み）。
+- 確かめ: 取り込み後の HEAD でタスクの verify `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT=0、`error C`/`error LNK`/`error MSB` 0 件で `Game.exe` までリンクした（`AmbienceMixerImpl.cpp`・`AudioServiceModule.cpp` をコンパイル。`.harness/relay/G16-GR75-AMBIENCE-U18-verify.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。
+- 確かめ（判断役の指示 (d)、コードの手追い）: 例 1 は、同じ group の 2 層 `"rain": [[0, 6e-7]]`・`[[0, 9e-7]]` の最大の重みがどちらも 0 を超えるので `Reload` が受理し、実行時のゲインは (0.5547, 0.8321)。例 2 は、曲線 `[[0, 6e-7], [1, 1]]`・`[[0, 9e-7], [1, 0]]` で `Rain=1` の `Update`（ゲイン (1, 0)）の後に `SnapTo({Rain=0}, 0)` を呼ぶと、次の `Update` は保持中で平滑を飛ばして重みが (6e-7, 9e-7) になり、最大 9e-7 > 0 なので double の二乗和の平方根で割って (0.5547, 0.8321) へ移る（フェード 0 秒で進み具合 1）。
+- 人が聴くときの見どころ: 前と同じ。既定の ambience.json と実の入力（天気・時刻・草）がまだ無いので、今はゲームの音は変わらない。G16-GR75-AMBIENCE-CHECK で `Docs/AudioValidation/GR75Acceptance.md` の「環境音」の「作者が聴くときの見どころ」を聴く。
+- Next: G16-GR75-REAL-INPUTS が実の入力と既定の ambience.json をつなぎ、G16-GR75-AMBIENCE-CHECK で起動して聴く。
+- Notes(G16-GR75-AMBIENCE): 取り込みで PROGRESS.md の衝突を統合ブランチ側で解いたため、このブランチの前の反復の記録（run 20261130-005211・055946・064843）は統合の前に帳簿をそろえるときに履歴から拾い直される。撮影・計測の確かめは回さない決まり、試験は作らない決まりにより、done-when の試験は作っていない。
