@@ -66,6 +66,8 @@ namespace NorvesLib::Core::ResourceIO
             bool bNormalized = false;
             bool bNormalizedValid = true;
             bool bSparse = false;
+            // 任意の頂点属性を読む際に使う数値欄の検査結果。
+            bool bNumbersValid = true;
         };
 
         struct BufferViewInfo
@@ -74,6 +76,8 @@ namespace NorvesLib::Core::ResourceIO
             size_t ByteLength = 0;
             size_t ByteOffset = 0;
             size_t ByteStride = 0;
+            // 任意の頂点属性を読む際に使う数値欄の検査結果。
+            bool bNumbersValid = true;
         };
 
         struct PrimitiveInfo
@@ -295,6 +299,23 @@ namespace NorvesLib::Core::ResourceIO
             return value;
         }
 
+        bool IsGltfUInt32(const JsonValue& member)
+        {
+            if (!member.IsNumber())
+            {
+                return false;
+            }
+
+            const double value = member.AsNumber();
+            return std::isfinite(value) && value >= 0.0 && std::floor(value) == value && value <= UINT32_MAX;
+        }
+
+        bool IsValidGltfUInt32Member(const JsonValue& object, const char* name, bool bRequired)
+        {
+            const JsonValue member = object.FindMember(name);
+            return member.IsValid() ? IsGltfUInt32(member) : !bRequired;
+        }
+
         bool ParseAccessors(const JsonValue& root, VariableArray<AccessorInfo>& outAccessors)
         {
             JsonValue accessorsValue = root.FindMember("accessors");
@@ -326,6 +347,10 @@ namespace NorvesLib::Core::ResourceIO
                 accessor.bNormalized = normalized.AsBool(false);
                 accessor.bNormalizedValid = !normalized.IsValid() || normalized.IsBoolean();
                 accessor.bSparse = accessorValue.FindMember("sparse").IsValid();
+                accessor.bNumbersValid = IsValidGltfUInt32Member(accessorValue, "bufferView", true) &&
+                    IsValidGltfUInt32Member(accessorValue, "byteOffset", false) &&
+                    IsValidGltfUInt32Member(accessorValue, "componentType", true) &&
+                    IsValidGltfUInt32Member(accessorValue, "count", true);
                 outAccessors.push_back(std::move(accessor));
             }
 
@@ -358,6 +383,10 @@ namespace NorvesLib::Core::ResourceIO
                 bufferView.ByteLength = static_cast<size_t>(bufferViewValue.FindMember("byteLength").AsUInt32());
                 bufferView.ByteOffset = static_cast<size_t>(bufferViewValue.FindMember("byteOffset").AsUInt32(0));
                 bufferView.ByteStride = static_cast<size_t>(bufferViewValue.FindMember("byteStride").AsUInt32(0));
+                bufferView.bNumbersValid = IsValidGltfUInt32Member(bufferViewValue, "buffer", true) &&
+                    IsValidGltfUInt32Member(bufferViewValue, "byteLength", true) &&
+                    IsValidGltfUInt32Member(bufferViewValue, "byteOffset", false) &&
+                    IsValidGltfUInt32Member(bufferViewValue, "byteStride", false);
                 outBufferViews.push_back(std::move(bufferView));
             }
 
@@ -373,18 +402,12 @@ namespace NorvesLib::Core::ResourceIO
                 outIndex = INVALID_GLTF_INDEX;
                 return true;
             }
-            if (!member.IsNumber())
+            if (!IsGltfUInt32(member))
             {
                 return false;
             }
 
-            const double value = member.AsNumber();
-            if (!std::isfinite(value) || value < 0.0 || std::floor(value) != value || value > UINT32_MAX)
-            {
-                return false;
-            }
-
-            outIndex = static_cast<uint32_t>(value);
+            outIndex = static_cast<uint32_t>(member.AsNumber());
             return true;
         }
 
@@ -572,6 +595,13 @@ namespace NorvesLib::Core::ResourceIO
                 return false;
             }
             const auto& accessor = accessors[accessorIndex];
+            if (!accessor.bNumbersValid)
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer",
+                                 "%s の accessor の bufferView・byteOffset・componentType・count に、必須欄の欠落または 0 以上 UINT32_MAX 以下の整数でない値がある",
+                                 label);
+                return false;
+            }
             if (!accessor.bNormalizedValid)
             {
                 NORVES_LOG_ERROR("GLTFAnalyzer", "%s の accessor の normalized が真偽値ではない", label);
@@ -588,6 +618,13 @@ namespace NorvesLib::Core::ResourceIO
                 return false;
             }
             const auto& bufferView = bufferViews[accessor.BufferView];
+            if (!bufferView.bNumbersValid)
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer",
+                                 "%s の bufferView の buffer・byteOffset・byteLength・byteStride に、必須欄の欠落または 0 以上 UINT32_MAX 以下の整数でない値がある",
+                                 label);
+                return false;
+            }
             if (bufferView.Buffer >= buffers.GetCount())
             {
                 NORVES_LOG_ERROR("GLTFAnalyzer", "%s の buffer 番号が範囲外", label);
