@@ -14105,3 +14105,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 Platform の UTF-8 ⇔ wide の変換と、UTF-8 のパスで使うファイルの共通関数: 着地(直し 0 回)
 - U8 実行ファイルのパスと作業ディレクトリを wide の API にし、起動時の失敗の理由を残す: 着地(直し 0 回)
 - U2 FileStream・AssetFileReader・Logger のローテーションを wide のパスにする: 着地(直し 0 回)
+- U4 スクリプトのソースと glTF の資産のパスを wide から作る: 着地(直し 0 回)

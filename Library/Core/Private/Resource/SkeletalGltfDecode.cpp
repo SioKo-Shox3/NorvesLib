@@ -17,6 +17,7 @@
 #include "Resource/GltfDocumentProfile.h"
 #include "Resource/ImportSettingsFile.h"
 #include "Resource/ImportTransform.h"
+#include "Platform/PlatformString.h"
 #include "Text/JsonDocument.h"
 
 #include <algorithm>
@@ -3083,6 +3084,17 @@ namespace NorvesLib::Core::Skeletal
             }
             return result;
         }
+        std::filesystem::path MakeNativeSourcePath(const Container::String& sourcePath)
+        {
+            Container::WideString widePath;
+            if (!Platform::Utf8ToWide(sourcePath, widePath))
+            {
+                return {};
+            }
+
+            // 埋め込まれた NUL を残し、デコーダーのパス検証で拒否できるようにする。
+            return std::filesystem::path(widePath.begin(), widePath.end());
+        }
     } // namespace
 
     static SkeletalGltfDecodeResult DecodeGltfBytes(
@@ -3146,9 +3158,7 @@ namespace NorvesLib::Core::Skeletal
                                                 const AssetImport::LoadedImportSettings* importSettings,
                                                 const SkeletalGltfDecodeOptions* decodeOptions)
     {
-        return DecodeGltfBytes(sourceBytes,
-                               (sourcePath.empty() ? std::filesystem::path{}
-                                                   : std::filesystem::path(sourcePath.begin(), sourcePath.end())),
+        return DecodeGltfBytes(sourceBytes, MakeNativeSourcePath(sourcePath),
                                outSourceBuffers, importSettings, decodeOptions, false);
     }
 
@@ -3157,9 +3167,7 @@ namespace NorvesLib::Core::Skeletal
                                            const AssetImport::LoadedImportSettings* importSettings,
                                            const SkeletalGltfDecodeOptions* decodeOptions)
     {
-        return DecodeGltfBytes(sourceBytes,
-                               (sourcePath.empty() ? std::filesystem::path{}
-                                                   : std::filesystem::path(sourcePath.begin(), sourcePath.end())),
+        return DecodeGltfBytes(sourceBytes, MakeNativeSourcePath(sourcePath),
                                outSourceBuffers, importSettings, decodeOptions, true);
     }
 
@@ -3253,9 +3261,7 @@ namespace NorvesLib::Core::Skeletal
         }
         Gltf::BufferSet buffers;
         auto result = DecodeResolvedDocument(
-            document.GetRoot(), {},
-            (sourcePath.empty() ? std::filesystem::path{}
-                                : std::filesystem::path(sourcePath.begin(), sourcePath.end())),
+            document.GetRoot(), {}, MakeNativeSourcePath(sourcePath),
             outSourceBuffers != nullptr ? &buffers : nullptr, importSettings, decodeOptions, false);
         if (result.Succeeded() && outSourceBuffers != nullptr)
         {
