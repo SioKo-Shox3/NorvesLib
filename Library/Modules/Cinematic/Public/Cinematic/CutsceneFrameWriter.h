@@ -2,13 +2,12 @@
 #pragma once
 
 #include "Cinematic/CinematicTypes.h"
+#include "Cinematic/ICutsceneHost.h"
+#include "Container/VariableArray.h"
 
 namespace NorvesLib::Modules::Cinematic
 {
     class ActorBinding;
-    class ICutsceneHost;
-    struct EvaluatedFrame;
-    struct Timeline;
 
     /// 評価の結果を host へ書き、カットシーンが持つ Director のショットを 1 本管理する。GameThread 専用。
     class CutsceneFrameWriter
@@ -30,6 +29,14 @@ namespace NorvesLib::Modules::Cinematic
         void Reset();
 
     private:
+        struct ActorWriteEntry
+        {
+            size_t Index;
+            CutsceneActorHandle Handle;
+            uint32_t Depth;
+        };
+
+        Container::VariableArray<ActorWriteEntry> m_ActorWriteOrder;
         ShotHandle m_Shot;
         BlendSpec m_PreparingFade;
         bool m_bPreparingFade = false;

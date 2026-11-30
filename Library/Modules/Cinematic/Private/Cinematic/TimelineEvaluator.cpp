@@ -121,12 +121,13 @@ namespace NorvesLib::Modules::Cinematic
             {
                 const int32_t index = timeline.FindActorIndex(shot.LookAt.Actor);
                 result.LookAtActorIndex = index;
+                result.LookAtOffset = shot.LookAt.Offset;
                 const auto* actor = index >= 0 ? &frame.Actors[index] : nullptr;
                 if (actor && actor->bHasPosition && actor->PositionSpace == TimelineSpace::World &&
                     (!actor->bHasRotation || actor->RotationSpace == TimelineSpace::World))
                 {
                     const auto& actorRotation = actor->bHasRotation ? actor->Rotation : Math::Quaternion::Identity;
-                    const auto target = actor->Position + actorRotation * shot.LookAt.Offset;
+                    const auto target = actor->Position + actorRotation * result.LookAtOffset;
                     AimAt(target - position, forward, right, up);
                 }
                 else

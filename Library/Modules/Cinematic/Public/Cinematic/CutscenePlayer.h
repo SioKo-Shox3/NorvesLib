@@ -44,8 +44,10 @@ namespace NorvesLib::Modules::Cinematic
         /// ゲームの時間倍率を掛ける前の経過秒数で、準備または再生を進める。
         void Tick(float unscaledDeltaSeconds);
         /// 再生中なら現在の時刻で一時停止する。
+        /// 状態が変わったときだけホストへ通知する。
         bool Pause();
         /// 一時停止中なら再生を再開する。
+        /// 状態が変わったときだけホストへ通知する。
         bool Resume();
         /// 再生中または一時停止中に、イベントを送らず指定時刻の状態を反映する。
         bool Seek(TimelineTick tick);
