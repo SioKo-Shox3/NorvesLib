@@ -14001,3 +14001,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠(run 20261130-120254): `cmake --build build --config Debug --target AssetCook -- /m:1` と `cmake --build build --config Debug --target Game -- /m:1` がともに終了コード 0(`CollisionFitter.cpp` がコンパイルされ警告なし)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(`.harness/runs/20261130-120254/iter1-G17-GR81-FIT-CORE-U8-verify.txt`)。完了条件の (3) と verify の ctest の行は判断役の書き換えで外れた(試験を作らない決まり)。
 - Notes: 当てはめの数値(寸法の誤差・体積比)は試験を作らない決まりにより確かめていない。表面の標本のばらつきで、軸に沿った直方体 (0.5, 1, 1.5) でも箱が約 0.56° 傾き最短の軸が約 +2.4% 太る見込み、板 (1, 1, 0.25) は体積比 約 1.024(評価者の再現の値)。3 本の固有値が近い形がモデルの空間で回っている(斜めに置いた立方体など)と、固有軸の箱も軸平行の箱もゆるくなりうる。共分散を三角形の面積で解析的に求めれば標本のばらつきは消える。
 - Next: なし(この項目は完了)。
+- Done(run 20261130-155224): 盤面の再開(評価者の枠切れで作業中に戻った)を受け、作業単位 U1〜U8 が全部着地済みで、書き換えた done-when の box の規則(2 本の固有値が近い組は断面を 0〜89° の 1° 刻みで回して投影面積が最小の向き、3 本とも近いときは固有軸の箱と軸平行の箱の体積の小さい方、同じなら軸平行)と寸法の下限(0 への退化のときだけ)が `Tools/AssetCook/CollisionFitter.cpp` の `RefinePcaBoxAxes`・`FitBox`・`FitOrientedBox` にあることを確かめた。コードの変更はない。
+- 証拠(run 20261130-155224): 最後の単位の確かめ `iter1-G17-GR81-FIT-CORE-U8-verify.txt`(run 20261130-120254)で `cmake --build build --config Debug --target AssetCook -- /m:1` が終了コード 0、`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。verify の ctest の行は試験を作らない決まりにより回していない。
+- Next: なし(この項目は完了)。
