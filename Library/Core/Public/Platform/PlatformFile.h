@@ -67,10 +67,30 @@ namespace NorvesLib::Core::Platform
     FileOperationResult DeleteFileIfExists(const Container::String& path);
 
     /**
-     * @brief UTF-8 のパスを Win32 の wide のパスへ変える。相対パスは今の作業ディレクトリで一度だけ絶対化し、区切りを逆斜線にそろえ、
-     * manifest の無い環境でも MAX_PATH を超えて扱えるよう \\?\（UNC は \\?\UNC\）を付ける。戻り値は Win32 のエラーコードで 0 は成功。
+     * @brief UTF-8 のパスを Win32 の wide の絶対パスへ変える。戻り値は Win32 のエラーコードで 0 は成功。
+     * UTF-16 で MAX_PATH 未満の入力は GetFullPathNameW、長い入力は字面の正規化で絶対化する。
+     * 長い入力では NUL などの予約デバイス名を写像しない。既に前置きがある長いパスはその形を保つ。
+     * 通常のパスの区切りを逆斜線にそろえ、manifest の無い環境でも扱えるよう \\?\（UNC は \\?\UNC\）を付ける。
      */
     uint32_t ToNativePath(const Container::String& path, Container::WideString& outPath);
+
+    /** @brief UTF-8 の絶対パスを返す。入力にデバイスの前置きがある場合は残す。Win32 のエラーコードを返し、0 は成功。失敗時は出力を空にする。 */
+    uint32_t GetAbsolutePath(const Container::String& path, Container::String& outPath);
+
+    /** @brief UTF-8 のパスがドライブの根または二つの区切りで始まるなら true。 */
+    bool IsAbsolutePath(const Container::String& path);
+
+    /** @brief UTF-8 のパスの末尾の要素を字面で取り除く。根と区切りの表記を保つ。 */
+    Container::String GetParentPath(const Container::String& path);
+
+    /** @brief UTF-8 のパスを字面でつなぐ。子が区切りやドライブ指定で始まる場合は子を返す。 */
+    Container::String JoinPath(const Container::String& base, const Container::String& child);
+
+    /** @brief UTF-8 のパスの余分な区切り、. と .. を字面で整理する。区切りは逆斜線か斜線を指定する。 */
+    Container::String NormalizePathLexically(const Container::String& path, char separator = '\\');
+
+    /** @brief UTF-8 のパスのファイルまたはディレクトリが存在すれば true。 */
+    bool PathExists(const Container::String& path);
 
     /** @brief UTF-8 のパスでファイルを開く。mode は fopen で有効な ASCII の文字列（"rb" など）。失敗時は nullptr。閉じるのは fclose。 */
     std::FILE* OpenFileUtf8(const Container::String& path, const char* mode);

@@ -27,7 +27,8 @@ namespace NorvesLib::Core::Platform
      * @brief カレント作業ディレクトリを設定する
      *
      * Windows では UTF-8 のパスを UTF-16 に変換し、SetCurrentDirectoryW を使用する。
-     * マニフェストに longPathAware の指定がない環境では、Windows の制限によりパスは MAX_PATH 未満に限られる。
+     * MAX_PATH を超えるパスは 8.3 の短い名前で設定を試みる。
+     * 短い名前のないボリュームでは、マニフェストに longPathAware の指定がなければ失敗する。
      *
      * @param path 設定するディレクトリの UTF-8 パス
      * @return 成功した場合 true
@@ -36,6 +37,8 @@ namespace NorvesLib::Core::Platform
 
     /**
      * @brief UTF-8 のパスでカレント作業ディレクトリを設定する。
+     * MAX_PATH を超えるパスは 8.3 の短い名前で設定を試みる。
+     * 短い名前のないボリュームでは、マニフェストに longPathAware の指定がなければ失敗する。
      * @param path 設定するディレクトリの UTF-8 パス
      * @param outError 失敗時は Win32 のエラーコード、成功時は 0
      * @return 成功した場合 true
