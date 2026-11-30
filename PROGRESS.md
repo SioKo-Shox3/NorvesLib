@@ -13933,3 +13933,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G16-GR75-AMBIENCE): 取り込みで PROGRESS.md の衝突を統合ブランチ側で解いたため、このブランチの前の反復の記録（run 20261130-005211・055946・064843）は統合の前に帳簿をそろえるときに履歴から拾い直される。撮影・計測の確かめは回さない決まり、試験は作らない決まりにより、done-when の試験は作っていない。
 - U19 差し戻しの直しに合わせて、環境音の文書の group の無音・音量の送り方・リバーブの結線・二次診断の記述を直す: 着地(直し 1 回)
 - U20 group の全層 0 で直前に出したゲインを保ち、SnapTo のフェードの終わりと値の止まった層には音量とピッチを正確に送り、タスクの確かめを回す: 着地(直し 0 回)
+
+## G16-GR75-AMBIENCE 仕上げ（2026-11-30、run 20261130-105209・反復 2、完了）
+- Done: 反復 1 の評価で差し戻された 2 件を直した。(1) group の全層の重みが 0 の間は、各層が直前の `Update` で出したゲインを保つ。`SnapTo` のフェードの途中で 0 になっても、その時点の比で止まる（例: 雨と霧の 2 層を (1, 0) から (0, 1) へ 2 秒で切り替え、1 秒後に `SnapTo({}, 0)` を呼んでも (0.7071, 0.7071) のまま）。(2) 再生中の層への音量とピッチは、途中は前回送った値との差が音量で 1e-4・ピッチで 1e-3 半音以上のときに送る。値が前の `Update` から変わらないときと、`SnapTo` のフェードが終わる `Update` から送った値がそろうまでは、少しでも違えば送り、送れなければ次の `Update` で送り直す。公開ヘッダと文書（`AudioFlow.md` の環境音の 1 フレームの手順 4・5・7、`GR75Acceptance.md` の (1)・(3) と既知の限界）をこの振る舞いに合わせた。前回の評価者の残課題 2 件も、文書をコードに合わせた（`SetReverbTarget` はモジュールの生成時に一度だけ結ぶ。曲線の不正がある層は鳴りうる層として扱い、二次的な `GroupZeroWeight` を出さない）。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT=0、`error C`/`error LNK`/`error MSB` 0 件で、`AmbienceMixerImpl.cpp` をコンパイルして `Game.exe` までリンクした（U20 の作業ツリーの `.harness/unit-verify.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、触った 5 ファイルは BOM 付きの CRLF のまま。
+- 人が聴くときの見どころ: 前と同じ。既定の ambience.json と実の入力（天気・時刻・草）がまだ無いので、今はゲームの音は変わらない。G16-GR75-AMBIENCE-CHECK で `Docs/AudioValidation/GR75Acceptance.md` の「環境音」の「作者が聴くときの見どころ」を聴く。
+- Next: G16-GR75-REAL-INPUTS が実の入力と既定の ambience.json をつなぎ、G16-GR75-AMBIENCE-CHECK で起動して聴く。
+- Notes(G16-GR75-AMBIENCE): 全層 0 の group がフェードの途中で 0 になり、同じフェードの中で再び正の重みに戻ると、フェードの残りは止めた時点のゲインから進み具合の分だけ一度に寄る（フェードが終わる `Update` のゲインは目標に一致する）。フェード中に変わる入力は屋内度だけなので、屋内度だけで書いた group が時定数 0 のゾーンを出入りしたときに起こりうる。撮影・計測の確かめは回さない決まり、試験は作らない決まりにより、done-when の試験は作っていない。
