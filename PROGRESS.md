@@ -13922,3 +13922,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い(編集の画面とファイルの書き込みは G14-GR67-EDITOR-UI)。
 - Next: G14-GR67-EDITOR-UI は、Transform・Visibility・Animation のトラックを足すときにアクターを選ばせて `AddTrack` に渡す。命令が false を返したら、lint の一覧(`Lint`)で理由を見せられる。
 - Notes: lint の検査で新たに拒むようになった編集の例: ショットの最後の位置のキーを消す `DeleteKeys`、別のトラックの jump・branch が参照するラベルを持つ Control トラックの `RemoveTrack`。編集のたびに lint を編集の前と後の 2 回回すので、命令の費用は文書の大きさに比例する(写しの作成と同じ桁)。
+- U1 PCG32 の乱数ストリームと CPU の位置のハッシュを Core に足す: 着地(直し 0 回)
