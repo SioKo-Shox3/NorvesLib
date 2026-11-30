@@ -13,6 +13,9 @@
   "actors": [
     {
       "name": "hero"
+    },
+    {
+      "name": "crate"
     }
   ],
   "tracks": [
@@ -222,6 +225,49 @@
           "t": 144000,
           "name": "fx.sparkle",
           "onSkip": "drop"
+        }
+      ]
+    },
+    {
+      "kind": "transform",
+      "name": "crate_move",
+      "actor": "crate",
+      "position": [
+        {
+          "t": 0,
+          "v": [
+            2,
+            0,
+            2
+          ]
+        },
+        {
+          "t": 192000,
+          "v": [
+            0.5,
+            0,
+            2.5
+          ]
+        }
+      ],
+      "rotation": [
+        {
+          "t": 0,
+          "v": [
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "t": 192000,
+          "v": [
+            0,
+            0.258819,
+            0,
+            0.965926
+          ]
         }
       ]
     }
