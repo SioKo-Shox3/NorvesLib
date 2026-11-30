@@ -116,7 +116,9 @@ namespace Game::GameModes
         if (data.m_bResumed && !data.m_bCameraReturned && director.GetShotCount() == 0 && !director.IsBlending())
         {
             data.m_bCameraReturned = true;
-            LogCinematicShowcaseMarker(scene.Name, "camera_returned", "");
+            char values[64]{};
+            std::snprintf(values, sizeof(values), "elapsed=%.3f", data.m_ElapsedSeconds);
+            LogCinematicShowcaseMarker(scene.Name, "camera_returned", values);
         }
     }
 
@@ -129,7 +131,7 @@ namespace Game::GameModes
         if (data.m_bEndReceived)
         {
             data.m_bResumed = true;
-            LogCinematicShowcaseMarker(data.m_pScene->Name, "resumed", "");
+            LogCinematicShowcaseMarker(data.m_pScene->Name, "resumed", GetEndReasonValues(data.m_EndReason));
         }
         else
         {
