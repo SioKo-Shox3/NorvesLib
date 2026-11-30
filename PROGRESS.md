@@ -13979,3 +13979,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 当てはめの API と点の集合・箱・球・カプセル・骨ごとのカプセル: 着地(直し 1 回)
 - U3 NVCOLv0.md に配置と規則を書く: 着地(直し 0 回)
 - U4 32³ のボクセル化・compound・体積比: 着地(直し 0 回)
+- U5 凸包(QuickHull と体積の減りが最小の頂点からの間引き)と仕上げのビルド: 着地(直し 0 回)

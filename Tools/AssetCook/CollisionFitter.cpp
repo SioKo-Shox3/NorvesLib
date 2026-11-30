@@ -1,6 +1,7 @@
 ﻿// 頂点と面積標本から、衝突形状を決定的に当てはめる。
 #include "CollisionFitter.h"
 
+#include "Asset/CookedCollisionFormat.h"
 #include "Math/QuaternionUtils.h"
 
 #include <algorithm>
@@ -415,7 +416,7 @@ namespace NorvesLib::Tools::AssetCook
             return RotationFromAxes(axes);
         }
 
-        double GetShapeVolume(const CollisionFitShape& shape)
+        double GetShapeVolume(const CollisionFitShape& shape, double convexVolume = 0.0)
         {
             const double x = shape.Dimensions.x;
             const double y = shape.Dimensions.y;
@@ -426,7 +427,7 @@ namespace NorvesLib::Tools::AssetCook
             case CollisionFitShapeKind::Sphere: return sphereVolume;
             case CollisionFitShapeKind::Box: return 8.0 * x * y * z;
             case CollisionFitShapeKind::Capsule: return sphereVolume + Pi * x * x * (2.0 * y);
-            case CollisionFitShapeKind::Convex: return 0.0;
+            case CollisionFitShapeKind::Convex: return convexVolume;
             }
             return 0.0;
         }
@@ -1278,6 +1279,876 @@ namespace NorvesLib::Tools::AssetCook
             }
             return shapes;
         }
+
+        constexpr size_t NoHullIndex = std::numeric_limits<size_t>::max();
+
+        struct HullFace
+        {
+            size_t Vertices[3];
+            DoubleVector AreaNormal;
+            DoubleVector Normal;
+            size_t Neighbors[3] = {NoHullIndex, NoHullIndex, NoHullIndex};
+            bool bAlive = true;
+
+            double Distance(Span<const DoubleVector> points, const DoubleVector& point) const
+            {
+                return Dot(Normal, point - points[Vertices[0]]);
+            }
+
+            size_t FindVertex(size_t vertex) const
+            {
+                return static_cast<size_t>(std::find(Vertices, Vertices + 3, vertex) - Vertices);
+            }
+        };
+
+        bool AddHullFace(Span<const DoubleVector> points, size_t a, size_t b, size_t c, VariableArray<HullFace>& faces)
+        {
+            const DoubleVector areaNormal = Cross(points[b] - points[a], points[c] - points[a]);
+            const double area = std::sqrt(LengthSquared(areaNormal));
+            if (area == 0.0)
+            {
+                return false;
+            }
+            faces.push_back({{a, b, c}, areaNormal, areaNormal * (1.0 / area)});
+            return true;
+        }
+
+        struct HullEdge
+        {
+            size_t Face;
+            size_t Side;
+            size_t From;
+            size_t To;
+
+            size_t First() const { return std::min(From, To); }
+            size_t Last() const { return std::max(From, To); }
+        };
+
+        HullEdge GetHullEdge(const HullFace& face, size_t index, size_t side)
+        {
+            return {index, side, face.Vertices[side], face.Vertices[(side + 1) % 3]};
+        }
+
+        HullEdge GetOppositeHullEdge(Span<const HullFace> faces, size_t index, size_t side)
+        {
+            const HullFace& face = faces[index];
+            const size_t neighbor = face.Neighbors[side];
+            return GetHullEdge(faces[neighbor], neighbor, faces[neighbor].FindVertex(face.Vertices[(side + 1) % 3]));
+        }
+
+        bool ConnectHullPatch(Span<const HullFace> faces, Span<const HullEdge> boundary, Span<HullFace> patch,
+                              Span<const DoubleVector> points, double convexityTolerance)
+        {
+            VariableArray<HullEdge> edges;
+            edges.reserve(boundary.size() + 3 * patch.size());
+            for (const HullEdge& edge : boundary)
+            {
+                edges.push_back(edge);
+            }
+            for (size_t index = 0; index < patch.size(); ++index)
+            {
+                for (size_t side = 0; side < 3; ++side)
+                {
+                    edges.push_back(GetHullEdge(patch[index], faces.size() + index, side));
+                }
+            }
+            std::sort(edges.begin(), edges.end(), [](const HullEdge& a, const HullEdge& b)
+            {
+                return a.First() != b.First() ? a.First() < b.First() : a.Last() < b.Last();
+            });
+
+            if (patch.empty() || edges.size() % 2 != 0)
+            {
+                return false;
+            }
+            const auto getFace = [&](size_t index) -> const HullFace&
+            {
+                return index < faces.size() ? faces[index] : patch[index - faces.size()];
+            };
+            for (size_t i = 0; i < edges.size(); i += 2)
+            {
+                const HullEdge& a = edges[i];
+                const HullEdge& b = edges[i + 1];
+                const bool bNewA = a.Face >= faces.size();
+                const bool bNewB = b.Face >= faces.size();
+                // 張り替えの縁も内部の辺も、向きが逆の 2 面でちょうど 1 回共有する。
+                if ((!bNewA && !bNewB) || a.Face == b.Face || a.From != b.To || a.To != b.From ||
+                    (i + 2 < edges.size() && a.First() == edges[i + 2].First() && a.Last() == edges[i + 2].Last()))
+                {
+                    return false;
+                }
+                const HullFace& faceA = getFace(a.Face);
+                const HullFace& faceB = getFace(b.Face);
+                if (faceA.Distance(points, points[faceB.Vertices[(b.Side + 2) % 3]]) > convexityTolerance ||
+                    faceB.Distance(points, points[faceA.Vertices[(a.Side + 2) % 3]]) > convexityTolerance)
+                {
+                    return false;
+                }
+                if (bNewA)
+                {
+                    patch[a.Face - faces.size()].Neighbors[a.Side] = b.Face;
+                }
+                if (bNewB)
+                {
+                    patch[b.Face - faces.size()].Neighbors[b.Side] = a.Face;
+                }
+            }
+            return true;
+        }
+
+        void ApplyHullPatch(VariableArray<HullFace>& faces, Span<const size_t> removed, Span<const HullFace> patch)
+        {
+            const size_t first = faces.size();
+            for (const size_t index : removed)
+            {
+                faces[index].bAlive = false;
+            }
+            for (size_t i = 0; i < patch.size(); ++i)
+            {
+                const HullFace& face = patch[i];
+                for (size_t side = 0; side < 3; ++side)
+                {
+                    const size_t neighbor = face.Neighbors[side];
+                    if (neighbor < first)
+                    {
+                        HullFace& retained = faces[neighbor];
+                        retained.Neighbors[retained.FindVertex(face.Vertices[(side + 1) % 3])] = first + i;
+                    }
+                }
+            }
+            faces.insert(faces.end(), patch.begin(), patch.end());
+        }
+
+        enum class HullBuildStatus { Degenerate, Planar, Solid, Inconsistent };
+
+        HullBuildStatus FindHullSimplex(Span<const DoubleVector> points, Span<const size_t> vertices,
+                                        double tolerance, size_t (&simplex)[4])
+        {
+            if (vertices.size() < 3)
+            {
+                return HullBuildStatus::Degenerate;
+            }
+
+            size_t extremes[6];
+            std::fill(extremes, extremes + 6, vertices.front());
+            for (const size_t vertex : vertices)
+            {
+                for (size_t axis = 0; axis < 3; ++axis)
+                {
+                    const double value = points[vertex][axis];
+                    if (value < points[extremes[axis * 2]][axis])
+                    {
+                        extremes[axis * 2] = vertex;
+                    }
+                    if (value > points[extremes[axis * 2 + 1]][axis])
+                    {
+                        extremes[axis * 2 + 1] = vertex;
+                    }
+                }
+            }
+            double lineLengthSquared = 0.0;
+            for (size_t a = 0; a < 6; ++a)
+            {
+                for (size_t b = a + 1; b < 6; ++b)
+                {
+                    const double distance = LengthSquared(points[extremes[b]] - points[extremes[a]]);
+                    if (distance > lineLengthSquared)
+                    {
+                        lineLengthSquared = distance;
+                        simplex[0] = extremes[a];
+                        simplex[1] = extremes[b];
+                    }
+                }
+            }
+            if (lineLengthSquared <= tolerance * tolerance)
+            {
+                return HullBuildStatus::Degenerate;
+            }
+
+            const DoubleVector origin = points[simplex[0]];
+            const DoubleVector line = points[simplex[1]] - origin;
+            DoubleVector areaNormal;
+            double areaSquared = 0.0;
+            for (const size_t vertex : vertices)
+            {
+                const DoubleVector cross = Cross(line, points[vertex] - origin);
+                const double distance = LengthSquared(cross);
+                if (distance > areaSquared)
+                {
+                    areaSquared = distance;
+                    areaNormal = cross;
+                    simplex[2] = vertex;
+                }
+            }
+            if (areaSquared <= lineLengthSquared * tolerance * tolerance)
+            {
+                return HullBuildStatus::Degenerate;
+            }
+
+            const DoubleVector normal = areaNormal * (1.0 / std::sqrt(areaSquared));
+            double height = tolerance;
+            for (const size_t vertex : vertices)
+            {
+                const double distance = std::abs(Dot(normal, points[vertex] - origin));
+                if (distance > height)
+                {
+                    height = distance;
+                    simplex[3] = vertex;
+                }
+            }
+            // 高さが許容以下なら、四面体の体積も底面積 × 許容 / 3 以下になる。
+            return height > tolerance ? HullBuildStatus::Solid : HullBuildStatus::Planar;
+        }
+
+        void AssignHullPoint(Span<const DoubleVector> points, size_t vertex, double tolerance,
+                             Span<const HullFace> faces, size_t first, Span<VariableArray<size_t>> outside)
+        {
+            size_t selected = NoHullIndex;
+            double farthest = tolerance;
+            for (size_t index = first; index < faces.size(); ++index)
+            {
+                const double distance = faces[index].Distance(points, points[vertex]);
+                if (distance > farthest)
+                {
+                    selected = index;
+                    farthest = distance;
+                }
+            }
+            if (selected != NoHullIndex)
+            {
+                outside[selected].push_back(vertex);
+            }
+        }
+
+        HullBuildStatus BuildQuickHull(Span<const DoubleVector> points, Span<const size_t> vertices,
+                                       double tolerance, VariableArray<HullFace>& faces)
+        {
+            size_t simplex[4]{};
+            const HullBuildStatus status = FindHullSimplex(points, vertices, tolerance, simplex);
+            if (status != HullBuildStatus::Solid)
+            {
+                return status;
+            }
+
+            VariableArray<HullFace> patch;
+            for (size_t i = 0; i < 4; ++i)
+            {
+                const size_t a = simplex[(i + 1) % 4];
+                size_t b = simplex[(i + 2) % 4];
+                size_t c = simplex[(i + 3) % 4];
+                if (Dot(Cross(points[b] - points[a], points[c] - points[a]), points[simplex[i]] - points[a]) > 0.0)
+                {
+                    std::swap(b, c);
+                }
+                if (!AddHullFace(points, a, b, c, patch))
+                {
+                    return HullBuildStatus::Inconsistent;
+                }
+            }
+            if (!ConnectHullPatch(faces, {}, patch, points, tolerance))
+            {
+                return HullBuildStatus::Inconsistent;
+            }
+            faces = std::move(patch);
+
+            VariableArray<VariableArray<size_t>> outside(faces.size());
+            for (const size_t vertex : vertices)
+            {
+                if (std::find(simplex, simplex + 4, vertex) == simplex + 4)
+                {
+                    AssignHullPoint(points, vertex, tolerance, faces, 0, outside);
+                }
+            }
+
+            VariableArray<size_t> visited(faces.size(), NoHullIndex);
+            VariableArray<size_t> visible;
+            VariableArray<HullEdge> horizon;
+            // 外側点の採用より細かい閾値で可視面をつなぎ、ほぼ接する面との折れを抑える。
+            const double visibilityTolerance = tolerance * 1e-4;
+            for (size_t current = 0; current < faces.size(); ++current)
+            {
+                if (!faces[current].bAlive || outside[current].empty())
+                {
+                    continue;
+                }
+                const size_t eye = *std::max_element(outside[current].begin(), outside[current].end(),
+                    [&](size_t a, size_t b)
+                    {
+                        const double da = faces[current].Distance(points, points[a]);
+                        const double db = faces[current].Distance(points, points[b]);
+                        return da == db ? a > b : da < db;
+                    });
+
+                visible.clear();
+                visible.push_back(current);
+                visited[current] = current;
+                for (size_t i = 0; i < visible.size(); ++i)
+                {
+                    for (const size_t neighbor : faces[visible[i]].Neighbors)
+                    {
+                        if (visited[neighbor] != current && faces[neighbor].Distance(points, points[eye]) > visibilityTolerance)
+                        {
+                            visited[neighbor] = current;
+                            visible.push_back(neighbor);
+                        }
+                    }
+                }
+
+                horizon.clear();
+                patch.clear();
+                for (const size_t index : visible)
+                {
+                    for (size_t side = 0; side < 3; ++side)
+                    {
+                        if (visited[faces[index].Neighbors[side]] != current)
+                        {
+                            const HullEdge edge = GetOppositeHullEdge(faces, index, side);
+                            horizon.push_back(edge);
+                            if (!AddHullFace(points, edge.To, edge.From, eye, patch))
+                            {
+                                return HullBuildStatus::Inconsistent;
+                            }
+                        }
+                    }
+                }
+                if (!ConnectHullPatch(faces, horizon, patch, points, tolerance))
+                {
+                    return HullBuildStatus::Inconsistent;
+                }
+                const size_t first = faces.size();
+                // 新頂点の周りを一周して、地平線が 1 本の閉じた輪になっていることを確認する。
+                size_t ring = first;
+                for (size_t i = 0; i < patch.size(); ++i)
+                {
+                    ring = patch[ring - first].Neighbors[1];
+                    if (ring < first || (ring == first) != (i + 1 == patch.size()))
+                    {
+                        return HullBuildStatus::Inconsistent;
+                    }
+                }
+                ApplyHullPatch(faces, visible, patch);
+                visited.resize(faces.size(), NoHullIndex);
+                outside.resize(faces.size());
+                for (const size_t index : visible)
+                {
+                    VariableArray<size_t> displaced = std::move(outside[index]);
+                    for (const size_t vertex : displaced)
+                    {
+                        if (vertex != eye)
+                        {
+                            AssignHullPoint(points, vertex, tolerance, faces, first, outside);
+                        }
+                    }
+                }
+            }
+            return HullBuildStatus::Solid;
+        }
+
+        double GetHullVolume(Span<const DoubleVector> points, Span<const HullFace> faces)
+        {
+            const auto first = std::find_if(faces.begin(), faces.end(), [](const HullFace& face) { return face.bAlive; });
+            const DoubleVector origin = points[first->Vertices[0]];
+            double volume = 0.0;
+            for (const HullFace& face : faces)
+            {
+                if (face.bAlive)
+                {
+                    volume += Dot(face.AreaNormal, points[face.Vertices[0]] - origin);
+                }
+            }
+            return volume / 6.0;
+        }
+
+        bool TriangulatePlanarHullLink(Span<const DoubleVector> points, Span<const size_t> link,
+                                      const DoubleVector& planeNormal, VariableArray<HullFace>& faces)
+        {
+            // リンクは凸多角形。辺の途中に頂点がある場合も保てるよう、三角形の扇の起点を選ぶ。
+            for (size_t root = 0; root < link.size(); ++root)
+            {
+                faces.clear();
+                for (size_t i = 1; i + 1 < link.size(); ++i)
+                {
+                    if (!AddHullFace(points, link[root], link[(root + i) % link.size()], link[(root + i + 1) % link.size()], faces) ||
+                        Dot(faces.back().Normal, planeNormal) <= 0.0)
+                    {
+                        break;
+                    }
+                    if (i + 2 == link.size())
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        struct HullRemoval
+        {
+            VariableArray<size_t> Star;
+            VariableArray<HullFace> Cap;
+            double VolumeLoss = 0.0;
+        };
+
+        class HullSimplifier
+        {
+        public:
+            HullSimplifier(Span<const DoubleVector> points, double tolerance, VariableArray<HullFace>& faces)
+                : Points(points), Tolerance(tolerance), Faces(faces), Vertices(points.size())
+            {
+                Reindex();
+            }
+
+            bool Simplify(size_t maxVertices, double& originalVolume, double& finalVolume)
+            {
+                // QuickHull の初期点や同距離の点は、面や辺の途中に残る場合がある。
+                RemoveRedundantVertices();
+                originalVolume = GetHullVolume(Points, Faces);
+                if (Count > maxVertices)
+                {
+                    VariableArray<Candidate> heap;
+                    if (!BuildHeap(heap))
+                    {
+                        return false;
+                    }
+                    while (Count > maxVertices)
+                    {
+                        std::pop_heap(heap.begin(), heap.end(), LowerPriority);
+                        const Candidate candidate = heap.back();
+                        heap.pop_back();
+                        const size_t vertex = candidate.Vertex;
+                        if (!IsActive(vertex) || Vertices[vertex].Revision != candidate.Revision)
+                        {
+                            continue;
+                        }
+
+                        HullRemoval removal;
+                        if (BuildRemoval(vertex, removal))
+                        {
+                            ApplyRemoval(vertex, removal);
+                            if (Count == maxVertices)
+                            {
+                                break;
+                            }
+                            const VariableArray<size_t> affected = Link;
+                            for (const size_t neighbor : affected)
+                            {
+                                if (!QueueCandidate(neighbor, heap))
+                                {
+                                    return false;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            VariableArray<HullFace> rebuilt;
+                            if (RebuildWithout(vertex, rebuilt) != HullBuildStatus::Solid)
+                            {
+                                return false;
+                            }
+                            Faces = std::move(rebuilt);
+                            Reindex();
+                            if (Count > maxVertices && !BuildHeap(heap))
+                            {
+                                return false;
+                            }
+                        }
+                    }
+                }
+                finalVolume = GetHullVolume(Points, Faces);
+                return originalVolume > 0.0 && finalVolume > 0.0;
+            }
+
+            VariableArray<size_t> GetVertices() const
+            {
+                VariableArray<size_t> result;
+                result.reserve(Count);
+                for (const size_t vertex : OrderedVertices)
+                {
+                    if (IsActive(vertex))
+                    {
+                        result.push_back(vertex);
+                    }
+                }
+                return result;
+            }
+
+        private:
+            struct VertexState
+            {
+                size_t Face = NoHullIndex;
+                size_t Revision = 0;
+            };
+
+            struct Candidate
+            {
+                double VolumeLoss;
+                size_t Vertex;
+                size_t Revision;
+            };
+
+            static bool LowerPriority(const Candidate& a, const Candidate& b)
+            {
+                return a.VolumeLoss == b.VolumeLoss ? a.Vertex > b.Vertex : a.VolumeLoss > b.VolumeLoss;
+            }
+
+            bool IsActive(size_t vertex) const { return Vertices[vertex].Face != NoHullIndex; }
+
+            void Reindex()
+            {
+                for (const size_t vertex : OrderedVertices)
+                {
+                    Vertices[vertex].Face = NoHullIndex;
+                }
+                OrderedVertices.clear();
+                for (size_t i = 0; i < Faces.size(); ++i)
+                {
+                    if (Faces[i].bAlive)
+                    {
+                        for (const size_t vertex : Faces[i].Vertices)
+                        {
+                            if (!IsActive(vertex))
+                            {
+                                OrderedVertices.push_back(vertex);
+                                Vertices[vertex].Face = i;
+                            }
+                        }
+                    }
+                }
+                std::sort(OrderedVertices.begin(), OrderedVertices.end());
+                Count = OrderedVertices.size();
+            }
+
+            void GetStar(size_t vertex, VariableArray<size_t>& star) const
+            {
+                const size_t first = Vertices[vertex].Face;
+                size_t index = first;
+                do
+                {
+                    star.push_back(index);
+                    const HullFace& face = Faces[index];
+                    index = face.Neighbors[(face.FindVertex(vertex) + 2) % 3];
+                } while (index != first);
+            }
+
+            bool BuildRemoval(size_t vertex, HullRemoval& removal)
+            {
+                GetStar(vertex, removal.Star);
+                Link.clear();
+                Boundary.clear();
+                for (const size_t index : removal.Star)
+                {
+                    const size_t side = (Faces[index].FindVertex(vertex) + 1) % 3;
+                    Link.push_back(Faces[index].Vertices[side]);
+                    Boundary.push_back(GetOppositeHullEdge(Faces, index, side));
+                }
+
+                VariableArray<size_t> sortedLink = Link;
+                std::sort(sortedLink.begin(), sortedLink.end());
+                VariableArray<HullFace> linkHull;
+                const HullBuildStatus status = BuildQuickHull(Points, sortedLink, Tolerance, linkHull);
+                if (status == HullBuildStatus::Planar)
+                {
+                    DoubleVector areaNormal;
+                    const DoubleVector origin = Points[Link.front()];
+                    for (size_t i = 1; i + 1 < Link.size(); ++i)
+                    {
+                        areaNormal = areaNormal + Cross(Points[Link[i]] - origin, Points[Link[i + 1]] - origin);
+                    }
+                    if (!TriangulatePlanarHullLink(Points, Link, areaNormal, removal.Cap))
+                    {
+                        return false;
+                    }
+                }
+                else if (status == HullBuildStatus::Solid)
+                {
+                    for (const HullFace& face : linkHull)
+                    {
+                        if (face.bAlive && face.Distance(Points, Points[vertex]) > Tolerance)
+                        {
+                            removal.Cap.push_back(face);
+                        }
+                    }
+                }
+                if (!ConnectHullPatch(Faces, Boundary, removal.Cap, Points, Tolerance))
+                {
+                    return false;
+                }
+
+                // 可視面を底面、除く頂点を頂点とした四面体の和が、リンクの凸包との体積差になる。
+                double volume = 0.0;
+                for (const HullFace& face : removal.Cap)
+                {
+                    if (face.Distance(Points, Points[vertex]) < -Tolerance)
+                    {
+                        return false;
+                    }
+                    volume += Dot(face.AreaNormal, Points[vertex] - Points[face.Vertices[0]]);
+                }
+                removal.VolumeLoss = std::max(0.0, volume / 6.0);
+                return true;
+            }
+
+            void ApplyRemoval(size_t vertex, const HullRemoval& removal)
+            {
+                const size_t first = Faces.size();
+                ApplyHullPatch(Faces, removal.Star, removal.Cap);
+                for (size_t i = first; i < Faces.size(); ++i)
+                {
+                    for (const size_t neighbor : Faces[i].Vertices)
+                    {
+                        Vertices[neighbor].Face = i;
+                    }
+                }
+                Vertices[vertex].Face = NoHullIndex;
+                --Count;
+            }
+
+            HullBuildStatus RebuildWithout(size_t vertex, VariableArray<HullFace>& rebuilt) const
+            {
+                VariableArray<size_t> remaining = GetVertices();
+                remaining.erase(std::lower_bound(remaining.begin(), remaining.end(), vertex));
+                return BuildQuickHull(Points, remaining, Tolerance, rebuilt);
+            }
+
+            void RemoveRedundantVertices()
+            {
+                VariableArray<size_t> star;
+                size_t i = 0;
+                while (Count > 4 && i < OrderedVertices.size())
+                {
+                    const size_t vertex = OrderedVertices[i++];
+                    if (!IsActive(vertex))
+                    {
+                        continue;
+                    }
+                    star.clear();
+                    GetStar(vertex, star);
+                    // 支持面の法線が三次元を張るとき、その頂点には三次元の法線錐がある。
+                    const DoubleVector normal = Faces[star.front()].Normal;
+                    DoubleVector axis;
+                    for (const size_t index : star)
+                    {
+                        const DoubleVector cross = Cross(normal, Faces[index].Normal);
+                        if (LengthSquared(cross) > LengthSquared(axis))
+                        {
+                            axis = cross;
+                        }
+                    }
+                    const double roundoff = 1e-12 * std::sqrt(LengthSquared(axis));
+                    if (std::any_of(star.begin(), star.end(), [&](size_t index)
+                        { return std::abs(Dot(axis, Faces[index].Normal)) > roundoff; }))
+                    {
+                        continue;
+                    }
+
+                    HullRemoval removal;
+                    if (BuildRemoval(vertex, removal) && std::all_of(removal.Cap.begin(), removal.Cap.end(), [&](const HullFace& face)
+                        { return face.Distance(Points, Points[vertex]) <= Tolerance; }))
+                    {
+                        ApplyRemoval(vertex, removal);
+                    }
+                    else
+                    {
+                        VariableArray<HullFace> rebuilt;
+                        if (RebuildWithout(vertex, rebuilt) == HullBuildStatus::Solid &&
+                            std::none_of(rebuilt.begin(), rebuilt.end(), [&](const HullFace& face)
+                            { return face.bAlive && face.Distance(Points, Points[vertex]) > Tolerance; }))
+                        {
+                            Faces = std::move(rebuilt);
+                            Reindex();
+                            i = 0; // 再構築で面の並びと接続が変わったので、次は先頭から確かめる。
+                        }
+                    }
+                }
+            }
+
+            bool QueueCandidate(size_t vertex, VariableArray<Candidate>& heap)
+            {
+                HullRemoval removal;
+                if (!BuildRemoval(vertex, removal))
+                {
+                    // リンクだけで閉じない場合も、全体を再構築したときの減りで候補を比較する。
+                    VariableArray<HullFace> rebuilt;
+                    const HullBuildStatus status = RebuildWithout(vertex, rebuilt);
+                    if (status == HullBuildStatus::Inconsistent)
+                    {
+                        return false;
+                    }
+                    const double remaining = status == HullBuildStatus::Solid ? GetHullVolume(Points, rebuilt) : 0.0;
+                    removal.VolumeLoss = std::max(0.0, GetHullVolume(Points, Faces) - remaining);
+                }
+                heap.push_back({removal.VolumeLoss, vertex, ++Vertices[vertex].Revision});
+                std::push_heap(heap.begin(), heap.end(), LowerPriority);
+                return true;
+            }
+
+            bool BuildHeap(VariableArray<Candidate>& heap)
+            {
+                heap.clear();
+                for (const size_t vertex : OrderedVertices)
+                {
+                    if (IsActive(vertex) && !QueueCandidate(vertex, heap))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+
+            Span<const DoubleVector> Points;
+            double Tolerance;
+            VariableArray<HullFace>& Faces;
+            VariableArray<VertexState> Vertices;
+            VariableArray<size_t> OrderedVertices;
+            size_t Count = 0;
+            VariableArray<size_t> Link;
+            VariableArray<HullEdge> Boundary;
+        };
+
+        bool WriteHullPlanes(Span<const DoubleVector> points, Span<const HullFace> faces,
+                             double tolerance, CollisionFitShape& shape)
+        {
+            struct PlaneGroup
+            {
+                size_t FirstFace;
+                DoubleVector AreaNormal;
+            };
+
+            VariableArray<PlaneGroup> groups;
+            for (size_t i = 0; i < faces.size(); ++i)
+            {
+                const HullFace& face = faces[i];
+                if (!face.bAlive)
+                {
+                    continue;
+                }
+                const auto onPlane = [&](const HullFace& a, const HullFace& b)
+                {
+                    return std::all_of(b.Vertices, b.Vertices + 3, [&](size_t vertex)
+                    {
+                        return std::abs(a.Distance(points, points[vertex])) <= tolerance;
+                    });
+                };
+                const auto group = std::find_if(groups.begin(), groups.end(), [&](const PlaneGroup& candidate)
+                {
+                    const HullFace& first = faces[candidate.FirstFace];
+                    return Dot(first.Normal, face.Normal) > 1.0 - 1e-9 && onPlane(first, face) && onPlane(face, first);
+                });
+                if (group == groups.end())
+                {
+                    groups.push_back({i, face.AreaNormal});
+                }
+                else
+                {
+                    group->AreaNormal = group->AreaNormal + face.AreaNormal;
+                }
+            }
+
+            if (groups.size() < 4 || groups.size() > Core::Asset::CookedCollisionFormatV0::MaxConvexPlanesPerShape)
+            {
+                return false;
+            }
+            shape.HullPlanes.reserve(groups.size());
+            for (const PlaneGroup& group : groups)
+            {
+                const Vector3 normal = ToVector3(group.AreaNormal * (1.0 / std::sqrt(LengthSquared(group.AreaNormal))));
+                const DoubleVector roundedNormal = ToDouble(normal);
+                if (!IsFinite(normal) || std::abs(std::sqrt(LengthSquared(roundedNormal)) - 1.0) > 1e-6)
+                {
+                    return false;
+                }
+                double support = -Infinity;
+                for (const Vector3& vertex : shape.HullVertices)
+                {
+                    support = std::max(support, Dot(roundedNormal, ToDouble(vertex)));
+                }
+                // 頂点と法線を float に丸めた後で支持点を取り、定数項を外向きに丸める。
+                const float offset = -RoundUpToFloat(support);
+                if (!std::isfinite(offset))
+                {
+                    return false;
+                }
+                shape.HullPlanes.emplace_back(normal.x, normal.y, normal.z, offset);
+            }
+            return true;
+        }
+
+        CollisionFitStatus FitConvex(const CollisionFitInput& input, const CollisionConvexOptions& options,
+                                     CollisionFitResult& result, double& convexVolume)
+        {
+            const size_t vertexCount = input.Positions.size() / 3;
+            VariableArray<DoubleVector> points;
+            VariableArray<size_t> vertices;
+            points.reserve(vertexCount);
+            vertices.reserve(vertexCount);
+            DoubleVector maxCoordinate;
+            for (size_t vertex = 0; vertex < vertexCount; ++vertex)
+            {
+                const DoubleVector point = ReadPosition(input, vertex);
+                points.push_back(point);
+                vertices.push_back(vertex);
+                for (size_t axis = 0; axis < 3; ++axis)
+                {
+                    maxCoordinate[axis] = std::max(maxCoordinate[axis], std::abs(point[axis]));
+                }
+            }
+            // 入力座標に比例する距離許容。double の丸め誤差に余裕を持たせつつ、薄い形状を判別する。
+            const double tolerance = 1e-10 * (maxCoordinate[0] + maxCoordinate[1] + maxCoordinate[2]);
+            VariableArray<HullFace> faces;
+            if (BuildQuickHull(points, vertices, tolerance, faces) != HullBuildStatus::Solid)
+            {
+                return CollisionFitStatus::DegenerateHull;
+            }
+
+            HullSimplifier simplifier(points, tolerance, faces);
+            double originalVolume = 0.0;
+            double finalVolume = 0.0;
+            if (!simplifier.Simplify(options.MaxVertices, originalVolume, finalVolume))
+            {
+                return CollisionFitStatus::DegenerateHull;
+            }
+            vertices = simplifier.GetVertices();
+            if (vertices.size() < 4 || vertices.size() > Core::Asset::CookedCollisionFormatV0::MaxConvexVerticesPerShape)
+            {
+                return CollisionFitStatus::DegenerateHull;
+            }
+
+            CollisionFitShape shape;
+            shape.Kind = CollisionFitShapeKind::Convex;
+            shape.Rotation = Quaternion::Identity;
+            shape.Dimensions = {};
+            const DoubleVector origin = points[vertices.front()];
+            DoubleVector sum;
+            for (const size_t vertex : vertices)
+            {
+                sum = sum + (points[vertex] - origin);
+            }
+            shape.Center = ToVector3(origin + sum * (1.0 / static_cast<double>(vertices.size())));
+            if (!IsFinite(shape.Center))
+            {
+                return CollisionFitStatus::InvalidInput;
+            }
+            const DoubleVector roundedCenter = ToDouble(shape.Center);
+            shape.HullVertices.reserve(vertices.size());
+            for (const size_t vertex : vertices)
+            {
+                const Vector3 point = ToVector3(points[vertex] - roundedCenter);
+                if (!IsFinite(point))
+                {
+                    return CollisionFitStatus::InvalidInput;
+                }
+                shape.HullVertices.push_back(point);
+            }
+            if (!WriteHullPlanes(points, faces, tolerance, shape))
+            {
+                return CollisionFitStatus::DegenerateHull;
+            }
+
+            convexVolume = finalVolume;
+            result.HullVolumeRetained = ToFloat(std::min(finalVolume / originalVolume, 1.0));
+            result.Shapes.push_back(std::move(shape));
+            return CollisionFitStatus::Success;
+        }
     }
 
     CollisionFitResult FitCollision(const CollisionFitInput& input, const CollisionFitOptions& options)
@@ -1307,6 +2178,7 @@ namespace NorvesLib::Tools::AssetCook
         const bool bFitCompound = options.Mode == CollisionFitMode::Compound && grid.Side > 0.0;
         const PointSet pointSet = bFitCompound || options.Mode == CollisionFitMode::Convex ? PointSet{} : BuildPointSet(input, options);
         const Span<const Vector3> points = pointSet.Points;
+        double convexVolume = 0.0;
         switch (options.Mode)
         {
         case CollisionFitMode::Box:
@@ -1336,7 +2208,7 @@ namespace NorvesLib::Tools::AssetCook
             }
             break;
         case CollisionFitMode::Convex:
-            result.Status = CollisionFitStatus::NotImplemented;
+            result.Status = FitConvex(input, options.Convex, result, convexVolume);
             break;
         }
 
@@ -1348,11 +2220,16 @@ namespace NorvesLib::Tools::AssetCook
                 // 有限な入力でも、当てはめた中心や寸法が出力型の範囲を超える場合がある。
                 return {};
             }
-            totalVolume += GetShapeVolume(shape);
+            totalVolume += GetShapeVolume(shape, convexVolume);
         }
         result.SolidVolume = ToFloat(solidVolume);
         result.ShapeVolume = ToFloat(totalVolume);
         result.VolumeRatio = ToFloat(GetVolumeRatio(solidVolume, totalVolume));
+        if (options.Mode == CollisionFitMode::Convex && (!std::isfinite(result.SolidVolume) ||
+            !std::isfinite(result.ShapeVolume) || !std::isfinite(result.VolumeRatio)))
+        {
+            return {};
+        }
         return result;
     }
 
