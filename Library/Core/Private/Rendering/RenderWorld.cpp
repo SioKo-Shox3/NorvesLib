@@ -235,10 +235,6 @@ namespace NorvesLib::Core::Rendering
         if (assetFlushAction == Detail::AssetGpuFlushAction::FlushAndRender)
         {
             auto textureFlushStartTime = LoadProfileNow();
-            if (Engine::GEngine)
-            {
-                Engine::GEngine->NoteGpuUploadAsset("texture_flush");
-            }
             uint32_t textureFlushProcessed = m_RenderResources.Textures().FlushCompletedTextureLoads();
             double textureFlushMs = LoadProfileElapsedMs(textureFlushStartTime);
             if (textureFlushProcessed > 0)
@@ -249,20 +245,12 @@ namespace NorvesLib::Core::Rendering
                                 textureFlushMs);
             }
 
-            if (Engine::GEngine)
-            {
-                Engine::GEngine->NoteGpuUploadAsset("mega_geometry_model_flush");
-            }
             m_RenderResources.MegaGeometry().FlushCompletedModelLoads(1);
 
             auto modelFlushStartTime = LoadProfileNow();
             ModelLoadResourceContext modelLoadContext{
                 m_RenderResources.Textures(),
                 m_RenderResources.MegaGeometry()};
-            if (Engine::GEngine)
-            {
-                Engine::GEngine->NoteGpuUploadAsset("model_flush");
-            }
             uint32_t modelFlushProcessed = ResourceIO::GLTFAnalyzer::FlushCompletedModelLoads(modelLoadContext);
             double modelFlushMs = LoadProfileElapsedMs(modelFlushStartTime);
             if (modelFlushProcessed > 0)
