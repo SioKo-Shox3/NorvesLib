@@ -64,6 +64,8 @@ namespace NorvesLib::Core::ResourceIO
             uint32_t Count = 0;
             String Type;
             bool bNormalized = false;
+            bool bNormalizedValid = true;
+            bool bSparse = false;
         };
 
         struct BufferViewInfo
@@ -84,6 +86,10 @@ namespace NorvesLib::Core::ResourceIO
             uint32_t TexCoord1Accessor = INVALID_GLTF_INDEX;
             uint32_t IndexAccessor = INVALID_GLTF_INDEX;
             uint32_t MaterialIndex = INVALID_GLTF_INDEX;
+            bool bHasTangent = false;
+            bool bHasColor0 = false;
+            bool bHasTexCoord1 = false;
+            bool bHasMaterial = false;
             String MeshName;
         };
 
@@ -262,14 +268,7 @@ namespace NorvesLib::Core::ResourceIO
                 bufferView.ByteOffset, bufferView.ByteLength, accessor.ByteOffset, accessor.Count, elementSize, stride);
             if (!range.bValid)
             {
-                if (bOptionalAttribute)
-                {
-                    NORVES_LOG_ERROR("GLTFAnalyzer", "%s の accessor のレイアウトまたはバイト範囲が不正", label);
-                }
-                else
-                {
-                    NORVES_LOG_ERROR("GLTFAnalyzer", "Invalid accessor layout or declared range: %s", label);
-                }
+                NORVES_LOG_ERROR("GLTFAnalyzer", "%s の accessor のレイアウトまたは宣言のバイト範囲が不正", label);
                 return false;
             }
             return true;
@@ -323,7 +322,10 @@ namespace NorvesLib::Core::ResourceIO
                 accessor.ComponentType = accessorValue.FindMember("componentType").AsUInt32();
                 accessor.Count = accessorValue.FindMember("count").AsUInt32();
                 accessor.Type = accessorValue.FindMember("type").AsString();
-                accessor.bNormalized = accessorValue.FindMember("normalized").AsBool(false);
+                const JsonValue normalized = accessorValue.FindMember("normalized");
+                accessor.bNormalized = normalized.AsBool(false);
+                accessor.bNormalizedValid = !normalized.IsValid() || normalized.IsBoolean();
+                accessor.bSparse = accessorValue.FindMember("sparse").IsValid();
                 outAccessors.push_back(std::move(accessor));
             }
 
@@ -362,6 +364,30 @@ namespace NorvesLib::Core::ResourceIO
             return true;
         }
 
+        bool TryReadOptionalGltfIndex(const JsonValue& object, const char* name, uint32_t& outIndex, bool& bOutPresent)
+        {
+            const JsonValue member = object.FindMember(name);
+            bOutPresent = member.IsValid();
+            if (!bOutPresent)
+            {
+                outIndex = INVALID_GLTF_INDEX;
+                return true;
+            }
+            if (!member.IsNumber())
+            {
+                return false;
+            }
+
+            const double value = member.AsNumber();
+            if (!std::isfinite(value) || value < 0.0 || std::floor(value) != value || value > UINT32_MAX)
+            {
+                return false;
+            }
+
+            outIndex = static_cast<uint32_t>(value);
+            return true;
+        }
+
         bool ParsePrimitiveInfo(const JsonValue& root, PrimitiveInfo& outPrimitiveInfo)
         {
             JsonValue meshesValue = root.FindMember("meshes");
@@ -390,11 +416,31 @@ namespace NorvesLib::Core::ResourceIO
             outPrimitiveInfo.PositionAccessor = attributesValue.FindMember("POSITION").AsUInt32(INVALID_GLTF_INDEX);
             outPrimitiveInfo.NormalAccessor = attributesValue.FindMember("NORMAL").AsUInt32(INVALID_GLTF_INDEX);
             outPrimitiveInfo.TexCoordAccessor = attributesValue.FindMember("TEXCOORD_0").AsUInt32(INVALID_GLTF_INDEX);
-            outPrimitiveInfo.TangentAccessor = attributesValue.FindMember("TANGENT").AsUInt32(INVALID_GLTF_INDEX);
-            outPrimitiveInfo.Color0Accessor = attributesValue.FindMember("COLOR_0").AsUInt32(INVALID_GLTF_INDEX);
-            outPrimitiveInfo.TexCoord1Accessor = attributesValue.FindMember("TEXCOORD_1").AsUInt32(INVALID_GLTF_INDEX);
             outPrimitiveInfo.IndexAccessor = primitiveValue.FindMember("indices").AsUInt32(INVALID_GLTF_INDEX);
-            outPrimitiveInfo.MaterialIndex = primitiveValue.FindMember("material").AsUInt32(INVALID_GLTF_INDEX);
+            if (!TryReadOptionalGltfIndex(attributesValue, "TANGENT", outPrimitiveInfo.TangentAccessor,
+                                          outPrimitiveInfo.bHasTangent))
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer", "%s の accessor 番号が非負の整数ではない", "TANGENT");
+                return false;
+            }
+            if (!TryReadOptionalGltfIndex(attributesValue, "COLOR_0", outPrimitiveInfo.Color0Accessor,
+                                          outPrimitiveInfo.bHasColor0))
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer", "%s の accessor 番号が非負の整数ではない", "COLOR_0");
+                return false;
+            }
+            if (!TryReadOptionalGltfIndex(attributesValue, "TEXCOORD_1", outPrimitiveInfo.TexCoord1Accessor,
+                                          outPrimitiveInfo.bHasTexCoord1))
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer", "%s の accessor 番号が非負の整数ではない", "TEXCOORD_1");
+                return false;
+            }
+            if (!TryReadOptionalGltfIndex(primitiveValue, "material", outPrimitiveInfo.MaterialIndex,
+                                          outPrimitiveInfo.bHasMaterial))
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer", "primitive の material が非負の整数ではない");
+                return false;
+            }
             outPrimitiveInfo.MeshName = meshValue.FindMember("name").AsString();
 
             if (outPrimitiveInfo.PositionAccessor == INVALID_GLTF_INDEX ||
@@ -463,7 +509,7 @@ namespace NorvesLib::Core::ResourceIO
             {
                 if (bWarnOutOfRange)
                 {
-                    NORVES_LOG_WARNING("GLTFAnalyzer", "Material index is out of range: %u", materialIndex);
+                    NORVES_LOG_WARNING("GLTFAnalyzer", "材質の番号が範囲外: %u", materialIndex);
                 }
                 return {};
             }
@@ -526,6 +572,16 @@ namespace NorvesLib::Core::ResourceIO
                 return false;
             }
             const auto& accessor = accessors[accessorIndex];
+            if (!accessor.bNormalizedValid)
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer", "%s の accessor の normalized が真偽値ではない", label);
+                return false;
+            }
+            if (accessor.bSparse)
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer", "%s の sparse の accessor は対応外", label);
+                return false;
+            }
             if (accessor.BufferView >= bufferViews.size())
             {
                 NORVES_LOG_ERROR("GLTFAnalyzer", "%s の bufferView 番号が範囲外", label);
@@ -956,20 +1012,20 @@ namespace NorvesLib::Core::ResourceIO
             VariableArray<float> tangents;
             VariableArray<float> colors;
             VariableArray<float> texCoords1;
-            if ((primitiveInfo.TangentAccessor != INVALID_GLTF_INDEX &&
+            if ((primitiveInfo.bHasTangent &&
                  !ReadOptionalVertexAttribute(accessors, bufferViews, buffers, primitiveInfo.TangentAccessor,
                                               OptionalVertexAttribute::Tangent, vertices.size(), tangents)) ||
-                (primitiveInfo.Color0Accessor != INVALID_GLTF_INDEX &&
+                (primitiveInfo.bHasColor0 &&
                  !ReadOptionalVertexAttribute(accessors, bufferViews, buffers, primitiveInfo.Color0Accessor,
                                               OptionalVertexAttribute::Color0, vertices.size(), colors)) ||
-                (primitiveInfo.TexCoord1Accessor != INVALID_GLTF_INDEX &&
+                (primitiveInfo.bHasTexCoord1 &&
                  !ReadOptionalVertexAttribute(accessors, bufferViews, buffers, primitiveInfo.TexCoord1Accessor,
                                               OptionalVertexAttribute::TexCoord1, vertices.size(), texCoords1)))
             {
                 return false;
             }
 
-            const auto material = SelectPrimitiveMaterial(root, primitiveInfo.MaterialIndex, false);
+            const JsonValue materials = root.FindMember("materials");
             AssetImport::VertexExtraInput extraInput;
             extraInput.VertexCount = vertices.size();
             extraInput.Tangents = tangents;
@@ -979,7 +1035,9 @@ namespace NorvesLib::Core::ResourceIO
                 vertices.size() * sizeof(Rendering::Mesh3DVertex)};
             extraInput.Layout = layout;
             extraInput.Indices = indices;
-            extraInput.bMaterialHasNormalTexture = material.FindMember("normalTexture").IsObject();
+            extraInput.bMaterialHasNormalTexture = primitiveInfo.bHasMaterial && materials.IsArray() &&
+                primitiveInfo.MaterialIndex < materials.GetArraySize() &&
+                materials.GetArrayElement(primitiveInfo.MaterialIndex).FindMember("normalTexture").IsObject();
             extraInput.Import = loadedImport.bPresent ? &loadedImport.Settings : nullptr;
             if (!nodeTransform.bIdentity)
             {
