@@ -11,6 +11,7 @@ namespace NorvesLib::Core::AssetImport
 {
     /** @brief UV 勾配を頂点へ累積し、法線に対して直交化した接線 xyz と符号 w を返す。
      * 退化した UV の三角形は累積から除く。接線を生成できない頂点は全成分が 0 になる。
+     * 退化と打ち消しは入力の大きさに対する相対値で判定する。
      * 頂点ごとに 4 要素で出力を置き換える。MikkTSpace との互換性はない。
      */
     void GenerateVertexTangents(Container::Span<const uint8_t> vertexBytes, size_t vertexCount,
@@ -29,6 +30,7 @@ namespace NorvesLib::Core::AssetImport
         ImportVertexLayout Layout;
         Container::Span<const uint32_t> Indices;
         bool bMaterialHasNormalTexture = false;
+        /** @brief 読み込んだ接線に sidecar の回転・MirrorX・UV の反転を適用する設定。 */
         const ImportSettings* Import = nullptr;
         // 位置・法線に焼いた node と同じ変換。空なら適用せず、指定時は glTF と同じ列優先の 4x4。
         // 読み込んだ TANGENT の xyz に左上 3x3 を掛けて正規化し、
@@ -38,7 +40,7 @@ namespace NorvesLib::Core::AssetImport
     };
 
     /** @brief 属性を検証して拡張頂点を組み立てる。
-     * 読み込んだ接線を使う場合は、指定された node の変換を適用してから符号化する。
+     * 読み込んだ接線には、指定された node の変換、sidecar の回転・MirrorX・UV の反転を順に適用して符号化する。
      * 属性と法線テクスチャがすべて無ければ空にする。失敗時は理由を outError に入れ、outExtras を保持する。
      */
     [[nodiscard]] bool BuildMeshVertexExtras(const VertexExtraInput& input,

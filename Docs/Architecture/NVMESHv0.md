@@ -213,12 +213,15 @@ UNORM8、UNORM16）、`TEXCOORD_1`（VEC2 の float、UNORM8、UNORM16）を任�
 
 `TANGENT` が無く材質に `normalTexture` がある場合、各三角形の UV 勾配を頂点ごとに累積する
 Lengyel の方法と Gram–Schmidt の直交化で接線を作る。UV が退化した三角形は累積から除外する。
-寄与が 0 の頂点は w = 0 とし、実行時に画面微分から求める余接フレームを使う。
+UV の退化と接線の寄与の打ち消しは、それぞれ入力や寄与の大きさに対する相対値で判定する。
+有効な接線を生成できない頂点は w = 0 とし、実行時に画面微分から求める余接フレームを使う。
 この生成方式は MikkTSpace と互換ではない。AI の GLB と Blender で焼いた資産は
 `TANGENT` を持つため、この欠落時の生成は `TANGENT` の無い手作りの資産に使う。
 
-import の sidecar で `Up` または `Forward` が既定と異なるか、`MirrorX`、`FlipU`、
-`FlipV` が有効なときは、読み込んだ `TANGENT` を捨てて生成し直す。
+読み込んだ `TANGENT` には、node の変換の後で import の sidecar の向きを適用する。
+`Up` と `Forward` の回転を xyz に適用し、`MirrorX` では変換後の X と w を反転する。
+`FlipU` では xyz と w、`FlipV` では w を反転する。接線を生成するのは `TANGENT` が無く、
+材質に `normalTexture` がある場合だけとする。
 `bitangent = cross(N, T) * w` は UV の v が減る向きを指す。
 
 clustered v1（`nvmesh.v1.mesh3d.pnt.u32.clustered`）と複数 primitive の cook は拡張頂点を運ばない。
