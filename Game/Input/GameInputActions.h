@@ -19,4 +19,6 @@ namespace Game::InputActions
     inline constexpr auto Interact="Interact"_id;
     inline constexpr auto Confirm="Confirm"_id;
     inline constexpr auto Cancel="Cancel"_id;
+    inline constexpr auto CutsceneSkip="CutsceneSkip"_id;
+    inline constexpr auto CutscenePause="CutscenePause"_id;
 }

@@ -121,12 +121,15 @@ namespace NorvesLib::Modules::Cinematic
             {
                 const int32_t index = timeline.FindActorIndex(shot.LookAt.Actor);
                 result.LookAtActorIndex = index;
+                result.LookAtOffset = shot.LookAt.Offset;
                 const auto* actor = index >= 0 ? &frame.Actors[index] : nullptr;
+                const auto& offset = result.LookAtOffset;
+                const bool bHasOffset = offset.x != 0.0f || offset.y != 0.0f || offset.z != 0.0f;
+                // 回転キーが無いと実際のワールド回転は台本から分からないため、オフセットがあればホストで解決する。
                 if (actor && actor->bHasPosition && actor->PositionSpace == TimelineSpace::World &&
-                    (!actor->bHasRotation || actor->RotationSpace == TimelineSpace::World))
+                    (actor->bHasRotation ? actor->RotationSpace == TimelineSpace::World : !bHasOffset))
                 {
-                    const auto& actorRotation = actor->bHasRotation ? actor->Rotation : Math::Quaternion::Identity;
-                    const auto target = actor->Position + actorRotation * shot.LookAt.Offset;
+                    const auto target = actor->bHasRotation ? actor->Position + actor->Rotation * offset : actor->Position;
                     AimAt(target - position, forward, right, up);
                 }
                 else
@@ -279,7 +282,18 @@ namespace NorvesLib::Modules::Cinematic
                 {
                     const auto from = EvaluateShot(timeline, track, shots[previous], frame);
                     result.BlendFromShotIndex = previous;
-                    result.Shot.Camera = BlendCameraProxy(from.Shot.Camera, result.Shot.Camera, result.BlendWeight);
+                    if (from.bLookAtPending || result.bLookAtPending)
+                    {
+                        result.bBlendPending = true;
+                        result.BlendFromCamera = from.Shot.Camera;
+                        result.BlendFromLookAtActorIndex = from.LookAtActorIndex;
+                        result.BlendFromLookAtOffset = from.LookAtOffset;
+                        result.bBlendFromLookAtPending = from.bLookAtPending;
+                    }
+                    else
+                    {
+                        result.Shot.Camera = BlendCameraProxy(from.Shot.Camera, result.Shot.Camera, result.BlendWeight);
+                    }
                     if (result.BlendWeight < 0.5f)
                     {
                         result.Shot.Focus = from.Shot.Focus;
