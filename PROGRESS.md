@@ -14356,6 +14356,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 犬の移動の確かめのシーン（Gameplay の文脈）で F8 のフリーカメラに入り、左右のスティックとキーでフリーカメラだけが動き、犬と追従カメラが止まっている。もう一度 F8 で犬の操作に戻る。`DebugFreeCamera` を `Ctrl+F8` に割り当て直し、F8 を先に押してから Ctrl を押しても切り替わる。持続の折れ線は列が埋まっても途中まで描かれない。
 - Next: 見た目と操作の確かめは `G18-GR99-CHECK`。既定のキー F6・F7・F8 は仮。
 - Notes: フリーカメラの間はカーソルが通常表示になる（右ドラッグで向きを変える）。自由飛行のカメラを持つシーンのパッドの Y ボタン（経路の再生）は移動・視点ではないので、フリーカメラの間もシーン側へ届く（表示はフリーカメラのまま）。ポーズメニューを開いたまま F8 を押すと `DebugCamera` がメニューの上に積まれ、フリーカメラを切るまでメニューを操作できない。Release では Nav などの可視化の線も出ない（可視化の印が常に偽）。
+
+## G18-GR99-DEBUG-VIS 評価の差し戻しの直し: 押下の状態の保持・Release からのコマ送りとデバッグ入力の切り離し・錐台の縦横比（2026-12-02、run 20261202-030224 の反復 2）
 - U8 フリーカメラを有効にするときの入力の取り消しで、デバッグの道具の押下の状態を消さない: 着地(直し 0 回)
 - U9 コマ送りの状態と分岐、デバッグの道具の 3 アクションの登録を Release から外す: 着地(直し 0 回)
 - U10 元のカメラの錐台を、描画が主ビューに使う縦横比とレンズで描く(統合の確かめを含む): 着地(直し 0 回)
+- Done: フリーカメラを有効にするときの入力の取り消し（`NotifyInputReset`）の間、`DebugToolInput` は押下の状態（修飾キーの記録・道具ごとの評価・未読の印）を保つ。`Ctrl+F8` で有効にして Ctrl を押したまま F8 を押し直すと解除でき、パッドの A で有効にして押したまま B を押しても再び切り替わらない。シーン側の受け手の押下は今までどおり離し、フォーカスの変化・登録の解除では今までどおり消す。
+- Done: Release では、デバッグのポーズと残りの歩数の状態・`AdvanceDebugFixedStep` を持たず、`TickSimulation`・`ShouldAdvanceWorld` は作業前と同じ式になる（Release の `ApplicationProcessor.obj` に `AdvanceDebugFixedStep` の記号が無い）。公開の 4 つの関数は Release では何もしない（false・0）。Release の入力設定は、読み込んだ既定と現在の割り当てから DebugPause・DebugStep・DebugFreeCamera を外してから対応表を構成する。
+- Done: Camera の可視化で出す元のカメラの錐台は、`ResolvePrimarySceneViewport` で確定した主ビューの矩形の縦横比と `ResolveCameraLens` 済みの画角で組む（部分ビューポート・物理レンズでも描画と同じ幅）。解決できないときだけ保存したカメラの値に戻る。
+- 確かめ: verify `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（`Game.exe` まで）、`glslc` の `line_overlay.frag` が EXIT=0。Release の設定で、この反復で触った翻訳単位 6 本（DebugCameraOverride・DebugToolInput・DebugVisImGuiView・GameApplicationHandler・GameInputSettings・ApplicationProcessor）を 1 本ずつコンパイルして全部 EXIT=0。枝全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まり。
+- 人が見るときの見どころ: `DebugFreeCamera` を `Ctrl+F8` に割り当て、Ctrl を押したまま F8 を 2 回押すとフリーカメラが入って切れる。Camera の可視化を入れてフリーカメラで離れると、元のカメラの錐台の横幅が画面の縦横比と合っている。
+- Next: 見た目と操作の確かめは `G18-GR99-CHECK`。既定のキー F6・F7・F8 は仮。
+- Notes: Release の入力設定は Debug の 3 アクションを持たないので、開発ビルドで変えた 3 アクションの割り当ては、Release で入力設定を保存すると消える見込み（未確認）。
