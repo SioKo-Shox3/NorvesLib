@@ -13,6 +13,8 @@
 #include "Core/Public/Rendering/DebugDrawQueue.h"
 #include "Core/Public/Rendering/RenderWorld.h"
 #include "Core/Public/Rendering/RenderingCoordinator.h"
+#include "Debug/DebugToolActions.h"
+#include "Input/GameInputActions.h"
 
 #include <algorithm>
 #include <cmath>
@@ -107,7 +109,7 @@ namespace Game::Debug
     bool DebugCameraOverride::InputReceiver::OnKey(const NorvesLib::Core::Input::KeyEvent& event)
     {
         (void)m_Collector.OnKey(event);
-        // 移動のキーだけを消費する。F キーなどは入力の対応表（Debug の文脈の切り替え）へ届ける
+        // 移動のキーだけを消費する。デバッグの切り替えなどに使うキーはほかの受け手にも届ける
         return IsCameraMoveKey(event.Code) && IsPressOrRepeat(event.Action);
     }
 
@@ -119,7 +121,7 @@ namespace Game::Debug
 
     bool DebugCameraOverride::InputReceiver::OnGamepadSample(const NorvesLib::Core::Input::GamepadSampleEvent& event)
     {
-        // スティックとトリガーは移動と視点なので、上書きの間はこちらが占有する（下のシーンのカメラ・入力の対応表へ流さない）
+        // スティックとトリガーのイベントは下の受け手へ流さない。保持された軸は専用の入力文脈でシーン側の評価を止める
         (void)m_Collector.OnGamepadSample(event);
         return true;
     }
@@ -150,9 +152,9 @@ namespace Game::Debug
             return;
         }
 
-        NorvesLib::Core::Engine::Engine* engine = NorvesLib::Core::Engine::GEngine;
         if (bEnabled)
         {
+            NorvesLib::Core::Engine::Engine* engine = NorvesLib::Core::Engine::GEngine;
             if (engine == nullptr)
             {
                 LOG_WARNING("エンジンが無いので、デバッグのフリーカメラを有効にできない");
@@ -179,12 +181,24 @@ namespace Game::Debug
             engine->GetInputRouter().NotifyInputReset();
             engine->GetInputRouter().RegisterController(&m_Receiver, kInputPriority);
             m_RegisteredEngine = engine;
+            m_bContextPushed = engine->GetInputMapper().PushContext(DebugToolActions::DebugCameraContext);
+            if (!m_bContextPushed)
+            {
+                LOG_WARNING("フリーカメラの入力文脈を積めなかったため、シーン側の入力アクションは止めずに続ける");
+            }
             m_bEnabled = true;
             WriteOverride(*engine);
             LOG_INFO("デバッグのフリーカメラを有効にした");
             return;
         }
 
+        Disable();
+        LOG_INFO("デバッグのフリーカメラを無効にした");
+    }
+
+    void DebugCameraOverride::Disable()
+    {
+        NorvesLib::Core::Engine::Engine* engine = NorvesLib::Core::Engine::GEngine;
         UnregisterInput();
         m_Collector.ResetAll();
         m_bEnabled = false;
@@ -195,7 +209,6 @@ namespace Game::Debug
             // シーンが置いた主カメラへ戻す（毎フレーム置き直さないシーンでも、上書きの姿勢が残らないようにする）
             engine->GetRenderWorld().SetMainCamera(m_SceneCamera);
         }
-        LOG_INFO("デバッグのフリーカメラを無効にした");
     }
 
     void DebugCameraOverride::Update(float deltaTime)
@@ -208,6 +221,17 @@ namespace Game::Debug
         if (engine == nullptr)
         {
             return;
+        }
+
+        if (m_bContextPushed)
+        {
+            const auto activeContext = engine->GetInputMapper().GetActiveContext();
+            if (activeContext != DebugToolActions::DebugCameraContext && activeContext != InputActions::MenuContext)
+            {
+                LOG_INFO("入力文脈が切り替わったため、デバッグのフリーカメラを無効にした");
+                Disable();
+                return;
+            }
         }
 
         RememberSceneCamera(*engine);
@@ -259,8 +283,13 @@ namespace Game::Debug
         // 登録したときのエンジンが今も生きているときだけ外す（終了の後に呼ばれても壊れた参照を触らない）
         if (m_RegisteredEngine == NorvesLib::Core::Engine::GEngine)
         {
+            if (m_bContextPushed)
+            {
+                (void)m_RegisteredEngine->GetInputMapper().RemoveContext(DebugToolActions::DebugCameraContext);
+            }
             m_RegisteredEngine->GetInputRouter().UnregisterController(&m_Receiver);
         }
+        m_bContextPushed = false;
         m_RegisteredEngine = nullptr;
     }
 
