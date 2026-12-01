@@ -1231,6 +1231,35 @@ target_compile_definitions(${MODULE_NAME}
         NORVES_ENABLE_CORE_TEXT=$<BOOL:${NORVES_ENABLE_CORE_TEXT}>
 )
 
+# ビルド ID(版 + git の短いハッシュ + dirty)を毎ビルドで生成して Core に入れる(Diagnostics/BuildInfo.h)。
+# 中身が変わったときだけ BuildInfo.cpp を書き換えるので、変わらなければ再コンパイル・再リンクは起きない。
+# 構成名は .cpp に書かず、生成した .cpp だけにソース単位の定義で渡す(構成を切り替えても書き換えない)。
+find_package(Git QUIET)
+set(NORVES_BUILD_INFO_DIR "${CMAKE_BINARY_DIR}/generated/Diagnostics")
+set(NORVES_BUILD_INFO_SOURCE "${NORVES_BUILD_INFO_DIR}/BuildInfo.cpp")
+set(NORVES_BUILD_INFO_SCRIPT "${CMAKE_SOURCE_DIR}/cmake/GenerateBuildInfo.cmake")
+set(NORVES_BUILD_INFO_ARGS
+    "-DNORVES_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+    "-DNORVES_GIT_EXECUTABLE=${GIT_EXECUTABLE}"
+    "-DNORVES_VERSION=${CMAKE_PROJECT_VERSION}"
+    "-DNORVES_OUTPUT_DIR=${NORVES_BUILD_INFO_DIR}")
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" ${NORVES_BUILD_INFO_ARGS} "-DNORVES_BUILD_CONFIG=" -P "${NORVES_BUILD_INFO_SCRIPT}"
+    RESULT_VARIABLE NORVES_BUILD_INFO_RESULT)
+if(NOT NORVES_BUILD_INFO_RESULT EQUAL 0)
+    message(FATAL_ERROR "ビルド ID の生成に失敗した(cmake/GenerateBuildInfo.cmake)")
+endif()
+add_custom_target(NorvesBuildInfo ALL
+    COMMAND "${CMAKE_COMMAND}" ${NORVES_BUILD_INFO_ARGS} "-DNORVES_BUILD_CONFIG=$<CONFIG>" -P "${NORVES_BUILD_INFO_SCRIPT}"
+    BYPRODUCTS "${NORVES_BUILD_INFO_SOURCE}"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    VERBATIM)
+set_target_properties(NorvesBuildInfo PROPERTIES FOLDER "Library")
+add_dependencies(${MODULE_NAME} NorvesBuildInfo)
+target_sources(${MODULE_NAME} PRIVATE "${NORVES_BUILD_INFO_SOURCE}")
+set_source_files_properties("${NORVES_BUILD_INFO_SOURCE}" PROPERTIES
+    COMPILE_DEFINITIONS "NORVES_BUILD_CONFIG_NAME=\"$<CONFIG>\"")
+
 # shaderc（Vulkan SDK同梱のランタイムシェーダーコンパイラ）
 find_library(SHADERC_LIB_RELEASE shaderc_combined PATHS $ENV{VULKAN_SDK}/Lib)
 find_library(SHADERC_LIB_DEBUG shaderc_combinedd PATHS $ENV{VULKAN_SDK}/Lib)
