@@ -237,7 +237,7 @@ function Get-StringField {
 # 地形のスペックの recipe.paint[].path が指すペイントの PNG を、変更の検出に使うパスの並び（recipe.paint の順）で返す。
 # パスの解き方は AssetCook の ReadSpecPath（Tools/AssetCook/TerrainSpec.cpp）と同じ: 完全な絶対パスはそのまま、
 # 相対パスは地形のスペックの置き場所が基準で、ルートだけ・ドライブだけの半端なパスは拒否する。
-# 返すのはリポジトリ相対パスで、別のドライブなどで相対化できなければ絶対パスのまま返す。ペイントが無ければ何も返さない。
+# 返すのはリポジトリ相対パスで、別のドライブや \\?\ の形などで相対化できなければ絶対パスのまま返す。ペイントが無ければ何も返さない。
 function Get-TerrainPaintStampTexts {
     param([object]$TerrainSpec, [string]$TerrainSpecPath, [string]$Context)
 
@@ -278,6 +278,11 @@ function Get-TerrainPaintStampTexts {
         }
         catch {
             throw "$paintContext の path はファイルパスとして使える文字列にしてください: $paintText（$($_.Exception.Message)）"
+        }
+        if ($paintPath -match '^[\\/]{2}[?.][\\/]') {
+            # \\?\ や \\.\ の形のパスは URI にできないので、相対化せず解いた絶対パスのまま返す。
+            Write-Output $paintPath
+            continue
         }
         # ファイルが無くても相対化できるよう URI で求め、空白などのエスケープを戻す。
         $relativeUri = $repoUri.MakeRelativeUri([System.Uri]::new($paintPath))
