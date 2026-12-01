@@ -2,6 +2,7 @@
 
 #include "RHI/IAccelerationStructure.h"
 #include "Rendering/FramePacket.h"
+#include "Container/UnorderedMap.h"
 
 #include <cstdint>
 
@@ -156,7 +157,42 @@ namespace NorvesLib::Core::Rendering
             RHI::BufferPtr VertexBuffer;
             RHI::BufferPtr IndexBuffer;
             RHI::AccelerationStructurePtr Structure;
+            /** @brief 最後に使った BuildAccelerationStructures の回の番号（その回に使わなかった項目を掃除する） */
+            uint64_t LastUsedSerial = 0;
         };
+
+        /**
+         * @brief BLAS のキャッシュの鍵（幾何が同じかの比較と同じ欄。バッファは指す先で比べる）
+         *
+         * メッシュ・元の頂点とインデックスのバッファと、その中の範囲・頂点の間隔・不透明かが全部同じなら同じ BLAS を使う。
+         * バッファの指す先はキャッシュの項目が参照を持つので、項目のある間は別のバッファと取り違えない。
+         */
+        struct BottomLevelGeometryKey
+        {
+            uint64_t MeshHandleId = 0;
+            const RHI::IBuffer* SourceVertexBuffer = nullptr;
+            const RHI::IBuffer* SourceIndexBuffer = nullptr;
+            uint64_t VertexBufferOffsetBytes = 0;
+            uint64_t IndexBufferOffsetBytes = 0;
+            uint64_t MegaMeshId = 0;
+            uint32_t IndexOffset = 0;
+            uint32_t IndexCount = 0;
+            uint32_t VertexOffset = 0;
+            uint32_t VertexCount = 0;
+            uint32_t VertexStride = 0;
+            bool bGeometryOpaque = true;
+
+            bool operator==(const BottomLevelGeometryKey& other) const = default;
+        };
+
+        /** @brief BottomLevelGeometryKey のハッシュ（全部の欄を混ぜる） */
+        struct BottomLevelGeometryKeyHash
+        {
+            size_t operator()(const BottomLevelGeometryKey& key) const;
+        };
+
+        /** @brief インスタンスの幾何から鍵を作る */
+        static BottomLevelGeometryKey MakeBottomLevelGeometryKey(const RayTracingSceneInstanceSnapshot& instance);
 
         /** @brief 同じ BLAS を使う別の物体も区別する、フレームをまたぐインスタンスの鍵 */
         struct TopLevelInstanceKey
@@ -301,7 +337,10 @@ namespace NorvesLib::Core::Rendering
         /** @brief 選んだ結果を RT_SCENE に出す（最初と、120 回ごと） */
         static void LogSelection(const char* path, const SelectionStats& stats, uint32_t& counter);
 
-        Container::VariableArray<BottomLevelCacheEntry> m_BottomLevelCache;
+        /** @brief 幾何の鍵ごとの BLAS。BuildAccelerationStructures の回ごとに、その回に使わなかった項目を消す */
+        Container::UnorderedMap<BottomLevelGeometryKey, BottomLevelCacheEntry, BottomLevelGeometryKeyHash> m_BottomLevelCache;
+        /** @brief BuildAccelerationStructures の回の番号（LastUsedSerial と比べて掃除する） */
+        uint64_t m_BottomLevelUseSerial = 0;
         Container::FixedArray<TopLevelCacheEntry, FRAME_PACKET_BUFFER_COUNT> m_TopLevelCache;
         TopLevelUpdateStats m_TopLevelUpdateStats;
         uint32_t m_TopLevelLogCounter = 0;
