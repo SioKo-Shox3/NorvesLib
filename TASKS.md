@@ -10136,7 +10136,7 @@
 - notes: ロードマップ 3302 行（2 入力の記録・再生・決定論）と完了条件 3415〜3417 行・3421 行。選定課題 G18-S5（固定のフレーム時間の引数）は、ロードマップの `--fixed-frame-time` を作らず、G4 が入れた `--fixed-frame-dt=`（ApplicationProcessor.cpp:709-713）を使う（同じ口を二重にしない）。完了条件の FixedFrameTimeTest（毎フレーム 1 ステップ）は `G4-GR02-FIXED-FRAME-CLOCK` の試験（刻み 1/30 で毎フレーム 2 ステップなど）が既に押さえているので足さない。注入の層で記録するので、アクションの写像（GR03）・ゲームパッド（GR04）の後から入った処理も再生で壊れない。保証するのはゲームの状態だけで、画像は RenderThread の非同期・描画フレームの飛ばしで一致を保証しない（ロードマップ 3464 行のリスク）。今の自由飛行カメラの台本（`--camera-script=`、`Game/Input/CameraScript.h`）はカメラ専用の入力の台本で、これとは別に残す。開始は既存の `--wait-for-asset-settle` で揃える。ApplicationProcessor.cpp は大きく共有のファイルなので、新しい処理は別のクラスに置き、引数の解釈と 3 か所のフックだけを足す。`CaptureScene.ps1` も共有なので差分を小さくする。危険地帯（入力の根幹・ApplicationProcessor）なので評価者を通す。試験を足す理由: 再生の取りこぼし・ライブの入力の混入は、再走行の CSV がたまたま近いと気づけず黙って起きる。
 
 ## G18-GR99-DEBUG-VIS: デバッグ描画にカプセル・箱・矢印・折れ線・円・文字と、深度を無視する重ね描き・数秒残す描画を足し、物理の形の可視化・ポーズとコマ送り・どの場面でも使えるフリーカメラを入れる
-- status: done
+- status: blocked
 - gr: GR99
 - done-when: (1) `DebugDrawQueue`(`Library/Core/Public/Rendering/DebugDrawQueue.h`。今は AddLine・AddAABB・AddSphere と上限 `kMaxDebugLineVertices = 1<<16`)に、`AddCapsule`・`AddOBB`・`AddArrow`・`AddPolyline`・`AddCircle` を AddLine の合成で足す。
   - 上限を超えたら、警告を列ごとに 1 回だけ出し、以後は形ごと捨てる。Clear で元に戻る。
