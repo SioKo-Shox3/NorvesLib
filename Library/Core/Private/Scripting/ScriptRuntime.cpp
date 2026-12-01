@@ -209,6 +209,8 @@ namespace NorvesLib::Core
             asIScriptFunction* FixedTick = nullptr;
             /// 束縛ごとに使い回すコンテキスト（最初の呼び出しで作り、slot が 1 つ参照を持つ。解放は ReleaseSlot）
             asIScriptContext* Context = nullptr;
+            /// コンテキストを作った時点のスタック上限の世代
+            uint32_t ContextLimitsGeneration = 0;
             Container::AnsiString ModuleName;
             uint32_t Generation = 0;
             bool bFaulted = false;
@@ -900,12 +902,15 @@ namespace NorvesLib::Core
             if (slot.Context != nullptr)
             {
                 const asEContextState state = slot.Context->GetState();
-                if (state != asEXECUTION_ACTIVE && state != asEXECUTION_SUSPENDED)
+                if (state == asEXECUTION_ACTIVE || state == asEXECUTION_SUSPENDED)
+                {
+                    return CreateWatchedContext(*engine);
+                }
+                if (slot.ContextLimitsGeneration == m_ExecutionLimitsGeneration)
                 {
                     slot.Context->AddRef();
                     return slot.Context;
                 }
-                return CreateWatchedContext(*engine);
             }
 
             asIScriptContext* context = CreateWatchedContext(*engine);
@@ -913,7 +918,12 @@ namespace NorvesLib::Core
             {
                 return nullptr;
             }
+            if (slot.Context != nullptr)
+            {
+                slot.Context->Release();
+            }
             slot.Context = context;
+            slot.ContextLimitsGeneration = m_ExecutionLimitsGeneration;
             context->AddRef();
             return context;
         }
@@ -1557,6 +1567,7 @@ namespace NorvesLib::Core
         Container::VariableArray<Scripting::ScriptSourceBindingView> m_BindingViews;
         /// 実行の上限（初期化の前に設定でき、Shutdown・再初期化をまたいで残る）
         ScriptExecutionLimits m_ExecutionLimits;
+        uint32_t m_ExecutionLimitsGeneration = 0;
         /// エンジンが入れ子で借りるコンテキストの見張り。借りた順の逆に返る
         static constexpr uint32_t kMaxEngineWatchDepth = 32;
         ScriptExecutionWatch m_EngineWatches[kMaxEngineWatchDepth];
@@ -2305,6 +2316,11 @@ namespace NorvesLib::Core
         }
         try
         {
+            if (limits.MaxCallStackDepth != m_Impl->m_ExecutionLimits.MaxCallStackDepth ||
+                limits.MaxStackBytes != m_Impl->m_ExecutionLimits.MaxStackBytes)
+            {
+                ++m_Impl->m_ExecutionLimitsGeneration;
+            }
             m_Impl->m_ExecutionLimits = limits;
             if (m_Impl->m_bInitialized && !m_Impl->ApplyStackLimit())
             {
