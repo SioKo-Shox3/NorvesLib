@@ -14166,3 +14166,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR123-UTF8-MANIFEST(manifest の activeCodePage と longPathAware、`/utf-8`、AssetCook の `--logical` の非 ASCII の拒否)。
 - Notes: 試験(先に再現・`NonAsciiPathNoManifestTest`・ctest の登録)は試験を作らない決まりにより作っていない。
 - Notes: 要起票: paths の外に残る narrow のファイル API(NarrowFileApiAllowlist.txt の末尾の節、21 ファイル・37 件: Scene の保存・Gameplay のマーカー・Animation・Environment・VulkanDevice・XAudio2・Game の各シーンとカメラの台本・ImpostorBaker)を Platform の UTF-8 の関数へ移し、許可の表から外す。計画とブリーフは .harness/relay/G19-GR123-UTF8-PATHS.md の U15〜U21 と -U15〜-U21.brief.md
+
+## G19-GR112-BUILD-INFO ビルド ID・Release の PDB・シンボルの保管(2026-12-01、run 20261201-192222)
+
+- 比べの基準(変更前。HEAD 1a0584cdf、`cmake --build build --config Release --target Game` EXIT=0): `build/Game/Release/Game.exe` は 16,673,792 バイト。`Game.pdb` は出ない。ビルドの出力の `warning` を含む行は 198。
