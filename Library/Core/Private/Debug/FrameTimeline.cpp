@@ -173,6 +173,8 @@ namespace NorvesLib::Debug
             String Name;
             bool bNameFromUser = false;
             bool bRetired = false;
+            uint64_t RetainedMaxFrameNumber = 0;
+            int64_t RetainedMaxEndTicks = INT64_MIN;
         };
 
         /**
@@ -287,10 +289,11 @@ namespace NorvesLib::Debug
         }
 
         // 読み手がリングの中身を写す(seqlock の読み手の手順。書き込み中・上書き中の項目は捨てる)
-        void CopyRingEvents(const Detail::FrameTimelineRing& ring, VariableArray<FrameTimelineEvent>& outEvents)
+        uint64_t CopyRingEvents(const Detail::FrameTimelineRing& ring, VariableArray<FrameTimelineEvent>& outEvents)
         {
             const uint64_t head = ring.Head.Load(std::memory_order_acquire);
             const uint64_t begin = head > FrameTimelineRingCapacity ? head - FrameTimelineRingCapacity : 0u;
+            uint64_t droppedCount = begin;
             outEvents.reserve(outEvents.size() + static_cast<size_t>(head - begin));
 
             for (uint64_t index = begin; index < head; ++index)
@@ -300,6 +303,7 @@ namespace NorvesLib::Debug
                 const uint64_t before = slot.Seq.Load(std::memory_order_acquire);
                 if (before != expected)
                 {
+                    ++droppedCount;
                     continue;
                 }
 
@@ -314,6 +318,7 @@ namespace NorvesLib::Debug
                 const uint64_t after = slot.Seq.Load(std::memory_order_relaxed);
                 if (after != before)
                 {
+                    ++droppedCount;
                     continue;
                 }
 
@@ -323,6 +328,7 @@ namespace NorvesLib::Debug
                 copied.Category[FrameTimelineCategoryBytes - 1u] = '\0';
                 outEvents.push_back(copied);
             }
+            return droppedCount;
         }
 
         uint64_t GetRingDroppedCount(const Detail::FrameTimelineRing& ring)
@@ -331,10 +337,17 @@ namespace NorvesLib::Debug
             return head > FrameTimelineRingCapacity ? head - FrameTimelineRingCapacity : 0u;
         }
 
-        // 書き手の居ないリングに残る区間のうち、直近の既定のフレームの窓の中のものを数える。m_Mutex の中で呼ぶ
-        uint64_t CountRetainedEventsInWindow(const Detail::FrameTimelineRing& ring, uint64_t currentFrame)
+        bool IsInRetentionWindow(uint64_t frameNumber, int64_t endTicks, uint64_t currentFrame, double windowBeginTicks)
         {
-            const uint64_t firstFrame = currentFrame >= FrameTimelineDefaultFrameWindow ? currentFrame - FrameTimelineDefaultFrameWindow + 1u : 0u;
+            return currentFrame < FrameTimelineDefaultFrameWindow ||
+                   frameNumber > currentFrame - FrameTimelineDefaultFrameWindow ||
+                   static_cast<double>(endTicks) >= windowBeginTicks;
+        }
+
+        // 書き手の居ないリングに残る区間のうち、保持の窓に入るものを数える。m_Mutex の中で呼ぶ
+        uint64_t CountRetainedEventsInWindow(const Detail::FrameTimelineRing& ring, uint64_t currentFrame,
+                                             double windowBeginTicks)
+        {
             const uint64_t head = ring.Head.Load(std::memory_order_acquire);
             const uint64_t begin = head > FrameTimelineRingCapacity ? head - FrameTimelineRingCapacity : 0u;
             uint64_t count = 0;
@@ -342,7 +355,7 @@ namespace NorvesLib::Debug
             {
                 FrameTimelineEvent event;
                 LoadSlotEvent(ring.Slots[index & RingIndexMask], event);
-                if (event.FrameNumber >= firstFrame)
+                if (IsInRetentionWindow(event.FrameNumber, event.EndTicks, currentFrame, windowBeginTicks))
                 {
                     ++count;
                 }
@@ -361,21 +374,16 @@ namespace NorvesLib::Debug
             ring.OsThreadId = GetCurrentOsThreadId();
             ring.bNameFromUser = false;
             ring.bRetired = false;
+            ring.RetainedMaxFrameNumber = 0;
+            ring.RetainedMaxEndTicks = INT64_MIN;
             QueryCurrentThreadDescription(ring.Name);
         }
 
-        // 回収したリングを使い回せるか(空か、中身が直近の既定のフレームの窓より古い)。m_Mutex の中で呼ぶ
-        bool IsRetiredRingReusable(const Detail::FrameTimelineRing& ring, uint64_t currentFrame)
+        // 回収したリングは、空か、どちらの保持の窓にも区間が入らなければ使い回せる。m_Mutex の中で呼ぶ
+        bool IsRetiredRingReusable(const Detail::FrameTimelineRing& ring, uint64_t currentFrame, double windowBeginTicks)
         {
-            const uint64_t head = ring.Head.Load(std::memory_order_acquire);
-            if (head == 0u)
-            {
-                return true;
-            }
-
-            FrameTimelineEvent newest;
-            LoadSlotEvent(ring.Slots[(head - 1u) & RingIndexMask], newest);
-            return currentFrame >= FrameTimelineDefaultFrameWindow && newest.FrameNumber <= currentFrame - FrameTimelineDefaultFrameWindow;
+            return ring.Head.Load(std::memory_order_acquire) == 0u ||
+                   !IsInRetentionWindow(ring.RetainedMaxFrameNumber, ring.RetainedMaxEndTicks, currentFrame, windowBeginTicks);
         }
 
         // 区間を StartTicks の昇順・同じなら EndTicks の降順(親が子より先)に並べる
@@ -499,6 +507,15 @@ namespace NorvesLib::Debug
     bool FrameTimeline::IsEnabled() const
     {
         return m_bEnabled.Load(std::memory_order_relaxed);
+    }
+
+    void FrameTimeline::SetRetentionSeconds(double seconds)
+    {
+        if (std::isfinite(seconds) && seconds > 0.0)
+        {
+            NorvesLib::Thread::ScopedLock lock(m_Mutex);
+            m_RetentionSeconds = seconds;
+        }
     }
 
     void FrameTimeline::BeginFrame(uint64_t frameNumber)
@@ -633,9 +650,10 @@ namespace NorvesLib::Debug
 
         // 回収の列のうち、空か古いものを先に使い回す
         const uint64_t currentFrame = GetCurrentFrame();
+        const double windowBeginTicks = static_cast<double>(NowTicks()) - m_RetentionSeconds * static_cast<double>(TicksPerSecond());
         for (size_t index = 0; index < m_RetiredRings.size(); ++index)
         {
-            if (IsRetiredRingReusable(*m_RetiredRings[index], currentFrame))
+            if (IsRetiredRingReusable(*m_RetiredRings[index], currentFrame, windowBeginTicks))
             {
                 Core::Container::TUniquePtr<Detail::FrameTimelineRing> reused = std::move(m_RetiredRings[index]);
                 m_RetiredRings.erase(m_RetiredRings.begin() + static_cast<ptrdiff_t>(index));
@@ -670,27 +688,38 @@ namespace NorvesLib::Debug
             }
             ring->bRetired = true;
 
+            // 残っている区間の最大値を覚え、使い回しの判定で全件を読み直さずに済むようにする
+            const uint64_t head = ring->Head.Load(std::memory_order_acquire);
+            const uint64_t begin = head > FrameTimelineRingCapacity ? head - FrameTimelineRingCapacity : 0u;
+            for (uint64_t eventIndex = begin; eventIndex < head; ++eventIndex)
+            {
+                FrameTimelineEvent event;
+                LoadSlotEvent(ring->Slots[eventIndex & RingIndexMask], event);
+                ring->RetainedMaxFrameNumber = std::max(ring->RetainedMaxFrameNumber, event.FrameNumber);
+                ring->RetainedMaxEndTicks = std::max(ring->RetainedMaxEndTicks, event.EndTicks);
+            }
+
             m_RetiredRings.push_back(std::move(m_LiveRings[index]));
             m_LiveRings.erase(m_LiveRings.begin() + static_cast<ptrdiff_t>(index));
 
             // 上限を超えたら、中身が直近の窓より古いリングを先に解放する。無ければ最も古いリングを解放し、
             // 窓の中に残っていた区間も捨てた数に入れる(切り出しから黙って消えないようにする)
             const uint64_t currentFrame = GetCurrentFrame();
+            const double windowBeginTicks = static_cast<double>(NowTicks()) - m_RetentionSeconds * static_cast<double>(TicksPerSecond());
             while (m_RetiredRings.size() > MaxRetiredRings)
             {
-                size_t releaseIndex = 0;
-                for (size_t candidate = 0; candidate < m_RetiredRings.size(); ++candidate)
+                const auto reusable = std::find_if(m_RetiredRings.begin(), m_RetiredRings.end(),
+                                                    [currentFrame, windowBeginTicks](const auto& candidate) {
+                                                        return IsRetiredRingReusable(*candidate, currentFrame, windowBeginTicks);
+                                                    });
+                const bool bAllInWindow = reusable == m_RetiredRings.end();
+                const auto release = bAllInWindow ? m_RetiredRings.begin() : reusable;
+                m_FreedDroppedCount += GetRingDroppedCount(**release);
+                if (bAllInWindow)
                 {
-                    if (IsRetiredRingReusable(*m_RetiredRings[candidate], currentFrame))
-                    {
-                        releaseIndex = candidate;
-                        break;
-                    }
+                    m_FreedDroppedCount += CountRetainedEventsInWindow(**release, currentFrame, windowBeginTicks);
                 }
-
-                const Detail::FrameTimelineRing& released = *m_RetiredRings[releaseIndex];
-                m_FreedDroppedCount += GetRingDroppedCount(released) + CountRetainedEventsInWindow(released, currentFrame);
-                m_RetiredRings.erase(m_RetiredRings.begin() + static_cast<ptrdiff_t>(releaseIndex));
+                m_RetiredRings.erase(release);
             }
             return;
         }
@@ -717,9 +746,8 @@ namespace NorvesLib::Debug
                     QueryThreadDescriptionById(ring.OsThreadId, ring.Name);
                 }
                 thread.Name = ring.Name;
-                thread.DroppedCount = GetRingDroppedCount(ring);
                 thread.bRetired = ring.bRetired;
-                CopyRingEvents(ring, thread.Events);
+                thread.DroppedCount = CopyRingEvents(ring, thread.Events);
                 outSnapshot.Threads.push_back(std::move(thread));
             };
 

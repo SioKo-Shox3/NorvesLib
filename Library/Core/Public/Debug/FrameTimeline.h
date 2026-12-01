@@ -154,7 +154,8 @@ namespace NorvesLib::Debug
      *
      * 各スレッドは最初の書き込みで自分のリング(16384 件)を登録し、以後はロックを取らずに書く。
      * 確保は登録の時だけで、書き込みでは確保しない。溢れたら古いものから上書きし、捨てた数を数える。
-     * スレッドが終わるとリングは中身を残したまま回収の列へ移り、新しいスレッドが使い回す。
+     * スレッドが終わるとリングは中身を残したまま回収の列へ移る。
+     * 直近 240 フレームか、直近の保持の秒数のどちらかの窓に入る区間を残すリングは使い回さない。
      * 回収の列が上限を超えて、直近の窓の区間を残したリングを解放するときは、その区間も捨てた数に入れる。
      * 切り出し(Snapshot)は項目ごとの seqlock で、項目の中身は 8 バイトずつ atomic に読み書きする
      * (書き込みと読み取りが重なってもデータ競合にならない)。書き込み中・上書き中の項目は捨てる。
@@ -176,6 +177,9 @@ namespace NorvesLib::Debug
         /** @brief false の間は WriteScope・BeginFrame の印・WriteGPUSample・WriteGPUSubmit が何もしない */
         void SetEnabled(bool bEnabled);
         bool IsEnabled() const;
+
+        /** @brief 保持の秒数を設定する。既定は 10 秒で、有限の正の値を受け付ける */
+        void SetRetentionSeconds(double seconds);
 
         /** @brief GameThread がフレームの入口で呼ぶ。今のフレーム番号を更新し、境目の印を付ける */
         void BeginFrame(uint64_t frameNumber);
@@ -215,6 +219,7 @@ namespace NorvesLib::Debug
 
         // リングの登録・回収・切り出しを守る(書き込みは取らない)
         mutable NorvesLib::Thread::Mutex m_Mutex;
+        double m_RetentionSeconds = 10.0;
         Core::Container::VariableArray<Core::Container::TUniquePtr<Detail::FrameTimelineRing>> m_LiveRings;
         // 終わったスレッドのリング(古いものが先)
         Core::Container::VariableArray<Core::Container::TUniquePtr<Detail::FrameTimelineRing>> m_RetiredRings;

@@ -377,7 +377,12 @@ namespace NorvesLib::Core::Boot
 
 #if NORVES_ENABLE_STATS
         TraceLaunchOptions traceOptions = ParseTraceLaunchOptions(config);
-        Debug::StatsManager::Get().GetFrameTimeline().SetEnabled(traceOptions.bTimelineEnabled);
+        Debug::FrameTimeline& timeline = Debug::StatsManager::Get().GetFrameTimeline();
+        if (traceOptions.bWritePerfTrace)
+        {
+            timeline.SetRetentionSeconds(traceOptions.PerfTraceSeconds);
+        }
+        timeline.SetEnabled(traceOptions.bTimelineEnabled);
         if (traceOptions.bEnableTrace &&
             !Debug::StatsManager::Get().StartTrace(traceOptions.TraceFilePath))
         {

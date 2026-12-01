@@ -14145,3 +14145,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: Debug か RelWithDebInfo の Game を `--trace --perf-trace=PerfTrace/run.json:5` で起動してどれかのシーンを数秒動かし、終えてから JSON を Perfetto で開く。GPU のフレームの区間が、同じフレームの RT.Submit の後ろから始まること（1 フレーム後ろへずれていないこと）、RenderThread のトラックに名前が付いていること。撮影・計測の確かめは回さない決まり。
 - Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
 - Notes: `RenderGraph.cpp` の足し込みの値（RG.SegmentBegin など。`--trace` のときだけ記録）は長さだけの区間として終わりを今に置くので、同じスレッドの本当の区間と入れ子がずれて見えることがある（`--trace` を付けたときだけ）。
+- U7 評価の差し戻し 3 件(破棄数と写しの食い違い・保持範囲内の区間が黙って消える・スレッド番号の再利用で名前が混ざる)を直す: 着地(直し 1 回)

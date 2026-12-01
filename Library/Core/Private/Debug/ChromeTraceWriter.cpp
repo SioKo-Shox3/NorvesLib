@@ -34,12 +34,12 @@ namespace NorvesLib::Debug
             "（送信の印の後に終わった RT.Submit の終わり。無ければ送信の印の時刻）と前の GPU フレームの終わりの"
             "遅い方から、記録の順に並べた）";
 
-        // 1 つの tid にまとめたスレッド(終わったスレッドの OS の番号が再利用されたときは同じ tid の区間を混ぜる)
-        struct MergedThread
+        // スレッドの登録 1 回分のトラック
+        struct TraceThread
         {
-            uint32_t OsThreadId = 0;
+            const FrameTimelineThreadSnapshot* Source = nullptr;
+            uint32_t TraceTid = 0;
             String Name;
-            uint64_t DroppedCount = 0;
             VariableArray<FrameTimelineEvent> Events;
         };
 
@@ -91,14 +91,20 @@ namespace NorvesLib::Debug
         }
 
         // thread_name に出す名前: 切り出しの名前(OS のスレッドの名前か SetCurrentThreadName の名前)、無ければ番号
-        String ResolveThreadName(const FrameTimelineThreadSnapshot& thread)
+        String ResolveThreadName(const FrameTimelineThreadSnapshot& thread, uint32_t traceTid)
         {
             String name = thread.Name;
             if (name.empty())
             {
                 name = String("スレッド ") + MakeDecimalString(thread.OsThreadId);
             }
-            if (thread.bRetired)
+            if (traceTid != thread.OsThreadId)
+            {
+                name += thread.bRetired ? " (終了、OS のスレッド " : " (OS のスレッド ";
+                name += MakeDecimalString(thread.OsThreadId);
+                name += ")";
+            }
+            else if (thread.bRetired)
             {
                 name += " (終了)";
             }
@@ -116,44 +122,46 @@ namespace NorvesLib::Debug
             });
         }
 
-        // 切り出しのスレッドを tid ごとにまとめる(名前は生きているスレッドのものを優先する)
-        void MergeThreadsByTid(const FrameTimelineSnapshot& snapshot, VariableArray<MergedThread>& outThreads)
+        // OS の番号は生きている登録が持つ。無ければ切り出しの並びで最後の登録が持つ。
+        void AssignTraceThreads(const FrameTimelineSnapshot& snapshot, VariableArray<TraceThread>& outThreads)
         {
-            VariableArray<uint8_t> bNameFromLive;
-            for (const FrameTimelineThreadSnapshot& thread : snapshot.Threads)
+            outThreads.reserve(snapshot.Threads.size());
+            uint32_t nextTraceTid = 0x40000000u;
+            const auto begin = snapshot.Threads.begin();
+            const auto end = snapshot.Threads.end();
+            for (auto current = begin; current != end; ++current)
             {
-                size_t mergedIndex = outThreads.size();
-                for (size_t index = 0; index < outThreads.size(); ++index)
+                const FrameTimelineThreadSnapshot& thread = *current;
+                const auto hasSameOsThreadId = [&thread](const FrameTimelineThreadSnapshot& candidate) {
+                    return candidate.OsThreadId == thread.OsThreadId;
+                };
+                const auto live = std::find_if(begin, end, [&hasSameOsThreadId](const FrameTimelineThreadSnapshot& candidate) {
+                    return !candidate.bRetired && hasSameOsThreadId(candidate);
+                });
+                const bool bKeepOsThreadId = live != end ? live == current : std::none_of(current + 1, end, hasSameOsThreadId);
+
+                TraceThread track;
+                track.Source = &thread;
+                track.TraceTid = thread.OsThreadId;
+                if (!bKeepOsThreadId)
                 {
-                    if (outThreads[index].OsThreadId == thread.OsThreadId)
+                    // 後で出力する登録の OS の番号も避ける。
+                    while (std::any_of(begin, end, [nextTraceTid](const FrameTimelineThreadSnapshot& candidate) {
+                               return candidate.OsThreadId == nextTraceTid;
+                           }) ||
+                           std::any_of(outThreads.begin(), outThreads.end(), [nextTraceTid](const TraceThread& assigned) {
+                               return assigned.TraceTid == nextTraceTid;
+                           }))
                     {
-                        mergedIndex = index;
-                        break;
+                        ++nextTraceTid;
                     }
+                    track.TraceTid = nextTraceTid++;
                 }
 
-                if (mergedIndex == outThreads.size())
-                {
-                    MergedThread merged;
-                    merged.OsThreadId = thread.OsThreadId;
-                    merged.Name = ResolveThreadName(thread);
-                    outThreads.push_back(std::move(merged));
-                    bNameFromLive.push_back(thread.bRetired ? 0u : 1u);
-                }
-                else if (bNameFromLive[mergedIndex] == 0u && !thread.bRetired)
-                {
-                    outThreads[mergedIndex].Name = ResolveThreadName(thread);
-                    bNameFromLive[mergedIndex] = 1u;
-                }
-
-                MergedThread& merged = outThreads[mergedIndex];
-                merged.DroppedCount += thread.DroppedCount;
-                merged.Events.insert(merged.Events.end(), thread.Events.begin(), thread.Events.end());
-            }
-
-            for (MergedThread& merged : outThreads)
-            {
-                SortEvents(merged.Events);
+                track.Name = ResolveThreadName(thread, track.TraceTid);
+                track.Events = thread.Events;
+                SortEvents(track.Events);
+                outThreads.push_back(std::move(track));
             }
         }
 
@@ -313,8 +321,8 @@ namespace NorvesLib::Debug
             outEventCount = 0;
             const double ticksPerSecond = snapshot.TicksPerSecond > 0 ? static_cast<double>(snapshot.TicksPerSecond) : 1.0;
 
-            VariableArray<MergedThread> threads;
-            MergeThreadsByTid(snapshot, threads);
+            VariableArray<TraceThread> threads;
+            AssignTraceThreads(snapshot, threads);
 
             VariableArray<PlacedGPUEvent> gpuFrameEvents;
             VariableArray<PlacedGPUEvent> gpuPassEvents;
@@ -330,7 +338,7 @@ namespace NorvesLib::Debug
                     bHasBase = true;
                 }
             };
-            for (const MergedThread& thread : threads)
+            for (const TraceThread& thread : threads)
             {
                 if (!thread.Events.empty())
                 {
@@ -363,18 +371,19 @@ namespace NorvesLib::Debug
 
             // CPU: スレッドごとに名前と区間
             WriteThreadNameMetadata(writer, CPUProcessId, 0, "process_name", "NorvesLib の CPU");
-            int64_t gameThreadTid = 0;
-            for (const MergedThread& thread : threads)
+            const TraceThread* gameThread = nullptr;
+            for (const TraceThread& thread : threads)
             {
                 if (thread.Events.empty())
                 {
                     continue;
                 }
 
-                const int64_t tid = static_cast<int64_t>(thread.OsThreadId);
-                if (gameThreadTid == 0 && thread.Name == "GameThread")
+                const int64_t tid = static_cast<int64_t>(thread.TraceTid);
+                if (thread.Source->Name == "GameThread" &&
+                    (gameThread == nullptr || (gameThread->Source->bRetired && !thread.Source->bRetired)))
                 {
-                    gameThreadTid = tid;
+                    gameThread = &thread;
                 }
                 WriteThreadNameMetadata(writer, CPUProcessId, tid, "thread_name", thread.Name.c_str());
 
@@ -397,6 +406,7 @@ namespace NorvesLib::Debug
             }
 
             // フレームの境目(プロセス全体の印)
+            const int64_t gameThreadTid = gameThread != nullptr ? static_cast<int64_t>(gameThread->TraceTid) : 0;
             for (const FrameTimelineFrameMarker& marker : snapshot.Frames)
             {
                 const String name = String("フレーム ") + MakeDecimalString(marker.FrameNumber);
@@ -453,16 +463,17 @@ namespace NorvesLib::Debug
             writer.WriteUInt64("last_frame", snapshot.LastFrame);
             uint64_t totalDroppedEvents = snapshot.ReleasedDroppedCount;
             writer.BeginObject("dropped_events");
-            for (const MergedThread& thread : threads)
+            for (const TraceThread& thread : threads)
             {
-                totalDroppedEvents += thread.DroppedCount;
-                if (thread.Events.empty() && thread.DroppedCount == 0u)
+                const uint64_t droppedCount = thread.Source->DroppedCount;
+                totalDroppedEvents += droppedCount;
+                if (thread.Events.empty() && droppedCount == 0u)
                 {
                     continue;
                 }
                 // 同じ名前のスレッドがありうるので、鍵には tid を添える
-                const String key = thread.Name + " (tid " + MakeDecimalString(thread.OsThreadId) + ")";
-                writer.WriteUInt64(key.c_str(), thread.DroppedCount);
+                const String key = thread.Name + " (tid " + MakeDecimalString(thread.TraceTid) + ")";
+                writer.WriteUInt64(key.c_str(), droppedCount);
             }
             writer.EndObject();
             // 解放した(終わったスレッドの)リングが捨てた区間の数と、切り出しの全スレッドとの合計
