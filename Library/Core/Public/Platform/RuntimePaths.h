@@ -110,4 +110,4 @@ namespace NorvesLib::Core::Platform
         RuntimePathSource m_CookedAssetRootSource = RuntimePathSource::None;
         RuntimePathSource m_UserDataDirectorySource = RuntimePathSource::None;
     };
-} // namespace NorvesLib::Core::Platform
+} // 名前空間 NorvesLib::Core::Platform

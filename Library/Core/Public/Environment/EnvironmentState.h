@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Container/String.h"
+#include "Environment/EnvironmentDataLocation.h"
 #include "Rendering/EnvironmentParameters.h"
 #include "Rendering/SkyAtmosphere.h"
 #include "Rendering/VolumetricFog.h"
@@ -172,8 +173,8 @@ namespace NorvesLib::Core::Environment
     bool LoadEnvironmentPreset(const Container::String& name, EnvironmentTarget& outTarget,
                                Container::String* pOutError = nullptr);
 
-    /// 根を資産のルートとして、その下の Data/Environment/<name>.env.json を読む。根が空なら作業ディレクトリの Assets/ を使う。
-    bool LoadEnvironmentPreset(const Container::String& rootDirectory, const Container::String& name,
+    /// 置き場の Assets/Data/Environment/<name>.env.json を読む。根の文字列ならその下、根が空なら作業ディレクトリを使う。
+    bool LoadEnvironmentPreset(const EnvironmentDataLocation& location, const Container::String& name,
                                EnvironmentTarget& outTarget, Container::String* pOutError = nullptr);
 
     /// 全欄に同じ遷移時間と進み方を設定する。

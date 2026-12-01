@@ -85,11 +85,12 @@ namespace NorvesLib::Core::Environment
         void ClearManualSunOverride();
 
         void SetTarget(const EnvironmentTarget& target);
-        /// プリセットと環境データを読む資産のルートを設定する。無効中も受け付け、有効・無効の切り替え後も保持する。
-        /// 空なら作業ディレクトリの Assets/ を使う。
-        void SetPresetRoot(const Container::String& rootDirectory);
-        /// プリセットと環境データを読む資産のルートを返す。空なら作業ディレクトリの Assets/ を使う。
-        const Container::String& GetPresetRoot() const;
+        /// プリセットと環境データの置き場を設定する。無効中も受け付け、有効・無効の切り替え後も保持する。
+        /// 根の文字列ならその下、根が空なら作業ディレクトリを使う。選んだ資産のルートから読むときは
+        /// EnvironmentDataLocation::FromRuntimePaths を渡す。
+        void SetPresetRoot(const EnvironmentDataLocation& location);
+        /// プリセットと環境データの置き場を返す。
+        const EnvironmentDataLocation& GetPresetRoot() const;
         /// 名前のプリセットを読み、遷移の目標として SetTarget へ渡す。DiscontinuityId は進めない。
         bool ApplyPreset(const Container::String& name);
         void SetImmediate(const EnvironmentTarget& target);
@@ -220,8 +221,8 @@ namespace NorvesLib::Core::Environment
         bool m_bRainNearRecreatePending = false;
         bool m_bRainNearCreateWarning = false;
         bool m_bRainNearParameterWarning = false;
-        /// プリセットの根。既定の空文字列は作業ディレクトリを表す。
-        Container::String m_PresetRoot;
+        /// プリセットと環境データの置き場。既定は作業ディレクトリ。
+        EnvironmentDataLocation m_PresetRoot;
         SunPathSettings m_SunPath;
         NightLightSettings m_NightLight;
         WeatherScheduleSettings m_WeatherSchedule;

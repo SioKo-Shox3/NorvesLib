@@ -864,6 +864,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/Wind.h
     Public/Rendering/RainModel.h
     Public/Rendering/EnvironmentParameters.h
+    Public/Environment/EnvironmentDataLocation.h
     Public/Environment/EnvironmentState.h
     Public/Environment/EnvironmentSystem.h
     Public/Environment/RainSplashBudget.h

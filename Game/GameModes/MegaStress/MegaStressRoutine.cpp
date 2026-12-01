@@ -10,7 +10,7 @@
 #include "Core/Public/Ecs/EcsWorld.h"
 #include "Core/Public/Engine/Engine.h"
 #include "Core/Public/Engine/NorvesEngine.h"
-#include "Core/Public/Platform/PlatformFile.h"
+#include "Core/Public/FileStream/FileStream.h"
 #include "Core/Public/Platform/RuntimePaths.h"
 #include "Core/Public/GameMode/GameModeScope.h"
 #include "Core/Public/Logging/LogMacros.h"
@@ -313,9 +313,19 @@ namespace Game::GameModes
         /// ファイルを丸ごと読む。開けない・大きすぎるときは false
         bool ReadFileBytes(const String &path, VariableArray<uint8_t> &outBytes)
         {
-            // 非 ASCII の資産のルートでも開けるよう、UTF-8 のパスのまま読む。
-            VariableArray<uint8_t> bytes;
-            if (!Platform::ReadFileBytes(path, bytes).bSuccess || bytes.empty() || bytes.size() > kMaxMeshListBytes)
+            // 非 ASCII の資産のルートでも開けるよう UTF-8 のパスのまま開き、確保の前に大きさを確かめる。
+            NorvesLib::FileStream::FileStream stream;
+            if (!stream.Open(path, NorvesLib::FileStream::FileMode::Read, NorvesLib::FileStream::FileAccess::Read))
+            {
+                return false;
+            }
+            const int64_t size = stream.GetSize();
+            if (size <= 0 || static_cast<uint64_t>(size) > kMaxMeshListBytes)
+            {
+                return false;
+            }
+            VariableArray<uint8_t> bytes(static_cast<size_t>(size));
+            if (stream.Read(bytes.data(), bytes.size()) != bytes.size())
             {
                 return false;
             }
