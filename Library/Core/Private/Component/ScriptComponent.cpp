@@ -1,5 +1,6 @@
 ﻿#include "Component/ScriptComponent.h"
 
+#include "Ecs/EcsScheduler.h"
 #include "Ecs/EcsTypes.h"
 #include "Engine/NorvesEngine.h"
 #include "Logging/LogMacros.h"
@@ -54,6 +55,37 @@ namespace NorvesLib::Core::Component
         script.Reads.push_back(Ecs::EcsColumnInfoOf<Ecs::EcsWorldTransform>().Type);
         script.Writes.push_back(Ecs::EcsColumnInfoOf<Ecs::EcsLocalTransform>().Type);
         world.RegisterComponentTick(StaticClass(), script);
+    }
+
+    bool ScriptComponent::RegisterFixedTick(World& world)
+    {
+        // 段のスケジューラは World と同じ寿命で、系を外す口が無い。二度目の初期化では登録済みの系をそのまま使う
+        Ecs::SystemScheduler& scheduler = world.GetScheduler();
+        if (scheduler.FindSystem(kFixedTickSystemName) != Ecs::kInvalidEcsSystem)
+        {
+            return true;
+        }
+
+        Ecs::SystemDesc desc;
+        desc.Name = kFixedTickSystemName;
+        desc.Stage = scheduler.FindStage("FixedTick");
+        desc.Thread = ThreadPolicy::GameThreadOnly;
+        desc.User = &world;
+        // 1 歩の時間は、固定ステップを進める呼び手が段の既定の delta で届ける
+        desc.Run = [](void* user, const Ecs::EcsSystemContext& context)
+        {
+            ScriptRuntime& runtime = GEngine.GetScriptRuntime();
+            if (runtime.IsInitialized())
+            {
+                runtime.DispatchFixedTick(*static_cast<World*>(user), context.DeltaTime);
+            }
+        };
+        if (desc.Stage == Ecs::kInvalidEcsStage || scheduler.RegisterSystem(desc) == Ecs::kInvalidEcsSystem)
+        {
+            NORVES_LOG_WARNING("Scripting", "段 FixedTick に系 %s を登録できません", kFixedTickSystemName);
+            return false;
+        }
+        return true;
     }
 
     void ScriptComponent::TickScript(float deltaTime)
