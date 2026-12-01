@@ -9,16 +9,19 @@
 #                         省けば判定しない（result=pass）
 #   --enforce             規則が adopted で範囲外の画像があれば終了コード 1 にする
 #   --reference           参照画像。各画像の L・C の分布と参照の分布の 1 次元 Wasserstein 距離を足す
-#   --roi-mask            領域のマスク（白か不透明 = 対象）。--roi-mode include はマスクの中だけ、exclude はマスクの外だけを測る
+#   --roi-mask            領域のマスク（アルファが無ければグレー、あればアルファが 128 以上の画素が対象）。
+#                         --roi-mode include はマスクの中だけ、exclude はマスクの外だけを測る
 #   --records-dir         生成画像ごとの記録の JSON（<画像の stem>.json か、画像のファイル名を値に持つ JSON）に
 #                         color_metrics の鍵だけを足す（ほかの鍵と順・BOM・改行は保つ）
 #   --out                 color_metrics.json の書き出し先（ディレクトリならその中）。省けば最初の --metrics-json か最初の画像の横
+#                         記録の JSON と同じパスなら書き込まずに終了コード 2 にする。--out で別のパスを指定する
 # 出力: 画像ごとに 1 行 COLOR_METRICS image=… L_p50=… C_p99=… result=pass|warn|fail、
 #       最後に COLOR_METRICS_JSON <書いたパス>。警告は標準エラーに COLOR_METRICS_WARNING で始まる行。
 # 規則の status: proposal の間は範囲外でも warn で終了コード 0。adopted は範囲外で fail になり、--enforce を付けたときだけ終了コード 1。
-# JPG は非可逆の圧縮で色が変わるので、測るが判定に使わず warn にする。
+# 拡張子が .jpg・.jpeg、または実際の形式が JPEG・MPO の画像は、非可逆圧縮で色が変わるので測るだけで warn にする。
 # 終了コード: 0 = 判定を通った（または proposal・--enforce なし）、1 = adopted と --enforce で範囲外、
-#             2 = 使い方・入力・規則の誤り、numpy か Pillow が無い（入れ方: python -m pip install --user numpy pillow）。
+#             2 = 使い方・入力・規則の誤り、書き出し先と記録の衝突、numpy か Pillow が無い
+#                 （入れ方: python -m pip install --user numpy pillow）。
 import argparse
 import json
 import os
@@ -182,6 +185,10 @@ def append_to_record(record_path, item):
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
+
     parser = argparse.ArgumentParser(
         description="画像の明度の帯と彩度の分布を OKLab で数え、規則の JSON で判定する。")
     parser.add_argument("images", nargs="*", help="画像のパス")
@@ -190,7 +197,7 @@ def main():
     parser.add_argument("--rules", help="規則の JSON（省けば判定しない）")
     parser.add_argument("--enforce", action="store_true", help="adopted の規則で範囲外なら終了コード 1")
     parser.add_argument("--reference", help="L・C の分布の Wasserstein 距離を測る参照画像")
-    parser.add_argument("--roi-mask", help="領域のマスクの PNG（白か不透明 = 対象）")
+    parser.add_argument("--roi-mask", help="領域のマスクの PNG（アルファが無ければグレー、あればアルファが 128 以上の画素が対象）")
     parser.add_argument("--roi-mode", choices=("include", "exclude"), default="include",
                         help="include はマスクの中だけ、exclude はマスクの外だけを測る（既定 include）")
     parser.add_argument("--records-dir", help="color_metrics の鍵を足す記録の JSON のディレクトリ")
@@ -227,6 +234,17 @@ def main():
 
     evaluations = [item["rules"] for item in items]
     output_path = default_output_path(args, inputs)
+    records = []
+    if args.records_dir:
+        cache = {}
+        records = [(find_record(args.records_dir, item["image"], cache), item) for item in items]
+        normalized_output = os.path.normcase(os.path.realpath(output_path))
+        if any(os.path.normcase(os.path.realpath(path)) == normalized_output
+               for path, _ in records if path is not None):
+            sys.stderr.write("ColorMetrics: 書き出し先 %s が記録の JSON と同じなので書き込まない。"
+                             "--out で別のパスを指定してください。\n" % output_path)
+            return 2
+
     document = {
         "tool": "ColorMetrics",
         "version": 1,
@@ -238,12 +256,9 @@ def main():
     write_text_atomic(output_path, (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
     print("COLOR_METRICS_JSON %s" % output_path, flush=True)
 
-    if args.records_dir:
-        cache = {}
-        for item in items:
-            record_path = find_record(args.records_dir, item["image"], cache)
-            if record_path is not None and append_to_record(record_path, item):
-                print("COLOR_METRICS_RECORD %s" % record_path, flush=True)
+    for record_path, item in records:
+        if record_path is not None and append_to_record(record_path, item):
+            print("COLOR_METRICS_RECORD %s" % record_path, flush=True)
 
     return color_rules.exit_code(evaluations, rules, args.enforce)
 
@@ -260,13 +275,14 @@ def measure_all(color_math, args, inputs, rules, params):
     masks = {}
     items = []
     for image_path, view in inputs:
-        is_jpeg = os.path.splitext(image_path)[1].lower() in JPEG_EXTENSIONS
-        if is_jpeg:
-            warn("image=%s JPG は非可逆の圧縮で色が変わるので判定に使わない" % image_path)
         try:
             rgb = color_math.load_rgb8(image_path)
+            is_jpeg = (os.path.splitext(image_path)[1].lower() in JPEG_EXTENSIONS
+                       or color_math.image_format(image_path) in ("JPEG", "MPO"))
         except (OSError, ValueError) as error:
             raise InputError("画像を開けない: %s: %s" % (image_path, error))
+        if is_jpeg:
+            warn("image=%s JPG は非可逆の圧縮で色が変わるので判定に使わない" % image_path)
 
         mask = None
         if args.roi_mask:
@@ -281,7 +297,7 @@ def measure_all(color_math, args, inputs, rules, params):
         try:
             metrics = color_math.measure(rgb, mask, band=params["band"],
                                          hue_chroma_threshold=params["hue_chroma_threshold"],
-                                         hue_rules=params["hue_rules"])
+                                         hue_rules=params["hue_rules"], digits=None)
         except ValueError as error:
             raise InputError("測れない: %s: %s" % (image_path, error))
 
@@ -294,15 +310,21 @@ def measure_all(color_math, args, inputs, rules, params):
                 "C_wasserstein": round(color_math.wasserstein_1d(image_c, reference[1]), 6),
             }
 
+        # ごく小さい超過も判定に使い、違反した割合が上限と同じ値に見えないよう丸めずに記録する。
         evaluation = color_rules.evaluate(metrics, rules, skip_reason="jpeg" if is_jpeg else None)
+        for violation in evaluation["violations"]:
+            if "chroma_max" in violation:
+                violation["chroma_max"] = color_math.round_floats(violation["chroma_max"])
+        rounded_metrics = color_math.round_floats(metrics)
         item = {"image": image_path, "view": view}
-        item.update(metrics)
+        item.update(rounded_metrics)
         item["roi"] = None if not args.roi_mask else {"mask": args.roi_mask, "mode": args.roi_mode}
         item["reference"] = reference_entry
         item["rules"] = evaluation
         items.append(item)
         print("COLOR_METRICS image=%s L_p50=%.4f C_p99=%.4f result=%s"
-              % (image_path, metrics["L"]["p50"], metrics["C"]["p99"], evaluation["result"]), flush=True)
+              % (image_path, rounded_metrics["L"]["p50"], rounded_metrics["C"]["p99"], evaluation["result"]),
+              flush=True)
     return items
 
 

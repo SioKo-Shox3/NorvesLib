@@ -14319,3 +14319,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: 書き換え後の verify の 2 行を今の HEAD で回し、`COLOR_METRICS_COMPILE_OK`・`COLOR_METRICS_STATIC_OK` がどちらも終了コード 0（出力は `.harness/runs/20261201-120228/verify-G18-GR100-COLOR-METRICS-iter2.txt`）。新しい 4 ファイルは UTF-8 + BOM + CRLF。
 - Next: 起動画面の撮影の結果に掛ける確かめは `G18-GR100-CHECK`。
 - Notes: 項目の欄の書き換えは統合ブランチの同じ項目と同じ文面にしたので、統合で食い違わない。
+- U6 差し戻し 4 件の直し(丸め前の割合で判定・アルファのマスク・記録の上書き防止・JPEG の中身での判定): 着地(直し 0 回)
