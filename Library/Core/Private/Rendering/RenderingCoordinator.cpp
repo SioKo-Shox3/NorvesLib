@@ -30,6 +30,7 @@
 #include "Rendering/FrameUseRing.h"
 #include "Rendering/IViewPass.h"
 #include "Rendering/InstanceBufferRing.h"
+#include "Rendering/MegaGeometry/GeometryPageLayout.h"
 #include "Rendering/PathTracingCamera.h"
 #include "Rendering/PathTracingPass.h"
 #include "Rendering/PresentationComposer.h"
@@ -1720,7 +1721,11 @@ namespace NorvesLib::Core::Rendering
     {
         // GBuffer ではクラスタ単位で GPU が選ぶが、光線には影に使う段（既定は LOD0）をそのまま見せる（点光源の影と同じ範囲）。
         // 表面色は MegaGeometryPass の GBuffer と同じく材質の BaseColor を instance 色とし、texture は白とみなす。
-        constexpr uint32_t vertexStride = static_cast<uint32_t>(sizeof(Mesh3DVertex));
+        // プールの頂点は 32 バイト刻みだけ（MegaGeometryResourceStore::CreateMegaMesh が別の刻みを受けない）なので、
+        // BLAS と当たりの頂点の読み出しはプールをこの刻みでそのまま読む（複製しない）
+        static_assert(sizeof(Mesh3DVertex) == MegaGeometry::GeometryPageLayout::VertexStrideBytes,
+                      "MegaGeometry のプールの頂点の刻みと Mesh3DVertex の大きさが一致しません");
+        constexpr uint32_t vertexStride = static_cast<uint32_t>(MegaGeometry::GeometryPageLayout::VertexStrideBytes);
         RayTracingSceneInstanceSnapshot instance;
         instance.ObjectId = entry.ObjectId;
         instance.ObjectInstanceIndex = 0;
