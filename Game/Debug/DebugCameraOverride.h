@@ -70,7 +70,7 @@ namespace Game::Debug
         void Shutdown();
 
     private:
-        /// 入力の受け手。全部のイベントを集約役へ渡し、移動・視点の入力だけを消費する
+        /// 移動・視点の入力を消費する。マウスの移動量はカーソル固定中は生の移動、固定していない間は通常の移動から集約する
         class InputReceiver final : public NorvesLib::Core::Input::IInputController
         {
         public:
