@@ -86,9 +86,14 @@ namespace NorvesLib::Core::Platform
         /**
          * @brief 資産のルートからの相対パスを解決する。
          * 絶対パス・空・資産のルートが空のときはそのまま返す。先頭の "Assets/" か "Assets\" は除いて資産のルートの下に置く。
+         * 資産のルートが区切りで終わる(ドライブの根 "D:/")ときは区切りを重ねない。
          */
         Container::String ResolveAssetPath(const Container::String& path) const;
-        /** @brief 内容のルート(GetContentRoot)からの相対パスを解決する。絶対パス・空はそのまま返す */
+        /**
+         * @brief 内容のパス(リポジトリの根や配布物の根からの相対パス)を解決する。絶対パス・空はそのまま返す。
+         * "Assets" で始まるパスは資産のルートの下(ResolveAssetPath)、それ以外("Scripts/…" など資産の隣のファイル)は
+         * 内容のルート(GetContentRoot)の下に置く。
+         */
         Container::String ResolveContentPath(const Container::String& path) const;
         /** @brief 相対パスを実行ファイルのディレクトリから解決し、'/' 区切りで末尾の区切りなしに整える */
         Container::String ResolveExecutableRelativePath(const Container::String& path) const;
