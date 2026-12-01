@@ -14179,3 +14179,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: `/PDBALTPATH` は Visual Studio の生成器では `%` が `%%` に逃がされて `%_PDB%` が展開されないので、VS では `$(TargetName).pdb`、ほかの生成器では `%_PDB%` を渡す。
 - Notes: ビルド ID の git のハッシュは `git rev-parse --short` の長さ(このリポジトリでは 9 文字。例 `0.1.0+2d5a9b98e`)。
 - Notes: ログの 1 行は撮影・起動の確かめを回さない決まりで見ていない。人が見るときは、開発ビルド(Debug・RelWithDebInfo)の Game を起動して Game.log の先頭付近の `BUILD_INFO id=0.1.0+<ハッシュ> git=... dirty=... git_time=... config=...` の行を見る(Release では出ない)。
+
+## G19-GR112-BUILD-INFO 差し戻しの直し(2026-12-02、run 20261202-030232 の反復 2)
+
+- 直したこと(3f18ac223): 生成する BuildInfo.cpp にビルド ID の印 `NorvesBuildIdMarker`(`NORVES_BUILD_ID=<ID>`)を置き、Core を使うリンクに `/INCLUDE:NorvesBuildIdMarker` を足して Release の exe にも残す。`ArchiveReleaseSymbols.ps1` は (a) exe の印の ID と控えの JSON の ID が一致しないと拒否、(b) PDB の DBI の Age の一致に加えて情報ストリームの Age が exe より小さいと拒否、(c) 保管先が既にあるときは保管先の exe の SHA-256 と PDB の GUID・Age を確かめ直し、欠け・差し替えは失敗(複製の直後も同じ確かめを通してから symbols.json を書く)。出力をリダイレクトするときは UTF-8 で書く。
+- verify の 3 行(HEAD 3f18ac223、出力は .harness/runs/20261202-030232/aux-G19-GR112-BUILD-INFO-iter2-verify-{1,2,3}.txt): Debug・Release のビルドはともに EXIT=0(`error` 0 件)。台本は EXIT=0(ビルド ID 0.1.0+3f18ac223、dirty false、exe の印は控えと一致、GUID 一致、Age は exe 4・DBI 4・情報ストリーム 4、PDB のパスは素の Game.pdb)。
+- Release の Game.exe は 16,681,472 バイトのまま(基準 16,673,792 から +0.046%。±1% 以内)。続けて 2 回目の Release ビルドで Game.exe・Core.lib・BuildInfo.cpp・BuildInfo.Release.json の更新時刻は変わらない(再リンクなし。aux-G19-GR112-BUILD-INFO-iter2-release-norelink.txt)。
+- 拒否の試し(一時フォルダ。aux-G19-GR112-BUILD-INFO-iter2-reject-trials.txt): 控えだけ新しい組(exe .dirty・控え clean)は確かめも保管も EXIT=1、情報ストリームの Age を 1 減らした PDB は EXIT=1、印を消した exe は EXIT=1。保管は 1 回目「保管した」・2 回目「保管済み」で EXIT=0、保管先の Game.pdb を消す・Age の古い PDB に差し替える・Game.exe を 1 バイト書き換えるといずれも EXIT=1、戻すと EXIT=0。dirty を -AllowDirty なしで渡すと EXIT=1。
+- Done: G19-GR112-BUILD-INFO(差し戻しの 3 点を直した)。
+- Notes: ビルドの verify を Git Bash から回すときは `MSYS_NO_PATHCONV=1` を付ける(付けないと `/m:1` が `m:1` に書き換わり MSBuild が MSB1008 で落ちる)。
