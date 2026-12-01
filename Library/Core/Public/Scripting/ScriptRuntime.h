@@ -83,8 +83,10 @@ namespace NorvesLib::Core
     {
         /// 1 回の呼び出し（BeginPlay・Tick・FixedTick・EndPlay）の時間の上限（ミリ秒）。0 で無制限。既定の 2 ms は仮の値
         float TimeBudgetMilliseconds = 2.0f;
-        /// スクリプトのスタックの上限（バイト。asEP_MAX_STACK_SIZE）。0 は AngelScript の既定（無制限）
+        /// スクリプトのスタックの上限（バイト。asEP_MAX_STACK_SIZE）。0 は無制限。1〜3 は拒む
         uint32_t MaxStackBytes = 1024u * 1024u;
+        /// 呼び出しの段数の上限（asEP_MAX_CALL_STACK_SIZE）。0 は無制限になるため拒む
+        uint32_t MaxCallStackDepth = 1024;
     };
 
     class ScriptRuntime final

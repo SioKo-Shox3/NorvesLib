@@ -103,11 +103,12 @@ namespace NorvesLib::Core
             return methods;
         }
 
-        /// 1 回の呼び出しの見張り。Execute の間だけコンテキストのユーザーデータに置く
+        /// 1 回の呼び出しの見張り。直接の実行中、またはエンジンがコンテキストを借りている間に使う
         struct ScriptExecutionWatch
         {
             std::chrono::steady_clock::time_point Start;
             std::chrono::steady_clock::time_point Deadline;
+            float TimeBudgetMilliseconds = 0.0f;
             uint32_t LinesUntilClockCheck = 0;
             bool bHasDeadline = false;
             bool bTimedOut = false;
@@ -123,6 +124,7 @@ namespace NorvesLib::Core
         void StartExecutionWatch(ScriptExecutionWatch& watch, float timeBudgetMilliseconds)
         {
             watch.Start = std::chrono::steady_clock::now();
+            watch.TimeBudgetMilliseconds = timeBudgetMilliseconds;
             watch.LinesUntilClockCheck = 0;
             watch.bTimedOut = false;
             watch.bHasDeadline = timeBudgetMilliseconds > 0.0f;
@@ -136,9 +138,11 @@ namespace NorvesLib::Core
             }
         }
 
-        double GetElapsedMilliseconds(const ScriptExecutionWatch& watch)
+        double FinishExecutionWatch(ScriptExecutionWatch& watch)
         {
-            return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - watch.Start).count();
+            const auto now = std::chrono::steady_clock::now();
+            watch.bTimedOut = watch.bTimedOut || (watch.bHasDeadline && now >= watch.Deadline);
+            return std::chrono::duration<double, std::milli>(now - watch.Start).count();
         }
 
         /// 行のコールバック。期限を過ぎたら印を立てて止める（無限ループで Game を固めない）
@@ -150,8 +154,14 @@ namespace NorvesLib::Core
             }
 
             auto* watch = static_cast<ScriptExecutionWatch*>(context->GetUserData(kExecutionWatchUserDataType));
-            if (watch == nullptr || !watch->bHasDeadline || watch->bTimedOut)
+            if (watch == nullptr || !watch->bHasDeadline)
             {
+                return;
+            }
+            // 同じコンテキストで基底クラスのデストラクタに進んでも、期限切れなら止める
+            if (watch->bTimedOut)
+            {
+                context->Abort();
                 return;
             }
             if (watch->LinesUntilClockCheck > 0)
@@ -339,6 +349,11 @@ namespace NorvesLib::Core
                 catch (...)
                 {
                 }
+            }
+            if (asIScriptEngine* engine = m_EngineOwner.GetEngine())
+            {
+                // 終了が保留になったエンジンから、この実装への参照を外す
+                engine->SetContextCallbacks(nullptr, nullptr, nullptr);
             }
         }
 
@@ -751,7 +766,105 @@ namespace NorvesLib::Core
         {
             asIScriptEngine* engine = m_EngineOwner.GetEngine();
             return engine != nullptr &&
-                   engine->SetEngineProperty(asEP_MAX_STACK_SIZE, static_cast<asPWORD>(m_ExecutionLimits.MaxStackBytes)) >= 0;
+                   engine->SetEngineProperty(asEP_MAX_STACK_SIZE, m_ExecutionLimits.MaxStackBytes) >= 0 &&
+                   engine->SetEngineProperty(asEP_MAX_CALL_STACK_SIZE, m_ExecutionLimits.MaxCallStackDepth) >= 0;
+        }
+
+        struct EngineExecutionState
+        {
+            const char* Path = "";
+            const char* ClassName = "";
+            bool bTimedOut = false;
+            bool bContextUnavailable = false;
+        };
+
+        class EngineExecutionScope final
+        {
+        public:
+            EngineExecutionScope(EngineExecutionState& state, const char* path, const char* className)
+                : m_State(state)
+                , m_PreviousState(state)
+            {
+                m_State = {path, className};
+            }
+
+            ~EngineExecutionScope()
+            {
+                m_State = m_PreviousState;
+            }
+
+        private:
+            EngineExecutionState& m_State;
+            EngineExecutionState m_PreviousState;
+        };
+
+        static asIScriptContext* RequestEngineContext(asIScriptEngine* engine, void* param)
+        {
+            auto& runtime = *static_cast<Impl*>(param);
+            if (runtime.m_EngineWatchDepth < kMaxEngineWatchDepth)
+            {
+                if (asIScriptContext* context = CreateWatchedContext(*engine))
+                {
+                    auto& watch = runtime.m_EngineWatches[runtime.m_EngineWatchDepth++];
+                    StartExecutionWatch(watch, runtime.m_ExecutionLimits.TimeBudgetMilliseconds);
+                    context->SetUserData(&watch, kExecutionWatchUserDataType);
+                    return context;
+                }
+            }
+
+            runtime.m_EngineExecution.bContextUnavailable = true;
+            return nullptr;
+        }
+
+        static void ReturnEngineContext(asIScriptEngine*, asIScriptContext* context, void* param)
+        {
+            auto& runtime = *static_cast<Impl*>(param);
+            auto& watch = *static_cast<ScriptExecutionWatch*>(context->GetUserData(kExecutionWatchUserDataType));
+            const double elapsedMilliseconds = FinishExecutionWatch(watch);
+            if (watch.bTimedOut)
+            {
+                runtime.m_EngineExecution.bTimedOut = true;
+                try
+                {
+                    const asIScriptFunction* function = context->GetFunction();
+                    const char* name = function != nullptr ? function->GetName() : nullptr;
+                    LogTimeout(runtime.m_EngineExecution.Path, runtime.m_EngineExecution.ClassName,
+                               name != nullptr && *name ? name : "EngineContext", watch, elapsedMilliseconds);
+                }
+                catch (...)
+                {
+                    // ログの失敗にかかわらずコンテキストは解放する
+                }
+            }
+
+            context->SetUserData(nullptr, kExecutionWatchUserDataType);
+            context->Release();
+            // 解放中に別のコンテキストが要求される場合も、この段の見張りを使わせない
+            --runtime.m_EngineWatchDepth;
+        }
+
+        EScriptRuntimeResult BuildBindingModule(asIScriptModule& module, const char* path, const char* className)
+        {
+            EngineExecutionScope scope(m_EngineExecution, path, className);
+            const int result = module.Build();
+            // AngelScript のグローバル初期化は、コンテキストが取れなくても成功を返すことがある
+            if (m_EngineExecution.bTimedOut || m_EngineExecution.bContextUnavailable)
+            {
+                return EScriptRuntimeResult::CompileFailed;
+            }
+            if (result == asOUT_OF_MEMORY)
+            {
+                return EScriptRuntimeResult::ExecutionFailed;
+            }
+            return result < 0 ? EScriptRuntimeResult::CompileFailed : EScriptRuntimeResult::Success;
+        }
+
+        bool CreateBindingObject(
+            asIScriptEngine& engine, asITypeInfo& type, const char* path, const char* className, asIScriptObject*& outObject)
+        {
+            EngineExecutionScope scope(m_EngineExecution, path, className);
+            outObject = static_cast<asIScriptObject*>(engine.CreateScriptObject(&type));
+            return !m_EngineExecution.bTimedOut && !m_EngineExecution.bContextUnavailable;
         }
 
         class ContextReleaseGuard final
@@ -816,15 +929,13 @@ namespace NorvesLib::Core
             return slot.Generation == generation && slot.Component != nullptr ? &slot : nullptr;
         }
 
-        void LogTimeout(const BindingSlot* slot, const char* functionName, double elapsedMilliseconds) const
+        static void LogTimeout(const char* path, const char* className, const char* functionName,
+                               const ScriptExecutionWatch& watch, double elapsedMilliseconds)
         {
-            const Container::String path = slot != nullptr ? slot->Component->ScriptPath.Get() : Container::String();
-            const Container::String className =
-                slot != nullptr ? slot->Component->ScriptClassName.Get() : Container::String();
             NORVES_LOG_WARNING("Scripting",
                                "SCRIPT_TIMEOUT path=%s class=%s function=%s budget_ms=%.3f elapsed_ms=%.3f",
-                               path.c_str(), className.c_str(), functionName,
-                               static_cast<double>(m_ExecutionLimits.TimeBudgetMilliseconds), elapsedMilliseconds);
+                               path, className, functionName,
+                               static_cast<double>(watch.TimeBudgetMilliseconds), elapsedMilliseconds);
         }
 
         void LogException(const BindingSlot* slot, const char* functionName, int line, const char* text) const
@@ -888,10 +999,10 @@ namespace NorvesLib::Core
                     StartExecutionWatch(watch, m_ExecutionLimits.TimeBudgetMilliseconds);
                     context->SetUserData(&watch, kExecutionWatchUserDataType);
                     executionResult = context->Execute();
-                    elapsedMilliseconds = GetElapsedMilliseconds(watch);
+                    elapsedMilliseconds = FinishExecutionWatch(watch);
                     context->SetUserData(nullptr, kExecutionWatchUserDataType);
                 }
-                if (executionResult != asEXECUTION_FINISHED)
+                if (executionResult != asEXECUTION_FINISHED || watch.bTimedOut)
                 {
                     // Unprepare の後は関数が捨てられ得るので、ログに使う名前と例外の中身をここで写す
                     const char* name = function->GetName();
@@ -919,7 +1030,7 @@ namespace NorvesLib::Core
             {
             }
 
-            if (executionResult == asEXECUTION_FINISHED)
+            if (executionResult == asEXECUTION_FINISHED && !watch.bTimedOut)
             {
                 return EScriptRuntimeResult::Success;
             }
@@ -927,9 +1038,13 @@ namespace NorvesLib::Core
             BindingSlot* currentSlot = FindSlotAfterCall(slotIndex, generation);
             try
             {
-                if (executionResult == asEXECUTION_ABORTED && watch.bTimedOut)
+                if (watch.bTimedOut)
                 {
-                    LogTimeout(currentSlot, functionName.c_str(), elapsedMilliseconds);
+                    const Container::String path =
+                        currentSlot != nullptr ? currentSlot->Component->ScriptPath.Get() : Container::String();
+                    const Container::String className =
+                        currentSlot != nullptr ? currentSlot->Component->ScriptClassName.Get() : Container::String();
+                    LogTimeout(path.c_str(), className.c_str(), functionName.c_str(), watch, elapsedMilliseconds);
                 }
                 else if (executionResult == asEXECUTION_EXCEPTION)
                 {
@@ -1276,12 +1391,11 @@ namespace NorvesLib::Core
                     : EScriptRuntimeResult::CompileFailed;
             }
 
-            const int buildResult = module->Build();
-            if (buildResult < 0)
+            const EScriptRuntimeResult buildResult =
+                BuildBindingModule(*module, source.LogicalPath.c_str(), change.ScriptClassName.c_str());
+            if (buildResult != EScriptRuntimeResult::Success)
             {
-                return buildResult == asOUT_OF_MEMORY
-                    ? EScriptRuntimeResult::ExecutionFailed
-                    : EScriptRuntimeResult::CompileFailed;
+                return buildResult;
             }
 
             outCandidate.Type = module->GetTypeInfoByName(change.ScriptClassName.c_str());
@@ -1296,7 +1410,11 @@ namespace NorvesLib::Core
                 return EScriptRuntimeResult::BindFailed;
             }
 
-            outCandidate.Object = static_cast<asIScriptObject*>(engine->CreateScriptObject(outCandidate.Type));
+            if (!CreateBindingObject(*engine, *outCandidate.Type, source.LogicalPath.c_str(),
+                                     change.ScriptClassName.c_str(), outCandidate.Object))
+            {
+                return EScriptRuntimeResult::BindFailed;
+            }
             if (outCandidate.Object == nullptr)
             {
                 return EScriptRuntimeResult::ExecutionFailed;
@@ -1439,6 +1557,11 @@ namespace NorvesLib::Core
         Container::VariableArray<Scripting::ScriptSourceBindingView> m_BindingViews;
         /// 実行の上限（初期化の前に設定でき、Shutdown・再初期化をまたいで残る）
         ScriptExecutionLimits m_ExecutionLimits;
+        /// エンジンが入れ子で借りるコンテキストの見張り。借りた順の逆に返る
+        static constexpr uint32_t kMaxEngineWatchDepth = 32;
+        ScriptExecutionWatch m_EngineWatches[kMaxEngineWatchDepth];
+        uint32_t m_EngineWatchDepth = 0;
+        EngineExecutionState m_EngineExecution;
         uint32_t m_LastIssuedBindingGeneration = 0;
         Thread::Thread::ThreadId m_OwnerThreadId;
         bool m_bOwnerThreadCaptured = false;
@@ -1503,14 +1626,10 @@ namespace NorvesLib::Core
                 return EScriptRuntimeResult::LoadFailed;
             }
 
-            // 当てられなくても時間の上限が深い再帰も止めるので、警告にして続ける
-            if (!m_Impl->ApplyStackLimit())
-            {
-                NORVES_LOG_WARNING("Scripting", "スクリプトのスタックの上限を当てられません: max_stack_bytes=%u",
-                                   m_Impl->m_ExecutionLimits.MaxStackBytes);
-            }
-
-            if (!m_Impl->RegisterTypes())
+            if (!m_Impl->ApplyStackLimit() ||
+                m_Impl->m_EngineOwner.GetEngine()->SetContextCallbacks(
+                    Impl::RequestEngineContext, Impl::ReturnEngineContext, m_Impl.get()) < 0 ||
+                !m_Impl->RegisterTypes())
             {
                 if (m_Impl->m_EngineOwner.Shutdown())
                 {
@@ -1924,21 +2043,24 @@ namespace NorvesLib::Core
                 }
                 throw;
             }
+            const Container::String className = component.ScriptClassName.Get();
             if (module->AddScriptSection(
                     sourceSnapshot.LogicalPath.c_str(), sourceSnapshot.Bytes.c_str(), sourceSnapshot.Bytes.size()) < 0 ||
-                module->Build() < 0)
+                m_Impl->BuildBindingModule(*module, sourceSnapshot.LogicalPath.c_str(), className.c_str()) !=
+                    EScriptRuntimeResult::Success)
             {
                 m_Impl->SetResult(EScriptRuntimeResult::CompileFailed);
                 return EScriptRuntimeResult::CompileFailed;
             }
 
-            asITypeInfo* type = module->GetTypeInfoByName(component.ScriptClassName.Get().c_str());
+            asITypeInfo* type = module->GetTypeInfoByName(className.c_str());
             const ScriptClassMethods methods = ResolveClassMethods(type);
-            asIScriptObject* object = HasPublicDefaultConstructor(type)
-                ? static_cast<asIScriptObject*>(engine->CreateScriptObject(type))
-                : nullptr;
+            asIScriptObject* object = nullptr;
+            const bool bObjectCreationSucceeded = HasPublicDefaultConstructor(type) &&
+                m_Impl->CreateBindingObject(
+                    *engine, *type, sourceSnapshot.LogicalPath.c_str(), className.c_str(), object);
             candidate.SetObject(object);
-            if (type == nullptr || methods.Tick == nullptr || object == nullptr)
+            if (!bObjectCreationSucceeded || methods.Tick == nullptr || object == nullptr)
             {
                 m_Impl->SetResult(EScriptRuntimeResult::BindFailed);
                 return EScriptRuntimeResult::BindFailed;
@@ -2167,7 +2289,8 @@ namespace NorvesLib::Core
             m_Impl->SetResult(EScriptRuntimeResult::WrongThread);
             return EScriptRuntimeResult::WrongThread;
         }
-        if (!std::isfinite(limits.TimeBudgetMilliseconds) || limits.TimeBudgetMilliseconds < 0.0f)
+        if (!std::isfinite(limits.TimeBudgetMilliseconds) || limits.TimeBudgetMilliseconds < 0.0f ||
+            limits.MaxCallStackDepth == 0 || (limits.MaxStackBytes > 0 && limits.MaxStackBytes < 4))
         {
             return EScriptRuntimeResult::InvalidArgument;
         }
