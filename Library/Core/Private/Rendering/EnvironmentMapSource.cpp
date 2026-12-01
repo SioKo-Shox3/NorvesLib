@@ -3,11 +3,13 @@
 
 #include "Engine/NorvesEngine.h"
 #include "Logging/LogMacros.h"
+#include "Platform/PlatformFile.h"
 #include "Platform/RuntimePaths.h"
 
 #include "stb_image.h"
 
 #include <cmath>
+#include <cstdio>
 #include <utility>
 
 namespace NorvesLib::Core::Rendering
@@ -56,10 +58,16 @@ namespace NorvesLib::Core::Rendering
         int width = 0;
         int height = 0;
         int channels = 0;
-        float* hdrData = stbi_loadf(resolvedPath.c_str(), &width, &height, &channels, 4);
+        // 非 ASCII の資産のルートでも開けるよう、UTF-8 のパスで開いたファイルから読む。
+        float* hdrData = nullptr;
+        if (std::FILE* file = Platform::OpenFileUtf8(resolvedPath, "rb"))
+        {
+            hdrData = stbi_loadf_from_file(file, &width, &height, &channels, 4);
+            std::fclose(file);
+        }
         if (hdrData == nullptr)
         {
-            NORVES_LOG_ERROR("EnvironmentMap", "Failed to load HDR environment map");
+            NORVES_LOG_ERROR("EnvironmentMap", "HDR の環境マップを読めません");
             return false;
         }
         if (width <= 0 || height <= 0)
