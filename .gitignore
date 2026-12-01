@@ -95,6 +95,8 @@ ipch/
 *.res
 *.pch
 *.manifest
+# 実行ファイルに埋め込む共有のアプリケーション マニフェストはソースとして追跡する。
+!Library/Core/Resources/NorvesApp.manifest
 
 # コード解析ツールのファイル
 .clang-format
