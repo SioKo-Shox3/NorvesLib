@@ -15,6 +15,11 @@
 #include "Input/InputRouter.h"
 #include "Logging/LogMacros.h"
 #include "CoreTypes.h"
+#if NORVES_BUILD_DEVELOPMENT
+#include "Debug/DebugLabelQueue.h"
+#include "Engine/NorvesEngine.h"
+#include "Rendering/DebugDrawQueue.h"
+#endif
 
 #include "imgui.h"
 #include "IconsFontAwesome6.h"
@@ -53,6 +58,49 @@ namespace NorvesLib::Modules::Gui
 
         // フォント基準サイズ(px)。DPI スケールを乗じて実ラスタサイズにする。
         constexpr float kBaseFontSize = 16.0f;
+
+#if NORVES_BUILD_DEVELOPMENT
+        /// デバッグの文字のキューの受け付けを切り替える（ImGui のモジュールが動いている間だけ受け付ける）
+        void SetDebugLabelAccepting(bool bAccepting)
+        {
+            Core::GEngine.GetDebugDraw().GetLabels().SetAccepting(bAccepting);
+        }
+
+        /// デバッグの文字を主カメラで画面へ投影し、前景の描画リストへ影つきで描く。描いたらキューを消す
+        void DrawDebugLabels(const ImGuiIO &io)
+        {
+            NorvesLib::Debug::DebugLabelQueue &labels = Core::GEngine.GetDebugDraw().GetLabels();
+            if (labels.GetLabelCount() == 0)
+            {
+                return;
+            }
+            if (Core::Engine::GEngine != nullptr)
+            {
+                const Core::Rendering::CameraProxy &camera =
+                    Core::Engine::GEngine->GetRenderWorld().GetRenderingCoordinator().GetMainCamera();
+                ImDrawList *drawList = ::ImGui::GetForegroundDrawList();
+                const ImU32 shadowColor = ::ImGui::ColorConvertFloat4ToU32(ImVec4(0.0f, 0.0f, 0.0f, 0.8f));
+                for (const NorvesLib::Debug::DebugLabel &label : labels.GetLabels())
+                {
+                    ::NorvesLib::Math::Vector2 screen;
+                    if (!NorvesLib::Debug::ProjectWorldToScreen(
+                            camera, label.Position, io.DisplaySize.x, io.DisplaySize.y, screen))
+                    {
+                        continue;
+                    }
+                    // 文字の大きさの半分だけずらして、投影した点に文字の中央をそろえる
+                    const ImVec2 textSize = ::ImGui::CalcTextSize(label.Text);
+                    const ImVec2 origin(screen.x - textSize.x * 0.5f, screen.y - textSize.y * 0.5f);
+                    const ImU32 textColor = ::ImGui::ColorConvertFloat4ToU32(
+                        ImVec4(label.Color.x, label.Color.y, label.Color.z, label.Color.w));
+                    drawList->AddText(ImVec2(origin.x + 1.0f, origin.y + 1.0f), shadowColor, label.Text);
+                    drawList->AddText(origin, textColor, label.Text);
+                }
+            }
+            // 描けなかったフレームも消す（積み残しを次のフレームへ持ち越さない）
+            labels.Clear();
+        }
+#endif
 
         // 表示用フォント(ImGuiFontSlot::DisplayTitle..DisplayCaption)の基準サイズ(px)。窓の高さ 1080 を等倍にして
         // DPI スケールを乗じる。並びは ImGuiFontSlot の 1..4 と同じ。
@@ -324,6 +372,10 @@ namespace NorvesLib::Modules::Gui
                 NORVES_LOG_INFO(kLogCategory,
                                 "ImGuiModule Initialize: context + backend ready (custom fonts uploaded, uiScale=%.2f)",
                                 m_DpiScale);
+#if NORVES_BUILD_DEVELOPMENT
+                // ImGui が動いている間だけ、世界の位置のデバッグの文字を受け付ける
+                SetDebugLabelAccepting(true);
+#endif
                 return true;
             }
 
@@ -440,6 +492,11 @@ namespace NorvesLib::Modules::Gui
                     }
                 }
 
+#if NORVES_BUILD_DEVELOPMENT
+                // 世界の位置のデバッグの文字は、窓より手前の前景へ描く
+                DrawDebugLabels(io);
+#endif
+
                 ::ImGui::Render();
 
                 // 本フレームのライブ ImDrawData を overlay pass へ借用設定する(次 NewFrame まで
@@ -454,6 +511,10 @@ namespace NorvesLib::Modules::Gui
                 // C3: 入力はイベント駆動(IInputController)になり OnCharEvent 購読は持たないため
                 // ここでの購読解除はない(ルーター登録解除は Uninstall が担う)。
 
+#if NORVES_BUILD_DEVELOPMENT
+                // 文字を受け付けるのをやめ、残りを消す
+                SetDebugLabelAccepting(false);
+#endif
                 m_OverlayPass.Shutdown();
                 Core::Container::VariableArray<ImGuiImageRegistration>().swap(GetRegisteredImGuiImages());
 
