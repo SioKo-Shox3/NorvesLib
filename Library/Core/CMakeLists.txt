@@ -575,6 +575,7 @@ set(PRIVATE_SOURCES
     Private/Thread/Thread.cpp
     Private/Thread/WorkStealingQueue.cpp
     # RHI
+    Private/RHI/DeviceSelectionPolicy.cpp
     Private/RHI/RHIDeviceFactory.cpp
     # RHI Vulkan
     Private/RHI/Vulkan/VulkanBuffer.cpp
@@ -1099,6 +1100,7 @@ set(PUBLIC_HEADERS
     Public/Thread/WorkStealingQueue.h
     # RHI
     Public/RHI/RHIDeviceDesc.h
+    Public/RHI/DeviceSelectionPolicy.h
     Public/RHI/RHIDeviceFactory.h
     Public/RHI/RHITypes.h
     Public/RHI/FormatInfo.h
