@@ -9982,7 +9982,7 @@
 - notes: ロードマップ 3302 行（2 入力の記録・再生・決定論）と完了条件 3415〜3417 行・3421 行。選定課題 G18-S5（固定のフレーム時間の引数）は、ロードマップの `--fixed-frame-time` を作らず、G4 が入れた `--fixed-frame-dt=`（ApplicationProcessor.cpp:709-713）を使う（同じ口を二重にしない）。完了条件の FixedFrameTimeTest（毎フレーム 1 ステップ）は `G4-GR02-FIXED-FRAME-CLOCK` の試験（刻み 1/30 で毎フレーム 2 ステップなど）が既に押さえているので足さない。注入の層で記録するので、アクションの写像（GR03）・ゲームパッド（GR04）の後から入った処理も再生で壊れない。保証するのはゲームの状態だけで、画像は RenderThread の非同期・描画フレームの飛ばしで一致を保証しない（ロードマップ 3464 行のリスク）。今の自由飛行カメラの台本（`--camera-script=`、`Game/Input/CameraScript.h`）はカメラ専用の入力の台本で、これとは別に残す。開始は既存の `--wait-for-asset-settle` で揃える。ApplicationProcessor.cpp は大きく共有のファイルなので、新しい処理は別のクラスに置き、引数の解釈と 3 か所のフックだけを足す。`CaptureScene.ps1` も共有なので差分を小さくする。危険地帯（入力の根幹・ApplicationProcessor）なので評価者を通す。試験を足す理由: 再生の取りこぼし・ライブの入力の混入は、再走行の CSV がたまたま近いと気づけず黙って起きる。
 
 ## G18-GR99-DEBUG-VIS: デバッグ描画にカプセル・箱・矢印・折れ線・円・文字と、深度を無視する重ね描き・数秒残す描画を足し、物理の形の可視化・ポーズとコマ送り・どの場面でも使えるフリーカメラを入れる
-- status: blocked
+- status: todo
 - gr: GR99
 - done-when: (1) `DebugDrawQueue`(`Library/Core/Public/Rendering/DebugDrawQueue.h`。今は AddLine・AddAABB・AddSphere と上限 `kMaxDebugLineVertices = 1<<16`)に、`AddCapsule`・`AddOBB`・`AddArrow`・`AddPolyline`・`AddCircle` を AddLine の合成で足す。
   - 上限を超えたら、警告を列ごとに 1 回だけ出し、以後は形ごと捨てる。Clear で元に戻る。
@@ -9997,7 +9997,7 @@
   (3) ポーズとコマ送り: `ApplicationProcessor` に `RequestSimulationSteps(n)` を足し、ポーズ中に n 回だけ固定ステップを進める(1 Tick = 1 固定ステップ、余りは変えない)。表せない加算は、キューを変えずに false を返す。
   - ポーズ中は GameMode の更新(段 PreSimulation)も止め、コマ送りを受けたフレームだけ進める。
   - ポーズ・1 歩・フリーカメラは、入力の Debug の文脈のアクション(既定のキーは仮)と ImGui の窓の両方から切り替える。
-  - 3 つのアクションは、どの文脈が上にあっても、入力の対応表と同じ規則(修飾キーつきのキー・ゲームパッドのボタン)で割り当てを照合する。Gameplay の文脈の場面で `Ctrl+F8` やゲームパッドのボタンへ割り当て直しても効く。直すのは `Game/Debug` の中で、Library の入力の対応表は変えない。
+  - 3 つのアクションは、どの文脈が上にあっても、入力の対応表と同じ規則(修飾キーつきのキー・ゲームパッドのボタン)で割り当てを照合する。Gameplay の文脈の場面で `Ctrl+F8` やゲームパッドのボタンへ割り当て直しても効く。直すのは `Game/Debug` と `Game/Input/GameInputSettings` の中で、Library の入力の対応表は変えない。
   (4) `Game/Debug/DebugCameraOverride` を足す。既存の `FreeFlyCameraController` を使い、有効なときだけ入力を消費して、OnPreRender で主カメラを上書きする。
   - 無効のときは何も変えない。
   - シーンが自由飛行のカメラを持つときも、二重に動かさない(有効にするとき下の受け手の押下を解き、有効の間は移動・視点の入力を占有する)。
@@ -10006,9 +10006,13 @@
   (5) 新しいデバッグの処理は開発ビルド(`NORVES_BUILD_DEVELOPMENT`)の中に置き、Release に入れない(撮影の抑止の判定だけは全構成で同じ)。既定の起動画面は、可視化を有効にしないかぎり変えない。
   - 確かめは、Debug の Game のビルドと、`line_overlay.frag` の glslc がエラー 0 で通ることまで。
   - 試験は作らない・回さない。見た目と操作は G18-GR99-CHECK で人が見る。
+  (6) この再開で閉じる 2 点:
+  - (6a) Release の入力設定: 保存の正本(`GameInputSettings` の `m_Configuration` の Defaults・Current)は読み込んだまま持ち、Debug の文脈の 3 アクションを外すのは `ConfigureWithContext`・`ConfigurePreservingContexts` に渡す写しだけにする(起動の読み込み・`ApplyCandidate`・既定へ戻す・割り当ての取り込みの全経路)。開発ビルドで変えた 3 アクションの割り当ては、Release で `Save()` しても消えない。
+  - (6b) Release の重ね描きの後始末: `DebugDrawQueue::Clear` の重ね描きの列と警告の印の処理、`FramePacket` のリセットの `DebugOverlayLineVertices.clear()`、`RenderingCoordinator` の重ね描きの列のパケットへの転送(転送前の clear を含む)と `SnapshotDebugOverlayLineVertices` の設定を `NORVES_BUILD_DEVELOPMENT` の中に置く(列のメンバ自体は残してよい)。
+  - (1)〜(5) は run 20261202-030224 の反復 2 までに確かめ済み(claude は PASS、codex は (6a)(6b) 以外を解消と判定)。この再開の評価は、(6a)(6b) の差分と、その差分が (1)〜(5) を壊していないことだけを見る。差分の外で新しく見つけた端の場合は non-blocking の残課題として書き、PROGRESS の Notes の `要起票:` に回す。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - verify: `C:\VulkanSDK\1.4.309.0\Bin\glslc.exe -fshader-stage=frag -I Assets/Shaders Assets/Shaders/line_overlay.frag -o .harness/line_overlay.spv`
-- paths: Library/Core/Public/Rendering/DebugDrawQueue.h, Library/Core/Private/Rendering/DebugDrawQueue.cpp, Library/Core/Public/Rendering/DebugDrawPass.h, Library/Core/Private/Rendering/DebugDrawPass.cpp, Library/Core/Public/Rendering/FramePacket.h, Library/Core/Public/Rendering/ViewRenderContext.h, Library/Core/Public/Rendering/RenderingCoordinator.h, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Library/Core/Public/Debug, Library/Core/Private/Debug, Library/Core/Public/Engine/ApplicationProcessor.h, Library/Core/Private/Engine/ApplicationProcessor.cpp, Library/Core/CMakeLists.txt, Library/Modules/Physics/Private/Physics/PhysicsModule.cpp, Library/Modules/ImGui/Private/ImGuiModule/ImGuiModule.cpp, Library/Modules/AI/Private/AI/AIModule.h, Library/Modules/AI/Private/AI/AIModule.cpp, Assets/Shaders/line_overlay.frag, Assets/Config/DefaultInputBindings.json, Game/Debug, Game/Input/CameraInputCollector.h, Game/Input/CameraInputCollector.cpp, Game/GameApplicationHandler.h, Game/GameApplicationHandler.cpp, TASKS.md, PROGRESS.md
+- paths: Library/Core/Public/Rendering/DebugDrawQueue.h, Library/Core/Private/Rendering/DebugDrawQueue.cpp, Library/Core/Public/Rendering/DebugDrawPass.h, Library/Core/Private/Rendering/DebugDrawPass.cpp, Library/Core/Public/Rendering/FramePacket.h, Library/Core/Public/Rendering/ViewRenderContext.h, Library/Core/Public/Rendering/RenderingCoordinator.h, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Library/Core/Public/Debug, Library/Core/Private/Debug, Library/Core/Public/Engine/ApplicationProcessor.h, Library/Core/Private/Engine/ApplicationProcessor.cpp, Library/Core/CMakeLists.txt, Library/Modules/Physics/Private/Physics/PhysicsModule.cpp, Library/Modules/ImGui/Private/ImGuiModule/ImGuiModule.cpp, Library/Modules/AI/Private/AI/AIModule.h, Library/Modules/AI/Private/AI/AIModule.cpp, Assets/Shaders/line_overlay.frag, Assets/Config/DefaultInputBindings.json, Game/Debug, Game/Input/CameraInputCollector.h, Game/Input/CameraInputCollector.cpp, Game/Input/GameInputSettings.h, Game/Input/GameInputSettings.cpp, Game/GameApplicationHandler.h, Game/GameApplicationHandler.cpp, TASKS.md, PROGRESS.md
 - effort: xhigh
 - notes: ロードマップ 3304 行（3 可視化）と完了条件 3418 行。選定課題 G18-S7（デバッグのフリーカメラ）は、新しいカメラを作らず `FreeFlyCameraController`（SCN-FREE-CAMERA が足した入力の部品。シーンごとの `Game/Scenes/FreeCameraRig` もこれを使う）を上書きの形で使う。シーンが既に自由飛行のカメラを持つときは、上書きを有効にしても二重に動かさない。時刻の固定は `G18-GR99-TUNING-GROUPS`（GR49）。今のデバッグ描画は `SCN-ECS-FIF-DEBUGDRAW` で借りる形になっているので、その約束（パスを書く人向けの約束）に合わせる。危険地帯（RenderThread の描画のパス・ApplicationProcessor）なので評価者を通す。既定の起動画面は、可視化を有効にしないかぎり変えない（絶対規則 7）。試験を足す理由: 上限を超えた線が黙って消え、固定ステップの中で描いた重複は数えないと気づけない。
 
