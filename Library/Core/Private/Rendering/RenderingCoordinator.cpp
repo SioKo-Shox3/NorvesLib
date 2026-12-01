@@ -2117,6 +2117,10 @@ namespace NorvesLib::Core::Rendering
         uint64_t pendingTriangles = 0;
         // この回の番号。使った項目に印を付け、最後に印の無い（この回に使わなかった）項目を消す
         const uint64_t useSerial = ++m_BottomLevelUseSerial;
+        // 表が空の回（起動直後・RT の物が無い回を挟んだシーンの切り替えの後）だけ、今までどおり全部を同期で作る
+        // （最初のフレームから RT の影・RTGI・DDGI・パストレーサーが全部の物を見る）。
+        // 表に項目がある回は、当たる物が 1 つも無くても（幾何が全部入れ替わった回も）予算で分ける
+        const bool bInitialBuild = m_BottomLevelCache.empty();
 
         // 段 1: 入力を検査し、表にある幾何に印を付ける。まだ BLAS の無い幾何は、出てきた順に鍵ごとに 1 つだけ集める
         // （同じ幾何の多数のインスタンスは、鍵で引いた 1 つの BLAS を共有する）
@@ -2125,7 +2129,6 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<BottomLevelGeometryKey> missingKeys;
         Container::VariableArray<uint32_t> missingInstanceIndices;
         Container::VariableArray<uint64_t> missingTriangleCounts;
-        bool bAnyCacheHit = false;
         for (size_t index = 0; index < instances.size(); ++index)
         {
             const RayTracingSceneInstanceSnapshot& instance = instances[index];
@@ -2144,7 +2147,6 @@ namespace NorvesLib::Core::Rendering
                 // 表の要素は挿入で動かないので、指す先をこの回の間使ってよい
                 cached->second.LastUsedSerial = useSerial;
                 instanceBottomLevels[index] = &cached->second;
-                bAnyCacheHit = true;
             }
             else if (missingIndexByKey.emplace(geometryKey, static_cast<uint32_t>(missingKeys.size())).second)
             {
@@ -2154,13 +2156,10 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
-        // まだ BLAS の無い幾何のうち、この回に作る物を選ぶ。
-        // 表が空の回（起動直後・シーンの切り替えの後）と、表のどれにも当たらない回は、今までどおり全部を同期で作る
-        // （最初のフレームから RT の影・RTGI・DDGI・パストレーサーが全部の物を見る）。
+        // まだ BLAS の無い幾何のうち、この回に作る物を選ぶ。表が空の回は全部を同期で作る。
         // それ以外の回は、AI の生成の高密度のメッシュのような重い初回の構築が 1 フレームに集まって RenderThread を止めないように、
         // 出てきた順にフレームの予算（本数と三角形の数）に収まる分だけをコマンドリストに記録して作り、残りは次の回へ回す
         const uint32_t missingCount = static_cast<uint32_t>(missingKeys.size());
-        const bool bInitialBuild = !bAnyCacheHit;
         const RayTracingBlasBuildBudget blasBuildBudget{};
         const uint32_t buildCount = bInitialBuild
             ? missingCount
