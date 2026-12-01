@@ -18,6 +18,8 @@
 # nvtrn.v0.height16 は地形を NVTRN へ焼き、地形のスペックと height_source.path の高さ入力を変更の検出に含める。
 # nvgfld.v0 は草の配置を NVGFLD へ焼き、配置・種別表と、地形スペック・高さ入力か配置用の PNG 群を変更の検出に含める。
 # nvsct.v0.inst16 は散布を NVSCT へ焼き、散布・地形のスペックと高さ入力を変更の検出に含める。
+# 地形スペックを読む 3 つとも、スペックの recipe.paint[].path が指すペイントの PNG も印の元の後ろへ recipe.paint の順に足して
+# 変更の検出に含め、ファイルが無ければ止める（ペイントの無いスペックの印は変わらない）。
 # 地形スペックから草の場・散布を焼くときはクッカー内で NVTRN を作るため、worlds の項目の並び順に依存しない。
 #
 # 差分クック: 元のファイル・一覧の項目・共通設定・品質の内容から印を求め、変わらないものは前回の結果を使う。
@@ -230,6 +232,95 @@ function Get-StringField {
     }
 
     return $value
+}
+
+# 地形のスペックの recipe.paint[].path が指すペイントの PNG を、変更の検出に使うパスの並び（recipe.paint の順）で返す。
+# パスの解き方は AssetCook の ReadSpecPath（Tools/AssetCook/TerrainSpec.cpp）と同じ: 完全な絶対パスはそのまま、
+# 相対パスは地形のスペックの置き場所が基準で、ルートだけ・ドライブだけの半端なパスは拒否する。
+# リポジトリ相対パスを返す。別のドライブなどで相対化できなければ絶対パスのまま返す。ペイントが無ければ何も返さない。
+# \\?\ と \\.\ の形は接頭辞とルートを保ち、ルートより後ろの . と .. を字句的に畳んで絶対パスのまま返す。
+function Get-TerrainPaintStampTexts {
+    param([object]$TerrainSpec, [string]$TerrainSpecPath, [string]$Context)
+
+    # 空のオブジェクト（"recipe": {} など）でも StrictMode で落ちないよう、項目は PSObject.Properties[...] で引く。
+    $recipeProperty = $TerrainSpec.PSObject.Properties["recipe"]
+    if (($null -eq $recipeProperty) -or ($null -eq $recipeProperty.Value)) {
+        return
+    }
+    $paintProperty = $recipeProperty.Value.PSObject.Properties["paint"]
+    if ($null -eq $paintProperty) {
+        return
+    }
+    $paints = $paintProperty.Value
+    if ($paints -isnot [System.Array]) {
+        throw "$Context の地形のスペックの recipe.paint はペイントの配列にしてください"
+    }
+
+    $specDirectory = Split-Path -Parent $TerrainSpecPath
+    $repoUri = [System.Uri]::new($RepoRoot + [System.IO.Path]::DirectorySeparatorChar)
+    for ($index = 0; $index -lt $paints.Count; $index++) {
+        $paintContext = "$Context の地形のスペックの recipe.paint[$index]"
+        $paint = $paints[$index]
+        if (($null -eq $paint) -or ($null -eq $paint.PSObject.Properties["path"])) {
+            throw "$paintContext に必須の項目がありません: path"
+        }
+        $paintText = Get-StringField -Object $paint -Name "path" -Context $paintContext
+        $bFullyQualified = ($paintText -match '^[A-Za-z]:[\\/]') -or ($paintText -match '^[\\/]{2}[^\\/]+[\\/]')
+        if ((-not $bFullyQualified) -and (($paintText -match '^[A-Za-z]:') -or ($paintText -match '^[\\/]'))) {
+            throw "$paintContext の path は完全な絶対パスか、スペックの親からの相対パスにしてください: $paintText"
+        }
+        try {
+            if ($bFullyQualified) {
+                $paintPath = [System.IO.Path]::GetFullPath($paintText)
+            }
+            else {
+                $paintPath = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($specDirectory, $paintText))
+            }
+        }
+        catch {
+            throw "$paintContext の path はファイルパスとして使える文字列にしてください: $paintText（$($_.Exception.Message)）"
+        }
+        if ($paintPath -match '^[\\/]{2}[?.][\\/]') {
+            # \\?\ と \\.\ の形は接頭辞とルートを保ち、その後ろの . と .. を字句的に畳んで絶対パスのまま返す。
+            $prefix = $paintPath.Substring(0, 4).Replace('/', '\')
+            $segments = @($paintPath.Substring(4) -split '[\\/]')
+            $isUnc = $segments[0] -eq 'UNC'
+            if (($segments[0] -eq '') -or
+                ($isUnc -and (($segments.Count -lt 3) -or ($segments[1] -eq '') -or ($segments[2] -eq '')))) {
+                throw "$paintContext の path は完全な絶対パスか、スペックの親からの相対パスにしてください: $paintText"
+            }
+            if ($isUnc) {
+                $root = $prefix + 'UNC\' + $segments[1] + '\' + $segments[2] + '\'
+                $firstSegment = 3
+            }
+            else {
+                $root = $prefix + $segments[0] + '\'
+                $firstSegment = 1
+            }
+            $normalizedSegments = [System.Collections.Generic.List[string]]::new()
+            for ($segmentIndex = $firstSegment; $segmentIndex -lt $segments.Count; $segmentIndex++) {
+                $segment = $segments[$segmentIndex]
+                if ($segment -eq '..') {
+                    if ($normalizedSegments.Count -gt 0) {
+                        $normalizedSegments.RemoveAt($normalizedSegments.Count - 1)
+                    }
+                }
+                elseif (($segment -ne '') -and ($segment -ne '.')) {
+                    $normalizedSegments.Add($segment)
+                }
+            }
+            Write-Output ($root + ($normalizedSegments -join '\'))
+            continue
+        }
+        # ファイルが無くても相対化できるよう URI で求め、空白などのエスケープを戻す。
+        $relativeUri = $repoUri.MakeRelativeUri([System.Uri]::new($paintPath))
+        if ($relativeUri.IsAbsoluteUri) {
+            Write-Output $paintPath
+        }
+        else {
+            Write-Output ([System.Uri]::UnescapeDataString($relativeUri.ToString()))
+        }
+    }
 }
 
 # マニフェスト・パッケージ名に使う相対パスを "/" 区切りに正規化する（絶対パス・".." は拒否）
@@ -879,6 +970,7 @@ foreach ($specFile in $specFiles) {
 
         $sourcePath = Resolve-RepoPath $sourceText
         $sourceTexts = @($sourceText)
+        $paintTexts = @()
         if ($format -eq "nvtrn.v0.height16") {
             $entryType = "Trn0"
             try {
@@ -911,6 +1003,7 @@ foreach ($specFile in $specFiles) {
                 $outerHeightPath = [System.IO.Path]::GetFullPath($outerHeightPath)
                 $sourceTexts += [System.Uri]::UnescapeDataString($repoUri.MakeRelativeUri([System.Uri]::new($outerHeightPath)).ToString())
             }
+            $paintTexts = @(Get-TerrainPaintStampTexts -TerrainSpec $terrainSpec -TerrainSpecPath $sourcePath -Context $context)
         }
         elseif ($format -eq "nvgfld.v0") {
             $entryType = "Gfd0"
@@ -961,6 +1054,7 @@ foreach ($specFile in $specFiles) {
                             -Context "$context の地形のスペックの outer_ring.height_source"
                         $sourceTexts += & $resolveFieldSource $terrainPath $outerHeightText
                     }
+                    $paintTexts = @(Get-TerrainPaintStampTexts -TerrainSpec $terrainSpec -TerrainSpecPath $terrainPath -Context $context)
                 }
             }
             elseif ($sourceType -eq "png") {
@@ -1018,11 +1112,15 @@ foreach ($specFile in $specFiles) {
                         -Context "$context の地形のスペックの outer_ring.height_source"
                     $sourceTexts += & $resolveScatterSource $terrainPath $outerHeightText
                 }
+                $paintTexts = @(Get-TerrainPaintStampTexts -TerrainSpec $terrainSpec -TerrainSpecPath $terrainPath -Context $context)
             }
         }
         else {
             throw "$context の worlds の format は nvtrn.v0.height16、nvgfld.v0 または nvsct.v0.inst16 にしてください: $format"
         }
+        # ペイントは印の元（-StampTexts）だけに、今の並びの後ろへ足す（無ければ印の元は -SourceTexts と同じ並び）。
+        # ペイントのファイルが無ければ、Invoke-CookEntry が変更の検出に使うファイルが無いとして止める。
+        $stampTexts = @($sourceTexts) + $paintTexts
         $cookArguments = @(
             "--input", $sourcePath,
             "--entry-type", $entryType,
@@ -1030,7 +1128,7 @@ foreach ($specFile in $specFiles) {
         )
         $asset = Invoke-CookEntry -SetName $setName -PackageRootName $packageRoot -Variant $variant -Kind "world" `
             -LogicalPath $logicalPath -CookedPackage $cookedPackage -EntryName $entryName -Item $world `
-            -SourceTexts $sourceTexts -StampTexts $sourceTexts -CookArguments $cookArguments -SetStateDir $setStateDir
+            -SourceTexts $sourceTexts -StampTexts $stampTexts -CookArguments $cookArguments -SetStateDir $setStateDir
         if ($null -ne $asset) {
             $aggregateAssets += $asset
         }
