@@ -14133,3 +14133,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの使い方: `python -m pip install --user numpy` を一度入れ、起動画面の撮影の後に `python Scripts/ColorMetrics.py --metrics-json <撮影の出力>/metrics.json --rules <規則.json>` を掛ける。結果は metrics.json の横の `color_metrics.json`。作品ごとの規則の JSON は作品の側に置いて `--rules` で渡す（書式は `color_rules.py` の冒頭）。
 - Next: 起動画面の撮影の結果に掛けて 1920×1080 で数秒に収まるかの確かめは `G18-GR100-CHECK`。
 - Notes: 試験は作らない・回さない決まりにより、`Test/Tools/ColorMetricsTest.py` と `Docs/Testing.md` の更新は作っていない。この機の python 3.14 には numpy が入っていない（Pillow はある）ので、道具を使う前に `python -m pip install --user numpy` が要る。
+## G18-GR100-COLOR-METRICS（2026-12-01、run 20261201-120228 の反復 2）
+- Done: 差し戻しの原因を直した。ランナーの再検証が古い verify（`python -B Test/Tools/ColorMetricsTest.py -v`）を回して落ちていた。判断役が再開のときに done-when・verify・paths を書き換えたが（統合ブランチの TASKS.md には入っている）、この作業ツリーの TASKS.md には入っていなかったので、自分の項目をその書き換えのとおりに揃えて status を done にした。実装（反復 1 のコミット）は変えていない。
+- 確かめ: 書き換え後の verify の 2 行を今の HEAD で回し、`COLOR_METRICS_COMPILE_OK`・`COLOR_METRICS_STATIC_OK` がどちらも終了コード 0（出力は `.harness/runs/20261201-120228/verify-G18-GR100-COLOR-METRICS-iter2.txt`）。新しい 4 ファイルは UTF-8 + BOM + CRLF。
+- Next: 起動画面の撮影の結果に掛ける確かめは `G18-GR100-CHECK`。
+- Notes: 項目の欄の書き換えは統合ブランチの同じ項目と同じ文面にしたので、統合で食い違わない。
