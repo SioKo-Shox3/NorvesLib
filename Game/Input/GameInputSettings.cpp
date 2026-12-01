@@ -1,5 +1,8 @@
 ﻿#include "GameInputSettings.h"
 #include "GameInputActions.h"
+#if !NORVES_BUILD_DEVELOPMENT
+#include "Debug/DebugToolActions.h"
+#endif
 #include "Core/Public/Input/InputGlyphResolver.h"
 #include "Core/Public/Platform/PlatformPaths.h"
 #include "Core/Public/Thread/Atomic.h"
@@ -14,6 +17,33 @@ namespace Game::Input
     namespace Asset=NorvesLib::Core::Asset;
     namespace
     {
+#if !NORVES_BUILD_DEVELOPMENT
+        bool CopyWithoutDebugToolActions(const CoreInput::InputBindingSet& source, CoreInput::InputBindingSet& filtered)
+        {
+            namespace DebugActions = Game::Debug::DebugToolActions;
+            for (const auto& context : source.GetContexts())
+            {
+                if (!filtered.AddContext(context.Id, context.CursorMode))
+                {
+                    return false;
+                }
+                for (const auto& action : context.Actions)
+                {
+                    if (action.Id == DebugActions::DebugPause || action.Id == DebugActions::DebugStep ||
+                        action.Id == DebugActions::DebugFreeCamera)
+                    {
+                        continue;
+                    }
+                    if (!filtered.AddAction(context.Id, action))
+                    {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+#endif
+
         uint64_t NextSettingsRevision()
         {
             // 設定ownerを作り直しても古い値requestと衝突しない。失敗時の欠番は許す。
@@ -83,6 +113,16 @@ namespace Game::Input
             m_LastError=candidate.DefaultReport.Error.empty()?Container::String("既定入力設定が不正です"):std::move(candidate.DefaultReport.Error);
             return false;
         }
+#if !NORVES_BUILD_DEVELOPMENT
+        CoreInput::InputBindingSet filteredDefaults;
+        CoreInput::InputBindingSet filteredCurrent;
+        if (CopyWithoutDebugToolActions(candidate.Defaults, filteredDefaults) &&
+            CopyWithoutDebugToolActions(candidate.Current, filteredCurrent))
+        {
+            candidate.Defaults = std::move(filteredDefaults);
+            candidate.Current = std::move(filteredCurrent);
+        }
+#endif
         const auto revision = NextSettingsRevision();
         if (revision == 0)
         {
