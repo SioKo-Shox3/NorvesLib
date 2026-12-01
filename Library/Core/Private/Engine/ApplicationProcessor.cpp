@@ -1359,6 +1359,8 @@ namespace NorvesLib::Core::Engine
         m_CaptureAovExport = {};
         // --capture-aov のパスは、1 視点の撮影（--capture-png）でも Game の複数視点の撮影でも足す
         bool bCaptureAovPass = false;
+        // 書き出しの引数を 1 つでも読んだかを、--capture-aov が無いときの警告に使う
+        bool bAovExportArgumentSeen = false;
         Detail::ExitFrameOptionsAccumulator exitFrameOptions{};
         bool bEnableMultiThreadedRendering = config.bEnableMultiThreadedRendering;
         bool bCaptureDeterministic = false;
@@ -1757,7 +1759,10 @@ namespace NorvesLib::Core::Engine
                 bCaptureAovPass = true;
             }
             // --aov-export= などの書き出しの設定（--capture-aov と併せたときだけ効く。複数視点の撮影は Game の側が同じ引数を読む）
-            Rendering::TryParseAovExportArgument(args[i], m_CaptureAovExport);
+            if (Rendering::TryParseAovExportArgument(args[i], m_CaptureAovExport))
+            {
+                bAovExportArgumentSeen = true;
+            }
 #endif
 
             if (IsWindowBackgroundOption(args[i]))
@@ -1874,7 +1879,7 @@ namespace NorvesLib::Core::Engine
             m_bCaptureAov = false;
         }
         // --aov-export などは --capture-aov と併せたときだけ効く（1 枚の撮影はここで、複数視点の撮影は Game の側で使う）
-        if (!bCaptureAovPass && (m_CaptureAovExport.IsAnyRequested() || !m_CaptureAovExport.bValid))
+        if (!bCaptureAovPass && bAovExportArgumentSeen)
         {
             LOG_WARNING("ApplicationProcessor runtime option --aov-export・--depth-png-mapping・--depth-near・--depth-far は --capture-aov と併せたときだけ効くので無視する");
         }

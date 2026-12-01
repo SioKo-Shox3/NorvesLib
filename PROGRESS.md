@@ -14296,3 +14296,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 広い範囲の正射影の撮影に `--capture-aov` だけを付けたとき、`.aov.depth.pfm` が統合ブランチの Game と同じになること。`--aov-export=all` を足すと `<名前>.export.depth.exr` の Z が地面の高さの差に沿って変わり、distance が画面の端で Z より大きいこと。起動・撮影での確かめは G18-GR102-CHECK の側(撮影・計測の確かめは回さない決まり)。
 - Next: G18-GR102-CHECK(書き出した画像の確かめと PT・R8 の EXR の不変の確かめ)。広い正射影の PFM の深度の直しは G18-GR102-CHECK-P1。
 - Notes: 2 回目の差し戻しの直しの節にある「シェーダー側も倍精度の逆行列を使う」直しは、この節で書き出し用の記録だけに戻した(シェーダー側は元の値)。
+- U8 書き出しの引数を --capture-aov 無しで単独に付けたときも警告する: 着地(直し 0 回)
