@@ -44,6 +44,18 @@ namespace Game::Input
         }
 #endif
 
+        // 保存用の割り当てを保ち、Release のマッパー用の写しから Debug の3アクションを除く。
+        const CoreInput::InputBindingSet* PrepareMapperBindings(
+            const CoreInput::InputBindingSet& source, CoreInput::InputBindingSet& storage)
+        {
+#if NORVES_BUILD_DEVELOPMENT
+            (void)storage;
+            return &source;
+#else
+            return CopyWithoutDebugToolActions(source, storage) ? &storage : nullptr;
+#endif
+        }
+
         uint64_t NextSettingsRevision()
         {
             // 設定ownerを作り直しても古い値requestと衝突しない。失敗時の欠番は許す。
@@ -113,23 +125,20 @@ namespace Game::Input
             m_LastError=candidate.DefaultReport.Error.empty()?Container::String("既定入力設定が不正です"):std::move(candidate.DefaultReport.Error);
             return false;
         }
-#if !NORVES_BUILD_DEVELOPMENT
-        CoreInput::InputBindingSet filteredDefaults;
-        CoreInput::InputBindingSet filteredCurrent;
-        if (CopyWithoutDebugToolActions(candidate.Defaults, filteredDefaults) &&
-            CopyWithoutDebugToolActions(candidate.Current, filteredCurrent))
+        CoreInput::InputBindingSet mapperStorage;
+        const auto* mapperBindings = PrepareMapperBindings(candidate.Current, mapperStorage);
+        if (!mapperBindings)
         {
-            candidate.Defaults = std::move(filteredDefaults);
-            candidate.Current = std::move(filteredCurrent);
+            m_LastError = "マッパーへ渡す入力設定の写しを作れません";
+            return false;
         }
-#endif
         const auto revision = NextSettingsRevision();
         if (revision == 0)
         {
             m_LastError = "入力設定revisionの上限に到達しました";
             return false;
         }
-        if(!mapper.ConfigureWithContext(candidate.Current,InputActions::DebugContext))
+        if(!mapper.ConfigureWithContext(*mapperBindings,InputActions::DebugContext))
         {
             m_LastError="起動用Debug入力contextを構成できません";return false;
         }
@@ -149,13 +158,20 @@ namespace Game::Input
         // Mapper成功後のCurrent反映は例外を出さず、両所有者を食い違わせない。
         static_assert(std::is_nothrow_move_assignable_v<CoreInput::InputBindingSet>);
         if(!m_Ready) { m_LastError="入力設定が未初期化です";return false; }
+        CoreInput::InputBindingSet mapperStorage;
+        const auto* mapperBindings = PrepareMapperBindings(candidate, mapperStorage);
+        if (!mapperBindings)
+        {
+            m_LastError = "マッパーへ渡す入力設定の写しを作れません";
+            return false;
+        }
         const auto revision = NextSettingsRevision();
         if (revision == 0)
         {
             m_LastError = "入力設定revisionの上限に到達しました";
             return false;
         }
-        if(!mapper.ConfigurePreservingContexts(candidate))
+        if(!mapper.ConfigurePreservingContexts(*mapperBindings))
         {
             m_LastError="現在のcontextを維持したまま入力設定を反映できません";return false;
         }
