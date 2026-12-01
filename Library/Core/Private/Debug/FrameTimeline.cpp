@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <thread>
 #include <type_traits>
 
@@ -337,11 +338,23 @@ namespace NorvesLib::Debug
             return head > FrameTimelineRingCapacity ? head - FrameTimelineRingCapacity : 0u;
         }
 
+        // 使い回し・上限での解放・秒数の書き出しは m_Mutex 内で得た時刻から同じ式で窓を求める。
+        // 書き出しは保持秒数以下なので、保持秒数を広げない限り後から書き出す窓に期限切れの区間は入らない。
+        double ComputeRetentionWindowBeginTicks(int64_t nowTicks, double seconds)
+        {
+            return static_cast<double>(nowTicks) - seconds * static_cast<double>(FrameTimeline::TicksPerSecond());
+        }
+
+        bool IsAtOrAfterWindowBegin(int64_t ticks, double windowBeginTicks)
+        {
+            return static_cast<double>(ticks) >= windowBeginTicks;
+        }
+
         bool IsInRetentionWindow(uint64_t frameNumber, int64_t endTicks, uint64_t currentFrame, double windowBeginTicks)
         {
             return currentFrame < FrameTimelineDefaultFrameWindow ||
                    frameNumber > currentFrame - FrameTimelineDefaultFrameWindow ||
-                   static_cast<double>(endTicks) >= windowBeginTicks;
+                   IsAtOrAfterWindowBegin(endTicks, windowBeginTicks);
         }
 
         // 書き手の居ないリングに残る区間のうち、保持の窓に入るものを数える。m_Mutex の中で呼ぶ
@@ -650,7 +663,7 @@ namespace NorvesLib::Debug
 
         // 回収の列のうち、空か古いものを先に使い回す
         const uint64_t currentFrame = GetCurrentFrame();
-        const double windowBeginTicks = static_cast<double>(NowTicks()) - m_RetentionSeconds * static_cast<double>(TicksPerSecond());
+        const double windowBeginTicks = ComputeRetentionWindowBeginTicks(NowTicks(), m_RetentionSeconds);
         for (size_t index = 0; index < m_RetiredRings.size(); ++index)
         {
             if (IsRetiredRingReusable(*m_RetiredRings[index], currentFrame, windowBeginTicks))
@@ -705,7 +718,7 @@ namespace NorvesLib::Debug
             // 上限を超えたら、中身が直近の窓より古いリングを先に解放する。無ければ最も古いリングを解放し、
             // 窓の中に残っていた区間も捨てた数に入れる(切り出しから黙って消えないようにする)
             const uint64_t currentFrame = GetCurrentFrame();
-            const double windowBeginTicks = static_cast<double>(NowTicks()) - m_RetentionSeconds * static_cast<double>(TicksPerSecond());
+            const double windowBeginTicks = ComputeRetentionWindowBeginTicks(NowTicks(), m_RetentionSeconds);
             while (m_RetiredRings.size() > MaxRetiredRings)
             {
                 const auto reusable = std::find_if(m_RetiredRings.begin(), m_RetiredRings.end(),
@@ -729,11 +742,16 @@ namespace NorvesLib::Debug
     {
         outSnapshot = FrameTimelineSnapshot{};
         outSnapshot.TicksPerSecond = TicksPerSecond();
-        const uint64_t currentFrame = GetCurrentFrame();
+        int64_t snapshotTicks;
+        uint64_t currentFrame;
+        double retentionSeconds;
 
         // 各スレッドのリングを写す(登録・回収とは排他し、書き込みとは排他しない)
         {
             NorvesLib::Thread::ScopedLock lock(m_Mutex);
+            snapshotTicks = NowTicks();
+            currentFrame = GetCurrentFrame();
+            retentionSeconds = m_RetentionSeconds;
             outSnapshot.ReleasedDroppedCount = m_FreedDroppedCount;
             outSnapshot.Threads.reserve(m_LiveRings.size() + m_RetiredRings.size());
 
@@ -809,7 +827,7 @@ namespace NorvesLib::Debug
 
         if (range.Kind == FrameTimelineRange::EKind::Frames)
         {
-            const uint64_t frameCount = range.FrameCount > 0u ? range.FrameCount : 1u;
+            const uint64_t frameCount = std::clamp(range.FrameCount, uint32_t{1}, FrameTimelineDefaultFrameWindow);
             const uint64_t firstFrame = currentFrame + 1u >= frameCount ? currentFrame + 1u - frameCount : 0u;
             outSnapshot.FirstFrame = firstFrame;
             outSnapshot.LastFrame = currentFrame;
@@ -856,32 +874,17 @@ namespace NorvesLib::Debug
 
             if (!bHasRangeBegin)
             {
-                rangeBegin = NowTicks();
+                rangeBegin = snapshotTicks;
                 rangeEnd = rangeBegin;
             }
         }
         else
         {
-            bool bHasEnd = false;
-            for (const FrameTimelineThreadSnapshot& thread : outSnapshot.Threads)
-            {
-                for (const FrameTimelineEvent& event : thread.Events)
-                {
-                    if (!bHasEnd || event.EndTicks > rangeEnd)
-                    {
-                        rangeEnd = event.EndTicks;
-                        bHasEnd = true;
-                    }
-                }
-            }
-            if (!bHasEnd)
-            {
-                rangeEnd = NowTicks();
-            }
-
-            const double seconds = (std::isfinite(range.Seconds) && range.Seconds > 0.0) ? range.Seconds : 0.0;
-            const int64_t windowTicks = static_cast<int64_t>(seconds * static_cast<double>(outSnapshot.TicksPerSecond));
-            const int64_t windowBegin = rangeEnd - windowTicks;
+            rangeEnd = snapshotTicks;
+            const double seconds = (std::isfinite(range.Seconds) && range.Seconds > 0.0)
+                                       ? std::min(range.Seconds, retentionSeconds)
+                                       : 0.0;
+            const double windowBeginTicks = ComputeRetentionWindowBeginTicks(rangeEnd, seconds);
 
             bool bHasFrame = false;
             uint64_t firstFrame = 0;
@@ -901,7 +904,10 @@ namespace NorvesLib::Debug
             for (FrameTimelineThreadSnapshot& thread : outSnapshot.Threads)
             {
                 const auto removed = std::remove_if(thread.Events.begin(), thread.Events.end(),
-                                                    [windowBegin](const FrameTimelineEvent& event) { return event.EndTicks < windowBegin; });
+                                                    [windowBeginTicks, rangeEnd](const FrameTimelineEvent& event) {
+                                                        return !IsAtOrAfterWindowBegin(event.EndTicks, windowBeginTicks) ||
+                                                               event.EndTicks > rangeEnd;
+                                                    });
                 thread.Events.erase(removed, thread.Events.end());
                 for (const FrameTimelineEvent& event : thread.Events)
                 {
@@ -912,7 +918,7 @@ namespace NorvesLib::Debug
 
             for (const FrameTimelineFrameMarker& marker : markers)
             {
-                if (marker.BeginTicks >= windowBegin && marker.BeginTicks <= rangeEnd)
+                if (IsAtOrAfterWindowBegin(marker.BeginTicks, windowBeginTicks) && marker.BeginTicks <= rangeEnd)
                 {
                     outSnapshot.Frames.push_back(marker);
                     includeBegin(marker.BeginTicks);
@@ -923,7 +929,7 @@ namespace NorvesLib::Debug
             // 送信の印は、送った時刻で選ぶ
             for (const FrameTimelineGPUSubmit& submit : gpuSubmits)
             {
-                if (submit.Ticks >= windowBegin && submit.Ticks <= rangeEnd)
+                if (IsAtOrAfterWindowBegin(submit.Ticks, windowBeginTicks) && submit.Ticks <= rangeEnd)
                 {
                     outSnapshot.GPUSubmits.push_back(submit);
                 }
@@ -931,7 +937,12 @@ namespace NorvesLib::Debug
 
             if (!bHasRangeBegin)
             {
-                rangeBegin = windowBegin;
+                // 窓の始まりが整数で表せる範囲を超えた場合は、最も近い端の値を使う。
+                constexpr int64_t minTicks = std::numeric_limits<int64_t>::min();
+                constexpr int64_t maxTicks = std::numeric_limits<int64_t>::max();
+                rangeBegin = windowBeginTicks >= static_cast<double>(maxTicks)
+                                 ? maxTicks
+                                 : static_cast<int64_t>(std::max(windowBeginTicks, static_cast<double>(minTicks)));
             }
             outSnapshot.FirstFrame = bHasFrame ? firstFrame : currentFrame;
             outSnapshot.LastFrame = bHasFrame ? lastFrame : currentFrame;

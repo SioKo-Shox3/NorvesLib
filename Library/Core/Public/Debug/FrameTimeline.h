@@ -126,6 +126,7 @@ namespace NorvesLib::Debug
 
     /**
      * @brief 切り出す範囲(直近の何フレームか、直近の何秒か)
+     * 秒数の範囲は Snapshot を呼んだ時刻で終わり、保持秒数を超えない。フレーム数の上限は 240。
      */
     struct FrameTimelineRange
     {
@@ -198,7 +199,10 @@ namespace NorvesLib::Debug
          */
         void WriteGPUSubmit(uint64_t gpuFrameNumber);
 
-        /** @brief range の範囲を切り出す(書き込みとは排他しない) */
+        /**
+         * @brief range の範囲を切り出す(書き込みとは排他しない)
+         * 秒数の範囲は呼び出し時刻で終わり、保持秒数を超えない。フレーム数の上限は 240。
+         */
         void Snapshot(const FrameTimelineRange& range, FrameTimelineSnapshot& outSnapshot) const;
         /** @brief 全部のスレッドのリングが溢れて捨てた区間の総数 */
         uint64_t GetTotalDroppedCount() const;

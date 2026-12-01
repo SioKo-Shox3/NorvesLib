@@ -14152,3 +14152,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:20` で起動し、20 秒より長く動かしてから終えて JSON を Perfetto で開く。metadata の `dropped_events_total` と、各スレッドのトラックの区間の欠けが合うこと。JobSystem Worker n・RenderThread・GameThread の名前がトラックごとに正しく付くこと。撮影・計測の確かめは回さない決まり。
 - Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
 - Notes: 保持の秒数は登録・回収のときの今の時刻から数えるので、終了時の書き出しの範囲（最後の区間の終わりから数える）より少し広く残す側に倒れる。
+- U8 秒数の書き出し範囲の終わりを鍵の中の今の時刻 1 回にそろえ、使い回し・上限での解放と同じ式の窓で切る: 着地(直し 0 回)
