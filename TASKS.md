@@ -10360,7 +10360,7 @@
 - notes: 受け入れ確認はロードマップ 4120〜4122 行と要件 `#### GR125`。(2) の Game の起動は作業者が PowerShell で `build/Game/RelWithDebInfo/Game.exe` を引数つきで回し、終了コードとログの行を PROGRESS.md に貼る（起動の台本を新しく作らない。HDR の判定のログの行は G19-GR125-HDR-DISPLAY が出す）。CI や開発機で HDR の表示が使えるかは未確認（ロードマップ 4216 行）なので、合格は「HDR の無い環境で SDR に落ちて起動する」までで、HDR のモニターでの見え方は作者の手の確かめに残す。needs-gr GR100（色と明度の指標）。性能の計測ではないので `gpu: exclusive` は付けない。この項目ではコードを直さない。失敗したら原因を PROGRESS.md に書き、直す項目を TASKS.md に足す。
 
 ## G5-GR37-TERRAIN-COMPONENT-P1: `Scripts/CookAssets.ps1` の地形（worlds）の変更検出に、スペックの `recipe.paint[].path` が指すペイントの PNG を含める
-- status: blocked
+- status: todo
 - done-when: 
   - (1) `Scripts/CookAssets.ps1` で、地形のスペック(JSON)を読む worlds の 3 つの分岐が、スペックの `recipe.paint[].path` を読み、印の元(`-StampTexts`)だけに足す。`-SourceTexts` は変えない。3 つの分岐は次のとおり。
     - `nvtrn.v0.height16`
