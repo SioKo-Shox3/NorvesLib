@@ -14188,3 +14188,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ（反復 2）: ランチャーから各シーンへ入ると表が空なので、最初のフレームから全部の物が RT に入ること。mega-stress の区画の出し入れで新しく出た物の RT の影・照り返しが数フレーム欠けるだけで止まらないこと。
 - Notes: 判断: 表が空の回を全部同期で作るのは、判断役の決定（再開の指示 5「キャッシュが空の回は全部を同期で作る」）に従った。生成のメッシュが RT の物の無い場面へ最初の物として入る回は同期で作るので、その 1 回は止まりうる。
 - Notes: 既知の限界: 予算で待つ列は毎回入力の順に選ぶので、鍵が毎フレーム変わる幾何が予算を超えて並ぶと、後ろの物は TLAS に入らないまま残りうる（今は RT にスキンの物が入らないので起きない。G18-GR104-SKINNED-BLAS で鍵の付け方に注意）。
+- Done（反復 3。判断役の決定による仕上げ）: コードは変えずに閉じる。task ブランチの実装が書き換えた done-when に合うことを読んで確かめた（`RenderingCoordinator.cpp` の `bInitialBuild` は表が空のときだけ真、記録に失敗した物は `record_fallback` に数えて同期で作る、`MegaGeometryResourceStore::CreateMegaMesh` は 32 バイト以外の頂点の刻みをエラーのログつきで無効のハンドルで返す）。
+- 確かめ（反復 3）: `cmake --build build --config Debug --target Game -- -m:1` が EXIT=0（エラー 0、`Core.lib` と `Game.exe` まで通った。C の警告はこのタスクで触っていない `VulkanDevice.h`・`VulkanSwapChain.h`・`TerrainBlendShading.h`・`VisibilityRasterPass.cpp` の既存の物だけ）。
+- Notes: 既知の限界: キャッシュの表が空の回（起動直後・RT の物が無い回を挟んだシーンの切り替えの直後）は、本数・三角形の数が予算を超えても全部を同期で作る。その 1 フレームは止まりうる（入場直後に RT の物を欠かさないための仕様）。
+- Notes: 既知の限界: 表が空でない回でも、記録に失敗した物はその回に同期の Build で作る（`record_fallback` に数え、pending には回さない）。その回は止まりうる。
+- Notes: 既知の限界: MegaGeometry は 32 バイト刻み（位置・法線・UV）の頂点だけを受ける。ほかの刻みは登録の時点で拒み、詰め直しや複製の経路は作らない（拡張の頂点は G17-GR33 の第 2 のストリームで運び、RT の BLAS は第 1 のストリームのまま）。
