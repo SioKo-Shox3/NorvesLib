@@ -14375,3 +14375,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 既知の限界: 表が空でない回でも、記録に失敗した物はその回に同期の Build で作る（`record_fallback` に数え、pending には回さない）。その回は止まりうる。
 - Notes: 既知の限界: MegaGeometry は 32 バイト刻み（位置・法線・UV）の頂点だけを受ける。ほかの刻みは登録の時点で拒み、詰め直しや複製の経路は作らない（拡張の頂点は G17-GR33 の第 2 のストリームで運び、RT の BLAS は第 1 のストリームのまま）。
 - U5 BLAS の記録の Update で幾何の形が直前の構築と違えば Build に置き換える: 着地(直し 0 回)
+- Done（run 20261202-045531 の反復 2。評価の差し戻しへの対応）: BLAS の記録の Update で、source の直近の構築と幾何の形（種類・頂点の形式・インデックスの型・最大頂点・三角形の数）が違うときは、false を返さず destination の Build として記録する（`VulkanCommandList::RecordBottomLevelAccelerationStructureBuild`。Build の一時作業領域を使い、source を外す。容量を超える幾何は今どおり記録しない）。`ICommandList::UpdateAccelerationStructure` の説明も合わせた。TLAS の Update はインスタンスの数が違えば false のまま。
+- 確かめ（run 20261202-045531 の反復 2）: `cmake --build build --config Debug --target Game -- /m:1` が exit 0（エラー 0、`Core.lib` と `Game.exe` まで通った。C の警告はこのタスクで触っていない `VulkanDevice.h`・`VulkanSwapChain.h`・`TerrainBlendShading.h`・`VisibilityRasterPass.cpp` だけ）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- Notes: 今の `RayTracingSceneSubsystem` は BLAS の Update を使わない（allowUpdate を付けない）ので、この変更でシーンの見た目は変わらない。Update で三角形の数が変わる幾何は G18-GR104-SKINNED-BLAS から通る。GPU の上での確かめは G18-GR104-CHECK。撮影・計測の確かめは回さない決まり。
