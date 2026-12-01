@@ -421,6 +421,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/DfgLut.cpp
     Private/Rendering/EnvironmentMapSource.cpp
     Private/Rendering/RayTracingShadowPass.cpp
+    Private/Rendering/RayTracingBlasBudget.h
+    Private/Rendering/RayTracingBlasBudget.cpp
     Private/Rendering/ToneMappingPass.cpp
     Private/Rendering/VignettePass.cpp
     Private/Rendering/LetterboxPass.cpp
