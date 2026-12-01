@@ -1,11 +1,17 @@
 ﻿#include "Debug/DebugLabelQueue.h"
+#include "Debug/DebugConfig.h"
+
+// デバッグ文字の登録と投影を Release に入れない。撮影時の抑止は全構成で受け取る。
+#if NORVES_BUILD_DEVELOPMENT
 #include "Logging/LogMacros.h"
 #include "Math/MatrixUtils.h"
 #include "Rendering/CameraViewConstants.h"
 #include <cmath>
+#endif
 
 namespace NorvesLib::Debug
 {
+#if NORVES_BUILD_DEVELOPMENT
     namespace
     {
         bool IsFinite(const Math::Vector3& value)
@@ -41,14 +47,19 @@ namespace NorvesLib::Debug
             dest[length] = '\0';
         }
     } // namespace
+#endif
 
     void DebugLabelQueue::SetAccepting(bool bAccepting)
     {
+#if NORVES_BUILD_DEVELOPMENT
         m_bAccepting = bAccepting;
         if (!bAccepting)
         {
             Clear();
         }
+#else
+        (void)bAccepting;
+#endif
     }
 
     void DebugLabelQueue::SetSuppressed(bool bSuppressed)
@@ -67,6 +78,7 @@ namespace NorvesLib::Debug
 
     bool DebugLabelQueue::AddLabel(const Math::Vector3& position, const char* text, const Math::Vector4& color)
     {
+#if NORVES_BUILD_DEVELOPMENT
         if (!IsAccepting() || text == nullptr || text[0] == '\0' || !IsFinite(position) || !IsFinite(color))
         {
             return false;
@@ -88,6 +100,12 @@ namespace NorvesLib::Debug
         label.Color = color;
         CopyUtf8Truncated(label.Text, DebugLabel::kMaxTextBytes, text);
         return true;
+#else
+        (void)position;
+        (void)text;
+        (void)color;
+        return false;
+#endif
     }
 
     const Core::Container::VariableArray<DebugLabel>& DebugLabelQueue::GetLabels() const
@@ -109,6 +127,7 @@ namespace NorvesLib::Debug
     bool ProjectWorldToScreen(const Core::Rendering::CameraProxy& camera, const Math::Vector3& worldPosition,
                               const Core::Rendering::ViewportRect& screenViewport, Math::Vector2& outScreen)
     {
+#if NORVES_BUILD_DEVELOPMENT
         if (!IsFinite(worldPosition) || !std::isfinite(screenViewport.X) || !std::isfinite(screenViewport.Y) ||
             !std::isfinite(screenViewport.Width) || !std::isfinite(screenViewport.Height) ||
             !(screenViewport.Width > 0.0f && screenViewport.Height > 0.0f))
@@ -163,5 +182,12 @@ namespace NorvesLib::Debug
         }
         outScreen = screen;
         return true;
+#else
+        (void)camera;
+        (void)worldPosition;
+        (void)screenViewport;
+        (void)outScreen;
+        return false;
+#endif
     }
 } // namespace NorvesLib::Debug

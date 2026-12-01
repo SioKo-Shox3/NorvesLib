@@ -1,8 +1,13 @@
 ﻿#include "Rendering/DebugDrawQueue.h"
 #include "Debug/DebugConfig.h"
 #include "Logging/LogMacros.h"
-#include "Rendering/SceneProxy.h"
 #include <cmath>
+
+// 新しい形・持続・文字・可視化・カメラの処理は開発ビルドに限る。
+// 既存の線と撮影時の抑止は全構成で使う。
+#if NORVES_BUILD_DEVELOPMENT
+#include "Rendering/SceneProxy.h"
+#endif
 
 namespace NorvesLib::Core::Rendering
 {
@@ -11,8 +16,10 @@ namespace
 {
 
 constexpr float kTwoPi = 2.0f * Math::Constants::PI;
+#if NORVES_BUILD_DEVELOPMENT
 /// これより短い軸・線は向きを決められないとみなす
 constexpr float kMinDirectionLength = 1.0e-5f;
+#endif
 
 DebugLineVertex MakeVertex(const Math::Vector3& position, const Math::Vector4& color)
 {
@@ -28,19 +35,12 @@ bool IsFinite(const Math::Vector3& value)
         && std::isfinite(value.z);
 }
 
-bool IsFinite(const Math::Vector4& value)
-{
-    return std::isfinite(value.x)
-        && std::isfinite(value.y)
-        && std::isfinite(value.z)
-        && std::isfinite(value.w);
-}
-
 bool IsPositiveFinite(float value)
 {
     return std::isfinite(value) && value > 0.0f;
 }
 
+#if NORVES_BUILD_DEVELOPMENT
 /// 単位の向き n に直交する正規直交の 2 軸を作る（n の成分の小さい軸との外積を使う）
 void MakeOrthonormalBasis(const Math::Vector3& n, Math::Vector3& outU, Math::Vector3& outV)
 {
@@ -59,11 +59,14 @@ void MakeOrthonormalBasis(const Math::Vector3& n, Math::Vector3& outU, Math::Vec
     outU = Math::Vector3::Cross(n, reference).Normalized();
     outV = Math::Vector3::Cross(n, outU);
 }
+#endif
 
+#if NORVES_ENABLE_LOGGING
 const char* GetDepthName(DebugDrawDepth depth)
 {
     return depth == DebugDrawDepth::Overlay ? "Overlay" : "Tested";
 }
+#endif
 
 } // namespace
 
@@ -71,9 +74,10 @@ const char* GetDepthName(DebugDrawDepth depth)
 // PersistentDebugDrawQueue
 // ---------------------------------------------------------------------------
 
+#if NORVES_BUILD_DEVELOPMENT
 bool PersistentDebugDrawQueue::HasRoom(size_t count)
 {
-    if (count <= static_cast<size_t>(kMaxPersistentLines) && m_Lines.size() <= kMaxPersistentLines - count)
+    if (count <= static_cast<size_t>(kMaxPersistentLines) && m_LineCount <= kMaxPersistentLines - count)
     {
         return true;
     }
@@ -82,37 +86,35 @@ bool PersistentDebugDrawQueue::HasRoom(size_t count)
         NORVES_LOG_WARNING(
             "DebugDraw",
             "持続のデバッグの線の上限を超えたので、足そうとした線を捨てる。今=%zu 足す=%zu 上限=%u",
-            m_Lines.size(),
+            m_LineCount,
             count,
             kMaxPersistentLines);
         m_bCapacityWarned = true;
     }
     return false;
 }
+#endif
 
 bool PersistentDebugDrawQueue::AddLine(const Math::Vector3& p0, const Math::Vector3& p1, const Math::Vector4& color,
                                        float lifetimeSeconds, DebugDrawDepth depth)
 {
-    if (!IsPositiveFinite(lifetimeSeconds) || !IsFinite(p0) || !IsFinite(p1))
-    {
-        return false;
-    }
-    if (!HasRoom(1u))
-    {
-        return false;
-    }
-    Line& line = m_Lines.emplace_back();
-    line.P0 = p0;
-    line.P1 = p1;
-    line.Color = color;
-    line.RemainingSeconds = lifetimeSeconds;
-    line.Depth = depth;
-    return true;
+#if NORVES_BUILD_DEVELOPMENT
+    const Math::Vector3 points[] = {p0, p1};
+    return AddPolyline(points, 2u, color, lifetimeSeconds, false, depth);
+#else
+    (void)p0;
+    (void)p1;
+    (void)color;
+    (void)lifetimeSeconds;
+    (void)depth;
+    return false;
+#endif
 }
 
 bool PersistentDebugDrawQueue::AddPolyline(const Math::Vector3* points, size_t pointCount, const Math::Vector4& color,
                                            float lifetimeSeconds, bool bClosed, DebugDrawDepth depth)
 {
+#if NORVES_BUILD_DEVELOPMENT
     if (points == nullptr || pointCount < 2u || !IsPositiveFinite(lifetimeSeconds))
     {
         return false;
@@ -125,54 +127,89 @@ bool PersistentDebugDrawQueue::AddPolyline(const Math::Vector3* points, size_t p
         }
     }
 
-    const size_t lineCount = DebugDrawQueue::GetPolylineVertexCount(pointCount, bClosed) / 2u;
+    bClosed = bClosed && pointCount >= 3u;
+    const size_t lineCount = bClosed ? pointCount : pointCount - 1u;
     if (!HasRoom(lineCount))
     {
         return false;
     }
-    for (size_t lineIndex = 0; lineIndex < lineCount; ++lineIndex)
+
+    m_Shapes.push_back({m_Points.size(), pointCount, color, lifetimeSeconds, depth, bClosed});
+    try
     {
-        Line& line = m_Lines.emplace_back();
-        line.P0 = points[lineIndex];
-        line.P1 = points[(lineIndex + 1u) % pointCount];
-        line.Color = color;
-        line.RemainingSeconds = lifetimeSeconds;
-        line.Depth = depth;
+        m_Points.insert(m_Points.end(), points, points + pointCount);
     }
+    catch (...)
+    {
+        m_Shapes.pop_back();
+        throw;
+    }
+    m_LineCount += lineCount;
     return true;
+#else
+    (void)points;
+    (void)pointCount;
+    (void)color;
+    (void)lifetimeSeconds;
+    (void)bClosed;
+    (void)depth;
+    return false;
+#endif
 }
 
 void PersistentDebugDrawQueue::Tick(float deltaSeconds, DebugDrawQueue& target)
 {
+#if NORVES_BUILD_DEVELOPMENT
     const float step = IsPositiveFinite(deltaSeconds) ? deltaSeconds : 0.0f;
 
-    size_t writeIndex = 0;
-    for (size_t readIndex = 0; readIndex < m_Lines.size(); ++readIndex)
+    // 転送を先に済ませ、描画先の確保に失敗しても持続キューの詰め替えを途中にしない。
+    for (const Shape& shape : m_Shapes)
     {
-        Line& line = m_Lines[readIndex];
-        target.AddLine(line.P0, line.P1, line.Color, line.Depth);
-        line.RemainingSeconds -= step;
-        if (line.RemainingSeconds > 0.0f)
-        {
-            if (writeIndex != readIndex)
-            {
-                m_Lines[writeIndex] = line;
-            }
-            ++writeIndex;
-        }
+        target.AddPolyline(m_Points.data() + shape.PointOffset, shape.PointCount, shape.Color, shape.bClosed,
+                           shape.Depth);
     }
-    m_Lines.resize(writeIndex);
+
+    size_t writeShapeIndex = 0;
+    size_t writePointIndex = 0;
+    for (Shape shape : m_Shapes)
+    {
+        shape.RemainingSeconds -= step;
+        if (shape.RemainingSeconds <= 0.0f)
+        {
+            m_LineCount -= shape.bClosed ? shape.PointCount : shape.PointCount - 1u;
+            continue;
+        }
+
+        if (writePointIndex != shape.PointOffset)
+        {
+            for (size_t pointIndex = 0; pointIndex < shape.PointCount; ++pointIndex)
+            {
+                m_Points[writePointIndex + pointIndex] = m_Points[shape.PointOffset + pointIndex];
+            }
+        }
+        shape.PointOffset = writePointIndex;
+        writePointIndex += shape.PointCount;
+        m_Shapes[writeShapeIndex++] = shape;
+    }
+    m_Shapes.resize(writeShapeIndex);
+    m_Points.resize(writePointIndex);
+#else
+    (void)deltaSeconds;
+    (void)target;
+#endif
 }
 
 void PersistentDebugDrawQueue::Clear()
 {
-    m_Lines.clear();
+    m_Points.clear();
+    m_Shapes.clear();
+    m_LineCount = 0;
     m_bCapacityWarned = false;
 }
 
 size_t PersistentDebugDrawQueue::GetLineCount() const
 {
-    return m_Lines.size();
+    return m_LineCount;
 }
 
 // ---------------------------------------------------------------------------
@@ -233,6 +270,7 @@ void DebugDrawQueue::PushLine(DebugDrawDepth depth, const Math::Vector3& p0, con
     vertices.push_back(MakeVertex(p1, color));
 }
 
+#if NORVES_BUILD_DEVELOPMENT
 void DebugDrawQueue::PushArc(DebugDrawDepth depth, const Math::Vector3& center, const Math::Vector3& axisU,
                              const Math::Vector3& axisV, float radius, float startAngle, float sweepAngle,
                              uint32_t segments, const Math::Vector4& color)
@@ -247,6 +285,7 @@ void DebugDrawQueue::PushArc(DebugDrawDepth depth, const Math::Vector3& center, 
         previous = current;
     }
 }
+#endif
 
 void DebugDrawQueue::AddLine(const Math::Vector3& p0, const Math::Vector3& p1, const Math::Vector4& color,
                              DebugDrawDepth depth)
@@ -338,6 +377,7 @@ void DebugDrawQueue::AddSphere(const Math::Vector3& center, float radius, const 
 
 void DebugDrawQueue::AddOBB(const Math::OBB& box, const Math::Vector4& color, DebugDrawDepth depth)
 {
+#if NORVES_BUILD_DEVELOPMENT
     if (!IsFinite(box.Center) || !IsFinite(box.HalfExtents)
         || !IsFinite(box.Axes[0]) || !IsFinite(box.Axes[1]) || !IsFinite(box.Axes[2]))
     {
@@ -382,16 +422,28 @@ void DebugDrawQueue::AddOBB(const Math::OBB& box, const Math::Vector4& color, De
     PushLine(depth, corners[1], corners[5], color);
     PushLine(depth, corners[2], corners[6], color);
     PushLine(depth, corners[3], corners[7], color);
+#else
+    (void)box;
+    (void)color;
+    (void)depth;
+#endif
 }
 
 void DebugDrawQueue::AddCapsule(const Math::Capsule& capsule, const Math::Vector4& color, DebugDrawDepth depth)
 {
+#if NORVES_BUILD_DEVELOPMENT
     AddCapsule(capsule.PointA, capsule.PointB, capsule.Radius, color, depth);
+#else
+    (void)capsule;
+    (void)color;
+    (void)depth;
+#endif
 }
 
 void DebugDrawQueue::AddCapsule(const Math::Vector3& a, const Math::Vector3& b, float radius,
                                 const Math::Vector4& color, DebugDrawDepth depth)
 {
+#if NORVES_BUILD_DEVELOPMENT
     if (!IsPositiveFinite(radius) || !IsFinite(a) || !IsFinite(b))
     {
         return;
@@ -432,11 +484,19 @@ void DebugDrawQueue::AddCapsule(const Math::Vector3& a, const Math::Vector3& b, 
     PushArc(depth, b, v, n, radius, 0.0f, Math::Constants::PI, kHalfSegments, color);
     PushArc(depth, a, u, negativeN, radius, 0.0f, Math::Constants::PI, kHalfSegments, color);
     PushArc(depth, a, v, negativeN, radius, 0.0f, Math::Constants::PI, kHalfSegments, color);
+#else
+    (void)a;
+    (void)b;
+    (void)radius;
+    (void)color;
+    (void)depth;
+#endif
 }
 
 void DebugDrawQueue::AddArrow(const Math::Vector3& from, const Math::Vector3& to, const Math::Vector4& color,
                               float headSize, DebugDrawDepth depth)
 {
+#if NORVES_BUILD_DEVELOPMENT
     if (!IsFinite(from) || !IsFinite(to) || !std::isfinite(headSize))
     {
         return;
@@ -466,11 +526,19 @@ void DebugDrawQueue::AddArrow(const Math::Vector3& from, const Math::Vector3& to
     PushLine(depth, to, base - u * spread, color);
     PushLine(depth, to, base + v * spread, color);
     PushLine(depth, to, base - v * spread, color);
+#else
+    (void)from;
+    (void)to;
+    (void)color;
+    (void)headSize;
+    (void)depth;
+#endif
 }
 
 void DebugDrawQueue::AddPolyline(const Math::Vector3* points, size_t pointCount, const Math::Vector4& color,
                                  bool bClosed, DebugDrawDepth depth)
 {
+#if NORVES_BUILD_DEVELOPMENT
     if (points == nullptr || pointCount < 2u)
     {
         return;
@@ -493,11 +561,19 @@ void DebugDrawQueue::AddPolyline(const Math::Vector3* points, size_t pointCount,
     {
         PushLine(depth, points[lineIndex], points[(lineIndex + 1u) % pointCount], color);
     }
+#else
+    (void)points;
+    (void)pointCount;
+    (void)color;
+    (void)bClosed;
+    (void)depth;
+#endif
 }
 
 void DebugDrawQueue::AddCircle(const Math::Vector3& center, const Math::Vector3& normal, float radius,
                                const Math::Vector4& color, uint32_t segments, DebugDrawDepth depth)
 {
+#if NORVES_BUILD_DEVELOPMENT
     if (segments < 3u || !IsPositiveFinite(radius) || !IsFinite(center) || !IsFinite(normal))
     {
         return;
@@ -516,6 +592,14 @@ void DebugDrawQueue::AddCircle(const Math::Vector3& center, const Math::Vector3&
     Math::Vector3 v;
     MakeOrthonormalBasis(normal / normalLength, u, v);
     PushArc(depth, center, u, v, radius, 0.0f, kTwoPi, segments, color);
+#else
+    (void)center;
+    (void)normal;
+    (void)radius;
+    (void)color;
+    (void)segments;
+    (void)depth;
+#endif
 }
 
 void DebugDrawQueue::Clear()
@@ -558,7 +642,11 @@ const PersistentDebugDrawQueue& DebugDrawQueue::GetPersistent() const
 
 void DebugDrawQueue::TickPersistent(float deltaSeconds)
 {
+#if NORVES_BUILD_DEVELOPMENT
     m_Persistent.Tick(deltaSeconds, *this);
+#else
+    (void)deltaSeconds;
+#endif
 }
 
 NorvesLib::Debug::DebugLabelQueue& DebugDrawQueue::GetLabels()
@@ -573,8 +661,15 @@ const NorvesLib::Debug::DebugLabelQueue& DebugDrawQueue::GetLabels() const
 
 bool DebugDrawQueue::AddLabel(const Math::Vector3& position, const char* text, const Math::Vector4& color)
 {
+#if NORVES_BUILD_DEVELOPMENT
     // 抑止と受け付けの判定は文字のキュー自身が持つ
     return m_Labels.AddLabel(position, text, color);
+#else
+    (void)position;
+    (void)text;
+    (void)color;
+    return false;
+#endif
 }
 
 NorvesLib::Debug::VisFlagSet& DebugDrawQueue::GetVisFlags()
@@ -589,7 +684,12 @@ const NorvesLib::Debug::VisFlagSet& DebugDrawQueue::GetVisFlags() const
 
 bool DebugDrawQueue::IsVisEnabled(NorvesLib::Debug::VisFlag flag) const
 {
+#if NORVES_BUILD_DEVELOPMENT
     return !m_bSuppressed && m_VisFlags.IsEnabled(flag);
+#else
+    (void)flag;
+    return false;
+#endif
 }
 
 void DebugDrawQueue::SetSuppressed(bool bSuppressed)
@@ -611,12 +711,16 @@ bool DebugDrawQueue::IsSuppressed() const
 
 void DebugDrawQueue::SetCullOrigin(const Math::Vector3& origin)
 {
+#if NORVES_BUILD_DEVELOPMENT
     if (!IsFinite(origin))
     {
         return;
     }
     m_CullOrigin = origin;
     m_bHasCullOrigin = true;
+#else
+    (void)origin;
+#endif
 }
 
 void DebugDrawQueue::ClearCullOrigin()
@@ -626,22 +730,34 @@ void DebugDrawQueue::ClearCullOrigin()
 
 bool DebugDrawQueue::TryGetCullOrigin(Math::Vector3& outOrigin) const
 {
+#if NORVES_BUILD_DEVELOPMENT
     if (!m_bHasCullOrigin)
     {
         return false;
     }
     outOrigin = m_CullOrigin;
     return true;
+#else
+    (void)outOrigin;
+    return false;
+#endif
 }
 
 void DebugDrawQueue::SetViewPoseOverride(const Math::Vector3& position, const Math::Vector3& forward,
                                          const Math::Vector3& up, const Math::Vector3& right)
 {
+#if NORVES_BUILD_DEVELOPMENT
     m_ViewPosition = position;
     m_ViewForward = forward;
     m_ViewUp = up;
     m_ViewRight = right;
     m_bHasViewPoseOverride = true;
+#else
+    (void)position;
+    (void)forward;
+    (void)up;
+    (void)right;
+#endif
 }
 
 void DebugDrawQueue::ClearViewPoseOverride()
@@ -651,6 +767,7 @@ void DebugDrawQueue::ClearViewPoseOverride()
 
 bool DebugDrawQueue::ApplyViewPoseOverride(CameraProxy& camera) const
 {
+#if NORVES_BUILD_DEVELOPMENT
     if (!m_bHasViewPoseOverride)
     {
         return false;
@@ -669,6 +786,10 @@ bool DebugDrawQueue::ApplyViewPoseOverride(CameraProxy& camera) const
     camera.RightY = m_ViewRight.y;
     camera.RightZ = m_ViewRight.z;
     return true;
+#else
+    (void)camera;
+    return false;
+#endif
 }
 
 } // namespace NorvesLib::Core::Rendering

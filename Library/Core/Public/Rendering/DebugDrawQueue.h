@@ -28,7 +28,7 @@ enum class DebugDrawDepth : uint8_t
 class DebugDrawQueue;
 struct CameraProxy;
 
-/// 寿命の秒を持つ線のキュー（経路・匂いの跡など、数秒残す描画）。GameThread のフレームで寿命を減らす
+/// 線と折れ線を形ごとに保持する持続描画のキュー。GameThread のフレームで寿命を減らす
 class PersistentDebugDrawQueue
 {
 public:
@@ -40,25 +40,29 @@ public:
     /// 点の列を結ぶ（bClosed なら最後と最初も結ぶ。3 点以上のときだけ）。全部が入らなければ何も足さず false
     bool AddPolyline(const Math::Vector3* points, size_t pointCount, const Math::Vector4& color, float lifetimeSeconds,
                      bool bClosed = false, DebugDrawDepth depth = DebugDrawDepth::Tested);
-    /// 残っている線を target へ積み、寿命を deltaSeconds（負・非有限は 0 とみなす）減らして尽きた線を消す
+    /// 形ごとに target へ積み、寿命を deltaSeconds（負・非有限は 0 とみなす）減らして尽きた形と点を消す
     void Tick(float deltaSeconds, DebugDrawQueue& target);
     void Clear();
     size_t GetLineCount() const;
 
 private:
-    struct Line
+    struct Shape
     {
-        Math::Vector3 P0;
-        Math::Vector3 P1;
+        size_t PointOffset;
+        size_t PointCount;
         Math::Vector4 Color;
-        float RemainingSeconds = 0.0f;
-        DebugDrawDepth Depth = DebugDrawDepth::Tested;
+        float RemainingSeconds;
+        DebugDrawDepth Depth;
+        bool bClosed;
     };
 
     /// 上限まで count 本入るか。入らなければ警告を 1 回だけ出して false
     bool HasRoom(size_t count);
 
-    Container::VariableArray<Line> m_Lines;
+    // 点は登録順に並べ、形が消えたときに残った点と形を前へ詰める
+    Container::VariableArray<Math::Vector3> m_Points;
+    Container::VariableArray<Shape> m_Shapes;
+    size_t m_LineCount = 0;
     bool m_bCapacityWarned = false;
 };
 
@@ -129,7 +133,7 @@ public:
 
     PersistentDebugDrawQueue& GetPersistent();
     const PersistentDebugDrawQueue& GetPersistent() const;
-    /// 持続の線を自分の列へ積み、寿命を減らす（ApplicationProcessor が毎フレーム 1 回呼ぶ）
+    /// 持続の形を自分の列へ積み、寿命を減らす（ApplicationProcessor が毎フレーム 1 回呼ぶ）
     void TickPersistent(float deltaSeconds);
 
     NorvesLib::Debug::DebugLabelQueue& GetLabels();

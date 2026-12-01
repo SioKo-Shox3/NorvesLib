@@ -1,16 +1,21 @@
 ﻿#include "Debug/DebugVisDraw.h"
+#include "Debug/DebugConfig.h"
 
+// 草の可視化によるサンプリングと線の生成を Release に入れない。
+#if NORVES_BUILD_DEVELOPMENT
 #include "Math/Vector4.h"
 #include "Rendering/DebugDrawQueue.h"
 #include "Vegetation/GrassField.h"
 
 #include <cmath>
+#endif
 
 namespace NorvesLib::Debug
 {
     uint32_t SubmitGrassDebug(const Core::Vegetation::GrassField& field, const Math::Vector3& center,
                               Core::Rendering::DebugDrawQueue& queue)
     {
+#if NORVES_BUILD_DEVELOPMENT
         if (!std::isfinite(center.x) || !std::isfinite(center.z) || field.GetChunkCount() == 0u)
         {
             return 0u;
@@ -53,5 +58,11 @@ namespace NorvesLib::Debug
             }
         }
         return lineCount;
+#else
+        (void)field;
+        (void)center;
+        (void)queue;
+        return 0u;
+#endif
     }
 } // namespace NorvesLib::Debug
