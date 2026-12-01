@@ -1626,18 +1626,23 @@ namespace NorvesLib::Core
                 return EScriptRuntimeResult::LoadFailed;
             }
 
+            const auto failInitialization = [this]()
+            {
+                if (!m_Impl->m_EngineOwner.Shutdown())
+                {
+                    return EScriptRuntimeResult::ExecutionFailed;
+                }
+                m_Impl->ClearLifecycleState();
+                m_Impl->SetResult(EScriptRuntimeResult::LoadFailed);
+                return EScriptRuntimeResult::LoadFailed;
+            };
+
             if (!m_Impl->ApplyStackLimit() ||
                 m_Impl->m_EngineOwner.GetEngine()->SetContextCallbacks(
                     Impl::RequestEngineContext, Impl::ReturnEngineContext, m_Impl.get()) < 0 ||
                 !m_Impl->RegisterTypes())
             {
-                if (m_Impl->m_EngineOwner.Shutdown())
-                {
-                    m_Impl->ClearLifecycleState();
-                    m_Impl->SetResult(EScriptRuntimeResult::LoadFailed);
-                    return EScriptRuntimeResult::LoadFailed;
-                }
-                return EScriptRuntimeResult::ExecutionFailed;
+                return failInitialization();
             }
 
             m_Impl->m_SourceTracker.Reset();
@@ -1646,8 +1651,11 @@ namespace NorvesLib::Core
             // 束ねた World の順序付きの系に ScriptComponent の本体を載せる（別の World の ScriptComponent は束ねられないので呼ばない）
             Component::ScriptComponent::RegisterTick(world);
             // 固定ステップの段 FixedTick の系。段の中は登録の順に走り、ここはモジュールの導入（物理の系の登録）より前なので、
-            // スクリプトの FixedTick は物理の Physics.CharacterFixed・Physics.FixedStep より先に走る。登録できなくても初期化は続ける
-            Component::ScriptComponent::RegisterFixedTick(world);
+            // スクリプトの FixedTick は物理の Physics.CharacterFixed・Physics.FixedStep より先に走る。登録できなければ初期化は失敗する
+            if (!Component::ScriptComponent::RegisterFixedTick(world))
+            {
+                return failInitialization();
+            }
             m_Impl->m_World = &world;
             m_Impl->m_EnvironmentSystem = environment;
             m_Impl->m_bInitialized = true;
@@ -2260,8 +2268,9 @@ namespace NorvesLib::Core
                     continue;
                 }
 
+                const ScriptBindingHandle handle{slotIndex, slot.Generation};
                 bInvoked = true;
-                const EScriptRuntimeResult result = m_Impl->Invoke(slotIndex, slot.FixedTick, fixedDeltaSeconds, true);
+                const EScriptRuntimeResult result = FixedTickComponent(handle, fixedDeltaSeconds);
                 bFailed = bFailed || result != EScriptRuntimeResult::Success;
             }
 
