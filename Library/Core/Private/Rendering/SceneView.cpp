@@ -21,6 +21,8 @@
 #include "Rendering/SkinningComputePass.h"
 #include "Rendering/VisibilityRasterPass.h"
 #include "Rendering/GBufferDebugPass.h"
+#include "Rendering/DebugOverlayPass.h"
+#include "Rendering/RenderGraph/RenderGraph.h"
 #include "Rendering/VisibilityResolvePass.h"
 #include "Rendering/LightingPass.h"
 #include "Rendering/ShadowProbePass.h"
@@ -278,6 +280,24 @@ namespace NorvesLib::Core::Rendering
             }
             return nullptr;
         }
+
+#if NORVES_ENABLE_STATS
+        DebugOverlayPass *FindDebugOverlayPass(const PostProcessStack *postProcessStack)
+        {
+            if (!postProcessStack)
+            {
+                return nullptr;
+            }
+            for (const auto &pass : postProcessStack->GetPasses())
+            {
+                if (auto *debugOverlayPass = dynamic_cast<DebugOverlayPass *>(pass.get()))
+                {
+                    return debugOverlayPass;
+                }
+            }
+            return nullptr;
+        }
+#endif
     } // namespace
 
     bool SceneView::TryGetAutoExposureMeasurement(AutoExposureMeasurement &outMeasurement) const
@@ -1288,7 +1308,27 @@ namespace NorvesLib::Core::Rendering
             // DrawCommandはGameThreadのGenerateDrawCommands()でスナップショット済み
             // context.SnapshotDrawCommands等から各パスが参照する
             m_RenderExtensions.CollectShadowCasters(context);
+#if NORVES_ENABLE_STATS
+            // 名前つきテクスチャのデバッグ表示: 選択があるフレームだけパスを有効にする（無効のパスはグラフに登録されない）
+            if (DebugOverlayPass *debugOverlayPass = FindDebugOverlayPass(GetPostProcessStack()))
+            {
+                const bool bDebugOverlayActive = context.DebugOverlay && context.DebugOverlay->IsActive();
+                debugOverlayPass->SetSelection(bDebugOverlayActive ? *context.DebugOverlay : DebugOverlaySelection{});
+                debugOverlayPass->SetEnabled(bDebugOverlayActive);
+            }
+#endif
             View::Render(context);
+#if NORVES_ENABLE_STATS
+            // ImGui の選択の欄が開いている間だけ、このフレームの描画のグラフに公開されたテクスチャの名前を板へ書く
+            if (context.DebugOverlayTextureNames && context.Graph)
+            {
+                Container::VariableArray<Container::String> debugOverlayNames;
+                context.Graph->ForEachNamedTexture([&debugOverlayNames](const Identity &name) {
+                    debugOverlayNames.push_back(Container::String(name.GetView()));
+                });
+                context.DebugOverlayTextureNames->Publish(std::move(debugOverlayNames), context.FrameNumber);
+            }
+#endif
         }
         else
         {
@@ -1627,7 +1667,8 @@ namespace NorvesLib::Core::Rendering
         // 動きぼけは被写界深度の後のSceneColorへ掛ける。シャッター時間が0（既定）なら働かない。
         AddPass(Container::MakeUnique<MotionBlurPass>());
 
-        // PostProcessStack: TemporalAA -> AutoExposure -> Bloom -> ToneMapping -> Vignette -> FXAA -> Upscale -> DebugDraw -> Letterbox
+        // PostProcessStack: TemporalAA -> AutoExposure -> Bloom -> ToneMapping -> Vignette -> FXAA -> Upscale
+        //                   -> (DebugOverlay。統計の構成で選んだときだけ) -> DebugDraw -> Letterbox
         auto postProcessStack = MakeUnique<PostProcessStack>();
 
         // TemporalAA（ライティング・SSR・半透明の後、ブルームの前。既定は無効で、カメラが TAA を選んだ
@@ -1674,6 +1715,17 @@ namespace NorvesLib::Core::Rendering
         // Upscale（内部解像度描画時のみ最終画像をスクリーン解像度へ拡大）
         auto upscalePass = MakeUnique<UpscalePass>();
         postProcessStack->AddPass(std::move(upscalePass));
+
+#if NORVES_ENABLE_STATS
+        // DebugOverlay（名前つきテクスチャのデバッグ表示。Upscale後の最終解像度の色へ全画面で上書きする）。
+        // 統計が有効な構成だけ。既定は無効で、選択があるフレームだけ Render が有効にする
+        // （無効のパスは View がグラフに登録しないので、選ばないフレームの描画の結果も時間も変わらない）
+        {
+            auto debugOverlayPass = MakeUnique<DebugOverlayPass>();
+            debugOverlayPass->SetEnabled(false);
+            postProcessStack->AddPass(std::move(debugOverlayPass));
+        }
+#endif
 
         // DebugDraw（Upscale後の最終解像度のdisplay-linear色へ、ジッタを外したカメラで描き、SceneDepthで深度遮蔽）
         auto debugDrawPass = MakeUnique<DebugDrawPass>();
