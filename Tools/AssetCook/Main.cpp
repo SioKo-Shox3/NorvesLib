@@ -37,6 +37,19 @@ namespace
         return true;
     }
 
+    // 資産の論理パスは ASCII だけを使う規則なので、0x80 以上のバイト(UTF-8 の多バイト文字の一部)を含むかを調べる。
+    bool ContainsNonAsciiByte(std::string_view text)
+    {
+        for (const char character : text)
+        {
+            if (static_cast<unsigned char>(character) >= 0x80)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     bool ResolveTextureUsageOptions(CookOptions &options, NorvesLib::Tools::AssetCook::ErrorString &error)
     {
         const bool bHasOrmSource = !options.OrmAoPath.empty() ||
@@ -239,6 +252,13 @@ namespace
             {
                 if (!readValue())
                 {
+                    return false;
+                }
+                if (ContainsNonAsciiByte(value))
+                {
+                    error = std::string(reinterpret_cast<const char*>(
+                                u8"--logical は ASCII だけを使えます(資産の論理パスは ASCII の規則): ")) +
+                            value;
                     return false;
                 }
                 outOptions.LogicalPath = value;
