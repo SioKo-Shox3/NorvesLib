@@ -124,9 +124,14 @@ namespace NorvesLib::Core::Rendering
                                                    FramePacket& packet);
 
         /**
-         * @brief FramePacketのgeometryからBLAS/TLAS buildをRenderThreadへ記録
+         * @brief FramePacket の幾何から BLAS を用意し、TLAS の Build・Update を RenderThread のコマンドリストへ記録する
+         *
+         * BLAS は幾何の鍵の表で共有し、その回に使わなかった BLAS は捨てる。まだ BLAS の無い幾何は、表が空の回
+         * （起動直後・シーンの切り替えの後）と表のどれにも当たらない回は全部を同期で作る。それ以外の回は、出てきた順に
+         * フレームの予算（本数と三角形の数）に収まる分だけをコマンドリストに記録して作り（記録できなければ同期で作る）、
+         * 残りの幾何を使うインスタンスはパケットから外して次の回へ回す（残ったインスタンスの custom index は詰めた後の並びの番号）。
          * @param device 加速構造を作成するRHIデバイス
-         * @param commandList buildを記録するコマンドリスト
+         * @param commandList BLAS・TLAS の構築を記録するコマンドリスト
          * @param frameSlot FramePacketManagerのslot index
          * @param packet GameThreadが確定したシーンスナップショット
          * @return buildを記録できた場合true
@@ -193,6 +198,15 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief インスタンスの幾何から鍵を作る */
         static BottomLevelGeometryKey MakeBottomLevelGeometryKey(const RayTracingSceneInstanceSnapshot& instance);
+
+        /**
+         * @brief インスタンスの幾何の BLAS の項目（入力のバッファと空の加速構造）と、その構築の記述を作る
+         * @return 入力のバッファか加速構造を作れなければ false
+         */
+        static bool PrepareBottomLevelBuild(RHI::IDevice& device,
+                                            const RayTracingSceneInstanceSnapshot& instance,
+                                            BottomLevelCacheEntry& outEntry,
+                                            RHI::AccelerationStructureBuildDesc& outBuild);
 
         /** @brief 同じ BLAS を使う別の物体も区別する、フレームをまたぐインスタンスの鍵 */
         struct TopLevelInstanceKey
@@ -341,6 +355,8 @@ namespace NorvesLib::Core::Rendering
         Container::UnorderedMap<BottomLevelGeometryKey, BottomLevelCacheEntry, BottomLevelGeometryKeyHash> m_BottomLevelCache;
         /** @brief BuildAccelerationStructures の回の番号（LastUsedSerial と比べて掃除する） */
         uint64_t m_BottomLevelUseSerial = 0;
+        /** @brief 最後に RT_BLAS に出した、予算で次の回へ回した BLAS の数（変わったときにも出す） */
+        uint32_t m_LastLoggedPendingBottomLevels = 0;
         Container::FixedArray<TopLevelCacheEntry, FRAME_PACKET_BUFFER_COUNT> m_TopLevelCache;
         TopLevelUpdateStats m_TopLevelUpdateStats;
         uint32_t m_TopLevelLogCounter = 0;
