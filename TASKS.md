@@ -10153,7 +10153,7 @@
 - notes: ロードマップ 3306 行（4 DebugViewMode）と完了条件 3420 行。選定課題 G18-S6（デバッグ表示の足し方）は、機能ごとに `DebugViewMode` を足さず、名前つきのテクスチャを選ぶ汎用の重ね描きを採る（推奨。機能が増えるたびに enum と `lighting.frag` の同番号の定数を直さずに済む）。UNCERTAIN: パスを差し込む場所（`SceneView.cpp` の組み立てか `RenderingCoordinator.cpp` か）は、`GBufferDebugPass`（`--capture-aov` の `GBufferAovPass` も同じファイル。GBufferDebugPass.h:105）の差し込み方を読んで同じにする。危険地帯（RenderThread・描画のグラフ）なので評価者を通す。選ばないかぎり起動画面の見た目と GPU の時間を変えない（絶対規則 7）。
 
 ## G18-GR100-COLOR-METRICS: 撮影した PNG の明度の帯と彩度の分布を OKLab で数え、規則の JSON で判定する計測の道具を足す
-- status: done
+- status: doing
 - gr: GR100
 - done-when: (1) `Scripts/ColorMetrics/color_math.py`(numpy と Pillow)。sRGB 8bit → 線形(256 要素の表)→ OKLab(Ottosson の行列)→ L・C=√(a²+b²)・h の順に変換し、次を出す。
     - L: 平均、p1・p5・p25・p50・p75・p95・p99、16 区間のヒストグラム、帯 [lo, hi] に入る割合と上下にはみ出す割合
