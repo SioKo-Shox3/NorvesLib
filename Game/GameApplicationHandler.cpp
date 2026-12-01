@@ -503,12 +503,8 @@ namespace Game
 
         String ResolveEnvironmentPresetRoot()
         {
-            // 作業ディレクトリは実行ファイルのディレクトリなので、資産が無ければリポジトリの根を使う。
-            if (Platform::DirectoryExists(String("Assets/Data/Environment")))
-            {
-                return {};
-            }
-            return NorvesLib::Core::GEngine.GetRuntimePaths().GetContentRoot();
+            // 気象のプリセット・環境データは選んだ資産のルートから読む（空なら作業ディレクトリの Assets/）。
+            return NorvesLib::Core::GEngine.GetRuntimePaths().GetAssetRoot();
         }
 
         bool HasEnvironmentArguments()
@@ -3796,12 +3792,6 @@ namespace Game
 
         const bool bHasRoot = !m_TextureAssetRoot.empty();
         const bool bHasManifest = !m_TextureAssetManifestPath.empty();
-        if (!bHasRoot && bHasManifest)
-        {
-            LOG_ERROR("テクスチャ資産の引数を解析できません: --texture-asset-manifest "
-                      "には --texture-asset-root の指定も必要です");
-            return false;
-        }
 
         // 相対パスは実行ファイルのディレクトリから解決する（AssetFileReader は絶対のルートしか受けない）。
         const Platform::RuntimePaths& runtimePaths = NorvesLib::Core::GEngine.GetRuntimePaths();
@@ -3812,6 +3802,23 @@ namespace Game
         if (bHasManifest)
         {
             m_TextureAssetManifestPath = runtimePaths.ResolveExecutableRelativePath(m_TextureAssetManifestPath);
+        }
+
+        if (!bHasRoot && bHasManifest)
+        {
+            // マニフェストだけの指定は、クック済みの置き場を既定（RuntimePaths の cook のルート）で補う。
+            // 既定と同じく、マニフェストに無い項目はばらの元画像で読む。
+            m_TextureAssetRoot = runtimePaths.GetCookedAssetRoot();
+            if (m_TextureAssetRoot.empty())
+            {
+                LOG_ERROR("テクスチャ資産の引数を解析できません: --texture-asset-manifest の"
+                          "クック済みの置き場が決まりません（--texture-asset-root を指定してください）");
+                return false;
+            }
+            if (!m_bNoCookedTextures && !runtimePaths.GetAssetRoot().empty())
+            {
+                m_TextureLooseAssetRoot = runtimePaths.GetAssetRoot();
+            }
         }
 
         if (bHasRoot && !bHasManifest)

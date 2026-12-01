@@ -85,11 +85,7 @@ namespace Game::LevelEdit
         char m_PlaceKey[128] = {};
         char m_NewKey[128] = {};
         char m_FindKey[128] = {};
-#if defined(NORVES_SOURCE_ASSET_DIR)
-        char m_Path[512] = NORVES_SOURCE_ASSET_DIR "/Levels/Sample/Gameplay.scene.json";
-#else
-        char m_Path[512] = "Assets/Levels/Sample/Gameplay.scene.json";
-#endif
+        char m_Path[512] = {}; ///< 構築時に資産のルートの Levels/Sample/Gameplay.scene.json を入れる
         bool m_bDrawMarkers = true;
         LevelMarkerDebugDrawSettings m_DrawSettings;
 
@@ -98,11 +94,7 @@ namespace Game::LevelEdit
         int m_PaintValue = 0;
         NorvesLib::Modules::Gameplay::Level::LevelPaintBrush m_PaintBrush;
         NorvesLib::Modules::Gameplay::Level::LevelDrynessBaselineSettings m_DrynessSettings;
-#if defined(NORVES_SOURCE_ASSET_DIR)
-        char m_MasksPath[512] = NORVES_SOURCE_ASSET_DIR "/Levels/Sample/Masks";
-#else
-        char m_MasksPath[512] = "Assets/Levels/Sample/Masks";
-#endif
+        char m_MasksPath[512] = {}; ///< 構築時に資産のルートの Levels/Sample/Masks を入れる
         bool m_bPaintFlipZ = false;
         bool m_bDrawBrush = true;
         bool m_bContinuousPaint = false;

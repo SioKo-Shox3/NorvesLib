@@ -85,9 +85,10 @@ namespace NorvesLib::Core::Environment
         void ClearManualSunOverride();
 
         void SetTarget(const EnvironmentTarget& target);
-        /// プリセットの根を設定する。無効中も受け付け、有効・無効の切り替え後も保持する。空なら作業ディレクトリを使う。
+        /// プリセットと環境データを読む資産のルートを設定する。無効中も受け付け、有効・無効の切り替え後も保持する。
+        /// 空なら作業ディレクトリの Assets/ を使う。
         void SetPresetRoot(const Container::String& rootDirectory);
-        /// プリセットの根を返す。空なら作業ディレクトリを使う。
+        /// プリセットと環境データを読む資産のルートを返す。空なら作業ディレクトリの Assets/ を使う。
         const Container::String& GetPresetRoot() const;
         /// 名前のプリセットを読み、遷移の目標として SetTarget へ渡す。DiscontinuityId は進めない。
         bool ApplyPreset(const Container::String& name);

@@ -1,5 +1,6 @@
 ﻿#include "Environment/EnvironmentState.h"
 
+#include "EnvironmentDataFile.h"
 #include "Logging/LogMacros.h"
 #include "Text/JsonDocument.h"
 #include "Text/JsonWriter.h"
@@ -424,8 +425,7 @@ namespace NorvesLib::Core::Environment
         }
         try
         {
-            const std::filesystem::path filePath = rootDirectory.empty() ? std::filesystem::path(path.c_str()) :
-                std::filesystem::path(rootDirectory.c_str()) / std::filesystem::path(path.c_str());
+            const std::filesystem::path filePath = MakeEnvironmentFilePath(rootDirectory, path);
             std::error_code error;
             if (!std::filesystem::is_regular_file(filePath, error) || error)
             {
