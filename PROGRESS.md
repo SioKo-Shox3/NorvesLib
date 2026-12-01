@@ -14144,3 +14144,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: スクリプトへの入力の公開と add-on・API は `G18-GR98-API-CORE`。
 - Notes: 反復 1 の Notes の「スタックの上限をエンジンへ当てられないときは警告して初期化を続ける」は、この直しで初期化の失敗に変わった。試験は作らない・回さない決まりにより、時間切れ・再帰の上限・FixedTick の回数はコードを読んで照合しただけで実行していない。
 - U8 上限を変えたら、使い回している束縛のコンテキストを次の呼び出しで作り直す: 着地(直し 0 回)
+## G18-GR98-RUNTIME-BASE 上限の変更の反映（2026-12-01、run 20261201-172355 の反復 1）
+- Done: `ScriptRuntime::SetExecutionLimits` で呼び出し段数（`MaxCallStackDepth`）かスタック容量（`MaxStackBytes`）が変わると上限の世代を進め、`AcquireContext` は走っていない束縛のコンテキストの世代が古ければ作り直す。同梱の AngelScript は段数の上限を呼び出しスタックを伸ばすときだけ、データスタックの上限を新しいブロックへ移るときだけ見るので、使い回すコンテキストでは前の呼び出しで確保した深さまで新しい上限が効かなかった。走っている呼び出しはそのまま終え、次の呼び出しから新しい上限が効く。時間の上限は呼び出しごとに読むので作り直さない。`Docs/Architecture/Scripting.md` に同じことを書いた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`ScriptRuntime.cpp` を再コンパイルして Game.exe までリンク。エラーの行 0）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致（`ScriptRuntime.cpp` +18/-2、`Scripting.md` +2/-0）。ctest の行は試験を回さない決まりにより回していない。
+- 人が見るときの見どころ: 画面に出る変更は無い。
+- Next: スクリプトへの入力の公開と add-on・API は `G18-GR98-API-CORE`。
+- Notes: 段数の上限は AngelScript が呼び出しスタックを 10 段ずつ伸ばすときに判定するので、止まる深さは上限を 10 段の刻みへ切り上げた深さになる（例: 上限 16 なら 20 段前後）。
