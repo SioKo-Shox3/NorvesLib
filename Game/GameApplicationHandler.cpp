@@ -4283,6 +4283,10 @@ namespace Game
                     LOG_WARNING_F("user入力設定を読めないため既定を使います: %s", error.empty() ? "" : error.c_str());
                 }
             }
+#if NORVES_BUILD_DEVELOPMENT
+            // デバッグの道具のキー（Debug の文脈の割り当て）を、どの文脈が上でも受け取る
+            m_DebugToolInput.Register(*engine, &m_InputSettings.GetConfiguration().Current);
+#endif
             if (m_InputSettings.GetUserSettings())
             {
                 const auto& load = m_InputSettings.GetUserSettingsLoadResult();
@@ -4654,6 +4658,8 @@ namespace Game
             m_DebugVisImGuiView.SetCameraOverride(&m_DebugCameraOverride);
             NorvesLib::Modules::Gui::RegisterImGuiView(&m_DebugVisImGuiView);
             m_bDebugVisImGuiViewRegistered = true;
+            // 世界の位置のデバッグの文字は --imgui の起動の間だけ受け付ける（撮影の起動では文字のキューの抑止が止める）
+            NorvesLib::Core::GEngine.GetDebugDraw().GetLabels().SetAccepting(true);
             LOG_INFO("デバッグ表示の ImGui 画面を登録しました");
 #endif
             m_LevelEditView.SetGameModeController(m_pGameModeStateMachine);
@@ -5089,25 +5095,37 @@ namespace Game
         {
             return;
         }
-        // Debug の文脈がいちばん上にあるときだけ届く（Gameplay の場面では ImGui の「デバッグ表示」の窓から操作する）
-        const auto isPressed = [engine](auto actionId)
+        // Debug の文脈がいちばん上なら対応表のアクションを読む。Gameplay などが上に積まれた場面では対応表が Debug の文脈を
+        // 進めないので、同じアクションに割り当てたキーの押下を DebugToolInput から読む（どちらも毎フレーム読んで消す）
+        const auto& mapper = engine->GetInputMapper();
+        const bool bDebugContextTop = mapper.GetActiveContext() == Game::InputActions::DebugContext;
+        const auto isPressed = [this, &mapper, bDebugContextTop](auto actionId, Game::Debug::DebugToolInput::ETool tool)
         {
-            const auto action = engine->GetInputMapper().GetAction(Game::InputActions::DebugContext, actionId);
-            return action.Active && action.Button.Pressed;
+            const bool bKeyPressed = m_DebugToolInput.ConsumePressed(tool);
+            if (bDebugContextTop)
+            {
+                const auto action = mapper.GetAction(Game::InputActions::DebugContext, actionId);
+                return action.Active && action.Button.Pressed;
+            }
+            return bKeyPressed && mapper.IsFocused();
         };
+        using ETool = Game::Debug::DebugToolInput::ETool;
+        const bool bPausePressed = isPressed(Game::Debug::DebugToolActions::DebugPause, ETool::Pause);
+        const bool bStepPressed = isPressed(Game::Debug::DebugToolActions::DebugStep, ETool::Step);
+        const bool bFreeCameraPressed = isPressed(Game::Debug::DebugToolActions::DebugFreeCamera, ETool::FreeCamera);
 
         NorvesLib::Core::Engine::ApplicationProcessor& processor =
             NorvesLib::Core::Engine::ApplicationProcessor::GetInstance();
-        if (isPressed(Game::Debug::DebugToolActions::DebugPause))
+        if (bPausePressed)
         {
             processor.SetSimulationStepPaused(!processor.IsSimulationStepPaused());
             LOG_INFO("シミュレーションのデバッグのポーズ: %s", processor.IsSimulationStepPaused() ? "止めた" : "再開した");
         }
-        if (isPressed(Game::Debug::DebugToolActions::DebugStep) && processor.IsSimulationStepPaused())
+        if (bStepPressed && processor.IsSimulationStepPaused())
         {
             (void)processor.RequestSimulationSteps(1);
         }
-        if (isPressed(Game::Debug::DebugToolActions::DebugFreeCamera))
+        if (bFreeCameraPressed)
         {
             m_DebugCameraOverride.Toggle();
         }
@@ -5489,8 +5507,9 @@ namespace Game
         m_M6ScriptSmokeController.Shutdown();
         LOG_INFO("GameApplicationHandler::OnPreShutdown()");
 #if NORVES_BUILD_DEVELOPMENT
-        // フリーカメラの入力の登録を、入力のルーターより先に外す
+        // フリーカメラとデバッグの道具のキーの入力の登録を、入力のルーターより先に外す
         m_DebugCameraOverride.Shutdown();
+        m_DebugToolInput.Unregister();
 #endif
 
 #if defined(NORVES_ENABLE_IMGUI)
@@ -5506,6 +5525,7 @@ namespace Game
         {
             NorvesLib::Modules::Gui::UnregisterImGuiView(&m_DebugVisImGuiView);
             m_bDebugVisImGuiViewRegistered = false;
+            NorvesLib::Core::GEngine.GetDebugDraw().GetLabels().SetAccepting(false);
         }
         m_DebugVisImGuiView.SetCameraOverride(nullptr);
 #endif

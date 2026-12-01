@@ -60,31 +60,37 @@ namespace NorvesLib::Modules::Gui
         constexpr float kBaseFontSize = 16.0f;
 
 #if NORVES_BUILD_DEVELOPMENT
-        /// デバッグの文字のキューの受け付けを切り替える（ImGui のモジュールが動いている間だけ受け付ける）
-        void SetDebugLabelAccepting(bool bAccepting)
+        /// 受け付けをやめ、残りの文字を消す（受け付けの開始は --imgui の起動で Game がする）
+        void StopDebugLabels()
         {
-            Core::GEngine.GetDebugDraw().GetLabels().SetAccepting(bAccepting);
+            Core::GEngine.GetDebugDraw().GetLabels().SetAccepting(false);
         }
 
-        /// デバッグの文字を主カメラで画面へ投影し、前景の描画リストへ影つきで描く。描いたらキューを消す
+        /// デバッグの文字を、描画に使う主カメラで画面へ投影し、前景の描画リストへ影つきで描く。描いたらキューを消す
         void DrawDebugLabels(const ImGuiIO &io)
         {
-            NorvesLib::Debug::DebugLabelQueue &labels = Core::GEngine.GetDebugDraw().GetLabels();
+            Core::Rendering::DebugDrawQueue &debugDraw = Core::GEngine.GetDebugDraw();
+            NorvesLib::Debug::DebugLabelQueue &labels = debugDraw.GetLabels();
             if (labels.GetLabelCount() == 0)
             {
                 return;
             }
             if (Core::Engine::GEngine != nullptr)
             {
-                const Core::Rendering::CameraProxy &camera =
-                    Core::Engine::GEngine->GetRenderWorld().GetRenderingCoordinator().GetMainCamera();
+                const Core::Rendering::RenderingCoordinator &coordinator =
+                    Core::Engine::GEngine->GetRenderWorld().GetRenderingCoordinator();
+                // シーンは主カメラを OnPreRender より前に置く。その後に書くのはデバッグのフリーカメラだけ（撮影の部品は
+                // 撮影の起動で、その間は文字を受け付けない）なので、フリーカメラが書く姿勢を当てると描画の主カメラにそろう
+                Core::Rendering::CameraProxy camera = coordinator.GetMainCamera();
+                (void)debugDraw.ApplyViewPoseOverride(camera);
+                const float renderScale = coordinator.GetRenderScale();
                 ImDrawList *drawList = ::ImGui::GetForegroundDrawList();
                 const ImU32 shadowColor = ::ImGui::ColorConvertFloat4ToU32(ImVec4(0.0f, 0.0f, 0.0f, 0.8f));
                 for (const NorvesLib::Debug::DebugLabel &label : labels.GetLabels())
                 {
                     ::NorvesLib::Math::Vector2 screen;
                     if (!NorvesLib::Debug::ProjectWorldToScreen(
-                            camera, label.Position, io.DisplaySize.x, io.DisplaySize.y, screen))
+                            camera, label.Position, io.DisplaySize.x, io.DisplaySize.y, renderScale, screen))
                     {
                         continue;
                     }
@@ -372,10 +378,6 @@ namespace NorvesLib::Modules::Gui
                 NORVES_LOG_INFO(kLogCategory,
                                 "ImGuiModule Initialize: context + backend ready (custom fonts uploaded, uiScale=%.2f)",
                                 m_DpiScale);
-#if NORVES_BUILD_DEVELOPMENT
-                // ImGui が動いている間だけ、世界の位置のデバッグの文字を受け付ける
-                SetDebugLabelAccepting(true);
-#endif
                 return true;
             }
 
@@ -513,7 +515,7 @@ namespace NorvesLib::Modules::Gui
 
 #if NORVES_BUILD_DEVELOPMENT
                 // 文字を受け付けるのをやめ、残りを消す
-                SetDebugLabelAccepting(false);
+                StopDebugLabels();
 #endif
                 m_OverlayPass.Shutdown();
                 Core::Container::VariableArray<ImGuiImageRegistration>().swap(GetRegisteredImGuiImages());

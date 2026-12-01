@@ -1,6 +1,7 @@
 ﻿#include "Debug/DebugLabelQueue.h"
 #include "Logging/LogMacros.h"
 #include "Math/MathTypes.h"
+#include "Rendering/PathTracingCamera.h"
 #include "Rendering/SceneProxy.h"
 #include <cmath>
 
@@ -51,14 +52,23 @@ namespace NorvesLib::Debug
         }
     }
 
+    void DebugLabelQueue::SetSuppressed(bool bSuppressed)
+    {
+        m_bSuppressed = bSuppressed;
+        if (bSuppressed)
+        {
+            Clear();
+        }
+    }
+
     bool DebugLabelQueue::IsAccepting() const
     {
-        return m_bAccepting;
+        return m_bAccepting && !m_bSuppressed;
     }
 
     bool DebugLabelQueue::AddLabel(const Math::Vector3& position, const char* text, const Math::Vector4& color)
     {
-        if (!m_bAccepting || text == nullptr || text[0] == '\0' || !IsFinite(position) || !IsFinite(color))
+        if (!IsAccepting() || text == nullptr || text[0] == '\0' || !IsFinite(position) || !IsFinite(color))
         {
             return false;
         }
@@ -97,12 +107,33 @@ namespace NorvesLib::Debug
         m_bCapacityWarned = false;
     }
 
-    bool ProjectWorldToScreen(const Core::Rendering::CameraProxy& camera, const Math::Vector3& worldPosition,
-                              float screenWidth, float screenHeight, Math::Vector2& outScreen)
+    bool ProjectWorldToScreen(const Core::Rendering::CameraProxy& sourceCamera, const Math::Vector3& worldPosition,
+                              float screenWidth, float screenHeight, float renderScale, Math::Vector2& outScreen)
     {
-        if (!(screenWidth > 0.0f) || !(screenHeight > 0.0f) || !IsFinite(worldPosition))
+        if (!(screenWidth > 0.0f) || !(screenHeight > 0.0f) || !(renderScale > 0.0f) || !std::isfinite(renderScale) ||
+            !IsFinite(worldPosition))
         {
             return false;
+        }
+
+        // 物理レンズの垂直画角を、RenderingCoordinator が主カメラをパケットへ書くときと同じく画面の縦横比で確定する
+        // （描画の解像度は画面 × renderScale なので縦横比は画面と同じ）
+        Core::Rendering::CameraProxy camera = sourceCamera;
+        Core::Rendering::ResolveCameraLens(camera, screenWidth / screenHeight);
+
+        // ビューポート（描画の画素）を画面の画素へ移す。幅か高さが 0 以下なら、描画と同じく画面の全体
+        float viewportX = 0.0f;
+        float viewportY = 0.0f;
+        float viewportWidth = screenWidth;
+        float viewportHeight = screenHeight;
+        const Core::Rendering::ViewportRect& viewport = camera.Viewport;
+        if (viewport.Width > 0.0f && viewport.Height > 0.0f && std::isfinite(viewport.X) &&
+            std::isfinite(viewport.Y) && std::isfinite(viewport.Width) && std::isfinite(viewport.Height))
+        {
+            viewportX = viewport.X / renderScale;
+            viewportY = viewport.Y / renderScale;
+            viewportWidth = viewport.Width / renderScale;
+            viewportHeight = viewport.Height / renderScale;
         }
 
         const Math::Vector3 position(camera.PositionX, camera.PositionY, camera.PositionZ);
@@ -142,7 +173,7 @@ namespace NorvesLib::Debug
             }
             const float halfFovRadians = camera.FieldOfView * (Math::Constants::PI / 180.0f) * 0.5f;
             const float tanHalfFov = std::tan(halfFovRadians);
-            const float aspect = screenWidth / screenHeight;
+            const float aspect = viewportWidth / viewportHeight;
             if (!std::isfinite(tanHalfFov) || !(tanHalfFov > 0.0f))
             {
                 return false;
@@ -165,7 +196,9 @@ namespace NorvesLib::Debug
             return false;
         }
 
-        outScreen = Math::Vector2((ndcX * 0.5f + 0.5f) * screenWidth, (0.5f - ndcY * 0.5f) * screenHeight);
+        // 拾い上げの光線（CameraPicking の BuildPickRay）の逆: ビューポートの中の位置へ写す
+        outScreen = Math::Vector2(viewportX + (ndcX * 0.5f + 0.5f) * viewportWidth,
+                                  viewportY + (0.5f - ndcY * 0.5f) * viewportHeight);
         return true;
     }
 } // namespace NorvesLib::Debug

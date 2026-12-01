@@ -26,6 +26,11 @@
 #include "Platform/PlatformInputDevices.h"
 #include "Debug/DebugConfig.h"
 #include "Debug/Stats.h"
+#if NORVES_BUILD_DEVELOPMENT
+#include "Debug/DebugVisDraw.h"
+#include "Debug/DebugVisFlags.h"
+#include "Rendering/DebugDrawQueue.h"
+#endif
 #include "Logging/LogMacros.h"
 #include "Thread/JobSystem.h"
 #include "Scripting/ScriptRuntime.h"
@@ -2148,15 +2153,13 @@ namespace NorvesLib::Core::Engine
 
     bool ApplicationProcessor::RequestSimulationSteps(uint32_t steps)
     {
-        if (!m_bSimulationStepPaused || steps == 0)
+        // 受けた要求は全部の歩数を残す。足すと上限を超える要求は、残りを変えずに断る
+        if (!m_bSimulationStepPaused || steps == 0 || m_PendingSimulationSteps > kMaxPendingSimulationSteps ||
+            steps > kMaxPendingSimulationSteps - m_PendingSimulationSteps)
         {
             return false;
         }
-        const uint32_t pending = m_PendingSimulationSteps < kMaxPendingSimulationSteps
-            ? m_PendingSimulationSteps
-            : kMaxPendingSimulationSteps;
-        const uint32_t room = kMaxPendingSimulationSteps - pending;
-        m_PendingSimulationSteps = pending + (steps < room ? steps : room);
+        m_PendingSimulationSteps += steps;
         return true;
     }
 
@@ -2638,9 +2641,27 @@ namespace NorvesLib::Core::Engine
         }
 
 #if NORVES_BUILD_DEVELOPMENT
-        // 数秒残すデバッグの線を、RenderingCoordinator が FramePacket へ写す前に今のフレームの列へ積む
-        // （寿命は World の秒で減らすので、ポーズの間は残る）
-        NorvesLib::Core::GEngine.GetDebugDraw().TickPersistent(GEngine->GetTimeSystem().GetFrameTimes().World);
+        {
+            auto& debugDraw = NorvesLib::Core::GEngine.GetDebugDraw();
+            // 草の可視化（Grass が有効なときだけ）。間引きの中心（フリーカメラの位置。無ければ主カメラの位置）の周りを描く
+            if (debugDraw.IsVisEnabled(NorvesLib::Debug::VisFlag::Grass))
+            {
+                if (const Vegetation::GrassField* grassField = GEngine->GetVegetation().GetGrassField())
+                {
+                    ::NorvesLib::Math::Vector3 center;
+                    if (!debugDraw.TryGetCullOrigin(center))
+                    {
+                        const Rendering::CameraProxy& camera =
+                            GEngine->GetRenderWorld().GetRenderingCoordinator().GetMainCamera();
+                        center = ::NorvesLib::Math::Vector3(camera.PositionX, camera.PositionY, camera.PositionZ);
+                    }
+                    (void)NorvesLib::Debug::SubmitGrassDebug(*grassField, center, debugDraw);
+                }
+            }
+            // 数秒残すデバッグの線を、RenderingCoordinator が FramePacket へ写す前に今のフレームの列へ積む
+            // （寿命は World の秒で減らすので、ポーズの間は残る）
+            debugDraw.TickPersistent(GEngine->GetTimeSystem().GetFrameTimes().World);
+        }
 #endif
 
         // OnPreRender呼び出し
@@ -3175,7 +3196,10 @@ namespace NorvesLib::Core::Engine
         timing.Rate = m_FixedStepScheduler->GetRate();
         timing.InputNanoseconds = times.PhysicsDeltaNanoseconds;
         timing.StartRemainderScaledUnits = m_FixedStepScheduler->GetRemainderScaledUnits();
-        if (bBridgeAdvance)
+        // デバッグのポーズ中は、コマ送りを受けたフレームだけ GameMode も固定ステップ 1 つ分の秒で進める
+        // （シーンの物体を止める。ポーズの解除とフリーカメラは handler の OnUpdate で毎フレーム読む）
+        const bool bDebugHold = m_bSimulationStepPaused && !bDebugStep;
+        if (bBridgeAdvance && !bDebugHold)
         {
             // Bridge が進む間は、ゲーム内ポーズ中も GameMode の状態機械を進める。
             RunFrameStage(EFrameStage::PreSimulation, times.Unscaled, handler);
@@ -3202,8 +3226,11 @@ namespace NorvesLib::Core::Engine
         {
             --m_PendingSimulationSteps;
         }
-        (void)GEngine->GetWorld().SetRenderInterpolationAlpha(static_cast<float>(result.RemainderScaledUnits) /
-                                                              1'000'000'000.0f);
+        // デバッグのポーズ中は最後に進めた固定ステップの状態をそのまま見せる（前後の歩の間へ補間しない）
+        const float interpolationAlpha = m_bSimulationStepPaused
+            ? 1.0f
+            : static_cast<float>(result.RemainderScaledUnits) / 1'000'000'000.0f;
+        (void)GEngine->GetWorld().SetRenderInterpolationAlpha(interpolationAlpha);
         if (bWorldAdvance)
         {
             // ワールドが進むフレームだけ LateTick と後続の PostLateTick を実行する。

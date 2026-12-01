@@ -5064,8 +5064,9 @@ namespace NorvesLib::Core::Rendering
                                                           debugLineVertices.begin(),
                                                           debugLineVertices.end());
             }
-            // 深度を無視して重ねる線も同じく値で写す
             m_CurrentPacket->DebugOverlayLineVertices.clear();
+#if NORVES_BUILD_DEVELOPMENT
+            // 深度を無視して重ねる線も同じく値で写す（開発ビルドだけ。Release の列は常に空）
             const auto &debugOverlayLineVertices = debugDraw.GetOverlayVertices();
             if (!debugOverlayLineVertices.empty())
             {
@@ -5073,6 +5074,7 @@ namespace NorvesLib::Core::Rendering
                                                                  debugOverlayLineVertices.begin(),
                                                                  debugOverlayLineVertices.end());
             }
+#endif
             debugDraw.Clear();
         }
 

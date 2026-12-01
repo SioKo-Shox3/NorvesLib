@@ -30,6 +30,7 @@
 #include "Scenes/SceneViewSwitch.h"
 #include "Scripting/M6ScriptSmokeController.h"
 #include "Debug/DebugCameraOverride.h"
+#include "Debug/DebugToolInput.h"
 
 #if defined(NORVES_ENABLE_IMGUI)
 #include "Debug/DebugVisImGuiView.h"
@@ -406,6 +407,8 @@ namespace Game
 #if NORVES_BUILD_DEVELOPMENT
         /// どのシーンでも使えるデバッグのフリーカメラ（有効な間だけ主カメラを上書きする）
         Game::Debug::DebugCameraOverride m_DebugCameraOverride;
+        /// デバッグの道具のキーを、Debug の文脈が上にない場面でも受け取る
+        Game::Debug::DebugToolInput m_DebugToolInput;
 #endif
 #if defined(NORVES_ENABLE_IMGUI)
         bool m_bImGuiRequested = false;

@@ -1,5 +1,7 @@
 ﻿#include "Rendering/DebugDrawQueue.h"
+#include "Debug/DebugConfig.h"
 #include "Logging/LogMacros.h"
+#include "Rendering/SceneProxy.h"
 #include <cmath>
 
 namespace NorvesLib::Core::Rendering
@@ -190,6 +192,19 @@ bool DebugDrawQueue::ReserveVertices(DebugDrawDepth depth, size_t vertexCount)
     }
 
     const bool bOverlay = depth == DebugDrawDepth::Overlay;
+#if !NORVES_BUILD_DEVELOPMENT
+    // 重ね描きの列は開発ビルドだけ（Release は第 2 のパイプラインを持たないので積まない）
+    if (bOverlay)
+    {
+        return false;
+    }
+#endif
+    bool& bWarned = bOverlay ? m_bOverlayCapacityWarned : m_bCapacityWarned;
+    // 一度溢れた列は、Clear までの残りの形を（入る大きさでも）捨てる
+    if (bWarned)
+    {
+        return false;
+    }
     Container::VariableArray<DebugLineVertex>& vertices = GetVertexList(depth);
     const size_t maxVertices = bOverlay ? kMaxDebugOverlayLineVertices : kMaxDebugLineVertices;
     if (vertexCount <= maxVertices && vertices.size() <= maxVertices - vertexCount)
@@ -197,7 +212,6 @@ bool DebugDrawQueue::ReserveVertices(DebugDrawDepth depth, size_t vertexCount)
         return true;
     }
 
-    bool& bWarned = bOverlay ? m_bOverlayCapacityWarned : m_bCapacityWarned;
     if (!bWarned)
     {
         NORVES_LOG_WARNING(
@@ -559,10 +573,7 @@ const NorvesLib::Debug::DebugLabelQueue& DebugDrawQueue::GetLabels() const
 
 bool DebugDrawQueue::AddLabel(const Math::Vector3& position, const char* text, const Math::Vector4& color)
 {
-    if (m_bSuppressed)
-    {
-        return false;
-    }
+    // 抑止と受け付けの判定は文字のキュー自身が持つ
     return m_Labels.AddLabel(position, text, color);
 }
 
@@ -584,11 +595,12 @@ bool DebugDrawQueue::IsVisEnabled(NorvesLib::Debug::VisFlag flag) const
 void DebugDrawQueue::SetSuppressed(bool bSuppressed)
 {
     m_bSuppressed = bSuppressed;
+    // 文字のキューにも抑止を渡す（GetLabels().AddLabel を直に呼んでも積まれない）
+    m_Labels.SetSuppressed(bSuppressed);
     if (bSuppressed)
     {
         m_Vertices.clear();
         m_OverlayVertices.clear();
-        m_Labels.Clear();
     }
 }
 
@@ -619,6 +631,43 @@ bool DebugDrawQueue::TryGetCullOrigin(Math::Vector3& outOrigin) const
         return false;
     }
     outOrigin = m_CullOrigin;
+    return true;
+}
+
+void DebugDrawQueue::SetViewPoseOverride(const Math::Vector3& position, const Math::Vector3& forward,
+                                         const Math::Vector3& up, const Math::Vector3& right)
+{
+    m_ViewPosition = position;
+    m_ViewForward = forward;
+    m_ViewUp = up;
+    m_ViewRight = right;
+    m_bHasViewPoseOverride = true;
+}
+
+void DebugDrawQueue::ClearViewPoseOverride()
+{
+    m_bHasViewPoseOverride = false;
+}
+
+bool DebugDrawQueue::ApplyViewPoseOverride(CameraProxy& camera) const
+{
+    if (!m_bHasViewPoseOverride)
+    {
+        return false;
+    }
+    // FreeFlyCameraController::ApplyTo が書くのと同じ値（位置・前・上・右）だけを書く
+    camera.PositionX = m_ViewPosition.x;
+    camera.PositionY = m_ViewPosition.y;
+    camera.PositionZ = m_ViewPosition.z;
+    camera.ForwardX = m_ViewForward.x;
+    camera.ForwardY = m_ViewForward.y;
+    camera.ForwardZ = m_ViewForward.z;
+    camera.UpX = m_ViewUp.x;
+    camera.UpY = m_ViewUp.y;
+    camera.UpZ = m_ViewUp.z;
+    camera.RightX = m_ViewRight.x;
+    camera.RightY = m_ViewRight.y;
+    camera.RightZ = m_ViewRight.z;
     return true;
 }
 
