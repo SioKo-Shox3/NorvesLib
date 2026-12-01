@@ -54,6 +54,7 @@ namespace NorvesLib::Core::Rendering
 #if NORVES_ENABLE_STATS
     struct DebugOverlaySelection;
     class DebugOverlayTextureNameBoard;
+    class DebugOverlayProblemLog;
 #endif
 
     struct RenderGraphDebugCapture
@@ -851,6 +852,9 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief 描画のグラフの名前つきテクスチャの一覧を書く板（一覧を求められたフレームだけ非 null） */
         DebugOverlayTextureNameBoard *DebugOverlayTextureNames = nullptr;
+
+        /** @brief 各ビューのデバッグ表示の報告を足す先（RenderingCoordinator のメンバを指す。null なら報告しない） */
+        DebugOverlayProblemLog *DebugOverlayResults = nullptr;
 #endif
 
         /** @brief 草・低木の株の束と風のスナップショット（FramePacket::Scene.Foliage を指す） */

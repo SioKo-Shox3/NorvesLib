@@ -259,6 +259,54 @@ namespace NorvesLib::Core::Rendering
         return m_PublishedFrameNumber;
     }
 
+    void DebugOverlayProblemLog::BeginFrame(const DebugOverlaySelection& selection)
+    {
+        Thread::ScopedLock lock(m_Mutex);
+        if (selection != m_Selection)
+        {
+            m_Selection = selection;
+            m_bLoggedForSelection = false;
+        }
+
+        m_bAnyDrawn = false;
+        m_ProblemKey = m_ProblemReason = nullptr;
+        m_ProblemViewCount = 0;
+    }
+
+    void DebugOverlayProblemLog::AddViewReport(const DebugOverlayViewReport& report)
+    {
+        Thread::ScopedLock lock(m_Mutex);
+        if (!report.bDeclared)
+        {
+            return;
+        }
+        if (report.bDrawn)
+        {
+            m_bAnyDrawn = true;
+        }
+        else if (report.ProblemKey)
+        {
+            if (!m_ProblemKey)
+            {
+                m_ProblemKey = report.ProblemKey;
+                m_ProblemReason = report.ProblemReason;
+            }
+            ++m_ProblemViewCount;
+        }
+    }
+
+    void DebugOverlayProblemLog::FinishFrame()
+    {
+        Thread::ScopedLock lock(m_Mutex);
+        if (m_Selection.IsActive() && !m_bLoggedForSelection && !m_bAnyDrawn && m_ProblemKey)
+        {
+            NORVES_LOG_WARNING("DebugOverlay", "%s name=%s mode=%s views=%u どのビューでもデバッグ表示を描けない: %s",
+                               m_ProblemKey, m_Selection.Name.c_str(), DebugOverlayModeToString(m_Selection.Mode),
+                               m_ProblemViewCount, m_ProblemReason);
+            m_bLoggedForSelection = true;
+        }
+    }
+
     // ========================================
     // DebugOverlayPass
     // ========================================
@@ -343,24 +391,34 @@ namespace NorvesLib::Core::Rendering
         m_bInitialized = false;
     }
 
-    void DebugOverlayPass::SetSelection(const DebugOverlaySelection& selection)
+    void DebugOverlayPass::BeginFrame(const DebugOverlaySelection& selection, bool bCollectInputNames)
     {
-        if (selection != m_Selection)
-        {
-            m_Selection = selection;
-            m_bProblemLogged = false;
-        }
+        m_Selection = selection;
+        m_bCollectInputNames = bCollectInputNames;
+        m_Report = {};
+        m_InputTextureNames.clear();
+        m_bInputTextureNamesCollected = false;
     }
 
-    void DebugOverlayPass::LogProblemOnce(const char* key, const char* reason)
+    bool DebugOverlayPass::TakeInputTextureNames(Container::VariableArray<Container::String>& outNames)
     {
-        if (m_bProblemLogged)
+        if (!m_bInputTextureNamesCollected)
         {
-            return;
+            return false;
         }
-        m_bProblemLogged = true;
-        NORVES_LOG_WARNING("DebugOverlayPass", "%s name=%s mode=%s デバッグ表示を描かない: %s",
-                           key, m_Selection.Name.c_str(), DebugOverlayModeToString(m_Selection.Mode), reason);
+
+        outNames = std::move(m_InputTextureNames);
+        m_bInputTextureNamesCollected = false;
+        return true;
+    }
+
+    void DebugOverlayPass::SetProblem(const char* key, const char* reason)
+    {
+        if (!m_Report.ProblemKey)
+        {
+            m_Report.ProblemKey = key;
+            m_Report.ProblemReason = reason;
+        }
     }
 
     bool DebugOverlayPass::EnsureShaders(const ViewRenderContext& context)
@@ -404,6 +462,16 @@ namespace NorvesLib::Core::Rendering
         {
             return;
         }
+        m_Report.bDeclared = true;
+        if (m_bCollectInputNames)
+        {
+            // ここには先行パスが公開した名前だけがあり、このパスが後で公開する PresentationColor や後続パスの名前は入らない。
+            context->Graph->ForEachNamedTexture([this](const Identity& name) {
+                m_InputTextureNames.push_back(Container::String(name.GetView()));
+            });
+            m_bInputTextureNamesCollected = true;
+        }
+
         // このパスより前に宣言されたパスがテクスチャとして公開した名前から選ぶ（完全一致を優先し、無ければ「.」を除いて合う名前）
         const Container::StringView selectedName(m_Selection.Name);
         Identity sourceName;
@@ -426,21 +494,21 @@ namespace NorvesLib::Core::Rendering
         });
         if (!sourceName.IsValid() || !context->Graph->HasNamedTexture(sourceName))
         {
-            if (!m_bProblemLogged && builder.HasBuffer(Identity(m_Selection.Name)))
+            if (builder.HasBuffer(Identity(m_Selection.Name)))
             {
-                LogProblemOnce("DEBUG_OVERLAY_NOT_TEXTURE", "この名前はバッファでテクスチャではない");
+                SetProblem("DEBUG_OVERLAY_NOT_TEXTURE", "この名前はバッファでテクスチャではない");
             }
             else
             {
-                LogProblemOnce("DEBUG_OVERLAY_MISSING",
-                               "このフレームの描画のグラフに、この名前のテクスチャが公開されていない（このパスより前に宣言されたパスが公開した名前だけを選べる）");
+                SetProblem("DEBUG_OVERLAY_MISSING",
+                           "このフレームの描画のグラフに、この名前のテクスチャが公開されていない（このパスより前に宣言されたパスが公開した名前だけを選べる）");
             }
             return;
         }
 
         if (!EnsureShaders(*context))
         {
-            LogProblemOnce("DEBUG_OVERLAY_INIT_FAILED", "頂点シェーダー・記述子セットのレイアウト・サンプラーを用意できない");
+            SetProblem("DEBUG_OVERLAY_INIT_FAILED", "頂点シェーダー・記述子セットのレイアウト・サンプラーを用意できない");
             return;
         }
 
@@ -449,6 +517,7 @@ namespace NorvesLib::Core::Rendering
         RGTextureHandle presentationHandle;
         if (bHasPresentation && !builder.TryGetTexture(presentationName, presentationHandle))
         {
+            SetProblem("DEBUG_OVERLAY_TARGET_UNAVAILABLE", "最後の出力 PresentationColor を描き先にできない");
             return;
         }
 
@@ -456,7 +525,7 @@ namespace NorvesLib::Core::Rendering
         RGTextureHandle sourceHandle;
         if (!builder.TryReadTexture(sourceName, sourceHandle, RHI::ResourceState::ShaderResource))
         {
-            LogProblemOnce("DEBUG_OVERLAY_MISSING", "この名前のテクスチャを引けない");
+            SetProblem("DEBUG_OVERLAY_MISSING", "この名前のテクスチャを引けない");
             return;
         }
 
@@ -475,6 +544,7 @@ namespace NorvesLib::Core::Rendering
                                                       RHI::AttachmentLoadOp::Load, RHI::AttachmentStoreOp::Store,
                                                       RHI::ResourceState::RenderTarget, RHI::ResourceState::ShaderResource))
         {
+            SetProblem("DEBUG_OVERLAY_TARGET_UNAVAILABLE", "最後の出力 PresentationColor を描き先にできない");
             return;
         }
         m_SourceHandle = sourceHandle;
@@ -500,7 +570,7 @@ namespace NorvesLib::Core::Rendering
             const RHI::RenderPassPtr renderPass = device.CreateRenderPass(passDesc);
             if (!renderPass)
             {
-                NORVES_LOG_ERROR("DebugOverlayPass", "レンダーパスを作成できません");
+                SetProblem("DEBUG_OVERLAY_INIT_FAILED", "レンダーパスを作成できない");
                 return false;
             }
 
@@ -523,7 +593,7 @@ namespace NorvesLib::Core::Rendering
             m_Framebuffer = device.CreateFramebuffer(desc);
             if (!m_Framebuffer)
             {
-                NORVES_LOG_ERROR("DebugOverlayPass", "フレームバッファを作成できません");
+                SetProblem("DEBUG_OVERLAY_INIT_FAILED", "フレームバッファを作成できない");
                 return false;
             }
         }
@@ -548,9 +618,9 @@ namespace NorvesLib::Core::Rendering
         }
         if (!fragmentShader)
         {
-            LogProblemOnce("DEBUG_OVERLAY_INIT_FAILED",
-                           bUnsignedInteger ? "符号なし整数用のフラグメントシェーダーを用意できない"
-                                            : "浮動小数用のフラグメントシェーダーを用意できない");
+            SetProblem("DEBUG_OVERLAY_INIT_FAILED",
+                       bUnsignedInteger ? "符号なし整数用のフラグメントシェーダーを用意できない"
+                                        : "浮動小数用のフラグメントシェーダーを用意できない");
             return {};
         }
 
@@ -570,21 +640,29 @@ namespace NorvesLib::Core::Rendering
         pipeline = context.Device->CreateGraphicsPipeline(pipelineDesc);
         if (!pipeline)
         {
-            LogProblemOnce("DEBUG_OVERLAY_INIT_FAILED", "描画パイプラインを作成できない");
+            SetProblem("DEBUG_OVERLAY_INIT_FAILED", "描画パイプラインを作成できない");
         }
         return pipeline;
     }
 
     void DebugOverlayPass::Execute(RenderGraphResources& resources, ViewRenderContext& context)
     {
-        if (!m_PresentationColorHandle.IsValid() || !m_SourceHandle.IsValid() || !context.Device ||
-            !context.FrameResources)
+        if (!m_PresentationColorHandle.IsValid() || !m_SourceHandle.IsValid())
         {
             return;
         }
+        if (!context.Device || !context.FrameResources)
+        {
+            SetProblem("DEBUG_OVERLAY_INIT_FAILED", "デバイスかフレームの資源の持ち主が無い");
+            return;
+        }
         const RHI::TexturePtr target = resources.GetTexture(m_PresentationColorHandle);
-        if (!target || target->GetWidth() == 0u || target->GetHeight() == 0u ||
-            !PrepareResources(*context.Device, target))
+        if (!target || target->GetWidth() == 0u || target->GetHeight() == 0u)
+        {
+            SetProblem("DEBUG_OVERLAY_TARGET_UNAVAILABLE", "描き先の実体が無いか大きさが 0");
+            return;
+        }
+        if (!PrepareResources(*context.Device, target))
         {
             return;
         }
@@ -600,7 +678,7 @@ namespace NorvesLib::Core::Rendering
         const char* unsampleableReason = source ? FindUnsampleableReason(*source) : "テクスチャの実体が無い";
         if (unsampleableReason)
         {
-            LogProblemOnce("DEBUG_OVERLAY_UNSAMPLEABLE", unsampleableReason);
+            SetProblem("DEBUG_OVERLAY_UNSAMPLEABLE", unsampleableReason);
             // 描けない場合も添付を保存し、宣言した最終状態に戻す。
             context.EnqueueFullscreenPass(m_RenderPass, m_Framebuffer, viewport, scissor, nullptr, nullptr);
             return;
@@ -623,7 +701,7 @@ namespace NorvesLib::Core::Rendering
         const auto descriptor = context.FrameResources->AllocateDescriptorSet(m_DescriptorSetLayout);
         if (!constants.IsValid() || !descriptor.IsValid())
         {
-            NORVES_LOG_ERROR("DebugOverlayPass", "定数または記述子セットを借りられません");
+            SetProblem("DEBUG_OVERLAY_FRAME_RESOURCES_UNAVAILABLE", "定数または記述子セットを借りられない");
             context.EnqueueFullscreenPass(m_RenderPass, m_Framebuffer, viewport, scissor, nullptr, nullptr);
             return;
         }
@@ -632,6 +710,7 @@ namespace NorvesLib::Core::Rendering
         descriptor.Set->BindConstantBuffer(1, constants.Buffer, constants.GetOffset32(), constants.GetSize32());
         descriptor.Set->Update();
         context.EnqueueFullscreenPass(m_RenderPass, m_Framebuffer, viewport, scissor, pipeline, descriptor.Set);
+        m_Report.bDrawn = true;
     }
 
 } // namespace NorvesLib::Core::Rendering

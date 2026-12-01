@@ -6059,8 +6059,10 @@ namespace NorvesLib::Core::Rendering
                                                                       packet->DrawCommandRange);
         viewContext.SnapshotDebugLineVertices = &packet->DebugLineVertices;
 #if NORVES_ENABLE_STATS
+        m_DebugOverlayProblemLog.BeginFrame(packet->DebugOverlay);
         viewContext.DebugOverlay = &packet->DebugOverlay;
         viewContext.DebugOverlayTextureNames = packet->bDebugOverlayCollectNames ? &m_DebugOverlayTextureNames : nullptr;
+        viewContext.DebugOverlayResults = &m_DebugOverlayProblemLog;
 #endif
         viewContext.SnapshotFoliage = &packet->Scene.Foliage;
         viewContext.SnapshotGrassField = packet->GrassField.get();
@@ -6164,6 +6166,9 @@ namespace NorvesLib::Core::Rendering
         m_PresentationPass.SetDeferBlit(true);
         RenderFrameExecutor frameExecutor;
         RenderFrameExecutionResult executionResult = frameExecutor.Execute(executionRequest);
+#if NORVES_ENABLE_STATS
+        m_DebugOverlayProblemLog.FinishFrame();
+#endif
         // グラフの後の記録（overlay・表示のコピー・保留のコマンド・撮影のコピー）とリストの終了
         frameScopes.Begin("RT.RecordTail");
 
