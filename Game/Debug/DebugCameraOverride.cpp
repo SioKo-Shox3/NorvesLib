@@ -335,10 +335,9 @@ namespace Game::Debug
             return;
         }
 
-        const NorvesLib::Core::Rendering::CameraProxy& camera = m_SceneCamera;
-        const Vector3 position = GetCameraPosition(camera);
-        const Vector3 forwardRaw(camera.ForwardX, camera.ForwardY, camera.ForwardZ);
-        const Vector3 upRaw(camera.UpX, camera.UpY, camera.UpZ);
+        const Vector3 position = GetCameraPosition(m_SceneCamera);
+        const Vector3 forwardRaw(m_SceneCamera.ForwardX, m_SceneCamera.ForwardY, m_SceneCamera.ForwardZ);
+        const Vector3 upRaw(m_SceneCamera.UpX, m_SceneCamera.UpY, m_SceneCamera.UpZ);
         if (forwardRaw.LengthSquared() <= NorvesLib::Math::Constants::EPSILON)
         {
             return;
@@ -356,16 +355,30 @@ namespace Game::Debug
         debugDraw.AddSphere(position, 0.15f, color, DebugDrawDepth::Overlay);
         debugDraw.AddArrow(position, position + forward * 1.0f, color, 0.0f, DebugDrawDepth::Overlay);
 
+        // 主ビューの描画と同じ縦横比で、錐台に使うレンズを確定する
+        const auto& coordinator = NorvesLib::Core::Engine::GEngine->GetRenderWorld().GetRenderingCoordinator();
+        NorvesLib::Core::Rendering::CameraProxy resolved;
+        NorvesLib::Core::Rendering::ViewportRect pixelRect;
+        uint32_t renderWidth = 0;
+        uint32_t renderHeight = 0;
+        if (!coordinator.ResolvePrimarySceneViewport(&m_SceneCamera, resolved, pixelRect, renderWidth, renderHeight))
+        {
+            resolved = m_SceneCamera;
+            if (!(resolved.AspectRatio > 0.0f))
+            {
+                resolved.AspectRatio = 16.0f / 9.0f;
+            }
+        }
+
         // 近い面と、遠い面（FarPlane と 10 m の近い方）の 4 隅を結ぶ錐台
-        const float nearDistance = std::max(camera.NearPlane, 0.01f);
-        float farDistance = std::min(camera.FarPlane, 10.0f);
+        const float nearDistance = std::max(resolved.NearPlane, 0.01f);
+        float farDistance = std::min(resolved.FarPlane, 10.0f);
         if (!(farDistance > nearDistance))
         {
             farDistance = nearDistance + 1.0f;
         }
-        const bool bPerspective = camera.Projection == NorvesLib::Core::Rendering::ProjectionType::Perspective;
-        const float tanHalfFov = std::tan(camera.FieldOfView * kDegreesToRadians * 0.5f);
-        const float aspect = camera.AspectRatio > 0.0f ? camera.AspectRatio : (16.0f / 9.0f);
+        const bool bPerspective = resolved.Projection == NorvesLib::Core::Rendering::ProjectionType::Perspective;
+        const float tanHalfFov = std::tan(resolved.FieldOfView * kDegreesToRadians * 0.5f);
         if (bPerspective && !(std::isfinite(tanHalfFov) && tanHalfFov > 0.0f))
         {
             return;
@@ -376,8 +389,10 @@ namespace Game::Debug
         for (int plane = 0; plane < 2; ++plane)
         {
             const float distance = distances[plane];
-            const float halfWidth = bPerspective ? distance * tanHalfFov * aspect : camera.OrthoWidth * 0.5f;
-            const float halfHeight = bPerspective ? distance * tanHalfFov : camera.OrthoHeight * 0.5f;
+            const float halfWidth = bPerspective
+                                        ? distance * tanHalfFov * resolved.AspectRatio
+                                        : resolved.OrthoWidth * 0.5f;
+            const float halfHeight = bPerspective ? distance * tanHalfFov : resolved.OrthoHeight * 0.5f;
             const Vector3 center = position + forward * distance;
             corners[plane][0] = center - right * halfWidth - up * halfHeight;
             corners[plane][1] = center + right * halfWidth - up * halfHeight;
