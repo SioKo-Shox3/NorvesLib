@@ -14129,7 +14129,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 非正規化数（|x| < 1.2e-38）の座標とセルの大きさは正確な floor を求めずセル 0 とする。GPU は非正規化数を 0 に切り捨てることがあり、切り捨てた座標は ±0 でセル 0 に入るので、正確な floor にすると負の非正規化数で CPU が -1・GPU が 0 と食い違う。今の規定なら CPU と GLSL がどの入力のビット列でも同じセルを返す。done-when の (5) の試験（`RandomStreamTest`・`RandomHashTest`・`RandomHashVulkanTest`）は、試験を作らない・回さない決まりにより外した。
 ## G18-GR99-DEBUG-VIS デバッグ描画の形・重ね描き・持続の線・文字、可視化の切り替え、物理の形、ポーズとコマ送り、デバッグのフリーカメラ（2026-12-01、run 20261201-170220 の反復 1、完了）
 - Done: `DebugDrawQueue` に `AddCapsule`・`AddOBB`・`AddArrow`・`AddPolyline`・`AddCircle`（AddLine の合成）、深度を無視する重ね描きの第 2 の列（`DebugDrawDepth::Overlay`）、数秒残す持続のキュー（寿命の秒を World の dt で減らし、ポーズ中は残る）、可視化の切り替え `Debug::VisFlag`（Physics・IK・Nav・Scent・Grass・Camera の表）、文字のキュー `DebugLabelQueue` を足した。列が溢れたら警告を列ごとに 1 回出して以後は形ごと捨て、Clear で戻る。
-- Done: 重ね描きの列を FramePacket へ写し、`DebugDrawPass` の第 2 のパイプライン（深度の試験なし・`Assets/Shaders/line_overlay.frag`）で深度ありの線の後に描く。文字は ImGui の前景へ主カメラで投影して描く（`--imgui` のときだけ受け付ける）。
+- Done: 重ね描きの列を FramePacket へ写し、`DebugDrawPass` の第 2 のパイプライン（深度の試験なし・`Assets/Shaders/line_overlay.frag`）で深度ありの線の後に描く。文字は ImGui の前景へ主カメラで投影して描く（受け付けるのは ImGui のデバッグ画面を開く起動 = `--imgui`、または ImGui を伴う `--animation-debug` のときだけで、撮影の起動では積まない）。
 - Done: `PhysicsModule::Tick` で、`VisFlag::Physics` が有効なときだけ公開済みのブロードフェーズの球・箱・カプセルを、間引きの中心（フリーカメラの上書き中はその位置、ほかは主カメラ）から 80 m 以内・近い順に最大 1024 個描く（FixedTick では描かない）。
 - Done: `ApplicationProcessor` に `SetSimulationStepPaused`・`RequestSimulationSteps(n)`。ポーズ中は 1 Tick = 1 固定ステップで、余りは変えない。`--capture-*` の起動ではデバッグの線と文字を出さない。
 - Done: `Game/Debug/DebugCameraOverride`（`FreeFlyCameraController` で、有効な間だけ入力を消費して主カメラを上書きする）、`Game/Debug/DebugVisImGuiView`（「デバッグ表示」の窓）、Debug の文脈の `DebugPause`（F6）・`DebugStep`（F7）・`DebugFreeCamera`（F8）。新しい処理は開発ビルドだけで、ImGui の窓は `NORVES_ENABLE_IMGUI` のときだけ。
@@ -14142,10 +14142,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: デバッグのポーズ中は GameMode（段 PreSimulation）も止め、コマ送りを受けたフレームだけ固定ステップ 1 つ分の秒で進める。ポーズ中の描画の補間は最後に進めた固定ステップの状態（alpha 1）。
 - Done: `RequestSimulationSteps(n)` は受けた歩数を全部残し、足すと上限 600 を超える要求は残りを変えずに false。
 - Done: フリーカメラを有効にするとき入力のルーターへ取り消しを流し、下の受け手（シーンの自由飛行のカメラ・入力の対応表）で押していたキー・スティックを離した扱いにする。上書き中はゲームパッドのスティックとトリガーも消費する。Debug の文脈が上にない場面（Gameplay など）でも、Debug の文脈の同じアクションに割り当てたキーを `Game/Debug/DebugToolInput` が受け取る（`--imgui` なしでも F6・F7・F8 が効く）。
-- Done: 文字のキューは `--imgui` の起動で Game が受け付けを有効にし（ImGui のモジュールは開始しない）、撮影の抑止をキュー自身が持つ（`GetLabels().AddLabel` を直に呼んでも撮影の起動では積まれない）。
+- Done: 文字のキューは ImGui のデバッグ画面を開く起動（`--imgui`、または ImGui を伴う `--animation-debug`）で Game が受け付けを有効にし（ImGui のモジュールは開始しない）、撮影の抑止をキュー自身が持つ（`GetLabels().AddLabel` を直に呼んでも撮影の起動では積まれない）。
 - Done: 文字の投影は、フリーカメラが OnPreRender で書く姿勢（`DebugDrawQueue::SetViewPoseOverride`）を当てた主カメラを、`ResolveCameraLens`（画面の縦横比）とビューポート（描画の画素 ÷ 描画スケール。無ければ画面の全体）で確定してから写す。
 - Done: 重ね描きの列の写し・シェーダーの読み込み・第 2 のパイプラインの生成と描画を `NORVES_BUILD_DEVELOPMENT` で囲み、Release は従来の深度ありの線だけを描く。列は一度溢れたら Clear まで残りの形を捨てる（警告は列ごとに 1 回）。
 - 確かめ: verify `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（触った 12 本をコンパイルして `Game.exe` まで。触ったファイルからの警告 0。`.harness/runs/20261201-170220/verify-build-game-debug-iter2.txt`）。`glslc` の `line_overlay.frag` も EXIT=0。触った 12 本（Core 6 本・AI・ImGui・Game 4 本）を Release の設定で 1 本ずつコンパイルし、全部 EXIT=0・警告 0（`verify-release-touched-tu-iter2.txt`）。
 - 人が見るときの見どころ: Grassland で F6 を押すと走行体も草も止まり、F7 で 1 歩ずつ進む。`--imgui` なしで Gameplay の文脈のシーン（四足の移動の確かめのシーンなど）に入っても F6・F7・F8 が効く。W を押したまま F8 でフリーカメラにして離しても、シーン側のカメラは動き続けない。ゲームパッドの左スティックはフリーカメラだけを動かす。`--imgui` で「デバッグ表示」の窓の Nav（経路探索のシーン）・Scent（匂いのシーン）・Grass（Grassland）・IK（四足の Animator の窓のあるシーン）を切り替えると、それぞれの線が出入りする。
 - Next: 見た目と操作の確かめは `G18-GR99-CHECK`。既定のキー F6・F7・F8 は仮。
 - Notes: Codex の利用枠が 12-03 20:43 まで切れているため、判断役の指示どおり指揮役が直接直した（`units.mjs` は使っていない）。paths の外で触ったのは、経路探索と匂いの印の `Library/Modules/AI/Private/AI/AIModule.cpp`・`AIModule.h`、IK の印の `Game/Debug/PoseModifierDebugView.cpp`・`.h`、新しい `Game/Debug/DebugToolInput.h`・`.cpp` と `Library/Core/Public/Debug/DebugVisDraw.h`・`Library/Core/Private/Debug/DebugVisDraw.cpp`、説明を直した `Game/Debug/DebugToolActions.h`・`DebugVisImGuiView.h`。デバッグのポーズ中は GameMode を止めるので、Esc のポーズメニュー・ランチャーへの戻りはポーズを解いてから。文字の投影は、主カメラを OnPreRender で書くのがフリーカメラと撮影の部品だけ（撮影の起動では文字を受け付けない）という今の前提に立つ。
+## G18-GR99-DEBUG-VIS 判断役の再開: 撮影の抑止の判定・フリーカメラのマウスの向き・デバッグの道具の割り当ての照合・文字の投影（2026-12-01、run 20261201-200503）
+- Notes: 要起票: デバッグのポーズ中に Nav・Scent の線が消える(AIModule::LateTick がワールドの進むフレームだけ走る)
