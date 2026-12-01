@@ -10,6 +10,23 @@ if(WIN32)
     add_definitions(-DNOMINMAX)
 endif()
 
+# MSVC の Release・MinSizeRel でも PDB を出す(クラッシュダンプのシンボル解決のため。PDB はコードの振る舞いを変えない)。
+# /DEBUG は /OPT の既定を NOREF・NOICF に変えるので、REF・ICF を明示して生成のコードを変えない。
+# FULL で PDB を自己完結にし、/PDBALTPATH で exe に記録する PDB のパスをファイル名だけにしてビルド機のパスを残さない。
+# VS の生成器は % を %% に逃がして %_PDB% が展開されないので、MSBuild の $(TargetName) で PDB のファイル名を渡す。
+if(MSVC)
+    if(CMAKE_GENERATOR MATCHES "^Visual Studio")
+        set(_norves_pdb_alt_path "$(TargetName).pdb")
+    else()
+        set(_norves_pdb_alt_path "%_PDB%")
+    endif()
+    foreach(_norves_config RELEASE MINSIZEREL)
+        string(APPEND CMAKE_C_FLAGS_${_norves_config} " /Zi")
+        string(APPEND CMAKE_CXX_FLAGS_${_norves_config} " /Zi")
+        string(APPEND CMAKE_EXE_LINKER_FLAGS_${_norves_config} " /DEBUG:FULL /OPT:REF /OPT:ICF /PDBALTPATH:${_norves_pdb_alt_path}")
+    endforeach()
+endif()
+
 # 実行ファイルが共有するアプリケーション マニフェスト(ANSI コードページを UTF-8 にし、長いパスを許す)。
 # 中身と理由は Docs/Architecture/TextEncodingAndPaths.md の「実行ファイルのマニフェスト」。
 set(NORVES_APP_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/Library/Core/Resources/NorvesApp.manifest")
