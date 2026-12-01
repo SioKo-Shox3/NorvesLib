@@ -6,6 +6,8 @@
 #include <vulkan/vulkan.hpp>
 #include "Container/Containers.h"
 #include "Container/PointerTypes.h"
+// 記録の未確定の BLAS の構築が、幾何の形（VulkanAccelerationStructure::BuiltGeometryShape）を持つ
+#include "VulkanAccelerationStructure.h"
 
 namespace NorvesLib::RHI::Vulkan
 {
@@ -645,7 +647,9 @@ namespace NorvesLib::RHI::Vulkan
         struct PendingAccelerationStructureBuild
         {
             TSharedPtr<VulkanAccelerationStructure> destination;
-            uint32_t instanceCount = 0;
+            uint32_t instanceCount = 0; // TLAS のときのインスタンスの数
+            // BLAS のときの幾何ごとの形（枠の完了で destination の直近の形として確定する）
+            VariableArray<VulkanAccelerationStructure::BuiltGeometryShape> geometryShapes;
         };
 
         /**
@@ -679,6 +683,16 @@ namespace NorvesLib::RHI::Vulkan
         };
 
         bool RecordTopLevelAccelerationStructureBuild(
+            const AccelerationStructureBuildDesc& desc,
+            AccelerationStructureBuildMode mode);
+
+        /**
+         * @brief BLAS の Build・Update を記録する
+         *
+         * Update は source の直近の構築と幾何の形が同じときだけ記録する。source に構築の履歴が無ければ destination の Build に置き換える。
+         * 一時作業領域は枠の輪から取り、入力の頂点・インデックスと destination・source は枠の完了まで保つ。
+         */
+        bool RecordBottomLevelAccelerationStructureBuild(
             const AccelerationStructureBuildDesc& desc,
             AccelerationStructureBuildMode mode);
 
@@ -717,6 +731,9 @@ namespace NorvesLib::RHI::Vulkan
         static void RecycleAccelerationStructureRing(AccelerationStructureBufferRing& ring);
         vk::PipelineStageFlags ResolvePipelineStageFlags(ResourceState state) const;
         uint32_t GetLatestBuiltInstanceCount(const VulkanAccelerationStructure& resource) const;
+        /** @brief BLAS の直近の構築の形（今の枠の未確定の記録を新しい順に見て、無ければ資源の確定値）。空なら履歴なし */
+        const VariableArray<VulkanAccelerationStructure::BuiltGeometryShape>& GetLatestBuiltGeometryShapes(
+            const VulkanAccelerationStructure& resource) const;
         void CommitPendingAccelerationStructureBuilds(uint32_t frameSlotIndex);
 
         TSharedPtr<VulkanDevice> m_device;

@@ -894,6 +894,104 @@ namespace NorvesLib::RHI::Vulkan
         }
     }
 
+    bool VulkanAccelerationStructure::MakeBottomLevelGeometries(
+        const AccelerationStructureBuildDesc& desc,
+        VariableArray<vk::AccelerationStructureGeometryKHR>& outGeometries,
+        VariableArray<vk::AccelerationStructureBuildRangeInfoKHR>& outRanges,
+        VariableArray<BuiltGeometryShape>& outShapes,
+        VariableArray<TSharedPtr<VulkanBuffer>>* outInputBuffers) const
+    {
+        outGeometries.clear();
+        outRanges.clear();
+        outShapes.clear();
+        outGeometries.reserve(desc.geometries.size());
+        outRanges.reserve(desc.geometries.size());
+        outShapes.reserve(desc.geometries.size());
+        for (const AccelerationStructureGeometryDesc& geometryDesc : desc.geometries)
+        {
+            vk::AccelerationStructureGeometryKHR geometry{};
+            if (geometryDesc.opaque)
+            {
+                geometry.flags = vk::GeometryFlagBitsKHR::eOpaque;
+            }
+            vk::AccelerationStructureBuildRangeInfoKHR buildRange{};
+            BuiltGeometryShape shape;
+            if (geometryDesc.type == AccelerationStructureGeometryType::Triangles)
+            {
+                const AccelerationStructureTriangleGeometryDesc& triangles = geometryDesc.triangles;
+                TSharedPtr<VulkanBuffer> vertexBuffer = DynamicPointerCast<VulkanBuffer>(triangles.vertexBuffer);
+                TSharedPtr<VulkanBuffer> indexBuffer = DynamicPointerCast<VulkanBuffer>(triangles.indexBuffer);
+                if (!vertexBuffer || vertexBuffer->m_device.get() != m_device.get() ||
+                    (triangles.indexBuffer &&
+                     (!indexBuffer || indexBuffer->m_device.get() != m_device.get())))
+                {
+                    return false;
+                }
+
+                vk::AccelerationStructureGeometryTrianglesDataKHR triangleData{};
+                triangleData.vertexFormat = triangles.vertexFormat == Format::R32G32B32_FLOAT
+                    ? vk::Format::eR32G32B32Sfloat
+                    : vk::Format::eR32G32B32A32Sfloat;
+                triangleData.vertexData.deviceAddress =
+                    vertexBuffer->GetDeviceAddress() + triangles.vertexOffset;
+                triangleData.vertexStride = triangles.vertexStride;
+                triangleData.maxVertex = triangles.vertexCount - 1u;
+                triangleData.indexType = vk::IndexType::eNoneKHR;
+                if (indexBuffer)
+                {
+                    triangleData.indexType = triangles.indexFormat == IndexType::Uint16
+                        ? vk::IndexType::eUint16
+                        : vk::IndexType::eUint32;
+                    triangleData.indexData.deviceAddress =
+                        indexBuffer->GetDeviceAddress() + triangles.indexOffset;
+                }
+                geometry.geometryType = vk::GeometryTypeKHR::eTriangles;
+                geometry.geometry.triangles = triangleData;
+                buildRange.primitiveCount = indexBuffer
+                    ? triangles.indexCount / 3u
+                    : triangles.vertexCount / 3u;
+
+                shape.vertexFormat = triangleData.vertexFormat;
+                shape.indexType = triangleData.indexType;
+                shape.maxVertex = triangleData.maxVertex;
+                if (outInputBuffers)
+                {
+                    outInputBuffers->push_back(vertexBuffer);
+                    if (indexBuffer)
+                    {
+                        outInputBuffers->push_back(indexBuffer);
+                    }
+                }
+            }
+            else
+            {
+                const AccelerationStructureAabbGeometryDesc& aabbs = geometryDesc.aabbs;
+                TSharedPtr<VulkanBuffer> inputBuffer = DynamicPointerCast<VulkanBuffer>(aabbs.buffer);
+                if (!inputBuffer || inputBuffer->m_device.get() != m_device.get())
+                {
+                    return false;
+                }
+                vk::AccelerationStructureGeometryAabbsDataKHR aabbData{};
+                aabbData.data.deviceAddress = inputBuffer->GetDeviceAddress() + aabbs.offset;
+                aabbData.stride = aabbs.stride;
+                geometry.geometryType = vk::GeometryTypeKHR::eAabbs;
+                geometry.geometry.aabbs = aabbData;
+                buildRange.primitiveCount = aabbs.primitiveCount;
+                if (outInputBuffers)
+                {
+                    outInputBuffers->push_back(inputBuffer);
+                }
+            }
+            shape.geometryType = geometry.geometryType;
+            shape.flags = geometry.flags;
+            shape.primitiveCount = buildRange.primitiveCount;
+            outGeometries.push_back(geometry);
+            outRanges.push_back(buildRange);
+            outShapes.push_back(shape);
+        }
+        return true;
+    }
+
     bool VulkanAccelerationStructure::Build(const AccelerationStructureBuildDesc& desc)
     {
         if (desc.destination.get() != this || desc.mode != AccelerationStructureBuildMode::Build ||
@@ -906,70 +1004,14 @@ namespace NorvesLib::RHI::Vulkan
         {
             VariableArray<vk::AccelerationStructureGeometryKHR> geometries;
             VariableArray<vk::AccelerationStructureBuildRangeInfoKHR> buildRanges;
+            VariableArray<BuiltGeometryShape> builtShapes;
             TSharedPtr<VulkanBuffer> instanceBuffer;
             uint32_t builtInstanceCount = 0;
             if (desc.type == AccelerationStructureType::BottomLevel)
             {
-                for (const AccelerationStructureGeometryDesc& geometryDesc : desc.geometries)
+                if (!MakeBottomLevelGeometries(desc, geometries, buildRanges, builtShapes, nullptr))
                 {
-                    vk::AccelerationStructureGeometryKHR geometry{};
-                    if (geometryDesc.opaque)
-                    {
-                        geometry.flags = vk::GeometryFlagBitsKHR::eOpaque;
-                    }
-                    vk::AccelerationStructureBuildRangeInfoKHR buildRange{};
-                    if (geometryDesc.type == AccelerationStructureGeometryType::Triangles)
-                    {
-                        const AccelerationStructureTriangleGeometryDesc& triangles = geometryDesc.triangles;
-                        TSharedPtr<VulkanBuffer> vertexBuffer = DynamicPointerCast<VulkanBuffer>(triangles.vertexBuffer);
-                        TSharedPtr<VulkanBuffer> indexBuffer = DynamicPointerCast<VulkanBuffer>(triangles.indexBuffer);
-                        if (!vertexBuffer || vertexBuffer->m_device.get() != m_device.get() ||
-                            (triangles.indexBuffer &&
-                             (!indexBuffer || indexBuffer->m_device.get() != m_device.get())))
-                        {
-                            return false;
-                        }
-
-                        vk::AccelerationStructureGeometryTrianglesDataKHR triangleData{};
-                        triangleData.vertexFormat = triangles.vertexFormat == Format::R32G32B32_FLOAT
-                            ? vk::Format::eR32G32B32Sfloat
-                            : vk::Format::eR32G32B32A32Sfloat;
-                        triangleData.vertexData.deviceAddress =
-                            vertexBuffer->GetDeviceAddress() + triangles.vertexOffset;
-                        triangleData.vertexStride = triangles.vertexStride;
-                        triangleData.maxVertex = triangles.vertexCount - 1u;
-                        triangleData.indexType = vk::IndexType::eNoneKHR;
-                        if (indexBuffer)
-                        {
-                            triangleData.indexType = triangles.indexFormat == IndexType::Uint16
-                                ? vk::IndexType::eUint16
-                                : vk::IndexType::eUint32;
-                            triangleData.indexData.deviceAddress =
-                                indexBuffer->GetDeviceAddress() + triangles.indexOffset;
-                        }
-                        geometry.geometryType = vk::GeometryTypeKHR::eTriangles;
-                        geometry.geometry.triangles = triangleData;
-                        buildRange.primitiveCount = indexBuffer
-                            ? triangles.indexCount / 3u
-                            : triangles.vertexCount / 3u;
-                    }
-                    else
-                    {
-                        const AccelerationStructureAabbGeometryDesc& aabbs = geometryDesc.aabbs;
-                        TSharedPtr<VulkanBuffer> inputBuffer = DynamicPointerCast<VulkanBuffer>(aabbs.buffer);
-                        if (!inputBuffer || inputBuffer->m_device.get() != m_device.get())
-                        {
-                            return false;
-                        }
-                        vk::AccelerationStructureGeometryAabbsDataKHR aabbData{};
-                        aabbData.data.deviceAddress = inputBuffer->GetDeviceAddress() + aabbs.offset;
-                        aabbData.stride = aabbs.stride;
-                        geometry.geometryType = vk::GeometryTypeKHR::eAabbs;
-                        geometry.geometry.aabbs = aabbData;
-                        buildRange.primitiveCount = aabbs.primitiveCount;
-                    }
-                    geometries.push_back(geometry);
-                    buildRanges.push_back(buildRange);
+                    return false;
                 }
             }
             else
@@ -1081,6 +1123,11 @@ namespace NorvesLib::RHI::Vulkan
             if (desc.type == AccelerationStructureType::TopLevel)
             {
                 m_lastBuiltInstanceCount = builtInstanceCount;
+            }
+            else
+            {
+                // 記録の Update が、この形と同じかを見て使う
+                m_lastBuiltGeometryShapes = std::move(builtShapes);
             }
             return true;
         }
