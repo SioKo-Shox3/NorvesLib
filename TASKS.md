@@ -10015,7 +10015,7 @@
 - notes: ロードマップ 3306 行（4 DebugViewMode）と完了条件 3420 行。選定課題 G18-S6（デバッグ表示の足し方）は、機能ごとに `DebugViewMode` を足さず、名前つきのテクスチャを選ぶ汎用の重ね描きを採る（推奨。機能が増えるたびに enum と `lighting.frag` の同番号の定数を直さずに済む）。UNCERTAIN: パスを差し込む場所（`SceneView.cpp` の組み立てか `RenderingCoordinator.cpp` か）は、`GBufferDebugPass`（`--capture-aov` の `GBufferAovPass` も同じファイル。GBufferDebugPass.h:105）の差し込み方を読んで同じにする。危険地帯（RenderThread・描画のグラフ）なので評価者を通す。選ばないかぎり起動画面の見た目と GPU の時間を変えない（絶対規則 7）。
 
 ## G18-GR100-COLOR-METRICS: 撮影した PNG の明度の帯と彩度の分布を OKLab で数え、規則の JSON で判定する計測の道具を足す
-- status: blocked
+- status: todo
 - gr: GR100
 - done-when: (1) `Scripts/ColorMetrics/color_math.py`(numpy と Pillow)。sRGB 8bit → 線形(256 要素の表)→ OKLab(Ottosson の行列)→ L・C=√(a²+b²)・h の順に変換し、次を出す。
     - L: 平均、p1・p5・p25・p50・p75・p95・p99、16 区間のヒストグラム、帯 [lo, hi] に入る割合と上下にはみ出す割合
@@ -10028,11 +10028,12 @@
   (3) `Scripts/ColorMetrics.py`(CLI)。
     - 入力: 画像の列か、`--metrics-json <CaptureStartupScene/CaptureScene の metrics.json>`(views[].png を読む)
     - 任意の引数: `--reference <画像>`、`--roi-mask <PNG>`、`--records-dir <dir>`(既存の記録の JSON に `color_metrics` の鍵だけを足し、ほかの鍵を壊さない)、`--rules <json>`、`--enforce`、`--out <path>`(省けば入力の横の `color_metrics.json`)
+    - 書き出し先を守る: 書き出し先(既定の `color_metrics.json` と `--out`)に既にファイルがあり、それがこの道具の出力(最上位が dict で `tool` が `ColorMetrics`)でなければ、集計も記録への追記も何も書かずに、`--out` を使うよう案内する日本語を stderr に出して終了コード 2。`--records-dir` の有無に依らない。記録の JSON の候補から、この道具の出力を除く
     - 出力: 1 行 `COLOR_METRICS image=… L_p50=… C_p99=… result=pass|warn|fail`
     - JPG は判定に使わず、警告する
     - numpy か Pillow が無いときは、トレースバックを出さず、入れ方を書いた日本語を stderr に出して終了コード 2
     - `Scripts/ColorMetrics/__init__.py` は置かない
-  (4) 試験(`Test/Tools/ColorMetricsTest.py`)と `Docs/Testing.md` は作らない・変えない。`CaptureStartupScene.ps1` は変えない。Game は起動しない。確かめは下の verify と、numpy を作業ツリーの `.harness/pydeps` に入れて合成画像で 1 回だけ実行した結果(PROGRESS.md に書く)。
+  (4) 試験(`Test/Tools/ColorMetricsTest.py`)と `Docs/Testing.md` は作らない・変えない。`CaptureStartupScene.ps1` は変えない。Game は起動しない。確かめは下の verify と、numpy を作業ツリーの `.harness/pydeps` に入れて合成画像で 1 回だけ実行した結果(PROGRESS.md に書く)。この 1 回には、一時のディレクトリで `gray.png` に `--records-dir .` を付けて回す次の 3 つを含める。(a) `gray.json` があり、`color_metrics.json` が別の画像の記録のとき (b) `gray.json` が無く、`copy.json` と `color_metrics.json` の両方が `gray.png` を指すとき (c) `color_metrics.json` が前回のこの道具の出力のとき。(a) と (b) は終了コード 2 で、どの記録のバイト列も変わらない。(c) は上書きされて終了コード 0。
 - verify: `python -B -c "import pathlib; [compile(pathlib.Path(p).read_text(encoding='utf-8-sig'), p, 'exec') for p in ('Scripts/ColorMetrics.py', 'Scripts/ColorMetrics/color_math.py', 'Scripts/ColorMetrics/color_rules.py')]; print('COLOR_METRICS_COMPILE_OK')"`
 - verify: `python -B -c "import json, pathlib; d = json.loads(pathlib.Path('Scripts/ColorMetrics/color_rules.example.json').read_text(encoding='utf-8-sig')); assert d['status'] == 'proposal', d['status']; s = pathlib.Path('Scripts/ColorMetrics.py').read_text(encoding='utf-8-sig'); m = [k for k in ('COLOR_METRICS', '--metrics-json', '--reference', '--roi-mask', '--records-dir', '--rules', '--enforce', '--out', 'color_metrics', 'pip install') if k not in s]; assert not m, m; assert not pathlib.Path('Scripts/ColorMetrics/__init__.py').exists(); assert not pathlib.Path('Test/Tools/ColorMetricsTest.py').exists(); print('COLOR_METRICS_STATIC_OK')"`
 - paths: Scripts/ColorMetrics.py, Scripts/ColorMetrics, TASKS.md, PROGRESS.md
