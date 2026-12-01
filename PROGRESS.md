@@ -14301,3 +14301,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:10` で起動し、10 秒より長く動かしてから終えて JSON を Perfetto で開く。溢れの無い短い起動では metadata の `dropped_events_total` が 0 になる。ImGui の統計の窓のボタンで書いた直近 240 フレームの JSON では、CPU の区間の `args.frame` が `last_frame` を超えない。
 - Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
 - Notes: 写しの間の上書きなどで「ここより前は捨てた」境を決められないリングは、そのリングの欠落を全部数える（このときだけ範囲の外の欠落も入りうる）。
+- U12 レビュー済みの U11 のパッチを当て、Debug の Game のビルドとタスクの verify を通す: 着地(直し 0 回)

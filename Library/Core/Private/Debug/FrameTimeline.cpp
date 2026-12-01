@@ -490,14 +490,10 @@ namespace NorvesLib::Debug
             return RingRetainedBegin(ring.Head.Load(std::memory_order_acquire));
         }
 
-        // 使い回し・上限での解放・秒数の書き出しは m_Mutex 内で得た時刻から同じ式で窓を求める。
-        // 書き出しは保持秒数以下なので、保持秒数を広げない限り後から書き出す窓に期限切れの区間は入らない。
+        // 使い回し・上限での解放・秒数の書き出しは m_Mutex 内で得た時刻から指定の秒数を引いて窓の始まりを求める。
         int64_t ComputeRetentionWindowBeginTicks(int64_t nowTicks, double seconds)
         {
-            const int64_t begin = nowTicks - std::llround(seconds * static_cast<double>(FrameTimeline::TicksPerSecond()));
-            const int64_t quantum = TimeQuantumTicks();
-            const int64_t remainder = begin % quantum;
-            return begin - remainder + (remainder > 0 ? quantum : 0);
+            return nowTicks - std::llround(seconds * static_cast<double>(FrameTimeline::TicksPerSecond()));
         }
 
         bool IsAtOrAfterWindowBegin(int64_t ticks, int64_t windowBeginTicks)
@@ -505,11 +501,17 @@ namespace NorvesLib::Debug
             return ticks >= windowBeginTicks;
         }
 
+        // 保持の判定には、欠落数を引く目印と同じ刻みを使う。
+        bool IsAtOrAfterWindowQuantum(int64_t ticks, int64_t windowBeginTicks)
+        {
+            return GetTimeQuantum(ticks) >= GetTimeQuantum(windowBeginTicks);
+        }
+
         bool IsInRetentionWindow(uint64_t frameNumber, int64_t endTicks, uint64_t currentFrame, int64_t windowBeginTicks)
         {
             return currentFrame < FrameTimelineDefaultFrameWindow ||
                    frameNumber > currentFrame - FrameTimelineDefaultFrameWindow ||
-                   IsAtOrAfterWindowBegin(endTicks, windowBeginTicks);
+                   IsAtOrAfterWindowQuantum(endTicks, windowBeginTicks);
         }
 
         template <size_t Capacity>
@@ -904,7 +906,9 @@ namespace NorvesLib::Debug
                                                 });
             const bool bAllInWindow = reusable == m_RetiredRings.end();
             const auto release = bAllInWindow ? m_RetiredRings.begin() : reusable;
-            m_FreedDroppedCount += GetRingDroppedCount(**release);
+            const uint64_t head = (*release)->Head.Load(std::memory_order_acquire);
+            // 窓の中で記憶を手放す場合は、溢れた区間に加えてまだ残っていた区間も数える。
+            m_FreedDroppedCount += bAllInWindow ? head : RingRetainedBegin(head);
             if (bAllInWindow)
             {
                 m_ReleasedRings.push_back(std::move(*release));
@@ -928,6 +932,18 @@ namespace NorvesLib::Debug
         // 各スレッドのリングを写す(登録・回収とは排他し、書き込みとは排他しない)
         {
             NorvesLib::Thread::ScopedLock lock(m_Mutex);
+            snapshotTicks = NowTicks();
+            currentFrame = GetCurrentFrame();
+            const double retentionSeconds = m_RetentionSeconds;
+            firstFrameInWindow = currentFrame - std::min(currentFrame, frameOffset);
+            if (!bFrameRange)
+            {
+                const double seconds = (std::isfinite(range.Seconds) && range.Seconds > 0.0)
+                    ? std::min(range.Seconds, retentionSeconds)
+                    : 0.0;
+                windowBeginTicks = ComputeRetentionWindowBeginTicks(snapshotTicks, seconds);
+            }
+
             struct RingSnapshot
             {
                 Detail::FrameTimelineRing* Ring;
@@ -944,29 +960,21 @@ namespace NorvesLib::Debug
                 }
             }
 
-            // 公開済みの Head をすべて先に読む。対象の区間は時刻の取得前に終わり、フレーム番号も取得する値以下になる。
+            // 時刻とフレーム番号を取ってから各リングの Head を読む。その間に公開された区間も Head の手前に入りうる。
+            // 取得した時刻より後に終わった区間や、取得したフレーム番号より後の区間は、それぞれの範囲の上限で除く。
             for (RingSnapshot& captured : rings)
             {
                 captured.Head = captured.Ring->Head.Load(std::memory_order_acquire);
             }
-            snapshotTicks = NowTicks();
-            currentFrame = GetCurrentFrame();
-            const double retentionSeconds = m_RetentionSeconds;
-            firstFrameInWindow = currentFrame - std::min(currentFrame, frameOffset);
-            if (!bFrameRange)
-            {
-                const double seconds = (std::isfinite(range.Seconds) && range.Seconds > 0.0)
-                    ? std::min(range.Seconds, retentionSeconds)
-                    : 0.0;
-                windowBeginTicks = ComputeRetentionWindowBeginTicks(snapshotTicks, seconds);
-            }
 
             for (RingSnapshot& captured : rings)
             {
-                if (captured.Head == 0u || (!bFrameRange && windowBeginTicks > snapshotTicks))
+                if (captured.Head == 0u)
                 {
                     continue;
                 }
+                // 秒数の範囲は始まりを含む刻みの目印から引く。同じ刻みで始まりより前に終わった区間も、
+                // 捨てていれば欠落数に入ることがある。
                 const bool bRangeValid = bFrameRange
                     ? ReadIndexRange(captured.Ring->FrameIndices, firstFrameInWindow, currentFrame, captured.Range)
                     : ReadIndexRange(captured.Ring->TimeIndices, GetTimeKey(GetTimeQuantum(windowBeginTicks)),
