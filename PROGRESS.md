@@ -14314,3 +14314,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: `--imgui` で起動し、Engine Statistics の「デバッグ表示」の欄を開いて、コンボで名前（例: `GBuffer.Normal`）を選ぶと全画面がその値になる。`--debug-overlay=GBufferVelocity:vector:0,0.01` でカメラや物を動かすと速度が色相で出る。`--debug-overlay=GBuffer.Depth:heat:0,1` で深度がヒートマップになる。公開されていない名前（例: `--debug-overlay=Nope.Texture`）を選ぶと警告 `DEBUG_OVERLAY_MISSING` が 1 回だけ出て、画面は今のまま。何も選ばない既定の起動（ランチャー・Rendering3DTest）は今と同じ見た目。
 - Next: 風・濡れ・草の状態・シェルの数・雨の遮蔽などは、各機能のパスが `<機能>.<中身>` の名前で RenderGraph にテクスチャを公開すれば、この表示でそのまま見られる。
 - Notes: 試験は作らない・回さない決まりにより、done-when の `DebugOverlaySelectionTest`・`DebugOverlayVulkanTest` は作っていない（`Docs/Testing.md` も書いていない）。撮影・計測の確かめは回さない決まりで、3 つの形の見た目と選ばないときの GPU の時間は人がゲームで確かめる。`debug_overlay.frag` は glslc が BOM を受け付けないので BOM なしにした（エンジンの読み込みはどちらでも読む）。
+- U7 シェーダー（範囲の桁あふれ・符号なし整数の版・共通の色の関数）: 着地(直し 0 回)
