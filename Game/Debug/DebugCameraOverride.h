@@ -58,7 +58,8 @@ namespace Game::Debug
         /// 有効なら、そのフレームの入力でコントローラーを進め、主カメラを上書きする（handler の OnUpdate で毎フレーム呼ぶ。
         /// OnLateUpdate は World が止まっている間は呼ばれないので使わない。deltaTime は実時間のフレームの秒）
         void Update(float deltaTime);
-        /// 有効なら、シーンがこのフレームに置いた主カメラを覚えてから、主カメラをもう一度上書きする（シーンが後から置き直しても上書きを保つ）
+        /// 有効で、シーンがこのフレームに主カメラを置き直していれば、それを覚えてから主カメラをもう一度上書きする
+        /// （置き直していなければ書かない。シーンが後から置き直しても上書きを保つ）
         void OnPreRender();
 
         /// 上書きする前のカメラ（シーンが置いた主カメラ）の最後の値
@@ -91,8 +92,8 @@ namespace Game::Debug
             Game::Input::CameraInputCollector& m_Collector;
         };
 
-        /// 今の主カメラが上書きでなければ、シーンが置いたカメラとして覚える
-        void RememberSceneCamera(NorvesLib::Core::Engine::Engine& engine);
+        /// 今の主カメラが上書きでなければ、シーンが置いたカメラとして覚えて true
+        bool RememberSceneCamera(NorvesLib::Core::Engine::Engine& engine);
         /// シーンのカメラにコントローラーの姿勢を当てて主カメラへ書き、間引きの中心をフリーカメラの位置に置く
         void WriteOverride(NorvesLib::Core::Engine::Engine& engine);
         /// Camera の可視化が有効なら、シーンが置いた元のカメラの位置・向き・錐台を重ね描きで描く
