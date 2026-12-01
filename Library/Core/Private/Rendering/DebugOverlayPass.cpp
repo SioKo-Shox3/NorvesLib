@@ -239,7 +239,7 @@ namespace NorvesLib::Core::Rendering
 
     namespace
     {
-        // debug_overlay.frag の binding 1（std140 の vec4 1 つ）
+        // デバッグ表示の両シェーダーで共通の binding 1（std140 の vec4 1 つ）
         struct DebugOverlayGpuParams
         {
             float Params[4] = {0.0f, 0.0f, 1.0f, 0.0f};
@@ -254,7 +254,7 @@ namespace NorvesLib::Core::Rendering
             return desc;
         }
 
-        // sampler2D と texelFetch で浮動小数として読める 2D のテクスチャか。読めなければ理由を返す
+        // sampler2D または usampler2D で読める 2D のテクスチャか。読めなければ理由を返す
         const char* FindUnsampleableReason(const RHI::ITexture& texture)
         {
             const RHI::Format format = texture.GetFormat();
@@ -262,10 +262,6 @@ namespace NorvesLib::Core::Rendering
             if (format == RHI::Format::UNKNOWN)
             {
                 return "形式が分からない";
-            }
-            if (info.bUnsignedInteger)
-            {
-                return "整数の形式は浮動小数として標本にできない";
             }
             if (info.bStencil)
             {
@@ -305,13 +301,17 @@ namespace NorvesLib::Core::Rendering
     {
         m_Framebuffer.reset();
         m_Pipeline.reset();
+        m_PipelineUint.reset();
         m_RenderPass.reset();
         m_Sampler.reset();
         m_DescriptorSetLayout.reset();
         m_FragmentShader.reset();
+        m_FragmentShaderUint.reset();
         m_VertexShader.reset();
         m_ColorFormat = RHI::Format::UNKNOWN;
         m_bShadersTried = false;
+        m_bFragmentShaderTried = false;
+        m_bFragmentShaderUintTried = false;
         m_PresentationColorHandle = {};
         m_SourceHandle = {};
         m_bInitialized = false;
@@ -341,7 +341,7 @@ namespace NorvesLib::Core::Rendering
     {
         if (m_bShadersTried)
         {
-            return m_VertexShader && m_FragmentShader && m_DescriptorSetLayout && m_Sampler;
+            return m_VertexShader && m_DescriptorSetLayout && m_Sampler;
         }
         m_bShadersTried = true;
         if (!context.Device || !context.ShaderMgr)
@@ -350,7 +350,6 @@ namespace NorvesLib::Core::Rendering
         }
 
         m_VertexShader = context.ShaderMgr->LoadShader("fullscreen.vert", RHI::ShaderStage::Vertex);
-        m_FragmentShader = context.ShaderMgr->LoadShader("debug_overlay.frag", RHI::ShaderStage::Pixel);
         m_DescriptorSetLayout = context.Device->GetOrCreateDescriptorSetLayout(CreateDescriptorSetDesc());
 
         // 値をそのまま見るのでフィルターしない（texelFetch で読む）
@@ -363,12 +362,7 @@ namespace NorvesLib::Core::Rendering
         samplerDesc.addressW = RHI::TextureAddressMode::Clamp;
         m_Sampler = context.Device->CreateSampler(samplerDesc);
 
-        if (!m_VertexShader || !m_FragmentShader || !m_DescriptorSetLayout || !m_Sampler)
-        {
-            NORVES_LOG_ERROR("DebugOverlayPass", "DEBUG_OVERLAY_INIT_FAILED シェーダー・記述子セットのレイアウト・サンプラーを用意できない。デバッグ表示は描かない");
-            return false;
-        }
-        return true;
+        return m_VertexShader && m_DescriptorSetLayout && m_Sampler;
     }
 
     void DebugOverlayPass::Declare(RenderGraphBuilder& builder)
@@ -384,12 +378,6 @@ namespace NorvesLib::Core::Rendering
         {
             return;
         }
-        if (!EnsureShaders(*context))
-        {
-            LogProblemOnce("DEBUG_OVERLAY_INIT_FAILED", "シェーダーを用意できない");
-            return;
-        }
-
         // このパスより前に宣言されたパスがテクスチャとして公開した名前から選ぶ（完全一致を優先し、無ければ「.」を除いて合う名前）
         const Container::StringView selectedName(m_Selection.Name);
         Identity sourceName;
@@ -419,53 +407,65 @@ namespace NorvesLib::Core::Rendering
             else
             {
                 LogProblemOnce("DEBUG_OVERLAY_MISSING",
-                               "このフレームの描画のグラフに、この名前のテクスチャが公開されていない（Upscale より前のパスが公開した名前だけを選べる）");
+                               "このフレームの描画のグラフに、この名前のテクスチャが公開されていない（このパスより前に宣言されたパスが公開した名前だけを選べる）");
             }
             return;
         }
 
+        if (!EnsureShaders(*context))
+        {
+            LogProblemOnce("DEBUG_OVERLAY_INIT_FAILED", "頂点シェーダー・記述子セットのレイアウト・サンプラーを用意できない");
+            return;
+        }
+
+        const Identity presentationName = RenderGraphResourceNames::PresentationColor;
+        const bool bHasPresentation = context->Graph->HasNamedTexture(presentationName);
         RGTextureHandle presentationHandle;
-        if (!builder.TryGetTexture(RenderGraphResourceNames::PresentationColor, presentationHandle))
+        if (bHasPresentation && !builder.TryGetTexture(presentationName, presentationHandle))
         {
             return;
         }
+
+        // PresentationColor が選ばれた場合も、新しい描き先を公開する前に元の資源を読む。
         RGTextureHandle sourceHandle;
-        if (!builder.TryGetTexture(sourceName, sourceHandle) || !sourceHandle.IsValid())
+        if (!builder.TryReadTexture(sourceName, sourceHandle, RHI::ResourceState::ShaderResource))
         {
             LogProblemOnce("DEBUG_OVERLAY_MISSING", "この名前のテクスチャを引けない");
             return;
         }
-        if (sourceHandle == presentationHandle)
-        {
-            LogProblemOnce("DEBUG_OVERLAY_SAME_TARGET", "描き先（PresentationColor）と同じ資源は読めない");
-            return;
-        }
 
-        if (!builder.TryReadTexture(sourceName, sourceHandle, RHI::ResourceState::ShaderResource))
+        m_bClearTarget = !bHasPresentation || sourceHandle == presentationHandle;
+        if (m_bClearTarget)
         {
-            return;
+            const uint32_t screenWidth = context->ScreenWidth > 0 ? context->ScreenWidth : context->GetActiveRenderWidth();
+            const uint32_t screenHeight = context->ScreenHeight > 0 ? context->ScreenHeight : context->GetActiveRenderHeight();
+            RGTextureDesc desc = RGTextureDesc::RenderTarget(screenWidth, screenHeight,
+                                                             RHI::Format::R16G16B16A16_FLOAT, "PresentationColor");
+            desc.Usage = desc.Usage | RHI::ResourceUsage::TransferSrc;
+            presentationHandle = builder.WriteTexture(presentationName, desc,
+                                                       RHI::ResourceState::RenderTarget, RHI::ResourceState::ShaderResource);
         }
-        if (!builder.TryLoadStoreColorAttachment(RenderGraphResourceNames::PresentationColor, presentationHandle,
-                                                 RHI::AttachmentLoadOp::Load, RHI::AttachmentStoreOp::Store,
-                                                 RHI::ResourceState::RenderTarget, RHI::ResourceState::ShaderResource))
+        else if (!builder.TryLoadStoreColorAttachment(presentationName, presentationHandle,
+                                                      RHI::AttachmentLoadOp::Load, RHI::AttachmentStoreOp::Store,
+                                                      RHI::ResourceState::RenderTarget, RHI::ResourceState::ShaderResource))
         {
             return;
         }
         m_SourceHandle = sourceHandle;
         m_PresentationColorHandle = presentationHandle.ToResourceHandle();
-        builder.ExportTexture(RenderGraphResourceNames::PresentationColor, presentationHandle);
+        builder.ExportTexture(presentationName, presentationHandle);
         builder.PreserveInsertionOrder();
     }
 
     bool DebugOverlayPass::PrepareResources(RHI::IDevice& device, const RHI::TexturePtr& target)
     {
-        // 添付の用途と状態は一定なので、形式が同じ描画先ではパイプラインを共有できる
-        if (!m_Pipeline || m_ColorFormat != target->GetFormat())
+        if (!m_RenderPass || m_ColorFormat != target->GetFormat() || m_bRenderPassClearsTarget != m_bClearTarget)
         {
             RHI::AttachmentDesc color;
             color.format = target->GetFormat();
-            color.clear = false;
-            color.loadOp = RHI::AttachmentLoadOp::Load;
+            // 新しい描き先には保存すべき色がないため、描画を見送った場合にも黒を残す。
+            color.clear = m_bClearTarget;
+            color.loadOp = m_bClearTarget ? RHI::AttachmentLoadOp::Clear : RHI::AttachmentLoadOp::Load;
             color.storeOp = RHI::AttachmentStoreOp::Store;
             color.initialState = RHI::ResourceState::RenderTarget;
             color.finalState = RHI::ResourceState::ShaderResource;
@@ -478,28 +478,12 @@ namespace NorvesLib::Core::Rendering
                 return false;
             }
 
-            // 選んだ値で全画面を上書きする（合成しない）
-            RHI::BlendAttachmentDesc blend;
-            blend.blendEnable = false;
-
-            RHI::GraphicsPipelineDesc pipelineDesc;
-            pipelineDesc.vertexShader = m_VertexShader;
-            pipelineDesc.pixelShader = m_FragmentShader;
-            pipelineDesc.rasterState.cullMode = RHI::CullMode::None;
-            pipelineDesc.depthStencilState.depthTestEnable = false;
-            pipelineDesc.depthStencilState.depthWriteEnable = false;
-            pipelineDesc.blendState.attachments.push_back(blend);
-            pipelineDesc.descriptorSetLayouts.push_back(CreateDescriptorSetDesc());
-            pipelineDesc.renderPass = renderPass;
-            m_Pipeline = device.CreateGraphicsPipeline(pipelineDesc);
-            if (!m_Pipeline)
-            {
-                NORVES_LOG_ERROR("DebugOverlayPass", "描画パイプラインを作成できません");
-                return false;
-            }
+            m_Framebuffer.reset();
+            m_Pipeline.reset();
+            m_PipelineUint.reset();
             m_RenderPass = renderPass;
             m_ColorFormat = color.format;
-            m_Framebuffer.reset();
+            m_bRenderPassClearsTarget = m_bClearTarget;
         }
 
         if (!m_Framebuffer || m_Framebuffer->GetColorAttachment(0) != target ||
@@ -518,6 +502,51 @@ namespace NorvesLib::Core::Rendering
             }
         }
         return true;
+    }
+
+    RHI::PipelinePtr DebugOverlayPass::PreparePipeline(const ViewRenderContext& context, bool bUnsignedInteger)
+    {
+        RHI::PipelinePtr& pipeline = bUnsignedInteger ? m_PipelineUint : m_Pipeline;
+        if (pipeline)
+        {
+            return pipeline;
+        }
+
+        RHI::ShaderPtr& fragmentShader = bUnsignedInteger ? m_FragmentShaderUint : m_FragmentShader;
+        bool& bShaderTried = bUnsignedInteger ? m_bFragmentShaderUintTried : m_bFragmentShaderTried;
+        const char* shaderName = bUnsignedInteger ? "debug_overlay_uint.frag" : "debug_overlay.frag";
+        if (!bShaderTried && context.ShaderMgr)
+        {
+            bShaderTried = true;
+            fragmentShader = context.ShaderMgr->LoadShader(shaderName, RHI::ShaderStage::Pixel);
+        }
+        if (!fragmentShader)
+        {
+            LogProblemOnce("DEBUG_OVERLAY_INIT_FAILED",
+                           bUnsignedInteger ? "符号なし整数用のフラグメントシェーダーを用意できない"
+                                            : "浮動小数用のフラグメントシェーダーを用意できない");
+            return {};
+        }
+
+        // 選んだ値で全画面を上書きする。
+        RHI::BlendAttachmentDesc blend;
+        blend.blendEnable = false;
+
+        RHI::GraphicsPipelineDesc pipelineDesc;
+        pipelineDesc.vertexShader = m_VertexShader;
+        pipelineDesc.pixelShader = fragmentShader;
+        pipelineDesc.rasterState.cullMode = RHI::CullMode::None;
+        pipelineDesc.depthStencilState.depthTestEnable = false;
+        pipelineDesc.depthStencilState.depthWriteEnable = false;
+        pipelineDesc.blendState.attachments.push_back(blend);
+        pipelineDesc.descriptorSetLayouts.push_back(CreateDescriptorSetDesc());
+        pipelineDesc.renderPass = m_RenderPass;
+        pipeline = context.Device->CreateGraphicsPipeline(pipelineDesc);
+        if (!pipeline)
+        {
+            LogProblemOnce("DEBUG_OVERLAY_INIT_FAILED", "描画パイプラインを作成できない");
+        }
+        return pipeline;
     }
 
     void DebugOverlayPass::Execute(RenderGraphResources& resources, ViewRenderContext& context)
@@ -546,7 +575,15 @@ namespace NorvesLib::Core::Rendering
         if (unsampleableReason)
         {
             LogProblemOnce("DEBUG_OVERLAY_UNSAMPLEABLE", unsampleableReason);
-            // 描けない場合も添付をロードして保存し、宣言した最終状態に戻す
+            // 描けない場合も添付を保存し、宣言した最終状態に戻す。
+            context.EnqueueFullscreenPass(m_RenderPass, m_Framebuffer, viewport, scissor, nullptr, nullptr);
+            return;
+        }
+
+        const bool bUnsignedInteger = RHI::GetFormatInfo(source->GetFormat()).bUnsignedInteger;
+        const RHI::PipelinePtr pipeline = PreparePipeline(context, bUnsignedInteger);
+        if (!pipeline)
+        {
             context.EnqueueFullscreenPass(m_RenderPass, m_Framebuffer, viewport, scissor, nullptr, nullptr);
             return;
         }
@@ -568,7 +605,7 @@ namespace NorvesLib::Core::Rendering
         descriptor.Set->BindSampler(0, m_Sampler);
         descriptor.Set->BindConstantBuffer(1, constants.Buffer, constants.GetOffset32(), constants.GetSize32());
         descriptor.Set->Update();
-        context.EnqueueFullscreenPass(m_RenderPass, m_Framebuffer, viewport, scissor, m_Pipeline, descriptor.Set);
+        context.EnqueueFullscreenPass(m_RenderPass, m_Framebuffer, viewport, scissor, pipeline, descriptor.Set);
     }
 
 } // namespace NorvesLib::Core::Rendering
