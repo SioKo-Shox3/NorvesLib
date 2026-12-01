@@ -189,6 +189,34 @@ namespace NorvesLib::Core::Rendering
             return m_LastTransientAcquireCount;
         }
 
+        // 名前がテクスチャとして公開されているか（読むだけ）。無い名前・バッファ・無効な Identity は false で、
+        // TryReadTexture・TryGetTexture と違いグラフのエラーにせずログも出さない。
+        // 対象は最後の Reset・Compile の後に宣言された名前（Compile の最初に名前の表を消す）。
+        // Declare の中で呼べば、それより前に宣言したパスが公開した名前だけが見える。
+        bool HasNamedTexture(Identity name) const
+        {
+            if (!name.IsValid())
+            {
+                return false;
+            }
+            const auto it = m_NamedResources.find(name);
+            return it != m_NamedResources.end() && it->second.Kind == RGResourceKind::Texture;
+        }
+
+        // テクスチャとして公開された名前を順不同で visitor(const Identity&) に渡す（読むだけ）。
+        // 対象は HasNamedTexture と同じく、最後の Reset・Compile の後に宣言された名前。
+        template <typename TVisitor>
+        void ForEachNamedTexture(TVisitor&& visitor) const
+        {
+            for (const auto& entry : m_NamedResources)
+            {
+                if (entry.second.Kind == RGResourceKind::Texture)
+                {
+                    visitor(entry.first);
+                }
+            }
+        }
+
     private:
         friend class RenderGraphBuilder;
         friend class RenderGraphResources;

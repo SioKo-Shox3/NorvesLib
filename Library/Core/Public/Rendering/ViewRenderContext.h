@@ -51,6 +51,10 @@ namespace NorvesLib::Core::Rendering
     struct PointShadowSnapshot;
     struct RayTracingSceneSnapshot;
     struct GrassFieldRenderData;
+#if NORVES_ENABLE_STATS
+    struct DebugOverlaySelection;
+    class DebugOverlayTextureNameBoard;
+#endif
 
     struct RenderGraphDebugCapture
     {
@@ -840,6 +844,14 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief デバッグライン頂点スナップショット（FramePacket::DebugLineVerticesを指す） */
         const Container::VariableArray<DebugLineVertex> *SnapshotDebugLineVertices = nullptr;
+
+#if NORVES_ENABLE_STATS
+        /** @brief このフレームの名前つきテクスチャのデバッグ表示の選択（FramePacket::DebugOverlay を指す。RenderThread 読み取り専用） */
+        const DebugOverlaySelection *DebugOverlay = nullptr;
+
+        /** @brief 描画のグラフの名前つきテクスチャの一覧を書く板（一覧を求められたフレームだけ非 null） */
+        DebugOverlayTextureNameBoard *DebugOverlayTextureNames = nullptr;
+#endif
 
         /** @brief 草・低木の株の束と風のスナップショット（FramePacket::Scene.Foliage を指す） */
         const FoliageScene *SnapshotFoliage = nullptr;
