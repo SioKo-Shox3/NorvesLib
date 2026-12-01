@@ -10155,9 +10155,25 @@
 ## G18-GR100-COLOR-METRICS: 撮影した PNG の明度の帯と彩度の分布を OKLab で数え、規則の JSON で判定する計測の道具を足す
 - status: done
 - gr: GR100
-- done-when: (1) `Scripts/ColorMetrics.py`（Python 3.14。numpy と Pillow は既存の `Scripts/*.py` と同じく使う）: sRGB → 線形（256 要素の表）→ OKLab。L の平均と p1・p5・p25・p50・p75・p95・p99・16 区間のヒストグラム・帯 [lo, hi] に入る割合と上下にはみ出す割合、C=√(a²+b²) の平均と p50・p95・p99・p99.9・最大・16 区間のヒストグラム（[0, 0.16] と溢れ）、C が閾値を超える画素の色相 12 区間のヒストグラム。互換のため `rec709_mean_luma_8bit`・白飛び（RGB が全部 255）・黒つぶれ（全部 0）も出す。入力は画像の列か `--metrics-json <CaptureStartupScene/CaptureScene の metrics.json>`（views[].png を読む）。任意で `--reference <画像>`（L・C の分布の 1 次元 Wasserstein 距離）、`--roi-mask <PNG>`（領域の限定・除外）、`--records-dir <dir>`（既存の記録の JSON に `color_metrics` の鍵だけを足し、ほかの鍵を壊さない）。出力は `--out <path>` の `color_metrics.json`（省けば入力の横）と 1 行 `COLOR_METRICS image=… L_p50=… C_p99=… result=pass|warn|fail`。(2) 規則: `--rules <json>`（`status`: proposal | adopted、帯と色相ごとの C の上限・面積の上限）。proposal の間は範囲外でも warn で終了コード 0、adopted かつ `--enforce` で範囲外なら終了コード 1。見本の規則 `Scripts/ColorMetrics/color_rules.example.json`（status=proposal。ゲームに固有の名前を入れない汎用の例）を置く。JPG は判定に使わず警告する。(3) 試験 `Test/Tools/ColorMetricsTest.py`（unittest。合成の画像を一時ディレクトリに作る）: 灰一色で L の p50 がその値 ±0.002・C=0、約半分が青（h 231°・C 0.045）の画像で色相のヒストグラムが青の区間に集まる、白飛び・黒つぶれの割合が `CaptureStartupScene.ps1` の `Measure` と同じ定義、要件の palette 10 色の単色画像が既知の L・C・h（±0.003・±0.003・±1°。ロードマップ 3321 行の値）を返す、規則の判定で `--enforce` の終了コードが 0・1 で proposal は 0 と warn、記録の JSON への追記が既存の鍵を壊さない。
-- verify: `python -B Test/Tools/ColorMetricsTest.py -v`
-- paths: Scripts/ColorMetrics.py, Scripts/ColorMetrics, Test/Tools/ColorMetricsTest.py, Docs/Testing.md, TASKS.md, PROGRESS.md
+- done-when: (1) `Scripts/ColorMetrics/color_math.py`(numpy と Pillow)。sRGB 8bit → 線形(256 要素の表)→ OKLab(Ottosson の行列)→ L・C=√(a²+b²)・h の順に変換し、次を出す。
+    - L: 平均、p1・p5・p25・p50・p75・p95・p99、16 区間のヒストグラム、帯 [lo, hi] に入る割合と上下にはみ出す割合
+    - C: 平均、p50・p95・p99・p99.9・最大、16 区間のヒストグラム([0, 0.16] と溢れ)
+    - 色相: C が閾値を超える画素の 12 区間のヒストグラムと、色相の規則ごとの面積と C の超過
+    - 互換の値: `rec709_mean_luma_8bit`・白飛び(RGB が全部 255)・黒つぶれ(全部 0)。`Scripts/CaptureStartupScene.ps1` の `StartupCaptureMetrics.Measure` と同じ定義にする
+    - L・C の分布の 1 次元 Wasserstein 距離と、領域マスク
+    戻り値の dict の形は、ブリーフ U1 のとおりにする。
+  (2) `Scripts/ColorMetrics/color_rules.py`(標準ライブラリだけ)と、見本の規則 `Scripts/ColorMetrics/color_rules.example.json`(status=proposal。ゲームに固有の名前を入れない)。規則の JSON は `status` を proposal | adopted で持ち、明度の帯と上下の許容、色相ごとの C の上限と面積の上限を持つ。これを読み込み、検査し、判定する。proposal の間は範囲外でも warn で終了コード 0、adopted かつ `--enforce` で範囲外なら終了コード 1。書式はブリーフ U2 のとおりにする。
+  (3) `Scripts/ColorMetrics.py`(CLI)。
+    - 入力: 画像の列か、`--metrics-json <CaptureStartupScene/CaptureScene の metrics.json>`(views[].png を読む)
+    - 任意の引数: `--reference <画像>`、`--roi-mask <PNG>`、`--records-dir <dir>`(既存の記録の JSON に `color_metrics` の鍵だけを足し、ほかの鍵を壊さない)、`--rules <json>`、`--enforce`、`--out <path>`(省けば入力の横の `color_metrics.json`)
+    - 出力: 1 行 `COLOR_METRICS image=… L_p50=… C_p99=… result=pass|warn|fail`
+    - JPG は判定に使わず、警告する
+    - numpy か Pillow が無いときは、トレースバックを出さず、入れ方を書いた日本語を stderr に出して終了コード 2
+    - `Scripts/ColorMetrics/__init__.py` は置かない
+  (4) 試験(`Test/Tools/ColorMetricsTest.py`)と `Docs/Testing.md` は作らない・変えない。`CaptureStartupScene.ps1` は変えない。Game は起動しない。確かめは下の verify と、numpy を作業ツリーの `.harness/pydeps` に入れて合成画像で 1 回だけ実行した結果(PROGRESS.md に書く)。
+- verify: `python -B -c "import pathlib; [compile(pathlib.Path(p).read_text(encoding='utf-8-sig'), p, 'exec') for p in ('Scripts/ColorMetrics.py', 'Scripts/ColorMetrics/color_math.py', 'Scripts/ColorMetrics/color_rules.py')]; print('COLOR_METRICS_COMPILE_OK')"`
+- verify: `python -B -c "import json, pathlib; d = json.loads(pathlib.Path('Scripts/ColorMetrics/color_rules.example.json').read_text(encoding='utf-8-sig')); assert d['status'] == 'proposal', d['status']; s = pathlib.Path('Scripts/ColorMetrics.py').read_text(encoding='utf-8-sig'); m = [k for k in ('COLOR_METRICS', '--metrics-json', '--reference', '--roi-mask', '--records-dir', '--rules', '--enforce', '--out', 'color_metrics', 'pip install') if k not in s]; assert not m, m; assert not pathlib.Path('Scripts/ColorMetrics/__init__.py').exists(); assert not pathlib.Path('Test/Tools/ColorMetricsTest.py').exists(); print('COLOR_METRICS_STATIC_OK')"`
+- paths: Scripts/ColorMetrics.py, Scripts/ColorMetrics, TASKS.md, PROGRESS.md
 - notes: ロードマップ 3317〜3324 行と完了条件 3422〜3427 行。選定課題 G18-S8（道具の置き場）は、設計案の DogGame（`art/metrics/`）でなく NorvesLib の `Scripts/` に置く。理由: 盤面のワーカーは NorvesLib の作業ツリーだけを触り、別のリポジトリを書き換えない（GR137 の前例）。計測は撮影の PNG・生成画像・コンセプト絵に共通の汎用の道具で、ゲームに固有なのは規則の値だけなので、規則は `--rules` で外から渡し、ゲームの規則の JSON はゲームの側に置く。numpy と Pillow は `Scripts/` の 55 本ほどが既に使い、この機の `python`（3.14）の利用者の site-packages に入っている。彩度を HSV の S で測る案は暗部で過大になる（ロードマップ 3317 行）ので採らない。フィルムグレインは全チャンネルに同じ雑音を足すので OKLab の C には効かない（ロードマップ 3315 行）。試験は `Test/Tools/*.py` の前例（CI で `python -B Test/Tools/<名前>.py -v` を直に走らせる）に合わせ、ctest に登録しない。`CaptureStartupScene.ps1` は変えない（作者が使う共有の台本）。DogGame の `art/generated` の実物への追記は作者が行う（この道具は一時の写しで試験する）。試験を足す理由: 色の分布の誤りは数値でしか見えず、判定の終了コードの誤りは撮影の合否を黙って変える。
 
 ## G18-GR102-AOV-EXPORT: 撮影の AOV から、メートルの深度（z と距離）・ビュー空間の法線・空のマスクを EXR に、近遠を決めた深度を 16bit と 8bit の PNG に書き出す
