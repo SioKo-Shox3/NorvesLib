@@ -14145,3 +14145,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 前の記録の「`fillModeNonSolid` は選定で見ていない」は、選定の必須の条件にしたので当てはまらなくなった。`fillModeNonSolid` を持たない GPU は選定で落とす（描画側がワイヤーフレームのパイプラインを初期化で作るため）。選んだ後の `GetDeviceExtensions`・`DetectCapabilities` の拡張の列挙は Vulkan-Hpp の形のままで、そこで列挙が失敗すると Debug で assert に入る（同じ GPU の列挙は選定の段で成功しているので、起こるのはメモリ不足のときだけ）。試験を作らない・回さない決まりにより ctest は回していない。撮影・計測の確かめは回さない決まり。
 - U7 二度目の差し戻しの直し（fillModeNonSolid を任意にし、拡張の列挙の失敗を通常の初期化失敗にする）: 着地(直し 0 回)
 - U8 文書を二度目の直しに合わせる（fillModeNonSolid の扱い・拡張の列挙の失敗）: 着地(直し 0 回)
+
+## G19-GR124-DEVICE-SELECTION の二度目の差し戻しの直し（2026-12-01、run 20261201-170216 の反復 2、完了）
+
+- Done: GPU の選定の必須の条件を完了条件の 4 つ（Vulkan 1.2・グラフィックスとコンピュートのキュー・swapchain・samplerAnisotropy）に戻し、`fillModeNonSolid` を候補の欄・札 `no_fill_mode_non_solid`・失敗の文言から外した。論理デバイスは `fillModeNonSolid` を対応しているときだけ有効にし、非対応の GPU では `GPU_FEATURE_FALLBACK feature=fillModeNonSolid` を 1 回出して、`VulkanDevice::CreateGraphicsPipeline` が線・点のパイプラインを塗りで作る（キャッシュのキーも塗りの記述で取る）。デバイス拡張の列挙（`EnumerateDeviceExtensionNames`）は失敗で `GPU_EXTENSION_ENUMERATE_FAILED` を出して `std::runtime_error` を投げ、通常の初期化失敗にする（終了コード 3 にならない）。選んだ後の `GetDeviceExtensions`・`DetectCapabilities` の拡張の列挙も同じ関数に揃え、Vulkan-Hpp の形（Debug で失敗が assert に入る）を無くした。`HardwareRequirements.md` を合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` と `--target ImpostorBaker` はどちらも EXIT=0（Game.exe・ImpostorBaker.exe までリンク）、静的照合は `DEVICE_SELECTION_STATIC=OK`（統合後の項目のブランチでも再照合）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、追加行は全部 CRLF。
+- 開発機（RTX 4080 だけ）: `fillModeNonSolid` に対応するので、選ばれる GPU もワイヤーフレームの描き方も前と同じ（塗りへの置き換えは起きない）。
+- 人が見るときの見どころ: 画面の見た目は変わらない。開発機のログに `GPU_FEATURE_FALLBACK` が出ないこと、ワイヤーフレームのデバッグ表示が線で出ること。
+- Next: 起動して確かめていないのは前の記録と同じ（ログの行・`--gpu=N` の効き・適合する GPU が無いときの窓と終了コード 3）。
+- Notes: 前の節の「`fillModeNonSolid` を持たない GPU は選定で落とす」「選んだ後の拡張の列挙は Vulkan-Hpp の形のまま」は、この直しで当てはまらなくなった。拡張の列挙の失敗など通常の初期化失敗の終了コードは G19-GR118-FATAL-ERROR の経路のまま（致命的なエラーの写しがあれば 1、無ければ -1）。試験を作らない・回さない決まりにより ctest は回していない。撮影・計測の確かめは回さない決まり。
