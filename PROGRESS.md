@@ -14143,3 +14143,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面の見た目は変わらない。ログに `GPU_CANDIDATE index=0 ... rt=1 result=selected` と `GPU_SELECTED ... driver=<4 成分>` が出る。`--gpu=0` では `ApplicationProcessor の起動引数 gpu=0（使う GPU の番号）` が出る。
 - Next: 起動して確かめていないのは前の記録と同じ（ログの行・`--gpu=N` の効き・適合する GPU が無いときの窓と終了コード 3）。
 - Notes: 前の記録の「`fillModeNonSolid` は選定で見ていない」は、選定の必須の条件にしたので当てはまらなくなった。`fillModeNonSolid` を持たない GPU は選定で落とす（描画側がワイヤーフレームのパイプラインを初期化で作るため）。選んだ後の `GetDeviceExtensions`・`DetectCapabilities` の拡張の列挙は Vulkan-Hpp の形のままで、そこで列挙が失敗すると Debug で assert に入る（同じ GPU の列挙は選定の段で成功しているので、起こるのはメモリ不足のときだけ）。試験を作らない・回さない決まりにより ctest は回していない。撮影・計測の確かめは回さない決まり。
+- U7 二度目の差し戻しの直し（fillModeNonSolid を任意にし、拡張の列挙の失敗を通常の初期化失敗にする）: 着地(直し 0 回)

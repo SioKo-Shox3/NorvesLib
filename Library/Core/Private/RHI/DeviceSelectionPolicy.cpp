@@ -47,10 +47,6 @@ namespace NorvesLib::RHI
             {
                 AppendTag(reasons, "no_sampler_anisotropy");
             }
-            if (!candidate.bFillModeNonSolid)
-            {
-                AppendTag(reasons, "no_fill_mode_non_solid");
-            }
 
             // variant の上位ビットは見ず、(major, minor) で比べる。
             const uint32_t major = (candidate.ApiVersion >> 22) & 0x7Fu;
