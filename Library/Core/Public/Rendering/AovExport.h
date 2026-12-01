@@ -1,0 +1,122 @@
+﻿// 撮影の AOV（同じフレームの GBuffer の値とカメラ）から、メートルの深度・ビュー空間の法線・空のマスクを作り、EXR と PNG に書き出す。
+#pragma once
+
+#include "Container/String.h"
+#include "Container/VariableArray.h"
+
+#include <cstdint>
+
+namespace NorvesLib::Core::Rendering
+{
+    struct CapturedAov;
+
+    /**
+     * @brief 深度の PNG の写像（z = depth_z、zn = 近い側 m、zf = 遠い側 m。結果 d は [0,1] に切り、近い = 1 = 白）
+     *
+     *   Log:     d = 1 − log(z / zn) / log(zf / zn)
+     *   Inverse: d = (1/z − 1/zf) / (1/zn − 1/zf)
+     *   Linear:  d = 1 − (z − zn) / (zf − zn)
+     * 空（z が有限の正でない）は 0 = 黒。16bit は lround(d × 65535)、8bit は lround(d × 255)。
+     */
+    enum class AovDepthPngMapping : uint8_t
+    {
+        Log,
+        Inverse,
+        Linear
+    };
+
+    /**
+     * @brief AOV の書き出しの設定（起動引数 --aov-export= / --depth-png-mapping= / --depth-near= / --depth-far= から作る）
+     *
+     * 既定の写像と近遠（log・0.8 m・400 m）は、ControlNet へ渡す既存の深度の画像（対数・近い = 白）に合わせた値。
+     */
+    struct AovExportOptions
+    {
+        bool bDepthZ = false;
+        bool bDepthDistance = false;
+        bool bNormalView = false;
+        bool bMask = false;
+        AovDepthPngMapping DepthPngMapping = AovDepthPngMapping::Log;
+        float DepthNearMeters = 0.8f;
+        float DepthFarMeters = 400.0f;
+        /** @brief 引数に不正な値があったら false（書き出しは失敗にして、打ち間違いを黙って通さない） */
+        bool bValid = true;
+
+        bool IsAnyRequested() const { return bDepthZ || bDepthDistance || bNormalView || bMask; }
+    };
+
+    /**
+     * @brief --aov-export= / --depth-png-mapping= / --depth-near= / --depth-far= のどれかなら読んで true を返す。ほかの引数は false。
+     *
+     * --aov-export= はカンマ区切りの depth_z・depth_dist・normal_view・mask・all（4 つ全部）で、複数回は足し合わせる。
+     * --depth-png-mapping= は log・inverse・linear、--depth-near= と --depth-far= は有限の正の数（m）。
+     * 値が不正ならログを出して options.bValid = false にする（true は返す）。近い < 遠いの確かめは WriteAovExportFiles でする。
+     * 開発ビルドの機能で、開発ビルドでないときは何も読まず false を返す。
+     */
+    bool TryParseAovExportArgument(const Container::String& argument, AovExportOptions& options);
+
+    /** @brief 写像の名前（"log" / "inverse" / "linear"） */
+    const char* GetAovDepthPngMappingName(AovDepthPngMapping mapping);
+
+    /** @brief z（m）を AovDepthPngMapping の式で 0〜1 へ写す。近い = 1。z が有限の正でなければ 0（空）。結果は [0,1] に切る */
+    float MapDepthToPng(float depthZMeters, AovDepthPngMapping mapping, float nearMeters, float farMeters);
+
+    /**
+     * @brief AOV から作る 4 つの画像（行 0 が画像の上。空の画素は深度 0・マスク 0・法線 (0,0,0) で、非有限を入れない）
+     *
+     *   DepthZ        … カメラの前方向への射影の距離 m（GBuffer の視線方向の深度そのもの）
+     *   DepthDistance … カメラの位置からの Euclid の距離 m。透視では画素の中心の視線の向きで z から求める:
+     *                   t = tan(縦の画角 / 2)、sx = (2 (x + 0.5) / W − 1) · t · 縦横比、sy = (1 − 2 (y + 0.5) / H) · t、
+     *                   距離 = z · sqrt(1 + sx² + sy²)。正射影では視線が平行なので距離 = z
+     *   Mask          … 空 0・物 1
+     *   NormalView    … ビュー空間の法線（画素ごと xyz の 3 つ）。x = 画面の右、y = 画面の上、z = カメラへ向かう向き（右手系）。
+     *                   カメラの正面を向く面（ワールドの法線 = −前方向）が (0,0,1)。ワールドの法線 n を単位長にしてから
+     *                   (n·右, n·上, −(n·前)) とする。長さ 0 の法線は (0,0,0)
+     */
+    struct AovExportImages
+    {
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        Container::VariableArray<float> DepthZ;
+        Container::VariableArray<float> DepthDistance;
+        Container::VariableArray<float> Mask;
+        Container::VariableArray<float> NormalView;
+    };
+
+    /** @brief GBuffer の値とカメラから AovExportImages を作る（ファイルは書かない）。形が合わない・カメラが無効なら false */
+    bool BuildAovExportImages(const CapturedAov& aov, AovExportImages& outImages);
+
+    /** @brief WriteAovExportFiles が書いたファイルのパス（書かなかったものは空） */
+    struct AovExportFiles
+    {
+        Container::String DepthExr;
+        Container::String NormalExr;
+        Container::String Depth16Png;
+        Container::String Depth8Png;
+        Container::String Normal8Png;
+    };
+
+    /**
+     * @brief basePath（撮影の PNG の拡張子を除いた名前）の横へ、頼まれた項目の EXR と PNG を書く
+     *
+     *   <名前>.export.depth.exr   … depth_z・depth_dist・mask のどれかを頼んだとき。頼んだチャンネルだけ（Z = depth_z、
+     *                               distance = depth_dist、mask = mask）。float32・ZIP
+     *   <名前>.export.depth16.png … depth_z を頼んだとき。グレーの 16bit。depth_z を写像で 0〜1 にした値
+     *   <名前>.export.depth8.png  … 同じ値のグレーの 8bit
+     *   <名前>.export.normal.exr  … normal_view を頼んだとき。R・G・B = ビュー空間の法線の x・y・z。float32・ZIP
+     *   <名前>.export.normal8.png … normal_view を頼んだとき。RGB の 8bit で各成分 lround(clamp(n × 0.5 + 0.5, 0, 1) × 255)（空は 128,128,128）
+     * 設定が無効（bValid が false・近い ≥ 遠い）・画像が作れない・どれか 1 つでも書けないときは false。
+     * 開発ビルドの機能で、開発ビルドでないときは何も書かず false を返す。
+     */
+    bool WriteAovExportFiles(const CapturedAov& aov, const Container::String& basePath,
+                             const AovExportOptions& options, AovExportFiles& outFiles);
+
+    /**
+     * @brief aov.json の export 節を outJson の後ろへ足す（先頭の ",\n" から節の閉じ括弧まで。末尾の改行と終端の NUL は付けない）
+     *
+     * 頼んだ項目・空の値・各項目の意味と単位・深度の PNG の写像（式・近遠）・書いたファイル（名前・形式・EXR のチャンネル）を書く。
+     * 開発ビルドの機能で、開発ビルドでないときは何も足さない。
+     */
+    void AppendAovExportJson(const AovExportOptions& options, const AovExportFiles& files,
+                             Container::VariableArray<char>& outJson);
+}
