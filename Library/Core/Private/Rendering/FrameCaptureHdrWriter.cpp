@@ -3,6 +3,7 @@
 #include "Container/VariableArray.h"
 #include "Debug/DebugConfig.h"
 #include "FileStream/FileStream.h"
+#include "Rendering/AovExport.h"
 #include "Rendering/CloudLayerPass.h"
 #include "Rendering/FrameCaptureTypes.h"
 #include "Rendering/SkyAtmosphere.h"
@@ -362,7 +363,8 @@ namespace NorvesLib::Core::Rendering
         return WriteBytes(jsonPath, json, static_cast<size_t>(jsonLength + postLength));
     }
 
-    bool SaveCapturedAov(const CapturedFrame& frame, const Container::String& pngPath)
+    bool SaveCapturedAov(const CapturedFrame& frame, const Container::String& pngPath,
+                         const AovExportOptions* pExportOptions)
     {
         const CapturedAov& aov = frame.Aov;
         if (!frame.IsSuccess() || !aov.bValid || !aov.Camera.bValid || aov.Surface.Width != aov.Geometry.Width ||
@@ -408,15 +410,27 @@ namespace NorvesLib::Core::Rendering
             }
             fileNames[index] = ToAsciiFileName(path);
         }
+        // 書き出しを頼まれたとき（引数が不正なときを含む）だけ、PFM の後に書いて JSON の末尾へ export 節を足す
+        VariableArray<char> exportJson;
+        if (pExportOptions && (!pExportOptions->bValid || pExportOptions->IsAnyRequested()))
+        {
+            AovExportFiles exportFiles;
+            if (!WriteAovExportFiles(aov, basePath, *pExportOptions, exportFiles))
+            {
+                return false;
+            }
+            AppendAovExportJson(*pExportOptions, exportFiles, exportJson);
+        }
+        exportJson.push_back('\0');
 
         const VariableArray<char> pngName = ToAsciiFileName(pngPath);
         const FrameCaptureAovCamera& camera = aov.Camera;
         // 解決が面の法線と地形の印に書いたフレームの印（GBufferAovPass が同じフレームの番号から作って照らした値）
         const double frameTag = static_cast<double>(VisibilityResolvePass::GetGeometricNormalTag(frame.FrameNumber));
-        char json[8192] = {};
+        VariableArray<char> json(8192u + exportJson.size() - 1u, '\0');
         const int jsonLength = std::snprintf(
-            json,
-            sizeof(json),
+            json.data(),
+            json.size(),
             "{\n"
             "  \"format\": \"pfm_f32_le_bottom_up\",\n"
             "  \"png\": \"%s\",\n"
@@ -444,7 +458,7 @@ namespace NorvesLib::Core::Rendering
             "    \"near\": %.9g,\n"
             "    \"far\": %.9g,\n"
             "    \"orthographic\": %s\n"
-            "  }\n"
+            "  }%s\n"
             "}\n",
             pngName.data(),
             aov.Surface.Width,
@@ -479,12 +493,13 @@ namespace NorvesLib::Core::Rendering
             static_cast<double>(camera.AspectRatio),
             static_cast<double>(camera.NearPlane),
             static_cast<double>(camera.FarPlane),
-            camera.bOrthographic ? "true" : "false");
-        if (jsonLength <= 0 || jsonLength >= static_cast<int>(sizeof(json)))
+            camera.bOrthographic ? "true" : "false",
+            exportJson.data());
+        if (jsonLength <= 0 || static_cast<size_t>(jsonLength) >= json.size())
         {
             return false;
         }
-        return WriteBytes(basePath + String(TEXT(".aov.json")), json, static_cast<size_t>(jsonLength));
+        return WriteBytes(basePath + String(TEXT(".aov.json")), json.data(), static_cast<size_t>(jsonLength));
     }
 
     namespace
@@ -1286,7 +1301,7 @@ namespace NorvesLib::Core::Rendering
         return false;
     }
 
-    bool SaveCapturedAov(const CapturedFrame&, const Container::String&)
+    bool SaveCapturedAov(const CapturedFrame&, const Container::String&, const AovExportOptions*)
     {
         return false;
     }
