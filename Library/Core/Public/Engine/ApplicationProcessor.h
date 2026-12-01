@@ -75,14 +75,14 @@ namespace NorvesLib::Core::Engine
         // 現在の固定更新設定（60または120Hz）。
         uint32_t GetFixedUpdateRateHz() const;
 
-        /// 1 回の要求でためられる歩数の上限
+        /// ためておける残りの歩数の上限
         static constexpr uint32_t kMaxPendingSimulationSteps = 600;
-        /// デバッグのポーズ。真の間は World と固定ステップを進めない（GameThread）。偽にしたら残りの歩数を 0 にする。
+        /// デバッグのポーズ。真の間は GameMode・World・固定ステップを進めない（GameThread）。偽にしたら残りの歩数を 0 にする。
         /// 開発ビルドだけ効く（Release では何もしない）
         void SetSimulationStepPaused(bool bPaused);
         bool IsSimulationStepPaused() const;
-        /// ポーズ中に、続く steps 回の Tick で固定ステップを 1 つずつ進める（今の残りに足し、上限で丸める）。
-        /// ポーズしていない・steps が 0 なら何もせず false
+        /// ポーズ中に、続く steps 回の Tick で固定ステップを 1 つずつ進める（今の残りに足す）。
+        /// ポーズしていない・steps が 0・足すと上限を超えるなら、残りを変えずに false
         bool RequestSimulationSteps(uint32_t steps);
         /// まだ進めていない歩数
         uint32_t GetPendingSimulationSteps() const;

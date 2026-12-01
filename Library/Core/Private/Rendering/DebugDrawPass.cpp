@@ -96,6 +96,8 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
+#if NORVES_BUILD_DEVELOPMENT
+        // 重ね描き（深度の試験なし）の線は開発ビルドだけ。Release は従来の深度ありの線だけを描く
         m_LineOverlayFragmentShader = context.ShaderMgr->LoadShader("line_overlay.frag", RHI::ShaderStage::Pixel);
         if (!m_LineOverlayFragmentShader)
         {
@@ -105,6 +107,7 @@ namespace NorvesLib::Core::Rendering
             m_Device = nullptr;
             return false;
         }
+#endif
 
         RHI::SamplerDesc samplerDesc;
         samplerDesc.filterMin = RHI::FilterMode::Point;
@@ -189,8 +192,12 @@ namespace NorvesLib::Core::Rendering
         const ViewRenderContext* context = builder.GetContext();
         const bool bHasTestedLines =
             context && context->SnapshotDebugLineVertices && !context->SnapshotDebugLineVertices->empty();
+#if NORVES_BUILD_DEVELOPMENT
         const bool bHasOverlayLines =
             context && context->SnapshotDebugOverlayLineVertices && !context->SnapshotDebugOverlayLineVertices->empty();
+#else
+        const bool bHasOverlayLines = false;
+#endif
         if (!context ||
             (!bHasTestedLines && !bHasOverlayLines) ||
             !context->GetActiveCamera())
@@ -237,9 +244,13 @@ namespace NorvesLib::Core::Rendering
     void DebugDrawPass::Execute(RenderGraphResources& resources, ViewRenderContext& context)
     {
         const Container::VariableArray<DebugLineVertex>* vertices = context.SnapshotDebugLineVertices;
-        const Container::VariableArray<DebugLineVertex>* overlayVertices = context.SnapshotDebugOverlayLineVertices;
         const bool bHasTestedLines = vertices && !vertices->empty();
+#if NORVES_BUILD_DEVELOPMENT
+        const Container::VariableArray<DebugLineVertex>* overlayVertices = context.SnapshotDebugOverlayLineVertices;
         const bool bHasOverlayLines = overlayVertices && !overlayVertices->empty();
+#else
+        const bool bHasOverlayLines = false;
+#endif
         if (!bHasTestedLines && !bHasOverlayLines)
         {
             return;
@@ -298,6 +309,7 @@ namespace NorvesLib::Core::Rendering
                 return;
             }
         }
+#if NORVES_BUILD_DEVELOPMENT
         FrameUploadAllocation overlayVertexAllocation;
         if (bHasOverlayLines)
         {
@@ -310,6 +322,7 @@ namespace NorvesLib::Core::Rendering
                 return;
             }
         }
+#endif
 
         // デバッグの線は TAA と Upscale の後に描くので、投影のサブピクセルのジッタを外したカメラで描く（線が揺れない）。
         CameraProxy lineCamera = *activeCamera;
@@ -374,6 +387,7 @@ namespace NorvesLib::Core::Rendering
                 static_cast<uint32_t>(vertices->size())));
         }
 
+#if NORVES_BUILD_DEVELOPMENT
         if (bHasOverlayLines)
         {
             if (bHasTestedLines)
@@ -396,6 +410,7 @@ namespace NorvesLib::Core::Rendering
                 overlayVertexAllocation.Offset,
                 static_cast<uint32_t>(overlayVertices->size())));
         }
+#endif
     }
 
     bool DebugDrawPass::PrepareResources(uint32_t width,
@@ -405,20 +420,27 @@ namespace NorvesLib::Core::Rendering
         if (!m_Device ||
             !presentationColorTexture ||
             !m_LineVertexShader ||
-            !m_LineFragmentShader ||
-            !m_LineOverlayFragmentShader)
+            !m_LineFragmentShader)
         {
             return false;
         }
+#if NORVES_BUILD_DEVELOPMENT
+        if (!m_LineOverlayFragmentShader)
+        {
+            return false;
+        }
+#endif
 
         const RenderPassSignature signature =
             CreateRenderPassSignature(width, height, presentationColorTexture);
-        const bool bResourcesChanged =
+        bool bResourcesChanged =
             !RenderPassSignatureEquals(m_RenderPassSignature, signature) ||
             !m_RenderPass ||
             !m_Framebuffer ||
-            !m_Pipeline ||
-            !m_OverlayPipeline;
+            !m_Pipeline;
+#if NORVES_BUILD_DEVELOPMENT
+        bResourcesChanged = bResourcesChanged || !m_OverlayPipeline;
+#endif
 
         m_PresentationColorTexture = presentationColorTexture;
         if (!bResourcesChanged)
@@ -515,7 +537,8 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        // 重ね描きは同じ設定で、ピクセルシェーダーだけを深度を読まないものにする
+#if NORVES_BUILD_DEVELOPMENT
+        // 重ね描きは同じ設定で、ピクセルシェーダーだけを深度を読まないものにする（開発ビルドだけ）
         RHI::GraphicsPipelineDesc overlayPipelineDesc = pipelineDesc;
         overlayPipelineDesc.pixelShader = m_LineOverlayFragmentShader;
         m_OverlayPipeline = m_Device->CreateGraphicsPipeline(overlayPipelineDesc);
@@ -525,6 +548,7 @@ namespace NorvesLib::Core::Rendering
             m_Pipeline.reset();
             return false;
         }
+#endif
 
         m_CurrentWidth = width;
         m_CurrentHeight = height;

@@ -104,8 +104,9 @@ namespace Game::Debug
 
     bool DebugCameraOverride::InputReceiver::OnGamepadSample(const NorvesLib::Core::Input::GamepadSampleEvent& event)
     {
+        // スティックとトリガーは移動と視点なので、上書きの間はこちらが占有する（下のシーンのカメラ・入力の対応表へ流さない）
         (void)m_Collector.OnGamepadSample(event);
-        return false;
+        return true;
     }
 
     void DebugCameraOverride::InputReceiver::OnInputReset()
@@ -158,6 +159,9 @@ namespace Game::Debug
             m_Controller.Initialize(GetCameraPosition(m_SceneCamera), yawDegrees, pitchDegrees);
 
             m_Collector.ResetAll();
+            // 切り替える前から押していた移動のキー・倒していたスティックを、下の受け手（シーンの自由飛行のカメラ・
+            // 入力の対応表）で離した扱いにする。上書きの間は押下を消費するので、そのままだと離すまで押したままになる
+            engine->GetInputRouter().NotifyInputReset();
             engine->GetInputRouter().RegisterController(&m_Receiver, kInputPriority);
             m_RegisteredEngine = engine;
             m_bEnabled = true;
@@ -170,6 +174,7 @@ namespace Game::Debug
         m_Collector.ResetAll();
         m_bEnabled = false;
         NorvesLib::Core::GEngine.GetDebugDraw().ClearCullOrigin();
+        NorvesLib::Core::GEngine.GetDebugDraw().ClearViewPoseOverride();
         if (engine != nullptr)
         {
             // シーンが置いた主カメラへ戻す（毎フレーム置き直さないシーンでも、上書きの姿勢が残らないようにする）
@@ -226,6 +231,7 @@ namespace Game::Debug
         {
             m_bEnabled = false;
             NorvesLib::Core::GEngine.GetDebugDraw().ClearCullOrigin();
+            NorvesLib::Core::GEngine.GetDebugDraw().ClearViewPoseOverride();
         }
     }
 
@@ -261,8 +267,14 @@ namespace Game::Debug
         m_Controller.ApplyTo(proxy);
         proxy.SourceCameraId = kSourceCameraId;
         engine.GetRenderWorld().SetMainCamera(proxy);
+        NorvesLib::Core::Rendering::DebugDrawQueue& debugDraw = NorvesLib::Core::GEngine.GetDebugDraw();
         // 物理の形などの距離の間引きは、フリーカメラの周りを描く
-        NorvesLib::Core::GEngine.GetDebugDraw().SetCullOrigin(m_Controller.GetPosition());
+        debugDraw.SetCullOrigin(m_Controller.GetPosition());
+        // 主カメラの上書き（OnPreRender）より先に描く文字の投影も、この姿勢にそろえる
+        debugDraw.SetViewPoseOverride(Vector3(proxy.PositionX, proxy.PositionY, proxy.PositionZ),
+                                      Vector3(proxy.ForwardX, proxy.ForwardY, proxy.ForwardZ),
+                                      Vector3(proxy.UpX, proxy.UpY, proxy.UpZ),
+                                      Vector3(proxy.RightX, proxy.RightY, proxy.RightZ));
     }
 
     void DebugCameraOverride::DrawSceneCamera() const

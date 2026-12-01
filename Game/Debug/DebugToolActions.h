@@ -4,7 +4,8 @@
 // デバッグの道具（シミュレーションのポーズ・1 歩・フリーカメラ）の入力アクションの参照 ID
 //
 // 文脈は Game::InputActions::DebugContext。型と既定のキーは Assets/Config/DefaultInputBindings.json の
-// Debug の文脈に置く（キーは仮）。Debug の文脈がいちばん上にあるときだけ届く。
+// Debug の文脈に置く（キーは仮）。Debug の文脈が上にない場面（Gameplay など）では、同じ割り当てのキーを
+// DebugToolInput が受け取る。
 // ---------------------------------------------------------------------------
 
 #include "Core/Public/Text/IdentityPool.h"

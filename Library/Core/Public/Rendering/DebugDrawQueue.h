@@ -26,6 +26,7 @@ enum class DebugDrawDepth : uint8_t
 };
 
 class DebugDrawQueue;
+struct CameraProxy;
 
 /// 寿命の秒を持つ線のキュー（経路・匂いの跡など、数秒残す描画）。GameThread のフレームで寿命を減らす
 class PersistentDebugDrawQueue
@@ -133,7 +134,7 @@ public:
 
     NorvesLib::Debug::DebugLabelQueue& GetLabels();
     const NorvesLib::Debug::DebugLabelQueue& GetLabels() const;
-    /// 抑止中は false。ほかは GetLabels().AddLabel と同じ
+    /// GetLabels().AddLabel と同じ（抑止中・受け付けていないなら false）
     bool AddLabel(const Math::Vector3& position, const char* text, const Math::Vector4& color);
 
     NorvesLib::Debug::VisFlagSet& GetVisFlags();
@@ -141,7 +142,7 @@ public:
     /// 抑止中は false（各機能はこれが真のときだけ描く）
     bool IsVisEnabled(NorvesLib::Debug::VisFlag flag) const;
 
-    /// 真の間は線・文字を受け付けない（撮影の間）。真にしたとき、今ある線の 2 列と文字も消す
+    /// 真の間は線・文字を受け付けない（撮影の間）。文字のキューにも渡す。真にしたとき、今ある線の 2 列と文字も消す
     void SetSuppressed(bool bSuppressed);
     bool IsSuppressed() const;
 
@@ -151,8 +152,17 @@ public:
     /// 置かれていれば outOrigin に書いて true
     bool TryGetCullOrigin(Math::Vector3& outOrigin) const;
 
+    /// デバッグのフリーカメラが OnPreRender で主カメラへ書く姿勢（位置・前・上・右）。有効な間だけ置く。
+    /// 主カメラの上書きより先に描く文字の投影を、描画に使う主カメラの姿勢にそろえるために使う
+    void SetViewPoseOverride(const Math::Vector3& position, const Math::Vector3& forward, const Math::Vector3& up,
+                             const Math::Vector3& right);
+    void ClearViewPoseOverride();
+    /// 置かれていれば camera の位置と向きを書き換えて true（それ以外の値は変えない）
+    bool ApplyViewPoseOverride(CameraProxy& camera) const;
+
 private:
-    /// 抑止中・その列に vertexCount が入らないなら false（入らないときは列ごとに 1 回だけ警告。Clear で戻る）
+    /// 抑止中・その列に vertexCount が入らない・その列が既に溢れたなら false（溢れたときは列ごとに 1 回だけ警告し、
+    /// Clear まで残りの形を捨てる）。Release では重ね描きの列へは積まない
     bool ReserveVertices(DebugDrawDepth depth, size_t vertexCount);
     /// 確保済みの前提で 1 本積む
     void PushLine(DebugDrawDepth depth, const Math::Vector3& p0, const Math::Vector3& p1, const Math::Vector4& color);
@@ -169,6 +179,11 @@ private:
     bool m_bSuppressed = false;
     bool m_bHasCullOrigin = false;
     Math::Vector3 m_CullOrigin;
+    bool m_bHasViewPoseOverride = false;
+    Math::Vector3 m_ViewPosition;
+    Math::Vector3 m_ViewForward;
+    Math::Vector3 m_ViewUp;
+    Math::Vector3 m_ViewRight;
     PersistentDebugDrawQueue m_Persistent;
     NorvesLib::Debug::DebugLabelQueue m_Labels;
     NorvesLib::Debug::VisFlagSet m_VisFlags;
