@@ -1,6 +1,6 @@
 // 名前つきテクスチャのデバッグ表示に使う色の変換。
 // debug_overlay.frag と debug_overlay_uint.frag がこのファイルを読み込む。
-// 正規化では値と範囲の両端を 0.5 倍してから差を取るため、単精度の上限近くでも差は桁あふれしない。
+// 正規化は通常は元の差で割り、範囲の幅が単精度で無限大になるときだけ両端と値を 0.5 倍してから差を取る。
 
 #ifndef NORVES_DEBUG_OVERLAY_COLOR_GLSL
 #define NORVES_DEBUG_OVERLAY_COLOR_GLSL
@@ -10,16 +10,22 @@ const vec3 kInvalidColor = vec3(1.0, 0.0, 1.0);
 
 float NormalizeToRange(float value, float rangeMin, float rangeMax)
 {
-    // 単精度の有限値どうしの差があふれないよう、引く前に半分にする。
-    const float scaledMin = rangeMin * 0.5;
-    const float den = rangeMax * 0.5 - scaledMin;
+    float den = rangeMax - rangeMin;
+    float num = value - rangeMin;
+    if (isinf(den))
+    {
+        // 範囲の幅があふれたときだけ、差を取る前に半分にする。
+        const float scaledMin = rangeMin * 0.5;
+        den = rangeMax * 0.5 - scaledMin;
+        num = value * 0.5 - scaledMin;
+    }
+
     if (!(den > 0.0))
     {
         return value >= rangeMax ? 1.0 : 0.0;
     }
 
-    const float t = (value * 0.5 - scaledMin) / den;
-    return clamp(t, 0.0, 1.0);
+    return clamp(num / den, 0.0, 1.0);
 }
 
 bool IsInvalid(float value)
