@@ -1,6 +1,8 @@
 ﻿#include "Asset/AssetFileReader.h"
+#include "Engine/NorvesEngine.h"
 #include "FileStream/FileStream.h"
 #include "Platform/PlatformFile.h"
+#include "Platform/RuntimePaths.h"
 #include "Platform/PlatformString.h"
 #include <algorithm>
 #include <limits>
@@ -257,7 +259,7 @@ namespace NorvesLib::Core::Asset
     }
 
     AssetFileReader::AssetFileReader()
-        : m_DefaultAssetRoot(GetCompiledDefaultAssetRoot())
+        : m_DefaultAssetRoot(GEngine.GetRuntimePaths().GetAssetRoot().c_str())
     {
     }
 
@@ -341,10 +343,6 @@ namespace NorvesLib::Core::Asset
 
     Container::AnsiString AssetFileReader::GetCompiledDefaultAssetRoot()
     {
-#if defined(NORVES_ASSET_DIR)
-        return Container::AnsiString(NORVES_ASSET_DIR);
-#else
-        return {};
-#endif
+        return Container::AnsiString(Platform::RuntimePaths::GetDevelopmentAssetDirectory().c_str());
     }
 }
