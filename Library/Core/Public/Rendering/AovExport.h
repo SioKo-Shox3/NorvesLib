@@ -65,12 +65,13 @@ namespace NorvesLib::Core::Rendering
     /**
      * @brief AOV から作る 4 つの画像（行 0 が画像の上。空の画素は深度 0・マスク 0・法線 (0,0,0) で、非有限を入れない）
      *
-     *   DepthZ        … カメラの前方向への射影の距離 m（GBuffer の視線方向の深度そのもの）
-     *   DepthDistance … 撮影に使った逆ビュー射影行列で画素中心の視線を戻し、前方向の成分が depth_z になる点までの
-     *                   カメラ位置からの距離 m。TAA のジッタと正射影の横のずれを含む。
-     *                   広い正射影で描画の逆行列が行列式の閾値により単位行列になる場合は、倍精度で求め直した逆行列を使う。
-     *                   距離を復元できない物の画素があれば BuildAovExportImages は false を返す。
-     *   Mask          … 空 0・物 1
+     *   DepthZ        … Ids.g の物の画素のデバイス深度と画素中心の NDC を、撮影に使ったカメラ相対の
+     *                   逆ビュー射影行列で戻した点 p の前方向の成分 dot(p, 前) m。
+     *                   広い正射影で行列式の閾値により単位行列になる場合は、倍精度で求め直した逆行列を使う。
+     *                   Geometry.w は描画と同じ逆ビュー射影行列で求める従来の PFM の深度。書き出しの深度は点 p から求める。
+     *   DepthDistance … 同じ点 p の長さ |p| m（カメラ位置からの距離）。TAA のジッタと正射影の横のずれを含む。
+     *                   復元できない物の画素があれば BuildAovExportImages は false を返す。
+     *   Mask          … Ids.b が 1 の画素は物（1）、それ以外は空（0）。
      *   NormalView    … ビュー空間の法線（画素ごと xyz の 3 つ）。x はビュー行列の +x（normalize(cross(前, 上))、画面の右）、
      *                   y はビュー行列の +y、z はカメラへ向かう向き。aov.json の camera.right は CameraProxy の記録値で、
      *                   CameraComponent のカメラでは +x と逆向きのことがあるため、軸の計算には使わない。

@@ -93,39 +93,6 @@ namespace NorvesLib::Core::Rendering
             return true;
         }
 
-        bool ReconstructDepthDistance(const float* matrix, double ndcX, double ndcY, double depth,
-                                      const Double3& forward, float& outDistance)
-        {
-            // 近面と遠面の内側の 2 点で視線を作り、前方向の深度が一致する点を求める。
-            Double3 a;
-            Double3 b;
-            if (!UnprojectAovPoint(matrix, ndcX, ndcY, 0.25, a) ||
-                !UnprojectAovPoint(matrix, ndcX, ndcY, 0.75, b))
-            {
-                return false;
-            }
-            const Double3 direction = {b.x - a.x, b.y - a.y, b.z - a.z};
-            const double forwardSpan = Math::VectorUtils::Dot(direction, forward);
-            if (!std::isfinite(forwardSpan) || std::abs(forwardSpan) <= 1.0e-12)
-            {
-                return false;
-            }
-            const double t = (depth - Math::VectorUtils::Dot(a, forward)) / forwardSpan;
-            const Double3 point = {a.x + t * direction.x, a.y + t * direction.y, a.z + t * direction.z};
-            const double distance = Math::VectorUtils::Length(point);
-            if (!std::isfinite(distance) || distance > std::numeric_limits<float>::max())
-            {
-                return false;
-            }
-            const float distanceMeters = static_cast<float>(distance);
-            if (distanceMeters <= 0.0f)
-            {
-                return false;
-            }
-            outDistance = distanceMeters;
-            return true;
-        }
-
         // argument が prefix で始まれば、prefix の後ろの値の先頭を返す。始まらなければ nullptr。
         const char* GetOptionValue(const String& argument, const char* prefix)
         {
@@ -334,16 +301,21 @@ namespace NorvesLib::Core::Rendering
     {
         outImages = AovExportImages{};
         const CapturedImage& geometry = aov.Geometry;
+        const CapturedImage& ids = aov.Ids;
         const FrameCaptureAovCamera& camera = aov.Camera;
         if (!aov.bValid || !camera.bValid || !camera.bHasCameraRelativeInverseViewProjection ||
             geometry.Format != RHI::Format::R32G32B32A32_FLOAT ||
-            geometry.BytesPerPixel != 16u || geometry.Width == 0u || geometry.Height == 0u)
+            geometry.BytesPerPixel != 16u || geometry.Width == 0u || geometry.Height == 0u ||
+            ids.Format != RHI::Format::R32G32B32A32_FLOAT || ids.BytesPerPixel != 16u ||
+            ids.Width != geometry.Width || ids.Height != geometry.Height)
         {
             return false;
         }
         const uint64_t tightRowPitch = static_cast<uint64_t>(geometry.Width) * geometry.BytesPerPixel;
         if (geometry.RowPitchBytes < tightRowPitch ||
-            geometry.Pixels.size() < static_cast<size_t>(geometry.RowPitchBytes) * geometry.Height)
+            geometry.Pixels.size() < static_cast<size_t>(geometry.RowPitchBytes) * geometry.Height ||
+            ids.RowPitchBytes < tightRowPitch ||
+            ids.Pixels.size() < static_cast<size_t>(ids.RowPitchBytes) * ids.Height)
         {
             return false;
         }
@@ -375,32 +347,49 @@ namespace NorvesLib::Core::Rendering
         const float* inverseViewProjection = camera.CameraRelativeInverseViewProjection;
         for (uint32_t y = 0u; y < height; ++y)
         {
-            const uint8_t* sourceRow = geometry.Pixels.data() + static_cast<size_t>(geometry.RowPitchBytes) * y;
+            const uint8_t* geometryRow = geometry.Pixels.data() + static_cast<size_t>(geometry.RowPitchBytes) * y;
+            const uint8_t* idsRow = ids.Pixels.data() + static_cast<size_t>(ids.RowPitchBytes) * y;
             // gbuffer_aov.frag と同じ画素中心の NDC（行 0 が画像の上）。
             const double ndcY = (static_cast<double>(y) + 0.5) / height * 2.0 - 1.0;
             for (uint32_t x = 0u; x < width; ++x)
             {
-                float texel[4] = {};
-                std::memcpy(texel, sourceRow + static_cast<size_t>(x) * 16u, sizeof(texel));
-                const float depth = texel[3];
-                if (!(std::isfinite(depth) && depth > 0.0f))
+                const size_t texelOffset = static_cast<size_t>(x) * 16u;
+                float idsTexel[3];
+                std::memcpy(idsTexel, idsRow + texelOffset, sizeof(idsTexel));
+                if (!(idsTexel[2] >= 0.5f))
                 {
-                    // 空: 深度 0・マスク 0・法線 (0,0,0) のまま
+                    // 空の画素の深度・マスク・法線は初期値の 0 のままにする。
                     continue;
                 }
-                const size_t index = static_cast<size_t>(y) * width + x;
+
+                const double deviceDepth = idsTexel[1];
                 const double ndcX = (static_cast<double>(x) + 0.5) / width * 2.0 - 1.0;
-                if (!ReconstructDepthDistance(inverseViewProjection, ndcX, ndcY, depth, forward,
-                                              outImages.DepthDistance[index]))
+                Double3 point;
+                double depthZ = 0.0;
+                double depthDistance = 0.0;
+                if (std::isfinite(deviceDepth) &&
+                    UnprojectAovPoint(inverseViewProjection, ndcX, ndcY, deviceDepth, point))
+                {
+                    depthZ = Math::VectorUtils::Dot(point, forward);
+                    depthDistance = Math::VectorUtils::Length(point);
+                }
+                constexpr double maxDepth = std::numeric_limits<float>::max();
+                if (!(depthZ > 0.0 && depthZ <= maxDepth &&
+                      depthDistance > 0.0 && depthDistance <= maxDepth))
                 {
                     NORVES_LOG_ERROR("AovExport", "画素（x=%u, y=%u）の距離を復元できません", x, y);
                     outImages = AovExportImages{};
                     return false;
                 }
-                outImages.DepthZ[index] = depth;
+
+                const size_t index = static_cast<size_t>(y) * width + x;
+                outImages.DepthZ[index] = static_cast<float>(depthZ);
+                outImages.DepthDistance[index] = static_cast<float>(depthDistance);
                 outImages.Mask[index] = 1.0f;
 
-                const Double3 normal = {texel[0], texel[1], texel[2]};
+                float normalTexel[3];
+                std::memcpy(normalTexel, geometryRow + texelOffset, sizeof(normalTexel));
+                const Double3 normal = {normalTexel[0], normalTexel[1], normalTexel[2]};
                 const double lengthSquared = Math::VectorUtils::LengthSquared(normal);
                 if (!std::isfinite(lengthSquared) || !(lengthSquared > 1.0e-16))
                 {
@@ -560,13 +549,16 @@ namespace NorvesLib::Core::Rendering
         AppendFormat(outJson, "],\n    \"sky_value\": 0,\n");
         if (options.bDepthZ)
         {
-            AppendFormat(outJson, "    \"depth_z\": {\"meaning\": \"view_axis_distance\", \"units\": \"m\"},\n");
+            AppendFormat(outJson,
+                         "    \"depth_z\": {\"meaning\": \"view_axis_distance\", \"units\": \"m\", "
+                         "\"source\": \"device_depth_unprojected\"},\n");
         }
         if (options.bDepthDistance)
         {
             AppendFormat(outJson,
                          "    \"depth_dist\": {\"meaning\": \"euclidean_distance_from_camera_along_pixel_center_ray\", "
-                         "\"units\": \"m\", \"ray\": \"capture_inverse_view_projection_at_pixel_center\", "
+                         "\"units\": \"m\", "
+                         "\"reconstruction\": \"length(unproject(camera_relative_inverse_view_projection, pixel_center_ndc, device_depth))\", "
                          "\"includes\": [\"taa_jitter\", \"orthographic_offset\"]},\n");
         }
         if (options.bNormalView)
