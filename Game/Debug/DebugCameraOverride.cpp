@@ -2,6 +2,7 @@
 
 #if NORVES_BUILD_DEVELOPMENT
 
+#include "Core/Public/Application/IWindow.h"
 #include "Core/Public/Debug/DebugVisFlags.h"
 #include "Core/Public/Engine/Engine.h"
 #include "Core/Public/Engine/NorvesEngine.h"
@@ -27,6 +28,13 @@ namespace Game::Debug
 
         constexpr float kRadiansToDegrees = 180.0f / NorvesLib::Math::Constants::PI;
         constexpr float kDegreesToRadians = NorvesLib::Math::Constants::PI / 180.0f;
+
+        bool IsCursorLocked()
+        {
+            const auto* engine = NorvesLib::Core::Engine::GEngine;
+            const auto* window = engine != nullptr ? engine->GetMainWindow() : nullptr;
+            return window != nullptr && window->GetCursorMode() == NorvesLib::ECursorMode::Locked;
+        }
 
         /// 押下と連打だけを消費する（離したイベントは下の受け手へも通し、シーン側のキーが押されたまま残らないようにする）
         bool IsPressOrRepeat(InputAction action)
@@ -72,14 +80,21 @@ namespace Game::Debug
 
     bool DebugCameraOverride::InputReceiver::OnMouseMove(const NorvesLib::Core::Input::MouseMoveEvent& event)
     {
-        (void)m_Collector.OnMouseMove(event);
+        // 固定中の移動量は生のイベントから集約する
+        if (!IsCursorLocked())
+        {
+            (void)m_Collector.OnMouseMove(event);
+        }
         return true;
     }
 
     bool DebugCameraOverride::InputReceiver::OnMouseRawMove(const NorvesLib::Core::Input::MouseRawMoveEvent& event)
     {
-        // 集約役は生の移動を使わない。下の受け手（ゲームの視点など）へ流さないよう消費だけする
-        (void)event;
+        if (IsCursorLocked())
+        {
+            (void)m_Collector.AddMouseDelta(event.DeltaX, event.DeltaY);
+        }
+        // カーソルの状態にかかわらず消費し、下の受け手へ流さない
         return true;
     }
 
