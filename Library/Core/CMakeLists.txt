@@ -1259,6 +1259,11 @@ add_dependencies(${MODULE_NAME} NorvesBuildInfo)
 target_sources(${MODULE_NAME} PRIVATE "${NORVES_BUILD_INFO_SOURCE}")
 set_source_files_properties("${NORVES_BUILD_INFO_SOURCE}" PROPERTIES
     COMPILE_DEFINITIONS "NORVES_BUILD_CONFIG_NAME=\"$<CONFIG>\"")
+# Release には BuildInfo.cpp を参照するコードが無く、静的ライブラリから exe に入らない。
+# 保管の台本が exe からビルド ID を読めるよう、Core を使うリンクに印の記号(x64 の C の名前)を入れる。
+if(MSVC)
+    target_link_options(${MODULE_NAME} INTERFACE "/INCLUDE:NorvesBuildIdMarker")
+endif()
 
 # shaderc（Vulkan SDK同梱のランタイムシェーダーコンパイラ）
 find_library(SHADERC_LIB_RELEASE shaderc_combined PATHS $ENV{VULKAN_SDK}/Lib)

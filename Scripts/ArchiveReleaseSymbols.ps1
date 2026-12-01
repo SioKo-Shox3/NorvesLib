@@ -3,9 +3,13 @@ Release の Game.exe と Game.pdb が対であることを確かめ、ビルド 
 後でクラッシュダンプを開くとき、ビルド ID から正しい exe と PDB を引くために使う。
 
 確かめること:
+  - exe に埋め込まれたビルド ID の印(NORVES_BUILD_ID=...)が、ビルド ID の控え(build/generated/Diagnostics/BuildInfo.<構成>.json)の
+    ID と一致すること(控えだけ新しく、exe は前のビルドのままという組を保管しない)
   - exe の CodeView(RSDS)の記録の PDB のパスが、ディレクトリを含まない素の Game.pdb であること(ビルド機のパスが残らない)
-  - exe の GUID が PDB の情報ストリームの GUID と一致し、exe の Age が DBI ストリームの Age と一致すること
-  - ビルド ID の控え(build/generated/Diagnostics/BuildInfo.<構成>.json)が dirty でないこと(-AllowDirty で許す)
+  - exe の GUID が PDB の情報ストリームの GUID と一致し、exe の Age が DBI ストリームの Age と一致し、
+    情報ストリームの Age が exe の Age 以上であること(デバッガーが PDB を受け付ける条件)
+  - ビルド ID が dirty でないこと(-AllowDirty で許す)
+保管先が既にあるときは、保管先の exe の SHA-256 と PDB の GUID・Age を確かめ直し、欠けや食い違いがあれば失敗にする。
 
 -CheckOnly は確かめだけで複製しない。終了コードは合格・保管済みが 0、それ以外が 1。
 powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/ArchiveReleaseSymbols.ps1 -BuildDirectory build -CheckOnly
@@ -20,9 +24,15 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# 出力を別のプログラムが読むとき(リダイレクト)は UTF-8 で書く(既定のコードページだと読む側で文字化けする)
+if ([Console]::IsOutputRedirected) {
+    [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+}
+
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $CodeViewType = 2
 $PdbFileName = 'Game.pdb'
+$BuildIdMarkerPrefix = 'NORVES_BUILD_ID='
 
 function Stop-WithError([string]$Message) {
     [Console]::Error.WriteLine("エラー: $Message")
@@ -249,6 +259,72 @@ function Write-Utf8NoBom([string]$Path, [string]$Content) {
     [System.IO.File]::WriteAllText($Path, $Content, (New-Object System.Text.UTF8Encoding($false)))
 }
 
+function Format-Guid([System.Guid]$Guid) {
+    return $Guid.ToString('B').ToUpperInvariant()
+}
+
+# exe に埋め込まれたビルド ID の印(cmake/GenerateBuildInfo.cmake の NorvesBuildIdMarker)を読む。無ければ空文字
+function Read-ExeBuildId([byte[]]$ExeBytes) {
+    # 1 バイトを 1 文字にする Latin-1 で文字列にして探す(バイトの位置と文字の位置が一致する)
+    $text = [System.Text.Encoding]::GetEncoding(28591).GetString($ExeBytes)
+    $ids = New-Object System.Collections.Generic.List[string]
+    $start = 0
+    while (($found = $text.IndexOf($BuildIdMarkerPrefix, $start, [System.StringComparison]::Ordinal)) -ge 0) {
+        $idStart = $found + $BuildIdMarkerPrefix.Length
+        $idEnd = $text.IndexOf([char]0, $idStart)
+        if ($idEnd -lt 0) {
+            throw 'ビルド ID の印の終わり(NUL)が無い'
+        }
+        $ids.Add($text.Substring($idStart, $idEnd - $idStart))
+        $start = $idEnd
+    }
+    $unique = @($ids | Select-Object -Unique)
+    if ($unique.Count -gt 1) {
+        throw "ビルド ID の印が複数あって食い違う: $($unique -join ', ')"
+    }
+    if ($unique.Count -eq 0) {
+        return ''
+    }
+    return $unique[0]
+}
+
+# 読んだ PDB が exe の CodeView の記録と対かを確かめる。対なら $null、違えば理由を返す。
+# Age はデバッガーと同じく、DBI ストリームの Age が exe と一致し、情報ストリームの Age が exe 以上であることを求める
+function Get-PdbPairProblem($Pdb, $CodeView, [string]$PdbPath) {
+    if ($CodeView.Guid -ne $Pdb.Guid) {
+        return "exe と PDB の GUID が一致しない(exe $(Format-Guid $CodeView.Guid)、PDB $(Format-Guid $Pdb.Guid)): $PdbPath"
+    }
+    if ($CodeView.Age -ne $Pdb.DbiAge) {
+        return "exe と PDB の Age が一致しない(exe $($CodeView.Age)、PDB の DBI $($Pdb.DbiAge)): $PdbPath"
+    }
+    if ($Pdb.InfoAge -lt $CodeView.Age) {
+        return "PDB の情報ストリームの Age が exe の Age より小さい(exe $($CodeView.Age)、PDB の情報ストリーム $($Pdb.InfoAge)): $PdbPath"
+    }
+    return $null
+}
+
+# 保管先の exe と PDB が、確かめた exe(SHA-256)とその CodeView の記録に合うかを確かめる。合えば $null、違えば理由を返す
+function Get-ArchiveProblem([string]$ArchivePath, [string]$ExpectedSha256, $CodeView) {
+    $archivedExe = Join-Path $ArchivePath 'Game.exe'
+    $archivedPdb = Join-Path $ArchivePath $PdbFileName
+    foreach ($path in @($archivedExe, $archivedPdb)) {
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            return "保管先にファイルが無い: $path"
+        }
+    }
+    $archivedSha256 = (Get-FileHash -LiteralPath $archivedExe -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($archivedSha256 -ne $ExpectedSha256) {
+        return "保管先の exe の SHA-256 が違う(保管先 $archivedSha256、確かめた exe $ExpectedSha256): $archivedExe"
+    }
+    try {
+        $archivedPdbIdentity = Read-PdbIdentity $archivedPdb
+    }
+    catch {
+        return "保管先の PDB を読めない: $archivedPdb($($_.Exception.Message))"
+    }
+    return Get-PdbPairProblem $archivedPdbIdentity $CodeView $archivedPdb
+}
+
 # --- 入力を集める ---
 $buildPath = Resolve-RepoPath $BuildDirectory
 if ($OutputDirectory -eq '') {
@@ -286,6 +362,28 @@ if ($isDirty) {
 }
 
 # --- 確かめ ---
+# ビルド ID と SHA-256 は同じ読み込みの中身から取る(確かめた exe と保管の記録を食い違わせない)
+try {
+    $exeBytes = [System.IO.File]::ReadAllBytes($exePath)
+    $embeddedBuildId = Read-ExeBuildId $exeBytes
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $exeSha256 = ([BitConverter]::ToString($sha256.ComputeHash($exeBytes)) -replace '-', '').ToLowerInvariant()
+    }
+    finally {
+        $sha256.Dispose()
+    }
+}
+catch {
+    Stop-WithError "exe を読めない: $exePath($($_.Exception.Message))"
+}
+if ($embeddedBuildId -eq '') {
+    Stop-WithError "exe にビルド ID の印($BuildIdMarkerPrefix)が無い: $exePath(ビルド ID を入れる前のビルド。$Configuration の Game をビルドし直してから回す)"
+}
+if ($embeddedBuildId -cne $buildId) {
+    Stop-WithError "exe に入っているビルド ID が控えと違う(exe $embeddedBuildId、控え $buildId)。控えを書いた後に Game がリンクされていない。$Configuration の Game をビルドし直してから回す"
+}
+
 try {
     $codeView = Read-ExeCodeView $exePath
 }
@@ -302,22 +400,18 @@ try {
 catch {
     Stop-WithError "PDB を読めない: $pdbPath($($_.Exception.Message))"
 }
-$exeGuidText = $codeView.Guid.ToString('B').ToUpperInvariant()
-$pdbGuidText = $pdb.Guid.ToString('B').ToUpperInvariant()
-if ($codeView.Guid -ne $pdb.Guid) {
-    Stop-WithError "exe と PDB の GUID が一致しない(exe $exeGuidText、PDB $pdbGuidText)"
+$pairProblem = Get-PdbPairProblem $pdb $codeView $pdbPath
+if ($null -ne $pairProblem) {
+    Stop-WithError $pairProblem
 }
-if ($codeView.Age -ne $pdb.DbiAge) {
-    Stop-WithError "exe と PDB の Age が一致しない(exe $($codeView.Age)、PDB の DBI $($pdb.DbiAge))"
-}
-
-$exeSha256 = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
+$exeGuidText = Format-Guid $codeView.Guid
 
 Write-Output "ビルド ID: $buildId(構成 $Configuration、git $($buildInfo.gitHash)、dirty $($isDirty.ToString().ToLowerInvariant())、コミットの日時 $($buildInfo.gitTime))"
+Write-Output "exe に入っているビルド ID: $embeddedBuildId(控えと一致)"
 Write-Output "exe: $exePath"
 Write-Output "exe の SHA-256: $exeSha256"
 Write-Output "PDB の GUID: $exeGuidText(exe と PDB で一致)"
-Write-Output "PDB の Age: exe $($codeView.Age)、PDB の DBI $($pdb.DbiAge)、PDB の情報ストリーム $($pdb.InfoAge)"
+Write-Output "PDB の Age: exe $($codeView.Age)、PDB の DBI $($pdb.DbiAge)(一致)、PDB の情報ストリーム $($pdb.InfoAge)(exe 以上)"
 Write-Output "exe に記録された PDB のパス: $($codeView.PdbPath)(ディレクトリを含まない)"
 
 if ($isDirty -and -not $AllowDirty) {
@@ -342,19 +436,28 @@ if (Test-Path -LiteralPath $archivePath) {
     catch {
         Stop-WithError "保管先の symbols.json を読めない: $manifestPath($($_.Exception.Message))"
     }
-    if ([string]$existing.exeSha256 -eq $exeSha256) {
-        Write-Output "保管済み: $archivePath"
-        exit 0
+    if ([string]$existing.exeSha256 -ne $exeSha256) {
+        Stop-WithError "同じビルド ID の保管先に別の exe がある(保管済み $($existing.exeSha256)、今回 $exeSha256)。上書きしない: $archivePath"
     }
-    Stop-WithError "同じビルド ID の保管先に別の exe がある(保管済み $($existing.exeSha256)、今回 $exeSha256)。上書きしない: $archivePath"
+    # 記録だけでなく保管先のファイルそのものを確かめる(欠けた・差し替わった保管を済みとして扱わない)
+    $archiveProblem = Get-ArchiveProblem $archivePath $exeSha256 $codeView
+    if ($null -ne $archiveProblem) {
+        Stop-WithError "保管済みの記録はあるが保管先の中身が合わない: $archiveProblem(保管先を消してから回し直す)"
+    }
+    Write-Output "保管済み: $archivePath(保管先の exe の SHA-256 と PDB の GUID・Age を確かめた)"
+    exit 0
 }
 
 try {
     [void](New-Item -ItemType Directory -Path $archivePath -Force)
     Copy-Item -LiteralPath $exePath -Destination (Join-Path $archivePath 'Game.exe')
     Copy-Item -LiteralPath $pdbPath -Destination (Join-Path $archivePath $PdbFileName)
+    $archiveProblem = Get-ArchiveProblem $archivePath $exeSha256 $codeView
+    if ($null -ne $archiveProblem) {
+        throw $archiveProblem
+    }
 
-    # symbols.json は最後に書く(在れば保管が済んだ印)
+    # symbols.json は複製を確かめた後に最後に書く(在れば保管が済んだ印)
     $manifest = [ordered]@{
         buildId = $buildId
         version = [string]$buildInfo.version
