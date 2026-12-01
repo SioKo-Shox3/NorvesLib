@@ -14166,3 +14166,17 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR123-UTF8-MANIFEST(manifest の activeCodePage と longPathAware、`/utf-8`、AssetCook の `--logical` の非 ASCII の拒否)。
 - Notes: 試験(先に再現・`NonAsciiPathNoManifestTest`・ctest の登録)は試験を作らない決まりにより作っていない。
 - Notes: 要起票: paths の外に残る narrow のファイル API(NarrowFileApiAllowlist.txt の末尾の節、21 ファイル・37 件: Scene の保存・Gameplay のマーカー・Animation・Environment・VulkanDevice・XAudio2・Game の各シーンとカメラの台本・ImpostorBaker)を Platform の UTF-8 の関数へ移し、許可の表から外す。計画とブリーフは .harness/relay/G19-GR123-UTF8-PATHS.md の U15〜U21 と -U15〜-U21.brief.md
+
+## G18-GR104-BLAS-RECORD BLAS をコマンドリストに記録して作り直し・リフィットできるようにし、キャッシュを鍵の表にして、初回の構築をフレームごとの予算で分ける（2026-12-01、run 20261201-220224）
+- Done: 判断役の判断（このタスクの今回の再開に限り指揮役が自分で書く）に従い、計画の 5 単位を順に入れた。
+  - RHI: 加速構造の記録の一時作業領域とインスタンスの表を、コマンドリストの枠ごとの輪から切り出す（足りなければ倍で作り直し、古い方は枠の完了まで保つ）。`ICommandList::BuildAccelerationStructure`・`UpdateAccelerationStructure` は BLAS も記録する。BLAS の幾何の変換は同期の Build と共用する（`VulkanAccelerationStructure::MakeBottomLevelGeometries`）。Update は最後に構築した幾何の形（種類・頂点の形式・インデックスの型・最大頂点・三角形の数）が同じときだけ記録し、source に構築の履歴が無ければ Build に置き換える。同期の Build は残した。
+  - BLAS のキャッシュを、今の比較と同じ 12 の欄を鍵にした `UnorderedMap` にした（その回に使わなかった項目を消す寿命は今のまま）。
+  - 初回の構築の予算で選ぶ純関数 `SelectRayTracingBlasBuildCount`（`RayTracingBlasBudget.h/.cpp`。既定は仮の 2 本・100 万三角形）。`BuildAccelerationStructures` は、表のどれにも当たらない回（起動直後・シーンの切り替えの後）は全部を今と同じ同期で作り、それ以外の回はまだ BLAS の無い幾何を出てきた順に予算の分だけコマンドリストに記録して作る（記録できなければ同期に戻す）。残りの幾何を使うインスタンスはパケットから外して次の回へ回し、残ったインスタンスは順を保って詰め、位置の変わった物の custom index を詰めた後の並びの番号に振り直す。`RT_BLAS` に recorded・recorded_triangles・pending・pending_triangles・record_fallback を足し、開発ビルド（`NORVES_ENABLE_STATS`）だけで出す。
+  - MegaGeometry の頂点・インデックスは、すでに BufferDeviceAddress つきのプールに載っている（`GeometryPool.h` の `DeviceGeometryBlockFactory`。RT が使える機では `VulkanBuffer` が AS の入力の用途も付ける）ので、`CreateAddressableMeshBuffer` は複製せずに元のバッファを返す。この部分はコードを足していない。
+- 確かめ: `cmake --build build --config Debug --target Game -- -m:1` が EXIT=0（`Game.exe` まで通った。触ったファイルに警告なし）。RHI の単位は `cmake --build build --config Debug --target Core -- -m:1` の EXIT=0 で確かめた。
+- 人が見るときの見どころ: mega-stress の区画の出し入れと、各シーンへ入った直後。新しく出た物の RT の影・照り返し（RTGI・DDGI）が 1〜2 フレーム欠けるだけで、フレームが止まらないこと。AI の生成の高密度のメッシュ（約 70 万三角形）が視界に入っても止まらないこと。ログの `RT_BLAS` の pending が 0 に戻ること。
+- Next: G18-GR104-CHECK（GPU の上での記録の BLAS の Build → Update → TLAS の Update と rayQuery の当たり、区画の出し入れでの BLAS の構築・破棄）、G18-GR104-SKINNED-BLAS（この記録の経路を毎フレームの作り直しに使う）。
+- Notes: 判断: 「表が空の回」に加えて「表のどれにも当たらない回」も全部を同期で作る（空のフレームを挟まないシーンの切り替えで、新しいシーンの BLAS が 2 本ずつしか入らないのを避ける）。予算はメンバに持たず、.cpp で既定値を使う（予算の型は Private の見出しにあり、公開の見出しに置けないため）。
+- Notes: 判断: 公開の見出しを触る単位が 2 つあり Game の全体の再翻訳が重いので、RHI の単位は Core のビルドで確かめ、Game のビルドは最後に 1 回で通した。
+- Notes: 既知の限界: 記録の経路が GPU の上で正しく動くかは、まだ確かめていない（G18-GR104-CHECK）。一時作業領域の輪は枠ごとに、そのフレームで最大の構築に合わせて育ち、240 回続けて使わなければ手放す。BLAS の Update の経路は今の `RayTracingSceneSubsystem` からは使わない（allowUpdate を付けない。G18-GR104-SKINNED-BLAS が使う）。
+- Notes: 試験（`BlasBuildBudgetTest`、`RHIAccelerationStructureVulkanTest` のケース）は試験を作らない決まりにより作っていない。撮影・計測の確かめは回さない決まり。
