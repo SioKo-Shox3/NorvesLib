@@ -527,7 +527,9 @@ namespace NorvesLib::Core::Rendering
             ImpostorShadowAtlases.clear();
             ImpostorBatchRange = CommandRange{};
             DebugLineVertices.clear();
+#if NORVES_BUILD_DEVELOPMENT
             DebugOverlayLineVertices.clear();
+#endif
             Stats = FrameStatsSnapshot{};
             GeneratedDrawCommandCount = 0;
             Views.clear();
