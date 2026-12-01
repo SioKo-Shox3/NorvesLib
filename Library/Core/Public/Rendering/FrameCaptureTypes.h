@@ -232,6 +232,14 @@ namespace NorvesLib::Core::Rendering
         float NearPlane = 0.1f;
         float FarPlane = 1000.0f;
         bool bOrthographic = false;
+        bool bHasCameraRelativeInverseViewProjection = false;
+        /**
+         * @brief 撮影に使った投影の、カメラの位置を原点にした逆ビュー射影行列。
+         * TAA のジッタ・正射影の幅・デバイスの Y の反転・逆 Z を含む。NDC は Vulkan のフレームバッファの向き（行 0 が上）。
+         * CameraViewConstants::CopyShaderCameraRelativeInverseViewProjection と同じ GLSL の mat4 の列順。
+         * ベクトル v との積は out[r] = Σ_c m[c * 4 + r] * v[c]。
+         */
+        float CameraRelativeInverseViewProjection[16] = {};
     };
 
     /** @brief 大気の書き出し（AtmosphereProbePass）が評価する視線の数の上限（volumetrics_probe.frag の kAtmosphereProbeMaxRays と同じ） */

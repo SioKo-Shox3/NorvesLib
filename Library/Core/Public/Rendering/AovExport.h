@@ -50,7 +50,8 @@ namespace NorvesLib::Core::Rendering
      *
      * --aov-export= はカンマ区切りの depth_z・depth_dist・normal_view・mask・all（4 つ全部）で、複数回は足し合わせる。
      * --depth-png-mapping= は log・inverse・linear、--depth-near= と --depth-far= は有限の正の数（m）。
-     * 値が不正ならログを出して options.bValid = false にする（true は返す）。近い < 遠いの確かめは WriteAovExportFiles でする。
+     * 値が不正ならログを出して options.bValid = false にする（true は返す）。
+     * WriteAovExportFiles は、深度の PNG を書くときに 0 < near < far を確かめる。
      * 開発ビルドの機能で、開発ビルドでないときは何も読まず false を返す。
      */
     bool TryParseAovExportArgument(const Container::String& argument, AovExportOptions& options);
@@ -65,13 +66,13 @@ namespace NorvesLib::Core::Rendering
      * @brief AOV から作る 4 つの画像（行 0 が画像の上。空の画素は深度 0・マスク 0・法線 (0,0,0) で、非有限を入れない）
      *
      *   DepthZ        … カメラの前方向への射影の距離 m（GBuffer の視線方向の深度そのもの）
-     *   DepthDistance … カメラの位置からの Euclid の距離 m。透視では画素の中心の視線の向きで z から求める:
-     *                   t = tan(縦の画角 / 2)、sx = (2 (x + 0.5) / W − 1) · t · 縦横比、sy = (1 − 2 (y + 0.5) / H) · t、
-     *                   距離 = z · sqrt(1 + sx² + sy²)。正射影では視線が平行なので距離 = z
+     *   DepthDistance … 撮影に使った逆ビュー射影行列で画素中心の視線を戻し、前方向の成分が depth_z になる点までの
+     *                   カメラ位置からの距離 m。TAA のジッタと正射影の横のずれを含む。
      *   Mask          … 空 0・物 1
-     *   NormalView    … ビュー空間の法線（画素ごと xyz の 3 つ）。x = 画面の右、y = 画面の上、z = カメラへ向かう向き（右手系）。
-     *                   カメラの正面を向く面（ワールドの法線 = −前方向）が (0,0,1)。ワールドの法線 n を単位長にしてから
-     *                   (n·右, n·上, −(n·前)) とする。長さ 0 の法線は (0,0,0)
+     *   NormalView    … ビュー空間の法線（画素ごと xyz の 3 つ）。x はビュー行列の +x（normalize(cross(前, 上))、画面の右）、
+     *                   y はビュー行列の +y、z はカメラへ向かう向き。aov.json の camera.right は CameraProxy の記録値で、
+     *                   CameraComponent のカメラでは +x と逆向きのことがあるため、軸の計算には使わない。
+     *                   ワールドの法線を単位長にして各軸との内積を取る。正面を向く面は (0,0,1)、長さ 0 の法線は (0,0,0)。
      */
     struct AovExportImages
     {
@@ -105,7 +106,8 @@ namespace NorvesLib::Core::Rendering
      *   <名前>.export.depth8.png  … 同じ値のグレーの 8bit
      *   <名前>.export.normal.exr  … normal_view を頼んだとき。R・G・B = ビュー空間の法線の x・y・z。float32・ZIP
      *   <名前>.export.normal8.png … normal_view を頼んだとき。RGB の 8bit で各成分 lround(clamp(n × 0.5 + 0.5, 0, 1) × 255)（空は 128,128,128）
-     * 設定が無効（bValid が false・近い ≥ 遠い）・画像が作れない・どれか 1 つでも書けないときは false。
+     * bValid が false、深度の PNG を書くときに近遠が有限で 0 < near < far を満たさない、画像が作れない、
+     * どれか 1 つでも書けない、のいずれかで false。
      * 開発ビルドの機能で、開発ビルドでないときは何も書かず false を返す。
      */
     bool WriteAovExportFiles(const CapturedAov& aov, const Container::String& basePath,

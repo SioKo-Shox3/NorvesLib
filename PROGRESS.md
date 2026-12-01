@@ -14176,3 +14176,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 試験(`AovExportWriterTest`・`DepthExportVulkanTest`・`Docs/Testing.md` の 3 点)は試験を作らない決まりにより作っていない。写像の式と法線の座標系を機械で縛るものは無く、確かめは評価者のコードの読みと G18-GR102-CHECK の画像の目視。
 - Notes: `Library/Core/Public/Engine/ApplicationProcessor.h`(paths の外)に `m_CaptureAovExport` の 1 メンバと include を足した。`--capture-aov` を付けずに書き出しの引数を渡したときの警告は ApplicationProcessor が 1 回だけ出す(Game の側も同じ引数を読むが、警告を二重にしないため出さない)。値の誤りは両方の読み取りがログを出し、撮影の保存を失敗にする。
 - Notes: ComfyUI が 16bit のグレーの PNG を期待どおり読むかは未確認(8bit も出す)。この項目は Codex の利用枠切れのため、判断役の判断で指揮役が自分で実装した。
+- U4 評価の差し戻し 3 点を直す（法線の x の軸・撮影の投影で戻す距離・UTF-8 のファイル名）: 着地(直し 0 回)
