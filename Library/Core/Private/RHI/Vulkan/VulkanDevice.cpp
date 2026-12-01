@@ -28,6 +28,7 @@
 #include "Container/Containers.h"
 #include "Thread/Mutex.h"
 #include "Debug/Stats.h"
+#include "Platform/RuntimePaths.h"
 #include <chrono>
 #include <cstdio>
 #if NORVES_ENABLE_STATS
@@ -2555,8 +2556,14 @@ namespace NorvesLib::RHI::Vulkan
 
     void VulkanDevice::InitializeAddressBindingDiagnostics()
     {
-#if defined(NORVES_ASSET_DIR)
-        String assetDirectory = NORVES_ASSET_DIR;
+        // 開発の構成の中だけで動く診断(配布の構成には開発の資産のルートが無いので動かない)。
+        const String assetDirectory = NorvesLib::Core::Platform::RuntimePaths::GetDevelopmentAssetDirectory();
+        if (assetDirectory.empty())
+        {
+            NORVES_LOG_WARNING("VulkanDevice", "アドレスの束縛の診断を止めます: 開発の資産のルートがありません");
+            return;
+        }
+
         constexpr const char *assetsName = "Assets";
         const size_t assetsNameLength = 6;
         if (assetDirectory.size() <= assetsNameLength ||
@@ -2564,7 +2571,7 @@ namespace NorvesLib::RHI::Vulkan
             (assetDirectory[assetDirectory.size() - assetsNameLength - 1] != '/' &&
              assetDirectory[assetDirectory.size() - assetsNameLength - 1] != '\\'))
         {
-            NORVES_LOG_WARNING("VulkanDevice", "Address binding diagnostics disabled: NORVES_ASSET_DIR must end in Assets");
+            NORVES_LOG_WARNING("VulkanDevice", "アドレスの束縛の診断を止めます: 開発の資産のルートが Assets で終わっていません");
             return;
         }
 
@@ -2574,7 +2581,7 @@ namespace NorvesLib::RHI::Vulkan
         std::filesystem::create_directories(diagnosticsDirectory.c_str(), errorCode);
         if (errorCode)
         {
-            NORVES_LOG_WARNING("VulkanDevice", "Address binding diagnostics disabled: cannot create diagnostics directory");
+            NORVES_LOG_WARNING("VulkanDevice", "アドレスの束縛の診断を止めます: 診断のディレクトリを作れません");
             return;
         }
 
@@ -2586,15 +2593,12 @@ namespace NorvesLib::RHI::Vulkan
         if (!m_addressBindingDiagnosticsSink || !m_addressBindingDiagnosticsSink->IsOpen())
         {
             m_addressBindingDiagnosticsSink.reset();
-            NORVES_LOG_WARNING("VulkanDevice", "Address binding diagnostics disabled: cannot open diagnostics file");
+            NORVES_LOG_WARNING("VulkanDevice", "アドレスの束縛の診断を止めます: 診断のファイルを開けません");
             return;
         }
 
         m_addressBindingDiagnosticsSink->WriteString("schema=vulkan_device_address_binding_v1\r\n");
         m_addressBindingDiagnosticsSink->Flush();
-#else
-        NORVES_LOG_WARNING("VulkanDevice", "Address binding diagnostics disabled: NORVES_ASSET_DIR is unavailable");
-#endif
     }
 
     void VulkanDevice::ShutdownAddressBindingDiagnostics()
