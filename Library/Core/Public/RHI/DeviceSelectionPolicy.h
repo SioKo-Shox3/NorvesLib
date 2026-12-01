@@ -58,9 +58,6 @@ namespace NorvesLib::RHI
 
         /** @brief samplerAnisotropy の機能がある */
         bool bSamplerAnisotropy = false;
-
-        /** @brief fillModeNonSolid の機能がある */
-        bool bFillModeNonSolid = false;
     };
 
     /**
@@ -112,7 +109,7 @@ namespace NorvesLib::RHI
         /**
          * @brief 物理デバイスの候補から使う 1 つを選ぶ
          *
-         * 必須の条件（必要なキュー・swapchain・samplerAnisotropy・fillModeNonSolid・API の版）を満たす候補から、
+         * 必須の条件（必要なキュー・swapchain・samplerAnisotropy・API の版）を満たす候補から、
          * 種別（離散 > 統合 > その他）→ DEVICE_LOCAL のヒープの大きさ → RT の有無 → 番号の小ささ、の順で選ぶ。
          * PreferredDevice が範囲の中で条件を満たせばそれを選び、そうでなければ自動へ戻す。
          * 例外を投げず、ログを出さず、グローバルな状態を持たない。

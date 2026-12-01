@@ -1137,7 +1137,7 @@ namespace NorvesLib::RHI::Vulkan
             return total;
         }
 
-        // 拡張の列挙が失敗したときは、拡張が使えないものとして扱う。
+        // 拡張の列挙に失敗したら、結果を例外に含めて初期化を中止する。
         Set<String> EnumerateDeviceExtensionNames(vk::PhysicalDevice device)
         {
             VariableArray<VkExtensionProperties> properties;
@@ -1154,13 +1154,20 @@ namespace NorvesLib::RHI::Vulkan
                 }
             } while (result == VK_INCOMPLETE);
 
-            Set<String> extensions;
-            if (result == VK_SUCCESS)
+            if (result != VK_SUCCESS)
             {
-                for (uint32_t index = 0; index < count; ++index)
-                {
-                    extensions.insert(String(properties[index].extensionName));
-                }
+                NORVES_LOG_ERROR("VulkanDevice", "GPU_EXTENSION_ENUMERATE_FAILED result=%d デバイス拡張を列挙できませんでした",
+                                 static_cast<int>(result));
+                String message = "Vulkan のデバイス拡張を列挙できませんでした（";
+                message += vk::to_string(static_cast<vk::Result>(result)).c_str();
+                message += "）";
+                throw std::runtime_error(message.c_str());
+            }
+
+            Set<String> extensions;
+            for (uint32_t index = 0; index < count; ++index)
+            {
+                extensions.insert(String(properties[index].extensionName));
             }
             return extensions;
         }
@@ -1624,7 +1631,7 @@ namespace NorvesLib::RHI::Vulkan
             const char *message = candidates.empty()
                                       ? "Vulkan に対応した GPU が見つかりません"
                                       : "必須の条件（Vulkan 1.2・グラフィックスとコンピュートのキュー・swapchain・"
-                                        "samplerAnisotropy・fillModeNonSolid）を満たす GPU が見つかりません";
+                                        "samplerAnisotropy）を満たす GPU が見つかりません";
             throw NoSuitableDeviceError(message, std::move(detectedNames));
         }
 
@@ -1687,8 +1694,12 @@ namespace NorvesLib::RHI::Vulkan
         const vk::PhysicalDeviceFeatures physicalFeatures = m_physicalDevice.getFeatures();
         vk::PhysicalDeviceFeatures2 features2{};
         features2.features.samplerAnisotropy = VK_TRUE;
-        // 選定で必須にしているため、ワイヤーフレーム用に無条件で有効にする。
-        features2.features.fillModeNonSolid = VK_TRUE;
+        // ワイヤーフレーム用。対応しているときだけ有効にし、非対応なら線・点のパイプラインを塗りで作る。
+        features2.features.fillModeNonSolid = physicalFeatures.fillModeNonSolid == VK_TRUE ? VK_TRUE : VK_FALSE;
+        if (features2.features.fillModeNonSolid != VK_TRUE)
+        {
+            NORVES_LOG_WARNING("VulkanDevice", "GPU_FEATURE_FALLBACK feature=fillModeNonSolid 線・点の描画は塗りで描きます");
+        }
         features2.features.drawIndirectFirstInstance =
             physicalFeatures.drawIndirectFirstInstance == VK_TRUE ? VK_TRUE : VK_FALSE;
         // 多重の間接描画は、物理デバイスが対応している場合だけ有効にする。
@@ -2075,9 +2086,6 @@ namespace NorvesLib::RHI::Vulkan
         candidate.bHasRequiredQueues = queues.Graphics != UINT32_MAX && queues.Compute != UINT32_MAX;
         candidate.bSamplerAnisotropy = deviceFeatures.samplerAnisotropy == VK_TRUE;
 
-        candidate.bFillModeNonSolid = deviceFeatures.fillModeNonSolid == VK_TRUE;
-
-        // 拡張の列挙に失敗したら、swapchain も RT も無い扱いにする。
         const auto availableExtensions = EnumerateDeviceExtensionNames(device);
         candidate.bHasSwapchain = true;
         for (const auto &ext : baseDeviceExtensions)
@@ -2139,24 +2147,10 @@ namespace NorvesLib::RHI::Vulkan
             return extensions;
         }
 
-        // 利用可能な拡張を列挙
-        auto extensionsResult = m_physicalDevice.enumerateDeviceExtensionProperties();
-        if (extensionsResult.result != vk::Result::eSuccess)
+        const auto available = EnumerateDeviceExtensionNames(m_physicalDevice);
+        const auto hasExtension = [&available](const char* name)
         {
-            return extensions;
-        }
-
-        auto available = extensionsResult.value;
-        auto hasExtension = [&available](const char *name) -> bool
-        {
-            for (const auto &ext : available)
-            {
-                if (String(ext.extensionName.data()) == String(name))
-                {
-                    return true;
-                }
-            }
-            return false;
+            return available.contains(String(name));
         };
 
         // VK_NV_cooperative_vector（Neural Shaders）
@@ -3321,19 +3315,30 @@ namespace NorvesLib::RHI::Vulkan
         return FindOrCreateCachedObject<IFramebuffer>(ObjectCacheKind::Framebuffer, key, create);
     }
 
-    PipelinePtr VulkanDevice::CreateGraphicsPipeline(const GraphicsPipelineDesc &desc)
+    PipelinePtr VulkanDevice::CreateGraphicsPipeline(const GraphicsPipelineDesc& desc)
     {
-        VariableArray<uint64_t> key;
-        AppendGraphicsPipelineKey(key, desc);
-        return FindOrCreateCachedObject<IPipeline>(
-            ObjectCacheKind::Pipeline,
-            key,
-            [this, &desc]()
-            {
-                auto pipeline = MakeShared<VulkanGraphicsPipeline>(
-                    TSharedPtr<VulkanDevice>(this, [](VulkanDevice *) {}), desc);
-                return StaticPointerCast<IPipeline>(pipeline);
-            });
+        const auto findOrCreate = [this](const GraphicsPipelineDesc& pipelineDesc)
+        {
+            VariableArray<uint64_t> key;
+            AppendGraphicsPipelineKey(key, pipelineDesc);
+            return FindOrCreateCachedObject<IPipeline>(
+                ObjectCacheKind::Pipeline,
+                key,
+                [this, &pipelineDesc]()
+                {
+                    auto pipeline = MakeShared<VulkanGraphicsPipeline>(
+                        TSharedPtr<VulkanDevice>(this, [](VulkanDevice*) {}), pipelineDesc);
+                    return StaticPointerCast<IPipeline>(pipeline);
+                });
+        };
+
+        if (m_enabledDeviceFeatures.fillModeNonSolid != VK_TRUE && desc.rasterState.polygonMode != PolygonMode::Fill)
+        {
+            GraphicsPipelineDesc fillDesc = desc;
+            fillDesc.rasterState.polygonMode = PolygonMode::Fill;
+            return findOrCreate(fillDesc);
+        }
+        return findOrCreate(desc);
     }
 
     PipelinePtr VulkanDevice::CreateComputePipeline(const ComputePipelineDesc &desc)
@@ -4326,16 +4331,7 @@ namespace NorvesLib::RHI::Vulkan
                         RHI::Detail::ToString(ToPhysicalDeviceKind(props.deviceType)),
                         static_cast<unsigned long long>(deviceLocalHeapBytes / (1024ull * 1024ull)), driverText);
 
-        // 利用可能な拡張を列挙
-        auto extensionsResult = m_physicalDevice.enumerateDeviceExtensionProperties();
-        Set<String> availableExtensions;
-        if (extensionsResult.result == vk::Result::eSuccess)
-        {
-            for (const auto &ext : extensionsResult.value)
-            {
-                availableExtensions.insert(String(ext.extensionName.data()));
-            }
-        }
+        const auto availableExtensions = EnumerateDeviceExtensionNames(m_physicalDevice);
 
         // ========================================
         // Neural Shaders (Cooperative Vector)
