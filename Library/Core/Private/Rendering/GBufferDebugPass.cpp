@@ -753,6 +753,8 @@ namespace NorvesLib::Core::Rendering
         m_LastCamera.NearPlane = camera->NearPlane;
         m_LastCamera.FarPlane = camera->FarPlane;
         m_LastCamera.bOrthographic = camera->Projection != ProjectionType::Perspective;
+        cameraConstants.CopyShaderCameraRelativeInverseViewProjection(m_LastCamera.CameraRelativeInverseViewProjection);
+        m_LastCamera.bHasCameraRelativeInverseViewProjection = true;
     }
 
 } // namespace NorvesLib::Core::Rendering
