@@ -508,11 +508,7 @@ namespace Game
             {
                 return {};
             }
-#if defined(NORVES_SOURCE_ASSET_DIR)
-            return Platform::GetParentPath(String(NORVES_SOURCE_ASSET_DIR));
-#else
-            return {};
-#endif
+            return NorvesLib::Core::GEngine.GetRuntimePaths().GetContentRoot();
         }
 
         bool HasEnvironmentArguments()
@@ -3297,20 +3293,17 @@ namespace Game
                 }
 #if NORVES_BUILD_DEVELOPMENT
                 m_CameraScriptPath = sceneValue;
-#if defined(NORVES_SOURCE_ASSET_DIR)
                 {
-                    // 作業ディレクトリは実行ファイルのディレクトリなので、相対パスで見つからなければリポジトリのルートを基準に探す。
+                    // 作業ディレクトリは実行ファイルのディレクトリなので、相対パスで見つからなければ内容のルートを基準に探す。
                     if (!Platform::IsAbsolutePath(sceneValue) && !Platform::PathExists(sceneValue))
                     {
-                        const String fromRepo =
-                            Platform::JoinPath(Platform::GetParentPath(String(NORVES_SOURCE_ASSET_DIR)), sceneValue);
-                        if (Platform::PathExists(fromRepo))
+                        const String fromContentRoot = NorvesLib::Core::GEngine.GetRuntimePaths().ResolveContentPath(sceneValue);
+                        if (fromContentRoot != sceneValue && Platform::PathExists(fromContentRoot))
                         {
-                            m_CameraScriptPath = fromRepo;
+                            m_CameraScriptPath = fromContentRoot;
                         }
                     }
                 }
-#endif
 #else
                 LOG_WARNING("--camera-script は開発ビルドだけで使えます。無視します");
 #endif
@@ -3810,6 +3803,17 @@ namespace Game
             return false;
         }
 
+        // 相対パスは実行ファイルのディレクトリから解決する（AssetFileReader は絶対のルートしか受けない）。
+        const Platform::RuntimePaths& runtimePaths = NorvesLib::Core::GEngine.GetRuntimePaths();
+        if (bHasRoot)
+        {
+            m_TextureAssetRoot = runtimePaths.ResolveExecutableRelativePath(m_TextureAssetRoot);
+        }
+        if (bHasManifest)
+        {
+            m_TextureAssetManifestPath = runtimePaths.ResolveExecutableRelativePath(m_TextureAssetManifestPath);
+        }
+
         if (bHasRoot && !bHasManifest)
         {
             // root だけの指定は、クック済みの置き場の差し替えとして扱う（マニフェストは <root>/manifest.json）。
@@ -3821,33 +3825,25 @@ namespace Game
                 rootPrefix = rootPrefix.substr(0, rootPrefix.size() - 1);
             }
             m_TextureAssetManifestPath = rootPrefix + "/manifest.json";
-#if defined(NORVES_SOURCE_ASSET_DIR)
-            if (!m_bNoCookedTextures)
+            if (!m_bNoCookedTextures && !runtimePaths.GetAssetRoot().empty())
             {
-                m_TextureLooseAssetRoot = String(NORVES_SOURCE_ASSET_DIR);
+                m_TextureLooseAssetRoot = runtimePaths.GetAssetRoot();
             }
-#endif
         }
 
         m_bHasTextureAssetRuntimeConfig = !m_TextureAssetRoot.empty() && !m_TextureAssetManifestPath.empty();
-        if (m_bRendering3DTestUseCookedModel &&
-            (!m_bHasTextureAssetRuntimeConfig || m_Rendering3DTestModelPath.empty()))
-        {
-            LOG_ERROR("Rendering3DTest command line parse failed: --rendering3dtest-use-cooked-model requires --texture-asset-root, --texture-asset-manifest, and --rendering3dtest-model");
-            return false;
-        }
-#if defined(NORVES_COOKED_ASSET_DIR) && defined(NORVES_SOURCE_ASSET_DIR)
         if (!m_bHasTextureAssetRuntimeConfig && !m_bNoCookedTextures)
         {
-            // 既定は build/CookedAssets/（CookAssets 対象が焼く）。マニフェストが無ければ従来どおりばらの元画像を読む。
-            // マニフェストにない項目は Assets/ のばらの元画像を無圧縮で読む。
-            const String cookedRoot(NORVES_COOKED_ASSET_DIR);
-            const String cookedManifest = cookedRoot + "/manifest.json";
-            if (Platform::FileExists(cookedManifest))
+            // 既定は実行時の cook の置き場（開発では build/CookedAssets/。CookAssets 対象が焼く）。マニフェストが無ければばらの元画像を読む。
+            // マニフェストにない項目は資産のルートのばらの元画像を無圧縮で読む。
+            const String& cookedRoot = runtimePaths.GetCookedAssetRoot();
+            const String& cookedManifest = runtimePaths.GetCookedManifestPath();
+            const String& looseRoot = runtimePaths.GetAssetRoot();
+            if (!cookedRoot.empty() && !cookedManifest.empty() && Platform::FileExists(cookedManifest))
             {
                 m_TextureAssetRoot = cookedRoot;
                 m_TextureAssetManifestPath = cookedManifest;
-                m_TextureLooseAssetRoot = String(NORVES_SOURCE_ASSET_DIR);
+                m_TextureLooseAssetRoot = looseRoot;
                 m_bHasTextureAssetRuntimeConfig = true;
             }
             else
@@ -3855,13 +3851,22 @@ namespace Game
                 LOG_WARNING_F("COOKED_ASSETS_MISSING manifest=\"%s\" "
                               "ばらの元画像を無圧縮で読みます"
                               "（ビルド対象 CookAssets でクック済みを作れます）",
-                              cookedManifest.c_str());
+                              cookedManifest.empty() ? "(none)" : cookedManifest.c_str());
                 // 読む各パスに TEXTURE_COOKED_MISSING を出すため、ばらの元画像の root を持ち、起動後に入れ直す。
-                m_TextureLooseAssetRoot = String(NORVES_SOURCE_ASSET_DIR);
-                m_bCookedManifestUnavailable = true;
+                if (!looseRoot.empty())
+                {
+                    m_TextureLooseAssetRoot = looseRoot;
+                    m_bCookedManifestUnavailable = true;
+                }
             }
         }
-#endif
+        if (m_bRendering3DTestUseCookedModel &&
+            (!m_bHasTextureAssetRuntimeConfig || m_Rendering3DTestModelPath.empty()))
+        {
+            LOG_ERROR("--rendering3dtest-use-cooked-model にはクック済みの置き場（--texture-asset-root か既定の CookedAssets）と "
+                      "--rendering3dtest-model が要ります");
+            return false;
+        }
         if (m_bHasTextureAssetRuntimeConfig)
         {
             LOG_INFO_F("Texture asset runtime config parsed root=\"%s\" manifest=\"%s\"",
@@ -4767,7 +4772,7 @@ namespace Game
         }
         else
         {
-            saveDirectory = Platform::GetUserDataDirectory("Game");
+            saveDirectory = NorvesLib::Core::GEngine.GetRuntimePaths().GetUserDataDirectory();
         }
         if (!saveDirectory.empty())
         {
@@ -4947,12 +4952,10 @@ namespace Game
                 if (!bankAssets)
                 {
                     String looseRoot = m_TextureLooseAssetRoot;
-#if defined(NORVES_SOURCE_ASSET_DIR)
                     if (looseRoot.empty())
                     {
-                        looseRoot = String(NORVES_SOURCE_ASSET_DIR);
+                        looseRoot = NorvesLib::Core::GEngine.GetRuntimePaths().GetAssetRoot();
                     }
-#endif
                     if (!looseRoot.empty())
                     {
                         bankAssets = MakeShared<Asset::AssetSystem>(AnsiString(looseRoot.c_str()));
@@ -6128,11 +6131,8 @@ namespace Game
         for (std::size_t index = 0; index < scene->RequiredAssetCount; ++index)
         {
             const char *assetPath = scene->RequiredAssets[index];
-            String resolvedPath(assetPath);
-#if defined(NORVES_SOURCE_ASSET_DIR)
-            // 作業ディレクトリは実行ファイルのディレクトリなので、リポジトリの Assets を基準に探す。
-            resolvedPath = Platform::JoinPath(Platform::GetParentPath(String(NORVES_SOURCE_ASSET_DIR)), resolvedPath);
-#endif
+            // 作業ディレクトリは実行ファイルのディレクトリなので、内容のルート（資産のルートの親）を基準に探す。
+            const String resolvedPath = NorvesLib::Core::GEngine.GetRuntimePaths().ResolveContentPath(String(assetPath));
             if (!Platform::PathExists(resolvedPath))
             {
                 LOG_WARNING_F("SCENE_ASSET_MISSING scene=%s path=%s", scene->Id, assetPath);
