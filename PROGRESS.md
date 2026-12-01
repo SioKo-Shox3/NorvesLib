@@ -14143,3 +14143,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 風・濡れ・草の状態・シェルの数・雨の遮蔽などは、各機能のパスが `<機能>.<中身>` の名前で RenderGraph にテクスチャを公開すれば、この表示でそのまま見られる。
 - Notes: 新しいシェーダーのファイル（`debug_overlay_uint.frag`・`Common/DebugOverlayColor.glsl`）は paths の外だが、この機能だけが使う。2 本とも BOM なしの UTF-8・CRLF（verify の glslc のため）。2^24 を超える整数の値は単精度への変換で丸めが入る。撮影・計測の確かめは回さない決まりなので、見た目は人がゲームで確かめる。
 - U10 範囲の正規化を通常は元の差で割り、差があふれるときだけ半分にする形へ直す: 着地(直し 0 回)
+- U11 パスはログを出さずフレームの報告と入力として読める名前を返し、RenderingCoordinator が全ビューをまとめて 1 回だけ警告する: 着地(直し 0 回)

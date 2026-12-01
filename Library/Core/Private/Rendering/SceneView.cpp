@@ -1309,24 +1309,37 @@ namespace NorvesLib::Core::Rendering
             // context.SnapshotDrawCommands等から各パスが参照する
             m_RenderExtensions.CollectShadowCasters(context);
 #if NORVES_ENABLE_STATS
-            // 名前つきテクスチャのデバッグ表示: 選択があるフレームだけパスを有効にする（無効のパスはグラフに登録されない）
-            if (DebugOverlayPass *debugOverlayPass = FindDebugOverlayPass(GetPostProcessStack()))
+            DebugOverlayPass *debugOverlayPass = FindDebugOverlayPass(GetPostProcessStack());
+            const bool bDebugOverlayActive = context.DebugOverlay && context.DebugOverlay->IsActive();
+            if (debugOverlayPass)
             {
-                const bool bDebugOverlayActive = context.DebugOverlay && context.DebugOverlay->IsActive();
-                debugOverlayPass->SetSelection(bDebugOverlayActive ? *context.DebugOverlay : DebugOverlaySelection{});
+                debugOverlayPass->BeginFrame(bDebugOverlayActive ? *context.DebugOverlay : DebugOverlaySelection{},
+                                             bDebugOverlayActive && context.DebugOverlayTextureNames != nullptr);
                 debugOverlayPass->SetEnabled(bDebugOverlayActive);
             }
 #endif
             View::Render(context);
 #if NORVES_ENABLE_STATS
-            // ImGui の選択の欄が開いている間だけ、このフレームの描画のグラフに公開されたテクスチャの名前を板へ書く
-            if (context.DebugOverlayTextureNames && context.Graph)
+            if (debugOverlayPass && bDebugOverlayActive && context.DebugOverlayResults)
+            {
+                context.DebugOverlayResults->AddViewReport(debugOverlayPass->GetReport());
+            }
+            if (debugOverlayPass && context.DebugOverlayTextureNames && context.Graph)
             {
                 Container::VariableArray<Container::String> debugOverlayNames;
-                context.Graph->ForEachNamedTexture([&debugOverlayNames](const Identity &name) {
-                    debugOverlayNames.push_back(Container::String(name.GetView()));
-                });
-                context.DebugOverlayTextureNames->AddFrameNames(std::move(debugOverlayNames), context.FrameNumber);
+                if (!bDebugOverlayActive)
+                {
+                    // 選ばないフレームはパスを登録しない。後続の DebugDraw と Letterbox は Upscale が公開済みの
+                    // PresentationColor に書き足すだけで、PresentationPass も名前を公開しない。
+                    // そのため、グラフにある全ての名前が差し込み位置で読める名前と一致する。
+                    context.Graph->ForEachNamedTexture([&debugOverlayNames](const Identity &name) {
+                        debugOverlayNames.push_back(Container::String(name.GetView()));
+                    });
+                }
+                if (!bDebugOverlayActive || debugOverlayPass->TakeInputTextureNames(debugOverlayNames))
+                {
+                    context.DebugOverlayTextureNames->AddFrameNames(std::move(debugOverlayNames), context.FrameNumber);
+                }
             }
 #endif
         }

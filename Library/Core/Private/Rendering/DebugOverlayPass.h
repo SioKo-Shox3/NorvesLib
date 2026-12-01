@@ -28,8 +28,8 @@ namespace NorvesLib::Core::Rendering
      * 前のパスがテクスチャとして公開した名前を確かめ、TryReadTexture で選択元を読む。
      * PresentationColor が未公開か選択元と同じ資源なら、画面の大きさで別のテクスチャを作って PresentationColor として公開する。
      * 符号なし整数のテクスチャには専用のフラグメントシェーダーを使う。
-     * 未公開の名前・バッファの名前・標本にできない形式（ステンシル付き・2D でないなど）では描画を見送り、
-     * 選択ごとに 1 回だけログに出す。
+     * 描けない理由はフレームの報告（GetReport）として返し、警告は RenderingCoordinator の DebugOverlayProblemLog が全ビューをまとめて出す。
+     * 選択中に一覧を求められたときは Declare の頭で、入力として読める名前を写す。
      * 定数と記述子セットはフレームの持ち主（ViewRenderContext::FrameResources）から借りる。
      */
     class DebugOverlayPass final : public IViewPass, public IRenderGraphPass
@@ -48,12 +48,14 @@ namespace NorvesLib::Core::Rendering
         void Declare(RenderGraphBuilder& builder) override;
         void Execute(RenderGraphResources& resources, ViewRenderContext& context) override;
 
-        /**
-         * @brief このフレームの選択を渡す（RenderThread。SceneView が View::Render の前に呼ぶ）
-         *
-         * 前と違う選択なら、描けない理由のログの「1 回だけ」を数え直す。
-         */
-        void SetSelection(const DebugOverlaySelection& selection);
+        /** @brief このフレームの選択と入力名を集めるかを受け取り、報告と名前の一覧を初期化する */
+        void BeginFrame(const DebugOverlaySelection& selection, bool bCollectInputNames);
+
+        /** @brief このフレームの描画の報告を返す */
+        const DebugOverlayViewReport& GetReport() const { return m_Report; }
+
+        /** @brief 入力として読める名前を集めていれば outNames へ移して true を返す */
+        bool TakeInputTextureNames(Container::VariableArray<Container::String>& outNames);
 
     private:
         // 両方のパイプラインで共通の頂点シェーダー・記述子セットのレイアウト・サンプラーを用意する
@@ -62,11 +64,14 @@ namespace NorvesLib::Core::Rendering
         bool PrepareResources(RHI::IDevice& device, const RHI::TexturePtr& target);
         // 選択元の形式に合うフラグメントシェーダーと描画パイプラインを用意する
         RHI::PipelinePtr PreparePipeline(const ViewRenderContext& context, bool bUnsignedInteger);
-        // 今の選択で描けない理由を 1 回だけログに出す
-        void LogProblemOnce(const char* key, const char* reason);
+        // このフレームで描けない最初の理由を報告に残す
+        void SetProblem(const char* key, const char* reason);
 
         DebugOverlaySelection m_Selection;
-        bool m_bProblemLogged = false;
+        DebugOverlayViewReport m_Report;
+        bool m_bCollectInputNames = false;
+        Container::VariableArray<Container::String> m_InputTextureNames;
+        bool m_bInputTextureNamesCollected = false;
         bool m_bShadersTried = false;
         bool m_bFragmentShaderTried = false;
         bool m_bFragmentShaderUintTried = false;

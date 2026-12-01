@@ -930,6 +930,8 @@ namespace NorvesLib::Core::Rendering
         bool m_bDebugOverlayTextureNamesRequested = false;
         // RenderThread が書き GameThread が読む名前の一覧（排他つき）
         DebugOverlayTextureNameBoard m_DebugOverlayTextureNames;
+        // RenderThread がフレームの全ビューのデバッグ表示の報告をまとめ、描けなかった理由を選択ごとに 1 回だけ出す。
+        DebugOverlayProblemLog m_DebugOverlayProblemLog;
 #endif
 
         // RenderGraph最終swapchain合成パス

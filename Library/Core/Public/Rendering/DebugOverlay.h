@@ -107,6 +107,45 @@ namespace NorvesLib::Core::Rendering
         uint64_t m_PublishedFrameNumber = 0;
     };
 
+    /** @brief 1 つのビューでのデバッグ表示のフレームの報告（DebugOverlayPass が書き、SceneView が渡す） */
+    struct DebugOverlayViewReport
+    {
+        /** @brief パスの Declare がこのフレームに走ったか */
+        bool bDeclared = false;
+        /** @brief 選んだテクスチャを全画面の描画に回したか */
+        bool bDrawn = false;
+        /** @brief 描けなかった最初の理由のキー（DEBUG_OVERLAY_*。静的な文字列。無ければ null） */
+        const char* ProblemKey = nullptr;
+        /** @brief 描けなかった最初の理由の説明（日本語。静的な文字列。無ければ null） */
+        const char* ProblemReason = nullptr;
+    };
+
+    /**
+     * @brief 同じフレームの全ビューのデバッグ表示の報告をまとめ、どのビューでも描けなかったときに選択ごとに 1 回だけ警告を出す
+     *
+     * RenderingCoordinator のメンバ。BeginFrame・FinishFrame はフレームの頭と全ビューの描画の後、
+     * AddViewReport は各ビューの描画の後に RenderThread が呼ぶ。排他つき。
+     */
+    class DebugOverlayProblemLog
+    {
+    public:
+        /** @brief このフレームの選択を受け、フレームの集計を空にする。前のフレームと違う選択なら「出した」印を戻す */
+        void BeginFrame(const DebugOverlaySelection& selection);
+        /** @brief 1 つのビューの報告を足す（Declare が走らなかった報告は数えない） */
+        void AddViewReport(const DebugOverlayViewReport& report);
+        /** @brief 選択があり、どのビューも描かず、問題の報告が 1 つ以上あり、この選択でまだ出していなければ、警告を 1 回出す */
+        void FinishFrame();
+
+    private:
+        mutable Thread::Mutex m_Mutex;
+        DebugOverlaySelection m_Selection;
+        bool m_bLoggedForSelection = false;
+        bool m_bAnyDrawn = false;
+        const char* m_ProblemKey = nullptr;
+        const char* m_ProblemReason = nullptr;
+        uint32_t m_ProblemViewCount = 0;
+    };
+
 } // namespace NorvesLib::Core::Rendering
 
 #endif // NORVES_ENABLE_STATS
