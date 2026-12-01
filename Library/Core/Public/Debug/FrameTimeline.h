@@ -24,10 +24,13 @@ namespace NorvesLib::Debug
     inline constexpr uint32_t FrameTimelineFrameMarkerCapacity = 1024u;
     /** @brief GPU の標本のリングの件数(2 の累乗) */
     inline constexpr uint32_t FrameTimelineGPUSampleCapacity = 16384u;
+    /** @brief フレームの送信の印のリングの件数(2 の累乗) */
+    inline constexpr uint32_t FrameTimelineGPUSubmitCapacity = 1024u;
 
     static_assert((FrameTimelineRingCapacity & (FrameTimelineRingCapacity - 1u)) == 0u, "リングの件数は 2 の累乗にする");
     static_assert((FrameTimelineFrameMarkerCapacity & (FrameTimelineFrameMarkerCapacity - 1u)) == 0u, "境目のリングの件数は 2 の累乗にする");
     static_assert((FrameTimelineGPUSampleCapacity & (FrameTimelineGPUSampleCapacity - 1u)) == 0u, "GPU の標本のリングの件数は 2 の累乗にする");
+    static_assert((FrameTimelineGPUSubmitCapacity & (FrameTimelineGPUSubmitCapacity - 1u)) == 0u, "送信の印のリングの件数は 2 の累乗にする");
 
     /**
      * @brief CPU の区間 1 件
@@ -54,6 +57,9 @@ namespace NorvesLib::Debug
 
     /**
      * @brief GPU の区間の長さ 1 件(絶対時刻は持たない。ReadbackTicks は CPU が結果を受け取った時刻)
+     *
+     * GPUFrameNumber は描画パケットのフレーム番号(RenderPassGPUTiming::FrameNumber と同じ)で、
+     * タイムラインのフレーム番号(GameThread の番号)とは別に数える。
      */
     struct FrameTimelineGPUSample
     {
@@ -61,6 +67,19 @@ namespace NorvesLib::Debug
         uint64_t GPUFrameNumber;
         float DurationMs;
         int64_t ReadbackTicks;
+    };
+
+    /**
+     * @brief フレームの送信の印(描画パケットのフレーム番号と、送信の直前の時刻の組)
+     *
+     * GPU の標本を同じ GPUFrameNumber の送信へ照合するのに使う。FrameNumber はタイムラインのフレーム番号(範囲の切り出し用)。
+     */
+    struct FrameTimelineGPUSubmit
+    {
+        uint64_t GPUFrameNumber;
+        uint64_t FrameNumber;
+        int64_t Ticks;
+        uint32_t OsThreadId;
     };
 
     /**
@@ -95,10 +114,14 @@ namespace NorvesLib::Debug
         Core::Container::VariableArray<FrameTimelineThreadSnapshot> Threads;
         /** @brief 範囲内の境目(フレーム番号の昇順) */
         Core::Container::VariableArray<FrameTimelineFrameMarker> Frames;
-        /** @brief 範囲内の GPU の標本(記録の順) */
+        /** @brief 範囲内の送信の印(記録の順) */
+        Core::Container::VariableArray<FrameTimelineGPUSubmit> GPUSubmits;
+        /** @brief 範囲内の送信の印と同じフレーム番号の GPU の標本(記録の順) */
         Core::Container::VariableArray<FrameTimelineGPUSample> GPUSamples;
         /** @brief GPU の標本のリングが溢れて捨てた数 */
         uint64_t GPUDroppedCount = 0;
+        /** @brief 解放した(終わったスレッドの)リングが捨てた区間の数。Threads には含まれない */
+        uint64_t ReleasedDroppedCount = 0;
     };
 
     /**
@@ -132,7 +155,9 @@ namespace NorvesLib::Debug
      * 各スレッドは最初の書き込みで自分のリング(16384 件)を登録し、以後はロックを取らずに書く。
      * 確保は登録の時だけで、書き込みでは確保しない。溢れたら古いものから上書きし、捨てた数を数える。
      * スレッドが終わるとリングは中身を残したまま回収の列へ移り、新しいスレッドが使い回す。
-     * 切り出し(Snapshot)は項目ごとの seqlock で、書き込み中の壊れた項目を捨てる。
+     * 回収の列が上限を超えて、直近の窓の区間を残したリングを解放するときは、その区間も捨てた数に入れる。
+     * 切り出し(Snapshot)は項目ごとの seqlock で、項目の中身は 8 バイトずつ atomic に読み書きする
+     * (書き込みと読み取りが重なってもデータ競合にならない)。書き込み中・上書き中の項目は捨てる。
      * シングルトンではない(StatsManager がメンバに持つ)。複数のインスタンスがあってもよい。
      */
     class FrameTimeline
@@ -148,7 +173,7 @@ namespace NorvesLib::Debug
         /** @brief 1 秒あたりの値(QueryPerformanceFrequency。1 回だけ引いて覚える) */
         static int64_t TicksPerSecond();
 
-        /** @brief false の間は WriteScope・BeginFrame の印・WriteGPUSample が何もしない */
+        /** @brief false の間は WriteScope・BeginFrame の印・WriteGPUSample・WriteGPUSubmit が何もしない */
         void SetEnabled(bool bEnabled);
         bool IsEnabled() const;
 
@@ -160,8 +185,14 @@ namespace NorvesLib::Debug
         void SetCurrentThreadName(const char* name);
         /** @brief 呼んだスレッドのリングへ区間を書く(ロックを取らない) */
         void WriteScope(const char* name, const char* category, int64_t startTicks, int64_t endTicks);
-        /** @brief GPU の区間の長さを書く(ReadbackTicks は今の時刻) */
+        /** @brief GPU の区間の長さを書く(ReadbackTicks は今の時刻。gpuFrameNumber は描画パケットのフレーム番号) */
         void WriteGPUSample(uint64_t gpuFrameNumber, const char* name, float durationMs);
+        /**
+         * @brief 描画パケットのフレームを送信する直前に、そのフレーム番号と今の時刻を残す(呼んだスレッドの番号も残す)
+         *
+         * 書き出しは、この印の後にそのスレッドで終わった RT.Submit の区間の終わりを、同じ番号の GPU の区間の始まりに使う。
+         */
+        void WriteGPUSubmit(uint64_t gpuFrameNumber);
 
         /** @brief range の範囲を切り出す(書き込みとは排他しない) */
         void Snapshot(const FrameTimelineRange& range, FrameTimelineSnapshot& outSnapshot) const;
@@ -190,10 +221,12 @@ namespace NorvesLib::Debug
         // 解放したリングが捨てていた数
         uint64_t m_FreedDroppedCount = 0;
 
-        // 境目の印と GPU の標本を守る(どちらも頻度が低い)
+        // 境目の印・送信の印・GPU の標本を守る(どれも頻度が低い)
         mutable NorvesLib::Thread::Mutex m_SampleMutex;
         FrameTimelineFrameMarker m_FrameMarkers[FrameTimelineFrameMarkerCapacity] = {};
         uint64_t m_FrameMarkerHead = 0;
+        FrameTimelineGPUSubmit m_GPUSubmits[FrameTimelineGPUSubmitCapacity] = {};
+        uint64_t m_GPUSubmitHead = 0;
         Core::Container::VariableArray<FrameTimelineGPUSample> m_GPUSamples;
         uint64_t m_GPUSampleHead = 0;
     };

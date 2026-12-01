@@ -29,10 +29,10 @@ namespace NorvesLib::Debug
         constexpr int64_t GPUPassTrackId = 2;
         constexpr const char* SubmitScopeName = "RT.Submit";
         constexpr const char* FrameGPUScopeName = "FrameGPU";
-        constexpr const char* RenderThreadCategory = "RenderThread";
         constexpr const char* GPUTimingNote =
-            "長さは正確、位置は再構成（GPU のタイムスタンプの長さを、そのフレームの送信 RT.Submit の終わりと"
-            "前の GPU フレームの終わりの遅い方から、記録の順に並べた）";
+            "長さは正確、位置は再構成（GPU のタイムスタンプの長さを、同じ描画パケットのフレーム番号の送信"
+            "（送信の印の後に終わった RT.Submit の終わり。無ければ送信の印の時刻）と前の GPU フレームの終わりの"
+            "遅い方から、記録の順に並べた）";
 
         // 1 つの tid にまとめたスレッド(終わったスレッドの OS の番号が再利用されたときは同じ tid の区間を混ぜる)
         struct MergedThread
@@ -56,9 +56,24 @@ namespace NorvesLib::Debug
         struct GPUFrameGroup
         {
             uint64_t GPUFrameNumber = 0;
-            int64_t ReadbackTicks = 0;
             VariableArray<size_t> SampleIndices;
         };
+
+        // スレッドの番号と時刻の組(RT.Submit の終わりをスレッドごとに引く)
+        struct ThreadTicks
+        {
+            uint32_t OsThreadId = 0;
+            int64_t Ticks = 0;
+        };
+
+        bool IsThreadTicksLess(const ThreadTicks& left, const ThreadTicks& right)
+        {
+            if (left.OsThreadId != right.OsThreadId)
+            {
+                return left.OsThreadId < right.OsThreadId;
+            }
+            return left.Ticks < right.Ticks;
+        }
 
         String MakeDecimalString(uint64_t value)
         {
@@ -75,17 +90,13 @@ namespace NorvesLib::Debug
             }
         }
 
-        // thread_name に出す名前: 切り出しの名前、無ければ RenderThread のカテゴリの区間から推定、それも無ければ番号
+        // thread_name に出す名前: 切り出しの名前(OS のスレッドの名前か SetCurrentThreadName の名前)、無ければ番号
         String ResolveThreadName(const FrameTimelineThreadSnapshot& thread)
         {
             String name = thread.Name;
             if (name.empty())
             {
-                const bool bRenderThread =
-                    std::any_of(thread.Events.begin(), thread.Events.end(), [](const FrameTimelineEvent& event) {
-                        return std::strcmp(event.Category, RenderThreadCategory) == 0;
-                    });
-                name = bRenderThread ? String(RenderThreadCategory) : String("Thread ") + MakeDecimalString(thread.OsThreadId);
+                name = String("スレッド ") + MakeDecimalString(thread.OsThreadId);
             }
             if (thread.bRetired)
             {
@@ -146,6 +157,45 @@ namespace NorvesLib::Debug
             }
         }
 
+        // 送信の印を残したスレッドで、印の後・同じスレッドの次の印の前に終わった最初の RT.Submit の終わりを返す。
+        // 見つからなければ印の時刻(送信の直前)を返す
+        double ResolveSubmitTicks(const FrameTimelineSnapshot& snapshot, const FrameTimelineGPUSubmit& submit,
+                                  const VariableArray<ThreadTicks>& submitScopeEnds)
+        {
+            bool bHasNext = false;
+            int64_t nextTicks = 0;
+            for (const FrameTimelineGPUSubmit& other : snapshot.GPUSubmits)
+            {
+                if (other.OsThreadId == submit.OsThreadId && other.Ticks > submit.Ticks && (!bHasNext || other.Ticks < nextTicks))
+                {
+                    nextTicks = other.Ticks;
+                    bHasNext = true;
+                }
+            }
+
+            const ThreadTicks key{submit.OsThreadId, submit.Ticks};
+            const auto found = std::lower_bound(submitScopeEnds.begin(), submitScopeEnds.end(), key, IsThreadTicksLess);
+            if (found != submitScopeEnds.end() && found->OsThreadId == submit.OsThreadId && (!bHasNext || found->Ticks < nextTicks))
+            {
+                return static_cast<double>(found->Ticks);
+            }
+            return static_cast<double>(submit.Ticks);
+        }
+
+        // 描画パケットのフレーム番号が同じ送信の印のうち、最も遅いものを返す(無ければ null)
+        const FrameTimelineGPUSubmit* FindLatestSubmit(const FrameTimelineSnapshot& snapshot, uint64_t gpuFrameNumber)
+        {
+            const FrameTimelineGPUSubmit* latest = nullptr;
+            for (const FrameTimelineGPUSubmit& submit : snapshot.GPUSubmits)
+            {
+                if (submit.GPUFrameNumber == gpuFrameNumber && (latest == nullptr || submit.Ticks > latest->Ticks))
+                {
+                    latest = &submit;
+                }
+            }
+            return latest;
+        }
+
         // GPU の標本の位置を再構成する(長さは標本のまま)
         void PlaceGPUSamples(const FrameTimelineSnapshot& snapshot, VariableArray<PlacedGPUEvent>& outFrameEvents,
                              VariableArray<PlacedGPUEvent>& outPassEvents)
@@ -175,91 +225,45 @@ namespace NorvesLib::Debug
                 {
                     GPUFrameGroup group;
                     group.GPUFrameNumber = sample.GPUFrameNumber;
-                    group.ReadbackTicks = sample.ReadbackTicks;
                     groups.push_back(std::move(group));
                 }
-                GPUFrameGroup& group = groups.back();
-                group.ReadbackTicks = std::min(group.ReadbackTicks, sample.ReadbackTicks);
-                group.SampleIndices.push_back(sampleIndex);
+                groups.back().SampleIndices.push_back(sampleIndex);
             }
             if (groups.empty())
             {
                 return;
             }
 
-            // 2. 送信の印(RT.Submit の終わり)を時刻の順に集める
-            VariableArray<int64_t> submitEnds;
+            // 2. RT.Submit の区間の終わりを、スレッドごとに時刻の順に集める
+            VariableArray<ThreadTicks> submitScopeEnds;
             for (const FrameTimelineThreadSnapshot& thread : snapshot.Threads)
             {
                 for (const FrameTimelineEvent& event : thread.Events)
                 {
                     if (std::strcmp(event.Name, SubmitScopeName) == 0)
                     {
-                        submitEnds.push_back(event.EndTicks);
+                        submitScopeEnds.push_back(ThreadTicks{thread.OsThreadId, event.EndTicks});
                     }
                 }
             }
-            std::sort(submitEnds.begin(), submitEnds.end());
+            std::sort(submitScopeEnds.begin(), submitScopeEnds.end(), IsThreadTicksLess);
 
-            // 3. 新しいフレームから順に、読み戻しより前に終わった未使用の送信の印のうち最も遅いものを当てる
-            //    (より新しいフレームが使った印より前に限る)
-            VariableArray<ptrdiff_t> assignedSubmit(groups.size(), -1);
-            size_t upperBound = submitEnds.size();
-            for (size_t groupIndex = groups.size(); groupIndex-- > 0u;)
-            {
-                const auto first = submitEnds.begin();
-                const auto found = std::lower_bound(first, first + static_cast<ptrdiff_t>(upperBound), groups[groupIndex].ReadbackTicks);
-                const size_t candidateCount = static_cast<size_t>(found - first);
-                if (candidateCount > 0u)
-                {
-                    assignedSubmit[groupIndex] = static_cast<ptrdiff_t>(candidateCount - 1u);
-                    upperBound = candidateCount - 1u;
-                }
-            }
-
-            // 4. 古いフレームから順に置く。開始は「当てた送信の印の終わり」と「前のフレームの GPU の終わり」の遅い方
+            // 3. 古いフレームから順に置く。開始は「同じフレーム番号の送信の時刻」と「前のフレームの GPU の終わり」の遅い方。
+            //    送信の印の無いフレームは位置が決まらないので出さない(切り出しは送信の印のあるフレームの標本だけを持つ)
             bool bHasPreviousEnd = false;
             double previousEnd = 0.0;
-            for (size_t groupIndex = 0; groupIndex < groups.size(); ++groupIndex)
+            for (const GPUFrameGroup& group : groups)
             {
-                const GPUFrameGroup& group = groups[groupIndex];
+                const FrameTimelineGPUSubmit* submit = FindLatestSubmit(snapshot, group.GPUFrameNumber);
+                if (submit == nullptr)
+                {
+                    continue;
+                }
 
-                double frameGPUTicks = -1.0;
-                double passSumTicks = 0.0;
-                for (const size_t sampleIndex : group.SampleIndices)
+                double start = ResolveSubmitTicks(snapshot, *submit, submitScopeEnds);
+                if (bHasPreviousEnd)
                 {
-                    const FrameTimelineGPUSample& sample = snapshot.GPUSamples[sampleIndex];
-                    const double durationTicks = static_cast<double>(sample.DurationMs) * ticksPerMs;
-                    if (std::strcmp(sample.Name, FrameGPUScopeName) == 0)
-                    {
-                        if (frameGPUTicks < 0.0)
-                        {
-                            frameGPUTicks = durationTicks;
-                        }
-                    }
-                    else
-                    {
-                        passSumTicks += durationTicks;
-                    }
-                }
-                const double frameLengthTicks = frameGPUTicks >= 0.0 ? frameGPUTicks : passSumTicks;
-
-                double start = 0.0;
-                if (assignedSubmit[groupIndex] >= 0)
-                {
-                    start = static_cast<double>(submitEnds[static_cast<size_t>(assignedSubmit[groupIndex])]);
-                    if (bHasPreviousEnd)
-                    {
-                        start = std::max(start, previousEnd);
-                    }
-                }
-                else if (bHasPreviousEnd)
-                {
-                    start = previousEnd;
-                }
-                else
-                {
-                    start = static_cast<double>(group.ReadbackTicks) - frameLengthTicks;
+                    start = std::max(start, previousEnd);
                 }
 
                 double frameEnd = start;
@@ -358,7 +362,7 @@ namespace NorvesLib::Debug
             writer.BeginArray("traceEvents");
 
             // CPU: スレッドごとに名前と区間
-            WriteThreadNameMetadata(writer, CPUProcessId, 0, "process_name", "NorvesLib CPU");
+            WriteThreadNameMetadata(writer, CPUProcessId, 0, "process_name", "NorvesLib の CPU");
             int64_t gameThreadTid = 0;
             for (const MergedThread& thread : threads)
             {
@@ -395,7 +399,7 @@ namespace NorvesLib::Debug
             // フレームの境目(プロセス全体の印)
             for (const FrameTimelineFrameMarker& marker : snapshot.Frames)
             {
-                const String name = String("Frame ") + MakeDecimalString(marker.FrameNumber);
+                const String name = String("フレーム ") + MakeDecimalString(marker.FrameNumber);
                 writer.BeginObject();
                 writer.WriteString("name", name);
                 writer.WriteString("ph", "i");
@@ -413,8 +417,8 @@ namespace NorvesLib::Debug
             if (!gpuFrameEvents.empty() || !gpuPassEvents.empty())
             {
                 WriteThreadNameMetadata(writer, GPUProcessId, 0, "process_name", "GPU (位置は再構成)");
-                WriteThreadNameMetadata(writer, GPUProcessId, GPUFrameTrackId, "thread_name", "GPU Frame");
-                WriteThreadNameMetadata(writer, GPUProcessId, GPUPassTrackId, "thread_name", "GPU Passes");
+                WriteThreadNameMetadata(writer, GPUProcessId, GPUFrameTrackId, "thread_name", "GPU のフレーム");
+                WriteThreadNameMetadata(writer, GPUProcessId, GPUPassTrackId, "thread_name", "GPU のパス");
 
                 const auto writeGPUEvents = [&](const VariableArray<PlacedGPUEvent>& events, int64_t tid) {
                     for (const PlacedGPUEvent& placed : events)
@@ -447,9 +451,11 @@ namespace NorvesLib::Debug
             writer.WriteInt64("qpc_base", qpcBase);
             writer.WriteUInt64("first_frame", snapshot.FirstFrame);
             writer.WriteUInt64("last_frame", snapshot.LastFrame);
+            uint64_t totalDroppedEvents = snapshot.ReleasedDroppedCount;
             writer.BeginObject("dropped_events");
             for (const MergedThread& thread : threads)
             {
+                totalDroppedEvents += thread.DroppedCount;
                 if (thread.Events.empty() && thread.DroppedCount == 0u)
                 {
                     continue;
@@ -459,6 +465,9 @@ namespace NorvesLib::Debug
                 writer.WriteUInt64(key.c_str(), thread.DroppedCount);
             }
             writer.EndObject();
+            // 解放した(終わったスレッドの)リングが捨てた区間の数と、切り出しの全スレッドとの合計
+            writer.WriteUInt64("dropped_events_released_threads", snapshot.ReleasedDroppedCount);
+            writer.WriteUInt64("dropped_events_total", totalDroppedEvents);
             writer.WriteUInt64("gpu_dropped_samples", snapshot.GPUDroppedCount);
             writer.WriteString("gpu_timing", GPUTimingNote);
             writer.EndObject();

@@ -7,7 +7,7 @@
   ts = TimestampUs − DurationMs × 1000、dur = DurationMs × 1000(マイクロ秒)。
 - Frame の行の GameThreadMs などはカウンタ(ph:"C")にする。
 - GPU の行は読み戻しの時刻に置いたカウンタにする(GPU の実行の時刻ではない)。
-- ts は全事象の最小の ts を 0 にした相対のマイクロ秒(元の基準は metadata.base_timestamp_us)。
+- ts は CSV の TimestampUs と同じ基準のマイクロ秒のまま書く(相対にずらさない)。
 
 使い方:
     python Scripts/ConvertTraceToChrome.py <trace.csv> [--out <trace.json>]
@@ -81,6 +81,13 @@ def parse_timestamp(text: str | None) -> int | float | None:
         return parse_float(stripped)
 
 
+def scope_start_us(end_us: int | float, dur_us: float) -> int | float:
+    """区間の始まり(TimestampUs − DurationMs × 1000)。両方が整数のマイクロ秒なら整数で引いて桁を落とさない。"""
+    if isinstance(end_us, int) and float(dur_us).is_integer():
+        return end_us - int(dur_us)
+    return float(end_us) - dur_us
+
+
 def convert(csv_path: Path) -> tuple[dict, dict]:
     """CSV を読み、Chrome trace の辞書と集計(区間・カウンタ・読み飛ばした行の数)を返す。"""
     raw_scopes: list[dict] = []
@@ -105,7 +112,8 @@ def convert(csv_path: Path) -> tuple[dict, dict]:
                         "name": row.get("Name") or "",
                         "cat": category,
                         "end_us": timestamp,
-                        "dur_us": max(duration_ms, 0.0) * 1000.0,
+                        # CSV の DurationMs は µs に切り捨てた値なので、小数の誤差を落として µs にする
+                        "dur_us": round(max(duration_ms, 0.0) * 1000.0, 3),
                         "tid": thread_id,
                         "frame": parse_int(row.get("Frame")),
                     }
@@ -120,36 +128,25 @@ def convert(csv_path: Path) -> tuple[dict, dict]:
                 if timestamp is None or not values:
                     skipped_rows += 1
                     continue
-                raw_counters.append({"name": "Frame", "at_us": timestamp, "args": values})
+                raw_counters.append({"name": "フレームの時間 (ms)", "at_us": timestamp, "args": values})
             elif kind == "GPU":
                 duration_ms = parse_float(row.get("DurationMs"))
                 if timestamp is None or duration_ms is None:
                     skipped_rows += 1
                     continue
                 pass_name = row.get("Name") or "GPU"
-                raw_counters.append({"name": "GPU ms", "at_us": timestamp, "args": {pass_name: duration_ms}})
+                raw_counters.append({"name": "GPU の時間 (ms)", "at_us": timestamp, "args": {pass_name: duration_ms}})
             else:
                 skipped_rows += 1
 
-    # 大きな UNIX 時刻から先に最小の整数を引き、相対の値で小数を扱う(倍精度で 0.25 µs の桁落ちを避ける)
-    all_timestamps = [scope["end_us"] for scope in raw_scopes] + [counter["at_us"] for counter in raw_counters]
-    reference_us = min(all_timestamps) if all_timestamps else 0
-    if isinstance(reference_us, float):
-        reference_us = math.floor(reference_us)
-
-    starts = [(scope["end_us"] - reference_us) - scope["dur_us"] for scope in raw_scopes]
-    counter_times = [float(counter["at_us"] - reference_us) for counter in raw_counters]
-    minimum_offset = min(starts + counter_times) if (starts or counter_times) else 0.0
-    base_timestamp_us = reference_us + minimum_offset
-
     x_events = []
-    for scope, start in zip(raw_scopes, starts):
+    for scope in raw_scopes:
         x_events.append(
             {
                 "name": scope["name"],
                 "cat": scope["cat"],
                 "ph": "X",
-                "ts": start - minimum_offset,
+                "ts": scope_start_us(scope["end_us"], scope["dur_us"]),
                 "dur": scope["dur_us"],
                 "pid": PROCESS_ID,
                 "tid": scope["tid"],
@@ -160,12 +157,12 @@ def convert(csv_path: Path) -> tuple[dict, dict]:
     x_events.sort(key=lambda event: (event["tid"], event["ts"], -event["dur"]))
 
     counter_events = []
-    for counter, at in zip(raw_counters, counter_times):
+    for counter in raw_counters:
         counter_events.append(
             {
                 "name": counter["name"],
                 "ph": "C",
-                "ts": at - minimum_offset,
+                "ts": counter["at_us"],
                 "pid": PROCESS_ID,
                 "args": counter["args"],
             }
@@ -177,7 +174,7 @@ def convert(csv_path: Path) -> tuple[dict, dict]:
     ]
     for thread_id in sorted(thread_categories):
         most_common_category = thread_categories[thread_id].most_common(1)[0][0]
-        thread_name = most_common_category if most_common_category in NAMED_THREAD_CATEGORIES else f"Thread {thread_id}"
+        thread_name = most_common_category if most_common_category in NAMED_THREAD_CATEGORIES else f"スレッド {thread_id}"
         metadata_events.append(
             {"name": "thread_name", "ph": "M", "pid": PROCESS_ID, "tid": thread_id, "args": {"name": thread_name}}
         )
@@ -188,7 +185,6 @@ def convert(csv_path: Path) -> tuple[dict, dict]:
         "metadata": {
             "source": "--trace CSV",
             "input": csv_path.name,
-            "base_timestamp_us": base_timestamp_us,
             "note": GPU_NOTE,
         },
     }

@@ -299,9 +299,9 @@ namespace NorvesLib::Debug
 #endif
     }
 
+#if NORVES_ENABLE_STATS
     void StatsManager::RecordScopeTicks(const char* name, const char* category, int64_t startTicks, int64_t endTicks)
     {
-#if NORVES_ENABLE_STATS
         m_FrameTimeline.WriteScope(name, category, startTicks, endTicks);
 
         if (!IsTraceActive())
@@ -313,22 +313,12 @@ namespace NorvesLib::Debug
         const int64_t elapsedTicks = endTicks > startTicks ? endTicks - startTicks : 0;
         const int64_t elapsedUs = elapsedTicks * 1000000 / FrameTimeline::TicksPerSecond();
         RecordTraceScope(name, category, static_cast<float>(elapsedUs) * 0.001f);
-#else
-        (void)name;
-        (void)category;
-        (void)startTicks;
-        (void)endTicks;
-#endif
     }
 
     void StatsManager::RecordTraceScope(const char* name, const char* category, float durationMs)
     {
-#if NORVES_ENABLE_STATS
         if (!IsTraceActive())
         {
-            (void)name;
-            (void)category;
-            (void)durationMs;
             return;
         }
 
@@ -350,12 +340,8 @@ namespace NorvesLib::Debug
             m_FrameProfile.Events.push_back(event);
         }
         WriteScopeTraceLine(event);
-#else
-        (void)name;
-        (void)category;
-        (void)durationMs;
-#endif
     }
+#endif // NORVES_ENABLE_STATS
 
     void StatsManager::RecordGPUScope(uint64_t frameNumber, const char* name, float durationMs)
     {

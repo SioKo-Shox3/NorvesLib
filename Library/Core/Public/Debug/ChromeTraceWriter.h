@@ -14,7 +14,8 @@ namespace NorvesLib::Debug
      * @brief FrameTimeline の切り出しを Chrome trace の JSON(Perfetto・chrome://tracing で開ける)へ書く(開発ビルドだけ)
      *
      * CPU の区間は pid 1 のスレッドごとに ph:"X"(ts・dur はマイクロ秒)で、フレームの境目は ph:"i" で書く。
-     * GPU の区間は絶対時刻を持たないので、長さはそのまま、位置はフレームの送信(RT.Submit)の時刻から並べ直して pid 2 に書く。
+     * GPU の区間は絶対時刻を持たないので、長さはそのまま、位置は同じ描画パケットのフレーム番号の送信(RT.Submit)の時刻から
+     * 並べ直して pid 2 に書く。
      */
     class ChromeTraceWriter
     {

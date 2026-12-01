@@ -6410,6 +6410,10 @@ namespace NorvesLib::Core::Rendering
 
         // 仕事の番号ごとのリストを 1 回でサブミット＆Present（スワップチェーンが RT.Submit・RT.Present として取る）
         frameScopes.End();
+#if NORVES_ENABLE_STATS
+        // 送信の直前に描画パケットのフレーム番号を残す（タイムラインの書き出しが、同じ番号の GPU の区間をこの送信の後ろに置く）
+        NorvesLib::Debug::StatsManager::Get().GetFrameTimeline().WriteGPUSubmit(packet->FrameNumber);
+#endif
         const RHI::SwapChainEndFrameResult endFrameResult = SubmitJobCommandLists(*swapChain, m_JobCommandLists);
         frameScopes.Begin("RT.FinishFrame");
         if (captureRecordStatus == FrameCaptureRecordStatus::Recorded &&

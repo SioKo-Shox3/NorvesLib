@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <thread>
+#include <type_traits>
 
 #ifdef _WIN32
 #include <Windows.h>
@@ -26,6 +27,11 @@ namespace NorvesLib::Debug
         constexpr uint64_t RingIndexMask = FrameTimelineRingCapacity - 1u;
         constexpr uint64_t FrameMarkerIndexMask = FrameTimelineFrameMarkerCapacity - 1u;
         constexpr uint64_t GPUSampleIndexMask = FrameTimelineGPUSampleCapacity - 1u;
+        constexpr uint64_t GPUSubmitIndexMask = FrameTimelineGPUSubmitCapacity - 1u;
+        // 区間 1 件を atomic に持つ 8 バイトの語の数
+        constexpr size_t EventWordCount = sizeof(FrameTimelineEvent) / sizeof(uint64_t);
+        static_assert(sizeof(FrameTimelineEvent) % sizeof(uint64_t) == 0u, "区間は 8 バイトの語へ割り切れる大きさにする");
+        static_assert(std::is_trivially_copyable_v<FrameTimelineEvent>, "区間は語へ写せる型にする");
         // 回収の列に残すリングの本数の上限(超えたら古いものから解放する)
         constexpr size_t MaxRetiredRings = 64u;
         // 1 スレッドが同時に覚えておくインスタンスの数
@@ -143,11 +149,14 @@ namespace NorvesLib::Debug
     {
         /**
          * @brief リングの 1 項目(Seq は seqlock の番号。index*2+1 が書き込み中、index*2+2 が書き終わり)
+         *
+         * 区間の中身は 8 バイトずつ atomic の語に持つ。書き手の上書きと読み手の写しが重なっても、
+         * どちらも atomic の読み書きなのでデータ競合にならず、読み手は Seq の変化で写しを捨てる。
          */
         struct FrameTimelineRingSlot
         {
             NorvesLib::Thread::Atomic<uint64_t> Seq;
-            FrameTimelineEvent Event;
+            NorvesLib::Thread::Atomic<uint64_t> Words[EventWordCount];
         };
 
         /**
@@ -234,24 +243,47 @@ namespace NorvesLib::Debug
 
         thread_local Detail::FrameTimelineThreadBindings t_ThreadBindings;
 
-        // 持ち主のスレッドが 1 件書く(seqlock の書き手の手順)
+        // 持ち主のスレッドが 1 件書く(seqlock の書き手の手順。中身は語ごとに relaxed で書く)
         void WriteRingEvent(Detail::FrameTimelineRing& ring, const char* name, const char* category,
                             int64_t startTicks, int64_t endTicks, uint64_t frameNumber)
         {
+            // 手元で組み立ててから語へ写す(名前の NUL の後ろも 0 にして、決まった値だけを語にする)
+            FrameTimelineEvent event{};
+            CopyTruncatedUtf8(event.Name, sizeof(event.Name), name);
+            CopyTruncatedUtf8(event.Category, sizeof(event.Category), category);
+            event.StartTicks = startTicks;
+            event.EndTicks = endTicks;
+            event.FrameNumber = frameNumber;
+
+            uint64_t words[EventWordCount];
+            std::memcpy(words, &event, sizeof(event));
+
             const uint64_t index = ring.Head.Load(std::memory_order_relaxed);
             Detail::FrameTimelineRingSlot& slot = ring.Slots[index & RingIndexMask];
 
             slot.Seq.Store(index * 2u + 1u, std::memory_order_relaxed);
             std::atomic_thread_fence(std::memory_order_release);
 
-            CopyTruncatedUtf8(slot.Event.Name, sizeof(slot.Event.Name), name);
-            CopyTruncatedUtf8(slot.Event.Category, sizeof(slot.Event.Category), category);
-            slot.Event.StartTicks = startTicks;
-            slot.Event.EndTicks = endTicks;
-            slot.Event.FrameNumber = frameNumber;
+            for (size_t wordIndex = 0; wordIndex < EventWordCount; ++wordIndex)
+            {
+                slot.Words[wordIndex].Store(words[wordIndex], std::memory_order_relaxed);
+            }
 
             slot.Seq.Store(index * 2u + 2u, std::memory_order_release);
             ring.Head.Store(index + 1u, std::memory_order_release);
+        }
+
+        // 項目の語を区間へ写す(書き手の居ないリングを m_Mutex の中で読むときにも使う)
+        void LoadSlotEvent(const Detail::FrameTimelineRingSlot& slot, FrameTimelineEvent& outEvent)
+        {
+            uint64_t words[EventWordCount];
+            for (size_t wordIndex = 0; wordIndex < EventWordCount; ++wordIndex)
+            {
+                words[wordIndex] = slot.Words[wordIndex].Load(std::memory_order_relaxed);
+            }
+            std::memcpy(&outEvent, words, sizeof(outEvent));
+            outEvent.Name[FrameTimelineNameBytes - 1u] = '\0';
+            outEvent.Category[FrameTimelineCategoryBytes - 1u] = '\0';
         }
 
         // 読み手がリングの中身を写す(seqlock の読み手の手順。書き込み中・上書き中の項目は捨てる)
@@ -271,8 +303,12 @@ namespace NorvesLib::Debug
                     continue;
                 }
 
-                FrameTimelineEvent copied;
-                std::memcpy(&copied, &slot.Event, sizeof(copied));
+                // 語は relaxed で読み、acquire のフェンスの後で Seq を読み直して、書き手と重なった写しを捨てる
+                uint64_t words[EventWordCount];
+                for (size_t wordIndex = 0; wordIndex < EventWordCount; ++wordIndex)
+                {
+                    words[wordIndex] = slot.Words[wordIndex].Load(std::memory_order_relaxed);
+                }
                 std::atomic_thread_fence(std::memory_order_acquire);
 
                 const uint64_t after = slot.Seq.Load(std::memory_order_relaxed);
@@ -281,6 +317,8 @@ namespace NorvesLib::Debug
                     continue;
                 }
 
+                FrameTimelineEvent copied;
+                std::memcpy(&copied, words, sizeof(copied));
                 copied.Name[FrameTimelineNameBytes - 1u] = '\0';
                 copied.Category[FrameTimelineCategoryBytes - 1u] = '\0';
                 outEvents.push_back(copied);
@@ -291,6 +329,24 @@ namespace NorvesLib::Debug
         {
             const uint64_t head = ring.Head.Load(std::memory_order_acquire);
             return head > FrameTimelineRingCapacity ? head - FrameTimelineRingCapacity : 0u;
+        }
+
+        // 書き手の居ないリングに残る区間のうち、直近の既定のフレームの窓の中のものを数える。m_Mutex の中で呼ぶ
+        uint64_t CountRetainedEventsInWindow(const Detail::FrameTimelineRing& ring, uint64_t currentFrame)
+        {
+            const uint64_t head = ring.Head.Load(std::memory_order_acquire);
+            const uint64_t begin = head > FrameTimelineRingCapacity ? head - FrameTimelineRingCapacity : 0u;
+            uint64_t count = 0;
+            for (uint64_t index = begin; index < head; ++index)
+            {
+                FrameTimelineEvent event;
+                LoadSlotEvent(ring.Slots[index & RingIndexMask], event);
+                if (event.FrameNumber + FrameTimelineDefaultFrameWindow >= currentFrame)
+                {
+                    ++count;
+                }
+            }
+            return count;
         }
 
         // 持ち主の居ないリングを、新しいスレッドの持ち物として空にする(m_Mutex の中で呼ぶ)
@@ -316,8 +372,9 @@ namespace NorvesLib::Debug
                 return true;
             }
 
-            const uint64_t newestFrame = ring.Slots[(head - 1u) & RingIndexMask].Event.FrameNumber;
-            return newestFrame + FrameTimelineDefaultFrameWindow < currentFrame;
+            FrameTimelineEvent newest;
+            LoadSlotEvent(ring.Slots[(head - 1u) & RingIndexMask], newest);
+            return newest.FrameNumber + FrameTimelineDefaultFrameWindow < currentFrame;
         }
 
         // 区間を StartTicks の昇順・同じなら EndTicks の降順(親が子より先)に並べる
@@ -513,6 +570,19 @@ namespace NorvesLib::Debug
         ++m_GPUSampleHead;
     }
 
+    void FrameTimeline::WriteGPUSubmit(uint64_t gpuFrameNumber)
+    {
+        if (!IsEnabled())
+        {
+            return;
+        }
+
+        const FrameTimelineGPUSubmit submit{gpuFrameNumber, GetCurrentFrame(), NowTicks(), GetCurrentOsThreadId()};
+        NorvesLib::Thread::ScopedLock lock(m_SampleMutex);
+        m_GPUSubmits[m_GPUSubmitHead & GPUSubmitIndexMask] = submit;
+        ++m_GPUSubmitHead;
+    }
+
     Detail::FrameTimelineRing* FrameTimeline::AcquireCurrentThreadRing()
     {
         Detail::FrameTimelineThreadBindings& bindings = t_ThreadBindings;
@@ -602,10 +672,24 @@ namespace NorvesLib::Debug
             m_RetiredRings.push_back(std::move(m_LiveRings[index]));
             m_LiveRings.erase(m_LiveRings.begin() + static_cast<ptrdiff_t>(index));
 
+            // 上限を超えたら、中身が直近の窓より古いリングを先に解放する。無ければ最も古いリングを解放し、
+            // 窓の中に残っていた区間も捨てた数に入れる(切り出しから黙って消えないようにする)
+            const uint64_t currentFrame = GetCurrentFrame();
             while (m_RetiredRings.size() > MaxRetiredRings)
             {
-                m_FreedDroppedCount += GetRingDroppedCount(*m_RetiredRings.front());
-                m_RetiredRings.erase(m_RetiredRings.begin());
+                size_t releaseIndex = 0;
+                for (size_t candidate = 0; candidate < m_RetiredRings.size(); ++candidate)
+                {
+                    if (IsRetiredRingReusable(*m_RetiredRings[candidate], currentFrame))
+                    {
+                        releaseIndex = candidate;
+                        break;
+                    }
+                }
+
+                const Detail::FrameTimelineRing& released = *m_RetiredRings[releaseIndex];
+                m_FreedDroppedCount += GetRingDroppedCount(released) + CountRetainedEventsInWindow(released, currentFrame);
+                m_RetiredRings.erase(m_RetiredRings.begin() + static_cast<ptrdiff_t>(releaseIndex));
             }
             return;
         }
@@ -620,6 +704,7 @@ namespace NorvesLib::Debug
         // 各スレッドのリングを写す(登録・回収とは排他し、書き込みとは排他しない)
         {
             NorvesLib::Thread::ScopedLock lock(m_Mutex);
+            outSnapshot.ReleasedDroppedCount = m_FreedDroppedCount;
             outSnapshot.Threads.reserve(m_LiveRings.size() + m_RetiredRings.size());
 
             const auto copyRing = [&outSnapshot](Detail::FrameTimelineRing& ring) {
@@ -647,8 +732,9 @@ namespace NorvesLib::Debug
             }
         }
 
-        // 境目の印と GPU の標本を古い順に写す
+        // 境目の印・送信の印・GPU の標本を古い順に写す
         VariableArray<FrameTimelineFrameMarker> markers;
+        VariableArray<FrameTimelineGPUSubmit> gpuSubmits;
         VariableArray<FrameTimelineGPUSample> gpuSamples;
         {
             NorvesLib::Thread::ScopedLock lock(m_SampleMutex);
@@ -658,6 +744,14 @@ namespace NorvesLib::Debug
             for (uint64_t index = markerBegin; index < m_FrameMarkerHead; ++index)
             {
                 markers.push_back(m_FrameMarkers[index & FrameMarkerIndexMask]);
+            }
+
+            const uint64_t submitBegin =
+                m_GPUSubmitHead > FrameTimelineGPUSubmitCapacity ? m_GPUSubmitHead - FrameTimelineGPUSubmitCapacity : 0u;
+            gpuSubmits.reserve(static_cast<size_t>(m_GPUSubmitHead - submitBegin));
+            for (uint64_t index = submitBegin; index < m_GPUSubmitHead; ++index)
+            {
+                gpuSubmits.push_back(m_GPUSubmits[index & GPUSubmitIndexMask]);
             }
 
             const uint64_t gpuBegin =
@@ -719,6 +813,15 @@ namespace NorvesLib::Debug
                         rangeEnd = marker.BeginTicks;
                         bHasRangeEnd = true;
                     }
+                }
+            }
+
+            // 送信の印は、送ったときのタイムラインのフレーム番号で選ぶ
+            for (const FrameTimelineGPUSubmit& submit : gpuSubmits)
+            {
+                if (submit.FrameNumber >= firstFrame && submit.FrameNumber <= currentFrame)
+                {
+                    outSnapshot.GPUSubmits.push_back(submit);
                 }
             }
 
@@ -788,6 +891,15 @@ namespace NorvesLib::Debug
                 }
             }
 
+            // 送信の印は、送った時刻で選ぶ
+            for (const FrameTimelineGPUSubmit& submit : gpuSubmits)
+            {
+                if (submit.Ticks >= windowBegin && submit.Ticks <= rangeEnd)
+                {
+                    outSnapshot.GPUSubmits.push_back(submit);
+                }
+            }
+
             if (!bHasRangeBegin)
             {
                 rangeBegin = windowBegin;
@@ -799,10 +911,18 @@ namespace NorvesLib::Debug
         outSnapshot.RangeBeginTicks = rangeBegin;
         outSnapshot.RangeEndTicks = rangeEnd;
 
-        // GPU の標本は、読み戻しが範囲の始まりより後のものを残す(最後のフレームの読み戻しは CPU の最後の区間より遅れうる)
+        // GPU の標本は、範囲内に送信の印がある描画パケットのフレームのものだけを残す
+        // (読み戻しは送信より遅れるので、読み戻しの時刻では選ばない)
+        VariableArray<uint64_t> submittedFrames;
+        submittedFrames.reserve(outSnapshot.GPUSubmits.size());
+        for (const FrameTimelineGPUSubmit& submit : outSnapshot.GPUSubmits)
+        {
+            submittedFrames.push_back(submit.GPUFrameNumber);
+        }
+        std::sort(submittedFrames.begin(), submittedFrames.end());
         for (const FrameTimelineGPUSample& sample : gpuSamples)
         {
-            if (sample.ReadbackTicks >= rangeBegin)
+            if (std::binary_search(submittedFrames.begin(), submittedFrames.end(), sample.GPUFrameNumber))
             {
                 outSnapshot.GPUSamples.push_back(sample);
             }

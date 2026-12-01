@@ -308,13 +308,14 @@ namespace NorvesLib::Debug
          * @brief 長さだけ分かっている区間を記録する(終わりを今とみなしてタイムラインへも書く)
          */
         void RecordScope(const char* name, const char* category, float durationMs);
+#if NORVES_ENABLE_STATS
         /**
-         * @brief 始まりと終わりの時刻(QueryPerformanceCounter の値)の分かっている区間を記録する
+         * @brief 始まりと終わりの時刻(QueryPerformanceCounter の値)の分かっている区間を記録する(開発ビルドだけ)
          *
          * タイムラインへ書き、トレースの CSV が有効なら長さを µs に切り捨てて CSV へも書く。
-         * Release では何もしない。
          */
         void RecordScopeTicks(const char* name, const char* category, int64_t startTicks, int64_t endTicks);
+#endif
         /**
          * @brief 完了したGPUの区間を1行としてトレースへ書く
          * @param frameNumber 区間を記録したフレームの番号（GPUの完了はCPUのフレームより遅れる）
@@ -350,8 +351,10 @@ namespace NorvesLib::Debug
 #endif
 
     private:
+#if NORVES_ENABLE_STATS
         // 長さの分かった区間をトレースの CSV と FrameProfile::Events へ書く(CSV が無効なら何もしない)
         void RecordTraceScope(const char* name, const char* category, float durationMs);
+#endif
         void WriteTraceHeader();
         void WriteFrameTraceLine();
         void WriteScopeTraceLine(const ProfileEvent& event);
