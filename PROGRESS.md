@@ -14315,3 +14315,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 風・濡れ・草の状態・シェルの数・雨の遮蔽などは、各機能のパスが `<機能>.<中身>` の名前で RenderGraph にテクスチャを公開すれば、この表示でそのまま見られる。
 - Notes: 試験は作らない・回さない決まりにより、done-when の `DebugOverlaySelectionTest`・`DebugOverlayVulkanTest` は作っていない（`Docs/Testing.md` も書いていない）。撮影・計測の確かめは回さない決まりで、3 つの形の見た目と選ばないときの GPU の時間は人がゲームで確かめる。`debug_overlay.frag` は glslc が BOM を受け付けないので BOM なしにした（エンジンの読み込みはどちらでも読む）。
 - U7 シェーダー（範囲の桁あふれ・符号なし整数の版・共通の色の関数）: 着地(直し 0 回)
+- U8 パス側（同じ資源・PresentationColor が無い経路・符号なし整数の描き方、パストレースの経路へ足す）: 着地(直し 0 回)

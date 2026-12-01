@@ -1777,6 +1777,14 @@ namespace NorvesLib::Core::Rendering
         toneMappingSettings.Operator = ToneMappingOperator::ACES;
         toneMappingSettings.VignetteIntensity = 0.0f;
         postProcessStack->AddPass(MakeUnique<ToneMappingPass>(toneMappingSettings));
+#if NORVES_ENABLE_STATS
+        // デバッグ表示は選択があるフレームだけ有効にする。
+        {
+            auto debugOverlayPass = MakeUnique<DebugOverlayPass>();
+            debugOverlayPass->SetEnabled(false);
+            postProcessStack->AddPass(std::move(debugOverlayPass));
+        }
+#endif
         SetPostProcessStack(std::move(postProcessStack));
         m_RenderExtensions.NotePathTracingPipeline();
     }
