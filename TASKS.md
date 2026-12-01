@@ -10689,7 +10689,7 @@
 - notes: アプリを起動しないと確かめられない受け入れ（ロードマップ G9 の完了条件の「実リグ導入後に A/B を動画で残して振幅の初期値を記録する」、要件 `#### GR14` の「ImGui の手動確認と動画」、`#### GR15` の「手動確認」）を実装のタスクから分けた。性能は測らないので GPU を占有しない。UNCERTAIN: `--animation-debug` の場面を `Scripts/CaptureScene.ps1` の決定的な撮影（`--capture-deterministic`）で撮れるかは未確認。撮れなければ `G9-GR15-ORDER-DEBUG-VIEW` の paths の範囲で場面の準備完了の印を出すよう直す。実リグ（Rigify の Wolf メタリグ＋UniRig のウェイト）は試行錯誤中なので、ここでは合成の骨格で確かめ、実リグでの調整は記録に残すだけにする（ロードマップ G9 の非ゴール）。`--pose-modifiers-off` の引数は `G9-GR15-ORDER-DEBUG-VIEW` で足す。
 
 ## G2-GR82-B4-STATIC-ROOT-FRAME128-P1-P2: workspace を親にする存在確認と移動も読み流しにし、workspace の項目数で bootstrap が失敗しない形にする
-- status: todo
+- status: done
 - after: G2-GR82-B4-STATIC-ROOT-FRAME128-P1
 - done-when: workspace を親にする項目の探索を、元のタスクが `CookManagedStoreNative.h` に入れた読み流しの列挙に替える。対象の leaf と、長名か short alias で fold 一致する項目だけを残し、ほかはためない。上限(1 ディレクトリ 16384・全列挙 65536・metadata 32MiB)は残した項目にだけ掛ける。対象は次の 2 つ。
   - `CookManagedBootstrap.cpp` の `Absent(op.Scope.Workspace, Leaf(draft.Anchor.RootLeaf), ...)`

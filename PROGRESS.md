@@ -14347,3 +14347,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR123-UTF8-MANIFEST(manifest の activeCodePage と longPathAware、`/utf-8`、AssetCook の `--logical` の非 ASCII の拒否)。
 - Notes: 試験(先に再現・`NonAsciiPathNoManifestTest`・ctest の登録)は試験を作らない決まりにより作っていない。
 - Notes: 要起票: paths の外に残る narrow のファイル API(NarrowFileApiAllowlist.txt の末尾の節、21 ファイル・37 件: Scene の保存・Gameplay のマーカー・Animation・Environment・VulkanDevice・XAudio2・Game の各シーンとカメラの台本・ImpostorBaker)を Platform の UTF-8 の関数へ移し、許可の表から外す。計画とブリーフは .harness/relay/G19-GR123-UTF8-PATHS.md の U15〜U21 と -U15〜-U21.brief.md
+
+## 2026-12-02 G2-GR82-B4-STATIC-ROOT-FRAME128-P1-P2（run 20261202-080242 の反復 1、完了）
+- Done: `CookManagedStoreNative.h` に、leaf と実長名か short alias で fold 一致する項目だけを残す列挙 `EnumerateMatching` を足した。`CookManagedTransactionController.cpp` の `Find` の一致の読み流しの分岐(commit で workspace へ出し入れする `Rename` と復旧の `KnownDirectory` が使う)をこれに替えた。`CookManagedBootstrap.cpp` の公開前の RootLeaf の不在確認を、workspace 用の `AbsentInWorkspace`(再確認 → `EnumerateMatching` → `Fixed` → `destination_exists`)に替えた。上限は残した項目にだけ掛かるので、workspace の項目数では `entry_limit` にならない。store の制御領域(claim の不在確認を含む)と `EnsureParents` は全件の列挙のまま。`Docs/Architecture/CookManagedBootstrap.md` の「配置と公開順」に workspace は読み流しで検査することを書いた。
+- 確かめ: `cmake --build build --config Debug --target AssetCook -- /m:1` が EXIT=0(`AssetCook.exe` まで通った。`.harness/runs/20261202-080242/verify-AssetCook-Debug.txt`)。AssetCookLib を使う ImpostorBaker の Debug ビルドも EXIT=0。Game は AssetCookLib を使わない。
+- Notes: 判断役の判断に従い、Codex の利用枠切れ(2026-12-03 20:43 まで)のため、この反復に限り指揮役が計画 U3 の中身を自分で書いた。U2・U3 は units.json の dir が他の実行枠を指すため drop していない。
+- Notes: 元の done-when の試験 2 件(workspace に 16385 個のファイルがあっても bootstrap が `Executed`、大文字小文字だけ違う RootLeaf で失敗)は試験を作らない決まりで足していない。人が見るときは、16385 個を超える項目を置いた workspace で新規 runtime の管理付き cook を一度通すと確実。
+- Next: なし(この項目は完了)。
