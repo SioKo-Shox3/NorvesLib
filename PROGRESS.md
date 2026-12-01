@@ -14295,3 +14295,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
 - U9 捨てた数を書き出す範囲の中の区間だけにし、次のフレームの区間を範囲から外す: 着地(直し 1 回)
 - U10 複数のインスタンスでもスレッドの終了ですべてのリングを回収する: 着地(直し 0 回)
+## G19-GR109-TIMELINE-TRACE（2026-12-02、run 20261202-030222 の反復 2〜3。評価の差し戻しの直し）
+- Done: 評価の差し戻し 3 件を直した。(1) 書き出しの捨てた数を、書き出す範囲（直近 240 フレーム、または秒数の範囲）の中の区間だけで数える。書き手がリングごとにフレーム番号と終わりの時刻（4 ms の刻み）の目印の表を付け、写した後に決まる「ここより前は捨てた」境と、範囲の最初の区間の番号との差を捨てた数にする。上限で解放するリングは目印の表だけを残し、範囲の中の数を後から引けるようにした。(2) 直近のフレームの切り出しは CPU の区間も `[firstFrame, currentFrame]` で選び、切り出しの間に書かれた次のフレームの区間を外す。(3) スレッドごとの記録と、生きているインスタンスの登録簿を伸びる列にした（固定の 4 枠の追い出しと 64 の上限をやめた）。スレッドの終了で、そのスレッドが登録したすべてのインスタンスのリングを回収する。自分の記録に無いのに同じ OS のスレッドの番号の生きたリングがあれば、前の持ち主のリングとして回収の列へ移してから新しいリングを当てる（番号の再利用で前のスレッドのリングと名前を引き継がない）。鍵の順序は登録簿の鍵 → `m_Mutex` だけにした。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで。`FrameTimeline.cpp` からの警告・エラー 0）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`・ファイルと配線の確かめ（PowerShell）が終了コード 0。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:10` で起動し、10 秒より長く動かしてから終えて JSON を Perfetto で開く。溢れの無い短い起動では metadata の `dropped_events_total` が 0 になる。ImGui の統計の窓のボタンで書いた直近 240 フレームの JSON では、CPU の区間の `args.frame` が `last_frame` を超えない。
+- Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
+- Notes: 写しの間の上書きなどで「ここより前は捨てた」境を決められないリングは、そのリングの欠落を全部数える（このときだけ範囲の外の欠落も入りうる）。
