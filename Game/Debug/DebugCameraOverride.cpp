@@ -1,0 +1,335 @@
+﻿#include "Debug/DebugCameraOverride.h"
+
+#if NORVES_BUILD_DEVELOPMENT
+
+#include "Core/Public/Debug/DebugVisFlags.h"
+#include "Core/Public/Engine/Engine.h"
+#include "Core/Public/Engine/NorvesEngine.h"
+#include "Core/Public/Logging/LogMacros.h"
+#include "Core/Public/Math/MathTypes.h"
+#include "Core/Public/Math/Vector3.h"
+#include "Core/Public/Math/Vector4.h"
+#include "Core/Public/Rendering/DebugDrawQueue.h"
+#include "Core/Public/Rendering/RenderWorld.h"
+#include "Core/Public/Rendering/RenderingCoordinator.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace Game::Debug
+{
+    namespace
+    {
+        using NorvesLib::Core::Input::InputAction;
+        using NorvesLib::Core::Input::KeyCode;
+        using NorvesLib::Math::Vector3;
+        using NorvesLib::Math::Vector4;
+
+        constexpr float kRadiansToDegrees = 180.0f / NorvesLib::Math::Constants::PI;
+        constexpr float kDegreesToRadians = NorvesLib::Math::Constants::PI / 180.0f;
+
+        /// 押下と連打だけを消費する（離したイベントは下の受け手へも通し、シーン側のキーが押されたまま残らないようにする）
+        bool IsPressOrRepeat(InputAction action)
+        {
+            return action == InputAction::Pressed || action == InputAction::Repeat;
+        }
+
+        /// 自由飛行が読むキー（CameraInputCollector の kTrackedKeys と同じ WASD・QE・Shift）
+        bool IsCameraMoveKey(KeyCode code)
+        {
+            switch (code)
+            {
+            case KeyCode::W:
+            case KeyCode::A:
+            case KeyCode::S:
+            case KeyCode::D:
+            case KeyCode::Q:
+            case KeyCode::E:
+            case KeyCode::LeftShift:
+            case KeyCode::RightShift:
+                return true;
+            default:
+                return false;
+            }
+        }
+
+        Vector3 GetCameraPosition(const NorvesLib::Core::Rendering::CameraProxy& camera)
+        {
+            return Vector3(camera.PositionX, camera.PositionY, camera.PositionZ);
+        }
+    } // namespace
+
+    // ---------------------------------------------------------------------------
+    // 入力の受け手
+    // ---------------------------------------------------------------------------
+
+    bool DebugCameraOverride::InputReceiver::OnMouseButton(const NorvesLib::Core::Input::MouseButtonEvent& event)
+    {
+        (void)m_Collector.OnMouseButton(event);
+        // 視点の回転に使う右ボタンの押下だけを消費する
+        return event.Button == NorvesLib::Core::Input::MouseButton::Right && event.Action == InputAction::Pressed;
+    }
+
+    bool DebugCameraOverride::InputReceiver::OnMouseMove(const NorvesLib::Core::Input::MouseMoveEvent& event)
+    {
+        (void)m_Collector.OnMouseMove(event);
+        return true;
+    }
+
+    bool DebugCameraOverride::InputReceiver::OnMouseRawMove(const NorvesLib::Core::Input::MouseRawMoveEvent& event)
+    {
+        // 集約役は生の移動を使わない。下の受け手（ゲームの視点など）へ流さないよう消費だけする
+        (void)event;
+        return true;
+    }
+
+    bool DebugCameraOverride::InputReceiver::OnMouseScroll(const NorvesLib::Core::Input::MouseScrollEvent& event)
+    {
+        (void)m_Collector.OnMouseScroll(event);
+        return true;
+    }
+
+    bool DebugCameraOverride::InputReceiver::OnKey(const NorvesLib::Core::Input::KeyEvent& event)
+    {
+        (void)m_Collector.OnKey(event);
+        // 移動のキーだけを消費する。F キーなどは入力の対応表（Debug の文脈の切り替え）へ届ける
+        return IsCameraMoveKey(event.Code) && IsPressOrRepeat(event.Action);
+    }
+
+    bool DebugCameraOverride::InputReceiver::OnGamepadButton(const NorvesLib::Core::Input::GamepadButtonEvent& event)
+    {
+        (void)m_Collector.OnGamepadButton(event);
+        return false;
+    }
+
+    bool DebugCameraOverride::InputReceiver::OnGamepadSample(const NorvesLib::Core::Input::GamepadSampleEvent& event)
+    {
+        (void)m_Collector.OnGamepadSample(event);
+        return false;
+    }
+
+    void DebugCameraOverride::InputReceiver::OnInputReset()
+    {
+        m_Collector.ResetAll();
+    }
+
+    // ---------------------------------------------------------------------------
+    // DebugCameraOverride
+    // ---------------------------------------------------------------------------
+
+    DebugCameraOverride::DebugCameraOverride()
+        : m_Receiver(m_Collector)
+    {
+    }
+
+    DebugCameraOverride::~DebugCameraOverride()
+    {
+        Shutdown();
+    }
+
+    void DebugCameraOverride::SetEnabled(bool bEnabled)
+    {
+        if (bEnabled == m_bEnabled)
+        {
+            return;
+        }
+
+        NorvesLib::Core::Engine::Engine* engine = NorvesLib::Core::Engine::GEngine;
+        if (bEnabled)
+        {
+            if (engine == nullptr)
+            {
+                LOG_WARNING("エンジンが無いので、デバッグのフリーカメラを有効にできない");
+                return;
+            }
+
+            // 今の主カメラの位置と向きからフリーカメラを始める
+            // （前方向 = (−sinYaw·cosPitch, sinPitch, cosYaw·cosPitch) が FreeFlyCameraController の約束）
+            m_SceneCamera = engine->GetRenderWorld().GetRenderingCoordinator().GetMainCamera();
+            const Vector3 forwardRaw(m_SceneCamera.ForwardX, m_SceneCamera.ForwardY, m_SceneCamera.ForwardZ);
+            float yawDegrees = 0.0f;
+            float pitchDegrees = 0.0f;
+            if (forwardRaw.LengthSquared() > NorvesLib::Math::Constants::EPSILON)
+            {
+                const Vector3 forward = forwardRaw.Normalized();
+                pitchDegrees = std::asin(std::clamp(forward.y, -1.0f, 1.0f)) * kRadiansToDegrees;
+                yawDegrees = std::atan2(-forward.x, forward.z) * kRadiansToDegrees;
+            }
+            m_Controller.Initialize(GetCameraPosition(m_SceneCamera), yawDegrees, pitchDegrees);
+
+            m_Collector.ResetAll();
+            engine->GetInputRouter().RegisterController(&m_Receiver, kInputPriority);
+            m_RegisteredEngine = engine;
+            m_bEnabled = true;
+            WriteOverride(*engine);
+            LOG_INFO("デバッグのフリーカメラを有効にした");
+            return;
+        }
+
+        UnregisterInput();
+        m_Collector.ResetAll();
+        m_bEnabled = false;
+        NorvesLib::Core::GEngine.GetDebugDraw().ClearCullOrigin();
+        if (engine != nullptr)
+        {
+            // シーンが置いた主カメラへ戻す（毎フレーム置き直さないシーンでも、上書きの姿勢が残らないようにする）
+            engine->GetRenderWorld().SetMainCamera(m_SceneCamera);
+        }
+        LOG_INFO("デバッグのフリーカメラを無効にした");
+    }
+
+    void DebugCameraOverride::Update(float deltaTime)
+    {
+        if (!m_bEnabled)
+        {
+            return;
+        }
+        NorvesLib::Core::Engine::Engine* engine = NorvesLib::Core::Engine::GEngine;
+        if (engine == nullptr)
+        {
+            return;
+        }
+
+        RememberSceneCamera(*engine);
+        const float frameSeconds = (std::isfinite(deltaTime) && deltaTime > 0.0f) ? deltaTime : 0.0f;
+        const NorvesLib::Core::Input::InputState input = m_Collector.BuildFrameInputState();
+        m_Controller.Update(input, frameSeconds);
+        m_Collector.ResetFrame();
+        WriteOverride(*engine);
+        DrawSceneCamera();
+    }
+
+    void DebugCameraOverride::OnPreRender()
+    {
+        if (!m_bEnabled)
+        {
+            return;
+        }
+        NorvesLib::Core::Engine::Engine* engine = NorvesLib::Core::Engine::GEngine;
+        if (engine == nullptr)
+        {
+            return;
+        }
+        // OnUpdate の後に GameMode・World の更新でシーンが主カメラを置き直していれば、ここで覚えてから上書きし直す
+        RememberSceneCamera(*engine);
+        WriteOverride(*engine);
+    }
+
+    void DebugCameraOverride::Shutdown()
+    {
+        UnregisterInput();
+        m_Collector.ResetAll();
+        if (m_bEnabled)
+        {
+            m_bEnabled = false;
+            NorvesLib::Core::GEngine.GetDebugDraw().ClearCullOrigin();
+        }
+    }
+
+    void DebugCameraOverride::UnregisterInput()
+    {
+        if (m_RegisteredEngine == nullptr)
+        {
+            return;
+        }
+        // 登録したときのエンジンが今も生きているときだけ外す（終了の後に呼ばれても壊れた参照を触らない）
+        if (m_RegisteredEngine == NorvesLib::Core::Engine::GEngine)
+        {
+            m_RegisteredEngine->GetInputRouter().UnregisterController(&m_Receiver);
+        }
+        m_RegisteredEngine = nullptr;
+    }
+
+    void DebugCameraOverride::RememberSceneCamera(NorvesLib::Core::Engine::Engine& engine)
+    {
+        const NorvesLib::Core::Rendering::CameraProxy& current =
+            engine.GetRenderWorld().GetRenderingCoordinator().GetMainCamera();
+        if (current.SourceCameraId != kSourceCameraId)
+        {
+            m_SceneCamera = current;
+        }
+    }
+
+    void DebugCameraOverride::WriteOverride(NorvesLib::Core::Engine::Engine& engine)
+    {
+        NorvesLib::Core::Rendering::CameraProxy proxy = m_SceneCamera;
+        m_Controller.ApplyTo(proxy);
+        proxy.SourceCameraId = kSourceCameraId;
+        engine.GetRenderWorld().SetMainCamera(proxy);
+        // 物理の形などの距離の間引きは、フリーカメラの周りを描く
+        NorvesLib::Core::GEngine.GetDebugDraw().SetCullOrigin(m_Controller.GetPosition());
+    }
+
+    void DebugCameraOverride::DrawSceneCamera() const
+    {
+        using NorvesLib::Core::Rendering::DebugDrawDepth;
+        NorvesLib::Core::Rendering::DebugDrawQueue& debugDraw = NorvesLib::Core::GEngine.GetDebugDraw();
+        if (!debugDraw.IsVisEnabled(NorvesLib::Debug::VisFlag::Camera))
+        {
+            return;
+        }
+
+        const NorvesLib::Core::Rendering::CameraProxy& camera = m_SceneCamera;
+        const Vector3 position = GetCameraPosition(camera);
+        const Vector3 forwardRaw(camera.ForwardX, camera.ForwardY, camera.ForwardZ);
+        const Vector3 upRaw(camera.UpX, camera.UpY, camera.UpZ);
+        if (forwardRaw.LengthSquared() <= NorvesLib::Math::Constants::EPSILON)
+        {
+            return;
+        }
+        const Vector3 forward = forwardRaw.Normalized();
+        const Vector3 rightRaw = Vector3::Cross(forward, upRaw);
+        if (rightRaw.LengthSquared() <= NorvesLib::Math::Constants::EPSILON)
+        {
+            return;
+        }
+        const Vector3 right = rightRaw.Normalized();
+        const Vector3 up = Vector3::Cross(right, forward);
+
+        const Vector4 color(1.0f, 0.85f, 0.1f, 1.0f);
+        debugDraw.AddSphere(position, 0.15f, color, DebugDrawDepth::Overlay);
+        debugDraw.AddArrow(position, position + forward * 1.0f, color, 0.0f, DebugDrawDepth::Overlay);
+
+        // 近い面と、遠い面（FarPlane と 10 m の近い方）の 4 隅を結ぶ錐台
+        const float nearDistance = std::max(camera.NearPlane, 0.01f);
+        float farDistance = std::min(camera.FarPlane, 10.0f);
+        if (!(farDistance > nearDistance))
+        {
+            farDistance = nearDistance + 1.0f;
+        }
+        const bool bPerspective = camera.Projection == NorvesLib::Core::Rendering::ProjectionType::Perspective;
+        const float tanHalfFov = std::tan(camera.FieldOfView * kDegreesToRadians * 0.5f);
+        const float aspect = camera.AspectRatio > 0.0f ? camera.AspectRatio : (16.0f / 9.0f);
+        if (bPerspective && !(std::isfinite(tanHalfFov) && tanHalfFov > 0.0f))
+        {
+            return;
+        }
+
+        Vector3 corners[2][4];
+        const float distances[2] = {nearDistance, farDistance};
+        for (int plane = 0; plane < 2; ++plane)
+        {
+            const float distance = distances[plane];
+            const float halfWidth = bPerspective ? distance * tanHalfFov * aspect : camera.OrthoWidth * 0.5f;
+            const float halfHeight = bPerspective ? distance * tanHalfFov : camera.OrthoHeight * 0.5f;
+            const Vector3 center = position + forward * distance;
+            corners[plane][0] = center - right * halfWidth - up * halfHeight;
+            corners[plane][1] = center + right * halfWidth - up * halfHeight;
+            corners[plane][2] = center + right * halfWidth + up * halfHeight;
+            corners[plane][3] = center - right * halfWidth + up * halfHeight;
+        }
+        for (int plane = 0; plane < 2; ++plane)
+        {
+            for (int corner = 0; corner < 4; ++corner)
+            {
+                debugDraw.AddLine(corners[plane][corner], corners[plane][(corner + 1) % 4], color, DebugDrawDepth::Overlay);
+            }
+        }
+        for (int corner = 0; corner < 4; ++corner)
+        {
+            debugDraw.AddLine(corners[0][corner], corners[1][corner], color, DebugDrawDepth::Overlay);
+        }
+    }
+} // namespace Game::Debug
+
+#endif // NORVES_BUILD_DEVELOPMENT
