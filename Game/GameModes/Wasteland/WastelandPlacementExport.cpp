@@ -1,8 +1,10 @@
 ﻿#include "GameModes/Wasteland/WastelandPlacementExport.h"
 
 #include "Core/Public/Container/Span.h"
+#include "Core/Public/Engine/NorvesEngine.h"
 #include "Core/Public/FileStream/FileStream.h"
 #include "Core/Public/Logging/LogMacros.h"
+#include "Core/Public/Platform/RuntimePaths.h"
 #include "Core/Public/Text/JsonDocument.h"
 
 #include <algorithm>
@@ -55,18 +57,10 @@ namespace Game::GameModes::WastelandPlacementExport
             }
         }
 
-        /// リポジトリの根を基準にしたパス。作業ディレクトリは実行ファイルのディレクトリになるので、相対パスはリポジトリの根から
+        /// 内容のルート（資産のルートの親。開発ではリポジトリの根）を基準にしたパス。作業ディレクトリは実行ファイルのディレクトリになるので、相対パスは内容のルートから
         String ResolvePath(const String &path)
         {
-            const bool bAbsolute = (path.size() >= 2 && path[1] == ':') || (!path.empty() && (path[0] == '/' || path[0] == '\\'));
-#if defined(NORVES_SOURCE_ASSET_DIR)
-            if (!bAbsolute)
-            {
-                return String(NORVES_SOURCE_ASSET_DIR) + "/../" + path;
-            }
-#endif
-            (void)bAbsolute;
-            return path;
+            return NorvesLib::Core::GEngine.GetRuntimePaths().ResolveContentPath(path);
         }
 
         /// path の最後の区切りの後ろ（ファイルの名前）

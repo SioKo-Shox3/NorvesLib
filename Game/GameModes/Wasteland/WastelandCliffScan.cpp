@@ -1,6 +1,8 @@
 ﻿#include "GameModes/Wasteland/WastelandCliffScan.h"
 
 #include "Core/Public/Container/Span.h"
+#include "Core/Public/Engine/NorvesEngine.h"
+#include "Core/Public/Platform/RuntimePaths.h"
 #include "Core/Public/Text/JsonDocument.h"
 
 #include <cmath>
@@ -77,12 +79,8 @@ namespace Game::GameModes::WastelandCliffScan
 
     String TablePath()
     {
-#if defined(NORVES_SOURCE_ASSET_DIR)
-        // 作業ディレクトリは実行ファイルのディレクトリのことがあるので、リポジトリの Assets の隣を基準に探す
-        return String(NORVES_SOURCE_ASSET_DIR) + "/../" + kTableRelativePath;
-#else
-        return String(kTableRelativePath);
-#endif
+        // 作業ディレクトリは実行ファイルのディレクトリのことがあるので、内容のルート（資産のルートの親）を基準に探す
+        return NorvesLib::Core::GEngine.GetRuntimePaths().ResolveContentPath(String(kTableRelativePath));
     }
 
     bool LoadTable(Table &outTable, String &outError)

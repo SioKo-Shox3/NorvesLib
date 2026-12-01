@@ -4,11 +4,13 @@
 #include "Core/Public/Component/LightIntensityUnit.h"
 #include "Core/Public/Component/MeshComponent.h"
 #include "Core/Public/Engine/Engine.h"
+#include "Core/Public/Engine/NorvesEngine.h"
 #include "Core/Public/GameMode/GameModeContext.h"
 #include "Core/Public/GameMode/GameModeScope.h"
 #include "Core/Public/Logging/LogMacros.h"
 #include "Core/Public/Object/Entity.h"
 #include "Core/Public/Object/World.h"
+#include "Core/Public/Platform/RuntimePaths.h"
 #include "Core/Public/Rendering/ProceduralMeshGenerator.h"
 #include "Core/Public/Rendering/RenderResources.h"
 #include "Core/Public/Rendering/RenderWorld.h"
@@ -41,12 +43,8 @@ namespace Game::GameModes::WastelandCommonLight
 
         String DefinitionPath()
         {
-#if defined(NORVES_SOURCE_ASSET_DIR)
-            // 作業ディレクトリは実行ファイルのディレクトリのことがあるので、リポジトリの Assets の隣を基準に探す
-            return String(NORVES_SOURCE_ASSET_DIR) + "/../" + kDefinitionRelativePath;
-#else
-            return String(kDefinitionRelativePath);
-#endif
+            // 作業ディレクトリは実行ファイルのディレクトリのことがあるので、内容のルート（資産のルートの親）を基準に探す
+            return NorvesLib::Core::GEngine.GetRuntimePaths().ResolveContentPath(String(kDefinitionRelativePath));
         }
 
         bool ReadFileBytes(const String &path, VariableArray<uint8_t> &outBytes)
