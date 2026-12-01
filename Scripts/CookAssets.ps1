@@ -237,7 +237,8 @@ function Get-StringField {
 # 地形のスペックの recipe.paint[].path が指すペイントの PNG を、変更の検出に使うパスの並び（recipe.paint の順）で返す。
 # パスの解き方は AssetCook の ReadSpecPath（Tools/AssetCook/TerrainSpec.cpp）と同じ: 完全な絶対パスはそのまま、
 # 相対パスは地形のスペックの置き場所が基準で、ルートだけ・ドライブだけの半端なパスは拒否する。
-# 返すのはリポジトリ相対パスで、別のドライブや \\?\ の形などで相対化できなければ絶対パスのまま返す。ペイントが無ければ何も返さない。
+# リポジトリ相対パスを返す。別のドライブなどで相対化できなければ絶対パスのまま返す。ペイントが無ければ何も返さない。
+# \\?\ と \\.\ の形は接頭辞とルートを保ち、ルートより後ろの . と .. を字句的に畳んで絶対パスのまま返す。
 function Get-TerrainPaintStampTexts {
     param([object]$TerrainSpec, [string]$TerrainSpecPath, [string]$Context)
 
@@ -280,8 +281,35 @@ function Get-TerrainPaintStampTexts {
             throw "$paintContext の path はファイルパスとして使える文字列にしてください: $paintText（$($_.Exception.Message)）"
         }
         if ($paintPath -match '^[\\/]{2}[?.][\\/]') {
-            # \\?\ や \\.\ の形のパスは URI にできないので、相対化せず解いた絶対パスのまま返す。
-            Write-Output $paintPath
+            # \\?\ と \\.\ の形は接頭辞とルートを保ち、その後ろの . と .. を字句的に畳んで絶対パスのまま返す。
+            $prefix = $paintPath.Substring(0, 4).Replace('/', '\')
+            $segments = @($paintPath.Substring(4) -split '[\\/]')
+            $isUnc = $segments[0] -eq 'UNC'
+            if (($segments[0] -eq '') -or
+                ($isUnc -and (($segments.Count -lt 3) -or ($segments[1] -eq '') -or ($segments[2] -eq '')))) {
+                throw "$paintContext の path は完全な絶対パスか、スペックの親からの相対パスにしてください: $paintText"
+            }
+            if ($isUnc) {
+                $root = $prefix + 'UNC\' + $segments[1] + '\' + $segments[2] + '\'
+                $firstSegment = 3
+            }
+            else {
+                $root = $prefix + $segments[0] + '\'
+                $firstSegment = 1
+            }
+            $normalizedSegments = [System.Collections.Generic.List[string]]::new()
+            for ($segmentIndex = $firstSegment; $segmentIndex -lt $segments.Count; $segmentIndex++) {
+                $segment = $segments[$segmentIndex]
+                if ($segment -eq '..') {
+                    if ($normalizedSegments.Count -gt 0) {
+                        $normalizedSegments.RemoveAt($normalizedSegments.Count - 1)
+                    }
+                }
+                elseif (($segment -ne '') -and ($segment -ne '.')) {
+                    $normalizedSegments.Add($segment)
+                }
+            }
+            Write-Output ($root + ($normalizedSegments -join '\'))
             continue
         }
         # ファイルが無くても相対化できるよう URI で求め、空白などのエスケープを戻す。
