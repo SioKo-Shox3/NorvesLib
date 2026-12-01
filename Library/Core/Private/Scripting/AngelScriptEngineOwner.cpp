@@ -99,13 +99,18 @@ namespace NorvesLib::Core::Scripting
                 return false;
             }
 
-            // コンパイル・登録の診断（行・列・本文）を捨てずに輪とログへ残す。登録できなくてもスクリプトは動くので続ける
+            // コンパイル・登録の診断（行・列・本文）を輪とログへ残すため、コールバックの登録を必須とする
             const int messageCallbackResult =
                 m_Engine->SetMessageCallback(asFUNCTION(AngelScriptEngineOwner::OnEngineMessage), this, asCALL_CDECL);
             if (messageCallbackResult < 0)
             {
-                NORVES_LOG_WARNING("Scripting", "AngelScript のメッセージのコールバックを登録できません: code=%d",
-                                   messageCallbackResult);
+                NORVES_LOG_ERROR("Scripting", "AngelScript のメッセージのコールバックを登録できません: code=%d",
+                                 messageCallbackResult);
+                if (Shutdown())
+                {
+                    m_Diagnostics.LastResult = EScriptRuntimeResult::LoadFailed;
+                }
+                return false;
             }
 
             GAngelScriptAllocatorState.Engine = m_Engine;

@@ -109,10 +109,10 @@ namespace NorvesLib::Core
         EScriptRuntimeResult BindComponent(Component::ScriptComponent& component, ScriptBindingHandle& outHandle);
         EScriptRuntimeResult UnbindComponent(ScriptBindingHandle& handle);
         EScriptRuntimeResult TickComponent(const ScriptBindingHandle& handle, float deltaSeconds);
-        /// 固定ステップの 1 歩で、束縛のスクリプトの FixedTick を呼ぶ。FixedTick を持たない束縛は何もせず Success
+        /// 指定の束縛の FixedTick を呼ぶ。無効または fault の束縛は InvalidHandle、FixedTick を持たない有効な束縛は Success
         EScriptRuntimeResult FixedTickComponent(const ScriptBindingHandle& handle, float fixedDeltaSeconds);
-        /// 束ねた World の束縛を slot の番号順に回し、FixedTick を持つものを呼ぶ（World の段 FixedTick の系 Script.FixedTick から呼ぶ）。
-        /// 1 つの束縛の失敗でほかを止めない。どれかが失敗したら ExecutionFailed
+        /// World の系 Script.FixedTick から呼ばれ、対象の束縛を slot の番号順に FixedTickComponent で呼ぶ
+        /// 1 つの束縛の失敗でほかを止めない。どれかが失敗したら ExecutionFailed、呼び出しがなければ最後の結果を変えずに Success
         EScriptRuntimeResult DispatchFixedTick(World& world, float fixedDeltaSeconds);
         /// 実行の上限を変える。初期化の前にも呼べて値を覚える。時間が負・NaN・無限なら InvalidArgument
         EScriptRuntimeResult SetExecutionLimits(const ScriptExecutionLimits& limits);

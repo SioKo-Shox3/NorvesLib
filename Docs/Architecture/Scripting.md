@@ -24,7 +24,8 @@ Memory lifecycle は本 phase の対象外である。global allocation と stat
 ## コンパイルの診断
 
 `AngelScriptEngineOwner::Initialize` はエンジンを作った直後に `SetMessageCallback` でメッセージのコールバックを
-登録する。AngelScript がコンパイルと型の登録で出す診断は、{section, row, col, type, text} に通し番号を付けて
+登録する。登録に失敗した場合は初期化を中断する。
+AngelScript がコンパイルと型の登録で出す診断は、{section, row, col, type, text} に通し番号を付けて
 64 件の輪 `ScriptDiagnostics` に積む。満杯になると古いものから上書きし、通し番号は Initialize で数え直す。
 同時にログへ 1 行出す。
 
@@ -44,10 +45,13 @@ error と warning は警告、info は情報のログとして出す。GameThrea
 の 1 か所から探す。FixedTick を持たないスクリプトの動きは変わらない。
 
 `ScriptRuntime::Initialize` は `ScriptComponent::RegisterTick` の直後に `ScriptComponent::RegisterFixedTick` を呼び、
-World の段 `FixedTick` に GameThreadOnly の系 `Script.FixedTick` を 1 度だけ登録する(登録済みなら `FindSystem` で
-見つけて何もしない)。系は `ScriptRuntime::DispatchFixedTick` を呼び、束縛を slot の番号順に回して
-`FixedTickComponent` を呼ぶ。呼ぶのは、BeginPlay 済みで Tick が有効な Component と、同じ World にいる Tick が有効な
-持ち主の束縛だけで、fault の束縛とこの歩の途中で束ねた束縛は飛ばす。1 つの束縛の失敗でほかは止めない。
+World の段 `FixedTick` に GameThreadOnly の系 `Script.FixedTick` を登録する。登録済みの系はそのまま使い、登録が
+必要なときに失敗すると初期化を中断する。系は `ScriptRuntime::DispatchFixedTick` を呼び、`DispatchFixedTick` は
+対象の束縛を slot の番号順に `FixedTickComponent` で呼ぶ。対象は、BeginPlay 済みで有効かつ Tick が有効な Component の
+束縛に限る。持ち主は同じ World に属し、階層上で有効かつ Tick が有効である必要がある。Component または持ち主が
+破棄予約済みの場合や、FixedTick を持たない束縛、fault の束縛、この歩の途中で束ねた束縛は飛ばす。
+失敗した束縛があっても残りの呼び出しを続け、歩の結果は `ExecutionFailed` にする。呼び出しがなかった歩は
+最後の結果を変えずに `Success` を返す。
 
 固定ステップの 1 歩の順は次のとおり(`ApplicationProcessor::AdvanceFixedSimulation`)。
 
@@ -72,20 +76,33 @@ World の段 `FixedTick` に GameThreadOnly の系 `Script.FixedTick` を 1 度�
 使い回す。呼び出しの後は `Unprepare` して関数とオブジェクトの参照を離す。同じ束縛の呼び出しの中から同じ束縛を
 呼んだとき(入れ子)だけ、一時のコンテキストを作って終わったら捨てる。コンテキストは束縛を解放するときに返す。
 
-コンテキストには `SetLineCallback` で行のコールバックを付け、8 行ごとに時計を読む。1 回の呼び出しが
-`ScriptExecutionLimits::TimeBudgetMilliseconds`(既定 2 ms。仮の値。0 で無制限)を越えたら `Abort` し、
-次のログを出してその束縛だけを fault にする。ほかの束縛は動き続ける。
+コンテキストには `SetLineCallback` で行のコールバックを付け、最初の行と以降 8 行ごとに時計を読む。
+`ScriptExecutionLimits::TimeBudgetMilliseconds`(既定 2 ms。仮の値。0 で無制限)の期限に達したら `Abort` する。
+束縛の呼び出しでは `Execute` から戻った直後にも期限を確かめる。時間切れのときは次のログを出して
+`ExecutionFailed` を返し、その束縛を fault にする。
 
 ```
 SCRIPT_TIMEOUT path=<スクリプトのパス> class=<クラス名> function=<関数名> budget_ms=<上限> elapsed_ms=<経過>
 ```
 
-深い再帰は `asEP_MAX_STACK_SIZE`(`ScriptExecutionLimits::MaxStackBytes`。既定 1 MiB。0 は AngelScript の既定の
-無制限)でスクリプトの例外にして止める。スクリプトの例外は次のログを出して、その束縛を fault にする。
+`SetContextCallbacks` で、AngelScript が `Build` のグローバル変数の初期化や `CreateScriptObject` のコンストラクタ、
+デストラクタのために内部で要求するコンテキストにも同じ時間上限を適用し、返却時にも期限を確かめる。
+グローバル変数の初期化またはコンストラクタが時間切れになると、初回の束縛でも再読込でも候補を破棄する。
+再読込ではその版を拒否し、前の版の束縛を動かし続ける。再読込で差し替えた後の BeginPlay が時間切れになった場合は、
+新しい束縛が fault になる。
+
+深い再帰は、呼び出し段数の `asEP_MAX_CALL_STACK_SIZE`(`ScriptExecutionLimits::MaxCallStackDepth`。既定 1024)と
+スタック容量の `asEP_MAX_STACK_SIZE`(`ScriptExecutionLimits::MaxStackBytes`。既定 1 MiB。0 で無制限)の両方で制限する。
+束縛の呼び出しでスクリプトの例外が起きると、次のログを出してその束縛を fault にする。
 
 ```
 SCRIPT_EXCEPTION path=<スクリプトのパス> class=<クラス名> function=<関数名> line=<行> text=<例外の本文>
 ```
 
 上限は `ScriptRuntime::SetExecutionLimits` で変え、`GetExecutionLimits` で読む。初期化の前にも呼べて値を覚え、
-初期化済みならスタックの上限をすぐエンジンへ当てる。時間が負・NaN・無限なら `InvalidArgument` を返す。
+初期化済みなら両方のスタック上限をすぐエンジンへ当てる。時間が負・NaN・無限、スタック容量が 1〜3 バイト、
+または呼び出し段数が 0 の場合は `InvalidArgument` を返す。
+
+メッセージのコールバック、コンテキストのコールバック、両方のスタック上限、固定ステップの系は初期化に必須である。
+いずれかを設定または登録できなければエンジンを閉じ、初期化は `LoadFailed` を返す。エンジンを閉じられない
+場合は `ExecutionFailed` を返し、後始末を保留する。
