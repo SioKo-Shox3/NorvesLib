@@ -10013,7 +10013,7 @@
 - notes: ロードマップ 3304 行（3 可視化）と完了条件 3418 行。選定課題 G18-S7（デバッグのフリーカメラ）は、新しいカメラを作らず `FreeFlyCameraController`（SCN-FREE-CAMERA が足した入力の部品。シーンごとの `Game/Scenes/FreeCameraRig` もこれを使う）を上書きの形で使う。シーンが既に自由飛行のカメラを持つときは、上書きを有効にしても二重に動かさない。時刻の固定は `G18-GR99-TUNING-GROUPS`（GR49）。今のデバッグ描画は `SCN-ECS-FIF-DEBUGDRAW` で借りる形になっているので、その約束（パスを書く人向けの約束）に合わせる。危険地帯（RenderThread の描画のパス・ApplicationProcessor）なので評価者を通す。既定の起動画面は、可視化を有効にしないかぎり変えない（絶対規則 7）。試験を足す理由: 上限を超えた線が黙って消え、固定ステップの中で描いた重複は数えないと気づけない。
 
 ## G18-GR99-DEBUG-OVERLAY: 描画のグラフの名前つきのテクスチャを、名前で選んで全画面に色・ヒートマップ・ベクトルの色相で重ねて見られる汎用のデバッグ表示を足す
-- status: todo
+- status: blocked
 - gr: GR99
 - done-when: (1) `DebugOverlayPass`(`Library/Core/Private/Rendering/DebugOverlayPass.h`・`.cpp`。IViewPass と IRenderGraphPass)と `Assets/Shaders/debug_overlay.frag` を足す。選んだ名前の 2D テクスチャを、RenderGraph の読むだけの `HasNamedTexture` で確かめてから `RenderGraphBuilder::TryReadTexture` で読む。それを RGB・1 チャンネルのヒートマップ(範囲の最小・最大を指定)・2 成分のベクトルの色相の 3 つの形で、SceneView の後段の束の UpscalePass の後・DebugDrawPass の前に全画面で描く。公開されていない名前・バッファの名前・標本にできない形式では何も描かず、選択ごとに 1 回だけログに出す。選ばないフレームではパスを無効のままにして、グラフに登録しない(描画の結果も GPU の時間も今と同じ)。(2) 選び方は 2 つ。ImGui のコンボ(そのフレームに公開された名前の一覧)と、起動引数 `--debug-overlay=<名前>[:rgb|heat|vector][:最小,最大]`。起動引数は純関数 `ParseDebugOverlaySpec` で解析し、空の名前・知らない形・不正な範囲は拒否してログに出す。既存の `GBufferVelocity` を名前で選べる。選択は GameThread → RenderingCoordinator → FramePacket → ViewRenderContext → SceneView と、値の写しで渡す。(3) 新しい処理は全部 `NORVES_ENABLE_STATS` の中に置き、Release には入れない。(4) 名前の約束を `Docs/Architecture/RenderingFlow.md` に書く。風・濡れ・草の状態・シェルの数・雨の遮蔽などは、各機能のパスがこの名前で RenderGraph にテクスチャを公開するだけで表示できる。今の `DebugViewMode`(RenderTypes.h)の enum は増やさない。(5) Game の Debug ビルドが通り、debug_overlay.frag が glslc でコンパイルできる。試験は作らない。見た目は人がゲームで確かめる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
