@@ -10530,7 +10530,7 @@
 - アプリの起動は要らない。ビルドと単体の試験で確かめられるので、`check: launch` は付けていない。
 
 ## CORE-MULTICAST-REENTRANT: MulticastDelegate::Broadcast を、配送中に購読を足しても外しても壊れない形にする
-- status: todo
+- status: done
 - done-when: `Library/Core/Public/Delegate/MulticastDelegate.h` の `Broadcast` は今、`m_Delegates` を範囲 for でそのまま回している。受け手が配送中に `Remove`・`Clear`・`Add` を呼ぶと、反復子が無効になる(未定義の動作)。これを次の約束を守る形に変える。
   - 配送中に自分やほかの受け手を `Remove` しても、`Clear` しても、未定義の動作にならない。外された受け手は、その配送の残りでは呼ばれない(外して破棄した受け手を同じ配送で呼ばない)。
   - 配送を始めた時点で登録されていて、外されなかった受け手は、登録の順に 1 回ずつ呼ばれる。
