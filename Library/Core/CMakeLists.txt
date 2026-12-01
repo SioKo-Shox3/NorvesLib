@@ -461,6 +461,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/VisibilitySwRaster.cpp
     Private/Rendering/GBufferDebugPass.h
     Private/Rendering/GBufferDebugPass.cpp
+    Private/Rendering/DebugOverlayPass.h
     Private/Rendering/DebugOverlayPass.cpp
     Private/Rendering/VisibilityResolvePass.cpp
     Private/Rendering/VisibilityMaterialTable.cpp

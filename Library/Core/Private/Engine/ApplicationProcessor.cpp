@@ -705,6 +705,25 @@ namespace
         return false;
     }
 
+#if NORVES_ENABLE_STATS
+    // --debug-overlay=<名前>[:rgb|heat|vector][:最小,最大]: 描画のグラフの名前つきテクスチャを全画面に重ねる（統計が有効な構成だけ）。
+    // 値の解析は Rendering::ParseDebugOverlaySpec。不正なら false で、理由を outError に入れる。
+    bool TryParseDebugOverlayOption(const String& argument,
+                                    NorvesLib::Core::Rendering::DebugOverlaySelection& outSelection,
+                                    String& outError,
+                                    bool& bMatched)
+    {
+        const String prefix = TEXT("--debug-overlay=");
+        bMatched = argument.size() >= prefix.size() &&
+                   argument.substr(0, prefix.size()) == prefix;
+        if (!bMatched)
+        {
+            return false;
+        }
+        return NorvesLib::Core::Rendering::ParseDebugOverlaySpec(argument.substr(prefix.size()), outSelection, &outError);
+    }
+#endif
+
     // --capture-png=<path> を読む。値が空なら不正。
     bool TryParseCapturePngOption(const String& argument, String& outPath, bool& bMatched)
     {
@@ -1364,6 +1383,10 @@ namespace NorvesLib::Core::Engine
         float filmGrainStrength = 0.0f;
         uint32_t filmGrainSeed = 0u;
         bool bFilmGrainRequested = false;
+#if NORVES_ENABLE_STATS
+        Rendering::DebugOverlaySelection debugOverlaySelection;
+        bool bDebugOverlayRequested = false;
+#endif
         Rendering::PathTracingSequenceFrameSettings pathTracingSequenceFrame;
         const VariableArray<String> &args = config.Arguments;
         int windowWidth = config.WindowWidth;
@@ -1625,6 +1648,26 @@ namespace NorvesLib::Core::Engine
             {
                 LOG_WARNING("ApplicationProcessor runtime option --tone-map ignored: value must be 'aces' or 'aces20-lut'");
             }
+
+#if NORVES_ENABLE_STATS
+            bool bMatchedDebugOverlay = false;
+            String debugOverlayError;
+            if (TryParseDebugOverlayOption(args[i], debugOverlaySelection, debugOverlayError, bMatchedDebugOverlay))
+            {
+                bDebugOverlayRequested = true;
+                LOG_INFO("ApplicationProcessor runtime option debug_overlay name=%s mode=%s min=%g max=%g",
+                         debugOverlaySelection.Name.c_str(),
+                         Rendering::DebugOverlayModeToString(debugOverlaySelection.Mode),
+                         static_cast<double>(debugOverlaySelection.RangeMin),
+                         static_cast<double>(debugOverlaySelection.RangeMax));
+            }
+            else if (bMatchedDebugOverlay)
+            {
+                LOG_WARNING("ApplicationProcessor runtime option --debug-overlay ignored: %s"
+                            "（<名前>[:rgb|heat|vector][:最小,最大] の形にする）",
+                            debugOverlayError.c_str());
+            }
+#endif
 
             bool bMatchedFilmGrain = false;
             if (TryParseFilmGrainOption(args[i], filmGrainStrength, filmGrainSeed, bMatchedFilmGrain))
@@ -1921,6 +1964,12 @@ namespace NorvesLib::Core::Engine
 
             auto &coordinator = GEngine->GetRenderWorld().GetRenderingCoordinator();
             coordinator.SetBoardInstanceBatchingEnabled(bBoardInstanceBatchingEnabled);
+#if NORVES_ENABLE_STATS
+            if (bDebugOverlayRequested)
+            {
+                coordinator.SetDebugOverlaySelection(debugOverlaySelection);
+            }
+#endif
 
             if (bToneMapOperatorRequested &&
                 !ApplyMainViewToneMapOperator(coordinator.GetMainSceneView().get(), toneMapOperator))

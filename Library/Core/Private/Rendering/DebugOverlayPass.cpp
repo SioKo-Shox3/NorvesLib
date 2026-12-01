@@ -1,11 +1,25 @@
-﻿// 名前つきテクスチャのデバッグ表示: 選択の解析・名前の照合・名前の一覧の板の実装
+﻿// 名前つきテクスチャのデバッグ表示: 選択の解析・名前の照合・名前の一覧の板と、全画面に重ねるパスの実装
 //
-// 起動引数 --debug-overlay= の値の解析（純関数）と、RenderThread が書いた名前の一覧を GameThread が読む板を置く。
+// 起動引数 --debug-overlay= の値の解析（純関数）、RenderThread が書いた名前の一覧を GameThread が読む板、
+// 選んだ名前のテクスチャを最後の出力の前に全画面で描く DebugOverlayPass を置く。
 // 統計が有効な構成（NORVES_ENABLE_STATS。Debug・RelWithDebInfo）だけに存在し、Release の Core には入らない。
 
-#include "Rendering/DebugOverlay.h"
+#include "DebugOverlayPass.h"
 
 #if NORVES_ENABLE_STATS
+
+#include "Logging/LogMacros.h"
+#include "Rendering/FrameResourceOwner.h"
+#include "Rendering/RenderGraph/RenderGraph.h"
+#include "Rendering/RenderGraph/RenderGraphBuilder.h"
+#include "Rendering/RenderGraph/RenderGraphResourceNames.h"
+#include "Rendering/RenderGraph/RenderGraphResources.h"
+#include "Rendering/ShaderManager.h"
+#include "Rendering/ViewRenderContext.h"
+#include "RHI/FormatInfo.h"
+#include "RHI/IDevice.h"
+#include "RHI/IFramebuffer.h"
+#include "RHI/ITexture.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -217,6 +231,344 @@ namespace NorvesLib::Core::Rendering
         Thread::ScopedLock lock(m_Mutex);
         outNames = m_Names;
         return m_FrameNumber;
+    }
+
+    // ========================================
+    // DebugOverlayPass
+    // ========================================
+
+    namespace
+    {
+        // debug_overlay.frag の binding 1（std140 の vec4 1 つ）
+        struct DebugOverlayGpuParams
+        {
+            float Params[4] = {0.0f, 0.0f, 1.0f, 0.0f};
+        };
+        static_assert(sizeof(DebugOverlayGpuParams) == 16, "debug_overlay.frag の DebugOverlayParams と同じ大きさにする");
+
+        RHI::DescriptorSetDesc CreateDescriptorSetDesc()
+        {
+            RHI::DescriptorSetDesc desc;
+            desc.bindings.push_back({0, RHI::ResourceBindType::CombinedImageSampler, RHI::ShaderStage::Pixel});
+            desc.bindings.push_back({1, RHI::ResourceBindType::ConstantBuffer, RHI::ShaderStage::Pixel});
+            return desc;
+        }
+
+        // sampler2D と texelFetch で浮動小数として読める 2D のテクスチャか。読めなければ理由を返す
+        const char* FindUnsampleableReason(const RHI::ITexture& texture)
+        {
+            const RHI::Format format = texture.GetFormat();
+            const RHI::FormatInfo& info = RHI::GetFormatInfo(format);
+            if (format == RHI::Format::UNKNOWN)
+            {
+                return "形式が分からない";
+            }
+            if (info.bUnsignedInteger)
+            {
+                return "整数の形式は浮動小数として標本にできない";
+            }
+            if (info.bStencil)
+            {
+                return "ステンシル付きの深度の形式は標本にしない";
+            }
+            if (texture.IsCubemap() || texture.GetDepth() > 1u || texture.GetArraySize() > 1u)
+            {
+                return "2D のテクスチャでない（キューブ・3D・配列）";
+            }
+            if ((static_cast<uint32_t>(texture.GetUsage()) & static_cast<uint32_t>(RHI::ResourceUsage::ShaderRead)) == 0u)
+            {
+                return "シェーダーから読む用途で作られていない";
+            }
+            if (texture.GetWidth() == 0u || texture.GetHeight() == 0u)
+            {
+                return "大きさが 0";
+            }
+            return nullptr;
+        }
+    } // namespace
+
+    DebugOverlayPass::~DebugOverlayPass()
+    {
+        Shutdown();
+    }
+
+    bool DebugOverlayPass::Initialize(ViewRenderContext& context)
+    {
+        (void)context;
+        // 後段の束は無効のパスも起動時に初期化するので、ここでは何も作らない
+        // （選ばないかぎり資源を作らない。初めて選ばれたフレームに EnsureShaders で作る）
+        m_bInitialized = true;
+        return true;
+    }
+
+    void DebugOverlayPass::Shutdown()
+    {
+        m_Framebuffer.reset();
+        m_Pipeline.reset();
+        m_RenderPass.reset();
+        m_Sampler.reset();
+        m_DescriptorSetLayout.reset();
+        m_FragmentShader.reset();
+        m_VertexShader.reset();
+        m_ColorFormat = RHI::Format::UNKNOWN;
+        m_bShadersTried = false;
+        m_PresentationColorHandle = {};
+        m_SourceHandle = {};
+        m_bInitialized = false;
+    }
+
+    void DebugOverlayPass::SetSelection(const DebugOverlaySelection& selection)
+    {
+        if (selection != m_Selection)
+        {
+            m_Selection = selection;
+            m_bProblemLogged = false;
+        }
+    }
+
+    void DebugOverlayPass::LogProblemOnce(const char* key, const char* reason)
+    {
+        if (m_bProblemLogged)
+        {
+            return;
+        }
+        m_bProblemLogged = true;
+        NORVES_LOG_WARNING("DebugOverlayPass", "%s name=%s mode=%s デバッグ表示を描かない: %s",
+                           key, m_Selection.Name.c_str(), DebugOverlayModeToString(m_Selection.Mode), reason);
+    }
+
+    bool DebugOverlayPass::EnsureShaders(const ViewRenderContext& context)
+    {
+        if (m_bShadersTried)
+        {
+            return m_VertexShader && m_FragmentShader && m_DescriptorSetLayout && m_Sampler;
+        }
+        m_bShadersTried = true;
+        if (!context.Device || !context.ShaderMgr)
+        {
+            return false;
+        }
+
+        m_VertexShader = context.ShaderMgr->LoadShader("fullscreen.vert", RHI::ShaderStage::Vertex);
+        m_FragmentShader = context.ShaderMgr->LoadShader("debug_overlay.frag", RHI::ShaderStage::Pixel);
+        m_DescriptorSetLayout = context.Device->GetOrCreateDescriptorSetLayout(CreateDescriptorSetDesc());
+
+        // 値をそのまま見るのでフィルターしない（texelFetch で読む）
+        RHI::SamplerDesc samplerDesc;
+        samplerDesc.filterMin = RHI::FilterMode::Point;
+        samplerDesc.filterMag = RHI::FilterMode::Point;
+        samplerDesc.filterMip = RHI::FilterMode::Point;
+        samplerDesc.addressU = RHI::TextureAddressMode::Clamp;
+        samplerDesc.addressV = RHI::TextureAddressMode::Clamp;
+        samplerDesc.addressW = RHI::TextureAddressMode::Clamp;
+        m_Sampler = context.Device->CreateSampler(samplerDesc);
+
+        if (!m_VertexShader || !m_FragmentShader || !m_DescriptorSetLayout || !m_Sampler)
+        {
+            NORVES_LOG_ERROR("DebugOverlayPass", "DEBUG_OVERLAY_INIT_FAILED シェーダー・記述子セットのレイアウト・サンプラーを用意できない。デバッグ表示は描かない");
+            return false;
+        }
+        return true;
+    }
+
+    void DebugOverlayPass::Declare(RenderGraphBuilder& builder)
+    {
+        m_PresentationColorHandle = {};
+        m_SourceHandle = {};
+        if (!m_Selection.IsActive())
+        {
+            return;
+        }
+        const ViewRenderContext* context = builder.GetContext();
+        if (!context || !context->Graph)
+        {
+            return;
+        }
+        if (!EnsureShaders(*context))
+        {
+            LogProblemOnce("DEBUG_OVERLAY_INIT_FAILED", "シェーダーを用意できない");
+            return;
+        }
+
+        // このパスより前に宣言されたパスがテクスチャとして公開した名前から選ぶ（完全一致を優先し、無ければ「.」を除いて合う名前）
+        const Container::StringView selectedName(m_Selection.Name);
+        Identity sourceName;
+        bool bExact = false;
+        context->Graph->ForEachNamedTexture([&](const Identity& name) {
+            if (bExact)
+            {
+                return;
+            }
+            const Container::StringView graphName = name.GetView();
+            if (graphName == selectedName)
+            {
+                sourceName = name;
+                bExact = true;
+            }
+            else if (!sourceName.IsValid() && DebugOverlayNameMatches(graphName, selectedName))
+            {
+                sourceName = name;
+            }
+        });
+        if (!sourceName.IsValid() || !context->Graph->HasNamedTexture(sourceName))
+        {
+            if (!m_bProblemLogged && builder.HasBuffer(Identity(m_Selection.Name)))
+            {
+                LogProblemOnce("DEBUG_OVERLAY_NOT_TEXTURE", "この名前はバッファでテクスチャではない");
+            }
+            else
+            {
+                LogProblemOnce("DEBUG_OVERLAY_MISSING",
+                               "このフレームの描画のグラフに、この名前のテクスチャが公開されていない（Upscale より前のパスが公開した名前だけを選べる）");
+            }
+            return;
+        }
+
+        RGTextureHandle presentationHandle;
+        if (!builder.TryGetTexture(RenderGraphResourceNames::PresentationColor, presentationHandle))
+        {
+            return;
+        }
+        RGTextureHandle sourceHandle;
+        if (!builder.TryGetTexture(sourceName, sourceHandle) || !sourceHandle.IsValid())
+        {
+            LogProblemOnce("DEBUG_OVERLAY_MISSING", "この名前のテクスチャを引けない");
+            return;
+        }
+        if (sourceHandle == presentationHandle)
+        {
+            LogProblemOnce("DEBUG_OVERLAY_SAME_TARGET", "描き先（PresentationColor）と同じ資源は読めない");
+            return;
+        }
+
+        if (!builder.TryReadTexture(sourceName, sourceHandle, RHI::ResourceState::ShaderResource))
+        {
+            return;
+        }
+        if (!builder.TryLoadStoreColorAttachment(RenderGraphResourceNames::PresentationColor, presentationHandle,
+                                                 RHI::AttachmentLoadOp::Load, RHI::AttachmentStoreOp::Store,
+                                                 RHI::ResourceState::RenderTarget, RHI::ResourceState::ShaderResource))
+        {
+            return;
+        }
+        m_SourceHandle = sourceHandle;
+        m_PresentationColorHandle = presentationHandle.ToResourceHandle();
+        builder.ExportTexture(RenderGraphResourceNames::PresentationColor, presentationHandle);
+        builder.PreserveInsertionOrder();
+    }
+
+    bool DebugOverlayPass::PrepareResources(RHI::IDevice& device, const RHI::TexturePtr& target)
+    {
+        // 添付の用途と状態は一定なので、形式が同じ描画先ではパイプラインを共有できる
+        if (!m_Pipeline || m_ColorFormat != target->GetFormat())
+        {
+            RHI::AttachmentDesc color;
+            color.format = target->GetFormat();
+            color.clear = false;
+            color.loadOp = RHI::AttachmentLoadOp::Load;
+            color.storeOp = RHI::AttachmentStoreOp::Store;
+            color.initialState = RHI::ResourceState::RenderTarget;
+            color.finalState = RHI::ResourceState::ShaderResource;
+            RHI::RenderPassDesc passDesc;
+            passDesc.colorAttachments.push_back(color);
+            const RHI::RenderPassPtr renderPass = device.CreateRenderPass(passDesc);
+            if (!renderPass)
+            {
+                NORVES_LOG_ERROR("DebugOverlayPass", "レンダーパスを作成できません");
+                return false;
+            }
+
+            // 選んだ値で全画面を上書きする（合成しない）
+            RHI::BlendAttachmentDesc blend;
+            blend.blendEnable = false;
+
+            RHI::GraphicsPipelineDesc pipelineDesc;
+            pipelineDesc.vertexShader = m_VertexShader;
+            pipelineDesc.pixelShader = m_FragmentShader;
+            pipelineDesc.rasterState.cullMode = RHI::CullMode::None;
+            pipelineDesc.depthStencilState.depthTestEnable = false;
+            pipelineDesc.depthStencilState.depthWriteEnable = false;
+            pipelineDesc.blendState.attachments.push_back(blend);
+            pipelineDesc.descriptorSetLayouts.push_back(CreateDescriptorSetDesc());
+            pipelineDesc.renderPass = renderPass;
+            m_Pipeline = device.CreateGraphicsPipeline(pipelineDesc);
+            if (!m_Pipeline)
+            {
+                NORVES_LOG_ERROR("DebugOverlayPass", "描画パイプラインを作成できません");
+                return false;
+            }
+            m_RenderPass = renderPass;
+            m_ColorFormat = color.format;
+            m_Framebuffer.reset();
+        }
+
+        if (!m_Framebuffer || m_Framebuffer->GetColorAttachment(0) != target ||
+            m_Framebuffer->GetWidth() != target->GetWidth() || m_Framebuffer->GetHeight() != target->GetHeight())
+        {
+            RHI::FramebufferDesc desc;
+            desc.renderPass = m_RenderPass;
+            desc.colorTargets.push_back(target);
+            desc.width = target->GetWidth();
+            desc.height = target->GetHeight();
+            m_Framebuffer = device.CreateFramebuffer(desc);
+            if (!m_Framebuffer)
+            {
+                NORVES_LOG_ERROR("DebugOverlayPass", "フレームバッファを作成できません");
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void DebugOverlayPass::Execute(RenderGraphResources& resources, ViewRenderContext& context)
+    {
+        if (!m_PresentationColorHandle.IsValid() || !m_SourceHandle.IsValid() || !context.Device ||
+            !context.FrameResources)
+        {
+            return;
+        }
+        const RHI::TexturePtr target = resources.GetTexture(m_PresentationColorHandle);
+        if (!target || target->GetWidth() == 0u || target->GetHeight() == 0u ||
+            !PrepareResources(*context.Device, target))
+        {
+            return;
+        }
+
+        const uint32_t width = target->GetWidth();
+        const uint32_t height = target->GetHeight();
+        RHI::Viewport viewport;
+        viewport.width = static_cast<float>(width);
+        viewport.height = static_cast<float>(height);
+        const RHI::ScissorRect scissor{0, 0, static_cast<int32_t>(width), static_cast<int32_t>(height)};
+
+        const RHI::TexturePtr source = resources.GetTexture(m_SourceHandle);
+        const char* unsampleableReason = source ? FindUnsampleableReason(*source) : "テクスチャの実体が無い";
+        if (unsampleableReason)
+        {
+            LogProblemOnce("DEBUG_OVERLAY_UNSAMPLEABLE", unsampleableReason);
+            // 描けない場合も添付をロードして保存し、宣言した最終状態に戻す
+            context.EnqueueFullscreenPass(m_RenderPass, m_Framebuffer, viewport, scissor, nullptr, nullptr);
+            return;
+        }
+
+        DebugOverlayGpuParams params;
+        params.Params[0] = static_cast<float>(static_cast<uint32_t>(m_Selection.Mode));
+        params.Params[1] = m_Selection.RangeMin;
+        params.Params[2] = m_Selection.RangeMax;
+        params.Params[3] = 0.0f;
+        const auto constants = context.FrameResources->AllocateConstants(params);
+        const auto descriptor = context.FrameResources->AllocateDescriptorSet(m_DescriptorSetLayout);
+        if (!constants.IsValid() || !descriptor.IsValid())
+        {
+            NORVES_LOG_ERROR("DebugOverlayPass", "定数または記述子セットを借りられません");
+            context.EnqueueFullscreenPass(m_RenderPass, m_Framebuffer, viewport, scissor, nullptr, nullptr);
+            return;
+        }
+        descriptor.Set->BindTexture(0, source);
+        descriptor.Set->BindSampler(0, m_Sampler);
+        descriptor.Set->BindConstantBuffer(1, constants.Buffer, constants.GetOffset32(), constants.GetSize32());
+        descriptor.Set->Update();
+        context.EnqueueFullscreenPass(m_RenderPass, m_Framebuffer, viewport, scissor, m_Pipeline, descriptor.Set);
     }
 
 } // namespace NorvesLib::Core::Rendering
