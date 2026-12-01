@@ -331,6 +331,11 @@
           ]
         }
       ]
+    },
+    {
+      "id": "DebugCamera",
+      "cursor": "normal",
+      "actions": []
     }
   ]
 }

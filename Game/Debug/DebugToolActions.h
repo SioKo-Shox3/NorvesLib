@@ -1,11 +1,11 @@
 ﻿#pragma once
 
 // ---------------------------------------------------------------------------
-// デバッグの道具（シミュレーションのポーズ・1 歩・フリーカメラ）の入力アクションの参照 ID
+// デバッグの道具の入力アクションとフリーカメラ専用の入力文脈の参照 ID
 //
-// 文脈は Game::InputActions::DebugContext。型と既定のキーは Assets/Config/DefaultInputBindings.json の
-// Debug の文脈に置く（キーは仮）。Debug の文脈が上にない場面（Gameplay など）では、同じ割り当てのキーを
-// DebugToolInput が受け取る。
+// アクションの型と既定の割り当ては Assets/Config/DefaultInputBindings.json の Debug 文脈に置き、
+// DebugToolInput が現在の文脈にかかわらず評価する。フリーカメラが有効な間は、アクションを持たない
+// DebugCamera 文脈を積んでシーン側のアクションを止める。
 // ---------------------------------------------------------------------------
 
 #include "Core/Public/Text/IdentityPool.h"
@@ -13,6 +13,9 @@
 namespace Game::Debug::DebugToolActions
 {
     using namespace NorvesLib::Core::literals;
+    /// フリーカメラがシーン側の入力アクションの評価を止めるために積む文脈
+    inline constexpr auto DebugCameraContext = "DebugCamera"_id;
+
     /// シミュレーションのポーズの切り替え
     inline constexpr auto DebugPause = "DebugPause"_id;
     /// ポーズ中に固定ステップを 1 つだけ進める

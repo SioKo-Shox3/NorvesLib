@@ -3,14 +3,15 @@
 // ---------------------------------------------------------------------------
 // どのシーンでも使えるデバッグのフリーカメラ
 //
-// 新しいカメラは作らず、FreeFlyCameraController で姿勢を持ち、有効な間だけ入力を消費して主カメラの位置と向きを上書きする。
-// 無効のときは何も変えない（入力の登録もしない）。シーンが自由飛行のカメラ（FreeCameraRig）を持っていても、こちらが
-// 高い順位で移動と視点の入力（移動のキーの押下・マウス・ゲームパッドのスティック）を消費し、有効にするときに下の受け手の
-// 押下を離した扱いにするので二重に動かない。露出・画角などはシーンが置いた主カメラの値を引き継ぐ。
+// FreeFlyCameraController で姿勢を持ち、有効な間に主カメラの位置と向きを上書きする。
+// 有効にするときは下の受け手の押下を取り消し、高い順位の受け手で移動と視点の入力を消費する。
+// 専用の入力文脈を積んでシーン側のアクションの評価を止め、カーソルを通常表示にする。
+// マウスは窓の実際のカーソル状態に従い、固定中は生の移動量、固定していない間は通常の移動量を使う。
+// 露出・画角などはシーンが置いた主カメラの値を引き継ぐ。
 // 使い方:
 //   Update      : handler の OnUpdate で毎フレーム呼ぶ（World が止まっている間も呼ばれる所）
 //   OnPreRender : handler の OnPreRender で呼ぶ（シーンがこのフレームに置いたカメラを覚えて、上書きし直す）
-//   Shutdown    : アプリの終了の前に呼ぶ（入力の登録を外す）
+//   Shutdown    : アプリの終了の前に呼ぶ（入力文脈と受け手を外す）
 // 上書き中は、物理の形などの距離の間引きの中心をフリーカメラの位置に置く。Camera の可視化が有効なら、
 // シーンが置いた元のカメラの位置と錐台を重ね描きで出す。開発ビルドだけ。
 // ---------------------------------------------------------------------------
@@ -50,8 +51,8 @@ namespace Game::Debug
         DebugCameraOverride(DebugCameraOverride&&) = delete;
         DebugCameraOverride& operator=(DebugCameraOverride&&) = delete;
 
-        /// 有効・無効を切り替える。有効にするとき、今の主カメラの位置と向きからコントローラーを置き、入力の受け手を登録する。
-        /// 無効にするとき、入力の登録を外し、シーンが置いた主カメラへ戻す
+        /// 有効にするときは主カメラの姿勢から始め、受け手を登録して専用の入力文脈を積む。
+        /// 無効にするときは受け手と入力文脈を外し、シーンが置いた主カメラへ戻す
         void SetEnabled(bool bEnabled);
         void Toggle() { SetEnabled(!m_bEnabled); }
         bool IsEnabled() const { return m_bEnabled; }
@@ -66,7 +67,7 @@ namespace Game::Debug
         /// 上書きする前のカメラ（シーンが置いた主カメラ）の最後の値
         const NorvesLib::Core::Rendering::CameraProxy& GetSceneCamera() const { return m_SceneCamera; }
 
-        /// 入力の登録を外して無効にする（アプリの終了・シーンの破棄の前に呼んでよい。何度呼んでもよい）
+        /// 入力文脈と受け手を外して無効にする（アプリの終了・シーンの破棄の前に呼んでよい。何度呼んでもよい）
         void Shutdown();
 
     private:
@@ -99,7 +100,9 @@ namespace Game::Debug
         void WriteOverride(NorvesLib::Core::Engine::Engine& engine);
         /// Camera の可視化が有効なら、シーンが置いた元のカメラの位置・向き・錐台を重ね描きで描く
         void DrawSceneCamera() const;
-        /// 入力の登録を外す（登録していなければ何もしない）
+        /// 入力の上書きを終えてシーンが置いた主カメラへ戻す
+        void Disable();
+        /// 積んだ入力文脈を外し、受け手の登録を解除する
         void UnregisterInput();
 
         NorvesLib::Core::Input::FreeFlyCameraController m_Controller;
@@ -107,6 +110,7 @@ namespace Game::Debug
         InputReceiver m_Receiver;
         NorvesLib::Core::Rendering::CameraProxy m_SceneCamera;
         NorvesLib::Core::Engine::Engine* m_RegisteredEngine = nullptr;
+        bool m_bContextPushed = false;
         bool m_bEnabled = false;
     };
 } // namespace Game::Debug
