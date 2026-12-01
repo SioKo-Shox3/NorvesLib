@@ -14316,3 +14316,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: スクリプトへの入力の公開（固定ステップでは `InputMapper::ConsumeFixedPress`・`ConsumeFixedButtonEvent` で取る）と add-on・API は `G18-GR98-API-CORE`。
 - Notes: 要起票: ScriptRuntime::SetExecutionLimits を BootConfig・起動引数へつなぐ(G18-GR98-RUNTIME-BASE の paths の外)
 - Notes: 試験は作らない・回さない決まりにより、元の done-when (5) の試験 3 本・試験用の `.as`・`Docs/Testing.md` は作っていない。失敗したリロードで前の版が動き続けること・無限ループが 2 ms で止まりほかの束縛が続くこと・深い再帰が止まること・FixedTick の回数が ExecutedSteps と一致することは、コードを読んで照合しただけで実行していない。スタックの上限をエンジンへ当てられないときは警告して初期化を続ける（時間の上限が深い再帰も止めるため）。時計は 8 行ごとに読む。モジュールの導入を ScriptRuntime の初期化より前へ動かすと、段 FixedTick の中でスクリプトと物理の順が入れ替わる。
+- U6 エンジンが要求するコンテキストにも時間の上限を付け、終了の直後にも期限を判定し、呼び出しの段数に上限を付ける: 着地(直し 0 回)
