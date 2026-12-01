@@ -4,6 +4,7 @@
 
 #include "Core/Public/Container/String.h"
 #include "Core/Public/Container/VariableArray.h"
+#include "Core/Public/Rendering/AovExport.h"
 
 #include <cstdint>
 
@@ -71,6 +72,13 @@ namespace Game::Debug
         void SetCaptureAov(bool bCaptureAov) { m_bCaptureAov = bCaptureAov; }
 
         /**
+         * @brief --capture-aov と併せたときの AOV の書き出しの設定（--aov-export= など）
+         *
+         * 頼んだ項目があれば、視点ごとに <視点>.export.* の EXR と PNG を書き、<視点>.aov.json に export 節を足す。
+         */
+        void SetAovExport(const NorvesLib::Core::Rendering::AovExportOptions& options) { m_AovExport = options; }
+
+        /**
          * @brief 視点ごとの PNG の横へ、同じフレームの空と霞の値を書くか（--atmosphere-dump）
          *
          * 書き出しの形式は Core の SaveCapturedAtmosphere（<視点>.atmos.json と <視点>.atmos.*.f32）。書けなければ撮影の失敗にする。
@@ -125,6 +133,7 @@ namespace Game::Debug
         Game::Scenes::SceneViewSwitch* m_pViewSwitch = nullptr;
         bool m_bCaptureHdr = false;
         bool m_bCaptureAov = false;
+        NorvesLib::Core::Rendering::AovExportOptions m_AovExport;
         bool m_bCaptureAtmosphere = false;
         bool m_bCaptureClouds = false;
         bool m_bCaptureCloudOpacity = false;
