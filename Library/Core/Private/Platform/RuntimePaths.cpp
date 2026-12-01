@@ -37,6 +37,23 @@ namespace NorvesLib::Core::Platform
             return path[0] == '/' || path[0] == '\\' || (path.size() >= 2 && path[1] == ':');
         }
 
+        /** @brief ルートの下に相対パスを '/' でつなぐ。ルートが区切りで終わる(ドライブの根 "D:/" など)ときは区切りを重ねない */
+        Container::String JoinUnderRoot(const Container::String& root, const Container::String& relativePath)
+        {
+            const char last = root.back();
+            if (last == '/' || last == '\\')
+            {
+                return root + relativePath;
+            }
+            return root + "/" + relativePath;
+        }
+
+        /** @brief パスが "Assets" という要素で始まるか("Assets"・"Assets/…"・"Assets\…") */
+        bool StartsWithAssetsElement(const Container::String& path)
+        {
+            return StartsWith(path, "Assets", 6) && (path.size() == 6 || path[6] == '/' || path[6] == '\\');
+        }
+
         /** @brief '/' 区切りに整え、末尾の区切りを除く(ドライブの根 "C:/" だけは残す) */
         Container::String NormalizeRoot(const Container::String& path)
         {
@@ -411,17 +428,26 @@ namespace NorvesLib::Core::Platform
                 relativePath = relativePath.substr(7);
             }
         }
-        return m_AssetRoot + "/" + relativePath;
+        return JoinUnderRoot(m_AssetRoot, relativePath);
     }
 
     Container::String RuntimePaths::ResolveContentPath(const Container::String& path) const
     {
-        const Container::String contentRoot = GetContentRoot();
-        if (contentRoot.empty() || path.empty() || IsRootedForJoin(path))
+        if (path.empty() || IsRootedForJoin(path))
         {
             return path;
         }
-        return contentRoot + "/" + path;
+        // "Assets" で始まるパスは選んだ資産のルートの下に置く(資産のルートの名前が Assets でなくても、その親を探さない)。
+        if (!m_AssetRoot.empty() && StartsWithAssetsElement(path))
+        {
+            return path.size() > 7 ? ResolveAssetPath(path) : m_AssetRoot;
+        }
+        const Container::String contentRoot = GetContentRoot();
+        if (contentRoot.empty())
+        {
+            return path;
+        }
+        return JoinUnderRoot(contentRoot, path);
     }
 
     Container::String RuntimePaths::ResolveExecutableRelativePath(const Container::String& path) const
