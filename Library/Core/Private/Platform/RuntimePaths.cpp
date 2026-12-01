@@ -247,7 +247,7 @@ namespace NorvesLib::Core::Platform
         }
         else if (!paths.m_CookedAssetRoot.empty())
         {
-            paths.m_CookedManifestPath = paths.m_CookedAssetRoot + "/manifest.json";
+            paths.m_CookedManifestPath = JoinUnderRoot(paths.m_CookedAssetRoot, "manifest.json");
         }
 
         // ユーザーデータ: 引数 > 環境変数 > %LOCALAPPDATA% > %TEMP%
@@ -289,7 +289,7 @@ namespace NorvesLib::Core::Platform
             paths.m_CookedAssetRoot.empty() ? RuntimePathSource::None : RuntimePathSource::Development;
         if (!paths.m_CookedAssetRoot.empty())
         {
-            paths.m_CookedManifestPath = paths.m_CookedAssetRoot + "/manifest.json";
+            paths.m_CookedManifestPath = JoinUnderRoot(paths.m_CookedAssetRoot, "manifest.json");
         }
         return paths;
     }

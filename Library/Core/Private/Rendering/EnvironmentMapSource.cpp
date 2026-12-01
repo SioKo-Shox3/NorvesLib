@@ -52,8 +52,7 @@ namespace NorvesLib::Core::Rendering
 
         const Container::String resolvedPath = GEngine.GetRuntimePaths().ResolveAssetPath(path);
 
-        NORVES_LOG_INFO("EnvironmentMap", "Loading HDR environment map...");
-        NORVES_LOG_INFO("EnvironmentMap", resolvedPath.c_str());
+        NORVES_LOG_INFO("EnvironmentMap", "HDR の環境マップを読み込みます: %s", resolvedPath.c_str());
 
         int width = 0;
         int height = 0;
