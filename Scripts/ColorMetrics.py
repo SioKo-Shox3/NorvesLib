@@ -13,14 +13,16 @@
 #                         --roi-mode include はマスクの中だけ、exclude はマスクの外だけを測る
 #   --records-dir         生成画像ごとの記録の JSON（<画像の stem>.json か、画像のファイル名を値に持つ JSON）に
 #                         color_metrics の鍵だけを足す（ほかの鍵と順・BOM・改行は保つ）
+#                         この道具の出力（tool が ColorMetrics）は記録に数えない
 #   --out                 color_metrics.json の書き出し先（ディレクトリならその中）。省けば最初の --metrics-json か最初の画像の横
-#                         記録の JSON と同じパスなら書き込まずに終了コード 2 にする。--out で別のパスを指定する
+#                         この道具の出力でないファイルが既にあるか、記録の JSON と同じパスなら書き込まずに終了コード 2 にする
+#                         --out で別のパスを指定する
 # 出力: 画像ごとに 1 行 COLOR_METRICS image=… L_p50=… C_p99=… result=pass|warn|fail、
 #       最後に COLOR_METRICS_JSON <書いたパス>。警告は標準エラーに COLOR_METRICS_WARNING で始まる行。
 # 規則の status: proposal の間は範囲外でも warn で終了コード 0。adopted は範囲外で fail になり、--enforce を付けたときだけ終了コード 1。
 # 拡張子が .jpg・.jpeg、または実際の形式が JPEG・MPO の画像は、非可逆圧縮で色が変わるので測るだけで warn にする。
 # 終了コード: 0 = 判定を通った（または proposal・--enforce なし）、1 = adopted と --enforce で範囲外、
-#             2 = 使い方・入力・規則の誤り、書き出し先と記録の衝突、numpy か Pillow が無い
+#             2 = 使い方・入力・規則の誤り、書き出し先と記録またはこの道具の出力でないファイルとの衝突、numpy か Pillow が無い
 #                 （入れ方: python -m pip install --user numpy pillow）。
 import argparse
 import json
@@ -34,6 +36,7 @@ import color_rules  # noqa: E402  標準ライブラリだけなので先に読�
 
 JPEG_EXTENSIONS = (".jpg", ".jpeg")
 OUTPUT_NAME = "color_metrics.json"
+TOOL_NAME = "ColorMetrics"
 
 
 class InputError(Exception):
@@ -65,6 +68,14 @@ def import_color_math():
 def read_json(path):
     with open(path, encoding="utf-8-sig") as stream:
         return json.load(stream)
+
+
+def is_tool_output(path):
+    try:
+        data = read_json(path)
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and data.get("tool") == TOOL_NAME
 
 
 def collect_inputs(args):
@@ -131,7 +142,7 @@ def find_record(records_dir, image_path, cache):
     """画像に対応する記録の JSON を探す。見つからない・2 つ以上なら警告して None。"""
     stem = os.path.splitext(os.path.basename(image_path))[0]
     direct = os.path.join(records_dir, stem + ".json")
-    if os.path.isfile(direct):
+    if os.path.isfile(direct) and not is_tool_output(direct):
         return direct
     if "scan" not in cache:
         scanned = []
@@ -143,7 +154,7 @@ def find_record(records_dir, image_path, cache):
                 data = read_json(candidate)
             except (OSError, ValueError):
                 continue
-            if isinstance(data, dict):
+            if isinstance(data, dict) and data.get("tool") != TOOL_NAME:
                 scanned.append((candidate, {_basename(text) for text in _top_level_strings(data)}))
         cache["scan"] = scanned
     image_name = _basename(image_path)
@@ -200,8 +211,12 @@ def main():
     parser.add_argument("--roi-mask", help="領域のマスクの PNG（アルファが無ければグレー、あればアルファが 128 以上の画素が対象）")
     parser.add_argument("--roi-mode", choices=("include", "exclude"), default="include",
                         help="include はマスクの中だけ、exclude はマスクの外だけを測る（既定 include）")
-    parser.add_argument("--records-dir", help="color_metrics の鍵を足す記録の JSON のディレクトリ")
-    parser.add_argument("--out", help="color_metrics.json の書き出し先（ディレクトリならその中）")
+    parser.add_argument("--records-dir",
+                        help="color_metrics の鍵を足す記録の JSON のディレクトリ。"
+                             "この道具の出力（tool が ColorMetrics）は記録に数えない")
+    parser.add_argument("--out",
+                        help="color_metrics.json の書き出し先（ディレクトリならその中）。"
+                             "この道具の出力でないファイルが既にあれば書き込まずに終了コード 2 にする")
     args = parser.parse_args()
 
     if args.records_dir and not os.path.isdir(args.records_dir):
@@ -214,6 +229,12 @@ def main():
         return 2
     if not inputs:
         parser.error("測る画像が無い（画像のパスか、png を持つ view のある --metrics-json を渡す）")
+
+    output_path = default_output_path(args, inputs)
+    if os.path.lexists(output_path) and not is_tool_output(output_path):
+        sys.stderr.write("ColorMetrics: 書き出し先 %s はこの道具の出力でないので書き込まない。"
+                         "--out で別のパスを指定してください。\n" % output_path)
+        return 2
 
     color_math = import_color_math()
 
@@ -233,7 +254,6 @@ def main():
         return 2
 
     evaluations = [item["rules"] for item in items]
-    output_path = default_output_path(args, inputs)
     records = []
     if args.records_dir:
         cache = {}
@@ -246,7 +266,7 @@ def main():
             return 2
 
     document = {
-        "tool": "ColorMetrics",
+        "tool": TOOL_NAME,
         "version": 1,
         "rules": None if rules is None else {"path": rules["path"], "status": rules["status"]},
         "enforce": bool(args.enforce),
