@@ -14460,3 +14460,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い。
 - Next: スクリプトへの入力の公開と add-on・API は `G18-GR98-API-CORE`。
 - Notes: 段数の上限は AngelScript が呼び出しスタックを 10 段ずつ伸ばすときに判定するので、止まる深さは上限を 10 段の刻みへ切り上げた深さになる（例: 上限 16 なら 20 段前後）。
+- U7 U6 のレビュー済みの差分（パッチ）を今の枠で当て直し、シェーダーと Game のビルドで確かめる: 着地(直し 1 回)

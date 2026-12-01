@@ -747,20 +747,11 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
-        // 照明と同じ逆ビュー射影行列を使い、行列式の閾値で単位行列に戻った場合は撮影用に求め直す。
+        // 照明の深度からの位置の復元（lighting.frag の ReconstructWorldPosition）と同じ行列
         const float aspectRatio = context.GetActiveAspectRatio();
         const CameraViewConstants cameraConstants = CameraViewConstants::BuildForDevice(*camera, aspectRatio, context.Device);
         float params[AovParamsBytes / sizeof(float)] = {};
         cameraConstants.CopyShaderInverseViewProjection(params);
-        if (NeedsAovInverseFallback(cameraConstants.ViewProjectionMatrix))
-        {
-            float viewProjection[16];
-            cameraConstants.CopyShaderViewProjection(viewProjection);
-            if (!InvertShaderMatrix4x4Double(viewProjection, params))
-            {
-                NORVES_LOG_WARNING("GBufferAovPass", "撮影用の逆ビュー射影行列を倍精度で求められなかったため、単位行列を使います");
-            }
-        }
         cameraConstants.CopyCameraPosition(params + 16);
         float forward[3] = {camera->ForwardX, camera->ForwardY, camera->ForwardZ};
         const float forwardLength = std::sqrt(forward[0] * forward[0] + forward[1] * forward[1] + forward[2] * forward[2]);
@@ -838,6 +829,7 @@ namespace NorvesLib::Core::Rendering
         m_LastCamera.NearPlane = camera->NearPlane;
         m_LastCamera.FarPlane = camera->FarPlane;
         m_LastCamera.bOrthographic = camera->Projection != ProjectionType::Perspective;
+        // AOV の書き出しで Ids.g のデバイス深度を戻すため、カメラ相対の逆ビュー射影行列を記録する。
         // BuildForDevice と同じ、デバイス補正済みの射影とビューの回転の積を使う。
         const Math::Matrix4x4 cameraRelativeViewProjection =
             cameraConstants.ProjectionMatrix * CameraViewConstants::BuildViewRotationMatrix(*camera);
