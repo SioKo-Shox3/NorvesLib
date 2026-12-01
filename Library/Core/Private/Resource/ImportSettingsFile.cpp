@@ -1,6 +1,7 @@
 ﻿#include "Resource/ImportSettingsFile.h"
+#include "Resource/GltfNativePath.h"
+#include "FileStream/FileStream.h"
 #include "Text/JsonDocument.h"
-#include <fstream>
 #include <utility>
 
 namespace NorvesLib::Core::AssetImport
@@ -66,21 +67,24 @@ namespace NorvesLib::Core::AssetImport
         {
             return fail(SettingsFileResult::InvalidSize);
         }
-        std::ifstream file(candidate.Path, std::ios::binary);
-        if (!file.is_open())
+        Container::String utf8Path;
+        if (!Gltf::NativeSourcePathToUtf8(candidate.Path, utf8Path))
+        {
+            return fail(SettingsFileResult::OpenFailed);
+        }
+        auto file = NorvesLib::FileStream::FileStream::CreateUnique(utf8Path,
+            FileStream::FileMode::Read, FileStream::FileAccess::Read, FileStream::FileShare::ReadWrite);
+        if (!file)
         {
             return fail(SettingsFileResult::OpenFailed);
         }
         Container::VariableArray<uint8_t> bytes(static_cast<size_t>(size));
-        if (size != 0)
+        if (!bytes.empty() && file->Read(bytes.data(), bytes.size()) != bytes.size())
         {
-            file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size));
-            if (file.gcount() != static_cast<std::streamsize>(size) || file.bad())
-            {
-                return fail(SettingsFileResult::ReadFailed);
-            }
+            return fail(SettingsFileResult::ReadFailed);
         }
-        if (file.peek() != std::char_traits<char>::eof() || file.bad())
+        uint8_t trailingByte = 0;
+        if (file->Read(&trailingByte, 1) != 0 || !file->IsEOF())
         {
             return fail(SettingsFileResult::ReadFailed);
         }

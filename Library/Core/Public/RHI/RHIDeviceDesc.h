@@ -2,6 +2,8 @@
 
 #include "Debug/DebugConfig.h"
 
+#include <cstdint>
+
 namespace NorvesLib::RHI
 {
 
@@ -48,6 +50,20 @@ namespace NorvesLib::RHI
 #else
         bool bEnableValidation = false;
 #endif
+
+        /**
+         * @brief 使う GPU の番号（物理デバイスの列挙の順。起動引数 --gpu=N）。負なら自動で選ぶ。
+         *
+         * 範囲の外や必須の条件を満たさない番号なら、警告して自動へ戻す。
+         */
+        int32_t PreferredDevice = -1;
+
+        /**
+         * @brief 統合 GPU・APU も候補にするか。
+         *
+         * true でも離散 GPU があれば離散を選ぶ。false なら離散 GPU だけを候補にする。
+         */
+        bool bAllowIntegrated = true;
     };
 
 } // namespace NorvesLib::RHI

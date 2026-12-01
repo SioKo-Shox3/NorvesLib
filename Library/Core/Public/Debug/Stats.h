@@ -6,7 +6,7 @@
 #include "Thread/Atomic.h"
 #include "Thread/Mutex.h"
 #include <chrono>
-#include <fstream>
+#include <cstdio>
 
 /**
  * @file Stats.h
@@ -253,7 +253,13 @@ namespace NorvesLib::Debug
     {
     public:
         StatsManager() = default;
-        ~StatsManager() = default;
+        ~StatsManager()
+        {
+            if (m_TraceFile != nullptr)
+            {
+                std::fclose(m_TraceFile);
+            }
+        }
 
         // コピー禁止
         StatsManager(const StatsManager&) = delete;
@@ -367,7 +373,7 @@ namespace NorvesLib::Debug
         RenderingStats m_RenderingStats;
         MemoryStats m_MemoryStats;
         String m_TraceOutputPath = String("NorvesLib.trace.csv");
-        std::ofstream m_TraceFile;
+        std::FILE* m_TraceFile = nullptr;
 #if NORVES_ENABLE_STATS
         FrameTimeline m_FrameTimeline;
 #endif

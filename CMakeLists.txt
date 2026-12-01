@@ -10,6 +10,25 @@ if(WIN32)
     add_definitions(-DNOMINMAX)
 endif()
 
+# 実行ファイルが共有するアプリケーション マニフェスト(ANSI コードページを UTF-8 にし、長いパスを許す)。
+# 中身と理由は Docs/Architecture/TextEncodingAndPaths.md の「実行ファイルのマニフェスト」。
+set(NORVES_APP_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/Library/Core/Resources/NorvesApp.manifest")
+
+# norves_apply_app_manifest(<target>): MSVC のときだけ <target> に NorvesApp.manifest を埋め込む。
+# 付けないターゲットは、この関数を呼ぶより前にターゲットの属性 NORVES_SKIP_APP_MANIFEST を真にする。
+function(norves_apply_app_manifest target)
+    if(NOT MSVC)
+        return()
+    endif()
+    get_target_property(skip_app_manifest ${target} NORVES_SKIP_APP_MANIFEST)
+    if(skip_app_manifest)
+        return()
+    endif()
+    target_sources(${target} PRIVATE "${NORVES_APP_MANIFEST}")
+    # リンカーが作る UAC の断片を止め、実行の権限は manifest の trustInfo だけで決める。
+    target_link_options(${target} PRIVATE /MANIFESTUAC:NO)
+endfunction()
+
 # NorvesLibライブラリ
 add_subdirectory(Library)
 

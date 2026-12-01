@@ -1,14 +1,11 @@
 ﻿#include "Asset/AssetFileReader.h"
 #include "FileStream/FileStream.h"
+#include "Platform/PlatformFile.h"
+#include "Platform/PlatformString.h"
 #include <algorithm>
-#include <filesystem>
 #include <limits>
 #include <string>
-#include <string_view>
-
-#if defined(_WIN32)
 #include <Windows.h>
-#endif
 
 namespace NorvesLib::Core::Asset
 {
@@ -131,65 +128,36 @@ namespace NorvesLib::Core::Asset
             return result;
         }
 
-        AssetReadStatus DiagnoseOpenFailure(const std::string &resolvedPath)
+        AssetReadStatus DiagnoseOpenFailure(const Container::String &resolvedPath)
         {
-            std::error_code errorCode;
-            const bool bExists = std::filesystem::exists(std::filesystem::path(resolvedPath), errorCode);
-            if (!errorCode && !bExists)
+            Container::WideString nativePath;
+            if (Platform::ToNativePath(resolvedPath, nativePath) != ERROR_SUCCESS)
             {
-                return AssetReadStatus::FileNotFound;
+                return AssetReadStatus::OpenFailed;
+            }
+
+            if (GetFileAttributesW(nativePath.c_str()) == INVALID_FILE_ATTRIBUTES)
+            {
+                const DWORD error = GetLastError();
+                if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
+                {
+                    return AssetReadStatus::FileNotFound;
+                }
             }
 
             return AssetReadStatus::OpenFailed;
         }
 
-#if defined(UNICODE)
-        bool ConvertAnsiToWide(std::string_view input, UINT codePage, DWORD flags, std::wstring &outValue)
-        {
-            outValue.clear();
-            if (input.empty())
-            {
-                return true;
-            }
-
-            if (input.size() > static_cast<size_t>(std::numeric_limits<int>::max()))
-            {
-                return false;
-            }
-
-            const int inputSize = static_cast<int>(input.size());
-            const int wideSize = MultiByteToWideChar(codePage, flags, input.data(), inputSize, nullptr, 0);
-            if (wideSize <= 0)
-            {
-                return false;
-            }
-
-            outValue.resize(static_cast<size_t>(wideSize));
-            return MultiByteToWideChar(codePage, flags, input.data(), inputSize, outValue.data(), wideSize) == wideSize;
-        }
-#endif
-
         bool ConvertToFileStreamString(const std::string &path, NorvesLib::FileStream::String &outPath)
         {
-            if (path.empty())
+            Container::WideString wide;
+            if (path.empty() || !Platform::Utf8ToWide(path.data(), path.size(), wide))
             {
                 outPath = NorvesLib::FileStream::String{};
                 return false;
             }
 
-#if defined(UNICODE)
-            std::wstring widePath;
-            if (!ConvertAnsiToWide(std::string_view(path), CP_UTF8, MB_ERR_INVALID_CHARS, widePath) &&
-                !ConvertAnsiToWide(std::string_view(path), CP_ACP, 0, widePath))
-            {
-                outPath = NorvesLib::FileStream::String{};
-                return false;
-            }
-
-            outPath = NorvesLib::FileStream::String(widePath);
-#else
             outPath = NorvesLib::FileStream::String(path);
-#endif
             return true;
         }
 
@@ -216,7 +184,7 @@ namespace NorvesLib::Core::Asset
 
             if (!stream || !stream->IsOpen())
             {
-                return MakeFailure(DiagnoseOpenFailure(resolvedPath), assetPath, "failed to open file");
+                return MakeFailure(DiagnoseOpenFailure(fileStreamPath), assetPath, "failed to open file");
             }
 
             const int64_t fileSize = stream->GetSize();
