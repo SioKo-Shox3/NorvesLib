@@ -10526,7 +10526,7 @@
 - notes: ロードマップ 3351 行（(3) オブジェクト ID。「任意・最後」「ControlNet に seg を使う予定が無ければ作らない」）と 3484 行のリスク。選定課題 G18-S12（オブジェクト ID を作るか）は、作者の決定（必要な機能は全部やる）で作る。方式はロードマップの「専用のパスで全部を描き直す」から、10-02 の後に入った可視バッファの解決で引く方式へ変え、可視バッファを使わない経路だけ描き直す。GBuffer の Material.a は GR26 がシェーディングモデルの ID に使うので使わない。RHI に `R32_UINT`（RHITypes.h:57）と整数の attachment（`IntegerAttachmentVulkanTest`）はあるが、撮影の読み戻しが整数の形式を扱わない（`FrameCaptureReadbackHelper.cpp:629-655` は RGBA8・RGBA16F・RGBA32F・RG16F・R16F だけ）ので、既存の浮動小数の AOV の空きに整数として書く。UNCERTAIN: 解決の段で画素の記録から物（DrawParams）を引く表が今あるかは `VisibilityResolvePass.cpp` と `Common/VisibilityResolve.glsl` を読んで確かめる（無ければ記録 → 物の表を足す）。危険地帯（GBuffer・可視バッファ・capture・RenderThread）なので評価者を通す。撮影しないかぎり描画の結果を変えない。
 
 ## G18-GR104-BLAS-RECORD: 下位の加速構造（BLAS）をコマンドリストに記録して作り直し・リフィットできるようにし、キャッシュをハッシュの表にして、重い初回の構築をフレームごとの予算で分ける
-- status: blocked
+- status: todo
 - gr: GR104
 - done-when: (1) RHI: BottomLevel の Build と Update(allowUpdate)もコマンドリストに記録できるようにする(今は TLAS だけ。`VulkanCommandList::RecordTopLevelAccelerationStructureBuild`)。
   - BLAS・TLAS の記録の scratch とインスタンスの表は、呼ぶたびに作らない。コマンドリストの枠ごとの永続の輪から割り当て、足りなければ倍に作り直し、古い方は枠の完了まで保つ。
@@ -10534,12 +10534,13 @@
   - 同期の構築(`IAccelerationStructure::Build`)は残す。
   (2) `RayTracingSceneSubsystem` の BLAS のキャッシュ(RenderingCoordinator.cpp の `matchesGeometry` の線形の比較)を、今の比較と同じ欄を鍵にしたハッシュの表にする。そのフレームに使わなかった項目を消す寿命は今のまま。
   (3) 初回の構築の予算で選ぶ純関数を `RayTracingBlasBudget.h/.cpp` に置く。予算は本数と三角形の数で、既定は仮に 2 本・100 万三角形。出てきた順に、予算に収まる間だけ選ぶ。最初の 1 本は予算を超えても選ぶ。
-  - キャッシュが空の回(起動直後・シーンの切り替えの後)は、今と同じ同期の構築で全部作る。
-  - それ以外の回は、まだ BLAS の無い幾何を純関数で選び、記録の経路で作る。記録に失敗したら同期の Build に戻す。
+  - キャッシュの表が空の回(起動直後・シーンの切り替えの後)は、今と同じ同期の構築で全部作る。本数・三角形の数が予算を超えても全部作り、pending は 0 になる。入場直後に RT の物を欠かさないための仕様で、予算の違反に数えない。
+  - 表が空でない回は、まだ BLAS の無い幾何を純関数で選び、記録の経路で作る。記録に失敗した物は、その回に同期の Build で作り、record_fallback に数える。pending には回さない。
   - 選ばれなかった幾何を使うインスタンスは、そのフレームの TLAS に入れず次のフレームに回す。
+  - 記録した BLAS と TLAS のスロットは提出の確定までは仮とし、提出に届かなかったフレームでは取り消す。
   - `RT_BLAS` の統計に recorded・pending・record_fallback の数を足す。
-  - 狙いは、約 70 万三角形の生成メッシュが入ってもフレームを止めないこと。確かめは人のプレイ。
-  - MegaGeometry の頂点・インデックスは、すでに BufferDeviceAddress つきのプールに載っていて、`CreateAddressableMeshBuffer` が複製せずに返す。この部分はコードを足さず、その事実を PROGRESS.md に書く。
+  - 狙いは、表に RT の物がすでにある場面へ約 70 万三角形の生成メッシュが入っても、フレームを止めないこと。確かめは人のプレイ。表が空の回と記録に失敗した回の同期の構築は、既知の限界として PROGRESS.md に書く。
+  - MegaGeometry の頂点・インデックスは、すでに BufferDeviceAddress つきのプールに載っていて、`CreateAddressableMeshBuffer` が複製せずに返す。プールに入る頂点は 32 バイト刻み(位置・法線・UV)だけ。ほかの刻みは登録の時点でエラーのログを出し、無効なハンドルを返す。詰め直しや複製の経路は作らない(拡張の頂点は G17-GR33 の第 2 のストリームで運び、RT は第 1 のストリームのまま)。この事実と、32 バイト刻みに限ることを PROGRESS.md に書く。
   (4) 試験は作らない。Debug の Game のビルドが通ることで確かめ、人がゲームで見るときの見どころ(シーンと場所)を PROGRESS.md に書く。
 - verify: `cmake --build build --config Debug --target Game -- -m:1`
 - paths: Library/Core/Public/RHI/IAccelerationStructure.h, Library/Core/Public/RHI/ICommandList.h, Library/Core/Private/RHI/Vulkan/VulkanCommandList.cpp, Library/Core/Private/RHI/Vulkan/VulkanCommandList.h, Library/Core/Private/RHI/Vulkan/VulkanAccelerationStructure.h, Library/Core/Private/RHI/Vulkan/VulkanDevice.cpp, Library/Core/Private/RHI/Vulkan/VulkanBuffer.cpp, Library/Core/Public/Rendering/RayTracingSceneSubsystem.h, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Library/Core/Private/Rendering/RayTracingBlasBudget.h, Library/Core/Private/Rendering/RayTracingBlasBudget.cpp, Library/Core/Private/Rendering/MegaGeometryResourceStore.cpp, Library/Core/Private/Rendering/MegaGeometryResourceStore.h, Library/Core/CMakeLists.txt, TASKS.md, PROGRESS.md
