@@ -127,9 +127,12 @@ namespace NorvesLib::Core::Rendering
          * @brief FramePacket の幾何から BLAS を用意し、TLAS の Build・Update を RenderThread のコマンドリストへ記録する
          *
          * BLAS は幾何の鍵の表で共有し、その回に使わなかった BLAS は捨てる。まだ BLAS の無い幾何は、表が空の回
-         * （起動直後・シーンの切り替えの後）と表のどれにも当たらない回は全部を同期で作る。それ以外の回は、出てきた順に
-         * フレームの予算（本数と三角形の数）に収まる分だけをコマンドリストに記録して作り（記録できなければ同期で作る）、
-         * 残りの幾何を使うインスタンスはパケットから外して次の回へ回す（残ったインスタンスの custom index は詰めた後の並びの番号）。
+         * （起動直後・RT の物が無い回を挟んだシーンの切り替えの後）だけ全部を同期で作る。それ以外の回は、表に当たる物が
+         * 1 つも無くても、出てきた順にフレームの予算（本数と三角形の数）に収まる分だけをコマンドリストに記録して作り
+         * （記録できなければ同期で作る）、残りの幾何を使うインスタンスはパケットから外して次の回へ回す
+         * （残ったインスタンスの custom index は詰めた後の並びの番号）。
+         * 記録した BLAS と TLAS は、提出できたフレームのものとして CommitRecordedFrame で確定するまで仮の扱いで、
+         * 確定しないまま次の回に入るか AbortRecordedFrame を受けると取り消す（記録だけで GPU が作っていない物を使わない）。
          * @param device 加速構造を作成するRHIデバイス
          * @param commandList BLAS・TLAS の構築を記録するコマンドリスト
          * @param frameSlot FramePacketManagerのslot index
@@ -140,6 +143,22 @@ namespace NorvesLib::Core::Rendering
                                          RHI::ICommandList& commandList,
                                          uint32_t frameSlot,
                                          FramePacket& packet);
+
+        /**
+         * @brief 直前の BuildAccelerationStructures が記録した BLAS・TLAS を確定する（RenderThread）
+         *
+         * そのコマンドリストを提出できた後に呼ぶ。以後の回は記録した BLAS を表から使い、スロットの TLAS を前回の入力と照合する。
+         */
+        void CommitRecordedFrame();
+
+        /**
+         * @brief 直前の BuildAccelerationStructures が記録した BLAS・TLAS を取り消す（RenderThread）
+         *
+         * 提出に届かなかった（例外で抜けた・提出に失敗した）フレームで呼ぶ。記録して作った BLAS を表から消し、
+         * そのフレームのスロットの TLAS の記録を忘れる（次の回に作り直す）。同期で作った BLAS は GPU が作り終えているので残す。
+         * 確定も取り消しも無いものが残っていれば、次の BuildAccelerationStructures の頭でも同じように取り消す。
+         */
+        void AbortRecordedFrame();
 
         /** @brief サブシステムが保持するGPU資源を解放 */
         void Shutdown();
@@ -357,6 +376,11 @@ namespace NorvesLib::Core::Rendering
         uint64_t m_BottomLevelUseSerial = 0;
         /** @brief 最後に RT_BLAS に出した、予算で次の回へ回した BLAS の数（変わったときにも出す） */
         uint32_t m_LastLoggedPendingBottomLevels = 0;
+        /** @brief 提出の確定を待つ、直前の回にコマンドリストへ記録して作った BLAS の鍵（取り消すときに表から消す） */
+        Container::VariableArray<BottomLevelGeometryKey> m_UncommittedBottomLevelKeys;
+        /** @brief 提出の確定を待つ TLAS の Build・Update を記録したスロット（m_bTopLevelRecordUncommitted のときだけ使う） */
+        uint32_t m_UncommittedTopLevelSlot = 0;
+        bool m_bTopLevelRecordUncommitted = false;
         Container::FixedArray<TopLevelCacheEntry, FRAME_PACKET_BUFFER_COUNT> m_TopLevelCache;
         TopLevelUpdateStats m_TopLevelUpdateStats;
         uint32_t m_TopLevelLogCounter = 0;
