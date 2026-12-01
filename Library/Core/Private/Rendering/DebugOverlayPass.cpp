@@ -21,6 +21,7 @@
 #include "RHI/IFramebuffer.h"
 #include "RHI/ITexture.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <limits>
@@ -71,6 +72,34 @@ namespace NorvesLib::Core::Rendering
                 return false;
             }
             outValue = static_cast<float>(value);
+            return true;
+        }
+
+        bool TryParseDebugOverlayRange(const Container::String& range,
+                                       DebugOverlaySelection& outSelection,
+                                       Container::String* outError)
+        {
+            const size_t comma = range.find(',');
+            if (comma == Container::String::npos || range.find(',', comma + 1) != Container::String::npos)
+            {
+                SetError(outError, "範囲は「最小,最大」の形（カンマ 1 つ）にする");
+                return false;
+            }
+            float rangeMin = 0.0f;
+            float rangeMax = 0.0f;
+            if (!TryParseFiniteFloat(range.substr(0, comma), rangeMin) ||
+                !TryParseFiniteFloat(range.substr(comma + 1), rangeMax))
+            {
+                SetError(outError, "範囲の最小・最大は有限の小数にする");
+                return false;
+            }
+            if (!(rangeMin < rangeMax))
+            {
+                SetError(outError, "範囲は最小 < 最大にする");
+                return false;
+            }
+            outSelection.RangeMin = rangeMin;
+            outSelection.RangeMax = rangeMax;
             return true;
         }
     } // namespace
@@ -132,7 +161,8 @@ namespace NorvesLib::Core::Rendering
         }
         selection.Name = name;
 
-        if (partCount >= 2)
+        const bool bRangeWithoutMode = partCount == 2 && parts[1].find(',') != Container::String::npos;
+        if (partCount >= 2 && !bRangeWithoutMode)
         {
             const Container::String& mode = parts[1];
             if (mode == "rgb")
@@ -154,30 +184,10 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
-        if (partCount == 3)
+        if ((partCount == 3 || bRangeWithoutMode) &&
+            !TryParseDebugOverlayRange(parts[partCount - 1], selection, outError))
         {
-            const Container::String& range = parts[2];
-            const size_t comma = range.find(',');
-            if (comma == Container::String::npos || range.find(',', comma + 1) != Container::String::npos)
-            {
-                SetError(outError, "範囲は「最小,最大」の形（カンマ 1 つ）にする");
-                return false;
-            }
-            float rangeMin = 0.0f;
-            float rangeMax = 0.0f;
-            if (!TryParseFiniteFloat(range.substr(0, comma), rangeMin) ||
-                !TryParseFiniteFloat(range.substr(comma + 1), rangeMax))
-            {
-                SetError(outError, "範囲の最小・最大は有限の小数にする");
-                return false;
-            }
-            if (!(rangeMin < rangeMax))
-            {
-                SetError(outError, "範囲は最小 < 最大にする");
-                return false;
-            }
-            selection.RangeMin = rangeMin;
-            selection.RangeMax = rangeMax;
+            return false;
         }
 
         outSelection = std::move(selection);
@@ -219,18 +229,34 @@ namespace NorvesLib::Core::Rendering
         }
     }
 
-    void DebugOverlayTextureNameBoard::Publish(Container::VariableArray<Container::String>&& names, uint64_t frameNumber)
+    void DebugOverlayTextureNameBoard::AddFrameNames(Container::VariableArray<Container::String>&& names,
+                                                     uint64_t frameNumber)
     {
         Thread::ScopedLock lock(m_Mutex);
-        m_Names = std::move(names);
-        m_FrameNumber = frameNumber;
+        if (m_bCollecting && m_CollectingFrameNumber != frameNumber)
+        {
+            std::sort(m_CollectingNames.begin(), m_CollectingNames.end());
+            m_PublishedNames.swap(m_CollectingNames);
+            m_PublishedFrameNumber = m_CollectingFrameNumber;
+            m_CollectingNames.clear();
+        }
+
+        m_bCollecting = true;
+        m_CollectingFrameNumber = frameNumber;
+        for (Container::String& name : names)
+        {
+            if (std::find(m_CollectingNames.begin(), m_CollectingNames.end(), name) == m_CollectingNames.end())
+            {
+                m_CollectingNames.push_back(std::move(name));
+            }
+        }
     }
 
     uint64_t DebugOverlayTextureNameBoard::CopyTo(Container::VariableArray<Container::String>& outNames) const
     {
         Thread::ScopedLock lock(m_Mutex);
-        outNames = m_Names;
-        return m_FrameNumber;
+        outNames = m_PublishedNames;
+        return m_PublishedFrameNumber;
     }
 
     // ========================================

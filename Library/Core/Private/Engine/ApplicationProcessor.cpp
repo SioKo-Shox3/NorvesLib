@@ -1663,7 +1663,7 @@ namespace NorvesLib::Core::Engine
             }
             else if (bMatchedDebugOverlay)
             {
-                LOG_WARNING("ApplicationProcessor runtime option --debug-overlay ignored: %s"
+                LOG_WARNING("ApplicationProcessor 起動引数 --debug-overlay を無視する: %s"
                             "（<名前>[:rgb|heat|vector][:最小,最大] の形にする）",
                             debugOverlayError.c_str());
             }
