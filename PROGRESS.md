@@ -14183,3 +14183,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: `--capture-aov --aov-export=all` で撮った `<名前>.export.normal8.png` で、CameraComponent のカメラ(ランチャーの各シーン)でも左を向く面が赤みの弱い側(x < 0)・右を向く面が赤み(x > 0)になること。TAA の荒野で `<名前>.export.depth.exr` の distance が画面の端で z より大きく、中心でほぼ z に等しいこと。日本語の名前で撮ったとき aov.json の `export.files` の名前でファイルが開けること。起動・撮影での確かめは G18-GR102-CHECK の側(撮影・計測の確かめは回さない決まり)。
 - Next: G18-GR102-CHECK。
 - Notes: `Library/Core/Public/Rendering/FrameCaptureTypes.h`(`FrameCaptureAovCamera` の末尾に 2 メンバ)と `Library/Core/Private/Rendering/GBufferDebugPass.cpp`(2 行)は paths の外。`depth_dist` を撮影と同じ投影で求めるのに要る最小の追加。aov.json の既存の `camera` 節(`right` を含む)と PFM は変えていない。
+- U5 広い正射影で逆ビュー射影行列が単位行列になり depth_z と depth_dist が壊れるのを、AOV の撮影だけ倍精度の逆行列で直す: 着地(直し 0 回)

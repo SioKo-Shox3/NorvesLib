@@ -68,6 +68,8 @@ namespace NorvesLib::Core::Rendering
      *   DepthZ        … カメラの前方向への射影の距離 m（GBuffer の視線方向の深度そのもの）
      *   DepthDistance … 撮影に使った逆ビュー射影行列で画素中心の視線を戻し、前方向の成分が depth_z になる点までの
      *                   カメラ位置からの距離 m。TAA のジッタと正射影の横のずれを含む。
+     *                   広い正射影で描画の逆行列が行列式の閾値により単位行列になる場合は、倍精度で求め直した逆行列を使う。
+     *                   距離を復元できない物の画素があれば BuildAovExportImages は false を返す。
      *   Mask          … 空 0・物 1
      *   NormalView    … ビュー空間の法線（画素ごと xyz の 3 つ）。x はビュー行列の +x（normalize(cross(前, 上))、画面の右）、
      *                   y はビュー行列の +y、z はカメラへ向かう向き。aov.json の camera.right は CameraProxy の記録値で、
@@ -84,7 +86,10 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<float> NormalView;
     };
 
-    /** @brief GBuffer の値とカメラから AovExportImages を作る（ファイルは書かない）。形が合わない・カメラが無効なら false */
+    /**
+     * @brief GBuffer の値とカメラから AovExportImages を作る（ファイルは書かない）。
+     * GBuffer の形が合わない、カメラが無効、物の画素で距離を復元できない、のいずれかで false を返す。
+     */
     bool BuildAovExportImages(const CapturedAov& aov, AovExportImages& outImages);
 
     /** @brief WriteAovExportFiles が書いたファイルのパス（書かなかったものは空） */

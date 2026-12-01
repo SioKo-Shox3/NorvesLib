@@ -236,6 +236,7 @@ namespace NorvesLib::Core::Rendering
         /**
          * @brief 撮影に使った投影の、カメラの位置を原点にした逆ビュー射影行列。
          * TAA のジッタ・正射影の幅・デバイスの Y の反転・逆 Z を含む。NDC は Vulkan のフレームバッファの向き（行 0 が上）。
+         * 広い正射影で描画の逆行列が行列式の閾値により単位行列になる場合は、倍精度で求め直した逆行列を記録する。
          * CameraViewConstants::CopyShaderCameraRelativeInverseViewProjection と同じ GLSL の mat4 の列順。
          * ベクトル v との積は out[r] = Σ_c m[c * 4 + r] * v[c]。
          */
