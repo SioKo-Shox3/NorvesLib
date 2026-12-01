@@ -61,6 +61,20 @@ namespace Game::Debug
         /// 登録を外して入力状態を取り消す（何度呼んでもよい）。
         void Unregister();
 
+        /// 生の入力状態を変えずにルーターで取り消しを配る間、道具の押下状態を保つ。
+        class ScopedPreserveStateOnReset
+        {
+        public:
+            explicit ScopedPreserveStateOnReset(DebugToolInput* input);
+            ~ScopedPreserveStateOnReset();
+
+            ScopedPreserveStateOnReset(const ScopedPreserveStateOnReset&) = delete;
+            ScopedPreserveStateOnReset& operator=(const ScopedPreserveStateOnReset&) = delete;
+
+        private:
+            DebugToolInput* const m_Input;
+        };
+
         /// 届かなかった離しを現在の入力状態から反映する。押下の印は追加しない。
         void Update();
         /// 前に読んでからアクション全体の押下が立ち上がったかを返し、印を消す。
@@ -80,7 +94,7 @@ namespace Game::Debug
         bool OnMouseScroll(const NorvesLib::Core::Input::MouseScrollEvent& event) override;
         /// 切断されたパッドの押下状態を忘れ、全道具を再評価する。
         void OnGamepadConnection(const NorvesLib::Core::Input::GamepadConnectionEvent& event) override;
-        /// 押下状態と未読の印を取り消す。
+        /// 保持区間の外で、押下状態と未読の印を取り消す。
         void OnInputReset() override;
         /// フォーカスが切り替わったら入力状態を初期化する。
         void OnInputFocusChanged(bool focused) override;
@@ -100,6 +114,8 @@ namespace Game::Debug
 
         /// 登録済みで、フォーカスがあり、対応表が入力を止めていないかを返す。
         bool CanReceiveInput() const;
+        /// 保持区間に関わらず押下状態と未読の印を取り消す。
+        void ResetInputState();
         /// Debug の文脈にある道具の現在のアクション定義を引く。
         const NorvesLib::Core::Input::InputActionDefinition* FindAction(ETool tool) const;
         /// 対応表と同じ評価核で全道具の押下状態を同期する。
@@ -111,6 +127,7 @@ namespace Game::Debug
         const NorvesLib::Core::Input::InputBindingSet* m_Bindings = nullptr;
         NorvesLib::Core::Input::InputArmedState m_Armed;
         ToolState m_Tools[static_cast<size_t>(ETool::Count)];
+        uint32_t m_PreserveStateOnResetDepth = 0;
     };
 } // namespace Game::Debug
 

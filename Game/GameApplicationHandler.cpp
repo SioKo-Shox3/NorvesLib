@@ -4286,6 +4286,7 @@ namespace Game
 #if NORVES_BUILD_DEVELOPMENT
             // デバッグの道具のキー（Debug の文脈の割り当て）を、どの文脈が上でも受け取る
             m_DebugToolInput.Register(*engine, &m_InputSettings.GetConfiguration().Current);
+            m_DebugCameraOverride.SetPreservedToolInput(&m_DebugToolInput);
 #endif
             if (m_InputSettings.GetUserSettings())
             {
