@@ -1366,6 +1366,27 @@ namespace NorvesLib::Core::Engine
         bool bFilmGrainRequested = false;
         Rendering::PathTracingSequenceFrameSettings pathTracingSequenceFrame;
         const VariableArray<String> &args = config.Arguments;
+#if NORVES_BUILD_DEVELOPMENT
+        // 撮影の起動（--capture-*）では、デバッグの線と文字を出さない
+        {
+            const String capturePrefix = TEXT("--capture-");
+            bool bCaptureLaunch = false;
+            for (const String& argument : args)
+            {
+                if (argument.size() >= capturePrefix.size() &&
+                    argument.substr(0, capturePrefix.size()) == capturePrefix)
+                {
+                    bCaptureLaunch = true;
+                    break;
+                }
+            }
+            NorvesLib::Core::GEngine.GetDebugDraw().SetSuppressed(bCaptureLaunch);
+            if (bCaptureLaunch)
+            {
+                LOG_INFO("撮影の起動なのでデバッグの線と文字を出さない");
+            }
+        }
+#endif
         int windowWidth = config.WindowWidth;
         int windowHeight = config.WindowHeight;
         bool bWindowBackground = config.bWindowBackground;
@@ -2615,6 +2636,12 @@ namespace NorvesLib::Core::Engine
                 overlayPasses.push_back(overlayPass);
             }
         }
+
+#if NORVES_BUILD_DEVELOPMENT
+        // 数秒残すデバッグの線を、RenderingCoordinator が FramePacket へ写す前に今のフレームの列へ積む
+        // （寿命は World の秒で減らすので、ポーズの間は残る）
+        NorvesLib::Core::GEngine.GetDebugDraw().TickPersistent(GEngine->GetTimeSystem().GetFrameTimes().World);
+#endif
 
         // OnPreRender呼び出し
         if (handler)

@@ -43,6 +43,10 @@
 #include "Input/CursorPolicy.h"
 #include "Input/GameHapticsSettings.h"
 #include "Input/GameInputActions.h"
+#if NORVES_BUILD_DEVELOPMENT
+#include "Core/Public/Engine/ApplicationProcessor.h"
+#include "Debug/DebugToolActions.h"
+#endif
 #include "Save/ProgressionSaveBridge.h"
 #include "Save/VegetationSaveBridge.h"
 #include <cerrno>
@@ -4646,6 +4650,12 @@ namespace Game
             NorvesLib::Modules::Gui::RegisterImGuiView(&m_EngineStatsImGuiView);
             m_bEngineStatsImGuiViewRegistered = true;
             LOG_INFO("EngineStats ImGui view registered");
+#if NORVES_BUILD_DEVELOPMENT
+            m_DebugVisImGuiView.SetCameraOverride(&m_DebugCameraOverride);
+            NorvesLib::Modules::Gui::RegisterImGuiView(&m_DebugVisImGuiView);
+            m_bDebugVisImGuiViewRegistered = true;
+            LOG_INFO("デバッグ表示の ImGui 画面を登録しました");
+#endif
             m_LevelEditView.SetGameModeController(m_pGameModeStateMachine);
             NorvesLib::Modules::Gui::RegisterImGuiView(&m_LevelEditView);
             m_bLevelEditViewRegistered = true;
@@ -5071,8 +5081,46 @@ namespace Game
 #endif
     }
 
+#if NORVES_BUILD_DEVELOPMENT
+    void GameApplicationHandler::UpdateDebugTools(float deltaTime)
+    {
+        auto* engine = NorvesLib::Core::Engine::GEngine;
+        if (engine == nullptr)
+        {
+            return;
+        }
+        // Debug の文脈がいちばん上にあるときだけ届く（Gameplay の場面では ImGui の「デバッグ表示」の窓から操作する）
+        const auto isPressed = [engine](auto actionId)
+        {
+            const auto action = engine->GetInputMapper().GetAction(Game::InputActions::DebugContext, actionId);
+            return action.Active && action.Button.Pressed;
+        };
+
+        NorvesLib::Core::Engine::ApplicationProcessor& processor =
+            NorvesLib::Core::Engine::ApplicationProcessor::GetInstance();
+        if (isPressed(Game::Debug::DebugToolActions::DebugPause))
+        {
+            processor.SetSimulationStepPaused(!processor.IsSimulationStepPaused());
+            LOG_INFO("シミュレーションのデバッグのポーズ: %s", processor.IsSimulationStepPaused() ? "止めた" : "再開した");
+        }
+        if (isPressed(Game::Debug::DebugToolActions::DebugStep) && processor.IsSimulationStepPaused())
+        {
+            (void)processor.RequestSimulationSteps(1);
+        }
+        if (isPressed(Game::Debug::DebugToolActions::DebugFreeCamera))
+        {
+            m_DebugCameraOverride.Toggle();
+        }
+        m_DebugCameraOverride.Update(deltaTime);
+    }
+#endif
+
     void GameApplicationHandler::OnUpdate(float deltaTime)
     {
+#if NORVES_BUILD_DEVELOPMENT
+        // デバッグの道具。シネマティックの監督が主カメラの書き込みを控える前に、フリーカメラの上書きを済ませる
+        UpdateDebugTools(deltaTime);
+#endif
         m_CameraLateUpdateSlot->Reset();
         // ゲームの更新前に主カメラを控え、外部からの書き込みを検知する。
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
@@ -5218,6 +5266,10 @@ namespace Game
 
     void GameApplicationHandler::OnPreRender()
     {
+#if NORVES_BUILD_DEVELOPMENT
+        // フリーカメラの上書きは、撮影の部品が主カメラを置く処理より前に書く（撮影の置いたカメラを上書きしない）
+        m_DebugCameraOverride.OnPreRender();
+#endif
         if (m_SequenceFrameCapture.IsEnabled() && NorvesLib::Core::Engine::GEngine)
         {
             m_SequenceFrameCapture.OnPreRender(NorvesLib::Core::Engine::GEngine->GetRenderWorld());
@@ -5436,6 +5488,10 @@ namespace Game
         m_pGameModeStateMachine = nullptr;
         m_M6ScriptSmokeController.Shutdown();
         LOG_INFO("GameApplicationHandler::OnPreShutdown()");
+#if NORVES_BUILD_DEVELOPMENT
+        // フリーカメラの入力の登録を、入力のルーターより先に外す
+        m_DebugCameraOverride.Shutdown();
+#endif
 
 #if defined(NORVES_ENABLE_IMGUI)
         if (m_bEngineStatsImGuiViewRegistered)
@@ -5445,6 +5501,14 @@ namespace Game
             m_bEngineStatsImGuiViewRegistered = false;
         }
         m_EngineStatsImGuiView.ClearRenderingCoordinator();
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_bDebugVisImGuiViewRegistered)
+        {
+            NorvesLib::Modules::Gui::UnregisterImGuiView(&m_DebugVisImGuiView);
+            m_bDebugVisImGuiViewRegistered = false;
+        }
+        m_DebugVisImGuiView.SetCameraOverride(nullptr);
+#endif
         if (m_bLevelEditViewRegistered)
         {
             NorvesLib::Modules::Gui::UnregisterImGuiView(&m_LevelEditView);

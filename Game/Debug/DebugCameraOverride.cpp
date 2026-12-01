@@ -211,8 +211,11 @@ namespace Game::Debug
             return;
         }
         // OnUpdate の後に GameMode・World の更新でシーンが主カメラを置き直していれば、ここで覚えてから上書きし直す
-        RememberSceneCamera(*engine);
-        WriteOverride(*engine);
+        // （置き直していなければ主カメラは上書きのままなので、書かない）
+        if (RememberSceneCamera(*engine))
+        {
+            WriteOverride(*engine);
+        }
     }
 
     void DebugCameraOverride::Shutdown()
@@ -240,14 +243,16 @@ namespace Game::Debug
         m_RegisteredEngine = nullptr;
     }
 
-    void DebugCameraOverride::RememberSceneCamera(NorvesLib::Core::Engine::Engine& engine)
+    bool DebugCameraOverride::RememberSceneCamera(NorvesLib::Core::Engine::Engine& engine)
     {
         const NorvesLib::Core::Rendering::CameraProxy& current =
             engine.GetRenderWorld().GetRenderingCoordinator().GetMainCamera();
-        if (current.SourceCameraId != kSourceCameraId)
+        if (current.SourceCameraId == kSourceCameraId)
         {
-            m_SceneCamera = current;
+            return false;
         }
+        m_SceneCamera = current;
+        return true;
     }
 
     void DebugCameraOverride::WriteOverride(NorvesLib::Core::Engine::Engine& engine)
