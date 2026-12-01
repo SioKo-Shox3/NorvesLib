@@ -1,0 +1,576 @@
+﻿#include "Debug/ChromeTraceWriter.h"
+
+#if NORVES_ENABLE_STATS
+
+#include "Text/JsonWriter.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <system_error>
+
+#ifdef _WIN32
+#include <Windows.h>
+#endif
+
+namespace NorvesLib::Debug
+{
+    using Core::Container::String;
+    using Core::Container::VariableArray;
+
+    namespace
+    {
+        constexpr int64_t CPUProcessId = 1;
+        constexpr int64_t GPUProcessId = 2;
+        constexpr int64_t GPUFrameTrackId = 1;
+        constexpr int64_t GPUPassTrackId = 2;
+        constexpr const char* SubmitScopeName = "RT.Submit";
+        constexpr const char* FrameGPUScopeName = "FrameGPU";
+        constexpr const char* RenderThreadCategory = "RenderThread";
+        constexpr const char* GPUTimingNote =
+            "長さは正確、位置は再構成（GPU のタイムスタンプの長さを、そのフレームの送信 RT.Submit の終わりと"
+            "前の GPU フレームの終わりの遅い方から、記録の順に並べた）";
+
+        // 1 つの tid にまとめたスレッド(終わったスレッドの OS の番号が再利用されたときは同じ tid の区間を混ぜる)
+        struct MergedThread
+        {
+            uint32_t OsThreadId = 0;
+            String Name;
+            uint64_t DroppedCount = 0;
+            VariableArray<FrameTimelineEvent> Events;
+        };
+
+        // 位置を再構成した GPU の区間
+        struct PlacedGPUEvent
+        {
+            const char* Name = nullptr;
+            uint64_t GPUFrameNumber = 0;
+            double StartTicks = 0.0;
+            double DurationTicks = 0.0;
+        };
+
+        // GPU のフレーム 1 つ分の標本(記録の順)
+        struct GPUFrameGroup
+        {
+            uint64_t GPUFrameNumber = 0;
+            int64_t ReadbackTicks = 0;
+            VariableArray<size_t> SampleIndices;
+        };
+
+        String MakeDecimalString(uint64_t value)
+        {
+            char buffer[32] = {};
+            std::snprintf(buffer, sizeof(buffer), "%llu", static_cast<unsigned long long>(value));
+            return String(buffer);
+        }
+
+        void SetError(String* outError, const String& message)
+        {
+            if (outError != nullptr)
+            {
+                *outError = message;
+            }
+        }
+
+        // thread_name に出す名前: 切り出しの名前、無ければ RenderThread のカテゴリの区間から推定、それも無ければ番号
+        String ResolveThreadName(const FrameTimelineThreadSnapshot& thread)
+        {
+            String name = thread.Name;
+            if (name.empty())
+            {
+                const bool bRenderThread =
+                    std::any_of(thread.Events.begin(), thread.Events.end(), [](const FrameTimelineEvent& event) {
+                        return std::strcmp(event.Category, RenderThreadCategory) == 0;
+                    });
+                name = bRenderThread ? String(RenderThreadCategory) : String("Thread ") + MakeDecimalString(thread.OsThreadId);
+            }
+            if (thread.bRetired)
+            {
+                name += " (終了)";
+            }
+            return name;
+        }
+
+        void SortEvents(VariableArray<FrameTimelineEvent>& events)
+        {
+            std::sort(events.begin(), events.end(), [](const FrameTimelineEvent& left, const FrameTimelineEvent& right) {
+                if (left.StartTicks != right.StartTicks)
+                {
+                    return left.StartTicks < right.StartTicks;
+                }
+                return left.EndTicks > right.EndTicks;
+            });
+        }
+
+        // 切り出しのスレッドを tid ごとにまとめる(名前は生きているスレッドのものを優先する)
+        void MergeThreadsByTid(const FrameTimelineSnapshot& snapshot, VariableArray<MergedThread>& outThreads)
+        {
+            VariableArray<uint8_t> bNameFromLive;
+            for (const FrameTimelineThreadSnapshot& thread : snapshot.Threads)
+            {
+                size_t mergedIndex = outThreads.size();
+                for (size_t index = 0; index < outThreads.size(); ++index)
+                {
+                    if (outThreads[index].OsThreadId == thread.OsThreadId)
+                    {
+                        mergedIndex = index;
+                        break;
+                    }
+                }
+
+                if (mergedIndex == outThreads.size())
+                {
+                    MergedThread merged;
+                    merged.OsThreadId = thread.OsThreadId;
+                    merged.Name = ResolveThreadName(thread);
+                    outThreads.push_back(std::move(merged));
+                    bNameFromLive.push_back(thread.bRetired ? 0u : 1u);
+                }
+                else if (bNameFromLive[mergedIndex] == 0u && !thread.bRetired)
+                {
+                    outThreads[mergedIndex].Name = ResolveThreadName(thread);
+                    bNameFromLive[mergedIndex] = 1u;
+                }
+
+                MergedThread& merged = outThreads[mergedIndex];
+                merged.DroppedCount += thread.DroppedCount;
+                merged.Events.insert(merged.Events.end(), thread.Events.begin(), thread.Events.end());
+            }
+
+            for (MergedThread& merged : outThreads)
+            {
+                SortEvents(merged.Events);
+            }
+        }
+
+        // GPU の標本の位置を再構成する(長さは標本のまま)
+        void PlaceGPUSamples(const FrameTimelineSnapshot& snapshot, VariableArray<PlacedGPUEvent>& outFrameEvents,
+                             VariableArray<PlacedGPUEvent>& outPassEvents)
+        {
+            const double ticksPerMs = static_cast<double>(snapshot.TicksPerSecond) / 1000.0;
+
+            // 1. 長さの正しい標本を GPU のフレームごとにまとめる(フレームの中は記録の順を保つ)
+            VariableArray<size_t> order;
+            order.reserve(snapshot.GPUSamples.size());
+            for (size_t index = 0; index < snapshot.GPUSamples.size(); ++index)
+            {
+                const float durationMs = snapshot.GPUSamples[index].DurationMs;
+                if (std::isfinite(durationMs) && durationMs > 0.0f)
+                {
+                    order.push_back(index);
+                }
+            }
+            std::stable_sort(order.begin(), order.end(), [&snapshot](size_t left, size_t right) {
+                return snapshot.GPUSamples[left].GPUFrameNumber < snapshot.GPUSamples[right].GPUFrameNumber;
+            });
+
+            VariableArray<GPUFrameGroup> groups;
+            for (const size_t sampleIndex : order)
+            {
+                const FrameTimelineGPUSample& sample = snapshot.GPUSamples[sampleIndex];
+                if (groups.empty() || groups.back().GPUFrameNumber != sample.GPUFrameNumber)
+                {
+                    GPUFrameGroup group;
+                    group.GPUFrameNumber = sample.GPUFrameNumber;
+                    group.ReadbackTicks = sample.ReadbackTicks;
+                    groups.push_back(std::move(group));
+                }
+                GPUFrameGroup& group = groups.back();
+                group.ReadbackTicks = std::min(group.ReadbackTicks, sample.ReadbackTicks);
+                group.SampleIndices.push_back(sampleIndex);
+            }
+            if (groups.empty())
+            {
+                return;
+            }
+
+            // 2. 送信の印(RT.Submit の終わり)を時刻の順に集める
+            VariableArray<int64_t> submitEnds;
+            for (const FrameTimelineThreadSnapshot& thread : snapshot.Threads)
+            {
+                for (const FrameTimelineEvent& event : thread.Events)
+                {
+                    if (std::strcmp(event.Name, SubmitScopeName) == 0)
+                    {
+                        submitEnds.push_back(event.EndTicks);
+                    }
+                }
+            }
+            std::sort(submitEnds.begin(), submitEnds.end());
+
+            // 3. 新しいフレームから順に、読み戻しより前に終わった未使用の送信の印のうち最も遅いものを当てる
+            //    (より新しいフレームが使った印より前に限る)
+            VariableArray<ptrdiff_t> assignedSubmit(groups.size(), -1);
+            size_t upperBound = submitEnds.size();
+            for (size_t groupIndex = groups.size(); groupIndex-- > 0u;)
+            {
+                const auto first = submitEnds.begin();
+                const auto found = std::lower_bound(first, first + static_cast<ptrdiff_t>(upperBound), groups[groupIndex].ReadbackTicks);
+                const size_t candidateCount = static_cast<size_t>(found - first);
+                if (candidateCount > 0u)
+                {
+                    assignedSubmit[groupIndex] = static_cast<ptrdiff_t>(candidateCount - 1u);
+                    upperBound = candidateCount - 1u;
+                }
+            }
+
+            // 4. 古いフレームから順に置く。開始は「当てた送信の印の終わり」と「前のフレームの GPU の終わり」の遅い方
+            bool bHasPreviousEnd = false;
+            double previousEnd = 0.0;
+            for (size_t groupIndex = 0; groupIndex < groups.size(); ++groupIndex)
+            {
+                const GPUFrameGroup& group = groups[groupIndex];
+
+                double frameGPUTicks = -1.0;
+                double passSumTicks = 0.0;
+                for (const size_t sampleIndex : group.SampleIndices)
+                {
+                    const FrameTimelineGPUSample& sample = snapshot.GPUSamples[sampleIndex];
+                    const double durationTicks = static_cast<double>(sample.DurationMs) * ticksPerMs;
+                    if (std::strcmp(sample.Name, FrameGPUScopeName) == 0)
+                    {
+                        if (frameGPUTicks < 0.0)
+                        {
+                            frameGPUTicks = durationTicks;
+                        }
+                    }
+                    else
+                    {
+                        passSumTicks += durationTicks;
+                    }
+                }
+                const double frameLengthTicks = frameGPUTicks >= 0.0 ? frameGPUTicks : passSumTicks;
+
+                double start = 0.0;
+                if (assignedSubmit[groupIndex] >= 0)
+                {
+                    start = static_cast<double>(submitEnds[static_cast<size_t>(assignedSubmit[groupIndex])]);
+                    if (bHasPreviousEnd)
+                    {
+                        start = std::max(start, previousEnd);
+                    }
+                }
+                else if (bHasPreviousEnd)
+                {
+                    start = previousEnd;
+                }
+                else
+                {
+                    start = static_cast<double>(group.ReadbackTicks) - frameLengthTicks;
+                }
+
+                double frameEnd = start;
+                double passCursor = start;
+                for (const size_t sampleIndex : group.SampleIndices)
+                {
+                    const FrameTimelineGPUSample& sample = snapshot.GPUSamples[sampleIndex];
+                    PlacedGPUEvent placed;
+                    placed.Name = sample.Name;
+                    placed.GPUFrameNumber = sample.GPUFrameNumber;
+                    placed.DurationTicks = static_cast<double>(sample.DurationMs) * ticksPerMs;
+                    if (std::strcmp(sample.Name, FrameGPUScopeName) == 0)
+                    {
+                        placed.StartTicks = start;
+                        frameEnd = std::max(frameEnd, start + placed.DurationTicks);
+                        outFrameEvents.push_back(placed);
+                    }
+                    else
+                    {
+                        placed.StartTicks = passCursor;
+                        passCursor += placed.DurationTicks;
+                        outPassEvents.push_back(placed);
+                    }
+                }
+
+                previousEnd = std::max(frameEnd, passCursor);
+                bHasPreviousEnd = true;
+            }
+        }
+
+        void WriteThreadNameMetadata(Core::JsonWriter& writer, int64_t pid, int64_t tid, const char* metadataName, const char* value)
+        {
+            writer.BeginObject();
+            writer.WriteString("name", metadataName);
+            writer.WriteString("ph", "M");
+            writer.WriteInt64("pid", pid);
+            writer.WriteInt64("tid", tid);
+            writer.BeginObject("args");
+            writer.WriteString("name", value);
+            writer.EndObject();
+            writer.EndObject();
+        }
+
+        // 切り出しを JSON にする。書いた ph:"X" の数を outEventCount に入れる
+        bool BuildChromeTrace(const FrameTimelineSnapshot& snapshot, String& outJson, uint64_t& outEventCount)
+        {
+            outEventCount = 0;
+            const double ticksPerSecond = snapshot.TicksPerSecond > 0 ? static_cast<double>(snapshot.TicksPerSecond) : 1.0;
+
+            VariableArray<MergedThread> threads;
+            MergeThreadsByTid(snapshot, threads);
+
+            VariableArray<PlacedGPUEvent> gpuFrameEvents;
+            VariableArray<PlacedGPUEvent> gpuPassEvents;
+            PlaceGPUSamples(snapshot, gpuFrameEvents, gpuPassEvents);
+
+            // ts の基準: 切り出しの全事象・境目の最小の時刻
+            bool bHasBase = false;
+            double baseTicks = 0.0;
+            const auto includeBase = [&bHasBase, &baseTicks](double ticks) {
+                if (!bHasBase || ticks < baseTicks)
+                {
+                    baseTicks = ticks;
+                    bHasBase = true;
+                }
+            };
+            for (const MergedThread& thread : threads)
+            {
+                if (!thread.Events.empty())
+                {
+                    includeBase(static_cast<double>(thread.Events.front().StartTicks));
+                }
+            }
+            for (const FrameTimelineFrameMarker& marker : snapshot.Frames)
+            {
+                includeBase(static_cast<double>(marker.BeginTicks));
+            }
+            for (const PlacedGPUEvent& placed : gpuFrameEvents)
+            {
+                includeBase(placed.StartTicks);
+            }
+            for (const PlacedGPUEvent& placed : gpuPassEvents)
+            {
+                includeBase(placed.StartTicks);
+            }
+            const int64_t qpcBase = bHasBase ? static_cast<int64_t>(std::floor(baseTicks)) : snapshot.RangeBeginTicks;
+            const auto toMicroseconds = [qpcBase, ticksPerSecond](double ticks) {
+                return (ticks - static_cast<double>(qpcBase)) * 1000000.0 / ticksPerSecond;
+            };
+            const auto durationToMicroseconds = [ticksPerSecond](double ticks) {
+                return ticks > 0.0 ? ticks * 1000000.0 / ticksPerSecond : 0.0;
+            };
+
+            Core::JsonWriter writer(false);
+            writer.BeginObject();
+            writer.BeginArray("traceEvents");
+
+            // CPU: スレッドごとに名前と区間
+            WriteThreadNameMetadata(writer, CPUProcessId, 0, "process_name", "NorvesLib CPU");
+            int64_t gameThreadTid = 0;
+            for (const MergedThread& thread : threads)
+            {
+                if (thread.Events.empty())
+                {
+                    continue;
+                }
+
+                const int64_t tid = static_cast<int64_t>(thread.OsThreadId);
+                if (gameThreadTid == 0 && thread.Name == "GameThread")
+                {
+                    gameThreadTid = tid;
+                }
+                WriteThreadNameMetadata(writer, CPUProcessId, tid, "thread_name", thread.Name.c_str());
+
+                for (const FrameTimelineEvent& event : thread.Events)
+                {
+                    writer.BeginObject();
+                    writer.WriteString("name", event.Name);
+                    writer.WriteString("cat", event.Category);
+                    writer.WriteString("ph", "X");
+                    writer.WriteNumber("ts", toMicroseconds(static_cast<double>(event.StartTicks)));
+                    writer.WriteNumber("dur", durationToMicroseconds(static_cast<double>(event.EndTicks - event.StartTicks)));
+                    writer.WriteInt64("pid", CPUProcessId);
+                    writer.WriteInt64("tid", tid);
+                    writer.BeginObject("args");
+                    writer.WriteUInt64("frame", event.FrameNumber);
+                    writer.EndObject();
+                    writer.EndObject();
+                    ++outEventCount;
+                }
+            }
+
+            // フレームの境目(プロセス全体の印)
+            for (const FrameTimelineFrameMarker& marker : snapshot.Frames)
+            {
+                const String name = String("Frame ") + MakeDecimalString(marker.FrameNumber);
+                writer.BeginObject();
+                writer.WriteString("name", name);
+                writer.WriteString("ph", "i");
+                writer.WriteString("s", "p");
+                writer.WriteNumber("ts", toMicroseconds(static_cast<double>(marker.BeginTicks)));
+                writer.WriteInt64("pid", CPUProcessId);
+                writer.WriteInt64("tid", gameThreadTid);
+                writer.BeginObject("args");
+                writer.WriteUInt64("frame", marker.FrameNumber);
+                writer.EndObject();
+                writer.EndObject();
+            }
+
+            // GPU: 長さは正確、位置は再構成
+            if (!gpuFrameEvents.empty() || !gpuPassEvents.empty())
+            {
+                WriteThreadNameMetadata(writer, GPUProcessId, 0, "process_name", "GPU (位置は再構成)");
+                WriteThreadNameMetadata(writer, GPUProcessId, GPUFrameTrackId, "thread_name", "GPU Frame");
+                WriteThreadNameMetadata(writer, GPUProcessId, GPUPassTrackId, "thread_name", "GPU Passes");
+
+                const auto writeGPUEvents = [&](const VariableArray<PlacedGPUEvent>& events, int64_t tid) {
+                    for (const PlacedGPUEvent& placed : events)
+                    {
+                        writer.BeginObject();
+                        writer.WriteString("name", placed.Name);
+                        writer.WriteString("cat", "GPU");
+                        writer.WriteString("ph", "X");
+                        writer.WriteNumber("ts", toMicroseconds(placed.StartTicks));
+                        writer.WriteNumber("dur", durationToMicroseconds(placed.DurationTicks));
+                        writer.WriteInt64("pid", GPUProcessId);
+                        writer.WriteInt64("tid", tid);
+                        writer.BeginObject("args");
+                        writer.WriteUInt64("gpu_frame", placed.GPUFrameNumber);
+                        writer.EndObject();
+                        writer.EndObject();
+                        ++outEventCount;
+                    }
+                };
+                writeGPUEvents(gpuFrameEvents, GPUFrameTrackId);
+                writeGPUEvents(gpuPassEvents, GPUPassTrackId);
+            }
+
+            writer.EndArray();
+            writer.WriteString("displayTimeUnit", "ms");
+
+            writer.BeginObject("metadata");
+            writer.WriteString("source", "NorvesLib FrameTimeline");
+            writer.WriteInt64("qpc_frequency", snapshot.TicksPerSecond);
+            writer.WriteInt64("qpc_base", qpcBase);
+            writer.WriteUInt64("first_frame", snapshot.FirstFrame);
+            writer.WriteUInt64("last_frame", snapshot.LastFrame);
+            writer.BeginObject("dropped_events");
+            for (const MergedThread& thread : threads)
+            {
+                if (thread.Events.empty() && thread.DroppedCount == 0u)
+                {
+                    continue;
+                }
+                // 同じ名前のスレッドがありうるので、鍵には tid を添える
+                const String key = thread.Name + " (tid " + MakeDecimalString(thread.OsThreadId) + ")";
+                writer.WriteUInt64(key.c_str(), thread.DroppedCount);
+            }
+            writer.EndObject();
+            writer.WriteUInt64("gpu_dropped_samples", snapshot.GPUDroppedCount);
+            writer.WriteString("gpu_timing", GPUTimingNote);
+            writer.EndObject();
+
+            writer.EndObject();
+
+            if (!writer.IsComplete())
+            {
+                return false;
+            }
+            outJson = writer.ToString();
+            return true;
+        }
+
+        // UTF-8 のパスを std::filesystem::path にする(Windows では UTF-16 を経由して、ANSI のコードページに頼らない)
+        std::filesystem::path MakeFilesystemPath(const String& utf8Path)
+        {
+#ifdef _WIN32
+            const int required = ::MultiByteToWideChar(CP_UTF8, 0, utf8Path.c_str(), -1, nullptr, 0);
+            if (required > 1)
+            {
+                VariableArray<wchar_t> wide(static_cast<size_t>(required), L'\0');
+                if (::MultiByteToWideChar(CP_UTF8, 0, utf8Path.c_str(), -1, wide.data(), required) > 0)
+                {
+                    return std::filesystem::path(wide.data());
+                }
+            }
+#endif
+            return std::filesystem::path(utf8Path.c_str());
+        }
+
+        bool WriteTextFile(const String& path, const String& text, String* outError)
+        {
+            if (path.empty())
+            {
+                SetError(outError, String("書き出し先のパスが空です"));
+                return false;
+            }
+
+            const std::filesystem::path filePath = MakeFilesystemPath(path);
+            const std::filesystem::path parent = filePath.parent_path();
+            if (!parent.empty())
+            {
+                std::error_code errorCode;
+                std::filesystem::create_directories(parent, errorCode);
+                if (errorCode)
+                {
+                    SetError(outError, String("書き出し先のフォルダを作れません: ") + path);
+                    return false;
+                }
+            }
+
+            std::ofstream stream(filePath, std::ios::binary | std::ios::trunc);
+            if (!stream.is_open())
+            {
+                SetError(outError, String("ファイルを開けません: ") + path);
+                return false;
+            }
+
+            stream.write(text.data(), static_cast<std::streamsize>(text.size()));
+            stream.close();
+            if (!stream)
+            {
+                SetError(outError, String("ファイルへ書けません: ") + path);
+                return false;
+            }
+            return true;
+        }
+    } // namespace
+
+    bool ChromeTraceWriter::WriteToString(const FrameTimelineSnapshot& snapshot, String& outJson)
+    {
+        uint64_t eventCount = 0;
+        return BuildChromeTrace(snapshot, outJson, eventCount);
+    }
+
+    bool ChromeTraceWriter::WriteToFile(const FrameTimelineSnapshot& snapshot, const String& path, String* outError)
+    {
+        String json;
+        uint64_t eventCount = 0;
+        if (!BuildChromeTrace(snapshot, json, eventCount))
+        {
+            SetError(outError, String("Chrome trace の JSON を組み立てられません"));
+            return false;
+        }
+        return WriteTextFile(path, json, outError);
+    }
+
+    bool ChromeTraceWriter::ExportRecent(const FrameTimeline& timeline, const FrameTimelineRange& range, const String& path,
+                                         String* outError, uint64_t* outEventCount)
+    {
+        FrameTimelineSnapshot snapshot;
+        timeline.Snapshot(range, snapshot);
+
+        String json;
+        uint64_t eventCount = 0;
+        if (!BuildChromeTrace(snapshot, json, eventCount))
+        {
+            SetError(outError, String("Chrome trace の JSON を組み立てられません"));
+            return false;
+        }
+        if (!WriteTextFile(path, json, outError))
+        {
+            return false;
+        }
+        if (outEventCount != nullptr)
+        {
+            *outEventCount = eventCount;
+        }
+        return true;
+    }
+
+} // namespace NorvesLib::Debug
+
+#endif // NORVES_ENABLE_STATS

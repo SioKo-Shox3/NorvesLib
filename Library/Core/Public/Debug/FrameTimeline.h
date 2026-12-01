@@ -1,0 +1,203 @@
+﻿#pragma once
+
+#include "Debug/DebugConfig.h"
+
+#if NORVES_ENABLE_STATS
+
+#include "Container/Containers.h"
+#include "Thread/Atomic.h"
+#include "Thread/Mutex.h"
+
+#include <cstdint>
+
+namespace NorvesLib::Debug
+{
+    /** @brief スレッドごとのリングの件数(2 の累乗) */
+    inline constexpr uint32_t FrameTimelineRingCapacity = 16384u;
+    /** @brief 区間の名前を写すバイト数(NUL を含む) */
+    inline constexpr uint32_t FrameTimelineNameBytes = 48u;
+    /** @brief 区間のカテゴリを写すバイト数(NUL を含む) */
+    inline constexpr uint32_t FrameTimelineCategoryBytes = 24u;
+    /** @brief 既定で切り出すフレームの数 */
+    inline constexpr uint32_t FrameTimelineDefaultFrameWindow = 240u;
+    /** @brief フレームの境目の印のリングの件数(2 の累乗) */
+    inline constexpr uint32_t FrameTimelineFrameMarkerCapacity = 1024u;
+    /** @brief GPU の標本のリングの件数(2 の累乗) */
+    inline constexpr uint32_t FrameTimelineGPUSampleCapacity = 16384u;
+
+    static_assert((FrameTimelineRingCapacity & (FrameTimelineRingCapacity - 1u)) == 0u, "リングの件数は 2 の累乗にする");
+    static_assert((FrameTimelineFrameMarkerCapacity & (FrameTimelineFrameMarkerCapacity - 1u)) == 0u, "境目のリングの件数は 2 の累乗にする");
+    static_assert((FrameTimelineGPUSampleCapacity & (FrameTimelineGPUSampleCapacity - 1u)) == 0u, "GPU の標本のリングの件数は 2 の累乗にする");
+
+    /**
+     * @brief CPU の区間 1 件
+     *
+     * 名前とカテゴリは固定長へ写す(NUL 終端。UTF-8 の文字の途中では切らない)。時刻は QueryPerformanceCounter の値。
+     */
+    struct FrameTimelineEvent
+    {
+        char Name[FrameTimelineNameBytes];
+        char Category[FrameTimelineCategoryBytes];
+        int64_t StartTicks;
+        int64_t EndTicks;
+        uint64_t FrameNumber;
+    };
+
+    /**
+     * @brief フレームの境目の印(GameThread がフレームの入口で付ける)
+     */
+    struct FrameTimelineFrameMarker
+    {
+        uint64_t FrameNumber;
+        int64_t BeginTicks;
+    };
+
+    /**
+     * @brief GPU の区間の長さ 1 件(絶対時刻は持たない。ReadbackTicks は CPU が結果を受け取った時刻)
+     */
+    struct FrameTimelineGPUSample
+    {
+        char Name[FrameTimelineNameBytes];
+        uint64_t GPUFrameNumber;
+        float DurationMs;
+        int64_t ReadbackTicks;
+    };
+
+    /**
+     * @brief 1 スレッド分の切り出し
+     */
+    struct FrameTimelineThreadSnapshot
+    {
+        /** @brief OS のスレッドの番号(GetCurrentThreadId) */
+        uint32_t OsThreadId = 0;
+        /** @brief スレッドの名前(空なら分からない) */
+        Core::Container::String Name;
+        /** @brief 溢れて捨てた数(書いた総数 − 容量。負なら 0) */
+        uint64_t DroppedCount = 0;
+        /** @brief スレッドが終わったか */
+        bool bRetired = false;
+        /** @brief StartTicks の昇順、同じなら EndTicks の降順(親が子より先) */
+        Core::Container::VariableArray<FrameTimelineEvent> Events;
+    };
+
+    /**
+     * @brief タイムラインの切り出し
+     */
+    struct FrameTimelineSnapshot
+    {
+        int64_t TicksPerSecond = 0;
+        /** @brief 切り出した範囲の最初と最後のフレーム番号 */
+        uint64_t FirstFrame = 0;
+        uint64_t LastFrame = 0;
+        /** @brief 切り出した時刻の範囲(QueryPerformanceCounter の値) */
+        int64_t RangeBeginTicks = 0;
+        int64_t RangeEndTicks = 0;
+        Core::Container::VariableArray<FrameTimelineThreadSnapshot> Threads;
+        /** @brief 範囲内の境目(フレーム番号の昇順) */
+        Core::Container::VariableArray<FrameTimelineFrameMarker> Frames;
+        /** @brief 範囲内の GPU の標本(記録の順) */
+        Core::Container::VariableArray<FrameTimelineGPUSample> GPUSamples;
+        /** @brief GPU の標本のリングが溢れて捨てた数 */
+        uint64_t GPUDroppedCount = 0;
+    };
+
+    /**
+     * @brief 切り出す範囲(直近の何フレームか、直近の何秒か)
+     */
+    struct FrameTimelineRange
+    {
+        enum class EKind : uint8_t
+        {
+            Frames,
+            Seconds
+        };
+
+        EKind Kind = EKind::Frames;
+        uint32_t FrameCount = FrameTimelineDefaultFrameWindow;
+        double Seconds = 10.0;
+
+        static FrameTimelineRange LastFrames(uint32_t frameCount);
+        static FrameTimelineRange LastSeconds(double seconds);
+    };
+
+    namespace Detail
+    {
+        struct FrameTimelineRing;
+        struct FrameTimelineThreadBindings;
+    } // namespace Detail
+
+    /**
+     * @brief CPU の区間をスレッドごとのロックの無いリングへ積むタイムライン(開発ビルドだけ)
+     *
+     * 各スレッドは最初の書き込みで自分のリング(16384 件)を登録し、以後はロックを取らずに書く。
+     * 確保は登録の時だけで、書き込みでは確保しない。溢れたら古いものから上書きし、捨てた数を数える。
+     * スレッドが終わるとリングは中身を残したまま回収の列へ移り、新しいスレッドが使い回す。
+     * 切り出し(Snapshot)は項目ごとの seqlock で、書き込み中の壊れた項目を捨てる。
+     * シングルトンではない(StatsManager がメンバに持つ)。複数のインスタンスがあってもよい。
+     */
+    class FrameTimeline
+    {
+    public:
+        FrameTimeline();
+        ~FrameTimeline();
+        FrameTimeline(const FrameTimeline&) = delete;
+        FrameTimeline& operator=(const FrameTimeline&) = delete;
+
+        /** @brief 今の時刻(QueryPerformanceCounter) */
+        static int64_t NowTicks();
+        /** @brief 1 秒あたりの値(QueryPerformanceFrequency。1 回だけ引いて覚える) */
+        static int64_t TicksPerSecond();
+
+        /** @brief false の間は WriteScope・BeginFrame の印・WriteGPUSample が何もしない */
+        void SetEnabled(bool bEnabled);
+        bool IsEnabled() const;
+
+        /** @brief GameThread がフレームの入口で呼ぶ。今のフレーム番号を更新し、境目の印を付ける */
+        void BeginFrame(uint64_t frameNumber);
+        uint64_t GetCurrentFrame() const;
+
+        /** @brief 呼んだスレッドの名前を付ける(OS の名前より優先する) */
+        void SetCurrentThreadName(const char* name);
+        /** @brief 呼んだスレッドのリングへ区間を書く(ロックを取らない) */
+        void WriteScope(const char* name, const char* category, int64_t startTicks, int64_t endTicks);
+        /** @brief GPU の区間の長さを書く(ReadbackTicks は今の時刻) */
+        void WriteGPUSample(uint64_t gpuFrameNumber, const char* name, float durationMs);
+
+        /** @brief range の範囲を切り出す(書き込みとは排他しない) */
+        void Snapshot(const FrameTimelineRange& range, FrameTimelineSnapshot& outSnapshot) const;
+        /** @brief 全部のスレッドのリングが溢れて捨てた区間の総数 */
+        uint64_t GetTotalDroppedCount() const;
+
+    private:
+        friend struct Detail::FrameTimelineThreadBindings;
+
+        // 呼んだスレッドのリングを引く(無ければ登録する)
+        Detail::FrameTimelineRing* AcquireCurrentThreadRing();
+        // 呼んだスレッドのリングを登録する(m_Mutex を取る)
+        Detail::FrameTimelineRing* RegisterCurrentThread();
+        // スレッドの終了で、そのスレッドのリングを回収の列へ移す(登録簿の鍵の中から呼ばれる)
+        void RetireRing(Detail::FrameTimelineRing* ring);
+
+        uint64_t m_InstanceId = 0;
+        NorvesLib::Thread::Atomic<bool> m_bEnabled{true};
+        NorvesLib::Thread::Atomic<uint64_t> m_CurrentFrame{0};
+
+        // リングの登録・回収・切り出しを守る(書き込みは取らない)
+        mutable NorvesLib::Thread::Mutex m_Mutex;
+        Core::Container::VariableArray<Core::Container::TUniquePtr<Detail::FrameTimelineRing>> m_LiveRings;
+        // 終わったスレッドのリング(古いものが先)
+        Core::Container::VariableArray<Core::Container::TUniquePtr<Detail::FrameTimelineRing>> m_RetiredRings;
+        // 解放したリングが捨てていた数
+        uint64_t m_FreedDroppedCount = 0;
+
+        // 境目の印と GPU の標本を守る(どちらも頻度が低い)
+        mutable NorvesLib::Thread::Mutex m_SampleMutex;
+        FrameTimelineFrameMarker m_FrameMarkers[FrameTimelineFrameMarkerCapacity] = {};
+        uint64_t m_FrameMarkerHead = 0;
+        Core::Container::VariableArray<FrameTimelineGPUSample> m_GPUSamples;
+        uint64_t m_GPUSampleHead = 0;
+    };
+
+} // namespace NorvesLib::Debug
+
+#endif // NORVES_ENABLE_STATS

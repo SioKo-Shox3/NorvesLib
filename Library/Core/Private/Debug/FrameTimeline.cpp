@@ -1,0 +1,834 @@
+﻿#include "Debug/FrameTimeline.h"
+
+#if NORVES_ENABLE_STATS
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <thread>
+
+#ifdef _WIN32
+#include <Windows.h>
+#else
+#include <chrono>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
+
+namespace NorvesLib::Debug
+{
+    using Core::Container::String;
+    using Core::Container::VariableArray;
+
+    namespace
+    {
+        constexpr uint64_t RingIndexMask = FrameTimelineRingCapacity - 1u;
+        constexpr uint64_t FrameMarkerIndexMask = FrameTimelineFrameMarkerCapacity - 1u;
+        constexpr uint64_t GPUSampleIndexMask = FrameTimelineGPUSampleCapacity - 1u;
+        // 回収の列に残すリングの本数の上限(超えたら古いものから解放する)
+        constexpr size_t MaxRetiredRings = 64u;
+        // 1 スレッドが同時に覚えておくインスタンスの数
+        constexpr uint32_t ThreadBindingCount = 4u;
+        // 同時に生きていられるインスタンスの数(登録簿の大きさ)
+        constexpr uint32_t MaxRegisteredInstances = 64u;
+
+        uint32_t GetCurrentOsThreadId()
+        {
+#ifdef _WIN32
+            return static_cast<uint32_t>(::GetCurrentThreadId());
+#else
+            return static_cast<uint32_t>(syscall(SYS_gettid));
+#endif
+        }
+
+        // src を cap バイト(NUL を含む)へ写す。切り詰めるときは UTF-8 の文字の途中で切らない。null は空文字列
+        void CopyTruncatedUtf8(char* dst, size_t cap, const char* src)
+        {
+            if (src == nullptr)
+            {
+                dst[0] = '\0';
+                return;
+            }
+
+            size_t length = 0;
+            while (length < cap && src[length] != '\0')
+            {
+                ++length;
+            }
+
+            if (length >= cap)
+            {
+                length = cap - 1u;
+                // 切る位置が続きのバイト(10xxxxxx)なら、その文字の先頭まで戻して文字ごと落とす
+                while (length > 0u && (static_cast<unsigned char>(src[length]) & 0xC0u) == 0x80u)
+                {
+                    --length;
+                }
+            }
+
+            std::memcpy(dst, src, length);
+            dst[length] = '\0';
+        }
+
+#ifdef _WIN32
+        // UTF-16 の文字列を UTF-8 の String にする
+        void WideToUtf8(const wchar_t* wide, String& outText)
+        {
+            outText.clear();
+            if (wide == nullptr || wide[0] == L'\0')
+            {
+                return;
+            }
+
+            const int required = ::WideCharToMultiByte(CP_UTF8, 0, wide, -1, nullptr, 0, nullptr, nullptr);
+            if (required <= 1)
+            {
+                return;
+            }
+
+            VariableArray<char> buffer(static_cast<size_t>(required), '\0');
+            if (::WideCharToMultiByte(CP_UTF8, 0, wide, -1, buffer.data(), required, nullptr, nullptr) > 0)
+            {
+                outText = String(buffer.data());
+            }
+        }
+
+        // スレッドの OS の名前(SetThreadDescription で付けたもの)を引く
+        void QueryThreadDescription(HANDLE thread, String& outName)
+        {
+            outName.clear();
+            if (thread == nullptr)
+            {
+                return;
+            }
+
+            PWSTR description = nullptr;
+            if (SUCCEEDED(::GetThreadDescription(thread, &description)) && description != nullptr)
+            {
+                WideToUtf8(description, outName);
+                ::LocalFree(description);
+            }
+        }
+
+        void QueryCurrentThreadDescription(String& outName)
+        {
+            QueryThreadDescription(::GetCurrentThread(), outName);
+        }
+
+        void QueryThreadDescriptionById(uint32_t osThreadId, String& outName)
+        {
+            outName.clear();
+            HANDLE thread = ::OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(osThreadId));
+            if (thread != nullptr)
+            {
+                QueryThreadDescription(thread, outName);
+                ::CloseHandle(thread);
+            }
+        }
+#else
+        void QueryCurrentThreadDescription(String& outName)
+        {
+            outName.clear();
+        }
+
+        void QueryThreadDescriptionById(uint32_t, String& outName)
+        {
+            outName.clear();
+        }
+#endif
+    } // namespace
+
+    namespace Detail
+    {
+        /**
+         * @brief リングの 1 項目(Seq は seqlock の番号。index*2+1 が書き込み中、index*2+2 が書き終わり)
+         */
+        struct FrameTimelineRingSlot
+        {
+            NorvesLib::Thread::Atomic<uint64_t> Seq;
+            FrameTimelineEvent Event;
+        };
+
+        /**
+         * @brief 1 スレッドのリング(書き手は持ち主のスレッド 1 つ、読み手は切り出し 1 つ)
+         *
+         * Slots と Head 以外は FrameTimeline::m_Mutex の中でだけ読み書きする。
+         */
+        struct FrameTimelineRing
+        {
+            FrameTimelineRingSlot Slots[FrameTimelineRingCapacity];
+            // 書いた総数(持ち主のスレッドだけが進める)
+            NorvesLib::Thread::Atomic<uint64_t> Head;
+            uint32_t OsThreadId = 0;
+            String Name;
+            bool bNameFromUser = false;
+            bool bRetired = false;
+        };
+
+        /**
+         * @brief 1 スレッドが覚えているインスタンスとリングの組(スレッドの終了でリングを回収する)
+         */
+        struct FrameTimelineThreadBinding
+        {
+            uint64_t InstanceId = 0;
+            FrameTimelineRing* Ring = nullptr;
+        };
+
+        struct FrameTimelineThreadBindings
+        {
+            FrameTimelineThreadBinding Entries[ThreadBindingCount];
+            uint32_t NextEvict = 0;
+
+            ~FrameTimelineThreadBindings();
+        };
+    } // namespace Detail
+
+    namespace
+    {
+        // 生きているインスタンスの登録簿。定数で初期化され、破棄されない(プロセスの終わりの近くのスレッドの終了でも触れる)
+        struct RegistryEntry
+        {
+            uint64_t InstanceId;
+            FrameTimeline* Instance;
+        };
+
+        NorvesLib::Thread::Atomic<bool> g_RegistryLock{false};
+        RegistryEntry g_Registry[MaxRegisteredInstances] = {};
+        uint32_t g_RegistryCount = 0;
+        NorvesLib::Thread::Atomic<uint64_t> g_NextInstanceId{1};
+
+        // 登録簿の鍵(登録・抜け・スレッドの終了でだけ取るので回して待つ)
+        class RegistryLock
+        {
+        public:
+            RegistryLock()
+            {
+                while (g_RegistryLock.Exchange(true, std::memory_order_acquire))
+                {
+                    std::this_thread::yield();
+                }
+            }
+
+            ~RegistryLock()
+            {
+                g_RegistryLock.Store(false, std::memory_order_release);
+            }
+
+            RegistryLock(const RegistryLock&) = delete;
+            RegistryLock& operator=(const RegistryLock&) = delete;
+        };
+
+        // 登録簿の鍵の中で呼ぶ
+        FrameTimeline* FindRegisteredInstance(uint64_t instanceId)
+        {
+            for (uint32_t index = 0; index < g_RegistryCount; ++index)
+            {
+                if (g_Registry[index].InstanceId == instanceId)
+                {
+                    return g_Registry[index].Instance;
+                }
+            }
+            return nullptr;
+        }
+
+        thread_local Detail::FrameTimelineThreadBindings t_ThreadBindings;
+
+        // 持ち主のスレッドが 1 件書く(seqlock の書き手の手順)
+        void WriteRingEvent(Detail::FrameTimelineRing& ring, const char* name, const char* category,
+                            int64_t startTicks, int64_t endTicks, uint64_t frameNumber)
+        {
+            const uint64_t index = ring.Head.Load(std::memory_order_relaxed);
+            Detail::FrameTimelineRingSlot& slot = ring.Slots[index & RingIndexMask];
+
+            slot.Seq.Store(index * 2u + 1u, std::memory_order_relaxed);
+            std::atomic_thread_fence(std::memory_order_release);
+
+            CopyTruncatedUtf8(slot.Event.Name, sizeof(slot.Event.Name), name);
+            CopyTruncatedUtf8(slot.Event.Category, sizeof(slot.Event.Category), category);
+            slot.Event.StartTicks = startTicks;
+            slot.Event.EndTicks = endTicks;
+            slot.Event.FrameNumber = frameNumber;
+
+            slot.Seq.Store(index * 2u + 2u, std::memory_order_release);
+            ring.Head.Store(index + 1u, std::memory_order_release);
+        }
+
+        // 読み手がリングの中身を写す(seqlock の読み手の手順。書き込み中・上書き中の項目は捨てる)
+        void CopyRingEvents(const Detail::FrameTimelineRing& ring, VariableArray<FrameTimelineEvent>& outEvents)
+        {
+            const uint64_t head = ring.Head.Load(std::memory_order_acquire);
+            const uint64_t begin = head > FrameTimelineRingCapacity ? head - FrameTimelineRingCapacity : 0u;
+            outEvents.reserve(outEvents.size() + static_cast<size_t>(head - begin));
+
+            for (uint64_t index = begin; index < head; ++index)
+            {
+                const Detail::FrameTimelineRingSlot& slot = ring.Slots[index & RingIndexMask];
+                const uint64_t expected = index * 2u + 2u;
+                const uint64_t before = slot.Seq.Load(std::memory_order_acquire);
+                if (before != expected)
+                {
+                    continue;
+                }
+
+                FrameTimelineEvent copied;
+                std::memcpy(&copied, &slot.Event, sizeof(copied));
+                std::atomic_thread_fence(std::memory_order_acquire);
+
+                const uint64_t after = slot.Seq.Load(std::memory_order_relaxed);
+                if (after != before)
+                {
+                    continue;
+                }
+
+                copied.Name[FrameTimelineNameBytes - 1u] = '\0';
+                copied.Category[FrameTimelineCategoryBytes - 1u] = '\0';
+                outEvents.push_back(copied);
+            }
+        }
+
+        uint64_t GetRingDroppedCount(const Detail::FrameTimelineRing& ring)
+        {
+            const uint64_t head = ring.Head.Load(std::memory_order_acquire);
+            return head > FrameTimelineRingCapacity ? head - FrameTimelineRingCapacity : 0u;
+        }
+
+        // 持ち主の居ないリングを、新しいスレッドの持ち物として空にする(m_Mutex の中で呼ぶ)
+        void ResetRingForCurrentThread(Detail::FrameTimelineRing& ring)
+        {
+            for (Detail::FrameTimelineRingSlot& slot : ring.Slots)
+            {
+                slot.Seq.Store(0u, std::memory_order_relaxed);
+            }
+            ring.Head.Store(0u, std::memory_order_release);
+            ring.OsThreadId = GetCurrentOsThreadId();
+            ring.bNameFromUser = false;
+            ring.bRetired = false;
+            QueryCurrentThreadDescription(ring.Name);
+        }
+
+        // 回収したリングを使い回せるか(空か、中身が直近の既定のフレームの窓より古い)。m_Mutex の中で呼ぶ
+        bool IsRetiredRingReusable(const Detail::FrameTimelineRing& ring, uint64_t currentFrame)
+        {
+            const uint64_t head = ring.Head.Load(std::memory_order_acquire);
+            if (head == 0u)
+            {
+                return true;
+            }
+
+            const uint64_t newestFrame = ring.Slots[(head - 1u) & RingIndexMask].Event.FrameNumber;
+            return newestFrame + FrameTimelineDefaultFrameWindow < currentFrame;
+        }
+
+        // 区間を StartTicks の昇順・同じなら EndTicks の降順(親が子より先)に並べる
+        void SortEvents(VariableArray<FrameTimelineEvent>& events)
+        {
+            std::sort(events.begin(), events.end(), [](const FrameTimelineEvent& left, const FrameTimelineEvent& right) {
+                if (left.StartTicks != right.StartTicks)
+                {
+                    return left.StartTicks < right.StartTicks;
+                }
+                return left.EndTicks > right.EndTicks;
+            });
+        }
+    } // namespace
+
+    Detail::FrameTimelineThreadBindings::~FrameTimelineThreadBindings()
+    {
+        for (FrameTimelineThreadBinding& binding : Entries)
+        {
+            if (binding.InstanceId == 0u || binding.Ring == nullptr)
+            {
+                continue;
+            }
+
+            {
+                // インスタンスが先に破棄されていれば触らない。鍵を持ったまま回収し、破棄と行き違わないようにする
+                RegistryLock lock;
+                if (FrameTimeline* instance = FindRegisteredInstance(binding.InstanceId))
+                {
+                    instance->RetireRing(binding.Ring);
+                }
+            }
+
+            binding = FrameTimelineThreadBinding{};
+        }
+    }
+
+    FrameTimelineRange FrameTimelineRange::LastFrames(uint32_t frameCount)
+    {
+        FrameTimelineRange range;
+        range.Kind = EKind::Frames;
+        range.FrameCount = frameCount;
+        return range;
+    }
+
+    FrameTimelineRange FrameTimelineRange::LastSeconds(double seconds)
+    {
+        FrameTimelineRange range;
+        range.Kind = EKind::Seconds;
+        range.Seconds = seconds;
+        return range;
+    }
+
+    FrameTimeline::FrameTimeline()
+        : m_InstanceId(g_NextInstanceId.FetchAdd(1u, std::memory_order_relaxed))
+    {
+        RegistryLock lock;
+        if (g_RegistryCount < MaxRegisteredInstances)
+        {
+            g_Registry[g_RegistryCount] = RegistryEntry{m_InstanceId, this};
+            ++g_RegistryCount;
+        }
+        // 登録簿が満杯なら、スレッドの終了での回収をしない(リングはこのインスタンスの破棄で解放する)
+    }
+
+    FrameTimeline::~FrameTimeline()
+    {
+        {
+            RegistryLock lock;
+            for (uint32_t index = 0; index < g_RegistryCount; ++index)
+            {
+                if (g_Registry[index].InstanceId == m_InstanceId)
+                {
+                    g_Registry[index] = g_Registry[g_RegistryCount - 1u];
+                    g_Registry[g_RegistryCount - 1u] = RegistryEntry{};
+                    --g_RegistryCount;
+                    break;
+                }
+            }
+        }
+
+        NorvesLib::Thread::ScopedLock lock(m_Mutex);
+        m_LiveRings.clear();
+        m_RetiredRings.clear();
+    }
+
+    int64_t FrameTimeline::NowTicks()
+    {
+#ifdef _WIN32
+        LARGE_INTEGER counter;
+        ::QueryPerformanceCounter(&counter);
+        return static_cast<int64_t>(counter.QuadPart);
+#else
+        return static_cast<int64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+#endif
+    }
+
+    int64_t FrameTimeline::TicksPerSecond()
+    {
+        static const int64_t s_TicksPerSecond = []() -> int64_t {
+#ifdef _WIN32
+            LARGE_INTEGER frequency;
+            if (::QueryPerformanceFrequency(&frequency) && frequency.QuadPart > 0)
+            {
+                return static_cast<int64_t>(frequency.QuadPart);
+            }
+            return 1;
+#else
+            return 1000000000;
+#endif
+        }();
+        return s_TicksPerSecond;
+    }
+
+    void FrameTimeline::SetEnabled(bool bEnabled)
+    {
+        m_bEnabled.Store(bEnabled, std::memory_order_relaxed);
+    }
+
+    bool FrameTimeline::IsEnabled() const
+    {
+        return m_bEnabled.Load(std::memory_order_relaxed);
+    }
+
+    void FrameTimeline::BeginFrame(uint64_t frameNumber)
+    {
+        m_CurrentFrame.Store(frameNumber, std::memory_order_relaxed);
+        if (!IsEnabled())
+        {
+            return;
+        }
+
+        const int64_t beginTicks = NowTicks();
+        NorvesLib::Thread::ScopedLock lock(m_SampleMutex);
+        m_FrameMarkers[m_FrameMarkerHead & FrameMarkerIndexMask] = FrameTimelineFrameMarker{frameNumber, beginTicks};
+        ++m_FrameMarkerHead;
+    }
+
+    uint64_t FrameTimeline::GetCurrentFrame() const
+    {
+        return m_CurrentFrame.Load(std::memory_order_relaxed);
+    }
+
+    void FrameTimeline::SetCurrentThreadName(const char* name)
+    {
+        Detail::FrameTimelineRing* ring = AcquireCurrentThreadRing();
+        if (ring == nullptr)
+        {
+            return;
+        }
+
+        NorvesLib::Thread::ScopedLock lock(m_Mutex);
+        ring->Name = name != nullptr ? String(name) : String{};
+        ring->bNameFromUser = !ring->Name.empty();
+    }
+
+    void FrameTimeline::WriteScope(const char* name, const char* category, int64_t startTicks, int64_t endTicks)
+    {
+        if (!m_bEnabled.Load(std::memory_order_relaxed))
+        {
+            return;
+        }
+
+        Detail::FrameTimelineRing* ring = AcquireCurrentThreadRing();
+        if (ring == nullptr)
+        {
+            return;
+        }
+
+        WriteRingEvent(*ring, name, category, startTicks, endTicks, m_CurrentFrame.Load(std::memory_order_relaxed));
+    }
+
+    void FrameTimeline::WriteGPUSample(uint64_t gpuFrameNumber, const char* name, float durationMs)
+    {
+        if (!IsEnabled())
+        {
+            return;
+        }
+
+        const int64_t readbackTicks = NowTicks();
+        NorvesLib::Thread::ScopedLock lock(m_SampleMutex);
+        if (m_GPUSamples.empty())
+        {
+            m_GPUSamples.resize(FrameTimelineGPUSampleCapacity);
+        }
+
+        FrameTimelineGPUSample& sample = m_GPUSamples[static_cast<size_t>(m_GPUSampleHead & GPUSampleIndexMask)];
+        CopyTruncatedUtf8(sample.Name, sizeof(sample.Name), name);
+        sample.GPUFrameNumber = gpuFrameNumber;
+        sample.DurationMs = durationMs;
+        sample.ReadbackTicks = readbackTicks;
+        ++m_GPUSampleHead;
+    }
+
+    Detail::FrameTimelineRing* FrameTimeline::AcquireCurrentThreadRing()
+    {
+        Detail::FrameTimelineThreadBindings& bindings = t_ThreadBindings;
+        for (const Detail::FrameTimelineThreadBinding& binding : bindings.Entries)
+        {
+            if (binding.InstanceId == m_InstanceId)
+            {
+                return binding.Ring;
+            }
+        }
+
+        Detail::FrameTimelineRing* ring = RegisterCurrentThread();
+        if (ring == nullptr)
+        {
+            return nullptr;
+        }
+
+        for (Detail::FrameTimelineThreadBinding& binding : bindings.Entries)
+        {
+            if (binding.InstanceId == 0u)
+            {
+                binding = Detail::FrameTimelineThreadBinding{m_InstanceId, ring};
+                return ring;
+            }
+        }
+
+        // 表が満杯なら 1 件を追い出す(追い出したリングは生きたまま残り、同じスレッドが次に書くとき登録で引き直す)
+        Detail::FrameTimelineThreadBinding& evicted = bindings.Entries[bindings.NextEvict % ThreadBindingCount];
+        bindings.NextEvict = (bindings.NextEvict + 1u) % ThreadBindingCount;
+        evicted = Detail::FrameTimelineThreadBinding{m_InstanceId, ring};
+        return ring;
+    }
+
+    Detail::FrameTimelineRing* FrameTimeline::RegisterCurrentThread()
+    {
+        const uint32_t osThreadId = GetCurrentOsThreadId();
+        NorvesLib::Thread::ScopedLock lock(m_Mutex);
+
+        // 同じ OS のスレッドのリングが生きていれば使う(表から追い出された場合と、終わったスレッドの番号の再利用)
+        for (const Core::Container::TUniquePtr<Detail::FrameTimelineRing>& ring : m_LiveRings)
+        {
+            if (ring->OsThreadId == osThreadId)
+            {
+                return ring.get();
+            }
+        }
+
+        // 回収の列のうち、空か古いものを先に使い回す
+        const uint64_t currentFrame = GetCurrentFrame();
+        for (size_t index = 0; index < m_RetiredRings.size(); ++index)
+        {
+            if (IsRetiredRingReusable(*m_RetiredRings[index], currentFrame))
+            {
+                Core::Container::TUniquePtr<Detail::FrameTimelineRing> reused = std::move(m_RetiredRings[index]);
+                m_RetiredRings.erase(m_RetiredRings.begin() + static_cast<ptrdiff_t>(index));
+                m_FreedDroppedCount += GetRingDroppedCount(*reused);
+                ResetRingForCurrentThread(*reused);
+                m_LiveRings.push_back(std::move(reused));
+                return m_LiveRings.back().get();
+            }
+        }
+
+        // 確保はここ(スレッドの登録)の時だけ
+        Core::Container::TUniquePtr<Detail::FrameTimelineRing> created = Core::Container::MakeUnique<Detail::FrameTimelineRing>();
+        ResetRingForCurrentThread(*created);
+        m_LiveRings.push_back(std::move(created));
+        return m_LiveRings.back().get();
+    }
+
+    void FrameTimeline::RetireRing(Detail::FrameTimelineRing* ring)
+    {
+        NorvesLib::Thread::ScopedLock lock(m_Mutex);
+        for (size_t index = 0; index < m_LiveRings.size(); ++index)
+        {
+            if (m_LiveRings[index].get() != ring)
+            {
+                continue;
+            }
+
+            // 終わるスレッドの上で呼ばれるので、名前が無ければ OS の名前をここで引いて残す
+            if (ring->Name.empty())
+            {
+                QueryCurrentThreadDescription(ring->Name);
+            }
+            ring->bRetired = true;
+
+            m_RetiredRings.push_back(std::move(m_LiveRings[index]));
+            m_LiveRings.erase(m_LiveRings.begin() + static_cast<ptrdiff_t>(index));
+
+            while (m_RetiredRings.size() > MaxRetiredRings)
+            {
+                m_FreedDroppedCount += GetRingDroppedCount(*m_RetiredRings.front());
+                m_RetiredRings.erase(m_RetiredRings.begin());
+            }
+            return;
+        }
+    }
+
+    void FrameTimeline::Snapshot(const FrameTimelineRange& range, FrameTimelineSnapshot& outSnapshot) const
+    {
+        outSnapshot = FrameTimelineSnapshot{};
+        outSnapshot.TicksPerSecond = TicksPerSecond();
+        const uint64_t currentFrame = GetCurrentFrame();
+
+        // 各スレッドのリングを写す(登録・回収とは排他し、書き込みとは排他しない)
+        {
+            NorvesLib::Thread::ScopedLock lock(m_Mutex);
+            outSnapshot.Threads.reserve(m_LiveRings.size() + m_RetiredRings.size());
+
+            const auto copyRing = [&outSnapshot](Detail::FrameTimelineRing& ring) {
+                FrameTimelineThreadSnapshot thread;
+                thread.OsThreadId = ring.OsThreadId;
+                if (ring.Name.empty() && !ring.bRetired)
+                {
+                    // 生成側のスレッドが名前を後から付けることがあるので、空ならもう一度引いて覚える
+                    QueryThreadDescriptionById(ring.OsThreadId, ring.Name);
+                }
+                thread.Name = ring.Name;
+                thread.DroppedCount = GetRingDroppedCount(ring);
+                thread.bRetired = ring.bRetired;
+                CopyRingEvents(ring, thread.Events);
+                outSnapshot.Threads.push_back(std::move(thread));
+            };
+
+            for (const Core::Container::TUniquePtr<Detail::FrameTimelineRing>& ring : m_LiveRings)
+            {
+                copyRing(*ring);
+            }
+            for (const Core::Container::TUniquePtr<Detail::FrameTimelineRing>& ring : m_RetiredRings)
+            {
+                copyRing(*ring);
+            }
+        }
+
+        // 境目の印と GPU の標本を古い順に写す
+        VariableArray<FrameTimelineFrameMarker> markers;
+        VariableArray<FrameTimelineGPUSample> gpuSamples;
+        {
+            NorvesLib::Thread::ScopedLock lock(m_SampleMutex);
+            const uint64_t markerBegin =
+                m_FrameMarkerHead > FrameTimelineFrameMarkerCapacity ? m_FrameMarkerHead - FrameTimelineFrameMarkerCapacity : 0u;
+            markers.reserve(static_cast<size_t>(m_FrameMarkerHead - markerBegin));
+            for (uint64_t index = markerBegin; index < m_FrameMarkerHead; ++index)
+            {
+                markers.push_back(m_FrameMarkers[index & FrameMarkerIndexMask]);
+            }
+
+            const uint64_t gpuBegin =
+                m_GPUSampleHead > FrameTimelineGPUSampleCapacity ? m_GPUSampleHead - FrameTimelineGPUSampleCapacity : 0u;
+            if (!m_GPUSamples.empty())
+            {
+                gpuSamples.reserve(static_cast<size_t>(m_GPUSampleHead - gpuBegin));
+                for (uint64_t index = gpuBegin; index < m_GPUSampleHead; ++index)
+                {
+                    gpuSamples.push_back(m_GPUSamples[static_cast<size_t>(index & GPUSampleIndexMask)]);
+                }
+            }
+            outSnapshot.GPUDroppedCount = gpuBegin;
+        }
+
+        bool bHasRangeBegin = false;
+        int64_t rangeBegin = 0;
+        int64_t rangeEnd = 0;
+        const auto includeBegin = [&bHasRangeBegin, &rangeBegin](int64_t ticks) {
+            if (!bHasRangeBegin || ticks < rangeBegin)
+            {
+                rangeBegin = ticks;
+                bHasRangeBegin = true;
+            }
+        };
+
+        if (range.Kind == FrameTimelineRange::EKind::Frames)
+        {
+            const uint64_t frameCount = range.FrameCount > 0u ? range.FrameCount : 1u;
+            const uint64_t firstFrame = currentFrame + 1u >= frameCount ? currentFrame + 1u - frameCount : 0u;
+            outSnapshot.FirstFrame = firstFrame;
+            outSnapshot.LastFrame = currentFrame;
+
+            bool bHasRangeEnd = false;
+            for (FrameTimelineThreadSnapshot& thread : outSnapshot.Threads)
+            {
+                const auto removed = std::remove_if(thread.Events.begin(), thread.Events.end(),
+                                                    [firstFrame](const FrameTimelineEvent& event) { return event.FrameNumber < firstFrame; });
+                thread.Events.erase(removed, thread.Events.end());
+                for (const FrameTimelineEvent& event : thread.Events)
+                {
+                    includeBegin(event.StartTicks);
+                    if (!bHasRangeEnd || event.EndTicks > rangeEnd)
+                    {
+                        rangeEnd = event.EndTicks;
+                        bHasRangeEnd = true;
+                    }
+                }
+            }
+
+            for (const FrameTimelineFrameMarker& marker : markers)
+            {
+                if (marker.FrameNumber >= firstFrame && marker.FrameNumber <= currentFrame)
+                {
+                    outSnapshot.Frames.push_back(marker);
+                    includeBegin(marker.BeginTicks);
+                    if (!bHasRangeEnd || marker.BeginTicks > rangeEnd)
+                    {
+                        rangeEnd = marker.BeginTicks;
+                        bHasRangeEnd = true;
+                    }
+                }
+            }
+
+            if (!bHasRangeBegin)
+            {
+                rangeBegin = NowTicks();
+                rangeEnd = rangeBegin;
+            }
+        }
+        else
+        {
+            bool bHasEnd = false;
+            for (const FrameTimelineThreadSnapshot& thread : outSnapshot.Threads)
+            {
+                for (const FrameTimelineEvent& event : thread.Events)
+                {
+                    if (!bHasEnd || event.EndTicks > rangeEnd)
+                    {
+                        rangeEnd = event.EndTicks;
+                        bHasEnd = true;
+                    }
+                }
+            }
+            if (!bHasEnd)
+            {
+                rangeEnd = NowTicks();
+            }
+
+            const double seconds = (std::isfinite(range.Seconds) && range.Seconds > 0.0) ? range.Seconds : 0.0;
+            const int64_t windowTicks = static_cast<int64_t>(seconds * static_cast<double>(outSnapshot.TicksPerSecond));
+            const int64_t windowBegin = rangeEnd - windowTicks;
+
+            bool bHasFrame = false;
+            uint64_t firstFrame = 0;
+            uint64_t lastFrame = 0;
+            const auto includeFrame = [&bHasFrame, &firstFrame, &lastFrame](uint64_t frameNumber) {
+                if (!bHasFrame)
+                {
+                    firstFrame = frameNumber;
+                    lastFrame = frameNumber;
+                    bHasFrame = true;
+                    return;
+                }
+                firstFrame = std::min(firstFrame, frameNumber);
+                lastFrame = std::max(lastFrame, frameNumber);
+            };
+
+            for (FrameTimelineThreadSnapshot& thread : outSnapshot.Threads)
+            {
+                const auto removed = std::remove_if(thread.Events.begin(), thread.Events.end(),
+                                                    [windowBegin](const FrameTimelineEvent& event) { return event.EndTicks < windowBegin; });
+                thread.Events.erase(removed, thread.Events.end());
+                for (const FrameTimelineEvent& event : thread.Events)
+                {
+                    includeBegin(event.StartTicks);
+                    includeFrame(event.FrameNumber);
+                }
+            }
+
+            for (const FrameTimelineFrameMarker& marker : markers)
+            {
+                if (marker.BeginTicks >= windowBegin && marker.BeginTicks <= rangeEnd)
+                {
+                    outSnapshot.Frames.push_back(marker);
+                    includeBegin(marker.BeginTicks);
+                    includeFrame(marker.FrameNumber);
+                }
+            }
+
+            if (!bHasRangeBegin)
+            {
+                rangeBegin = windowBegin;
+            }
+            outSnapshot.FirstFrame = bHasFrame ? firstFrame : currentFrame;
+            outSnapshot.LastFrame = bHasFrame ? lastFrame : currentFrame;
+        }
+
+        outSnapshot.RangeBeginTicks = rangeBegin;
+        outSnapshot.RangeEndTicks = rangeEnd;
+
+        // GPU の標本は、読み戻しが範囲の始まりより後のものを残す(最後のフレームの読み戻しは CPU の最後の区間より遅れうる)
+        for (const FrameTimelineGPUSample& sample : gpuSamples)
+        {
+            if (sample.ReadbackTicks >= rangeBegin)
+            {
+                outSnapshot.GPUSamples.push_back(sample);
+            }
+        }
+
+        for (FrameTimelineThreadSnapshot& thread : outSnapshot.Threads)
+        {
+            SortEvents(thread.Events);
+        }
+    }
+
+    uint64_t FrameTimeline::GetTotalDroppedCount() const
+    {
+        NorvesLib::Thread::ScopedLock lock(m_Mutex);
+        uint64_t total = m_FreedDroppedCount;
+        for (const Core::Container::TUniquePtr<Detail::FrameTimelineRing>& ring : m_LiveRings)
+        {
+            total += GetRingDroppedCount(*ring);
+        }
+        for (const Core::Container::TUniquePtr<Detail::FrameTimelineRing>& ring : m_RetiredRings)
+        {
+            total += GetRingDroppedCount(*ring);
+        }
+        return total;
+    }
+
+} // namespace NorvesLib::Debug
+
+#endif // NORVES_ENABLE_STATS
