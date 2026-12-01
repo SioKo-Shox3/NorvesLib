@@ -540,6 +540,28 @@ namespace NorvesLib::Core::Rendering
             const JobCommandLists& m_CommandLists;
         };
 
+        // 提出まで届かなかったフレーム（例外など）の、加速構造の記録（記録して作った BLAS・スロットの TLAS）を取り消す。
+        // 提出できたフレームは先に CommitRecordedFrame で確定するので、抜けるときの取り消しは何も変えない。
+        class ScopedRayTracingRecordAbort
+        {
+        public:
+            explicit ScopedRayTracingRecordAbort(RayTracingSceneSubsystem& subsystem)
+                : m_Subsystem(subsystem)
+            {
+            }
+
+            ~ScopedRayTracingRecordAbort()
+            {
+                m_Subsystem.AbortRecordedFrame();
+            }
+
+            ScopedRayTracingRecordAbort(const ScopedRayTracingRecordAbort&) = delete;
+            ScopedRayTracingRecordAbort& operator=(const ScopedRayTracingRecordAbort&) = delete;
+
+        private:
+            RayTracingSceneSubsystem& m_Subsystem;
+        };
+
         // 仕事の番号 0〜jobCount-1 のリストを用意し（足りない分を作る）、全リストを今のフレームの slot に合わせる。
         // 作るのは RenderThread の記録の前だけなので、番号ごとのリストは別々のスレッドが同時に記録できる。
         void PrepareJobCommandLists(RHI::IDevice& device,
@@ -1286,6 +1308,8 @@ namespace NorvesLib::Core::Rendering
         {
             topLevel = TopLevelCacheEntry{};
         }
+        m_UncommittedBottomLevelKeys.clear();
+        m_bTopLevelRecordUncommitted = false;
         m_MegaSlots.clear();
         m_UnslottedMegaEntries.clear();
         m_MegaSelectCandidates.clear();
@@ -2055,11 +2079,39 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
+    void RayTracingSceneSubsystem::CommitRecordedFrame()
+    {
+        m_UncommittedBottomLevelKeys.clear();
+        m_bTopLevelRecordUncommitted = false;
+    }
+
+    void RayTracingSceneSubsystem::AbortRecordedFrame()
+    {
+        // 記録して作った BLAS は GPU が作っていないので表から消す（次の回にまだ BLAS の無い幾何として作り直す）。
+        // その BLAS を指せるのは同じ回に記録した TLAS だけなので、そのスロットの TLAS の記録も忘れる
+        for (const BottomLevelGeometryKey& key : m_UncommittedBottomLevelKeys)
+        {
+            m_BottomLevelCache.erase(key);
+        }
+        m_UncommittedBottomLevelKeys.clear();
+        if (m_bTopLevelRecordUncommitted)
+        {
+            if (m_UncommittedTopLevelSlot < FRAME_PACKET_BUFFER_COUNT)
+            {
+                m_TopLevelCache[m_UncommittedTopLevelSlot] = TopLevelCacheEntry{};
+            }
+            m_bTopLevelRecordUncommitted = false;
+        }
+    }
+
     bool RayTracingSceneSubsystem::BuildAccelerationStructures(RHI::DevicePtr device,
                                                                 RHI::ICommandList& commandList,
                                                                 uint32_t frameSlot,
                                                                 FramePacket& packet)
     {
+        // 前の回の記録が確定も取り消しも受けずに残っていれば（提出の前に抜けたフレーム）、取り消してから始める
+        AbortRecordedFrame();
+
         auto clearPacketAccelerationStructures = [&packet]()
         {
             packet.RayTracingScene.TopLevel.reset();
@@ -2177,10 +2229,12 @@ namespace NorvesLib::Core::Rendering
 
             const uint32_t primitiveCount = instance.IndexCount / 3u;
             bool bBuilt = false;
+            bool bRecorded = false;
             if (!bInitialBuild)
             {
                 // 記録の経路: フレームのコマンドリストに積み、GPU の上でこのフレームの TLAS の前に作る（CPU は待たない）
                 bBuilt = commandList.BuildAccelerationStructure(blasBuild);
+                bRecorded = bBuilt;
                 if (bBuilt)
                 {
                     ++recordedBottomLevels;
@@ -2213,6 +2267,11 @@ namespace NorvesLib::Core::Rendering
 
             entry.LastUsedSerial = useSerial;
             m_BottomLevelCache.emplace(missingKeys[missingIndex], std::move(entry));
+            if (bRecorded)
+            {
+                // 記録した BLAS は、この回の中では表から共有するが、提出の確定までは仮（取り消すと表から消える）
+                m_UncommittedBottomLevelKeys.push_back(missingKeys[missingIndex]);
+            }
         }
         for (uint32_t missingIndex = buildCount; missingIndex < missingCount; ++missingIndex)
         {
@@ -2324,7 +2383,8 @@ namespace NorvesLib::Core::Rendering
         // この slot で前回記録した入力（集合と並び・変換・マスク・BLAS）と全部一致すれば、slot の TLAS はすでにこの内容なので
         // Update を記録しない。パケットのスロットは GPU の完了を保証しない（RenderThread は提出の直後にパケットを Empty へ戻し、
         // 同じスロットを続けて描くことがある）。前の利用の GPU の読み書きとの順序はフレームの頭の全体のバリアで守り、
-        // インスタンスの表と一時作業領域は呼び出しごとに確保し、GPU の完了までエンジンが保持する。
+        // インスタンスの表と一時作業領域はコマンドリストが枠ごとの輪から切り出し、その枠の GPU の完了まで使い回さない。
+        // 記録した Build・Update は提出の確定まで仮で、取り消すとこのスロットの入力を忘れる（AbortRecordedFrame）。
         // 選んだ後は距離順でなく元の番号順（SelectNearest）なので、各席の鍵で顔ぶれを照合できる。
         // 同じ BLAS と件数でも物体が替わると、refit だけでは木の空間的なまとまりを失う。
         bool bSameMembership = cachedTopLevel.Keys.size() == instanceKeys.size();
@@ -2356,6 +2416,8 @@ namespace NorvesLib::Core::Rendering
             {
                 topLevel = cachedTopLevel.Structure;
                 cachedTopLevel.Instances = std::move(tlasUpdate.instances);
+                m_UncommittedTopLevelSlot = frameSlot;
+                m_bTopLevelRecordUncommitted = true;
                 ++m_TopLevelUpdateStats.Updated;
             }
             else
@@ -2392,6 +2454,8 @@ namespace NorvesLib::Core::Rendering
             cachedTopLevel.Structure = topLevel;
             cachedTopLevel.Keys = std::move(instanceKeys);
             cachedTopLevel.Instances = std::move(tlasBuild.instances);
+            m_UncommittedTopLevelSlot = frameSlot;
+            m_bTopLevelRecordUncommitted = true;
             ++m_TopLevelUpdateStats.Built;
         }
 
@@ -6001,6 +6065,7 @@ namespace NorvesLib::Core::Rendering
         frameScopes.Begin("RT.BeginRecording");
         m_CommandList->BeginRecording();
         ScopedJobCommandListsAbort jobCommandListsAbort(m_JobCommandLists);
+        ScopedRayTracingRecordAbort rayTracingRecordAbort(NorvesLib::Core::GEngine.GetRayTracingSceneSubsystem());
         // 仕事の番号 0 番はこのフレームで最初に提出されるので、その頭の全体のバリア 1 本で、同じキューの前の提出の
         // GPU の書き込み（TAA などの履歴・VSM のページの状態・HZB・TLAS の Update など、GPU だけが書いてフレームを
         // またいで 1 つで持つ資源）を、このフレームの全コマンドが待つ。以下の記録（タイルのコピー・TLAS の Update を含む）より前に張る
@@ -6575,6 +6640,15 @@ namespace NorvesLib::Core::Rendering
         }
         // 提出できたら通し番号を持ち主に結び付け（その完了で回収する）、できなければ中止として次の開始で回収する
         m_FrameResourceOwners.CommitSubmitted(endFrameResult.SubmissionSerial);
+        // 加速構造の記録（記録して作った BLAS・スロットの TLAS）は、提出できたら確定し、できなければ取り消す
+        if (endFrameResult.SubmissionSerial != 0)
+        {
+            NorvesLib::Core::GEngine.GetRayTracingSceneSubsystem().CommitRecordedFrame();
+        }
+        else
+        {
+            NorvesLib::Core::GEngine.GetRayTracingSceneSubsystem().AbortRecordedFrame();
+        }
         if (m_RenderResources)
         {
             if (endFrameResult.SubmissionSerial != 0)
