@@ -75,6 +75,18 @@ namespace NorvesLib::Core::Engine
         // 現在の固定更新設定（60または120Hz）。
         uint32_t GetFixedUpdateRateHz() const;
 
+        /// 1 回の要求でためられる歩数の上限
+        static constexpr uint32_t kMaxPendingSimulationSteps = 600;
+        /// デバッグのポーズ。真の間は World と固定ステップを進めない（GameThread）。偽にしたら残りの歩数を 0 にする。
+        /// 開発ビルドだけ効く（Release では何もしない）
+        void SetSimulationStepPaused(bool bPaused);
+        bool IsSimulationStepPaused() const;
+        /// ポーズ中に、続く steps 回の Tick で固定ステップを 1 つずつ進める（今の残りに足し、上限で丸める）。
+        /// ポーズしていない・steps が 0 なら何もせず false
+        bool RequestSimulationSteps(uint32_t steps);
+        /// まだ進めていない歩数
+        uint32_t GetPendingSimulationSteps() const;
+
         /**
          * @brief アプリケーションを終了
          */
@@ -134,6 +146,12 @@ namespace NorvesLib::Core::Engine
         FixedStepAdvanceResult AdvanceFixedSimulation(
             int64_t rawDeltaNanoseconds,
             bool bAdvanceSimulation, FixedStepFrameTiming* timing = nullptr);
+        /// このフレームで World を進めるか（Bridge が進む・ゲーム内ポーズでない・デバッグのポーズなら歩数が残っている）
+        bool ShouldAdvanceWorld(bool bBridgeAdvance) const;
+        /// 固定ステップを steps 回走らせる（1 歩: FixedBegin → FixedModulePre → FixedTick → FixedModulePost → FixedEnd）
+        void RunFixedSteps(uint64_t steps);
+        /// デバッグのコマ送り: スケジューラの蓄積を通さず固定ステップを 1 回だけ走らせる（余りは変えない）
+        FixedStepAdvanceResult AdvanceDebugFixedStep(FixedStepFrameTiming* timing);
 
         /// フレームの段（設計 1.7）。1 フレームの中で走る順
         enum class EFrameStage : uint8_t
@@ -204,6 +222,9 @@ namespace NorvesLib::Core::Engine
         bool m_HapticsFailureWarned = false;
         uint64_t m_InputFocusConnectionSerial = 0;
         Container::TUniquePtr<FixedStepScheduler> m_FixedStepScheduler;
+        // デバッグのポーズと、ポーズ中に進める残りの歩数（GameThread）
+        bool m_bSimulationStepPaused = false;
+        uint32_t m_PendingSimulationSteps = 0;
         // フレームの段（handler・GameMode・粒子・モジュール・スクリプトの前後処理）。World の段とは別のスケジューラに置く。
         // handler の OnUpdate の中のシーンの切り替えなどが World のスケジューラへ系を登録するので、
         // それを World の段の最中（登録を拒む）に呼ばないため。行は持たない

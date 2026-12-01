@@ -2107,6 +2107,50 @@ namespace NorvesLib::Core::Engine
         return m_FixedStepScheduler->GetRate();
     }
 
+    void ApplicationProcessor::SetSimulationStepPaused(bool bPaused)
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        m_bSimulationStepPaused = bPaused;
+        if (!bPaused)
+        {
+            m_PendingSimulationSteps = 0;
+        }
+#else
+        (void)bPaused;
+#endif
+    }
+
+    bool ApplicationProcessor::IsSimulationStepPaused() const
+    {
+        return m_bSimulationStepPaused;
+    }
+
+    bool ApplicationProcessor::RequestSimulationSteps(uint32_t steps)
+    {
+        if (!m_bSimulationStepPaused || steps == 0)
+        {
+            return false;
+        }
+        const uint32_t pending = m_PendingSimulationSteps < kMaxPendingSimulationSteps
+            ? m_PendingSimulationSteps
+            : kMaxPendingSimulationSteps;
+        const uint32_t room = kMaxPendingSimulationSteps - pending;
+        m_PendingSimulationSteps = pending + (steps < room ? steps : room);
+        return true;
+    }
+
+    uint32_t ApplicationProcessor::GetPendingSimulationSteps() const
+    {
+        return m_PendingSimulationSteps;
+    }
+
+    bool ApplicationProcessor::ShouldAdvanceWorld(bool bBridgeAdvance) const
+    {
+        return bBridgeAdvance
+            && !GEngine->GetSimulationPauseState().IsWorldPaused()
+            && (!m_bSimulationStepPaused || m_PendingSimulationSteps > 0);
+    }
+
     int ApplicationProcessor::Run()
     {
         struct RunCleanup
@@ -3048,7 +3092,7 @@ namespace NorvesLib::Core::Engine
         }
         (void)ApplyPendingInputDeviceFocus();
         const bool bBridgeAdvance = handler ? handler->ShouldAdvanceSimulation() : true;
-        const bool bWorldAdvance = bBridgeAdvance && !GEngine->GetSimulationPauseState().IsWorldPaused();
+        const bool bWorldAdvance = ShouldAdvanceWorld(bBridgeAdvance);
         // シミュレーションが振動の再生を要求する前に、ワールドの停止状態を振動出力に反映する。
         (void)GEngine->SetHapticsPaused(!bWorldAdvance);
         TickSimulation(rawDeltaNanoseconds, deltaTime, bBridgeAdvance, handler);
@@ -3076,9 +3120,16 @@ namespace NorvesLib::Core::Engine
         Application::IApplicationHandler* handler)
     {
         // GameMode がこのフレーム中にポーズを切り替えた場合は、次のフレームから反映する。
-        const bool bWorldAdvance = bBridgeAdvance && !GEngine->GetSimulationPauseState().IsWorldPaused();
+        const bool bWorldAdvance = ShouldAdvanceWorld(bBridgeAdvance);
+        // デバッグのポーズ中に歩数が残っていれば、このフレームは固定ステップ 1 つ分だけ進める（1 Tick = 1 固定ステップ）
+        const bool bDebugStep = m_bSimulationStepPaused && bWorldAdvance;
+        const uint32_t fixedRate = m_FixedStepScheduler->GetRate();
+        const int64_t frameNanoseconds = (bDebugStep && fixedRate > 0)
+            ? static_cast<int64_t>(1'000'000'000ull / fixedRate)
+            : rawDeltaNanoseconds;
+        const float frameSeconds = bDebugStep ? m_FixedStepScheduler->GetDeltaSeconds() : deltaTime;
         auto& timeSystem = GEngine->GetTimeSystem();
-        if (timeSystem.BeginFrame(rawDeltaNanoseconds, deltaTime, bWorldAdvance) != TimeSystemResult::Success)
+        if (timeSystem.BeginFrame(frameNanoseconds, frameSeconds, bWorldAdvance) != TimeSystemResult::Success)
         {
             LOG_ERROR("時間倍率の計算に失敗したためシミュレーションを停止します");
             GEngine->RequestExit(1);
@@ -3117,8 +3168,13 @@ namespace NorvesLib::Core::Engine
             GEngine->GetWorld().TickWhenPaused(elapsedSeconds);
             GEngine->GetStreamingSystem().Update();
         }
-        const FixedStepAdvanceResult result =
-            AdvanceFixedSimulation(times.PhysicsDeltaNanoseconds, bWorldAdvance, &timing);
+        const FixedStepAdvanceResult result = bDebugStep
+            ? AdvanceDebugFixedStep(&timing)
+            : AdvanceFixedSimulation(times.PhysicsDeltaNanoseconds, bWorldAdvance, &timing);
+        if (bDebugStep && m_PendingSimulationSteps > 0)
+        {
+            --m_PendingSimulationSteps;
+        }
         (void)GEngine->GetWorld().SetRenderInterpolationAlpha(static_cast<float>(result.RemainderScaledUnits) /
                                                               1'000'000'000.0f);
         if (bWorldAdvance)
@@ -3214,6 +3270,37 @@ namespace NorvesLib::Core::Engine
             return result;
         }
 
+        RunFixedSteps(result.ExecutedSteps);
+        return result;
+    }
+
+    FixedStepAdvanceResult ApplicationProcessor::AdvanceDebugFixedStep(FixedStepFrameTiming* timing)
+    {
+        // 止めた扱いで呼び、走っているか・持ち主のスレッドかだけを確かめる（この呼び出しは余りを変えない）
+        FixedStepAdvanceResult result = m_FixedStepScheduler->Advance(0, false);
+        if (result.Status == EFixedStepAdvanceStatus::Paused)
+        {
+            result = {EFixedStepAdvanceStatus::Advanced, 1, 0, m_FixedStepScheduler->GetRemainderScaledUnits()};
+        }
+        if (timing)
+        {
+            timing->Advance = result;
+            timing->bScheduled = true;
+        }
+        if (result.Status == EFixedStepAdvanceStatus::Advanced)
+        {
+            RunFixedSteps(1);
+        }
+        return result;
+    }
+
+    void ApplicationProcessor::RunFixedSteps(uint64_t steps)
+    {
+        if (steps == 0)
+        {
+            return;
+        }
+
         const float FixedDeltaTime = m_FixedStepScheduler->GetDeltaSeconds();
         World& world = GEngine->GetWorld();
         // 同じフレームの複数の固定ステップは、更新への参加の番号を共有する
@@ -3243,7 +3330,7 @@ namespace NorvesLib::Core::Engine
         } fixedStageDelta(world.GetScheduler(), FixedDeltaTime);
         // 1 歩: World の段 FixedBegin → 段 FixedModulePre: モジュールの PreFixedTick → World の段 FixedTick →
         // 段 FixedModulePost: モジュールの FixedTick → World の段 FixedEnd
-        for (uint64_t step = 0; step < result.ExecutedSteps; ++step)
+        for (uint64_t step = 0; step < steps; ++step)
         {
             world.BeginFixedStep();
             RunFrameStage(EFrameStage::FixedModulePre, FixedDeltaTime, nullptr);
@@ -3251,8 +3338,6 @@ namespace NorvesLib::Core::Engine
             RunFrameStage(EFrameStage::FixedModulePost, FixedDeltaTime, nullptr);
             world.EndFixedStep();
         }
-
-        return result;
     }
 
     void ApplicationProcessor::EnsureFrameStages()

@@ -5064,6 +5064,15 @@ namespace NorvesLib::Core::Rendering
                                                           debugLineVertices.begin(),
                                                           debugLineVertices.end());
             }
+            // 深度を無視して重ねる線も同じく値で写す
+            m_CurrentPacket->DebugOverlayLineVertices.clear();
+            const auto &debugOverlayLineVertices = debugDraw.GetOverlayVertices();
+            if (!debugOverlayLineVertices.empty())
+            {
+                m_CurrentPacket->DebugOverlayLineVertices.insert(m_CurrentPacket->DebugOverlayLineVertices.end(),
+                                                                 debugOverlayLineVertices.begin(),
+                                                                 debugOverlayLineVertices.end());
+            }
             debugDraw.Clear();
         }
 
@@ -6029,6 +6038,7 @@ namespace NorvesLib::Core::Rendering
         viewContext.SnapshotDrawCommands = DrawCommandView::FromRange(packet->DrawCommands,
                                                                       packet->DrawCommandRange);
         viewContext.SnapshotDebugLineVertices = &packet->DebugLineVertices;
+        viewContext.SnapshotDebugOverlayLineVertices = &packet->DebugOverlayLineVertices;
         viewContext.SnapshotFoliage = &packet->Scene.Foliage;
         viewContext.SnapshotGrassField = packet->GrassField.get();
         viewContext.SnapshotWorldFieldInteractors = &packet->WorldFieldInteractors;
