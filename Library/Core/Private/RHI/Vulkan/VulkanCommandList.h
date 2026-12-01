@@ -648,15 +648,73 @@ namespace NorvesLib::RHI::Vulkan
             uint32_t instanceCount = 0;
         };
 
+        /**
+         * @brief 加速構造の記録が使う、枠ごとの切り出しの輪（一時作業領域・インスタンスの表）
+         *
+         * 記録のたびにバッファを作らず、枠の中では先頭から順に切り出し、枠の Reset（その枠の GPU の完了の後）で先頭へ戻す。
+         * 足りなければ倍の容量で作り直し、古いバッファは枠の完了まで temporaryResources で保つ。
+         */
+        struct AccelerationStructureBufferRing
+        {
+            TSharedPtr<VulkanBuffer> buffer;
+            uint64_t usedBytes = 0;
+            uint32_t idleResets = 0; // 使わないまま Reset を迎えた回数
+        };
+
+        /** @brief 輪から切り出した範囲 */
+        struct AccelerationStructureBufferSlice
+        {
+            VulkanBuffer* buffer = nullptr;
+            uint64_t offset = 0;
+            uint64_t size = 0;
+            uint64_t deviceAddress = 0; // buffer の先頭のアドレス + offset
+        };
+
         struct FrameResourceLease
         {
             VariableArray<TSharedPtr<void>> temporaryResources;
             VariableArray<PendingAccelerationStructureBuild> pendingAccelerationStructureBuilds;
+            AccelerationStructureBufferRing accelerationStructureScratchRing;
+            AccelerationStructureBufferRing accelerationStructureInstanceRing;
         };
 
         bool RecordTopLevelAccelerationStructureBuild(
             const AccelerationStructureBuildDesc& desc,
             AccelerationStructureBuildMode mode);
+
+        /**
+         * @brief 加速構造の構築の一時作業領域（GPU 専用）を今の枠の輪から切り出す
+         * @param size 要る大きさ（バイト）
+         * @param outSlice 切り出した範囲。デバイスアドレスは GetAccelerationStructureScratchAlignment() の倍数
+         * @return 作れない・アドレスが 0・大きさのあふれのとき false
+         */
+        bool AllocateAccelerationStructureScratch(uint64_t size, AccelerationStructureBufferSlice& outSlice);
+
+        /**
+         * @brief TLAS のインスタンスの表（CPU から書ける）を今の枠の輪から切り出し、data を書く
+         * @param data 書く中身
+         * @param size 書く大きさ（バイト）
+         * @param outSlice 切り出した範囲。デバイスアドレスは 16 バイト整列（Vulkan のインスタンスの配列の要件）
+         * @return 作れない・アドレスが 0・大きさのあふれのとき false
+         */
+        bool AllocateAccelerationStructureInstances(const void* data,
+                                                    uint64_t size,
+                                                    AccelerationStructureBufferSlice& outSlice);
+
+        /** @brief 一時作業領域のアドレスの整列（minAccelerationStructureScratchOffsetAlignment。最初の 1 回だけ引いて覚える） */
+        uint64_t GetAccelerationStructureScratchAlignment();
+
+        /** @brief 輪から整列した範囲を切り出す（足りなければ倍の容量で作り直す）。2 つの Allocate の共通の処理 */
+        bool AllocateFromAccelerationStructureRing(AccelerationStructureBufferRing& ring,
+                                                   uint64_t size,
+                                                   uint64_t alignment,
+                                                   uint64_t minimumCapacity,
+                                                   bool bCPUAccessible,
+                                                   const char* debugName,
+                                                   AccelerationStructureBufferSlice& outSlice);
+
+        /** @brief 枠の Reset で輪の使用量を先頭へ戻し、長く使わない輪のバッファを手放す */
+        static void RecycleAccelerationStructureRing(AccelerationStructureBufferRing& ring);
         vk::PipelineStageFlags ResolvePipelineStageFlags(ResourceState state) const;
         uint32_t GetLatestBuiltInstanceCount(const VulkanAccelerationStructure& resource) const;
         void CommitPendingAccelerationStructureBuilds(uint32_t frameSlotIndex);
@@ -718,6 +776,8 @@ namespace NorvesLib::RHI::Vulkan
 
         // フレームスロットのGPU処理が完了するまで一時リソースを保持する
         FixedArray<FrameResourceLease, MAX_COMMAND_BUFFERS> m_frameResourceLeases = {};
+        // 加速構造の一時作業領域の整列（0 は未取得）
+        uint64_t m_accelerationStructureScratchAlignment = 0;
 
         // ディスクリプタセット管理
         struct DescriptorSetInfo
