@@ -25,15 +25,31 @@ _SIXTEEN_BIT_MODES = ("I;16", "I;16B", "I;16L", "I;16N", "I")
 _ALPHA_MODES = ("RGBA", "LA", "PA", "RGBa", "La")
 
 
-def _r(value):
-    # JSON にそのまま書けるよう、numpy の数を Python の float にして 6 桁に丸める
-    return round(float(value), 6)
+def round_floats(value, digits=6):
+    """辞書や列の中の Python の float を小数点以下 digits 桁に丸める。辞書の鍵と順は保つ。"""
+    if isinstance(value, (bool, int, str)) or value is None:
+        return value
+    if isinstance(value, float):
+        return round(value, digits)
+    if isinstance(value, dict):
+        return {key: round_floats(item, digits) for key, item in value.items()}
+    if isinstance(value, list):
+        return [round_floats(item, digits) for item in value]
+    if isinstance(value, tuple):
+        return tuple(round_floats(item, digits) for item in value)
+    return value
 
 
 def _sixteen_bit_to_gray8(image):
     # 16bit のグレー（I;16 系）と I は 0〜65535 を 257 で割って丸め、8bit にする
     values = np.asarray(image).astype(np.float64)
     return np.clip(np.rint(np.clip(values, 0.0, 65535.0) / 257.0), 0, 255).astype(np.uint8)
+
+
+def image_format(path):
+    """Pillow が判定した画像の形式名を返す。開けなければ OSError。"""
+    with Image.open(path) as image:
+        return image.format
 
 
 def load_rgb8(path):
@@ -51,8 +67,8 @@ def load_rgb8(path):
 def load_mask(path, height, width):
     """領域のマスクを (H, W) の bool で読む。
 
-    透過の画素を 1 つでも持つ画像（RGBA・LA・P の透過）はアルファが 128 以上の画素を True にする。
-    アルファが無い、または全部不透明な画像はグレーの値が 128 以上の画素を True にする。
+    アルファを持つ画像（P・L・RGB の透過情報も含む）はアルファが 128 以上の画素を True にする。
+    アルファが無い画像はグレーの値が 128 以上の画素を True にする。
     寸法が (height, width) と違えば ValueError。
     """
     with Image.open(path) as image:
@@ -60,11 +76,12 @@ def load_mask(path, height, width):
         if (image.height, image.width) != (height, width):
             raise ValueError("マスクの寸法 %dx%d が画像の寸法 %dx%d と違う: %s"
                              % (image.width, image.height, width, height, path))
-        has_alpha = image.mode in _ALPHA_MODES or (image.mode == "P" and "transparency" in image.info)
+        has_alpha = image.mode in _ALPHA_MODES or (
+            image.mode in ("P", "L", "RGB") and "transparency" in image.info
+        )
         if has_alpha:
             alpha = np.asarray(image.convert("RGBA"), dtype=np.uint8)[:, :, 3]
-            if alpha.min() < 255:
-                return alpha >= 128
+            return alpha >= 128
         if image.mode in _SIXTEEN_BIT_MODES:
             return _sixteen_bit_to_gray8(image) >= 128
         return np.asarray(image.convert("L"), dtype=np.uint8) >= 128
@@ -157,12 +174,14 @@ def hue_in_range(h, hue_from, hue_to):
     return (h >= hue_from) | (h < hue_to)
 
 
-def measure(rgb8_image, mask=None, band=DEFAULT_BAND, hue_chroma_threshold=DEFAULT_HUE_CHROMA_THRESHOLD, hue_rules=()):
+def measure(rgb8_image, mask=None, band=DEFAULT_BAND, hue_chroma_threshold=DEFAULT_HUE_CHROMA_THRESHOLD,
+            hue_rules=(), digits=6):
     """画像の明度と彩度の分布を数えて dict で返す。
 
     rgb8_image は (H, W, 3) の uint8、mask は (H, W) の bool か None（None は全画素）。
     hue_rules は {"name", "hue_range": [from, to], "chroma_threshold", "max_chroma"} の dict の列。
-    割合の分母はすべて測った画素の数（mask の後）。浮動小数は 6 桁に丸めた Python の float。
+    割合の分母はすべて測った画素の数（mask の後）。
+    浮動小数は Python の float で、小数点以下 digits 桁に丸める（既定は 6、None なら丸めない）。
     戻り値の鍵: width・height・pixel_count・pixel_ratio・L（mean・p1〜p99・histogram・band）・
     C（mean・p50・p95・p99・p99_9・max・histogram）・hue（chroma_threshold・bins・bin_degrees・
     above_threshold_ratio・ratios）・hue_rules（name・hue_range・chroma_threshold・max_chroma・pixel_ratio・
@@ -205,19 +224,19 @@ def measure(rgb8_image, mask=None, band=DEFAULT_BAND, hue_chroma_threshold=DEFAU
         max_chroma = rule.get("max_chroma")
         area_ratio = None
         if threshold is not None:
-            area_ratio = _r(np.count_nonzero(selected & (chroma > float(threshold))) / count)
+            area_ratio = float(np.count_nonzero(selected & (chroma > float(threshold))) / count)
         exceed_ratio = None
         if max_chroma is not None:
-            exceed_ratio = _r(np.count_nonzero(selected & (chroma > float(max_chroma))) / count)
+            exceed_ratio = float(np.count_nonzero(selected & (chroma > float(max_chroma))) / count)
         rule_results.append({
             "name": rule["name"],
-            "hue_range": [_r(hue_from), _r(hue_to)],
-            "chroma_threshold": None if threshold is None else _r(threshold),
-            "max_chroma": None if max_chroma is None else _r(max_chroma),
-            "pixel_ratio": _r(selected_count / count),
+            "hue_range": [float(hue_from), float(hue_to)],
+            "chroma_threshold": None if threshold is None else float(threshold),
+            "max_chroma": None if max_chroma is None else float(max_chroma),
+            "pixel_ratio": selected_count / count,
             "area_ratio": area_ratio,
             "chroma_exceed_ratio": exceed_ratio,
-            "chroma_max": _r(chroma[selected].max()) if selected_count else 0.0,
+            "chroma_max": float(chroma[selected].max()) if selected_count else 0.0,
         })
 
     luma = pixels.astype(np.float64) @ np.array((0.2126, 0.7152, 0.0722))
@@ -228,48 +247,48 @@ def measure(rgb8_image, mask=None, band=DEFAULT_BAND, hue_chroma_threshold=DEFAU
         "width": int(width),
         "height": int(height),
         "pixel_count": count,
-        "pixel_ratio": _r(count / (width * height)),
-        "L": {"mean": _r(lightness.mean())},
+        "pixel_ratio": count / (width * height),
+        "L": {"mean": float(lightness.mean())},
     }
     for percentile, value in zip(L_PERCENTILES, l_percentiles):
-        result["L"]["p%d" % percentile] = _r(value)
+        result["L"]["p%d" % percentile] = float(value)
     result["L"]["histogram"] = {
         "range": [0.0, 1.0],
         "bins": L_HISTOGRAM_BINS,
-        "ratios": [_r(value / count) for value in l_counts],
+        "ratios": [float(value / count) for value in l_counts],
     }
     result["L"]["band"] = {
-        "lo": _r(lo),
-        "hi": _r(hi),
-        "inside_ratio": _r((count - below - above) / count),
-        "below_ratio": _r(below / count),
-        "above_ratio": _r(above / count),
+        "lo": lo,
+        "hi": hi,
+        "inside_ratio": (count - below - above) / count,
+        "below_ratio": below / count,
+        "above_ratio": above / count,
     }
     result["C"] = {
-        "mean": _r(chroma.mean()),
-        "p50": _r(c_percentiles[0]),
-        "p95": _r(c_percentiles[1]),
-        "p99": _r(c_percentiles[2]),
-        "p99_9": _r(c_percentiles[3]),
-        "max": _r(chroma.max()),
+        "mean": float(chroma.mean()),
+        "p50": float(c_percentiles[0]),
+        "p95": float(c_percentiles[1]),
+        "p99": float(c_percentiles[2]),
+        "p99_9": float(c_percentiles[3]),
+        "max": float(chroma.max()),
         "histogram": {
             "range": [0.0, C_HISTOGRAM_MAX],
             "bins": C_HISTOGRAM_BINS,
-            "ratios": [_r(value / count) for value in c_counts],
-            "overflow_ratio": _r(c_overflow / count),
+            "ratios": [float(value / count) for value in c_counts],
+            "overflow_ratio": c_overflow / count,
         },
     }
     result["hue"] = {
-        "chroma_threshold": _r(hue_chroma_threshold),
+        "chroma_threshold": hue_chroma_threshold,
         "bins": HUE_BINS,
         "bin_degrees": _HUE_BIN_DEGREES,
-        "above_threshold_ratio": _r(np.count_nonzero(chromatic_for_hue) / count),
-        "ratios": [_r(value / count) for value in hue_counts],
+        "above_threshold_ratio": float(np.count_nonzero(chromatic_for_hue) / count),
+        "ratios": [float(value / count) for value in hue_counts],
     }
     result["hue_rules"] = rule_results
     result["compat"] = {
-        "rec709_mean_luma_8bit": _r(luma.mean()),
-        "clipped_white_ratio": _r(clipped_white / count),
-        "crushed_black_ratio": _r(crushed_black / count),
+        "rec709_mean_luma_8bit": float(luma.mean()),
+        "clipped_white_ratio": clipped_white / count,
+        "crushed_black_ratio": crushed_black / count,
     }
-    return result
+    return result if digits is None else round_floats(result, digits)
