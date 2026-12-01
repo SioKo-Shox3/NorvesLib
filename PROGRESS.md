@@ -14174,3 +14174,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 扱わなかったもの: 元の done-when (3) の確かめの台本 `Scripts/Test-CookAssetsTerrainStamp.ps1` と試しのクックは、判断役の判断と試験を作らない決まりにより作っていない・回していない。ペイントだけを書き換えたときに stale → 焼き直し → match と進むことは、実際に焼いて確かめていない。
 - 人が見るときの見どころ: 見た目の変更は無い。地形のスペックに `recipe.paint` を足して PNG を書き換えたあと `Scripts/CookAssets.ps1 -OnlyLogicalPath <その地形> -CheckStamps` を回すと `status=stale` になり、`-Force` 無しのクックで焼き直されること。
 - Notes: `terrain-tile:nvtrn` の model の区画(`MeshCooker.cpp` の `CookTerrainNvtrnTileInternal`)は、頂点・法線・UV・添字を NVTRN の高さ場だけから作り、ペイントで変わるマスクを使わない。区画の `SourceHash` は NVTRN のバイト列全体から求めるのでペイントで値は変わるが、実行時にこれを NVTRN と照らす箇所は無く、見た目は古くならないので起票はしない。
+
+## G5-GR37-TERRAIN-COMPONENT-P1 差し戻しの直し(2026-12-01、run 20261201-220227・反復 2)
+- Done: 反復 1 の差し戻しは、この枝の `TASKS.md` の項目に判断役の書き換え(done-when・verify・paths から確かめの台本と verify の 3 行目を外した版)が入っておらず、存在しない `Scripts/Test-CookAssetsTerrainStamp.ps1` を verify で回したことによる。統合ブランチ `feature/scene-launcher` の同じ項目(52d50c4b0 で書き換え済み)の done-when・verify・paths をそのまま写し、`status:` を done にした。台本は作っていない(試験を作らない決まりと判断役の判断)。`Scripts/CookAssets.ps1` の実装は反復 1(c48788ea2)のままで変えていない。
+- 確かめ: `cmake --build build --config Debug --target AssetCook -- /m:1` が EXIT=0(エラー 0 件、`AssetCook.exe` まで通った)。構文の検査 `[ScriptBlock]::Create(...)` が `COOKASSETS_PARSE ok`・EXIT=0。出力は `.harness/runs/20261201-220227/verify-gr37-it2-build.txt`・`verify-gr37-it2-parse.txt`。`TASKS.md` の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(CRLF のまま)。
+- Notes: 判断役の書き換えは統合ブランチの `TASKS.md` にだけ入り、実行枠の作業ブランチ(4263859ce)には status の行しか入っていなかった。同じ形で再開した項目は、統合ブランチの項目と欄が食い違っていないかを見る。
