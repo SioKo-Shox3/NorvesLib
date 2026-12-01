@@ -14,6 +14,8 @@
 #include "Cinematic/CameraDirector.h"
 #include "Cinematic/ICinematicModule.h"
 #include "Core/Public/Engine/Engine.h"
+#include "Core/Public/Engine/NorvesEngine.h"
+#include "Core/Public/Platform/RuntimePaths.h"
 #include "Core/Public/GameMode/GameModeScope.h"
 #include "Core/Public/Input/InputRouter.h"
 #include "Core/Public/Input/InputState.h"
@@ -351,7 +353,7 @@ namespace Game::GameModes
                 return true;
             }
 
-            const AnsiString assetRoot = Asset::AssetFileReader::GetCompiledDefaultAssetRoot();
+            const AnsiString assetRoot = AnsiString(NorvesLib::Core::GEngine.GetRuntimePaths().GetAssetRoot().c_str());
             const char *suffixes[] = {"diff", "nor_dx", "rough", "ao", "disp"};
             const uint32_t suffixCount = spec.HeightDepthMeters > 0.0f ? 5u : 4u;
             for (uint32_t suffixIndex = 0; suffixIndex < suffixCount; ++suffixIndex)
@@ -454,7 +456,7 @@ namespace Game::GameModes
         {
             const auto buildStartTime = std::chrono::steady_clock::now();
 
-            const AnsiString assetRoot = Asset::AssetFileReader::GetCompiledDefaultAssetRoot();
+            const AnsiString assetRoot = AnsiString(NorvesLib::Core::GEngine.GetRuntimePaths().GetAssetRoot().c_str());
             const String heightMapPath = assetRoot.empty()
                                              ? String("Assets/") + kBigSphereHeightMapRelativePath
                                              : String(assetRoot.c_str()) + "/" + kBigSphereHeightMapRelativePath;

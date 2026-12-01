@@ -9,6 +9,8 @@
 #include "Core/Public/Debug/DebugConfig.h"
 #include "Core/Public/Ecs/EcsWorld.h"
 #include "Core/Public/Engine/Engine.h"
+#include "Core/Public/Engine/NorvesEngine.h"
+#include "Core/Public/Platform/RuntimePaths.h"
 #include "Core/Public/GameMode/GameModeScope.h"
 #include "Core/Public/Logging/LogMacros.h"
 #include "Core/Public/Math/Quaternion.h"
@@ -329,11 +331,8 @@ namespace Game::GameModes
         /// メッシュの一覧の JSON を読んで、1 件ずつ spec にする。形が違う件は警告して読み飛ばす
         bool LoadMeshList(VariableArray<StressMeshSpec> &outSpecs)
         {
-            String listPath = kMeshListRelativePath;
-#if defined(NORVES_SOURCE_ASSET_DIR)
-            // 作業ディレクトリは実行ファイルのディレクトリのことがあるので、リポジトリの Assets を基準に探す
-            listPath = String(NORVES_SOURCE_ASSET_DIR) + "/AssetSets/MegaStressMeshes.json";
-#endif
+            // 作業ディレクトリは実行ファイルのディレクトリのことがあるので、資産のルートを基準に探す
+            const String listPath = NorvesLib::Core::GEngine.GetRuntimePaths().ResolveAssetPath(String(kMeshListRelativePath));
             VariableArray<uint8_t> bytes;
             if (!ReadFileBytes(listPath, bytes))
             {
