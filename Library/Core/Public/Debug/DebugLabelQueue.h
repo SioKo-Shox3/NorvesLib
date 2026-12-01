@@ -10,6 +10,7 @@
 namespace NorvesLib::Core::Rendering
 {
     struct CameraProxy;
+    struct ViewportRect;
 } // namespace NorvesLib::Core::Rendering
 
 namespace NorvesLib::Debug
@@ -54,10 +55,8 @@ namespace NorvesLib::Debug
         bool m_bCapacityWarned = false;
     };
 
-    /// 主カメラで世界座標を画面の画素座標（左上が原点・y は下向き）へ投影する。描画の主カメラと同じ規則で確定してから写す:
-    /// - 物理レンズの垂直画角は画面の縦横比で確定する（RenderingCoordinator が主カメラをパケットへ書くときと同じ ResolveCameraLens）
-    /// - ビューポートは camera.Viewport（描画の画素。幅か高さが 0 以下なら画面の全体）を renderScale で割って画面の画素へ移す
-    /// カメラの後ろ・近い面より手前・ビューポートの外・非有限・画面の大きさか renderScale が 0 以下なら false
+    /// 描画で確定したカメラと、画面の画素に換算したビューポート矩形で世界座標を投影する。
+    /// 左上を原点とし、Y は下向き。カメラの後ろ、近い面より手前、矩形の外や不正な入力では false を返す。
     bool ProjectWorldToScreen(const Core::Rendering::CameraProxy& camera, const Math::Vector3& worldPosition,
-                              float screenWidth, float screenHeight, float renderScale, Math::Vector2& outScreen);
+                              const Core::Rendering::ViewportRect& screenViewport, Math::Vector2& outScreen);
 } // namespace NorvesLib::Debug

@@ -14151,3 +14151,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: Codex の利用枠が 12-03 20:43 まで切れているため、判断役の指示どおり指揮役が直接直した（`units.mjs` は使っていない）。paths の外で触ったのは、経路探索と匂いの印の `Library/Modules/AI/Private/AI/AIModule.cpp`・`AIModule.h`、IK の印の `Game/Debug/PoseModifierDebugView.cpp`・`.h`、新しい `Game/Debug/DebugToolInput.h`・`.cpp` と `Library/Core/Public/Debug/DebugVisDraw.h`・`Library/Core/Private/Debug/DebugVisDraw.cpp`、説明を直した `Game/Debug/DebugToolActions.h`・`DebugVisImGuiView.h`。デバッグのポーズ中は GameMode を止めるので、Esc のポーズメニュー・ランチャーへの戻りはポーズを解いてから。文字の投影は、主カメラを OnPreRender で書くのがフリーカメラと撮影の部品だけ（撮影の起動では文字を受け付けない）という今の前提に立つ。
 ## G18-GR99-DEBUG-VIS 判断役の再開: 撮影の抑止の判定・フリーカメラのマウスの向き・デバッグの道具の割り当ての照合・文字の投影（2026-12-01、run 20261201-200503）
 - Notes: 要起票: デバッグのポーズ中に Nav・Scent の線が消える(AIModule::LateTick がワールドの進むフレームだけ走る)
+- U1 文字の投影を、描画が主ビューを描くときの矩形・縦横比・レンズの規則と共有する: 着地(直し 0 回)
