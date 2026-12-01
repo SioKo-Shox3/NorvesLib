@@ -398,6 +398,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/OverheadHeightMapMath.cpp
     Private/Rendering/DDGIVolume.cpp
     Private/Rendering/PathTracingExrOutput.cpp
+    Private/Rendering/ExrImageWriter.cpp
+    Private/Rendering/PngWriter16.cpp
     Private/Rendering/DDGIProbePass.cpp
     Private/Rendering/VolumetricsPass.cpp
     Private/Rendering/RainCurtainPass.cpp
@@ -1179,6 +1181,8 @@ set(PUBLIC_HEADERS
     Public/Input/CameraPath.h
     Public/Input/LightController.h
     Public/Rendering/PathTracingExrOutput.h
+    Public/Rendering/ExrImageWriter.h
+    Public/Rendering/PngWriter16.h
 )
 
 # TinyEXR v3.2.0 の C API を独立した静的ライブラリに閉じ込める。
