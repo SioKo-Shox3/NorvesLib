@@ -14170,3 +14170,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 ## G19-GR112-BUILD-INFO ビルド ID・Release の PDB・シンボルの保管(2026-12-01、run 20261201-192222)
 
 - 比べの基準(変更前。HEAD 1a0584cdf、`cmake --build build --config Release --target Game` EXIT=0): `build/Game/Release/Game.exe` は 16,673,792 バイト。`Game.pdb` は出ない。ビルドの出力の `warning` を含む行は 198。
+- 変更後(HEAD 2d5a9b98e、verify の 3 行、出力は .harness/runs/20261202-030232/aux-G19-GR112-BUILD-INFO-verify-{debug,release,archive}.txt): Debug・Release の `cmake --build build --config <構成> --target Game -- /m:1` はともに EXIT=0。C1041 は出ず、`/Zi` のまま(`/Z7` には替えていない)。
+- Release の `build/Game/Release/Game.exe` は 16,681,472 バイトで、基準の 16,673,792 から +7,680 バイト(+0.046%。±1% 以内。BuildInfo の分を含む)。`Game.pdb`(159,494,144 バイト)が出る。`dumpbin /headers` の CodeView は `Format: RSDS, {3DA91976-680F-4DDC-B9B5-79B1508A82FE}, 1, Game.pdb` で、ビルド機のパスは残らない。
+- `Scripts/ArchiveReleaseSymbols.ps1 -BuildDirectory build -CheckOnly -AllowDirty` は EXIT=0(ビルド ID 0.1.0+2d5a9b98e、dirty false、exe と PDB の GUID・Age が一致、PDB のパスは素の Game.pdb)。一時フォルダへの試しで、dirty の控えを -AllowDirty なしで渡すと拒否(EXIT=1)、-AllowDirty で `<ビルドID>/Game.exe・Game.pdb・symbols.json` を保管、2 回目は「保管済み」で EXIT=0。
+- 続けて 2 回目の Debug ビルドをして、Core.lib・Game.exe・生成した BuildInfo.cpp の更新時刻が変わらない(再コンパイル・再リンクなし)ことを確かめた。Release と Debug を交互にビルドしても BuildInfo.cpp は書き換わらない(構成名はソース単位の定義で渡す)。
+- Done: G19-GR112-BUILD-INFO(ビルド ID の生成と開発ビルドのログの 1 行、MSVC の Release・MinSizeRel の PDB、exe と PDB の照合と保管の台本、`.gitignore` の `/symbols/` と `!/cmake/*.cmake`)。
+- Next: G19-GR112-CRASH-WRITER。
+- Notes: `/PDBALTPATH` は Visual Studio の生成器では `%` が `%%` に逃がされて `%_PDB%` が展開されないので、VS では `$(TargetName).pdb`、ほかの生成器では `%_PDB%` を渡す。
+- Notes: ビルド ID の git のハッシュは `git rev-parse --short` の長さ(このリポジトリでは 9 文字。例 `0.1.0+2d5a9b98e`)。
+- Notes: ログの 1 行は撮影・起動の確かめを回さない決まりで見ていない。人が見るときは、開発ビルド(Debug・RelWithDebInfo)の Game を起動して Game.log の先頭付近の `BUILD_INFO id=0.1.0+<ハッシュ> git=... dirty=... git_time=... config=...` の行を見る(Release では出ない)。
