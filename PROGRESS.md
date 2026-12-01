@@ -14153,3 +14153,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
 - Notes: 保持の秒数は登録・回収のときの今の時刻から数えるので、終了時の書き出しの範囲（最後の区間の終わりから数える）より少し広く残す側に倒れる。
 - U8 秒数の書き出し範囲の終わりを鍵の中の今の時刻 1 回にそろえ、使い回し・上限での解放と同じ式の窓で切る: 着地(直し 0 回)
+## G19-GR109-TIMELINE-TRACE（2026-12-01、run 20261201-220216 の反復 2。評価の差し戻しの直し）
+- Done: 秒数で書き出す範囲の終わりを、`FrameTimeline::Snapshot` がリングの登録・回収を守る鍵（`m_Mutex`）の中で 1 回だけ取った `NowTicks()` にした（区間が 1 件も無いときも同じ値）。秒数は保持の秒数（`m_RetentionSeconds`）で切り、窓の始まりはリングの使い回し・回収の列の上限での解放と同じ関数（`ComputeRetentionWindowBeginTicks`）で求め、CPU の区間・フレームの境目・GPU の送信の印に同じ上下限を当てる。フレーム数の範囲は 1〜240 に切る。登録のときに期限切れとして使い回したリングの区間が、その後の書き出しの範囲に入ることはなくなった（保持の秒数を後から広げない限り）。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで。1 回目は変えていない `VulkanSwapChain.cpp` のコンパイラのヒープ不足 C1060 で落ち、コンパイルの並列を 1 に絞った再試行で通った。`FrameTimeline.cpp` からの警告・エラー 0）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`・ファイルと配線の確かめ（powershell の 1 行）が終了コード 0。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:10` で起動し、10 秒より長く動かしてから終えて JSON を Perfetto で開く。CPU の区間・Frame n の印・GPU のフレームが同じ 10 秒の範囲で切れていること、metadata の `dropped_events_total` と区間の欠けが合うこと。撮影・計測・起動の確かめは回さない決まり。
+- Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
+- Notes: 既知の限界（直さずに残す）: `--perf-trace=foo.json:abc` のように最後の `:` の後ろが数でない値は全体をパスとして扱い、Windows では NTFS の代替データストリームへ書かれて目に見えるファイルができない。
+- Notes: 既知の限界: `ResolveSubmitTicks` は RT.Submit を OS のスレッドの番号で引くので、RenderThread を作り直すと前の RenderThread の送信と混ざりうる（今の起動の流れでは起きない）。
+- Notes: 既知の限界: `Scripts/ConvertTraceToChrome.py` は BOM がシバンの行より前にあり、Unix で直に実行するとシバンが効かない。Release の構成はビルドしていない。
