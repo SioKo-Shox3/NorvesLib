@@ -4071,6 +4071,7 @@ namespace Game
         uint64_t captureViewSettleRenderedFrames = Game::Debug::MultiViewCapture::kDefaultViewSettleRenderedFrames;
         bool bCaptureHdr = false;
         bool bCaptureAov = false;
+        NorvesLib::Core::Rendering::AovExportOptions aovExportOptions;
         bool bAtmosphereDump = false;
         bool bCloudDump = false;
         bool bCloudOpacity = false;
@@ -4099,6 +4100,12 @@ namespace Game
             {
                 bCaptureAov = true;
             }
+#if NORVES_BUILD_DEVELOPMENT
+            else if (NorvesLib::Core::Rendering::TryParseAovExportArgument(args[i], aovExportOptions))
+            {
+                // --aov-export= などは --capture-aov と併せた複数視点の撮影で使う（値の誤りは設定の bValid に残る）
+            }
+#endif
             else if (args[i] == TEXT("--map-capture"))
             {
                 LOG_ERROR("--map-capture には = に続けて設定ファイルのパスを指定してください");
@@ -4276,6 +4283,10 @@ namespace Game
             m_MultiViewCapture.SetCaptureHdr(bCaptureHdr);
             m_CameraScriptCapture.SetCaptureHdr(bCaptureHdr);
             m_MultiViewCapture.SetCaptureAov(bCaptureAov);
+            if (bCaptureAov)
+            {
+                m_MultiViewCapture.SetAovExport(aovExportOptions);
+            }
             m_MultiViewCapture.SetCaptureAtmosphere(bAtmosphereDump);
             if (bAtmosphereDump)
             {
@@ -4297,6 +4308,7 @@ namespace Game
 #else
             (void)bCaptureHdr;
             (void)bCaptureAov;
+            (void)aovExportOptions;
 #endif
             LOG_INFO_F("CAPTURE_VIEWS configured views=%zu settled_rendered_frames=%llu view_settle_frames=%llu dir=%s",
                        m_CaptureViewNames.size(), static_cast<unsigned long long>(captureSettledRenderedFrames),
