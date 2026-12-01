@@ -93,7 +93,8 @@ namespace NorvesLib::Core::Rendering
             return true;
         }
 
-        float ReconstructDepthDistance(const float* matrix, double ndcX, double ndcY, double depth, const Double3& forward)
+        bool ReconstructDepthDistance(const float* matrix, double ndcX, double ndcY, double depth,
+                                      const Double3& forward, float& outDistance)
         {
             // 近面と遠面の内側の 2 点で視線を作り、前方向の深度が一致する点を求める。
             Double3 a;
@@ -101,18 +102,28 @@ namespace NorvesLib::Core::Rendering
             if (!UnprojectAovPoint(matrix, ndcX, ndcY, 0.25, a) ||
                 !UnprojectAovPoint(matrix, ndcX, ndcY, 0.75, b))
             {
-                return 0.0f;
+                return false;
             }
             const Double3 direction = {b.x - a.x, b.y - a.y, b.z - a.z};
             const double forwardSpan = Math::VectorUtils::Dot(direction, forward);
             if (!std::isfinite(forwardSpan) || std::abs(forwardSpan) <= 1.0e-12)
             {
-                return 0.0f;
+                return false;
             }
             const double t = (depth - Math::VectorUtils::Dot(a, forward)) / forwardSpan;
             const Double3 point = {a.x + t * direction.x, a.y + t * direction.y, a.z + t * direction.z};
             const double distance = Math::VectorUtils::Length(point);
-            return distance <= std::numeric_limits<float>::max() ? static_cast<float>(distance) : 0.0f;
+            if (!std::isfinite(distance) || distance > std::numeric_limits<float>::max())
+            {
+                return false;
+            }
+            const float distanceMeters = static_cast<float>(distance);
+            if (distanceMeters <= 0.0f)
+            {
+                return false;
+            }
+            outDistance = distanceMeters;
+            return true;
         }
 
         // argument が prefix で始まれば、prefix の後ろの値の先頭を返す。始まらなければ nullptr。
@@ -378,11 +389,16 @@ namespace NorvesLib::Core::Rendering
                     continue;
                 }
                 const size_t index = static_cast<size_t>(y) * width + x;
+                const double ndcX = (static_cast<double>(x) + 0.5) / width * 2.0 - 1.0;
+                if (!ReconstructDepthDistance(inverseViewProjection, ndcX, ndcY, depth, forward,
+                                              outImages.DepthDistance[index]))
+                {
+                    NORVES_LOG_ERROR("AovExport", "画素（x=%u, y=%u）の距離を復元できません", x, y);
+                    outImages = AovExportImages{};
+                    return false;
+                }
                 outImages.DepthZ[index] = depth;
                 outImages.Mask[index] = 1.0f;
-
-                const double ndcX = (static_cast<double>(x) + 0.5) / width * 2.0 - 1.0;
-                outImages.DepthDistance[index] = ReconstructDepthDistance(inverseViewProjection, ndcX, ndcY, depth, forward);
 
                 const Double3 normal = {texel[0], texel[1], texel[2]};
                 const double lengthSquared = Math::VectorUtils::LengthSquared(normal);
@@ -431,7 +447,7 @@ namespace NorvesLib::Core::Rendering
         AovExportImages images;
         if (!BuildAovExportImages(aov, images))
         {
-            NORVES_LOG_ERROR("AovExport", "AOV から深度と法線を作れません（AOV の形かカメラが無効）");
+            NORVES_LOG_ERROR("AovExport", "AOV から深度と法線の画像を作れなかったため、書き出しに失敗しました");
             return false;
         }
         const uint32_t width = images.Width;
