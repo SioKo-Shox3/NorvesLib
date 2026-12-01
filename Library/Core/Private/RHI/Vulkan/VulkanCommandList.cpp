@@ -1609,11 +1609,20 @@ namespace NorvesLib::RHI::Vulkan
 
     bool VulkanCommandList::BuildAccelerationStructure(const AccelerationStructureBuildDesc& desc)
     {
+        // 記述の種類で TLAS と BLAS の記録へ振り分ける
+        if (desc.type == AccelerationStructureType::BottomLevel)
+        {
+            return RecordBottomLevelAccelerationStructureBuild(desc, AccelerationStructureBuildMode::Build);
+        }
         return RecordTopLevelAccelerationStructureBuild(desc, AccelerationStructureBuildMode::Build);
     }
 
     bool VulkanCommandList::UpdateAccelerationStructure(const AccelerationStructureBuildDesc& desc)
     {
+        if (desc.type == AccelerationStructureType::BottomLevel)
+        {
+            return RecordBottomLevelAccelerationStructureBuild(desc, AccelerationStructureBuildMode::Update);
+        }
         return RecordTopLevelAccelerationStructureBuild(desc, AccelerationStructureBuildMode::Update);
     }
 
@@ -1846,6 +1855,162 @@ namespace NorvesLib::RHI::Vulkan
         }
     }
 
+    bool VulkanCommandList::RecordBottomLevelAccelerationStructureBuild(
+        const AccelerationStructureBuildDesc& desc,
+        AccelerationStructureBuildMode mode)
+    {
+        if (desc.type != AccelerationStructureType::BottomLevel || desc.mode != mode ||
+            !IsValidAccelerationStructureBuildDesc(desc, mode))
+        {
+            return false;
+        }
+
+        auto destination = DynamicPointerCast<VulkanAccelerationStructure>(desc.destination);
+        if (!m_device || !destination || destination->m_device.get() != m_device.get() ||
+            destination->GetDesc().type != AccelerationStructureType::BottomLevel)
+        {
+            return false;
+        }
+
+        TSharedPtr<VulkanAccelerationStructure> source;
+        bool rebuildDestination = mode == AccelerationStructureBuildMode::Build;
+        if (mode == AccelerationStructureBuildMode::Update)
+        {
+            source = DynamicPointerCast<VulkanAccelerationStructure>(desc.source);
+            if (!source || source->m_device.get() != m_device.get() ||
+                source->GetDesc().type != AccelerationStructureType::BottomLevel ||
+                GetAccelerationStructureBuildFlags(source->GetDesc()) !=
+                    GetAccelerationStructureBuildFlags(destination->GetDesc()))
+            {
+                return false;
+            }
+
+            if (GetLatestBuiltGeometryShapes(*source).empty())
+            {
+                // 構築の履歴が無い source は Update の条件を確かめられないので、destination の Build に置き換える
+                rebuildDestination = true;
+                source.reset();
+            }
+        }
+
+        if (!m_bIsRecording || m_bInRenderPass)
+        {
+            return false;
+        }
+
+        try
+        {
+            VariableArray<vk::AccelerationStructureGeometryKHR> geometries;
+            VariableArray<vk::AccelerationStructureBuildRangeInfoKHR> buildRanges;
+            VariableArray<VulkanAccelerationStructure::BuiltGeometryShape> geometryShapes;
+            VariableArray<TSharedPtr<VulkanBuffer>> inputBuffers;
+            if (!destination->MakeBottomLevelGeometries(desc, geometries, buildRanges, geometryShapes, &inputBuffers))
+            {
+                return false;
+            }
+
+            // Update は、source を最後に構築したときと幾何の形（種類・頂点の形式・インデックスの型・最大頂点・三角形の数）が同じときだけ
+            if (source && GetLatestBuiltGeometryShapes(*source) != geometryShapes)
+            {
+                return false;
+            }
+
+            VariableArray<uint32_t> primitiveCounts;
+            primitiveCounts.reserve(buildRanges.size());
+            for (const vk::AccelerationStructureBuildRangeInfoKHR& buildRange : buildRanges)
+            {
+                primitiveCounts.push_back(buildRange.primitiveCount);
+            }
+
+            vk::AccelerationStructureBuildGeometryInfoKHR sizeInfo{};
+            sizeInfo.type = vk::AccelerationStructureTypeKHR::eBottomLevel;
+            sizeInfo.flags = GetAccelerationStructureBuildFlags(destination->GetDesc());
+            sizeInfo.mode = vk::BuildAccelerationStructureModeKHR::eBuild;
+            sizeInfo.geometryCount = static_cast<uint32_t>(geometries.size());
+            sizeInfo.pGeometries = geometries.data();
+            vk::AccelerationStructureBuildSizesInfoKHR buildSizes{};
+            m_device->GetVkDevice().getAccelerationStructureBuildSizesKHR(
+                vk::AccelerationStructureBuildTypeKHR::eDevice,
+                &sizeInfo,
+                primitiveCounts.data(),
+                &buildSizes);
+            // 作ったときの容量に収まらない幾何は記録しない
+            if (buildSizes.accelerationStructureSize == 0 ||
+                buildSizes.accelerationStructureSize > destination->GetSize())
+            {
+                return false;
+            }
+
+            const uint64_t requiredScratchSize = rebuildDestination
+                ? buildSizes.buildScratchSize
+                : buildSizes.updateScratchSize;
+            if (requiredScratchSize == 0)
+            {
+                return false;
+            }
+
+            // 一時作業領域は枠の輪から整列して切り出す
+            AccelerationStructureBufferSlice scratchSlice;
+            if (!AllocateAccelerationStructureScratch(requiredScratchSize, scratchSlice))
+            {
+                return false;
+            }
+
+            vk::AccelerationStructureBuildGeometryInfoKHR buildInfo = sizeInfo;
+            buildInfo.mode = rebuildDestination
+                ? vk::BuildAccelerationStructureModeKHR::eBuild
+                : vk::BuildAccelerationStructureModeKHR::eUpdate;
+            buildInfo.srcAccelerationStructure = !rebuildDestination && source
+                ? source->GetVkAccelerationStructure()
+                : vk::AccelerationStructureKHR{};
+            buildInfo.dstAccelerationStructure = destination->GetVkAccelerationStructure();
+            buildInfo.scratchData.deviceAddress = scratchSlice.deviceAddress;
+            const vk::AccelerationStructureBuildRangeInfoKHR* buildRangeInfo = buildRanges.data();
+
+            AddAccelerationStructureBuildBarrier(m_commandBuffer);
+            // 構築は入力の頂点・インデックスを SHADER_READ で読む。転送・計算・ホストの書き込みの後に読ませる
+            vk::MemoryBarrier inputBarrier{};
+            inputBarrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite | vk::AccessFlagBits::eShaderWrite |
+                                         vk::AccessFlagBits::eHostWrite;
+            inputBarrier.dstAccessMask = vk::AccessFlagBits::eShaderRead |
+                                         vk::AccessFlagBits::eAccelerationStructureReadKHR;
+            m_commandBuffer.pipelineBarrier(
+                vk::PipelineStageFlagBits::eAllCommands | vk::PipelineStageFlagBits::eHost,
+                vk::PipelineStageFlagBits::eAccelerationStructureBuildKHR,
+                {},
+                1,
+                &inputBarrier,
+                0,
+                nullptr,
+                0,
+                nullptr);
+
+            // 構築の先・元と入力のバッファは枠の完了まで保つ。一時作業領域は枠の輪にあり、枠の Reset まで残る
+            AddTemporaryResource(destination);
+            if (source)
+            {
+                AddTemporaryResource(source);
+            }
+            for (const TSharedPtr<VulkanBuffer>& inputBuffer : inputBuffers)
+            {
+                AddTemporaryResource(inputBuffer);
+            }
+            PendingAccelerationStructureBuild pending;
+            pending.destination = destination;
+            pending.geometryShapes = std::move(geometryShapes);
+            m_frameResourceLeases[m_currentFrameIndex].pendingAccelerationStructureBuilds.push_back(std::move(pending));
+
+            m_commandBuffer.buildAccelerationStructuresKHR(1, &buildInfo, &buildRangeInfo);
+            AddAccelerationStructureWriteBarrier(m_commandBuffer);
+            return true;
+        }
+        catch (const std::exception& error)
+        {
+            NORVES_LOG_ERROR("VulkanCommandList", "BLASのBuild/Update記録に失敗しました: %s", error.what());
+            return false;
+        }
+    }
+
     uint32_t VulkanCommandList::GetLatestBuiltInstanceCount(
         const VulkanAccelerationStructure& resource) const
     {
@@ -1862,6 +2027,23 @@ namespace NorvesLib::RHI::Vulkan
         return resource.m_lastBuiltInstanceCount;
     }
 
+    const VariableArray<VulkanAccelerationStructure::BuiltGeometryShape>& VulkanCommandList::GetLatestBuiltGeometryShapes(
+        const VulkanAccelerationStructure& resource) const
+    {
+        // 今の枠の未確定の記録を新しい順に見て、無ければ資源の確定した形を返す（TLAS のインスタンスの数と同じ探し方）
+        const FrameResourceLease& lease = m_frameResourceLeases[m_currentFrameIndex];
+        for (size_t index = lease.pendingAccelerationStructureBuilds.size(); index > 0; --index)
+        {
+            const PendingAccelerationStructureBuild& pending =
+                lease.pendingAccelerationStructureBuilds[index - 1u];
+            if (pending.destination.get() == &resource)
+            {
+                return pending.geometryShapes;
+            }
+        }
+        return resource.m_lastBuiltGeometryShapes;
+    }
+
     void VulkanCommandList::CommitPendingAccelerationStructureBuilds(uint32_t frameSlotIndex)
     {
         if (frameSlotIndex >= MAX_COMMAND_BUFFERS)
@@ -1872,7 +2054,16 @@ namespace NorvesLib::RHI::Vulkan
         FrameResourceLease& lease = m_frameResourceLeases[frameSlotIndex];
         for (const PendingAccelerationStructureBuild& pending : lease.pendingAccelerationStructureBuilds)
         {
-            if (pending.destination)
+            if (!pending.destination)
+            {
+                continue;
+            }
+            // 枠の完了で、記録した構築の結果を資源の確定値にする（BLAS は幾何の形、TLAS はインスタンスの数）
+            if (pending.destination->GetDesc().type == AccelerationStructureType::BottomLevel)
+            {
+                pending.destination->m_lastBuiltGeometryShapes = pending.geometryShapes;
+            }
+            else
             {
                 pending.destination->m_lastBuiltInstanceCount = pending.instanceCount;
             }
