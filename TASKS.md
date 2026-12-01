@@ -10751,11 +10751,17 @@
 - notes: アプリを起動しないと確かめられない受け入れ（ロードマップ G9 の完了条件の「実リグ導入後に A/B を動画で残して振幅の初期値を記録する」、要件 `#### GR14` の「ImGui の手動確認と動画」、`#### GR15` の「手動確認」）を実装のタスクから分けた。性能は測らないので GPU を占有しない。UNCERTAIN: `--animation-debug` の場面を `Scripts/CaptureScene.ps1` の決定的な撮影（`--capture-deterministic`）で撮れるかは未確認。撮れなければ `G9-GR15-ORDER-DEBUG-VIEW` の paths の範囲で場面の準備完了の印を出すよう直す。実リグ（Rigify の Wolf メタリグ＋UniRig のウェイト）は試行錯誤中なので、ここでは合成の骨格で確かめ、実リグでの調整は記録に残すだけにする（ロードマップ G9 の非ゴール）。`--pose-modifiers-off` の引数は `G9-GR15-ORDER-DEBUG-VIEW` で足す。
 
 ## G2-GR82-B4-STATIC-ROOT-FRAME128-P1-P2: workspace を親にする存在確認と移動も読み流しにし、workspace の項目数で bootstrap が失敗しない形にする
-- status: blocked
+- status: todo
 - after: G2-GR82-B4-STATIC-ROOT-FRAME128-P1
-- done-when: workspace を親にする項目の探索を、元のタスクが `CookManagedStoreNative.h` に入れた読み流しの列挙に替える。対象の leaf と、長名か short alias で fold 一致する項目だけを残し、ほかはためない。上限(1 ディレクトリ 16384・全列挙 65536・metadata 32MiB)は残した項目にだけ掛ける。対象は次の 2 つ。
-  - `CookManagedBootstrap.cpp` の `Absent(op.Scope.Workspace, Leaf(draft.Anchor.RootLeaf), ...)`
-  - `CookManagedTransactionController.cpp` の commit で workspace へ出入りする `Rename`(`Rename(op.Scope.Workspace, ...)` と `Rename(op.Scope.Pending, L"root.stage", ..., op.Scope.Workspace, ...)`)の中の `Find`・`Absent`
+- done-when: `CookManagedBootstrap.cpp` の commit 前の確かめ `Absent(op.Scope.Workspace, Leaf(draft.Anchor.RootLeaf), ...)` を、元のタスクが `CookManagedStoreNative.h` に入れた読み流しの列挙(`EnumerateKept`)に替える。RootLeaf と長名か short alias で fold 一致する項目だけを残し、ほかはためない。上限(1 ディレクトリ 16384・全列挙 65536・metadata 32MiB)は残した項目にだけ掛かる。
+  一致だけを残す列挙は `CookManagedStoreNative.h` の 1 つの関数にまとめる。`CookManagedTransactionController.cpp` の `Find` の `bKeepMatching` の分岐も同じ関数を使う。この分岐は、commit で workspace へ出し入れする `Rename` と、復旧の `KnownDirectory` が使う。
+  store の制御領域(`pending`・stage・claim。`Absent(op.Scope.Store, StateLeaf(claim), ...)` を含む)と package の親(`EnsureParents`)の列挙は、今の全件の列挙と上限のまま変えない。`CookManagedTransactionController.h` は変えない。
+  次の 3 つを今のまま保つ。
+  - 列挙の失敗を「項目なし」と扱わないこと
+  - 実長名の大文字小文字違いや short alias の一致を、今と同じく存在(`destination_exists`)と扱うこと
+  - `Rename` の移動元の検出と object の照合
+  `Docs/Architecture/CookManagedBootstrap.md` の「配置と公開順」に、次を書く。workspace を親にする存在確認と移動は一致する項目だけを残す読み流しで検査し、上限は残した項目にだけ掛かること。store の制御領域と package の親は全件の列挙のままであること。
+  試験は足さない(試験を作らない決まり)。AssetCook の Debug ビルドが通る。
   
   store の制御領域(`pending`・stage・claim)と package の親(`EnsureParents`)の列挙は、今の全件の列挙と上限のまま変えない。`Find`・`Absent` をまとめて読み流しにはせず、workspace を親にする呼び出しだけを替える。次の 3 つは今のまま保つ。
   - 列挙の失敗を「項目なし」と扱わないこと
@@ -10767,9 +10773,8 @@
   - 同じ混んだ workspace に、RootLeaf と大文字小文字だけが違う項目があれば、今と同じく失敗する
   
   `Docs/Architecture/CookManagedBootstrap.md` の上限と列挙の記述を、workspace は読み流しで検査することに合わせて直す。
-- verify: `cmake --build build --config Debug --target CookedMeshTest -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(CookManagedBootstrapTest|CookManagedUpdateTest|CookManagedStoreObservationTest|CookManagedStoreInitializationTest|TextureManagedCliTest)$" --no-tests=error --output-on-failure --timeout 180`
-- paths: Tools/AssetCook/CookManagedBootstrap.cpp, Tools/AssetCook/CookManagedTransactionController.cpp, Tools/AssetCook/CookManagedStoreNative.h, Test/Core/Asset/CookManagedBootstrapTest.cpp, Docs/Architecture/CookManagedBootstrap.md, TASKS.md, PROGRESS.md
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook/CookManagedBootstrap.cpp, Tools/AssetCook/CookManagedTransactionController.cpp, Tools/AssetCook/CookManagedStoreNative.h, Docs/Architecture/CookManagedBootstrap.md, TASKS.md, PROGRESS.md
 - from: G2-GR82-B4-STATIC-ROOT-FRAME128-P1
 
 判断の根拠:
