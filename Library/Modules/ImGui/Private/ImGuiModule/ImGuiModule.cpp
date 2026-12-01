@@ -66,7 +66,7 @@ namespace NorvesLib::Modules::Gui
             Core::GEngine.GetDebugDraw().GetLabels().SetAccepting(false);
         }
 
-        /// デバッグの文字を、描画に使う主カメラで画面へ投影し、前景の描画リストへ影つきで描く。描いたらキューを消す
+        /// 描画の主シーンビューポートへデバッグの文字を投影し、ImGui の前景に影つきで描く。
         void DrawDebugLabels(const ImGuiIO &io)
         {
             Core::Rendering::DebugDrawQueue &debugDraw = Core::GEngine.GetDebugDraw();
@@ -75,35 +75,53 @@ namespace NorvesLib::Modules::Gui
             {
                 return;
             }
-            if (Core::Engine::GEngine != nullptr)
+            if (Core::Engine::GEngine == nullptr)
             {
-                const Core::Rendering::RenderingCoordinator &coordinator =
-                    Core::Engine::GEngine->GetRenderWorld().GetRenderingCoordinator();
-                // シーンは主カメラを OnPreRender より前に置く。その後に書くのはデバッグのフリーカメラだけ（撮影の部品は
-                // 撮影の起動で、その間は文字を受け付けない）なので、フリーカメラが書く姿勢を当てると描画の主カメラにそろう
-                Core::Rendering::CameraProxy camera = coordinator.GetMainCamera();
-                (void)debugDraw.ApplyViewPoseOverride(camera);
-                const float renderScale = coordinator.GetRenderScale();
-                ImDrawList *drawList = ::ImGui::GetForegroundDrawList();
-                const ImU32 shadowColor = ::ImGui::ColorConvertFloat4ToU32(ImVec4(0.0f, 0.0f, 0.0f, 0.8f));
-                for (const NorvesLib::Debug::DebugLabel &label : labels.GetLabels())
-                {
-                    ::NorvesLib::Math::Vector2 screen;
-                    if (!NorvesLib::Debug::ProjectWorldToScreen(
-                            camera, label.Position, io.DisplaySize.x, io.DisplaySize.y, renderScale, screen))
-                    {
-                        continue;
-                    }
-                    // 文字の大きさの半分だけずらして、投影した点に文字の中央をそろえる
-                    const ImVec2 textSize = ::ImGui::CalcTextSize(label.Text);
-                    const ImVec2 origin(screen.x - textSize.x * 0.5f, screen.y - textSize.y * 0.5f);
-                    const ImU32 textColor = ::ImGui::ColorConvertFloat4ToU32(
-                        ImVec4(label.Color.x, label.Color.y, label.Color.z, label.Color.w));
-                    drawList->AddText(ImVec2(origin.x + 1.0f, origin.y + 1.0f), shadowColor, label.Text);
-                    drawList->AddText(origin, textColor, label.Text);
-                }
+                labels.Clear();
+                return;
             }
-            // 描けなかったフレームも消す（積み残しを次のフレームへ持ち越さない）
+
+            const Core::Rendering::RenderingCoordinator &coordinator =
+                Core::Engine::GEngine->GetRenderWorld().GetRenderingCoordinator();
+            // フリーカメラが OnPreRender で書く姿勢を先に反映する。撮影の間は文字を受け付けない。
+            Core::Rendering::CameraProxy mainCamera = coordinator.GetMainCamera();
+            const bool bHasViewPoseOverride = debugDraw.ApplyViewPoseOverride(mainCamera);
+            Core::Rendering::CameraProxy camera;
+            Core::Rendering::ViewportRect screenViewport;
+            uint32_t renderWidth = 0;
+            uint32_t renderHeight = 0;
+            if (!coordinator.ResolvePrimarySceneViewport(bHasViewPoseOverride ? &mainCamera : nullptr,
+                                                         camera, screenViewport, renderWidth, renderHeight))
+            {
+                labels.Clear();
+                return;
+            }
+
+            const float scaleX = io.DisplaySize.x / static_cast<float>(renderWidth);
+            const float scaleY = io.DisplaySize.y / static_cast<float>(renderHeight);
+            screenViewport.X *= scaleX;
+            screenViewport.Y *= scaleY;
+            screenViewport.Width *= scaleX;
+            screenViewport.Height *= scaleY;
+
+            ImDrawList *drawList = ::ImGui::GetForegroundDrawList();
+            const ImU32 shadowColor = ::ImGui::ColorConvertFloat4ToU32(ImVec4(0.0f, 0.0f, 0.0f, 0.8f));
+            for (const NorvesLib::Debug::DebugLabel &label : labels.GetLabels())
+            {
+                ::NorvesLib::Math::Vector2 screen;
+                if (!NorvesLib::Debug::ProjectWorldToScreen(camera, label.Position, screenViewport, screen))
+                {
+                    continue;
+                }
+                // 文字の大きさの半分だけずらして、投影した点に文字の中央をそろえる
+                const ImVec2 textSize = ::ImGui::CalcTextSize(label.Text);
+                const ImVec2 origin(screen.x - textSize.x * 0.5f, screen.y - textSize.y * 0.5f);
+                const ImU32 textColor = ::ImGui::ColorConvertFloat4ToU32(
+                    ImVec4(label.Color.x, label.Color.y, label.Color.z, label.Color.w));
+                drawList->AddText(ImVec2(origin.x + 1.0f, origin.y + 1.0f), shadowColor, label.Text);
+                drawList->AddText(origin, textColor, label.Text);
+            }
+            // 描けなかった文字も次のフレームへ持ち越さない。
             labels.Clear();
         }
 #endif
