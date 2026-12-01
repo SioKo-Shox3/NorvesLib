@@ -14146,3 +14146,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
 - Notes: `RenderGraph.cpp` の足し込みの値（RG.SegmentBegin など。`--trace` のときだけ記録）は長さだけの区間として終わりを今に置くので、同じスレッドの本当の区間と入れ子がずれて見えることがある（`--trace` を付けたときだけ）。
 - U7 評価の差し戻し 3 件(破棄数と写しの食い違い・保持範囲内の区間が黙って消える・スレッド番号の再利用で名前が混ざる)を直す: 着地(直し 1 回)
+## G19-GR109-TIMELINE-TRACE（2026-12-01、run 20261201-170219 の反復 2。評価の差し戻しの直し）
+- Done: 評価の差し戻し 3 件を直した。(1) 切り出しは各リングの Head を 1 回だけ読み、写す範囲と捨てた数を同じ Head から決め、写す間に上書きで読み飛ばした数も捨てた数へ足す（書き出した区間と `dropped_events` が食い違わない）。(2) 終わったスレッドのリングの使い回しと、回収の列の上限での解放を、「直近 240 フレーム」と「保持の秒数（既定 10 秒。`--perf-trace` の秒数で上書き）」の両方の窓で判定する。どちらかの窓に入る区間を残すリングは使い回さず、上限で解放するときはその区間の数を捨てた数へ足す。回収のときにリングに残る区間のフレーム番号と終わりの時刻の最大を覚え、登録のたびに全件を読み直さない。(3) 書き出しは OS のスレッドの番号でスレッドをまとめず、登録 1 回を 1 トラックにする。切り出しの中で番号が重なったときだけ、生きている方（無ければ最も新しい方）が OS の番号を持ち、ほかには重ならない tid を当てて名前に OS の番号を添える。範囲に区間の無いスレッドは今までどおり書かない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（Game.exe まで。変えたファイルからの warning・error 0）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`・ファイルと配線の確かめ（powershell の 1 行）が EXIT=0。編集したファイルは `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。
+- 人が見るときの見どころ: Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:20` で起動し、20 秒より長く動かしてから終えて JSON を Perfetto で開く。metadata の `dropped_events_total` と、各スレッドのトラックの区間の欠けが合うこと。JobSystem Worker n・RenderThread・GameThread の名前がトラックごとに正しく付くこと。撮影・計測の確かめは回さない決まり。
+- Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
+- Notes: 保持の秒数は登録・回収のときの今の時刻から数えるので、終了時の書き出しの範囲（最後の区間の終わりから数える）より少し広く残す側に倒れる。
