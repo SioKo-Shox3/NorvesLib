@@ -10012,6 +10012,11 @@
   - フレームの境目は GameThread が `ApplicationProcessor::Tick` の入口で付け、各スレッドは今のフレーム番号(atomic)で印を付ける。
   - 直近 240 フレームを切り出せる。スレッドの終了でリングを回収する。溢れたら古いものから捨て、捨てた数を数える。
   - 捨てた数は、書き出す範囲(直近 240 フレーム、または秒数の範囲)の中の区間について合う。溢れ・写しの間の上書き・回収したリングの使い回し・回収の列の上限での解放で範囲の中の区間を捨てたら、捨てた数に足す。範囲の外で消えた区間は数えなくてよい。
+  - 捨てた数が合うことを求めるのは、読み手と書き手の操作が重ならない順序のときだけとする。重なる競合では次の 3 つの誤差を許し、ヘッダーの説明と `PROGRESS.md` に限界として書く。
+    (a) 読み取りの間に目印の表が書き換わり、範囲の境を決められないリングは、範囲の外で捨てた区間も数える(多く数える側)。
+    (b) 書き出しの時刻とフレーム番号を取った後に公開された区間は、それより前に終わっていても入れず、捨てた数にも数えない。
+    (c) 秒数の範囲の始まりを含む 4 ms の刻みの中で捨てた区間は、範囲の外でも数えてよい(多く数える側)。
+  - 上限での解放でリングの記憶を手放すとき、まだ残っていて失う区間の数も、統計の窓の捨てた区間の総数へ 1 回だけ足す。
   - `--perf-timeline=off` で書き込みを止められる。
   - `Thread::SetName` が `SetThreadDescription` も呼び、タイムラインがスレッドの名前(GameThread・RenderThread・JobSystem Worker n)を引ける。
   (2) 既存の `ScopedStat`(`NORVES_STAT_SCOPE`・`NORVES_PROFILE_SCOPE`・`NORVES_STAT_FUNCTION` 系。`Debug/Stats.h:372-400`)が、`StatsManager::RecordScope` への記録に加えて、タイムラインにも同じ区間を書く。
@@ -10022,7 +10027,9 @@
   - 既存の `Text/JsonWriter.h` で Chrome trace の JSON を書く: `ph:"X"`、ts・dur はマイクロ秒、pid・tid、`thread_name` のメタデータ。
   - GPU のトラック: GPU の時間が取れているとき(今は `--trace` のとき)、`RenderPassGPUTiming`(`RenderGPUTimingTypes.h:14`)を、そのフレームの送信の時刻から実行の順に並べる。「長さは正確、位置は再構成」を metadata に書く。
   - `--perf-trace=<path>[:秒数]`(既定 10 秒)で、終了時に直近の範囲を書く。
-  - 秒数の範囲の終わりは書き出しを呼んだ時刻(リングの登録・回収を守る鍵の中で `NowTicks()` を 1 回取る)とし、CPU の区間・フレームの境目・GPU の送信の印に同じ範囲を当てる。秒数は保持の秒数を超えない。リングの使い回しと上限での解放は、この範囲と同じ式の窓で判定する。
+  - 秒数の範囲の終わりは、書き出しを呼んだ時刻とする。リングの登録・回収を守る鍵の中で、各リングの `Head` を読む前に `NowTicks()` とフレーム番号を 1 回取る。
+  - 秒数の範囲の始まりは、実際の QPC(終わり − 秒数)とし、刻みへ切り上げない。CPU の区間・フレームの境目・GPU の送信の印に同じ範囲を当てる。秒数は保持の秒数を超えない。
+  - 刻みの目印を引くときは、始まりを含む刻みへ切り下げる。リングの使い回しと上限での解放は同じ式の窓で判定し、切り下げた刻みより前だけを窓の外とみなす(窓の中の区間を持ちうるリングは使い回さない)。
   - 開発ビルドの ImGui の統計の窓(`Game/Debug/EngineStatsImGuiView.cpp`)のボタンでも、直近の範囲を書ける。
   (4) `Scripts/ConvertTraceToChrome.py`(標準ライブラリだけ)が、今の `--trace` の CSV を Chrome trace へ変える。
   - Scope の行は ph:X(ts = TimestampUs − DurationMs × 1000)にし、Frame の行の GameThreadMs などはカウンタにする。
@@ -10172,7 +10179,7 @@
   (3) ポーズとコマ送り: `ApplicationProcessor` に `RequestSimulationSteps(n)` を足し、ポーズ中に n 回だけ固定ステップを進める(1 Tick = 1 固定ステップ、余りは変えない)。表せない加算は、キューを変えずに false を返す。
   - ポーズ中は GameMode の更新(段 PreSimulation)も止め、コマ送りを受けたフレームだけ進める。
   - ポーズ・1 歩・フリーカメラは、入力の Debug の文脈のアクション(既定のキーは仮)と ImGui の窓の両方から切り替える。
-  - 3 つのアクションは、どの文脈が上にあっても、入力の対応表と同じ規則(修飾キーつきのキー・ゲームパッドのボタン)で割り当てを照合する。Gameplay の文脈の場面で `Ctrl+F8` やゲームパッドのボタンへ割り当て直しても効く。直すのは `Game/Debug` の中で、Library の入力の対応表は変えない。
+  - 3 つのアクションは、どの文脈が上にあっても、入力の対応表と同じ規則(修飾キーつきのキー・ゲームパッドのボタン)で割り当てを照合する。Gameplay の文脈の場面で `Ctrl+F8` やゲームパッドのボタンへ割り当て直しても効く。直すのは `Game/Debug` と `Game/Input/GameInputSettings` の中で、Library の入力の対応表は変えない。
   (4) `Game/Debug/DebugCameraOverride` を足す。既存の `FreeFlyCameraController` を使い、有効なときだけ入力を消費して、OnPreRender で主カメラを上書きする。
   - 無効のときは何も変えない。
   - シーンが自由飛行のカメラを持つときも、二重に動かさない(有効にするとき下の受け手の押下を解き、有効の間は移動・視点の入力を占有する)。
@@ -10181,9 +10188,13 @@
   (5) 新しいデバッグの処理は開発ビルド(`NORVES_BUILD_DEVELOPMENT`)の中に置き、Release に入れない(撮影の抑止の判定だけは全構成で同じ)。既定の起動画面は、可視化を有効にしないかぎり変えない。
   - 確かめは、Debug の Game のビルドと、`line_overlay.frag` の glslc がエラー 0 で通ることまで。
   - 試験は作らない・回さない。見た目と操作は G18-GR99-CHECK で人が見る。
+  (6) この再開で閉じる 2 点:
+  - (6a) Release の入力設定: 保存の正本(`GameInputSettings` の `m_Configuration` の Defaults・Current)は読み込んだまま持ち、Debug の文脈の 3 アクションを外すのは `ConfigureWithContext`・`ConfigurePreservingContexts` に渡す写しだけにする(起動の読み込み・`ApplyCandidate`・既定へ戻す・割り当ての取り込みの全経路)。開発ビルドで変えた 3 アクションの割り当ては、Release で `Save()` しても消えない。
+  - (6b) Release の重ね描きの後始末: `DebugDrawQueue::Clear` の重ね描きの列と警告の印の処理、`FramePacket` のリセットの `DebugOverlayLineVertices.clear()`、`RenderingCoordinator` の重ね描きの列のパケットへの転送(転送前の clear を含む)と `SnapshotDebugOverlayLineVertices` の設定を `NORVES_BUILD_DEVELOPMENT` の中に置く(列のメンバ自体は残してよい)。
+  - (1)〜(5) は run 20261202-030224 の反復 2 までに確かめ済み(claude は PASS、codex は (6a)(6b) 以外を解消と判定)。この再開の評価は、(6a)(6b) の差分と、その差分が (1)〜(5) を壊していないことだけを見る。差分の外で新しく見つけた端の場合は non-blocking の残課題として書き、PROGRESS の Notes の `要起票:` に回す。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - verify: `C:\VulkanSDK\1.4.309.0\Bin\glslc.exe -fshader-stage=frag -I Assets/Shaders Assets/Shaders/line_overlay.frag -o .harness/line_overlay.spv`
-- paths: Library/Core/Public/Rendering/DebugDrawQueue.h, Library/Core/Private/Rendering/DebugDrawQueue.cpp, Library/Core/Public/Rendering/DebugDrawPass.h, Library/Core/Private/Rendering/DebugDrawPass.cpp, Library/Core/Public/Rendering/FramePacket.h, Library/Core/Public/Rendering/ViewRenderContext.h, Library/Core/Public/Rendering/RenderingCoordinator.h, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Library/Core/Public/Debug, Library/Core/Private/Debug, Library/Core/Public/Engine/ApplicationProcessor.h, Library/Core/Private/Engine/ApplicationProcessor.cpp, Library/Core/CMakeLists.txt, Library/Modules/Physics/Private/Physics/PhysicsModule.cpp, Library/Modules/ImGui/Private/ImGuiModule/ImGuiModule.cpp, Library/Modules/AI/Private/AI/AIModule.h, Library/Modules/AI/Private/AI/AIModule.cpp, Assets/Shaders/line_overlay.frag, Assets/Config/DefaultInputBindings.json, Game/Debug, Game/Input/CameraInputCollector.h, Game/Input/CameraInputCollector.cpp, Game/GameApplicationHandler.h, Game/GameApplicationHandler.cpp, TASKS.md, PROGRESS.md
+- paths: Library/Core/Public/Rendering/DebugDrawQueue.h, Library/Core/Private/Rendering/DebugDrawQueue.cpp, Library/Core/Public/Rendering/DebugDrawPass.h, Library/Core/Private/Rendering/DebugDrawPass.cpp, Library/Core/Public/Rendering/FramePacket.h, Library/Core/Public/Rendering/ViewRenderContext.h, Library/Core/Public/Rendering/RenderingCoordinator.h, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Library/Core/Public/Debug, Library/Core/Private/Debug, Library/Core/Public/Engine/ApplicationProcessor.h, Library/Core/Private/Engine/ApplicationProcessor.cpp, Library/Core/CMakeLists.txt, Library/Modules/Physics/Private/Physics/PhysicsModule.cpp, Library/Modules/ImGui/Private/ImGuiModule/ImGuiModule.cpp, Library/Modules/AI/Private/AI/AIModule.h, Library/Modules/AI/Private/AI/AIModule.cpp, Assets/Shaders/line_overlay.frag, Assets/Config/DefaultInputBindings.json, Game/Debug, Game/Input/CameraInputCollector.h, Game/Input/CameraInputCollector.cpp, Game/Input/GameInputSettings.h, Game/Input/GameInputSettings.cpp, Game/GameApplicationHandler.h, Game/GameApplicationHandler.cpp, TASKS.md, PROGRESS.md
 - effort: xhigh
 - notes: ロードマップ 3304 行（3 可視化）と完了条件 3418 行。選定課題 G18-S7（デバッグのフリーカメラ）は、新しいカメラを作らず `FreeFlyCameraController`（SCN-FREE-CAMERA が足した入力の部品。シーンごとの `Game/Scenes/FreeCameraRig` もこれを使う）を上書きの形で使う。シーンが既に自由飛行のカメラを持つときは、上書きを有効にしても二重に動かさない。時刻の固定は `G18-GR99-TUNING-GROUPS`（GR49）。今のデバッグ描画は `SCN-ECS-FIF-DEBUGDRAW` で借りる形になっているので、その約束（パスを書く人向けの約束）に合わせる。危険地帯（RenderThread の描画のパス・ApplicationProcessor）なので評価者を通す。既定の起動画面は、可視化を有効にしないかぎり変えない（絶対規則 7）。試験を足す理由: 上限を超えた線が黙って消え、固定ステップの中で描いた重複は数えないと気づけない。
 
@@ -10610,7 +10621,7 @@
 - notes: 受け入れ確認はロードマップ 4120〜4122 行と要件 `#### GR125`。(2) の Game の起動は作業者が PowerShell で `build/Game/RelWithDebInfo/Game.exe` を引数つきで回し、終了コードとログの行を PROGRESS.md に貼る（起動の台本を新しく作らない。HDR の判定のログの行は G19-GR125-HDR-DISPLAY が出す）。CI や開発機で HDR の表示が使えるかは未確認（ロードマップ 4216 行）なので、合格は「HDR の無い環境で SDR に落ちて起動する」までで、HDR のモニターでの見え方は作者の手の確かめに残す。needs-gr GR100（色と明度の指標）。性能の計測ではないので `gpu: exclusive` は付けない。この項目ではコードを直さない。失敗したら原因を PROGRESS.md に書き、直す項目を TASKS.md に足す。
 
 ## G5-GR37-TERRAIN-COMPONENT-P1: `Scripts/CookAssets.ps1` の地形（worlds）の変更検出に、スペックの `recipe.paint[].path` が指すペイントの PNG を含める
-- status: todo
+- status: done
 - done-when: 
   - (1) `Scripts/CookAssets.ps1` で、地形のスペック(JSON)を読む worlds の 3 つの分岐が、スペックの `recipe.paint[].path` を読み、印の元(`-StampTexts`)だけに足す。`-SourceTexts` は変えない。3 つの分岐は次のとおり。
     - `nvtrn.v0.height16`

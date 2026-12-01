@@ -14487,31 +14487,29 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G18-GR102-CHECK(書き出した画像の確かめと PT・R8 の EXR の不変の確かめ)。広い正射影の PFM の深度の直しは G18-GR102-CHECK-P1。
 - Notes: 規約の正本は `AovExport.h` の doc コメントと 3 回目の差し戻しの直しの節。最初の節にある「法線の軸を (n·Right, …) とする」「depth_dist を画角の式で出し正射影は z」の記述と、2 回目の節の「シェーダー側も倍精度の逆行列を使う」は古い。
 
-## G19-GR112-BUILD-INFO ビルド ID・Release の PDB・シンボルの保管(2026-12-01、run 20261201-192222)
+## G5-GR37-TERRAIN-COMPONENT-P1 地形の worlds の印にペイントの PNG を含める(2026-12-01、run 20261201-220227・反復 1)
+- Done: 判断役の判断(案 C)に従い、`Scripts/CookAssets.ps1` を直した。`Get-TerrainPaintStampTexts` を足し、地形のスペックの `recipe.paint[].path` を AssetCook の `ReadSpecPath` と同じ規則で解く(完全な絶対パスはそのまま、相対パスはスペックの置き場所が基準、ルートだけ・ドライブだけの半端なパスは日本語の文言で止める)。返すのはリポジトリ相対パスで、別のドライブなどで相対化できなければ絶対パスのまま。地形のスペックを読む worlds の 3 つの分岐(`nvtrn.v0.height16`・`source.type` が `terrain` でスペックを指す `nvgfld.v0`・`terrain.path` が `.nvtrn` でない `nvsct.v0.inst16`)で呼び、`$stampTexts = @($sourceTexts) + $paintTexts` を印の元(`-StampTexts`)だけに渡す。`-SourceTexts` は変えていないので、ペイントのファイルが無ければ `Invoke-CookEntry` が「変更の検出に使うファイルが見つかりません」で止まる。`"recipe": {}` のような空のオブジェクトでも StrictMode で落ちないよう、項目は `PSObject.Properties[...]` で引く。
+- ペイントを持たないスペックの印: `$paintTexts` は分岐の前に `@()` で始まり、関数はペイントが無ければ何も返さず `@(...)` で受けるので、`$stampTexts` は `$sourceTexts` と同じ要素・同じ並びになる(空の要素も入らない)。印の文字列は前と同じで、Grassland などは焼き直されない。今のリポジトリでペイントを持つスペックは 0 件(`git grep -l '"paint"' -- '*.json'` が 0)なので、どの印も変わらない。
+- 確かめ: `cmake --build build --config Debug --target AssetCook -- /m:1` が EXIT=0(エラー 0 件。`AssetCook.exe` まで通った。1 回目はほかのビルドと重なったメモリ不足で Core のコンパイルが C1060 になり、同じコマンドの 2 回目で通った)。構文の検査 `[ScriptBlock]::Create(...)` が `COOKASSETS_PARSE ok`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致(UTF-8 BOM・CRLF のまま)。出力は `.harness/runs/20261201-220227/verify-gr37-build.txt`・`verify-gr37-parse.txt`。
+- 扱わなかったもの: 元の done-when (3) の確かめの台本 `Scripts/Test-CookAssetsTerrainStamp.ps1` と試しのクックは、判断役の判断と試験を作らない決まりにより作っていない・回していない。ペイントだけを書き換えたときに stale → 焼き直し → match と進むことは、実際に焼いて確かめていない。
+- 人が見るときの見どころ: 見た目の変更は無い。地形のスペックに `recipe.paint` を足して PNG を書き換えたあと `Scripts/CookAssets.ps1 -OnlyLogicalPath <その地形> -CheckStamps` を回すと `status=stale` になり、`-Force` 無しのクックで焼き直されること。
+- Notes: `terrain-tile:nvtrn` の model の区画(`MeshCooker.cpp` の `CookTerrainNvtrnTileInternal`)は、頂点・法線・UV・添字を NVTRN の高さ場だけから作り、ペイントで変わるマスクを使わない。区画の `SourceHash` は NVTRN のバイト列全体から求めるのでペイントで値は変わるが、実行時にこれを NVTRN と照らす箇所は無く、見た目は古くならないので起票はしない。
 
-- 比べの基準(変更前。HEAD 1a0584cdf、`cmake --build build --config Release --target Game` EXIT=0): `build/Game/Release/Game.exe` は 16,673,792 バイト。`Game.pdb` は出ない。ビルドの出力の `warning` を含む行は 198。
-- 変更後(HEAD 2d5a9b98e、verify の 3 行、出力は .harness/runs/20261202-030232/aux-G19-GR112-BUILD-INFO-verify-{debug,release,archive}.txt): Debug・Release の `cmake --build build --config <構成> --target Game -- /m:1` はともに EXIT=0。C1041 は出ず、`/Zi` のまま(`/Z7` には替えていない)。
-- Release の `build/Game/Release/Game.exe` は 16,681,472 バイトで、基準の 16,673,792 から +7,680 バイト(+0.046%。±1% 以内。BuildInfo の分を含む)。`Game.pdb`(159,494,144 バイト)が出る。`dumpbin /headers` の CodeView は `Format: RSDS, {3DA91976-680F-4DDC-B9B5-79B1508A82FE}, 1, Game.pdb` で、ビルド機のパスは残らない。
-- `Scripts/ArchiveReleaseSymbols.ps1 -BuildDirectory build -CheckOnly -AllowDirty` は EXIT=0(ビルド ID 0.1.0+2d5a9b98e、dirty false、exe と PDB の GUID・Age が一致、PDB のパスは素の Game.pdb)。一時フォルダへの試しで、dirty の控えを -AllowDirty なしで渡すと拒否(EXIT=1)、-AllowDirty で `<ビルドID>/Game.exe・Game.pdb・symbols.json` を保管、2 回目は「保管済み」で EXIT=0。
-- 続けて 2 回目の Debug ビルドをして、Core.lib・Game.exe・生成した BuildInfo.cpp の更新時刻が変わらない(再コンパイル・再リンクなし)ことを確かめた。Release と Debug を交互にビルドしても BuildInfo.cpp は書き換わらない(構成名はソース単位の定義で渡す)。
-- Done: G19-GR112-BUILD-INFO(ビルド ID の生成と開発ビルドのログの 1 行、MSVC の Release・MinSizeRel の PDB、exe と PDB の照合と保管の台本、`.gitignore` の `/symbols/` と `!/cmake/*.cmake`)。
-- Next: G19-GR112-CRASH-WRITER。
-- Notes: `/PDBALTPATH` は Visual Studio の生成器では `%` が `%%` に逃がされて `%_PDB%` が展開されないので、VS では `$(TargetName).pdb`、ほかの生成器では `%_PDB%` を渡す。
-- Notes: ビルド ID の git のハッシュは `git rev-parse --short` の長さ(このリポジトリでは 9 文字。例 `0.1.0+2d5a9b98e`)。
-- Notes: ログの 1 行は撮影・起動の確かめを回さない決まりで見ていない。人が見るときは、開発ビルド(Debug・RelWithDebInfo)の Game を起動して Game.log の先頭付近の `BUILD_INFO id=0.1.0+<ハッシュ> git=... dirty=... git_time=... config=...` の行を見る(Release では出ない)。
+## G5-GR37-TERRAIN-COMPONENT-P1 差し戻しの直し(2026-12-01、run 20261201-220227・反復 2)
+- Done: 反復 1 の差し戻しは、この枝の `TASKS.md` の項目に判断役の書き換え(done-when・verify・paths から確かめの台本と verify の 3 行目を外した版)が入っておらず、存在しない `Scripts/Test-CookAssetsTerrainStamp.ps1` を verify で回したことによる。統合ブランチ `feature/scene-launcher` の同じ項目(52d50c4b0 で書き換え済み)の done-when・verify・paths をそのまま写し、`status:` を done にした。台本は作っていない(試験を作らない決まりと判断役の判断)。`Scripts/CookAssets.ps1` の実装は反復 1(c48788ea2)のままで変えていない。
+- 確かめ: `cmake --build build --config Debug --target AssetCook -- /m:1` が EXIT=0(エラー 0 件、`AssetCook.exe` まで通った)。構文の検査 `[ScriptBlock]::Create(...)` が `COOKASSETS_PARSE ok`・EXIT=0。出力は `.harness/runs/20261201-220227/verify-gr37-it2-build.txt`・`verify-gr37-it2-parse.txt`。`TASKS.md` の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(CRLF のまま)。
+- Notes: 判断役の書き換えは統合ブランチの `TASKS.md` にだけ入り、実行枠の作業ブランチ(4263859ce)には status の行しか入っていなかった。同じ形で再開した項目は、統合ブランチの項目と欄が食い違っていないかを見る。
 
-## G19-GR112-BUILD-INFO 差し戻しの直し(2026-12-02、run 20261202-030232 の反復 2)
+## G5-GR37-TERRAIN-COMPONENT-P1 `\\?\` の形の絶対パスの直し(2026-12-01、run 20261201-220227・反復 3)
+- Done: 反復 2 の差し戻し(`recipe.paint[].path` に `\\?\C:\...` の形の絶対パスを書くと、ファイルがあっても `Get-TerrainPaintStampTexts` の URI への変換が `Invalid URI: The hostname could not be parsed.` で止まる)を直した。解いたパスが `\\?\`・`\\.\` の形のときは URI にせず、解いた絶対パスをそのまま印の元へ返す。地形・草の場・散布の 3 つの分岐はどれもこの関数を通るので、3 つとも直る。印の元の確かめ(`Invoke-CookEntry` の `Resolve-RepoPath`・`Test-Path`・`Get-FileSha256`)はこの形の絶対パスをそのまま扱える。ふつうの絶対パス・相対パス・ペイントの無いスペックの返り値は前と同じで、(2) の「ペイントが無ければ印の元の並びが今と同じ」は変わらない。
+- 確かめ: `cmake --build build --config Debug --target AssetCook -- /m:1` が EXIT=0(エラー 0 件、`AssetCook.exe` まで通った)。構文の検査 `[ScriptBlock]::Create(...)` が `COOKASSETS_PARSE ok`・EXIT=0。出力は `.harness/runs/20261201-220227/verify-gr37-it3-build.txt`・`verify-gr37-it3-parse.txt`。PowerShell 5.1 のメモリ上で関数だけを取り出して呼ぶと、ペイント無しは 0 件、相対パスと同じドライブの絶対パスはリポジトリ相対、`\\?\`・`\\.\` の形は絶対パスのままで返った(ファイルは書いていない)。`Scripts/CookAssets.ps1` の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(UTF-8 BOM・CRLF のまま)。
+- Notes: Git Bash からビルドの行を回すと `/m:1` がパスに書き換わって MSBuild が MSB1008 で落ちる。ビルドの行は PowerShell か cmd で回す。
+- U2 \?\・\.\ の形のペイントのパスで、ルートより後ろの . と .. を字句で畳む: 着地(直し 0 回)
 
-- 直したこと(3f18ac223): 生成する BuildInfo.cpp にビルド ID の印 `NorvesBuildIdMarker`(`NORVES_BUILD_ID=<ID>`)を置き、Core を使うリンクに `/INCLUDE:NorvesBuildIdMarker` を足して Release の exe にも残す。`ArchiveReleaseSymbols.ps1` は (a) exe の印の ID と控えの JSON の ID が一致しないと拒否、(b) PDB の DBI の Age の一致に加えて情報ストリームの Age が exe より小さいと拒否、(c) 保管先が既にあるときは保管先の exe の SHA-256 と PDB の GUID・Age を確かめ直し、欠け・差し替えは失敗(複製の直後も同じ確かめを通してから symbols.json を書く)。出力をリダイレクトするときは UTF-8 で書く。
-- verify の 3 行(HEAD 3f18ac223、出力は .harness/runs/20261202-030232/aux-G19-GR112-BUILD-INFO-iter2-verify-{1,2,3}.txt): Debug・Release のビルドはともに EXIT=0(`error` 0 件)。台本は EXIT=0(ビルド ID 0.1.0+3f18ac223、dirty false、exe の印は控えと一致、GUID 一致、Age は exe 4・DBI 4・情報ストリーム 4、PDB のパスは素の Game.pdb)。
-- Release の Game.exe は 16,681,472 バイトのまま(基準 16,673,792 から +0.046%。±1% 以内)。続けて 2 回目の Release ビルドで Game.exe・Core.lib・BuildInfo.cpp・BuildInfo.Release.json の更新時刻は変わらない(再リンクなし。aux-G19-GR112-BUILD-INFO-iter2-release-norelink.txt)。
-- 拒否の試し(一時フォルダ。aux-G19-GR112-BUILD-INFO-iter2-reject-trials.txt): 控えだけ新しい組(exe .dirty・控え clean)は確かめも保管も EXIT=1、情報ストリームの Age を 1 減らした PDB は EXIT=1、印を消した exe は EXIT=1。保管は 1 回目「保管した」・2 回目「保管済み」で EXIT=0、保管先の Game.pdb を消す・Age の古い PDB に差し替える・Game.exe を 1 バイト書き換えるといずれも EXIT=1、戻すと EXIT=0。dirty を -AllowDirty なしで渡すと EXIT=1。
-- Done: G19-GR112-BUILD-INFO(差し戻しの 3 点を直した)。
-- Notes: ビルドの verify を Git Bash から回すときは `MSYS_NO_PATHCONV=1` を付ける(付けないと `/m:1` が `m:1` に書き換わり MSBuild が MSB1008 で落ちる)。
-
-## G19-GR112-BUILD-INFO 統合ブランチの取り込み(2026-12-02、run 20261202-030232 の反復 3)
-
-- 統合ブランチ feature/scene-launcher を取り込み、ルートの `CMakeLists.txt` の衝突は両方を残して解いた(Release・MinSizeRel の PDB のフラグの後ろに、統合側のアプリケーション マニフェストの `norves_apply_app_manifest`)。
-- verify の 3 行(HEAD 7a2cb2066、出力は .harness/runs/20261202-030232/merge-verify-{debug,release,archive-check}.txt): Debug・Release のビルドはともに EXIT=0。台本は EXIT=0(ビルド ID 0.1.0+7a2cb2066、dirty false、exe の印は控えと一致、GUID {3DA91976-680F-4DDC-B9B5-79B1508A82FE} 一致、Age は exe 6・DBI 6・情報ストリーム 6、PDB のパスは素の Game.pdb)。
-- 取り込み後の Release の Game.exe は 16,787,456 バイト。基準(16,673,792)からの +0.68% は統合側の変更(AOV の書き出し・マニフェストなど)を含む。このタスクのフラグだけの差は取り込み前の +0.046%。
-- Done: G19-GR112-BUILD-INFO(統合ブランチの取り込みの後も verify の 3 行が合格)。
+## G5-GR37-TERRAIN-COMPONENT-P1 `\\?\` の形のパスの `.`・`..` の畳み(2026-12-02、run 20261202-053802・反復 1)
+- Done: 反復 3 の差し戻しを直した。`\\?\<repo>\Assets\UI\..\UI\ui_atlas.png` のように `\\?\` の形のペイントのパスに `..` があると、Windows PowerShell 5.1 の .NET Framework の `GetFullPath` が畳まずに返し、印の元の確かめが「変更の検出に使うファイルが見つかりません」で止まっていた。`Get-TerrainPaintStampTexts` の `\\?\`・`\\.\` の分岐だけを変えた。接頭辞(`/` は `\` にそろえる)とルート(`\\?\C:\`、`\\?\UNC\server\share\`、`\\?\Volume{…}\` のような最初の要素)を保ち、ルートより後ろを `\`・`/` で分けて空と `.` を捨て、`..` は 1 つ前の要素を外す(ルートより上へは上がらない)。結果は絶対パスのまま印の元へ返す。最初の要素が空・`UNC` の後ろに server と share がそろわない半端な形は、ほかの半端なパスと同じ日本語の文言で止める。相対パス・ドライブの絶対パス・UNC の分岐と `-SourceTexts` は変えていない。地形・草の場・散布の 3 つの分岐はどれもこの関数を通る。
+- ペイントの無いスペックの印(done-when (2)): 今回の変更は `\\?\`・`\\.\` の形のペイントがあるときだけ通る分岐の中にある。`$paintTexts` は `@()` から始まり、`$stampTexts = @($sourceTexts) + $paintTexts` でペイントを今の並びの後ろに `recipe.paint` の順で足す形のままなので、ペイントの無いスペックの印の元の並びは前と同じ(差分を読んで確かめた)。今のリポジトリでペイントを持つスペックは 0 件で、Grassland などは焼き直されない。
+- 確かめ: `cmake --build build --config Debug --target AssetCook -- /m:1` が exit_code 0(`AssetCook.vcxproj -> …\AssetCook.exe` まで通った)。構文の検査 `[ScriptBlock]::Create(...)` が `COOKASSETS_PARSE ok`・exit_code 0(作業ツリーで回し直しても同じ)。出力は `.harness/relay/G5-GR37-TERRAIN-COMPONENT-P1-U2-verify.txt`。PowerShell 5.1 の StrictMode で関数だけを呼ぶと、`\\?\<repo>\Assets\UI\..\UI\ui_atlas.png` は `\\?\<repo>\Assets\UI\ui_atlas.png`、`\\?\UNC\server\share\a\..\b.png` は `\\?\UNC\server\share\b.png` を返した(ファイルは書いていない)。`Scripts/CookAssets.ps1` の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(31/3、UTF-8 BOM・CRLF のまま)。確かめの台本・fixture・試しのクックは作っていない・回していない。
+- 対象の外とした形(判断役が書き換えた done-when (1) による): 装置名(`CON`・`NUL` など)、名前に `#` や `%xx` を含むファイル、末尾が点や空白のパス、8.3 の短い名前、ルートより上へ出る `..`。これらは既存の `height_source` と同じ扱いのままで、AssetCook の `ReadSpecPath`(`lexically_normal()`)と結果が食い違うおそれが残る。
+- 人が見るときの見どころ: 見た目の変更は無い。
+- Notes: この枝の `TASKS.md` の項目の done-when は判断役の書き換え前の版のまま(書き換えは統合ブランチの f62c3f621 にだけある)。この反復では `status:` だけを変えたので、統合では統合ブランチ側の done-when を残す。
