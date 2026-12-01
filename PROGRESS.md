@@ -14333,5 +14333,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 見どころ: `--imgui` で Engine Statistics の「デバッグ表示」を開き、`--renderer=path-tracing` でもコンボに `PresentationColor` が出ないこと。複数のビューを描くシーンで `--debug-overlay=Nope.Texture` のとき `DEBUG_OVERLAY_MISSING` が 1 回だけ出ること。`--debug-overlay=GBuffer.Depth:heat:-3e38,3e38` で全面が Turbo の中央の色になること。起動の流れと各シーンの見た目は、選ばないかぎり変わらない（パスを登録しない）。
 - Next: 風・濡れ・草の状態・シェルの数・雨の遮蔽などは、各機能のパスが `<機能>.<中身>` の名前で RenderGraph にテクスチャを公開すれば、この表示で見られる。
 - Notes: 実行枠が NorvesLib-6 から NorvesLib-3 へ移ったため、前の枠で返った単位の差分はパッチに保存して当て直した。
+### G18-GR99-DEBUG-OVERLAY 差し戻し（run 20261202-030226 の反復 1）の直し — 完了（2026-12-02）
+- Done: デバッグ表示を選ばないフレームのコンボの候補を、差し込み位置より前に公開された名前に限った。描画のグラフは統計の構成（`NORVES_ENABLE_STATS`）で名前ごとに初めて公開したパスの番号を覚え（`RGNamedResource::PublishedPassIndex`・`RenderGraph::ForEachNamedTexturePublishedBefore`）、`SceneView` はグラフの末尾から、後段の束でオーバーレイより後ろの有効なパスと表示のパスの数を引いた番号を差し込み位置とする。パスは登録しないまま（描画の結果も GPU の時間も今と同じ）で、選択の有無で同じ候補になり、後ろのパスが初めて公開する名前は載らない。ImGui の「形」の表示名を日本語（色・ヒートマップ・ベクトルの色相）にし、`debug_overlay.frag` の正規化の説明と `DebugOverlayModeToString` の説明を今の動きに合わせた。
+- 確かめ: 最後の単位の木（先頭 095af34e7 に最後の差分）で、`cmake --build build --config Debug --target Game -- /m:1`・glslc 2 本（`debug_overlay.frag`・`debug_overlay_uint.frag`）・`cmake --build build --config Release --target Core -- /m:1` がすべて終了コード 0・error C/LNK/MSB の行 0、numstat の 2 通りが一致（`.harness/runs/20261202-030226/verify-iter2-U15.txt`）。試験は作らない・回さない決まりにより ctest は回していない。撮影・計測の確かめは回さない決まり。
+- 見どころ: `--imgui` で Engine Statistics の「デバッグ表示」を開き、選ばないときと選んだときでコンボの候補が同じこと（遅延描画では Upscale まで、`--renderer=path-tracing` では ToneMapping までに公開された名前で、パストレースでは `PresentationColor` が出ない）。「形」のコンボが日本語の 3 つになっていること。
+- Next: 風・濡れ・草の状態・シェルの数・雨の遮蔽などは、各機能のパスが `<機能>.<中身>` の名前で RenderGraph にテクスチャを公開すれば、この表示で見られる。
+- Notes: 公開したパスの番号の記録は、paths の内側の `RenderGraph.h` の名前の表を埋めるため、paths の外の `RenderGraph.cpp` に数行（宣言中のパスの番号と、名前を表に足す 5 か所での記録）を足した。どれも `NORVES_ENABLE_STATS` の中で、Release の Core のビルドが通ることを確かめた。差し込み位置は `View::Render` の登録の決まり（後段の有効なパスを 1 つずつ、最後に PresentationGraphPass）から求める。
+
 - U14 グラフが名前を公開したパスの番号を覚え、選ばないフレームの候補を差し込み位置より前に公開された名前に限る: 着地(直し 0 回)
 - U15 シェーダーの冒頭の説明と ImGui の形の表示名を直し、タスクの確かめを回す: 着地(直し 1 回)
