@@ -42,7 +42,7 @@ namespace NorvesLib::RHI
             catch (const Vulkan::NoSuitableDeviceError& e)
             {
                 // 必須の条件を満たす GPU が無い。検出した GPU の名前を呼ぶ側の窓へ渡す。
-                NORVES_LOG_ERROR("RHI", "CreateRHIDevice: Vulkan backend initialization failed: %s", e.what());
+                NORVES_LOG_ERROR("RHI", "CreateRHIDevice が Vulkan の初期化を中止しました。%s", e.what());
                 if (outFailure)
                 {
                     outFailure->bNoSuitableDevice = true;

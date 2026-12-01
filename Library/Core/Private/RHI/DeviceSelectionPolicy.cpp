@@ -47,6 +47,10 @@ namespace NorvesLib::RHI
             {
                 AppendTag(reasons, "no_sampler_anisotropy");
             }
+            if (!candidate.bFillModeNonSolid)
+            {
+                AppendTag(reasons, "no_fill_mode_non_solid");
+            }
 
             // variant の上位ビットは見ず、(major, minor) で比べる。
             const uint32_t major = (candidate.ApiVersion >> 22) & 0x7Fu;
@@ -113,6 +117,7 @@ namespace NorvesLib::RHI
             const size_t count = candidates.size();
             if (count == 0)
             {
+                result.bPreferredOutOfRange = criteria.PreferredDevice >= 0;
                 result.Reason = "no_suitable_device";
                 return result;
             }
@@ -160,7 +165,8 @@ namespace NorvesLib::RHI
                 }
             }
 
-            if (result.SelectedIndex < 0)
+            const bool bSelectedPreferred = result.SelectedIndex >= 0;
+            if (!bSelectedPreferred)
             {
                 size_t best = count;
                 for (size_t index = 0; index < count; ++index)
@@ -186,7 +192,7 @@ namespace NorvesLib::RHI
                 result.Reason = reason;
             }
 
-            // 条件を満たしたが選ばれなかった候補は lower_rank、選んだ候補は空にする。
+            // 条件を満たしたが選ばれなかった候補には、選定方法に応じた理由を付ける。
             for (size_t index = 0; index < count; ++index)
             {
                 if (static_cast<int32_t>(index) == result.SelectedIndex)
@@ -195,7 +201,7 @@ namespace NorvesLib::RHI
                 }
                 if (result.RejectReasons[index].empty())
                 {
-                    result.RejectReasons[index] = "lower_rank";
+                    result.RejectReasons[index] = bSelectedPreferred ? "not_preferred" : "lower_rank";
                 }
             }
             return result;

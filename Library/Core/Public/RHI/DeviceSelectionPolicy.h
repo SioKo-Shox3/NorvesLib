@@ -47,7 +47,7 @@ namespace NorvesLib::RHI
         /** @brief ドライバの版の生の値（表示の詰め方はバックエンドが決める） */
         uint32_t DriverVersion = 0;
 
-        /** @brief acceleration_structure・deferred_host_operations・ray_query の拡張がそろう */
+        /** @brief レイクエリか RT パイプラインを使える（ResolveRayTracingCapabilities で判定） */
         bool bRayTracing = false;
 
         /** @brief グラフィックスとコンピュートのキューがある */
@@ -58,6 +58,9 @@ namespace NorvesLib::RHI
 
         /** @brief samplerAnisotropy の機能がある */
         bool bSamplerAnisotropy = false;
+
+        /** @brief fillModeNonSolid の機能がある */
+        bool bFillModeNonSolid = false;
     };
 
     /**
@@ -92,8 +95,8 @@ namespace NorvesLib::RHI
         /**
          * @brief 候補ごとの理由（候補と同じ長さ。候補が 0 個なら空）
          *
-         * 選んだ候補は空の文字列、条件を満たしたが選ばれなかった候補は `lower_rank`、
-         * 必須の条件を欠いた候補は欠けたものの札を `,` でつないだもの。
+         * 選んだ候補は空の文字列。条件を満たしたが選ばれなかった候補は、自動選定なら
+         * `lower_rank`、明示指定で選んだ場合は `not_preferred`。必須の条件を欠いた候補は欠けたものの札を `,` でつなぐ。
          */
         Core::Container::VariableArray<Core::Container::String> RejectReasons;
 
@@ -109,7 +112,7 @@ namespace NorvesLib::RHI
         /**
          * @brief 物理デバイスの候補から使う 1 つを選ぶ
          *
-         * 必須の条件（必要なキュー・swapchain・samplerAnisotropy・API の版）を満たす候補から、
+         * 必須の条件（必要なキュー・swapchain・samplerAnisotropy・fillModeNonSolid・API の版）を満たす候補から、
          * 種別（離散 > 統合 > その他）→ DEVICE_LOCAL のヒープの大きさ → RT の有無 → 番号の小ささ、の順で選ぶ。
          * PreferredDevice が範囲の中で条件を満たせばそれを選び、そうでなければ自動へ戻す。
          * 例外を投げず、ログを出さず、グローバルな状態を持たない。

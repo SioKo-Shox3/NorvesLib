@@ -1136,6 +1136,99 @@ namespace NorvesLib::RHI::Vulkan
             }
             return total;
         }
+
+        // 拡張の列挙が失敗したときは、拡張が使えないものとして扱う。
+        Set<String> EnumerateDeviceExtensionNames(vk::PhysicalDevice device)
+        {
+            VariableArray<VkExtensionProperties> properties;
+            uint32_t count = 0;
+            VkResult result;
+            do
+            {
+                result = VULKAN_HPP_DEFAULT_DISPATCHER.vkEnumerateDeviceExtensionProperties(device, nullptr, &count, nullptr);
+                if (result == VK_SUCCESS && count != 0)
+                {
+                    properties.resize(count);
+                    result = VULKAN_HPP_DEFAULT_DISPATCHER.vkEnumerateDeviceExtensionProperties(
+                        device, nullptr, &count, properties.data());
+                }
+            } while (result == VK_INCOMPLETE);
+
+            Set<String> extensions;
+            if (result == VK_SUCCESS)
+            {
+                for (uint32_t index = 0; index < count; ++index)
+                {
+                    extensions.insert(String(properties[index].extensionName));
+                }
+            }
+            return extensions;
+        }
+
+        RayTracingFeatureAvailability QueryRayTracingAvailability(
+            vk::PhysicalDevice device, uint32_t apiVersion, const Set<String> &extensions, bool bBufferDeviceAddress)
+        {
+            RayTracingFeatureAvailability availability;
+            availability.bBufferDeviceAddress = bBufferDeviceAddress;
+            if (apiVersion < VK_API_VERSION_1_2)
+            {
+                return availability;
+            }
+
+            availability.bAccelerationStructureExtension =
+                extensions.contains(String(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME));
+            availability.bDeferredHostOperationsExtension =
+                extensions.contains(String(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME));
+            if (!availability.bAccelerationStructureExtension || !availability.bDeferredHostOperationsExtension)
+            {
+                return availability;
+            }
+
+            vk::PhysicalDeviceAccelerationStructureFeaturesKHR accelerationStructureFeatures{};
+            vk::PhysicalDeviceFeatures2 features2{};
+            features2.pNext = &accelerationStructureFeatures;
+            device.getFeatures2(&features2);
+            availability.bAccelerationStructureFeature = accelerationStructureFeatures.accelerationStructure == VK_TRUE;
+
+            availability.bRayQueryExtension = extensions.contains(String(VK_KHR_RAY_QUERY_EXTENSION_NAME));
+            if (availability.bRayQueryExtension)
+            {
+                vk::PhysicalDeviceRayQueryFeaturesKHR rayQueryFeatures{};
+                features2.pNext = &rayQueryFeatures;
+                device.getFeatures2(&features2);
+                availability.bRayQueryFeature = rayQueryFeatures.rayQuery == VK_TRUE;
+            }
+
+            availability.bRayTracingPipelineExtension = extensions.contains(String(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME));
+            if (availability.bRayTracingPipelineExtension)
+            {
+                vk::PhysicalDeviceRayTracingPipelineFeaturesKHR rayTracingPipelineFeatures{};
+                features2.pNext = &rayTracingPipelineFeatures;
+                device.getFeatures2(&features2);
+                availability.bRayTracingPipelineFeature = rayTracingPipelineFeatures.rayTracingPipeline == VK_TRUE;
+            }
+
+            return availability;
+        }
+
+        void FormatDriverVersion(uint32_t vendorId, uint32_t driverVersion, char *out, size_t size)
+        {
+            if (vendorId == 0x10DE)
+            {
+                std::snprintf(out, size, "%u.%u.%u.%u", (driverVersion >> 22) & 0x3FFu,
+                              (driverVersion >> 14) & 0xFFu, (driverVersion >> 6) & 0xFFu, driverVersion & 0x3Fu);
+                return;
+            }
+#ifdef _WIN32
+            if (vendorId == 0x8086)
+            {
+                std::snprintf(out, size, "%u.%u", driverVersion >> 14, driverVersion & 0x3FFFu);
+                return;
+            }
+#endif
+            std::snprintf(out, size, "%u.%u.%u", driverVersion >> 22,
+                          (driverVersion >> 12) & 0x3FFu, driverVersion & 0xFFFu);
+        }
     } // namespace
 
     // ファクトリメソッド
@@ -1371,18 +1464,23 @@ namespace NorvesLib::RHI::Vulkan
             createInfo.pNext = nullptr;
         }
 
-        // インスタンス作成
-        auto result = vk::createInstance(createInfo);
-        if (result.result == vk::Result::eErrorIncompatibleDriver)
+        // Vulkan-Hpp の成功時用のオーバーロードを避け、失敗時の VkResult を受け取る。
+        VkInstance rawInstance = VK_NULL_HANDLE;
+        const VkResult result = VULKAN_HPP_DEFAULT_DISPATCHER.vkCreateInstance(
+            reinterpret_cast<const VkInstanceCreateInfo *>(&createInfo), nullptr, &rawInstance);
+        if (result == VK_ERROR_INCOMPATIBLE_DRIVER)
         {
             // Vulkan 1.2 に対応したドライバーが無い。利用者への窓に出すため、適合する GPU が無い扱いにする。
             throw NoSuitableDeviceError("Vulkan 1.2 に対応したドライバーが見つかりません", {});
         }
-        if (result.result != vk::Result::eSuccess)
+        if (result != VK_SUCCESS)
         {
-            throw std::runtime_error("Vulkanインスタンスの作成に失敗しました");
+            String message = "Vulkan インスタンスの作成に失敗しました（";
+            message += vk::to_string(static_cast<vk::Result>(result)).c_str();
+            message += "）";
+            throw std::runtime_error(message.c_str());
         }
-        m_instance = result.value;
+        m_instance = vk::Instance(rawInstance);
 
         // インスタンスレベルの関数ポインタを初期化
         VULKAN_HPP_DEFAULT_DISPATCHER.init(m_instance);
@@ -1433,22 +1531,37 @@ namespace NorvesLib::RHI::Vulkan
     // 必須の条件を満たす全部の候補から RHI::Detail::SelectPhysicalDevice で選ぶ。キューの族の索引は候補ごとに持ち、選んだ後に 1 度だけメンバへ写す。
     void VulkanDevice::PickPhysicalDevice()
     {
-        // デバイス一覧取得
-        auto devicesResult = m_instance.enumeratePhysicalDevices();
-        if (devicesResult.result != vk::Result::eSuccess || devicesResult.value.empty())
+        // 件数と一覧を取得し、一覧が収まらなかったら件数から取り直す。
+        VariableArray<VkPhysicalDevice> devices;
+        uint32_t deviceCount = 0;
+        VkResult result;
+        do
         {
-            NORVES_LOG_ERROR("VulkanDevice", "GPU_SELECT_FAILED reason=no_physical_device count=0");
-            throw NoSuitableDeviceError("Vulkan に対応した GPU が見つかりません", {});
-        }
+            result = VULKAN_HPP_DEFAULT_DISPATCHER.vkEnumeratePhysicalDevices(m_instance, &deviceCount, nullptr);
+            if (result == VK_SUCCESS && deviceCount != 0)
+            {
+                devices.resize(deviceCount);
+                result = VULKAN_HPP_DEFAULT_DISPATCHER.vkEnumeratePhysicalDevices(m_instance, &deviceCount, devices.data());
+            }
+        } while (result == VK_INCOMPLETE);
 
-        const auto &devices = devicesResult.value;
+        if (result != VK_SUCCESS)
+        {
+            const String resultName(vk::to_string(static_cast<vk::Result>(result)).c_str());
+            NORVES_LOG_ERROR("VulkanDevice", "GPU_ENUMERATE_FAILED result=%s", resultName.c_str());
+            String message = "Vulkan の物理デバイスを列挙できませんでした（";
+            message += resultName;
+            message += "）";
+            throw std::runtime_error(message.c_str());
+        }
+        devices.resize(deviceCount);
 
         // 候補の列と、同じ順のキューの族の索引の列を作る（ここではメンバに書かない）
         VariableArray<RHI::PhysicalDeviceCandidate> candidates;
         VariableArray<VulkanQueueFamilyIndices> candidateQueues;
         candidates.reserve(devices.size());
         candidateQueues.reserve(devices.size());
-        for (const auto &device : devices)
+        for (vk::PhysicalDevice device : devices)
         {
             const VulkanQueueFamilyIndices queues = FindQueueFamilies(device);
             candidates.push_back(DescribePhysicalDeviceCandidate(device, queues));
@@ -1460,14 +1573,20 @@ namespace NorvesLib::RHI::Vulkan
         criteria.bAllowIntegrated = m_bAllowIntegratedPhysicalDevice;
         const RHI::DeviceSelectionResult selection = RHI::Detail::SelectPhysicalDevice(candidates, criteria);
 
-        // 候補ごとに 1 行（選んだ・条件を満たしたが順位が下・条件を欠いた、とその札）
+        // 候補ごとに、選定結果と理由を 1 行で出す。
         for (size_t index = 0; index < candidates.size(); ++index)
         {
-            const RHI::PhysicalDeviceCandidate &candidate = candidates[index];
-            const String &reasons = index < selection.RejectReasons.size() ? selection.RejectReasons[index] : String();
-            const char *resultTag = static_cast<int32_t>(index) == selection.SelectedIndex
-                                        ? "selected"
-                                        : (reasons == String("lower_rank") ? "lower_rank" : "rejected");
+            [[maybe_unused]] const RHI::PhysicalDeviceCandidate &candidate = candidates[index];
+            [[maybe_unused]] const String &reasons = selection.RejectReasons[index];
+            [[maybe_unused]] const char *resultTag = "rejected";
+            if (static_cast<int32_t>(index) == selection.SelectedIndex)
+            {
+                resultTag = "selected";
+            }
+            else if (reasons == "lower_rank" || reasons == "not_preferred")
+            {
+                resultTag = reasons.c_str();
+            }
             NORVES_LOG_INFO("VulkanDevice",
                             "GPU_CANDIDATE index=%d name=\"%s\" type=%s vram_mib=%llu api=%u.%u.%u rt=%d result=%s reasons=%s",
                             static_cast<int>(index), candidate.Name.c_str(), RHI::Detail::ToString(candidate.Kind),
@@ -1485,7 +1604,7 @@ namespace NorvesLib::RHI::Vulkan
         }
         else if (selection.bPreferredRejected)
         {
-            const size_t preferred = static_cast<size_t>(m_preferredPhysicalDeviceIndex);
+            [[maybe_unused]] const size_t preferred = static_cast<size_t>(m_preferredPhysicalDeviceIndex);
             NORVES_LOG_WARNING("VulkanDevice", "GPU_PREFERRED_IGNORED index=%d reason=rejected reasons=%s",
                                m_preferredPhysicalDeviceIndex,
                                preferred < selection.RejectReasons.size() ? selection.RejectReasons[preferred].c_str() : "-");
@@ -1493,7 +1612,8 @@ namespace NorvesLib::RHI::Vulkan
 
         if (selection.SelectedIndex < 0 || static_cast<size_t>(selection.SelectedIndex) >= devices.size())
         {
-            NORVES_LOG_ERROR("VulkanDevice", "GPU_SELECT_FAILED reason=%s count=%d", selection.Reason.c_str(),
+            NORVES_LOG_ERROR("VulkanDevice", "GPU_SELECT_FAILED reason=%s count=%d",
+                             candidates.empty() ? "no_physical_device" : selection.Reason.c_str(),
                              static_cast<int>(candidates.size()));
             VariableArray<String> detectedNames;
             detectedNames.reserve(candidates.size());
@@ -1501,8 +1621,11 @@ namespace NorvesLib::RHI::Vulkan
             {
                 detectedNames.push_back(candidate.Name);
             }
-            throw NoSuitableDeviceError("必須の条件（Vulkan 1.2・グラフィックスとコンピュートのキュー・swapchain・samplerAnisotropy）を満たす GPU が見つかりません",
-                                        std::move(detectedNames));
+            const char *message = candidates.empty()
+                                      ? "Vulkan に対応した GPU が見つかりません"
+                                      : "必須の条件（Vulkan 1.2・グラフィックスとコンピュートのキュー・swapchain・"
+                                        "samplerAnisotropy・fillModeNonSolid）を満たす GPU が見つかりません";
+            throw NoSuitableDeviceError(message, std::move(detectedNames));
         }
 
         const size_t selectedIndex = static_cast<size_t>(selection.SelectedIndex);
@@ -1564,7 +1687,8 @@ namespace NorvesLib::RHI::Vulkan
         const vk::PhysicalDeviceFeatures physicalFeatures = m_physicalDevice.getFeatures();
         vk::PhysicalDeviceFeatures2 features2{};
         features2.features.samplerAnisotropy = VK_TRUE;
-        features2.features.fillModeNonSolid = VK_TRUE; // ワイヤーフレームなどのサポート
+        // 選定で必須にしているため、ワイヤーフレーム用に無条件で有効にする。
+        features2.features.fillModeNonSolid = VK_TRUE;
         features2.features.drawIndirectFirstInstance =
             physicalFeatures.drawIndirectFirstInstance == VK_TRUE ? VK_TRUE : VK_FALSE;
         // 多重の間接描画は、物理デバイスが対応している場合だけ有効にする。
@@ -1636,82 +1760,10 @@ namespace NorvesLib::RHI::Vulkan
         // 任意のデバイス拡張は機能照会より先に選定する。
         auto extensions = GetDeviceExtensions();
 
-        vk::PhysicalDeviceAccelerationStructureFeaturesKHR accelerationStructureFeaturesQuery{};
-        vk::PhysicalDeviceRayQueryFeaturesKHR rayQueryFeaturesQuery{};
-        vk::PhysicalDeviceRayTracingPipelineFeaturesKHR rayTracingPipelineFeaturesQuery{};
-        const auto availableDeviceExtensionsResult = m_physicalDevice.enumerateDeviceExtensionProperties();
-        // Vulkan 1.2のBDAとdeferred host operationsが揃う場合だけRT拡張を照会する。
-        bool bAccelerationStructureExtensionAvailable = false;
-        bool bDeferredHostOperationsExtensionAvailable = false;
-        bool bRayQueryExtensionAvailable = false;
-        bool bRayTracingPipelineExtensionAvailable = false;
-        if (availableDeviceExtensionsResult.result == vk::Result::eSuccess &&
-            m_deviceProperties.apiVersion >= VK_API_VERSION_1_2)
-        {
-            const auto& availableDeviceExtensions = availableDeviceExtensionsResult.value;
-            auto hasDeviceExtension = [&availableDeviceExtensions](const char* name) -> bool
-            {
-                for (const auto& extension : availableDeviceExtensions)
-                {
-                    if (String(extension.extensionName.data()) == String(name))
-                    {
-                        return true;
-                    }
-                }
-                return false;
-            };
-
-            bAccelerationStructureExtensionAvailable =
-                hasDeviceExtension(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
-            bDeferredHostOperationsExtensionAvailable =
-                hasDeviceExtension(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
-            const bool bAccelerationStructureDependencyAvailable =
-                bAccelerationStructureExtensionAvailable &&
-                bDeferredHostOperationsExtensionAvailable;
-
-            if (bAccelerationStructureDependencyAvailable)
-            {
-                vk::PhysicalDeviceFeatures2 accelerationStructureFeatures2Query{};
-                accelerationStructureFeatures2Query.pNext = &accelerationStructureFeaturesQuery;
-                m_physicalDevice.getFeatures2(&accelerationStructureFeatures2Query);
-            }
-
-            bRayQueryExtensionAvailable =
-                bAccelerationStructureDependencyAvailable &&
-                hasDeviceExtension(VK_KHR_RAY_QUERY_EXTENSION_NAME);
-            if (bRayQueryExtensionAvailable)
-            {
-                vk::PhysicalDeviceFeatures2 rayQueryFeatures2Query{};
-                rayQueryFeatures2Query.pNext = &rayQueryFeaturesQuery;
-                m_physicalDevice.getFeatures2(&rayQueryFeatures2Query);
-            }
-
-            bRayTracingPipelineExtensionAvailable =
-                bAccelerationStructureDependencyAvailable &&
-                hasDeviceExtension(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
-            if (bRayTracingPipelineExtensionAvailable)
-            {
-                vk::PhysicalDeviceFeatures2 rayTracingPipelineFeatures2Query{};
-                rayTracingPipelineFeatures2Query.pNext = &rayTracingPipelineFeaturesQuery;
-                m_physicalDevice.getFeatures2(&rayTracingPipelineFeatures2Query);
-            }
-        }
-
-        RayTracingFeatureAvailability rayTracingAvailability;
-        rayTracingAvailability.bAccelerationStructureExtension =
-            bAccelerationStructureExtensionAvailable;
-        rayTracingAvailability.bDeferredHostOperationsExtension =
-            bDeferredHostOperationsExtensionAvailable;
-        rayTracingAvailability.bBufferDeviceAddress =
-            m_vulkan12Features.bufferDeviceAddress == VK_TRUE;
-        rayTracingAvailability.bAccelerationStructureFeature =
-            accelerationStructureFeaturesQuery.accelerationStructure == VK_TRUE;
-        rayTracingAvailability.bRayQueryExtension = bRayQueryExtensionAvailable;
-        rayTracingAvailability.bRayQueryFeature = rayQueryFeaturesQuery.rayQuery == VK_TRUE;
-        rayTracingAvailability.bRayTracingPipelineExtension =
-            bRayTracingPipelineExtensionAvailable;
-        rayTracingAvailability.bRayTracingPipelineFeature =
-            rayTracingPipelineFeaturesQuery.rayTracingPipeline == VK_TRUE;
+        const auto availableDeviceExtensions = EnumerateDeviceExtensionNames(m_physicalDevice);
+        const RayTracingFeatureAvailability rayTracingAvailability = QueryRayTracingAvailability(
+            m_physicalDevice, m_deviceProperties.apiVersion, availableDeviceExtensions,
+            m_vulkan12Features.bufferDeviceAddress == VK_TRUE);
 
         const RayTracingCapabilities rayTracingCapabilities =
             ResolveRayTracingCapabilities(rayTracingAvailability);
@@ -2023,30 +2075,32 @@ namespace NorvesLib::RHI::Vulkan
         candidate.bHasRequiredQueues = queues.Graphics != UINT32_MAX && queues.Compute != UINT32_MAX;
         candidate.bSamplerAnisotropy = deviceFeatures.samplerAnisotropy == VK_TRUE;
 
-        // 拡張の列挙に失敗したら、swapchain も RT も無い扱いにする
-        auto extensionsResult = device.enumerateDeviceExtensionProperties();
-        if (extensionsResult.result == vk::Result::eSuccess)
-        {
-            Set<String> availableExtensions;
-            for (const auto &extension : extensionsResult.value)
-            {
-                availableExtensions.insert(String(extension.extensionName.data()));
-            }
+        candidate.bFillModeNonSolid = deviceFeatures.fillModeNonSolid == VK_TRUE;
 
-            bool bHasBaseExtensions = true;
-            for (const auto &ext : baseDeviceExtensions)
+        // 拡張の列挙に失敗したら、swapchain も RT も無い扱いにする。
+        const auto availableExtensions = EnumerateDeviceExtensionNames(device);
+        candidate.bHasSwapchain = true;
+        for (const auto &ext : baseDeviceExtensions)
+        {
+            if (!availableExtensions.contains(String(ext)))
             {
-                if (!availableExtensions.contains(String(ext)))
-                {
-                    bHasBaseExtensions = false;
-                    break;
-                }
+                candidate.bHasSwapchain = false;
+                break;
             }
-            candidate.bHasSwapchain = bHasBaseExtensions;
-            candidate.bRayTracing = availableExtensions.contains(String(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME)) &&
-                                    availableExtensions.contains(String(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME)) &&
-                                    availableExtensions.contains(String(VK_KHR_RAY_QUERY_EXTENSION_NAME));
         }
+
+        bool bBufferDeviceAddress = false;
+        if (candidate.ApiVersion >= VK_API_VERSION_1_2)
+        {
+            vk::PhysicalDeviceVulkan12Features vulkan12Features{};
+            vk::PhysicalDeviceFeatures2 features2{};
+            features2.pNext = &vulkan12Features;
+            device.getFeatures2(&features2);
+            bBufferDeviceAddress = vulkan12Features.bufferDeviceAddress == VK_TRUE;
+        }
+        const RayTracingCapabilities caps = ResolveRayTracingCapabilities(
+            QueryRayTracingAvailability(device, candidate.ApiVersion, availableExtensions, bBufferDeviceAddress));
+        candidate.bRayTracing = caps.bRayQuery || caps.bRayTracingPipeline;
 
         return candidate;
     }
@@ -2221,12 +2275,6 @@ namespace NorvesLib::RHI::Vulkan
                     indices.Transfer = i;
                 }
             }
-        }
-
-        // コンピュートキューがない場合はグラフィックスキューで代用
-        if (indices.Compute == UINT32_MAX)
-        {
-            indices.Compute = indices.Graphics;
         }
 
         // sparse の結び付けキュー: グラフィックスの族が持てばそれを使い、無ければ持つ最初の族
@@ -4258,45 +4306,25 @@ namespace NorvesLib::RHI::Vulkan
         m_Capabilities.bIsNvidia = (props.vendorID == 0x10DE);
         m_Capabilities.bIsDiscreteGPU = (props.deviceType == vk::PhysicalDeviceType::eDiscreteGpu);
 
-        // ドライバの版を1回だけ出す（ドライバの更新で画面微分・LOD の挙動が変わる実装があるため、撮影のログから版を引けるようにする）。
-        // NVIDIA の driverVersion は 10・8・8・6 bit に分かれる（610.88 なら major=610・minor=88）。他社は Vulkan の版の詰め方。
+        // 撮影ログから、画面微分や LOD の挙動に影響するドライバの版を特定できるようにする。
+        [[maybe_unused]] char driverText[48] = {};
+        FormatDriverVersion(props.vendorID, props.driverVersion, driverText, sizeof(driverText));
+        if (props.vendorID == 0x10DE)
         {
-            const uint32_t driverVersion = props.driverVersion;
-            if (props.vendorID == 0x10DE)
-            {
-                NORVES_LOG_INFO("VulkanDevice", "GPU_DRIVER name=%s vendor=nvidia version=%u.%u.%u.%u raw=0x%08x",
-                                props.deviceName.data(), (driverVersion >> 22) & 0x3FFu, (driverVersion >> 14) & 0xFFu,
-                                (driverVersion >> 6) & 0xFFu, driverVersion & 0x3Fu, driverVersion);
-            }
-            else
-            {
-                NORVES_LOG_INFO("VulkanDevice", "GPU_DRIVER name=%s vendor=0x%04x version=%u.%u.%u raw=0x%08x",
-                                props.deviceName.data(), static_cast<unsigned>(props.vendorID), driverVersion >> 22,
-                                (driverVersion >> 12) & 0x3FFu, driverVersion & 0xFFFu, driverVersion);
-            }
+            NORVES_LOG_INFO("VulkanDevice", "GPU_DRIVER name=%s vendor=nvidia version=%s raw=0x%08x",
+                            props.deviceName.data(), driverText, props.driverVersion);
+        }
+        else
+        {
+            NORVES_LOG_INFO("VulkanDevice", "GPU_DRIVER name=%s vendor=0x%04x version=%s raw=0x%08x",
+                            props.deviceName.data(), static_cast<unsigned>(props.vendorID), driverText, props.driverVersion);
         }
 
-        // 選んだ GPU を 1 行で出す（名前・種別・VRAM・ドライバの版。版の詰め方は GPU_DRIVER と同じ）
-        {
-            const uint32_t driverVersion = props.driverVersion;
-            char driverText[48] = {};
-            if (props.vendorID == 0x10DE)
-            {
-                std::snprintf(driverText, sizeof(driverText), "%u.%u.%u.%u", (driverVersion >> 22) & 0x3FFu,
-                              (driverVersion >> 14) & 0xFFu, (driverVersion >> 6) & 0xFFu, driverVersion & 0x3Fu);
-            }
-            else
-            {
-                std::snprintf(driverText, sizeof(driverText), "%u.%u.%u", driverVersion >> 22,
-                              (driverVersion >> 12) & 0x3FFu, driverVersion & 0xFFFu);
-            }
-
-            const uint64_t deviceLocalHeapBytes = SumDeviceLocalHeapBytes(m_memoryProperties);
-            NORVES_LOG_INFO("VulkanDevice", "GPU_SELECTED index=%d name=\"%s\" type=%s vram_mib=%llu driver=%s",
-                            m_selectedPhysicalDeviceIndex, props.deviceName.data(),
-                            RHI::Detail::ToString(ToPhysicalDeviceKind(props.deviceType)),
-                            static_cast<unsigned long long>(deviceLocalHeapBytes / (1024ull * 1024ull)), driverText);
-        }
+        [[maybe_unused]] const uint64_t deviceLocalHeapBytes = SumDeviceLocalHeapBytes(m_memoryProperties);
+        NORVES_LOG_INFO("VulkanDevice", "GPU_SELECTED index=%d name=\"%s\" type=%s vram_mib=%llu driver=%s",
+                        m_selectedPhysicalDeviceIndex, props.deviceName.data(),
+                        RHI::Detail::ToString(ToPhysicalDeviceKind(props.deviceType)),
+                        static_cast<unsigned long long>(deviceLocalHeapBytes / (1024ull * 1024ull)), driverText);
 
         // 利用可能な拡張を列挙
         auto extensionsResult = m_physicalDevice.enumerateDeviceExtensionProperties();
