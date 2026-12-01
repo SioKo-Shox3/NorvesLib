@@ -16,6 +16,7 @@
 #include "Core/Public/Logging/LogMacros.h"
 #include "Core/Public/Object/Entity.h"
 #include "Core/Public/Object/World.h"
+#include "Core/Public/Platform/PlatformFile.h"
 #include "Core/Public/Platform/PlatformPaths.h"
 #include "Core/Public/Save/GameStateStore.h"
 #include "Core/Public/Save/SaveService.h"
@@ -51,12 +52,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <limits>
 #include <string>
-#include <system_error>
 #include <utility>
 
 // GameMode関連
@@ -503,13 +500,12 @@ namespace Game
         String ResolveEnvironmentPresetRoot()
         {
             // 作業ディレクトリは実行ファイルのディレクトリなので、資産が無ければリポジトリの根を使う。
-            std::error_code existsError;
-            if (std::filesystem::is_directory("Assets/Data/Environment", existsError) && !existsError)
+            if (Platform::DirectoryExists(String("Assets/Data/Environment")))
             {
                 return {};
             }
 #if defined(NORVES_SOURCE_ASSET_DIR)
-            return String(std::filesystem::path(NORVES_SOURCE_ASSET_DIR).parent_path().string().c_str());
+            return Platform::GetParentPath(String(NORVES_SOURCE_ASSET_DIR));
 #else
             return {};
 #endif
@@ -1140,16 +1136,6 @@ namespace Game
             outValue = nextArgument;
             ++index;
             return true;
-        }
-
-        std::filesystem::path ToFilesystemPath(const String &value)
-        {
-            if (value.empty())
-            {
-                return {};
-            }
-
-            return std::filesystem::path(value.c_str());
         }
 
         String MakeStringFromUtf8Bytes(const std::string &bytes)
@@ -1883,7 +1869,7 @@ namespace Game
             if (args[i] == TEXT("--ai-scent-capture") ||
                 TryStripPrefix(args[i], TEXT("--ai-scent-capture="), scentValue))
             {
-                if (!m_AIScentCapturePath.empty() || !ToFilesystemPath(scentValue).is_absolute())
+                if (!m_AIScentCapturePath.empty() || !Platform::IsAbsolutePath(scentValue))
                 {
                     LOG_ERROR("--ai-scent-capture には PNG の絶対パスを一度だけ指定してください");
                     return false;
@@ -3023,15 +3009,13 @@ namespace Game
 #if defined(NORVES_SOURCE_ASSET_DIR)
                 {
                     // 作業ディレクトリは実行ファイルのディレクトリなので、相対パスで見つからなければリポジトリのルートを基準に探す。
-                    std::error_code existsError;
-                    const std::filesystem::path given(sceneValue.c_str());
-                    if (given.is_relative() && !std::filesystem::exists(given, existsError))
+                    if (!Platform::IsAbsolutePath(sceneValue) && !Platform::PathExists(sceneValue))
                     {
-                        const std::filesystem::path fromRepo =
-                            std::filesystem::path(NORVES_SOURCE_ASSET_DIR).parent_path() / given;
-                        if (std::filesystem::exists(fromRepo, existsError))
+                        const String fromRepo =
+                            Platform::JoinPath(Platform::GetParentPath(String(NORVES_SOURCE_ASSET_DIR)), sceneValue);
+                        if (Platform::PathExists(fromRepo))
                         {
-                            m_CameraScriptPath = String(fromRepo.string().c_str());
+                            m_CameraScriptPath = fromRepo;
                         }
                     }
                 }
@@ -3557,8 +3541,7 @@ namespace Game
             // マニフェストにない項目は Assets/ のばらの元画像を無圧縮で読む。
             const String cookedRoot(NORVES_COOKED_ASSET_DIR);
             const String cookedManifest = cookedRoot + "/manifest.json";
-            std::error_code manifestError;
-            if (std::filesystem::is_regular_file(ToFilesystemPath(cookedManifest), manifestError) && !manifestError)
+            if (Platform::FileExists(cookedManifest))
             {
                 m_TextureAssetRoot = cookedRoot;
                 m_TextureAssetManifestPath = cookedManifest;
@@ -3660,8 +3643,8 @@ namespace Game
             const auto metadata = dot == String::npos ? String{} :
                 m9ComparePngPath.substr(0, dot) + String(TEXT(".aov.json"));
             if (!bM9CompareAov || !bM9CompareDeterministic || m9ComparePngPath.empty() || metadata.empty() ||
-                GetFileAttributes(m9ComparePngPath.c_str()) != INVALID_FILE_ATTRIBUTES ||
-                GetFileAttributes(metadata.c_str()) != INVALID_FILE_ATTRIBUTES)
+                (Platform::FileExists(m9ComparePngPath) || Platform::DirectoryExists(m9ComparePngPath)) ||
+                (Platform::FileExists(metadata) || Platform::DirectoryExists(metadata)))
             {
                 LOG_ERROR("M9 の比較には未使用の --capture-png と --capture-aov・--capture-deterministic が必要です");
                 return false;
@@ -4696,57 +4679,44 @@ namespace Game
             return false;
         }
 
-        const std::filesystem::path rootPath = ToFilesystemPath(m_TextureAssetRoot);
-        const std::filesystem::path manifestPath = ToFilesystemPath(m_TextureAssetManifestPath);
-
-        std::error_code errorCode;
-        if (!std::filesystem::exists(rootPath, errorCode) || errorCode)
+        if (!Platform::PathExists(m_TextureAssetRoot))
         {
             LOG_ERROR("Asset runtime snapshot reload failed: root does not exist path=\"%s\"",
                       m_TextureAssetRoot.c_str());
             return false;
         }
 
-        errorCode = {};
-        if (!std::filesystem::is_directory(rootPath, errorCode) || errorCode)
+        if (!Platform::DirectoryExists(m_TextureAssetRoot))
         {
             LOG_ERROR("Asset runtime snapshot reload failed: root is not a directory path=\"%s\"",
                       m_TextureAssetRoot.c_str());
             return false;
         }
 
-        errorCode = {};
-        if (!std::filesystem::exists(manifestPath, errorCode) || errorCode)
+        if (!Platform::PathExists(m_TextureAssetManifestPath))
         {
             LOG_ERROR("Asset runtime snapshot reload failed: manifest does not exist path=\"%s\"",
                       m_TextureAssetManifestPath.c_str());
             return false;
         }
 
-        errorCode = {};
-        if (!std::filesystem::is_regular_file(manifestPath, errorCode) || errorCode)
+        if (!Platform::FileExists(m_TextureAssetManifestPath))
         {
             LOG_ERROR("Asset runtime snapshot reload failed: manifest is not a regular file path=\"%s\"",
                       m_TextureAssetManifestPath.c_str());
             return false;
         }
 
-        std::ifstream manifestInput(manifestPath, std::ios::binary);
-        if (!manifestInput.is_open())
+        VariableArray<uint8_t> bytes;
+        if (!Platform::ReadFileBytes(m_TextureAssetManifestPath, bytes).bSuccess)
         {
             LOG_ERROR("Asset runtime snapshot reload failed: manifest read failed path=\"%s\"",
                       m_TextureAssetManifestPath.c_str());
             return false;
         }
 
-        const std::string manifestBytes((std::istreambuf_iterator<char>(manifestInput)),
-                                        std::istreambuf_iterator<char>());
-        if (!manifestInput.eof() && manifestInput.fail())
-        {
-            LOG_ERROR("Asset runtime snapshot reload failed: manifest read failed path=\"%s\"",
-                      m_TextureAssetManifestPath.c_str());
-            return false;
-        }
+        const std::string manifestBytes(bytes.empty() ? "" : reinterpret_cast<const char*>(bytes.data()),
+                                        bytes.size());
 
         const String manifestText = MakeStringFromUtf8Bytes(manifestBytes);
         auto candidate = MakeShared<Asset::AssetSystem>(AnsiString(m_TextureAssetRoot.c_str()));
@@ -5616,8 +5586,9 @@ namespace Game
             if (!m_SceneReportPath.empty())
             {
                 const String reportBody = String("scene=") + Scenes::kLauncherSceneId + "\n" + sceneReport;
-                std::ofstream reportOutput(m_SceneReportPath.c_str(), std::ios::binary | std::ios::trunc);
-                if (!reportOutput.write(reportBody.c_str(), static_cast<std::streamsize>(reportBody.size())))
+                const Span<const uint8_t> reportBytes(
+                    reinterpret_cast<const uint8_t*>(reportBody.c_str()), reportBody.size());
+                if (!Platform::WriteFileAtomic(m_SceneReportPath, reportBytes, false).bSuccess)
                 {
                     LOG_ERROR_F("SCENE_REPORT_WRITE_FAILED path=%s", m_SceneReportPath.c_str());
                     return false;
@@ -5704,14 +5675,13 @@ namespace Game
 
         for (std::size_t index = 0; index < scene->RequiredAssetCount; ++index)
         {
-            std::error_code existsError;
             const char *assetPath = scene->RequiredAssets[index];
-            std::filesystem::path resolvedPath(assetPath);
+            String resolvedPath(assetPath);
 #if defined(NORVES_SOURCE_ASSET_DIR)
             // 作業ディレクトリは実行ファイルのディレクトリなので、リポジトリの Assets を基準に探す。
-            resolvedPath = std::filesystem::path(NORVES_SOURCE_ASSET_DIR).parent_path() / resolvedPath;
+            resolvedPath = Platform::JoinPath(Platform::GetParentPath(String(NORVES_SOURCE_ASSET_DIR)), resolvedPath);
 #endif
-            if (!std::filesystem::exists(resolvedPath, existsError) || existsError)
+            if (!Platform::PathExists(resolvedPath))
             {
                 LOG_WARNING_F("SCENE_ASSET_MISSING scene=%s path=%s", scene->Id, assetPath);
                 sceneReport += String("missing_asset=") + assetPath + "\n";
@@ -5721,8 +5691,9 @@ namespace Game
         if (!m_SceneReportPath.empty())
         {
             const String reportBody = String("scene=") + scene->Id + "\n" + sceneReport;
-            std::ofstream reportOutput(m_SceneReportPath.c_str(), std::ios::binary | std::ios::trunc);
-            if (!reportOutput.write(reportBody.c_str(), static_cast<std::streamsize>(reportBody.size())))
+            const Span<const uint8_t> reportBytes(
+                reinterpret_cast<const uint8_t*>(reportBody.c_str()), reportBody.size());
+            if (!Platform::WriteFileAtomic(m_SceneReportPath, reportBytes, false).bSuccess)
             {
                 LOG_ERROR_F("SCENE_REPORT_WRITE_FAILED path=%s", m_SceneReportPath.c_str());
                 return false;

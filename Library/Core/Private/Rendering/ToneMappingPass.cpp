@@ -15,12 +15,12 @@
 #include "RHI/IGPUResourceAllocator.h"
 #include "RHI/TransientResourcePool.h"
 #include "Logging/LogMacros.h"
+#include "FileStream/FileStream.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <exception>
-#include <fstream>
 
 namespace NorvesLib::Core::Rendering
 {
@@ -97,18 +97,18 @@ namespace NorvesLib::Core::Rendering
                            Lut3dHeader& outHeader,
                            Container::VariableArray<uint8_t>& outTexels)
         {
-            std::ifstream file(path.c_str(), std::ios::binary | std::ios::ate);
-            if (!file.is_open())
+            auto file = FileStream::FileStream::CreateUnique(
+                path, FileStream::FileMode::Read, FileStream::FileAccess::Read, FileStream::FileShare::ReadWrite);
+            const int64_t fileSize = file && file->IsOpen() ? file->GetSize() : -1;
+            if (fileSize < 0)
             {
                 NORVES_LOG_ERROR("ToneMappingPass", "色のLUTを開けません: %s", path.c_str());
                 return false;
             }
 
-            const std::streamoff fileSize = file.tellg();
-            file.seekg(0, std::ios::beg);
             outHeader = {};
-            if (fileSize < static_cast<std::streamoff>(Lut3dHeaderSize) ||
-                !file.read(reinterpret_cast<char*>(&outHeader), sizeof(outHeader)))
+            if (fileSize < Lut3dHeaderSize ||
+                file->Read(&outHeader, sizeof(outHeader)) != sizeof(outHeader))
             {
                 NORVES_LOG_ERROR("ToneMappingPass", "色のLUTの見出しが途中で切れています: %s", path.c_str());
                 return false;
@@ -128,7 +128,7 @@ namespace NorvesLib::Core::Rendering
             }
 
             outTexels.resize(static_cast<size_t>(payloadSize));
-            if (!file.read(reinterpret_cast<char*>(outTexels.data()), static_cast<std::streamsize>(payloadSize)))
+            if (file->Read(outTexels.data(), payloadSize) != payloadSize)
             {
                 NORVES_LOG_ERROR("ToneMappingPass", "色のLUTのテクセルを読めません: %s", path.c_str());
                 return false;
