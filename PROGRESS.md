@@ -14163,3 +14163,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: Gameplay の文脈のシーン（四足の移動の確かめのシーンなど）で F8 のフリーカメラに入り、右ドラッグで向きが変わる。Debug の文脈の `DebugFreeCamera` を `Ctrl+F8` やゲームパッドのボタンへ割り当て直しても、そのシーンで効く。`Scripts/CaptureStartupScene.ps1 -DebugDrawTestLines` の撮影に箱の線が写る。
 - Next: 見た目と操作の確かめは `G18-GR99-CHECK`。既定のキー F6・F7・F8 は仮。
 - Notes: 文字の投影に当てるフリーカメラの姿勢は、ImGui の描画（PostUpdate）が OnPreRender より先に走るため、前のフレームに書いた値になる（フリーカメラを動かしている間は文字が 1 フレーム遅れる）。試験は作らない・回さない決まりにより、試験は足していない。
+- U5 デバッグの道具の 3 アクションを、対応表と同じ評価核で「アクション全体の押下の立ち上がり」として受け取る: 着地(直し 0 回)

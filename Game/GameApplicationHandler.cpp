@@ -5095,24 +5095,14 @@ namespace Game
         {
             return;
         }
-        // Debug の文脈がいちばん上なら対応表のアクションを読む。Gameplay などが上に積まれた場面では対応表が Debug の文脈を
-        // 進めないので、同じアクションに割り当てたキーの押下を DebugToolInput から読む（どちらも毎フレーム読んで消す）
+        m_DebugToolInput.Update();
+
+        // 最上位の入力の文脈に関わらず、DebugToolInput に届いたアクション全体の押下を毎フレーム読み取る。
         const auto& mapper = engine->GetInputMapper();
-        const bool bDebugContextTop = mapper.GetActiveContext() == Game::InputActions::DebugContext;
-        const auto isPressed = [this, &mapper, bDebugContextTop](auto actionId, Game::Debug::DebugToolInput::ETool tool)
-        {
-            const bool bKeyPressed = m_DebugToolInput.ConsumePressed(tool);
-            if (bDebugContextTop)
-            {
-                const auto action = mapper.GetAction(Game::InputActions::DebugContext, actionId);
-                return action.Active && action.Button.Pressed;
-            }
-            return bKeyPressed && mapper.IsFocused();
-        };
         using ETool = Game::Debug::DebugToolInput::ETool;
-        const bool bPausePressed = isPressed(Game::Debug::DebugToolActions::DebugPause, ETool::Pause);
-        const bool bStepPressed = isPressed(Game::Debug::DebugToolActions::DebugStep, ETool::Step);
-        const bool bFreeCameraPressed = isPressed(Game::Debug::DebugToolActions::DebugFreeCamera, ETool::FreeCamera);
+        const bool bPausePressed = m_DebugToolInput.ConsumePressed(ETool::Pause) && mapper.IsFocused();
+        const bool bStepPressed = m_DebugToolInput.ConsumePressed(ETool::Step) && mapper.IsFocused();
+        const bool bFreeCameraPressed = m_DebugToolInput.ConsumePressed(ETool::FreeCamera) && mapper.IsFocused();
 
         NorvesLib::Core::Engine::ApplicationProcessor& processor =
             NorvesLib::Core::Engine::ApplicationProcessor::GetInstance();

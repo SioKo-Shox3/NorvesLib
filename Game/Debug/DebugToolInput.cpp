@@ -13,13 +13,13 @@ namespace Game::Debug
 {
     namespace
     {
+        using NorvesLib::Core::Container::Span;
+
         using NorvesLib::Core::Input::EInputBindingSource;
-        using NorvesLib::Core::Input::InputAction;
-        using NorvesLib::Core::Input::InputModifierAlt;
-        using NorvesLib::Core::Input::InputModifierCtrl;
-        using NorvesLib::Core::Input::InputModifierMask;
-        using NorvesLib::Core::Input::InputModifierShift;
-        using NorvesLib::Core::Input::InputPhysicalSource;
+        using NorvesLib::Core::Input::EGamepadSampleMode;
+        using NorvesLib::Core::Input::InputActionDefinition;
+        using NorvesLib::Core::Input::InputBinding;
+        using NorvesLib::Core::Input::InputState;
 
         /// 道具ごとの Debug の文脈のアクションの ID
         NorvesLib::Core::Identity GetToolActionId(DebugToolInput::ETool tool)
@@ -48,7 +48,12 @@ namespace Game::Debug
     {
         Unregister();
         m_Bindings = bindings;
-        OnInputReset();
+        for (size_t index = 0; index < static_cast<size_t>(ETool::Count); ++index)
+        {
+            ToolState& tool = m_Tools[index];
+            const auto* action = FindAction(static_cast<ETool>(index));
+            tool.bConfigured = action != nullptr && tool.Runtime.Configure(action->Settings);
+        }
         engine.GetInputRouter().RegisterController(this, kInputPriority);
         m_RegisteredEngine = &engine;
     }
@@ -64,6 +69,7 @@ namespace Game::Debug
         {
             m_RegisteredEngine->GetInputRouter().UnregisterController(this);
         }
+        OnInputReset();
         m_RegisteredEngine = nullptr;
         m_Bindings = nullptr;
     }
@@ -71,102 +77,184 @@ namespace Game::Debug
     bool DebugToolInput::ConsumePressed(ETool tool)
     {
         const size_t index = static_cast<size_t>(tool);
-        if (index >= static_cast<size_t>(ETool::Count))
+        if (m_RegisteredEngine == nullptr || index >= static_cast<size_t>(ETool::Count))
         {
             return false;
         }
-        const bool bPressed = m_bPressed[index];
-        m_bPressed[index] = false;
+        const bool bPressed = m_Tools[index].bPressed;
+        m_Tools[index].bPressed = false;
         return bPressed;
+    }
+
+    void DebugToolInput::Update()
+    {
+        if (!CanReceiveInput())
+        {
+            OnInputReset();
+            return;
+        }
+        const auto& raw = m_RegisteredEngine->GetInputSystem().GetState();
+        m_Armed.Reconcile(raw);
+        SyncButtons(raw, false);
     }
 
     bool DebugToolInput::OnKey(const NorvesLib::Core::Input::KeyEvent& event)
     {
         if (CanReceiveInput())
         {
-            // 対応表と同じ順序で更新し、修飾キー自体の押下も、その修飾を求める割り当てに使えるようにする。
-            m_ArmedKeys.OnKey(event, m_RegisteredEngine->GetInputSystem().GetState());
-            if (event.Action == InputAction::Pressed)
-            {
-                RecordPressed({EInputBindingSource::Key, static_cast<uint16_t>(event.Code)});
-            }
+            const auto& raw = m_RegisteredEngine->GetInputSystem().GetState();
+            m_Armed.OnKey(event, raw);
+            SyncButtons(raw, true);
         }
         return false;
     }
 
     bool DebugToolInput::OnMouseButton(const NorvesLib::Core::Input::MouseButtonEvent& event)
     {
-        if (event.Action == InputAction::Pressed && CanReceiveInput())
+        if (CanReceiveInput())
         {
-            RecordPressed({EInputBindingSource::MouseButton, static_cast<uint16_t>(event.Button)});
+            const auto& raw = m_RegisteredEngine->GetInputSystem().GetState();
+            m_Armed.OnMouseButton(event, raw);
+            SyncButtons(raw, true);
         }
         return false;
     }
 
     bool DebugToolInput::OnGamepadButton(const NorvesLib::Core::Input::GamepadButtonEvent& event)
     {
-        if (event.Action == InputAction::Pressed && CanReceiveInput())
+        if (CanReceiveInput())
         {
-            RecordPressed({EInputBindingSource::GamepadButton, static_cast<uint16_t>(event.Button), event.Slot});
+            const auto& raw = m_RegisteredEngine->GetInputSystem().GetState();
+            m_Armed.OnGamepadButton(event, raw);
+            SyncButtons(raw, true);
         }
         return false;
     }
 
-    bool DebugToolInput::CanReceiveInput() const
+    bool DebugToolInput::OnGamepadSample(const NorvesLib::Core::Input::GamepadSampleEvent& event)
     {
-        // 割り当ての捕捉や入力のデバッグの窓が入力を止めている間は受け取らない。
-        return m_RegisteredEngine != nullptr && !m_RegisteredEngine->GetInputMapper().IsInputSuppressed();
+        if (event.Mode == EGamepadSampleMode::Live && CanReceiveInput())
+        {
+            SyncButtons(m_RegisteredEngine->GetInputSystem().GetState(), true);
+        }
+        return false;
     }
 
-    void DebugToolInput::RecordPressed(const InputPhysicalSource& source)
+    bool DebugToolInput::OnMouseRawMove(const NorvesLib::Core::Input::MouseRawMoveEvent& event)
     {
-        const auto& state = m_RegisteredEngine->GetInputSystem().GetState();
-        const InputModifierMask modifiers =
-            (m_ArmedKeys.IsShiftArmed(state) ? InputModifierShift : 0) |
-            (m_ArmedKeys.IsCtrlArmed(state) ? InputModifierCtrl : 0) |
-            (m_ArmedKeys.IsAltArmed(state) ? InputModifierAlt : 0);
-        for (size_t index = 0; index < static_cast<size_t>(ETool::Count); ++index)
+        AccumulateRelative(EInputBindingSource::MouseDelta, event.DeltaX, event.DeltaY);
+        return false;
+    }
+
+    bool DebugToolInput::OnMouseScroll(const NorvesLib::Core::Input::MouseScrollEvent& event)
+    {
+        AccumulateRelative(EInputBindingSource::MouseWheel, event.Delta, event.HorizontalDelta);
+        return false;
+    }
+
+    void DebugToolInput::OnGamepadConnection(const NorvesLib::Core::Input::GamepadConnectionEvent& event)
+    {
+        if (m_RegisteredEngine == nullptr || event.Connected)
         {
-            if (MatchesBinding(static_cast<ETool>(index), source, modifiers))
-            {
-                m_bPressed[index] = true;
-            }
+            return;
+        }
+        m_Armed.ResetGamepad(event.Slot);
+        if (CanReceiveInput())
+        {
+            SyncButtons(m_RegisteredEngine->GetInputSystem().GetState(), true);
         }
     }
 
     void DebugToolInput::OnInputReset()
     {
-        m_ArmedKeys.Reset();
-        for (bool& bPressed : m_bPressed)
+        if (m_RegisteredEngine == nullptr)
         {
-            bPressed = false;
+            return;
+        }
+        m_Armed.Reset();
+        for (ToolState& tool : m_Tools)
+        {
+            tool.Runtime.Cancel();
+            tool.bPressed = false;
         }
     }
 
-    bool DebugToolInput::MatchesBinding(ETool tool, const InputPhysicalSource& source, InputModifierMask modifiers) const
+    void DebugToolInput::OnInputFocusChanged(bool)
     {
-        if (m_Bindings == nullptr)
+        OnInputReset();
+    }
+
+    bool DebugToolInput::CanReceiveInput() const
+    {
+        if (m_RegisteredEngine == nullptr)
         {
             return false;
         }
-        const NorvesLib::Core::Input::InputActionDefinition* action =
-            m_Bindings->FindAction(Game::InputActions::DebugContext, GetToolActionId(tool));
-        if (action == nullptr)
+        const auto& mapper = m_RegisteredEngine->GetInputMapper();
+        return mapper.IsFocused() && !mapper.IsInputSuppressed();
+    }
+
+    const InputActionDefinition* DebugToolInput::FindAction(ETool tool) const
+    {
+        return m_Bindings != nullptr
+            ? m_Bindings->FindAction(Game::InputActions::DebugContext, GetToolActionId(tool))
+            : nullptr;
+    }
+
+    void DebugToolInput::ToolState::FinishEvaluation(bool bRecordPressed)
+    {
+        if (bRecordPressed && Runtime.GetButton().Pressed)
         {
-            return false;
+            bPressed = true;
         }
-        for (const NorvesLib::Core::Input::InputBinding& binding : action->Bindings)
+        (void)Runtime.BeginFrame(Runtime.GetTime());
+    }
+
+    void DebugToolInput::SyncButtons(const InputState& raw, bool bRecordPressed)
+    {
+        for (size_t index = 0; index < static_cast<size_t>(ETool::Count); ++index)
         {
-            // キーとボタンの押下値は 1。対応表と同じく倍率と反転を適用してからしきい値を判定する。
-            const float value = binding.Invert ? -binding.Scale : binding.Scale;
-            if (binding.Source.Kind == source.Kind && binding.Source.Code == source.Code &&
-                binding.Source.Slot == source.Slot && (modifiers & binding.RequiredModifiers) == binding.RequiredModifiers &&
-                value > 0 && value >= binding.ButtonThreshold)
+            ToolState& tool = m_Tools[index];
+            if (!tool.bConfigured)
             {
-                return true;
+                continue;
             }
+            const auto* action = FindAction(static_cast<ETool>(index));
+            if (action == nullptr ||
+                !tool.Runtime.SyncButtons({action->Bindings.data(), action->Bindings.size()}, raw, m_Armed))
+            {
+                tool.Runtime.Cancel();
+            }
+            tool.FinishEvaluation(bRecordPressed);
         }
-        return false;
+    }
+
+    void DebugToolInput::AccumulateRelative(EInputBindingSource kind, float x, float y)
+    {
+        if (!CanReceiveInput())
+        {
+            return;
+        }
+        const auto& raw = m_RegisteredEngine->GetInputSystem().GetState();
+        for (size_t index = 0; index < static_cast<size_t>(ETool::Count); ++index)
+        {
+            ToolState& tool = m_Tools[index];
+            if (!tool.bConfigured)
+            {
+                continue;
+            }
+            const auto* action = FindAction(static_cast<ETool>(index));
+            const auto bindings = action != nullptr
+                ? Span<const InputBinding>{action->Bindings.data(), action->Bindings.size()}
+                : Span<const InputBinding>{};
+            if (action == nullptr ||
+                !tool.Runtime.AccumulateRelative(kind, 0, x, bindings, raw, m_Armed) ||
+                !tool.Runtime.AccumulateRelative(kind, 1, y, bindings, raw, m_Armed))
+            {
+                tool.Runtime.Cancel();
+            }
+            tool.FinishEvaluation(true);
+        }
     }
 } // namespace Game::Debug
 
