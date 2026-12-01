@@ -159,12 +159,12 @@ namespace NorvesLib::Debug
      * 各スレッドは最初の書き込みで自分のリング(16384 件)を登録し、以後はロックを取らずに書く。
      * 確保は登録の時だけで、書き込みでは確保しない。溢れたら古いものから上書きする。
      * WriteScope はリング内のフレーム番号と終了時刻を単調にそろえ、それぞれの目印から範囲内の欠落数を求める。
-     * スレッドが終わるとリングは中身を残したまま回収の列へ移る。
+     * スレッドが終わると、そのスレッドが登録したすべてのインスタンスのリングは中身を残したまま回収の列へ移る。
      * 直近 240 フレームか、直近の保持秒数(最大 60 秒)の窓に区間が入るリングは使い回さない。
      * 回収の列が上限を超えて窓の中の区間を手放すときは、後から欠落数を求めるために目印を残す。
      * 切り出し(Snapshot)は項目ごとの seqlock で、項目の中身は 8 バイトずつ atomic に読み書きする
      * (書き込みと読み取りが重なってもデータ競合にならない)。書き込み中・上書き中の項目は捨てる。
-     * シングルトンではない(StatsManager がメンバに持つ)。複数のインスタンスがあってもよい。
+     * シングルトンではない(StatsManager がメンバに持つ)。インスタンスの数に上限は無い。
      */
     class FrameTimeline
     {
@@ -215,12 +215,14 @@ namespace NorvesLib::Debug
     private:
         friend struct Detail::FrameTimelineThreadBindings;
 
-        // 呼んだスレッドのリングを引く(無ければ登録する)
+        // スレッドの記録からリングを引き、無ければ登録して終了時のために記録する。
         Detail::FrameTimelineRing* AcquireCurrentThreadRing();
-        // 呼んだスレッドのリングを登録する(m_Mutex を取る)
+        // m_Mutex の中で同じ OS 番号の古いリングを回収し、呼んだスレッドのリングを登録する。
         Detail::FrameTimelineRing* RegisterCurrentThread();
         // スレッドの終了で、そのスレッドのリングを回収の列へ移す(登録簿の鍵の中から呼ばれる)
         void RetireRing(Detail::FrameTimelineRing* ring);
+        // m_Mutex の中で生きたリングを回収の列へ移し、上限を超えた分を解放する。
+        void RetireLiveRingLocked(size_t index, bool bOnOwnerThread);
 
         uint64_t m_InstanceId = 0;
         NorvesLib::Thread::Atomic<bool> m_bEnabled{true};

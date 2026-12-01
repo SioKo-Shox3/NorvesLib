@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <new>
 #include <thread>
 #include <type_traits>
 
@@ -41,10 +42,6 @@ namespace NorvesLib::Debug
         static_assert(std::is_trivially_copyable_v<FrameTimelineEvent>, "区間は語へ写せる型にする");
         // 回収の列に残すリングの本数の上限(超えたら古いものから解放する)
         constexpr size_t MaxRetiredRings = 64u;
-        // 1 スレッドが同時に覚えておくインスタンスの数
-        constexpr uint32_t ThreadBindingCount = 4u;
-        // 同時に生きていられるインスタンスの数(登録簿の大きさ)
-        constexpr uint32_t MaxRegisteredInstances = 64u;
 
         uint32_t GetCurrentOsThreadId()
         {
@@ -220,8 +217,7 @@ namespace NorvesLib::Debug
 
         struct FrameTimelineThreadBindings
         {
-            FrameTimelineThreadBinding Entries[ThreadBindingCount];
-            uint32_t NextEvict = 0;
+            VariableArray<FrameTimelineThreadBinding> Entries;
 
             ~FrameTimelineThreadBindings();
         };
@@ -229,7 +225,6 @@ namespace NorvesLib::Debug
 
     namespace
     {
-        // 生きているインスタンスの登録簿。定数で初期化され、破棄されない(プロセスの終わりの近くのスレッドの終了でも触れる)
         struct RegistryEntry
         {
             uint64_t InstanceId;
@@ -237,11 +232,9 @@ namespace NorvesLib::Debug
         };
 
         NorvesLib::Thread::Atomic<bool> g_RegistryLock{false};
-        RegistryEntry g_Registry[MaxRegisteredInstances] = {};
-        uint32_t g_RegistryCount = 0;
         NorvesLib::Thread::Atomic<uint64_t> g_NextInstanceId{1};
 
-        // 登録簿の鍵(登録・抜け・スレッドの終了でだけ取るので回して待つ)
+        // 両方の鍵を取るときは RegistryLock、m_Mutex の順を守る。
         class RegistryLock
         {
         public:
@@ -262,14 +255,21 @@ namespace NorvesLib::Debug
             RegistryLock& operator=(const RegistryLock&) = delete;
         };
 
-        // 登録簿の鍵の中で呼ぶ
-        FrameTimeline* FindRegisteredInstance(uint64_t instanceId)
+        // 登録簿の鍵の中で呼ぶ。プロセスの終了間際にも使えるよう、登録簿を破棄しない。
+        VariableArray<RegistryEntry>& GetRegistryLocked()
         {
-            for (uint32_t index = 0; index < g_RegistryCount; ++index)
+            alignas(VariableArray<RegistryEntry>) static unsigned char storage[sizeof(VariableArray<RegistryEntry>)];
+            static auto* const registry = ::new (storage) VariableArray<RegistryEntry>();
+            return *registry;
+        }
+
+        FrameTimeline* FindRegisteredInstanceLocked(uint64_t instanceId)
+        {
+            for (const RegistryEntry& entry : GetRegistryLocked())
             {
-                if (g_Registry[index].InstanceId == instanceId)
+                if (entry.InstanceId == instanceId)
                 {
-                    return g_Registry[index].Instance;
+                    return entry.Instance;
                 }
             }
             return nullptr;
@@ -540,6 +540,37 @@ namespace NorvesLib::Debug
             QueryCurrentThreadDescription(ring.Name);
         }
 
+        // 持ち主以外から回収するときは、最後に公開された区間から保持の窓の判定に使う値を得る。
+        void RestoreRetentionBoundsFromLastEvent(Detail::FrameTimelineRing& ring)
+        {
+            const uint64_t head = ring.Head.Load(std::memory_order_acquire);
+            if (head == 0u)
+            {
+                return;
+            }
+
+            const auto& slot = ring.Storage->Slots[(head - 1u) & RingIndexMask];
+            const uint64_t expected = head * 2u;
+            if (slot.Seq.Load(std::memory_order_acquire) != expected)
+            {
+                return;
+            }
+
+            uint64_t words[EventWordCount];
+            for (size_t wordIndex = 0; wordIndex < EventWordCount; ++wordIndex)
+            {
+                words[wordIndex] = slot.Words[wordIndex].Load(std::memory_order_relaxed);
+            }
+            std::atomic_thread_fence(std::memory_order_acquire);
+            if (slot.Seq.Load(std::memory_order_relaxed) == expected)
+            {
+                FrameTimelineEvent event;
+                std::memcpy(&event, words, sizeof(event));
+                ring.LastFrameNumber = event.FrameNumber;
+                ring.LastEndTicks = event.EndTicks;
+            }
+        }
+
         // 回収したリングは、空か、どちらの保持の窓にも区間が入らなければ使い回せる。m_Mutex の中で呼ぶ
         bool IsRetiredRingReusable(const Detail::FrameTimelineRing& ring, uint64_t currentFrame, int64_t windowBeginTicks)
         {
@@ -571,24 +602,16 @@ namespace NorvesLib::Debug
 
     Detail::FrameTimelineThreadBindings::~FrameTimelineThreadBindings()
     {
-        for (FrameTimelineThreadBinding& binding : Entries)
+        for (const FrameTimelineThreadBinding& binding : Entries)
         {
-            if (binding.InstanceId == 0u || binding.Ring == nullptr)
+            // 鍵を持ったまま回収し、インスタンスの破棄と行き違わないようにする。
+            RegistryLock lock;
+            if (FrameTimeline* instance = FindRegisteredInstanceLocked(binding.InstanceId))
             {
-                continue;
+                instance->RetireRing(binding.Ring);
             }
-
-            {
-                // インスタンスが先に破棄されていれば触らない。鍵を持ったまま回収し、破棄と行き違わないようにする
-                RegistryLock lock;
-                if (FrameTimeline* instance = FindRegisteredInstance(binding.InstanceId))
-                {
-                    instance->RetireRing(binding.Ring);
-                }
-            }
-
-            binding = FrameTimelineThreadBinding{};
         }
+        Entries.clear();
     }
 
     FrameTimelineRange FrameTimelineRange::LastFrames(uint32_t frameCount)
@@ -611,25 +634,20 @@ namespace NorvesLib::Debug
         : m_InstanceId(g_NextInstanceId.FetchAdd(1u, std::memory_order_relaxed))
     {
         RegistryLock lock;
-        if (g_RegistryCount < MaxRegisteredInstances)
-        {
-            g_Registry[g_RegistryCount] = RegistryEntry{m_InstanceId, this};
-            ++g_RegistryCount;
-        }
-        // 登録簿が満杯なら、スレッドの終了での回収をしない(リングはこのインスタンスの破棄で解放する)
+        GetRegistryLocked().push_back({m_InstanceId, this});
     }
 
     FrameTimeline::~FrameTimeline()
     {
         {
             RegistryLock lock;
-            for (uint32_t index = 0; index < g_RegistryCount; ++index)
+            auto& registry = GetRegistryLocked();
+            for (RegistryEntry& entry : registry)
             {
-                if (g_Registry[index].InstanceId == m_InstanceId)
+                if (entry.InstanceId == m_InstanceId)
                 {
-                    g_Registry[index] = g_Registry[g_RegistryCount - 1u];
-                    g_Registry[g_RegistryCount - 1u] = RegistryEntry{};
-                    --g_RegistryCount;
+                    entry = registry.back();
+                    registry.pop_back();
                     break;
                 }
             }
@@ -774,8 +792,8 @@ namespace NorvesLib::Debug
 
     Detail::FrameTimelineRing* FrameTimeline::AcquireCurrentThreadRing()
     {
-        Detail::FrameTimelineThreadBindings& bindings = t_ThreadBindings;
-        for (const Detail::FrameTimelineThreadBinding& binding : bindings.Entries)
+        auto& entries = t_ThreadBindings.Entries;
+        for (const Detail::FrameTimelineThreadBinding& binding : entries)
         {
             if (binding.InstanceId == m_InstanceId)
             {
@@ -783,25 +801,24 @@ namespace NorvesLib::Debug
             }
         }
 
+        {
+            RegistryLock lock;
+            const auto expired = std::remove_if(entries.begin(), entries.end(), [](const auto& binding) {
+                return FindRegisteredInstanceLocked(binding.InstanceId) == nullptr;
+            });
+            entries.erase(expired, entries.end());
+        }
+
+        // リングの登録に成功した後は、確保せずに終了時の記録を足せるようにする。
+        if (entries.size() == entries.capacity())
+        {
+            entries.reserve(entries.size() + std::max(size_t{1}, entries.size() / 2u));
+        }
         Detail::FrameTimelineRing* ring = RegisterCurrentThread();
-        if (ring == nullptr)
+        if (ring != nullptr)
         {
-            return nullptr;
+            entries.push_back({m_InstanceId, ring});
         }
-
-        for (Detail::FrameTimelineThreadBinding& binding : bindings.Entries)
-        {
-            if (binding.InstanceId == 0u)
-            {
-                binding = Detail::FrameTimelineThreadBinding{m_InstanceId, ring};
-                return ring;
-            }
-        }
-
-        // 表が満杯なら 1 件を追い出す(追い出したリングは生きたまま残り、同じスレッドが次に書くとき登録で引き直す)
-        Detail::FrameTimelineThreadBinding& evicted = bindings.Entries[bindings.NextEvict % ThreadBindingCount];
-        bindings.NextEvict = (bindings.NextEvict + 1u) % ThreadBindingCount;
-        evicted = Detail::FrameTimelineThreadBinding{m_InstanceId, ring};
         return ring;
     }
 
@@ -809,18 +826,20 @@ namespace NorvesLib::Debug
     {
         const uint32_t osThreadId = GetCurrentOsThreadId();
         NorvesLib::Thread::ScopedLock lock(m_Mutex);
+
+        // このスレッドに登録が無いので、同じ番号のリングは前の持ち主のものとして回収する。
+        for (size_t index = 0; index < m_LiveRings.size(); ++index)
+        {
+            if (m_LiveRings[index]->OsThreadId == osThreadId)
+            {
+                RetireLiveRingLocked(index, false);
+                break;
+            }
+        }
+
         const uint64_t currentFrame = GetCurrentFrame();
         const int64_t windowBeginTicks = ComputeRetentionWindowBeginTicks(NowTicks(), m_RetentionSeconds);
         PruneReleasedRings(m_ReleasedRings, currentFrame, windowBeginTicks);
-
-        // 同じ OS のスレッドのリングが生きていれば使う(表から追い出された場合と、終わったスレッドの番号の再利用)
-        for (const Core::Container::TUniquePtr<Detail::FrameTimelineRing>& ring : m_LiveRings)
-        {
-            if (ring->OsThreadId == osThreadId)
-            {
-                return ring.get();
-            }
-        }
 
         // 回収の列のうち、空か古いものを先に使い回す
         for (size_t index = 0; index < m_RetiredRings.size(); ++index)
@@ -849,42 +868,49 @@ namespace NorvesLib::Debug
         NorvesLib::Thread::ScopedLock lock(m_Mutex);
         for (size_t index = 0; index < m_LiveRings.size(); ++index)
         {
-            if (m_LiveRings[index].get() != ring)
+            if (m_LiveRings[index].get() == ring)
             {
-                continue;
+                RetireLiveRingLocked(index, true);
+                return;
             }
+        }
+    }
 
-            // 終わるスレッドの上で呼ばれるので、名前が無ければ OS の名前をここで引いて残す
-            if (ring->Name.empty())
+    void FrameTimeline::RetireLiveRingLocked(size_t index, bool bOnOwnerThread)
+    {
+        auto& ring = *m_LiveRings[index];
+        if (!bOnOwnerThread)
+        {
+            RestoreRetentionBoundsFromLastEvent(ring);
+        }
+        else if (ring.Name.empty())
+        {
+            QueryCurrentThreadDescription(ring.Name);
+        }
+        ring.bRetired = true;
+
+        m_RetiredRings.push_back(std::move(m_LiveRings[index]));
+        m_LiveRings.erase(m_LiveRings.begin() + static_cast<ptrdiff_t>(index));
+
+        // 窓より古いリングを先に解放する。該当するものが無ければ最古のリングの目印だけを残す。
+        const uint64_t currentFrame = GetCurrentFrame();
+        const int64_t windowBeginTicks = ComputeRetentionWindowBeginTicks(NowTicks(), m_RetentionSeconds);
+        PruneReleasedRings(m_ReleasedRings, currentFrame, windowBeginTicks);
+        while (m_RetiredRings.size() > MaxRetiredRings)
+        {
+            const auto reusable = std::find_if(m_RetiredRings.begin(), m_RetiredRings.end(),
+                                                [currentFrame, windowBeginTicks](const auto& candidate) {
+                                                    return IsRetiredRingReusable(*candidate, currentFrame, windowBeginTicks);
+                                                });
+            const bool bAllInWindow = reusable == m_RetiredRings.end();
+            const auto release = bAllInWindow ? m_RetiredRings.begin() : reusable;
+            m_FreedDroppedCount += GetRingDroppedCount(**release);
+            if (bAllInWindow)
             {
-                QueryCurrentThreadDescription(ring->Name);
+                m_ReleasedRings.push_back(std::move(*release));
+                m_ReleasedRings.back()->Storage.reset();
             }
-            ring->bRetired = true;
-
-            m_RetiredRings.push_back(std::move(m_LiveRings[index]));
-            m_LiveRings.erase(m_LiveRings.begin() + static_cast<ptrdiff_t>(index));
-
-            // 窓より古いリングを先に解放する。該当するものが無ければ最古のリングの目印だけを残す。
-            const uint64_t currentFrame = GetCurrentFrame();
-            const int64_t windowBeginTicks = ComputeRetentionWindowBeginTicks(NowTicks(), m_RetentionSeconds);
-            PruneReleasedRings(m_ReleasedRings, currentFrame, windowBeginTicks);
-            while (m_RetiredRings.size() > MaxRetiredRings)
-            {
-                const auto reusable = std::find_if(m_RetiredRings.begin(), m_RetiredRings.end(),
-                                                    [currentFrame, windowBeginTicks](const auto& candidate) {
-                                                        return IsRetiredRingReusable(*candidate, currentFrame, windowBeginTicks);
-                                                    });
-                const bool bAllInWindow = reusable == m_RetiredRings.end();
-                const auto release = bAllInWindow ? m_RetiredRings.begin() : reusable;
-                m_FreedDroppedCount += GetRingDroppedCount(**release);
-                if (bAllInWindow)
-                {
-                    m_ReleasedRings.push_back(std::move(*release));
-                    m_ReleasedRings.back()->Storage.reset();
-                }
-                m_RetiredRings.erase(release);
-            }
-            return;
+            m_RetiredRings.erase(release);
         }
     }
 
