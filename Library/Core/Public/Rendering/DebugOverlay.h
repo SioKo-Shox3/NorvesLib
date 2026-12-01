@@ -30,7 +30,7 @@ namespace NorvesLib::Core::Rendering
         Vector = 2
     };
 
-    /** @brief 形の名前（"rgb"・"heat"・"vector"。起動引数・ログ・ImGui の表記） */
+    /** @brief 形の名前（"rgb"・"heat"・"vector"。起動引数とログの表記。ImGui の表示名は日本語で別に持つ） */
     const char* DebugOverlayModeToString(DebugOverlayMode mode);
 
     /** @brief デバッグ表示の選択（名前が空なら選ばない） */

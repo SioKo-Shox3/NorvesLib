@@ -272,7 +272,8 @@ namespace Game::Debug
             ImGui::EndCombo();
         }
 
-        const char* const modeLabels[] = {"rgb", "heat", "vector"};
+        // 表示名の順序は DebugOverlayMode の値と起動引数の rgb、heat、vector に対応する。
+        const char* const modeLabels[] = {"色", "ヒートマップ", "ベクトルの色相"};
         int mode = static_cast<int>(selection.Mode);
         if (ImGui::Combo("形", &mode, modeLabels, 3))
         {
