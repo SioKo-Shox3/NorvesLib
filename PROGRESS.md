@@ -14366,5 +14366,13 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: `DebugFreeCamera` を `Ctrl+F8` に割り当て、Ctrl を押したまま F8 を 2 回押すとフリーカメラが入って切れる。Camera の可視化を入れてフリーカメラで離れると、元のカメラの錐台の横幅が画面の縦横比と合っている。
 - Next: 見た目と操作の確かめは `G18-GR99-CHECK`。既定のキー F6・F7・F8 は仮。
 - Notes: Release の入力設定は Debug の 3 アクションを持たないので、開発ビルドで変えた 3 アクションの割り当ては、Release で入力設定を保存すると消える見込み（未確認）。
+
+## G18-GR99-DEBUG-VIS 再開で閉じる 2 点: Release の入力設定の保存の正本・Release の重ね描きの列の後始末（2026-12-02、run 20261202-080235）
 - U13 レビュー済みのパッチを当て、Release の入力設定で保存の正本を読み込んだまま持つ: 着地(直し 0 回)
 - U12 Release の重ね描きの列の後始末を開発ビルドの中に置き、タスク全体の確かめを回す: 着地(直し 0 回)
+- Done: (6a) Release の入力設定は、読み込んだ `Defaults`・`Current` をそのまま `m_Configuration` に持つ。Debug の文脈の 3 アクション（`DebugPause`・`DebugStep`・`DebugFreeCamera`）を外すのは、`PrepareMapperBindings` が作る写し（`ConfigureWithContext` の起動の読み込みと、`ConfigurePreservingContexts` の `ApplyCandidate`。割り当ての変更・既定へ戻す・割り当ての取り込みはここを通る）だけ。開発ビルドで変えた 3 アクションの割り当ては、Release で `Save()` しても消えない。写しを作れないときは黙って進まず false と `m_LastError` を返す。開発ビルドは受け取った集合をそのまま渡す。
+- Done: (6b) Release の通常のフレームから、重ね描きの列の操作を外した。`DebugDrawQueue::Clear` の重ね描きの列と警告の印、`SetSuppressed` の重ね描きの列の clear、`ReserveVertices`・`GetVertexList` の重ね描きの分岐（Release は深度ありの列・上限・警告の印だけを見る）、`FramePacket` のリセットの `DebugOverlayLineVertices.clear()`、`RenderingCoordinator` の転送前の clear と `SnapshotDebugOverlayLineVertices` の設定を `NORVES_BUILD_DEVELOPMENT` の中に置いた。列のメンバと取得関数は残す。開発ビルドの式・深度ありの線・撮影の抑止の判定は全構成で前のまま。
+- 確かめ: verify `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（`Game.exe` まで。差分を入れた後に `DebugDrawQueue.cpp`・`RenderingCoordinator.cpp`・`DebugDrawPass.cpp` をコンパイル）、`glslc` の `line_overlay.frag` が EXIT=0。Release の設定（`NORVES_BUILD_DEVELOPMENT=0`）で `DebugDrawQueue.cpp`・`RenderingCoordinator.cpp`・`GameInputSettings.cpp` を 1 本ずつコンパイルしてエラー 0（警告は既存の `FrameUploadArena.h` の C4101 だけ）。numstat の 2 通りが一致。出力は `.harness/runs/20261202-080235/verify-u12.txt`。試験は作らない・回さない決まり。
+- 人が見るときの見どころ: 開発ビルドで `DebugFreeCamera` を `Ctrl+F8` に変えて保存し、Release で入力設定を開いて保存したあと開発ビルドへ戻っても `Ctrl+F8` のまま。開発ビルドの重ね描き（Camera の可視化の錐台など）は前と同じに出る。
+- Next: 見た目と操作の確かめは `G18-GR99-CHECK`。既定のキー F6・F7・F8 は仮。
+- Notes: 前の節の Notes の「Release で入力設定を保存すると 3 アクションの割り当てが消える」は、この再開の (6a) で解消した。
