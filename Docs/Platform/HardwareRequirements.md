@@ -25,9 +25,9 @@
 GPU の選定（`RHI::Detail::SelectPhysicalDevice`）は、次を全部満たす GPU だけを候補にする。
 
 - 物理デバイスの API の版が Vulkan 1.2 以上（インスタンスも `VK_API_VERSION_1_2` で作る）
-- グラフィックスとコンピュートのキュー（コンピュートの族が無ければグラフィックスの族で代用するので、実質はグラフィックスのキュー）
+- グラフィックスのキューを持つキュー族と、`eCompute` を持つキュー族の両方。Vulkan ではグラフィックスに対応する実装が両方を兼ねるキュー族を必ず持つため、通常は同じキュー族を使う。`eCompute` を持つキュー族がなければ `no_required_queues` で候補から外す。
 - デバイスの拡張 `VK_KHR_swapchain`
-- 機能 `samplerAnisotropy`
+- 機能 `samplerAnisotropy`・`fillModeNonSolid`
 
 インスタンスの拡張は `VK_KHR_surface` と `VK_KHR_win32_surface`（Windows）。検証レイヤーを使うときだけ `VK_EXT_debug_utils` も足す。
 
@@ -36,7 +36,7 @@ GPU の選定（`RHI::Detail::SelectPhysicalDevice`）は、次を全部満た�
 論理デバイスを作るとき（`VulkanDevice::CreateLogicalDevice`）に、物理デバイスの対応を見ずに有効にする機能は次の 2 つだけ。
 
 - `samplerAnisotropy`（上の必須の条件で確かめている）
-- `fillModeNonSolid`（選定では見ていない。対応しない GPU では論理デバイスの作成が失敗し、「適合する GPU が無いとき」の窓ではなく RHI の初期化の失敗として終わる）
+- `fillModeNonSolid`（描画側が初期化時にワイヤーフレームのパイプライン（`PolygonMode::Line`）を作るため、選定の必須の条件で確かめている）
 
 ### 対応しているときだけ有効にする機能
 
@@ -94,19 +94,26 @@ GR109 の計測と、GR88（BC 圧縮）・GR105（VRAM の予算）の後に埋
 ## GPU の選び方と `--gpu=N`
 
 - 自動の選び方: 必須の条件を満たす全部の候補から、種別（離散 > 統合 > その他（仮想・CPU））、次に DEVICE_LOCAL のヒープ（VRAM）の大きい方、
-  次に RT の拡張（`VK_KHR_acceleration_structure`・`VK_KHR_deferred_host_operations`・`VK_KHR_ray_query`）がそろう方、最後に列挙の番号が小さい方を選ぶ。
-  統合 GPU も候補にするので、離散 GPU が無い機体でも起動する。離散 GPU があれば離散 GPU を選ぶ。
+  次にレイクエリか RT パイプラインのどちらかを使える方、最後に列挙の番号が小さい方を選ぶ。
+  RT の判定には論理デバイスの作成と同じ照会結果（拡張と機能。Vulkan 1.2 の `bufferDeviceAddress` を含む）を `ResolveRayTracingCapabilities` に渡す。`GPU_CANDIDATE` の `rt=` にも同じ判定結果を出す。
+  必須の条件を満たす統合 GPU でも起動できる。離散 GPU が必須の条件を満たせば、自動では離散 GPU を優先する。
 - `--gpu=N`: 物理デバイスの列挙の順の番号（0 から）で GPU を指定する。0 以上の整数でなければ起動引数を無視して自動にする。
-  範囲の外の番号や、必須の条件を満たさない番号なら、警告（`GPU_PREFERRED_IGNORED`）を出して自動の選び方へ戻す。
+  範囲の外の番号や、必須の条件を満たさない番号なら、警告（`GPU_PREFERRED_IGNORED`）を出して自動の選び方へ戻す。GPU が 0 個の場合も範囲外の警告（`GPU_PREFERRED_IGNORED ... reason=out_of_range count=0`）を出す。
 - ログ（Debug と RelWithDebInfo だけ。Release はログを出さない）:
-  - 候補ごとに `GPU_CANDIDATE index=<N> name="..." type=<種別> vram_mib=<MiB> api=<版> rt=<0|1> result=<selected|lower_rank|rejected> reasons=<札>`
+  - 候補ごとに `GPU_CANDIDATE index=<N> name="..." type=<種別> vram_mib=<MiB> api=<版> rt=<0|1> result=<selected|lower_rank|not_preferred|rejected> reasons=<札>`
+    `not_preferred` は必須の条件を満たしたが `--gpu=N` で別の GPU が選ばれた候補を表す。自動で別の GPU が選ばれた場合は `lower_rank` を出す。
   - 選んだ結果を `GPU_SELECT index=<N> reason="..."`
   - 選んだ GPU を `GPU_SELECTED index=<N> name="..." type=<discrete|integrated|virtual|cpu|other> vram_mib=<MiB> driver=<版>` の 1 行
-  - 落とした理由の札: `no_required_queues`・`no_swapchain`・`no_sampler_anisotropy`・`api_below_1_2`・`integrated_not_allowed`
+    `driver=` と `GPU_DRIVER` の `version=` には、NVIDIA は上位から 10・8・8・6 ビットの 4 成分、Windows の Intel は上位 18 ビットと下位 14 ビットの 2 成分（例 `101.5500`）、それ以外は Vulkan の版の詰め方に従う 3 成分を、ドットで区切って出す。
+  - 落とした理由の札: `no_required_queues`・`no_swapchain`・`no_sampler_anisotropy`・`no_fill_mode_non_solid`・`api_below_1_2`・`integrated_not_allowed`
 
 ## 適合する GPU が無いとき
 
-必須の条件を満たす GPU が無いとき（Vulkan に対応したドライバーや GPU が無いときを含む）は、次の窓を出して終了コード 3 で終わる。
+次のいずれかに当てはまるとき、適合する GPU が無いと判断し、下の窓を出して終了コード 3 で終わる。
+
+- Vulkan のインスタンスの作成が `VK_ERROR_INCOMPATIBLE_DRIVER` を返した（Vulkan 1.2 に対応したドライバーが無い）。
+- 物理デバイスの列挙に成功し、GPU が 0 個だった。
+- 全部の候補が必須の条件を一つ以上欠いていた。
 
 ```
 このゲームを動かせる GPU が見つからないため終了します。
@@ -118,3 +125,5 @@ GR109 の計測と、GR88（BC 圧縮）・GR105（VRAM の予算）の後に埋
 - 終了コードを 3 にするのは、自動の台本が「起動できた（0）」「落ちた（1）」と取り違えないようにするため。
 - `--no-dialog` など、窓を出さない設定のときは窓を出さず、終了コード 3 だけを返す。
 - ログには `FATAL_ERROR kind=NoSuitableGpu gpus=<個数> names="..."` と `FATAL_ERROR_EXIT kind=NoSuitableGpu ... exit_code=3` が出る。
+
+物理デバイスの列挙自体が失敗した場合（メモリ不足など）は `GPU_ENUMERATE_FAILED` を記録し、通常の初期化失敗として扱う。この場合は終了コード 3 を返さない。
