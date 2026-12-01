@@ -1655,7 +1655,7 @@ namespace NorvesLib::Core::Engine
             if (TryParseDebugOverlayOption(args[i], debugOverlaySelection, debugOverlayError, bMatchedDebugOverlay))
             {
                 bDebugOverlayRequested = true;
-                LOG_INFO("ApplicationProcessor runtime option debug_overlay name=%s mode=%s min=%g max=%g",
+                LOG_INFO("ApplicationProcessor DEBUG_OVERLAY_OPTION 起動引数 --debug-overlay を受け付けた name=%s mode=%s min=%g max=%g",
                          debugOverlaySelection.Name.c_str(),
                          Rendering::DebugOverlayModeToString(debugOverlaySelection.Mode),
                          static_cast<double>(debugOverlaySelection.RangeMin),
@@ -1663,7 +1663,7 @@ namespace NorvesLib::Core::Engine
             }
             else if (bMatchedDebugOverlay)
             {
-                LOG_WARNING("ApplicationProcessor 起動引数 --debug-overlay を無視する: %s"
+                LOG_WARNING("ApplicationProcessor DEBUG_OVERLAY_OPTION_INVALID 起動引数 --debug-overlay を無視する: %s"
                             "（<名前>[:rgb|heat|vector][:最小,最大] の形にする）",
                             debugOverlayError.c_str());
             }
