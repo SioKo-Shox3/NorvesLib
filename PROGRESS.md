@@ -14145,3 +14145,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U10 範囲の正規化を通常は元の差で割り、差があふれるときだけ半分にする形へ直す: 着地(直し 0 回)
 - U11 パスはログを出さずフレームの報告と入力として読める名前を返し、RenderingCoordinator が全ビューをまとめて 1 回だけ警告する: 着地(直し 0 回)
 - U13 起動引数のログの日本語化と文書の更新（U12 の差分）を当て、タスクの確かめを回す: 着地(直し 0 回)
+
+### G18-GR99-DEBUG-OVERLAY 差し戻し（反復 2）の直し — 完了（2026-12-02）
+- Done: 範囲の正規化は通常は元の差（最大 − 最小）で割り、差が単精度で無限大へあふれるときだけ両端と値を半分にしてから割る（`heat:-3e38,3e38` で入力 0 は 0.5。小さい有限の範囲は元の差で割るので桁を落とさない）。ImGui のコンボの候補は、選択中は `DebugOverlayPass::Declare` の頭で写した名前（オーバーレイ自身が作る `PresentationColor` や後段の名前を含まない）、選ばないフレームはグラフの全部の名前。描けない理由はパスがフレームの報告として返し、`RenderingCoordinator` のメンバ `DebugOverlayProblemLog` が全ビューをまとめ、どのビューでも描けなかったときに選択ごとに 1 回だけ警告する。起動引数のログを日本語にしてキー `DEBUG_OVERLAY_OPTION`・`DEBUG_OVERLAY_OPTION_INVALID` を付け、`Docs/Architecture/RenderingFlow.md` を今の動きに合わせた。
+- 確かめ: 先頭 eb1cbb24f に最後の差分を当てた木で、Debug の `Game`・glslc 2 本（`debug_overlay.frag`・`debug_overlay_uint.frag`）・Release の `Core` がすべて終了コード 0・エラー行 0（`.harness/relay/G18-GR99-DEBUG-OVERLAY-U12-verify.txt`）。同じ差分をこの実行枠で当て直した単位では glslc 2 本は終了コード 0、ビルドはほかのワーカーのビルドと重なり、デバッグ表示と無関係のファイル（ModelAssetRuntime.cpp・Asset 系）で MSVC のヒープ不足（C1060）と mspdbcore.dll の読み込み失敗（C1356）になった（空き 2.5 GB・cl/link/MSBuild 24 本）。試験は作らない・回さない決まり。
+- 見どころ: `--imgui` で Engine Statistics の「デバッグ表示」を開き、`--renderer=path-tracing` でもコンボに `PresentationColor` が出ないこと。複数のビューを描くシーンで `--debug-overlay=Nope.Texture` のとき `DEBUG_OVERLAY_MISSING` が 1 回だけ出ること。`--debug-overlay=GBuffer.Depth:heat:-3e38,3e38` で全面が Turbo の中央の色になること。起動の流れと各シーンの見た目は、選ばないかぎり変わらない（パスを登録しない）。
+- Next: 風・濡れ・草の状態・シェルの数・雨の遮蔽などは、各機能のパスが `<機能>.<中身>` の名前で RenderGraph にテクスチャを公開すれば、この表示で見られる。
+- Notes: 実行枠が NorvesLib-6 から NorvesLib-3 へ移ったため、前の枠で返った単位の差分はパッチに保存して当て直した。
