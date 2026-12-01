@@ -1909,10 +1909,13 @@ namespace NorvesLib::RHI::Vulkan
                 return false;
             }
 
-            // Update は、source を最後に構築したときと幾何の形（種類・頂点の形式・インデックスの型・最大頂点・三角形の数）が同じときだけ
+            // Vulkan の Update は、source を最後に構築したときと幾何の形
+            // （種類・頂点の形式・インデックスの型・最大頂点・三角形の数）が同じときだけ使う。
+            // 形が違えば destination の Build に置き換える。
             if (source && GetLatestBuiltGeometryShapes(*source) != geometryShapes)
             {
-                return false;
+                rebuildDestination = true;
+                source.reset();
             }
 
             VariableArray<uint32_t> primitiveCounts;
