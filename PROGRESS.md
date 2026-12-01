@@ -14293,3 +14293,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: 取り込み後の `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで。エラー 0。`Stats.cpp`・`AppLauncher.cpp`・`RenderThread.cpp`・`EngineStatsImGuiView.cpp` を再コンパイル。その後ソースの変更なし）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`・新しい 4 ファイルと `Stats`・`perf-trace` の配線の確かめが終了コード 0。
 - 人が見るときの見どころ: 前の節のとおり。Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:10` で起動し、10 秒より長く動かしてから終えて JSON を Perfetto で開く。GameThread・RenderThread・JobSystem Worker n のトラックに区間が並ぶ。`--trace` を足すと GPU のトラックも出る。
 - Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
+- U9 捨てた数を書き出す範囲の中の区間だけにし、次のフレームの区間を範囲から外す: 着地(直し 1 回)

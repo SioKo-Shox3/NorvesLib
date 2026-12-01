@@ -20,6 +20,8 @@ namespace NorvesLib::Debug
     inline constexpr uint32_t FrameTimelineCategoryBytes = 24u;
     /** @brief 既定で切り出すフレームの数 */
     inline constexpr uint32_t FrameTimelineDefaultFrameWindow = 240u;
+    /** @brief 秒数で保持する範囲の上限 */
+    inline constexpr double FrameTimelineMaxRetentionSeconds = 60.0;
     /** @brief フレームの境目の印のリングの件数(2 の累乗) */
     inline constexpr uint32_t FrameTimelineFrameMarkerCapacity = 1024u;
     /** @brief GPU の標本のリングの件数(2 の累乗) */
@@ -91,7 +93,7 @@ namespace NorvesLib::Debug
         uint32_t OsThreadId = 0;
         /** @brief スレッドの名前(空なら分からない) */
         Core::Container::String Name;
-        /** @brief 溢れて捨てた数(書いた総数 − 容量。負なら 0) */
+        /** @brief 書き出す範囲の中の区間のうち、溢れや写しの間の上書きで捨てた数 */
         uint64_t DroppedCount = 0;
         /** @brief スレッドが終わったか */
         bool bRetired = false;
@@ -120,13 +122,14 @@ namespace NorvesLib::Debug
         Core::Container::VariableArray<FrameTimelineGPUSample> GPUSamples;
         /** @brief GPU の標本のリングが溢れて捨てた数 */
         uint64_t GPUDroppedCount = 0;
-        /** @brief 解放した(終わったスレッドの)リングが捨てた区間の数。Threads には含まれない */
+        /** @brief 回収の列の上限で解放したリングにあった、書き出す範囲の中の区間の数 */
         uint64_t ReleasedDroppedCount = 0;
     };
 
     /**
      * @brief 切り出す範囲(直近の何フレームか、直近の何秒か)
-     * 秒数の範囲は Snapshot を呼んだ時刻で終わり、保持秒数を超えない。フレーム数の上限は 240。
+     * 秒数の範囲は Snapshot が取得する時刻で終わり、始まりは 4 ms の刻みへ切り上げる。
+     * 秒数は保持秒数以下、フレーム数は 240 以下。対象は時刻の取得直前に鍵の中で読んだ各リングの Head より前の区間。
      */
     struct FrameTimelineRange
     {
@@ -154,10 +157,11 @@ namespace NorvesLib::Debug
      * @brief CPU の区間をスレッドごとのロックの無いリングへ積むタイムライン(開発ビルドだけ)
      *
      * 各スレッドは最初の書き込みで自分のリング(16384 件)を登録し、以後はロックを取らずに書く。
-     * 確保は登録の時だけで、書き込みでは確保しない。溢れたら古いものから上書きし、捨てた数を数える。
+     * 確保は登録の時だけで、書き込みでは確保しない。溢れたら古いものから上書きする。
+     * WriteScope はリング内のフレーム番号と終了時刻を単調にそろえ、それぞれの目印から範囲内の欠落数を求める。
      * スレッドが終わるとリングは中身を残したまま回収の列へ移る。
-     * 直近 240 フレームか、直近の保持の秒数のどちらかの窓に入る区間を残すリングは使い回さない。
-     * 回収の列が上限を超えて、直近の窓の区間を残したリングを解放するときは、その区間も捨てた数に入れる。
+     * 直近 240 フレームか、直近の保持秒数(最大 60 秒)の窓に区間が入るリングは使い回さない。
+     * 回収の列が上限を超えて窓の中の区間を手放すときは、後から欠落数を求めるために目印を残す。
      * 切り出し(Snapshot)は項目ごとの seqlock で、項目の中身は 8 バイトずつ atomic に読み書きする
      * (書き込みと読み取りが重なってもデータ競合にならない)。書き込み中・上書き中の項目は捨てる。
      * シングルトンではない(StatsManager がメンバに持つ)。複数のインスタンスがあってもよい。
@@ -179,7 +183,7 @@ namespace NorvesLib::Debug
         void SetEnabled(bool bEnabled);
         bool IsEnabled() const;
 
-        /** @brief 保持の秒数を設定する。既定は 10 秒で、有限の正の値を受け付ける */
+        /** @brief 保持の秒数を設定する。既定は 10 秒で、有限の正の値を受け付け、60 秒を上限とする */
         void SetRetentionSeconds(double seconds);
 
         /** @brief GameThread がフレームの入口で呼ぶ。今のフレーム番号を更新し、境目の印を付ける */
@@ -201,10 +205,11 @@ namespace NorvesLib::Debug
 
         /**
          * @brief range の範囲を切り出す(書き込みとは排他しない)
-         * 秒数の範囲は呼び出し時刻で終わり、保持秒数を超えない。フレーム数の上限は 240。
+         * 鍵の中で各リングの Head を読んだ直後に時刻を取得し、Head より前の区間を対象にする。
+         * 秒数の範囲はこの時刻で終わり、始まりは 4 ms の刻みへ切り上げる。
          */
         void Snapshot(const FrameTimelineRange& range, FrameTimelineSnapshot& outSnapshot) const;
-        /** @brief 全部のスレッドのリングが溢れて捨てた区間の総数 */
+        /** @brief 書き出す範囲を問わず、全スレッドで溢れて捨てた区間の累計 */
         uint64_t GetTotalDroppedCount() const;
 
     private:
@@ -227,7 +232,9 @@ namespace NorvesLib::Debug
         Core::Container::VariableArray<Core::Container::TUniquePtr<Detail::FrameTimelineRing>> m_LiveRings;
         // 終わったスレッドのリング(古いものが先)
         Core::Container::VariableArray<Core::Container::TUniquePtr<Detail::FrameTimelineRing>> m_RetiredRings;
-        // 解放したリングが捨てていた数
+        // 上限で区間を手放したリングの目印
+        Core::Container::VariableArray<Core::Container::TUniquePtr<Detail::FrameTimelineRing>> m_ReleasedRings;
+        // 使い回しと解放までに溢れていた区間の累計
         uint64_t m_FreedDroppedCount = 0;
 
         // 境目の印・送信の印・GPU の標本を守る(どれも頻度が低い)

@@ -476,7 +476,7 @@ namespace NorvesLib::Debug
                 writer.WriteUInt64(key.c_str(), droppedCount);
             }
             writer.EndObject();
-            // 解放した(終わったスレッドの)リングが捨てた区間の数と、切り出しの全スレッドとの合計
+            // 書き出す範囲で解放済みリングから欠けた区間の数と、各スレッドの欠落を含む合計
             writer.WriteUInt64("dropped_events_released_threads", snapshot.ReleasedDroppedCount);
             writer.WriteUInt64("dropped_events_total", totalDroppedEvents);
             writer.WriteUInt64("gpu_dropped_samples", snapshot.GPUDroppedCount);
