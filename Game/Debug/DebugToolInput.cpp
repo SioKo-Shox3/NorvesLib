@@ -69,7 +69,7 @@ namespace Game::Debug
         {
             m_RegisteredEngine->GetInputRouter().UnregisterController(this);
         }
-        OnInputReset();
+        ResetInputState();
         m_RegisteredEngine = nullptr;
         m_Bindings = nullptr;
     }
@@ -90,7 +90,7 @@ namespace Game::Debug
     {
         if (!CanReceiveInput())
         {
-            OnInputReset();
+            ResetInputState();
             return;
         }
         const auto& raw = m_RegisteredEngine->GetInputSystem().GetState();
@@ -165,7 +165,32 @@ namespace Game::Debug
         }
     }
 
+    DebugToolInput::ScopedPreserveStateOnReset::ScopedPreserveStateOnReset(DebugToolInput* input)
+        : m_Input(input)
+    {
+        if (m_Input != nullptr)
+        {
+            ++m_Input->m_PreserveStateOnResetDepth;
+        }
+    }
+
+    DebugToolInput::ScopedPreserveStateOnReset::~ScopedPreserveStateOnReset()
+    {
+        if (m_Input != nullptr)
+        {
+            --m_Input->m_PreserveStateOnResetDepth;
+        }
+    }
+
     void DebugToolInput::OnInputReset()
+    {
+        if (m_PreserveStateOnResetDepth == 0)
+        {
+            ResetInputState();
+        }
+    }
+
+    void DebugToolInput::ResetInputState()
     {
         if (m_RegisteredEngine == nullptr)
         {
@@ -181,7 +206,7 @@ namespace Game::Debug
 
     void DebugToolInput::OnInputFocusChanged(bool)
     {
-        OnInputReset();
+        ResetInputState();
     }
 
     bool DebugToolInput::CanReceiveInput() const

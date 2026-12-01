@@ -14,6 +14,7 @@
 #include "Core/Public/Rendering/RenderWorld.h"
 #include "Core/Public/Rendering/RenderingCoordinator.h"
 #include "Debug/DebugToolActions.h"
+#include "Debug/DebugToolInput.h"
 #include "Input/GameInputActions.h"
 
 #include <algorithm>
@@ -178,7 +179,10 @@ namespace Game::Debug
             m_Collector.ResetAll();
             // 切り替える前から押していた移動のキー・倒していたスティックを、下の受け手（シーンの自由飛行のカメラ・
             // 入力の対応表）で離した扱いにする。上書きの間は押下を消費するので、そのままだと離すまで押したままになる
-            engine->GetInputRouter().NotifyInputReset();
+            {
+                const DebugToolInput::ScopedPreserveStateOnReset preserveToolInput(m_PreservedToolInput);
+                engine->GetInputRouter().NotifyInputReset();
+            }
             engine->GetInputRouter().RegisterController(&m_Receiver, kInputPriority);
             m_RegisteredEngine = engine;
             m_bContextPushed = engine->GetInputMapper().PushContext(DebugToolActions::DebugCameraContext);
@@ -264,6 +268,7 @@ namespace Game::Debug
 
     void DebugCameraOverride::Shutdown()
     {
+        m_PreservedToolInput = nullptr;
         UnregisterInput();
         m_Collector.ResetAll();
         if (m_bEnabled)

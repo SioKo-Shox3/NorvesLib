@@ -34,6 +34,8 @@ namespace NorvesLib::Core::Engine
 
 namespace Game::Debug
 {
+    class DebugToolInput;
+
     class DebugCameraOverride
     {
     public:
@@ -50,6 +52,9 @@ namespace Game::Debug
         DebugCameraOverride& operator=(const DebugCameraOverride&) = delete;
         DebugCameraOverride(DebugCameraOverride&&) = delete;
         DebugCameraOverride& operator=(DebugCameraOverride&&) = delete;
+
+        /// 有効化時の入力取り消しで押下状態を保つ受け手を借りる。
+        void SetPreservedToolInput(DebugToolInput* input) { m_PreservedToolInput = input; }
 
         /// 有効にするときは主カメラの姿勢から始め、受け手を登録して専用の入力文脈を積む。
         /// 無効にするときは受け手と入力文脈を外し、シーンが置いた主カメラへ戻す
@@ -110,6 +115,7 @@ namespace Game::Debug
         InputReceiver m_Receiver;
         NorvesLib::Core::Rendering::CameraProxy m_SceneCamera;
         NorvesLib::Core::Engine::Engine* m_RegisteredEngine = nullptr;
+        DebugToolInput* m_PreservedToolInput = nullptr;
         bool m_bContextPushed = false;
         bool m_bEnabled = false;
     };
