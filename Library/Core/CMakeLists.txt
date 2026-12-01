@@ -247,6 +247,7 @@ set(PRIVATE_SOURCES
     Private/Platform/Windows/WindowsPlatformProcess.cpp
     Private/Platform/Windows/WindowsPlatformPaths.cpp
     Private/Platform/Windows/WindowsPlatformFile.cpp
+    Private/Platform/Windows/WindowsPlatformString.cpp
     Private/Platform/Windows/WindowsPlatformConsole.cpp
     Private/Platform/Windows/WindowsPlatformGraphics.cpp
     Private/Platform/Windows/WindowsPlatformDialog.cpp
@@ -327,6 +328,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/FrameCaptureReadbackHelper.h
     Private/Rendering/FrameCaptureReadbackHelper.cpp
     Private/Rendering/FrameCaptureHdrWriter.cpp
+    Private/Rendering/AovExport.cpp
     Private/Rendering/FrameCaptureThumbnailEncoder.cpp
     Private/Rendering/RenderGraph/RenderGraph.cpp
     Private/Rendering/RenderGraph/RenderGraphBuilder.cpp
@@ -400,6 +402,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/OverheadHeightMapMath.cpp
     Private/Rendering/DDGIVolume.cpp
     Private/Rendering/PathTracingExrOutput.cpp
+    Private/Rendering/ExrImageWriter.cpp
+    Private/Rendering/PngWriter16.cpp
     Private/Rendering/DDGIProbePass.cpp
     Private/Rendering/VolumetricsPass.cpp
     Private/Rendering/RainCurtainPass.cpp
@@ -577,6 +581,7 @@ set(PRIVATE_SOURCES
     Private/Thread/Thread.cpp
     Private/Thread/WorkStealingQueue.cpp
     # RHI
+    Private/RHI/DeviceSelectionPolicy.cpp
     Private/RHI/RHIDeviceFactory.cpp
     # RHI Vulkan
     Private/RHI/Vulkan/VulkanBuffer.cpp
@@ -712,6 +717,7 @@ set(PUBLIC_HEADERS
     Public/Platform/PlatformProcess.h
     Public/Platform/PlatformPaths.h
     Public/Platform/PlatformFile.h
+    Public/Platform/PlatformString.h
     Public/Platform/PlatformConsole.h
     Public/Platform/PlatformDialog.h
     Public/Boot/AppLauncher.h
@@ -880,6 +886,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/FramePacket.h
     Public/Rendering/FrameCaptureTypes.h
     Public/Rendering/FrameCaptureHdrWriter.h
+    Public/Rendering/AovExport.h
     Public/Rendering/FrameCaptureThumbnailEncoder.h
     Public/Rendering/RenderResourcesFwd.h
     Public/Rendering/RenderResourceContexts.h
@@ -1103,6 +1110,7 @@ set(PUBLIC_HEADERS
     Public/Thread/WorkStealingQueue.h
     # RHI
     Public/RHI/RHIDeviceDesc.h
+    Public/RHI/DeviceSelectionPolicy.h
     Public/RHI/RHIDeviceFactory.h
     Public/RHI/RHITypes.h
     Public/RHI/FormatInfo.h
@@ -1183,6 +1191,8 @@ set(PUBLIC_HEADERS
     Public/Input/CameraPath.h
     Public/Input/LightController.h
     Public/Rendering/PathTracingExrOutput.h
+    Public/Rendering/ExrImageWriter.h
+    Public/Rendering/PngWriter16.h
 )
 
 # TinyEXR v3.2.0 の C API を独立した静的ライブラリに閉じ込める。
@@ -1216,8 +1226,8 @@ target_include_directories(${MODULE_NAME}
         ${CMAKE_SOURCE_DIR}/Library/ThirdParty/tinyexr/include
 )
 
-# 表示文字列はキーだけを扱い、日本語のログは UTF-8 のコンソールにそのまま出力する。
-# Core のヘッダを使う側も実行時の文字コードを UTF-8 にそろえる。
+# NorvesLib の全ターゲット(Core・Modules・Game・Tools)の /utf-8 はここ 1 か所で付け、Core をリンクする側へ PUBLIC で届ける。
+# ThirdParty は Core をリンクしないので付かない。ソースと実行時の文字コードを UTF-8 にそろえ、日本語のログは UTF-8 のまま出す。
 if(MSVC)
     target_compile_options(${MODULE_NAME} PUBLIC $<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>)
 endif()
