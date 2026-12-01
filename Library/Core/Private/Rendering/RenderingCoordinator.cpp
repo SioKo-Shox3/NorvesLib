@@ -1937,6 +1937,48 @@ namespace NorvesLib::Core::Rendering
                         static_cast<double>(RayTracingSelectFarRadiusMeters));
     }
 
+    RayTracingSceneSubsystem::BottomLevelGeometryKey RayTracingSceneSubsystem::MakeBottomLevelGeometryKey(
+        const RayTracingSceneInstanceSnapshot& instance)
+    {
+        BottomLevelGeometryKey key;
+        key.MeshHandleId = instance.MeshHandle.Id;
+        key.SourceVertexBuffer = instance.SourceVertexBuffer.get();
+        key.SourceIndexBuffer = instance.SourceIndexBuffer.get();
+        key.VertexBufferOffsetBytes = instance.VertexBufferOffsetBytes;
+        key.IndexBufferOffsetBytes = instance.IndexBufferOffsetBytes;
+        key.MegaMeshId = instance.MegaMeshId;
+        key.IndexOffset = instance.IndexOffset;
+        key.IndexCount = instance.IndexCount;
+        key.VertexOffset = instance.VertexOffset;
+        key.VertexCount = instance.VertexCount;
+        key.VertexStride = instance.VertexStride;
+        key.bGeometryOpaque = instance.bGeometryOpaque;
+        return key;
+    }
+
+    size_t RayTracingSceneSubsystem::BottomLevelGeometryKeyHash::operator()(const BottomLevelGeometryKey& key) const
+    {
+        // 欄を順に 64 ビットへ混ぜる（splitmix64 の最終の混ぜ）
+        uint64_t hash = 0x9E3779B97F4A7C15ull;
+        auto mix = [&hash](uint64_t value)
+        {
+            uint64_t z = hash ^ (value + 0x9E3779B97F4A7C15ull + (hash << 6) + (hash >> 2));
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+            z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+            hash = z ^ (z >> 31);
+        };
+        mix(key.MeshHandleId);
+        mix(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(key.SourceVertexBuffer)));
+        mix(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(key.SourceIndexBuffer)));
+        mix(key.VertexBufferOffsetBytes);
+        mix(key.IndexBufferOffsetBytes);
+        mix(key.MegaMeshId);
+        mix((static_cast<uint64_t>(key.IndexOffset) << 32) | key.IndexCount);
+        mix((static_cast<uint64_t>(key.VertexOffset) << 32) | key.VertexCount);
+        mix((static_cast<uint64_t>(key.VertexStride) << 1) | (key.bGeometryOpaque ? 1u : 0u));
+        return static_cast<size_t>(hash);
+    }
+
     bool RayTracingSceneSubsystem::BuildAccelerationStructures(RHI::DevicePtr device,
                                                                 RHI::ICommandList& commandList,
                                                                 uint32_t frameSlot,
@@ -1981,7 +2023,6 @@ namespace NorvesLib::Core::Rendering
             return true;
         }
 
-        Container::VariableArray<BottomLevelCacheEntry> activeBottomLevels;
         Container::VariableArray<RHI::AccelerationStructureInstanceDesc> tlasInstances;
         Container::VariableArray<TopLevelInstanceKey> instanceKeys;
         instanceKeys.reserve(packet.RayTracingScene.Instances.size());
@@ -1989,6 +2030,8 @@ namespace NorvesLib::Core::Rendering
         uint32_t builtBottomLevels = 0;
         uint64_t builtTriangles = 0;
         double buildMilliseconds = 0.0;
+        // この回の番号。使った項目に印を付け、最後に印の無い（この回に使わなかった）項目を消す
+        const uint64_t useSerial = ++m_BottomLevelUseSerial;
         for (RayTracingSceneInstanceSnapshot& instance : packet.RayTracingScene.Instances)
         {
             if (!instance.SourceVertexBuffer || !instance.SourceIndexBuffer ||
@@ -1999,42 +2042,14 @@ namespace NorvesLib::Core::Rendering
                 return false;
             }
 
-            auto matchesGeometry = [&instance](const BottomLevelCacheEntry& candidate)
-            {
-                return candidate.MeshHandle == instance.MeshHandle &&
-                       candidate.SourceVertexBuffer == instance.SourceVertexBuffer &&
-                       candidate.SourceIndexBuffer == instance.SourceIndexBuffer &&
-                       candidate.VertexBufferOffsetBytes == instance.VertexBufferOffsetBytes &&
-                       candidate.IndexBufferOffsetBytes == instance.IndexBufferOffsetBytes &&
-                       candidate.MegaMeshId == instance.MegaMeshId &&
-                       candidate.IndexOffset == instance.IndexOffset &&
-                       candidate.IndexCount == instance.IndexCount &&
-                       candidate.VertexOffset == instance.VertexOffset &&
-                       candidate.VertexCount == instance.VertexCount &&
-                       candidate.VertexStride == instance.VertexStride &&
-                       candidate.bGeometryOpaque == instance.bGeometryOpaque;
-            };
-
+            // 同じ幾何の多数のインスタンスは、鍵で引いた 1 つの BLAS を共有する
+            const BottomLevelGeometryKey geometryKey = MakeBottomLevelGeometryKey(instance);
             BottomLevelCacheEntry* bottomLevel = nullptr;
-            for (BottomLevelCacheEntry& candidate : activeBottomLevels)
+            auto cached = m_BottomLevelCache.find(geometryKey);
+            if (cached != m_BottomLevelCache.end())
             {
-                if (matchesGeometry(candidate))
-                {
-                    bottomLevel = &candidate;
-                    break;
-                }
-            }
-            if (!bottomLevel)
-            {
-                for (const BottomLevelCacheEntry& candidate : m_BottomLevelCache)
-                {
-                    if (matchesGeometry(candidate))
-                    {
-                        activeBottomLevels.push_back(candidate);
-                        bottomLevel = &activeBottomLevels.back();
-                        break;
-                    }
-                }
+                cached->second.LastUsedSerial = useSerial;
+                bottomLevel = &cached->second;
             }
 
             if (!bottomLevel)
@@ -2114,8 +2129,9 @@ namespace NorvesLib::Core::Rendering
                 ++builtBottomLevels;
                 builtTriangles += primitiveCount;
 
-                activeBottomLevels.push_back(std::move(entry));
-                bottomLevel = &activeBottomLevels.back();
+                // 表の要素は挿入で動かないので、指す先をこのループの間使ってよい
+                entry.LastUsedSerial = useSerial;
+                bottomLevel = &m_BottomLevelCache.emplace(geometryKey, std::move(entry)).first->second;
             }
 
             instance.BottomLevel = bottomLevel->Structure;
@@ -2127,13 +2143,24 @@ namespace NorvesLib::Core::Rendering
             instanceKeys.push_back(TopLevelInstanceKey{instance.ObjectId, instance.ObjectInstanceIndex});
         }
 
-        m_BottomLevelCache = std::move(activeBottomLevels);
+        // この回に使わなかった BLAS を捨てる（途中で失敗した回は掃除せず、次の成功した回に任せる）
+        for (auto it = m_BottomLevelCache.begin(); it != m_BottomLevelCache.end();)
+        {
+            if (it->second.LastUsedSerial != useSerial)
+            {
+                it = m_BottomLevelCache.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
         if (builtBottomLevels > 0u)
         {
             // RT のシーンの大きさ（使っている BLAS の合計）と、この回に作った BLAS の同期の構築の時間
             uint64_t cachedTriangles = 0;
             uint64_t cachedBytes = 0;
-            for (const BottomLevelCacheEntry& entry : m_BottomLevelCache)
+            for (const auto& [geometryKeyOfEntry, entry] : m_BottomLevelCache)
             {
                 cachedTriangles += entry.IndexCount / 3u;
                 cachedBytes += entry.Structure ? entry.Structure->GetSize() : 0u;
