@@ -1434,7 +1434,7 @@ namespace NorvesLib::Core::Engine
                 if (bParsedGpu)
                 {
                     preferredGpu = parsedGpu;
-                    LOG_INFO("ApplicationProcessor boot option gpu=%d", preferredGpu);
+                    LOG_INFO("ApplicationProcessor の起動引数 gpu=%d（使う GPU の番号）", preferredGpu);
                 }
                 else
                 {
