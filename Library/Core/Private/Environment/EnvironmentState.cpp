@@ -408,10 +408,10 @@ namespace NorvesLib::Core::Environment
 
     bool LoadEnvironmentPreset(const Container::String& name, EnvironmentTarget& outTarget, Container::String* pOutError)
     {
-        return LoadEnvironmentPreset(Container::String{}, name, outTarget, pOutError);
+        return LoadEnvironmentPreset(EnvironmentDataLocation{}, name, outTarget, pOutError);
     }
 
-    bool LoadEnvironmentPreset(const Container::String& rootDirectory, const Container::String& name,
+    bool LoadEnvironmentPreset(const EnvironmentDataLocation& location, const Container::String& name,
                                EnvironmentTarget& outTarget, Container::String* pOutError)
     {
         if (pOutError)
@@ -425,7 +425,7 @@ namespace NorvesLib::Core::Environment
         }
         try
         {
-            const std::filesystem::path filePath = MakeEnvironmentFilePath(rootDirectory, path);
+            const std::filesystem::path filePath = MakeEnvironmentFilePath(location, path);
             std::error_code error;
             if (!std::filesystem::is_regular_file(filePath, error) || error)
             {

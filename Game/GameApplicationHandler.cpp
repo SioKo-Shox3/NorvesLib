@@ -501,10 +501,10 @@ namespace Game
         float s_SunSweepElapsedSeconds = 0.0f;
 #endif
 
-        String ResolveEnvironmentPresetRoot()
+        Environment::EnvironmentDataLocation ResolveEnvironmentPresetRoot()
         {
-            // 気象のプリセット・環境データは選んだ資産のルートから読む（空なら作業ディレクトリの Assets/）。
-            return NorvesLib::Core::GEngine.GetRuntimePaths().GetAssetRoot();
+            // 気象のプリセット・環境データは選んだ資産のルートから読む（資産のルートが決まらなければ作業ディレクトリの Assets/）。
+            return Environment::EnvironmentDataLocation::FromRuntimePaths(NorvesLib::Core::GEngine.GetRuntimePaths());
         }
 
         bool HasEnvironmentArguments()
@@ -3811,8 +3811,10 @@ namespace Game
             m_TextureAssetRoot = runtimePaths.GetCookedAssetRoot();
             if (m_TextureAssetRoot.empty())
             {
-                LOG_ERROR("テクスチャ資産の引数を解析できません: --texture-asset-manifest の"
-                          "クック済みの置き場が決まりません（--texture-asset-root を指定してください）");
+                LOG_ERROR("テクスチャ資産の引数を解析できません: --texture-asset-manifest=\"%s\" の"
+                          "クック済みの置き場が決まりません（マニフェストが無いか、実行ファイルの隣に Assets がありません。"
+                          "--texture-asset-root を指定してください）",
+                          m_TextureAssetManifestPath.c_str());
                 return false;
             }
             if (!m_bNoCookedTextures && !runtimePaths.GetAssetRoot().empty())

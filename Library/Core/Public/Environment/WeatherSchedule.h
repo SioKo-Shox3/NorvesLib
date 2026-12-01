@@ -56,8 +56,8 @@ namespace NorvesLib::Core::Environment
     /// 種と時刻から天候を返す。不正な設定では既定の WeatherSample を返す。
     WeatherSample WeatherAt(const WeatherScheduleSettings& settings, uint64_t seed, double timeHours);
 
-    /// 設定の名前順にプリセットを読む。失敗時は出力を変えない。
-    bool LoadWeatherPresets(const Container::String& rootDirectory, const WeatherScheduleSettings& settings,
+    /// 設定の名前順に置き場からプリセットを読む。失敗時は出力を変えない。
+    bool LoadWeatherPresets(const EnvironmentDataLocation& location, const WeatherScheduleSettings& settings,
                             Container::VariableArray<EnvironmentTarget>& outPresets, Container::String* pOutError = nullptr);
 
     /// 濡れを除く欄を混ぜ、即時に適用できる遷移先を作る。
@@ -89,7 +89,7 @@ namespace NorvesLib::Core::Environment
     bool WeatherScheduleFromJsonUtf8(Container::Span<const uint8_t> text, WeatherScheduleSettings& inOutSettings,
                                      Container::String* pOutError = nullptr);
 
-    /// 根が空なら作業ディレクトリから読み込む。失敗時は設定を変更しない。
-    bool LoadWeatherSchedule(const Container::String& rootDirectory, WeatherScheduleSettings& inOutSettings,
+    /// 置き場(根の文字列ならその下。根が空なら作業ディレクトリ)から読み込む。失敗時は設定を変更しない。
+    bool LoadWeatherSchedule(const EnvironmentDataLocation& location, WeatherScheduleSettings& inOutSettings,
                              Container::String* pOutError = nullptr);
 } // 名前空間 NorvesLib::Core::Environment

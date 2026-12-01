@@ -310,12 +310,12 @@ namespace NorvesLib::Core::Environment
         Notify(EEnvironmentChange::TargetSet);
     }
 
-    void EnvironmentSystem::SetPresetRoot(const Container::String& rootDirectory)
+    void EnvironmentSystem::SetPresetRoot(const EnvironmentDataLocation& location)
     {
-        m_PresetRoot = rootDirectory;
+        m_PresetRoot = location;
     }
 
-    const Container::String& EnvironmentSystem::GetPresetRoot() const
+    const EnvironmentDataLocation& EnvironmentSystem::GetPresetRoot() const
     {
         return m_PresetRoot;
     }

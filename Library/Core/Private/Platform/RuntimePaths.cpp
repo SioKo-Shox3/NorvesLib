@@ -143,7 +143,7 @@ namespace NorvesLib::Core::Platform
             return value;
         }
 #endif
-    } // namespace
+    } // 無名の名前空間
 
     const char* ToString(RuntimePathSource source)
     {
@@ -215,13 +215,21 @@ namespace NorvesLib::Core::Platform
             paths.m_ShaderRootSource = RuntimePathSource::Development;
         }
 
-        // cook のルート: 引数 > 実行ファイルの隣の Assets(manifest.json があるとき) > 開発の定義
+        // cook のルート: 引数 > 実行ファイルの隣の Assets(マニフェストがあるとき) > 開発の定義。
+        // マニフェストを引数で指定したときは、Assets のディレクトリと指定したマニフェストの存在で実行ファイルの隣を選ぶ。
+        const bool bHasManifestArgument = !inputs.CookedManifestArgument.empty();
+        const Container::String executableManifestPath = bHasManifestArgument
+            ? paths.ResolveExecutableRelativePath(inputs.CookedManifestArgument)
+            : paths.ResolveExecutableRelativePath("Assets/manifest.json");
+        const bool bHasExecutableCookedRoot = bHasExecutableDirectory &&
+            (!bHasManifestArgument || directoryExists(paths.ResolveExecutableRelativePath("Assets"))) &&
+            fileExists(executableManifestPath);
         if (!inputs.CookedAssetRootArgument.empty())
         {
             paths.m_CookedAssetRoot = paths.ResolveExecutableRelativePath(inputs.CookedAssetRootArgument);
             paths.m_CookedAssetRootSource = RuntimePathSource::Argument;
         }
-        else if (bHasExecutableDirectory && fileExists(paths.ResolveExecutableRelativePath("Assets/manifest.json")))
+        else if (bHasExecutableCookedRoot)
         {
             paths.m_CookedAssetRoot = paths.ResolveExecutableRelativePath("Assets");
             paths.m_CookedAssetRootSource = RuntimePathSource::ExecutableRelative;
@@ -466,4 +474,4 @@ namespace NorvesLib::Core::Platform
         }
         return NormalizeRoot(JoinPath(m_ExecutableDirectory, path));
     }
-} // namespace NorvesLib::Core::Platform
+} // 名前空間 NorvesLib::Core::Platform

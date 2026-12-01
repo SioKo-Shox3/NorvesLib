@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <utility>
 
 #include "imgui.h"
@@ -58,6 +59,20 @@ namespace Game::LevelEdit
             char buffer[32];
             std::snprintf(buffer, sizeof(buffer), "%zu", count);
             return String(buffer);
+        }
+
+        /// 既定のパスを入力欄へ写す。収まらなければ欄を空にして false を返す(途中で切れたパスへ保存しない)。
+        bool CopyDefaultPath(char* buffer, size_t bufferSize, const String& path)
+        {
+            if (path.size() >= bufferSize)
+            {
+                buffer[0] = '\0';
+                NORVES_LOG_ERROR("LevelEdit", "既定のパスが長すぎて入力欄(%zu バイト)に入りません。パスを入力してください: %s",
+                                 bufferSize, path.c_str());
+                return false;
+            }
+            std::memcpy(buffer, path.c_str(), path.size() + 1);
+            return true;
         }
 
         String GetMarkerKey(const Core::Entity& entity)
@@ -157,11 +172,10 @@ namespace Game::LevelEdit
     {
         m_Operations.SetEntityOwner(this);
         // 保存先とマスクの置き場の既定は資産のルートの下（ルートが決まらなければ作業ディレクトリの Assets/）。
+        // 入力欄に収まらないときは欄を空にし、保存の前に空の保存先として断る。
         const auto &runtimePaths = Core::GEngine.GetRuntimePaths();
-        std::snprintf(m_Path, sizeof(m_Path), "%s",
-                      runtimePaths.ResolveAssetPath(Core::Container::String("Assets/Levels/Sample/Gameplay.scene.json")).c_str());
-        std::snprintf(m_MasksPath, sizeof(m_MasksPath), "%s",
-                      runtimePaths.ResolveAssetPath(Core::Container::String("Assets/Levels/Sample/Masks")).c_str());
+        CopyDefaultPath(m_Path, sizeof(m_Path), runtimePaths.ResolveAssetPath(String("Assets/Levels/Sample/Gameplay.scene.json")));
+        CopyDefaultPath(m_MasksPath, sizeof(m_MasksPath), runtimePaths.ResolveAssetPath(String("Assets/Levels/Sample/Masks")));
     }
 
     LevelEditView::~LevelEditView()
@@ -396,6 +410,11 @@ namespace Game::LevelEdit
         }
         case ECommandType::Save:
         {
+            if (command.Text.empty())
+            {
+                SetResult("保存先が空です。保存先を入力してください", false);
+                break;
+            }
             size_t count = 0;
             String error;
             if (m_Operations.SaveMarkers(world, command.Text, &count, &error))
@@ -440,6 +459,11 @@ namespace Game::LevelEdit
         }
         case ECommandType::SavePaintMasks:
         {
+            if (command.MasksDirectory.empty())
+            {
+                SetResult("マスクの置き場が空です。置き場を入力してください", false);
+                break;
+            }
             size_t count = 0;
             String error;
             if (m_Operations.SavePaintMasks(command.MasksDirectory, &count, &error))

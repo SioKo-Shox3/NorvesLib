@@ -85,7 +85,7 @@ namespace Game::LevelEdit
         char m_PlaceKey[128] = {};
         char m_NewKey[128] = {};
         char m_FindKey[128] = {};
-        char m_Path[512] = {}; ///< 構築時に資産のルートの Levels/Sample/Gameplay.scene.json を入れる
+        char m_Path[512] = {}; ///< 構築時に資産のルートの Levels/Sample/Gameplay.scene.json を入れる(収まらなければ空)
         bool m_bDrawMarkers = true;
         LevelMarkerDebugDrawSettings m_DrawSettings;
 
@@ -94,7 +94,7 @@ namespace Game::LevelEdit
         int m_PaintValue = 0;
         NorvesLib::Modules::Gameplay::Level::LevelPaintBrush m_PaintBrush;
         NorvesLib::Modules::Gameplay::Level::LevelDrynessBaselineSettings m_DrynessSettings;
-        char m_MasksPath[512] = {}; ///< 構築時に資産のルートの Levels/Sample/Masks を入れる
+        char m_MasksPath[512] = {}; ///< 構築時に資産のルートの Levels/Sample/Masks を入れる(収まらなければ空)
         bool m_bPaintFlipZ = false;
         bool m_bDrawBrush = true;
         bool m_bContinuousPaint = false;

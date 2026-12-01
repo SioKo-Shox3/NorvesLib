@@ -3,6 +3,7 @@
 
 #include "Container/Span.h"
 #include "Container/String.h"
+#include "Environment/EnvironmentDataLocation.h"
 
 #include <cstdint>
 
@@ -45,8 +46,8 @@ namespace NorvesLib::Core::Environment
     bool SunPathFromJsonUtf8(Container::Span<const uint8_t> text, SunPathSettings& inOutSettings,
                              Container::String* pOutError = nullptr);
 
-    /** @brief 根が空なら作業ディレクトリから読み込む。失敗時は設定を変更しない。 */
-    bool LoadSunPath(const Container::String& rootDirectory, SunPathSettings& inOutSettings,
+    /** @brief 置き場(根の文字列ならその下。根が空なら作業ディレクトリ)から読み込む。失敗時は設定を変更しない。 */
+    bool LoadSunPath(const EnvironmentDataLocation& location, SunPathSettings& inOutSettings,
                      Container::String* pOutError = nullptr);
 
     /** @brief 太陽が地平線の下にあるときの月明かりと露出の下限。 */
@@ -70,8 +71,8 @@ namespace NorvesLib::Core::Environment
                             Container::String* pOutError = nullptr);
     bool NightLightFromJsonUtf8(Container::Span<const uint8_t> text, NightLightSettings& inOutSettings,
                                 Container::String* pOutError = nullptr);
-    /** @brief 根が空なら作業ディレクトリから読み込む。失敗時は設定を変更しない。 */
-    bool LoadNightLight(const Container::String& rootDirectory, NightLightSettings& inOutSettings,
+    /** @brief 置き場(根の文字列ならその下。根が空なら作業ディレクトリ)から読み込む。失敗時は設定を変更しない。 */
+    bool LoadNightLight(const EnvironmentDataLocation& location, NightLightSettings& inOutSettings,
                         Container::String* pOutError = nullptr);
 
     /** @brief 太陽高度・方位から求めた月明かりと露出の下限。 */

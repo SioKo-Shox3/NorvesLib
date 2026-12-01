@@ -496,7 +496,7 @@ namespace NorvesLib::Core::Environment
         return MakeWeatherTrack(settings, seed, track) ? SampleWeatherTrack(settings, track, timeHours) : WeatherSample{};
     }
 
-    bool LoadWeatherPresets(const Container::String& rootDirectory, const WeatherScheduleSettings& settings,
+    bool LoadWeatherPresets(const EnvironmentDataLocation& location, const WeatherScheduleSettings& settings,
                             Container::VariableArray<EnvironmentTarget>& outPresets, Container::String* pOutError)
     {
         if (pOutError)
@@ -507,7 +507,7 @@ namespace NorvesLib::Core::Environment
         for (const Container::String& name : settings.PresetNames)
         {
             EnvironmentTarget target;
-            if (!LoadEnvironmentPreset(rootDirectory, name, target, pOutError))
+            if (!LoadEnvironmentPreset(location, name, target, pOutError))
             {
                 return false;
             }
@@ -665,11 +665,11 @@ namespace NorvesLib::Core::Environment
         return ReadWeatherScheduleRoot(document.GetRoot(), inOutSettings, pOutError);
     }
 
-    bool LoadWeatherSchedule(const Container::String& rootDirectory, WeatherScheduleSettings& inOutSettings,
+    bool LoadWeatherSchedule(const EnvironmentDataLocation& location, WeatherScheduleSettings& inOutSettings,
                              Container::String* pOutError)
     {
         Container::VariableArray<uint8_t> bytes;
-        return ReadEnvironmentDataFile(rootDirectory, WeatherScheduleRelativePath, bytes, pOutError) &&
+        return ReadEnvironmentDataFile(location, WeatherScheduleRelativePath, bytes, pOutError) &&
                WeatherScheduleFromJsonUtf8({bytes.data(), bytes.size()}, inOutSettings, pOutError);
     }
 } // 名前空間 NorvesLib::Core::Environment

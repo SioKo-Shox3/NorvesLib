@@ -19,28 +19,46 @@ namespace NorvesLib::Core::Environment
         }
     } // 無名名前空間
 
-    std::filesystem::path MakeEnvironmentFilePath(const Container::String& rootDirectory, const Container::String& relativePath)
+    EnvironmentDataLocation::EnvironmentDataLocation(const Container::String& rootDirectory)
+        : m_RootDirectory(rootDirectory)
     {
-        Container::String path = relativePath;
-        if (!rootDirectory.empty())
+    }
+
+    EnvironmentDataLocation EnvironmentDataLocation::FromRuntimePaths(const Platform::RuntimePaths& paths)
+    {
+        EnvironmentDataLocation location;
+        location.m_RuntimePaths = paths;
+        location.m_bUseRuntimePaths = true;
+        return location;
+    }
+
+    Container::String EnvironmentDataLocation::Resolve(const Container::String& relativePath) const
+    {
+        if (m_bUseRuntimePaths)
         {
-            Container::String rest = relativePath;
-            if (rest.size() > 7 && (rest.substr(0, 7) == "Assets/" || rest.substr(0, 7) == "Assets\\"))
-            {
-                rest = rest.substr(7);
-            }
-            const char last = rootDirectory.back();
-            path = (last == '/' || last == '\\') ? rootDirectory + rest : rootDirectory + "/" + rest;
+            // "Assets" で始まるパスは選んだ資産のルートの下へ置く(資産のルートが決まらなければ作業ディレクトリのまま)。
+            return m_RuntimePaths.ResolveContentPath(relativePath);
         }
+        if (m_RootDirectory.empty())
+        {
+            return relativePath;
+        }
+        // std::filesystem::path(根) / 相対パス と同じく、根が区切りで終わるときは区切りを重ねない。
+        const char last = m_RootDirectory.back();
+        return (last == '/' || last == '\\') ? m_RootDirectory + relativePath : m_RootDirectory + "/" + relativePath;
+    }
+
+    std::filesystem::path MakeEnvironmentFilePath(const EnvironmentDataLocation& location, const Container::String& relativePath)
+    {
         Container::WideString widePath;
-        if (!Platform::Utf8ToWide(path, widePath))
+        if (!Platform::Utf8ToWide(location.Resolve(relativePath), widePath))
         {
             return {};
         }
         return std::filesystem::path(widePath.c_str());
     }
 
-    bool ReadEnvironmentDataFile(const Container::String& rootDirectory, const Container::String& relativePath,
+    bool ReadEnvironmentDataFile(const EnvironmentDataLocation& location, const Container::String& relativePath,
                                  Container::VariableArray<uint8_t>& outBytes, Container::String* pOutError)
     {
         if (pOutError)
@@ -49,7 +67,7 @@ namespace NorvesLib::Core::Environment
         }
         try
         {
-            const std::filesystem::path filePath = MakeEnvironmentFilePath(rootDirectory, relativePath);
+            const std::filesystem::path filePath = MakeEnvironmentFilePath(location, relativePath);
             std::error_code error;
             if (!std::filesystem::is_regular_file(filePath, error) || error)
             {
