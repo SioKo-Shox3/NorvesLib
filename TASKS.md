@@ -10526,7 +10526,7 @@
 - notes: ロードマップ 3351 行（(3) オブジェクト ID。「任意・最後」「ControlNet に seg を使う予定が無ければ作らない」）と 3484 行のリスク。選定課題 G18-S12（オブジェクト ID を作るか）は、作者の決定（必要な機能は全部やる）で作る。方式はロードマップの「専用のパスで全部を描き直す」から、10-02 の後に入った可視バッファの解決で引く方式へ変え、可視バッファを使わない経路だけ描き直す。GBuffer の Material.a は GR26 がシェーディングモデルの ID に使うので使わない。RHI に `R32_UINT`（RHITypes.h:57）と整数の attachment（`IntegerAttachmentVulkanTest`）はあるが、撮影の読み戻しが整数の形式を扱わない（`FrameCaptureReadbackHelper.cpp:629-655` は RGBA8・RGBA16F・RGBA32F・RG16F・R16F だけ）ので、既存の浮動小数の AOV の空きに整数として書く。UNCERTAIN: 解決の段で画素の記録から物（DrawParams）を引く表が今あるかは `VisibilityResolvePass.cpp` と `Common/VisibilityResolve.glsl` を読んで確かめる（無ければ記録 → 物の表を足す）。危険地帯（GBuffer・可視バッファ・capture・RenderThread）なので評価者を通す。撮影しないかぎり描画の結果を変えない。
 
 ## G18-GR104-BLAS-RECORD: 下位の加速構造（BLAS）をコマンドリストに記録して作り直し・リフィットできるようにし、キャッシュをハッシュの表にして、重い初回の構築をフレームごとの予算で分ける
-- status: todo
+- status: blocked
 - gr: GR104
 - done-when: (1) RHI: BottomLevel の Build と Update(allowUpdate)もコマンドリストに記録できるようにする(今は TLAS だけ。`VulkanCommandList::RecordTopLevelAccelerationStructureBuild`)。
   - BLAS・TLAS の記録の scratch とインスタンスの表は、呼ぶたびに作らない。コマンドリストの枠ごとの永続の輪から割り当て、足りなければ倍に作り直し、古い方は枠の完了まで保つ。
