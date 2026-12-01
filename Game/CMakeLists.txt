@@ -48,14 +48,15 @@ target_link_libraries(NorvesGameSources
 )
 target_compile_definitions(NorvesGameSources INTERFACE NORVES_GAME_AUDIO)
 
-# 既定のテクスチャの asset root。CookAssets 対象が build/CookedAssets/ へクック済みを焼く。
-# 無い間は従来どおり Assets/ のばらの元画像を読む。--texture-asset-root で上書きできる。
-string(REPLACE "\\" "/" NORVES_COOKED_ASSET_DIR "${CMAKE_BINARY_DIR}/CookedAssets")
-string(REPLACE "\\" "/" NORVES_SOURCE_ASSET_DIR "${CMAKE_SOURCE_DIR}/Assets")
-target_compile_definitions(NorvesGameSources INTERFACE
-    NORVES_COOKED_ASSET_DIR="${NORVES_COOKED_ASSET_DIR}"
-    NORVES_SOURCE_ASSET_DIR="${NORVES_SOURCE_ASSET_DIR}"
-)
+# 資産・cook の出力の場所は GEngine の RuntimePaths から実行時に決める。
+# 開発の構成だけ、エディタ寄りの既定(#if defined で閉じた箇所)のためにソースの Assets/ を定義する。
+# 配布の構成(NORVES_DISTRIBUTION_BUILD)ではソースツリーのパスを焼かない。
+if(NOT NORVES_DISTRIBUTION_BUILD)
+    string(REPLACE "\\" "/" NORVES_SOURCE_ASSET_DIR "${CMAKE_SOURCE_DIR}/Assets")
+    target_compile_definitions(NorvesGameSources INTERFACE
+        NORVES_SOURCE_ASSET_DIR="${NORVES_SOURCE_ASSET_DIR}"
+    )
+endif()
 
 # Bridge SDK は NORVES_BRIDGE_SDK_DIR が指定された構成だけで組み込む。
 #
