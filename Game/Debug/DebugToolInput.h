@@ -1,11 +1,11 @@
 ﻿#pragma once
 
 // ---------------------------------------------------------------------------
-// デバッグの道具（ポーズ・1 歩・フリーカメラ）のキーを、入力の文脈に関わらず受け取る受け手
+// デバッグの道具（ポーズ・1 歩・フリーカメラ）の押下を、入力の文脈に関わらず受け取る受け手
 //
 // 押し方は入力の対応表の Debug の文脈のアクション（DebugToolActions）が決める。対応表はいちばん上の文脈のアクションしか
 // 進めないので、Gameplay・Menu などが上に積まれた場面では Debug の文脈のアクションが届かない。この受け手は、Debug の文脈の
-// 同じアクションに今割り当てているキーの押下を、消費せずに覚えておく（Gameplay が上の場面でも、--imgui なしで切り替えられる）。
+// 同じアクションに割り当てられたキーやボタンの押下を、消費せずに覚えておく。
 // 開発ビルドだけ。
 // ---------------------------------------------------------------------------
 
@@ -14,6 +14,8 @@
 #if NORVES_BUILD_DEVELOPMENT
 
 #include "Core/Public/Input/IInputController.h"
+#include "Core/Public/Input/InputArmedState.h"
+#include "Core/Public/Input/InputBindingTypes.h"
 #include "Core/Public/Input/InputRouter.h"
 
 #include <cstddef>
@@ -60,19 +62,26 @@ namespace Game::Debug
         /// 登録を外す（何度呼んでもよい）
         void Unregister();
 
-        /// 前に読んでからこの道具のキーが押されたか。読んだら消す
+        /// 前に読んでからこの道具に割り当てられたキーやボタンが押されたか。読んだら消す
         bool ConsumePressed(ETool tool);
 
         bool OnKey(const NorvesLib::Core::Input::KeyEvent& event) override;
+        bool OnMouseButton(const NorvesLib::Core::Input::MouseButtonEvent& event) override;
+        bool OnGamepadButton(const NorvesLib::Core::Input::GamepadButtonEvent& event) override;
         void OnInputReset() override;
         const char* DebugName() const override { return "DebugToolInput"; }
 
     private:
-        /// code が Debug の文脈のその道具のアクションに割り当てたキーか
-        bool IsBoundKey(ETool tool, NorvesLib::Core::Input::KeyCode code) const;
+        bool CanReceiveInput() const;
+        void RecordPressed(const NorvesLib::Core::Input::InputPhysicalSource& source);
+        /// 押下元と現在の修飾が、Debug の文脈の道具の割り当てに合うか
+        bool MatchesBinding(ETool tool,
+                            const NorvesLib::Core::Input::InputPhysicalSource& source,
+                            NorvesLib::Core::Input::InputModifierMask modifiers) const;
 
         NorvesLib::Core::Engine::Engine* m_RegisteredEngine = nullptr;
         const NorvesLib::Core::Input::InputBindingSet* m_Bindings = nullptr;
+        NorvesLib::Core::Input::InputArmedState m_ArmedKeys;
         bool m_bPressed[static_cast<size_t>(ETool::Count)] = {};
     };
 } // namespace Game::Debug
