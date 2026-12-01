@@ -14336,3 +14336,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 フリーカメラ: カーソルを固定している間は生の移動量で向きを変える: 着地(直し 0 回)
 - U3 デバッグの道具の 3 アクションを、どの文脈が上でも入力の対応表と同じ規則で照合する: 着地(直し 0 回)
 - U4 撮影の抑止の判定を全構成で同じにし、--debug-draw-test-lines の起動では抑止しない(統合の確かめを含む): 着地(直し 0 回)
+- Done: 文字の投影は、描画が主ビューポートを描くときと同じ規則（`Viewport::GetPixelRect` の矩形と、その矩形の縦横比で `ResolveCameraLens` したカメラ）を `RenderingCoordinator::ResolvePrimarySceneViewport` で描画側と共有する。`ProjectWorldToScreen` は確定済みのカメラ（ジッタを外した射影）と、画面の画素へ換算した矩形だけを受け取り、自分では縦横比・レンズ・ビューポートの式を持たない。部分ビューポートでも文字と線の位置がそろう。
+- Done: デバッグのフリーカメラは、カーソルを固定する文脈（Gameplay など）では生の移動量（`MouseRawMoveEvent`）で、固定していない間は通常の移動で向きを変える（どちらか片方だけを数える）。
+- Done: ポーズ・1 歩・フリーカメラの 3 アクションは、Gameplay などが上の場面でも、修飾キーつきのキー・マウスのボタン・ゲームパッドのボタン（スロットも）の割り当てを、入力の対応表と同じ規則で照合する（Library の入力の対応表は変えていない）。
+- Done: 撮影の起動（`--capture-*`）でデバッグの線・重ね描き・持続の線・文字を抑止する判定を Debug・RelWithDebInfo・Release で同じにし、`--debug-draw-test-lines` を指定した起動では抑止しない（`Scripts/CaptureStartupScene.ps1 -DebugDrawTestLines` の箱の線が撮影に戻る）。
+- 確かめ: verify `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（`Game.exe` まで）、`glslc` の `line_overlay.frag` が EXIT=0、Release の設定で触った 8 本の翻訳単位を 1 本ずつコンパイルして全部 EXIT=0（警告は範囲外の `FrameUploadArena.h:207` の C4101 だけ）、`23912e752` からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致（`.harness/runs/20261201-220218/verify-u4.txt`）。確かめのビルドの構成は ImGui が OFF だったため、`ImGuiModule.cpp` は開発ビルドの定義つきの構文の検査と、ImGui を ON にした Release の単体のコンパイルで確かめた。
+- 人が見るときの見どころ: Gameplay の文脈のシーン（犬の移動の確かめのシーンなど）で F8 のフリーカメラに入り、右ドラッグで向きが変わる。Debug の文脈の `DebugFreeCamera` を `Ctrl+F8` やゲームパッドのボタンへ割り当て直しても、そのシーンで効く。`Scripts/CaptureStartupScene.ps1 -DebugDrawTestLines` の撮影に箱の線が写る。
+- Next: 見た目と操作の確かめは `G18-GR99-CHECK`。既定のキー F6・F7・F8 は仮。
+- Notes: 文字の投影に当てるフリーカメラの姿勢は、ImGui の描画（PostUpdate）が OnPreRender より先に走るため、前のフレームに書いた値になる（フリーカメラを動かしている間は文字が 1 フレーム遅れる）。試験は作らない・回さない決まりにより、試験は足していない。
