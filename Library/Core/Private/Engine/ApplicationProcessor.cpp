@@ -2157,11 +2157,16 @@ namespace NorvesLib::Core::Engine
 
     bool ApplicationProcessor::IsSimulationStepPaused() const
     {
+#if NORVES_BUILD_DEVELOPMENT
         return m_bSimulationStepPaused;
+#else
+        return false;
+#endif
     }
 
     bool ApplicationProcessor::RequestSimulationSteps(uint32_t steps)
     {
+#if NORVES_BUILD_DEVELOPMENT
         // 受けた要求は全部の歩数を残す。足すと上限を超える要求は、残りを変えずに断る
         if (!m_bSimulationStepPaused || steps == 0 || m_PendingSimulationSteps > kMaxPendingSimulationSteps ||
             steps > kMaxPendingSimulationSteps - m_PendingSimulationSteps)
@@ -2170,18 +2175,29 @@ namespace NorvesLib::Core::Engine
         }
         m_PendingSimulationSteps += steps;
         return true;
+#else
+        (void)steps;
+        return false;
+#endif
     }
 
     uint32_t ApplicationProcessor::GetPendingSimulationSteps() const
     {
+#if NORVES_BUILD_DEVELOPMENT
         return m_PendingSimulationSteps;
+#else
+        return 0;
+#endif
     }
 
     bool ApplicationProcessor::ShouldAdvanceWorld(bool bBridgeAdvance) const
     {
-        return bBridgeAdvance
-            && !GEngine->GetSimulationPauseState().IsWorldPaused()
-            && (!m_bSimulationStepPaused || m_PendingSimulationSteps > 0);
+        const bool bWorldAdvance = bBridgeAdvance && !GEngine->GetSimulationPauseState().IsWorldPaused();
+#if NORVES_BUILD_DEVELOPMENT
+        return bWorldAdvance && (!m_bSimulationStepPaused || m_PendingSimulationSteps > 0);
+#else
+        return bWorldAdvance;
+#endif
     }
 
     int ApplicationProcessor::Run()
@@ -3178,6 +3194,7 @@ namespace NorvesLib::Core::Engine
     {
         // GameMode がこのフレーム中にポーズを切り替えた場合は、次のフレームから反映する。
         const bool bWorldAdvance = ShouldAdvanceWorld(bBridgeAdvance);
+#if NORVES_BUILD_DEVELOPMENT
         // デバッグのポーズ中に歩数が残っていれば、このフレームは固定ステップ 1 つ分だけ進める（1 Tick = 1 固定ステップ）
         const bool bDebugStep = m_bSimulationStepPaused && bWorldAdvance;
         const uint32_t fixedRate = m_FixedStepScheduler->GetRate();
@@ -3185,6 +3202,10 @@ namespace NorvesLib::Core::Engine
             ? static_cast<int64_t>(1'000'000'000ull / fixedRate)
             : rawDeltaNanoseconds;
         const float frameSeconds = bDebugStep ? m_FixedStepScheduler->GetDeltaSeconds() : deltaTime;
+#else
+        const int64_t frameNanoseconds = rawDeltaNanoseconds;
+        const float frameSeconds = deltaTime;
+#endif
         auto& timeSystem = GEngine->GetTimeSystem();
         if (timeSystem.BeginFrame(frameNanoseconds, frameSeconds, bWorldAdvance) != TimeSystemResult::Success)
         {
@@ -3205,10 +3226,14 @@ namespace NorvesLib::Core::Engine
         timing.Rate = m_FixedStepScheduler->GetRate();
         timing.InputNanoseconds = times.PhysicsDeltaNanoseconds;
         timing.StartRemainderScaledUnits = m_FixedStepScheduler->GetRemainderScaledUnits();
+#if NORVES_BUILD_DEVELOPMENT
         // デバッグのポーズ中は、コマ送りを受けたフレームだけ GameMode も固定ステップ 1 つ分の秒で進める
         // （シーンの物体を止める。ポーズの解除とフリーカメラは handler の OnUpdate で毎フレーム読む）
         const bool bDebugHold = m_bSimulationStepPaused && !bDebugStep;
         if (bBridgeAdvance && !bDebugHold)
+#else
+        if (bBridgeAdvance)
+#endif
         {
             // Bridge が進む間は、ゲーム内ポーズ中も GameMode の状態機械を進める。
             RunFrameStage(EFrameStage::PreSimulation, times.Unscaled, handler);
@@ -3228,6 +3253,7 @@ namespace NorvesLib::Core::Engine
             GEngine->GetWorld().TickWhenPaused(elapsedSeconds);
             GEngine->GetStreamingSystem().Update();
         }
+#if NORVES_BUILD_DEVELOPMENT
         const FixedStepAdvanceResult result = bDebugStep
             ? AdvanceDebugFixedStep(&timing)
             : AdvanceFixedSimulation(times.PhysicsDeltaNanoseconds, bWorldAdvance, &timing);
@@ -3239,6 +3265,11 @@ namespace NorvesLib::Core::Engine
         const float interpolationAlpha = m_bSimulationStepPaused
             ? 1.0f
             : static_cast<float>(result.RemainderScaledUnits) / 1'000'000'000.0f;
+#else
+        const FixedStepAdvanceResult result =
+            AdvanceFixedSimulation(times.PhysicsDeltaNanoseconds, bWorldAdvance, &timing);
+        const float interpolationAlpha = static_cast<float>(result.RemainderScaledUnits) / 1'000'000'000.0f;
+#endif
         (void)GEngine->GetWorld().SetRenderInterpolationAlpha(interpolationAlpha);
         if (bWorldAdvance)
         {
@@ -3337,6 +3368,7 @@ namespace NorvesLib::Core::Engine
         return result;
     }
 
+#if NORVES_BUILD_DEVELOPMENT
     FixedStepAdvanceResult ApplicationProcessor::AdvanceDebugFixedStep(FixedStepFrameTiming* timing)
     {
         // 止めた扱いで呼び、走っているか・持ち主のスレッドかだけを確かめる（この呼び出しは余りを変えない）
@@ -3356,6 +3388,7 @@ namespace NorvesLib::Core::Engine
         }
         return result;
     }
+#endif
 
     void ApplicationProcessor::RunFixedSteps(uint64_t steps)
     {

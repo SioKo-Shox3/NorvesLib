@@ -150,8 +150,10 @@ namespace NorvesLib::Core::Engine
         bool ShouldAdvanceWorld(bool bBridgeAdvance) const;
         /// 固定ステップを steps 回走らせる（1 歩: FixedBegin → FixedModulePre → FixedTick → FixedModulePost → FixedEnd）
         void RunFixedSteps(uint64_t steps);
+#if NORVES_BUILD_DEVELOPMENT
         /// デバッグのコマ送り: スケジューラの蓄積を通さず固定ステップを 1 回だけ走らせる（余りは変えない）
         FixedStepAdvanceResult AdvanceDebugFixedStep(FixedStepFrameTiming* timing);
+#endif
 
         /// フレームの段（設計 1.7）。1 フレームの中で走る順
         enum class EFrameStage : uint8_t
@@ -222,9 +224,11 @@ namespace NorvesLib::Core::Engine
         bool m_HapticsFailureWarned = false;
         uint64_t m_InputFocusConnectionSerial = 0;
         Container::TUniquePtr<FixedStepScheduler> m_FixedStepScheduler;
+#if NORVES_BUILD_DEVELOPMENT
         // デバッグのポーズと、ポーズ中に進める残りの歩数（GameThread）
         bool m_bSimulationStepPaused = false;
         uint32_t m_PendingSimulationSteps = 0;
+#endif
         // フレームの段（handler・GameMode・粒子・モジュール・スクリプトの前後処理）。World の段とは別のスケジューラに置く。
         // handler の OnUpdate の中のシーンの切り替えなどが World のスケジューラへ系を登録するので、
         // それを World の段の最中（登録を拒む）に呼ばないため。行は持たない
