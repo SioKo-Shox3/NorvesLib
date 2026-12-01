@@ -1371,27 +1371,36 @@ namespace NorvesLib::Core::Engine
         bool bFilmGrainRequested = false;
         Rendering::PathTracingSequenceFrameSettings pathTracingSequenceFrame;
         const VariableArray<String> &args = config.Arguments;
-#if NORVES_BUILD_DEVELOPMENT
-        // 撮影の起動（--capture-*）では、デバッグの線と文字を出さない
+        // 撮影の起動（--capture-*）では、デバッグの線と文字を抑止する
         {
             const String capturePrefix = TEXT("--capture-");
             bool bCaptureLaunch = false;
+            bool bDebugDrawTestLines = false;
             for (const String& argument : args)
             {
                 if (argument.size() >= capturePrefix.size() &&
                     argument.substr(0, capturePrefix.size()) == capturePrefix)
                 {
                     bCaptureLaunch = true;
-                    break;
+                }
+                // 撮影で箱の線を確認できるように、ここで Game の起動引数も照合する
+                else if (argument == TEXT("--debug-draw-test-lines"))
+                {
+                    bDebugDrawTestLines = true;
                 }
             }
-            NorvesLib::Core::GEngine.GetDebugDraw().SetSuppressed(bCaptureLaunch);
-            if (bCaptureLaunch)
+
+            const bool bSuppressDebugDraw = bCaptureLaunch && !bDebugDrawTestLines;
+            NorvesLib::Core::GEngine.GetDebugDraw().SetSuppressed(bSuppressDebugDraw);
+            if (bSuppressDebugDraw)
             {
                 LOG_INFO("撮影の起動なのでデバッグの線と文字を出さない");
             }
+            else if (bCaptureLaunch)
+            {
+                LOG_INFO("--debug-draw-test-lines が指定されたので撮影でもデバッグの線と文字の抑止を解除する");
+            }
         }
-#endif
         int windowWidth = config.WindowWidth;
         int windowHeight = config.WindowHeight;
         bool bWindowBackground = config.bWindowBackground;
