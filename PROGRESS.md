@@ -14333,3 +14333,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 見どころ: `--imgui` で Engine Statistics の「デバッグ表示」を開き、`--renderer=path-tracing` でもコンボに `PresentationColor` が出ないこと。複数のビューを描くシーンで `--debug-overlay=Nope.Texture` のとき `DEBUG_OVERLAY_MISSING` が 1 回だけ出ること。`--debug-overlay=GBuffer.Depth:heat:-3e38,3e38` で全面が Turbo の中央の色になること。起動の流れと各シーンの見た目は、選ばないかぎり変わらない（パスを登録しない）。
 - Next: 風・濡れ・草の状態・シェルの数・雨の遮蔽などは、各機能のパスが `<機能>.<中身>` の名前で RenderGraph にテクスチャを公開すれば、この表示で見られる。
 - Notes: 実行枠が NorvesLib-6 から NorvesLib-3 へ移ったため、前の枠で返った単位の差分はパッチに保存して当て直した。
+- U14 グラフが名前を公開したパスの番号を覚え、選ばないフレームの候補を差し込み位置より前に公開された名前に限る: 着地(直し 0 回)

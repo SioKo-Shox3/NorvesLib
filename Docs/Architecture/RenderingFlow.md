@@ -74,7 +74,7 @@ GameThread から RenderThread へ渡るのは `FramePacket` に複製された 
 
 - `--imgui` で起動し、Engine Statistics の「デバッグ表示」の欄を開く。コンボの候補は、同じフレームの全ビューで `DebugOverlayPass` より前に宣言されたパスが公開したテクスチャの名前。重複を除いて名前順に並べ、次に名前を収集したフレームで公開するため、収集が続く間は 1 フレーム遅れて出る。RenderThread は欄を開いている間だけ名前を集める。対象は後段の束にオーバーレイがあるビュー。形と範囲もそこで変えられる。
   - 選択中は `DebugOverlayPass::Declare` の冒頭で写した名前を使う。パストレースの経路でオーバーレイ自身が作って公開する `PresentationColor` や、後続パスが公開する名前は候補に入らない。
-  - 選ばないフレームはパスを登録せず、グラフにあるテクスチャ名をすべて使う。後続の DebugDraw と Letterbox は公開済みの `PresentationColor` に書き足すだけで、表示を担う PresentationPass も名前を公開しないため、差し込み位置で読める名前と同じ一覧になる。
+  - 選ばないフレームはパスを登録しない。統計が有効な構成では、グラフが名前ごとに初めて公開したパスの番号を記録し、SceneView は差し込み位置より前に公開された名前だけを使う（差し込み位置は、グラフのパス数から後段の束でオーバーレイより後ろの有効なパスと表示用パスの数を引いて求める）。選択の有無で同じ候補になり、オーバーレイより後ろのパスが初めて公開する名前は候補から外れる。
 - 起動引数は `--debug-overlay=<名前>[:rgb|heat|vector][:最小,最大]`。形と範囲を省くと `rgb`・`0,1`。形だけを省くときは `<名前>:最小,最大` と書く（形は `rgb`）。名前は完全一致のほか、`.` を除いて同じなら合う（`GBufferVelocity` は `GBuffer.Velocity`）。空の名前・空白を含む名前・知らない形・不正な範囲（カンマ 1 つで区切った有限の小数で、最小 < 最大）は無視する。受け付けたときは `DEBUG_OVERLAY_OPTION`、不正なときは `DEBUG_OVERLAY_OPTION_INVALID` をログに出す。指定例は `--debug-overlay=GBufferVelocity:0,0.01`、`--debug-overlay=GBufferVelocity:vector:0,0.01`、`--debug-overlay=GBuffer.Depth:heat:0,1`。
 - 起動引数の解析は純関数 `ParseDebugOverlaySpec`（`Rendering/DebugOverlay.h`）。
 

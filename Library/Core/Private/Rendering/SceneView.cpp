@@ -1311,11 +1311,31 @@ namespace NorvesLib::Core::Rendering
 #if NORVES_ENABLE_STATS
             DebugOverlayPass *debugOverlayPass = FindDebugOverlayPass(GetPostProcessStack());
             const bool bDebugOverlayActive = context.DebugOverlay && context.DebugOverlay->IsActive();
+            const uint32_t presentationPassCount = context.PresentationGraphPass ? 1u : 0u;
+            uint32_t afterSlotCount = presentationPassCount;
+            bool bStackHasNativePass = false;
             if (debugOverlayPass)
             {
                 debugOverlayPass->BeginFrame(bDebugOverlayActive ? *context.DebugOverlay : DebugOverlaySelection{},
                                              bDebugOverlayActive && context.DebugOverlayTextureNames != nullptr);
                 debugOverlayPass->SetEnabled(bDebugOverlayActive);
+
+                bool bAfterOverlay = false;
+                for (const auto& postPass : GetPostProcessStack()->GetPasses())
+                {
+                    if (postPass && postPass->IsEnabled())
+                    {
+                        bStackHasNativePass = bStackHasNativePass || dynamic_cast<IRenderGraphPass*>(postPass.get());
+                        if (bAfterOverlay)
+                        {
+                            ++afterSlotCount;
+                        }
+                    }
+                    if (postPass.get() == debugOverlayPass)
+                    {
+                        bAfterOverlay = true;
+                    }
+                }
             }
 #endif
             View::Render(context);
@@ -1329,12 +1349,16 @@ namespace NorvesLib::Core::Rendering
                 Container::VariableArray<Container::String> debugOverlayNames;
                 if (!bDebugOverlayActive)
                 {
-                    // 選ばないフレームはパスを登録しない。後続の DebugDraw と Letterbox は Upscale が公開済みの
-                    // PresentationColor に書き足すだけで、PresentationPass も名前を公開しない。
-                    // そのため、グラフにある全ての名前が差し込み位置で読める名前と一致する。
-                    context.Graph->ForEachNamedTexture([&debugOverlayNames](const Identity &name) {
-                        debugOverlayNames.push_back(Container::String(name.GetView()));
-                    });
+                    // 選ばないフレームはパスを登録せず、グラフに記録した初回公開のパス番号で差し込み位置より前の名前に限る。
+                    // 選択の有無で同じ候補になり、後ろのパスが初めて公開する名前は候補から外れる。
+                    const uint32_t passesAfterSlot = bStackHasNativePass ? afterSlotCount : presentationPassCount;
+                    const uint32_t passCount = context.Graph->GetPassCount();
+                    const uint32_t slotIndex = passCount >= passesAfterSlot ? passCount - passesAfterSlot : 0;
+                    context.Graph->ForEachNamedTexturePublishedBefore(
+                        slotIndex, [&debugOverlayNames](const Identity& name)
+                        {
+                            debugOverlayNames.push_back(Container::String(name.GetView()));
+                        });
                 }
                 if (!bDebugOverlayActive || debugOverlayPass->TakeInputTextureNames(debugOverlayNames))
                 {
