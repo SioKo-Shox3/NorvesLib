@@ -1273,8 +1273,11 @@ if(NORVES_HAS_SLANG)
     target_compile_definitions(${MODULE_NAME} PRIVATE NORVES_HAS_SLANG)
 endif()
 
+# Vulkan設定
+target_compile_definitions(${MODULE_NAME} PRIVATE VULKAN_HPP_NO_EXCEPTIONS)
+
 # 配布の構成はソースツリーの絶対パスを焼かない（資産・シェーダー・cook の出力は実行ファイルの隣か起動引数から決める）。
-# 開発の構成だけ、ソースツリーと build のパスを実行時の場所の既定として定義する。
+# 開発の構成だけ、ソースツリーと build のパスを実行時の場所の既定として定義する。読むのは RuntimePaths.cpp だけ。
 option(NORVES_DISTRIBUTION_BUILD "ソースツリーのパスを焼かない配布の構成" OFF)
 if(NOT NORVES_DISTRIBUTION_BUILD)
     # シェーダーアセットディレクトリ（ソースからランタイムコンパイル用）
@@ -1285,25 +1288,19 @@ if(NOT NORVES_DISTRIBUTION_BUILD)
     set(NORVES_ASSET_DIR "${CMAKE_SOURCE_DIR}/Assets")
     string(REPLACE "\\" "/" NORVES_ASSET_DIR "${NORVES_ASSET_DIR}")
 
-    # Vulkan設定
     target_compile_definitions(${MODULE_NAME}
         PRIVATE
-            VULKAN_HPP_NO_EXCEPTIONS
             NORVES_SHADER_DIR="${NORVES_SHADER_DIR}"
             NORVES_ASSET_DIR="${NORVES_ASSET_DIR}"
     )
 
-    # cook の出力のディレクトリ（開発の構成の既定。読むのは RuntimePaths.cpp だけなので、そのファイルにだけ定義する）
+    # cook の出力のディレクトリ（そのファイルにだけ定義する）
     string(REPLACE "\\" "/" NORVES_COOKED_ASSET_DIR "${CMAKE_BINARY_DIR}/CookedAssets")
     set_source_files_properties(Private/Platform/RuntimePaths.cpp
         PROPERTIES COMPILE_DEFINITIONS "NORVES_COOKED_ASSET_DIR=\"${NORVES_COOKED_ASSET_DIR}\""
     )
 else()
-    # Vulkan設定
-    target_compile_definitions(${MODULE_NAME}
-        PRIVATE
-            VULKAN_HPP_NO_EXCEPTIONS
-    )
+    # 配布の構成の印。Core を使う側(Game など)にも見せる
     target_compile_definitions(${MODULE_NAME} PUBLIC NORVES_BUILD_DISTRIBUTION=1)
 endif()
 
