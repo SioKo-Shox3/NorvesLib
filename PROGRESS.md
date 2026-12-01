@@ -14302,3 +14302,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
 - Notes: 写しの間の上書きなどで「ここより前は捨てた」境を決められないリングは、そのリングの欠落を全部数える（このときだけ範囲の外の欠落も入りうる）。
 - U12 レビュー済みの U11 のパッチを当て、Debug の Game のビルドとタスクの verify を通す: 着地(直し 0 回)
+## G19-GR109-TIMELINE-TRACE（2026-12-02、run 20261202-080234 の反復 1。判断役の判断による直し）
+- Done: `FrameTimeline` の秒数の範囲・切り出しの順・上限での解放の累計を直した。(1) 秒数の範囲の始まりを、書き出しの時刻から秒数を引いた実際の QPC にした（4 ms の刻みへ切り上げない）。CPU の区間・フレームの境目・GPU の送信の印はこの時刻で選び、目印の表は始まりを含む刻みから引く。リングの使い回し・回収の列の上限での解放・解放したリングの目印の刈り取りは、始まりを含む刻みより前だけを窓の外とみなす。始まりが書き出しの時刻を追い越して全部を飛ばす分岐は消した。(2) `Snapshot` はリングの登録・回収を守る鍵の中で、まず時刻とフレーム番号を取り、その後に各リングの `Head` を読む。(3) 回収の列の上限で、窓の中の区間を持つリングの記憶を手放すとき、溢れていた区間に加えてまだ残っていた区間も、捨てた区間の累計（統計の窓の「捨てた区間の総数」）へ 1 回だけ足す。ヘッダーの説明を今の動きに合わせ、競合で許す誤差 3 種を書いた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで。`FrameTimeline.cpp` からの警告・エラー 0。リンクの LNK4099 は前からの shaderc の PDB の欠け）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`・ファイルと配線の確かめ（PowerShell）が終了コード 0。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、2 つのファイルは UTF-8 BOM・CRLF のまま。
+- 人が見るときの見どころ: Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:10` で起動し、10 秒より長く動かしてから終えて JSON を Perfetto で開く。区間・Frame n の印・GPU のフレームが、書き出しの 10 秒前から欠けずに始まること（先頭の数 ms が抜けないこと）。短いスレッドを多く作って終えるシーンの後では、統計の窓の「捨てた区間の総数」が JSON の `dropped_events_released_threads` を下回らないこと。撮影・計測・起動の確かめは回さない決まり。
+- Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
+- Notes: 既知の限界（読み手と書き手が重なったときだけ許す誤差。done-when (1) の (a)〜(c)）: (a) 読み取りの間に目印の表が書き換わり範囲の境を決められないリングは、範囲の外で捨てた区間も数える（多く数える側）。(b) 書き出しの時刻とフレーム番号を取った後に公開され、読んだ `Head` に入らなかった区間は、それより前に終わっていても入れず、捨てた数にも数えない。(c) 秒数の範囲の始まりを含む 4 ms の刻みの中で捨てた区間は、範囲の外でも数えることがある（多く数える側）。
+- Notes: 既知の限界（直さずに残す）: 上限で解放したリングは時刻の目印の表（約 256 KB）を窓から出るまで持ち続ける。`--perf-timeline=off` でも GameThread の名前付けでそのリング（約 1.7 MB）を確保する。スレッドの記録が破棄された後に、同じスレッドの後の thread_local や静的オブジェクトの破棄の中から区間を書くと、そのリングは回収されずに残る（プロセスの終了間際だけ）。`Scripts/ConvertTraceToChrome.py --help` に argparse の既定の英語の見出しが残る。
+- Notes: このタスクのブランチの `TASKS.md` の自分の項目が、判断役が書き換えた done-when（統合ブランチの版）になっていなかったので、統合ブランチの版にそろえた（差は status の行だけ）。
