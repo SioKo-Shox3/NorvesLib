@@ -1053,6 +1053,42 @@ namespace
         return true;
     }
 
+    // --gpu=<0 以上の整数>（使う GPU の番号。物理デバイスの列挙の順）。範囲の外かは GPU を列挙するまで分からないので、ここでは見ない。
+    bool TryParseGpuOption(const String& argument, int32_t& outIndex, bool& bMatched)
+    {
+        const String prefix = TEXT("--gpu=");
+        bMatched = argument.size() >= prefix.size() &&
+                   argument.substr(0, prefix.size()) == prefix;
+        if (!bMatched)
+        {
+            return false;
+        }
+
+        const String value = argument.substr(prefix.size());
+        if (value.empty())
+        {
+            return false;
+        }
+
+        int32_t parsed = 0;
+        for (const auto character : value)
+        {
+            if (character < TEXT('0') || character > TEXT('9'))
+            {
+                return false;
+            }
+            const int32_t digit = static_cast<int32_t>(character - TEXT('0'));
+            if (parsed > (INT32_MAX - digit) / 10)
+            {
+                return false;
+            }
+            parsed = parsed * 10 + digit;
+        }
+
+        outIndex = parsed;
+        return true;
+    }
+
     // --sw-raster-max-px=<正の数>（ソフトウェアラスタへ振り分けるクラスタの画面上の半径（画素）のしきい値）
     bool TryParseSwRasterMaxPixelsOption(const String& argument, float& outMaxPixels, bool& bMatched)
     {
@@ -1375,6 +1411,8 @@ namespace NorvesLib::Core::Engine
         }
         uint64_t masterSeed = 0u;
         bool bSeedFromArgument = false;
+        // 使う GPU の番号。-1 は自動（最後に現れた --gpu= が効く）。
+        int32_t preferredGpu = -1;
         for (size_t i = 0; i < args.size(); ++i)
         {
             bool bMatchedSeed = false;
@@ -1385,6 +1423,23 @@ namespace NorvesLib::Core::Engine
                 if (!bParsedSeed)
                 {
                     LOG_WARNING("ApplicationProcessor の起動引数 --seed を無視します。uint64 の範囲の10進整数を指定してください");
+                }
+            }
+
+            bool bMatchedGpu = false;
+            int32_t parsedGpu = -1;
+            const bool bParsedGpu = TryParseGpuOption(args[i], parsedGpu, bMatchedGpu);
+            if (bMatchedGpu)
+            {
+                if (bParsedGpu)
+                {
+                    preferredGpu = parsedGpu;
+                    LOG_INFO("ApplicationProcessor boot option gpu=%d", preferredGpu);
+                }
+                else
+                {
+                    preferredGpu = -1;
+                    LOG_WARNING("ApplicationProcessor の起動引数 --gpu を無視します。0 以上の整数（GPU の番号）を指定してください");
                 }
             }
 
@@ -1868,10 +1923,36 @@ namespace NorvesLib::Core::Engine
             RHI::RHIDeviceDesc deviceDesc;
             deviceDesc.Api = config.Api;
             deviceDesc.bEnableValidation = config.bEnableRHIValidation;
+            deviceDesc.PreferredDevice = preferredGpu;
 
-            m_Device = RHI::CreateRHIDevice(deviceDesc);
+            RHI::RHIDeviceCreateFailure deviceFailure;
+            m_Device = RHI::CreateRHIDevice(deviceDesc, &deviceFailure);
             if (!m_Device)
             {
+                if (deviceFailure.bNoSuitableDevice)
+                {
+                    // 適合する GPU が無い。ランチャーが窓を出して終了コード 3 で終えるよう、致命的なエラーの写しに入れる。
+                    // 巻き戻しは写しが既にあるときは GEngine から取り直さないので、ここで入れた値が残る。
+                    m_FatalErrorSnapshot = {};
+                    m_FatalErrorSnapshot.Kind = FatalErrorKind::NoSuitableGpu;
+                    m_FatalErrorSnapshot.Message = deviceFailure.Reason;
+                    m_FatalErrorSnapshot.DetectedGpuNames = deviceFailure.DetectedDeviceNames;
+                    m_bHasFatalErrorSnapshot = true;
+
+                    String joinedNames;
+                    for (size_t nameIndex = 0; nameIndex < deviceFailure.DetectedDeviceNames.size(); ++nameIndex)
+                    {
+                        if (nameIndex > 0)
+                        {
+                            joinedNames += "; ";
+                        }
+                        joinedNames += deviceFailure.DetectedDeviceNames[nameIndex];
+                    }
+                    NORVES_LOG_ERROR("Engine", "FATAL_ERROR kind=%s gpus=%zu names=\"%s\"",
+                                     ToString(FatalErrorKind::NoSuitableGpu),
+                                     deviceFailure.DetectedDeviceNames.size(),
+                                     joinedNames.c_str());
+                }
                 LOG_ERROR("Failed to initialize RHI");
                 return false;
             }

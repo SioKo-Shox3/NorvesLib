@@ -218,18 +218,48 @@ namespace NorvesLib::Core::Boot
 
         if (hasFatalError)
         {
+            const bool noSuitableGpu = fatalError.Kind == Engine::FatalErrorKind::NoSuitableGpu;
+            // 適合する GPU が無いときは 3 で終える。自動の台本が「起動できた（0）」「落ちた（1）」と取り違えないよう、別の値にする。
+            const int fatalExitCode = noSuitableGpu ? 3 : 1;
             const bool suppressDialog = ShouldSuppressFatalErrorDialog(config);
-            NORVES_LOG_ERROR("AppLauncher", "FATAL_ERROR_EXIT kind=%s dialog=%s log=\"%s\"",
-                             Engine::ToString(fatalError.Kind), suppressDialog ? "suppressed" : "shown", logFullPath.c_str());
+            NORVES_LOG_ERROR("AppLauncher", "FATAL_ERROR_EXIT kind=%s dialog=%s log=\"%s\" exit_code=%d",
+                             Engine::ToString(fatalError.Kind), suppressDialog ? "suppressed" : "shown", logFullPath.c_str(),
+                             fatalExitCode);
 
             if (!suppressDialog)
             {
-                const bool gpuError = fatalError.Kind == Engine::FatalErrorKind::GpuDeviceLost ||
-                                      fatalError.Kind == Engine::FatalErrorKind::GpuOutOfMemory;
-                const char8_t* messageText = gpuError
-                                                 ? u8"GPU ドライバーのエラーでゲームを終了します。"
-                                                 : u8"予期しないエラーでゲームを終了します。";
-                Container::String message(reinterpret_cast<const char*>(messageText));
+                Container::String message;
+                if (noSuitableGpu)
+                {
+                    // 必要な環境と検出した GPU を並べ、利用者が自分の機体で動かない理由を分かるようにする。
+                    message = reinterpret_cast<const char*>(u8"このゲームを動かせる GPU が見つからないため終了します。\n"
+                                                            u8"必要な環境: Vulkan 1.2 に対応した GPU\n"
+                                                            u8"検出した GPU: ");
+                    if (fatalError.DetectedGpuNames.empty())
+                    {
+                        message += reinterpret_cast<const char*>(u8"なし");
+                    }
+                    else
+                    {
+                        for (size_t nameIndex = 0; nameIndex < fatalError.DetectedGpuNames.size(); ++nameIndex)
+                        {
+                            if (nameIndex > 0)
+                            {
+                                message += reinterpret_cast<const char*>(u8"、");
+                            }
+                            message += fatalError.DetectedGpuNames[nameIndex];
+                        }
+                    }
+                }
+                else
+                {
+                    const bool gpuError = fatalError.Kind == Engine::FatalErrorKind::GpuDeviceLost ||
+                                          fatalError.Kind == Engine::FatalErrorKind::GpuOutOfMemory;
+                    const char8_t* messageText = gpuError
+                                                     ? u8"GPU ドライバーのエラーでゲームを終了します。"
+                                                     : u8"予期しないエラーでゲームを終了します。";
+                    message = reinterpret_cast<const char*>(messageText);
+                }
                 if (!logFullPath.empty())
                 {
                     message += reinterpret_cast<const char*>(u8"\nログ: ");
@@ -238,7 +268,7 @@ namespace NorvesLib::Core::Boot
                 Platform::ShowFatalErrorDialog(reinterpret_cast<const char*>(u8"エラー"), message.c_str());
             }
 
-            return 1;
+            return fatalExitCode;
         }
 
         return exitCode;
