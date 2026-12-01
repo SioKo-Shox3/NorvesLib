@@ -10241,7 +10241,7 @@
 - notes: 要件 `#### GR107` の受け入れ確認の「ティア別の実測」「視覚の記録」（ロードマップ 4050〜4051 行）。ロードマップは Release と `RunPerfBudget.ps1` で測ると書くが、計測は RelWithDebInfo（AGENTS.md の絶対規則 8）で、今ある撮影の metrics（`CaptureScene.ps1` の gpu_timing）で測る。目標 4 ms は「必ず下限まで下がる」ための値で、意味のある目標ではない（収まりと振動の無さだけを見る）。ティアの数値を直すのは記録を見た人の決定の後（ここでは表の値を変えない）。SCN-MEGA の 100 万本の計測・G12-GR108-PERF-CHECK とは場面も問いも違い、重ねない。比べの道具が無ければ、撮影の PNG を `Library/ThirdParty/flip` の実装（`RenderingPerceptualDiffTest` が使う）で比べる手順を PROGRESS に書く。
 
 ## G19-GR110-RUNTIME-PATHS: 資産・シェーダー・ユーザーデータの場所を実行ファイルからの相対で決める RuntimePaths を作り、コンパイル時に焼いたソースツリーの絶対パスの使い方を全部置き換える
-- status: done
+- status: doing
 - after: G19-GR123-UTF8-PATHS, G8-GR76-SAVE-STORAGE, G8-GR76-STATE-AUTOSAVE, G8-GR76-SETTINGS, G8-GR76-RESET-LIFETIME
 - gr: GR110
 - needs-gr: GR76
