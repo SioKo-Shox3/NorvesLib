@@ -2648,7 +2648,7 @@ namespace NorvesLib::Core::Rendering
         }
         if (!m_ShaderManager.Initialize(m_Device.get(), shaderRoot))
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Failed to initialize ShaderManager");
+            NORVES_LOG_ERROR("RenderingCoordinator", "ShaderManager を初期化できません");
             return false;
         }
 

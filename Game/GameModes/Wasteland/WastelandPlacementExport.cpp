@@ -4,6 +4,7 @@
 #include "Core/Public/Engine/NorvesEngine.h"
 #include "Core/Public/FileStream/FileStream.h"
 #include "Core/Public/Logging/LogMacros.h"
+#include "Core/Public/Platform/PlatformFile.h"
 #include "Core/Public/Platform/RuntimePaths.h"
 #include "Core/Public/Text/JsonDocument.h"
 
@@ -12,7 +13,6 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 
 using namespace NorvesLib::Core;
 using namespace NorvesLib::Core::Container;
@@ -136,16 +136,13 @@ namespace Game::GameModes::WastelandPlacementExport
         bool LoadRegions(VariableArray<RegionBox> &outRegions, String &outError)
         {
             const String path = ResolvePath(String(kRegionsRelativePath));
-            std::ifstream stream(path.c_str(), std::ios::binary | std::ios::ate);
-            const std::streamoff size = stream ? static_cast<std::streamoff>(stream.tellg()) : 0;
-            if (size <= 0)
+            // 非 ASCII の資産のルートでも開けるよう、UTF-8 のパスのまま読む。
+            VariableArray<uint8_t> bytes;
+            if (!Platform::ReadFileBytes(path, bytes).bSuccess || bytes.empty())
             {
                 outError = String("読めません: ") + path;
                 return false;
             }
-            VariableArray<uint8_t> bytes(static_cast<size_t>(size));
-            stream.seekg(0, std::ios::beg);
-            stream.read(reinterpret_cast<char *>(bytes.data()), size);
             size_t start = 0;
             if (bytes.size() >= 3 && bytes[0] == 0xEFu && bytes[1] == 0xBBu && bytes[2] == 0xBFu)
             {

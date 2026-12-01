@@ -10,6 +10,7 @@
 #include "Core/Public/Logging/LogMacros.h"
 #include "Core/Public/Object/Entity.h"
 #include "Core/Public/Object/World.h"
+#include "Core/Public/Platform/PlatformFile.h"
 #include "Core/Public/Platform/RuntimePaths.h"
 #include "Core/Public/Rendering/ProceduralMeshGenerator.h"
 #include "Core/Public/Rendering/RenderResources.h"
@@ -23,7 +24,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <fstream>
 #include <utility>
 
 using namespace NorvesLib::Core;
@@ -49,20 +49,14 @@ namespace Game::GameModes::WastelandCommonLight
 
         bool ReadFileBytes(const String &path, VariableArray<uint8_t> &outBytes)
         {
-            std::ifstream stream(path.c_str(), std::ios::binary | std::ios::ate);
-            if (!stream)
+            // 非 ASCII の資産のルートでも開けるよう、UTF-8 のパスのまま読む。
+            VariableArray<uint8_t> bytes;
+            if (!Platform::ReadFileBytes(path, bytes).bSuccess || bytes.empty())
             {
                 return false;
             }
-            const std::streamoff size = stream.tellg();
-            if (size <= 0)
-            {
-                return false;
-            }
-            outBytes.resize(static_cast<size_t>(size));
-            stream.seekg(0, std::ios::beg);
-            stream.read(reinterpret_cast<char *>(outBytes.data()), size);
-            return static_cast<bool>(stream);
+            outBytes = std::move(bytes);
+            return true;
         }
 
         /// 0 以上の有限の数（無い・負・非有限なら false）
