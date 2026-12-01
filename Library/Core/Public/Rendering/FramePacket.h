@@ -443,6 +443,9 @@ namespace NorvesLib::Core::Rendering
         /** @brief デバッグライン頂点スナップショット（GameThreadで生成、RenderThreadで読み取り専用） */
         Container::VariableArray<DebugLineVertex> DebugLineVertices;
 
+        /** @brief 深度を無視して重ねるデバッグの線の頂点（GameThread で生成、RenderThread で読み取り専用） */
+        Container::VariableArray<DebugLineVertex> DebugOverlayLineVertices;
+
         /** @brief 描画統計スナップショット（GameThreadで生成、RenderThreadで読み取り専用） */
         FrameStatsSnapshot Stats;
 
@@ -524,6 +527,7 @@ namespace NorvesLib::Core::Rendering
             ImpostorShadowAtlases.clear();
             ImpostorBatchRange = CommandRange{};
             DebugLineVertices.clear();
+            DebugOverlayLineVertices.clear();
             Stats = FrameStatsSnapshot{};
             GeneratedDrawCommandCount = 0;
             Views.clear();

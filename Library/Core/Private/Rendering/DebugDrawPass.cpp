@@ -96,6 +96,16 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
+        m_LineOverlayFragmentShader = context.ShaderMgr->LoadShader("line_overlay.frag", RHI::ShaderStage::Pixel);
+        if (!m_LineOverlayFragmentShader)
+        {
+            NORVES_LOG_ERROR("DebugDrawPass", "重ね描きの線のピクセルシェーダーを読めなかった");
+            m_LineVertexShader.reset();
+            m_LineFragmentShader.reset();
+            m_Device = nullptr;
+            return false;
+        }
+
         RHI::SamplerDesc samplerDesc;
         samplerDesc.filterMin = RHI::FilterMode::Point;
         samplerDesc.filterMag = RHI::FilterMode::Point;
@@ -109,6 +119,7 @@ namespace NorvesLib::Core::Rendering
             NORVES_LOG_ERROR("DebugDrawPass", "Failed to create scene depth sampler");
             m_LineVertexShader.reset();
             m_LineFragmentShader.reset();
+            m_LineOverlayFragmentShader.reset();
             m_Device = nullptr;
             return false;
         }
@@ -121,6 +132,7 @@ namespace NorvesLib::Core::Rendering
             m_PointSampler.reset();
             m_LineVertexShader.reset();
             m_LineFragmentShader.reset();
+            m_LineOverlayFragmentShader.reset();
             m_Device = nullptr;
             return false;
         }
@@ -141,9 +153,11 @@ namespace NorvesLib::Core::Rendering
         m_RenderPass.reset();
         m_Framebuffer.reset();
         m_Pipeline.reset();
+        m_OverlayPipeline.reset();
         m_PointSampler.reset();
         m_LineVertexShader.reset();
         m_LineFragmentShader.reset();
+        m_LineOverlayFragmentShader.reset();
         m_DescriptorSetLayout.reset();
         m_PresentationColorHandle = {};
         m_SceneDepthHandle = {};
@@ -171,10 +185,14 @@ namespace NorvesLib::Core::Rendering
         m_PresentationColorHandle = {};
         m_SceneDepthHandle = {};
 
+        // 深度ありの列と重ね描きの列が両方空なら、何も描かない（既定の画面を変えない）
         const ViewRenderContext* context = builder.GetContext();
+        const bool bHasTestedLines =
+            context && context->SnapshotDebugLineVertices && !context->SnapshotDebugLineVertices->empty();
+        const bool bHasOverlayLines =
+            context && context->SnapshotDebugOverlayLineVertices && !context->SnapshotDebugOverlayLineVertices->empty();
         if (!context ||
-            !context->SnapshotDebugLineVertices ||
-            context->SnapshotDebugLineVertices->empty() ||
+            (!bHasTestedLines && !bHasOverlayLines) ||
             !context->GetActiveCamera())
         {
             builder.PreserveInsertionOrder();
@@ -219,7 +237,10 @@ namespace NorvesLib::Core::Rendering
     void DebugDrawPass::Execute(RenderGraphResources& resources, ViewRenderContext& context)
     {
         const Container::VariableArray<DebugLineVertex>* vertices = context.SnapshotDebugLineVertices;
-        if (!vertices || vertices->empty())
+        const Container::VariableArray<DebugLineVertex>* overlayVertices = context.SnapshotDebugOverlayLineVertices;
+        const bool bHasTestedLines = vertices && !vertices->empty();
+        const bool bHasOverlayLines = overlayVertices && !overlayVertices->empty();
+        if (!bHasTestedLines && !bHasOverlayLines)
         {
             return;
         }
@@ -266,12 +287,28 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
-        const uint64_t uploadBytes = static_cast<uint64_t>(vertices->size()) * sizeof(DebugLineVertex);
-        const FrameUploadAllocation vertexAllocation =
-            frameResources->AllocateUploadData(vertices->data(), uploadBytes, FrameUploadUsage::Vertex);
-        if (!vertexAllocation.IsValid())
+        FrameUploadAllocation vertexAllocation;
+        if (bHasTestedLines)
         {
-            return;
+            const uint64_t uploadBytes = static_cast<uint64_t>(vertices->size()) * sizeof(DebugLineVertex);
+            vertexAllocation =
+                frameResources->AllocateUploadData(vertices->data(), uploadBytes, FrameUploadUsage::Vertex);
+            if (!vertexAllocation.IsValid())
+            {
+                return;
+            }
+        }
+        FrameUploadAllocation overlayVertexAllocation;
+        if (bHasOverlayLines)
+        {
+            const uint64_t overlayUploadBytes =
+                static_cast<uint64_t>(overlayVertices->size()) * sizeof(DebugLineVertex);
+            overlayVertexAllocation = frameResources->AllocateUploadData(
+                overlayVertices->data(), overlayUploadBytes, FrameUploadUsage::Vertex);
+            if (!overlayVertexAllocation.IsValid())
+            {
+                return;
+            }
         }
 
         // デバッグの線は TAA と Upscale の後に描くので、投影のサブピクセルのジッタを外したカメラで描く（線が揺れない）。
@@ -323,16 +360,42 @@ namespace NorvesLib::Core::Rendering
         scissor.bottom = std::min(static_cast<int32_t>(presentationColorTexture->GetHeight()),
                                   static_cast<int32_t>(std::lround(static_cast<float>(scissor.bottom) / colorToDepthY)));
 
-        context.EnqueueFrameCommand(FrameCommand::CreateDebugDrawLineList(
-            m_RenderPass,
-            m_Framebuffer,
-            viewport,
-            scissor,
-            m_Pipeline,
-            descriptorSet,
-            vertexAllocation.Buffer,
-            vertexAllocation.Offset,
-            static_cast<uint32_t>(vertices->size())));
+        if (bHasTestedLines)
+        {
+            context.EnqueueFrameCommand(FrameCommand::CreateDebugDrawLineList(
+                m_RenderPass,
+                m_Framebuffer,
+                viewport,
+                scissor,
+                m_Pipeline,
+                descriptorSet,
+                vertexAllocation.Buffer,
+                vertexAllocation.Offset,
+                static_cast<uint32_t>(vertices->size())));
+        }
+
+        if (bHasOverlayLines)
+        {
+            if (bHasTestedLines)
+            {
+                // 1 つ目の描画パスの終わりで描画先は ShaderResource へ移るので、2 つ目の前に RenderTarget へ戻す
+                // （描画パスの LoadOp は Load なので、1 つ目の線は消えない）
+                context.EnqueueTextureBarrier(presentationColorTexture,
+                                              RHI::ResourceState::ShaderResource,
+                                              RHI::ResourceState::RenderTarget);
+            }
+            // 重ね描きの線は深度ありの線の後に描く（いつも上に出る）。定数と記述子セットは同じものを使う
+            context.EnqueueFrameCommand(FrameCommand::CreateDebugDrawLineList(
+                m_RenderPass,
+                m_Framebuffer,
+                viewport,
+                scissor,
+                m_OverlayPipeline,
+                descriptorSet,
+                overlayVertexAllocation.Buffer,
+                overlayVertexAllocation.Offset,
+                static_cast<uint32_t>(overlayVertices->size())));
+        }
     }
 
     bool DebugDrawPass::PrepareResources(uint32_t width,
@@ -342,7 +405,8 @@ namespace NorvesLib::Core::Rendering
         if (!m_Device ||
             !presentationColorTexture ||
             !m_LineVertexShader ||
-            !m_LineFragmentShader)
+            !m_LineFragmentShader ||
+            !m_LineOverlayFragmentShader)
         {
             return false;
         }
@@ -353,7 +417,8 @@ namespace NorvesLib::Core::Rendering
             !RenderPassSignatureEquals(m_RenderPassSignature, signature) ||
             !m_RenderPass ||
             !m_Framebuffer ||
-            !m_Pipeline;
+            !m_Pipeline ||
+            !m_OverlayPipeline;
 
         m_PresentationColorTexture = presentationColorTexture;
         if (!bResourcesChanged)
@@ -364,6 +429,7 @@ namespace NorvesLib::Core::Rendering
         m_RenderPass.reset();
         m_Framebuffer.reset();
         m_Pipeline.reset();
+        m_OverlayPipeline.reset();
         m_RenderPassSignature = {};
 
         RHI::RenderPassDesc renderPassDesc;
@@ -446,6 +512,17 @@ namespace NorvesLib::Core::Rendering
         if (!m_Pipeline)
         {
             NORVES_LOG_ERROR("DebugDrawPass", "Failed to create debug draw pipeline");
+            return false;
+        }
+
+        // 重ね描きは同じ設定で、ピクセルシェーダーだけを深度を読まないものにする
+        RHI::GraphicsPipelineDesc overlayPipelineDesc = pipelineDesc;
+        overlayPipelineDesc.pixelShader = m_LineOverlayFragmentShader;
+        m_OverlayPipeline = m_Device->CreateGraphicsPipeline(overlayPipelineDesc);
+        if (!m_OverlayPipeline)
+        {
+            NORVES_LOG_ERROR("DebugDrawPass", "重ね描きのデバッグの線のパイプラインを作れなかった");
+            m_Pipeline.reset();
             return false;
         }
 

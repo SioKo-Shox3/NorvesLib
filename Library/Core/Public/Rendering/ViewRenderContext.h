@@ -841,6 +841,9 @@ namespace NorvesLib::Core::Rendering
         /** @brief デバッグライン頂点スナップショット（FramePacket::DebugLineVerticesを指す） */
         const Container::VariableArray<DebugLineVertex> *SnapshotDebugLineVertices = nullptr;
 
+        /** @brief 深度を無視して重ねるデバッグの線の頂点のスナップショット（FramePacket::DebugOverlayLineVertices を指す） */
+        const Container::VariableArray<DebugLineVertex> *SnapshotDebugOverlayLineVertices = nullptr;
+
         /** @brief 草・低木の株の束と風のスナップショット（FramePacket::Scene.Foliage を指す） */
         const FoliageScene *SnapshotFoliage = nullptr;
 
