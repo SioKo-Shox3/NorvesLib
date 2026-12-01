@@ -14548,3 +14548,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 見た目と操作の確かめは `G18-GR99-CHECK`。既定のキー F6・F7・F8 は仮。
 - Notes: Release の入力設定は Debug の 3 アクションを持たないので、開発ビルドで変えた 3 アクションの割り当ては、Release で入力設定を保存すると消える見込み（未確認）。
 - U13 レビュー済みのパッチを当て、Release の入力設定で保存の正本を読み込んだまま持つ: 着地(直し 0 回)
+- U12 Release の重ね描きの列の後始末を開発ビルドの中に置き、タスク全体の確かめを回す: 着地(直し 0 回)

@@ -218,7 +218,12 @@ size_t PersistentDebugDrawQueue::GetLineCount() const
 
 Container::VariableArray<DebugLineVertex>& DebugDrawQueue::GetVertexList(DebugDrawDepth depth)
 {
+#if NORVES_BUILD_DEVELOPMENT
     return depth == DebugDrawDepth::Overlay ? m_OverlayVertices : m_Vertices;
+#else
+    (void)depth;
+    return m_Vertices;
+#endif
 }
 
 bool DebugDrawQueue::ReserveVertices(DebugDrawDepth depth, size_t vertexCount)
@@ -228,22 +233,29 @@ bool DebugDrawQueue::ReserveVertices(DebugDrawDepth depth, size_t vertexCount)
         return false;
     }
 
+#if NORVES_BUILD_DEVELOPMENT
     const bool bOverlay = depth == DebugDrawDepth::Overlay;
-#if !NORVES_BUILD_DEVELOPMENT
+    bool& bWarned = bOverlay ? m_bOverlayCapacityWarned : m_bCapacityWarned;
+#else
     // 重ね描きの列は開発ビルドだけ（Release は第 2 のパイプラインを持たないので積まない）
-    if (bOverlay)
+    if (depth == DebugDrawDepth::Overlay)
     {
         return false;
     }
+    bool& bWarned = m_bCapacityWarned;
 #endif
-    bool& bWarned = bOverlay ? m_bOverlayCapacityWarned : m_bCapacityWarned;
     // 一度溢れた列は、Clear までの残りの形を（入る大きさでも）捨てる
     if (bWarned)
     {
         return false;
     }
+#if NORVES_BUILD_DEVELOPMENT
     Container::VariableArray<DebugLineVertex>& vertices = GetVertexList(depth);
     const size_t maxVertices = bOverlay ? kMaxDebugOverlayLineVertices : kMaxDebugLineVertices;
+#else
+    Container::VariableArray<DebugLineVertex>& vertices = m_Vertices;
+    const size_t maxVertices = kMaxDebugLineVertices;
+#endif
     if (vertexCount <= maxVertices && vertices.size() <= maxVertices - vertexCount)
     {
         return true;
@@ -605,9 +617,13 @@ void DebugDrawQueue::AddCircle(const Math::Vector3& center, const Math::Vector3&
 void DebugDrawQueue::Clear()
 {
     m_Vertices.clear();
+#if NORVES_BUILD_DEVELOPMENT
     m_OverlayVertices.clear();
+#endif
     m_bCapacityWarned = false;
+#if NORVES_BUILD_DEVELOPMENT
     m_bOverlayCapacityWarned = false;
+#endif
 }
 
 const Container::VariableArray<DebugLineVertex>& DebugDrawQueue::GetVertices() const
@@ -700,7 +716,9 @@ void DebugDrawQueue::SetSuppressed(bool bSuppressed)
     if (bSuppressed)
     {
         m_Vertices.clear();
+#if NORVES_BUILD_DEVELOPMENT
         m_OverlayVertices.clear();
+#endif
     }
 }
 
