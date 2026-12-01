@@ -96,13 +96,18 @@ norves_escape_string(NORVES_BUILD_INFO_CONFIG "${NORVES_BUILD_CONFIG}")
 
 file(MAKE_DIRECTORY "${NORVES_OUTPUT_DIR}")
 
-# 生成する .cpp は ASCII だけにする
+# 生成する .cpp は ASCII だけにする。
+# NorvesBuildIdMarker は exe に残すビルド ID の印。Scripts/ArchiveReleaseSymbols.ps1 が exe から読み、控えの JSON と照合する
+# (控えだけ新しく、exe は前のビルドのままという組を拒むため)。参照するコードの無い Release でも exe に残るよう、
+# Library/Core/CMakeLists.txt が Core を使うリンクに /INCLUDE で記号を足す。
 string(CONFIGURE [=[
 #include "Diagnostics/BuildInfo.h"
 
 #ifndef NORVES_BUILD_CONFIG_NAME
 #define NORVES_BUILD_CONFIG_NAME ""
 #endif
+
+extern "C" const char NorvesBuildIdMarker[] = "NORVES_BUILD_ID=@NORVES_BUILD_INFO_ID@";
 
 namespace NorvesLib::Core::Diagnostics
 {
@@ -124,7 +129,7 @@ namespace NorvesLib::Core::Diagnostics
 
     const char* GetBuildIdString()
     {
-        return "@NORVES_BUILD_INFO_ID@";
+        return NorvesBuildIdMarker + (sizeof("NORVES_BUILD_ID=") - 1);
     }
 }
 ]=] _norves_cpp_content @ONLY)
