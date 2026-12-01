@@ -14137,3 +14137,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: 反復 1 の再検証が `--expect` の行で落ちた原因は、判断役が書き換えた done-when・verify・paths が統合ブランチだけに入り、このタスクのブランチの `TASKS.md` が書き換え前（試験と `--expect` を求める版）のままだったこと。自分の項目を統合ブランチの版にそろえた（差は status の行だけ）。実装は反復 1 のまま変えていない。
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで。エラー 0）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`・ファイルと配線の確かめ（powershell の 1 行）が終了コード 0。
 - 人が見るときの見どころ: 反復 1 の記録のとおり。Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:5` を付けて起動し、終了後の JSON を Perfetto で開く。統計の窓の書き出しのボタン。GPU のトラックは今は `--trace` を併用したときだけ出る。撮影・計測・起動の確かめは回さない決まり。
+- U6 評価の差し戻し 6 件の直しを確かめて仕上げ、Debug の Game のビルドと verify を通す: 着地(直し 1 回)

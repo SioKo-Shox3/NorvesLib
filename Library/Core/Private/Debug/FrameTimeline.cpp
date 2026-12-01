@@ -334,6 +334,7 @@ namespace NorvesLib::Debug
         // 書き手の居ないリングに残る区間のうち、直近の既定のフレームの窓の中のものを数える。m_Mutex の中で呼ぶ
         uint64_t CountRetainedEventsInWindow(const Detail::FrameTimelineRing& ring, uint64_t currentFrame)
         {
+            const uint64_t firstFrame = currentFrame >= FrameTimelineDefaultFrameWindow ? currentFrame - FrameTimelineDefaultFrameWindow + 1u : 0u;
             const uint64_t head = ring.Head.Load(std::memory_order_acquire);
             const uint64_t begin = head > FrameTimelineRingCapacity ? head - FrameTimelineRingCapacity : 0u;
             uint64_t count = 0;
@@ -341,7 +342,7 @@ namespace NorvesLib::Debug
             {
                 FrameTimelineEvent event;
                 LoadSlotEvent(ring.Slots[index & RingIndexMask], event);
-                if (event.FrameNumber + FrameTimelineDefaultFrameWindow >= currentFrame)
+                if (event.FrameNumber >= firstFrame)
                 {
                     ++count;
                 }
@@ -374,7 +375,7 @@ namespace NorvesLib::Debug
 
             FrameTimelineEvent newest;
             LoadSlotEvent(ring.Slots[(head - 1u) & RingIndexMask], newest);
-            return newest.FrameNumber + FrameTimelineDefaultFrameWindow < currentFrame;
+            return currentFrame >= FrameTimelineDefaultFrameWindow && newest.FrameNumber <= currentFrame - FrameTimelineDefaultFrameWindow;
         }
 
         // 区間を StartTicks の昇順・同じなら EndTicks の降順(親が子より先)に並べる
