@@ -27,24 +27,24 @@ GPU の選定（`RHI::Detail::SelectPhysicalDevice`）は、次を全部満た�
 - 物理デバイスの API の版が Vulkan 1.2 以上（インスタンスも `VK_API_VERSION_1_2` で作る）
 - グラフィックスのキューを持つキュー族と、`eCompute` を持つキュー族の両方。Vulkan ではグラフィックスに対応する実装が両方を兼ねるキュー族を必ず持つため、通常は同じキュー族を使う。`eCompute` を持つキュー族がなければ `no_required_queues` で候補から外す。
 - デバイスの拡張 `VK_KHR_swapchain`
-- 機能 `samplerAnisotropy`・`fillModeNonSolid`
+- 機能 `samplerAnisotropy`
 
 インスタンスの拡張は `VK_KHR_surface` と `VK_KHR_win32_surface`（Windows）。検証レイヤーを使うときだけ `VK_EXT_debug_utils` も足す。
 
 ### 論理デバイスで無条件に有効にする機能
 
-論理デバイスを作るとき（`VulkanDevice::CreateLogicalDevice`）に、物理デバイスの対応を見ずに有効にする機能は次の 2 つだけ。
-
-- `samplerAnisotropy`（上の必須の条件で確かめている）
-- `fillModeNonSolid`（描画側が初期化時にワイヤーフレームのパイプライン（`PolygonMode::Line`）を作るため、選定の必須の条件で確かめている）
+論理デバイスを作るとき（`VulkanDevice::CreateLogicalDevice`）に、物理デバイスの対応を見ずに有効にする機能は `samplerAnisotropy` だけ。上の必須の条件で対応を確かめている。
 
 ### 対応しているときだけ有効にする機能
 
-次は物理デバイスが対応しているときだけ有効にする（無くても論理デバイスは作れる）。無いときにどの描画が使えなくなるかは、機能ごとにはまだ確かめていない。
+次は物理デバイスが対応しているときだけ有効にする（無くても論理デバイスは作れる）。
 
+- `fillModeNonSolid` は対応している GPU で有効にする。無い場合は、ログに `GPU_FEATURE_FALLBACK feature=fillModeNonSolid` を 1 回出す。`VulkanDevice::CreateGraphicsPipeline` は線（`PolygonMode::Line`）と点（`PolygonMode::Point`）のパイプラインを塗り（`PolygonMode::Fill`）で作る。この GPU ではワイヤーフレームのデバッグ表示も塗りになる。
 - `VkPhysicalDeviceFeatures`: `drawIndirectFirstInstance`・`multiDrawIndirect`・`shaderInt64`・`textureCompressionBC`・`fragmentStoresAndAtomics`・`geometryShader`・`shaderStorageImageExtendedFormats`・`imageCubeArray`
 - sparse（部分常駐）テクスチャ: `sparseBinding`・`sparseResidencyImage2D`・`sparseResidencyAliased`・`shaderResourceResidency`・`shaderResourceMinLod`。sparse の結び付けに使えるキューの族があり、`sparseBinding` と `timelineSemaphore` に対応するときだけ、`timelineSemaphore` と一緒に有効にする
 - `VkPhysicalDeviceVulkan12Features`: `drawIndirectCount`・`bufferDeviceAddress`・`shaderSampledImageArrayNonUniformIndexing`。`shaderBufferInt64Atomics`・`shaderSharedInt64Atomics` は `shaderInt64` を有効にできたときだけ
+
+`fillModeNonSolid` 以外の機能が無いときにどの描画が使えなくなるかは、機能ごとにはまだ確かめていない。
 
 ## 任意の拡張と、無いときの振る舞い
 
@@ -105,7 +105,7 @@ GR109 の計測と、GR88（BC 圧縮）・GR105（VRAM の予算）の後に埋
   - 選んだ結果を `GPU_SELECT index=<N> reason="..."`
   - 選んだ GPU を `GPU_SELECTED index=<N> name="..." type=<discrete|integrated|virtual|cpu|other> vram_mib=<MiB> driver=<版>` の 1 行
     `driver=` と `GPU_DRIVER` の `version=` には、NVIDIA は上位から 10・8・8・6 ビットの 4 成分、Windows の Intel は上位 18 ビットと下位 14 ビットの 2 成分（例 `101.5500`）、それ以外は Vulkan の版の詰め方に従う 3 成分を、ドットで区切って出す。
-  - 落とした理由の札: `no_required_queues`・`no_swapchain`・`no_sampler_anisotropy`・`no_fill_mode_non_solid`・`api_below_1_2`・`integrated_not_allowed`
+  - 落とした理由の札: `no_required_queues`・`no_swapchain`・`no_sampler_anisotropy`・`api_below_1_2`・`integrated_not_allowed`
 
 ## 適合する GPU が無いとき
 
@@ -127,3 +127,5 @@ GR109 の計測と、GR88（BC 圧縮）・GR105（VRAM の予算）の後に埋
 - ログには `FATAL_ERROR kind=NoSuitableGpu gpus=<個数> names="..."` と `FATAL_ERROR_EXIT kind=NoSuitableGpu ... exit_code=3` が出る。
 
 物理デバイスの列挙自体が失敗した場合（メモリ不足など）は `GPU_ENUMERATE_FAILED` を記録し、通常の初期化失敗として扱う。この場合は終了コード 3 を返さない。
+
+デバイスの拡張の列挙（`vkEnumerateDeviceExtensionProperties`）に失敗した場合も、`GPU_EXTENSION_ENUMERATE_FAILED` を記録し、通常の初期化失敗として扱う。GPU の候補を作るときも、選んだ GPU の任意の拡張を選定したり能力を検出したりするときも、この失敗で終了コード 3 は返さない。
