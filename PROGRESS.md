@@ -14478,3 +14478,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G18-GR102-CHECK(書き出した画像の確かめと PT・R8 の EXR の不変の確かめ)。広い正射影の PFM の深度の直しは G18-GR102-CHECK-P1。
 - Notes: 2 回目の差し戻しの直しの節にある「シェーダー側も倍精度の逆行列を使う」直しは、この節で書き出し用の記録だけに戻した(シェーダー側は元の値)。
 - U8 書き出しの引数を --capture-aov 無しで単独に付けたときも警告する: 着地(直し 0 回)
+
+## G18-GR102-AOV-EXPORT の 4 回目の差し戻しの直し(2026-12-02、run 20261202-030228 の反復 2、完了)
+- Done: 書き出しの引数(`--aov-export=`・`--depth-png-mapping=`・`--depth-near=`・`--depth-far=`)を `--capture-aov` 無しで付けたとき、写像・近遠の引数だけを単独で付けた場合(項目が無く値も正しいので `IsAnyRequested()` が false・`bValid` が true)も警告が出るようにした。`ApplicationProcessor.cpp` の起動引数の走査で `TryParseAovExportArgument` が引数を 1 つでも読んだかを `bAovExportArgumentSeen` に持ち、走査の後の警告の条件を「`--capture-aov` が無く、書き出しの引数を読んだ」にした(値の正誤・項目の有無に関わらず 1 回だけ警告し、設定は既定に戻す)。Game の側は同じ引数を `--capture-aov` があるときだけ複数視点の撮影へ渡すので、警告は ApplicationProcessor の 1 か所で出る。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で、`ApplicationProcessor.cpp` を再コンパイルして `Game.exe` のリンクまで通った(`.harness/relay/G18-GR102-AOV-EXPORT-U8-verify.txt`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(7 行追加・2 行削除)。
+- 人が見るときの見どころ: `--depth-near=2` だけを付けて起動したとき、ログに「--aov-export・--depth-png-mapping・--depth-near・--depth-far は --capture-aov と併せたときだけ効くので無視する」の警告が 1 回出ること(撮影・起動の確かめは回さない決まり)。
+- Next: G18-GR102-CHECK(書き出した画像の確かめと PT・R8 の EXR の不変の確かめ)。広い正射影の PFM の深度の直しは G18-GR102-CHECK-P1。
+- Notes: 規約の正本は `AovExport.h` の doc コメントと 3 回目の差し戻しの直しの節。最初の節にある「法線の軸を (n·Right, …) とする」「depth_dist を画角の式で出し正射影は z」の記述と、2 回目の節の「シェーダー側も倍精度の逆行列を使う」は古い。
