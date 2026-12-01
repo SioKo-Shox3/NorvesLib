@@ -67,18 +67,18 @@ GameThread から RenderThread へ渡るのは `FramePacket` に複製された 
 - 表示したい量（風・濡れ・草の状態・シェルの数・雨の遮蔽など）は、各機能のパスがその名前で RenderGraph にテクスチャを公開する（`RenderGraphBuilder::PublishTexture`、または名前つきの `WriteTexture`）だけで表示できる。表示の側（パス・シェーダー・ImGui）は直さない。
 - 名前は `<機能>.<中身>` の形にし、定数は `RenderGraphResourceNames.h` に置く（既存の例: `GBuffer.Velocity`・`GBuffer.Normal`・`Lighting.SpecularReflectance`）。これからの例: `Wind.Field`・`Wetness.Mask`・`Grass.State`・`Shell.Count`・`Rain.Occlusion`。
 - 1 チャンネルの量は r に、2 成分のベクトルは xy に入れておくと、`heat`・`vector` の形でそのまま見られる。
-- 表示できるのは、浮動小数で標本にできる 2D のテクスチャ（UNORM・FLOAT・深度）。整数・ステンシル付きの深度・キューブ・3D・配列・シェーダーから読めない用途のテクスチャは描かない。
-- 選べるのは `DebugOverlayPass` より前（Upscale まで）に宣言されたパスが公開した名前だけ。
+- 表示できるのは、浮動小数で標本にできる 2D のテクスチャ（UNORM・FLOAT・深度）と符号なし整数の 2D のテクスチャ（`R32_UINT` など）。符号なし整数は `debug_overlay_uint.frag` が `usampler2D` で読み、単精度に変換して同じ方法で色にする。2^24 を超える値には丸めが入る。ステンシル付きの深度・キューブ・3D・配列・シェーダーから読めない用途のテクスチャは描かない。
+- 選べるのは `DebugOverlayPass` より前に宣言されたパスが公開した名前だけ（遅延描画では Upscale まで、パストレースでは ToneMapping まで）。
 
 ### 選び方
 
-- ImGui: `--imgui` で起動し、Engine Statistics の「デバッグ表示」の欄を開く。コンボにそのフレームに公開された名前の一覧が出る（一覧は欄を開いている間だけ RenderThread が集める）。形と範囲もそこで変えられる。
-- 起動引数: `--debug-overlay=<名前>[:rgb|heat|vector][:最小,最大]`。形と範囲を省くと `rgb`・`0,1`。名前は完全一致のほか、`.` を除いて同じなら合う（`GBufferVelocity` は `GBuffer.Velocity`）。空の名前・空白を含む名前・知らない形・不正な範囲（カンマ 1 つで区切った有限の小数で、最小 < 最大）は拒否してログに出し、無視する。例: `--debug-overlay=GBufferVelocity:vector:0,0.01`、`--debug-overlay=GBuffer.Depth:heat:0,1`。
+- `--imgui` で起動し、Engine Statistics の「デバッグ表示」の欄を開く。コンボには同じフレームの全ビューが公開した名前を重複なく名前順に並べた一覧が 1 フレーム遅れて出る。RenderThread は欄を開いている間だけ名前を集める。形と範囲もそこで変えられる。
+- 起動引数は `--debug-overlay=<名前>[:rgb|heat|vector][:最小,最大]`。形と範囲を省くと `rgb`・`0,1`。形だけを省くときは `<名前>:最小,最大` と書く（形は `rgb`）。名前は完全一致のほか、`.` を除いて同じなら合う（`GBufferVelocity` は `GBuffer.Velocity`）。空の名前・空白を含む名前・知らない形・不正な範囲（カンマ 1 つで区切った有限の小数で、最小 < 最大）は拒否してログに出し、無視する。指定例は `--debug-overlay=GBufferVelocity:0,0.01`、`--debug-overlay=GBufferVelocity:vector:0,0.01`、`--debug-overlay=GBuffer.Depth:heat:0,1`。
 - 起動引数の解析は純関数 `ParseDebugOverlaySpec`（`Rendering/DebugOverlay.h`）。
 
 ### 形と範囲
 
-`t(x) = clamp((x − 最小) / (最大 − 最小), 0, 1)` とする。
+`t(x) = clamp((x − 最小) / (最大 − 最小), 0, 1)` とする。実装では値と範囲の両端を 0.5 倍してから差を取るため、範囲が単精度の上限近くでも差は桁あふれしない。
 
 - `rgb`: `(t(r), t(g), t(b))` をそのまま表示用の線形の色として出す。
 - `heat`: `t(r)` を Turbo のヒートマップ（0 = 濃い青 → 0.5 = 緑 → 1 = 暗い赤）の色にする。
@@ -87,12 +87,12 @@ GameThread から RenderThread へ渡るのは `FramePacket` に複製された 
 
 ### 置き場所と登録しない条件
 
-- `SceneView` の後段の束の `UpscalePass` の後・`DebugDrawPass` の前で、最終解像度の `PresentationColor`（表示用の線形の色。この後に表示の OETF が掛かる）へ全画面で上書きする。解像度が違うテクスチャは、画面の UV で最も近い texel を読んで全画面に伸ばす。
+- `SceneView` の後段の束で、遅延描画では `UpscalePass` の後・`DebugDrawPass` の前、パストレースでは `ToneMappingPass` の後に置く。最終解像度の `PresentationColor`（表示用の線形の色。この後に表示の OETF が掛かる）へ全画面で描く。選んだ資源が `PresentationColor` と同じとき（拡大なしで `ToneMappedColor`・`PresentationColor` を選んだとき）か、`PresentationColor` が未公開のときは、元の資源を読むように宣言してから新しい `PresentationColor` を作って公開し、そこへ描く。解像度が違うテクスチャは、画面の UV で最も近い texel を読んで全画面に伸ばす。
 - 統計が有効な構成（`NORVES_ENABLE_STATS`。Debug・RelWithDebInfo）だけに存在し、Release には入らない。
 - 選ばないフレームはパスを無効のままにし、`View::Render` がグラフに登録しない（描画の結果も GPU の時間も選ばないときと同じ）。シェーダー・パイプラインも初めて選ばれたフレームに作る。
 - 選択は GameThread の `RenderingCoordinator::SetDebugOverlaySelection` → `FramePacket::DebugOverlay` → `ViewRenderContext::DebugOverlay` → `SceneView` と値の写しで渡す。名前の一覧は RenderThread が排他つきの板（`DebugOverlayTextureNameBoard`）に書き、GameThread が写す。
 - パスは `RenderGraph::HasNamedTexture`・`ForEachNamedTexture`（読むだけ。グラフをエラーにしない）で名前を確かめてから `TryReadTexture` で読む。バッファの名前を `TryReadTexture` に渡すとフレーム全体が失敗するため。
-- 描かない場合は選択ごとに 1 回だけ警告を出す: 公開されていない名前（`DEBUG_OVERLAY_MISSING`）、バッファの名前（`DEBUG_OVERLAY_NOT_TEXTURE`）、描き先と同じ資源（`DEBUG_OVERLAY_SAME_TARGET`）、標本にできない形式（`DEBUG_OVERLAY_UNSAMPLEABLE`）。選択を変えたときは `DEBUG_OVERLAY_SELECT` を 1 行出す。
+- 公開されていない名前（`DEBUG_OVERLAY_MISSING`）、バッファの名前（`DEBUG_OVERLAY_NOT_TEXTURE`）、標本にできない形式（`DEBUG_OVERLAY_UNSAMPLEABLE`）では、選択ごとに 1 回だけ警告を出す。新しい `PresentationColor` は黒でクリアしてから描くため、標本にできない形式を選ぶと画面は黒になる。選択を変えたときは `DEBUG_OVERLAY_SELECT` を 1 行出す。
 
 ## RenderGraph 主経路
 

@@ -14135,3 +14135,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 試験は作らない・回さない決まりにより、done-when の `DebugOverlaySelectionTest`・`DebugOverlayVulkanTest` は作っていない（`Docs/Testing.md` も書いていない）。撮影・計測の確かめは回さない決まりで、3 つの形の見た目と選ばないときの GPU の時間は人がゲームで確かめる。`debug_overlay.frag` は glslc が BOM を受け付けないので BOM なしにした（エンジンの読み込みはどちらでも読む）。
 - U7 シェーダー（範囲の桁あふれ・符号なし整数の版・共通の色の関数）: 着地(直し 0 回)
 - U8 パス側（同じ資源・PresentationColor が無い経路・符号なし整数の描き方、パストレースの経路へ足す）: 着地(直し 0 回)
+- U9 解析の省略形・複数ビューの名前の集め方・英語のログ・文書と、タスクの verify: 着地(直し 1 回)

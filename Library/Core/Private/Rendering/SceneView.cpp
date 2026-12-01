@@ -1326,7 +1326,7 @@ namespace NorvesLib::Core::Rendering
                 context.Graph->ForEachNamedTexture([&debugOverlayNames](const Identity &name) {
                     debugOverlayNames.push_back(Container::String(name.GetView()));
                 });
-                context.DebugOverlayTextureNames->Publish(std::move(debugOverlayNames), context.FrameNumber);
+                context.DebugOverlayTextureNames->AddFrameNames(std::move(debugOverlayNames), context.FrameNumber);
             }
 #endif
         }

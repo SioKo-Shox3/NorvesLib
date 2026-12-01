@@ -62,6 +62,7 @@ namespace NorvesLib::Core::Rendering
      *
      * 名前は空・空白を含むと不正。形は rgb・heat・vector（小文字の完全一致）だけ。範囲はカンマ 1 つで区切った
      * 有限の小数 2 つで、最小 < 最大。形と範囲を省いたときは Rgb・0・1。
+     * `<名前>:最小,最大` と書くと、形だけを省いて Rgb で表示する。
      * ログ・大域の状態には触らない。
      *
      * @param spec `=` より後ろの値
@@ -81,26 +82,29 @@ namespace NorvesLib::Core::Rendering
     bool DebugOverlayNameMatches(Container::StringView graphName, Container::StringView selectedName);
 
     /**
-     * @brief あるフレームの描画のグラフに公開されたテクスチャの名前の一覧（RenderThread が書き、GameThread が読む）
+     * @brief 同じフレームの全ビューが公開したテクスチャの名前の一覧（RenderThread が書き、GameThread が読む）
      *
-     * 排他つき。ImGui の選択の欄が開いている間だけ、SceneView がフレームごとに丸ごと差し替える。
+     * 排他つき。ImGui の選択の欄が開いている間だけ名前を重複なく集め、次の収集フレームで名前順に公開する。
      */
     class DebugOverlayTextureNameBoard
     {
     public:
-        /** @brief 一覧を丸ごと差し替える（RenderThread） */
-        void Publish(Container::VariableArray<Container::String>&& names, uint64_t frameNumber);
+        /** @brief このビューの名前を現在のフレームの一覧に足す（RenderThread） */
+        void AddFrameNames(Container::VariableArray<Container::String>&& names, uint64_t frameNumber);
 
         /**
-         * @brief 一覧を写す（GameThread）
-         * @return 一覧を書いたフレームの番号。まだ一度も書かれていなければ 0
+         * @brief 公開済みの一覧を写す（GameThread）。公開前は空の一覧を返す。
+         * @return 一覧を集めたフレームの番号。公開前は 0。
          */
         uint64_t CopyTo(Container::VariableArray<Container::String>& outNames) const;
 
     private:
         mutable Thread::Mutex m_Mutex;
-        Container::VariableArray<Container::String> m_Names;
-        uint64_t m_FrameNumber = 0;
+        Container::VariableArray<Container::String> m_CollectingNames;
+        uint64_t m_CollectingFrameNumber = 0;
+        bool m_bCollecting = false;
+        Container::VariableArray<Container::String> m_PublishedNames;
+        uint64_t m_PublishedFrameNumber = 0;
     };
 
 } // namespace NorvesLib::Core::Rendering

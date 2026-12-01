@@ -307,7 +307,7 @@ namespace Game::Debug
                         static_cast<unsigned long long>(namesFrame),
                         static_cast<unsigned int>(m_DebugOverlayTextureNames.size()));
         }
-        ImGui::TextUnformatted("Upscale より前のパスが公開したテクスチャを、最後の出力の前に全画面で描く");
+        ImGui::TextUnformatted("デバッグ表示より前に宣言されたパス（遅延描画では Upscale まで、パストレースでは ToneMapping まで）が公開したテクスチャを、最後の出力の前に全画面で描く");
     }
 #endif
 

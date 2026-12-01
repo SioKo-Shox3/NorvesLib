@@ -5,7 +5,7 @@
 // ========================================
 // 名前つきテクスチャのデバッグ表示: 描画のグラフに公開されたテクスチャ 1 枚を全画面に色にして出す
 //
-// DebugOverlayPass（SceneView の後段の束の Upscale の後・DebugDraw の前）が fullscreen.vert と組み、
+// DebugOverlayPass（遅延描画では Upscale の後・DebugDraw の前、パストレースでは ToneMapping の後）が fullscreen.vert と組み、
 // 最後の出力の表示用の線形の色（PresentationColor。この後に表示の OETF（sRGB の符号化）が掛かる）へ上書きで描く。
 //   binding 0: 選んだテクスチャ（浮動小数で標本にできる 2D）。画面の UV で最も近い texel を texelFetch で読むので、
 //              線形の絞り込みができない形式（R32F 等）も読め、解像度が画面と違っても全画面に伸びる

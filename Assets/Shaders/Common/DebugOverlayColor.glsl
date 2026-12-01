@@ -1,3 +1,7 @@
+// 名前つきテクスチャのデバッグ表示に使う色の変換。
+// debug_overlay.frag と debug_overlay_uint.frag がこのファイルを読み込む。
+// 正規化では値と範囲の両端を 0.5 倍してから差を取るため、単精度の上限近くでも差は桁あふれしない。
+
 #ifndef NORVES_DEBUG_OVERLAY_COLOR_GLSL
 #define NORVES_DEBUG_OVERLAY_COLOR_GLSL
 
@@ -58,6 +62,8 @@ vec3 HsvToRgb(float hue, float saturation, float value)
     return value * mix(vec3(1.0), k, saturation);
 }
 
+// 標本値 value、形 mode（0 = rgb、1 = heat、2 = vector）、範囲の両端 rangeMin・rangeMax を受け取る。
+// 戻り値は表示用の線形の RGB。
 vec3 DebugOverlayColor(vec4 value, int mode, float rangeMin, float rangeMax)
 {
     if (mode == 1)
