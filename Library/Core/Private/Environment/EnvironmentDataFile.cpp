@@ -1,5 +1,6 @@
 ﻿// 環境データのファイルサイズと完全読み込みを確認し、UTF-8 BOM を取り除く。
 #include "EnvironmentDataFile.h"
+#include "Platform/PlatformString.h"
 
 #include <filesystem>
 #include <fstream>
@@ -18,6 +19,27 @@ namespace NorvesLib::Core::Environment
         }
     } // 無名名前空間
 
+    std::filesystem::path MakeEnvironmentFilePath(const Container::String& rootDirectory, const Container::String& relativePath)
+    {
+        Container::String path = relativePath;
+        if (!rootDirectory.empty())
+        {
+            Container::String rest = relativePath;
+            if (rest.size() > 7 && (rest.substr(0, 7) == "Assets/" || rest.substr(0, 7) == "Assets\\"))
+            {
+                rest = rest.substr(7);
+            }
+            const char last = rootDirectory.back();
+            path = (last == '/' || last == '\\') ? rootDirectory + rest : rootDirectory + "/" + rest;
+        }
+        Container::WideString widePath;
+        if (!Platform::Utf8ToWide(path, widePath))
+        {
+            return {};
+        }
+        return std::filesystem::path(widePath.c_str());
+    }
+
     bool ReadEnvironmentDataFile(const Container::String& rootDirectory, const Container::String& relativePath,
                                  Container::VariableArray<uint8_t>& outBytes, Container::String* pOutError)
     {
@@ -27,8 +49,7 @@ namespace NorvesLib::Core::Environment
         }
         try
         {
-            const std::filesystem::path filePath = rootDirectory.empty() ? std::filesystem::path(relativePath.c_str()) :
-                std::filesystem::path(rootDirectory.c_str()) / std::filesystem::path(relativePath.c_str());
+            const std::filesystem::path filePath = MakeEnvironmentFilePath(rootDirectory, relativePath);
             std::error_code error;
             if (!std::filesystem::is_regular_file(filePath, error) || error)
             {

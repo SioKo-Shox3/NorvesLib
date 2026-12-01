@@ -172,7 +172,7 @@ namespace NorvesLib::Core::Environment
     bool LoadEnvironmentPreset(const Container::String& name, EnvironmentTarget& outTarget,
                                Container::String* pOutError = nullptr);
 
-    /// 指定した根からの相対パスで名前のプリセットを読む。根が空なら作業ディレクトリを使う。
+    /// 根を資産のルートとして、その下の Data/Environment/<name>.env.json を読む。根が空なら作業ディレクトリの Assets/ を使う。
     bool LoadEnvironmentPreset(const Container::String& rootDirectory, const Container::String& name,
                                EnvironmentTarget& outTarget, Container::String* pOutError = nullptr);
 

@@ -156,6 +156,12 @@ namespace Game::LevelEdit
     LevelEditView::LevelEditView()
     {
         m_Operations.SetEntityOwner(this);
+        // 保存先とマスクの置き場の既定は資産のルートの下（ルートが決まらなければ作業ディレクトリの Assets/）。
+        const auto &runtimePaths = Core::GEngine.GetRuntimePaths();
+        std::snprintf(m_Path, sizeof(m_Path), "%s",
+                      runtimePaths.ResolveAssetPath(Core::Container::String("Assets/Levels/Sample/Gameplay.scene.json")).c_str());
+        std::snprintf(m_MasksPath, sizeof(m_MasksPath), "%s",
+                      runtimePaths.ResolveAssetPath(Core::Container::String("Assets/Levels/Sample/Masks")).c_str());
     }
 
     LevelEditView::~LevelEditView()
