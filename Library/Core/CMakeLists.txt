@@ -461,6 +461,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/VisibilitySwRaster.cpp
     Private/Rendering/GBufferDebugPass.h
     Private/Rendering/GBufferDebugPass.cpp
+    Private/Rendering/DebugOverlayPass.cpp
     Private/Rendering/VisibilityResolvePass.cpp
     Private/Rendering/VisibilityMaterialTable.cpp
     # Engine
@@ -902,6 +903,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/DrawCommand.h
     Public/Rendering/DebugDrawQueue.h
     Public/Rendering/DebugDrawPass.h
+    Public/Rendering/DebugOverlay.h
     Public/Rendering/FoliageMesh.h
     Public/Rendering/DecalPass.h
     Public/Rendering/DistortionPass.h
