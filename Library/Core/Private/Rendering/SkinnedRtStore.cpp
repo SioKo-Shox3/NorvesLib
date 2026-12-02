@@ -4,7 +4,7 @@
 #include "RHI/IAccelerationStructure.h"
 #include "RHI/ICommandList.h"
 #include "RHI/IDevice.h"
-#include "SkinnedMeshGpuStore.h"
+#include "Rendering/RenderResources.h"
 
 namespace NorvesLib::Core::Rendering
 {
@@ -424,22 +424,34 @@ namespace NorvesLib::Core::Rendering
         }
     }
 
-    void SkinnedRtStore::Shutdown()
+    void SkinnedRtStore::ReleaseEntries()
     {
         AbortRecordedFrame();
-        m_Components.clear();
-        m_Indices.clear();
+        if (!m_Components.empty())
+        {
+            m_Components.clear();
+        }
+        if (!m_Indices.empty())
+        {
+            m_Indices.clear();
+        }
+        m_Context = {};
+        m_Stats = {};
+        m_bFrameBegun = false;
+        // インデックスのコピー元は、飛行中の枠が完了するまでその枠に残す。
+    }
+
+    void SkinnedRtStore::Shutdown()
+    {
+        ReleaseEntries();
         for (auto& sources : m_IndexCopySources)
         {
             sources.clear();
         }
         m_Skinning.Shutdown();
-        m_Context = {};
-        m_Stats = {};
         m_Device = nullptr;
         m_FrameSerial = 0;
         m_bInitializeAttempted = false;
-        m_bFrameBegun = false;
         m_bReuseBarrierRecorded = false;
     }
 } // namespace NorvesLib::Core::Rendering

@@ -49,6 +49,7 @@
 #include "Rendering/ShaderManager.h"
 #include "Rendering/SharedResourceRegistry.h"
 #include "Rendering/SkinnedDrawCommands.h"
+#include "SkinnedRtStore.h"
 #include "Rendering/SkinningComputePass.h"
 #include "Rendering/SkySunLight.h"
 #include "Rendering/View.h"
@@ -1452,6 +1453,8 @@ namespace NorvesLib::Core::Rendering
         return HashSceneRevisionInternal(packet);
     }
 
+    RayTracingSceneSubsystem::RayTracingSceneSubsystem() = default;
+
     RayTracingSceneSubsystem::~RayTracingSceneSubsystem()
     {
         // 破棄（静的な終了を含む）ではログを出さない
@@ -1462,6 +1465,14 @@ namespace NorvesLib::Core::Rendering
     void RayTracingSceneSubsystem::Shutdown()
     {
         LogTopLevelUpdates(true);
+        if (m_SkinnedRt)
+        {
+            m_SkinnedRt->Shutdown();
+            m_SkinnedRt.reset();
+        }
+#if NORVES_ENABLE_STATS
+        m_LastLoggedSkinnedBuild = {};
+#endif
         m_BottomLevelCache.clear();
         for (TopLevelCacheEntry& topLevel : m_TopLevelCache)
         {
@@ -2247,12 +2258,20 @@ namespace NorvesLib::Core::Rendering
 
     void RayTracingSceneSubsystem::CommitRecordedFrame()
     {
+        if (m_SkinnedRt)
+        {
+            m_SkinnedRt->CommitRecordedFrame();
+        }
         m_UncommittedBottomLevelKeys.clear();
         m_bTopLevelRecordUncommitted = false;
     }
 
     void RayTracingSceneSubsystem::AbortRecordedFrame()
     {
+        if (m_SkinnedRt)
+        {
+            m_SkinnedRt->AbortRecordedFrame();
+        }
         // 記録して作った BLAS は GPU が作っていないので表から消す（次の回にまだ BLAS の無い幾何として作り直す）。
         // その BLAS を指せるのは同じ回に記録した TLAS だけなので、そのスロットの TLAS の記録も忘れる
         for (const BottomLevelGeometryKey& key : m_UncommittedBottomLevelKeys)
@@ -2273,7 +2292,8 @@ namespace NorvesLib::Core::Rendering
     bool RayTracingSceneSubsystem::BuildAccelerationStructures(RHI::DevicePtr device,
                                                                 RHI::ICommandList& commandList,
                                                                 uint32_t frameSlot,
-                                                                FramePacket& packet)
+                                                                FramePacket& packet,
+                                                                const RayTracingSkinnedBuildContext* skinned)
     {
         // 前の回の記録が確定も取り消しも受けずに残っていれば（提出の前に抜けたフレーム）、取り消してから始める
         AbortRecordedFrame();
@@ -2292,6 +2312,13 @@ namespace NorvesLib::Core::Rendering
         if (!device || !device->GetCapabilities().RayTracing.bAccelerationStructure)
         {
             clearPacketAccelerationStructures();
+            if (m_SkinnedRt)
+            {
+                m_SkinnedRt->ReleaseEntries();
+            }
+#if NORVES_ENABLE_STATS
+            LogSkinnedBuild(0, 0, 0, 0);
+#endif
             m_BottomLevelCache.clear();
             for (TopLevelCacheEntry& topLevel : m_TopLevelCache)
             {
@@ -2309,6 +2336,13 @@ namespace NorvesLib::Core::Rendering
         if (packet.RayTracingScene.Instances.empty())
         {
             clearPacketAccelerationStructures();
+            if (m_SkinnedRt)
+            {
+                m_SkinnedRt->ReleaseEntries();
+            }
+#if NORVES_ENABLE_STATS
+            LogSkinnedBuild(0, 0, 0, 0);
+#endif
             m_BottomLevelCache.clear();
             for (TopLevelCacheEntry& topLevel : m_TopLevelCache)
             {
@@ -2347,11 +2381,16 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<BottomLevelGeometryKey> missingKeys;
         Container::VariableArray<uint32_t> missingInstanceIndices;
         Container::VariableArray<uint64_t> missingTriangleCounts;
+        uint32_t skinnedInstances = 0;
         for (size_t index = 0; index < instances.size(); ++index)
         {
-            const RayTracingSceneInstanceSnapshot& instance = instances[index];
+            RayTracingSceneInstanceSnapshot& instance = instances[index];
             if (instance.bSkinned)
             {
+                ++skinnedInstances;
+                instance.BottomLevel.reset();
+                instance.AccelerationStructureVertexBuffer.reset();
+                instance.AccelerationStructureIndexBuffer.reset();
                 continue;
             }
             if (!instance.SourceVertexBuffer || !instance.SourceIndexBuffer ||
@@ -2376,6 +2415,53 @@ namespace NorvesLib::Core::Rendering
                 missingInstanceIndices.push_back(static_cast<uint32_t>(index));
                 missingTriangleCounts.push_back(instance.IndexCount / 3u);
             }
+        }
+
+#if NORVES_ENABLE_STATS
+        SkinnedRtFrameStats skinnedStats{};
+#endif
+        if (skinnedInstances > 0 && skinned && skinned->SkinnedMeshes && skinned->Shaders)
+        {
+            if (!m_SkinnedRt)
+            {
+                m_SkinnedRt = Container::MakeUnique<SkinnedRtStore>();
+            }
+            const SkinnedRtBlasSettings settings{m_SkinnedBlasPolicy.bRefit,
+                                                 m_SkinnedBlasPolicy.RebuildIntervalFrames};
+            if (m_SkinnedRt->BeginFrame({device.get(), skinned->Shaders, skinned->SkinnedMeshes,
+                                         skinned->InFlightFrameIndex, frameSlot, settings}))
+            {
+                for (RayTracingSceneInstanceSnapshot& instance : instances)
+                {
+                    if (!instance.bSkinned)
+                    {
+                        continue;
+                    }
+
+                    const auto& source = instance.Skinned;
+                    const SkinnedRtDrawRequest request{source.FrameLease, source.BonePalette.get(),
+                                                       &source.WorldTransform, source.ComponentId,
+                                                       instance.IndexOffset, instance.IndexCount,
+                                                       instance.bGeometryOpaque};
+                    SkinnedRtDrawResult result;
+                    if (m_SkinnedRt->RecordDraw(commandList, request, result))
+                    {
+                        instance.BottomLevel = std::move(result.BottomLevel);
+                        instance.AccelerationStructureVertexBuffer = std::move(result.VertexBuffer);
+                        instance.AccelerationStructureIndexBuffer = std::move(result.IndexBuffer);
+                        instance.VertexCount = result.VertexCount;
+                        instance.VertexStride = result.VertexStride;
+                    }
+                }
+            }
+            m_SkinnedRt->EndFrame();
+#if NORVES_ENABLE_STATS
+            skinnedStats = m_SkinnedRt->GetFrameStats();
+#endif
+        }
+        else if (m_SkinnedRt)
+        {
+            m_SkinnedRt->ReleaseEntries();
         }
 
         // まだ BLAS の無い幾何のうち、この回に作る物を選ぶ。表が空の回は全部を同期で作る。
@@ -2453,6 +2539,7 @@ namespace NorvesLib::Core::Rendering
         // まだ BLAS の無い幾何を使うインスタンスはこの回の TLAS に入れず、次の回（予算が回ってきた回）に入る。
         // 詰めて位置が変わったインスタンスの custom index は、詰めた後の並びの番号に振り直す（並びの番号であることを各パスが前提にする）
         uint32_t kept = 0;
+        uint32_t skinnedKept = 0;
         for (size_t index = 0; index < instances.size(); ++index)
         {
             RayTracingSceneInstanceSnapshot& source = instances[index];
@@ -2464,6 +2551,7 @@ namespace NorvesLib::Core::Rendering
                 {
                     continue;
                 }
+                ++skinnedKept;
             }
             else
             {
@@ -2512,6 +2600,7 @@ namespace NorvesLib::Core::Rendering
             }
         }
 #if NORVES_ENABLE_STATS
+        LogSkinnedBuild(skinnedStats.SkinnedComponents, skinnedInstances, skinnedKept, skinnedStats.Failures);
         // 作った回と、次の回へ回した数が変わった回に出す（予算で待っている物が残っているかを追えるように）
         if (builtBottomLevels > 0u || recordedBottomLevels > 0u ||
             pendingBottomLevels != m_LastLoggedPendingBottomLevels)
@@ -2564,7 +2653,8 @@ namespace NorvesLib::Core::Rendering
         m_TopLevelUpdateStats.LastInstances = instanceCount;
 
         // この slot で前回記録した入力（集合と並び・変換・マスク・BLAS）と全部一致すれば、slot の TLAS はすでにこの内容なので
-        // Update を記録しない。パケットのスロットは GPU の完了を保証しない（RenderThread は提出の直後にパケットを Empty へ戻し、
+        // Update を記録しない。スキンの BLAS を記録した回は、同じ BLAS でも境界が変わり得るので TLAS を更新する。
+        // パケットのスロットは GPU の完了を保証しない（RenderThread は提出の直後にパケットを Empty へ戻し、
         // 同じスロットを続けて描くことがある）。前の利用の GPU の読み書きとの順序はフレームの頭の全体のバリアで守り、
         // インスタンスの表と一時作業領域はコマンドリストが枠ごとの輪から切り出し、その枠の GPU の完了まで使い回さない。
         // 記録した Build・Update は提出の確定まで仮で、取り消すとこのスロットの入力を忘れる（AbortRecordedFrame）。
@@ -2575,7 +2665,7 @@ namespace NorvesLib::Core::Rendering
         {
             bSameMembership = cachedTopLevel.Keys[index] == instanceKeys[index];
         }
-        if (cachedTopLevel.Structure && bSameMembership &&
+        if (skinnedKept == 0 && cachedTopLevel.Structure && bSameMembership &&
             SameTopLevelInstances(cachedTopLevel.Instances, tlasInstances, true))
         {
             ++m_TopLevelUpdateStats.Skipped;
@@ -2585,7 +2675,7 @@ namespace NorvesLib::Core::Rendering
         }
 
         RHI::AccelerationStructurePtr topLevel;
-        // Update は変換だけが変わったときに限る。顔ぶれ・並び・BLAS・属性の変更は Build にする。
+        // 同じ入力の変換やスキンの境界の更新には Update を使う。顔ぶれ・並び・BLAS・属性の変更は Build にする。
         if (cachedTopLevel.Structure && bSameMembership &&
             SameTopLevelInstances(cachedTopLevel.Instances, tlasInstances, false))
         {
@@ -2646,6 +2736,28 @@ namespace NorvesLib::Core::Rendering
         packet.RayTracingScene.TopLevel = topLevel;
         return true;
     }
+
+#if NORVES_ENABLE_STATS
+    void RayTracingSceneSubsystem::LogSkinnedBuild(uint32_t components, uint32_t instances, uint32_t kept, uint32_t failures)
+    {
+        if (instances == 0 && m_LastLoggedSkinnedBuild.Instances == 0)
+        {
+            return;
+        }
+
+        const SkinnedBuildStats stats{components, instances, kept, failures,
+                                      m_SkinnedBlasPolicy.bRefit, m_SkinnedBlasPolicy.RebuildIntervalFrames};
+        if (stats == m_LastLoggedSkinnedBuild)
+        {
+            return;
+        }
+
+        m_LastLoggedSkinnedBuild = stats;
+        NORVES_LOG_INFO("RayTracingSceneSubsystem",
+                        "RT_SKIN components=%u instances=%u kept=%u failures=%u refit=%d interval=%u",
+                        stats.Components, stats.Instances, stats.Kept, stats.Failures, stats.bRefit ? 1 : 0, stats.Interval);
+    }
+#endif
 
     bool RayTracingSceneSubsystem::SameTopLevelInstances(
         const Container::VariableArray<RHI::AccelerationStructureInstanceDesc>& lhs,
@@ -6354,11 +6466,16 @@ namespace NorvesLib::Core::Rendering
                         m_MegaMirror,
                         *packet);
                 }
+                const RayTracingSkinnedBuildContext skinned{
+                    m_RenderResources ? &m_RenderResources->SkinnedMeshes() : nullptr,
+                    &m_ShaderManager,
+                    frameIndex};
                 if (!NorvesLib::Core::GEngine.GetRayTracingSceneSubsystem().BuildAccelerationStructures(
                         m_Device,
                         *m_CommandList,
                         m_PacketManager.GetSlotIndex(packet),
-                        *packet))
+                        *packet,
+                        &skinned))
                 {
                     NORVES_LOG_WARNING("RayTracingSceneSubsystem",
                                        "FramePacketのレイトレーシング加速構造を構築できませんでした");
