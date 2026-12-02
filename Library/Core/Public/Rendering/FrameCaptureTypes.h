@@ -237,7 +237,7 @@ namespace NorvesLib::Core::Rendering
          * @brief 撮影に使った投影の、カメラの位置を原点にした逆ビュー射影行列。
          * TAA のジッタ・正射影の幅・デバイスの Y の反転・逆 Z を含む。NDC は Vulkan のフレームバッファの向き（行 0 が上）。
          * 広い正射影で描画の逆行列が行列式の閾値により単位行列になる場合は、倍精度で求め直した逆行列を記録する。
-         * AOV の書き出しで Ids.g のデバイス深度を戻すために使う。PFM の深度を求めるシェーダーには描画と同じ逆ビュー射影行列を渡す。
+         * AOV の書き出しで Ids.a のデバイス深度を戻すために使う。PFM の深度を求めるシェーダーには描画と同じ逆ビュー射影行列を渡す。
          * CameraViewConstants::CopyShaderCameraRelativeInverseViewProjection と同じ GLSL の mat4 の列順。
          * ベクトル v との積は out[r] = Σ_c m[c * 4 + r] * v[c]。
          */
@@ -247,6 +247,11 @@ namespace NorvesLib::Core::Rendering
          * カメラと同じ道で撮影の記録へ運ぶ。添字は ID - 1、値は物の ObjectId。空なら表が無い。
          */
         Container::VariableArray<uint64_t> ObjectIds;
+        /**
+         * @brief 撮影の要求を受けた時点の名前。RenderWorld::TryConsumeCapturedFrame が載せる。
+         * ObjectIds と同じ並び。名前を引けない物や名前が無い物は空の文字列。ID の表が無ければ配列も空。
+         */
+        Container::VariableArray<Container::String> ObjectNames;
     };
 
     /** @brief 大気の書き出し（AtmosphereProbePass）が評価する視線の数の上限（volumetrics_probe.frag の kAtmosphereProbeMaxRays と同じ） */
@@ -526,7 +531,7 @@ namespace NorvesLib::Core::Rendering
         CapturedImage Surface;
         /**
          * @brief RGBA32F。xyz = ワールドの法線（GBuffer の値のまま）、w = PFM の視線方向の深度 m。空の画素は xyz = 0・w = +∞。
-         * w は描画と同じ逆ビュー射影行列で求める従来の値。AOV の書き出しは Ids.g を使う。
+         * w は描画と同じ逆ビュー射影行列で求める従来の値。AOV の深度の書き出しは Ids.a を使う。
          */
         CapturedImage Geometry;
         /**
@@ -537,8 +542,9 @@ namespace NorvesLib::Core::Rendering
         /**
          * @brief RGBA32F。r = 画素の三角形が地形の面の材質なら 1、ほかの物なら 0（可視バッファの解決が面の法線と同じフレームに書いた値）。
          * r は空の画素なら 0、このフレームに解決が書いていない物の画素なら 255。
-         * g = 物の画素のデバイス深度（AOV の書き出しが Camera.CameraRelativeInverseViewProjection で戻す）。
-         * b = 物の画素は 1、空は 0。a = 物の ID（1〜16777215 の正確な整数。物が無いか書かなかったときは 0）。
+         * g = 物の ID（1〜16777215 の正確な整数を浮動小数で記録。物が無いか書かなかったときは 0）。
+         * b = 物の画素は 1、空は 0。
+         * a = 物の画素のデバイス深度（AOV の書き出しが Camera.CameraRelativeInverseViewProjection で戻す）。
          * 空の画素は r・g・b・a とも 0。
          */
         CapturedImage Ids;

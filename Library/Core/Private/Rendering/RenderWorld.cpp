@@ -1,5 +1,6 @@
 ﻿#include "Rendering/RenderWorld.h"
 #include "RenderWorldAssetFlushPolicy.h"
+#include "Rendering/AovExport.h"
 #include "Rendering/RenderResourceContexts.h"
 #include "Rendering/SceneView.h"
 #include "Rendering/Viewport.h"
@@ -166,6 +167,8 @@ namespace NorvesLib::Core::Rendering
 
         // RenderingCoordinatorの終了（RHIリソース解放を含む）
         m_RenderingCoordinator.Shutdown();
+        m_AovObjectNameSnapshot.reset();
+        m_AovObjectNameRequestId = 0;
 
         // デバイス参照の解放（Engine層がRHI終了を管理）
         m_Device.reset();
@@ -610,7 +613,13 @@ namespace NorvesLib::Core::Rendering
             return {};
         }
 
-        return m_RenderingCoordinator.RequestFrameCapture(request);
+        const FrameCaptureRequestResult result = m_RenderingCoordinator.RequestFrameCapture(request);
+        if (result.IsAccepted() && request.bIncludeAov)
+        {
+            m_AovObjectNameSnapshot = BuildAovObjectNameSnapshot();
+            m_AovObjectNameRequestId = result.RequestId;
+        }
+        return result;
     }
 
     bool RenderWorld::TryConsumeCapturedFrame(CapturedFrame& outFrame)
@@ -621,7 +630,18 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        return m_RenderingCoordinator.TryConsumeCapturedFrame(outFrame);
+        if (!m_RenderingCoordinator.TryConsumeCapturedFrame(outFrame))
+        {
+            return false;
+        }
+
+        if (outFrame.RequestId == m_AovObjectNameRequestId && outFrame.Aov.bValid && m_AovObjectNameSnapshot)
+        {
+            ApplyAovObjectNameSnapshot(*m_AovObjectNameSnapshot, outFrame.Aov.Camera);
+        }
+        m_AovObjectNameSnapshot.reset();
+        m_AovObjectNameRequestId = 0;
+        return true;
     }
 
     bool RenderWorld::TryConsumeCompletedGPUTimings(

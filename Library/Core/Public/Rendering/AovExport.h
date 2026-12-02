@@ -1,6 +1,7 @@
 ﻿// 撮影の AOV（同じフレームの GBuffer の値とカメラ）から、メートルの深度・ビュー空間の法線・空のマスク・物の ID を作り、EXR と PNG に書き出す。
 #pragma once
 
+#include "Container/PointerTypes.h"
 #include "Container/String.h"
 #include "Container/VariableArray.h"
 
@@ -8,7 +9,9 @@
 
 namespace NorvesLib::Core::Rendering
 {
+    struct AovObjectNameSnapshot;
     struct CapturedAov;
+    struct FrameCaptureAovCamera;
 
     /** @brief RGB の 24bit と float32 の両方で正確に表せる物の ID の上限 */
     constexpr uint32_t AOV_OBJECT_ID_MAX = 0xFFFFFFu;
@@ -77,7 +80,7 @@ namespace NorvesLib::Core::Rendering
     /**
      * @brief AOV から作る 4 つの画像（行 0 が画像の上。空の画素は深度 0・マスク 0・法線 (0,0,0) で、非有限を入れない）
      *
-     *   DepthZ        … Ids.g の物の画素のデバイス深度と画素中心の NDC を、撮影に使ったカメラ相対の
+     *   DepthZ        … Ids.a の物の画素のデバイス深度と画素中心の NDC を、撮影に使ったカメラ相対の
      *                   逆ビュー射影行列で戻した点 p の前方向の成分 dot(p, 前) m。
      *                   広い正射影で行列式の閾値により単位行列になる場合は、倍精度で求め直した逆行列を使う。
      *                   Geometry.w は描画と同じ逆ビュー射影行列で求める従来の PFM の深度。書き出しの深度は点 p から求める。
@@ -106,7 +109,7 @@ namespace NorvesLib::Core::Rendering
     bool BuildAovExportImages(const CapturedAov& aov, AovExportImages& outImages);
 
     /**
-     * @brief Ids から物の ID の画像を作る（行 0 が上）。物の画素で有効な整数の ID を持つときだけその値を使い、ほかは 0。
+     * @brief Ids.g から物の ID の画像を作る（行 0 が上）。物の画素で有効な整数の ID を持つときだけその値を使い、ほかは 0。
      * Ids の形が合わないか読み出しが無効なら false を返す。
      */
     bool BuildAovObjectIdImage(const CapturedAov& aov, Container::VariableArray<uint32_t>& outIds);
@@ -139,17 +142,24 @@ namespace NorvesLib::Core::Rendering
     bool WriteAovExportFiles(const CapturedAov& aov, const Container::String& basePath,
                              const AovExportOptions& options, AovExportFiles& outFiles);
 
+    /** @brief ゲームスレッドで、撮影の要求を受けた時点の World の ObjectId と名前を写す。 */
+    Container::TSharedPtr<const AovObjectNameSnapshot> BuildAovObjectNameSnapshot();
+
+    /** @brief 写した名前を、撮影の記録の ObjectIds と同じ並びで ObjectNames に載せる。 */
+    void ApplyAovObjectNameSnapshot(const AovObjectNameSnapshot& snapshot, FrameCaptureAovCamera& camera);
+
     /**
-     * @brief 物の ID に対応する ObjectId と名前を JSON の配列として outJson に足す。
-     * ゲームスレッドで呼ぶ（World を読む）。開発ビルドの機能で、開発ビルドでないときは何も足さない。
+     * @brief aov.json とセッションの manifest.json が同じ表を書くための関数。
+     * 撮影の記録から ObjectId と名前を JSON の配列として outJson に足す。
+     * 開発ビルドでないときは何も足さない。
      */
-    void AppendAovObjectTableJson(const Container::VariableArray<uint64_t>& objectIds, Container::VariableArray<char>& outJson);
+    void AppendAovObjectTableJson(const FrameCaptureAovCamera& camera, Container::VariableArray<char>& outJson);
 
     /**
      * @brief aov.json の export 節を outJson の後ろへ足す（先頭の ",\n" から節の閉じ括弧まで。末尾の改行と終端の NUL は付けない）
      *
      * 頼んだ項目・空の値・各項目の意味と単位・深度の PNG の写像（式・近遠）・書いたファイル（名前・形式・EXR のチャンネル）を書く。
-     * 物の ID を頼んだときは物の表と名前も書く。ゲームスレッドで呼ぶ（World を読む）。
+     * 物の ID を頼んだときは撮影の記録から物の表と名前も書く。
      * 開発ビルドの機能で、開発ビルドでないときは何も足さない。
      */
     void AppendAovExportJson(const CapturedAov& aov, const AovExportOptions& options, const AovExportFiles& files,

@@ -6,7 +6,7 @@
 //   出力 0（表面）: rgb = GBuffer.Albedo（照明が読むのと同じ線形のアルベド）、a = GBuffer.Material の粗さ（g）
 //   出力 1（幾何）: xyz = GBuffer.Normal（ワールドの法線。正規化し直さない）、
 //                   w = 深度から戻したワールドの位置のカメラの前方向への距離（視線方向の深度 m）。
-//                   PFM の深度に使う。AOV の書き出しは Ids.g を使う。
+//                   PFM の深度に使う。AOV の深度の書き出しは Ids.a を使う。
 //   出力 2（照明）: r = 太陽の可視率（lighting.frag が Lighting.SpecularReflectance の a に書いた影の結果。n·l は掛けない）。
 //                   照明の出力が無い構成（params.lighting.x = 0）は -1
 //                   g = RTGI の時間の蓄積の後の出力の a（遮蔽の診断。2 × 符号 + 空の分、符号 = 生の空 + 2 × 読み飛ばしの分類。
@@ -17,11 +17,11 @@
 //                   （|w| が params.lighting.z と違う・ラスタの GBuffer の物）と、幾何の法線の無い構成（lighting.z = 0）は -1
 //   出力 3（印）: r = 画素の三角形が地形の面なら 1、ほかの物なら 0（解決が面の法線と同じフレームに w の符号へ書いた値。負 = 地形）。
 //                 このフレームに解決が書かなかった画素と、幾何の法線の無い構成は 255。
-//                 g = 物の画素のデバイス深度（gbufferDepth の値）。AOV の書き出しは撮影のカメラ相対の
-//                 逆ビュー射影行列でこの深度を戻し、前方向の深度とカメラからの距離を求める。
-//                 b = 物の画素は 1、空は 0。
-//                 a = ObjectIdExportPass が書いた物の ID（1 から詰めた 24 ビットまでの整数を浮動小数で記録）。
+//                 g = ObjectIdExportPass が書いた物の ID（1 から詰めた 24 ビットまでの整数を浮動小数で記録）。
 //                 ID の表が同じフレームに無いときと、物の無い画素では 0。
+//                 b = 物の画素は 1、空は 0。
+//                 a = 物の画素のデバイス深度（gbufferDepth の値）。AOV の書き出しは撮影のカメラ相対の
+//                 逆ビュー射影行列でこの深度を戻し、前方向の深度とカメラからの距離を求める。
 //   空の画素（照明と同じ判定: アルベドの a < 0.01）は表面 0・法線 0・深度 +∞・可視率 0・印は全成分 0
 // 後処理を通さないので、書いた値がそのまま撮影の読み出しに渡る。
 // ========================================
@@ -117,5 +117,5 @@ void main()
     }
     outLighting = vec4(sunVisibility, rtgiTemporalCode, rtgiFilteredSky, packedGeometricNormal);
     const float objectId = params.lighting.w > 0.5 ? texelFetch(objectIds, pixel, 0).r : 0.0;
-    outIds = vec4(terrainId, depth, 1.0, objectId);
+    outIds = vec4(terrainId, objectId, 1.0, depth);
 }

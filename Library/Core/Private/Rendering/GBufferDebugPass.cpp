@@ -860,7 +860,7 @@ namespace NorvesLib::Core::Rendering
         m_LastCamera.NearPlane = camera->NearPlane;
         m_LastCamera.FarPlane = camera->FarPlane;
         m_LastCamera.bOrthographic = camera->Projection != ProjectionType::Perspective;
-        // AOV の書き出しで Ids.g のデバイス深度を戻すため、カメラ相対の逆ビュー射影行列を記録する。
+        // AOV の書き出しで Ids.a のデバイス深度を戻すため、カメラ相対の逆ビュー射影行列を記録する。
         // BuildForDevice と同じ、デバイス補正済みの射影とビューの回転の積を使う。
         const Math::Matrix4x4 cameraRelativeViewProjection =
             cameraConstants.ProjectionMatrix * CameraViewConstants::BuildViewRotationMatrix(*camera);

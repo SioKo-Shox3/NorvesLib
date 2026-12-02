@@ -34,6 +34,7 @@ namespace NorvesLib::RHI
 
 namespace NorvesLib::Core::Rendering
 {
+    struct AovObjectNameSnapshot;
 
     // ========================================
     // レンダリングシステム設定
@@ -675,6 +676,10 @@ namespace NorvesLib::Core::Rendering
 #if NORVES_BUILD_DEVELOPMENT
         uint64_t m_MainCameraWriteCount = 0;
 #endif
+
+        // 撮影の要求を受けた時点の名前（GameThread 専用）。
+        uint64_t m_AovObjectNameRequestId = 0;
+        Container::TSharedPtr<const AovObjectNameSnapshot> m_AovObjectNameSnapshot;
 
         // 出どころごとの草・低木の束（GameThread 専用）
         FoliageScene m_FoliageSources[static_cast<uint32_t>(FoliageSourceSlot::Count)];

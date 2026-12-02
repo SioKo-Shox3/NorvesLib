@@ -4,6 +4,7 @@
 #include "Debug/DebugConfig.h"
 
 #if NORVES_BUILD_DEVELOPMENT
+#include "Container/UnorderedMap.h"
 #include "Engine/Engine.h"
 #include "Object/Entity.h"
 #include "Object/World.h"
@@ -87,10 +88,36 @@ namespace NorvesLib::Core::Rendering
     }
 
 #if NORVES_BUILD_DEVELOPMENT
+    struct AovObjectNameSnapshot
+    {
+        Container::UnorderedMap<uint64_t, Container::String> NamesById;
+    };
+
     namespace
     {
         using Container::String;
         using Container::VariableArray;
+
+        // World の ObjectId 検索と同じく、破棄待ちの Entity とその子は対象から外す。
+        void CollectAovObjectNames(const Entity* entity, AovObjectNameSnapshot& snapshot)
+        {
+            if (!entity || entity->IsPendingDestroy())
+            {
+                return;
+            }
+
+            const uint64_t objectId = entity->GetObjectId();
+            const String& name = *entity->getName();
+            if (objectId != 0u && !name.empty())
+            {
+                snapshot.NamesById.emplace(objectId, name);
+            }
+
+            for (const Entity* child : entity->GetChildEntities())
+            {
+                CollectAovObjectNames(child, snapshot);
+            }
+        }
 
         struct Double3
         {
@@ -388,7 +415,7 @@ namespace NorvesLib::Core::Rendering
             for (uint32_t x = 0u; x < width; ++x)
             {
                 const size_t texelOffset = static_cast<size_t>(x) * 16u;
-                float idsTexel[3];
+                float idsTexel[4];
                 std::memcpy(idsTexel, idsRow + texelOffset, sizeof(idsTexel));
                 if (!(idsTexel[2] >= 0.5f))
                 {
@@ -396,7 +423,7 @@ namespace NorvesLib::Core::Rendering
                     continue;
                 }
 
-                const double deviceDepth = idsTexel[1];
+                const double deviceDepth = idsTexel[3];
                 const double ndcX = (static_cast<double>(x) + 0.5) / width * 2.0 - 1.0;
                 Double3 point;
                 double depthZ = 0.0;
@@ -467,7 +494,7 @@ namespace NorvesLib::Core::Rendering
             {
                 float texel[4];
                 std::memcpy(texel, row + static_cast<size_t>(x) * texelBytes, sizeof(texel));
-                const float id = texel[3];
+                const float id = texel[1];
                 if (texel[2] == 1.0f && std::isfinite(id) &&
                     id >= 1.0f && id <= static_cast<float>(AOV_OBJECT_ID_MAX) && std::trunc(id) == id)
                 {
@@ -614,9 +641,37 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
-    void AppendAovObjectTableJson(const Container::VariableArray<uint64_t>& objectIds, Container::VariableArray<char>& outJson)
+    Container::TSharedPtr<const AovObjectNameSnapshot> BuildAovObjectNameSnapshot()
     {
-        const World* world = Engine::GEngine ? &Engine::GEngine->GetWorld() : nullptr;
+        auto snapshot = Container::MakeShared<AovObjectNameSnapshot>();
+        if (Engine::GEngine)
+        {
+            for (const Entity* root : Engine::GEngine->GetWorld().GetRootEntities())
+            {
+                CollectAovObjectNames(root, *snapshot);
+            }
+        }
+        return snapshot;
+    }
+
+    void ApplyAovObjectNameSnapshot(const AovObjectNameSnapshot& snapshot, FrameCaptureAovCamera& camera)
+    {
+        camera.ObjectNames.clear();
+        camera.ObjectNames.resize(camera.ObjectIds.size());
+        for (size_t index = 0; index < camera.ObjectIds.size(); ++index)
+        {
+            const auto name = snapshot.NamesById.find(camera.ObjectIds[index]);
+            if (name != snapshot.NamesById.end())
+            {
+                camera.ObjectNames[index] = name->second;
+            }
+        }
+    }
+
+    void AppendAovObjectTableJson(const FrameCaptureAovCamera& camera, Container::VariableArray<char>& outJson)
+    {
+        const auto& objectIds = camera.ObjectIds;
+        const auto& objectNames = camera.ObjectNames;
         const char* separator = "";
         outJson.push_back('[');
         for (size_t index = 0; index < objectIds.size(); ++index)
@@ -631,18 +686,14 @@ namespace NorvesLib::Core::Rendering
                 const uint32_t input = static_cast<uint32_t>(objectId);
                 AppendFormat(outJson, "null, \"scatter\": {\"batch\": %u, \"input\": %u}", batch, input);
             }
+            else if (index < objectNames.size() && !objectNames[index].empty())
+            {
+                const String& name = objectNames[index];
+                AppendQuotedJsonString(outJson, name.c_str(), name.size());
+            }
             else
             {
-                const Entity* entity = world && objectId != 0u ? world->FindEntityByObjectId(objectId) : nullptr;
-                const String* name = entity ? &*entity->getName() : nullptr;
-                if (name && !name->empty())
-                {
-                    AppendQuotedJsonString(outJson, name->c_str(), name->size());
-                }
-                else
-                {
-                    AppendFormat(outJson, "null");
-                }
+                AppendFormat(outJson, "null");
             }
             outJson.push_back('}');
         }
@@ -711,13 +762,12 @@ namespace NorvesLib::Core::Rendering
         }
         if (options.bObjectId)
         {
-            const auto& objectIds = aov.Camera.ObjectIds;
             AppendFormat(outJson,
                          "    \"object_id\": {\"meaning\": \"per_pixel_object_id\", "
                          "\"encoding\": \"id = r + 256 * g + 65536 * b, a = 255\", \"empty_value\": 0, \"max_id\": %u, "
-                         "\"source\": \"capture_aov_ids_alpha\", \"count\": %zu, \"objects\": ",
-                         AOV_OBJECT_ID_MAX, objectIds.size());
-            AppendAovObjectTableJson(objectIds, outJson);
+                         "\"source\": \"capture_aov_ids_green\", \"count\": %zu, \"objects\": ",
+                         AOV_OBJECT_ID_MAX, aov.Camera.ObjectIds.size());
+            AppendAovObjectTableJson(aov.Camera, outJson);
             AppendFormat(outJson, "},\n");
         }
         AppendFormat(outJson, "    \"files\": [");
@@ -781,7 +831,16 @@ namespace NorvesLib::Core::Rendering
         return false;
     }
 
-    void AppendAovObjectTableJson(const Container::VariableArray<uint64_t>&, Container::VariableArray<char>&)
+    Container::TSharedPtr<const AovObjectNameSnapshot> BuildAovObjectNameSnapshot()
+    {
+        return {};
+    }
+
+    void ApplyAovObjectNameSnapshot(const AovObjectNameSnapshot&, FrameCaptureAovCamera&)
+    {
+    }
+
+    void AppendAovObjectTableJson(const FrameCaptureAovCamera&, Container::VariableArray<char>&)
     {
     }
 
