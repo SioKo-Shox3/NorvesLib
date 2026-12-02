@@ -10542,7 +10542,7 @@
 
 ## G18-GR102-OBJECT-ID: 撮影の AOV に画素ごとの物の ID を足し、ID と Entity の名前の対応を manifest に出す
 - status: todo
-- after: G18-GR102-AOV-EXPORT
+- after: G18-GR102-AOV-EXPORT, G18-GR102-CAPTURE-SESSION
 - gr: GR102
 - done-when: (1) 撮影のフレームごとに、描いた物（`DrawParams::ObjectId`（DrawCommand.h:104）と MegaGeometry・スキンのインスタンス）へ 1 から始まる詰めた ID（24bit まで）を割り当て、その表を GPU へ渡す。(2) 可視バッファの経路（既定の不透明。記録の種類は `VisibilityBuffer.h:136` の `RecordKind`: MegaGeometryCluster・ProceduralChunk・SkinnedChunk など）では、解決が画素の記録から物を引いて、`GBufferAovPass` の印の出力（`gbuffer_aov.frag` の出力 3 は今 r だけを使い g・b・a は 0）の g に ID を浮動小数で正確に表せる整数（2^24 以下）として書く。可視バッファを使わない GBuffer の経路では、不透明の物を深度の EQUAL で描き直して ID を書く小さなパスで同じ出力を埋める。空・書かなかった画素は 0。 (3) 書き出し: `object_id` の pass で `<名前>.export.object_id.png`（RGBA8 に 24bit の ID を詰める）と、ID → ObjectId → Entity の名前の対応を aov.json（とセッションの manifest.json）に出す。`--aov-export` に `object_id` を足す。(4) 試験（足す前に `Docs/Testing.md` の 3 点を PROGRESS.md に書く）: `CameraViewConstantsTest` の束へ MEMBER `ObjectIdTableTest`（同じ物の複数のインスタンス・MegaGeometry・スキンの混在で ID が重ならず 1 から詰まる、24bit を超える数は拒否してログ、RGBA8 への詰め直しの往復）。GPU の `ObjectIdExportVulkanTest`（`RHITextureUpdateVulkanTest` の束へ MEMBER。2 つの物を置いた fixture で画素の ID が manifest の対応と一致し、輪郭の画素がどちらかの ID になる）は書いてビルドまで通し、実行は `G18-GR102-CHECK`。`--capture-aov` だけの撮影の今の値（印の r と各 PFM）は変えない。
 - verify: `cmake --build build --config Debug --target CameraViewConstantsTest RHITextureUpdateVulkanTest Game -- /m:1`
