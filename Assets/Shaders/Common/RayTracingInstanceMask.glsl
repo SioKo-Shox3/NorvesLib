@@ -12,4 +12,23 @@ const uint RayTracingInstanceMaskNonShadowCaster = 0x02u;
 // SetRTGINonShadowCasterOcclusionの拡散の光線（0x03）にも当てないため。
 const uint RayTracingInstanceMaskSkyMapProxy = 0x04u;
 
+// 影を落とす切り抜き物体。
+const uint RayTracingInstanceMaskMaskedShadowCaster = 0x08u;
+// 影を落とさない切り抜き物体。
+const uint RayTracingInstanceMaskMaskedNonShadowCaster = 0x10u;
+// 空の遮蔽のマップが受け持つ切り抜きの樹冠。
+const uint RayTracingInstanceMaskMaskedSkyMapProxy = 0x20u;
+// 切り抜き物体に割り当てる全bit。
+const uint RayTracingInstanceMaskMaskedAll = 0x38u;
+
+uint RayTracingCullMaskWithMasked(uint opaqueCullMask, bool bSceneHasMasked)
+{
+    return bSceneHasMasked ? opaqueCullMask | ((opaqueCullMask & 0x07u) << 3u) : opaqueCullMask;
+}
+
+bool RayTracingCullMaskHasMasked(uint cullMask)
+{
+    return (cullMask & RayTracingInstanceMaskMaskedAll) != 0u;
+}
+
 #endif

@@ -73,6 +73,25 @@ namespace NorvesLib::Core::Rendering
     /// DDGI・RTGIの光線（0x01、拡散の0x03）には当たらない。0x02を立てないのは、
     /// SetRTGINonShadowCasterOcclusionの拡散の光線（0x03）にも当てないため。
     inline constexpr uint8_t RayTracingInstanceMaskSkyMapProxy = 0x04u;
+    /// 影を落とす切り抜き物体のinstance mask。
+    inline constexpr uint8_t RayTracingInstanceMaskMaskedShadowCaster = 0x08u;
+    /// 影を落とさない切り抜き物体のinstance mask。
+    inline constexpr uint8_t RayTracingInstanceMaskMaskedNonShadowCaster = 0x10u;
+    /// 空の遮蔽のマップが受け持つ切り抜きの樹冠のinstance mask。
+    inline constexpr uint8_t RayTracingInstanceMaskMaskedSkyMapProxy = 0x20u;
+    /// 切り抜き物体に割り当てる全bit。
+    inline constexpr uint8_t RayTracingInstanceMaskMaskedAll = 0x38u;
+
+    inline constexpr uint8_t RayTracingInstanceMaskToMasked(uint8_t opaqueMask)
+    {
+        return static_cast<uint8_t>((opaqueMask & 0x07u) << 3u);
+    }
+
+    inline constexpr bool IsRayTracingShadowCasterMask(uint8_t mask)
+    {
+        return (mask & (RayTracingInstanceMaskShadowCaster |
+                        RayTracingInstanceMaskMaskedShadowCaster)) != 0u;
+    }
 
     /** @brief スキンの描画から借りる、レイトレーシング用の変形入力と選別用の境界 */
     struct RayTracingSkinnedInstanceSource
@@ -212,16 +231,12 @@ namespace NorvesLib::Core::Rendering
             return true;
         }
 
-        /**
-         * @brief DDGI・RTGIのfallback用に、instance mask 0x01の物体があるか
-         *
-         * 0x01の物体がないシーンでは、DDGI・RTGIは従来の空のシーンと同じくfallbackする。
-         */
+        /** @brief DDGI・RTGIのfallback用に、影を落とす不透明物体または切り抜き物体があるか */
         bool HasShadowCasters() const
         {
             for (const RayTracingSceneInstanceSnapshot& instance : Instances)
             {
-                if ((instance.Instance.mask & RayTracingInstanceMaskShadowCaster) != 0u)
+                if (IsRayTracingShadowCasterMask(instance.Instance.mask))
                 {
                     return true;
                 }
@@ -229,13 +244,29 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        /** @brief RTの影の光線が当たるinstance mask 0x01または0x04の物体があるか */
+        /** @brief RTの影の光線が当たる、不透明または切り抜きの遮蔽物があるか */
         bool HasRayTracingShadowCasters() const
+        {
+            constexpr uint8_t shadowMask = RayTracingInstanceMaskShadowCaster |
+                                           RayTracingInstanceMaskSkyMapProxy |
+                                           RayTracingInstanceMaskMaskedShadowCaster |
+                                           RayTracingInstanceMaskMaskedSkyMapProxy;
+            for (const RayTracingSceneInstanceSnapshot& instance : Instances)
+            {
+                if ((instance.Instance.mask & shadowMask) != 0u)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** @brief 切り抜き用のinstance maskが付いた物体があるか */
+        bool HasMaskedInstances() const
         {
             for (const RayTracingSceneInstanceSnapshot& instance : Instances)
             {
-                if ((instance.Instance.mask & (RayTracingInstanceMaskShadowCaster |
-                                               RayTracingInstanceMaskSkyMapProxy)) != 0u)
+                if ((instance.Instance.mask & RayTracingInstanceMaskMaskedAll) != 0u)
                 {
                     return true;
                 }

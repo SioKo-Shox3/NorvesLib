@@ -1,4 +1,4 @@
-﻿// GBuffer の切り抜き材質に使う被覆率の判定を定義する。
+﻿// ラスタ描画と光線で使う切り抜き材質の被覆率の判定を定義する。
 #ifndef NORVES_ALPHA_CLIP_GLSL
 #define NORVES_ALPHA_CLIP_GLSL
 
@@ -35,6 +35,27 @@ bool AlphaClipShouldDiscard(float coverage, float cutoff, uint mode, vec2 fragCo
         return coverage <= threshold;
     }
     return false;
+}
+
+// C++ の RayTracingAlphaClipTable.h と同じ値に保つ。
+const uint RAY_ALPHA_CLIP_FLAG_ENABLED = 1u;
+const uint RAY_ALPHA_TEXTURE_SPARSE_BIT = 0x40000000u;
+const uint RAY_ALPHA_TEXTURE_INDEX_MASK = 0x3FFFFFFFu;
+const uint RAY_ALPHA_VERTEX_MIN_STRIDE_BYTES = 32u; // 位置3・法線3・UV2
+const uint RAY_ALPHA_VERTEX_UV_FLOAT_OFFSET = 6u;   // UV の float の位置
+
+// alphaClip はテクスチャ番号と sparse の印、閾値のビット列、被覆率の乗数のビット列、有効フラグの順。
+bool RayAlphaClipEnabled(uvec4 alphaClip)
+{
+    return (alphaClip.w & RAY_ALPHA_CLIP_FLAG_ENABLED) != 0u;
+}
+
+// 被覆率が閾値を下回る当たりを捨てて、光線を通す。
+bool RayAlphaClipShouldIgnore(float albedoAlpha, uvec4 alphaClip)
+{
+    return RayAlphaClipEnabled(alphaClip) &&
+           AlphaClipShouldDiscard(albedoAlpha * uintBitsToFloat(alphaClip.z),
+                                  uintBitsToFloat(alphaClip.y), ALPHA_CLIP_MODE_TEST, vec2(0.0), 0u);
 }
 
 #endif

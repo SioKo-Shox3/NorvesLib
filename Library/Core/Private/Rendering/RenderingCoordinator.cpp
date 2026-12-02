@@ -1412,6 +1412,11 @@ namespace NorvesLib::Core::Rendering
                 instance.Instance.customIndex = static_cast<uint32_t>(instances.size());
                 instance.Instance.mask = draw.bCastShadow
                     ? RayTracingInstanceMaskShadowCaster : RayTracingInstanceMaskNonShadowCaster;
+                if (instance.Material.bAlphaMasked)
+                {
+                    instance.bGeometryOpaque = false;
+                    instance.Instance.mask = RayTracingInstanceMaskToMasked(instance.Instance.mask);
+                }
                 // 変形済みの頂点はワールド空間にあるため、現在・前回のインスタンス変換は既定の単位のままにする。
                 instance.bHasPreviousTransform = true;
 
@@ -1652,6 +1657,10 @@ namespace NorvesLib::Core::Rendering
                 instance.Instance.mask = !draw.bCastShadow ? RayTracingInstanceMaskNonShadowCaster
                     : (bSkyOcclusionEnabled && draw.bSkyMapProxy
                            ? RayTracingInstanceMaskSkyMapProxy : RayTracingInstanceMaskShadowCaster);
+                if (instance.Material.bAlphaMasked && !instance.bGeometryOpaque)
+                {
+                    instance.Instance.mask = RayTracingInstanceMaskToMasked(instance.Instance.mask);
+                }
                 CopyRayTracingInstanceTransform(worldTransform, instance.Instance.transform);
                 if (IsFiniteRayTracingTransform(previousWorldTransform))
                 {
