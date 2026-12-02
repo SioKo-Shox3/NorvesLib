@@ -14651,3 +14651,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 開発ビルドで `DebugFreeCamera` を `Ctrl+F8` に変えて保存し、Release で入力設定を開いて保存したあと開発ビルドへ戻っても `Ctrl+F8` のまま。開発ビルドの重ね描き（Camera の可視化の錐台など）は前と同じに出る。
 - Next: 見た目と操作の確かめは `G18-GR99-CHECK`。既定のキー F6・F7・F8 は仮。
 - Notes: 前の節の Notes の「Release で入力設定を保存すると 3 アクションの割り当てが消える」は、この再開の (6a) で解消した。
+
+## G18-GR99-DEBUG-OVERLAY 名前つきテクスチャのデバッグ表示（2026-12-02、run 20261202-083811 の反復 2 で統合ブランチを取り込み完了）
+- Done: 描画のグラフに名前で公開された 2D テクスチャを 1 枚選び、SceneView の後段の束の `UpscalePass` の後・`DebugDrawPass` の前に全画面で RGB・ヒートマップ（範囲の最小・最大）・2 成分のベクトルの色相で描く `DebugOverlayPass`（`Rendering/DebugOverlayPass.h`・`.cpp`）と、`debug_overlay.frag`・`debug_overlay_uint.frag`・`Common/DebugOverlayColor.glsl` を足した。選び方は ImGui のコンボ（オーバーレイが入力として読める名前の一覧）と起動引数 `--debug-overlay=<名前>[:rgb|heat|vector][:最小,最大]`（純関数 `ParseDebugOverlaySpec`）。選ばないフレームはパスを登録しない。新しい処理は全部 `NORVES_ENABLE_STATS` の中。名前の約束は `Docs/Architecture/RenderingFlow.md`。
+- Done: 統合ブランチ feature/scene-launcher を取り込んだ。衝突した `RenderingCoordinator.cpp`・`ViewRenderContext.h` は、この項目の重ね描きの選択（`NORVES_ENABLE_STATS`）と統合側の深度を無視する線の頂点（`NORVES_BUILD_DEVELOPMENT`）を両方残した。
+- 確かめ: verify `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー行 0（`Game.exe` まで。`.harness/runs/20261202-083811/verify-merge-build.txt`）。glslc で `debug_overlay.frag`・`debug_overlay_uint.frag` が終了コード 0（`verify-merge-glslc.txt`）。試験は作らない・回さない決まりにより ctest の行と `DebugOverlaySelectionTest`・`DebugOverlayVulkanTest` は無し。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: 遅延描画の経路（既定）とパストレースの経路（`--renderer=path-tracing`）の両方で、`--debug-overlay=GBufferVelocity:vector` と `--debug-overlay=ToneMappedColor:heat` を付けて Rendering3DTest に入り、全画面に速度の色相・トーンマップ後の色のヒートマップが出ること。`--imgui` の Engine Statistics の「デバッグ表示」のコンボで名前を選ぶと全画面がその値になり、パストレースの経路ではコンボに `PresentationColor` が出ないこと。`--debug-overlay=Nope.Texture` で `DEBUG_OVERLAY_MISSING` が 1 回だけ出ること。選ばないときの見た目が今と同じこと。
+- Next: 見た目の確かめは `G18-GR99-CHECK`。
