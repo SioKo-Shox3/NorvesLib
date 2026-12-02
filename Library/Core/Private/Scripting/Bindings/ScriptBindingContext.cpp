@@ -35,11 +35,16 @@ namespace NorvesLib::Core::Scripting
             return generation == 0 ? 1 : generation;
         }
 
+        StableClassId MakeSceneStableClassId(const IClass& cls)
+        {
+            return MakeStableSchemaId("NorvesLib", "Class", cls.GetClassName().GetView());
+        }
+
         const IClass* FindSceneClassByStableId(StableClassId classId)
         {
             for (const IClass* cls : ClassRegistry::Get().GetAllClasses())
             {
-                if (cls && MakeStableSchemaId("NorvesLib", "Class", cls->GetClassName().GetView()) == classId)
+                if (cls && MakeSceneStableClassId(*cls) == classId)
                 {
                     return cls;
                 }
@@ -159,13 +164,13 @@ namespace NorvesLib::Core::Scripting
     {
         Container::UnorderedMap<SubtreeSnapshotAliasId, SubtreeSnapshotAliasId> EntityAliases;
         Container::VariableArray<SceneReferenceFixup> Fixups;
+        size_t SpawnRootIndex = 0;
         bool bMatchingTree = true;
-        bool bHasReferences = false;
         bool bHasExternalReferences = false;
 
-        void CollectObject(const Scene::SceneObjectRecord& record, SubtreeSnapshotAliasId ownerAlias, bool bComponent)
+        void CollectObject(const Scene::SceneObjectRecord& record, const IClass& cls,
+                           SubtreeSnapshotAliasId ownerAlias, bool bComponent)
         {
-            const IClass* cls = nullptr;
             for (const Scene::ScenePropertyRecord& propertyRecord : record.Properties)
             {
                 uint64_t rootIndex = 0;
@@ -174,19 +179,10 @@ namespace NorvesLib::Core::Scripting
                 {
                     continue;
                 }
-                if (!cls)
-                {
-                    cls = FindSceneRecordClass(record);
-                    if (!cls)
-                    {
-                        return;
-                    }
-                }
-
-                const ClassProperty* property = FindSceneRecordProperty(*cls, propertyRecord);
+                const ClassProperty* property = FindSceneRecordProperty(cls, propertyRecord);
                 const TypeId referenceType = TypeRegistry::Get().GetTypeId<EntityRefId>();
                 if (!property || property->GetRuntimeTypeId() != referenceType ||
-                    ShouldSkipPrefabRestoreProperty(*cls, *property))
+                    ShouldSkipPrefabRestoreProperty(cls, *property))
                 {
                     continue;
                 }
@@ -196,12 +192,7 @@ namespace NorvesLib::Core::Scripting
                     continue;
                 }
 
-                bHasReferences = true;
-                if (ownerAlias == InvalidSubtreeSnapshotAliasId)
-                {
-                    return;
-                }
-                if (rootIndex == 0)
+                if (rootIndex == SpawnRootIndex)
                 {
                     Fixups.push_back({ownerAlias, targetAlias, property, bComponent});
                 }
@@ -212,32 +203,62 @@ namespace NorvesLib::Core::Scripting
             }
         }
 
-        void CollectEntity(const Scene::SceneEntityRecord& record, const EntitySubtreeSnapshotNode* node)
+        void CollectEntity(const Scene::SceneEntityRecord& record, const EntitySubtreeSnapshotNode& node,
+                           const IClass& cls)
         {
-            if (node && (record.Components.size() != node->Components.size() ||
-                         record.Children.size() != node->Children.size()))
+            if (MakeSceneStableClassId(cls) != node.Object.Class)
             {
                 bMatchingTree = false;
-                node = nullptr;
-            }
-            if (!node && bHasReferences)
-            {
                 return;
             }
-            if (node)
+            EntityAliases[record.Alias] = node.Alias;
+            CollectObject(record.Object, cls, node.Alias, false);
+
+            // SceneSerializer の照合と同じ除外条件で、残った記録を節の順番に対応させる。
+            size_t componentIndex = 0;
+            for (const Scene::SceneComponentRecord& componentRecord : record.Components)
             {
-                EntityAliases[record.Alias] = node->Alias;
+                const IClass* componentClass = FindSceneRecordClass(componentRecord.Object);
+                if (!componentClass || !componentClass->IsChildOf(Component::Component::StaticClass()))
+                {
+                    continue;
+                }
+                if (componentIndex == node.Components.size())
+                {
+                    bMatchingTree = false;
+                    return;
+                }
+                const ComponentSubtreeSnapshot& component = node.Components[componentIndex++];
+                if (MakeSceneStableClassId(*componentClass) != component.Object.Class)
+                {
+                    bMatchingTree = false;
+                    return;
+                }
+                CollectObject(componentRecord.Object, *componentClass, component.Alias, true);
             }
 
-            CollectObject(record.Object, node ? node->Alias : InvalidSubtreeSnapshotAliasId, false);
-            for (size_t index = 0; index < record.Components.size(); ++index)
+            size_t childIndex = 0;
+            for (const Scene::SceneEntityRecord& childRecord : record.Children)
             {
-                CollectObject(record.Components[index].Object,
-                              node ? node->Components[index].Alias : InvalidSubtreeSnapshotAliasId, true);
+                const IClass* childClass = FindSceneRecordClass(childRecord.Object);
+                if (!childClass || !childClass->IsChildOf(Entity::StaticClass()))
+                {
+                    continue;
+                }
+                if (childIndex == node.Children.size())
+                {
+                    bMatchingTree = false;
+                    return;
+                }
+                CollectEntity(childRecord, node.Children[childIndex++], *childClass);
+                if (!bMatchingTree)
+                {
+                    return;
+                }
             }
-            for (size_t index = 0; index < record.Children.size(); ++index)
+            if (componentIndex != node.Components.size() || childIndex != node.Children.size())
             {
-                CollectEntity(record.Children[index], node ? &node->Children[index] : nullptr);
+                bMatchingTree = false;
             }
         }
     };
@@ -425,22 +446,39 @@ namespace NorvesLib::Core::Scripting
             return {};
         }
 
+        // SceneSerializer の照合と同じ条件で、最初に残ったルートの文書上の添字を求める。
+        size_t spawnRootIndex = 0;
+        const IClass* spawnRootClass = nullptr;
+        for (; spawnRootIndex < document.Roots.size(); ++spawnRootIndex)
+        {
+            const Scene::SceneRootRecord& rootRecord = document.Roots[spawnRootIndex];
+            if (rootRecord.FormatVersion != Scene::SceneSerializer::SceneFileFormatVersion)
+            {
+                continue;
+            }
+            const IClass* cls = FindSceneRecordClass(rootRecord.Root.Object);
+            if (cls && cls->IsChildOf(Entity::StaticClass()))
+            {
+                spawnRootClass = cls;
+                break;
+            }
+        }
+
         SceneReferencePlan plan;
-        // 照合でルートや子が除外されると、添字から同じオブジェクトを特定できない。
-        plan.bMatchingTree = stats.DroppedEntities == 0 && stats.DroppedComponents == 0;
-        plan.CollectEntity(document.Roots[0].Root, plan.bMatchingTree ? &roots[0].Root : nullptr);
+        plan.SpawnRootIndex = spawnRootIndex;
+        if (spawnRootClass)
+        {
+            plan.CollectEntity(document.Roots[spawnRootIndex].Root, roots[0].Root, *spawnRootClass);
+        }
+        else
+        {
+            plan.bMatchingTree = false;
+        }
         if (!plan.bMatchingTree)
         {
-            for (size_t index = 1; index < document.Roots.size() && !plan.bHasReferences; ++index)
-            {
-                plan.CollectEntity(document.Roots[index].Root, nullptr);
-            }
-            if (plan.bHasReferences)
-            {
-                NORVES_LOG_WARNING("Scripting",
-                                   "シーンファイル '%s' のスキーマ照合後の構造が文書と一致しないため参照の張り替えを省略します",
-                                   path.c_str());
-            }
+            NORVES_LOG_WARNING("Scripting",
+                               "シーンファイル '%s' のスキーマ照合後の構造が文書と一致しないため参照の張り替えを省略します",
+                               path.c_str());
         }
         else
         {
