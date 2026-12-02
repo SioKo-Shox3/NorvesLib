@@ -34,9 +34,9 @@ namespace NorvesLib::Core::Scripting
 
         ScriptVector3 EntityRefGetPosition(const ScriptEntityRef* reference)
         {
-            if (Entity* owner = ResolveEntity(reference))
+            if (Entity* entity = ResolveEntity(reference))
             {
-                return MakeScriptVector3(owner->GetPosition());
+                return MakeScriptVector3(entity->GetPosition());
             }
 
             if (asIScriptContext* context = asGetActiveContext())
@@ -48,9 +48,9 @@ namespace NorvesLib::Core::Scripting
 
         bool EntityRefSetPosition(const ScriptVector3& position, ScriptEntityRef* reference)
         {
-            if (Entity* owner = ResolveEntity(reference))
+            if (Entity* entity = ResolveEntity(reference))
             {
-                owner->SetPosition(MakeMathVector3(position));
+                entity->SetPosition(MakeMathVector3(position));
                 return true;
             }
 
@@ -63,13 +63,13 @@ namespace NorvesLib::Core::Scripting
 
         Component::SocketAttachmentComponent* ResolveAttachment(ScriptEntityRef* reference)
         {
-            Entity* owner = ResolveEntity(reference);
-            if (owner == nullptr)
+            Entity* entity = ResolveEntity(reference);
+            if (entity == nullptr)
             {
                 return nullptr;
             }
 
-            auto* attachment = owner->GetComponent<Component::SocketAttachmentComponent>();
+            auto* attachment = entity->GetComponent<Component::SocketAttachmentComponent>();
             return attachment && !attachment->IsPendingDestroy() ? attachment : nullptr;
         }
 
@@ -93,13 +93,13 @@ namespace NorvesLib::Core::Scripting
 
         Component::AnimatorComponent* ResolveAnimator(ScriptEntityRef* reference)
         {
-            Entity* owner = ResolveEntity(reference);
-            if (owner == nullptr)
+            Entity* entity = ResolveEntity(reference);
+            if (entity == nullptr)
             {
                 return nullptr;
             }
 
-            auto* animator = owner->GetComponent<Component::AnimatorComponent>();
+            auto* animator = entity->GetComponent<Component::AnimatorComponent>();
             return animator && !animator->IsPendingDestroy() ? animator : nullptr;
         }
 
