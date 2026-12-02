@@ -2,8 +2,14 @@
 #include "Scripting/Bindings/ScriptBindingContext.h"
 
 #include "Engine/TimeSystem.h"
+#include "FileStream/FileStream.h"
+#include "Logging/LogMacros.h"
 #include "Object/Entity.h"
+#include "Object/PrefabAsset.h"
+#include "Object/ResourceRegistry.h"
 #include "Object/World.h"
+#include "Scene/SceneSerializer.h"
+#include "Text/IdentityPool.h"
 
 #include <angelscript.h>
 #include <cmath>
@@ -24,7 +30,32 @@ namespace NorvesLib::Core::Scripting
             ++generation;
             return generation == 0 ? 1 : generation;
         }
+
+        Entity* FindEntityInSubtree(Entity* entity, Container::StringView name)
+        {
+            if (entity->IsPendingDestroy())
+            {
+                return nullptr;
+            }
+
+            const Container::String& entityName = *entity->getName();
+            if (Container::StringView(entityName) == name)
+            {
+                return entity;
+            }
+
+            for (Entity* child : entity->GetChildEntities())
+            {
+                if (Entity* found = FindEntityInSubtree(child, name))
+                {
+                    return found;
+                }
+            }
+            return nullptr;
+        }
     }
+
+    ScriptBindingContext::ScriptBindingContext() = default;
 
     ScriptBindingContext::~ScriptBindingContext()
     {
@@ -43,6 +74,7 @@ namespace NorvesLib::Core::Scripting
             m_World->RemoveEntityRemovedListener(&ScriptBindingContext::HandleEntityRemoved, this);
         }
         ClearEntityHandles();
+        ClearPrefabCache();
 
         m_World = world;
         if (m_World != nullptr)
@@ -54,6 +86,124 @@ namespace NorvesLib::Core::Scripting
     World* ScriptBindingContext::GetWorld() const
     {
         return m_World;
+    }
+
+    Entity* ScriptBindingContext::SpawnSceneFile(const Container::String& path, const Math::Vector3& position,
+                                                 const Math::Quaternion& rotation)
+    {
+        if (GetWorld() == nullptr)
+        {
+            return nullptr;
+        }
+
+        auto [entry, bInserted] = m_PrefabCache.try_emplace(path);
+        if (bInserted)
+        {
+            entry->second = LoadScenePrefab(path);
+        }
+        if (!entry->second)
+        {
+            return nullptr;
+        }
+
+        Entity* entity = GetWorld()->SpawnPrefab(*entry->second);
+        if (entity != nullptr)
+        {
+            entity->SetPosition(position);
+            entity->SetRotation(rotation);
+        }
+        return entity;
+    }
+
+    Entity* ScriptBindingContext::FindEntityByName(Container::StringView name) const
+    {
+        if (GetWorld() == nullptr || name.empty())
+        {
+            return nullptr;
+        }
+
+        for (Entity* root : GetWorld()->GetRootEntities())
+        {
+            if (Entity* found = FindEntityInSubtree(root, name))
+            {
+                return found;
+            }
+        }
+        return nullptr;
+    }
+
+    Container::TSharedPtr<PrefabAsset> ScriptBindingContext::LoadScenePrefab(const Container::String& path)
+    {
+        Container::String jsonText;
+        {
+            const auto stream = NorvesLib::FileStream::FileStream::CreateUnique(
+                path, NorvesLib::FileStream::FileMode::Read, NorvesLib::FileStream::FileAccess::Read);
+            if (!stream || !stream->IsOpen())
+            {
+                NORVES_LOG_ERROR("Scripting", "シーンファイル '%s' を開けません", path.c_str());
+                return nullptr;
+            }
+            jsonText = stream->ReadString();
+        }
+
+        Scene::SceneDocument document;
+        Container::String error;
+        if (!Scene::SceneSerializer::TryParseJson(jsonText, document, &error))
+        {
+            NORVES_LOG_ERROR("Scripting", "シーンファイル '%s' の読み込みに失敗しました: %s",
+                             path.c_str(), error.c_str());
+            return nullptr;
+        }
+
+        Container::VariableArray<EntitySubtreeSnapshot> roots;
+        Scene::SceneLoadStats stats;
+        if (!Scene::SceneSerializer::ReconcileWithSchema(document, roots, stats))
+        {
+            NORVES_LOG_ERROR("Scripting", "シーンファイル '%s' のスキーマ照合に失敗しました", path.c_str());
+            return nullptr;
+        }
+        if (roots.empty())
+        {
+            NORVES_LOG_ERROR("Scripting", "シーンファイル '%s' に生成できるルートがありません", path.c_str());
+            return nullptr;
+        }
+        if (roots.size() > 1)
+        {
+            NORVES_LOG_WARNING("Scripting", "シーンファイル '%s' の最初のルートだけを生成します", path.c_str());
+        }
+
+        if (!m_PrefabRegistry)
+        {
+            auto registry = Container::MakeUnique<ResourceRegistry>();
+            if (!registry->Initialize())
+            {
+                NORVES_LOG_ERROR("Scripting", "シーンファイル '%s' 用のリソースレジストリを初期化できません",
+                                 path.c_str());
+                return nullptr;
+            }
+            m_PrefabRegistry = std::move(registry);
+        }
+
+        auto prefab = m_PrefabRegistry->CreateTransient<PrefabAsset>("ScriptSpawn");
+        if (!prefab)
+        {
+            NORVES_LOG_ERROR("Scripting", "シーンファイル '%s' 用の Prefab を作成できません", path.c_str());
+            return nullptr;
+        }
+        prefab->SetTree(std::move(roots[0]));
+        return prefab;
+    }
+
+    void ScriptBindingContext::ClearPrefabCache()
+    {
+        m_PrefabCache.clear();
+        m_PrefabRegistry.reset();
+    }
+
+    size_t ScriptBindingContext::ScenePathHash::operator()(const Container::String& path) const noexcept
+    {
+        const Container::StringView text(path.c_str());
+        return static_cast<size_t>(Fnv1aRaw(text.data(), text.size()));
     }
 
     void ScriptBindingContext::SetEnvironment(Environment::EnvironmentSystem* environment)
