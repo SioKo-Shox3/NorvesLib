@@ -284,9 +284,16 @@ namespace NorvesLib::Core::Rendering
          * @details 起動の初期化後か RenderWorld::WaitForRender() の後、描画スレッドが
          *          パケットを持っていないときに GameThread から呼ぶ。描画はその場で行う。
          * @param frameCount 描画を試みるフレーム数
-         * @return 処理が正常に終わり、1 フレーム以上描いたら true
+         * @return 要求したフレームをすべて描けたら true。1 フレームでも描けなければ残りを回さず false。
          */
         bool RunWarmupFrames(uint32_t frameCount);
+
+        /**
+         * @brief 最初の可視フレームの提出と提示が成功した直後のパイプライン作成呼び出し数を取得する。
+         * @param outCounts 記録した作成呼び出し数の出力先
+         * @return 記録を取得できた場合は true。未記録または開発ビルド以外では false。
+         */
+        bool TryGetPipelineCreationCountsAtFirstVisibleFrame(RHI::PipelineCreationCounts& outCounts) const;
 
         /**
          * @brief 次フレームの overlay パス集合を書き込み中パケットへ載せる（GameThread）
@@ -874,6 +881,9 @@ namespace NorvesLib::Core::Rendering
         // 初期化時に確定し、描画スレッドの開始後は変更しない。
         bool m_bRayTracingForcedOff = false;
 #if NORVES_BUILD_DEVELOPMENT
+        RHI::PipelineCreationCounts m_PipelineCreationCountsAtFirstVisibleFrame;
+        Thread::Atomic<bool> m_bFirstVisibleFrameCountsCaptured{false};
+
         // 奇数は更新中、0 は未提出。連番で前後を挟んで同じパケットの値を読む。
         Thread::Atomic<uint64_t> m_RenderedRayTracingSequence{0};
         Thread::Atomic<uint64_t> m_RenderedRayTracingFrameNumber{0};

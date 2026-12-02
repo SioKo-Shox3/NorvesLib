@@ -2640,6 +2640,7 @@ namespace NorvesLib::Core::Rendering
         m_bRayTracingForcedOff = !ResolveRayTracingEnabled();
 #if NORVES_BUILD_DEVELOPMENT
         m_RenderedRayTracingSequence.Store(0);
+        m_bFirstVisibleFrameCountsCaptured.Store(false);
 #endif
         LOG_INFO("RenderingCoordinator::Initialize() - Starting initialization");
 
@@ -4893,13 +4894,23 @@ namespace NorvesLib::Core::Rendering
                     packet = m_CurrentPacket;
                     if (!packet)
                     {
-                        continue;
+                        break;
                     }
                     CollectScene();
                     GenerateDrawCommands();
-                    packet = EndFrame();
+                    FramePacket* finishedPacket = EndFrame();
+                    if (!finishedPacket)
+                    {
+                        break;
+                    }
+                    packet = finishedPacket;
                     bAttemptedRendering = true;
+                    const uint32_t framesDrawnBefore = m_WarmupFramesDrawn;
                     RenderFrame(packet);
+                    if (m_WarmupFramesDrawn == framesDrawnBefore)
+                    {
+                        break;
+                    }
                     ReleasePacket(packet);
                     packet = nullptr;
                 }
@@ -4922,6 +4933,10 @@ namespace NorvesLib::Core::Rendering
                 bSucceeded = false;
             }
         };
+        if (!packet)
+        {
+            packet = m_CurrentPacket;
+        }
         if (packet)
         {
             cleanup([&]()
@@ -4983,15 +4998,29 @@ namespace NorvesLib::Core::Rendering
         cleanup([&]()
         {
             NORVES_LOG_INFO("RenderingCoordinator",
-                            "PIPELINE_WARMUP frames=%u ms=%.1f rtgi=%d taa=%d パイプラインのウォームアップを終了しました",
-                            framesDrawn, elapsedMs, bWarmupRTGI ? 1 : 0, bWarmupTAA ? 1 : 0);
+                            "PIPELINE_WARMUP frames=%u requested=%u ms=%.1f rtgi=%d taa=%d パイプラインのウォームアップを終了しました",
+                            framesDrawn, frameCount, elapsedMs, bWarmupRTGI ? 1 : 0, bWarmupTAA ? 1 : 0);
         });
 #endif
         if (m_Device)
         {
             cleanup([&]() { m_Device->SavePipelineCache(); });
         }
-        return bSucceeded && framesDrawn > 0;
+        return bSucceeded && framesDrawn == frameCount;
+    }
+
+    bool RenderingCoordinator::TryGetPipelineCreationCountsAtFirstVisibleFrame(RHI::PipelineCreationCounts& outCounts) const
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_bFirstVisibleFrameCountsCaptured.Load(std::memory_order_acquire))
+        {
+            outCounts = m_PipelineCreationCountsAtFirstVisibleFrame;
+            return true;
+        }
+#else
+        (void)outCounts;
+#endif
+        return false;
     }
 
     void RenderingCoordinator::SetFixedFrameTime(float deltaSeconds, double totalSeconds)
@@ -7047,6 +7076,16 @@ namespace NorvesLib::Core::Rendering
         {
             ThrowSwapChainEndFrameError(endFrameResult.Status);
         }
+
+#if NORVES_BUILD_DEVELOPMENT
+        if (!m_bWarmupFrameInProgress && endFrameResult.SubmissionSerial != 0 &&
+            !m_bFirstVisibleFrameCountsCaptured.Load(std::memory_order_relaxed))
+        {
+            // 描画を担当するスレッドが一度だけ値を書き、終了処理へ公開する。
+            m_PipelineCreationCountsAtFirstVisibleFrame = m_Device->GetPipelineCreationCounts();
+            m_bFirstVisibleFrameCountsCaptured.Store(true, std::memory_order_release);
+        }
+#endif
 
         if ((m_bWarmupFrameInProgress || bResetWarmupHistory) &&
             endFrameResult.SubmissionSerial != 0 &&

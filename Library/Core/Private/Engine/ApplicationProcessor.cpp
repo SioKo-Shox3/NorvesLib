@@ -133,8 +133,10 @@ namespace
     struct PipelineCacheRuntimeState
     {
 #if NORVES_BUILD_DEVELOPMENT
+        NorvesLib::RHI::PipelineCreationCounts CountsBeforeFirstVisibleFrame;
         NorvesLib::RHI::PipelineCreationCounts CountsAtFirstVisibleFrame;
-        bool bCountsCaptured = false;
+        bool bCountsBeforeFirstVisibleFrameCaptured = false;
+        bool bFirstVisibleFrameCaptured = false;
 #endif
         std::chrono::steady_clock::time_point LastSaveTime;
     };
@@ -2351,8 +2353,8 @@ namespace NorvesLib::Core::Engine
             LOG_WARNING("PIPELINE_WARMUP result=failed パイプラインのウォームアップを完了できなかったため、起動を続けます");
         }
 #if NORVES_BUILD_DEVELOPMENT
-        GPipelineCacheRuntimeState.CountsAtFirstVisibleFrame = m_Device->GetPipelineCreationCounts();
-        GPipelineCacheRuntimeState.bCountsCaptured = true;
+        GPipelineCacheRuntimeState.CountsBeforeFirstVisibleFrame = m_Device->GetPipelineCreationCounts();
+        GPipelineCacheRuntimeState.bCountsBeforeFirstVisibleFrameCaptured = true;
 #endif
         GPipelineCacheRuntimeState.LastSaveTime = std::chrono::steady_clock::now();
 
@@ -2600,6 +2602,11 @@ namespace NorvesLib::Core::Engine
             if (lifecycle.bRenderWorld)
             {
                 GEngine->GetRenderWorld().WaitForRender();
+#if NORVES_BUILD_DEVELOPMENT
+                auto& pipelineCache = GPipelineCacheRuntimeState;
+                pipelineCache.bFirstVisibleFrameCaptured = GEngine->GetRenderWorld().GetRenderingCoordinator()
+                    .TryGetPipelineCreationCountsAtFirstVisibleFrame(pipelineCache.CountsAtFirstVisibleFrame);
+#endif
                 GEngine->GetRenderWorld().QuiesceAsyncAssetProducersAndWait();
             }
             ReportUnrecordedDeviceLost("GPU の致命的なエラーが記録されないまま終了処理に入りました");
@@ -2677,15 +2684,30 @@ namespace NorvesLib::Core::Engine
             {
                 ReportUnrecordedDeviceLost("終了処理の最後の GPU の待機で致命的なエラーを受けました");
 #if NORVES_BUILD_DEVELOPMENT
-                if (m_Device && GPipelineCacheRuntimeState.bCountsCaptured)
+                const auto& pipelineCache = GPipelineCacheRuntimeState;
+                if (m_Device && pipelineCache.bFirstVisibleFrameCaptured)
                 {
                     const auto counts = m_Device->GetPipelineCreationCounts();
-                    const auto& baseline = GPipelineCacheRuntimeState.CountsAtFirstVisibleFrame;
-                    const auto graphics = static_cast<unsigned long long>(counts.Graphics - baseline.Graphics);
-                    const auto compute = static_cast<unsigned long long>(counts.Compute - baseline.Compute);
-                    const auto rt = static_cast<unsigned long long>(counts.RayTracing - baseline.RayTracing);
-                    LOG_INFO("PIPELINE_CREATE_AFTER_WARMUP count=%llu graphics=%llu compute=%llu rt=%llu 最初の可視フレーム以降の作成呼び出し数",
+                    const auto& firstVisibleFrame = pipelineCache.CountsAtFirstVisibleFrame;
+                    const auto graphics = static_cast<unsigned long long>(counts.Graphics - firstVisibleFrame.Graphics);
+                    const auto compute = static_cast<unsigned long long>(counts.Compute - firstVisibleFrame.Compute);
+                    const auto rt = static_cast<unsigned long long>(counts.RayTracing - firstVisibleFrame.RayTracing);
+                    LOG_INFO("PIPELINE_CREATE_AFTER_WARMUP count=%llu graphics=%llu compute=%llu rt=%llu 最初の可視フレームの後の作成呼び出し数",
                              graphics + compute + rt, graphics, compute, rt);
+
+                    if (pipelineCache.bCountsBeforeFirstVisibleFrameCaptured)
+                    {
+                        const auto& before = pipelineCache.CountsBeforeFirstVisibleFrame;
+                        const auto firstGraphics = static_cast<unsigned long long>(firstVisibleFrame.Graphics - before.Graphics);
+                        const auto firstCompute = static_cast<unsigned long long>(firstVisibleFrame.Compute - before.Compute);
+                        const auto firstRt = static_cast<unsigned long long>(firstVisibleFrame.RayTracing - before.RayTracing);
+                        LOG_INFO("PIPELINE_CREATE_FIRST_VISIBLE_FRAME count=%llu graphics=%llu compute=%llu rt=%llu 最初の可視フレームの中の作成呼び出し数（ウォームアップの漏れ）",
+                                 firstGraphics + firstCompute + firstRt, firstGraphics, firstCompute, firstRt);
+                    }
+                }
+                else
+                {
+                    LOG_INFO("PIPELINE_CREATE_AFTER_WARMUP_UNAVAILABLE reason=no_visible_frame");
                 }
 #endif
                 m_Device.reset();

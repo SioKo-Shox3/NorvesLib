@@ -14631,3 +14631,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: ウォームアップの 4 フレームと保存の間隔 5 分は根拠のない仮の値(`ApplicationProcessor.cpp` の `kStartupWarmupFrameCount`・`kPipelineCacheSaveInterval`)。
 - Notes: このタスクは危険地帯(RHI/Vulkan・デバイスの寿命)。
 - U5 保存先が空(--pipeline-cache=off・ユーザーデータの場所なし)なら VkPipelineCache を作らない: 着地(直し 0 回)
+- U6 ウォームアップは n フレーム描き切ったときだけ成功にし、作成の数えの基準を最初の可視フレームの提示の後にする: 着地(直し 0 回)
