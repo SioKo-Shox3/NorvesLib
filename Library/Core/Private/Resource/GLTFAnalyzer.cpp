@@ -16,8 +16,10 @@
 #include "Resource/SkeletalGltfDecode.h"
 
 #include "Engine/Engine.h"
+#include "Engine/NorvesEngine.h"
 #include "Logging/LogMacros.h"
 #include "Platform/PlatformFile.h"
+#include "Platform/RuntimePaths.h"
 #include "Rendering/MegaGeometry/MeshClusterizer.h"
 #include "Rendering/ProceduralMeshGenerator.h"
 #include "Text/JsonDocument.h"
@@ -143,25 +145,7 @@ namespace NorvesLib::Core::ResourceIO
 
         String ResolveAssetPath(const String& path)
         {
-            String resolvedPath = path;
-#ifdef NORVES_ASSET_DIR
-            if (!path.empty() &&
-                path[0] != '/' && path[0] != '\\' &&
-                (path.size() < 2 || path[1] != ':'))
-            {
-                String relativePath = path;
-                if (relativePath.size() > 7)
-                {
-                    String prefix = relativePath.substr(0, 7);
-                    if (prefix == "Assets/" || prefix == "Assets\\")
-                    {
-                        relativePath = relativePath.substr(7);
-                    }
-                }
-                resolvedPath = String(NORVES_ASSET_DIR) + "/" + relativePath;
-            }
-#endif
-            return resolvedPath;
+            return NorvesLib::Core::GEngine.GetRuntimePaths().ResolveAssetPath(path);
         }
 
         bool IsAbsoluteLikePath(const String& path)
