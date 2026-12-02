@@ -1333,9 +1333,16 @@ namespace NorvesLib::Core::Rendering
             return hash;
         }
 
-        /** @brief パケットの各ビューの描画から、スキンの RT インスタンスを一度ずつ足す */
-        void AppendRayTracingSkinnedInstances(FramePacket& packet, const MaterialResources* materialResources)
+        /** @brief 主ビューの不透明描画の範囲から、スキンの RT インスタンスをコンポーネントのサブメッシュごとに一度ずつ足す */
+        void AppendRayTracingSkinnedInstances(FramePacket& packet,
+                                              const DrawCommandView& opaqueCommands,
+                                              const MaterialResources* materialResources)
         {
+            if (packet.SkinnedMeshFrameLeases.empty())
+            {
+                return;
+            }
+
             struct ComponentDraws
             {
                 Container::TSharedPtr<const Container::VariableArray<Math::Matrix4x4>> BonePalette;
@@ -1344,7 +1351,7 @@ namespace NorvesLib::Core::Rendering
 
             Container::UnorderedMap<uint64_t, ComponentDraws> drawsByComponent;
             auto& instances = packet.RayTracingScene.Instances;
-            for (const DrawCommand& command : packet.DrawCommands)
+            for (const DrawCommand& command : opaqueCommands)
             {
                 if (instances.size() >= 0x00FFFFFFu)
                 {
@@ -1656,7 +1663,7 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
-        AppendRayTracingSkinnedInstances(packet, materialResources);
+        AppendRayTracingSkinnedInstances(packet, opaqueCommands, materialResources);
         if (megaGeometryResources)
         {
             AppendMegaGeometryInstances(meshResources,
