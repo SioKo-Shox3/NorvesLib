@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "Container/Containers.h"
+#include "Debug/DebugConfig.h"
 #include "Rendering/FramePacket.h"
 #include "Rendering/SkinningComputePass.h"
 
@@ -51,6 +52,7 @@ namespace NorvesLib::Core::Rendering
         uint32_t VertexStride = 0;
     };
 
+#if NORVES_ENABLE_STATS
     /** @brief このフレームの記録結果。BLAS の件数は提出の確定時に加える */
     struct SkinnedRtFrameStats
     {
@@ -60,6 +62,7 @@ namespace NorvesLib::Core::Rendering
         // コンポーネントの準備失敗は一度、要求の不備と BLAS の失敗は要求ごとに数える。
         uint32_t Failures = 0;
     };
+#endif
 
     /** @brief RenderThread でスキンの変形と RT 用 BLAS の構築を記録する */
     class SkinnedRtStore final
@@ -81,8 +84,10 @@ namespace NorvesLib::Core::Rendering
         void ReleaseEntries();
         /** @brief デバイスを手放す前に資源を解放する */
         void Shutdown();
+#if NORVES_ENABLE_STATS
         /** @brief 次の BeginFrame までこのフレームの数を返す */
         [[nodiscard]] const SkinnedRtFrameStats& GetFrameStats() const { return m_Stats; }
+#endif
 
     private:
         enum class PendingBuild : uint8_t
@@ -145,7 +150,9 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<Container::TSharedPtr<BlasEntry>> m_PendingBlases;
         Container::VariableArray<RHI::BufferPtr> m_IndexCopySources[FrameUseRingMaxInFlightSlots];
         SkinnedRtFrameContext m_Context;
+#if NORVES_ENABLE_STATS
         SkinnedRtFrameStats m_Stats;
+#endif
         RHI::IDevice* m_Device = nullptr;
         uint64_t m_FrameSerial = 0;
         bool m_bInitializeAttempted = false;

@@ -13,7 +13,9 @@ namespace NorvesLib::Core::Rendering
         EndFrame();
         AbortRecordedFrame();
         ++m_FrameSerial;
+#if NORVES_ENABLE_STATS
         m_Stats = {};
+#endif
         m_bFrameBegun = true;
         m_bReuseBarrierRecorded = false;
 
@@ -68,7 +70,9 @@ namespace NorvesLib::Core::Rendering
             request.ComponentId == 0 ||
             (request.FrameLease->ComponentId != 0 && request.FrameLease->ComponentId != request.ComponentId))
         {
+#if NORVES_ENABLE_STATS
             ++m_Stats.Failures;
+#endif
             return false;
         }
 
@@ -77,7 +81,9 @@ namespace NorvesLib::Core::Rendering
         if (request.IndexCount == 0 || request.IndexCount % 3u != 0 ||
             request.IndexOffset > indexCount || request.IndexCount > indexCount - request.IndexOffset)
         {
+#if NORVES_ENABLE_STATS
             ++m_Stats.Failures;
+#endif
             return false;
         }
 
@@ -109,10 +115,12 @@ namespace NorvesLib::Core::Rendering
             {
                 // 資源の確保に失敗したときも、同じフレームの後続サブメッシュは省く。
             }
+#if NORVES_ENABLE_STATS
             if (!component.FrameIndices)
             {
                 ++m_Stats.Failures;
             }
+#endif
         }
         if (!component.FrameIndices)
         {
@@ -120,7 +128,9 @@ namespace NorvesLib::Core::Rendering
         }
         if (!request.BonePalette || !request.WorldTransform)
         {
+#if NORVES_ENABLE_STATS
             ++m_Stats.Failures;
+#endif
             return false;
         }
 
@@ -136,7 +146,9 @@ namespace NorvesLib::Core::Rendering
         }
         if (!bottomLevel)
         {
+#if NORVES_ENABLE_STATS
             ++m_Stats.Failures;
+#endif
             return false;
         }
 
@@ -205,7 +217,9 @@ namespace NorvesLib::Core::Rendering
         {
             return {};
         }
+#if NORVES_ENABLE_STATS
         ++m_Stats.SkinnedComponents;
+#endif
 
         // RT のシェーダーによるアドレス読み取りに備える。AS の構築の読み取りに対する障壁は RHI が張る。
         commandList.BufferBarrier(slot.Vertices, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::GenericRead);
@@ -388,12 +402,16 @@ namespace NorvesLib::Core::Rendering
             if (blas->Pending == PendingBuild::Update)
             {
                 ++blas->RefitsSinceBuild;
+#if NORVES_ENABLE_STATS
                 ++m_Stats.RefittedBlases;
+#endif
             }
             else
             {
                 blas->RefitsSinceBuild = 0;
+#if NORVES_ENABLE_STATS
                 ++m_Stats.RebuiltBlases;
+#endif
             }
             blas->Pending = PendingBuild::None;
         }
@@ -436,7 +454,9 @@ namespace NorvesLib::Core::Rendering
             m_Indices.clear();
         }
         m_Context = {};
+#if NORVES_ENABLE_STATS
         m_Stats = {};
+#endif
         m_bFrameBegun = false;
         // インデックスのコピー元は、飛行中の枠が完了するまでその枠に残す。
     }

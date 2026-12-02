@@ -14638,3 +14638,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 判断: 完了条件の UNCERTAIN（RenderGraph の外から `SkinningComputePass` の本体を呼ぶときの descriptor と UBO の輪）は、店が `SkinningCompute` を自分の実体で持ち、パスの実体と枠を取り合わない形にした。パレットは影と同じく前の値を求めずに準備し、シェーダーが書く前の値の出力は捨てる用のバッファへ向ける。
 - Notes: 完了条件の (5) の試験（`SkinnedRtSnapshotTest`・`SkinnedBlasVulkanTest`）と `Docs/Testing.md` の 3 点は、試験を作らない・回さない決まり（絶対規則 11）により作っていない。ctest は回していない。撮影・計測の確かめは回さない決まり。
 - U7 RHI の加速構造の desc に構築の速さを優先する指定を足し、Vulkan の容量の照会と記録の両方に反映する: 着地(直し 0 回)
+- U8 SkinnedRtStore の統計を NORVES_ENABLE_STATS の構成だけにする: 着地(直し 0 回)
