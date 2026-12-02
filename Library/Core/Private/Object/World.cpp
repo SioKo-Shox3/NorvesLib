@@ -1487,6 +1487,35 @@ namespace NorvesLib::Core
         return DestroyEntitySubtree(*entity);
     }
 
+    bool World::AddEntityRemovedListener(EntityRemovedCallback callback, void* user)
+    {
+        if (!callback)
+        {
+            return false;
+        }
+        for (const auto& listener : m_EntityRemovedListeners)
+        {
+            if (listener.Callback == callback && listener.User == user)
+            {
+                return false;
+            }
+        }
+        m_EntityRemovedListeners.push_back({callback, user});
+        return true;
+    }
+
+    void World::RemoveEntityRemovedListener(EntityRemovedCallback callback, void* user)
+    {
+        for (auto it = m_EntityRemovedListeners.begin(); it != m_EntityRemovedListeners.end(); ++it)
+        {
+            if (it->Callback == callback && it->User == user)
+            {
+                m_EntityRemovedListeners.erase(it);
+                return;
+            }
+        }
+    }
+
     bool World::ReparentEntity(Entity* entity, Entity* newParent)
     {
         if (!entity || entity->GetWorld() != this || entity->GetOuter() == nullptr)
@@ -6619,6 +6648,10 @@ namespace NorvesLib::Core
     void World::NotifyEntitySubtreeRemoved(Entity& entity)
     {
         entity.OnRemovedFromWorld();
+        for (const auto& listener : m_EntityRemovedListeners)
+        {
+            listener.Callback(listener.User, entity);
+        }
 
         auto children = entity.GetChildEntities();
         for (auto* child : children)

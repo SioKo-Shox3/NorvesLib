@@ -285,6 +285,17 @@ namespace NorvesLib::Core
          */
         bool RemoveEntity(Entity* entity);
 
+        /// 部分木の除去（DestroyEntitySubtree）で、除かれる Entity ごとに登録順に呼ばれる。user は登録時の値。
+        /// World の全体の片付けや破棄では通知しない。登録した側は World の片付けや破棄より前に登録を解除すること。
+        using EntityRemovedCallback = void (*)(void* user, Entity& entity);
+
+        /// 除去の通知を登録する。callback が nullptr か、同じ (callback, user) が登録済みなら false を返す。
+        /// GameThread 専用。通知の最中に登録・解除しないこと。
+        bool AddEntityRemovedListener(EntityRemovedCallback callback, void* user);
+
+        /// 登録を外す。登録が無ければ何もしない。GameThread 専用。通知の最中に解除しないこと。
+        void RemoveEntityRemovedListener(EntityRemovedCallback callback, void* user);
+
         /**
          * @brief Entityを同一World内の別親へ移動
          * @param entity 移動するEntity
@@ -715,6 +726,12 @@ namespace NorvesLib::Core
         /// 破棄予約の一覧（積んだ順。OF_InDestroyList が立っているものだけが載る）
         Container::VariableArray<Component::Component*> m_PendingDestroyComponents;
         Container::VariableArray<Entity*> m_PendingDestroyEntities;
+        struct EntityRemovedListener
+        {
+            EntityRemovedCallback Callback = nullptr;
+            void* User = nullptr;
+        };
+        Container::VariableArray<EntityRemovedListener> m_EntityRemovedListeners;
         /// 検査 WORLD_CLEANUP の pass を 1 回以上出したか（破棄が無い間も pass を 1 回は出す）
         bool m_bCleanupCheckReported = false;
         bool m_bDispatchingTicks = false;
