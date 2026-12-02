@@ -28,15 +28,17 @@ namespace NorvesLib::Core::Rendering
      * @brief カメラ経路の 1 フレームの姿勢と光学設定。
      *
      * 回転キーは Cinematic の TimelineCameraShot と同じ [x, y, z, w]。
-     * 正規化した四元数でローカル +Z を回し、位置からその向きに 1 m 進んだ点を注視点にする。
-     * 姿勢は FreeFlyCameraController の yaw/pitch（度）で、上はワールド +Y。ロールは扱わない。
+     * 正規化した四元数でローカル +Z と +Y を回し、Forward と画面の上方向 Up を得る。
+     * 姿勢は正規直交基底で持つ。Right = cross(Forward, Up) は FreeFlyCameraController と同じ向き。
+     * Forward が +Z、Up が +Y のとき、Right は −X。ビュー行列は Forward と Up から作る。
      */
     struct CaptureSessionPose
     {
         float Position[3]{};
         float Target[3]{};
-        float YawDegrees = 0.0f;
-        float PitchDegrees = 0.0f;
+        float Forward[3]{0.0f, 0.0f, 1.0f};
+        float Up[3]{0.0f, 1.0f, 0.0f};
+        float Right[3]{-1.0f, 0.0f, 0.0f};
         float FieldOfViewDegrees = 0.0f;
         float NearPlane = 0.0f;
         float FarPlane = 0.0f;

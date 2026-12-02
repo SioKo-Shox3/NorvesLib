@@ -386,12 +386,21 @@ namespace Game::Debug
             const auto& pose = frame.Pose;
             if (m_bSessionPoseChanged)
             {
-                m_SessionCameraController.SetPose(
-                    {pose.Position[0], pose.Position[1], pose.Position[2]}, pose.YawDegrees, pose.PitchDegrees);
                 m_SessionCutSerial = std::max(m_SessionCutSerial, proxy.CutSerial) + 1u;
                 m_bSessionPoseChanged = false;
             }
-            m_SessionCameraController.ApplyTo(proxy);
+            proxy.PositionX = pose.Position[0];
+            proxy.PositionY = pose.Position[1];
+            proxy.PositionZ = pose.Position[2];
+            proxy.ForwardX = pose.Forward[0];
+            proxy.ForwardY = pose.Forward[1];
+            proxy.ForwardZ = pose.Forward[2];
+            proxy.UpX = pose.Up[0];
+            proxy.UpY = pose.Up[1];
+            proxy.UpZ = pose.Up[2];
+            proxy.RightX = pose.Right[0];
+            proxy.RightY = pose.Right[1];
+            proxy.RightZ = pose.Right[2];
             proxy.CutSerial = m_SessionCutSerial;
             proxy.Projection = Rendering::ProjectionType::Perspective;
             proxy.FieldOfView = pose.FieldOfViewDegrees;

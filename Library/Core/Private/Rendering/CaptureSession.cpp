@@ -3,8 +3,7 @@
 
 #include "Container/Set.h"
 #include "Input/CameraPath.h"
-#include "Input/FreeFlyCameraController.h"
-#include "Math/Quaternion.h"
+#include "Math/QuaternionUtils.h"
 #include "Platform/PlatformFile.h"
 #include "Text/JsonDocument.h"
 #include "Text/JsonWriter.h"
@@ -44,12 +43,21 @@ namespace NorvesLib::Core::Rendering
         {
             uint32_t Frame = 0;
             CaptureSessionPose Pose;
+            Math::Quaternion Orientation;
+            bool bHasRotation = false;
         };
 
         bool Fail(String& error, String message)
         {
             error = std::move(message);
             return false;
+        }
+
+        bool FailPathDirection(String& error, uint32_t frame)
+        {
+            char field[40];
+            std::snprintf(field, sizeof(field), "camera_path（frame=%u）", frame);
+            return Fail(error, String(field) + " の向きを求められません。");
         }
 
         template <size_t N>
@@ -273,7 +281,7 @@ namespace NorvesLib::Core::Rendering
         {
             for (size_t i = 0; i < 3; ++i)
             {
-                if (std::abs(point[i]) > MaxFloat)
+                if (!std::isfinite(point[i]) || std::abs(point[i]) > MaxFloat)
                 {
                     return false;
                 }
@@ -282,7 +290,75 @@ namespace NorvesLib::Core::Rendering
             return true;
         }
 
-        bool ReadRotationTarget(JsonValue value, CaptureSessionPose& pose, String& error)
+        bool SetPoseBasis(Math::Vector3 forward, const Math::Vector3& upReference, CaptureSessionPose& pose)
+        {
+            const float forwardLength = forward.Length();
+            if (!std::isfinite(forwardLength) || forwardLength == 0.0f)
+            {
+                return false;
+            }
+            forward /= forwardLength;
+
+            // 二重外積で参照の上方向から前方向の成分を除く。
+            Math::Vector3 up = Math::Vector3::Cross(Math::Vector3::Cross(forward, upReference), forward);
+            const float upLength = up.Length();
+            if (!std::isfinite(upLength) || upLength == 0.0f)
+            {
+                return false;
+            }
+            up /= upLength;
+            const Math::Vector3 right = Math::Vector3::Cross(forward, up);
+
+            pose.Forward[0] = forward.x;
+            pose.Forward[1] = forward.y;
+            pose.Forward[2] = forward.z;
+            pose.Up[0] = up.x;
+            pose.Up[1] = up.y;
+            pose.Up[2] = up.z;
+            pose.Right[0] = right.x;
+            pose.Right[1] = right.y;
+            pose.Right[2] = right.z;
+            return true;
+        }
+
+        bool SetTargetBasis(CaptureSessionPose& pose)
+        {
+            // float の座標差や、その二乗があふれないように double で単位長にする。
+            const double dx = static_cast<double>(pose.Target[0]) - pose.Position[0];
+            const double dy = static_cast<double>(pose.Target[1]) - pose.Position[1];
+            const double dz = static_cast<double>(pose.Target[2]) - pose.Position[2];
+            const double length = std::hypot(dx, dy, dz);
+            if (!std::isfinite(length) || length == 0.0)
+            {
+                return false;
+            }
+
+            const Math::Vector3 forward(static_cast<float>(dx / length), static_cast<float>(dy / length),
+                                        static_cast<float>(dz / length));
+            Math::Vector3 upReference = Math::Vector3::Up;
+            if (std::abs(forward.y) > 0.9999f)
+            {
+                // 極の近くでは yaw 0 で真下・真上を向いたときの上方向を使う。
+                upReference = Math::Vector3(0.0f, 0.0f, forward.y < 0.0f ? 1.0f : -1.0f);
+            }
+            return SetPoseBasis(forward, upReference, pose);
+        }
+
+        bool SetRotationBasis(const Math::Quaternion& orientation, CaptureSessionPose& pose)
+        {
+            return SetPoseBasis(orientation * Math::Vector3::Forward, orientation * Math::Vector3::Up, pose);
+        }
+
+        bool SetForwardTarget(CaptureSessionPose& pose)
+        {
+            const double target[3] = {
+                static_cast<double>(pose.Position[0]) + pose.Forward[0],
+                static_cast<double>(pose.Position[1]) + pose.Forward[1],
+                static_cast<double>(pose.Position[2]) + pose.Forward[2]};
+            return StorePoint(target, pose.Target);
+        }
+
+        bool ReadRotation(JsonValue value, Math::Quaternion& orientation, String& error)
         {
             double rotation[4];
             if (!ReadComponents(value, rotation))
@@ -311,23 +387,15 @@ namespace NorvesLib::Core::Rendering
             {
                 return Fail(error, "rotation の長さは 1e-6 より大きくしてください。");
             }
-            const Math::Quaternion orientation{
+            orientation = Math::Quaternion{
                 static_cast<float>(rotation[0] / length), static_cast<float>(rotation[1] / length),
                 static_cast<float>(rotation[2] / length), static_cast<float>(rotation[3] / length)};
-            const Math::Vector3 forward = orientation * Math::Vector3::Forward;
-            const double target[3] = {
-                static_cast<double>(pose.Position[0]) + forward.x,
-                static_cast<double>(pose.Position[1]) + forward.y,
-                static_cast<double>(pose.Position[2]) + forward.z};
-            if (!StorePoint(target, pose.Target))
-            {
-                return Fail(error, "rotation から求めた注視点が座標の表現範囲外です。");
-            }
             return true;
         }
 
-        bool ReadKeyPose(JsonValue value, CaptureSessionPose& pose, String& error)
+        bool ReadKeyPose(JsonValue value, CaptureKey& key, String& error)
         {
+            CaptureSessionPose& pose = key.Pose;
             double position[3];
             if (!ReadComponents(value.FindMember("position"), position) || !StorePoint(position, pose.Position))
             {
@@ -339,6 +407,7 @@ namespace NorvesLib::Core::Rendering
             {
                 return Fail(error, "target と rotation のどちらか一方を指定してください。");
             }
+            key.bHasRotation = rotation.IsValid();
             if (target.IsValid())
             {
                 double point[3];
@@ -351,7 +420,7 @@ namespace NorvesLib::Core::Rendering
                     return Fail(error, "target は position から 1e-4 m 以上離してください。");
                 }
             }
-            else if (!ReadRotationTarget(rotation, pose, error))
+            else if (!ReadRotation(rotation, key.Orientation, error))
             {
                 return false;
             }
@@ -417,7 +486,7 @@ namespace NorvesLib::Core::Rendering
                     }
                 }
                 String poseError;
-                if (!ReadKeyPose(value, key.Pose, poseError))
+                if (!ReadKeyPose(value, key, poseError))
                 {
                     return Fail(error, String(field) + " の " + poseError);
                 }
@@ -432,6 +501,27 @@ namespace NorvesLib::Core::Rendering
                         return Fail(error, String(field) + " の focus の有無を最初のキーと揃えてください。");
                     }
                 }
+                if (key.bHasRotation)
+                {
+                    if (!SetRotationBasis(key.Orientation, key.Pose))
+                    {
+                        return FailPathDirection(error, key.Frame);
+                    }
+                    if (!SetForwardTarget(key.Pose))
+                    {
+                        return Fail(error, String(field) + " の rotation から求めた注視点が座標の表現範囲外です。");
+                    }
+                }
+                else
+                {
+                    if (!SetTargetBasis(key.Pose))
+                    {
+                        return FailPathDirection(error, key.Frame);
+                    }
+                    const Math::Vector3 forward(key.Pose.Forward[0], key.Pose.Forward[1], key.Pose.Forward[2]);
+                    const Math::Vector3 up(key.Pose.Up[0], key.Pose.Up[1], key.Pose.Up[2]);
+                    key.Orientation = Math::QuaternionUtils::Normalize(Math::QuaternionUtils::LookRotation(forward, up));
+                }
                 keys.push_back(key);
             }
             return true;
@@ -445,29 +535,6 @@ namespace NorvesLib::Core::Rendering
             pose.FarPlane = std::lerp(from.FarPlane, to.FarPlane, t);
             pose.Aperture = std::lerp(from.Aperture, to.Aperture, t);
             pose.FocusDistance = std::lerp(from.FocusDistance, to.FocusDistance, t);
-        }
-
-        bool SetLookAngles(CaptureSessionPose& pose)
-        {
-            const Math::Vector3 position(pose.Position[0], pose.Position[1], pose.Position[2]);
-            const Math::Vector3 target(pose.Target[0], pose.Target[1], pose.Target[2]);
-            const double dx = static_cast<double>(target.x) - position.x;
-            const double dy = static_cast<double>(target.y) - position.y;
-            const double dz = static_cast<double>(target.z) - position.z;
-            const double length = std::hypot(dx, dy, dz);
-            if (!std::isfinite(length) || length < 1e-4f)
-            {
-                return false;
-            }
-
-            // CameraPath が長さを float で計算できない場合も、同じ方向を単位長にして渡す。
-            if (length > std::sqrt(MaxFloat) * 0.5)
-            {
-                const Math::Vector3 direction(static_cast<float>(dx / length), static_cast<float>(dy / length),
-                                              static_cast<float>(dz / length));
-                return Input::CameraPath::LookAngles(Math::Vector3::Zero, direction, pose.YawDegrees, pose.PitchDegrees);
-            }
-            return Input::CameraPath::LookAngles(position, target, pose.YawDegrees, pose.PitchDegrees);
         }
 
         bool BuildPathFrames(const VariableArray<CaptureKey>& keys, CaptureSessionPlan& plan, String& error)
@@ -547,14 +614,20 @@ namespace NorvesLib::Core::Rendering
                         pose.Target[1] = target.y;
                         pose.Target[2] = target.z;
                     }
-                }
 
-                if (!SetLookAngles(pose) ||
-                    std::abs(pose.PitchDegrees) > Input::FreeFlyCameraController::PitchLimitDegrees)
-                {
-                    char field[40];
-                    std::snprintf(field, sizeof(field), "camera_path（frame=%u）", frame);
-                    return Fail(error, String(field) + " の向きを求められないか、ピッチが上限を超えています。");
+                    if (from.bHasRotation || to.bHasRotation)
+                    {
+                        const Math::Quaternion orientation =
+                            Math::QuaternionUtils::Slerp(from.Orientation, to.Orientation, t);
+                        if (!SetRotationBasis(orientation, pose) || !SetForwardTarget(pose))
+                        {
+                            return FailPathDirection(error, frame);
+                        }
+                    }
+                    else if (!SetTargetBasis(pose))
+                    {
+                        return FailPathDirection(error, frame);
+                    }
                 }
             }
             return true;

@@ -8,7 +8,6 @@
 #include "Core/Public/Rendering/AovExport.h"
 
 #if NORVES_BUILD_DEVELOPMENT
-#include "Core/Public/Input/FreeFlyCameraController.h"
 #include "Core/Public/Rendering/CaptureSession.h"
 #include "Core/Public/Rendering/FrameCaptureTypes.h"
 #include "Core/Public/Rendering/PathTracingTransportScope.h"
@@ -200,7 +199,6 @@ namespace Game::Debug
         NorvesLib::Core::Rendering::CaptureSessionFrameRecord m_SessionRecord;
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Rendering::CaptureSessionFrameRecord> m_SessionRecords;
         NorvesLib::Core::Rendering::CameraProxy m_SessionSceneCamera;
-        NorvesLib::Core::Input::FreeFlyCameraController m_SessionCameraController;
         uint32_t m_SessionCutSerial = 0;
         bool m_bSessionPoseChanged = false;
         bool m_bSessionRequested = false;
