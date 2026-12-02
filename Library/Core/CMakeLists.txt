@@ -272,6 +272,14 @@ set(PRIVATE_SOURCES
     Private/Scripting/ScriptSourceTracker.h
     Private/Scripting/ScriptSourceTracker.cpp
     Private/Scripting/ScriptRuntime.cpp
+    Private/Scripting/Bindings/ScriptMathTypes.h
+    Private/Scripting/Bindings/ScriptBindingContext.h
+    Private/Scripting/Bindings/ScriptBindingContext.cpp
+    Private/Scripting/Bindings/ScriptBindingsMath.cpp
+    Private/Scripting/Bindings/ScriptBindingsCore.cpp
+    Private/Scripting/Bindings/ScriptBindingsEntity.cpp
+    Private/Scripting/Bindings/ScriptBindingsInput.cpp
+    Private/Scripting/Bindings/ScriptBindingsQuery.cpp
     Private/Component/ScriptComponent.cpp
     Private/Engine/ApplicationProcessor.cpp
     # Scene
