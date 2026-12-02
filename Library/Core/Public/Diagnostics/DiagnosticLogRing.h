@@ -19,22 +19,28 @@ namespace NorvesLib::Core::Diagnostics
         DiagnosticLogFlagSuppressedSummary = 1u << 1
     };
 
-    /** @brief 診断ログを保持するリングのスロット */
+    /**
+     * @brief 診断ログを保持するリングのスロット。複数バイトの語はリトルエンディアン。
+     *
+     * 先頭からのバイト位置は Stamp が 0〜7、TimestampNs が 8〜15、ThreadId が 16〜19、
+     * Level が 20、Flags が 21、Line が 22〜23、Category が 24〜47、Text が 48〜255。
+     * Category と Text は NUL 終端の UTF-8 を先頭から 8 バイトずつ各語に詰める。
+     */
     struct alignas(64) DiagnosticLogSlot
     {
         /** @brief 0 は未使用、index × 2 + 1 は書き込み中、index × 2 + 2 は書き込み済み */
         Thread::Atomic<uint64_t> Stamp;
         /** @brief steady_clock の時刻をナノ秒で保持する */
-        uint64_t TimestampNs;
-        uint32_t ThreadId;
+        Thread::Atomic<uint64_t> TimestampNs;
+        Thread::Atomic<uint32_t> ThreadId;
         /** @brief Logging::LogLevel の値 */
-        uint8_t Level;
-        uint8_t Flags;
-        uint16_t Line;
+        Thread::Atomic<uint8_t> Level;
+        Thread::Atomic<uint8_t> Flags;
+        Thread::Atomic<uint16_t> Line;
         /** @brief 収まる長さに切り詰めた NUL 終端のカテゴリ */
-        char Category[DiagnosticLogCategoryBytes];
+        Thread::Atomic<uint64_t> Category[DiagnosticLogCategoryBytes / 8];
         /** @brief 収まる長さに切り詰めた NUL 終端の本文 */
-        char Text[DiagnosticLogTextBytes];
+        Thread::Atomic<uint64_t> Text[DiagnosticLogTextBytes / 8];
     };
 
     static_assert(sizeof(DiagnosticLogSlot) == 256);
@@ -55,11 +61,14 @@ namespace NorvesLib::Core::Diagnostics
     /**
      * @brief ヒープもロックも使わず、診断ログを 1 行積む
      *
-     * floodKey には書式文字列のポインタなど、呼び出し箇所ごとに一意の値を渡す。
-     * 0 なら頻度制限をかけない。同じキーで 1 秒に 30 件を超えた分は捨てて数え、
-     * 次の窓の最初の 1 件の前に「省略 N 件」の行を入れる。
+     * floodKey には書式文字列のポインタを整数に変換して渡す。0 なら頻度制限をかけない。
+     * 同じキーで 1 秒に 30 件を超えた分は捨てて数え、次の窓の最初の 1 件の前に
+     * 「省略 N 件」の行を入れる。遅れて届いた時刻は現在の窓で数える。
+     * 64 件の表にキーが無ければ空き枠を使い、空きが無ければ窓が最も古い枠を使う。
+     * 追い出す枠に省略件数が残っていれば、その枠の見出しで省略の行を先に積む。
+     * 取り合いで枠の取得に初回と再試行 2 回とも失敗した場合は、頻度制限をかけずに書く。
      *
-     * @return 書いたら true、頻度制限で捨てたら false
+     * @return 書いたら true、頻度制限またはリングの枠の取り合いで書けなければ false
      */
     bool WriteDiagnosticLog(uint8_t level, const char* category, uint32_t line, uint32_t threadId,
                             uint64_t floodKey, const char* text, size_t textLength) noexcept;
