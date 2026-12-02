@@ -1,9 +1,11 @@
 ﻿#include "Scripting/ScriptSourceTracker.h"
 
 #include "Asset/AssetPath.h"
+#include "Engine/NorvesEngine.h"
 #include "Logging/LogMacros.h"
 #include "Platform/PlatformFile.h"
 #include "Platform/PlatformString.h"
+#include "Platform/RuntimePaths.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -64,10 +66,17 @@ namespace NorvesLib::Core::Scripting
                 return false;
             }
 
+            // スクリプトは実行時の資産のルートの下だけから読む。ルートが決まらなければ読まない。
+            const Container::String& assetRoot = GEngine.GetRuntimePaths().GetAssetRoot();
+            if (assetRoot.empty())
+            {
+                return false;
+            }
+
             Container::String requestedPathText;
             requestedPathText.append(requestedPath.data(), requestedPath.size());
             const Asset::AssetPath normalized = Asset::AssetPath::Normalize(
-                requestedPathText.c_str(), NORVES_ASSET_DIR);
+                requestedPathText.c_str(), assetRoot.c_str());
             if (!normalized.IsValid() || normalized.IsAbsolute() || !normalized.HasLogicalPath())
             {
                 return false;
@@ -75,7 +84,7 @@ namespace NorvesLib::Core::Scripting
 
             Container::WideString wideRoot;
             Container::WideString wideLogicalPath;
-            if (!Platform::Utf8ToWide(NORVES_ASSET_DIR, sizeof(NORVES_ASSET_DIR) - 1, wideRoot) ||
+            if (!Platform::Utf8ToWide(assetRoot, wideRoot) ||
                 !Platform::Utf8ToWide(normalized.GetLogicalPath(), wideLogicalPath))
             {
                 return false;

@@ -4,11 +4,14 @@
 #include "Core/Public/Component/LightIntensityUnit.h"
 #include "Core/Public/Component/MeshComponent.h"
 #include "Core/Public/Engine/Engine.h"
+#include "Core/Public/Engine/NorvesEngine.h"
 #include "Core/Public/GameMode/GameModeContext.h"
 #include "Core/Public/GameMode/GameModeScope.h"
 #include "Core/Public/Logging/LogMacros.h"
 #include "Core/Public/Object/Entity.h"
 #include "Core/Public/Object/World.h"
+#include "Core/Public/Platform/PlatformFile.h"
+#include "Core/Public/Platform/RuntimePaths.h"
 #include "Core/Public/Rendering/ProceduralMeshGenerator.h"
 #include "Core/Public/Rendering/RenderResources.h"
 #include "Core/Public/Rendering/RenderWorld.h"
@@ -21,7 +24,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <fstream>
 #include <utility>
 
 using namespace NorvesLib::Core;
@@ -41,30 +43,20 @@ namespace Game::GameModes::WastelandCommonLight
 
         String DefinitionPath()
         {
-#if defined(NORVES_SOURCE_ASSET_DIR)
-            // 作業ディレクトリは実行ファイルのディレクトリのことがあるので、リポジトリの Assets の隣を基準に探す
-            return String(NORVES_SOURCE_ASSET_DIR) + "/../" + kDefinitionRelativePath;
-#else
-            return String(kDefinitionRelativePath);
-#endif
+            // 作業ディレクトリは実行ファイルのディレクトリのことがあるので、内容のルート（資産のルートの親）を基準に探す
+            return NorvesLib::Core::GEngine.GetRuntimePaths().ResolveContentPath(String(kDefinitionRelativePath));
         }
 
         bool ReadFileBytes(const String &path, VariableArray<uint8_t> &outBytes)
         {
-            std::ifstream stream(path.c_str(), std::ios::binary | std::ios::ate);
-            if (!stream)
+            // 非 ASCII の資産のルートでも開けるよう、UTF-8 のパスのまま読む。
+            VariableArray<uint8_t> bytes;
+            if (!Platform::ReadFileBytes(path, bytes).bSuccess || bytes.empty())
             {
                 return false;
             }
-            const std::streamoff size = stream.tellg();
-            if (size <= 0)
-            {
-                return false;
-            }
-            outBytes.resize(static_cast<size_t>(size));
-            stream.seekg(0, std::ios::beg);
-            stream.read(reinterpret_cast<char *>(outBytes.data()), size);
-            return static_cast<bool>(stream);
+            outBytes = std::move(bytes);
+            return true;
         }
 
         /// 0 以上の有限の数（無い・負・非有限なら false）
