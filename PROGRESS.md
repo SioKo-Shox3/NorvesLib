@@ -14571,3 +14571,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: `powershell -File Scripts/ExportSceneAov.ps1 -Scene sandbox -Session Scripts/CaptureSessions/sandbox-orbit.json` で `build/capture/sandbox-orbit/` の 8 フレームの色・深度・法線と manifest.json を見る。名前の視点の列のセッションで視点の間に動くものが進んでいないこと、`rotation` にロールを入れた経路で画面が傾くこと、`NORVES_TEMPORAL_AA=1` でも FXAA で撮れること。起動しての実行は G18-GR102-CHECK。撮影・計測の確かめは回さない決まり。
 - Notes: `target` だけの経路が真上・真下の近く(|Forward.y| > 0.9999)をまたぐと、上方向の参照が切り替わって画面の傾きが急に変わることがある。傾きを決めたいときは `rotation` で書く。強制 TAA の解除は戻さない(撮影のセッションは成功・失敗とも終わるとプロセスを閉じる)。凍結の間はストリーミングの更新も止まる(前の記録と同じ。G18-GR102-CHECK で見る)。
 - Next: G18-GR102-CHECK(起動しての書き出しと、スキン・Mega を含まない場面での PT とラスタの距離の比べ)。
+- U12 manifest の投影を描画の主ビューポートで確定した値にする: 着地(直し 0 回)
