@@ -14343,3 +14343,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U14 グラフが名前を公開したパスの番号を覚え、選ばないフレームの候補を差し込み位置より前に公開された名前に限る: 着地(直し 0 回)
 - U15 シェーダーの冒頭の説明と ImGui の形の表示名を直し、タスクの確かめを回す: 着地(直し 1 回)
 - U16 パストレースの束でオーバーレイが最後のパスである制約をコメントと文書に書き、タスクの確かめを回す: 着地(直し 0 回)
+
+### G18-GR99-DEBUG-OVERLAY 判断役の判断での再開（run 20261202-083811）— 完了（2026-12-02）
+- Done: 判断役の判断（評価者の 2 周目の指摘は、パストレースの束にオーバーレイより後で `PresentationColor` を公開するパスを足した、今のコードに無い構成でのもので、完了条件の外）に従い、挙動は変えずに制約を書き残した。`SceneView::SetupPathTracingPipeline` でオーバーレイを足す所に、この束ではオーバーレイが最後のパスとして `PresentationColor` を作ること、後ろに `PresentationColor` を公開するパス（`UpscalePass` など）を足すときはオーバーレイをそのパスの後ろへ移すことを日本語のコメントで書き、`Docs/Architecture/RenderingFlow.md` の名前の約束の節にも同じ制約を書いた。
+- 確かめ: 着地した木（先頭 17f15fcf7 にこの差分）で、`cmake --build build --config Debug --target Game -- /m:1`（SceneView.cpp を再コンパイルし `Game.exe` まで生成）・glslc 2 本（`debug_overlay.frag`・`debug_overlay_uint.frag`）がすべて終了コード 0、error C/LNK/MSB の行 0、numstat の 2 通りが一致（`.harness/runs/20261202-083811/verify-U16.txt`）。試験は作らない・回さない決まりにより ctest は回していない。撮影・計測の確かめは回さない決まり。
+- 見どころ: 遅延描画の経路（既定）とパストレースの経路（`--renderer=path-tracing`）の両方で、`--debug-overlay=GBufferVelocity:vector` と `--debug-overlay=ToneMappedColor:heat` を付けて Rendering3DTest に入り、全画面に速度の色相・トーンマップ後の色のヒートマップが出ること。`--imgui` の Engine Statistics の「デバッグ表示」でも同じ名前を選べること。選ばないときは起動の流れと各シーンの見た目が今と同じこと。
+- Next: 風・濡れ・草の状態・シェルの数・雨の遮蔽などは、各機能のパスが `<機能>.<中身>` の名前で RenderGraph にテクスチャを公開すれば、この表示で見られる。
+- Notes: 完了条件を緩めた（判断役）。パストレースの束で、オーバーレイより後に `PresentationColor` を公開するパスを足した構成（今のコードには無い）での表示とコンボの候補は問わない。後でパストレースに拡大などの後段を足すときは、オーバーレイの位置を直す必要がある。
