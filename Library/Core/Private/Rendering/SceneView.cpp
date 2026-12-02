@@ -21,6 +21,7 @@
 #include "Rendering/SkinningComputePass.h"
 #include "Rendering/VisibilityRasterPass.h"
 #include "Rendering/GBufferDebugPass.h"
+#include "Rendering/ObjectIdExportPass.h"
 #include "Rendering/DebugOverlayPass.h"
 #include "Rendering/RenderGraph/RenderGraph.h"
 #include "Rendering/VisibilityResolvePass.h"
@@ -1677,11 +1678,20 @@ namespace NorvesLib::Core::Rendering
                 AddPass(MakeUnique<GBufferDebugPass>(gbufferDebugView));
             }
         }
-        // GBufferAovPass: 撮影の AOV（GBuffer の生の値を浮動小数の 2 枚へ。--capture-aov）。シーンの色へは書かない
+        // 撮影の AOV（--capture-aov）では、物の ID を書いてから GBuffer と照明の値とともに撮影へ渡す。
         if (m_bCaptureAovEnabled)
         {
-            NORVES_LOG_INFO("SceneView", "CAPTURE_AOV --capture-aov により GBuffer の生の値を書くパスを追加する");
-            AddPass(MakeUnique<GBufferAovPass>());
+            NORVES_LOG_INFO("SceneView", "CAPTURE_AOV --capture-aov により GBuffer の生の値と物の ID を書くパスを追加する");
+            auto objectIdExportPass = MakeUnique<ObjectIdExportPass>();
+            objectIdExportPass->SetRasterPass(visibilityRasterPassPtr);
+            objectIdExportPass->SetMegaGeometryPass(megaGeometryPassPtr);
+            objectIdExportPass->SetSkinningComputePass(skinningComputePassPtr);
+            ObjectIdExportPass *objectIdExportPassPtr = objectIdExportPass.get();
+            AddPass(std::move(objectIdExportPass));
+
+            auto gbufferAovPass = MakeUnique<GBufferAovPass>();
+            gbufferAovPass->SetObjectIdExportPass(objectIdExportPassPtr);
+            AddPass(std::move(gbufferAovPass));
         }
         // AtmosphereProbePass: 撮影の大気の書き出し（決めた視線の高さフォグと空気遠近。Game の --atmosphere-dump が
         // 環境変数 NORVES_ATMOSPHERE_DUMP で渡す）。シーンの色へは書かない

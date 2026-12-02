@@ -19,7 +19,9 @@
 //                 このフレームに解決が書かなかった画素と、幾何の法線の無い構成は 255。
 //                 g = 物の画素のデバイス深度（gbufferDepth の値）。AOV の書き出しは撮影のカメラ相対の
 //                 逆ビュー射影行列でこの深度を戻し、前方向の深度とカメラからの距離を求める。
-//                 b = 物の画素は 1、空は 0。a = 0。
+//                 b = 物の画素は 1、空は 0。
+//                 a = ObjectIdExportPass が書いた物の ID（1 から詰めた 24 ビットまでの整数を浮動小数で記録）。
+//                 ID の表が同じフレームに無いときと、物の無い画素では 0。
 //   空の画素（照明と同じ判定: アルベドの a < 0.01）は表面 0・法線 0・深度 +∞・可視率 0・印は全成分 0
 // 後処理を通さないので、書いた値がそのまま撮影の読み出しに渡る。
 // ========================================
@@ -50,12 +52,14 @@ layout(std140, set = 0, binding = 4) uniform AovParams
     vec4 cameraForward;
     // x = 1 なら lightingReflectance が照明の出力（a = 太陽の可視率）、y = 1 なら rtgiTemporal・rtgiFiltered が同じフレームの RTGI、
     // z = geometricNormal の w の絶対値がこの値の画素だけが、このフレームに解決が書いた面の法線（w が負なら地形の面。0 なら無い）
+    // w = 1 なら binding 9 が同じフレームの物の ID（Capture.ObjectId）
     vec4 lighting;
 } params;
 layout(set = 0, binding = 5) uniform sampler2D lightingReflectance;
 layout(set = 0, binding = 6) uniform sampler2D rtgiTemporal;
 layout(set = 0, binding = 7) uniform sampler2D rtgiFiltered;
 layout(set = 0, binding = 8) uniform sampler2D geometricNormal;
+layout(set = 0, binding = 9) uniform sampler2D objectIds;
 
 // 単位ベクトルを八面体の 12 + 12 ビットの整数に詰めて 1 を足す（読めない法線は -1）
 float PackGeometricNormal(vec3 n)
@@ -112,5 +116,6 @@ void main()
         }
     }
     outLighting = vec4(sunVisibility, rtgiTemporalCode, rtgiFilteredSky, packedGeometricNormal);
-    outIds = vec4(terrainId, depth, 1.0, 0.0);
+    const float objectId = params.lighting.w > 0.5 ? texelFetch(objectIds, pixel, 0).r : 0.0;
+    outIds = vec4(terrainId, depth, 1.0, objectId);
 }
