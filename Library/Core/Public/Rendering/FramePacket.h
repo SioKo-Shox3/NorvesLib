@@ -64,7 +64,7 @@ namespace NorvesLib::Core::Rendering
         bool bGameThreadTimingsAvailable = false;
     };
 
-    /// 以下の instance mask の値は Assets/Shaders/Common/RayTracingInstanceMask.glsl と一致させる。
+    /// 以下の instance mask の値と切り抜きビットを計算する式は Assets/Shaders/Common/RayTracingInstanceMask.glsl と一致させる。
     /// 影を落とす不透明物体。RTGI・DDGI・RTの影・パストレーサーの全光線が調べる。
     inline constexpr uint8_t RayTracingInstanceMaskShadowCaster = 0x01u;
     /// 影を落とさない不透明物体。パストレーサーの全光線と、
@@ -79,15 +79,30 @@ namespace NorvesLib::Core::Rendering
     inline constexpr uint8_t RayTracingInstanceMaskMaskedNonShadowCaster = 0x10u;
     /// 空の遮蔽マップが受け持つ切り抜きの樹冠。対応する不透明ビット（0x04）と同じ光線が調べる。
     inline constexpr uint8_t RayTracingInstanceMaskMaskedSkyMapProxy = 0x20u;
-    /// 切り抜きの全ビット。パストレーサーは常に 0xff を使い、場面に切り抜きがある場合だけ
-    /// gl_RayFlagsOpaqueEXT を外す。ほかの光線は場面に切り抜きがある場合だけ対応するビットを足し、
-    /// そのマスクに切り抜きビットが入る場合だけ同フラグを外す。交差のアルファは rayQuery の
-    /// 候補ループか any-hit で判定する。
+    /// 切り抜きの全ビット。
     inline constexpr uint8_t RayTracingInstanceMaskMaskedAll = 0x38u;
 
     inline constexpr uint8_t RayTracingInstanceMaskToMasked(uint8_t opaqueMask)
     {
         return static_cast<uint8_t>((opaqueMask & 0x07u) << 3u);
+    }
+
+    /// 不透明の光線の mask に対応する切り抜きの bit（0x01→0x08、0x02→0x10、0x04→0x20）を返す。
+    inline constexpr uint32_t RayTracingMaskedEquivalentBits(uint32_t opaqueCullMask)
+    {
+        return (opaqueCullMask & 0x07u) << 3u;
+    }
+
+    /// 不透明の光線の mask に、同じ意味の切り抜きの bit を足す。
+    inline constexpr uint32_t RayTracingCullMaskWithMaskedEquivalents(uint32_t opaqueCullMask)
+    {
+        return opaqueCullMask | RayTracingMaskedEquivalentBits(opaqueCullMask);
+    }
+
+    /// パスの光線（不透明の mask の OR）が、場面に実在する切り抜きの物に当たり得るか。
+    inline constexpr bool RayTracingPassNeedsAlphaClip(uint32_t passOpaqueCullMasks, uint32_t sceneMaskedBits)
+    {
+        return (RayTracingMaskedEquivalentBits(passOpaqueCullMasks) & sceneMaskedBits) != 0u;
     }
 
     inline constexpr bool IsRayTracingShadowCasterMask(uint8_t mask)
@@ -262,6 +277,18 @@ namespace NorvesLib::Core::Rendering
                 }
             }
             return false;
+        }
+
+        /// 場面に実在するインスタンスの切り抜きビットをまとめて返す。
+        uint32_t GetMaskedInstanceBits() const
+        {
+            uint32_t maskedBits = 0u;
+            for (const RayTracingSceneInstanceSnapshot& instance : Instances)
+            {
+                maskedBits |= static_cast<uint32_t>(instance.Instance.mask) &
+                              static_cast<uint32_t>(RayTracingInstanceMaskMaskedAll);
+            }
+            return maskedBits;
         }
 
         /** @brief 切り抜き用のinstance maskが付いた物体があるか */
