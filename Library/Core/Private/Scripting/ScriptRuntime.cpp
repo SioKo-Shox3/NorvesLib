@@ -338,7 +338,6 @@ namespace NorvesLib::Core
                 return false;
             }
 
-            m_BindingContext.SetEntityResolver(ResolveEntityRefThunk, this);
             m_BindingContext.AttachToEngine(*engine);
 
             Scripting::AngelScriptBindingRegistry registry(*engine, "Core");
@@ -353,60 +352,6 @@ namespace NorvesLib::Core
                 return false;
             }
             return true;
-        }
-
-        static bool ResolveEntityRefThunk(void* owner, const Scripting::ScriptEntityRef& reference, Entity*& outEntity)
-        {
-            return static_cast<Impl*>(owner)->ResolveEntityRef(reference, outEntity);
-        }
-
-        bool ResolveEntityRef(const Scripting::ScriptEntityRef& reference, Entity*& outOwner)
-        {
-            outOwner = nullptr;
-            if (reference.Context != &m_BindingContext || m_BindingStorage == nullptr ||
-                reference.SlotIndex >= m_BindingStorage->Slots.size())
-            {
-                return false;
-            }
-
-            BindingSlot& slot = m_BindingStorage->Slots[reference.SlotIndex];
-            Component::ScriptComponent* component = slot.Component;
-            World* world = m_BindingContext.GetWorld();
-            if (slot.Generation != reference.Generation || component == nullptr ||
-                !component->HasFlag(OF_Initialized) || !component->bBegunPlay || world == nullptr)
-            {
-                return false;
-            }
-            if (!component->m_BindingHandle.IsValid() ||
-                component->m_BindingHandle.SlotIndex != reference.SlotIndex ||
-                component->m_BindingHandle.Generation != reference.Generation)
-            {
-                return false;
-            }
-
-            // 破棄予約が立った Component・Entity とその子孫は、解放（同期点）を待たずに取得の対象から外す
-            Entity* owner = component->GetOwner();
-            if (component->IsPendingDestroy() || owner == nullptr || owner->GetWorld() != world)
-            {
-                return false;
-            }
-            for (const Entity* current = owner; current != nullptr; current = current->GetParentEntity())
-            {
-                if (current->IsPendingDestroy())
-                {
-                    return false;
-                }
-            }
-
-            for (IUnknown* inner : owner->GetInners())
-            {
-                if (inner == component)
-                {
-                    outOwner = owner;
-                    return true;
-                }
-            }
-            return false;
         }
 
         bool IsValidSlot(const ScriptBindingHandle& handle, BindingSlot*& outSlot)
@@ -683,7 +628,8 @@ namespace NorvesLib::Core
             double elapsedMilliseconds = 0.0;
             try
             {
-                Scripting::ScriptEntityRef ownerReference{&m_BindingContext, slotIndex, generation};
+                Entity* owner = slot.Component != nullptr ? slot.Component->GetOwner() : nullptr;
+                Scripting::ScriptEntityRef ownerReference = m_BindingContext.MakeEntityRef(owner);
                 const bool bPrepared = context->Prepare(function) >= 0;
                 const bool bBoundObject = bPrepared && context->SetObject(object) >= 0;
                 const bool bBoundOwner = bBoundObject && context->SetArgObject(0, &ownerReference) >= 0;
