@@ -119,7 +119,9 @@ namespace NorvesLib::Core::Component
         /// 所有権は渡さない。借用は ApplyPoseModifiersJson/File、ClearModifiers、SetGraph での解決し直しまで。
         Animation::IPoseModifier* GetModifier(size_t index) const;
         /// GameThread 専用。すべての足 IK に地面の問い合わせを渡す。nullptr ならすべてから外す。
-        /// 非 null の間は ApplyPoseModifiersJson/File、AddModifier、SetGraph での解決し直しで入った足 IK にも渡す。
+        /// 登録した値（nullptr を含む）は ApplyPoseModifiersJson/File、AddModifier、SetGraph での解決し直しで入った足 IK にも渡す。
+        /// 未登録の間は、新しく入る足 IK に直接設定された問い合わせを保持する。
+        /// EndPlay と Finalize では登録済みなら現在の足 IK から問い合わせを外し、未登録に戻る。
         /// 問い合わせは借用で、使用中は呼び手が生存させる。modifier の適用中は拒否して false を返す。
         [[nodiscard]] bool SetGroundQuery(const Animation::IGroundQuery* query);
         /// GameThread 専用。Animator に登録されている地面の問い合わせを返す。
@@ -228,8 +230,10 @@ namespace NorvesLib::Core::Component
         Animation::PoseScratch m_ModifierScratch;
         Container::VariableArray<Math::Matrix4x4> m_ModifierModels;
         Container::VariableArray<Container::TSharedPtr<Animation::IPoseModifier>> m_Modifiers;
-        // 借用。非 null の間は新しく入った足 IK にも渡す。
+        // 地面の問い合わせは借用する。
         const Animation::IGroundQuery* m_GroundQuery = nullptr;
+        // SetGroundQuery で登録したかどうか。nullptr の登録も含む。
+        bool m_bGroundQuerySet = false;
         // 最後に成功した ApplyPoseModifiersJson/File の設定の元。呼び出し側の Span の寿命に頼らず値で持つ。
         Container::String m_PoseModifierConfigJson;
         Container::VariableArray<Animation::Procedural::PoseModifierTypeEntry> m_PoseModifierConfigTypes;

@@ -83,16 +83,26 @@ namespace NorvesLib::Core::Component
     void AnimatorComponent::EndPlay()
     {
         Detach();
-        ClearModifiers();
         m_GroundQuery = nullptr;
+        if (m_bGroundQuerySet)
+        {
+            ShareGroundQuery();
+        }
+        ClearModifiers();
+        m_bGroundQuerySet = false;
         OnEvent.Clear();
         Component::EndPlay();
     }
     void AnimatorComponent::Finalize()
     {
         Detach();
-        ClearModifiers();
         m_GroundQuery = nullptr;
+        if (m_bGroundQuerySet)
+        {
+            ShareGroundQuery();
+        }
+        ClearModifiers();
+        m_bGroundQuerySet = false;
         OnEvent.Clear();
         Component::Finalize();
     }
@@ -291,7 +301,7 @@ namespace NorvesLib::Core::Component
         m_Modifiers.push_back(modifier);
         std::stable_sort(m_Modifiers.begin(), m_Modifiers.end(),
                          [](const auto& a, const auto& b) { return a->Order() < b->Order(); });
-        if (m_GroundQuery)
+        if (m_bGroundQuerySet)
         {
             ShareGroundQuery(modifier.get());
         }
@@ -320,6 +330,7 @@ namespace NorvesLib::Core::Component
             return false;
         }
         m_GroundQuery = query;
+        m_bGroundQuerySet = true;
         ShareGroundQuery();
         return true;
     }
@@ -365,7 +376,7 @@ namespace NorvesLib::Core::Component
             std::stable_sort(candidate.begin(), candidate.end(),
                              [](const auto& a, const auto& b) { return a->Order() < b->Order(); });
             m_Modifiers = std::move(candidate);
-            if (m_GroundQuery)
+            if (m_bGroundQuerySet)
             {
                 ShareGroundQuery();
             }
@@ -414,7 +425,7 @@ namespace NorvesLib::Core::Component
         std::stable_sort(candidate.begin(), candidate.end(),
                          [](const auto& a, const auto& b) { return a->Order() < b->Order(); });
         m_Modifiers = std::move(candidate);
-        if (m_GroundQuery)
+        if (m_bGroundQuerySet)
         {
             ShareGroundQuery();
         }
