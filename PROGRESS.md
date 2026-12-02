@@ -14697,3 +14697,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 見どころ: 遅延描画の経路（既定）とパストレースの経路（`--renderer=path-tracing`）の両方で、`--debug-overlay=GBufferVelocity:vector` と `--debug-overlay=ToneMappedColor:heat` を付けて Rendering3DTest に入り、全画面に速度の色相・トーンマップ後の色のヒートマップが出ること。`--imgui` の Engine Statistics の「デバッグ表示」でも同じ名前を選べること。選ばないときは起動の流れと各シーンの見た目が今と同じこと。
 - Next: 風・濡れ・草の状態・シェルの数・雨の遮蔽などは、各機能のパスが `<機能>.<中身>` の名前で RenderGraph にテクスチャを公開すれば、この表示で見られる。
 - Notes: 完了条件を緩めた（判断役）。パストレースの束で、オーバーレイより後に `PresentationColor` を公開するパスを足した構成（今のコードには無い）での表示とコンボの候補は問わない。後でパストレースに拡大などの後段を足すときは、オーバーレイの位置を直す必要がある。
+
+## CORE-MULTICAST-REENTRANT(2026-12-02、run 20261202-080245)
+- Done: `MulticastDelegate` の受け手を住所の固定した項目(`TUniquePtr<Entry>`。delegate と「外した」印)で持つ形にし、`Broadcast` を配送中の購読の変更と入れ子の配送に耐える形にした。配送は始めた時点の件数まで添字で回し、印の付いた項目を飛ばし、引数は各受け手へ lvalue で渡す(値渡しの引数が最初の受け手で move されない)。配送中の `Remove`・`Clear` は印を付けるだけにし、一番外の配送が終わってから配列から詰める(受け手が例外を投げても詰める)。配送中に `Add` した受け手はその配送では呼ばれず、後から始まる配送(入れ子の配送を含む)から呼ばれる。配送の深さはアトミックで数え、配送中でない並行の `Broadcast` どうしは競合しない。`GetSize`・`IsEmpty` は印の付いた数を引く。複製・move は生きている項目だけを登録の順に移す。配送中でないときの `GetSize`・`IsEmpty`・`Add`・`Remove`・`Clear` の結果は前と同じ。呼び出し側の局所の複製(`AnimatorComponent::ForwardEvent`・`CombatRuntime`・`EnemyComponent` など)は触っていない。
+- 確かめ: `cmake --build build --config Debug -- /m:1` が EXIT=0(error C・error LNK ともに 0 件。ヘッダの変更で 346 の翻訳単位を再コンパイルし、`Core.lib` と `Game.exe` まで通った。`MulticastDelegate.h` の警告 0 件)。全メンバをコンパイルさせる明示的な実体化(`MulticastDelegate<int>`・`MulticastDelegate<const String&, float>`・`MulticastDelegate<>`)と全 `Add`・`Remove`・複製・move の呼び出しを、リポジトリの外の使い捨ての翻訳単位で `/W4` でコンパイルして EXIT=0(警告 0 件)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 253/26 で一致(BOM と LF のまま)。出力は `.harness/relay/CORE-MULTICAST-REENTRANT-verify.txt`。
+- 扱わなかったもの: done-when の `DelegateCopyTest.cpp` への場合の追加は、試験を作らない決まりと、`Test/` が TEST-REMOVE-1114 で消えていることにより行っていない。verify の ctest の行は回していない。
+- 人が見るときの見どころ: 見た目の変更は無い。ランチャーから各シーンへ入って戻れること、アニメーションのイベント・戦闘・敵の通知(`AnimatorComponent`・`CombatRuntime`・`EnemyComponent` の購読)が今までどおり届くことを見る。
+- Next: 無し(この項目はこれで閉じる)。
+- Notes: 配送中のこのデリゲート自身の破棄と、配送中のデリゲートを move の元にすることは対象外(呼び出し側の局所の複製が受け持つ)。配送中の move の代入は末尾への追加に確保が要り、確保に失敗すると `noexcept` によって終了する。引数を各受け手へ lvalue で渡すので、`Args` に `T&&` や move しかできない型を取ると `Broadcast` がコンパイルできない(今の利用には無い)。
+- U3 受け手の破棄から同じデリゲートへ入り直しても、配列が途中の状態に見えないようにする(反復 1 の差し戻しの直し): 着地(直し 1 回)
+- Done(反復 2): 受け手の破棄から同じデリゲートへ入り直す場合を直した。項目を破棄する経路(配送の終わりの詰め替え・配送中でない `Remove`・`Clear`・複製の代入・move の代入と move 元の後始末)は、外す項目を `Entry::NextRetired` の連結(確保の要らない `RetiredEntries`)へ退避し、配列と `m_RemovedCount` を確定させてから破棄する。捕捉物のデストラクタから同じデリゲートの `Broadcast`・`Remove`・`Add`・`Clear` を呼んでも、null や破棄途中の項目は見えない。
+- 確かめ: `cmake --build build --config Debug -- /m:1` は終了コード 0・エラー 0 で `Game.exe` までリンクした(ヘッダを含む翻訳単位を再コンパイル)。試験は作らず回さない決まりで、`DelegateCopyTest` などは TEST-REMOVE-1114 で消えている。撮影・計測の確かめは回さない決まり。
+- Next: 無し(この項目はこれで閉じる)。
+- Notes: 配送中の move の代入だけは末尾への追加に確保が要り、確保に失敗すると `noexcept` によって終了する(前からの性質)。
