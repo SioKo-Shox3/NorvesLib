@@ -13,6 +13,7 @@
 #include "Rendering/GrassFieldRenderData.h"
 #include "Rendering/WorldFieldTypes.h"
 #include "Rendering/PointShadowSnapshot.h"
+#include "Rendering/DebugOverlay.h"
 #include "Debug/Stats.h"
 #include "Container/Containers.h"
 #include "Container/PointerTypes.h"
@@ -443,6 +444,9 @@ namespace NorvesLib::Core::Rendering
         /** @brief デバッグライン頂点スナップショット（GameThreadで生成、RenderThreadで読み取り専用） */
         Container::VariableArray<DebugLineVertex> DebugLineVertices;
 
+        /** @brief 深度を無視して重ねるデバッグの線の頂点（GameThread で生成、RenderThread で読み取り専用） */
+        Container::VariableArray<DebugLineVertex> DebugOverlayLineVertices;
+
         /** @brief 描画統計スナップショット（GameThreadで生成、RenderThreadで読み取り専用） */
         FrameStatsSnapshot Stats;
 
@@ -468,6 +472,18 @@ namespace NorvesLib::Core::Rendering
          * 完全 no-op になる(F1 描画 baseline 不変条件の核)。
          */
         Container::VariableArray<IViewPass *> OverlayPasses;
+
+#if NORVES_ENABLE_STATS
+        // ========================================
+        // 名前つきテクスチャのデバッグ表示（統計が有効な構成だけ。GameThread が BeginFrame で写し RenderThread が読む）
+        // ========================================
+
+        /** @brief このフレームのデバッグ表示の選択（名前が空なら選ばない） */
+        DebugOverlaySelection DebugOverlay;
+
+        /** @brief このフレームの描画のグラフの名前つきテクスチャの一覧を板へ書くか（ImGui の選択の欄が開いている間だけ true） */
+        bool bDebugOverlayCollectNames = false;
+#endif
 
         // ========================================
         // 状態管理
@@ -524,10 +540,17 @@ namespace NorvesLib::Core::Rendering
             ImpostorShadowAtlases.clear();
             ImpostorBatchRange = CommandRange{};
             DebugLineVertices.clear();
+#if NORVES_BUILD_DEVELOPMENT
+            DebugOverlayLineVertices.clear();
+#endif
             Stats = FrameStatsSnapshot{};
             GeneratedDrawCommandCount = 0;
             Views.clear();
             OverlayPasses.clear();
+#if NORVES_ENABLE_STATS
+            DebugOverlay = DebugOverlaySelection{};
+            bDebugOverlayCollectNames = false;
+#endif
         }
 
         /**
