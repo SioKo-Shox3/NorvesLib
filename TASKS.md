@@ -10347,7 +10347,7 @@
 - notes: 受け入れ確認はロードマップ 4105〜4106 行と要件 `#### GR123`。needs-gr GR110（実行ファイルからの相対の資産の根。今の開発の Game は資産の根を `NORVES_ASSET_DIR`（`Library/Core/CMakeLists.txt:961` のビルド時の絶対パス）で引くので、写した先でも元の Assets を読む）と GR112（Release の用のログの置き場所。ログが利用者のデータの領域へ移った後に、その非 ASCII のパスで確かめる）。GR110 の前に回すと「資産の根が非 ASCII」の経路は踏めないので、両方を待つ。性能の計測ではないので `gpu: exclusive` は付けない。この項目ではコードを直さない。失敗したら原因を PROGRESS.md に書き、直す項目を TASKS.md に足す。
 
 ## G18-GR102-CAPTURE-SESSION: カメラの経路のファイルを読んで、場面を止めたまま各フレームの色・深度・法線を連番で書き出す撮影のセッションと、パストレーサーの距離・法線の EXR の経路と、書き出しの台本を足す
-- status: blocked
+- status: todo
 - after: G18-GR102-AOV-EXPORT
 - gr: GR102
 - done-when: (1) `Library/Core/Public/Rendering/CaptureSession.h`（読み込みと検査は GPU の要らない部品）が `--capture-session=<json>` を読む。中身は {出力先, 解像度, passes: [color, depth_z, depth_dist, normal_view, mask, object_id], 深度の写像と近遠, パストレーサーなら最小の試料数, camera: 視点の名前の列か `camera_path`}。`object_id` は `G18-GR102-OBJECT-ID` が入るまで起動時に理由つきで拒んでよい。
@@ -10368,6 +10368,7 @@
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - verify: `powershell -NoProfile -Command "$t=$null; $e=$null; [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path Scripts/ExportSceneAov.ps1).Path, [ref]$t, [ref]$e); if ($e.Count -gt 0) { $e | Out-String; exit 1 }"`
 - paths: Library/Core/Public/Rendering/CaptureSession.h, Library/Core/Private/Rendering/CaptureSession.cpp, Library/Core/Public/Rendering/FrameCaptureTypes.h, Library/Core/Private/Engine/ApplicationProcessor.cpp, Library/Core/CMakeLists.txt, Game/Debug/MultiViewCapture.cpp, Game/Debug/MultiViewCapture.h, Game/Debug/CaptureSettle.cpp, Game/Debug/CaptureSettle.h, Game/Scenes/SceneViewSwitch.h, Game/GameApplicationHandler.cpp, Game/GameApplicationHandler.h, Scripts/ExportSceneAov.ps1, Scripts/CaptureSessions, TASKS.md, PROGRESS.md
+- effort: xhigh
 - notes: ロードマップ 3345 行（CaptureSession）・3353 行（(4) カメラの経路）・3355 行（(5) PT の経路）と完了条件 3438〜3439 行。ロードマップの `Game/Debug/CameraPathPlayer`（SpringArm を迂回して OnUpdate でカメラを動かす）は新しく作らず、今ある複数の視点の撮影の置き直しと `CameraPath` の補間を使う（SCN-CAMERA-PATH・SCN-WL-CAPTURE-FAST の仕組みと重ねない）。G14 の GR66・GR67 のタイムラインにカメラのトラックができたら同じ形式にそろえる（G14 の計画を読む）。PT の場面にはスキン・Mega が入らない（GR104）ので、PT と ラスタの距離の差の比べは `G18-GR102-CHECK` でスキン・Mega を含まない試験の場面で行う。UNCERTAIN: `SceneViewSwitch`（`Game/Scenes/SceneViewSwitch.h`）が名前の無い任意の姿勢を受けられるかは読んで確かめる。受けられなければ姿勢を渡す口を足す（シーンの GameMode を個別に直さない）。共有のファイルの差分を小さくする。危険地帯（capture・RenderThread）なので評価者を通す。
 
 ## G18-GR102-OBJECT-ID: 撮影の AOV に画素ごとの物の ID を足し、ID と Entity の名前の対応を manifest に出す
@@ -10726,7 +10727,7 @@
 - from: G5-GR38-PHYSICS-HEIGHTFIELD
 
 ## G2-S6-ASSET-SET-P7: SingleAssetCookServiceTest の --kind の拒否の期待値を、world を足した今の文言に合わせる
-- status: todo
+- status: done
 - done-when: `Test/Core/Asset/SingleAssetCookServiceTest.cpp` 45 行の期待値を `"--kind must be raw, texture, model, audio, or world"` に直す。これは `Tools/AssetCook/SingleAssetCook.cpp` 1792 行の文言と同じ。`request.Kind="unknown"` を拒否する検査は残し、ほかの検査は変えない。Debug でビルドし、ctest の `SingleAssetCookServiceTest`(`CookedMeshTest --test=SingleAssetCookServiceTest` で走る)が通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する(行末を守る)。アプリは起動しない。ワーカーはプッシュせず、workflow も起動しない(CI での確かめは G2-S6-ASSET-SET-P3 が受け持つ)。
 - verify: `ctest --test-dir build -C Debug -R "^SingleAssetCookServiceTest$" --no-tests=error --output-on-failure --timeout 180`
 - paths: Test/Core/Asset/SingleAssetCookServiceTest.cpp, TASKS.md, PROGRESS.md
