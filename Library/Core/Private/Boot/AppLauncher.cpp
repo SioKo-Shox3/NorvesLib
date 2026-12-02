@@ -3,6 +3,7 @@
 #include "Engine/ApplicationProcessor.h"
 #include "Debug/DebugConfig.h"
 #include "Debug/Stats.h"
+#include "Diagnostics/BuildInfo.h"
 #include "Logging/LoggingModule.h"
 #include "Logging/LogMacros.h"
 #include "Platform/PlatformProcess.h"
@@ -299,6 +300,19 @@ namespace NorvesLib::Core::Boot
         {
             return -1;
         }
+
+#if NORVES_BUILD_DEVELOPMENT
+        // ログの先頭の行にビルド ID を出す(ログとビルドを突き合わせるため)
+        {
+            const Diagnostics::BuildInfo& buildInfo = Diagnostics::GetBuildInfo();
+            NORVES_LOG_INFO("AppLauncher", "BUILD_INFO id=%s git=%s dirty=%d git_time=%s config=%s",
+                            Diagnostics::GetBuildIdString(),
+                            buildInfo.GitHash,
+                            buildInfo.bDirty ? 1 : 0,
+                            buildInfo.GitTime,
+                            buildInfo.Config);
+        }
+#endif
 
 #if NORVES_ENABLE_STATS
         TraceLaunchOptions traceOptions = ParseTraceLaunchOptions(config);

@@ -10005,13 +10005,18 @@
 - notes: ロードマップ 3287 行（段階 B の B1〜B4）と完了条件 3411 行。選定課題 G18-S1（add-on の入れ方）は、同じ 2.38.0 の公式の zip から要る分だけを写す案を採る（自作の文字列・配列は保守が重く、契約の SHA-256 も既に UPSTREAM.json にある）。zip を落とせない環境なら、このタスクを blocked にして理由を書く（別の取得元・別の版にしない）。グローバルの operator new は全置換（MemoryOverrides.cpp）なので add-on の確保もエンジンの Memory を通る。選定課題 G18-S3（Entity の参照）は、名前と既存のメソッドを保ったままハンドルの表へ一般化する案を採る（既存の .as を壊さない）。名前・ObjectId の検索の索引は G12 の GR41 に任せ、ここでは木の線形の探索でよい。環境（GR49）・アニメ（GR10）・音（GR72）・カメラ・イベントは `G18-GR98-API-GAMEPLAY`。G7 の `G7-GR49-ENV-INTERFACES` が環境の数値の関数を ScriptRuntime に先に足していたら、この登録の口へ移す（名前は変えない）。物理の結果の Normal は面の外向き（G1 の GR08 の約束）で、スクリプトにもそのまま出す。危険地帯（Public API・Object の寿命・vendor の契約）なので評価者を通す。試験を足す理由: 宣言の登録の失敗は起動時のログに埋もれ、公開面の変化は .as が増えてから壊れて見つかる。
 
 ## G19-GR109-TIMELINE-TRACE: 開発ビルドの CPU の区間をスレッドごとのロックの無いリングへ積み、直近のフレームを Chrome trace（Perfetto で開ける JSON）で書き出す
-- status: blocked
+- status: todo
 - gr: GR109
 - done-when: (1) `Library/Core/Public/Debug/FrameTimeline.h`・`Private/Debug/FrameTimeline.cpp` を置く。
   - スレッドごとのリング(16384 件、書き手 1・読み手 1、ロック無し、確保はスレッドの登録の時だけ)へ、{名前(48 バイトへ写す。確保しない)・カテゴリ・開始と終了の QPC・フレーム番号} を書く。
   - フレームの境目は GameThread が `ApplicationProcessor::Tick` の入口で付け、各スレッドは今のフレーム番号(atomic)で印を付ける。
   - 直近 240 フレームを切り出せる。スレッドの終了でリングを回収する。溢れたら古いものから捨て、捨てた数を数える。
   - 捨てた数は、書き出す範囲(直近 240 フレーム、または秒数の範囲)の中の区間について合う。溢れ・写しの間の上書き・回収したリングの使い回し・回収の列の上限での解放で範囲の中の区間を捨てたら、捨てた数に足す。範囲の外で消えた区間は数えなくてよい。
+  - 捨てた数が合うことを求めるのは、読み手と書き手の操作が重ならない順序のときだけとする。重なる競合では次の 3 つの誤差を許し、ヘッダーの説明と `PROGRESS.md` に限界として書く。
+    (a) 読み取りの間に目印の表が書き換わり、範囲の境を決められないリングは、範囲の外で捨てた区間も数える(多く数える側)。
+    (b) 書き出しの時刻とフレーム番号を取った後に公開された区間は、それより前に終わっていても入れず、捨てた数にも数えない。
+    (c) 秒数の範囲の始まりを含む 4 ms の刻みの中で捨てた区間は、範囲の外でも数えてよい(多く数える側)。
+  - 上限での解放でリングの記憶を手放すとき、まだ残っていて失う区間の数も、統計の窓の捨てた区間の総数へ 1 回だけ足す。
   - `--perf-timeline=off` で書き込みを止められる。
   - `Thread::SetName` が `SetThreadDescription` も呼び、タイムラインがスレッドの名前(GameThread・RenderThread・JobSystem Worker n)を引ける。
   (2) 既存の `ScopedStat`(`NORVES_STAT_SCOPE`・`NORVES_PROFILE_SCOPE`・`NORVES_STAT_FUNCTION` 系。`Debug/Stats.h:372-400`)が、`StatsManager::RecordScope` への記録に加えて、タイムラインにも同じ区間を書く。
@@ -10022,7 +10027,9 @@
   - 既存の `Text/JsonWriter.h` で Chrome trace の JSON を書く: `ph:"X"`、ts・dur はマイクロ秒、pid・tid、`thread_name` のメタデータ。
   - GPU のトラック: GPU の時間が取れているとき(今は `--trace` のとき)、`RenderPassGPUTiming`(`RenderGPUTimingTypes.h:14`)を、そのフレームの送信の時刻から実行の順に並べる。「長さは正確、位置は再構成」を metadata に書く。
   - `--perf-trace=<path>[:秒数]`(既定 10 秒)で、終了時に直近の範囲を書く。
-  - 秒数の範囲の終わりは書き出しを呼んだ時刻(リングの登録・回収を守る鍵の中で `NowTicks()` を 1 回取る)とし、CPU の区間・フレームの境目・GPU の送信の印に同じ範囲を当てる。秒数は保持の秒数を超えない。リングの使い回しと上限での解放は、この範囲と同じ式の窓で判定する。
+  - 秒数の範囲の終わりは、書き出しを呼んだ時刻とする。リングの登録・回収を守る鍵の中で、各リングの `Head` を読む前に `NowTicks()` とフレーム番号を 1 回取る。
+  - 秒数の範囲の始まりは、実際の QPC(終わり − 秒数)とし、刻みへ切り上げない。CPU の区間・フレームの境目・GPU の送信の印に同じ範囲を当てる。秒数は保持の秒数を超えない。
+  - 刻みの目印を引くときは、始まりを含む刻みへ切り下げる。リングの使い回しと上限での解放は同じ式の窓で判定し、切り下げた刻みより前だけを窓の外とみなす(窓の中の区間を持ちうるリングは使い回さない)。
   - 開発ビルドの ImGui の統計の窓(`Game/Debug/EngineStatsImGuiView.cpp`)のボタンでも、直近の範囲を書ける。
   (4) `Scripts/ConvertTraceToChrome.py`(標準ライブラリだけ)が、今の `--trace` の CSV を Chrome trace へ変える。
   - Scope の行は ph:X(ts = TimestampUs − DurationMs × 1000)にし、Frame の行の GameThreadMs などはカウンタにする。
@@ -10194,7 +10201,7 @@
 ## G18-GR99-DEBUG-OVERLAY: 描画のグラフの名前つきのテクスチャを、名前で選んで全画面に色・ヒートマップ・ベクトルの色相で重ねて見られる汎用のデバッグ表示を足す
 - status: todo
 - gr: GR99
-- done-when: (1) `DebugOverlayPass`(`Library/Core/Private/Rendering/DebugOverlayPass.h`・`.cpp`。IViewPass と IRenderGraphPass)と `Assets/Shaders/debug_overlay.frag` を足す。符号なし整数の形式は `Assets/Shaders/debug_overlay_uint.frag` で描き、色の変換は `Assets/Shaders/Common/DebugOverlayColor.glsl` に共通化する。選んだ名前の 2D テクスチャを、RenderGraph の読むだけの `HasNamedTexture` で確かめてから `RenderGraphBuilder::TryReadTexture` で読む。それを RGB・1 チャンネルのヒートマップ(範囲の最小・最大を指定)・2 成分のベクトルの色相の 3 つの形で、SceneView の後段の束の UpscalePass の後・DebugDrawPass の前に全画面で描く(パストレースの経路でも同じ位置)。ヒートマップの正規化は、通常は元の差(最大 − 最小)で割り、差が単精度で無限大へあふれるときだけ両端と値を半分にしてから割る(`heat:-3e38,3e38` で入力 0 が 0.5)。範囲の幅が非正規化数になる極端な範囲の結果は、GPU の非正規化数の扱いが実装依存なので問わない。公開されていない名前・バッファの名前・標本にできない形式では何も描かない。そのログは、同じ選択について全ビューの結果をまとめ、どのビューでも描けなかったときに 1 回だけ出す。まとめる状態は RenderingCoordinator のメンバに置き、シングルトンにしない。選ばないフレームではパスを無効のままにして、グラフに登録しない(描画の結果も GPU の時間も今と同じ)。(2) 選び方は 2 つ。ImGui のコンボ(そのフレームにオーバーレイが入力として読める名前の一覧。オーバーレイ自身が作って公開した名前(パストレースの経路の PresentationColor など)と、差し込み位置より後で初めて公開される名前は載せない)と、起動引数 `--debug-overlay=<名前>[:rgb|heat|vector][:最小,最大]`。起動引数は純関数 `ParseDebugOverlaySpec` で解析し、空の名前・知らない形・不正な範囲は拒否してログに出す。既存の `GBufferVelocity` を名前で選べる。選択は GameThread → RenderingCoordinator → FramePacket → ViewRenderContext → SceneView と、値の写しで渡す。ログ・案内の本文は日本語にし、照合用のキー(`DEBUG_OVERLAY_*`)だけ英語にする。(3) 新しい処理は全部 `NORVES_ENABLE_STATS` の中に置き、Release には入れない。(4) 名前の約束を `Docs/Architecture/RenderingFlow.md` に書く。風・濡れ・草の状態・シェルの数・雨の遮蔽などは、各機能のパスがこの名前で RenderGraph にテクスチャを公開するだけで表示できる。今の `DebugViewMode`(RenderTypes.h)の enum は増やさない。(5) Game の Debug ビルドが通り、debug_overlay.frag と debug_overlay_uint.frag が glslc でコンパイルできる。試験は作らない。見た目は人がゲームで確かめる。
+- done-when: (1) `DebugOverlayPass`(`Library/Core/Private/Rendering/DebugOverlayPass.h`・`.cpp`。IViewPass と IRenderGraphPass)と `Assets/Shaders/debug_overlay.frag` を足す。符号なし整数の形式は `Assets/Shaders/debug_overlay_uint.frag` で描き、色の変換は `Assets/Shaders/Common/DebugOverlayColor.glsl` に共通化する。選んだ名前の 2D テクスチャを、RenderGraph の読むだけの `HasNamedTexture` で確かめてから `RenderGraphBuilder::TryReadTexture` で読む。それを RGB・1 チャンネルのヒートマップ(範囲の最小・最大を指定)・2 成分のベクトルの色相の 3 つの形で、SceneView の後段の束の UpscalePass の後・DebugDrawPass の前に全画面で描く(パストレースの経路でも同じ位置。パストレースの束は ToneMappingPass の後でオーバーレイが最後のパスとして PresentationColor を作る。オーバーレイより後に PresentationColor を公開するパス(UpscalePass など)をパストレースの束へ足した、今のコードに無い構成での表示とコンボの候補は問わない。その制約を `SetupPathTracingPipeline` の日本語のコメントと `Docs/Architecture/RenderingFlow.md` に書く)。ヒートマップの正規化は、通常は元の差(最大 − 最小)で割り、差が単精度で無限大へあふれるときだけ両端と値を半分にしてから割る(`heat:-3e38,3e38` で入力 0 が 0.5)。範囲の幅が非正規化数になる極端な範囲の結果は、GPU の非正規化数の扱いが実装依存なので問わない。公開されていない名前・バッファの名前・標本にできない形式では何も描かない。そのログは、同じ選択について全ビューの結果をまとめ、どのビューでも描けなかったときに 1 回だけ出す。まとめる状態は RenderingCoordinator のメンバに置き、シングルトンにしない。選ばないフレームではパスを無効のままにして、グラフに登録しない(描画の結果も GPU の時間も今と同じ)。(2) 選び方は 2 つ。ImGui のコンボ(そのフレームにオーバーレイが入力として読める名前の一覧。オーバーレイ自身が作って公開した名前(パストレースの経路の PresentationColor など)と、差し込み位置より後で初めて公開される名前は載せない)と、起動引数 `--debug-overlay=<名前>[:rgb|heat|vector][:最小,最大]`。起動引数は純関数 `ParseDebugOverlaySpec` で解析し、空の名前・知らない形・不正な範囲は拒否してログに出す。既存の `GBufferVelocity` を名前で選べる。選択は GameThread → RenderingCoordinator → FramePacket → ViewRenderContext → SceneView と、値の写しで渡す。ログ・案内の本文は日本語にし、照合用のキー(`DEBUG_OVERLAY_*`)だけ英語にする。(3) 新しい処理は全部 `NORVES_ENABLE_STATS` の中に置き、Release には入れない。(4) 名前の約束を `Docs/Architecture/RenderingFlow.md` に書く。風・濡れ・草の状態・シェルの数・雨の遮蔽などは、各機能のパスがこの名前で RenderGraph にテクスチャを公開するだけで表示できる。今の `DebugViewMode`(RenderTypes.h)の enum は増やさない。(5) Game の Debug ビルドが通り、debug_overlay.frag と debug_overlay_uint.frag が glslc でコンパイルできる。試験は作らない。見た目は人がゲームで確かめる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - verify: `"C:\VulkanSDK\1.4.309.0\Bin\glslc.exe" -fshader-stage=frag -I Assets/Shaders Assets/Shaders/debug_overlay.frag -o .harness/debug_overlay.spv`
 - verify: `"C:\VulkanSDK\1.4.309.0\Bin\glslc.exe" -fshader-stage=frag -I Assets/Shaders Assets/Shaders/debug_overlay_uint.frag -o .harness/debug_overlay_uint.spv`
@@ -10359,7 +10366,7 @@
 - notes: 要件 `#### GR110` の受け入れ確認の「静的な独立性」「再配置」「CPack」（ロードマップ 4063〜4066 行）。ロードマップは Release の配布物のログで失敗の件数を見ると書くが、Release はログを出さない（AGENTS.md の絶対規則 8）ので、ログで見る確かめは同じ組み立ての RelWithDebInfo の配布物で行い、Release は終了コードまで。`TestDistribution.ps1` の `-CopyToTemp`・`-CompareDeterministicWith`・`-ExitCodeOnly`・`-ZipFromDir` は、G19-GR110-DIST-PACKAGE の台本に無ければこのタスクで足す（決定的な撮影の引数は `CaptureStartupScene.ps1 -Deterministic` と同じものを渡し、比べは同じ台本の比べの式を使う）。非 ASCII のフォルダへ置いた確かめは G19-GR123-NONASCII-CHECK（G19 の後半）。起動の見た目は変えない。GPU の時間は測らない。
 
 ## G19-GR112-BUILD-INFO: ビルドの ID（版 + git の短いハッシュ + dirty）を毎ビルドで作り、Release でも PDB を出して exe にビルド機のパスを残さず、exe と PDB を ID ごとに保管する台本を作る
-- status: todo
+- status: done
 - gr: GR112
 - done-when: (1) `cmake/GenerateBuildInfo.cmake`（`add_custom_target(ALL)` から毎ビルド実行。`git rev-parse --short HEAD`・`git status --porcelain` の dirty・コミットの日時・構成・版（ルートの `project(NorvesLib VERSION 0.1.0 ...)`。`CMakeLists.txt:2`））。中身が変わったときだけ `${CMAKE_BINARY_DIR}/generated/Diagnostics/BuildInfo.cpp` を書き換え、変わらなければ再リンクしない。ビルドの時刻は入れない。`Library/Core/Public/Diagnostics/BuildInfo.h`（struct `BuildInfo{Version, GitHash, bDirty, GitTime, Config}` と `const BuildInfo& GetBuildInfo()`）。表示は `0.1.0+a1b2c3d`（dirty は `.dirty`、git の無い環境は `nogit`）。開発ビルドの Game.log の先頭の行に出す（`AppLauncher.cpp:208` のロガーの初期化の直後）。(2) ルートの `CMakeLists.txt` に、MSVC の Release・MinSizeRel だけ `/Zi` と、リンクの `/DEBUG:FULL /OPT:REF /OPT:ICF /PDBALTPATH:%_PDB%` を足す（`/DEBUG` は /OPT の既定を NOREF・NOICF に変えるので REF・ICF を明示して生成のコードを変えない。並列のビルドで PDB の競合が出たら `/Z7` に替える）。`build/Game/Release/Game.pdb` が出る。Release の `Game.exe` の大きさが変更前と ±1% 以内（変更前の値を PROGRESS に書いてから比べる）。Release に機能は足さない。(3) `Scripts/ArchiveReleaseSymbols.ps1`: Release の `Game.exe` の CodeView（RSDS）の記録（GUID・age・PDB のパス）を読み、PDB のパスがディレクトリを含まない素の `Game.pdb` であること（ビルド機の `C:\Users\...` が残らない）と、`Game.pdb` の GUID・age が一致することを確かめ、`symbols/<ビルドID>/` へ複製して `symbols.json`（git のハッシュ・dirty・構成・exe の SHA-256・GUID・age・日付）を書く。dirty のときは警告して拒否する（`-AllowDirty` で許す）。`-CheckOnly` は確かめだけで複製しない。`symbols/` を `.gitignore` に足す。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
@@ -10530,7 +10537,7 @@
 - notes: ロードマップ 3351 行（(3) オブジェクト ID。「任意・最後」「ControlNet に seg を使う予定が無ければ作らない」）と 3484 行のリスク。選定課題 G18-S12（オブジェクト ID を作るか）は、作者の決定（必要な機能は全部やる）で作る。方式はロードマップの「専用のパスで全部を描き直す」から、10-02 の後に入った可視バッファの解決で引く方式へ変え、可視バッファを使わない経路だけ描き直す。GBuffer の Material.a は GR26 がシェーディングモデルの ID に使うので使わない。RHI に `R32_UINT`（RHITypes.h:57）と整数の attachment（`IntegerAttachmentVulkanTest`）はあるが、撮影の読み戻しが整数の形式を扱わない（`FrameCaptureReadbackHelper.cpp:629-655` は RGBA8・RGBA16F・RGBA32F・RG16F・R16F だけ）ので、既存の浮動小数の AOV の空きに整数として書く。UNCERTAIN: 解決の段で画素の記録から物（DrawParams）を引く表が今あるかは `VisibilityResolvePass.cpp` と `Common/VisibilityResolve.glsl` を読んで確かめる（無ければ記録 → 物の表を足す）。危険地帯（GBuffer・可視バッファ・capture・RenderThread）なので評価者を通す。撮影しないかぎり描画の結果を変えない。
 
 ## G18-GR104-BLAS-RECORD: 下位の加速構造（BLAS）をコマンドリストに記録して作り直し・リフィットできるようにし、キャッシュをハッシュの表にして、重い初回の構築をフレームごとの予算で分ける
-- status: todo
+- status: done
 - gr: GR104
 - done-when: (1) RHI: BottomLevel の Build と Update(allowUpdate)もコマンドリストに記録できるようにする(今は TLAS だけ。`VulkanCommandList::RecordTopLevelAccelerationStructureBuild`)。
   - BLAS・TLAS の記録の scratch とインスタンスの表は、呼ぶたびに作らない。コマンドリストの枠ごとの永続の輪から割り当て、足りなければ倍に作り直し、古い方は枠の完了まで保つ。
@@ -10614,7 +10621,7 @@
 - notes: 受け入れ確認はロードマップ 4120〜4122 行と要件 `#### GR125`。(2) の Game の起動は作業者が PowerShell で `build/Game/RelWithDebInfo/Game.exe` を引数つきで回し、終了コードとログの行を PROGRESS.md に貼る（起動の台本を新しく作らない。HDR の判定のログの行は G19-GR125-HDR-DISPLAY が出す）。CI や開発機で HDR の表示が使えるかは未確認（ロードマップ 4216 行）なので、合格は「HDR の無い環境で SDR に落ちて起動する」までで、HDR のモニターでの見え方は作者の手の確かめに残す。needs-gr GR100（色と明度の指標）。性能の計測ではないので `gpu: exclusive` は付けない。この項目ではコードを直さない。失敗したら原因を PROGRESS.md に書き、直す項目を TASKS.md に足す。
 
 ## G5-GR37-TERRAIN-COMPONENT-P1: `Scripts/CookAssets.ps1` の地形（worlds）の変更検出に、スペックの `recipe.paint[].path` が指すペイントの PNG を含める
-- status: todo
+- status: done
 - done-when: 
   - (1) `Scripts/CookAssets.ps1` で、地形のスペック(JSON)を読む worlds の 3 つの分岐が、スペックの `recipe.paint[].path` を読み、印の元(`-StampTexts`)だけに足す。`-SourceTexts` は変えない。3 つの分岐は次のとおり。
     - `nvtrn.v0.height16`
@@ -10773,7 +10780,7 @@
 - notes: アプリを起動しないと確かめられない受け入れ（ロードマップ G9 の完了条件の「実リグ導入後に A/B を動画で残して振幅の初期値を記録する」、要件 `#### GR14` の「ImGui の手動確認と動画」、`#### GR15` の「手動確認」）を実装のタスクから分けた。性能は測らないので GPU を占有しない。UNCERTAIN: `--animation-debug` の場面を `Scripts/CaptureScene.ps1` の決定的な撮影（`--capture-deterministic`）で撮れるかは未確認。撮れなければ `G9-GR15-ORDER-DEBUG-VIEW` の paths の範囲で場面の準備完了の印を出すよう直す。実リグ（Rigify の Wolf メタリグ＋UniRig のウェイト）は試行錯誤中なので、ここでは合成の骨格で確かめ、実リグでの調整は記録に残すだけにする（ロードマップ G9 の非ゴール）。`--pose-modifiers-off` の引数は `G9-GR15-ORDER-DEBUG-VIEW` で足す。
 
 ## G2-GR82-B4-STATIC-ROOT-FRAME128-P1-P2: workspace を親にする存在確認と移動も読み流しにし、workspace の項目数で bootstrap が失敗しない形にする
-- status: todo
+- status: done
 - after: G2-GR82-B4-STATIC-ROOT-FRAME128-P1
 - done-when: `CookManagedBootstrap.cpp` の commit 前の確かめ `Absent(op.Scope.Workspace, Leaf(draft.Anchor.RootLeaf), ...)` を、元のタスクが `CookManagedStoreNative.h` に入れた読み流しの列挙(`EnumerateKept`)に替える。RootLeaf と長名か short alias で fold 一致する項目だけを残し、ほかはためない。上限(1 ディレクトリ 16384・全列挙 65536・metadata 32MiB)は残した項目にだけ掛かる。
   一致だけを残す列挙は `CookManagedStoreNative.h` の 1 つの関数にまとめる。`CookManagedTransactionController.cpp` の `Find` の `bKeepMatching` の分岐も同じ関数を使う。この分岐は、commit で workspace へ出し入れする `Rename` と、復旧の `KnownDirectory` が使う。
