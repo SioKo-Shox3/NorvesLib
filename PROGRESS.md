@@ -14817,3 +14817,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 物理モジュールを入れない構成で地形のあるシーン（荒野など）に入り、`QueryGround` を使う足の接地・しぶきが地形の上で出ること。物理モジュールの入る既定の構成では見た目もログも前と同じこと。
 - Next: なし。
 - Notes: 完了条件の `SceneQueryPhysicsFacadeTest` へのケースの追加は、試験を作らない・回さない決まり（絶対規則 11）により作っていない。ctest は回していない。撮影・計測の確かめは回さない決まり。
+
+## G5-GR38-PHYSICS-HEIGHTFIELD-P1（2026-12-02、run 20261202-192047 の反復 2、完了）
+
+- Done: 反復 1 の再確認の失敗（`Core` のコンパイルで C1060 ヒープ不足・`System.OutOfMemoryException`・C2471 の PDB 更新失敗、巻き添えの C1083）は、同時に走る並列ワーカーのビルドと共有の `mspdbsrv` によるメモリ不足で、コードの不具合ではない（`Asset/CookedSkeletalFormat.h` は実在）。コードの変更は無し。
+- 確かめ: この作業ツリーの `build` で `cmake --build build --config Debug --target Game -- /m:1` を回すと 1 回目は同じ C1060・C2471 で落ち、`_CL_=/Z7`（デバッグ情報を .obj に埋め、共有の PDB サーバーを使わない）で回すと EXIT=0・エラー 0 で `Game.exe` まで通った。続けて素の形を回し直して EXIT=0・エラー 0（増分）。`Engine.h` の宣言順は `m_TerrainSystem`（691 行）が `m_SceneQuery`（710 行）より先。
+- Next: なし。
+- Notes: verify の 1 行目が名指す `SceneQueryRaycastTest`・`PhysicsDynamicsTest` は試験の撤去で構成から消えており、ビルドは試験を外した `--target Game` の形で回した。ctest は回していない（試験を作らない・回さない決まり）。並列ワーカーが重なるとメモリ不足の再発はあり得る。
