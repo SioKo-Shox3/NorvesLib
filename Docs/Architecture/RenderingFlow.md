@@ -129,6 +129,39 @@ G11 の GR54 が雲量によって IBL を GPU で混ぜるときは、E_avg も
 
 可視バッファの経路では、`SkinningComputePass` は主カメラに見える描画と、影の出力を読むときは視錐台外でも影を落とす描画を変形する。VSM は主カメラの視錐台外の影も描くためである。`VisibilityRasterPass` は主カメラに見えないインスタンスを ID のラスタに記録しない。予備の `GBufferPass` も視錐台外のスキンを記録しない。両経路で記録したスキンの描画は `SkinnedGBufferRecordedDraws` に数える。
 
+### スキンの RT（BLAS と TLAS）
+
+GameThread では `RenderingCoordinator.cpp` の `RayTracingSceneSubsystem::BuildFrameSnapshot` が通常のメッシュを集めた後、`AppendRayTracingSkinnedInstances` を呼ぶ。
+フレームの借用があるときだけ、主ビューの不透明描画の範囲（`packet.OpaqueCommandRange`）を走査する。範囲内で `AppendSkinnedDrawCommands` が作った `DrawPayloadKind::Skinned` の描画から、コンポーネントのサブメッシュごとに `bSkinned = true` のインスタンスを一つ足す。
+差分同期の `packet.Scene.SkinnedMeshProxies` は全量を持たない。描画コマンドを起点に、`packet.SkinnedMeshFrameLeases` の強い参照と、ラスタと同じビット列のパレットと変換を使う。
+借用が切れた描画やパレットが空の描画は除き、`mask` は `bCastShadow` で分ける。
+`FramePacket.h` の `Skinned`（`RayTracingSkinnedInstanceSource`）には借用、パレット、ワールド変換、`ComponentId`、`SubMeshIndex`、`MeshHandle`、パレットとワールド変換のハッシュが入る。
+
+RenderThread では `BuildAccelerationStructures` が通常のメッシュの BLAS と TLAS を作る前に、`Private/Rendering` の `SkinnedRtStore` で変形を記録する。
+`SkinnedRtStore` は `SkinningComputePass.h` の `SkinningCompute` を独自に持ち、RenderGraph のパスとは別の UBO と記述子の輪を使う。
+出力はパストレーサーがヒット時に読む並びと同じ、ワールド空間の位置と法線、それに UV を収めた 1 頂点 32 バイトの形式である。
+出力のデバイスローカルバッファはコンポーネントとパケットスロットの組ごとに持ち、`VertexBuffer`、`StorageBuffer`、`BufferDeviceAddress` を指定して加速構造の入力にも使う。
+影と同じく `SkinnedMeshResources::PrepareDraw` には現在のパレットだけを渡す。フレーム内の共有は [SkinnedPaletteSharing.md](SkinnedPaletteSharing.md) に従う。
+インデックスは資産ごとに保持する。元のバッファにデバイスアドレスがあれば共有し、必要な場合はアドレス付きの複製を一度作る。
+変形の書き込み後、シェーダーの読み取りへの障壁は `SkinnedRtStore` が張り、加速構造の入力への障壁は RHI が張る。
+同じスロットの出力などを使い回すフレームでは、前の GPU 利用との間に全体の障壁を一度張る。
+
+BLAS はスロット内のサブメッシュの範囲（`IndexOffset`、`IndexCount`）ごとに RHI のコマンドとして記録し、提出の `CommitRecordedFrame` と `AbortRecordedFrame` で記録の状態を確定・取り消しする。
+出力がワールド空間にあるため、TLAS のインスタンス変換は単位行列になる。スキンの BLAS の記録に失敗したインスタンスはその回の TLAS から外し、フレームは続行する。
+スキンが一つでも残れば、入力が一致する場合も TLAS を記録する。既存の TLAS があり、インスタンスの顔ぶれ、並び、BLAS、属性が一致すれば `Update` を試みる。条件が揃わない場合や `Update` の記録に失敗した場合は `Build` を記録する。
+
+方針は `RayTracingSceneSubsystem::SetSkinnedBlasPolicy(RayTracingSkinnedBlasPolicy{bRefit, RebuildIntervalFrames})` で設定する。既定の `bRefit = false` では毎フレーム BLAS を作り直す。
+`bRefit = true` では同じ BLAS をリフィットし、`RebuildIntervalFrames`（既定 8）ごとに作り直す。間隔は同じ BLAS の使用回数で数え、切り替えの閾値は `G18-GR104-CHECK` の計測で決める。
+Debug と RelWithDebInfo に限って統計を集計し、値が変わったときだけ `RT_SKIN components=… instances=… kept=… failures=… refit=… interval=…` を一行出す。
+
+`PathTracingPass.inl` の `HashPathGeometry` は、スキンではスロットごとに替わる頂点バッファのアドレスに代えて、`ComponentId`、`SubMeshIndex`、`MeshHandle`、現在と前回のパレットのハッシュを混ぜる。
+動くスキンは通常の描画では毎フレーム累積をリセットする。累積は連番撮影の同じ `SequenceFrame` 内で行い、`ApplyPathTracingSequenceCarry` が現在と前回のパレットのハッシュを持ち越す。スキンの動きぼけは対象外である。
+
+スキンの BLAS は `AccelerationStructureDesc::preferFastBuild = true` で作り、Vulkan は容量の照会と構築の記録の両方で `ePreferFastBuild` を立てる。ほかの BLAS と TLAS には既定の `ePreferFastTrace` を使う。
+作り直しの負荷は三角形の数に比例する。巨大なシ者（GR63）は、AI で生成した高密度メッシュから張り直した低ポリゴン版（GR103）だけをこの経路に入れる前提である。
+スキンのないフレームでは変形も BLAS の記録も行わず、パイプライン作成や障壁の記録も発生しない。この経路による描画結果の変更や GPU の描画時間の増加はない。以前にスキンを処理していれば、`SkinnedRtStore` の残りのエントリを解放する。
+ラスタの通常の影（CSM と VSM）は従来からスキンを含み、RT とは別の経路で描く。
+
 ### 太陽の影とカスケードの絞り込み
 
 `ShadowMapPass` は CSM の各カスケードで、MegaGeometry に加え、スキンと通常のメッシュの影を落とす描画を絞り込む。スキンの境界は `BuildSkinnedShadowCasterWorldBounds`、通常のメッシュは `MeshProxy` の境界球から求める。インスタンシングでは、同じメッシュの影を落とす proxy の境界球を包む球を使う。`SelectCascadedShadowCasterDraws` は `CascadedShadowCascadeMayContainCaster` を使い、影の地図の XY にかからないカスケードには描画を出さない。境界を求められない描画はすべての有効なカスケードに残す。ログ有効時は描画数か候補数が変わったときに `CSM_CASTER_CULL c0=<描いた>/<候補> …` を出す。
