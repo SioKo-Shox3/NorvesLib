@@ -14538,3 +14538,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U8 ScriptRuntime に乱数・入力・クエリ・時間の持ち主を渡す口、時間の状態、固定ステップの印、モジュールの束縛の呼び出しを足す: 着地(直し 0 回)
 - U9 Time・Log・Random の名前空間を公開する: 着地(直し 0 回)
 - U10 Input の名前空間を公開する（アクション・軸・固定ステップの押下・生のキー）: 着地(直し 0 回)
+- U11 Query の名前空間を公開する（Raycast・Overlap・球とカプセルの掃引、レイヤーとフィルタ）: 着地(直し 0 回)
