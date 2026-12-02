@@ -13,6 +13,7 @@
 #include "Rendering/ShaderManager.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/VolumetricFog.h"
+#include "RayTracingAlphaClipTable.h"
 #include "VolumetricFogScattering.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
 #include "RHI/IBuffer.h"
@@ -24,6 +25,7 @@
 #include "RHI/ITexture.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -58,6 +60,7 @@ namespace NorvesLib::Core::Rendering
             float FogTintAndSkyBlend[4] = {};
             /** @brief x=基準の仰角の正弦、y=余弦、zw=0 */
             float FogReferenceElevation[4] = {};
+            uint32_t RayAlphaClip[4] = {}; ///< x=場面に切り抜きがあるか（1/0）
         };
 
         struct PathTracingInstance
@@ -78,6 +81,7 @@ namespace NorvesLib::Core::Rendering
             uint32_t Textures[4] = {};
             /** @brief TLASと同じ物体→ワールド変換（行優先3x4）。発光三角形の標本化に使う。 */
             float ObjectToWorld[12] = {};
+            uint32_t AlphaClip[4] = {}; ///< アルベド番号、閾値と被覆率の乗数のビット列、有効フラグ
         };
 
         /** @brief 発光instanceの表の1要素。firstTriangleは発光三角形の通し番号の先頭。 */
@@ -89,8 +93,8 @@ namespace NorvesLib::Core::Rendering
             uint32_t Reserved = 0u;
         };
 
-        static_assert(sizeof(PathTracingParameters) == 304u);
-        static_assert(sizeof(PathTracingInstance) == 144u);
+        static_assert(sizeof(PathTracingParameters) == 320u);
+        static_assert(sizeof(PathTracingInstance) == 160u);
         static_assert(sizeof(PathTracingEmissiveInstance) == 16u);
         static_assert(sizeof(GPULightData) == 64u);
 
@@ -101,7 +105,7 @@ namespace NorvesLib::Core::Rendering
         constexpr uint32_t PathDefaultRoughnessTextureIndex = 3u;
         constexpr uint32_t PathTextureFlagBit = 0x80000000u;
         // 材質texture表の番号へ立てる、sparse（VT）の印。命中シェーダーが非常駐のタイルを読まず粗いミップへ逃げる。
-        constexpr uint32_t PathTextureSparseBit = 0x40000000u;
+        constexpr uint32_t PathTextureSparseBit = RayTracingAlphaTextureSparseBit;
         static_assert(PathTracingMaterialTextureCapacity <= PathTextureSparseBit,
                       "材質texture表の番号がsparseの印のビットへ届きます");
         constexpr uint32_t PathMaterialTextureBinding = 8u;
@@ -521,7 +525,9 @@ namespace NorvesLib::Core::Rendering
             "PathTracing/PathTracingMiss.glsl", RHI::ShaderStage::Miss);
         m_ClosestHitShader = context.ShaderMgr->LoadShader(
             "PathTracing/PathTracingClosestHit.glsl", RHI::ShaderStage::ClosestHit);
-        if (!m_RayGenerationShader || !m_MissShader || !m_ClosestHitShader)
+        m_AnyHitShader = context.ShaderMgr->LoadShader(
+            "PathTracing/PathTracingAnyHit.glsl", RHI::ShaderStage::AnyHit);
+        if (!m_RayGenerationShader || !m_MissShader || !m_ClosestHitShader || !m_AnyHitShader)
         {
             Shutdown();
             return false;
@@ -536,10 +542,11 @@ namespace NorvesLib::Core::Rendering
         miss.type = RHI::RayTracingShaderGroupType::General;
         miss.generalShader = m_MissShader;
         desc.shaderGroups.push_back(miss);
-        RHI::RayTracingShaderGroupDesc closestHit;
-        closestHit.type = RHI::RayTracingShaderGroupType::TrianglesHit;
-        closestHit.closestHitShader = m_ClosestHitShader;
-        desc.shaderGroups.push_back(closestHit);
+        RHI::RayTracingShaderGroupDesc hitGroup;
+        hitGroup.type = RHI::RayTracingShaderGroupType::TrianglesHit;
+        hitGroup.closestHitShader = m_ClosestHitShader;
+        hitGroup.anyHitShader = m_AnyHitShader;
+        desc.shaderGroups.push_back(hitGroup);
         desc.descriptorSetLayouts.push_back(CreatePathTracingDescriptorSetDesc());
         if (!RHI::IsValidRayTracingPipelineDesc(desc))
         {
@@ -674,6 +681,7 @@ namespace NorvesLib::Core::Rendering
         m_RayGenerationShader.reset();
         m_MissShader.reset();
         m_ClosestHitShader.reset();
+        m_AnyHitShader.reset();
         m_Sampler.reset();
         m_MaterialSampler.reset();
         m_DefaultWhiteTexture.reset();
@@ -925,6 +933,17 @@ namespace NorvesLib::Core::Rendering
             }
             instance.Textures[0] = resolveTextureIndex(snapshot.Material.AlbedoTexture,
                                                        PathDefaultAlbedoTextureIndex);
+            if (snapshot.Material.bAlphaMasked && !snapshot.bGeometryOpaque &&
+                snapshot.VertexStride >= RayTracingAlphaVertexMinimumStride &&
+                snapshot.VertexStride % 4u == 0u &&
+                instance.Textures[0] != PathDefaultAlbedoTextureIndex)
+            {
+                instance.AlphaClip[0] = instance.Textures[0];
+                instance.AlphaClip[1] = std::bit_cast<uint32_t>(snapshot.Material.AlphaCutoff);
+                instance.AlphaClip[2] =
+                    std::bit_cast<uint32_t>(snapshot.Material.AlphaCoverageMultiplier);
+                instance.AlphaClip[3] = RayTracingAlphaClipFlagEnabled;
+            }
             instance.Textures[1] = resolveTextureIndex(snapshot.Material.NormalTexture,
                                                        PathDefaultNormalTextureIndex);
             if (snapshot.Material.bNormalTwoChannel)
@@ -1347,6 +1366,7 @@ namespace NorvesLib::Core::Rendering
         parameters.ImageState[3] = static_cast<uint32_t>(
             context.SnapshotRayTracingScene->Instances.size());
         parameters.ImageState[2] = history.SampleCount;
+        parameters.RayAlphaClip[0] = context.SnapshotRayTracingScene->HasMaskedInstances() ? 1u : 0u;
         if (bSkyValid)
         {
             const Math::Vector3 sunDirection = MakeSunDirectionFromAltitudeAzimuth(

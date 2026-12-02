@@ -263,6 +263,7 @@ namespace NorvesLib::Core::Rendering
         RHI::ShaderPtr m_RayGenerationShader;
         RHI::ShaderPtr m_MissShader;
         RHI::ShaderPtr m_ClosestHitShader;
+        RHI::ShaderPtr m_AnyHitShader;
         RHI::SamplerPtr m_Sampler;
         /** @brief 材質texture用のsampler（GBufferと同じWrap・異方性） */
         RHI::SamplerPtr m_MaterialSampler;

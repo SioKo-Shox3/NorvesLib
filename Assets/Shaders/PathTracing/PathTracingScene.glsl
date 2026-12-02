@@ -1,4 +1,4 @@
-﻿// FramePacketから値コピーしたinstanceの表と頂点・索引の読み取り。命中段とレイ生成段が共有する。
+﻿// FramePacketから値コピーしたinstanceの表と頂点・索引の読み取り。レイ生成・最近接命中・any-hitの各段が共有する。
 // 取り込む側でGL_EXT_buffer_reference2とGL_EXT_shader_explicit_arithmetic_types_int64を有効にする。
 
 struct PathInstance
@@ -11,6 +11,7 @@ struct PathInstance
     vec4 objectColor; // GBufferと同じ規則のinstance色
     uvec4 textures; // x=アルベド、y=法線、z=metallic、w=roughnessのtexture配列番号。yの最上位ビット=法線が2チャンネル（BC5）、zの最上位ビット=z・wがORMの1枚（R=AO・G=粗さ・B=メタリック）
     vec4 objectToWorld[3]; // TLASと同じ物体→ワールド変換（行優先3x4）
+    uvec4 alphaClip; // x=材質のテクスチャ表の番号（bit30=sparse）、y=閾値、z=被覆率の乗数（ビット列）、w=有効フラグ
 };
 layout(set = 0, binding = 2, std430) readonly buffer PathInstances
 {
