@@ -14810,3 +14810,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 完了条件の (5) golden の `RenderingGoldenOutdoorNoRtVulkanTest` の登録と `RenderingGoldenImageTest` の引数の口、(6) `DeviceCapabilityOverrideTest` と `RayTracingCapabilityContractTest` のケースの追加は、試験を作らない・回さない決まり（絶対規則 11）により作っていない。ctest は回していない。撮影・計測の確かめは回さない決まり。
 - U6 U1 と U2 の差分(レビュー済み)を今の先頭に当ててビルドを通す: 着地(直し 0 回)
 - U4 パストレーサーのシーンの変化の見張りにスキンのパレットを入れる: 着地(直し 0 回)
+- U3 BuildAccelerationStructures に店を組み込み、スキンの BLAS を TLAS に入れる: 着地(直し 1 回)

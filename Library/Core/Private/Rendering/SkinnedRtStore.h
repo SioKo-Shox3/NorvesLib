@@ -7,7 +7,7 @@
 namespace NorvesLib::Core::Rendering
 {
     class ShaderManager;
-    class SkinnedMeshGpuStore;
+    class SkinnedMeshResources;
 
     /** @brief BLAS の構築設定。既定では毎回作り直す */
     struct SkinnedRtBlasSettings
@@ -22,7 +22,7 @@ namespace NorvesLib::Core::Rendering
     {
         RHI::IDevice* Device = nullptr;
         ShaderManager* Shaders = nullptr;
-        SkinnedMeshGpuStore* SkinnedMeshes = nullptr;
+        SkinnedMeshResources* SkinnedMeshes = nullptr;
         uint32_t InFlightFrameIndex = 0;
         uint32_t FrameSlot = 0;
         SkinnedRtBlasSettings Settings;
@@ -77,6 +77,8 @@ namespace NorvesLib::Core::Rendering
         void CommitRecordedFrame();
         /** @brief 提出に届かなかった記録を取り消す。EndFrame の前後どちらでも呼べる */
         void AbortRecordedFrame();
+        /** @brief 未確定の記録を取り消し、コンポーネントとインデックスの項目を手放す */
+        void ReleaseEntries();
         /** @brief デバイスを手放す前に資源を解放する */
         void Shutdown();
         /** @brief 次の BeginFrame までこのフレームの数を返す */
