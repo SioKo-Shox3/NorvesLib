@@ -189,6 +189,50 @@ namespace NorvesLib::Core::Rendering
             return m_LastTransientAcquireCount;
         }
 
+        // 名前がテクスチャとして公開されているか（読むだけ）。無い名前・バッファ・無効な Identity は false で、
+        // TryReadTexture・TryGetTexture と違いグラフのエラーにせずログも出さない。
+        // 対象は最後の Reset・Compile の後に宣言された名前（Compile の最初に名前の表を消す）。
+        // Declare の中で呼べば、それより前に宣言したパスが公開した名前だけが見える。
+        bool HasNamedTexture(Identity name) const
+        {
+            if (!name.IsValid())
+            {
+                return false;
+            }
+            const auto it = m_NamedResources.find(name);
+            return it != m_NamedResources.end() && it->second.Kind == RGResourceKind::Texture;
+        }
+
+        // テクスチャとして公開された名前を順不同で visitor(const Identity&) に渡す（読むだけ）。
+        // 対象は HasNamedTexture と同じく、最後の Reset・Compile の後に宣言された名前。
+        template <typename TVisitor>
+        void ForEachNamedTexture(TVisitor&& visitor) const
+        {
+            for (const auto& entry : m_NamedResources)
+            {
+                if (entry.second.Kind == RGResourceKind::Texture)
+                {
+                    visitor(entry.first);
+                }
+            }
+        }
+
+#if NORVES_ENABLE_STATS
+        // passIndex より前に宣言したパスが公開したテクスチャ名を順不同で visitor(const Identity&) に渡す（読むだけ）。
+        // パスを登録しないフレームに、その差し込み位置で読める名前をコンパイル後に調べるために使う。
+        template <typename TVisitor>
+        void ForEachNamedTexturePublishedBefore(uint32_t passIndex, TVisitor&& visitor) const
+        {
+            for (const auto& entry : m_NamedResources)
+            {
+                if (entry.second.Kind == RGResourceKind::Texture && entry.second.PublishedPassIndex < passIndex)
+                {
+                    visitor(entry.first);
+                }
+            }
+        }
+#endif
+
     private:
         friend class RenderGraphBuilder;
         friend class RenderGraphResources;
@@ -247,6 +291,10 @@ namespace NorvesLib::Core::Rendering
             RGResourceKind Kind = RGResourceKind::Invalid;
             RGResourceHandle CurrentHead;
             uint32_t Version = 0;
+#if NORVES_ENABLE_STATS
+            // この名前を初めて公開し、名前の表に追加したパスの番号。
+            uint32_t PublishedPassIndex = RGInvalidPassIndex;
+#endif
         };
 
         RGResourceHandle CreateTextureResource(const RGTextureDesc& desc);
@@ -453,6 +501,10 @@ namespace NorvesLib::Core::Rendering
         // 直近に出した、Parallel で記録するパスの組
         Container::String m_LastLoggedParallelPasses;
         Container::UnorderedMap<Identity, RGNamedResource, Identity::Hasher> m_NamedResources;
+#if NORVES_ENABLE_STATS
+        // コンパイル中に Declare を呼んでいるパスの番号。それ以外は無効。
+        uint32_t m_DeclaringPassIndex = RGInvalidPassIndex;
+#endif
         Container::UnorderedMap<Identity, RGTextureHandle, Identity::Hasher> m_TextureExports;
         RenderGraphExecutionResult m_LastExecutionResult;
         uint32_t m_HandleGeneration = 1;

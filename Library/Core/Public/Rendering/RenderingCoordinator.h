@@ -289,6 +289,35 @@ namespace NorvesLib::Core::Rendering
          */
         void SetOverlayPassesForNextFrame(Container::Span<IViewPass *> passes);
 
+#if NORVES_ENABLE_STATS
+        /**
+         * @brief 名前つきテクスチャのデバッグ表示の選択を設定する（GameThread。統計が有効な構成だけ）
+         *
+         * 次の BeginFrame からパケットへ写し、SceneView の DebugOverlayPass が読む。名前が空なら選ばない
+         * （パスをグラフに登録せず、描画の結果も時間も選ばないときと同じ）。前と違うときだけログを 1 行出す。
+         */
+        void SetDebugOverlaySelection(const DebugOverlaySelection& selection);
+
+        /** @brief 今のデバッグ表示の選択（GameThread） */
+        const DebugOverlaySelection& GetDebugOverlaySelection() const { return m_DebugOverlaySelection; }
+
+        /**
+         * @brief 描画のグラフの名前つきテクスチャの一覧を集めるかを設定する（GameThread）
+         *
+         * true の間だけ、RenderThread がフレームごとに一覧を板へ書く（ImGui の選択の欄が開いている間だけ使う）。
+         */
+        void SetDebugOverlayTextureNamesRequested(bool bRequested) { m_bDebugOverlayTextureNamesRequested = bRequested; }
+
+        /**
+         * @brief RenderThread が最後に書いた名前つきテクスチャの一覧を写す（GameThread）
+         * @return 一覧を書いたフレームの番号。まだ一度も書かれていなければ 0
+         */
+        uint64_t CopyDebugOverlayTextureNames(Container::VariableArray<Container::String>& outNames) const
+        {
+            return m_DebugOverlayTextureNames.CopyTo(outNames);
+        }
+#endif
+
         FrameCaptureRequestResult RequestFrameCapture();
         FrameCaptureRequestResult RequestFrameCapture(const FrameCaptureRequest& request);
         bool TryConsumeCapturedFrame(CapturedFrame& outFrame);
@@ -906,6 +935,16 @@ namespace NorvesLib::Core::Rendering
 
         // Viewパスチェーン用RenderGraph
         RenderGraph m_RenderGraph;
+
+#if NORVES_ENABLE_STATS
+        // 名前つきテクスチャのデバッグ表示の選択と、名前の一覧を求めるか（どちらも GameThread だけが触り、BeginFrame でパケットへ写す）
+        DebugOverlaySelection m_DebugOverlaySelection;
+        bool m_bDebugOverlayTextureNamesRequested = false;
+        // RenderThread が書き GameThread が読む名前の一覧（排他つき）
+        DebugOverlayTextureNameBoard m_DebugOverlayTextureNames;
+        // RenderThread がフレームの全ビューのデバッグ表示の報告をまとめ、描けなかった理由を選択ごとに 1 回だけ出す。
+        DebugOverlayProblemLog m_DebugOverlayProblemLog;
+#endif
 
         // RenderGraph最終swapchain合成パス
         CompositePass m_CompositePass;
