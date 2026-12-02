@@ -14752,3 +14752,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 既知の限界: 印の出力の g は AOV-EXPORT でデバイス深度に使ったので、done-when の「g に ID」は空いていた a に書いた(PFM は r だけを書くので `--capture-aov` だけの値は変わらない)。可視バッファの解決の後に深度を書く物(草・葉・インポスター、EQUAL が合わない重ね描き)の画素は、可視バッファの記録の物(後ろの物)の ID が残る。GBuffer の経路の MegaGeometry とスキンは描き直さないので ID が 0 になる。セッションの manifest.json は G18-GR102-CAPTURE-SESSION(未完)が作るので、こちらは aov.json に出した。
 - Next: G18-GR102-CAPTURE-SESSION が manifest.json に物の表を写す。GPU と起動の確かめは G18-GR102-CHECK(回さない決まりで backlog)。
 - Notes: `paths:` の外で、`Library/Core/Public/Rendering/MegaGeometryPass.h`(表の行 → ObjectId を読む口)・`Library/Core/Private/Rendering/SceneView.cpp`(パスの登録と参照の受け渡し)・`Library/Core/Public/Rendering/PngWriter16.h`・`Library/Core/Private/Rendering/PngWriter16.cpp`(RGBA8 の書き出し)を最小に触った。
+- U6 書き出し側を直す（印の g に ID・a に深度、撮影の要求の時点の名前を記録に載せて表を書く）: 着地(直し 0 回)
