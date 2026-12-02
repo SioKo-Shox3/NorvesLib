@@ -10005,7 +10005,7 @@
 - notes: ロードマップ 3287 行（段階 B の B1〜B4）と完了条件 3411 行。選定課題 G18-S1（add-on の入れ方）は、同じ 2.38.0 の公式の zip から要る分だけを写す案を採る（自作の文字列・配列は保守が重く、契約の SHA-256 も既に UPSTREAM.json にある）。zip を落とせない環境なら、このタスクを blocked にして理由を書く（別の取得元・別の版にしない）。グローバルの operator new は全置換（MemoryOverrides.cpp）なので add-on の確保もエンジンの Memory を通る。選定課題 G18-S3（Entity の参照）は、名前と既存のメソッドを保ったままハンドルの表へ一般化する案を採る（既存の .as を壊さない）。名前・ObjectId の検索の索引は G12 の GR41 に任せ、ここでは木の線形の探索でよい。環境（GR49）・アニメ（GR10）・音（GR72）・カメラ・イベントは `G18-GR98-API-GAMEPLAY`。G7 の `G7-GR49-ENV-INTERFACES` が環境の数値の関数を ScriptRuntime に先に足していたら、この登録の口へ移す（名前は変えない）。物理の結果の Normal は面の外向き（G1 の GR08 の約束）で、スクリプトにもそのまま出す。危険地帯（Public API・Object の寿命・vendor の契約）なので評価者を通す。試験を足す理由: 宣言の登録の失敗は起動時のログに埋もれ、公開面の変化は .as が増えてから壊れて見つかる。
 
 ## G19-GR109-TIMELINE-TRACE: 開発ビルドの CPU の区間をスレッドごとのロックの無いリングへ積み、直近のフレームを Chrome trace（Perfetto で開ける JSON）で書き出す
-- status: todo
+- status: blocked
 - gr: GR109
 - done-when: (1) `Library/Core/Public/Debug/FrameTimeline.h`・`Private/Debug/FrameTimeline.cpp` を置く。
   - スレッドごとのリング(16384 件、書き手 1・読み手 1、ロック無し、確保はスレッドの登録の時だけ)へ、{名前(48 バイトへ写す。確保しない)・カテゴリ・開始と終了の QPC・フレーム番号} を書く。
@@ -10199,7 +10199,7 @@
 - notes: ロードマップ 3304 行（3 可視化）と完了条件 3418 行。選定課題 G18-S7（デバッグのフリーカメラ）は、新しいカメラを作らず `FreeFlyCameraController`（SCN-FREE-CAMERA が足した入力の部品。シーンごとの `Game/Scenes/FreeCameraRig` もこれを使う）を上書きの形で使う。シーンが既に自由飛行のカメラを持つときは、上書きを有効にしても二重に動かさない。時刻の固定は `G18-GR99-TUNING-GROUPS`（GR49）。今のデバッグ描画は `SCN-ECS-FIF-DEBUGDRAW` で借りる形になっているので、その約束（パスを書く人向けの約束）に合わせる。危険地帯（RenderThread の描画のパス・ApplicationProcessor）なので評価者を通す。既定の起動画面は、可視化を有効にしないかぎり変えない（絶対規則 7）。試験を足す理由: 上限を超えた線が黙って消え、固定ステップの中で描いた重複は数えないと気づけない。
 
 ## G18-GR99-DEBUG-OVERLAY: 描画のグラフの名前つきのテクスチャを、名前で選んで全画面に色・ヒートマップ・ベクトルの色相で重ねて見られる汎用のデバッグ表示を足す
-- status: todo
+- status: done
 - gr: GR99
 - done-when: (1) `DebugOverlayPass`(`Library/Core/Private/Rendering/DebugOverlayPass.h`・`.cpp`。IViewPass と IRenderGraphPass)と `Assets/Shaders/debug_overlay.frag` を足す。符号なし整数の形式は `Assets/Shaders/debug_overlay_uint.frag` で描き、色の変換は `Assets/Shaders/Common/DebugOverlayColor.glsl` に共通化する。選んだ名前の 2D テクスチャを、RenderGraph の読むだけの `HasNamedTexture` で確かめてから `RenderGraphBuilder::TryReadTexture` で読む。それを RGB・1 チャンネルのヒートマップ(範囲の最小・最大を指定)・2 成分のベクトルの色相の 3 つの形で、SceneView の後段の束の UpscalePass の後・DebugDrawPass の前に全画面で描く(パストレースの経路でも同じ位置。パストレースの束は ToneMappingPass の後でオーバーレイが最後のパスとして PresentationColor を作る。オーバーレイより後に PresentationColor を公開するパス(UpscalePass など)をパストレースの束へ足した、今のコードに無い構成での表示とコンボの候補は問わない。その制約を `SetupPathTracingPipeline` の日本語のコメントと `Docs/Architecture/RenderingFlow.md` に書く)。ヒートマップの正規化は、通常は元の差(最大 − 最小)で割り、差が単精度で無限大へあふれるときだけ両端と値を半分にしてから割る(`heat:-3e38,3e38` で入力 0 が 0.5)。範囲の幅が非正規化数になる極端な範囲の結果は、GPU の非正規化数の扱いが実装依存なので問わない。公開されていない名前・バッファの名前・標本にできない形式では何も描かない。そのログは、同じ選択について全ビューの結果をまとめ、どのビューでも描けなかったときに 1 回だけ出す。まとめる状態は RenderingCoordinator のメンバに置き、シングルトンにしない。選ばないフレームではパスを無効のままにして、グラフに登録しない(描画の結果も GPU の時間も今と同じ)。(2) 選び方は 2 つ。ImGui のコンボ(そのフレームにオーバーレイが入力として読める名前の一覧。オーバーレイ自身が作って公開した名前(パストレースの経路の PresentationColor など)と、差し込み位置より後で初めて公開される名前は載せない)と、起動引数 `--debug-overlay=<名前>[:rgb|heat|vector][:最小,最大]`。起動引数は純関数 `ParseDebugOverlaySpec` で解析し、空の名前・知らない形・不正な範囲は拒否してログに出す。既存の `GBufferVelocity` を名前で選べる。選択は GameThread → RenderingCoordinator → FramePacket → ViewRenderContext → SceneView と、値の写しで渡す。ログ・案内の本文は日本語にし、照合用のキー(`DEBUG_OVERLAY_*`)だけ英語にする。(3) 新しい処理は全部 `NORVES_ENABLE_STATS` の中に置き、Release には入れない。(4) 名前の約束を `Docs/Architecture/RenderingFlow.md` に書く。風・濡れ・草の状態・シェルの数・雨の遮蔽などは、各機能のパスがこの名前で RenderGraph にテクスチャを公開するだけで表示できる。今の `DebugViewMode`(RenderTypes.h)の enum は増やさない。(5) Game の Debug ビルドが通り、debug_overlay.frag と debug_overlay_uint.frag が glslc でコンパイルできる。試験は作らない。見た目は人がゲームで確かめる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
@@ -10815,7 +10815,7 @@
 - アプリの起動は要らない。ビルドと単体の試験で確かめられるので、`check: launch` は付けていない。
 
 ## CORE-MULTICAST-REENTRANT: MulticastDelegate::Broadcast を、配送中に購読を足しても外しても壊れない形にする
-- status: todo
+- status: done
 - done-when: `Library/Core/Public/Delegate/MulticastDelegate.h` の `Broadcast` は今、`m_Delegates` を範囲 for でそのまま回している。受け手が配送中に `Remove`・`Clear`・`Add` を呼ぶと、反復子が無効になる(未定義の動作)。これを次の約束を守る形に変える。
   - 配送中に自分やほかの受け手を `Remove` しても、`Clear` しても、未定義の動作にならない。外された受け手は、その配送の残りでは呼ばれない(外して破棄した受け手を同じ配送で呼ばない)。
   - 配送を始めた時点で登録されていて、外されなかった受け手は、登録の順に 1 回ずつ呼ばれる。
@@ -10831,7 +10831,7 @@
 - from: G2-GR82-B4-STATIC-ROOT-FRAME128-P1-P1
 
 ## G8-GR76-RESET-LIFETIME-P1: GameModeStateMachine に保留中の遷移を問う口を足し、Game の毎フレームで SaveService::Update を呼ぶ
-- status: todo
+- status: done
 - after: G8-GR76-STATE-AUTOSAVE
 - done-when: (1) `GameModeStateMachine` に、保留の遷移要求がキューに残っているかを返す const の公開関数 `HasPendingTransitions()` を足す。意味は `!m_PendingQueue.empty()` と同じで、doc コメントは日本語で書く。キューの積み方・ドレインの順は変えない。
   (2) `GameApplicationHandler::OnUpdate` の末尾の `GEngine.GetSaveService().Update(false)` と、その注記を消す。`GameApplicationHandler::OnLateUpdate` の `m_CameraLateUpdateSlot->Dispatch` の直後で、早期 return より前に、`GEngine.GetSaveService().Update(...)` を毎フレーム 1 回呼ぶ。引数は (1) の値で、ステートマシンが無いときは false にする。状態機械の Update は PreSimulation の段で走り、OnLateUpdate は PostLateTick の段で走るので、Tick の中で出た遷移の要求はここで保留として見え、その間は書き始めないことを日本語の注記に書く。Game と Library の中で `GetSaveService().Update` を呼ぶのは、OnLateUpdate のこの 1 か所だけにする。
@@ -10842,7 +10842,7 @@
 - from: G8-GR76-RESET-LIFETIME
 
 ## G9-GR15-POSE-MODIFIER-BASE-P1: グラフの付け替えで、設定ファイルから作った姿勢の後処理を新しい骨格とパラメータに解決し直し、解決できないものは警告を出して外す
-- status: todo
+- status: done
 - after: G9-GR15-POSE-MODIFIER-BASE
 - done-when: (1) `AnimatorComponent` は、最後に成功した `ApplyPoseModifiersJson` / `ApplyPoseModifiersFile` の設定の元を持つ。元は JSON の文字列と、型の表の項目を値で写したもので、呼び出し側の Span の寿命に頼らない。項目の Name は静的な寿命の文字列を前提にすることを、ヘッダのコメントに書く。設定から作った modifier の一覧と、最後の解決の報告も持ち、報告を読む公開の口 `GetPoseModifierConfigReport()` を足す。`ClearModifiers` は元も消す。
   (2) `SetGraph` が非 null で成功したら（`Detach` の後に付け直す場合も含む）、その末尾で元を新しい `m_BoundSkeleton` と `m_Instance.Parameters()` で `ParsePoseModifierConfig` にかけ直し、設定から作った modifier だけを差し替える。`AddModifier` で足した分は残り、同じ Order では設定の分が先になる。解決できない（`UnknownJoint`・`UnknownParam` など）ときは設定の分を外し、エラーとパスを含む警告を `Logging/LogMacros.h` で 1 回出し、元は残す。`SetGraph` は解決の成否にかかわらず true を返す。
@@ -10861,7 +10861,7 @@
 補足（書式の外）: この場はプランモードでしたが、使える道具に ExitPlanMode と AskUserQuestion がありませんでした。洗い出し役の契約どおり、ファイルは書き換えず、上の判断の文章だけを返しています。
 
 ## G5-GR42-GRASS-FIELD-ASSET-P1: GrassFieldComponent に草原の登録と解除の成功を示すログを足す
-- status: todo
+- status: done
 - done-when: `GrassFieldComponent::BeginPlay` は今、失敗した場合だけ `GRASS_FIELD_COMPONENT_SKIPPED` を出し、`RegisterGrassField` が成功しても何も出さない。`EndPlay` も何も出さない。そこで 2 つのログを足す。1 つ目は、`RegisterGrassField` が成功して `PublishRenderData` した直後に出す `LOG_INFO("GRASS_FIELD_COMPONENT_REGISTERED path=%s chunks=%u species=%u ground=terrain|flat ...")`。2 つ目は、`EndPlay` で実際に解除したとき(`m_RegisteredEngine && m_Field` の分岐)だけ出す `LOG_INFO("GRASS_FIELD_COMPONENT_UNREGISTERED path=%s ...")`。どちらも機械が照合するキーは英語、説明文は日本語にする。新しい試験は足さない。ログは `Logging/LogMacros.h` の既存のマクロを使い、Release では出ない今の扱いのままにする。Game の Debug ビルドが通ること。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - verify: `git grep -n -e "GRASS_FIELD_COMPONENT_REGISTERED" -e "GRASS_FIELD_COMPONENT_UNREGISTERED" -- Library/Core/Private/Component/GrassFieldComponent.cpp`
