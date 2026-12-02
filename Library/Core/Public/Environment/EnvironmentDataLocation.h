@@ -19,14 +19,17 @@ namespace NorvesLib::Core::Environment
         /** @brief 作業ディレクトリを置き場にする */
         EnvironmentDataLocation() = default;
 
-        /** @brief 根のディレクトリを置き場にする。根の文字列を渡していた呼び出しがそのまま通るよう、暗黙の変換を許す */
-        EnvironmentDataLocation(const Container::String& rootDirectory);
+        /** @brief 根のディレクトリを置き場にする */
+        explicit EnvironmentDataLocation(const Container::String& rootDirectory);
 
         /** @brief 選んだ資産のルートを置き場にする */
         static EnvironmentDataLocation FromRuntimePaths(const Platform::RuntimePaths& paths);
 
         /** @brief リポジトリの根からの相対パスを、この置き場で開く UTF-8 のパスにする */
         Container::String Resolve(const Container::String& relativePath) const;
+
+        /** @brief 根のディレクトリを返す。作業ディレクトリと、選んだ資産のルートを置き場にしたときは空 */
+        const Container::String& GetRootDirectory() const;
 
     private:
         Container::String m_RootDirectory;

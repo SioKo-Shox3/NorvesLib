@@ -310,14 +310,24 @@ namespace NorvesLib::Core::Environment
         Notify(EEnvironmentChange::TargetSet);
     }
 
-    void EnvironmentSystem::SetPresetRoot(const EnvironmentDataLocation& location)
+    void EnvironmentSystem::SetPresetRoot(const Container::String& rootDirectory)
     {
-        m_PresetRoot = location;
+        m_PresetLocation = EnvironmentDataLocation(rootDirectory);
     }
 
-    const EnvironmentDataLocation& EnvironmentSystem::GetPresetRoot() const
+    const Container::String& EnvironmentSystem::GetPresetRoot() const
     {
-        return m_PresetRoot;
+        return m_PresetLocation.GetRootDirectory();
+    }
+
+    void EnvironmentSystem::SetPresetLocation(const EnvironmentDataLocation& location)
+    {
+        m_PresetLocation = location;
+    }
+
+    const EnvironmentDataLocation& EnvironmentSystem::GetPresetLocation() const
+    {
+        return m_PresetLocation;
     }
 
     bool EnvironmentSystem::ApplyPreset(const Container::String& name)
@@ -329,7 +339,7 @@ namespace NorvesLib::Core::Environment
         }
         EnvironmentTarget target;
         Container::String error;
-        if (!LoadEnvironmentPreset(m_PresetRoot, name, target, &error))
+        if (!LoadEnvironmentPresetFrom(m_PresetLocation, name, target, &error))
         {
 #ifdef UNICODE
             LOG_WARNING("EnvironmentSystem のプリセットを読み込めません: %ls", error.c_str());
@@ -910,23 +920,23 @@ namespace NorvesLib::Core::Environment
     {
         Container::String error;
         m_SunPath = SunPathSettings{};
-        if (!LoadSunPath(m_PresetRoot, m_SunPath, &error))
+        if (!LoadSunPathFrom(m_PresetLocation, m_SunPath, &error))
         {
             WarnClockDataLoadFailure("SunPath.json", error);
         }
         m_NightLight = NightLightSettings{};
-        if (!LoadNightLight(m_PresetRoot, m_NightLight, &error))
+        if (!LoadNightLightFrom(m_PresetLocation, m_NightLight, &error))
         {
             WarnClockDataLoadFailure("NightLight.json", error);
         }
         m_WeatherSchedule = MakeDefaultWeatherScheduleSettings();
-        if (!LoadWeatherSchedule(m_PresetRoot, m_WeatherSchedule, &error))
+        if (!LoadWeatherScheduleFrom(m_PresetLocation, m_WeatherSchedule, &error))
         {
             WarnClockDataLoadFailure("WeatherSchedule.json", error);
         }
         m_bWeatherReady = false;
         m_WeatherPresets.clear();
-        if (!LoadWeatherPresets(m_PresetRoot, m_WeatherSchedule, m_WeatherPresets, &error))
+        if (!LoadWeatherPresetsFrom(m_PresetLocation, m_WeatherSchedule, m_WeatherPresets, &error))
         {
             WarnClockDataLoadFailure("*.env.json", error);
             LOG_WARNING("EnvironmentSystem の時計は天候の資料が揃わないため太陽だけを動かします");

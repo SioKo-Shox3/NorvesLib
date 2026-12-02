@@ -48,6 +48,11 @@ namespace NorvesLib::Core::Environment
         return (last == '/' || last == '\\') ? m_RootDirectory + relativePath : m_RootDirectory + "/" + relativePath;
     }
 
+    const Container::String& EnvironmentDataLocation::GetRootDirectory() const
+    {
+        return m_RootDirectory;
+    }
+
     std::filesystem::path MakeEnvironmentFilePath(const EnvironmentDataLocation& location, const Container::String& relativePath)
     {
         Container::WideString widePath;
