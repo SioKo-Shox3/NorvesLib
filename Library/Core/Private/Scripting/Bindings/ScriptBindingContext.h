@@ -13,6 +13,7 @@ class asIScriptEngine;
 
 namespace NorvesLib::Core
 {
+    class ClassProperty;
     class Entity;
     class IScriptBindingRegistry;
     class PrefabAsset;
@@ -98,8 +99,24 @@ namespace NorvesLib::Core::Scripting
             size_t operator()(const Container::String& path) const noexcept;
         };
 
+        struct SceneReferenceFixup
+        {
+            uint64_t OwnerAlias;
+            uint64_t TargetAlias;
+            const ClassProperty* Property;
+            bool bComponent;
+        };
+
+        struct ScenePrefab
+        {
+            Container::TSharedPtr<PrefabAsset> Prefab;
+            Container::VariableArray<SceneReferenceFixup> References;
+        };
+
+        struct SceneReferencePlan;
+
         static void HandleEntityRemoved(void* user, Entity& entity);
-        Container::TSharedPtr<PrefabAsset> LoadScenePrefab(const Container::String& path);
+        ScenePrefab LoadScenePrefab(const Container::String& path);
         void ClearPrefabCache();
 
         World* m_World = nullptr;
@@ -112,7 +129,7 @@ namespace NorvesLib::Core::Scripting
         Container::VariableArray<uint32_t> m_FreeEntityHandles;
         Container::UnorderedMap<uint64_t, uint32_t> m_EntityHandleIndices;
         Container::TUniquePtr<ResourceRegistry> m_PrefabRegistry;
-        Container::UnorderedMap<Container::String, Container::TSharedPtr<PrefabAsset>, ScenePathHash> m_PrefabCache;
+        Container::UnorderedMap<Container::String, ScenePrefab, ScenePathHash> m_PrefabCache;
     };
 
     /// 生存中だけ固定ステップの印を立てる。

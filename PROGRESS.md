@@ -14562,3 +14562,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U14 World の木から部分木が外れる全経路で除去の通知を出す: 着地(直し 0 回)
 - U19 U15 のレビュー済みのパッチを今の先頭に当ててビルドする: 着地(直し 0 回)
 - U20 U16 のレビュー済みのパッチを今の先頭に当ててビルドする: 着地(直し 0 回)
+- U17 World::Spawn で生成したインスタンスの中の EntityRefId を生成した Entity へ張り替える: 着地(直し 0 回)

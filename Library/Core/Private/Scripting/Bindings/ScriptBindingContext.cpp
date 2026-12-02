@@ -1,10 +1,12 @@
 ﻿// 束縛で使うサービスと時間を保持し、実行中の文脈から World や Entity の参照を解決する。
 #include "Scripting/Bindings/ScriptBindingContext.h"
 
+#include "Component/Component.h"
 #include "Engine/TimeSystem.h"
 #include "FileStream/FileStream.h"
 #include "Logging/LogMacros.h"
 #include "Object/Entity.h"
+#include "Object/EntityRefId.h"
 #include "Object/PrefabAsset.h"
 #include "Object/ResourceRegistry.h"
 #include "Object/World.h"
@@ -12,7 +14,9 @@
 #include "Text/IdentityPool.h"
 
 #include <angelscript.h>
+#include <charconv>
 #include <cmath>
+#include <limits>
 
 namespace NorvesLib::Core::Scripting
 {
@@ -31,7 +35,7 @@ namespace NorvesLib::Core::Scripting
             return generation == 0 ? 1 : generation;
         }
 
-        const IClass* FindSpawnRootClass(StableClassId classId)
+        const IClass* FindSceneClassByStableId(StableClassId classId)
         {
             for (const IClass* cls : ClassRegistry::Get().GetAllClasses())
             {
@@ -41,6 +45,60 @@ namespace NorvesLib::Core::Scripting
                 }
             }
             return nullptr;
+        }
+
+        const IClass* FindSceneRecordClass(const Scene::SceneObjectRecord& record)
+        {
+            if (!record.ClassName.empty())
+            {
+                if (const IClass* cls = ClassRegistry::Get().FindClass(Identity(record.ClassName)))
+                {
+                    return cls;
+                }
+            }
+            return record.ClassId != InvalidSchemaId ? FindSceneClassByStableId(record.ClassId) : nullptr;
+        }
+
+        const ClassProperty* FindSceneRecordProperty(const IClass& cls, const Scene::ScenePropertyRecord& record)
+        {
+            if (!record.Name.empty())
+            {
+                if (const ClassProperty* property = cls.GetProperty(Identity(record.Name)))
+                {
+                    return property;
+                }
+            }
+            if (record.PropertyId != InvalidSchemaId)
+            {
+                for (const ClassProperty* property : cls.GetAllProperties())
+                {
+                    if (property && MakeStableSchemaId("NorvesLib", "Property", cls.GetClassName().GetView(),
+                                                       property->GetName().GetView()) == record.PropertyId)
+                    {
+                        return property;
+                    }
+                }
+            }
+            return nullptr;
+        }
+
+        bool TryParseSceneReference(const Container::String& text, uint64_t& rootIndex,
+                                    SubtreeSnapshotAliasId& alias)
+        {
+            // 現行形式も旧形式から移行した値も、参照先は「ルートの添字:alias」で表す。
+            const size_t separator = text.find(':');
+            if (separator == Container::String::npos)
+            {
+                return false;
+            }
+            const char* first = text.c_str();
+            const char* colon = first + separator;
+            const char* last = first + text.size();
+            const auto rootResult = std::from_chars(first, colon, rootIndex);
+            const auto aliasResult = std::from_chars(colon + 1, last, alias);
+            return rootResult.ec == std::errc{} && rootResult.ptr == colon &&
+                   aliasResult.ec == std::errc{} && aliasResult.ptr == last &&
+                   rootIndex <= (std::numeric_limits<size_t>::max)() && alias != InvalidSubtreeSnapshotAliasId;
         }
 
         bool AddSpawnTransformOverride(PrefabOverrideSet& overrides, SubtreeSnapshotAliasId rootAlias,
@@ -97,6 +155,93 @@ namespace NorvesLib::Core::Scripting
         }
     }
 
+    struct ScriptBindingContext::SceneReferencePlan
+    {
+        Container::UnorderedMap<SubtreeSnapshotAliasId, SubtreeSnapshotAliasId> EntityAliases;
+        Container::VariableArray<SceneReferenceFixup> Fixups;
+        bool bMatchingTree = true;
+        bool bHasReferences = false;
+        bool bHasExternalReferences = false;
+
+        void CollectObject(const Scene::SceneObjectRecord& record, SubtreeSnapshotAliasId ownerAlias, bool bComponent)
+        {
+            const IClass* cls = nullptr;
+            for (const Scene::ScenePropertyRecord& propertyRecord : record.Properties)
+            {
+                uint64_t rootIndex = 0;
+                SubtreeSnapshotAliasId targetAlias = InvalidSubtreeSnapshotAliasId;
+                if (!TryParseSceneReference(propertyRecord.Value, rootIndex, targetAlias))
+                {
+                    continue;
+                }
+                if (!cls)
+                {
+                    cls = FindSceneRecordClass(record);
+                    if (!cls)
+                    {
+                        return;
+                    }
+                }
+
+                const ClassProperty* property = FindSceneRecordProperty(*cls, propertyRecord);
+                const TypeId referenceType = TypeRegistry::Get().GetTypeId<EntityRefId>();
+                if (!property || property->GetRuntimeTypeId() != referenceType ||
+                    ShouldSkipPrefabRestoreProperty(*cls, *property))
+                {
+                    continue;
+                }
+                const TypeInfo* typeInfo = TypeRegistry::Get().Find(referenceType);
+                if (!typeInfo || (propertyRecord.TypeName != typeInfo->Name && propertyRecord.TypeId != typeInfo->StableId))
+                {
+                    continue;
+                }
+
+                bHasReferences = true;
+                if (ownerAlias == InvalidSubtreeSnapshotAliasId)
+                {
+                    return;
+                }
+                if (rootIndex == 0)
+                {
+                    Fixups.push_back({ownerAlias, targetAlias, property, bComponent});
+                }
+                else
+                {
+                    bHasExternalReferences = true;
+                }
+            }
+        }
+
+        void CollectEntity(const Scene::SceneEntityRecord& record, const EntitySubtreeSnapshotNode* node)
+        {
+            if (node && (record.Components.size() != node->Components.size() ||
+                         record.Children.size() != node->Children.size()))
+            {
+                bMatchingTree = false;
+                node = nullptr;
+            }
+            if (!node && bHasReferences)
+            {
+                return;
+            }
+            if (node)
+            {
+                EntityAliases[record.Alias] = node->Alias;
+            }
+
+            CollectObject(record.Object, node ? node->Alias : InvalidSubtreeSnapshotAliasId, false);
+            for (size_t index = 0; index < record.Components.size(); ++index)
+            {
+                CollectObject(record.Components[index].Object,
+                              node ? node->Components[index].Alias : InvalidSubtreeSnapshotAliasId, true);
+            }
+            for (size_t index = 0; index < record.Children.size(); ++index)
+            {
+                CollectEntity(record.Children[index], node ? &node->Children[index] : nullptr);
+            }
+        }
+    };
+
     ScriptBindingContext::ScriptBindingContext() = default;
 
     ScriptBindingContext::~ScriptBindingContext()
@@ -141,17 +286,18 @@ namespace NorvesLib::Core::Scripting
         auto entry = m_PrefabCache.find(path);
         if (entry == m_PrefabCache.end())
         {
-            auto prefab = LoadScenePrefab(path);
-            if (!prefab)
+            auto scenePrefab = LoadScenePrefab(path);
+            if (!scenePrefab.Prefab)
             {
                 return nullptr;
             }
-            entry = m_PrefabCache.try_emplace(path, std::move(prefab)).first;
+            entry = m_PrefabCache.try_emplace(path, std::move(scenePrefab)).first;
         }
 
-        const PrefabAsset& prefab = *entry->second;
+        const ScenePrefab& scenePrefab = entry->second;
+        const PrefabAsset& prefab = *scenePrefab.Prefab;
         const EntitySubtreeSnapshotNode& root = prefab.GetTree().Root;
-        const IClass* rootClass = FindSpawnRootClass(root.Object.Class);
+        const IClass* rootClass = FindSceneClassByStableId(root.Object.Class);
         PrefabOverrideSet overrides;
         if (!rootClass || root.Alias == InvalidSubtreeSnapshotAliasId ||
             !AddSpawnTransformOverride(overrides, root.Alias, *rootClass, Identity("Position"),
@@ -164,7 +310,42 @@ namespace NorvesLib::Core::Scripting
             return nullptr;
         }
 
-        return GetWorld()->SpawnPrefab(prefab, nullptr, &overrides);
+        PrefabSpawnAliasMap aliases;
+        Entity* spawned = GetWorld()->SpawnPrefab(prefab, nullptr, &overrides,
+                                                scenePrefab.References.empty() ? nullptr : &aliases);
+        if (!spawned)
+        {
+            return nullptr;
+        }
+
+        // LoadIntoWorld と同じ順序で、BeginPlay の後に新しい ObjectId へ張り替える。
+        for (const SceneReferenceFixup& fixup : scenePrefab.References)
+        {
+            const auto ownerEntry = aliases.find(fixup.OwnerAlias);
+            Object* owner = nullptr;
+            if (ownerEntry != aliases.end())
+            {
+                owner = fixup.bComponent ? static_cast<Object*>(ownerEntry->second.ComponentPtr)
+                                         : static_cast<Object*>(ownerEntry->second.EntityPtr);
+            }
+            const auto targetEntry = aliases.find(fixup.TargetAlias);
+            const Entity* target = targetEntry != aliases.end() ? targetEntry->second.EntityPtr : nullptr;
+            if (!owner || !target)
+            {
+                NORVES_LOG_WARNING("Scripting",
+                                   "シーンファイル '%s' の参照プロパティ '%s' の持ち主か参照先が見つからないため張り替えを省略します",
+                                   path.c_str(), fixup.Property->GetName().ToString().c_str());
+                continue;
+            }
+
+            const PropertyValue value = PropertyValue::Create(EntityRefId(target->GetObjectId()));
+            if (!fixup.Property->ApplyValue(owner, value))
+            {
+                NORVES_LOG_WARNING("Scripting", "シーンファイル '%s' の参照プロパティ '%s' の張り替えに失敗しました",
+                                   path.c_str(), fixup.Property->GetName().ToString().c_str());
+            }
+        }
+        return spawned;
     }
 
     Entity* ScriptBindingContext::FindEntityByName(Container::StringView name) const
@@ -184,7 +365,7 @@ namespace NorvesLib::Core::Scripting
         return nullptr;
     }
 
-    Container::TSharedPtr<PrefabAsset> ScriptBindingContext::LoadScenePrefab(const Container::String& path)
+    ScriptBindingContext::ScenePrefab ScriptBindingContext::LoadScenePrefab(const Container::String& path)
     {
         Container::String jsonText;
         {
@@ -193,7 +374,7 @@ namespace NorvesLib::Core::Scripting
             if (!stream || !stream->IsOpen())
             {
                 NORVES_LOG_ERROR("Scripting", "シーンファイル '%s' を開けません", path.c_str());
-                return nullptr;
+                return {};
             }
             jsonText = stream->ReadString();
         }
@@ -204,7 +385,7 @@ namespace NorvesLib::Core::Scripting
         {
             NORVES_LOG_ERROR("Scripting", "シーンファイル '%s' の読み込みに失敗しました: %s",
                              path.c_str(), error.c_str());
-            return nullptr;
+            return {};
         }
 
         Container::VariableArray<EntitySubtreeSnapshot> roots;
@@ -212,12 +393,12 @@ namespace NorvesLib::Core::Scripting
         if (!Scene::SceneSerializer::ReconcileWithSchema(document, roots, stats))
         {
             NORVES_LOG_ERROR("Scripting", "シーンファイル '%s' のスキーマ照合に失敗しました", path.c_str());
-            return nullptr;
+            return {};
         }
         if (roots.empty())
         {
             NORVES_LOG_ERROR("Scripting", "シーンファイル '%s' に生成できるルートがありません", path.c_str());
-            return nullptr;
+            return {};
         }
         if (roots.size() > 1)
         {
@@ -231,19 +412,58 @@ namespace NorvesLib::Core::Scripting
             {
                 NORVES_LOG_ERROR("Scripting", "シーンファイル '%s' 用のリソースレジストリを初期化できません",
                                  path.c_str());
-                return nullptr;
+                return {};
             }
             m_PrefabRegistry = std::move(registry);
         }
 
-        auto prefab = m_PrefabRegistry->CreateTransient<PrefabAsset>("ScriptSpawn");
-        if (!prefab)
+        ScenePrefab scenePrefab;
+        scenePrefab.Prefab = m_PrefabRegistry->CreateTransient<PrefabAsset>("ScriptSpawn");
+        if (!scenePrefab.Prefab)
         {
             NORVES_LOG_ERROR("Scripting", "シーンファイル '%s' 用の Prefab を作成できません", path.c_str());
-            return nullptr;
+            return {};
         }
-        prefab->SetTree(std::move(roots[0]));
-        return prefab;
+
+        SceneReferencePlan plan;
+        // 照合でルートや子が除外されると、添字から同じオブジェクトを特定できない。
+        plan.bMatchingTree = stats.DroppedEntities == 0 && stats.DroppedComponents == 0;
+        plan.CollectEntity(document.Roots[0].Root, plan.bMatchingTree ? &roots[0].Root : nullptr);
+        if (!plan.bMatchingTree)
+        {
+            for (size_t index = 1; index < document.Roots.size() && !plan.bHasReferences; ++index)
+            {
+                plan.CollectEntity(document.Roots[index].Root, nullptr);
+            }
+            if (plan.bHasReferences)
+            {
+                NORVES_LOG_WARNING("Scripting",
+                                   "シーンファイル '%s' のスキーマ照合後の構造が文書と一致しないため参照の張り替えを省略します",
+                                   path.c_str());
+            }
+        }
+        else
+        {
+            if (plan.bHasExternalReferences)
+            {
+                NORVES_LOG_WARNING("Scripting", "シーンファイル '%s' の別ルートへの参照は参照なしにします", path.c_str());
+            }
+            for (SceneReferenceFixup fixup : plan.Fixups)
+            {
+                const auto target = plan.EntityAliases.find(fixup.TargetAlias);
+                if (target == plan.EntityAliases.end())
+                {
+                    NORVES_LOG_WARNING("Scripting", "シーンファイル '%s' の参照プロパティ '%s' の参照先が文書にありません",
+                                       path.c_str(), fixup.Property->GetName().ToString().c_str());
+                    continue;
+                }
+                fixup.TargetAlias = target->second;
+                scenePrefab.References.push_back(fixup);
+            }
+        }
+
+        scenePrefab.Prefab->SetTree(std::move(roots[0]));
+        return scenePrefab;
     }
 
     void ScriptBindingContext::ClearPrefabCache()
