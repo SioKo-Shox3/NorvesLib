@@ -126,6 +126,8 @@ namespace NorvesLib::RHI::Vulkan
          * @param commandListCount 並びの数
          */
         SwapChainEndFrameResult EndFrame(const CommandListPtr *commandLists, uint32_t commandListCount) override;
+        SwapChainBeginFrameStatus BeginOffscreenFrame() override;
+        SwapChainEndFrameResult EndOffscreenFrame(const CommandListPtr *commandLists, uint32_t commandListCount) override;
         uint64_t GetCompletedSubmissionSerial() const override { return m_completedSubmissionSerial; }
 
         /**
@@ -207,6 +209,10 @@ namespace NorvesLib::RHI::Vulkan
         // スワップチェーン関連ヘルパー
         /// @brief バックバッファ・描画の完了のセマフォ・スワップチェーンを破棄する（呼び出し側が GPU のアイドルを待ってから呼ぶ）
         void CleanupSwapChain();
+        SwapChainBeginFrameStatus WaitForFrameSlot();
+        SwapChainEndFrameResult SubmitFrame(const CommandListPtr *commandLists,
+                                           uint32_t commandListCount,
+                                           bool bUseImageSemaphores);
         /// @brief slot の提出に含めたコマンドリストへ、その slot の提出番号までの完了を通知して忘れる
         void NotifyFrameSlotCommandListsCompleted(uint32_t frameSlot);
         vk::SurfaceFormatKHR ChooseSurfaceFormat();

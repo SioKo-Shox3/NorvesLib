@@ -197,8 +197,7 @@ namespace NorvesLib::RHI::Vulkan
         return bWasDirty;
     }
 
-    // フレーム開始（フェンス待機＋イメージ取得）
-    SwapChainBeginFrameStatus VulkanSwapChain::BeginFrame()
+    SwapChainBeginFrameStatus VulkanSwapChain::WaitForFrameSlot()
     {
         const bool bHasFrameSync =
             m_currentFrame < m_inFlightFences.size() &&
@@ -238,6 +237,17 @@ namespace NorvesLib::RHI::Vulkan
         NotifyFrameSlotCommandListsCompleted(m_currentFrame);
         // 完了した通し番号以下で積んだ RHI の資源を破棄する
         m_device->NotifyDeferredDestroyCompleted(m_completedSubmissionSerial);
+        return SwapChainBeginFrameStatus::Success;
+    }
+
+    // フレーム開始（フェンス待機＋イメージ取得）
+    SwapChainBeginFrameStatus VulkanSwapChain::BeginFrame()
+    {
+        const SwapChainBeginFrameStatus slotStatus = WaitForFrameSlot();
+        if (slotStatus != SwapChainBeginFrameStatus::Success)
+        {
+            return slotStatus;
+        }
 
 #if NORVES_BUILD_DEVELOPMENT
         if (m_device->ConsumeForcedDeviceLost(ForcedDeviceLostPoint::Acquire))
@@ -278,6 +288,16 @@ namespace NorvesLib::RHI::Vulkan
         return SwapChainBeginFrameStatus::Success;
     }
 
+    SwapChainBeginFrameStatus VulkanSwapChain::BeginOffscreenFrame()
+    {
+        const SwapChainBeginFrameStatus slotStatus = WaitForFrameSlot();
+        if (slotStatus == SwapChainBeginFrameStatus::Success)
+        {
+            m_device->NotifyDeferredDestroyFrameRecordingBegan();
+        }
+        return slotStatus;
+    }
+
     // フレーム終了（セマフォ同期付きサブミット＋プレゼント）
     SwapChainEndFrameResult VulkanSwapChain::EndFrame(CommandListPtr commandList)
     {
@@ -287,13 +307,67 @@ namespace NorvesLib::RHI::Vulkan
     // フレーム終了（複数のコマンドリストを 1 回でサブミット＋プレゼント）
     SwapChainEndFrameResult VulkanSwapChain::EndFrame(const CommandListPtr *commandLists, uint32_t commandListCount)
     {
+        SwapChainEndFrameResult result = SubmitFrame(commandLists, commandListCount, true);
+        if (result.HasError())
+        {
+            return result;
+        }
+
+        // プレゼント（RenderThread の区間 RT.Present。作り直しも含める）
+        FrameStageScope presentStage("RT.Present");
+        vk::PresentInfoKHR presentInfo = {};
+        presentInfo.waitSemaphoreCount = 1;
+        presentInfo.pWaitSemaphores = &m_renderFinishedSemaphores[m_currentImageIndex];
+        presentInfo.swapchainCount = 1;
+        presentInfo.pSwapchains = &m_swapChain;
+        presentInfo.pImageIndices = &m_currentImageIndex;
+
+        vk::Result presentResult;
+        {
+            // 提出と同じキューなので、描画の提出・待機と同時に触らない
+            Thread::ScopedLock queueLock(m_device->GetGraphicsQueueMutex());
+            presentResult = m_device->GetPresentQueue().presentKHR(&presentInfo);
+        }
+
+        if (presentResult == vk::Result::eErrorOutOfDateKHR || presentResult == vk::Result::eSuboptimalKHR)
+        {
+            Resize(m_width, m_height);
+        }
+        else if (presentResult != vk::Result::eSuccess)
+        {
+            m_device->ThrowIfFatalResult(presentResult, "フレームの表示に失敗しました");
+            result.Status = SwapChainEndFrameStatus::PresentationFailed;
+            return result;
+        }
+
+        // 次のフレームに進む
+        m_currentFrame = (m_currentFrame + 1) % m_framesInFlight;
+        return result;
+    }
+
+    SwapChainEndFrameResult VulkanSwapChain::EndOffscreenFrame(const CommandListPtr *commandLists, uint32_t commandListCount)
+    {
+        const SwapChainEndFrameResult result = SubmitFrame(commandLists, commandListCount, false);
+        if (!result.HasError())
+        {
+            m_currentFrame = (m_currentFrame + 1) % m_framesInFlight;
+        }
+        return result;
+    }
+
+    SwapChainEndFrameResult VulkanSwapChain::SubmitFrame(const CommandListPtr *commandLists,
+                                                        uint32_t commandListCount,
+                                                        bool bUseImageSemaphores)
+    {
         SwapChainEndFrameResult result;
         // 束の検査から提出までを RenderThread の区間 RT.Submit として取る（表示の前に閉じる）
         FrameStageScope submitStage("RT.Submit");
         VariableArray<VulkanCommandList *> batchLists;
         VariableArray<vk::CommandBuffer> cmdBuffers;
+        // 画面に出さないフレームは画像を取らず、m_renderFinishedSemaphores も提示も使わないため、
+        // 画像の添え字は通常のフレームでだけ検査する。
         if (m_currentFrame >= m_frameSlotCommandLists.size() ||
-            m_currentImageIndex >= m_renderFinishedSemaphores.size() ||
+            (bUseImageSemaphores && m_currentImageIndex >= m_renderFinishedSemaphores.size()) ||
             !VulkanCommandList::CollectSubmissionBatch(commandLists, commandListCount, batchLists, cmdBuffers))
         {
             // 拒否した束の中身は再利用させない（全リストを中止する）
@@ -310,40 +384,51 @@ namespace NorvesLib::RHI::Vulkan
         // （タイルを外す結び付けが、この描画の完了を待てるようにする。失敗したときは窓口の破棄で値が戻る）。
         // 待つ値・通知する値の配列は、それぞれのセマフォと同じ並びで、バイナリのセマフォの値は使われない。
         VulkanDevice::GraphicsSubmitScope submitScope(*m_device);
-        vk::Semaphore waitSemaphores[2] = {m_imageAvailableSemaphores[m_currentFrame], vk::Semaphore{}};
-        vk::PipelineStageFlags waitStages[2] = {vk::PipelineStageFlagBits::eColorAttachmentOutput,
-                                                vk::PipelineStageFlagBits::eAllCommands};
-        uint64_t waitValues[2] = {0, 0};
-        uint32_t waitCount = 1;
-        if (submitScope.GetSparseBindWait(waitSemaphores[1], waitValues[1]))
+        vk::Semaphore waitSemaphores[2]{};
+        vk::PipelineStageFlags waitStages[2]{vk::PipelineStageFlagBits::eAllCommands,
+                                            vk::PipelineStageFlagBits::eAllCommands};
+        uint64_t waitValues[2]{};
+        vk::Semaphore signalSemaphores[2]{};
+        uint64_t signalValues[2]{};
+        uint32_t waitCount = 0;
+        uint32_t signalCount = 0;
+        if (bUseImageSemaphores)
         {
-            waitCount = 2;
+            waitSemaphores[0] = m_imageAvailableSemaphores[m_currentFrame];
+            waitStages[0] = vk::PipelineStageFlagBits::eColorAttachmentOutput;
+            waitCount = 1;
+            // 描画の完了は取得した画像のセマフォへ通知する（提示がそれを待つ）
+            signalSemaphores[0] = m_renderFinishedSemaphores[m_currentImageIndex];
+            signalCount = 1;
         }
-        // 描画の完了は取得した画像のセマフォへ通知する（present がそれを待つ）
-        vk::Semaphore signalSemaphores[2] = {m_renderFinishedSemaphores[m_currentImageIndex], vk::Semaphore{}};
-        uint64_t signalValues[2] = {0, 0};
-        uint32_t signalCount = 1;
-        if (submitScope.AcquireRenderSignal(signalSemaphores[1], signalValues[1]))
+
+        const bool bHasSparseBindWait = submitScope.GetSparseBindWait(waitSemaphores[waitCount], waitValues[waitCount]);
+        if (bHasSparseBindWait)
         {
-            signalCount = 2;
+            ++waitCount;
+        }
+        const bool bHasRenderSignal = submitScope.AcquireRenderSignal(signalSemaphores[signalCount], signalValues[signalCount]);
+        if (bHasRenderSignal)
+        {
+            ++signalCount;
         }
         vk::TimelineSemaphoreSubmitInfo timelineInfo{};
         timelineInfo.waitSemaphoreValueCount = waitCount;
         timelineInfo.pWaitSemaphoreValues = waitValues;
         timelineInfo.signalSemaphoreValueCount = signalCount;
         timelineInfo.pSignalSemaphoreValues = signalValues;
-        vk::SubmitInfo submitInfo;
-        if (waitCount == 2 || signalCount == 2)
+        vk::SubmitInfo submitInfo{};
+        if (bHasSparseBindWait || bHasRenderSignal)
         {
             submitInfo.pNext = &timelineInfo;
         }
         submitInfo.waitSemaphoreCount = waitCount;
-        submitInfo.pWaitSemaphores = waitSemaphores;
-        submitInfo.pWaitDstStageMask = waitStages;
+        submitInfo.pWaitSemaphores = waitCount > 0 ? waitSemaphores : nullptr;
+        submitInfo.pWaitDstStageMask = waitCount > 0 ? waitStages : nullptr;
         submitInfo.commandBufferCount = static_cast<uint32_t>(cmdBuffers.size());
         submitInfo.pCommandBuffers = cmdBuffers.data();
         submitInfo.signalSemaphoreCount = signalCount;
-        submitInfo.pSignalSemaphores = signalSemaphores;
+        submitInfo.pSignalSemaphores = signalCount > 0 ? signalSemaphores : nullptr;
 
         vk::Result resetResult = vk::Result::eSuccess;
         vk::Result submitResult = vk::Result::eSuccess;
@@ -416,36 +501,7 @@ namespace NorvesLib::RHI::Vulkan
         }
 #endif
 
-        // プレゼント（RenderThread の区間 RT.Present。作り直しも含める）
         submitStage.End();
-        FrameStageScope presentStage("RT.Present");
-        vk::PresentInfoKHR presentInfo = {};
-        presentInfo.waitSemaphoreCount = 1;
-        presentInfo.pWaitSemaphores = &m_renderFinishedSemaphores[m_currentImageIndex];
-        presentInfo.swapchainCount = 1;
-        presentInfo.pSwapchains = &m_swapChain;
-        presentInfo.pImageIndices = &m_currentImageIndex;
-
-        vk::Result presentResult;
-        {
-            // 提出と同じキューなので、描画の提出・待機と同時に触らない
-            Thread::ScopedLock queueLock(m_device->GetGraphicsQueueMutex());
-            presentResult = m_device->GetPresentQueue().presentKHR(&presentInfo);
-        }
-
-        if (presentResult == vk::Result::eErrorOutOfDateKHR || presentResult == vk::Result::eSuboptimalKHR)
-        {
-            Resize(m_width, m_height);
-        }
-        else if (presentResult != vk::Result::eSuccess)
-        {
-            m_device->ThrowIfFatalResult(presentResult, "フレームの表示に失敗しました");
-            result.Status = SwapChainEndFrameStatus::PresentationFailed;
-            return result;
-        }
-
-        // 次のフレームに進む
-        m_currentFrame = (m_currentFrame + 1) % m_framesInFlight;
         result.Status = SwapChainEndFrameStatus::Success;
         return result;
     }
