@@ -863,8 +863,9 @@ namespace NorvesLib::Core::Rendering
             return plan;
         }
 
-        uint32_t AppendInstanceDataToPacket(FramePacket *packet,
-                                            const Container::VariableArray<GPUSceneInstanceData> &instanceData)
+        uint32_t AppendInstanceDataToPacket(FramePacket* packet,
+                                            const Container::VariableArray<GPUSceneInstanceData>& instanceData,
+                                            const Container::VariableArray<uint64_t>* instanceObjectIds)
         {
             if (!packet)
             {
@@ -877,7 +878,15 @@ namespace NorvesLib::Core::Rendering
                 packet->InstanceData.insert(packet->InstanceData.end(),
                                             instanceData.begin(),
                                             instanceData.end());
+                if (instanceObjectIds)
+                {
+                    const auto objectIdCount = std::min(instanceData.size(), instanceObjectIds->size());
+                    packet->InstanceObjectIds.insert(packet->InstanceObjectIds.end(),
+                                                     instanceObjectIds->begin(),
+                                                     instanceObjectIds->begin() + objectIdCount);
+                }
             }
+            packet->InstanceObjectIds.resize(packet->InstanceData.size(), 0);
             return baseInstance;
         }
 
@@ -5268,6 +5277,7 @@ namespace NorvesLib::Core::Rendering
             m_CurrentPacket->SkinnedMeshFrameLeases.clear();
             m_CurrentPacket->TransparentCommandRange = CommandRange{};
             m_CurrentPacket->InstanceData.clear();
+            m_CurrentPacket->InstanceObjectIds.clear();
             m_CurrentPacket->ImpostorBatches.clear();
             m_CurrentPacket->ImpostorShadowCasters.clear();
             m_CurrentPacket->ImpostorShadowAtlases.clear();
@@ -5326,7 +5336,8 @@ namespace NorvesLib::Core::Rendering
                 sceneView->PrepareDrawCommands();
 
                 const uint32_t instanceBase =
-                    AppendInstanceDataToPacket(m_CurrentPacket, sceneView->GetInstanceData());
+                    AppendInstanceDataToPacket(m_CurrentPacket, sceneView->GetInstanceData(),
+                                               &sceneView->GetInstanceObjectIds());
 
                 CommandRange opaqueCommandRange;
                 CommandRange transparentCommandRange;
@@ -5396,7 +5407,8 @@ namespace NorvesLib::Core::Rendering
                     sceneView->PrepareDrawCommandsForViewport(viewportPlan);
 
                     const uint32_t instanceBase =
-                        AppendInstanceDataToPacket(m_CurrentPacket, sceneView->GetInstanceData());
+                        AppendInstanceDataToPacket(m_CurrentPacket, sceneView->GetInstanceData(),
+                                                   &sceneView->GetInstanceObjectIds());
                     if (m_CurrentPacket)
                     {
                         viewportPlan.OpaqueCommandRange =
@@ -5439,7 +5451,7 @@ namespace NorvesLib::Core::Rendering
                     canvasView->PrepareBoardDrawCommands(viewportPlan, packetCommandBase);
 
                     const uint32_t instanceBase =
-                        AppendInstanceDataToPacket(m_CurrentPacket, canvasView->GetBoardInstanceData());
+                        AppendInstanceDataToPacket(m_CurrentPacket, canvasView->GetBoardInstanceData(), nullptr);
                     if (m_CurrentPacket)
                     {
                         viewportPlan.TransparentCommandRange =
@@ -6313,6 +6325,7 @@ namespace NorvesLib::Core::Rendering
         viewContext.SnapshotMeshProxies =
             packet->MeshDelta.bActive ? &m_MeshMirror.GetProxies() : &packet->Scene.MeshProxies;
         viewContext.SnapshotInstanceData = &packet->InstanceData;
+        viewContext.SnapshotInstanceObjectIds = &packet->InstanceObjectIds;
         viewContext.SnapshotImpostorBatches = &packet->ImpostorBatches;
         viewContext.SnapshotImpostorShadowCasters = &packet->ImpostorShadowCasters;
         viewContext.SnapshotImpostorShadowAtlases = &packet->ImpostorShadowAtlases;
