@@ -1499,6 +1499,9 @@ namespace NorvesLib::Core
             lifecycleResults.reserve(dirtyCount);
             Impl::ReloadCandidateTransaction transaction(*m_Impl, candidates);
 
+            // 候補のコンストラクタからの入れ子の束縛と番号が重ならないよう、候補の全世代を先に確保する。
+            const uint32_t firstFreshGeneration = m_Impl->m_LastIssuedBindingGeneration + 1;
+            m_Impl->m_LastIssuedBindingGeneration += dirtyCount;
             for (uint32_t candidateIndex = 0; candidateIndex < dirtyCount; ++candidateIndex)
             {
                 const Scripting::ScriptSourceChange& change = m_Impl->m_PollBatch.Changes[candidateIndex];
@@ -1509,7 +1512,7 @@ namespace NorvesLib::Core
                 const EScriptRuntimeResult stageResult = m_Impl->StageReloadCandidate(
                     change,
                     source,
-                    m_Impl->m_LastIssuedBindingGeneration + candidateIndex + 1,
+                    firstFreshGeneration + candidateIndex,
                     *candidates.back());
                 if (stageResult != EScriptRuntimeResult::Success)
                 {
@@ -1611,7 +1614,6 @@ namespace NorvesLib::Core
                     std::move(candidate->NormalizedComponentPath);
                 approvals.push_back(std::move(candidate->TrackerApproval));
             }
-            m_Impl->m_LastIssuedBindingGeneration += dirtyCount;
             m_Impl->m_SourceTracker.ApproveBatch(
                 Container::Span<Scripting::ScriptSourceApproval>(approvals.data(), approvals.size()));
             m_Impl->m_EngineOwner.SetReloadGeneration(
@@ -1722,7 +1724,9 @@ namespace NorvesLib::Core
                 m_Impl->SetResult(EScriptRuntimeResult::BindFailed);
                 return EScriptRuntimeResult::BindFailed;
             }
+            // 入れ子の束縛で進んだ世代番号を元の束縛が書き戻さないよう、スクリプトを呼ぶ前に発行する。
             const uint32_t nextGeneration = m_Impl->m_LastIssuedBindingGeneration + 1;
+            m_Impl->m_LastIssuedBindingGeneration = nextGeneration;
             if (m_Impl->m_BindingStorage == nullptr)
             {
                 m_Impl->m_BindingStorage = Container::MakeUnique<Impl::BindingStorage>();
@@ -1856,7 +1860,6 @@ namespace NorvesLib::Core
             component.ScriptPath = std::move(sourceSnapshot.LogicalPath);
             outHandle = component.m_BindingHandle;
             candidate.Commit();
-            m_Impl->m_LastIssuedBindingGeneration = nextGeneration;
             m_Impl->SetResult(EScriptRuntimeResult::Success);
             return EScriptRuntimeResult::Success;
         }
