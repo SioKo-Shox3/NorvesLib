@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <new>
 #include <thread>
@@ -38,7 +39,9 @@ namespace NorvesLib::Debug
         static_assert(TimeIndexMarkerCapacity > FrameTimelineMaxRetentionSeconds * TimeQuantaPerSecond);
         // 区間 1 件を atomic に持つ 8 バイトの語の数
         constexpr size_t EventWordCount = sizeof(FrameTimelineEvent) / sizeof(uint64_t);
+        constexpr size_t EventEndTicksWordIndex = offsetof(FrameTimelineEvent, EndTicks) / sizeof(uint64_t);
         static_assert(sizeof(FrameTimelineEvent) % sizeof(uint64_t) == 0u, "区間は 8 バイトの語へ割り切れる大きさにする");
+        static_assert(offsetof(FrameTimelineEvent, EndTicks) == 10u * sizeof(uint64_t), "終了時刻は先頭から 10 語分の位置に置く");
         static_assert(std::is_trivially_copyable_v<FrameTimelineEvent>, "区間は語へ写せる型にする");
         // 回収の列に残すリングの本数の上限(超えたら古いものから解放する)
         constexpr size_t MaxRetiredRings = 64u;
@@ -169,11 +172,12 @@ namespace NorvesLib::Debug
             FrameTimelineRingSlot Slots[FrameTimelineRingCapacity];
         };
 
-        // 鍵(フレーム番号か 4 ms の刻み)が変わった最初の区間の番号を持つ。
+        // 鍵(フレーム番号か 4 ms の刻み)が変わった最初の区間の番号と終了時刻を持つ。
         struct TimelineIndexMarker
         {
             NorvesLib::Thread::Atomic<uint64_t> Key{InvalidMarkerKey};
             NorvesLib::Thread::Atomic<uint64_t> FirstIndex;
+            NorvesLib::Thread::Atomic<int64_t> FirstEndTicks;
         };
 
         // 固定長の目印の表と、書き込み位置を決める累計件数を持つ。
@@ -193,6 +197,8 @@ namespace NorvesLib::Debug
             TUniquePtr<FrameTimelineRingSlots> Storage;
             // 書いた総数(持ち主のスレッドだけが進める)
             NorvesLib::Thread::Atomic<uint64_t> Head;
+            // 上書きで最後に捨てた区間の終了時刻。記憶を手放すときは最後に残っていた区間の終了時刻を入れる。
+            NorvesLib::Thread::Atomic<int64_t> DroppedEndTicks{INT64_MIN};
             TimelineIndexMarkers<FrameIndexMarkerCapacity> FrameIndices;
             TimelineIndexMarkers<TimeIndexMarkerCapacity> TimeIndices;
             uint32_t OsThreadId = 0;
@@ -296,7 +302,7 @@ namespace NorvesLib::Debug
 
         // 鍵が変わった位置を目印の表へ書き、Head が進む前に公開する。
         template <size_t Capacity>
-        void WriteIndexMarker(Detail::TimelineIndexMarkers<Capacity>& markers, uint64_t key, uint64_t index)
+        void WriteIndexMarker(Detail::TimelineIndexMarkers<Capacity>& markers, uint64_t key, uint64_t index, int64_t endTicks)
         {
             if (key == InvalidMarkerKey)
             {
@@ -308,6 +314,7 @@ namespace NorvesLib::Debug
             marker.Key.Store(InvalidMarkerKey, std::memory_order_relaxed);
             std::atomic_thread_fence(std::memory_order_release);
             marker.FirstIndex.Store(index, std::memory_order_relaxed);
+            marker.FirstEndTicks.Store(endTicks, std::memory_order_relaxed);
             marker.Key.Store(key, std::memory_order_release);
             markers.Count.Store(count + 1u, std::memory_order_release);
         }
@@ -327,11 +334,11 @@ namespace NorvesLib::Debug
             const int64_t timeQuantum = GetTimeQuantum(endTicks);
             if (!ring.bHasPreviousEvent || ring.LastFrameNumber != frameNumber)
             {
-                WriteIndexMarker(ring.FrameIndices, frameNumber, index);
+                WriteIndexMarker(ring.FrameIndices, frameNumber, index, endTicks);
             }
             if (!ring.bHasPreviousEvent || ring.LastTimeQuantum != timeQuantum)
             {
-                WriteIndexMarker(ring.TimeIndices, GetTimeKey(timeQuantum), index);
+                WriteIndexMarker(ring.TimeIndices, GetTimeKey(timeQuantum), index, endTicks);
             }
             ring.bHasPreviousEvent = true;
             ring.LastFrameNumber = frameNumber;
@@ -350,6 +357,11 @@ namespace NorvesLib::Debug
             std::memcpy(words, &event, sizeof(event));
 
             Detail::FrameTimelineRingSlot& slot = ring.Storage->Slots[index & RingIndexMask];
+            if (index >= FrameTimelineRingCapacity)
+            {
+                const auto droppedEndTicks = static_cast<int64_t>(slot.Words[EventEndTicksWordIndex].Load(std::memory_order_relaxed));
+                ring.DroppedEndTicks.Store(droppedEndTicks, std::memory_order_relaxed);
+            }
 
             slot.Seq.Store(index * 2u + 1u, std::memory_order_relaxed);
             std::atomic_thread_fence(std::memory_order_release);
@@ -368,6 +380,10 @@ namespace NorvesLib::Debug
         {
             uint64_t FirstIndex = UINT64_MAX;
             uint64_t EndIndex = UINT64_MAX;
+            uint64_t FirstKey = InvalidMarkerKey;
+            int64_t FirstEndTicks = 0;
+            uint64_t LastKeyIndex = UINT64_MAX;
+            int64_t LastKeyFirstEndTicks = 0;
 
             uint64_t CountBefore(uint64_t cutoff) const
             {
@@ -398,6 +414,7 @@ namespace NorvesLib::Debug
                     return false;
                 }
                 const uint64_t index = marker.FirstIndex.Load(std::memory_order_relaxed);
+                const int64_t endTicks = marker.FirstEndTicks.Load(std::memory_order_relaxed);
                 std::atomic_thread_fence(std::memory_order_acquire);
                 if (key != marker.Key.Load(std::memory_order_relaxed) || index >= outRange.FirstIndex)
                 {
@@ -408,9 +425,16 @@ namespace NorvesLib::Debug
                     break;
                 }
                 outRange.FirstIndex = index;
+                outRange.FirstKey = key;
+                outRange.FirstEndTicks = endTicks;
                 if (key > lastKey)
                 {
                     outRange.EndIndex = index;
+                }
+                else if (key == lastKey)
+                {
+                    outRange.LastKeyIndex = index;
+                    outRange.LastKeyFirstEndTicks = endTicks;
                 }
                 if (key == firstKey || index == 0u)
                 {
@@ -432,9 +456,40 @@ namespace NorvesLib::Debug
             return head > FrameTimelineRingCapacity ? head - FrameTimelineRingCapacity : 0u;
         }
 
+        struct RingDropBoundary
+        {
+            uint64_t Cutoff;
+            bool bDroppedEndKnown;
+            int64_t DroppedEndTicks;
+        };
+
+        uint64_t CountDroppedInSecondsRange(const RingEventRange& range, const RingDropBoundary& dropped,
+                                            int64_t windowBeginTicks, int64_t snapshotTicks)
+        {
+            uint64_t lower = range.FirstIndex;
+            if (dropped.Cutoff <= lower || (dropped.bDroppedEndKnown && dropped.DroppedEndTicks < windowBeginTicks))
+            {
+                return 0u;
+            }
+            if (range.FirstKey == GetTimeKey(GetTimeQuantum(windowBeginTicks)) && range.FirstEndTicks < windowBeginTicks)
+            {
+                // 始まりを含む刻みの最初の区間は範囲外と分かる。
+                ++lower;
+            }
+
+            uint64_t upper = std::min(dropped.Cutoff, range.EndIndex);
+            if (!(dropped.bDroppedEndKnown && dropped.DroppedEndTicks <= snapshotTicks) && range.LastKeyIndex != UINT64_MAX)
+            {
+                // 終わりを含む刻みでは、終了時刻を確認できる最初の区間だけを数える。
+                const uint64_t lastKeyEnd = range.LastKeyIndex + (range.LastKeyFirstEndTicks <= snapshotTicks ? 1u : 0u);
+                upper = std::min(upper, lastKeyEnd);
+            }
+            return upper > lower ? upper - lower : 0u;
+        }
+
         // 読み手がリングの中身を写す(seqlock の読み手の手順。書き込み中・上書き中の項目は捨てる)
-        uint64_t CopyRingEvents(const Detail::FrameTimelineRing& ring, uint64_t head, const RingEventRange& range,
-                                const auto& isInRange, VariableArray<FrameTimelineEvent>& outEvents)
+        RingDropBoundary CopyRingEvents(const Detail::FrameTimelineRing& ring, uint64_t head,
+                                        const auto& isInRange, VariableArray<FrameTimelineEvent>& outEvents)
         {
             const uint64_t begin = RingRetainedBegin(head);
             uint64_t firstCopied = begin;
@@ -476,13 +531,16 @@ namespace NorvesLib::Debug
             }
             // 欠落は先頭から連続するため、写した区間の番号は firstCopied からの位置で分かる。
             const uint64_t headAfterCopy = ring.Head.Load(std::memory_order_acquire);
-            const uint64_t cutoff = std::min(head, std::max(firstCopied, RingRetainedBegin(headAfterCopy)));
+            const int64_t droppedEndTicks = ring.DroppedEndTicks.Load(std::memory_order_acquire);
+            const uint64_t retainedBegin = RingRetainedBegin(headAfterCopy);
+            const uint64_t cutoff = std::min(head, std::max(firstCopied, retainedBegin));
             outEvents.erase(outEvents.begin(), outEvents.begin() + static_cast<ptrdiff_t>(cutoff - firstCopied));
             const auto removed = std::remove_if(outEvents.begin(), outEvents.end(), [&isInRange](const FrameTimelineEvent& event) {
                 return !isInRange(event);
             });
             outEvents.erase(removed, outEvents.end());
-            return range.CountBefore(cutoff);
+            // Head の公開が欠落の境まで進んでいれば、最後に捨てた区間の終了時刻以上の値を読めている。
+            return RingDropBoundary{cutoff, cutoff <= retainedBegin, droppedEndTicks};
         }
 
         uint64_t GetRingDroppedCount(const Detail::FrameTimelineRing& ring)
@@ -535,6 +593,7 @@ namespace NorvesLib::Debug
             ResetIndexMarkers(ring.FrameIndices);
             ResetIndexMarkers(ring.TimeIndices);
             ring.bHasPreviousEvent = false;
+            ring.DroppedEndTicks.Store(INT64_MIN, std::memory_order_relaxed);
             ring.Head.Store(0u, std::memory_order_release);
             ring.OsThreadId = GetCurrentOsThreadId();
             ring.bNameFromUser = false;
@@ -906,13 +965,20 @@ namespace NorvesLib::Debug
                                                 });
             const bool bAllInWindow = reusable == m_RetiredRings.end();
             const auto release = bAllInWindow ? m_RetiredRings.begin() : reusable;
-            const uint64_t head = (*release)->Head.Load(std::memory_order_acquire);
-            // 窓の中で記憶を手放す場合は、溢れた区間に加えてまだ残っていた区間も数える。
-            m_FreedDroppedCount += bAllInWindow ? head : RingRetainedBegin(head);
+            auto& releasedRing = **release;
+            const uint64_t head = releasedRing.Head.Load(std::memory_order_acquire);
+            // 上限で解放するリングは、溢れた区間に加えてまだ残っていた区間も数える。
+            m_FreedDroppedCount += head;
             if (bAllInWindow)
             {
+                // 空のリングは使い回せるため、この枝では最後の区間がある。
+                const auto& slot = releasedRing.Storage->Slots[(head - 1u) & RingIndexMask];
+                const int64_t droppedEndTicks = slot.Seq.Load(std::memory_order_acquire) == head * 2u
+                    ? static_cast<int64_t>(slot.Words[EventEndTicksWordIndex].Load(std::memory_order_relaxed))
+                    : INT64_MAX;
+                releasedRing.DroppedEndTicks.Store(droppedEndTicks, std::memory_order_relaxed);
                 m_ReleasedRings.push_back(std::move(*release));
-                m_ReleasedRings.back()->Storage.reset();
+                releasedRing.Storage.reset();
             }
             m_RetiredRings.erase(release);
         }
@@ -973,8 +1039,7 @@ namespace NorvesLib::Debug
                 {
                     continue;
                 }
-                // 秒数の範囲は始まりを含む刻みの目印から引く。同じ刻みで始まりより前に終わった区間も、
-                // 捨てていれば欠落数に入ることがある。
+                // 秒数の範囲は両端を含む刻みの目印から引き、欠落数は目印と最後に捨てた区間の終了時刻で絞る。
                 const bool bRangeValid = bFrameRange
                     ? ReadIndexRange(captured.Ring->FrameIndices, firstFrameInWindow, currentFrame, captured.Range)
                     : ReadIndexRange(captured.Ring->TimeIndices, GetTimeKey(GetTimeQuantum(windowBeginTicks)),
@@ -982,7 +1047,7 @@ namespace NorvesLib::Debug
                 if (!bRangeValid)
                 {
                     // 通常は窓が表より狭いため、書き換わる最古の目印より手前で境界が決まる。
-                    // 境界を確定できなければ、欠落を過少に数えないよう捨てた区間をすべて数える。
+                    // 境界を確定できなければ、秒数の範囲で欠落がすべて窓より前と分かる場合を除き、欠落の全体を数える。
                     captured.Range = RingEventRange{0u, UINT64_MAX};
                 }
             }
@@ -998,7 +1063,11 @@ namespace NorvesLib::Debug
                 Detail::FrameTimelineRing& ring = *captured.Ring;
                 if (!ring.Storage)
                 {
-                    outSnapshot.ReleasedDroppedCount += captured.Range.CountBefore(captured.Head);
+                    outSnapshot.ReleasedDroppedCount += bFrameRange
+                        ? captured.Range.CountBefore(captured.Head)
+                        : CountDroppedInSecondsRange(captured.Range,
+                              RingDropBoundary{captured.Head, true, ring.DroppedEndTicks.Load(std::memory_order_relaxed)},
+                              windowBeginTicks, snapshotTicks);
                     continue;
                 }
                 FrameTimelineThreadSnapshot thread;
@@ -1010,7 +1079,10 @@ namespace NorvesLib::Debug
                 }
                 thread.Name = ring.Name;
                 thread.bRetired = ring.bRetired;
-                thread.DroppedCount = CopyRingEvents(ring, captured.Head, captured.Range, isInRange, thread.Events);
+                const RingDropBoundary dropped = CopyRingEvents(ring, captured.Head, isInRange, thread.Events);
+                thread.DroppedCount = bFrameRange
+                    ? captured.Range.CountBefore(dropped.Cutoff)
+                    : CountDroppedInSecondsRange(captured.Range, dropped, windowBeginTicks, snapshotTicks);
                 outSnapshot.Threads.push_back(std::move(thread));
             }
         }
@@ -1112,6 +1184,7 @@ namespace NorvesLib::Debug
         }
         else
         {
+            rangeBegin = windowBeginTicks;
             rangeEnd = snapshotTicks;
 
             bool bHasFrame = false;
@@ -1133,7 +1206,6 @@ namespace NorvesLib::Debug
             {
                 for (const FrameTimelineEvent& event : thread.Events)
                 {
-                    includeBegin(event.StartTicks);
                     includeFrame(event.FrameNumber);
                 }
             }
@@ -1143,7 +1215,6 @@ namespace NorvesLib::Debug
                 if (IsAtOrAfterWindowBegin(marker.BeginTicks, windowBeginTicks) && marker.BeginTicks <= rangeEnd)
                 {
                     outSnapshot.Frames.push_back(marker);
-                    includeBegin(marker.BeginTicks);
                     includeFrame(marker.FrameNumber);
                 }
             }
@@ -1157,10 +1228,6 @@ namespace NorvesLib::Debug
                 }
             }
 
-            if (!bHasRangeBegin)
-            {
-                rangeBegin = windowBeginTicks;
-            }
             outSnapshot.FirstFrame = bHasFrame ? firstFrame : currentFrame;
             outSnapshot.LastFrame = bHasFrame ? lastFrame : currentFrame;
         }

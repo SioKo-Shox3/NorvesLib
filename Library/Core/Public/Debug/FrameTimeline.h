@@ -93,7 +93,7 @@ namespace NorvesLib::Debug
         uint32_t OsThreadId = 0;
         /** @brief スレッドの名前(空なら分からない) */
         Core::Container::String Name;
-        /** @brief 書き出す範囲の中の区間のうち、溢れや写しの間の上書きで捨てた数 */
+        /** @brief 溢れや写しの間の上書きによる、切り出し範囲の欠落数。境での数え方は FrameTimeline を参照 */
         uint64_t DroppedCount = 0;
         /** @brief スレッドが終わったか */
         bool bRetired = false;
@@ -110,8 +110,9 @@ namespace NorvesLib::Debug
         /** @brief 切り出した範囲の最初と最後のフレーム番号 */
         uint64_t FirstFrame = 0;
         uint64_t LastFrame = 0;
-        /** @brief 切り出した時刻の範囲(QueryPerformanceCounter の値) */
+        /** @brief 切り出した時刻の下限(QueryPerformanceCounter の値)。秒数の範囲では窓の始まり */
         int64_t RangeBeginTicks = 0;
+        /** @brief 切り出した時刻の上限(QueryPerformanceCounter の値) */
         int64_t RangeEndTicks = 0;
         Core::Container::VariableArray<FrameTimelineThreadSnapshot> Threads;
         /** @brief 範囲内の境目(フレーム番号の昇順) */
@@ -122,7 +123,7 @@ namespace NorvesLib::Debug
         Core::Container::VariableArray<FrameTimelineGPUSample> GPUSamples;
         /** @brief GPU の標本のリングが溢れて捨てた数 */
         uint64_t GPUDroppedCount = 0;
-        /** @brief 回収の列の上限で解放したリングにあった、書き出す範囲の中の区間の数 */
+        /** @brief 回収の列の上限で解放し、目印を残したリングの切り出し範囲の欠落数(上書きで失った区間も含む) */
         uint64_t ReleasedDroppedCount = 0;
     };
 
@@ -159,18 +160,24 @@ namespace NorvesLib::Debug
      *
      * 各スレッドは最初の書き込みで自分のリング(16384 件)を登録し、以後はロックを取らずに書く。
      * 確保は登録の時だけで、書き込みでは確保しない。溢れたら古いものから上書きする。
-     * WriteScope はリング内のフレーム番号と終了時刻を単調にそろえ、それぞれの目印から範囲内の欠落数を求める。
+     * WriteScope はリング内のフレーム番号と終了時刻を単調にそろえる。欠落数はそれぞれの目印で求め、
+     * 秒数の範囲では目印と最後に捨てた区間の終了時刻で絞る。
      * スレッドが終わると、そのスレッドが登録したすべてのインスタンスのリングは中身を残したまま回収の列へ移る。
      * 直近 240 フレームか、直近の保持秒数(最大 60 秒)の窓に区間が入るリングは使い回さない。
      * 秒数の保持の窓は、始まりを含む 4 ms の刻みから判定する。
      * 回収の列が上限を超えて窓の中の区間を手放すときは、後から欠落数を求めるために目印を残す。
      * 切り出し(Snapshot)は項目ごとの seqlock で、項目の中身は 8 バイトずつ atomic に読み書きする
      * (書き込みと読み取りが重なってもデータ競合にならない)。書き込み中・上書き中の項目は捨てる。
-     * 欠落数が範囲内の欠落と一致するには、読み取りと書き込みが重ならず、目印で範囲の境を判別できる必要がある。
-     * - 読み取り中に目印が書き換わり範囲の境を決められないリングは、範囲外で捨てた区間も数える。
-     * - 時刻とフレーム番号を取った後に公開され、読み取った Head に含まれなかった区間は、
+     * 読み取りと書き込みが重ならなければ、(c) を除き、欠落数は範囲内の欠落と一致する。
+     * - (a) 読み取り中に目印が書き換わり範囲の境を決められないリングは、範囲外で捨てた区間も数える。
+     * - (b) 時刻とフレーム番号を取った後に公開され、読み取った Head に含まれなかった区間は、
      *   取得した時刻より前に終わっていても書き出しと欠落数の対象から外れる。
-     * - 秒数の範囲の始まりを含む 4 ms の刻みで捨てた区間は、範囲外でも数えることがある。
+     *   時刻を取った後にリングが一周するほど書かれたときは、取得した時刻を含む 4 ms の刻みで
+     *   捨てた区間のうち 2 件目以降を数えない。
+     * - (c) 秒数の範囲の始まりを含む 4 ms の刻みでは、始まりより前に終わって捨てた区間が 2 件以上あり、
+     *   始まり以降に終わって捨てた区間もあるときだけ、範囲外の区間も数える。読み書きが重ならなくても起こる。
+     *   任意の始まりで正確に数えるには、捨てた区間すべての終了時刻が必要になる。
+     *   確保を登録の時だけに限る固定長の記憶では、捨てた区間が増え続けても全件の終了時刻を保持することはできない。
      * シングルトンではない(StatsManager がメンバに持つ)。インスタンスの数に上限は無い。
      */
     class FrameTimeline
@@ -216,7 +223,7 @@ namespace NorvesLib::Debug
          * 秒数の範囲はこの時刻で終わり、始まりはこの時刻から指定の秒数を引いた時刻。
          */
         void Snapshot(const FrameTimelineRange& range, FrameTimelineSnapshot& outSnapshot) const;
-        /** @brief 書き出す範囲を問わず、全スレッドで溢れや回収の列の上限での解放により捨てた区間の累計 */
+        /** @brief 全スレッドで溢れと回収の列の上限での解放により失った区間の累計(解放時まで残っていた区間も含む) */
         uint64_t GetTotalDroppedCount() const;
 
     private:
@@ -243,7 +250,7 @@ namespace NorvesLib::Debug
         Core::Container::VariableArray<Core::Container::TUniquePtr<Detail::FrameTimelineRing>> m_RetiredRings;
         // 上限で区間を手放したリングの目印
         Core::Container::VariableArray<Core::Container::TUniquePtr<Detail::FrameTimelineRing>> m_ReleasedRings;
-        // 使い回しと解放までに溢れていた区間と、上限での解放により失った保持の窓の内側のリングの残存区間の累計
+        // 使い回しまでに溢れた区間と、上限で解放したリングの全区間の累計
         uint64_t m_FreedDroppedCount = 0;
 
         // 境目の印・送信の印・GPU の標本を守る(どれも頻度が低い)
