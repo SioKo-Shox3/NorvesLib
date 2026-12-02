@@ -1,4 +1,5 @@
-﻿# 指定のシーンの撮影セッションを Game.exe で実行し、manifest の各項目と画像の名前・寸法・EXR チャンネルを検査する。
+﻿# 指定のシーンの撮影セッションを Game.exe で実行し、manifest の各項目と画像の名前・寸法を検査する。
+# 出力先の連番 PNG・EXR をすべて検査し、EXR のチャンネルは集合として照合する。
 # -OutDir を指定するとセッションの output を差し替える。相対の出力先はリポジトリの根を基準に解決し、Game には絶対パスで渡す。
 # -GameArgs は先頭の -- を省き、カンマ区切りか配列で渡す。値の中のカンマは次が引数名の形のときだけ区切る。
 # -SkipLaunch は既存の出力を検査する。合格したときは manifest に現在のコミットを記録する。
@@ -38,11 +39,12 @@ function Test-JsonInteger($Value)
     return ($Value -is [int] -or $Value -is [long])
 }
 
-function Get-ExportFiles([string]$Root)
+function Get-ExportFiles([string]$Root, [switch]$IncludeUnexpected)
 {
     if ([IO.Directory]::Exists($Root))
     {
-        Get-ChildItem -LiteralPath $Root -File -Force | Where-Object { $_.Name -cmatch $exportName }
+        $namePattern = if ($IncludeUnexpected) { '^\d+\..+\.(?i:png|exr)$' } else { $exportName }
+        Get-ChildItem -LiteralPath $Root -File -Force | Where-Object { $_.Name -cmatch $namePattern }
     }
 }
 
@@ -311,15 +313,28 @@ try
             if ($trimmed -ne '') { $arguments += "--$trimmed" }
         }
     }
-    $expectedRenderer = if ($arguments -ccontains '--renderer=path-tracing') { 'path-tracing' } else { 'raster' }
+    $expectedRenderer = 'raster'
     $expectedDebugOutput = ''
     foreach ($argument in $arguments)
     {
-        if ($argument -cmatch '^--path-tracing-debug-output=(.*)$')
+        if ($argument -cmatch '^--renderer=(path-tracing|raster)\z')
         {
-            $expectedDebugOutput = if ($Matches[1] -cin @('hit-distance', 'shading-normal')) { $Matches[1] } else { '' }
+            $expectedRenderer = $Matches[1]
+        }
+        elseif ($argument -cmatch '^--path-tracing-debug-output=(.*)\z')
+        {
+            $debugValue = $Matches[1]
+            if ($debugValue -cin @('hit-distance', 'shading-normal'))
+            {
+                $expectedDebugOutput = $debugValue
+            }
+            elseif ($debugValue -cin @('none', 'albedo', 'metallic-roughness', 'sun-visibility'))
+            {
+                $expectedDebugOutput = ''
+            }
         }
     }
+    if ($expectedRenderer -cne 'path-tracing') { $expectedDebugOutput = '' }
 
     if ($definition.passes -isnot [array] -or $definition.passes.Count -eq 0)
     {
@@ -519,11 +534,15 @@ try
         }
     }
 
-    # 同じ EXR に書くパスが要求するチャンネルをファイルごとにまとめる。
+    # 同じ EXR に書くパスが要求するチャンネルをファイルごとに集合へまとめる。
     $suffixChannels = @{}
     foreach ($entry in $expectedEntries)
     {
-        $suffixChannels[$entry.Suffix] += $entry.ExrChannels
+        if (-not $suffixChannels.ContainsKey($entry.Suffix))
+        {
+            $suffixChannels[$entry.Suffix] = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        }
+        $suffixChannels[$entry.Suffix].UnionWith($entry.ExrChannels)
     }
     $expectedFiles = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
     for ($index = 0; $index -lt $expectedFrameCount; $index++)
@@ -535,7 +554,7 @@ try
         }
     }
 
-    $exportFiles = @(Get-ExportFiles $outRoot)
+    $exportFiles = @(Get-ExportFiles $outRoot -IncludeUnexpected)
     $exportedNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($file in $exportFiles)
     {
@@ -570,11 +589,19 @@ try
                 {
                     $failures.Add("$file に channels がありません。")
                 }
-                foreach ($channel in $expectedFiles[$file])
+                $expectedChannels = $expectedFiles[$file]
+                foreach ($channel in $expectedChannels)
                 {
                     if ($null -eq $header.Channels -or -not $header.Channels.Contains($channel))
                     {
                         $failures.Add("$file にチャンネル '$channel' がありません。")
+                    }
+                }
+                foreach ($channel in $header.Channels)
+                {
+                    if (-not $expectedChannels.Contains($channel))
+                    {
+                        $failures.Add("$file に余分なチャンネル '$channel' があります。")
                     }
                 }
             }
