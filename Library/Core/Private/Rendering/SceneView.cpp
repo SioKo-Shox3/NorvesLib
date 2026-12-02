@@ -21,6 +21,8 @@
 #include "Rendering/SkinningComputePass.h"
 #include "Rendering/VisibilityRasterPass.h"
 #include "Rendering/GBufferDebugPass.h"
+#include "Rendering/DebugOverlayPass.h"
+#include "Rendering/RenderGraph/RenderGraph.h"
 #include "Rendering/VisibilityResolvePass.h"
 #include "Rendering/LightingPass.h"
 #include "Rendering/ShadowProbePass.h"
@@ -278,6 +280,24 @@ namespace NorvesLib::Core::Rendering
             }
             return nullptr;
         }
+
+#if NORVES_ENABLE_STATS
+        DebugOverlayPass *FindDebugOverlayPass(const PostProcessStack *postProcessStack)
+        {
+            if (!postProcessStack)
+            {
+                return nullptr;
+            }
+            for (const auto &pass : postProcessStack->GetPasses())
+            {
+                if (auto *debugOverlayPass = dynamic_cast<DebugOverlayPass *>(pass.get()))
+                {
+                    return debugOverlayPass;
+                }
+            }
+            return nullptr;
+        }
+#endif
     } // namespace
 
     bool SceneView::TryGetAutoExposureMeasurement(AutoExposureMeasurement &outMeasurement) const
@@ -1288,7 +1308,64 @@ namespace NorvesLib::Core::Rendering
             // DrawCommandはGameThreadのGenerateDrawCommands()でスナップショット済み
             // context.SnapshotDrawCommands等から各パスが参照する
             m_RenderExtensions.CollectShadowCasters(context);
+#if NORVES_ENABLE_STATS
+            DebugOverlayPass *debugOverlayPass = FindDebugOverlayPass(GetPostProcessStack());
+            const bool bDebugOverlayActive = context.DebugOverlay && context.DebugOverlay->IsActive();
+            const uint32_t presentationPassCount = context.PresentationGraphPass ? 1u : 0u;
+            uint32_t afterSlotCount = presentationPassCount;
+            bool bStackHasNativePass = false;
+            if (debugOverlayPass)
+            {
+                debugOverlayPass->BeginFrame(bDebugOverlayActive ? *context.DebugOverlay : DebugOverlaySelection{},
+                                             bDebugOverlayActive && context.DebugOverlayTextureNames != nullptr);
+                debugOverlayPass->SetEnabled(bDebugOverlayActive);
+
+                bool bAfterOverlay = false;
+                for (const auto& postPass : GetPostProcessStack()->GetPasses())
+                {
+                    if (postPass && postPass->IsEnabled())
+                    {
+                        bStackHasNativePass = bStackHasNativePass || dynamic_cast<IRenderGraphPass*>(postPass.get());
+                        if (bAfterOverlay)
+                        {
+                            ++afterSlotCount;
+                        }
+                    }
+                    if (postPass.get() == debugOverlayPass)
+                    {
+                        bAfterOverlay = true;
+                    }
+                }
+            }
+#endif
             View::Render(context);
+#if NORVES_ENABLE_STATS
+            if (debugOverlayPass && bDebugOverlayActive && context.DebugOverlayResults)
+            {
+                context.DebugOverlayResults->AddViewReport(debugOverlayPass->GetReport());
+            }
+            if (debugOverlayPass && context.DebugOverlayTextureNames && context.Graph)
+            {
+                Container::VariableArray<Container::String> debugOverlayNames;
+                if (!bDebugOverlayActive)
+                {
+                    // 選ばないフレームはパスを登録せず、グラフに記録した初回公開のパス番号で差し込み位置より前の名前に限る。
+                    // 選択の有無で同じ候補になり、後ろのパスが初めて公開する名前は候補から外れる。
+                    const uint32_t passesAfterSlot = bStackHasNativePass ? afterSlotCount : presentationPassCount;
+                    const uint32_t passCount = context.Graph->GetPassCount();
+                    const uint32_t slotIndex = passCount >= passesAfterSlot ? passCount - passesAfterSlot : 0;
+                    context.Graph->ForEachNamedTexturePublishedBefore(
+                        slotIndex, [&debugOverlayNames](const Identity& name)
+                        {
+                            debugOverlayNames.push_back(Container::String(name.GetView()));
+                        });
+                }
+                if (!bDebugOverlayActive || debugOverlayPass->TakeInputTextureNames(debugOverlayNames))
+                {
+                    context.DebugOverlayTextureNames->AddFrameNames(std::move(debugOverlayNames), context.FrameNumber);
+                }
+            }
+#endif
         }
         else
         {
@@ -1627,7 +1704,8 @@ namespace NorvesLib::Core::Rendering
         // 動きぼけは被写界深度の後のSceneColorへ掛ける。シャッター時間が0（既定）なら働かない。
         AddPass(Container::MakeUnique<MotionBlurPass>());
 
-        // PostProcessStack: TemporalAA -> AutoExposure -> Bloom -> ToneMapping -> Vignette -> FXAA -> Upscale -> DebugDraw -> Letterbox
+        // PostProcessStack: TemporalAA -> AutoExposure -> Bloom -> ToneMapping -> Vignette -> FXAA -> Upscale
+        //                   -> (DebugOverlay。統計の構成で選んだときだけ) -> DebugDraw -> Letterbox
         auto postProcessStack = MakeUnique<PostProcessStack>();
 
         // TemporalAA（ライティング・SSR・半透明の後、ブルームの前。既定は無効で、カメラが TAA を選んだ
@@ -1674,6 +1752,17 @@ namespace NorvesLib::Core::Rendering
         // Upscale（内部解像度描画時のみ最終画像をスクリーン解像度へ拡大）
         auto upscalePass = MakeUnique<UpscalePass>();
         postProcessStack->AddPass(std::move(upscalePass));
+
+#if NORVES_ENABLE_STATS
+        // DebugOverlay（名前つきテクスチャのデバッグ表示。Upscale後の最終解像度の色へ全画面で上書きする）。
+        // 統計が有効な構成だけ。既定は無効で、選択があるフレームだけ Render が有効にする
+        // （無効のパスは View がグラフに登録しないので、選ばないフレームの描画の結果も時間も変わらない）
+        {
+            auto debugOverlayPass = MakeUnique<DebugOverlayPass>();
+            debugOverlayPass->SetEnabled(false);
+            postProcessStack->AddPass(std::move(debugOverlayPass));
+        }
+#endif
 
         // DebugDraw（Upscale後の最終解像度のdisplay-linear色へ、ジッタを外したカメラで描き、SceneDepthで深度遮蔽）
         auto debugDrawPass = MakeUnique<DebugDrawPass>();
@@ -1725,6 +1814,18 @@ namespace NorvesLib::Core::Rendering
         toneMappingSettings.Operator = ToneMappingOperator::ACES;
         toneMappingSettings.VignetteIntensity = 0.0f;
         postProcessStack->AddPass(MakeUnique<ToneMappingPass>(toneMappingSettings));
+#if NORVES_ENABLE_STATS
+        // デバッグ表示は選択があるフレームだけ有効にする。
+        // この束ではオーバーレイが最後のパスとして PresentationColor を作る。
+        // PresentationPass は PresentationColor を ToneMappedColor より先に読む。
+        // UpscalePass など PresentationColor を公開するパスを後ろに足すときは、そのパスの後ろへオーバーレイを移す。
+        // 移さないと、名前の重複でグラフのコンパイルが失敗するか、最終出力からオーバーレイが消える。
+        {
+            auto debugOverlayPass = MakeUnique<DebugOverlayPass>();
+            debugOverlayPass->SetEnabled(false);
+            postProcessStack->AddPass(std::move(debugOverlayPass));
+        }
+#endif
         SetPostProcessStack(std::move(postProcessStack));
         m_RenderExtensions.NotePathTracingPipeline();
     }
