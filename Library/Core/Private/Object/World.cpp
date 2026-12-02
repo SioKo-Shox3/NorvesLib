@@ -5874,6 +5874,7 @@ namespace NorvesLib::Core
 
     void World::UnbindEntitySubtreeRows(Entity& entity)
     {
+        NotifyEntityRemovedListeners(entity);
         if (!m_EcsWorld)
         {
             return;
@@ -6648,6 +6649,16 @@ namespace NorvesLib::Core
     void World::NotifyEntitySubtreeRemoved(Entity& entity)
     {
         entity.OnRemovedFromWorld();
+
+        auto children = entity.GetChildEntities();
+        for (auto* child : children)
+        {
+            NotifyEntitySubtreeRemoved(*child);
+        }
+    }
+
+    void World::NotifyEntityRemovedListeners(Entity& entity)
+    {
         for (const auto& listener : m_EntityRemovedListeners)
         {
             listener.Callback(listener.User, entity);
@@ -6656,7 +6667,7 @@ namespace NorvesLib::Core
         auto children = entity.GetChildEntities();
         for (auto* child : children)
         {
-            NotifyEntitySubtreeRemoved(*child);
+            NotifyEntityRemovedListeners(*child);
         }
     }
 

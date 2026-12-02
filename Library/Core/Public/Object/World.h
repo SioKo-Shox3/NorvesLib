@@ -285,8 +285,8 @@ namespace NorvesLib::Core
          */
         bool RemoveEntity(Entity* entity);
 
-        /// 部分木の除去（DestroyEntitySubtree）で、除かれる Entity ごとに登録順に呼ばれる。user は登録時の値。
-        /// World の全体の片付けや破棄では通知しない。登録した側は World の片付けや破棄より前に登録を解除すること。
+        /// 部分木が World の木から外れるとき（破棄、RemoveInner による切り離し、木にいるままの解放）に、外れる Entity ごとに登録順に呼ばれる。
+        /// World の Finalize による破棄でも呼ばれる。ReparentEntity による付け替えでは呼ばれない。user は登録時の値。
         using EntityRemovedCallback = void (*)(void* user, Entity& entity);
 
         /// 除去の通知を登録する。callback が nullptr か、同じ (callback, user) が登録済みなら false を返す。
@@ -943,6 +943,8 @@ namespace NorvesLib::Core
         void MarkEntitySubtreeTransformDirty(Entity& entity);
         void NotifyEntitySubtreeAdded(Entity& entity);
         void NotifyEntitySubtreeRemoved(Entity& entity);
+        /// 外れる部分木の各 Entity を除去リスナーに通知する。
+        void NotifyEntityRemovedListeners(Entity& entity);
         void RemoveEntitySubtreeProxies(Entity& entity);
         bool IsEntityRoot(const Entity& entity) const;
         bool IsEntityInSubtree(const Entity& root, const Entity& candidate) const;
