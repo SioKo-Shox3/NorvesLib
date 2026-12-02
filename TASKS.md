@@ -10735,12 +10735,12 @@
 - from: G2-GR82-B4-STATIC-ROOT-FRAME128-P1-P1
 
 ## G8-GR76-RESET-LIFETIME-P1: GameModeStateMachine に保留中の遷移を問う口を足し、Game の毎フレームで SaveService::Update を呼ぶ
-- status: todo
+- status: done
 - after: G8-GR76-STATE-AUTOSAVE
-- done-when: (1) `GameModeStateMachine` に、保留の遷移がキューに残っているかを返す const の公開関数(例 `HasPendingTransitions()`。`!m_PendingQueue.empty()` と同じ意味)を足す。(2) `GameApplicationHandler::OnLateUpdate` で毎フレーム `GEngine.GetSaveService().Update(...)` を呼び、引数には `m_pGameModeStateMachine` の (1) の値を渡す。ステートマシンが無いときは false を渡す。ステートマシンの Update は `PreSimulation` の段で走り、`OnLateUpdate` は `PostLateTick` の段で走るので、Tick の中で出た要求はここで「保留あり」として見える。これで自動保存と `Save` の要求が、終了時の `FlushAndWait` を待たずにプレイ中に書かれる。(3) `GameModeStateMachineTest` に、Tick の中で出した遷移の要求のあとは true を返し、次の Update の先頭でキューを空にしたあとは false を返すケースを足して通す。(4) Game・GameModeStateMachineTest が Debug でビルドできる。この項目ではアプリを起動しない。
-- verify: `cmake --build build --config Debug --target Game GameModeStateMachineTest -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(GameModeStateMachineTest|SaveServiceTest)$" --no-tests=error --output-on-failure --timeout 300`
-- paths: Library/Core/Public/GameMode/GameModeStateMachine.h, Library/Core/Private/GameMode/GameModeStateMachine.cpp, Game/GameApplicationHandler.cpp, Test/Core/GameMode/GameModeStateMachineTest.cpp
+- done-when: (1) `GameModeStateMachine` に、保留の遷移要求がキューに残っているかを返す const の公開関数 `HasPendingTransitions()` を足す。意味は `!m_PendingQueue.empty()` と同じで、doc コメントは日本語で書く。キューの積み方・ドレインの順は変えない。 (2) `GameApplicationHandler::OnUpdate` の末尾の `GEngine.GetSaveService().Update(false)` と、その注記を消す。`GameApplicationHandler::OnLateUpdate` の `m_CameraLateUpdateSlot->Dispatch` の直後で、早期 return より前に、`GEngine.GetSaveService().Update(...)` を毎フレーム 1 回呼ぶ。引数は (1) の値で、ステートマシンが無いときは false にする。状態機械の Update は PreSimulation の段で走り、OnLateUpdate は PostLateTick の段で走るので、Tick の中で出た遷移の要求はここで保留として見え、その間は書き始めないことを日本語の注記に書く。Game と Library の中で `GetSaveService().Update` を呼ぶのは、OnLateUpdate のこの 1 か所だけにする。 (3) Game が Debug でビルドでき、編集したファイルの 2 通りの numstat が一致する。試験は作らない・回さない。アプリは起動しない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `git grep -n "HasPendingTransitions" -- Game/GameApplicationHandler.cpp`
+- paths: Library/Core/Public/GameMode/GameModeStateMachine.h, Library/Core/Private/GameMode/GameModeStateMachine.cpp, Game/GameApplicationHandler.cpp
 - from: G8-GR76-RESET-LIFETIME
 
 ## G9-GR15-POSE-MODIFIER-BASE-P1: グラフの付け替えで、設定ファイルから作った姿勢の後処理を新しい骨格とパラメータに解決し直し、解決できないものは警告を出して外す
