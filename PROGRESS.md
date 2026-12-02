@@ -14759,3 +14759,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U22 Spawn の参照の張り替えを、照合で除外された Component・Entity・ルートがあっても生き残った組で行う: 着地(直し 0 回)
 - U23 World の終了中は SpawnPrefab を拒み、EndPlay からの生成で Finalize が終わらなくなるのを防ぐ: 着地(直し 0 回)
 - U24 文書を直しの後の動きに合わせ、タスクの verify（Game の Debug ビルド）で仕上げを確かめる: 着地(直し 0 回)
+
+## G18-GR98-API-CORE(2026-12-03、run 20261202-230228 の反復 3、差し戻しの直しと完了)
+- Done: スクリプトの束縛の世代番号を、`BindComponent` ではスクリプト（コンストラクタ・BeginPlay）を呼ぶ前に発行し、再読込では候補を作る前に候補の数だけ確保する。BeginPlay の中の `World::Spawn` で入れ子に束ねた束縛が、固定ステップの「この歩の途中で束ねた束縛」の判定で毎歩飛ばされなくなった（次の歩から呼ばれる）。
+- Done: `World::Spawn` の参照の張り替えを、スキーマ照合がルート・Entity・Component を除外した文書でも行う。照合と同じ除外の規則（ルートの formatVersion、Entity と Component のクラスの解決）で文書の記録と生成する節を組にし、クラスの安定 ID と数で突き合わせ、持ち主と参照先がどちらも生成された参照を張り替える。対象は照合を通った最初の文書のルートの添字を指す参照。
+- Done: `World::Finalize` がルートを破棄している間は `World::IsFinalizing()` が true になり、`SpawnPrefab` は警告を出して nullptr を返す（スクリプトの `Spawn` は無効な EntityRef）。終了時に EndPlay から後継を生成するプレハブで Finalize が終わらなくなるのを防ぐ。通常のプレイ中の EndPlay からの生成はそのまま。`Docs/Architecture/Scripting.md` を合わせた。
+- 確かめ: 全単位の入った先頭 578b2fb（文書の変更の前）の内容で `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（Game.exe のリンクまで、エラー 0。`.harness/relay/G18-GR98-API-CORE-U24-verify.txt`）。各単位でも同じビルドが EXIT=0、`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- Next: 人がゲームで見るときの見どころ — BeginPlay の中で `World::Spawn` からスクリプト付きのプレハブを 2 体生成し、2 体目の FixedTick が毎歩呼ばれること。旧版の未知の Component を含むシーンの JSON を `Spawn` しても、同じルートの中の親から子への参照（例: SpringArm の PivotObjectId）が生成した子を指すこと。EndPlay で後継を `Spawn` するプレハブを置いたままゲームを閉じても終了できること。
+- Notes: 張り替えの組の作り方は SceneSerializer の照合の除外の規則をなぞっている（SceneSerializer はこのタスクの paths の外）。照合側の規則が変わってクラスの安定 ID か数が合わなくなったときは、張り替えを全部省いて警告する。
+- Notes: 試験は作らない・回さない決まりにより、done-when (5) の試験 2 本は作っていない。verify の ctest は回していない。
