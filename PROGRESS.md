@@ -14628,3 +14628,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 U1 と U2 の差分(レビュー済み)を今の先頭に当ててビルドを通す: 着地(直し 0 回)
 - U4 パストレーサーのシーンの変化の見張りにスキンのパレットを入れる: 着地(直し 0 回)
 - U3 BuildAccelerationStructures に店を組み込み、スキンの BLAS を TLAS に入れる: 着地(直し 1 回)
+- U5 Docs にスキンの RT の経路と限界を書き、Game のビルドを通す: 着地(直し 0 回)
