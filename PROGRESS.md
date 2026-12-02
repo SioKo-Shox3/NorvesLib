@@ -14726,3 +14726,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: Apply の失敗の警告を止めるフラグを、`AddModifier`・`ClearModifiers`・付け替えでの解決し直し・`ApplyPoseModifiersJson` の成功のたびに戻していたため、成功したフレームを挟まずに失敗が続いても、modifier 群を編集した直後に同じ警告がもう一度出ていた。編集では戻さず、全件の `Apply` が成功したフレームでだけ戻すように直した。ヘッダのメンバのコメントと `AnimationRuntime.md` の `### グラフの付け替え` の該当の文も合わせた(modifier が無いフレームは成功にも失敗にも数えない)。
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(`AnimatorComponent.cpp` を再コンパイルし `Game.exe` まで通った。エラー 0 件、警告は関係の無い既存の LNK4006 だけ)。`git grep -n "GetPoseModifierConfigReport"` がヘッダ(127 行)と文書(168 行)で当たる。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。出力は `.harness/runs/20261202-095703/verify-build-game-iter2.txt`・`verify-grep-iter2.txt`。
 - 人が見るときの見どころ: 見た目の変更は無い。modifier の Apply が失敗し続ける間に modifier を足したり付け替えたりしても、`Animation` の警告が増えないこと。ビルドと差分の読みでしか確かめていない。
+- U1 Core の撮影のセッションの読み込み・検査・撮影の計画・補間・manifest の書き出し: 着地(直し 0 回)
