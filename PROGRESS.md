@@ -14752,3 +14752,46 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug -- /m:1` は終了コード 0・エラー 0 で `Game.exe` までリンクした(ヘッダを含む翻訳単位を再コンパイル)。試験は作らず回さない決まりで、`DelegateCopyTest` などは TEST-REMOVE-1114 で消えている。撮影・計測の確かめは回さない決まり。
 - Next: 無し(この項目はこれで閉じる)。
 - Notes: 配送中の move の代入だけは末尾への追加に確保が要り、確保に失敗すると `noexcept` によって終了する(前からの性質)。
+
+## G19-GR110-RUNTIME-PATHS 仕上げ(2026-12-01、run 20261201-220219)
+- Done: 実行時の場所を決める値の型 `Platform::RuntimePaths` を足し、`GEngine.GetRuntimePaths()` で持たせて `AppLauncher` が起動時に解決する。資産は `--asset-root` > `NORVES_ASSET_ROOT` > `<exeDir>/Assets` > 開発の `NORVES_ASSET_DIR`、シェーダーは `--shader-root` > `<exeDir>/Shaders` > 開発の `NORVES_SHADER_DIR`、cook の出力とマニフェストは `--texture-asset-root`・`--texture-asset-manifest` > `<exeDir>/Assets`(`manifest.json` があるとき) > 開発の `NORVES_COOKED_ASSET_DIR`、ユーザーデータは `--user-data-dir` > `NORVES_USER_DATA_DIR` > `%LOCALAPPDATA%/NorvesLib/<appName>/` > `%TEMP%/NorvesLib/<appName>/`。相対のパスは実行ファイルのディレクトリから解決する。
+- Done: Core(資産の読み込み・テクスチャの解決・環境マップ・LightingPass・ToneMappingPass・GLTFAnalyzer・シェーダー・スクリプト・GrassPass)、ImGui のフォント、Game(cook の既定・環境のプリセット・カメラの台本・シーンの必要な資産・セーブ・ランチャー・MegaStress・荒野・Rendering3DTest・M6 のスクリプトの煙・入力の設定の保存先)の焼いたパスの使用を `GetAssetRoot`・`GetShaderRoot`・`ResolveAssetPath`・`ResolveContentPath`・`GetUserDataDirectory` へ置き換えた。焼いた定義を読むのは `RuntimePaths.cpp` だけ(Vulkan のアドレスの診断は開発の定義の中に閉じる。`#if defined` で閉じた `NorvesLibBridgeAdapter.cpp`・`SandboxRoutine.cpp`・`LevelEditView.h` は開発の既定のまま)。`--texture-asset-root`・`--texture-asset-manifest` は片方だけ・両方なしでも既定で補う。CMake のオプション `NORVES_DISTRIBUTION_BUILD`(既定 OFF)を足し、ON ではソースのパスの定義を付けず `NORVES_BUILD_DISTRIBUTION=1` を付ける。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(1 回目はコンパイラのヒープ不足 C1060 で落ち、空きメモリが戻ってからの再実行で通った)。`cmake -S . -B build/Distribution/cmake -DNORVES_DISTRIBUTION_BUILD=ON` が EXIT=0、`cmake --build build/Distribution/cmake --config Release --target Game -- /m:1` が EXIT=0(エラー 0 件)。配布の構成の `Game.exe` に、ソースツリーの `Assets` と `CookedAssets` のパスの文字列が無い。
+- 人が見るときの見どころ: 開発の構成(`build` の Debug・RelWithDebInfo)で Game を起動し、ランチャーのサムネイルと各シーン(Rendering3DTest の天球・地面・球・岩、荒野、MegaStress)の資産・シェーダーが前と同じに読まれること。セーブと入力の設定が `%LOCALAPPDATA%/NorvesLib/Game/` に書かれ、`--user-data-dir` を渡すとそちらへ移ること。配布の構成の Game は、資産とシェーダーを exe の隣に置くか `--asset-root`・`--shader-root` を渡したときだけ動く(組み立ては G19-GR110-DIST-PACKAGE)。
+- Next: G19-GR110-COOKED-ONLY(配布の構成で cooked だけを読む)、G19-GR110-DIST-PACKAGE(配布物の組み立て)。
+- Notes: 試験(`RuntimePathsTest` と done-when の ctest)は試験を作らない・回さない決まりにより作っていない・回していない。
+- Notes: 資産の読み込みは危険地帯。Codex(Astra)側の評価が未実施なら、枠の回復後(2026-12-03 20:43 以降)に回す。
+
+## G19-GR110-RUNTIME-PATHS 差し戻しの直し(2026-12-02、run 20261202-030230)
+- Done: `--texture-asset-manifest` だけを渡したときは RuntimePaths の cook のルートで補い、足りない項目はばらの元画像で読む(前は起動を中断していた)。
+- Done: `ResolveContentPath` は `Assets` で始まるパスを選んだ資産のルートの下(`ResolveAssetPath`)へ置き、`Scripts/Terrain` など資産の隣のファイルだけを親から解く。`--asset-root=D:/Pack/Content` でもランチャーのサムネイル・必要な資産の判定・欠落の報告が `D:/Pack/Content/Textures/...` を見る。結合はルートが区切りで終わる(`D:/`)ときに区切りを重ねず、`AssetFileReader` はドライブの根を有効な資産のルートとして扱う。
+- Done: 気象のプリセットと環境データ(太陽の道筋・夜の光・天候の予定表)の根を「資産のルート」にした(相対パスの `Assets/` を除いて結合し、UTF-8 のパスを wide にして開く)。Game は作業ディレクトリを優先せず `GetAssetRoot()` を渡す。
+- Done: Sandbox のモデルと `AssetSystem`、レベル編集の保存先とマスクの置き場、Bridge の資産の編集の `NORVES_SOURCE_ASSET_DIR` を `ResolveAssetPath`・`GetAssetRoot` に置き換え、Game の CMake からその定義を外した。焼いた定義を読むのは `RuntimePaths.cpp` だけ(開発用の道具 ImpostorBaker と試験のターゲットは自分で定義する)。
+- Done: MegaStress の一覧・荒野の 3 つの定義は `Platform::ReadFileBytes`、環境マップと Rendering3DTest の高さマップは `Platform::OpenFileUtf8` と stb のファイルからの読み込みで開き、非 ASCII の資産のルートでも読める。Rendering3DTest の 2 つの手での結合を `ResolveAssetPath` にそろえ、存在の確認を `Platform::PathExists` にした。`ShaderManager` の初期化の失敗の文言を日本語にした。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は EXIT=0(エラー 0 件)。`cmake -S . -B build/Distribution/cmake -DNORVES_DISTRIBUTION_BUILD=ON` は EXIT=0(`NORVES_DISTRIBUTION_BUILD:BOOL=ON`)、`cmake --build build/Distribution/cmake --config Release --target Game -- /m:1` は EXIT=0(エラー 0 件)。配布の構成の Core と Game のプロジェクトにソースのパスの定義は無く `NORVES_BUILD_DISTRIBUTION=1` だけが付き、`Game.exe` にソースツリーのパスの文字列が無い。verify の ctest の行は試験を回さない決まりにより回していない。
+- 人が見るときの見どころ: 開発の構成で Game を起動し、ランチャーのサムネイル、Rendering3DTest(天球・地面・球・岩、球の石畳の盛り上がり)、荒野、MegaStress、`--environment=<名前>` の気象のプリセットが前と同じに読まれること。資産のフォルダを別の名前(例 `D:/Pack/Content`)へ写して `--asset-root` で渡したとき、ランチャーのサムネイルと各シーンの資産がそこから読まれること。`--texture-asset-manifest` だけを渡しても起動すること。
+- Next: G19-GR110-COOKED-ONLY(配布の構成で cooked だけを読む)、G19-GR110-DIST-PACKAGE(配布物の組み立て)。
+- Notes: 差し戻しの直しで paths の外のファイルに触れた: `Game/GameModes/Sandbox/SandboxRoutine.cpp`・`Game/Gameplay/Level/LevelEditView.h`・`.cpp`・`Game/Bridge/NorvesLibBridgeAdapter.cpp`(done-when (3) の grep で引き直したソースツリーのパスの残り)と、`Library/Core/Private/Environment/EnvironmentDataFile.h`・`.cpp`・`EnvironmentState.cpp`・`Library/Core/Public/Environment/EnvironmentState.h`・`EnvironmentSystem.h`(気象のプリセットの根を資産のルートにするため)。
+- Notes: `EnvironmentSystem::SetPresetRoot` と `LoadEnvironmentPreset`・`LoadSunPath`・`LoadNightLight`・`LoadWeatherSchedule` の根は「資産のルート」になった(空なら前と同じく作業ディレクトリの `Assets/...`)。根を渡すのは Game だけ。
+- Notes: `NorvesLibBridgeAdapter.cpp` の変更は `NORVES_BRIDGE_ENABLED` の中にあり、Bridge の SDK を指定しない今の構成ではコンパイルされない。
+- Notes: このタスクは危険地帯(資産の読み込み)。Codex(Astra)側の評価が未実施なら、枠の回復後に回す。
+
+## G19-GR110-RUNTIME-PATHS 2 周目の差し戻しの直し(2026-12-02、run 20261202-080237)
+- Done: `--texture-asset-manifest` を渡したときは、`<exeDir>/Assets` のディレクトリと指定したマニフェストがあれば実行ファイルの隣を cook のルートに選ぶ(`<exeDir>/Assets/manifest.json` が無くても配布の構成で起動する)。cook のルートから既定のマニフェストのパスを作るときにドライブの根の区切りを重ねない。
+- Done: 環境データの置き場を値の型 `Environment::EnvironmentDataLocation` にした。根の文字列を渡す `LoadEnvironmentPreset(repoRoot, "clear", …)`・`LoadSunPath`・`LoadNightLight`・`LoadWeatherSchedule`・`LoadWeatherPresets` は前と同じく `<根>/Assets/Data/Environment/…` を読み、Game は `EnvironmentDataLocation::FromRuntimePaths` で選んだ資産のルートの下(`ResolveContentPath`)から読む。
+- Done: 同期のテクスチャ読み込み(絶対パスと cook 済みのフォールバック)は `Platform::OpenFileUtf8` と `stbi_load_from_file` で開き、非 ASCII の資産のルートでも読める。レベル編集の保存先とマスクの置き場の既定は、入力欄(512 バイト)に収まらなければ空にしてエラーを出し、空のまま保存しようとしたら断る(途中で切れたパスへ保存しない)。MegaStress のメッシュの一覧は `FileStream` で開いて大きさを先に確かめ、1 MiB を超えるファイルを確保しない。名前空間を閉じるコメントと HDR の環境マップの読み込みのログを日本語にした。
+- Done: 途中の保存で全体が書き換わった `Game/GameApplicationHandler.cpp` と `Library/Core/CMakeLists.txt` の行末を元の CRLF と LF の混在に戻した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は EXIT=0(エラー 0 件、変えたファイルの警告 0 件)。`cmake -S . -B build/Distribution/cmake -DNORVES_DISTRIBUTION_BUILD=ON` は EXIT=0(`NORVES_DISTRIBUTION_BUILD:BOOL=ON`)、`cmake --build build/Distribution/cmake --config Release --target Game -- /m:1` は EXIT=0(エラー 0 件)。配布の構成の `Game.exe` にソースツリーの `Assets`・`CookedAssets` のパスの文字列は 0 件。verify の ctest の行は試験を回さない決まりにより回していない。
+- 人が見るときの見どころ: 開発の構成で `--environment=<名前>` の気象のプリセットと、昼夜の太陽の道筋・夜の光・天候の予定表が前と同じに読まれること。レベル編集の画面の保存先とマスクの置き場の既定が資産のルートの `Levels/Sample/…` を指すこと。MegaStress の起動とメッシュの一覧の読み込みが前と同じこと。
+- Next: G19-GR110-COOKED-ONLY(配布の構成で cooked だけを読む)、G19-GR110-DIST-PACKAGE(配布物の組み立て)。
+- Notes: 上の 1 周目の Notes の「`LoadEnvironmentPreset` などの根は資産のルートになった」は改めた。根の文字列は前と同じリポジトリの根の意味で、選んだ資産のルートから読むときは `EnvironmentDataLocation::FromRuntimePaths` を渡す。`EnvironmentDataLocation.h` を `Library/Core/Public/Environment/` に足した(paths の外。差し戻し 2 への対応)。
+- Notes: このタスクは危険地帯(資産の読み込み)。Codex(Astra)側の評価が未実施なら、枠の回復後に回す。
+
+## G19-GR110-RUNTIME-PATHS 3 周目の差し戻しの直し(2026-12-02、run 20261202-080237 の反復 2)
+- Done: 環境データの公開 API の引数と戻り値を前の型に戻した。`LoadEnvironmentPreset(root, name, …)`・`LoadSunPath`・`LoadNightLight`・`LoadWeatherSchedule`・`LoadWeatherPresets` は `const Container::String&` の根を受け、`EnvironmentSystem::SetPresetRoot` は文字列を受け、`GetPresetRoot` は `const Container::String&` を返す(`SetPresetRoot("repo")`・`GetPresetRoot().empty()` が前と同じく書ける)。置き場の型 `EnvironmentDataLocation` を渡す入口は `LoadEnvironmentPresetFrom`・`LoadSunPathFrom`・`LoadNightLightFrom`・`LoadWeatherScheduleFrom`・`LoadWeatherPresetsFrom` と `EnvironmentSystem::SetPresetLocation`・`GetPresetLocation` に分け、根の文字列からの変換は `explicit` にした(同じ名前の多重定義にしないので、`{}` などを渡す呼び出しが曖昧にならない)。Game は `SetPresetLocation` と `LoadEnvironmentPresetFrom` で選んだ資産のルートを渡す。
+- Done: `Game/GameApplicationHandler.cpp` のマニフェストの補いの `if (!bHasRoot && bHasManifest)` と `{` の 2 行の行末を元の LF に戻した(基準からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致)。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は EXIT=0(エラー 0 件。Environment の 5 つの .cpp と GameApplicationHandler.cpp を再コンパイル)。`cmake -S . -B build/Distribution/cmake -DNORVES_DISTRIBUTION_BUILD=ON` は EXIT=0、`cmake --build build/Distribution/cmake --config Release --target Game -- /m:1` は EXIT=0(エラー 0 件)。verify の ctest の行は試験を回さない決まりにより回していない。
+- 人が見るときの見どころ: 開発の構成で `--environment=<名前>` の気象のプリセットと、昼夜の太陽の道筋・夜の光・天候の予定表が前と同じに読まれること(読み込みの経路は前の周と同じで、入口の名前だけが変わった)。
+- Next: G19-GR110-COOKED-ONLY(配布の構成で cooked だけを読む)、G19-GR110-DIST-PACKAGE(配布物の組み立て)。
+- Notes: 上の 2 周目の Notes の「根の文字列を渡す `LoadEnvironmentPreset` などは置き場の型を受ける」は改めた。根の文字列の関数は前の型のまま、置き場の型は `...From` と `SetPresetLocation` で受ける。
+- Notes: このタスクは危険地帯(資産の読み込み)。Codex(Astra)側の評価が未実施なら、枠の回復後に回す。
