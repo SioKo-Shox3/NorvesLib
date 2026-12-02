@@ -14700,3 +14700,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 能力の上書きの型と純関数を足し、Vulkan のデバイスで RT・協調ベクトル・MegaGeometry・VRAM の上限を絞る: 着地(直し 0 回)
 - U2 RT が無いときに DDGI・RTGI・パストレーサーを求めたら警告を 1 回出してラスタで続ける: 着地(直し 0 回)
 - U3 撮影スクリプトに -ForceNoRt と -VramBudgetMiB を足す: 着地(直し 0 回)
+- U4 起動引数と環境変数で能力の上書きを読み、RHI の作成へ渡す（開発ビルドだけ）: 着地(直し 0 回)

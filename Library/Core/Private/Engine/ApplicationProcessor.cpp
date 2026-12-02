@@ -1113,6 +1113,72 @@ namespace
         return true;
     }
 
+#if NORVES_BUILD_DEVELOPMENT
+    bool TryParseVramBudgetMiBOption(const String& argument, uint32_t& outMiB, bool& bMatched)
+    {
+        const String prefix = TEXT("--vram-budget-mib=");
+        bMatched = argument.size() >= prefix.size() &&
+                   argument.substr(0, prefix.size()) == prefix;
+        if (!bMatched)
+        {
+            return false;
+        }
+
+        uint32_t parsed = 0;
+        const String value = argument.substr(prefix.size());
+        for (const auto character : value)
+        {
+            if (character < TEXT('0') || character > TEXT('9'))
+            {
+                return false;
+            }
+            const uint32_t digit = static_cast<uint32_t>(character - TEXT('0'));
+            if (parsed > (UINT32_MAX - digit) / 10)
+            {
+                return false;
+            }
+            parsed = parsed * 10 + digit;
+        }
+
+        if (parsed == 0)
+        {
+            return false;
+        }
+
+        outMiB = parsed;
+        return true;
+    }
+
+    void ApplyCapabilityOverrideFlag(const String& argument, NorvesLib::RHI::CapabilityOverrides& overrides)
+    {
+        if (argument == TEXT("--force-no-rt"))
+        {
+            overrides.bDisableRayTracing = true;
+            LOG_INFO("ApplicationProcessor の起動引数 force_no_rt=1（RT の拡張を有効にしない）");
+        }
+        else if (argument == TEXT("--force-no-neural"))
+        {
+            overrides.bDisableCooperativeVector = true;
+            LOG_INFO("ApplicationProcessor の起動引数 force_no_neural=1（協調ベクトルの拡張を有効にしない）");
+        }
+        else if (argument == TEXT("--force-no-mega-geometry"))
+        {
+            overrides.bDisableMegaGeometry = true;
+            LOG_INFO("ApplicationProcessor の起動引数 force_no_mega_geometry=1（Mega Geometry の拡張を有効にしない）");
+        }
+    }
+
+    bool IsRayTracingDisabledByEnvironment()
+    {
+        char* value = nullptr;
+        size_t length = 0;
+        const bool bDisabled = _dupenv_s(&value, &length, "NORVES_FORCE_NO_RT") == 0 &&
+                               value != nullptr && value[0] == '1' && value[1] == '\0';
+        std::free(value);
+        return bDisabled;
+    }
+#endif
+
     // --sw-raster-max-px=<正の数>（ソフトウェアラスタへ振り分けるクラスタの画面上の半径（画素）のしきい値）
     bool TryParseSwRasterMaxPixelsOption(const String& argument, float& outMaxPixels, bool& bMatched)
     {
@@ -1474,6 +1540,9 @@ namespace NorvesLib::Core::Engine
         bool bSeedFromArgument = false;
         // 使う GPU の番号。-1 は自動（最後に現れた --gpu= が効く）。
         int32_t preferredGpu = -1;
+#if NORVES_BUILD_DEVELOPMENT
+        RHI::CapabilityOverrides capabilityOverrides;
+#endif
         for (size_t i = 0; i < args.size(); ++i)
         {
             bool bMatchedSeed = false;
@@ -1503,6 +1572,24 @@ namespace NorvesLib::Core::Engine
                     LOG_WARNING("ApplicationProcessor の起動引数 --gpu を無視します。0 以上の整数（GPU の番号）を指定してください");
                 }
             }
+
+#if NORVES_BUILD_DEVELOPMENT
+            ApplyCapabilityOverrideFlag(args[i], capabilityOverrides);
+
+            bool bMatchedVramBudget = false;
+            uint32_t parsedVramBudgetMiB = 0;
+            if (TryParseVramBudgetMiBOption(args[i], parsedVramBudgetMiB, bMatchedVramBudget))
+            {
+                capabilityOverrides.VramBudgetMiB = parsedVramBudgetMiB;
+                LOG_INFO("ApplicationProcessor の起動引数 vram_budget_mib=%u（VRAM の見かけの上限）",
+                         capabilityOverrides.VramBudgetMiB);
+            }
+            else if (bMatchedVramBudget)
+            {
+                capabilityOverrides.VramBudgetMiB = 0;
+                LOG_WARNING("ApplicationProcessor の起動引数 --vram-budget-mib を無視します。1 以上の整数（MiB）を指定してください");
+            }
+#endif
 
             bool bParsedMultiThreadedRendering = false;
             bool bMatchedRenderThread = false;
@@ -1860,6 +1947,14 @@ namespace NorvesLib::Core::Engine
             }
         }
 
+#if NORVES_BUILD_DEVELOPMENT
+        if (IsRayTracingDisabledByEnvironment())
+        {
+            capabilityOverrides.bDisableRayTracing = true;
+            LOG_INFO("ApplicationProcessor の環境変数 NORVES_FORCE_NO_RT=1（RT の拡張を有効にしない）");
+        }
+#endif
+
         const auto seedSource = bSeedFromArgument
                                     ? NorvesLib::Random::ERandomSeedSource::Argument
                                     : NorvesLib::Random::ERandomSeedSource::Clock;
@@ -2029,6 +2124,9 @@ namespace NorvesLib::Core::Engine
             deviceDesc.Api = config.Api;
             deviceDesc.bEnableValidation = config.bEnableRHIValidation;
             deviceDesc.PreferredDevice = preferredGpu;
+#if NORVES_BUILD_DEVELOPMENT
+            deviceDesc.Overrides = capabilityOverrides;
+#endif
 
             RHI::RHIDeviceCreateFailure deviceFailure;
             m_Device = RHI::CreateRHIDevice(deviceDesc, &deviceFailure);
