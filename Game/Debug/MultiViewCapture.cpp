@@ -535,9 +535,19 @@ namespace Game::Debug
         if (m_SessionStageIndex == 0)
         {
             const auto& frame = m_SessionPlan.Frames[m_ViewIndex];
-            auto camera = renderWorld.GetRenderingCoordinator().GetMainCamera();
-            camera.AspectRatio = static_cast<float>(m_SessionPlan.Width) / static_cast<float>(m_SessionPlan.Height);
-            Rendering::ResolveCameraLens(camera, camera.AspectRatio);
+            const auto& coordinator = renderWorld.GetRenderingCoordinator();
+            Rendering::CameraProxy camera;
+            Rendering::ViewportRect pixelRect;
+            uint32_t renderWidth = 0;
+            uint32_t renderHeight = 0;
+            // 描画と同じ主ビューポートの画素矩形で投影を確定したカメラを取得する。
+            if (!coordinator.ResolvePrimarySceneViewport(nullptr, camera, pixelRect, renderWidth, renderHeight))
+            {
+                // 描画可能なシーンビューポートがなければ、主カメラを計画の縦横比で解決する。
+                camera = coordinator.GetMainCamera();
+                camera.AspectRatio = static_cast<float>(m_SessionPlan.Width) / static_cast<float>(m_SessionPlan.Height);
+                Rendering::ResolveCameraLens(camera, camera.AspectRatio);
+            }
             m_SessionRecord = {
                 .Frame = frame.Frame,
                 .Stem = Rendering::FormatCaptureSessionFrameStem(frame.Frame),
