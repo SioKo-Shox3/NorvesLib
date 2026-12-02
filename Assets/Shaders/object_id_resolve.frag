@@ -1,5 +1,6 @@
-﻿// 可視バッファの画素と描画の記録から、撮影用のオブジェクト ID を R32F へ書く。
-// set 0 の binding 0 は VisBuffer.Id、binding 1 は描画の記録、binding 2 は種類別の連番表。
+﻿// 可視バッファの記録から撮影用のオブジェクト ID を引き、location 0 の R32F へ書く。
+// set 0 の binding 0 は VisBuffer.Id、binding 1 は描画の記録、binding 2 は種類別の連番表、binding 3 は保存した深度。
+// gl_FragDepth に保存した深度を書き、最終の GBuffer 深度と一致する画素だけを通す。
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
@@ -12,6 +13,7 @@ layout(std430, set = 0, binding = 2) readonly buffer ObjectIdLookup
 {
     uint lookup[];
 };
+layout(set = 0, binding = 3) uniform sampler2D visDepthSnapshot;
 
 layout(location = 0) out float outObjectId;
 
@@ -50,6 +52,7 @@ uint ResolveObjectId(uint visibilityId)
 void main()
 {
     const ivec2 pixel = ivec2(gl_FragCoord.xy);
+    gl_FragDepth = texelFetch(visDepthSnapshot, pixel, 0).r;
     const uint visibilityId = texelFetch(visibilityIds, pixel, 0).r;
     outObjectId = float(ResolveObjectId(visibilityId));
 }

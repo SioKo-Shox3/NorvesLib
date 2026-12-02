@@ -15,6 +15,7 @@
 namespace NorvesLib::Core::Rendering::RenderGraphResourceNames
 {
     inline constexpr Identity CaptureObjectId = Identity::Literal("Capture.ObjectId", sizeof("Capture.ObjectId") - 1);
+    inline constexpr Identity CaptureObjectIdVisDepth = Identity::Literal("Capture.ObjectIdVisDepth", sizeof("Capture.ObjectIdVisDepth") - 1);
 }
 
 namespace NorvesLib::Core::Rendering
@@ -24,6 +25,38 @@ namespace NorvesLib::Core::Rendering
     class MegaGeometryPass;
     class SkinningComputePass;
     class VisibilityRasterPass;
+    class VisibilityResolvePass;
+
+    /** @brief 可視バッファの解決直後の深度を、撮影用 ID の照合のために保存する。 */
+    class ObjectIdVisDepthSnapshotPass final : public IViewPass, public IRenderGraphPass
+    {
+    public:
+        const char* GetName() const override { return "ObjectIdVisDepthSnapshotPass"; }
+
+        bool Initialize(ViewRenderContext& context) override;
+        void Shutdown() override;
+        void Setup(ViewRenderContext&) override {}
+        void Execute(ViewRenderContext&) override {}
+
+        void Declare(RenderGraphBuilder& builder) override;
+        void Execute(RenderGraphResources& resources, ViewRenderContext& context) override;
+
+        void SetResolvePass(const VisibilityResolvePass* pass) { m_ResolvePass = pass; }
+        bool HasSnapshot(uint64_t frameNumber) const
+        {
+            return m_SnapshotFrameNumber != UINT64_MAX && m_SnapshotFrameNumber == frameNumber;
+        }
+
+    private:
+        const VisibilityResolvePass* m_ResolvePass = nullptr;
+        RHI::RenderPassPtr m_RenderPass;
+        RHI::PipelinePtr m_Pipeline;
+        RHI::SamplerPtr m_Sampler;
+        RHI::DescriptorSetLayoutPtr m_DescriptorSetLayout;
+        RGTextureHandle m_DepthHandle;
+        RGTextureHandle m_OutputHandle;
+        uint64_t m_SnapshotFrameNumber = UINT64_MAX;
+    };
 
     /** @brief 撮影用の連番と元のオブジェクト ID の対応表。連番 0 は画素に対応が無いことを示す。 */
     class ObjectIdTable
@@ -62,6 +95,7 @@ namespace NorvesLib::Core::Rendering
         void Execute(RenderGraphResources& resources, ViewRenderContext& context) override;
 
         void SetRasterPass(const VisibilityRasterPass* pass) { m_RasterPass = pass; }
+        void SetVisDepthSnapshotPass(const ObjectIdVisDepthSnapshotPass* pass) { m_VisDepthSnapshotPass = pass; }
         void SetMegaGeometryPass(MegaGeometryPass* pass) { m_MegaGeometryPass = pass; }
         void SetSkinningComputePass(const SkinningComputePass* pass) { m_SkinningComputePass = pass; }
         void SetGBufferProgramRegistry(const GBufferProgramRegistry* registry) { m_GBufferPrograms = registry; }
@@ -73,27 +107,31 @@ namespace NorvesLib::Core::Rendering
     private:
         Container::VariableArray<uint32_t> BuildLookup(const ViewRenderContext& context);
 
-        /** @brief 深度形式に合う再描画用パイプラインとフレームバッファを準備する。 */
+        /** @brief 深度形式に合う解決・再描画用のパイプラインとフレームバッファを準備する。 */
         RHI::FramebufferPtr PrepareRedrawFramebuffer(ViewRenderContext& context,
                                                      const RHI::TexturePtr& color, const RHI::TexturePtr& depth,
-                                                     bool bRedrawMesh, bool bRedrawSkinned, bool bRedrawMega);
+                                                     bool bResolve, bool bRedrawMesh, bool bRedrawSkinned, bool bRedrawMega);
         /** @brief 深度と照合する静的メッシュとスキンメッシュの描画を積む。 */
         bool EnqueueRedraw(ViewRenderContext& context, const RHI::FramebufferPtr& framebuffer,
                            const FrameUploadAllocation& lookup, bool bRedrawMesh, bool bRedrawSkinned);
 
         const VisibilityRasterPass* m_RasterPass = nullptr;
+        const ObjectIdVisDepthSnapshotPass* m_VisDepthSnapshotPass = nullptr;
         MegaGeometryPass* m_MegaGeometryPass = nullptr;
         const SkinningComputePass* m_SkinningComputePass = nullptr;
         const GBufferProgramRegistry* m_GBufferPrograms = nullptr;
 
         RHI::RenderPassPtr m_RenderPass;
-        RHI::PipelinePtr m_Pipeline;
-        RHI::SamplerPtr m_Sampler;
-        RHI::DescriptorSetLayoutPtr m_DescriptorSetLayout;
+        RHI::PipelinePtr m_ResolvePipeline;
+        RHI::ShaderPtr m_ResolveVertexShader;
+        RHI::ShaderPtr m_ResolvePixelShader;
+        RHI::SamplerPtr m_ResolveSampler;
+        RHI::DescriptorSetLayoutPtr m_ResolveDescriptorSetLayout;
         RGTextureHandle m_OutputHandle;
         RGTextureHandle m_VisibilityHandle;
+        RGTextureHandle m_VisDepthSnapshotHandle;
 
-        /** @brief 深度を読み、解決済みの ID を保持して再描画するレンダーパス。 */
+        /** @brief ID を保持し、最終深度と照合して解決・再描画するレンダーパス。 */
         RHI::RenderPassPtr m_RedrawRenderPass;
         /** @brief 添付の深度形式に対応する静的メッシュの再描画用パイプライン。 */
         RHI::PipelinePtr m_RedrawPipeline;
