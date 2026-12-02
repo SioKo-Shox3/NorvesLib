@@ -3,6 +3,7 @@
 #include "RHI/IDevice.h"
 #include "RHI/RHIErrors.h"
 #include "RHI/FrameResourceWriteTracker.h"
+#include "RHI/DeviceSelectionPolicy.h"
 
 // Windowsプラットフォーム用Vulkan拡張
 #ifdef _WIN32
@@ -82,7 +83,48 @@ namespace NorvesLib::RHI::Vulkan
     struct VulkanInitParams
     {
         bool bEnableValidation = true;
-        bool bPreferIntegratedGPU = false;
+
+        /** @brief 使う GPU の番号（物理デバイスの列挙の順）。負なら自動で選ぶ。範囲の外や不適合なら警告して自動へ戻す */
+        int32_t PreferredDevice = -1;
+
+        /** @brief 統合 GPU・APU も候補にするか。true でも離散 GPU があれば離散を選ぶ */
+        bool bAllowIntegrated = true;
+    };
+
+    /**
+     * @brief 物理デバイス 1 つのキューの族の索引
+     *
+     * 候補ごとに作って持ち、選んだ候補の値だけを VulkanDevice のメンバへ写す（候補の間で値が残らないようにする）。
+     */
+    struct VulkanQueueFamilyIndices
+    {
+        uint32_t Graphics = UINT32_MAX;
+        uint32_t Compute = UINT32_MAX;
+        uint32_t Transfer = UINT32_MAX;
+        uint32_t Present = UINT32_MAX;
+        uint32_t Sparse = UINT32_MAX;
+    };
+
+    /**
+     * @brief 必須の条件を満たす GPU が無いことを伝える（Vulkan に対応したドライバーや GPU が無い場合を含む）
+     *
+     * 呼ぶ側が利用者への窓に出せるよう、検出した GPU の名前（列挙の順）を持つ。
+     */
+    class NoSuitableDeviceError : public std::runtime_error
+    {
+    public:
+        NoSuitableDeviceError(const char* message, VariableArray<::NorvesLib::Core::Container::String> detectedDeviceNames)
+            : std::runtime_error(message), m_detectedDeviceNames(std::move(detectedDeviceNames))
+        {
+        }
+
+        const VariableArray<::NorvesLib::Core::Container::String>& GetDetectedDeviceNames() const noexcept
+        {
+            return m_detectedDeviceNames;
+        }
+
+    private:
+        VariableArray<::NorvesLib::Core::Container::String> m_detectedDeviceNames;
     };
 
     /**
@@ -115,9 +157,9 @@ namespace NorvesLib::RHI::Vulkan
 
         /**
          * @brief VulkanDeviceのコンストラクタ
-         * @param bEnableValidation バリデーションレイヤー有効化フラグ
+         * @param params 初期化パラメータ（バリデーションレイヤーと GPU の選定の条件）
          */
-        explicit VulkanDevice(bool bEnableValidation = true);
+        explicit VulkanDevice(const VulkanInitParams &params = {});
 
         /**
          * @brief デストラクタ
@@ -513,6 +555,11 @@ namespace NorvesLib::RHI::Vulkan
 #endif
         bool m_bValidationEnabled = false;
 
+        // GPU の選定の条件（初期化の引数から）と、選んだ候補の番号（列挙の順。選ぶ前は -1）
+        int32_t m_preferredPhysicalDeviceIndex = -1;
+        bool m_bAllowIntegratedPhysicalDevice = true;
+        int32_t m_selectedPhysicalDeviceIndex = -1;
+
         // フォーマット変換テーブル
         UnorderedMap<Format, vk::Format> m_formatMap;
         UnorderedMap<vk::Format, Format> m_reverseFormatMap;
@@ -533,10 +580,15 @@ namespace NorvesLib::RHI::Vulkan
         bool FindSparseMemoryType(uint32_t &outMemoryTypeIndex);
 
         // ヘルパー
-        bool IsDeviceSuitable(vk::PhysicalDevice device);
         VariableArray<const char *> GetRequiredExtensions();
         VariableArray<const char *> GetDeviceExtensions();
-        void FindQueueFamilies(vk::PhysicalDevice device);
+
+        // 物理デバイスのキューの族の索引を求める（メンバに書かない）
+        static VulkanQueueFamilyIndices FindQueueFamilies(vk::PhysicalDevice device);
+
+        // 物理デバイスから選定の候補を作る（メンバに触らない）
+        static RHI::PhysicalDeviceCandidate DescribePhysicalDeviceCandidate(vk::PhysicalDevice device,
+                                                                            const VulkanQueueFamilyIndices &queues);
         void RecordFatalResultKind(RHI::DeviceLostKind kind) noexcept;
         void ReportDeviceFaultOnce() noexcept;
         VkResult WaitIdleInternal() noexcept;
