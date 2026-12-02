@@ -11,11 +11,15 @@
 
 #if NORVES_BUILD_DEVELOPMENT
 #include "Core/Public/Engine/NorvesEngine.h"
+#include "Core/Public/Math/HalfFloat.h"
 #include "Core/Public/Platform/PlatformFile.h"
 #include "Core/Public/Rendering/AutoExposure.h"
 #include "Core/Public/Rendering/DebugDrawQueue.h"
+#include "Core/Public/Rendering/ExrImageWriter.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <utility>
 #endif
 
@@ -116,6 +120,28 @@ namespace Game::Debug
         return false;
 #endif
     }
+
+#if NORVES_BUILD_DEVELOPMENT
+    void MultiViewCapture::SetSessionPathTracing(Rendering::PathTracingDebugOutput debugOutput)
+    {
+        using Rendering::PathTracingDebugOutput;
+
+        m_SessionPathTracingDebugOutput = debugOutput;
+        m_SessionInfo.Renderer = "path-tracing";
+        m_SessionStages.front().Request.MinimumPathTracingSamples = m_SessionPlan.MinimumPathTracingSamples;
+        m_SessionStages.resize(1);
+        m_SessionInfo.PathTracingDebugOutput.clear();
+        if (debugOutput == PathTracingDebugOutput::HitDistance || debugOutput == PathTracingDebugOutput::ShadingNormal)
+        {
+            m_SessionInfo.PathTracingDebugOutput =
+                debugOutput == PathTracingDebugOutput::HitDistance ? "hit-distance" : "shading-normal";
+            Rendering::FrameCaptureRequest request;
+            request.SourceKind = Rendering::FrameCaptureSourceKind::SceneColor;
+            request.MinimumPathTracingSamples = m_SessionPlan.MinimumPathTracingSamples;
+            m_SessionStages.push_back({request, &MultiViewCapture::SaveSessionPathTracingResult});
+        }
+    }
+#endif
 
     bool MultiViewCapture::IsSessionEnabled() const
     {
@@ -452,18 +478,25 @@ namespace Game::Debug
             return;
         }
 
+        const auto& stage = m_SessionStages[m_SessionStageIndex];
         Rendering::CapturedFrame capturedFrame;
         if (!renderWorld.TryConsumeCapturedFrame(capturedFrame))
         {
-            if (renderedFrameCount - m_WaitStartRenderedFrame > kResultTimeoutRenderedFrames)
+            // 1 描画につき 1 試料から累積する場合も、読み戻しには従来と同じ余裕を残す。
+            const uint64_t timeout = stage.Request.MinimumPathTracingSamples + kResultTimeoutRenderedFrames;
+            if (renderedFrameCount - m_WaitStartRenderedFrame > timeout)
             {
                 Fail("no_capture_result");
             }
             return;
         }
-        if (!(this->*m_SessionStages[m_SessionStageIndex].SaveResult)(capturedFrame))
+        if (!(this->*stage.SaveResult)(capturedFrame))
         {
             return;
+        }
+        if (stage.Request.MinimumPathTracingSamples != 0)
+        {
+            m_SessionRecord.PathTracingSamples = capturedFrame.PathTracingSampleCount;
         }
 
         ++m_SessionStageIndex;
@@ -601,6 +634,102 @@ namespace Game::Debug
                 addFile(CaptureSessionPass::NormalView, ".normal8.png");
             }
         }
+        return true;
+    }
+
+    bool MultiViewCapture::SaveSessionPathTracingResult(const Rendering::CapturedFrame& capturedFrame)
+    {
+        if (!capturedFrame.IsSuccess())
+        {
+            LOG_ERROR("CAPTURE_SESSION パストレーサーの SceneColor を取得できません status=%u",
+                      static_cast<unsigned int>(capturedFrame.Status));
+            Fail("capture_failed");
+            return false;
+        }
+
+        const uint32_t width = capturedFrame.Width;
+        const uint32_t height = capturedFrame.Height;
+        if (width != m_SessionPlan.Width || height != m_SessionPlan.Height)
+        {
+            LOG_ERROR("CAPTURE_SESSION SceneColor の寸法が計画と異なります width=%u height=%u expected_width=%u expected_height=%u",
+                      width, height, m_SessionPlan.Width, m_SessionPlan.Height);
+            Fail("resolution_mismatch");
+            return false;
+        }
+
+        using NorvesLib::RHI::Format;
+        constexpr size_t kRgbaComponents = 4;
+        const bool bHalf = capturedFrame.Format == Format::R16G16B16A16_FLOAT;
+        const size_t componentBytes = bHalf ? sizeof(uint16_t) : sizeof(float);
+        const size_t pixelBytes = kRgbaComponents * componentBytes;
+        const size_t rowPitch = capturedFrame.RowPitchBytes;
+        if ((!bHalf && capturedFrame.Format != Format::R32G32B32A32_FLOAT) ||
+            capturedFrame.BytesPerPixel != pixelBytes || rowPitch < width * pixelBytes ||
+            capturedFrame.Pixels.size() < rowPitch * height)
+        {
+            LOG_ERROR("CAPTURE_SESSION SceneColor の画素形式または行の配置が不正です format=%u bytes_per_pixel=%u row_pitch=%u",
+                      static_cast<unsigned int>(capturedFrame.Format), capturedFrame.BytesPerPixel,
+                      capturedFrame.RowPitchBytes);
+            Fail("invalid_scene_color");
+            return false;
+        }
+
+        // 距離と法線はシェーダーがプリエクスポージャや範囲の詰め替えをせずに累積する。未命中の試料は 0。
+        VariableArray<float> pixels(static_cast<size_t>(width) * height * kRgbaComponents);
+        float* destination = pixels.data();
+        size_t nonFiniteComponents = 0;
+        for (uint32_t y = 0; y < height; ++y)
+        {
+            const uint8_t* source = capturedFrame.Pixels.data() + y * rowPitch;
+            for (size_t i = 0; i < width * kRgbaComponents; ++i)
+            {
+                float value;
+                if (bHalf)
+                {
+                    uint16_t half;
+                    std::memcpy(&half, source, sizeof(half));
+                    value = NorvesLib::Math::HalfToFloat(half);
+                }
+                else
+                {
+                    std::memcpy(&value, source, sizeof(value));
+                }
+                if (!std::isfinite(value))
+                {
+                    value = 0.0f;
+                    ++nonFiniteComponents;
+                }
+                *destination++ = value;
+                source += componentBytes;
+            }
+        }
+
+        auto& record = m_SessionRecord;
+        const bool bDistance = m_SessionPathTracingDebugOutput == Rendering::PathTracingDebugOutput::HitDistance;
+        const char* pass = bDistance ? "pt_distance" : "pt_normal";
+        const String file = record.Stem + "." + pass + ".exr";
+        const String path = Platform::JoinPath(m_OutputDirectory, file);
+        using Rendering::ExrPixelType;
+        const Rendering::ExrImageChannel channels[] = {
+            {bDistance ? "distance" : "R", ExrPixelType::Float32, pixels.data(), kRgbaComponents},
+            {"G", ExrPixelType::Float32, pixels.data() + 1, kRgbaComponents},
+            {"B", ExrPixelType::Float32, pixels.data() + 2, kRgbaComponents},
+        };
+        if (nonFiniteComponents != 0)
+        {
+            LOG_WARNING("CAPTURE_SESSION SceneColor の非有限成分を 0 に置き換えました frame=%u pt_output=%s non_finite_components=%zu",
+                        record.Frame, m_SessionInfo.PathTracingDebugOutput.c_str(), nonFiniteComponents);
+        }
+        if (!Rendering::WriteExrImage(path, width, height, channels, bDistance ? 1u : 3u))
+        {
+            LOG_ERROR("CAPTURE_SESSION パストレーサーの EXR を保存できません path=%s", path.c_str());
+            Fail("save_failed");
+            return false;
+        }
+        record.Files.push_back({pass, file, bDistance ? "distance" : ""});
+        LOG_INFO("CAPTURE_SESSION frame=%u pt_output=%s samples=%u saved path=%s",
+                 record.Frame, m_SessionInfo.PathTracingDebugOutput.c_str(),
+                 capturedFrame.PathTracingSampleCount, path.c_str());
         return true;
     }
 
