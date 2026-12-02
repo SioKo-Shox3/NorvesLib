@@ -14175,3 +14175,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 無し(この項目はこれで閉じる)。
 - Notes: 配送中のこのデリゲート自身の破棄と、配送中のデリゲートを move の元にすることは対象外(呼び出し側の局所の複製が受け持つ)。配送中の move の代入は末尾への追加に確保が要り、確保に失敗すると `noexcept` によって終了する。引数を各受け手へ lvalue で渡すので、`Args` に `T&&` や move しかできない型を取ると `Broadcast` がコンパイルできない(今の利用には無い)。
 - U3 受け手の破棄から同じデリゲートへ入り直しても、配列が途中の状態に見えないようにする(反復 1 の差し戻しの直し): 着地(直し 1 回)
+- Done(反復 2): 受け手の破棄から同じデリゲートへ入り直す場合を直した。項目を破棄する経路(配送の終わりの詰め替え・配送中でない `Remove`・`Clear`・複製の代入・move の代入と move 元の後始末)は、外す項目を `Entry::NextRetired` の連結(確保の要らない `RetiredEntries`)へ退避し、配列と `m_RemovedCount` を確定させてから破棄する。捕捉物のデストラクタから同じデリゲートの `Broadcast`・`Remove`・`Add`・`Clear` を呼んでも、null や破棄途中の項目は見えない。
+- 確かめ: `cmake --build build --config Debug -- /m:1` は終了コード 0・エラー 0 で `Game.exe` までリンクした(ヘッダを含む翻訳単位を再コンパイル)。試験は作らず回さない決まりで、`DelegateCopyTest` などは TEST-REMOVE-1114 で消えている。撮影・計測の確かめは回さない決まり。
+- Next: 無し(この項目はこれで閉じる)。
+- Notes: 配送中の move の代入だけは末尾への追加に確保が要り、確保に失敗すると `noexcept` によって終了する(前からの性質)。
