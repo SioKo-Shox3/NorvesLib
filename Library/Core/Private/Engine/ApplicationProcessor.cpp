@@ -1905,16 +1905,13 @@ namespace NorvesLib::Core::Engine
             {
                 const int sessionWidth = static_cast<int>(plan.Width);
                 const int sessionHeight = static_cast<int>(plan.Height);
-                if (!bWindowSizeSpecified)
+                if (bWindowSizeSpecified && (windowWidth != sessionWidth || windowHeight != sessionHeight))
                 {
-                    windowWidth = sessionWidth;
-                    windowHeight = sessionHeight;
-                }
-                else if (windowWidth != sessionWidth || windowHeight != sessionHeight)
-                {
-                    LOG_WARNING("ApplicationProcessor runtime option --window-size=%dx%d を優先する capture_session_resolution=%dx%d",
+                    LOG_WARNING("CAPTURE_SESSION --window-size=%dx%d を無視し、撮影セッションの解像度 %dx%d を使う",
                                 windowWidth, windowHeight, sessionWidth, sessionHeight);
                 }
+                windowWidth = sessionWidth;
+                windowHeight = sessionHeight;
             }
             LOG_INFO("ApplicationProcessor runtime option capture_session=1 path=%s window=%dx%d",
                      captureSessionPath.c_str(), windowWidth, windowHeight);
@@ -2168,6 +2165,18 @@ namespace NorvesLib::Core::Engine
 
             auto &coordinator = GEngine->GetRenderWorld().GetRenderingCoordinator();
             coordinator.SetBoardInstanceBatchingEnabled(bBoardInstanceBatchingEnabled);
+#if NORVES_BUILD_DEVELOPMENT
+            if (bCaptureSessionEnabled)
+            {
+                if (auto mainSceneView = coordinator.GetMainSceneView();
+                    mainSceneView && mainSceneView->IsTemporalAAForced())
+                {
+                    // 最初の描画パケットを渡す前に解除する。撮影の成功時も失敗時もプロセスが終了するため、復元は不要。
+                    mainSceneView->SetTemporalAAForced(false);
+                    LOG_WARNING("CAPTURE_SESSION NORVES_TEMPORAL_AA=1 を撮影セッションの間は無視し、FXAA で撮る");
+                }
+            }
+#endif
 #if NORVES_ENABLE_STATS
             if (bDebugOverlayRequested)
             {
