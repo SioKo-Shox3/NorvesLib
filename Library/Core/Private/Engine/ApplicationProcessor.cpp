@@ -26,6 +26,11 @@
 #include "Platform/PlatformInputDevices.h"
 #include "Debug/DebugConfig.h"
 #include "Debug/Stats.h"
+#if NORVES_BUILD_DEVELOPMENT
+#include "Debug/DebugVisDraw.h"
+#include "Debug/DebugVisFlags.h"
+#include "Rendering/DebugDrawQueue.h"
+#endif
 #include "Logging/LogMacros.h"
 #include "Thread/JobSystem.h"
 #include "Scripting/ScriptRuntime.h"
@@ -1405,6 +1410,36 @@ namespace NorvesLib::Core::Engine
         bool bFilmGrainRequested = false;
         Rendering::PathTracingSequenceFrameSettings pathTracingSequenceFrame;
         const VariableArray<String> &args = config.Arguments;
+        // 撮影の起動（--capture-*）では、デバッグの線と文字を抑止する
+        {
+            const String capturePrefix = TEXT("--capture-");
+            bool bCaptureLaunch = false;
+            bool bDebugDrawTestLines = false;
+            for (const String& argument : args)
+            {
+                if (argument.size() >= capturePrefix.size() &&
+                    argument.substr(0, capturePrefix.size()) == capturePrefix)
+                {
+                    bCaptureLaunch = true;
+                }
+                // 撮影で箱の線を確認できるように、ここで Game の起動引数も照合する
+                else if (argument == TEXT("--debug-draw-test-lines"))
+                {
+                    bDebugDrawTestLines = true;
+                }
+            }
+
+            const bool bSuppressDebugDraw = bCaptureLaunch && !bDebugDrawTestLines;
+            NorvesLib::Core::GEngine.GetDebugDraw().SetSuppressed(bSuppressDebugDraw);
+            if (bSuppressDebugDraw)
+            {
+                LOG_INFO("撮影の起動なのでデバッグの線と文字を出さない");
+            }
+            else if (bCaptureLaunch)
+            {
+                LOG_INFO("--debug-draw-test-lines が指定されたので撮影でもデバッグの線と文字の抑止を解除する");
+            }
+        }
         int windowWidth = config.WindowWidth;
         int windowHeight = config.WindowHeight;
         bool bWindowBackground = config.bWindowBackground;
@@ -2215,6 +2250,64 @@ namespace NorvesLib::Core::Engine
         return m_FixedStepScheduler->GetRate();
     }
 
+    void ApplicationProcessor::SetSimulationStepPaused(bool bPaused)
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        m_bSimulationStepPaused = bPaused;
+        if (!bPaused)
+        {
+            m_PendingSimulationSteps = 0;
+        }
+#else
+        (void)bPaused;
+#endif
+    }
+
+    bool ApplicationProcessor::IsSimulationStepPaused() const
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        return m_bSimulationStepPaused;
+#else
+        return false;
+#endif
+    }
+
+    bool ApplicationProcessor::RequestSimulationSteps(uint32_t steps)
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        // 受けた要求は全部の歩数を残す。足すと上限を超える要求は、残りを変えずに断る
+        if (!m_bSimulationStepPaused || steps == 0 || m_PendingSimulationSteps > kMaxPendingSimulationSteps ||
+            steps > kMaxPendingSimulationSteps - m_PendingSimulationSteps)
+        {
+            return false;
+        }
+        m_PendingSimulationSteps += steps;
+        return true;
+#else
+        (void)steps;
+        return false;
+#endif
+    }
+
+    uint32_t ApplicationProcessor::GetPendingSimulationSteps() const
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        return m_PendingSimulationSteps;
+#else
+        return 0;
+#endif
+    }
+
+    bool ApplicationProcessor::ShouldAdvanceWorld(bool bBridgeAdvance) const
+    {
+        const bool bWorldAdvance = bBridgeAdvance && !GEngine->GetSimulationPauseState().IsWorldPaused();
+#if NORVES_BUILD_DEVELOPMENT
+        return bWorldAdvance && (!m_bSimulationStepPaused || m_PendingSimulationSteps > 0);
+#else
+        return bWorldAdvance;
+#endif
+    }
+
     int ApplicationProcessor::Run()
     {
         struct RunCleanup
@@ -2679,6 +2772,30 @@ namespace NorvesLib::Core::Engine
                 overlayPasses.push_back(overlayPass);
             }
         }
+
+#if NORVES_BUILD_DEVELOPMENT
+        {
+            auto& debugDraw = NorvesLib::Core::GEngine.GetDebugDraw();
+            // 草の可視化（Grass が有効なときだけ）。間引きの中心（フリーカメラの位置。無ければ主カメラの位置）の周りを描く
+            if (debugDraw.IsVisEnabled(NorvesLib::Debug::VisFlag::Grass))
+            {
+                if (const Vegetation::GrassField* grassField = GEngine->GetVegetation().GetGrassField())
+                {
+                    ::NorvesLib::Math::Vector3 center;
+                    if (!debugDraw.TryGetCullOrigin(center))
+                    {
+                        const Rendering::CameraProxy& camera =
+                            GEngine->GetRenderWorld().GetRenderingCoordinator().GetMainCamera();
+                        center = ::NorvesLib::Math::Vector3(camera.PositionX, camera.PositionY, camera.PositionZ);
+                    }
+                    (void)NorvesLib::Debug::SubmitGrassDebug(*grassField, center, debugDraw);
+                }
+            }
+            // 数秒残すデバッグの線を、RenderingCoordinator が FramePacket へ写す前に今のフレームの列へ積む
+            // （寿命は World の秒で減らすので、ポーズの間は残る）
+            debugDraw.TickPersistent(GEngine->GetTimeSystem().GetFrameTimes().World);
+        }
+#endif
 
         // OnPreRender呼び出し
         if (handler)
@@ -3156,7 +3273,7 @@ namespace NorvesLib::Core::Engine
         }
         (void)ApplyPendingInputDeviceFocus();
         const bool bBridgeAdvance = handler ? handler->ShouldAdvanceSimulation() : true;
-        const bool bWorldAdvance = bBridgeAdvance && !GEngine->GetSimulationPauseState().IsWorldPaused();
+        const bool bWorldAdvance = ShouldAdvanceWorld(bBridgeAdvance);
         // シミュレーションが振動の再生を要求する前に、ワールドの停止状態を振動出力に反映する。
         (void)GEngine->SetHapticsPaused(!bWorldAdvance);
         TickSimulation(rawDeltaNanoseconds, deltaTime, bBridgeAdvance, handler);
@@ -3184,9 +3301,21 @@ namespace NorvesLib::Core::Engine
         Application::IApplicationHandler* handler)
     {
         // GameMode がこのフレーム中にポーズを切り替えた場合は、次のフレームから反映する。
-        const bool bWorldAdvance = bBridgeAdvance && !GEngine->GetSimulationPauseState().IsWorldPaused();
+        const bool bWorldAdvance = ShouldAdvanceWorld(bBridgeAdvance);
+#if NORVES_BUILD_DEVELOPMENT
+        // デバッグのポーズ中に歩数が残っていれば、このフレームは固定ステップ 1 つ分だけ進める（1 Tick = 1 固定ステップ）
+        const bool bDebugStep = m_bSimulationStepPaused && bWorldAdvance;
+        const uint32_t fixedRate = m_FixedStepScheduler->GetRate();
+        const int64_t frameNanoseconds = (bDebugStep && fixedRate > 0)
+            ? static_cast<int64_t>(1'000'000'000ull / fixedRate)
+            : rawDeltaNanoseconds;
+        const float frameSeconds = bDebugStep ? m_FixedStepScheduler->GetDeltaSeconds() : deltaTime;
+#else
+        const int64_t frameNanoseconds = rawDeltaNanoseconds;
+        const float frameSeconds = deltaTime;
+#endif
         auto& timeSystem = GEngine->GetTimeSystem();
-        if (timeSystem.BeginFrame(rawDeltaNanoseconds, deltaTime, bWorldAdvance) != TimeSystemResult::Success)
+        if (timeSystem.BeginFrame(frameNanoseconds, frameSeconds, bWorldAdvance) != TimeSystemResult::Success)
         {
             LOG_ERROR("時間倍率の計算に失敗したためシミュレーションを停止します");
             GEngine->RequestExit(1);
@@ -3205,7 +3334,14 @@ namespace NorvesLib::Core::Engine
         timing.Rate = m_FixedStepScheduler->GetRate();
         timing.InputNanoseconds = times.PhysicsDeltaNanoseconds;
         timing.StartRemainderScaledUnits = m_FixedStepScheduler->GetRemainderScaledUnits();
+#if NORVES_BUILD_DEVELOPMENT
+        // デバッグのポーズ中は、コマ送りを受けたフレームだけ GameMode も固定ステップ 1 つ分の秒で進める
+        // （シーンの物体を止める。ポーズの解除とフリーカメラは handler の OnUpdate で毎フレーム読む）
+        const bool bDebugHold = m_bSimulationStepPaused && !bDebugStep;
+        if (bBridgeAdvance && !bDebugHold)
+#else
         if (bBridgeAdvance)
+#endif
         {
             // Bridge が進む間は、ゲーム内ポーズ中も GameMode の状態機械を進める。
             RunFrameStage(EFrameStage::PreSimulation, times.Unscaled, handler);
@@ -3225,10 +3361,24 @@ namespace NorvesLib::Core::Engine
             GEngine->GetWorld().TickWhenPaused(elapsedSeconds);
             GEngine->GetStreamingSystem().Update();
         }
+#if NORVES_BUILD_DEVELOPMENT
+        const FixedStepAdvanceResult result = bDebugStep
+            ? AdvanceDebugFixedStep(&timing)
+            : AdvanceFixedSimulation(times.PhysicsDeltaNanoseconds, bWorldAdvance, &timing);
+        if (bDebugStep && m_PendingSimulationSteps > 0)
+        {
+            --m_PendingSimulationSteps;
+        }
+        // デバッグのポーズ中は最後に進めた固定ステップの状態をそのまま見せる（前後の歩の間へ補間しない）
+        const float interpolationAlpha = m_bSimulationStepPaused
+            ? 1.0f
+            : static_cast<float>(result.RemainderScaledUnits) / 1'000'000'000.0f;
+#else
         const FixedStepAdvanceResult result =
             AdvanceFixedSimulation(times.PhysicsDeltaNanoseconds, bWorldAdvance, &timing);
-        (void)GEngine->GetWorld().SetRenderInterpolationAlpha(static_cast<float>(result.RemainderScaledUnits) /
-                                                              1'000'000'000.0f);
+        const float interpolationAlpha = static_cast<float>(result.RemainderScaledUnits) / 1'000'000'000.0f;
+#endif
+        (void)GEngine->GetWorld().SetRenderInterpolationAlpha(interpolationAlpha);
         if (bWorldAdvance)
         {
             // ワールドが進むフレームだけ LateTick と後続の PostLateTick を実行する。
@@ -3322,6 +3472,39 @@ namespace NorvesLib::Core::Engine
             return result;
         }
 
+        RunFixedSteps(result.ExecutedSteps);
+        return result;
+    }
+
+#if NORVES_BUILD_DEVELOPMENT
+    FixedStepAdvanceResult ApplicationProcessor::AdvanceDebugFixedStep(FixedStepFrameTiming* timing)
+    {
+        // 止めた扱いで呼び、走っているか・持ち主のスレッドかだけを確かめる（この呼び出しは余りを変えない）
+        FixedStepAdvanceResult result = m_FixedStepScheduler->Advance(0, false);
+        if (result.Status == EFixedStepAdvanceStatus::Paused)
+        {
+            result = {EFixedStepAdvanceStatus::Advanced, 1, 0, m_FixedStepScheduler->GetRemainderScaledUnits()};
+        }
+        if (timing)
+        {
+            timing->Advance = result;
+            timing->bScheduled = true;
+        }
+        if (result.Status == EFixedStepAdvanceStatus::Advanced)
+        {
+            RunFixedSteps(1);
+        }
+        return result;
+    }
+#endif
+
+    void ApplicationProcessor::RunFixedSteps(uint64_t steps)
+    {
+        if (steps == 0)
+        {
+            return;
+        }
+
         const float FixedDeltaTime = m_FixedStepScheduler->GetDeltaSeconds();
         World& world = GEngine->GetWorld();
         // 同じフレームの複数の固定ステップは、更新への参加の番号を共有する
@@ -3351,7 +3534,7 @@ namespace NorvesLib::Core::Engine
         } fixedStageDelta(world.GetScheduler(), FixedDeltaTime);
         // 1 歩: World の段 FixedBegin → 段 FixedModulePre: モジュールの PreFixedTick → World の段 FixedTick →
         // 段 FixedModulePost: モジュールの FixedTick → World の段 FixedEnd
-        for (uint64_t step = 0; step < result.ExecutedSteps; ++step)
+        for (uint64_t step = 0; step < steps; ++step)
         {
             world.BeginFixedStep();
             RunFrameStage(EFrameStage::FixedModulePre, FixedDeltaTime, nullptr);
@@ -3359,8 +3542,6 @@ namespace NorvesLib::Core::Engine
             RunFrameStage(EFrameStage::FixedModulePost, FixedDeltaTime, nullptr);
             world.EndFixedStep();
         }
-
-        return result;
     }
 
     void ApplicationProcessor::EnsureFrameStages()

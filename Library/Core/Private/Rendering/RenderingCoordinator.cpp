@@ -772,44 +772,21 @@ namespace NorvesLib::Core::Rendering
         }
 
         template<typename CameraResolver>
-        ViewportRenderPlan BuildViewportRenderPlan(const Viewport &viewport,
-                                                   uint32_t viewId,
-                                                   uint32_t viewportId,
-                                                   uint32_t renderWidth,
-                                                   uint32_t renderHeight,
-                                                   CameraResolver resolveCamera,
-                                                   const CameraProxy *fallbackCamera)
+        void ResolveViewportCameraAndRect(const Viewport &viewport,
+                                          CameraResolver resolveCamera,
+                                          const CameraProxy *fallbackCamera,
+                                          ViewportRenderPlan &plan)
         {
-            ViewportRenderPlan plan;
-            plan.ViewId = viewId;
-            plan.ViewportId = viewportId;
             plan.bEnabled = viewport.IsEnabled();
-            plan.RenderWidth = renderWidth;
-            plan.RenderHeight = renderHeight;
-            plan.DebugMode = viewport.GetDebugViewMode();
-
-            float x = 0.0f;
-            float y = 0.0f;
-            float width = 0.0f;
-            float height = 0.0f;
-            viewport.GetRect(x, y, width, height);
-
             float minDepth = 0.0f;
             float maxDepth = 1.0f;
             viewport.GetDepthRange(minDepth, maxDepth);
-
-            plan.NormalizedRect.X = x;
-            plan.NormalizedRect.Y = y;
-            plan.NormalizedRect.Width = width;
-            plan.NormalizedRect.Height = height;
-            plan.NormalizedRect.MinDepth = minDepth;
-            plan.NormalizedRect.MaxDepth = maxDepth;
 
             uint32_t pixelX = 0;
             uint32_t pixelY = 0;
             uint32_t pixelWidth = 0;
             uint32_t pixelHeight = 0;
-            viewport.GetPixelRect(renderWidth, renderHeight, pixelX, pixelY, pixelWidth, pixelHeight);
+            viewport.GetPixelRect(plan.RenderWidth, plan.RenderHeight, pixelX, pixelY, pixelWidth, pixelHeight);
 
             plan.PixelRect.X = static_cast<float>(pixelX);
             plan.PixelRect.Y = static_cast<float>(pixelY);
@@ -860,7 +837,29 @@ namespace NorvesLib::Core::Rendering
             ResolveCameraLens(camera, camera.AspectRatio);
             plan.Camera = camera;
             plan.bHasCamera = camera.IsValid();
+        }
 
+        template<typename CameraResolver>
+        ViewportRenderPlan BuildViewportRenderPlan(const Viewport &viewport,
+                                                   uint32_t viewId,
+                                                   uint32_t viewportId,
+                                                   uint32_t renderWidth,
+                                                   uint32_t renderHeight,
+                                                   CameraResolver resolveCamera,
+                                                   const CameraProxy *fallbackCamera)
+        {
+            ViewportRenderPlan plan;
+            plan.ViewId = viewId;
+            plan.ViewportId = viewportId;
+            plan.RenderWidth = renderWidth;
+            plan.RenderHeight = renderHeight;
+            plan.DebugMode = viewport.GetDebugViewMode();
+
+            viewport.GetRect(plan.NormalizedRect.X, plan.NormalizedRect.Y,
+                             plan.NormalizedRect.Width, plan.NormalizedRect.Height);
+            ResolveViewportCameraAndRect(viewport, resolveCamera, fallbackCamera, plan);
+            plan.NormalizedRect.MinDepth = plan.PixelRect.MinDepth;
+            plan.NormalizedRect.MaxDepth = plan.PixelRect.MaxDepth;
             return plan;
         }
 
@@ -5282,6 +5281,17 @@ namespace NorvesLib::Core::Rendering
                                                           debugLineVertices.begin(),
                                                           debugLineVertices.end());
             }
+#if NORVES_BUILD_DEVELOPMENT
+            m_CurrentPacket->DebugOverlayLineVertices.clear();
+            // 深度を無視して重ねる線も同じく値で写す（開発ビルドだけ。Release の列は常に空）
+            const auto &debugOverlayLineVertices = debugDraw.GetOverlayVertices();
+            if (!debugOverlayLineVertices.empty())
+            {
+                m_CurrentPacket->DebugOverlayLineVertices.insert(m_CurrentPacket->DebugOverlayLineVertices.end(),
+                                                                 debugOverlayLineVertices.begin(),
+                                                                 debugOverlayLineVertices.end());
+            }
+#endif
             debugDraw.Clear();
         }
 
@@ -6248,6 +6258,9 @@ namespace NorvesLib::Core::Rendering
         viewContext.SnapshotDrawCommands = DrawCommandView::FromRange(packet->DrawCommands,
                                                                       packet->DrawCommandRange);
         viewContext.SnapshotDebugLineVertices = &packet->DebugLineVertices;
+#if NORVES_BUILD_DEVELOPMENT
+        viewContext.SnapshotDebugOverlayLineVertices = &packet->DebugOverlayLineVertices;
+#endif
         viewContext.SnapshotFoliage = &packet->Scene.Foliage;
         viewContext.SnapshotGrassField = packet->GrassField.get();
         viewContext.SnapshotWorldFieldInteractors = &packet->WorldFieldInteractors;
@@ -7347,6 +7360,56 @@ namespace NorvesLib::Core::Rendering
         }
 
         return &it->second;
+    }
+
+    bool RenderingCoordinator::ResolvePrimarySceneViewport(const CameraProxy *mainCameraOverride,
+                                                           CameraProxy &outCamera,
+                                                           ViewportRect &outPixelRect,
+                                                           uint32_t &outRenderWidth,
+                                                           uint32_t &outRenderHeight) const
+    {
+        const CameraProxy *mainCamera =
+            mainCameraOverride ? mainCameraOverride : (m_bCameraSet ? &m_MainCamera : nullptr);
+        auto resolveCamera = [this, mainCameraOverride](uint64_t cameraId) -> const CameraProxy *
+        {
+            // 主カメラの登録 ID を参照するビューポートにも、OnPreRender で書く姿勢を先に反映する。
+            return mainCameraOverride && cameraId == m_MainCameraId ? mainCameraOverride : FindCamera(cameraId);
+        };
+
+        // 主シーンビューが無効な場合なども描画と同じ選択になるように、パケットと同じ順で
+        // 有効な Scene ビューを調べ、描画可能な最初のビューポートを選ぶ。
+        for (const auto &view : m_Screen.GetViews())
+        {
+            if (!view || !view->IsEnabled() || view->GetViewType() != ViewType::Scene)
+            {
+                continue;
+            }
+
+            const CameraProxy *fallbackCamera = view == m_MainSceneView ? mainCamera : nullptr;
+            const uint32_t viewportCount = view->GetViewportCount();
+            for (uint32_t viewportIndex = 0; viewportIndex < viewportCount; ++viewportIndex)
+            {
+                const auto viewport = view->GetViewport(viewportIndex);
+                if (!viewport)
+                {
+                    continue;
+                }
+
+                ViewportRenderPlan plan;
+                plan.RenderWidth = m_RenderWidth;
+                plan.RenderHeight = m_RenderHeight;
+                ResolveViewportCameraAndRect(*viewport, resolveCamera, fallbackCamera, plan);
+                if (plan.HasDrawableExtent())
+                {
+                    outCamera = plan.Camera;
+                    outPixelRect = plan.PixelRect;
+                    outRenderWidth = plan.RenderWidth;
+                    outRenderHeight = plan.RenderHeight;
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     void RenderingCoordinator::Resize(uint32_t width, uint32_t height)
