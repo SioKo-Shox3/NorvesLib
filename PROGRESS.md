@@ -14824,3 +14824,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 既知の限界: RHI の公開の desc に fast build の指定が無く Vulkan の記録は PreferFastTrace で固定なので、毎フレームの作り直しも fast trace で作る。巨大なシ者（GR63）は張り直した低ポリ（GR103）だけを入れる前提（Docs に記載）。GPU の上で正しく動くか（同じスロットを続けて使うときの書き換えの順序を含む）はまだ確かめていない（G18-GR104-CHECK）。
 - Notes: 完了条件の (5) の試験（`SkinnedRtSnapshotTest`・`SkinnedBlasVulkanTest`）と `Docs/Testing.md` の 3 点は、試験を作らない・回さない決まり（絶対規則 11）により作っていない。ctest は回していない。撮影・計測の確かめは回さない決まり。
 - U7 RHI の加速構造の desc に構築の速さを優先する指定を足し、Vulkan の容量の照会と記録の両方に反映する: 着地(直し 0 回)
+- U8 SkinnedRtStore の統計を NORVES_ENABLE_STATS の構成だけにする: 着地(直し 0 回)
