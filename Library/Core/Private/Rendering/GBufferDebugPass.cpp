@@ -836,6 +836,11 @@ namespace NorvesLib::Core::Rendering
         {
             m_LastCamera.ObjectIds = m_ObjectIdExportPass->GetTable().GetObjectIds();
         }
+        else
+        {
+            // 現在のフレームに物の ID がない場合は、前のフレームの表を消す。
+            m_LastCamera.ObjectIds.clear();
+        }
         m_LastCamera.bValid = true;
         m_LastCamera.Position[0] = camera->PositionX;
         m_LastCamera.Position[1] = camera->PositionY;
