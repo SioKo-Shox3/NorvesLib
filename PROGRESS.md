@@ -14817,3 +14817,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 今ある場面（animation-debug の場面・調整の画面）は FootIK へ直接問い合わせを渡す前からの形のままで、Animator の問い合わせは nullptr なので、見た目と動きは前と同じ。
 - Next: なし。
 - Notes: 完了条件の (3) の試験（`PoseModifierBaseTest.cpp` のケース）は、試験を作らない・回さない決まり（絶対規則 11）により作っていない（ファイルも既に無い）。FootIK の見分けは既存の公開の補助 `Animation::FindFootIKModifier` を使った。`IPoseModifier` に型の印が無く、設定の包み `ConfiguredPoseModifier` は PoseModifierConfig.cpp の非公開の型なので、paths の内側では RTTI を使わない見分けが作れないため（場面・調整の画面も同じ補助を使う）。Animator の問い合わせが nullptr の間は、新しく入る FootIK に nullptr を書かない（FootIK へ直接渡している既存の呼び手の問い合わせを消さないため）。
+- U2 明示した nullptr も新しく入る足 IK へ引き継ぎ、EndPlay・Finalize で足 IK から外す(差し戻し 1 の直し): 着地(直し 0 回)
