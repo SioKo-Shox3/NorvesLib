@@ -3,11 +3,17 @@
 #include "RenderTypes.h"
 #include "SceneProxy.h"
 #include "DrawCommand.h"
+#include "Rendering/ImpostorBatch.h"
+#include "Rendering/LayerImpostor.h"
 #include "Rendering/DebugDrawQueue.h"
 #include "ViewportSnapshot.h"
 #include "Rendering/FrameCaptureTypes.h"
 #include "Rendering/RTGIContract.h"
+#include "Rendering/MegaGeometry/MegaGeometryTypes.h"
+#include "Rendering/GrassFieldRenderData.h"
+#include "Rendering/WorldFieldTypes.h"
 #include "Rendering/PointShadowSnapshot.h"
+#include "Rendering/DebugOverlay.h"
 #include "Debug/Stats.h"
 #include "Container/Containers.h"
 #include "Container/PointerTypes.h"
@@ -58,11 +64,37 @@ namespace NorvesLib::Core::Rendering
         bool bGameThreadTimingsAvailable = false;
     };
 
-    /// 影を落とす不透明物体のinstance mask。影・DDGI・RTGIの光線はこのbitだけを調べる。
+    /// 影を落とす不透明物体のinstance mask。DDGI・RTGIの光線はこのbitを調べ、RTの影の光線は0x04も調べる。
     /// Assets/Shaders/Common/RayTracingInstanceMask.glslと一致させる。
     inline constexpr uint8_t RayTracingInstanceMaskShadowCaster = 0x01u;
     /// 影を落とさない不透明物体のinstance mask。全bitで調べるパストレーサーだけが当たる。
     inline constexpr uint8_t RayTracingInstanceMaskNonShadowCaster = 0x02u;
+    /// 空の遮蔽のマップが受け持つ樹冠（影を落とす物）。RTの影の光線（0x01|0x04）と全bitで調べるパストレーサーだけが当たり、
+    /// DDGI・RTGIの光線（0x01、拡散の0x03）には当たらない。0x02を立てないのは、
+    /// SetRTGINonShadowCasterOcclusionの拡散の光線（0x03）にも当てないため。
+    inline constexpr uint8_t RayTracingInstanceMaskSkyMapProxy = 0x04u;
+
+    /** @brief スキンの描画から借りる、レイトレーシング用の変形入力と選別用の境界 */
+    struct RayTracingSkinnedInstanceSource
+    {
+        /** @brief FramePacket の SkinnedMeshFrameLeases に入ったフレームの借用 */
+        Container::TSharedPtr<const SkinnedMeshFrameLease> FrameLease;
+        /** @brief 同じコンポーネントのサブメッシュで共有する、描画のボーンパレット */
+        Container::TSharedPtr<const Container::VariableArray<Math::Matrix4x4>> BonePalette;
+        /** @brief 描画のワールド変換の写し。変形済み頂点はワールド空間に出力する */
+        Math::Matrix4x4 WorldTransform;
+        SkinnedMeshHandle MeshHandle;
+        uint64_t ComponentId = 0;
+        uint32_t SubMeshIndex = 0;
+        /** @brief ワールド変換とボーンパレットのビット列から求めたハッシュ */
+        uint64_t PaletteHash = 0;
+        /** @brief 前の姿勢のハッシュ。有効な前の姿勢がなければ現在のハッシュ */
+        uint64_t PreviousPaletteHash = 0;
+        bool bHasPreviousPaletteHash = false;
+        /** @brief TLAS の選別に使う世界の球（中心 XYZ と半径）。境界がなければ並進と半径 0 */
+        float SelectBoundsSphere[4] = {};
+        bool bHasSelectBounds = false;
+    };
 
     /**
      * @brief レイトレーシング用シーンのフレームスナップショット
@@ -118,12 +150,15 @@ namespace NorvesLib::Core::Rendering
          * RTGI は 1 次面から出す光線がこの高さより低い所で当てた面を、形のずれによる自分の面への当たりとして読み飛ばす。
          */
         float RayProxyErrorMeters = 0.0f;
-        /** @brief 地形の 3 層の混ぜ合わせの材質か。RTGI は当たりの色を RayTracingSceneSnapshot::TerrainBlend から決める */
+        /** @brief 地形の混ぜ合わせの材質か。RTGI は当たりの色を RayTracingSceneSnapshot::TerrainBlend から決める */
         bool bTerrainBlend = false;
+        /** @brief スキンの描画が出どころで、RenderThread が変形済みの頂点を用意する */
+        bool bSkinned = false;
+        RayTracingSkinnedInstanceSource Skinned;
     };
 
     /**
-     * @brief 光線の当たりで地形の色を決めるための、地形の 3 層の混ぜ合わせの値（MegaGeometry::MegaTerrainBlend の一部）
+     * @brief 光線の当たりで地形の色を決めるための、地形の混ぜ合わせの値（MegaGeometry::MegaTerrainBlend の一部）
      *
      * RTGI は当たりの点の地表の分類の地図の重みと、3 層のアルベドの平均の色（最も粗いミップ）を混ぜて当たりの色にする。
      * シーンに混ぜ合わせの材質が複数あるときは、最初に光線のシーンへ入った材質の値を使う。
@@ -143,6 +178,9 @@ namespace NorvesLib::Core::Rendering
         float RockSlopeDegrees[2] = {30.0f, 42.0f};
         float DirtHeightRange[2] = {10.0f, 60.0f};
         float DirtHeightBiasDegrees = 8.0f;
+        /// スプラットの形の材質の値。3 層の bValid が立っていれば 3 層を使う。
+        bool bSplatValid = false;
+        MegaGeometry::MegaTerrainSplat Splat;
     };
 
     struct RayTracingSceneSnapshot
@@ -175,15 +213,29 @@ namespace NorvesLib::Core::Rendering
         }
 
         /**
-         * @brief 影を落とす物体（影・DDGI・RTGIの光線が当たる物体）があるか
+         * @brief DDGI・RTGIのfallback用に、instance mask 0x01の物体があるか
          *
-         * 影を落とさない物体だけのシーンでは、影・DDGI・RTGIは従来の空のシーンと同じくfallbackする。
+         * 0x01の物体がないシーンでは、DDGI・RTGIは従来の空のシーンと同じくfallbackする。
          */
         bool HasShadowCasters() const
         {
             for (const RayTracingSceneInstanceSnapshot& instance : Instances)
             {
                 if ((instance.Instance.mask & RayTracingInstanceMaskShadowCaster) != 0u)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** @brief RTの影の光線が当たるinstance mask 0x01または0x04の物体があるか */
+        bool HasRayTracingShadowCasters() const
+        {
+            for (const RayTracingSceneInstanceSnapshot& instance : Instances)
+            {
+                if ((instance.Instance.mask & (RayTracingInstanceMaskShadowCaster |
+                                               RayTracingInstanceMaskSkyMapProxy)) != 0u)
                 {
                     return true;
                 }
@@ -281,6 +333,9 @@ namespace NorvesLib::Core::Rendering
         /** @brief 決定的な撮影（--capture-deterministic）のフレームか。経過時間は 1/60 秒の固定刻み。 */
         bool bDeterministicCapture = false;
 
+        /** @brief 試験だけで使う頂点アニメの正弦の揺れを許可する。 */
+        bool bVertexAnimationTestDisplacement = false;
+
         /** @brief 決定的な撮影のエポックの最初のフレームか。時間的な状態を捨てて数え直す合図。 */
         bool bTemporalEpochStart = false;
 
@@ -315,6 +370,15 @@ namespace NorvesLib::Core::Rendering
         bool bHasMainCamera = false;
         bool bHasPreviousMainCamera = false;
         CameraProxy PreviousMainCamera;
+
+        /**
+         * @brief GameThread がこのパケットのパストレーサーの前の値（前のカメラ・instance の前の変換）をカメラのカットで捨てたか
+         *
+         * RenderThread が差分の同期で後から足す MegaGeometry の instance にも同じ判定を当てるための受け渡し
+         * （ApplyPathTracingSequenceCarry が書き、RenderThread の呼び出しが読む）。カメラのカットの印そのものは CameraProxy::CutSerial。
+         */
+        bool bPathTracingPreviousCut = false;
+
         SceneProxy Scene;
         RayTracingSceneSnapshot RayTracingScene;
 
@@ -370,14 +434,43 @@ namespace NorvesLib::Core::Rendering
         /** @brief DrawCommands内の半透明DrawCommand範囲 */
         CommandRange TransparentCommandRange;
 
-        /** @brief DrawCommandから参照するGPUシーンインスタンスデータ */
         /** @brief skinned drawが参照するFramePacket所有のmesh asset lease */
         Container::VariableArray<Container::TSharedPtr<const SkinnedMeshFrameLease>> SkinnedMeshFrameLeases;
 
+        /**
+         * @brief GameThread が作った不変データを共有し、RenderThread は読むだけにする。
+         * SceneRevision に入れない（草の差し替えで RTGI の履歴が捨てられるため）。
+         */
+        Container::TSharedPtr<const GrassFieldRenderData> GrassField;
+
+        /** @brief 最大32件の値の配列。SceneRevision に入れない（毎フレーム変わり RTGI の履歴を捨てるため）。 */
+        Container::VariableArray<WorldFieldInteractor> WorldFieldInteractors;
+
+        /** @brief 枯れ度の源（最大 WorldFieldDrynessMaxSources 件の値の配列）。SceneRevision に入れない（源の変化で RTGI の履歴を捨てないため）。 */
+        Container::VariableArray<WorldFieldDrynessSource> WorldFieldDrynessSources;
+
+        /** @brief 手置きの水たまりの源（最大 WorldFieldPuddleMaxSources 件の値の配列）。SceneRevision に入れない。 */
+        Container::VariableArray<WorldFieldPuddleSource> WorldFieldPuddleSources;
+
+        /** @brief DrawCommand とインポスターの束が参照する GPU シーンインスタンスデータ */
         Container::VariableArray<GPUSceneInstanceData> InstanceData;
+
+        /** @brief 各ビューのインポスターの束を連結したスナップショット */
+        Container::VariableArray<ImpostorBatch> ImpostorBatches;
+
+        /// 太陽の影へ落とす主ビューの層の個体。視錐台では省かない。
+        Container::VariableArray<ImpostorShadowCaster> ImpostorShadowCasters;
+        /// 影の投影物が参照するアトラス。
+        Container::VariableArray<ImpostorShadowAtlas> ImpostorShadowAtlases;
+
+        /** @brief 互換経路で使う主ビューのインポスターの束の範囲 */
+        CommandRange ImpostorBatchRange;
 
         /** @brief デバッグライン頂点スナップショット（GameThreadで生成、RenderThreadで読み取り専用） */
         Container::VariableArray<DebugLineVertex> DebugLineVertices;
+
+        /** @brief 深度を無視して重ねるデバッグの線の頂点（GameThread で生成、RenderThread で読み取り専用） */
+        Container::VariableArray<DebugLineVertex> DebugOverlayLineVertices;
 
         /** @brief 描画統計スナップショット（GameThreadで生成、RenderThreadで読み取り専用） */
         FrameStatsSnapshot Stats;
@@ -405,6 +498,18 @@ namespace NorvesLib::Core::Rendering
          */
         Container::VariableArray<IViewPass *> OverlayPasses;
 
+#if NORVES_ENABLE_STATS
+        // ========================================
+        // 名前つきテクスチャのデバッグ表示（統計が有効な構成だけ。GameThread が BeginFrame で写し RenderThread が読む）
+        // ========================================
+
+        /** @brief このフレームのデバッグ表示の選択（名前が空なら選ばない） */
+        DebugOverlaySelection DebugOverlay;
+
+        /** @brief このフレームの描画のグラフの名前つきテクスチャの一覧を板へ書くか（ImGui の選択の欄が開いている間だけ true） */
+        bool bDebugOverlayCollectNames = false;
+#endif
+
         // ========================================
         // 状態管理
         // ========================================
@@ -424,6 +529,7 @@ namespace NorvesLib::Core::Rendering
             DeltaTime = 0.0f;
             TotalTime = 0.0;
             bDeterministicCapture = false;
+            bVertexAnimationTestDisplacement = false;
             bTemporalEpochStart = false;
             EpochFrameIndex = 0;
             bRTGIEnabled = true;
@@ -436,6 +542,7 @@ namespace NorvesLib::Core::Rendering
             bHasMainCamera = false;
             bHasPreviousMainCamera = false;
             PreviousMainCamera = CameraProxy{};
+            bPathTracingPreviousCut = false;
             Scene.Clear();
             RayTracingScene.Clear();
             MegaDelta.Clear();
@@ -447,13 +554,28 @@ namespace NorvesLib::Core::Rendering
             DrawCommandRange = CommandRange{};
             OpaqueCommandRange = CommandRange{};
             SkinnedMeshFrameLeases.clear();
+            GrassField.reset();
+            WorldFieldInteractors.clear();
+            WorldFieldDrynessSources.clear();
+            WorldFieldPuddleSources.clear();
             TransparentCommandRange = CommandRange{};
             InstanceData.clear();
+            ImpostorBatches.clear();
+            ImpostorShadowCasters.clear();
+            ImpostorShadowAtlases.clear();
+            ImpostorBatchRange = CommandRange{};
             DebugLineVertices.clear();
+#if NORVES_BUILD_DEVELOPMENT
+            DebugOverlayLineVertices.clear();
+#endif
             Stats = FrameStatsSnapshot{};
             GeneratedDrawCommandCount = 0;
             Views.clear();
             OverlayPasses.clear();
+#if NORVES_ENABLE_STATS
+            DebugOverlay = DebugOverlaySelection{};
+            bDebugOverlayCollectNames = false;
+#endif
         }
 
         /**
@@ -499,7 +621,7 @@ namespace NorvesLib::Core::Rendering
      */
     struct PathTracingSequenceCarry
     {
-        /** @brief フレームをまたいでinstanceを対応付ける鍵と変換（行優先3x4） */
+        /** @brief フレームをまたいでインスタンスを対応付ける鍵、変換（行優先3x4）、スキンの姿勢 */
         struct InstanceState
         {
             uint64_t ObjectId = 0;
@@ -508,15 +630,22 @@ namespace NorvesLib::Core::Rendering
             uint32_t IndexOffset = 0;
             uint32_t IndexCount = 0;
             uint32_t VertexOffset = 0;
+            /** @brief スキンの描画を区別する番号。スキン以外は 0 */
+            uint64_t SkinnedComponentId = 0;
+            uint32_t SkinnedSubMeshIndex = 0;
             /** @brief 同じ鍵が並んだときの出現順 */
             uint32_t Ordinal = 0;
             bool bHasTransform = false;
             float Transform[12] = {};
+            uint64_t PaletteHash = 0;
+            bool bHasPaletteHash = false;
         };
 
         /** @brief 前の値を固定している連番のフレーム（0はなし） */
         uint64_t Frame = 0;
         bool bHasPreviousCamera = false;
+        /** @brief 今の連番のフレームで、カメラのカットにより前の値を捨てたか */
+        bool bPreviousCut = false;
         CameraProxy PreviousCamera;
         Container::VariableArray<InstanceState> PreviousInstances;
 
@@ -525,10 +654,17 @@ namespace NorvesLib::Core::Rendering
         CameraProxy LastCamera;
         Container::VariableArray<InstanceState> LastInstances;
 
+        /** @brief 直前に見たパケットのメインカメラの不連続の印（連番でないパケットでも更新し、Reset では消さない） */
+        bool bHasSeenCamera = false;
+        uint64_t SeenSourceCameraId = 0;
+        uint32_t SeenCutSerial = 0;
+
+        /** @brief 連番の持ち越しを消し、次のパケットのカット判定に使うカメラの印は残す */
         void Reset()
         {
             Frame = 0;
             bHasPreviousCamera = false;
+            bPreviousCut = false;
             PreviousCamera = CameraProxy{};
             PreviousInstances.clear();
             LastFrame = 0;
@@ -563,7 +699,7 @@ namespace NorvesLib::Core::Rendering
         for (const MeshProxy& proxy : meshProxies)
         {
             if (!proxy.IsValid() || proxy.MeshHandle.Id != draw.MeshHandle.Id ||
-                proxy.bCastShadow != draw.bCastShadow)
+                proxy.bCastShadow != draw.bCastShadow || proxy.bSkyMapProxy != draw.bSkyMapProxy)
             {
                 continue;
             }
@@ -590,7 +726,8 @@ namespace NorvesLib::Core::Rendering
                     std::memcmp(proxy.WorldTransform.values, data.World, sizeof(data.World)) != 0 ||
                     std::memcmp(proxy.PreviousWorldTransform.values, data.PreviousWorld,
                                 sizeof(data.PreviousWorld)) != 0 ||
-                    std::memcmp(proxy.CustomData, data.CustomData, sizeof(data.CustomData)) != 0)
+                    std::memcmp(proxy.CustomData, data.CustomData, sizeof(data.CustomData)) != 0 ||
+                    std::memcmp(proxy.ShadingParams, data.ShadingParams, sizeof(data.ShadingParams)) != 0)
                 {
                     continue;
                 }
@@ -616,7 +753,9 @@ namespace NorvesLib::Core::Rendering
             return a.ObjectId == b.ObjectId && a.MeshId == b.MeshId &&
                    a.ObjectInstanceIndex == b.ObjectInstanceIndex &&
                    a.IndexOffset == b.IndexOffset && a.IndexCount == b.IndexCount &&
-                   a.VertexOffset == b.VertexOffset && a.Ordinal == b.Ordinal;
+                   a.VertexOffset == b.VertexOffset &&
+                   a.SkinnedComponentId == b.SkinnedComponentId &&
+                   a.SkinnedSubMeshIndex == b.SkinnedSubMeshIndex && a.Ordinal == b.Ordinal;
         }
 
         /** @brief パケットのinstanceの並びから鍵を作る。同じ鍵には出現順を振る。 */
@@ -634,6 +773,14 @@ namespace NorvesLib::Core::Rendering
                 state.IndexOffset = instance.IndexOffset;
                 state.IndexCount = instance.IndexCount;
                 state.VertexOffset = instance.VertexOffset;
+                if (instance.bSkinned)
+                {
+                    state.MeshId = instance.Skinned.MeshHandle.Id;
+                    state.SkinnedComponentId = instance.Skinned.ComponentId;
+                    state.SkinnedSubMeshIndex = instance.Skinned.SubMeshIndex;
+                    state.PaletteHash = instance.Skinned.PaletteHash;
+                    state.bHasPaletteHash = true;
+                }
                 for (const PathTracingSequenceCarry::InstanceState& earlier : outStates)
                 {
                     if (SameKey(earlier, state))
@@ -645,7 +792,7 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
-        /** @brief 鍵の全順序（物体ID・メッシュ・描画内番号・部分範囲・出現順の辞書順） */
+        /** @brief 鍵の全順序（物体ID・メッシュ・描画内番号・部分範囲・スキンの描画・出現順の辞書順） */
         inline bool KeyLess(const PathTracingSequenceCarry::InstanceState& a,
                             const PathTracingSequenceCarry::InstanceState& b)
         {
@@ -656,6 +803,14 @@ namespace NorvesLib::Core::Rendering
             if (a.IndexOffset != b.IndexOffset) return a.IndexOffset < b.IndexOffset;
             if (a.IndexCount != b.IndexCount) return a.IndexCount < b.IndexCount;
             if (a.VertexOffset != b.VertexOffset) return a.VertexOffset < b.VertexOffset;
+            if (a.SkinnedComponentId != b.SkinnedComponentId)
+            {
+                return a.SkinnedComponentId < b.SkinnedComponentId;
+            }
+            if (a.SkinnedSubMeshIndex != b.SkinnedSubMeshIndex)
+            {
+                return a.SkinnedSubMeshIndex < b.SkinnedSubMeshIndex;
+            }
             return a.Ordinal < b.Ordinal;
         }
 
@@ -707,22 +862,66 @@ namespace NorvesLib::Core::Rendering
     }
 
     /**
-     * @brief 連番の1フレームの前の値をパケットへ書く（GameThreadでパケットを書き終える直前に呼ぶ）
+     * @brief パストレーサーのカット時に前の値を捨て、連番では1フレームの間、前の値を固定する
      *
-     * メインカメラのSequenceFrameが0なら何もせず状態を捨てる。SequenceFrameが変わった最初のパケットで
+     * メインカメラのSequenceFrameが0なら連番の持ち越しを消す。SequenceFrameが変わった最初のパケットで
      * 前の値を決めて覚える。直前に連番のパケットを書いていれば、その現在の状態（直前のフレームの最後の
      * 状態）を前の値にし、なければこのパケットの前の値を使う。同じSequenceFrameの間は、覚えた前の値で
      * パケットの前のカメラ・instance変換を上書きする。instanceは物体ID・メッシュ・部分範囲・描画内の
      * instance番号（同じ鍵は出現順）で対応付け、覚えた値にないinstanceは前の変換なし（動かない）にする。
+     * スキンの描画はさらにコンポーネントとサブメッシュで区別し、前のパレットのハッシュも固定する。
      * 同じフレームの中で描画の並びが変わっても累積を捨てないよう、snapshotのinstanceを鍵の順へ並べ、
      * customIndexを並びの番号に振り直す。
+     * 直前に見たメインカメラとSourceCameraIdかCutSerialが違えば、すべてのinstanceの前の変換を捨てる。
+     * 前のカメラも捨てるが、連番でないパケットでは今のカメラとCameraId・SourceCameraId・CutSerialが
+     * 一致する前のカメラを残す。連番の途中でカットした場合は、そのフレームの残りの
+     * パケットにもカットの判定を引き継ぐ。RenderThreadはパケットのbPathTracingPreviousCutでGameThreadの
+     * 判定を受け取り、写しから後で加えたMegaGeometryのinstanceにも適用する。
      */
     inline void ApplyPathTracingSequenceCarry(FramePacket& packet, PathTracingSequenceCarry& carry)
     {
         using namespace PathTracingSequenceCarryDetail;
         const CameraProxy& camera = packet.Scene.MainCamera;
+        // カットのパケットを取りこぼしても、直前に見たカメラの識別子と通し番号で不連続を判定できる。
+        const bool bCameraCut = packet.bPathTracingPreviousCut ||
+            (packet.bHasMainCamera && carry.bHasSeenCamera &&
+             (carry.SeenSourceCameraId != camera.SourceCameraId || carry.SeenCutSerial != camera.CutSerial));
+        if (packet.bHasMainCamera)
+        {
+            carry.bHasSeenCamera = true;
+            carry.SeenSourceCameraId = camera.SourceCameraId;
+            carry.SeenCutSerial = camera.CutSerial;
+        }
         if (!packet.bHasMainCamera || camera.SequenceFrame == 0)
         {
+            if (bCameraCut)
+            {
+                for (RayTracingSceneInstanceSnapshot& instance : packet.RayTracingScene.Instances)
+                {
+                    std::memcpy(instance.PreviousTransform, instance.Instance.transform,
+                                sizeof(instance.PreviousTransform));
+                    instance.bHasPreviousTransform = false;
+                    if (instance.bSkinned)
+                    {
+                        instance.Skinned.PreviousPaletteHash = instance.Skinned.PaletteHash;
+                        instance.Skinned.bHasPreviousPaletteHash = false;
+                    }
+                }
+                // RenderThreadのcarryがカットのパケットを見逃しても、GameThreadが渡したカット後の前のカメラは、
+                // 次の3値が今のカメラと一致すればラスタのvelocityとモーションブラーに使える。
+                // カットのパケット自体ではGameThreadがすでに前のカメラを外している。
+                const bool bPreviousCameraMatches =
+                    packet.bHasMainCamera && packet.bHasPreviousMainCamera &&
+                    packet.PreviousMainCamera.CameraId == camera.CameraId &&
+                    packet.PreviousMainCamera.SourceCameraId == camera.SourceCameraId &&
+                    packet.PreviousMainCamera.CutSerial == camera.CutSerial;
+                if (!bPreviousCameraMatches)
+                {
+                    packet.bHasPreviousMainCamera = false;
+                    packet.PreviousMainCamera = CameraProxy{};
+                }
+            }
+            packet.bPathTracingPreviousCut = bCameraCut;
             carry.Reset();
             return;
         }
@@ -737,12 +936,18 @@ namespace NorvesLib::Core::Rendering
             current[index].bHasTransform = true;
         }
 
-        if (carry.Frame != camera.SequenceFrame)
+        if (carry.Frame != camera.SequenceFrame || bCameraCut)
         {
             const bool bFromLast = carry.LastFrame != 0 &&
                                    carry.LastCamera.CameraId == camera.CameraId;
             carry.Frame = camera.SequenceFrame;
-            if (bFromLast)
+            carry.bPreviousCut = bCameraCut;
+            if (bCameraCut)
+            {
+                carry.bHasPreviousCamera = false;
+                carry.PreviousCamera = CameraProxy{};
+            }
+            else if (bFromLast)
             {
                 carry.bHasPreviousCamera = true;
                 carry.PreviousCamera = carry.LastCamera;
@@ -750,7 +955,9 @@ namespace NorvesLib::Core::Rendering
             else
             {
                 carry.bHasPreviousCamera = packet.bHasPreviousMainCamera &&
-                                           packet.PreviousMainCamera.CameraId == camera.CameraId;
+                                           packet.PreviousMainCamera.CameraId == camera.CameraId &&
+                                           packet.PreviousMainCamera.SourceCameraId == camera.SourceCameraId &&
+                                           packet.PreviousMainCamera.CutSerial == camera.CutSerial;
                 carry.PreviousCamera = carry.bHasPreviousCamera ? packet.PreviousMainCamera
                                                                 : CameraProxy{};
             }
@@ -758,10 +965,22 @@ namespace NorvesLib::Core::Rendering
             for (size_t index = 0; index < current.size(); ++index)
             {
                 PathTracingSequenceCarry::InstanceState& previous = carry.PreviousInstances[index];
+                if (bCameraCut)
+                {
+                    previous.bHasTransform = false;
+                    previous.bHasPaletteHash = false;
+                    continue;
+                }
                 const RayTracingSceneInstanceSnapshot& instance =
                     packet.RayTracingScene.Instances[index];
                 const PathTracingSequenceCarry::InstanceState* last =
                     bFromLast ? Find(carry.LastInstances, previous) : nullptr;
+                if (instance.bSkinned)
+                {
+                    const bool bHasLastPaletteHash = last && last->bHasPaletteHash;
+                    previous.PaletteHash = bHasLastPaletteHash ? last->PaletteHash : instance.Skinned.PreviousPaletteHash;
+                    previous.bHasPaletteHash = bHasLastPaletteHash || instance.Skinned.bHasPreviousPaletteHash;
+                }
                 if (last)
                 {
                     std::memcpy(previous.Transform, last->Transform, sizeof(previous.Transform));
@@ -781,6 +1000,7 @@ namespace NorvesLib::Core::Rendering
         }
 
         packet.bHasPreviousMainCamera = carry.bHasPreviousCamera;
+        packet.bPathTracingPreviousCut = carry.bPreviousCut;
         packet.PreviousMainCamera = carry.PreviousCamera;
         for (size_t index = 0; index < current.size(); ++index)
         {
@@ -798,6 +1018,12 @@ namespace NorvesLib::Core::Rendering
                 std::memcpy(instance.PreviousTransform, instance.Instance.transform,
                             sizeof(instance.PreviousTransform));
                 instance.bHasPreviousTransform = false;
+            }
+            if (instance.bSkinned)
+            {
+                instance.Skinned.bHasPreviousPaletteHash = previous && previous->bHasPaletteHash;
+                instance.Skinned.PreviousPaletteHash = instance.Skinned.bHasPreviousPaletteHash
+                    ? previous->PaletteHash : instance.Skinned.PaletteHash;
             }
         }
         carry.LastFrame = camera.SequenceFrame;

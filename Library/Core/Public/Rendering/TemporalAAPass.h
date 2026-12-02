@@ -57,6 +57,9 @@ namespace NorvesLib::Core::Rendering
                         uint32_t height,
                         TemporalAAJitter& outJitter);
 
+        /** @brief 今のフレームのジッタの番号。切り抜きの Hash の位相に使う。 */
+        uint64_t GetFrameJitterIndex() const { return m_FrameJitterIndex; }
+
         /**
          * @brief Viewport を描く前に、その Viewport へ TAA を掛けるかを知らせる
          *
@@ -73,9 +76,9 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief 描画がフレームを飛ばしたときに前のカメラにする、履歴を書いたフレームのカメラ（無ければ null）。 */
         const CameraProxy* FindReprojectionCamera(uint32_t viewportId, uint64_t cameraId, uint64_t sourceCameraId,
-                                                  uint64_t frameNumber) const
+                                                  uint32_t cutSerial, uint64_t frameNumber) const
         {
-            return m_History.FindReprojectionCamera(viewportId, cameraId, sourceCameraId, frameNumber);
+            return m_History.FindReprojectionCamera(viewportId, cameraId, sourceCameraId, cutSerial, frameNumber);
         }
 
         /** @brief 履歴を書いたフレームの番号（FindReprojectionCamera が返すカメラのフレーム）。 */
@@ -95,6 +98,7 @@ namespace NorvesLib::Core::Rendering
         void ResetForDeterministicEpoch()
         {
             m_JitterIndex = 0u;
+            m_FrameJitterIndex = 0u;
             m_History.Invalidate();
         }
 
@@ -109,6 +113,7 @@ namespace NorvesLib::Core::Rendering
         RHI::ShaderPtr m_CopyShader;
         RHI::SamplerPtr m_PointSampler;
         RHI::SamplerPtr m_LinearSampler;
+        RHI::TexturePtr m_ZeroReactiveTexture;
         // 共有の記述子セットのレイアウト（定数と記述子セットは Execute ごとにフレームの持ち主から借りる）
         RHI::DescriptorSetLayoutPtr m_ResolveDescriptorSetLayout;
         RHI::DescriptorSetLayoutPtr m_CopyDescriptorSetLayout;
@@ -119,6 +124,7 @@ namespace NorvesLib::Core::Rendering
 
         // 履歴の2枚を交互に書く（書いた方が次のフレームの読む方になる）。
         RHI::TexturePtr m_HistoryTextures[2];
+        RHI::TexturePtr m_ReactiveHistoryTextures[2];
         RHI::FramebufferPtr m_HistoryFramebuffers[2];
         RHI::RenderPassPtr m_HistoryRenderPass;
         RHI::PipelinePtr m_ResolvePipeline;
@@ -130,6 +136,7 @@ namespace NorvesLib::Core::Rendering
         RGResourceHandle m_SceneColorHandle;
         RGResourceHandle m_SceneDepthHandle;
         RGResourceHandle m_VelocityHandle;
+        RGResourceHandle m_ReactiveHandle;
 
         uint32_t m_CurrentWidth = 0u;
         uint32_t m_CurrentHeight = 0u;
@@ -148,6 +155,7 @@ namespace NorvesLib::Core::Rendering
 
         // BeginFrame が決めたこのフレームのジッタと、それを受け取った Viewport。
         uint64_t m_JitterIndex = 0u;
+        uint64_t m_FrameJitterIndex = 0u;
         bool m_bFrameBegun = false;
         uint64_t m_FrameNumber = 0u;
         uint32_t m_FrameViewportId = 0u;

@@ -99,6 +99,18 @@ namespace NorvesLib::Tools::AssetCook
             parent = std::move(current);
             return true;
         }
+        // workspace を親にする不在確認。leaf と fold 一致する項目だけを残して読み流すので、workspace の項目数では失敗しない。
+        // 列挙の失敗はそのまま失敗とし、大文字小文字違いや short alias の一致は今までどおり存在として扱う。
+        bool AbsentInWorkspace(const Identity& workspace, const std::filesystem::path& leaf, Text& error)
+        {
+            N::Entries entries;
+            N::Budget budget;
+            const N::Entry* found = nullptr;
+            return RecheckDirectory(workspace, error) &&
+                   N::EnumerateMatching(workspace, leaf, entries, budget, error) &&
+                   N::Fixed(entries, leaf.c_str(), false, found, error) &&
+                   (!found || Fail(error, "destination_exists"));
+        }
         bool PlanScope(const CookPreparedPlan& plan, const CookStateBinding& binding, bool bLegacy, Text& error)
         {
             if (plan.Outputs.empty() ||
@@ -173,10 +185,11 @@ namespace NorvesLib::Tools::AssetCook
                 return Fail(error, "control_or_spec_changed");
             }
             Array<CookPreparedPlan> fresh;
-            for (const auto& plan : plans)
+            for (size_t i = 0; i < plans.size(); ++i)
             {
+                const auto& plan = plans[i];
                 CookPreparedPlan candidate;
-                if (!PrepareCookOutputPlan(plan.Context.Request, request.CookerRevision, nullptr, candidate, error) ||
+                if (!PrepareCookOutputPlan(plan.Context.Request, CookerRevisionOf(request, i), nullptr, candidate, error) ||
                     !SamePlan(plan, candidate))
                 {
                     return Fail(error, "dependencies_changed");
@@ -192,7 +205,7 @@ namespace NorvesLib::Tools::AssetCook
         {
             if (request.Assets.empty() || !request.Assets.data() || request.Assets.size() > MaximumCookSetPlans ||
                 request.ExpectedSpecBytes.empty() || !request.ExpectedSpecBytes.data() ||
-                request.ExpectedSpecBytes.size() > MaximumCookStateBytes || !request.CookerRevision)
+                request.ExpectedSpecBytes.size() > MaximumCookStateBytes || !ValidCookerRevisions(request))
             {
                 return Fail(op.Error, "request_limits");
             }
@@ -223,14 +236,15 @@ namespace NorvesLib::Tools::AssetCook
             Array<CookPreparedPlan> plans, stages;
             Array<Identity> workDirectories;
             Array<std::filesystem::path> workLeaves;
-            for (const auto& asset : request.Assets)
+            for (size_t i = 0; i < request.Assets.size(); ++i)
             {
+                const auto& asset = request.Assets[i];
                 if (request.bLegacyTextureManifest && asset.Kind != "texture")
                 {
                     return Fail(op.Error, "texture_v1_only");
                 }
                 CookPreparedPlan plan;
-                if (!PrepareCookOutputPlan(asset, request.CookerRevision, nullptr, plan, op.Error) ||
+                if (!PrepareCookOutputPlan(asset, CookerRevisionOf(request, i), nullptr, plan, op.Error) ||
                     !PlanScope(plan, owner.ExpectedBinding, request.bLegacyTextureManifest, op.Error))
                 {
                     return false;
@@ -307,6 +321,10 @@ namespace NorvesLib::Tools::AssetCook
             draft.ManifestBefore.Parent = draft.Root;
             CookOwnedState state;
             state.Binding = owner.ExpectedBinding;
+            if (request.Generators)
+            {
+                state.Generators = *request.Generators;
+            }
             Array<Core::Asset::AssetCookedReference> references;
             if (!Detail::CookPreparedBatch(stages, request.Jobs, op.Error))
             {
@@ -454,7 +472,7 @@ namespace NorvesLib::Tools::AssetCook
                 !NewFile(op.Scope.Pending, L"intent.json", BytesOf(wire), intentFile, op.Error) ||
                 !Checkpoint(op, Point::Prepared) ||
                 !Fresh(op, request, lock, owner, spec, beforeIndex, plans, op.Error) ||
-                !Absent(op.Scope.Workspace, Leaf(draft.Anchor.RootLeaf), op.Error) ||
+                !AbsentInWorkspace(op.Scope.Workspace, Leaf(draft.Anchor.RootLeaf), op.Error) ||
                 !Absent(op.Scope.Store, StateLeaf(claim), op.Error))
             {
                 return false;

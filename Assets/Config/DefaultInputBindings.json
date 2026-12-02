@@ -69,6 +69,36 @@
               "component": "y"
             }
           ]
+        },
+        {
+          "id": "DebugPause",
+          "type": "button",
+          "bindings": [
+            {
+              "source": "key",
+              "code": "F6"
+            }
+          ]
+        },
+        {
+          "id": "DebugStep",
+          "type": "button",
+          "bindings": [
+            {
+              "source": "key",
+              "code": "F7"
+            }
+          ]
+        },
+        {
+          "id": "DebugFreeCamera",
+          "type": "button",
+          "bindings": [
+            {
+              "source": "key",
+              "code": "F8"
+            }
+          ]
         }
       ]
     },
@@ -210,6 +240,20 @@
               "code": "y"
             }
           ]
+        },
+        {
+          "id": "Interact",
+          "type": "button",
+          "bindings": [
+            {
+              "source": "key",
+              "code": "F"
+            },
+            {
+              "source": "gamepad_button",
+              "code": "x"
+            }
+          ]
         }
       ]
     },
@@ -249,6 +293,47 @@
     },
     {
       "id": "Cutscene",
+      "cursor": "normal",
+      "actions": [
+        {
+          "id": "CutsceneSkip",
+          "type": "button",
+          "timing": {
+            "hold": 1.0
+          },
+          "bindings": [
+            {
+              "source": "key",
+              "code": "Space"
+            },
+            {
+              "source": "key",
+              "code": "Enter"
+            },
+            {
+              "source": "gamepad_button",
+              "code": "a"
+            }
+          ]
+        },
+        {
+          "id": "CutscenePause",
+          "type": "button",
+          "bindings": [
+            {
+              "source": "key",
+              "code": "P"
+            },
+            {
+              "source": "gamepad_button",
+              "code": "start"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "DebugCamera",
       "cursor": "normal",
       "actions": []
     }

@@ -9,10 +9,19 @@
 #include "SceneRenderer.h"
 #include "DrawCommand.h"
 #include "FramePacket.h"
+#include "RenderExtension/RenderExtensionData.h"
 #include "ViewRenderContext.h"
 #include "Rendering/DDGIVolume.h"
 #include "Rendering/AutoExposure.h"
 #include "Rendering/VolumetricFog.h"
+#include "Rendering/CloudShadow.h"
+#include "Rendering/PaleFlatShading.h"
+#include "Rendering/Wind.h"
+#include "Rendering/RainModel.h"
+#include "Rendering/EnvironmentParameters.h"
+#include "Rendering/SkyOcclusion.h"
+#include "Rendering/SunShadowParameters.h"
+#include "Rendering/WorldFieldTypes.h"
 #include "Rendering/InstanceBufferRing.h"
 #include "Rendering/RenderedObjectHistory.h"
 #include "Rendering/MegaGeometryMirror.h"
@@ -54,11 +63,16 @@ namespace NorvesLib::Core::Rendering
     // 前方宣言
     class FrameCaptureReadbackHelper;
 
+    // 0 は無効。解除済みのハンドルは再利用しない。
+    using LocalFogVolumeHandle = uint32_t;
+    using SkyOccluderHandle = uint32_t;
+
     /**
      * @brief カリングと描画順に依存しないシーン構成ハッシュを計算する
      *
      * FramePacketが所有する全MeshProxy/SkinnedMeshProxyと材質・環境設定だけを
      * 入力にし、カメラ依存の描画結果や物体の変換履歴は入力にしません。
+     * 霧の値は含めません。将来、霧を GI の入力にするときは含め直します。
      */
     uint64_t ComputeSceneRevisionHash(const FramePacket& packet);
 
@@ -155,6 +169,18 @@ namespace NorvesLib::Core::Rendering
         bool bTruncated = false;
     };
 
+#if NORVES_BUILD_DEVELOPMENT
+    /** @brief 提出されたフレームパケットのレイトレーシングと間接光の状態。 */
+    struct RenderedRayTracingState
+    {
+        uint64_t FrameNumber = 0;
+        uint64_t InstanceCount = 0;
+        bool bRTGIEnabled = false;
+        bool bDDGIEnabled = false;
+        bool bTLASAvailable = false;
+    };
+#endif
+
     class RenderingCoordinatorDiagnostics;
 
     /**
@@ -226,6 +252,9 @@ namespace NorvesLib::Core::Rendering
          */
         void BeginFrame();
 
+        /** @brief GameThread から次の BeginFrame へ、1 回だけ使う固定刻みの経過時間と累積秒を渡す */
+        void SetFixedFrameTime(float deltaSeconds, double totalSeconds);
+
         /**
          * @brief シーン収集
          *
@@ -259,6 +288,35 @@ namespace NorvesLib::Core::Rendering
          * 描画シームは完全 no-op になる。非所有(寿命はモジュール側が所有)。
          */
         void SetOverlayPassesForNextFrame(Container::Span<IViewPass *> passes);
+
+#if NORVES_ENABLE_STATS
+        /**
+         * @brief 名前つきテクスチャのデバッグ表示の選択を設定する（GameThread。統計が有効な構成だけ）
+         *
+         * 次の BeginFrame からパケットへ写し、SceneView の DebugOverlayPass が読む。名前が空なら選ばない
+         * （パスをグラフに登録せず、描画の結果も時間も選ばないときと同じ）。前と違うときだけログを 1 行出す。
+         */
+        void SetDebugOverlaySelection(const DebugOverlaySelection& selection);
+
+        /** @brief 今のデバッグ表示の選択（GameThread） */
+        const DebugOverlaySelection& GetDebugOverlaySelection() const { return m_DebugOverlaySelection; }
+
+        /**
+         * @brief 描画のグラフの名前つきテクスチャの一覧を集めるかを設定する（GameThread）
+         *
+         * true の間だけ、RenderThread がフレームごとに一覧を板へ書く（ImGui の選択の欄が開いている間だけ使う）。
+         */
+        void SetDebugOverlayTextureNamesRequested(bool bRequested) { m_bDebugOverlayTextureNamesRequested = bRequested; }
+
+        /**
+         * @brief RenderThread が最後に書いた名前つきテクスチャの一覧を写す（GameThread）
+         * @return 一覧を書いたフレームの番号。まだ一度も書かれていなければ 0
+         */
+        uint64_t CopyDebugOverlayTextureNames(Container::VariableArray<Container::String>& outNames) const
+        {
+            return m_DebugOverlayTextureNames.CopyTo(outNames);
+        }
+#endif
 
         FrameCaptureRequestResult RequestFrameCapture();
         FrameCaptureRequestResult RequestFrameCapture(const FrameCaptureRequest& request);
@@ -358,6 +416,17 @@ namespace NorvesLib::Core::Rendering
         void SetRTGIEnabled(bool bEnabled);
         bool IsRTGIEnabled() const { return m_bRTGIEnabled; }
 
+#if NORVES_BUILD_DEVELOPMENT
+        /**
+         * @brief 描画へ提出された最新のパケットの状態を取得する（GameThread）。
+         * @return まだ提出されていないか更新中なら false。
+         */
+        bool TryGetRenderedRayTracingState(RenderedRayTracingState& outState) const;
+
+        /** @brief 次に確保するフレームパケットの番号を取得する（GameThread）。 */
+        uint64_t GetNextFramePacketNumber() const { return m_PacketManager.GetCurrentFrameNumber(); }
+#endif
+
         /**
          * @brief RTGIの拡散の光線が影を落とさない不透明物体にも当たるかを次のFramePacketへ公開する（既定は切）
          *
@@ -372,6 +441,36 @@ namespace NorvesLib::Core::Rendering
          * @param parameters GameThread側で保持する高さフォグ設定
          */
         void SetVolumetricFogParameters(const VolumetricFogParameters& parameters);
+
+        /** @brief PaleFlat の設定を GameThread で保持し、次の FramePacket へ値で渡す。 */
+        void SetPaleFlatParameters(const PaleFlatParameters& parameters);
+
+        /** @brief 世界共通の風を GameThread で保持し、次の FramePacket へ値で渡す。 */
+        void SetWindParameters(const WindParameters& parameters);
+
+        /** @brief 雨の調整の値を GameThread で無害化し、変更時だけ共有の値を差し替える。SceneRevision には入れない。 */
+        void SetRainTuning(const RainTuning& tuning);
+
+        /** @brief 天気と時刻の環境の値を GameThread で保持し、次の FramePacket へ値で渡す。 */
+        void SetEnvironmentParameters(const EnvironmentParameters& parameters);
+
+        /** @brief 試験だけで使う頂点アニメの正弦の揺れ(shadingParams.z が 0.5 以上の描画)を有効にする（GameThread）。 */
+        void SetVertexAnimationTestDisplacementEnabled(bool bEnabled);
+        bool IsVertexAnimationTestDisplacementEnabled() const { return m_bVertexAnimationTestDisplacement; }
+
+        // 空の遮蔽の値と遮蔽物を GameThread で保持し、次のパケットへ値で渡す。
+        void SetSkyOcclusionParameters(const SkyOcclusionParameters& parameters);
+        SkyOcclusionParameters GetSkyOcclusionParameters() const { return m_SkyOcclusion; }
+        SkyOccluderHandle RegisterSkyOccluder(const SkyOccluderProxy& proxy);
+        // 無効な値への更新は解除として扱う。存在しないハンドルは何もしない。
+        void UpdateSkyOccluder(SkyOccluderHandle handle, const SkyOccluderProxy& proxy);
+        void UnregisterSkyOccluder(SkyOccluderHandle handle);
+        uint32_t GetSkyOccluderCount() const { return static_cast<uint32_t>(m_SkyOccluders.size()); }
+
+        LocalFogVolumeHandle RegisterLocalFogVolume(const LocalFogVolumeProxy& proxy);
+        void UpdateLocalFogVolume(LocalFogVolumeHandle handle, const LocalFogVolumeProxy& proxy);
+        void UnregisterLocalFogVolume(LocalFogVolumeHandle handle);
+        uint32_t GetLocalFogVolumeCount() const { return static_cast<uint32_t>(m_LocalFogVolumes.size()); }
 
         /**
          * @brief 空が無効なときの静的HDR環境（背景とIBL）の明るさの倍率を次のFramePacketへ公開する
@@ -395,11 +494,21 @@ namespace NorvesLib::Core::Rendering
         void SetStaticEnvironmentUniformRadiance(bool bEnabled, const Math::Vector3& radiance);
 
         /**
-         * @brief 太陽の影を受ける最大のカメラからの距離（m）を設定する（GameThread）
+         * @brief 太陽の影の距離と CSM の分割の λ を設定する（GameThread）
+         * @param parameters 範囲を補正して保持し、次の FramePacket へ値コピーする。各値の 0 は ShadowMapPass の設定のまま
+         */
+        void SetSunShadowParameters(const SunShadowParameters& parameters);
+        const SunShadowParameters& GetSunShadowParameters() const { return m_SunShadowParameters; }
+
+        /**
+         * @brief 太陽の影を受ける最大のカメラからの距離（m）だけを替える（GameThread。SplitLambda は保つ）
          * @param distance 0より大きい有限の値。0・範囲外はShadowMapPassの設定（既定80 m）へ戻す。次のFramePacketへ値コピーする
          */
         void SetSunShadowMaxDistance(float distance);
-        float GetSunShadowMaxDistance() const { return m_SunShadowMaxDistance; }
+        float GetSunShadowMaxDistance() const { return m_SunShadowParameters.MaxDistance; }
+
+        /** @brief 検証用にスキンの主カメラの視錐台による絞り込みを切り替え、次の FramePacket へ写す（既定 true） */
+        void SetSkinnedViewCullingEnabled(bool bEnabled);
 
         /**
          * @brief 不透明物に掛ける空気遠近（遠景の霞）を設定する（GameThread）
@@ -416,11 +525,35 @@ namespace NorvesLib::Core::Rendering
         const CloudLayerParameters& GetCloudLayer() const { return m_CloudLayer; }
 
         /**
+         * @brief 雲の影を GameThread で無害化して保持し、次の FramePacket へ値コピーする。
+         * 既定は無効。雲の層と空が有効なときだけ効き、SunGap は最大 4 個。SceneRevision には含めない。
+         */
+        void SetCloudShadow(const CloudShadowParameters& parameters);
+        /// GameThread が最後に SetSkyAtmosphere・SetVolumetricFogParameters・SetWindParameters で渡した値（気象を場面の値から有効にするときに読む）。
+        const SkyAtmosphereParameters& GetSkyAtmosphere() const { return m_SkyAtmosphere; }
+        const VolumetricFogParameters& GetVolumetricFogParameters() const { return m_VolumetricFog; }
+        const WindParameters& GetWindParameters() const { return m_Wind; }
+
+        /**
          * @brief 草・低木の株の束と風を設定する（GameThread）
          * @param foliage 次の FramePacket から値コピーする（メッシュとインスタンスの配列は共有の参照を数えるだけ）
          */
         void SetFoliage(const FoliageScene& foliage);
         const FoliageScene& GetFoliage() const { return m_Foliage; }
+
+        /** @brief 不変の草の場の描画データを設定する（GameThread） */
+        void SetGrassField(Container::TSharedPtr<const GrassFieldRenderData> grassField);
+        /** @brief 設定された草の場の描画データを取得する（GameThread） */
+        const Container::TSharedPtr<const GrassFieldRenderData>& GetGrassField() const { return m_GrassField; }
+
+        /** @brief このフレームの世界フィールド入力を無害化し、直前の入力を置き換える（GameThread） */
+        void SetWorldFieldInteractors(Container::Span<const WorldFieldInteractor> interactors);
+
+        /** @brief このフレームの枯れ度の源を無害化して置き換える（GameThread）。呼ばれなければ前の源を保つ。 */
+        void SetWorldFieldDryness(Container::Span<const WorldFieldDrynessSource> sources);
+
+        /** @brief 手置きの水たまりの源を設定する（GameThread）。呼ばれなければ前の源を保つ。 */
+        void SetWorldFieldPuddles(Container::Span<const WorldFieldPuddleSource> sources);
 
         /**
          * @brief このフレームの帯の頂点と描画範囲を設定する（GameThread）
@@ -430,6 +563,12 @@ namespace NorvesLib::Core::Rendering
         /** @brief 箱で投影するデカールの一覧を設定する（GameThread） */
         void SetDecals(const DecalScene& decals);
         const DecalScene& GetDecals() const { return m_Decals; }
+
+        /** @brief GPU の粒の写しを設定する。GameThread 専用。毎フレーム呼び、写しは次のパケットだけで使う。 */
+        void SetGpuParticleFrame(const GpuParticleScene& frame);
+
+        /** @brief 拡張データの保持を取得する（GameThread 専用、ロック無し）。 */
+        RenderExtensionDataStore& GetExtensionDataStore() { return m_ExtensionData; }
 
         /** @brief 歪みの源の一覧を設定する（GameThread） */
         void SetDistortions(const DistortionScene& distortions);
@@ -445,6 +584,18 @@ namespace NorvesLib::Core::Rendering
          * @brief メインカメラを取得
          */
         const CameraProxy &GetMainCamera() const { return m_MainCamera; }
+
+        /**
+         * @brief 描画の主シーンビューポートのカメラ、描画画素の矩形、描画解像度を取得する（GameThread）。
+         *
+         * mainCameraOverride があれば、主カメラの登録 ID と主シーンビューの代替カメラに使う。
+         * 描画可能なシーンビューポートが無ければ false を返す。
+         */
+        bool ResolvePrimarySceneViewport(const CameraProxy *mainCameraOverride,
+                                         CameraProxy &outCamera,
+                                         ViewportRect &outPixelRect,
+                                         uint32_t &outRenderWidth,
+                                         uint32_t &outRenderHeight) const;
 
         /**
          * @brief GameThread owned camera tableへカメラを登録する
@@ -571,6 +722,9 @@ namespace NorvesLib::Core::Rendering
 
     private:
         friend struct DDGISnapshotContractTestAccess;
+        friend struct GrassFieldSnapshotContractTestAccess;
+        friend struct FramePacketWorldFieldSnapshotContractTestAccess;
+        friend struct SkyOcclusionSnapshotContractTestAccess;
 
         // CPUのpacket生成は実capability値を受け取る。GPU操作は行わない。
         void GenerateDrawCommands(const RHI::DeviceCapabilities& capabilities);
@@ -660,18 +814,60 @@ namespace NorvesLib::Core::Rendering
         SkyAtmosphereParameters m_SkyAtmosphere;
         DDGIVolumeParameters m_DDGIVolume;
         VolumetricFogParameters m_VolumetricFog;
+        PaleFlatParameters m_PaleFlat = MakeDefaultPaleFlatParameters();
+        WindParameters m_Wind = MakeDefaultWindParameters();
+        /** @brief 次の FramePacket へポインタだけを写す、不変の雨の調整の値。既定値で初期化する。 */
+        Container::TSharedPtr<const RainTuning> m_RainTuning = Container::MakeShared<RainTuning>(MakeDefaultRainTuning());
+        EnvironmentParameters m_Environment = MakeDefaultEnvironmentParameters();
+        bool m_bVertexAnimationTestDisplacement = false;
+        SkyOcclusionParameters m_SkyOcclusion = MakeDefaultSkyOcclusionParameters();
+        struct SkyOccluderEntry
+        {
+            SkyOccluderHandle Handle;
+            SkyOccluderProxy Proxy;
+        };
+        Container::VariableArray<SkyOccluderEntry> m_SkyOccluders;
+        // 連番が一周したら登録を拒否し、古いハンドルとの衝突を防ぐ。
+        SkyOccluderHandle m_NextSkyOccluderHandle = 1u;
+        uint64_t m_SkyOcclusionRevision = 0;
+        struct LocalFogVolumeEntry
+        {
+            LocalFogVolumeHandle Handle;
+            LocalFogVolumeProxy Proxy;
+        };
+        Container::VariableArray<LocalFogVolumeEntry> m_LocalFogVolumes;
+        LocalFogVolumeHandle m_NextLocalFogVolumeHandle = 1u;
+        Container::VariableArray<LocalFogVolumeProxy> m_LocalFogVolumeScratch;
+        bool m_bLocalFogVolumeOverflowWarned = false;
         float m_StaticEnvironmentIntensityScale = 1.0f;
         float m_StaticEnvironmentMaxRadiance = 0.0f;
         bool m_bStaticEnvironmentUniform = false;
         Math::Vector3 m_StaticEnvironmentUniformRadiance = Math::Vector3::Zero;
-        float m_SunShadowMaxDistance = 0.0f;
+        SunShadowParameters m_SunShadowParameters;
+        bool m_bSkinnedViewCulling = true;
         AerialPerspectiveParameters m_AerialPerspective;
         CloudLayerParameters m_CloudLayer;
+        CloudShadowParameters m_CloudShadow;
         FoliageScene m_Foliage;
+        Container::TSharedPtr<const GrassFieldRenderData> m_GrassField;
+        Container::VariableArray<WorldFieldInteractor> m_WorldFieldInteractors;
+        Container::VariableArray<WorldFieldDrynessSource> m_WorldFieldDrynessSources;
+        Container::VariableArray<WorldFieldPuddleSource> m_WorldFieldPuddleSources;
         RibbonTrailScene m_RibbonTrails;
         DecalScene m_Decals;
+        GpuParticleScene m_GpuParticles;
+        RenderExtensionDataStore m_ExtensionData;
         DistortionScene m_Distortions;
         bool m_bRTGIEnabled = true;
+        // 初期化時に確定し、描画スレッドの開始後は変更しない。
+        bool m_bRayTracingForcedOff = false;
+#if NORVES_BUILD_DEVELOPMENT
+        // 奇数は更新中、0 は未提出。連番で前後を挟んで同じパケットの値を読む。
+        Thread::Atomic<uint64_t> m_RenderedRayTracingSequence{0};
+        Thread::Atomic<uint64_t> m_RenderedRayTracingFrameNumber{0};
+        Thread::Atomic<uint64_t> m_RenderedRayTracingInstanceCount{0};
+        Thread::Atomic<uint8_t> m_RenderedRayTracingFlags{0};
+#endif
         bool m_bRTGINonShadowCasterOcclusion = false;
         uint64_t m_SceneRevision = 1u;
         uint64_t m_LightRevision = 1u;
@@ -739,6 +935,16 @@ namespace NorvesLib::Core::Rendering
 
         // Viewパスチェーン用RenderGraph
         RenderGraph m_RenderGraph;
+
+#if NORVES_ENABLE_STATS
+        // 名前つきテクスチャのデバッグ表示の選択と、名前の一覧を求めるか（どちらも GameThread だけが触り、BeginFrame でパケットへ写す）
+        DebugOverlaySelection m_DebugOverlaySelection;
+        bool m_bDebugOverlayTextureNamesRequested = false;
+        // RenderThread が書き GameThread が読む名前の一覧（排他つき）
+        DebugOverlayTextureNameBoard m_DebugOverlayTextureNames;
+        // RenderThread がフレームの全ビューのデバッグ表示の報告をまとめ、描けなかった理由を選択ごとに 1 回だけ出す。
+        DebugOverlayProblemLog m_DebugOverlayProblemLog;
+#endif
 
         // RenderGraph最終swapchain合成パス
         CompositePass m_CompositePass;
@@ -852,6 +1058,10 @@ namespace NorvesLib::Core::Rendering
         // フレームタイミング
         double m_LastFrameTime = 0.0;
         double m_TotalTime = 0.0;
+        // GameThread 専用。次の BeginFrame で消費する固定刻みの時間。
+        float m_FixedFrameDeltaSeconds = 0.0f;
+        double m_FixedFrameTotalSeconds = 0.0;
+        bool m_bFixedFrameTimePending = false;
 
         // 決定的な撮影（GameThread専用）。エポックの 0 番のフレームから数えたフレーム数を FramePacket へ載せる。
         bool m_bDeterministicCapture = false;

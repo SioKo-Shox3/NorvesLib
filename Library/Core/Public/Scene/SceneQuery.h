@@ -2,6 +2,7 @@
 
 #include "Math/GeometryTypes.h"
 #include "Scene/PhysicsQueryTypes.h"
+#include "Scene/SurfaceTypes.h"
 #include "Container/Containers.h"
 #include "Container/Span.h"
 #include "Ecs/EcsTypes.h"
@@ -15,6 +16,11 @@ namespace NorvesLib::Core
 {
     class Entity;
     class World;
+}
+
+namespace NorvesLib::Core::Rendering::Terrain
+{
+    class TerrainSystem;
 }
 
 namespace NorvesLib::Debug
@@ -53,6 +59,14 @@ namespace NorvesLib::Core::Scene
             return EPhysicsSceneQueryResult::Unavailable;
         }
 
+        // コライダーに明示した表面を引く。タグの無いコライダーは NoHit、未対応の provider は Unavailable。非 Success は outSurface を Default にする。
+        virtual EPhysicsSceneQueryResult GetColliderSurface(ColliderHandle collider, SurfaceId& outSurface) const
+        {
+            (void)collider;
+            outSurface = SurfaceId{};
+            return EPhysicsSceneQueryResult::Unavailable;
+        }
+
         virtual EPhysicsSceneQueryResult Raycast(
             const Math::Ray& ray,
             float maxDistance,
@@ -71,6 +85,32 @@ namespace NorvesLib::Core::Scene
         virtual EPhysicsSceneQueryResult GetPublishedSnapshotSequence(uint64_t& outSequence) const = 0;
     };
 
+    /// 位置から得た表面の寄与。重みは負・非有限なら 0 とみなし、照会の側で和が 1 になるよう正規化する。
+    struct SurfaceContribution
+    {
+        bool bHasSurface = false;        // 表面の種別を返したか（false なら状態の欄だけを寄与する）
+        SurfaceId Primary;
+        SurfaceId Secondary;
+        float PrimaryWeight = 1.0f;
+        float SecondaryWeight = 0.0f;
+        float Wetness01 = 0.0f;
+        float PuddleDepthM = 0.0f;
+        float VegetationDensity01 = 0.0f;
+    };
+
+    /// 地形の層・草の場などから表面を返す口。寿命は登録した側が持ち、外す前に破棄しない（SceneQuery は借りるだけ）。
+    class ISurfaceProvider
+    {
+    public:
+        virtual ~ISurfaceProvider() = default;
+        /// Success は out に寄与を書いた。NoHit はこの位置に寄与なし。そのほかは失敗として飛ばされる。
+        virtual EPhysicsSceneQueryResult SampleSurface(const SurfaceQuery& query, SurfaceContribution& out) const = 0;
+    };
+
+    /// 登録の優先度の目安。大きいほど先に引く。
+    inline constexpr int32_t kTerrainSurfaceProviderPriority = 200;
+    inline constexpr int32_t kVegetationSurfaceProviderPriority = 100;
+
     /**
      * @brief Raycast の結果。
      *
@@ -81,6 +121,33 @@ namespace NorvesLib::Core::Scene
         Entity* HitEntity = nullptr;
         float Distance = 0.0f;
         bool bHit = false;
+    };
+
+    /// 真下の地形または物理コライダーのうち、高い方の地面。
+    struct GroundQueryHit
+    {
+        /// 地面が見つかったか。
+        bool bHit = false;
+        /// 地形の高さ場から得た地面か。
+        bool bTerrain = false;
+        /// 原点の高さから地面の高さを引いた距離。原点が地中なら負。
+        float Distance = 0.0f;
+        /// 地面上の当たり位置。
+        Math::Vector3 Point;
+        /// 地面の面法線。
+        Math::Vector3 Normal;
+        /// 表面の番号。未指定なら kInvalidPhysicsSurfaceId。
+        uint8_t SurfaceId = kInvalidPhysicsSurfaceId;
+        /// 当たったコライダー。高さ場の場合は無効。
+        ColliderHandle Collider;
+        /// 当たった物理ボディ。高さ場の場合は無効。
+        BodyHandle Body;
+        /// 当たりに対応するエンティティ。
+        EntityHandle Entity;
+        /// エンティティの情報があるか。
+        bool bHasEntity = false;
+        /// コライダーに付けられたゲーム側の識別値。
+        uint64_t UserData = 0;
     };
 
     /**
@@ -157,6 +224,19 @@ namespace NorvesLib::Core::Scene
         void QueryFrustum(const Math::Frustum& frustum, Container::VariableArray<Entity*>& outEntities) const;
         size_t GetEntryCount() const;
 
+        /// GameThread 専用。地形への非所有参照を設定する。nullptr で解除し、別スレッドでは変更しない。
+        void SetTerrainSystem(const Rendering::Terrain::TerrainSystem* terrainSystem);
+
+        /**
+         * @brief 真下の高さ場と下向きの物理 Raycast を比べ、高い地面を返す。同じ高さなら物理を優先する。
+         * 高さ場は原点が地中でも対象とし、距離は負になる。filter は物理側だけに適用する。
+         * 出力は最初に初期化する。非有限の原点・距離、負の距離、無効な filter は InvalidArgument。
+         * GameThread 専用で、別スレッドは WrongThread。物理側の NoHit・Unavailable 以外の失敗はそのまま返す。
+         * 候補があれば Success。候補がなく両方とも未接続なら Unavailable、それ以外は NoHit。
+         */
+        EPhysicsSceneQueryResult QueryGround(const Math::Vector3& origin, float maxDown,
+            GroundQueryHit& outHit, const PhysicsQueryFilter& filter = {}) const;
+
         // GameThread上で同じ公開snapshotを読む。非Successとprovider例外でoutHitsを空にする。
         // 例外は出力をclearして再送出。入力/出力の格納領域は重ならないこと。
         EPhysicsSceneQueryResult ExecuteQuery(const PhysicsQueryDesc& query,
@@ -174,6 +254,16 @@ namespace NorvesLib::Core::Scene
 
         EPhysicsSceneQueryResult BindPhysicsProvider(IPhysicsSceneQueryProvider& provider);
         EPhysicsSceneQueryResult UnbindPhysicsProvider(IPhysicsSceneQueryProvider& provider);
+
+        /// 所有スレッドで表面の provider を借用登録する。優先度の高い順、同じ優先度は登録順に引く。
+        EPhysicsSceneQueryResult BindSurfaceProvider(ISurfaceProvider& provider, int32_t priority);
+        /// 所有スレッドで表面の provider を外す。登録した側は外すまで provider を破棄しないこと。
+        EPhysicsSceneQueryResult UnbindSurfaceProvider(ISurfaceProvider& provider);
+        /// 所有スレッドでコライダーの明示タグ、provider の順に表面を決め、状態は全 provider の最大を返す。
+        /// 種別が無ければ Default と NoHit。無効な入力・別スレッド・例外では出力を初期化し、例外は投げ直す。
+        /// provider の照会の中から登録を変えないこと。
+        EPhysicsSceneQueryResult QuerySurface(const SurfaceQuery& query, SurfaceSample& outSample) const;
+
         EPhysicsSceneQueryResult Raycast(
             const Math::Ray& ray,
             float maxDistance,
@@ -197,6 +287,13 @@ namespace NorvesLib::Core::Scene
 
     private:
         static constexpr uint32_t kNoNode = 0xFFFFFFFFu;
+
+        struct SurfaceProviderEntry
+        {
+            ISurfaceProvider* Provider = nullptr;
+            int32_t Priority = 0;
+            uint32_t Order = 0;
+        };
 
         struct Entry
         {
@@ -286,6 +383,11 @@ namespace NorvesLib::Core::Scene
         /// BVH に入れていない追加分。照会は BVH の後にこれを線形に見る
         Container::VariableArray<Entry> m_Pending;
         IPhysicsSceneQueryProvider* m_PhysicsProvider = nullptr;
+        /// 優先度の高い順、同じ優先度は登録順。
+        Container::VariableArray<SurfaceProviderEntry> m_SurfaceProviders;
+        uint32_t m_NextSurfaceProviderOrder = 0;
+        /// 地面の高さ場への非所有参照。所有側が解除するまで有効であること。
+        const Rendering::Terrain::TerrainSystem* m_TerrainSystem = nullptr;
         Thread::Thread::ThreadId m_OwnerThreadId;
 
         // 増分の状態

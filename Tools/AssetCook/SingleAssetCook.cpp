@@ -10,10 +10,105 @@
 #include "RigSingleCook.h"
 #include "SkeletalRoleFileCook.h"
 #include "SkeletalRoleFileInput.h"
+#include "TerrainSpec.h"
+#include "GrassFieldCooker.h"
+#include "ScatterSpec.h"
+#include "Asset/CookedGrassFieldFormat.h"
+#include <charconv>
 #include <chrono>
+#include <cmath>
+#include <cstring>
+#include <fstream>
+#include <limits>
+#include <utility>
+#if defined(_WIN32)
+#include <psapi.h>
+#endif
 
 namespace NorvesLib::Tools::AssetCook
 {
+    namespace
+    {
+        const char* Utf8Text(const char8_t* text) noexcept
+        {
+            return reinterpret_cast<const char*>(text);
+        }
+
+        bool ResolveTextureUsageFormat(TextureUsage usage, Core::Container::AnsiStringView manifestFormat,
+                                       TextureFormatOverride& outFormat) noexcept
+        {
+            constexpr TextureFormatOverride formats[] = {
+                TextureFormatOverride::Default,
+                TextureFormatOverride::Rgba16F,
+                TextureFormatOverride::BC3,
+            };
+            for (const TextureFormatOverride format : formats)
+            {
+                const char* name = GetTextureUsageManifestFormat(usage, format);
+                if (name[0] != '\0' && manifestFormat == Core::Container::AnsiStringView(name))
+                {
+                    outFormat = format;
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    namespace
+    {
+        bool EncodeClipReportText(const Core::Container::String& text, std::string& out)
+        {
+            using Char = Core::Container::String::value_type;
+            const Core::Container::Span<const Char> units{text.data(), text.size()};
+            const auto measured = Core::Asset::MeasureSkeletalNameEncoding(2, units);
+            if (!measured.Succeeded()) return false;
+            Core::Container::VariableArray<uint8_t> bytes(measured.ByteCount);
+            if (!Core::Asset::EncodeSkeletalWireName(2, units, {bytes.data(), bytes.size()}).Succeeded()) return false;
+            out.assign(bytes.begin(), bytes.end());
+            return true;
+        }
+
+    }
+
+    bool RunClipOptimizeStage(const ClipOptimizeCookOptions& options, const Core::Animation::ClipOptimizeRig& rig,
+                              Core::Container::VariableArray<Core::Skeletal::SkeletalAnimationClip>& clips,
+                              std::string& error)
+    {
+        Core::Animation::ClipCompressionReport report;
+        Core::Container::VariableArray<Core::Skeletal::SkeletalAnimationClip> optimized;
+        const bool succeeded = Core::Animation::OptimizeSkeletalClips(rig, clips, optimized, options.Settings, report);
+        if (!succeeded && (!EncodeClipReportText(report.FailureReason, error) || error.empty()))
+        {
+            error = Utf8Text(u8"クリップの最適化に失敗しました");
+            report.FailureReason = error.c_str();
+        }
+        if (!options.ReportPath.empty())
+        {
+            Core::Container::String json;
+            std::string utf8;
+            if (!Core::Animation::WriteClipCompressionReportJson(report, json) || !EncodeClipReportText(json, utf8))
+            {
+                error = Utf8Text(u8"クリップ最適化レポートを JSON に変換できません");
+                return false;
+            }
+            std::ofstream stream(options.ReportPath, std::ios::binary | std::ios::trunc);
+            if (stream)
+            {
+                stream.write(utf8.data(), static_cast<std::streamsize>(utf8.size()));
+                stream.close();
+            }
+            if (!stream)
+            {
+                error = Utf8Text(u8"クリップ最適化レポートを書き込めません");
+                return false;
+            }
+        }
+        if (!succeeded) return false;
+        clips = std::move(optimized);
+        return true;
+    }
+
     namespace
     {
         using namespace Detail;
@@ -171,8 +266,14 @@ namespace NorvesLib::Tools::AssetCook
                 TextureUsageCookParams cookParams;
                 if (!ParseTextureUsage(options.Usage, cookParams.Usage))
                 {
-                    error = "--usage は albedo・normal・orm・single・height16 "
+                    error = "--usage は albedo・normal・orm・single・height16・hdr・rg16 "
                             "のどれかです";
+                    return false;
+                }
+                if (!ResolveTextureUsageFormat(cookParams.Usage, {options.Format.data(), options.Format.size()},
+                                               cookParams.FormatOverride))
+                {
+                    error = "テクスチャ用途と形式の指定が一致しません";
                     return false;
                 }
                 if (options.Quality == "fast")
@@ -189,6 +290,10 @@ namespace NorvesLib::Tools::AssetCook
                 std::vector<uint8_t> ormBytes[4];
                 ErrorString ormNames[4];
                 cookParams.bFlipNormalY = options.bFlipNormalY;
+                cookParams.bHasHeightRange = options.bHasHeightRange;
+                cookParams.HeightRangeMin = options.HeightRangeMin;
+                cookParams.HeightRangeMax = options.HeightRangeMax;
+                cookParams.bRequire16Bit = options.bRequire16Bit;
                 if (cookParams.Usage == TextureUsage::Orm && options.InputPath.empty())
                 {
                     const std::filesystem::path *ormPaths[4] = {&options.OrmAoPath, &options.OrmRoughnessPath,
@@ -608,7 +713,8 @@ namespace NorvesLib::Tools::AssetCook
             NorvesLib::Core::Container::AnsiStringView entryName, bool& bSkipped, std::string& error)
         {
             bSkipped=false;
-            if (!options.bSkipIfUnchanged)
+            // レポートは省略された測定値を復元できないため、指定時は必ず再調理する。
+            if (!options.bSkipIfUnchanged || (options.ClipOptimize.bEnabled && !options.ClipOptimize.ReportPath.empty()))
             {
                 return true;
             }
@@ -616,7 +722,8 @@ namespace NorvesLib::Tools::AssetCook
             NorvesLib::Core::Container::AnsiString fingerprintError;
             if (!NorvesLib::Tools::AssetCook::FingerprintModelCookSourceNativePath(source.data(),source.size(),
                 options.Format.c_str(),inputPath,logicalPath,fingerprint,fingerprintError,&options.ImportSettings,
-                NorvesLib::Tools::AssetCook::IsSupportedSkeletalCookFormat(options.Format) ? &options.SkeletalImport.Decode : nullptr))
+                NorvesLib::Tools::AssetCook::IsSupportedSkeletalCookFormat(options.Format) ? &options.SkeletalImport.Decode : nullptr,
+                &options.ClipOptimize))
             {
                 error.assign(fingerprintError.data(),fingerprintError.size());
                 return false;
@@ -725,21 +832,28 @@ namespace NorvesLib::Tools::AssetCook
 
             NorvesLib::Tools::AssetCook::MeshCookResult meshResult;
             NorvesLib::Core::Container::AnsiString meshError;
-            // 手続きの terrain-tile は入力のファイル（高さ場の仕様のヘッダ）を読まず、高さ場の関数から区画を作る
-            // （入力は CookAssets の変更の検出のためだけに渡される）。terrain-tile:dem は入力が DEM の格子の記述で、
-            // 高さ場の読む記述と同じかをクッカーが確かめる
+            // 手続きの terrain-tile は入力ファイルを読まず、高さ場の関数から区画を作る。
+            // terrain-tile:dem は入力が DEM の格子の記述、terrain-tile:nvtrn は NVTRN または地形 spec。
             uint32_t terrainTileX = 0;
             uint32_t terrainTileZ = 0;
-            bool bTerrainDem = false;
+            TerrainTileSource terrainSource = TerrainTileSource::Procedural;
             const bool bTerrainTile =
                 TryParseTerrainTileGenerate(NorvesLib::Core::Container::AnsiStringView(options.Generate), terrainTileX,
-                                            terrainTileZ, bTerrainDem);
+                                            terrainTileZ, terrainSource);
             const bool cooked =
                 options.Generate == "displaced-sphere"
                     ? CookDisplacedSphereToNvmesh(inputBytes.data(), inputBytes.size(), options.Format, logicalPath,
                                                   meshResult, meshError, options.FallbackMinTriangles,
                                                   options.DagRootMaxClusters)
-                : bTerrainTile && bTerrainDem
+                : bTerrainTile && terrainSource == TerrainTileSource::NvtrnOuter
+                    ? CookTerrainNvtrnOuterTileToNvmesh(inputBytes.data(), inputBytes.size(), inputPath, terrainTileX,
+                        terrainTileZ, options.Format, logicalPath, meshResult, meshError,
+                        options.FallbackMinTriangles, options.DagRootMaxClusters)
+                : bTerrainTile && terrainSource == TerrainTileSource::Nvtrn
+                    ? CookTerrainNvtrnTileToNvmesh(inputBytes.data(), inputBytes.size(), inputPath, terrainTileX,
+                                                   terrainTileZ, options.Format, logicalPath, meshResult, meshError,
+                                                   options.FallbackMinTriangles, options.DagRootMaxClusters)
+                : bTerrainTile && terrainSource == TerrainTileSource::Dem
                     ? CookTerrainDemTileToNvmesh(inputBytes.data(), inputBytes.size(), terrainTileX, terrainTileZ,
                                                  options.Format, logicalPath, meshResult, meshError,
                                                  options.FallbackMinTriangles, options.DagRootMaxClusters,
@@ -887,6 +1001,36 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        bool GuardClipReport(const CookOptions& options, const std::filesystem::path& inputPath,
+                             const std::filesystem::path& packagePath, const std::filesystem::path& manifestPath,
+                             std::string& error)
+        {
+            if (!options.ClipOptimize.bEnabled || options.ClipOptimize.ReportPath.empty()) return true;
+            std::error_code reportError;
+            const auto report = std::filesystem::weakly_canonical(options.ClipOptimize.ReportPath, reportError);
+            if (reportError)
+            {
+                error = Utf8Text(u8"クリップ最適化レポートのパスを確認できません");
+                return false;
+            }
+            const auto safe = [&](const std::filesystem::path& path)
+            {
+                std::error_code pathError, equivalentError;
+                const auto canonical = std::filesystem::weakly_canonical(path, pathError);
+                if (pathError) return false;
+                const bool equivalent = std::filesystem::equivalent(report, canonical, equivalentError);
+                return !SameCookOutputPath(report, canonical) && (equivalentError || !equivalent);
+            };
+            const auto reject = [&]()
+            {
+                error = Utf8Text(u8"クリップ最適化レポートは cook の入力や出力と同じファイルにできません");
+                return false;
+            };
+            if (!safe(inputPath) || !safe(packagePath) || !safe(manifestPath)) return reject();
+
+            return true;
+        }
+
         bool CookSkeletalModelAsset(const CookOptions& options, std::string& error)
         {
             std::filesystem::path inputPath;
@@ -898,12 +1042,12 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return false;
             }
-
             NorvesLib::Core::Container::VariableArray<uint8_t> inputBytes;
             if (!ReadSkeletalBinaryFile(inputPath, inputBytes, error))
             {
                 return false;
             }
+            if (!GuardClipReport(options, inputPath, packagePath, manifestPath, error)) return false;
 
             const NorvesLib::Core::Container::AnsiString sourceLogicalPath(options.LogicalPath.c_str());
             const NorvesLib::Core::Container::AnsiString sourceEntryName(options.EntryName.c_str());
@@ -947,7 +1091,8 @@ namespace NorvesLib::Tools::AssetCook
                                                                skeletalResult,
                                                                skeletalError,
                                                                &options.ImportSettings,
-                                                               &options.SkeletalImport.Decode, &diagnostics);
+                                                               &options.SkeletalImport.Decode, &diagnostics,
+                                                               &options.ClipOptimize);
             NorvesLib::Tools::AssetCook::SkeletalImportReportInput report;
             report.Outcome = cooked ? NorvesLib::Tools::AssetCook::SkeletalImportOutcome::PayloadReady :
                 NorvesLib::Tools::AssetCook::SkeletalImportOutcome::Failed;
@@ -1211,6 +1356,303 @@ namespace NorvesLib::Tools::AssetCook
                       << "\n";
             return true;
         }
+        // 地形の警告はコンパイル時の実行文字コードなので、標準エラー用に UTF-8 へ揃える。
+        std::string TerrainWarningUtf8(const NorvesLib::Core::Container::AnsiString& warning)
+        {
+#if defined(_WIN32)
+#if defined(_MSVC_EXECUTION_CHARACTER_SET)
+            constexpr UINT sourceCodePage = _MSVC_EXECUTION_CHARACTER_SET;
+#else
+            constexpr UINT sourceCodePage = CP_ACP;
+#endif
+            if (sourceCodePage != CP_UTF8 && !warning.empty() &&
+                warning.size() <= static_cast<size_t>(std::numeric_limits<int>::max()))
+            {
+                const int sourceSize = static_cast<int>(warning.size());
+                const int wideSize = MultiByteToWideChar(sourceCodePage, 0, warning.data(), sourceSize, nullptr, 0);
+                if (wideSize > 0)
+                {
+                    std::wstring wide(static_cast<size_t>(wideSize), L'\0');
+                    if (MultiByteToWideChar(sourceCodePage, 0, warning.data(), sourceSize, wide.data(), wideSize) == wideSize)
+                    {
+                        const int utf8Size = WideCharToMultiByte(CP_UTF8, 0, wide.data(), wideSize, nullptr, 0, nullptr, nullptr);
+                        if (utf8Size > 0)
+                        {
+                            std::string utf8(static_cast<size_t>(utf8Size), '\0');
+                            if (WideCharToMultiByte(CP_UTF8, 0, wide.data(), wideSize, utf8.data(), utf8Size, nullptr, nullptr) == utf8Size)
+                            {
+                                return utf8;
+                            }
+                        }
+                    }
+                }
+            }
+#endif
+            return ToStdString(warning);
+        }
+
+        bool CookGrassFieldAsset(const CookOptions& options, std::string& error)
+        {
+            std::filesystem::path inputPath, packagePath, manifestPath;
+            if (!MakeAbsolutePath(options.InputPath, inputPath, error) ||
+                !MakeAbsolutePath(options.PackagePath, packagePath, error) ||
+                !MakeAbsolutePath(options.ManifestPath, manifestPath, error))
+            {
+                return false;
+            }
+            using NorvesLib::Core::Container::AnsiString;
+            using NorvesLib::Core::Container::VariableArray;
+            AnsiString logicalPath, entryName, cookedPackagePath;
+            const AnsiString variant(options.Variant.empty() ? "default" : options.Variant.c_str());
+            if (!NormalizeSkeletalManifestPath(AnsiString(options.LogicalPath.c_str()), logicalPath, error) ||
+                !NormalizeSkeletalManifestPath(AnsiString(options.EntryName.c_str()), entryName, error) ||
+                !ValidateSkeletalAsciiField(variant, error) ||
+                !MakeSkeletalCookedPackageManifestPath(packagePath, manifestPath.parent_path(), cookedPackagePath, error))
+            {
+                return false;
+            }
+            GrassFieldCookResult result;
+            AnsiString cookError;
+            if (!CookGrassFieldSpecFile(inputPath, result, cookError))
+            {
+                error.assign(cookError.data(), cookError.size());
+                return false;
+            }
+            uint64_t cookedHash = 0;
+            VariableArray<uint8_t> packageBytes;
+            constexpr auto EntryType = Core::Asset::CookedGrassFieldFormatV0::PackageEntryType;
+            if (!BuildSingleSkeletalEntryPackage(entryName, EntryType, result.Bytes, packageBytes, cookedHash, error))
+            {
+                return false;
+            }
+            Core::Asset::AssetCookedReference reference;
+            reference.LogicalPath = logicalPath;
+            reference.Kind = AssetKind::World;
+            reference.SourceHash = result.SourceHash;
+            reference.SourceHashHex = FormatAssetHashHex(reference.SourceHash);
+            reference.Variant = variant;
+            reference.Format = Core::Asset::CookedGrassFieldFormatV0::ManifestFormat;
+            reference.CookedPackage = cookedPackagePath;
+            reference.EntryName = entryName;
+            reference.EntryType = EntryType;
+            reference.EntryTypeText = "Gfd0";
+            reference.CookedHash = cookedHash;
+            reference.CookedHashHex = FormatAssetHashHex(cookedHash);
+            reference.CookedVersion = 0;
+            AnsiString manifestJson;
+            if (!BuildMergedManifestJson(manifestPath, {&reference, 1}, manifestJson, error) ||
+                !WriteSkeletalBinaryFile(packagePath, packageBytes, error) ||
+                !WriteSkeletalTextFile(manifestPath, manifestJson, error) ||
+                !ValidateSkeletalManifestOutput(manifestPath, manifestJson, error) ||
+                !ValidatePackageOutput(packagePath, ToStdString(entryName), EntryType,
+                    std::vector<uint8_t>(result.Bytes.begin(), result.Bytes.end()), error))
+            {
+                return false;
+            }
+            std::cout << "GRASS_FIELD_COOKED chunks=" << result.ChunkCount << " species=" << result.SpeciesCount
+                      << " bytes=" << result.Bytes.size() << " payload_hash=" << FormatAssetHashHex(result.PayloadHash).c_str() << "\n";
+            return true;
+        }
+
+        bool CookScatterAsset(const CookOptions& options, std::string& error)
+        {
+            std::filesystem::path inputPath, packagePath, manifestPath;
+            if (!MakeAbsolutePath(options.InputPath, inputPath, error) ||
+                !MakeAbsolutePath(options.PackagePath, packagePath, error) ||
+                !MakeAbsolutePath(options.ManifestPath, manifestPath, error))
+            {
+                return false;
+            }
+            using NorvesLib::Core::Container::AnsiString;
+            using NorvesLib::Core::Container::VariableArray;
+            AnsiString logicalPath, entryName, cookedPackagePath;
+            const AnsiString variant(options.Variant.empty() ? "default" : options.Variant.c_str());
+            if (!NormalizeSkeletalManifestPath(AnsiString(options.LogicalPath.c_str()), logicalPath, error) ||
+                !NormalizeSkeletalManifestPath(AnsiString(options.EntryName.c_str()), entryName, error) ||
+                !ValidateSkeletalAsciiField(variant, error) ||
+                !MakeSkeletalCookedPackageManifestPath(packagePath, manifestPath.parent_path(), cookedPackagePath, error))
+            {
+                return false;
+            }
+            ScatterSpecCookResult result;
+            AnsiString cookError;
+            if (!CookScatterSpecFile(inputPath, result, cookError))
+            {
+                error.assign(cookError.data(), cookError.size());
+                return false;
+            }
+            uint64_t cookedHash = 0;
+            VariableArray<uint8_t> packageBytes;
+            constexpr auto EntryType = Core::Asset::CookedScatterFormatV0::PackageEntryType;
+            if (!BuildSingleSkeletalEntryPackage(entryName, EntryType, result.Bytes, packageBytes, cookedHash, error))
+            {
+                return false;
+            }
+            Core::Asset::AssetCookedReference reference;
+            reference.LogicalPath = logicalPath;
+            reference.Kind = AssetKind::World;
+            reference.SourceHash = result.SourceHash;
+            reference.SourceHashHex = FormatAssetHashHex(reference.SourceHash);
+            reference.Variant = variant;
+            reference.Format = Core::Asset::CookedScatterFormatV0::ManifestFormat;
+            reference.CookedPackage = cookedPackagePath;
+            reference.EntryName = entryName;
+            reference.EntryType = EntryType;
+            reference.EntryTypeText = "Sct0";
+            reference.CookedHash = cookedHash;
+            reference.CookedHashHex = FormatAssetHashHex(cookedHash);
+            reference.CookedVersion = 0;
+            AnsiString manifestJson;
+            if (!BuildMergedManifestJson(manifestPath, {&reference, 1}, manifestJson, error) ||
+                !WriteSkeletalBinaryFile(packagePath, packageBytes, error) ||
+                !WriteSkeletalTextFile(manifestPath, manifestJson, error) ||
+                !ValidateSkeletalManifestOutput(manifestPath, manifestJson, error) ||
+                !ValidatePackageOutput(packagePath, ToStdString(entryName), EntryType,
+                    std::vector<uint8_t>(result.Bytes.begin(), result.Bytes.end()), error))
+            {
+                return false;
+            }
+            std::cout << "SCATTER_COOKED chunks=" << result.ChunkCount << " species=" << result.SpeciesNames.size()
+                      << " instances=" << result.InstanceCount << " bytes=" << result.Bytes.size() << " payload_hash=" << FormatAssetHashHex(result.PayloadHash).c_str() << "\n";
+            for (size_t i = 0; i < result.SpeciesNames.size(); ++i)
+            {
+                std::cout << "SCATTER_SPECIES name=" << result.SpeciesNames[i].c_str()
+                          << " instances=" << result.Stats.Species[i].InstanceCount << "\n";
+                if (result.Stats.Species[i].bDensitySaturated)
+                {
+                    std::cerr << reinterpret_cast<const char*>(u8"警告: 散布の密度が飽和しました: ") << result.SpeciesNames[i].c_str() << "\n";
+                }
+            }
+            return true;
+        }
+
+        bool CookWorldAsset(const CookOptions& options, std::string& error)
+        {
+            std::filesystem::path inputPath;
+            std::filesystem::path packagePath;
+            std::filesystem::path manifestPath;
+            if (!MakeAbsolutePath(options.InputPath, inputPath, error) ||
+                !MakeAbsolutePath(options.PackagePath, packagePath, error) ||
+                !MakeAbsolutePath(options.ManifestPath, manifestPath, error))
+            {
+                return false;
+            }
+
+            NorvesLib::Core::Container::VariableArray<uint8_t> specBytes;
+            if (!ReadSkeletalBinaryFile(inputPath, specBytes, error))
+            {
+                return false;
+            }
+
+            const NorvesLib::Core::Container::AnsiString sourceLogicalPath(options.LogicalPath.c_str());
+            const NorvesLib::Core::Container::AnsiString sourceEntryName(options.EntryName.c_str());
+            const NorvesLib::Core::Container::AnsiString variant(options.Variant.empty() ? "default" : options.Variant.c_str());
+            const NorvesLib::Core::Container::AnsiString format(options.Format.c_str());
+            NorvesLib::Core::Container::AnsiString logicalPath;
+            NorvesLib::Core::Container::AnsiString entryName;
+            if (!NormalizeSkeletalManifestPath(sourceLogicalPath, logicalPath, error) ||
+                !NormalizeSkeletalManifestPath(sourceEntryName, entryName, error) ||
+                !ValidateSkeletalAsciiField(variant, error) ||
+                !ValidateSkeletalAsciiField(format, error))
+            {
+                return false;
+            }
+
+            const auto cookStart = std::chrono::steady_clock::now();
+            TerrainSpecCookResult terrainResult;
+            NorvesLib::Core::Container::AnsiString terrainError;
+            if (!CookTerrainSpecFile(inputPath, terrainResult, terrainError))
+            {
+                error.assign(terrainError.data(), terrainError.size());
+                return false;
+            }
+            for (const auto& warning : terrainResult.Warnings)
+            {
+                std::cerr << "\xe8\xad\xa6\xe5\x91\x8a: " << TerrainWarningUtf8(warning) << "\n";
+            }
+
+            const std::filesystem::path manifestParent = manifestPath.parent_path();
+            NorvesLib::Core::Container::AnsiString cookedPackagePath;
+            if (!MakeSkeletalCookedPackageManifestPath(packagePath, manifestParent, cookedPackagePath, error))
+            {
+                return false;
+            }
+
+            uint64_t cookedHash = 0;
+            NorvesLib::Core::Container::VariableArray<uint8_t> packageBytes;
+            if (!BuildSingleSkeletalEntryPackage(
+                    entryName,
+                    NorvesLib::Core::Asset::CookedTerrainFormatV0::PackageEntryType,
+                    terrainResult.Build.NvtrnBytes,
+                    packageBytes,
+                    cookedHash,
+                    error))
+            {
+                return false;
+            }
+
+            NorvesLib::Core::Asset::AssetCookedReference reference;
+            reference.LogicalPath = logicalPath;
+            reference.Kind = AssetKind::World;
+            reference.SourceHash = terrainResult.SourceHash;
+            reference.SourceHashHex = FormatAssetHashHex(reference.SourceHash);
+            reference.Variant = variant;
+            reference.Format = format;
+            reference.CookedPackage = cookedPackagePath;
+            reference.EntryName = entryName;
+            reference.EntryType = NorvesLib::Core::Asset::CookedTerrainFormatV0::PackageEntryType;
+            reference.EntryTypeText = "Trn0";
+            reference.CookedHash = cookedHash;
+            reference.CookedHashHex = FormatAssetHashHex(cookedHash);
+            reference.CookedVersion = 0;
+
+            NorvesLib::Core::Container::AnsiString manifestJson;
+            if (!BuildMergedManifestJson(manifestPath, {&reference, 1}, manifestJson, error))
+            {
+                return false;
+            }
+            if (!WriteSkeletalBinaryFile(packagePath, packageBytes, error) ||
+                !WriteSkeletalTextFile(manifestPath, manifestJson, error))
+            {
+                return false;
+            }
+            const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - cookStart).count();
+            size_t peakWorkingSetBytes = 0;
+#if defined(_WIN32)
+            PROCESS_MEMORY_COUNTERS memoryCounters{};
+            memoryCounters.cb = sizeof(memoryCounters);
+            if (!GetProcessMemoryInfo(GetCurrentProcess(), &memoryCounters, sizeof(memoryCounters)))
+            {
+                error = "failed to get peak working set size";
+                return false;
+            }
+            peakWorkingSetBytes = memoryCounters.PeakWorkingSetSize;
+#endif
+            if (!ValidateSkeletalManifestOutput(manifestPath, manifestJson, error) ||
+                !ValidateWorldAssetSystemOutput(
+                    manifestPath, manifestJson, logicalPath, variant, terrainResult.Build.NvtrnBytes, error))
+            {
+                return false;
+            }
+
+            std::cerr << "AssetCook wrote world package=\"" << packagePath.generic_string()
+                      << "\" manifest=\"" << manifestPath.generic_string()
+                      << "\" spec_bytes=" << specBytes.size()
+                      << " nvtrn_bytes=" << terrainResult.Build.NvtrnBytes.size()
+                      << " source=" << terrainResult.SourceWidth << "x" << terrainResult.SourceHeight
+                      << " bit_depth=" << terrainResult.SourceBitDepth
+                      << " tiles=" << terrainResult.Build.TileCountX << "x" << terrainResult.Build.TileCountZ
+                      << " lods=" << terrainResult.Build.LodCount
+                      << " height_min_m=" << terrainResult.Build.HeightMinM
+                      << " height_max_m=" << terrainResult.Build.HeightMaxM
+                      << " source_hash=" << reference.SourceHashHex.c_str()
+                      << " cooked_hash=" << reference.CookedHashHex.c_str()
+                      << " elapsed_ms=" << elapsedMs
+                      << " peak_working_set_bytes=" << peakWorkingSetBytes
+                      << "\n";
+            return true;
+        }
     }
     namespace Detail
     {
@@ -1237,6 +1679,10 @@ namespace NorvesLib::Tools::AssetCook
             options.OrmMetallicPath = request.OrmMetallicPath;
             options.OrmOcclusionPath = request.OrmOcclusionPath;
             options.bFlipNormalY = request.bFlipNormalY;
+            options.bHasHeightRange = request.bHasHeightRange;
+            options.HeightRangeMin = request.HeightRangeMin;
+            options.HeightRangeMax = request.HeightRangeMax;
+            options.bRequire16Bit = request.bRequire16Bit;
             options.FallbackMinTriangles = request.FallbackMinTriangles;
             options.DagRootMaxClusters = request.DagRootMaxClusters;
             options.InputPath = request.InputPath;
@@ -1254,12 +1700,35 @@ namespace NorvesLib::Tools::AssetCook
             options.ImportSettings.bRequired = request.bRequireSidecar;
             options.bSkipIfUnchanged = request.bSkipIfUnchanged;
             options.SkeletalImport.Decode = request.SkeletalDecode;
+            options.ClipOptimize = request.ClipOptimize;
             options.RoleProfile = request.RoleProfile;
             return options;
         }
         bool NormalizeCacheCookRequest(const SingleAssetCookRequest& request, SingleAssetCookRequest& out,
                                        Core::Container::AnsiString& outError)
         {
+            if ((request.Kind == "model" || request.Kind == "animation") &&
+                RejectFbxModelSourceFile(request.InputPath, outError))
+            {
+                return false;
+            }
+            std::string clipError;
+            if (!ValidateClipOptimizeOptions(request.ClipOptimize, clipError))
+            {
+                outError = Core::Container::AnsiString(Core::Container::AnsiStringView(clipError.data(), clipError.size()));
+                return false;
+            }
+            const bool bRetargetClip = HasRigRetarget(request) && request.Kind == "animation" &&
+                                       request.Format == "nvskel.v1.clips";
+            const bool bRoleClip = HasSkeletalRoleFileRequest(request.RoleProfile) && request.Kind == "model" &&
+                                   IsSupportedSkeletalCookFormat(request.Format);
+            if ((request.ClipOptimize.bEnabled || request.ClipOptimize.bAnyLimitGiven ||
+                 request.ClipOptimize.bReportGiven || !request.ClipOptimize.ReportPath.empty()) &&
+                !bRetargetClip && !bRoleClip)
+            {
+                outError = Utf8Text(u8"この管理付き cook ではクリップ最適化に対応していません");
+                return false;
+            }
             if (!request.Usage.empty() || !request.Generate.empty() || request.FallbackMinTriangles != 0 ||
                 request.DagRootMaxClusters != 0 ||
                 request.Format == "nvmesh.v1.mesh3d.pnt.u32.lodgraph")
@@ -1331,7 +1800,8 @@ namespace NorvesLib::Tools::AssetCook
             const bool separateOrm = outOptions.Usage == "orm" && hasOrm && outOptions.InputPath.empty();
             if (outOptions.Usage.empty())
             {
-                if (hasOrm || !outOptions.Quality.empty() || outOptions.bFlipNormalY)
+                if (hasOrm || !outOptions.Quality.empty() || outOptions.bFlipNormalY ||
+                    outOptions.bHasHeightRange || outOptions.bRequire16Bit)
                 {
                     error = "テクスチャ用途を --usage で指定してください";
                     return false;
@@ -1340,8 +1810,26 @@ namespace NorvesLib::Tools::AssetCook
             else
             {
                 TextureUsage usage;
-                if (outOptions.Kind != "texture" || !ParseTextureUsage(outOptions.Usage, usage) ||
-                    outOptions.Format != GetTextureUsageManifestFormat(usage) ||
+                if (!ParseTextureUsage(outOptions.Usage, usage))
+                {
+                    error = "--usage は albedo・normal・orm・single・height16・hdr・rg16 のどれかです";
+                    return false;
+                }
+                if (outOptions.bHasHeightRange &&
+                    (usage != TextureUsage::Height16 || !std::isfinite(outOptions.HeightRangeMin) ||
+                     !std::isfinite(outOptions.HeightRangeMax) || outOptions.HeightRangeMin >= outOptions.HeightRangeMax))
+                {
+                    error = "--height-range は --usage height16 で有限の min < max を指定してください";
+                    return false;
+                }
+                if (outOptions.bRequire16Bit && usage != TextureUsage::Height16 && usage != TextureUsage::Rg16)
+                {
+                    error = "--require-16bit は --usage height16 か --usage rg16 と一緒に指定してください";
+                    return false;
+                }
+                TextureFormatOverride formatOverride;
+                if (outOptions.Kind != "texture" ||
+                    !ResolveTextureUsageFormat(usage, {outOptions.Format.data(), outOptions.Format.size()}, formatOverride) ||
                     (!outOptions.Quality.empty() && outOptions.Quality != "fast" && outOptions.Quality != "normal" &&
                      outOptions.Quality != "best") ||
                     (outOptions.bFlipNormalY && usage != TextureUsage::Normal) ||
@@ -1354,11 +1842,11 @@ namespace NorvesLib::Tools::AssetCook
             const bool lodGraph = outOptions.Format == "nvmesh.v1.mesh3d.pnt.u32.lodgraph";
             uint32_t terrainTileX = 0;
             uint32_t terrainTileZ = 0;
-            bool bTerrainDem = false;
+            TerrainTileSource terrainSource = TerrainTileSource::Procedural;
             const bool bKnownGenerate =
                 outOptions.Generate == "displaced-sphere" ||
                 TryParseTerrainTileGenerate(NorvesLib::Core::Container::AnsiStringView(outOptions.Generate),
-                                            terrainTileX, terrainTileZ, bTerrainDem);
+                                            terrainTileX, terrainTileZ, terrainSource);
             if ((!outOptions.Generate.empty() && (!bKnownGenerate || !lodGraph || outOptions.Kind != "model")) ||
                 (outOptions.FallbackMinTriangles && !lodGraph) || outOptions.FallbackMinTriangles > 1000000 ||
                 (outOptions.DagRootMaxClusters && !lodGraph) || outOptions.DagRootMaxClusters > 1000 ||
@@ -1371,9 +1859,17 @@ namespace NorvesLib::Tools::AssetCook
             if ((outOptions.InputPath.empty() && !separateOrm) || outOptions.PackagePath.empty() ||
                 outOptions.ManifestPath.empty() || outOptions.LogicalPath.empty() || outOptions.Kind.empty() ||
                 outOptions.EntryName.empty() || outOptions.EntryTypeText.empty() || outOptions.Format.empty() ||
-                outOptions.Variant.empty())
+                (outOptions.Variant.empty() && outOptions.Kind != "world"))
             {
                 error = "missing required arguments";
+                return false;
+            }
+
+            if (!ValidateClipOptimizeOptions(outOptions.ClipOptimize, error)) return false;
+            if (outOptions.ClipOptimize.bEnabled &&
+                (outOptions.Kind != "model" || !IsSupportedSkeletalCookFormat(outOptions.Format)))
+            {
+                error = Utf8Text(u8"クリップ最適化は旧形式の骨格モデル cook にのみ指定できます");
                 return false;
             }
 
@@ -1449,9 +1945,40 @@ namespace NorvesLib::Tools::AssetCook
                     return false;
                 }
             }
+            else if (outOptions.Kind == "world")
+            {
+                if (outOptions.Format == Core::Asset::CookedScatterFormatV0::ManifestFormat)
+                {
+                    if (outOptions.EntryTypeText != "Sct0")
+                    {
+                        error = "--format nvsct.v0.inst16 には --entry-type Sct0 を指定してください";
+                        return false;
+                    }
+                    return true;
+                }
+                if (outOptions.Format == Core::Asset::CookedGrassFieldFormatV0::ManifestFormat)
+                {
+                    if (outOptions.EntryTypeText != "Gfd0")
+                    {
+                        error = "--format nvgfld.v0 には --entry-type Gfd0 を指定してください";
+                        return false;
+                    }
+                    return true;
+                }
+                if (outOptions.Format != NorvesLib::Core::Asset::CookedTerrainFormatV0::ManifestFormat)
+                {
+                    error = "--kind world requires --format nvtrn.v0.height16";
+                    return false;
+                }
+                if (outOptions.EntryTypeText != "Trn0")
+                {
+                    error = "--kind world requires --entry-type Trn0";
+                    return false;
+                }
+            }
             else
             {
-                error = "--kind must be raw, texture, model, or audio";
+                error = "--kind must be raw, texture, model, audio, or world";
                 return false;
             }
 
@@ -1468,6 +1995,10 @@ namespace NorvesLib::Tools::AssetCook
             request.OrmMetallicPath = options.OrmMetallicPath;
             request.OrmOcclusionPath = options.OrmOcclusionPath;
             request.bFlipNormalY = options.bFlipNormalY;
+            request.bHasHeightRange = options.bHasHeightRange;
+            request.HeightRangeMin = options.HeightRangeMin;
+            request.HeightRangeMax = options.HeightRangeMax;
+            request.bRequire16Bit = options.bRequire16Bit;
             request.FallbackMinTriangles = options.FallbackMinTriangles;
             request.DagRootMaxClusters = options.DagRootMaxClusters;
             request.InputPath = options.InputPath;
@@ -1489,13 +2020,59 @@ namespace NorvesLib::Tools::AssetCook
             request.bRequireSidecar = options.ImportSettings.bRequired;
             request.bSkipIfUnchanged = options.bSkipIfUnchanged;
             request.SkeletalDecode = options.SkeletalImport.Decode;
+            request.ClipOptimize = options.ClipOptimize;
             request.RoleProfile = options.RoleProfile;
             return request;
         }
 
     }
+    bool Detail::GuardClipReportRequest(const SingleAssetCookRequest& request,
+                                        const CookDependencySnapshot& dependencies,
+                                        Core::Container::AnsiString& outError)
+    {
+        if (!request.ClipOptimize.bEnabled || request.ClipOptimize.ReportPath.empty()) return true;
+        const auto options = MakeLegacyCookOptions(request);
+        std::string error;
+        const auto safe = [&](const std::filesystem::path& path)
+        {
+            return GuardClipReport(options, path, request.PackagePath, request.ManifestPath, error);
+        };
+        const auto fail = [&]()
+        {
+            outError = Core::Container::AnsiString(Core::Container::AnsiStringView(error.data(), error.size()));
+            return false;
+        };
+        if (!safe(request.InputPath)) return fail();
+        for (const auto& file : dependencies.Files)
+        {
+            if (!file.Path.empty() && !safe(file.Path)) return fail();
+        }
+        if (HasRigRetarget(request))
+        {
+            auto motionReport = request.PackagePath;
+            motionReport.replace_extension(".motion_report.json");
+            if (!safe(motionReport)) return fail();
+        }
+        return true;
+    }
     bool CookSingleAsset(const SingleAssetCookRequest& request, Core::Container::AnsiString& outError)
     {
+        if ((request.Kind == "model" || request.Kind == "animation") &&
+            RejectFbxModelSourceFile(request.InputPath, outError))
+        {
+            return false;
+        }
+        std::string clipError;
+        const bool bRetargetClip = Detail::HasRigRetarget(request) && request.Kind == "animation" &&
+                                   request.Format == "nvskel.v1.clips";
+        const bool bSkeletalModel = request.Kind == "model" && IsSupportedSkeletalCookFormat(request.Format);
+        if (!ValidateClipOptimizeOptions(request.ClipOptimize, clipError) ||
+            (request.ClipOptimize.bEnabled && !bSkeletalModel && !bRetargetClip))
+        {
+            if (clipError.empty()) clipError = Utf8Text(u8"クリップ最適化は骨格モデルまたはリターゲットしたクリップの cook で指定してください");
+            outError = Core::Container::AnsiString(Core::Container::AnsiStringView(clipError.data(), clipError.size()));
+            return false;
+        }
         if (Detail::IsRigSingleFormat(request.Format))
         {
             return Detail::CookRigSingleAsset(request, outError);
@@ -1547,6 +2124,13 @@ namespace NorvesLib::Tools::AssetCook
         else if (options.Kind == "audio")
         {
             bSucceeded = CookAudioAsset(options, error);
+        }
+        else if (options.Kind == "world")
+        {
+            bSucceeded = options.Format == Core::Asset::CookedGrassFieldFormatV0::ManifestFormat
+                ? CookGrassFieldAsset(options, error)
+                : options.Format == Core::Asset::CookedScatterFormatV0::ManifestFormat
+                    ? CookScatterAsset(options, error) : CookWorldAsset(options, error);
         }
         outError = Core::Container::AnsiString(Core::Container::AnsiStringView(error.data(), error.size()));
         return bSucceeded;

@@ -1,6 +1,11 @@
 ﻿#include "Rendering/GBufferPass.h"
+#include "Rendering/FrameResourceOwner.h"
 #include "Rendering/MaterialDescriptorCache.h"
+#include "Rendering/EnvironmentGpuParams.h"
+#include "Rendering/PuddleSurfaceParams.h"
 #include "Rendering/ViewRenderContext.h"
+#include "Rendering/VertexAnimation.h"
+#include "Rendering/ViewClearance.h"
 #include "Rendering/SharedResourceRegistry.h"
 #include "Rendering/SceneView.h"
 #include "Rendering/SceneRenderer.h"
@@ -8,8 +13,12 @@
 #include "Rendering/ProceduralMeshGenerator.h"
 #include "Rendering/SceneProxy.h"
 #include "Rendering/CameraViewConstants.h"
+#include "Rendering/DepthConvention.h"
+#include "Rendering/SkinnedLodSelection.h"
+#include "Rendering/FurShellLod.h"
 #include "Rendering/ShaderManager.h"
 #include "Rendering/SparseResidencyShading.h"
+#include "Rendering/SpecularAntiAliasing.h"
 #include "Rendering/VirtualTextureFeedbackMaterial.h"
 #include "Rendering/VisibilityResolvePass.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
@@ -25,6 +34,9 @@
 #include "Math/MatrixUtils.h"
 #include "Logging/LogMacros.h"
 
+#include <algorithm>
+#include <cstddef>
+
 #include <Windows.h>
 
 namespace NorvesLib::Core::Rendering
@@ -33,6 +45,53 @@ namespace NorvesLib::Core::Rendering
     {
         // VT の要求のバッファの binding（gbuffer.frag の VT_FEEDBACK_BINDING と同じ。スキニングの binding 8-10 の次）
         constexpr uint32_t VirtualTextureFeedbackBindingIndex = 11;
+        // 頂点アニメに渡す世界の風の定数の binding
+        constexpr uint32_t VertexAnimationWindBindingIndex = 12;
+        // 濡れに使う環境の定数の binding（Common/GBufferFragment.glsl の NORVES_DECLARE_ENVIRONMENT_UBO と同じ）
+        constexpr uint32_t EnvironmentBindingIndex = 13;
+        // 材質の発光テクスチャの binding
+        constexpr uint32_t EmissiveTextureBindingIndex = 14;
+
+        // 水たまりの定数・雨の遮蔽・世界フィールドの層の binding。
+        constexpr uint32_t PuddleSurfaceBindingIndex = 15;
+        constexpr uint32_t OverheadHeightMapBindingIndex = 16;
+        constexpr uint32_t PuddleFieldBindingIndex = 17;
+
+        void AddPuddleSurfaceBindings(RHI::DescriptorSetDesc& desc)
+        {
+            RHI::DescriptorBinding binding;
+            binding.binding = PuddleSurfaceBindingIndex;
+            binding.type = RHI::ResourceBindType::ConstantBuffer;
+            binding.stages = RHI::ShaderStage::Pixel;
+            desc.bindings.push_back(binding);
+            binding.type = RHI::ResourceBindType::CombinedImageSampler;
+            binding.binding = OverheadHeightMapBindingIndex;
+            desc.bindings.push_back(binding);
+            binding.binding = PuddleFieldBindingIndex;
+            desc.bindings.push_back(binding);
+        }
+
+        bool IsFurShellDraw(const DrawCommand& command)
+        {
+            return command.Draw.PayloadKind == DrawPayloadKind::Skinned && command.Skinned.Fur;
+        }
+
+        GBufferProgramId ResolveGBufferProgramOverride(const DrawCommand& command)
+        {
+            return IsFurShellDraw(command) ? MakeGBufferProgramId(FurShellGBufferProgramName)
+                                           : kStandardGBufferProgramId;
+        }
+
+        float ResolveGBufferDrawOpacity(const DrawCommand& command)
+        {
+            return command.Draw.PayloadKind == DrawPayloadKind::Skinned ? command.Skinned.Opacity : 1.0f;
+        }
+        // 重ね描きに回す描画: ファーの殻・段の遷移・重ね描きの材質。
+        bool IsGBufferOverlayDraw(const DrawCommand& command, const MaterialResourceData* material)
+        {
+            return IsFurShellDraw(command) || command.Draw.bLodCrossfade ||
+                   RequiresGBufferOverlayDraw(material, ResolveGBufferDrawOpacity(command));
+        }
     } // namespace
 
     GBufferPass::GBufferPass(const GBufferPassSettings& settings)
@@ -90,15 +149,66 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
+        m_GBufferAlphaClipFragmentShader =
+            context.ShaderMgr->LoadShader("gbuffer_alphaclip.frag", RHI::ShaderStage::Pixel);
+        if (!m_GBufferAlphaClipFragmentShader)
+        {
+            NORVES_LOG_WARNING("GBufferPass", "切り抜きのシェーダーを読み込めないため、切り抜きなしで描画します");
+        }
+
+        m_GBufferCrossfadeFragmentShader =
+            context.ShaderMgr->LoadShader("gbuffer_crossfade.frag", RHI::ShaderStage::Pixel);
+        if (!m_GBufferCrossfadeFragmentShader)
+        {
+            NORVES_LOG_WARNING("GBufferPass", "段の遷移のシェーダーを読み込めないため、遷移のディザなしで描画します");
+        }
+
         m_bInitialized = true;
+
+        // 部分的に作った資源を手放し、再試行に必要なパスの接続先を残す。
+        const auto cleanupFailedInitialization = [this]()
+        {
+            SceneView* sceneView = m_SceneView;
+            SceneRenderer* sceneRenderer = m_SceneRenderer;
+            Shutdown();
+            m_SceneView = sceneView;
+            m_SceneRenderer = sceneRenderer;
+        };
+
+        // フレームの持ち主が無い文脈でも、濡れの無い環境定数を常に束縛する。初期化後は書き換えない。
+        const GPUEnvironmentParams defaultEnvironment = MakeDefaultEnvironmentGpuParams();
+        RHI::BufferDesc environmentDesc(sizeof(GPUEnvironmentParams), RHI::ResourceUsage::ConstantBuffer,
+                                        true, "GBufferDefaultEnvironment");
+        m_DefaultEnvironmentBuffer = m_Device->CreateBuffer(environmentDesc);
+        if (!m_DefaultEnvironmentBuffer)
+        {
+            NORVES_LOG_ERROR("GBufferPass", "既定の環境定数バッファを作れませんでした");
+            return false;
+        }
+        m_DefaultEnvironmentBuffer->Update(&defaultEnvironment, sizeof(defaultEnvironment));
+
+        // 借りられない場合は、雨の遮蔽と水たまりの層が無効な定数を使う。
+        const PuddleSurfaceGpuParams defaultPuddleSurface{};
+        RHI::BufferDesc puddleDesc(sizeof(PuddleSurfaceGpuParams), RHI::ResourceUsage::ConstantBuffer,
+                                   true, "GBufferDefaultPuddleSurface");
+        m_DefaultPuddleSurfaceBuffer = m_Device->CreateBuffer(puddleDesc);
+        if (!m_DefaultPuddleSurfaceBuffer)
+        {
+            NORVES_LOG_ERROR("GBufferPass", "既定の水たまり定数バッファを作れませんでした");
+            cleanupFailedInitialization();
+            return false;
+        }
+        m_DefaultPuddleSurfaceBuffer->Update(&defaultPuddleSurface, sizeof(defaultPuddleSurface));
 
         // ========================================
         // DynamicUniformAllocator初期化
         // ========================================
         {
-            // UBOレイアウト: current/previous view-projection(256) + cameraPos/emissive/POM/velocity(64)
-            // + VT のフィードバックのパラメータ（法線・ORM・高さ。16） = 336 bytes（描画側の PerObjectUBO の大きさと同じ）
-            constexpr uint32_t UBO_SIZE = 336;
+            // UBO レイアウト: 現在・前回のビューと射影（256）+ カメラ・発光・POM・フレーム（64）
+            // + VT のフィードバック（16）+ 材質のシェーディングパラメータ・ID（32）
+            // + 頂点アニメのインスタンス値・時刻（32）+ 鏡面の AA（16）+ 頂点アニメの材質（32）
+            // + 視界の確保（64）+ ディゾルブの材質（64）= 576 バイト
+            constexpr uint32_t UBO_SIZE = 576;
 
             RHI::DescriptorSetDesc uboDescSetDesc;
             RHI::DescriptorBinding uboBinding;
@@ -148,9 +258,32 @@ namespace NorvesLib::Core::Rendering
                 AddVirtualTextureFeedbackBinding(uboDescSetDesc, VirtualTextureFeedbackBindingIndex);
             }
 
+            RHI::DescriptorBinding windBinding;
+            windBinding.binding = VertexAnimationWindBindingIndex;
+            windBinding.type = RHI::ResourceBindType::ConstantBuffer;
+            windBinding.stages = RHI::ShaderStage::Vertex;
+            uboDescSetDesc.bindings.push_back(windBinding);
+            RHI::DescriptorBinding environmentBinding;
+            environmentBinding.binding = EnvironmentBindingIndex;
+            environmentBinding.type = RHI::ResourceBindType::ConstantBuffer;
+            environmentBinding.stages = RHI::ShaderStage::Pixel;
+            uboDescSetDesc.bindings.push_back(environmentBinding);
+            RHI::DescriptorBinding emissiveBinding;
+            emissiveBinding.binding = EmissiveTextureBindingIndex;
+            emissiveBinding.type = RHI::ResourceBindType::CombinedImageSampler;
+            emissiveBinding.stages = RHI::ShaderStage::Pixel;
+            uboDescSetDesc.bindings.push_back(emissiveBinding);
+            AddPuddleSurfaceBindings(uboDescSetDesc);
+
             if (!m_UniformAllocator.Initialize(m_Device, UBO_SIZE, uboDescSetDesc))
             {
                 NORVES_LOG_ERROR("GBufferPass", "Failed to initialize DynamicUniformAllocator");
+                return false;
+            }
+            if (!m_FurUniformAllocator.Initialize(m_Device, 1104u, uboDescSetDesc))
+            {
+                NORVES_LOG_ERROR("GBufferPass", "ファーの定数アロケータを初期化できませんでした");
+                cleanupFailedInitialization();
                 return false;
             }
         }
@@ -225,6 +358,22 @@ namespace NorvesLib::Core::Rendering
                 NORVES_LOG_ERROR("GBufferPass", "Failed to create default sampler");
                 return false;
             }
+
+            // 水たまりの層は端を固定して線形に標本する。
+            RHI::SamplerDesc puddleSamplerDesc;
+            puddleSamplerDesc.filterMin = RHI::FilterMode::Linear;
+            puddleSamplerDesc.filterMag = RHI::FilterMode::Linear;
+            puddleSamplerDesc.filterMip = RHI::FilterMode::Linear;
+            puddleSamplerDesc.addressU = RHI::TextureAddressMode::Clamp;
+            puddleSamplerDesc.addressV = RHI::TextureAddressMode::Clamp;
+            puddleSamplerDesc.addressW = RHI::TextureAddressMode::Clamp;
+            m_PuddleFieldSampler = m_Device->CreateSampler(puddleSamplerDesc);
+            if (!m_PuddleFieldSampler)
+            {
+                NORVES_LOG_ERROR("GBufferPass", "水たまりの層のサンプラーを作れませんでした");
+                cleanupFailedInitialization();
+                return false;
+            }
         }
 
         NORVES_LOG_INFO("GBufferPass", "GBufferPass initialized");
@@ -250,22 +399,34 @@ namespace NorvesLib::Core::Rendering
         m_EmissiveHandle = {};
         m_VelocityHandle = {};
         m_DepthHandle = {};
+        m_PuddleFieldHandle = {};
+        m_PuddleFieldTexture.reset();
         m_GBufferRenderPass.reset();
         m_GBufferFramebuffer.reset();
-        m_SkinnedGBufferPipeline.reset();
-        m_SkinnedGBufferWireframePipeline.reset();
-        m_GBufferPipeline.reset();
+        m_Pipelines.Clear();
+        m_ProgramShaders.clear();
+        m_WarnedPrograms.clear();
+        m_ProgramRegistry = nullptr;
+        m_ProgramRegistryRevision = 0;
+        m_bPipelinesPrepared = false;
+        m_bParallelAttachmentsReady = false;
+        m_bProgramOverlayPrepared = false;
         m_SkinnedGBufferVertexShader.reset();
-        m_GBufferWireframePipeline.reset();
         m_GBufferVertexShader.reset();
         m_GBufferFragmentShader.reset();
+        m_GBufferAlphaClipFragmentShader.reset();
+        m_GBufferCrossfadeFragmentShader.reset();
         m_DefaultWhiteTexture.reset();
         m_DefaultFlatNormalTexture.reset();
         m_DefaultBlackTexture.reset();
         m_DefaultMidGrayTexture.reset();
         m_ConstantGrayTextures.clear();
         m_DefaultLinearSampler.reset();
+        m_PuddleFieldSampler.reset();
         m_UniformAllocator.Shutdown();
+        m_FurUniformAllocator.Shutdown();
+        m_DefaultEnvironmentBuffer.reset();
+        m_DefaultPuddleSurfaceBuffer.reset();
         m_SceneView = nullptr;
         m_SceneRenderer = nullptr;
         m_Device = nullptr;
@@ -298,13 +459,7 @@ namespace NorvesLib::Core::Rendering
         }
 
         // サイズ変更があればGBufferリソースを再作成
-        bool bGBufferPipelinesReady = m_GBufferPipeline != nullptr &&
-                                      m_SkinnedGBufferPipeline != nullptr;
-#if NORVES_BUILD_DEVELOPMENT
-        bGBufferPipelinesReady = bGBufferPipelinesReady &&
-                                 m_GBufferWireframePipeline != nullptr &&
-                                 m_SkinnedGBufferWireframePipeline != nullptr;
-#endif
+        const bool bGBufferResourcesReady = AreGBufferResourcesReady();
 
         if (width != m_CurrentWidth ||
             height != m_CurrentHeight ||
@@ -317,7 +472,7 @@ namespace NorvesLib::Core::Rendering
             !m_DepthTexture ||
             !m_GBufferRenderPass ||
             !m_GBufferFramebuffer ||
-            !bGBufferPipelinesReady)
+            !bGBufferResourcesReady)
         {
             CreateGBufferResources(width, height, context);
         }
@@ -337,11 +492,48 @@ namespace NorvesLib::Core::Rendering
         return VisibilityResolveGeometry::IsSupported(device->GetCapabilities());
     }
 
+    bool GBufferPass::HasOverlayDraws(const ViewRenderContext& context) const
+    {
+        const auto* materials = context.Resources.Materials;
+        if (!materials)
+        {
+            return false;
+        }
+        for (const DrawCommand& command : context.GetActiveOpaqueCommands())
+        {
+            const MaterialResourceData* material = command.Draw.MaterialHandle.IsValid()
+                                                       ? materials->GetData(command.Draw.MaterialHandle)
+                                                       : nullptr;
+            if (IsGBufferOverlayDraw(command, material))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool GBufferPass::IsDrawingSkippedForVisibility(const ViewRenderContext& context) const
+    {
+        return ShouldSkipDraws(context.Device, context.GetActiveDebugMode());
+    }
+
     void GBufferPass::Declare(RenderGraphBuilder &builder)
     {
         const ViewRenderContext *context = builder.GetContext();
+
+        // 読めないフレームは既定のテクスチャを使う。
+        m_PuddleFieldHandle = {};
+        m_PuddleFieldTexture.reset();
+        RGTextureHandle overheadHeightMap;
+        builder.TryReadTexture(RenderGraphResourceNames::OverheadHeightMap, overheadHeightMap,
+                               RHI::ResourceState::ShaderResource);
+        builder.TryReadTexture(RenderGraphResourceNames::WorldFieldPuddleNear, m_PuddleFieldHandle,
+                               RHI::ResourceState::ShaderResource);
         m_bConstantTexturesPrepared = false;
+        m_bPipelinesPrepared = false;
+        m_bParallelAttachmentsReady = false;
         m_bHasSkinnedDraws = false;
+        m_bProgramOverlayPrepared = false;
         if (context)
         {
             for (const DrawCommand& command : context->GetActiveOpaqueCommands())
@@ -380,7 +572,7 @@ namespace NorvesLib::Core::Rendering
         RGTextureDesc albedoDesc = RGTextureDesc::RenderTarget(width, height, m_Settings.AlbedoFormat, "GBuffer_Albedo");
         albedoDesc.Usage = albedoDesc.Usage | resolveWriteUsage;
         RGTextureDesc normalDesc = RGTextureDesc::RenderTarget(width, height, m_Settings.NormalFormat, "GBuffer_Normal");
-        normalDesc.Usage = normalDesc.Usage | resolveWriteUsage;
+        normalDesc.Usage = normalDesc.Usage | resolveWriteUsage | RHI::ResourceUsage::TransferSrc;
 
         m_AlbedoHandle = builder.WriteTextureAttachment(
             RenderGraphResourceNames::GBufferAlbedo,
@@ -402,7 +594,7 @@ namespace NorvesLib::Core::Rendering
 
         RGTextureDesc materialDesc =
             RGTextureDesc::RenderTarget(width, height, m_Settings.MaterialFormat, "GBuffer_Material");
-        materialDesc.Usage = materialDesc.Usage | resolveWriteUsage;
+        materialDesc.Usage = materialDesc.Usage | resolveWriteUsage | RHI::ResourceUsage::TransferSrc;
         m_MaterialHandle = builder.WriteTextureAttachment(
             RenderGraphResourceNames::GBufferMaterial,
             materialDesc,
@@ -413,7 +605,7 @@ namespace NorvesLib::Core::Rendering
             RHI::ResourceState::ShaderResource);
 
         RGTextureDesc emissiveDesc = RGTextureDesc::RenderTarget(width, height, m_Settings.EmissiveFormat, "GBuffer_Emissive");
-        emissiveDesc.Usage = emissiveDesc.Usage | resolveWriteUsage;
+        emissiveDesc.Usage = emissiveDesc.Usage | resolveWriteUsage | RHI::ResourceUsage::TransferSrc;
         m_EmissiveHandle = builder.WriteTextureAttachment(
             RenderGraphResourceNames::GBufferEmissive,
             emissiveDesc,
@@ -452,6 +644,16 @@ namespace NorvesLib::Core::Rendering
 
     void GBufferPass::Execute(RenderGraphResources &resources, ViewRenderContext &context)
     {
+        if (!m_bPipelinesPrepared)
+        {
+            // 準備段を経ない直列の記録では、ここで水たまりの層を決める。
+            m_PuddleFieldTexture = m_PuddleFieldHandle.IsValid() ? resources.GetTexture(m_PuddleFieldHandle) : RHI::TexturePtr{};
+        }
+        // 並列の準備に失敗したとき、作業スレッドで資源や表の作成を再試行しない。
+        if (m_bPipelinesPrepared && !m_bParallelAttachmentsReady)
+        {
+            return;
+        }
         if (!m_bInitialized)
         {
             if (!Initialize(context))
@@ -474,21 +676,34 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
-        if (!PrepareGBufferAttachments(albedo->GetWidth(),
-                                       albedo->GetHeight(),
-                                       albedo,
-                                       normal,
-                                       material,
-                                       emissive,
-                                       velocity,
-                                       depth,
-                                       true))
+        if (m_bPipelinesPrepared)
+        {
+            // 準備段と異なる添付先なら、作業スレッドで表や render pass を作り直さず描画を飛ばす。
+            if (albedo.get() != m_AlbedoTexture.get() || normal.get() != m_NormalTexture.get() ||
+                material.get() != m_MaterialTexture.get() || emissive.get() != m_EmissiveTexture.get() ||
+                velocity.get() != m_VelocityTexture.get() || depth.get() != m_DepthTexture.get())
+            {
+                NORVES_LOG_WARNING("GBufferPass", "並列記録の準備後に添付先が変わったため描画を飛ばします");
+                return;
+            }
+        }
+        else if (!PrepareGBufferAttachments(albedo->GetWidth(),
+                                            albedo->GetHeight(),
+                                            albedo,
+                                            normal,
+                                            material,
+                                            emissive,
+                                            velocity,
+                                            depth,
+                                            true))
         {
             return;
         }
 
-        Execute(context);
+        ExecuteWithPuddleField(context, m_PuddleFieldTexture);
         m_bConstantTexturesPrepared = false;
+        m_bPipelinesPrepared = false;
+        m_bParallelAttachmentsReady = false;
     }
 
     bool GBufferPass::DeclaresAllLayoutChanges() const
@@ -502,18 +717,23 @@ namespace NorvesLib::Core::Rendering
 
     RGRecordPolicy GBufferPass::GetRecordPolicy() const
     {
-        // Execute は区間の借りる口から定数と記述子を借りて描画を積むだけ（材質の灰色テクスチャは準備段で作る）。
+        // Execute は区間の借りる口から定数と記述子を借りて描画を積むだけ（灰色テクスチャとパイプラインは準備段で作る）。
         // スキンの描画は共有のパレットの記録へ書くので、あるフレームは直列で記録する
         return DeclaresAllLayoutChanges() && !m_bHasSkinnedDraws ? RGRecordPolicy::Parallel : RGRecordPolicy::Serial;
     }
 
     void GBufferPass::PrepareParallelRecord(RenderGraphResources& resources, ViewRenderContext& context)
     {
+        // 記録前に層を決め、GBuffer と重ね描きの並列記録ではどちらも読むだけにする。
+        m_PuddleFieldTexture = m_PuddleFieldHandle.IsValid() ? resources.GetTexture(m_PuddleFieldHandle) : RHI::TexturePtr{};
+        m_bPipelinesPrepared = false;
+        m_bParallelAttachmentsReady = false;
         if (!m_bInitialized && !Initialize(context))
         {
+            m_bPipelinesPrepared = true;
             return;
         }
-        // 出力が変わったフレームの render pass・framebuffer の作り直しを先に済ませる（Execute は同じなら何も作らない）
+        // 出力が変わったフレームの render pass・framebuffer の作り直しを先に済ませる。
         RHI::TexturePtr albedo = resources.GetTexture(m_AlbedoHandle);
         RHI::TexturePtr normal = resources.GetTexture(m_NormalHandle);
         RHI::TexturePtr material = resources.GetTexture(m_MaterialHandle);
@@ -522,18 +742,35 @@ namespace NorvesLib::Core::Rendering
         RHI::TexturePtr depth = resources.GetTexture(m_DepthHandle);
         if (albedo && normal && material && emissive && velocity && depth)
         {
-            PrepareGBufferAttachments(albedo->GetWidth(), albedo->GetHeight(), albedo, normal, material, emissive,
-                                      velocity, depth, true);
+            m_bParallelAttachmentsReady =
+                PrepareGBufferAttachments(albedo->GetWidth(), albedo->GetHeight(), albedo, normal, material, emissive,
+                                          velocity, depth, true);
         }
-        PrepareConstantMaterialTextures(context);
-        m_bConstantTexturesPrepared = true;
+        if (m_bParallelAttachmentsReady)
+        {
+            RefreshGBufferPrograms();
+            for (const DrawCommand& command : context.GetActiveOpaqueCommands())
+            {
+                const MaterialResourceData* materialData =
+                    context.Resources.Materials && command.Draw.MaterialHandle.IsValid()
+                        ? context.Resources.Materials->GetData(command.Draw.MaterialHandle)
+                        : nullptr;
+                GetGBufferPipeline(context, materialData, command.Draw.PayloadKind == DrawPayloadKind::Skinned,
+                                   ResolveGBufferDrawOpacity(command), command.Draw.bLodCrossfade,
+                                   ResolveGBufferProgramOverride(command));
+            }
+            PrepareConstantMaterialTextures(context);
+            m_bConstantTexturesPrepared = true;
+        }
+        // 以後の Execute は表を読むだけにする。準備失敗時も作業スレッドで再試行しない。
+        m_bPipelinesPrepared = true;
     }
 
-    void GBufferPass::PrepareConstantMaterialTextures(const ViewRenderContext& context)
+    void GBufferPass::PrepareConstantMaterialTextures(const ViewRenderContext& context, bool bOverlayOnly)
     {
         // Execute の BuildMaterialDescriptor と同じ条件（スカラー値があり、その枠のテクスチャが無い）で作る
         const auto* materials = context.Resources.Materials;
-        if (!materials || ShouldSkipDraws(context.Device, context.GetActiveDebugMode()))
+        if (!materials || (!bOverlayOnly && ShouldSkipDraws(context.Device, context.GetActiveDebugMode())))
         {
             return;
         }
@@ -546,9 +783,23 @@ namespace NorvesLib::Core::Rendering
                 continue;
             }
             const auto* matData = materials->GetData(materialHandle);
-            if (!matData)
+            if (!matData || (bOverlayOnly && !IsGBufferOverlayDraw(command, matData)))
             {
                 continue;
+            }
+            if (IsFurShellDraw(command))
+            {
+                bool bWireframe = false;
+#if NORVES_BUILD_DEVELOPMENT
+                bWireframe = context.GetActiveDebugMode() == DebugViewMode::Wireframe;
+#endif
+                GBufferPipelineKey furKey = MakeGBufferPipelineKey(matData, true, bWireframe,
+                                                                    ResolveGBufferDrawOpacity(command));
+                furKey.Program = MakeGBufferProgramId(FurShellGBufferProgramName);
+                if (m_Pipelines.Find(furKey))
+                {
+                    continue;
+                }
             }
             if (matData->Metallic >= 0.0f && !matData->MetallicTexture.IsValid())
             {
@@ -563,23 +814,27 @@ namespace NorvesLib::Core::Rendering
 
     void GBufferPass::Execute(ViewRenderContext &context)
     {
+        ExecuteWithPuddleField(context, RHI::TexturePtr{});
+    }
+
+    void GBufferPass::ExecuteWithPuddleField(ViewRenderContext &context, const RHI::TexturePtr& puddleField)
+    {
         if (!context.CommandList)
         {
             return;
         }
 
-        bool bGBufferPipelinesReady = m_GBufferPipeline != nullptr &&
-                                      m_SkinnedGBufferPipeline != nullptr;
-#if NORVES_BUILD_DEVELOPMENT
-        bGBufferPipelinesReady = bGBufferPipelinesReady &&
-                                 m_GBufferWireframePipeline != nullptr &&
-                                 m_SkinnedGBufferWireframePipeline != nullptr;
-#endif
+        const bool bGBufferResourcesReady = AreGBufferResourcesReady();
 
-        if (!m_GBufferRenderPass || !m_GBufferFramebuffer || !bGBufferPipelinesReady)
+        if (!m_GBufferRenderPass || !m_GBufferFramebuffer || !bGBufferResourcesReady)
         {
-            NORVES_LOG_WARNING("GBufferPass", "GBuffer resources not ready, skipping");
+            NORVES_LOG_WARNING("GBufferPass", "GBuffer の準備ができていないため描画を飛ばします");
             return;
+        }
+
+        if (!m_bPipelinesPrepared)
+        {
+            RefreshGBufferPrograms();
         }
 
         // SharedResourceRegistry は legacy/fallback bridge の互換経路でのみ公開する。
@@ -623,6 +878,76 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
+        RecordGBufferDraws(context, m_GBufferRenderPass, m_GBufferFramebuffer, DrawSelection::All, puddleField);
+    }
+
+    void GBufferPass::PrepareProgramOverlay(const ViewRenderContext& context)
+    {
+        m_bProgramOverlayPrepared = false;
+        if (!m_bInitialized || !context.Resources.Materials)
+        {
+            return;
+        }
+        if (!m_GBufferRenderPass || !m_bRenderPassUsesRenderGraphInitialStates)
+        {
+            // グラフのテクスチャが確保される前でも、設定された形式で互換の render pass を用意できる。
+            const RHI::TexturePtr empty;
+            const RenderPassSignature signature = CreateGBufferRenderPassSignature(
+                ResolveGBufferWidth(context), ResolveGBufferHeight(context), empty, empty, empty, empty, empty, empty, true);
+            if (!EnsureGBufferRenderPass(signature))
+            {
+                return;
+            }
+        }
+        if (!AreGBufferResourcesReady())
+        {
+            return;
+        }
+        RefreshGBufferPrograms();
+        for (const DrawCommand& command : context.GetActiveOpaqueCommands())
+        {
+            const MaterialResourceData* material = command.Draw.MaterialHandle.IsValid()
+                                                       ? context.Resources.Materials->GetData(command.Draw.MaterialHandle)
+                                                       : nullptr;
+            if (IsGBufferOverlayDraw(command, material))
+            {
+                GetGBufferPipeline(context, material, command.Draw.PayloadKind == DrawPayloadKind::Skinned,
+                                   ResolveGBufferDrawOpacity(command), command.Draw.bLodCrossfade,
+                                   ResolveGBufferProgramOverride(command));
+            }
+        }
+        PrepareConstantMaterialTextures(context, true);
+        m_bProgramOverlayPrepared = true;
+    }
+
+    void GBufferPass::RecordProgramOverlay(ViewRenderContext& context,
+                                           const RHI::RenderPassPtr& renderPass,
+                                           const RHI::FramebufferPtr& framebuffer)
+    {
+        if (!m_bProgramOverlayPrepared || !renderPass || !framebuffer || !context.CommandList ||
+            !m_SceneRenderer || !context.Resources.Materials || !context.Resources.Textures ||
+            (!context.Resources.Meshes && !context.SkinnedMeshes))
+        {
+            return;
+        }
+        // 記録中は準備した表とテクスチャを読むだけにする。
+        m_bConstantTexturesPrepared = true;
+        RecordGBufferDraws(context, renderPass, framebuffer, DrawSelection::OverlayOnly, m_PuddleFieldTexture);
+        m_bConstantTexturesPrepared = false;
+    }
+
+    void GBufferPass::RecordGBufferDraws(ViewRenderContext& context,
+                                         const RHI::RenderPassPtr& renderPass,
+                                         const RHI::FramebufferPtr& framebuffer,
+                                         DrawSelection selection,
+                                         const RHI::TexturePtr& puddleField)
+    {
+        const DrawCommandView opaqueCommands = context.GetActiveOpaqueCommands();
+        auto* materials = context.Resources.Materials;
+        auto* textures = context.Resources.Textures;
+        auto* meshes = context.Resources.Meshes;
+        const RHI::Viewport viewport = context.GetActiveLocalViewport();
+        const RHI::ScissorRect scissor = context.GetActiveLocalScissor();
         const uint64_t instanceDataSize64 = context.InstanceDataBuffer
                                                 ? context.InstanceDataBuffer->GetSize()
                                                 : 0;
@@ -643,6 +968,12 @@ namespace NorvesLib::Core::Rendering
             cameraConstants =
                 CameraViewConstants::BuildForDevice(*activeCamera, context.GetActiveAspectRatio(), context.Device);
             cameraConstants.CopyCameraPosition(cameraPos);
+        }
+
+        SkinnedViewFrustum skinnedViewFrustum;
+        if (activeCamera && context.SnapshotScene && context.SnapshotScene->bSkinnedViewCulling)
+        {
+            skinnedViewFrustum = MakeSkinnedViewFrustum(cameraConstants.ViewProjectionMatrix);
         }
 
         const CameraProxy *previousCamera = context.GetPreviousCamera();
@@ -667,9 +998,41 @@ namespace NorvesLib::Core::Rendering
             float emissiveChromaticityAndLuminanceNits[4];
             float pomParams[4];     // x=heightScale, y=hasHeightMap(0 or 1), z=ORMの1枚を metallic の枠に張ったか(0 or 1), w=法線が2チャンネルか(0 or 1)
             float frameParams[4]; // x=前フレームカメラ履歴の有効フラグ, y=発光に掛けるプリエクスポージャ, z=材質のテクスチャが sparse（VT）か（1/0）, w=VT のフィードバックのパラメータ（アルベド。0 は書かない）
-            float vtFeedbackParams[4]; // VT のフィードバックのパラメータ: x=法線, y=ORM（metallic の枠）, z=高さ（0 は書かない）, w=鏡面の無い材質か（1/0。GBuffer の材質の A へ書く）
+            float vtFeedbackParams[4]; // VT のフィードバックのパラメータ: x=法線, y=ORM（metallic の枠）, z=高さ（0 は書かない）, w=鏡面の無い材質か（1/0。gbuffer.frag が > 0.5 を判定し、Normal.w の DIFFUSE_ONLY の受け手の印へ変換）
+            float shadingParams[4]; // 材質の値。スキンではインスタンスの値を重ねる。負は未指定。
+            float shadingModel[4]; // x=GBuffer の ID、y=cutoff、z=切り抜き方式（0/1/2）、w=Hash の位相
+            float vertexAnimInstanceParams[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
+            float vertexAnimTime[4];
+            float specularAAParams[4]; // x=鏡面の AA の強さ、y=NormalScale、z=材質のテクスチャの印（1=発光テクスチャ、2=NormalScale）、w=予約の 0
+            float vertexAnimMaterial0[4];
+            float vertexAnimMaterial1[4];
+            ViewClearanceGpuData viewClearance;
+            float dissolveEdge[4]; // rgb=縁の色、a=縁の発光輝度
+            float dissolveSweep[4]; // xyz=掃引の向き、w=掃引の強さ
+            float dissolveParams[4]; // x=有効の印、y=ノイズのスケール、z=縁の幅、w=ディザの幅
+            uint32_t dissolveProtectBones[4]; // 保護する骨のビットの組
         };
-        static_assert(sizeof(PerObjectUBO) == 336u, "UBO_SIZE（Initialize のアロケータの大きさ）と合わせる");
+        static_assert(offsetof(PerObjectUBO, vertexAnimInstanceParams) == 368u);
+        static_assert(offsetof(PerObjectUBO, vertexAnimTime) == 384u);
+        static_assert(offsetof(PerObjectUBO, specularAAParams) == 400u);
+        static_assert(offsetof(PerObjectUBO, vertexAnimMaterial0) == 416u);
+        static_assert(offsetof(PerObjectUBO, vertexAnimMaterial1) == 432u);
+        static_assert(offsetof(PerObjectUBO, viewClearance) == 448u);
+        static_assert(offsetof(PerObjectUBO, dissolveEdge) == 512u);
+        static_assert(offsetof(PerObjectUBO, dissolveSweep) == 528u);
+        static_assert(offsetof(PerObjectUBO, dissolveParams) == 544u);
+        static_assert(offsetof(PerObjectUBO, dissolveProtectBones) == 560u);
+        static_assert(sizeof(PerObjectUBO) == 576u, "UBO_SIZE（Initialize のアロケータの大きさ）と合わせる");
+
+        struct FurPerObjectUBO
+        {
+            PerObjectUBO Object;
+            FurMaterialGpuParams Material;
+            FurShellDrawGpuParams Draw;
+        };
+        static_assert(offsetof(FurPerObjectUBO, Material) == 576u);
+        static_assert(offsetof(FurPerObjectUBO, Draw) == 1072u);
+        static_assert(sizeof(FurPerObjectUBO) == 1104u);
 
         // ビュー・プロジェクション行列を事前変換
         float viewData[16];
@@ -681,7 +1044,21 @@ namespace NorvesLib::Core::Rendering
         previousCameraConstants.CopyShaderView(previousViewData);
         previousCameraConstants.CopyShaderProjection(previousProjData);
 
+        ViewClearanceGpuData occluderViewClearance{};
+        if (activeCamera)
+        {
+            const bool bApply = activeCamera->ViewClearance.bAffectOccluders;
+            occluderViewClearance = MakeViewClearanceGpuData(activeCamera->ViewClearance, bApply);
+            if (occluderViewClearance.Control[1] != 0.0f)
+            {
+                occluderViewClearance.Control[2] = static_cast<float>(context.FrameNumber % 64u);
+            }
+        }
+
         PerObjectUBO frameTemplate{};
+        MakeSpecularAAConstants(frameTemplate.specularAAParams);
+        MakeVertexAnimationTimeConstants(context.ExtensionFrame, context.bVertexAnimationTestDisplacement,
+                                         frameTemplate.vertexAnimTime);
         std::memcpy(frameTemplate.view, viewData, sizeof(viewData));
         std::memcpy(frameTemplate.projection, projData, sizeof(projData));
         std::memcpy(frameTemplate.previousView, previousViewData, sizeof(previousViewData));
@@ -691,13 +1068,43 @@ namespace NorvesLib::Core::Rendering
         // 発光はプリエクスポージャ後の値で GBuffer_Emissive（RGBA16F）へ書く。LightingPass は同じ値を使う。
         frameTemplate.frameParams[1] = ResolveSceneColorPreExposure(activeCamera);
 
+        // 風の定数を記録ごとに一度借り、すべての材質の記述子で共有する。
+        struct VertexAnimationWindFrame
+        {
+            float windA[4];
+            float windB[4];
+        };
+        static_assert(sizeof(VertexAnimationWindFrame) == 32u);
+        // フレームの持ち主が無いときや借りられないときは、未束縛のまま描かない。
+        if (!context.FrameResources)
+        {
+            return;
+        }
+        VertexAnimationWindFrame windFrame{};
+        PackVertexAnimationWindConstants(context.Wind, windFrame.windA, windFrame.windB);
+        const FrameUploadAllocation windAllocation = context.FrameResources->AllocateConstants(windFrame);
+        if (!windAllocation.IsValid())
+        {
+            return;
+        }
+
         auto gBufferCommands = MakeShared<Container::VariableArray<DrawCommand>>();
 
         // VT の要求を書く先（このフレームのバッファ。対応しないデバイスでは null で、シェーダーに binding は入らない）
         const TextureResources::VirtualTextureFeedbackTarget feedbackTarget = textures->GetVirtualTextureFeedbackTarget();
 
-        // Execute の中だけで使う（記述子はビュー・フレームの定数を含む。借りた記述子はこのフレームの回収まで使える）
-        Container::UnorderedMap<uint64_t, RHI::DescriptorSetPtr> materialDescriptorCache;
+        // この記録の中だけで使う（記述子はビュー・フレームの定数と Hash の位相を含み、次の記録へ持ち越さない）
+        // 材質 ID と発光テクスチャ ID の組で記述子を共有する。
+        using MaterialTextureDescriptorCache = Container::UnorderedMap<uint64_t, RHI::DescriptorSetPtr>;
+        Container::UnorderedMap<uint64_t, MaterialTextureDescriptorCache> materialDescriptorCache;
+        // 共有の切れ端は読み取りだけ。無いときも現在の記録の口から借り、パスの共有状態へ保存しない。
+        const FrameUploadAllocation environmentConstants = AcquireEnvironmentConstants(context);
+        const FrameUploadAllocation puddleSurfaceConstants = AcquirePuddleSurfaceConstants(context);
+        const bool bOverheadUsable = IsOverheadHeightMapUsable(context);
+        const RHI::TexturePtr overheadTexture = bOverheadUsable ? context.OverheadHeightMap.Texture : m_DefaultBlackTexture;
+        const RHI::SamplerPtr overheadSampler = bOverheadUsable && context.OverheadHeightMap.Sampler
+                                                    ? context.OverheadHeightMap.Sampler : m_PuddleFieldSampler;
+        const RHI::TexturePtr puddleTexture = puddleField ? puddleField : m_DefaultBlackTexture;
         const bool bMaterialDescriptorCacheEnabled = IsMaterialDescriptorCacheEnabled();
 
         auto ResolveTexture = [&](TextureHandle handle, const RHI::TexturePtr& defaultTex) -> RHI::TexturePtr
@@ -716,13 +1123,22 @@ namespace NorvesLib::Core::Rendering
         auto BuildMaterialDescriptor = [&](const DrawCommand& command) -> RHI::DescriptorSetPtr
         {
             const uint64_t materialKey = command.Draw.MaterialHandle.Id;
-            auto allocation = m_UniformAllocator.Allocate(context.FrameResources);
+            const bool bFurShell = IsFurShellDraw(command);
+            auto allocation = (bFurShell ? m_FurUniformAllocator : m_UniformAllocator).Allocate(context.FrameResources);
             if (!allocation.UniformBuffer)
             {
                 return nullptr;
             }
 
             PerObjectUBO uboData = frameTemplate;
+            for (uint32_t i = 0; i < ShadingParamCount; ++i)
+            {
+                uboData.shadingParams[i] = -1.0f;
+            }
+            uboData.shadingModel[0] = static_cast<float>(ToGBufferShadingModelId(ShadingModel::DefaultLit));
+            uboData.shadingModel[1] = 0.0f;
+            uboData.shadingModel[2] = 0.0f;
+            uboData.shadingModel[3] = 0.0f;
 
             TextureHandle matAlbedo;
             TextureHandle matNormal;
@@ -731,6 +1147,8 @@ namespace NorvesLib::Core::Rendering
             TextureHandle matAO;
             TextureHandle matORM;
             TextureHandle matHeight;
+            TextureHandle matEmissive;
+            float matNormalScale = 1.0f;
             bool bMatNormalTwoChannel = false;
             float matHeightScale = 0.05f;
             float matMetallicValue = -1.0f;
@@ -743,18 +1161,24 @@ namespace NorvesLib::Core::Rendering
 
             MaterialHandle materialHandle;
             materialHandle.Id = materialKey;
+            const float opacity = ResolveGBufferDrawOpacity(command);
+            const MaterialResourceData* matData = nullptr;
             if (materialHandle.IsValid() && materials)
             {
-                const auto* matData = materials->GetData(materialHandle);
+                matData = materials->GetData(materialHandle);
                 if (matData)
                 {
                     matAlbedo = matData->AlbedoTexture;
+                    PackVertexAnimationMaterialConstants(matData->VertexAnimation,
+                                                         uboData.vertexAnimMaterial0, uboData.vertexAnimMaterial1);
                     matNormal = matData->NormalTexture;
                     matMetallic = matData->MetallicTexture;
                     matRoughness = matData->RoughnessTexture;
                     matAO = matData->AOTexture;
                     matORM = matData->ORMTexture;
                     matHeight = matData->HeightTexture;
+                    matEmissive = matData->EmissiveTexture;
+                    matNormalScale = matData->NormalScale;
                     bMatNormalTwoChannel = matData->bNormalTwoChannel;
                     matHeightScale = matData->HeightScale;
                     matMetallicValue = matData->Metallic;
@@ -764,6 +1188,65 @@ namespace NorvesLib::Core::Rendering
                     matEmissiveChromaticityB = matData->EmissiveColor[2];
                     matEmissiveLuminanceNits = matData->EmissiveLuminanceNits;
                     bMatDiffuseOnly = matData->bDiffuseOnly;
+                    if (matData->bViewClearanceOccluder)
+                    {
+                        uboData.viewClearance = occluderViewClearance;
+                    }
+                    for (uint32_t i = 0; i < ShadingParamCount; ++i)
+                    {
+                        uboData.shadingParams[i] = matData->ShadingParams[i];
+                    }
+                    uboData.shadingModel[0] = static_cast<float>(ToGBufferShadingModelId(matData->Shading));
+                    uboData.shadingModel[1] = matData->AlphaCutoff;
+                    uboData.shadingModel[2] = static_cast<float>(ResolveGBufferAlphaClip(matData, context.bTemporalAAApplied, opacity));
+                    // TAA が掛からないビューでは Hash は Test に落ちるため、位相は使われない。
+                    uboData.shadingModel[3] = static_cast<float>(context.bTemporalAAApplied ? context.TemporalAAJitterIndex : 0u);
+                }
+            }
+
+            if (IsDissolveMaterial(matData))
+            {
+                const DissolveMaterialData& dissolve = matData->Dissolve;
+                for (uint32_t i = 0; i < 3u; ++i)
+                {
+                    uboData.dissolveEdge[i] = dissolve.EdgeColor[i];
+                    uboData.dissolveSweep[i] = dissolve.Direction[i];
+                }
+                uboData.dissolveEdge[3] = std::min(dissolve.EdgeEmissiveNits, DissolveEdgeEmissiveNitsMax);
+                uboData.dissolveSweep[3] = dissolve.DirectionBias;
+                uboData.dissolveParams[0] = 1.0f;
+                uboData.dissolveParams[1] = dissolve.NoiseScale;
+                uboData.dissolveParams[2] = dissolve.EdgeWidth;
+                uboData.dissolveParams[3] = context.bTemporalAAApplied ? 0.0f : DissolveNoTemporalAADitherWidth;
+                for (uint32_t i = 0; i < DissolveProtectBoneWordCount; ++i)
+                {
+                    uboData.dissolveProtectBones[i] = dissolve.ProtectBoneGroup[i];
+                }
+            }
+
+            // スキンの記述子は描画ごとに作るため、インスタンス指定だけをここで重ねる。
+            if (command.Draw.PayloadKind == DrawPayloadKind::Skinned)
+            {
+                for (uint32_t i = 0; i < ShadingParamCount; ++i)
+                {
+                    uboData.vertexAnimInstanceParams[i] = command.Draw.ShadingParams[i];
+                    if (command.Draw.ShadingParams[i] >= 0.0f)
+                    {
+                        uboData.shadingParams[i] = command.Draw.ShadingParams[i];
+                    }
+                }
+            }
+
+            if (IsSkinnedGhostOpacity(opacity))
+            {
+                // インスタンスの指定を重ねた被覆率に残像の不透明度を掛ける。未指定は 1 とする。
+                const float coverage = uboData.shadingParams[3] >= 0.0f ? uboData.shadingParams[3] : 1.0f;
+                uboData.shadingParams[3] = coverage * opacity;
+                if (!matData)
+                {
+                    uboData.shadingModel[1] = MaterialResourceData{}.AlphaCutoff;
+                    uboData.shadingModel[2] = static_cast<float>(ResolveGBufferAlphaClip(matData, context.bTemporalAAApplied, opacity));
+                    uboData.shadingModel[3] = static_cast<float>(context.bTemporalAAApplied ? context.TemporalAAJitterIndex : 0u);
                 }
             }
 
@@ -772,11 +1255,20 @@ namespace NorvesLib::Core::Rendering
             uboData.emissiveChromaticityAndLuminanceNits[2] = matEmissiveChromaticityB;
             uboData.emissiveChromaticityAndLuminanceNits[3] = matEmissiveLuminanceNits;
 
+            const uint32_t materialTextureFlags =
+                (matEmissive.IsValid() && matEmissiveLuminanceNits > 0.0f ? 1u : 0u) |
+                (matNormalScale != 1.0f ? 2u : 0u);
+            if (materialTextureFlags != 0u)
+            {
+                uboData.specularAAParams[1] = matNormalScale;
+                uboData.specularAAParams[2] = static_cast<float>(materialTextureFlags);
+            }
+
             uboData.pomParams[0] = matHeightScale;
             uboData.pomParams[1] = matHeight.IsValid() ? 1.0f : 0.0f;
             // ORM は metallic の枠に張り、シェーダーへフラグで伝える（descriptor の binding は増やさない）。
             // texture が解決できないときは別々の枠（既定値）の経路へ落とす。
-            RHI::TexturePtr ormTex = ResolveTexture(matORM, nullptr);
+            RHI::TexturePtr ormTex = bFurShell ? nullptr : ResolveTexture(matORM, nullptr);
             uboData.pomParams[2] = ormTex ? 1.0f : 0.0f;
             uboData.pomParams[3] = bMatNormalTwoChannel ? 1.0f : 0.0f;
 
@@ -784,7 +1276,7 @@ namespace NorvesLib::Core::Rendering
             RHI::TexturePtr normalTex = ResolveTexture(matNormal, m_DefaultFlatNormalTexture);
             // テクスチャが無く材質のスカラー値があるときは、その値の 1x1 テクスチャを既定値の代わりに使う。
             RHI::TexturePtr metallicDefault = m_DefaultBlackTexture;
-            if (matMetallicValue >= 0.0f && !matMetallic.IsValid())
+            if (!bFurShell && matMetallicValue >= 0.0f && !matMetallic.IsValid())
             {
                 if (RHI::TexturePtr constantTexture = GetOrCreateConstantGrayTexture(matMetallicValue))
                 {
@@ -792,16 +1284,34 @@ namespace NorvesLib::Core::Rendering
                 }
             }
             RHI::TexturePtr roughnessDefault = m_DefaultMidGrayTexture;
-            if (matRoughnessValue >= 0.0f && !matRoughness.IsValid())
+            if (!bFurShell && matRoughnessValue >= 0.0f && !matRoughness.IsValid())
             {
                 if (RHI::TexturePtr constantTexture = GetOrCreateConstantGrayTexture(matRoughnessValue))
                 {
                     roughnessDefault = constantTexture;
                 }
             }
-            RHI::TexturePtr metallicTex = ResolveTexture(matMetallic, metallicDefault);
-            RHI::TexturePtr roughnessTex = ResolveTexture(matRoughness, roughnessDefault);
-            RHI::TexturePtr aoTex = ResolveTexture(matAO, m_DefaultWhiteTexture);
+            // テクスチャの読み替えは GR26 が材質ごとのテクスチャの枠を持つまでの暫定。
+            uint32_t furMapMask = 0u;
+            const auto ResolveFurTexture = [&](TextureHandle handle, uint32_t mask,
+                                                const RHI::TexturePtr& defaultTexture) -> RHI::TexturePtr
+            {
+                if (RHI::TexturePtr texture = ResolveTexture(handle, nullptr))
+                {
+                    furMapMask |= mask;
+                    return texture;
+                }
+                return defaultTexture;
+            };
+            RHI::TexturePtr metallicTex = bFurShell
+                ? ResolveFurTexture(command.Skinned.Fur->Maps.Length, FurMapMaskLength, metallicDefault)
+                : ResolveTexture(matMetallic, metallicDefault);
+            RHI::TexturePtr roughnessTex = bFurShell
+                ? ResolveFurTexture(command.Skinned.Fur->Maps.Flow, FurMapMaskFlow, roughnessDefault)
+                : ResolveTexture(matRoughness, roughnessDefault);
+            RHI::TexturePtr aoTex = bFurShell
+                ? ResolveFurTexture(command.Skinned.Fur->Maps.DensityClump, FurMapMaskDensityClump, m_DefaultWhiteTexture)
+                : ResolveTexture(matAO, m_DefaultWhiteTexture);
             if (ormTex)
             {
                 // シェーダーは ORM のとき metallic の枠だけを読むが、descriptor の3枠は同じ texture で埋める。
@@ -809,7 +1319,10 @@ namespace NorvesLib::Core::Rendering
                 roughnessTex = ormTex;
                 aoTex = ormTex;
             }
-            RHI::TexturePtr heightTex = ResolveTexture(matHeight, m_DefaultBlackTexture);
+            RHI::TexturePtr heightTex = bFurShell
+                ? ResolveFurTexture(command.Skinned.Fur->Maps.Region, FurMapMaskRegion, m_DefaultBlackTexture)
+                : ResolveTexture(matHeight, m_DefaultBlackTexture);
+            RHI::TexturePtr emissiveTex = ResolveTexture(matEmissive, m_DefaultWhiteTexture);
 
             // 張るテクスチャに sparse（VT）が1枚でもあれば、シェーダーは常駐しないタイルを読まず粗いミップへ逃げる。
             uboData.frameParams[2] =
@@ -825,7 +1338,36 @@ namespace NorvesLib::Core::Rendering
             uboData.vtFeedbackParams[2] = static_cast<float>(
                 ResolveVirtualTextureFeedbackParam(textures, matHeight, heightTex.get(), feedbackTarget));
             uboData.vtFeedbackParams[3] = bMatDiffuseOnly ? 1.0f : 0.0f;
-            allocation.Write(&uboData, sizeof(PerObjectUBO));
+            if (bFurShell)
+            {
+                uboData.pomParams[0] = 0.0f;
+                uboData.pomParams[1] = 0.0f;
+                uboData.shadingModel[0] = static_cast<float>(ToGBufferShadingModelId(ShadingModel::Fur));
+                uboData.shadingModel[1] = 0.5f;
+                uboData.shadingModel[2] = static_cast<float>(context.bTemporalAAApplied ? GBufferAlphaClip::Hash
+                                                                                     : GBufferAlphaClip::Test);
+                uboData.shadingModel[3] = static_cast<float>(context.bTemporalAAApplied ? context.TemporalAAJitterIndex : 0u);
+                // ファーのフィードバックはアルベドだけ。ほかの枠はファー専用のマップとして読む。
+                uboData.vtFeedbackParams[0] = 0.0f;
+                uboData.vtFeedbackParams[1] = 0.0f;
+                uboData.vtFeedbackParams[2] = 0.0f;
+                uboData.vtFeedbackParams[3] = 0.0f;
+                FurPerObjectUBO furUbo{};
+                furUbo.Object = uboData;
+                furUbo.Material = PackFurMaterialGpuParams(*command.Skinned.Fur,
+                                                          std::max(uboData.shadingParams[0], 0.0f));
+                // 解決できなかったマップは、既定テクスチャを束縛しても有効の印を立てない。
+                furUbo.Material.Counts[2] &= furMapMask;
+                furUbo.Draw.Shell[0] = static_cast<float>(command.Skinned.ShellCount);
+                furUbo.Draw.Shell[1] = command.Skinned.LastShellFraction;
+                furUbo.Draw.Shell[2] = static_cast<float>(command.Skinned.ShellCount - 1u) + command.Skinned.LastShellFraction;
+                furUbo.Draw.Shell[3] = matRoughnessValue >= 0.0f ? matRoughnessValue : 0.5f;
+                allocation.Write(&furUbo, sizeof(furUbo));
+            }
+            else
+            {
+                allocation.Write(&uboData, sizeof(PerObjectUBO));
+            }
 
             allocation.DescriptorSet->BindTexture(1, albedoTex);
             allocation.DescriptorSet->BindSampler(1, m_DefaultLinearSampler);
@@ -839,6 +1381,8 @@ namespace NorvesLib::Core::Rendering
             allocation.DescriptorSet->BindSampler(5, m_DefaultLinearSampler);
             allocation.DescriptorSet->BindTexture(6, heightTex);
             allocation.DescriptorSet->BindSampler(6, m_DefaultLinearSampler);
+            allocation.DescriptorSet->BindTexture(EmissiveTextureBindingIndex, emissiveTex);
+            allocation.DescriptorSet->BindSampler(EmissiveTextureBindingIndex, m_DefaultLinearSampler);
             if (command.Draw.PayloadKind == DrawPayloadKind::Skinned)
             {
                 allocation.DescriptorSet->BindStorageBuffer(8,
@@ -865,59 +1409,143 @@ namespace NorvesLib::Core::Rendering
             {
                 return nullptr;
             }
+            if (environmentConstants.IsValid())
+            {
+                allocation.DescriptorSet->BindConstantBuffer(EnvironmentBindingIndex, environmentConstants.Buffer,
+                                                              environmentConstants.GetOffset32(), environmentConstants.GetSize32());
+            }
+            else
+            {
+                allocation.DescriptorSet->BindConstantBuffer(EnvironmentBindingIndex, m_DefaultEnvironmentBuffer,
+                                                              0, sizeof(GPUEnvironmentParams));
+            }
+            if (puddleSurfaceConstants.IsValid())
+            {
+                allocation.DescriptorSet->BindConstantBuffer(PuddleSurfaceBindingIndex, puddleSurfaceConstants.Buffer,
+                                                              puddleSurfaceConstants.GetOffset32(), puddleSurfaceConstants.GetSize32());
+            }
+            else
+            {
+                allocation.DescriptorSet->BindConstantBuffer(PuddleSurfaceBindingIndex, m_DefaultPuddleSurfaceBuffer,
+                                                              0, sizeof(PuddleSurfaceGpuParams));
+            }
+            allocation.DescriptorSet->BindTexture(OverheadHeightMapBindingIndex, overheadTexture);
+            allocation.DescriptorSet->BindSampler(OverheadHeightMapBindingIndex, overheadSampler);
+            allocation.DescriptorSet->BindTexture(PuddleFieldBindingIndex, puddleTexture);
+            allocation.DescriptorSet->BindSampler(PuddleFieldBindingIndex, m_PuddleFieldSampler);
             BindVirtualTextureFeedback(*allocation.DescriptorSet, VirtualTextureFeedbackBindingIndex, feedbackTarget);
+            allocation.DescriptorSet->BindConstantBuffer(VertexAnimationWindBindingIndex,
+                                                         windAllocation.Buffer,
+                                                         windAllocation.GetOffset32(),
+                                                         windAllocation.GetSize32());
             allocation.DescriptorSet->Update();
 
             return allocation.DescriptorSet;
         };
 
-        for (const auto& cmd : opaqueCommands)
+        // 同じ種類の並びを保ち、標準の後に重ね描きの材質と段の遷移の描画を積む。
+        bool bAllocationFailed = false;
+        for (uint32_t overlayPass = 0; overlayPass < 2 && !bAllocationFailed; ++overlayPass)
         {
-            DrawCommand drawCommand = cmd;
-            const bool bSkinned = cmd.Draw.PayloadKind == DrawPayloadKind::Skinned;
-            if (bSkinned)
-            {
-                if (!TryPrepareSkinnedCommand(context, cmd, drawCommand))
-                {
-                    continue;
-                }
-            }
-            else if (!context.InstanceDataBuffer || instanceDataSize == 0)
+            if ((selection == DrawSelection::StandardOnly && overlayPass == 1) ||
+                (selection == DrawSelection::OverlayOnly && overlayPass == 0))
             {
                 continue;
             }
-
-            const uint64_t materialKey = drawCommand.Draw.MaterialHandle.Id;
-
-            RHI::DescriptorSetPtr descriptorSet;
-            if (!bSkinned && bMaterialDescriptorCacheEnabled)
+            for (const auto& cmd : opaqueCommands)
             {
-                descriptorSet = ResolveMaterialDescriptor<decltype(materialDescriptorCache), RHI::DescriptorSetPtr>(
-                    materialDescriptorCache,
-                    materialKey,
-                    [&](uint64_t) { return BuildMaterialDescriptor(drawCommand); });
-            }
-            else
-            {
-                descriptorSet = BuildMaterialDescriptor(drawCommand);
-            }
+                const MaterialResourceData* materialData =
+                    materials && cmd.Draw.MaterialHandle.IsValid() ? materials->GetData(cmd.Draw.MaterialHandle) : nullptr;
+                const float opacity = ResolveGBufferDrawOpacity(cmd);
+                const bool bOverlayMaterial =
+                    IsFurShellDraw(cmd) ||
+                    ((m_SceneView || selection == DrawSelection::OverlayOnly || IsSkinnedGhostOpacity(opacity) ||
+                      cmd.Draw.bLodCrossfade) && IsGBufferOverlayDraw(cmd, materialData));
+                if (bOverlayMaterial != (overlayPass == 1))
+                {
+                    continue;
+                }
 
-            if (!descriptorSet)
-            {
-                NORVES_LOG_WARNING("GBufferPass", "UBO allocation failed, skipping remaining objects");
-                break;
-            }
+                DrawCommand drawCommand = cmd;
+                const bool bSkinned = cmd.Draw.PayloadKind == DrawPayloadKind::Skinned;
+                if (bSkinned)
+                {
+                    // ファーは世界の境界を毛の最大長だけ広げ、体の面が視錐台外でも殻が見えれば残す。
+                    Vector3 furCenter = cmd.Draw.WorldMatrix.GetTranslationRow();
+                    if (IsFurShellDraw(cmd) && cmd.Skinned.bHasLocalBounds)
+                    {
+                        AABB worldBounds;
+                        if (ComputeSkinnedWorldBounds(cmd.Skinned.LocalBounds, cmd.Draw.WorldMatrix, worldBounds))
+                        {
+                            furCenter = worldBounds.Center();
+                            const float length = ComputeFurMaxShellLengthMeters(*cmd.Skinned.Fur);
+                            const Vector3 expansion(length, length, length);
+                            worldBounds.Min -= expansion;
+                            worldBounds.Max += expansion;
+                            if (!IsSkinnedBoundsInView(worldBounds, Matrix4x4::Identity, skinnedViewFrustum))
+                            {
+                                continue;
+                            }
+                        }
+                    }
+                    else if (!IsSkinnedDrawInView(cmd, skinnedViewFrustum))
+                    {
+                        continue;
+                    }
+                    if (!TryPrepareSkinnedCommand(context, cmd, drawCommand))
+                    {
+                        continue;
+                    }
+                    if (IsFurShellDraw(drawCommand))
+                    {
+                        const float distance = (furCenter - Vector3(cameraPos[0], cameraPos[1], cameraPos[2])).Length();
+                        const FurShellSelection shells = SelectFurShells(drawCommand.Skinned.Fur->Params, distance);
+                        drawCommand.Skinned.ShellCount = shells.ShellCount;
+                        drawCommand.Skinned.LastShellFraction = shells.LastShellFraction;
+                    }
+                }
+                else
+                {
+                    if (!context.InstanceDataBuffer || instanceDataSize == 0)
+                    {
+                        continue;
+                    }
+                    drawCommand.Pipeline = GetGBufferPipeline(context, materialData, false, 1.0f, cmd.Draw.bLodCrossfade);
+                }
+                if (!drawCommand.Pipeline)
+                {
+                    continue;
+                }
 
-            if (!bSkinned)
-            {
-                drawCommand.Pipeline = SelectGBufferPipeline(context.GetActiveDebugMode());
+                const uint64_t materialKey = drawCommand.Draw.MaterialHandle.Id;
+                RHI::DescriptorSetPtr descriptorSet;
+                if (!bSkinned && bMaterialDescriptorCacheEnabled)
+                {
+                    const uint64_t emissiveTextureKey = materialData ? materialData->EmissiveTexture.Id : 0u;
+                    descriptorSet = ResolveMaterialDescriptor<MaterialTextureDescriptorCache, RHI::DescriptorSetPtr>(
+                        materialDescriptorCache[materialKey],
+                        emissiveTextureKey,
+                        [&](uint64_t) { return BuildMaterialDescriptor(drawCommand); });
+                }
+                else
+                {
+                    descriptorSet = BuildMaterialDescriptor(drawCommand);
+                }
+
+                if (!descriptorSet)
+                {
+                    NORVES_LOG_WARNING("GBufferPass", "UBO の確保に失敗したため残りの描画を飛ばします");
+                    bAllocationFailed = true;
+                    break;
+                }
+
+                drawCommand.DescriptorSet = descriptorSet;
+                drawCommand.DescriptorSetSlot = 0;
+                gBufferCommands->push_back(drawCommand);
             }
-            drawCommand.DescriptorSet = descriptorSet;
-            drawCommand.DescriptorSetSlot = 0;
-            gBufferCommands->push_back(drawCommand);
         }
 
-        EnqueueGBufferGeometryPass(context, gBufferCommands, viewport, scissor, meshes);
+        EnqueueGBufferGeometryPass(context, renderPass, framebuffer, gBufferCommands, viewport, scissor, meshes);
     }
 
     RHI::TexturePtr GBufferPass::GetOrCreateConstantGrayTexture(float value)
@@ -979,6 +1607,8 @@ namespace NorvesLib::Core::Rendering
 
     void GBufferPass::EnqueueGBufferGeometryPass(
         ViewRenderContext &context,
+        const RHI::RenderPassPtr& renderPass,
+        const RHI::FramebufferPtr& framebuffer,
         Container::TSharedPtr<Container::VariableArray<DrawCommand>> drawCommands,
         const RHI::Viewport &viewport,
         const RHI::ScissorRect &scissor,
@@ -989,8 +1619,8 @@ namespace NorvesLib::Core::Rendering
             drawCommands = MakeShared<Container::VariableArray<DrawCommand>>();
         }
 
-        context.EnqueueFrameCommand(FrameCommand::CreateGeometryPass(m_GBufferRenderPass,
-                                                                     m_GBufferFramebuffer,
+        context.EnqueueFrameCommand(FrameCommand::CreateGeometryPass(renderPass,
+                                                                     framebuffer,
                                                                      drawCommands,
                                                                      viewport,
                                                                      scissor,
@@ -1008,6 +1638,8 @@ namespace NorvesLib::Core::Rendering
         }
 
         EnqueueGBufferGeometryPass(context,
+                                   m_GBufferRenderPass,
+                                   m_GBufferFramebuffer,
                                    MakeShared<Container::VariableArray<DrawCommand>>(),
                                    viewport,
                                    scissor,
@@ -1032,12 +1664,18 @@ namespace NorvesLib::Core::Rendering
         // ========================================
         m_AlbedoTexture = m_Device->CreateTexture(
             RHI::TextureDesc::RenderTarget(width, height, m_Settings.AlbedoFormat, "GBuffer_Albedo"));
-        m_NormalTexture = m_Device->CreateTexture(
-            RHI::TextureDesc::RenderTarget(width, height, m_Settings.NormalFormat, "GBuffer_Normal"));
-        m_MaterialTexture = m_Device->CreateTexture(
-            RHI::TextureDesc::RenderTarget(width, height, m_Settings.MaterialFormat, "GBuffer_Material"));
-        m_EmissiveTexture = m_Device->CreateTexture(
-            RHI::TextureDesc::RenderTarget(width, height, m_Settings.EmissiveFormat, "GBuffer_Emissive"));
+        RHI::TextureDesc normalDesc =
+            RHI::TextureDesc::RenderTarget(width, height, m_Settings.NormalFormat, "GBuffer_Normal");
+        normalDesc.Usage = normalDesc.Usage | RHI::ResourceUsage::TransferSrc;
+        m_NormalTexture = m_Device->CreateTexture(normalDesc);
+        RHI::TextureDesc materialDesc =
+            RHI::TextureDesc::RenderTarget(width, height, m_Settings.MaterialFormat, "GBuffer_Material");
+        materialDesc.Usage = materialDesc.Usage | RHI::ResourceUsage::TransferSrc;
+        m_MaterialTexture = m_Device->CreateTexture(materialDesc);
+        RHI::TextureDesc emissiveDesc =
+            RHI::TextureDesc::RenderTarget(width, height, m_Settings.EmissiveFormat, "GBuffer_Emissive");
+        emissiveDesc.Usage = emissiveDesc.Usage | RHI::ResourceUsage::TransferSrc;
+        m_EmissiveTexture = m_Device->CreateTexture(emissiveDesc);
         RHI::TextureDesc velocityDesc =
             RHI::TextureDesc::RenderTarget(width, height, m_Settings.VelocityFormat, "GBuffer_Velocity");
         velocityDesc.Usage = velocityDesc.Usage | RHI::ResourceUsage::TransferSrc;
@@ -1131,7 +1769,7 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        return EnsureGBufferPipeline();
+        return AreGBufferResourcesReady();
     }
 
     bool GBufferPass::AttachmentSignatureEquals(const AttachmentSignature& lhs,
@@ -1262,10 +1900,8 @@ namespace NorvesLib::Core::Rendering
         const RHI::RenderPassPtr previousRenderPass = m_GBufferRenderPass;
         const auto resetPipelines = [this]()
         {
-            m_SkinnedGBufferPipeline.reset();
-            m_SkinnedGBufferWireframePipeline.reset();
-            m_GBufferPipeline.reset();
-            m_GBufferWireframePipeline.reset();
+            m_Pipelines.Clear();
+            m_ProgramShaders.clear();
         };
         m_GBufferRenderPass.reset();
         m_GBufferFramebuffer.reset();
@@ -1364,7 +2000,7 @@ namespace NorvesLib::Core::Rendering
         rpDesc.depthStencilAttachment.format = signature.Depth.Format;
         rpDesc.depthStencilAttachment.isDepthStencil = true;
         rpDesc.depthStencilAttachment.clear = true;
-        rpDesc.depthStencilAttachment.clearDepth = 1.0f;
+        rpDesc.depthStencilAttachment.clearDepth = DepthConvention::ClearDepth();
         rpDesc.depthStencilAttachment.clearStencil = 0;
         rpDesc.depthStencilAttachment.loadOp = signature.Depth.LoadOp;
         rpDesc.depthStencilAttachment.storeOp = signature.Depth.StoreOp;
@@ -1444,83 +2080,211 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
-    bool GBufferPass::EnsureGBufferPipeline()
+    bool GBufferPass::AreGBufferResourcesReady() const
     {
-        if (!m_Device || !m_GBufferRenderPass || !m_GBufferVertexShader ||
-            !m_SkinnedGBufferVertexShader || !m_GBufferFragmentShader)
-        {
-            return false;
-        }
-
-        // 毎フレーム呼ばれるので、実際にパイプラインを作ったときだけログを出す。
-        bool bCreated = false;
-        if (!m_GBufferPipeline)
-        {
-            if (!CreateGBufferPipelineVariant(RHI::PolygonMode::Fill, m_GBufferPipeline))
-            {
-                return false;
-            }
-            bCreated = true;
-        }
-        if (!m_SkinnedGBufferPipeline)
-        {
-            if (!CreateSkinnedGBufferPipelineVariant(RHI::PolygonMode::Fill, m_SkinnedGBufferPipeline))
-            {
-                return false;
-            }
-            bCreated = true;
-        }
-
-#if NORVES_BUILD_DEVELOPMENT
-        if (!m_GBufferWireframePipeline)
-        {
-            if (!CreateGBufferPipelineVariant(RHI::PolygonMode::Line, m_GBufferWireframePipeline))
-            {
-                return false;
-            }
-            bCreated = true;
-        }
-        if (!m_SkinnedGBufferWireframePipeline)
-        {
-            if (!CreateSkinnedGBufferPipelineVariant(RHI::PolygonMode::Line,
-                                                     m_SkinnedGBufferWireframePipeline))
-            {
-                return false;
-            }
-            bCreated = true;
-        }
-#endif
-
-        if (bCreated)
-        {
-            NORVES_LOG_INFO("GBufferPass", "GBuffer pipelines created (%ux%u)", m_CurrentWidth, m_CurrentHeight);
-        }
-        return true;
+        return m_Device && m_GBufferRenderPass && m_GBufferVertexShader &&
+               m_SkinnedGBufferVertexShader && m_GBufferFragmentShader;
     }
 
-    bool GBufferPass::CreateGBufferPipelineVariant(RHI::PolygonMode polygonMode, RHI::PipelinePtr& outPipeline)
+    void GBufferPass::RefreshGBufferPrograms()
     {
-        if (!m_Device || !m_GBufferRenderPass || !m_GBufferVertexShader || !m_GBufferFragmentShader)
+        const GBufferProgramRegistry* registry =
+            m_SceneView ? &m_SceneView->GetGBufferProgramRegistry() : nullptr;
+        const uint64_t revision = registry ? registry->GetRevision() : 0;
+        if (registry != m_ProgramRegistry || revision != m_ProgramRegistryRevision)
         {
-            return false;
+            m_Pipelines.Clear();
+            m_ProgramShaders.clear();
+            m_ProgramRegistry = registry;
+            m_ProgramRegistryRevision = revision;
+        }
+    }
+
+    bool GBufferPass::PrepareProgramShaders(const ViewRenderContext& context, GBufferProgramId id,
+                                             const MaterialResourceData* material)
+    {
+        const auto found = m_ProgramShaders.find(id);
+        if (found != m_ProgramShaders.end())
+        {
+            return found->second.bValid;
+        }
+
+        ProgramShaders shaders;
+        const GBufferProgramDesc* desc = m_ProgramRegistry ? m_ProgramRegistry->Find(id) : nullptr;
+        if (desc)
+        {
+            shaders.Name = desc->Name;
+            shaders.Vertex = desc->VertexShader.empty()
+                                 ? m_GBufferVertexShader
+                                 : (context.ShaderMgr ? context.ShaderMgr->LoadShader(desc->VertexShader, RHI::ShaderStage::Vertex)
+                                                      : nullptr);
+            shaders.Fragment = desc->FragmentShader.empty()
+                                   ? m_GBufferFragmentShader
+                                   : (context.ShaderMgr ? context.ShaderMgr->LoadShader(desc->FragmentShader, RHI::ShaderStage::Pixel)
+                                                        : nullptr);
+            shaders.SkinnedVertex = desc->SkinnedVertexShader.empty()
+                                        ? m_SkinnedGBufferVertexShader
+                                        : (context.ShaderMgr
+                                               ? context.ShaderMgr->LoadShader(desc->SkinnedVertexShader, RHI::ShaderStage::Vertex)
+                                               : nullptr);
+            shaders.bValid = shaders.Vertex && shaders.Fragment && shaders.SkinnedVertex;
+        }
+
+        const bool bValid = shaders.bValid;
+        m_ProgramShaders.emplace(id, shaders);
+        if (!bValid && m_WarnedPrograms.emplace(id, true).second)
+        {
+            NORVES_LOG_WARNING("GBufferPass", "プログラム '%s' を読み込めないため標準で描画します (id=%u)",
+                               desc ? desc->Name.c_str() : (material ? material->Program.c_str() : ""), id);
+        }
+        return bValid;
+    }
+
+    RHI::PipelinePtr GBufferPass::GetGBufferPipeline(const ViewRenderContext& context,
+                                                     const MaterialResourceData* material,
+                                                     bool bSkinned, float opacity, bool bLodCrossfade,
+                                                     GBufferProgramId programOverride, bool* outUsingProgramOverride)
+    {
+        if (outUsingProgramOverride)
+        {
+            *outUsingProgramOverride = false;
+        }
+        if (!AreGBufferResourcesReady())
+        {
+            return nullptr;
+        }
+
+        bool bWireframe = false;
+#if NORVES_BUILD_DEVELOPMENT
+        bWireframe = context.GetActiveDebugMode() == DebugViewMode::Wireframe;
+#endif
+        GBufferPipelineKey key = MakeGBufferPipelineKey(
+            m_SceneView || programOverride != kStandardGBufferProgramId ? material : nullptr,
+            bSkinned, bWireframe, opacity);
+        if (programOverride != kStandardGBufferProgramId)
+        {
+            key.Program = programOverride;
+        }
+        if (bLodCrossfade && key.Program == kStandardGBufferProgramId && !key.bAlphaClip)
+        {
+            key.bLodCrossfade = true;
+        }
+        if (m_bPipelinesPrepared || m_bProgramOverlayPrepared)
+        {
+            RHI::PipelinePtr pipeline = m_Pipelines.Find(key);
+            if (!pipeline && key.Program != kStandardGBufferProgramId)
+            {
+                key.Program = kStandardGBufferProgramId;
+                pipeline = m_Pipelines.Find(key);
+            }
+            if (!pipeline && key.bAlphaClip)
+            {
+                key.bAlphaClip = false;
+                pipeline = m_Pipelines.Find(key);
+            }
+            if (!pipeline && key.bLodCrossfade)
+            {
+                key.bLodCrossfade = false;
+                pipeline = m_Pipelines.Find(key);
+            }
+            if (outUsingProgramOverride)
+            {
+                *outUsingProgramOverride = pipeline && key.Program == programOverride;
+            }
+            return pipeline;
+        }
+
+        if (key.Program != kStandardGBufferProgramId && !PrepareProgramShaders(context, key.Program, material))
+        {
+            key.Program = kStandardGBufferProgramId;
+        }
+        const auto getOrCreate = [this](const GBufferPipelineKey& pipelineKey)
+        {
+            const uint32_t previousCount = m_Pipelines.GetCreatedCount();
+            RHI::PipelinePtr pipeline = m_Pipelines.GetOrCreate(
+                pipelineKey, [this](const GBufferPipelineKey& newKey) { return CreateGBufferPipeline(newKey); });
+            if (pipeline && m_Pipelines.GetCreatedCount() != previousCount)
+            {
+                const auto found = m_ProgramShaders.find(pipelineKey.Program);
+                const char* programName = pipelineKey.Program == kStandardGBufferProgramId
+                                              ? "standard"
+                                              : found->second.Name.c_str();
+                const char* polygon = pipelineKey.Polygon == RHI::PolygonMode::Line ? "line" : "fill";
+                const char* cull = pipelineKey.Cull == RHI::CullMode::Back
+                                       ? "back"
+                                       : (pipelineKey.Cull == RHI::CullMode::Front ? "front" : "none");
+                NORVES_LOG_INFO("GBufferPass", "GBufferPipelineCreated program=%s skinned=%u polygon=%s cull=%s alphaClip=%u total=%u",
+                                programName, static_cast<uint32_t>(pipelineKey.bSkinned), polygon, cull,
+                                static_cast<uint32_t>(pipelineKey.bAlphaClip), m_Pipelines.GetCreatedCount());
+            }
+            return pipeline;
+        };
+        RHI::PipelinePtr pipeline = getOrCreate(key);
+        if (!pipeline && key.Program != kStandardGBufferProgramId)
+        {
+            key.Program = kStandardGBufferProgramId;
+            pipeline = getOrCreate(key);
+        }
+        if (!pipeline && key.bAlphaClip)
+        {
+            key.bAlphaClip = false;
+            pipeline = getOrCreate(key);
+        }
+        if (!pipeline && key.bLodCrossfade)
+        {
+            key.bLodCrossfade = false;
+            pipeline = getOrCreate(key);
+        }
+        if (outUsingProgramOverride)
+        {
+            *outUsingProgramOverride = pipeline && key.Program == programOverride;
+        }
+        return pipeline;
+    }
+
+    RHI::PipelinePtr GBufferPass::CreateGBufferPipeline(const GBufferPipelineKey& key)
+    {
+        if (!AreGBufferResourcesReady())
+        {
+            return nullptr;
+        }
+
+        const ProgramShaders* shaders = nullptr;
+        if (key.Program != kStandardGBufferProgramId)
+        {
+            const auto found = m_ProgramShaders.find(key.Program);
+            if (found == m_ProgramShaders.end() || !found->second.bValid)
+            {
+                return nullptr;
+            }
+            shaders = &found->second;
         }
 
         // ========================================
         // GBuffer用パイプライン作成（初回のみ、またはレンダーパス変更時）
         // ========================================
         RHI::GraphicsPipelineDesc pipelineDesc;
-        pipelineDesc.vertexShader = m_GBufferVertexShader;
-        pipelineDesc.pixelShader = m_GBufferFragmentShader;
+        pipelineDesc.vertexShader = shaders ? (key.bSkinned ? shaders->SkinnedVertex : shaders->Vertex)
+                                           : (key.bSkinned ? m_SkinnedGBufferVertexShader : m_GBufferVertexShader);
+        // プログラム材質の切り抜きはプログラムの責任。標準材質は切り抜き、段の遷移の順で変種を選ぶ。
+        pipelineDesc.pixelShader = shaders ? shaders->Fragment
+                                          : (key.bAlphaClip ? m_GBufferAlphaClipFragmentShader
+                                                            : (key.bLodCrossfade ? m_GBufferCrossfadeFragmentShader
+                                                                                 : m_GBufferFragmentShader));
+        if (!pipelineDesc.pixelShader)
+        {
+            return nullptr;
+        }
         pipelineDesc.primitiveTopology = RHI::PrimitiveTopology::TriangleList;
 
         // 頂点入力レイアウト（Position + Normal = Mesh3DVertexと同じ）
         RHI::VertexBindingDesc vertexBinding;
         vertexBinding.binding = 0;
-        vertexBinding.stride = sizeof(Mesh3DVertex);
+        vertexBinding.stride = key.bSkinned ? sizeof(SkinnedMeshVertex) : sizeof(Mesh3DVertex);
         vertexBinding.inputRate = RHI::VertexInputRate::Vertex;
         pipelineDesc.vertexBindings.push_back(vertexBinding);
 
-        // Position: location=0, vec3
+        // 位置: location=0, vec3
         RHI::VertexAttributeDesc posAttr;
         posAttr.location = 0;
         posAttr.binding = 0;
@@ -1528,7 +2292,7 @@ namespace NorvesLib::Core::Rendering
         posAttr.offset = 0;
         pipelineDesc.vertexAttributes.push_back(posAttr);
 
-        // Normal: location=1, vec3
+        // 法線: location=1, vec3
         RHI::VertexAttributeDesc normalAttr;
         normalAttr.location = 1;
         normalAttr.binding = 0;
@@ -1536,7 +2300,7 @@ namespace NorvesLib::Core::Rendering
         normalAttr.offset = sizeof(float) * 3;
         pipelineDesc.vertexAttributes.push_back(normalAttr);
 
-        // TexCoord: location=2, vec2
+        // テクスチャ座標: location=2, vec2
         RHI::VertexAttributeDesc texCoordAttr;
         texCoordAttr.location = 2;
         texCoordAttr.binding = 0;
@@ -1545,15 +2309,15 @@ namespace NorvesLib::Core::Rendering
         pipelineDesc.vertexAttributes.push_back(texCoordAttr);
 
         // ラスタライザ
-        pipelineDesc.rasterState.polygonMode = polygonMode;
-        pipelineDesc.rasterState.cullMode = RHI::CullMode::Back;
+        pipelineDesc.rasterState.polygonMode = key.Polygon;
+        pipelineDesc.rasterState.cullMode = key.Cull;
         pipelineDesc.rasterState.frontFace = RHI::FrontFace::Clockwise;
         pipelineDesc.rasterState.lineWidth = 1.0f;
 
         // デプステスト有効
         pipelineDesc.depthStencilState.depthTestEnable = true;
         pipelineDesc.depthStencilState.depthWriteEnable = true;
-        pipelineDesc.depthStencilState.depthCompareOp = RHI::CompareOp::Less;
+        pipelineDesc.depthStencilState.depthCompareOp = DepthConvention::DepthCompareOp();
 
         // MRT用ブレンドステート（5カラーアタッチメント分）
         for (int i = 0; i < 5; ++i)
@@ -1566,7 +2330,7 @@ namespace NorvesLib::Core::Rendering
 
         pipelineDesc.renderPass = m_GBufferRenderPass;
 
-        // ディスクリプタセットレイアウト（set=0: MVP UBO + PBRテクスチャ x6）
+        // ディスクリプタセットレイアウト（set=0: MVP・風の UBO、PBR テクスチャ、インスタンス等）
         RHI::DescriptorSetDesc dsDesc;
         RHI::DescriptorBinding uboBinding;
         uboBinding.binding = 0;
@@ -1603,142 +2367,37 @@ namespace NorvesLib::Core::Rendering
         {
             AddVirtualTextureFeedbackBinding(dsDesc, VirtualTextureFeedbackBindingIndex);
         }
+        RHI::DescriptorBinding windBinding;
+        windBinding.binding = VertexAnimationWindBindingIndex;
+        windBinding.type = RHI::ResourceBindType::ConstantBuffer;
+        windBinding.stages = RHI::ShaderStage::Vertex;
+        dsDesc.bindings.push_back(windBinding);
+        // アロケータと同じ set 0 の環境定数の配置を使う。
+        RHI::DescriptorBinding environmentBinding;
+        environmentBinding.binding = EnvironmentBindingIndex;
+        environmentBinding.type = RHI::ResourceBindType::ConstantBuffer;
+        environmentBinding.stages = RHI::ShaderStage::Pixel;
+        dsDesc.bindings.push_back(environmentBinding);
+        RHI::DescriptorBinding emissiveBinding;
+        emissiveBinding.binding = EmissiveTextureBindingIndex;
+        emissiveBinding.type = RHI::ResourceBindType::CombinedImageSampler;
+        emissiveBinding.stages = RHI::ShaderStage::Pixel;
+        dsDesc.bindings.push_back(emissiveBinding);
+        AddPuddleSurfaceBindings(dsDesc);
         pipelineDesc.descriptorSetLayouts.push_back(dsDesc);
 
-        outPipeline = m_Device->CreateGraphicsPipeline(pipelineDesc);
-        if (!outPipeline)
+        RHI::PipelinePtr pipeline = m_Device->CreateGraphicsPipeline(pipelineDesc);
+        if (!pipeline)
         {
-            NORVES_LOG_ERROR("GBufferPass", "Failed to create GBuffer pipeline");
-            return false;
+            NORVES_LOG_ERROR("GBufferPass", "GBuffer のパイプラインを作れませんでした");
         }
-
-        return true;
-    }
-
-    bool GBufferPass::CreateSkinnedGBufferPipelineVariant(
-        RHI::PolygonMode polygonMode,
-        RHI::PipelinePtr& outPipeline)
-    {
-        if (!m_Device || !m_GBufferRenderPass || !m_SkinnedGBufferVertexShader || !m_GBufferFragmentShader)
-        {
-            return false;
-        }
-
-        RHI::GraphicsPipelineDesc pipelineDesc;
-        pipelineDesc.vertexShader = m_SkinnedGBufferVertexShader;
-        pipelineDesc.pixelShader = m_GBufferFragmentShader;
-        pipelineDesc.primitiveTopology = RHI::PrimitiveTopology::TriangleList;
-
-        RHI::VertexBindingDesc vertexBinding;
-        vertexBinding.binding = 0;
-        vertexBinding.stride = sizeof(SkinnedMeshVertex);
-        vertexBinding.inputRate = RHI::VertexInputRate::Vertex;
-        pipelineDesc.vertexBindings.push_back(vertexBinding);
-
-        RHI::VertexAttributeDesc position;
-        position.location = 0;
-        position.binding = 0;
-        position.format = RHI::Format::R32G32B32_FLOAT;
-        position.offset = 0;
-        pipelineDesc.vertexAttributes.push_back(position);
-
-        RHI::VertexAttributeDesc normal;
-        normal.location = 1;
-        normal.binding = 0;
-        normal.format = RHI::Format::R32G32B32_FLOAT;
-        normal.offset = 12;
-        pipelineDesc.vertexAttributes.push_back(normal);
-
-        RHI::VertexAttributeDesc texCoord;
-        texCoord.location = 2;
-        texCoord.binding = 0;
-        texCoord.format = RHI::Format::R32G32_FLOAT;
-        texCoord.offset = 24;
-        pipelineDesc.vertexAttributes.push_back(texCoord);
-
-        pipelineDesc.rasterState.polygonMode = polygonMode;
-        pipelineDesc.rasterState.cullMode = RHI::CullMode::Back;
-        pipelineDesc.rasterState.frontFace = RHI::FrontFace::Clockwise;
-        pipelineDesc.rasterState.lineWidth = 1.0f;
-        pipelineDesc.depthStencilState.depthTestEnable = true;
-        pipelineDesc.depthStencilState.depthWriteEnable = true;
-        pipelineDesc.depthStencilState.depthCompareOp = RHI::CompareOp::Less;
-        for (int attachmentIndex = 0; attachmentIndex < 5; ++attachmentIndex)
-        {
-            RHI::BlendAttachmentDesc blendAttachment;
-            blendAttachment.blendEnable = false;
-            blendAttachment.colorWriteMask = RHI::ColorWriteMask::All;
-            pipelineDesc.blendState.attachments.push_back(blendAttachment);
-        }
-        pipelineDesc.renderPass = m_GBufferRenderPass;
-
-        RHI::DescriptorSetDesc descriptorSet;
-        RHI::DescriptorBinding uniformBinding;
-        uniformBinding.binding = 0;
-        uniformBinding.type = RHI::ResourceBindType::ConstantBuffer;
-        uniformBinding.stages = RHI::ShaderStage::Vertex | RHI::ShaderStage::Pixel;
-        descriptorSet.bindings.push_back(uniformBinding);
-        for (uint32_t bindingIndex = 1; bindingIndex <= 6; ++bindingIndex)
-        {
-            RHI::DescriptorBinding textureBinding;
-            textureBinding.binding = bindingIndex;
-            textureBinding.type = RHI::ResourceBindType::CombinedImageSampler;
-            textureBinding.stages = RHI::ShaderStage::Pixel;
-            descriptorSet.bindings.push_back(textureBinding);
-        }
-        RHI::DescriptorBinding instanceBinding;
-        instanceBinding.binding = 7;
-        instanceBinding.type = RHI::ResourceBindType::StructuredBuffer;
-        instanceBinding.stages = RHI::ShaderStage::Vertex;
-        descriptorSet.bindings.push_back(instanceBinding);
-        // binding 8-10: スキニングの現在のパレット・頂点・直前のフレームのパレット（DynamicUniformAllocator の配置と同じ）
-        for (uint32_t bindingIndex = 8; bindingIndex <= 10; ++bindingIndex)
-        {
-            RHI::DescriptorBinding storageBinding;
-            storageBinding.binding = bindingIndex;
-            storageBinding.type = RHI::ResourceBindType::StructuredBuffer;
-            storageBinding.stages = RHI::ShaderStage::Vertex;
-            descriptorSet.bindings.push_back(storageBinding);
-        }
-        if (UsesVirtualTextureFeedbackBinding(m_Device))
-        {
-            AddVirtualTextureFeedbackBinding(descriptorSet, VirtualTextureFeedbackBindingIndex);
-        }
-        pipelineDesc.descriptorSetLayouts.push_back(descriptorSet);
-
-        outPipeline = m_Device->CreateGraphicsPipeline(pipelineDesc);
-        return outPipeline != nullptr;
-    }
-
-    RHI::PipelinePtr GBufferPass::SelectGBufferPipeline(DebugViewMode mode) const
-    {
-#if NORVES_BUILD_DEVELOPMENT
-        if (mode == DebugViewMode::Wireframe && m_GBufferWireframePipeline)
-        {
-            return m_GBufferWireframePipeline;
-        }
-#endif
-
-        return m_GBufferPipeline;
-    }
-
-    RHI::PipelinePtr GBufferPass::SelectSkinnedGBufferPipeline(DebugViewMode mode) const
-    {
-#if NORVES_BUILD_DEVELOPMENT
-        if (mode == DebugViewMode::Wireframe && m_SkinnedGBufferWireframePipeline)
-        {
-            return m_SkinnedGBufferWireframePipeline;
-        }
-#else
-        (void)mode;
-#endif
-        return m_SkinnedGBufferPipeline;
+        return pipeline;
     }
 
     bool GBufferPass::TryPrepareSkinnedCommand(
         ViewRenderContext& context,
         const DrawCommand& source,
-        DrawCommand& outCommand) const
+        DrawCommand& outCommand)
     {
         if (source.Draw.PayloadKind != DrawPayloadKind::Skinned ||
             source.Draw.bInstanced || source.Draw.InstanceCount != 1 ||
@@ -1777,7 +2436,20 @@ namespace NorvesLib::Core::Rendering
         outCommand.Skinned.PassKind = SkinnedMeshPassKind::GBuffer;
         outCommand.Skinned.FrameLease = frameLease;
         outCommand.Skinned.Prepared = prepared;
-        outCommand.Pipeline = SelectSkinnedGBufferPipeline(context.GetActiveDebugMode());
+        const MaterialResourceData* material =
+            context.Resources.Materials && source.Draw.MaterialHandle.IsValid()
+                ? context.Resources.Materials->GetData(source.Draw.MaterialHandle)
+                : nullptr;
+        bool bUsingFurProgram = false;
+        outCommand.Pipeline = GetGBufferPipeline(context, material, true, source.Skinned.Opacity, false,
+                                                 ResolveGBufferProgramOverride(source), &bUsingFurProgram);
+        // 殻数は GBuffer の写しだけに設定する。標準へ落ちたときは体の面の UBO と束縛へ戻す。
+        outCommand.Skinned.ShellCount = 1u;
+        outCommand.Skinned.LastShellFraction = 1.0f;
+        if (IsFurShellDraw(source) && !bUsingFurProgram)
+        {
+            outCommand.Skinned.Fur.reset();
+        }
         return true;
     }
 

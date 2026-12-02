@@ -1,8 +1,11 @@
 ﻿#include "Component/SkinnedMeshComponent.h"
 
+#include "Engine/Engine.h"
+#include "Logging/LogMacros.h"
 #include "Math/MatrixUtils.h"
 #include "Math/QuaternionUtils.h"
 #include "Object/Entity.h"
+#include "Rendering/RenderResources.h"
 #include "Asset/CookedSkeletalNameCodec.h"
 
 #include <cmath>
@@ -25,6 +28,9 @@ namespace NorvesLib::Core::Component
 
     SkinnedMeshComponent::SkinnedMeshComponent()
     {
+        bPlaying = true;
+        bLooping = true;
+        PlaybackRate = 1.0f;
         getbVisible().Set(true);
         getbCastShadow().Set(true);
         SetTickGroup(ETickGroup::Animation);
@@ -34,6 +40,9 @@ namespace NorvesLib::Core::Component
     SkinnedMeshComponent::SkinnedMeshComponent(const FieldInitializer* initializer)
         : Component(initializer)
     {
+        bPlaying = true;
+        bLooping = true;
+        PlaybackRate = 1.0f;
         getbVisible().Set(true);
         getbCastShadow().Set(true);
         SetTickGroup(ETickGroup::Animation);
@@ -43,6 +52,9 @@ namespace NorvesLib::Core::Component
     SkinnedMeshComponent::SkinnedMeshComponent(const IUnknown* sourceObject)
         : Component(sourceObject)
     {
+        bPlaying = true;
+        bLooping = true;
+        PlaybackRate = 1.0f;
         getbVisible().Set(true);
         getbCastShadow().Set(true);
         SetTickGroup(ETickGroup::Animation);
@@ -60,12 +72,29 @@ namespace NorvesLib::Core::Component
 
     void SkinnedMeshComponent::Finalize()
     {
+        ReleaseOwnedMaterial();
+        m_SkeletalBinding.Reset();
+        m_MaterialTextureBinding.Reset();
         m_Pose.Clear();
         m_PoseContext = {};
         m_PoseScratch = {};
         m_SkeletalAsset.reset();
         m_SelectedClip.reset();
         Component::Finalize();
+    }
+
+    void SkinnedMeshComponent::BeginPlay()
+    {
+        Component::BeginPlay();
+        if (!SkeletalAssetPath->IsEmpty() && !m_SkeletalAsset)
+        {
+            m_SkeletalBinding.RequestSkeletal(SkeletalAssetPath.Get());
+        }
+        if (!MaterialTexture->IsEmpty() && !m_OwnedMaterial.IsValid())
+        {
+            m_MaterialTextureBinding.RequestTexture(MaterialTexture.Get());
+        }
+        PollAssetBindings();
     }
 
     void SkinnedMeshComponent::TickPoseFinalizeGroup()
@@ -78,7 +107,8 @@ namespace NorvesLib::Core::Component
 
     void SkinnedMeshComponent::AdvanceAnimationTime(float deltaTime)
     {
-        if (m_bExternalAnimationDriven || !m_bPlaying || !std::isfinite(deltaTime) || !std::isfinite(m_PlaybackRate) || !m_SkeletalAsset ||
+        PollAssetBindings();
+        if (m_bExternalAnimationDriven || !bPlaying || !std::isfinite(deltaTime) || !std::isfinite(PlaybackRate.Get()) || !m_SkeletalAsset ||
             !GetAnimationClip())
         {
             return;
@@ -89,24 +119,44 @@ namespace NorvesLib::Core::Component
         {
             return;
         }
-        m_AnimationTimeSeconds += deltaTime * m_PlaybackRate;
-        if (m_bLooping)
+        AnimationTimeSeconds.Get() += deltaTime * PlaybackRate.Get();
+        if (bLooping)
         {
-            m_AnimationTimeSeconds = std::fmod(m_AnimationTimeSeconds, duration);
-            if (m_AnimationTimeSeconds < 0.0f)
+            AnimationTimeSeconds = std::fmod(AnimationTimeSeconds.Get(), duration);
+            if (AnimationTimeSeconds.Get() < 0.0f)
             {
-                m_AnimationTimeSeconds += duration;
+                AnimationTimeSeconds.Get() += duration;
             }
         }
         else
         {
-            m_AnimationTimeSeconds = std::fmax(0.0f, std::fmin(m_AnimationTimeSeconds, duration));
+            AnimationTimeSeconds = std::fmax(0.0f, std::fmin(AnimationTimeSeconds.Get(), duration));
         }
         m_bPoseDirty = true;
         MarkRenderStateDirty();
     }
 
     void SkinnedMeshComponent::SetSkeletalAsset(const Container::TSharedPtr<SkeletalAssetResource>& asset)
+    {
+        m_SkeletalBinding.Reset();
+        SkeletalAssetPath = SkeletalAssetRef{};
+        AnimationClipName = Container::String{};
+        ApplySkeletalAsset(asset);
+    }
+
+    void SkinnedMeshComponent::SetSkeletalAsset(const Container::TSharedPtr<SkeletalAssetResource>& asset,
+                                                Container::StringView sourcePath)
+    {
+        if (!SkeletalAssetPath->TrySet(sourcePath))
+        {
+            SkeletalAssetPath = SkeletalAssetRef{};
+        }
+        m_SkeletalBinding.MarkExternal(Asset::AssetKind::Skeleton, SkeletalAssetPath->GetLogicalPath());
+        AnimationClipName = Container::String{};
+        ApplySkeletalAsset(asset);
+    }
+
+    void SkinnedMeshComponent::ApplySkeletalAsset(const Container::TSharedPtr<SkeletalAssetResource>& asset)
     {
         if (m_SkeletalAsset != asset)
         {
@@ -130,9 +180,147 @@ namespace NorvesLib::Core::Component
         return m_SkeletalAsset;
     }
 
+    void SkinnedMeshComponent::SetSkeletalAssetPath(const SkeletalAssetRef& reference)
+    {
+        SkeletalAssetPath = reference;
+        OnPropertyApplied(*s_PropertyPtr_SkeletalAssetPath);
+    }
+
+    void SkinnedMeshComponent::SetMaterialTexture(const TextureAssetRef& reference)
+    {
+        MaterialTexture = reference;
+        OnPropertyApplied(*s_PropertyPtr_MaterialTexture);
+    }
+
+    void SkinnedMeshComponent::OnPropertyApplied(const ClassProperty& property)
+    {
+        Component::OnPropertyApplied(property);
+        if (&property == s_PropertyPtr_SkeletalAssetPath)
+        {
+            if (SkeletalAssetPath->GetLogicalPath() == m_SkeletalBinding.GetLogicalPath())
+            {
+                return;
+            }
+            ApplySkeletalAsset({});
+            m_SkeletalBinding.Reset();
+            if (!SkeletalAssetPath->IsEmpty() && bBegunPlay)
+            {
+                m_SkeletalBinding.RequestSkeletal(SkeletalAssetPath.Get());
+                PollAssetBindings();
+            }
+        }
+        else if (&property == s_PropertyPtr_MaterialTexture)
+        {
+            if (MaterialTexture->GetLogicalPath() == m_MaterialTextureBinding.GetLogicalPath())
+            {
+                return;
+            }
+            StoreMaterial(Rendering::MaterialHandle::Invalid());
+            ReleaseOwnedMaterial();
+            MarkRenderStateDirty();
+            m_MaterialTextureBinding.Reset();
+            if (!MaterialTexture->IsEmpty() && bBegunPlay)
+            {
+                m_MaterialTextureBinding.RequestTexture(MaterialTexture.Get());
+                PollAssetBindings();
+            }
+        }
+        else if (&property == s_PropertyPtr_AnimationClipName)
+        {
+            ApplyAnimationClipName();
+        }
+        else if (&property == s_PropertyPtr_AnimationTimeSeconds)
+        {
+            m_bPoseDirty = true;
+            MarkRenderStateDirty();
+        }
+    }
+
+    void SkinnedMeshComponent::ApplyAnimationClipName()
+    {
+        if (!m_SkeletalAsset)
+        {
+            return;
+        }
+        if (!AnimationClipName->empty())
+        {
+            const auto clip = m_SkeletalAsset->GetClip(Container::StringView(AnimationClipName.Get()));
+            if (clip && SetAnimationClip(clip))
+            {
+                return;
+            }
+            LOG_WARNING("SKINNED_CLIP_NOT_FOUND name=%s 指定したクリップを選べないため既定を使います", AnimationClipName->c_str());
+        }
+        m_PoseContext = {};
+        m_SelectedClip.reset();
+        m_Pose.Clear();
+        m_bPoseDirty = true;
+        MarkRenderStateDirty();
+    }
+
+    void SkinnedMeshComponent::PollAssetBindings()
+    {
+        Container::TSharedPtr<SkeletalAssetResource> asset;
+        if (m_SkeletalBinding.TakeReadySkeletal(asset))
+        {
+            ApplySkeletalAsset(asset);
+            if (!AnimationClipName->empty())
+            {
+                ApplyAnimationClipName();
+            }
+        }
+
+        if (Engine::GEngine)
+        {
+            Rendering::TextureHandle texture;
+            if (m_MaterialTextureBinding.TakeReadyTexture(texture))
+            {
+                Rendering::MaterialCreateData material;
+                material.AlbedoTexture = texture;
+                m_OwnedMaterial = Engine::GEngine->GetRenderResources().Materials().Create(material);
+                if (m_OwnedMaterial.IsValid())
+                {
+                    StoreMaterial(m_OwnedMaterial);
+                    MarkRenderStateDirty();
+                }
+                else
+                {
+                    LOG_WARNING("SKINNED_MATERIAL_CREATE_FAILED 基本色テクスチャの材質を作れません");
+                }
+            }
+        }
+    }
+
+    void SkinnedMeshComponent::ReleaseOwnedMaterial()
+    {
+        if (!m_OwnedMaterial.IsValid())
+        {
+            return;
+        }
+        if (LoadMaterial() == m_OwnedMaterial)
+        {
+            StoreMaterial(Rendering::MaterialHandle::Invalid());
+        }
+        if (Engine::GEngine)
+        {
+            Engine::GEngine->GetRenderResources().Materials().Release(m_OwnedMaterial);
+        }
+        m_OwnedMaterial = Rendering::MaterialHandle::Invalid();
+    }
+
     bool SkinnedMeshComponent::SetAnimationClip(const Container::TSharedPtr<AnimationClipResource>& clip)
     {
-        if (!m_SkeletalAsset || !m_SkeletalAsset->IsLoaded() || !m_SkeletalAsset->IsValid() || !clip ||
+        if (!clip)
+        {
+            AnimationClipName = Container::String{};
+            m_PoseContext = {};
+            m_SelectedClip.reset();
+            m_Pose.Clear();
+            m_bPoseDirty = true;
+            MarkRenderStateDirty();
+            return true;
+        }
+        if (!m_SkeletalAsset || !m_SkeletalAsset->IsLoaded() || !m_SkeletalAsset->IsValid() ||
             !clip->IsLoaded() || !clip->IsValid())
         {
             return false;
@@ -152,6 +340,7 @@ namespace NorvesLib::Core::Component
         }
         m_PoseContext = {};
         m_SelectedClip = clip;
+        AnimationClipName = clip->GetClip().Name;
         m_Pose.Clear();
         m_bPoseDirty = true;
         MarkRenderStateDirty();
@@ -197,44 +386,66 @@ namespace NorvesLib::Core::Component
 
     void SkinnedMeshComponent::SetAnimationTimeSeconds(float timeSeconds)
     {
-        m_AnimationTimeSeconds = timeSeconds;
+        AnimationTimeSeconds = timeSeconds;
         m_bPoseDirty = true;
         MarkRenderStateDirty();
     }
 
     float SkinnedMeshComponent::GetAnimationTimeSeconds() const
     {
-        return m_AnimationTimeSeconds;
+        return AnimationTimeSeconds;
     }
 
     void SkinnedMeshComponent::SetPlaying(bool bPlaying)
     {
-        m_bPlaying = bPlaying;
+        this->bPlaying = bPlaying;
     }
 
     bool SkinnedMeshComponent::IsPlaying() const
     {
-        return m_bPlaying;
+        return bPlaying;
     }
 
     void SkinnedMeshComponent::SetLooping(bool bLooping)
     {
-        m_bLooping = bLooping;
+        this->bLooping = bLooping;
     }
 
     bool SkinnedMeshComponent::IsLooping() const
     {
-        return m_bLooping;
+        return bLooping;
     }
 
     void SkinnedMeshComponent::SetPlaybackRate(float playbackRate)
     {
-        m_PlaybackRate = playbackRate;
+        PlaybackRate = playbackRate;
     }
 
     float SkinnedMeshComponent::GetPlaybackRate() const
     {
-        return m_PlaybackRate;
+        return PlaybackRate;
+    }
+
+    Rendering::SkinnedMeshHandle SkinnedMeshComponent::LoadMeshHandle() const
+    {
+        Rendering::SkinnedMeshHandle handle = m_MeshHandle;
+        (void)Ecs::EcsReadColumnPart(GetEcsRow(), Ecs::EcsColumnInfoOf<Ecs::EcsSkinnedRender>().Type,
+                                     static_cast<uint32_t>(offsetof(Ecs::EcsSkinnedRender, MeshHandle)),
+                                     static_cast<uint32_t>(sizeof(handle)), &handle);
+        return handle;
+    }
+
+    void SkinnedMeshComponent::StoreMeshHandle(Rendering::SkinnedMeshHandle handle)
+    {
+        const Ecs::EcsRowRef row = GetEcsRow();
+        const TypeId type = Ecs::EcsColumnInfoOf<Ecs::EcsSkinnedRender>().Type;
+        if (Ecs::EcsRowHasColumn(row, type))
+        {
+            Ecs::EcsWriteColumnPart(row, type, static_cast<uint32_t>(offsetof(Ecs::EcsSkinnedRender, MeshHandle)),
+                                    static_cast<uint32_t>(sizeof(handle)), &handle);
+            return;
+        }
+        m_MeshHandle = handle;
     }
 
     Rendering::MaterialHandle SkinnedMeshComponent::LoadMaterial() const
@@ -267,9 +478,9 @@ namespace NorvesLib::Core::Component
         {
             handle = m_SkeletalAsset->GetMesh()->GetRenderMeshHandle();
         }
-        if (getMeshHandle().Get() != handle)
+        if (LoadMeshHandle() != handle)
         {
-            getMeshHandle().Set(handle);
+            StoreMeshHandle(handle);
         }
     }
 
@@ -286,7 +497,7 @@ namespace NorvesLib::Core::Component
     void SkinnedMeshComponent::CollectRenderResourceRefs(
         Container::VariableArray<Rendering::RenderResourceRef>& out) const
     {
-        const Rendering::SkinnedMeshHandle meshHandle = getMeshHandle().Get();
+        const Rendering::SkinnedMeshHandle meshHandle = LoadMeshHandle();
         if (meshHandle.IsValid())
         {
             out.push_back(Rendering::RenderResourceRef{Rendering::RenderResourceKind::SkinnedMesh, meshHandle.Id});
@@ -304,13 +515,15 @@ namespace NorvesLib::Core::Component
 
     void SkinnedMeshComponent::OnEcsRowAttached()
     {
-        // 可視・影・メッシュの handle は ECS_PROPERTY の移動で列へ移っている。残りは材質の handle とポーズの版
+        // 可視・影は ECS_PROPERTY が移す。保存しない handle とポーズの版はここで列へ写す。
+        StoreMeshHandle(m_MeshHandle);
         StoreMaterial(m_Material);
         StorePoseVersion();
     }
 
     void SkinnedMeshComponent::OnEcsRowDetaching()
     {
+        m_MeshHandle = LoadMeshHandle();
         m_Material = LoadMaterial();
     }
 
@@ -328,6 +541,12 @@ namespace NorvesLib::Core::Component
     void SkinnedMeshComponent::SetMaterial(Rendering::MaterialHandle material)
     {
         StoreMaterial(material);
+        if (material != m_OwnedMaterial)
+        {
+            ReleaseOwnedMaterial();
+        }
+        m_MaterialTextureBinding.Reset();
+        MaterialTexture = TextureAssetRef{};
         MarkRenderStateDirty();
     }
 
@@ -346,6 +565,50 @@ namespace NorvesLib::Core::Component
         Rendering::MaterialHandle material;
         (void)TryGetSlotMaterial(slot, material);
         return material;
+    }
+
+    void SkinnedMeshComponent::SetShadingParams(uint32_t index, float value)
+    {
+        if (index >= Rendering::ShadingParamCount)
+        {
+            return;
+        }
+        const float sanitized = Rendering::SanitizeShadingParam(value);
+        if (m_ShadingParams[index] != sanitized)
+        {
+            m_ShadingParams[index] = sanitized;
+            MarkRenderStateDirty();
+        }
+    }
+
+    float SkinnedMeshComponent::GetShadingParams(uint32_t index) const
+    {
+        return index < Rendering::ShadingParamCount ? m_ShadingParams[index] : -1.0f;
+    }
+
+    void SkinnedMeshComponent::SetDissolveThreshold(float threshold)
+    {
+        SetShadingParams(Rendering::ShadingParamP0, threshold);
+    }
+
+    float SkinnedMeshComponent::GetDissolveThreshold() const
+    {
+        return GetShadingParams(Rendering::ShadingParamP0);
+    }
+
+    void SkinnedMeshComponent::SetOpacity(float opacity)
+    {
+        const float sanitized = std::isnan(opacity) ? 1.0f : std::fmax(0.0f, std::fmin(opacity, 1.0f));
+        if (m_Opacity != sanitized)
+        {
+            m_Opacity = sanitized;
+            MarkRenderStateDirty();
+        }
+    }
+
+    float SkinnedMeshComponent::GetOpacity() const
+    {
+        return m_Opacity;
     }
 
     Container::TSharedPtr<const Rendering::SkinnedMeshAssetLease> SkinnedMeshComponent::GetMaterialBindingLease() const
@@ -476,18 +739,25 @@ namespace NorvesLib::Core::Component
         return getbCastShadow().Get();
     }
 
-    bool SkinnedMeshComponent::BuildSkinnedMeshProxy(Rendering::SkinnedMeshProxy& outProxy)
+    bool SkinnedMeshComponent::BuildSkinnedMeshProxy(Rendering::SkinnedMeshProxy& outProxy, const Rendering::MaterialResources* materials)
     {
-        if (!IsVisible() || !EvaluatePose())
+        if ((!SkeletalAssetPath->IsEmpty() && !m_SkeletalAsset) ||
+            (!MaterialTexture->IsEmpty() && !m_OwnedMaterial.IsValid()) ||
+            !IsVisible() || !EvaluatePose())
         {
             return false;
         }
         outProxy = {};
+        for (uint32_t i = 0; i < Rendering::ShadingParamCount; ++i)
+        {
+            outProxy.ShadingParams[i] = m_ShadingParams[i];
+        }
+        outProxy.Opacity = m_Opacity;
         outProxy.ObjectId = GetOwnerId();
         outProxy.ComponentId = GetComponentId();
         const Container::TSharedPtr<SkinnedMeshResource>& mesh = m_SkeletalAsset->GetMesh();
         RefreshMeshHandle();
-        outProxy.MeshHandle = getMeshHandle().Get();
+        outProxy.MeshHandle = LoadMeshHandle();
         outProxy.Material = LoadMaterial();
         const uint32_t slotCount = GetMaterialSlotCount();
         if (slotCount == 0 || slotCount > Rendering::MAX_MATERIAL_SLOTS)
@@ -508,6 +778,22 @@ namespace NorvesLib::Core::Component
         if (slotCount != 0)
         {
             outProxy.Material = outProxy.Materials[0];
+        }
+        if (materials != nullptr)
+        {
+            for (uint32_t slot = 0; slot < slotCount; ++slot)
+            {
+                const Rendering::MaterialHandle handle = outProxy.Materials[slot];
+                if (!handle.IsValid())
+                {
+                    continue;
+                }
+                const Rendering::MaterialResourceData* data = materials->GetData(handle);
+                if (data != nullptr && data->Shading == Rendering::ShadingModel::Fur)
+                {
+                    outProxy.FurSlots.push_back(Rendering::SkinnedMeshFurSlot{slot, handle, data->Revision, data->Fur});
+                }
+            }
         }
         outProxy.AssetLease = mesh->GetRenderAssetLease();
         outProxy.WorldTransform = Math::Matrix4x4::Identity;
@@ -535,18 +821,40 @@ namespace NorvesLib::Core::Component
     }
     bool SkinnedMeshComponent::SubmitLocalPose(const Animation::LocalPose& pose)
     {
-        if(!m_bExternalAnimationDriven||!HasValidPoseResources())return false;
-        if(!m_bMeshNodeTransformOverridden)
-            m_MeshNodeGlobalTransform=LoadMeshNodeGlobalTransform(m_SkeletalAsset->GetMesh()->GetMeshNodeGlobalTransform());
-        const auto& skeleton=*m_SkeletalAsset->GetSkeleton();
-        const auto& clip=*GetAnimationClip();
-        const auto& mesh=*m_SkeletalAsset->GetMesh();
-        m_bPoseDirty=true;m_Pose.Clear();MarkRenderStateDirty();
-        if(!Animation::SkeletalPoseBuilder::IsPreparedFor(m_PoseContext,skeleton,clip,mesh,m_MeshNodeGlobalTransform)&&
-           !Animation::SkeletalPoseBuilder::Prepare(skeleton,clip,mesh,m_MeshNodeGlobalTransform,m_PoseContext,m_PoseBoundsSettings))return false;
-        if(!Animation::SkeletalPoseBuilder::BuildPose(m_PoseContext,pose,m_PoseScratch,m_Pose))return false;
-        m_EvaluatedMesh=m_SkeletalAsset->GetMesh();m_EvaluatedSkeleton=m_SkeletalAsset->GetSkeleton();
-        m_EvaluatedClip=GetAnimationClip();m_bPoseDirty=false;++m_PoseSerial;StorePoseVersion();return true;
+        if (BeginSubmitLocalPose(pose))
+        {
+            RunPoseEvaluation();
+        }
+        return FinishPoseEvaluation();
+    }
+
+    bool SkinnedMeshComponent::BeginSubmitLocalPose(const Animation::LocalPose& pose)
+    {
+        m_PendingClip = nullptr;
+        m_PendingLocalPose = nullptr;
+        m_bPoseEvaluationSucceeded = false;
+        if (!m_bExternalAnimationDriven || !HasValidPoseResources())
+        {
+            return false;
+        }
+        if (!m_bMeshNodeTransformOverridden)
+        {
+            m_MeshNodeGlobalTransform = LoadMeshNodeGlobalTransform(m_SkeletalAsset->GetMesh()->GetMeshNodeGlobalTransform());
+        }
+        const auto& skeleton = *m_SkeletalAsset->GetSkeleton();
+        const auto& clip = *GetAnimationClip();
+        const auto& mesh = *m_SkeletalAsset->GetMesh();
+        m_bPoseDirty = true;
+        m_Pose.Clear();
+        MarkRenderStateDirty();
+        if (!Animation::SkeletalPoseBuilder::IsPreparedFor(m_PoseContext, skeleton, clip, mesh, m_MeshNodeGlobalTransform) &&
+            !Animation::SkeletalPoseBuilder::Prepare(skeleton, clip, mesh, m_MeshNodeGlobalTransform, m_PoseContext, m_PoseBoundsSettings))
+        {
+            return false;
+        }
+        ReservePoseEvaluationBuffers(skeleton.GetPoseRuntime().Parents.size());
+        m_PendingLocalPose = &pose;
+        return true;
     }
 
     bool SkinnedMeshComponent::SetPoseBoundsSettings(const Animation::PoseBoundsSettings& settings)
@@ -561,6 +869,18 @@ namespace NorvesLib::Core::Component
 
     bool SkinnedMeshComponent::EvaluatePose()
     {
+        if (BeginPoseEvaluation())
+        {
+            RunPoseEvaluation();
+        }
+        return FinishPoseEvaluation();
+    }
+
+    bool SkinnedMeshComponent::BeginPoseEvaluation()
+    {
+        m_PendingClip = nullptr;
+        m_PendingLocalPose = nullptr;
+        m_bPoseEvaluationSucceeded = false;
         if (!HasValidPoseResources())
         {
             m_PoseContext = {};
@@ -571,7 +891,8 @@ namespace NorvesLib::Core::Component
         }
         if (HasCurrentPose())
         {
-            return true;
+            m_bPoseEvaluationSucceeded = true;
+            return false;
         }
         if (m_bExternalAnimationDriven)
         {
@@ -594,18 +915,57 @@ namespace NorvesLib::Core::Component
         {
             return false;
         }
-        const bool bSampled = Animation::SkeletalPoseBuilder::Sample(
-            m_PoseContext, clip, m_AnimationTimeSeconds, m_PoseScratch, m_Pose);
-        if (bSampled)
+        ReservePoseEvaluationBuffers(skeleton.GetPoseRuntime().Parents.size());
+        m_PendingClip = &clip;
+        m_PendingPoseTimeSeconds = AnimationTimeSeconds;
+        return true;
+    }
+
+    void SkinnedMeshComponent::ReservePoseEvaluationBuffers(size_t jointCount)
+    {
+        m_PoseScratch.Local.reserve(jointCount);
+        m_PoseScratch.LocalMatrices.reserve(jointCount);
+        m_PoseScratch.GlobalMatrices.reserve(jointCount);
+        m_Pose.BonePalette.reserve(jointCount);
+        m_Pose.JointModelMatrices.reserve(jointCount);
+    }
+
+    void SkinnedMeshComponent::RunPoseEvaluation()
+    {
+        if (m_PendingLocalPose)
         {
-            m_bPoseDirty = false;
+            m_bPoseEvaluationSucceeded = Animation::SkeletalPoseBuilder::BuildPose(
+                m_PoseContext, *m_PendingLocalPose, m_PoseScratch, m_Pose);
+        }
+        else if (m_PendingClip)
+        {
+            m_bPoseEvaluationSucceeded = Animation::SkeletalPoseBuilder::Sample(
+                m_PoseContext, *m_PendingClip, m_PendingPoseTimeSeconds, m_PoseScratch, m_Pose);
+        }
+    }
+
+    bool SkinnedMeshComponent::FinishPoseEvaluation()
+    {
+        if (HasPendingPoseEvaluation() && m_bPoseEvaluationSucceeded)
+        {
+            // 直列経路の従来の書き込み順を、外部姿勢の提出と通常の評価それぞれで保つ。
+            if (!m_PendingLocalPose)
+            {
+                m_bPoseDirty = false;
+            }
             m_EvaluatedMesh = m_SkeletalAsset->GetMesh();
             m_EvaluatedSkeleton = m_SkeletalAsset->GetSkeleton();
             m_EvaluatedClip = GetAnimationClip();
+            if (m_PendingLocalPose)
+            {
+                m_bPoseDirty = false;
+            }
             ++m_PoseSerial;
             StorePoseVersion();
         }
-        return bSampled;
+        m_PendingClip = nullptr;
+        m_PendingLocalPose = nullptr;
+        return m_bPoseEvaluationSucceeded;
     }
 
     bool SkinnedMeshComponent::HasValidPoseResources() const
@@ -637,6 +997,16 @@ namespace NorvesLib::Core::Component
     {
         if (!HasCurrentPose() || index >= m_Pose.JointModelMatrices.size()) return false;
         outMatrix = m_Pose.JointModelMatrices[index];
+        return true;
+    }
+
+    bool SkinnedMeshComponent::TryGetBonePalette(Container::Span<const Math::Matrix4x4>& outPalette) const
+    {
+        if (!HasCurrentPose() || m_Pose.BonePalette.empty())
+        {
+            return false;
+        }
+        outPalette = Container::Span<const Math::Matrix4x4>(m_Pose.BonePalette.data(), m_Pose.BonePalette.size());
         return true;
     }
 

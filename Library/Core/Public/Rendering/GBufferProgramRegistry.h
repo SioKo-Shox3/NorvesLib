@@ -1,0 +1,174 @@
+﻿#pragma once
+
+#include "Rendering/MaterialTypes.h"
+#include "Rendering/TemporalAA.h"
+#include "Container/PointerTypes.h"
+#include "Container/UnorderedMap.h"
+#include "RHI/RHITypes.h"
+
+#include <cstdint>
+
+namespace NorvesLib::Core::Rendering
+{
+    /**
+     * @brief GBuffer に使うシェーダーの組。
+     *
+     * 各シェーダーには ShaderManager に渡すファイル名を指定する。エンジンの
+     * シェーダー置き場からの相対パスまたは絶対パスを使う。VertexShader と
+     * SkinnedVertexShader が空なら、それぞれ gbuffer.vert と skinned_gbuffer.vert を使う。
+     * FragmentShader は必須。
+     *
+     * フラグメントシェーダーは Assets/Shaders/Common/GBufferEncoding.glsl の
+     * GBufferEncodeNormal などの書き込み関数に従い、Albedo・Normal・Material・
+     * Emissive・Velocity の 5 枚へ書き込む。set 0 の UBO、PBR テクスチャ 6 枚、
+     * インスタンス、スキン用 binding 8〜10、VT フィードバックと頂点入力の配置は
+     * 標準の GBuffer シェーダーと同じものを受ける。
+     * FS は環境の UBO（set 0 / binding 13）を読み、GBuffer へ書く前に
+     * ApplyWetSurfaceFromEnvironment を呼ぶ。濡れの感度は DefaultLit の P0、未指定は 1。
+     */
+    struct GBufferProgramDesc
+    {
+        Container::String Name;
+        Container::String VertexShader;
+        Container::String FragmentShader;
+        Container::String SkinnedVertexShader;
+    };
+
+    struct GBufferPipelineKey
+    {
+        GBufferProgramId Program = kStandardGBufferProgramId;
+        RHI::CullMode Cull = RHI::CullMode::Back;
+        bool bAlphaClip = false; ///< Masked または視界確保の遮蔽物用の切り抜きの変種。
+        RHI::PolygonMode Polygon = RHI::PolygonMode::Fill;
+        bool bSkinned = false;
+        bool bLodCrossfade = false; ///< 段の遷移のディザの変種（gbuffer_crossfade.frag）。
+
+        bool operator==(const GBufferPipelineKey& other) const = default;
+
+        struct Hasher
+        {
+            size_t operator()(const GBufferPipelineKey& key) const noexcept
+            {
+                uint64_t hash = 14695981039346656037ull;
+                constexpr uint64_t prime = 1099511628211ull;
+                hash = (hash ^ key.Program) * prime;
+                hash = (hash ^ static_cast<uint32_t>(key.Cull)) * prime;
+                hash = (hash ^ static_cast<uint32_t>(key.bAlphaClip)) * prime;
+                hash = (hash ^ static_cast<uint32_t>(key.Polygon)) * prime;
+                hash = (hash ^ static_cast<uint32_t>(key.bSkinned)) * prime;
+                hash = (hash ^ static_cast<uint32_t>(key.bLodCrossfade)) * prime;
+                return static_cast<size_t>(hash);
+            }
+        };
+    };
+
+    /** @brief GBuffer の切り抜き方式。数値はシェーダーの UBO の方式の値と一致させる。 */
+    enum class GBufferAlphaClip : uint8_t
+    {
+        None = 0,
+        Test = 1,
+        Hash = 2
+    };
+
+    /** @brief Hash の位相の周期。GLSL の ALPHA_CLIP_HASH_PHASE_COUNT と同じ値に保ち、TAA のジッタの周期と一致させる。 */
+    inline constexpr uint32_t GBufferAlphaHashPhaseCount = 8u;
+    static_assert(GBufferAlphaHashPhaseCount == TemporalAAJitterSampleCount,
+                  "GBuffer alpha hash phase count must match the TAA jitter sample count");
+
+    /**
+     * @brief Masked の切り抜き方式を求める。不透明度が 1 未満なら残像として Hash で切り抜き、TAA が掛からないビューでは Test に落とす。
+     * 視界確保の印だけが付いた不透明の材質は None のままにする。
+     */
+    GBufferAlphaClip ResolveGBufferAlphaClip(const MaterialResourceData* material, bool bTemporalAAApplied, float opacity = 1.0f);
+
+    /**
+     * @brief 標準の不透明の経路に載せず、別に描く材質かを求める。
+     *
+     * 独自プログラム・Masked・両面・視界確保の遮蔽物を対象とする。
+     * 可視バッファが on のときは ID のラスタから外して解決の後に重ね、fallback では標準の後に分けて描く。
+     * 不透明度が 1 未満なら残像として Hash で切り抜くため、重ねの経路へ送る。
+     * 早期の深度の恩恵を標準の不透明の材質に残す。
+     */
+    bool RequiresGBufferOverlay(const MaterialResourceData* material, float opacity = 1.0f);
+
+    /** @brief 材質と描画の種類から鍵を作る。不透明度が 1 未満なら残像として Hash で切り抜くパイプラインを選ぶ。 */
+    GBufferPipelineKey MakeGBufferPipelineKey(const MaterialResourceData* material, bool bSkinned, bool bWireframe, float opacity = 1.0f);
+
+    /** @brief 描画スレッド専用のパイプライン表。失敗も Clear まで記憶し、ロックは行わない。 */
+    template <typename Pipeline>
+    class TGBufferPipelineTable
+    {
+    public:
+        /** @brief creator は鍵を受け取り、成功した値または null を返す。 */
+        template <typename Creator>
+        Pipeline GetOrCreate(const GBufferPipelineKey& key, Creator&& creator)
+        {
+            const auto found = m_Pipelines.find(key);
+            if (found != m_Pipelines.end())
+            {
+                return found->second;
+            }
+
+            Pipeline pipeline = creator(key);
+            m_Pipelines.emplace(key, pipeline);
+            if (pipeline)
+            {
+                ++m_CreatedCount;
+            }
+            return pipeline;
+        }
+
+        /** @brief 作成済みの値を取得する。存在しない鍵や作成に失敗した鍵は null を返す。 */
+        Pipeline Find(const GBufferPipelineKey& key) const
+        {
+            const auto found = m_Pipelines.find(key);
+            return found == m_Pipelines.end() ? Pipeline{} : found->second;
+        }
+
+        /** @brief Clear 以降に作成に成功した数。 */
+        uint32_t GetCreatedCount() const { return m_CreatedCount; }
+
+        /** @brief 描画先の render pass の変更時や停止時に、成功と失敗の記録を消す。 */
+        void Clear()
+        {
+            m_Pipelines.clear();
+            m_CreatedCount = 0;
+        }
+
+    private:
+        Container::UnorderedMap<GBufferPipelineKey, Pipeline, GBufferPipelineKey::Hasher> m_Pipelines;
+        uint32_t m_CreatedCount = 0;
+    };
+
+    using GBufferPipelineTable = TGBufferPipelineTable<RHI::PipelinePtr>;
+
+    /** @brief ゲームスレッドの登録操作を描画スレッドへ反映する登録簿。 */
+    class GBufferProgramRegistry
+    {
+    public:
+        GBufferProgramRegistry();
+        ~GBufferProgramRegistry();
+
+        GBufferProgramRegistry(const GBufferProgramRegistry&) = delete;
+        GBufferProgramRegistry& operator=(const GBufferProgramRegistry&) = delete;
+
+        /** @brief ゲームスレッドで登録する。初期化の窓だけ即時反映する。別名との ID 衝突も拒否する。 */
+        bool Register(const GBufferProgramDesc& desc);
+        /** @brief ゲームスレッドで登録解除する。初期化の窓だけ即時反映する。 */
+        bool Unregister(const char* name);
+
+        /** @brief ゲームスレッドが走り出す前に初期化の窓を閉じる。 */
+        void CloseInitializationWindow();
+        /** @brief 描画スレッドで保留操作を反映し、初期化の窓を閉じる。 */
+        void ApplyPending();
+
+        /** @brief 描画スレッド専用。結果は次の反映または破棄まで有効。初期化中の即時反映も含む。 */
+        const GBufferProgramDesc* Find(GBufferProgramId id) const;
+        /** @brief 描画スレッド専用。反映済みの内容が変わるたび増える版。 */
+        uint64_t GetRevision() const;
+
+    private:
+        struct State;
+        Container::TUniquePtr<State> m_State;
+    };
+} // namespace NorvesLib::Core::Rendering

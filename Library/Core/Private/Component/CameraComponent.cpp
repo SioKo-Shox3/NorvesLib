@@ -1,4 +1,6 @@
 ﻿#include "Component/CameraComponent.h"
+#include "Component/SpringArmComponent.h"
+#include "Component/ViewClearanceComponent.h"
 #include "Math/Quaternion.h"
 #include "Math/Transform.h"
 #include "Math/Vector3.h"
@@ -152,9 +154,85 @@ namespace NorvesLib::Core::Component
         {
             return false;
         }
-        if (m_FocusDistance != focusDistance)
+        if (FocusDistance.Get() != focusDistance)
         {
-            m_FocusDistance = focusDistance;
+            FocusDistance = focusDistance;
+            MarkRenderStateDirty();
+        }
+        return true;
+    }
+
+    void CameraComponent::SetLensMode(Rendering::CameraLensMode lensMode)
+    {
+        if (LensMode.Get() != lensMode)
+        {
+            LensMode = lensMode;
+            MarkRenderStateDirty();
+        }
+    }
+
+    bool CameraComponent::SetFocalLengthMm(float focalLengthMm)
+    {
+        if (!std::isfinite(focalLengthMm) || focalLengthMm <= 0.0f)
+        {
+            return false;
+        }
+        if (FocalLengthMm.Get() != focalLengthMm)
+        {
+            FocalLengthMm = focalLengthMm;
+            MarkRenderStateDirty();
+        }
+        return true;
+    }
+
+    bool CameraComponent::SetSensorSizeMm(float widthMm, float heightMm)
+    {
+        if (!std::isfinite(widthMm) || widthMm <= 0.0f ||
+            !std::isfinite(heightMm) || heightMm <= 0.0f)
+        {
+            return false;
+        }
+        if (SensorWidthMm.Get() != widthMm || SensorHeightMm.Get() != heightMm)
+        {
+            SensorWidthMm = widthMm;
+            SensorHeightMm = heightMm;
+            MarkRenderStateDirty();
+        }
+        return true;
+    }
+
+    void CameraComponent::SetGateFit(Rendering::CameraGateFit gateFit)
+    {
+        if (GateFit.Get() != gateFit)
+        {
+            GateFit = gateFit;
+            MarkRenderStateDirty();
+        }
+    }
+
+    bool CameraComponent::SetShutterAngleDegrees(float shutterAngleDegrees)
+    {
+        if (!std::isfinite(shutterAngleDegrees) || shutterAngleDegrees < 0.0f || shutterAngleDegrees > 360.0f)
+        {
+            return false;
+        }
+        if (ShutterAngleDegrees.Get() != shutterAngleDegrees)
+        {
+            ShutterAngleDegrees = shutterAngleDegrees;
+            MarkRenderStateDirty();
+        }
+        return true;
+    }
+
+    bool CameraComponent::SetBokehBladeCount(uint32_t bladeCount)
+    {
+        if (bladeCount != 0 && (bladeCount < 3 || bladeCount > 16))
+        {
+            return false;
+        }
+        if (BokehBladeCount.Get() != bladeCount)
+        {
+            BokehBladeCount = bladeCount;
             MarkRenderStateDirty();
         }
         return true;
@@ -268,7 +346,11 @@ namespace NorvesLib::Core::Component
         const Math::Vector3 right = worldTransform.rotation * Math::Vector3::Right;
 
         Rendering::CameraProxy snapshot = outProxy;
+        snapshot.ViewClearance = Rendering::MakeDefaultViewClearanceParameters();
         snapshot.CameraId = GetComponentId();
+        // プロキシを再利用しても、生成元は今回のコンポーネントにそろえる。
+        snapshot.SourceCameraId = GetComponentId();
+        snapshot.CutSerial = m_CutSerial;
         snapshot.PositionX = worldTransform.position.x;
         snapshot.PositionY = worldTransform.position.y;
         snapshot.PositionZ = worldTransform.position.z;
@@ -290,10 +372,24 @@ namespace NorvesLib::Core::Component
         snapshot.Viewport = m_Viewport;
         snapshot.CullingMask = CullingMaskProp;
         snapshot.RenderOrder = RenderOrder;
-        snapshot.FocusDistance = m_FocusDistance;
+        snapshot.FocusDistance = FocusDistance;
+        snapshot.Cinematic.Lens.FocalLengthMm = (LensMode.Get() == Rendering::CameraLensMode::Physical) ? FocalLengthMm.Get() : 0.0f;
+        snapshot.Cinematic.Lens.SensorWidthMm = SensorWidthMm;
+        snapshot.Cinematic.Lens.SensorHeightMm = SensorHeightMm;
+        snapshot.Cinematic.Lens.GateFit = GateFit;
+        snapshot.Cinematic.Shutter.ShutterAngleDegrees = ShutterAngleDegrees;
+        snapshot.Cinematic.Bokeh.BladeCount = BokehBladeCount;
         snapshot.ExposureMode = m_ExposureMode;
         snapshot.AntiAliasing = m_AntiAliasingMode;
         snapshot.GradingContrast = m_GradingContrast;
+        const ViewClearanceComponent* viewClearance = owner->GetComponent<ViewClearanceComponent>();
+        const SpringArmComponent* springArm = owner->GetComponent<SpringArmComponent>();
+        if (viewClearance && springArm && springArm->HasValidPivot())
+        {
+            viewClearance->BuildViewClearance(
+                worldTransform.position, springArm->GetTargetWorldPosition(), snapshot.ViewClearance);
+            snapshot.ViewClearance.HeroObjectId = springArm->GetPivotObjectId();
+        }
         if (!TryBuildExposureSnapshot(
                 Aperture.Get(),
                 ShutterSpeed.Get(),
@@ -323,5 +419,13 @@ namespace NorvesLib::Core::Component
         ShutterSpeed = 1.0f / 60.0f;
         ISO = 100.0f;
         ExposureCompensation = 0.0f;
+        FocusDistance = 0.0f;
+        LensMode = Rendering::CameraLensMode::FieldOfView;
+        FocalLengthMm = 35.0f;
+        SensorWidthMm = 36.0f;
+        SensorHeightMm = 24.0f;
+        GateFit = Rendering::CameraGateFit::Fill;
+        ShutterAngleDegrees = 0.0f;
+        BokehBladeCount = 0;
     }
 } // namespace NorvesLib::Core::Component

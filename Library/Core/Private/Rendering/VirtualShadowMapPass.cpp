@@ -9,20 +9,26 @@
 #include "Rendering/CameraViewConstants.h"
 #include "Rendering/MegaGeometryPass.h"
 #include "Rendering/RenderResources.h"
+#include "Rendering/RenderExtension/RenderExtension.h"
 #include "Rendering/ShaderManager.h"
 #include "Rendering/SkinningComputePass.h"
+#include "Rendering/SparseResidencyShading.h"
 #include "Rendering/ViewRenderContext.h"
+#include "Rendering/VertexAnimation.h"
 #include "Rendering/VisibilityRasterPass.h"
 #include "Rendering/VirtualShadowMapCasters.h"
 #include "Rendering/VirtualShadowMapFoliageCasters.h"
+#include "Rendering/VirtualShadowMapImpostorCasters.h"
 #include "Rendering/VirtualShadowMapPages.h"
 #include "Rendering/VirtualShadowMapRaster.h"
 #include "Rendering/VirtualShadowMapSample.h"
+#include "Rendering/Wind.h"
 #include "RHI/IBuffer.h"
 #include "RHI/ICommandList.h"
 #include "RHI/IDevice.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cwchar>
 
@@ -30,6 +36,9 @@ namespace NorvesLib::Core::Rendering
 {
     namespace
     {
+        // 既定の減衰時定数 1.5 秒の約 5 倍。FoliagePass の同名の定数と同じ秒数にする。
+        constexpr double WorldFieldInvalidationSeconds = 8.0;
+
         // ページの表・要求のビット列が持つスライスの数。太陽の段の後ろに、点光源の VSM のとき最大 4 灯 × 6 面 × 解像度の段を並べる
         // （点光源のスライスは UpdatePointLights が LEVEL_COUNT から並べる）
         uint32_t SliceCapacityFor(PointShadowMethod method)
@@ -132,10 +141,22 @@ namespace NorvesLib::Core::Rendering
      */
     struct VirtualShadowMapCasterState
     {
+        /** @brief 描画の材質を塊ごとに渡す、std430 の 2 つの vec4 */
+        struct ChunkVertexAnimation
+        {
+            float Params0[4] = {};
+            float Params1[4] = {};
+        };
+        static_assert(offsetof(ChunkVertexAnimation, Params1) == 16u);
+        static_assert(sizeof(ChunkVertexAnimation) == 32u);
+
         struct Use
         {
             RHI::BufferPtr Chunks;
+            RHI::BufferPtr ChunkVertexAnim;
+            RHI::BufferPtr Dissolve;
             uint32_t ChunkCapacity = 0;
+            uint32_t DissolveCapacity = 0;
         };
 
         FrameUseRing<Use> Uses;
@@ -143,6 +164,22 @@ namespace NorvesLib::Core::Rendering
         RHI::BufferPtr Draws;
         /** @brief 今回の Execute が集めた塊の記録と内訳 */
         Container::VariableArray<VsmShadowChunk> Chunks;
+        Container::VariableArray<ChunkVertexAnimation> ChunkVertexAnim;
+        Container::VariableArray<GPUVsmDissolveEntry> Dissolve;
+        Container::VariableArray<VirtualShadowMapMaskedDraw> MaskedDraws;
+        /** @brief 切り抜きの描画に必要な資源を渡せなかった後は、復帰時にキャッシュを描き直す */
+        bool bDissolveFallback = false;
+#if NORVES_ENABLE_LOGGING
+        uint32_t MaskedChunkCount = 0;
+        uint32_t MaskedDroppedDrawCount = 0;
+        uint32_t LoggedMaskedCounts[5] = {};
+        uint32_t LoggedExtensionCounts[6] = {};
+        /** @brief インポスターの選択数・塊数・予算外・距離外・描画上限で落とした数 */
+        uint32_t ImpostorCounts[5] = {};
+        uint32_t LoggedImpostorCounts[5] = {};
+        bool bImpostorLogged = false;
+        bool bExtensionLogged = false;
+#endif
         VirtualShadowMap::CasterStats Stats;
         /** @brief 作業配列（毎フレーム容量を使い回す） */
         VirtualShadowMap::ProceduralPlanScratch PlanScratch;
@@ -187,8 +224,9 @@ namespace NorvesLib::Core::Rendering
          */
         Container::VariableArray<int32_t> FoliageBatchMesh;
         Container::VariableArray<VirtualShadowMap::FoliageShadowCandidate> FoliageCandidates;
+        Container::VariableArray<VirtualShadowMap::ImpostorShadowCandidate> ImpostorCandidates;
         uint64_t FoliageCollectCount = 0;
-        /** @brief 株を置く風（描画の定数へ渡す）。x, y = 風の吹いていく向き（XZ）、z = 風の時計[s] / x = 突風の速さ、y = 突風の大きさ */
+        /** @brief 株を置く風。FoliageWind は向き・時計・共通の風の突風周波数、FoliageWindParams は速さ・大きさ・突風・乱流の強さ */
         float FoliageWind[4] = {1.0f, 0.0f, 0.0f, 0.0f};
         float FoliageWindParams[4] = {};
         /** @brief 影に描いた株のうち最も遠い株の根元までの距離[m]（ログ用） */
@@ -203,12 +241,270 @@ namespace NorvesLib::Core::Rendering
 
     namespace
     {
+        // 直前に追加された塊の数だけ、対応する材質の値を同じ順に足す。
+        void AppendChunkVertexAnimation(VirtualShadowMapCasterState& state, size_t firstChunk,
+                                        const VirtualShadowMapCasterState::ChunkVertexAnimation& animation = {})
+        {
+            const size_t added = state.Chunks.size() - firstChunk;
+            state.ChunkVertexAnim.resize(state.ChunkVertexAnim.size() + added, animation);
+        }
+
         constexpr double BytesPerMegabyte = 1024.0 * 1024.0;
         /** @brief 投影物の内訳が変わらなくても VSM_CASTERS を出す間隔（Execute の回数） */
         constexpr uint32_t CasterLogIntervalExecutions = 60;
 
         /** @brief 使われなくなった株のメッシュのバッファを捨てるまでに待つ集めの回数（飛行中のフレームとビューの数より十分に多い） */
         constexpr uint64_t FoliageMeshReleaseDelay = 64;
+
+        /** @brief 影の切り抜きに使える材質と、描画ごとに解決した被覆率 */
+        struct MaskedCasterMaterial
+        {
+            RHI::TexturePtr Albedo;
+            uint64_t AlbedoId = 0;
+            float Cutoff = 0.0f;
+            float Coverage = 1.0f;
+            bool bSparse = false;
+            bool bDissolve = false;
+            GPUVsmDissolveEntry Dissolve;
+        };
+
+        MaskedCasterMaterial ResolveMaskedCasterMaterial(const ViewRenderContext& context,
+                                                         MaterialHandle handle,
+                                                         const float* shadingParams,
+                                                         const RHI::TexturePtr& defaultWhite)
+        {
+            MaskedCasterMaterial result;
+            if (!handle.IsValid() || !context.Resources.Materials)
+            {
+                return result;
+            }
+            const MaterialResourceData* data = context.Resources.Materials->GetData(handle);
+            result.bDissolve = IsDissolveMaterial(data);
+            if (!data || (data->Blend != BlendMode::Masked && !result.bDissolve))
+            {
+                return result;
+            }
+            if (result.bDissolve)
+            {
+                std::copy(data->Dissolve.Direction, data->Dissolve.Direction + 3, result.Dissolve.Sweep);
+                result.Dissolve.Sweep[3] = data->Dissolve.DirectionBias;
+                result.Dissolve.Params[0] = data->Dissolve.NoiseScale;
+                result.Dissolve.Params[1] = ResolveDissolveThreshold(-1.0f, data);
+                result.Dissolve.Params[3] = 1.0f;
+                std::copy(data->Dissolve.ProtectBoneGroup,
+                          data->Dissolve.ProtectBoneGroup + DissolveProtectBoneWordCount, result.Dissolve.ProtectBones);
+            }
+            if (data->AlbedoTexture.IsValid() && context.Resources.Textures)
+            {
+                result.Albedo = context.Resources.Textures->GetRHITexturePtr(data->AlbedoTexture);
+                if (result.Albedo)
+                {
+                    result.AlbedoId = data->AlbedoTexture.Id;
+                }
+            }
+            if (!result.Albedo && result.bDissolve)
+            {
+                result.Albedo = defaultWhite;
+            }
+            if (!result.Albedo)
+            {
+                return result;
+            }
+            if (data->Blend == BlendMode::Masked)
+            {
+                result.Cutoff = data->AlphaCutoff;
+                result.Coverage = shadingParams[3] >= 0.0f ? shadingParams[3]
+                                  : data->ShadingParams[3] >= 0.0f ? data->ShadingParams[3] : 1.0f;
+            }
+            result.bSparse = AnySparseTexture(result.Albedo);
+            return result;
+        }
+
+        /** @brief 描画で共有する表の番号を、直前に追加した塊へ 1 を足して書く */
+        void AppendDissolveCasterDraw(VirtualShadowMapCasterState& state, const MaskedCasterMaterial& material,
+                                      uint32_t firstChunk, uint32_t kind, uint64_t sourceVertexAddress = 0u)
+        {
+            if (!material.bDissolve || (kind == VsmDissolveKindSkinned && sourceVertexAddress == 0u))
+            {
+                return;
+            }
+            GPUVsmDissolveEntry entry = material.Dissolve;
+            entry.Params[2] = static_cast<float>(kind);
+            entry.Skin[0] = static_cast<uint32_t>(sourceVertexAddress);
+            entry.Skin[1] = static_cast<uint32_t>(sourceVertexAddress >> 32u);
+            const uint32_t encodedIndex = static_cast<uint32_t>(state.Dissolve.size()) + 1u;
+            state.Dissolve.push_back(entry);
+            for (size_t index = firstChunk; index < state.Chunks.size(); ++index)
+            {
+                state.Chunks[index].Record.PreviousTransformIndex = encodedIndex;
+            }
+        }
+
+        /** @brief 今回追加した塊へ材質の参照を書き、連続する同じ材質の範囲は延ばす */
+        bool AppendMaskedCasterDraw(VirtualShadowMapCasterState& state,
+                                    const MaskedCasterMaterial& material,
+                                    uint32_t firstChunk)
+        {
+            const uint32_t endChunk = static_cast<uint32_t>(state.Chunks.size());
+            if (!material.Albedo || firstChunk == endChunk)
+            {
+                return false;
+            }
+            const uint32_t cutoffBits = std::bit_cast<uint32_t>(material.Cutoff);
+            const uint32_t coverageBits = std::bit_cast<uint32_t>(material.Coverage);
+            const uint32_t sparseBit = material.bSparse ? 0x80000000u : 0u;
+            bool bExtend = false;
+            if (!state.MaskedDraws.empty())
+            {
+                const VirtualShadowMapMaskedDraw& previous = state.MaskedDraws.back();
+                if (previous.FirstChunk + previous.ChunkCount == firstChunk && previous.Albedo == material.Albedo)
+                {
+                    const auto& record = state.Chunks[firstChunk - 1u].Record;
+                    bExtend = (record.MaterialIndex & 0x80000000u) == sparseBit &&
+                              record.InstanceIndex == cutoffBits && record.Reserved == coverageBits;
+                }
+            }
+            if (!bExtend && state.MaskedDraws.size() >= VirtualShadowMap::MAX_MASKED_DRAWS)
+            {
+#if NORVES_ENABLE_LOGGING
+                ++state.MaskedDroppedDrawCount;
+#endif
+                return false;
+            }
+            if (bExtend)
+            {
+                state.MaskedDraws.back().ChunkCount += endChunk - firstChunk;
+            }
+            else
+            {
+                VirtualShadowMapMaskedDraw draw;
+                draw.FirstChunk = firstChunk;
+                draw.ChunkCount = endChunk - firstChunk;
+                draw.Albedo = material.Albedo;
+                state.MaskedDraws.push_back(draw);
+            }
+            const uint32_t rangeIndex = static_cast<uint32_t>(state.MaskedDraws.size() - 1u);
+            for (uint32_t index = firstChunk; index < endChunk; ++index)
+            {
+                auto& record = state.Chunks[index].Record;
+                record.MaterialIndex = (rangeIndex + 1u) | sparseBit;
+                record.InstanceIndex = cutoffBits;
+                record.Reserved = coverageBits;
+            }
+#if NORVES_ENABLE_LOGGING
+            state.MaskedChunkCount += endChunk - firstChunk;
+#endif
+            return true;
+        }
+
+        // 太陽の段に届く個体を近い順に選び、被覆のアトラスごとにまとめる。
+        void CollectImpostorCasters(ViewRenderContext& context, VirtualShadowMapCasterState& state,
+                                    const CameraProxy& camera, const VirtualShadowMapClipmap& clipmap)
+        {
+            const auto& casters = *context.SnapshotImpostorShadowCasters;
+            const auto& atlases = *context.SnapshotImpostorShadowAtlases;
+            const float cameraPosition[3] = {camera.PositionX, camera.PositionY, camera.PositionZ};
+            // 太陽の最も外の段の幅の半分を、カメラから届く距離とする。
+            const uint32_t levelCount = std::min(clipmap.LevelCount, std::min(VirtualShadowMap::LEVEL_COUNT, VirtualShadowMapMaxLevels));
+            const float maxDistance = clipmap.Levels[levelCount - 1u].WidthMeters * 0.5f;
+#if NORVES_ENABLE_LOGGING
+            uint32_t outOfRange = 0u;
+            VirtualShadowMap::CollectImpostorShadowCandidates(casters, atlases, cameraPosition, maxDistance,
+                                                             state.ImpostorCandidates, &outOfRange);
+            state.ImpostorCounts[3] = outOfRange;
+#else
+            VirtualShadowMap::CollectImpostorShadowCandidates(casters, atlases, cameraPosition, maxDistance, state.ImpostorCandidates);
+#endif
+            const size_t remaining = VirtualShadowMap::MAX_CASTER_CHUNKS -
+                                     std::min<size_t>(state.Chunks.size(), VirtualShadowMap::MAX_CASTER_CHUNKS);
+            const size_t selected = std::min(state.ImpostorCandidates.size(),
+                                             std::min<size_t>(remaining, VirtualShadowMap::IMPOSTOR_SHADOW_CHUNK_BUDGET));
+#if NORVES_ENABLE_LOGGING
+            state.ImpostorCounts[0] = static_cast<uint32_t>(selected);
+            state.ImpostorCounts[2] = static_cast<uint32_t>(state.ImpostorCandidates.size() - selected);
+#endif
+            state.ImpostorCandidates.resize(selected);
+            std::sort(state.ImpostorCandidates.begin(), state.ImpostorCandidates.end(),
+                      [](const VirtualShadowMap::ImpostorShadowCandidate& a, const VirtualShadowMap::ImpostorShadowCandidate& b)
+            {
+                return a.Atlas != b.Atlas ? a.Atlas < b.Atlas : a.Caster < b.Caster;
+            });
+
+            size_t first = 0u;
+            while (first < state.ImpostorCandidates.size())
+            {
+                const uint32_t atlasIndex = state.ImpostorCandidates[first].Atlas;
+                size_t end = first + 1u;
+                while (end < state.ImpostorCandidates.size() && state.ImpostorCandidates[end].Atlas == atlasIndex)
+                {
+                    ++end;
+                }
+                const ImpostorShadowAtlas& atlas = atlases[atlasIndex];
+                MaskedCasterMaterial material;
+                material.Albedo = context.Resources.Textures ? context.Resources.Textures->GetRHITexturePtr(atlas.AlbedoAtlas) : nullptr;
+                if (!material.Albedo)
+                {
+                    first = end;
+                    continue;
+                }
+                material.AlbedoId = atlas.AlbedoAtlas.Id;
+                material.Cutoff = 0.5f;
+                material.Coverage = 1.0f;
+                material.bSparse = AnySparseTexture(material.Albedo);
+                const size_t firstChunk = state.Chunks.size();
+                const size_t firstMotion = state.Motion.size();
+                for (size_t index = first; index < end; ++index)
+                {
+                    const ImpostorShadowCaster& caster = casters[state.ImpostorCandidates[index].Caster];
+                    VirtualShadowMap::CasterBounds bounds;
+                    bool bHasBounds = false;
+                    const uint32_t added = VirtualShadowMap::AppendImpostorShadowInstance(
+                        caster, atlas, clipmap, state.Chunks, state.Stats, bounds, bHasBounds);
+                    if (added == 0u)
+                    {
+                        continue;
+                    }
+                    VirtualShadowMap::CasterMotionEntry motion;
+                    motion.Key = VirtualShadowMap::CasterHashCombine(0x494D5053ull, caster.Key);
+                    uint64_t signature = VirtualShadowMap::CasterHashFloats(1469598103934665603ull, caster.Center, 3u);
+                    signature = VirtualShadowMap::CasterHashFloats(signature, &caster.HalfSize, 1u);
+                    signature = VirtualShadowMap::CasterHashFloats(signature, caster.AxisX, 3u);
+                    signature = VirtualShadowMap::CasterHashFloats(signature, caster.AxisY, 3u);
+                    signature = VirtualShadowMap::CasterHashFloats(signature, caster.AxisZ, 3u);
+                    signature = VirtualShadowMap::CasterHashCombine(signature, material.AlbedoId);
+                    signature = VirtualShadowMap::CasterHashCombine(signature, reinterpret_cast<uintptr_t>(material.Albedo.get()));
+                    signature = VirtualShadowMap::CasterHashCombine(signature, material.bSparse ? 1u : 0u);
+                    signature = VirtualShadowMap::CasterHashCombine(signature, atlas.AxisCellCountX);
+                    signature = VirtualShadowMap::CasterHashCombine(signature, atlas.AxisCellCountY);
+                    signature = VirtualShadowMap::CasterHashCombine(signature, atlas.AtlasWidth);
+                    signature = VirtualShadowMap::CasterHashCombine(signature, atlas.AtlasHeight);
+                    motion.Signature = VirtualShadowMap::CasterHashCombine(signature, static_cast<uint32_t>(atlas.Layout));
+                    motion.bHasBounds = bHasBounds;
+                    motion.Bounds = bounds;
+                    motion.bAlwaysChanged = false;
+                    state.Motion.push_back(motion);
+                }
+                if (firstChunk != state.Chunks.size())
+                {
+                    if (AppendMaskedCasterDraw(state, material, static_cast<uint32_t>(firstChunk)))
+                    {
+                        AppendChunkVertexAnimation(state, firstChunk);
+#if NORVES_ENABLE_LOGGING
+                        state.ImpostorCounts[1] += static_cast<uint32_t>(state.Chunks.size() - firstChunk);
+#endif
+                    }
+                    else
+                    {
+#if NORVES_ENABLE_LOGGING
+                        state.ImpostorCounts[4] += static_cast<uint32_t>(state.Motion.size() - firstMotion);
+#endif
+                        state.Chunks.resize(firstChunk);
+                        state.Motion.resize(firstMotion);
+                    }
+                }
+                first = end;
+            }
+        }
 
         // 株のメッシュの VSM 用のバッファとブロックの境界を返す（無ければ作る）。作れなければ -1
         int32_t AcquireFoliageShadowMesh(RHI::IDevice* device,
@@ -258,10 +554,14 @@ namespace NorvesLib::Core::Rendering
         void CollectFoliageCasters(RHI::IDevice* device,
                                    VirtualShadowMapCasterState& state,
                                    const FoliageScene& scene,
+                                   const WindParameters& wind,
                                    const CameraProxy& camera,
                                    double totalTime,
                                    const VirtualShadowMapClipmap& clipmap,
-                                   const VirtualShadowMap::CasterSliceTable* slices)
+                                   const VirtualShadowMap::CasterSliceTable* slices,
+                                   const WorldFieldState& fieldState,
+                                   const WorldFieldSampleConstants& fieldConstants,
+                                   bool bFieldRecentlyActive)
         {
             ++state.FoliageCollectCount;
             state.FoliageFarthest = 0.0f;
@@ -269,13 +569,26 @@ namespace NorvesLib::Core::Rendering
             state.FoliagePriority0OverBudget = 0;
             std::fill(std::begin(state.FoliageLodPlants), std::end(state.FoliageLodPlants), 0u);
             // GBuffer の描画（FoliagePass）と同じ風の向きと時計
-            FoliageWindDirection(scene.Wind, state.FoliageWind[0], state.FoliageWind[1]);
-            state.FoliageWind[2] = FoliageWindClock(totalTime, scene.Wind);
-            state.FoliageWind[3] = 0.0f;
-            state.FoliageWindParams[0] = scene.Wind.GustSpeed;
-            state.FoliageWindParams[1] = scene.Wind.GustScale;
-            state.FoliageWindParams[2] = 0.0f;
-            state.FoliageWindParams[3] = 0.0f;
+            if (wind.bEnabled)
+            {
+                WindDirectionXZ(wind, state.FoliageWind[0], state.FoliageWind[1]);
+                state.FoliageWind[2] = WindClockSeconds(totalTime);
+                state.FoliageWind[3] = wind.GustFrequencyHz;
+                state.FoliageWindParams[0] = wind.BaseSpeed;
+                state.FoliageWindParams[1] = wind.GustScaleMeters;
+                state.FoliageWindParams[2] = wind.GustStrength;
+                state.FoliageWindParams[3] = wind.Turbulence;
+            }
+            else
+            {
+                FoliageWindDirection(scene.Wind, state.FoliageWind[0], state.FoliageWind[1]);
+                state.FoliageWind[2] = FoliageWindClock(totalTime, scene.Wind);
+                state.FoliageWind[3] = 0.0f;
+                state.FoliageWindParams[0] = scene.Wind.GustSpeed;
+                state.FoliageWindParams[1] = scene.Wind.GustScale;
+                state.FoliageWindParams[2] = 0.0f;
+                state.FoliageWindParams[3] = 0.0f;
+            }
 
             const float cameraPosition[3] = {camera.PositionX, camera.PositionY, camera.PositionZ};
             VirtualShadowMap::CollectFoliageShadowCandidates(scene, cameraPosition, state.FoliageCandidates);
@@ -321,8 +634,15 @@ namespace NorvesLib::Core::Rendering
                 mesh.IndexCount = static_cast<uint32_t>(lodMesh->Indices.size());
                 VirtualShadowMap::CasterBounds bounds;
                 bool bHasBounds = false;
+                const float plantHeight = std::max(batch.Mesh->Height * instance.HeightScale * fadeScale, 0.0f);
+                const bool bExpandFieldBounds = fieldConstants.bEnabled != 0u && bFieldRecentlyActive;
+                const float fieldMargin = bExpandFieldBounds ? fieldConstants.BendScale * plantHeight : 0.0f;
+                const float fieldDownwardMargin = bExpandFieldBounds ? fieldConstants.FlattenScale * plantHeight : 0.0f;
+                const size_t firstChunk = state.Chunks.size();
                 const uint32_t added = VirtualShadowMap::AppendFoliageInstance(
-                    batch, mesh, instance, fadeScale, clipmap, state.Chunks, state.Stats, bounds, bHasBounds, slices, bStill);
+                    batch, mesh, instance, fadeScale, clipmap, state.Chunks, state.Stats, bounds, bHasBounds,
+                    slices, bStill, fieldMargin, fieldDownwardMargin);
+                AppendChunkVertexAnimation(state, firstChunk);
                 if (added == 0u || !bHasBounds)
                 {
                     continue;
@@ -334,15 +654,26 @@ namespace NorvesLib::Core::Rendering
                 }
                 ++state.FoliageLodPlants[lod];
 
-                // キャッシュの無効化の入力: 風で揺れる株は毎フレーム動いた物として扱う（鍵は束のインスタンスの配列と番号）。
-                // 揺らさない段の株は、置き方か段が変わったときだけ動いた物にする
+                // 風かフィールドで動く株は毎フレーム無効にする（鍵は束のインスタンスの配列と番号）。
+                // 風を止めた段でも、フィールドに干渉されている間は同じように無効にする。
                 VirtualShadowMap::CasterMotionEntry motion;
                 motion.Key = VirtualShadowMap::CasterHashCombine(
                     VirtualShadowMap::CasterHashCombine(0x464F4C49ull, reinterpret_cast<uintptr_t>(batch.Instances.get())), candidate.Instance);
                 const float placement[5] = {instance.Position[0], instance.Position[1], instance.Position[2], instance.Yaw, fadeScale};
                 motion.Signature = VirtualShadowMap::CasterHashCombine(VirtualShadowMap::CasterHashFloats(1469598103934665603ull, placement, 5u),
                                                                        reinterpret_cast<uintptr_t>(lodMesh.get()));
-                motion.bAlwaysChanged = batch.WindStrength != 0.0f && !bStill;
+                const double rootX = instance.Position[0];
+                const double rootZ = instance.Position[2];
+                const bool bInActiveField = fieldConstants.bEnabled != 0u && bFieldRecentlyActive &&
+                    rootX >= fieldState.OriginXZ[0] && rootZ >= fieldState.OriginXZ[1] &&
+                    rootX < fieldState.OriginXZ[0] + fieldState.ExtentMeters &&
+                    rootZ < fieldState.OriginXZ[1] + fieldState.ExtentMeters;
+                // 範囲の出入りやフィールドの無効化でも、直前の影を消せるよう署名を変える。
+                if (bInActiveField)
+                {
+                    motion.Signature = VirtualShadowMap::CasterHashCombine(motion.Signature, 0x574F524C44464945ull);
+                }
+                motion.bAlwaysChanged = (batch.WindStrength != 0.0f && !bStill) || bInActiveField;
                 motion.bHasBounds = true;
                 motion.Bounds = bounds;
                 state.Motion.push_back(motion);
@@ -526,6 +857,7 @@ namespace NorvesLib::Core::Rendering
 
     void VirtualShadowMapPass::ReleaseResources()
     {
+        m_DefaultWhiteTexture.reset();
         m_Pool.reset();
         m_PageTable.reset();
         m_RequestBits.reset();
@@ -601,6 +933,34 @@ namespace NorvesLib::Core::Rendering
             return true;
         }
         m_Casters = Container::MakeUnique<VirtualShadowMapCasterState>();
+
+        // GBuffer と同じ白の 1×1 を、アルベドの無いディゾルブ材質に使う。
+        try
+        {
+            RHI::TextureDesc textureDesc;
+            textureDesc.Width = 1;
+            textureDesc.Height = 1;
+            textureDesc.TextureFormat = RHI::Format::R8G8B8A8_UNORM;
+            textureDesc.Usage = RHI::ResourceUsage::ShaderRead;
+            textureDesc.DebugName = "VsmDefaultWhite1x1";
+            m_DefaultWhiteTexture = m_Device->CreateTexture(textureDesc);
+            if (m_DefaultWhiteTexture)
+            {
+                const uint8_t pixel[4] = {255u, 255u, 255u, 255u};
+                m_DefaultWhiteTexture->Update(pixel, 4, 4);
+            }
+        }
+        catch (...)
+        {
+            m_DefaultWhiteTexture.reset();
+        }
+        if (!m_DefaultWhiteTexture)
+        {
+            NORVES_LOG_WARNING("VirtualShadowMapPass", "白のテクスチャを作れないので、VSM を使わない");
+            Fallback(VirtualShadowMap::FallbackReason::PoolSize);
+            m_bInitialized = true;
+            return true;
+        }
 
         // MegaGeometry の投影物のカリングと、クラスタの記録（影の塊）を描く仕組み。用意できないときは MegaGeometry の影だけを欠いた VSM を
         // 公開せず、VSM 全体を使わず CSM で描く（照明が CSM へ戻らないと、CSM が描く MegaGeometry の太陽の影が消える）。
@@ -774,6 +1134,10 @@ namespace NorvesLib::Core::Rendering
         m_SkinnedVerticesHandle = {};
         m_MegaCompleteHandle = {};
         m_DepthHandle = {};
+        m_WorldFieldCurrentHandle = {};
+        m_WorldFieldPreviousHandle = {};
+        m_LastWorldFieldInteractorTime = 0.0;
+        m_bSawWorldFieldInteractor = false;
         m_bDeclared = false;
         m_bActive = false;
         m_bInitialFilled = false;
@@ -826,6 +1190,8 @@ namespace NorvesLib::Core::Rendering
         m_SkinnedVerticesHandle = {};
         m_MegaCompleteHandle = {};
         m_DepthHandle = {};
+        m_WorldFieldCurrentHandle = {};
+        m_WorldFieldPreviousHandle = {};
         m_bDeclared = false;
 
         // 作れなかった構成（装置の非対応・確保の失敗）では何も宣言しない
@@ -846,6 +1212,19 @@ namespace NorvesLib::Core::Rendering
         if (builder.TryGetTexture(RenderGraphResourceNames::GBufferNormal, normal))
         {
             builder.TryReadTexture(RenderGraphResourceNames::GBufferNormal, normal, RHI::ResourceState::ShaderResource);
+        }
+
+        // 画像と座標は WorldFieldPass の先行する Declare で公開される。
+        RGTextureHandle currentField;
+        RGTextureHandle previousField;
+        const bool bCurrentAvailable = builder.TryReadTexture(RenderGraphResourceNames::WorldFieldCurrent, currentField,
+                                                               RHI::ResourceState::ShaderResource);
+        const bool bPreviousAvailable = builder.TryReadTexture(RenderGraphResourceNames::WorldFieldPrevious, previousField,
+                                                                RHI::ResourceState::ShaderResource);
+        if (bCurrentAvailable && bPreviousAvailable)
+        {
+            m_WorldFieldCurrentHandle = currentField;
+            m_WorldFieldPreviousHandle = previousField;
         }
 
         // 永続のバッファを取り込み、名前で公開する。状態の遷移は、実行の中で明示的に（Common ↔ CopyDest）行う
@@ -896,10 +1275,19 @@ namespace NorvesLib::Core::Rendering
         builder.PreserveInsertionOrder();
     }
 
-    void VirtualShadowMapPass::CollectCasters(ViewRenderContext& context)
+    void VirtualShadowMapPass::CollectCasters(ViewRenderContext& context, const WorldFieldSampleConstants& fieldConstants,
+                                               bool bFieldRecentlyActive)
     {
         VirtualShadowMapCasterState& state = *m_Casters;
         state.Chunks.clear();
+        state.ChunkVertexAnim.clear();
+        state.Dissolve.clear();
+        state.MaskedDraws.clear();
+#if NORVES_ENABLE_LOGGING
+        state.MaskedChunkCount = 0;
+        state.MaskedDroppedDrawCount = 0;
+        std::fill(std::begin(state.ImpostorCounts), std::end(state.ImpostorCounts), 0u);
+#endif
         state.Motion.clear();
         state.Stats = {};
         state.bUseSliceTable = false;
@@ -962,7 +1350,30 @@ namespace NorvesLib::Core::Rendering
                         ++state.Stats.SkippedDraws;
                         continue;
                     }
-                    VirtualShadowMap::AppendProceduralInstance(input, state.Plan, world, clipmap, state.Chunks, state.Stats, slices);
+                    // サブメッシュの材質番号は描画コマンドと同じ規則で選び、無効なら先頭の材質を使う。
+                    const uint32_t materialIndex = proxy.SubMeshCount != 0u &&
+                                                   proxy.SubMeshes[rangeIndex].MaterialIndex < proxy.MaterialCount &&
+                                                   proxy.SubMeshes[rangeIndex].MaterialIndex < MAX_MATERIAL_SLOTS
+                                                       ? proxy.SubMeshes[rangeIndex].MaterialIndex : 0u;
+                    const MaterialHandle materialHandle = proxy.Materials[materialIndex];
+                    const MaterialResourceData* materialData = context.Resources.Materials && materialHandle.IsValid()
+                                                                   ? context.Resources.Materials->GetData(materialHandle) : nullptr;
+                    VirtualShadowMapCasterState::ChunkVertexAnimation vertexAnim;
+                    if (materialData)
+                    {
+                        PackVertexAnimationMaterialConstants(materialData->VertexAnimation, vertexAnim.Params0, vertexAnim.Params1);
+                    }
+                    const MaskedCasterMaterial material = ResolveMaskedCasterMaterial(context, materialHandle, proxy.ShadingParams, m_DefaultWhiteTexture);
+                    const uint32_t firstChunk = static_cast<uint32_t>(state.Chunks.size());
+                    // このプロキシの値は主描画の InstanceData.shadingParams の元で、カメラ外でも使える。
+                    VirtualShadowMap::AppendProceduralInstance(input, state.Plan, world, clipmap, state.Chunks, state.Stats,
+                                                                slices, proxy.ShadingParams);
+                    AppendChunkVertexAnimation(state, firstChunk, vertexAnim);
+                    const bool bMasked = AppendMaskedCasterDraw(state, material, firstChunk);
+                    if (bMasked && material.bDissolve)
+                    {
+                        AppendDissolveCasterDraw(state, material, firstChunk, VsmDissolveKindProcedural);
+                    }
 
                     // キャッシュの無効化の入力: 同じ描画が同じ変換・範囲なら動いていない
                     VirtualShadowMap::CasterMotionEntry motion;
@@ -973,9 +1384,52 @@ namespace NorvesLib::Core::Rendering
                     signature = VirtualShadowMap::CasterHashCombine(signature, input.FirstIndex);
                     signature = VirtualShadowMap::CasterHashCombine(signature, input.IndexCount);
                     signature = VirtualShadowMap::CasterHashCombine(signature, input.VertexOffset);
-                    motion.Signature = signature;
+                    const bool bAnimated = context.bVertexAnimationTestDisplacement && proxy.ShadingParams[2] >= 0.5f;
+                    const bool bWindAnimated = MaterialHasVertexAnimation(materialData) && context.Wind.bEnabled;
+                    // 風の有効・無効が切り替わったときも、前の境界を消去する。
+                    motion.Signature = VirtualShadowMap::CasterHashCombine(signature, (bAnimated ? 1u : 0u) | (bWindAnimated ? 2u : 0u));
+                    if (material.Albedo)
+                    {
+                        // 材質の編集・テクスチャの差し替え・範囲の上限による描画方式の変化も、影の再描画に反映する。
+                        motion.Signature = VirtualShadowMap::CasterHashCombine(motion.Signature, materialHandle.Id);
+                        motion.Signature = VirtualShadowMap::CasterHashCombine(motion.Signature, std::bit_cast<uint32_t>(material.Cutoff));
+                        motion.Signature = VirtualShadowMap::CasterHashCombine(motion.Signature, std::bit_cast<uint32_t>(material.Coverage));
+                        motion.Signature = VirtualShadowMap::CasterHashCombine(motion.Signature, material.AlbedoId);
+                        motion.Signature = VirtualShadowMap::CasterHashCombine(motion.Signature, reinterpret_cast<uintptr_t>(material.Albedo.get()));
+                        motion.Signature = VirtualShadowMap::CasterHashCombine(motion.Signature, material.bSparse ? 1u : 0u);
+                        motion.Signature = VirtualShadowMap::CasterHashCombine(motion.Signature, bMasked ? 1u : 0u);
+                    }
+                    motion.Signature = VirtualShadowMap::CasterHashCombine(motion.Signature, material.bDissolve ? 1u : 0u);
+                    if (material.bDissolve)
+                    {
+                        // シェーダーが使う生のインスタンス値、または材質の閾値を影のキャッシュに含める。
+                        const float threshold = proxy.ShadingParams[0] >= 0.0f ? proxy.ShadingParams[0] : material.Dissolve.Params[1];
+                        motion.Signature = VirtualShadowMap::CasterHashCombine(motion.Signature, std::bit_cast<uint32_t>(threshold));
+                        motion.Signature = VirtualShadowMap::CasterHashCombine(motion.Signature, std::bit_cast<uint32_t>(material.Dissolve.Params[0]));
+                        motion.Signature = VirtualShadowMap::CasterHashFloats(motion.Signature, material.Dissolve.Sweep, 4u);
+                        for (uint32_t boneWord : material.Dissolve.ProtectBones)
+                        {
+                            motion.Signature = VirtualShadowMap::CasterHashCombine(motion.Signature, boneWord);
+                        }
+                    }
+                    motion.bAlwaysChanged = bAnimated || bWindAnimated;
                     motion.bHasBounds = true;
                     motion.Bounds = VirtualShadowMap::TransformBoundsByWorld(world, *input.MeshBounds);
+                    if (bAnimated)
+                    {
+                        // キャッシュの消去は揺れの両端を含める。投影物の選択とカリングは変えない。
+                        motion.Bounds.Min[0] -= VertexAnimationTestSineAmplitudeMeters;
+                        motion.Bounds.Max[0] += VertexAnimationTestSineAmplitudeMeters;
+                    }
+                    if (bWindAnimated)
+                    {
+                        const float margin = MaxVertexAnimationDisplacementMeters(materialData->VertexAnimation);
+                        for (uint32_t axis = 0; axis < 3u; ++axis)
+                        {
+                            motion.Bounds.Min[axis] -= margin;
+                            motion.Bounds.Max[axis] += margin;
+                        }
+                    }
                     state.Motion.push_back(motion);
                 }
             }
@@ -1025,8 +1479,17 @@ namespace NorvesLib::Core::Rendering
                         }
                     }
                 }
+                const MaskedCasterMaterial material = ResolveMaskedCasterMaterial(context, instance.Material, instance.ShadingParams, m_DefaultWhiteTexture);
+                const uint32_t firstChunk = static_cast<uint32_t>(state.Chunks.size());
                 VirtualShadowMap::AppendSkinnedInstance(
-                    instance.CurrentVertexAddress, indexAddress, bounds, chunks, clipmap, state.Chunks, state.Stats, slices);
+                    instance.CurrentVertexAddress, indexAddress, bounds, chunks, clipmap, state.Chunks, state.Stats,
+                    slices, instance.ShadingParams);
+                AppendChunkVertexAnimation(state, firstChunk);
+                const bool bMasked = AppendMaskedCasterDraw(state, material, firstChunk);
+                if (bMasked && material.bDissolve && instance.SourceVertexAddress != 0u)
+                {
+                    AppendDissolveCasterDraw(state, material, firstChunk, VsmDissolveKindSkinned, instance.SourceVertexAddress);
+                }
 
                 // スキニングは毎フレーム変形するので、毎フレーム動いた物として扱う（鍵はコンポーネントとサブメッシュの範囲ごと）
                 VirtualShadowMap::CasterMotionEntry motion;
@@ -1035,15 +1498,127 @@ namespace NorvesLib::Core::Rendering
                 motion.bAlwaysChanged = true;
                 motion.bHasBounds = true;
                 motion.Bounds = bounds;
+                if (context.bVertexAnimationTestDisplacement && instance.ShadingParams[2] >= 0.5f)
+                {
+                    motion.Bounds.Min[0] -= VertexAnimationTestSineAmplitudeMeters;
+                    motion.Bounds.Max[0] += VertexAnimationTestSineAmplitudeMeters;
+                }
                 state.Motion.push_back(motion);
             }
         }
+
+        // ----- 描画の拡張の束（ShadowCaster の段） -----
+#if NORVES_ENABLE_LOGGING
+        uint32_t extensionCounts[6] = {};
+        const uint32_t extensionFirstChunk = static_cast<uint32_t>(state.Chunks.size());
+        const uint32_t extensionFirstMaskedChunk = state.MaskedChunkCount;
+        const uint32_t extensionFirstSkippedDraw = state.Stats.SkippedDraws;
+#endif
+        if (m_RenderExtensions)
+        {
+            const RenderExtensionShadowCasterFrame& frame = m_RenderExtensions->GetShadowCasters();
+#if NORVES_ENABLE_LOGGING
+            extensionCounts[0] = static_cast<uint32_t>(frame.GetDraws().size());
+            extensionCounts[1] = static_cast<uint32_t>(frame.GetInstances().size());
+#endif
+            for (const RenderExtensionShadowCasterDraw& draw : frame.GetDraws())
+            {
+                VirtualShadowMap::ProceduralDrawInput input;
+                input.VertexAddress = draw.VertexBuffer->GetDeviceAddress();
+                input.IndexAddress = draw.IndexBuffer->GetDeviceAddress();
+                if (input.VertexAddress == 0u || input.IndexAddress == 0u)
+                {
+                    ++state.Stats.SkippedDraws;
+                    continue;
+                }
+                const bool bPoint = draw.bPointLightShadow && state.bUseSliceTable;
+                if (!bPoint && !clipmap.bEnabled)
+                {
+                    continue;
+                }
+                input.FirstIndex = draw.FirstIndex;
+                input.IndexCount = draw.IndexCount;
+                input.VertexOffset = draw.VertexOffset;
+                input.MeshBounds = &draw.LocalBounds;
+                if (!VirtualShadowMap::PlanProceduralChunks(input, state.PlanScratch, state.Plan))
+                {
+                    ++state.Stats.SkippedDraws;
+                    continue;
+                }
+                const float params[4] = {-1.0f, -1.0f, -1.0f, draw.CoverageMultiplier};
+                const MaskedCasterMaterial material = ResolveMaskedCasterMaterial(context, draw.Material, params, m_DefaultWhiteTexture);
+#if NORVES_ENABLE_LOGGING
+                extensionCounts[5] += bPoint ? 1u : 0u;
+#endif
+                for (uint32_t instanceIndex = 0; instanceIndex < draw.InstanceCount; ++instanceIndex)
+                {
+                    const RenderExtensionShadowCasterInstance& instance = frame.GetInstances()[draw.FirstInstance + instanceIndex];
+                    const uint32_t firstChunk = static_cast<uint32_t>(state.Chunks.size());
+                    // 表を渡さない束は、組 0 の太陽の段だけに印を付ける。
+                    VirtualShadowMap::AppendProceduralInstance(input, state.Plan, instance.World, clipmap, state.Chunks, state.Stats,
+                                                                bPoint ? slices : nullptr, nullptr);
+                    AppendChunkVertexAnimation(state, firstChunk);
+                    const bool bMasked = AppendMaskedCasterDraw(state, material, firstChunk);
+
+                    VirtualShadowMap::CasterMotionEntry motion;
+                    motion.Key = VirtualShadowMap::CasterHashCombine(VirtualShadowMap::CasterHashCombine(0x45585453ull, draw.Key), instanceIndex);
+                    uint64_t signature = VirtualShadowMap::CasterHashFloats(1469598103934665603ull, instance.World, 16u);
+                    signature = VirtualShadowMap::CasterHashCombine(signature, input.VertexAddress);
+                    signature = VirtualShadowMap::CasterHashCombine(signature, input.IndexAddress);
+                    signature = VirtualShadowMap::CasterHashCombine(signature, input.FirstIndex);
+                    signature = VirtualShadowMap::CasterHashCombine(signature, input.IndexCount);
+                    signature = VirtualShadowMap::CasterHashCombine(signature, input.VertexOffset);
+                    signature = VirtualShadowMap::CasterHashCombine(signature, draw.ContentRevision);
+                    motion.Signature = VirtualShadowMap::CasterHashCombine(signature, bPoint ? 1u : 0u);
+                    if (material.Albedo)
+                    {
+                        // 材質と切り抜きの範囲の変化も、ページの再描画へ反映する。
+                        motion.Signature = VirtualShadowMap::CasterHashCombine(motion.Signature, draw.Material.Id);
+                        motion.Signature = VirtualShadowMap::CasterHashCombine(motion.Signature, std::bit_cast<uint32_t>(material.Cutoff));
+                        motion.Signature = VirtualShadowMap::CasterHashCombine(motion.Signature, std::bit_cast<uint32_t>(material.Coverage));
+                        motion.Signature = VirtualShadowMap::CasterHashCombine(motion.Signature, material.AlbedoId);
+                        motion.Signature = VirtualShadowMap::CasterHashCombine(motion.Signature, reinterpret_cast<uintptr_t>(material.Albedo.get()));
+                        motion.Signature = VirtualShadowMap::CasterHashCombine(motion.Signature, material.bSparse ? 1u : 0u);
+                        motion.Signature = VirtualShadowMap::CasterHashCombine(motion.Signature, bMasked ? 1u : 0u);
+                    }
+                    motion.bAlwaysChanged = false;
+                    motion.bHasBounds = true;
+                    motion.Bounds = VirtualShadowMap::TransformBoundsByWorld(instance.World, draw.LocalBounds);
+                    state.Motion.push_back(motion);
+                }
+            }
+        }
+#if NORVES_ENABLE_LOGGING
+        extensionCounts[2] = static_cast<uint32_t>(state.Chunks.size()) - extensionFirstChunk;
+        extensionCounts[3] = state.MaskedChunkCount - extensionFirstMaskedChunk;
+        extensionCounts[4] = state.Stats.SkippedDraws - extensionFirstSkippedDraw;
+        if ((extensionCounts[0] != 0u || state.bExtensionLogged) &&
+            (!state.bExtensionLogged || !std::equal(extensionCounts, extensionCounts + 6u, state.LoggedExtensionCounts)))
+        {
+            std::copy(extensionCounts, extensionCounts + 6u, state.LoggedExtensionCounts);
+            state.bExtensionLogged = true;
+            NORVES_LOG_INFO("VirtualShadowMapPass",
+                            "VSM_EXTENSION_CASTERS draws=%u instances=%u chunks=%u masked_chunks=%u skipped=%u point_draws=%u",
+                            extensionCounts[0], extensionCounts[1], extensionCounts[2],
+                            extensionCounts[3], extensionCounts[4], extensionCounts[5]);
+        }
+#endif
 
         // ----- 草・低木の株: カメラに近い株（束の ShadowDistance 以内）を近い順に、株の塊の予算まで -----
         const CameraProxy* camera = context.GetActiveCamera();
         if (context.SnapshotFoliage && !context.SnapshotFoliage->IsEmpty() && camera)
         {
-            CollectFoliageCasters(m_Device, state, *context.SnapshotFoliage, *camera, context.TotalTime, clipmap, slices);
+            CollectFoliageCasters(m_Device, state, *context.SnapshotFoliage, context.Wind, *camera,
+                                   context.ExtensionFrame.GameTotalTime, clipmap, slices,
+                                   context.PhysicalLighting.WorldField.Current, fieldConstants, bFieldRecentlyActive);
+        }
+
+        // ----- インポスター: 太陽のクリップマップの範囲内を近い順に選び、アトラスごとに描く -----
+        if (clipmap.bEnabled && clipmap.LevelCount != 0u && camera &&
+            context.SnapshotImpostorShadowCasters && !context.SnapshotImpostorShadowCasters->empty() &&
+            context.SnapshotImpostorShadowAtlases && !context.SnapshotImpostorShadowAtlases->empty())
+        {
+            CollectImpostorCasters(context, state, *camera, clipmap);
         }
 
         // MegaGeometry の動きは前フレームと全部を比べず、MegaGeometryPass が変わった席・メッシュの変化から積んだ箱を
@@ -1069,7 +1644,7 @@ namespace NorvesLib::Core::Rendering
         }
         state.MotionTracker.Update(state.Motion, state.ChangedBounds, state.bInvalidateAll);
         // MegaGeometry の箱は取り出した分をそのまま無効にする（多く描き直すぶんには影は崩れない）
-        state.bInvalidateAll = state.bInvalidateAll || state.MegaInvalidation.bInvalidateAll;
+        state.bInvalidateAll = state.bInvalidateAll || state.MegaInvalidation.bInvalidateAll || state.bDissolveFallback;
         for (const MegaGeometryShadowBox& box : state.MegaInvalidation.Boxes)
         {
             VirtualShadowMap::CasterBounds bounds;
@@ -1103,6 +1678,20 @@ namespace NorvesLib::Core::Rendering
     void VirtualShadowMapPass::ReportCasters()
     {
         VirtualShadowMapCasterState& state = *m_Casters;
+#if NORVES_ENABLE_LOGGING
+        const bool bAnyImpostor = std::any_of(std::begin(state.ImpostorCounts), std::end(state.ImpostorCounts),
+                                              [](uint32_t count) { return count != 0u; });
+        if ((bAnyImpostor || state.bImpostorLogged) &&
+            (!state.bImpostorLogged || !std::equal(std::begin(state.ImpostorCounts), std::end(state.ImpostorCounts),
+                                                   std::begin(state.LoggedImpostorCounts))))
+        {
+            std::copy(std::begin(state.ImpostorCounts), std::end(state.ImpostorCounts), std::begin(state.LoggedImpostorCounts));
+            state.bImpostorLogged = true;
+            NORVES_LOG_INFO("VirtualShadowMapPass", "VSM_IMPOSTOR_CASTERS casters=%u chunks=%u over_budget=%u out_of_range=%u dropped=%u",
+                            state.ImpostorCounts[0], state.ImpostorCounts[1], state.ImpostorCounts[2],
+                            state.ImpostorCounts[3], state.ImpostorCounts[4]);
+        }
+#endif
         const VirtualShadowMap::CasterStats& stats = state.Stats;
         // 何も集めていない間は出さない（投影物の無い構成を毎回ログで埋めない）。一度出したら、0 に戻ったときも出す
         const bool bAnything = stats.ProceduralChunks != 0u || stats.SkinnedChunks != 0u || stats.CulledChunks != 0u ||
@@ -1141,7 +1730,9 @@ namespace NorvesLib::Core::Rendering
                         state.FoliageLodPlants[3]);
     }
 
-    bool VirtualShadowMapPass::RecordRaster(ViewRenderContext& context, uint64_t /*frameSerial*/)
+    bool VirtualShadowMapPass::RecordRaster(ViewRenderContext& context, uint64_t /*frameSerial*/,
+                                            const RHI::TexturePtr& worldFieldCurrent,
+                                            const WorldFieldSampleConstants& fieldConstants)
     {
         VirtualShadowMapCasterState& state = *m_Casters;
         const uint32_t chunkCount = static_cast<uint32_t>(state.Chunks.size());
@@ -1152,16 +1743,26 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        // 塊の記録は、この Execute 専用のバッファへ書く（ホストが書く。足りなければ 2 倍ずつ広げる）
+        // 数が合わないときは材質の対応を使わず、すべて無効として描く。
+        if (state.ChunkVertexAnim.size() != state.Chunks.size())
+        {
+            state.ChunkVertexAnim.clear();
+            state.ChunkVertexAnim.resize(chunkCount);
+        }
+
+        // 塊と材質の表は、この Execute 専用のバッファへ書く（足りなければ 2 倍ずつ広げる）
         VirtualShadowMapCasterState::Use& use = state.Uses.Acquire();
-        if (!use.Chunks || use.ChunkCapacity < chunkCount)
+        if (!use.Chunks || !use.ChunkVertexAnim || use.ChunkCapacity < chunkCount)
         {
             const uint32_t wanted = std::max(chunkCount, std::min(VirtualShadowMap::MAX_CASTER_CHUNKS, std::max(256u, use.ChunkCapacity * 2u)));
             RHI::FrameResourceProtectedCreationScope protectedCreation;
             use.Chunks = m_Device->CreateBuffer(
                 RHI::BufferDesc(VirtualShadowMap::RasterChunkBytes(wanted), VirtualShadowMap::RasterChunkUsage(), true, "VsmRaster_Chunks"));
-            use.ChunkCapacity = use.Chunks ? wanted : 0u;
-            if (!use.Chunks)
+            use.ChunkVertexAnim = m_Device->CreateBuffer(
+                RHI::BufferDesc(VirtualShadowMap::RasterChunkVertexAnimBytes(wanted), VirtualShadowMap::RasterChunkUsage(), true,
+                                "VsmRaster_ChunkVertexAnim"));
+            use.ChunkCapacity = use.Chunks && use.ChunkVertexAnim ? wanted : 0u;
+            if (!use.Chunks || !use.ChunkVertexAnim)
             {
                 return false;
             }
@@ -1169,11 +1770,56 @@ namespace NorvesLib::Core::Rendering
         if (chunkCount != 0u)
         {
             use.Chunks->Update(state.Chunks.data(), static_cast<uint64_t>(chunkCount) * sizeof(VsmShadowChunk));
+            use.ChunkVertexAnim->Update(state.ChunkVertexAnim.data(), VirtualShadowMap::RasterChunkVertexAnimBytes(chunkCount));
+        }
+        else
+        {
+            const VirtualShadowMapCasterState::ChunkVertexAnimation emptyAnimation;
+            use.ChunkVertexAnim->Update(&emptyAnimation, sizeof(emptyAnimation));
         }
 
+        // 表が空のときも無効な 1 件を渡す。確保に失敗したら切り抜き描画は不透明に戻す。
+        const uint32_t dissolveCount = static_cast<uint32_t>(state.Dissolve.size());
+        const uint32_t dissolveEntryCount = std::max(1u, dissolveCount);
+        const uint64_t dissolveBytes = static_cast<uint64_t>(dissolveEntryCount) * sizeof(GPUVsmDissolveEntry);
+        try
+        {
+            if (!use.Dissolve || use.DissolveCapacity < dissolveEntryCount)
+            {
+                const uint32_t wanted = std::max(dissolveEntryCount, std::max(1u, use.DissolveCapacity * 2u));
+                const uint64_t wantedBytes = static_cast<uint64_t>(wanted) * sizeof(GPUVsmDissolveEntry);
+                RHI::FrameResourceProtectedCreationScope protectedCreation;
+                use.Dissolve = m_Device->CreateBuffer(
+                    RHI::BufferDesc(wantedBytes, VirtualShadowMap::RasterChunkUsage(), true, "VsmRaster_Dissolve"));
+                use.DissolveCapacity = use.Dissolve && use.Dissolve->GetSize() >= wantedBytes ? wanted : 0u;
+            }
+            if (use.Dissolve && use.Dissolve->GetSize() >= dissolveBytes)
+            {
+                if (dissolveCount != 0u)
+                {
+                    use.Dissolve->Update(state.Dissolve.data(), dissolveBytes);
+                }
+                else
+                {
+                    const GPUVsmDissolveEntry emptyEntry;
+                    use.Dissolve->Update(&emptyEntry, sizeof(emptyEntry));
+                }
+            }
+        }
+        catch (...)
+        {
+            use.Dissolve.reset();
+            use.DissolveCapacity = 0u;
+        }
+        state.bDissolveFallback = !state.MaskedDraws.empty() && (!use.Dissolve || use.Dissolve->GetSize() < dissolveBytes);
+
         RHI::ICommandList* commandList = context.CommandList;
-        RHI::BufferPtr rasterBuffers[5] = {use.Chunks, state.Instances, state.Draws};
-        uint32_t rasterBufferCount = 3;
+        RHI::BufferPtr rasterBuffers[7] = {use.Chunks, state.Instances, state.Draws, use.ChunkVertexAnim};
+        uint32_t rasterBufferCount = 4;
+        if (use.Dissolve)
+        {
+            rasterBuffers[rasterBufferCount++] = use.Dissolve;
+        }
         if (bMega)
         {
             // カリングの記録の後に Common へ戻した一覧とクラスタの記録を、展開・描画が読めるように UnorderedAccess へ遷移する
@@ -1199,10 +1845,20 @@ namespace NorvesLib::Core::Rendering
         rasterDispatch.Stats = m_Stats;
         rasterDispatch.Chunks = use.Chunks;
         rasterDispatch.ChunkCount = chunkCount;
+        rasterDispatch.ChunkVertexAnim = use.ChunkVertexAnim;
+        rasterDispatch.Dissolve = use.Dissolve;
+        rasterDispatch.DissolveEntryCount = dissolveEntryCount;
+        rasterDispatch.MaskedDraws = state.MaskedDraws.empty() ? nullptr : state.MaskedDraws.data();
+        rasterDispatch.MaskedDrawCount = static_cast<uint32_t>(state.MaskedDraws.size());
         rasterDispatch.Instances = state.Instances;
         rasterDispatch.Draws = state.Draws;
         std::copy(state.FoliageWind, state.FoliageWind + 4, rasterDispatch.FoliageWind);
         std::copy(state.FoliageWindParams, state.FoliageWindParams + 4, rasterDispatch.FoliageWindParams);
+        MakeVertexAnimationTimeConstants(context.ExtensionFrame, context.bVertexAnimationTestDisplacement,
+                                         rasterDispatch.VertexAnimTime);
+        PackVertexAnimationWindConstants(context.Wind, rasterDispatch.VertexAnimWindA, rasterDispatch.VertexAnimWindB);
+        rasterDispatch.WorldFieldCurrent = worldFieldCurrent;
+        rasterDispatch.WorldField = fieldConstants;
         if (bMega)
         {
             rasterDispatch.MegaChunks = m_MegaChunks;
@@ -1210,6 +1866,28 @@ namespace NorvesLib::Core::Rendering
             rasterDispatch.MegaCapacity = VirtualShadowMap::MEGA_CULL_LIST_CAPACITY;
         }
         const bool bRecorded = m_Raster->Record(commandList, rasterDispatch);
+        // 板は切り抜きが使えないと描かれないため、描画資源の復帰後にキャッシュを描き直す。
+        if (bRecorded && m_Raster->GetLastMaskedFallbackCount() != 0u &&
+            context.SnapshotImpostorShadowCasters && !context.SnapshotImpostorShadowCasters->empty())
+        {
+            const bool bHasImpostor = std::any_of(state.Chunks.begin(), state.Chunks.end(), [](const VsmShadowChunk& chunk)
+            {
+                return chunk.Record.Kind == static_cast<uint32_t>(VisibilityBuffer::RecordKind::ImpostorCard);
+            });
+            state.bDissolveFallback = state.bDissolveFallback || bHasImpostor;
+        }
+#if NORVES_ENABLE_LOGGING
+        const uint32_t maskedCounts[5] = {state.MaskedChunkCount, static_cast<uint32_t>(state.MaskedDraws.size()),
+                                           state.MaskedDroppedDrawCount, m_Raster->GetLastMaskedDrawCount(),
+                                           m_Raster->GetLastMaskedFallbackCount()};
+        if (!std::equal(maskedCounts, maskedCounts + 5, state.LoggedMaskedCounts))
+        {
+            NORVES_LOG_INFO("VirtualShadowMapPass",
+                            "VSM の切り抜きの塊: VSM_ALPHA_CLIP chunks=%u ranges=%u dropped=%u drawn=%u fallback=%u",
+                            maskedCounts[0], maskedCounts[1], maskedCounts[2], maskedCounts[3], maskedCounts[4]);
+            std::copy(maskedCounts, maskedCounts + 5, state.LoggedMaskedCounts);
+        }
+#endif
         m_bMegaDrawRecorded = bRecorded && m_Raster->WasMegaDrawRecorded();
 
         for (uint32_t index = 0; index < rasterBufferCount; ++index)
@@ -1390,6 +2068,28 @@ namespace NorvesLib::Core::Rendering
         }
 
         RHI::ICommandList* commandList = context.CommandList;
+        if (std::isfinite(context.TotalTime))
+        {
+            if (m_bSawWorldFieldInteractor && context.TotalTime < m_LastWorldFieldInteractorTime)
+            {
+                m_bSawWorldFieldInteractor = false;
+            }
+            if (context.SnapshotWorldFieldInteractors && !context.SnapshotWorldFieldInteractors->empty())
+            {
+                m_LastWorldFieldInteractorTime = context.TotalTime;
+                m_bSawWorldFieldInteractor = true;
+            }
+        }
+        const bool bFieldRecentlyActive = m_bSawWorldFieldInteractor && std::isfinite(context.TotalTime) &&
+            context.TotalTime - m_LastWorldFieldInteractorTime <= WorldFieldInvalidationSeconds;
+        WorldFieldSampleConstants fieldConstants = BuildWorldFieldSampleConstants(context.PhysicalLighting.WorldField);
+        RHI::TexturePtr currentField = m_WorldFieldCurrentHandle.IsValid() ? resources.GetTexture(m_WorldFieldCurrentHandle) : RHI::TexturePtr{};
+        const RHI::TexturePtr previousField = m_WorldFieldPreviousHandle.IsValid() ? resources.GetTexture(m_WorldFieldPreviousHandle) : RHI::TexturePtr{};
+        if (!currentField || !previousField || fieldConstants.bEnabled == 0u)
+        {
+            currentField.reset();
+            fieldConstants = {};
+        }
 
         if (m_PointShadowMethod == PointShadowMethod::Vsm)
         {
@@ -1480,7 +2180,7 @@ namespace NorvesLib::Core::Rendering
         const bool bPointCasters = m_PointShadowMethod == PointShadowMethod::Vsm && m_PointLights.LightCount != 0u;
         if (dispatch.Depth && dispatch.Clipmap && (dispatch.Clipmap->bEnabled || bPointCasters) && m_Raster->IsReady())
         {
-            CollectCasters(context);
+            CollectCasters(context, fieldConstants, bFieldRecentlyActive);
             PlanInvalidation(context);
             bCollected = true;
             dispatch.bCacheEnabled = m_bCacheEnabled;
@@ -1553,7 +2253,7 @@ namespace NorvesLib::Core::Rendering
             // ホストが書いた塊がある、または MegaGeometry のクラスタの記録を作ったフレームは、展開・描画を 1 回の流れで記録する
             if (!m_Casters->Chunks.empty() || m_bMegaCullRecorded)
             {
-                m_bRasterRecorded = RecordRaster(context, frameSerial);
+                m_bRasterRecorded = RecordRaster(context, frameSerial, currentField, fieldConstants);
                 m_LastCasterChunkCount = m_bRasterRecorded ? static_cast<uint32_t>(m_Casters->Chunks.size()) : 0u;
             }
         }
@@ -1598,8 +2298,8 @@ namespace NorvesLib::Core::Rendering
 
     bool VirtualShadowMapPass::DeclaresAllLayoutChanges() const
     {
-        // グラフの Texture は深度を読むだけ（ShaderResource）で、ページの描画の render pass は添付を持たない。
-        // パスの中のバリアはすべてバッファ（宣言の Common へ戻す）なので layout を変えない
+        // 深度とフィールドは ShaderResource で読み、ページの描画の render pass は添付を持たない。
+        // フィールドの頂点段向けバリアは layout を保ち、バッファは宣言の Common へ戻す。
         return true;
     }
 

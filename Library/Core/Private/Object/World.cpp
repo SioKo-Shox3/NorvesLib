@@ -25,6 +25,7 @@
 #include "Engine/NorvesEngine.h"
 #include "Logging/LogMacros.h"
 #include "Thread/Atomic.h"
+#include "Thread/JobSystem.h"
 #include "Object/Entity.h"
 #include "Object/PrefabAsset.h"
 #include "Rendering/CanvasView.h"
@@ -40,12 +41,30 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <utility>
 
 namespace NorvesLib::Core
 {
     namespace
     {
         constexpr uint32_t MaxPrefabNestedDepth = 16;
+
+        Thread::FrameAsyncRequestId RejectFrameAsyncJob(Container::TUniquePtr<Thread::IFrameAsyncJob> job)
+        {
+            if (job)
+            {
+                try
+                {
+                    job->Discard(Thread::FrameAsyncOutcome::Rejected);
+                }
+                catch (...)
+                {
+                    LOG_ERROR("非同期の要求を拒否した際に例外が発生しました");
+                }
+            }
+            return {};
+        }
+
         /// Entity::m_EcsCreateSlot の「予約なし」の値
         constexpr uint32_t kNoEntityCreateSlot = 0xFFFFFFFFu;
 
@@ -235,6 +254,14 @@ namespace NorvesLib::Core
             {
                 RunGpuSceneSlotsCheck(ecs, sceneView, checks, calls);
             }
+        }
+
+        Component::TickGroupMask ParticipatingTickGroups(const Component::Component& target,
+                                                         const Component::ComponentTickRegistration& registration)
+        {
+            const auto groups = registration.bPrimaryGroupOnly ? Component::TickGroupBit(target.GetTickGroup())
+                                                                : registration.Groups;
+            return target.GetTickGroupMask() & groups;
         }
 
         class ScopedWorldFlag
@@ -1076,6 +1103,12 @@ namespace NorvesLib::Core
             return;
         }
 
+        if (!m_FrameAsyncQueue)
+        {
+            m_FrameAsyncQueue = Container::MakeUnique<Thread::FrameAsyncQueue>(
+                nullptr, Thread::FrameAsyncQueueSettings{m_FrameAsyncMaxConcurrent});
+        }
+
         LOG_INFO("World::Initialize()");
 
         NextObjectId = 1;
@@ -1088,7 +1121,7 @@ namespace NorvesLib::Core
 
     void World::Finalize()
     {
-        if (!HasFlag(OF_Initialized))
+        if (!HasFlag(OF_Initialized) || m_bClosingFrameAsyncQueue)
         {
             return;
         }
@@ -1097,6 +1130,13 @@ namespace NorvesLib::Core
         {
             LOG_ERROR("World::Finalize cannot run during update or cleanup");
             return;
+        }
+        if (m_FrameAsyncQueue)
+        {
+            // Discard から Finalize に再入しても、Close 中の列を解放しない。
+            ScopedWorldFlag closing(m_bClosingFrameAsyncQueue);
+            m_FrameAsyncQueue->Close();
+            m_FrameAsyncQueue.reset();
         }
         EndTickCollection();
         ClearOrderedTicks();
@@ -1149,6 +1189,11 @@ namespace NorvesLib::Core
         m_TextBoardSeen.clear();
         m_bTextBoardOrderDirty = false;
 
+        m_PausedTickTargets.clear();
+        for (auto& calls : m_PausedTickCalls)
+        {
+            calls.clear();
+        }
         m_PendingDestroyEntities.clear();
         m_PendingDestroyComponents.clear();
 
@@ -1161,6 +1206,78 @@ namespace NorvesLib::Core
         Object::Finalize();
 
         LOG_INFO("World::Finalize() - Complete");
+    }
+
+    Thread::FrameAsyncRequestId World::SubmitFrameAsync(Component::Component& owner,
+        Container::TUniquePtr<Thread::IFrameAsyncJob> job, int32_t priority, uint32_t ownerGeneration)
+    {
+        const Entity* entity = owner.GetOwner();
+        if (!m_FrameAsyncQueue || !HasFlag(OF_Initialized) || !entity || entity->GetWorld() != this ||
+            owner.IsPendingDestroy() || entity->IsPendingDestroy() || HasPendingEntityAncestor(*entity))
+        {
+            return RejectFrameAsyncJob(std::move(job));
+        }
+        return m_FrameAsyncQueue->Submit(std::move(job), priority, {FrameAsyncOwnerKeyOf(owner), ownerGeneration});
+    }
+
+    Thread::FrameAsyncRequestId World::SubmitFrameAsync(Thread::FrameAsyncOwner owner,
+        Container::TUniquePtr<Thread::IFrameAsyncJob> job, int32_t priority)
+    {
+        if (!m_FrameAsyncQueue)
+        {
+            return RejectFrameAsyncJob(std::move(job));
+        }
+        return m_FrameAsyncQueue->Submit(std::move(job), priority, owner);
+    }
+
+    bool World::CancelFrameAsync(Thread::FrameAsyncRequestId id)
+    {
+        return m_FrameAsyncQueue && m_FrameAsyncQueue->Cancel(id);
+    }
+
+    bool World::SetFrameAsyncPriority(Thread::FrameAsyncRequestId id, int32_t priority)
+    {
+        return m_FrameAsyncQueue && m_FrameAsyncQueue->SetPriority(id, priority);
+    }
+
+    void World::SetFrameAsyncOwnerGeneration(uint64_t ownerKey, uint32_t generation)
+    {
+        if (m_FrameAsyncQueue)
+        {
+            m_FrameAsyncQueue->SetOwnerGeneration(ownerKey, generation);
+        }
+    }
+
+    uint64_t World::FrameAsyncOwnerKeyOf(const Component::Component& component)
+    {
+        return component.GetComponentId();
+    }
+
+    uint64_t World::AllocateFrameAsyncOwnerKey()
+    {
+        return m_FrameAsyncQueue ? m_FrameAsyncQueue->AllocateOwnerKey() : 0;
+    }
+
+    void World::CancelFrameAsyncOwnerAndJoin(uint64_t ownerKey)
+    {
+        if (m_FrameAsyncQueue)
+        {
+            m_FrameAsyncQueue->CancelOwnerAndJoin(ownerKey);
+        }
+    }
+
+    void World::SetFrameAsyncMaxConcurrent(uint32_t maxConcurrent)
+    {
+        m_FrameAsyncMaxConcurrent = maxConcurrent == 0 ? 1 : maxConcurrent;
+        if (m_FrameAsyncQueue)
+        {
+            m_FrameAsyncQueue->SetMaxConcurrent(m_FrameAsyncMaxConcurrent);
+        }
+    }
+
+    Thread::FrameAsyncQueueStats World::GetFrameAsyncStats() const
+    {
+        return m_FrameAsyncQueue ? m_FrameAsyncQueue->GetStats() : Thread::FrameAsyncQueueStats{};
     }
 
     bool World::AddInner(IUnknown* inner)
@@ -1194,6 +1311,71 @@ namespace NorvesLib::Core
         return UnknownImpl::RemoveInner(inner);
     }
 
+    Entity* World::SpawnEntityOfClass(const IClass& cls, Entity* parent)
+    {
+        if (!HasFlag(OF_Initialized) || !cls.IsChildOf(Entity::StaticClass()))
+        {
+            return nullptr;
+        }
+
+        IUnknown* instance = cls.NewInstance(nullptr);
+        if (!instance)
+        {
+            return nullptr;
+        }
+
+        Entity* object = CastTo<Entity>(instance);
+        if (!object)
+        {
+            delete instance;
+            return nullptr;
+        }
+
+        const bool bAttached = parent
+            ? AttachChildEntity(parent, object)
+            : AttachRootEntity(object);
+        if (!bAttached)
+        {
+            if (object->HasFlag(OF_Initialized))
+            {
+                object->Finalize();
+            }
+            delete object;
+            return nullptr;
+        }
+
+        return object;
+    }
+
+    Component::Component* World::CreateComponentOfClass(Entity* owner, const IClass& cls)
+    {
+        if (!owner || owner->GetWorld() != this || !cls.IsChildOf(Component::Component::StaticClass()))
+        {
+            return nullptr;
+        }
+
+        IUnknown* instance = cls.NewInstance(nullptr);
+        if (!instance)
+        {
+            return nullptr;
+        }
+
+        Component::Component* component = CastTo<Component::Component>(instance);
+        if (!component)
+        {
+            delete instance;
+            return nullptr;
+        }
+
+        if (!owner->AddComponent(component))
+        {
+            delete component;
+            return nullptr;
+        }
+
+        return component;
+    }
+
     bool World::AddObject(Entity* object)
     {
         if (!AttachRootEntity(object))
@@ -1207,8 +1389,17 @@ namespace NorvesLib::Core
         return true;
     }
 
-    Entity* World::SpawnPrefab(const PrefabAsset& prefab, Entity* parent, const PrefabOverrideSet* overrides)
+    Entity* World::SpawnPrefab(
+        const PrefabAsset& prefab,
+        Entity* parent,
+        const PrefabOverrideSet* overrides,
+        PrefabSpawnAliasMap* pOutAliases)
     {
+        if (pOutAliases)
+        {
+            pOutAliases->clear();
+        }
+
         if (!HasFlag(OF_Initialized))
         {
             return nullptr;
@@ -1245,6 +1436,19 @@ namespace NorvesLib::Core
         if (!bAttached)
         {
             return nullptr;
+        }
+
+        if (pOutAliases)
+        {
+            for (const PrefabBuiltObject& object : buildState.Objects)
+            {
+                if (object.Target.NestedInstances.empty())
+                {
+                    (*pOutAliases)[object.Target.Alias] = {
+                        object.LiveObject.EntityPtr,
+                        object.LiveObject.ComponentPtr};
+                }
+            }
         }
 
         return rootGuard.Release();
@@ -1376,6 +1580,106 @@ namespace NorvesLib::Core
         return count;
     }
 
+    struct World::TickTimeContext
+    {
+        World& Owner;
+        const Engine::FrameTimes* PreviousTimes;
+        float PreviousDelta;
+        bool PreviousActive;
+        TickTimeContext(World& owner, const Engine::FrameTimes* times, float delta)
+            : Owner(owner), PreviousTimes(owner.m_ActiveTickTimes), PreviousDelta(owner.m_ActiveTickDelta),
+              PreviousActive(owner.m_bHasActiveTickTime)
+        {
+            owner.m_ActiveTickTimes = times;
+            owner.m_ActiveTickDelta = delta;
+            owner.m_bHasActiveTickTime = true;
+        }
+        ~TickTimeContext()
+        {
+            Owner.m_ActiveTickTimes = PreviousTimes;
+            Owner.m_ActiveTickDelta = PreviousDelta;
+            Owner.m_bHasActiveTickTime = PreviousActive;
+        }
+    };
+
+    void World::RefreshPausedTickTarget(Component::Component& component)
+    {
+        const Entity* owner = component.GetOwner();
+        if (component.m_PausedTickWorld == this && owner && (component.IsTickWhenPaused() || owner->IsTickWhenPaused()))
+        {
+            m_PausedTickTargets.insert(&component);
+        }
+        else
+        {
+            m_PausedTickTargets.erase(&component);
+        }
+    }
+
+    void World::RefreshPausedTickTargets(Entity& entity)
+    {
+        for (Component::Component* component : entity.GetComponents())
+        {
+            RefreshPausedTickTarget(*component);
+        }
+    }
+
+    void World::TickWhenPaused(float unscaledDeltaTime)
+    {
+        if (!HasFlag(OF_Initialized) || IsDeferringObjectRemoval() ||
+            !std::isfinite(unscaledDeltaTime) || unscaledDeltaTime < 0)
+        {
+            return;
+        }
+        EndTickCollection();
+        // 印の付いた対象が無ければ、順序の作り直しも呼び先の収集もせず、破棄予約の回収だけを行う。
+        // 順序の汚れの印は再開後の通常の更新まで残す。
+        if (m_PausedTickTargets.empty())
+        {
+            CleanupDestroyedObjects();
+            return;
+        }
+        if (m_bOrderedTicksDirty)
+        {
+            SyncOrderedTicks();
+        }
+        {
+            ScopedWorldFlag dispatch(m_bDispatchingTicks);
+            ScopedWorldFlag paused(m_bTickingWhenPaused);
+            // 物理の欄はナノ秒整数。問い合わせには丸める前の未スケールの秒を使う。
+            const double ns = std::round(static_cast<double>(unscaledDeltaTime) * 1e9);
+            const int64_t maxNs = std::numeric_limits<int64_t>::max();
+            const Engine::FrameTimes times{unscaledDeltaTime, unscaledDeltaTime, unscaledDeltaTime,
+                                           unscaledDeltaTime, unscaledDeltaTime,
+                                           ns >= static_cast<double>(maxNs) ? maxNs : static_cast<int64_t>(ns)};
+            TickTimeContext context(*this, &times, unscaledDeltaTime);
+            CollectPausedTickCalls();
+            for (auto& calls : m_PausedTickCalls)
+            {
+                if (calls.empty())
+                {
+                    continue;
+                }
+                UpdateWorldTransforms();
+                for (const PausedTickCall& call : calls)
+                {
+                    if (!call.Target)
+                    {
+                        continue;
+                    }
+                    auto& target = *call.Target;
+                    if (target.GetOwner() == call.Owner && CanDispatchEntity(*call.Owner) &&
+                        (call.Owner->IsTickWhenPaused() || target.IsTickWhenPaused()) &&
+                        target.IsActive() && target.IsTickEnabled() && !target.IsPendingDestroy())
+                    {
+                        call.Body(target, unscaledDeltaTime);
+                    }
+                }
+                calls.clear();
+            }
+        }
+        CleanupDestroyedObjects();
+    }
+
     void World::Tick(float deltaTime)
     {
         TickWithFrameTimes(nullptr, deltaTime);
@@ -1499,6 +1803,16 @@ namespace NorvesLib::Core
         };
         using Context = Ecs::EcsSystemContext;
 
+        add(m_StageTick, "Tick.DeliverFrameAsync",
+            [](void* user, const Context&)
+            {
+                auto* world = static_cast<World*>(user);
+                if (world->m_FrameAsyncQueue)
+                {
+                    NorvesLib::Debug::ScopedStat statScope("World.FrameAsync.Deliver", "World");
+                    world->m_FrameAsyncQueue->DeliverCompleted();
+                }
+            });
         add(m_StageTick, "Tick.UpdateTransforms",
             [](void* user, const Context&) { static_cast<World*>(user)->UpdateWorldTransforms(); });
         add(m_StageTick, "Tick.DispatchGroups",
@@ -1742,14 +2056,11 @@ namespace NorvesLib::Core
                 {
                     continue;
                 }
-                const auto primary = component->GetTickGroup();
-                const auto mask = component->GetTickGroupMask();
+                const auto groups = ParticipatingTickGroups(*component, *registration);
                 for (uint8_t index = 0; index < Component::TickGroupCount; ++index)
                 {
                     const auto group = static_cast<Component::ETickGroup>(index);
-                    if ((mask & Component::TickGroupBit(group)) == 0 ||
-                        (registration->bPrimaryGroupOnly ? group != primary
-                                                         : (registration->Groups & Component::TickGroupBit(group)) == 0) ||
+                    if ((groups & Component::TickGroupBit(group)) == 0 ||
                         registration->BodyFor(group) == nullptr)
                     {
                         continue;
@@ -1773,34 +2084,7 @@ namespace NorvesLib::Core
         {
             return false;
         }
-        // 自分の今の状態は常に見る。祖先を含めた判定は、階層のシステムが求めた EffectiveActive を読む
-        if (!entity.IsActive() || entity.IsPendingDestroy())
-        {
-            return false;
-        }
-        // 作成予約中の行・付け替え待ちがある間と、Active・PendingDestroy の変更がまだ伝播されていない間は、キャッシュが古いので祖先をたどる
-        if (m_EcsWorld && m_PendingEntityRelinks.empty() && m_PendingEntityCreates.empty() &&
-            m_EcsTransformSystem && !m_EcsTransformSystem->HasUnpropagatedFlagChanges())
-        {
-            const Ecs::EcsEntity row = entity.GetEcsEntity();
-            if (!row.IsNull() && m_EcsWorld->IsAlive(row))
-            {
-                const Ecs::EcsPropagatedTransform* propagated = m_EcsWorld->GetColumnValue<Ecs::EcsPropagatedTransform>(row);
-                if (propagated != nullptr && propagated->bValid != 0)
-                {
-                    return propagated->bEffectiveActive != 0;
-                }
-            }
-        }
-        // 行が無い・まだ求めていないときは、祖先をたどる
-        for (const Entity* current = &entity; current; current = current->GetParentEntity())
-        {
-            if (!current->IsActive() || current->IsPendingDestroy())
-            {
-                return false;
-            }
-        }
-        return true;
+        return entity.IsActiveInHierarchy();
     }
 
     bool World::TryResolveChannelDelta(const Entity& owner, Engine::TimeChannel channel, float& out) const
@@ -1809,6 +2093,12 @@ namespace NorvesLib::Core
             return false;
         if (!Engine::IsValidTimeChannel(channel))
             return false;
+        if (m_bTickingWhenPaused)
+        {
+            // ポーズ中は持ち主の時間倍率も掛けず、全チャネルで本体と同じ秒数を返す。
+            out = m_ActiveTickTimes->Unscaled;
+            return true;
+        }
         const float base = m_ActiveTickTimes ? m_ActiveTickTimes->GetDelta(channel) : m_ActiveTickDelta;
         const bool local = channel == Engine::TimeChannel::World || channel == Engine::TimeChannel::Animation;
         const double delta = double(base) * (local ? owner.GetCustomTimeDilation() : 1.f);
@@ -1827,31 +2117,266 @@ namespace NorvesLib::Core
         const Component::ComponentTickRegistration* registration = FindComponentTick(component.GetClass());
         return registration != nullptr ? registration->TimeChannel : Engine::TimeChannel::World;
     }
+    struct World::OrderedTickRecord
+    {
+        World* Owner = nullptr;
+        Entity* OwnerEntity = nullptr;
+        Component::Component* Target = nullptr;
+        Component::ComponentTickFn Body = nullptr;
+        Component::ETickGroup Group = Component::ETickGroup::Default;
+        int16_t Priority = 0;
+        size_t Ordinal = 0;
+        Engine::TimeChannel Channel = Engine::TimeChannel::World;
+        Ecs::EcsOrderedHandle Handle;
+        /// 最後に収集で見つけた回（m_OrderedTickWalk）
+        uint64_t SeenWalk = 0;
+    };
+
+    void World::CollectPausedTickCalls()
+    {
+        for (auto& calls : m_PausedTickCalls)
+        {
+            calls.clear();
+        }
+        for (Component::Component* component : m_PausedTickTargets)
+        {
+            const auto it = m_OrderedTicks.find(component);
+            if (it == m_OrderedTicks.end())
+            {
+                continue;
+            }
+            for (const auto& record : it->second)
+            {
+                auto& calls = m_PausedTickCalls[static_cast<size_t>(record->Group)];
+                calls.push_back({record->OwnerEntity, component, record->Body, record->Priority, record->Ordinal});
+            }
+        }
+        // 通常の更新と同じく、各群では優先度、次に深さ優先の番号が小さい順に呼ぶ。
+        for (auto& calls : m_PausedTickCalls)
+        {
+            std::sort(calls.begin(), calls.end(), [](const PausedTickCall& lhs, const PausedTickCall& rhs)
+            {
+                return lhs.Priority != rhs.Priority ? lhs.Priority < rhs.Priority : lhs.Ordinal < rhs.Ordinal;
+            });
+        }
+    }
+
+    void World::SetPoseEvaluationParallelSettings(const PoseEvaluationParallelSettings& settings)
+    {
+        m_PoseEvaluationParallelSettings = settings;
+    }
+
+    const World::PoseEvaluationParallelSettings& World::GetPoseEvaluationParallelSettings() const
+    {
+        return m_PoseEvaluationParallelSettings;
+    }
+
+    const World::PoseEvaluationParallelStats& World::GetPoseEvaluationParallelStats() const
+    {
+        return m_PoseEvaluationParallelStats;
+    }
+
+    uint32_t World::CollectPoseEvaluationSegment(uint32_t system, uint32_t first, uint32_t count,
+                                                uint32_t& outEvaluationCount)
+    {
+        m_PoseEvaluationEntries.clear();
+        outEvaluationCount = 0;
+        // 最大でも呼び先の数だけ入る表を負荷率 1/2 以下で保つ。容量も世代も区間をまたいで再利用する。
+        size_t visitCapacity = 16;
+        while (visitCapacity < size_t(count) * 2)
+        {
+            visitCapacity *= 2;
+        }
+        if (m_PoseMeshVisits.size() < visitCapacity)
+        {
+            m_PoseMeshVisits.clear();
+            m_PoseMeshVisits.resize(visitCapacity);
+        }
+        if (++m_PoseMeshVisitSegment == 0)
+        {
+            for (auto& visit : m_PoseMeshVisits)
+            {
+                visit.Segment = 0;
+            }
+            ++m_PoseMeshVisitSegment;
+        }
+        uint32_t index = first;
+        for (; index < count; ++index)
+        {
+            Ecs::OrderedRunView view;
+            if (!m_Scheduler->GetOrderedRun(system, index, view))
+            {
+                continue;
+            }
+            if (view.Run != &World::RunOrderedTick)
+            {
+                break;
+            }
+            const auto* record = static_cast<const OrderedTickRecord*>(view.User);
+            if (view.Group != Component::ETickGroup::PoseFinalize ||
+                (record->Body != m_AnimatorPoseFinalizeBody && record->Body != m_SkinnedPoseFinalizeBody))
+            {
+                break;
+            }
+            float tickDelta = 0;
+            if (!PrepareOrderedTick(*record, tickDelta))
+            {
+                continue;
+            }
+            PoseEvaluationEntry entry;
+            entry.OrderedIndex = index;
+            entry.RecordIdentity = record;
+            entry.Target = record->Target;
+            Component::SkinnedMeshComponent* mesh = nullptr;
+            if (record->Body == m_AnimatorPoseFinalizeBody)
+            {
+                entry.Animator = static_cast<Component::AnimatorComponent*>(entry.Target);
+                if (entry.Animator->HasPoseModifiers())
+                {
+                    break;
+                }
+                entry.bEvaluate = entry.Animator->IsEvaluationEnabled();
+                mesh = entry.Animator->GetPoseTargetMesh();
+            }
+            else
+            {
+                entry.Mesh = static_cast<Component::SkinnedMeshComponent*>(entry.Target);
+                entry.bEvaluate = !entry.Mesh->IsExternalAnimationDriven();
+                if (entry.bEvaluate)
+                {
+                    mesh = entry.Mesh;
+                }
+            }
+            if (mesh != nullptr)
+            {
+                const size_t mask = m_PoseMeshVisits.size() - 1;
+                size_t slot = std::hash<Component::SkinnedMeshComponent*>{}(mesh) & mask;
+                while (m_PoseMeshVisits[slot].Segment == m_PoseMeshVisitSegment &&
+                       m_PoseMeshVisits[slot].Mesh != mesh)
+                {
+                    slot = (slot + 1) & mask;
+                }
+                auto& visit = m_PoseMeshVisits[slot];
+                if (visit.Segment == m_PoseMeshVisitSegment)
+                {
+                    // 同じメッシュを 2 度準備すると予約を消すので、2 度目の呼び先は区間に含めない。
+                    break;
+                }
+                visit.Mesh = mesh;
+                visit.Segment = m_PoseMeshVisitSegment;
+            }
+            outEvaluationCount += entry.bEvaluate ? 1u : 0u;
+            m_PoseEvaluationEntries.push_back(entry);
+        }
+        return index;
+    }
+
+    void World::ExecutePoseEvaluationSegment(uint32_t system)
+    {
+        m_PoseAnimatorJobs.clear();
+        m_PoseMeshJobs.clear();
+        m_PoseMeshesToFinish.clear();
+        const size_t entryCount = m_PoseEvaluationEntries.size();
+        m_PoseAnimatorJobs.reserve(entryCount);
+        m_PoseMeshJobs.reserve(entryCount);
+        m_PoseMeshesToFinish.reserve(entryCount);
+        // 準備と確定は GameThread で番号順に行い、ワーカーには各 Component の計算だけを渡す。
+        for (const auto& entry : m_PoseEvaluationEntries)
+        {
+            if (m_bTickDupCheck)
+            {
+                NoteTickDispatchForCheck(*entry.Target, Component::ETickGroup::PoseFinalize);
+            }
+            if (entry.Animator != nullptr && entry.bEvaluate && entry.Animator->BeginEvaluateAnimation())
+            {
+                m_PoseAnimatorJobs.push_back(entry.Animator);
+            }
+        }
+        const size_t grain = std::max(size_t(1), size_t(m_PoseEvaluationParallelSettings.Grain));
+        {
+            Ecs::EcsParallelScope parallel;
+            auto* jobs = m_PoseAnimatorJobs.data();
+            // ワーカーが未初期化（0 本）でも、ParallelFor は呼び手だけで最後まで進む。
+            NorvesLib::Thread::JobSystem::Get().ParallelFor(m_PoseAnimatorJobs.size(), grain, [jobs](size_t index)
+            {
+                jobs[index]->RunEvaluateAnimation();
+            });
+        }
+        for (const auto& entry : m_PoseEvaluationEntries)
+        {
+            Component::SkinnedMeshComponent* mesh = nullptr;
+            bool bRun = false;
+            if (entry.Animator != nullptr && entry.bEvaluate)
+            {
+                if (entry.Animator->FinishEvaluateAnimation())
+                {
+                    mesh = entry.Animator->GetPoseTargetMesh();
+                    bRun = mesh->BeginSubmitLocalPose(entry.Animator->GetFinalPose());
+                }
+            }
+            else if (entry.Mesh != nullptr && entry.bEvaluate)
+            {
+                mesh = entry.Mesh;
+                bRun = mesh->BeginPoseEvaluation();
+            }
+            if (mesh != nullptr)
+            {
+                // Begin が false でも Finish は呼ぶ。描画の汚れと確定の順は元の番号順を保つ。
+                m_PoseMeshesToFinish.push_back(mesh);
+                if (bRun)
+                {
+                    m_PoseMeshJobs.push_back(mesh);
+                }
+            }
+        }
+        {
+            Ecs::EcsParallelScope parallel;
+            auto* jobs = m_PoseMeshJobs.data();
+            NorvesLib::Thread::JobSystem::Get().ParallelFor(m_PoseMeshJobs.size(), grain, [jobs](size_t index)
+            {
+                jobs[index]->RunPoseEvaluation();
+            });
+        }
+        for (auto* mesh : m_PoseMeshesToFinish)
+        {
+            (void)mesh->FinishPoseEvaluation();
+        }
+        // 束ねた区間では全評価の後にイベントを配る。配送中に後ろの Animator のパラメータを
+        // 変更しても今回の評価には反映されない。配送順と、直前の有効性検査による配送回数は直列と同じ。
+        // ただし、束ねてよい型でも収集時の検査で飛ばした呼び先は、前のイベント配送で
+        // 有効に戻れば呼ぶ直列経路と異なり、この区間では呼ばない。
+        for (size_t index = 0; index < entryCount; ++index)
+        {
+            // 配送はゲームコードを呼び、記録を即座に消すことがある。値を写して毎回同じ番号を読み直す。
+            const PoseEvaluationEntry entry = m_PoseEvaluationEntries[index];
+            if (entry.Animator == nullptr)
+            {
+                continue;
+            }
+            Ecs::OrderedRunView view;
+            if (!m_Scheduler->GetOrderedRun(system, entry.OrderedIndex, view) ||
+                view.Run != &World::RunOrderedTick || view.User != entry.RecordIdentity)
+            {
+                continue;
+            }
+            const auto* record = static_cast<const OrderedTickRecord*>(view.User);
+            float tickDelta = 0;
+            if (record->Target == entry.Target && PrepareOrderedTick(*record, tickDelta))
+            {
+                entry.Animator->DispatchPendingEvents();
+            }
+        }
+        ++m_PoseEvaluationParallelStats.BatchedSegments;
+        m_PoseEvaluationParallelStats.AnimatorJobs += m_PoseAnimatorJobs.size();
+        m_PoseEvaluationParallelStats.MeshJobs += m_PoseMeshJobs.size();
+        m_PoseEvaluationParallelStats.LastSegmentEntries = static_cast<uint32_t>(entryCount);
+    }
+
     void World::DispatchTickGroups(Component::ETickGroup first, Component::ETickGroup last, float deltaTime,
                                    const Engine::FrameTimes* times)
     {
         ScopedWorldFlag dispatch(m_bDispatchingTicks);
-        struct TickTimeContext
-        {
-            World& Owner;
-            const Engine::FrameTimes* PreviousTimes;
-            float PreviousDelta;
-            bool PreviousActive;
-            TickTimeContext(World& owner, const Engine::FrameTimes* times, float delta)
-                : Owner(owner), PreviousTimes(owner.m_ActiveTickTimes), PreviousDelta(owner.m_ActiveTickDelta),
-                  PreviousActive(owner.m_bHasActiveTickTime)
-            {
-                owner.m_ActiveTickTimes = times;
-                owner.m_ActiveTickDelta = delta;
-                owner.m_bHasActiveTickTime = true;
-            }
-            ~TickTimeContext()
-            {
-                Owner.m_ActiveTickTimes = PreviousTimes;
-                Owner.m_ActiveTickDelta = PreviousDelta;
-                Owner.m_bHasActiveTickTime = PreviousActive;
-            }
-        } context(*this, times, deltaTime);
+        TickTimeContext context(*this, times, deltaTime);
         auto publishedGroup = Component::ETickGroup::Count;
         auto publish = [&](Component::ETickGroup group)
         {
@@ -1870,12 +2395,51 @@ namespace NorvesLib::Core
         Ecs::EcsSystemContext orderedContext;
         orderedContext.World = m_EcsWorld.get();
         orderedContext.CollectionSerial = m_Scheduler->GetCollectionSerial();
+        uint32_t serialPoseBoundary = orderedCount;
         for (uint32_t orderedIndex = 0; orderedIndex < orderedCount; ++orderedIndex)
         {
             Ecs::OrderedRunView view;
             if (!m_Scheduler->GetOrderedRun(orderedSystem, orderedIndex, view) || view.Group < first || view.Group > last)
             {
                 continue;
+            }
+            if (m_PoseEvaluationParallelSettings.bEnabled && orderedIndex != serialPoseBoundary &&
+                view.Group == Component::ETickGroup::PoseFinalize && view.Run == &World::RunOrderedTick)
+            {
+                const auto* record = static_cast<const OrderedTickRecord*>(view.User);
+                if (record->Body == m_AnimatorPoseFinalizeBody || record->Body == m_SkinnedPoseFinalizeBody)
+                {
+                    uint32_t evaluationCount = 0;
+                    const uint32_t segmentEnd = CollectPoseEvaluationSegment(orderedSystem, orderedIndex, orderedCount,
+                                                                             evaluationCount);
+                    if (segmentEnd > orderedIndex)
+                    {
+                        if (evaluationCount >= m_PoseEvaluationParallelSettings.MinBatchCount &&
+                            m_PoseEvaluationEntries.size() > 1)
+                        {
+                            publish(Component::ETickGroup::PoseFinalize);
+                            ExecutePoseEvaluationSegment(orderedSystem);
+                        }
+                        else
+                        {
+                            // 閾値未満でも区間を探し直さず、元と同じ関数を同じ番号順で呼ぶ。
+                            for (uint32_t index = orderedIndex; index < segmentEnd; ++index)
+                            {
+                                Ecs::OrderedRunView serialView;
+                                if (m_Scheduler->GetOrderedRun(orderedSystem, index, serialView) &&
+                                    serialView.Group >= first && serialView.Group <= last)
+                                {
+                                    publish(serialView.Group);
+                                    serialView.Run(serialView.User, orderedContext);
+                                }
+                            }
+                        }
+                        // 区間を切った呼び先自身は、次の反復で通常の直列経路を通す。
+                        serialPoseBoundary = segmentEnd;
+                        orderedIndex = segmentEnd - 1;
+                        continue;
+                    }
+                }
             }
             publish(view.Group);
             view.Run(view.User, orderedContext);
@@ -1973,6 +2537,7 @@ namespace NorvesLib::Core
         animator.GroupRuns[static_cast<size_t>(Component::ETickGroup::PoseFinalize)] =
             [](Component::Component& component, float)
         { static_cast<Component::AnimatorComponent&>(component).TickPoseFinalizeGroup(); };
+        m_AnimatorPoseFinalizeBody = animator.GroupRuns[static_cast<size_t>(Component::ETickGroup::PoseFinalize)];
         animator.TimeChannel = Engine::TimeChannel::Animation;
         animator.Writes.push_back(Ecs::EcsColumnInfoOf<Ecs::EcsSkinnedRender>().Type);
         RegisterComponentTick(Component::AnimatorComponent::StaticClass(), animator);
@@ -1987,25 +2552,11 @@ namespace NorvesLib::Core
         skinned.GroupRuns[static_cast<size_t>(Component::ETickGroup::PoseFinalize)] =
             [](Component::Component& component, float)
         { static_cast<Component::SkinnedMeshComponent&>(component).TickPoseFinalizeGroup(); };
+        m_SkinnedPoseFinalizeBody = skinned.GroupRuns[static_cast<size_t>(Component::ETickGroup::PoseFinalize)];
         skinned.TimeChannel = Engine::TimeChannel::Animation;
         skinned.Writes.push_back(Ecs::EcsColumnInfoOf<Ecs::EcsSkinnedRender>().Type);
         RegisterComponentTick(Component::SkinnedMeshComponent::StaticClass(), skinned);
     }
-
-    struct World::OrderedTickRecord
-    {
-        World* Owner = nullptr;
-        Entity* OwnerEntity = nullptr;
-        Component::Component* Target = nullptr;
-        Component::ComponentTickFn Body = nullptr;
-        Component::ETickGroup Group = Component::ETickGroup::Default;
-        int16_t Priority = 0;
-        size_t Ordinal = 0;
-        Engine::TimeChannel Channel = Engine::TimeChannel::World;
-        Ecs::EcsOrderedHandle Handle;
-        /// 最後に収集で見つけた回（m_OrderedTickWalk）
-        uint64_t SeenWalk = 0;
-    };
 
     uint32_t World::OrderedTickSystemOf(Component::ETickGroup group) const
     {
@@ -2144,27 +2695,32 @@ namespace NorvesLib::Core
         record->Owner->ExecuteOrderedTick(*record);
     }
 
-    void World::ExecuteOrderedTick(OrderedTickRecord& record)
+    bool World::PrepareOrderedTick(const OrderedTickRecord& record, float& outDelta) const
     {
-        // 本体の中で自分が外されると記録も消えるので、使う値は先に写す
-        Entity* owner = record.OwnerEntity;
-        Component::Component* target = record.Target;
-        const Component::ComponentTickFn body = record.Body;
-        const Component::ETickGroup group = record.Group;
-        const Engine::TimeChannel channel = record.Channel;
-        if (owner == nullptr || target == nullptr || body == nullptr || !CanDispatchEntity(*owner))
+        const Entity* owner = record.OwnerEntity;
+        const Component::Component* target = record.Target;
+        if (owner == nullptr || target == nullptr || record.Body == nullptr || !CanDispatchEntity(*owner))
         {
-            return;
+            return false;
         }
         if (target->GetOwner() != owner || !target->IsActive() || !target->IsTickEnabled() || target->IsPendingDestroy())
         {
-            return;
+            return false;
         }
+        return TryResolveChannelDelta(*owner, record.Channel, outDelta);
+    }
+
+    void World::ExecuteOrderedTick(OrderedTickRecord& record)
+    {
         float tickDelta = 0;
-        if (!TryResolveChannelDelta(*owner, channel, tickDelta))
+        if (!PrepareOrderedTick(record, tickDelta))
         {
             return;
         }
+        // 本体の中で自分が外されると記録も消えるので、使う値は先に写す。
+        Component::Component* target = record.Target;
+        const Component::ComponentTickFn body = record.Body;
+        const Component::ETickGroup group = record.Group;
         if (m_bTickDupCheck)
         {
             NoteTickDispatchForCheck(*target, group);
@@ -2207,8 +2763,34 @@ namespace NorvesLib::Core
         m_TickDupFailures = 0;
     }
 
+    void World::UnbindPausedTickComponent(Component::Component& component)
+    {
+        if (component.m_PausedTickWorld != this)
+        {
+            return;
+        }
+        component.m_PausedTickWorld = nullptr;
+        m_PausedTickTargets.erase(&component);
+        // 持ち主の印だけで収集した呼び先も、切り離した時点で全群から無効にする。
+        for (auto& calls : m_PausedTickCalls)
+        {
+            for (auto& call : calls)
+            {
+                if (call.Target == &component)
+                {
+                    call = {};
+                }
+            }
+        }
+    }
+
     void World::InvalidateTickComponent(Component::Component& component)
     {
+        UnbindPausedTickComponent(component);
+        if (m_FrameAsyncQueue)
+        {
+            m_FrameAsyncQueue->CancelOwner(FrameAsyncOwnerKeyOf(component));
+        }
         RemoveOrderedTicks(component);
         for (auto& pending : m_PendingTickComponents)
         {
@@ -3157,7 +3739,8 @@ namespace NorvesLib::Core
                 return;
             }
             Rendering::SkinnedMeshProxy skinnedMeshProxy;
-            if (skinnedMeshComp->BuildSkinnedMeshProxy(skinnedMeshProxy))
+            // 材質の Update は変更の通知で行を dirty にし、ここで値を写し直す。
+            if (skinnedMeshComp->BuildSkinnedMeshProxy(skinnedMeshProxy, materials))
             {
                 skinnedMeshProxy.ObjectId = entity.GetObjectId();
                 skinnedMeshProxy.ComponentId = skinnedMeshComp->GetComponentId();
@@ -3434,7 +4017,7 @@ namespace NorvesLib::Core
                     }
                     ++examined;
                     Rendering::SkinnedMeshProxy probe;
-                    const bool bBuilt = skinned->BuildSkinnedMeshProxy(probe);
+                    const bool bBuilt = skinned->BuildSkinnedMeshProxy(probe, materials);
                     const bool bPresent = viewSkinned.find(skinned->GetComponentId()) != viewSkinned.end();
                     if (bBuilt)
                     {
@@ -4162,6 +4745,11 @@ namespace NorvesLib::Core
             Entity* entity = ResolveRenderEntity(row);
             if (!entity || entity->IsPendingDestroy() || HasPendingEntityAncestor(*entity))
                 continue;
+            const auto* attachment = entity->GetComponent<Component::SocketAttachmentComponent>();
+            if (attachment && attachment->GetRenderTarget())
+            {
+                continue;
+            }
             const Entity* parent = entity->GetParentEntity();
             const uint64_t parentId = parent ? parent->GetObjectId() : 0;
             if (Ecs::EcsRenderTransform* render = ecs.GetColumnValue<Ecs::EcsRenderTransform>(row))
@@ -4201,7 +4789,57 @@ namespace NorvesLib::Core
         // 計測: 補間の部分木の行の数（ECS_TRANSFORM_COUNTS で出す）
         m_TransformCounts.RenderRows += m_RenderRows.size();
 #endif
-        // 親が先（深さの順）。補間する行は履歴を評価し、その子孫は「親の描画の変換 × 局所の変換」で求める
+        struct DeferredRow
+        {
+            Ecs::EcsEntity Row;
+            Entity* EntityPtr;
+            Component::SocketAttachmentComponent* Attachment;
+            Entity* Target;
+            bool bDone = false;
+        };
+        Container::VariableArray<DeferredRow> deferred;
+        auto updateRow = [&](Ecs::EcsEntity row, Entity& entity, Component::SocketAttachmentComponent* attachment,
+                             Entity* target, bool bUseAttachment) {
+            Ecs::EcsRenderTransform* render = ecs.GetColumnValue<Ecs::EcsRenderTransform>(row);
+            Ecs::EcsTransformHistory* history = ecs.GetColumnValue<Ecs::EcsTransformHistory>(row);
+            const bool bTag = ecs.GetColumnValue<Ecs::EcsRenderInterpolated>(row) != nullptr;
+            const Entity* parent = entity.GetParentEntity();
+            const uint64_t parentId = parent ? parent->GetObjectId() : 0;
+            const Ecs::EcsRenderTransform* parentRender =
+                parent ? ecs.GetColumnValue<Ecs::EcsRenderTransform>(parent->m_EcsEntity) : nullptr;
+            const bool bInherited = m_bRenderInterpolationAllowed && parentRender != nullptr;
+            if ((render->ParentId != parentId || (render->bInherited != 0) != bInherited) && history && !target)
+            {
+                history->History.Clear();
+            }
+            render->ParentId = parentId;
+            render->bInherited = bInherited ? 1 : 0;
+            const bool bInterpolated = m_bRenderInterpolationAllowed && (bInherited || bTag);
+            const Math::Transform world = entity.GetWorldTransform();
+            Math::Transform value = world;
+            const bool bBuilt = bUseAttachment && attachment && target &&
+                                attachment->TryBuildRenderWorldTransform(target->GetRenderWorldTransform(), value);
+            if (!bBuilt)
+            {
+                if (bInherited)
+                {
+                    value = LoadRenderTransform(*parentRender) * entity.GetLocalTransform();
+                }
+                else if (!target && bInterpolated && history && history->History.Prepare(world))
+                {
+                    (void)history->History.Evaluate(m_RenderInterpolationAlpha, value);
+                }
+            }
+            const bool bChanged = render->bValid == 0 || LoadRenderTransform(*render) != value;
+            StoreRenderTransform(*render, value);
+            render->bValid = 1;
+            if (bChanged)
+            {
+                NoteRenderTransformChanged(entity);
+            }
+        };
+
+        // 付いた行とその子孫を後回しにし、それ以外は従来どおり親から処理する。
         for (const Ecs::EcsEntity row : m_RenderRows)
         {
             Entity* entity = ResolveRenderEntity(row);
@@ -4210,35 +4848,72 @@ namespace NorvesLib::Core
                 bLostRows = true;
                 continue;
             }
-            Ecs::EcsRenderTransform* render = ecs.GetColumnValue<Ecs::EcsRenderTransform>(row);
-            if (!render || entity->IsPendingDestroy() || HasPendingEntityAncestor(*entity))
-                continue;
-            Ecs::EcsTransformHistory* history = ecs.GetColumnValue<Ecs::EcsTransformHistory>(row);
-            const bool bTag = ecs.GetColumnValue<Ecs::EcsRenderInterpolated>(row) != nullptr;
-            const Entity* parent = entity->GetParentEntity();
-            const uint64_t parentId = parent ? parent->GetObjectId() : 0;
-            const Ecs::EcsRenderTransform* parentRender =
-                parent ? ecs.GetColumnValue<Ecs::EcsRenderTransform>(parent->m_EcsEntity) : nullptr;
-            const bool bInherited = m_bRenderInterpolationAllowed && parentRender != nullptr;
-            if (render->ParentId != parentId || (render->bInherited != 0) != bInherited)
+            if (!ecs.GetColumnValue<Ecs::EcsRenderTransform>(row) || entity->IsPendingDestroy() ||
+                HasPendingEntityAncestor(*entity))
             {
-                if (history)
-                    history->History.Clear();
+                continue;
             }
-            render->ParentId = parentId;
-            render->bInherited = bInherited ? 1 : 0;
-            const bool bInterpolated = m_bRenderInterpolationAllowed && (bInherited || bTag);
-            const Math::Transform world = entity->GetWorldTransform();
-            Math::Transform value = world;
-            if (bInherited)
-                value = LoadRenderTransform(*parentRender) * entity->GetLocalTransform();
-            else if (bInterpolated && history && history->History.Prepare(world))
-                (void)history->History.Evaluate(m_RenderInterpolationAlpha, value);
-            const bool bChanged = render->bValid == 0 || LoadRenderTransform(*render) != value;
-            StoreRenderTransform(*render, value);
-            render->bValid = 1;
-            if (bChanged)
-                NoteRenderTransformChanged(*entity);
+            auto* attachment = entity->GetComponent<Component::SocketAttachmentComponent>();
+            Entity* target = attachment ? attachment->GetRenderTarget() : nullptr;
+            bool bDefer = target != nullptr;
+            for (const Entity* ancestor = entity->GetParentEntity(); !bDefer && ancestor;
+                 ancestor = ancestor->GetParentEntity())
+            {
+                const auto* ancestorAttachment = ancestor->GetComponent<Component::SocketAttachmentComponent>();
+                bDefer = ancestorAttachment && ancestorAttachment->GetRenderTarget();
+            }
+            if (bDefer)
+            {
+                deferred.push_back(DeferredRow{row, entity, attachment, target});
+            }
+            else
+            {
+                updateRow(row, *entity, attachment, target, true);
+            }
+        }
+
+        // 後回しの行は親と付け先を先に済ませる。付け先がさらに付いていても順に解決する。
+        auto isWaiting = [&](const Entity* dependency) {
+            if (!dependency)
+            {
+                return false;
+            }
+            for (const DeferredRow& item : deferred)
+            {
+                if (!item.bDone && item.EntityPtr == dependency)
+                {
+                    return true;
+                }
+            }
+            return false;
+        };
+        size_t remaining = deferred.size();
+        while (remaining > 0)
+        {
+            bool bProgress = false;
+            for (DeferredRow& item : deferred)
+            {
+                if (item.bDone || isWaiting(item.EntityPtr->GetParentEntity()) || isWaiting(item.Target))
+                {
+                    continue;
+                }
+                updateRow(item.Row, *item.EntityPtr, item.Attachment, item.Target, true);
+                item.bDone = true;
+                --remaining;
+                bProgress = true;
+            }
+            if (!bProgress)
+            {
+                break;
+            }
+        }
+        // 依存を解決できない行は従来の式に戻し、付いた行では履歴を使わない。
+        for (DeferredRow& item : deferred)
+        {
+            if (!item.bDone)
+            {
+                updateRow(item.Row, *item.EntityPtr, item.Attachment, item.Target, false);
+            }
         }
         if (bLostRows)
             CompactRenderRows();
@@ -4267,12 +4942,49 @@ namespace NorvesLib::Core
         const bool bInterpolated = m_bRenderInterpolationAllowed && (bInherited || entity.IsRenderInterpolationEnabled());
         const Math::Transform world = entity.GetWorldTransform();
         const bool bHasRow = !row.IsNull() && ecs.IsAlive(row);
+        const bool bRender = bHasRow && ecs.GetColumnValue<Ecs::EcsRenderTransform>(row) != nullptr;
+        const auto* attachment = bRender ? entity.GetComponent<Component::SocketAttachmentComponent>() : nullptr;
+        Entity* target = attachment ? attachment->GetRenderTarget() : nullptr;
+        bool bUnresolved = false;
+        if (target)
+        {
+            // 描画更新で依存を解決できなかった行は、検査でも同じ式へ戻す。
+            Container::VariableArray<const Entity*> visiting, resolved;
+            auto hasUnresolvedDependency = [&](auto&& self, const Entity* current) -> bool {
+                if (!current || current->IsPendingDestroy() || HasPendingEntityAncestor(*current) ||
+                    !ecs.GetColumnValue<Ecs::EcsRenderTransform>(current->m_EcsEntity))
+                {
+                    return false;
+                }
+                if (std::find(visiting.begin(), visiting.end(), current) != visiting.end())
+                {
+                    return true;
+                }
+                if (std::find(resolved.begin(), resolved.end(), current) != resolved.end())
+                {
+                    return false;
+                }
+                visiting.push_back(current);
+                const auto* currentAttachment = current->GetComponent<Component::SocketAttachmentComponent>();
+                const Entity* currentTarget = currentAttachment ? currentAttachment->GetRenderTarget() : nullptr;
+                const bool bBlocked = self(self, current->GetParentEntity()) || self(self, currentTarget);
+                visiting.pop_back();
+                if (!bBlocked)
+                {
+                    resolved.push_back(current);
+                }
+                return bBlocked;
+            };
+            bUnresolved = hasUnresolvedDependency(hasUnresolvedDependency, &entity);
+        }
         Math::Transform expected = world;
-        if (bInherited)
+        const bool bBuilt = target && !bUnresolved &&
+                            attachment->TryBuildRenderWorldTransform(target->GetRenderWorldTransform(), expected);
+        if (!bBuilt && bInherited)
         {
             expected = parentRender * entity.GetLocalTransform();
         }
-        else if (bInterpolated)
+        else if (!bBuilt && !target && bInterpolated)
         {
             const Ecs::EcsTransformHistory* history = bHasRow ? ecs.GetColumnValue<Ecs::EcsTransformHistory>(row) : nullptr;
             if (history)
@@ -4287,7 +4999,6 @@ namespace NorvesLib::Core
         {
             ++count;
             const bool bTag = ecs.GetColumnValue<Ecs::EcsRenderInterpolated>(row) != nullptr;
-            const bool bRender = ecs.GetColumnValue<Ecs::EcsRenderTransform>(row) != nullptr;
             const bool bHistory = ecs.GetColumnValue<Ecs::EcsTransformHistory>(row) != nullptr;
             if (bTag != entity.IsRenderInterpolationEnabled())
             {
@@ -4833,21 +5544,20 @@ namespace NorvesLib::Core
 
     void World::BindEntitySubtreeRows(Entity& entity)
     {
+        entity.m_PausedTickWorld = this;
         // 木に部分木が加わった。Tick の呼び先と深さ優先の番号、Text の板の順を次の収集で付け直す
         m_bOrderedTicksDirty = true;
         m_bTextBoardOrderDirty = true;
-        if (m_EntityArchetype == Ecs::kInvalidEcsArchetype)
-        {
-            return;
-        }
-        Ecs::EcsWorld& ecs = *m_EcsWorld;
-        if (entity.m_EcsCreateSlot == kNoEntityCreateSlot && !ecs.IsAlive(entity.m_EcsEntity) && m_Scheduler->IsRunning())
+        const bool bNeedsRow = m_EntityArchetype != Ecs::kInvalidEcsArchetype &&
+                               entity.m_EcsCreateSlot == kNoEntityCreateSlot && !m_EcsWorld->IsAlive(entity.m_EcsEntity);
+        if (bNeedsRow && m_Scheduler->IsRunning())
         {
             // 段の最中は作成を予約し、行は段の終わりの同期点で作る
             ReserveEntityRowCreate(entity);
         }
-        else if (entity.m_EcsCreateSlot == kNoEntityCreateSlot && !ecs.IsAlive(entity.m_EcsEntity))
+        else if (bNeedsRow)
         {
+            Ecs::EcsWorld& ecs = *m_EcsWorld;
             const Ecs::EcsEntity row = ecs.CreateEntity(m_EntityArchetype);
             if (row.IsNull())
             {
@@ -4893,12 +5603,14 @@ namespace NorvesLib::Core
     {
         // 木の Entity に Component が加わった。Tick の呼び先と深さ優先の番号を次の収集で付け直す
         m_bOrderedTicksDirty = true;
-        if (ComponentArchetypeFor(component) == Ecs::kInvalidEcsArchetype || !m_EcsWorld)
+        Entity* owner = component.GetOwner();
+        if (!owner || owner->GetWorld() != this)
         {
             return;
         }
-        Entity* owner = component.GetOwner();
-        if (!owner || owner->GetWorld() != this)
+        component.m_PausedTickWorld = this;
+        RefreshPausedTickTarget(component);
+        if (ComponentArchetypeFor(component) == Ecs::kInvalidEcsArchetype || !m_EcsWorld)
         {
             return;
         }
@@ -5161,6 +5873,7 @@ namespace NorvesLib::Core
 
     void World::ReleaseEntityRow(Entity& entity)
     {
+        entity.m_PausedTickWorld = nullptr;
         if (entity.m_EcsCreateSlot != kNoEntityCreateSlot)
         {
             // 作成の予約がまだ再生されていない: 札を取り消す（行は無いので消すものも無い）
@@ -5208,6 +5921,7 @@ namespace NorvesLib::Core
 
     void World::ReleaseComponentRow(Component::Component& component, bool bUnlink)
     {
+        UnbindPausedTickComponent(component);
         if (component.m_EcsCreateSlot != kNoEntityCreateSlot)
         {
             // 作成の予約がまだ再生されていない: 札を取り消す（行は無いので消すものも無い）

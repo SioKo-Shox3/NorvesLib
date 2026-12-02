@@ -29,6 +29,7 @@
 #include "RHI/ICommandList.h"
 #include "RHI/RHITypes.h"
 #include "Rendering/FrameUseRing.h"
+#include "Rendering/FrameUploadArena.h"
 #include "Rendering/IViewPass.h"
 #include "Rendering/RenderGraph/IRenderGraphPass.h"
 #include "Rendering/RenderGraph/RenderGraphTypes.h"
@@ -69,6 +70,11 @@ namespace NorvesLib::Core::Rendering
         constexpr uint32_t TILE_FLAG_TERRAIN_SURFACE = 8u;
         /** @brief 太陽の影を起伏に詰める地形の面（GBuffer の法線の A に 2 を書く。lighting.frag が法線の向きへずらさない） */
         constexpr uint32_t TILE_FLAG_TERRAIN_TIGHT_SHADOW = 16u;
+        /** @brief スプラットの層を持つ地形の材質（配列の 4 枚と専用の並びを束ねる） */
+        constexpr uint32_t TILE_FLAG_TERRAIN_SPLAT = 32u;
+        constexpr uint32_t TERRAIN_SPLAT_TEXTURE_COUNT = 4u;
+        /** @brief シェーダーの ResolveTileParams::terrainSplat[12] の float の数 */
+        constexpr uint32_t TERRAIN_SPLAT_PARAM_FLOATS = 48u;
         /** @brief 地形の 2・3 層目のテクスチャの数（土・岩肌のアルベド・法線・ORM） */
         constexpr uint32_t TERRAIN_LAYER_TEXTURE_COUNT = 6;
         /** @brief 地表の分類の地図の、地形のテクスチャの並びでの添え字（2・3 層目の 6 枚の次） */
@@ -116,7 +122,7 @@ namespace NorvesLib::Core::Rendering
             DumpMisc = 10,
         };
 
-        /** @brief シェーダーの ResolveParams（std140）と同じ 256 バイトの定数 */
+        /** @brief シェーダーの ResolveParams（std140）と同じ 272 バイトの定数 */
         struct alignas(16) ResolveParams
         {
             /** @brief ビュー空間 → ワールド（シェーダーの並び。列ごと） */
@@ -132,10 +138,13 @@ namespace NorvesLib::Core::Rendering
             uint32_t Screen[4] = {};
             /** @brief x = 発光に掛けるプリエクスポージャ（ラスタの frameParams.y
              * と同じ値。既定は 1）、 y = MegaGeometry
-             * のデバッグの表示（ResolveDebugViewCode の値。0 は通常の解決） */
+             * のデバッグの表示（ResolveDebugViewCode の値。0 は通常の解決）、
+             * w = 鏡面の AA の強さ（SpecularAAStrength。0 で無効。BuildParams の既定は 0） */
             float Frame[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+            /** @brief 今の時刻、前の時刻、試験の揺れの許可、0 */
+            float VertexAnimTime[4] = {};
         };
-        static_assert(sizeof(ResolveParams) == 256, "visbuffer_resolve の ResolveParams（std140）と一致しなければならない");
+        static_assert(sizeof(ResolveParams) == 272, "visbuffer_resolve の ResolveParams（std140）と一致しなければならない");
 
         /**
          * @brief ラスタと同じカメラの定数から ResolveParams を作る
@@ -222,6 +231,7 @@ namespace NorvesLib::Core::Rendering
          * の枠をすべてこれで埋める（シェーダーは金属度の枠だけを読む） */
         RHI::TexturePtr ORM;
         RHI::TexturePtr Height;
+        RHI::TexturePtr Emissive;
         /** @brief 金属度・粗さのテクスチャの指定が無いときに使うスカラー値（1x1
          * のテクスチャにする）。負は未指定（既定の黒・中間灰） */
         float MetallicConstant = -1.0f;
@@ -260,6 +270,10 @@ namespace NorvesLib::Core::Rendering
         bool bTightSunShadow = false;
         RHI::TexturePtr TerrainTextures[VisibilityResolveGeometry::TERRAIN_TEXTURE_COUNT];
         float TerrainParams[VisibilityResolveGeometry::TERRAIN_PARAM_FLOATS] = {};
+        /** @brief 配列の 4 枚と並びが有効なスプラットの材質。3 層の混ぜ合わせとは排他的 */
+        bool bTerrainSplat = false;
+        RHI::TexturePtr TerrainSplatTextures[VisibilityResolveGeometry::TERRAIN_SPLAT_TEXTURE_COUNT];
+        float TerrainSplatParams[VisibilityResolveGeometry::TERRAIN_SPLAT_PARAM_FLOATS] = {};
     };
 
     /** @brief 1 回の解決の入力と出力 */
@@ -270,6 +284,9 @@ namespace NorvesLib::Core::Rendering
         /** @brief 描画の記録の表（storage buffer）と、使っているバイト数 */
         RHI::BufferPtr RecordTable;
         uint64_t RecordTableBytes = 0;
+        /** @brief スキンの記録が指す生の ShadingParams の表。無ければ記録の表を代わりに束ねる */
+        RHI::BufferPtr SkinnedVertexAnimParamsTable;
+        uint64_t SkinnedVertexAnimParamsTableBytes = 0;
         /** @brief フレームの材質の表（MaterialEntry の並び）と、使っているバイト数 */
         RHI::BufferPtr MaterialTable;
         uint64_t MaterialTableBytes = 0;
@@ -307,6 +324,15 @@ namespace NorvesLib::Core::Rendering
          */
         RHI::BufferPtr Feedback;
         uint64_t FeedbackBytes = 0;
+        /** @brief フレームの持ち主から借りた環境定数。無効なら初期化時の常駐の既定値を使う */
+        FrameUploadAllocation EnvironmentConstants;
+        /** @brief フレームの持ち主から借りた水たまり定数。無効なら遮蔽・層を無効にした常駐の既定値を使う */
+        FrameUploadAllocation PuddleSurfaceConstants;
+        /** @brief 雨の遮蔽マップと専用サンプラー。無効なら既定の 1×1 テクスチャを束ねる */
+        RHI::TexturePtr OverheadHeightMap;
+        RHI::SamplerPtr OverheadHeightMapSampler;
+        /** @brief 水たまりの層。無ければ既定の黒い 1×1 テクスチャを束ねる */
+        RHI::TexturePtr PuddleField;
         VisibilityResolveGeometry::ResolveParams Params;
 
         /**
@@ -444,6 +470,10 @@ namespace NorvesLib::Core::Rendering
         RHI::SamplerPtr m_Sampler;
         // 表を持たないフレームで束ねる、空の表（読まれない）
         RHI::BufferPtr m_Placeholder;
+        // フレームの環境定数を持たない文脈のための、書き換えない既定値（48 バイト）。
+        RHI::BufferPtr m_DefaultEnvironmentUniform;
+        // フレームの水たまり定数を持たない文脈のための、遮蔽・層が無効の既定値。
+        RHI::BufferPtr m_DefaultPuddleSurfaceUniform;
         // 材質ごとの形が、テクスチャの指定が無い枠に束ねる既定のテクスチャ（GBufferPass と同じ値）とサンプラー。
         // m_MaterialSampler は手続き・スキニング用（GBufferPass と同じ異方性 4、Wrap）、m_MegaMaterialSampler は
         // MegaGeometry 用（MegaGeometryPass と同じ等方の Linear、maxAnisotropy 指定なし、Wrap）、m_TerrainMaterialSampler は
@@ -452,9 +482,13 @@ namespace NorvesLib::Core::Rendering
         RHI::TexturePtr m_DefaultFlatNormal;
         RHI::TexturePtr m_DefaultBlack;
         RHI::TexturePtr m_DefaultMidGray;
+        // スプラットを使わない材質の枠も 2D 配列の view にするため、2 層の代替を束ねる
+        RHI::TexturePtr m_DefaultTerrainSplatArray;
         RHI::SamplerPtr m_MaterialSampler;
         RHI::SamplerPtr m_MegaMaterialSampler;
         RHI::SamplerPtr m_TerrainMaterialSampler;
+        // スプラットの重みの地図は端で止めて線形に引く（反対の縁を混ぜない）
+        RHI::SamplerPtr m_TerrainSplatSampler;
         Container::UnorderedMap<uint32_t, RHI::TexturePtr> m_ConstantGrayTextures;
         bool m_bTextureCreationAllowed = true;
         bool m_bLoggedTextureCreationBlocked = false;
@@ -604,6 +638,9 @@ namespace NorvesLib::Core::Rendering
         const MaterialTileClassifyPass* m_ClassifyPass = nullptr;
         VisibilityResolve m_Resolve;
         RGTextureHandle m_IdHandle;
+        // 任意の入力。公開されないフレームも解決を続ける。
+        RGTextureHandle m_OverheadHeightMapHandle;
+        RGTextureHandle m_PuddleFieldHandle;
         RGResourceHandle m_AlbedoHandle;
         RGResourceHandle m_NormalHandle;
         RGResourceHandle m_MaterialHandle;

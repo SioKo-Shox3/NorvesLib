@@ -11,6 +11,11 @@
 #include <cstdint>
 #include <filesystem>
 
+namespace NorvesLib::Core::Asset
+{
+    struct CookedTerrainData;
+}
+
 namespace NorvesLib::Core::AssetImport
 {
     struct ImportSettingsFileOptions;
@@ -18,6 +23,17 @@ namespace NorvesLib::Core::AssetImport
 
 namespace NorvesLib::Tools::AssetCook
 {
+    // 拡張子（大文字小文字を問わない）または先頭の識別文字列で FBX を判定する。
+    [[nodiscard]] bool IsFbxModelSource(const std::filesystem::path& path,
+                                      Core::Container::Span<const uint8_t> head) noexcept;
+    // 開ける場合は先頭も調べ、FBX なら理由を設定する。開けなければ拡張子だけで判定する。
+    [[nodiscard]] bool RejectFbxModelSourceFile(const std::filesystem::path& path,
+                                              Core::Container::AnsiString& error);
+
+    struct ClipOptimizeCookOptions;
+    struct SkeletalBvhCookRequest;
+    struct SkeletalBvhCookResult;
+
     enum class MeshImageRole : uint8_t
     {
         Albedo = 1,
@@ -160,11 +176,17 @@ namespace NorvesLib::Tools::AssetCook
                                                    uint32_t fallbackMinTriangles = 0,
                                                    uint32_t dagRootMaxClusters = 0);
 
-    // --generate の値 "terrain-tile:<x>,<z>"（荒野の手続きの地形の区画の番号）と "terrain-tile:dem:<x>,<z>"（DEM の格子の
-    // 区画の番号。outDem が真）を読む。形が違う・番号が範囲の外なら false（DEM の区画の数は格子の記述で決まるので、
-    // DEM の番号の範囲はクックのときに確かめる）。
+    enum class TerrainTileSource : uint8_t
+    {
+        Procedural,
+        Dem,
+        Nvtrn,
+        NvtrnOuter,
+    };
+
+    // --generate の区画番号と入力の種類を読む。DEM・NVTRN の区画数は入力から決まるため、クック時に範囲を確かめる。
     [[nodiscard]] bool TryParseTerrainTileGenerate(Core::Container::AnsiStringView generate, uint32_t& outTileX,
-                                                   uint32_t& outTileZ, bool& outDem);
+                                                   uint32_t& outTileZ, TerrainTileSource& outSource);
 
     // --generate の値が "terrain-tile:dem-plain:<x>,<z>"（崖の細部を焼かない DEM の区画。形の解釈は "dem:" と同じで、
     // 撮り比べで崖の手続きの変形を切った版を別の論理パスへ焼くためのもの）か
@@ -198,6 +220,53 @@ namespace NorvesLib::Tools::AssetCook
                                                   uint32_t dagRootMaxClusters = 0,
                                                   bool bAllowCliffDetail = true);
 
+    // 地形区画の位置・法線・UV と、三角形の頂点番号。共有辺の細かい頂点数も返す。
+    struct TerrainNvtrnTileVertex
+    {
+        float Position[3] = {};
+        float Normal[3] = {};
+        float TexCoord[2] = {};
+    };
+
+    struct TerrainNvtrnTileGeometry
+    {
+        Core::Container::VariableArray<TerrainNvtrnTileVertex> Vertices;
+        Core::Container::VariableArray<uint32_t> Indices;
+        uint32_t EdgeVertexCount = 0;
+    };
+
+    [[nodiscard]] bool BuildTerrainNvtrnTileGeometry(const Core::Asset::CookedTerrainData& terrain,
+        uint32_t tileX, uint32_t tileZ, TerrainNvtrnTileGeometry& outGeometry, Core::Container::AnsiString& error);
+    [[nodiscard]] bool BuildTerrainNvtrnOuterTileGeometry(const Core::Asset::CookedTerrainData& terrain,
+        uint32_t tileX, uint32_t tileZ, TerrainNvtrnTileGeometry& outGeometry, Core::Container::AnsiString& error);
+
+    // NVTRN または地形 spec の区画を NVMESH v1 に焼く。spec の相対パスは inputPath の親を基準に解決する。
+    // 外周の頂点は階層のどの段でも動かさない。
+    [[nodiscard]] bool CookTerrainNvtrnTileToNvmesh(const uint8_t* inputBytes,
+                                                    size_t inputSize,
+                                                    const std::filesystem::path& inputPath,
+                                                    uint32_t tileX,
+                                                    uint32_t tileZ,
+                                                    Core::Container::AnsiStringView format,
+                                                    Core::Container::AnsiStringView logicalPath,
+                                                    MeshCookResult& outResult,
+                                                    Core::Container::AnsiString& error,
+                                                    uint32_t fallbackMinTriangles = 0,
+                                                    uint32_t dagRootMaxClusters = 0);
+
+    // 外周の区画を焼く。穴に接する辺は近景の全頂点へ縫い、開いた境界を LOD の全段で固定する。
+    [[nodiscard]] bool CookTerrainNvtrnOuterTileToNvmesh(const uint8_t* inputBytes,
+                                                    size_t inputSize,
+                                                    const std::filesystem::path& inputPath,
+                                                    uint32_t tileX,
+                                                    uint32_t tileZ,
+                                                    Core::Container::AnsiStringView format,
+                                                    Core::Container::AnsiStringView logicalPath,
+                                                    MeshCookResult& outResult,
+                                                    Core::Container::AnsiString& error,
+                                                    uint32_t fallbackMinTriangles = 0,
+                                                    uint32_t dagRootMaxClusters = 0);
+
     // DEM の隣り合う 2 区画（B は A の東か南の隣）をクックと同じ引数で LOD の階層まで焼き、境の頂点の位置・法線・UV が
     // 両区画でビット単位で同じで、どの段・根のクラスタの集まり・フォールバックの段でも境の開いた辺が元の 1 升目の辺のまま
     // （境の頂点が簡略化で動かない・消えない。境の 3 頂点で作る縦の折れの長い辺は 2 つの三角形が共有する）かを確かめる（AssetCook --check-terrain-dem-seam）。結果の行を outReport に
@@ -228,7 +297,8 @@ namespace NorvesLib::Tools::AssetCook
         Core::Container::AnsiStringView logicalPath, ModelCookFingerprint& outResult,
         Core::Container::AnsiString& error,
         const Core::AssetImport::ImportSettingsFileOptions* importOptions = nullptr,
-        const Core::Skeletal::SkeletalGltfDecodeOptions* decodeOptions = nullptr);
+        const Core::Skeletal::SkeletalGltfDecodeOptions* decodeOptions = nullptr,
+        const ClipOptimizeCookOptions* clipOptimize = nullptr);
     [[nodiscard]] bool CookGltfToNvmeshNativePath(
         const uint8_t *sourceBytes, size_t sourceSize, Core::Container::AnsiStringView format,
         const std::filesystem::path &sourcePath, Core::Container::AnsiStringView logicalPath, MeshCookResult &outResult,
@@ -239,5 +309,15 @@ namespace NorvesLib::Tools::AssetCook
         SkeletalCookResult& outResult, Core::Container::AnsiString& error,
         const Core::AssetImport::ImportSettingsFileOptions* importOptions = nullptr,
         const Core::Skeletal::SkeletalGltfDecodeOptions* decodeOptions = nullptr,
-        SkeletalCookDiagnostics* outDiagnostics = nullptr);
+        SkeletalCookDiagnostics* outDiagnostics = nullptr,
+        const ClipOptimizeCookOptions* clipOptimize = nullptr);
+
+    // BVH 適用後にクリップを最適化する呼び出し。既存の引数数の呼び出しも保持する。
+    [[nodiscard]] bool CookGltfWithBvhToNvskelNativePath(
+        const uint8_t* sourceBytes, size_t sourceSize, Core::Container::AnsiStringView format,
+        const std::filesystem::path& sourcePath, const SkeletalBvhCookRequest& request,
+        SkeletalBvhCookResult& outResult, Core::Container::AnsiString& error,
+        const Core::AssetImport::ImportSettingsFileOptions* importOptions,
+        const Core::Skeletal::SkeletalGltfDecodeOptions* decodeOptions,
+        const ClipOptimizeCookOptions* clipOptimize);
 } // namespace NorvesLib::Tools::AssetCook

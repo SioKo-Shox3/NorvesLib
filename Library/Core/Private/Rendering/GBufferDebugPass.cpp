@@ -3,6 +3,7 @@
 #if NORVES_ENABLE_STATS
 
 #include "Logging/LogMacros.h"
+#include "Math/MatrixUtils.h"
 #include "Rendering/CameraViewConstants.h"
 #include "Rendering/RenderGraph/RenderGraphBuilder.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
@@ -23,12 +24,87 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
+#include <utility>
 
 namespace NorvesLib::Core::Rendering
 {
     namespace
     {
         constexpr uint32_t DebugParamsBytes = 16; // 表示の引数（vec4）
+
+        // シェーダーの列順を行順として読むと転置になる。転置の逆は逆の転置なので、そのまま逆にして列順で返せる。
+        bool InvertShaderMatrix4x4Double(const float* in, float* out)
+        {
+            double augmented[4][8] = {};
+            for (size_t row = 0; row < 4; ++row)
+            {
+                for (size_t col = 0; col < 4; ++col)
+                {
+                    augmented[row][col] = in[row * 4 + col];
+                }
+                augmented[row][row + 4] = 1.0;
+            }
+
+            for (size_t col = 0; col < 4; ++col)
+            {
+                size_t pivotRow = col;
+                for (size_t row = col + 1; row < 4; ++row)
+                {
+                    if (std::abs(augmented[row][col]) > std::abs(augmented[pivotRow][col]))
+                    {
+                        pivotRow = row;
+                    }
+                }
+                const double pivot = augmented[pivotRow][col];
+                if (pivot == 0.0 || !std::isfinite(pivot))
+                {
+                    return false;
+                }
+                if (pivotRow != col)
+                {
+                    std::swap(augmented[col], augmented[pivotRow]);
+                }
+                for (double& value : augmented[col])
+                {
+                    value /= pivot;
+                }
+                for (size_t row = 0; row < 4; ++row)
+                {
+                    if (row == col)
+                    {
+                        continue;
+                    }
+                    const double factor = augmented[row][col];
+                    for (size_t index = 0; index < 8; ++index)
+                    {
+                        augmented[row][index] -= factor * augmented[col][index];
+                    }
+                }
+            }
+
+            float inverse[16];
+            for (size_t row = 0; row < 4; ++row)
+            {
+                for (size_t col = 0; col < 4; ++col)
+                {
+                    const double value = augmented[row][col + 4];
+                    if (!std::isfinite(value) || std::abs(value) > std::numeric_limits<float>::max())
+                    {
+                        return false;
+                    }
+                    inverse[row * 4 + col] = static_cast<float>(value);
+                }
+            }
+            std::memcpy(out, inverse, sizeof(inverse));
+            return true;
+        }
+
+        // MatrixUtils::Inverse が単位行列を返す判定と同じ式・定数を使う。
+        bool NeedsAovInverseFallback(const Math::Matrix4x4& matrix)
+        {
+            return std::abs(Math::MatrixUtils::Determinant(matrix)) < Math::Constants::EPSILON;
+        }
 
         void AddBinding(RHI::DescriptorSetDesc& desc,
                         uint32_t binding,
@@ -753,6 +829,22 @@ namespace NorvesLib::Core::Rendering
         m_LastCamera.NearPlane = camera->NearPlane;
         m_LastCamera.FarPlane = camera->FarPlane;
         m_LastCamera.bOrthographic = camera->Projection != ProjectionType::Perspective;
+        // AOV の書き出しで Ids.g のデバイス深度を戻すため、カメラ相対の逆ビュー射影行列を記録する。
+        // BuildForDevice と同じ、デバイス補正済みの射影とビューの回転の積を使う。
+        const Math::Matrix4x4 cameraRelativeViewProjection =
+            cameraConstants.ProjectionMatrix * CameraViewConstants::BuildViewRotationMatrix(*camera);
+        if (NeedsAovInverseFallback(cameraRelativeViewProjection))
+        {
+            float shaderViewProjection[16];
+            Math::MatrixUtils::TransposeToShaderData(cameraRelativeViewProjection, shaderViewProjection);
+            m_LastCamera.bHasCameraRelativeInverseViewProjection =
+                InvertShaderMatrix4x4Double(shaderViewProjection, m_LastCamera.CameraRelativeInverseViewProjection);
+        }
+        else
+        {
+            cameraConstants.CopyShaderCameraRelativeInverseViewProjection(m_LastCamera.CameraRelativeInverseViewProjection);
+            m_LastCamera.bHasCameraRelativeInverseViewProjection = true;
+        }
     }
 
 } // namespace NorvesLib::Core::Rendering

@@ -128,6 +128,7 @@ namespace NorvesLib::Core::Rendering
         h.Add(p.bHasMaterialOverrides);
         h.Add(p.bVisible);
         h.Add(p.bCastShadow);
+        h.Add(p.bSkyMapProxy);
         h.Add(p.bReceiveShadow);
         h.Add(p.bAffectDynamicIndirectLighting);
         h.Add(p.bAffectDistanceFieldLighting);
@@ -135,6 +136,7 @@ namespace NorvesLib::Core::Rendering
         for (int i = 0; i < 4; ++i)
         {
             h.Add(p.CustomData[i]);
+            h.Add(p.ShadingParams[i]);
         }
         return h.Value();
     }
@@ -152,6 +154,11 @@ namespace NorvesLib::Core::Rendering
         {
             h.Add(p.Materials[i]);
         }
+        for (uint32_t i = 0; i < ShadingParamCount; ++i)
+        {
+            h.Add(p.ShadingParams[i]);
+        }
+        h.Add(p.Opacity);
         h.Add(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(p.AssetLease.lock().get())));
         h.Add(p.WorldTransform);
         h.Add(static_cast<uint64_t>(p.BonePalette.size()));
@@ -178,7 +185,11 @@ namespace NorvesLib::Core::Rendering
         h.Add(p.WorldBounds);
         h.Add(p.bVisible);
         h.Add(p.bCastShadow);
+        h.Add(p.bRayTracing);
+        h.Add(p.bSkyMapProxy);
         h.Add(p.LayerMask);
+        h.Add(p.Tint);
+        h.Add(p.VariationSeed);
         return h.Value();
     }
 
@@ -198,6 +209,9 @@ namespace NorvesLib::Core::Rendering
         h.Add(p.Space);
         h.Add(p.RenderSubtype);
         h.Add(p.BlendModeProp);
+        h.Add(p.Sampler);
+        h.Add(p.ShaderKind);
+        h.Add(p.ShaderParams);
         h.Add(p.SourceMeshComponentId);
         h.Add(p.LODSwitchDistance);
         h.Add(p.ImpostorCellResolution);
@@ -205,6 +219,10 @@ namespace NorvesLib::Core::Rendering
         h.Add(p.ImpostorAxisCellCountY);
         h.Add(p.ImpostorAtlasWidth);
         h.Add(p.ImpostorAtlasHeight);
+        h.Add(p.ImpostorNormalTexture);
+        h.Add(p.ImpostorOrmTexture);
+        h.Add(p.ImpostorDepthTexture);
+        h.Add(p.ImpostorLayout);
         h.Add(p.Tint);
         h.Add(p.bFlipX);
         h.Add(p.bFlipY);
@@ -212,6 +230,7 @@ namespace NorvesLib::Core::Rendering
         h.Add(p.SizePx);
         h.Add(p.SizeWorld);
         h.Add(p.UVRect);
+        h.Add(p.LocalUVRect);
         h.Add(p.bVisible);
         return h.Value();
     }

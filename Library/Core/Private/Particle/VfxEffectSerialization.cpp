@@ -1,6 +1,7 @@
 ﻿#include "Particle/VfxEffectSerialization.h"
 
 #include "Particle/VfxSchema.h"
+#include "Platform/PlatformFile.h"
 #include "Text/JsonDocument.h"
 #include "Text/JsonUnicodeScalar.h"
 #include "Text/JsonWriter.h"
@@ -742,18 +743,18 @@ namespace NorvesLib::Core::Particle
         }
 
         bool ReadValues(CookedReader& reader, const VfxObjectSchema& schema, const char* field,
-            VariableArray<VfxValue>& values, Container::String& error)
+            uint32_t storedParameterCount, VariableArray<VfxValue>& values, Container::String& error)
         {
             uint32_t count = 0;
             if (!reader.ReadNumber(count, schema.Name) || !reader.CheckCount(count, 2u, schema.Name))
             {
                 return false;
             }
-            if (count != schema.ParameterCount)
+            if (count != storedParameterCount || count > schema.ParameterCount)
             {
                 return Fail(error, "parameter_count", schema.Name, field);
             }
-            values.reserve(count);
+            values.reserve(schema.ParameterCount);
             for (uint32_t index = 0; index < count; ++index)
             {
                 VfxValue value;
@@ -763,9 +764,53 @@ namespace NorvesLib::Core::Particle
                 }
                 values.push_back(std::move(value));
             }
+            for (uint32_t index = count; index < schema.ParameterCount; ++index)
+            {
+                values.push_back(MakeVfxDefaultValue(schema.Parameters[index]));
+            }
             return true;
         }
     } // namespace
+
+    bool LoadVfxEffectFile(const Container::String& path, VfxEffectAsset& asset, Container::String& error)
+    {
+        Container::VariableArray<uint8_t> bytes;
+        const auto read = Platform::ReadFileBytes(path, bytes);
+        if (!read.bSuccess)
+        {
+            error = read.Message;
+            return false;
+        }
+
+        uint32_t magic = 0u;
+        if (bytes.size() >= 4u)
+        {
+            for (uint32_t i = 0u; i < 4u; ++i)
+            {
+                magic |= static_cast<uint32_t>(bytes[i]) << (i * 8u);
+            }
+        }
+        if (magic == kVfxCookedMagic)
+        {
+            return LoadCookedVfxEffect({bytes.data(), bytes.size()}, asset, error);
+        }
+
+        // UTF-8 の BOM を除いて JSON の文字列に変換する。
+        const size_t skip = bytes.size() >= 3u && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf ? 3u : 0u;
+        Container::String text;
+        text.reserve(bytes.size() - skip);
+        const uint8_t* data = bytes.empty() ? nullptr : bytes.data() + skip;
+        if (!TextDetail::ForEachUnicodeScalar<uint8_t>({data, bytes.size() - skip}, [&](uint32_t scalar)
+            {
+                const auto encoded = TextDetail::EncodeJsonUnicodeScalar<Container::String::value_type>(scalar);
+                text.append(encoded.Units, encoded.Count);
+            }))
+        {
+            error = "効果の JSON が有効な UTF-8 ではありません";
+            return false;
+        }
+        return LoadVfxEffectFromJson(text, asset, error);
+    }
 
     bool LoadVfxEffectFromJson(const Container::String& text, VfxEffectAsset& outAsset, Container::String& outError)
     {
@@ -1001,7 +1046,9 @@ namespace NorvesLib::Core::Particle
         {
             return false;
         }
-        if (version != kVfxCookedVersion)
+        if (version != kVfxCookedVersion && version != kVfxCookedVersionLegacyV3 &&
+            version != kVfxCookedVersionLegacyV2 &&
+            version != kVfxCookedVersionLegacyV1)
         {
             return Fail(outError, "bad_version", "Effect.Header");
         }
@@ -1055,11 +1102,19 @@ namespace NorvesLib::Core::Particle
             return false;
         }
         const VfxObjectSchema& emitterSchema = GetVfxEmitterSchema();
+        // 版 1 には MaxParticles・Space・Seed の先頭 3 設定だけが保存されている。
+        const uint32_t emitterPropertyCount = version == kVfxCookedVersionLegacyV1 ? 3u : emitterSchema.ParameterCount;
+        // 版 1・2 の GpuSpriteRenderer は DrawInSlotOrder を持たず、先頭 10 個だけを保存する。
+        constexpr uint32_t kGpuSpriteRendererLegacyParameterCount = 10u;
+        // 版 3 以前は消滅用の引数を持たず、読み終えた末尾を既定値で埋める。
+        constexpr uint32_t kInitShapeLegacyParameterCount = 7u;
+        constexpr uint32_t kInitLifetimeLegacyParameterCount = 1u;
+        constexpr uint32_t kGpuSpriteRendererLegacyV3ParameterCount = 12u;
         for (uint32_t index = 0; index < emitterCount; ++index)
         {
             VfxEmitterAsset emitter;
             if (!reader.ReadString(emitter.Name, "Emitter.Name") ||
-                !ReadValues(reader, emitterSchema, "Properties", emitter.Properties, outError))
+                !ReadValues(reader, emitterSchema, "Properties", emitterPropertyCount, emitter.Properties, outError))
             {
                 return false;
             }
@@ -1083,7 +1138,26 @@ namespace NorvesLib::Core::Particle
                 {
                     return Fail(outError, "unknown_module", "Module", "Type");
                 }
-                if (!ReadValues(reader, *schema, "Values", module.Values, outError))
+                uint32_t storedParameterCount = schema->ParameterCount;
+                if (version <= kVfxCookedVersionLegacyV3)
+                {
+                    switch (module.Type)
+                    {
+                    case VfxModuleType::InitShape:
+                        storedParameterCount = kInitShapeLegacyParameterCount;
+                        break;
+                    case VfxModuleType::InitLifetime:
+                        storedParameterCount = kInitLifetimeLegacyParameterCount;
+                        break;
+                    case VfxModuleType::GpuSpriteRenderer:
+                        storedParameterCount = version <= kVfxCookedVersionLegacyV2 ?
+                            kGpuSpriteRendererLegacyParameterCount : kGpuSpriteRendererLegacyV3ParameterCount;
+                        break;
+                    default:
+                        break;
+                    }
+                }
+                if (!ReadValues(reader, *schema, "Values", storedParameterCount, module.Values, outError))
                 {
                     return false;
                 }

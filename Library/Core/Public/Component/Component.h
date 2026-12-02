@@ -76,6 +76,12 @@ namespace NorvesLib::Core::Component
          * @brief 終了時に呼ばれる
          */
         virtual void EndPlay();
+        /**
+         * @brief プロパティの値を外から書き換えた後に呼ばれる（エディタ・ブリッジ・シーンの適用）
+         *
+         * ClassProperty::ApplyValueはsetterを通さないので、資産の参照などの派生の状態を持つ型はここで作り直す。
+         */
+        virtual void OnPropertyApplied(const ClassProperty& property) { (void)property; }
 
         // 毎フレームの処理は型ごとに World::RegisterComponentTick で登録する（ComponentTickRegistration）。
         // 実破棄はWorldの安全なcleanup位置で行う。
@@ -183,6 +189,11 @@ namespace NorvesLib::Core::Component
          */
         void SetTickEnabled(bool bEnabled) { getbTickEnabled().Set(bEnabled); }
         bool IsTickEnabled() const { return getbTickEnabled().Get(); }
+
+        /// ポーズ中にこの Component だけを更新する。持ち主の Entity にも印がある場合は各群で一度だけ呼ぶ。
+        void SetTickWhenPaused(bool bEnabled);
+        bool IsTickWhenPaused() const { return m_bTickWhenPaused; }
+
         ETickGroup GetTickGroup() const
         {
             return LoadTickConfiguration().GetGroup();
@@ -283,6 +294,9 @@ namespace NorvesLib::Core::Component
 
     private:
         friend class ::NorvesLib::Core::World;
+        bool m_bTickWhenPaused = false;
+        /// 持ち主が木にいる間の登録先。行を外す通知より先に解除する。
+        ::NorvesLib::Core::World* m_PausedTickWorld = nullptr;
         /// 描画の同期が必要になったことを World の変更ログへ知らせる（World が無ければ何もしない）
         void NotifyRenderStateDirty();
 

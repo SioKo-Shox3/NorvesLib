@@ -41,6 +41,7 @@ namespace NorvesLib::Core::Rendering
                                       const Math::Matrix4x4 &previousWorld,
                                       const Math::Matrix4x4 &normalMatrix,
                                       const float *customData,
+                                      const float *shadingParams,
                                       GPUSceneInstanceData &outData)
         {
             Math::MatrixUtils::CopyToShaderData(world, outData.World);
@@ -66,6 +67,17 @@ namespace NorvesLib::Core::Rendering
                 outData.CustomData[1] = 0.0f;
                 outData.CustomData[2] = 0.0f;
                 outData.CustomData[3] = 0.0f;
+            }
+            if (shadingParams)
+            {
+                std::memcpy(outData.ShadingParams, shadingParams, sizeof(outData.ShadingParams));
+            }
+            else
+            {
+                for (float &value : outData.ShadingParams)
+                {
+                    value = -1.0f;
+                }
             }
         }
     } // namespace
@@ -149,6 +161,7 @@ namespace NorvesLib::Core::Rendering
                 tempBatch.MaterialBlendMode = proxy.MaterialBlendModes[i];
                 tempBatch.SortDepth = proxy.SortDepth;
                 tempBatch.bCastShadow = proxy.bCastShadow;
+                tempBatch.bSkyMapProxy = proxy.bSkyMapProxy;
 
                 uint64_t key = tempBatch.GetBatchKey();
 
@@ -162,6 +175,7 @@ namespace NorvesLib::Core::Rendering
                 batch.VertexOffset = 0;
                 batch.MaterialBlendMode = proxy.MaterialBlendModes[i];
                 batch.bCastShadow = proxy.bCastShadow;
+                batch.bSkyMapProxy = proxy.bSkyMapProxy;
 
                 // インスタンスを追加（カスタムデータとシャドウフラグも含む）
                 batch.AddInstance(proxy.WorldTransform,
@@ -169,7 +183,8 @@ namespace NorvesLib::Core::Rendering
                                   proxy.CustomData,
                                   proxy.bCastShadow,
                                   proxy.SortDepth,
-                                  &proxy.PreviousWorldTransform);
+                                  &proxy.PreviousWorldTransform,
+                                  proxy.ShadingParams);
             }
             return;
         }
@@ -194,6 +209,7 @@ namespace NorvesLib::Core::Rendering
             tempBatch.MaterialBlendMode = proxy.MaterialBlendModes[materialIndex];
             tempBatch.SortDepth = proxy.SortDepth;
             tempBatch.bCastShadow = proxy.bCastShadow;
+            tempBatch.bSkyMapProxy = proxy.bSkyMapProxy;
 
             uint64_t key = tempBatch.GetBatchKey();
 
@@ -207,6 +223,7 @@ namespace NorvesLib::Core::Rendering
             batch.VertexOffset = subMesh.VertexStart;
             batch.MaterialBlendMode = proxy.MaterialBlendModes[materialIndex];
             batch.bCastShadow = proxy.bCastShadow;
+            batch.bSkyMapProxy = proxy.bSkyMapProxy;
 
             // インスタンスを追加（カスタムデータとシャドウフラグも含む）
             batch.AddInstance(proxy.WorldTransform,
@@ -214,7 +231,8 @@ namespace NorvesLib::Core::Rendering
                               proxy.CustomData,
                               proxy.bCastShadow,
                               proxy.SortDepth,
-                              &proxy.PreviousWorldTransform);
+                              &proxy.PreviousWorldTransform,
+                              proxy.ShadingParams);
         }
     }
 
@@ -259,19 +277,23 @@ namespace NorvesLib::Core::Rendering
                 cmd.Draw.FirstInstance = static_cast<uint32_t>(outInstanceData.size());
                 cmd.Draw.InstanceDataOffset = cmd.Draw.FirstInstance;
                 cmd.Draw.bCastShadow = batch.bCastShadow;
+                cmd.Draw.bSkyMapProxy = batch.bSkyMapProxy;
                 // カスタムデータとフラグをコピー（最初のインスタンスの値を使用）
                 if (!batch.InstanceExtraData.empty())
                 {
                     const auto &extra = batch.InstanceExtraData[0];
                     std::memcpy(cmd.Draw.CustomData, extra.CustomData, sizeof(cmd.Draw.CustomData));
+                    std::memcpy(cmd.Draw.ShadingParams, extra.ShadingParams, sizeof(cmd.Draw.ShadingParams));
                 }
 
                 for (uint32_t instanceIndex = 0; instanceIndex < batch.GetInstanceCount(); ++instanceIndex)
                 {
                     const float *customData = nullptr;
+                    const float *shadingParams = nullptr;
                     if (instanceIndex < batch.InstanceExtraData.size())
                     {
                         customData = batch.InstanceExtraData[instanceIndex].CustomData;
+                        shadingParams = batch.InstanceExtraData[instanceIndex].ShadingParams;
                     }
 
                     const Math::Matrix4x4 normalMatrix =
@@ -285,6 +307,7 @@ namespace NorvesLib::Core::Rendering
                                              previousWorld,
                                              normalMatrix,
                                              customData,
+                                             shadingParams,
                                              instanceData);
                     outInstanceData.push_back(instanceData);
 
@@ -320,11 +343,13 @@ namespace NorvesLib::Core::Rendering
                                         : 0;
                 cmd.Draw.FirstInstance = static_cast<uint32_t>(outInstanceData.size());
                 cmd.Draw.InstanceDataOffset = cmd.Draw.FirstInstance;
+                cmd.Draw.bSkyMapProxy = batch.bSkyMapProxy;
                 // カスタムデータとフラグをコピー
                 if (instanceIndex < batch.InstanceExtraData.size())
                 {
                     const auto &extra = batch.InstanceExtraData[instanceIndex];
                     std::memcpy(cmd.Draw.CustomData, extra.CustomData, sizeof(cmd.Draw.CustomData));
+                    std::memcpy(cmd.Draw.ShadingParams, extra.ShadingParams, sizeof(cmd.Draw.ShadingParams));
                     cmd.Draw.SortDepth = extra.SortDepth;
                     cmd.Draw.bCastShadow = extra.bCastShadow;
                 }
@@ -340,6 +365,7 @@ namespace NorvesLib::Core::Rendering
                                          previousWorld,
                                          cmd.Draw.NormalMatrix,
                                          cmd.Draw.CustomData,
+                                         cmd.Draw.ShadingParams,
                                          instanceData);
                 outInstanceData.push_back(instanceData);
 

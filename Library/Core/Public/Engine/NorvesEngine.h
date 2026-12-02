@@ -7,7 +7,11 @@
 #include "Thread/Atomic.h"
 #include "Object/ResourceRegistry.h"
 #include "Engine/AssetRegistry.h"
+#include "Platform/RuntimePaths.h"
 #include "Scripting/ScriptRuntime.h"
+#include "Save/GameStateStore.h"
+#include "Save/SaveService.h"
+#include "Rendering/DepthConvention.h"
 #include "Rendering/Screen.h"
 #include "Rendering/RenderingCoordinator.h"
 #include "Rendering/RenderThread.h"
@@ -24,6 +28,8 @@ namespace NorvesLib::Core
      *
      * サブシステム:
      * - ResourceRegistry: リソース管理（参照カウント方式）
+     * - GameStateStore: ゲーム状態の台帳
+     * - SaveService: セーブ要求と読み書きの管理
      * - Screen: 最終描画出力先
      * - RenderingCoordinator: 描画フロー管理
      * - RenderThread: レンダースレッド管理
@@ -179,10 +185,28 @@ namespace NorvesLib::Core
             return m_SkeletalAssetSession;
         }
 
+        Save::GameStateStore& GetGameStateStore();
+        const Save::GameStateStore& GetGameStateStore() const;
+        Save::SaveService& GetSaveService();
+        const Save::SaveService& GetSaveService() const;
+
+        /** @brief 起動時に決まったカメラの深度の規約を取得する */
+        Rendering::DepthConventionMode GetDepthConventionMode() const;
+        /** @brief 描画の初期化より前に 1 回だけ呼び、その後は規約を変更しない */
+        void SetDepthConventionMode(Rendering::DepthConventionMode mode);
+
         ScriptRuntime& GetScriptRuntime();
         const ScriptRuntime& GetScriptRuntime() const;
 
+        /** @brief 資産・シェーダー・cook の出力・ユーザーデータの場所を取得する(起動前は開発の既定) */
+        const Platform::RuntimePaths& GetRuntimePaths() const;
+        /** @brief 起動時に描画・資産の初期化より前に 1 回だけ呼び、その後は読むだけにする */
+        void SetRuntimePaths(const Platform::RuntimePaths& paths);
+
     private:
+        // ほかのサブシステムの構築中に読まれても構築済みであるよう先頭に置く。
+        Platform::RuntimePaths m_RuntimePaths = Platform::RuntimePaths::CreateDevelopmentDefaults(); ///< 実行時の場所
+        Rendering::DepthConventionMode m_DepthConventionMode = Rendering::DepthConventionMode::Reversed;
         Thread::Atomic<bool> m_isRunning;             ///< エンジンが実行中かどうか
         NorvesLib::Core::Container::String m_version; ///< エンジンのバージョン
         uint64_t m_FrameCounter = 0;                  ///< AssetRegistry更新用フレーム番号
@@ -191,6 +215,8 @@ namespace NorvesLib::Core
         ResourceRegistry m_ResourceRegistry;                    ///< リソース管理
         SkeletalAssetSession m_SkeletalAssetSession;            ///< application ownerの骨格session
         AssetRegistry m_AssetRegistry;                          ///< アセット（ファイル）管理
+        Save::GameStateStore m_GameStateStore;                  ///< ゲーム状態の台帳
+        Save::SaveService m_SaveService;                        ///< セーブ要求の管理
         ScriptRuntime m_ScriptRuntime;                            ///< AngelScript runtime
         Rendering::RenderingCoordinator m_RenderingCoordinator; ///< 描画フロー管理
         Rendering::RenderThread m_RenderThread;                 ///< レンダースレッド

@@ -1,6 +1,9 @@
 ﻿#include "Rendering/ForwardPass.h"
 #include "Rendering/CameraViewConstants.h"
+#include "Rendering/DepthConvention.h"
+#include "Rendering/EnvironmentGpuParams.h"
 #include "Rendering/GBufferPass.h"
+#include "Rendering/HeightFogGpuParams.h"
 #include "Rendering/LightingPass.h"
 #include "Rendering/LightingPassGpuTypes.h"
 #include "Rendering/ProceduralMeshGenerator.h"
@@ -15,6 +18,8 @@
 #include "Rendering/SparseResidencyShading.h"
 #include "Rendering/VirtualTextureFeedbackMaterial.h"
 #include "Rendering/ViewRenderContext.h"
+#include "Rendering/VolumetricFog.h"
+#include "Rendering/Wind.h"
 #include "RHI/IBuffer.h"
 #include "RHI/IDescriptorSet.h"
 #include "RHI/IDevice.h"
@@ -23,6 +28,7 @@
 #include "RHI/ITexture.h"
 #include "RHI/TransientResourcePool.h"
 #include "Logging/LogMacros.h"
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -34,6 +40,45 @@ namespace NorvesLib::Core::Rendering
         // VT の要求のバッファの binding（forward_transparent.frag の VT_FEEDBACK_BINDING と同じ。点光源のキューブシャドウ 14 の次）
         constexpr uint32_t VirtualTextureFeedbackBindingIndex = 15;
 
+        // 半透明の空の放射輝度 LUT の binding。空の遮蔽 16・17 の次。forward_transparent.frag と同じ。
+        constexpr uint32_t TransparentHeightFogSkyBindingIndex = 18;
+
+        // 環境の UBO の binding。空の放射輝度 LUT 18 の次。forward_transparent.frag の NORVES_DECLARE_ENVIRONMENT_UBO と同じ。
+        constexpr uint32_t EnvironmentBindingIndex = 19;
+
+        // 板の空の放射輝度 LUT の binding。world_board.frag と同じ。
+        constexpr uint32_t WorldBoardHeightFogSkyBindingIndex = 2;
+
+        static void AddSkyOcclusionBindings(RHI::DescriptorSetDesc& descriptorSetDesc)
+        {
+            for (uint32_t binding = 16u; binding <= 17u; ++binding)
+            {
+                RHI::DescriptorBinding textureBinding;
+                textureBinding.binding = binding;
+                textureBinding.type = RHI::ResourceBindType::CombinedImageSampler;
+                textureBinding.stages = RHI::ShaderStage::Pixel;
+                descriptorSetDesc.bindings.push_back(textureBinding);
+            }
+        }
+
+        static void AddHeightFogSkyBinding(RHI::DescriptorSetDesc& descriptorSetDesc, uint32_t binding)
+        {
+            RHI::DescriptorBinding textureBinding;
+            textureBinding.binding = binding;
+            textureBinding.type = RHI::ResourceBindType::CombinedImageSampler;
+            textureBinding.stages = RHI::ShaderStage::Pixel;
+            descriptorSetDesc.bindings.push_back(textureBinding);
+        }
+
+        static void AddEnvironmentBinding(RHI::DescriptorSetDesc& descriptorSetDesc)
+        {
+            RHI::DescriptorBinding environmentBinding;
+            environmentBinding.binding = EnvironmentBindingIndex;
+            environmentBinding.type = RHI::ResourceBindType::ConstantBuffer;
+            environmentBinding.stages = RHI::ShaderStage::Pixel;
+            descriptorSetDesc.bindings.push_back(environmentBinding);
+        }
+
         struct alignas(16) TransparentForwardUBO
         {
             float view[16];
@@ -41,7 +86,7 @@ namespace NorvesLib::Core::Rendering
             float cameraPosition[4];
             float emissiveColor[4];
             float pomParams[4];
-            float sceneColorParams[4];
+            float sceneColorParams[4]; // x=プリエクスポージャ、y=被覆率を出す印（再描画の UBO だけ 1）、z=濡れの感度（DefaultLit の材質の P0。負は未指定で 1）
             float lightView[4][16];
             float lightProjection[4][16];
             float shadowSplitDistances[8];
@@ -58,6 +103,12 @@ namespace NorvesLib::Core::Rendering
             uint32_t virtualTextureFeedbackHeightParam; // 同じく高さ
             float staticEnvironmentMaxRadiance; // 静的HDRの鏡面の放射輝度の上限（倍率を掛ける前。0は上限なし）
             alignas(16) float cameraForward[4];
+            uint32_t skyOcclusionInfo[4];
+            float skyOcclusionParams[4];
+            int32_t skyOcclusionWindowOrigin[4][4];
+            float skyOcclusionTexelMeters[4];
+            GPUHeightFogParams heightFog; // 高さフォグ（Common/HeightFog.glsl の HeightFogParams）
+            GPULocalFogParams localFog; // 局所霧（Common/HeightFog.glsl の LocalFogParams）
         };
 
         static_assert(alignof(TransparentForwardUBO) == 16);
@@ -83,7 +134,14 @@ namespace NorvesLib::Core::Rendering
         static_assert(offsetof(TransparentForwardUBO, virtualTextureFeedbackHeightParam) == 776);
         static_assert(offsetof(TransparentForwardUBO, staticEnvironmentMaxRadiance) == 780);
         static_assert(offsetof(TransparentForwardUBO, cameraForward) == 784);
-        static_assert(sizeof(TransparentForwardUBO) == 800);
+        static_assert(offsetof(TransparentForwardUBO, skyOcclusionInfo) == 800);
+        static_assert(offsetof(TransparentForwardUBO, skyOcclusionParams) == 816);
+        static_assert(offsetof(TransparentForwardUBO, skyOcclusionWindowOrigin) == 832);
+        static_assert(offsetof(TransparentForwardUBO, skyOcclusionTexelMeters) == 896);
+        static_assert(offsetof(TransparentForwardUBO, heightFog) == 912);
+        static_assert(offsetof(TransparentForwardUBO, localFog) == 1008);
+        static_assert(sizeof(TransparentForwardUBO) == 1696);
+        static_assert(PhysicalLightingShadowCascadeCount >= 2u);
 
         static void InitializeSafeTransparentShadowParams(TransparentForwardUBO& ubo)
         {
@@ -116,7 +174,7 @@ namespace NorvesLib::Core::Rendering
             ubo.cascadeCount = 0u;
         }
 
-        struct WorldBoardForwardUBO
+        struct alignas(16) WorldBoardForwardUBO
         {
             float view[16];
             float projection[16];
@@ -124,7 +182,14 @@ namespace NorvesLib::Core::Rendering
             float cameraRight[4];
             float cameraUp[4];
             float sceneColorParams[4];
+            GPUHeightFogParams heightFog; // 高さフォグ（Common/HeightFog.glsl の HeightFogParams）
+            GPULocalFogParams localFog; // 局所霧（Common/HeightFog.glsl の LocalFogParams）
         };
+
+        static_assert(offsetof(WorldBoardForwardUBO, sceneColorParams) == 176);
+        static_assert(offsetof(WorldBoardForwardUBO, heightFog) == 192);
+        static_assert(offsetof(WorldBoardForwardUBO, localFog) == 288);
+        static_assert(sizeof(WorldBoardForwardUBO) == 976);
     } // namespace
 
     ForwardPass::ForwardPass(SceneView* sceneView, SceneRenderer* sceneRenderer)
@@ -158,6 +223,7 @@ namespace NorvesLib::Core::Rendering
 
         m_Device = context.Device;
         m_ShaderManager = context.ShaderMgr;
+        m_ReactiveTargetBinder.Initialize(m_Device);
 
         if (m_bTransparentOnly)
         {
@@ -199,21 +265,16 @@ namespace NorvesLib::Core::Rendering
                 return false;
             }
 
-            m_ImpostorVertexShader = context.ShaderMgr->LoadShader("impostor.vert",
-                                                                   RHI::ShaderStage::Vertex);
-            if (!m_ImpostorVertexShader)
+            const GPUEnvironmentParams defaultEnvironment = MakeDefaultEnvironmentGpuParams();
+            RHI::BufferDesc environmentDesc(sizeof(GPUEnvironmentParams), RHI::ResourceUsage::ConstantBuffer,
+                                            true, "ForwardDefaultEnvironment");
+            m_DefaultEnvironmentBuffer = m_Device->CreateBuffer(environmentDesc);
+            if (!m_DefaultEnvironmentBuffer)
             {
-                NORVES_LOG_ERROR("ForwardPass", "Failed to load impostor vertex shader");
+                NORVES_LOG_ERROR("ForwardPass", "既定の環境定数バッファを作れませんでした");
                 return false;
             }
-
-            m_ImpostorFragmentShader = context.ShaderMgr->LoadShader("impostor.frag",
-                                                                     RHI::ShaderStage::Pixel);
-            if (!m_ImpostorFragmentShader)
-            {
-                NORVES_LOG_ERROR("ForwardPass", "Failed to load impostor fragment shader");
-                return false;
-            }
+            m_DefaultEnvironmentBuffer->Update(&defaultEnvironment, sizeof(defaultEnvironment));
 
             RHI::DescriptorSetDesc descriptorSetDesc;
 
@@ -260,6 +321,10 @@ namespace NorvesLib::Core::Rendering
                 AddVirtualTextureFeedbackBinding(descriptorSetDesc, VirtualTextureFeedbackBindingIndex);
             }
 
+            AddSkyOcclusionBindings(descriptorSetDesc);
+            AddHeightFogSkyBinding(descriptorSetDesc, TransparentHeightFogSkyBindingIndex);
+            AddEnvironmentBinding(descriptorSetDesc);
+
             constexpr uint32_t UBO_SIZE = sizeof(TransparentForwardUBO);
             if (!m_UniformAllocator.Initialize(m_Device, UBO_SIZE, descriptorSetDesc))
             {
@@ -286,6 +351,7 @@ namespace NorvesLib::Core::Rendering
             boardInstanceBinding.type = RHI::ResourceBindType::StructuredBuffer;
             boardInstanceBinding.stages = RHI::ShaderStage::Vertex;
             boardDescriptorSetDesc.bindings.push_back(boardInstanceBinding);
+            AddHeightFogSkyBinding(boardDescriptorSetDesc, WorldBoardHeightFogSkyBindingIndex);
 
             constexpr uint32_t WORLD_BOARD_UBO_SIZE = sizeof(WorldBoardForwardUBO);
             if (!m_WorldBoardUniformAllocator.Initialize(m_Device,
@@ -324,6 +390,7 @@ namespace NorvesLib::Core::Rendering
             m_DefaultBlackTexture = createDefault1x1Texture("ForwardDefaultBlack1x1", 0, 0, 0, 255);
             m_DefaultMidGrayTexture = createDefault1x1Texture("ForwardDefaultMidGray1x1", 128, 128, 128, 255);
 
+            // 影の予備の配列（4 層）を、空の遮蔽が未公開のときの結び先にも使う（そのときシェーダーは引かない）。
             RHI::TextureDesc shadowMapFallbackDesc;
             shadowMapFallbackDesc.Width = 1u;
             shadowMapFallbackDesc.Height = 1u;
@@ -403,6 +470,20 @@ namespace NorvesLib::Core::Rendering
                 NORVES_LOG_ERROR("ForwardPass", "Failed to create transparent forward sampler");
                 return false;
             }
+
+            RHI::SamplerDesc skyRadianceSamplerDesc;
+            skyRadianceSamplerDesc.filterMin = RHI::FilterMode::Linear;
+            skyRadianceSamplerDesc.filterMag = RHI::FilterMode::Linear;
+            skyRadianceSamplerDesc.filterMip = RHI::FilterMode::Linear;
+            skyRadianceSamplerDesc.addressU = RHI::TextureAddressMode::Wrap;
+            skyRadianceSamplerDesc.addressV = RHI::TextureAddressMode::Clamp;
+            skyRadianceSamplerDesc.addressW = RHI::TextureAddressMode::Clamp;
+            m_SkyRadianceSampler = m_Device->CreateSampler(skyRadianceSamplerDesc);
+            if (!m_SkyRadianceSampler)
+            {
+                NORVES_LOG_ERROR("ForwardPass", "高さフォグの空の放射輝度 LUT 用サンプラーを作れませんでした");
+                return false;
+            }
         }
 
         m_bInitialized = true;
@@ -417,6 +498,10 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
+        m_ReactivePipeline.reset();
+        m_ReactivePipelineDesc = {};
+        m_ReactiveTargetBinder.Reset();
+        m_bReactiveDeclared = false;
         m_ColorTexture = nullptr;
         m_DepthTexture = nullptr;
         m_SceneColorTexture.reset();
@@ -427,13 +512,10 @@ namespace NorvesLib::Core::Rendering
         m_TransparentPipeline.reset();
         m_WorldBoardPipeline.reset();
         m_RibbonTrailRenderer.Shutdown();
-        m_ImpostorPipeline.reset();
         m_TransparentVertexShader.reset();
         m_TransparentFragmentShader.reset();
         m_WorldBoardVertexShader.reset();
         m_WorldBoardFragmentShader.reset();
-        m_ImpostorVertexShader.reset();
-        m_ImpostorFragmentShader.reset();
         m_DefaultWhiteTexture.reset();
         m_DefaultFlatNormalTexture.reset();
         m_DefaultBlackTexture.reset();
@@ -441,6 +523,8 @@ namespace NorvesLib::Core::Rendering
         m_DefaultPointShadowCubeTexture.reset();
         m_DefaultMidGrayTexture.reset();
         m_DefaultLinearSampler.reset();
+        m_DefaultEnvironmentBuffer.reset();
+        m_SkyRadianceSampler.reset();
         m_UniformAllocator.Shutdown();
         m_WorldBoardUniformAllocator.Shutdown();
         m_Device = nullptr;
@@ -517,8 +601,10 @@ namespace NorvesLib::Core::Rendering
 
     void ForwardPass::Declare(RenderGraphBuilder &builder)
     {
+        m_bReactiveDeclared = false;
         m_RenderGraphSceneColorHandle = {};
         m_RenderGraphDepthHandle = {};
+        m_SkyAtmosphereRadianceHandle = {};
 
         if (m_bTransparentOnly)
         {
@@ -562,6 +648,43 @@ namespace NorvesLib::Core::Rendering
                                               RHI::ResourceState::DepthRead))
             {
                 m_RenderGraphDepthHandle = depthHandle.ToResourceHandle();
+            }
+
+            RGTextureHandle skyOcclusionHandle;
+            builder.TryReadTexture(RenderGraphResourceNames::SkyOcclusionVisibility,
+                                   skyOcclusionHandle, RHI::ResourceState::ShaderResource);
+            builder.TryReadTexture(RenderGraphResourceNames::SkyOcclusionAux,
+                                   skyOcclusionHandle, RHI::ResourceState::ShaderResource);
+
+            // 半透明の霧の色を体積の霧と同じ空の LUT から引く。
+            RGTextureHandle skyRadianceHandle;
+            if (builder.TryReadTexture(RenderGraphResourceNames::SkyAtmosphereRadiance,
+                                       skyRadianceHandle, RHI::ResourceState::ShaderResource))
+            {
+                m_SkyAtmosphereRadianceHandle = skyRadianceHandle.ToResourceHandle();
+            }
+
+            // このビューの半透明一覧だけを調べ、板・impostor はリアクティブの対象にしない。
+            const ViewRenderContext* context = builder.GetContext();
+            if (context && context->Resources.Materials)
+            {
+                for (const DrawCommand& command : context->GetActiveTransparentCommands())
+                {
+                    if (command.Draw.PayloadKind == DrawPayloadKind::Board ||
+                        !command.Draw.MaterialHandle.IsValid())
+                    {
+                        continue;
+                    }
+                    const MaterialResourceData* materialData =
+                        context->Resources.Materials->GetData(command.Draw.MaterialHandle);
+                    if (materialData && materialData->bWritesReactive)
+                    {
+                        // Execute で初期化する構成でも Declare 済みのハンドルを保つ。
+                        m_ReactiveTargetBinder.Initialize(context->Device);
+                        m_bReactiveDeclared = m_ReactiveTargetBinder.Declare(builder, true);
+                        break;
+                    }
+                }
             }
 
             builder.PreserveInsertionOrder();
@@ -647,8 +770,38 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
+        Container::TSharedPtr<Container::VariableArray<DrawCommand>> reactiveCommands;
+        if (m_bReactiveDeclared && m_ReactiveTargetBinder.Prepare(resources))
+        {
+            const RHI::RenderPassPtr renderPass = m_ReactiveTargetBinder.GetRenderPass();
+            if (!m_ReactivePipeline || m_ReactivePipelineDesc.renderPass != renderPass)
+            {
+                m_ReactivePipelineDesc.renderPass = renderPass;
+                m_ReactivePipeline = m_Device->CreateGraphicsPipeline(m_ReactivePipelineDesc);
+                if (!m_ReactivePipeline)
+                {
+                    NORVES_LOG_ERROR("ForwardPass", "リアクティブのパイプラインを作れませんでした");
+                }
+            }
+            // 宣言後に描画を見送った場合も、最初の書き手のゼロクリアは実行する。
+            reactiveCommands = MakeShared<Container::VariableArray<DrawCommand>>();
+        }
+
         RegisterTransparentBridge(context, sceneColorTexture, gbufferDepthTexture);
-        ExecuteTransparentCommands(context, true);
+        ExecuteTransparentCommands(context, true,
+                                   m_SkyAtmosphereRadianceHandle.IsValid()
+                                       ? resources.GetTexture(m_SkyAtmosphereRadianceHandle) : RHI::TexturePtr{},
+                                   reactiveCommands);
+        if (reactiveCommands)
+        {
+            context.EnqueueFrameCommand(FrameCommand::CreateGeometryPass(
+                m_ReactiveTargetBinder.GetRenderPass(),
+                m_ReactiveTargetBinder.GetFramebuffer(),
+                reactiveCommands,
+                context.GetActiveLocalViewport(),
+                context.GetActiveLocalScissor(),
+                context.Resources.Meshes));
+        }
     }
 
     void ForwardPass::Execute(ViewRenderContext& context)
@@ -661,7 +814,7 @@ namespace NorvesLib::Core::Rendering
         if (m_bTransparentOnly)
         {
             RegisterTransparentBridge(context, m_SceneColorTexture, m_GBufferDepthTexture);
-            ExecuteTransparentCommands(context, false);
+            ExecuteTransparentCommands(context, false, RHI::TexturePtr{});
             return;
         }
 
@@ -705,9 +858,7 @@ namespace NorvesLib::Core::Rendering
             !m_TransparentVertexShader ||
             !m_TransparentFragmentShader ||
             !m_WorldBoardVertexShader ||
-            !m_WorldBoardFragmentShader ||
-            !m_ImpostorVertexShader ||
-            !m_ImpostorFragmentShader)
+            !m_WorldBoardFragmentShader)
         {
             return false;
         }
@@ -720,7 +871,6 @@ namespace NorvesLib::Core::Rendering
         m_TransparentPipeline.reset();
         m_WorldBoardPipeline.reset();
         m_RibbonTrailRenderer.Shutdown();
-        m_ImpostorPipeline.reset();
         m_ForwardRenderPass.reset();
         m_RibbonTrailRenderPass.reset();
         m_TransparentRenderPassSignature = {};
@@ -828,7 +978,7 @@ namespace NorvesLib::Core::Rendering
 
         pipelineDesc.depthStencilState.depthTestEnable = true;
         pipelineDesc.depthStencilState.depthWriteEnable = false;
-        pipelineDesc.depthStencilState.depthCompareOp = RHI::CompareOp::Less;
+        pipelineDesc.depthStencilState.depthCompareOp = DepthConvention::DepthCompareOp();
 
         RHI::BlendAttachmentDesc blendAttachment;
         blendAttachment.blendEnable = true;
@@ -886,6 +1036,10 @@ namespace NorvesLib::Core::Rendering
             AddVirtualTextureFeedbackBinding(descriptorSetDesc, VirtualTextureFeedbackBindingIndex);
         }
 
+        AddSkyOcclusionBindings(descriptorSetDesc);
+        AddHeightFogSkyBinding(descriptorSetDesc, TransparentHeightFogSkyBindingIndex);
+        AddEnvironmentBinding(descriptorSetDesc);
+
         pipelineDesc.descriptorSetLayouts.push_back(descriptorSetDesc);
 
         m_TransparentPipeline = m_Device->CreateGraphicsPipeline(pipelineDesc);
@@ -894,6 +1048,12 @@ namespace NorvesLib::Core::Rendering
             NORVES_LOG_ERROR("ForwardPass", "Failed to create transparent forward pipeline");
             return false;
         }
+
+        // 主のパイプラインの頂点・記述子・ブレンド設定を引き継ぎ、書き込みだけ R に絞る。
+        m_ReactivePipeline.reset();
+        m_ReactivePipelineDesc = pipelineDesc;
+        m_ReactivePipelineDesc.renderPass.reset();
+        m_ReactivePipelineDesc.blendState.attachments[0].colorWriteMask = RHI::ColorWriteMask::R;
 
         RHI::GraphicsPipelineDesc boardPipelineDesc;
         boardPipelineDesc.vertexShader = m_WorldBoardVertexShader;
@@ -906,7 +1066,7 @@ namespace NorvesLib::Core::Rendering
 
         boardPipelineDesc.depthStencilState.depthTestEnable = true;
         boardPipelineDesc.depthStencilState.depthWriteEnable = false;
-        boardPipelineDesc.depthStencilState.depthCompareOp = RHI::CompareOp::Less;
+        boardPipelineDesc.depthStencilState.depthCompareOp = DepthConvention::DepthCompareOp();
 
         RHI::BlendAttachmentDesc boardBlendAttachment;
         boardBlendAttachment.blendEnable = true;
@@ -938,6 +1098,7 @@ namespace NorvesLib::Core::Rendering
         boardInstanceBinding.type = RHI::ResourceBindType::StructuredBuffer;
         boardInstanceBinding.stages = RHI::ShaderStage::Vertex;
         boardDescriptorSetDesc.bindings.push_back(boardInstanceBinding);
+        AddHeightFogSkyBinding(boardDescriptorSetDesc, WorldBoardHeightFogSkyBindingIndex);
 
         boardPipelineDesc.renderPass = m_ForwardRenderPass;
         boardPipelineDesc.descriptorSetLayouts.push_back(boardDescriptorSetDesc);
@@ -951,17 +1112,6 @@ namespace NorvesLib::Core::Rendering
 
         if (!m_RibbonTrailRenderer.Initialize(m_Device, m_ShaderManager, m_RibbonTrailRenderPass))
         {
-            return false;
-        }
-
-        RHI::GraphicsPipelineDesc impostorPipelineDesc = boardPipelineDesc;
-        impostorPipelineDesc.vertexShader = m_ImpostorVertexShader;
-        impostorPipelineDesc.pixelShader = m_ImpostorFragmentShader;
-
-        m_ImpostorPipeline = m_Device->CreateGraphicsPipeline(impostorPipelineDesc);
-        if (!m_ImpostorPipeline)
-        {
-            NORVES_LOG_ERROR("ForwardPass", "Failed to create impostor forward pipeline");
             return false;
         }
 
@@ -1046,8 +1196,7 @@ namespace NorvesLib::Core::Rendering
             !m_TransparentPipeline ||
             !m_WorldBoardPipeline ||
             !m_RibbonTrailRenderPass ||
-            !m_RibbonTrailRenderer.IsInitialized() ||
-            !m_ImpostorPipeline;
+            !m_RibbonTrailRenderer.IsInitialized();
 
         if (!bResourcesChanged)
         {
@@ -1067,8 +1216,11 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
-    void ForwardPass::ExecuteTransparentCommands(ViewRenderContext& context,
-                                                 bool bUseRenderGraphManagedStates)
+    void ForwardPass::ExecuteTransparentCommands(
+        ViewRenderContext& context,
+        bool bUseRenderGraphManagedStates,
+        const RHI::TexturePtr& skyRadianceTexture,
+        const Container::TSharedPtr<Container::VariableArray<DrawCommand>>& reactiveCommands)
     {
         const DrawCommandView activeTransparentCommands = context.GetActiveTransparentCommands();
         const bool bHasRibbonTrails = context.SnapshotRibbonTrails &&
@@ -1088,7 +1240,6 @@ namespace NorvesLib::Core::Rendering
             !m_TransparentPipeline ||
             !m_WorldBoardPipeline ||
             (bHasRibbonTrails && (!m_RibbonTrailRenderPass || !m_RibbonTrailRenderer.IsInitialized())) ||
-            !m_ImpostorPipeline ||
             (!context.InstanceDataBuffer && !activeTransparentCommands.empty()))
         {
             if (bUseRenderGraphManagedStates)
@@ -1247,6 +1398,26 @@ namespace NorvesLib::Core::Rendering
         const TextureResources::VirtualTextureFeedbackTarget feedbackTarget =
             textures ? textures->GetVirtualTextureFeedbackTarget() : TextureResources::VirtualTextureFeedbackTarget{};
 
+        // 高さフォグ（体積の霧と同じ式）。空の LUT が無いときは黒の 1×1 を結び、シェーダーは予備の霧の色を使う。
+        // 通常の表示（プリエクスポージャを掛ける表示）だけで掛け、ほかのデバッグ表示では密度 0 で今と同じ色にする。
+        const bool bHeightFogSkyRadianceAvailable = static_cast<bool>(skyRadianceTexture);
+        const RHI::TexturePtr heightFogSkyTexture =
+            bHeightFogSkyRadianceAvailable ? skyRadianceTexture : m_DefaultBlackTexture;
+        GPUHeightFogParams heightFogParams{};
+        if (activeCamera && bApplySceneColorPreExposure)
+        {
+            heightFogParams = BuildHeightFogGpuParams(context, *activeCamera, bHeightFogSkyRadianceAvailable);
+        }
+
+        GPULocalFogParams localFogParams{};
+        if (context.SnapshotScene && !context.SnapshotScene->LocalFogVolumes.empty())
+        {
+            localFogParams = BuildLocalFogGpuParams(
+                context.SnapshotScene->LocalFogVolumes.data(),
+                static_cast<uint32_t>(context.SnapshotScene->LocalFogVolumes.size()),
+                context.Wind, WindClockSeconds(context.ExtensionFrame.GameTotalTime));
+        }
+
         WorldBoardForwardUBO worldBoardFrameUBO{};
         std::memcpy(worldBoardFrameUBO.view, viewData, sizeof(viewData));
         std::memcpy(worldBoardFrameUBO.projection, projectionData, sizeof(projectionData));
@@ -1254,6 +1425,8 @@ namespace NorvesLib::Core::Rendering
         std::memcpy(worldBoardFrameUBO.cameraRight, cameraRight, sizeof(cameraRight));
         std::memcpy(worldBoardFrameUBO.cameraUp, cameraUp, sizeof(cameraUp));
         worldBoardFrameUBO.sceneColorParams[0] = sceneColorPreExposure;
+        worldBoardFrameUBO.heightFog = heightFogParams;
+        worldBoardFrameUBO.localFog = localFogParams;
 
         TransparentForwardUBO transparentFrameTemplate{};
         InitializeSafeTransparentShadowParams(transparentFrameTemplate);
@@ -1262,6 +1435,9 @@ namespace NorvesLib::Core::Rendering
         std::memcpy(transparentFrameTemplate.cameraPosition, cameraPosition, sizeof(cameraPosition));
         std::memcpy(transparentFrameTemplate.cameraForward, cameraForward, sizeof(cameraForward));
         transparentFrameTemplate.sceneColorParams[0] = sceneColorPreExposure;
+        transparentFrameTemplate.sceneColorParams[2] = -1.0f;
+        transparentFrameTemplate.heightFog = heightFogParams;
+        transparentFrameTemplate.localFog = localFogParams;
         std::memcpy(transparentFrameTemplate.lightView,
                     physicalLighting.CascadedShadow.View,
                     sizeof(transparentFrameTemplate.lightView));
@@ -1282,6 +1458,32 @@ namespace NorvesLib::Core::Rendering
         transparentFrameTemplate.iblIntensity = physicalLighting.IBLIntensity;
         transparentFrameTemplate.staticEnvironmentMaxRadiance = physicalLighting.StaticEnvironmentMaxRadiance;
 
+        const auto& skyOcclusion = context.SkyOcclusion;
+        const bool bSkyOcclusionPublished = skyOcclusion.bSnapshotEnabled && skyOcclusion.bValid &&
+            skyOcclusion.VisibilityTexture && skyOcclusion.AuxTexture;
+        const bool bValidationMode = activeDebugModeValue >= 246u && activeDebugModeValue <= 255u;
+        if (!bValidationMode && bSkyOcclusionPublished)
+        {
+            transparentFrameTemplate.skyOcclusionInfo[0] = 1u;
+            transparentFrameTemplate.skyOcclusionInfo[1] = skyOcclusion.LevelCount;
+            transparentFrameTemplate.skyOcclusionInfo[2] = skyOcclusion.Resolution;
+            transparentFrameTemplate.skyOcclusionInfo[3] = std::bit_cast<uint32_t>(skyOcclusion.Parameters.MaxHorizonMeters);
+            transparentFrameTemplate.skyOcclusionParams[0] = skyOcclusion.Parameters.Strength;
+            transparentFrameTemplate.skyOcclusionParams[1] = skyOcclusion.Parameters.DiffuseExponent;
+            transparentFrameTemplate.skyOcclusionParams[2] = skyOcclusion.Parameters.GroundHeightMeters;
+            transparentFrameTemplate.skyOcclusionParams[3] = skyOcclusion.Parameters.SpecularStrength;
+            for (uint32_t level = 0u; level < skyOcclusion.LevelCount && level < 4u; ++level)
+            {
+                transparentFrameTemplate.skyOcclusionWindowOrigin[level][0] = skyOcclusion.WindowOrigin[level][0];
+                transparentFrameTemplate.skyOcclusionWindowOrigin[level][1] = skyOcclusion.WindowOrigin[level][1];
+                transparentFrameTemplate.skyOcclusionTexelMeters[level] = skyOcclusion.TexelMeters[level];
+            }
+        }
+        const RHI::SamplerPtr skyOcclusionSampler = bSkyOcclusionPublished && skyOcclusion.Sampler
+            ? skyOcclusion.Sampler : m_DefaultLinearSampler;
+
+        const FrameUploadAllocation environmentConstants = AcquireEnvironmentConstants(context);
+
         auto transparentCommands = MakeShared<Container::VariableArray<DrawCommand>>();
         transparentCommands->reserve(activeTransparentCommands.size());
 
@@ -1289,6 +1491,12 @@ namespace NorvesLib::Core::Rendering
         {
             if (cmd.Draw.PayloadKind == DrawPayloadKind::Board)
             {
+                // インポスターは ImpostorGBufferPass が GBuffer へ書く。
+                if (cmd.Draw.BoardSubtype == BoardRenderSubtype::Impostor)
+                {
+                    continue;
+                }
+
                 auto allocation = m_WorldBoardUniformAllocator.Allocate(context.FrameResources);
                 if (!allocation.UniformBuffer)
                 {
@@ -1315,12 +1523,12 @@ namespace NorvesLib::Core::Rendering
                                                             context.InstanceDataBuffer,
                                                             0,
                                                             instanceDataSize);
+                allocation.DescriptorSet->BindTexture(WorldBoardHeightFogSkyBindingIndex, heightFogSkyTexture);
+                allocation.DescriptorSet->BindSampler(WorldBoardHeightFogSkyBindingIndex, m_SkyRadianceSampler);
                 allocation.DescriptorSet->Update();
 
                 DrawCommand drawCommand = cmd;
-                drawCommand.Pipeline = cmd.Draw.BoardSubtype == BoardRenderSubtype::Impostor
-                                           ? m_ImpostorPipeline
-                                           : m_WorldBoardPipeline;
+                drawCommand.Pipeline = m_WorldBoardPipeline;
                 drawCommand.DescriptorSet = allocation.DescriptorSet;
                 drawCommand.DescriptorSetSlot = 0;
                 transparentCommands->push_back(drawCommand);
@@ -1350,6 +1558,7 @@ namespace NorvesLib::Core::Rendering
             TextureHandle matORM;
             TextureHandle matHeight;
             bool bMatNormalTwoChannel = false;
+            bool bWritesReactive = false;
 
             if (cmd.Draw.MaterialHandle.IsValid())
             {
@@ -1364,11 +1573,13 @@ namespace NorvesLib::Core::Rendering
                     matORM = materialData->ORMTexture;
                     matHeight = materialData->HeightTexture;
                     bMatNormalTwoChannel = materialData->bNormalTwoChannel;
+                    bWritesReactive = materialData->bWritesReactive;
                     uboData.emissiveColor[0] = materialData->EmissiveColor[0];
                     uboData.emissiveColor[1] = materialData->EmissiveColor[1];
                     uboData.emissiveColor[2] = materialData->EmissiveColor[2];
                     uboData.emissiveColor[3] = materialData->EmissiveLuminanceNits;
                     uboData.pomParams[0] = materialData->HeightScale;
+                    uboData.sceneColorParams[2] = materialData->ShadingParams[ShadingParamP0];
                 }
             }
             uboData.pomParams[1] = matHeight.IsValid() ? 1.0f : 0.0f;
@@ -1418,64 +1629,103 @@ namespace NorvesLib::Core::Rendering
                 ResolveVirtualTextureFeedbackParam(textures, matHeight, heightTexture.get(), feedbackTarget);
             allocation.Write(&uboData, sizeof(TransparentForwardUBO));
 
-            allocation.DescriptorSet->BindTexture(1, albedoTexture);
-            allocation.DescriptorSet->BindSampler(1, m_DefaultLinearSampler);
-            allocation.DescriptorSet->BindTexture(2, normalTexture);
-            allocation.DescriptorSet->BindSampler(2, m_DefaultLinearSampler);
-            allocation.DescriptorSet->BindTexture(3, metallicTexture);
-            allocation.DescriptorSet->BindSampler(3, m_DefaultLinearSampler);
-            allocation.DescriptorSet->BindTexture(4, roughnessTexture);
-            allocation.DescriptorSet->BindSampler(4, m_DefaultLinearSampler);
-            allocation.DescriptorSet->BindTexture(5, aoTexture);
-            allocation.DescriptorSet->BindSampler(5, m_DefaultLinearSampler);
-            allocation.DescriptorSet->BindTexture(6, heightTexture);
-            allocation.DescriptorSet->BindSampler(6, m_DefaultLinearSampler);
-            allocation.DescriptorSet->BindStorageBuffer(7,
-                                                        context.InstanceDataBuffer,
-                                                        0,
-                                                        instanceDataSize);
-            allocation.DescriptorSet->BindStorageBuffer(8,
-                                                        physicalLighting.LightBuffer,
-                                                        physicalLighting.LightBufferOffset,
-                                                        physicalLighting.LightBufferSizeBytes);
-            const bool bShadowTextureIsArray =
-                physicalLighting.ShadowMapTexture &&
-                physicalLighting.ShadowMapTexture->GetArraySize() ==
-                    PhysicalLightingShadowCascadeCount;
-            allocation.DescriptorSet->BindTexture(
-                9,
-                bShadowTextureIsArray ? physicalLighting.ShadowMapTexture :
-                                        m_DefaultShadowMapArrayTexture);
-            allocation.DescriptorSet->BindSampler(
-                9,
-                bShadowTextureIsArray && physicalLighting.ShadowSampler ?
-                    physicalLighting.ShadowSampler : m_DefaultLinearSampler);
-            allocation.DescriptorSet->BindTexture(10, physicalLighting.EnvironmentRadianceTexture);
-            allocation.DescriptorSet->BindSampler(10, physicalLighting.EnvironmentRadianceSampler);
-            allocation.DescriptorSet->BindTexture(11, physicalLighting.DiffuseIrradianceTexture);
-            allocation.DescriptorSet->BindSampler(11, physicalLighting.DiffuseIrradianceSampler);
-            allocation.DescriptorSet->BindTexture(12, physicalLighting.PrefilteredSpecularTexture);
-            allocation.DescriptorSet->BindSampler(12, physicalLighting.PrefilteredSpecularSampler);
-            allocation.DescriptorSet->BindTexture(13, physicalLighting.DfgLutTexture);
-            allocation.DescriptorSet->BindSampler(13, physicalLighting.DfgLutSampler);
-            const bool bPointShadowCubesPublished =
-                physicalLighting.PointShadowCubeTexture && physicalLighting.PointShadowCubeSampler;
-            allocation.DescriptorSet->BindTexture(
-                14,
-                bPointShadowCubesPublished ? physicalLighting.PointShadowCubeTexture
-                                           : m_DefaultPointShadowCubeTexture);
-            allocation.DescriptorSet->BindSampler(
-                14,
-                bPointShadowCubesPublished ? physicalLighting.PointShadowCubeSampler
-                                           : m_DefaultLinearSampler);
-            BindVirtualTextureFeedback(*allocation.DescriptorSet, VirtualTextureFeedbackBindingIndex, feedbackTarget);
-            allocation.DescriptorSet->Update();
+            auto bindDescriptorSet = [&](const RHI::DescriptorSetPtr& descriptorSet)
+            {
+                descriptorSet->BindTexture(1, albedoTexture);
+                descriptorSet->BindSampler(1, m_DefaultLinearSampler);
+                descriptorSet->BindTexture(2, normalTexture);
+                descriptorSet->BindSampler(2, m_DefaultLinearSampler);
+                descriptorSet->BindTexture(3, metallicTexture);
+                descriptorSet->BindSampler(3, m_DefaultLinearSampler);
+                descriptorSet->BindTexture(4, roughnessTexture);
+                descriptorSet->BindSampler(4, m_DefaultLinearSampler);
+                descriptorSet->BindTexture(5, aoTexture);
+                descriptorSet->BindSampler(5, m_DefaultLinearSampler);
+                descriptorSet->BindTexture(6, heightTexture);
+                descriptorSet->BindSampler(6, m_DefaultLinearSampler);
+                descriptorSet->BindStorageBuffer(7,
+                                                            context.InstanceDataBuffer,
+                                                            0,
+                                                            instanceDataSize);
+                descriptorSet->BindStorageBuffer(8,
+                                                            physicalLighting.LightBuffer,
+                                                            physicalLighting.LightBufferOffset,
+                                                            physicalLighting.LightBufferSizeBytes);
+                const bool bShadowTextureIsArray =
+                    physicalLighting.ShadowMapTexture &&
+                    physicalLighting.ShadowMapTexture->GetArraySize() ==
+                        PhysicalLightingShadowCascadeCount;
+                descriptorSet->BindTexture(
+                    9,
+                    bShadowTextureIsArray ? physicalLighting.ShadowMapTexture :
+                                            m_DefaultShadowMapArrayTexture);
+                descriptorSet->BindSampler(
+                    9,
+                    bShadowTextureIsArray && physicalLighting.ShadowSampler ?
+                        physicalLighting.ShadowSampler : m_DefaultLinearSampler);
+                descriptorSet->BindTexture(10, physicalLighting.EnvironmentRadianceTexture);
+                descriptorSet->BindSampler(10, physicalLighting.EnvironmentRadianceSampler);
+                descriptorSet->BindTexture(11, physicalLighting.DiffuseIrradianceTexture);
+                descriptorSet->BindSampler(11, physicalLighting.DiffuseIrradianceSampler);
+                descriptorSet->BindTexture(12, physicalLighting.PrefilteredSpecularTexture);
+                descriptorSet->BindSampler(12, physicalLighting.PrefilteredSpecularSampler);
+                descriptorSet->BindTexture(13, physicalLighting.DfgLutTexture);
+                descriptorSet->BindSampler(13, physicalLighting.DfgLutSampler);
+                const bool bPointShadowCubesPublished =
+                    physicalLighting.PointShadowCubeTexture && physicalLighting.PointShadowCubeSampler;
+                descriptorSet->BindTexture(
+                    14,
+                    bPointShadowCubesPublished ? physicalLighting.PointShadowCubeTexture
+                                               : m_DefaultPointShadowCubeTexture);
+                descriptorSet->BindSampler(
+                    14,
+                    bPointShadowCubesPublished ? physicalLighting.PointShadowCubeSampler
+                                               : m_DefaultLinearSampler);
+                BindVirtualTextureFeedback(*descriptorSet, VirtualTextureFeedbackBindingIndex, feedbackTarget);
+                descriptorSet->BindTexture(16, bSkyOcclusionPublished
+                    ? skyOcclusion.VisibilityTexture : m_DefaultShadowMapArrayTexture);
+                descriptorSet->BindTexture(17, bSkyOcclusionPublished
+                    ? skyOcclusion.AuxTexture : m_DefaultShadowMapArrayTexture);
+                descriptorSet->BindSampler(16, skyOcclusionSampler);
+                descriptorSet->BindSampler(17, skyOcclusionSampler);
+                descriptorSet->BindTexture(TransparentHeightFogSkyBindingIndex, heightFogSkyTexture);
+                descriptorSet->BindSampler(TransparentHeightFogSkyBindingIndex, m_SkyRadianceSampler);
+                if (environmentConstants.IsValid())
+                {
+                    descriptorSet->BindConstantBuffer(EnvironmentBindingIndex, environmentConstants.Buffer,
+                                                      environmentConstants.GetOffset32(), environmentConstants.GetSize32());
+                }
+                else
+                {
+                    descriptorSet->BindConstantBuffer(EnvironmentBindingIndex, m_DefaultEnvironmentBuffer,
+                                                      0, sizeof(GPUEnvironmentParams));
+                }
+                descriptorSet->Update();
+            };
+            bindDescriptorSet(allocation.DescriptorSet);
 
             DrawCommand drawCommand = cmd;
             drawCommand.Pipeline = m_TransparentPipeline;
             drawCommand.DescriptorSet = allocation.DescriptorSet;
             drawCommand.DescriptorSetSlot = 0;
             transparentCommands->push_back(drawCommand);
+
+            if (bWritesReactive && reactiveCommands && m_ReactivePipeline)
+            {
+                auto reactiveAllocation = m_UniformAllocator.Allocate(context.FrameResources);
+                if (!reactiveAllocation.UniformBuffer)
+                {
+                    NORVES_LOG_WARNING("ForwardPass", "リアクティブの UBO を割り当てられませんでした");
+                    continue;
+                }
+                // 主描画の UBO を共有せず、同じ alpha を算出する再描画だけに印を立てる。
+                uboData.sceneColorParams[1] = 1.0f;
+                reactiveAllocation.Write(&uboData, sizeof(TransparentForwardUBO));
+                bindDescriptorSet(reactiveAllocation.DescriptorSet);
+                drawCommand.Pipeline = m_ReactivePipeline;
+                drawCommand.DescriptorSet = reactiveAllocation.DescriptorSet;
+                reactiveCommands->push_back(drawCommand);
+            }
         }
 
         if (transparentCommands->empty() && !bHasRibbonTrails)
@@ -1512,9 +1762,10 @@ namespace NorvesLib::Core::Rendering
             context.CommandList->BeginRenderPass(m_RibbonTrailRenderPass, m_ForwardFramebuffer);
             context.CommandList->SetViewport(context.GetActiveLocalViewport());
             context.CommandList->SetScissor(context.GetActiveLocalScissor());
+            const RibbonTrailHeightFog ribbonHeightFog{heightFogParams, heightFogSkyTexture, m_SkyRadianceSampler};
             if (!m_RibbonTrailRenderer.Record(context.CommandList, context.FrameResources,
                                              *context.SnapshotRibbonTrails, viewData, projectionData,
-                                             sceneColorPreExposure))
+                                             sceneColorPreExposure, &ribbonHeightFog))
             {
                 NORVES_LOG_WARNING("ForwardPass", "帯の描画に必要なフレームの資源または頂点を準備できませんでした");
             }

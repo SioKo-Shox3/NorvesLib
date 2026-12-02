@@ -276,8 +276,8 @@ namespace NorvesLib::Core::Rendering
         SkyAtmosphereParameters result = MakeDefaultSkyAtmosphereParameters();
         result.bEnabled = parameters.bEnabled;
         result.SunAltitudeDegrees = ClampFinite(parameters.SunAltitudeDegrees,
-                                                0.0f,
-                                                90.0f,
+                                                SkySunMinAltitudeDegrees,
+                                                SkySunMaxAltitudeDegrees,
                                                 result.SunAltitudeDegrees);
         result.SunAzimuthDegrees = ClampFinite(parameters.SunAzimuthDegrees,
                                                -360.0f,
@@ -328,6 +328,38 @@ namespace NorvesLib::Core::Rendering
                                                   0.0f,
                                                   std::min(1.0e4f, 0.5f * result.AtmosphereHeightMeters),
                                                   result.GroundAltitudeMeters);
+        result.CloudCover = ClampFinite(parameters.CloudCover, 0.0f, 1.0f, result.CloudCover);
+        result.OvercastIlluminanceFraction = ClampFinite(parameters.OvercastIlluminanceFraction,
+                                                        0.0f, 1.0f, result.OvercastIlluminanceFraction);
+        result.OvercastZenithToHorizonRatio = ClampFinite(parameters.OvercastZenithToHorizonRatio,
+                                                         1.0f, 10.0f, result.OvercastZenithToHorizonRatio);
+        result.DirectLightExponent = ClampFinite(parameters.DirectLightExponent,
+                                                 0.1f, 10.0f, result.DirectLightExponent);
+        result.SunDiskVisibleBelowCover = ClampFinite(parameters.SunDiskVisibleBelowCover,
+                                                      0.0f, 1.0f, result.SunDiskVisibleBelowCover);
+        result.SunDiskHiddenAboveCover = ClampFinite(parameters.SunDiskHiddenAboveCover,
+                                                     0.0f, 1.0f, result.SunDiskHiddenAboveCover);
+        if (result.SunDiskHiddenAboveCover < result.SunDiskVisibleBelowCover)
+        {
+            result.SunDiskHiddenAboveCover = result.SunDiskVisibleBelowCover;
+        }
+        result.OvercastTint.x = ClampFinite(parameters.OvercastTint.x, 0.0f, 4.0f, result.OvercastTint.x);
+        result.OvercastTint.y = ClampFinite(parameters.OvercastTint.y, 0.0f, 4.0f, result.OvercastTint.y);
+        result.OvercastTint.z = ClampFinite(parameters.OvercastTint.z, 0.0f, 4.0f, result.OvercastTint.z);
+        result.bDebugLogSunSweep = parameters.bDebugLogSunSweep;
+        result.MoonIlluminanceLux = ClampFinite(parameters.MoonIlluminanceLux,
+                                                0.0f, 10.0f, result.MoonIlluminanceLux);
+        result.MoonAltitudeDegrees = ClampFinite(parameters.MoonAltitudeDegrees,
+                                                 0.0f, 90.0f, result.MoonAltitudeDegrees);
+        result.MoonAzimuthDegrees = ClampFinite(parameters.MoonAzimuthDegrees,
+                                                -360.0f, 360.0f, result.MoonAzimuthDegrees);
+        result.MoonColor.x = ClampFinite(parameters.MoonColor.x, 0.0f, 4.0f, result.MoonColor.x);
+        result.MoonColor.y = ClampFinite(parameters.MoonColor.y, 0.0f, 4.0f, result.MoonColor.y);
+        result.MoonColor.z = ClampFinite(parameters.MoonColor.z, 0.0f, 4.0f, result.MoonColor.z);
+        result.bMoonCastShadows = parameters.bMoonCastShadows;
+        result.bOverrideAutoExposureMinEV100 = parameters.bOverrideAutoExposureMinEV100;
+        result.AutoExposureMinEV100 = ClampFinite(parameters.AutoExposureMinEV100,
+                                                 -10.0f, 20.0f, result.AutoExposureMinEV100);
         return result;
     }
 
@@ -343,6 +375,21 @@ namespace NorvesLib::Core::Rendering
     bool AreSkyAtmosphereParametersEqual(const SkyAtmosphereParameters& lhs,
                                          const SkyAtmosphereParameters& rhs)
     {
+        return AreSkyAtmosphereClearKeysEqual(lhs, rhs) &&
+               lhs.CloudCover == rhs.CloudCover &&
+               lhs.OvercastIlluminanceFraction == rhs.OvercastIlluminanceFraction &&
+               lhs.OvercastZenithToHorizonRatio == rhs.OvercastZenithToHorizonRatio &&
+               lhs.DirectLightExponent == rhs.DirectLightExponent &&
+               lhs.SunDiskVisibleBelowCover == rhs.SunDiskVisibleBelowCover &&
+               lhs.SunDiskHiddenAboveCover == rhs.SunDiskHiddenAboveCover &&
+               lhs.OvercastTint.x == rhs.OvercastTint.x &&
+               lhs.OvercastTint.y == rhs.OvercastTint.y &&
+               lhs.OvercastTint.z == rhs.OvercastTint.z;
+    }
+
+    bool AreSkyAtmosphereClearKeysEqual(const SkyAtmosphereParameters& lhs,
+                                       const SkyAtmosphereParameters& rhs)
+    {
         return lhs.bEnabled == rhs.bEnabled &&
                lhs.SunAltitudeDegrees == rhs.SunAltitudeDegrees &&
                lhs.SunAzimuthDegrees == rhs.SunAzimuthDegrees &&
@@ -357,6 +404,35 @@ namespace NorvesLib::Core::Rendering
                lhs.GroundAlbedo.y == rhs.GroundAlbedo.y &&
                lhs.GroundAlbedo.z == rhs.GroundAlbedo.z &&
                lhs.GroundAltitudeMeters == rhs.GroundAltitudeMeters;
+    }
+
+    SkyAtmosphereParameters MakeSkyAtmosphereClearKey(const SkyAtmosphereParameters& parameters)
+    {
+        SkyAtmosphereParameters result = SanitizeSkyAtmosphereParameters(parameters);
+        const SkyAtmosphereParameters defaults{};
+        result.CloudCover = defaults.CloudCover;
+        result.OvercastIlluminanceFraction = defaults.OvercastIlluminanceFraction;
+        result.OvercastZenithToHorizonRatio = defaults.OvercastZenithToHorizonRatio;
+        result.DirectLightExponent = defaults.DirectLightExponent;
+        result.SunDiskVisibleBelowCover = defaults.SunDiskVisibleBelowCover;
+        result.SunDiskHiddenAboveCover = defaults.SunDiskHiddenAboveCover;
+        result.OvercastTint = defaults.OvercastTint;
+        return result;
+    }
+
+    SkyAtmosphereParameters MakeSkyKeyframeSetKey(const SkyAtmosphereParameters& parameters)
+    {
+        SkyAtmosphereParameters result = MakeSkyAtmosphereClearKey(parameters);
+        result.SunAltitudeDegrees = 0.0f;
+        result.SunAzimuthDegrees = 0.0f;
+        result.bDebugLogSunSweep = false;
+        return result;
+    }
+
+    bool AreSkyKeyframeSetKeysEqual(const SkyAtmosphereParameters& lhs,
+                                   const SkyAtmosphereParameters& rhs)
+    {
+        return AreSkyAtmosphereClearKeysEqual(MakeSkyKeyframeSetKey(lhs), MakeSkyKeyframeSetKey(rhs));
     }
 
     SkyAtmosphereModel::SkyAtmosphereModel(const SkyAtmosphereParameters& parameters)
@@ -384,8 +460,16 @@ namespace NorvesLib::Core::Rendering
             -1.0,
             1.0));
         m_SunDiskIrradiance = ComputeSunDiskIrradianceFromSanitized(m_Parameters);
-        m_SunGroundTransmittance = ComputeAtmosphereTransmittanceFromSanitized(
-            m_Parameters, GroundAltitudeFraction(m_Parameters), sun.y);
+        // 高地で太陽への光路が惑星を外れる場合も、負の太陽高度では地表の直達光を消す。
+        if (m_Parameters.SunAltitudeDegrees < 0.0f)
+        {
+            m_SunGroundTransmittance = Math::Vector3::Zero;
+        }
+        else
+        {
+            m_SunGroundTransmittance = ComputeAtmosphereTransmittanceFromSanitized(
+                m_Parameters, GroundAltitudeFraction(m_Parameters), sun.y);
+        }
 
         // 多重散乱の表は透過率の表を、地表の空の照度は両方の表を引く。
         // 2 つの表は太陽に依らないので、同じ大気の previous があれば写す。
@@ -412,6 +496,61 @@ namespace NorvesLib::Core::Rendering
             BuildMultipleScatteringTable();
         }
         BuildGroundSkyIrradiance();
+
+        // 曇天の基準は、雲の直達の係数を掛ける前の晴天の水平面の全天照度から求める。
+        const double directCosine = std::max(m_SunDirection[1], 0.0);
+        const double clearScale = static_cast<double>(m_SunDiskIrradiance);
+        m_ClearHorizontalIlluminance = Math::Vector3(
+            static_cast<float>(clearScale * (m_SunGroundTransmittance.x * directCosine + m_GroundSkyIrradiance.r)),
+            static_cast<float>(clearScale * (m_SunGroundTransmittance.y * directCosine + m_GroundSkyIrradiance.g)),
+            static_cast<float>(clearScale * (m_SunGroundTransmittance.z * directCosine + m_GroundSkyIrradiance.b)));
+        const double overcastScale = static_cast<double>(m_SunDiskIrradiance) *
+                                     m_Parameters.OvercastIlluminanceFraction;
+        m_OvercastIlluminance = Math::Vector3(
+            static_cast<float>(overcastScale * (m_SunGroundTransmittance.x * directCosine + m_GroundSkyIrradiance.r)),
+            static_cast<float>(overcastScale * (m_SunGroundTransmittance.y * directCosine + m_GroundSkyIrradiance.g)),
+            static_cast<float>(overcastScale * (m_SunGroundTransmittance.z * directCosine + m_GroundSkyIrradiance.b)));
+        m_OvercastZenithRadiance = ComputeOvercastZenithRadiance(
+            m_OvercastIlluminance, m_Parameters.OvercastZenithToHorizonRatio);
+    }
+
+    SkyCloudBlendWeights ComputeSkyCloudBlendWeights(const SkyAtmosphereModel& clearModel,
+                                                    const SkyAtmosphereParameters& parameters)
+    {
+        if (!clearModel.GetParameters().bEnabled)
+        {
+            return {};
+        }
+        return ComputeSkyCloudBlendWeightsFromIlluminance(clearModel.GetClearHorizontalIlluminance(), parameters);
+    }
+
+    SkyCloudBlendWeights ComputeSkyCloudBlendWeightsFromIlluminance(
+        const Math::Vector3& clearHorizontalIlluminance, const SkyAtmosphereParameters& parameters)
+    {
+        const SkyAtmosphereParameters sanitized = SanitizeSkyAtmosphereParameters(parameters);
+        SkyCloudBlendWeights result;
+        if (!sanitized.bEnabled || sanitized.CloudCover <= 0.0f)
+        {
+            return result;
+        }
+
+        const Math::Vector3 illuminance = clearHorizontalIlluminance *
+                                          sanitized.OvercastIlluminanceFraction;
+        const Math::Vector3 zenith = ComputeOvercastZenithRadiance(
+            illuminance, sanitized.OvercastZenithToHorizonRatio);
+        result.ClearWeight = 1.0f - sanitized.CloudCover;
+        result.OvercastWeight = Math::Vector3(
+            sanitized.CloudCover * zenith.x * sanitized.OvercastTint.x,
+            sanitized.CloudCover * zenith.y * sanitized.OvercastTint.y,
+            sanitized.CloudCover * zenith.z * sanitized.OvercastTint.z);
+        if (!std::isfinite(result.ClearWeight))
+        {
+            result.ClearWeight = 0.0f;
+        }
+        result.OvercastWeight.x = std::isfinite(result.OvercastWeight.x) ? result.OvercastWeight.x : 0.0f;
+        result.OvercastWeight.y = std::isfinite(result.OvercastWeight.y) ? result.OvercastWeight.y : 0.0f;
+        result.OvercastWeight.z = std::isfinite(result.OvercastWeight.z) ? result.OvercastWeight.z : 0.0f;
+        return result;
     }
 
     void SkyAtmosphereModel::BuildTransmittanceTable()
@@ -891,6 +1030,17 @@ namespace NorvesLib::Core::Rendering
 
     Math::Vector3 SkyAtmosphereModel::GetGroundSkyIlluminance() const
     {
+        if (m_Parameters.CloudCover > 0.0f)
+        {
+            const Math::Vector3 clearIlluminance(m_GroundSkyIrradiance.r * m_SunDiskIrradiance,
+                                                 m_GroundSkyIrradiance.g * m_SunDiskIrradiance,
+                                                 m_GroundSkyIrradiance.b * m_SunDiskIrradiance);
+            const Math::Vector3 overcastIlluminance(m_OvercastIlluminance.x * m_Parameters.OvercastTint.x,
+                                                    m_OvercastIlluminance.y * m_Parameters.OvercastTint.y,
+                                                    m_OvercastIlluminance.z * m_Parameters.OvercastTint.z);
+            return clearIlluminance * (1.0f - m_Parameters.CloudCover) +
+                   overcastIlluminance * m_Parameters.CloudCover;
+        }
         return Math::Vector3(m_GroundSkyIrradiance.r * m_SunDiskIrradiance,
                              m_GroundSkyIrradiance.g * m_SunDiskIrradiance,
                              m_GroundSkyIrradiance.b * m_SunDiskIrradiance);
@@ -936,6 +1086,26 @@ namespace NorvesLib::Core::Rendering
         result.Radiance = Math::Vector3(static_cast<float>(radiance[0] * m_SunDiskIrradiance),
                                         static_cast<float>(radiance[1] * m_SunDiskIrradiance),
                                         static_cast<float>(radiance[2] * m_SunDiskIrradiance));
+        if (m_Parameters.CloudCover > 0.0f)
+        {
+            Math::Vector3 overcastRadiance;
+            if (march.bHitGround)
+            {
+                // 曇天の地面は、Tint を掛けた水平面の全天照度で照らすランバート面。
+                overcastRadiance = Math::Vector3(
+                    m_Parameters.GroundAlbedo.x * m_OvercastIlluminance.x * m_Parameters.OvercastTint.x / kPi,
+                    m_Parameters.GroundAlbedo.y * m_OvercastIlluminance.y * m_Parameters.OvercastTint.y / kPi,
+                    m_Parameters.GroundAlbedo.z * m_OvercastIlluminance.z * m_Parameters.OvercastTint.z / kPi);
+            }
+            else
+            {
+                overcastRadiance = ComputeOvercastRadiance(m_OvercastZenithRadiance,
+                                                           m_Parameters.OvercastZenithToHorizonRatio,
+                                                           m_Parameters.OvercastTint, view.y);
+            }
+            result.Radiance = result.Radiance * (1.0f - m_Parameters.CloudCover) +
+                              overcastRadiance * m_Parameters.CloudCover;
+        }
         result.MeanSunTransmittance = (m_SunGroundTransmittance.x +
                                        m_SunGroundTransmittance.y +
                                        m_SunGroundTransmittance.z) / 3.0f;
@@ -957,6 +1127,23 @@ namespace NorvesLib::Core::Rendering
                         : m_HorizonElevation - (halfPi + m_HorizonElevation) * u * u;
     }
 
+    SkyAtmosphereModel::SkyViewRowGeometry SkyAtmosphereModel::ComputeSkyViewRowGeometry(uint32_t row) const
+    {
+        const double elevation = SkyViewRowToElevation(row);
+        // 表の行と同じ float の方向を正規化する。代表方位を固定し、太陽方向への依存を避ける。
+        const Math::Vector3 direction = NormalizeDirection(Math::Vector3(
+            static_cast<float>(std::cos(elevation)), static_cast<float>(std::sin(elevation)), 0.0f));
+        const double originY = static_cast<double>(m_Parameters.PlanetRadiusMeters) +
+                               GetObserverAltitudeMeters();
+        const double originRadius = std::sqrt(originY * originY);
+        // March と同じ観測点・視線余弦・地面の球を DistanceToGround に渡す。
+        const double viewCosine = originY * direction.y / originRadius;
+        SkyViewRowGeometry result;
+        result.SinElevation = direction.y;
+        result.bHitGround = DistanceToGround(originRadius, viewCosine, m_Parameters.PlanetRadiusMeters) >= 0.0;
+        return result;
+    }
+
     void SkyAtmosphereModel::BuildSkyViewTable()
     {
         if (!m_Parameters.bEnabled)
@@ -965,8 +1152,10 @@ namespace NorvesLib::Core::Rendering
         }
         m_SkyViewTable.resize(static_cast<size_t>(kSkyViewElevationCount) *
                               kSkyViewAzimuthCount * 3u);
+        m_SkyViewRowGeometry.resize(kSkyViewElevationCount);
         for (uint32_t row = 0u; row < kSkyViewElevationCount; ++row)
         {
+            m_SkyViewRowGeometry[row] = ComputeSkyViewRowGeometry(row);
             const double elevation = SkyViewRowToElevation(row);
             const double horizontal = std::cos(elevation);
             const double vertical = std::sin(elevation);
@@ -1041,6 +1230,51 @@ namespace NorvesLib::Core::Rendering
         return result;
     }
 
+    SkyRadianceSample SkyAtmosphereModel::SampleUnitOvercastSkyView(
+        const Math::Vector3& viewDirection, float zenithToHorizonRatio) const
+    {
+        SkyRadianceSample result;
+        if (!m_Parameters.bEnabled)
+        {
+            return result;
+        }
+        const Math::Vector3 view = NormalizeDirection(viewDirection);
+        if (view == Math::Vector3::Zero)
+        {
+            return result;
+        }
+
+        const double halfPi = 0.5 * kPi;
+        const double elevation = std::asin(std::clamp(static_cast<double>(view.y), -1.0, 1.0));
+        const double u = elevation >= m_HorizonElevation
+            ? std::sqrt((elevation - m_HorizonElevation) / (halfPi - m_HorizonElevation))
+            : -std::sqrt((m_HorizonElevation - elevation) / (halfPi + m_HorizonElevation));
+        const double rowPosition = std::clamp(u * 0.5 + 0.5, 0.0, 1.0) *
+                                   (kSkyViewElevationCount - 1u);
+        const uint32_t row = std::min(static_cast<uint32_t>(rowPosition),
+                                      kSkyViewElevationCount - 2u);
+        const float rowWeight = static_cast<float>(rowPosition - row);
+        const double ratio = std::isfinite(zenithToHorizonRatio) && zenithToHorizonRatio >= 1.0f
+                                 ? zenithToHorizonRatio : 1.0;
+        const float groundScale = static_cast<float>((2.0 * ratio + 1.0) / (3.0 * ratio));
+        const Math::Vector3 one(1.0f, 1.0f, 1.0f);
+        const auto sampleRow = [&](uint32_t index)
+        {
+            const SkyViewRowGeometry geometry = m_SkyViewRowGeometry.empty()
+                ? ComputeSkyViewRowGeometry(index) : m_SkyViewRowGeometry[index];
+            return geometry.bHitGround
+                ? m_Parameters.GroundAlbedo * groundScale
+                : ComputeOvercastRadiance(one, zenithToHorizonRatio, one, geometry.SinElevation);
+        };
+        result.Radiance = sampleRow(row) * (1.0f - rowWeight) + sampleRow(row + 1u) * rowWeight;
+        result.MeanSunTransmittance = (m_SunGroundTransmittance.x +
+                                       m_SunGroundTransmittance.y +
+                                       m_SunGroundTransmittance.z) / 3.0f;
+        result.bValid = IsFiniteVector(result.Radiance) &&
+                        (!m_SkyViewTable.empty() || std::isfinite(result.MeanSunTransmittance));
+        return result;
+    }
+
     SkyRadianceSample EvaluateHillaireSkyReference(
         const SkyAtmosphereParameters& parameters,
         const Math::Vector3& viewDirection)
@@ -1076,7 +1310,7 @@ namespace NorvesLib::Core::Rendering
     {
         const SkyAtmosphereParameters sanitized =
             SanitizeSkyAtmosphereParameters(parameters);
-        if (!sanitized.bEnabled)
+        if (!sanitized.bEnabled || sanitized.SunAltitudeDegrees < 0.0f)
         {
             return Math::Vector3::Zero;
         }
@@ -1084,18 +1318,90 @@ namespace NorvesLib::Core::Rendering
             sanitized, GroundAltitudeFraction(sanitized), MakeSunDirection(sanitized).y);
     }
 
+    float ComputeCloudDirectFactor(float cloudCover, float directLightExponent)
+    {
+        const float cover = ClampFinite(cloudCover, 0.0f, 1.0f, 0.0f);
+        if (cover <= 0.0f)
+        {
+            return 1.0f;
+        }
+        const float exponent = std::isfinite(directLightExponent) && directLightExponent > 0.0f
+                                   ? directLightExponent : 2.0f;
+        return std::max(std::pow(1.0f - cover, exponent), CloudDirectFactorFloor);
+    }
+
+    float ComputeCloudDirectFactor(const SkyAtmosphereParameters& parameters)
+    {
+        const SkyAtmosphereParameters sanitized = SanitizeSkyAtmosphereParameters(parameters);
+        return ComputeCloudDirectFactor(sanitized.CloudCover, sanitized.DirectLightExponent);
+    }
+
+    float ComputeSunDiskVisibility(float cloudCover, float visibleBelowCover, float hiddenAboveCover)
+    {
+        const float cover = ClampFinite(cloudCover, 0.0f, 1.0f, 0.0f);
+        if (cover <= 0.0f)
+        {
+            return 1.0f;
+        }
+        if (hiddenAboveCover <= visibleBelowCover)
+        {
+            return cover <= visibleBelowCover ? 1.0f : 0.0f;
+        }
+        const float t = std::clamp((cover - visibleBelowCover) / (hiddenAboveCover - visibleBelowCover),
+                                    0.0f, 1.0f);
+        return 1.0f - t * t * (3.0f - 2.0f * t);
+    }
+
+    float ComputeSunDiskVisibility(const SkyAtmosphereParameters& parameters)
+    {
+        const SkyAtmosphereParameters sanitized = SanitizeSkyAtmosphereParameters(parameters);
+        return ComputeSunDiskVisibility(sanitized.CloudCover, sanitized.SunDiskVisibleBelowCover,
+                                        sanitized.SunDiskHiddenAboveCover);
+    }
+
+    Math::Vector3 ComputeOvercastZenithRadiance(const Math::Vector3& horizontalIlluminance,
+                                               float zenithToHorizonRatio)
+    {
+        const double ratio = std::isfinite(zenithToHorizonRatio) && zenithToHorizonRatio >= 1.0f
+                                 ? zenithToHorizonRatio : 1.0;
+        const float scale = static_cast<float>(3.0 * ratio / (kPi * (2.0 * ratio + 1.0)));
+        return horizontalIlluminance * scale;
+    }
+
+    Math::Vector3 ComputeOvercastRadiance(const Math::Vector3& zenithRadiance,
+                                         float zenithToHorizonRatio,
+                                         const Math::Vector3& tint,
+                                         float sinElevation)
+    {
+        const double ratio = std::isfinite(zenithToHorizonRatio) && zenithToHorizonRatio >= 1.0f
+                                 ? zenithToHorizonRatio : 1.0;
+        const float sine = ClampFinite(sinElevation, 0.0f, 1.0f, 0.0f);
+        const float scale = static_cast<float>((1.0 + (ratio - 1.0) * sine) / ratio);
+        return Math::Vector3(zenithRadiance.x * scale * tint.x,
+                             zenithRadiance.y * scale * tint.y,
+                             zenithRadiance.z * scale * tint.z);
+    }
+
     Math::Vector3 ComputeSunGroundIlluminance(
         const SkyAtmosphereParameters& parameters)
     {
         const SkyAtmosphereParameters sanitized =
             SanitizeSkyAtmosphereParameters(parameters);
-        if (!sanitized.bEnabled)
+        if (!sanitized.bEnabled || sanitized.SunAltitudeDegrees < 0.0f)
         {
             return Math::Vector3::Zero;
         }
         const Math::Vector3 transmittance = ComputeAtmosphereTransmittanceFromSanitized(
             sanitized, GroundAltitudeFraction(sanitized), MakeSunDirection(sanitized).y);
         const float irradiance = ComputeSunDiskIrradianceFromSanitized(sanitized);
+        if (sanitized.CloudCover > 0.0f)
+        {
+            const float directFactor = ComputeCloudDirectFactor(sanitized.CloudCover,
+                                                                sanitized.DirectLightExponent);
+            return Math::Vector3(transmittance.x * irradiance * directFactor,
+                                 transmittance.y * irradiance * directFactor,
+                                 transmittance.z * irradiance * directFactor);
+        }
         return Math::Vector3(transmittance.x * irradiance,
                              transmittance.y * irradiance,
                              transmittance.z * irradiance);

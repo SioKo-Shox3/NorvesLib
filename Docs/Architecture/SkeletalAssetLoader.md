@@ -4,7 +4,7 @@
 
 ## 二つの境界
 
-LoadCookedSkeletalForWorkerはimmutable AssetSystem snapshotと所有論理パスを受け、default variantのModelを解決する。FailOnCookedFailureだけではmanifest欠落のloose読みが残るので、UsedCooked・Skl0・既存format・CookedVersionを明示検査する。外側entry hashを通った内側blobを既存parserへ渡し、metadataがある数量だけを実解析と比較する。loose/static mesh/未知formatを成功扱いしない。
+LoadCookedSkeletalForWorkerはimmutable AssetSystem snapshotと所有論理パスを受け、default variantのModelを解決する。FailOnCookedFailureだけではmanifest欠落のloose読みが残るので、UsedCooked・Skl0・既存format・CookedVersionを明示検査する。外側entry hashを通った内側blobを既存parserへ渡し、metadataがある数量だけを実解析と比較する。既定では loose を成功扱いせず、明示の許可があるときだけ glTF/GLB の骨格資産を読み込む。static mesh/未知formatを成功扱いしない。
 
 CookedSkeletalCpuAssetの所有stateはloaderだけが生成する。解析表の可変参照は公開せず、default/moved-fromは空。SourceBlobと全配列を保持し、snapshotや一時入力が消えてもCPU結果は有効。loader失敗では以前のCPU結果を保持する。
 
@@ -14,10 +14,23 @@ const CPU結果を保持して再試行できるよう、組立候補へ解析�
 
 同じpathの再呼出でも新しいbundleを作る。cacheや共有骨格の完成を意味しない。全clip順・値・submesh/slot・mesh transformを保持し、GetClip(name)の空/不在/重複拒否を維持する。clip0 fallbackや自動renameを行わない。旧単数APIも変更しない。
 
+## loose の読み込み(明示の許可)
+
+骨格資産は既定で cooked だけを読み込む。許可は `SkeletalAssetSession::SetAllowLooseSkeletal(bool)` で設定し、`IsLooseSkeletalAllowed()` で参照する。`BindSnapshot` 成功後の変更は `AlreadyBound` で拒否する。
+許可はセッションから `SkeletalRuntimeLimits::bAllowLoose` を経て、`LoadAsync` が `CookedSkeletalLoadPlan::bAllowLoose`（既定 false）へ写す。
+Game の入口は開発ビルド（`NORVES_BUILD_DEVELOPMENT`）だけの `--allow-loose-skeletal`。Release では受け付けず、有効時は `SKELETAL_ASSETS allow_loose=1` を記録する。
+許可があっても、manifest 欠落・variant 欠落で resolve が `Source=Loose` を返したときだけ、worker で glTF/GLB を `Skeletal::DecodeSkeletalGltf` に渡し、cooked と同じ CPU 結果を組む。
+resolve は `FailOnCookedFailure` を維持し、cooked の読み・parse・entry・hash の失敗を loose に代えない。許可なしの loose は `source=none` の解決失敗になる。
+`AssetLoadProfile` の `skeletal_asset_resolve`・`skeletal_cooked_parse`・`skeletal_resource_create` は loose 読み込み時に `source=loose` を記録し、組立の段は CPU 結果の source を引き継ぐ。Resource 生成は GameThread（owner）の組立だけで行う。
+分割の 3 資産（`LoadRigSplitAsync`・`RigSplitAssetLoader`）は loose を持たず、許可があっても cooked だけを読む。
+理由は 2 つ。論理パス（`Models/Rig.nvskel`・`Models/Mesh.nvskel`・`Animations/*.nvclip`）がソースの glTF の名前と対応せず、静的モデルの loose と同じ規則では辿れない。1 つの glTF から 3 資産を切り出す処理（`RigSplitCook`・材質の計画・clip bank）は `Tools/AssetCook` にあり、Core から使えない。
+許可は分割の要求へ渡さない。`SkeletalAssetRuntime.cpp` は `bAllowLoose` を単一骨格の計画（`!splitRequest`）にだけ写し、`RigSplitAssetLoader.cpp` は `FailOnCookedFailure` と `UsedCooked` の検査で cooked に固定している。
+`Scripts/SummarizeAssetLoadProfile.ps1 -RequireCompleteCookedSkeletal` は上の 3 段すべてに `source=cooked`・`success=1` を求める。`-ExpectedCookedSkeletalLogicalPath` は任意で指定でき、モデル版のスイッチとは併用できない。
+
 ## 検証と制限
 
-独立MEMBER試験は旧minorと0.2複数clip、論理パス正規化、外側hashと有効外側内の破損payload、metadata、owner不一致、未初期化Registry、作成途中の拒否/例外/Load失敗、候補weak参照・lease寿命と実Samplerを検証する。元CPU結果・出力・既存登録資源の保持を区別して確認する。
+読込失敗時は元CPU結果・出力・既存登録資源を保持する。候補のweak参照とleaseはそれぞれの所有契約に従う。
 
-AssetLoadProfileのskeletal_asset_resolve / skeletal_cooked_parse / skeletal_resource_createはsource・status・成功/失敗を分ける。Releaseは既存設定でlogging無効のため、ログ配送の試験はDebug実行で検証する。これはCPU-only試験でありGPUの画像受入れではない。
+AssetLoadProfileのskeletal_asset_resolve / skeletal_cooked_parse / skeletal_resource_createはsource・status・成功/失敗を分ける。Releaseは既存設定でlogging無効とする。
 
 128関節、現在のmesh必須・単一root・wireの旧minor契約はparserのまま。作者時rest snapshot、安全な別骨格束縛、3資産split、256関節、auto C、root motion、async/cache/delegate配線、M9移行は別の作業。オオカミと敵の骨格構成は未定のまま扱う。

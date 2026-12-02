@@ -3,18 +3,22 @@
 
 #include "Rendering/CameraViewConstants.h"
 #include "Rendering/FrameResourceOwner.h"
+#include "Rendering/HeightFogGpuParams.h"
 #include "Rendering/RenderGraph/RenderGraphBuilder.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
 #include "Rendering/RenderGraph/RenderGraphResources.h"
 #include "Rendering/SceneProxy.h"
 #include "Rendering/ShaderManager.h"
+#include "Rendering/SkySunLight.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/VirtualShadowMapPass.h"
+#include "Rendering/Wind.h"
 #include "RHI/IDevice.h"
 #include "Logging/LogMacros.h"
 #include "RHI/ICommandList.h"
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
@@ -51,9 +55,31 @@ namespace NorvesLib::Core::Rendering
             float AerialProfile[2u * SkyAerialProfileSize][4];
             // x=霧の距離の上限（m、0 で視線全体）、y=周りの光の倍率、zw=未使用
             float FogRange[4];
+            float FogTintAndSkyBlend[4];    // rgb=霧の色味, w=空への寄せ（0..1）
+            float FogReferenceElevation[4]; // x=基準の仰角の正弦, y=余弦, zw=未使用
+            // x=歩の配置（0=等間隔、1=指数）、y=指数の比、z=影つきの散乱を積む距離の上限（m、0 で上限なし）、w=参照の 256 歩なら 1
+            float FogSteps[4];
+            // x=画素ごとのずらしが有効なら 1、y=TAA が掛かるフレームで時間方向のずらしが有効なら 1、z=時間の位相（フレーム番号を 64 で割った余り）、w=未使用
+            float FogJitter[4];
+            // x=中心 X（m）、y=中心 Z（m）、z=一辺（m）、w=マスクを使うなら 1
+            float CloudShadowCenterAndExtent[4];
+            // xyz=太陽へ向かう向き、w=雲の底の高度（m）
+            float CloudShadowSunAndBottom[4];
+            // x=マスクの外の透過率（一様の直達の係数）、yzw=未使用
+            float CloudShadowOutside[4];
+            GPULocalFogParams LocalFog; // 局所霧（Common/HeightFog.glsl の LocalFogParams）
         };
 
-        static_assert(sizeof(GPUVolumetricsParams) == 800u + 2u * SkyAerialProfileSize * 16u);
+        static_assert(sizeof(GPUVolumetricsParams) ==
+                      912u + 2u * SkyAerialProfileSize * 16u + sizeof(GPULocalFogParams));
+        static_assert(offsetof(GPUVolumetricsParams, LocalFog) == 912u + 2u * SkyAerialProfileSize * 16u);
+
+        uint32_t GetLocalFogVolumeCount(const ViewRenderContext* context)
+        {
+            return context && context->SnapshotScene
+                       ? static_cast<uint32_t>(context->SnapshotScene->LocalFogVolumes.size())
+                       : 0u;
+        }
 
         RHI::DescriptorSetDesc CreateVolumetricsDescriptorSetDesc(bool bUseVsm)
         {
@@ -102,21 +128,12 @@ namespace NorvesLib::Core::Rendering
                     desc.bindings.push_back(vsmBinding);
                 }
             }
+            RHI::DescriptorBinding cloudShadowBinding;
+            cloudShadowBinding.binding = 10u;
+            cloudShadowBinding.type = RHI::ResourceBindType::CombinedImageSampler;
+            cloudShadowBinding.stages = RHI::ShaderStage::Pixel;
+            desc.bindings.push_back(cloudShadowBinding);
             return desc;
-        }
-
-        float SafePreExposure(const CameraProxy* camera)
-        {
-            if (!camera || !std::isfinite(camera->PreExposure) || camera->PreExposure <= 0.0f)
-            {
-                return 1.0f;
-            }
-            return std::clamp(camera->PreExposure, 1.0e-6f, 1.0e6f);
-        }
-
-        float SafeFogColorChannel(float value)
-        {
-            return std::isfinite(value) ? std::max(value, 0.0f) : 0.0f;
         }
 
         bool IsValidCascadedShadowMapTexture(const RHI::TexturePtr& texture)
@@ -184,8 +201,10 @@ namespace NorvesLib::Core::Rendering
 
         bool TryBuildDirectionalScatteringLight(const ViewRenderContext& context,
                                                 float (&outDirectionAndAnisotropy)[4],
-                                                float (&outRadianceAndEnabled)[4])
+                                                float (&outRadianceAndEnabled)[4],
+                                                bool& outIsSkySun)
         {
+            outIsSkySun = false;
             if (!context.SnapshotLightProxies || !HasValidCascadedShadowValues(context.PhysicalLighting))
             {
                 return false;
@@ -236,6 +255,7 @@ namespace NorvesLib::Core::Rendering
                 outRadianceAndEnabled[1] = static_cast<float>(std::min(radiance[1], 1.0e8));
                 outRadianceAndEnabled[2] = static_cast<float>(std::min(radiance[2], 1.0e8));
                 outRadianceAndEnabled[3] = 1.0f;
+                outIsSkySun = IsSkySunLight(light);
                 return true;
             }
             return false;
@@ -250,6 +270,7 @@ namespace NorvesLib::Core::Rendering
 
         // volumetrics.frag（と同じ式を使う volumetrics_probe.frag）の定数を詰める。VolumetricsPass と AtmosphereProbePass が
         // 同じ値で評価するよう、ここ 1 か所で作る
+        // 大気の書き出しでは雲の影を使わない（bAllowCloudShadow が偽）。
         void BuildVolumetricsParams(const ViewRenderContext& context,
                                     const CameraProxy& camera,
                                     const VolumetricFogParameters& fog,
@@ -258,6 +279,8 @@ namespace NorvesLib::Core::Rendering
                                     const RHI::TexturePtr& skyRadianceTexture,
                                     const RHI::TexturePtr& skyTransmittanceTexture,
                                     bool bActualShadowMapAvailable,
+                                    bool bReferenceSteps,
+                                    bool bAllowCloudShadow,
                                     GPUVolumetricsParams& outParams,
                                     VolumetricsParamsState& outState)
         {
@@ -269,10 +292,12 @@ namespace NorvesLib::Core::Rendering
                                                     context.GetActiveAspectRatio(),
                                                     context.Device);
             cameraConstants.CopyShaderInverseViewProjection(outParams.InverseViewProjection);
-            outParams.CameraPositionAndPreExposure[0] = camera.PositionX;
-            outParams.CameraPositionAndPreExposure[1] = camera.PositionY;
-            outParams.CameraPositionAndPreExposure[2] = camera.PositionZ;
-            outParams.CameraPositionAndPreExposure[3] = SafePreExposure(&camera);
+            const GPUHeightFogParams heightFog =
+                BuildHeightFogGpuParams(context, camera, static_cast<bool>(skyRadianceTexture), &fog);
+            outParams.CameraPositionAndPreExposure[0] = heightFog.CameraPositionAndPreExposure[0];
+            outParams.CameraPositionAndPreExposure[1] = heightFog.CameraPositionAndPreExposure[1];
+            outParams.CameraPositionAndPreExposure[2] = heightFog.CameraPositionAndPreExposure[2];
+            outParams.CameraPositionAndPreExposure[3] = heightFog.CameraPositionAndPreExposure[3];
 
             const double cameraForwardLength = std::sqrt(
                 static_cast<double>(camera.ForwardX) * camera.ForwardX +
@@ -289,18 +314,34 @@ namespace NorvesLib::Core::Rendering
                 outParams.CameraForwardAndScatteringEnabled[2] =
                     static_cast<float>(camera.ForwardZ * inverseForwardLength);
             }
-            // 霧が無効で空気遠近だけ掛けるときは、霧の密度を 0 にして霧の分を消す
-            outParams.FogParameters[0] = fog.bEnabled ? fog.DensityAtBaseHeight : 0.0f;
-            outParams.FogParameters[1] = fog.BaseHeight;
-            outParams.FogParameters[2] = fog.HeightFalloffPerUnit;
-            outParams.FogParameters[3] = skyRadianceTexture ? 1.0f : 0.0f;
-            outParams.FogRange[0] = fog.MaxDistanceMeters;
-            outParams.FogRange[1] = fog.AmbientScale;
+            // 高さフォグが無効なら密度を 0 にし、空気遠近や局所霧だけを掛ける
+            outParams.FogParameters[0] = heightFog.DensityBaseHeightFalloffSkyAvailable[0];
+            outParams.FogParameters[1] = heightFog.DensityBaseHeightFalloffSkyAvailable[1];
+            outParams.FogParameters[2] = heightFog.DensityBaseHeightFalloffSkyAvailable[2];
+            outParams.FogParameters[3] = heightFog.DensityBaseHeightFalloffSkyAvailable[3];
+            outParams.FogRange[0] = heightFog.MaxDistanceAndReserved[0];
+            outParams.FogRange[1] = heightFog.FallbackColorAndAmbientScale[3];
+            for (uint32_t component = 0u; component < 4u; ++component)
+            {
+                outParams.FogTintAndSkyBlend[component] = heightFog.TintAndSkyBlend[component];
+                outParams.FogReferenceElevation[component] = heightFog.ReferenceElevationSinCos[component];
+            }
 
-            const SceneProxy* scene = context.SnapshotScene;
-            outParams.FallbackFogColor[0] = scene ? SafeFogColorChannel(scene->FogColorR) : 0.0f;
-            outParams.FallbackFogColor[1] = scene ? SafeFogColorChannel(scene->FogColorG) : 0.0f;
-            outParams.FallbackFogColor[2] = scene ? SafeFogColorChannel(scene->FogColorB) : 0.0f;
+            outParams.FogSteps[0] = fog.StepDistribution == VolumetricFogStepDistribution::Exponential ? 1.0f : 0.0f;
+            outParams.FogSteps[1] = fog.StepDistribution == VolumetricFogStepDistribution::Exponential
+                                        ? fog.ExponentialStepRatio
+                                        : 0.0f;
+            outParams.FogSteps[2] = fog.ScatteringCutoffMeters;
+            outParams.FogSteps[3] = bReferenceSteps ? 1.0f : 0.0f;
+            const bool bTemporal = fog.bTemporalJitter && context.bTemporalAAApplied;
+            outParams.FogJitter[0] = (fog.bPixelJitter || fog.bTemporalJitter) ? 1.0f : 0.0f;
+            outParams.FogJitter[1] = bTemporal ? 1.0f : 0.0f;
+            outParams.FogJitter[2] = bTemporal ? static_cast<float>(context.TemporalFrameIndex % 64u) : 0.0f;
+            outParams.FogJitter[3] = 0.0f;
+
+            outParams.FallbackFogColor[0] = heightFog.FallbackColorAndAmbientScale[0];
+            outParams.FallbackFogColor[1] = heightFog.FallbackColorAndAmbientScale[1];
+            outParams.FallbackFogColor[2] = heightFog.FallbackColorAndAmbientScale[2];
             outParams.FallbackFogColor[3] = 1.0f;
 
             // 空気遠近は空の放射輝度 LUT・透過率 LUT と、同じ空の高度ごとの表があるときだけ掛ける
@@ -355,13 +396,35 @@ namespace NorvesLib::Core::Rendering
                 bCameraForwardValid && bPhysicalLightingMatches && bActualShadowMapAvailable &&
                 physicalLighting.HasCompleteCascadedShadow() &&
                 HasValidCascadedShadowValues(physicalLighting);
+            bool bIsSkySun = false;
             outState.bDirectionalAvailable = bCascadedShadowAvailable &&
                 TryBuildDirectionalScatteringLight(context,
                                                    outParams.DirectionalLightDirectionAndAnisotropy,
-                                                   outParams.DirectionalLightRadianceAndEnabled);
+                                                   outParams.DirectionalLightRadianceAndEnabled,
+                                                   bIsSkySun);
             if (outState.bDirectionalAvailable)
             {
                 outParams.CameraForwardAndScatteringEnabled[3] = 1.0f;
+                if (bAllowCloudShadow && bIsSkySun && context.CloudShadow.bValid &&
+                    context.CloudShadow.MaskTexture && context.CloudShadow.Sampler)
+                {
+                    const float directFactor = ComputeCloudDirectFactor(sky);
+                    for (uint32_t component = 0u; component < 3u; ++component)
+                    {
+                        outParams.DirectionalLightRadianceAndEnabled[component] = std::min(
+                            outParams.DirectionalLightRadianceAndEnabled[component] / directFactor, 1.0e8f);
+                    }
+                    const CloudShadowRenderResources& cloud = context.CloudShadow;
+                    outParams.CloudShadowCenterAndExtent[0] = cloud.CenterX;
+                    outParams.CloudShadowCenterAndExtent[1] = cloud.CenterZ;
+                    outParams.CloudShadowCenterAndExtent[2] = cloud.ExtentMeters;
+                    outParams.CloudShadowCenterAndExtent[3] = 1.0f;
+                    outParams.CloudShadowSunAndBottom[0] = cloud.SunDirection.x;
+                    outParams.CloudShadowSunAndBottom[1] = cloud.SunDirection.y;
+                    outParams.CloudShadowSunAndBottom[2] = cloud.SunDirection.z;
+                    outParams.CloudShadowSunAndBottom[3] = cloud.BottomAltitudeMeters;
+                    outParams.CloudShadowOutside[0] = directFactor;
+                }
                 std::memcpy(outParams.CascadeView,
                             physicalLighting.CascadedShadow.View,
                             sizeof(outParams.CascadeView));
@@ -435,13 +498,28 @@ namespace NorvesLib::Core::Rendering
         {
             m_DefaultVsmBuffer->Update(&emptyVsmWord, sizeof(emptyVsmWord));
         }
-        if (!m_SceneDepthSampler || !m_SkyRadianceSampler || !m_SkyTransmittanceSampler ||
-            !m_DescriptorSetLayout || !m_DefaultVsmBuffer)
+        if (!m_SceneDepthSampler || !m_SkyRadianceSampler ||
+            !m_SkyTransmittanceSampler || !m_DescriptorSetLayout || !m_DefaultVsmBuffer)
         {
             NORVES_LOG_ERROR("VolumetricsPass", "サンプラ・記述子セットのレイアウト・VSM の既定のバッファを作れませんでした");
             Shutdown();
             return false;
         }
+
+#if NORVES_BUILD_DEVELOPMENT
+        char* referenceStepsValue = nullptr;
+        size_t referenceStepsLength = 0;
+        m_bReferenceSteps = _dupenv_s(&referenceStepsValue, &referenceStepsLength,
+                                      "NORVES_VOLUMETRIC_FOG_REFERENCE_STEPS") == 0 &&
+                            referenceStepsValue && std::strcmp(referenceStepsValue, "1") == 0;
+        std::free(referenceStepsValue);
+        if (m_bReferenceSteps)
+        {
+            NORVES_LOG_INFO("VolumetricsPass", "霧と空気遠近を参照の 256 歩で積みます");
+        }
+#else
+        m_bReferenceSteps = false;
+#endif
 
         m_bInitialized = true;
         return true;
@@ -507,7 +585,8 @@ namespace NorvesLib::Core::Rendering
                                   : AerialPerspectiveParameters{};
         // 空気遠近は空の LUT から求めるので、空が無効なら掛けない
         m_AerialPerspective.bEnabled = m_AerialPerspective.bEnabled && m_SkyParameters.bEnabled;
-        if (!m_FogParameters.bEnabled && !m_AerialPerspective.bEnabled)
+        if (!m_FogParameters.bEnabled && !m_AerialPerspective.bEnabled &&
+            GetLocalFogVolumeCount(context) == 0u)
         {
             return;
         }
@@ -545,6 +624,12 @@ namespace NorvesLib::Core::Rendering
         {
             m_CascadedShadowMapHandle = cascadedShadowMapHandle.ToResourceHandle();
         }
+
+        // 雲の影のマスクは名前が出たフレームだけ読みを宣言する。マスクのパスは名前を出したフレームの Execute でだけ
+        // context.CloudShadow を有効にするので、Execute では bValid を見れば読みの宣言が済んでいる。
+        RGTextureHandle cloudShadowHandle;
+        (void)builder.TryReadTexture(RenderGraphResourceNames::CloudShadowMask,
+                                     cloudShadowHandle, RHI::ResourceState::ShaderResource);
 
         // VSM が公開されたフレームだけ読み、グラフに書き込み後の可視性を保証させる。
         if (builder.HasBuffer(RenderGraphResourceNames::VsmPageTable) &&
@@ -593,7 +678,8 @@ namespace NorvesLib::Core::Rendering
     void VolumetricsPass::Execute(RenderGraphResources& resources,
                                   ViewRenderContext& context)
     {
-        if ((!m_FogParameters.bEnabled && !m_AerialPerspective.bEnabled) ||
+        if ((!m_FogParameters.bEnabled && !m_AerialPerspective.bEnabled &&
+             GetLocalFogVolumeCount(&context) == 0u) ||
             !m_SceneColorHandle.IsValid() ||
             !m_SceneDepthHandle.IsValid())
         {
@@ -612,6 +698,8 @@ namespace NorvesLib::Core::Rendering
         RHI::TexturePtr cascadedShadowMapTexture = m_CascadedShadowMapHandle.IsValid()
                                                        ? resources.GetTexture(m_CascadedShadowMapHandle)
                                                        : RHI::TexturePtr{};
+        const bool bCloudShadowAvailable = context.CloudShadow.bValid &&
+                                           context.CloudShadow.MaskTexture && context.CloudShadow.Sampler;
         const PhysicalLightingResources& physicalLighting = context.PhysicalLighting;
         const bool bActualShadowMapAvailable =
             IsValidCascadedShadowMapTexture(cascadedShadowMapTexture) &&
@@ -660,8 +748,18 @@ namespace NorvesLib::Core::Rendering
                                skyRadianceTexture,
                                skyTransmittanceTexture,
                                bActualShadowMapAvailable,
+                               m_bReferenceSteps,
+                               bCloudShadowAvailable,
                                params,
                                paramsState);
+        const uint32_t localFogCount = GetLocalFogVolumeCount(&context);
+        if (localFogCount > 0u)
+        {
+            params.LocalFog = BuildLocalFogGpuParams(context.SnapshotScene->LocalFogVolumes.data(),
+                                                    localFogCount,
+                                                    context.Wind,
+                                                    WindClockSeconds(context.ExtensionFrame.GameTotalTime));
+        }
         const bool bAerialPerspectiveAvailable = paramsState.bAerialAvailable;
 
         // 定数と記述子セットはこの Execute の分をフレームの持ち主から借りる。持ち主の無い文脈（RenderingCoordinator を
@@ -810,6 +908,9 @@ namespace NorvesLib::Core::Rendering
                                    bAerialPerspectiveAvailable ? skyTransmittanceTexture : sceneDepthTexture);
         descriptorSet->BindSampler(4u,
                                    bAerialPerspectiveAvailable ? m_SkyTransmittanceSampler : m_SceneDepthSampler);
+        const bool bUseCloudShadow = params.CloudShadowCenterAndExtent[3] > 0.5f;
+        descriptorSet->BindTexture(10u, bUseCloudShadow ? context.CloudShadow.MaskTexture : sceneDepthTexture);
+        descriptorSet->BindSampler(10u, bUseCloudShadow ? context.CloudShadow.Sampler : m_SceneDepthSampler);
         descriptorSet->Update();
 
         context.EnqueueFullscreenPass(m_RenderPass,
@@ -1356,6 +1457,8 @@ namespace NorvesLib::Core::Rendering
                                    skyRadianceTexture,
                                    skyTransmittanceTexture,
                                    bActualShadowMapAvailable,
+                                   false,
+                                   false,
                                    mediumParams[medium],
                                    mediumParamsState[medium]);
         }
@@ -1400,6 +1503,8 @@ namespace NorvesLib::Core::Rendering
             descriptorSet->BindSampler(3u, shadowMapSamplerForSampling);
             descriptorSet->BindTexture(4u, bAerialAvailable ? skyTransmittanceTexture : sceneDepthTexture);
             descriptorSet->BindSampler(4u, bAerialAvailable ? m_SkyTransmittanceSampler : m_PointSampler);
+            descriptorSet->BindTexture(10u, sceneDepthTexture);
+            descriptorSet->BindSampler(10u, m_PointSampler);
             descriptorSet->Update();
             descriptorSets[medium] = descriptorSet;
         }

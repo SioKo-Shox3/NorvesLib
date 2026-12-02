@@ -1,6 +1,7 @@
 ﻿#include "Physics/PhysicsModule.h"
 
 #include "CoreTypes.h"
+#include "Debug/DebugConfig.h"
 #include "Ecs/EcsScheduler.h"
 #include "Ecs/EcsTypes.h"
 #include "Engine/Engine.h"
@@ -12,8 +13,20 @@
 #include "Physics/CharacterBodyComponent.h"
 #include "Physics/ColliderComponent.h"
 #include "Physics/ColliderShapeTransform.h"
+#include "Physics/PhysicsSurfaceName.h"
 #include "Physics/RigidBodyComponent.h"
+#if NORVES_BUILD_DEVELOPMENT
+#include "Debug/DebugVisFlags.h"
+#include "Engine/NorvesEngine.h"
+#include "Rendering/DebugDrawQueue.h"
+#include "Rendering/RenderingCoordinator.h"
+#include "Rendering/RenderWorld.h"
+#endif
+#include "Rendering/Terrain/TerrainHeightField.h"
+#include "Rendering/Terrain/TerrainSystem.h"
+#include "Scene/SurfaceRegistry.h"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -46,10 +59,21 @@ namespace NorvesLib::Modules::Physics
                     + transform.rotation.w * transform.rotation.w > Math::Constants::EPSILON;
         }
 
+        void WarnHeightFieldTransformRejected(const Core::Entity& entity)
+        {
+            static_cast<void>(entity);
+            LOG_WARNING("PHYSICS_HEIGHTFIELD_TRANSFORM_REJECTED Entity world=%u slot=%u generation=%u: "
+                        "回転・拡大または位置が高さ場に使えません",
+                        entity.GetEntityHandle().WorldId, entity.GetEntityHandle().SlotIndex,
+                        entity.GetEntityHandle().Generation);
+        }
+
     } // namespace
 
     PhysicsModule::PhysicsModule()
-        : m_OwnerThreadId(Thread::Thread::GetCurrentThreadId())
+        : m_StaticColliderPayloadHandler(*this)
+        , m_ScatterColliderBinding(*this)
+        , m_OwnerThreadId(Thread::Thread::GetCurrentThreadId())
     {
     }
 
@@ -82,6 +106,12 @@ namespace NorvesLib::Modules::Physics
 
         m_Engine = &engine;
         m_bBound = true;
+        m_StaticColliderPayloadHandler.SetScatterSystem(&engine.GetScatterSystem());
+        engine.GetScatterSystem().SetColliderListener(&m_ScatterColliderBinding);
+        if (!engine.GetStreamingSystem().RegisterHandler(&m_StaticColliderPayloadHandler))
+        {
+            LOG_WARNING("PHYSICS_STREAMING_HANDLER_SKIPPED マニフェストが既にあるか、同じ種類のハンドラが登録済みです");
+        }
         RegisterWorldSystems(engine.GetWorld());
         return true;
     }
@@ -179,13 +209,158 @@ namespace NorvesLib::Modules::Physics
 
         ResetTransientState();
         m_bInitialized = true;
+        // 初期化前や再初期化前から常駐するチャンクを登録し直す。
+        if (m_Engine->GetScatterSystem().GetColliderListener() == &m_ScatterColliderBinding)
+        {
+            m_Engine->GetScatterSystem().SetColliderListener(&m_ScatterColliderBinding);
+        }
         for (auto& body : m_BodySlots)
             UpdateRenderInterpolationDefault(body);
         return true;
     }
 
+#if NORVES_BUILD_DEVELOPMENT
+    namespace
+    {
+        /// 物理の形のデバッグ描画の制限
+        struct PhysicsDebugDrawLimits
+        {
+            float MaxDistanceMeters = 80.0f; ///< 主カメラから境界の箱までの距離がこれより遠い形は出さない
+            uint32_t MaxShapes = 1024;       ///< 1 フレームに描く形の上限（近い順に残す）
+        };
+
+        /// 描く候補（形の添字と、間引きの中心から境界の箱までの距離の 2 乗）
+        struct PhysicsDebugCandidate
+        {
+            uint32_t ProxyIndex = 0;
+            float DistanceSquared = 0.0f;
+        };
+
+        /// 点から AABB の最も近い点までの距離の 2 乗（中なら 0）
+        float DistanceSquaredToBounds(const Math::AABB& bounds, const Math::Vector3& point)
+        {
+            const float dx = std::max({bounds.Min.x - point.x, 0.0f, point.x - bounds.Max.x});
+            const float dy = std::max({bounds.Min.y - point.y, 0.0f, point.y - bounds.Max.y});
+            const float dz = std::max({bounds.Min.z - point.z, 0.0f, point.z - bounds.Max.z});
+            return dx * dx + dy * dy + dz * dz;
+        }
+
+        /// 形を描くのに積む頂点の数（カプセルは両端が重なると球で描くので、大きい方）
+        uint32_t GetPhysicsDebugShapeVertexCount(EPhysicsProxyShape shape)
+        {
+            using Core::Rendering::DebugDrawQueue;
+            switch (shape)
+            {
+            case EPhysicsProxyShape::Sphere:
+                return DebugDrawQueue::GetSphereVertexCount();
+            case EPhysicsProxyShape::Box:
+                return DebugDrawQueue::GetBoxVertexCount();
+            case EPhysicsProxyShape::Capsule:
+                return std::max(DebugDrawQueue::GetCapsuleVertexCount(), DebugDrawQueue::GetSphereVertexCount());
+            default:
+                return 0;
+            }
+        }
+
+        /// 近い順に描き、描いた形の数を返す。DebugDrawQueue に入らなくなったらそこで止める
+        uint32_t SubmitPhysicsDebugShapes(const Core::Container::VariableArray<PhysicsShapeProxy>& proxies,
+                                          const Math::Vector3& cameraPosition, const PhysicsDebugDrawLimits& limits,
+                                          Core::Rendering::DebugDrawQueue& queue)
+        {
+            if (limits.MaxShapes == 0 || !(limits.MaxDistanceMeters > 0.0f) || !IsFiniteVector(cameraPosition))
+            {
+                return 0;
+            }
+
+            // 球・箱・カプセルだけを候補にする（高さ場は描かない）
+            const float maxDistanceSquared = limits.MaxDistanceMeters * limits.MaxDistanceMeters;
+            Core::Container::VariableArray<PhysicsDebugCandidate> candidates;
+            for (size_t proxyIndex = 0; proxyIndex < proxies.size(); ++proxyIndex)
+            {
+                const PhysicsShapeProxy& proxy = proxies[proxyIndex];
+                if (GetPhysicsDebugShapeVertexCount(proxy.Shape) == 0)
+                {
+                    continue;
+                }
+                const float distanceSquared = DistanceSquaredToBounds(proxy.Bounds, cameraPosition);
+                if (!(distanceSquared <= maxDistanceSquared))
+                {
+                    continue;
+                }
+                candidates.push_back({static_cast<uint32_t>(proxyIndex), distanceSquared});
+            }
+
+            const auto closer = [](const PhysicsDebugCandidate& lhs, const PhysicsDebugCandidate& rhs)
+            {
+                return lhs.DistanceSquared < rhs.DistanceSquared;
+            };
+            if (candidates.size() > limits.MaxShapes)
+            {
+                std::nth_element(candidates.begin(), candidates.begin() + limits.MaxShapes, candidates.end(), closer);
+                candidates.resize(limits.MaxShapes);
+            }
+            std::sort(candidates.begin(), candidates.end(), closer);
+
+            const Math::Vector4 triggerColor(0.2f, 0.9f, 1.0f, 1.0f);
+            const Math::Vector4 staticColor(0.35f, 0.85f, 0.35f, 1.0f);
+            const Math::Vector4 movingColor(1.0f, 0.6f, 0.1f, 1.0f);
+            uint32_t submittedCount = 0;
+            for (const PhysicsDebugCandidate& candidate : candidates)
+            {
+                const PhysicsShapeProxy& proxy = proxies[candidate.ProxyIndex];
+                const size_t requiredVertices = GetPhysicsDebugShapeVertexCount(proxy.Shape);
+                if (queue.GetVertexCount() + requiredVertices > Core::Rendering::DebugDrawQueue::kMaxDebugLineVertices)
+                {
+                    // 線の列の上限。残りは遠い形なので、ここで止める
+                    break;
+                }
+
+                const Math::Vector4& color = proxy.bTrigger ? triggerColor : (proxy.bStatic ? staticColor : movingColor);
+                switch (proxy.Shape)
+                {
+                case EPhysicsProxyShape::Sphere:
+                    queue.AddSphere(proxy.Sphere, color);
+                    break;
+                case EPhysicsProxyShape::Box:
+                    queue.AddOBB(proxy.Box, color);
+                    break;
+                case EPhysicsProxyShape::Capsule:
+                    queue.AddCapsule(proxy.Capsule, color);
+                    break;
+                default:
+                    break;
+                }
+                ++submittedCount;
+            }
+            return submittedCount;
+        }
+    } // namespace
+#endif
+
     void PhysicsModule::Tick(float /*deltaTime*/)
     {
+#if NORVES_BUILD_DEVELOPMENT
+        // 物理の形はフレームに 1 回だけここで描く（FixedTick は 1 フレームに 0〜8 回走るので、そこで描くと重なる）
+        if (!IsOwnerThread() || !m_bInitialized || m_Engine == nullptr)
+        {
+            return;
+        }
+        Core::Rendering::DebugDrawQueue& debugDraw = Core::GEngine.GetDebugDraw();
+        if (!debugDraw.IsVisEnabled(::NorvesLib::Debug::VisFlag::Physics))
+        {
+            return;
+        }
+
+        // 間引きの中心は、デバッグのフリーカメラが置いた位置。無ければ主カメラの位置
+        Math::Vector3 cullOrigin;
+        if (!debugDraw.TryGetCullOrigin(cullOrigin))
+        {
+            const Core::Rendering::CameraProxy& camera =
+                m_Engine->GetRenderWorld().GetRenderingCoordinator().GetMainCamera();
+            cullOrigin = Math::Vector3(camera.PositionX, camera.PositionY, camera.PositionZ);
+        }
+        (void)SubmitPhysicsDebugShapes(m_PublishedBroadphase.GetProxies(), cullOrigin, PhysicsDebugDrawLimits{}, debugDraw);
+#endif
     }
 
     void PhysicsModule::StepPreFixed(float fixedDeltaTime)
@@ -196,7 +371,10 @@ namespace NorvesLib::Modules::Physics
         }
 
         if (m_bFixedTickInProgress || m_bVariableCharacterInProgress || m_bCharacterInputInProgress)
+        {
             return;
+        }
+        ApplyPendingStaticColliderChunkOperations();
         for (BodySlot& body : m_BodySlots)
         {
             body.bHadPreStepSnapshot = false;
@@ -223,6 +401,9 @@ namespace NorvesLib::Modules::Physics
             return;
         }
 
+        ApplyPendingStaticColliderChunkOperations();
+        RefreshColliderSurfaces();
+
         struct StepGuard
         {
             bool& Active;
@@ -235,6 +416,7 @@ namespace NorvesLib::Modules::Physics
                 Active = false;
             }
         } guard(m_bFixedTickInProgress);
+        UpdateKinematicVelocities(fixedDeltaTime);
         ReconcileActiveStates();
         IntegrateDynamics(fixedDeltaTime);
         ProcessCharacterBodies(fixedDeltaTime);
@@ -285,8 +467,15 @@ namespace NorvesLib::Modules::Physics
         {
             return;
         }
-
         // Unavailable は provider が既に存在しないため dangling binding はない。
+
+        engine.GetStreamingSystem().UnregisterHandler(&m_StaticColliderPayloadHandler);
+        m_StaticColliderPayloadHandler.SetScatterSystem(nullptr);
+        if (engine.GetScatterSystem().GetColliderListener() == &m_ScatterColliderBinding)
+        {
+            engine.GetScatterSystem().SetColliderListener(nullptr);
+        }
+
         m_Engine = nullptr;
         m_bBound = false;
         ResetTransientState();
@@ -304,12 +493,19 @@ namespace NorvesLib::Modules::Physics
         {
             return Core::Scene::EPhysicsSceneQueryResult::NotReady;
         }
+        RefreshColliderSurfaces();
+        RebuildPublishedSnapshot();
+        return Core::Scene::EPhysicsSceneQueryResult::Success;
+    }
+
+    void PhysicsModule::RebuildPublishedSnapshot()
+    {
         PhysicsBroadphase candidate;
+        candidate.ShareStaticTreeFrom(m_PublishedBroadphase);
         BuildBroadphase(candidate, true);
-        // 確保/構築完了後だけquery公開値を交換し、simulationの作業値には触れない。
+        // 確保と構築が完了してから問い合わせの公開値を交換する。
         static_assert(noexcept(m_PublishedBroadphase = std::move(candidate)));
         m_PublishedBroadphase = std::move(candidate);
-        return Core::Scene::EPhysicsSceneQueryResult::Success;
     }
 
     Core::Scene::EPhysicsSceneQueryResult PhysicsModule::ExecuteBatch(Core::Container::Span<const Core::Scene::PhysicsQueryDesc> queries,
@@ -423,6 +619,24 @@ namespace NorvesLib::Modules::Physics
         return m_PublishedBroadphase.AppendOverlapQuery(query,outHits);
     }
 
+    Core::Scene::EPhysicsSceneQueryResult PhysicsModule::GetColliderSurface(
+        Core::Scene::ColliderHandle collider, Core::Scene::SurfaceId& outSurface) const
+    {
+        outSurface = Core::Scene::SurfaceId::Default();
+        const auto readiness = GetReadinessResult();
+        if (readiness != Core::Scene::EPhysicsSceneQueryResult::Success)
+        {
+            return readiness;
+        }
+        const PhysicsShapeProxy* proxy = m_PublishedBroadphase.FindProxy(collider);
+        if (!proxy || !proxy->bHasSurface)
+        {
+            return Core::Scene::EPhysicsSceneQueryResult::NoHit;
+        }
+        outSurface = proxy->Surface;
+        return Core::Scene::EPhysicsSceneQueryResult::Success;
+    }
+
     Core::Scene::EPhysicsSceneQueryResult PhysicsModule::IsAlive(
         Core::Scene::ColliderHandle collider,
         bool& outAlive) const
@@ -455,6 +669,243 @@ namespace NorvesLib::Modules::Physics
         return Core::Scene::EPhysicsSceneQueryResult::Success;
     }
 
+    bool PhysicsModule::IsStaticColliderChunkRegistered(uint64_t key) const
+    {
+        bool bRegistered = m_StaticColliderChunks.find(key) != m_StaticColliderChunks.end();
+        for (const PendingStaticColliderChunkOperation& operation : m_PendingStaticColliderChunkOperations)
+        {
+            if (operation.Key == key)
+            {
+                bRegistered = operation.bRegister;
+            }
+        }
+        return bRegistered;
+    }
+
+    EPhysicsResult PhysicsModule::RegisterStaticColliderChunk(StaticColliderChunkKey key,
+        Core::Container::Span<const StaticColliderDesc> colliders)
+    {
+        if (!IsOwnerThread())
+        {
+            return EPhysicsResult::WrongThread;
+        }
+        if (!m_bInitialized)
+        {
+            return EPhysicsResult::InvalidState;
+        }
+        if (IsStaticColliderChunkRegistered(key.Value))
+        {
+            return EPhysicsResult::Duplicate;
+        }
+        if (colliders.size() != 0 && colliders.data() == nullptr)
+        {
+            return EPhysicsResult::InvalidArgument;
+        }
+
+        PendingStaticColliderChunkOperation operation;
+        operation.Key = key.Value;
+        operation.bRegister = true;
+        operation.Chunk.Proxies.reserve(colliders.size());
+        for (size_t index = 0; index < colliders.size(); ++index)
+        {
+            const StaticColliderDesc& desc = colliders[index];
+            const bool hasSurfaceName = !desc.SurfaceName.empty();
+            if (desc.bTrigger || (hasSurfaceName && !IsValidSurfaceName(desc.SurfaceName)) ||
+                (!hasSurfaceName && desc.bHasSurface && m_Engine != nullptr &&
+                    desc.Surface.Value >= m_Engine->GetSurfaceRegistry().GetSurfaceCount()))
+            {
+                return EPhysicsResult::InvalidArgument;
+            }
+            EPhysicsProxyShape shape;
+            switch (desc.Shape)
+            {
+            case EStaticColliderShape::Sphere:
+                shape = EPhysicsProxyShape::Sphere;
+                break;
+            case EStaticColliderShape::Box:
+                shape = EPhysicsProxyShape::Box;
+                break;
+            case EStaticColliderShape::Capsule:
+                shape = EPhysicsProxyShape::Capsule;
+                if (!std::isfinite(desc.CapsuleHalfHeight) || desc.CapsuleHalfHeight <= 0.0f)
+                {
+                    return EPhysicsResult::InvalidArgument;
+                }
+                break;
+            default:
+                return EPhysicsResult::InvalidArgument;
+            }
+            if ((shape == EPhysicsProxyShape::Sphere || shape == EPhysicsProxyShape::Capsule)
+                && (!std::isfinite(desc.Radius) || desc.Radius <= 0.0f))
+            {
+                return EPhysicsResult::InvalidArgument;
+            }
+            if (shape == EPhysicsProxyShape::Box && (!IsFiniteVector(desc.HalfExtents)
+                || desc.HalfExtents.x <= 0.0f || desc.HalfExtents.y <= 0.0f || desc.HalfExtents.z <= 0.0f))
+            {
+                return EPhysicsResult::InvalidArgument;
+            }
+            PhysicsShapeProxy proxy;
+            if (!BuildColliderWorldShape(shape, desc.Radius, desc.CapsuleHalfHeight, desc.HalfExtents,
+                desc.WorldTransform, Math::Transform(), proxy))
+            {
+                return EPhysicsResult::InvalidArgument;
+            }
+            proxy.Body = Core::Scene::BodyHandle{};
+            proxy.bHasEntity = false;
+            proxy.Layer = desc.Layer;
+            proxy.Mask = desc.Mask;
+            proxy.UserData = desc.UserData;
+            proxy.SurfaceId = desc.SurfaceId;
+            if (hasSurfaceName)
+            {
+                auto& names = operation.Chunk.SurfaceNames;
+                if (names.empty())
+                {
+                    names.resize(colliders.size());
+                }
+                names[index] = desc.SurfaceName;
+                proxy.bHasSurface = true;
+            }
+            else
+            {
+                proxy.Surface = desc.bHasSurface ? desc.Surface : Core::Scene::SurfaceId::Default();
+                proxy.bHasSurface = desc.bHasSurface;
+            }
+            proxy.bTrigger = false;
+            proxy.Mobility = EPhysicsProxyMobility::Static;
+            proxy.bStatic = true;
+            proxy.bHasStaticChunk = true;
+            proxy.StaticChunkKey = key.Value;
+            operation.Chunk.Proxies.push_back(std::move(proxy));
+        }
+        SubmitStaticColliderChunkOperation(operation);
+        return EPhysicsResult::Success;
+    }
+
+    EPhysicsResult PhysicsModule::UnregisterStaticColliderChunk(StaticColliderChunkKey key)
+    {
+        if (!IsOwnerThread())
+        {
+            return EPhysicsResult::WrongThread;
+        }
+        if (!m_bInitialized)
+        {
+            return EPhysicsResult::InvalidState;
+        }
+        if (!IsStaticColliderChunkRegistered(key.Value))
+        {
+            return EPhysicsResult::NotRegistered;
+        }
+        PendingStaticColliderChunkOperation operation;
+        operation.Key = key.Value;
+        SubmitStaticColliderChunkOperation(operation);
+        return EPhysicsResult::Success;
+    }
+
+    void PhysicsModule::SubmitStaticColliderChunkOperation(PendingStaticColliderChunkOperation& operation)
+    {
+        if (m_bFixedTickInProgress || m_bVariableCharacterInProgress || m_bCharacterInputInProgress)
+        {
+            m_PendingStaticColliderChunkOperations.push_back(std::move(operation));
+            return;
+        }
+
+        // 同じ鍵の保留分は、後から来た即時操作で最終状態を置き換える。
+        // 別の鍵の保留分は次のステップの入口まで反映しない。
+        auto& pending = m_PendingStaticColliderChunkOperations;
+        pending.erase(std::remove_if(pending.begin(), pending.end(), [&operation](const auto& previous)
+        {
+            return previous.Key == operation.Key;
+        }), pending.end());
+        if (m_StaticColliderChunks.find(operation.Key) != m_StaticColliderChunks.end())
+        {
+            PendingStaticColliderChunkOperation removal;
+            removal.Key = operation.Key;
+            ApplyStaticColliderChunkOperation(removal);
+        }
+        if (operation.bRegister)
+        {
+            ApplyStaticColliderChunkOperation(operation);
+        }
+        if (m_bHasPublishedSnapshot)
+        {
+            RebuildPublishedSnapshot();
+        }
+    }
+
+    void PhysicsModule::ResolveStaticChunkSurfaces(StaticColliderChunk& chunk) const
+    {
+        for (size_t i = 0; i < chunk.SurfaceNames.size(); ++i)
+        {
+            const auto& name = chunk.SurfaceNames[i];
+            if (!name.empty())
+            {
+                chunk.Proxies[i].Surface = m_Engine ? m_Engine->GetSurfaceRegistry().FindByName(name)
+                    : Core::Scene::SurfaceId::Default();
+            }
+        }
+    }
+
+    void PhysicsModule::ApplyStaticColliderChunkOperation(PendingStaticColliderChunkOperation& operation)
+    {
+        if (!operation.bRegister)
+        {
+            const auto it = m_StaticColliderChunks.find(operation.Key);
+            for (uint32_t index : it->second.SlotIndices)
+            {
+                ReleaseColliderSlot(index);
+            }
+            m_StaticColliderChunks.erase(it);
+            return;
+        }
+
+        StaticColliderChunk& chunk = operation.Chunk;
+        ResolveStaticChunkSurfaces(chunk);
+        chunk.SlotIndices.reserve(chunk.Proxies.size());
+        for (PhysicsShapeProxy& proxy : chunk.Proxies)
+        {
+            uint32_t index;
+            if (!m_FreeColliderSlotIndices.empty())
+            {
+                index = m_FreeColliderSlotIndices.back();
+                m_FreeColliderSlotIndices.pop_back();
+            }
+            else
+            {
+                index = static_cast<uint32_t>(m_ColliderSlots.size());
+                m_ColliderSlots.emplace_back();
+            }
+            ColliderSlot& slot = m_ColliderSlots[index];
+            slot.Component = nullptr;
+            slot.Owner = nullptr;
+            slot.bDetached = true;
+            slot.ChunkKey = operation.Key;
+            slot.bOccupied = true;
+            slot.bActive = true;
+            proxy.Collider = Core::Scene::ColliderHandle{index, slot.Generation};
+            chunk.SlotIndices.push_back(index);
+        }
+        m_StaticColliderChunks.emplace(operation.Key, std::move(chunk));
+    }
+
+    void PhysicsModule::ApplyPendingStaticColliderChunkOperations()
+    {
+        if (m_PendingStaticColliderChunkOperations.empty())
+        {
+            return;
+        }
+        for (PendingStaticColliderChunkOperation& operation : m_PendingStaticColliderChunkOperations)
+        {
+            ApplyStaticColliderChunkOperation(operation);
+        }
+        m_PendingStaticColliderChunkOperations.clear();
+        if (m_bHasPublishedSnapshot)
+        {
+            RebuildPublishedSnapshot();
+        }
+    }
+
     EPhysicsResult PhysicsModule::RegisterCollider(ColliderComponent& component)
     {
         if (!IsOwnerThread())
@@ -463,7 +914,12 @@ namespace NorvesLib::Modules::Physics
         }
         if (component.m_ColliderHandle.IsValid())
         {
-            return ValidateCollider(component);
+            const EPhysicsResult result = ValidateCollider(component);
+            if (result == EPhysicsResult::Success)
+            {
+                ResolveColliderSurface(component);
+            }
+            return result;
         }
 
         Core::Entity* owner = component.GetOwner();
@@ -471,14 +927,11 @@ namespace NorvesLib::Modules::Physics
         {
             return EPhysicsResult::InvalidState;
         }
-        for (const ColliderSlot& slot : m_ColliderSlots)
+        if (m_ColliderSlotByOwner.find(owner) != m_ColliderSlotByOwner.end())
         {
-            if (slot.bOccupied && slot.Owner == owner)
-            {
-                m_LastDiagnostic = EPhysicsDiagnostic::Duplicate;
-                ++m_DuplicateDiagnosticCount;
-                return EPhysicsResult::Duplicate;
-            }
+            m_LastDiagnostic = EPhysicsDiagnostic::Duplicate;
+            ++m_DuplicateDiagnosticCount;
+            return EPhysicsResult::Duplicate;
         }
 
         uint32_t index = 0;
@@ -494,11 +947,15 @@ namespace NorvesLib::Modules::Physics
         }
 
         ColliderSlot& slot = m_ColliderSlots[index];
+        slot.bDetached = false;
+        slot.ChunkKey = 0;
         slot.Component = &component;
         slot.Owner = owner;
         slot.bOccupied = true;
         slot.bActive = false;
+        m_ColliderSlotByOwner.emplace(owner, index);
         component.m_ColliderHandle = Core::Scene::ColliderHandle{index, slot.Generation};
+        ResolveColliderSurface(component);
         return EPhysicsResult::Success;
     }
 
@@ -522,14 +979,11 @@ namespace NorvesLib::Modules::Physics
         {
             return EPhysicsResult::InvalidState;
         }
-        for (const BodySlot& slot : m_BodySlots)
+        if (m_BodySlotByOwner.find(owner) != m_BodySlotByOwner.end())
         {
-            if (slot.bOccupied && slot.Owner == owner)
-            {
-                m_LastDiagnostic = EPhysicsDiagnostic::Duplicate;
-                ++m_DuplicateDiagnosticCount;
-                return EPhysicsResult::Duplicate;
-            }
+            m_LastDiagnostic = EPhysicsDiagnostic::Duplicate;
+            ++m_DuplicateDiagnosticCount;
+            return EPhysicsResult::Duplicate;
         }
 
         uint32_t index = 0;
@@ -549,6 +1003,7 @@ namespace NorvesLib::Modules::Physics
         slot.Owner = owner;
         slot.bOccupied = true;
         slot.bActive = false;
+        m_BodySlotByOwner.emplace(owner, index);
         component.m_BodyHandle = Core::Scene::BodyHandle{index, slot.Generation};
         UpdateRenderInterpolationDefault(slot);
         return EPhysicsResult::Success;
@@ -593,6 +1048,8 @@ namespace NorvesLib::Modules::Physics
         }
 
         component.m_Radius = radius;
+        component.m_HeightField.reset();
+        component.m_bHeightFieldTransformWarning = false;
         component.m_Shape = ColliderComponent::EColliderShape::Sphere;
         component.m_bHasShape = true;
         return EPhysicsResult::Success;
@@ -612,6 +1069,8 @@ namespace NorvesLib::Modules::Physics
         }
 
         component.m_HalfExtents = halfExtents;
+        component.m_HeightField.reset();
+        component.m_bHeightFieldTransformWarning = false;
         component.m_Shape = ColliderComponent::EColliderShape::Box;
         component.m_bHasShape = true;
         return EPhysicsResult::Success;
@@ -631,8 +1090,101 @@ namespace NorvesLib::Modules::Physics
 
         component.m_Radius = radius;
         component.m_CapsuleHalfHeight = halfHeight;
+        component.m_HeightField.reset();
+        component.m_bHeightFieldTransformWarning = false;
         component.m_Shape = ColliderComponent::EColliderShape::Capsule;
         component.m_bHasShape = true;
+        return EPhysicsResult::Success;
+    }
+
+    EPhysicsResult PhysicsModule::SetColliderHeightField(ColliderComponent& component,
+        Core::Container::TSharedPtr<const Core::Rendering::Terrain::TerrainHeightField> heightField)
+    {
+        const EPhysicsResult result = ValidateCollider(component);
+        if (result != EPhysicsResult::Success)
+        {
+            return result;
+        }
+
+        Math::AABB bounds;
+        if (!Core::Container::IsValid(heightField) || !heightField->IsGrid() || !heightField->GetBounds(bounds))
+        {
+            return EPhysicsResult::InvalidArgument;
+        }
+
+        const ColliderSlot& slot = m_ColliderSlots[component.m_ColliderHandle.Index];
+        PhysicsShapeProxy candidate;
+        if (!BuildHeightFieldWorldShape(heightField, GetFreshWorldTransform(*slot.Owner), component.m_LocalPose, candidate))
+        {
+            WarnHeightFieldTransformRejected(*slot.Owner);
+            return EPhysicsResult::InvalidArgument;
+        }
+
+        component.m_HeightField = std::move(heightField);
+        component.m_Shape = ColliderComponent::EColliderShape::HeightField;
+        component.m_bHasShape = true;
+        component.m_bHeightFieldTransformWarning = false;
+        return EPhysicsResult::Success;
+    }
+
+    EPhysicsResult PhysicsModule::SetColliderSurface(ColliderComponent& component, Core::Container::StringView name)
+    {
+        const EPhysicsResult result = ValidateCollider(component);
+        if (result != EPhysicsResult::Success)
+        {
+            return result;
+        }
+        if (!name.empty() && !IsValidSurfaceName(name))
+        {
+            return EPhysicsResult::InvalidArgument;
+        }
+
+        component.SurfaceName.Get() = Core::Container::String(name);
+        ResolveColliderSurface(component);
+        return EPhysicsResult::Success;
+    }
+
+    void PhysicsModule::ResolveColliderSurface(ColliderComponent& component) const
+    {
+        const auto& name = component.SurfaceName.Get();
+        component.m_Surface = m_Engine && !name.empty()
+            ? m_Engine->GetSurfaceRegistry().FindByName(name)
+            : Core::Scene::SurfaceId::Default();
+    }
+
+    void PhysicsModule::RefreshColliderSurfaces()
+    {
+        if (!m_Engine)
+        {
+            return;
+        }
+        const uint64_t revision = m_Engine->GetSurfaceRegistry().GetRevision();
+        if (revision == m_SurfaceRegistryRevision)
+        {
+            return;
+        }
+        for (const ColliderSlot& slot : m_ColliderSlots)
+        {
+            if (slot.bOccupied && !slot.bDetached && slot.Component)
+            {
+                ResolveColliderSurface(*slot.Component);
+            }
+        }
+        for (auto& entry : m_StaticColliderChunks)
+        {
+            ResolveStaticChunkSurfaces(entry.second);
+        }
+        m_SurfaceRegistryRevision = revision;
+    }
+
+    EPhysicsResult PhysicsModule::SetColliderSurfaceId(ColliderComponent& component, uint8_t surfaceId)
+    {
+        const EPhysicsResult result = ValidateCollider(component);
+        if (result != EPhysicsResult::Success)
+        {
+            return result;
+        }
+        component.m_SurfaceId = surfaceId;
         return EPhysicsResult::Success;
     }
 
@@ -649,24 +1201,38 @@ namespace NorvesLib::Modules::Physics
             return EPhysicsResult::InvalidArgument;
         if (component.m_bHasShape)
         {
-            EPhysicsProxyShape shape;
+            EPhysicsProxyShape shape = EPhysicsProxyShape::Sphere;
+            bool bPrimitiveShape = false;
+            PhysicsShapeProxy candidate;
             switch (component.m_Shape)
             {
             case ColliderComponent::EColliderShape::Sphere:
                 shape = EPhysicsProxyShape::Sphere;
+                bPrimitiveShape = true;
                 break;
             case ColliderComponent::EColliderShape::Box:
                 shape = EPhysicsProxyShape::Box;
+                bPrimitiveShape = true;
                 break;
             case ColliderComponent::EColliderShape::Capsule:
                 shape = EPhysicsProxyShape::Capsule;
+                bPrimitiveShape = true;
                 break;
-            default:
+            case ColliderComponent::EColliderShape::HeightField:
+                if (!BuildHeightFieldWorldShape(component.m_HeightField, owner, prepared, candidate))
+                {
+                    return EPhysicsResult::InvalidArgument;
+                }
+                break;
+            case ColliderComponent::EColliderShape::None:
                 return EPhysicsResult::InvalidState;
             }
-            PhysicsShapeProxy candidate;
-            if (!BuildColliderWorldShape(shape, component.m_Radius, component.m_CapsuleHalfHeight,
-                                         component.m_HalfExtents, owner, prepared, candidate))
+            if (!bPrimitiveShape && component.m_Shape != ColliderComponent::EColliderShape::HeightField)
+            {
+                return EPhysicsResult::InvalidState;
+            }
+            if (bPrimitiveShape && !BuildColliderWorldShape(shape, component.m_Radius, component.m_CapsuleHalfHeight,
+                                                            component.m_HalfExtents, owner, prepared, candidate))
                 return EPhysicsResult::InvalidArgument;
         }
         component.m_LocalPose = prepared;
@@ -838,7 +1404,7 @@ namespace NorvesLib::Modules::Physics
         }
 
         const ColliderSlot& slot = m_ColliderSlots[handle.Index];
-        return slot.bOccupied && slot.Generation == handle.Generation && slot.Component == &component
+        return slot.bOccupied && !slot.bDetached && slot.Generation == handle.Generation && slot.Component == &component
             ? EPhysicsResult::Success
             : EPhysicsResult::NotRegistered;
     }
@@ -859,6 +1425,44 @@ namespace NorvesLib::Modules::Physics
         return slot.bOccupied && slot.Generation == handle.Generation && slot.Component == &component
             ? EPhysicsResult::Success
             : EPhysicsResult::NotRegistered;
+    }
+
+    bool PhysicsModule::HasBodyStepStartPosition(const RigidBodyComponent& component) const
+    {
+        return ValidateRigidBody(component) == EPhysicsResult::Success
+            && m_BodySlots[component.m_BodyHandle.Index].bHadPreStepSnapshot;
+    }
+
+    bool PhysicsModule::GetBodyColliderWorldSphere(const RigidBodyComponent& component, const Math::Transform& ownerTransform,
+                                                   Math::Vector3& outCenter, float& outRadius) const
+    {
+        if (ValidateRigidBody(component) != EPhysicsResult::Success)
+        {
+            return false;
+        }
+        const auto& body = m_BodySlots[component.m_BodyHandle.Index];
+        const auto it = m_ColliderSlotByOwner.find(body.Owner);
+        if (it == m_ColliderSlotByOwner.end())
+        {
+            return false;
+        }
+        const auto& slot = m_ColliderSlots[it->second];
+        const auto* collider = slot.Component;
+        if (slot.bDetached || !slot.bOccupied || slot.Owner != body.Owner || !collider ||
+            collider->HasFlag(Core::OF_PendingDestroy) || !collider->m_bHasShape ||
+            collider->m_Shape != ColliderComponent::EColliderShape::Sphere)
+        {
+            return false;
+        }
+        PhysicsShapeProxy proxy{};
+        if (!BuildColliderWorldShape(EPhysicsProxyShape::Sphere, collider->m_Radius, collider->m_CapsuleHalfHeight,
+                                     collider->m_HalfExtents, ownerTransform, collider->m_LocalPose, proxy))
+        {
+            return false;
+        }
+        outCenter = proxy.Sphere.Center;
+        outRadius = proxy.Sphere.Radius;
+        return true;
     }
 
     uint32_t PhysicsModule::GetCallbackCount(const ColliderComponent& component) const
@@ -914,13 +1518,34 @@ namespace NorvesLib::Modules::Physics
 
     bool PhysicsModule::IsBodyLifecycleActive(const BodySlot& body) const
     {
-        return body.bOccupied
+        if (!(body.bOccupied
             && body.Component != nullptr
             && body.Owner != nullptr
             && body.Component->IsActive()
-            && body.Owner->IsActive()
-            && !body.Component->HasFlag(Core::OF_PendingDestroy)
-            && !body.Owner->IsPendingDestroy();
+            && body.Owner->IsActiveInHierarchy()
+            && !body.Component->HasFlag(Core::OF_PendingDestroy)))
+        {
+            return false;
+        }
+
+        const ColliderComponent* collider = body.Owner->GetComponent<ColliderComponent>();
+        const ColliderSlot* slot = collider ? FindColliderSlot(collider->m_ColliderHandle) : nullptr;
+        if (collider != nullptr && (slot == nullptr || slot->Component != collider || slot->Owner != body.Owner))
+        {
+            collider = nullptr;
+            const auto it = m_ColliderSlotByOwner.find(body.Owner);
+            if (it != m_ColliderSlotByOwner.end())
+            {
+                const ColliderSlot& candidate = m_ColliderSlots[it->second];
+                if (candidate.bOccupied && candidate.Owner == body.Owner)
+                {
+                    collider = candidate.Component;
+                }
+            }
+        }
+        // 登録された高さ場を持つ所有者は、剛体の速度や重力では動かさない。
+        return !(collider != nullptr && collider->IsActive() && !collider->HasFlag(Core::OF_PendingDestroy)
+            && collider->m_bHasShape && collider->m_Shape == ColliderComponent::EColliderShape::HeightField);
     }
 
     void PhysicsModule::DiscardBodyStepState(BodySlot& body)
@@ -932,11 +1557,16 @@ namespace NorvesLib::Modules::Physics
 
     bool PhysicsModule::IsColliderLifecycleActive(const ColliderSlot& collider) const
     {
+        if (collider.bDetached)
+        {
+            return collider.bOccupied;
+        }
         return collider.bOccupied && collider.Component != nullptr && collider.Owner != nullptr
             && collider.Component->m_bHasShape
-            && collider.Component->IsActive() && collider.Owner->IsActive()
-            && !collider.Component->HasFlag(Core::OF_PendingDestroy) && !collider.Owner->IsPendingDestroy()
-            && IsFiniteTransform(GetFreshWorldTransform(*collider.Owner));
+            && collider.Component->IsActive() && collider.Owner->IsActiveInHierarchy()
+            && !collider.Component->HasFlag(Core::OF_PendingDestroy)
+            && (collider.Component->m_Shape == ColliderComponent::EColliderShape::HeightField
+                || IsFiniteTransform(GetFreshWorldTransform(*collider.Owner)));
     }
 
     void PhysicsModule::UpdateRenderInterpolationDefault(BodySlot& body)
@@ -978,17 +1608,43 @@ namespace NorvesLib::Modules::Physics
                 DiscardBodyStepState(body);
                 continue;
             }
-            for (const ColliderSlot& collider : m_ColliderSlots)
+            const auto it = m_ColliderSlotByOwner.find(body.Owner);
+            if (it != m_ColliderSlotByOwner.end())
             {
+                const ColliderSlot& collider = m_ColliderSlots[it->second];
                 if (collider.bOccupied && collider.Owner == body.Owner && collider.bActive)
                 {
                     body.bActive = true;
-                    break;
                 }
             }
             if (!body.bActive)
             {
                 DiscardBodyStepState(body);
+            }
+        }
+    }
+
+    // Kinematic の剛体は、物理で有効でない歩も、開始位置の控えがあれば移動量 / dt、なければ 0 を速度にする。
+    // 照合で控えを捨てる前に、すべての Kinematic の剛体の速度をここで決める。
+    // 物理で有効な剛体は、IntegrateDynamics が同じ式で求め直す。
+    void PhysicsModule::UpdateKinematicVelocities(float fixedDeltaTime)
+    {
+        for (BodySlot& body : m_BodySlots)
+        {
+            if (!body.bOccupied || !body.Component || !body.Owner
+                || body.Component->m_BodyType != EPhysicsBodyType::Kinematic)
+            {
+                continue;
+            }
+
+            if (body.bHadPreStepSnapshot)
+            {
+                body.Component->m_LinearVelocity =
+                    (GetFreshWorldTransform(*body.Owner).position - body.PreStepPosition) / fixedDeltaTime;
+            }
+            else
+            {
+                body.Component->m_LinearVelocity = Math::Vector3();
             }
         }
     }
@@ -1011,6 +1667,7 @@ namespace NorvesLib::Modules::Physics
 
             if (body.Component->m_BodyType == EPhysicsBodyType::Kinematic)
             {
+                // 物理で有効な剛体は積分時の位置で求め直し、先に積分した親の移動を含む従来の速度を保つ。
                 if (body.bHadPreStepSnapshot)
                 {
                     body.Component->m_LinearVelocity =
@@ -1043,22 +1700,10 @@ namespace NorvesLib::Modules::Physics
     void PhysicsModule::ResolveContacts(float /*fixedDeltaTime*/)
     {
         m_CurrentTriggerPairs.clear();
-        const Core::Container::VariableArray<PhysicsShapeProxy>& proxies = m_WorkingBroadphase.GetProxies();
         for (const PhysicsCandidatePair& candidate : m_WorkingBroadphase.GetCandidatePairs())
         {
-            const PhysicsShapeProxy* firstProxy = nullptr;
-            const PhysicsShapeProxy* secondProxy = nullptr;
-            for (const PhysicsShapeProxy& proxy : proxies)
-            {
-                if (proxy.Collider == candidate.First)
-                {
-                    firstProxy = &proxy;
-                }
-                else if (proxy.Collider == candidate.Second)
-                {
-                    secondProxy = &proxy;
-                }
-            }
+            const PhysicsShapeProxy* firstProxy = m_WorkingBroadphase.GetPairProxy(candidate.FirstProxyIndex, candidate.First);
+            const PhysicsShapeProxy* secondProxy = m_WorkingBroadphase.GetPairProxy(candidate.SecondProxyIndex, candidate.Second);
             if (!firstProxy || !secondProxy)
             {
                 continue;
@@ -1070,6 +1715,7 @@ namespace NorvesLib::Modules::Physics
             }
 
             Math::GeometryContact contact;
+            m_WorkingBroadphase.RecordNarrowPhaseTest();
             if (!PhysicsBroadphase::ComputeContact(*firstProxy, *secondProxy, contact))
             {
                 continue;
@@ -1081,9 +1727,11 @@ namespace NorvesLib::Modules::Physics
             {
                 continue;
             }
-            if (firstCollider->Component->m_bTrigger || secondCollider->Component->m_bTrigger)
+            if ((!firstCollider->bDetached && firstCollider->Component->m_bTrigger)
+                || (!secondCollider->bDetached && secondCollider->Component->m_bTrigger))
             {
-                m_CurrentTriggerPairs.push_back(TriggerPairState{candidate.First, candidate.Second, contact});
+                m_CurrentTriggerPairs.push_back(TriggerPairState{
+                    candidate.First, candidate.Second, contact, firstProxy->Surface, secondProxy->Surface});
                 continue;
             }
 
@@ -1145,7 +1793,9 @@ namespace NorvesLib::Modules::Physics
                     candidate.First,
                     candidate.Second,
                     contact,
-                    normalImpulse});
+                    normalImpulse,
+                    firstProxy->Surface,
+                    secondProxy->Surface});
             }
         }
     }
@@ -1170,7 +1820,9 @@ namespace NorvesLib::Modules::Physics
                     current.First,
                     current.Second,
                     current.Contact,
-                    0.0f});
+                    0.0f,
+                    current.FirstSurface,
+                    current.SecondSurface});
             }
         }
         for (const TriggerPairState& previous : m_PreviousTriggerPairs)
@@ -1186,6 +1838,8 @@ namespace NorvesLib::Modules::Physics
             }
             if (!bIsPresent)
             {
+                const PhysicsShapeProxy* first = m_WorkingBroadphase.FindProxy(previous.First);
+                const PhysicsShapeProxy* second = m_WorkingBroadphase.FindProxy(previous.Second);
                 Math::GeometryContact contact = previous.Contact;
                 contact.Depth = 0.0f;
                 m_PendingEvents.push_back(PendingPhysicsEvent{
@@ -1193,7 +1847,9 @@ namespace NorvesLib::Modules::Physics
                     previous.First,
                     previous.Second,
                     contact,
-                    0.0f});
+                    0.0f,
+                    first ? first->Surface : previous.FirstSurface,
+                    second ? second->Surface : previous.SecondSurface});
             }
         }
         m_PreviousTriggerPairs = m_CurrentTriggerPairs;
@@ -1220,12 +1876,12 @@ namespace NorvesLib::Modules::Physics
                 const Core::Scene::ColliderHandle otherHandle = receiverIndex == 0 ? pending.Second : pending.First;
                 ColliderSlot* self = FindColliderSlot(selfHandle);
                 ColliderSlot* other = FindColliderSlot(otherHandle);
-                if (!self || !self->bActive || self->Owner->IsPendingDestroy())
+                if (!self || self->bDetached || !self->bActive || self->Owner->IsPendingDestroy())
                 {
                     continue;
                 }
                 if (pending.Type != EPhysicsEventType::OverlapEnd
-                    && (!other || !other->bActive || other->Owner->IsPendingDestroy()))
+                    && (!other || !other->bActive || (!other->bDetached && other->Owner->IsPendingDestroy())))
                 {
                     continue;
                 }
@@ -1235,6 +1891,8 @@ namespace NorvesLib::Modules::Physics
                 receiver.OtherHandle = otherHandle;
                 receiver.Event.Self = selfHandle;
                 receiver.Event.Other = otherHandle;
+                receiver.Event.SelfSurface = receiverIndex == 0 ? pending.FirstSurface : pending.SecondSurface;
+                receiver.Event.OtherSurface = receiverIndex == 0 ? pending.SecondSurface : pending.FirstSurface;
                 receiver.Event.Contact = pending.Contact;
                 receiver.Event.NormalImpulse = pending.NormalImpulse;
                 if (receiverIndex != 0)
@@ -1272,12 +1930,12 @@ namespace NorvesLib::Modules::Physics
                 {
                     ColliderSlot* self = FindColliderSlot(receiver.SelfHandle);
                     ColliderSlot* other = FindColliderSlot(receiver.OtherHandle);
-                    if (!self || !self->bActive || self->Owner->IsPendingDestroy())
+                    if (!self || self->bDetached || !self->bActive || self->Owner->IsPendingDestroy())
                     {
                         break;
                     }
                     if (pending.Type != EPhysicsEventType::OverlapEnd
-                        && (!other || !other->bActive || other->Owner->IsPendingDestroy()))
+                        && (!other || !other->bActive || (!other->bDetached && other->Owner->IsPendingDestroy())))
                     {
                         break;
                     }
@@ -1292,6 +1950,7 @@ namespace NorvesLib::Modules::Physics
 
     void PhysicsModule::PublishSnapshot()
     {
+        m_PublishedBroadphase.ShareStaticTreeFrom(m_WorkingBroadphase);
         BuildBroadphase(m_PublishedBroadphase);
         if (m_PublishedSnapshotSequence != UINT64_MAX)
         {
@@ -1299,12 +1958,44 @@ namespace NorvesLib::Modules::Physics
         }
     }
 
+    EPhysicsProxyMobility PhysicsModule::DetermineProxyMobility(const PhysicsShapeProxy& proxy) const
+    {
+        // ResolveContacts が接触を解く組（一方が Dynamic）と trigger の組だけを残すための分類。
+        if (proxy.bTrigger)
+        {
+            return EPhysicsProxyMobility::Trigger;
+        }
+        if (proxy.Body.IsValid())
+        {
+            const EPhysicsBodyType bodyType = m_BodySlots[proxy.Body.Index].Component->m_BodyType;
+            if (bodyType == EPhysicsBodyType::Dynamic)
+            {
+                return EPhysicsProxyMobility::Dynamic;
+            }
+            if (bodyType == EPhysicsBodyType::Kinematic)
+            {
+                return EPhysicsProxyMobility::Kinematic;
+            }
+        }
+        return EPhysicsProxyMobility::Static;
+    }
+
     void PhysicsModule::BuildBroadphase(PhysicsBroadphase& outBroadphase, bool bRefreshLifecycle) const
     {
+        const auto isProxyStatic = [this](const PhysicsShapeProxy& proxy)
+        {
+            if (!proxy.Body.IsValid())
+            {
+                return true;
+            }
+            const EPhysicsBodyType bodyType = m_BodySlots[proxy.Body.Index].Component->m_BodyType;
+            return bodyType != EPhysicsBodyType::Dynamic && bodyType != EPhysicsBodyType::Kinematic;
+        };
+
         Core::Container::VariableArray<PhysicsShapeProxy> proxies;
         for (const ColliderSlot& slot : m_ColliderSlots)
         {
-            if (!slot.bOccupied || (bRefreshLifecycle ? !IsColliderLifecycleActive(slot) : !slot.bActive))
+            if (slot.bDetached || !slot.bOccupied || (bRefreshLifecycle ? !IsColliderLifecycleActive(slot) : !slot.bActive))
             {
                 continue;
             }
@@ -1312,38 +2003,89 @@ namespace NorvesLib::Modules::Physics
             const Math::Transform transform = GetFreshWorldTransform(*slot.Owner);
             PhysicsShapeProxy proxy;
             proxy.Collider = slot.Component->m_ColliderHandle;
-            proxy.Body = FindBodyHandle(*slot.Owner, bRefreshLifecycle);
             proxy.Entity = slot.Owner->GetEntityHandle();
             proxy.bHasEntity = proxy.Entity.IsValid();
             proxy.Layer = slot.Component->m_CollisionLayer;
             proxy.Mask = slot.Component->m_CollisionMask;
             proxy.UserData = slot.Component->m_UserData;
             proxy.bTrigger = slot.Component->m_bTrigger;
-            EPhysicsProxyShape shape;
+            proxy.SurfaceId = slot.Component->m_SurfaceId;
+            proxy.Surface = slot.Component->m_Surface;
+            proxy.bHasSurface = !slot.Component->SurfaceName.Get().empty();
+            EPhysicsProxyShape shape = EPhysicsProxyShape::Sphere;
+            bool bPrimitiveShape = false;
             switch (slot.Component->m_Shape)
             {
             case ColliderComponent::EColliderShape::Sphere:
                 shape = EPhysicsProxyShape::Sphere;
+                bPrimitiveShape = true;
                 break;
             case ColliderComponent::EColliderShape::Box:
                 shape = EPhysicsProxyShape::Box;
+                bPrimitiveShape = true;
                 break;
             case ColliderComponent::EColliderShape::Capsule:
                 shape = EPhysicsProxyShape::Capsule;
+                bPrimitiveShape = true;
                 break;
-            default:
+            case ColliderComponent::EColliderShape::HeightField:
+                if (!BuildHeightFieldWorldShape(slot.Component->m_HeightField, transform, slot.Component->m_LocalPose, proxy))
+                {
+                    if (!slot.Component->m_bHeightFieldTransformWarning)
+                    {
+                        WarnHeightFieldTransformRejected(*slot.Owner);
+                        slot.Component->m_bHeightFieldTransformWarning = true;
+                    }
+                    continue;
+                }
+                slot.Component->m_bHeightFieldTransformWarning = false;
+                proxy.TileResidency = m_Engine ? m_Engine->GetTerrainSystem().GetTileResidency() : nullptr;
+                proxy.Mobility = DetermineProxyMobility(proxy);
+                proxy.bStatic = isProxyStatic(proxy);
+                proxies.push_back(proxy);
+                continue;
+            case ColliderComponent::EColliderShape::None:
                 continue;
             }
+            if (!bPrimitiveShape)
+            {
+                continue;
+            }
+            proxy.Body = FindBodyHandle(*slot.Owner, bRefreshLifecycle);
+            proxy.Mobility = DetermineProxyMobility(proxy);
+            proxy.bStatic = isProxyStatic(proxy);
             if (!BuildColliderWorldShape(shape, slot.Component->m_Radius, slot.Component->m_CapsuleHalfHeight,
                                          slot.Component->m_HalfExtents, transform, slot.Component->m_LocalPose, proxy))
                 continue;
             proxies.push_back(proxy);
+        }
+        Core::Container::VariableArray<uint64_t> chunkKeys;
+        chunkKeys.reserve(m_StaticColliderChunks.size());
+        for (const auto& entry : m_StaticColliderChunks)
+        {
+            chunkKeys.push_back(entry.first);
+        }
+        std::sort(chunkKeys.begin(), chunkKeys.end());
+        for (uint64_t key : chunkKeys)
+        {
+            const auto& chunk = m_StaticColliderChunks.at(key);
+            proxies.insert(proxies.end(), chunk.Proxies.begin(), chunk.Proxies.end());
         }
         outBroadphase.SetProxies(std::move(proxies));
     }
 
     void PhysicsModule::ResetTransientState()
     {
+        m_PendingStaticColliderChunkOperations.clear();
+        for (const auto& entry : m_StaticColliderChunks)
+        {
+            for (uint32_t index : entry.second.SlotIndices)
+            {
+                ReleaseColliderSlot(index);
+            }
+        }
+        m_StaticColliderChunks.clear();
+        m_ScatterColliderBinding.Reset();
         for (BodySlot& body : m_BodySlots)
         {
             if (body.bOccupied && body.Owner)
@@ -1371,6 +2113,8 @@ namespace NorvesLib::Modules::Physics
         m_LastDiagnostic = EPhysicsDiagnostic::None;
         m_bHasPublishedSnapshot = false;
         m_PublishedSnapshotSequence = 0;
+        // 読み込み前の登録簿も改訂番号 0 を持つため、再初期化直後は未解決として扱う。
+        m_SurfaceRegistryRevision = UINT64_MAX;
     }
 
     Math::Transform PhysicsModule::GetFreshWorldTransform(const Core::Entity& entity) const
@@ -1386,20 +2130,20 @@ namespace NorvesLib::Modules::Physics
 
     Core::Scene::BodyHandle PhysicsModule::FindBodyHandle(const Core::Entity& owner, bool bRefreshLifecycle) const
     {
-        for (const BodySlot& slot : m_BodySlots)
+        const auto it = m_BodySlotByOwner.find(&owner);
+        if (it == m_BodySlotByOwner.end())
         {
-            if (!slot.bOccupied || slot.Owner != &owner)
-            {
-                continue;
-            }
-            // refreshでは当該ownerの有効colliderが既に確認済み。simulation cacheは書き換えない。
-            const bool bActive = bRefreshLifecycle
-                ? IsBodyLifecycleActive(slot) && !(slot.Component->m_BodyType == EPhysicsBodyType::Dynamic && owner.GetParentEntity() != nullptr)
-                : slot.bActive;
-            if (bActive)
-            {
-                return slot.Component->m_BodyHandle;
-            }
+            return Core::Scene::BodyHandle{};
+        }
+
+        const BodySlot& slot = m_BodySlots[it->second];
+        // refreshでは当該ownerの有効colliderが既に確認済み。simulation cacheは書き換えない。
+        const bool bActive = bRefreshLifecycle
+            ? IsBodyLifecycleActive(slot) && !(slot.Component->m_BodyType == EPhysicsBodyType::Dynamic && owner.GetParentEntity() != nullptr)
+            : slot.bActive;
+        if (bActive)
+        {
+            return slot.Component->m_BodyHandle;
         }
         return Core::Scene::BodyHandle{};
     }
@@ -1448,11 +2192,20 @@ namespace NorvesLib::Modules::Physics
     void PhysicsModule::ReleaseColliderSlot(uint32_t index)
     {
         ColliderSlot& slot = m_ColliderSlots[index];
-        if (slot.Owner)
+        if (!slot.bDetached && slot.Owner)
         {
             if (auto* character = slot.Owner->GetComponent<CharacterBodyComponent>())
+            {
                 character->ResetMotion(true);
+            }
+            const auto it = m_ColliderSlotByOwner.find(slot.Owner);
+            if (it != m_ColliderSlotByOwner.end() && it->second == index)
+            {
+                m_ColliderSlotByOwner.erase(it);
+            }
         }
+        slot.bDetached = false;
+        slot.ChunkKey = 0;
         slot.Component = nullptr;
         slot.Owner = nullptr;
         slot.bOccupied = false;
@@ -1474,6 +2227,11 @@ namespace NorvesLib::Modules::Physics
             slot.Owner->SetDefaultRenderInterpolationEnabled(false);
             if (auto* character = slot.Owner->GetComponent<CharacterBodyComponent>())
                 character->ResetMotion(true);
+        }
+        const auto it = m_BodySlotByOwner.find(slot.Owner);
+        if (it != m_BodySlotByOwner.end() && it->second == index)
+        {
+            m_BodySlotByOwner.erase(it);
         }
         slot.Component = nullptr;
         slot.Owner = nullptr;

@@ -1,5 +1,8 @@
 ﻿#version 450
 
+#include "Common/DepthConvention.glsl"
+#include "Common/VelocityEncoding.glsl"
+
 // TAA の解決。ジッタを掛けて描いた SceneColor の画素に、前のフレームの履歴を混ぜる。
 // 1. 3×3 の近傍の色（YCoCg）から平均と標準偏差を求め、最も手前の画素を探す。
 // 2. その画素の動きで履歴を再投影し、平均 ± gamma × 標準偏差の箱の中心へ向けてクリップする
@@ -9,15 +12,22 @@
 // 3. 現在の色と履歴を 1/(1 + 輝度) の重みで混ぜ、明るい画素のちらつきを抑える。
 //    再投影が画素の間に落ちる（動きの端数がある）ほど、補間で落ちる細部が積もるので現在の色の割合を上げる。
 // 履歴が無いときと、再投影が画面の外に出たときは現在の色をそのまま使う。
+// 近傍で選んだ画素または中心画素が履歴なしの印を持つときも、現在の色をそのまま使う。
 // ジッタは前のカメラにも同じ量を掛けてあるので、velocity と再投影にはジッタが入らない。
+// 現在のリアクティブでクリップの箱を広げ、減衰させた履歴のリアクティブとともに現在の色の割合を上げる。
+// R8 の専用の履歴にリアクティブを持ち越し、半透明・粒子が去った後の残像も抑える。
+// リアクティブが 0 のときは追加の RGB 演算を飛ばし、従来の計算順を保つ。
 
 layout(location = 0) in vec2 fragUV;
 layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outReactive;
 
 layout(set = 0, binding = 0) uniform sampler2D sceneColorTexture;
 layout(set = 0, binding = 1) uniform sampler2D historyTexture;
 layout(set = 0, binding = 2) uniform sampler2D velocityTexture;
 layout(set = 0, binding = 3) uniform sampler2D sceneDepthTexture;
+layout(set = 0, binding = 5) uniform sampler2D reactiveTexture;
+layout(set = 0, binding = 6) uniform sampler2D reactiveHistoryTexture;
 
 layout(std140, set = 0, binding = 4) uniform TemporalAAParams
 {
@@ -30,6 +40,7 @@ layout(std140, set = 0, binding = 4) uniform TemporalAAParams
     vec4 jitter;                     // xy: ジッタ（画素）
     vec4 reprojection;               // x: 履歴の補間の 3 次の鋭さ（Keys の −a。0.5 が Catmull-Rom、既定 1）、
                                      // y: 補間で最もぼける画素（端数 0.5）の現在の色の割合
+    vec4 reactive;                   // x: 箱を広げる係数、y: 持ち越しの減衰
 } params;
 
 // RGBA16F の上限。非有限値や溢れた値が履歴へ残り続けないように切る。
@@ -97,12 +108,12 @@ vec3 SampleHistoryCubic(vec2 uv, out vec2 fraction)
 }
 
 // 画素が前のカメラから今のカメラへ動いた量（currentUV - previousUV）。深度から位置を戻して投影する。
-// 空（深度1）は無限遠の方向を投影する。投影できなければ0。
+// 空（クリア値の深度）は無限遠の方向を投影する。投影できなければ0。
 vec2 CameraMotion(ivec2 texel, float depth)
 {
     vec2 ndc = (vec2(texel) + 0.5) * params.imageSize.zw * 2.0 - 1.0;
-    bool bSky = depth >= 1.0;
-    vec4 world = params.inverseViewProjection * vec4(ndc, bSky ? 1.0 : depth, 1.0);
+    bool bSky = IsBackgroundDepth(depth);
+    vec4 world = params.inverseViewProjection * vec4(ndc, bSky ? kDepthClear : depth, 1.0);
     if (abs(world.w) <= 1.0e-12)
     {
         return vec2(0.0);
@@ -125,7 +136,7 @@ vec2 SanitizeMotion(vec2 motion)
 // 画素を履歴の位置へ戻す動き（currentUV - historyUV）。空は velocity を書かないのでカメラの動きから求める。
 vec2 PixelHistoryMotion(ivec2 texel, float depth)
 {
-    if (depth >= 1.0)
+    if (IsBackgroundDepth(depth))
     {
         return SanitizeMotion(CameraMotion(texel, depth));
     }
@@ -140,8 +151,8 @@ void main()
     vec3 current = vec3(0.0);
     vec3 moment1 = vec3(0.0);
     vec3 moment2 = vec3(0.0);
-    float closestDepth = 2.0;
-    ivec2 closestTexel = center;
+    float closestDepth = kDepthClear;
+    ivec2 closestTexel = clamp(center + ivec2(-1, -1), ivec2(0), size - 1);
     for (int y = -1; y <= 1; ++y)
     {
         for (int x = -1; x <= 1; ++x)
@@ -156,7 +167,7 @@ void main()
                 current = color;
             }
             float depth = texelFetch(sceneDepthTexture, texel, 0).r;
-            if (depth < closestDepth)
+            if (IsCloserDepth(depth, closestDepth))
             {
                 closestDepth = depth;
                 closestTexel = texel;
@@ -166,9 +177,21 @@ void main()
 
     // 不透明度は現在の画素のものを保つ。
     float currentAlpha = texelFetch(sceneColorTexture, center, 0).a;
+    float rCur = texelFetch(reactiveTexture, min(center, textureSize(reactiveTexture, 0) - 1), 0).r;
     if (params.cameraPositionAndHistory.w < 0.5)
     {
         outColor = vec4(current, currentAlpha);
+        outReactive = vec4(rCur, 0.0, 0.0, 0.0);
+        return;
+    }
+
+    // 前のフレームでカメラの背後・near 面の近くだった画素は再投影できる履歴が無いので、今の色だけを使う。
+    float centerDepth = texelFetch(sceneDepthTexture, center, 0).r;
+    if ((!IsBackgroundDepth(closestDepth) && VelocityIsNoHistory(texelFetch(velocityTexture, closestTexel, 0).xy)) ||
+        (!IsBackgroundDepth(centerDepth) && VelocityIsNoHistory(texelFetch(velocityTexture, center, 0).xy)))
+    {
+        outColor = vec4(current, currentAlpha);
+        outReactive = vec4(rCur, 0.0, 0.0, 0.0);
         return;
     }
 
@@ -177,15 +200,30 @@ void main()
     if (any(lessThan(previousUV, vec2(0.0))) || any(greaterThan(previousUV, vec2(1.0))))
     {
         outColor = vec4(current, currentAlpha);
+        outReactive = vec4(rCur, 0.0, 0.0, 0.0);
         return;
     }
+
+    float storedReactive = texture(reactiveHistoryTexture, previousUV).r;
+    // R8 へ書き戻すと丸めで小さい値が減らなくなるので、減衰に加えて 1 フレームに少なくとも 1/255 は減らす
+    float rPrev = max(min(storedReactive * params.reactive.y, storedReactive - 1.0 / 255.0), 0.0);
+    float r = clamp(max(rCur, rPrev), 0.0, 1.0);
 
     vec2 fraction;
     vec3 history = SanitizeColor(SampleHistoryCubic(previousUV, fraction) * params.blend.y);
 
     vec3 mean = moment1 / 9.0;
     vec3 sigma = sqrt(max(moment2 / 9.0 - mean * mean, vec3(0.0)));
-    vec3 clipped = YCoCgToRgb(ClipToBox(RgbToYCoCg(history), mean, params.blend.z * sigma));
+    vec3 clipped;
+    if (rCur > 0.0)
+    {
+        clipped = YCoCgToRgb(ClipToBox(RgbToYCoCg(history), mean,
+                                      (params.blend.z * sigma) * (1.0 + params.reactive.x * rCur)));
+    }
+    else
+    {
+        clipped = YCoCgToRgb(ClipToBox(RgbToYCoCg(history), mean, params.blend.z * sigma));
+    }
     history = max(clipped, vec3(0.0));
 
     float currentLuma = dot(current, vec3(0.2126, 0.7152, 0.0722));
@@ -195,8 +233,13 @@ void main()
     vec2 spread = 4.0 * fraction * (1.0 - fraction);
     float resampleBlur = clamp(spread.x + spread.y, 0.0, 1.0);
     float currentFraction = mix(params.blend.x, max(params.reprojection.y, params.blend.x), resampleBlur);
+    if (r > 0.0)
+    {
+        currentFraction = mix(currentFraction, 1.0, r);
+    }
     float currentWeight = currentFraction / (1.0 + currentLuma);
     float historyWeight = (1.0 - currentFraction) / (1.0 + historyLuma);
     vec3 resolved = (current * currentWeight + history * historyWeight) / max(currentWeight + historyWeight, 1.0e-6);
     outColor = vec4(SanitizeColor(resolved), currentAlpha);
+    outReactive = vec4(r, 0.0, 0.0, 0.0);
 }

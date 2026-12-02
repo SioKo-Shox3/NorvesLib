@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "RHITypes.h"
+#include "RHIErrors.h"
 #include "DeviceCapabilities.h"
 #include "IGPUResourceAllocator.h"
 #include "ITexture.h"
@@ -191,12 +192,33 @@ namespace NorvesLib::RHI
     };
 
     /**
+     * @brief 形式の対応を調べる用途
+     */
+    enum class FormatUsage : uint8_t
+    {
+        Sampled,
+        RenderTarget,
+        Storage,
+        LinearMipGeneration
+    };
+
+    /**
      * @brief デバイスインターフェース
      */
     class IDevice
     {
     public:
         virtual ~IDevice() = default;
+
+        /**
+         * @brief 指定した形式が用途に対応しているかを返す
+         * @note Vulkan では物理デバイスの optimal tiling の形式特性を照会する。
+         *       LinearMipGeneration は GenerateMipmaps を呼べるかを示す。
+         */
+        virtual bool IsFormatSupported(Format format, FormatUsage) const
+        {
+            return format != Format::UNKNOWN;
+        }
 
         /**
          * @brief バッファを作成
@@ -400,6 +422,12 @@ namespace NorvesLib::RHI
          * @brief コマンドキューを待機
          */
         virtual void WaitIdle() = 0;
+
+        /// @brief デバイスまたは描画サーフェスの喪失を記録していれば true を返す。
+        virtual bool IsDeviceLost() const { return false; }
+
+        /// @brief 最初に受けた致命的な結果の種別を返す。途中の catch に例外が飲まれても後から取り出せる。記録が無ければ false を返す。
+        virtual bool TryGetFatalResultKind(DeviceLostKind& outKind) const { (void)outKind; return false; }
 
         /**
          * @brief 使用しているAPIを取得

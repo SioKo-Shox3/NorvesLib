@@ -308,6 +308,10 @@ namespace NorvesLib::Core
          */
         void SetTickEnabled(bool bEnabled) { getbTickEnabled().Set(bEnabled); }
 
+        /// ポーズ中に直下の Component を更新する。子 Entity には伝播せず、個別の印と重なる Component も各群で一度だけ呼ぶ。
+        void SetTickWhenPaused(bool bEnabled);
+        bool IsTickWhenPaused() const { return m_bTickWhenPaused; }
+
         // ========================================
         // アクティブ状態
         // ========================================
@@ -317,6 +321,14 @@ namespace NorvesLib::Core
          * @return アクティブな場合true
          */
         bool IsActive() const { return getbActive().Get(); }
+
+        /**
+         * @brief 自分と祖先がすべて Active かつ破棄予約でないか
+         *
+         * 階層のシステムが求めた EffectiveActive が新しければそれを読み、
+         * 作成予約・付け替え待ち・未伝播の変更があるときは祖先をたどる。
+         */
+        bool IsActiveInHierarchy() const;
 
         /**
          * @brief アクティブ状態を設定
@@ -388,6 +400,9 @@ namespace NorvesLib::Core
 
       private:
         friend class World;
+        bool m_bTickWhenPaused = false;
+        /// 木に結合されている間の登録先。切り離しを開始した後は印を変更しても再登録しない。
+        World* m_PausedTickWorld = nullptr;
         void RemoveComponentImmediately(Component::Component* component);
         void MarkRenderStateDirtyRecursive();
         void SetLocalTransform(const Math::Transform& transform);

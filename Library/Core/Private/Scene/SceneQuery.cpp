@@ -8,9 +8,11 @@
 #include "Ecs/EcsWorld.h"
 #include "Logging/LogMacros.h"
 #include "Math/GeometryIntersection.h"
+#include "Rendering/Terrain/TerrainSystem.h"
 #include <algorithm>
 #include <cfloat>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -241,6 +243,82 @@ namespace NorvesLib::Core::Scene
         return m_Entries.size() - m_TombstoneCount + m_Pending.size();
     }
 
+    void SceneQuery::SetTerrainSystem(const Rendering::Terrain::TerrainSystem* terrainSystem)
+    {
+        if (!IsOwnerThread())
+        {
+            return;
+        }
+
+        m_TerrainSystem = terrainSystem;
+    }
+
+    EPhysicsSceneQueryResult SceneQuery::QueryGround(const Math::Vector3& origin, float maxDown,
+        GroundQueryHit& outHit, const PhysicsQueryFilter& filter) const
+    {
+        outHit = GroundQueryHit{};
+        if (!IsOwnerThread())
+        {
+            return EPhysicsSceneQueryResult::WrongThread;
+        }
+        if (!std::isfinite(origin.x) || !std::isfinite(origin.y) || !std::isfinite(origin.z)
+            || !std::isfinite(maxDown) || maxDown < 0.0f || !filter.IsValid())
+        {
+            return EPhysicsSceneQueryResult::InvalidArgument;
+        }
+
+        GroundQueryHit candidate;
+        Rendering::Terrain::GroundSample sample;
+        if (m_TerrainSystem != nullptr && m_TerrainSystem->SampleGround(origin.x, origin.z, sample)
+            && sample.bValid && origin.y - sample.Height <= maxDown)
+        {
+            candidate.bHit = true;
+            candidate.bTerrain = true;
+            candidate.Distance = origin.y - sample.Height;
+            candidate.Point = Math::Vector3(origin.x, sample.Height, origin.z);
+            candidate.Normal = sample.Normal;
+            candidate.SurfaceId = sample.SurfaceId;
+        }
+
+        PhysicsQueryDesc query;
+        query.Kind = EPhysicsQueryKind::RaycastClosest;
+        query.Ray = Math::Ray(origin, Math::Vector3(0.0f, -1.0f, 0.0f));
+        query.MaxDistance = maxDown;
+        query.Filter = filter;
+        Container::VariableArray<PhysicsQueryHit> hits;
+        const EPhysicsSceneQueryResult result = ExecuteQuery(query, hits);
+        if (result == EPhysicsSceneQueryResult::Success)
+        {
+            if (!hits.empty() && (!candidate.bHit || hits[0].Point.y >= candidate.Point.y))
+            {
+                const PhysicsQueryHit& hit = hits[0];
+                candidate.bHit = true;
+                candidate.bTerrain = false;
+                candidate.Distance = hit.Distance;
+                candidate.Point = hit.Point;
+                candidate.Normal = hit.Normal;
+                candidate.SurfaceId = hit.SurfaceId;
+                candidate.Collider = hit.Collider;
+                candidate.Body = hit.Body;
+                candidate.Entity = hit.Entity;
+                candidate.bHasEntity = hit.bHasEntity;
+                candidate.UserData = hit.UserData;
+            }
+        }
+        else if (result != EPhysicsSceneQueryResult::NoHit && result != EPhysicsSceneQueryResult::Unavailable)
+        {
+            return result;
+        }
+
+        if (candidate.bHit)
+        {
+            outHit = candidate;
+            return EPhysicsSceneQueryResult::Success;
+        }
+        return m_TerrainSystem == nullptr && m_PhysicsProvider == nullptr
+            ? EPhysicsSceneQueryResult::Unavailable : EPhysicsSceneQueryResult::NoHit;
+    }
+
     EPhysicsSceneQueryResult SceneQuery::BindPhysicsProvider(IPhysicsSceneQueryProvider& provider)
     {
         if (!IsOwnerThread())
@@ -276,6 +354,145 @@ namespace NorvesLib::Core::Scene
 
         m_PhysicsProvider = nullptr;
         return EPhysicsSceneQueryResult::Success;
+    }
+
+    EPhysicsSceneQueryResult SceneQuery::BindSurfaceProvider(ISurfaceProvider& provider, int32_t priority)
+    {
+        if (!IsOwnerThread())
+        {
+            return EPhysicsSceneQueryResult::WrongThread;
+        }
+
+        for (const SurfaceProviderEntry& entry : m_SurfaceProviders)
+        {
+            if (entry.Provider == &provider)
+            {
+                return EPhysicsSceneQueryResult::AlreadyBound;
+            }
+        }
+
+        auto position = m_SurfaceProviders.begin();
+        while (position != m_SurfaceProviders.end() && position->Priority >= priority)
+        {
+            ++position;
+        }
+        m_SurfaceProviders.insert(position, SurfaceProviderEntry{&provider, priority, m_NextSurfaceProviderOrder});
+        ++m_NextSurfaceProviderOrder;
+        return EPhysicsSceneQueryResult::Success;
+    }
+
+    EPhysicsSceneQueryResult SceneQuery::UnbindSurfaceProvider(ISurfaceProvider& provider)
+    {
+        if (!IsOwnerThread())
+        {
+            return EPhysicsSceneQueryResult::WrongThread;
+        }
+        if (m_SurfaceProviders.empty())
+        {
+            return EPhysicsSceneQueryResult::Unavailable;
+        }
+
+        for (auto position = m_SurfaceProviders.begin(); position != m_SurfaceProviders.end(); ++position)
+        {
+            if (position->Provider == &provider)
+            {
+                m_SurfaceProviders.erase(position);
+                return EPhysicsSceneQueryResult::Success;
+            }
+        }
+        return EPhysicsSceneQueryResult::ProviderMismatch;
+    }
+
+    EPhysicsSceneQueryResult SceneQuery::QuerySurface(const SurfaceQuery& query, SurfaceSample& outSample) const
+    {
+        outSample = SurfaceSample{};
+        if (!IsOwnerThread())
+        {
+            return EPhysicsSceneQueryResult::WrongThread;
+        }
+        if (!std::isfinite(query.Position.x) || !std::isfinite(query.Position.y) || !std::isfinite(query.Position.z)
+            || !std::isfinite(query.Normal.x) || !std::isfinite(query.Normal.y) || !std::isfinite(query.Normal.z)
+            || !std::isfinite(query.Radius) || query.Radius < 0.0f)
+        {
+            return EPhysicsSceneQueryResult::InvalidArgument;
+        }
+
+        try
+        {
+            bool bDecided = false;
+            if (!HasAnySurfaceQueryFlag(query.Flags, SurfaceQueryFlags::SkipCollider)
+                && query.Collider.IsValid() && m_PhysicsProvider != nullptr)
+            {
+                SurfaceId id;
+                if (m_PhysicsProvider->GetColliderSurface(query.Collider, id) == EPhysicsSceneQueryResult::Success)
+                {
+                    outSample.Primary = id;
+                    outSample.Secondary = SurfaceId{};
+                    outSample.SecondaryWeight = 0.0f;
+                    outSample.Collider = query.Collider;
+                    bDecided = true;
+                }
+            }
+
+            if (!HasAnySurfaceQueryFlag(query.Flags, SurfaceQueryFlags::SkipProviders))
+            {
+                for (const SurfaceProviderEntry& entry : m_SurfaceProviders)
+                {
+                    SurfaceContribution contribution;
+                    if (entry.Provider->SampleSurface(query, contribution) != EPhysicsSceneQueryResult::Success)
+                    {
+                        continue;
+                    }
+
+                    const float wetness = std::isfinite(contribution.Wetness01)
+                        ? std::clamp(contribution.Wetness01, 0.0f, 1.0f) : 0.0f;
+                    const float puddleDepth = std::isfinite(contribution.PuddleDepthM)
+                        ? std::max(contribution.PuddleDepthM, 0.0f) : 0.0f;
+                    const float vegetationDensity = std::isfinite(contribution.VegetationDensity01)
+                        ? std::clamp(contribution.VegetationDensity01, 0.0f, 1.0f) : 0.0f;
+                    outSample.Wetness01 = std::max(outSample.Wetness01, wetness);
+                    outSample.PuddleDepthM = std::max(outSample.PuddleDepthM, puddleDepth);
+                    outSample.VegetationDensity01 = std::max(outSample.VegetationDensity01, vegetationDensity);
+
+                    if (!bDecided && contribution.bHasSurface)
+                    {
+                        bDecided = true;
+                        SurfaceId primary = contribution.Primary;
+                        SurfaceId secondary = contribution.Secondary;
+                        // 有限の大きな重み同士でも、加算で非有限にならない精度で正規化する。
+                        double pw = std::isfinite(contribution.PrimaryWeight) && contribution.PrimaryWeight >= 0.0f
+                            ? static_cast<double>(contribution.PrimaryWeight) : 0.0;
+                        double sw = std::isfinite(contribution.SecondaryWeight) && contribution.SecondaryWeight >= 0.0f
+                            ? static_cast<double>(contribution.SecondaryWeight) : 0.0;
+                        if (secondary == primary)
+                        {
+                            pw += sw;
+                            sw = 0.0;
+                        }
+                        const double total = pw + sw;
+                        float secondaryWeight = total > 0.0 ? static_cast<float>(sw / total) : 0.0f;
+                        if (secondaryWeight > 0.5f)
+                        {
+                            std::swap(primary, secondary);
+                            secondaryWeight = 1.0f - secondaryWeight;
+                        }
+                        if (secondaryWeight == 0.0f)
+                        {
+                            secondary = SurfaceId{};
+                        }
+                        outSample.Primary = primary;
+                        outSample.Secondary = secondary;
+                        outSample.SecondaryWeight = secondaryWeight;
+                    }
+                }
+            }
+            return bDecided ? EPhysicsSceneQueryResult::Success : EPhysicsSceneQueryResult::NoHit;
+        }
+        catch (...)
+        {
+            outSample = SurfaceSample{};
+            throw;
+        }
     }
 
     EPhysicsSceneQueryResult SceneQuery::RefreshDynamicSnapshot()

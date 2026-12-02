@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 layout(location = 0) in vec3 inPosition;
 layout(location = 1) in vec3 inNormal; // 頂点レイアウト一致のため（未使用）
@@ -11,16 +12,16 @@ layout(set = 0, binding = 0) uniform ShadowMVP
     mat4 lightProjection;
     mat4 world;
     vec4 worldSource;
+    vec4 vertexAnimTime;
+    vec4 reservedAlphaClip;
+    vec4 vertexAnimMaterial0;
+    vec4 vertexAnimMaterial1;
+    vec4 windA;
+    vec4 windB;
 } shadowMVP;
 
-struct InstanceData
-{
-    mat4 world;
-    mat4 previousWorld;
-    vec4 normalRows[3];
-    vec4 objectColor;
-    vec4 customData;
-};
+#include "Common/SceneInstanceData.glsl"
+#include "Common/VertexAnimation.glsl"
 
 layout(std430, set = 0, binding = 7) readonly buffer InstanceBuffer
 {
@@ -31,5 +32,20 @@ void main()
 {
     mat4 world = shadowMVP.worldSource.x > 0.5 ? shadowMVP.world
                                                : instances[gl_InstanceIndex].world;
-    gl_Position = shadowMVP.lightProjection * shadowMVP.lightView * world * vec4(inPosition, 1.0);
+    const vec4 instanceParams = shadowMVP.worldSource.x > 0.5 ? vec4(-1.0)
+                                                              : instances[gl_InstanceIndex].shadingParams;
+    const vec4 animParams = VertexAnimationParamsForFrame(instanceParams, shadowMVP.vertexAnimTime);
+    const VertexAnimationMaterial material = MakeVertexAnimationMaterial(shadowMVP.vertexAnimMaterial0, shadowMVP.vertexAnimMaterial1);
+    const VertexAnimationWind wind = MakeVertexAnimationWind(shadowMVP.windA, shadowMVP.windB);
+    const vec3 origin = world[3].xyz;
+    if (VertexAnimationIsIdentity(animParams, material, wind))
+    {
+        gl_Position = shadowMVP.lightProjection * shadowMVP.lightView * world * vec4(inPosition, 1.0);
+    }
+    else
+    {
+        vec4 worldPos = world * vec4(inPosition, 1.0);
+        worldPos.xyz = ApplyVertexAnimation(worldPos.xyz, inPosition, animParams, material, wind, origin, shadowMVP.vertexAnimTime.x);
+        gl_Position = shadowMVP.lightProjection * shadowMVP.lightView * worldPos;
+    }
 }

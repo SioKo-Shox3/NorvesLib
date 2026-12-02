@@ -150,6 +150,10 @@ namespace NorvesLib::Core::Rendering
         PointShadowDistance,
         /** @brief 画面空間AO（GTAO）の雑音除去後の可視率（白=遮蔽なし、黒=全遮蔽） */
         AmbientOcclusion,
+        /** @brief 左半分は空の可視率 V(+Y)、右半分は曲げた法線 */
+        SkyVisibility,
+        /** @brief GBuffer のシェーディングモデルの ID を色で出す（DefaultLit=灰、Fur=橙、Eye=青、PaleFlat=白、予約=紫紅） */
+        ShadingModel,
         Count
     };
 
@@ -179,6 +183,10 @@ namespace NorvesLib::Core::Rendering
             return "PointShadowDistance";
         case DebugViewMode::AmbientOcclusion:
             return "AmbientOcclusion";
+        case DebugViewMode::SkyVisibility:
+            return "SkyVisibility";
+        case DebugViewMode::ShadingModel:
+            return "ShadingModel";
         case DebugViewMode::Count:
         default:
             return "Invalid";
@@ -222,6 +230,7 @@ namespace NorvesLib::Core::Rendering
         PostProcess = 1 << 3,
         Shadow = 1 << 4,
         Debug = 1 << 5,
+        MapVisible = 1 << 6, // 地図の真上の撮影に載せる地形・建物・道など。
         All = 0xFF
     };
 
@@ -235,6 +244,27 @@ namespace NorvesLib::Core::Rendering
     {
         Standard,
         Impostor
+    };
+
+    enum class BoardSampler : uint8_t
+    {
+        Point,          ///< 最近傍・クランプ。文字やピクセル絵の既定値。
+        LinearClamp,    ///< 線形・クランプ。ミップを使わない。
+        LinearMipClamp  ///< 線形・ミップ線形・クランプ。縮小表示する地図などに使う。
+    };
+
+    /// RadialFill と CircleMask は BlendMode::Opaque でも被覆率とテクスチャのアルファで合成し、マスクの外では下の画素を残す。
+    enum class BoardShaderKind : uint8_t
+    {
+        /// 標準の板（board2d.frag、既定）。ShaderParams は使わない。
+        Standard,
+        /// 円弧・リングの塗り（board2d_ring.frag）。ShaderParams.x は塗りの割合（0〜1）。
+        /// y は開始角を回転数で表す（0 は真上、0.25 は右）。z は内径の比（0〜1、0 で扇形）。
+        /// w が 0 以上なら画面上で時計回り、負なら反時計回りに塗る。
+        RadialFill,
+        /// 板に内接する円の外を透明にする（board2d_circle.frag）。ShaderParams は予約用で全成分を 0 にする。
+        /// テクスチャは UVRect の範囲から引く。小地図の表示位置と拡大率は UVRect で調整する。
+        CircleMask
     };
 
     inline RenderLayer operator|(RenderLayer a, RenderLayer b)

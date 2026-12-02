@@ -202,6 +202,16 @@ namespace NorvesLib::Core::Rendering
             return MegaGeometry::MegaMeshHandle::Invalid();
         }
 
+        // プールの頂点は 32 バイト刻み（位置・法線・UV）だけを受ける。描画の頂点の結び付け（MegaGeometryPass）・ページの配置・
+        // RT の BLAS の入力と当たりの頂点の読み出しは、どれもプールの頂点をこの刻みで読む（別の刻みは複製しても描けない）
+        if (createInfo.VertexStride != MegaGeometry::GeometryPageLayout::VertexStrideBytes)
+        {
+            NORVES_LOG_ERROR("MegaGeometryResources", "MegaMesh の頂点の刻みが %llu バイトではありません: %s stride=%u",
+                             static_cast<unsigned long long>(MegaGeometry::GeometryPageLayout::VertexStrideBytes),
+                             createInfo.DebugName.c_str(), createInfo.VertexStride);
+            return MegaGeometry::MegaMeshHandle::Invalid();
+        }
+
         if (!std::isfinite(createInfo.Material.Metallic) || !std::isfinite(createInfo.Material.Roughness) ||
             !std::isfinite(createInfo.Material.OcclusionStrength))
         {
@@ -222,6 +232,14 @@ namespace NorvesLib::Core::Rendering
         }
 
         MegaGeometry::MegaMeshMaterial canonicalMaterial = createInfo.Material;
+        if (!std::isfinite(canonicalMaterial.NormalScale))
+        {
+            canonicalMaterial.NormalScale = 1.0f;
+        }
+        for (uint32_t index = 0; index < ShadingParamCount; ++index)
+        {
+            canonicalMaterial.ShadingParams[index] = SanitizeShadingParam(createInfo.Material.ShadingParams[index]);
+        }
         canonicalMaterial.EmissiveColor[0] = canonicalEmissiveColor[0];
         canonicalMaterial.EmissiveColor[1] = canonicalEmissiveColor[1];
         canonicalMaterial.EmissiveColor[2] = canonicalEmissiveColor[2];
@@ -1086,6 +1104,23 @@ namespace NorvesLib::Core::Rendering
         }
 
         return it->second.MegaMesh;
+    }
+
+    Container::String MegaGeometryResourceStore::GetModelSourcePath(ModelHandle handle) const
+    {
+        if (!handle.IsValid())
+        {
+            return {};
+        }
+
+        Thread::ScopedLock lock(m_Mutex);
+        auto it = m_Models.find(handle.Id);
+        if (it == m_Models.end())
+        {
+            return {};
+        }
+
+        return it->second.SourcePath;
     }
 
     size_t MegaGeometryResourceStore::GetModelCount() const

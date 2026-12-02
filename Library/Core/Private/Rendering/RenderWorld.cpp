@@ -8,6 +8,7 @@
 #include "Debug/Stats.h"
 #include "Logging/LogMacros.h"
 #include <chrono>
+#include <utility>
 
 using namespace NorvesLib::Core::Container;
 
@@ -185,6 +186,11 @@ namespace NorvesLib::Core::Rendering
         m_bAsyncAssetProducersQuiesced = true;
     }
 
+    void RenderWorld::SetFixedFrameTime(float deltaSeconds, double totalSeconds)
+    {
+        m_RenderingCoordinator.SetFixedFrameTime(deltaSeconds, totalSeconds);
+    }
+
     void RenderWorld::BeginFrame()
     {
         if (!m_bInitialized)
@@ -306,6 +312,9 @@ namespace NorvesLib::Core::Rendering
 
     void RenderWorld::SetMainCamera(const CameraProxy &camera)
     {
+#if NORVES_BUILD_DEVELOPMENT
+        ++m_MainCameraWriteCount;
+#endif
         m_RenderingCoordinator.SetMainCamera(camera);
     }
 
@@ -324,6 +333,66 @@ namespace NorvesLib::Core::Rendering
         m_RenderingCoordinator.SetVolumetricFogParameters(parameters);
     }
 
+    void RenderWorld::SetPaleFlatParameters(const PaleFlatParameters& parameters)
+    {
+        m_RenderingCoordinator.SetPaleFlatParameters(parameters);
+    }
+
+    void RenderWorld::SetWindParameters(const WindParameters& parameters)
+    {
+        m_RenderingCoordinator.SetWindParameters(parameters);
+    }
+
+    void RenderWorld::SetRainTuning(const RainTuning& tuning)
+    {
+        m_RenderingCoordinator.SetRainTuning(tuning);
+    }
+
+    void RenderWorld::SetEnvironmentParameters(const EnvironmentParameters& parameters)
+    {
+        m_RenderingCoordinator.SetEnvironmentParameters(parameters);
+    }
+
+    void RenderWorld::SetVertexAnimationTestDisplacementEnabled(bool bEnabled)
+    {
+        m_RenderingCoordinator.SetVertexAnimationTestDisplacementEnabled(bEnabled);
+    }
+
+    void RenderWorld::SetSkyOcclusionParameters(const SkyOcclusionParameters& parameters)
+    {
+        m_RenderingCoordinator.SetSkyOcclusionParameters(parameters);
+    }
+
+    SkyOccluderHandle RenderWorld::RegisterSkyOccluder(const SkyOccluderProxy& proxy)
+    {
+        return m_RenderingCoordinator.RegisterSkyOccluder(proxy);
+    }
+
+    void RenderWorld::UpdateSkyOccluder(SkyOccluderHandle handle, const SkyOccluderProxy& proxy)
+    {
+        m_RenderingCoordinator.UpdateSkyOccluder(handle, proxy);
+    }
+
+    void RenderWorld::UnregisterSkyOccluder(SkyOccluderHandle handle)
+    {
+        m_RenderingCoordinator.UnregisterSkyOccluder(handle);
+    }
+
+    LocalFogVolumeHandle RenderWorld::RegisterLocalFogVolume(const LocalFogVolumeProxy& proxy)
+    {
+        return m_RenderingCoordinator.RegisterLocalFogVolume(proxy);
+    }
+
+    void RenderWorld::UpdateLocalFogVolume(LocalFogVolumeHandle handle, const LocalFogVolumeProxy& proxy)
+    {
+        m_RenderingCoordinator.UpdateLocalFogVolume(handle, proxy);
+    }
+
+    void RenderWorld::UnregisterLocalFogVolume(LocalFogVolumeHandle handle)
+    {
+        m_RenderingCoordinator.UnregisterLocalFogVolume(handle);
+    }
+
     void RenderWorld::SetStaticEnvironmentIntensityScale(float scale)
     {
         m_RenderingCoordinator.SetStaticEnvironmentIntensityScale(scale);
@@ -339,9 +408,19 @@ namespace NorvesLib::Core::Rendering
         m_RenderingCoordinator.SetStaticEnvironmentUniformRadiance(bEnabled, radiance);
     }
 
+    void RenderWorld::SetSunShadowParameters(const SunShadowParameters& parameters)
+    {
+        m_RenderingCoordinator.SetSunShadowParameters(parameters);
+    }
+
     void RenderWorld::SetSunShadowMaxDistance(float distance)
     {
         m_RenderingCoordinator.SetSunShadowMaxDistance(distance);
+    }
+
+    void RenderWorld::SetSkinnedViewCullingEnabled(bool bEnabled)
+    {
+        m_RenderingCoordinator.SetSkinnedViewCullingEnabled(bEnabled);
     }
 
     void RenderWorld::SetAerialPerspective(const AerialPerspectiveParameters& parameters)
@@ -354,9 +433,48 @@ namespace NorvesLib::Core::Rendering
         m_RenderingCoordinator.SetCloudLayer(parameters);
     }
 
-    void RenderWorld::SetFoliage(const FoliageScene& foliage)
+    void RenderWorld::SetCloudShadow(const CloudShadowParameters& parameters)
     {
-        m_RenderingCoordinator.SetFoliage(foliage);
+        m_RenderingCoordinator.SetCloudShadow(parameters);
+    }
+
+    void RenderWorld::SetFoliageSource(FoliageSourceSlot slot, const FoliageScene& foliage)
+    {
+        const uint32_t sourceIndex = static_cast<uint32_t>(slot);
+        if (sourceIndex >= static_cast<uint32_t>(FoliageSourceSlot::Count))
+        {
+            return;
+        }
+
+        m_FoliageSources[sourceIndex] = foliage;
+
+        FoliageScene composed;
+        composed.Wind = m_FoliageSources[static_cast<uint32_t>(FoliageSourceSlot::Scene)].Wind;
+        for (const FoliageScene& source : m_FoliageSources)
+        {
+            composed.Batches.insert(composed.Batches.end(), source.Batches.begin(), source.Batches.end());
+        }
+        m_RenderingCoordinator.SetFoliage(composed);
+    }
+
+    void RenderWorld::SetGrassField(Container::TSharedPtr<const GrassFieldRenderData> grassField)
+    {
+        m_RenderingCoordinator.SetGrassField(std::move(grassField));
+    }
+
+    void RenderWorld::SetWorldFieldInteractors(Container::Span<const WorldFieldInteractor> interactors)
+    {
+        m_RenderingCoordinator.SetWorldFieldInteractors(interactors);
+    }
+
+    void RenderWorld::SetWorldFieldDryness(Container::Span<const WorldFieldDrynessSource> sources)
+    {
+        m_RenderingCoordinator.SetWorldFieldDryness(sources);
+    }
+
+    void RenderWorld::SetWorldFieldPuddles(Container::Span<const WorldFieldPuddleSource> sources)
+    {
+        m_RenderingCoordinator.SetWorldFieldPuddles(sources);
     }
 
     void RenderWorld::SetRibbonTrails(const RibbonTrailScene& trails)
@@ -367,6 +485,16 @@ namespace NorvesLib::Core::Rendering
     void RenderWorld::SetDecals(const DecalScene& decals)
     {
         m_RenderingCoordinator.SetDecals(decals);
+    }
+
+    void RenderWorld::SetGpuParticleFrame(const GpuParticleScene& frame)
+    {
+        m_RenderingCoordinator.SetGpuParticleFrame(frame);
+    }
+
+    void RenderWorld::SetExtensionBytes(Identity name, uint64_t layoutHash, uint32_t elementSize, uint32_t count, const void* data)
+    {
+        m_RenderingCoordinator.GetExtensionDataStore().SetBytes(name, layoutHash, elementSize, count, data);
     }
 
     void RenderWorld::SetDistortions(const DistortionScene& distortions)
@@ -545,6 +673,69 @@ namespace NorvesLib::Core::Rendering
         m_PendingWidth.Store(width, std::memory_order_release);
         m_PendingHeight.Store(height, std::memory_order_release);
         m_bResizePending.Store(true, std::memory_order_release);
+    }
+
+    bool RenderWorld::RegisterRenderExtension(const RenderExtensionDesc& desc, const RenderExtensionFactory& factory)
+    {
+        auto* registry = GetRenderExtensionRegistry();
+        if (!registry)
+        {
+            return false;
+        }
+        return registry->Register(desc, factory);
+    }
+
+    bool RenderWorld::UnregisterRenderExtension(const char* name)
+    {
+        auto* registry = GetRenderExtensionRegistry();
+        if (!registry)
+        {
+            return false;
+        }
+        return registry->Unregister(name);
+    }
+
+    bool RenderWorld::SetRenderExtensionEnabled(const char* name, bool bEnabled)
+    {
+        auto* registry = GetRenderExtensionRegistry();
+        if (!registry)
+        {
+            return false;
+        }
+        return registry->SetEnabled(name, bEnabled);
+    }
+
+    RenderExtensionRegistry* RenderWorld::GetRenderExtensionRegistry()
+    {
+        auto sceneView = m_RenderingCoordinator.GetMainSceneView();
+        if (!sceneView)
+        {
+            NORVES_LOG_WARNING("Rendering", "主の SceneView が無いため描画拡張の登録表を取得できません");
+            return nullptr;
+        }
+        return &sceneView->GetRenderExtensionRegistry();
+    }
+
+    bool RenderWorld::RegisterGBufferProgram(const GBufferProgramDesc& desc)
+    {
+        auto sceneView = m_RenderingCoordinator.GetMainSceneView();
+        if (!sceneView)
+        {
+            NORVES_LOG_WARNING("Rendering", "主の SceneView が無いため GBuffer プログラムを登録できません");
+            return false;
+        }
+        return sceneView->GetGBufferProgramRegistry().Register(desc);
+    }
+
+    bool RenderWorld::UnregisterGBufferProgram(const char* name)
+    {
+        auto sceneView = m_RenderingCoordinator.GetMainSceneView();
+        if (!sceneView)
+        {
+            NORVES_LOG_WARNING("Rendering", "主の SceneView が無いため GBuffer プログラムの登録を解除できません");
+            return false;
+        }
+        return sceneView->GetGBufferProgramRegistry().Unregister(name);
     }
 
     void RenderWorld::SetRenderScale(float renderScale)

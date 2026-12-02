@@ -10,10 +10,28 @@
 # glTF を読まずにメッシュを作らせる "generate"（省略可。displaced-sphere は source_path の高さマップで変位した
 # 起動画面の大きな球。仕様は Library/Core/Public/Rendering/MegaGeometry/StartupBigSphereSpec.h。terrain-tile:<x>,<z> は
 # 荒野の手続きの地形の区画、terrain-tile:dem:<x>,<z> は DEM の格子の区画で、source_path が格子の記述（height.json）、
-# extra_sources が格子のファイルと区画の割り方のヘッダ。一覧の DEM の項目は Scripts/Terrain/WriteTerrainAssetSet.py が書く）を持つ。
+# extra_sources が格子のファイルと区画の割り方のヘッダ。一覧の DEM の項目は Scripts/Terrain/WriteTerrainAssetSet.py が書く。
+# terrain-tile:nvtrn:<x>,<z>・terrain-tile:nvtrn:outer:<x>,<z> は地形スペックか NVTRN の近景・外周の区画で、
+# extra_sources に高さ入力と高さ場のヘッダを入れる）を持つ。
+# 一覧の "worlds"（省略可）の各項目は logical_path・source_path・package_name・entry_name と、
+# format（省略時は nvtrn.v0.height16）・variant（省略時は一覧の default_variant）を持つ。
+# nvtrn.v0.height16 は地形を NVTRN へ焼き、地形のスペックと height_source.path の高さ入力を変更の検出に含める。
+# nvgfld.v0 は草の配置を NVGFLD へ焼き、配置・種別表と、地形スペック・高さ入力か配置用の PNG 群を変更の検出に含める。
+# nvsct.v0.inst16 は散布を NVSCT へ焼き、散布・地形のスペックと高さ入力を変更の検出に含める。
+# 地形スペックを読む 3 つとも、スペックの recipe.paint[].path が指すペイントの PNG も印の元の後ろへ recipe.paint の順に足して
+# 変更の検出に含め、ファイルが無ければ止める（ペイントの無いスペックの印は変わらない）。
+# 地形スペックから草の場・散布を焼くときはクッカー内で NVTRN を作るため、worlds の項目の並び順に依存しない。
 #
-# 差分クック: 元画像の内容・一覧の項目・AssetCook の実行ファイルのどれかが変わったものだけを焼き、変わらないものは
-# 前回の結果（<RuntimeRoot>/.cookstate/ に項目ごとの印とマニフェスト項目を残す）をそのまま使う。
+# 差分クック: 元のファイル・一覧の項目・共通設定・品質の内容から印を求め、変わらないものは前回の結果を使う。
+# 地形（モデルの generate が terrain-tile: で始まる項目）の印は exe を含まず、崖の細部の版と地形の経路のソースの内容を含む。
+# NVTRN の区画は、さらに高さ入力・NVTRN の生成と読み取りに使うソースの内容も含む。
+# それ以外の印は AssetCook の exe の内容を含む。一覧外のソースやビルド設定・コンパイラの変更による出力差は
+# ReferenceCheck.py --cook-coverage の代表区画の焼き比べで検出する。
+# <RuntimeRoot>/.cookstate/ の stamp は今の exe による旧形式の印で、旧スクリプトとの互換用に残す。
+# 地形だけに持つ terrain_stamp が地形用の印。これが無く stamp が一致するときは、焼かずに terrain_stamp を追加して移行する。
+# terrain_stamp があるのに不一致なら焼き直す。移行した実行は COOK_ASSETS terrain_stamp_migrated=<件数> を出す。
+# 地形を実際に焼く前に、exe が地形のソース一覧のどのファイルよりも古くないことを求める。
+# 古ければ AssetCook のビルドし直しを求めて止める（飛ばし・移行・-CheckStamps には適用しない）。
 # 元画像が無い項目は飛ばし、"COOK_ASSETS missing=<path>" を出す（クックの失敗にはしない）。
 #
 # 対象を絞る: -OnlyLogicalPath（ワイルドカード可。論理パスと -like で照合）に合う項目だけを焼き（印が同じなら飛ばす。
@@ -24,6 +42,9 @@
 # 印だけ照らす: -CheckStamps は焼かず、-OnlyLogicalPath に合う項目ごとに今の入力から印を求めて状態の印と比べ、
 # "COOK_STAMP logical=<論理パス> package=<パッケージ> status=<match|stale|state_missing|state_invalid|package_missing>" を出す
 # （マニフェストもパッケージも状態も書かない。-OnlyLogicalPath が要る）。
+# 地形は terrain_stamp があればそれと比較し、無ければ stamp と比較する（match なら移行可能。確認だけでは移行しない）。
+# 対象に地形があれば印の元を 1 回だけ COOK_STAMP_TERRAIN cliff_detail_version=<版> sources_sha256=<一覧の印> sources=<数> と、
+# ファイルごとの COOK_STAMP_TERRAIN_SOURCE path=<リポジトリ相対パス> sha256=<印> で出す。
 #
 # 出力: <RuntimeRoot>/manifest.json（全項目を集めたマニフェスト）と、一覧の package_root 以下の .nvpkg。
 # 標準出力の最後の行: COOK_ASSETS cooked=<焼いた数> skipped=<前回のまま使った数>
@@ -65,6 +86,105 @@ $OrmSourceKeys = @("orm_ao", "orm_roughness", "orm_metallic", "orm_occlusion")
 $OrmArguments = @{ orm_ao = "--orm-ao"; orm_roughness = "--orm-roughness"; orm_metallic = "--orm-metallic";
     orm_occlusion = "--orm-occlusion" }
 
+# 地形生成・崖・DEM・DAG/簡略化・クラスタ化・NVMESH/パッケージ/マニフェストの値と形式、入力の読み取りを含む。
+# SingleAssetCook は崖の切り替えと要求の既定値も含める。meshoptimizer は呼び出し先の取り漏れを避け、上流のソース全体を名前順で固定する。
+# Main の引数の配線・検査、CookOutputPackage の検証、glTF/リグ/VFX/音/テクスチャ専用の処理、ビルド設定は含めない。
+# 一覧外やコンパイラの変更は ReferenceCheck.py --cook-coverage の代表区画の焼き比べで検出する。
+$TerrainStampSourcePaths = @(
+    "Tools/AssetCook/SingleAssetCook.cpp",
+    "Tools/AssetCook/SingleAssetCook.h",
+    "Tools/AssetCook/AssetCookLegacyOptions.h",
+    "Tools/AssetCook/MeshCooker.cpp",
+    "Tools/AssetCook/MeshCooker.h",
+    "Tools/AssetCook/TerrainCliffDetail.cpp",
+    "Tools/AssetCook/TerrainCliffDetail.h",
+    "Tools/AssetCook/TerrainCliffCarveBattleship.h",
+    "Tools/AssetCook/TerrainCliffShelfBattleship.h",
+    "Tools/AssetCook/CookMeshDag.cpp",
+    "Tools/AssetCook/CookMeshDag.h",
+    "Tools/AssetCook/CookMeshOptimizer.cpp",
+    "Tools/AssetCook/CookMeshOptimizer.h",
+    "Tools/AssetCook/Sha256Digest.cpp",
+    "Tools/AssetCook/Sha256Digest.h",
+    "Tools/AssetCook/AssetCookOutput.cpp",
+    "Tools/AssetCook/AssetCookOutput.h",
+    "Library/Core/Public/Rendering/Terrain/TerrainHeightField.h",
+    "Library/Core/Private/Rendering/Terrain/TerrainHeightField.cpp",
+    "Library/Core/Public/Rendering/MegaGeometry/MeshClusterizer.h",
+    "Library/Core/Private/Rendering/MegaGeometry/MeshClusterizer.cpp",
+    "Library/Core/Public/Rendering/MegaGeometry/MegaGeometryTypes.h",
+    "Library/Core/Public/Asset/CookedMeshFormat.h",
+    "Library/Core/Public/Asset/CookedMeshWireFormat.h",
+    "Library/Core/Public/Asset/CookedMaterialFormat.h",
+    "Library/Core/Private/Asset/CookedMeshLoader.cpp",
+    "Library/Core/Private/Asset/CookedMeshWireValidation.cpp",
+    "Library/Core/Private/Asset/CookedMeshWireValidation.h",
+    "Library/Core/Public/Asset/AssetPackageFormat.h",
+    "Library/Core/Public/FileStream/Package.h",
+    "Library/Core/Private/FileStream/Package.cpp",
+    "Library/Core/Public/Asset/AssetFileReader.h",
+    "Library/Core/Private/Asset/AssetFileReader.cpp",
+    "Library/Core/Public/Asset/AssetReadRequest.h",
+    "Library/Core/Public/Asset/AssetPath.h",
+    "Library/Core/Private/Asset/AssetPath.cpp",
+    "Library/Core/Public/Asset/AssetBlob.h",
+    "Library/Core/Private/Asset/AssetBlob.cpp",
+    "Library/Core/Public/FileStream/FileStream.h",
+    "Library/Core/Private/FileStream/FileStream.cpp",
+    "Library/Core/Public/FileStream/IFileStream.h",
+    "Library/Core/Public/Text/JsonDocument.h",
+    "Library/Core/Private/Text/JsonDocument.cpp",
+    "Library/Core/Private/Text/JsonUnicodeScalar.h",
+    "Library/Core/Private/Text/UnicodeText.h",
+    "Library/ThirdParty/meshoptimizer/upstream/allocator.cpp",
+    "Library/ThirdParty/meshoptimizer/upstream/clusterizer.cpp",
+    "Library/ThirdParty/meshoptimizer/upstream/indexanalyzer.cpp",
+    "Library/ThirdParty/meshoptimizer/upstream/indexcodec.cpp",
+    "Library/ThirdParty/meshoptimizer/upstream/indexgenerator.cpp",
+    "Library/ThirdParty/meshoptimizer/upstream/meshletcodec.cpp",
+    "Library/ThirdParty/meshoptimizer/upstream/meshletutils.cpp",
+    "Library/ThirdParty/meshoptimizer/upstream/meshoptimizer.h",
+    "Library/ThirdParty/meshoptimizer/upstream/opacitymap.cpp",
+    "Library/ThirdParty/meshoptimizer/upstream/overdrawoptimizer.cpp",
+    "Library/ThirdParty/meshoptimizer/upstream/partition.cpp",
+    "Library/ThirdParty/meshoptimizer/upstream/quantization.cpp",
+    "Library/ThirdParty/meshoptimizer/upstream/rasterizer.cpp",
+    "Library/ThirdParty/meshoptimizer/upstream/remesher.cpp",
+    "Library/ThirdParty/meshoptimizer/upstream/simplifier.cpp",
+    "Library/ThirdParty/meshoptimizer/upstream/spatialorder.cpp",
+    "Library/ThirdParty/meshoptimizer/upstream/stripifier.cpp",
+    "Library/ThirdParty/meshoptimizer/upstream/tangentspace.cpp",
+    "Library/ThirdParty/meshoptimizer/upstream/vcacheoptimizer.cpp",
+    "Library/ThirdParty/meshoptimizer/upstream/vertexcodec.cpp",
+    "Library/ThirdParty/meshoptimizer/upstream/vertexfilter.cpp",
+    "Library/ThirdParty/meshoptimizer/upstream/vfetchoptimizer.cpp"
+)
+# NVTRN の区画だけに加える。地形スペックの高さ入力から NVTRN を作り、高さ場へ戻す経路を変更検出に含める。
+$NvtrnTerrainStampSourcePaths = @(
+    "Tools/AssetCook/HeightfieldImport.cpp",
+    "Tools/AssetCook/HeightfieldImport.h",
+    "Tools/AssetCook/TerrainCooker.cpp",
+    "Tools/AssetCook/TerrainCooker.h",
+    "Tools/AssetCook/TerrainSpec.cpp",
+    "Tools/AssetCook/TerrainSpec.h",
+    "Tools/AssetCook/TextureCooker.cpp",
+    "Tools/AssetCook/TextureCooker.h",
+    "Library/Core/Public/Asset/CookedTerrainFormat.h",
+    "Library/Core/Private/Asset/CookedTerrainLoader.cpp",
+    "Library/Core/Private/Asset/CookedTerrainWriter.cpp",
+    "Library/Core/Public/Asset/CookedTextureFormat.h",
+    "Library/Core/Private/Asset/CookedTextureLoader.cpp",
+    "Library/ThirdParty/stb/stb_image.h",
+    "Library/ThirdParty/stb/stb_image_impl.cpp",
+    "Library/ThirdParty/tinyexr/include/exr.h",
+    "Library/ThirdParty/tinyexr/deps/zstd/tinyexr_zstd.c",
+    "Library/ThirdParty/tinyexr/deps/zstd/tinyexr_zstd.h"
+)
+$NvtrnTerrainSourcesInitialized = $false
+$TerrainStampInputs = $null
+$TerrainCookExecutableChecked = $false
+$NvtrnTerrainCookExecutableChecked = $false
+
 function Resolve-RepoPath {
     param([string]$Path)
 
@@ -73,6 +193,24 @@ function Resolve-RepoPath {
     }
 
     return [System.IO.Path]::GetFullPath((Join-Path $RepoRoot $Path))
+}
+
+# EXR の読み取り先は取り漏れを避け、ソース全体を名前順で追加する。NVTRN の対象があるときだけ読む。
+function Initialize-NvtrnTerrainStampSources {
+    if ($script:NvtrnTerrainSourcesInitialized) {
+        return
+    }
+
+    $relativeDir = "Library/ThirdParty/tinyexr/src"
+    $sourceFiles = @(Get-ChildItem -LiteralPath (Resolve-RepoPath $relativeDir) -File |
+        Where-Object { $_.Extension -in @(".c", ".h", ".inc") } | Sort-Object -Property Name)
+    if ($sourceFiles.Count -eq 0) {
+        throw "NVTRN の変更の検出に使う EXR のソースが見つかりません: $relativeDir"
+    }
+    foreach ($sourceFile in $sourceFiles) {
+        $script:NvtrnTerrainStampSourcePaths += "$relativeDir/$($sourceFile.Name)"
+    }
+    $script:NvtrnTerrainSourcesInitialized = $true
 }
 
 function Test-PropertyExists {
@@ -94,6 +232,95 @@ function Get-StringField {
     }
 
     return $value
+}
+
+# 地形のスペックの recipe.paint[].path が指すペイントの PNG を、変更の検出に使うパスの並び（recipe.paint の順）で返す。
+# パスの解き方は AssetCook の ReadSpecPath（Tools/AssetCook/TerrainSpec.cpp）と同じ: 完全な絶対パスはそのまま、
+# 相対パスは地形のスペックの置き場所が基準で、ルートだけ・ドライブだけの半端なパスは拒否する。
+# リポジトリ相対パスを返す。別のドライブなどで相対化できなければ絶対パスのまま返す。ペイントが無ければ何も返さない。
+# \\?\ と \\.\ の形は接頭辞とルートを保ち、ルートより後ろの . と .. を字句的に畳んで絶対パスのまま返す。
+function Get-TerrainPaintStampTexts {
+    param([object]$TerrainSpec, [string]$TerrainSpecPath, [string]$Context)
+
+    # 空のオブジェクト（"recipe": {} など）でも StrictMode で落ちないよう、項目は PSObject.Properties[...] で引く。
+    $recipeProperty = $TerrainSpec.PSObject.Properties["recipe"]
+    if (($null -eq $recipeProperty) -or ($null -eq $recipeProperty.Value)) {
+        return
+    }
+    $paintProperty = $recipeProperty.Value.PSObject.Properties["paint"]
+    if ($null -eq $paintProperty) {
+        return
+    }
+    $paints = $paintProperty.Value
+    if ($paints -isnot [System.Array]) {
+        throw "$Context の地形のスペックの recipe.paint はペイントの配列にしてください"
+    }
+
+    $specDirectory = Split-Path -Parent $TerrainSpecPath
+    $repoUri = [System.Uri]::new($RepoRoot + [System.IO.Path]::DirectorySeparatorChar)
+    for ($index = 0; $index -lt $paints.Count; $index++) {
+        $paintContext = "$Context の地形のスペックの recipe.paint[$index]"
+        $paint = $paints[$index]
+        if (($null -eq $paint) -or ($null -eq $paint.PSObject.Properties["path"])) {
+            throw "$paintContext に必須の項目がありません: path"
+        }
+        $paintText = Get-StringField -Object $paint -Name "path" -Context $paintContext
+        $bFullyQualified = ($paintText -match '^[A-Za-z]:[\\/]') -or ($paintText -match '^[\\/]{2}[^\\/]+[\\/]')
+        if ((-not $bFullyQualified) -and (($paintText -match '^[A-Za-z]:') -or ($paintText -match '^[\\/]'))) {
+            throw "$paintContext の path は完全な絶対パスか、スペックの親からの相対パスにしてください: $paintText"
+        }
+        try {
+            if ($bFullyQualified) {
+                $paintPath = [System.IO.Path]::GetFullPath($paintText)
+            }
+            else {
+                $paintPath = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($specDirectory, $paintText))
+            }
+        }
+        catch {
+            throw "$paintContext の path はファイルパスとして使える文字列にしてください: $paintText（$($_.Exception.Message)）"
+        }
+        if ($paintPath -match '^[\\/]{2}[?.][\\/]') {
+            # \\?\ と \\.\ の形は接頭辞とルートを保ち、その後ろの . と .. を字句的に畳んで絶対パスのまま返す。
+            $prefix = $paintPath.Substring(0, 4).Replace('/', '\')
+            $segments = @($paintPath.Substring(4) -split '[\\/]')
+            $isUnc = $segments[0] -eq 'UNC'
+            if (($segments[0] -eq '') -or
+                ($isUnc -and (($segments.Count -lt 3) -or ($segments[1] -eq '') -or ($segments[2] -eq '')))) {
+                throw "$paintContext の path は完全な絶対パスか、スペックの親からの相対パスにしてください: $paintText"
+            }
+            if ($isUnc) {
+                $root = $prefix + 'UNC\' + $segments[1] + '\' + $segments[2] + '\'
+                $firstSegment = 3
+            }
+            else {
+                $root = $prefix + $segments[0] + '\'
+                $firstSegment = 1
+            }
+            $normalizedSegments = [System.Collections.Generic.List[string]]::new()
+            for ($segmentIndex = $firstSegment; $segmentIndex -lt $segments.Count; $segmentIndex++) {
+                $segment = $segments[$segmentIndex]
+                if ($segment -eq '..') {
+                    if ($normalizedSegments.Count -gt 0) {
+                        $normalizedSegments.RemoveAt($normalizedSegments.Count - 1)
+                    }
+                }
+                elseif (($segment -ne '') -and ($segment -ne '.')) {
+                    $normalizedSegments.Add($segment)
+                }
+            }
+            Write-Output ($root + ($normalizedSegments -join '\'))
+            continue
+        }
+        # ファイルが無くても相対化できるよう URI で求め、空白などのエスケープを戻す。
+        $relativeUri = $repoUri.MakeRelativeUri([System.Uri]::new($paintPath))
+        if ($relativeUri.IsAbsoluteUri) {
+            Write-Output $paintPath
+        }
+        else {
+            Write-Output ([System.Uri]::UnescapeDataString($relativeUri.ToString()))
+        }
+    }
 }
 
 # マニフェスト・パッケージ名に使う相対パスを "/" 区切りに正規化する（絶対パス・".." は拒否）
@@ -176,6 +403,69 @@ function Write-TextUtf8 {
     [System.IO.File]::WriteAllText($Path, $Text, [System.Text.UTF8Encoding]::new($false))
 }
 
+function Initialize-TerrainStampInputs {
+    if ($null -ne $script:TerrainStampInputs) {
+        return
+    }
+
+    $versionPath = Resolve-RepoPath "Tools/AssetCook/TerrainCliffDetail.h"
+    $versionText = Get-Content -LiteralPath $versionPath -Raw -Encoding UTF8
+    $versionMatch = [regex]::Match($versionText, 'kTerrainCliffDetailVersion\s*=\s*(\d+)u?;')
+    if (-not $versionMatch.Success) {
+        throw "地形の崖の細部の版を読めません: $versionPath"
+    }
+
+    $sourceText = New-Object System.Text.StringBuilder
+    $sources = @(
+        foreach ($path in $script:TerrainStampSourcePaths) {
+            $resolved = Resolve-RepoPath $path
+            if (-not (Test-Path -LiteralPath $resolved -PathType Leaf)) {
+                throw "地形の変更の検出に使うソースが見つかりません: $path"
+            }
+            $hash = Get-FileSha256 $resolved
+            [void]$sourceText.Append("src:$path=$hash;")
+            [pscustomobject]@{ Path = $path; Hash = $hash }
+        }
+    )
+    $version = $versionMatch.Groups[1].Value
+    $script:TerrainStampInputs = "terrain-stamp-v1;cliff_detail_version=$version;" + $sourceText.ToString()
+    if ($script:CheckStampsOnly) {
+        $sourcesHash = Get-TextSha256 $sourceText.ToString()
+        Write-Host "COOK_STAMP_TERRAIN cliff_detail_version=$version sources_sha256=$sourcesHash sources=$($sources.Count)"
+        foreach ($source in $sources) {
+            Write-Host "COOK_STAMP_TERRAIN_SOURCE path=$($source.Path) sha256=$($source.Hash)"
+        }
+    }
+}
+
+function Assert-TerrainCookExecutableCurrent {
+    param([bool]$IsNvtrnTerrain)
+
+    $sourcePaths = @()
+    if (-not $script:TerrainCookExecutableChecked) {
+        $sourcePaths += $script:TerrainStampSourcePaths
+    }
+    if ($IsNvtrnTerrain -and (-not $script:NvtrnTerrainCookExecutableChecked)) {
+        $sourcePaths += $script:NvtrnTerrainStampSourcePaths
+    }
+    if ($sourcePaths.Count -eq 0) {
+        return
+    }
+
+    $executableWriteTime = (Get-Item -LiteralPath $script:AssetCookPath).LastWriteTimeUtc
+    # 崖の細部の版を持つ TerrainCliffDetail.h もソース一覧に含む。
+    foreach ($path in $sourcePaths) {
+        $sourceWriteTime = (Get-Item -LiteralPath (Resolve-RepoPath $path)).LastWriteTimeUtc
+        if ($executableWriteTime -lt $sourceWriteTime) {
+            throw "AssetCook が地形のソース $path より古い。先に AssetCook をビルドし直す"
+        }
+    }
+    $script:TerrainCookExecutableChecked = $true
+    if ($IsNvtrnTerrain) {
+        $script:NvtrnTerrainCookExecutableChecked = $true
+    }
+}
+
 # 項目 1 つ分: 印で前回の結果が使えるかを判定し、使えなければ AssetCook を実行する。
 # 戻り値は、マニフェストへ載せる項目（前回のものか、今回焼いたもの）。元画像が無いときは $null（COOK_ASSETS missing=<path> を出す）。
 function Test-OnlyTarget {
@@ -202,7 +492,9 @@ function Invoke-CookEntry {
         [string[]]$SourceTexts,
         [string[]]$StampTexts,
         [string[]]$CookArguments,
-        [string]$SetStateDir
+        [string]$SetStateDir,
+        [bool]$IsTerrain = $false,
+        [bool]$IsNvtrnTerrain = $false
     )
 
     # 対象を絞っているとき、対象外は焼かず、既存のマニフェストの項目（埋め込みの画像を含む）を引き継ぐ
@@ -231,9 +523,9 @@ function Invoke-CookEntry {
     # 状態ファイル名は出力先の相対パス全体のハッシュにする（"A/B" と "A__B" のような別パッケージが同じ名前にならない）
     $statePath = Join-Path $SetStateDir ((Get-TextSha256 $CookedPackage) + ".json")
 
-    # 印: AssetCook・一覧の項目・一覧の共通設定・元画像の内容・品質のどれかが変われば変わる
+    # 旧形式の印は互換用に維持し、地形用には exe を除いた共通の入力に地形のソースを足す。
     $stampSource = New-Object System.Text.StringBuilder
-    [void]$stampSource.Append("assetcook=$($script:AssetCookHash);set=$SetName;root=$PackageRootName;variant=$Variant;quality=$($script:Quality);")
+    [void]$stampSource.Append("set=$SetName;root=$PackageRootName;variant=$Variant;quality=$($script:Quality);")
     [void]$stampSource.Append("entry=" + ($Item | ConvertTo-Json -Compress -Depth 8) + ";")
     foreach ($stampText in $StampTexts) {
         $stampPath = Resolve-RepoPath $stampText
@@ -242,7 +534,12 @@ function Invoke-CookEntry {
         }
         [void]$stampSource.Append("src:$stampText=" + (Get-FileSha256 $stampPath) + ";")
     }
-    $stamp = Get-TextSha256 $stampSource.ToString()
+    $stamp = Get-TextSha256 ("assetcook=$($script:AssetCookHash);" + $stampSource.ToString())
+    $terrainStamp = $null
+    if ($IsTerrain) {
+        Initialize-TerrainStampInputs
+        $terrainStamp = Get-TextSha256 ($script:TerrainStampInputs + $stampSource.ToString())
+    }
 
     if ($script:CheckStampsOnly) {
         $stampStatus = "match"
@@ -255,7 +552,12 @@ function Invoke-CookEntry {
         else {
             try {
                 $state = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
-                if ($state.stamp -ne $stamp) {
+                $stampMatches = if ($IsTerrain -and (Test-PropertyExists -Object $state -Name "terrain_stamp")) {
+                    $state.terrain_stamp -eq $terrainStamp
+                } else {
+                    $state.stamp -eq $stamp
+                }
+                if (-not $stampMatches) {
                     $stampStatus = "stale"
                 }
             }
@@ -271,22 +573,40 @@ function Invoke-CookEntry {
     }
 
     if ((-not $script:ForceCook) -and (Test-Path -LiteralPath $statePath -PathType Leaf) -and (Test-Path -LiteralPath $packagePath -PathType Leaf)) {
+        $state = $null
         try {
             $state = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
-            if (($state.stamp -eq $stamp) -and ($null -ne $state.asset)) {
+        }
+        catch {
+            # 状態ファイルが壊れていれば焼き直す
+        }
+        if ((Test-PropertyExists -Object $state -Name "asset") -and ($null -ne $state.asset)) {
+            $hasTerrainStamp = Test-PropertyExists -Object $state -Name "terrain_stamp"
+            $stampMatches = if ($IsTerrain -and $hasTerrainStamp) {
+                $state.terrain_stamp -eq $terrainStamp
+            } else {
+                (Test-PropertyExists -Object $state -Name "stamp") -and ($state.stamp -eq $stamp)
+            }
+            if ($stampMatches) {
+                if ($IsTerrain -and (-not $hasTerrainStamp)) {
+                    # 既存の欄を保ち、旧形式の印が今の exe と一致する状態だけを焼かずに移行する。
+                    $state | Add-Member -MemberType NoteProperty -Name "terrain_stamp" -Value $terrainStamp
+                    Write-TextUtf8 -Path $statePath -Text ($state | ConvertTo-Json -Depth 16)
+                    $script:terrainStampMigratedCount++
+                }
                 $script:skippedCount++
                 $previous = @($state.asset)
-                if ($null -ne $state.embedded_assets) {
+                if ((Test-PropertyExists -Object $state -Name "embedded_assets") -and ($null -ne $state.embedded_assets)) {
                     $previous += @($state.embedded_assets)
                 }
                 return $previous
             }
         }
-        catch {
-            # 状態ファイルが壊れていれば焼き直す
-        }
     }
 
+    if ($IsTerrain) {
+        Assert-TerrainCookExecutableCurrent -IsNvtrnTerrain $IsNvtrnTerrain
+    }
     New-Item -ItemType Directory -Path (Split-Path -Parent $packagePath) -Force | Out-Null
     Remove-Item -LiteralPath $script:TemporaryManifestPath -ErrorAction SilentlyContinue
 
@@ -326,7 +646,11 @@ function Invoke-CookEntry {
     }
     Remove-Item -LiteralPath $script:TemporaryManifestPath -ErrorAction SilentlyContinue
 
-    $stateJson = [ordered]@{ stamp = $stamp; asset = $asset; embedded_assets = $embeddedAssets } | ConvertTo-Json -Depth 16
+    $stateFields = [ordered]@{ stamp = $stamp; asset = $asset; embedded_assets = $embeddedAssets }
+    if ($IsTerrain) {
+        $stateFields["terrain_stamp"] = $terrainStamp
+    }
+    $stateJson = $stateFields | ConvertTo-Json -Depth 16
     Write-TextUtf8 -Path $statePath -Text $stateJson
 
     $script:cookedCount++
@@ -347,11 +671,14 @@ $StateRoot = Join-Path $ResolvedRuntimeRoot ".cookstate"
 $TemporaryManifestPath = Join-Path $ResolvedRuntimeRoot "manifest.cook.$PID.tmp.json"
 $AggregateManifestPath = Join-Path $ResolvedRuntimeRoot "manifest.json"
 
-New-Item -ItemType Directory -Path $ResolvedRuntimeRoot -Force | Out-Null
+if (-not $CheckStamps) {
+    New-Item -ItemType Directory -Path $ResolvedRuntimeRoot -Force | Out-Null
+}
 
 $AssetCookHash = Get-FileSha256 $AssetCookPath
 $cookedCount = 0
 $skippedCount = 0
+$terrainStampMigratedCount = 0
 $untouchedCount = 0
 $ForceCook = $Force.IsPresent
 $CheckStampsOnly = $CheckStamps.IsPresent
@@ -391,7 +718,9 @@ foreach ($specFile in $specFiles) {
     }
 
     $setStateDir = Join-Path $StateRoot $setName
-    New-Item -ItemType Directory -Path $setStateDir -Force | Out-Null
+    if (-not $CheckStampsOnly) {
+        New-Item -ItemType Directory -Path $setStateDir -Force | Out-Null
+    }
 
     $index = 0
     foreach ($texture in @($spec.textures)) {
@@ -563,25 +892,245 @@ foreach ($specFile in $specFiles) {
         # （source_path は格子の記述で、AssetCook が高さ場の読む記述と同じか・格子のファイルの SHA-256 が記述と合うかを確かめる。
         # 格子のファイルと区画の割り方のヘッダは extra_sources に入れ、どれが変わっても焼き直す）。
         # "terrain-tile:dem-plain:<x>,<z>" は dem と同じ区画を崖の細部（TerrainCliffDetail.cpp）なしで焼く（撮り比べ用）。
+        # "terrain-tile:nvtrn:<x>,<z>"・"terrain-tile:nvtrn:outer:<x>,<z>" は地形スペックか NVTRN から近景・外周の区画を焼く。
         $isPlacementTerrain = $false
+        $isTerrain = $false
+        $isNvtrnTerrain = $false
         if (Test-PropertyExists -Object $model -Name "generate") {
             $generate = Get-StringField -Object $model -Name "generate" -Context $context
-            if (($generate -ne "displaced-sphere") -and ($generate -notmatch '^terrain-tile:(dem:|dem-plain:)?\d+,\d+$')) {
-                throw "$context の generate は displaced-sphere か terrain-tile:<x>,<z>・terrain-tile:dem:<x>,<z>・terrain-tile:dem-plain:<x>,<z> だけを指定できます"
+            if (($generate -ne "displaced-sphere") -and ($generate -notmatch '^terrain-tile:(dem:|dem-plain:|nvtrn:(outer:)?)?\d+,\d+$')) {
+                throw "$context の generate は displaced-sphere か terrain-tile:<x>,<z>・terrain-tile:dem:<x>,<z>・terrain-tile:dem-plain:<x>,<z>・terrain-tile:nvtrn:<x>,<z>・terrain-tile:nvtrn:outer:<x>,<z> だけを指定できます"
             }
             $cookArguments += @("--generate", $generate)
+            $isTerrain = $generate -match '^terrain-tile:'
+            $isNvtrnTerrain = $generate -match '^terrain-tile:nvtrn:(outer:)?\d+,\d+$'
+            if ($isNvtrnTerrain -and (($OnlyPatterns.Count -eq 0) -or (Test-OnlyTarget -LogicalPath $logicalPath))) {
+                Initialize-NvtrnTerrainStampSources
+                $stampTexts += $NvtrnTerrainStampSourcePaths
+            }
             $isPlacementTerrain = ($generate -match '^terrain-tile:dem:\d+,\d+$') -and `
                 ($logicalPath -match '^Models/WastelandTerrain/WastelandDem_\d+_\d+\.generated$') -and `
                 (($OnlyPatterns.Count -eq 0) -or (Test-OnlyTarget -LogicalPath $logicalPath))
         }
         $asset = Invoke-CookEntry -SetName $setName -PackageRootName $packageRoot -Variant $variant -Kind "model" `
             -LogicalPath $logicalPath -CookedPackage $cookedPackage -EntryName $entryName -Item $model `
-            -SourceTexts @($sourceText) -StampTexts $stampTexts -CookArguments $cookArguments -SetStateDir $setStateDir
+            -SourceTexts @($sourceText) -StampTexts $stampTexts -CookArguments $cookArguments -SetStateDir $setStateDir `
+            -IsTerrain $isTerrain -IsNvtrnTerrain $isNvtrnTerrain
         if ($null -ne $asset) {
             $aggregateAssets += $asset
             if ($isPlacementTerrain) {
                 $placementGroundSelected = $true
             }
+        }
+    }
+
+    # worlds の形式に応じて地形・草の場・散布を焼く。参照する入力を印と欠落の検査に含める。
+    $worlds = @()
+    if (Test-PropertyExists -Object $spec -Name "worlds") {
+        if ($spec.worlds -isnot [System.Array]) {
+            throw "$specContext の worlds は配列にしてください"
+        }
+        $worlds = @($spec.worlds)
+    }
+
+    $worldIndex = 0
+    foreach ($world in $worlds) {
+        $context = "$specContext worlds[$worldIndex]"
+        $worldIndex++
+
+        $logicalPath = ConvertTo-LogicalPath `
+            -Path (Get-StringField -Object $world -Name "logical_path" -Context $context) `
+            -Name "$context の logical_path"
+        $entryName = ConvertTo-LogicalPath `
+            -Path (Get-StringField -Object $world -Name "entry_name" -Context $context) `
+            -Name "$context の entry_name"
+        $packageName = ConvertTo-RelativeManifestPath `
+            -Path (Get-StringField -Object $world -Name "package_name" -Context $context) `
+            -Name "$context の package_name"
+        $sourceText = Get-StringField -Object $world -Name "source_path" -Context $context
+        $format = "nvtrn.v0.height16"
+        if (Test-PropertyExists -Object $world -Name "format") {
+            $format = Get-StringField -Object $world -Name "format" -Context $context
+        }
+        $variant = $defaultVariant
+        if (Test-PropertyExists -Object $world -Name "variant") {
+            $variant = Get-StringField -Object $world -Name "variant" -Context $context
+        }
+
+        $key = "$logicalPath|world|$variant"
+        if ($seenKeys.ContainsKey($key)) {
+            throw "$context の logical_path|kind|variant が重複しています: $key"
+        }
+        $seenKeys[$key] = $true
+        $cookedPackage = "$packageRoot/$packageName"
+        if ($seenPackages.ContainsKey($cookedPackage)) {
+            throw "$context の出力パッケージが重複しています: $cookedPackage"
+        }
+        $seenPackages[$cookedPackage] = $true
+
+        $sourcePath = Resolve-RepoPath $sourceText
+        $sourceTexts = @($sourceText)
+        $paintTexts = @()
+        if ($format -eq "nvtrn.v0.height16") {
+            $entryType = "Trn0"
+            try {
+                $terrainSpec = Get-Content -LiteralPath $sourcePath -Raw -Encoding UTF8 | ConvertFrom-Json
+            }
+            catch {
+                throw "$context の地形のスペックを読めません: $sourceText（$($_.Exception.Message)）"
+            }
+            if (-not (Test-PropertyExists -Object $terrainSpec -Name "height_source")) {
+                throw "$context の地形のスペックに height_source.path がありません: $sourceText"
+            }
+            $heightPath = Get-StringField -Object $terrainSpec.height_source -Name "path" `
+                -Context "$context の地形のスペックの height_source"
+            if (-not [System.IO.Path]::IsPathRooted($heightPath)) {
+                $heightPath = Join-Path (Split-Path -Parent $sourcePath) $heightPath
+            }
+            $heightPath = [System.IO.Path]::GetFullPath($heightPath)
+            # ファイルが無くても相対化できるよう URI で求め、空白などのエスケープを戻す。
+            $repoUri = [System.Uri]::new($RepoRoot + [System.IO.Path]::DirectorySeparatorChar)
+            $heightText = [System.Uri]::UnescapeDataString($repoUri.MakeRelativeUri([System.Uri]::new($heightPath)).ToString())
+            $sourceTexts = @($sourceText, $heightText)
+            if ((Test-PropertyExists -Object $terrainSpec -Name "outer_ring") -and
+                (Test-PropertyExists -Object $terrainSpec.outer_ring -Name "height_source") -and
+                (Test-PropertyExists -Object $terrainSpec.outer_ring.height_source -Name "path")) {
+                $outerHeightPath = Get-StringField -Object $terrainSpec.outer_ring.height_source -Name "path" `
+                    -Context "$context の地形のスペックの outer_ring.height_source"
+                if (-not [System.IO.Path]::IsPathRooted($outerHeightPath)) {
+                    $outerHeightPath = Join-Path (Split-Path -Parent $sourcePath) $outerHeightPath
+                }
+                $outerHeightPath = [System.IO.Path]::GetFullPath($outerHeightPath)
+                $sourceTexts += [System.Uri]::UnescapeDataString($repoUri.MakeRelativeUri([System.Uri]::new($outerHeightPath)).ToString())
+            }
+            $paintTexts = @(Get-TerrainPaintStampTexts -TerrainSpec $terrainSpec -TerrainSpecPath $sourcePath -Context $context)
+        }
+        elseif ($format -eq "nvgfld.v0") {
+            $entryType = "Gfd0"
+            try {
+                $fieldSpec = Get-Content -LiteralPath $sourcePath -Raw -Encoding UTF8 | ConvertFrom-Json
+            }
+            catch {
+                throw "$context の草の配置を読めません: $sourceText（$($_.Exception.Message)）"
+            }
+            # 各入力の記述が置かれたディレクトリを基準に、欠落時もリポジトリ相対パスへ直す。
+            $repoUri = [System.Uri]::new($RepoRoot + [System.IO.Path]::DirectorySeparatorChar)
+            $resolveFieldSource = {
+                param([string]$BasePath, [string]$PathText)
+                if (-not [System.IO.Path]::IsPathRooted($PathText)) {
+                    $PathText = Join-Path (Split-Path -Parent $BasePath) $PathText
+                }
+                $absolutePath = [System.IO.Path]::GetFullPath($PathText)
+                [System.Uri]::UnescapeDataString($repoUri.MakeRelativeUri([System.Uri]::new($absolutePath)).ToString())
+            }
+            $speciesText = Get-StringField -Object $fieldSpec -Name "species_table" -Context "$context の草の配置"
+            $sourceTexts += & $resolveFieldSource $sourcePath $speciesText
+            if (-not (Test-PropertyExists -Object $fieldSpec -Name "source")) {
+                throw "$context の草の配置に source がありません: $sourceText"
+            }
+            $sourceType = Get-StringField -Object $fieldSpec.source -Name "type" -Context "$context の草の配置の source"
+            if ($sourceType -eq "terrain") {
+                $terrainText = Get-StringField -Object $fieldSpec.source -Name "terrain" -Context "$context の草の配置の source"
+                $terrainText = & $resolveFieldSource $sourcePath $terrainText
+                $sourceTexts += $terrainText
+                $terrainPath = Resolve-RepoPath $terrainText
+                if ([System.IO.Path]::GetExtension($terrainPath) -ne ".nvtrn") {
+                    try {
+                        $terrainSpec = Get-Content -LiteralPath $terrainPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                    }
+                    catch {
+                        throw "$context の地形のスペックを読めません: $terrainText（$($_.Exception.Message)）"
+                    }
+                    if (-not (Test-PropertyExists -Object $terrainSpec -Name "height_source")) {
+                        throw "$context の地形のスペックに height_source.path がありません: $terrainText"
+                    }
+                    $heightText = Get-StringField -Object $terrainSpec.height_source -Name "path" `
+                        -Context "$context の地形のスペックの height_source"
+                    $sourceTexts += & $resolveFieldSource $terrainPath $heightText
+                    if ((Test-PropertyExists -Object $terrainSpec -Name "outer_ring") -and
+                        (Test-PropertyExists -Object $terrainSpec.outer_ring -Name "height_source") -and
+                        (Test-PropertyExists -Object $terrainSpec.outer_ring.height_source -Name "path")) {
+                        $outerHeightText = Get-StringField -Object $terrainSpec.outer_ring.height_source -Name "path" `
+                            -Context "$context の地形のスペックの outer_ring.height_source"
+                        $sourceTexts += & $resolveFieldSource $terrainPath $outerHeightText
+                    }
+                    $paintTexts = @(Get-TerrainPaintStampTexts -TerrainSpec $terrainSpec -TerrainSpecPath $terrainPath -Context $context)
+                }
+            }
+            elseif ($sourceType -eq "png") {
+                foreach ($imageKey in @("density", "height", "moisture", "species", "tint")) {
+                    $imageText = Get-StringField -Object $fieldSpec.source -Name $imageKey -Context "$context の草の配置の source"
+                    $sourceTexts += & $resolveFieldSource $sourcePath $imageText
+                }
+            }
+            else {
+                throw "$context の草の配置の source.type は terrain または png にしてください: $sourceType"
+            }
+        }
+        elseif ($format -eq "nvsct.v0.inst16") {
+            $entryType = "Sct0"
+            try {
+                $scatterSpec = Get-Content -LiteralPath $sourcePath -Raw -Encoding UTF8 | ConvertFrom-Json
+            }
+            catch {
+                throw "$context の散布のスペックを読めません: $sourceText（$($_.Exception.Message)）"
+            }
+            if (-not (Test-PropertyExists -Object $scatterSpec -Name "terrain")) {
+                throw "$context の散布のスペックに terrain.path がありません: $sourceText"
+            }
+            # 参照元のスペックを基準に、欠落時もリポジトリ相対パスへ直す。
+            $repoUri = [System.Uri]::new($RepoRoot + [System.IO.Path]::DirectorySeparatorChar)
+            $resolveScatterSource = {
+                param([string]$BasePath, [string]$PathText)
+                if (-not [System.IO.Path]::IsPathRooted($PathText)) {
+                    $PathText = Join-Path (Split-Path -Parent $BasePath) $PathText
+                }
+                $absolutePath = [System.IO.Path]::GetFullPath($PathText)
+                [System.Uri]::UnescapeDataString($repoUri.MakeRelativeUri([System.Uri]::new($absolutePath)).ToString())
+            }
+            $terrainText = Get-StringField -Object $scatterSpec.terrain -Name "path" -Context "$context の散布の terrain"
+            $terrainText = & $resolveScatterSource $sourcePath $terrainText
+            $sourceTexts += $terrainText
+            $terrainPath = Resolve-RepoPath $terrainText
+            if ([System.IO.Path]::GetExtension($terrainPath) -ne ".nvtrn") {
+                try {
+                    $terrainSpec = Get-Content -LiteralPath $terrainPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                }
+                catch {
+                    throw "$context の地形のスペックを読めません: $terrainText（$($_.Exception.Message)）"
+                }
+                if (-not (Test-PropertyExists -Object $terrainSpec -Name "height_source")) {
+                    throw "$context の地形のスペックに height_source.path がありません: $terrainText"
+                }
+                $heightText = Get-StringField -Object $terrainSpec.height_source -Name "path" `
+                    -Context "$context の地形のスペックの height_source"
+                $sourceTexts += & $resolveScatterSource $terrainPath $heightText
+                if ((Test-PropertyExists -Object $terrainSpec -Name "outer_ring") -and
+                    (Test-PropertyExists -Object $terrainSpec.outer_ring -Name "height_source") -and
+                    (Test-PropertyExists -Object $terrainSpec.outer_ring.height_source -Name "path")) {
+                    $outerHeightText = Get-StringField -Object $terrainSpec.outer_ring.height_source -Name "path" `
+                        -Context "$context の地形のスペックの outer_ring.height_source"
+                    $sourceTexts += & $resolveScatterSource $terrainPath $outerHeightText
+                }
+                $paintTexts = @(Get-TerrainPaintStampTexts -TerrainSpec $terrainSpec -TerrainSpecPath $terrainPath -Context $context)
+            }
+        }
+        else {
+            throw "$context の worlds の format は nvtrn.v0.height16、nvgfld.v0 または nvsct.v0.inst16 にしてください: $format"
+        }
+        # ペイントは印の元（-StampTexts）だけに、今の並びの後ろへ足す（無ければ印の元は -SourceTexts と同じ並び）。
+        # ペイントのファイルが無ければ、Invoke-CookEntry が変更の検出に使うファイルが無いとして止める。
+        $stampTexts = @($sourceTexts) + $paintTexts
+        $cookArguments = @(
+            "--input", $sourcePath,
+            "--entry-type", $entryType,
+            "--format", $format
+        )
+        $asset = Invoke-CookEntry -SetName $setName -PackageRootName $packageRoot -Variant $variant -Kind "world" `
+            -LogicalPath $logicalPath -CookedPackage $cookedPackage -EntryName $entryName -Item $world `
+            -SourceTexts $sourceTexts -StampTexts $stampTexts -CookArguments $cookArguments -SetStateDir $setStateDir
+        if ($null -ne $asset) {
+            $aggregateAssets += $asset
         }
     }
 }
@@ -623,6 +1172,9 @@ if ($missingEntryCount -gt 0) {
 }
 if ($OnlyPatterns.Count -gt 0) {
     Write-Output "COOK_ASSETS only=$($OnlyPatterns -join ',') untouched=$untouchedCount"
+}
+if ($terrainStampMigratedCount -gt 0) {
+    Write-Output "COOK_ASSETS terrain_stamp_migrated=$terrainStampMigratedCount"
 }
 Write-Output "COOK_ASSETS cooked=$cookedCount skipped=$skippedCount"
 exit 0

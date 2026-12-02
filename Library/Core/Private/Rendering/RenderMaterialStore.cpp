@@ -20,6 +20,20 @@ namespace NorvesLib::Core::Rendering
             return value > 1.0f ? 1.0f : value;
         }
 
+        // 切り抜きの閾値を有限の 0〜1 へ収め、非有限は既定値に戻す。
+        float SanitizeAlphaCutoff(float value)
+        {
+            if (!std::isfinite(value))
+            {
+                return 0.5f;
+            }
+            if (value < 0.0f)
+            {
+                return 0.0f;
+            }
+            return value > 1.0f ? 1.0f : value;
+        }
+
         bool TryCopyMaterialCreateData(const MaterialCreateData &createInfo, MaterialResourceData &outData)
         {
             MaterialResourceData data;
@@ -34,7 +48,9 @@ namespace NorvesLib::Core::Rendering
             data.AOTexture = createInfo.AOTexture;
             data.ORMTexture = createInfo.ORMTexture;
             data.bNormalTwoChannel = createInfo.bNormalTwoChannel;
+            data.NormalScale = std::isfinite(createInfo.NormalScale) ? createInfo.NormalScale : 1.0f;
             data.HeightTexture = createInfo.HeightTexture;
+            data.EmissiveTexture = createInfo.EmissiveTexture;
             data.HeightScale = createInfo.HeightScale;
             data.Metallic = SanitizeOptionalUnitScalar(createInfo.Metallic);
             data.Roughness = SanitizeOptionalUnitScalar(createInfo.Roughness);
@@ -45,11 +61,37 @@ namespace NorvesLib::Core::Rendering
             {
                 return false;
             }
+            data.Program = createInfo.Program;
+            data.ProgramId = MakeGBufferProgramId(data.Program.c_str());
+            if (data.ProgramId == MakeGBufferProgramId(DissolveGBufferProgramName))
+            {
+                data.Dissolve = SanitizeDissolveMaterialData(createInfo.Dissolve);
+            }
             data.Blend = createInfo.Blend;
+            data.AlphaCutoff = SanitizeAlphaCutoff(createInfo.AlphaCutoff);
+            data.AlphaClip = createInfo.AlphaClip == AlphaClipMode::Hash ? AlphaClipMode::Hash : AlphaClipMode::Test;
+            data.bWritesReactive = createInfo.bWritesReactive;
             data.Shading = createInfo.Shading;
+            if (createInfo.Shading == ShadingModel::Fur)
+            {
+                if (!IsValidFurMaterialData(createInfo.Fur))
+                {
+                    NORVES_LOG_WARNING("RenderMaterialStore", "ファーの値が範囲外か非有限のため材質を作れない: %s",
+                                       createInfo.DebugName.c_str());
+                    return false;
+                }
+                data.Fur = createInfo.Fur;
+            }
+            data.VertexAnimation = SanitizeVertexAnimationParams(createInfo.VertexAnimation);
+            data.Revision = 1;
+            for (uint32_t index = 0; index < ShadingParamCount; ++index)
+            {
+                data.ShadingParams[index] = SanitizeShadingParam(createInfo.ShadingParams[index]);
+            }
             data.bTwoSided = createInfo.bTwoSided;
             data.bCastShadows = createInfo.bCastShadows;
             data.bDiffuseOnly = createInfo.bDiffuseOnly;
+            data.bViewClearanceOccluder = createInfo.bViewClearanceOccluder;
             data.RefCount = 1;
             data.DebugName = createInfo.DebugName;
             outData = std::move(data);
@@ -148,6 +190,7 @@ namespace NorvesLib::Core::Rendering
         }
 
         data.RefCount = it->second.RefCount;
+        data.Revision = it->second.Revision + 1;
         it->second = std::move(data);
         return true;
     }

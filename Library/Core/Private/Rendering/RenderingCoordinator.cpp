@@ -21,19 +21,22 @@
 #include "RHI/ITexture.h"
 #include "Rendering/CanvasView.h"
 #include "Rendering/CompositePass.h"
-#include "Rendering/DepthOfFieldPass.h"
+#include "Rendering/DepthConvention.h"
 #include "Rendering/DrawCommand.h"
+#include "Rendering/EnvironmentGpuParams.h"
 #include "Rendering/FrameCaptureAssignmentGuard.h"
 #include "Rendering/FrameCaptureReadbackHelper.h"
 #include "Rendering/FramePacket.h"
 #include "Rendering/FrameUseRing.h"
 #include "Rendering/IViewPass.h"
 #include "Rendering/InstanceBufferRing.h"
-#include "Rendering/MotionBlurPass.h"
+#include "Rendering/MegaGeometry/GeometryPageLayout.h"
+#include "Rendering/PathTracingCamera.h"
 #include "Rendering/PathTracingPass.h"
 #include "Rendering/PresentationComposer.h"
 #include "Rendering/PresentationPass.h"
 #include "Rendering/ProceduralMeshGenerator.h"
+#include "Rendering/RayTracingBlasBudget.h"
 #include "Rendering/RayTracingSceneSubsystem.h"
 #include "Rendering/RenderFrameExecutor.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
@@ -46,11 +49,14 @@
 #include "Rendering/ShaderManager.h"
 #include "Rendering/SharedResourceRegistry.h"
 #include "Rendering/SkinnedDrawCommands.h"
+#include "SkinnedRtStore.h"
 #include "Rendering/SkinningComputePass.h"
 #include "Rendering/SkySunLight.h"
 #include "Rendering/View.h"
 #include "Rendering/ViewRenderContext.h"
+#include "Rendering/VisibilityRasterPass.h"
 #include "Rendering/Viewport.h"
+#include "Thread/Atomic.h"
 #include <algorithm>
 #include <cassert>
 #include <chrono>
@@ -59,11 +65,58 @@
 #include <cstring>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace NorvesLib::Core::Rendering
 {
     namespace
     {
+        enum class RayTracingFallbackFeature
+        {
+            Ddgi,
+            Rtgi,
+            PathTracing
+        };
+
+        void WarnRayTracingFallbackOnce(RayTracingFallbackFeature feature)
+        {
+#if NORVES_ENABLE_LOGGING
+            struct FallbackWarning
+            {
+                Thread::Atomic<bool> bWarned;
+                const char* Message;
+            };
+
+            static constinit FallbackWarning warnings[] = {
+                {false, "RT_FALLBACK feature=ddgi デバイスにレイトレーシング（加速構造と ray query）が無いので DDGI を切り、環境光で描きます"},
+                {false, "RT_FALLBACK feature=rtgi デバイスに RTGI に必要なレイトレーシング機能が無いので RTGI を切り、環境光（IBL）で描きます"},
+                {false, "RT_FALLBACK feature=path_tracing デバイスに必要なレイトレーシング機能が無いのでパストレーサーの代わりにラスタ（遅延描画）で描きます"}
+            };
+
+            FallbackWarning& warning = warnings[static_cast<size_t>(feature)];
+            if (!warning.bWarned.Exchange(true))
+            {
+                NORVES_LOG_WARNING("RenderingCoordinator", warning.Message);
+            }
+#else
+            (void)feature;
+#endif
+        }
+
+        DDGIVolumeParameters SanitizeRequestedDDGIVolume(
+            const DDGIVolumeParameters& parameters,
+            const RHI::RayTracingCapabilities& capabilities)
+        {
+            const DDGIVolumeParameters volume = SanitizeDDGIVolumeParametersForRHI(
+                parameters, capabilities.bAccelerationStructure, capabilities.bRayQuery);
+            if (parameters.bEnabled && !volume.bEnabled &&
+                (!capabilities.bAccelerationStructure || !capabilities.bRayQuery))
+            {
+                WarnRayTracingFallbackOnce(RayTracingFallbackFeature::Ddgi);
+            }
+            return volume;
+        }
+
         constexpr uint64_t RevisionHashOffset = 1469598103934665603ull;
         constexpr uint64_t RevisionHashPrime = 1099511628211ull;
         constexpr uint64_t MeshProxyRevisionTag = 0x4D45534850524F58ull;
@@ -181,16 +234,20 @@ namespace NorvesLib::Core::Rendering
             hash = HashRevisionValue(hash, proxy.bHasMaterialOverrides);
             hash = HashRevisionValue(hash, proxy.bVisible);
             hash = HashRevisionValue(hash, proxy.bCastShadow);
+            hash = HashRevisionValue(hash, proxy.bSkyMapProxy);
             hash = HashRevisionValue(hash, proxy.bReceiveShadow);
             hash = HashRevisionValue(hash, proxy.bAffectDynamicIndirectLighting);
             hash = HashRevisionValue(hash, proxy.bAffectDistanceFieldLighting);
             hash = HashRevisionValue(hash, static_cast<uint32_t>(proxy.LayerMask));
-            return HashRevisionFloatArray(hash, proxy.CustomData, 4u);
+            hash = HashRevisionFloatArray(hash, proxy.CustomData, 4u);
+            return HashRevisionFloatArray(hash, proxy.ShadingParams, 4u);
         }
 
         uint64_t HashSkinnedMeshProxyRevision(const SkinnedMeshProxy& proxy)
         {
             uint64_t hash = RevisionHashOffset ^ SkinnedMeshProxyRevisionTag;
+            hash = HashRevisionFloatArray(hash, proxy.ShadingParams, 4u);
+            hash = HashRevisionValue(hash, proxy.Opacity);
             hash = HashRevisionValue(hash, proxy.MeshHandle.Id);
             hash = HashRevisionValue(hash, proxy.MeshHandle.Generation);
             hash = HashRevisionValue(hash, proxy.Material.Id);
@@ -206,7 +263,17 @@ namespace NorvesLib::Core::Rendering
             return HashRevisionValue(hash, proxy.bVisible);
         }
 
-        /** @brief 構成revisionのhashのうち、proxy集合の後に続く環境の値（環境光・空・DDGI・フォグ） */
+        /**
+         * @brief 構成 revision のハッシュに、proxy 集合の後に続く環境の値を加える
+         *
+         * 環境光・静的環境・SunShadow・空気遠近・雲の層・空・DDGI・環境の不連続の印を含めます。
+         * 雲の層の被覆と風は空の上にだけ描かれ、照明と RTGI に入らないため含めません。
+         * 天候による連続変化で履歴を毎フレーム捨てないためです。太陽の角度は正の幅で量子化します。
+         * 霧の値（高さフォグと Scene の霧の欄）は含めません。RTGI・DDGI は霧を入力に使わず、
+         * パストレーサーは霧の署名（HashPathFog）で累積を別に切るためです。
+         * 霧が変わるたびに RTGI の履歴を捨てないようにします。
+         * 将来、霧を GI の入力にするときはここへ入れ直します。
+         */
         uint64_t HashSceneEnvironmentRevision(uint64_t hash, const FramePacket& packet)
         {
             hash = HashRevisionValue(hash, packet.Scene.AmbientColorR);
@@ -219,7 +286,8 @@ namespace NorvesLib::Core::Rendering
             hash = HashRevisionValue(hash, packet.Scene.StaticEnvironmentUniformRadiance.x);
             hash = HashRevisionValue(hash, packet.Scene.StaticEnvironmentUniformRadiance.y);
             hash = HashRevisionValue(hash, packet.Scene.StaticEnvironmentUniformRadiance.z);
-            hash = HashRevisionValue(hash, packet.Scene.SunShadowMaxDistance);
+            hash = HashRevisionValue(hash, packet.Scene.SunShadow.MaxDistance);
+            hash = HashRevisionValue(hash, packet.Scene.SunShadow.SplitLambda);
             hash = HashRevisionValue(hash, packet.Scene.AerialPerspective.bEnabled);
             hash = HashRevisionValue(hash, packet.Scene.AerialPerspective.DistanceScale);
             hash = HashRevisionValue(hash, packet.Scene.AerialPerspective.StartDistanceMeters);
@@ -229,16 +297,38 @@ namespace NorvesLib::Core::Rendering
             hash = HashRevisionValue(hash, cloudLayer.bEnabled);
             hash = HashRevisionValue(hash, cloudLayer.BottomAltitudeMeters);
             hash = HashRevisionValue(hash, cloudLayer.TopAltitudeMeters);
-            hash = HashRevisionValue(hash, cloudLayer.Coverage);
             hash = HashRevisionValue(hash, cloudLayer.ExtinctionPerMeter);
             hash = HashRevisionValue(hash, cloudLayer.ShapeScaleMeters);
-            hash = HashRevisionValue(hash, cloudLayer.WindVelocityX);
-            hash = HashRevisionValue(hash, cloudLayer.WindVelocityZ);
 
             const SkyAtmosphereParameters& sky = packet.Scene.SkyAtmosphere;
             hash = HashRevisionValue(hash, sky.bEnabled);
-            hash = HashRevisionValue(hash, sky.SunAltitudeDegrees);
-            hash = HashRevisionValue(hash, sky.SunAzimuthDegrees);
+            const float quantizationDegrees = packet.Scene.Environment.SunRevisionQuantizationDegrees;
+            if (quantizationDegrees > 0.0f)
+            {
+                const auto hashQuantizedAngle = [quantizationDegrees](uint64_t angleHash, float angle)
+                {
+                    // 格子番号が非有限または int64 の範囲外なら、角度をそのまま使う。
+                    constexpr double indexLimit = 0x1p63;
+                    const double ratio = static_cast<double>(angle) / static_cast<double>(quantizationDegrees);
+                    if (!std::isfinite(ratio) || ratio < -indexLimit || ratio >= indexLimit)
+                    {
+                        return HashRevisionValue(angleHash, angle);
+                    }
+                    const float index = angle / quantizationDegrees;
+                    if (index < -indexLimit || index >= indexLimit)
+                    {
+                        return HashRevisionValue(angleHash, angle);
+                    }
+                    return HashRevisionValue(angleHash, static_cast<int64_t>(std::floor(index)));
+                };
+                hash = hashQuantizedAngle(hash, sky.SunAltitudeDegrees);
+                hash = hashQuantizedAngle(hash, sky.SunAzimuthDegrees);
+            }
+            else
+            {
+                hash = HashRevisionValue(hash, sky.SunAltitudeDegrees);
+                hash = HashRevisionValue(hash, sky.SunAzimuthDegrees);
+            }
             hash = HashRevisionValue(hash, sky.SunLuminanceNits);
             hash = HashRevisionValue(hash, sky.PlanetRadiusMeters);
             hash = HashRevisionValue(hash, sky.AtmosphereHeightMeters);
@@ -263,18 +353,10 @@ namespace NorvesLib::Core::Rendering
             hash = HashRevisionValue(hash, ddgi.ProbeCountY);
             hash = HashRevisionValue(hash, ddgi.ProbeCountZ);
 
-            const VolumetricFogParameters& fog = packet.Scene.VolumetricFog;
-            hash = HashRevisionValue(hash, fog.bEnabled);
-            hash = HashRevisionValue(hash, fog.DensityAtBaseHeight);
-            hash = HashRevisionValue(hash, fog.BaseHeight);
-            hash = HashRevisionValue(hash, fog.HeightFalloffPerUnit);
-            hash = HashRevisionValue(hash, packet.Scene.bFogEnabled);
-            hash = HashRevisionValue(hash, packet.Scene.FogColorR);
-            hash = HashRevisionValue(hash, packet.Scene.FogColorG);
-            hash = HashRevisionValue(hash, packet.Scene.FogColorB);
-            hash = HashRevisionValue(hash, packet.Scene.FogDensity);
-            hash = HashRevisionValue(hash, packet.Scene.FogStart);
-            hash = HashRevisionValue(hash, packet.Scene.FogEnd);
+            // 環境の不連続の印を入れ、太陽には上の量子化の幅を使う。
+            // 雨量・濡れ・雲量・時刻は連続に変わるため、履歴を毎フレーム捨てないよう入れない。
+            hash = HashRevisionValue(hash, packet.Scene.Environment.DiscontinuityId);
+
             return hash;
         }
 
@@ -506,6 +588,28 @@ namespace NorvesLib::Core::Rendering
             const JobCommandLists& m_CommandLists;
         };
 
+        // 提出まで届かなかったフレーム（例外など）の、加速構造の記録（記録して作った BLAS・スロットの TLAS）を取り消す。
+        // 提出できたフレームは先に CommitRecordedFrame で確定するので、抜けるときの取り消しは何も変えない。
+        class ScopedRayTracingRecordAbort
+        {
+        public:
+            explicit ScopedRayTracingRecordAbort(RayTracingSceneSubsystem& subsystem)
+                : m_Subsystem(subsystem)
+            {
+            }
+
+            ~ScopedRayTracingRecordAbort()
+            {
+                m_Subsystem.AbortRecordedFrame();
+            }
+
+            ScopedRayTracingRecordAbort(const ScopedRayTracingRecordAbort&) = delete;
+            ScopedRayTracingRecordAbort& operator=(const ScopedRayTracingRecordAbort&) = delete;
+
+        private:
+            RayTracingSceneSubsystem& m_Subsystem;
+        };
+
         // 仕事の番号 0〜jobCount-1 のリストを用意し（足りない分を作る）、全リストを今のフレームの slot に合わせる。
         // 作るのは RenderThread の記録の前だけなので、番号ごとのリストは別々のスレッドが同時に記録できる。
         void PrepareJobCommandLists(RHI::IDevice& device,
@@ -641,6 +745,24 @@ namespace NorvesLib::Core::Rendering
             return bEnabled;
         }
 
+        // 開発ビルドでは起動引数から渡された環境変数が 0 のときだけ RT と GI を切る。
+        bool ResolveRayTracingEnabled()
+        {
+#if NORVES_BUILD_DEVELOPMENT
+            char* value = nullptr;
+            size_t length = 0;
+            if (_dupenv_s(&value, &length, "NORVES_RT_GI") != 0)
+            {
+                value = nullptr;
+            }
+            const bool bEnabled = value == nullptr || std::strcmp(value, "0") != 0;
+            std::free(value);
+            return bEnabled;
+#else
+            return true;
+#endif
+        }
+
         // フレームの持ち主の CPU から書ける領域の 1 ページの大きさ。開発ビルドだけ --frame-arena-initial-kb
         // （Game が NORVES_FRAME_ARENA_INITIAL_KB へ渡す）で小さくでき、ページを足す道を通せる
         uint64_t ResolveFrameUploadPageBytes()
@@ -698,44 +820,21 @@ namespace NorvesLib::Core::Rendering
         }
 
         template<typename CameraResolver>
-        ViewportRenderPlan BuildViewportRenderPlan(const Viewport &viewport,
-                                                   uint32_t viewId,
-                                                   uint32_t viewportId,
-                                                   uint32_t renderWidth,
-                                                   uint32_t renderHeight,
-                                                   CameraResolver resolveCamera,
-                                                   const CameraProxy *fallbackCamera)
+        void ResolveViewportCameraAndRect(const Viewport &viewport,
+                                          CameraResolver resolveCamera,
+                                          const CameraProxy *fallbackCamera,
+                                          ViewportRenderPlan &plan)
         {
-            ViewportRenderPlan plan;
-            plan.ViewId = viewId;
-            plan.ViewportId = viewportId;
             plan.bEnabled = viewport.IsEnabled();
-            plan.RenderWidth = renderWidth;
-            plan.RenderHeight = renderHeight;
-            plan.DebugMode = viewport.GetDebugViewMode();
-
-            float x = 0.0f;
-            float y = 0.0f;
-            float width = 0.0f;
-            float height = 0.0f;
-            viewport.GetRect(x, y, width, height);
-
             float minDepth = 0.0f;
             float maxDepth = 1.0f;
             viewport.GetDepthRange(minDepth, maxDepth);
-
-            plan.NormalizedRect.X = x;
-            plan.NormalizedRect.Y = y;
-            plan.NormalizedRect.Width = width;
-            plan.NormalizedRect.Height = height;
-            plan.NormalizedRect.MinDepth = minDepth;
-            plan.NormalizedRect.MaxDepth = maxDepth;
 
             uint32_t pixelX = 0;
             uint32_t pixelY = 0;
             uint32_t pixelWidth = 0;
             uint32_t pixelHeight = 0;
-            viewport.GetPixelRect(renderWidth, renderHeight, pixelX, pixelY, pixelWidth, pixelHeight);
+            viewport.GetPixelRect(plan.RenderWidth, plan.RenderHeight, pixelX, pixelY, pixelWidth, pixelHeight);
 
             plan.PixelRect.X = static_cast<float>(pixelX);
             plan.PixelRect.Y = static_cast<float>(pixelY);
@@ -781,9 +880,34 @@ namespace NorvesLib::Core::Rendering
                 camera.AspectRatio = static_cast<float>(pixelWidth) / static_cast<float>(pixelHeight);
             }
 
+            // パケットの MainCamera と同じ規則で、ビューポートの縦横比から物理レンズの垂直 FOV を確定する。
+            // 確定済みのカメラに再適用しても値は変わらない。
+            ResolveCameraLens(camera, camera.AspectRatio);
             plan.Camera = camera;
             plan.bHasCamera = camera.IsValid();
+        }
 
+        template<typename CameraResolver>
+        ViewportRenderPlan BuildViewportRenderPlan(const Viewport &viewport,
+                                                   uint32_t viewId,
+                                                   uint32_t viewportId,
+                                                   uint32_t renderWidth,
+                                                   uint32_t renderHeight,
+                                                   CameraResolver resolveCamera,
+                                                   const CameraProxy *fallbackCamera)
+        {
+            ViewportRenderPlan plan;
+            plan.ViewId = viewId;
+            plan.ViewportId = viewportId;
+            plan.RenderWidth = renderWidth;
+            plan.RenderHeight = renderHeight;
+            plan.DebugMode = viewport.GetDebugViewMode();
+
+            viewport.GetRect(plan.NormalizedRect.X, plan.NormalizedRect.Y,
+                             plan.NormalizedRect.Width, plan.NormalizedRect.Height);
+            ResolveViewportCameraAndRect(viewport, resolveCamera, fallbackCamera, plan);
+            plan.NormalizedRect.MinDepth = plan.PixelRect.MinDepth;
+            plan.NormalizedRect.MaxDepth = plan.PixelRect.MaxDepth;
             return plan;
         }
 
@@ -840,6 +964,37 @@ namespace NorvesLib::Core::Rendering
             }
 
             return range;
+        }
+
+        // ビュー内のインスタンス添字をパケット全体の添字へ移し、束を写す。
+        CommandRange AppendRebasedImpostorBatches(const Container::VariableArray<ImpostorBatch> &source,
+                                                  uint32_t baseInstance,
+                                                  Container::VariableArray<ImpostorBatch> &destination)
+        {
+            if (source.empty())
+            {
+                return {};
+            }
+
+            CommandRange range;
+            range.First = static_cast<uint32_t>(destination.size());
+            range.Count = static_cast<uint32_t>(source.size());
+            for (const ImpostorBatch &batch : source)
+            {
+                ImpostorBatch rebased = batch;
+                rebased.InstanceDataOffset += baseInstance;
+                destination.push_back(rebased);
+            }
+            return range;
+        }
+
+        // 描画に使う最初のメインビューの影をパケットへ写す。
+        void SnapshotImpostorShadows(const SceneView& source, FramePacket& destination)
+        {
+            const auto& casters = source.GetImpostorShadowCasters();
+            const auto& atlases = source.GetImpostorShadowAtlases();
+            destination.ImpostorShadowCasters.assign(casters.begin(), casters.end());
+            destination.ImpostorShadowAtlases.assign(atlases.begin(), atlases.end());
         }
 
         CommandRange CombineCommandRanges(const CommandRange &opaqueRange,
@@ -1166,6 +1321,126 @@ namespace NorvesLib::Core::Rendering
             outSphere[3] = std::sqrt(radiusSquared);
         }
 
+        /** @brief ラスタと同じワールド変換とボーンパレットのビット列をハッシュにする */
+        uint64_t HashRayTracingSkinnedPalette(const Math::Matrix4x4& worldTransform,
+                                              const Container::VariableArray<Math::Matrix4x4>& bonePalette)
+        {
+            uint64_t hash = HashRevisionValue(RevisionHashOffset, worldTransform.values);
+            for (const Math::Matrix4x4& bone : bonePalette)
+            {
+                hash = HashRevisionValue(hash, bone.values);
+            }
+            return hash;
+        }
+
+        /** @brief 主ビューの不透明描画の範囲から、スキンの RT インスタンスをコンポーネントのサブメッシュごとに一度ずつ足す */
+        void AppendRayTracingSkinnedInstances(FramePacket& packet,
+                                              const DrawCommandView& opaqueCommands,
+                                              const MaterialResources* materialResources)
+        {
+            if (packet.SkinnedMeshFrameLeases.empty())
+            {
+                return;
+            }
+
+            struct ComponentDraws
+            {
+                Container::TSharedPtr<const Container::VariableArray<Math::Matrix4x4>> BonePalette;
+                Container::UnorderedSet<uint32_t> SubMeshIndices;
+            };
+
+            Container::UnorderedMap<uint64_t, ComponentDraws> drawsByComponent;
+            auto& instances = packet.RayTracingScene.Instances;
+            for (const DrawCommand& command : opaqueCommands)
+            {
+                if (instances.size() >= 0x00FFFFFFu)
+                {
+                    break;
+                }
+
+                const DrawParams& draw = command.Draw;
+                const SkinnedDrawParams& skinned = command.Skinned;
+                if (command.Type != DrawCommandType::DrawIndexed || draw.PayloadKind != DrawPayloadKind::Skinned ||
+                    draw.bInstanced || draw.InstanceCount != 1 ||
+                    skinned.PassKind == SkinnedMeshPassKind::Overlay || IsSkinnedGhostOpacity(skinned.Opacity) ||
+                    skinned.FrameLeaseIndex >= packet.SkinnedMeshFrameLeases.size() || skinned.BonePalette.empty() ||
+                    !IsFiniteRayTracingTransform(draw.WorldMatrix))
+                {
+                    continue;
+                }
+
+                const auto& frameLease = packet.SkinnedMeshFrameLeases[skinned.FrameLeaseIndex];
+                if (!frameLease || frameLease->ComponentId == 0 || !frameLease->IsValid() ||
+                    !frameLease->AssetLease->IsAssetLeaseActive())
+                {
+                    continue;
+                }
+
+                const SkinnedMeshAssetLease& asset = *frameLease->AssetLease;
+                const size_t vertexCount = asset.GetVertices().size();
+                const size_t assetIndexCount = asset.GetIndices().size();
+                const uint32_t indexOffset = draw.IndexCount > 0 ? draw.IndexOffset : 0u;
+                const size_t indexCount = draw.IndexCount > 0 ? draw.IndexCount : assetIndexCount;
+                if (indexCount < 3 || indexCount % 3 != 0 || indexOffset > assetIndexCount ||
+                    indexCount > assetIndexCount - indexOffset || indexCount > std::numeric_limits<uint32_t>::max() ||
+                    vertexCount < 3 || vertexCount > SKINNING_MAX_OUTPUT_VERTICES)
+                {
+                    continue;
+                }
+
+                ComponentDraws& component = drawsByComponent[frameLease->ComponentId];
+                if (!component.SubMeshIndices.insert(draw.SubMeshIndex).second)
+                {
+                    continue;
+                }
+                if (!component.BonePalette)
+                {
+                    component.BonePalette =
+                        Container::MakeShared<const Container::VariableArray<Math::Matrix4x4>>(skinned.BonePalette);
+                }
+
+                RayTracingSceneInstanceSnapshot instance;
+                instance.bSkinned = true;
+                instance.ObjectId = draw.ObjectId;
+                instance.IndexOffset = indexOffset;
+                instance.IndexCount = static_cast<uint32_t>(indexCount);
+                instance.VertexCount = static_cast<uint32_t>(vertexCount);
+                instance.VertexStride = sizeof(SkinnedOutputVertex);
+                const MaterialResourceData* materialData =
+                    materialResources ? materialResources->GetData(draw.MaterialHandle) : nullptr;
+                instance.Material = MakeRayTracingHitMaterialSnapshot(materialData);
+                instance.Instance.customIndex = static_cast<uint32_t>(instances.size());
+                instance.Instance.mask = draw.bCastShadow
+                    ? RayTracingInstanceMaskShadowCaster : RayTracingInstanceMaskNonShadowCaster;
+                // 変形済みの頂点はワールド空間にあるため、現在・前回のインスタンス変換は既定の単位のままにする。
+                instance.bHasPreviousTransform = true;
+
+                RayTracingSkinnedInstanceSource& source = instance.Skinned;
+                source.FrameLease = frameLease;
+                source.BonePalette = component.BonePalette;
+                source.WorldTransform = draw.WorldMatrix;
+                source.MeshHandle = asset.GetHandle();
+                source.ComponentId = frameLease->ComponentId;
+                source.SubMeshIndex = draw.SubMeshIndex;
+                source.PaletteHash = HashRayTracingSkinnedPalette(source.WorldTransform, *source.BonePalette);
+                source.bHasPreviousPaletteHash =
+                    skinned.bHasPrevious && skinned.PreviousBonePalette.size() == source.BonePalette->size();
+                source.PreviousPaletteHash = source.bHasPreviousPaletteHash
+                    ? HashRayTracingSkinnedPalette(skinned.PreviousWorldMatrix, skinned.PreviousBonePalette)
+                    : source.PaletteHash;
+
+                float worldTransform[12] = {};
+                CopyRayTracingInstanceTransform(source.WorldTransform, worldTransform);
+                const Math::AABB& bounds = skinned.LocalBounds;
+                const BoundingBox localBounds{bounds.Min.x, bounds.Min.y, bounds.Min.z,
+                                              bounds.Max.x, bounds.Max.y, bounds.Max.z};
+                source.bHasSelectBounds = skinned.bHasLocalBounds;
+                MakeRayTracingMeshSelectBounds(worldTransform, source.bHasSelectBounds ? &localBounds : nullptr,
+                                               source.SelectBoundsSphere);
+                instances.push_back(std::move(instance));
+            }
+        }
+
         /**
          * @brief 登録するカメラの GameThread 側の識別子を決める
          *
@@ -1185,6 +1460,8 @@ namespace NorvesLib::Core::Rendering
         return HashSceneRevisionInternal(packet);
     }
 
+    RayTracingSceneSubsystem::RayTracingSceneSubsystem() = default;
+
     RayTracingSceneSubsystem::~RayTracingSceneSubsystem()
     {
         // 破棄（静的な終了を含む）ではログを出さない
@@ -1195,11 +1472,21 @@ namespace NorvesLib::Core::Rendering
     void RayTracingSceneSubsystem::Shutdown()
     {
         LogTopLevelUpdates(true);
+        if (m_SkinnedRt)
+        {
+            m_SkinnedRt->Shutdown();
+            m_SkinnedRt.reset();
+        }
+#if NORVES_ENABLE_STATS
+        m_LastLoggedSkinnedBuild = {};
+#endif
         m_BottomLevelCache.clear();
         for (TopLevelCacheEntry& topLevel : m_TopLevelCache)
         {
             topLevel = TopLevelCacheEntry{};
         }
+        m_UncommittedBottomLevelKeys.clear();
+        m_bTopLevelRecordUncommitted = false;
         m_MegaSlots.clear();
         m_UnslottedMegaEntries.clear();
         m_MegaSelectCandidates.clear();
@@ -1217,11 +1504,8 @@ namespace NorvesLib::Core::Rendering
                                                        const Container::VariableArray<MegaGeometryProxy>* megaGeometryProxies,
                                                        const Container::VariableArray<MeshProxy>* meshProxies)
     {
+        const bool bSkyOcclusionEnabled = packet.Scene.SkyOcclusion.bEnabled;
         packet.RayTracingScene.Clear();
-        if (!meshResources && !megaGeometryResources)
-        {
-            return true;
-        }
 
         const DrawCommandView opaqueCommands =
             DrawCommandView::FromRange(packet.DrawCommands, packet.OpaqueCommandRange);
@@ -1231,7 +1515,8 @@ namespace NorvesLib::Core::Rendering
         {
             const DrawParams& draw = command.Draw;
             // 影を落とさない物体もパストレーサーの主光線・散乱光線には見えるため含める。
-            // 影・DDGI・RTGIはinstance maskで影を落とす物体だけを調べる。
+            // 樹冠を DDGI・RTGI の光線から外すのは、空の遮蔽の樹冠だけの組が拡散を補うフレームだけ。
+            // 無効なフレームは光線が樹冠を解く。
             if (!meshResources ||
                 (command.Type != DrawCommandType::DrawIndexed &&
                  command.Type != DrawCommandType::DrawIndexedInstanced) ||
@@ -1364,8 +1649,9 @@ namespace NorvesLib::Core::Rendering
                 }
                 instance.Instance.customIndex =
                     static_cast<uint32_t>(packet.RayTracingScene.Instances.size());
-                instance.Instance.mask = draw.bCastShadow ? RayTracingInstanceMaskShadowCaster
-                                                          : RayTracingInstanceMaskNonShadowCaster;
+                instance.Instance.mask = !draw.bCastShadow ? RayTracingInstanceMaskNonShadowCaster
+                    : (bSkyOcclusionEnabled && draw.bSkyMapProxy
+                           ? RayTracingInstanceMaskSkyMapProxy : RayTracingInstanceMaskShadowCaster);
                 CopyRayTracingInstanceTransform(worldTransform, instance.Instance.transform);
                 if (IsFiniteRayTracingTransform(previousWorldTransform))
                 {
@@ -1377,6 +1663,7 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
+        AppendRayTracingSkinnedInstances(packet, opaqueCommands, materialResources);
         if (megaGeometryResources)
         {
             AppendMegaGeometryInstances(meshResources,
@@ -1412,7 +1699,7 @@ namespace NorvesLib::Core::Rendering
         for (uint32_t index = 0; index < static_cast<uint32_t>(megaProxies.size()); ++index)
         {
             const MegaGeometryProxy& proxy = megaProxies[index];
-            if (!proxy.IsValid() || !IsFiniteRayTracingTransform(proxy.WorldTransform))
+            if (!proxy.bRayTracing || !proxy.IsValid() || !IsFiniteRayTracingTransform(proxy.WorldTransform))
             {
                 continue;
             }
@@ -1607,7 +1894,7 @@ namespace NorvesLib::Core::Rendering
                                                      MegaSlotEntry& entry)
     {
         entry = MegaSlotEntry{};
-        if (!proxy || !proxy->IsValid() || !IsFiniteRayTracingTransform(proxy->WorldTransform))
+        if (!proxy || !proxy->bRayTracing || !proxy->IsValid() || !IsFiniteRayTracingTransform(proxy->WorldTransform))
         {
             return;
         }
@@ -1621,7 +1908,8 @@ namespace NorvesLib::Core::Rendering
         }
         entry.ObjectId = proxy->ObjectId;
         entry.MegaMeshHandle = proxy->MegaMeshHandle;
-        entry.Mask = proxy->bCastShadow ? RayTracingInstanceMaskShadowCaster : RayTracingInstanceMaskNonShadowCaster;
+        entry.Mask = !proxy->bCastShadow ? RayTracingInstanceMaskNonShadowCaster
+            : (proxy->bSkyMapProxy ? RayTracingInstanceMaskSkyMapProxy : RayTracingInstanceMaskShadowCaster);
         entry.bUsable = true;
     }
 
@@ -1631,7 +1919,11 @@ namespace NorvesLib::Core::Rendering
     {
         // GBuffer ではクラスタ単位で GPU が選ぶが、光線には影に使う段（既定は LOD0）をそのまま見せる（点光源の影と同じ範囲）。
         // 表面色は MegaGeometryPass の GBuffer と同じく材質の BaseColor を instance 色とし、texture は白とみなす。
-        constexpr uint32_t vertexStride = static_cast<uint32_t>(sizeof(Mesh3DVertex));
+        // プールの頂点は 32 バイト刻みだけ（MegaGeometryResourceStore::CreateMegaMesh が別の刻みを受けない）なので、
+        // BLAS と当たりの頂点の読み出しはプールをこの刻みでそのまま読む（複製しない）
+        static_assert(sizeof(Mesh3DVertex) == MegaGeometry::GeometryPageLayout::VertexStrideBytes,
+                      "MegaGeometry のプールの頂点の刻みと Mesh3DVertex の大きさが一致しません");
+        constexpr uint32_t vertexStride = static_cast<uint32_t>(MegaGeometry::GeometryPageLayout::VertexStrideBytes);
         RayTracingSceneInstanceSnapshot instance;
         instance.ObjectId = entry.ObjectId;
         instance.ObjectInstanceIndex = 0;
@@ -1672,7 +1964,7 @@ namespace NorvesLib::Core::Rendering
             instance.Material.EmissiveColor[channel] = material.EmissiveColor[channel];
         }
         instance.Material.EmissiveLuminanceNits = material.EmissiveLuminanceNits;
-        // 地形の 3 層の混ぜ合わせ: RTGI が当たりの点の分類と層の平均の色から当たりの色を決める（値はシーンで 1 組）
+        // 地形の混ぜ合わせ: RTGI が当たりの点の重みと層の平均の色から当たりの色を決める（値はシーンで 1 組）
         const MegaGeometry::MegaTerrainBlend& terrain = material.TerrainBlend;
         if (terrain.bEnabled)
         {
@@ -1695,8 +1987,21 @@ namespace NorvesLib::Core::Rendering
                 snapshot.DirtHeightBiasDegrees = terrain.DirtHeightBiasDegrees;
             }
         }
+        else if (terrain.IsSplatEnabled())
+        {
+            instance.bTerrainBlend = true;
+            RayTracingTerrainBlendSnapshot& snapshot = packet.RayTracingScene.TerrainBlend;
+            if (!snapshot.bValid && !snapshot.bSplatValid)
+            {
+                snapshot.bSplatValid = true;
+                snapshot.Splat = terrain.Splat;
+            }
+        }
         instance.Instance.customIndex = static_cast<uint32_t>(packet.RayTracingScene.Instances.size());
-        instance.Instance.mask = entry.Mask;
+        // 樹冠を DDGI・RTGI の光線から外すのは、空の遮蔽の樹冠だけの組が拡散を補うフレームだけ。
+        // 無効なフレームは光線が樹冠を解く。
+        instance.Instance.mask = !packet.Scene.SkyOcclusion.bEnabled && entry.Mask == RayTracingInstanceMaskSkyMapProxy
+                                     ? RayTracingInstanceMaskShadowCaster : entry.Mask;
         std::memcpy(instance.Instance.transform, entry.Transform, sizeof(entry.Transform));
         if (entry.bHasPreviousTransform)
         {
@@ -1744,6 +2049,16 @@ namespace NorvesLib::Core::Rendering
         for (uint32_t index = 0; index < meshCount; ++index)
         {
             const RayTracingSceneInstanceSnapshot& instance = packet.RayTracingScene.Instances[index];
+            if (instance.bSkinned)
+            {
+                const RayTracingSkinnedInstanceSource& source = instance.Skinned;
+                const float* translation = source.WorldTransform.m[3];
+                const float fallbackSphere[4] = {translation[0], translation[1], translation[2], 0.0f};
+                ConsiderCandidate(origin, bHasOrigin,
+                                  source.bHasSelectBounds ? source.SelectBoundsSphere : fallbackSphere,
+                                  index, candidates, stats);
+                continue;
+            }
             if (!bHasLast || instance.MeshHandle.Id != lastMeshId)
             {
                 lastMeshId = instance.MeshHandle.Id;
@@ -1836,11 +2151,160 @@ namespace NorvesLib::Core::Rendering
                         static_cast<double>(RayTracingSelectFarRadiusMeters));
     }
 
+    RayTracingSceneSubsystem::BottomLevelGeometryKey RayTracingSceneSubsystem::MakeBottomLevelGeometryKey(
+        const RayTracingSceneInstanceSnapshot& instance)
+    {
+        BottomLevelGeometryKey key;
+        key.MeshHandleId = instance.MeshHandle.Id;
+        key.SourceVertexBuffer = instance.SourceVertexBuffer.get();
+        key.SourceIndexBuffer = instance.SourceIndexBuffer.get();
+        key.VertexBufferOffsetBytes = instance.VertexBufferOffsetBytes;
+        key.IndexBufferOffsetBytes = instance.IndexBufferOffsetBytes;
+        key.MegaMeshId = instance.MegaMeshId;
+        key.IndexOffset = instance.IndexOffset;
+        key.IndexCount = instance.IndexCount;
+        key.VertexOffset = instance.VertexOffset;
+        key.VertexCount = instance.VertexCount;
+        key.VertexStride = instance.VertexStride;
+        key.bGeometryOpaque = instance.bGeometryOpaque;
+        return key;
+    }
+
+    size_t RayTracingSceneSubsystem::BottomLevelGeometryKeyHash::operator()(const BottomLevelGeometryKey& key) const
+    {
+        // 欄を順に 64 ビットへ混ぜる（splitmix64 の最終の混ぜ）
+        uint64_t hash = 0x9E3779B97F4A7C15ull;
+        auto mix = [&hash](uint64_t value)
+        {
+            uint64_t z = hash ^ (value + 0x9E3779B97F4A7C15ull + (hash << 6) + (hash >> 2));
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+            z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+            hash = z ^ (z >> 31);
+        };
+        mix(key.MeshHandleId);
+        mix(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(key.SourceVertexBuffer)));
+        mix(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(key.SourceIndexBuffer)));
+        mix(key.VertexBufferOffsetBytes);
+        mix(key.IndexBufferOffsetBytes);
+        mix(key.MegaMeshId);
+        mix((static_cast<uint64_t>(key.IndexOffset) << 32) | key.IndexCount);
+        mix((static_cast<uint64_t>(key.VertexOffset) << 32) | key.VertexCount);
+        mix((static_cast<uint64_t>(key.VertexStride) << 1) | (key.bGeometryOpaque ? 1u : 0u));
+        return static_cast<size_t>(hash);
+    }
+
+    bool RayTracingSceneSubsystem::PrepareBottomLevelBuild(RHI::IDevice& device,
+                                                           const RayTracingSceneInstanceSnapshot& instance,
+                                                           BottomLevelCacheEntry& outEntry,
+                                                           RHI::AccelerationStructureBuildDesc& outBuild)
+    {
+        outEntry = BottomLevelCacheEntry{};
+        outEntry.MeshHandle = instance.MeshHandle;
+        outEntry.SourceVertexBuffer = instance.SourceVertexBuffer;
+        outEntry.SourceIndexBuffer = instance.SourceIndexBuffer;
+        outEntry.VertexBufferOffsetBytes = instance.VertexBufferOffsetBytes;
+        outEntry.IndexBufferOffsetBytes = instance.IndexBufferOffsetBytes;
+        outEntry.MegaMeshId = instance.MegaMeshId;
+        outEntry.IndexOffset = instance.IndexOffset;
+        outEntry.IndexCount = instance.IndexCount;
+        outEntry.VertexOffset = instance.VertexOffset;
+        outEntry.VertexCount = instance.VertexCount;
+        outEntry.VertexStride = instance.VertexStride;
+        outEntry.bGeometryOpaque = instance.bGeometryOpaque;
+        // MegaGeometry の頂点・インデックスはアドレスつきのプールにあるので複製せずそのまま使う（メッシュは必要なら写しを作る）
+        outEntry.VertexBuffer = CreateAddressableMeshBuffer(
+            device,
+            instance.SourceVertexBuffer,
+            RHI::ResourceUsage::VertexBuffer,
+            "RayTracingScene.VertexInput");
+        outEntry.IndexBuffer = CreateAddressableMeshBuffer(
+            device,
+            instance.SourceIndexBuffer,
+            RHI::ResourceUsage::IndexBuffer,
+            "RayTracingScene.IndexInput");
+        if (!outEntry.VertexBuffer || !outEntry.IndexBuffer)
+        {
+            return false;
+        }
+
+        const uint32_t primitiveCount = instance.IndexCount / 3u;
+        RHI::AccelerationStructureDesc blasDesc;
+        blasDesc.type = RHI::AccelerationStructureType::BottomLevel;
+        blasDesc.geometryCapacities.push_back(
+            {RHI::AccelerationStructureGeometryType::Triangles,
+             primitiveCount,
+             instance.bGeometryOpaque});
+        outEntry.Structure = device.CreateAccelerationStructure(blasDesc);
+        if (!outEntry.Structure)
+        {
+            return false;
+        }
+
+        RHI::AccelerationStructureGeometryDesc geometry;
+        geometry.type = RHI::AccelerationStructureGeometryType::Triangles;
+        geometry.opaque = instance.bGeometryOpaque;
+        geometry.triangles.vertexBuffer = outEntry.VertexBuffer;
+        geometry.triangles.vertexOffset = instance.VertexBufferOffsetBytes +
+            static_cast<uint64_t>(instance.VertexOffset) * instance.VertexStride;
+        geometry.triangles.vertexCount = instance.VertexCount;
+        geometry.triangles.vertexStride = instance.VertexStride;
+        geometry.triangles.vertexFormat = RHI::Format::R32G32B32_FLOAT;
+        geometry.triangles.indexBuffer = outEntry.IndexBuffer;
+        geometry.triangles.indexOffset = instance.IndexBufferOffsetBytes +
+            static_cast<uint64_t>(instance.IndexOffset) * sizeof(uint32_t);
+        geometry.triangles.indexCount = instance.IndexCount;
+        geometry.triangles.indexFormat = RHI::IndexType::Uint32;
+
+        outBuild = RHI::AccelerationStructureBuildDesc{};
+        outBuild.type = RHI::AccelerationStructureType::BottomLevel;
+        outBuild.mode = RHI::AccelerationStructureBuildMode::Build;
+        outBuild.destination = outEntry.Structure;
+        outBuild.geometries.push_back(geometry);
+        return true;
+    }
+
+    void RayTracingSceneSubsystem::CommitRecordedFrame()
+    {
+        if (m_SkinnedRt)
+        {
+            m_SkinnedRt->CommitRecordedFrame();
+        }
+        m_UncommittedBottomLevelKeys.clear();
+        m_bTopLevelRecordUncommitted = false;
+    }
+
+    void RayTracingSceneSubsystem::AbortRecordedFrame()
+    {
+        if (m_SkinnedRt)
+        {
+            m_SkinnedRt->AbortRecordedFrame();
+        }
+        // 記録して作った BLAS は GPU が作っていないので表から消す（次の回にまだ BLAS の無い幾何として作り直す）。
+        // その BLAS を指せるのは同じ回に記録した TLAS だけなので、そのスロットの TLAS の記録も忘れる
+        for (const BottomLevelGeometryKey& key : m_UncommittedBottomLevelKeys)
+        {
+            m_BottomLevelCache.erase(key);
+        }
+        m_UncommittedBottomLevelKeys.clear();
+        if (m_bTopLevelRecordUncommitted)
+        {
+            if (m_UncommittedTopLevelSlot < FRAME_PACKET_BUFFER_COUNT)
+            {
+                m_TopLevelCache[m_UncommittedTopLevelSlot] = TopLevelCacheEntry{};
+            }
+            m_bTopLevelRecordUncommitted = false;
+        }
+    }
+
     bool RayTracingSceneSubsystem::BuildAccelerationStructures(RHI::DevicePtr device,
                                                                 RHI::ICommandList& commandList,
                                                                 uint32_t frameSlot,
-                                                                FramePacket& packet)
+                                                                FramePacket& packet,
+                                                                const RayTracingSkinnedBuildContext* skinned)
     {
+        // 前の回の記録が確定も取り消しも受けずに残っていれば（提出の前に抜けたフレーム）、取り消してから始める
+        AbortRecordedFrame();
+
         auto clearPacketAccelerationStructures = [&packet]()
         {
             packet.RayTracingScene.TopLevel.reset();
@@ -1855,6 +2319,13 @@ namespace NorvesLib::Core::Rendering
         if (!device || !device->GetCapabilities().RayTracing.bAccelerationStructure)
         {
             clearPacketAccelerationStructures();
+            if (m_SkinnedRt)
+            {
+                m_SkinnedRt->ReleaseEntries();
+            }
+#if NORVES_ENABLE_STATS
+            LogSkinnedBuild(0, 0, 0, 0);
+#endif
             m_BottomLevelCache.clear();
             for (TopLevelCacheEntry& topLevel : m_TopLevelCache)
             {
@@ -1872,6 +2343,13 @@ namespace NorvesLib::Core::Rendering
         if (packet.RayTracingScene.Instances.empty())
         {
             clearPacketAccelerationStructures();
+            if (m_SkinnedRt)
+            {
+                m_SkinnedRt->ReleaseEntries();
+            }
+#if NORVES_ENABLE_STATS
+            LogSkinnedBuild(0, 0, 0, 0);
+#endif
             m_BottomLevelCache.clear();
             for (TopLevelCacheEntry& topLevel : m_TopLevelCache)
             {
@@ -1880,16 +2358,48 @@ namespace NorvesLib::Core::Rendering
             return true;
         }
 
-        Container::VariableArray<BottomLevelCacheEntry> activeBottomLevels;
+        Container::VariableArray<RayTracingSceneInstanceSnapshot>& instances = packet.RayTracingScene.Instances;
         Container::VariableArray<RHI::AccelerationStructureInstanceDesc> tlasInstances;
         Container::VariableArray<TopLevelInstanceKey> instanceKeys;
-        instanceKeys.reserve(packet.RayTracingScene.Instances.size());
-        // この回に新しく作った BLAS の数・三角形・同期の構築の時間（RT_BLAS に出す）
+        tlasInstances.reserve(instances.size());
+        instanceKeys.reserve(instances.size());
+        // この回に新しく作った BLAS の数と三角形（同期・記録）、同期の構築の時間、次の回へ回した数（RT_BLAS に出す）
         uint32_t builtBottomLevels = 0;
         uint64_t builtTriangles = 0;
+#if NORVES_ENABLE_STATS
         double buildMilliseconds = 0.0;
-        for (RayTracingSceneInstanceSnapshot& instance : packet.RayTracingScene.Instances)
+#endif
+        uint32_t recordedBottomLevels = 0;
+        uint64_t recordedTriangles = 0;
+        uint32_t recordFallbacks = 0;
+        uint32_t pendingBottomLevels = 0;
+        uint64_t pendingTriangles = 0;
+        // この回の番号。使った項目に印を付け、最後に印の無い（この回に使わなかった）項目を消す
+        const uint64_t useSerial = ++m_BottomLevelUseSerial;
+        // 表が空の回（起動直後・RT の物が無い回を挟んだシーンの切り替えの後）だけ、今までどおり全部を同期で作る
+        // （最初のフレームから RT の影・RTGI・DDGI・パストレーサーが全部の物を見る）。
+        // 表に項目がある回は、当たる物が 1 つも無くても（幾何が全部入れ替わった回も）予算で分ける
+        const bool bInitialBuild = m_BottomLevelCache.empty();
+
+        // 段 1: 入力を検査し、表にある幾何に印を付ける。まだ BLAS の無い幾何は、出てきた順に鍵ごとに 1 つだけ集める
+        // （同じ幾何の多数のインスタンスは、鍵で引いた 1 つの BLAS を共有する）
+        Container::VariableArray<BottomLevelCacheEntry*> instanceBottomLevels(instances.size(), nullptr);
+        Container::UnorderedMap<BottomLevelGeometryKey, uint32_t, BottomLevelGeometryKeyHash> missingIndexByKey;
+        Container::VariableArray<BottomLevelGeometryKey> missingKeys;
+        Container::VariableArray<uint32_t> missingInstanceIndices;
+        Container::VariableArray<uint64_t> missingTriangleCounts;
+        uint32_t skinnedInstances = 0;
+        for (size_t index = 0; index < instances.size(); ++index)
         {
+            RayTracingSceneInstanceSnapshot& instance = instances[index];
+            if (instance.bSkinned)
+            {
+                ++skinnedInstances;
+                instance.BottomLevel.reset();
+                instance.AccelerationStructureVertexBuffer.reset();
+                instance.AccelerationStructureIndexBuffer.reset();
+                continue;
+            }
             if (!instance.SourceVertexBuffer || !instance.SourceIndexBuffer ||
                 instance.IndexCount < 3 || instance.IndexCount % 3 != 0 ||
                 instance.VertexCount < 3 || instance.VertexStride < sizeof(float) * 3u)
@@ -1898,141 +2408,215 @@ namespace NorvesLib::Core::Rendering
                 return false;
             }
 
-            auto matchesGeometry = [&instance](const BottomLevelCacheEntry& candidate)
+            const BottomLevelGeometryKey geometryKey = MakeBottomLevelGeometryKey(instance);
+            auto cached = m_BottomLevelCache.find(geometryKey);
+            if (cached != m_BottomLevelCache.end())
             {
-                return candidate.MeshHandle == instance.MeshHandle &&
-                       candidate.SourceVertexBuffer == instance.SourceVertexBuffer &&
-                       candidate.SourceIndexBuffer == instance.SourceIndexBuffer &&
-                       candidate.VertexBufferOffsetBytes == instance.VertexBufferOffsetBytes &&
-                       candidate.IndexBufferOffsetBytes == instance.IndexBufferOffsetBytes &&
-                       candidate.MegaMeshId == instance.MegaMeshId &&
-                       candidate.IndexOffset == instance.IndexOffset &&
-                       candidate.IndexCount == instance.IndexCount &&
-                       candidate.VertexOffset == instance.VertexOffset &&
-                       candidate.VertexCount == instance.VertexCount &&
-                       candidate.VertexStride == instance.VertexStride &&
-                       candidate.bGeometryOpaque == instance.bGeometryOpaque;
-            };
-
-            BottomLevelCacheEntry* bottomLevel = nullptr;
-            for (BottomLevelCacheEntry& candidate : activeBottomLevels)
-            {
-                if (matchesGeometry(candidate))
-                {
-                    bottomLevel = &candidate;
-                    break;
-                }
+                // 表の要素は挿入で動かないので、指す先をこの回の間使ってよい
+                cached->second.LastUsedSerial = useSerial;
+                instanceBottomLevels[index] = &cached->second;
             }
-            if (!bottomLevel)
+            else if (missingIndexByKey.emplace(geometryKey, static_cast<uint32_t>(missingKeys.size())).second)
             {
-                for (const BottomLevelCacheEntry& candidate : m_BottomLevelCache)
+                missingKeys.push_back(geometryKey);
+                missingInstanceIndices.push_back(static_cast<uint32_t>(index));
+                missingTriangleCounts.push_back(instance.IndexCount / 3u);
+            }
+        }
+
+#if NORVES_ENABLE_STATS
+        SkinnedRtFrameStats skinnedStats{};
+#endif
+        if (skinnedInstances > 0 && skinned && skinned->SkinnedMeshes && skinned->Shaders)
+        {
+            if (!m_SkinnedRt)
+            {
+                m_SkinnedRt = Container::MakeUnique<SkinnedRtStore>();
+            }
+            const SkinnedRtBlasSettings settings{m_SkinnedBlasPolicy.bRefit,
+                                                 m_SkinnedBlasPolicy.RebuildIntervalFrames};
+            if (m_SkinnedRt->BeginFrame({device.get(), skinned->Shaders, skinned->SkinnedMeshes,
+                                         skinned->InFlightFrameIndex, frameSlot, settings}))
+            {
+                for (RayTracingSceneInstanceSnapshot& instance : instances)
                 {
-                    if (matchesGeometry(candidate))
+                    if (!instance.bSkinned)
                     {
-                        activeBottomLevels.push_back(candidate);
-                        bottomLevel = &activeBottomLevels.back();
-                        break;
+                        continue;
+                    }
+
+                    const auto& source = instance.Skinned;
+                    const SkinnedRtDrawRequest request{source.FrameLease, source.BonePalette.get(),
+                                                       &source.WorldTransform, source.ComponentId,
+                                                       instance.IndexOffset, instance.IndexCount,
+                                                       instance.bGeometryOpaque};
+                    SkinnedRtDrawResult result;
+                    if (m_SkinnedRt->RecordDraw(commandList, request, result))
+                    {
+                        instance.BottomLevel = std::move(result.BottomLevel);
+                        instance.AccelerationStructureVertexBuffer = std::move(result.VertexBuffer);
+                        instance.AccelerationStructureIndexBuffer = std::move(result.IndexBuffer);
+                        instance.VertexCount = result.VertexCount;
+                        instance.VertexStride = result.VertexStride;
                     }
                 }
             }
+            m_SkinnedRt->EndFrame();
+#if NORVES_ENABLE_STATS
+            skinnedStats = m_SkinnedRt->GetFrameStats();
+#endif
+        }
+        else if (m_SkinnedRt)
+        {
+            m_SkinnedRt->ReleaseEntries();
+        }
 
-            if (!bottomLevel)
+        // まだ BLAS の無い幾何のうち、この回に作る物を選ぶ。表が空の回は全部を同期で作る。
+        // それ以外の回は、AI の生成の高密度のメッシュのような重い初回の構築が 1 フレームに集まって RenderThread を止めないように、
+        // 出てきた順にフレームの予算（本数と三角形の数）に収まる分だけをコマンドリストに記録して作り、残りは次の回へ回す
+        const uint32_t missingCount = static_cast<uint32_t>(missingKeys.size());
+        const RayTracingBlasBuildBudget blasBuildBudget{};
+        const uint32_t buildCount = bInitialBuild
+            ? missingCount
+            : SelectRayTracingBlasBuildCount(missingTriangleCounts.data(), missingCount, blasBuildBudget);
+        for (uint32_t missingIndex = 0; missingIndex < buildCount; ++missingIndex)
+        {
+            const RayTracingSceneInstanceSnapshot& instance = instances[missingInstanceIndices[missingIndex]];
+            BottomLevelCacheEntry entry;
+            RHI::AccelerationStructureBuildDesc blasBuild;
+            if (!PrepareBottomLevelBuild(*device, instance, entry, blasBuild))
             {
-                BottomLevelCacheEntry entry;
-                entry.MeshHandle = instance.MeshHandle;
-                entry.SourceVertexBuffer = instance.SourceVertexBuffer;
-                entry.SourceIndexBuffer = instance.SourceIndexBuffer;
-                entry.VertexBufferOffsetBytes = instance.VertexBufferOffsetBytes;
-                entry.IndexBufferOffsetBytes = instance.IndexBufferOffsetBytes;
-                entry.MegaMeshId = instance.MegaMeshId;
-                entry.IndexOffset = instance.IndexOffset;
-                entry.IndexCount = instance.IndexCount;
-                entry.VertexOffset = instance.VertexOffset;
-                entry.VertexCount = instance.VertexCount;
-                entry.VertexStride = instance.VertexStride;
-                entry.bGeometryOpaque = instance.bGeometryOpaque;
-                entry.VertexBuffer = CreateAddressableMeshBuffer(
-                    *device,
-                    instance.SourceVertexBuffer,
-                    RHI::ResourceUsage::VertexBuffer,
-                    "RayTracingScene.VertexInput");
-                entry.IndexBuffer = CreateAddressableMeshBuffer(
-                    *device,
-                    instance.SourceIndexBuffer,
-                    RHI::ResourceUsage::IndexBuffer,
-                    "RayTracingScene.IndexInput");
-                if (!entry.VertexBuffer || !entry.IndexBuffer)
+                clearPacketAccelerationStructures();
+                return false;
+            }
+
+            const uint32_t primitiveCount = instance.IndexCount / 3u;
+            bool bBuilt = false;
+            bool bRecorded = false;
+            if (!bInitialBuild)
+            {
+                // 記録の経路: フレームのコマンドリストに積み、GPU の上でこのフレームの TLAS の前に作る（CPU は待たない）
+                bBuilt = commandList.BuildAccelerationStructure(blasBuild);
+                bRecorded = bBuilt;
+                if (bBuilt)
                 {
-                    clearPacketAccelerationStructures();
-                    return false;
+                    ++recordedBottomLevels;
+                    recordedTriangles += primitiveCount;
                 }
-
-                const uint32_t primitiveCount = instance.IndexCount / 3u;
-                RHI::AccelerationStructureDesc blasDesc;
-                blasDesc.type = RHI::AccelerationStructureType::BottomLevel;
-                blasDesc.geometryCapacities.push_back(
-                    {RHI::AccelerationStructureGeometryType::Triangles,
-                     primitiveCount,
-                     instance.bGeometryOpaque});
-                entry.Structure = device->CreateAccelerationStructure(blasDesc);
-                if (!entry.Structure)
+                else
                 {
-                    clearPacketAccelerationStructures();
-                    return false;
+                    ++recordFallbacks;
                 }
-
-                RHI::AccelerationStructureGeometryDesc geometry;
-                geometry.type = RHI::AccelerationStructureGeometryType::Triangles;
-                geometry.opaque = instance.bGeometryOpaque;
-                geometry.triangles.vertexBuffer = entry.VertexBuffer;
-                geometry.triangles.vertexOffset = instance.VertexBufferOffsetBytes +
-                    static_cast<uint64_t>(instance.VertexOffset) * instance.VertexStride;
-                geometry.triangles.vertexCount = instance.VertexCount;
-                geometry.triangles.vertexStride = instance.VertexStride;
-                geometry.triangles.vertexFormat = RHI::Format::R32G32B32_FLOAT;
-                geometry.triangles.indexBuffer = entry.IndexBuffer;
-                geometry.triangles.indexOffset = instance.IndexBufferOffsetBytes +
-                    static_cast<uint64_t>(instance.IndexOffset) * sizeof(uint32_t);
-                geometry.triangles.indexCount = instance.IndexCount;
-                geometry.triangles.indexFormat = RHI::IndexType::Uint32;
-
-                RHI::AccelerationStructureBuildDesc blasBuild;
-                blasBuild.type = RHI::AccelerationStructureType::BottomLevel;
-                blasBuild.destination = entry.Structure;
-                blasBuild.geometries.push_back(geometry);
-                // ICommandListのBuildはTLAS用。BLASは加速構造リソースから同期構築する。
+            }
+            if (!bBuilt)
+            {
+                // 初回の回と、記録できなかった物は同期で作る
+#if NORVES_ENABLE_STATS
                 const auto buildStart = std::chrono::steady_clock::now();
+#endif
                 if (!entry.Structure->Build(blasBuild))
                 {
                     clearPacketAccelerationStructures();
                     return false;
                 }
+#if NORVES_ENABLE_STATS
                 buildMilliseconds += std::chrono::duration<double, std::milli>(
                                          std::chrono::steady_clock::now() - buildStart)
                                          .count();
+#endif
                 ++builtBottomLevels;
                 builtTriangles += primitiveCount;
-
-                activeBottomLevels.push_back(std::move(entry));
-                bottomLevel = &activeBottomLevels.back();
             }
 
-            instance.BottomLevel = bottomLevel->Structure;
-            instance.AccelerationStructureVertexBuffer = bottomLevel->VertexBuffer;
-            instance.AccelerationStructureIndexBuffer = bottomLevel->IndexBuffer;
-            RHI::AccelerationStructureInstanceDesc tlasInstance = instance.Instance;
-            tlasInstance.bottomLevel = bottomLevel->Structure;
-            tlasInstances.push_back(std::move(tlasInstance));
-            instanceKeys.push_back(TopLevelInstanceKey{instance.ObjectId, instance.ObjectInstanceIndex});
+            entry.LastUsedSerial = useSerial;
+            m_BottomLevelCache.emplace(missingKeys[missingIndex], std::move(entry));
+            if (bRecorded)
+            {
+                // 記録した BLAS は、この回の中では表から共有するが、提出の確定までは仮（取り消すと表から消える）
+                m_UncommittedBottomLevelKeys.push_back(missingKeys[missingIndex]);
+            }
+        }
+        for (uint32_t missingIndex = buildCount; missingIndex < missingCount; ++missingIndex)
+        {
+            ++pendingBottomLevels;
+            pendingTriangles += missingTriangleCounts[missingIndex];
         }
 
-        m_BottomLevelCache = std::move(activeBottomLevels);
-        if (builtBottomLevels > 0u)
+        // 段 2: BLAS のあるインスタンスだけを、順を保ってパケットの先頭に詰める。
+        // まだ BLAS の無い幾何を使うインスタンスはこの回の TLAS に入れず、次の回（予算が回ってきた回）に入る。
+        // 詰めて位置が変わったインスタンスの custom index は、詰めた後の並びの番号に振り直す（並びの番号であることを各パスが前提にする）
+        uint32_t kept = 0;
+        uint32_t skinnedKept = 0;
+        for (size_t index = 0; index < instances.size(); ++index)
         {
-            // RT のシーンの大きさ（使っている BLAS の合計）と、この回に作った BLAS の同期の構築の時間
+            RayTracingSceneInstanceSnapshot& source = instances[index];
+            if (source.bSkinned)
+            {
+                // スキンの BLAS とバッファは、変形済み頂点を用意する経路から受け取る。
+                if (!source.BottomLevel || !source.AccelerationStructureVertexBuffer ||
+                    !source.AccelerationStructureIndexBuffer)
+                {
+                    continue;
+                }
+                ++skinnedKept;
+            }
+            else
+            {
+                BottomLevelCacheEntry* bottomLevel = instanceBottomLevels[index];
+                if (!bottomLevel)
+                {
+                    auto created = m_BottomLevelCache.find(MakeBottomLevelGeometryKey(source));
+                    if (created == m_BottomLevelCache.end())
+                    {
+                        continue;
+                    }
+                    bottomLevel = &created->second;
+                }
+                source.BottomLevel = bottomLevel->Structure;
+                source.AccelerationStructureVertexBuffer = bottomLevel->VertexBuffer;
+                source.AccelerationStructureIndexBuffer = bottomLevel->IndexBuffer;
+            }
+            if (index != kept)
+            {
+                instances[kept] = std::move(instances[index]);
+                instances[kept].Instance.customIndex = kept;
+            }
+
+            RayTracingSceneInstanceSnapshot& instance = instances[kept];
+            RHI::AccelerationStructureInstanceDesc tlasInstance = instance.Instance;
+            tlasInstance.bottomLevel = instance.BottomLevel;
+            tlasInstances.push_back(std::move(tlasInstance));
+            instanceKeys.push_back(TopLevelInstanceKey{instance.ObjectId, instance.ObjectInstanceIndex});
+            ++kept;
+        }
+        if (kept < instances.size())
+        {
+            instances.resize(kept);
+        }
+
+        // この回に使わなかった BLAS を捨てる（途中で失敗した回は掃除せず、次の成功した回に任せる）
+        for (auto it = m_BottomLevelCache.begin(); it != m_BottomLevelCache.end();)
+        {
+            if (it->second.LastUsedSerial != useSerial)
+            {
+                it = m_BottomLevelCache.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
+#if NORVES_ENABLE_STATS
+        LogSkinnedBuild(skinnedStats.SkinnedComponents, skinnedInstances, skinnedKept, skinnedStats.Failures);
+        // 作った回と、次の回へ回した数が変わった回に出す（予算で待っている物が残っているかを追えるように）
+        if (builtBottomLevels > 0u || recordedBottomLevels > 0u ||
+            pendingBottomLevels != m_LastLoggedPendingBottomLevels)
+        {
+            m_LastLoggedPendingBottomLevels = pendingBottomLevels;
+            // RT のシーンの大きさ（使っている BLAS の合計）と、この回に作った BLAS の同期の構築の時間・記録した数・次の回へ回した数
             uint64_t cachedTriangles = 0;
             uint64_t cachedBytes = 0;
-            for (const BottomLevelCacheEntry& entry : m_BottomLevelCache)
+            for (const auto& [geometryKeyOfEntry, entry] : m_BottomLevelCache)
             {
                 cachedTriangles += entry.IndexCount / 3u;
                 cachedBytes += entry.Structure ? entry.Structure->GetSize() : 0u;
@@ -2045,7 +2629,8 @@ namespace NorvesLib::Core::Rendering
             }
             NORVES_LOG_INFO("RayTracingSceneSubsystem",
                             "RT_BLAS built=%u built_triangles=%llu build_ms=%.3f blas=%u triangles=%llu bytes=%llu "
-                            "instances=%u proxy_error_max_m=%.4f",
+                            "instances=%u proxy_error_max_m=%.4f recorded=%u recorded_triangles=%llu pending=%u "
+                            "pending_triangles=%llu record_fallback=%u",
                             builtBottomLevels,
                             static_cast<unsigned long long>(builtTriangles),
                             buildMilliseconds,
@@ -2053,10 +2638,18 @@ namespace NorvesLib::Core::Rendering
                             static_cast<unsigned long long>(cachedTriangles),
                             static_cast<unsigned long long>(cachedBytes),
                             static_cast<uint32_t>(tlasInstances.size()),
-                            static_cast<double>(proxyErrorMaxMeters));
+                            static_cast<double>(proxyErrorMaxMeters),
+                            recordedBottomLevels,
+                            static_cast<unsigned long long>(recordedTriangles),
+                            pendingBottomLevels,
+                            static_cast<unsigned long long>(pendingTriangles),
+                            recordFallbacks);
         }
+#endif
         if (tlasInstances.empty())
         {
+            // 全部のインスタンスが次の回へ回った回も、RT の無い場面と同じ扱いにする（BLAS の表は消さず、次の回に続きを作る）
+            packet.RayTracingScene.TopLevel.reset();
             m_TopLevelCache[frameSlot] = TopLevelCacheEntry{};
             return true;
         }
@@ -2067,9 +2660,11 @@ namespace NorvesLib::Core::Rendering
         m_TopLevelUpdateStats.LastInstances = instanceCount;
 
         // この slot で前回記録した入力（集合と並び・変換・マスク・BLAS）と全部一致すれば、slot の TLAS はすでにこの内容なので
-        // Update を記録しない。パケットのスロットは GPU の完了を保証しない（RenderThread は提出の直後にパケットを Empty へ戻し、
+        // Update を記録しない。スキンの BLAS を記録した回は、同じ BLAS でも境界が変わり得るので TLAS を更新する。
+        // パケットのスロットは GPU の完了を保証しない（RenderThread は提出の直後にパケットを Empty へ戻し、
         // 同じスロットを続けて描くことがある）。前の利用の GPU の読み書きとの順序はフレームの頭の全体のバリアで守り、
-        // インスタンスの表と一時作業領域は呼び出しごとに確保し、GPU の完了までエンジンが保持する。
+        // インスタンスの表と一時作業領域はコマンドリストが枠ごとの輪から切り出し、その枠の GPU の完了まで使い回さない。
+        // 記録した Build・Update は提出の確定まで仮で、取り消すとこのスロットの入力を忘れる（AbortRecordedFrame）。
         // 選んだ後は距離順でなく元の番号順（SelectNearest）なので、各席の鍵で顔ぶれを照合できる。
         // 同じ BLAS と件数でも物体が替わると、refit だけでは木の空間的なまとまりを失う。
         bool bSameMembership = cachedTopLevel.Keys.size() == instanceKeys.size();
@@ -2077,7 +2672,7 @@ namespace NorvesLib::Core::Rendering
         {
             bSameMembership = cachedTopLevel.Keys[index] == instanceKeys[index];
         }
-        if (cachedTopLevel.Structure && bSameMembership &&
+        if (skinnedKept == 0 && cachedTopLevel.Structure && bSameMembership &&
             SameTopLevelInstances(cachedTopLevel.Instances, tlasInstances, true))
         {
             ++m_TopLevelUpdateStats.Skipped;
@@ -2087,7 +2682,7 @@ namespace NorvesLib::Core::Rendering
         }
 
         RHI::AccelerationStructurePtr topLevel;
-        // Update は変換だけが変わったときに限る。顔ぶれ・並び・BLAS・属性の変更は Build にする。
+        // 同じ入力の変換やスキンの境界の更新には Update を使う。顔ぶれ・並び・BLAS・属性の変更は Build にする。
         if (cachedTopLevel.Structure && bSameMembership &&
             SameTopLevelInstances(cachedTopLevel.Instances, tlasInstances, false))
         {
@@ -2101,6 +2696,8 @@ namespace NorvesLib::Core::Rendering
             {
                 topLevel = cachedTopLevel.Structure;
                 cachedTopLevel.Instances = std::move(tlasUpdate.instances);
+                m_UncommittedTopLevelSlot = frameSlot;
+                m_bTopLevelRecordUncommitted = true;
                 ++m_TopLevelUpdateStats.Updated;
             }
             else
@@ -2137,6 +2734,8 @@ namespace NorvesLib::Core::Rendering
             cachedTopLevel.Structure = topLevel;
             cachedTopLevel.Keys = std::move(instanceKeys);
             cachedTopLevel.Instances = std::move(tlasBuild.instances);
+            m_UncommittedTopLevelSlot = frameSlot;
+            m_bTopLevelRecordUncommitted = true;
             ++m_TopLevelUpdateStats.Built;
         }
 
@@ -2144,6 +2743,28 @@ namespace NorvesLib::Core::Rendering
         packet.RayTracingScene.TopLevel = topLevel;
         return true;
     }
+
+#if NORVES_ENABLE_STATS
+    void RayTracingSceneSubsystem::LogSkinnedBuild(uint32_t components, uint32_t instances, uint32_t kept, uint32_t failures)
+    {
+        if (instances == 0 && m_LastLoggedSkinnedBuild.Instances == 0)
+        {
+            return;
+        }
+
+        const SkinnedBuildStats stats{components, instances, kept, failures,
+                                      m_SkinnedBlasPolicy.bRefit, m_SkinnedBlasPolicy.RebuildIntervalFrames};
+        if (stats == m_LastLoggedSkinnedBuild)
+        {
+            return;
+        }
+
+        m_LastLoggedSkinnedBuild = stats;
+        NORVES_LOG_INFO("RayTracingSceneSubsystem",
+                        "RT_SKIN components=%u instances=%u kept=%u failures=%u refit=%d interval=%u",
+                        stats.Components, stats.Instances, stats.Kept, stats.Failures, stats.bRefit ? 1 : 0, stats.Interval);
+    }
+#endif
 
     bool RayTracingSceneSubsystem::SameTopLevelInstances(
         const Container::VariableArray<RHI::AccelerationStructureInstanceDesc>& lhs,
@@ -2318,6 +2939,10 @@ namespace NorvesLib::Core::Rendering
             return true;
         }
 
+        m_bRayTracingForcedOff = !ResolveRayTracingEnabled();
+#if NORVES_BUILD_DEVELOPMENT
+        m_RenderedRayTracingSequence.Store(0);
+#endif
         LOG_INFO("RenderingCoordinator::Initialize() - Starting initialization");
 
         m_PreviousCompletedTotalFrameTimeMs = 0.0f;
@@ -2358,12 +2983,13 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        const RHI::RayTracingCapabilities& rayTracingCapabilities =
-            m_Device->GetCapabilities().RayTracing;
-        m_DDGIVolume = SanitizeDDGIVolumeParametersForRHI(
-            m_DDGIVolume,
-            rayTracingCapabilities.bAccelerationStructure,
-            rayTracingCapabilities.bRayQuery);
+        const RHI::DeviceCapabilities& capabilities = m_Device->GetCapabilities();
+        m_DDGIVolume = SanitizeRequestedDDGIVolume(m_DDGIVolume, capabilities.RayTracing);
+        if (m_bRTGIEnabled && !m_bRayTracingForcedOff &&
+            !MakeRTGIRayQueryCapability(capabilities).IsUsable())
+        {
+            WarnRayTracingFallbackOnce(RayTracingFallbackFeature::Rtgi);
+        }
 
         // ========================================
         // 2. Screenの初期化（SwapChain作成を含む）
@@ -2442,7 +3068,7 @@ namespace NorvesLib::Core::Rendering
         depthAttachment.format = RHI::Format::D32_FLOAT;
         depthAttachment.isDepthStencil = true;
         depthAttachment.clear = true;
-        depthAttachment.clearDepth = 1.0f;
+        depthAttachment.clearDepth = DepthConvention::ClearDepth();
         depthAttachment.clearStencil = 0;
         depthAttachment.loadOp = RHI::AttachmentLoadOp::Clear;
         depthAttachment.storeOp = RHI::AttachmentStoreOp::DontCare;
@@ -2534,9 +3160,16 @@ namespace NorvesLib::Core::Rendering
         // ========================================
         // 6. ShaderManagerの初期化
         // ========================================
-        if (!m_ShaderManager.Initialize(m_Device.get(), NORVES_SHADER_DIR))
+        const Container::String& shaderRoot = NorvesLib::Core::GEngine.GetRuntimePaths().GetShaderRoot();
+        if (shaderRoot.empty())
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Failed to initialize ShaderManager");
+            NORVES_LOG_ERROR("RenderingCoordinator",
+                             "シェーダーのルートが決まりません。--shader-root か実行ファイルの隣の Shaders が要ります");
+            return false;
+        }
+        if (!m_ShaderManager.Initialize(m_Device.get(), shaderRoot))
+        {
+            NORVES_LOG_ERROR("RenderingCoordinator", "ShaderManager を初期化できません");
             return false;
         }
 
@@ -2796,8 +3429,7 @@ namespace NorvesLib::Core::Rendering
             }
             else
             {
-                NORVES_LOG_WARNING("RenderingCoordinator",
-                                   "Path tracing was requested but the device lacks ray tracing support; using the deferred pipeline");
+                WarnRayTracingFallbackOnce(RayTracingFallbackFeature::PathTracing);
             }
         }
         if (m_MainViewRenderer == RenderingMainViewRenderer::PathTracing)
@@ -2819,10 +3451,6 @@ namespace NorvesLib::Core::Rendering
             m_MainSceneView->SetVsmPoolPages(settings.VsmPoolPages);
             m_MainSceneView->SetupDeferredPipeline(&m_SceneRenderer, settings.RasterDirectBrdfMode, settings.VisibilityBuffer,
                                                       settings.SwRaster, settings.SwRasterMaxPixels);
-            // 被写界深度は半透明を合成した後のSceneColorへ掛ける。カメラのピント距離が0なら働かない。
-            m_MainSceneView->AddPass(Container::MakeUnique<DepthOfFieldPass>());
-            // 動きぼけは被写界深度の後のSceneColorへ掛ける。シャッター時間が0（既定）なら働かない。
-            m_MainSceneView->AddPass(Container::MakeUnique<MotionBlurPass>());
             NORVES_LOG_INFO("RenderingCoordinator", "Deferred pipeline configured on MainSceneView");
         }
 
@@ -4438,6 +5066,13 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
+    void RenderingCoordinator::SetFixedFrameTime(float deltaSeconds, double totalSeconds)
+    {
+        m_FixedFrameDeltaSeconds = deltaSeconds;
+        m_FixedFrameTotalSeconds = totalSeconds;
+        m_bFixedFrameTimePending = true;
+    }
+
     void RenderingCoordinator::BeginFrame()
     {
         if (!m_bInitialized)
@@ -4474,7 +5109,16 @@ namespace NorvesLib::Core::Rendering
                 ++m_DeterministicEpochFrames;
             }
         }
-        m_TotalTime += deltaTime;
+        if (!m_bDeterministicCapture && m_bFixedFrameTimePending)
+        {
+            deltaTime = m_FixedFrameDeltaSeconds;
+            m_TotalTime = m_FixedFrameTotalSeconds;
+        }
+        else
+        {
+            m_TotalTime += deltaTime;
+        }
+        m_bFixedFrameTimePending = false;
 
         // ST経路ではReadyパケットがRTに消費されないため、フレーム開始時に再利用する。
         // MT経路ではReady→QueuedのハンドオフをRT側が行うため、ここでは触らない。
@@ -4498,6 +5142,10 @@ namespace NorvesLib::Core::Rendering
             m_CurrentPacket->bDeterministicCapture = m_bDeterministicCapture;
             m_CurrentPacket->bTemporalEpochStart = bTemporalEpochStart;
             m_CurrentPacket->EpochFrameIndex = m_bDeterministicEpochActive ? m_DeterministicEpochFrames : 0u;
+#if NORVES_ENABLE_STATS
+            m_CurrentPacket->DebugOverlay = m_DebugOverlaySelection;
+            m_CurrentPacket->bDebugOverlayCollectNames = m_bDebugOverlayTextureNamesRequested;
+#endif
         }
 
         m_GameThreadStats.DeltaTime = deltaTime;
@@ -4541,26 +5189,93 @@ namespace NorvesLib::Core::Rendering
     {
         // 空の太陽は、パケットへ運ぶ光源表（UpdatePacketLights）が SceneView の光源の後に加える。
         packet.Scene.SkyAtmosphere = m_SkyAtmosphere;
+        DDGIVolumeParameters ddgiVolume = m_DDGIVolume;
+        if (m_bRayTracingForcedOff)
+        {
+            ddgiVolume.bEnabled = false;
+        }
         packet.Scene.SetDDGIVolumeParameters(
             SanitizeDDGIVolumeParametersForRHI(
-                m_DDGIVolume,
+                ddgiVolume,
                 capabilities.RayTracing.bAccelerationStructure,
                 capabilities.RayTracing.bRayQuery));
         packet.Scene.SetVolumetricFogParameters(m_VolumetricFog);
+        packet.Scene.SetPaleFlatParameters(m_PaleFlat);
+        packet.Scene.SetWindParameters(m_Wind);
+        packet.Scene.RainTuningSnapshot = m_RainTuning;
+        packet.Scene.SetEnvironmentParameters(m_Environment);
+        packet.bVertexAnimationTestDisplacement = m_bVertexAnimationTestDisplacement;
+        packet.Scene.SetSkyOcclusionParameters(m_SkyOcclusion);
+        // 容量を保ったまま、登録順に値を写す。
+        packet.Scene.SkyOccluders.clear();
+        packet.Scene.SkyOccluders.reserve(m_SkyOccluders.size());
+        for (const SkyOccluderEntry& entry : m_SkyOccluders)
+        {
+            packet.Scene.SkyOccluders.push_back(entry.Proxy);
+        }
+        m_LocalFogVolumeScratch.clear();
+        m_LocalFogVolumeScratch.reserve(m_LocalFogVolumes.size());
+        for (const LocalFogVolumeEntry& entry : m_LocalFogVolumes)
+        {
+            m_LocalFogVolumeScratch.push_back(entry.Proxy);
+        }
+        const float cameraPosition[3] = {
+            packet.bHasMainCamera ? packet.Scene.MainCamera.PositionX : 0.0f,
+            packet.bHasMainCamera ? packet.Scene.MainCamera.PositionY : 0.0f,
+            packet.bHasMainCamera ? packet.Scene.MainCamera.PositionZ : 0.0f};
+        LocalFogVolumeProxy selectedLocalFogVolumes[MaxLocalFogVolumes];
+        uint32_t droppedLocalFogVolumeCount = 0u;
+        const uint32_t selectedLocalFogVolumeCount = SelectNearestLocalFogVolumes(
+            m_LocalFogVolumeScratch.data(), static_cast<uint32_t>(m_LocalFogVolumeScratch.size()),
+            cameraPosition, selectedLocalFogVolumes, droppedLocalFogVolumeCount);
+        packet.Scene.LocalFogVolumes.clear();
+        packet.Scene.LocalFogVolumes.reserve(selectedLocalFogVolumeCount);
+        for (uint32_t i = 0u; i < selectedLocalFogVolumeCount; ++i)
+        {
+            packet.Scene.LocalFogVolumes.push_back(selectedLocalFogVolumes[i]);
+        }
+        if (droppedLocalFogVolumeCount > 0u && !m_bLocalFogVolumeOverflowWarned)
+        {
+            NORVES_LOG_WARNING("RenderingCoordinator",
+                               "局所霧が上限 %u 個を超えた（登録 %u 個）。カメラから遠いものを描かない。",
+                               MaxLocalFogVolumes, static_cast<uint32_t>(m_LocalFogVolumes.size()));
+            m_bLocalFogVolumeOverflowWarned = true;
+        }
+        packet.Scene.SkyOcclusionRevision = m_SkyOcclusionRevision;
         packet.Scene.StaticEnvironmentIntensityScale = m_StaticEnvironmentIntensityScale;
         packet.Scene.StaticEnvironmentMaxRadiance = m_StaticEnvironmentMaxRadiance;
         packet.Scene.bStaticEnvironmentUniform = m_bStaticEnvironmentUniform;
         packet.Scene.StaticEnvironmentUniformRadiance = m_StaticEnvironmentUniformRadiance;
-        packet.Scene.SunShadowMaxDistance = m_SunShadowMaxDistance;
+        packet.Scene.SunShadow = m_SunShadowParameters;
+        packet.Scene.bSkinnedViewCulling = m_bSkinnedViewCulling;
         packet.Scene.AerialPerspective = m_AerialPerspective;
         packet.Scene.CloudLayer = m_CloudLayer;
+        packet.Scene.CloudShadow = m_CloudShadow;
         packet.Scene.Foliage = m_Foliage;
+        packet.GrassField = m_GrassField;
+        packet.WorldFieldInteractors.clear();
+        packet.WorldFieldInteractors.insert(packet.WorldFieldInteractors.end(),
+                                            m_WorldFieldInteractors.begin(), m_WorldFieldInteractors.end());
+        // 枯れ度の源は状態として次に設定されるまで保持する。
+        packet.WorldFieldDrynessSources.clear();
+        packet.WorldFieldDrynessSources.insert(packet.WorldFieldDrynessSources.end(),
+                                               m_WorldFieldDrynessSources.begin(), m_WorldFieldDrynessSources.end());
+        // 水たまりの源も次に設定されるまで保持し、パケットへ値を写す。
+        packet.WorldFieldPuddleSources.clear();
+        packet.WorldFieldPuddleSources.insert(packet.WorldFieldPuddleSources.end(),
+                                              m_WorldFieldPuddleSources.begin(), m_WorldFieldPuddleSources.end());
+        // このフレームの入力を写し終えたら、容量を保ったまま空にする。
+        m_WorldFieldInteractors.clear();
         packet.Scene.RibbonTrails = m_RibbonTrails;
         // 帯はこのパケットだけで使い、配列の容量は次のフレームにも再利用する。
         m_RibbonTrails.Clear();
         packet.Scene.Decals = m_Decals;
+        packet.Scene.GpuParticles = m_GpuParticles;
+        // GPU の粒はこのパケットだけで使い、配列の容量は次のフレームにも再利用する。
+        m_GpuParticles.Clear();
+        m_ExtensionData.SnapshotTo(packet.Scene.Extensions);
         packet.Scene.Distortions = m_Distortions;
-        packet.bRTGIEnabled = m_bRTGIEnabled;
+        packet.bRTGIEnabled = m_bRTGIEnabled && !m_bRayTracingForcedOff;
         packet.bRTGINonShadowCasterOcclusion = m_bRTGINonShadowCasterOcclusion;
     }
 
@@ -4643,11 +5358,11 @@ namespace NorvesLib::Core::Rendering
 
     void RenderingCoordinator::UpdatePacketLights(const Container::VariableArray<LightProxy>& sceneLights, bool bRebuild)
     {
-        // パケットの光源表は SceneView の光源と同じ位置に同じ光源を置き、その後に空の太陽を 1 つ置く
+        // パケットの光源表は SceneView の光源と同じ位置に同じ光源を置き、その後に空の方向光（太陽か月）を 1 つ置く
         // （空の太陽の LightId は Component の通し番号と重ならないので、SceneView の光源には含まれない）
         m_PacketLightChanged.clear();
         LightProxy sun;
-        const bool bHasSun = MakeSkySunLightProxy(m_SkyAtmosphere, sun);
+        const bool bHasSun = MakeSkyDirectionalLightProxy(m_SkyAtmosphere, sun);
         const size_t oldSize = m_PacketLights.size();
         const size_t oldSceneCount = m_PacketSceneLightCount;
         const size_t sceneCount = sceneLights.size();
@@ -4781,9 +5496,13 @@ namespace NorvesLib::Core::Rendering
             m_CurrentPacket->bHasMainCamera = false;
             // 前のカメラは直前のゲームのフレームのパケットのものだけを渡す（velocity と TAA の履歴の基準を
             // 「このパケットの1つ前のフレーム」にそろえる。前の変換も同じ規約）。
+            // カメラの切り替えやカットをまたぐときは、前のカメラの行列を速度計算に使わない。
+            const bool bSameCameraTrack =
+                !m_bCameraSet || (m_PreviousMainCamera.SourceCameraId == m_MainCamera.SourceCameraId &&
+                                  m_PreviousMainCamera.CutSerial == m_MainCamera.CutSerial);
             const bool bPreviousMainCameraContinuous =
                 m_bPreviousMainCameraValid &&
-                m_PreviousMainCameraFrameNumber + 1u == m_CurrentPacket->FrameNumber;
+                m_PreviousMainCameraFrameNumber + 1u == m_CurrentPacket->FrameNumber && bSameCameraTrack;
             m_CurrentPacket->bHasPreviousMainCamera = bPreviousMainCameraContinuous;
             if (bPreviousMainCameraContinuous)
             {
@@ -4798,6 +5517,13 @@ namespace NorvesLib::Core::Rendering
                     mainCamera.Viewport.Height = static_cast<float>(m_RenderHeight);
                 }
 
+                // 物理レンズの垂直 FOV を描画の縦横比で確定してからパケットへ書く。
+                // m_PreviousMainCamera はパケットの値を引き継ぎ、BuildViewportRenderPlan も同じ規則で確定する。
+                // 全画面のメインビューポートでは、現在・前フレーム・描画計画のカメラの投影が揃う。
+                const float aspect = m_RenderWidth > 0 && m_RenderHeight > 0
+                                         ? static_cast<float>(m_RenderWidth) / static_cast<float>(m_RenderHeight)
+                                         : mainCamera.AspectRatio;
+                ResolveCameraLens(mainCamera, aspect);
                 m_CurrentPacket->Scene.MainCamera = mainCamera;
                 m_CurrentPacket->bHasMainCamera = true;
             }
@@ -4852,6 +5578,10 @@ namespace NorvesLib::Core::Rendering
             m_CurrentPacket->SkinnedMeshFrameLeases.clear();
             m_CurrentPacket->TransparentCommandRange = CommandRange{};
             m_CurrentPacket->InstanceData.clear();
+            m_CurrentPacket->ImpostorBatches.clear();
+            m_CurrentPacket->ImpostorShadowCasters.clear();
+            m_CurrentPacket->ImpostorShadowAtlases.clear();
+            m_CurrentPacket->ImpostorBatchRange = CommandRange{};
             m_CurrentPacket->Views.clear();
             m_CurrentPacket->Stats = FrameStatsSnapshot{};
             m_CurrentPacket->GeneratedDrawCommandCount = 0;
@@ -4865,6 +5595,17 @@ namespace NorvesLib::Core::Rendering
                                                           debugLineVertices.begin(),
                                                           debugLineVertices.end());
             }
+#if NORVES_BUILD_DEVELOPMENT
+            m_CurrentPacket->DebugOverlayLineVertices.clear();
+            // 深度を無視して重ねる線も同じく値で写す（開発ビルドだけ。Release の列は常に空）
+            const auto &debugOverlayLineVertices = debugDraw.GetOverlayVertices();
+            if (!debugOverlayLineVertices.empty())
+            {
+                m_CurrentPacket->DebugOverlayLineVertices.insert(m_CurrentPacket->DebugOverlayLineVertices.end(),
+                                                                 debugOverlayLineVertices.begin(),
+                                                                 debugOverlayLineVertices.end());
+            }
+#endif
             debugDraw.Clear();
         }
 
@@ -4900,6 +5641,7 @@ namespace NorvesLib::Core::Rendering
                 CommandRange opaqueCommandRange;
                 CommandRange transparentCommandRange;
                 CommandRange drawCommandRange;
+                CommandRange impostorBatchRange;
                 if (m_CurrentPacket)
                 {
                     opaqueCommandRange =
@@ -4914,6 +5656,10 @@ namespace NorvesLib::Core::Rendering
                                                   instanceBase,
                                                   m_CurrentPacket->DrawCommands);
                     drawCommandRange = CombineCommandRanges(opaqueCommandRange, transparentCommandRange);
+                    impostorBatchRange =
+                        AppendRebasedImpostorBatches(sceneView->GetImpostorBatches(),
+                                                     instanceBase,
+                                                     m_CurrentPacket->ImpostorBatches);
                     AccumulateViewStats(m_CurrentPacket, sceneView->GetStats());
                 }
 
@@ -4922,6 +5668,8 @@ namespace NorvesLib::Core::Rendering
                     m_CurrentPacket->DrawCommandRange = drawCommandRange;
                     m_CurrentPacket->OpaqueCommandRange = opaqueCommandRange;
                     m_CurrentPacket->TransparentCommandRange = transparentCommandRange;
+                    m_CurrentPacket->ImpostorBatchRange = impostorBatchRange;
+                    SnapshotImpostorShadows(*sceneView, *m_CurrentPacket);
                     bLegacyCommandsSet = true;
                 }
             }
@@ -4951,6 +5699,10 @@ namespace NorvesLib::Core::Rendering
 
                 if (sceneView && view->IsEnabled() && viewportPlan.HasDrawableExtent())
                 {
+                    if (m_CurrentPacket)
+                    {
+                        sceneView->SetLODCrossfadeClock(m_CurrentPacket->FrameNumber, m_CurrentPacket->DeltaTime);
+                    }
                     sceneView->PrepareDrawCommandsForViewport(viewportPlan);
 
                     const uint32_t instanceBase =
@@ -4972,6 +5724,10 @@ namespace NorvesLib::Core::Rendering
                         viewportPlan.DrawCommandRange =
                             CombineCommandRanges(viewportPlan.OpaqueCommandRange,
                                                  viewportPlan.TransparentCommandRange);
+                        viewportPlan.ImpostorBatchRange =
+                            AppendRebasedImpostorBatches(sceneView->GetImpostorBatches(),
+                                                         instanceBase,
+                                                         m_CurrentPacket->ImpostorBatches);
                         AccumulateViewStats(m_CurrentPacket, sceneView->GetStats());
                     }
 
@@ -4980,6 +5736,8 @@ namespace NorvesLib::Core::Rendering
                         m_CurrentPacket->DrawCommandRange = viewportPlan.DrawCommandRange;
                         m_CurrentPacket->OpaqueCommandRange = viewportPlan.OpaqueCommandRange;
                         m_CurrentPacket->TransparentCommandRange = viewportPlan.TransparentCommandRange;
+                        m_CurrentPacket->ImpostorBatchRange = viewportPlan.ImpostorBatchRange;
+                        SnapshotImpostorShadows(*sceneView, *m_CurrentPacket);
                         bLegacyCommandsSet = true;
                     }
                 }
@@ -5017,27 +5775,35 @@ namespace NorvesLib::Core::Rendering
                 static_cast<uint32_t>(m_CurrentPacket->DrawCommands.size());
             ApplyPreviousObjectStates(*m_CurrentPacket);
 
-            const MeshResources* meshResources =
-                m_RenderResources ? &m_RenderResources->Meshes() : nullptr;
-            const MaterialResources* materialResources =
-                m_RenderResources ? &m_RenderResources->Materials() : nullptr;
-            const MegaGeometryResources* megaGeometryResources =
-                m_RenderResources ? &m_RenderResources->MegaGeometry() : nullptr;
-            // 差分の同期では、MegaGeometry のレイトレーシングのインスタンスは RenderThread が写しの席ごとの配列から選んで足す
-            // （連番のパストレーシングも同じ。前の値の持ち越しは RenderThread が MegaGeometry を足した後に当てる）
-            const bool bDeferMegaRayTracing = m_CurrentPacket->MegaDelta.bActive;
-            if (!NorvesLib::Core::GEngine.GetRayTracingSceneSubsystem().BuildFrameSnapshot(
-                    meshResources,
-                    *m_CurrentPacket,
-                    materialResources,
-                    bDeferMegaRayTracing ? nullptr : megaGeometryResources,
-                    nullptr,
-                    m_CurrentPacket->MeshDelta.bActive && m_MainSceneView
-                        ? &m_MainSceneView->GetMeshProxies()
-                        : nullptr))
+            if (m_bRayTracingForcedOff)
             {
-                NORVES_LOG_WARNING("RayTracingSceneSubsystem", "FramePacketのレイトレーシングscene "
-                                                               "snapshotを構築できませんでした");
+                // この指定ではパストレーシングにも TLAS が渡らないため描画されない。
+                m_CurrentPacket->RayTracingScene.Clear();
+            }
+            else
+            {
+                const MeshResources* meshResources =
+                    m_RenderResources ? &m_RenderResources->Meshes() : nullptr;
+                const MaterialResources* materialResources =
+                    m_RenderResources ? &m_RenderResources->Materials() : nullptr;
+                const MegaGeometryResources* megaGeometryResources =
+                    m_RenderResources ? &m_RenderResources->MegaGeometry() : nullptr;
+                // 差分の同期では、MegaGeometry のレイトレーシングのインスタンスは RenderThread が写しの席ごとの配列から選んで足す
+                // （連番のパストレーシングも同じ。前の値の持ち越しは RenderThread が MegaGeometry を足した後に当てる）
+                const bool bDeferMegaRayTracing = m_CurrentPacket->MegaDelta.bActive;
+                if (!NorvesLib::Core::GEngine.GetRayTracingSceneSubsystem().BuildFrameSnapshot(
+                        meshResources,
+                        *m_CurrentPacket,
+                        materialResources,
+                        bDeferMegaRayTracing ? nullptr : megaGeometryResources,
+                        nullptr,
+                        m_CurrentPacket->MeshDelta.bActive && m_MainSceneView
+                            ? &m_MainSceneView->GetMeshProxies()
+                            : nullptr))
+                {
+                    NORVES_LOG_WARNING("RayTracingSceneSubsystem", "FramePacketのレイトレーシングscene "
+                                                                   "snapshotを構築できませんでした");
+                }
             }
             // 連番の1フレームの間は、どのパケットにも同じ前のカメラ・instance変換を書く。
             ApplyPathTracingSequenceCarry(*m_CurrentPacket, m_PacketManager.GetSequenceCarry());
@@ -5097,8 +5863,9 @@ namespace NorvesLib::Core::Rendering
             return nullptr;
         }
 
-        // パケットを確保できなかったフレームの帯も翌フレームへ持ち越さない。
+        // パケットを確保できなかったフレームの入力も翌フレームへ持ち越さない。
         m_RibbonTrails.Clear();
+        m_WorldFieldInteractors.clear();
 
         // 書き込み完了をマーク（Writing→Ready）
         // Screen.EndFrame（submit/present）はRenderFrame内で実行するため、ここでは行わない。
@@ -5224,6 +5991,31 @@ namespace NorvesLib::Core::Rendering
             }
         }
     }
+
+#if NORVES_ENABLE_STATS
+    void RenderingCoordinator::SetDebugOverlaySelection(const DebugOverlaySelection& selection)
+    {
+        if (selection == m_DebugOverlaySelection)
+        {
+            return;
+        }
+        m_DebugOverlaySelection = selection;
+        if (selection.IsActive())
+        {
+            NORVES_LOG_INFO("RenderingCoordinator",
+                            "DEBUG_OVERLAY_SELECT name=%s mode=%s min=%g max=%g 名前つきテクスチャのデバッグ表示を選んだ",
+                            selection.Name.c_str(),
+                            DebugOverlayModeToString(selection.Mode),
+                            static_cast<double>(selection.RangeMin),
+                            static_cast<double>(selection.RangeMax));
+        }
+        else
+        {
+            NORVES_LOG_INFO("RenderingCoordinator",
+                            "DEBUG_OVERLAY_SELECT name=(none) 名前つきテクスチャのデバッグ表示を外した");
+        }
+    }
+#endif
 
     FrameCaptureRequestResult RenderingCoordinator::RequestFrameCapture()
     {
@@ -5485,6 +6277,7 @@ namespace NorvesLib::Core::Rendering
         {
             m_RenderResources->SkinnedMeshes().BeginFrame(
                 swapChain->GetCompletedSubmissionSerial());
+            m_RenderResources->SkinnedMeshes().PreloadFrameLeases(packet->SkinnedMeshFrameLeases);
             m_RenderResources->BeginRetireFrame(swapChain->GetCompletedSubmissionSerial());
             m_SceneRenderer.SetSkinnedMeshResources(&m_RenderResources->SkinnedMeshes());
         }
@@ -5621,6 +6414,7 @@ namespace NorvesLib::Core::Rendering
         frameScopes.Begin("RT.BeginRecording");
         m_CommandList->BeginRecording();
         ScopedJobCommandListsAbort jobCommandListsAbort(m_JobCommandLists);
+        ScopedRayTracingRecordAbort rayTracingRecordAbort(NorvesLib::Core::GEngine.GetRayTracingSceneSubsystem());
         // 仕事の番号 0 番はこのフレームで最初に提出されるので、その頭の全体のバリア 1 本で、同じキューの前の提出の
         // GPU の書き込み（TAA などの履歴・VSM のページの状態・HZB・TLAS の Update など、GPU だけが書いてフレームを
         // またいで 1 つで持つ資源）を、このフレームの全コマンドが待つ。以下の記録（タイルのコピー・TLAS の Update を含む）より前に張る
@@ -5666,25 +6460,33 @@ namespace NorvesLib::Core::Rendering
                     m_CommandList->BeginGPUTimestampScope("AccelerationStructureBuild");
             }
 #endif
-            // 差分の同期の MegaGeometry は、RenderThread の写し（NoteDrawn の後）の席ごとの配列から、
-            // GameThread が足したメッシュのインスタンスと合わせて規則で選んだレイトレーシングのインスタンスを足す
-            if (packet->MegaDelta.bActive && m_RenderResources && m_Device &&
-                m_Device->GetCapabilities().RayTracing.bAccelerationStructure)
+            if (!m_bRayTracingForcedOff)
             {
-                NorvesLib::Core::GEngine.GetRayTracingSceneSubsystem().AppendMegaGeometryInstancesFromMirror(
-                    &m_RenderResources->Meshes(),
-                    &m_RenderResources->MegaGeometry(),
-                    m_MegaMirror,
-                    *packet);
-            }
-            if (!NorvesLib::Core::GEngine.GetRayTracingSceneSubsystem().BuildAccelerationStructures(
-                    m_Device,
-                    *m_CommandList,
-                    m_PacketManager.GetSlotIndex(packet),
-                    *packet))
-            {
-                NORVES_LOG_WARNING("RayTracingSceneSubsystem",
-                                   "FramePacketのレイトレーシング加速構造を構築できませんでした");
+                // 差分の同期の MegaGeometry は、RenderThread の写し（NoteDrawn の後）の席ごとの配列から、
+                // GameThread が足したメッシュのインスタンスと合わせて規則で選んだレイトレーシングのインスタンスを足す
+                if (packet->MegaDelta.bActive && m_RenderResources && m_Device &&
+                    m_Device->GetCapabilities().RayTracing.bAccelerationStructure)
+                {
+                    NorvesLib::Core::GEngine.GetRayTracingSceneSubsystem().AppendMegaGeometryInstancesFromMirror(
+                        &m_RenderResources->Meshes(),
+                        &m_RenderResources->MegaGeometry(),
+                        m_MegaMirror,
+                        *packet);
+                }
+                const RayTracingSkinnedBuildContext skinned{
+                    m_RenderResources ? &m_RenderResources->SkinnedMeshes() : nullptr,
+                    &m_ShaderManager,
+                    frameIndex};
+                if (!NorvesLib::Core::GEngine.GetRayTracingSceneSubsystem().BuildAccelerationStructures(
+                        m_Device,
+                        *m_CommandList,
+                        m_PacketManager.GetSlotIndex(packet),
+                        *packet,
+                        &skinned))
+                {
+                    NORVES_LOG_WARNING("RayTracingSceneSubsystem",
+                                       "FramePacketのレイトレーシング加速構造を構築できませんでした");
+                }
             }
 #if NORVES_ENABLE_STATS
             if (accelerationStructureTimestamp.IsValid())
@@ -5738,6 +6540,11 @@ namespace NorvesLib::Core::Rendering
         viewContext.RenderFrameSerial = ++m_RenderFrameSerial;
         viewContext.CompletedRenderFrameSerial = m_CompletedRenderFrameSerial;
         viewContext.FrameResources = frameResources;
+        viewContext.EnvironmentGpu = PackEnvironmentGpuParams(packet->Scene.Environment);
+        if (frameResources && frameResources->IsRecording())
+        {
+            viewContext.EnvironmentConstants = frameResources->AllocateConstants(viewContext.EnvironmentGpu);
+        }
         viewContext.ScreenWidth = swapChain->GetWidth();
         viewContext.ScreenHeight = swapChain->GetHeight();
         viewContext.RenderWidth = m_RenderWidth;
@@ -5780,6 +6587,9 @@ namespace NorvesLib::Core::Rendering
                                              ? &packet->PreviousMainCamera
                                              : nullptr;
         viewContext.SnapshotScene = &packet->Scene;
+        viewContext.ExtensionFrame = RenderExtensionFrameInfo{packet->FrameNumber, packet->TotalTime, packet->DeltaTime, renderedObjectHistory.PreviousRenderedTotalTime};
+        viewContext.bVertexAnimationTestDisplacement = packet->bVertexAnimationTestDisplacement;
+        viewContext.Wind = packet->Scene.Wind;
         viewContext.SnapshotRayTracingScene = &packet->RayTracingScene;
         viewContext.SnapshotDeltaTime = packet->DeltaTime;
         viewContext.PreviousObjectStateFrameNumber = renderedObjectHistory.PreviousFrameNumber;
@@ -5792,7 +6602,20 @@ namespace NorvesLib::Core::Rendering
         viewContext.SnapshotDrawCommands = DrawCommandView::FromRange(packet->DrawCommands,
                                                                       packet->DrawCommandRange);
         viewContext.SnapshotDebugLineVertices = &packet->DebugLineVertices;
+#if NORVES_ENABLE_STATS
+        m_DebugOverlayProblemLog.BeginFrame(packet->DebugOverlay);
+        viewContext.DebugOverlay = &packet->DebugOverlay;
+        viewContext.DebugOverlayTextureNames = packet->bDebugOverlayCollectNames ? &m_DebugOverlayTextureNames : nullptr;
+        viewContext.DebugOverlayResults = &m_DebugOverlayProblemLog;
+#endif
+#if NORVES_BUILD_DEVELOPMENT
+        viewContext.SnapshotDebugOverlayLineVertices = &packet->DebugOverlayLineVertices;
+#endif
         viewContext.SnapshotFoliage = &packet->Scene.Foliage;
+        viewContext.SnapshotGrassField = packet->GrassField.get();
+        viewContext.SnapshotWorldFieldInteractors = &packet->WorldFieldInteractors;
+        viewContext.SnapshotWorldFieldDrynessSources = &packet->WorldFieldDrynessSources;
+        viewContext.SnapshotWorldFieldPuddleSources = &packet->WorldFieldPuddleSources;
         viewContext.SnapshotRibbonTrails = &packet->Scene.RibbonTrails;
         viewContext.SnapshotDecals = &packet->Scene.Decals;
         viewContext.SnapshotDistortions = &packet->Scene.Distortions;
@@ -5805,6 +6628,10 @@ namespace NorvesLib::Core::Rendering
         viewContext.SnapshotMeshProxies =
             packet->MeshDelta.bActive ? &m_MeshMirror.GetProxies() : &packet->Scene.MeshProxies;
         viewContext.SnapshotInstanceData = &packet->InstanceData;
+        viewContext.SnapshotImpostorBatches = &packet->ImpostorBatches;
+        viewContext.SnapshotImpostorShadowCasters = &packet->ImpostorShadowCasters;
+        viewContext.SnapshotImpostorShadowAtlases = &packet->ImpostorShadowAtlases;
+        viewContext.SnapshotImpostorBatchRange = packet->ImpostorBatchRange;
         viewContext.SnapshotSkinnedMeshProxies = packet->SkinnedMeshDelta.bActive
                                                      ? &m_SkinnedMeshMirror.GetProxies()
                                                      : &packet->Scene.SkinnedMeshProxies;
@@ -5886,6 +6713,9 @@ namespace NorvesLib::Core::Rendering
         m_PresentationPass.SetDeferBlit(true);
         RenderFrameExecutor frameExecutor;
         RenderFrameExecutionResult executionResult = frameExecutor.Execute(executionRequest);
+#if NORVES_ENABLE_STATS
+        m_DebugOverlayProblemLog.FinishFrame();
+#endif
         // グラフの後の記録（overlay・表示のコピー・保留のコマンド・撮影のコピー）とリストの終了
         frameScopes.Begin("RT.RecordTail");
 
@@ -6068,6 +6898,35 @@ namespace NorvesLib::Core::Rendering
                 presentationEncodePath == RHI::PresentationEncodePath::ShaderOETF;
         }
 
+        // 全ビューはこの描画の ExtensionFrame を共有する。今回描いた撮影元だけに、その時刻を値で固定する。
+        FrameCaptureSource* captureSources[] =
+        {
+            &executionResult.CaptureSources.PresentationColor,
+            &executionResult.CaptureSources.SceneColor,
+            &executionResult.CaptureSources.BackBuffer,
+            &executionResult.CaptureSources.GBufferVelocity,
+            &executionResult.CaptureSources.RTGIDiffuseIndirect,
+            &executionResult.CaptureSources.RTGIHistoryAge,
+            &executionResult.CaptureSources.GBufferNormal,
+            &executionResult.CaptureSources.GBufferMaterial,
+            &executionResult.CaptureSources.GBufferEmissive,
+            &executionResult.CaptureSources.AovSurface,
+            &executionResult.CaptureSources.AovGeometry,
+            &executionResult.CaptureSources.AovLighting,
+            &executionResult.CaptureSources.AovIds,
+            &executionResult.CaptureSources.AtmosphereProbe,
+            &executionResult.CaptureSources.CloudProbe,
+            &executionResult.CaptureSources.CloudOpacity
+        };
+        for (FrameCaptureSource* source : captureSources)
+        {
+            if (source->Texture && source->FrameNumber == viewContext.ExtensionFrame.FrameNumber)
+            {
+                source->GameTotalTime = viewContext.ExtensionFrame.GameTotalTime;
+                source->PreviousRenderedTotalTime = viewContext.ExtensionFrame.PreviousRenderedTotalTime;
+            }
+        }
+
         if (m_FrameCaptureReadbackHelper)
         {
             captureRecordStatus = m_FrameCaptureReadbackHelper->TryRecordCopy(
@@ -6116,6 +6975,20 @@ namespace NorvesLib::Core::Rendering
         // 統計更新
         const auto &rendererStats = m_SceneRenderer.GetStats();
         packet->Stats.SkinnedGBufferRecordedDraws = rendererStats.SkinnedGBufferDrawCallCount;
+        // 同じフレームに各ビューの ID ラスタが記録したスキニング描画を足す。
+        for (const auto &view : m_Views)
+        {
+            if (!view)
+            {
+                continue;
+            }
+            const auto *rasterPass = dynamic_cast<const VisibilityRasterPass *>(view->FindPass("VisibilityRasterPass"));
+            if (rasterPass)
+            {
+                packet->Stats.SkinnedGBufferRecordedDraws +=
+                    rasterPass->GetRecordedSkinnedDrawCountForFrame(viewContext.ResolveRenderFrameSerial());
+            }
+        }
         packet->Stats.SkinnedShadowRecordedDraws = rendererStats.SkinnedShadowDrawCallCount;
         renderStats.DrawCalls = rendererStats.DrawCallCount;
         renderStats.TrianglesRendered = rendererStats.TriangleCount;
@@ -6133,6 +7006,15 @@ namespace NorvesLib::Core::Rendering
         }
         // 提出できたら通し番号を持ち主に結び付け（その完了で回収する）、できなければ中止として次の開始で回収する
         m_FrameResourceOwners.CommitSubmitted(endFrameResult.SubmissionSerial);
+        // 加速構造の記録（記録して作った BLAS・スロットの TLAS）は、提出できたら確定し、できなければ取り消す
+        if (endFrameResult.SubmissionSerial != 0)
+        {
+            NorvesLib::Core::GEngine.GetRayTracingSceneSubsystem().CommitRecordedFrame();
+        }
+        else
+        {
+            NorvesLib::Core::GEngine.GetRayTracingSceneSubsystem().AbortRecordedFrame();
+        }
         if (m_RenderResources)
         {
             if (endFrameResult.SubmissionSerial != 0)
@@ -6156,6 +7038,21 @@ namespace NorvesLib::Core::Rendering
         {
             ThrowSwapChainEndFrameError(endFrameResult.Status);
         }
+
+#if NORVES_BUILD_DEVELOPMENT
+        if (endFrameResult.SubmissionSerial != 0)
+        {
+            // 加速構造の確定後、提出できたパケットだけを一組の値として公開する。
+            m_RenderedRayTracingSequence.FetchAdd(1);
+            m_RenderedRayTracingFrameNumber.Store(packet->FrameNumber);
+            m_RenderedRayTracingInstanceCount.Store(static_cast<uint64_t>(packet->RayTracingScene.Instances.size()));
+            const uint8_t flags = static_cast<uint8_t>((packet->bRTGIEnabled ? 1u : 0u) |
+                                                       (packet->Scene.DDGIVolume.bEnabled ? 2u : 0u) |
+                                                       (packet->RayTracingScene.TopLevel != nullptr ? 4u : 0u));
+            m_RenderedRayTracingFlags.Store(flags);
+            m_RenderedRayTracingSequence.FetchAdd(1);
+        }
+#endif
 
         // 鍵で持ち続けるレンダーパス・フレームバッファ・パイプラインのフレームを進め、見えなくなった鍵を手放す
         m_Device->AdvanceObjectCacheFrame();
@@ -6486,19 +7383,45 @@ namespace NorvesLib::Core::Rendering
         m_DDGIVolume = SanitizeDDGIVolumeParameters(parameters);
         if (m_Device)
         {
-            const RHI::RayTracingCapabilities& rayTracingCapabilities =
-                m_Device->GetCapabilities().RayTracing;
-            m_DDGIVolume = SanitizeDDGIVolumeParametersForRHI(
-                m_DDGIVolume,
-                rayTracingCapabilities.bAccelerationStructure,
-                rayTracingCapabilities.bRayQuery);
+            m_DDGIVolume =
+                SanitizeRequestedDDGIVolume(m_DDGIVolume, m_Device->GetCapabilities().RayTracing);
         }
     }
 
     void RenderingCoordinator::SetRTGIEnabled(bool bEnabled)
     {
         m_bRTGIEnabled = bEnabled;
+        if (bEnabled && !m_bRayTracingForcedOff && m_Device &&
+            !MakeRTGIRayQueryCapability(m_Device->GetCapabilities()).IsUsable())
+        {
+            WarnRayTracingFallbackOnce(RayTracingFallbackFeature::Rtgi);
+        }
     }
+
+#if NORVES_BUILD_DEVELOPMENT
+    bool RenderingCoordinator::TryGetRenderedRayTracingState(RenderedRayTracingState& outState) const
+    {
+        const uint64_t sequence = m_RenderedRayTracingSequence.Load();
+        if (sequence == 0 || (sequence & 1u) != 0)
+        {
+            return false;
+        }
+
+        RenderedRayTracingState state;
+        state.FrameNumber = m_RenderedRayTracingFrameNumber.Load();
+        state.InstanceCount = m_RenderedRayTracingInstanceCount.Load();
+        const uint8_t flags = m_RenderedRayTracingFlags.Load();
+        state.bRTGIEnabled = (flags & 1u) != 0;
+        state.bDDGIEnabled = (flags & 2u) != 0;
+        state.bTLASAvailable = (flags & 4u) != 0;
+        if (m_RenderedRayTracingSequence.Load() != sequence)
+        {
+            return false;
+        }
+        outState = state;
+        return true;
+    }
+#endif
 
     void RenderingCoordinator::SetRTGINonShadowCasterOcclusion(bool bEnabled)
     {
@@ -6509,6 +7432,139 @@ namespace NorvesLib::Core::Rendering
         const VolumetricFogParameters& parameters)
     {
         m_VolumetricFog = SanitizeVolumetricFogParameters(parameters);
+    }
+
+    void RenderingCoordinator::SetPaleFlatParameters(const PaleFlatParameters& parameters)
+    {
+        m_PaleFlat = SanitizePaleFlatParameters(parameters);
+    }
+
+    void RenderingCoordinator::SetWindParameters(const WindParameters& parameters)
+    {
+        m_Wind = SanitizeWindParameters(parameters);
+    }
+
+    void RenderingCoordinator::SetRainTuning(const RainTuning& tuning)
+    {
+        const RainTuning sanitized = SanitizeRainTuning(tuning);
+        if (std::memcmp(m_RainTuning.get(), &sanitized, sizeof(RainTuning)) == 0)
+        {
+            return;
+        }
+
+        m_RainTuning = Container::MakeShared<RainTuning>(sanitized);
+    }
+
+    void RenderingCoordinator::SetEnvironmentParameters(const EnvironmentParameters& parameters)
+    {
+        m_Environment = SanitizeEnvironmentParameters(parameters);
+    }
+
+    void RenderingCoordinator::SetVertexAnimationTestDisplacementEnabled(bool bEnabled)
+    {
+        m_bVertexAnimationTestDisplacement = bEnabled;
+    }
+
+    void RenderingCoordinator::SetSkyOcclusionParameters(const SkyOcclusionParameters& parameters)
+    {
+        const SkyOcclusionParameters sanitized = SanitizeSkyOcclusionParameters(parameters);
+        if (!AreEqualSkyOcclusionParameters(m_SkyOcclusion, sanitized))
+        {
+            m_SkyOcclusion = sanitized;
+            m_SkyOcclusionRevision = AdvanceRevision(m_SkyOcclusionRevision);
+        }
+    }
+
+    SkyOccluderHandle RenderingCoordinator::RegisterSkyOccluder(const SkyOccluderProxy& proxy)
+    {
+        const SkyOccluderProxy sanitized = SanitizeSkyOccluderProxy(proxy);
+        if (!IsValidSkyOccluderProxy(sanitized) || m_NextSkyOccluderHandle == 0u)
+        {
+            return 0u;
+        }
+        const SkyOccluderHandle handle = m_NextSkyOccluderHandle;
+        m_SkyOccluders.push_back(SkyOccluderEntry{handle, sanitized});
+        ++m_NextSkyOccluderHandle;
+        m_SkyOcclusionRevision = AdvanceRevision(m_SkyOcclusionRevision);
+        return handle;
+    }
+
+    void RenderingCoordinator::UpdateSkyOccluder(SkyOccluderHandle handle, const SkyOccluderProxy& proxy)
+    {
+        const SkyOccluderProxy sanitized = SanitizeSkyOccluderProxy(proxy);
+        if (!IsValidSkyOccluderProxy(sanitized))
+        {
+            UnregisterSkyOccluder(handle);
+            return;
+        }
+        for (SkyOccluderEntry& entry : m_SkyOccluders)
+        {
+            if (entry.Handle == handle)
+            {
+                if (!AreEqualSkyOccluderProxy(entry.Proxy, sanitized))
+                {
+                    entry.Proxy = sanitized;
+                    m_SkyOcclusionRevision = AdvanceRevision(m_SkyOcclusionRevision);
+                }
+                return;
+            }
+        }
+    }
+
+    void RenderingCoordinator::UnregisterSkyOccluder(SkyOccluderHandle handle)
+    {
+        for (auto it = m_SkyOccluders.begin(); it != m_SkyOccluders.end(); ++it)
+        {
+            if (it->Handle == handle)
+            {
+                m_SkyOccluders.erase(it);
+                m_SkyOcclusionRevision = AdvanceRevision(m_SkyOcclusionRevision);
+                return;
+            }
+        }
+    }
+
+    LocalFogVolumeHandle RenderingCoordinator::RegisterLocalFogVolume(const LocalFogVolumeProxy& proxy)
+    {
+        const LocalFogVolumeProxy sanitized = SanitizeLocalFogVolumeProxy(proxy);
+        if (!IsValidLocalFogVolumeProxy(sanitized) || m_NextLocalFogVolumeHandle == 0u)
+        {
+            return 0u;
+        }
+        const LocalFogVolumeHandle handle = m_NextLocalFogVolumeHandle;
+        m_LocalFogVolumes.push_back(LocalFogVolumeEntry{handle, sanitized});
+        ++m_NextLocalFogVolumeHandle;
+        return handle;
+    }
+
+    void RenderingCoordinator::UpdateLocalFogVolume(LocalFogVolumeHandle handle, const LocalFogVolumeProxy& proxy)
+    {
+        const LocalFogVolumeProxy sanitized = SanitizeLocalFogVolumeProxy(proxy);
+        if (!IsValidLocalFogVolumeProxy(sanitized))
+        {
+            UnregisterLocalFogVolume(handle);
+            return;
+        }
+        for (LocalFogVolumeEntry& entry : m_LocalFogVolumes)
+        {
+            if (entry.Handle == handle)
+            {
+                entry.Proxy = sanitized;
+                return;
+            }
+        }
+    }
+
+    void RenderingCoordinator::UnregisterLocalFogVolume(LocalFogVolumeHandle handle)
+    {
+        for (auto it = m_LocalFogVolumes.begin(); it != m_LocalFogVolumes.end(); ++it)
+        {
+            if (it->Handle == handle)
+            {
+                m_LocalFogVolumes.erase(it);
+                return;
+            }
+        }
     }
 
     void RenderingCoordinator::SetStaticEnvironmentIntensityScale(float scale)
@@ -6532,9 +7588,21 @@ namespace NorvesLib::Core::Rendering
                                 : Math::Vector3::Zero;
     }
 
+    void RenderingCoordinator::SetSunShadowParameters(const SunShadowParameters& parameters)
+    {
+        m_SunShadowParameters = SanitizeSunShadowParameters(parameters);
+    }
+
     void RenderingCoordinator::SetSunShadowMaxDistance(float distance)
     {
-        m_SunShadowMaxDistance = std::isfinite(distance) && distance > 0.0f ? distance : 0.0f;
+        SunShadowParameters parameters = m_SunShadowParameters;
+        parameters.MaxDistance = distance;
+        SetSunShadowParameters(parameters);
+    }
+
+    void RenderingCoordinator::SetSkinnedViewCullingEnabled(bool bEnabled)
+    {
+        m_bSkinnedViewCulling = bEnabled;
     }
 
     void RenderingCoordinator::SetAerialPerspective(const AerialPerspectiveParameters& parameters)
@@ -6547,9 +7615,34 @@ namespace NorvesLib::Core::Rendering
         m_CloudLayer = SanitizeCloudLayerParameters(parameters);
     }
 
+    void RenderingCoordinator::SetCloudShadow(const CloudShadowParameters& parameters)
+    {
+        m_CloudShadow = SanitizeCloudShadowParameters(parameters);
+    }
+
     void RenderingCoordinator::SetFoliage(const FoliageScene& foliage)
     {
         m_Foliage = foliage;
+    }
+
+    void RenderingCoordinator::SetGrassField(Container::TSharedPtr<const GrassFieldRenderData> grassField)
+    {
+        m_GrassField = std::move(grassField);
+    }
+
+    void RenderingCoordinator::SetWorldFieldInteractors(Container::Span<const WorldFieldInteractor> interactors)
+    {
+        SanitizeWorldFieldInteractors(interactors, m_WorldFieldInteractors);
+    }
+
+    void RenderingCoordinator::SetWorldFieldDryness(Container::Span<const WorldFieldDrynessSource> sources)
+    {
+        SanitizeWorldFieldDrynessSources(sources, m_WorldFieldDrynessSources);
+    }
+
+    void RenderingCoordinator::SetWorldFieldPuddles(Container::Span<const WorldFieldPuddleSource> sources)
+    {
+        SanitizeWorldFieldPuddleSources(sources, m_WorldFieldPuddleSources);
     }
 
     void RenderingCoordinator::SetRibbonTrails(const RibbonTrailScene& trails)
@@ -6560,6 +7653,11 @@ namespace NorvesLib::Core::Rendering
     void RenderingCoordinator::SetDecals(const DecalScene& decals)
     {
         m_Decals = decals;
+    }
+
+    void RenderingCoordinator::SetGpuParticleFrame(const GpuParticleScene& frame)
+    {
+        m_GpuParticles = frame;
     }
 
     void RenderingCoordinator::SetDistortions(const DistortionScene& distortions)
@@ -6594,6 +7692,11 @@ namespace NorvesLib::Core::Rendering
         storedCamera.SourceCameraId = ResolveSourceCameraId(camera);
         storedCamera.CameraId = cameraId;
         it->second = storedCamera;
+        if (cameraId == m_MainCameraId)
+        {
+            // 履歴の連続性を、ビューポートが登録表から読むカメラと同じ値で判定する。
+            m_MainCamera = storedCamera;
+        }
         return true;
     }
 
@@ -6611,6 +7714,56 @@ namespace NorvesLib::Core::Rendering
         }
 
         return &it->second;
+    }
+
+    bool RenderingCoordinator::ResolvePrimarySceneViewport(const CameraProxy *mainCameraOverride,
+                                                           CameraProxy &outCamera,
+                                                           ViewportRect &outPixelRect,
+                                                           uint32_t &outRenderWidth,
+                                                           uint32_t &outRenderHeight) const
+    {
+        const CameraProxy *mainCamera =
+            mainCameraOverride ? mainCameraOverride : (m_bCameraSet ? &m_MainCamera : nullptr);
+        auto resolveCamera = [this, mainCameraOverride](uint64_t cameraId) -> const CameraProxy *
+        {
+            // 主カメラの登録 ID を参照するビューポートにも、OnPreRender で書く姿勢を先に反映する。
+            return mainCameraOverride && cameraId == m_MainCameraId ? mainCameraOverride : FindCamera(cameraId);
+        };
+
+        // 主シーンビューが無効な場合なども描画と同じ選択になるように、パケットと同じ順で
+        // 有効な Scene ビューを調べ、描画可能な最初のビューポートを選ぶ。
+        for (const auto &view : m_Screen.GetViews())
+        {
+            if (!view || !view->IsEnabled() || view->GetViewType() != ViewType::Scene)
+            {
+                continue;
+            }
+
+            const CameraProxy *fallbackCamera = view == m_MainSceneView ? mainCamera : nullptr;
+            const uint32_t viewportCount = view->GetViewportCount();
+            for (uint32_t viewportIndex = 0; viewportIndex < viewportCount; ++viewportIndex)
+            {
+                const auto viewport = view->GetViewport(viewportIndex);
+                if (!viewport)
+                {
+                    continue;
+                }
+
+                ViewportRenderPlan plan;
+                plan.RenderWidth = m_RenderWidth;
+                plan.RenderHeight = m_RenderHeight;
+                ResolveViewportCameraAndRect(*viewport, resolveCamera, fallbackCamera, plan);
+                if (plan.HasDrawableExtent())
+                {
+                    outCamera = plan.Camera;
+                    outPixelRect = plan.PixelRect;
+                    outRenderWidth = plan.RenderWidth;
+                    outRenderHeight = plan.RenderHeight;
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     void RenderingCoordinator::Resize(uint32_t width, uint32_t height)
@@ -6854,7 +8007,7 @@ namespace NorvesLib::Core::Rendering
         depthAttachment.format = RHI::Format::D32_FLOAT;
         depthAttachment.isDepthStencil = true;
         depthAttachment.clear = true;
-        depthAttachment.clearDepth = 1.0f;
+        depthAttachment.clearDepth = DepthConvention::ClearDepth();
         depthAttachment.clearStencil = 0;
         depthAttachment.loadOp = RHI::AttachmentLoadOp::Clear;
         depthAttachment.storeOp = RHI::AttachmentStoreOp::DontCare;

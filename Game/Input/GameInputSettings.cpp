@@ -1,5 +1,11 @@
 ﻿#include "GameInputSettings.h"
 #include "GameInputActions.h"
+#if !NORVES_BUILD_DEVELOPMENT
+#include "Debug/DebugToolActions.h"
+#endif
+#include "Core/Public/Input/InputGlyphResolver.h"
+#include "Core/Public/Engine/NorvesEngine.h"
+#include "Core/Public/Platform/RuntimePaths.h"
 #include "Core/Public/Thread/Atomic.h"
 #include <utility>
 #include <type_traits>
@@ -12,6 +18,45 @@ namespace Game::Input
     namespace Asset=NorvesLib::Core::Asset;
     namespace
     {
+#if !NORVES_BUILD_DEVELOPMENT
+        bool CopyWithoutDebugToolActions(const CoreInput::InputBindingSet& source, CoreInput::InputBindingSet& filtered)
+        {
+            namespace DebugActions = Game::Debug::DebugToolActions;
+            for (const auto& context : source.GetContexts())
+            {
+                if (!filtered.AddContext(context.Id, context.CursorMode))
+                {
+                    return false;
+                }
+                for (const auto& action : context.Actions)
+                {
+                    if (action.Id == DebugActions::DebugPause || action.Id == DebugActions::DebugStep ||
+                        action.Id == DebugActions::DebugFreeCamera)
+                    {
+                        continue;
+                    }
+                    if (!filtered.AddAction(context.Id, action))
+                    {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+#endif
+
+        // 保存用の割り当てを保ち、Release のマッパー用の写しから Debug の3アクションを除く。
+        const CoreInput::InputBindingSet* PrepareMapperBindings(
+            const CoreInput::InputBindingSet& source, CoreInput::InputBindingSet& storage)
+        {
+#if NORVES_BUILD_DEVELOPMENT
+            (void)storage;
+            return &source;
+#else
+            return CopyWithoutDebugToolActions(source, storage) ? &storage : nullptr;
+#endif
+        }
+
         uint64_t NextSettingsRevision()
         {
             // 設定ownerを作り直しても古い値requestと衝突しない。失敗時の欠番は許す。
@@ -32,8 +77,33 @@ namespace Game::Input
     }
     bool GameInputSettings::Initialize(CoreInput::InputMapper& mapper)
     {
+        if (m_Ready)
+        {
+            m_LastError = "入力設定は初期化済みです";
+            return false;
+        }
+
         Asset::AssetFileReader reader;
-        return Initialize(mapper,reader,CoreInput::CreateWorkingDirectoryInputBindingStore());
+        if (m_UserSettings)
+        {
+            return Initialize(mapper, reader, CoreInput::CreateSettingsInputBindingStore(*m_UserSettings));
+        }
+
+        // セーブと同じ実行時のユーザーデータのディレクトリ（--user-data-dir に従う）へ設定を置く。
+        const auto directory = NorvesLib::Core::GEngine.GetRuntimePaths().GetUserDataDirectory();
+        if (directory.empty())
+        {
+            return Initialize(mapper, reader, CoreInput::CreateWorkingDirectoryInputBindingStore());
+        }
+
+        m_UserSettings = Container::MakeUnique<NorvesLib::Core::Save::SettingsStore>(directory + "settings.json");
+        m_UserSettingsLoad = m_UserSettings->Load();
+        auto legacy = CoreInput::CreateWorkingDirectoryInputBindingStore();
+        if (legacy)
+        {
+            m_LegacyMigration = CoreInput::MigrateLegacyInputBindings(*m_UserSettings, *legacy);
+        }
+        return Initialize(mapper, reader, CoreInput::CreateSettingsInputBindingStore(*m_UserSettings));
     }
     bool GameInputSettings::Initialize(CoreInput::InputMapper& mapper,const Asset::AssetFileReader& reader,
         Container::TUniquePtr<CoreInput::IInputBindingStore> store)
@@ -57,17 +127,32 @@ namespace Game::Input
             m_LastError=candidate.DefaultReport.Error.empty()?Container::String("既定入力設定が不正です"):std::move(candidate.DefaultReport.Error);
             return false;
         }
+        CoreInput::InputBindingSet mapperStorage;
+        const auto* mapperBindings = PrepareMapperBindings(candidate.Current, mapperStorage);
+        if (!mapperBindings)
+        {
+            m_LastError = "マッパーへ渡す入力設定の写しを作れません";
+            return false;
+        }
         const auto revision = NextSettingsRevision();
         if (revision == 0)
         {
             m_LastError = "入力設定revisionの上限に到達しました";
             return false;
         }
-        if(!mapper.ConfigureWithContext(candidate.Current,InputActions::DebugContext))
+        if(!mapper.ConfigureWithContext(*mapperBindings,InputActions::DebugContext))
         {
             m_LastError="起動用Debug入力contextを構成できません";return false;
         }
-        m_Configuration=std::move(candidate);m_Store=std::move(store);m_Ready=true;m_Revision=revision;m_LastError.clear();
+        m_Configuration = std::move(candidate);
+        m_Store = std::move(store);
+        m_Ready = true;
+        m_Revision = revision;
+        m_LastError.clear();
+        if (m_GlyphResolver)
+        {
+            m_GlyphResolver->NotifyBindingsChanged();
+        }
         return true;
     }
     bool GameInputSettings::ApplyCandidate(CoreInput::InputMapper& mapper,CoreInput::InputBindingSet candidate)
@@ -75,17 +160,31 @@ namespace Game::Input
         // Mapper成功後のCurrent反映は例外を出さず、両所有者を食い違わせない。
         static_assert(std::is_nothrow_move_assignable_v<CoreInput::InputBindingSet>);
         if(!m_Ready) { m_LastError="入力設定が未初期化です";return false; }
+        CoreInput::InputBindingSet mapperStorage;
+        const auto* mapperBindings = PrepareMapperBindings(candidate, mapperStorage);
+        if (!mapperBindings)
+        {
+            m_LastError = "マッパーへ渡す入力設定の写しを作れません";
+            return false;
+        }
         const auto revision = NextSettingsRevision();
         if (revision == 0)
         {
             m_LastError = "入力設定revisionの上限に到達しました";
             return false;
         }
-        if(!mapper.ConfigurePreservingContexts(candidate))
+        if(!mapper.ConfigurePreservingContexts(*mapperBindings))
         {
             m_LastError="現在のcontextを維持したまま入力設定を反映できません";return false;
         }
-        m_Configuration.Current=std::move(candidate);m_Revision=revision;m_LastError.clear();return true;
+        m_Configuration.Current = std::move(candidate);
+        m_Revision = revision;
+        m_LastError.clear();
+        if (m_GlyphResolver)
+        {
+            m_GlyphResolver->NotifyBindingsChanged();
+        }
+        return true;
     }
     bool GameInputSettings::ApplyActionBindings(CoreInput::InputMapper& mapper,
         NorvesLib::Core::Identity context,NorvesLib::Core::Identity action,
