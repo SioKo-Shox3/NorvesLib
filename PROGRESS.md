@@ -14559,3 +14559,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 ## G18-GR98-API-CORE(2026-12-02、run 20261202-114508 の反復 4、再検証の取り直し)
 - Done: 反復 3 の後の再検証の失敗は、`NorvesAudioDomain` のコンパイル中の `C1060: ヒープの領域を使い果たしました`（ほかの並列ワーカーのビルドが重なり、空きメモリが 1.9 GB まで減っていた）だけで、コードの誤りではない。この作業ツリーの build で同時のコンパイル数を絞って続きをビルドした後、`cmake --build build --config Debug --target Game -- /m:1` を回し直して EXIT=0・エラー 0（`.harness/runs/20261202-114508/aux-G18-GR98-API-CORE-verify-build.txt`、続きのビルドは `aux-G18-GR98-API-CORE-warm-build.txt`）。コードは反復 3 で確かめた先頭 8b35eab から変えていない。
 - Notes: verify の `AngelScriptBootstrapTest`・`ScriptComponentTickTest`・`ScriptHotReloadTest` のターゲットは試験を消した後なので CMake に無く、ビルドの行は `--target Game` だけで回す。
+- U14 World の木から部分木が外れる全経路で除去の通知を出す: 着地(直し 0 回)
