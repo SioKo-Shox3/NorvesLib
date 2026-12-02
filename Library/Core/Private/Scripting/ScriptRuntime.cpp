@@ -1,13 +1,12 @@
 ﻿#include "Scripting/ScriptRuntime.h"
 
-#include "Component/AnimatorComponent.h"
 #include "Component/ScriptComponent.h"
-#include "Component/SocketAttachmentComponent.h"
 #include "Debug/Stats.h"
-#include "Environment/EnvironmentSystem.h"
 #include "Logging/LogMacros.h"
 #include "Object/Entity.h"
+#include "Scripting/AngelScriptBindingRegistry.h"
 #include "Scripting/AngelScriptEngineOwner.h"
+#include "Scripting/Bindings/ScriptBindingContext.h"
 #include "Scripting/ScriptSourceTracker.h"
 #include "Thread/Thread.h"
 
@@ -22,35 +21,6 @@ namespace NorvesLib::Core
 {
     namespace
     {
-        struct EntityRef
-        {
-            void* Runtime;
-            uint32_t SlotIndex;
-            uint32_t Generation;
-        };
-
-        struct EnvironmentRef
-        {
-            void* Runtime;
-        };
-
-        struct ScriptVector3
-        {
-            float x;
-            float y;
-            float z;
-        };
-
-        ScriptVector3 MakeScriptVector3(const Math::Vector3& vector)
-        {
-            return ScriptVector3{vector.x, vector.y, vector.z};
-        }
-
-        Math::Vector3 MakeMathVector3(const ScriptVector3& vector)
-        {
-            return Math::Vector3(vector.x, vector.y, vector.z);
-        }
-
         Container::AnsiString MakeModuleName(uint32_t slotIndex, uint32_t generation)
         {
             char text[96]{};
@@ -282,8 +252,8 @@ namespace NorvesLib::Core
             m_bCleanupPending = false;
             m_bOwnerThreadCaptured = false;
             m_OwnerThreadId = {};
-            m_World = nullptr;
-            m_EnvironmentSystem = nullptr;
+            m_BindingContext.SetWorld(nullptr);
+            m_BindingContext.SetEnvironment(nullptr);
         }
 
         EScriptRuntimeResult Cleanup()
@@ -356,12 +326,10 @@ namespace NorvesLib::Core
             {
                 // 終了が保留になったエンジンから、この実装への参照を外す
                 engine->SetContextCallbacks(nullptr, nullptr, nullptr);
+                m_BindingContext.DetachFromEngine(*engine);
             }
         }
 
-        // Tick などで self.GetEnvironment() から Runtime ごとの気象を取得する。
-        // 例: void Tick(EntityRef self, float dt) { EnvironmentRef env = self.GetEnvironment(); env.SetRain(0.8, 30.0); }
-        // 気象の系が無効の間、Set は false を返す。
         bool RegisterTypes()
         {
             asIScriptEngine* engine = m_EngineOwner.GetEngine();
@@ -370,114 +338,32 @@ namespace NorvesLib::Core
                 return false;
             }
 
-            const int vectorType = engine->RegisterObjectType(
-                "Vector3", sizeof(ScriptVector3),
-                asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<ScriptVector3>());
-            const int vectorX = vectorType >= 0
-                ? engine->RegisterObjectProperty("Vector3", "float x", asOFFSET(ScriptVector3, x))
-                : vectorType;
-            const int vectorY = vectorX >= 0
-                ? engine->RegisterObjectProperty("Vector3", "float y", asOFFSET(ScriptVector3, y))
-                : vectorX;
-            const int vectorZ = vectorY >= 0
-                ? engine->RegisterObjectProperty("Vector3", "float z", asOFFSET(ScriptVector3, z))
-                : vectorY;
-            const int environmentType = vectorZ >= 0
-                ? engine->RegisterObjectType("EnvironmentRef", sizeof(EnvironmentRef),
-                                             asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<EnvironmentRef>())
-                : vectorZ;
-            const int setRain = environmentType >= 0
-                ? engine->RegisterObjectMethod("EnvironmentRef", "bool SetRain(float, float)",
-                                               asFUNCTION(EnvironmentRefSetRain), asCALL_CDECL_OBJLAST)
-                : environmentType;
-            const int setWind = setRain >= 0
-                ? engine->RegisterObjectMethod("EnvironmentRef", "bool SetWind(float, float, float, float)",
-                                               asFUNCTION(EnvironmentRefSetWind), asCALL_CDECL_OBJLAST)
-                : setRain;
-            const int setCloudCover = setWind >= 0
-                ? engine->RegisterObjectMethod("EnvironmentRef", "bool SetCloudCover(float, float)",
-                                               asFUNCTION(EnvironmentRefSetCloudCover), asCALL_CDECL_OBJLAST)
-                : setWind;
-            const int setFogDensity = setCloudCover >= 0
-                ? engine->RegisterObjectMethod("EnvironmentRef", "bool SetFogDensity(float, float)",
-                                               asFUNCTION(EnvironmentRefSetFogDensity), asCALL_CDECL_OBJLAST)
-                : setCloudCover;
-            const int getRain = setFogDensity >= 0
-                ? engine->RegisterObjectMethod("EnvironmentRef", "float GetRain() const",
-                                               asFUNCTION(EnvironmentRefGetRain), asCALL_CDECL_OBJLAST)
-                : setFogDensity;
-            const int getWetness = getRain >= 0
-                ? engine->RegisterObjectMethod("EnvironmentRef", "float GetWetness() const",
-                                               asFUNCTION(EnvironmentRefGetWetness), asCALL_CDECL_OBJLAST)
-                : getRain;
-            const int getCloudCover = getWetness >= 0
-                ? engine->RegisterObjectMethod("EnvironmentRef", "float GetCloudCover() const",
-                                               asFUNCTION(EnvironmentRefGetCloudCover), asCALL_CDECL_OBJLAST)
-                : getWetness;
-            if (getCloudCover < 0)
+            m_BindingContext.SetEntityResolver(ResolveEntityRefThunk, this);
+            m_BindingContext.AttachToEngine(*engine);
+
+            Scripting::AngelScriptBindingRegistry registry(*engine, "Core");
+            if (!Scripting::RegisterScriptCoreBindings(registry, m_BindingContext) ||
+                !Scripting::RegisterScriptMathBindings(registry, m_BindingContext) ||
+                !Scripting::RegisterScriptEntityBindings(registry, m_BindingContext) ||
+                !Scripting::RegisterScriptInputBindings(registry, m_BindingContext) ||
+                !Scripting::RegisterScriptQueryBindings(registry, m_BindingContext))
             {
-                NORVES_LOG_ERROR("Scripting", "気象のスクリプト入口を登録できません: code=%d", getCloudCover);
-                return false;
-            }
-            const int entityType = getCloudCover >= 0
-                ? engine->RegisterObjectType("EntityRef", sizeof(EntityRef),
-                                             asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<EntityRef>())
-                : getCloudCover;
-            const int getEnvironment = entityType >= 0
-                ? engine->RegisterObjectMethod("EntityRef", "EnvironmentRef GetEnvironment() const",
-                                               asFUNCTION(EntityRefGetEnvironment), asCALL_CDECL_OBJLAST)
-                : entityType;
-            if (getEnvironment < 0)
-            {
-                NORVES_LOG_ERROR("Scripting", "気象のスクリプト入口を登録できません: code=%d", getEnvironment);
-                return false;
-            }
-            const int isValid = getEnvironment >= 0
-                ? engine->RegisterObjectMethod("EntityRef", "bool IsValid() const", asFUNCTION(EntityRefIsValid), asCALL_CDECL_OBJLAST)
-                : getEnvironment;
-            const int getPosition = isValid >= 0
-                ? engine->RegisterObjectMethod("EntityRef", "Vector3 GetPosition() const", asFUNCTION(EntityRefGetPosition), asCALL_CDECL_OBJLAST)
-                : isValid;
-            const int setPosition = getPosition >= 0
-                ? engine->RegisterObjectMethod("EntityRef", "bool SetPosition(const Vector3 &in)",
-                                               asFUNCTION(EntityRefSetPosition), asCALL_CDECL_OBJLAST)
-                : getPosition;
-            const int animFloat = setPosition >= 0
-                ? engine->RegisterObjectMethod("EntityRef", "bool SetAnimFloatByIndex(uint, float)", asFUNCTION(EntityRefSetAnimFloat), asCALL_CDECL_OBJLAST) : setPosition;
-            const int animInt = animFloat >= 0
-                ? engine->RegisterObjectMethod("EntityRef", "bool SetAnimIntByIndex(uint, int)", asFUNCTION(EntityRefSetAnimInt), asCALL_CDECL_OBJLAST) : animFloat;
-            const int animBool = animInt >= 0
-                ? engine->RegisterObjectMethod("EntityRef", "bool SetAnimBoolByIndex(uint, bool)", asFUNCTION(EntityRefSetAnimBool), asCALL_CDECL_OBJLAST) : animInt;
-            const int animTrigger = animBool >= 0
-                ? engine->RegisterObjectMethod("EntityRef", "bool SetAnimTriggerByIndex(uint)", asFUNCTION(EntityRefSetAnimTrigger), asCALL_CDECL_OBJLAST) : animBool;
-            const int holdProfile =
-                animTrigger >= 0
-                    ? engine->RegisterObjectMethod("EntityRef", "bool SetHoldProfileByIndex(uint)",
-                                                   asFUNCTION(EntityRefSetHoldProfile), asCALL_CDECL_OBJLAST)
-                    : animTrigger;
-            const int detachHold =
-                holdProfile >= 0 ? engine->RegisterObjectMethod("EntityRef", "bool DetachHeldItem()",
-                                                                asFUNCTION(EntityRefDetachHold), asCALL_CDECL_OBJLAST)
-                                 : holdProfile;
-            if (detachHold < 0)
-            {
-                NORVES_LOG_ERROR("Scripting", "アニメーション・保持のスクリプト入口を登録できません: code=%d",
-                                 detachHold);
-                return false;
-            }
-            if (setPosition < 0)
-            {
-                NORVES_LOG_ERROR("Scripting", "AngelScript type registration failed: Vector3=%d x=%d y=%d z=%d EntityRef=%d IsValid=%d GetPosition=%d SetPosition=%d",
-                                 vectorType, vectorX, vectorY, vectorZ, entityType, isValid, getPosition, setPosition);
+                NORVES_LOG_ERROR("Scripting", "AngelScript の束縛を登録できません（失敗件数: %u）",
+                                 registry.GetFailureCount());
                 return false;
             }
             return true;
         }
 
-        bool ResolveEntityRef(const EntityRef& reference, Entity*& outOwner)
+        static bool ResolveEntityRefThunk(void* owner, const Scripting::ScriptEntityRef& reference, Entity*& outEntity)
+        {
+            return static_cast<Impl*>(owner)->ResolveEntityRef(reference, outEntity);
+        }
+
+        bool ResolveEntityRef(const Scripting::ScriptEntityRef& reference, Entity*& outOwner)
         {
             outOwner = nullptr;
-            if (reference.Runtime != this || m_BindingStorage == nullptr ||
+            if (reference.Context != &m_BindingContext || m_BindingStorage == nullptr ||
                 reference.SlotIndex >= m_BindingStorage->Slots.size())
             {
                 return false;
@@ -485,8 +371,9 @@ namespace NorvesLib::Core
 
             BindingSlot& slot = m_BindingStorage->Slots[reference.SlotIndex];
             Component::ScriptComponent* component = slot.Component;
+            World* world = m_BindingContext.GetWorld();
             if (slot.Generation != reference.Generation || component == nullptr ||
-                !component->HasFlag(OF_Initialized) || !component->bBegunPlay || m_World == nullptr)
+                !component->HasFlag(OF_Initialized) || !component->bBegunPlay || world == nullptr)
             {
                 return false;
             }
@@ -499,7 +386,7 @@ namespace NorvesLib::Core
 
             // 破棄予約が立った Component・Entity とその子孫は、解放（同期点）を待たずに取得の対象から外す
             Entity* owner = component->GetOwner();
-            if (component->IsPendingDestroy() || owner == nullptr || owner->GetWorld() != m_World)
+            if (component->IsPendingDestroy() || owner == nullptr || owner->GetWorld() != world)
             {
                 return false;
             }
@@ -520,206 +407,6 @@ namespace NorvesLib::Core
                 }
             }
             return false;
-        }
-
-        static EnvironmentRef EntityRefGetEnvironment(const EntityRef* reference)
-        {
-            return EnvironmentRef{reference != nullptr ? reference->Runtime : nullptr};
-        }
-
-        static Environment::EnvironmentSystem* ResolveEnvironmentSystem(const EnvironmentRef* reference)
-        {
-            if (reference == nullptr || reference->Runtime == nullptr)
-            {
-                return nullptr;
-            }
-            return static_cast<Impl*>(reference->Runtime)->m_EnvironmentSystem;
-        }
-
-        static bool EnvironmentRefSetRain(float intensity, float seconds, const EnvironmentRef* reference)
-        {
-            Environment::EnvironmentSystem* system = ResolveEnvironmentSystem(reference);
-            if (system == nullptr || !system->IsEnabled() || !std::isfinite(intensity) || !std::isfinite(seconds))
-            {
-                return false;
-            }
-
-            Environment::EnvironmentTarget target;
-            target.Values = system->GetBaseState();
-            target.Values.RainIntensity = intensity;
-            target.Mask = Environment::EnvironmentFieldBit(Environment::EEnvironmentField::RainIntensity);
-            Environment::SetEnvironmentTargetDuration(target, seconds > 0.0f ? seconds : 0.0f,
-                                                       Environment::ETransitionCurve::SmoothStep);
-            system->SetTarget(target);
-            return true;
-        }
-
-        static bool EnvironmentRefSetWind(float directionYawDegrees, float baseSpeed, float gustStrength,
-                                          float seconds, const EnvironmentRef* reference)
-        {
-            Environment::EnvironmentSystem* system = ResolveEnvironmentSystem(reference);
-            if (system == nullptr || !system->IsEnabled() || !std::isfinite(directionYawDegrees) ||
-                !std::isfinite(baseSpeed) || !std::isfinite(gustStrength) || !std::isfinite(seconds))
-            {
-                return false;
-            }
-
-            Environment::EnvironmentTarget target;
-            target.Values = system->GetBaseState();
-            target.Values.WindDirectionYawDegrees = directionYawDegrees;
-            target.Values.WindBaseSpeed = baseSpeed;
-            target.Values.WindGustStrength = gustStrength;
-            target.Mask = Environment::EnvironmentFieldBit(Environment::EEnvironmentField::WindDirectionYaw) |
-                          Environment::EnvironmentFieldBit(Environment::EEnvironmentField::WindBaseSpeed) |
-                          Environment::EnvironmentFieldBit(Environment::EEnvironmentField::WindGustStrength);
-            Environment::SetEnvironmentTargetDuration(target, seconds > 0.0f ? seconds : 0.0f,
-                                                       Environment::ETransitionCurve::SmoothStep);
-            system->SetTarget(target);
-            return true;
-        }
-
-        static bool EnvironmentRefSetCloudCover(float cover, float seconds, const EnvironmentRef* reference)
-        {
-            Environment::EnvironmentSystem* system = ResolveEnvironmentSystem(reference);
-            if (system == nullptr || !system->IsEnabled() || !std::isfinite(cover) || !std::isfinite(seconds))
-            {
-                return false;
-            }
-
-            Environment::EnvironmentTarget target;
-            target.Values = system->GetBaseState();
-            target.Values.CloudCover = cover;
-            target.Mask = Environment::EnvironmentFieldBit(Environment::EEnvironmentField::CloudCover);
-            Environment::SetEnvironmentTargetDuration(target, seconds > 0.0f ? seconds : 0.0f,
-                                                       Environment::ETransitionCurve::SmoothStep);
-            system->SetTarget(target);
-            return true;
-        }
-
-        static bool EnvironmentRefSetFogDensity(float density, float seconds, const EnvironmentRef* reference)
-        {
-            Environment::EnvironmentSystem* system = ResolveEnvironmentSystem(reference);
-            if (system == nullptr || !system->IsEnabled() || !std::isfinite(density) || !std::isfinite(seconds))
-            {
-                return false;
-            }
-
-            Environment::EnvironmentTarget target;
-            target.Values = system->GetBaseState();
-            target.Values.FogDensityAtBaseHeight = density;
-            target.Mask = Environment::EnvironmentFieldBit(Environment::EEnvironmentField::FogDensityAtBaseHeight);
-            Environment::SetEnvironmentTargetDuration(target, seconds > 0.0f ? seconds : 0.0f,
-                                                       Environment::ETransitionCurve::SmoothStep);
-            system->SetTarget(target);
-            return true;
-        }
-
-        static float EnvironmentRefGetRain(const EnvironmentRef* reference)
-        {
-            Environment::EnvironmentSystem* system = ResolveEnvironmentSystem(reference);
-            return system != nullptr ? system->GetState().RainIntensity : 0.0f;
-        }
-
-        static float EnvironmentRefGetWetness(const EnvironmentRef* reference)
-        {
-            Environment::EnvironmentSystem* system = ResolveEnvironmentSystem(reference);
-            return system != nullptr ? system->GetState().Wetness : 0.0f;
-        }
-
-        static float EnvironmentRefGetCloudCover(const EnvironmentRef* reference)
-        {
-            Environment::EnvironmentSystem* system = ResolveEnvironmentSystem(reference);
-            return system != nullptr ? system->GetState().CloudCover : 0.0f;
-        }
-
-        static bool EntityRefIsValid(const EntityRef* reference)
-        {
-            if (reference == nullptr || reference->Runtime == nullptr)
-            {
-                return false;
-            }
-
-            Entity* owner = nullptr;
-            return static_cast<Impl*>(reference->Runtime)->ResolveEntityRef(*reference, owner);
-        }
-
-        static ScriptVector3 EntityRefGetPosition(const EntityRef* reference)
-        {
-            Entity* owner = nullptr;
-            if (reference != nullptr && reference->Runtime != nullptr &&
-                static_cast<Impl*>(reference->Runtime)->ResolveEntityRef(*reference, owner))
-            {
-                return MakeScriptVector3(owner->GetPosition());
-            }
-
-            if (asIScriptContext* context = asGetActiveContext())
-            {
-                context->SetException("EntityRef is no longer valid");
-            }
-            return ScriptVector3{};
-        }
-
-        static bool EntityRefSetPosition(const ScriptVector3& position, EntityRef* reference)
-        {
-            Entity* owner = nullptr;
-            if (reference != nullptr && reference->Runtime != nullptr &&
-                static_cast<Impl*>(reference->Runtime)->ResolveEntityRef(*reference, owner))
-            {
-                owner->SetPosition(MakeMathVector3(position));
-                return true;
-            }
-
-            if (asIScriptContext* context = asGetActiveContext())
-            {
-                context->SetException("EntityRef is no longer valid");
-            }
-            return false;
-        }
-
-        static Component::SocketAttachmentComponent* ResolveAttachment(EntityRef* reference)
-        {
-            Entity* owner = nullptr;
-            if (!reference || !reference->Runtime ||
-                !static_cast<Impl*>(reference->Runtime)->ResolveEntityRef(*reference, owner))
-                return nullptr;
-            auto* attachment = owner->GetComponent<Component::SocketAttachmentComponent>();
-            return attachment && !attachment->IsPendingDestroy() ? attachment : nullptr;
-        }
-        static bool EntityRefSetHoldProfile(uint32_t index, EntityRef* reference)
-        {
-            auto* attachment = ResolveAttachment(reference);
-            return attachment && attachment->SetProfileByIndex(index);
-        }
-        static bool EntityRefDetachHold(EntityRef* reference)
-        {
-            auto* attachment = ResolveAttachment(reference);
-            if (!attachment)
-                return false;
-            attachment->Detach();
-            return true;
-        }
-        static Component::AnimatorComponent* ResolveAnimator(EntityRef* reference)
-        {
-            Entity* owner=nullptr;
-            if(!reference||!reference->Runtime||!static_cast<Impl*>(reference->Runtime)->ResolveEntityRef(*reference,owner))return nullptr;
-            auto* animator=owner->GetComponent<Component::AnimatorComponent>();
-            return animator&&!animator->IsPendingDestroy()?animator:nullptr;
-        }
-        static bool EntityRefSetAnimFloat(uint32_t index,float value,EntityRef* reference)
-        {
-            auto* animator=ResolveAnimator(reference);return animator&&animator->SetFloat(index,value);
-        }
-        static bool EntityRefSetAnimInt(uint32_t index,int32_t value,EntityRef* reference)
-        {
-            auto* animator=ResolveAnimator(reference);return animator&&animator->SetInt(index,value);
-        }
-        static bool EntityRefSetAnimBool(uint32_t index,bool value,EntityRef* reference)
-        {
-            auto* animator=ResolveAnimator(reference);return animator&&animator->SetBool(index,value);
-        }
-        static bool EntityRefSetAnimTrigger(uint32_t index,EntityRef* reference)
-        {
-            auto* animator=ResolveAnimator(reference);return animator&&animator->SetTrigger(index);
         }
 
         bool IsValidSlot(const ScriptBindingHandle& handle, BindingSlot*& outSlot)
@@ -996,10 +683,7 @@ namespace NorvesLib::Core
             double elapsedMilliseconds = 0.0;
             try
             {
-                EntityRef ownerReference;
-                ownerReference.Runtime = this;
-                ownerReference.SlotIndex = slotIndex;
-                ownerReference.Generation = generation;
+                Scripting::ScriptEntityRef ownerReference{&m_BindingContext, slotIndex, generation};
                 const bool bPrepared = context->Prepare(function) >= 0;
                 const bool bBoundObject = bPrepared && context->SetObject(object) >= 0;
                 const bool bBoundOwner = bBoundObject && context->SetArgObject(0, &ownerReference) >= 0;
@@ -1558,9 +1242,8 @@ namespace NorvesLib::Core
             bool m_bCommitted = false;
         };
 
+        Scripting::ScriptBindingContext m_BindingContext;
         Scripting::AngelScriptEngineOwner m_EngineOwner;
-        World* m_World = nullptr;
-        Environment::EnvironmentSystem* m_EnvironmentSystem = nullptr;
         Container::TUniquePtr<BindingStorage> m_BindingStorage;
         Scripting::ScriptSourceTracker m_SourceTracker;
         Scripting::ScriptSourcePollBatch m_PollBatch;
@@ -1667,8 +1350,8 @@ namespace NorvesLib::Core
             {
                 return failInitialization();
             }
-            m_Impl->m_World = &world;
-            m_Impl->m_EnvironmentSystem = environment;
+            m_Impl->m_BindingContext.SetWorld(&world);
+            m_Impl->m_BindingContext.SetEnvironment(environment);
             m_Impl->m_bInitialized = true;
             m_Impl->SetResult(EScriptRuntimeResult::Success);
             return EScriptRuntimeResult::Success;
@@ -1979,7 +1662,7 @@ namespace NorvesLib::Core
                 return EScriptRuntimeResult::InvalidArgument;
             }
             if (!component.HasFlag(OF_Initialized) || !component.bBegunPlay || component.GetOwner() == nullptr ||
-                component.GetOwner()->GetWorld() != m_Impl->m_World || component.GetOwner()->IsPendingDestroy())
+                component.GetOwner()->GetWorld() != m_Impl->m_BindingContext.GetWorld() || component.GetOwner()->IsPendingDestroy())
             {
                 return EScriptRuntimeResult::InvalidArgument;
             }
@@ -2251,7 +1934,7 @@ namespace NorvesLib::Core
             {
                 return EScriptRuntimeResult::NotInitialized;
             }
-            if (&world != m_Impl->m_World)
+            if (&world != m_Impl->m_BindingContext.GetWorld())
             {
                 return EScriptRuntimeResult::InvalidArgument;
             }

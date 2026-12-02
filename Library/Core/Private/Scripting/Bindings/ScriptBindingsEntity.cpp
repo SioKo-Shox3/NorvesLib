@@ -1,0 +1,156 @@
+﻿// EntityRef の位置、アニメーション、保持、気象参照の束縛を登録する。
+#include "Scripting/Bindings/ScriptBindingContext.h"
+#include "Scripting/Bindings/ScriptMathTypes.h"
+
+#include "Component/AnimatorComponent.h"
+#include "Component/SocketAttachmentComponent.h"
+#include "Object/Entity.h"
+#include "Scripting/ScriptBindingRegistry.h"
+
+namespace NorvesLib::Core::Scripting
+{
+    namespace
+    {
+        Entity* ResolveEntity(const ScriptEntityRef* reference)
+        {
+            if (reference == nullptr)
+            {
+                return nullptr;
+            }
+
+            ScriptBindingContext* context = ScriptBindingContext::FromPointer(reference->Context);
+            return context != nullptr ? context->ResolveEntity(*reference) : nullptr;
+        }
+
+        ScriptEnvironmentRef EntityRefGetEnvironment(const ScriptEntityRef* reference)
+        {
+            return ScriptEnvironmentRef{reference != nullptr ? reference->Context : nullptr};
+        }
+
+        bool EntityRefIsValid(const ScriptEntityRef* reference)
+        {
+            return ResolveEntity(reference) != nullptr;
+        }
+
+        ScriptVector3 EntityRefGetPosition(const ScriptEntityRef* reference)
+        {
+            if (Entity* owner = ResolveEntity(reference))
+            {
+                return MakeScriptVector3(owner->GetPosition());
+            }
+
+            if (asIScriptContext* context = asGetActiveContext())
+            {
+                context->SetException("EntityRef is no longer valid");
+            }
+            return ScriptVector3{};
+        }
+
+        bool EntityRefSetPosition(const ScriptVector3& position, ScriptEntityRef* reference)
+        {
+            if (Entity* owner = ResolveEntity(reference))
+            {
+                owner->SetPosition(MakeMathVector3(position));
+                return true;
+            }
+
+            if (asIScriptContext* context = asGetActiveContext())
+            {
+                context->SetException("EntityRef is no longer valid");
+            }
+            return false;
+        }
+
+        Component::SocketAttachmentComponent* ResolveAttachment(ScriptEntityRef* reference)
+        {
+            Entity* owner = ResolveEntity(reference);
+            if (owner == nullptr)
+            {
+                return nullptr;
+            }
+
+            auto* attachment = owner->GetComponent<Component::SocketAttachmentComponent>();
+            return attachment && !attachment->IsPendingDestroy() ? attachment : nullptr;
+        }
+
+        bool EntityRefSetHoldProfile(uint32_t index, ScriptEntityRef* reference)
+        {
+            auto* attachment = ResolveAttachment(reference);
+            return attachment && attachment->SetProfileByIndex(index);
+        }
+
+        bool EntityRefDetachHold(ScriptEntityRef* reference)
+        {
+            auto* attachment = ResolveAttachment(reference);
+            if (!attachment)
+            {
+                return false;
+            }
+
+            attachment->Detach();
+            return true;
+        }
+
+        Component::AnimatorComponent* ResolveAnimator(ScriptEntityRef* reference)
+        {
+            Entity* owner = ResolveEntity(reference);
+            if (owner == nullptr)
+            {
+                return nullptr;
+            }
+
+            auto* animator = owner->GetComponent<Component::AnimatorComponent>();
+            return animator && !animator->IsPendingDestroy() ? animator : nullptr;
+        }
+
+        bool EntityRefSetAnimFloat(uint32_t index, float value, ScriptEntityRef* reference)
+        {
+            auto* animator = ResolveAnimator(reference);
+            return animator && animator->SetFloat(index, value);
+        }
+
+        bool EntityRefSetAnimInt(uint32_t index, int32_t value, ScriptEntityRef* reference)
+        {
+            auto* animator = ResolveAnimator(reference);
+            return animator && animator->SetInt(index, value);
+        }
+
+        bool EntityRefSetAnimBool(uint32_t index, bool value, ScriptEntityRef* reference)
+        {
+            auto* animator = ResolveAnimator(reference);
+            return animator && animator->SetBool(index, value);
+        }
+
+        bool EntityRefSetAnimTrigger(uint32_t index, ScriptEntityRef* reference)
+        {
+            auto* animator = ResolveAnimator(reference);
+            return animator && animator->SetTrigger(index);
+        }
+    }
+
+    bool RegisterScriptEntityBindings(IScriptBindingRegistry& registry, ScriptBindingContext&)
+    {
+        return registry.RegisterObjectType("EntityRef", sizeof(ScriptEntityRef),
+                                           asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<ScriptEntityRef>()) &&
+               registry.RegisterObjectMethod("EntityRef", "EnvironmentRef GetEnvironment() const",
+                                             asFUNCTION(EntityRefGetEnvironment), asCALL_CDECL_OBJLAST) &&
+               registry.RegisterObjectMethod("EntityRef", "bool IsValid() const",
+                                             asFUNCTION(EntityRefIsValid), asCALL_CDECL_OBJLAST) &&
+               registry.RegisterObjectMethod("EntityRef", "Vector3 GetPosition() const",
+                                             asFUNCTION(EntityRefGetPosition), asCALL_CDECL_OBJLAST) &&
+               registry.RegisterObjectMethod("EntityRef", "bool SetPosition(const Vector3 &in)",
+                                             asFUNCTION(EntityRefSetPosition), asCALL_CDECL_OBJLAST) &&
+               registry.RegisterObjectMethod("EntityRef", "bool SetAnimFloatByIndex(uint, float)",
+                                             asFUNCTION(EntityRefSetAnimFloat), asCALL_CDECL_OBJLAST) &&
+               registry.RegisterObjectMethod("EntityRef", "bool SetAnimIntByIndex(uint, int)",
+                                             asFUNCTION(EntityRefSetAnimInt), asCALL_CDECL_OBJLAST) &&
+               registry.RegisterObjectMethod("EntityRef", "bool SetAnimBoolByIndex(uint, bool)",
+                                             asFUNCTION(EntityRefSetAnimBool), asCALL_CDECL_OBJLAST) &&
+               registry.RegisterObjectMethod("EntityRef", "bool SetAnimTriggerByIndex(uint)",
+                                             asFUNCTION(EntityRefSetAnimTrigger), asCALL_CDECL_OBJLAST) &&
+               registry.RegisterObjectMethod("EntityRef", "bool SetHoldProfileByIndex(uint)",
+                                             asFUNCTION(EntityRefSetHoldProfile), asCALL_CDECL_OBJLAST) &&
+               registry.RegisterObjectMethod("EntityRef", "bool DetachHeldItem()",
+                                             asFUNCTION(EntityRefDetachHold), asCALL_CDECL_OBJLAST);
+    }
+} // namespace NorvesLib::Core::Scripting
