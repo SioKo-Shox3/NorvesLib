@@ -29,7 +29,6 @@ namespace NorvesLib::Core::Rendering
             uint32_t Width = 0;
             uint32_t Height = 0;
             RHI::DescriptorSetPtr DescriptorSet;
-            RHI::BufferPtr ParametersBuffer;
             RHI::TexturePtr VisibilityTexture;
             RHI::ResourceState VisibilityState = RHI::ResourceState::Undefined;
         };
@@ -43,10 +42,14 @@ namespace NorvesLib::Core::Rendering
         RHI::ShaderPtr m_RayGenerationShader;
         RHI::ShaderPtr m_MissShader;
         RHI::ShaderPtr m_ClosestHitShader;
+        RHI::ShaderPtr m_AnyHitShader;
         RHI::SamplerPtr m_Sampler;
+        RHI::SamplerPtr m_MaterialSampler;
+        RHI::TexturePtr m_DefaultWhiteTexture;
         Container::VariableArray<FrameResources> m_FrameResources;
         bool m_bPipelineAttempted = false;
         bool m_bPipelineUnavailable = false;
         bool m_bFailureReported = false;
+        bool m_bAlphaTextureOverflowReported = false;
     };
 }

@@ -1,14 +1,18 @@
 ﻿// RT可視性を生成する描画passを実装する。
 #include "Rendering/RayTracingShadowPass.h"
 #include "RHI/FrameResourceWriteTracker.h"
+#include "RayTracingAlphaClipTable.h"
 
 #include "Rendering/CameraViewConstants.h"
 #include "Rendering/DirectionalShadowLightMatrices.h"
 #include "Rendering/FramePacket.h"
+#include "Rendering/FrameResourceOwner.h"
+#include "Rendering/RenderResources.h"
 #include "Rendering/SceneProxy.h"
 #include "Rendering/ShaderManager.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/RenderGraph/PassOwnedTextureBarrier.h"
+#include "RHI/IBuffer.h"
 #include "RHI/IDevice.h"
 #include "RHI/ICommandList.h"
 #include "RHI/IDescriptorSet.h"
@@ -18,7 +22,6 @@
 #include "Logging/LogMacros.h"
 
 #include <cmath>
-#include <cstring>
 #include <utility>
 
 namespace NorvesLib::Core::Rendering
@@ -29,9 +32,18 @@ namespace NorvesLib::Core::Rendering
         {
             float InverseViewProjection[16] = {};
             float LightDirectionAndBias[4] = {};
+            uint32_t Flags[4] = {}; // x は切り抜きインスタンスの有無。
         };
+        static_assert(sizeof(RayTracingShadowParameters) == 96u);
 
-        static_assert(sizeof(RayTracingShadowParameters) == 80u);
+        struct RayTracingShadowInstanceData
+        {
+            uint64_t VertexAddress = 0u;
+            uint64_t IndexAddress = 0u;
+            uint32_t Geometry[4] = {}; // 頂点幅、頂点数、索引数、予約の順。
+            RayTracingAlphaClipGpuData AlphaClip{0u, 0.0f, 0.0f, 0u};
+        };
+        static_assert(sizeof(RayTracingShadowInstanceData) == 48u);
 
         RHI::DescriptorSetDesc CreateRayTracingShadowDescriptorSetDesc()
         {
@@ -42,16 +54,74 @@ namespace NorvesLib::Core::Rendering
                 RHI::ResourceBindType::CombinedImageSampler,
                 RHI::ResourceBindType::CombinedImageSampler,
                 RHI::ResourceBindType::ConstantBuffer,
-                RHI::ResourceBindType::RWTexture};
-            for (uint32_t bindingIndex = 0u; bindingIndex < 5u; ++bindingIndex)
+                RHI::ResourceBindType::RWTexture,
+                RHI::ResourceBindType::StructuredBuffer,
+                RHI::ResourceBindType::CombinedImageSampler};
+            for (uint32_t bindingIndex = 0u; bindingIndex < 7u; ++bindingIndex)
             {
                 RHI::DescriptorBinding binding;
                 binding.binding = bindingIndex;
                 binding.type = types[bindingIndex];
                 binding.stages = stages;
+                if (bindingIndex == 6u)
+                {
+                    binding.count = RayTracingAlphaTextureCapacity;
+                }
                 descriptorSetDesc.bindings.push_back(binding);
             }
             return descriptorSetDesc;
+        }
+
+        bool TryBuildRayTracingShadowInstanceData(const RayTracingSceneInstanceSnapshot& snapshot,
+                                                  RayTracingShadowInstanceData& outInstance)
+        {
+            const RHI::BufferPtr& vertices = snapshot.AccelerationStructureVertexBuffer;
+            const RHI::BufferPtr& indices = snapshot.AccelerationStructureIndexBuffer;
+            if (!snapshot.BottomLevel || !vertices || !indices ||
+                snapshot.VertexStride < RayTracingAlphaVertexMinimumStride ||
+                snapshot.VertexStride % sizeof(float) != 0u ||
+                snapshot.VertexCount < 3u || snapshot.IndexCount < 3u || snapshot.IndexCount % 3u != 0u)
+            {
+                return false;
+            }
+
+            const uint64_t vertexOffset = static_cast<uint64_t>(snapshot.VertexOffset) * snapshot.VertexStride;
+            const uint64_t indexOffset = static_cast<uint64_t>(snapshot.IndexOffset) * sizeof(uint32_t);
+            if (snapshot.VertexBufferOffsetBytes > UINT64_MAX - vertexOffset ||
+                snapshot.IndexBufferOffsetBytes > UINT64_MAX - indexOffset)
+            {
+                return false;
+            }
+            const uint64_t vertexOffsetBytes = snapshot.VertexBufferOffsetBytes + vertexOffset;
+            const uint64_t indexOffsetBytes = snapshot.IndexBufferOffsetBytes + indexOffset;
+            const uint64_t vertexRangeBytes = static_cast<uint64_t>(snapshot.VertexCount) * snapshot.VertexStride;
+            const uint64_t indexRangeBytes = static_cast<uint64_t>(snapshot.IndexCount) * sizeof(uint32_t);
+            const uint64_t vertexBufferSize = vertices->GetSize();
+            const uint64_t indexBufferSize = indices->GetSize();
+            const uint64_t vertexBufferAddress = vertices->GetDeviceAddress();
+            const uint64_t indexBufferAddress = indices->GetDeviceAddress();
+            if (vertexRangeBytes > UINT32_MAX || indexRangeBytes > UINT32_MAX ||
+                vertexOffsetBytes > vertexBufferSize || vertexRangeBytes > vertexBufferSize - vertexOffsetBytes ||
+                indexOffsetBytes > indexBufferSize || indexRangeBytes > indexBufferSize - indexOffsetBytes ||
+                vertexBufferAddress == 0u || indexBufferAddress == 0u ||
+                vertexBufferAddress > UINT64_MAX - vertexOffsetBytes ||
+                indexBufferAddress > UINT64_MAX - indexOffsetBytes)
+            {
+                return false;
+            }
+            const uint64_t vertexAddress = vertexBufferAddress + vertexOffsetBytes;
+            const uint64_t indexAddress = indexBufferAddress + indexOffsetBytes;
+            if (vertexAddress % sizeof(float) != 0u || indexAddress % sizeof(uint32_t) != 0u)
+            {
+                return false;
+            }
+
+            outInstance.VertexAddress = vertexAddress;
+            outInstance.IndexAddress = indexAddress;
+            outInstance.Geometry[0] = snapshot.VertexStride;
+            outInstance.Geometry[1] = snapshot.VertexCount;
+            outInstance.Geometry[2] = snapshot.IndexCount;
+            return true;
         }
 
         bool TryGetDirectionalLightDirection(const ViewRenderContext& context,
@@ -104,8 +174,10 @@ namespace NorvesLib::Core::Rendering
         }
         m_bPipelineAttempted = true;
 
-        const RHI::RayTracingCapabilities& capabilities = context.Device->GetCapabilities().RayTracing;
-        if (!capabilities.bAccelerationStructure || !capabilities.bRayTracingPipeline)
+        const RHI::DeviceCapabilities& capabilities = context.Device->GetCapabilities();
+        if (!capabilities.RayTracing.bAccelerationStructure || !capabilities.RayTracing.bRayTracingPipeline ||
+            !capabilities.bBufferDeviceAddress || !capabilities.bShaderInt64 ||
+            !capabilities.bSampledImageArrayNonUniformIndexing)
         {
             m_bPipelineUnavailable = true;
             return false;
@@ -117,7 +189,9 @@ namespace NorvesLib::Core::Rendering
             "RayTracing/RayTracingShadowMiss.glsl", RHI::ShaderStage::Miss);
         m_ClosestHitShader = context.ShaderMgr->LoadShader(
             "RayTracing/RayTracingShadowClosestHit.glsl", RHI::ShaderStage::ClosestHit);
-        if (!m_RayGenerationShader || !m_MissShader || !m_ClosestHitShader)
+        m_AnyHitShader = context.ShaderMgr->LoadShader(
+            "RayTracing/RayTracingShadowAnyHit.glsl", RHI::ShaderStage::AnyHit);
+        if (!m_RayGenerationShader || !m_MissShader || !m_ClosestHitShader || !m_AnyHitShader)
         {
             m_bPipelineUnavailable = true;
             return false;
@@ -134,10 +208,11 @@ namespace NorvesLib::Core::Rendering
         missGroup.generalShader = m_MissShader;
         pipelineDesc.shaderGroups.push_back(missGroup);
 
-        RHI::RayTracingShaderGroupDesc closestHitGroup;
-        closestHitGroup.type = RHI::RayTracingShaderGroupType::TrianglesHit;
-        closestHitGroup.closestHitShader = m_ClosestHitShader;
-        pipelineDesc.shaderGroups.push_back(closestHitGroup);
+        RHI::RayTracingShaderGroupDesc hitGroup;
+        hitGroup.type = RHI::RayTracingShaderGroupType::TrianglesHit;
+        hitGroup.closestHitShader = m_ClosestHitShader;
+        hitGroup.anyHitShader = m_AnyHitShader;
+        pipelineDesc.shaderGroups.push_back(hitGroup);
         pipelineDesc.descriptorSetLayouts.push_back(CreateRayTracingShadowDescriptorSetDesc());
 
         if (!RHI::IsValidRayTracingPipelineDesc(pipelineDesc))
@@ -160,13 +235,31 @@ namespace NorvesLib::Core::Rendering
         samplerDesc.addressV = RHI::TextureAddressMode::Clamp;
         samplerDesc.addressW = RHI::TextureAddressMode::Clamp;
         m_Sampler = context.Device->CreateSampler(samplerDesc);
-        if (!m_Sampler)
+        RHI::SamplerDesc materialSamplerDesc;
+        materialSamplerDesc.filterMin = RHI::FilterMode::Linear;
+        materialSamplerDesc.filterMag = RHI::FilterMode::Linear;
+        materialSamplerDesc.filterMip = RHI::FilterMode::Linear;
+        materialSamplerDesc.addressU = RHI::TextureAddressMode::Wrap;
+        materialSamplerDesc.addressV = RHI::TextureAddressMode::Wrap;
+        materialSamplerDesc.addressW = RHI::TextureAddressMode::Wrap;
+        m_MaterialSampler = context.Device->CreateSampler(materialSamplerDesc);
+
+        RHI::TextureDesc whiteTextureDesc;
+        whiteTextureDesc.Width = 1u;
+        whiteTextureDesc.Height = 1u;
+        whiteTextureDesc.TextureFormat = RHI::Format::R8G8B8A8_UNORM;
+        whiteTextureDesc.Usage = RHI::ResourceUsage::ShaderRead;
+        whiteTextureDesc.DebugName = "RayTracingShadow.DefaultWhite";
+        m_DefaultWhiteTexture = context.Device->CreateTexture(whiteTextureDesc);
+        if (!m_Sampler || !m_MaterialSampler || !m_DefaultWhiteTexture)
         {
             m_Pipeline.reset();
             m_bPipelineUnavailable = true;
             return false;
         }
 
+        const uint8_t whitePixel[4] = {255u, 255u, 255u, 255u};
+        m_DefaultWhiteTexture->Update(whitePixel, sizeof(whitePixel), sizeof(whitePixel));
         return true;
     }
 
@@ -232,16 +325,6 @@ namespace NorvesLib::Core::Rendering
             return nullptr;
         }
 
-        RHI::BufferDesc parametersDesc(sizeof(RayTracingShadowParameters),
-                                       RHI::ResourceUsage::ConstantBuffer,
-                                       true,
-                                       "RayTracingShadow.Parameters");
-        resources.ParametersBuffer = context.Device->CreateBuffer(parametersDesc);
-        if (!resources.ParametersBuffer)
-        {
-            return nullptr;
-        }
-
         resources.DescriptorSet = context.Device->CreateDescriptorSet(
             CreateRayTracingShadowDescriptorSetDesc());
         if (!resources.DescriptorSet)
@@ -260,7 +343,8 @@ namespace NorvesLib::Core::Rendering
                                       RHI::TexturePtr& outVisibilityTexture)
     {
         outVisibilityTexture.reset();
-        if (!bEnabled || !EnsurePipeline(context) || !context.SnapshotRayTracingScene ||
+        if (!bEnabled || context.FrameResources == nullptr || !EnsurePipeline(context) ||
+            !context.SnapshotRayTracingScene ||
             !context.SnapshotRayTracingScene->TopLevel ||
             !context.SnapshotRayTracingScene->HasRayTracingShadowCasters() || !depthTexture || !normalTexture ||
             depthTexture->GetWidth() == 0u || depthTexture->GetHeight() == 0u ||
@@ -285,8 +369,7 @@ namespace NorvesLib::Core::Rendering
 
         FrameResources* frameResources = FindOrCreateFrameResources(
             context, depthTexture->GetWidth(), depthTexture->GetHeight());
-        if (frameResources == nullptr || !frameResources->DescriptorSet ||
-            !frameResources->ParametersBuffer || !frameResources->VisibilityTexture)
+        if (frameResources == nullptr || !frameResources->DescriptorSet || !frameResources->VisibilityTexture)
         {
             if (!m_bFailureReported)
             {
@@ -294,6 +377,48 @@ namespace NorvesLib::Core::Rendering
                                    "RT影のフレーム資源を作成できずラスタ影へ戻ります");
                 m_bFailureReported = true;
             }
+            return false;
+        }
+
+        const RayTracingSceneSnapshot& scene = *context.SnapshotRayTracingScene;
+        const bool bHasMaskedInstances = scene.HasMaskedInstances();
+        RayTracingAlphaTextureTable alphaTextures;
+        alphaTextures.Reset(m_DefaultWhiteTexture);
+
+        const RayTracingShadowInstanceData emptyInstance;
+        Container::VariableArray<RayTracingShadowInstanceData> instances;
+        if (bHasMaskedInstances)
+        {
+            instances.resize(scene.Instances.size());
+            for (const RayTracingSceneInstanceSnapshot& snapshot : scene.Instances)
+            {
+                const uint32_t customIndex = snapshot.Instance.customIndex;
+                if ((snapshot.Instance.mask & RayTracingInstanceMaskMaskedAll) == 0u ||
+                    customIndex >= instances.size() ||
+                    !TryBuildRayTracingShadowInstanceData(snapshot, instances[customIndex]))
+                {
+                    continue;
+                }
+
+                const TextureHandle& albedoHandle = snapshot.Material.AlbedoTexture;
+                const RHI::TexturePtr albedo = context.Resources.Textures && albedoHandle.IsValid()
+                    ? context.Resources.Textures->GetRHITexturePtr(albedoHandle)
+                    : nullptr;
+                instances[customIndex].AlphaClip = MakeRayTracingAlphaClipGpuData(snapshot, albedo, alphaTextures);
+            }
+            if (alphaTextures.HasOverflowed() && !m_bAlphaTextureOverflowReported)
+            {
+                NORVES_LOG_WARNING("RayTracingShadowPass",
+                                   "RT影の切り抜き用テクスチャ表が満杯です。表に入らない材質は遮蔽物として扱います");
+                m_bAlphaTextureOverflowReported = true;
+            }
+        }
+        const FrameUploadAllocation instanceAllocation = context.FrameResources->AllocateUploadData(
+            bHasMaskedInstances ? instances.data() : &emptyInstance,
+            bHasMaskedInstances ? instances.size() * sizeof(RayTracingShadowInstanceData) : sizeof(emptyInstance),
+            FrameUploadUsage::Storage);
+        if (!instanceAllocation.IsValid())
+        {
             return false;
         }
 
@@ -305,11 +430,15 @@ namespace NorvesLib::Core::Rendering
         parameters.LightDirectionAndBias[1] = lightDirection[1];
         parameters.LightDirectionAndBias[2] = lightDirection[2];
         parameters.LightDirectionAndBias[3] = 0.005f;
-        frameResources->ParametersBuffer->Update(&parameters, sizeof(parameters));
+        parameters.Flags[0] = bHasMaskedInstances ? 1u : 0u;
+        const FrameUploadAllocation parameterAllocation = context.FrameResources->AllocateConstants(parameters);
+        if (!parameterAllocation.IsValid())
+        {
+            return false;
+        }
 
         RHI::DescriptorSetPtr descriptorSet = frameResources->DescriptorSet;
-        if (!descriptorSet->BindAccelerationStructure(
-                0u, context.SnapshotRayTracingScene->TopLevel))
+        if (!descriptorSet->BindAccelerationStructure(0u, scene.TopLevel))
         {
             return false;
         }
@@ -317,12 +446,20 @@ namespace NorvesLib::Core::Rendering
         descriptorSet->BindSampler(1u, m_Sampler);
         descriptorSet->BindTexture(2u, normalTexture);
         descriptorSet->BindSampler(2u, m_Sampler);
-        descriptorSet->BindConstantBuffer(
-            3u,
-            frameResources->ParametersBuffer,
-            0u,
-            static_cast<uint32_t>(sizeof(RayTracingShadowParameters)));
+        descriptorSet->BindConstantBuffer(3u, parameterAllocation.Buffer,
+                                          parameterAllocation.GetOffset32(), parameterAllocation.GetSize32());
         descriptorSet->BindStorageTexture(4u, frameResources->VisibilityTexture);
+        descriptorSet->BindStorageBuffer(5u, instanceAllocation.Buffer,
+                                         instanceAllocation.GetOffset32(), instanceAllocation.GetSize32());
+        const auto& textures = alphaTextures.GetTextures();
+        for (uint32_t index = 0u; index < RayTracingAlphaTextureCapacity; ++index)
+        {
+            const RHI::TexturePtr& texture = index < textures.size() ? textures[index] : m_DefaultWhiteTexture;
+            if (!descriptorSet->BindTextureArrayElement(6u, index, texture, m_MaterialSampler))
+            {
+                return false;
+            }
+        }
         descriptorSet->Update();
 
         const RHI::ResourceState previousState = frameResources->VisibilityState;
@@ -354,13 +491,17 @@ namespace NorvesLib::Core::Rendering
     {
         m_FrameResources.clear();
         m_Sampler.reset();
+        m_MaterialSampler.reset();
+        m_DefaultWhiteTexture.reset();
         m_Pipeline.reset();
         m_RayGenerationShader.reset();
         m_MissShader.reset();
         m_ClosestHitShader.reset();
+        m_AnyHitShader.reset();
         m_bPipelineAttempted = false;
         m_bPipelineUnavailable = false;
         m_bFailureReported = false;
+        m_bAlphaTextureOverflowReported = false;
     }
 
 }
