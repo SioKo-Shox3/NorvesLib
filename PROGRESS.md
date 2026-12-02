@@ -14724,3 +14724,17 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U11 Query の名前空間を公開する（Raycast・Overlap・球とカプセルの掃引、レイヤーとフィルタ）: 着地(直し 0 回)
 - U12 World の名前空間（Spawn・Find・Destroy）と EntityRef の回転・名前を公開する: 着地(直し 0 回)
 - U13 文書を登録の口と公開 API に合わせ、Game の Debug ビルドで仕上げを確かめる: 着地(直し 0 回)
+
+## G18-GR98-API-CORE(2026-12-02、run 20261202-114508 の反復 1〜3、完了)
+- Done: AngelScript 2.38.0 の公式 zip（SHA-256 一致）から scriptstdstring・scriptarray・scriptdictionary・scriptmath・scripthelper を無改変で `Library/ThirdParty/angelscript/add_on/` へ写し、`UPSTREAM.json` にファイルごとの大きさと SHA-256 を足してベンダーのターゲットでビルドする。`Docs/ThirdParty/AngelScript.md` を直した。
+- Done: 登録の口 `IScriptBindingRegistry`（失敗した宣言と出どころをログに出す）と AngelScript の実装を足し、`RegisterTypes` は `Bindings/ScriptBindings{Core,Math,Entity,Input,Query}.cpp` をこの順に呼ぶだけにした。`IModule::RegisterScriptBindings` を足し、ApplicationProcessor が InstallAll の後に全モジュールへ `ScriptRuntime::RegisterModuleBindings` を呼ぶ。
+- Done: `ScriptRuntimeServices`（気象・乱数・InputSystem・InputMapper・SceneQuery・TimeSystem）と `Initialize(World&, const ScriptRuntimeServices&)` を足した（既存の Initialize は署名を保って委ねる）。
+- Done: 型 `Vector2`・`Vector3`・`Quaternion`・`Transform`（値の写し）と `Math` の Slerp・Lerp・LookRotation ほか。`EntityRef` を束縛の文脈が持つハンドルの表（Entity* と世代）の値型にし、名前と既存のメソッドを保ったまま `GetRotation`・`SetRotation`・`GetName` を足した。World から除かれた Entity の参照は `NotifyEntitySubtreeRemoved` の通知で世代を進めて無効にする。
+- Done: 名前空間 `Time`（dt・fixedDt・now・timeScale）・`Log`（Info・Warning・Error）・`Random`（Gameplay・AI・Cosmetic のストリーム）・`Input`（アクション・軸・生のキー。固定ステップ中の Pressed は ConsumeFixedPress）・`Query`（Raycast・RaycastAll・OverlapSphere・OverlapCapsule・SweepSphere・SweepCapsule と QueryFilter のレイヤー・トリガー・無視する Entity）・`World`（Spawn・Find・Destroy）を公開した。宣言の一覧は `Docs/Architecture/Scripting.md` の「束縛の登録と公開 API」。
+- 確かめ: `.harness/runs/20261202-114508/verify-G18-GR98-API-CORE-final-build.txt`（全単位の入った先頭 8b35eab で `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0、Scripting/Bindings の全ファイルを再コンパイルして `Game.exe` まで通った）。verify の ctest の行は回さない決まり。
+- 人が見るときの見どころ: `Assets/Scripts/M6Mover.as` を載せたシーンで、スクリプトの動き（位置・アニメの指定・保持）が前と同じこと。新しい API（Time・Log・Random・Input・Query・World・Math）はスクリプトから呼んだときに確かめる。
+- Notes: 試験は作らない決まりにより、done-when (5) の `ScriptBindingsApiTest`・`ScriptApiSurfaceTest` と `Test/Core/Scripting/ScriptApiSurface.txt`、`Docs/Testing.md` の 3 点は作っていない。既存の Scripting の試験は回していない。
+- Notes: scripthelper が参照する公式の `add_on/autowrapper/aswrappedcall.h` も無改変で写した（ヘッダだけ。`UPSTREAM.json` の `addOnIncludeDependencies`）。std::string は add-on の `string` の束縛の境界だけで使う。
+- Notes: EntityRef は Entity 単位の参照で、ScriptComponent の破棄だけでは無効にならない（Entity かその祖先の破棄予約・World からの除去で無効）。気象の関数（G7-GR49-ENV-INTERFACES）は名前を変えずに Core の登録へ移した。
+- Notes: モジュールのスクリプトの束縛の登録が失敗したときはログに出して起動を続ける。`Time::dt` は固定ステップ中は固定の長さ、`Time::now` は BeginFrameMaintenance の dt の合計。`Log` は Release で無音。
+- Notes: `World::Spawn` はシーンの JSON の最初のルートだけを Prefab にしてパスごとにキャッシュする。Prefab の木の中の Entity 参照（EntityRefId）は張り替えない（公開の ReconcileWithSchema が外すため）。位置・回転は SpawnPrefab の後に入れる。`World::Find` は木の線形の探索（名前・ObjectId の索引は G12 の GR41）。
