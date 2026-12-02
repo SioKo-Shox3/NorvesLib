@@ -9,6 +9,16 @@
 #include "Core/Public/Rendering/FrameCaptureTypes.h"
 #include "Core/Public/Rendering/RenderWorld.h"
 
+#if NORVES_BUILD_DEVELOPMENT
+#include "Core/Public/Engine/NorvesEngine.h"
+#include "Core/Public/Platform/PlatformFile.h"
+#include "Core/Public/Rendering/AutoExposure.h"
+#include "Core/Public/Rendering/DebugDrawQueue.h"
+
+#include <algorithm>
+#include <utility>
+#endif
+
 namespace Game::Debug
 {
     namespace
@@ -20,12 +30,40 @@ namespace Game::Debug
         constexpr uint64_t kResultTimeoutRenderedFrames = 120;
         // 視点の切り替えを頼んでから GameMode が受けるまで待つ描画フレーム数の上限
         constexpr uint64_t kSwitchTimeoutRenderedFrames = 120;
+
+#if NORVES_BUILD_DEVELOPMENT
+        namespace Rendering = NorvesLib::Core::Rendering;
+        namespace Platform = NorvesLib::Core::Platform;
+
+        constexpr uint64_t kSessionSourceCameraId = 0x4341505345535331ULL; // 「CAPSESS1」
+
+        bool MoveSessionAovFile(const String& source, const String& destination)
+        {
+            if (source.empty())
+            {
+                return true;
+            }
+
+            if (!Platform::DeleteFileIfExists(destination).bSuccess ||
+                !Platform::RenameFileNoReplace(source, destination).bSuccess)
+            {
+                LOG_ERROR("CAPTURE_SESSION AOV のファイル名を変更できません source=%s destination=%s",
+                          source.c_str(), destination.c_str());
+                return false;
+            }
+            return true;
+        }
+#endif
     } // namespace
 
     void MultiViewCapture::Configure(const VariableArray<String>& viewNames, const String& outputDirectory,
                                      uint64_t settledRenderedFrames, uint64_t viewSettleRenderedFrames,
                                      Game::Scenes::SceneViewSwitch* pViewSwitch)
     {
+#if NORVES_BUILD_DEVELOPMENT
+        RestoreDebugDraw();
+        m_SessionStages.clear();
+#endif
         m_ViewNames = viewNames;
         m_OutputDirectory = outputDirectory;
         m_Settle.Reset(settledRenderedFrames);
@@ -36,10 +74,82 @@ namespace Game::Debug
         m_WaitStartRenderedFrame = 0;
     }
 
+    bool MultiViewCapture::ConfigureSession(
+        const NorvesLib::Core::Rendering::CaptureSessionPlan& plan, const String& sceneId, const String& sessionPath,
+        const VariableArray<String>& arguments, Game::Scenes::SceneViewSwitch* pViewSwitch)
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        if (Rendering::HasCaptureSessionPass(plan, Rendering::CaptureSessionPass::ObjectId))
+        {
+            LOG_ERROR("CAPTURE_SESSION object_id はまだ撮影できません");
+            return false;
+        }
+        if (plan.Frames.empty())
+        {
+            LOG_ERROR("CAPTURE_SESSION 撮影するフレームがありません");
+            return false;
+        }
+        const auto directory = Platform::CreateDirectories(plan.OutputDirectory);
+        if (!directory.bSuccess)
+        {
+            LOG_ERROR("CAPTURE_SESSION 出力先を作成できません dir=%s error=%u",
+                      plan.OutputDirectory.c_str(), directory.NativeError);
+            return false;
+        }
+
+        Configure({}, plan.OutputDirectory, plan.SettleRenderedFrames, plan.ViewSettleRenderedFrames, pViewSwitch);
+        m_SessionPlan = plan;
+        m_SessionInfo = {sceneId, sessionPath, arguments, "raster", {}};
+        m_SessionAovExport = Rendering::MakeCaptureSessionAovExportOptions(plan);
+        m_SessionRecords.clear();
+        m_SessionStageIndex = 0;
+        m_bSessionPoseChanged = plan.Frames.front().bHasPose;
+        m_bSessionRequested = false;
+        m_bWarnedAutoExposure = false;
+
+        Rendering::FrameCaptureRequest request;
+        request.SourceKind = Rendering::FrameCaptureSourceKind::BackBuffer;
+        request.bIncludeAov = m_SessionAovExport.IsAnyRequested();
+        m_SessionStages.push_back({request, &MultiViewCapture::SaveSessionMainResult});
+        return true;
+#else
+        return false;
+#endif
+    }
+
+    bool MultiViewCapture::IsSessionEnabled() const
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        return !m_SessionStages.empty();
+#else
+        return false;
+#endif
+    }
+
+    bool MultiViewCapture::IsFreezingSimulation() const
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        return IsSessionEnabled() && m_bSessionRequested &&
+               m_Phase != Phase::WaitingSwitch && m_Phase != Phase::Done && m_Phase != Phase::Failed;
+#else
+        return false;
+#endif
+    }
+
     void MultiViewCapture::Fail(const char* reason)
     {
-        const char* viewName = m_ViewIndex < m_ViewNames.size() ? m_ViewNames[m_ViewIndex].c_str() : "";
-        LOG_ERROR_F("CAPTURE_VIEWS failed view=%s reason=%s", viewName, reason);
+#if NORVES_BUILD_DEVELOPMENT
+        if (IsSessionEnabled())
+        {
+            LOG_ERROR("CAPTURE_SESSION failed frame=%u reason=%s", m_SessionPlan.Frames[m_ViewIndex].Frame, reason);
+            RestoreDebugDraw();
+        }
+        else
+#endif
+        {
+            const char* viewName = m_ViewIndex < m_ViewNames.size() ? m_ViewNames[m_ViewIndex].c_str() : "";
+            LOG_ERROR_F("CAPTURE_VIEWS failed view=%s reason=%s", viewName, reason);
+        }
         m_Phase = Phase::Failed;
         if (NorvesLib::Core::Engine::GEngine)
         {
@@ -49,6 +159,12 @@ namespace Game::Debug
 
     void MultiViewCapture::OnPreRender(NorvesLib::Core::Rendering::RenderWorld& renderWorld, bool bOtherPending)
     {
+#if NORVES_BUILD_DEVELOPMENT
+        if (IsSessionEnabled() && m_Phase != Phase::Done && m_Phase != Phase::Failed && renderWorld.IsInitialized())
+        {
+            ApplySessionCamera(renderWorld);
+        }
+#endif
         if (!IsEnabled() || m_Phase != Phase::Settling || !renderWorld.IsInitialized())
         {
             return;
@@ -64,6 +180,13 @@ namespace Game::Debug
         }
 
         const uint64_t renderedFrameCount = renderWorld.GetRenderedFrameCount();
+#if NORVES_BUILD_DEVELOPMENT
+        if (IsSessionEnabled())
+        {
+            OnPostRenderSession(renderWorld, bOtherPending, renderedFrameCount);
+            return;
+        }
+#endif
         const String& viewName = m_ViewNames[m_ViewIndex];
 
         if (m_Phase == Phase::WaitingSwitch)
@@ -220,4 +343,308 @@ namespace Game::Debug
         LOG_INFO_F("CAPTURE_VIEWS view=%s switch requested rendered=%llu", m_ViewNames[m_ViewIndex].c_str(),
                    static_cast<unsigned long long>(renderedFrameCount));
     }
+
+#if NORVES_BUILD_DEVELOPMENT
+    void MultiViewCapture::ApplySessionCamera(Rendering::RenderWorld& renderWorld)
+    {
+        const auto& current = renderWorld.GetRenderingCoordinator().GetMainCamera();
+        if (current.SourceCameraId != kSessionSourceCameraId)
+        {
+            m_SessionSceneCamera = current;
+        }
+
+        auto proxy = m_SessionSceneCamera;
+        const auto& frame = m_SessionPlan.Frames[m_ViewIndex];
+        if (frame.bHasPose)
+        {
+            const auto& pose = frame.Pose;
+            if (m_bSessionPoseChanged)
+            {
+                m_SessionCameraController.SetPose(
+                    {pose.Position[0], pose.Position[1], pose.Position[2]}, pose.YawDegrees, pose.PitchDegrees);
+                m_SessionCutSerial = std::max(m_SessionCutSerial, proxy.CutSerial) + 1u;
+                m_bSessionPoseChanged = false;
+            }
+            m_SessionCameraController.ApplyTo(proxy);
+            proxy.CutSerial = m_SessionCutSerial;
+            proxy.Projection = Rendering::ProjectionType::Perspective;
+            proxy.FieldOfView = pose.FieldOfViewDegrees;
+            proxy.NearPlane = pose.NearPlane;
+            proxy.FarPlane = pose.FarPlane;
+            // 焦点距離を既定の 0 に戻し、計画の垂直画角を使う。
+            proxy.Cinematic.Lens = {};
+            if (pose.bHasAperture)
+            {
+                proxy.Aperture = pose.Aperture;
+            }
+            if (pose.bHasFocus)
+            {
+                proxy.FocusDistance = pose.FocusDistance;
+            }
+        }
+
+        if (m_SessionPlan.bHasExposureEv100)
+        {
+            proxy.EV100 = m_SessionPlan.ExposureEv100;
+            proxy.Exposure = Rendering::AutoExposurePreExposureFromEV100(proxy.EV100);
+            proxy.PreExposure = proxy.Exposure;
+            proxy.InvPreExposure = 1.0f / proxy.PreExposure;
+        }
+        else if (proxy.ExposureMode == Rendering::CameraExposureMode::Auto && !m_bWarnedAutoExposure)
+        {
+            LOG_WARNING("CAPTURE_SESSION exposure=auto_to_manual ev100=%g", static_cast<double>(proxy.EV100));
+            m_bWarnedAutoExposure = true;
+        }
+        proxy.AntiAliasing = Rendering::CameraAntiAliasingMode::FXAA;
+        proxy.ExposureMode = Rendering::CameraExposureMode::Manual;
+        proxy.SourceCameraId = kSessionSourceCameraId;
+        renderWorld.SetMainCamera(proxy);
+
+        auto& debugDraw = NorvesLib::Core::GEngine.GetDebugDraw();
+        m_bRestoreDebugDraw |= !debugDraw.IsSuppressed();
+        debugDraw.SetSuppressed(true);
+    }
+
+    void MultiViewCapture::RestoreDebugDraw()
+    {
+        if (m_bRestoreDebugDraw)
+        {
+            NorvesLib::Core::GEngine.GetDebugDraw().SetSuppressed(false);
+            m_bRestoreDebugDraw = false;
+        }
+    }
+
+    void MultiViewCapture::OnPostRenderSession(Rendering::RenderWorld& renderWorld, bool bOtherPending,
+                                               uint64_t renderedFrameCount)
+    {
+        const auto& frame = m_SessionPlan.Frames[m_ViewIndex];
+        if (m_Phase == Phase::WaitingSwitch)
+        {
+            const auto state = m_pViewSwitch->GetState();
+            if (state == Game::Scenes::SceneViewSwitch::State::Applied)
+            {
+                m_Phase = Phase::Settling;
+                m_Settle.RestartAfterMove(renderedFrameCount, m_ViewSettleRenderedFrames);
+            }
+            else if (state == Game::Scenes::SceneViewSwitch::State::Failed)
+            {
+                Fail("view_switch_rejected");
+            }
+            else if (renderedFrameCount - m_WaitStartRenderedFrame > kSwitchTimeoutRenderedFrames)
+            {
+                Fail("view_switch_timeout");
+            }
+            return;
+        }
+
+        if (m_Phase == Phase::Settling)
+        {
+            const String stem = Rendering::FormatCaptureSessionFrameStem(frame.Frame);
+            if (!m_Settle.OnPostRender(renderWorld, bOtherPending, renderedFrameCount, "CAPTURE_SESSION", stem.c_str()))
+            {
+                return;
+            }
+            m_Phase = Phase::RequestingSessionStage;
+        }
+        if (m_Phase == Phase::RequestingSessionStage)
+        {
+            RequestSessionStage(renderWorld, renderedFrameCount);
+            return;
+        }
+
+        Rendering::CapturedFrame capturedFrame;
+        if (!renderWorld.TryConsumeCapturedFrame(capturedFrame))
+        {
+            if (renderedFrameCount - m_WaitStartRenderedFrame > kResultTimeoutRenderedFrames)
+            {
+                Fail("no_capture_result");
+            }
+            return;
+        }
+        if (!(this->*m_SessionStages[m_SessionStageIndex].SaveResult)(capturedFrame))
+        {
+            return;
+        }
+
+        ++m_SessionStageIndex;
+        if (m_SessionStageIndex < m_SessionStages.size())
+        {
+            m_Phase = Phase::RequestingSessionStage;
+            return;
+        }
+
+        LOG_INFO("CAPTURE_SESSION frame=%u stem=%s saved width=%u height=%u files=%zu",
+                 frame.Frame, m_SessionRecord.Stem.c_str(), m_SessionRecord.Width, m_SessionRecord.Height,
+                 m_SessionRecord.Files.size());
+        m_SessionRecords.push_back(std::move(m_SessionRecord));
+        AdvanceSessionFrame(renderedFrameCount);
+    }
+
+    void MultiViewCapture::RequestSessionStage(Rendering::RenderWorld& renderWorld, uint64_t renderedFrameCount)
+    {
+        if (!renderWorld.RequestFrameCapture(m_SessionStages[m_SessionStageIndex].Request).IsAccepted())
+        {
+            Fail("capture_request_rejected");
+            return;
+        }
+
+        if (m_SessionStageIndex == 0)
+        {
+            const auto& frame = m_SessionPlan.Frames[m_ViewIndex];
+            const auto& camera = renderWorld.GetRenderingCoordinator().GetMainCamera();
+            m_SessionRecord = {
+                .Frame = frame.Frame,
+                .Stem = Rendering::FormatCaptureSessionFrameStem(frame.Frame),
+                .ViewName = frame.ViewName,
+                .Position = {camera.PositionX, camera.PositionY, camera.PositionZ},
+                .Forward = {camera.ForwardX, camera.ForwardY, camera.ForwardZ},
+                .Up = {camera.UpX, camera.UpY, camera.UpZ},
+                .Right = {camera.RightX, camera.RightY, camera.RightZ},
+                .FieldOfViewDegrees = camera.FieldOfView,
+                .AspectRatio = camera.AspectRatio,
+                .NearPlane = camera.NearPlane,
+                .FarPlane = camera.FarPlane,
+                .Aperture = camera.Aperture,
+                .FocusDistance = camera.FocusDistance,
+                .EV100 = camera.EV100,
+            };
+        }
+        m_bSessionRequested = true;
+        m_Phase = Phase::WaitingResult;
+        m_WaitStartRenderedFrame = renderedFrameCount;
+    }
+
+    bool MultiViewCapture::SaveSessionMainResult(const Rendering::CapturedFrame& capturedFrame)
+    {
+        if (!capturedFrame.IsSuccess())
+        {
+            LOG_ERROR("CAPTURE_SESSION 撮影結果を取得できません status=%u",
+                      static_cast<unsigned int>(capturedFrame.Status));
+            Fail("capture_failed");
+            return false;
+        }
+
+        const auto& plan = m_SessionPlan;
+        auto& record = m_SessionRecord;
+        const uint32_t width = capturedFrame.Width;
+        const uint32_t height = capturedFrame.Height;
+        if (width != plan.Width || height != plan.Height)
+        {
+            LOG_ERROR("CAPTURE_SESSION 撮影した画像の寸法が計画と異なります width=%u height=%u expected_width=%u expected_height=%u",
+                      width, height, plan.Width, plan.Height);
+            Fail("resolution_mismatch");
+            return false;
+        }
+
+        const auto& aov = capturedFrame.Aov;
+        if (m_SessionAovExport.IsAnyRequested() && aov.bValid &&
+            (aov.Geometry.Width != plan.Width || aov.Geometry.Height != plan.Height))
+        {
+            LOG_ERROR("CAPTURE_SESSION AOV の寸法が計画と異なります width=%u height=%u expected_width=%u expected_height=%u",
+                      aov.Geometry.Width, aov.Geometry.Height, plan.Width, plan.Height);
+            Fail("resolution_mismatch");
+            return false;
+        }
+
+        record.Width = width;
+        record.Height = height;
+        const auto addFile = [&record](Rendering::CaptureSessionPass pass, const char* suffix, const char* channel = "")
+        {
+            record.Files.push_back({Rendering::GetCaptureSessionPassName(pass), record.Stem + suffix, channel});
+        };
+
+        const String basePath = Platform::JoinPath(m_OutputDirectory, record.Stem);
+        using Rendering::CaptureSessionPass;
+        if (Rendering::HasCaptureSessionPass(plan, CaptureSessionPass::Color))
+        {
+            const String colorPath = basePath + ".color.png";
+            if (!SaveCapturedFramePng(capturedFrame, colorPath))
+            {
+                LOG_ERROR("CAPTURE_SESSION 色の PNG を保存できません path=%s", colorPath.c_str());
+                Fail("save_failed");
+                return false;
+            }
+            addFile(CaptureSessionPass::Color, ".color.png");
+        }
+
+        const auto& options = m_SessionAovExport;
+        if (options.IsAnyRequested())
+        {
+            Rendering::AovExportFiles files;
+            if (!Rendering::WriteAovExportFiles(aov, basePath, options, files) ||
+                !MoveSessionAovFile(files.DepthExr, basePath + ".depth.exr") ||
+                !MoveSessionAovFile(files.Depth16Png, basePath + ".depth16.png") ||
+                !MoveSessionAovFile(files.Depth8Png, basePath + ".depth8.png") ||
+                !MoveSessionAovFile(files.NormalExr, basePath + ".normal.exr") ||
+                !MoveSessionAovFile(files.Normal8Png, basePath + ".normal8.png"))
+            {
+                Fail("aov_save_failed");
+                return false;
+            }
+            if (options.bDepthZ)
+            {
+                addFile(CaptureSessionPass::DepthZ, ".depth.exr", "Z");
+                addFile(CaptureSessionPass::DepthZ, ".depth16.png");
+                addFile(CaptureSessionPass::DepthZ, ".depth8.png");
+            }
+            if (options.bDepthDistance)
+            {
+                addFile(CaptureSessionPass::DepthDistance, ".depth.exr", "distance");
+            }
+            if (options.bMask)
+            {
+                addFile(CaptureSessionPass::Mask, ".depth.exr", "mask");
+            }
+            if (options.bNormalView)
+            {
+                addFile(CaptureSessionPass::NormalView, ".normal.exr");
+                addFile(CaptureSessionPass::NormalView, ".normal8.png");
+            }
+        }
+        return true;
+    }
+
+    void MultiViewCapture::AdvanceSessionFrame(uint64_t renderedFrameCount)
+    {
+        if (m_ViewIndex + 1 == m_SessionPlan.Frames.size())
+        {
+            String error;
+            const String path = Platform::JoinPath(m_OutputDirectory, "manifest.json");
+            if (!Rendering::WriteCaptureSessionManifest(path, m_SessionPlan, m_SessionInfo, m_SessionRecords, error))
+            {
+                LOG_ERROR("CAPTURE_SESSION manifest を保存できません path=%s error=%s", path.c_str(), error.c_str());
+                Fail("manifest_save_failed");
+                return;
+            }
+            m_Phase = Phase::Done;
+            RestoreDebugDraw();
+            LOG_INFO("CAPTURE_SESSION done frames=%zu dir=%s", m_SessionRecords.size(), m_OutputDirectory.c_str());
+            if (NorvesLib::Core::Engine::GEngine)
+            {
+                NorvesLib::Core::Engine::GEngine->RequestExit(0);
+            }
+            return;
+        }
+
+        ++m_ViewIndex;
+        m_SessionStageIndex = 0;
+        const auto& frame = m_SessionPlan.Frames[m_ViewIndex];
+        if (frame.bHasPose)
+        {
+            m_bSessionPoseChanged = true;
+            m_Phase = Phase::Settling;
+            m_Settle.RestartAfterMove(renderedFrameCount, m_ViewSettleRenderedFrames);
+            return;
+        }
+
+        if (m_pViewSwitch == nullptr)
+        {
+            Fail("view_switch_unavailable");
+            return;
+        }
+        m_pViewSwitch->Request(frame.ViewName);
+        m_Phase = Phase::WaitingSwitch;
+        m_WaitStartRenderedFrame = renderedFrameCount;
+    }
+#endif
 } // namespace Game::Debug
