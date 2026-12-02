@@ -14547,3 +14547,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 書き出しの台本と見本のセッション: 着地(直し 0 回)
 - U2 ApplicationProcessor が --capture-session で決定的な撮影・AOV のパス・解像度を整える: 着地(直し 0 回)
 - U3 MultiViewCapture にセッションの撮影（ラスタ）を足す: 着地(直し 0 回)
+- U4 GameApplicationHandler で --capture-session をつなぐ: 着地(直し 0 回)
