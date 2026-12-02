@@ -14544,3 +14544,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(`AnimatorComponent.cpp` を再コンパイルし `Game.exe` まで通った。エラー 0 件、警告は関係の無い既存の LNK4006 だけ)。`git grep -n "GetPoseModifierConfigReport"` がヘッダ(127 行)と文書(168 行)で当たる。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。出力は `.harness/runs/20261202-095703/verify-build-game-iter2.txt`・`verify-grep-iter2.txt`。
 - 人が見るときの見どころ: 見た目の変更は無い。modifier の Apply が失敗し続ける間に modifier を足したり付け替えたりしても、`Animation` の警告が増えないこと。ビルドと差分の読みでしか確かめていない。
 - U1 公開の口のヘッダ 5 本と空の実装・CMake の登録: 着地(直し 0 回)
+- U2 ログの静的なリングと LogRingSink、AppLauncher への登録: 着地(直し 0 回)

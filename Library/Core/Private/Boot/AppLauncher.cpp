@@ -6,6 +6,10 @@
 #include "Diagnostics/BuildInfo.h"
 #include "Logging/LoggingModule.h"
 #include "Logging/LogMacros.h"
+#if NORVES_ENABLE_LOGGING
+#include "Diagnostics/LogRingSink.h"
+#include "Logging/Logger.h"
+#endif
 #include "Platform/PlatformProcess.h"
 #include "Platform/PlatformConsole.h"
 #include "Platform/PlatformDialog.h"
@@ -301,6 +305,12 @@ namespace NorvesLib::Core::Boot
             return -1;
         }
 
+#if NORVES_ENABLE_LOGGING
+        // クラッシュ時の log_tail.txt 用にログの末尾を静的なリングへ写す。
+        Diagnostics::LogRingSink logRingSink;
+        Logging::Logger::GetInstance().AddSink(&logRingSink);
+#endif
+
 #if NORVES_BUILD_DEVELOPMENT
         // ログの先頭の行にビルド ID を出す(ログとビルドを突き合わせるため)
         {
@@ -335,6 +345,10 @@ namespace NorvesLib::Core::Boot
         LOG_INFO("AppLauncher::LaunchApplication() - Application finished");
 
         // ロガー終了
+#if NORVES_ENABLE_LOGGING
+        // ILogSink の契約に従い、ロガーを終了する前に登録を外す。
+        Logging::Logger::GetInstance().RemoveSink(&logRingSink);
+#endif
         Logging::ShutdownLogging();
 
         return result;
