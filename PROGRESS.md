@@ -14692,3 +14692,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: この枠のビルドのディレクトリで、コンパイラの並列数を絞った `cmake --build build --config Debug --target Game -- -m:1 -p:CL_MPCount=3` が exit=0、エラー 0 件（Core の 231 ファイルを再コンパイル。`SkinnedRtStore.cpp`・`RenderingCoordinator.cpp`・`VulkanDevice.cpp`・`VulkanCommandList.cpp` を含む。`.harness/runs/20261202-153018/G18-GR104-SKINNED-BLAS-iter4-build.txt`）。続けて、ランナーと同じ形の `cmake --build build --config Debug --target Game -- /m:1` も exit=0 で、再コンパイルは 0 件だった（`G18-GR104-SKINNED-BLAS-iter4-verify.txt`）。差し戻し 3 点の直し（`preferFastBuild`、主ビューの不透明の範囲での収集、`NORVES_ENABLE_STATS` での統計）はコードに入っている。verify の試験のターゲットはこの木に無い（`Test/` は消してある）。
 - Next: G18-GR104-CHECK（GPU の上でのスキンの BLAS の作り直し・リフィットと rayQuery の当たり、作り直しとリフィットの切り替えの閾値の計測）。
 - Notes: 盤面の枠でビルドが並走すると、Debug の Core の大量の再コンパイルが C1060 と C2471 で落ちることがある。並列数を絞って（`-p:CL_MPCount=3`）通し直せば直る。
+
+## G2-S6-ASSET-SET-P7（2026-12-02、run 20261202-230240 の反復 1、完了）
+- Done: 対象の `Test/Core/Asset/SingleAssetCookServiceTest.cpp` は TEST-REMOVE-1114（コミット 35bd3391c「Test/ を消し、最上位の CMake から試験の構成を外す」）で `Test/` ごと消えている。試験は作らない・直さない・回さない決まりなので、期待値の直しと ctest の確かめは無いものとして扱い、コードは変えていない。`Tools/AssetCook/SingleAssetCook.cpp` の拒否の文言（1981 行の `--kind must be raw, texture, model, audio, or world`）はそのまま。
+- 確かめ: `ls Test` が「No such file or directory」、`git log -- Test/Core/Asset/SingleAssetCookServiceTest.cpp` の最新が 35bd3391c（48 行の削除）。ソースを変えていないのでビルドは回していない。
+- Next: G2-S6-ASSET-SET-P3（`windows-assetcook.yml` の手動起動での確かめ）の前提のうち、この項目の分は済んだ。
+- Notes: なし。
