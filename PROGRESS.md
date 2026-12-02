@@ -14647,3 +14647,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0、エラー 0 件（`.harness/runs/20261202-153018/G18-GR104-SKINNED-BLAS-final-build.txt`）。変えたファイルは `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。Release の構成のビルドは回していない（このワーカーに Release の生成物が無く、全体のビルドになるため）。統計の参照が囲みの外に残っていないことはソースの照合で確かめた。ctest は回していない（試験を回さない決まり）。
 - Next: G18-GR104-CHECK（GPU の上でのスキンの BLAS の作り直し・リフィットと rayQuery の当たり、作り直しとリフィットの切り替えの閾値の計測）。
 - Notes: 判断: 完了条件 (3) の FastBuild のため、`paths:` の外の `Library/Core/Public/RHI/IAccelerationStructure.h` に既定値つきの 1 欄（`preferFastBuild`）を足した。既定の false では既存の使う側の動きは変わらない。前の反復の Notes の「RHI の公開の desc に fast build の指定が無い」の既知の限界は解消した。
+
+## G18-GR104-SKINNED-BLAS（2026-12-02、run 20261202-153018 の反復 4、再検証の失敗の確かめ・完了）
+- Done: 反復 3 の後のランナーの再検証（`recheck-G18-GR104-SKINNED-BLAS-3-1.txt`）の失敗は、コードではなくメモリ不足だった。他の枠で 4 本のビルドが並走して空きが約 1.2 GB になり、`error C1060`（ヒープ枯渇）が出て、続けて `error C2471`（`Core.pdb` を更新できない）になっていた。コードは変えていない。
+- 確かめ: この枠のビルドのディレクトリで、コンパイラの並列数を絞った `cmake --build build --config Debug --target Game -- -m:1 -p:CL_MPCount=3` が exit=0、エラー 0 件（Core の 231 ファイルを再コンパイル。`SkinnedRtStore.cpp`・`RenderingCoordinator.cpp`・`VulkanDevice.cpp`・`VulkanCommandList.cpp` を含む。`.harness/runs/20261202-153018/G18-GR104-SKINNED-BLAS-iter4-build.txt`）。続けて、ランナーと同じ形の `cmake --build build --config Debug --target Game -- /m:1` も exit=0 で、再コンパイルは 0 件だった（`G18-GR104-SKINNED-BLAS-iter4-verify.txt`）。差し戻し 3 点の直し（`preferFastBuild`、主ビューの不透明の範囲での収集、`NORVES_ENABLE_STATS` での統計）はコードに入っている。verify の試験のターゲットはこの木に無い（`Test/` は消してある）。
+- Next: G18-GR104-CHECK（GPU の上でのスキンの BLAS の作り直し・リフィットと rayQuery の当たり、作り直しとリフィットの切り替えの閾値の計測）。
+- Notes: 盤面の枠でビルドが並走すると、Debug の Core の大量の再コンパイルが C1060 と C2471 で落ちることがある。並列数を絞って（`-p:CL_MPCount=3`）通し直せば直る。
