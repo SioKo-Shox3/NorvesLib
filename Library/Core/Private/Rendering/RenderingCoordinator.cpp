@@ -4803,13 +4803,9 @@ namespace NorvesLib::Core::Rendering
         const double savedTotalTime = m_TotalTime;
         const bool bSavedFixedTimePending = m_bFixedFrameTimePending;
         const auto savedStats = m_GameThreadStats;
-        auto savedInteractors = std::move(m_WorldFieldInteractors);
-        auto savedTrails = std::move(m_RibbonTrails);
-        auto savedParticles = std::move(m_GpuParticles);
 
         bool bSucceeded = true;
         bool bMeshRegistrationStarted = false;
-        bool bProxiesAdded = false;
         bool bAttemptedRendering = false;
         bool bWarmupRTGI = false;
         FramePacket* packet = nullptr;
@@ -4853,11 +4849,6 @@ namespace NorvesLib::Core::Rendering
                 point.CanonicalIntensity = 100.0f;
                 point.bCastShadows = true;
 
-                bProxiesAdded = true;
-                m_MainSceneView->AddMeshProxy(mesh);
-                m_MainSceneView->AddLightProxy(directional);
-                m_MainSceneView->AddLightProxy(point);
-
                 CameraProxy camera;
                 camera.SourceCameraId = cameraId;
                 camera.PositionZ = 3.0f;
@@ -4884,9 +4875,6 @@ namespace NorvesLib::Core::Rendering
 #endif
                 m_TotalTime = 0.0;
                 m_bFixedFrameTimePending = false;
-                m_WorldFieldInteractors.clear();
-                m_RibbonTrails.Clear();
-                m_GpuParticles.Clear();
 
                 for (uint32_t frame = 0; frame < frameCount; ++frame)
                 {
@@ -4896,7 +4884,10 @@ namespace NorvesLib::Core::Rendering
                     {
                         break;
                     }
-                    CollectScene();
+                    // 再利用時に初期化されたパケットへ、箱と専用の光源を全量で入れる。
+                    packet->Scene.MeshProxies.push_back(mesh);
+                    packet->Scene.LightProxies.push_back(directional);
+                    packet->Scene.LightProxies.push_back(point);
                     GenerateDrawCommands();
                     FramePacket* finishedPacket = EndFrame();
                     if (!finishedPacket)
@@ -4956,12 +4947,6 @@ namespace NorvesLib::Core::Rendering
         {
             cleanup([&]() { m_Device->WaitIdle(); });
         }
-        if (bProxiesAdded)
-        {
-            cleanup([&]() { m_MainSceneView->RemoveLightProxy(pointLightId); });
-            cleanup([&]() { m_MainSceneView->RemoveLightProxy(directionalLightId); });
-            cleanup([&]() { m_MainSceneView->RemoveMeshProxy(meshId); });
-        }
         if (bMeshRegistrationStarted)
         {
             cleanup([&]() { meshes.Unregister(meshHandle); });
@@ -4986,9 +4971,6 @@ namespace NorvesLib::Core::Rendering
         m_TotalTime = savedTotalTime;
         m_bFixedFrameTimePending = bSavedFixedTimePending;
         m_GameThreadStats = savedStats;
-        m_WorldFieldInteractors = std::move(savedInteractors);
-        m_RibbonTrails = std::move(savedTrails);
-        m_GpuParticles = std::move(savedParticles);
         m_bWarmupFrameInProgress = false;
 
         const uint32_t framesDrawn = m_WarmupFramesDrawn;
@@ -5180,6 +5162,25 @@ namespace NorvesLib::Core::Rendering
         packet.Scene.SetEnvironmentParameters(m_Environment);
         packet.bVertexAnimationTestDisplacement = m_bVertexAnimationTestDisplacement;
         packet.Scene.SetSkyOcclusionParameters(m_SkyOcclusion);
+        packet.Scene.StaticEnvironmentIntensityScale = m_StaticEnvironmentIntensityScale;
+        packet.Scene.StaticEnvironmentMaxRadiance = m_StaticEnvironmentMaxRadiance;
+        packet.Scene.bStaticEnvironmentUniform = m_bStaticEnvironmentUniform;
+        packet.Scene.StaticEnvironmentUniformRadiance = m_StaticEnvironmentUniformRadiance;
+        packet.Scene.SunShadow = m_SunShadowParameters;
+        packet.Scene.bSkinnedViewCulling = m_bSkinnedViewCulling;
+        packet.Scene.AerialPerspective = m_AerialPerspective;
+        packet.Scene.CloudLayer = m_CloudLayer;
+        packet.Scene.CloudShadow = m_CloudShadow;
+        packet.bRTGIEnabled = m_bRTGIEnabled && !m_bRayTracingForcedOff;
+        packet.bRTGINonShadowCasterOcclusion = m_bRTGINonShadowCasterOcclusion;
+
+        // ウォームアップでもパス用の設定値は渡す。シーンに登録された入力は通常フレームで写す。
+        if (m_bWarmupFrameInProgress)
+        {
+            packet.Scene.Foliage.Wind = m_Foliage.Wind;
+            return;
+        }
+
         // 容量を保ったまま、登録順に値を写す。
         packet.Scene.SkyOccluders.clear();
         packet.Scene.SkyOccluders.reserve(m_SkyOccluders.size());
@@ -5216,15 +5217,6 @@ namespace NorvesLib::Core::Rendering
             m_bLocalFogVolumeOverflowWarned = true;
         }
         packet.Scene.SkyOcclusionRevision = m_SkyOcclusionRevision;
-        packet.Scene.StaticEnvironmentIntensityScale = m_StaticEnvironmentIntensityScale;
-        packet.Scene.StaticEnvironmentMaxRadiance = m_StaticEnvironmentMaxRadiance;
-        packet.Scene.bStaticEnvironmentUniform = m_bStaticEnvironmentUniform;
-        packet.Scene.StaticEnvironmentUniformRadiance = m_StaticEnvironmentUniformRadiance;
-        packet.Scene.SunShadow = m_SunShadowParameters;
-        packet.Scene.bSkinnedViewCulling = m_bSkinnedViewCulling;
-        packet.Scene.AerialPerspective = m_AerialPerspective;
-        packet.Scene.CloudLayer = m_CloudLayer;
-        packet.Scene.CloudShadow = m_CloudShadow;
         packet.Scene.Foliage = m_Foliage;
         packet.GrassField = m_GrassField;
         packet.WorldFieldInteractors.clear();
@@ -5249,8 +5241,6 @@ namespace NorvesLib::Core::Rendering
         m_GpuParticles.Clear();
         m_ExtensionData.SnapshotTo(packet.Scene.Extensions);
         packet.Scene.Distortions = m_Distortions;
-        packet.bRTGIEnabled = m_bRTGIEnabled && !m_bRayTracingForcedOff;
-        packet.bRTGINonShadowCasterOcclusion = m_bRTGINonShadowCasterOcclusion;
     }
 
     void RenderingCoordinator::BuildSceneProxyDeltas(FramePacket& packet)
@@ -5502,44 +5492,49 @@ namespace NorvesLib::Core::Rendering
                 m_CurrentPacket->bHasMainCamera = true;
             }
 
-            m_CurrentPacket->SceneGeneration = m_PacketManager.ResolveSceneGeneration(
-                m_MainSceneView.get(), m_MainSceneView ? m_MainSceneView->GetSceneGeneration() : 0u);
-            m_CurrentPacket->MegaDelta.Clear();
-            m_bMegaDeltaPending = false;
-            // Mesh・Skinned・Light は差分で運ぶ（基準のパケットだけが Scene の配列に全量を持つ）。消費者は RenderThread の写しを読む
-            BuildSceneProxyDeltas(*m_CurrentPacket);
-            if (m_MainSceneView)
+            // ウォームアップでは初期化済みの差分を無効のままにし、主ビューの同期状態を保持する。
+            if (!m_bWarmupFrameInProgress)
             {
-                if (m_MainSceneView->IsMegaFullSync())
+                m_CurrentPacket->SceneGeneration = m_PacketManager.ResolveSceneGeneration(
+                    m_MainSceneView.get(), m_MainSceneView ? m_MainSceneView->GetSceneGeneration() : 0u);
+                m_CurrentPacket->MegaDelta.Clear();
+                m_bMegaDeltaPending = false;
+                // Mesh・Skinned・Light は差分で運ぶ（基準のパケットだけが Scene の配列に全量を持つ）。消費者は RenderThread の写しを読む
+                BuildSceneProxyDeltas(*m_CurrentPacket);
+                if (m_MainSceneView)
                 {
-                    // 全量の同期（--mega-scene-full-sync）: 配列を毎フレーム全量で写す
-                    m_CurrentPacket->Scene.MegaGeometryProxies = m_MainSceneView->GetMegaGeometryProxies();
-                }
-                else
-                {
-                    // 差分の同期: 変わった位置と、確認されていない送信の変化だけをパケットへ積む。
-                    // 消費者は RenderThread の写し（MegaGeometryMirror）を読む
-                    m_CurrentPacket->Scene.MegaGeometryProxies.clear();
-                    m_MainSceneView->TakeMegaGeometryChangedIndices(m_MegaChangedScratch);
-                    // 書く側は 世代 → 番号 の順に公開するので、読む側は逆の順に読む
-                    const uint64_t confirmedSerial = m_PacketManager.GetConfirmation().GetConfirmedSerial();
-                    const uint64_t confirmedGeneration = m_PacketManager.GetConfirmation().GetConfirmedGeneration();
-                    MegaSceneDelta& megaDelta = m_CurrentPacket->MegaDelta;
-                    m_MegaSender.Build(m_MainSceneView->GetMegaGeometryProxies(), m_MegaChangedScratch, confirmedSerial,
-                                       confirmedGeneration, m_CurrentPacket->SceneGeneration, megaDelta);
-                    m_bMegaDeltaPending = true;
-                    m_MegaDeltaPendingGeneration = m_CurrentPacket->SceneGeneration;
-                    m_MegaDeltaEntryTotal += megaDelta.Indices.size();
-                    if (Engine::GEngine != nullptr && Engine::GEngine->GetEngineChecks().IsEnabled("MEGA_SCENE_DELTA"))
+                    if (m_MainSceneView->IsMegaFullSync())
                     {
-                        megaDelta.bVerify = true;
-                        megaDelta.VerifyHash = HashMegaGeometryContent(m_MainSceneView->GetMegaGeometryProxies());
+                        // 全量の同期（--mega-scene-full-sync）: 配列を毎フレーム全量で写す
+                        m_CurrentPacket->Scene.MegaGeometryProxies = m_MainSceneView->GetMegaGeometryProxies();
+                    }
+                    else
+                    {
+                        // 差分の同期: 変わった位置と、確認されていない送信の変化だけをパケットへ積む。
+                        // 消費者は RenderThread の写し（MegaGeometryMirror）を読む
+                        m_CurrentPacket->Scene.MegaGeometryProxies.clear();
+                        m_MainSceneView->TakeMegaGeometryChangedIndices(m_MegaChangedScratch);
+                        // 書く側は 世代 → 番号 の順に公開するので、読む側は逆の順に読む
+                        const uint64_t confirmedSerial = m_PacketManager.GetConfirmation().GetConfirmedSerial();
+                        const uint64_t confirmedGeneration = m_PacketManager.GetConfirmation().GetConfirmedGeneration();
+                        MegaSceneDelta& megaDelta = m_CurrentPacket->MegaDelta;
+                        m_MegaSender.Build(m_MainSceneView->GetMegaGeometryProxies(), m_MegaChangedScratch, confirmedSerial,
+                                           confirmedGeneration, m_CurrentPacket->SceneGeneration, megaDelta);
+                        m_bMegaDeltaPending = true;
+                        m_MegaDeltaPendingGeneration = m_CurrentPacket->SceneGeneration;
+                        m_MegaDeltaEntryTotal += megaDelta.Indices.size();
+                        if (Engine::GEngine != nullptr && Engine::GEngine->GetEngineChecks().IsEnabled("MEGA_SCENE_DELTA"))
+                        {
+                            megaDelta.bVerify = true;
+                            megaDelta.VerifyHash = HashMegaGeometryContent(m_MainSceneView->GetMegaGeometryProxies());
+                        }
                     }
                 }
             }
             SnapshotSceneParameters(*m_CurrentPacket, capabilities);
-            // 影を落とす点光源の選択と6面の行列は、空の太陽を加えた後の光源表とメインカメラから作る。
-            BuildPointShadowSnapshot(m_PacketLights,
+            // 影を落とす点光源の選択と6面の行列は、このパケットの光源表とメインカメラから作る。
+            const auto& lights = m_bWarmupFrameInProgress ? m_CurrentPacket->Scene.LightProxies : m_PacketLights;
+            BuildPointShadowSnapshot(lights,
                                      m_CurrentPacket->bHasMainCamera
                                          ? &m_CurrentPacket->Scene.MainCamera
                                          : nullptr,
@@ -5560,7 +5555,19 @@ namespace NorvesLib::Core::Rendering
             m_CurrentPacket->Stats = FrameStatsSnapshot{};
             m_CurrentPacket->GeneratedDrawCommandCount = 0;
 
-            if (!m_bWarmupFrameInProgress)
+            if (m_bWarmupFrameInProgress)
+            {
+                // 箱の不透明コマンドとインスタンスデータを作り、全ビューポートで同じ範囲を使う。
+                MeshBatcher batcher;
+                batcher.BeginBatching();
+                batcher.AddMeshProxy(m_CurrentPacket->Scene.MeshProxies.front());
+                batcher.EndBatching();
+                batcher.GenerateDrawCommands(m_CurrentPacket->DrawCommands, m_CurrentPacket->InstanceData, false, 1u);
+                m_CurrentPacket->OpaqueCommandRange = {
+                    0u, static_cast<uint32_t>(m_CurrentPacket->DrawCommands.size())};
+                m_CurrentPacket->DrawCommandRange = m_CurrentPacket->OpaqueCommandRange;
+            }
+            else
             {
                 auto& debugDraw = NorvesLib::Core::GEngine.GetDebugDraw();
                 m_CurrentPacket->DebugLineVertices.clear();
@@ -5607,7 +5614,7 @@ namespace NorvesLib::Core::Rendering
             const bool bIsMainSceneView = sceneView && sceneView == m_MainSceneView;
             const uint32_t viewportCount = view->GetViewportCount();
 
-            if (sceneView && viewportCount == 0 && view->IsEnabled())
+            if (!m_bWarmupFrameInProgress && sceneView && viewportCount == 0 && view->IsEnabled())
             {
                 // Viewport未作成時の互換フォールバック。
                 sceneView->PrepareDrawCommands();
@@ -5676,9 +5683,13 @@ namespace NorvesLib::Core::Rendering
                 if (m_bWarmupFrameInProgress)
                 {
                     viewportPlan.DebugMode = DebugViewMode::Normal;
+                    if (m_CurrentPacket && view->IsEnabled() && viewportPlan.HasDrawableExtent())
+                    {
+                        viewportPlan.DrawCommandRange = m_CurrentPacket->DrawCommandRange;
+                        viewportPlan.OpaqueCommandRange = m_CurrentPacket->OpaqueCommandRange;
+                    }
                 }
-
-                if (sceneView && view->IsEnabled() && viewportPlan.HasDrawableExtent())
+                else if (sceneView && view->IsEnabled() && viewportPlan.HasDrawableExtent())
                 {
                     if (m_CurrentPacket)
                     {
@@ -5774,12 +5785,12 @@ namespace NorvesLib::Core::Rendering
                     m_RenderResources ? &m_RenderResources->MegaGeometry() : nullptr;
                 // 差分の同期では、MegaGeometry のレイトレーシングのインスタンスは RenderThread が写しの席ごとの配列から選んで足す
                 // （連番のパストレーシングも同じ。前の値の持ち越しは RenderThread が MegaGeometry を足した後に当てる）
-                const bool bDeferMegaRayTracing = m_CurrentPacket->MegaDelta.bActive;
+                const bool bIncludeMegaRayTracing = !m_bWarmupFrameInProgress && !m_CurrentPacket->MegaDelta.bActive;
                 if (!NorvesLib::Core::GEngine.GetRayTracingSceneSubsystem().BuildFrameSnapshot(
                         meshResources,
                         *m_CurrentPacket,
                         materialResources,
-                        bDeferMegaRayTracing ? nullptr : megaGeometryResources,
+                        bIncludeMegaRayTracing ? megaGeometryResources : nullptr,
                         nullptr,
                         m_CurrentPacket->MeshDelta.bActive && m_MainSceneView
                             ? &m_MainSceneView->GetMeshProxies()
@@ -5793,8 +5804,8 @@ namespace NorvesLib::Core::Rendering
             if (!m_bWarmupFrameInProgress)
             {
                 ApplyPathTracingSequenceCarry(*m_CurrentPacket, m_PacketManager.GetSequenceCarry());
+                UpdateFrameRevisions(*m_CurrentPacket);
             }
-            UpdateFrameRevisions(*m_CurrentPacket);
         }
 
         NORVES_STAT_TIME_END(cmdGen, m_GameThreadStats.CommandGenerationTimeMs);
@@ -5850,9 +5861,12 @@ namespace NorvesLib::Core::Rendering
             return nullptr;
         }
 
-        // パケットを確保できなかったフレームの入力も翌フレームへ持ち越さない。
-        m_RibbonTrails.Clear();
-        m_WorldFieldInteractors.clear();
+        if (!m_bWarmupFrameInProgress)
+        {
+            // パケットを確保できなかったフレームの入力も翌フレームへ持ち越さない。
+            m_RibbonTrails.Clear();
+            m_WorldFieldInteractors.clear();
+        }
 
         // 書き込み完了をマーク（Writing→Ready）
         // Screen.EndFrame（submit/present）はRenderFrame内で実行するため、ここでは行わない。
@@ -5884,7 +5898,7 @@ namespace NorvesLib::Core::Rendering
             }
             m_PacketManager.FinishWrite(m_CurrentPacket);
             m_CurrentPacket = nullptr;
-            if (m_bMegaDeltaPending)
+            if (!m_bWarmupFrameInProgress && m_bMegaDeltaPending)
             {
                 // 送り終えた番号で、運んだ変化を台帳へ記録する（確認されるまで次のパケットが積み直す）
                 m_MegaSender.NoteSent(m_PacketManager.GetLastSentSerial(), m_MegaDeltaPendingGeneration);
@@ -5903,7 +5917,7 @@ namespace NorvesLib::Core::Rendering
                 RunMegaDeltaCheck(m_MegaMirror, m_MegaDeltaSentCount, m_MegaVerifyReportedChecked,
                                   m_MegaVerifyReportedMismatched);
             }
-            if (m_bProxyDeltaPending)
+            if (!m_bWarmupFrameInProgress && m_bProxyDeltaPending)
             {
                 // 送り終えた番号で、運んだ変化を台帳へ記録する（確認されるまで次のパケットが積み直す）
                 const uint64_t sentSerial = m_PacketManager.GetLastSentSerial();
@@ -5933,9 +5947,12 @@ namespace NorvesLib::Core::Rendering
                 RunPacketDeltaCheck(m_ProxyDeltaSentCount, checked, mismatched, m_ProxyDeltaReportedChecked,
                                     m_ProxyDeltaReportedMismatched);
             }
-            RunPacketConfirmCheck(m_PacketManager);
-            PublishSceneSlotGate(m_MainSceneView.get(), m_PacketManager);
-            RunGpuSceneSlotRulesCheck(m_PacketManager.GetLastSentSerial());
+            if (!m_bWarmupFrameInProgress)
+            {
+                RunPacketConfirmCheck(m_PacketManager);
+                PublishSceneSlotGate(m_MainSceneView.get(), m_PacketManager);
+                RunGpuSceneSlotRulesCheck(m_PacketManager.GetLastSentSerial());
+            }
         }
 
         if (bFinishedCameraValid)
@@ -6074,8 +6091,10 @@ namespace NorvesLib::Core::Rendering
         // 適用の確認。マルチ・シングルのどちらの経路もここを通る共通の場所で、適用済みより古いパケットは描かずに捨て、
         // 適用したパケットは、描画を見送っても（スワップチェーンが使えないなど）確認する
         PacketConfirmation& packetConfirmation = m_PacketManager.GetConfirmation();
-        const PacketApplyResult applyResult =
-            packetConfirmation.TryApply(packet->SendSerial, packet->SceneGeneration);
+        // ウォームアップの全量はパケットから読み、写しと適用の確認を進めない。
+        const PacketApplyResult applyResult = m_bWarmupFrameInProgress
+            ? PacketApplyResult::Unnumbered
+            : packetConfirmation.TryApply(packet->SendSerial, packet->SceneGeneration);
         if (applyResult == PacketApplyResult::StaleSerial || applyResult == PacketApplyResult::StaleGeneration)
         {
             NORVES_LOG_WARNING("RenderingCoordinator",
@@ -6347,7 +6366,7 @@ namespace NorvesLib::Core::Rendering
                     m_RenderResources->AbortRetireFrame();
                 }
             }
-            if (endFrameResult.SubmissionSerial != 0)
+            if (!m_bWarmupFrameInProgress && endFrameResult.SubmissionSerial != 0)
             {
                 packetConfirmation.NoteSubmitted(packet->SendSerial, endFrameResult.SubmissionSerial);
             }
@@ -7070,7 +7089,10 @@ namespace NorvesLib::Core::Rendering
         if (endFrameResult.SubmissionSerial != 0)
         {
             m_SubmittedRenderFrames.push_back({viewContext.RenderFrameSerial, endFrameResult.SubmissionSerial});
-            packetConfirmation.NoteSubmitted(packet->SendSerial, endFrameResult.SubmissionSerial);
+            if (!m_bWarmupFrameInProgress)
+            {
+                packetConfirmation.NoteSubmitted(packet->SendSerial, endFrameResult.SubmissionSerial);
+            }
         }
         if (endFrameResult.HasError())
         {
