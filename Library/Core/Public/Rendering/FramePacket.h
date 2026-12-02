@@ -13,6 +13,7 @@
 #include "Rendering/GrassFieldRenderData.h"
 #include "Rendering/WorldFieldTypes.h"
 #include "Rendering/PointShadowSnapshot.h"
+#include "Rendering/DebugOverlay.h"
 #include "Debug/Stats.h"
 #include "Container/Containers.h"
 #include "Container/PointerTypes.h"
@@ -472,6 +473,18 @@ namespace NorvesLib::Core::Rendering
          */
         Container::VariableArray<IViewPass *> OverlayPasses;
 
+#if NORVES_ENABLE_STATS
+        // ========================================
+        // 名前つきテクスチャのデバッグ表示（統計が有効な構成だけ。GameThread が BeginFrame で写し RenderThread が読む）
+        // ========================================
+
+        /** @brief このフレームのデバッグ表示の選択（名前が空なら選ばない） */
+        DebugOverlaySelection DebugOverlay;
+
+        /** @brief このフレームの描画のグラフの名前つきテクスチャの一覧を板へ書くか（ImGui の選択の欄が開いている間だけ true） */
+        bool bDebugOverlayCollectNames = false;
+#endif
+
         // ========================================
         // 状態管理
         // ========================================
@@ -534,6 +547,10 @@ namespace NorvesLib::Core::Rendering
             GeneratedDrawCommandCount = 0;
             Views.clear();
             OverlayPasses.clear();
+#if NORVES_ENABLE_STATS
+            DebugOverlay = DebugOverlaySelection{};
+            bDebugOverlayCollectNames = false;
+#endif
         }
 
         /**

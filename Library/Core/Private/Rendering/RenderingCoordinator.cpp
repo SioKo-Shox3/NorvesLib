@@ -4832,6 +4832,10 @@ namespace NorvesLib::Core::Rendering
             m_CurrentPacket->bDeterministicCapture = m_bDeterministicCapture;
             m_CurrentPacket->bTemporalEpochStart = bTemporalEpochStart;
             m_CurrentPacket->EpochFrameIndex = m_bDeterministicEpochActive ? m_DeterministicEpochFrames : 0u;
+#if NORVES_ENABLE_STATS
+            m_CurrentPacket->DebugOverlay = m_DebugOverlaySelection;
+            m_CurrentPacket->bDebugOverlayCollectNames = m_bDebugOverlayTextureNamesRequested;
+#endif
         }
 
         m_GameThreadStats.DeltaTime = deltaTime;
@@ -5678,6 +5682,31 @@ namespace NorvesLib::Core::Rendering
         }
     }
 
+#if NORVES_ENABLE_STATS
+    void RenderingCoordinator::SetDebugOverlaySelection(const DebugOverlaySelection& selection)
+    {
+        if (selection == m_DebugOverlaySelection)
+        {
+            return;
+        }
+        m_DebugOverlaySelection = selection;
+        if (selection.IsActive())
+        {
+            NORVES_LOG_INFO("RenderingCoordinator",
+                            "DEBUG_OVERLAY_SELECT name=%s mode=%s min=%g max=%g 名前つきテクスチャのデバッグ表示を選んだ",
+                            selection.Name.c_str(),
+                            DebugOverlayModeToString(selection.Mode),
+                            static_cast<double>(selection.RangeMin),
+                            static_cast<double>(selection.RangeMax));
+        }
+        else
+        {
+            NORVES_LOG_INFO("RenderingCoordinator",
+                            "DEBUG_OVERLAY_SELECT name=(none) 名前つきテクスチャのデバッグ表示を外した");
+        }
+    }
+#endif
+
     FrameCaptureRequestResult RenderingCoordinator::RequestFrameCapture()
     {
         return RequestFrameCapture(FrameCaptureRequest{});
@@ -6258,6 +6287,12 @@ namespace NorvesLib::Core::Rendering
         viewContext.SnapshotDrawCommands = DrawCommandView::FromRange(packet->DrawCommands,
                                                                       packet->DrawCommandRange);
         viewContext.SnapshotDebugLineVertices = &packet->DebugLineVertices;
+#if NORVES_ENABLE_STATS
+        m_DebugOverlayProblemLog.BeginFrame(packet->DebugOverlay);
+        viewContext.DebugOverlay = &packet->DebugOverlay;
+        viewContext.DebugOverlayTextureNames = packet->bDebugOverlayCollectNames ? &m_DebugOverlayTextureNames : nullptr;
+        viewContext.DebugOverlayResults = &m_DebugOverlayProblemLog;
+#endif
 #if NORVES_BUILD_DEVELOPMENT
         viewContext.SnapshotDebugOverlayLineVertices = &packet->DebugOverlayLineVertices;
 #endif
@@ -6363,6 +6398,9 @@ namespace NorvesLib::Core::Rendering
         m_PresentationPass.SetDeferBlit(true);
         RenderFrameExecutor frameExecutor;
         RenderFrameExecutionResult executionResult = frameExecutor.Execute(executionRequest);
+#if NORVES_ENABLE_STATS
+        m_DebugOverlayProblemLog.FinishFrame();
+#endif
         // グラフの後の記録（overlay・表示のコピー・保留のコマンド・撮影のコピー）とリストの終了
         frameScopes.Begin("RT.RecordTail");
 
