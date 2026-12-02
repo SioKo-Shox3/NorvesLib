@@ -14558,3 +14558,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ(再検証の失敗の直し): 前回の再検証は Core の再コンパイル中の `error C1060`(コンパイラのヒープ不足。変えていない `DirectionalLightComponent.cpp`・`VariableArray.h` で出た)で落ちていた。コードは変えず、実行枠の `build` で `cmake --build build --config Debug --target Game -- /m:1` を回し直して EXIT=0(`Core.lib` を作り直し `Game.exe` までリンク。エラー 0 件、警告は既存の LNK4099 だけ。出力は `.harness/runs/20261202-120447/iter-2-build.txt`)。
 - U7 経路の姿勢を正規直交の基底で持ち、ロールを保ち、真上・真下も受ける: 着地(直し 0 回。前の実行枠の作業ツリーの差分を取り込んだ)
 - U9 凍結したまま名前の視点を置き直す(GameMode を dt=0 で 1 回進める): 着地(直し 0 回。前の実行枠の作業ツリーの差分を取り込んだ)
+- U10 セッションの起動で強制 TAA を外し、解像度はセッションを優先する: 着地(直し 0 回。前の実行枠の作業ツリーの差分を取り込んだ)
