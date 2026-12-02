@@ -13,6 +13,9 @@ namespace NorvesLib::Core::Rendering
     class RayTracingShadowPass
     {
     public:
+        RayTracingShadowPass();
+        ~RayTracingShadowPass();
+
         bool Execute(ViewRenderContext& context,
                      const RHI::TexturePtr& depthTexture,
                      const RHI::TexturePtr& normalTexture,
@@ -21,6 +24,8 @@ namespace NorvesLib::Core::Rendering
         void Shutdown();
 
     private:
+        struct AlphaClipFrameResources;
+
         struct FrameResources
         {
             uint32_t FrameIndex = UINT32_MAX;
@@ -29,26 +34,31 @@ namespace NorvesLib::Core::Rendering
             uint32_t Width = 0;
             uint32_t Height = 0;
             RHI::DescriptorSetPtr DescriptorSet;
+            Container::TUniquePtr<AlphaClipFrameResources> AlphaClip;
             RHI::TexturePtr VisibilityTexture;
             RHI::ResourceState VisibilityState = RHI::ResourceState::Undefined;
         };
 
         bool EnsurePipeline(ViewRenderContext& context);
+        RHI::PipelinePtr CreatePipeline(RHI::IDevice& device, const RHI::ShaderPtr& anyHitShader) const;
+        bool EnsureAlphaClipResources(ViewRenderContext& context, FrameResources& frameResources);
+        bool DisableAlphaClip(const char* reason);
         FrameResources* FindOrCreateFrameResources(ViewRenderContext& context,
                                                    uint32_t width,
                                                    uint32_t height);
 
         RHI::PipelinePtr m_Pipeline;
+        RHI::PipelinePtr m_AlphaClipPipeline;
         RHI::ShaderPtr m_RayGenerationShader;
         RHI::ShaderPtr m_MissShader;
         RHI::ShaderPtr m_ClosestHitShader;
-        RHI::ShaderPtr m_AnyHitShader;
         RHI::SamplerPtr m_Sampler;
         RHI::SamplerPtr m_MaterialSampler;
         RHI::TexturePtr m_DefaultWhiteTexture;
         Container::VariableArray<FrameResources> m_FrameResources;
         bool m_bPipelineAttempted = false;
         bool m_bPipelineUnavailable = false;
+        bool m_bAlphaClipUnavailable = false;
         bool m_bFailureReported = false;
         bool m_bAlphaTextureOverflowReported = false;
     };

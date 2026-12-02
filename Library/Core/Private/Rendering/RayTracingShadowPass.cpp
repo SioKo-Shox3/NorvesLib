@@ -22,17 +22,21 @@
 #include "Logging/LogMacros.h"
 
 #include <cmath>
+#include <exception>
 #include <utility>
 
 namespace NorvesLib::Core::Rendering
 {
     namespace
     {
+        constexpr uint32_t RayTracingShadowOpaqueCullMask =
+            RayTracingInstanceMaskShadowCaster | RayTracingInstanceMaskSkyMapProxy;
+
         struct RayTracingShadowParameters
         {
             float InverseViewProjection[16] = {};
             float LightDirectionAndBias[4] = {};
-            uint32_t Flags[4] = {}; // x は切り抜きインスタンスの有無。
+            uint32_t Flags[4] = {}; // x は切り抜きの判定を有効にするインスタンスのビット。
         };
         static_assert(sizeof(RayTracingShadowParameters) == 96u);
 
@@ -45,7 +49,7 @@ namespace NorvesLib::Core::Rendering
         };
         static_assert(sizeof(RayTracingShadowInstanceData) == 48u);
 
-        RHI::DescriptorSetDesc CreateRayTracingShadowDescriptorSetDesc()
+        RHI::DescriptorSetDesc CreateRayTracingShadowDescriptorSetDesc(bool bUseAlphaClip)
         {
             RHI::DescriptorSetDesc descriptorSetDesc;
             const RHI::ShaderStage stages = RHI::ShaderStage::AllRayTracing;
@@ -57,7 +61,8 @@ namespace NorvesLib::Core::Rendering
                 RHI::ResourceBindType::RWTexture,
                 RHI::ResourceBindType::StructuredBuffer,
                 RHI::ResourceBindType::CombinedImageSampler};
-            for (uint32_t bindingIndex = 0u; bindingIndex < 7u; ++bindingIndex)
+            const uint32_t bindingCount = bUseAlphaClip ? 7u : 5u;
+            for (uint32_t bindingIndex = 0u; bindingIndex < bindingCount; ++bindingIndex)
             {
                 RHI::DescriptorBinding binding;
                 binding.binding = bindingIndex;
@@ -161,6 +166,15 @@ namespace NorvesLib::Core::Rendering
         }
     }
 
+    struct RayTracingShadowPass::AlphaClipFrameResources
+    {
+        RHI::DescriptorSetPtr DescriptorSet;
+        RayTracingAlphaTextureBindings AlphaTextureBindings;
+    };
+
+    RayTracingShadowPass::RayTracingShadowPass() = default;
+    RayTracingShadowPass::~RayTracingShadowPass() = default;
+
     bool RayTracingShadowPass::EnsurePipeline(ViewRenderContext& context)
     {
         if (m_Pipeline)
@@ -174,10 +188,8 @@ namespace NorvesLib::Core::Rendering
         }
         m_bPipelineAttempted = true;
 
-        const RHI::DeviceCapabilities& capabilities = context.Device->GetCapabilities();
-        if (!capabilities.RayTracing.bAccelerationStructure || !capabilities.RayTracing.bRayTracingPipeline ||
-            !capabilities.bBufferDeviceAddress || !capabilities.bShaderInt64 ||
-            !capabilities.bSampledImageArrayNonUniformIndexing)
+        const RHI::RayTracingCapabilities& capabilities = context.Device->GetCapabilities().RayTracing;
+        if (!capabilities.bAccelerationStructure || !capabilities.bRayTracingPipeline)
         {
             m_bPipelineUnavailable = true;
             return false;
@@ -189,38 +201,13 @@ namespace NorvesLib::Core::Rendering
             "RayTracing/RayTracingShadowMiss.glsl", RHI::ShaderStage::Miss);
         m_ClosestHitShader = context.ShaderMgr->LoadShader(
             "RayTracing/RayTracingShadowClosestHit.glsl", RHI::ShaderStage::ClosestHit);
-        m_AnyHitShader = context.ShaderMgr->LoadShader(
-            "RayTracing/RayTracingShadowAnyHit.glsl", RHI::ShaderStage::AnyHit);
-        if (!m_RayGenerationShader || !m_MissShader || !m_ClosestHitShader || !m_AnyHitShader)
+        if (!m_RayGenerationShader || !m_MissShader || !m_ClosestHitShader)
         {
             m_bPipelineUnavailable = true;
             return false;
         }
 
-        RHI::RayTracingPipelineDesc pipelineDesc;
-        RHI::RayTracingShaderGroupDesc rayGenerationGroup;
-        rayGenerationGroup.type = RHI::RayTracingShaderGroupType::General;
-        rayGenerationGroup.generalShader = m_RayGenerationShader;
-        pipelineDesc.shaderGroups.push_back(rayGenerationGroup);
-
-        RHI::RayTracingShaderGroupDesc missGroup;
-        missGroup.type = RHI::RayTracingShaderGroupType::General;
-        missGroup.generalShader = m_MissShader;
-        pipelineDesc.shaderGroups.push_back(missGroup);
-
-        RHI::RayTracingShaderGroupDesc hitGroup;
-        hitGroup.type = RHI::RayTracingShaderGroupType::TrianglesHit;
-        hitGroup.closestHitShader = m_ClosestHitShader;
-        hitGroup.anyHitShader = m_AnyHitShader;
-        pipelineDesc.shaderGroups.push_back(hitGroup);
-        pipelineDesc.descriptorSetLayouts.push_back(CreateRayTracingShadowDescriptorSetDesc());
-
-        if (!RHI::IsValidRayTracingPipelineDesc(pipelineDesc))
-        {
-            m_bPipelineUnavailable = true;
-            return false;
-        }
-        m_Pipeline = context.Device->CreateRayTracingPipeline(pipelineDesc);
+        m_Pipeline = CreatePipeline(*context.Device, {});
         if (!m_Pipeline)
         {
             m_bPipelineUnavailable = true;
@@ -235,32 +222,126 @@ namespace NorvesLib::Core::Rendering
         samplerDesc.addressV = RHI::TextureAddressMode::Clamp;
         samplerDesc.addressW = RHI::TextureAddressMode::Clamp;
         m_Sampler = context.Device->CreateSampler(samplerDesc);
-        RHI::SamplerDesc materialSamplerDesc;
-        materialSamplerDesc.filterMin = RHI::FilterMode::Linear;
-        materialSamplerDesc.filterMag = RHI::FilterMode::Linear;
-        materialSamplerDesc.filterMip = RHI::FilterMode::Linear;
-        materialSamplerDesc.addressU = RHI::TextureAddressMode::Wrap;
-        materialSamplerDesc.addressV = RHI::TextureAddressMode::Wrap;
-        materialSamplerDesc.addressW = RHI::TextureAddressMode::Wrap;
-        m_MaterialSampler = context.Device->CreateSampler(materialSamplerDesc);
-
-        RHI::TextureDesc whiteTextureDesc;
-        whiteTextureDesc.Width = 1u;
-        whiteTextureDesc.Height = 1u;
-        whiteTextureDesc.TextureFormat = RHI::Format::R8G8B8A8_UNORM;
-        whiteTextureDesc.Usage = RHI::ResourceUsage::ShaderRead;
-        whiteTextureDesc.DebugName = "RayTracingShadow.DefaultWhite";
-        m_DefaultWhiteTexture = context.Device->CreateTexture(whiteTextureDesc);
-        if (!m_Sampler || !m_MaterialSampler || !m_DefaultWhiteTexture)
+        if (!m_Sampler)
         {
             m_Pipeline.reset();
             m_bPipelineUnavailable = true;
             return false;
         }
-
-        const uint8_t whitePixel[4] = {255u, 255u, 255u, 255u};
-        m_DefaultWhiteTexture->Update(whitePixel, sizeof(whitePixel), sizeof(whitePixel));
         return true;
+    }
+
+    RHI::PipelinePtr RayTracingShadowPass::CreatePipeline(RHI::IDevice& device,
+                                                         const RHI::ShaderPtr& anyHitShader) const
+    {
+        RHI::RayTracingPipelineDesc pipelineDesc;
+        RHI::RayTracingShaderGroupDesc rayGenerationGroup;
+        rayGenerationGroup.type = RHI::RayTracingShaderGroupType::General;
+        rayGenerationGroup.generalShader = m_RayGenerationShader;
+        pipelineDesc.shaderGroups.push_back(rayGenerationGroup);
+
+        RHI::RayTracingShaderGroupDesc missGroup;
+        missGroup.type = RHI::RayTracingShaderGroupType::General;
+        missGroup.generalShader = m_MissShader;
+        pipelineDesc.shaderGroups.push_back(missGroup);
+
+        RHI::RayTracingShaderGroupDesc hitGroup;
+        hitGroup.type = RHI::RayTracingShaderGroupType::TrianglesHit;
+        hitGroup.closestHitShader = m_ClosestHitShader;
+        hitGroup.anyHitShader = anyHitShader;
+        pipelineDesc.shaderGroups.push_back(hitGroup);
+        pipelineDesc.descriptorSetLayouts.push_back(CreateRayTracingShadowDescriptorSetDesc(anyHitShader != nullptr));
+
+        if (!RHI::IsValidRayTracingPipelineDesc(pipelineDesc))
+        {
+            return {};
+        }
+        return device.CreateRayTracingPipeline(pipelineDesc);
+    }
+
+    bool RayTracingShadowPass::EnsureAlphaClipResources(ViewRenderContext& context, FrameResources& frameResources)
+    {
+        if (m_bAlphaClipUnavailable)
+        {
+            return false;
+        }
+        if (frameResources.AlphaClip)
+        {
+            return true;
+        }
+
+        try
+        {
+            if (!m_AlphaClipPipeline)
+            {
+                const RHI::DeviceCapabilities& capabilities = context.Device->GetCapabilities();
+                if (!capabilities.bBufferDeviceAddress || !capabilities.bShaderInt64 ||
+                    !capabilities.bSampledImageArrayNonUniformIndexing)
+                {
+                    return DisableAlphaClip("デバイスが必要な機能に対応していません");
+                }
+
+                const RHI::ShaderPtr anyHitShader = context.ShaderMgr->LoadShader(
+                    "RayTracing/RayTracingShadowAnyHit.glsl", RHI::ShaderStage::AnyHit);
+                if (!anyHitShader)
+                {
+                    return DisableAlphaClip("any-hit シェーダーを読み込めません");
+                }
+
+                m_AlphaClipPipeline = CreatePipeline(*context.Device, anyHitShader);
+                if (!m_AlphaClipPipeline)
+                {
+                    return DisableAlphaClip("パイプラインを作成できません");
+                }
+
+                RHI::SamplerDesc materialSamplerDesc;
+                materialSamplerDesc.filterMin = RHI::FilterMode::Linear;
+                materialSamplerDesc.filterMag = RHI::FilterMode::Linear;
+                materialSamplerDesc.filterMip = RHI::FilterMode::Linear;
+                materialSamplerDesc.addressU = RHI::TextureAddressMode::Wrap;
+                materialSamplerDesc.addressV = RHI::TextureAddressMode::Wrap;
+                materialSamplerDesc.addressW = RHI::TextureAddressMode::Wrap;
+                m_MaterialSampler = context.Device->CreateSampler(materialSamplerDesc);
+
+                RHI::TextureDesc whiteTextureDesc;
+                whiteTextureDesc.Width = 1u;
+                whiteTextureDesc.Height = 1u;
+                whiteTextureDesc.TextureFormat = RHI::Format::R8G8B8A8_UNORM;
+                whiteTextureDesc.Usage = RHI::ResourceUsage::ShaderRead;
+                whiteTextureDesc.DebugName = "RayTracingShadow.DefaultWhite";
+                m_DefaultWhiteTexture = context.Device->CreateTexture(whiteTextureDesc);
+                if (!m_MaterialSampler || !m_DefaultWhiteTexture)
+                {
+                    return DisableAlphaClip("材質用のサンプラーまたは既定の白テクスチャを作成できません");
+                }
+
+                const uint8_t whitePixel[4] = {255u, 255u, 255u, 255u};
+                m_DefaultWhiteTexture->Update(whitePixel, sizeof(whitePixel), sizeof(whitePixel));
+            }
+
+            // 従来構成と同じ飛行中フレームの枠に属するため、上書きの見張りへ登録する。
+            RHI::FrameResourceProtectedCreationScope protectedCreation;
+            RHI::DescriptorSetPtr descriptorSet = context.Device->CreateDescriptorSet(
+                CreateRayTracingShadowDescriptorSetDesc(true));
+            if (!descriptorSet)
+            {
+                return DisableAlphaClip("記述子セットを作成できません");
+            }
+            frameResources.AlphaClip = Container::MakeUnique<AlphaClipFrameResources>();
+            frameResources.AlphaClip->DescriptorSet = std::move(descriptorSet);
+        }
+        catch (const std::exception&)
+        {
+            return DisableAlphaClip("切り抜き用の資源を作成できません");
+        }
+        return true;
+    }
+
+    bool RayTracingShadowPass::DisableAlphaClip(const char* reason)
+    {
+        m_bAlphaClipUnavailable = true;
+        NORVES_LOG_WARNING("RayTracingShadowPass", "RT影の切り抜きを無効にして従来構成を使います。%s", reason);
+        return false;
     }
 
     RayTracingShadowPass::FrameResources* RayTracingShadowPass::FindOrCreateFrameResources(
@@ -326,7 +407,7 @@ namespace NorvesLib::Core::Rendering
         }
 
         resources.DescriptorSet = context.Device->CreateDescriptorSet(
-            CreateRayTracingShadowDescriptorSetDesc());
+            CreateRayTracingShadowDescriptorSetDesc(false));
         if (!resources.DescriptorSet)
         {
             return nullptr;
@@ -381,14 +462,14 @@ namespace NorvesLib::Core::Rendering
         }
 
         const RayTracingSceneSnapshot& scene = *context.SnapshotRayTracingScene;
-        const bool bHasMaskedInstances = scene.HasMaskedInstances();
-        RayTracingAlphaTextureTable alphaTextures;
-        alphaTextures.Reset(m_DefaultWhiteTexture);
-
-        const RayTracingShadowInstanceData emptyInstance;
-        Container::VariableArray<RayTracingShadowInstanceData> instances;
-        if (bHasMaskedInstances)
+        const uint32_t sceneMaskedBits = scene.GetMaskedInstanceBits();
+        bool bUseAlphaClip = RayTracingPassNeedsAlphaClip(RayTracingShadowOpaqueCullMask, sceneMaskedBits) &&
+                             EnsureAlphaClipResources(context, *frameResources);
+        if (bUseAlphaClip)
         {
+            RayTracingAlphaTextureTable alphaTextures;
+            alphaTextures.Reset(m_DefaultWhiteTexture);
+            Container::VariableArray<RayTracingShadowInstanceData> instances;
             instances.resize(scene.Instances.size());
             for (const RayTracingSceneInstanceSnapshot& snapshot : scene.Instances)
             {
@@ -412,14 +493,25 @@ namespace NorvesLib::Core::Rendering
                                    "RT影の切り抜き用テクスチャ表が満杯です。表に入らない材質は遮蔽物として扱います");
                 m_bAlphaTextureOverflowReported = true;
             }
-        }
-        const FrameUploadAllocation instanceAllocation = context.FrameResources->AllocateUploadData(
-            bHasMaskedInstances ? instances.data() : &emptyInstance,
-            bHasMaskedInstances ? instances.size() * sizeof(RayTracingShadowInstanceData) : sizeof(emptyInstance),
-            FrameUploadUsage::Storage);
-        if (!instanceAllocation.IsValid())
-        {
-            return false;
+
+            const FrameUploadAllocation instanceAllocation = context.FrameResources->AllocateUploadData(
+                instances.data(), instances.size() * sizeof(RayTracingShadowInstanceData), FrameUploadUsage::Storage);
+            if (!instanceAllocation.IsValid())
+            {
+                return false;
+            }
+
+            AlphaClipFrameResources& alphaClip = *frameResources->AlphaClip;
+            if (alphaClip.AlphaTextureBindings.Bind(alphaClip.DescriptorSet, 6u, alphaTextures, m_MaterialSampler))
+            {
+                alphaClip.DescriptorSet->BindStorageBuffer(5u, instanceAllocation.Buffer,
+                                                           instanceAllocation.GetOffset32(),
+                                                           instanceAllocation.GetSize32());
+            }
+            else
+            {
+                bUseAlphaClip = DisableAlphaClip("切り抜き用のテクスチャ表を束縛できません");
+            }
         }
 
         RayTracingShadowParameters parameters;
@@ -430,14 +522,16 @@ namespace NorvesLib::Core::Rendering
         parameters.LightDirectionAndBias[1] = lightDirection[1];
         parameters.LightDirectionAndBias[2] = lightDirection[2];
         parameters.LightDirectionAndBias[3] = 0.005f;
-        parameters.Flags[0] = bHasMaskedInstances ? 1u : 0u;
+        const uint32_t activeMaskedBits = bUseAlphaClip ? sceneMaskedBits : 0u;
+        parameters.Flags[0] = activeMaskedBits;
         const FrameUploadAllocation parameterAllocation = context.FrameResources->AllocateConstants(parameters);
         if (!parameterAllocation.IsValid())
         {
             return false;
         }
 
-        RHI::DescriptorSetPtr descriptorSet = frameResources->DescriptorSet;
+        const RHI::DescriptorSetPtr& descriptorSet = bUseAlphaClip
+            ? frameResources->AlphaClip->DescriptorSet : frameResources->DescriptorSet;
         if (!descriptorSet->BindAccelerationStructure(0u, scene.TopLevel))
         {
             return false;
@@ -449,17 +543,6 @@ namespace NorvesLib::Core::Rendering
         descriptorSet->BindConstantBuffer(3u, parameterAllocation.Buffer,
                                           parameterAllocation.GetOffset32(), parameterAllocation.GetSize32());
         descriptorSet->BindStorageTexture(4u, frameResources->VisibilityTexture);
-        descriptorSet->BindStorageBuffer(5u, instanceAllocation.Buffer,
-                                         instanceAllocation.GetOffset32(), instanceAllocation.GetSize32());
-        const auto& textures = alphaTextures.GetTextures();
-        for (uint32_t index = 0u; index < RayTracingAlphaTextureCapacity; ++index)
-        {
-            const RHI::TexturePtr& texture = index < textures.size() ? textures[index] : m_DefaultWhiteTexture;
-            if (!descriptorSet->BindTextureArrayElement(6u, index, texture, m_MaterialSampler))
-            {
-                return false;
-            }
-        }
         descriptorSet->Update();
 
         const RHI::ResourceState previousState = frameResources->VisibilityState;
@@ -467,7 +550,7 @@ namespace NorvesLib::Core::Rendering
                                    frameResources->VisibilityTexture,
                                    previousState,
                                    RHI::ResourceState::RayTracingStorage);
-        context.CommandList->SetPipeline(m_Pipeline);
+        context.CommandList->SetPipeline(bUseAlphaClip ? m_AlphaClipPipeline : m_Pipeline);
         context.CommandList->SetDescriptorSet(descriptorSet, 0u);
         if (!context.CommandList->TraceRays(frameResources->Width, frameResources->Height, 1u))
         {
@@ -493,13 +576,14 @@ namespace NorvesLib::Core::Rendering
         m_Sampler.reset();
         m_MaterialSampler.reset();
         m_DefaultWhiteTexture.reset();
+        m_AlphaClipPipeline.reset();
         m_Pipeline.reset();
         m_RayGenerationShader.reset();
         m_MissShader.reset();
         m_ClosestHitShader.reset();
-        m_AnyHitShader.reset();
         m_bPipelineAttempted = false;
         m_bPipelineUnavailable = false;
+        m_bAlphaClipUnavailable = false;
         m_bFailureReported = false;
         m_bAlphaTextureOverflowReported = false;
     }

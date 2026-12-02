@@ -24,7 +24,7 @@ layout(set = 0, binding = 5, std430) readonly buffer RayTracingShadowInstances
     RayTracingShadowInstanceData values[];
 } instances;
 
-layout(set = 0, binding = 6) uniform sampler2D rayAlphaTextures[64];
+layout(set = 0, binding = 6) uniform sampler2D rayAlphaTextures[RAY_ALPHA_TEXTURE_CAPACITY];
 
 layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer VertexData
 {

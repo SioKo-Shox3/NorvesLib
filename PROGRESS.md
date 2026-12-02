@@ -14710,3 +14710,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 instance mask の注釈を実際の光線にそろえ、全体を確かめる: 着地(直し 1 回)
 - U8 インスタンスの被覆率の乗数を光線の材質の写しへ渡す: 着地(直し 0 回)
 - U9 場面の切り抜きの bit・光線の mask と flag の関数・4096 枠の表と差分の束縛を足す: 着地(直し 0 回)
+- U10 RT の影を従来構成と切り抜きの構成に分ける: 着地(直し 0 回)
