@@ -14548,3 +14548,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 CrashBreadcrumbs の実装: 着地(直し 0 回)
 - U4 Windows のクラッシュ用のプラットフォームの関数とダンプの専用スレッド: 着地(直し 1 回)
 - U5 CrashReporter(報告のフォルダ・report.txt・log_tail.txt・GPU の書き手の呼び出し・crash.dmp): 着地(直し 1 回)
+
+## G19-GR112-CRASH-WRITER 落ちたときの報告の書き手とログの末尾のリング(2026-12-02、run 20261202-115352 の反復 2、完了)
+- Done: `Diagnostics/DiagnosticLogRing`(256 B × 2048 の静的なスロット、発番 + stamp の前後の確かめ、書式の呼ぶ所ごとの 1 秒 30 件の制限と「省略 N 件」の 1 行)、`LogRingSink`(Info 以上。`NORVES_ENABLE_LOGGING` のビルドで `InitializeLogging` の直後に AddSink、`ShutdownLogging` の前に RemoveSink)、`CrashBreadcrumbs`(ゲーム・描画のフレーム番号と段の名前、パスの履歴 256 件 × 64 B、スレッドの名前)、`Platform/PlatformCrash.h` と `WindowsPlatformCrash.cpp`(固定のバッファでの CreateFileW・WriteFile、OS・メモリ・コマンドライン、例外の module+RVA、起動時に作る専用のスレッドでの MiniDumpWriteDump と CommentStreamA)、`CrashReporter`(`ConfigureStorage`・`PublishCrashGpuInfo`・`SetCrashGpuFaultWriter`・`ReportFatal`。①フォルダ `Reports/<yyyyMMdd-HHmmss>-<ビルドID>/` ②report.txt(`schema=norves_crash_report_v1`、利用者名・PC 名・`%USERPROFILE%` を `<user>`・`<pc>` へ置き換え) ③log_tail.txt ④GPU の書き手 ⑤crash.dmp の順)。
+- 確かめ: 最後の単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(コンパイラのメモリ不足 C1060 を避けるため `CL_MPCount=1` で回した)。Diagnostics・PlatformCrash・AppLauncher に由来する warning・error は 0 件。
+- Next: G19-GR112-CRASH-HANDLERS(未処理の例外・terminate・abort から `ReportFatal` を呼び、起動時に `ConfigureStorage` で保存先を決める)、G19-GR112-GPU-LOST(`SetCrashGpuFaultWriter` で gpu_fault.txt・.bin を書く)。VulkanDevice の作成のときに `PublishCrashGpuInfo` を呼ぶ所の配置も、呼ぶ側の項目で行う。
+- 人が見るときの見どころ: 今は呼ぶ所が無いので、ゲームの動きと見た目は変わらない(開発ビルドではログの写しがリングへ入るだけ)。報告のフォルダが実際に出るのは G19-GR112-CRASH-HANDLERS の後。
+- Notes: 試験(done-when (7) の `DiagnosticLogRingTest`・`CrashReportWriterTest`)は試験を作らない決まりにより作っていない。ctest の verify の行は回していない。
+- Notes: 規約 3(シングルトン禁止)の例外として、診断の状態は名前空間 `NorvesLib::Core::Diagnostics` の自由関数 + 翻訳単位の中の静的な POD にした(`Get()` を持つクラスは作っていない)。GEngine より前から要り OS のコールバックから参照されるため。作者の確認が要る(UNCERTAIN、ロードマップ A10)。
+- Notes: 絶対規則 8 に従い Release のログの層は作っていないので、Release の報告の log_tail.txt は「Release ではログを持たない」旨の 1 行だけになる。
