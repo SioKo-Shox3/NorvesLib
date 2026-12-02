@@ -47,7 +47,7 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<uint64_t> m_ObjectIds;
     };
 
-    /** @brief 可視バッファの解決と、不透明な静的メッシュ・スキンメッシュの深度一致による再描画で撮影用 ID を R32F へ書く。 */
+    /** @brief 可視バッファの解決と、不透明な静的メッシュ・スキンメッシュ・MegaGeometry の深度一致による再描画で撮影用 ID を R32F へ書く。 */
     class ObjectIdExportPass final : public IViewPass, public IRenderGraphPass
     {
     public:
@@ -62,8 +62,9 @@ namespace NorvesLib::Core::Rendering
         void Execute(RenderGraphResources& resources, ViewRenderContext& context) override;
 
         void SetRasterPass(const VisibilityRasterPass* pass) { m_RasterPass = pass; }
-        void SetMegaGeometryPass(const MegaGeometryPass* pass) { m_MegaGeometryPass = pass; }
+        void SetMegaGeometryPass(MegaGeometryPass* pass) { m_MegaGeometryPass = pass; }
         void SetSkinningComputePass(const SkinningComputePass* pass) { m_SkinningComputePass = pass; }
+        void SetGBufferProgramRegistry(const GBufferProgramRegistry* registry) { m_GBufferPrograms = registry; }
 
         const ObjectIdTable& GetTable() const { return m_Table; }
         /** @brief 表を画素への書き出しに使ったフレームの番号。対応表が無ければ UINT64_MAX。 */
@@ -75,15 +76,15 @@ namespace NorvesLib::Core::Rendering
         /** @brief 深度形式に合う再描画用パイプラインとフレームバッファを準備する。 */
         RHI::FramebufferPtr PrepareRedrawFramebuffer(ViewRenderContext& context,
                                                      const RHI::TexturePtr& color, const RHI::TexturePtr& depth,
-                                                     bool bRedrawMesh, bool bRedrawSkinned);
+                                                     bool bRedrawMesh, bool bRedrawSkinned, bool bRedrawMega);
         /** @brief 深度と照合する静的メッシュとスキンメッシュの描画を積む。 */
         bool EnqueueRedraw(ViewRenderContext& context, const RHI::FramebufferPtr& framebuffer,
-                           const FrameUploadAllocation& lookup, const GBufferProgramRegistry* programs,
-                           bool bRedrawMesh, bool bRedrawSkinned);
+                           const FrameUploadAllocation& lookup, bool bRedrawMesh, bool bRedrawSkinned);
 
         const VisibilityRasterPass* m_RasterPass = nullptr;
-        const MegaGeometryPass* m_MegaGeometryPass = nullptr;
+        MegaGeometryPass* m_MegaGeometryPass = nullptr;
         const SkinningComputePass* m_SkinningComputePass = nullptr;
+        const GBufferProgramRegistry* m_GBufferPrograms = nullptr;
 
         RHI::RenderPassPtr m_RenderPass;
         RHI::PipelinePtr m_Pipeline;
@@ -110,6 +111,8 @@ namespace NorvesLib::Core::Rendering
         RHI::ShaderPtr m_SkinnedRedrawPixelShader;
         /** @brief 頂点の定数、スキンのパレットと頂点、風の定数、描画の ID を結ぶレイアウト。 */
         RHI::DescriptorSetLayoutPtr m_SkinnedRedrawDescriptorSetLayout;
+        /** @brief MegaGeometry の再描画で連番表を結ぶ set 1 のレイアウト。 */
+        RHI::DescriptorSetLayoutPtr m_MegaRedrawDescriptorSetLayout;
         /** @brief 当該フレームの GBuffer の読み取り専用深度添付。 */
         RGTextureHandle m_DepthHandle;
 
