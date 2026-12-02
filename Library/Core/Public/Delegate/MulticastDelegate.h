@@ -22,6 +22,7 @@ namespace NorvesLib::Core
  * - 配送中に Add した受け手は、その配送では呼ばれず、後から始まる配送(入れ子の配送を含む)から呼ばれる。
  * - 受け手の中から同じデリゲートの Broadcast を呼んでも(入れ子の配送)上の 3 つが成り立つ。
  *   配送中に外した項目は、一番外の配送が終わってから配列から詰める。
+ * - 外した受け手の捕捉物のデストラクタから同じデリゲートを使っても、配列と件数は確定済みである。
  * 配送中のこのデリゲート自身の破棄と、配送中のデリゲートを move の元にすることは対象外(呼び出し側が局所の複製で備える)。
  */
 template<typename... Args>
@@ -30,6 +31,10 @@ class MulticastDelegate
 private:
     // マルチキャストデリゲートでは戻り値を扱わないため、内部的にはvoidを返すデリゲートを使用
     using DelegateType = Delegate<void, Args...>;
+
+    struct Entry;
+    using EntryPtr = NorvesLib::Core::Container::TUniquePtr<Entry>;
+    using EntryArray = NorvesLib::Core::Container::VariableArray<EntryPtr>;
 
     // 登録された 1 件。配送中に配列が再確保されても呼び出し中の受け手が動かないよう、ヒープに置いて住所を固定する
     struct Entry
@@ -41,11 +46,53 @@ private:
         }
 
         DelegateType Callback;
-        // 配送中に外された印。印の付いた項目は呼ばれず、一番外の配送の終わりに詰める
+        // 退避した項目を追加の確保なしでつなぐ
+        EntryPtr NextRetired;
+        // 外された印。印の付いた項目は呼ばれず、詰め直すときに連結へ退避する
         bool bRemoved = false;
     };
 
-    using EntryArray = NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::TUniquePtr<Entry>>;
+    // 退避した項目を、配列と件数を確定した後に順に破棄する
+    class RetiredEntries
+    {
+    public:
+        ~RetiredEntries()
+        {
+            while (m_First)
+            {
+                auto entry = std::move(m_First);
+                m_First = std::move(entry->NextRetired);
+            }
+        }
+
+        void TakeAll(EntryArray& entries) noexcept
+        {
+            TakeIf(entries, [](const Entry&) noexcept { return true; });
+            entries.clear();
+        }
+
+        void TakeRemoved(EntryArray& entries) noexcept
+        {
+            TakeIf(entries, [](const Entry& entry) noexcept { return entry.bRemoved; });
+        }
+
+    private:
+        template<typename Predicate>
+        void TakeIf(EntryArray& entries, Predicate predicate) noexcept
+        {
+            EntryPtr* tail = &m_First;
+            for (auto& entry : entries)
+            {
+                if (entry && predicate(*entry))
+                {
+                    *tail = std::move(entry);
+                    tail = &(*tail)->NextRetired;
+                }
+            }
+        }
+
+        EntryPtr m_First;
+    };
 
     // 配送の深さを数え、一番外の配送の終わりに外した項目を詰める(受け手が例外を投げても走る)
     class BroadcastScope
@@ -129,7 +176,8 @@ public:
             }
             else
             {
-                m_Entries = std::move(copied);
+                // 古い受け手の破棄から入り直す前に、複製した配列と件数を確定させる
+                m_Entries.swap(copied);
                 m_RemovedCount = 0;
             }
         }
@@ -146,6 +194,7 @@ public:
     {
         if (this != &other)
         {
+            RetiredEntries doomed;
             if (IsBroadcasting())
             {
                 m_Entries.reserve(m_Entries.size() + other.GetSize());
@@ -160,10 +209,11 @@ public:
             }
             else
             {
-                m_Entries = std::move(other.m_Entries);
+                m_Entries.swap(other.m_Entries);
                 m_RemovedCount = other.m_RemovedCount;
             }
-            other.m_Entries.clear();
+            // 受け手の破棄からどちらに入り直しても、確定済みの配列と件数が見えるようにする
+            doomed.TakeAll(other.m_Entries);
             other.m_RemovedCount = 0;
         }
         return *this;
@@ -206,7 +256,9 @@ public:
             }
             return;
         }
-        m_Entries.clear();
+        // 受け手の破棄から入り直す前に、配列を空にして件数を確定させる
+        RetiredEntries doomed;
+        doomed.TakeAll(m_Entries);
         m_RemovedCount = 0;
     }
     
@@ -387,47 +439,37 @@ private:
      * @param delegate 削除するデリゲート
      *
      * 一致する項目を全部外す。配送中は印だけを付け、一番外の配送の終わりに詰める。
+     * 配送外でも印を先に付け、破棄から入り直す前に配列と件数を確定させる。
      */
     void RemoveDelegate(const DelegateType& delegate)
     {
-        if (IsBroadcasting())
+        for (const auto& entry : m_Entries)
         {
-            for (const auto& entry : m_Entries)
+            if (!entry->bRemoved && entry->Callback == delegate)
             {
-                if (!entry->bRemoved && entry->Callback == delegate)
-                {
-                    entry->bRemoved = true;
-                    ++m_RemovedCount;
-                }
+                entry->bRemoved = true;
+                ++m_RemovedCount;
             }
-            return;
         }
-        m_Entries.erase(
-            std::remove_if(
-                m_Entries.begin(),
-                m_Entries.end(),
-                [&delegate](const auto& entry) {
-                    return entry->bRemoved || entry->Callback == delegate;
-                }
-            ),
-            m_Entries.end()
-        );
-        m_RemovedCount = 0;
+        if (m_RemovedCount > 0 && !IsBroadcasting())
+        {
+            CompactRemovedEntries();
+        }
     }
 
     /**
-     * @brief 印の付いた項目を配列から詰める(一番外の配送の終わりに呼ぶ)
+     * @brief 印の付いた項目を配列から詰める
+     *
+     * 受け手の破棄から入り直す前に、配列を詰めて件数を確定させる。
      */
     void CompactRemovedEntries() const noexcept
     {
+        RetiredEntries doomed;
+        doomed.TakeRemoved(m_Entries);
         m_Entries.erase(
-            std::remove_if(
-                m_Entries.begin(),
-                m_Entries.end(),
-                [](const auto& entry) {
-                    return entry->bRemoved;
-                }
-            ),
+            std::remove_if(m_Entries.begin(), m_Entries.end(), [](const auto& entry) noexcept {
+                return !entry;
+            }),
             m_Entries.end()
         );
         m_RemovedCount = 0;
