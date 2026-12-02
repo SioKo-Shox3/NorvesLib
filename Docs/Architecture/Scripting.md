@@ -75,6 +75,8 @@ World の段 `FixedTick` に GameThreadOnly の系 `Script.FixedTick` を登録�
 束縛はそれぞれ 1 つのコンテキストを持ち、BeginPlay・Tick・FixedTick・EndPlay と再読込の EndPlay・BeginPlay で
 使い回す。呼び出しの後は `Unprepare` して関数とオブジェクトの参照を離す。同じ束縛の呼び出しの中から同じ束縛を
 呼んだとき(入れ子)だけ、一時のコンテキストを作って終わったら捨てる。コンテキストは束縛を解放するときに返す。
+スクリプト呼び出し中に `World::Spawn` などで束縛の表が変わることがある。呼び出しから戻って同じ束縛に触れるときは、
+表の番号と世代で引き直す。
 
 コンテキストには `SetLineCallback` で行のコールバックを付け、最初の行と以降 8 行ごとに時計を読む。
 `ScriptExecutionLimits::TimeBudgetMilliseconds`(既定 2 ms。仮の値。0 で無制限)の期限に達したら `Abort` する。
@@ -196,8 +198,10 @@ Core の登録後は大域の `string`・`array<T>`・`dictionary` と `float sq
 ### `EntityRef` の寿命とメソッド
 
 `EntityRef` は文脈・ハンドル番号・世代を持つ値型である。`ScriptBindingContext` はハンドル番号ごとに
-`Entity*` と世代を保持する。Entity 自身か祖先に破棄予約が立つとすぐに無効になる。World から取り除かれる
-ときは `World::NotifyEntitySubtreeRemoved` の通知で表の世代を進め、取り除いた Entity の参照を無効にする。
+`Entity*` と世代を保持する。Entity 自身か祖先に破棄予約が立つと、参照はすぐに無効になる。
+破棄、`RemoveInner` による切り離し、または木に属したままの解放で部分木が World の木から外れるときは、
+`World::UnbindEntitySubtreeRows` の先頭で除去を通知し、部分木の各 Entity のハンドルの世代を進める。
+同じ World 内で `World::ReparentEntity` により親を付け替えても、参照は有効なままである。
 参照の単位は Entity なので、ScriptComponent だけが破棄された場合は同じ Entity を参照し続けられる。
 
 | 型 | メソッドの宣言 |
@@ -229,6 +233,7 @@ Core の登録後は大域の `string`・`array<T>`・`dictionary` と `float sq
 
 `Time::dt` は通常のフレームの長さで、`FixedTickComponent` の実行中は固定ステップの長さになる。
 `Time::fixedDt` は直近の固定ステップの長さで、最初の固定ステップまでは 0。
+`ScriptRuntime::DispatchFixedTick` は、FixedTick を持つスクリプトがない場合も各固定ステップの入口でその長さを記録する。
 `Time::now` は `BeginFrameMaintenance` に渡された dt の累計で、負の値や非有限値は 0 として扱う。
 `Time::timeScale` は `TimeSystem` の `World / Unscaled` で、借用先がない場合や `Unscaled` が
 正でない場合は 1 を返す。
@@ -305,7 +310,12 @@ Core の登録後は大域の `string`・`array<T>`・`dictionary` と `float sq
 
 #### `World`
 
-`Spawn` はシーンの JSON を読み、最初のルートを Prefab としてパスごとにキャッシュする。
+`Spawn` はシーンの JSON を読み、読み込みに成功した Prefab をパスごとにキャッシュする。
+読み込みに失敗したパスは、次の `Spawn` で読み直す。指定した位置と回転は、ルートを World に追加する前に
+Prefab の上書きとして適用するため、`BeginPlay` から参照できる。
+生成したルート内で完結する `EntityRefId` は、シーンの読み込みと同じ順序で、`SpawnPrefab` が戻った後
+（`BeginPlay` の後）に、生成された参照先 Entity の新しい `ObjectId` へ張り替える。
+
 `Find` は World のルートから木を深さ優先で線形にたどり、破棄予約の部分木を飛ばして、
 名前が一致する最初の Entity を返す。`Destroy` は `MarkForDestroy` で破棄を予約する。
 
@@ -317,8 +327,8 @@ Core の登録後は大域の `string`・`array<T>`・`dictionary` と `float sq
 
 ### 既知の制限
 
-- `World::Spawn` は Prefab の木の中の Entity 参照 (`EntityRefId`) を張り替えない。公開の
-  `SceneSerializer::ReconcileWithSchema` が参照を出力する木から外すためである。
-- シーンの JSON にルートが 2 つ以上ある場合、生成対象は最初のルートだけになる。
-- 指定した位置と回転は `SpawnPrefab` の後に適用する。
-- 名前・`ObjectId` の索引は別項目で扱う。現在の `Find` は木を線形に探索する。
+- `World::Spawn` では、別のルートを指す `EntityRefId` は参照なしになる。
+- スキーマ照合で Entity または Component が除外された文書では、参照の張り替えを省略する。
+  張り替え対象となる参照が文書にあれば警告を出す。
+- シーンの JSON にルートが 2 つ以上ある場合、スキーマ照合を通った最初のルートだけを生成する。
+- `World::Find` は木を線形に探索する。
