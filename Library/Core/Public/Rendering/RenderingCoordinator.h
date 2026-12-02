@@ -280,6 +280,15 @@ namespace NorvesLib::Core::Rendering
         FramePacket* EndFrame();
 
         /**
+         * @brief パイプラインを先に作らせるため、小さな場面を画面に出さずに描く。
+         * @details 起動の初期化後か RenderWorld::WaitForRender() の後、描画スレッドが
+         *          パケットを持っていないときに GameThread から呼ぶ。描画はその場で行う。
+         * @param frameCount 描画を試みるフレーム数
+         * @return 処理が正常に終わり、1 フレーム以上描いたら true
+         */
+        bool RunWarmupFrames(uint32_t frameCount);
+
+        /**
          * @brief 次フレームの overlay パス集合を書き込み中パケットへ載せる（GameThread）
          *
          * BeginFrame で確保した書き込み中パケット(m_CurrentPacket)の OverlayPasses へ
@@ -424,7 +433,10 @@ namespace NorvesLib::Core::Rendering
         bool TryGetRenderedRayTracingState(RenderedRayTracingState& outState) const;
 
         /** @brief 次に確保するフレームパケットの番号を取得する（GameThread）。 */
-        uint64_t GetNextFramePacketNumber() const { return m_PacketManager.GetCurrentFrameNumber(); }
+        uint64_t GetNextFramePacketNumber() const
+        {
+            return m_PacketManager.GetCurrentFrameNumber() - m_WarmupPacketCount;
+        }
 #endif
 
         /**
@@ -971,6 +983,12 @@ namespace NorvesLib::Core::Rendering
         // FramePacket管理
         FramePacketManager m_PacketManager;
         FramePacket *m_CurrentPacket = nullptr;
+        uint64_t m_WarmupPacketCount = 0;
+        uint32_t m_WarmupFramesDrawn = 0;
+        bool m_bWarmupFrameInProgress = false;
+        // 静止中に設定し、GT は最初のパケットに印を付け、RT は描画の見送りをまたいで合図を保持する。
+        bool m_bWarmupEpochPending = false;
+        bool m_bWarmupHistoryResetPending = false;
 
         // MegaGeometry の差分の同期。送り手と作業用の配列は GameThread、写しは RenderThread が触る。
         // 写しのない（--mega-scene-full-sync・手で組んだ）パケットは、Scene.MegaGeometryProxies を全量として読む
