@@ -16,6 +16,7 @@
 #include "Core/Public/Rendering/AutoExposure.h"
 #include "Core/Public/Rendering/DebugDrawQueue.h"
 #include "Core/Public/Rendering/ExrImageWriter.h"
+#include "Core/Public/Rendering/PathTracingCamera.h"
 
 #include <algorithm>
 #include <cmath>
@@ -102,6 +103,8 @@ namespace Game::Debug
         }
 
         Configure({}, plan.OutputDirectory, plan.SettleRenderedFrames, plan.ViewSettleRenderedFrames, pViewSwitch);
+        // 読み込み中のフレームがなくても、最初に準備が整った描画を基準に待ち時間を数える。
+        m_Settle.RestartAfterMove(0, 0);
         m_SessionPlan = plan;
         m_SessionInfo = {sceneId, sessionPath, arguments, "raster", {}};
         m_SessionAovExport = Rendering::MakeCaptureSessionAovExportOptions(plan);
@@ -155,8 +158,7 @@ namespace Game::Debug
     bool MultiViewCapture::IsFreezingSimulation() const
     {
 #if NORVES_BUILD_DEVELOPMENT
-        return IsSessionEnabled() && m_bSessionRequested &&
-               m_Phase != Phase::WaitingSwitch && m_Phase != Phase::Done && m_Phase != Phase::Failed;
+        return IsSessionEnabled() && m_bSessionRequested && m_Phase != Phase::Done && m_Phase != Phase::Failed;
 #else
         return false;
 #endif
@@ -533,7 +535,9 @@ namespace Game::Debug
         if (m_SessionStageIndex == 0)
         {
             const auto& frame = m_SessionPlan.Frames[m_ViewIndex];
-            const auto& camera = renderWorld.GetRenderingCoordinator().GetMainCamera();
+            auto camera = renderWorld.GetRenderingCoordinator().GetMainCamera();
+            camera.AspectRatio = static_cast<float>(m_SessionPlan.Width) / static_cast<float>(m_SessionPlan.Height);
+            Rendering::ResolveCameraLens(camera, camera.AspectRatio);
             m_SessionRecord = {
                 .Frame = frame.Frame,
                 .Stem = Rendering::FormatCaptureSessionFrameStem(frame.Frame),
@@ -586,6 +590,20 @@ namespace Game::Debug
                       aov.Geometry.Width, aov.Geometry.Height, plan.Width, plan.Height);
             Fail("resolution_mismatch");
             return false;
+        }
+
+        if (aov.bValid && aov.Camera.bValid)
+        {
+            // AOV が持つ、そのフレームの描画に使われたカメラの値を記録する。
+            const auto& camera = aov.Camera;
+            std::copy_n(camera.Position, 3, record.Position);
+            std::copy_n(camera.Forward, 3, record.Forward);
+            std::copy_n(camera.Up, 3, record.Up);
+            std::copy_n(camera.Right, 3, record.Right);
+            record.FieldOfViewDegrees = camera.VerticalFieldOfViewDegrees;
+            record.AspectRatio = camera.AspectRatio;
+            record.NearPlane = camera.NearPlane;
+            record.FarPlane = camera.FarPlane;
         }
 
         record.Width = width;
