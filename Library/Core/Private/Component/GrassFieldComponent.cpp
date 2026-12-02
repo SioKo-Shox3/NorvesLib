@@ -169,6 +169,7 @@ namespace NorvesLib::Core::Component
             return;
         }
         m_RegisteredEngine = engine;
+        m_RegisteredFieldPath = fieldPath;
         vegetation.PublishRenderData(engine->GetRenderWorld());
         LOG_INFO("GRASS_FIELD_COMPONENT_REGISTERED path=%s chunks=%u species=%u ground=%s 草原を登録しました",
                  fieldPath.c_str(), m_Field->GetChunkCount(), m_Field->GetSpeciesTable().GetCount(),
@@ -180,12 +181,17 @@ namespace NorvesLib::Core::Component
         if (m_RegisteredEngine && m_Field)
         {
             auto& vegetation = m_RegisteredEngine->GetVegetation();
-            vegetation.UnregisterGrassField(m_Field.get());
+            const bool bUnregistered = vegetation.UnregisterGrassField(m_Field.get());
             vegetation.PublishRenderData(m_RegisteredEngine->GetRenderWorld());
-            LOG_INFO("GRASS_FIELD_COMPONENT_UNREGISTERED path=%s chunks=%u 草原の登録を解除しました",
-                     GetCookedFieldPath().c_str(), m_Field->GetChunkCount());
+            // 先にほかから解除されていたときは、ここで解除したことにしない。
+            if (bUnregistered)
+            {
+                LOG_INFO("GRASS_FIELD_COMPONENT_UNREGISTERED path=%s chunks=%u 草原の登録を解除しました",
+                         m_RegisteredFieldPath.c_str(), m_Field->GetChunkCount());
+            }
         }
         m_RegisteredEngine = nullptr;
+        m_RegisteredFieldPath.clear();
         m_Field.reset();
         m_GroundSource.reset();
         Component::EndPlay();
