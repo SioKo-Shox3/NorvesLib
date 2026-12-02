@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Container/String.h"
+#include "Environment/EnvironmentDataLocation.h"
 #include "Rendering/EnvironmentParameters.h"
 #include "Rendering/SkyAtmosphere.h"
 #include "Rendering/VolumetricFog.h"
@@ -175,6 +176,11 @@ namespace NorvesLib::Core::Environment
     /// 指定した根からの相対パスで名前のプリセットを読む。根が空なら作業ディレクトリを使う。
     bool LoadEnvironmentPreset(const Container::String& rootDirectory, const Container::String& name,
                                EnvironmentTarget& outTarget, Container::String* pOutError = nullptr);
+
+    /// 置き場の Assets/Data/Environment/<name>.env.json を読む。選んだ資産のルートから読むときは
+    /// EnvironmentDataLocation::FromRuntimePaths を渡す。
+    bool LoadEnvironmentPresetFrom(const EnvironmentDataLocation& location, const Container::String& name,
+                                   EnvironmentTarget& outTarget, Container::String* pOutError = nullptr);
 
     /// 全欄に同じ遷移時間と進み方を設定する。
     void SetEnvironmentTargetDuration(EnvironmentTarget& target, float seconds, ETransitionCurve curve);

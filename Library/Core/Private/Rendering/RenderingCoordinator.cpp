@@ -2856,9 +2856,16 @@ namespace NorvesLib::Core::Rendering
         // ========================================
         // 6. ShaderManagerの初期化
         // ========================================
-        if (!m_ShaderManager.Initialize(m_Device.get(), NORVES_SHADER_DIR))
+        const Container::String& shaderRoot = NorvesLib::Core::GEngine.GetRuntimePaths().GetShaderRoot();
+        if (shaderRoot.empty())
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Failed to initialize ShaderManager");
+            NORVES_LOG_ERROR("RenderingCoordinator",
+                             "シェーダーのルートが決まりません。--shader-root か実行ファイルの隣の Shaders が要ります");
+            return false;
+        }
+        if (!m_ShaderManager.Initialize(m_Device.get(), shaderRoot))
+        {
+            NORVES_LOG_ERROR("RenderingCoordinator", "ShaderManager を初期化できません");
             return false;
         }
 
