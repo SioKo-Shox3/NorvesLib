@@ -703,6 +703,24 @@ namespace NorvesLib::Core::Rendering
         /** @brief 前のフレームの HZB の契約が合い、構築済みかを判定する */
         static bool CanUsePreviousHiZ(MegaPrevHiZStatus status, bool bPreviousHiZBuilt);
 
+        /** @brief GPU の描画順の行ごとに元のオブジェクト ID を集める。空行は有効フラグを 0 にする。 */
+        void CollectSceneRowObjectIds(Container::VariableArray<uint64_t>& outObjectIds,
+                                      Container::VariableArray<uint8_t>& outValid) const
+        {
+            const size_t rowCount = m_SceneTables.Drawables.size();
+            outObjectIds.assign(rowCount, 0u);
+            outValid.assign(rowCount, 0u);
+            for (size_t row = 0; row < rowCount; ++row)
+            {
+                const size_t index = m_SceneTables.Drawables[row].InstanceIndex;
+                if (index != UINT32_MAX && index < m_Instances.size())
+                {
+                    outObjectIds[row] = m_Instances[index].ObjectId;
+                    outValid[row] = 1u;
+                }
+            }
+        }
+
     private:
         /** @brief カリング用ユニフォームデータ（Common/MegaGeometryCull.glsl の CullUniforms と一致。VSM の投影物のカリングと同じ構造を使う） */
         using CullUniformData = MegaGeometry::CullUniformData;
