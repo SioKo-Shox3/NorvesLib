@@ -1,5 +1,5 @@
-﻿# 指定のシーンの撮影セッションを Game.exe で実行し、manifest と画像の個数・寸法・EXR チャンネルを検査する。
-# -OutDir を指定するとセッションの output を差し替える。相対の出力先はリポジトリの根を基準にする。
+﻿# 指定のシーンの撮影セッションを Game.exe で実行し、manifest の各項目と画像の名前・寸法・EXR チャンネルを検査する。
+# -OutDir を指定するとセッションの output を差し替える。相対の出力先はリポジトリの根を基準に解決し、Game には絶対パスで渡す。
 # -GameArgs は先頭の -- を省き、カンマ区切りか配列で渡す。値の中のカンマは次が引数名の形のときだけ区切る。
 # -SkipLaunch は既存の出力を検査する。合格したときは manifest に現在のコミットを記録する。
 
@@ -44,6 +44,12 @@ function Get-ExportFiles([string]$Root)
     {
         Get-ChildItem -LiteralPath $Root -File -Force | Where-Object { $_.Name -cmatch $exportName }
     }
+}
+
+function New-ExpectedExport([string]$Pass, [string]$Suffix, [string]$Channel = '', [string[]]$ExrChannels = @())
+{
+    if ($Channel -cne '') { $ExrChannels += $Channel }
+    return [pscustomobject]@{ Pass = $Pass; Suffix = $Suffix; Channel = $Channel; ExrChannels = $ExrChannels }
 }
 
 function Invoke-Capture([string]$GamePath, [string[]]$Arguments, [string]$OutputRoot)
@@ -275,7 +281,12 @@ try
                 if ($null -eq $firstFrame) { $firstFrame = [long]$key.frame }
                 $previousFrame = $key.frame
             }
-            if ($null -ne $firstFrame) { $expectedFrameCount = [long]$previousFrame - $firstFrame + 1 }
+            if ($null -ne $firstFrame)
+            {
+                $expectedFrameCount = [long]$previousFrame - $firstFrame + 1
+                # Game が読み込める camera_path のフレーム数を上限にする。
+                if ($expectedFrameCount -gt 100000) { throw 'セッションの camera_path は 100000 フレーム以内にしてください。' }
+            }
         }
     }
     elseif ($definition.camera -is [array])
@@ -291,34 +302,61 @@ try
     }
     if ($expectedFrameCount -eq 0) { $failures.Add('セッションの camera に視点名の列か camera_path.frames が必要です。') }
 
-    # 同じ EXR に書くパスは一つのファイルにまとめ、必要なチャンネルを足す。
-    $suffixChannels = @{}
+    $arguments = @("--scene=$Scene", "--capture-session=$sessionPath", '--window-background', "--capture-session-output=$outRoot")
+    foreach ($gameArgument in $GameArgs)
+    {
+        foreach ($part in ($gameArgument -split ',(?=[A-Za-z][A-Za-z0-9-]*(?:=|,|$))'))
+        {
+            $trimmed = $part.Trim().TrimStart('-')
+            if ($trimmed -ne '') { $arguments += "--$trimmed" }
+        }
+    }
+    $expectedRenderer = if ($arguments -ccontains '--renderer=path-tracing') { 'path-tracing' } else { 'raster' }
+    $expectedDebugOutput = ''
+    foreach ($argument in $arguments)
+    {
+        if ($argument -cmatch '^--path-tracing-debug-output=(.*)$')
+        {
+            $expectedDebugOutput = if ($Matches[1] -cin @('hit-distance', 'shading-normal')) { $Matches[1] } else { '' }
+        }
+    }
+
     if ($definition.passes -isnot [array] -or $definition.passes.Count -eq 0)
     {
         $failures.Add('セッションの passes に書き出すパスが必要です。')
     }
-    foreach ($pass in $definition.passes)
-    {
-        switch -CaseSensitive ($pass)
+    $expectedEntries = @(
+        foreach ($pass in $definition.passes)
         {
-            'color' { $suffixChannels['color.png'] = @() }
-            'depth_z'
+            switch -CaseSensitive ($pass)
             {
-                $suffixChannels['depth.exr'] += @('Z')
-                $suffixChannels['depth16.png'] = @()
-                $suffixChannels['depth8.png'] = @()
+                'color' { New-ExpectedExport 'color' 'color.png' }
+                'depth_z'
+                {
+                    New-ExpectedExport 'depth_z' 'depth.exr' 'Z'
+                    New-ExpectedExport 'depth_z' 'depth16.png'
+                    New-ExpectedExport 'depth_z' 'depth8.png'
+                }
+                'depth_dist' { New-ExpectedExport 'depth_dist' 'depth.exr' 'distance' }
+                'mask' { New-ExpectedExport 'mask' 'depth.exr' 'mask' }
+                'normal_view'
+                {
+                    New-ExpectedExport 'normal_view' 'normal.exr' -ExrChannels @('R', 'G', 'B')
+                    New-ExpectedExport 'normal_view' 'normal8.png'
+                }
+                'object_id' { $failures.Add('セッションの object_id は未対応です。') }
+                default { $failures.Add("セッションのパス '$pass' は未対応です。") }
             }
-            'depth_dist' { $suffixChannels['depth.exr'] += @('distance') }
-            'mask' { $suffixChannels['depth.exr'] += @('mask') }
-            'normal_view'
-            {
-                $suffixChannels['normal.exr'] = @('R', 'G', 'B')
-                $suffixChannels['normal8.png'] = @()
-            }
-            'object_id' { $failures.Add('セッションの object_id は未対応です。') }
-            default { $failures.Add("セッションのパス '$pass' は未対応です。") }
         }
-    }
+        if ($expectedRenderer -ceq 'path-tracing')
+        {
+            switch -CaseSensitive ($expectedDebugOutput)
+            {
+                'hit-distance' { New-ExpectedExport 'pt_distance' 'pt_distance.exr' 'distance' }
+                'shading-normal' { New-ExpectedExport 'pt_normal' 'pt_normal.exr' -ExrChannels @('R', 'G', 'B') }
+            }
+        }
+    )
 
     if (-not $SkipLaunch -and $failures.Count -eq 0)
     {
@@ -331,16 +369,6 @@ try
         }
         if ([IO.File]::Exists($manifestPath)) { Remove-Item -LiteralPath $manifestPath -Force }
 
-        $arguments = @("--scene=$Scene", "--capture-session=$sessionPath", '--window-background')
-        if ($outputOverride) { $arguments += "--capture-session-output=$outRoot" }
-        foreach ($gameArgument in $GameArgs)
-        {
-            foreach ($part in ($gameArgument -split ',(?=[A-Za-z][A-Za-z0-9-]*(?:=|,|$))'))
-            {
-                $trimmed = $part.Trim().TrimStart('-')
-                if ($trimmed -ne '') { $arguments += "--$trimmed" }
-            }
-        }
         Invoke-Capture $gamePath $arguments $outRoot
     }
 
@@ -356,18 +384,18 @@ try
     }
 
     $frames = @()
-    $expectedFiles = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
-    $listedFiles = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $frameNumbers = [Collections.Generic.HashSet[long]]::new()
     if ($null -ne $manifest)
     {
-        if ($manifest.renderer -ceq 'path-tracing')
+        if ($manifest.renderer -isnot [string] -or $manifest.renderer -cne $expectedRenderer)
         {
-            switch -CaseSensitive ($manifest.pathTracing.debugOutput)
-            {
-                'hit-distance' { $suffixChannels['pt_distance.exr'] = @() }
-                'shading-normal' { $suffixChannels['pt_normal.exr'] = @() }
-            }
+            $failures.Add("manifest の renderer が一致しません（'$($manifest.renderer)'、期待 '$expectedRenderer'）。")
+        }
+        $debugProperty = if ($null -ne $manifest.pathTracing) { $manifest.pathTracing.PSObject.Properties['debugOutput'] }
+        $debugOutput = $debugProperty.Value
+        if (($null -ne $debugProperty -and $debugOutput -isnot [string]) -or [string]$debugOutput -cne $expectedDebugOutput)
+        {
+            $failures.Add("manifest の pathTracing.debugOutput が一致しません（'$debugOutput'、期待 '$expectedDebugOutput'）。")
         }
         if ($manifest.frames -is [array])
         {
@@ -392,6 +420,7 @@ try
     {
         $frame = $frames[$index]
         $label = "frames[$index]"
+        $expectedFrameEntries = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
         if (-not (Test-JsonInteger $frame.frame) -or $frame.frame -lt 0 -or $frame.frame -gt [uint32]::MaxValue)
         {
             $failures.Add("$label の frame が非負整数ではありません。")
@@ -409,9 +438,13 @@ try
             {
                 $failures.Add("$label の frame $number が camera_path のフレーム列に一致しません。")
             }
-            foreach ($suffix in $suffixChannels.Keys)
+            if ($null -eq $cameraPath -and $number -ge $expectedFrameCount)
             {
-                $expectedFiles["$stem.$suffix"] = $suffixChannels[$suffix]
+                $failures.Add("$label の frame $number がセッションの視点番号の範囲外です。")
+            }
+            foreach ($entry in $expectedEntries)
+            {
+                $expectedFrameEntries["$stem.$($entry.Suffix)|$($entry.Pass)"] = $entry
             }
         }
         if ($hasResolution -and (-not (Test-JsonInteger $frame.width) -or -not (Test-JsonInteger $frame.height) -or
@@ -424,45 +457,102 @@ try
             $failures.Add("$label の files が配列ではありません。")
             continue
         }
+        $seenEntries = [Collections.Generic.HashSet[Tuple[string, string, bool, string]]]::new()
+        $seenPairs = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         foreach ($entry in $frame.files)
         {
+            if ($entry -isnot [pscustomobject])
+            {
+                $failures.Add("$label の files にオブジェクト以外の項目があります。")
+                continue
+            }
             $file = $entry.file
-            if ($file -isnot [string] -or [string]::IsNullOrWhiteSpace($file) -or
+            $pass = $entry.pass
+            if ($entry.PSObject.Properties['file'].Name -cne 'file' -or $file -isnot [string] -or [string]::IsNullOrWhiteSpace($file) -or
                 $file.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0 -or $file -in @('.', '..'))
             {
                 $failures.Add("$label の files に不正なファイル名 '$file' があります。")
                 continue
             }
-            [void]$listedFiles.Add($file)
+            if ($entry.PSObject.Properties['pass'].Name -cne 'pass' -or $pass -isnot [string] -or [string]::IsNullOrWhiteSpace($pass))
+            {
+                $failures.Add("$label の files に不正なパス名 '$pass' があります（$file）。")
+                continue
+            }
+
+            $key = "$file|$pass"
+            $channelProperty = $entry.PSObject.Properties['channel']
+            $actualChannel = $channelProperty.Value
+            $channelLabel = if ($null -eq $channelProperty) { 'キーなし' } else { "'$actualChannel'" }
+            $tuple = [Tuple[string, string, bool, string]]::new($pass, $file, ($null -ne $channelProperty), [string]$actualChannel)
+            if (($null -eq $channelProperty -or $actualChannel -is [string]) -and -not $seenEntries.Add($tuple))
+            {
+                $failures.Add("$label の files に重複した項目があります（pass=$pass、file=$file、channel=$channelLabel）。")
+                continue
+            }
+            if (-not $expectedFrameEntries.ContainsKey($key))
+            {
+                $failures.Add("$label の files に余分な項目があります（pass=$pass、file=$file、channel=$channelLabel）。")
+                continue
+            }
+            [void]$seenPairs.Add($key)
+            $expectedChannel = $expectedFrameEntries[$key].Channel
+            if ($expectedChannel -ceq '')
+            {
+                if ($null -ne $channelProperty)
+                {
+                    $failures.Add("$label の files の channel が一致しません（pass=$pass、file=$file、実際 $channelLabel、期待 キーなし）。")
+                }
+            }
+            elseif ($channelProperty.Name -cne 'channel' -or $actualChannel -isnot [string] -or $actualChannel -cne $expectedChannel)
+            {
+                $failures.Add("$label の files の channel が一致しません（pass=$pass、file=$file、実際 $channelLabel、期待 '$expectedChannel'）。")
+            }
+        }
+        foreach ($key in $expectedFrameEntries.Keys)
+        {
+            if (-not $seenPairs.Contains($key))
+            {
+                $expectedFile, $expectedPass = $key.Split('|')
+                $failures.Add("$label の files に必要な項目がありません（pass=$expectedPass、file=$expectedFile）。")
+            }
+        }
+    }
+
+    # 同じ EXR に書くパスが要求するチャンネルをファイルごとにまとめる。
+    $suffixChannels = @{}
+    foreach ($entry in $expectedEntries)
+    {
+        $suffixChannels[$entry.Suffix] += $entry.ExrChannels
+    }
+    $expectedFiles = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+    for ($index = 0; $index -lt $expectedFrameCount; $index++)
+    {
+        $stem = '{0:D4}' -f ([long]$firstFrame + $index)
+        foreach ($suffix in $suffixChannels.Keys)
+        {
+            $expectedFiles["$stem.$suffix"] = $suffixChannels[$suffix]
         }
     }
 
     $exportFiles = @(Get-ExportFiles $outRoot)
-    $expectedFileCount = $expectedFrameCount * $suffixChannels.Count
-    if ($exportFiles.Count -ne $expectedFileCount)
-    {
-        $failures.Add("書き出しファイル数が一致しません（$($exportFiles.Count)、期待 $expectedFileCount）。")
-    }
-    $filesToCheck = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-    $filesToCheck.UnionWith($expectedFiles.Keys)
-    $filesToCheck.UnionWith($listedFiles)
+    $exportedNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($file in $exportFiles)
     {
-        if ($null -ne $manifest -and -not $expectedFiles.ContainsKey($file.Name))
+        [void]$exportedNames.Add($file.Name)
+        if (-not $expectedFiles.ContainsKey($file.Name))
         {
             $failures.Add("余分な書き出しファイルがあります（$($file.Name)）。")
         }
-        [void]$filesToCheck.Add($file.Name)
     }
-    foreach ($file in $filesToCheck)
+    foreach ($file in $expectedFiles.Keys)
     {
-        $path = Join-Path $outRoot $file
-        if (-not [IO.File]::Exists($path))
+        if (-not $exportedNames.Contains($file))
         {
             $failures.Add("書き出しファイルがありません（$file）。")
             continue
         }
-        if ([IO.Path]::GetExtension($file) -notin @('.png', '.exr')) { continue }
+        $path = Join-Path $outRoot $file
         try
         {
             $header = Read-ImageHeader $path
