@@ -3,6 +3,7 @@
 #include "Component/ScriptComponent.h"
 #include "Debug/Stats.h"
 #include "Logging/LogMacros.h"
+#include "Module/IModule.h"
 #include "Object/Entity.h"
 #include "Scripting/AngelScriptBindingRegistry.h"
 #include "Scripting/AngelScriptEngineOwner.h"
@@ -253,7 +254,8 @@ namespace NorvesLib::Core
             m_bOwnerThreadCaptured = false;
             m_OwnerThreadId = {};
             m_BindingContext.SetWorld(nullptr);
-            m_BindingContext.SetEnvironment(nullptr);
+            m_BindingContext.SetServices({});
+            m_BindingContext.ResetTime();
         }
 
         EScriptRuntimeResult Cleanup()
@@ -1237,6 +1239,11 @@ namespace NorvesLib::Core
 
     EScriptRuntimeResult ScriptRuntime::Initialize(World& world, Environment::EnvironmentSystem* environment)
     {
+        return Initialize(world, ScriptRuntimeServices{.Environment = environment});
+    }
+
+    EScriptRuntimeResult ScriptRuntime::Initialize(World& world, const ScriptRuntimeServices& services)
+    {
         if (m_Impl->m_bOwnerThreadCaptured && !m_Impl->IsOwnerThread())
         {
             m_Impl->SetResult(EScriptRuntimeResult::WrongThread);
@@ -1297,7 +1304,8 @@ namespace NorvesLib::Core
                 return failInitialization();
             }
             m_Impl->m_BindingContext.SetWorld(&world);
-            m_Impl->m_BindingContext.SetEnvironment(environment);
+            m_Impl->m_BindingContext.SetServices(services);
+            m_Impl->m_BindingContext.ResetTime();
             m_Impl->m_bInitialized = true;
             m_Impl->SetResult(EScriptRuntimeResult::Success);
             return EScriptRuntimeResult::Success;
@@ -1318,6 +1326,49 @@ namespace NorvesLib::Core
             {
                 m_Impl->ClearLifecycleState();
             }
+            m_Impl->SetResult(EScriptRuntimeResult::ExecutionFailed);
+            return EScriptRuntimeResult::ExecutionFailed;
+        }
+    }
+
+    EScriptRuntimeResult ScriptRuntime::RegisterModuleBindings(Module::IModule& module)
+    {
+        if (m_Impl->m_bOwnerThreadCaptured && !m_Impl->IsOwnerThread())
+        {
+            m_Impl->SetResult(EScriptRuntimeResult::WrongThread);
+            return EScriptRuntimeResult::WrongThread;
+        }
+        try
+        {
+            if (!m_Impl->m_bInitialized)
+            {
+                m_Impl->SetResult(EScriptRuntimeResult::NotInitialized);
+                return EScriptRuntimeResult::NotInitialized;
+            }
+
+            const char* name = module.GetName();
+            if (name == nullptr)
+            {
+                name = "";
+            }
+            asIScriptEngine* engine = m_Impl->m_EngineOwner.GetEngine();
+            Scripting::AngelScriptBindingRegistry registry(*engine, name);
+            module.RegisterScriptBindings(registry);
+
+            const uint32_t failureCount = registry.GetFailureCount();
+            if (failureCount > 0)
+            {
+                NORVES_LOG_ERROR("Scripting", "モジュール「%s」のスクリプト束縛を登録できませんでした（失敗件数 %u）",
+                                 name, failureCount);
+                m_Impl->SetResult(EScriptRuntimeResult::BindFailed);
+                return EScriptRuntimeResult::BindFailed;
+            }
+
+            m_Impl->SetResult(EScriptRuntimeResult::Success);
+            return EScriptRuntimeResult::Success;
+        }
+        catch (...)
+        {
             m_Impl->SetResult(EScriptRuntimeResult::ExecutionFailed);
             return EScriptRuntimeResult::ExecutionFailed;
         }
@@ -1359,6 +1410,7 @@ namespace NorvesLib::Core
                 return EScriptRuntimeResult::NotInitialized;
             }
 
+            m_Impl->m_BindingContext.BeginFrame(deltaSeconds);
             if (m_Impl->m_BindingStorage == nullptr)
             {
                 m_Impl->SetResult(EScriptRuntimeResult::Success);
@@ -1821,6 +1873,7 @@ namespace NorvesLib::Core
                 return EScriptRuntimeResult::InvalidHandle;
             }
 
+            m_Impl->m_BindingContext.SetFrameDeltaSeconds(deltaSeconds);
             const EScriptRuntimeResult result = m_Impl->Invoke(handle.SlotIndex, slot->Tick, deltaSeconds, true);
             m_Impl->SetResult(result);
             return result;
@@ -1855,8 +1908,11 @@ namespace NorvesLib::Core
                 return EScriptRuntimeResult::Success;
             }
 
-            const EScriptRuntimeResult result =
-                m_Impl->Invoke(handle.SlotIndex, slot->FixedTick, fixedDeltaSeconds, true);
+            EScriptRuntimeResult result;
+            {
+                Scripting::ScriptFixedStepScope fixedStep(m_Impl->m_BindingContext, fixedDeltaSeconds);
+                result = m_Impl->Invoke(handle.SlotIndex, slot->FixedTick, fixedDeltaSeconds, true);
+            }
             m_Impl->SetResult(result);
             return result;
         }

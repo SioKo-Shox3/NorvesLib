@@ -1,16 +1,23 @@
-﻿// 束縛で使う World・気象・Entity の参照を解決し、実行中の文脈を取得できるようにする。
+﻿// 束縛で使うサービスと時間を保持し、実行中の文脈から World や Entity の参照を解決する。
 #include "Scripting/Bindings/ScriptBindingContext.h"
 
+#include "Engine/TimeSystem.h"
 #include "Object/Entity.h"
 #include "Object/World.h"
 
 #include <angelscript.h>
+#include <cmath>
 
 namespace NorvesLib::Core::Scripting
 {
     namespace
     {
         constexpr asPWORD kScriptBindingContextUserDataType = 0x4E534243u;
+
+        float SanitizeDeltaSeconds(float deltaSeconds)
+        {
+            return std::isfinite(deltaSeconds) && deltaSeconds >= 0.0f ? deltaSeconds : 0.0f;
+        }
 
         uint32_t AdvanceGeneration(uint32_t generation)
         {
@@ -51,12 +58,106 @@ namespace NorvesLib::Core::Scripting
 
     void ScriptBindingContext::SetEnvironment(Environment::EnvironmentSystem* environment)
     {
-        m_Environment = environment;
+        m_Services.Environment = environment;
     }
 
     Environment::EnvironmentSystem* ScriptBindingContext::GetEnvironment() const
     {
-        return m_Environment;
+        return m_Services.Environment;
+    }
+
+    void ScriptBindingContext::SetServices(const ScriptRuntimeServices& services)
+    {
+        m_Services = services;
+    }
+
+    NorvesLib::Random::RandomStreamRegistry* ScriptBindingContext::GetRandomStreams() const
+    {
+        return m_Services.RandomStreams;
+    }
+
+    Input::InputSystem* ScriptBindingContext::GetInputSystem() const
+    {
+        return m_Services.InputSystem;
+    }
+
+    Input::InputMapper* ScriptBindingContext::GetInputMapper() const
+    {
+        return m_Services.InputMapper;
+    }
+
+    Scene::SceneQuery* ScriptBindingContext::GetSceneQuery() const
+    {
+        return m_Services.SceneQuery;
+    }
+
+    Engine::TimeSystem* ScriptBindingContext::GetTimeSystem() const
+    {
+        return m_Services.TimeSystem;
+    }
+
+    void ScriptBindingContext::BeginFrame(float deltaSeconds)
+    {
+        SetFrameDeltaSeconds(deltaSeconds);
+        m_NowSeconds += m_FrameDeltaSeconds;
+    }
+
+    void ScriptBindingContext::SetFrameDeltaSeconds(float deltaSeconds)
+    {
+        m_FrameDeltaSeconds = SanitizeDeltaSeconds(deltaSeconds);
+    }
+
+    void ScriptBindingContext::EnterFixedStep(float fixedDeltaSeconds)
+    {
+        m_FixedDeltaSeconds = SanitizeDeltaSeconds(fixedDeltaSeconds);
+        ++m_FixedStepDepth;
+    }
+
+    void ScriptBindingContext::LeaveFixedStep()
+    {
+        if (m_FixedStepDepth > 0)
+        {
+            --m_FixedStepDepth;
+        }
+    }
+
+    bool ScriptBindingContext::IsInFixedStep() const
+    {
+        return m_FixedStepDepth > 0;
+    }
+
+    float ScriptBindingContext::GetDeltaSeconds() const
+    {
+        return IsInFixedStep() ? m_FixedDeltaSeconds : m_FrameDeltaSeconds;
+    }
+
+    float ScriptBindingContext::GetFixedDeltaSeconds() const
+    {
+        return m_FixedDeltaSeconds;
+    }
+
+    double ScriptBindingContext::GetNowSeconds() const
+    {
+        return m_NowSeconds;
+    }
+
+    float ScriptBindingContext::GetTimeScale() const
+    {
+        if (m_Services.TimeSystem == nullptr)
+        {
+            return 1.0f;
+        }
+
+        const Engine::FrameTimes& frameTimes = m_Services.TimeSystem->GetFrameTimes();
+        return frameTimes.Unscaled > 0.0f ? frameTimes.World / frameTimes.Unscaled : 1.0f;
+    }
+
+    void ScriptBindingContext::ResetTime()
+    {
+        m_FrameDeltaSeconds = 0.0f;
+        m_FixedDeltaSeconds = 0.0f;
+        m_NowSeconds = 0.0;
+        m_FixedStepDepth = 0;
     }
 
     ScriptEntityRef ScriptBindingContext::MakeEntityRef(Entity* entity)
