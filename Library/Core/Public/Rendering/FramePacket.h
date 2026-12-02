@@ -430,6 +430,9 @@ namespace NorvesLib::Core::Rendering
         /** @brief DrawCommand とインポスターの束が参照する GPU シーンインスタンスデータ */
         Container::VariableArray<GPUSceneInstanceData> InstanceData;
 
+        /** @brief InstanceData と同じ並びの、各インスタンスの元の物の ObjectId。分からない物は 0。撮影の物の ID に使う。 */
+        Container::VariableArray<uint64_t> InstanceObjectIds;
+
         /** @brief 各ビューのインポスターの束を連結したスナップショット */
         Container::VariableArray<ImpostorBatch> ImpostorBatches;
 
@@ -535,6 +538,7 @@ namespace NorvesLib::Core::Rendering
             WorldFieldPuddleSources.clear();
             TransparentCommandRange = CommandRange{};
             InstanceData.clear();
+            InstanceObjectIds.clear();
             ImpostorBatches.clear();
             ImpostorShadowCasters.clear();
             ImpostorShadowAtlases.clear();

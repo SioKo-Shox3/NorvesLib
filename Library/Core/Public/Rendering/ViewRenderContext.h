@@ -908,6 +908,9 @@ namespace NorvesLib::Core::Rendering
         /** @brief FramePacket::InstanceData（DrawCommand とインポスターの束が参照する CPU 側の値） */
         const Container::VariableArray<GPUSceneInstanceData>* SnapshotInstanceData = nullptr;
 
+        /** @brief FramePacket の ObjectId 配列。添字は SnapshotInstanceData と同じ FirstInstance + i。 */
+        const Container::VariableArray<uint64_t>* SnapshotInstanceObjectIds = nullptr;
+
         /** @brief FramePacket が所有するインポスターの束 */
         const Container::VariableArray<ImpostorBatch>* SnapshotImpostorBatches = nullptr;
 

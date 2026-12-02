@@ -573,6 +573,7 @@ namespace NorvesLib::Core::Rendering
          * @brief GPUシーンインスタンスデータを取得
          */
         const Container::VariableArray<GPUSceneInstanceData> &GetInstanceData() const { return m_InstanceData; }
+        const Container::VariableArray<uint64_t>& GetInstanceObjectIds() const { return m_InstanceObjectIds; }
 
         /** @brief 可視インポスターの束を取得 */
         const Container::VariableArray<ImpostorBatch> &GetImpostorBatches() const { return m_ImpostorBatches; }
@@ -792,6 +793,7 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<DrawCommand> m_OpaqueCommands;
         Container::VariableArray<DrawCommand> m_TransparentCommands;
         Container::VariableArray<GPUSceneInstanceData> m_InstanceData;
+        Container::VariableArray<uint64_t> m_InstanceObjectIds;
         Container::VariableArray<ImpostorBatch> m_ImpostorBatches;
         Container::VariableArray<ImpostorShadowCaster> m_ImpostorShadowCasters;
         Container::VariableArray<ImpostorShadowAtlas> m_ImpostorShadowAtlases;

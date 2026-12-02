@@ -354,6 +354,7 @@ namespace NorvesLib::Core::Rendering
         m_OpaqueCommands.clear();
         m_TransparentCommands.clear();
         m_InstanceData.clear();
+        m_InstanceObjectIds.clear();
         m_ImpostorBatches.clear();
 
         // Batcherをクリア
@@ -2785,6 +2786,7 @@ namespace NorvesLib::Core::Rendering
             FillWorldBoardInstanceData(*proxy, instanceData);
             const uint32_t instanceIndex = static_cast<uint32_t>(m_InstanceData.size());
             m_InstanceData.push_back(instanceData);
+            m_InstanceObjectIds.push_back(0);
 
             DrawCommand command = DrawCommand::CreateDraw();
             command.Type = DrawCommandType::DrawInstanced;
@@ -2849,6 +2851,7 @@ namespace NorvesLib::Core::Rendering
             GPUSceneInstanceData instanceData;
             FillWorldBoardInstanceData(*proxy, instanceData);
             m_InstanceData.push_back(instanceData);
+            m_InstanceObjectIds.push_back(0);
             ++m_ImpostorBatches.back().InstanceCount;
         }
     }
@@ -3003,6 +3006,7 @@ namespace NorvesLib::Core::Rendering
             const Math::Vector3 center(item.CenterX, item.CenterY, item.CenterZ);
             FillLayerImpostorInstanceData(*item.Proxy, desc, center, item.HalfSize, item.CrossfadeValue, instanceData);
             m_InstanceData.push_back(instanceData);
+            m_InstanceObjectIds.push_back(0);
             ++m_ImpostorBatches.back().InstanceCount;
         }
     }
@@ -3013,6 +3017,7 @@ namespace NorvesLib::Core::Rendering
         m_OpaqueCommands.clear();
         m_TransparentCommands.clear();
         m_InstanceData.clear();
+        m_InstanceObjectIds.clear();
         m_ImpostorBatches.clear();
         m_ImpostorShadowCasters.clear();
         m_ImpostorShadowAtlases.clear();
@@ -3021,7 +3026,8 @@ namespace NorvesLib::Core::Rendering
         m_Batcher.GenerateDrawCommands(m_DrawCommands,
                                        m_InstanceData,
                                        m_bEnableInstancing,
-                                       m_MinInstanceCount);
+                                       m_MinInstanceCount,
+                                       &m_InstanceObjectIds);
 
         for (const MeshProxy* proxy : m_LODCrossfadeProxies)
         {
@@ -3036,6 +3042,7 @@ namespace NorvesLib::Core::Rendering
             {
                 instance.NormalMatrix[3] = proxy->LODCrossfadeValue;
                 m_InstanceData.push_back(instance);
+                m_InstanceObjectIds.push_back(proxy->ObjectId);
             }
             for (DrawCommand cmd : m_LODCrossfadeCommands)
             {
