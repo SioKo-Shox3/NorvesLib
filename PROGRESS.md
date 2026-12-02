@@ -14698,3 +14698,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `ls Test` が「No such file or directory」、`git log -- Test/Core/Asset/SingleAssetCookServiceTest.cpp` の最新が 35bd3391c（48 行の削除）。ソースを変えていないのでビルドは回していない。
 - Next: G2-S6-ASSET-SET-P3（`windows-assetcook.yml` の手動起動での確かめ）の前提のうち、この項目の分は済んだ。
 - Notes: なし。
+
+## G2-S6-ASSET-SET-P7（2026-12-02、run 20261202-230240 の反復 2、Debug ビルドの確かめ・完了）
+- Done: 反復 1 で足りなかった「Debug でビルドする」を確かめた。コードは変えていない（期待値を直す先の試験は `Test/` ごと消えていて、試験は直さない・回さない決まり）。`Tools/AssetCook/SingleAssetCook.cpp` 1981 行の拒否の文言は `--kind must be raw, texture, model, audio, or world` で、world を含む。
+- 確かめ: HEAD 2fd352ae1 の木で `cmake --build build --config Debug --target AssetCook -- '-m:1'`（`_CL_=/MP1`）が EXIT=0、エラー 0 件。Core.lib・NorvesModule_Physics.lib・NorvesModule_AI.lib・AssetCookLib.lib を経て `AssetCook.vcxproj -> ...\build\Tools\AssetCook\Debug\AssetCook.exe` まで通った。`git status --short`・`git diff --numstat`・`git diff --ignore-cr-at-eol --numstat` はどれも空（`.harness/runs/20261202-230240/aux-G2-S6-ASSET-SET-P7-debug-build-verify.txt`・`aux-G2-S6-ASSET-SET-P7-debug-build.log`）。最初の試しは、並走するビルドとメモリを取り合って Core で `error C1060`（ヒープ枯渇）が出た。コンパイラの並列数を 1 に絞ると通った。verify の ctest は、選ぶ試験が木に無いので回していない。
+- Next: G2-S6-ASSET-SET-P3（`windows-assetcook.yml` の手動起動での確かめ）。試験が消えたので、その verify の読み替えは P3 で行う。
+- Notes: なし。
