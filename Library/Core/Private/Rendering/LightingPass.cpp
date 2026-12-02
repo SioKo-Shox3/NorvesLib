@@ -317,7 +317,7 @@ namespace NorvesLib::Core::Rendering
         /// y=地形の混ぜ合わせの材質（1/0。当たりの色を地形の値から決める）、z=影を落とさない物体（1/0。
         /// 拡散の光線が中から出る当たりを読み飛ばす）。w は未使用
         float RayProxy[4] = {};
-        RayTracingAlphaClipGpuData AlphaClip;
+        RayTracingAlphaClipGpuData AlphaClip{0u, 0.0f, 0.0f, 0u};
     };
 
     /**
@@ -517,7 +517,7 @@ namespace NorvesLib::Core::Rendering
     static bool TryBuildRTGIInstanceData(
         const RayTracingSceneSnapshot& scene,
         const TextureResources* textures,
-        RayTracingAlphaTextureTable& alphaTextures,
+        RayTracingAlphaTextureTable* alphaTextures,
         Container::VariableArray<RTGIInstanceData>& inOutInstances,
         Container::VariableArray<RHI::BufferPtr>& outGeometryBuffers,
         Container::VariableArray<RTGIEmitterEntry>& outEmitters,
@@ -649,13 +649,16 @@ namespace NorvesLib::Core::Rendering
             {
                 return false;
             }
-            RHI::TexturePtr alphaAlbedo;
-            if (material.bAlphaMasked && !snapshot.bGeometryOpaque &&
-                textures && material.AlbedoTexture.IsValid())
+            if (alphaTextures)
             {
-                alphaAlbedo = textures->GetRHITexturePtr(material.AlbedoTexture);
+                RHI::TexturePtr alphaAlbedo;
+                if (material.bAlphaMasked && !snapshot.bGeometryOpaque &&
+                    textures && material.AlbedoTexture.IsValid())
+                {
+                    alphaAlbedo = textures->GetRHITexturePtr(material.AlbedoTexture);
+                }
+                instanceData.AlphaClip = MakeRayTracingAlphaClipGpuData(snapshot, alphaAlbedo, *alphaTextures);
             }
-            instanceData.AlphaClip = MakeRayTracingAlphaClipGpuData(snapshot, alphaAlbedo, alphaTextures);
             if (instanceIndex > 0u && instanceData.CustomIndex <= previousCustomIndex)
             {
                 bSorted = false;
@@ -938,7 +941,7 @@ namespace NorvesLib::Core::Rendering
         parameters.terrainHeight[2] = terrain.DirtHeightBiasDegrees * DegreesToRadians;
     }
 
-    static RHI::DescriptorSetDesc CreateRTGIComputeDescriptorSetDesc()
+    static RHI::DescriptorSetDesc CreateRTGIComputeDescriptorSetDesc(bool bWithAlphaClip)
     {
         RHI::DescriptorSetDesc descriptorSetDesc;
         const RHI::ResourceBindType types[] = {
@@ -990,12 +993,15 @@ namespace NorvesLib::Core::Rendering
         splatBinding.binding = TERRAIN_SPLAT_RTGI_SPLAT_BINDING;
         descriptorSetDesc.bindings.push_back(splatBinding);
 
-        RHI::DescriptorBinding alphaTextureBinding;
-        alphaTextureBinding.binding = RTGI_ALPHA_TEXTURE_BINDING;
-        alphaTextureBinding.type = RHI::ResourceBindType::CombinedImageSampler;
-        alphaTextureBinding.stages = RHI::ShaderStage::Compute;
-        alphaTextureBinding.count = RayTracingAlphaTextureCapacity;
-        descriptorSetDesc.bindings.push_back(alphaTextureBinding);
+        if (bWithAlphaClip)
+        {
+            RHI::DescriptorBinding alphaTextureBinding;
+            alphaTextureBinding.binding = RTGI_ALPHA_TEXTURE_BINDING;
+            alphaTextureBinding.type = RHI::ResourceBindType::CombinedImageSampler;
+            alphaTextureBinding.stages = RHI::ShaderStage::Compute;
+            alphaTextureBinding.count = RayTracingAlphaTextureCapacity;
+            descriptorSetDesc.bindings.push_back(alphaTextureBinding);
+        }
         return descriptorSetDesc;
     }
 
@@ -1877,6 +1883,8 @@ namespace NorvesLib::Core::Rendering
         // RTGIのcompute資源はレイアウト、pipeline、shaderの順で解放する。
         m_RTGIComputeDescriptorSetLayout.reset();
         m_RTGIComputePipeline.reset();
+        m_RTGIAlphaComputeDescriptorSetLayout.reset();
+        m_RTGIAlphaComputePipeline.reset();
         m_RTGIDenoiserDescriptorSetLayout.reset();
         m_RTGIDenoiserPipeline.reset();
         m_RTGIDenoisedTexture.reset();
@@ -1889,6 +1897,7 @@ namespace NorvesLib::Core::Rendering
         m_RTGIAlphaMaterialSampler.reset();
         m_RTGIGeometryBuffers.clear();
         m_RTGIInstances.clear();
+        m_bRTGIInstancesUseAlphaClip = false;
         m_bRTGIInstancesUploaded = false;
         m_RTGIInstancesPendingGeneration = FrameResourceGeneration{};
         for (RTGIHistoryTextureSet& history : m_RTGIHistoryTextures)
@@ -1983,8 +1992,9 @@ namespace NorvesLib::Core::Rendering
         m_DfgSampler.reset();
         m_DDGISampler.reset();
 
-        // Shaders are released after the pipeline.
+        // シェーダーはパイプラインの後に解放する。
         m_RTGIComputeShader.reset();
+        m_RTGIAlphaComputeShader.reset();
         m_LightingFragmentShader.reset();
         m_LightingVertexShader.reset();
 
@@ -3020,7 +3030,7 @@ namespace NorvesLib::Core::Rendering
 
         RHI::ComputePipelineDesc pipelineDesc;
         pipelineDesc.computeShader = m_RTGIComputeShader;
-        pipelineDesc.descriptorSetLayouts.push_back(CreateRTGIComputeDescriptorSetDesc());
+        pipelineDesc.descriptorSetLayouts.push_back(CreateRTGIComputeDescriptorSetDesc(false));
         m_RTGIComputePipeline = context.Device->CreateComputePipeline(pipelineDesc);
         if (!m_RTGIComputePipeline)
         {
@@ -3031,7 +3041,7 @@ namespace NorvesLib::Core::Rendering
 
         // 定数・発光の表・記述子セットは dispatch ごとに借りる。instance の表の置き場は表の大きさが分かってから作る
         m_RTGIComputeDescriptorSetLayout =
-            context.Device->GetOrCreateDescriptorSetLayout(CreateRTGIComputeDescriptorSetDesc());
+            context.Device->GetOrCreateDescriptorSetLayout(CreateRTGIComputeDescriptorSetDesc(false));
         if (!m_RTGIComputeDescriptorSetLayout)
         {
             m_bRTGIComputeUnavailable = true;
@@ -3039,6 +3049,105 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
         return true;
+    }
+
+    void LightingPass::DisableRTGIAlphaClip(const char* reason)
+    {
+        if (!m_bRTGIAlphaClipUnavailable)
+        {
+            NORVES_LOG_WARNING("LightingPass", "RTGI の切り抜きを使えないため、従来構成で実行します（%s）", reason);
+            m_bRTGIAlphaClipUnavailable = true;
+        }
+    }
+
+    RHI::DescriptorSetPtr LightingPass::BorrowRTGIAlphaClipDescriptorSet(ViewRenderContext& context)
+    try
+    {
+        if (m_bRTGIAlphaClipUnavailable)
+        {
+            return {};
+        }
+        const auto fail = [this](const char* reason) -> RHI::DescriptorSetPtr
+        {
+            DisableRTGIAlphaClip(reason);
+            return {};
+        };
+        if (!context.Device->GetCapabilities().bSampledImageArrayNonUniformIndexing)
+        {
+            return fail("サンプル画像の配列を非一様に参照できません");
+        }
+
+        const RHI::DescriptorSetDesc descriptorSetDesc = CreateRTGIComputeDescriptorSetDesc(true);
+        if (!m_RTGIAlphaComputePipeline)
+        {
+            RHI::DescriptorSetLayoutPtr layout =
+                context.Device->GetOrCreateDescriptorSetLayout(descriptorSetDesc);
+            if (!layout)
+            {
+                return fail("配列を含む記述子セットのレイアウトを作成できません");
+            }
+            RHI::ShaderPtr shader = context.ShaderMgr->LoadShader(
+                "RTGI/DiffuseIndirectAlphaClip.comp", RHI::ShaderStage::Compute);
+            if (!shader)
+            {
+                return fail("切り抜きのシェーダーを読み込めません");
+            }
+            RHI::ComputePipelineDesc pipelineDesc;
+            pipelineDesc.computeShader = shader;
+            pipelineDesc.descriptorSetLayouts.push_back(descriptorSetDesc);
+            RHI::PipelinePtr pipeline = context.Device->CreateComputePipeline(pipelineDesc);
+            if (!pipeline)
+            {
+                return fail("切り抜きのパイプラインを作成できません");
+            }
+
+            RHI::SamplerDesc samplerDesc;
+            samplerDesc.filterMin = RHI::FilterMode::Linear;
+            samplerDesc.filterMag = RHI::FilterMode::Linear;
+            samplerDesc.filterMip = RHI::FilterMode::Linear;
+            samplerDesc.addressU = RHI::TextureAddressMode::Wrap;
+            samplerDesc.addressV = RHI::TextureAddressMode::Wrap;
+            samplerDesc.addressW = RHI::TextureAddressMode::Wrap;
+            RHI::SamplerPtr sampler = context.Device->CreateSampler(samplerDesc);
+            if (!sampler)
+            {
+                return fail("切り抜きのサンプラーを作成できません");
+            }
+
+            RHI::TextureDesc textureDesc;
+            textureDesc.Width = 1u;
+            textureDesc.Height = 1u;
+            textureDesc.TextureFormat = RHI::Format::R8G8B8A8_UNORM;
+            textureDesc.Usage = RHI::ResourceUsage::ShaderRead;
+            textureDesc.DebugName = "RTGI.AlphaClip.White";
+            RHI::TexturePtr whiteTexture = context.Device->CreateTexture(textureDesc);
+            if (!whiteTexture)
+            {
+                return fail("切り抜きの既定テクスチャを作成できません");
+            }
+            const uint8_t whitePixel[4] = {255u, 255u, 255u, 255u};
+            whiteTexture->Update(whitePixel, sizeof(whitePixel), sizeof(whitePixel));
+
+            m_RTGIAlphaComputeShader = std::move(shader);
+            m_RTGIAlphaComputePipeline = std::move(pipeline);
+            m_RTGIAlphaComputeDescriptorSetLayout = std::move(layout);
+            m_RTGIAlphaMaterialSampler = std::move(sampler);
+            m_RTGIAlphaWhiteTexture = std::move(whiteTexture);
+        }
+
+        // レイアウトは使い回し、セットは提出の完了までフレームの持ち主から借りる。
+        RHI::DescriptorSetPtr descriptorSet =
+            BorrowDescriptorSet(context, m_RTGIAlphaComputeDescriptorSetLayout, descriptorSetDesc);
+        if (!descriptorSet)
+        {
+            return fail("切り抜きの記述子セットを借りられません");
+        }
+        return descriptorSet;
+    }
+    catch (...)
+    {
+        DisableRTGIAlphaClip("切り抜きの資源を用意できません");
+        return {};
     }
 
     bool LightingPass::EnsureRTGIDenoiserResources(ViewRenderContext& context,
@@ -3480,71 +3589,75 @@ namespace NorvesLib::Core::Rendering
             return fail();
         }
 
-        if (!m_RTGIAlphaMaterialSampler)
-        {
-            RHI::SamplerDesc samplerDesc;
-            samplerDesc.filterMin = RHI::FilterMode::Linear;
-            samplerDesc.filterMag = RHI::FilterMode::Linear;
-            samplerDesc.filterMip = RHI::FilterMode::Linear;
-            samplerDesc.addressU = RHI::TextureAddressMode::Wrap;
-            samplerDesc.addressV = RHI::TextureAddressMode::Wrap;
-            samplerDesc.addressW = RHI::TextureAddressMode::Wrap;
-            m_RTGIAlphaMaterialSampler = context.Device->CreateSampler(samplerDesc);
-            if (!m_RTGIAlphaMaterialSampler)
-            {
-                return fail();
-            }
-        }
-        if (!m_RTGIAlphaWhiteTexture)
-        {
-            RHI::TextureDesc textureDesc;
-            textureDesc.Width = 1u;
-            textureDesc.Height = 1u;
-            textureDesc.TextureFormat = RHI::Format::R8G8B8A8_UNORM;
-            textureDesc.Usage = RHI::ResourceUsage::ShaderRead;
-            textureDesc.DebugName = "RTGI.AlphaClip.White";
-            RHI::TexturePtr texture = context.Device->CreateTexture(textureDesc);
-            if (!texture)
-            {
-                return fail();
-            }
-            const uint8_t whitePixel[4] = {255u, 255u, 255u, 255u};
-            texture->Update(whitePixel, sizeof(whitePixel), sizeof(whitePixel));
-            m_RTGIAlphaWhiteTexture = std::move(texture);
-        }
-
-        // instanceの表は前のフレームの表を書き換えて作る。BLASの欠け（IsComplete）・影を落とす物体の有無
-        // （HasShadowCasters）も同じ走査で調べる
-        Container::VariableArray<RHI::BufferPtr> geometryBuffers;
-        Container::VariableArray<RTGIEmitterEntry> emitterEntries;
-        RayTracingAlphaTextureTable alphaTextures;
-        alphaTextures.Reset(m_RTGIAlphaWhiteTexture);
-        RTGIInstanceBuildResult instanceBuild;
-        const bool bInstancesBuilt = TryBuildRTGIInstanceData(*context.SnapshotRayTracingScene,
-                                                              context.Resources.Textures,
-                                                              alphaTextures,
-                                                              m_RTGIInstances,
-                                                              geometryBuffers,
-                                                              emitterEntries,
-                                                              instanceBuild);
-        if (!bInstancesBuilt || instanceBuild.bChanged)
-        {
-            m_bRTGIInstancesUploaded = false;
-            m_RTGIInstancesPendingGeneration = FrameResourceGeneration{};
-        }
-        if (!bInstancesBuilt || !instanceBuild.bHasShadowCaster)
+        if (!EnsureRTGIComputePipeline(context))
         {
             return fail();
         }
-        if (alphaTextures.HasOverflowed() && !m_bRTGIAlphaTextureOverflowReported)
+
+        const RayTracingSceneSnapshot& scene = *context.SnapshotRayTracingScene;
+        const uint32_t sceneMaskedBits = scene.GetMaskedInstanceBits();
+        // 拡散・影・発光面への光線はすべて 0x01 を使い、設定が有効な場合に拡散の光線だけ 0x02 も使う。
+        const uint32_t passOpaqueCullMasks = RayTracingInstanceMaskShadowCaster |
+            (context.bRTGINonShadowCasterOcclusion ? RayTracingInstanceMaskNonShadowCaster : 0u);
+        RHI::DescriptorSetPtr computeDescriptorSet;
+        if (RayTracingPassNeedsAlphaClip(passOpaqueCullMasks, sceneMaskedBits))
         {
-            NORVES_LOG_WARNING("LightingPass", "RTGI の切り抜きテクスチャ表が満杯のため、登録できない材質を当たりとして扱います");
-            m_bRTGIAlphaTextureOverflowReported = true;
+            computeDescriptorSet = BorrowRTGIAlphaClipDescriptorSet(context);
         }
+        bool bUseAlphaClip = static_cast<bool>(computeDescriptorSet);
+
+        // インスタンスの表を作る走査で、BLAS と影を落とす物体の有無も調べる。
+        Container::VariableArray<RHI::BufferPtr> geometryBuffers;
+        Container::VariableArray<RTGIEmitterEntry> emitterEntries;
+        RTGIInstanceBuildResult instanceBuild;
+        const auto buildInstances = [&](RayTracingAlphaTextureTable* alphaTextures)
+        {
+            const bool bBuilt = TryBuildRTGIInstanceData(scene, context.Resources.Textures, alphaTextures,
+                                                         m_RTGIInstances, geometryBuffers, emitterEntries,
+                                                         instanceBuild);
+            // 行の比較には切り抜きテクスチャの番号も入る。構成が変わった場合も再提出する。
+            const bool bInstanceTableUsesAlphaClip = alphaTextures != nullptr;
+            if (!bBuilt || instanceBuild.bChanged ||
+                m_bRTGIInstancesUseAlphaClip != bInstanceTableUsesAlphaClip)
+            {
+                m_bRTGIInstancesUploaded = false;
+                m_RTGIInstancesPendingGeneration = FrameResourceGeneration{};
+            }
+            m_bRTGIInstancesUseAlphaClip = bInstanceTableUsesAlphaClip;
+            return bBuilt && instanceBuild.bHasShadowCaster;
+        };
+        if (bUseAlphaClip)
+        {
+            RayTracingAlphaTextureTable alphaTextures;
+            alphaTextures.Reset(m_RTGIAlphaWhiteTexture);
+            if (!buildInstances(&alphaTextures))
+            {
+                return fail();
+            }
+
+            // セットごとに束縛を持ち、行の番号に対応する今のテクスチャを使う。
+            RayTracingAlphaTextureBindings alphaBindings;
+            if (!alphaBindings.Bind(computeDescriptorSet, RTGI_ALPHA_TEXTURE_BINDING, alphaTextures,
+                                    m_RTGIAlphaMaterialSampler))
+            {
+                DisableRTGIAlphaClip("切り抜きテクスチャの配列を束縛できません");
+                computeDescriptorSet.reset();
+                bUseAlphaClip = false;
+            }
+            else if (alphaTextures.HasOverflowed() && !m_bRTGIAlphaTextureOverflowReported)
+            {
+                NORVES_LOG_WARNING("LightingPass", "RTGI の切り抜きテクスチャ表が満杯のため、登録できない材質を当たりとして扱います");
+                m_bRTGIAlphaTextureOverflowReported = true;
+            }
+        }
+        if (!bUseAlphaClip && !buildInstances(nullptr))
+        {
+            return fail();
+        }
+
         const Container::VariableArray<RTGIInstanceData>& instanceData = m_RTGIInstances;
         const uint32_t emitterTriangleCount = instanceBuild.EmitterTriangleCount;
-        if (!EnsureRTGIComputePipeline(context) ||
-            !EnsureRTGIHistoryTextures(width, height))
+        if (!EnsureRTGIHistoryTextures(width, height))
         {
             return fail();
         }
@@ -3751,7 +3864,7 @@ namespace NorvesLib::Core::Rendering
         parameters.imageAndSceneCounts[1] = height;
         parameters.imageAndSceneCounts[2] = static_cast<uint32_t>(instanceData.size());
         parameters.imageAndSceneCounts[3] = context.PhysicalLighting.LogicalLightCount;
-        parameters.RayAlphaClip[0] = context.SnapshotRayTracingScene->HasMaskedInstances() ? 1u : 0u;
+        parameters.RayAlphaClip[0] = bUseAlphaClip ? sceneMaskedBits : 0u;
         parameters.rayLimits[0] = RTGI_RAY_MINIMUM_DISTANCE;
         parameters.rayLimits[1] = RTGI_RAY_MAXIMUM_DISTANCE;
         parameters.rayLimits[2] = rtgiPreExposure;
@@ -3892,11 +4005,14 @@ namespace NorvesLib::Core::Rendering
         {
             return fail();
         }
-        const RHI::DescriptorSetPtr computeDescriptorSet = BorrowDescriptorSet(
-            context, m_RTGIComputeDescriptorSetLayout, CreateRTGIComputeDescriptorSetDesc());
         if (!computeDescriptorSet)
         {
-            return fail();
+            computeDescriptorSet = BorrowDescriptorSet(
+                context, m_RTGIComputeDescriptorSetLayout, CreateRTGIComputeDescriptorSetDesc(false));
+            if (!computeDescriptorSet)
+            {
+                return fail();
+            }
         }
 
         // instanceの表は、GPUの置き場に届いたと確かめられていないときだけ、借りた切れ端から表全体をコピーする
@@ -3978,26 +4094,13 @@ namespace NorvesLib::Core::Rendering
         computeDescriptorSet->BindSampler(TERRAIN_SPLAT_RTGI_ALBEDO_BINDING, m_DfgSampler);
         computeDescriptorSet->BindTexture(TERRAIN_SPLAT_RTGI_SPLAT_BINDING, terrainSplatTextures[1]);
         computeDescriptorSet->BindSampler(TERRAIN_SPLAT_RTGI_SPLAT_BINDING, m_DfgSampler);
-        // GPUの表を再利用する場合も、照合した行の番号に対応する今のテクスチャを束縛する。
-        const auto& alphaTextureEntries = alphaTextures.GetTextures();
-        for (uint32_t index = 0u; index < RayTracingAlphaTextureCapacity; ++index)
-        {
-            const RHI::TexturePtr& texture = index < alphaTextureEntries.size()
-                ? alphaTextureEntries[index]
-                : alphaTextureEntries[0];
-            if (!computeDescriptorSet->BindTextureArrayElement(RTGI_ALPHA_TEXTURE_BINDING, index,
-                                                               texture, m_RTGIAlphaMaterialSampler))
-            {
-                return fail();
-            }
-        }
         computeDescriptorSet->Update();
 
         const uint32_t groupCountX =
             (width + RTGI_COMPUTE_WORKGROUP_SIZE - 1u) / RTGI_COMPUTE_WORKGROUP_SIZE;
         const uint32_t groupCountY =
             (height + RTGI_COMPUTE_WORKGROUP_SIZE - 1u) / RTGI_COMPUTE_WORKGROUP_SIZE;
-        context.CommandList->SetPipeline(m_RTGIComputePipeline);
+        context.CommandList->SetPipeline(bUseAlphaClip ? m_RTGIAlphaComputePipeline : m_RTGIComputePipeline);
         context.CommandList->SetDescriptorSet(computeDescriptorSet);
         context.CommandList->Dispatch(groupCountX, groupCountY, 1u);
         context.CommandList->TextureBarrier(

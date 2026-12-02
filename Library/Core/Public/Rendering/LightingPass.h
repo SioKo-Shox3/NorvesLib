@@ -390,6 +390,8 @@ namespace NorvesLib::Core::Rendering
                                const RHI::TexturePtr& rtgiDiffuseIndirectTexture,
                                bool bRegisterLegacyOutputs);
         bool EnsureRTGIComputePipeline(ViewRenderContext& context);
+        RHI::DescriptorSetPtr BorrowRTGIAlphaClipDescriptorSet(ViewRenderContext& context);
+        void DisableRTGIAlphaClip(const char* reason);
         bool EnsureRTGIDenoiserResources(ViewRenderContext& context,
                                           uint32_t width,
                                           uint32_t height);
@@ -480,6 +482,10 @@ namespace NorvesLib::Core::Rendering
         RHI::PipelinePtr m_RTGIComputePipeline;
         /** @brief RTGI の記述子セットの共有のレイアウト（セットは Execute ごとに借りる） */
         RHI::DescriptorSetLayoutPtr m_RTGIComputeDescriptorSetLayout;
+        RHI::ShaderPtr m_RTGIAlphaComputeShader;
+        RHI::PipelinePtr m_RTGIAlphaComputePipeline;
+        RHI::DescriptorSetLayoutPtr m_RTGIAlphaComputeDescriptorSetLayout;
+        bool m_bRTGIAlphaClipUnavailable = false;
         RHI::TexturePtr m_RTGIAlphaWhiteTexture;
         RHI::SamplerPtr m_RTGIAlphaMaterialSampler;
         bool m_bRTGIAlphaTextureOverflowReported = false;
@@ -495,6 +501,7 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<RHI::BufferPtr> m_RTGIGeometryBuffers;
         /** @brief RTGIのinstanceの表。フレームをまたいで持ち、行ごとに比べて変わった行だけ書き換える */
         Container::VariableArray<RTGIInstanceData> m_RTGIInstances;
+        bool m_bRTGIInstancesUseAlphaClip = false;
         /**
          * @brief m_RTGIInstances の今の中身がGPUの置き場に届いたと確かめられたか
          *
