@@ -3,6 +3,10 @@
 #extension GL_EXT_ray_query : require
 #extension GL_EXT_buffer_reference2 : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_EXT_nonuniform_qualifier : require
+#ifdef NORVES_SPARSE_RESIDENCY_SHADING
+#extension GL_ARB_sparse_texture2 : require
+#endif
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -30,6 +34,7 @@ layout(set = 0, binding = 1, std140) uniform RTGIComputeParameters
     vec4 terrainHeight;  // x,y=土へ寄せる高さの始まり・終わり（m）、z=寄せの最大（ラジアン）
     vec4 foliageOcclusion; // x=株の冠の数（RTGIFoliageCrowns の行の数の半分。0 なら遮らない）
     vec4 terrainSplat[12]; // 地図・形と濡れ度・崖・フラグ・8 層の値
+    uvec4 rayAlphaClip; // x=場面に切り抜きがあるか（1/0）
 } parameters;
 
 layout(set = 0, binding = 2) uniform sampler2D gbufferNormal;
@@ -49,7 +54,8 @@ struct RTGIInstanceData
     vec4 transform1;
     vec4 transform2;
     vec4 rayProxy; // x=光線に見せる形のずれの上限（世界の長さ。MegaGeometry の影の段がラスタより粗い分）、
-                   // y=地形の混ぜ合わせの材質（1/0）、z=影を落とさない不透明物体（1/0）
+                   // y=地形の混ぜ合わせの材質（1/0）、z=影を落とさない物体（1/0）
+    uvec4 alphaClip;
 };
 
 struct LightData
@@ -105,6 +111,7 @@ layout(set = 0, binding = 28) uniform sampler2D terrainRockAlbedo;
 // スプラットの各層のアルベドと当たりの位置の塗り。
 layout(set = 0, binding = 30) uniform sampler2DArray terrainSplatAlbedoArray;
 layout(set = 0, binding = 31) uniform sampler2DArray terrainSplatArray;
+layout(set = 0, binding = 32) uniform sampler2D rayAlphaTextures[64];
 // 株の冠の楕円体（LightingPass.cpp の RTGIFoliageCrown。1 つの冠が 2 行: 中心の xyz と中心を通る光線の光学的な厚さ、
 // 半径の逆数の xyz）。拡散の光線が通る冠の弦の長さで透過を掛け、株の根元の空の光を遮る
 layout(set = 0, binding = 29, std430) readonly buffer RTGIFoliageCrowns
@@ -128,6 +135,8 @@ layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer RTG
 #include "Common/GBufferEncoding.glsl"
 #include "Common/PbrMaterialEvaluation.glsl"
 #include "Common/RayTracingInstanceMask.glsl"
+#include "Common/AlphaClip.glsl"
+#include "Common/SparseResidencySampling.glsl"
 #define NORVES_TERRAIN_SPLAT_CORE_ONLY 1
 #include "Common/TerrainLayerBlend.glsl"
 const float RAY_ORIGIN_OFFSET = 0.002;
@@ -356,6 +365,57 @@ bool TryGetInstanceData(uint customIndex, out RTGIInstanceData instanceData)
     return true;
 }
 
+vec4 SampleRTGIAlphaTexture(uint textureIndex, vec2 uv)
+{
+    uint index = textureIndex & RAY_ALPHA_TEXTURE_INDEX_MASK;
+#ifdef NORVES_SPARSE_RESIDENCY_SHADING
+    if ((textureIndex & RAY_ALPHA_TEXTURE_SPARSE_BIT) != 0u)
+    {
+        NORVES_RETURN_SPARSE_RESIDENT_LOD(rayAlphaTextures[nonuniformEXT(index)], uv, 0.0);
+    }
+#endif
+    return textureLod(rayAlphaTextures[nonuniformEXT(index)], uv, 0.0);
+}
+
+bool RTGICandidateAlphaClipped(rayQueryEXT query)
+{
+    uint customIndex = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(query, false));
+    RTGIInstanceData instanceData;
+    if (!TryGetInstanceData(customIndex, instanceData) || !RayAlphaClipEnabled(instanceData.alphaClip))
+    {
+        return false;
+    }
+
+    uint primitiveIndex = uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, false));
+    uint strideBytes = instanceData.geometry.x;
+    if (strideBytes < RAY_ALPHA_VERTEX_MIN_STRIDE_BYTES || (strideBytes & 3u) != 0u ||
+        primitiveIndex >= instanceData.geometry.z / 3u)
+    {
+        return false;
+    }
+
+    RTGIIndexData indexBuffer = RTGIIndexData(instanceData.indexAddress);
+    uint firstIndex = primitiveIndex * 3u;
+    uvec3 vertexIndices = uvec3(indexBuffer.values[firstIndex],
+                                indexBuffer.values[firstIndex + 1u],
+                                indexBuffer.values[firstIndex + 2u]);
+    if (any(greaterThanEqual(vertexIndices, uvec3(instanceData.geometry.y))))
+    {
+        return false;
+    }
+
+    RTGIVertexData vertexBuffer = RTGIVertexData(instanceData.vertexAddress);
+    uvec3 uvOffsets = vertexIndices * (strideBytes / 4u) + RAY_ALPHA_VERTEX_UV_FLOAT_OFFSET;
+    vec2 uv0 = vec2(vertexBuffer.values[uvOffsets.x], vertexBuffer.values[uvOffsets.x + 1u]);
+    vec2 uv1 = vec2(vertexBuffer.values[uvOffsets.y], vertexBuffer.values[uvOffsets.y + 1u]);
+    vec2 uv2 = vec2(vertexBuffer.values[uvOffsets.z], vertexBuffer.values[uvOffsets.z + 1u]);
+    vec2 barycentrics = rayQueryGetIntersectionBarycentricsEXT(query, false);
+    vec2 uv = uv0 * (1.0 - barycentrics.x - barycentrics.y) +
+              uv1 * barycentrics.x + uv2 * barycentrics.y;
+    return RayAlphaClipShouldIgnore(SampleRTGIAlphaTexture(instanceData.alphaClip.x, uv).a,
+                                    instanceData.alphaClip);
+}
+
 bool TryGetWorldTriangleNormal(rayQueryEXT query,
                                uint primitiveIndex,
                                RTGIInstanceData instanceData,
@@ -435,17 +495,25 @@ bool IsOccluded(vec3 worldPosition,
         return false;
     }
 
+    uint shadowRayMask = RayTracingCullMaskWithMasked(RayTracingInstanceMaskShadowCaster,
+                                                      parameters.rayAlphaClip.x != 0u);
+    uint shadowRayFlags = RayTracingCullMaskHasMasked(shadowRayMask) ? 0u : gl_RayFlagsOpaqueEXT;
     rayQueryEXT shadowQuery;
     rayQueryInitializeEXT(shadowQuery,
                           sceneTopLevel,
-                          gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT,
-                          RayTracingInstanceMaskShadowCaster,
+                          shadowRayFlags | gl_RayFlagsTerminateOnFirstHitEXT,
+                          shadowRayMask,
                           worldPosition + normal * RAY_ORIGIN_OFFSET,
                           parameters.rayLimits.x,
                           lightDirection,
                           maximumDistance);
     while (rayQueryProceedEXT(shadowQuery))
     {
+        if (rayQueryGetIntersectionTypeEXT(shadowQuery, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
+            !RTGICandidateAlphaClipped(shadowQuery))
+        {
+            rayQueryConfirmIntersectionEXT(shadowQuery);
+        }
     }
     return rayQueryGetIntersectionTypeEXT(shadowQuery, true) ==
            gl_RayQueryCommittedIntersectionTriangleEXT;
@@ -523,17 +591,25 @@ bool IsEmitterSegmentOccluded(vec3 origin,
     {
         return false;
     }
+    uint shadowRayMask = RayTracingCullMaskWithMasked(RayTracingInstanceMaskShadowCaster,
+                                                      parameters.rayAlphaClip.x != 0u);
+    uint shadowRayFlags = RayTracingCullMaskHasMasked(shadowRayMask) ? 0u : gl_RayFlagsOpaqueEXT;
     rayQueryEXT shadowQuery;
     rayQueryInitializeEXT(shadowQuery,
                           sceneTopLevel,
-                          gl_RayFlagsOpaqueEXT,
-                          RayTracingInstanceMaskShadowCaster,
+                          shadowRayFlags,
+                          shadowRayMask,
                           origin,
                           parameters.rayLimits.x,
                           toTarget / targetDistance,
                           targetDistance * 1.001 + 0.001);
     while (rayQueryProceedEXT(shadowQuery))
     {
+        if (rayQueryGetIntersectionTypeEXT(shadowQuery, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
+            !RTGICandidateAlphaClipped(shadowQuery))
+        {
+            rayQueryConfirmIntersectionEXT(shadowQuery);
+        }
     }
     if (rayQueryGetIntersectionTypeEXT(shadowQuery, true) !=
         gl_RayQueryCommittedIntersectionTriangleEXT)
@@ -1287,11 +1363,13 @@ vec3 TraceDiffuseRay(vec3 rayOrigin,
     uint diffuseRayMask = parameters.environmentParameters.w > 0.5
         ? (RayTracingInstanceMaskShadowCaster | RayTracingInstanceMaskNonShadowCaster)
         : RayTracingInstanceMaskShadowCaster;
+    diffuseRayMask = RayTracingCullMaskWithMasked(diffuseRayMask, parameters.rayAlphaClip.x != 0u);
+    uint diffuseRayFlags = RayTracingCullMaskHasMasked(diffuseRayMask) ? 0u : gl_RayFlagsOpaqueEXT;
     for (uint attempt = 0u; attempt <= RTGI_PROXY_SELF_HIT_SKIPS; ++attempt)
     {
         rayQueryInitializeEXT(query,
                               sceneTopLevel,
-                              gl_RayFlagsOpaqueEXT,
+                              diffuseRayFlags,
                               diffuseRayMask,
                               rayOrigin,
                               rayMinimum,
@@ -1299,6 +1377,11 @@ vec3 TraceDiffuseRay(vec3 rayOrigin,
                               parameters.rayLimits.y);
         while (rayQueryProceedEXT(query))
         {
+            if (rayQueryGetIntersectionTypeEXT(query, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
+                !RTGICandidateAlphaClipped(query))
+            {
+                rayQueryConfirmIntersectionEXT(query);
+            }
         }
 
         if (rayQueryGetIntersectionTypeEXT(query, true) !=

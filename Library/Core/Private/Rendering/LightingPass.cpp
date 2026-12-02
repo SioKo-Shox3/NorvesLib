@@ -26,6 +26,7 @@
 #include "Rendering/PaleFlatShading.h"
 #include "Rendering/IblGeneration.h"
 #include "PuddleSurfaceParams.h"
+#include "RayTracingAlphaClipTable.h"
 #include "RHI/IDevice.h"
 #include "RHI/ICommandList.h"
 #include "RHI/IDescriptorSet.h"
@@ -138,6 +139,7 @@ namespace NorvesLib::Core::Rendering
     static constexpr float RTGI_RAY_MINIMUM_DISTANCE = 0.001f;
     static constexpr float RTGI_RAY_MAXIMUM_DISTANCE = 10000.0f;
     static constexpr uint32_t RTGI_MAX_INSTANCE_CUSTOM_INDEX = 0x00FFFFFFu;
+    static constexpr uint32_t RTGI_ALPHA_TEXTURE_BINDING = 32u;
 
     struct RTGIComputeParameters
     {
@@ -167,6 +169,8 @@ namespace NorvesLib::Core::Rendering
         float foliageOcclusion[4] = {};
         /// スプラット（vec4 × 12）: 地図の外縁・形と濡れ度・崖と回転・フラグ・8 層の倍率と濡れやすさ。
         float terrainSplat[TERRAIN_SPLAT_PARAM_FLOATS] = {};
+        /// x=場面に切り抜きがあるか（1/0）。
+        uint32_t RayAlphaClip[4] = {};
     };
 
     /// RTGI の拡散の光線を遮る株の冠の数の上限と、選ぶ範囲[m]（カメラから冠の縁まで）
@@ -310,9 +314,10 @@ namespace NorvesLib::Core::Rendering
         uint32_t CustomIndex = UINT32_MAX;
         float Transform[12] = {};
         /// x=光線に見せる形のずれの上限（世界の長さ、RayTracingSceneInstanceSnapshot::RayProxyErrorMeters）、
-        /// y=地形の混ぜ合わせの材質（1/0。当たりの色を地形の値から決める）、z=影を落とさない不透明物体（1/0。
+        /// y=地形の混ぜ合わせの材質（1/0。当たりの色を地形の値から決める）、z=影を落とさない物体（1/0。
         /// 拡散の光線が中から出る当たりを読み飛ばす）。w は未使用
         float RayProxy[4] = {};
+        RayTracingAlphaClipGpuData AlphaClip;
     };
 
     /**
@@ -328,8 +333,8 @@ namespace NorvesLib::Core::Rendering
         uint32_t Reserved = 0u;
     };
 
-    static_assert(sizeof(RTGIComputeParameters) == 448u);
-    static_assert(sizeof(RTGIInstanceData) == 128u);
+    static_assert(sizeof(RTGIComputeParameters) == 464u);
+    static_assert(sizeof(RTGIInstanceData) == 144u);
     static_assert(sizeof(RTGIEmitterEntry) == 16u);
 
     // RTGIの静止判定に使うFNV-1a（64bit）。
@@ -421,7 +426,7 @@ namespace NorvesLib::Core::Rendering
         float MaterialBaseColor[4] = {};
         uint64_t TextureIds[6] = {};
     };
-    static_assert(sizeof(RTGIInstanceSignatureRecord) == 192u);
+    static_assert(sizeof(RTGIInstanceSignatureRecord) == 208u);
 
     // instanceの表の2行が同じか（8バイトずつ比べる）
     static inline bool IsSameRTGIInstanceData(const RTGIInstanceData& lhs, const RTGIInstanceData& rhs)
@@ -511,6 +516,8 @@ namespace NorvesLib::Core::Rendering
      */
     static bool TryBuildRTGIInstanceData(
         const RayTracingSceneSnapshot& scene,
+        const TextureResources* textures,
+        RayTracingAlphaTextureTable& alphaTextures,
         Container::VariableArray<RTGIInstanceData>& inOutInstances,
         Container::VariableArray<RHI::BufferPtr>& outGeometryBuffers,
         Container::VariableArray<RTGIEmitterEntry>& outEmitters,
@@ -560,7 +567,7 @@ namespace NorvesLib::Core::Rendering
             {
                 return false;
             }
-            if ((snapshot.Instance.mask & RayTracingInstanceMaskShadowCaster) != 0u)
+            if (IsRayTracingShadowCasterMask(snapshot.Instance.mask))
             {
                 outResult.bHasShadowCaster = true;
             }
@@ -610,7 +617,7 @@ namespace NorvesLib::Core::Rendering
             instanceData.VertexAddress = vertexBufferAddress + vertexOffsetBytes;
             instanceData.IndexAddress = indexBufferAddress + indexOffsetBytes;
             // 命中面の反射率はGBuffer・パストレーサーと同じ規則（instance色×アルベドtexture、
-            // 材質のBaseColorは使わない）で作る。RTGIはtextureを引かないので白とみなす。
+            // 材質のBaseColorは使わない）で作る。反射率のアルベドは白とみなす。
             const RayTracingHitMaterialSnapshot& material = snapshot.Material;
             bool bValidValues = true;
             for (uint32_t channel = 0u; channel < 4u; ++channel)
@@ -637,11 +644,18 @@ namespace NorvesLib::Core::Rendering
             bValidValues = bValidValues && IsFiniteNonNegativeRTGI(snapshot.RayProxyErrorMeters);
             instanceData.RayProxy[0] = snapshot.RayProxyErrorMeters;
             instanceData.RayProxy[1] = snapshot.bTerrainBlend ? 1.0f : 0.0f;
-            instanceData.RayProxy[2] = (snapshot.Instance.mask & RayTracingInstanceMaskShadowCaster) == 0u ? 1.0f : 0.0f;
+            instanceData.RayProxy[2] = !IsRayTracingShadowCasterMask(snapshot.Instance.mask) ? 1.0f : 0.0f;
             if (!bValidValues)
             {
                 return false;
             }
+            RHI::TexturePtr alphaAlbedo;
+            if (material.bAlphaMasked && !snapshot.bGeometryOpaque &&
+                textures && material.AlbedoTexture.IsValid())
+            {
+                alphaAlbedo = textures->GetRHITexturePtr(material.AlbedoTexture);
+            }
+            instanceData.AlphaClip = MakeRayTracingAlphaClipGpuData(snapshot, alphaAlbedo, alphaTextures);
             if (instanceIndex > 0u && instanceData.CustomIndex <= previousCustomIndex)
             {
                 bSorted = false;
@@ -975,6 +989,13 @@ namespace NorvesLib::Core::Rendering
         descriptorSetDesc.bindings.push_back(splatBinding);
         splatBinding.binding = TERRAIN_SPLAT_RTGI_SPLAT_BINDING;
         descriptorSetDesc.bindings.push_back(splatBinding);
+
+        RHI::DescriptorBinding alphaTextureBinding;
+        alphaTextureBinding.binding = RTGI_ALPHA_TEXTURE_BINDING;
+        alphaTextureBinding.type = RHI::ResourceBindType::CombinedImageSampler;
+        alphaTextureBinding.stages = RHI::ShaderStage::Compute;
+        alphaTextureBinding.count = RayTracingAlphaTextureCapacity;
+        descriptorSetDesc.bindings.push_back(alphaTextureBinding);
         return descriptorSetDesc;
     }
 
@@ -1864,6 +1885,8 @@ namespace NorvesLib::Core::Rendering
         m_RTGIDenoisedWidth = 0u;
         m_RTGIDenoisedHeight = 0u;
         m_RTGIComputeInstanceDataBuffer.reset();
+        m_RTGIAlphaWhiteTexture.reset();
+        m_RTGIAlphaMaterialSampler.reset();
         m_RTGIGeometryBuffers.clear();
         m_RTGIInstances.clear();
         m_bRTGIInstancesUploaded = false;
@@ -3457,12 +3480,49 @@ namespace NorvesLib::Core::Rendering
             return fail();
         }
 
+        if (!m_RTGIAlphaMaterialSampler)
+        {
+            RHI::SamplerDesc samplerDesc;
+            samplerDesc.filterMin = RHI::FilterMode::Linear;
+            samplerDesc.filterMag = RHI::FilterMode::Linear;
+            samplerDesc.filterMip = RHI::FilterMode::Linear;
+            samplerDesc.addressU = RHI::TextureAddressMode::Wrap;
+            samplerDesc.addressV = RHI::TextureAddressMode::Wrap;
+            samplerDesc.addressW = RHI::TextureAddressMode::Wrap;
+            m_RTGIAlphaMaterialSampler = context.Device->CreateSampler(samplerDesc);
+            if (!m_RTGIAlphaMaterialSampler)
+            {
+                return fail();
+            }
+        }
+        if (!m_RTGIAlphaWhiteTexture)
+        {
+            RHI::TextureDesc textureDesc;
+            textureDesc.Width = 1u;
+            textureDesc.Height = 1u;
+            textureDesc.TextureFormat = RHI::Format::R8G8B8A8_UNORM;
+            textureDesc.Usage = RHI::ResourceUsage::ShaderRead;
+            textureDesc.DebugName = "RTGI.AlphaClip.White";
+            RHI::TexturePtr texture = context.Device->CreateTexture(textureDesc);
+            if (!texture)
+            {
+                return fail();
+            }
+            const uint8_t whitePixel[4] = {255u, 255u, 255u, 255u};
+            texture->Update(whitePixel, sizeof(whitePixel), sizeof(whitePixel));
+            m_RTGIAlphaWhiteTexture = std::move(texture);
+        }
+
         // instanceの表は前のフレームの表を書き換えて作る。BLASの欠け（IsComplete）・影を落とす物体の有無
         // （HasShadowCasters）も同じ走査で調べる
         Container::VariableArray<RHI::BufferPtr> geometryBuffers;
         Container::VariableArray<RTGIEmitterEntry> emitterEntries;
+        RayTracingAlphaTextureTable alphaTextures;
+        alphaTextures.Reset(m_RTGIAlphaWhiteTexture);
         RTGIInstanceBuildResult instanceBuild;
         const bool bInstancesBuilt = TryBuildRTGIInstanceData(*context.SnapshotRayTracingScene,
+                                                              context.Resources.Textures,
+                                                              alphaTextures,
                                                               m_RTGIInstances,
                                                               geometryBuffers,
                                                               emitterEntries,
@@ -3475,6 +3535,11 @@ namespace NorvesLib::Core::Rendering
         if (!bInstancesBuilt || !instanceBuild.bHasShadowCaster)
         {
             return fail();
+        }
+        if (alphaTextures.HasOverflowed() && !m_bRTGIAlphaTextureOverflowReported)
+        {
+            NORVES_LOG_WARNING("LightingPass", "RTGI の切り抜きテクスチャ表が満杯のため、登録できない材質を当たりとして扱います");
+            m_bRTGIAlphaTextureOverflowReported = true;
         }
         const Container::VariableArray<RTGIInstanceData>& instanceData = m_RTGIInstances;
         const uint32_t emitterTriangleCount = instanceBuild.EmitterTriangleCount;
@@ -3686,6 +3751,7 @@ namespace NorvesLib::Core::Rendering
         parameters.imageAndSceneCounts[1] = height;
         parameters.imageAndSceneCounts[2] = static_cast<uint32_t>(instanceData.size());
         parameters.imageAndSceneCounts[3] = context.PhysicalLighting.LogicalLightCount;
+        parameters.RayAlphaClip[0] = context.SnapshotRayTracingScene->HasMaskedInstances() ? 1u : 0u;
         parameters.rayLimits[0] = RTGI_RAY_MINIMUM_DISTANCE;
         parameters.rayLimits[1] = RTGI_RAY_MAXIMUM_DISTANCE;
         parameters.rayLimits[2] = rtgiPreExposure;
@@ -3912,6 +3978,19 @@ namespace NorvesLib::Core::Rendering
         computeDescriptorSet->BindSampler(TERRAIN_SPLAT_RTGI_ALBEDO_BINDING, m_DfgSampler);
         computeDescriptorSet->BindTexture(TERRAIN_SPLAT_RTGI_SPLAT_BINDING, terrainSplatTextures[1]);
         computeDescriptorSet->BindSampler(TERRAIN_SPLAT_RTGI_SPLAT_BINDING, m_DfgSampler);
+        // GPUの表を再利用する場合も、照合した行の番号に対応する今のテクスチャを束縛する。
+        const auto& alphaTextureEntries = alphaTextures.GetTextures();
+        for (uint32_t index = 0u; index < RayTracingAlphaTextureCapacity; ++index)
+        {
+            const RHI::TexturePtr& texture = index < alphaTextureEntries.size()
+                ? alphaTextureEntries[index]
+                : alphaTextureEntries[0];
+            if (!computeDescriptorSet->BindTextureArrayElement(RTGI_ALPHA_TEXTURE_BINDING, index,
+                                                               texture, m_RTGIAlphaMaterialSampler))
+            {
+                return fail();
+            }
+        }
         computeDescriptorSet->Update();
 
         const uint32_t groupCountX =

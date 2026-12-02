@@ -480,6 +480,9 @@ namespace NorvesLib::Core::Rendering
         RHI::PipelinePtr m_RTGIComputePipeline;
         /** @brief RTGI の記述子セットの共有のレイアウト（セットは Execute ごとに借りる） */
         RHI::DescriptorSetLayoutPtr m_RTGIComputeDescriptorSetLayout;
+        RHI::TexturePtr m_RTGIAlphaWhiteTexture;
+        RHI::SamplerPtr m_RTGIAlphaMaterialSampler;
+        bool m_bRTGIAlphaTextureOverflowReported = false;
         RHI::ShaderPtr m_RTGIDenoiserShader;
         RHI::PipelinePtr m_RTGIDenoiserPipeline;
         RHI::DescriptorSetLayoutPtr m_RTGIDenoiserDescriptorSetLayout;
