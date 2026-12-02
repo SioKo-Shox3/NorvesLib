@@ -14625,19 +14625,24 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: Debug か RelWithDebInfo の Game を `--force-no-rt` で起動し、ランチャーから Rendering3DTest に入る。ログに `CAPABILITY_OVERRIDES no_rt=1` と `RT_FALLBACK feature=rtgi`（起動画面の既定は RTGI）が 1 回ずつ出て、落ちずに IBL だけの見た目で描き続けること。`--renderer=path-tracing` を足すと `RT_FALLBACK feature=path_tracing` が出て遅延描画で描くこと。`--vram-budget-mib=2048` でログの VRAM の予算が 2048 MiB に締まること。引数なしでは見た目もログも前と同じこと。
 - Next: RT のあり・なしの見た目と時間の記録は `G19-GR124-NORT-CHECK`。VRAM の上限を超えたときのミップの落とし・ロードの遅らせは GR105（`G12-GR105-*`）の側。
 - Notes: 完了条件の (5) golden の `RenderingGoldenOutdoorNoRtVulkanTest` の登録と `RenderingGoldenImageTest` の引数の口、(6) `DeviceCapabilityOverrideTest` と `RayTracingCapabilityContractTest` のケースの追加は、試験を作らない・回さない決まり（絶対規則 11）により作っていない。ctest は回していない。撮影・計測の確かめは回さない決まり。
-- U1 SceneQuery と TerrainSystem の結びを Engine の生成時へ移す: 着地(直し 0 回)
 
-## G5-GR38-PHYSICS-HEIGHTFIELD-P1（2026-12-02、run 20261202-192047 の反復 1、完了）
+- U1 AnimatorComponent に modifier の列挙と地面の問い合わせを渡す口を足し、文書に手順を書く: 着地(直し 0 回)
 
-- Done: `Engine::Engine()` で `m_SceneQuery.SetTerrainSystem(&m_TerrainSystem)` を呼び、地形の結びを Engine の生成時へ移した（`m_TerrainSystem` は `Engine.h` で `m_SceneQuery` より先に宣言され、後に壊れる）。`PhysicsModule::Install` と `Uninstall` からは `SetTerrainSystem` の呼び出しを外し、物理モジュールを入れていない構成でも、外した後でも `GetSceneQuery().QueryGround` が登録済みの地形を引ける。
-- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0 で `Game.exe` まで通った（1 回目は同時に走るビルドによるコンパイラのヒープ不足 C1060・PDB の C1090 で落ち、`_CL_=/Z7` の再実行と元の環境の増分ビルドで通った）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。
-- 人が見るときの見どころ: 物理モジュールを入れない構成で地形のあるシーン（荒野など）に入り、`QueryGround` を使う足の接地・しぶきが地形の上で出ること。物理モジュールの入る既定の構成では見た目もログも前と同じこと。
+## G9-GR14-FOOT-PLANT-P1（2026-12-02、run 20261202-171347 の反復 1、完了）
+
+- Done: 設定ファイルから作った足 IK に、Animator 経由で地面の問い合わせを渡せるようにした。(1) `AnimatorComponent::GetModifierCount()` と `GetModifier(index)`（適用順、借用で所有権は渡さない、範囲外は nullptr）。(2) `[[nodiscard]] bool SetGroundQuery(const Animation::IGroundQuery*)` と `GetGroundQuery()`。今いる FootIK の全部へ渡し、nullptr なら全部から外す。適用中（`m_bApplyingModifiers`）は拒否して false。問い合わせが非 null の間は、`ApplyPoseModifiersJson`/`File` の全件置き換え・`AddModifier`・`SetGraph` の解決し直しで新しく入った FootIK にも同じ問い合わせを渡す。`EndPlay`・`Finalize` で借用を外す。どの経路にも確保を足していない。(4) `Docs/Architecture/AnimationRuntime.md` の FootIK の節に、設定ファイルの読み込みから問い合わせの登録・解除までの手順と規則を書いた。
+- 確かめ: タスクの verify のビルドの行から試験のターゲットを外した `cmake --build build --config Debug -- /m:1` が終了コード 0（エラー 0 件、Core.lib と Game.exe を生成）。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` は一致。ctest は回していない。
+- 人が見るときの見どころ: 今ある場面（animation-debug の場面・調整の画面）は FootIK へ直接問い合わせを渡す前からの形のままで、Animator の問い合わせは nullptr なので、見た目と動きは前と同じ。
 - Next: なし。
-- Notes: 完了条件の `SceneQueryPhysicsFacadeTest` へのケースの追加は、試験を作らない・回さない決まり（絶対規則 11）により作っていない。ctest は回していない。撮影・計測の確かめは回さない決まり。
+- Notes: 完了条件の (3) の試験（`PoseModifierBaseTest.cpp` のケース）は、試験を作らない・回さない決まり（絶対規則 11）により作っていない（ファイルも既に無い）。FootIK の見分けは既存の公開の補助 `Animation::FindFootIKModifier` を使った。`IPoseModifier` に型の印が無く、設定の包み `ConfiguredPoseModifier` は PoseModifierConfig.cpp の非公開の型なので、paths の内側では RTTI を使わない見分けが作れないため（場面・調整の画面も同じ補助を使う）。Animator の問い合わせが nullptr の間は、新しく入る FootIK に nullptr を書かない（FootIK へ直接渡している既存の呼び手の問い合わせを消さないため）。
+- U2 明示した nullptr も新しく入る足 IK へ引き継ぎ、EndPlay・Finalize で足 IK から外す(差し戻し 1 の直し): 着地(直し 0 回)
+- 反復 2(2026-12-02): 評価の差し戻し 1(明示した nullptr が新しく入る足 IK へ引き継がれない)は直して着地した。差し戻し 2(足 IK の見分けが `FindFootIKModifier` の `dynamic_cast` に頼る)は、直すには `IPoseModifier` に仮想関数を足すなど paths の外(`PoseModifier.h`・`FootIKModifier.h/.cpp`・`PoseModifierConfig.cpp`)の設計変更が要るため、判断待ちにした(`blocked/G9-GR14-FOOT-PLANT-P1.md`)。
+- U3 足 IK の見分けを RTTI から仮想関数へ移す(差し戻し 2 の直し): 着地(直し 0 回)
 
-## G5-GR38-PHYSICS-HEIGHTFIELD-P1（2026-12-02、run 20261202-192047 の反復 2、完了）
+## G9-GR14-FOOT-PLANT-P1（2026-12-02、run 20261202-171347 の反復 3、完了）
 
-- Done: 反復 1 の再確認の失敗（`Core` のコンパイルで C1060 ヒープ不足・`System.OutOfMemoryException`・C2471 の PDB 更新失敗、巻き添えの C1083）は、同時に走る並列ワーカーのビルドと共有の `mspdbsrv` によるメモリ不足で、コードの不具合ではない（`Asset/CookedSkeletalFormat.h` は実在）。コードの変更は無し。
-- 確かめ: この作業ツリーの `build` で `cmake --build build --config Debug --target Game -- /m:1` を回すと 1 回目は同じ C1060・C2471 で落ち、`_CL_=/Z7`（デバッグ情報を .obj に埋め、共有の PDB サーバーを使わない）で回すと EXIT=0・エラー 0 で `Game.exe` まで通った。続けて素の形を回し直して EXIT=0・エラー 0（増分）。`Engine.h` の宣言順は `m_TerrainSystem`（691 行）が `m_SceneQuery`（710 行）より先。
+- Done: 足 IK の見分けを RTTI から外した。`IPoseModifier` に既定で nullptr を返す仮想関数 `AsFootIKModifier()` を足し、`FootIKModifier` は自身を返し、設定の包み `ConfiguredPoseModifier` は中身へ委ねる。`FindFootIKModifier` は名前・引数を保ったまま本体を仮想呼び出し 1 回に置き換え、`dynamic_cast` を 2 か所とも消した。Animator・場面・調整の画面の呼び出しは変えていない。`AnimationRuntime.md` の手順に、RTTI なしで見分けることを書いた。
+- 確かめ: タスクの verify のビルドの行から試験のターゲットを外した `cmake --build build --config Debug -- /m:1` が終了コード 0（`error C`・`error LNK` なし、`Core.lib`・`Game.exe` を生成）。`Library/` に `dynamic_cast<FootIKModifier`・`dynamic_cast<Procedural::ConfiguredPoseModifier` は 0 件。編集した 5 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。ctest の行は試験を回さない決まりにより回していない。
+- 人が見るときの見どころ: 見た目の変化は無い。animation-debug の場面と調整の画面で、足 IK の表示と地面への接地が前と同じに働くこと。
 - Next: なし。
-- Notes: verify の 1 行目が名指す `SceneQueryRaycastTest`・`PhysicsDynamicsTest` は試験の撤去で構成から消えており、ビルドは試験を外した `--target Game` の形で回した。ctest は回していない（試験を作らない・回さない決まり）。並列ワーカーが重なるとメモリ不足の再発はあり得る。
+- Notes: 項目の paths に `PoseModifier.h`・`FootIKModifier.h/.cpp`・`PoseModifierConfig.cpp` を足した（判断役の判断）。使われなくなった `ConfiguredPoseModifier::GetModifier()` は消した。
