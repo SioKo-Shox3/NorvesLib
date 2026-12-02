@@ -48,6 +48,10 @@
 #include "Input/CursorPolicy.h"
 #include "Input/GameHapticsSettings.h"
 #include "Input/GameInputActions.h"
+#if NORVES_BUILD_DEVELOPMENT
+#include "Core/Public/Engine/ApplicationProcessor.h"
+#include "Debug/DebugToolActions.h"
+#endif
 #include "Save/ProgressionSaveBridge.h"
 #include "Save/VegetationSaveBridge.h"
 #include <cerrno>
@@ -4085,6 +4089,7 @@ namespace Game
         uint64_t captureViewSettleRenderedFrames = Game::Debug::MultiViewCapture::kDefaultViewSettleRenderedFrames;
         bool bCaptureHdr = false;
         bool bCaptureAov = false;
+        NorvesLib::Core::Rendering::AovExportOptions aovExportOptions;
         bool bAtmosphereDump = false;
         bool bCloudDump = false;
         bool bCloudOpacity = false;
@@ -4113,6 +4118,12 @@ namespace Game
             {
                 bCaptureAov = true;
             }
+#if NORVES_BUILD_DEVELOPMENT
+            else if (NorvesLib::Core::Rendering::TryParseAovExportArgument(args[i], aovExportOptions))
+            {
+                // --aov-export= などは --capture-aov と併せた複数視点の撮影で使う（値の誤りは設定の bValid に残る）
+            }
+#endif
             else if (args[i] == TEXT("--map-capture"))
             {
                 LOG_ERROR("--map-capture には = に続けて設定ファイルのパスを指定してください");
@@ -4290,6 +4301,10 @@ namespace Game
             m_MultiViewCapture.SetCaptureHdr(bCaptureHdr);
             m_CameraScriptCapture.SetCaptureHdr(bCaptureHdr);
             m_MultiViewCapture.SetCaptureAov(bCaptureAov);
+            if (bCaptureAov)
+            {
+                m_MultiViewCapture.SetAovExport(aovExportOptions);
+            }
             m_MultiViewCapture.SetCaptureAtmosphere(bAtmosphereDump);
             if (bAtmosphereDump)
             {
@@ -4311,6 +4326,7 @@ namespace Game
 #else
             (void)bCaptureHdr;
             (void)bCaptureAov;
+            (void)aovExportOptions;
 #endif
             LOG_INFO_F("CAPTURE_VIEWS configured views=%zu settled_rendered_frames=%llu view_settle_frames=%llu dir=%s",
                        m_CaptureViewNames.size(), static_cast<unsigned long long>(captureSettledRenderedFrames),
@@ -4680,6 +4696,11 @@ namespace Game
                     LOG_WARNING_F("user入力設定を読めないため既定を使います: %s", error.empty() ? "" : error.c_str());
                 }
             }
+#if NORVES_BUILD_DEVELOPMENT
+            // デバッグの道具のキー（Debug の文脈の割り当て）を、どの文脈が上でも受け取る
+            m_DebugToolInput.Register(*engine, &m_InputSettings.GetConfiguration().Current);
+            m_DebugCameraOverride.SetPreservedToolInput(&m_DebugToolInput);
+#endif
             if (m_InputSettings.GetUserSettings())
             {
                 const auto& load = m_InputSettings.GetUserSettingsLoadResult();
@@ -5049,6 +5070,14 @@ namespace Game
             NorvesLib::Modules::Gui::RegisterImGuiView(&m_EngineStatsImGuiView);
             m_bEngineStatsImGuiViewRegistered = true;
             LOG_INFO("EngineStats ImGui view registered");
+#if NORVES_BUILD_DEVELOPMENT
+            m_DebugVisImGuiView.SetCameraOverride(&m_DebugCameraOverride);
+            NorvesLib::Modules::Gui::RegisterImGuiView(&m_DebugVisImGuiView);
+            m_bDebugVisImGuiViewRegistered = true;
+            // 世界の位置のデバッグの文字は --imgui の起動の間だけ受け付ける（撮影の起動では文字のキューの抑止が止める）
+            NorvesLib::Core::GEngine.GetDebugDraw().GetLabels().SetAccepting(true);
+            LOG_INFO("デバッグ表示の ImGui 画面を登録しました");
+#endif
             m_LevelEditView.SetGameModeController(m_pGameModeStateMachine);
             NorvesLib::Modules::Gui::RegisterImGuiView(&m_LevelEditView);
             m_bLevelEditViewRegistered = true;
@@ -5461,8 +5490,48 @@ namespace Game
 #endif
     }
 
+#if NORVES_BUILD_DEVELOPMENT
+    void GameApplicationHandler::UpdateDebugTools(float deltaTime)
+    {
+        auto* engine = NorvesLib::Core::Engine::GEngine;
+        if (engine == nullptr)
+        {
+            return;
+        }
+        m_DebugToolInput.Update();
+
+        // 最上位の入力の文脈に関わらず、DebugToolInput に届いたアクション全体の押下を毎フレーム読み取る。
+        const auto& mapper = engine->GetInputMapper();
+        using ETool = Game::Debug::DebugToolInput::ETool;
+        const bool bPausePressed = m_DebugToolInput.ConsumePressed(ETool::Pause) && mapper.IsFocused();
+        const bool bStepPressed = m_DebugToolInput.ConsumePressed(ETool::Step) && mapper.IsFocused();
+        const bool bFreeCameraPressed = m_DebugToolInput.ConsumePressed(ETool::FreeCamera) && mapper.IsFocused();
+
+        NorvesLib::Core::Engine::ApplicationProcessor& processor =
+            NorvesLib::Core::Engine::ApplicationProcessor::GetInstance();
+        if (bPausePressed)
+        {
+            processor.SetSimulationStepPaused(!processor.IsSimulationStepPaused());
+            LOG_INFO("シミュレーションのデバッグのポーズ: %s", processor.IsSimulationStepPaused() ? "止めた" : "再開した");
+        }
+        if (bStepPressed && processor.IsSimulationStepPaused())
+        {
+            (void)processor.RequestSimulationSteps(1);
+        }
+        if (bFreeCameraPressed)
+        {
+            m_DebugCameraOverride.Toggle();
+        }
+        m_DebugCameraOverride.Update(deltaTime);
+    }
+#endif
+
     void GameApplicationHandler::OnUpdate(float deltaTime)
     {
+#if NORVES_BUILD_DEVELOPMENT
+        // デバッグの道具。シネマティックの監督が主カメラの書き込みを控える前に、フリーカメラの上書きを済ませる
+        UpdateDebugTools(deltaTime);
+#endif
         m_CameraLateUpdateSlot->Reset();
         // ゲームの更新前に主カメラを控え、外部からの書き込みを検知する。
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
@@ -5608,6 +5677,10 @@ namespace Game
 
     void GameApplicationHandler::OnPreRender()
     {
+#if NORVES_BUILD_DEVELOPMENT
+        // フリーカメラの上書きは、撮影の部品が主カメラを置く処理より前に書く（撮影の置いたカメラを上書きしない）
+        m_DebugCameraOverride.OnPreRender();
+#endif
         if (m_SequenceFrameCapture.IsEnabled() && NorvesLib::Core::Engine::GEngine)
         {
             m_SequenceFrameCapture.OnPreRender(NorvesLib::Core::Engine::GEngine->GetRenderWorld());
@@ -5826,6 +5899,11 @@ namespace Game
         m_pGameModeStateMachine = nullptr;
         m_M6ScriptSmokeController.Shutdown();
         LOG_INFO("GameApplicationHandler::OnPreShutdown()");
+#if NORVES_BUILD_DEVELOPMENT
+        // フリーカメラとデバッグの道具のキーの入力の登録を、入力のルーターより先に外す
+        m_DebugCameraOverride.Shutdown();
+        m_DebugToolInput.Unregister();
+#endif
 
 #if defined(NORVES_ENABLE_IMGUI)
         if (m_bEngineStatsImGuiViewRegistered)
@@ -5835,6 +5913,15 @@ namespace Game
             m_bEngineStatsImGuiViewRegistered = false;
         }
         m_EngineStatsImGuiView.ClearRenderingCoordinator();
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_bDebugVisImGuiViewRegistered)
+        {
+            NorvesLib::Modules::Gui::UnregisterImGuiView(&m_DebugVisImGuiView);
+            m_bDebugVisImGuiViewRegistered = false;
+            NorvesLib::Core::GEngine.GetDebugDraw().GetLabels().SetAccepting(false);
+        }
+        m_DebugVisImGuiView.SetCameraOverride(nullptr);
+#endif
         if (m_bLevelEditViewRegistered)
         {
             NorvesLib::Modules::Gui::UnregisterImGuiView(&m_LevelEditView);
