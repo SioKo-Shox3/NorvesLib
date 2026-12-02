@@ -218,6 +218,7 @@ namespace NorvesLib::Core::Component
         Animation::Procedural::PoseModifierConfigReport m_PoseModifierConfigReport;
         bool m_bHasPoseModifierConfig = false;
         // modifier の適用の失敗が続いている間 true。成功から失敗に変わったフレームだけ警告する。
+        // false に戻すのは全件の適用が成功したフレームだけで、modifier 群を足す・消す・差し替えるときは戻さない。
         bool m_bModifierApplyFailing = false;
         float m_LastDelta = 0, m_Step = 0;
         bool m_bFrozen = false, m_bEvaluate = true;

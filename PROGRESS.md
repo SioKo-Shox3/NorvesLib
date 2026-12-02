@@ -14358,3 +14358,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(`Game.exe` まで通った。変更したファイル由来の警告なし)。ランナーの形の `cmake --build build --config Debug -- /m:1` も EXIT=0(エラー 0 件)。`git grep -n "GetPoseModifierConfigReport"` がヘッダ(127 行)と文書(168 行)で当たる。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が 3 ファイルとも一致。出力は `.harness/runs/20261202-095703/verify-build-game.txt`・`verify-build-all.txt`・`verify-grep.txt`。
 - 人が見るときの見どころ: 見た目の変更は無い。付け替えたときの実際の動き(関節の並びが違う骨格へ付け替えたときの関節の添字、パラメータが欠けたグラフへ付け替えて設定の modifier が外れ姿勢が出続けること、Apply の失敗の警告が変わり目で 1 回だけ出ること)は、ビルドと差分の読みでしか確かめていない。animation-debug の場面で `*.posemod.json` を当ててからグラフを付け替え、ログの `Animation` の警告と姿勢を見る。
 - Notes: 試験(元の done-when (2)(3) の試験だけの型による確かめ、`AnimGraphRuntimeTest`・`PoseModifierBaseTest`、`Docs/Testing.md`)は試験を作らない決まりにより作っていない。
+## G9-GR15-POSE-MODIFIER-BASE-P1 差し戻しの直し(2026-12-02、run 20261202-095703・反復 2)
+- Done: Apply の失敗の警告を止めるフラグを、`AddModifier`・`ClearModifiers`・付け替えでの解決し直し・`ApplyPoseModifiersJson` の成功のたびに戻していたため、成功したフレームを挟まずに失敗が続いても、modifier 群を編集した直後に同じ警告がもう一度出ていた。編集では戻さず、全件の `Apply` が成功したフレームでだけ戻すように直した。ヘッダのメンバのコメントと `AnimationRuntime.md` の `### グラフの付け替え` の該当の文も合わせた(modifier が無いフレームは成功にも失敗にも数えない)。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(`AnimatorComponent.cpp` を再コンパイルし `Game.exe` まで通った。エラー 0 件、警告は関係の無い既存の LNK4006 だけ)。`git grep -n "GetPoseModifierConfigReport"` がヘッダ(127 行)と文書(168 行)で当たる。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。出力は `.harness/runs/20261202-095703/verify-build-game-iter2.txt`・`verify-grep-iter2.txt`。
+- 人が見るときの見どころ: 見た目の変更は無い。modifier の Apply が失敗し続ける間に modifier を足したり付け替えたりしても、`Animation` の警告が増えないこと。ビルドと差分の読みでしか確かめていない。
+
