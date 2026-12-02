@@ -14879,3 +14879,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: この枠のビルドのディレクトリで、コンパイラの並列数を絞った `cmake --build build --config Debug --target Game -- -m:1 -p:CL_MPCount=3` が exit=0、エラー 0 件（Core の 231 ファイルを再コンパイル。`SkinnedRtStore.cpp`・`RenderingCoordinator.cpp`・`VulkanDevice.cpp`・`VulkanCommandList.cpp` を含む。`.harness/runs/20261202-153018/G18-GR104-SKINNED-BLAS-iter4-build.txt`）。続けて、ランナーと同じ形の `cmake --build build --config Debug --target Game -- /m:1` も exit=0 で、再コンパイルは 0 件だった（`G18-GR104-SKINNED-BLAS-iter4-verify.txt`）。差し戻し 3 点の直し（`preferFastBuild`、主ビューの不透明の範囲での収集、`NORVES_ENABLE_STATS` での統計）はコードに入っている。verify の試験のターゲットはこの木に無い（`Test/` は消してある）。
 - Next: G18-GR104-CHECK（GPU の上でのスキンの BLAS の作り直し・リフィットと rayQuery の当たり、作り直しとリフィットの切り替えの閾値の計測）。
 - Notes: 盤面の枠でビルドが並走すると、Debug の Core の大量の再コンパイルが C1060 と C2471 で落ちることがある。並列数を絞って（`-p:CL_MPCount=3`）通し直せば直る。
+- U1 関節に束縛しない hitbox・hurtbox の姿勢を、関節の経路と同じ共役の変換に通す: 着地(直し 0 回)
