@@ -1602,6 +1602,26 @@ namespace NorvesLib::RHI::Vulkan
             return;
         }
 
+        // 保存の途中でプロセスが終了したときに残る一時ファイルを、読み込み前に片付ける。
+        try
+        {
+            const auto directory = Core::Platform::GetParentPath(m_pipelineCachePath);
+            if (!directory.empty())
+            {
+                const uint32_t removed = Core::Platform::CleanupAtomicWriteTemporaries(directory);
+                if (removed > 0)
+                {
+                    NORVES_LOG_INFO("VulkanDevice",
+                        "PIPELINE_CACHE_CLEANUP removed=%u 書きかけの一時ファイルを片付けました", removed);
+                }
+            }
+        }
+        catch (const std::exception&)
+        {
+            NORVES_LOG_WARNING("VulkanDevice",
+                "PIPELINE_CACHE_CLEANUP result=failed reason=exception 書きかけの一時ファイルの片付け中に例外が発生しました");
+        }
+
         if (TryLoadPipelineCache())
         {
             return;
