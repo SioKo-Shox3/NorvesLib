@@ -288,7 +288,6 @@ namespace NorvesLib::Core::Component
         m_Modifiers.push_back(modifier);
         std::stable_sort(m_Modifiers.begin(), m_Modifiers.end(),
                          [](const auto& a, const auto& b) { return a->Order() < b->Order(); });
-        m_bModifierApplyFailing = false;
         return true;
     }
     void AnimatorComponent::ClearModifiers()
@@ -301,7 +300,6 @@ namespace NorvesLib::Core::Component
             m_PoseModifierConfigJson.clear();
             m_PoseModifierConfigTypes.clear();
             m_bHasPoseModifierConfig = false;
-            m_bModifierApplyFailing = false;
         }
     }
     void AnimatorComponent::ReresolvePoseModifierConfig()
@@ -344,7 +342,6 @@ namespace NorvesLib::Core::Component
                                unsigned(report.Error), report.Path);
         }
         m_PoseModifierConfigReport = report;
-        m_bModifierApplyFailing = false;
     }
     bool AnimatorComponent::ApplyPoseModifiersJson(
         const Container::String& json, const Animation::Procedural::PoseModifierTypeTable& types,
@@ -383,7 +380,6 @@ namespace NorvesLib::Core::Component
         m_PoseModifierConfigJson = json;
         m_PoseModifierConfigTypes.assign(types.Entries.begin(), types.Entries.end());
         m_bHasPoseModifierConfig = true;
-        m_bModifierApplyFailing = false;
         return finish(true);
     }
     bool AnimatorComponent::ApplyPoseModifiersJson(
