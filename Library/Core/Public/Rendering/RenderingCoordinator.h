@@ -283,8 +283,13 @@ namespace NorvesLib::Core::Rendering
          * @brief パイプラインを先に作らせるため、小さな場面を画面に出さずに描く。
          * @details 起動の初期化後か RenderWorld::WaitForRender() の後、描画スレッドが
          *          パケットを持っていないときに GameThread から呼ぶ。描画はその場で行う。
+         *          箱のメッシュには既存の登録と重ならない空きのハンドルを使う。
+         *          描画の記録・提出や GPU の待機で例外が発生した場合は、パケットの解放、
+         *          自分で登録したメッシュの解除、設定の復元を行ってから投げ直す。
+         *          呼び出し側は通常のフレームと同じく致命エラーとして扱うこと。
          * @param frameCount 描画を試みるフレーム数
-         * @return 要求したフレームをすべて描けたら true。1 フレームでも描けなければ残りを回さず false。
+         * @return 要求したフレームをすべて描き、後始末に成功したら true。
+         *         描画を見送っただけなら残りを回さず false。箱を用意できない場合なども false。
          */
         bool RunWarmupFrames(uint32_t frameCount);
 

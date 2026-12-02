@@ -64,6 +64,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -5089,12 +5090,29 @@ namespace NorvesLib::Core::Rendering
         bool bWarmupTAA = false;
 #endif
         // World の ID を使わず、登録カメラの表も書き換えない。
-        constexpr uint64_t meshId = 0xFFFF'FFFF'FFFF'FF00ull;
-        constexpr uint64_t directionalLightId = meshId + 1u;
-        constexpr uint64_t pointLightId = meshId + 2u;
-        constexpr uint64_t cameraId = meshId + 3u;
-        constexpr MeshDataHandle meshHandle{meshId};
+        constexpr uint64_t kWarmupIdBase = 0xFFFF'FFFF'FFFF'FF00ull;
+        constexpr uint64_t directionalLightId = kWarmupIdBase + 1u;
+        constexpr uint64_t pointLightId = kWarmupIdBase + 2u;
+        constexpr uint64_t cameraId = kWarmupIdBase + 3u;
+        constexpr uint32_t kMaxMeshHandleCandidates = 256u;
         auto& meshes = m_RenderResources->Meshes();
+        MeshDataHandle meshHandle = MeshDataHandle::Invalid();
+        for (uint32_t offset = 0; offset < kMaxMeshHandleCandidates; ++offset)
+        {
+            const MeshDataHandle candidate{kWarmupIdBase - offset};
+            if (meshes.GetGPUData(candidate) == nullptr)
+            {
+                meshHandle = candidate;
+                break;
+            }
+        }
+        if (!meshHandle)
+        {
+            NORVES_LOG_WARNING("RenderingCoordinator",
+                               "ウォームアップ用の箱に使える空きメッシュハンドルが見つかりませんでした");
+            return false;
+        }
+
         const auto mainViewport = m_MainSceneView->GetMainViewport();
         const CameraProxy savedViewportCamera = mainViewport ? mainViewport->GetCamera() : CameraProxy{};
         const uint64_t savedViewportCameraId = mainViewport ? mainViewport->GetCameraId() : 0u;
@@ -5111,27 +5129,28 @@ namespace NorvesLib::Core::Rendering
         const auto savedStats = m_GameThreadStats;
 
         bool bSucceeded = true;
-        bool bMeshRegistrationStarted = false;
+        bool bMeshRegistered = false;
         bool bAttemptedRendering = false;
         bool bWarmupRTGI = false;
         FramePacket* packet = nullptr;
+        std::exception_ptr warmupError;
         m_WarmupFramesDrawn = 0;
         m_bWarmupFrameInProgress = true;
 
         try
         {
             auto box = MeshResource::CreateBox(1.0f, 1.0f, 1.0f);
-            bMeshRegistrationStarted = static_cast<bool>(box);
             // この登録経路の頂点・インデックスは CPU 可視バッファへその場で書き込まれる。
-            bSucceeded = box && meshes.Register(meshHandle,
-                                                box->GetVertexData().data(), box->GetVertexData().size(),
-                                                box->GetIndexData().data(), box->GetIndexCount(),
-                                                box->GetSubMeshes().data(), box->GetSubMeshCount());
-            if (bSucceeded)
+            bMeshRegistered = box && meshes.Register(meshHandle,
+                                                     box->GetVertexData().data(), box->GetVertexData().size(),
+                                                     box->GetIndexData().data(), box->GetIndexCount(),
+                                                     box->GetSubMeshes().data(), box->GetSubMeshCount());
+            bSucceeded = bMeshRegistered;
+            if (bMeshRegistered)
             {
                 MeshProxy mesh;
-                mesh.ObjectId = meshId;
-                mesh.ComponentId = meshId;
+                mesh.ObjectId = meshHandle.Id;
+                mesh.ComponentId = meshHandle.Id;
                 mesh.MeshHandle = meshHandle;
                 mesh.WorldTransform = Math::Matrix4x4::Identity;
                 mesh.PreviousWorldTransform = mesh.WorldTransform;
@@ -5216,6 +5235,7 @@ namespace NorvesLib::Core::Rendering
         catch (...)
         {
             bSucceeded = false;
+            warmupError = std::current_exception();
         }
 
         // 回収の一つが失敗しても、残りの回収と設定の復元を続ける。
@@ -5251,9 +5271,20 @@ namespace NorvesLib::Core::Rendering
         }
         if (bAttemptedRendering)
         {
-            cleanup([&]() { m_Device->WaitIdle(); });
+            try
+            {
+                m_Device->WaitIdle();
+            }
+            catch (...)
+            {
+                bSucceeded = false;
+                if (!warmupError)
+                {
+                    warmupError = std::current_exception();
+                }
+            }
         }
-        if (bMeshRegistrationStarted)
+        if (bMeshRegistered)
         {
             cleanup([&]() { meshes.Unregister(meshHandle); });
         }
@@ -5290,6 +5321,15 @@ namespace NorvesLib::Core::Rendering
                             framesDrawn, frameCount, elapsedMs, bWarmupRTGI ? 1 : 0, bWarmupTAA ? 1 : 0);
         });
 #endif
+        if (warmupError)
+        {
+            cleanup([]()
+            {
+                NORVES_LOG_ERROR("RenderingCoordinator",
+                                 "PIPELINE_WARMUP result=fatal 描画の記録か提出に失敗したため、後始末の後に例外を呼び出し側へ伝えます");
+            });
+            std::rethrow_exception(warmupError);
+        }
         if (m_Device)
         {
             cleanup([&]() { m_Device->SavePipelineCache(); });
@@ -6526,7 +6566,7 @@ namespace NorvesLib::Core::Rendering
             if (!bPresentationResourcesMatchSwapChain && !RecreateSwapChainPresentationResources())
             {
                 NORVES_LOG_ERROR("RenderingCoordinator",
-                                 "Swapchain presentation resources are not ready before acquire");
+                                 "画像の取得の前に、スワップチェーンの提示用の資源を用意できませんでした");
                 publishIncompleteStats();
                 return;
             }

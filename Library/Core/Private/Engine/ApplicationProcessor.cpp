@@ -2445,10 +2445,27 @@ namespace NorvesLib::Core::Engine
             registry->CloseInitializationWindow();
         }
 
-        if (!bSkipWarmup &&
-            !GEngine->GetRenderWorld().GetRenderingCoordinator().RunWarmupFrames(kStartupWarmupFrameCount))
+        if (!bSkipWarmup)
         {
-            LOG_WARNING("PIPELINE_WARMUP result=failed パイプラインのウォームアップを完了できなかったため、起動を続けます");
+            bool bWarmupSucceeded = false;
+            try
+            {
+                bWarmupSucceeded = GEngine->GetRenderWorld().GetRenderingCoordinator().RunWarmupFrames(kStartupWarmupFrameCount);
+            }
+            catch (const std::exception& exception)
+            {
+                GEngine->ReportFatalError(&exception, exception.what());
+                return false;
+            }
+            catch (...)
+            {
+                GEngine->ReportFatalError(nullptr, "不明な例外");
+                return false;
+            }
+            if (!bWarmupSucceeded)
+            {
+                LOG_WARNING("PIPELINE_WARMUP result=failed パイプラインのウォームアップを完了できなかったため、起動を続けます");
+            }
         }
 #if NORVES_BUILD_DEVELOPMENT
         GPipelineCacheRuntimeState.CountsBeforeFirstVisibleFrame = m_Device->GetPipelineCreationCounts();
