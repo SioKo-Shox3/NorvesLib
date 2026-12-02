@@ -14,7 +14,9 @@
 #if NORVES_ENABLE_DEBUG_OUTPUT
 #include "AI/Navigation/NavDebugDraw.h"
 #include "AI/Steering/SteeringDebugDraw.h"
+#include "Debug/DebugVisFlags.h"
 #include "Engine/NorvesEngine.h"
+#include "Rendering/DebugDrawQueue.h"
 #include "Rendering/RenderingCoordinator.h"
 #endif
 
@@ -25,6 +27,26 @@ namespace NorvesLib::Modules::AI
     namespace
     {
         constexpr const char* kAIModuleName = "NorvesAIModule";
+
+#if NORVES_ENABLE_DEBUG_OUTPUT
+        /// 匂いの跡を折れ線で重ね描きする（照会の対象の跡は桃色、外した跡は灰色）。入りきらない跡は列が捨てる
+        void SubmitScentTrailDebug(const ScentTrailService& trails, Core::Rendering::DebugDrawQueue& queue)
+        {
+            const Math::Vector4 activeColor(1.0f, 0.4f, 0.8f, 1.0f);
+            const Math::Vector4 inactiveColor(0.5f, 0.5f, 0.5f, 1.0f);
+            for (uint32_t index = 0; index < trails.GetTrailCount(); ++index)
+            {
+                const ScentTrail* trail = trails.GetTrailAt(index);
+                if (trail == nullptr)
+                {
+                    continue;
+                }
+                const Core::Container::Span<const Math::Vector3> points = trail->Path.GetPoints();
+                queue.AddPolyline(points.data(), points.size(), trail->bActive ? activeColor : inactiveColor, false,
+                                  Core::Rendering::DebugDrawDepth::Overlay);
+            }
+        }
+#endif
     } // namespace
 
     Core::Identity AIModule::GetModuleId() const
@@ -252,7 +274,8 @@ namespace NorvesLib::Modules::AI
 #if NORVES_ENABLE_DEBUG_OUTPUT
         if (IsOwnerThread())
         {
-            m_bNavDebugDrawEnabled = bEnabled;
+            // 経路探索の可視化の正本は Debug::VisFlag::Nav（「デバッグ表示」の窓と同じ印を書く）
+            Core::GEngine.GetDebugDraw().GetVisFlags().SetEnabled(::NorvesLib::Debug::VisFlag::Nav, bEnabled);
         }
 #else
         (void)bEnabled;
@@ -262,7 +285,8 @@ namespace NorvesLib::Modules::AI
     bool AIModule::IsNavDebugDrawEnabled() const
     {
 #if NORVES_ENABLE_DEBUG_OUTPUT
-        return IsOwnerThread() && m_bNavDebugDrawEnabled;
+        return IsOwnerThread() &&
+               Core::GEngine.GetDebugDraw().GetVisFlags().IsEnabled(::NorvesLib::Debug::VisFlag::Nav);
 #else
         return false;
 #endif
@@ -306,12 +330,19 @@ namespace NorvesLib::Modules::AI
         }
 
 #if NORVES_ENABLE_DEBUG_OUTPUT
-        if (m_bNavDebugDrawEnabled || m_bSteeringDebugDrawEnabled)
+        auto& queue = Core::GEngine.GetDebugDraw();
+        // 経路探索と匂いの可視化は Debug::VisFlag が有効なときだけ描く（撮影の起動では IsVisEnabled が偽）
+        const bool bNavDebugDraw = queue.IsVisEnabled(::NorvesLib::Debug::VisFlag::Nav);
+        const bool bScentDebugDraw = queue.IsVisEnabled(::NorvesLib::Debug::VisFlag::Scent);
+        if (bNavDebugDraw || bScentDebugDraw || m_bSteeringDebugDrawEnabled)
         {
             const auto& camera = m_Engine->GetRenderWorld().GetRenderingCoordinator().GetMainCamera();
             const Math::Vector3 center(camera.PositionX, camera.PositionY, camera.PositionZ);
-            auto& queue = Core::GEngine.GetDebugDraw();
-            if (m_bNavDebugDrawEnabled)
+            if (bScentDebugDraw)
+            {
+                SubmitScentTrailDebug(m_ScentTrails, queue);
+            }
+            if (bNavDebugDraw)
             {
                 const NavDebugDrawSettings settings{};
                 SubmitNavGridDebug(m_Navigation.GetGrid(), center, settings, queue);
