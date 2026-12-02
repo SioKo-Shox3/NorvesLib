@@ -16,6 +16,7 @@
 
 namespace NorvesLib::Core::Rendering
 {
+    class ObjectIdExportPass;
     struct ViewRenderContext;
 
     /** @brief GBufferDebugPass が表示する GBuffer の内容 */
@@ -97,7 +98,8 @@ namespace NorvesLib::Core::Rendering
      * 照明（RGBA32F）: r = 太陽の可視率（LightingPass が Lighting.SpecularReflectance の a に書いた影の結果。n·l は掛けない）。
      *   照明の出力がグラフに無い構成では -1。
      * 印（RGBA32F）: r = 画素の三角形が地形の面（MegaTerrainBlend::IsTerrainSurface の材質）なら 1、ほかの物なら 0。
-     *   可視バッファの解決が面の法線と同じフレームに書いた画素だけで、書かれていない画素は 255。g・b・a は 0。
+     *   地形の判定は可視バッファの解決が面の法線と同じフレームに書いた画素だけにあり、書かれていない画素の r は 255。
+     *   g = デバイス深度、b = 物の画素は 1、a = 物の ID（無いときは 0）。
      * 空の画素（照明と同じ判定: アルベドの a < 0.01）は表面 0・法線 0・深度 +∞・可視率 0・印 0。
      * GBufferDebugPass の可視化と違い後処理を通さず、出力は "Capture.AovSurface"・"Capture.AovGeometry"・"Capture.AovLighting"・
      * "Capture.AovIds" としてグラフの外へ出す（View が拾い、撮影の元にする）。統計が有効な構成（Debug・RelWithDebInfo）だけに存在する。
@@ -117,6 +119,9 @@ namespace NorvesLib::Core::Rendering
 
         void Declare(RenderGraphBuilder& builder) override;
         void Execute(RenderGraphResources& resources, ViewRenderContext& context) override;
+
+        /** @brief 撮影用の物の ID と対応表を供給するパスを設定する。 */
+        void SetObjectIdExportPass(const ObjectIdExportPass* pass) { m_ObjectIdExportPass = pass; }
 
         /** @brief 最後に書いたフレームのカメラ（書いていなければ bValid が false） */
         const FrameCaptureAovCamera& GetLastCamera() const { return m_LastCamera; }
@@ -138,6 +143,7 @@ namespace NorvesLib::Core::Rendering
         RHI::ITexture* m_FramebufferTargets[4] = {nullptr, nullptr, nullptr, nullptr};
         FrameUseRing<Use> m_Uses;
         FrameCaptureAovCamera m_LastCamera;
+        const ObjectIdExportPass* m_ObjectIdExportPass = nullptr;
 
         RGResourceHandle m_SurfaceHandle;
         RGResourceHandle m_GeometryHandle;
@@ -149,6 +155,8 @@ namespace NorvesLib::Core::Rendering
         RGTextureHandle m_RTGITemporalHandle;
         /** @brief 可視バッファの解決が書いた三角形の面の幾何の法線（w = 書いたフレームの印）。グラフに無ければ無効 */
         RGTextureHandle m_GeometricNormalHandle;
+        /** @brief 物の ID（Capture.ObjectId）。グラフに無ければ無効 */
+        RGTextureHandle m_ObjectIdHandle;
         RGTextureHandle m_AlbedoHandle;
         RGTextureHandle m_NormalHandle;
         RGTextureHandle m_MaterialHandle;
