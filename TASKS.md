@@ -10653,7 +10653,7 @@
 - from: G8-GR76-RESET-LIFETIME
 
 ## G9-GR15-POSE-MODIFIER-BASE-P1: グラフの付け替えで、設定ファイルから作った姿勢の後処理を新しい骨格とパラメータに解決し直し、解決できないものは警告を出して外す
-- status: todo
+- status: done
 - after: G9-GR15-POSE-MODIFIER-BASE
 - done-when: (1) `AnimatorComponent` は、最後に成功した `ApplyPoseModifiersJson` / `ApplyPoseModifiersFile` の設定の元を持つ。元は JSON の文字列と、型の表の項目を値で写したもので、呼び出し側の Span の寿命に頼らない。項目の Name は静的な寿命の文字列を前提にすることを、ヘッダのコメントに書く。設定から作った modifier の一覧と、最後の解決の報告も持ち、報告を読む公開の口 `GetPoseModifierConfigReport()` を足す。`ClearModifiers` は元も消す。
   (2) `SetGraph` が非 null で成功したら（`Detach` の後に付け直す場合も含む）、その末尾で元を新しい `m_BoundSkeleton` と `m_Instance.Parameters()` で `ParsePoseModifierConfig` にかけ直し、設定から作った modifier だけを差し替える。`AddModifier` で足した分は残り、同じ Order では設定の分が先になる。解決できない（`UnknownJoint`・`UnknownParam` など）ときは設定の分を外し、エラーとパスを含む警告を `Logging/LogMacros.h` で 1 回出し、元は残す。`SetGraph` は解決の成否にかかわらず true を返す。
