@@ -1,2 +1,873 @@
 ﻿// クラッシュ報告のファイル出力を実装する。
 #include "Diagnostics/CrashReporter.h"
+
+#include "Debug/DebugConfig.h"
+#include "Diagnostics/BuildInfo.h"
+#include "Diagnostics/CrashBreadcrumbs.h"
+#include "Diagnostics/DiagnosticLogRing.h"
+#include "Platform/PlatformCrash.h"
+
+#include <type_traits>
+
+namespace NorvesLib::Core::Diagnostics
+{
+    namespace
+    {
+        constexpr uint32_t FileBufferBytes = 64 * 1024;
+        constexpr uint32_t CommandLineChars = 32768;
+        constexpr uint32_t RedactionTermBytes = 512;
+        constexpr uint32_t DumpCommentBytes = 512;
+        constexpr uint64_t BytesPerMiB = 1024 * 1024;
+
+        struct RedactionTerms
+        {
+            char Values[3][RedactionTermBytes];
+            uint32_t Lengths[3];
+        };
+
+        struct RedactionStorage
+        {
+            RedactionTerms Terms;
+            wchar_t Wide[RedactionTermBytes];
+            // 511 バイトを超えた語を、UTF-8 の途中で切れたかどうかにかかわらず検出する。
+            char Utf8[RedactionTermBytes + 4];
+        };
+
+        constinit wchar_t g_storageRoot[CrashPathChars]{};
+        constinit Thread::Atomic<uint32_t> g_storageRootAccess{0};
+        constinit wchar_t g_lastReportDirectory[CrashPathChars]{};
+        constinit CrashGpuInfo g_gpuInfo{};
+        constinit Thread::Atomic<uint32_t> g_gpuInfoPublished{0};
+        constinit Thread::Atomic<uint32_t> g_gpuInfoAccess{0};
+        constinit Thread::Atomic<CrashGpuFaultWriter> g_gpuFaultWriter{nullptr};
+        constinit Thread::Atomic<uint32_t> g_reporting{0};
+
+        // 0 は未取得、1 は取得中、2 は公開済み。
+        constinit Thread::Atomic<uint32_t> g_redactionState{0};
+        constinit RedactionStorage g_redaction{};
+        constinit RedactionStorage g_reportRedaction{};
+
+        // 報告中の印を取った呼び出しだけが、ここから下の作業領域を使う。
+        constinit wchar_t g_reportRoot[CrashPathChars]{};
+        constinit wchar_t g_reportDirectory[CrashPathChars]{};
+        constinit wchar_t g_filePath[CrashPathChars]{};
+        constinit wchar_t g_commandLine[CommandLineChars]{};
+        constinit char g_valueUtf8[3 * CommandLineChars + 1]{};
+        constinit char g_reportBuffer[FileBufferBytes]{};
+        constinit char g_logBuffer[FileBufferBytes]{};
+        constinit char g_dumpComment[DumpCommentBytes]{};
+        constinit char g_threadName[CrashThreadNameBytes]{};
+        constinit CrashGpuInfo g_reportGpuInfo{};
+        constinit DiagnosticLogRecord g_logRecords[DiagnosticLogRingCapacity]{};
+        constinit CrashPassBreadcrumb g_passes[CrashReportPassHistoryCount]{};
+
+        template <typename Char>
+        uint32_t BoundedLength(const Char* value, uint32_t limit) noexcept
+        {
+            uint32_t length = 0;
+            while (value && length < limit && value[length])
+            {
+                ++length;
+            }
+            return length;
+        }
+
+        bool IsPathSeparator(wchar_t ch) noexcept
+        {
+            return ch == L'\\' || ch == L'/';
+        }
+
+        struct PathWriter
+        {
+            wchar_t* Data;
+            uint32_t Length = 0;
+            bool Valid = true;
+
+            void Put(wchar_t ch) noexcept
+            {
+                if (Length == CrashPathChars - 1)
+                {
+                    Valid = false;
+                    return;
+                }
+                Data[Length++] = ch;
+                Data[Length] = L'\0';
+            }
+
+            void Append(const wchar_t* value) noexcept
+            {
+                while (Valid && *value)
+                {
+                    Put(*value++);
+                }
+            }
+
+            void Separator() noexcept
+            {
+                if (!Length || !IsPathSeparator(Data[Length - 1]))
+                {
+                    Put(L'\\');
+                }
+            }
+        };
+
+        bool MakeChildPath(wchar_t* out, const wchar_t* parent, const wchar_t* child) noexcept
+        {
+            PathWriter path{out};
+            path.Append(parent);
+            path.Separator();
+            path.Append(child);
+            return path.Valid;
+        }
+
+        template <typename Writer>
+        void WriteDecimal(Writer& writer, uint64_t value, uint32_t minDigits = 1) noexcept
+        {
+            uint64_t divisor = 1;
+            uint32_t digits = 1;
+            while (value / divisor >= 10)
+            {
+                divisor *= 10;
+                ++digits;
+            }
+            for (; digits < minDigits; ++digits)
+            {
+                writer.Put('0');
+            }
+            for (; divisor; divisor /= 10)
+            {
+                writer.Put(static_cast<char>('0' + value / divisor));
+                value %= divisor;
+            }
+        }
+
+        constexpr wchar_t SafeBuildIdCharacter(char ch) noexcept
+        {
+            const bool alphanumeric = (ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') ||
+                                      (ch >= 'a' && ch <= 'z');
+            return alphanumeric || ch == '.' || ch == '+' || ch == '-' || ch == '_'
+                       ? static_cast<wchar_t>(ch)
+                       : L'_';
+        }
+
+        bool TryAccess(Thread::Atomic<uint32_t>& access) noexcept
+        {
+            uint32_t expected = 0;
+            return access.CompareExchangeStrong(expected, 1, std::memory_order_acquire, std::memory_order_relaxed);
+        }
+
+        void AccessForUpdate(Thread::Atomic<uint32_t>& access) noexcept
+        {
+            // 設定側だけが、固定長のコピーを終えるまで待つ。
+            while (!TryAccess(access))
+            {
+            }
+        }
+
+        bool CreateReportsRoot() noexcept
+        {
+            return MakeChildPath(g_reportDirectory, g_reportRoot, L"Reports") &&
+                   Platform::CreateCrashDirectoryTree(g_reportDirectory);
+        }
+
+        bool PrepareReportsRoot() noexcept
+        {
+            g_reportRoot[0] = L'\0';
+            if (TryAccess(g_storageRootAccess))
+            {
+                PathWriter root{g_reportRoot};
+                root.Append(g_storageRoot);
+                g_storageRootAccess.Store(0, std::memory_order_release);
+            }
+            if (*g_reportRoot && CreateReportsRoot())
+            {
+                return true;
+            }
+
+            const uint32_t length = Platform::GetCrashTempDirectory(g_reportRoot, CrashPathChars);
+            if (!length)
+            {
+                return false;
+            }
+            PathWriter root{g_reportRoot, length};
+            root.Separator();
+            root.Append(L"NorvesLib");
+            return root.Valid && CreateReportsRoot();
+        }
+
+        bool CreateReportDirectory(const char* buildId) noexcept
+        {
+            if (!PrepareReportsRoot())
+            {
+                return false;
+            }
+
+            Platform::CrashLocalTime time{};
+            Platform::GetCrashLocalTime(time);
+            PathWriter path{g_reportDirectory, BoundedLength(g_reportDirectory, CrashPathChars)};
+            path.Separator();
+            WriteDecimal(path, time.Year, 4);
+            WriteDecimal(path, time.Month, 2);
+            WriteDecimal(path, time.Day, 2);
+            path.Put(L'-');
+            WriteDecimal(path, time.Hour, 2);
+            WriteDecimal(path, time.Minute, 2);
+            WriteDecimal(path, time.Second, 2);
+            path.Put(L'-');
+            while (path.Valid && *buildId)
+            {
+                path.Put(SafeBuildIdCharacter(*buildId++));
+            }
+
+            const uint32_t baseLength = path.Length;
+            for (uint32_t attempt = 1; attempt <= 9 && path.Valid; ++attempt)
+            {
+                if (attempt > 1)
+                {
+                    path.Length = baseLength;
+                    path.Put(L'-');
+                    WriteDecimal(path, attempt);
+                }
+
+                // 最長のファイル名も連結できる候補だけを作る。
+                if (!path.Valid || !MakeChildPath(g_filePath, g_reportDirectory, L"log_tail.txt"))
+                {
+                    return false;
+                }
+                bool alreadyExists = false;
+                if (Platform::CreateCrashDirectory(g_reportDirectory, alreadyExists))
+                {
+                    return true;
+                }
+                if (!alreadyExists)
+                {
+                    return false;
+                }
+            }
+            return false;
+        }
+
+        char CleanValueByte(char ch) noexcept
+        {
+            return static_cast<uint8_t>(ch) < 0x20 ? ' ' : ch;
+        }
+
+        void ReadRedactionTerms(RedactionStorage& storage) noexcept
+        {
+            constexpr const wchar_t* Names[] = {L"USERPROFILE", L"USERNAME", L"COMPUTERNAME"};
+            for (uint32_t rule = 0; rule < 3; ++rule)
+            {
+                const uint32_t chars = Platform::GetCrashEnvironmentVariable(
+                    Names[rule], storage.Wide, RedactionTermBytes);
+                const uint32_t bytes = Platform::WideToUtf8ForCrash(
+                    storage.Wide, chars, storage.Utf8, sizeof(storage.Utf8));
+                const uint32_t minimum = rule == 0 ? 1u : 3u;
+                storage.Terms.Lengths[rule] = bytes >= minimum && bytes < RedactionTermBytes ? bytes : 0;
+                for (uint32_t i = 0; i < storage.Terms.Lengths[rule]; ++i)
+                {
+                    storage.Terms.Values[rule][i] = CleanValueByte(storage.Utf8[i]);
+                }
+            }
+        }
+
+        bool PrepareRedactionTerms() noexcept
+        {
+            uint32_t expected = 0;
+            if (!g_redactionState.CompareExchangeStrong(
+                    expected, 1, std::memory_order_acquire, std::memory_order_acquire))
+            {
+                return expected == 2;
+            }
+            ReadRedactionTerms(g_redaction);
+            g_redactionState.Store(2, std::memory_order_release);
+            return true;
+        }
+
+        const RedactionTerms& GetReportRedactionTerms() noexcept
+        {
+            if (PrepareRedactionTerms())
+            {
+                return g_redaction.Terms;
+            }
+
+            // 初期化中のスレッドを待たず、報告専用の領域で取得する。
+            ReadRedactionTerms(g_reportRedaction);
+            return g_reportRedaction.Terms;
+        }
+
+        struct TextWriter
+        {
+            Platform::CrashFileHandle File;
+            char* Buffer;
+            uint32_t Capacity;
+            uint32_t Size = 0;
+            bool Good = true;
+
+            void Flush() noexcept
+            {
+                if (Good && Size)
+                {
+                    Good = Platform::WriteCrashFile(File, Buffer, Size);
+                    Size = 0;
+                }
+            }
+
+            void Put(char ch) noexcept
+            {
+                if (Size == Capacity)
+                {
+                    Flush();
+                }
+                if (Good)
+                {
+                    Buffer[Size++] = ch;
+                }
+            }
+
+            void Append(const char* value) noexcept
+            {
+                while (Good && *value)
+                {
+                    Put(*value++);
+                }
+            }
+
+            void Key(const char* key) noexcept
+            {
+                Append(key);
+                Put('=');
+            }
+
+            void EndLine() noexcept
+            {
+                Put('\n');
+            }
+
+            void Number(const char* key, uint64_t value) noexcept
+            {
+                Key(key);
+                WriteDecimal(*this, value);
+                EndLine();
+            }
+
+            void Hex(uint64_t value, uint32_t minDigits) noexcept
+            {
+                constexpr char Digits[] = "0123456789abcdef";
+                uint32_t shift = 60;
+                while (shift > 4 * (minDigits - 1) && (value >> shift) == 0)
+                {
+                    shift -= 4;
+                }
+                Append("0x");
+                for (;; shift -= 4)
+                {
+                    Put(Digits[(value >> shift) & 0xF]);
+                    if (shift == 0)
+                    {
+                        break;
+                    }
+                }
+            }
+
+            void Seconds(uint64_t milliseconds) noexcept
+            {
+                WriteDecimal(*this, milliseconds / 1000);
+                Put('.');
+                WriteDecimal(*this, milliseconds % 1000, 3);
+            }
+        };
+
+        char FoldForMatch(char ch, bool path) noexcept
+        {
+            if (ch >= 'A' && ch <= 'Z')
+            {
+                return static_cast<char>(ch + ('a' - 'A'));
+            }
+            return path && ch == '\\' ? '/' : ch;
+        }
+
+        bool MatchesTerm(const char* value, const char* term, uint32_t length, bool path) noexcept
+        {
+            for (uint32_t i = 0; i < length; ++i)
+            {
+                if (FoldForMatch(value[i], path) != FoldForMatch(term[i], path))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        void AppendRedacted(TextWriter& out, const char* begin, const char* end,
+                            const RedactionTerms& terms, uint32_t rule = 0) noexcept
+        {
+            if (rule == 3)
+            {
+                for (const char* cursor = begin; cursor != end && out.Good; ++cursor)
+                {
+                    out.Put(*cursor);
+                }
+                return;
+            }
+
+            const uint32_t length = terms.Lengths[rule];
+            if (length)
+            {
+                for (const char* cursor = begin; end - cursor >= length && out.Good;)
+                {
+                    if (!MatchesTerm(cursor, terms.Values[rule], length, rule == 0))
+                    {
+                        ++cursor;
+                        continue;
+                    }
+
+                    // 置換した部分を区切りにし、残りにだけ次の語を適用する。
+                    AppendRedacted(out, begin, cursor, terms, rule + 1);
+                    out.Append(rule == 2 ? "<pc>" : "<user>");
+                    cursor += length;
+                    begin = cursor;
+                }
+            }
+            AppendRedacted(out, begin, end, terms, rule + 1);
+        }
+
+        template <typename Char>
+        void WriteValue(TextWriter& out, const Char* value, const RedactionTerms& terms) noexcept
+        {
+            if (!out.Good || !value || !*value)
+            {
+                return;
+            }
+
+            uint32_t bytes = 0;
+            if constexpr (std::is_same_v<Char, wchar_t>)
+            {
+                bytes = Platform::WideToUtf8ForCrash(value, CommandLineChars, g_valueUtf8, sizeof(g_valueUtf8));
+            }
+            else
+            {
+                bytes = Platform::NarrowToUtf8ForCrash(value, CommandLineChars, g_valueUtf8, sizeof(g_valueUtf8));
+            }
+            for (uint32_t i = 0; i < bytes; ++i)
+            {
+                g_valueUtf8[i] = CleanValueByte(g_valueUtf8[i]);
+            }
+            AppendRedacted(out, g_valueUtf8, g_valueUtf8 + bytes, terms);
+        }
+
+        template <typename Char>
+        void WriteField(TextWriter& out, const char* key, const Char* value, const RedactionTerms& terms) noexcept
+        {
+            out.Key(key);
+            WriteValue(out, value, terms);
+            out.EndLine();
+        }
+
+        uint32_t CopyLogTail() noexcept
+        {
+            uint32_t count = 0;
+            const uint64_t oldest = GetDiagnosticLogOldestIndex();
+            const uint64_t head = GetDiagnosticLogHead();
+            uint64_t index = head - oldest > DiagnosticLogRingCapacity ? head - DiagnosticLogRingCapacity : oldest;
+            for (; index < head; ++index)
+            {
+                if (ReadDiagnosticLog(index, g_logRecords[count]))
+                {
+                    ++count;
+                }
+            }
+            return count;
+        }
+
+        void WriteThreadStates(TextWriter& out, const RedactionTerms& terms) noexcept
+        {
+            const CrashThreadState game = GetCrashThreadState(CrashThreadRole::Game);
+            const CrashThreadState render = GetCrashThreadState(CrashThreadRole::Render);
+            out.Number("game_frame", game.FrameNumber);
+            WriteField(out, "game_stage", game.StageName, terms);
+            out.Number("render_frame", render.FrameNumber);
+            WriteField(out, "render_stage", render.StageName, terms);
+        }
+
+        void WriteException(TextWriter& out, const void* exceptionPointers, const RedactionTerms& terms) noexcept
+        {
+            Platform::CrashExceptionDetail exception{};
+            Platform::DescribeCrashException(exceptionPointers, exception);
+
+            out.Key("exception_code");
+            if (exception.bValid)
+            {
+                out.Hex(exception.Code, 8);
+            }
+            out.EndLine();
+
+            out.Key("exception_address");
+            if (exception.bValid)
+            {
+                out.Hex(exception.Address, 16);
+            }
+            out.EndLine();
+
+            WriteField(out, "exception_module", exception.bValid ? exception.ModuleName : nullptr, terms);
+
+            out.Key("exception_rva");
+            if (exception.bValid && exception.ModuleBase)
+            {
+                out.Hex(exception.Address - exception.ModuleBase, 1);
+            }
+            out.EndLine();
+        }
+
+        bool CopyGpuInfo(CrashGpuInfo& gpu) noexcept
+        {
+            // デバイス再作成と競合したときは、書き込み途中の情報を読まずに戻る。
+            if (!TryAccess(g_gpuInfoAccess))
+            {
+                return false;
+            }
+            const bool published = g_gpuInfoPublished.Load(std::memory_order_acquire) != 0;
+            if (published)
+            {
+                gpu = g_gpuInfo;
+            }
+            g_gpuInfoAccess.Store(0, std::memory_order_release);
+            return published;
+        }
+
+        void WriteVersion(TextWriter& out, uint32_t major, uint32_t minor, uint32_t patch) noexcept
+        {
+            WriteDecimal(out, major);
+            out.Put('.');
+            WriteDecimal(out, minor);
+            out.Put('.');
+            WriteDecimal(out, patch);
+        }
+
+        void WriteGpuInfo(TextWriter& out, const RedactionTerms& terms) noexcept
+        {
+            const bool published = CopyGpuInfo(g_reportGpuInfo);
+            out.Number("gpu_published", published ? 1 : 0);
+            if (!published)
+            {
+                out.Append("gpu_name=\ngpu_vendor_id=\ngpu_device_id=\ngpu_driver_version=\n"
+                           "gpu_driver_version_text=\ngpu_vulkan_version=\n");
+                return;
+            }
+
+            const auto& gpu = g_reportGpuInfo;
+            WriteField(out, "gpu_name", gpu.DeviceName, terms);
+            out.Key("gpu_vendor_id");
+            out.Hex(gpu.VendorId & 0xFFFF, 4);
+            out.EndLine();
+            out.Key("gpu_device_id");
+            out.Hex(gpu.DeviceId & 0xFFFF, 4);
+            out.EndLine();
+            out.Number("gpu_driver_version", gpu.DriverVersion);
+
+            out.Key("gpu_driver_version_text");
+            const uint32_t driver = gpu.DriverVersion;
+            if (gpu.VendorId == 0x10DE)
+            {
+                WriteVersion(out, (driver >> 22) & 0x3FF, (driver >> 14) & 0xFF, (driver >> 6) & 0xFF);
+                out.Put('.');
+                WriteDecimal(out, driver & 0x3F);
+            }
+            else
+            {
+                WriteVersion(out, driver >> 22, (driver >> 12) & 0x3FF, driver & 0xFFF);
+            }
+            out.EndLine();
+
+            out.Key("gpu_vulkan_version");
+            const uint32_t api = gpu.ApiVersion;
+            WriteVersion(out, (api >> 22) & 0x7F, (api >> 12) & 0x3FF, api & 0xFFF);
+            out.EndLine();
+        }
+
+        void WritePassHistory(TextWriter& out, uint32_t count, const RedactionTerms& terms) noexcept
+        {
+            out.Number("pass_history_count", count);
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                const auto& pass = g_passes[i];
+                out.Append("pass_history.");
+                WriteDecimal(out, i);
+                out.Append("=seq=");
+                WriteDecimal(out, pass.Seq);
+                out.Append(";frame=");
+                WriteDecimal(out, pass.FrameNumber);
+                out.Append(";graph=");
+                WriteDecimal(out, pass.GraphOrdinal);
+                out.Append(";order=");
+                WriteDecimal(out, pass.ExecutionOrder);
+                out.Append(";name=");
+                WriteValue(out, pass.Name, terms);
+                out.EndLine();
+            }
+            WriteField(out, "last_pass", count ? g_passes[count - 1].Name : nullptr, terms);
+        }
+
+        struct ReportData
+        {
+            const char* BuildId;
+            const char* Kind;
+            const char* Reason;
+            const CrashExceptionInfo* Exception;
+            uint32_t ThreadId;
+            uint32_t LogCount;
+            uint32_t PassCount;
+            const RedactionTerms& Terms;
+        };
+
+        bool WriteReport(const ReportData& report) noexcept
+        {
+            if (!MakeChildPath(g_filePath, g_reportDirectory, L"report.txt"))
+            {
+                return false;
+            }
+            const auto file = Platform::OpenCrashFileForWrite(g_filePath);
+            if (!file)
+            {
+                return false;
+            }
+
+            TextWriter out{file, g_reportBuffer, sizeof(g_reportBuffer)};
+            const auto& terms = report.Terms;
+            const BuildInfo& build = GetBuildInfo();
+            Platform::CrashSystemInfo system{};
+            Platform::GetCrashSystemInfo(system);
+
+            out.Append("schema=norves_crash_report_v1\n");
+            WriteField(out, "kind", report.Kind, terms);
+            WriteField(out, "build_id", report.BuildId, terms);
+            WriteField(out, "config", build.Config, terms);
+            WriteField(out, "git_hash", build.GitHash, terms);
+            out.Number("git_dirty", build.bDirty ? 1 : 0);
+            out.Key("uptime_seconds");
+            out.Seconds(static_cast<uint64_t>(system.UptimeSeconds * 1000.0 + 0.5));
+            out.EndLine();
+            out.Number("process_id", system.ProcessId);
+
+            WriteThreadStates(out, terms);
+            WriteException(out, report.Exception ? report.Exception->PlatformExceptionPointers : nullptr, terms);
+            out.Number("thread_id", report.ThreadId);
+            FindCrashThreadName(report.ThreadId, g_threadName, sizeof(g_threadName));
+            WriteField(out, "thread_name", g_threadName, terms);
+            WriteField(out, "reason", report.Reason, terms);
+            WriteField(out, "what", report.Exception ? report.Exception->What : nullptr, terms);
+            WriteGpuInfo(out, terms);
+
+            out.Key("os_version");
+            WriteVersion(out, system.OsMajor, system.OsMinor, system.OsBuild);
+            out.EndLine();
+            out.Number("memory_total_mb", system.TotalPhysicalBytes / BytesPerMiB);
+            out.Number("memory_available_mb", system.AvailablePhysicalBytes / BytesPerMiB);
+            out.Number("processor_count", system.ProcessorCount);
+
+            Platform::GetCrashCommandLine(g_commandLine, CommandLineChars);
+            WriteField(out, "command_line", g_commandLine, terms);
+            WriteField(out, "storage", g_reportRoot, terms);
+            WriteField(out, "report_dir", g_reportDirectory, terms);
+            out.Number("log_tail_records", report.LogCount);
+            out.Number("log_suppressed_total", GetDiagnosticLogSuppressedTotal());
+            WritePassHistory(out, report.PassCount, terms);
+
+            out.Flush();
+            Platform::CloseCrashFile(file);
+            return out.Good;
+        }
+
+        void WriteLogTail(uint64_t now, uint32_t count, const RedactionTerms& terms) noexcept
+        {
+            if (!MakeChildPath(g_filePath, g_reportDirectory, L"log_tail.txt"))
+            {
+                return;
+            }
+            const auto file = Platform::OpenCrashFileForWrite(g_filePath);
+            if (!file)
+            {
+                return;
+            }
+
+            TextWriter out{file, g_logBuffer, sizeof(g_logBuffer)};
+            if (!count)
+            {
+#if NORVES_ENABLE_LOGGING
+                out.Append("ログの記録が無い\n");
+#else
+                out.Append("Release の構成ではログの末尾を記録しない(ログは Debug と RelWithDebInfo だけ)\n");
+#endif
+            }
+            constexpr const char* Levels[] = {"TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"};
+            // ACP からの変換と、1 バイトの語が <user> に置き換わる場合も見込む。
+            constexpr uint32_t MaxLineBytes = 64 + 3 * 6 * (DiagnosticLogCategoryBytes + DiagnosticLogTextBytes);
+            for (uint32_t i = 0; i < count && out.Good; ++i)
+            {
+                if (out.Capacity - out.Size < MaxLineBytes)
+                {
+                    out.Flush();
+                }
+                const auto& log = g_logRecords[i];
+                const uint64_t age = now >= log.TimestampNs ? now - log.TimestampNs : 0;
+                out.Append("[-");
+                out.Seconds(age / 1000000 + (age % 1000000 >= 500000 ? 1 : 0));
+                out.Append("] ");
+                out.Append(log.Level < sizeof(Levels) / sizeof(Levels[0]) ? Levels[log.Level] : "UNKNOWN");
+                out.Append(" [");
+                WriteValue(out, log.Category, terms);
+                out.Append("] (tid ");
+                WriteDecimal(out, log.ThreadId);
+                out.Append(") ");
+                WriteValue(out, log.Text, terms);
+                out.EndLine();
+            }
+            out.Flush();
+            Platform::CloseCrashFile(file);
+        }
+
+        void WriteDump(const ReportData& report) noexcept
+        {
+            if (!MakeChildPath(g_filePath, g_reportDirectory, L"crash.dmp"))
+            {
+                return;
+            }
+
+            TextWriter comment{nullptr, g_dumpComment, sizeof(g_dumpComment) - 1};
+            comment.Append("build_id=");
+            const uint32_t reserved = sizeof(" kind=StartupFailure last_pass=") - 1 + 3 * (CrashPassNameBytes - 1);
+            comment.Size += Platform::NarrowToUtf8ForCrash(report.BuildId, CommandLineChars,
+                                                          g_dumpComment + comment.Size,
+                                                          DumpCommentBytes - comment.Size - reserved);
+            comment.Append(" kind=");
+            comment.Append(report.Kind);
+            comment.Append(" last_pass=");
+            const char* lastPass = report.PassCount ? g_passes[report.PassCount - 1].Name : nullptr;
+            Platform::NarrowToUtf8ForCrash(lastPass, CrashPassNameBytes, g_dumpComment + comment.Size,
+                                           DumpCommentBytes - comment.Size);
+
+            Platform::WriteCrashMiniDump(g_filePath,
+                                         report.Exception ? report.Exception->PlatformExceptionPointers : nullptr,
+                                         report.ThreadId, g_dumpComment, CrashDumpTimeoutMilliseconds);
+        }
+
+        bool WriteFatalReport(CrashKind kind, const char* reason, const CrashExceptionInfo* exception) noexcept
+        {
+            const char* buildId = GetBuildIdString();
+            if (!CreateReportDirectory(buildId))
+            {
+                return false;
+            }
+
+            const uint32_t threadId = exception && exception->ThreadId ? exception->ThreadId
+                                                                     : Platform::GetCrashCurrentThreadId();
+            const uint64_t now = GetDiagnosticLogTimestampNs();
+            const ReportData report{
+                buildId, CrashKindToString(kind), reason, exception, threadId, CopyLogTail(),
+                CopyRecentCrashPasses(g_passes, CrashReportPassHistoryCount), GetReportRedactionTerms()};
+            if (!WriteReport(report))
+            {
+                return false;
+            }
+
+            WriteLogTail(now, report.LogCount, report.Terms);
+            if (const auto writer = g_gpuFaultWriter.Load(std::memory_order_acquire))
+            {
+                writer(g_reportDirectory);
+            }
+            WriteDump(report);
+
+            PathWriter lastDirectory{g_lastReportDirectory};
+            lastDirectory.Append(g_reportDirectory);
+            return true;
+        }
+    } // namespace
+
+    const char* CrashKindToString(CrashKind kind) noexcept
+    {
+        switch (kind)
+        {
+        case CrashKind::Crash: return "Crash";
+        case CrashKind::Terminate: return "Terminate";
+        case CrashKind::Abort: return "Abort";
+        case CrashKind::FatalRender: return "FatalRender";
+        case CrashKind::GpuLost: return "GpuLost";
+        case CrashKind::StartupFailure: return "StartupFailure";
+        case CrashKind::Hang: return "Hang";
+        case CrashKind::DebugTest: return "DebugTest";
+        }
+        return "Unknown";
+    }
+
+    bool InitializeCrashReporter() noexcept
+    {
+        PrepareRedactionTerms();
+        return Platform::InitializeCrashDumpWriter();
+    }
+
+    void ShutdownCrashReporter() noexcept
+    {
+        Platform::ShutdownCrashDumpWriter();
+    }
+
+    bool ConfigureStorage(const wchar_t* rootDirectory) noexcept
+    {
+        uint32_t length = BoundedLength(rootDirectory, CrashPathChars);
+        if (length == CrashPathChars)
+        {
+            return false;
+        }
+        const bool hasRoot = length != 0;
+        while (length && IsPathSeparator(rootDirectory[length - 1]))
+        {
+            --length;
+        }
+        AccessForUpdate(g_storageRootAccess);
+        for (uint32_t i = 0; i < length; ++i)
+        {
+            g_storageRoot[i] = rootDirectory[i];
+        }
+        g_storageRoot[length] = L'\0';
+        g_storageRootAccess.Store(0, std::memory_order_release);
+        if (hasRoot)
+        {
+            InitializeCrashReporter();
+        }
+        return true;
+    }
+
+    void PublishCrashGpuInfo(const CrashGpuInfo& info) noexcept
+    {
+        AccessForUpdate(g_gpuInfoAccess);
+        g_gpuInfoPublished.Store(0, std::memory_order_relaxed);
+        g_gpuInfo = info;
+        g_gpuInfo.DeviceName[CrashGpuNameBytes - 1] = '\0';
+        g_gpuInfoPublished.Store(1, std::memory_order_release);
+        g_gpuInfoAccess.Store(0, std::memory_order_release);
+    }
+
+    void SetCrashGpuFaultWriter(CrashGpuFaultWriter writer) noexcept
+    {
+        g_gpuFaultWriter.Store(writer, std::memory_order_release);
+    }
+
+    bool ReportFatal(CrashKind kind, const char* reason, const CrashExceptionInfo* exceptionInfo) noexcept
+    {
+        uint32_t expected = 0;
+        if (!g_reporting.CompareExchangeStrong(expected, 1, std::memory_order_acquire, std::memory_order_relaxed))
+        {
+            return false;
+        }
+
+        const bool written = WriteFatalReport(kind, reason, exceptionInfo);
+        if (!written || kind == CrashKind::DebugTest)
+        {
+            g_reporting.Store(0, std::memory_order_release);
+        }
+        return written;
+    }
+
+    const wchar_t* GetLastCrashReportDirectory() noexcept
+    {
+        return g_lastReportDirectory;
+    }
+} // namespace NorvesLib::Core::Diagnostics
