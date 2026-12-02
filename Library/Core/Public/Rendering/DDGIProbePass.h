@@ -141,6 +141,8 @@ namespace NorvesLib::Core::Rendering
         RHI::DescriptorSetLayoutPtr m_RayQueryDescriptorSetLayout;
         RHI::DescriptorSetLayoutPtr m_IrradianceUpdateDescriptorSetLayout;
         RHI::SamplerPtr m_AtlasSampler;
+        RHI::SamplerPtr m_AlphaTextureSampler;
+        RHI::TexturePtr m_DefaultWhiteTexture;
         RHI::TexturePtr m_DefaultIrradianceAtlas;
         RHI::TexturePtr m_DefaultDistanceAtlas;
         RHI::ResourceState m_DefaultIrradianceAtlasState = RHI::ResourceState::Undefined;
@@ -152,6 +154,7 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<RHI::DescriptorSetPtr> m_UnownedDescriptorSets;
         bool m_bPipelineAttempted = false;
         bool m_bUnavailable = false;
+        bool m_bAlphaTextureOverflowReported = false;
         bool m_bFailureReported = false;
     };
 } // namespace NorvesLib::Core::Rendering

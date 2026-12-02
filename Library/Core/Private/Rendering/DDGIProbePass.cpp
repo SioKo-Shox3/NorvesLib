@@ -1,11 +1,13 @@
 ﻿// FramePacketのTLASを使うDDGIプローブレイ問い合わせを実装する。
 #include "Rendering/DDGIProbePass.h"
 #include "RHI/FrameResourceWriteTracker.h"
+#include "RayTracingAlphaClipTable.h"
 
 #include "Rendering/DDGIVolume.h"
 #include "Rendering/FramePacket.h"
 #include "Rendering/FrameResourceOwner.h"
 #include "Rendering/LightingPassGpuTypes.h"
+#include "Rendering/RenderResources.h"
 #include "Rendering/SceneProxy.h"
 #include "Rendering/ShaderManager.h"
 #include "Rendering/ViewRenderContext.h"
@@ -29,6 +31,8 @@ namespace NorvesLib::Core::Rendering
     namespace
     {
         constexpr uint32_t DDGIProbeRayWorkgroupSize = 64u;
+        constexpr uint32_t DDGIProbeRadianceAlphaTextureBinding = 6u;
+        constexpr uint32_t DDGIProbeIrradianceAlphaTextureBinding = 8u;
         constexpr uint32_t DDGIProbeAtlasTexelCount = 8u;
         constexpr uint32_t DDGIProbeAtlasInteriorTexelCount = 6u;
         constexpr uint32_t DDGIProbeAtlasMinimumArrayLayerCount = 2u;
@@ -48,6 +52,7 @@ namespace NorvesLib::Core::Rendering
             float RayLimits[4] = {};
             uint32_t SceneCounts[4] = {};
             float EnvironmentParameters[4] = {};
+            uint32_t RayAlphaClip[4] = {};
         };
 
         struct DDGIProbeIrradianceUpdateParameters
@@ -58,6 +63,7 @@ namespace NorvesLib::Core::Rendering
             uint32_t AtlasInfo[4] = {};
             float RayLimits[4] = {};
             uint32_t PassInfo[4] = {};
+            uint32_t RayAlphaClip[4] = {};
         };
 
         struct DDGIProbeRayInstanceData
@@ -71,11 +77,13 @@ namespace NorvesLib::Core::Rendering
             uint32_t IndexCount = 0u;
             uint32_t CustomIndex = UINT32_MAX;
             float Transform[12] = {};
+            float RayProxy[4] = {};
+            RayTracingAlphaClipGpuData AlphaClip;
         };
 
-        static_assert(sizeof(DDGIProbeRayQueryParameters) == 96u);
-        static_assert(sizeof(DDGIProbeIrradianceUpdateParameters) == 96u);
-        static_assert(sizeof(DDGIProbeRayInstanceData) == 112u);
+        static_assert(sizeof(DDGIProbeRayQueryParameters) == 112u);
+        static_assert(sizeof(DDGIProbeIrradianceUpdateParameters) == 112u);
+        static_assert(sizeof(DDGIProbeRayInstanceData) == 144u);
         static_assert(sizeof(GPULightData) == 64u);
 
         bool IsFiniteNonNegative(float value)
@@ -85,6 +93,8 @@ namespace NorvesLib::Core::Rendering
 
         bool TryBuildDDGIProbeInstanceData(
             const RayTracingSceneSnapshot& scene,
+            const TextureResources* textures,
+            RayTracingAlphaTextureTable& alphaTextureTable,
             Container::VariableArray<DDGIProbeRayInstanceData>& outInstances,
             Container::VariableArray<RHI::BufferPtr>& outGeometryBuffers)
         {
@@ -136,8 +146,7 @@ namespace NorvesLib::Core::Rendering
                 DDGIProbeRayInstanceData instanceData;
                 instanceData.VertexAddress = vertexBuffer->GetDeviceAddress() + vertexOffsetBytes;
                 instanceData.IndexAddress = indexBuffer->GetDeviceAddress() + indexOffsetBytes;
-                // 命中面の反射率はGBuffer・パストレーサーと同じ規則（instance色×アルベドtexture、
-                // 材質のBaseColorは使わない）で作る。探査光線はtextureを引かないので白とみなす。
+                // 命中面の反射率にはインスタンス色を使い、アルベドの RGB は白とみなす。
                 for (uint32_t channel = 0u; channel < 4u; ++channel)
                 {
                     if (!IsFiniteNonNegative(snapshot.Material.ObjectColor[channel]))
@@ -170,6 +179,14 @@ namespace NorvesLib::Core::Rendering
                     instanceData.Transform[transformIndex] =
                         snapshot.Instance.transform[transformIndex];
                 }
+                instanceData.RayProxy[0] = snapshot.RayProxyErrorMeters;
+                RHI::TexturePtr albedo;
+                if (snapshot.Material.bAlphaMasked && !snapshot.bGeometryOpaque && textures &&
+                    snapshot.Material.AlbedoTexture.IsValid())
+                {
+                    albedo = textures->GetRHITexturePtr(snapshot.Material.AlbedoTexture);
+                }
+                instanceData.AlphaClip = MakeRayTracingAlphaClipGpuData(snapshot, albedo, alphaTextureTable);
                 outInstances.push_back(instanceData);
                 outGeometryBuffers.push_back(vertexBuffer);
                 outGeometryBuffers.push_back(indexBuffer);
@@ -201,7 +218,7 @@ namespace NorvesLib::Core::Rendering
                 RHI::ResourceBindType::StructuredBuffer,
                 RHI::ResourceBindType::StructuredBuffer,
                 RHI::ResourceBindType::CombinedImageSampler};
-            for (uint32_t bindingIndex = 0u; bindingIndex < 6u; ++bindingIndex)
+            for (uint32_t bindingIndex = 0u; bindingIndex < DDGIProbeRadianceAlphaTextureBinding; ++bindingIndex)
             {
                 RHI::DescriptorBinding binding;
                 binding.binding = bindingIndex;
@@ -209,6 +226,11 @@ namespace NorvesLib::Core::Rendering
                 binding.stages = RHI::ShaderStage::Compute;
                 descriptorSetDesc.bindings.push_back(binding);
             }
+            descriptorSetDesc.bindings.push_back({
+                DDGIProbeRadianceAlphaTextureBinding,
+                RHI::ResourceBindType::CombinedImageSampler,
+                RHI::ShaderStage::Compute,
+                RayTracingAlphaTextureCapacity});
             return descriptorSetDesc;
         }
 
@@ -224,7 +246,7 @@ namespace NorvesLib::Core::Rendering
                 RHI::ResourceBindType::CombinedImageSampler,
                 RHI::ResourceBindType::RWTexture,
                 RHI::ResourceBindType::RWTexture};
-            for (uint32_t bindingIndex = 0u; bindingIndex < 8u; ++bindingIndex)
+            for (uint32_t bindingIndex = 0u; bindingIndex < DDGIProbeIrradianceAlphaTextureBinding; ++bindingIndex)
             {
                 RHI::DescriptorBinding binding;
                 binding.binding = bindingIndex;
@@ -232,6 +254,11 @@ namespace NorvesLib::Core::Rendering
                 binding.stages = RHI::ShaderStage::Compute;
                 descriptorSetDesc.bindings.push_back(binding);
             }
+            descriptorSetDesc.bindings.push_back({
+                DDGIProbeIrradianceAlphaTextureBinding,
+                RHI::ResourceBindType::CombinedImageSampler,
+                RHI::ShaderStage::Compute,
+                RayTracingAlphaTextureCapacity});
             return descriptorSetDesc;
         }
 
@@ -264,7 +291,8 @@ namespace NorvesLib::Core::Rendering
         }
         if (m_Pipeline && m_IrradianceUpdatePipeline && m_RayQueryDescriptorSetLayout &&
             m_IrradianceUpdateDescriptorSetLayout && m_AtlasSampler &&
-            m_DefaultIrradianceAtlas && m_DefaultDistanceAtlas)
+            m_DefaultIrradianceAtlas && m_DefaultDistanceAtlas &&
+            m_AlphaTextureSampler && m_DefaultWhiteTexture)
         {
             return true;
         }
@@ -280,7 +308,8 @@ namespace NorvesLib::Core::Rendering
         if (!capabilities.RayTracing.bAccelerationStructure ||
             !capabilities.RayTracing.bRayQuery ||
             !capabilities.bBufferDeviceAddress ||
-            !capabilities.bShaderInt64)
+            !capabilities.bShaderInt64 ||
+            !capabilities.bSampledImageArrayNonUniformIndexing)
         {
             return false;
         }
@@ -349,6 +378,31 @@ namespace NorvesLib::Core::Rendering
             DisableAfterResourceFailure("irradiance atlas samplerを作成できません");
             return false;
         }
+
+        RHI::SamplerDesc alphaSamplerDesc;
+        alphaSamplerDesc.filterMin = RHI::FilterMode::Anisotropic;
+        alphaSamplerDesc.filterMag = RHI::FilterMode::Anisotropic;
+        alphaSamplerDesc.filterMip = RHI::FilterMode::Anisotropic;
+        alphaSamplerDesc.addressU = RHI::TextureAddressMode::Wrap;
+        alphaSamplerDesc.addressV = RHI::TextureAddressMode::Wrap;
+        alphaSamplerDesc.addressW = RHI::TextureAddressMode::Wrap;
+        alphaSamplerDesc.maxAnisotropy = 4u;
+        m_AlphaTextureSampler = context.Device->CreateSampler(alphaSamplerDesc);
+
+        RHI::TextureDesc whiteTextureDesc;
+        whiteTextureDesc.Width = 1u;
+        whiteTextureDesc.Height = 1u;
+        whiteTextureDesc.TextureFormat = RHI::Format::R8G8B8A8_UNORM;
+        whiteTextureDesc.Usage = RHI::ResourceUsage::ShaderRead;
+        whiteTextureDesc.DebugName = "DDGIProbe.AlphaClip.White";
+        m_DefaultWhiteTexture = context.Device->CreateTexture(whiteTextureDesc);
+        if (!m_AlphaTextureSampler || !m_DefaultWhiteTexture)
+        {
+            DisableAfterResourceFailure("切り抜き用のサンプラーか既定テクスチャを作成できません");
+            return false;
+        }
+        const uint8_t whitePixel[4] = {255u, 255u, 255u, 255u};
+        m_DefaultWhiteTexture->Update(whitePixel, sizeof(whitePixel), sizeof(whitePixel));
 
         RHI::TextureDesc defaultIrradianceDesc;
         defaultIrradianceDesc.Width = DDGIProbeAtlasTexelCount;
@@ -662,15 +716,28 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<RHI::BufferPtr> geometryBuffers;
         try
         {
-            if (!TryBuildDDGIProbeInstanceData(*context.SnapshotRayTracingScene,
+            if (!EnsurePipeline(context))
+            {
+                return false;
+            }
+
+            const auto& rayTracingScene = *context.SnapshotRayTracingScene;
+            const uint32_t bSceneHasMasked = rayTracingScene.HasMaskedInstances() ? 1u : 0u;
+            RayTracingAlphaTextureTable alphaTextureTable;
+            alphaTextureTable.Reset(m_DefaultWhiteTexture);
+            if (!TryBuildDDGIProbeInstanceData(rayTracingScene,
+                                               context.Resources.Textures,
+                                               alphaTextureTable,
                                                instanceData,
                                                geometryBuffers))
             {
                 return false;
             }
-            if (!EnsurePipeline(context))
+            if (alphaTextureTable.HasOverflowed() && !m_bAlphaTextureOverflowReported)
             {
-                return false;
+                NORVES_LOG_WARNING("DDGIProbePass",
+                                   "切り抜き用テクスチャの表が満杯です。表に入らなかった材質は当たりとして扱います");
+                m_bAlphaTextureOverflowReported = true;
             }
 
             const uint64_t instanceDataByteCount =
@@ -824,9 +891,11 @@ namespace NorvesLib::Core::Rendering
                 updateParams.PassInfo[1] = bHasPreviousAtlas ? 1u : 0u;
                 updateParams.PassInfo[2] = resultCount;
                 updateParams.PassInfo[3] = static_cast<uint32_t>(instanceData.size());
+                updateParams.RayAlphaClip[0] = bSceneHasMasked;
             }
 
             DDGIProbeRayQueryParameters parameters;
+            parameters.RayAlphaClip[0] = bSceneHasMasked;
             parameters.VolumeOrigin[0] = volume.Origin.x;
             parameters.VolumeOrigin[1] = volume.Origin.y;
             parameters.VolumeOrigin[2] = volume.Origin.z;
@@ -892,8 +961,25 @@ namespace NorvesLib::Core::Rendering
                 return false;
             }
 
+            const auto& alphaTextures = alphaTextureTable.GetTextures();
+            const auto bindAlphaTextures = [&](RHI::IDescriptorSet& descriptorSet, uint32_t binding)
+            {
+                for (uint32_t element = 0u; element < RayTracingAlphaTextureCapacity; ++element)
+                {
+                    const RHI::TexturePtr& texture = element < alphaTextures.size()
+                        ? alphaTextures[element]
+                        : m_DefaultWhiteTexture;
+                    if (!descriptorSet.BindTextureArrayElement(binding, element, texture, m_AlphaTextureSampler))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            };
+
             if (!rayQueryDescriptorSet->BindAccelerationStructure(
-                0u, context.SnapshotRayTracingScene->TopLevel))
+                    0u, rayTracingScene.TopLevel) ||
+                !bindAlphaTextures(*rayQueryDescriptorSet, DDGIProbeRadianceAlphaTextureBinding))
             {
                 return false;
             }
@@ -927,8 +1013,8 @@ namespace NorvesLib::Core::Rendering
                                                  const RHI::BufferPtr& updateParametersSource,
                                                  uint32_t updateParametersSourceOffset)
             {
-                if (!descriptorSet->BindAccelerationStructure(
-                        0u, context.SnapshotRayTracingScene->TopLevel))
+                if (!descriptorSet->BindAccelerationStructure(0u, rayTracingScene.TopLevel) ||
+                    !bindAlphaTextures(*descriptorSet, DDGIProbeIrradianceAlphaTextureBinding))
                 {
                     return false;
                 }
@@ -1205,6 +1291,8 @@ namespace NorvesLib::Core::Rendering
         m_RayQueryDescriptorSetLayout.reset();
         m_IrradianceUpdateDescriptorSetLayout.reset();
         m_AtlasSampler.reset();
+        m_AlphaTextureSampler.reset();
+        m_DefaultWhiteTexture.reset();
         m_DefaultIrradianceAtlas.reset();
         m_DefaultDistanceAtlas.reset();
         m_DefaultIrradianceAtlasState = RHI::ResourceState::Undefined;

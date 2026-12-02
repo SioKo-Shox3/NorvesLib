@@ -4,7 +4,12 @@
 #extension GL_EXT_ray_query : require
 #extension GL_EXT_buffer_reference2 : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_EXT_nonuniform_qualifier : require
+#ifdef NORVES_SPARSE_RESIDENCY_SHADING
+#extension GL_ARB_sparse_texture2 : require
+#endif
 
+#include "Common/AlphaClip.glsl"
 #include "Common/RayTracingInstanceMask.glsl"
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
@@ -19,6 +24,7 @@ layout(set = 0, binding = 1, std140) uniform ProbeRayQueryParameters
     vec4 rayLimits;
     uvec4 sceneCounts;
     vec4 environmentParameters;
+    uvec4 rayAlphaClip; // x=場面に切り抜きがあるか（1/0）
 } parameters;
 
 struct ProbeRayQueryResult
@@ -41,6 +47,7 @@ struct ProbeRayInstanceData
     vec4 transform1;
     vec4 transform2;
     vec4 rayProxy; // x=光線に見せる形のずれの上限（世界の長さ）。この光線では使わない
+    uvec4 alphaClip;
 };
 
 struct LightData
@@ -67,6 +74,7 @@ layout(set = 0, binding = 4, std430) readonly buffer ProbeRayLights
 } lights;
 
 layout(set = 0, binding = 5) uniform sampler2D environmentRadiance;
+layout(set = 0, binding = 6) uniform sampler2D rayAlphaTextures[64];
 
 layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer ProbeRayVertexData
 {
@@ -179,6 +187,7 @@ bool TryGetWorldTriangleNormal(rayQueryEXT query,
     return !any(isnan(worldNormal)) && !any(isinf(worldNormal));
 }
 
+#include "DDGI/ProbeRayAlphaClip.glsl"
 #include "DDGI/ProbeEmitterSampling.glsl"
 
 float CalculateInverseSquareAttenuation(float distanceToLight)
@@ -201,17 +210,25 @@ bool IsOccluded(vec3 worldPosition, vec3 normal, vec3 lightDirection, float maxD
     }
 
     vec3 rayOrigin = worldPosition + normal * parameters.rayLimits.z;
+    uint cullMask = RayTracingCullMaskWithMasked(
+        RayTracingInstanceMaskShadowCaster, parameters.rayAlphaClip.x != 0u);
+    uint opaqueFlag = RayTracingCullMaskHasMasked(cullMask) ? 0u : gl_RayFlagsOpaqueEXT;
     rayQueryEXT shadowQuery;
     rayQueryInitializeEXT(shadowQuery,
                           sceneTopLevel,
-                          gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT,
-                          RayTracingInstanceMaskShadowCaster,
+                          opaqueFlag | gl_RayFlagsTerminateOnFirstHitEXT,
+                          cullMask,
                           rayOrigin,
                           parameters.rayLimits.x,
                           lightDirection,
                           maxDistance);
     while (rayQueryProceedEXT(shadowQuery))
     {
+        if (rayQueryGetIntersectionTypeEXT(shadowQuery, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
+            !ProbeRayCandidateAlphaClipped(shadowQuery))
+        {
+            rayQueryConfirmIntersectionEXT(shadowQuery);
+        }
     }
     return rayQueryGetIntersectionTypeEXT(shadowQuery, true) ==
            gl_RayQueryCommittedIntersectionTriangleEXT;
@@ -316,17 +333,25 @@ void main()
                      parameters.probeSpacing.xyz * vec3(probeCoordinates);
     vec3 rayDirection = GetProbeRayDirection(directionIndex);
 
+    uint cullMask = RayTracingCullMaskWithMasked(
+        RayTracingInstanceMaskShadowCaster, parameters.rayAlphaClip.x != 0u);
+    uint opaqueFlag = RayTracingCullMaskHasMasked(cullMask) ? 0u : gl_RayFlagsOpaqueEXT;
     rayQueryEXT query;
     rayQueryInitializeEXT(query,
                           sceneTopLevel,
-                          gl_RayFlagsOpaqueEXT,
-                          RayTracingInstanceMaskShadowCaster,
+                          opaqueFlag,
+                          cullMask,
                           rayOrigin,
                           parameters.rayLimits.x,
                           rayDirection,
                           parameters.rayLimits.y);
     while (rayQueryProceedEXT(query))
     {
+        if (rayQueryGetIntersectionTypeEXT(query, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
+            !ProbeRayCandidateAlphaClipped(query))
+        {
+            rayQueryConfirmIntersectionEXT(query);
+        }
     }
 
     uint intersectionType = rayQueryGetIntersectionTypeEXT(query, true);
