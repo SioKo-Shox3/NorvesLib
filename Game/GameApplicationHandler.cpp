@@ -5164,16 +5164,17 @@ namespace Game
         {
             m_SceneCycle.Update(*NorvesLib::Core::Engine::GEngine, *m_pGameModeStateMachine);
         }
-
-        // ApplicationProcessor は PreUpdate で OnUpdate、その後 PreSimulation で状態機械を更新する。
-        // 遷移は GameModeStateMachine::Update 先頭で同期的に適用されるため、ここでは遷移の途中ではない。
-        // 保留要求があってもまだ適用前であり、状態機械には保留の有無を取得する公開 API はない。
-        NorvesLib::Core::GEngine.GetSaveService().Update(false);
     }
 
     void GameApplicationHandler::OnLateUpdate(float deltaTime)
     {
         m_CameraLateUpdateSlot->Dispatch(deltaTime);
+
+        // 保存の書き込みを毎フレーム進める。状態機械の Update は PreSimulation、ここは PostLateTick で走るので、
+        // この Tick の中で出た遷移の要求はここで保留として見える。保留がある間は書き込みを始めない。
+        const bool bModeTransitionPending =
+            m_pGameModeStateMachine != nullptr && m_pGameModeStateMachine->HasPendingTransitions();
+        NorvesLib::Core::GEngine.GetSaveService().Update(bModeTransitionPending);
 
         // 後段のカメラが提出したゲームカメラと演出のショットから、最終カメラをここで一度だけ確定する。
         auto* engine = NorvesLib::Core::Engine::GEngine;

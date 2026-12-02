@@ -14166,3 +14166,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR123-UTF8-MANIFEST(manifest の activeCodePage と longPathAware、`/utf-8`、AssetCook の `--logical` の非 ASCII の拒否)。
 - Notes: 試験(先に再現・`NonAsciiPathNoManifestTest`・ctest の登録)は試験を作らない決まりにより作っていない。
 - Notes: 要起票: paths の外に残る narrow のファイル API(NarrowFileApiAllowlist.txt の末尾の節、21 ファイル・37 件: Scene の保存・Gameplay のマーカー・Animation・Environment・VulkanDevice・XAudio2・Game の各シーンとカメラの台本・ImpostorBaker)を Platform の UTF-8 の関数へ移し、許可の表から外す。計画とブリーフは .harness/relay/G19-GR123-UTF8-PATHS.md の U15〜U21 と -U15〜-U21.brief.md
+
+## G8-GR76-RESET-LIFETIME-P1(2026-12-02、run 20261202-090454 の反復 1、完了)
+- Done: `GameModeStateMachine` に const の公開関数 `HasPendingTransitions()`(`!m_PendingQueue.empty()`)を足した。キューの積み方・ドレインの順は変えていない。`SaveService::Update` の呼び出しを `GameApplicationHandler::OnUpdate`(PreUpdate、`false` 固定)から `OnLateUpdate`(PostLateTick)のカメラの Dispatch の直後へ移し、状態機械の保留の有無を渡すようにした。状態機械の Update は PreSimulation で走るので、その Tick の中で出た遷移の要求はここで保留として見え、保留がある間は書き込みを始めない。これで自動保存と `Save` の要求が、終了時の `FlushAndWait` を待たずにプレイ中に書かれる。Game と Library の中の `GetSaveService().Update` の呼び出しは OnLateUpdate の 1 か所だけ。
+- 確かめ: `.harness/runs/20261202-090454/verify-G8-GR76-RESET-LIFETIME-P1-build.txt`(`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0、`Game.exe` まで通った。1 回目はコンパイラのヒープ不足 C1060 で触っていない VulkanDevice.cpp などが落ち、そのまま回し直して通った)。`.harness/runs/20261202-090454/verify-G8-GR76-RESET-LIFETIME-P1-grep.txt`(`HasPendingTransitions` が OnLateUpdate の 1 行に出る、`GetSaveService().Update` の呼び出しは 1 か所、numstat 2 通り一致)。
+- Notes: 試験は作らない決まりにより、元の done-when (3)(GameModeStateMachineTest のケース)は作っていない(判断役の判断で欄から外した)。`TASKS.md` のこの項目の done-when・verify・paths は判断役が書き換えた欄に合わせた。
+- Notes: `ApplicationProcessor` の PostLateTick はワールドが進むフレームだけ走る(ゲーム内ポーズ中は走らない)。ポーズ中に出した保存の要求は、ポーズが明けたフレームか終了時の `FlushAndWait` で書かれる。
