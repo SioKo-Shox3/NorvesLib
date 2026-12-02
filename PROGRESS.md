@@ -14625,31 +14625,24 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: Debug か RelWithDebInfo の Game を `--force-no-rt` で起動し、ランチャーから Rendering3DTest に入る。ログに `CAPABILITY_OVERRIDES no_rt=1` と `RT_FALLBACK feature=rtgi`（起動画面の既定は RTGI）が 1 回ずつ出て、落ちずに IBL だけの見た目で描き続けること。`--renderer=path-tracing` を足すと `RT_FALLBACK feature=path_tracing` が出て遅延描画で描くこと。`--vram-budget-mib=2048` でログの VRAM の予算が 2048 MiB に締まること。引数なしでは見た目もログも前と同じこと。
 - Next: RT のあり・なしの見た目と時間の記録は `G19-GR124-NORT-CHECK`。VRAM の上限を超えたときのミップの落とし・ロードの遅らせは GR105（`G12-GR105-*`）の側。
 - Notes: 完了条件の (5) golden の `RenderingGoldenOutdoorNoRtVulkanTest` の登録と `RenderingGoldenImageTest` の引数の口、(6) `DeviceCapabilityOverrideTest` と `RayTracingCapabilityContractTest` のケースの追加は、試験を作らない・回さない決まり（絶対規則 11）により作っていない。ctest は回していない。撮影・計測の確かめは回さない決まり。
-- U6 U1 と U2 の差分(レビュー済み)を今の先頭に当ててビルドを通す: 着地(直し 0 回)
-- U4 パストレーサーのシーンの変化の見張りにスキンのパレットを入れる: 着地(直し 0 回)
-- U3 BuildAccelerationStructures に店を組み込み、スキンの BLAS を TLAS に入れる: 着地(直し 1 回)
-- U5 Docs にスキンの RT の経路と限界を書き、Game のビルドを通す: 着地(直し 0 回)
 
-## G18-GR104-SKINNED-BLAS（2026-12-02、run 20261202-153018 の反復 2、完了）
+- U1 AnimatorComponent に modifier の列挙と地面の問い合わせを渡す口を足し、文書に手順を書く: 着地(直し 0 回)
 
-- 確かめ: 全部の変更が入った木で、タスクの verify のビルド（試験のターゲットを外した形）`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（`Game.exe` までリンク。`RenderingCoordinator.obj`・`SkinnedRtStore.obj` がソースより新しいことも確かめた。出力は `.harness/runs/20261202-153018/G18-GR104-SKINNED-BLAS-final-build.txt`）。編集した既存ファイルは `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。
-- Next: G18-GR104-CHECK（GPU の上でのスキンの BLAS の作り直し・リフィットと rayQuery の当たり、作り直しとリフィットの切り替えの閾値の計測）。
-- Notes: 判断: スキンの RT のインスタンスは `packet.Scene.SkinnedMeshProxies` を直に読まず、そこから作られたスキンの描画から作る（差分の同期ではパケットのプロキシが全量を持たず、描画は強い参照のフレームの借用とラスタと同じビット列のパレット・変換を持つため）。
-- Notes: 判断: 完了条件の UNCERTAIN（RenderGraph の外から `SkinningComputePass` の本体を呼ぶときの descriptor と UBO の輪）は、店が `SkinningCompute` を自分の実体で持ち、パスの実体と枠を取り合わない形にした。パレットは影と同じく前の値を求めずに準備し、シェーダーが書く前の値の出力は捨てる用のバッファへ向ける。
-- Notes: 完了条件の (5) の試験（`SkinnedRtSnapshotTest`・`SkinnedBlasVulkanTest`）と `Docs/Testing.md` の 3 点は、試験を作らない・回さない決まり（絶対規則 11）により作っていない。ctest は回していない。撮影・計測の確かめは回さない決まり。
-- U7 RHI の加速構造の desc に構築の速さを優先する指定を足し、Vulkan の容量の照会と記録の両方に反映する: 着地(直し 0 回)
-- U8 SkinnedRtStore の統計を NORVES_ENABLE_STATS の構成だけにする: 着地(直し 0 回)
-- U9 スキンの RT のインスタンスの収集を主ビューの不透明の描画の範囲に絞る: 着地(直し 0 回)
-- U10 スキンの BLAS を構築の速さ優先で作り、文書を直して Game をビルドする: 着地(直し 0 回)
+## G9-GR14-FOOT-PLANT-P1（2026-12-02、run 20261202-171347 の反復 1、完了）
 
-## G18-GR104-SKINNED-BLAS（2026-12-02、run 20261202-153018 の反復 3、差し戻しの直し・完了）
-- Done: 評価の差し戻し 3 点を直した。(1) RHI の `AccelerationStructureDesc` に `preferFastBuild`（既定 false）を足し、Vulkan の容量の照会（`VulkanDevice.cpp` の `ToVkAccelerationStructureBuildFlags`）と構築の記録（`VulkanCommandList.cpp` の `GetAccelerationStructureBuildFlags`）の両方で、true なら `ePreferFastBuild`、false なら従来の `ePreferFastTrace` を立てる。スキンの BLAS（`SkinnedRtStore::RecordBlas`）は true で作る。ほかの BLAS と TLAS の旗は従来とビット単位で同じ。(2) `AppendRayTracingSkinnedInstances` は `packet.DrawCommands` の全部ではなく、通常のメッシュと同じ主ビューの不透明の描画の範囲（`packet.OpaqueCommandRange`）だけを走査し、フレームの借用が無いフレームは走査しない（別のシーンビューのスキンが主シーンの TLAS に入らない）。(3) `SkinnedRtStore` の統計（`SkinnedRtFrameStats`・`m_Stats`・`GetFrameStats`）を `#if NORVES_ENABLE_STATS` の中だけにした。作り直しの時期の判断に使う `RefitsSinceBuild` は全構成に残る。`Docs/Architecture/RenderingFlow.md` の収集元・構築の旗・統計の構成を直した。
-- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0、エラー 0 件（`.harness/runs/20261202-153018/G18-GR104-SKINNED-BLAS-final-build.txt`）。変えたファイルは `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。Release の構成のビルドは回していない（このワーカーに Release の生成物が無く、全体のビルドになるため）。統計の参照が囲みの外に残っていないことはソースの照合で確かめた。ctest は回していない（試験を回さない決まり）。
-- Next: G18-GR104-CHECK（GPU の上でのスキンの BLAS の作り直し・リフィットと rayQuery の当たり、作り直しとリフィットの切り替えの閾値の計測）。
-- Notes: 判断: 完了条件 (3) の FastBuild のため、`paths:` の外の `Library/Core/Public/RHI/IAccelerationStructure.h` に既定値つきの 1 欄（`preferFastBuild`）を足した。既定の false では既存の使う側の動きは変わらない。前の反復の Notes の「RHI の公開の desc に fast build の指定が無い」の既知の限界は解消した。
+- Done: 設定ファイルから作った足 IK に、Animator 経由で地面の問い合わせを渡せるようにした。(1) `AnimatorComponent::GetModifierCount()` と `GetModifier(index)`（適用順、借用で所有権は渡さない、範囲外は nullptr）。(2) `[[nodiscard]] bool SetGroundQuery(const Animation::IGroundQuery*)` と `GetGroundQuery()`。今いる FootIK の全部へ渡し、nullptr なら全部から外す。適用中（`m_bApplyingModifiers`）は拒否して false。問い合わせが非 null の間は、`ApplyPoseModifiersJson`/`File` の全件置き換え・`AddModifier`・`SetGraph` の解決し直しで新しく入った FootIK にも同じ問い合わせを渡す。`EndPlay`・`Finalize` で借用を外す。どの経路にも確保を足していない。(4) `Docs/Architecture/AnimationRuntime.md` の FootIK の節に、設定ファイルの読み込みから問い合わせの登録・解除までの手順と規則を書いた。
+- 確かめ: タスクの verify のビルドの行から試験のターゲットを外した `cmake --build build --config Debug -- /m:1` が終了コード 0（エラー 0 件、Core.lib と Game.exe を生成）。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` は一致。ctest は回していない。
+- 人が見るときの見どころ: 今ある場面（animation-debug の場面・調整の画面）は FootIK へ直接問い合わせを渡す前からの形のままで、Animator の問い合わせは nullptr なので、見た目と動きは前と同じ。
+- Next: なし。
+- Notes: 完了条件の (3) の試験（`PoseModifierBaseTest.cpp` のケース）は、試験を作らない・回さない決まり（絶対規則 11）により作っていない（ファイルも既に無い）。FootIK の見分けは既存の公開の補助 `Animation::FindFootIKModifier` を使った。`IPoseModifier` に型の印が無く、設定の包み `ConfiguredPoseModifier` は PoseModifierConfig.cpp の非公開の型なので、paths の内側では RTTI を使わない見分けが作れないため（場面・調整の画面も同じ補助を使う）。Animator の問い合わせが nullptr の間は、新しく入る FootIK に nullptr を書かない（FootIK へ直接渡している既存の呼び手の問い合わせを消さないため）。
+- U2 明示した nullptr も新しく入る足 IK へ引き継ぎ、EndPlay・Finalize で足 IK から外す(差し戻し 1 の直し): 着地(直し 0 回)
+- 反復 2(2026-12-02): 評価の差し戻し 1(明示した nullptr が新しく入る足 IK へ引き継がれない)は直して着地した。差し戻し 2(足 IK の見分けが `FindFootIKModifier` の `dynamic_cast` に頼る)は、直すには `IPoseModifier` に仮想関数を足すなど paths の外(`PoseModifier.h`・`FootIKModifier.h/.cpp`・`PoseModifierConfig.cpp`)の設計変更が要るため、判断待ちにした(`blocked/G9-GR14-FOOT-PLANT-P1.md`)。
+- U3 足 IK の見分けを RTTI から仮想関数へ移す(差し戻し 2 の直し): 着地(直し 0 回)
 
-## G18-GR104-SKINNED-BLAS（2026-12-02、run 20261202-153018 の反復 4、再検証の失敗の確かめ・完了）
-- Done: 反復 3 の後のランナーの再検証（`recheck-G18-GR104-SKINNED-BLAS-3-1.txt`）の失敗は、コードではなくメモリ不足だった。他の枠で 4 本のビルドが並走して空きが約 1.2 GB になり、`error C1060`（ヒープ枯渇）が出て、続けて `error C2471`（`Core.pdb` を更新できない）になっていた。コードは変えていない。
-- 確かめ: この枠のビルドのディレクトリで、コンパイラの並列数を絞った `cmake --build build --config Debug --target Game -- -m:1 -p:CL_MPCount=3` が exit=0、エラー 0 件（Core の 231 ファイルを再コンパイル。`SkinnedRtStore.cpp`・`RenderingCoordinator.cpp`・`VulkanDevice.cpp`・`VulkanCommandList.cpp` を含む。`.harness/runs/20261202-153018/G18-GR104-SKINNED-BLAS-iter4-build.txt`）。続けて、ランナーと同じ形の `cmake --build build --config Debug --target Game -- /m:1` も exit=0 で、再コンパイルは 0 件だった（`G18-GR104-SKINNED-BLAS-iter4-verify.txt`）。差し戻し 3 点の直し（`preferFastBuild`、主ビューの不透明の範囲での収集、`NORVES_ENABLE_STATS` での統計）はコードに入っている。verify の試験のターゲットはこの木に無い（`Test/` は消してある）。
-- Next: G18-GR104-CHECK（GPU の上でのスキンの BLAS の作り直し・リフィットと rayQuery の当たり、作り直しとリフィットの切り替えの閾値の計測）。
-- Notes: 盤面の枠でビルドが並走すると、Debug の Core の大量の再コンパイルが C1060 と C2471 で落ちることがある。並列数を絞って（`-p:CL_MPCount=3`）通し直せば直る。
+## G9-GR14-FOOT-PLANT-P1（2026-12-02、run 20261202-171347 の反復 3、完了）
+
+- Done: 足 IK の見分けを RTTI から外した。`IPoseModifier` に既定で nullptr を返す仮想関数 `AsFootIKModifier()` を足し、`FootIKModifier` は自身を返し、設定の包み `ConfiguredPoseModifier` は中身へ委ねる。`FindFootIKModifier` は名前・引数を保ったまま本体を仮想呼び出し 1 回に置き換え、`dynamic_cast` を 2 か所とも消した。Animator・場面・調整の画面の呼び出しは変えていない。`AnimationRuntime.md` の手順に、RTTI なしで見分けることを書いた。
+- 確かめ: タスクの verify のビルドの行から試験のターゲットを外した `cmake --build build --config Debug -- /m:1` が終了コード 0（`error C`・`error LNK` なし、`Core.lib`・`Game.exe` を生成）。`Library/` に `dynamic_cast<FootIKModifier`・`dynamic_cast<Procedural::ConfiguredPoseModifier` は 0 件。編集した 5 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。ctest の行は試験を回さない決まりにより回していない。
+- 人が見るときの見どころ: 見た目の変化は無い。animation-debug の場面と調整の画面で、足 IK の表示と地面への接地が前と同じに働くこと。
+- Next: なし。
+- Notes: 項目の paths に `PoseModifier.h`・`FootIKModifier.h/.cpp`・`PoseModifierConfig.cpp` を足した（判断役の判断）。使われなくなった `ConfiguredPoseModifier::GetModifier()` は消した。
