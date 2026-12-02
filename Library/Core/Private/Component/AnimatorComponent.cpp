@@ -3,6 +3,7 @@
 #include "Object/Entity.h"
 #include "Object/World.h"
 #include "Math/MatrixUtils.h"
+#include "Animation/FootIKModifier.h"
 #include "Animation/SkeletonResource.h"
 #include "Platform/PlatformFile.h"
 #include "Logging/LogMacros.h"
@@ -82,14 +83,26 @@ namespace NorvesLib::Core::Component
     void AnimatorComponent::EndPlay()
     {
         Detach();
+        m_GroundQuery = nullptr;
+        if (m_bGroundQuerySet)
+        {
+            ShareGroundQuery();
+        }
         ClearModifiers();
+        m_bGroundQuerySet = false;
         OnEvent.Clear();
         Component::EndPlay();
     }
     void AnimatorComponent::Finalize()
     {
         Detach();
+        m_GroundQuery = nullptr;
+        if (m_bGroundQuerySet)
+        {
+            ShareGroundQuery();
+        }
         ClearModifiers();
+        m_bGroundQuerySet = false;
         OnEvent.Clear();
         Component::Finalize();
     }
@@ -288,6 +301,10 @@ namespace NorvesLib::Core::Component
         m_Modifiers.push_back(modifier);
         std::stable_sort(m_Modifiers.begin(), m_Modifiers.end(),
                          [](const auto& a, const auto& b) { return a->Order() < b->Order(); });
+        if (m_bGroundQuerySet)
+        {
+            ShareGroundQuery(modifier.get());
+        }
         return true;
     }
     void AnimatorComponent::ClearModifiers()
@@ -300,6 +317,35 @@ namespace NorvesLib::Core::Component
             m_PoseModifierConfigJson.clear();
             m_PoseModifierConfigTypes.clear();
             m_bHasPoseModifierConfig = false;
+        }
+    }
+    Animation::IPoseModifier* AnimatorComponent::GetModifier(size_t index) const
+    {
+        return index < m_Modifiers.size() ? m_Modifiers[index].get() : nullptr;
+    }
+    bool AnimatorComponent::SetGroundQuery(const Animation::IGroundQuery* query)
+    {
+        if (m_bApplyingModifiers)
+        {
+            return false;
+        }
+        m_GroundQuery = query;
+        m_bGroundQuerySet = true;
+        ShareGroundQuery();
+        return true;
+    }
+    void AnimatorComponent::ShareGroundQuery()
+    {
+        for (const auto& modifier : m_Modifiers)
+        {
+            ShareGroundQuery(modifier.get());
+        }
+    }
+    void AnimatorComponent::ShareGroundQuery(Animation::IPoseModifier* modifier)
+    {
+        if (auto* footIK = Animation::FindFootIKModifier(modifier))
+        {
+            footIK->SetGroundQuery(m_GroundQuery);
         }
     }
     void AnimatorComponent::ReresolvePoseModifierConfig()
@@ -330,6 +376,10 @@ namespace NorvesLib::Core::Component
             std::stable_sort(candidate.begin(), candidate.end(),
                              [](const auto& a, const auto& b) { return a->Order() < b->Order(); });
             m_Modifiers = std::move(candidate);
+            if (m_bGroundQuerySet)
+            {
+                ShareGroundQuery();
+            }
         }
         else
         {
@@ -375,6 +425,10 @@ namespace NorvesLib::Core::Component
         std::stable_sort(candidate.begin(), candidate.end(),
                          [](const auto& a, const auto& b) { return a->Order() < b->Order(); });
         m_Modifiers = std::move(candidate);
+        if (m_bGroundQuerySet)
+        {
+            ShareGroundQuery();
+        }
         m_ConfigModifiers = m_Modifiers;
         // 付け替えで解決し直すための元を写す。型の表は呼び出し側の配列の寿命に頼らず項目を値で持つ。
         m_PoseModifierConfigJson = json;
