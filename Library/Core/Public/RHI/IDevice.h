@@ -16,6 +16,14 @@ namespace NorvesLib::RHI
 {
     class FrameResourceWriteTracker;
 
+    /** @brief パイプラインの作成の呼び出しの数（開発ビルドの診断。Release では 0） */
+    struct PipelineCreationCounts
+    {
+        uint64_t Graphics = 0;
+        uint64_t Compute = 0;
+        uint64_t RayTracing = 0;
+    };
+
     /**
      * @brief サンプラー作成情報
      */
@@ -446,6 +454,12 @@ namespace NorvesLib::RHI
          * @return 取得できないバックエンドでは bValid が false の値を返す
          */
         virtual VideoMemoryBudget GetVideoMemoryBudget() const { return {}; }
+
+        /** @brief 保存先が指定されていれば、パイプラインキャッシュをディスクへ保存する */
+        virtual void SavePipelineCache() {}
+
+        /** @brief このデバイスでパイプライン作成を呼び出した累計を取得する */
+        virtual PipelineCreationCounts GetPipelineCreationCounts() const { return {}; }
 
         /**
          * @brief 描画API固有のクリップ空間に合わせてプロジェクション行列を補正

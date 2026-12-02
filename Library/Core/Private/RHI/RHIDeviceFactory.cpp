@@ -37,6 +37,7 @@ namespace NorvesLib::RHI
                 params.bEnableValidation = desc.bEnableValidation;
                 params.PreferredDevice = desc.PreferredDevice;
                 params.bAllowIntegrated = desc.bAllowIntegrated;
+                params.PipelineCachePath = desc.PipelineCachePath;
                 return Vulkan::VulkanDevice::Create(params);
             }
             catch (const Vulkan::NoSuitableDeviceError& e)

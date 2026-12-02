@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Container/String.h"
 #include "Debug/DebugConfig.h"
 
 #include <cstdint>
@@ -64,6 +65,9 @@ namespace NorvesLib::RHI
          * true でも離散 GPU があれば離散を選ぶ。false なら離散 GPU だけを候補にする。
          */
         bool bAllowIntegrated = true;
+
+        /** @brief 空ならディスクのキャッシュを使わない（メモリの中のキャッシュだけ） */
+        Core::Container::String PipelineCachePath;
     };
 
 } // namespace NorvesLib::RHI
