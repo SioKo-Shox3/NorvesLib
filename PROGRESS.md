@@ -14741,4 +14741,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: その後、verify の原文 `cmake --build build --config Debug --target Game -- /m:1` をこの枠で回して EXIT=0。エラーは 0 件で、`Core.lib` と `Game.exe` まで出来た。
 - Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから `RunWarmupFrames` を呼ぶ)。
 - Notes: C++ モジュールの走査があるため、MSBuild はコンパイラを複数の cl.exe で並列に回す(vcxproj に `/MP` は無い)。並列数は環境変数 `MultiProcMaxCount` で絞れる。
+
+## G19-GR106-PIPELINE-CACHE(2026-12-03、run 20261202-230229 の反復 3、反復 2 の差し戻しの直し・完了)
 - U13 ウォームアップの失敗の扱いの残り 4 点(主ビューの記録の失敗・待機でのデバイス喪失・登録の途中の例外・Ready のパケット): 着地(直し 0 回)
+- Done(差し戻しへの対応): ウォームアップで主ビューを描こうとして出力が無い(描画グラフのコンパイル・記録の失敗。`View::Render` は失敗をログにして普通に戻る)ときは、`RenderFrame` が提出の前に投げる。記録したリストの中止と加速構造の記録の取り消しはスコープの後始末が行い、`RunWarmupFrames` が後始末の後に投げ直して、起動は致命エラーで止まる。主ビューを描こうとしなかったときは今までどおり見送り(false)。
+- Done(差し戻しへの対応): 後始末の `WaitIdle` の後に `TryGetFatalResultKind`・`IsDeviceLost` を見て、デバイスの致命的なエラーがあれば例外を作って投げ直す(最後の提出の後にデバイスを失ったときに true を返さない)。
+- Done(差し戻しへの対応): 箱の登録を試みたら、後始末で登録の成否か表に残っているか(`GetGPUData`)を見て解除する(表へ入れた後の変更の通知で例外になっても箱を残さない)。
+- Done(差し戻しへの対応): 入口で Ready のパケットがあれば始めない(通常のパケットを消さない)。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(エラー 0 件、`Core.lib`・`Game.exe` まで生成)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: 前の節と同じ(開発の構成のログの `PIPELINE_CACHE_LOAD`・`PIPELINE_WARMUP`・終了時の `PIPELINE_CREATE_AFTER_WARMUP`、ロード中に黒い画面が挟まらずランチャーが出ること)。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから呼ぶときは描画スレッドの待機の後、Ready のパケットを描き切ってから `RunWarmupFrames` を呼び、例外は致命エラーとして扱う)。
+- Notes: 試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は見どころに書いた。
