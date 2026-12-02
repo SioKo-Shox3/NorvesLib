@@ -31,6 +31,48 @@ namespace NorvesLib::Core::Scripting
             return generation == 0 ? 1 : generation;
         }
 
+        const IClass* FindSpawnRootClass(StableClassId classId)
+        {
+            for (const IClass* cls : ClassRegistry::Get().GetAllClasses())
+            {
+                if (cls && MakeStableSchemaId("NorvesLib", "Class", cls->GetClassName().GetView()) == classId)
+                {
+                    return cls;
+                }
+            }
+            return nullptr;
+        }
+
+        bool AddSpawnTransformOverride(PrefabOverrideSet& overrides, SubtreeSnapshotAliasId rootAlias,
+                                       const IClass& cls, const Identity& propertyName, const PropertyValue& value)
+        {
+            const ClassProperty* property = cls.GetProperty(propertyName);
+            if (!property || property->GetRuntimeTypeId() != value.GetType())
+            {
+                return false;
+            }
+
+            const TypeInfo* typeInfo = TypeRegistry::Get().Find(property->GetRuntimeTypeId());
+            if (!typeInfo || typeInfo->StableId == InvalidSchemaId)
+            {
+                return false;
+            }
+
+            PrefabPropertyOverride propertyOverride;
+            propertyOverride.Target.Alias = rootAlias;
+            // 継承したプロパティも、Prefab の復元時はルートの実クラス名で照合する。
+            propertyOverride.Value.Property = MakeStableSchemaId(
+                "NorvesLib", "Property", cls.GetClassName().GetView(), property->GetName().GetView());
+            propertyOverride.Value.Type = typeInfo->StableId;
+            if (!value.Serialize(propertyOverride.Value.SerializedValue))
+            {
+                return false;
+            }
+
+            overrides.Properties.push_back(std::move(propertyOverride));
+            return true;
+        }
+
         Entity* FindEntityInSubtree(Entity* entity, Container::StringView name)
         {
             if (entity->IsPendingDestroy())
@@ -96,23 +138,33 @@ namespace NorvesLib::Core::Scripting
             return nullptr;
         }
 
-        auto [entry, bInserted] = m_PrefabCache.try_emplace(path);
-        if (bInserted)
+        auto entry = m_PrefabCache.find(path);
+        if (entry == m_PrefabCache.end())
         {
-            entry->second = LoadScenePrefab(path);
+            auto prefab = LoadScenePrefab(path);
+            if (!prefab)
+            {
+                return nullptr;
+            }
+            entry = m_PrefabCache.try_emplace(path, std::move(prefab)).first;
         }
-        if (!entry->second)
+
+        const PrefabAsset& prefab = *entry->second;
+        const EntitySubtreeSnapshotNode& root = prefab.GetTree().Root;
+        const IClass* rootClass = FindSpawnRootClass(root.Object.Class);
+        PrefabOverrideSet overrides;
+        if (!rootClass || root.Alias == InvalidSubtreeSnapshotAliasId ||
+            !AddSpawnTransformOverride(overrides, root.Alias, *rootClass, Identity("Position"),
+                                       PropertyValue::Create(position)) ||
+            !AddSpawnTransformOverride(overrides, root.Alias, *rootClass, Identity("Rotation"),
+                                       PropertyValue::Create(rotation)))
         {
+            NORVES_LOG_ERROR("Scripting", "シーンファイル '%s' の生成時の位置と回転を設定できません",
+                             path.c_str());
             return nullptr;
         }
 
-        Entity* entity = GetWorld()->SpawnPrefab(*entry->second);
-        if (entity != nullptr)
-        {
-            entity->SetPosition(position);
-            entity->SetRotation(rotation);
-        }
-        return entity;
+        return GetWorld()->SpawnPrefab(prefab, nullptr, &overrides);
     }
 
     Entity* ScriptBindingContext::FindEntityByName(Container::StringView name) const
