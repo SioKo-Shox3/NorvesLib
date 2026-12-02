@@ -29,8 +29,11 @@
 #include "Scenes/SceneCycleSmoke.h"
 #include "Scenes/SceneViewSwitch.h"
 #include "Scripting/M6ScriptSmokeController.h"
+#include "Debug/DebugCameraOverride.h"
+#include "Debug/DebugToolInput.h"
 
 #if defined(NORVES_ENABLE_IMGUI)
+#include "Debug/DebugVisImGuiView.h"
 #include "Debug/EngineStatsImGuiView.h"
 #include "Gameplay/Level/LevelEditView.h"
 #include "Pause/PauseMenuView.h"
@@ -176,6 +179,10 @@ namespace Game
         bool IsInteractPressed() const;
         void FailAudioSmoke(const char* reason);
         void UpdateAudioSmoke();
+#if NORVES_BUILD_DEVELOPMENT
+        /// デバッグの道具（Debug の文脈のポーズ・1 歩・フリーカメラ）を読み、フリーカメラを進める（OnUpdate の始めで呼ぶ）
+        void UpdateDebugTools(float deltaTime);
+#endif
 
         enum class AudioSmokeStage : uint8_t
         {
@@ -397,10 +404,20 @@ namespace Game
         Game::Cutscene::GameCutsceneBridge m_CutsceneBridge;
         /// CreateGameModeStateMachine が作ったステートマシン（非所有。Engine が所有する。OnPreShutdown で外す）
         NorvesLib::Core::GameMode::GameModeStateMachine *m_pGameModeStateMachine = nullptr;
+#if NORVES_BUILD_DEVELOPMENT
+        /// どのシーンでも使えるデバッグのフリーカメラ（有効な間だけ主カメラを上書きする）
+        Game::Debug::DebugCameraOverride m_DebugCameraOverride;
+        /// デバッグの道具のキーを、Debug の文脈が上にない場面でも受け取る
+        Game::Debug::DebugToolInput m_DebugToolInput;
+#endif
 #if defined(NORVES_ENABLE_IMGUI)
         bool m_bImGuiRequested = false;
         bool m_bEngineStatsImGuiViewRegistered = false;
         Game::Debug::EngineStatsImGuiView m_EngineStatsImGuiView;
+#if NORVES_BUILD_DEVELOPMENT
+        bool m_bDebugVisImGuiViewRegistered = false;
+        Game::Debug::DebugVisImGuiView m_DebugVisImGuiView;
+#endif
         bool m_bLevelEditViewRegistered = false;
         Game::LevelEdit::LevelEditView m_LevelEditView;
 #endif

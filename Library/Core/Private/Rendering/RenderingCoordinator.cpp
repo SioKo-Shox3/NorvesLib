@@ -30,11 +30,13 @@
 #include "Rendering/FrameUseRing.h"
 #include "Rendering/IViewPass.h"
 #include "Rendering/InstanceBufferRing.h"
+#include "Rendering/MegaGeometry/GeometryPageLayout.h"
 #include "Rendering/PathTracingCamera.h"
 #include "Rendering/PathTracingPass.h"
 #include "Rendering/PresentationComposer.h"
 #include "Rendering/PresentationPass.h"
 #include "Rendering/ProceduralMeshGenerator.h"
+#include "Rendering/RayTracingBlasBudget.h"
 #include "Rendering/RayTracingSceneSubsystem.h"
 #include "Rendering/RenderFrameExecutor.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
@@ -538,6 +540,28 @@ namespace NorvesLib::Core::Rendering
             const JobCommandLists& m_CommandLists;
         };
 
+        // 提出まで届かなかったフレーム（例外など）の、加速構造の記録（記録して作った BLAS・スロットの TLAS）を取り消す。
+        // 提出できたフレームは先に CommitRecordedFrame で確定するので、抜けるときの取り消しは何も変えない。
+        class ScopedRayTracingRecordAbort
+        {
+        public:
+            explicit ScopedRayTracingRecordAbort(RayTracingSceneSubsystem& subsystem)
+                : m_Subsystem(subsystem)
+            {
+            }
+
+            ~ScopedRayTracingRecordAbort()
+            {
+                m_Subsystem.AbortRecordedFrame();
+            }
+
+            ScopedRayTracingRecordAbort(const ScopedRayTracingRecordAbort&) = delete;
+            ScopedRayTracingRecordAbort& operator=(const ScopedRayTracingRecordAbort&) = delete;
+
+        private:
+            RayTracingSceneSubsystem& m_Subsystem;
+        };
+
         // 仕事の番号 0〜jobCount-1 のリストを用意し（足りない分を作る）、全リストを今のフレームの slot に合わせる。
         // 作るのは RenderThread の記録の前だけなので、番号ごとのリストは別々のスレッドが同時に記録できる。
         void PrepareJobCommandLists(RHI::IDevice& device,
@@ -748,44 +772,21 @@ namespace NorvesLib::Core::Rendering
         }
 
         template<typename CameraResolver>
-        ViewportRenderPlan BuildViewportRenderPlan(const Viewport &viewport,
-                                                   uint32_t viewId,
-                                                   uint32_t viewportId,
-                                                   uint32_t renderWidth,
-                                                   uint32_t renderHeight,
-                                                   CameraResolver resolveCamera,
-                                                   const CameraProxy *fallbackCamera)
+        void ResolveViewportCameraAndRect(const Viewport &viewport,
+                                          CameraResolver resolveCamera,
+                                          const CameraProxy *fallbackCamera,
+                                          ViewportRenderPlan &plan)
         {
-            ViewportRenderPlan plan;
-            plan.ViewId = viewId;
-            plan.ViewportId = viewportId;
             plan.bEnabled = viewport.IsEnabled();
-            plan.RenderWidth = renderWidth;
-            plan.RenderHeight = renderHeight;
-            plan.DebugMode = viewport.GetDebugViewMode();
-
-            float x = 0.0f;
-            float y = 0.0f;
-            float width = 0.0f;
-            float height = 0.0f;
-            viewport.GetRect(x, y, width, height);
-
             float minDepth = 0.0f;
             float maxDepth = 1.0f;
             viewport.GetDepthRange(minDepth, maxDepth);
-
-            plan.NormalizedRect.X = x;
-            plan.NormalizedRect.Y = y;
-            plan.NormalizedRect.Width = width;
-            plan.NormalizedRect.Height = height;
-            plan.NormalizedRect.MinDepth = minDepth;
-            plan.NormalizedRect.MaxDepth = maxDepth;
 
             uint32_t pixelX = 0;
             uint32_t pixelY = 0;
             uint32_t pixelWidth = 0;
             uint32_t pixelHeight = 0;
-            viewport.GetPixelRect(renderWidth, renderHeight, pixelX, pixelY, pixelWidth, pixelHeight);
+            viewport.GetPixelRect(plan.RenderWidth, plan.RenderHeight, pixelX, pixelY, pixelWidth, pixelHeight);
 
             plan.PixelRect.X = static_cast<float>(pixelX);
             plan.PixelRect.Y = static_cast<float>(pixelY);
@@ -836,7 +837,29 @@ namespace NorvesLib::Core::Rendering
             ResolveCameraLens(camera, camera.AspectRatio);
             plan.Camera = camera;
             plan.bHasCamera = camera.IsValid();
+        }
 
+        template<typename CameraResolver>
+        ViewportRenderPlan BuildViewportRenderPlan(const Viewport &viewport,
+                                                   uint32_t viewId,
+                                                   uint32_t viewportId,
+                                                   uint32_t renderWidth,
+                                                   uint32_t renderHeight,
+                                                   CameraResolver resolveCamera,
+                                                   const CameraProxy *fallbackCamera)
+        {
+            ViewportRenderPlan plan;
+            plan.ViewId = viewId;
+            plan.ViewportId = viewportId;
+            plan.RenderWidth = renderWidth;
+            plan.RenderHeight = renderHeight;
+            plan.DebugMode = viewport.GetDebugViewMode();
+
+            viewport.GetRect(plan.NormalizedRect.X, plan.NormalizedRect.Y,
+                             plan.NormalizedRect.Width, plan.NormalizedRect.Height);
+            ResolveViewportCameraAndRect(viewport, resolveCamera, fallbackCamera, plan);
+            plan.NormalizedRect.MinDepth = plan.PixelRect.MinDepth;
+            plan.NormalizedRect.MaxDepth = plan.PixelRect.MaxDepth;
             return plan;
         }
 
@@ -1284,6 +1307,8 @@ namespace NorvesLib::Core::Rendering
         {
             topLevel = TopLevelCacheEntry{};
         }
+        m_UncommittedBottomLevelKeys.clear();
+        m_bTopLevelRecordUncommitted = false;
         m_MegaSlots.clear();
         m_UnslottedMegaEntries.clear();
         m_MegaSelectCandidates.clear();
@@ -1719,7 +1744,11 @@ namespace NorvesLib::Core::Rendering
     {
         // GBuffer ではクラスタ単位で GPU が選ぶが、光線には影に使う段（既定は LOD0）をそのまま見せる（点光源の影と同じ範囲）。
         // 表面色は MegaGeometryPass の GBuffer と同じく材質の BaseColor を instance 色とし、texture は白とみなす。
-        constexpr uint32_t vertexStride = static_cast<uint32_t>(sizeof(Mesh3DVertex));
+        // プールの頂点は 32 バイト刻みだけ（MegaGeometryResourceStore::CreateMegaMesh が別の刻みを受けない）なので、
+        // BLAS と当たりの頂点の読み出しはプールをこの刻みでそのまま読む（複製しない）
+        static_assert(sizeof(Mesh3DVertex) == MegaGeometry::GeometryPageLayout::VertexStrideBytes,
+                      "MegaGeometry のプールの頂点の刻みと Mesh3DVertex の大きさが一致しません");
+        constexpr uint32_t vertexStride = static_cast<uint32_t>(MegaGeometry::GeometryPageLayout::VertexStrideBytes);
         RayTracingSceneInstanceSnapshot instance;
         instance.ObjectId = entry.ObjectId;
         instance.ObjectInstanceIndex = 0;
@@ -1937,11 +1966,151 @@ namespace NorvesLib::Core::Rendering
                         static_cast<double>(RayTracingSelectFarRadiusMeters));
     }
 
+    RayTracingSceneSubsystem::BottomLevelGeometryKey RayTracingSceneSubsystem::MakeBottomLevelGeometryKey(
+        const RayTracingSceneInstanceSnapshot& instance)
+    {
+        BottomLevelGeometryKey key;
+        key.MeshHandleId = instance.MeshHandle.Id;
+        key.SourceVertexBuffer = instance.SourceVertexBuffer.get();
+        key.SourceIndexBuffer = instance.SourceIndexBuffer.get();
+        key.VertexBufferOffsetBytes = instance.VertexBufferOffsetBytes;
+        key.IndexBufferOffsetBytes = instance.IndexBufferOffsetBytes;
+        key.MegaMeshId = instance.MegaMeshId;
+        key.IndexOffset = instance.IndexOffset;
+        key.IndexCount = instance.IndexCount;
+        key.VertexOffset = instance.VertexOffset;
+        key.VertexCount = instance.VertexCount;
+        key.VertexStride = instance.VertexStride;
+        key.bGeometryOpaque = instance.bGeometryOpaque;
+        return key;
+    }
+
+    size_t RayTracingSceneSubsystem::BottomLevelGeometryKeyHash::operator()(const BottomLevelGeometryKey& key) const
+    {
+        // 欄を順に 64 ビットへ混ぜる（splitmix64 の最終の混ぜ）
+        uint64_t hash = 0x9E3779B97F4A7C15ull;
+        auto mix = [&hash](uint64_t value)
+        {
+            uint64_t z = hash ^ (value + 0x9E3779B97F4A7C15ull + (hash << 6) + (hash >> 2));
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+            z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+            hash = z ^ (z >> 31);
+        };
+        mix(key.MeshHandleId);
+        mix(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(key.SourceVertexBuffer)));
+        mix(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(key.SourceIndexBuffer)));
+        mix(key.VertexBufferOffsetBytes);
+        mix(key.IndexBufferOffsetBytes);
+        mix(key.MegaMeshId);
+        mix((static_cast<uint64_t>(key.IndexOffset) << 32) | key.IndexCount);
+        mix((static_cast<uint64_t>(key.VertexOffset) << 32) | key.VertexCount);
+        mix((static_cast<uint64_t>(key.VertexStride) << 1) | (key.bGeometryOpaque ? 1u : 0u));
+        return static_cast<size_t>(hash);
+    }
+
+    bool RayTracingSceneSubsystem::PrepareBottomLevelBuild(RHI::IDevice& device,
+                                                           const RayTracingSceneInstanceSnapshot& instance,
+                                                           BottomLevelCacheEntry& outEntry,
+                                                           RHI::AccelerationStructureBuildDesc& outBuild)
+    {
+        outEntry = BottomLevelCacheEntry{};
+        outEntry.MeshHandle = instance.MeshHandle;
+        outEntry.SourceVertexBuffer = instance.SourceVertexBuffer;
+        outEntry.SourceIndexBuffer = instance.SourceIndexBuffer;
+        outEntry.VertexBufferOffsetBytes = instance.VertexBufferOffsetBytes;
+        outEntry.IndexBufferOffsetBytes = instance.IndexBufferOffsetBytes;
+        outEntry.MegaMeshId = instance.MegaMeshId;
+        outEntry.IndexOffset = instance.IndexOffset;
+        outEntry.IndexCount = instance.IndexCount;
+        outEntry.VertexOffset = instance.VertexOffset;
+        outEntry.VertexCount = instance.VertexCount;
+        outEntry.VertexStride = instance.VertexStride;
+        outEntry.bGeometryOpaque = instance.bGeometryOpaque;
+        // MegaGeometry の頂点・インデックスはアドレスつきのプールにあるので複製せずそのまま使う（メッシュは必要なら写しを作る）
+        outEntry.VertexBuffer = CreateAddressableMeshBuffer(
+            device,
+            instance.SourceVertexBuffer,
+            RHI::ResourceUsage::VertexBuffer,
+            "RayTracingScene.VertexInput");
+        outEntry.IndexBuffer = CreateAddressableMeshBuffer(
+            device,
+            instance.SourceIndexBuffer,
+            RHI::ResourceUsage::IndexBuffer,
+            "RayTracingScene.IndexInput");
+        if (!outEntry.VertexBuffer || !outEntry.IndexBuffer)
+        {
+            return false;
+        }
+
+        const uint32_t primitiveCount = instance.IndexCount / 3u;
+        RHI::AccelerationStructureDesc blasDesc;
+        blasDesc.type = RHI::AccelerationStructureType::BottomLevel;
+        blasDesc.geometryCapacities.push_back(
+            {RHI::AccelerationStructureGeometryType::Triangles,
+             primitiveCount,
+             instance.bGeometryOpaque});
+        outEntry.Structure = device.CreateAccelerationStructure(blasDesc);
+        if (!outEntry.Structure)
+        {
+            return false;
+        }
+
+        RHI::AccelerationStructureGeometryDesc geometry;
+        geometry.type = RHI::AccelerationStructureGeometryType::Triangles;
+        geometry.opaque = instance.bGeometryOpaque;
+        geometry.triangles.vertexBuffer = outEntry.VertexBuffer;
+        geometry.triangles.vertexOffset = instance.VertexBufferOffsetBytes +
+            static_cast<uint64_t>(instance.VertexOffset) * instance.VertexStride;
+        geometry.triangles.vertexCount = instance.VertexCount;
+        geometry.triangles.vertexStride = instance.VertexStride;
+        geometry.triangles.vertexFormat = RHI::Format::R32G32B32_FLOAT;
+        geometry.triangles.indexBuffer = outEntry.IndexBuffer;
+        geometry.triangles.indexOffset = instance.IndexBufferOffsetBytes +
+            static_cast<uint64_t>(instance.IndexOffset) * sizeof(uint32_t);
+        geometry.triangles.indexCount = instance.IndexCount;
+        geometry.triangles.indexFormat = RHI::IndexType::Uint32;
+
+        outBuild = RHI::AccelerationStructureBuildDesc{};
+        outBuild.type = RHI::AccelerationStructureType::BottomLevel;
+        outBuild.mode = RHI::AccelerationStructureBuildMode::Build;
+        outBuild.destination = outEntry.Structure;
+        outBuild.geometries.push_back(geometry);
+        return true;
+    }
+
+    void RayTracingSceneSubsystem::CommitRecordedFrame()
+    {
+        m_UncommittedBottomLevelKeys.clear();
+        m_bTopLevelRecordUncommitted = false;
+    }
+
+    void RayTracingSceneSubsystem::AbortRecordedFrame()
+    {
+        // 記録して作った BLAS は GPU が作っていないので表から消す（次の回にまだ BLAS の無い幾何として作り直す）。
+        // その BLAS を指せるのは同じ回に記録した TLAS だけなので、そのスロットの TLAS の記録も忘れる
+        for (const BottomLevelGeometryKey& key : m_UncommittedBottomLevelKeys)
+        {
+            m_BottomLevelCache.erase(key);
+        }
+        m_UncommittedBottomLevelKeys.clear();
+        if (m_bTopLevelRecordUncommitted)
+        {
+            if (m_UncommittedTopLevelSlot < FRAME_PACKET_BUFFER_COUNT)
+            {
+                m_TopLevelCache[m_UncommittedTopLevelSlot] = TopLevelCacheEntry{};
+            }
+            m_bTopLevelRecordUncommitted = false;
+        }
+    }
+
     bool RayTracingSceneSubsystem::BuildAccelerationStructures(RHI::DevicePtr device,
                                                                 RHI::ICommandList& commandList,
                                                                 uint32_t frameSlot,
                                                                 FramePacket& packet)
     {
+        // 前の回の記録が確定も取り消しも受けずに残っていれば（提出の前に抜けたフレーム）、取り消してから始める
+        AbortRecordedFrame();
+
         auto clearPacketAccelerationStructures = [&packet]()
         {
             packet.RayTracingScene.TopLevel.reset();
@@ -1981,16 +2150,39 @@ namespace NorvesLib::Core::Rendering
             return true;
         }
 
-        Container::VariableArray<BottomLevelCacheEntry> activeBottomLevels;
+        Container::VariableArray<RayTracingSceneInstanceSnapshot>& instances = packet.RayTracingScene.Instances;
         Container::VariableArray<RHI::AccelerationStructureInstanceDesc> tlasInstances;
         Container::VariableArray<TopLevelInstanceKey> instanceKeys;
-        instanceKeys.reserve(packet.RayTracingScene.Instances.size());
-        // この回に新しく作った BLAS の数・三角形・同期の構築の時間（RT_BLAS に出す）
+        tlasInstances.reserve(instances.size());
+        instanceKeys.reserve(instances.size());
+        // この回に新しく作った BLAS の数と三角形（同期・記録）、同期の構築の時間、次の回へ回した数（RT_BLAS に出す）
         uint32_t builtBottomLevels = 0;
         uint64_t builtTriangles = 0;
+#if NORVES_ENABLE_STATS
         double buildMilliseconds = 0.0;
-        for (RayTracingSceneInstanceSnapshot& instance : packet.RayTracingScene.Instances)
+#endif
+        uint32_t recordedBottomLevels = 0;
+        uint64_t recordedTriangles = 0;
+        uint32_t recordFallbacks = 0;
+        uint32_t pendingBottomLevels = 0;
+        uint64_t pendingTriangles = 0;
+        // この回の番号。使った項目に印を付け、最後に印の無い（この回に使わなかった）項目を消す
+        const uint64_t useSerial = ++m_BottomLevelUseSerial;
+        // 表が空の回（起動直後・RT の物が無い回を挟んだシーンの切り替えの後）だけ、今までどおり全部を同期で作る
+        // （最初のフレームから RT の影・RTGI・DDGI・パストレーサーが全部の物を見る）。
+        // 表に項目がある回は、当たる物が 1 つも無くても（幾何が全部入れ替わった回も）予算で分ける
+        const bool bInitialBuild = m_BottomLevelCache.empty();
+
+        // 段 1: 入力を検査し、表にある幾何に印を付ける。まだ BLAS の無い幾何は、出てきた順に鍵ごとに 1 つだけ集める
+        // （同じ幾何の多数のインスタンスは、鍵で引いた 1 つの BLAS を共有する）
+        Container::VariableArray<BottomLevelCacheEntry*> instanceBottomLevels(instances.size(), nullptr);
+        Container::UnorderedMap<BottomLevelGeometryKey, uint32_t, BottomLevelGeometryKeyHash> missingIndexByKey;
+        Container::VariableArray<BottomLevelGeometryKey> missingKeys;
+        Container::VariableArray<uint32_t> missingInstanceIndices;
+        Container::VariableArray<uint64_t> missingTriangleCounts;
+        for (size_t index = 0; index < instances.size(); ++index)
         {
+            const RayTracingSceneInstanceSnapshot& instance = instances[index];
             if (!instance.SourceVertexBuffer || !instance.SourceIndexBuffer ||
                 instance.IndexCount < 3 || instance.IndexCount % 3 != 0 ||
                 instance.VertexCount < 3 || instance.VertexStride < sizeof(float) * 3u)
@@ -1999,125 +2191,116 @@ namespace NorvesLib::Core::Rendering
                 return false;
             }
 
-            auto matchesGeometry = [&instance](const BottomLevelCacheEntry& candidate)
+            const BottomLevelGeometryKey geometryKey = MakeBottomLevelGeometryKey(instance);
+            auto cached = m_BottomLevelCache.find(geometryKey);
+            if (cached != m_BottomLevelCache.end())
             {
-                return candidate.MeshHandle == instance.MeshHandle &&
-                       candidate.SourceVertexBuffer == instance.SourceVertexBuffer &&
-                       candidate.SourceIndexBuffer == instance.SourceIndexBuffer &&
-                       candidate.VertexBufferOffsetBytes == instance.VertexBufferOffsetBytes &&
-                       candidate.IndexBufferOffsetBytes == instance.IndexBufferOffsetBytes &&
-                       candidate.MegaMeshId == instance.MegaMeshId &&
-                       candidate.IndexOffset == instance.IndexOffset &&
-                       candidate.IndexCount == instance.IndexCount &&
-                       candidate.VertexOffset == instance.VertexOffset &&
-                       candidate.VertexCount == instance.VertexCount &&
-                       candidate.VertexStride == instance.VertexStride &&
-                       candidate.bGeometryOpaque == instance.bGeometryOpaque;
-            };
-
-            BottomLevelCacheEntry* bottomLevel = nullptr;
-            for (BottomLevelCacheEntry& candidate : activeBottomLevels)
-            {
-                if (matchesGeometry(candidate))
-                {
-                    bottomLevel = &candidate;
-                    break;
-                }
+                // 表の要素は挿入で動かないので、指す先をこの回の間使ってよい
+                cached->second.LastUsedSerial = useSerial;
+                instanceBottomLevels[index] = &cached->second;
             }
-            if (!bottomLevel)
+            else if (missingIndexByKey.emplace(geometryKey, static_cast<uint32_t>(missingKeys.size())).second)
             {
-                for (const BottomLevelCacheEntry& candidate : m_BottomLevelCache)
-                {
-                    if (matchesGeometry(candidate))
-                    {
-                        activeBottomLevels.push_back(candidate);
-                        bottomLevel = &activeBottomLevels.back();
-                        break;
-                    }
-                }
+                missingKeys.push_back(geometryKey);
+                missingInstanceIndices.push_back(static_cast<uint32_t>(index));
+                missingTriangleCounts.push_back(instance.IndexCount / 3u);
+            }
+        }
+
+        // まだ BLAS の無い幾何のうち、この回に作る物を選ぶ。表が空の回は全部を同期で作る。
+        // それ以外の回は、AI の生成の高密度のメッシュのような重い初回の構築が 1 フレームに集まって RenderThread を止めないように、
+        // 出てきた順にフレームの予算（本数と三角形の数）に収まる分だけをコマンドリストに記録して作り、残りは次の回へ回す
+        const uint32_t missingCount = static_cast<uint32_t>(missingKeys.size());
+        const RayTracingBlasBuildBudget blasBuildBudget{};
+        const uint32_t buildCount = bInitialBuild
+            ? missingCount
+            : SelectRayTracingBlasBuildCount(missingTriangleCounts.data(), missingCount, blasBuildBudget);
+        for (uint32_t missingIndex = 0; missingIndex < buildCount; ++missingIndex)
+        {
+            const RayTracingSceneInstanceSnapshot& instance = instances[missingInstanceIndices[missingIndex]];
+            BottomLevelCacheEntry entry;
+            RHI::AccelerationStructureBuildDesc blasBuild;
+            if (!PrepareBottomLevelBuild(*device, instance, entry, blasBuild))
+            {
+                clearPacketAccelerationStructures();
+                return false;
             }
 
-            if (!bottomLevel)
+            const uint32_t primitiveCount = instance.IndexCount / 3u;
+            bool bBuilt = false;
+            bool bRecorded = false;
+            if (!bInitialBuild)
             {
-                BottomLevelCacheEntry entry;
-                entry.MeshHandle = instance.MeshHandle;
-                entry.SourceVertexBuffer = instance.SourceVertexBuffer;
-                entry.SourceIndexBuffer = instance.SourceIndexBuffer;
-                entry.VertexBufferOffsetBytes = instance.VertexBufferOffsetBytes;
-                entry.IndexBufferOffsetBytes = instance.IndexBufferOffsetBytes;
-                entry.MegaMeshId = instance.MegaMeshId;
-                entry.IndexOffset = instance.IndexOffset;
-                entry.IndexCount = instance.IndexCount;
-                entry.VertexOffset = instance.VertexOffset;
-                entry.VertexCount = instance.VertexCount;
-                entry.VertexStride = instance.VertexStride;
-                entry.bGeometryOpaque = instance.bGeometryOpaque;
-                entry.VertexBuffer = CreateAddressableMeshBuffer(
-                    *device,
-                    instance.SourceVertexBuffer,
-                    RHI::ResourceUsage::VertexBuffer,
-                    "RayTracingScene.VertexInput");
-                entry.IndexBuffer = CreateAddressableMeshBuffer(
-                    *device,
-                    instance.SourceIndexBuffer,
-                    RHI::ResourceUsage::IndexBuffer,
-                    "RayTracingScene.IndexInput");
-                if (!entry.VertexBuffer || !entry.IndexBuffer)
+                // 記録の経路: フレームのコマンドリストに積み、GPU の上でこのフレームの TLAS の前に作る（CPU は待たない）
+                bBuilt = commandList.BuildAccelerationStructure(blasBuild);
+                bRecorded = bBuilt;
+                if (bBuilt)
                 {
-                    clearPacketAccelerationStructures();
-                    return false;
+                    ++recordedBottomLevels;
+                    recordedTriangles += primitiveCount;
                 }
-
-                const uint32_t primitiveCount = instance.IndexCount / 3u;
-                RHI::AccelerationStructureDesc blasDesc;
-                blasDesc.type = RHI::AccelerationStructureType::BottomLevel;
-                blasDesc.geometryCapacities.push_back(
-                    {RHI::AccelerationStructureGeometryType::Triangles,
-                     primitiveCount,
-                     instance.bGeometryOpaque});
-                entry.Structure = device->CreateAccelerationStructure(blasDesc);
-                if (!entry.Structure)
+                else
                 {
-                    clearPacketAccelerationStructures();
-                    return false;
+                    ++recordFallbacks;
                 }
-
-                RHI::AccelerationStructureGeometryDesc geometry;
-                geometry.type = RHI::AccelerationStructureGeometryType::Triangles;
-                geometry.opaque = instance.bGeometryOpaque;
-                geometry.triangles.vertexBuffer = entry.VertexBuffer;
-                geometry.triangles.vertexOffset = instance.VertexBufferOffsetBytes +
-                    static_cast<uint64_t>(instance.VertexOffset) * instance.VertexStride;
-                geometry.triangles.vertexCount = instance.VertexCount;
-                geometry.triangles.vertexStride = instance.VertexStride;
-                geometry.triangles.vertexFormat = RHI::Format::R32G32B32_FLOAT;
-                geometry.triangles.indexBuffer = entry.IndexBuffer;
-                geometry.triangles.indexOffset = instance.IndexBufferOffsetBytes +
-                    static_cast<uint64_t>(instance.IndexOffset) * sizeof(uint32_t);
-                geometry.triangles.indexCount = instance.IndexCount;
-                geometry.triangles.indexFormat = RHI::IndexType::Uint32;
-
-                RHI::AccelerationStructureBuildDesc blasBuild;
-                blasBuild.type = RHI::AccelerationStructureType::BottomLevel;
-                blasBuild.destination = entry.Structure;
-                blasBuild.geometries.push_back(geometry);
-                // ICommandListのBuildはTLAS用。BLASは加速構造リソースから同期構築する。
+            }
+            if (!bBuilt)
+            {
+                // 初回の回と、記録できなかった物は同期で作る
+#if NORVES_ENABLE_STATS
                 const auto buildStart = std::chrono::steady_clock::now();
+#endif
                 if (!entry.Structure->Build(blasBuild))
                 {
                     clearPacketAccelerationStructures();
                     return false;
                 }
+#if NORVES_ENABLE_STATS
                 buildMilliseconds += std::chrono::duration<double, std::milli>(
                                          std::chrono::steady_clock::now() - buildStart)
                                          .count();
+#endif
                 ++builtBottomLevels;
                 builtTriangles += primitiveCount;
-
-                activeBottomLevels.push_back(std::move(entry));
-                bottomLevel = &activeBottomLevels.back();
             }
 
+            entry.LastUsedSerial = useSerial;
+            m_BottomLevelCache.emplace(missingKeys[missingIndex], std::move(entry));
+            if (bRecorded)
+            {
+                // 記録した BLAS は、この回の中では表から共有するが、提出の確定までは仮（取り消すと表から消える）
+                m_UncommittedBottomLevelKeys.push_back(missingKeys[missingIndex]);
+            }
+        }
+        for (uint32_t missingIndex = buildCount; missingIndex < missingCount; ++missingIndex)
+        {
+            ++pendingBottomLevels;
+            pendingTriangles += missingTriangleCounts[missingIndex];
+        }
+
+        // 段 2: BLAS のあるインスタンスだけを、順を保ってパケットの先頭に詰める。
+        // まだ BLAS の無い幾何を使うインスタンスはこの回の TLAS に入れず、次の回（予算が回ってきた回）に入る。
+        // 詰めて位置が変わったインスタンスの custom index は、詰めた後の並びの番号に振り直す（並びの番号であることを各パスが前提にする）
+        uint32_t kept = 0;
+        for (size_t index = 0; index < instances.size(); ++index)
+        {
+            BottomLevelCacheEntry* bottomLevel = instanceBottomLevels[index];
+            if (!bottomLevel)
+            {
+                auto created = m_BottomLevelCache.find(MakeBottomLevelGeometryKey(instances[index]));
+                if (created == m_BottomLevelCache.end())
+                {
+                    continue;
+                }
+                bottomLevel = &created->second;
+            }
+            if (index != kept)
+            {
+                instances[kept] = std::move(instances[index]);
+                instances[kept].Instance.customIndex = kept;
+            }
+
+            RayTracingSceneInstanceSnapshot& instance = instances[kept];
             instance.BottomLevel = bottomLevel->Structure;
             instance.AccelerationStructureVertexBuffer = bottomLevel->VertexBuffer;
             instance.AccelerationStructureIndexBuffer = bottomLevel->IndexBuffer;
@@ -2125,15 +2308,35 @@ namespace NorvesLib::Core::Rendering
             tlasInstance.bottomLevel = bottomLevel->Structure;
             tlasInstances.push_back(std::move(tlasInstance));
             instanceKeys.push_back(TopLevelInstanceKey{instance.ObjectId, instance.ObjectInstanceIndex});
+            ++kept;
+        }
+        if (kept < instances.size())
+        {
+            instances.resize(kept);
         }
 
-        m_BottomLevelCache = std::move(activeBottomLevels);
-        if (builtBottomLevels > 0u)
+        // この回に使わなかった BLAS を捨てる（途中で失敗した回は掃除せず、次の成功した回に任せる）
+        for (auto it = m_BottomLevelCache.begin(); it != m_BottomLevelCache.end();)
         {
-            // RT のシーンの大きさ（使っている BLAS の合計）と、この回に作った BLAS の同期の構築の時間
+            if (it->second.LastUsedSerial != useSerial)
+            {
+                it = m_BottomLevelCache.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
+#if NORVES_ENABLE_STATS
+        // 作った回と、次の回へ回した数が変わった回に出す（予算で待っている物が残っているかを追えるように）
+        if (builtBottomLevels > 0u || recordedBottomLevels > 0u ||
+            pendingBottomLevels != m_LastLoggedPendingBottomLevels)
+        {
+            m_LastLoggedPendingBottomLevels = pendingBottomLevels;
+            // RT のシーンの大きさ（使っている BLAS の合計）と、この回に作った BLAS の同期の構築の時間・記録した数・次の回へ回した数
             uint64_t cachedTriangles = 0;
             uint64_t cachedBytes = 0;
-            for (const BottomLevelCacheEntry& entry : m_BottomLevelCache)
+            for (const auto& [geometryKeyOfEntry, entry] : m_BottomLevelCache)
             {
                 cachedTriangles += entry.IndexCount / 3u;
                 cachedBytes += entry.Structure ? entry.Structure->GetSize() : 0u;
@@ -2146,7 +2349,8 @@ namespace NorvesLib::Core::Rendering
             }
             NORVES_LOG_INFO("RayTracingSceneSubsystem",
                             "RT_BLAS built=%u built_triangles=%llu build_ms=%.3f blas=%u triangles=%llu bytes=%llu "
-                            "instances=%u proxy_error_max_m=%.4f",
+                            "instances=%u proxy_error_max_m=%.4f recorded=%u recorded_triangles=%llu pending=%u "
+                            "pending_triangles=%llu record_fallback=%u",
                             builtBottomLevels,
                             static_cast<unsigned long long>(builtTriangles),
                             buildMilliseconds,
@@ -2154,10 +2358,18 @@ namespace NorvesLib::Core::Rendering
                             static_cast<unsigned long long>(cachedTriangles),
                             static_cast<unsigned long long>(cachedBytes),
                             static_cast<uint32_t>(tlasInstances.size()),
-                            static_cast<double>(proxyErrorMaxMeters));
+                            static_cast<double>(proxyErrorMaxMeters),
+                            recordedBottomLevels,
+                            static_cast<unsigned long long>(recordedTriangles),
+                            pendingBottomLevels,
+                            static_cast<unsigned long long>(pendingTriangles),
+                            recordFallbacks);
         }
+#endif
         if (tlasInstances.empty())
         {
+            // 全部のインスタンスが次の回へ回った回も、RT の無い場面と同じ扱いにする（BLAS の表は消さず、次の回に続きを作る）
+            packet.RayTracingScene.TopLevel.reset();
             m_TopLevelCache[frameSlot] = TopLevelCacheEntry{};
             return true;
         }
@@ -2170,7 +2382,8 @@ namespace NorvesLib::Core::Rendering
         // この slot で前回記録した入力（集合と並び・変換・マスク・BLAS）と全部一致すれば、slot の TLAS はすでにこの内容なので
         // Update を記録しない。パケットのスロットは GPU の完了を保証しない（RenderThread は提出の直後にパケットを Empty へ戻し、
         // 同じスロットを続けて描くことがある）。前の利用の GPU の読み書きとの順序はフレームの頭の全体のバリアで守り、
-        // インスタンスの表と一時作業領域は呼び出しごとに確保し、GPU の完了までエンジンが保持する。
+        // インスタンスの表と一時作業領域はコマンドリストが枠ごとの輪から切り出し、その枠の GPU の完了まで使い回さない。
+        // 記録した Build・Update は提出の確定まで仮で、取り消すとこのスロットの入力を忘れる（AbortRecordedFrame）。
         // 選んだ後は距離順でなく元の番号順（SelectNearest）なので、各席の鍵で顔ぶれを照合できる。
         // 同じ BLAS と件数でも物体が替わると、refit だけでは木の空間的なまとまりを失う。
         bool bSameMembership = cachedTopLevel.Keys.size() == instanceKeys.size();
@@ -2202,6 +2415,8 @@ namespace NorvesLib::Core::Rendering
             {
                 topLevel = cachedTopLevel.Structure;
                 cachedTopLevel.Instances = std::move(tlasUpdate.instances);
+                m_UncommittedTopLevelSlot = frameSlot;
+                m_bTopLevelRecordUncommitted = true;
                 ++m_TopLevelUpdateStats.Updated;
             }
             else
@@ -2238,6 +2453,8 @@ namespace NorvesLib::Core::Rendering
             cachedTopLevel.Structure = topLevel;
             cachedTopLevel.Keys = std::move(instanceKeys);
             cachedTopLevel.Instances = std::move(tlasBuild.instances);
+            m_UncommittedTopLevelSlot = frameSlot;
+            m_bTopLevelRecordUncommitted = true;
             ++m_TopLevelUpdateStats.Built;
         }
 
@@ -4615,6 +4832,10 @@ namespace NorvesLib::Core::Rendering
             m_CurrentPacket->bDeterministicCapture = m_bDeterministicCapture;
             m_CurrentPacket->bTemporalEpochStart = bTemporalEpochStart;
             m_CurrentPacket->EpochFrameIndex = m_bDeterministicEpochActive ? m_DeterministicEpochFrames : 0u;
+#if NORVES_ENABLE_STATS
+            m_CurrentPacket->DebugOverlay = m_DebugOverlaySelection;
+            m_CurrentPacket->bDebugOverlayCollectNames = m_bDebugOverlayTextureNamesRequested;
+#endif
         }
 
         m_GameThreadStats.DeltaTime = deltaTime;
@@ -5064,6 +5285,17 @@ namespace NorvesLib::Core::Rendering
                                                           debugLineVertices.begin(),
                                                           debugLineVertices.end());
             }
+#if NORVES_BUILD_DEVELOPMENT
+            m_CurrentPacket->DebugOverlayLineVertices.clear();
+            // 深度を無視して重ねる線も同じく値で写す（開発ビルドだけ。Release の列は常に空）
+            const auto &debugOverlayLineVertices = debugDraw.GetOverlayVertices();
+            if (!debugOverlayLineVertices.empty())
+            {
+                m_CurrentPacket->DebugOverlayLineVertices.insert(m_CurrentPacket->DebugOverlayLineVertices.end(),
+                                                                 debugOverlayLineVertices.begin(),
+                                                                 debugOverlayLineVertices.end());
+            }
+#endif
             debugDraw.Clear();
         }
 
@@ -5449,6 +5681,31 @@ namespace NorvesLib::Core::Rendering
             }
         }
     }
+
+#if NORVES_ENABLE_STATS
+    void RenderingCoordinator::SetDebugOverlaySelection(const DebugOverlaySelection& selection)
+    {
+        if (selection == m_DebugOverlaySelection)
+        {
+            return;
+        }
+        m_DebugOverlaySelection = selection;
+        if (selection.IsActive())
+        {
+            NORVES_LOG_INFO("RenderingCoordinator",
+                            "DEBUG_OVERLAY_SELECT name=%s mode=%s min=%g max=%g 名前つきテクスチャのデバッグ表示を選んだ",
+                            selection.Name.c_str(),
+                            DebugOverlayModeToString(selection.Mode),
+                            static_cast<double>(selection.RangeMin),
+                            static_cast<double>(selection.RangeMax));
+        }
+        else
+        {
+            NORVES_LOG_INFO("RenderingCoordinator",
+                            "DEBUG_OVERLAY_SELECT name=(none) 名前つきテクスチャのデバッグ表示を外した");
+        }
+    }
+#endif
 
     FrameCaptureRequestResult RenderingCoordinator::RequestFrameCapture()
     {
@@ -5847,6 +6104,7 @@ namespace NorvesLib::Core::Rendering
         frameScopes.Begin("RT.BeginRecording");
         m_CommandList->BeginRecording();
         ScopedJobCommandListsAbort jobCommandListsAbort(m_JobCommandLists);
+        ScopedRayTracingRecordAbort rayTracingRecordAbort(NorvesLib::Core::GEngine.GetRayTracingSceneSubsystem());
         // 仕事の番号 0 番はこのフレームで最初に提出されるので、その頭の全体のバリア 1 本で、同じキューの前の提出の
         // GPU の書き込み（TAA などの履歴・VSM のページの状態・HZB・TLAS の Update など、GPU だけが書いてフレームを
         // またいで 1 つで持つ資源）を、このフレームの全コマンドが待つ。以下の記録（タイルのコピー・TLAS の Update を含む）より前に張る
@@ -6029,6 +6287,15 @@ namespace NorvesLib::Core::Rendering
         viewContext.SnapshotDrawCommands = DrawCommandView::FromRange(packet->DrawCommands,
                                                                       packet->DrawCommandRange);
         viewContext.SnapshotDebugLineVertices = &packet->DebugLineVertices;
+#if NORVES_ENABLE_STATS
+        m_DebugOverlayProblemLog.BeginFrame(packet->DebugOverlay);
+        viewContext.DebugOverlay = &packet->DebugOverlay;
+        viewContext.DebugOverlayTextureNames = packet->bDebugOverlayCollectNames ? &m_DebugOverlayTextureNames : nullptr;
+        viewContext.DebugOverlayResults = &m_DebugOverlayProblemLog;
+#endif
+#if NORVES_BUILD_DEVELOPMENT
+        viewContext.SnapshotDebugOverlayLineVertices = &packet->DebugOverlayLineVertices;
+#endif
         viewContext.SnapshotFoliage = &packet->Scene.Foliage;
         viewContext.SnapshotGrassField = packet->GrassField.get();
         viewContext.SnapshotWorldFieldInteractors = &packet->WorldFieldInteractors;
@@ -6131,6 +6398,9 @@ namespace NorvesLib::Core::Rendering
         m_PresentationPass.SetDeferBlit(true);
         RenderFrameExecutor frameExecutor;
         RenderFrameExecutionResult executionResult = frameExecutor.Execute(executionRequest);
+#if NORVES_ENABLE_STATS
+        m_DebugOverlayProblemLog.FinishFrame();
+#endif
         // グラフの後の記録（overlay・表示のコピー・保留のコマンド・撮影のコピー）とリストの終了
         frameScopes.Begin("RT.RecordTail");
 
@@ -6421,6 +6691,15 @@ namespace NorvesLib::Core::Rendering
         }
         // 提出できたら通し番号を持ち主に結び付け（その完了で回収する）、できなければ中止として次の開始で回収する
         m_FrameResourceOwners.CommitSubmitted(endFrameResult.SubmissionSerial);
+        // 加速構造の記録（記録して作った BLAS・スロットの TLAS）は、提出できたら確定し、できなければ取り消す
+        if (endFrameResult.SubmissionSerial != 0)
+        {
+            NorvesLib::Core::GEngine.GetRayTracingSceneSubsystem().CommitRecordedFrame();
+        }
+        else
+        {
+            NorvesLib::Core::GEngine.GetRayTracingSceneSubsystem().AbortRecordedFrame();
+        }
         if (m_RenderResources)
         {
             if (endFrameResult.SubmissionSerial != 0)
@@ -7119,6 +7398,56 @@ namespace NorvesLib::Core::Rendering
         }
 
         return &it->second;
+    }
+
+    bool RenderingCoordinator::ResolvePrimarySceneViewport(const CameraProxy *mainCameraOverride,
+                                                           CameraProxy &outCamera,
+                                                           ViewportRect &outPixelRect,
+                                                           uint32_t &outRenderWidth,
+                                                           uint32_t &outRenderHeight) const
+    {
+        const CameraProxy *mainCamera =
+            mainCameraOverride ? mainCameraOverride : (m_bCameraSet ? &m_MainCamera : nullptr);
+        auto resolveCamera = [this, mainCameraOverride](uint64_t cameraId) -> const CameraProxy *
+        {
+            // 主カメラの登録 ID を参照するビューポートにも、OnPreRender で書く姿勢を先に反映する。
+            return mainCameraOverride && cameraId == m_MainCameraId ? mainCameraOverride : FindCamera(cameraId);
+        };
+
+        // 主シーンビューが無効な場合なども描画と同じ選択になるように、パケットと同じ順で
+        // 有効な Scene ビューを調べ、描画可能な最初のビューポートを選ぶ。
+        for (const auto &view : m_Screen.GetViews())
+        {
+            if (!view || !view->IsEnabled() || view->GetViewType() != ViewType::Scene)
+            {
+                continue;
+            }
+
+            const CameraProxy *fallbackCamera = view == m_MainSceneView ? mainCamera : nullptr;
+            const uint32_t viewportCount = view->GetViewportCount();
+            for (uint32_t viewportIndex = 0; viewportIndex < viewportCount; ++viewportIndex)
+            {
+                const auto viewport = view->GetViewport(viewportIndex);
+                if (!viewport)
+                {
+                    continue;
+                }
+
+                ViewportRenderPlan plan;
+                plan.RenderWidth = m_RenderWidth;
+                plan.RenderHeight = m_RenderHeight;
+                ResolveViewportCameraAndRect(*viewport, resolveCamera, fallbackCamera, plan);
+                if (plan.HasDrawableExtent())
+                {
+                    outCamera = plan.Camera;
+                    outPixelRect = plan.PixelRect;
+                    outRenderWidth = plan.RenderWidth;
+                    outRenderHeight = plan.RenderHeight;
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     void RenderingCoordinator::Resize(uint32_t width, uint32_t height)

@@ -222,7 +222,10 @@ set(PRIVATE_SOURCES
     Private/Text/FontAtlasTextMetrics.cpp
     Private/Logging/Logger.cpp
     Private/Logging/LogTypes.cpp
+    Private/Debug/DebugLabelQueue.cpp
     Private/Debug/DebugOutput.cpp
+    Private/Debug/DebugVisDraw.cpp
+    Private/Debug/DebugVisFlags.cpp
     Private/Debug/EngineChecks.cpp
     Private/Debug/Stats.cpp
     Private/Ecs/EcsCommandBuffer.cpp
@@ -325,6 +328,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/FrameCaptureReadbackHelper.h
     Private/Rendering/FrameCaptureReadbackHelper.cpp
     Private/Rendering/FrameCaptureHdrWriter.cpp
+    Private/Rendering/AovExport.cpp
     Private/Rendering/FrameCaptureThumbnailEncoder.cpp
     Private/Rendering/RenderGraph/RenderGraph.cpp
     Private/Rendering/RenderGraph/RenderGraphBuilder.cpp
@@ -398,6 +402,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/OverheadHeightMapMath.cpp
     Private/Rendering/DDGIVolume.cpp
     Private/Rendering/PathTracingExrOutput.cpp
+    Private/Rendering/ExrImageWriter.cpp
+    Private/Rendering/PngWriter16.cpp
     Private/Rendering/DDGIProbePass.cpp
     Private/Rendering/VolumetricsPass.cpp
     Private/Rendering/RainCurtainPass.cpp
@@ -418,6 +424,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/DfgLut.cpp
     Private/Rendering/EnvironmentMapSource.cpp
     Private/Rendering/RayTracingShadowPass.cpp
+    Private/Rendering/RayTracingBlasBudget.h
+    Private/Rendering/RayTracingBlasBudget.cpp
     Private/Rendering/ToneMappingPass.cpp
     Private/Rendering/VignettePass.cpp
     Private/Rendering/LetterboxPass.cpp
@@ -462,6 +470,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/VisibilitySwRaster.cpp
     Private/Rendering/GBufferDebugPass.h
     Private/Rendering/GBufferDebugPass.cpp
+    Private/Rendering/DebugOverlayPass.h
+    Private/Rendering/DebugOverlayPass.cpp
     Private/Rendering/VisibilityResolvePass.cpp
     Private/Rendering/VisibilityMaterialTable.cpp
     # Engine
@@ -575,6 +585,7 @@ set(PRIVATE_SOURCES
     Private/Thread/Thread.cpp
     Private/Thread/WorkStealingQueue.cpp
     # RHI
+    Private/RHI/DeviceSelectionPolicy.cpp
     Private/RHI/RHIDeviceFactory.cpp
     # RHI Vulkan
     Private/RHI/Vulkan/VulkanBuffer.cpp
@@ -692,7 +703,10 @@ set(PUBLIC_HEADERS
     Public/Logging/Logger.h
     Public/Logging/LogMacros.h
     Public/Debug/DebugConfig.h
+    Public/Debug/DebugLabelQueue.h
     Public/Debug/DebugOutput.h
+    Public/Debug/DebugVisDraw.h
+    Public/Debug/DebugVisFlags.h
     Public/Debug/EngineChecks.h
     Public/Debug/Stats.h
     Public/Ecs/EcsCommandBuffer.h
@@ -876,6 +890,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/FramePacket.h
     Public/Rendering/FrameCaptureTypes.h
     Public/Rendering/FrameCaptureHdrWriter.h
+    Public/Rendering/AovExport.h
     Public/Rendering/FrameCaptureThumbnailEncoder.h
     Public/Rendering/RenderResourcesFwd.h
     Public/Rendering/RenderResourceContexts.h
@@ -904,6 +919,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/DrawCommand.h
     Public/Rendering/DebugDrawQueue.h
     Public/Rendering/DebugDrawPass.h
+    Public/Rendering/DebugOverlay.h
     Public/Rendering/FoliageMesh.h
     Public/Rendering/DecalPass.h
     Public/Rendering/DistortionPass.h
@@ -1099,6 +1115,7 @@ set(PUBLIC_HEADERS
     Public/Thread/WorkStealingQueue.h
     # RHI
     Public/RHI/RHIDeviceDesc.h
+    Public/RHI/DeviceSelectionPolicy.h
     Public/RHI/RHIDeviceFactory.h
     Public/RHI/RHITypes.h
     Public/RHI/FormatInfo.h
@@ -1179,6 +1196,8 @@ set(PUBLIC_HEADERS
     Public/Input/CameraPath.h
     Public/Input/LightController.h
     Public/Rendering/PathTracingExrOutput.h
+    Public/Rendering/ExrImageWriter.h
+    Public/Rendering/PngWriter16.h
 )
 
 # TinyEXR v3.2.0 の C API を独立した静的ライブラリに閉じ込める。
@@ -1212,8 +1231,8 @@ target_include_directories(${MODULE_NAME}
         ${CMAKE_SOURCE_DIR}/Library/ThirdParty/tinyexr/include
 )
 
-# 表示文字列はキーだけを扱い、日本語のログは UTF-8 のコンソールにそのまま出力する。
-# Core のヘッダを使う側も実行時の文字コードを UTF-8 にそろえる。
+# NorvesLib の全ターゲット(Core・Modules・Game・Tools)の /utf-8 はここ 1 か所で付け、Core をリンクする側へ PUBLIC で届ける。
+# ThirdParty は Core をリンクしないので付かない。ソースと実行時の文字コードを UTF-8 にそろえ、日本語のログは UTF-8 のまま出す。
 if(MSVC)
     target_compile_options(${MODULE_NAME} PUBLIC $<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>)
 endif()
@@ -1230,6 +1249,40 @@ target_compile_definitions(${MODULE_NAME}
         NORVES_ENABLE_PROFILING=$<IF:$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>,1,0>
         NORVES_ENABLE_CORE_TEXT=$<BOOL:${NORVES_ENABLE_CORE_TEXT}>
 )
+
+# ビルド ID(版 + git の短いハッシュ + dirty)を毎ビルドで生成して Core に入れる(Diagnostics/BuildInfo.h)。
+# 中身が変わったときだけ BuildInfo.cpp を書き換えるので、変わらなければ再コンパイル・再リンクは起きない。
+# 構成名は .cpp に書かず、生成した .cpp だけにソース単位の定義で渡す(構成を切り替えても書き換えない)。
+find_package(Git QUIET)
+set(NORVES_BUILD_INFO_DIR "${CMAKE_BINARY_DIR}/generated/Diagnostics")
+set(NORVES_BUILD_INFO_SOURCE "${NORVES_BUILD_INFO_DIR}/BuildInfo.cpp")
+set(NORVES_BUILD_INFO_SCRIPT "${CMAKE_SOURCE_DIR}/cmake/GenerateBuildInfo.cmake")
+set(NORVES_BUILD_INFO_ARGS
+    "-DNORVES_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+    "-DNORVES_GIT_EXECUTABLE=${GIT_EXECUTABLE}"
+    "-DNORVES_VERSION=${CMAKE_PROJECT_VERSION}"
+    "-DNORVES_OUTPUT_DIR=${NORVES_BUILD_INFO_DIR}")
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" ${NORVES_BUILD_INFO_ARGS} "-DNORVES_BUILD_CONFIG=" -P "${NORVES_BUILD_INFO_SCRIPT}"
+    RESULT_VARIABLE NORVES_BUILD_INFO_RESULT)
+if(NOT NORVES_BUILD_INFO_RESULT EQUAL 0)
+    message(FATAL_ERROR "ビルド ID の生成に失敗した(cmake/GenerateBuildInfo.cmake)")
+endif()
+add_custom_target(NorvesBuildInfo ALL
+    COMMAND "${CMAKE_COMMAND}" ${NORVES_BUILD_INFO_ARGS} "-DNORVES_BUILD_CONFIG=$<CONFIG>" -P "${NORVES_BUILD_INFO_SCRIPT}"
+    BYPRODUCTS "${NORVES_BUILD_INFO_SOURCE}"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    VERBATIM)
+set_target_properties(NorvesBuildInfo PROPERTIES FOLDER "Library")
+add_dependencies(${MODULE_NAME} NorvesBuildInfo)
+target_sources(${MODULE_NAME} PRIVATE "${NORVES_BUILD_INFO_SOURCE}")
+set_source_files_properties("${NORVES_BUILD_INFO_SOURCE}" PROPERTIES
+    COMPILE_DEFINITIONS "NORVES_BUILD_CONFIG_NAME=\"$<CONFIG>\"")
+# Release には BuildInfo.cpp を参照するコードが無く、静的ライブラリから exe に入らない。
+# 保管の台本が exe からビルド ID を読めるよう、Core を使うリンクに印の記号(x64 の C の名前)を入れる。
+if(MSVC)
+    target_link_options(${MODULE_NAME} INTERFACE "/INCLUDE:NorvesBuildIdMarker")
+endif()
 
 # shaderc（Vulkan SDK同梱のランタイムシェーダーコンパイラ）
 find_library(SHADERC_LIB_RELEASE shaderc_combined PATHS $ENV{VULKAN_SDK}/Lib)
