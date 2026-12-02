@@ -14735,3 +14735,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 開発の構成で Game を 2 回起動し、ログの `PIPELINE_CACHE_LOAD`(2 回目で `result=accepted`)、終了時の `PIPELINE_CREATE_AFTER_WARMUP` の数、ロード中に黒い画面が挟まらずランチャーが出ること。
 - Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから `RunWarmupFrames` を呼び、例外は致命エラーとして扱う)。
 - Notes: 試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は上の見どころに書いた。5 分ごとの保存は GameThread の上で書く(読み戻しの検証つき)。
+
+## G19-GR106-PIPELINE-CACHE(2026-12-03、run 20261202-230229 の反復 2、再検証の失敗への対応・完了)
+- Done(差し戻しへの対応): 反復 1 の再検証の失敗は Debug の Core の再コンパイル中の C1060(ヒープ不足)15 件だけで、コードのエラーは無かった。盤面のほかの枠の cl.exe が 13 本並走し、物理メモリの空きは 2 GB だった。この枠のビルドのディレクトリを、コンパイラの並列数を絞って(環境変数 `MultiProcMaxCount=2`、残りを `=1`)通して最新にした。コードは変えていない。
+- 確かめ: その後、verify の原文 `cmake --build build --config Debug --target Game -- /m:1` をこの枠で回して EXIT=0。エラーは 0 件で、`Core.lib` と `Game.exe` まで出来た。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから `RunWarmupFrames` を呼ぶ)。
+- Notes: C++ モジュールの走査があるため、MSBuild はコンパイラを複数の cl.exe で並列に回す(vcxproj に `/MP` は無い)。並列数は環境変数 `MultiProcMaxCount` で絞れる。
