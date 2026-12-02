@@ -14754,3 +14754,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: `paths:` の外で、`Library/Core/Public/Rendering/MegaGeometryPass.h`(表の行 → ObjectId を読む口)・`Library/Core/Private/Rendering/SceneView.cpp`(パスの登録と参照の受け渡し)・`Library/Core/Public/Rendering/PngWriter16.h`・`Library/Core/Private/Rendering/PngWriter16.cpp`(RGBA8 の書き出し)を最小に触った。
 - U6 書き出し側を直す（印の g に ID・a に深度、撮影の要求の時点の名前を記録に載せて表を書く）: 着地(直し 0 回)
 - U7 描画のインスタンスごとの ObjectId を、インスタンスデータと同じ並びでパケットから描画の文脈まで運ぶ: 着地(直し 0 回)
+- U8 スキンの不透明の描画を深度 EQUAL で描き直して物の ID を書く: 着地(直し 0 回)

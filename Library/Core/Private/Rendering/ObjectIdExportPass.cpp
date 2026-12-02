@@ -1,17 +1,20 @@
-﻿// 撮影の AOV 用に、可視バッファの解決と不透明メッシュの再描画で画素ごとの連番を Capture.ObjectId へ書く。
+﻿// 撮影の AOV 用に、可視バッファの解決と不透明な静的メッシュ・スキンメッシュの再描画で画素ごとの連番を Capture.ObjectId へ書く。
 #include "ObjectIdExportPass.h"
 
 #if NORVES_ENABLE_STATS
 
+#include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
 #include "Rendering/CameraViewConstants.h"
 #include "Rendering/FramePacket.h"
 #include "Rendering/FrameResourceOwner.h"
+#include "Rendering/FurShellLod.h"
 #include "Rendering/MaterialTypes.h"
 #include "Rendering/MegaGeometryPass.h"
 #include "Rendering/ProceduralMeshGenerator.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
 #include "Rendering/RenderResources.h"
+#include "Rendering/SceneView.h"
 #include "Rendering/ShaderManager.h"
 #include "Rendering/SkinningComputePass.h"
 #include "Rendering/VertexAnimation.h"
@@ -41,13 +44,15 @@ namespace NorvesLib::Core::Rendering
             float previousView[16];
             float previousProjection[16];
             float cameraPosition[4];
-            float unused[7][4];
+            float unused[6][4];
+            float vertexAnimInstanceParams[4];
             float vertexAnimTime[4];
             float specularAAParams[4];
             float vertexAnimMaterial0[4];
             float vertexAnimMaterial1[4];
         };
         static_assert(offsetof(ObjectIdVertexUniform, cameraPosition) == 256u);
+        static_assert(offsetof(ObjectIdVertexUniform, vertexAnimInstanceParams) == 368u);
         static_assert(offsetof(ObjectIdVertexUniform, vertexAnimTime) == 384u);
         static_assert(offsetof(ObjectIdVertexUniform, vertexAnimMaterial0) == 416u);
         static_assert(offsetof(ObjectIdVertexUniform, vertexAnimMaterial1) == 432u);
@@ -72,6 +77,46 @@ namespace NorvesLib::Core::Rendering
             return desc;
         }
 
+        RHI::DescriptorSetDesc MakeSkinnedRedrawDescriptorSetDesc()
+        {
+            RHI::DescriptorSetDesc desc;
+            desc.bindings = {
+                {0, RHI::ResourceBindType::ConstantBuffer, RHI::ShaderStage::Vertex},
+                {8, RHI::ResourceBindType::StructuredBuffer, RHI::ShaderStage::Vertex},
+                {9, RHI::ResourceBindType::StructuredBuffer, RHI::ShaderStage::Vertex},
+                {10, RHI::ResourceBindType::StructuredBuffer, RHI::ShaderStage::Vertex},
+                {12, RHI::ResourceBindType::ConstantBuffer, RHI::ShaderStage::Vertex},
+                {14, RHI::ResourceBindType::ConstantBuffer, RHI::ShaderStage::Pixel},
+            };
+            return desc;
+        }
+
+        template <typename Vertex>
+        RHI::PipelinePtr CreateRedrawPipeline(RHI::IDevice& device, const RHI::RenderPassPtr& renderPass,
+                                             const RHI::ShaderPtr& vertexShader, const RHI::ShaderPtr& pixelShader,
+                                             const RHI::DescriptorSetDesc& descriptors)
+        {
+            RHI::GraphicsPipelineDesc desc;
+            desc.vertexShader = vertexShader;
+            desc.pixelShader = pixelShader;
+            desc.primitiveTopology = RHI::PrimitiveTopology::TriangleList;
+            desc.vertexBindings.push_back({0, sizeof(Vertex), RHI::VertexInputRate::Vertex});
+            desc.vertexAttributes = {
+                {0, 0, RHI::Format::R32G32B32_FLOAT, offsetof(Vertex, Position)},
+                {1, 0, RHI::Format::R32G32B32_FLOAT, offsetof(Vertex, Normal)},
+                {2, 0, RHI::Format::R32G32_FLOAT, offsetof(Vertex, TexCoord)},
+            };
+            desc.rasterState.cullMode = RHI::CullMode::None;
+            desc.rasterState.frontFace = RHI::FrontFace::Clockwise;
+            desc.depthStencilState.depthTestEnable = true;
+            desc.depthStencilState.depthWriteEnable = false;
+            desc.depthStencilState.depthCompareOp = RHI::CompareOp::Equal;
+            desc.blendState.attachments.push_back(RHI::BlendAttachmentDesc{});
+            desc.renderPass = renderPass;
+            desc.descriptorSetLayouts.push_back(descriptors);
+            return device.CreateGraphicsPipeline(desc);
+        }
+
         uint32_t GetMeshInstanceCount(const DrawParams& draw, uint64_t instanceCapacity)
         {
             if (draw.PayloadKind != DrawPayloadKind::Mesh || !draw.MeshHandle.IsValid())
@@ -90,6 +135,104 @@ namespace NorvesLib::Core::Rendering
             }
             const auto* mesh = meshes.GetGPUData(draw.MeshHandle);
             return mesh && mesh->VertexBuffer && mesh->IndexBuffer;
+        }
+
+        bool IsFurShellDraw(const DrawCommand& command)
+        {
+            return command.Draw.PayloadKind == DrawPayloadKind::Skinned && command.Skinned.Fur;
+        }
+
+        const GBufferProgramRegistry* FindGBufferPrograms(const ObjectIdExportPass& pass)
+        {
+            const auto sceneView = Engine::GEngine
+                ? Engine::GEngine->GetRenderWorld().GetRenderingCoordinator().GetMainSceneView() : nullptr;
+            // AOV を設定したメインビューの登録簿を使い、パスの所有元を照合する。
+            return sceneView && sceneView->FindPass(pass.GetName()) == &pass
+                ? &sceneView->GetGBufferProgramRegistry() : nullptr;
+        }
+
+        Container::TSharedPtr<const SkinnedMeshFrameLease> FindSkinnedRedrawLease(
+            const ViewRenderContext& context, const DrawCommand& command, const GBufferProgramRegistry* programs)
+        {
+            const auto& skinned = command.Skinned;
+            if (command.Draw.PayloadKind != DrawPayloadKind::Skinned || command.Draw.bInstanced ||
+                command.Draw.InstanceCount != 1 || !context.SkinnedMeshes)
+            {
+                return {};
+            }
+
+            const bool bFurShell = IsFurShellDraw(command);
+            if (bFurShell)
+            {
+                const auto* program = programs ? programs->Find(MakeGBufferProgramId(FurShellGBufferProgramName)) : nullptr;
+                if (program && !program->SkinnedVertexShader.empty() &&
+                    program->SkinnedVertexShader != "skinned_fur_gbuffer.vert")
+                {
+                    return {};
+                }
+            }
+            else if (const auto* materials = context.Resources.Materials;
+                     materials && command.Draw.MaterialHandle.IsValid())
+            {
+                const auto* material = materials->GetData(command.Draw.MaterialHandle);
+                if (material && material->ProgramId != kStandardGBufferProgramId)
+                {
+                    const auto* program = programs ? programs->Find(material->ProgramId) : nullptr;
+                    if (!programs || (program && !program->SkinnedVertexShader.empty()))
+                    {
+                        return {};
+                    }
+                }
+            }
+
+            if (skinned.PassKind == SkinnedMeshPassKind::GBuffer)
+            {
+                return skinned.Prepared.IsValid() && skinned.Prepared.PreviousPaletteBuffer &&
+                       skinned.FrameLease && skinned.FrameLease->IsValid() &&
+                       (bFurShell || (skinned.ShellCount > 0 && skinned.ShellCount <= FurMaxLayerCount))
+                    ? skinned.FrameLease : nullptr;
+            }
+
+            // FramePacket の描画は GPU 準備前なので、スナップショットから借用を確認する。
+            if (skinned.PassKind != SkinnedMeshPassKind::None || skinned.BonePalette.empty() ||
+                !context.SnapshotSkinnedMeshFrameLeases ||
+                skinned.FrameLeaseIndex >= context.SnapshotSkinnedMeshFrameLeases->size())
+            {
+                return {};
+            }
+            const auto& lease = (*context.SnapshotSkinnedMeshFrameLeases)[skinned.FrameLeaseIndex];
+            return lease && lease->IsValid() &&
+                   (lease->ComponentId == 0 || lease->ComponentId == command.Draw.SourceMeshComponentId)
+                ? lease : nullptr;
+        }
+
+        bool PrepareSkinnedRedraw(ViewRenderContext& context, DrawCommand& command,
+                                  const Container::TSharedPtr<const SkinnedMeshFrameLease>& lease)
+        {
+            auto& skinned = command.Skinned;
+            if (skinned.PassKind == SkinnedMeshPassKind::None)
+            {
+                // GBuffer と同じ姿勢と変換を渡し、GPU ストアが保持するパレットを使う。
+                const bool bHasPrevious = skinned.bHasPrevious &&
+                                          skinned.PreviousBonePalette.size() == skinned.BonePalette.size();
+                if (!context.SkinnedMeshes->PrepareDraw(lease, skinned.BonePalette, command.Draw.WorldMatrix,
+                                                        skinned.Prepared,
+                                                        bHasPrevious ? &skinned.PreviousBonePalette : &skinned.BonePalette,
+                                                        bHasPrevious ? &skinned.PreviousWorldMatrix : &command.Draw.WorldMatrix) ||
+                    !skinned.Prepared.IsValid() || !skinned.Prepared.PreviousPaletteBuffer)
+                {
+                    return false;
+                }
+                skinned.PassKind = SkinnedMeshPassKind::GBuffer;
+                skinned.FrameLease = lease;
+                skinned.ShellCount = 1u;
+            }
+            if (IsFurShellDraw(command))
+            {
+                // FurShellHeight(0, count) は 0 なので、押し出し前の体の面を描く。
+                skinned.ShellCount = 1u;
+            }
+            return true;
         }
     }
 
@@ -188,6 +331,9 @@ namespace NorvesLib::Core::Rendering
             m_RedrawVertexShader = context.ShaderMgr->LoadShader("object_id.vert", RHI::ShaderStage::Vertex);
             m_RedrawPixelShader = context.ShaderMgr->LoadShader("object_id.frag", RHI::ShaderStage::Pixel);
             m_RedrawDescriptorSetLayout = device->GetOrCreateDescriptorSetLayout(MakeRedrawDescriptorSetDesc());
+            m_SkinnedRedrawVertexShader = context.ShaderMgr->LoadShader("object_id_skinned.vert", RHI::ShaderStage::Vertex);
+            m_SkinnedRedrawPixelShader = context.ShaderMgr->LoadShader("object_id_constant.frag", RHI::ShaderStage::Pixel);
+            m_SkinnedRedrawDescriptorSetLayout = device->GetOrCreateDescriptorSetLayout(MakeSkinnedRedrawDescriptorSetDesc());
         }
 
         if (!m_Pipeline)
@@ -197,6 +343,10 @@ namespace NorvesLib::Core::Rendering
         if (!m_RedrawVertexShader || !m_RedrawPixelShader || !m_RedrawDescriptorSetLayout)
         {
             NORVES_LOG_WARNING("ObjectIdExportPass", "撮影用 ID の再描画に必要なシェーダーや記述子の形を作れませんでした");
+        }
+        if (!m_SkinnedRedrawVertexShader || !m_SkinnedRedrawPixelShader || !m_SkinnedRedrawDescriptorSetLayout)
+        {
+            NORVES_LOG_WARNING("ObjectIdExportPass", "撮影用 ID のスキン再描画に必要なシェーダーや記述子の形を作れませんでした");
         }
         return true;
     }
@@ -212,6 +362,10 @@ namespace NorvesLib::Core::Rendering
         m_RedrawVertexShader.reset();
         m_RedrawPixelShader.reset();
         m_RedrawDescriptorSetLayout.reset();
+        m_SkinnedRedrawPipeline.reset();
+        m_SkinnedRedrawVertexShader.reset();
+        m_SkinnedRedrawPixelShader.reset();
+        m_SkinnedRedrawDescriptorSetLayout.reset();
         m_OutputHandle = {};
         m_VisibilityHandle = {};
         m_DepthHandle = {};
@@ -248,17 +402,18 @@ namespace NorvesLib::Core::Rendering
     }
 
     RHI::FramebufferPtr ObjectIdExportPass::PrepareRedrawFramebuffer(
-        ViewRenderContext& context, const RHI::TexturePtr& color, const RHI::TexturePtr& depth)
+        ViewRenderContext& context, const RHI::TexturePtr& color, const RHI::TexturePtr& depth,
+        bool bRedrawMesh, bool bRedrawSkinned)
     {
-        if (!depth || color->GetWidth() != depth->GetWidth() || color->GetHeight() != depth->GetHeight() ||
-            !m_RedrawVertexShader || !m_RedrawPixelShader || !m_RedrawDescriptorSetLayout)
+        if (!depth || color->GetWidth() != depth->GetWidth() || color->GetHeight() != depth->GetHeight())
         {
             return {};
         }
 
-        if (!m_RedrawPipeline || m_RedrawRenderPass->GetDepthStencilFormat() != depth->GetFormat())
+        if (!m_RedrawRenderPass || m_RedrawRenderPass->GetDepthStencilFormat() != depth->GetFormat())
         {
             m_RedrawPipeline.reset();
+            m_SkinnedRedrawPipeline.reset();
 
             RHI::RenderPassDesc renderPassDesc;
             RHI::AttachmentDesc colorAttachment;
@@ -283,30 +438,22 @@ namespace NorvesLib::Core::Rendering
             {
                 return {};
             }
+        }
 
-            RHI::GraphicsPipelineDesc pipelineDesc;
-            pipelineDesc.vertexShader = m_RedrawVertexShader;
-            pipelineDesc.pixelShader = m_RedrawPixelShader;
-            pipelineDesc.primitiveTopology = RHI::PrimitiveTopology::TriangleList;
-            pipelineDesc.vertexBindings.push_back({0, sizeof(Mesh3DVertex), RHI::VertexInputRate::Vertex});
-            pipelineDesc.vertexAttributes = {
-                {0, 0, RHI::Format::R32G32B32_FLOAT, offsetof(Mesh3DVertex, Position)},
-                {1, 0, RHI::Format::R32G32B32_FLOAT, offsetof(Mesh3DVertex, Normal)},
-                {2, 0, RHI::Format::R32G32_FLOAT, offsetof(Mesh3DVertex, TexCoord)},
-            };
-            pipelineDesc.rasterState.cullMode = RHI::CullMode::None;
-            pipelineDesc.rasterState.frontFace = RHI::FrontFace::Clockwise;
-            pipelineDesc.depthStencilState.depthTestEnable = true;
-            pipelineDesc.depthStencilState.depthWriteEnable = false;
-            pipelineDesc.depthStencilState.depthCompareOp = RHI::CompareOp::Equal;
-            pipelineDesc.blendState.attachments.push_back(RHI::BlendAttachmentDesc{});
-            pipelineDesc.renderPass = m_RedrawRenderPass;
-            pipelineDesc.descriptorSetLayouts.push_back(MakeRedrawDescriptorSetDesc());
-            m_RedrawPipeline = context.Device->CreateGraphicsPipeline(pipelineDesc);
-            if (!m_RedrawPipeline)
-            {
-                return {};
-            }
+        if (bRedrawMesh && !m_RedrawPipeline && m_RedrawVertexShader && m_RedrawPixelShader && m_RedrawDescriptorSetLayout)
+        {
+            m_RedrawPipeline = CreateRedrawPipeline<Mesh3DVertex>(*context.Device, m_RedrawRenderPass,
+                m_RedrawVertexShader, m_RedrawPixelShader, MakeRedrawDescriptorSetDesc());
+        }
+        if (bRedrawSkinned && !m_SkinnedRedrawPipeline &&
+            m_SkinnedRedrawVertexShader && m_SkinnedRedrawPixelShader && m_SkinnedRedrawDescriptorSetLayout)
+        {
+            m_SkinnedRedrawPipeline = CreateRedrawPipeline<SkinnedMeshVertex>(*context.Device, m_RedrawRenderPass,
+                m_SkinnedRedrawVertexShader, m_SkinnedRedrawPixelShader, MakeSkinnedRedrawDescriptorSetDesc());
+        }
+        if (!(bRedrawMesh && m_RedrawPipeline) && !(bRedrawSkinned && m_SkinnedRedrawPipeline))
+        {
+            return {};
         }
 
         RHI::FramebufferDesc framebufferDesc;
@@ -319,7 +466,8 @@ namespace NorvesLib::Core::Rendering
     }
 
     bool ObjectIdExportPass::EnqueueRedraw(ViewRenderContext& context, const RHI::FramebufferPtr& framebuffer,
-                                         const FrameUploadAllocation& lookup)
+                                         const FrameUploadAllocation& lookup, const GBufferProgramRegistry* programs,
+                                         bool bRedrawMesh, bool bRedrawSkinned)
     {
         VertexAnimationWindFrame windFrame{};
         PackVertexAnimationWindConstants(context.Wind, windFrame.windA, windFrame.windB);
@@ -351,29 +499,98 @@ namespace NorvesLib::Core::Rendering
 
         auto* meshes = context.Resources.Meshes;
         const auto* materials = context.Resources.Materials;
-        const uint64_t instanceBytes = context.InstanceDataBuffer->GetSize();
+        const uint64_t instanceBytes = context.InstanceDataBuffer ? context.InstanceDataBuffer->GetSize() : 0u;
         const uint64_t instanceCapacity = instanceBytes / sizeof(GPUSceneInstanceData);
+        auto MakeVertexUniform = [&](MaterialHandle material)
+        {
+            ObjectIdVertexUniform uniform = frameUniform;
+            if (const auto* data = materials && material.IsValid() ? materials->GetData(material) : nullptr)
+            {
+                PackVertexAnimationMaterialConstants(data->VertexAnimation,
+                                                     uniform.vertexAnimMaterial0, uniform.vertexAnimMaterial1);
+            }
+            return uniform;
+        };
+
         auto draws = MakeShared<Container::VariableArray<DrawCommand>>();
         Container::UnorderedMap<uint64_t, RHI::DescriptorSetPtr> materialDescriptors;
         for (const DrawCommand& source : context.GetActiveOpaqueCommands())
         {
-            if (!CanRedrawMesh(source.Draw, instanceCapacity, *meshes))
+            const MaterialHandle material = source.Draw.MaterialHandle;
+            if (source.Draw.PayloadKind == DrawPayloadKind::Skinned)
+            {
+                if (!bRedrawSkinned || !m_SkinnedRedrawPipeline)
+                {
+                    continue;
+                }
+                const auto lease = FindSkinnedRedrawLease(context, source, programs);
+                if (!lease)
+                {
+                    continue;
+                }
+                DrawCommand draw = source;
+                if (!PrepareSkinnedRedraw(context, draw, lease))
+                {
+                    continue;
+                }
+
+                const auto& prepared = draw.Skinned.Prepared;
+                const uint64_t paletteBytes = prepared.PaletteBuffer->GetSize();
+                const uint64_t vertexBytes = prepared.VertexBuffer->GetSize();
+                const uint64_t previousBytes = prepared.PreviousPaletteBuffer->GetSize();
+                if (paletteBytes > UINT32_MAX || vertexBytes > UINT32_MAX || previousBytes > UINT32_MAX)
+                {
+                    continue;
+                }
+                const uint32_t id = m_Table.Assign(draw.Draw.ObjectId);
+                if (id == 0u)
+                {
+                    continue;
+                }
+
+                ObjectIdVertexUniform uniform = MakeVertexUniform(material);
+                for (uint32_t i = 0; i < ShadingParamCount; ++i)
+                {
+                    uniform.vertexAnimInstanceParams[i] = draw.Draw.ShadingParams[i];
+                }
+                const uint32_t objectId[4] = {id};
+                const FrameUploadAllocation constants = context.FrameResources->AllocateConstants(uniform);
+                const FrameUploadAllocation idConstants = context.FrameResources->AllocateConstants(objectId);
+                if (!constants.IsValid() || !idConstants.IsValid())
+                {
+                    continue;
+                }
+                const FrameDescriptorAllocation descriptor =
+                    context.FrameResources->AllocateDescriptorSet(m_SkinnedRedrawDescriptorSetLayout);
+                if (!descriptor.IsValid())
+                {
+                    continue;
+                }
+
+                descriptor.Set->BindConstantBuffer(0, constants.Buffer, constants.GetOffset32(), constants.GetSize32());
+                descriptor.Set->BindStorageBuffer(8, prepared.PaletteBuffer, 0, static_cast<uint32_t>(paletteBytes));
+                descriptor.Set->BindStorageBuffer(9, prepared.VertexBuffer, 0, static_cast<uint32_t>(vertexBytes));
+                descriptor.Set->BindStorageBuffer(10, prepared.PreviousPaletteBuffer, 0, static_cast<uint32_t>(previousBytes));
+                descriptor.Set->BindConstantBuffer(12, wind.Buffer, wind.GetOffset32(), wind.GetSize32());
+                descriptor.Set->BindConstantBuffer(14, idConstants.Buffer, idConstants.GetOffset32(), idConstants.GetSize32());
+                descriptor.Set->Update();
+                draw.Pipeline = m_SkinnedRedrawPipeline;
+                draw.DescriptorSet = descriptor.Set;
+                draw.DescriptorSetSlot = 0;
+                draws->push_back(std::move(draw));
+                continue;
+            }
+
+            if (!bRedrawMesh || !m_RedrawPipeline || !CanRedrawMesh(source.Draw, instanceCapacity, *meshes))
             {
                 continue;
             }
 
-            const MaterialHandle material = source.Draw.MaterialHandle;
             const auto [entry, bInserted] = materialDescriptors.try_emplace(material.Id);
             auto& descriptorSet = entry->second;
             if (bInserted)
             {
-                ObjectIdVertexUniform uniform = frameUniform;
-                if (const auto* data = materials && material.IsValid() ? materials->GetData(material) : nullptr)
-                {
-                    PackVertexAnimationMaterialConstants(data->VertexAnimation,
-                                                         uniform.vertexAnimMaterial0, uniform.vertexAnimMaterial1);
-                }
-
+                const ObjectIdVertexUniform uniform = MakeVertexUniform(material);
                 const FrameUploadAllocation constants = context.FrameResources->AllocateConstants(uniform);
                 if (!constants.IsValid())
                 {
@@ -508,6 +725,9 @@ namespace NorvesLib::Core::Rendering
         const uint64_t recordBytes = records ? m_RasterPass->GetRecordTableBytes() : 0u;
         FrameDescriptorAllocation resolve;
         RHI::FramebufferPtr redrawFramebuffer;
+        const GBufferProgramRegistry* programs = nullptr;
+        bool bRedrawMesh = false;
+        bool bRedrawSkinned = false;
         if (context.FrameResources)
         {
             if (m_Pipeline && visibility && records && recordBytes >= sizeof(VisibilityBuffer::DrawRecord) &&
@@ -524,14 +744,26 @@ namespace NorvesLib::Core::Rendering
             const uint64_t instanceCapacity = instanceBytes / sizeof(GPUSceneInstanceData);
             const DrawCommandView commands = context.GetActiveOpaqueCommands();
             const auto* meshes = context.Resources.Meshes;
-            if (m_DepthHandle.IsValid() && meshes && instanceBytes <= UINT32_MAX &&
-                (context.PendingFrameCommands || context.Renderer) && !commands.empty() &&
-                std::any_of(commands.begin(), commands.end(), [&](const DrawCommand& command)
-                {
-                    return CanRedrawMesh(command.Draw, instanceCapacity, *meshes);
-                }))
+            if (m_DepthHandle.IsValid() && (context.PendingFrameCommands || context.Renderer) && !commands.empty())
             {
-                redrawFramebuffer = PrepareRedrawFramebuffer(context, output, resources.GetTexture(m_DepthHandle));
+                bRedrawMesh = meshes && instanceBytes <= UINT32_MAX &&
+                    std::any_of(commands.begin(), commands.end(), [&](const DrawCommand& command)
+                    {
+                        return CanRedrawMesh(command.Draw, instanceCapacity, *meshes);
+                    });
+                if (context.SkinnedMeshes)
+                {
+                    programs = FindGBufferPrograms(*this);
+                    bRedrawSkinned = std::any_of(commands.begin(), commands.end(), [&](const DrawCommand& command)
+                    {
+                        return static_cast<bool>(FindSkinnedRedrawLease(context, command, programs));
+                    });
+                }
+                if (bRedrawMesh || bRedrawSkinned)
+                {
+                    redrawFramebuffer = PrepareRedrawFramebuffer(context, output, resources.GetTexture(m_DepthHandle),
+                                                                 bRedrawMesh, bRedrawSkinned);
+                }
             }
         }
 
@@ -571,7 +803,8 @@ namespace NorvesLib::Core::Rendering
         }
         commandList->EndRenderPass();
 
-        const bool bRedrawn = redrawFramebuffer && upload.IsValid() && EnqueueRedraw(context, redrawFramebuffer, upload);
+        const bool bRedrawn = redrawFramebuffer && upload.IsValid() &&
+            EnqueueRedraw(context, redrawFramebuffer, upload, programs, bRedrawMesh, bRedrawSkinned);
         if (bResolve || bRedrawn)
         {
             m_TableFrameNumber = context.FrameNumber;
