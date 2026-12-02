@@ -14575,3 +14575,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U21 束縛の世代番号をスクリプトを呼ぶ前に発行し、再読込の候補の分も先に確保する: 着地(直し 0 回)
 - U22 Spawn の参照の張り替えを、照合で除外された Component・Entity・ルートがあっても生き残った組で行う: 着地(直し 0 回)
 - U23 World の終了中は SpawnPrefab を拒み、EndPlay からの生成で Finalize が終わらなくなるのを防ぐ: 着地(直し 0 回)
+- U24 文書を直しの後の動きに合わせ、タスクの verify（Game の Debug ビルド）で仕上げを確かめる: 着地(直し 0 回)

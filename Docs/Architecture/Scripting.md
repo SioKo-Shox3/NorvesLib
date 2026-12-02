@@ -20,6 +20,8 @@ pause 中も maintenance は実行する。End maintenance は AngelScript の `
 
 `AngelScriptEngineOwner` はエンジン作成前に AngelScript の大域アロケータを設定し、エンジンの解放後に戻す。
 再読込では `BeginFrameMaintenance` で候補の束縛を用意し、候補がそろってから束縛とその世代を差し替える。
+束縛の世代番号はスクリプトを呼ぶ前に発行し、再読込では候補を作る前に候補の数だけ確保する。
+入れ子の束縛には未発行の番号を割り当て、束縛や再読込が失敗しても、最後に発行した番号を巻き戻さない。
 
 ## コンパイルの診断
 
@@ -50,6 +52,7 @@ World の段 `FixedTick` に GameThreadOnly の系 `Script.FixedTick` を登録�
 対象の束縛を slot の番号順に `FixedTickComponent` で呼ぶ。対象は、BeginPlay 済みで有効かつ Tick が有効な Component の
 束縛に限る。持ち主は同じ World に属し、階層上で有効かつ Tick が有効である必要がある。Component または持ち主が
 破棄予約済みの場合や、FixedTick を持たない束縛、fault の束縛、この歩の途中で束ねた束縛は飛ばす。
+この歩の途中で `BeginPlay` などから入れ子に束ねた束縛も、呼び出し条件を満たせば次の歩から呼ぶ。
 失敗した束縛があっても残りの呼び出しを続け、歩の結果は `ExecutionFailed` にする。呼び出しがなかった歩は
 最後の結果を変えずに `Success` を返す。
 
@@ -313,8 +316,10 @@ Core の登録後は大域の `string`・`array<T>`・`dictionary` と `float sq
 `Spawn` はシーンの JSON を読み、読み込みに成功した Prefab をパスごとにキャッシュする。
 読み込みに失敗したパスは、次の `Spawn` で読み直す。指定した位置と回転は、ルートを World に追加する前に
 Prefab の上書きとして適用するため、`BeginPlay` から参照できる。
-生成したルート内で完結する `EntityRefId` は、シーンの読み込みと同じ順序で、`SpawnPrefab` が戻った後
-（`BeginPlay` の後）に、生成された参照先 Entity の新しい `ObjectId` へ張り替える。
+スキーマ照合で除外された記録がある場合も、照合と同じ規則で文書の記録と生成する節を組にする。
+照合を通った最初のルートの文書上の添字を指す `EntityRefId` のうち、持ち主と参照先がどちらも生成された参照は、
+シーンの読み込みと同じ順序で、`SpawnPrefab` が戻った後（`BeginPlay` の後）に、参照先 Entity の新しい `ObjectId` へ張り替える。
+`World::Finalize` がルートを破棄している間、`Spawn` は生成を行わず、無効な `EntityRef` を返す。
 
 `Find` は World のルートから木を深さ優先で線形にたどり、破棄予約の部分木を飛ばして、
 名前が一致する最初の Entity を返す。`Destroy` は `MarkForDestroy` で破棄を予約する。
@@ -328,7 +333,7 @@ Prefab の上書きとして適用するため、`BeginPlay` から参照でき�
 ### 既知の制限
 
 - `World::Spawn` では、別のルートを指す `EntityRefId` は参照なしになる。
-- スキーマ照合で Entity または Component が除外された文書では、参照の張り替えを省略する。
-  張り替え対象となる参照が文書にあれば警告を出す。
+- スキーマ照合で除外された Entity を指す参照は、その参照だけ警告を出して参照なしにする。
+  照合後の構造が文書の記録と組にできない場合（クラスの安定 ID か数が合わない場合）は、張り替えをすべて省略して警告を出す。
 - シーンの JSON にルートが 2 つ以上ある場合、スキーマ照合を通った最初のルートだけを生成する。
 - `World::Find` は木を線形に探索する。
