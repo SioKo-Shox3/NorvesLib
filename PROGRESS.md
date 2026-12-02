@@ -14826,3 +14826,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U7 RHI の加速構造の desc に構築の速さを優先する指定を足し、Vulkan の容量の照会と記録の両方に反映する: 着地(直し 0 回)
 - U8 SkinnedRtStore の統計を NORVES_ENABLE_STATS の構成だけにする: 着地(直し 0 回)
 - U9 スキンの RT のインスタンスの収集を主ビューの不透明の描画の範囲に絞る: 着地(直し 0 回)
+- U10 スキンの BLAS を構築の速さ優先で作り、文書を直して Game をビルドする: 着地(直し 0 回)

@@ -132,7 +132,7 @@ G11 の GR54 が雲量によって IBL を GPU で混ぜるときは、E_avg も
 ### スキンの RT（BLAS と TLAS）
 
 GameThread では `RenderingCoordinator.cpp` の `RayTracingSceneSubsystem::BuildFrameSnapshot` が通常のメッシュを集めた後、`AppendRayTracingSkinnedInstances` を呼ぶ。
-`AppendSkinnedDrawCommands` が作った `DrawPayloadKind::Skinned` の描画から、コンポーネントのサブメッシュごとに `bSkinned = true` のインスタンスを一つ足す。
+フレームの借用があるときだけ、主ビューの不透明描画の範囲（`packet.OpaqueCommandRange`）を走査する。範囲内で `AppendSkinnedDrawCommands` が作った `DrawPayloadKind::Skinned` の描画から、コンポーネントのサブメッシュごとに `bSkinned = true` のインスタンスを一つ足す。
 差分同期の `packet.Scene.SkinnedMeshProxies` は全量を持たない。描画コマンドを起点に、`packet.SkinnedMeshFrameLeases` の強い参照と、ラスタと同じビット列のパレットと変換を使う。
 借用が切れた描画やパレットが空の描画は除き、`mask` は `bCastShadow` で分ける。
 `FramePacket.h` の `Skinned`（`RayTracingSkinnedInstanceSource`）には借用、パレット、ワールド変換、`ComponentId`、`SubMeshIndex`、`MeshHandle`、パレットとワールド変換のハッシュが入る。
@@ -152,12 +152,12 @@ BLAS はスロット内のサブメッシュの範囲（`IndexOffset`、`IndexCo
 
 方針は `RayTracingSceneSubsystem::SetSkinnedBlasPolicy(RayTracingSkinnedBlasPolicy{bRefit, RebuildIntervalFrames})` で設定する。既定の `bRefit = false` では毎フレーム BLAS を作り直す。
 `bRefit = true` では同じ BLAS をリフィットし、`RebuildIntervalFrames`（既定 8）ごとに作り直す。間隔は同じ BLAS の使用回数で数え、切り替えの閾値は `G18-GR104-CHECK` の計測で決める。
-統計が有効な Debug と RelWithDebInfo では、値が変わったときだけ `RT_SKIN components=… instances=… kept=… failures=… refit=… interval=…` を一行出す。
+Debug と RelWithDebInfo に限って統計を集計し、値が変わったときだけ `RT_SKIN components=… instances=… kept=… failures=… refit=… interval=…` を一行出す。
 
 `PathTracingPass.inl` の `HashPathGeometry` は、スキンではスロットごとに替わる頂点バッファのアドレスに代えて、`ComponentId`、`SubMeshIndex`、`MeshHandle`、現在と前回のパレットのハッシュを混ぜる。
 動くスキンは通常の描画では毎フレーム累積をリセットする。累積は連番撮影の同じ `SequenceFrame` 内で行い、`ApplyPathTracingSequenceCarry` が現在と前回のパレットのハッシュを持ち越す。スキンの動きぼけは対象外である。
 
-RHI の公開型 `AccelerationStructureDesc` に構築速度を優先する指定はなく、Vulkan は毎フレームの作り直しにも追跡速度を優先する `ePreferFastTrace` を使う。
+スキンの BLAS は `AccelerationStructureDesc::preferFastBuild = true` で作り、Vulkan は容量の照会と構築の記録の両方で `ePreferFastBuild` を立てる。ほかの BLAS と TLAS には既定の `ePreferFastTrace` を使う。
 作り直しの負荷は三角形の数に比例する。巨大なシ者（GR63）は、AI で生成した高密度メッシュから張り直した低ポリゴン版（GR103）だけをこの経路に入れる前提である。
 スキンのないフレームでは変形も BLAS の記録も行わず、パイプライン作成や障壁の記録も発生しない。この経路による描画結果の変更や GPU の描画時間の増加はない。以前にスキンを処理していれば、`SkinnedRtStore` の残りのエントリを解放する。
 ラスタの通常の影（CSM と VSM）は従来からスキンを含み、RT とは別の経路で描く。

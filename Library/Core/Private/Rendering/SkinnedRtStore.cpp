@@ -293,13 +293,16 @@ namespace NorvesLib::Core::Rendering
         auto& blas = slot.Blases[range];
         const auto& settings = m_Context.Settings;
         if (!blas || blas->Structure->GetDesc().allowUpdate != settings.bRefit ||
-            blas->Structure->GetDesc().geometryCapacities.front().opaque != request.bOpaque)
+            blas->Structure->GetDesc().geometryCapacities.front().opaque != request.bOpaque ||
+            !blas->Structure->GetDesc().preferFastBuild)
         {
             RHI::AccelerationStructureDesc desc;
             desc.type = RHI::AccelerationStructureType::BottomLevel;
             desc.geometryCapacities.push_back(
                 {RHI::AccelerationStructureGeometryType::Triangles, request.IndexCount / 3u, request.bOpaque});
             desc.allowUpdate = settings.bRefit;
+            // 毎フレーム、またはリフィットの間隔ごとに作り直すため、構築の速さを優先する。
+            desc.preferFastBuild = true;
             auto structure = m_Device->CreateAccelerationStructure(desc);
             if (!structure)
             {
