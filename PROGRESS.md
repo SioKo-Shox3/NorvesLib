@@ -14562,3 +14562,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U11 ログのリングの本文の原子化と洪水の表の作り直し(U6 のレビュー済みの差分を当てる): 着地(直し 0 回)
 - U10 報告の書き手の個人情報の置き換え・GPU の ID・パスの長さを直す: 着地(直し 0 回)
 - U8 sink の登録をスコープガードにし、タスクの verify を通す: 着地(直し 0 回)
+
+## G19-GR112-CRASH-WRITER 評価の差し戻しの直し(2026-12-03、run 20261202-230231 の反復 1、完了)
+- Done: 反復 3 の差し戻しの 8 点を直した。①ログのリングのスロットの本文(時刻・スレッド・レベル・フラグ・行・カテゴリ・本文)を `Thread::Atomic` の語にし、周回した書き手と読み手が重なっても競合しない(256 B のまま) ②洪水の制限のキーを書式の文字列のポインタにした(`LogEntry` に既定 nullptr の欄を足し、`Logger::Log` から渡す。無いときだけファイル名 + 行のハッシュ)。表は 64 枠を全部探し、空きが無ければ窓の最も古い枠を追い出し(省略があれば先にその 1 行を積む)、窓の秒と件数を 1 つの原子の値で更新して巻き戻さない ③`LaunchApplication` の sink の登録を RAII のガードにし、例外で抜けても外れ、通常の終了でも `ShutdownLogging` の前に外れる ④報告のときにローダーロックを取る API を呼ばない(OS の版・%TEMP%・`NtQueryVirtualMemory` は起動時に写し、例外のモジュールは `VirtualQuery` と `NtQueryVirtualMemory` で引く) ⑤ダンプは専用のスレッドが受けられないとき即座に失敗を返し、受けるときは例外のレコードと CONTEXT を静的な領域へ写してから渡す ⑥`kind`・`build_id`・`config`・`git_hash`・`gpu_name` は置き換えずに書き、1〜2 バイトの利用者名・PC 名も前後が語の文字でないときに伏せる ⑦GPU の vendorId・deviceId を 32 ビットのまま書く ⑧報告のフォルダの長さの確かめに最長の `gpu_fault.txt` を使い、`schema` の行を最初に積む。
+- 確かめ: 最後の単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(Release は Core から作り直し、AppLauncher・DiagnosticLogRing・LogRingSink・CrashBreadcrumbs・CrashReporter・WindowsPlatformCrash・Logger をコンパイル。これらに由来する warning・error は Debug・Release とも 0 件)。並走するビルドのメモリ不足 C1060 を避けるため `CL_MPCount=1` で回した。出力は `.harness/runs/20261202-230231/verify-G19-GR112-CRASH-WRITER-U8-debug-release.txt`。
+- Next: G19-GR112-CRASH-HANDLERS(未処理の例外・terminate・abort から `ReportFatal` を呼び、起動時に `ConfigureStorage` で保存先を決める)、G19-GR112-GPU-LOST。
+- 人が見るときの見どころ: 呼ぶ所がまだ無いので、ゲームの動きと見た目は変わらない。
+- Notes: 既知の限界: 8.3 の短い名前(`C:\Users\LONGUS~1\…`)の `%USERPROFILE%` は伏せない。ダンプの専用のスレッドの中の `MiniDumpWriteDump` 自体はローダーロックを取りうる(呼び手の待ちは 30 秒で切れる)。`CreateDirectoryW`・`CreateFileW` は OS の中でヒープを使いうる。crash.dmp のコメントの `last_pass` はエンジンのパスの名前なので置き換えをかけていない。
+- Notes: Logging の 3 ファイル(`LogTypes.h`・`Logger.h`・`Logger.cpp`)は、書式のポインタを sink まで渡すために触った(再開のときに paths へ足されたもの)。既存の `Logger::Log` の呼び出しは既定の引数で変えていない。
+- Notes: 規約 3(シングルトン禁止)の例外として診断の状態を自由関数 + 翻訳単位の中の静的な POD にしたことは、引き続き作者の確認が要る(UNCERTAIN、ロードマップ A10)。
