@@ -14699,3 +14699,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 完了条件を緩めた（判断役）。パストレースの束で、オーバーレイより後に `PresentationColor` を公開するパスを足した構成（今のコードには無い）での表示とコンボの候補は問わない。後でパストレースに拡大などの後段を足すときは、オーバーレイの位置を直す必要がある。
 - U1 能力の上書きの型と純関数を足し、Vulkan のデバイスで RT・協調ベクトル・MegaGeometry・VRAM の上限を絞る: 着地(直し 0 回)
 - U2 RT が無いときに DDGI・RTGI・パストレーサーを求めたら警告を 1 回出してラスタで続ける: 着地(直し 0 回)
+- U3 撮影スクリプトに -ForceNoRt と -VramBudgetMiB を足す: 着地(直し 0 回)
