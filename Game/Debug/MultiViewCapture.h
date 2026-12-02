@@ -11,6 +11,7 @@
 #include "Core/Public/Input/FreeFlyCameraController.h"
 #include "Core/Public/Rendering/CaptureSession.h"
 #include "Core/Public/Rendering/FrameCaptureTypes.h"
+#include "Core/Public/Rendering/PathTracingTransportScope.h"
 #include "Core/Public/Rendering/SceneProxy.h"
 #endif
 
@@ -70,6 +71,11 @@ namespace Game::Debug
                               const NorvesLib::Core::Container::String& sessionPath,
                               const NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String>& arguments,
                               Game::Scenes::SceneViewSwitch* pViewSwitch);
+
+#if NORVES_BUILD_DEVELOPMENT
+        /// 設定済みのセッションをパストレーシングで撮影する。
+        void SetSessionPathTracing(NorvesLib::Core::Rendering::PathTracingDebugOutput debugOutput);
+#endif
 
         bool IsSessionEnabled() const;
 
@@ -181,11 +187,14 @@ namespace Game::Debug
                                  uint64_t renderedFrameCount);
         void RequestSessionStage(NorvesLib::Core::Rendering::RenderWorld& renderWorld, uint64_t renderedFrameCount);
         bool SaveSessionMainResult(const NorvesLib::Core::Rendering::CapturedFrame& capturedFrame);
+        bool SaveSessionPathTracingResult(const NorvesLib::Core::Rendering::CapturedFrame& capturedFrame);
         void AdvanceSessionFrame(uint64_t renderedFrameCount);
 
         NorvesLib::Core::Rendering::CaptureSessionPlan m_SessionPlan;
         NorvesLib::Core::Rendering::CaptureSessionManifestInfo m_SessionInfo;
         NorvesLib::Core::Rendering::AovExportOptions m_SessionAovExport;
+        NorvesLib::Core::Rendering::PathTracingDebugOutput m_SessionPathTracingDebugOutput =
+            NorvesLib::Core::Rendering::PathTracingDebugOutput::None;
         NorvesLib::Core::Container::VariableArray<SessionStage> m_SessionStages;
         size_t m_SessionStageIndex = 0;
         NorvesLib::Core::Rendering::CaptureSessionFrameRecord m_SessionRecord;
