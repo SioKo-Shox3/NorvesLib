@@ -265,6 +265,7 @@ NoHit / NotReady / WrongThread / TooSteep / Unavailableの脚は最後の当た�
 `SetGroundQuery` で登録した値（`nullptr` を含む）は、`ApplyPoseModifiersJson/File` による全件置き換え、`AddModifier`、`SetGraph` での解決し直しで入った足 IK にも渡す。`nullptr` を登録した後は、新しく入る足 IK からも問い合わせを外す。
 Animator で一度も `SetGroundQuery` を呼んでいない間は、新しく入る足 IK に直接設定されている問い合わせを保持する。
 modifier の適用中は `SetGroundQuery` が変更を拒否して false を返す。`EndPlay` と `Finalize` では、登録済みなら現在の足 IK から問い合わせを外す。その後 modifier 群を外し、未登録に戻る。
+`FindFootIKModifier` は `IPoseModifier::AsFootIKModifier()` の仮想呼び出しで足 IK を見分け、設定の包みは中身へ委ねる。RTTI（`dynamic_cast`）は使わない。
 
 ## 胴の傾き・背骨の波・視線
 
