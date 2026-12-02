@@ -28,6 +28,24 @@ UTF-8 の変換は `MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS)`、逆変
 - `NormalizePathLexically` は区切り文字と `.`、`..` を字面で整理する。
 - `PathExists` はファイルまたはディレクトリの存在を調べる。
 
+## 実行ファイルのマニフェスト
+
+Game と AssetCook は `Library/Core/Resources/NorvesApp.manifest` を 1 ファイルで共有して埋め込む。マニフェストは
+`activeCodePage` = `UTF-8`、`longPathAware` = `true`、Windows 10・11 の `supportedOS`、`requestedExecutionLevel` = `asInvoker` を持つ。
+プロセスの ANSI コードページが UTF-8 になり、`main` の `argv` と narrow の CRT・Win32 API が UTF-8 で動く。
+
+DPI の要素(`dpiAware`・`dpiAwareness`)は書かない。Per-Monitor V2 は `WindowsEntryPoint` が実行の最初に
+`SetProcessDpiAwarenessContext` で決めており、マニフェストにも書くとその呼び出しが失敗する。
+
+埋め込みは根の `CMakeLists.txt` の `norves_apply_app_manifest(<target>)` で行う。MSVC のときだけマニフェストをターゲットのソースに加え、
+リンカーが作る UAC の断片は `/MANIFESTUAC:NO` で止めて、実行の権限をマニフェストの `trustInfo` の 1 か所で決める。
+呼び出しは Game と AssetCook にあり、ImpostorBaker と ThirdParty には付けない。ターゲットの属性 `NORVES_SKIP_APP_MANIFEST` を
+関数の呼び出しより前に真にすると、そのターゲットは飛ばす。
+
+対象の OS は Windows 10 1903 以降(`activeCodePage` が効く版)とする。それより前の版では `activeCodePage` が無視されるが、
+Core と Game は Win32 の境界で wide へ変える規則(この文書の前半)で非 ASCII のパスでも動く。narrow のファイル API を残す
+AssetCook(`Scripts/NarrowFileApiAllowlist.txt` の AssetCook の区分)はマニフェストに頼るので、その版では非 ASCII のパスを扱えない。
+
 ## 長いパスとプロセス
 
 `Platform::ToNativePath` は UTF-8 のパスを wide に変換する。UTF-16 で `MAX_PATH` 未満の入力は区切り文字をそろえ、
@@ -41,8 +59,9 @@ UTF-8 の変換は `MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS)`、逆変
 
 `PlatformProcess.h` の `GetExecutablePath` は `GetModuleFileNameW` で終端を除いて最大 32767 UTF-16 コード単位のパスを取得し、
 UTF-8 で返す。`SetWorkingDirectory` は UTF-8 から変換したパスを `SetCurrentDirectoryW` に渡す。長さの制限で設定できない場合は
-`GetShortPathNameW` で 8.3 形式の短いパスを取得して設定し直す。マニフェストの `longPathAware` が無く、ボリュームに
-短い名前がなくて長さの制限に収まらない場合は `ERROR_FILENAME_EXCED_RANGE` で失敗する。
+`GetShortPathNameW` で 8.3 形式の短いパスを取得して設定し直す。マニフェストの `longPathAware` が効いていない場合
+(マニフェストを付けない実行ファイルや、OS 側で長いパスが無効のとき)に、ボリュームに短い名前がなくて長さの制限に
+収まらなければ `ERROR_FILENAME_EXCED_RANGE` で失敗する。
 `AppLauncher` は設定に失敗すると Win32 のエラーコードとパスをログに残して起動を止める。
 
 ## ログファイル
@@ -60,8 +79,11 @@ UTF-8 の `Container::String` との相互変換は、`Resource/GltfNativePath.h
 ## 資産の論理パス
 
 資産の論理パスは ASCII に限る。非 ASCII が現れるのはインストール先、利用者の名前、`TEMP` など実行環境のファイルパスだけとする。
+AssetCook は `--logical` の値に 0x80 以上のバイトがあれば、引数の解析で理由を出して拒否する。`--input`・`--out`・`--manifest` などの
+実行環境のファイルパスは非 ASCII を受け付ける。
 
-MSVC で Core と Game をコンパイルするときは `/utf-8` を指定する。
+MSVC の `/utf-8` は `Library/Core/CMakeLists.txt` で Core に PUBLIC で付ける 1 か所だけとし、Core をリンクする NorvesLib の
+全ターゲット(Modules・Game・Tools)に届ける。ThirdParty は Core をリンクしないので付かない。
 
 ## narrow ファイル API の検査
 

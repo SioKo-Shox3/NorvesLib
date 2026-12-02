@@ -1,6 +1,7 @@
 ﻿#include "Physics/PhysicsModule.h"
 
 #include "CoreTypes.h"
+#include "Debug/DebugConfig.h"
 #include "Ecs/EcsScheduler.h"
 #include "Ecs/EcsTypes.h"
 #include "Engine/Engine.h"
@@ -14,6 +15,13 @@
 #include "Physics/ColliderShapeTransform.h"
 #include "Physics/PhysicsSurfaceName.h"
 #include "Physics/RigidBodyComponent.h"
+#if NORVES_BUILD_DEVELOPMENT
+#include "Debug/DebugVisFlags.h"
+#include "Engine/NorvesEngine.h"
+#include "Rendering/DebugDrawQueue.h"
+#include "Rendering/RenderingCoordinator.h"
+#include "Rendering/RenderWorld.h"
+#endif
 #include "Rendering/Terrain/TerrainHeightField.h"
 #include "Rendering/Terrain/TerrainSystem.h"
 #include "Scene/SurfaceRegistry.h"
@@ -212,8 +220,148 @@ namespace NorvesLib::Modules::Physics
         return true;
     }
 
+#if NORVES_BUILD_DEVELOPMENT
+    namespace
+    {
+        /// 物理の形のデバッグ描画の制限
+        struct PhysicsDebugDrawLimits
+        {
+            float MaxDistanceMeters = 80.0f; ///< 主カメラから境界の箱までの距離がこれより遠い形は出さない
+            uint32_t MaxShapes = 1024;       ///< 1 フレームに描く形の上限（近い順に残す）
+        };
+
+        /// 描く候補（形の添字と、間引きの中心から境界の箱までの距離の 2 乗）
+        struct PhysicsDebugCandidate
+        {
+            uint32_t ProxyIndex = 0;
+            float DistanceSquared = 0.0f;
+        };
+
+        /// 点から AABB の最も近い点までの距離の 2 乗（中なら 0）
+        float DistanceSquaredToBounds(const Math::AABB& bounds, const Math::Vector3& point)
+        {
+            const float dx = std::max({bounds.Min.x - point.x, 0.0f, point.x - bounds.Max.x});
+            const float dy = std::max({bounds.Min.y - point.y, 0.0f, point.y - bounds.Max.y});
+            const float dz = std::max({bounds.Min.z - point.z, 0.0f, point.z - bounds.Max.z});
+            return dx * dx + dy * dy + dz * dz;
+        }
+
+        /// 形を描くのに積む頂点の数（カプセルは両端が重なると球で描くので、大きい方）
+        uint32_t GetPhysicsDebugShapeVertexCount(EPhysicsProxyShape shape)
+        {
+            using Core::Rendering::DebugDrawQueue;
+            switch (shape)
+            {
+            case EPhysicsProxyShape::Sphere:
+                return DebugDrawQueue::GetSphereVertexCount();
+            case EPhysicsProxyShape::Box:
+                return DebugDrawQueue::GetBoxVertexCount();
+            case EPhysicsProxyShape::Capsule:
+                return std::max(DebugDrawQueue::GetCapsuleVertexCount(), DebugDrawQueue::GetSphereVertexCount());
+            default:
+                return 0;
+            }
+        }
+
+        /// 近い順に描き、描いた形の数を返す。DebugDrawQueue に入らなくなったらそこで止める
+        uint32_t SubmitPhysicsDebugShapes(const Core::Container::VariableArray<PhysicsShapeProxy>& proxies,
+                                          const Math::Vector3& cameraPosition, const PhysicsDebugDrawLimits& limits,
+                                          Core::Rendering::DebugDrawQueue& queue)
+        {
+            if (limits.MaxShapes == 0 || !(limits.MaxDistanceMeters > 0.0f) || !IsFiniteVector(cameraPosition))
+            {
+                return 0;
+            }
+
+            // 球・箱・カプセルだけを候補にする（高さ場は描かない）
+            const float maxDistanceSquared = limits.MaxDistanceMeters * limits.MaxDistanceMeters;
+            Core::Container::VariableArray<PhysicsDebugCandidate> candidates;
+            for (size_t proxyIndex = 0; proxyIndex < proxies.size(); ++proxyIndex)
+            {
+                const PhysicsShapeProxy& proxy = proxies[proxyIndex];
+                if (GetPhysicsDebugShapeVertexCount(proxy.Shape) == 0)
+                {
+                    continue;
+                }
+                const float distanceSquared = DistanceSquaredToBounds(proxy.Bounds, cameraPosition);
+                if (!(distanceSquared <= maxDistanceSquared))
+                {
+                    continue;
+                }
+                candidates.push_back({static_cast<uint32_t>(proxyIndex), distanceSquared});
+            }
+
+            const auto closer = [](const PhysicsDebugCandidate& lhs, const PhysicsDebugCandidate& rhs)
+            {
+                return lhs.DistanceSquared < rhs.DistanceSquared;
+            };
+            if (candidates.size() > limits.MaxShapes)
+            {
+                std::nth_element(candidates.begin(), candidates.begin() + limits.MaxShapes, candidates.end(), closer);
+                candidates.resize(limits.MaxShapes);
+            }
+            std::sort(candidates.begin(), candidates.end(), closer);
+
+            const Math::Vector4 triggerColor(0.2f, 0.9f, 1.0f, 1.0f);
+            const Math::Vector4 staticColor(0.35f, 0.85f, 0.35f, 1.0f);
+            const Math::Vector4 movingColor(1.0f, 0.6f, 0.1f, 1.0f);
+            uint32_t submittedCount = 0;
+            for (const PhysicsDebugCandidate& candidate : candidates)
+            {
+                const PhysicsShapeProxy& proxy = proxies[candidate.ProxyIndex];
+                const size_t requiredVertices = GetPhysicsDebugShapeVertexCount(proxy.Shape);
+                if (queue.GetVertexCount() + requiredVertices > Core::Rendering::DebugDrawQueue::kMaxDebugLineVertices)
+                {
+                    // 線の列の上限。残りは遠い形なので、ここで止める
+                    break;
+                }
+
+                const Math::Vector4& color = proxy.bTrigger ? triggerColor : (proxy.bStatic ? staticColor : movingColor);
+                switch (proxy.Shape)
+                {
+                case EPhysicsProxyShape::Sphere:
+                    queue.AddSphere(proxy.Sphere, color);
+                    break;
+                case EPhysicsProxyShape::Box:
+                    queue.AddOBB(proxy.Box, color);
+                    break;
+                case EPhysicsProxyShape::Capsule:
+                    queue.AddCapsule(proxy.Capsule, color);
+                    break;
+                default:
+                    break;
+                }
+                ++submittedCount;
+            }
+            return submittedCount;
+        }
+    } // namespace
+#endif
+
     void PhysicsModule::Tick(float /*deltaTime*/)
     {
+#if NORVES_BUILD_DEVELOPMENT
+        // 物理の形はフレームに 1 回だけここで描く（FixedTick は 1 フレームに 0〜8 回走るので、そこで描くと重なる）
+        if (!IsOwnerThread() || !m_bInitialized || m_Engine == nullptr)
+        {
+            return;
+        }
+        Core::Rendering::DebugDrawQueue& debugDraw = Core::GEngine.GetDebugDraw();
+        if (!debugDraw.IsVisEnabled(::NorvesLib::Debug::VisFlag::Physics))
+        {
+            return;
+        }
+
+        // 間引きの中心は、デバッグのフリーカメラが置いた位置。無ければ主カメラの位置
+        Math::Vector3 cullOrigin;
+        if (!debugDraw.TryGetCullOrigin(cullOrigin))
+        {
+            const Core::Rendering::CameraProxy& camera =
+                m_Engine->GetRenderWorld().GetRenderingCoordinator().GetMainCamera();
+            cullOrigin = Math::Vector3(camera.PositionX, camera.PositionY, camera.PositionZ);
+        }
+        (void)SubmitPhysicsDebugShapes(m_PublishedBroadphase.GetProxies(), cullOrigin, PhysicsDebugDrawLimits{}, debugDraw);
+#endif
     }
 
     void PhysicsModule::StepPreFixed(float fixedDeltaTime)

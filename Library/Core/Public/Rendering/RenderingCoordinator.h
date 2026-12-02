@@ -557,6 +557,18 @@ namespace NorvesLib::Core::Rendering
         const CameraProxy &GetMainCamera() const { return m_MainCamera; }
 
         /**
+         * @brief 描画の主シーンビューポートのカメラ、描画画素の矩形、描画解像度を取得する（GameThread）。
+         *
+         * mainCameraOverride があれば、主カメラの登録 ID と主シーンビューの代替カメラに使う。
+         * 描画可能なシーンビューポートが無ければ false を返す。
+         */
+        bool ResolvePrimarySceneViewport(const CameraProxy *mainCameraOverride,
+                                         CameraProxy &outCamera,
+                                         ViewportRect &outPixelRect,
+                                         uint32_t &outRenderWidth,
+                                         uint32_t &outRenderHeight) const;
+
+        /**
          * @brief GameThread owned camera tableへカメラを登録する
          * @return 1始まりのCameraId。0はinvalidとして予約。
          */
