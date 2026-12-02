@@ -5164,17 +5164,18 @@ namespace Game
         {
             m_SceneCycle.Update(*NorvesLib::Core::Engine::GEngine, *m_pGameModeStateMachine);
         }
+
+        // 保存の書き込みを毎フレーム進める。OnUpdate は PreUpdate の段にあり、ゲーム内ポーズ中も Bridge の停止中も毎フレーム走る。
+        // 状態機械は後の PreSimulation の先頭で保留をドレインするので、ここは遷移の途中ではなく、前のフレームの Tick・UI・
+        // モジュールで出た遷移の要求と、この OnUpdate で出た遷移の要求は保留として見える。保留がある間は書き込みを始めない。
+        const bool bModeTransitionPending =
+            m_pGameModeStateMachine != nullptr && m_pGameModeStateMachine->HasPendingTransitions();
+        NorvesLib::Core::GEngine.GetSaveService().Update(bModeTransitionPending);
     }
 
     void GameApplicationHandler::OnLateUpdate(float deltaTime)
     {
         m_CameraLateUpdateSlot->Dispatch(deltaTime);
-
-        // 保存の書き込みを毎フレーム進める。状態機械の Update は PreSimulation、ここは PostLateTick で走るので、
-        // この Tick の中で出た遷移の要求はここで保留として見える。保留がある間は書き込みを始めない。
-        const bool bModeTransitionPending =
-            m_pGameModeStateMachine != nullptr && m_pGameModeStateMachine->HasPendingTransitions();
-        NorvesLib::Core::GEngine.GetSaveService().Update(bModeTransitionPending);
 
         // 後段のカメラが提出したゲームカメラと演出のショットから、最終カメラをここで一度だけ確定する。
         auto* engine = NorvesLib::Core::Engine::GEngine;

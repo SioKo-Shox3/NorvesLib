@@ -10546,9 +10546,9 @@
 - from: G2-GR82-B4-STATIC-ROOT-FRAME128-P1-P1
 
 ## G8-GR76-RESET-LIFETIME-P1: GameModeStateMachine に保留中の遷移を問う口を足し、Game の毎フレームで SaveService::Update を呼ぶ
-- status: doing
+- status: done
 - after: G8-GR76-STATE-AUTOSAVE
-- done-when: (1) `GameModeStateMachine` に、保留の遷移要求がキューに残っているかを返す const の公開関数 `HasPendingTransitions()` を足す。意味は `!m_PendingQueue.empty()` と同じで、doc コメントは日本語で書く。キューの積み方・ドレインの順は変えない。 (2) `GameApplicationHandler::OnUpdate` の末尾の `GEngine.GetSaveService().Update(false)` と、その注記を消す。`GameApplicationHandler::OnLateUpdate` の `m_CameraLateUpdateSlot->Dispatch` の直後で、早期 return より前に、`GEngine.GetSaveService().Update(...)` を毎フレーム 1 回呼ぶ。引数は (1) の値で、ステートマシンが無いときは false にする。状態機械の Update は PreSimulation の段で走り、OnLateUpdate は PostLateTick の段で走るので、Tick の中で出た遷移の要求はここで保留として見え、その間は書き始めないことを日本語の注記に書く。Game と Library の中で `GetSaveService().Update` を呼ぶのは、OnLateUpdate のこの 1 か所だけにする。 (3) Game が Debug でビルドでき、編集したファイルの 2 通りの numstat が一致する。試験は作らない・回さない。アプリは起動しない。
+- done-when: (1) `GameModeStateMachine` に、保留の遷移要求がキューに残っているかを返す const の公開関数 `HasPendingTransitions()` を足す。意味は `!m_PendingQueue.empty()` と同じで、doc コメントは日本語で書く。キューの積み方・ドレインの順は変えない。 (2) `GameApplicationHandler::OnLateUpdate` には保存の呼び出しを置かない。`GameApplicationHandler::OnUpdate` の末尾(`m_SceneCycle.Update` の後)で、`GEngine.GetSaveService().Update(...)` を毎フレーム 1 回呼ぶ。引数は (1) の値で、ステートマシンが無いときは false にする。日本語の注記には次のことを書く。OnUpdate は PreUpdate の段にあり、ゲーム内ポーズ中も Bridge の停止中も毎フレーム走る。状態機械は PreSimulation の先頭で保留をドレインするので、前のフレームの Tick・UI・モジュールで出た遷移の要求と、この OnUpdate で出た遷移の要求はここで保留として見え、その間は書き始めない。Game と Library の中で `GetSaveService().Update` を呼ぶのは、この 1 か所だけにする。 (3) Game が Debug でビルドでき、編集したファイルの 2 通りの numstat が一致する。試験は作らない・回さない。アプリは起動しない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - verify: `git grep -n "HasPendingTransitions" -- Game/GameApplicationHandler.cpp`
 - paths: Library/Core/Public/GameMode/GameModeStateMachine.h, Library/Core/Private/GameMode/GameModeStateMachine.cpp, Game/GameApplicationHandler.cpp
