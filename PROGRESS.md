@@ -14716,3 +14716,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 公式 zip から add-on 5 つを写し、ベンダーのターゲットでビルドする: 着地(直し 1 回)
 - U4 RegisterTypes の中身を Bindings/ の 5 つのファイルと束縛の文脈へ分け、ScriptRuntime からはそれを呼ぶだけにする: 着地(直し 1 回)
 - U5 EntityRef を束縛の文脈が持つハンドルの表（Entity* と世代）の値型へ一般化する: 着地(直し 0 回)
+- U6 add-on（文字列・配列・文字列の補助・辞書・数学）をスクリプトのエンジンに登録する: 着地(直し 1 回)
