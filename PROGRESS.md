@@ -14529,3 +14529,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `.harness/runs/20261202-090454/verify-G8-GR76-RESET-LIFETIME-P1-build-3.txt`(`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0、`GameApplicationHandler.cpp` を再コンパイルして `Game.exe` まで通った)。`.harness/runs/20261202-090454/verify-G8-GR76-RESET-LIFETIME-P1-grep-3.txt`(`HasPendingTransitions` が OnUpdate の 1 行に出る、`GetSaveService().Update` の呼び出しは 1 か所、numstat 2 通り一致)。試験は作らず回さず、Game は起動していない。
 - Notes: Codex の利用枠が切れているため、反復 1 の判断役の判断(このタスクに限り指揮役が書く)に沿って、1 ファイルの変更を指揮役が直接入れた。計画の U1(作業ツリー `NorvesLib-5-u1`)は使っていない。
 - U2 World に Entity の除去の通知の口を足す: 着地(直し 0 回)
+- U3 スクリプトの登録の口 IScriptBindingRegistry と AngelScript の実装、IModule の登録のフックを足す: 着地(直し 0 回)
