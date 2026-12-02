@@ -10,6 +10,7 @@
 #include "VulkanDescriptorSet.h"
 #include "VulkanAccelerationStructure.h"
 #include "RHI/SubmissionSerialAllocator.h"
+#include "RHI/FrameResourceWriteTracker.h"
 #include "Logging/LogMacros.h"
 #include <algorithm>
 #include <array>
@@ -1608,11 +1609,20 @@ namespace NorvesLib::RHI::Vulkan
 
     bool VulkanCommandList::BuildAccelerationStructure(const AccelerationStructureBuildDesc& desc)
     {
+        // 記述の種類で TLAS と BLAS の記録へ振り分ける
+        if (desc.type == AccelerationStructureType::BottomLevel)
+        {
+            return RecordBottomLevelAccelerationStructureBuild(desc, AccelerationStructureBuildMode::Build);
+        }
         return RecordTopLevelAccelerationStructureBuild(desc, AccelerationStructureBuildMode::Build);
     }
 
     bool VulkanCommandList::UpdateAccelerationStructure(const AccelerationStructureBuildDesc& desc)
     {
+        if (desc.type == AccelerationStructureType::BottomLevel)
+        {
+            return RecordBottomLevelAccelerationStructureBuild(desc, AccelerationStructureBuildMode::Update);
+        }
         return RecordTopLevelAccelerationStructureBuild(desc, AccelerationStructureBuildMode::Update);
     }
 
@@ -1743,24 +1753,18 @@ namespace NorvesLib::RHI::Vulkan
                 instances.push_back(instance);
             }
 
-            BufferDesc instanceBufferDesc;
-            instanceBufferDesc.Size = static_cast<uint64_t>(instances.size()) * sizeof(vk::AccelerationStructureInstanceKHR);
-            instanceBufferDesc.Usage = ResourceUsage::StorageBuffer | ResourceUsage::BufferDeviceAddress;
-            instanceBufferDesc.CPUAccessible = true;
-            instanceBufferDesc.DebugName = "VulkanAccelerationStructure.TLAS.Instances";
-            TSharedPtr<VulkanBuffer> instanceBuffer = MakeShared<VulkanBuffer>(
-                m_device,
-                instanceBufferDesc,
-                vk::BufferUsageFlagBits::eAccelerationStructureBuildInputReadOnlyKHR);
-            if (!instanceBuffer || instanceBuffer->GetDeviceAddress() == 0)
+            // インスタンスの表は枠の輪から切り出す（記録のたびにバッファを作らない）
+            const uint64_t instanceBytes =
+                static_cast<uint64_t>(instances.size()) * sizeof(vk::AccelerationStructureInstanceKHR);
+            AccelerationStructureBufferSlice instanceSlice;
+            if (!AllocateAccelerationStructureInstances(instances.data(), instanceBytes, instanceSlice))
             {
                 return false;
             }
-            instanceBuffer->Update(instances.data(), instanceBufferDesc.Size);
 
             vk::AccelerationStructureGeometryInstancesDataKHR instanceData{};
             instanceData.arrayOfPointers = VK_FALSE;
-            instanceData.data.deviceAddress = instanceBuffer->GetDeviceAddress();
+            instanceData.data.deviceAddress = instanceSlice.deviceAddress;
             vk::AccelerationStructureGeometryKHR geometry{};
             geometry.geometryType = vk::GeometryTypeKHR::eInstances;
             geometry.geometry.instances = instanceData;
@@ -1779,37 +1783,20 @@ namespace NorvesLib::RHI::Vulkan
                 &instanceCount,
                 &buildSizes);
 
-            vk::PhysicalDeviceAccelerationStructurePropertiesKHR accelerationStructureProperties{};
-            vk::PhysicalDeviceProperties2 physicalDeviceProperties{};
-            physicalDeviceProperties.pNext = &accelerationStructureProperties;
-            m_device->GetVkPhysicalDevice().getProperties2(&physicalDeviceProperties);
-            const uint64_t scratchAlignment = std::max<uint64_t>(
-                accelerationStructureProperties.minAccelerationStructureScratchOffsetAlignment,
-                1u);
             const uint64_t requiredScratchSize = rebuildDestination
                 ? buildSizes.buildScratchSize
                 : buildSizes.updateScratchSize;
-            if (requiredScratchSize == 0 ||
-                requiredScratchSize > std::numeric_limits<uint64_t>::max() - (scratchAlignment - 1u))
+            if (requiredScratchSize == 0)
             {
                 return false;
             }
 
-            BufferDesc scratchDesc;
-            scratchDesc.Size = requiredScratchSize + scratchAlignment - 1u;
-            scratchDesc.Usage = ResourceUsage::StorageBuffer | ResourceUsage::BufferDeviceAddress;
-            scratchDesc.DebugName = rebuildDestination
-                ? "VulkanAccelerationStructure.TLAS.BuildScratch"
-                : "VulkanAccelerationStructure.TLAS.UpdateScratch";
-            TSharedPtr<VulkanBuffer> scratchBuffer = MakeShared<VulkanBuffer>(m_device, scratchDesc);
-            const uint64_t scratchAddress = scratchBuffer->GetDeviceAddress();
-            if (scratchAddress == 0)
+            // 一時作業領域も枠の輪から整列して切り出す
+            AccelerationStructureBufferSlice scratchSlice;
+            if (!AllocateAccelerationStructureScratch(requiredScratchSize, scratchSlice))
             {
                 return false;
             }
-            const uint64_t scratchRemainder = scratchAddress % scratchAlignment;
-            const uint64_t alignedScratchAddress = scratchAddress +
-                (scratchRemainder == 0 ? 0 : scratchAlignment - scratchRemainder);
 
             vk::AccelerationStructureBuildGeometryInfoKHR buildInfo = sizeInfo;
             buildInfo.mode = rebuildDestination
@@ -1819,7 +1806,7 @@ namespace NorvesLib::RHI::Vulkan
                 ? source->GetVkAccelerationStructure()
                 : vk::AccelerationStructureKHR{};
             buildInfo.dstAccelerationStructure = destination->GetVkAccelerationStructure();
-            buildInfo.scratchData.deviceAddress = alignedScratchAddress;
+            buildInfo.scratchData.deviceAddress = scratchSlice.deviceAddress;
             vk::AccelerationStructureBuildRangeInfoKHR buildRange{};
             buildRange.primitiveCount = instanceCount;
             const vk::AccelerationStructureBuildRangeInfoKHR* buildRangeInfo = &buildRange;
@@ -1830,9 +1817,9 @@ namespace NorvesLib::RHI::Vulkan
             instanceInputBarrier.dstAccessMask = vk::AccessFlagBits::eAccelerationStructureReadKHR;
             instanceInputBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             instanceInputBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            instanceInputBarrier.buffer = instanceBuffer->GetVkBuffer();
-            instanceInputBarrier.offset = 0;
-            instanceInputBarrier.size = instanceBufferDesc.Size;
+            instanceInputBarrier.buffer = instanceSlice.buffer->GetVkBuffer();
+            instanceInputBarrier.offset = instanceSlice.offset;
+            instanceInputBarrier.size = instanceSlice.size;
             m_commandBuffer.pipelineBarrier(
                 vk::PipelineStageFlagBits::eHost,
                 vk::PipelineStageFlagBits::eAccelerationStructureBuildKHR,
@@ -1853,8 +1840,7 @@ namespace NorvesLib::RHI::Vulkan
             {
                 AddTemporaryResource(instanceDesc.bottomLevel);
             }
-            AddTemporaryResource(instanceBuffer);
-            AddTemporaryResource(scratchBuffer);
+            // インスタンスの表と一時作業領域は枠の輪にあり、枠の Reset まで残る
             m_frameResourceLeases[m_currentFrameIndex].pendingAccelerationStructureBuilds.push_back(
                 {destination, instanceCount});
 
@@ -1865,6 +1851,165 @@ namespace NorvesLib::RHI::Vulkan
         catch (const std::exception& error)
         {
             NORVES_LOG_ERROR("VulkanCommandList", "TLASのBuild/Update記録に失敗しました: %s", error.what());
+            return false;
+        }
+    }
+
+    bool VulkanCommandList::RecordBottomLevelAccelerationStructureBuild(
+        const AccelerationStructureBuildDesc& desc,
+        AccelerationStructureBuildMode mode)
+    {
+        if (desc.type != AccelerationStructureType::BottomLevel || desc.mode != mode ||
+            !IsValidAccelerationStructureBuildDesc(desc, mode))
+        {
+            return false;
+        }
+
+        auto destination = DynamicPointerCast<VulkanAccelerationStructure>(desc.destination);
+        if (!m_device || !destination || destination->m_device.get() != m_device.get() ||
+            destination->GetDesc().type != AccelerationStructureType::BottomLevel)
+        {
+            return false;
+        }
+
+        TSharedPtr<VulkanAccelerationStructure> source;
+        bool rebuildDestination = mode == AccelerationStructureBuildMode::Build;
+        if (mode == AccelerationStructureBuildMode::Update)
+        {
+            source = DynamicPointerCast<VulkanAccelerationStructure>(desc.source);
+            if (!source || source->m_device.get() != m_device.get() ||
+                source->GetDesc().type != AccelerationStructureType::BottomLevel ||
+                GetAccelerationStructureBuildFlags(source->GetDesc()) !=
+                    GetAccelerationStructureBuildFlags(destination->GetDesc()))
+            {
+                return false;
+            }
+
+            if (GetLatestBuiltGeometryShapes(*source).empty())
+            {
+                // 構築の履歴が無い source は Update の条件を確かめられないので、destination の Build に置き換える
+                rebuildDestination = true;
+                source.reset();
+            }
+        }
+
+        if (!m_bIsRecording || m_bInRenderPass)
+        {
+            return false;
+        }
+
+        try
+        {
+            VariableArray<vk::AccelerationStructureGeometryKHR> geometries;
+            VariableArray<vk::AccelerationStructureBuildRangeInfoKHR> buildRanges;
+            VariableArray<VulkanAccelerationStructure::BuiltGeometryShape> geometryShapes;
+            VariableArray<TSharedPtr<VulkanBuffer>> inputBuffers;
+            if (!destination->MakeBottomLevelGeometries(desc, geometries, buildRanges, geometryShapes, &inputBuffers))
+            {
+                return false;
+            }
+
+            // Vulkan の Update は、source を最後に構築したときと幾何の形
+            // （種類・頂点の形式・インデックスの型・最大頂点・三角形の数）が同じときだけ使う。
+            // 形が違えば destination の Build に置き換える。
+            if (source && GetLatestBuiltGeometryShapes(*source) != geometryShapes)
+            {
+                rebuildDestination = true;
+                source.reset();
+            }
+
+            VariableArray<uint32_t> primitiveCounts;
+            primitiveCounts.reserve(buildRanges.size());
+            for (const vk::AccelerationStructureBuildRangeInfoKHR& buildRange : buildRanges)
+            {
+                primitiveCounts.push_back(buildRange.primitiveCount);
+            }
+
+            vk::AccelerationStructureBuildGeometryInfoKHR sizeInfo{};
+            sizeInfo.type = vk::AccelerationStructureTypeKHR::eBottomLevel;
+            sizeInfo.flags = GetAccelerationStructureBuildFlags(destination->GetDesc());
+            sizeInfo.mode = vk::BuildAccelerationStructureModeKHR::eBuild;
+            sizeInfo.geometryCount = static_cast<uint32_t>(geometries.size());
+            sizeInfo.pGeometries = geometries.data();
+            vk::AccelerationStructureBuildSizesInfoKHR buildSizes{};
+            m_device->GetVkDevice().getAccelerationStructureBuildSizesKHR(
+                vk::AccelerationStructureBuildTypeKHR::eDevice,
+                &sizeInfo,
+                primitiveCounts.data(),
+                &buildSizes);
+            // 作ったときの容量に収まらない幾何は記録しない
+            if (buildSizes.accelerationStructureSize == 0 ||
+                buildSizes.accelerationStructureSize > destination->GetSize())
+            {
+                return false;
+            }
+
+            const uint64_t requiredScratchSize = rebuildDestination
+                ? buildSizes.buildScratchSize
+                : buildSizes.updateScratchSize;
+            if (requiredScratchSize == 0)
+            {
+                return false;
+            }
+
+            // 一時作業領域は枠の輪から整列して切り出す
+            AccelerationStructureBufferSlice scratchSlice;
+            if (!AllocateAccelerationStructureScratch(requiredScratchSize, scratchSlice))
+            {
+                return false;
+            }
+
+            vk::AccelerationStructureBuildGeometryInfoKHR buildInfo = sizeInfo;
+            buildInfo.mode = rebuildDestination
+                ? vk::BuildAccelerationStructureModeKHR::eBuild
+                : vk::BuildAccelerationStructureModeKHR::eUpdate;
+            buildInfo.srcAccelerationStructure = !rebuildDestination && source
+                ? source->GetVkAccelerationStructure()
+                : vk::AccelerationStructureKHR{};
+            buildInfo.dstAccelerationStructure = destination->GetVkAccelerationStructure();
+            buildInfo.scratchData.deviceAddress = scratchSlice.deviceAddress;
+            const vk::AccelerationStructureBuildRangeInfoKHR* buildRangeInfo = buildRanges.data();
+
+            AddAccelerationStructureBuildBarrier(m_commandBuffer);
+            // 構築は入力の頂点・インデックスを SHADER_READ で読む。転送・計算・ホストの書き込みの後に読ませる
+            vk::MemoryBarrier inputBarrier{};
+            inputBarrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite | vk::AccessFlagBits::eShaderWrite |
+                                         vk::AccessFlagBits::eHostWrite;
+            inputBarrier.dstAccessMask = vk::AccessFlagBits::eShaderRead |
+                                         vk::AccessFlagBits::eAccelerationStructureReadKHR;
+            m_commandBuffer.pipelineBarrier(
+                vk::PipelineStageFlagBits::eAllCommands | vk::PipelineStageFlagBits::eHost,
+                vk::PipelineStageFlagBits::eAccelerationStructureBuildKHR,
+                {},
+                1,
+                &inputBarrier,
+                0,
+                nullptr,
+                0,
+                nullptr);
+
+            // 構築の先・元と入力のバッファは枠の完了まで保つ。一時作業領域は枠の輪にあり、枠の Reset まで残る
+            AddTemporaryResource(destination);
+            if (source)
+            {
+                AddTemporaryResource(source);
+            }
+            for (const TSharedPtr<VulkanBuffer>& inputBuffer : inputBuffers)
+            {
+                AddTemporaryResource(inputBuffer);
+            }
+            PendingAccelerationStructureBuild pending;
+            pending.destination = destination;
+            pending.geometryShapes = std::move(geometryShapes);
+            m_frameResourceLeases[m_currentFrameIndex].pendingAccelerationStructureBuilds.push_back(std::move(pending));
+
+            m_commandBuffer.buildAccelerationStructuresKHR(1, &buildInfo, &buildRangeInfo);
+            AddAccelerationStructureWriteBarrier(m_commandBuffer);
+            return true;
+        }
+        catch (const std::exception& error)
+        {
+            NORVES_LOG_ERROR("VulkanCommandList", "BLASのBuild/Update記録に失敗しました: %s", error.what());
             return false;
         }
     }
@@ -1885,6 +2030,23 @@ namespace NorvesLib::RHI::Vulkan
         return resource.m_lastBuiltInstanceCount;
     }
 
+    const VariableArray<VulkanAccelerationStructure::BuiltGeometryShape>& VulkanCommandList::GetLatestBuiltGeometryShapes(
+        const VulkanAccelerationStructure& resource) const
+    {
+        // 今の枠の未確定の記録を新しい順に見て、無ければ資源の確定した形を返す（TLAS のインスタンスの数と同じ探し方）
+        const FrameResourceLease& lease = m_frameResourceLeases[m_currentFrameIndex];
+        for (size_t index = lease.pendingAccelerationStructureBuilds.size(); index > 0; --index)
+        {
+            const PendingAccelerationStructureBuild& pending =
+                lease.pendingAccelerationStructureBuilds[index - 1u];
+            if (pending.destination.get() == &resource)
+            {
+                return pending.geometryShapes;
+            }
+        }
+        return resource.m_lastBuiltGeometryShapes;
+    }
+
     void VulkanCommandList::CommitPendingAccelerationStructureBuilds(uint32_t frameSlotIndex)
     {
         if (frameSlotIndex >= MAX_COMMAND_BUFFERS)
@@ -1895,12 +2057,181 @@ namespace NorvesLib::RHI::Vulkan
         FrameResourceLease& lease = m_frameResourceLeases[frameSlotIndex];
         for (const PendingAccelerationStructureBuild& pending : lease.pendingAccelerationStructureBuilds)
         {
-            if (pending.destination)
+            if (!pending.destination)
+            {
+                continue;
+            }
+            // 枠の完了で、記録した構築の結果を資源の確定値にする（BLAS は幾何の形、TLAS はインスタンスの数）
+            if (pending.destination->GetDesc().type == AccelerationStructureType::BottomLevel)
+            {
+                pending.destination->m_lastBuiltGeometryShapes = pending.geometryShapes;
+            }
+            else
             {
                 pending.destination->m_lastBuiltInstanceCount = pending.instanceCount;
             }
         }
         lease.pendingAccelerationStructureBuilds.clear();
+    }
+
+    uint64_t VulkanCommandList::GetAccelerationStructureScratchAlignment()
+    {
+        if (m_accelerationStructureScratchAlignment == 0 && m_device)
+        {
+            vk::PhysicalDeviceAccelerationStructurePropertiesKHR accelerationStructureProperties{};
+            vk::PhysicalDeviceProperties2 physicalDeviceProperties{};
+            physicalDeviceProperties.pNext = &accelerationStructureProperties;
+            m_device->GetVkPhysicalDevice().getProperties2(&physicalDeviceProperties);
+            m_accelerationStructureScratchAlignment = std::max<uint64_t>(
+                accelerationStructureProperties.minAccelerationStructureScratchOffsetAlignment,
+                1u);
+        }
+        return m_accelerationStructureScratchAlignment == 0 ? 1u : m_accelerationStructureScratchAlignment;
+    }
+
+    bool VulkanCommandList::AllocateAccelerationStructureScratch(uint64_t size,
+                                                                 AccelerationStructureBufferSlice& outSlice)
+    {
+        // 一時作業領域は GPU だけが読み書きする。最小 1 MiB から倍々に育てる
+        constexpr uint64_t MinimumScratchCapacity = 1ull << 20;
+        return AllocateFromAccelerationStructureRing(
+            m_frameResourceLeases[m_currentFrameIndex].accelerationStructureScratchRing,
+            size,
+            GetAccelerationStructureScratchAlignment(),
+            MinimumScratchCapacity,
+            false,
+            "VulkanCommandList.AccelerationStructure.ScratchRing",
+            outSlice);
+    }
+
+    bool VulkanCommandList::AllocateAccelerationStructureInstances(const void* data,
+                                                                   uint64_t size,
+                                                                   AccelerationStructureBufferSlice& outSlice)
+    {
+        // インスタンスの表は CPU から書き、構築が読む。Vulkan はインスタンスの配列のアドレスに 16 バイト整列を求める
+        constexpr uint64_t InstanceArrayAlignment = 16u;
+        constexpr uint64_t MinimumInstanceCapacity = 64ull << 10;
+        if (!data)
+        {
+            return false;
+        }
+        if (!AllocateFromAccelerationStructureRing(
+                m_frameResourceLeases[m_currentFrameIndex].accelerationStructureInstanceRing,
+                size,
+                InstanceArrayAlignment,
+                MinimumInstanceCapacity,
+                true,
+                "VulkanCommandList.AccelerationStructure.InstanceRing",
+                outSlice))
+        {
+            return false;
+        }
+        outSlice.buffer->Update(data, size, outSlice.offset);
+        return true;
+    }
+
+    bool VulkanCommandList::AllocateFromAccelerationStructureRing(AccelerationStructureBufferRing& ring,
+                                                                  uint64_t size,
+                                                                  uint64_t alignment,
+                                                                  uint64_t minimumCapacity,
+                                                                  bool bCPUAccessible,
+                                                                  const char* debugName,
+                                                                  AccelerationStructureBufferSlice& outSlice)
+    {
+        constexpr uint64_t MaxValue = std::numeric_limits<uint64_t>::max();
+        outSlice = AccelerationStructureBufferSlice{};
+        if (!m_device || size == 0 || alignment == 0 || size > MaxValue - (alignment - 1u))
+        {
+            return false;
+        }
+
+        // 「バッファの先頭のアドレス + offset」が alignment の倍数になる最小の offset（used 以上）を求める。
+        // 収まらなければ false（あふれも収まらない扱い）
+        auto findAlignedOffset = [alignment, size](const VulkanBuffer& buffer, uint64_t used, uint64_t& outOffset)
+        {
+            const uint64_t baseAddress = buffer.GetDeviceAddress();
+            const uint64_t capacity = buffer.GetSize();
+            if (baseAddress == 0 || used > capacity || baseAddress > MaxValue - used)
+            {
+                return false;
+            }
+            const uint64_t address = baseAddress + used;
+            const uint64_t remainder = address % alignment;
+            const uint64_t padding = remainder == 0 ? 0 : alignment - remainder;
+            if (padding > capacity - used || size > capacity - used - padding)
+            {
+                return false;
+            }
+            outOffset = used + padding;
+            return true;
+        };
+
+        uint64_t offset = 0;
+        if (!ring.buffer || !findAlignedOffset(*ring.buffer, ring.usedBytes, offset))
+        {
+            // 足りないので倍の容量で作り直す。古いバッファは今の枠の記録が使っているかもしれないので、枠の完了まで保つ
+            const uint64_t currentCapacity = ring.buffer ? ring.buffer->GetSize() : 0u;
+            uint64_t capacity = std::max<uint64_t>(minimumCapacity, size + (alignment - 1u));
+            if (currentCapacity <= MaxValue / 2u)
+            {
+                capacity = std::max<uint64_t>(capacity, currentCapacity * 2u);
+            }
+
+            BufferDesc ringDesc;
+            ringDesc.Size = capacity;
+            ringDesc.Usage = ResourceUsage::StorageBuffer | ResourceUsage::BufferDeviceAddress;
+            ringDesc.CPUAccessible = bCPUAccessible;
+            ringDesc.DebugName = debugName;
+            TSharedPtr<VulkanBuffer> newBuffer;
+            {
+                // 飛行中の枠ごとに引く輪の資源なので、守られた資源として見張りに登録する
+                RHI::FrameResourceProtectedCreationScope protectedCreation;
+                newBuffer = bCPUAccessible
+                    ? MakeShared<VulkanBuffer>(
+                          m_device,
+                          ringDesc,
+                          vk::BufferUsageFlagBits::eAccelerationStructureBuildInputReadOnlyKHR)
+                    : MakeShared<VulkanBuffer>(m_device, ringDesc);
+            }
+            if (!newBuffer || !findAlignedOffset(*newBuffer, 0u, offset))
+            {
+                return false;
+            }
+            if (ring.buffer)
+            {
+                AddTemporaryResource(ring.buffer);
+            }
+            ring.buffer = std::move(newBuffer);
+            ring.usedBytes = 0;
+        }
+
+        ring.usedBytes = offset + size;
+        outSlice.buffer = ring.buffer.get();
+        outSlice.offset = offset;
+        outSlice.size = size;
+        outSlice.deviceAddress = ring.buffer->GetDeviceAddress() + offset;
+        return true;
+    }
+
+    void VulkanCommandList::RecycleAccelerationStructureRing(AccelerationStructureBufferRing& ring)
+    {
+        // Reset はその枠の GPU の完了の後に呼ばれるので、先頭から使い直してよい。
+        // 240 回続けて使わなかった輪（RT を切った・大きな構築が終わった後）はバッファを手放す
+        constexpr uint32_t IdleResetsBeforeRelease = 240u;
+        if (ring.usedBytes == 0)
+        {
+            ++ring.idleResets;
+        }
+        else
+        {
+            ring.idleResets = 0;
+        }
+        if (ring.idleResets >= IdleResetsBeforeRelease)
+        {
+            ring.buffer.reset();
+            ring.idleResets = 0;
+        }
+        ring.usedBytes = 0;
     }
 
     void VulkanCommandList::CopyBuffer(BufferPtr src, BufferPtr dst, uint64_t size,
@@ -2685,6 +3016,8 @@ namespace NorvesLib::RHI::Vulkan
         FrameResourceLease& frameResourceLease = m_frameResourceLeases[m_currentFrameIndex];
         frameResourceLease.pendingAccelerationStructureBuilds.clear();
         frameResourceLease.temporaryResources.clear();
+        RecycleAccelerationStructureRing(frameResourceLease.accelerationStructureScratchRing);
+        RecycleAccelerationStructureRing(frameResourceLease.accelerationStructureInstanceRing);
         m_bindingResources.clear();
         m_descriptorSetCache.clear();
         m_activeRenderPass.reset();

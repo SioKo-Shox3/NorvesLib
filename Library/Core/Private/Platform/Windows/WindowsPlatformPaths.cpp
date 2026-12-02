@@ -1,6 +1,8 @@
 ﻿#include "Platform/PlatformPaths.h"
 #include "Container/VariableArray.h"
+#include "Platform/PlatformString.h"
 #include <climits>
+#include <cwchar>
 #include <Windows.h>
 #include <ShlObj.h>
 
@@ -21,35 +23,13 @@ namespace NorvesLib::Core::Platform
                     return false;
                 }
             }
-            const int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), nullptr, 0);
-            if (count <= 0)
-            {
-                return false;
-            }
-            Container::VariableArray<wchar_t> buffer(count);
-            if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), buffer.data(), count) != count)
-            {
-                return false;
-            }
-            out.clear();
-            out.append(buffer.data(), buffer.size());
-            return true;
+            return Utf8ToWide(text, out);
         }
 
         Container::String EncodePath(const wchar_t* path)
         {
-            const int count = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path, -1, nullptr, 0, nullptr, nullptr);
-            if (count <= 0)
-            {
-                return {};
-            }
-            Container::VariableArray<char> buffer(count);
-            if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path, -1, buffer.data(), count, nullptr, nullptr) != count)
-            {
-                return {};
-            }
             Container::String result;
-            result.append(buffer.data(), static_cast<size_t>(count - 1));
+            WideToUtf8(path, std::wcslen(path), result);
             return result;
         }
 

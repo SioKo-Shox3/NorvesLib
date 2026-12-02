@@ -16,6 +16,7 @@
 #include "Core/Public/Logging/LogMacros.h"
 #include "Core/Public/Object/Entity.h"
 #include "Core/Public/Object/World.h"
+#include "Core/Public/Platform/PlatformFile.h"
 #include "Core/Public/Platform/PlatformPaths.h"
 #include "Core/Public/Save/GameStateStore.h"
 #include "Core/Public/Save/SaveService.h"
@@ -47,6 +48,10 @@
 #include "Input/CursorPolicy.h"
 #include "Input/GameHapticsSettings.h"
 #include "Input/GameInputActions.h"
+#if NORVES_BUILD_DEVELOPMENT
+#include "Core/Public/Engine/ApplicationProcessor.h"
+#include "Debug/DebugToolActions.h"
+#endif
 #include "Save/ProgressionSaveBridge.h"
 #include "Save/VegetationSaveBridge.h"
 #include <cerrno>
@@ -55,12 +60,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <limits>
 #include <string>
-#include <system_error>
 #include <utility>
 
 // GameMode関連
@@ -507,13 +508,12 @@ namespace Game
         String ResolveEnvironmentPresetRoot()
         {
             // 作業ディレクトリは実行ファイルのディレクトリなので、資産が無ければリポジトリの根を使う。
-            std::error_code existsError;
-            if (std::filesystem::is_directory("Assets/Data/Environment", existsError) && !existsError)
+            if (Platform::DirectoryExists(String("Assets/Data/Environment")))
             {
                 return {};
             }
 #if defined(NORVES_SOURCE_ASSET_DIR)
-            return String(std::filesystem::path(NORVES_SOURCE_ASSET_DIR).parent_path().string().c_str());
+            return Platform::GetParentPath(String(NORVES_SOURCE_ASSET_DIR));
 #else
             return {};
 #endif
@@ -1144,16 +1144,6 @@ namespace Game
             outValue = nextArgument;
             ++index;
             return true;
-        }
-
-        std::filesystem::path ToFilesystemPath(const String &value)
-        {
-            if (value.empty())
-            {
-                return {};
-            }
-
-            return std::filesystem::path(value.c_str());
         }
 
         String MakeStringFromUtf8Bytes(const std::string &bytes)
@@ -1909,7 +1899,7 @@ namespace Game
             if (args[i] == TEXT("--ai-scent-capture") ||
                 TryStripPrefix(args[i], TEXT("--ai-scent-capture="), scentValue))
             {
-                if (!m_AIScentCapturePath.empty() || !ToFilesystemPath(scentValue).is_absolute())
+                if (!m_AIScentCapturePath.empty() || !Platform::IsAbsolutePath(scentValue))
                 {
                     LOG_ERROR("--ai-scent-capture には PNG の絶対パスを一度だけ指定してください");
                     return false;
@@ -3314,15 +3304,13 @@ namespace Game
 #if defined(NORVES_SOURCE_ASSET_DIR)
                 {
                     // 作業ディレクトリは実行ファイルのディレクトリなので、相対パスで見つからなければリポジトリのルートを基準に探す。
-                    std::error_code existsError;
-                    const std::filesystem::path given(sceneValue.c_str());
-                    if (given.is_relative() && !std::filesystem::exists(given, existsError))
+                    if (!Platform::IsAbsolutePath(sceneValue) && !Platform::PathExists(sceneValue))
                     {
-                        const std::filesystem::path fromRepo =
-                            std::filesystem::path(NORVES_SOURCE_ASSET_DIR).parent_path() / given;
-                        if (std::filesystem::exists(fromRepo, existsError))
+                        const String fromRepo =
+                            Platform::JoinPath(Platform::GetParentPath(String(NORVES_SOURCE_ASSET_DIR)), sceneValue);
+                        if (Platform::PathExists(fromRepo))
                         {
-                            m_CameraScriptPath = String(fromRepo.string().c_str());
+                            m_CameraScriptPath = fromRepo;
                         }
                     }
                 }
@@ -3859,8 +3847,7 @@ namespace Game
             // マニフェストにない項目は Assets/ のばらの元画像を無圧縮で読む。
             const String cookedRoot(NORVES_COOKED_ASSET_DIR);
             const String cookedManifest = cookedRoot + "/manifest.json";
-            std::error_code manifestError;
-            if (std::filesystem::is_regular_file(ToFilesystemPath(cookedManifest), manifestError) && !manifestError)
+            if (Platform::FileExists(cookedManifest))
             {
                 m_TextureAssetRoot = cookedRoot;
                 m_TextureAssetManifestPath = cookedManifest;
@@ -3962,8 +3949,8 @@ namespace Game
             const auto metadata = dot == String::npos ? String{} :
                 m9ComparePngPath.substr(0, dot) + String(TEXT(".aov.json"));
             if (!bM9CompareAov || !bM9CompareDeterministic || m9ComparePngPath.empty() || metadata.empty() ||
-                GetFileAttributes(m9ComparePngPath.c_str()) != INVALID_FILE_ATTRIBUTES ||
-                GetFileAttributes(metadata.c_str()) != INVALID_FILE_ATTRIBUTES)
+                (Platform::FileExists(m9ComparePngPath) || Platform::DirectoryExists(m9ComparePngPath)) ||
+                (Platform::FileExists(metadata) || Platform::DirectoryExists(metadata)))
             {
                 LOG_ERROR("M9 の比較には未使用の --capture-png と --capture-aov・--capture-deterministic が必要です");
                 return false;
@@ -4088,6 +4075,7 @@ namespace Game
         uint64_t captureViewSettleRenderedFrames = Game::Debug::MultiViewCapture::kDefaultViewSettleRenderedFrames;
         bool bCaptureHdr = false;
         bool bCaptureAov = false;
+        NorvesLib::Core::Rendering::AovExportOptions aovExportOptions;
         bool bAtmosphereDump = false;
         bool bCloudDump = false;
         bool bCloudOpacity = false;
@@ -4116,6 +4104,12 @@ namespace Game
             {
                 bCaptureAov = true;
             }
+#if NORVES_BUILD_DEVELOPMENT
+            else if (NorvesLib::Core::Rendering::TryParseAovExportArgument(args[i], aovExportOptions))
+            {
+                // --aov-export= などは --capture-aov と併せた複数視点の撮影で使う（値の誤りは設定の bValid に残る）
+            }
+#endif
             else if (args[i] == TEXT("--map-capture"))
             {
                 LOG_ERROR("--map-capture には = に続けて設定ファイルのパスを指定してください");
@@ -4293,6 +4287,10 @@ namespace Game
             m_MultiViewCapture.SetCaptureHdr(bCaptureHdr);
             m_CameraScriptCapture.SetCaptureHdr(bCaptureHdr);
             m_MultiViewCapture.SetCaptureAov(bCaptureAov);
+            if (bCaptureAov)
+            {
+                m_MultiViewCapture.SetAovExport(aovExportOptions);
+            }
             m_MultiViewCapture.SetCaptureAtmosphere(bAtmosphereDump);
             if (bAtmosphereDump)
             {
@@ -4314,6 +4312,7 @@ namespace Game
 #else
             (void)bCaptureHdr;
             (void)bCaptureAov;
+            (void)aovExportOptions;
 #endif
             LOG_INFO_F("CAPTURE_VIEWS configured views=%zu settled_rendered_frames=%llu view_settle_frames=%llu dir=%s",
                        m_CaptureViewNames.size(), static_cast<unsigned long long>(captureSettledRenderedFrames),
@@ -4683,6 +4682,11 @@ namespace Game
                     LOG_WARNING_F("user入力設定を読めないため既定を使います: %s", error.empty() ? "" : error.c_str());
                 }
             }
+#if NORVES_BUILD_DEVELOPMENT
+            // デバッグの道具のキー（Debug の文脈の割り当て）を、どの文脈が上でも受け取る
+            m_DebugToolInput.Register(*engine, &m_InputSettings.GetConfiguration().Current);
+            m_DebugCameraOverride.SetPreservedToolInput(&m_DebugToolInput);
+#endif
             if (m_InputSettings.GetUserSettings())
             {
                 const auto& load = m_InputSettings.GetUserSettingsLoadResult();
@@ -5054,6 +5058,14 @@ namespace Game
             NorvesLib::Modules::Gui::RegisterImGuiView(&m_EngineStatsImGuiView);
             m_bEngineStatsImGuiViewRegistered = true;
             LOG_INFO("EngineStats ImGui view registered");
+#if NORVES_BUILD_DEVELOPMENT
+            m_DebugVisImGuiView.SetCameraOverride(&m_DebugCameraOverride);
+            NorvesLib::Modules::Gui::RegisterImGuiView(&m_DebugVisImGuiView);
+            m_bDebugVisImGuiViewRegistered = true;
+            // 世界の位置のデバッグの文字は --imgui の起動の間だけ受け付ける（撮影の起動では文字のキューの抑止が止める）
+            NorvesLib::Core::GEngine.GetDebugDraw().GetLabels().SetAccepting(true);
+            LOG_INFO("デバッグ表示の ImGui 画面を登録しました");
+#endif
             m_LevelEditView.SetGameModeController(m_pGameModeStateMachine);
             NorvesLib::Modules::Gui::RegisterImGuiView(&m_LevelEditView);
             m_bLevelEditViewRegistered = true;
@@ -5104,57 +5116,44 @@ namespace Game
             return false;
         }
 
-        const std::filesystem::path rootPath = ToFilesystemPath(m_TextureAssetRoot);
-        const std::filesystem::path manifestPath = ToFilesystemPath(m_TextureAssetManifestPath);
-
-        std::error_code errorCode;
-        if (!std::filesystem::exists(rootPath, errorCode) || errorCode)
+        if (!Platform::PathExists(m_TextureAssetRoot))
         {
             LOG_ERROR("Asset runtime snapshot reload failed: root does not exist path=\"%s\"",
                       m_TextureAssetRoot.c_str());
             return false;
         }
 
-        errorCode = {};
-        if (!std::filesystem::is_directory(rootPath, errorCode) || errorCode)
+        if (!Platform::DirectoryExists(m_TextureAssetRoot))
         {
             LOG_ERROR("Asset runtime snapshot reload failed: root is not a directory path=\"%s\"",
                       m_TextureAssetRoot.c_str());
             return false;
         }
 
-        errorCode = {};
-        if (!std::filesystem::exists(manifestPath, errorCode) || errorCode)
+        if (!Platform::PathExists(m_TextureAssetManifestPath))
         {
             LOG_ERROR("Asset runtime snapshot reload failed: manifest does not exist path=\"%s\"",
                       m_TextureAssetManifestPath.c_str());
             return false;
         }
 
-        errorCode = {};
-        if (!std::filesystem::is_regular_file(manifestPath, errorCode) || errorCode)
+        if (!Platform::FileExists(m_TextureAssetManifestPath))
         {
             LOG_ERROR("Asset runtime snapshot reload failed: manifest is not a regular file path=\"%s\"",
                       m_TextureAssetManifestPath.c_str());
             return false;
         }
 
-        std::ifstream manifestInput(manifestPath, std::ios::binary);
-        if (!manifestInput.is_open())
+        VariableArray<uint8_t> bytes;
+        if (!Platform::ReadFileBytes(m_TextureAssetManifestPath, bytes).bSuccess)
         {
             LOG_ERROR("Asset runtime snapshot reload failed: manifest read failed path=\"%s\"",
                       m_TextureAssetManifestPath.c_str());
             return false;
         }
 
-        const std::string manifestBytes((std::istreambuf_iterator<char>(manifestInput)),
-                                        std::istreambuf_iterator<char>());
-        if (!manifestInput.eof() && manifestInput.fail())
-        {
-            LOG_ERROR("Asset runtime snapshot reload failed: manifest read failed path=\"%s\"",
-                      m_TextureAssetManifestPath.c_str());
-            return false;
-        }
+        const std::string manifestBytes(bytes.empty() ? "" : reinterpret_cast<const char*>(bytes.data()),
+                                        bytes.size());
 
         const String manifestText = MakeStringFromUtf8Bytes(manifestBytes);
         auto candidate = MakeShared<Asset::AssetSystem>(AnsiString(m_TextureAssetRoot.c_str()));
@@ -5479,8 +5478,48 @@ namespace Game
 #endif
     }
 
+#if NORVES_BUILD_DEVELOPMENT
+    void GameApplicationHandler::UpdateDebugTools(float deltaTime)
+    {
+        auto* engine = NorvesLib::Core::Engine::GEngine;
+        if (engine == nullptr)
+        {
+            return;
+        }
+        m_DebugToolInput.Update();
+
+        // 最上位の入力の文脈に関わらず、DebugToolInput に届いたアクション全体の押下を毎フレーム読み取る。
+        const auto& mapper = engine->GetInputMapper();
+        using ETool = Game::Debug::DebugToolInput::ETool;
+        const bool bPausePressed = m_DebugToolInput.ConsumePressed(ETool::Pause) && mapper.IsFocused();
+        const bool bStepPressed = m_DebugToolInput.ConsumePressed(ETool::Step) && mapper.IsFocused();
+        const bool bFreeCameraPressed = m_DebugToolInput.ConsumePressed(ETool::FreeCamera) && mapper.IsFocused();
+
+        NorvesLib::Core::Engine::ApplicationProcessor& processor =
+            NorvesLib::Core::Engine::ApplicationProcessor::GetInstance();
+        if (bPausePressed)
+        {
+            processor.SetSimulationStepPaused(!processor.IsSimulationStepPaused());
+            LOG_INFO("シミュレーションのデバッグのポーズ: %s", processor.IsSimulationStepPaused() ? "止めた" : "再開した");
+        }
+        if (bStepPressed && processor.IsSimulationStepPaused())
+        {
+            (void)processor.RequestSimulationSteps(1);
+        }
+        if (bFreeCameraPressed)
+        {
+            m_DebugCameraOverride.Toggle();
+        }
+        m_DebugCameraOverride.Update(deltaTime);
+    }
+#endif
+
     void GameApplicationHandler::OnUpdate(float deltaTime)
     {
+#if NORVES_BUILD_DEVELOPMENT
+        // デバッグの道具。シネマティックの監督が主カメラの書き込みを控える前に、フリーカメラの上書きを済ませる
+        UpdateDebugTools(deltaTime);
+#endif
         m_CameraLateUpdateSlot->Reset();
         // ゲームの更新前に主カメラを控え、外部からの書き込みを検知する。
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
@@ -5626,6 +5665,10 @@ namespace Game
 
     void GameApplicationHandler::OnPreRender()
     {
+#if NORVES_BUILD_DEVELOPMENT
+        // フリーカメラの上書きは、撮影の部品が主カメラを置く処理より前に書く（撮影の置いたカメラを上書きしない）
+        m_DebugCameraOverride.OnPreRender();
+#endif
         if (m_SequenceFrameCapture.IsEnabled() && NorvesLib::Core::Engine::GEngine)
         {
             m_SequenceFrameCapture.OnPreRender(NorvesLib::Core::Engine::GEngine->GetRenderWorld());
@@ -5844,6 +5887,11 @@ namespace Game
         m_pGameModeStateMachine = nullptr;
         m_M6ScriptSmokeController.Shutdown();
         LOG_INFO("GameApplicationHandler::OnPreShutdown()");
+#if NORVES_BUILD_DEVELOPMENT
+        // フリーカメラとデバッグの道具のキーの入力の登録を、入力のルーターより先に外す
+        m_DebugCameraOverride.Shutdown();
+        m_DebugToolInput.Unregister();
+#endif
 
 #if defined(NORVES_ENABLE_IMGUI)
         if (m_bEngineStatsImGuiViewRegistered)
@@ -5853,6 +5901,15 @@ namespace Game
             m_bEngineStatsImGuiViewRegistered = false;
         }
         m_EngineStatsImGuiView.ClearRenderingCoordinator();
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_bDebugVisImGuiViewRegistered)
+        {
+            NorvesLib::Modules::Gui::UnregisterImGuiView(&m_DebugVisImGuiView);
+            m_bDebugVisImGuiViewRegistered = false;
+            NorvesLib::Core::GEngine.GetDebugDraw().GetLabels().SetAccepting(false);
+        }
+        m_DebugVisImGuiView.SetCameraOverride(nullptr);
+#endif
         if (m_bLevelEditViewRegistered)
         {
             NorvesLib::Modules::Gui::UnregisterImGuiView(&m_LevelEditView);
@@ -6068,8 +6125,9 @@ namespace Game
             if (!m_SceneReportPath.empty())
             {
                 const String reportBody = String("scene=") + Scenes::kLauncherSceneId + "\n" + sceneReport;
-                std::ofstream reportOutput(m_SceneReportPath.c_str(), std::ios::binary | std::ios::trunc);
-                if (!reportOutput.write(reportBody.c_str(), static_cast<std::streamsize>(reportBody.size())))
+                const Span<const uint8_t> reportBytes(
+                    reinterpret_cast<const uint8_t*>(reportBody.c_str()), reportBody.size());
+                if (!Platform::WriteFileAtomic(m_SceneReportPath, reportBytes, false).bSuccess)
                 {
                     LOG_ERROR_F("SCENE_REPORT_WRITE_FAILED path=%s", m_SceneReportPath.c_str());
                     return false;
@@ -6156,14 +6214,13 @@ namespace Game
 
         for (std::size_t index = 0; index < scene->RequiredAssetCount; ++index)
         {
-            std::error_code existsError;
             const char *assetPath = scene->RequiredAssets[index];
-            std::filesystem::path resolvedPath(assetPath);
+            String resolvedPath(assetPath);
 #if defined(NORVES_SOURCE_ASSET_DIR)
             // 作業ディレクトリは実行ファイルのディレクトリなので、リポジトリの Assets を基準に探す。
-            resolvedPath = std::filesystem::path(NORVES_SOURCE_ASSET_DIR).parent_path() / resolvedPath;
+            resolvedPath = Platform::JoinPath(Platform::GetParentPath(String(NORVES_SOURCE_ASSET_DIR)), resolvedPath);
 #endif
-            if (!std::filesystem::exists(resolvedPath, existsError) || existsError)
+            if (!Platform::PathExists(resolvedPath))
             {
                 LOG_WARNING_F("SCENE_ASSET_MISSING scene=%s path=%s", scene->Id, assetPath);
                 sceneReport += String("missing_asset=") + assetPath + "\n";
@@ -6173,8 +6230,9 @@ namespace Game
         if (!m_SceneReportPath.empty())
         {
             const String reportBody = String("scene=") + scene->Id + "\n" + sceneReport;
-            std::ofstream reportOutput(m_SceneReportPath.c_str(), std::ios::binary | std::ios::trunc);
-            if (!reportOutput.write(reportBody.c_str(), static_cast<std::streamsize>(reportBody.size())))
+            const Span<const uint8_t> reportBytes(
+                reinterpret_cast<const uint8_t*>(reportBody.c_str()), reportBody.size());
+            if (!Platform::WriteFileAtomic(m_SceneReportPath, reportBytes, false).bSuccess)
             {
                 LOG_ERROR_F("SCENE_REPORT_WRITE_FAILED path=%s", m_SceneReportPath.c_str());
                 return false;
