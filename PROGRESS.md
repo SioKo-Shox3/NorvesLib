@@ -14888,3 +14888,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: CombatSlice のシーンで、関節に束縛しない hurtbox の箱（回転した Entity に付けたもの）の DebugDraw が、体の見た目の向きと一致するか。剣の hitbox は今は頭の関節に束縛しているので、この変更で向きは変わらない。
 - Next: なし（この項目の範囲は終わり）。
 - Notes: 要起票: `Math::Transform::TransformPoint` と Entity の親子の合成 `ComposeTransform`（`Entity.cpp:47`。位置 `parent.rotation * local.position`、回転 `parent.rotation * local.rotation`）は点を R(q) で回すが、描画の `CreateWorldRowVector`（`MatrixUtils.h:714`。上 3x3 に R(q) を置き p*M で使う）は R(q)ᵀ で回す。このため、0 でない回転を持つ親の Entity の子は、親のメッシュの見た目の向きと逆向きにずれた位置・向きで描かれ、`EncounterService.cpp:364`・`InteractionService.cpp:420/448` のセンサーのオフセット（`GetWorldTransform().TransformPoint(Offset)`）も描画と逆向きに回る（例: Y 軸 90° の親の子の局所位置 (1,0,0) は合成で (0,0,-1)、親のメッシュの同じ局所点は描画で (0,0,1)）。
+
+## G8-GR17-SLICE-CHECK-P1（2026-12-03、run 20261202-230237 の反復 2、完了）
+- Done: 反復 1 の verify の再実行が `ForwardPass.cpp` の C1060（コンパイラのヒープ不足）で落ちた件を確かめた。ほかの実行枠のビルドが同時に走ってメモリが尽きたためで（cl.exe 21 本・空きの物理メモリ約 1 GB、MSBuild 自体も OutOfMemoryException）、変更とは関係しない。コードは変えていない。
+- 確かめ: この実行枠で `cmake --build build --config Debug -- /m:1` を回し直した。混み合いの間は C1060 で 3 回止まったが（毎回別のファイル、変えた Gameplay は 1 回目の続きで通過）、4 回目が EXIT=0・エラー 0 で Core・NorvesModule_Gameplay・Game.exe まで通った（`.harness/runs/20261202-230237/aux-G8-GR17-SLICE-CHECK-P1-rebuild4.txt`）。verify の `--target PhysicsDynamicsTest` は試験の削除でターゲットが無く MSB1009 になるので、決まりどおり試験のターゲットを外した全体のビルドを証拠にした。`Combat*` の ctest は試験が無く回していない。
+- Next: なし（この項目の範囲は終わり）。
