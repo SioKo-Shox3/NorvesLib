@@ -78,7 +78,8 @@ namespace Game::Debug
 
         bool IsSessionEnabled() const;
 
-        /// セッションの最初の撮影要求から、シミュレーションを止めておくか
+        /// セッションの最初の撮影要求から完了または失敗まで、シミュレーションを止めておくか。
+        /// 視点の切り替え依頼は、凍結中も GameApplicationHandler が GameMode を dt = 0 で更新して処理する。
         bool IsFreezingSimulation() const;
 
         bool IsEnabled() const { return !m_ViewNames.empty() || IsSessionEnabled(); }
