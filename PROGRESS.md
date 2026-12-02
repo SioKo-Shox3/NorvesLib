@@ -14557,3 +14557,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 前の記録と同じ(草原を置いたシーンに出入りし、REGISTERED と UNREGISTERED が 1 回ずつ出て、両者の path がそろうこと)。
 - Notes: メンバを足すため `Library/Core/Public/Component/GrassFieldComponent.h` を `paths:` の外で 2 行触った(同じクラスの private のメンバ 1 つとそのコメントだけ。保存するプロパティは変えていない)。
 - U1 object_id の書き出し（引数・RGBA8 の PNG・aov.json の物の表と名前）と、表を運ぶ欄: 着地(直し 1 回)
+- U2 物の ID の表と、可視バッファの記録から画素の ID を引く撮影専用のパス: 着地(直し 1 回)
