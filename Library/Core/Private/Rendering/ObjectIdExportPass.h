@@ -19,6 +19,7 @@ namespace NorvesLib::Core::Rendering::RenderGraphResourceNames
 
 namespace NorvesLib::Core::Rendering
 {
+    struct FrameUploadAllocation;
     class MegaGeometryPass;
     class SkinningComputePass;
     class VisibilityRasterPass;
@@ -45,7 +46,7 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<uint64_t> m_ObjectIds;
     };
 
-    /** @brief 可視バッファの記録から撮影用の連番を R32F へ書く。 */
+    /** @brief 可視バッファの解決と不透明メッシュの深度一致による再描画で、撮影用の連番を R32F へ書く。 */
     class ObjectIdExportPass final : public IViewPass, public IRenderGraphPass
     {
     public:
@@ -70,6 +71,13 @@ namespace NorvesLib::Core::Rendering
     private:
         Container::VariableArray<uint32_t> BuildLookup(const ViewRenderContext& context);
 
+        /** @brief 深度形式に合う再描画用パイプラインとフレームバッファを準備する。 */
+        RHI::FramebufferPtr PrepareRedrawFramebuffer(ViewRenderContext& context,
+                                                     const RHI::TexturePtr& color, const RHI::TexturePtr& depth);
+        /** @brief 深度と照合するメッシュ描画を積む。描画を積んだときに true を返す。 */
+        bool EnqueueRedraw(ViewRenderContext& context, const RHI::FramebufferPtr& framebuffer,
+                           const FrameUploadAllocation& lookup);
+
         const VisibilityRasterPass* m_RasterPass = nullptr;
         const MegaGeometryPass* m_MegaGeometryPass = nullptr;
         const SkinningComputePass* m_SkinningComputePass = nullptr;
@@ -80,6 +88,19 @@ namespace NorvesLib::Core::Rendering
         RHI::DescriptorSetLayoutPtr m_DescriptorSetLayout;
         RGTextureHandle m_OutputHandle;
         RGTextureHandle m_VisibilityHandle;
+
+        /** @brief 深度を読み、解決済みの ID を保持して再描画するレンダーパス。 */
+        RHI::RenderPassPtr m_RedrawRenderPass;
+        /** @brief 添付の深度形式に対応する再描画用パイプライン。 */
+        RHI::PipelinePtr m_RedrawPipeline;
+        /** @brief GBuffer と頂点位置の計算を共有する再描画用シェーダー。 */
+        RHI::ShaderPtr m_RedrawVertexShader;
+        /** @brief インスタンスの連番を出力する再描画用シェーダー。 */
+        RHI::ShaderPtr m_RedrawPixelShader;
+        /** @brief 材質の定数、インスタンス表、風の定数、連番表を結ぶレイアウト。 */
+        RHI::DescriptorSetLayoutPtr m_RedrawDescriptorSetLayout;
+        /** @brief 当該フレームの GBuffer の読み取り専用深度添付。 */
+        RGTextureHandle m_DepthHandle;
 
         ObjectIdTable m_Table;
         uint64_t m_TableFrameNumber = UINT64_MAX;
