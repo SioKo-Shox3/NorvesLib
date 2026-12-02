@@ -1,4 +1,4 @@
-﻿// グレーと RGB の 16bit・8bit の PNG を、行のフィルタ 0・stb の zlib・自前の CRC32 で作り、一時ファイルから置き換えて書く。
+﻿// グレー・RGB・RGBA の 16bit・8bit の PNG を、行のフィルタ 0・stb の zlib・自前の CRC32 で作り、一時ファイルから置き換えて書く。
 #include "Rendering/PngWriter16.h"
 
 #include "Logging/LogMacros.h"
@@ -86,19 +86,33 @@ namespace NorvesLib::Core::Rendering
                              const void* samples, size_t sampleCount, Container::VariableArray<uint8_t>& outPng)
         {
             outPng.clear();
-            const uint32_t channels = colorType == PngColorType::Rgb ? 3u : 1u;
-            const uint64_t expectedSamples = static_cast<uint64_t>(width) * height * channels;
+            uint32_t channels = 0u;
+            uint8_t pngColorType = 0u;
+            switch (colorType)
+            {
+            case PngColorType::Gray:
+                channels = 1u;
+                break;
+            case PngColorType::Rgb:
+                channels = 3u;
+                pngColorType = 2u;
+                break;
+            case PngColorType::Rgba:
+                channels = 4u;
+                pngColorType = 6u;
+                break;
+            }
             const uint64_t rowBytes = static_cast<uint64_t>(width) * channels * bytesPerSample + 1u;
-            const uint64_t rawBytes = rowBytes * height;
             if (width == 0u || height == 0u || width > INT32_MAX || height > INT32_MAX || !samples ||
-                (colorType != PngColorType::Gray && colorType != PngColorType::Rgb) ||
-                expectedSamples != sampleCount ||
-                rawBytes > static_cast<uint64_t>(std::numeric_limits<int>::max()))
+                channels == 0u ||
+                rowBytes > static_cast<uint64_t>(std::numeric_limits<int>::max()) / height ||
+                static_cast<uint64_t>(width) * height * channels != sampleCount)
             {
                 NORVES_LOG_ERROR("PngWriter16", "PNGの書き出し条件が無効です");
                 return false;
             }
 
+            const uint64_t rawBytes = rowBytes * height;
             Container::VariableArray<uint8_t> raw(static_cast<size_t>(rawBytes));
             const size_t samplesPerRow = static_cast<size_t>(width) * channels;
             for (uint32_t y = 0u; y < height; ++y)
@@ -146,7 +160,7 @@ namespace NorvesLib::Core::Rendering
             ihdr[6] = static_cast<uint8_t>(height >> 8u);
             ihdr[7] = static_cast<uint8_t>(height);
             ihdr[8] = static_cast<uint8_t>(bytesPerSample * 8u);
-            ihdr[9] = static_cast<uint8_t>(colorType == PngColorType::Rgb ? 2u : 0u);
+            ihdr[9] = pngColorType;
             ihdr[10] = 0u; // 圧縮: deflate
             ihdr[11] = 0u; // フィルタの方式: 適応フィルタ（各行はフィルタ 0）
             ihdr[12] = 0u; // インターレース無し
