@@ -20,6 +20,7 @@ namespace NorvesLib::Core::Rendering::RenderGraphResourceNames
 namespace NorvesLib::Core::Rendering
 {
     struct FrameUploadAllocation;
+    class GBufferProgramRegistry;
     class MegaGeometryPass;
     class SkinningComputePass;
     class VisibilityRasterPass;
@@ -46,7 +47,7 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<uint64_t> m_ObjectIds;
     };
 
-    /** @brief 可視バッファの解決と不透明メッシュの深度一致による再描画で、撮影用の連番を R32F へ書く。 */
+    /** @brief 可視バッファの解決と、不透明な静的メッシュ・スキンメッシュの深度一致による再描画で撮影用 ID を R32F へ書く。 */
     class ObjectIdExportPass final : public IViewPass, public IRenderGraphPass
     {
     public:
@@ -73,10 +74,12 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief 深度形式に合う再描画用パイプラインとフレームバッファを準備する。 */
         RHI::FramebufferPtr PrepareRedrawFramebuffer(ViewRenderContext& context,
-                                                     const RHI::TexturePtr& color, const RHI::TexturePtr& depth);
-        /** @brief 深度と照合するメッシュ描画を積む。描画を積んだときに true を返す。 */
+                                                     const RHI::TexturePtr& color, const RHI::TexturePtr& depth,
+                                                     bool bRedrawMesh, bool bRedrawSkinned);
+        /** @brief 深度と照合する静的メッシュとスキンメッシュの描画を積む。 */
         bool EnqueueRedraw(ViewRenderContext& context, const RHI::FramebufferPtr& framebuffer,
-                           const FrameUploadAllocation& lookup);
+                           const FrameUploadAllocation& lookup, const GBufferProgramRegistry* programs,
+                           bool bRedrawMesh, bool bRedrawSkinned);
 
         const VisibilityRasterPass* m_RasterPass = nullptr;
         const MegaGeometryPass* m_MegaGeometryPass = nullptr;
@@ -91,7 +94,7 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief 深度を読み、解決済みの ID を保持して再描画するレンダーパス。 */
         RHI::RenderPassPtr m_RedrawRenderPass;
-        /** @brief 添付の深度形式に対応する再描画用パイプライン。 */
+        /** @brief 添付の深度形式に対応する静的メッシュの再描画用パイプライン。 */
         RHI::PipelinePtr m_RedrawPipeline;
         /** @brief GBuffer と頂点位置の計算を共有する再描画用シェーダー。 */
         RHI::ShaderPtr m_RedrawVertexShader;
@@ -99,6 +102,14 @@ namespace NorvesLib::Core::Rendering
         RHI::ShaderPtr m_RedrawPixelShader;
         /** @brief 材質の定数、インスタンス表、風の定数、連番表を結ぶレイアウト。 */
         RHI::DescriptorSetLayoutPtr m_RedrawDescriptorSetLayout;
+        /** @brief 同じ深度添付に対してスキンメッシュを再描画するパイプライン。 */
+        RHI::PipelinePtr m_SkinnedRedrawPipeline;
+        /** @brief GBuffer と頂点処理を共有するスキンメッシュの頂点シェーダー。 */
+        RHI::ShaderPtr m_SkinnedRedrawVertexShader;
+        /** @brief 描画ごとの定数から ID を出力するフラグメントシェーダー。 */
+        RHI::ShaderPtr m_SkinnedRedrawPixelShader;
+        /** @brief 頂点の定数、スキンのパレットと頂点、風の定数、描画の ID を結ぶレイアウト。 */
+        RHI::DescriptorSetLayoutPtr m_SkinnedRedrawDescriptorSetLayout;
         /** @brief 当該フレームの GBuffer の読み取り専用深度添付。 */
         RGTextureHandle m_DepthHandle;
 
