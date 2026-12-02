@@ -14634,3 +14634,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 ウォームアップは n フレーム描き切ったときだけ成功にし、作成の数えの基準を最初の可視フレームの提示の後にする: 着地(直し 0 回)
 - U8 スワップチェーンに画面に出さないフレーム(BeginOffscreenFrame / EndOffscreenFrame)を足す: 着地(直し 0 回)
 - U7 ウォームアップのパケットを主ビューの差分・写しから切り離し、箱 1 個と 2 灯だけを描く: 着地(直し 0 回)
+- U9 ウォームアップの RenderFrame を画面に出さないフレームで回し、バックバッファ・提示用のフレームバッファ・黒クリアに触らない: 着地(直し 0 回)

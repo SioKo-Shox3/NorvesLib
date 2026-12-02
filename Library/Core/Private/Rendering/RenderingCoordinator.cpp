@@ -588,7 +588,8 @@ namespace NorvesLib::Core::Rendering
         // このフレームで記録を終えたリストを、仕事の番号の順に 1 回で提出する（同じ提出番号・完了の通知・中止を全リストへ配る）。
         // 0 番（m_CommandList）は必ず含める。
         RHI::SwapChainEndFrameResult SubmitJobCommandLists(RHI::ISwapChain& swapChain,
-                                                           const JobCommandLists& commandLists)
+                                                           const JobCommandLists& commandLists,
+                                                           bool bOffscreen)
         {
             Container::VariableArray<RHI::CommandListPtr> frameCommandLists;
             frameCommandLists.reserve(commandLists.size());
@@ -600,7 +601,9 @@ namespace NorvesLib::Core::Rendering
                     frameCommandLists.push_back(commandLists[jobIndex]);
                 }
             }
-            return swapChain.EndFrame(frameCommandLists.data(), static_cast<uint32_t>(frameCommandLists.size()));
+            const uint32_t commandListCount = static_cast<uint32_t>(frameCommandLists.size());
+            return bOffscreen ? swapChain.EndOffscreenFrame(frameCommandLists.data(), commandListCount)
+                              : swapChain.EndFrame(frameCommandLists.data(), commandListCount);
         }
 
         // 1 フレームで区間ごとの記録に渡すリストの上限（0 番を除く）。超えた分のパスは最後のリストへ Serial で記録される
@@ -6208,58 +6211,36 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
-        const uint32_t presentationBufferCount = swapChain->GetBufferCount();
-        const bool bPresentationResourcesMatchSwapChain =
-            m_bSwapChainFramebuffersReady &&
-            m_SwapChainFramebuffers.size() == presentationBufferCount &&
-            m_PresentationLoadFramebuffers.size() == presentationBufferCount &&
-            m_GraphPresentationClearFramebuffers.size() == presentationBufferCount &&
-            m_GraphPresentationLoadFramebuffers.size() == presentationBufferCount;
-        if (!bPresentationResourcesMatchSwapChain && !RecreateSwapChainPresentationResources())
+        if (!m_bWarmupFrameInProgress)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator",
-                             "Swapchain presentation resources are not ready before acquire");
-            publishIncompleteStats();
-            return;
-        }
-
-        RHI::RenderPassPtr warmupClearPass;
-        Container::VariableArray<RHI::FramebufferPtr> warmupClearFramebuffers;
-        if (m_bWarmupFrameInProgress)
-        {
-            // 画像を取得する前に、黒クリア用の資源をそろえる。
-            RHI::AttachmentDesc colorAttachment;
-            colorAttachment.format = swapChain->GetFormat();
-            RHI::RenderPassDesc clearPassDesc;
-            clearPassDesc.colorAttachments.push_back(colorAttachment);
-            warmupClearPass = m_Device->CreateRenderPass(clearPassDesc);
-            if (!warmupClearPass)
+            const uint32_t presentationBufferCount = swapChain->GetBufferCount();
+            const bool bPresentationResourcesMatchSwapChain =
+                m_bSwapChainFramebuffersReady &&
+                m_SwapChainFramebuffers.size() == presentationBufferCount &&
+                m_PresentationLoadFramebuffers.size() == presentationBufferCount &&
+                m_GraphPresentationClearFramebuffers.size() == presentationBufferCount &&
+                m_GraphPresentationLoadFramebuffers.size() == presentationBufferCount;
+            if (!bPresentationResourcesMatchSwapChain && !RecreateSwapChainPresentationResources())
             {
-                throw std::runtime_error("ウォームアップの黒クリア用レンダーパスを作成できませんでした");
-            }
-
-            RHI::FramebufferDesc clearFramebufferDesc;
-            clearFramebufferDesc.renderPass = warmupClearPass;
-            clearFramebufferDesc.width = swapChain->GetWidth();
-            clearFramebufferDesc.height = swapChain->GetHeight();
-            clearFramebufferDesc.colorTargets.resize(1u);
-            for (uint32_t index = 0; index < presentationBufferCount; ++index)
-            {
-                clearFramebufferDesc.colorTargets[0] = swapChain->GetBackBuffer(index);
-                auto framebuffer = m_Device->CreateFramebuffer(clearFramebufferDesc);
-                if (!framebuffer)
-                {
-                    throw std::runtime_error("ウォームアップの黒クリア用フレームバッファを作成できませんでした");
-                }
-                warmupClearFramebuffers.push_back(std::move(framebuffer));
+                NORVES_LOG_ERROR("RenderingCoordinator",
+                                 "Swapchain presentation resources are not ready before acquire");
+                publishIncompleteStats();
+                return;
             }
         }
 
-        // swapchain acquire（旧BeginFrame経路から移動）
+        // ウォームアップは描画用スロットだけを待ち、提示用の画像は取得しない。
         // RenderThreadまたはSTインライン経路でここを呼ぶ。
         // 前のフレームの完了待ちと画像の取得は、スワップチェーンが RT.WaitFrameFence・RT.AcquireImage として取る。
         frameScopes.End();
-        const RHI::SwapChainBeginFrameStatus beginFrameStatus = m_Screen.BeginFrame();
+        if (m_bWarmupFrameInProgress)
+        {
+            // Screen::BeginFrame と同じく、描画前にビュー間の共有リソースを更新する。
+            m_Screen.GetSharedResourceRegistry().BeginFrame();
+        }
+        const RHI::SwapChainBeginFrameStatus beginFrameStatus = m_bWarmupFrameInProgress
+            ? swapChain->BeginOffscreenFrame()
+            : m_Screen.BeginFrame();
         frameScopes.Begin("RT.PrepareFrame");
         if (beginFrameStatus == RHI::SwapChainBeginFrameStatus::Fatal)
         {
@@ -6330,12 +6311,14 @@ namespace NorvesLib::Core::Rendering
         {
             captureHelper->PublishCompletedFrameSlot(frameIndex);
         }
-        uint32_t imageIndex = swapChain->GetCurrentBackBufferIndex();
+        // 画像を取得した通常のフレームでだけ、この添え字を使う。
+        const uint32_t imageIndex = m_bWarmupFrameInProgress ? UINT32_MAX : swapChain->GetCurrentBackBufferIndex();
 
-        if (imageIndex >= m_SwapChainFramebuffers.size() ||
-            imageIndex >= m_PresentationLoadFramebuffers.size() ||
-            imageIndex >= m_GraphPresentationClearFramebuffers.size() ||
-            imageIndex >= m_GraphPresentationLoadFramebuffers.size())
+        if (!m_bWarmupFrameInProgress &&
+            (imageIndex >= m_SwapChainFramebuffers.size() ||
+             imageIndex >= m_PresentationLoadFramebuffers.size() ||
+             imageIndex >= m_GraphPresentationClearFramebuffers.size() ||
+             imageIndex >= m_GraphPresentationLoadFramebuffers.size()))
         {
             NORVES_LOG_ERROR("RenderingCoordinator",
                              "Swapchain framebuffer index out of range: image=%u framebufferCount=%zu loadFramebufferCount=%zu graphClearFramebufferCount=%zu graphLoadFramebufferCount=%zu",
@@ -6349,7 +6332,8 @@ namespace NorvesLib::Core::Rendering
             ScopedJobCommandListsAbort jobCommandListsAbort(m_JobCommandLists);
             PublishCompletedGPUTimestampResults();
             m_CommandList->End();
-            const RHI::SwapChainEndFrameResult endFrameResult = SubmitJobCommandLists(*swapChain, m_JobCommandLists);
+            const RHI::SwapChainEndFrameResult endFrameResult =
+                SubmitJobCommandLists(*swapChain, m_JobCommandLists, false);
             // 提出できたら通し番号を持ち主に結び付け、できなければ中止として次の開始で回収する
             m_FrameResourceOwners.CommitSubmitted(endFrameResult.SubmissionSerial);
             if (m_RenderResources)
@@ -6575,7 +6559,10 @@ namespace NorvesLib::Core::Rendering
         viewContext.TransientPool = &m_TransientPool;
         viewContext.SharedResources = &m_Screen.GetSharedResourceRegistry();
         viewContext.CurrentRenderPass = m_RenderPass.get();
-        viewContext.CurrentFramebuffer = m_SwapChainFramebuffers[imageIndex].get();
+        if (!m_bWarmupFrameInProgress)
+        {
+            viewContext.CurrentFramebuffer = m_SwapChainFramebuffers[imageIndex].get();
+        }
         viewContext.bRenderPassActive = false; // Deferredパスは独自のレンダーパスを使用
         viewContext.FrameIndex = frameIndex;
         viewContext.FrameNumber = packet->FrameNumber;
@@ -6703,8 +6690,11 @@ namespace NorvesLib::Core::Rendering
         presentationRequest.CommandList = m_CommandList.get();
         presentationRequest.ClearRenderPass = m_RenderPass;
         presentationRequest.LoadRenderPass = m_PresentationLoadRenderPass;
-        presentationRequest.ClearFramebuffer = m_SwapChainFramebuffers[imageIndex];
-        presentationRequest.LoadFramebuffer = m_PresentationLoadFramebuffers[imageIndex];
+        if (!m_bWarmupFrameInProgress)
+        {
+            presentationRequest.ClearFramebuffer = m_SwapChainFramebuffers[imageIndex];
+            presentationRequest.LoadFramebuffer = m_PresentationLoadFramebuffers[imageIndex];
+        }
         presentationRequest.BlitPipeline = m_BlitPipeline;
         presentationRequest.BlitDescriptorSet = SelectFrameDescriptorSet(m_BlitDescriptorSets, frameIndex);
         presentationRequest.BlitSampler = m_BlitSampler;
@@ -6719,14 +6709,17 @@ namespace NorvesLib::Core::Rendering
         deferredLegacyRequest.BlitSampler.reset();
 
         PresentationPassRequest graphPresentationRequest;
-        graphPresentationRequest.BackBufferTexture = swapChain->GetBackBuffer(imageIndex);
-        graphPresentationRequest.ClearRenderPass = m_GraphPresentationClearRenderPass;
-        graphPresentationRequest.LoadRenderPass = m_GraphPresentationLoadRenderPass;
-        graphPresentationRequest.ClearFramebuffer = m_GraphPresentationClearFramebuffers[imageIndex];
-        graphPresentationRequest.LoadFramebuffer = m_GraphPresentationLoadFramebuffers[imageIndex];
-        graphPresentationRequest.BlitPipeline = m_BlitPipeline;
-        graphPresentationRequest.BlitDescriptorSet = presentationRequest.BlitDescriptorSet;
-        graphPresentationRequest.BlitSampler = m_BlitSampler;
+        if (!m_bWarmupFrameInProgress)
+        {
+            graphPresentationRequest.BackBufferTexture = swapChain->GetBackBuffer(imageIndex);
+            graphPresentationRequest.ClearRenderPass = m_GraphPresentationClearRenderPass;
+            graphPresentationRequest.LoadRenderPass = m_GraphPresentationLoadRenderPass;
+            graphPresentationRequest.ClearFramebuffer = m_GraphPresentationClearFramebuffers[imageIndex];
+            graphPresentationRequest.LoadFramebuffer = m_GraphPresentationLoadFramebuffers[imageIndex];
+            graphPresentationRequest.BlitPipeline = m_BlitPipeline;
+            graphPresentationRequest.BlitDescriptorSet = presentationRequest.BlitDescriptorSet;
+            graphPresentationRequest.BlitSampler = m_BlitSampler;
+        }
 
         CompositePassRequest graphCompositeRequest;
         graphCompositeRequest.VertexShader = m_BlitVertexShader;
@@ -6742,6 +6735,7 @@ namespace NorvesLib::Core::Rendering
         executionRequest.Renderer = &m_SceneRenderer;
         executionRequest.CommandList = m_CommandList.get();
         executionRequest.PendingFrameCommands = &pendingFrameCommands;
+        // 提示グラフがないときも主ビューを描くため、合成器は渡す。
         executionRequest.Presentation = &presentationComposer;
         executionRequest.PresentationRequest = deferredLegacyRequest;
         executionRequest.PresentationGraphPass = m_bWarmupFrameInProgress ? nullptr : &m_PresentationPass;
@@ -6910,13 +6904,6 @@ namespace NorvesLib::Core::Rendering
             pendingFrameCommands.clear();
         }
 
-        if (m_bWarmupFrameInProgress)
-        {
-            // 主ビューの記録を終えたあと、バックバッファには黒クリアだけを記録する。
-            frameTailCommandList->BeginRenderPass(warmupClearPass, warmupClearFramebuffers[imageIndex]);
-            frameTailCommandList->EndRenderPass();
-        }
-
         // 提示先の色変換を撮影のメタデータに記録する。
         const RHI::PresentationSurfaceDesc presentationSurface =
             swapChain->GetPresentationSurfaceDesc();
@@ -7050,9 +7037,10 @@ namespace NorvesLib::Core::Rendering
         renderStats.DrawCalls = rendererStats.DrawCallCount;
         renderStats.TrianglesRendered = rendererStats.TriangleCount;
 
-        // 仕事の番号ごとのリストを 1 回でサブミット＆Present（スワップチェーンが RT.Submit・RT.Present として取る）
+        // 仕事の番号ごとのリストを 1 回で提出し、通常のフレームだけ提示する。
         frameScopes.End();
-        const RHI::SwapChainEndFrameResult endFrameResult = SubmitJobCommandLists(*swapChain, m_JobCommandLists);
+        const RHI::SwapChainEndFrameResult endFrameResult =
+            SubmitJobCommandLists(*swapChain, m_JobCommandLists, m_bWarmupFrameInProgress);
         frameScopes.Begin("RT.FinishFrame");
         if (captureRecordStatus == FrameCaptureRecordStatus::Recorded &&
             endFrameResult.SubmissionSerial != 0 &&
