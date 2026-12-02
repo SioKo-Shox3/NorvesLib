@@ -14200,3 +14200,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR110-COOKED-ONLY(配布の構成で cooked だけを読む)、G19-GR110-DIST-PACKAGE(配布物の組み立て)。
 - Notes: 上の 1 周目の Notes の「`LoadEnvironmentPreset` などの根は資産のルートになった」は改めた。根の文字列は前と同じリポジトリの根の意味で、選んだ資産のルートから読むときは `EnvironmentDataLocation::FromRuntimePaths` を渡す。`EnvironmentDataLocation.h` を `Library/Core/Public/Environment/` に足した(paths の外。差し戻し 2 への対応)。
 - Notes: このタスクは危険地帯(資産の読み込み)。Codex(Astra)側の評価が未実施なら、枠の回復後に回す。
+
+## G19-GR110-RUNTIME-PATHS 3 周目の差し戻しの直し(2026-12-02、run 20261202-080237 の反復 2)
+- Done: 環境データの公開 API の引数と戻り値を前の型に戻した。`LoadEnvironmentPreset(root, name, …)`・`LoadSunPath`・`LoadNightLight`・`LoadWeatherSchedule`・`LoadWeatherPresets` は `const Container::String&` の根を受け、`EnvironmentSystem::SetPresetRoot` は文字列を受け、`GetPresetRoot` は `const Container::String&` を返す(`SetPresetRoot("repo")`・`GetPresetRoot().empty()` が前と同じく書ける)。置き場の型 `EnvironmentDataLocation` を渡す入口は `LoadEnvironmentPresetFrom`・`LoadSunPathFrom`・`LoadNightLightFrom`・`LoadWeatherScheduleFrom`・`LoadWeatherPresetsFrom` と `EnvironmentSystem::SetPresetLocation`・`GetPresetLocation` に分け、根の文字列からの変換は `explicit` にした(同じ名前の多重定義にしないので、`{}` などを渡す呼び出しが曖昧にならない)。Game は `SetPresetLocation` と `LoadEnvironmentPresetFrom` で選んだ資産のルートを渡す。
+- Done: `Game/GameApplicationHandler.cpp` のマニフェストの補いの `if (!bHasRoot && bHasManifest)` と `{` の 2 行の行末を元の LF に戻した(基準からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致)。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は EXIT=0(エラー 0 件。Environment の 5 つの .cpp と GameApplicationHandler.cpp を再コンパイル)。`cmake -S . -B build/Distribution/cmake -DNORVES_DISTRIBUTION_BUILD=ON` は EXIT=0、`cmake --build build/Distribution/cmake --config Release --target Game -- /m:1` は EXIT=0(エラー 0 件)。verify の ctest の行は試験を回さない決まりにより回していない。
+- 人が見るときの見どころ: 開発の構成で `--environment=<名前>` の気象のプリセットと、昼夜の太陽の道筋・夜の光・天候の予定表が前と同じに読まれること(読み込みの経路は前の周と同じで、入口の名前だけが変わった)。
+- Next: G19-GR110-COOKED-ONLY(配布の構成で cooked だけを読む)、G19-GR110-DIST-PACKAGE(配布物の組み立て)。
+- Notes: 上の 2 周目の Notes の「根の文字列を渡す `LoadEnvironmentPreset` などは置き場の型を受ける」は改めた。根の文字列の関数は前の型のまま、置き場の型は `...From` と `SetPresetLocation` で受ける。
+- Notes: このタスクは危険地帯(資産の読み込み)。Codex(Astra)側の評価が未実施なら、枠の回復後に回す。
