@@ -192,10 +192,20 @@ def convert(csv_path: Path) -> tuple[dict, dict]:
     return trace, summary
 
 
+class _JapaneseHelpFormatter(argparse.HelpFormatter):
+    def add_usage(self, usage, actions, groups, prefix=None):
+        super().add_usage(usage, actions, groups, prefix="使い方: " if prefix is None else prefix)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="--trace の CSV を Chrome trace の JSON(Perfetto・chrome://tracing で開ける)へ変える。"
+        description="--trace の CSV を Chrome trace の JSON(Perfetto・chrome://tracing で開ける)へ変える。",
+        formatter_class=_JapaneseHelpFormatter,
+        add_help=False,
     )
+    parser._positionals.title = "位置引数"
+    parser._optionals.title = "オプション"
+    parser.add_argument("-h", "--help", action="help", help="この説明を出して終える")
     parser.add_argument("csv", type=Path, help="エンジンの --trace が書いた CSV")
     parser.add_argument(
         "--out",

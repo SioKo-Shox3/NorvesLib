@@ -14311,3 +14311,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 既知の限界（直さずに残す）: 上限で解放したリングは時刻の目印の表（約 256 KB）を窓から出るまで持ち続ける。`--perf-timeline=off` でも GameThread の名前付けでそのリング（約 1.7 MB）を確保する。スレッドの記録が破棄された後に、同じスレッドの後の thread_local や静的オブジェクトの破棄の中から区間を書くと、そのリングは回収されずに残る（プロセスの終了間際だけ）。`Scripts/ConvertTraceToChrome.py --help` に argparse の既定の英語の見出しが残る。
 - Notes: このタスクのブランチの `TASKS.md` の自分の項目が、判断役が書き換えた done-when（統合ブランチの版）になっていなかったので、統合ブランチの版にそろえた（差は status の行だけ）。
 - U13 秒数の範囲の境の刻みで捨てた数を終了時刻で絞り、上限解放の累計と秒数の範囲の始まりを直す: 着地(直し 0 回)
+- U14 変換の台本の --help の見出しと説明を日本語にする: 着地(直し 0 回)
