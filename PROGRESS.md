@@ -14546,3 +14546,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 公開の口のヘッダ 5 本と空の実装・CMake の登録: 着地(直し 0 回)
 - U2 ログの静的なリングと LogRingSink、AppLauncher への登録: 着地(直し 0 回)
 - U3 CrashBreadcrumbs の実装: 着地(直し 0 回)
+- U4 Windows のクラッシュ用のプラットフォームの関数とダンプの専用スレッド: 着地(直し 1 回)
