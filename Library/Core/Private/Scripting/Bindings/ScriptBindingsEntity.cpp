@@ -43,7 +43,7 @@ namespace NorvesLib::Core::Scripting
 
             if (asIScriptContext* context = asGetActiveContext())
             {
-                context->SetException("EntityRef is no longer valid");
+                context->SetException("この EntityRef はすでに無効です");
             }
             return ScriptVector3{};
         }
@@ -58,7 +58,7 @@ namespace NorvesLib::Core::Scripting
 
             if (asIScriptContext* context = asGetActiveContext())
             {
-                context->SetException("EntityRef is no longer valid");
+                context->SetException("この EntityRef はすでに無効です");
             }
             return false;
         }

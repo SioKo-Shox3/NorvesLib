@@ -14744,3 +14744,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: verify の `AngelScriptBootstrapTest`・`ScriptComponentTickTest`・`ScriptHotReloadTest` のターゲットは試験を消した後なので CMake に無く、ビルドの行は `--target Game` だけで回す。
 - U14 World の木から部分木が外れる全経路で除去の通知を出す: 着地(直し 0 回)
 - U19 U15 のレビュー済みのパッチを今の先頭に当ててビルドする: 着地(直し 0 回)
+- U20 U16 のレビュー済みのパッチを今の先頭に当ててビルドする: 着地(直し 0 回)
