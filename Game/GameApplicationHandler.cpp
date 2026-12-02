@@ -1572,8 +1572,8 @@ namespace Game
             if (TryStripPrefix(args[i], kEnvironmentPresetOption, environmentValue))
             {
                 String error;
-                if (!Environment::LoadEnvironmentPreset(ResolveEnvironmentPresetRoot(), environmentValue,
-                                                        s_EnvironmentPresetTarget, &error))
+                if (!Environment::LoadEnvironmentPresetFrom(ResolveEnvironmentPresetRoot(), environmentValue,
+                                                            s_EnvironmentPresetTarget, &error))
                 {
                     LOG_ERROR("--environment-preset の読み込みに失敗しました: %s", error.c_str());
                     return false;
@@ -4615,7 +4615,7 @@ namespace Game
 
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
-            engine->GetEnvironment().SetPresetRoot(ResolveEnvironmentPresetRoot());
+            engine->GetEnvironment().SetPresetLocation(ResolveEnvironmentPresetRoot());
             // RenderWorld の設定はシーン切り替えを通して保持される。
             if (s_bSkyOcclusion)
             {

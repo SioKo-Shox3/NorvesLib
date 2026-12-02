@@ -85,12 +85,16 @@ namespace NorvesLib::Core::Environment
         void ClearManualSunOverride();
 
         void SetTarget(const EnvironmentTarget& target);
-        /// プリセットと環境データの置き場を設定する。無効中も受け付け、有効・無効の切り替え後も保持する。
-        /// 根の文字列ならその下、根が空なら作業ディレクトリを使う。選んだ資産のルートから読むときは
-        /// EnvironmentDataLocation::FromRuntimePaths を渡す。
-        void SetPresetRoot(const EnvironmentDataLocation& location);
+        /// プリセットの根を設定する。無効中も受け付け、有効・無効の切り替え後も保持する。空なら作業ディレクトリを使う。
+        void SetPresetRoot(const Container::String& rootDirectory);
+        /// SetPresetRoot で設定した根を返す。空なら作業ディレクトリを使う。
+        /// SetPresetLocation で選んだ資産のルートを置き場にしたときも空を返すので、置き場は GetPresetLocation で見る。
+        const Container::String& GetPresetRoot() const;
+        /// プリセットと環境データの置き場を設定する。選んだ資産のルートから読むときは
+        /// EnvironmentDataLocation::FromRuntimePaths を渡す。無効中も受け付け、有効・無効の切り替え後も保持する。
+        void SetPresetLocation(const EnvironmentDataLocation& location);
         /// プリセットと環境データの置き場を返す。
-        const EnvironmentDataLocation& GetPresetRoot() const;
+        const EnvironmentDataLocation& GetPresetLocation() const;
         /// 名前のプリセットを読み、遷移の目標として SetTarget へ渡す。DiscontinuityId は進めない。
         bool ApplyPreset(const Container::String& name);
         void SetImmediate(const EnvironmentTarget& target);
@@ -222,7 +226,7 @@ namespace NorvesLib::Core::Environment
         bool m_bRainNearCreateWarning = false;
         bool m_bRainNearParameterWarning = false;
         /// プリセットと環境データの置き場。既定は作業ディレクトリ。
-        EnvironmentDataLocation m_PresetRoot;
+        EnvironmentDataLocation m_PresetLocation;
         SunPathSettings m_SunPath;
         NightLightSettings m_NightLight;
         WeatherScheduleSettings m_WeatherSchedule;

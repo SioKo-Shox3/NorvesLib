@@ -496,8 +496,14 @@ namespace NorvesLib::Core::Environment
         return MakeWeatherTrack(settings, seed, track) ? SampleWeatherTrack(settings, track, timeHours) : WeatherSample{};
     }
 
-    bool LoadWeatherPresets(const EnvironmentDataLocation& location, const WeatherScheduleSettings& settings,
+    bool LoadWeatherPresets(const Container::String& rootDirectory, const WeatherScheduleSettings& settings,
                             Container::VariableArray<EnvironmentTarget>& outPresets, Container::String* pOutError)
+    {
+        return LoadWeatherPresetsFrom(EnvironmentDataLocation(rootDirectory), settings, outPresets, pOutError);
+    }
+
+    bool LoadWeatherPresetsFrom(const EnvironmentDataLocation& location, const WeatherScheduleSettings& settings,
+                                Container::VariableArray<EnvironmentTarget>& outPresets, Container::String* pOutError)
     {
         if (pOutError)
         {
@@ -507,7 +513,7 @@ namespace NorvesLib::Core::Environment
         for (const Container::String& name : settings.PresetNames)
         {
             EnvironmentTarget target;
-            if (!LoadEnvironmentPreset(location, name, target, pOutError))
+            if (!LoadEnvironmentPresetFrom(location, name, target, pOutError))
             {
                 return false;
             }
@@ -665,8 +671,14 @@ namespace NorvesLib::Core::Environment
         return ReadWeatherScheduleRoot(document.GetRoot(), inOutSettings, pOutError);
     }
 
-    bool LoadWeatherSchedule(const EnvironmentDataLocation& location, WeatherScheduleSettings& inOutSettings,
+    bool LoadWeatherSchedule(const Container::String& rootDirectory, WeatherScheduleSettings& inOutSettings,
                              Container::String* pOutError)
+    {
+        return LoadWeatherScheduleFrom(EnvironmentDataLocation(rootDirectory), inOutSettings, pOutError);
+    }
+
+    bool LoadWeatherScheduleFrom(const EnvironmentDataLocation& location, WeatherScheduleSettings& inOutSettings,
+                                 Container::String* pOutError)
     {
         Container::VariableArray<uint8_t> bytes;
         return ReadEnvironmentDataFile(location, WeatherScheduleRelativePath, bytes, pOutError) &&
