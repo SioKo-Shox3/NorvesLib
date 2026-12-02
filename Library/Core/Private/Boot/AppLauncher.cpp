@@ -18,6 +18,34 @@
 namespace
 {
 
+#if NORVES_ENABLE_LOGGING
+    /**
+     * @brief クラッシュ報告用にログの末尾を静的なリングへ写す sink の登録を管理する。
+     * 例外で抜けても ILogSink の契約に従い、sink の破棄と ShutdownLogging より前に登録を外す。
+     */
+    class LogRingSinkRegistration
+    {
+    public:
+        LogRingSinkRegistration()
+        {
+            NorvesLib::Core::Logging::Logger::GetInstance().AddSink(&m_Sink);
+        }
+
+        ~LogRingSinkRegistration()
+        {
+            NorvesLib::Core::Logging::Logger::GetInstance().RemoveSink(&m_Sink);
+        }
+
+        LogRingSinkRegistration(const LogRingSinkRegistration&) = delete;
+        LogRingSinkRegistration& operator=(const LogRingSinkRegistration&) = delete;
+        LogRingSinkRegistration(LogRingSinkRegistration&&) = delete;
+        LogRingSinkRegistration& operator=(LogRingSinkRegistration&&) = delete;
+
+    private:
+        NorvesLib::Core::Diagnostics::LogRingSink m_Sink;
+    };
+#endif
+
     bool StartsWithStr(const NorvesLib::Core::Container::String& value, const TCHAR* prefix)
     {
         const NorvesLib::Core::Container::String prefixStr(prefix);
@@ -305,50 +333,47 @@ namespace NorvesLib::Core::Boot
             return -1;
         }
 
+        int result;
+        {
 #if NORVES_ENABLE_LOGGING
-        // クラッシュ時の log_tail.txt 用にログの末尾を静的なリングへ写す。
-        Diagnostics::LogRingSink logRingSink;
-        Logging::Logger::GetInstance().AddSink(&logRingSink);
+            LogRingSinkRegistration logRingSinkRegistration;
 #endif
 
 #if NORVES_BUILD_DEVELOPMENT
-        // ログの先頭の行にビルド ID を出す(ログとビルドを突き合わせるため)
-        {
-            const Diagnostics::BuildInfo& buildInfo = Diagnostics::GetBuildInfo();
-            NORVES_LOG_INFO("AppLauncher", "BUILD_INFO id=%s git=%s dirty=%d git_time=%s config=%s",
-                            Diagnostics::GetBuildIdString(),
-                            buildInfo.GitHash,
-                            buildInfo.bDirty ? 1 : 0,
-                            buildInfo.GitTime,
-                            buildInfo.Config);
-        }
+            // ログの先頭の行にビルド ID を出す(ログとビルドを突き合わせるため)
+            {
+                const Diagnostics::BuildInfo& buildInfo = Diagnostics::GetBuildInfo();
+                NORVES_LOG_INFO("AppLauncher", "BUILD_INFO id=%s git=%s dirty=%d git_time=%s config=%s",
+                                Diagnostics::GetBuildIdString(),
+                                buildInfo.GitHash,
+                                buildInfo.bDirty ? 1 : 0,
+                                buildInfo.GitTime,
+                                buildInfo.Config);
+            }
 #endif
 
 #if NORVES_ENABLE_STATS
-        TraceLaunchOptions traceOptions = ParseTraceLaunchOptions(config);
-        if (traceOptions.bEnableTrace &&
-            !Debug::StatsManager::Get().StartTrace(traceOptions.TraceFilePath))
-        {
-            NORVES_LOG_WARNING("Trace", "Failed to open trace file: %s", traceOptions.TraceFilePath.c_str());
-        }
+            TraceLaunchOptions traceOptions = ParseTraceLaunchOptions(config);
+            if (traceOptions.bEnableTrace &&
+                !Debug::StatsManager::Get().StartTrace(traceOptions.TraceFilePath))
+            {
+                NORVES_LOG_WARNING("Trace", "Failed to open trace file: %s", traceOptions.TraceFilePath.c_str());
+            }
 #endif
 
-        LOG_INFO("AppLauncher::LaunchApplication() - Starting application...");
+            LOG_INFO("AppLauncher::LaunchApplication() - Starting application...");
 
-        // アプリケーション実行
-        int result = RunApplication(config);
+            // アプリケーション実行
+            result = RunApplication(config);
 
 #if NORVES_ENABLE_STATS
-        Debug::StatsManager::Get().StopTrace();
+            Debug::StatsManager::Get().StopTrace();
 #endif
 
-        LOG_INFO("AppLauncher::LaunchApplication() - Application finished");
+            LOG_INFO("AppLauncher::LaunchApplication() - Application finished");
+        }
 
         // ロガー終了
-#if NORVES_ENABLE_LOGGING
-        // ILogSink の契約に従い、ロガーを終了する前に登録を外す。
-        Logging::Logger::GetInstance().RemoveSink(&logRingSink);
-#endif
         Logging::ShutdownLogging();
 
         return result;
