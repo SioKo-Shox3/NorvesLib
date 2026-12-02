@@ -14697,3 +14697,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 DDGI の光線を切り抜きで抜く: 着地(直し 0 回)
 - U4 RT の影のパイプラインに any-hit を足す: 着地(直し 0 回)
 - U5 パストレーサーの hit group に any-hit を足す: 着地(直し 0 回)
+- U6 instance mask の注釈を実際の光線にそろえ、全体を確かめる: 着地(直し 1 回)

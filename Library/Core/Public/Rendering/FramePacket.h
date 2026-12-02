@@ -64,22 +64,25 @@ namespace NorvesLib::Core::Rendering
         bool bGameThreadTimingsAvailable = false;
     };
 
-    /// 影を落とす不透明物体のinstance mask。DDGI・RTGIの光線はこのbitを調べ、RTの影の光線は0x04も調べる。
-    /// Assets/Shaders/Common/RayTracingInstanceMask.glslと一致させる。
+    /// 以下の instance mask の値は Assets/Shaders/Common/RayTracingInstanceMask.glsl と一致させる。
+    /// 影を落とす不透明物体。RTGI・DDGI・RTの影・パストレーサーの全光線が調べる。
     inline constexpr uint8_t RayTracingInstanceMaskShadowCaster = 0x01u;
-    /// 影を落とさない不透明物体のinstance mask。全bitで調べるパストレーサーだけが当たる。
+    /// 影を落とさない不透明物体。パストレーサーの全光線と、
+    /// SetRTGINonShadowCasterOcclusion が有効なときの RTGI の拡散光線だけが調べる。
     inline constexpr uint8_t RayTracingInstanceMaskNonShadowCaster = 0x02u;
-    /// 空の遮蔽のマップが受け持つ樹冠（影を落とす物）。RTの影の光線（0x01|0x04）と全bitで調べるパストレーサーだけが当たり、
-    /// DDGI・RTGIの光線（0x01、拡散の0x03）には当たらない。0x02を立てないのは、
-    /// SetRTGINonShadowCasterOcclusionの拡散の光線（0x03）にも当てないため。
+    /// 空の遮蔽マップが受け持つ不透明な樹冠。RTの影とパストレーサーの全光線だけが調べる。
+    /// 0x02 を立てないのは、SetRTGINonShadowCasterOcclusion が有効なときの RTGI の拡散光線（0x03）にも当てないため。
     inline constexpr uint8_t RayTracingInstanceMaskSkyMapProxy = 0x04u;
-    /// 影を落とす切り抜き物体のinstance mask。
+    /// 影を落とす切り抜き物体。対応する不透明ビット（0x01）と同じ光線が調べる。
     inline constexpr uint8_t RayTracingInstanceMaskMaskedShadowCaster = 0x08u;
-    /// 影を落とさない切り抜き物体のinstance mask。
+    /// 影を落とさない切り抜き物体。対応する不透明ビット（0x02）と同じ光線が調べる。
     inline constexpr uint8_t RayTracingInstanceMaskMaskedNonShadowCaster = 0x10u;
-    /// 空の遮蔽のマップが受け持つ切り抜きの樹冠のinstance mask。
+    /// 空の遮蔽マップが受け持つ切り抜きの樹冠。対応する不透明ビット（0x04）と同じ光線が調べる。
     inline constexpr uint8_t RayTracingInstanceMaskMaskedSkyMapProxy = 0x20u;
-    /// 切り抜き物体に割り当てる全bit。
+    /// 切り抜きの全ビット。パストレーサーは常に 0xff を使い、場面に切り抜きがある場合だけ
+    /// gl_RayFlagsOpaqueEXT を外す。ほかの光線は場面に切り抜きがある場合だけ対応するビットを足し、
+    /// そのマスクに切り抜きビットが入る場合だけ同フラグを外す。交差のアルファは rayQuery の
+    /// 候補ループか any-hit で判定する。
     inline constexpr uint8_t RayTracingInstanceMaskMaskedAll = 0x38u;
 
     inline constexpr uint8_t RayTracingInstanceMaskToMasked(uint8_t opaqueMask)
