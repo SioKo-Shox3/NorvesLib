@@ -1224,16 +1224,14 @@ namespace NorvesLib::RHI::Vulkan
         {
             RayTracingFeatureAvailability availability;
             availability.bBufferDeviceAddress = bBufferDeviceAddress;
-            if (apiVersion < VK_API_VERSION_1_2)
-            {
-                return availability;
-            }
-
             availability.bAccelerationStructureExtension =
                 extensions.contains(String(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME));
             availability.bDeferredHostOperationsExtension =
                 extensions.contains(String(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME));
-            if (!availability.bAccelerationStructureExtension || !availability.bDeferredHostOperationsExtension)
+            availability.bRayQueryExtension = extensions.contains(String(VK_KHR_RAY_QUERY_EXTENSION_NAME));
+            availability.bRayTracingPipelineExtension = extensions.contains(String(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME));
+            if (apiVersion < VK_API_VERSION_1_2 ||
+                !availability.bAccelerationStructureExtension || !availability.bDeferredHostOperationsExtension)
             {
                 return availability;
             }
@@ -1244,7 +1242,6 @@ namespace NorvesLib::RHI::Vulkan
             device.getFeatures2(&features2);
             availability.bAccelerationStructureFeature = accelerationStructureFeatures.accelerationStructure == VK_TRUE;
 
-            availability.bRayQueryExtension = extensions.contains(String(VK_KHR_RAY_QUERY_EXTENSION_NAME));
             if (availability.bRayQueryExtension)
             {
                 vk::PhysicalDeviceRayQueryFeaturesKHR rayQueryFeatures{};
@@ -1253,7 +1250,6 @@ namespace NorvesLib::RHI::Vulkan
                 availability.bRayQueryFeature = rayQueryFeatures.rayQuery == VK_TRUE;
             }
 
-            availability.bRayTracingPipelineExtension = extensions.contains(String(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME));
             if (availability.bRayTracingPipelineExtension)
             {
                 vk::PhysicalDeviceRayTracingPipelineFeaturesKHR rayTracingPipelineFeatures{};
@@ -1297,7 +1293,8 @@ namespace NorvesLib::RHI::Vulkan
     VulkanDevice::VulkanDevice(const VulkanInitParams &params)
         : m_bValidationEnabled(params.bEnableValidation),
           m_preferredPhysicalDeviceIndex(params.PreferredDevice),
-          m_bAllowIntegratedPhysicalDevice(params.bAllowIntegrated)
+          m_bAllowIntegratedPhysicalDevice(params.bAllowIntegrated),
+          m_capabilityOverrides(params.Overrides)
     {
 #if NORVES_ENABLE_STATS
         // デバイスを作ったスレッドを単発の提出の集計で main と呼ぶ
@@ -1815,16 +1812,21 @@ namespace NorvesLib::RHI::Vulkan
             bInt64Enabled && vulkan12Query.shaderSharedInt64Atomics == VK_TRUE ? VK_TRUE : VK_FALSE;
         features2.pNext = &m_vulkan12Features;
 
-        // 任意のデバイス拡張は機能照会より先に選定する。
-        auto extensions = GetDeviceExtensions();
-
+        // 選んだ GPU の照会結果に上書きを適用し、論理デバイスの作成と能力の報告で共有する。
         const auto availableDeviceExtensions = EnumerateDeviceExtensionNames(m_physicalDevice);
-        const RayTracingFeatureAvailability rayTracingAvailability = QueryRayTracingAvailability(
+        OptionalFeatureAvailability rawAvailability;
+        rawAvailability.RayTracing = QueryRayTracingAvailability(
             m_physicalDevice, m_deviceProperties.apiVersion, availableDeviceExtensions,
             m_vulkan12Features.bufferDeviceAddress == VK_TRUE);
+        rawAvailability.bCooperativeVectorExtension =
+            availableDeviceExtensions.contains(String(VK_NV_COOPERATIVE_VECTOR_EXTENSION_NAME));
+        rawAvailability.bClusterAccelerationStructureExtension =
+            availableDeviceExtensions.contains(String("VK_NV_cluster_acceleration_structure"));
+        m_optionalFeatureAvailability = ApplyCapabilityOverrides(rawAvailability, m_capabilityOverrides);
 
+        auto extensions = GetDeviceExtensions();
         const RayTracingCapabilities rayTracingCapabilities =
-            ResolveRayTracingCapabilities(rayTracingAvailability);
+            ResolveRayTracingCapabilities(m_optionalFeatureAvailability.RayTracing);
         m_accelerationStructureFeatures = vk::PhysicalDeviceAccelerationStructureFeaturesKHR{};
         m_accelerationStructureFeatures.accelerationStructure =
             rayTracingCapabilities.bAccelerationStructure ? VK_TRUE : VK_FALSE;
@@ -2201,7 +2203,7 @@ namespace NorvesLib::RHI::Vulkan
         };
 
         // VK_NV_cooperative_vector（Neural Shaders）
-        if (hasExtension(VK_NV_COOPERATIVE_VECTOR_EXTENSION_NAME))
+        if (m_optionalFeatureAvailability.bCooperativeVectorExtension)
         {
             extensions.push_back(VK_NV_COOPERATIVE_VECTOR_EXTENSION_NAME);
             NORVES_LOG_INFO("VulkanDevice", "Optional extension enabled: VK_NV_cooperative_vector");
@@ -2253,7 +2255,7 @@ namespace NorvesLib::RHI::Vulkan
                     result.DeviceLocalHeapBytes += memoryProperties.memoryHeaps[i].size;
                 }
             }
-            return result;
+            return ApplyVideoMemoryBudgetOverride(result, m_capabilityOverrides);
         }
 
         vk::PhysicalDeviceMemoryBudgetPropertiesEXT budgetProperties{};
@@ -2272,9 +2274,9 @@ namespace NorvesLib::RHI::Vulkan
             }
         }
 
-        // 拡張が有効なら取得は成功とする。予算が0の場合も値の異常として呼び出し側（テスト）に見せる。
+        // 拡張が有効なら取得は成功とし、予算が 0 の場合も呼び出し側へ伝える。
         result.bValid = true;
-        return result;
+        return ApplyVideoMemoryBudgetOverride(result, m_capabilityOverrides);
     }
 
     // キューファミリーのインデックス取得（結果は候補ごとに返し、メンバに書かない）
@@ -4378,12 +4380,22 @@ namespace NorvesLib::RHI::Vulkan
                         RHI::Detail::ToString(ToPhysicalDeviceKind(props.deviceType)),
                         static_cast<unsigned long long>(deviceLocalHeapBytes / (1024ull * 1024ull)), driverText);
 
-        const auto availableExtensions = EnumerateDeviceExtensionNames(m_physicalDevice);
+#if NORVES_ENABLE_LOGGING
+        if (m_capabilityOverrides.HasAny())
+        {
+            NORVES_LOG_WARNING("VulkanDevice",
+                               "CAPABILITY_OVERRIDES no_rt=%d no_neural=%d no_mega_geometry=%d vram_budget_mib=%u 起動引数で GPU の能力を絞っています",
+                               static_cast<int>(m_capabilityOverrides.bDisableRayTracing),
+                               static_cast<int>(m_capabilityOverrides.bDisableCooperativeVector),
+                               static_cast<int>(m_capabilityOverrides.bDisableMegaGeometry),
+                               m_capabilityOverrides.VramBudgetMiB);
+        }
+#endif
 
         // ========================================
         // Neural Shaders (Cooperative Vector)
         // ========================================
-        if (availableExtensions.contains(String(VK_NV_COOPERATIVE_VECTOR_EXTENSION_NAME)))
+        if (m_optionalFeatureAvailability.bCooperativeVectorExtension)
         {
             // Features2チェーンで実際のサポート状況を問い合わせ
             vk::PhysicalDeviceCooperativeVectorFeaturesNV coopFeatures{};
@@ -4415,11 +4427,11 @@ namespace NorvesLib::RHI::Vulkan
         // Mega Geometry (Cluster Acceleration Structure) - 検出のみ
         // ========================================
         m_Capabilities.MegaGeometry.bAccelerationStructureSupported =
-            availableExtensions.contains(String("VK_KHR_acceleration_structure"));
+            m_optionalFeatureAvailability.RayTracing.bAccelerationStructureExtension;
         m_Capabilities.MegaGeometry.bRayTracingPipelineSupported =
-            availableExtensions.contains(String("VK_KHR_ray_tracing_pipeline"));
+            m_optionalFeatureAvailability.RayTracing.bRayTracingPipelineExtension;
         m_Capabilities.MegaGeometry.bSupported =
-            availableExtensions.contains(String("VK_NV_cluster_acceleration_structure")) &&
+            m_optionalFeatureAvailability.bClusterAccelerationStructureExtension &&
             m_Capabilities.MegaGeometry.bAccelerationStructureSupported;
 
         m_Capabilities.RayTracing.bAccelerationStructure =
