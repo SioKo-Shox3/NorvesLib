@@ -266,6 +266,8 @@ set(PRIVATE_SOURCES
     Public/Engine/SimulationPauseState.h
     Public/Engine/FixedStepFrameTiming.h
     Public/Engine/TimeChannels.h
+    Private/Scripting/AngelScriptBindingRegistry.h
+    Private/Scripting/AngelScriptBindingRegistry.cpp
     Private/Scripting/AngelScriptEngineOwner.cpp
     Private/Scripting/ScriptSourceTracker.h
     Private/Scripting/ScriptSourceTracker.cpp
@@ -1035,6 +1037,7 @@ set(PUBLIC_HEADERS
     # Engine
     Public/Engine/NorvesEngine.h
     Public/Engine/SkeletalAssetSession.h
+    Public/Scripting/ScriptBindingRegistry.h
     Public/Scripting/ScriptRuntime.h
     Public/Component/ScriptComponent.h
     Public/Engine/IEngine.h
@@ -1306,8 +1309,8 @@ endif()
 target_link_libraries(${MODULE_NAME}
     PUBLIC
         Vulkan::Vulkan
-    PRIVATE
         NorvesThirdParty_AngelScript
+    PRIVATE
         NorvesThirdParty_TinyEXR
         $<$<CONFIG:Debug>:${SHADERC_LIB_DEBUG}>
         $<$<NOT:$<CONFIG:Debug>>:${SHADERC_LIB_RELEASE}>
