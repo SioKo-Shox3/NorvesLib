@@ -92,7 +92,7 @@ namespace NorvesLib::Modules::AI
         SteeringSystem m_Steering{m_Archetypes};
         bool m_bInitialized = false;
 #if NORVES_ENABLE_DEBUG_OUTPUT
-        bool m_bNavDebugDrawEnabled = false;
+        // 経路探索の可視化の印は Debug::VisFlag::Nav が正本（DebugDrawQueue が持つ）
         bool m_bSteeringDebugDrawEnabled = false;
 #endif
     };

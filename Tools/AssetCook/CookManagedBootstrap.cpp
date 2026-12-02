@@ -99,6 +99,18 @@ namespace NorvesLib::Tools::AssetCook
             parent = std::move(current);
             return true;
         }
+        // workspace を親にする不在確認。leaf と fold 一致する項目だけを残して読み流すので、workspace の項目数では失敗しない。
+        // 列挙の失敗はそのまま失敗とし、大文字小文字違いや short alias の一致は今までどおり存在として扱う。
+        bool AbsentInWorkspace(const Identity& workspace, const std::filesystem::path& leaf, Text& error)
+        {
+            N::Entries entries;
+            N::Budget budget;
+            const N::Entry* found = nullptr;
+            return RecheckDirectory(workspace, error) &&
+                   N::EnumerateMatching(workspace, leaf, entries, budget, error) &&
+                   N::Fixed(entries, leaf.c_str(), false, found, error) &&
+                   (!found || Fail(error, "destination_exists"));
+        }
         bool PlanScope(const CookPreparedPlan& plan, const CookStateBinding& binding, bool bLegacy, Text& error)
         {
             if (plan.Outputs.empty() ||
@@ -460,7 +472,7 @@ namespace NorvesLib::Tools::AssetCook
                 !NewFile(op.Scope.Pending, L"intent.json", BytesOf(wire), intentFile, op.Error) ||
                 !Checkpoint(op, Point::Prepared) ||
                 !Fresh(op, request, lock, owner, spec, beforeIndex, plans, op.Error) ||
-                !Absent(op.Scope.Workspace, Leaf(draft.Anchor.RootLeaf), op.Error) ||
+                !AbsentInWorkspace(op.Scope.Workspace, Leaf(draft.Anchor.RootLeaf), op.Error) ||
                 !Absent(op.Scope.Store, StateLeaf(claim), op.Error))
             {
                 return false;

@@ -15,6 +15,8 @@ target_sources(NorvesGameSources INTERFACE ${SOURCE_FILES})
 # Windows アプリケーションの入口は Game だけに含める。
 add_executable(${MODULE_NAME} WIN32 Boot/GameBoot.cpp Boot/GameBoot.h)
 target_link_libraries(${MODULE_NAME} PRIVATE NorvesGameSources NorvesModule_Physics NorvesModule_AI)
+# プロセスの文字コードを UTF-8 にする manifest を埋め込む(関数は根の CMakeLists.txt)。
+norves_apply_app_manifest(${MODULE_NAME})
 
 # インクルードパスの設定
 target_include_directories(NorvesGameSources
@@ -75,9 +77,4 @@ if(NORVES_ENABLE_IMGUI)
     # Game へは透過しない=ここで明示直リンクが必要。
     target_link_libraries(NorvesGameSources INTERFACE NorvesThirdParty_ImGui)
     target_compile_definitions(NorvesGameSources INTERFACE NORVES_ENABLE_IMGUI)
-endif()
-
-# Game のソースと実行時の文字コードを Core と同じ UTF-8 にそろえる。
-if(MSVC)
-    target_compile_options(NorvesGameSources INTERFACE $<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>)
 endif()

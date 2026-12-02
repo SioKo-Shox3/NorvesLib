@@ -60,13 +60,6 @@ if(WIN32)
     target_compile_definitions(${MODULE_NAME} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 
-# 日本語/アイコンの narrow 文字列リテラルを実行時 UTF-8 にするため /utf-8 を付与する
-# (MSVC 既定の実行文字コードは CP932 で ImGui が要求する UTF-8 と食い違うため)。
-# ソースは BOM+UTF-8、/utf-8 で実行文字コードも UTF-8 に揃え ImGui へ素直に渡す。
-if(MSVC)
-    target_compile_options(${MODULE_NAME} PRIVATE /utf-8)
-endif()
-
 # IDE 整理(Visual Studio 等)
 source_group("Public Headers" FILES ${PUBLIC_HEADERS})
 source_group("Private Sources" FILES ${PRIVATE_SOURCES})
