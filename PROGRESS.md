@@ -14560,3 +14560,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U7 書式のポインタを LogEntry まで渡し、sink の洪水のキーにする: 着地(直し 0 回)
 - U9 Windows の下回りからローダーロックと呼び手の同期のダンプを除く: 着地(直し 0 回)
 - U11 ログのリングの本文の原子化と洪水の表の作り直し(U6 のレビュー済みの差分を当てる): 着地(直し 0 回)
+- U10 報告の書き手の個人情報の置き換え・GPU の ID・パスの長さを直す: 着地(直し 0 回)

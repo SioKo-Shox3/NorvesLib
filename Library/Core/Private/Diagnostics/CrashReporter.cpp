@@ -197,6 +197,8 @@ namespace NorvesLib::Core::Diagnostics
 
         bool CreateReportDirectory(const char* buildId) noexcept
         {
+            // ④ の gpu_fault.txt・gpu_fault.bin が最も長い。
+            constexpr wchar_t LongestReportFileName[] = L"gpu_fault.txt";
             if (!PrepareReportsRoot())
             {
                 return false;
@@ -229,8 +231,7 @@ namespace NorvesLib::Core::Diagnostics
                     WriteDecimal(path, attempt);
                 }
 
-                // 最長のファイル名も連結できる候補だけを作る。
-                if (!path.Valid || !MakeChildPath(g_filePath, g_reportDirectory, L"log_tail.txt"))
+                if (!path.Valid || !MakeChildPath(g_filePath, g_reportDirectory, LongestReportFileName))
                 {
                     return false;
                 }
@@ -261,8 +262,7 @@ namespace NorvesLib::Core::Diagnostics
                     Names[rule], storage.Wide, RedactionTermBytes);
                 const uint32_t bytes = Platform::WideToUtf8ForCrash(
                     storage.Wide, chars, storage.Utf8, sizeof(storage.Utf8));
-                const uint32_t minimum = rule == 0 ? 1u : 3u;
-                storage.Terms.Lengths[rule] = bytes >= minimum && bytes < RedactionTermBytes ? bytes : 0;
+                storage.Terms.Lengths[rule] = bytes < RedactionTermBytes ? bytes : 0;
                 for (uint32_t i = 0; i < storage.Terms.Lengths[rule]; ++i)
                 {
                     storage.Terms.Values[rule][i] = CleanValueByte(storage.Utf8[i]);
@@ -398,8 +398,15 @@ namespace NorvesLib::Core::Diagnostics
             return true;
         }
 
+        bool IsWordByte(char ch) noexcept
+        {
+            return (ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') ||
+                   (ch >= 'a' && ch <= 'z') || ch == '_' || static_cast<uint8_t>(ch) >= 0x80;
+        }
+
         void AppendRedacted(TextWriter& out, const char* begin, const char* end,
-                            const RedactionTerms& terms, uint32_t rule = 0) noexcept
+                            const char* valueBegin, const char* valueEnd,
+                            const RedactionTerms& terms, uint32_t rule) noexcept
         {
             if (rule == 3)
             {
@@ -413,30 +420,35 @@ namespace NorvesLib::Core::Diagnostics
             const uint32_t length = terms.Lengths[rule];
             if (length)
             {
+                const bool bShortName = rule != 0 && length < 3;
                 for (const char* cursor = begin; end - cursor >= length && out.Good;)
                 {
-                    if (!MatchesTerm(cursor, terms.Values[rule], length, rule == 0))
+                    const char* matchEnd = cursor + length;
+                    // 先に置換した部分の切れ目でも、元の文字列の前後で語境界を判定する。
+                    if ((bShortName && ((cursor != valueBegin && IsWordByte(cursor[-1])) ||
+                                        (matchEnd != valueEnd && IsWordByte(*matchEnd)))) ||
+                        !MatchesTerm(cursor, terms.Values[rule], length, rule == 0))
                     {
                         ++cursor;
                         continue;
                     }
 
                     // 置換した部分を区切りにし、残りにだけ次の語を適用する。
-                    AppendRedacted(out, begin, cursor, terms, rule + 1);
+                    AppendRedacted(out, begin, cursor, valueBegin, valueEnd, terms, rule + 1);
                     out.Append(rule == 2 ? "<pc>" : "<user>");
-                    cursor += length;
+                    cursor = matchEnd;
                     begin = cursor;
                 }
             }
-            AppendRedacted(out, begin, end, terms, rule + 1);
+            AppendRedacted(out, begin, end, valueBegin, valueEnd, terms, rule + 1);
         }
 
         template <typename Char>
-        void WriteValue(TextWriter& out, const Char* value, const RedactionTerms& terms) noexcept
+        uint32_t PrepareValueUtf8(const Char* value) noexcept
         {
-            if (!out.Good || !value || !*value)
+            if (!value || !*value)
             {
-                return;
+                return 0;
             }
 
             uint32_t bytes = 0;
@@ -452,7 +464,29 @@ namespace NorvesLib::Core::Diagnostics
             {
                 g_valueUtf8[i] = CleanValueByte(g_valueUtf8[i]);
             }
-            AppendRedacted(out, g_valueUtf8, g_valueUtf8 + bytes, terms);
+            return bytes;
+        }
+
+        template <typename Char>
+        void WriteValue(TextWriter& out, const Char* value, const RedactionTerms& terms) noexcept
+        {
+            const uint32_t bytes = out.Good ? PrepareValueUtf8(value) : 0;
+            if (bytes)
+            {
+                const char* end = g_valueUtf8 + bytes;
+                AppendRedacted(out, g_valueUtf8, end, g_valueUtf8, end, terms, 0);
+            }
+        }
+
+        void WriteRawField(TextWriter& out, const char* key, const char* value) noexcept
+        {
+            out.Key(key);
+            const uint32_t bytes = out.Good ? PrepareValueUtf8(value) : 0;
+            for (uint32_t i = 0; i < bytes && out.Good; ++i)
+            {
+                out.Put(g_valueUtf8[i]);
+            }
+            out.EndLine();
         }
 
         template <typename Char>
@@ -543,7 +577,7 @@ namespace NorvesLib::Core::Diagnostics
             WriteDecimal(out, patch);
         }
 
-        void WriteGpuInfo(TextWriter& out, const RedactionTerms& terms) noexcept
+        void WriteGpuInfo(TextWriter& out) noexcept
         {
             const bool published = CopyGpuInfo(g_reportGpuInfo);
             out.Number("gpu_published", published ? 1 : 0);
@@ -555,12 +589,12 @@ namespace NorvesLib::Core::Diagnostics
             }
 
             const auto& gpu = g_reportGpuInfo;
-            WriteField(out, "gpu_name", gpu.DeviceName, terms);
+            WriteRawField(out, "gpu_name", gpu.DeviceName);
             out.Key("gpu_vendor_id");
-            out.Hex(gpu.VendorId & 0xFFFF, 4);
+            out.Hex(gpu.VendorId, 4);
             out.EndLine();
             out.Key("gpu_device_id");
-            out.Hex(gpu.DeviceId & 0xFFFF, 4);
+            out.Hex(gpu.DeviceId, 4);
             out.EndLine();
             out.Number("gpu_driver_version", gpu.DriverVersion);
 
@@ -632,16 +666,16 @@ namespace NorvesLib::Core::Diagnostics
             }
 
             TextWriter out{file, g_reportBuffer, sizeof(g_reportBuffer)};
+            out.Append("schema=norves_crash_report_v1\n");
             const auto& terms = report.Terms;
             const BuildInfo& build = GetBuildInfo();
             Platform::CrashSystemInfo system{};
             Platform::GetCrashSystemInfo(system);
 
-            out.Append("schema=norves_crash_report_v1\n");
-            WriteField(out, "kind", report.Kind, terms);
-            WriteField(out, "build_id", report.BuildId, terms);
-            WriteField(out, "config", build.Config, terms);
-            WriteField(out, "git_hash", build.GitHash, terms);
+            WriteRawField(out, "kind", report.Kind);
+            WriteRawField(out, "build_id", report.BuildId);
+            WriteRawField(out, "config", build.Config);
+            WriteRawField(out, "git_hash", build.GitHash);
             out.Number("git_dirty", build.bDirty ? 1 : 0);
             out.Key("uptime_seconds");
             out.Seconds(static_cast<uint64_t>(system.UptimeSeconds * 1000.0 + 0.5));
@@ -655,7 +689,7 @@ namespace NorvesLib::Core::Diagnostics
             WriteField(out, "thread_name", g_threadName, terms);
             WriteField(out, "reason", report.Reason, terms);
             WriteField(out, "what", report.Exception ? report.Exception->What : nullptr, terms);
-            WriteGpuInfo(out, terms);
+            WriteGpuInfo(out);
 
             out.Key("os_version");
             WriteVersion(out, system.OsMajor, system.OsMinor, system.OsBuild);
