@@ -14891,3 +14891,18 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: HEAD 2fd352ae1 の木で `cmake --build build --config Debug --target AssetCook -- '-m:1'`（`_CL_=/MP1`）が EXIT=0、エラー 0 件。Core.lib・NorvesModule_Physics.lib・NorvesModule_AI.lib・AssetCookLib.lib を経て `AssetCook.vcxproj -> ...\build\Tools\AssetCook\Debug\AssetCook.exe` まで通った。`git status --short`・`git diff --numstat`・`git diff --ignore-cr-at-eol --numstat` はどれも空（`.harness/runs/20261202-230240/aux-G2-S6-ASSET-SET-P7-debug-build-verify.txt`・`aux-G2-S6-ASSET-SET-P7-debug-build.log`）。最初の試しは、並走するビルドとメモリを取り合って Core で `error C1060`（ヒープ枯渇）が出た。コンパイラの並列数を 1 に絞ると通った。verify の ctest は、選ぶ試験が木に無いので回していない。
 - Next: G2-S6-ASSET-SET-P3（`windows-assetcook.yml` の手動起動での確かめ）。試験が消えたので、その verify の読み替えは P3 で行う。
 - Notes: なし。
+
+- U1 関節に束縛しない hitbox・hurtbox の姿勢を、関節の経路と同じ共役の変換に通す: 着地(直し 0 回)
+
+## G8-GR17-SLICE-CHECK-P1（2026-12-02、run 20261202-230237 の反復 1、完了）
+- Done: `CombatJointBinding` に、行ベクトルの世界行列の位置と上 3x3 の基底の四元数から CombatPose 用の変換を作る `MakeCombatTransformFromRowVectorBasis`（共役・長さの検査・正規化）を足し、`ResolveJointPose` の末尾と、`CombatRuntime.cpp` の関節に束縛しない hitbox・hurtbox の部位の 2 か所（`binding->GetWorldTransform()` をそのまま使っていた所）を同じ関数に通した。関節に束縛しない形も、描画の `CreateWorldRowVector`（点を R(q)ᵀ で回す）と同じ向きで評価される。`SocketAttachmentComponent` で付けた剣の Entity（`BuildSocketWorldTransform` の q をそのまま持つ）に関節に束縛しない hitbox を付けた場合も、関節の経路と同じ共役の向きになる。CombatPose は位置と回転だけを持つので、世界の変換の縮尺は前と同じく使わない。
+- 確かめ: `cmake --build build --config Debug -- /m:1` が EXIT=0（エラー 0。出力は `.harness/relay/G8-GR17-SLICE-CHECK-P1-U1-verify.txt`）。変えた 3 ファイルは numstat の 2 通りが一致し、UTF-8 BOM・CRLF のまま。
+- 試験: done-when (1)〜(3) の `CombatJointFollowTest.cpp` のケースは、試験を作らない決まりで足していない。`Combat*` の ctest も回していない。`CombatFrameRateInvarianceTest` は回転する攻撃者を関節に束縛せずに使うので、向きの変更で当たりの数が変わることがあるが、試験は直さない決まり。
+- 人が見るときの見どころ: CombatSlice のシーンで、関節に束縛しない hurtbox の箱（回転した Entity に付けたもの）の DebugDraw が、体の見た目の向きと一致するか。剣の hitbox は今は頭の関節に束縛しているので、この変更で向きは変わらない。
+- Next: なし（この項目の範囲は終わり）。
+- Notes: 要起票: `Math::Transform::TransformPoint` と Entity の親子の合成 `ComposeTransform`（`Entity.cpp:47`。位置 `parent.rotation * local.position`、回転 `parent.rotation * local.rotation`）は点を R(q) で回すが、描画の `CreateWorldRowVector`（`MatrixUtils.h:714`。上 3x3 に R(q) を置き p*M で使う）は R(q)ᵀ で回す。このため、0 でない回転を持つ親の Entity の子は、親のメッシュの見た目の向きと逆向きにずれた位置・向きで描かれ、`EncounterService.cpp:364`・`InteractionService.cpp:420/448` のセンサーのオフセット（`GetWorldTransform().TransformPoint(Offset)`）も描画と逆向きに回る（例: Y 軸 90° の親の子の局所位置 (1,0,0) は合成で (0,0,-1)、親のメッシュの同じ局所点は描画で (0,0,1)）。
+
+## G8-GR17-SLICE-CHECK-P1（2026-12-03、run 20261202-230237 の反復 2、完了）
+- Done: 反復 1 の verify の再実行が `ForwardPass.cpp` の C1060（コンパイラのヒープ不足）で落ちた件を確かめた。ほかの実行枠のビルドが同時に走ってメモリが尽きたためで（cl.exe 21 本・空きの物理メモリ約 1 GB、MSBuild 自体も OutOfMemoryException）、変更とは関係しない。コードは変えていない。
+- 確かめ: この実行枠で `cmake --build build --config Debug -- /m:1` を回し直した。混み合いの間は C1060 で 3 回止まったが（毎回別のファイル、変えた Gameplay は 1 回目の続きで通過）、4 回目が EXIT=0・エラー 0 で Core・NorvesModule_Gameplay・Game.exe まで通った（`.harness/runs/20261202-230237/aux-G8-GR17-SLICE-CHECK-P1-rebuild4.txt`）。verify の `--target PhysicsDynamicsTest` は試験の削除でターゲットが無く MSB1009 になるので、決まりどおり試験のターゲットを外した全体のビルドを証拠にした。`Combat*` の ctest は試験が無く回していない。
+- Next: なし（この項目の範囲は終わり）。
