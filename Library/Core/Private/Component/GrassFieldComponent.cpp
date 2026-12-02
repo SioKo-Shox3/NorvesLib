@@ -170,6 +170,9 @@ namespace NorvesLib::Core::Component
         }
         m_RegisteredEngine = engine;
         vegetation.PublishRenderData(engine->GetRenderWorld());
+        LOG_INFO("GRASS_FIELD_COMPONENT_REGISTERED path=%s chunks=%u species=%u ground=%s 草原を登録しました",
+                 fieldPath.c_str(), m_Field->GetChunkCount(), m_Field->GetSpeciesTable().GetCount(),
+                 GetUseTerrainGround() ? "terrain" : "flat");
     }
 
     void GrassFieldComponent::EndPlay()
@@ -179,6 +182,8 @@ namespace NorvesLib::Core::Component
             auto& vegetation = m_RegisteredEngine->GetVegetation();
             vegetation.UnregisterGrassField(m_Field.get());
             vegetation.PublishRenderData(m_RegisteredEngine->GetRenderWorld());
+            LOG_INFO("GRASS_FIELD_COMPONENT_UNREGISTERED path=%s chunks=%u 草原の登録を解除しました",
+                     GetCookedFieldPath().c_str(), m_Field->GetChunkCount());
         }
         m_RegisteredEngine = nullptr;
         m_Field.reset();

@@ -14173,3 +14173,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 見た目の変更は無い。Game を日本語と CP932 の外の文字を含むフォルダへ置いて起動し、ランチャーから各シーンへ入れること、高 DPI の画面でぼやけない(Per-Monitor V2 のまま)こと、`Logs/` のログの日本語が UTF-8 で読めること。AssetCook に非 ASCII の `--logical` を渡すと理由つきで止まり、非 ASCII の `--input`・`--out`・`--manifest` では焼けること。
 - Next: G19-GR123-NONASCII-CHECK(非 ASCII のフォルダでの起動と、activeCodePage の下の Slang・シェーダーのコンパイラのファイルの読みの確かめ)。
 - Notes: done-when の試験 3 本・軽い段の ctest・`Scripts/Test-NonAsciiInstall.ps1`・試験の実行ファイルへの manifest の付与は、試験を作らない・アプリを起動しない決まりで作っていない。撮影・計測の確かめは回さない決まり。対象の OS は Windows 10 1903 以降とした(それより前は Core・Game が L2 の wide 変換で動き、narrow の API を残す AssetCook は非 ASCII のパスを扱えない)。`.gitignore` の `*.manifest` に `NorvesApp.manifest` だけを外す 1 行を足した(無いとソースの manifest が追跡されない)。
+
+## G5-GR42-GRASS-FIELD-ASSET-P1(2026-12-02、run 20261202-104130)
+- Done: `GrassFieldComponent::BeginPlay` で `RegisterGrassField` が通って `PublishRenderData` した直後に `LOG_INFO("GRASS_FIELD_COMPONENT_REGISTERED path=%s chunks=%u species=%u ground=terrain|flat 草原を登録しました")` を出し、`EndPlay` では実際に解除した分岐(`m_RegisteredEngine && m_Field`)の中だけで `LOG_INFO("GRASS_FIELD_COMPONENT_UNREGISTERED path=%s chunks=%u 草原の登録を解除しました")` を出すようにした。マクロは `Logging/LogMacros.h` の既存の `LOG_INFO` のままで、Release では出ない。新しい include・試験は足していない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` EXIT=0(エラー 0 件。`Game.exe` までリンクした)。`git grep -n -e "GRASS_FIELD_COMPONENT_REGISTERED" -e "GRASS_FIELD_COMPONENT_UNREGISTERED" -- Library/Core/Private/Component/GrassFieldComponent.cpp` EXIT=0(173 行と 185 行)。証拠は `.harness/runs/20261202-104130/verify-build-debug-game.txt`・`verify-grep.txt`。
+- 人が見るときの見どころ: Game を Debug で起動し、草原(GrassFieldComponent)を置いたシーンへ入ってからランチャーへ戻る。ログに `GRASS_FIELD_COMPONENT_REGISTERED` と `GRASS_FIELD_COMPONENT_UNREGISTERED` が 1 回ずつ出て、path と chunks が両者でそろい、ground が地形に沿わせる設定なら terrain・そうでなければ flat になっていること。
+- Next: なし(この項目はここで閉じる)。
+- Notes: Git Bash から verify のビルドの行を回すと、MSYS のパス変換で `/m:1` が `m:1` になり MSBuild が MSB1008 で止まる。`MSYS_NO_PATHCONV=1` を付けるか cmd・PowerShell から回す。
