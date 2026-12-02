@@ -14574,3 +14574,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U8 スキンの不透明の描画を深度 EQUAL で描き直して物の ID を書く: 着地(直し 0 回)
 - U9 MegaGeometryPass に、そのフレームの GBuffer の間接描画を ID のパイプラインで描き直す口を足す: 着地(直し 0 回)
 - U10 ObjectIdExportPass の表と描き直しをつなぐ（インスタンスの ObjectId・ObjectId 0・Mega の描き直し・登録簿）: 着地(直し 0 回)
+- U11 可視バッファの深度を写し、最終の深度と一致する画素だけ記録の ID を書く（と、タスクの verify）: 着地(直し 0 回)

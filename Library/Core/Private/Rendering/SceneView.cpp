@@ -1516,6 +1516,9 @@ namespace NorvesLib::Core::Rendering
             AddPass(std::move(materialTileClassifyPass));
         }
 
+#if NORVES_ENABLE_STATS
+        ObjectIdVisDepthSnapshotPass *objectIdVisDepthSnapshotPassPtr = nullptr;
+#endif
         // VisibilityResolvePass: VisBuffer.Id から三角形を引いて、GBuffer の Albedo・Normal・Velocity を書く（--visibility-buffer=on）。
         // 分類のパスの引数・一覧で、材質ごとに 1 回ずつ間接 dispatch する（分類を使えないフレームは画面全体の直接 dispatch）。
         // 使えないとき（装置の非対応・ID のラスタや解決のパイプラインが無い・計算スキニングのパイプラインが無い）は何も宣言せず、
@@ -1534,7 +1537,20 @@ namespace NorvesLib::Core::Rendering
             megaGeometryPassPtr->SetVisibilityResolvePass(visibilityResolvePass.get());
             // 2パスの遮蔽の HZB は、GBuffer の描画を止めている間は ID のラスタの深度から作る（記録をラスタの Execute へ移す）
             megaGeometryPassPtr->SetVisibilityRasterPass(visibilityRasterPassPtr);
+#if NORVES_ENABLE_STATS
+            const VisibilityResolvePass *visibilityResolvePassPtr = visibilityResolvePass.get();
+#endif
             AddPass(std::move(visibilityResolvePass));
+
+#if NORVES_ENABLE_STATS
+            if (m_bCaptureAovEnabled)
+            {
+                auto snapshotPass = MakeUnique<ObjectIdVisDepthSnapshotPass>();
+                snapshotPass->SetResolvePass(visibilityResolvePassPtr);
+                objectIdVisDepthSnapshotPassPtr = snapshotPass.get();
+                AddPass(std::move(snapshotPass));
+            }
+#endif
 
             // 重ね描きの対象となる材質（プログラム・Masked・両面・頂点アニメ）は草と同じく解決せず、解決の後の GBuffer と深度へ重ねて描く。
             // ID のラスタの深度には載らず、2 パスの遮蔽の HZB の遮蔽物にはならない。
@@ -1685,6 +1701,7 @@ namespace NorvesLib::Core::Rendering
             NORVES_LOG_INFO("SceneView", "CAPTURE_AOV --capture-aov により GBuffer の生の値と物の ID を書くパスを追加する");
             auto objectIdExportPass = MakeUnique<ObjectIdExportPass>();
             objectIdExportPass->SetRasterPass(visibilityRasterPassPtr);
+            objectIdExportPass->SetVisDepthSnapshotPass(objectIdVisDepthSnapshotPassPtr);
             objectIdExportPass->SetMegaGeometryPass(megaGeometryPassPtr);
             objectIdExportPass->SetSkinningComputePass(skinningComputePassPtr);
             objectIdExportPass->SetGBufferProgramRegistry(&GetGBufferProgramRegistry());
