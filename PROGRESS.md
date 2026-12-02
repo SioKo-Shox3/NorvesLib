@@ -14713,3 +14713,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: Codex の利用枠が切れているため、反復 1 の判断役の判断(このタスクに限り指揮役が書く)に沿って、1 ファイルの変更を指揮役が直接入れた。計画の U1(作業ツリー `NorvesLib-5-u1`)は使っていない。
 - U2 World に Entity の除去の通知の口を足す: 着地(直し 0 回)
 - U3 スクリプトの登録の口 IScriptBindingRegistry と AngelScript の実装、IModule の登録のフックを足す: 着地(直し 0 回)
+- U1 公式 zip から add-on 5 つを写し、ベンダーのターゲットでビルドする: 着地(直し 1 回)
