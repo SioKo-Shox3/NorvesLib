@@ -14546,3 +14546,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 Core の撮影のセッションの読み込み・検査・撮影の計画・補間・manifest の書き出し: 着地(直し 0 回)
 - U6 書き出しの台本と見本のセッション: 着地(直し 0 回)
 - U2 ApplicationProcessor が --capture-session で決定的な撮影・AOV のパス・解像度を整える: 着地(直し 0 回)
+- U3 MultiViewCapture にセッションの撮影（ラスタ）を足す: 着地(直し 0 回)

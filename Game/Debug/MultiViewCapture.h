@@ -4,12 +4,21 @@
 
 #include "Core/Public/Container/String.h"
 #include "Core/Public/Container/VariableArray.h"
+#include "Core/Public/Debug/DebugConfig.h"
 #include "Core/Public/Rendering/AovExport.h"
+
+#if NORVES_BUILD_DEVELOPMENT
+#include "Core/Public/Input/FreeFlyCameraController.h"
+#include "Core/Public/Rendering/CaptureSession.h"
+#include "Core/Public/Rendering/FrameCaptureTypes.h"
+#include "Core/Public/Rendering/SceneProxy.h"
+#endif
 
 #include <cstdint>
 
 namespace NorvesLib::Core::Rendering
 {
+    struct CaptureSessionPlan;
     class RenderWorld;
 } // namespace NorvesLib::Core::Rendering
 
@@ -55,7 +64,19 @@ namespace Game::Debug
                        const NorvesLib::Core::Container::String& outputDirectory, uint64_t settledRenderedFrames,
                        uint64_t viewSettleRenderedFrames, Game::Scenes::SceneViewSwitch* pViewSwitch);
 
-        bool IsEnabled() const { return !m_ViewNames.empty(); }
+        /// 撮影のセッションを設定する（--capture-session）。設定できたら true。開発ビルドでないときは false
+        bool ConfigureSession(const NorvesLib::Core::Rendering::CaptureSessionPlan& plan,
+                              const NorvesLib::Core::Container::String& sceneId,
+                              const NorvesLib::Core::Container::String& sessionPath,
+                              const NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String>& arguments,
+                              Game::Scenes::SceneViewSwitch* pViewSwitch);
+
+        bool IsSessionEnabled() const;
+
+        /// セッションの最初の撮影要求から、シミュレーションを止めておくか
+        bool IsFreezingSimulation() const;
+
+        bool IsEnabled() const { return !m_ViewNames.empty() || IsSessionEnabled(); }
 
         /**
          * @brief 視点ごとの PNG の横へ、同じフレームのブルーム前のシーンの色を HDR として書くか（--capture-hdr）
@@ -122,6 +143,10 @@ namespace Game::Debug
             WaitingSwitch,
             Done,
             Failed,
+#if NORVES_BUILD_DEVELOPMENT
+            /// 同じフレームの次の撮影を要求できる描画を待つ
+            RequestingSessionStage,
+#endif
         };
 
         void Fail(const char* reason);
@@ -142,5 +167,36 @@ namespace Game::Debug
         size_t m_ViewIndex = 0;
         /// 撮影の要求・視点の切り替えの依頼を出したときの描画フレーム数（待ちの上限を数える）
         uint64_t m_WaitStartRenderedFrame = 0;
+
+#if NORVES_BUILD_DEVELOPMENT
+        struct SessionStage
+        {
+            NorvesLib::Core::Rendering::FrameCaptureRequest Request;
+            bool (MultiViewCapture::*SaveResult)(const NorvesLib::Core::Rendering::CapturedFrame&);
+        };
+
+        void ApplySessionCamera(NorvesLib::Core::Rendering::RenderWorld& renderWorld);
+        void RestoreDebugDraw();
+        void OnPostRenderSession(NorvesLib::Core::Rendering::RenderWorld& renderWorld, bool bOtherPending,
+                                 uint64_t renderedFrameCount);
+        void RequestSessionStage(NorvesLib::Core::Rendering::RenderWorld& renderWorld, uint64_t renderedFrameCount);
+        bool SaveSessionMainResult(const NorvesLib::Core::Rendering::CapturedFrame& capturedFrame);
+        void AdvanceSessionFrame(uint64_t renderedFrameCount);
+
+        NorvesLib::Core::Rendering::CaptureSessionPlan m_SessionPlan;
+        NorvesLib::Core::Rendering::CaptureSessionManifestInfo m_SessionInfo;
+        NorvesLib::Core::Rendering::AovExportOptions m_SessionAovExport;
+        NorvesLib::Core::Container::VariableArray<SessionStage> m_SessionStages;
+        size_t m_SessionStageIndex = 0;
+        NorvesLib::Core::Rendering::CaptureSessionFrameRecord m_SessionRecord;
+        NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Rendering::CaptureSessionFrameRecord> m_SessionRecords;
+        NorvesLib::Core::Rendering::CameraProxy m_SessionSceneCamera;
+        NorvesLib::Core::Input::FreeFlyCameraController m_SessionCameraController;
+        uint32_t m_SessionCutSerial = 0;
+        bool m_bSessionPoseChanged = false;
+        bool m_bSessionRequested = false;
+        bool m_bWarnedAutoExposure = false;
+        bool m_bRestoreDebugDraw = false;
+#endif
     };
 } // namespace Game::Debug
