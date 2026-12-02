@@ -10815,7 +10815,7 @@
 - アプリの起動は要らない。ビルドと単体の試験で確かめられるので、`check: launch` は付けていない。
 
 ## CORE-MULTICAST-REENTRANT: MulticastDelegate::Broadcast を、配送中に購読を足しても外しても壊れない形にする
-- status: todo
+- status: done
 - done-when: `Library/Core/Public/Delegate/MulticastDelegate.h` の `Broadcast` は今、`m_Delegates` を範囲 for でそのまま回している。受け手が配送中に `Remove`・`Clear`・`Add` を呼ぶと、反復子が無効になる(未定義の動作)。これを次の約束を守る形に変える。
   - 配送中に自分やほかの受け手を `Remove` しても、`Clear` しても、未定義の動作にならない。外された受け手は、その配送の残りでは呼ばれない(外して破棄した受け手を同じ配送で呼ばない)。
   - 配送を始めた時点で登録されていて、外されなかった受け手は、登録の順に 1 回ずつ呼ばれる。
@@ -10831,7 +10831,7 @@
 - from: G2-GR82-B4-STATIC-ROOT-FRAME128-P1-P1
 
 ## G8-GR76-RESET-LIFETIME-P1: GameModeStateMachine に保留中の遷移を問う口を足し、Game の毎フレームで SaveService::Update を呼ぶ
-- status: todo
+- status: done
 - after: G8-GR76-STATE-AUTOSAVE
 - done-when: (1) `GameModeStateMachine` に、保留の遷移要求がキューに残っているかを返す const の公開関数 `HasPendingTransitions()` を足す。意味は `!m_PendingQueue.empty()` と同じで、doc コメントは日本語で書く。キューの積み方・ドレインの順は変えない。
   (2) `GameApplicationHandler::OnUpdate` の末尾の `GEngine.GetSaveService().Update(false)` と、その注記を消す。`GameApplicationHandler::OnLateUpdate` の `m_CameraLateUpdateSlot->Dispatch` の直後で、早期 return より前に、`GEngine.GetSaveService().Update(...)` を毎フレーム 1 回呼ぶ。引数は (1) の値で、ステートマシンが無いときは false にする。状態機械の Update は PreSimulation の段で走り、OnLateUpdate は PostLateTick の段で走るので、Tick の中で出た遷移の要求はここで保留として見え、その間は書き始めないことを日本語の注記に書く。Game と Library の中で `GetSaveService().Update` を呼ぶのは、OnLateUpdate のこの 1 か所だけにする。
@@ -10842,7 +10842,7 @@
 - from: G8-GR76-RESET-LIFETIME
 
 ## G9-GR15-POSE-MODIFIER-BASE-P1: グラフの付け替えで、設定ファイルから作った姿勢の後処理を新しい骨格とパラメータに解決し直し、解決できないものは警告を出して外す
-- status: todo
+- status: done
 - after: G9-GR15-POSE-MODIFIER-BASE
 - done-when: (1) `AnimatorComponent` は、最後に成功した `ApplyPoseModifiersJson` / `ApplyPoseModifiersFile` の設定の元を持つ。元は JSON の文字列と、型の表の項目を値で写したもので、呼び出し側の Span の寿命に頼らない。項目の Name は静的な寿命の文字列を前提にすることを、ヘッダのコメントに書く。設定から作った modifier の一覧と、最後の解決の報告も持ち、報告を読む公開の口 `GetPoseModifierConfigReport()` を足す。`ClearModifiers` は元も消す。
   (2) `SetGraph` が非 null で成功したら（`Detach` の後に付け直す場合も含む）、その末尾で元を新しい `m_BoundSkeleton` と `m_Instance.Parameters()` で `ParsePoseModifierConfig` にかけ直し、設定から作った modifier だけを差し替える。`AddModifier` で足した分は残り、同じ Order では設定の分が先になる。解決できない（`UnknownJoint`・`UnknownParam` など）ときは設定の分を外し、エラーとパスを含む警告を `Logging/LogMacros.h` で 1 回出し、元は残す。`SetGraph` は解決の成否にかかわらず true を返す。
@@ -10861,7 +10861,7 @@
 補足（書式の外）: この場はプランモードでしたが、使える道具に ExitPlanMode と AskUserQuestion がありませんでした。洗い出し役の契約どおり、ファイルは書き換えず、上の判断の文章だけを返しています。
 
 ## G5-GR42-GRASS-FIELD-ASSET-P1: GrassFieldComponent に草原の登録と解除の成功を示すログを足す
-- status: todo
+- status: done
 - done-when: `GrassFieldComponent::BeginPlay` は今、失敗した場合だけ `GRASS_FIELD_COMPONENT_SKIPPED` を出し、`RegisterGrassField` が成功しても何も出さない。`EndPlay` も何も出さない。そこで 2 つのログを足す。1 つ目は、`RegisterGrassField` が成功して `PublishRenderData` した直後に出す `LOG_INFO("GRASS_FIELD_COMPONENT_REGISTERED path=%s chunks=%u species=%u ground=terrain|flat ...")`。2 つ目は、`EndPlay` で実際に解除したとき(`m_RegisteredEngine && m_Field` の分岐)だけ出す `LOG_INFO("GRASS_FIELD_COMPONENT_UNREGISTERED path=%s ...")`。どちらも機械が照合するキーは英語、説明文は日本語にする。新しい試験は足さない。ログは `Logging/LogMacros.h` の既存のマクロを使い、Release では出ない今の扱いのままにする。Game の Debug ビルドが通ること。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - verify: `git grep -n -e "GRASS_FIELD_COMPONENT_REGISTERED" -e "GRASS_FIELD_COMPONENT_UNREGISTERED" -- Library/Core/Private/Component/GrassFieldComponent.cpp`
