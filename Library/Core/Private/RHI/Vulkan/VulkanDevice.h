@@ -89,6 +89,9 @@ namespace NorvesLib::RHI::Vulkan
 
         /** @brief 統合 GPU・APU も候補にするか。true でも離散 GPU があれば離散を選ぶ */
         bool bAllowIntegrated = true;
+
+        /** @brief 選んだ GPU に適用する能力の上書き */
+        RHI::CapabilityOverrides Overrides;
     };
 
     /**
@@ -559,6 +562,12 @@ namespace NorvesLib::RHI::Vulkan
         int32_t m_preferredPhysicalDeviceIndex = -1;
         bool m_bAllowIntegratedPhysicalDevice = true;
         int32_t m_selectedPhysicalDeviceIndex = -1;
+
+        /** @brief 初期化の引数で指定された能力の上書き */
+        CapabilityOverrides m_capabilityOverrides;
+
+        /** @brief 論理デバイスの作成と能力の報告が共有する、上書き後の照会結果 */
+        OptionalFeatureAvailability m_optionalFeatureAvailability;
 
         // フォーマット変換テーブル
         UnorderedMap<Format, vk::Format> m_formatMap;
