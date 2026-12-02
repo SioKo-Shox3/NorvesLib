@@ -11,7 +11,9 @@
 #include "RHI/ISampler.h"
 #include "RHI/ITexture.h"
 #include "Rendering/CameraViewConstants.h"
+#include "Rendering/DepthConvention.h"
 #include "Rendering/FrameCommand.h"
+#include "Rendering/GBufferPass.h"
 #include "Rendering/MegaGeometryPass.h"
 #include "Rendering/ProceduralMeshGenerator.h"
 #include "Rendering/RenderGraph/RenderGraphBuilder.h"
@@ -23,12 +25,14 @@
 #include "Rendering/ScopedGpuTimestamp.h"
 #include "Rendering/ShaderManager.h"
 #include "Rendering/SkinningComputePass.h"
+#include "Rendering/VertexAnimation.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/VisibilityResolvePass.h"
 
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <limits>
 
 namespace NorvesLib::Core::Rendering
@@ -37,7 +41,15 @@ namespace NorvesLib::Core::Rendering
 
     namespace
     {
-        constexpr uint32_t FrameUniformBytes = sizeof(float) * 32; // view + projection
+        struct alignas(16) VisFrameConstants
+        {
+            float View[16];
+            float Projection[16];
+            float VertexAnimTime[4];
+        };
+        static_assert(sizeof(VisFrameConstants) == 144, "VisFrame は行列 2 つと vec4 1 つ");
+
+        constexpr uint32_t FrameUniformBytes = sizeof(VisFrameConstants);
         constexpr uint32_t RecordParamsBytes = 16;                 // uvec4 counts
         constexpr uint32_t DebugParamsBytes = 16;                  // vec4 params
         constexpr uint32_t IndirectCommandBytes = static_cast<uint32_t>(sizeof(MegaGeometry::DrawIndexedIndirectCommand));
@@ -91,10 +103,10 @@ namespace NorvesLib::Core::Rendering
             desc.bindings.push_back(descriptorBinding);
         }
 
-        // 描画のディスクリプタセット（3種類の描画で同じ形）: 0 = view・projection、1 = 種類ごとの表、2 = 種類ごとの表
+        // 描画のディスクリプタセット（3種類の描画で同じ形）: 0 = カメラと頂点アニメの定数、1・2 = 種類ごとの表
         //   MegaGeometry: 1 = インスタンスの表、2 = コマンドごとの描画情報
         //   手続き: 1 = 描画のインスタンスの表、2 = 記録の表
-        //   スキニング: 1 = 変形した頂点、2 = 記録の表（使わない）
+        //   スキニング: 1 = 変形した頂点、2 = 記録の表、3 = 頂点アニメの生の値の表
         // MegaGeometry のメッシュの表の binding（Common/MegaInstanceTable.glsl の MEGA_MESH_BINDING）
         constexpr uint32_t MegaMeshTableBinding = 22;
 
@@ -104,6 +116,7 @@ namespace NorvesLib::Core::Rendering
             AddBinding(desc, 0, RHI::ResourceBindType::ConstantBuffer, RHI::ShaderStage::Vertex);
             AddBinding(desc, 1, RHI::ResourceBindType::StructuredBuffer, RHI::ShaderStage::Vertex);
             AddBinding(desc, 2, RHI::ResourceBindType::StructuredBuffer, RHI::ShaderStage::Vertex);
+            AddBinding(desc, 3, RHI::ResourceBindType::StructuredBuffer, RHI::ShaderStage::Vertex);
             // MegaGeometry のメッシュの表（visbuffer_mega.vert の MEGA_MESH_BINDING。手続き・スキニングの描画は読まない）
             AddBinding(desc, MegaMeshTableBinding, RHI::ResourceBindType::StructuredBuffer, RHI::ShaderStage::Vertex);
             return desc;
@@ -243,7 +256,7 @@ namespace NorvesLib::Core::Rendering
         // ハードのラスタ（LessOrEqual）と同じ比較。同じ深度ならソフトウェアラスタの ID が残る
         pipelineDesc.depthStencilState.depthTestEnable = true;
         pipelineDesc.depthStencilState.depthWriteEnable = true;
-        pipelineDesc.depthStencilState.depthCompareOp = RHI::CompareOp::LessOrEqual;
+        pipelineDesc.depthStencilState.depthCompareOp = DepthConvention::DepthCompareOpOrEqual();
         RHI::BlendAttachmentDesc blendAttachment;
         blendAttachment.blendEnable = false;
         blendAttachment.colorWriteMask = RHI::ColorWriteMask::All;
@@ -502,6 +515,7 @@ namespace NorvesLib::Core::Rendering
         m_MeshVertexShader = context.ShaderMgr->LoadShader("visbuffer_mesh.vert", RHI::ShaderStage::Vertex);
         m_SkinnedVertexShader = context.ShaderMgr->LoadShader("visbuffer_skinned.vert", RHI::ShaderStage::Vertex);
         m_FragmentShader = context.ShaderMgr->LoadShader("visbuffer.frag", RHI::ShaderStage::Pixel);
+        m_CrossfadeFragmentShader = context.ShaderMgr->LoadShader("visbuffer_crossfade.frag", RHI::ShaderStage::Pixel);
         m_RecordsShader = context.ShaderMgr->LoadShader("visbuffer_records.comp", RHI::ShaderStage::Compute);
         m_RecordArgsShader = context.ShaderMgr->LoadShader("visbuffer_records_args.comp", RHI::ShaderStage::Compute);
         if (!m_MegaVertexShader || !m_MeshVertexShader || !m_SkinnedVertexShader || !m_FragmentShader ||
@@ -515,6 +529,9 @@ namespace NorvesLib::Core::Rendering
         if (!CreateRenderPass() || !CreatePipelines(context))
         {
             m_MegaPipeline.reset();
+            m_MegaTwoSidedPipeline.reset();
+            m_MegaCrossfadePipeline.reset();
+            m_MegaTwoSidedCrossfadePipeline.reset();
             m_MeshPipeline.reset();
             m_SkinnedPipeline.reset();
             m_RecordsPipeline.reset();
@@ -574,9 +591,13 @@ namespace NorvesLib::Core::Rendering
         m_RecordState = RHI::ResourceState::Common;
         m_ProceduralChunkScratch = Container::VariableArray<MeshIndexChunk>{};
         m_SkinnedChunkScratch = Container::VariableArray<MeshIndexChunk>{};
+        m_SkinnedVertexAnimParamsScratch = Container::VariableArray<SkinnedVertexAnimParams>{};
         m_MaterialEntryScratch = Container::VariableArray<VisibilityBuffer::MaterialEntry>{};
         m_SectionMaterialScratch = Container::VariableArray<uint32_t>{};
         m_MegaPipeline.reset();
+        m_MegaTwoSidedPipeline.reset();
+        m_MegaCrossfadePipeline.reset();
+        m_MegaTwoSidedCrossfadePipeline.reset();
         m_MeshPipeline.reset();
         m_SkinnedPipeline.reset();
         m_RecordsPipeline.reset();
@@ -588,6 +609,7 @@ namespace NorvesLib::Core::Rendering
         m_MeshVertexShader.reset();
         m_SkinnedVertexShader.reset();
         m_FragmentShader.reset();
+        m_CrossfadeFragmentShader.reset();
         m_RecordsShader.reset();
         m_RecordArgsShader.reset();
         m_Framebuffer.reset();
@@ -602,6 +624,8 @@ namespace NorvesLib::Core::Rendering
         m_SkinnedVerticesHandle = {};
         m_LastRecordTable.reset();
         m_LastRecordTableBytes = 0;
+        m_LastSkinnedVertexAnimParamsTable.reset();
+        m_LastSkinnedVertexAnimParamsTableBytes = 0;
         m_Stats = VisibilityRasterFrameStats{};
         m_Device = nullptr;
         m_bInitialized = false;
@@ -666,11 +690,13 @@ namespace NorvesLib::Core::Rendering
         const auto createGraphics = [this](const RHI::ShaderPtr& vertexShader,
                                            bool bVertexInput,
                                            RHI::PolygonMode polygonMode,
-                                           RHI::PipelinePtr& outPipeline) -> bool
+                                           RHI::CullMode cullMode,
+                                           RHI::PipelinePtr& outPipeline,
+                                           const RHI::ShaderPtr& fragmentShader = {}) -> bool
         {
             RHI::GraphicsPipelineDesc pipelineDesc;
             pipelineDesc.vertexShader = vertexShader;
-            pipelineDesc.pixelShader = m_FragmentShader;
+            pipelineDesc.pixelShader = fragmentShader ? fragmentShader : m_FragmentShader;
             pipelineDesc.primitiveTopology = RHI::PrimitiveTopology::TriangleList;
 
             if (bVertexInput)
@@ -690,9 +716,9 @@ namespace NorvesLib::Core::Rendering
                 pipelineDesc.vertexAttributes.push_back(positionAttribute);
             }
 
-            // ラスタライザは GBuffer と同じ（裏面を捨て、時計回りが表）
+            // 時計回りを表とし、材質に応じて裏面を捨てるかを選ぶ
             pipelineDesc.rasterState.polygonMode = polygonMode;
-            pipelineDesc.rasterState.cullMode = RHI::CullMode::Back;
+            pipelineDesc.rasterState.cullMode = cullMode;
             pipelineDesc.rasterState.frontFace = RHI::FrontFace::Clockwise;
             pipelineDesc.rasterState.lineWidth = 1.0f;
 
@@ -705,7 +731,7 @@ namespace NorvesLib::Core::Rendering
             //    起動画面の差は 0〜2 階調だが、ワイヤーフレームの表示では材質の境目の線の色が入れ替わる（約 50 階調）。
             pipelineDesc.depthStencilState.depthTestEnable = true;
             pipelineDesc.depthStencilState.depthWriteEnable = true;
-            pipelineDesc.depthStencilState.depthCompareOp = RHI::CompareOp::LessOrEqual;
+            pipelineDesc.depthStencilState.depthCompareOp = DepthConvention::DepthCompareOpOrEqual();
 
             // 整数の添付はブレンドしない
             RHI::BlendAttachmentDesc blendAttachment;
@@ -720,19 +746,65 @@ namespace NorvesLib::Core::Rendering
             return outPipeline != nullptr;
         };
 
-        if (!createGraphics(m_MegaVertexShader, true, RHI::PolygonMode::Fill, m_MegaPipeline) ||
-            !createGraphics(m_MeshVertexShader, true, RHI::PolygonMode::Fill, m_MeshPipeline) ||
-            !createGraphics(m_SkinnedVertexShader, false, RHI::PolygonMode::Fill, m_SkinnedPipeline))
+        if (!createGraphics(m_MegaVertexShader, true, RHI::PolygonMode::Fill, RHI::CullMode::Back, m_MegaPipeline) ||
+            !createGraphics(m_MeshVertexShader, true, RHI::PolygonMode::Fill, RHI::CullMode::Back, m_MeshPipeline) ||
+            !createGraphics(m_SkinnedVertexShader, false, RHI::PolygonMode::Fill, RHI::CullMode::Back, m_SkinnedPipeline))
         {
             return false;
+        }
+
+        // 両面の塗りを作れない装置でも片面の描画は使い続ける。
+        try
+        {
+            createGraphics(m_MegaVertexShader, true, RHI::PolygonMode::Fill, RHI::CullMode::None,
+                           m_MegaTwoSidedPipeline);
+        }
+        catch (const std::exception&)
+        {
+            m_MegaTwoSidedPipeline.reset();
+        }
+        if (!m_MegaTwoSidedPipeline && !m_bLoggedMegaTwoSidedFallback)
+        {
+            m_bLoggedMegaTwoSidedFallback = true;
+            NORVES_LOG_WARNING("VisibilityRasterPass", "両面の描画パイプラインを作れません。"
+                                                       "MegaGeometry は裏面を捨てる描画を使います");
+        }
+
+        // 遷移用の塗りは任意。片面・両面を独立に作り、失敗した側は既存の塗りで区間を描く。
+        if (m_CrossfadeFragmentShader)
+        {
+            try
+            {
+                createGraphics(m_MegaVertexShader, true, RHI::PolygonMode::Fill, RHI::CullMode::Back,
+                               m_MegaCrossfadePipeline, m_CrossfadeFragmentShader);
+            }
+            catch (const std::exception&)
+            {
+                m_MegaCrossfadePipeline.reset();
+            }
+            try
+            {
+                createGraphics(m_MegaVertexShader, true, RHI::PolygonMode::Fill, RHI::CullMode::None,
+                               m_MegaTwoSidedCrossfadePipeline, m_CrossfadeFragmentShader);
+            }
+            catch (const std::exception&)
+            {
+                m_MegaTwoSidedCrossfadePipeline.reset();
+            }
+        }
+        if ((!m_MegaCrossfadePipeline || !m_MegaTwoSidedCrossfadePipeline) && !m_bLoggedMegaCrossfadeFallback)
+        {
+            m_bLoggedMegaCrossfadeFallback = true;
+            NORVES_LOG_WARNING("VisibilityRasterPass", "遷移用の描画パイプラインを作れません。"
+                                                       "作れなかった側の MegaGeometry はディザ無しで描きます");
         }
 
 #if NORVES_BUILD_DEVELOPMENT
         // 線のパイプラインが作れなくても塗りの描画は使える。3 種が揃わないときは作れたぶんも捨て、
         // IsDrawReady(Wireframe) を false にして GBuffer のワイヤーフレームの描画へ戻す
-        if (!createGraphics(m_MegaVertexShader, true, RHI::PolygonMode::Line, m_MegaWireframePipeline) ||
-            !createGraphics(m_MeshVertexShader, true, RHI::PolygonMode::Line, m_MeshWireframePipeline) ||
-            !createGraphics(m_SkinnedVertexShader, false, RHI::PolygonMode::Line, m_SkinnedWireframePipeline))
+        if (!createGraphics(m_MegaVertexShader, true, RHI::PolygonMode::Line, RHI::CullMode::Back, m_MegaWireframePipeline) ||
+            !createGraphics(m_MeshVertexShader, true, RHI::PolygonMode::Line, RHI::CullMode::Back, m_MeshWireframePipeline) ||
+            !createGraphics(m_SkinnedVertexShader, false, RHI::PolygonMode::Line, RHI::CullMode::Back, m_SkinnedWireframePipeline))
         {
             m_MegaWireframePipeline.reset();
             m_MeshWireframePipeline.reset();
@@ -792,7 +864,8 @@ namespace NorvesLib::Core::Rendering
                                                uint32_t sectionCount,
                                                uint32_t sectionSlotCount,
                                                uint32_t cpuRecordCount,
-                                               uint32_t materialCount)
+                                               uint32_t materialCount,
+                                               uint32_t skinnedVertexAnimParamsCount)
     {
         // FrameUseRing の枠の資源。作る所で守られていない上書きの見張りへ「守られている」と登録する
         RHI::FrameResourceProtectedCreationScope protectedCreation;
@@ -913,6 +986,23 @@ namespace NorvesLib::Core::Rendering
             }
             slot.MaterialTable = buffer;
             slot.MaterialTableCapacity = capacity;
+        }
+
+        if (skinnedVertexAnimParamsCount > 0 &&
+            (!slot.SkinnedVertexAnimParamsTable || slot.SkinnedVertexAnimParamsCapacity < skinnedVertexAnimParamsCount))
+        {
+            const uint32_t capacity = std::max(16u, NextPowerOfTwo(skinnedVertexAnimParamsCount));
+            RHI::BufferDesc desc(static_cast<uint64_t>(capacity) * sizeof(SkinnedVertexAnimParams),
+                                 RHI::ResourceUsage::StorageBuffer,
+                                 true,
+                                 "VisBuffer_SkinnedVertexAnimParams");
+            RHI::BufferPtr buffer = m_Device->CreateBuffer(desc);
+            if (!buffer)
+            {
+                return false;
+            }
+            slot.SkinnedVertexAnimParamsTable = buffer;
+            slot.SkinnedVertexAnimParamsCapacity = capacity;
         }
 
         if (!slot.FrameUniform)
@@ -1062,6 +1152,11 @@ namespace NorvesLib::Core::Rendering
                 (command.Draw.MaterialHandle.IsValid() && context.Resources.Materials)
                     ? context.Resources.Materials->GetData(command.Draw.MaterialHandle)
                     : nullptr;
+            // 重ね描きの材質と段の遷移の描画は ID のラスタに載せず、解決後に重ねる。
+            if (command.Draw.bLodCrossfade || RequiresGBufferOverlayDraw(materialData))
+            {
+                continue;
+            }
             const uint32_t materialIndex = materials.Add(VisibilityBuffer::MakeMaterialEntry(materialData));
 
             // 描画の範囲（サブメッシュ・インスタンス）ごとに範囲が違うので、塊は範囲から作る。
@@ -1132,9 +1227,19 @@ namespace NorvesLib::Core::Rendering
         for (uint32_t instanceIndex = 0; instanceIndex < instances.size(); ++instanceIndex)
         {
             const SkinningComputeInstance& instance = instances[instanceIndex];
-            // 半透明の一覧のスキニングは影のためだけに変形した物で、ID のラスタは不透明の描画だけを描く。
+            // 半透明や主カメラに見えない描画は影のために変形していても、ID のラスタには描かない。
             // 記録の instanceIndex は GetInstances() の添字のままにする（飛ばしても詰めない）
-            if (!instance.bOpaque || !instance.IndexBuffer || instance.IndexCount < 3)
+            if (!instance.bOpaque || !instance.bMainViewVisible || !instance.IndexBuffer || instance.IndexCount < 3)
+            {
+                continue;
+            }
+
+            const MaterialResourceData* materialData =
+                (instance.Material.IsValid() && context.Resources.Materials)
+                    ? context.Resources.Materials->GetData(instance.Material)
+                    : nullptr;
+            // 重ね描きの対象となる材質（プログラム・Masked・両面・頂点アニメ）と残像は ID のラスタに載せず、解決後に重ねる。
+            if (RequiresGBufferOverlayDraw(materialData, instance.Opacity))
             {
                 continue;
             }
@@ -1161,11 +1266,9 @@ namespace NorvesLib::Core::Rendering
             }
 
             const uint64_t indexAddress = instance.IndexBuffer->GetDeviceAddress();
-            const MaterialResourceData* materialData =
-                (instance.Material.IsValid() && context.Resources.Materials)
-                    ? context.Resources.Materials->GetData(instance.Material)
-                    : nullptr;
-            const uint32_t materialIndex = materials.Add(VisibilityBuffer::MakeMaterialEntry(materialData));
+            const uint32_t materialIndex = materials.Add(VisibilityBuffer::MakeMaterialEntry(materialData, instance.ShadingParams));
+            uint32_t paramsIndex = std::numeric_limits<uint32_t>::max();
+            const auto firstRecord = records.size();
             for (const MeshIndexChunk& chunk : chunks)
             {
                 const uint32_t recordNumber = recordBase + static_cast<uint32_t>(records.size());
@@ -1190,6 +1293,15 @@ namespace NorvesLib::Core::Rendering
                     ++m_Stats.DroppedChunks;
                     continue;
                 }
+                if (paramsIndex == std::numeric_limits<uint32_t>::max())
+                {
+                    // 生の 4 成分を描画ごとに 1 つ用意し、同じ描画の塊から共有する。
+                    SkinnedVertexAnimParams params;
+                    std::memcpy(params.Values, instance.ShadingParams, sizeof(params.Values));
+                    paramsIndex = static_cast<uint32_t>(m_SkinnedVertexAnimParamsScratch.size());
+                    m_SkinnedVertexAnimParamsScratch.push_back(params);
+                }
+                record.Reserved = paramsIndex;
                 records.push_back(record);
 
                 ChunkDraw draw;
@@ -1200,6 +1312,10 @@ namespace NorvesLib::Core::Rendering
                 draw.RecordNumber = recordNumber;
                 draws.push_back(draw);
                 ++m_Stats.SkinnedRecords;
+            }
+            if (records.size() > firstRecord)
+            {
+                ++m_Work.SkinnedRecordedDrawCount;
             }
         }
     }
@@ -1262,6 +1378,7 @@ namespace NorvesLib::Core::Rendering
         // フレームの材質の表: MegaGeometry の区間 → 手続き → スキニングの順に、実物の材質を 0 から詰めた番号にする
         m_MaterialTable.Clear();
         m_MaterialTerrainScratch.clear();
+        m_SkinnedVertexAnimParamsScratch.clear();
         VariableArray<uint32_t>& sectionMaterials = m_SectionMaterialScratch;
         sectionMaterials.clear();
         if (bHasPlan && camera)
@@ -1327,20 +1444,23 @@ namespace NorvesLib::Core::Rendering
                              bHasMegaDraw ? plan->SectionCount : 1u,
                              bHasMegaDraw ? plan->SectionCount * plan->PassCount : 1u,
                              static_cast<uint32_t>(cpuRecords.size()),
-                             static_cast<uint32_t>(materialEntries.size())))
+                             static_cast<uint32_t>(materialEntries.size()),
+                             static_cast<uint32_t>(m_SkinnedVertexAnimParamsScratch.size())))
         {
             NORVES_LOG_ERROR("VisibilityRasterPass", "ビジビリティバッファの資源を用意できませんでした");
             return PrepareResult::Failed;
         }
 
-        // view・projection（GBuffer・MegaGeometry と同じカメラの定数）
+        // view・projection と頂点アニメの時刻（3 種類の頂点シェーダーで共通）
         {
             const CameraViewConstants cameraConstants =
                 CameraViewConstants::BuildForDevice(*camera, context.GetActiveAspectRatio(), context.Device);
-            float frameData[32];
-            cameraConstants.CopyShaderView(frameData);
-            cameraConstants.CopyShaderProjection(frameData + 16);
-            slot.FrameUniform->Update(frameData, sizeof(frameData));
+            VisFrameConstants frameData{};
+            cameraConstants.CopyShaderView(frameData.View);
+            cameraConstants.CopyShaderProjection(frameData.Projection);
+            MakeVertexAnimationTimeConstants(context.ExtensionFrame, context.bVertexAnimationTestDisplacement,
+                                             frameData.VertexAnimTime);
+            slot.FrameUniform->Update(&frameData, sizeof(frameData));
         }
 
         // ホストが書く記録（手続き・スキニング）。MegaGeometry の範囲の後ろに置く。ホスト可視の置き場へ書き、
@@ -1362,6 +1482,14 @@ namespace NorvesLib::Core::Rendering
         {
             slot.MaterialTable->Update(materialEntries.data(),
                                        static_cast<uint64_t>(materialEntries.size()) * sizeof(VisibilityBuffer::MaterialEntry));
+        }
+
+        // スキンの生の値の表はホストが書き、ラスタと解決が記録の Reserved から引く。
+        if (!m_SkinnedVertexAnimParamsScratch.empty())
+        {
+            slot.SkinnedVertexAnimParamsTable->Update(
+                m_SkinnedVertexAnimParamsScratch.data(),
+                static_cast<uint64_t>(m_SkinnedVertexAnimParamsScratch.size()) * sizeof(SkinnedVertexAnimParams));
         }
 
         // MegaGeometry の記録は、そのフレームに積まれたコマンドから GPU が書く（計算は RecordMegaRecords）。
@@ -1418,6 +1546,7 @@ namespace NorvesLib::Core::Rendering
             slot.MegaSet->BindStorageBuffer(1, plan->InstanceBuffer, 0, ClampBindSize(plan->InstanceBufferBytes));
             slot.MegaSet->BindStorageBuffer(MegaMeshTableBinding, plan->MeshBuffer, 0, ClampBindSize(plan->MeshBufferBytes));
             slot.MegaSet->BindStorageBuffer(2, plan->DrawInfoBuffer, 0, ClampBindSize(plan->DrawInfoBuffer->GetSize()));
+            slot.MegaSet->BindStorageBuffer(3, plan->DrawInfoBuffer, 0, ClampBindSize(plan->DrawInfoBuffer->GetSize()));
             slot.MegaSet->Update();
             slot.MegaInstanceBinding = plan->InstanceBuffer;
             slot.MegaMeshBinding = plan->MeshBuffer;
@@ -1429,6 +1558,7 @@ namespace NorvesLib::Core::Rendering
             slot.MeshSet->BindConstantBuffer(0, slot.FrameUniform, 0, FrameUniformBytes);
             slot.MeshSet->BindStorageBuffer(1, context.InstanceDataBuffer, 0, ClampBindSize(context.InstanceDataBuffer->GetSize()));
             slot.MeshSet->BindStorageBuffer(2, m_RecordTable, 0, ClampBindSize(tableBytes));
+            slot.MeshSet->BindStorageBuffer(3, m_RecordTable, 0, ClampBindSize(tableBytes));
             // メッシュの表は読まないが、同じ形のセットなので有効なバッファを結んでおく
             slot.MeshSet->BindStorageBuffer(MegaMeshTableBinding, m_RecordTable, 0, ClampBindSize(tableBytes));
             slot.MeshSet->Update();
@@ -1441,6 +1571,8 @@ namespace NorvesLib::Core::Rendering
             slot.SkinnedSet->BindConstantBuffer(0, slot.FrameUniform, 0, FrameUniformBytes);
             slot.SkinnedSet->BindStorageBuffer(1, skinnedVertices, 0, ClampBindSize(skinnedVertices->GetSize()));
             slot.SkinnedSet->BindStorageBuffer(2, m_RecordTable, 0, ClampBindSize(tableBytes));
+            slot.SkinnedSet->BindStorageBuffer(3, slot.SkinnedVertexAnimParamsTable, 0,
+                                               ClampBindSize(m_SkinnedVertexAnimParamsScratch.size() * sizeof(SkinnedVertexAnimParams)));
             slot.SkinnedSet->BindStorageBuffer(MegaMeshTableBinding, m_RecordTable, 0, ClampBindSize(tableBytes));
             slot.SkinnedSet->Update();
             slot.SkinnedRecordTableBinding = m_RecordTable;
@@ -1539,8 +1671,10 @@ namespace NorvesLib::Core::Rendering
                                                uint32_t endPass)
     {
         RHI::ICommandList* commandList = m_Work.CommandList;
-        commandList->SetPipeline(m_Work.MegaPipeline);
+        RHI::PipelinePtr boundPipeline = m_Work.MegaPipeline;
+        commandList->SetPipeline(boundPipeline);
         commandList->SetDescriptorSet(m_Work.Slot->MegaSet, 0);
+        const bool bMultiDrawIndirect = m_Device && m_Device->GetCapabilities().bMultiDrawIndirect;
         for (uint32_t passIndex = firstPass; passIndex < endPass; ++passIndex)
         {
             // 区間の名前は MegaGeometryPass の予備の描画と同じ（off と比べられる）
@@ -1551,6 +1685,15 @@ namespace NorvesLib::Core::Rendering
                 if (section.Capacity == 0 || !section.VertexBuffer || !section.IndexBuffer)
                 {
                     continue;
+                }
+                const RHI::PipelinePtr& pipeline = section.bLodCrossfade
+                    ? (section.Material.bTwoSided ? m_Work.MegaTwoSidedCrossfadePipeline : m_Work.MegaCrossfadePipeline)
+                    : (section.Material.bTwoSided ? m_Work.MegaTwoSidedPipeline : m_Work.MegaPipeline);
+                if (pipeline != boundPipeline)
+                {
+                    // 両方のレイアウトは同一なので、結んだ記述子セットは切り替え後も有効。
+                    commandList->SetPipeline(pipeline);
+                    boundPipeline = pipeline;
                 }
                 commandList->SetVertexBuffer(section.VertexBuffer, 0, 0);
                 commandList->SetIndexBuffer(section.IndexBuffer, 0);
@@ -1566,10 +1709,19 @@ namespace NorvesLib::Core::Rendering
                         section.Capacity,
                         IndirectCommandBytes);
                 }
-                else
+                else if (bMultiDrawIndirect)
                 {
                     commandList->DrawIndexedIndirect(plan.IndirectBuffer, commandOffsetBytes, section.Capacity,
                                                      IndirectCommandBytes);
+                }
+                else
+                {
+                    for (uint32_t i = 0; i < section.Capacity; ++i)
+                    {
+                        commandList->DrawIndexedIndirect(plan.IndirectBuffer,
+                                                         commandOffsetBytes + static_cast<uint64_t>(i) * IndirectCommandBytes,
+                                                         1, IndirectCommandBytes);
+                    }
                 }
             }
         }
@@ -1622,6 +1774,14 @@ namespace NorvesLib::Core::Rendering
                 }
                 commandList->DrawIndexedInstanced(draw.IndexCount, 1, draw.FirstIndex, draw.VertexOffset, draw.RecordNumber);
             }
+            // 描画を記録できたときだけ、同じフレームの別のビューポートと合算する。
+            const uint64_t frameSerial = m_Work.Context->ResolveRenderFrameSerial();
+            if (m_RecordedSkinnedDrawSerial != frameSerial)
+            {
+                m_RecordedSkinnedDrawSerial = frameSerial;
+                m_RecordedSkinnedDrawCount = 0;
+            }
+            m_RecordedSkinnedDrawCount += m_Work.SkinnedRecordedDrawCount;
         }
     }
 
@@ -1834,6 +1994,12 @@ namespace NorvesLib::Core::Rendering
         m_Stats.KeyBufferBytes = m_Work.bMerge ? m_Merge.GetKeyBufferBytes() : 0u;
         m_LastRecordTable = m_RecordTable;
         m_LastRecordTableBytes = m_Work.TableBytes;
+        if (!m_SkinnedVertexAnimParamsScratch.empty())
+        {
+            m_LastSkinnedVertexAnimParamsTable = slot.SkinnedVertexAnimParamsTable;
+            m_LastSkinnedVertexAnimParamsTableBytes =
+                static_cast<uint64_t>(m_SkinnedVertexAnimParamsScratch.size()) * sizeof(SkinnedVertexAnimParams);
+        }
         m_LastMaterialTable = slot.MaterialTable;
         m_LastMaterialTableCount = static_cast<uint32_t>(materialEntries.size());
         m_LastMaterialEntries.assign(materialEntries.begin(), materialEntries.end());
@@ -1896,6 +2062,8 @@ namespace NorvesLib::Core::Rendering
         m_Stats = VisibilityRasterFrameStats{};
         m_LastRecordTable.reset();
         m_LastRecordTableBytes = 0;
+        m_LastSkinnedVertexAnimParamsTable.reset();
+        m_LastSkinnedVertexAnimParamsTableBytes = 0;
         m_LastMaterialTable.reset();
         m_LastMaterialTableCount = 0;
         m_LastMaterialEntries.clear();
@@ -1958,6 +2126,16 @@ namespace NorvesLib::Core::Rendering
         // 解決が線の画素を GBuffer へ書く）。線のパイプラインが揃わないときは、解決のパスが従来の GBuffer の描画へ戻している
         const bool bWireframe = context.GetActiveDebugMode() == DebugViewMode::Wireframe && HasWireframePipelines();
         m_Work.MegaPipeline = bWireframe ? m_MegaWireframePipeline : m_MegaPipeline;
+        m_Work.MegaTwoSidedPipeline = !bWireframe && m_MegaTwoSidedPipeline
+                                          ? m_MegaTwoSidedPipeline
+                                          : m_Work.MegaPipeline;
+        // 線の表示と専用パイプラインの失敗時は、区間の印によらず既存のパイプラインへ戻す。
+        m_Work.MegaCrossfadePipeline = !bWireframe && m_MegaCrossfadePipeline
+                                          ? m_MegaCrossfadePipeline
+                                          : m_Work.MegaPipeline;
+        m_Work.MegaTwoSidedCrossfadePipeline = !bWireframe && m_MegaTwoSidedCrossfadePipeline
+                                                  ? m_MegaTwoSidedCrossfadePipeline
+                                                  : m_Work.MegaTwoSidedPipeline;
         m_Work.MeshPipeline = bWireframe ? m_MeshWireframePipeline : m_MeshPipeline;
         m_Work.SkinnedPipeline = bWireframe ? m_SkinnedWireframePipeline : m_SkinnedPipeline;
 

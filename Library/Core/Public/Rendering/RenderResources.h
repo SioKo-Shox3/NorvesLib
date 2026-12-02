@@ -262,6 +262,9 @@ namespace NorvesLib::Core::Rendering
     {
     public:
         void BeginFrame(uint64_t completedSubmissionSerial);
+        // パスの記録より前に、このフレームが参照するメッシュを転送する。
+        void PreloadFrameLeases(
+            const Container::VariableArray<Container::TSharedPtr<const SkinnedMeshFrameLease>>& frameLeases);
         bool PrepareDraw(const Container::TSharedPtr<const SkinnedMeshFrameLease>& frameLease,
                          const Container::VariableArray<Math::Matrix4x4>& bonePalette,
                          const Math::Matrix4x4& worldTransform,
@@ -276,6 +279,8 @@ namespace NorvesLib::Core::Rendering
         bool IsResident(SkinnedMeshHandle handle) const;
         // 登録時に分けた128三角形以下の塊（未登録、または塊の作成に失敗したメッシュは false で、out は空）
         bool TryGetChunks(SkinnedMeshHandle handle, Container::VariableArray<MeshIndexChunk>& out) const;
+        // 登録済みの頂点と表面の標本。未登録なら false で、out は空。
+        bool TryGetSurfaceSource(SkinnedMeshHandle handle, SkinnedSurfaceGpuSource& out) const;
         // 塊の作り方を差し替える（テスト用）
         void SetChunkBuilderForTesting(MeshIndexChunkBuilder builder);
 
@@ -375,6 +380,8 @@ namespace NorvesLib::Core::Rendering
         bool CancelPendingModelLoadsAndWait();
         uint32_t GetPendingAsyncModelLoadCount() const;
         MegaGeometry::MegaMeshHandle GetModelMegaMeshHandle(ModelHandle handle) const;
+        /** @brief RegisterModel に渡した元のパス（資産から読んだモデルは論理パス）。無ければ空文字列。 */
+        Container::String GetModelSourcePath(ModelHandle handle) const;
         void ReleaseModel(ModelHandle handle);
         // 登録中の Model の数（観測用）
         size_t GetModelCount() const;

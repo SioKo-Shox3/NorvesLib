@@ -1,17 +1,28 @@
 ﻿#pragma once
 
 #include "RenderTypes.h"
+#include "WorldFieldTypes.h"
 #include "FrameCaptureTypes.h"
+#include "FoliageTypes.h"
 #include "DDGIVolume.h"
 #include "SkyAtmosphere.h"
+#include "CloudShadow.h"
+#include "SunShadowParameters.h"
 #include "VolumetricFog.h"
+#include "PaleFlatShading.h"
+#include "Wind.h"
+#include "RainModel.h"
 #include "RenderingCoordinator.h"
 #include "RenderThread.h"
 #include "RenderResources.h"
+#include "RenderExtension/RenderExtension.h"
+#include "RenderExtension/RenderExtensionData.h"
+#include "GBufferProgramRegistry.h"
 #include "RHI/RHITypes.h"
 #include "Platform/NativeWindowHandle.h"
 #include "Container/Containers.h"
 #include "Container/PointerTypes.h"
+#include "Debug/DebugConfig.h"
 #include "Thread/Atomic.h"
 #include <cstdint>
 
@@ -149,6 +160,9 @@ namespace NorvesLib::Core::Rendering
          */
         void BeginFrame();
 
+        /** @brief GameThread から次の BeginFrame へ、1 回だけ使う固定刻みの経過時間と累積秒を渡す */
+        void SetFixedFrameTime(float deltaSeconds, double totalSeconds);
+
         /**
          * @brief 描画実行
          *
@@ -170,6 +184,10 @@ namespace NorvesLib::Core::Rendering
          * @param camera メインカメラ情報
          */
         void SetMainCamera(const CameraProxy &camera);
+#if NORVES_BUILD_DEVELOPMENT
+        /// 開発ビルドで SetMainCamera が呼ばれた回数を返す。同じ値の書き込みも数える。
+        [[nodiscard]] uint64_t GetMainCameraWriteCount() const { return m_MainCameraWriteCount; }
+#endif
 
         /**
          * @brief 空パラメータを設定（GameThread）
@@ -188,6 +206,42 @@ namespace NorvesLib::Core::Rendering
          * @param parameters GameThread側で保持し、FramePacketへ値コピーする設定
          */
         void SetVolumetricFogParameters(const VolumetricFogParameters& parameters);
+
+        /**
+         * @brief PaleFlat のシェーディングモデルの画素の見え方を設定する（GameThread）。
+         * @param parameters FramePacket の値として照明へ渡る設定。
+         */
+        void SetPaleFlatParameters(const PaleFlatParameters& parameters);
+
+        /** @brief 世界共通の風を次の FramePacket へ値で公開する（GameThread）。 */
+        void SetWindParameters(const WindParameters& parameters);
+
+        /**
+         * @brief 雨の調整の値を設定する（GameThread）。シーンに入ったときに一度渡す。
+         * 値が同じなら共有の値を使い回し、次の FramePacket からポインタで写る。
+         * シーンの revision には入らない。
+         */
+        void SetRainTuning(const RainTuning& tuning);
+
+        /** @brief 天気と時刻の環境の値を次の FramePacket へ値で公開する（GameThread）。 */
+        void SetEnvironmentParameters(const EnvironmentParameters& parameters);
+
+        /** @brief 試験だけで使う頂点アニメの正弦の揺れ(shadingParams.z が 0.5 以上の描画)を有効にする（GameThread）。 */
+        void SetVertexAnimationTestDisplacementEnabled(bool bEnabled);
+        bool IsVertexAnimationTestDisplacementEnabled() const
+        {
+            return m_RenderingCoordinator.IsVertexAnimationTestDisplacementEnabled();
+        }
+
+        // 空の遮蔽の値と遮蔽物を次の FramePacket へ値で公開する（GameThread）。
+        void SetSkyOcclusionParameters(const SkyOcclusionParameters& parameters);
+        SkyOccluderHandle RegisterSkyOccluder(const SkyOccluderProxy& proxy);
+        void UpdateSkyOccluder(SkyOccluderHandle handle, const SkyOccluderProxy& proxy);
+        void UnregisterSkyOccluder(SkyOccluderHandle handle);
+
+        LocalFogVolumeHandle RegisterLocalFogVolume(const LocalFogVolumeProxy& proxy);
+        void UpdateLocalFogVolume(LocalFogVolumeHandle handle, const LocalFogVolumeProxy& proxy);
+        void UnregisterLocalFogVolume(LocalFogVolumeHandle handle);
 
         /**
          * @brief 空が無効なときの静的HDR環境（背景とIBL）の明るさの倍率を設定する（GameThread）
@@ -210,13 +264,28 @@ namespace NorvesLib::Core::Rendering
         void SetStaticEnvironmentUniformRadiance(bool bEnabled, const Math::Vector3& radiance);
 
         /**
+         * @brief シーンの太陽の影のパラメータを設定する（GameThread）
+         *
+         * MaxDistance は CSM の分割の奥と VSM のクリップマップの範囲、SplitLambda は CSM の分割の λ に効く。
+         * 各値の 0 は ShadowMapPass の設定（既定 80 m・λ 0.5）のまま。次の FramePacket へ値コピーする。
+         */
+        void SetSunShadowParameters(const SunShadowParameters& parameters);
+
+        /**
          * @brief シーンの太陽の影を受ける最大のカメラからの距離（m）を設定する（GameThread）
          *
+         * SetSunShadowParameters の MaxDistance だけを替える。
          * CSM の分割の奥と、VSM のクリップマップの印付けの範囲（どの段まで使うか）の両方に効く。
          * 次の FramePacket へ値コピーし、RenderThread の ShadowMapPass がそのフレームで読む。
          * @param distance 0より大きい有限の値。0（既定）・範囲外は ShadowMapPass の設定（既定 80 m）のまま
          */
         void SetSunShadowMaxDistance(float distance);
+
+        /**
+         * @brief 検証用にスキンの主カメラの視錐台による絞り込みを切り替える（GameThread。既定 true）
+         * @param bEnabled false なら視錐台でスキンの描画を省かない。次の FramePacket へ値コピーする
+         */
+        void SetSkinnedViewCullingEnabled(bool bEnabled);
 
         /**
          * @brief 不透明物に掛ける空気遠近（遠景の霞）を設定する（GameThread）
@@ -237,11 +306,41 @@ namespace NorvesLib::Core::Rendering
         void SetCloudLayer(const CloudLayerParameters& parameters);
 
         /**
-         * @brief 草・低木の株の束と風を設定する（GameThread）
-         *
-         * RenderThread の FoliagePass が、束ごとに 1 回のインスタンス描画で GBuffer へ描く。空の一覧で描かなくなる。
+         * @brief 雲の影を設定する（GameThread）。既定は無効で、雲の層と空が有効なときだけ効く。
+         * SunGap は最大 4 個。無害化した値を次の FramePacket へコピーする。
          */
-        void SetFoliage(const FoliageScene& foliage);
+        void SetCloudShadow(const CloudShadowParameters& parameters);
+
+        /**
+         * @brief 草・低木の株の束を出どころごとに設定する（GameThread）
+         *
+         * Scene の束、Scatter の束の順に合成し、風は Scene の値を使う。
+         * 空の一覧を渡すとその出どころの束が消える。範囲外の slot は無視する。
+         */
+        void SetFoliageSource(FoliageSourceSlot slot, const FoliageScene& foliage);
+
+        /**
+         * @brief 不変の草の場の描画データを設定する（GameThread 専用）
+         * @param grassField 次の FramePacket へ共有する。設定後は内容を書き換えない
+         */
+        void SetGrassField(Container::TSharedPtr<const GrassFieldRenderData> grassField);
+
+        /**
+         * @brief このフレームで世界フィールドへ作用する入力を設定する（GameThread）
+         *
+         * 描画コマンド生成前に毎フレーム呼ぶ。呼ばれなければ次のパケットで空になり、
+         * フィールドへの書き込みは止まる。
+         */
+        void SetWorldFieldInteractors(Container::Span<const WorldFieldInteractor> interactors);
+
+        /**
+         * @brief このフレームの枯れ度の源を設定する（GameThread）。
+         * Vegetation が毎フレーム呼ぶ。呼ばれなければ前の源を保つ。
+         */
+        void SetWorldFieldDryness(Container::Span<const WorldFieldDrynessSource> sources);
+
+        /** @brief 手置きの水たまりの源を設定する（GameThread）。呼ばれなければ前の源を保つ。 */
+        void SetWorldFieldPuddles(Container::Span<const WorldFieldPuddleSource> sources);
 
         /**
          * @brief このフレームの帯の頂点と描画範囲を設定する（GameThread）
@@ -257,6 +356,46 @@ namespace NorvesLib::Core::Rendering
          * 空の一覧で描かなくなる。一覧は作った後に書き換えない共有の値で、写しは参照を数えるだけ。
          */
         void SetDecals(const DecalScene& decals);
+
+        /** @brief GPU の粒の写しを設定する。GameThread 専用。毎フレーム呼び、写しは次のパケットだけで使う。 */
+        void SetGpuParticleFrame(const GpuParticleScene& frame);
+
+        /**
+         * @brief 拡張の値を設定する（GameThread 専用、SetFoliageSource と同じ規約でロック無し）。
+         *
+         * 次の FramePacket へ共有ポインタで写す。前回とレイアウト・バイト列が一致する Set は、
+         * 同じブロブと Revision を使い回す。GPU の資源は入れない。
+         */
+        template <typename T>
+        void SetExtensionData(const RenderExtensionDataKey<T>& key, const T& value)
+        {
+            SetExtensionBytes(key.Name, ComputeRenderExtensionLayoutHash<T>(), static_cast<uint32_t>(sizeof(T)), 1u, &value);
+        }
+
+        /**
+         * @brief 拡張の配列を設定する（GameThread 専用、SetFoliageSource と同じ規約でロック無し）。
+         *
+         * 次の FramePacket へ共有ポインタで写す。前回とレイアウト・バイト列が一致すれば同じブロブと
+         * Revision を使い回す。MB 級の配列を毎フレーム Set しない。GPU の資源は入れない。
+         */
+        template <typename T>
+        void SetExtensionArray(const RenderExtensionDataKey<T>& key, Container::Span<const T> values)
+        {
+            SetExtensionBytes(key.Name, ComputeRenderExtensionLayoutHash<T>(), static_cast<uint32_t>(sizeof(T)),
+                              static_cast<uint32_t>(values.size()), values.data());
+        }
+
+        /**
+         * @brief 拡張のバイト列を設定する（GameThread 専用、SetFoliageSource と同じ規約でロック無し）。
+         *
+         * 次の FramePacket へ共有ポインタで写す。前回とレイアウト・バイト列が一致すれば同じブロブと
+         * Revision を使い回す。MB 級の配列を毎フレーム Set しない。GPU の資源は入れない。
+         * @param data バイト数が 0 でない場合は読み取り可能な先頭アドレス。空配列なら nullptr でもよい。
+         */
+        void SetExtensionBytes(Identity name, uint64_t layoutHash, uint32_t elementSize, uint32_t count, const void* data);
+
+        /** @brief 拡張データを削除する（GameThread 専用、ロック無し。次の FramePacket から反映）。 */
+        void RemoveExtensionData(Identity name) { m_RenderingCoordinator.GetExtensionDataStore().Remove(name); }
 
         /**
          * @brief 歪みの源の一覧を設定する（GameThread）
@@ -377,6 +516,44 @@ namespace NorvesLib::Core::Rendering
             return m_RenderingCoordinator;
         }
 
+        /**
+         * @brief 主の SceneView に描画拡張を登録する。SceneView が無ければ false。
+         * @details GameThread から呼ぶ。反映は次のフレームの RenderThread の Render の先頭、初期化の窓では即時。
+         */
+        bool RegisterRenderExtension(const RenderExtensionDesc& desc, const RenderExtensionFactory& factory);
+
+        /**
+         * @brief 主の SceneView から描画拡張の登録を解除する。SceneView が無ければ false。
+         * @details GameThread から呼ぶ。反映は次のフレームの RenderThread の Render の先頭、初期化の窓では即時。
+         */
+        bool UnregisterRenderExtension(const char* name);
+
+        /**
+         * @brief 主の SceneView の描画拡張の有効状態を設定する。SceneView が無ければ false。
+         * @details GameThread から呼ぶ。反映は次のフレームの RenderThread の Render の先頭、初期化の窓では即時。
+         */
+        bool SetRenderExtensionEnabled(const char* name, bool bEnabled);
+
+        /**
+         * @brief 主の SceneView の描画拡張の登録表を借用する。SceneView が無ければ nullptr。
+         * @details GameThread から呼ぶ。登録表の操作の反映は次のフレームの RenderThread の Render の先頭、初期化の窓では即時。
+         */
+        RenderExtensionRegistry* GetRenderExtensionRegistry();
+
+        /**
+         * @brief 主の SceneView に GBuffer プログラムを登録する。SceneView が無ければ false。
+         * @details GameThread から呼ぶ。反映は次のフレームの RenderThread の Render の先頭（初期化の窓では即時）。
+         * プログラムを指定した材質（MaterialCreateData::Program）は登録が反映されるまで標準で描かれる。
+         */
+        bool RegisterGBufferProgram(const GBufferProgramDesc& desc);
+
+        /**
+         * @brief 主の SceneView から GBuffer プログラムの登録を解除する。SceneView が無ければ false。
+         * @details GameThread から呼ぶ。反映は次のフレームの RenderThread の Render の先頭（初期化の窓では即時）。
+         * プログラムを指定した材質（MaterialCreateData::Program）は登録が反映されるまで標準で描かれる。
+         */
+        bool UnregisterGBufferProgram(const char* name);
+
         // ========================================
         // 解像度変更
         // ========================================
@@ -495,6 +672,12 @@ namespace NorvesLib::Core::Rendering
 
         // レンダリングコーディネーター（描画フロー管理）
         RenderingCoordinator m_RenderingCoordinator;
+#if NORVES_BUILD_DEVELOPMENT
+        uint64_t m_MainCameraWriteCount = 0;
+#endif
+
+        // 出どころごとの草・低木の束（GameThread 専用）
+        FoliageScene m_FoliageSources[static_cast<uint32_t>(FoliageSourceSlot::Count)];
 
         // サブシステム（GEngine配下で実体保持）
         RenderResources m_RenderResources;

@@ -280,6 +280,8 @@ namespace Game::GameModes
         // --orbit-degrees-per-second で指定したカメラの周回の速さ（度/秒、0で止まったまま）。撮影で
         // 動くカメラの TAA の残像を確かめるのに使う。
         float m_OrbitDegreesPerSecond = 0.0f;
+        // --camera-shutter-angle で指定したカメラのシャッター角（度）。0 なら動きぼけなし。
+        float m_StartupCameraShutterAngleDegrees = 0.0f;
         // 決定的な撮影の旋回は、最初に回した時点のヨー（度）に、エポックからの時間に比例した角度を足して決める。
         float m_OrbitBaseYaw = 0.0f;
         bool m_bOrbitBaseYawLatched = false;
@@ -297,6 +299,7 @@ namespace Game::GameModes
         // --startup-skinned-probe-materials=<n> の値。2 のとき左右の半分を別の材質 slot にした 2 submesh のパネルにする（既定は 1）。
         uint32_t m_StartupSkinnedProbeMaterialCount = 1u;
         bool m_bAnimationDebug = false;
+        bool m_bAnimationDebugPoseModifiersOff = false;
         /// --imgui のとき true。デバッグ用の ImGui の窓（空の太陽の編集）を出す。ランチャーのために ImGui モジュールが
         /// 登録されていても、--imgui が無ければ出さない
         bool m_bDebugImGui = false;
@@ -391,6 +394,9 @@ namespace Game::GameModes
         uint32_t m_InstancedMeshCount = 0;
         bool m_bLayerCompositeSmoke = false;
         bool m_bPhysicsSmoke = false;
+        bool m_bSkyOccluderDemo = false;
+        bool m_bSkyOcclusionEnabledBeforeDemo = false;
+        float m_SkyOcclusionGroundHeightBeforeDemo = 0.0f;
         M8MinimalPhysicsSmoke m_M8MinimalPhysicsSmoke;
         TSharedPtr<M9WorldAcceptanceConfig> m_M9WorldAcceptance;
         NorvesLib::Core::Entity *m_pM9SkinnedObject = nullptr;
@@ -431,6 +437,11 @@ namespace Game::GameModes
         uint32_t m_CottageLoadRequestId = 0;
         TSharedPtr<BoulderAsyncState> m_CottageAsyncState; ///< 小屋の非同期ロード共有状態（Boulder と同じ型）
         NorvesLib::Core::Particle::VfxEffectHandle m_VfxEmbers;
+#if NORVES_BUILD_DEVELOPMENT
+        // GPU の粒の負荷用の数（0 は配置しない）と生成した効果。
+        uint32_t m_GpuParticleStressCount = 0;
+        NorvesLib::Core::Particle::VfxEffectHandle m_VfxGpuParticleStress;
+#endif
     };
 
 } // namespace Game::GameModes

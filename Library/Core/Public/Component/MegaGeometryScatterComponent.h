@@ -7,7 +7,8 @@
  * - 散布は 1 つの Component（Object）で、個々の実体は Object を持たない軽い行（EcsMegaInstanceColumns）にする。
  *   Entity の数は本数によらない。エディタと保存に見えるのは、メッシュ・種・本数などの引数だけで、個々の値は保存しない。
  * - 入力の番号 i を安定した識別子とする。入力の番号 → 行の表を持ち、UpdateInstances は入力の番号を指す（格納の順とは独立）。
- * - 行は入力の位置の Morton 順に作り、席は連続した範囲の組（塊）から先頭の順に取る。範囲が空間的にまとまる。
+ * - 行は既定では入力の位置の Morton 順に作り、席は連続した範囲の組（塊）から先頭の順に取る。範囲が空間的にまとまる。
+ *   Input 順を指定すると行は入力の順になり、呼び手が連続した入力と範囲の対応を決められる。
  * - 作成・所有者の変換とメッシュの反映・解放は、EcsWorld の仕事の列（EcsMassWork.h）が 1 フレームの行数と時間の予算で
  *   範囲（またはチャンク）ごとに分けて進める。列は World の LateTick の段の系（LateTick.MassWork）が毎フレーム回す。
  *   - 作成: SetInstances は席の塊とチャンクの組を予約するだけで、行は範囲ごとに作る。範囲の全行を作って書いてから、その範囲を公開する。
@@ -19,6 +20,9 @@
  *     行の削除の後始末は列が持つので、Component が先に消えても続く。
  *     散布の番号（proxy の鍵）は席を予約するたびに列から新しく取るので、与え直した入力の proxy と解放中の前の行は鍵で区別できる。
  * - Active と可視は範囲の印で切り替える（印を変えた範囲だけを公開・取り下げる）。
+ * - 入力ごとの色味（RGBA8）と個体差の種を行と proxy に運ぶ。種が 0 なら散布の種と入力の番号から決める。
+ * - 1 本の非表示は入力の値と別の印で持ち、対象の行と proxy だけを変える（範囲の全行は書き直さない）。
+ *   作成待ちや書き直し待ちでも印を保持し、範囲を公開し直した後も隠したままにする。
  * - 行は散布ごとのチャンクの組（EcsWorld::AcquireChunkGroup）のアーキタイプに入れ、ほかの散布や行とチャンクを共有しない。
  * - メッシュは表で持ち、入力ごとに表の番号（MeshIndex）を選ぶ。1 つの散布に種類の違うメッシュを混ぜられる。
  * - 検査 MASS_RANGES: 公開中の範囲は全行がそろっている（行が生きていて、全行の proxy が行の値と一致する）、
@@ -45,6 +49,11 @@ namespace NorvesLib::Core
     class World;
 }
 
+namespace NorvesLib::Core::Rendering
+{
+    class SceneView;
+}
+
 namespace NorvesLib::Core::Component
 {
     /// 散布の 1 個の入力（所有者の Entity からの局所の変換と、メッシュの表の番号）
@@ -54,6 +63,25 @@ namespace NorvesLib::Core::Component
         Math::Quaternion Rotation;
         Math::Vector3 Scale;
         uint32_t MeshIndex = 0;
+        /// 色味（RGBA8。R が下位 8 bit、G・B・A の順。GLSL の unpackUnorm4x8 と同じ並び）。白は色を変えない
+        uint32_t Tint = 0xFFFFFFFFu;
+        /// 個体差の種。0 なら散布の種と入力の番号から既定の種を決める
+        uint32_t VariationSeed = 0;
+    };
+
+    /// 入力から行を作る順
+    enum class MegaScatterRowOrder : uint8_t
+    {
+        Morton,
+        Input
+    };
+
+    /// SetInstances の行の並べ方と範囲の初期の印
+    struct MegaScatterLayout
+    {
+        MegaScatterRowOrder Order = MegaScatterRowOrder::Morton;
+        /// 席を予約したときの範囲の Active の印（false なら SetRangeActive で立てるまで描かない）
+        bool bRangesStartActive = true;
     };
 
     class MegaGeometryScatterComponent : public Component
@@ -82,11 +110,22 @@ namespace NorvesLib::Core::Component
         void SetMegaMeshHandles(Container::Span<const Rendering::MegaGeometry::MegaMeshHandle> handles);
         Rendering::MegaGeometry::MegaMeshHandle GetMegaMeshHandle() const { return MegaMeshHandleValue.Get(); }
         void SetCastShadow(bool bCastShadow);
+        void SetSkyMapProxy(bool bSkyMapProxy);
         void SetVisible(bool bVisible);
         bool IsVisible() const { return bVisible.Get(); }
         /// 配置の種（保存する引数。値は使う側が決める）
-        void SetSeed(uint32_t seed) { Seed = seed; }
+        void SetSeed(uint32_t seed);
         uint32_t GetSeed() const { return Seed.Get(); }
+        /// 散布の種と入力の番号から決定的な個体差の種を作る
+        static uint32_t DefaultVariationSeed(uint32_t scatterSeed, uint32_t inputIndex);
+        /// 入力の色味（入力の外は白）
+        uint32_t GetInstanceTint(uint32_t inputIndex) const;
+        /// 入力の個体差の種（0 の指定は既定の種に解決する。入力の外は 0）
+        uint32_t GetInstanceVariationSeed(uint32_t inputIndex) const;
+        /// 入力の値を変えずに 1 本を隠す。GameThread の並列の段の外で呼ぶ（入力の外は false）
+        bool SetInstanceHidden(uint32_t inputIndex, bool bHidden);
+        /// 1 本の非表示の印（入力の外は false）
+        bool IsInstanceHidden(uint32_t inputIndex) const;
 
         /**
          * @brief 入力を与え直す。前の行と範囲は解放し（行の削除は予算で分ける）、入力の Morton 順に席の塊を予約する。
@@ -94,6 +133,9 @@ namespace NorvesLib::Core::Component
          * @return 予約できた（または World の木に付く前で、付いたときに作る）なら true
          */
         bool SetInstances(Container::Span<const MegaScatterInstance> instances);
+
+        /// 指定した行順で席の塊を予約し、範囲の Active の印を初期化する。World の木に付く前の指定も保持する
+        bool SetInstances(Container::Span<const MegaScatterInstance> instances, const MegaScatterLayout &layout);
 
         /**
          * @brief 入力の番号 first から values の数だけ値を書き換え、書いた行を含む範囲を範囲ごとに公開し直す
@@ -106,6 +148,12 @@ namespace NorvesLib::Core::Component
         bool SetRangeActive(uint32_t range, bool bActive);
         /// 範囲の可視の印。外した範囲は描かない
         bool SetRangeVisible(uint32_t range, bool bVisible);
+        /// 範囲の Active の印（範囲の外は false）
+        bool IsRangeActive(uint32_t range) const;
+        /// 範囲の可視の印（範囲の外は false）
+        bool IsRangeVisible(uint32_t range) const;
+        /// 範囲を公開しているか（範囲の外は false）
+        bool IsRangePublished(uint32_t range) const;
 
         /// 入力の数
         uint32_t GetInstanceCount() const { return static_cast<uint32_t>(m_Instances.size()); }
@@ -132,6 +180,7 @@ namespace NorvesLib::Core::Component
 
         PROPERTY(Rendering::MegaGeometry::MegaMeshHandle, MegaMeshHandleValue)
         PROPERTY(bool, bCastShadow)
+        PROPERTY(bool, bSkyMapProxy)
         PROPERTY(bool, bVisible)
         PROPERTY(uint32_t, Seed)
         /// 本数（保存する引数）
@@ -200,15 +249,22 @@ namespace NorvesLib::Core::Component
         bool ShouldPublish(const ScatterRange &range) const;
         /// 印と状態に合わせて範囲を公開・取り下げる。bRepublish なら公開中の範囲も公開し直す。作っていない範囲は何もしない
         void ReflectRange(uint32_t range, bool bRepublish);
+        /// 1 行を範囲が指すメッシュの表で公開し、描けなければ前の proxy も外す
+        void PublishRowProxy(Rendering::SceneView& view, Ecs::EcsWorld& ecs, uint32_t row,
+                             const MeshTable* meshes, bool bFullSync);
         void ReflectAllRanges(bool bRepublish);
         void Audit(Ecs::EcsMassAudit &audit) const;
 
         /// 入力（入力の番号の順）
         Container::VariableArray<MegaScatterInstance> m_Instances;
+        /// 入力の番号ごとの非表示の印（入力を与え直すと全て外す）
+        Container::VariableArray<uint8_t> m_InputHidden;
+        /// 行の並べ方と範囲の初期の印（World の木に付いたときも使う）
+        MegaScatterLayout m_Layout;
         /// メッシュの表の版（末尾が今の表。前の表は、書き直しを待つ範囲が指している間だけ残る）
         Container::VariableArray<MeshTable> m_MeshTables;
         uint32_t m_NextMeshGeneration = 1;
-        /// 行（格納の順 = Morton 順 = 席の順）。作っていない行は null
+        /// 行（格納の順 = 指定した行順 = 席の順）。作っていない行は null
         Container::VariableArray<Ecs::EcsEntity> m_Rows;
         /// 格納の順 → 入力の番号
         Container::VariableArray<uint32_t> m_RowToInput;

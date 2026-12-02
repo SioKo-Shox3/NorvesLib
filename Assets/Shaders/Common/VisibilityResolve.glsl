@@ -28,6 +28,7 @@
 //      隣の画素（x+1、y+1）の光線でも同じ三角形の平面と交わらせ、位置・UV の解析的な微分（前進差分）を得る。
 //   4. 法線（補間して正規化）・接線の基底（三角形の辺と UV。ラスタの CalculateCotangentFrame と同じ向きの規約）・
 //      速度（前のフレームの頂点から求めた前のクリップ座標）を求め、GBuffer へ書く。
+//      隣の画素の重心座標と法線マップの追加の標本から法線の画素あたりの変化を求め、鏡面の AA で粗さを広げる。
 //   5. （材質ごとの形だけ）材質のテクスチャを、画面微分の代わりに三角形から求めた解析的な微分（textureGrad）で標本する。
 //      視差オクルージョンマッピング（POM）は三角形の接線の基底と解析的な UV の微分で行い、法線マップは POM の後の UV で標本して
 //      元の UV の接線の基底で変換する（ラスタの gbuffer.frag と同じ順序）。VT（sparse）の材質は、非常駐のタイルを読まず
@@ -46,8 +47,8 @@
 //     Albedo = インスタンスの色 × アルベドのテクスチャ（α = テクスチャの α）、Normal = 法線マップを適用したワールド法線、
 //     Material = 金属度・粗さ・AO、Velocity = (現在の NDC - 前の NDC) * 0.5、
 //     Emissive = 材質の表の発光（色度 × 輝度 × フレームのプリエクスポージャ。65504 で頭打ち。α = 1。表の外の材質は 0）。
-//     発光はテクスチャを引かず材質の表の件だけで決まるので、直接 dispatch・材質ごとの形のどちらも同じ式で書く。
-//   - インスタンスの色は、MegaGeometry は材質の表の基本色（区間の材質の値）、手続きメッシュはインスタンスの表の色、
+//     タイルの版は発光テクスチャ（binding 38）を掛け、直接 dispatch の版は表の定数だけで書く。
+//   - インスタンスの色は、MegaGeometry は区間の材質の基本色 × インスタンスの色味、手続きメッシュはインスタンスの表の色、
 //     スキニングは 1。
 //
 // デバッグの表示も、この解決が GBuffer へ書く。クラスタの色・LOD の段は MegaGeometry の画素でここが色を差し替え、
@@ -66,11 +67,26 @@
 
 #define VIS_RECORD_TABLE_SET 0
 #define VIS_RECORD_TABLE_BINDING 1
+#define VIS_VERTEX_ANIM_PARAMS_TABLE_SET 0
+#define VIS_VERTEX_ANIM_PARAMS_TABLE_BINDING 32
+#include "Common/GBufferEncoding.glsl"
+#include "Common/VelocityEncoding.glsl"
 #include "Common/VisibilityBuffer.glsl"
 #include "Common/VisibilityTriangleFetch.glsl"
+#include "Common/VertexAnimation.glsl"
 #include "Common/PbrMaterialEvaluation.glsl"
+#include "Common/SpecularAntiAliasing.glsl"
 #include "Common/PreExposedEmissive.glsl"
 #include "Common/MegaGeometryDebugColor.glsl"
+#include "Common/WetSurface.glsl"
+
+// VisibilityResolvePass.cpp の EnvironmentBindingIndex と同じ、全変種で空いている束縛。
+NORVES_DECLARE_ENVIRONMENT_UBO(0, 37)
+// VisibilityResolvePass.cpp の PuddleSurfaceBindingIndex・OverheadHeightMapBindingIndex・PuddleFieldBindingIndex と対応。
+// 通常・タイル・dump の全変種で同じ束縛を使う。
+NORVES_DECLARE_PUDDLE_SURFACE_UBO(0, 39)
+layout(set = 0, binding = 40) uniform sampler2D overheadHeightMapTexture;
+layout(set = 0, binding = 41) uniform sampler2D puddleFieldTexture;
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -83,7 +99,9 @@ layout(std140, set = 0, binding = 0) uniform ResolveParams
     vec4 viewport;         // x, y, 幅, 高さ（画素。ラスタの描画範囲）
     uvec4 screen;          // x = 画面の幅, y = 画面の高さ, z = フラグ, w = 材質の表の件数
     vec4 frame;            // x = 発光に掛けるプリエクスポージャ（ラスタの frameParams.y と同じ値）, y = MegaGeometry のデバッグの表示（RESOLVE_DEBUG_*）,
-                           // z = 幾何の法線の印（RESOLVE_FLAG_GEOMETRIC_NORMAL のときだけ。w へそのまま書く）
+                           // z = 幾何の法線の印（RESOLVE_FLAG_GEOMETRIC_NORMAL のときだけ。w へそのまま書く）、
+                           // w = 鏡面の AA の強さ（SpecularAAStrength。0 で無効。BuildParams の既定は 0）
+    vec4 vertexAnimTime;   // x = 今の時刻、y = 前の時刻、z = 試験の揺れの許可、w = 0
 } params;
 
 // params.screen.z のビット
@@ -101,7 +119,7 @@ const uint RESOLVE_DEBUG_LOD_LEVEL = 2u;
 
 layout(set = 0, binding = 2) uniform usampler2D idTexture;
 
-// フレームの材質の表の 1 件（VisibilityMaterialTable.h の MaterialEntry と同じ 128 バイト）
+// フレームの材質の表の 1 件（VisibilityMaterialTable.h の MaterialEntry と同じ 160 バイト）
 struct VisMaterialEntry
 {
     vec4 baseColor;
@@ -112,6 +130,8 @@ struct VisMaterialEntry
     uvec4 texturesB;
     uvec4 texturesC;
     uvec4 texturesD;
+    vec4 shadingParams;
+    uvec4 texturesE;
 };
 
 layout(std430, set = 0, binding = 3) readonly buffer MaterialTable
@@ -125,18 +145,11 @@ layout(std430, set = 0, binding = 3) readonly buffer MaterialTable
 #include "Common/MegaInstanceTable.glsl"
 
 // 描画のインスタンスの表（gbuffer.vert の InstanceData と一致）
-struct VisDrawInstance
-{
-    mat4 world;
-    mat4 previousWorld;
-    vec4 normalRows[3];
-    vec4 objectColor;
-    vec4 customData;
-};
+#include "Common/SceneInstanceData.glsl"
 
 layout(std430, set = 0, binding = 5) readonly buffer DrawInstanceBuffer
 {
-    VisDrawInstance drawInstances[];
+    InstanceData drawInstances[];
 };
 
 layout(set = 0, binding = 6, rgba8) writeonly uniform image2D albedoImage;
@@ -166,6 +179,8 @@ layout(std140, set = 0, binding = VIS_TILE_BINDING) uniform ResolveTileParams
     uvec4 vt;
     // 地形の 3 層の混ぜ合わせ（Common/TerrainLayerBlend.glsl の TerrainBlendParams。VIS_TILE_FLAG_TERRAIN のときだけ読む）
     vec4 terrain[10];
+    // スプラットの層の並び（TerrainSplatParams。3 層の並びの後ろ）
+    vec4 terrainSplat[12];
 } tileParams;
 
 // tileParams.tile.z のビット（VisibilityResolvePass.h の TILE_FLAG_* と同じ）
@@ -173,7 +188,9 @@ const uint VIS_TILE_FLAG_ORM = 1u;     // ORM の 1 枚が metallicTexture の�
 const uint VIS_TILE_FLAG_SPARSE = 2u;  // 張ったテクスチャに sparse（VT）が 1 枚でもある
 const uint VIS_TILE_FLAG_TERRAIN = 4u; // 地形の 3 層の混ぜ合わせを持つ材質（2・3 層目のテクスチャと tileParams.terrain を使う）
 const uint VIS_TILE_FLAG_TERRAIN_SURFACE = 8u; // 地形の面（混ぜ合わせの無い灰色の地形を含む。法線の A に地形の受け手を書く）
-const uint VIS_TILE_FLAG_TERRAIN_TIGHT_SHADOW = 16u; // 太陽の影を起伏に詰める地形の面（荒野。法線の A に 2 を書く）
+const uint VIS_TILE_FLAG_TERRAIN_TIGHT_SHADOW = 16u; // 太陽の影を起伏に詰める地形の面（荒野。地形と影の両方の受け手の印を立てる）
+
+const uint VIS_TILE_FLAG_TERRAIN_SPLAT = 32u; // スプラットの配列の 4 枚と tileParams.terrainSplat を使う
 
 // MaterialTileClassifyPass の引数（材質ごとに 8 語）と一覧（タイルの番号の並び）。MaterialTileClassifyPass.h と同じ並び
 layout(std430, set = 0, binding = VIS_TILE_BINDING + 1) readonly buffer ResolveTileArgs
@@ -197,6 +214,7 @@ layout(set = 0, binding = VIS_TILE_BINDING + 5) uniform sampler2D metallicTextur
 layout(set = 0, binding = VIS_TILE_BINDING + 6) uniform sampler2D roughnessTexture;
 layout(set = 0, binding = VIS_TILE_BINDING + 7) uniform sampler2D aoTexture;
 layout(set = 0, binding = VIS_TILE_BINDING + 8) uniform sampler2D heightTexture;
+layout(set = 0, binding = 38) uniform sampler2D emissiveTexture;
 
 // 地形の 2・3 層目（土・岩肌）のアルベド・法線・ORM（VisibilityResolvePass.cpp の TerrainTextureBindingFirst と同じ。
 // メッシュの表（22）の後ろ。地形でない材質は 1 層目のテクスチャが張られ、読まない）
@@ -211,6 +229,12 @@ layout(set = 0, binding = VIS_TERRAIN_BINDING + 5) uniform sampler2D terrainRock
 layout(set = 0, binding = VIS_TERRAIN_BINDING + 6) uniform sampler2D terrainSurfaceMaskTexture;
 // 地形の遠景の地図（地図の無い材質はアルベドが張られ、読まない）
 layout(set = 0, binding = VIS_TERRAIN_BINDING + 7) uniform sampler2D terrainFarMapTexture;
+
+// TerrainBlendShading.h の TERRAIN_SPLAT_VIS_*_BINDING と同じ（dump の版でも固定）
+layout(set = 0, binding = 33) uniform sampler2DArray terrainSplatAlbedoTexture; // TERRAIN_SPLAT_VIS_ALBEDO_BINDING
+layout(set = 0, binding = 34) uniform sampler2DArray terrainSplatNormalTexture; // TERRAIN_SPLAT_VIS_NORMAL_BINDING
+layout(set = 0, binding = 35) uniform sampler2DArray terrainSplatArmTexture;    // TERRAIN_SPLAT_VIS_ARM_BINDING
+layout(set = 0, binding = 36) uniform sampler2DArray terrainSplatMapTexture;    // TERRAIN_SPLAT_VIS_SPLAT_BINDING
 
 #include "Common/SparseResidencySampling.glsl"
 // 計算シェーダーには暗黙の勾配が無いので、VT でない標本も解析的な微分で textureGrad する
@@ -240,10 +264,17 @@ const uint VIS_MATERIAL_FLAG_NORMAL_TWO_CHANNEL = 1u;
 const uint VIS_MATERIAL_FLAG_HAS_HEIGHT = 2u;
 // MegaGeometry の区間の材質。ラスタの MegaGeometryPass は等方の Linear のサンプラーで標本し、粗さが無いときは白（1）を張る
 const uint VIS_MATERIAL_FLAG_MEGA_GEOMETRY = 4u;
-// 鏡面の無い純ランバートの材質。GBuffer の材質の A に 1 を書く（gbuffer.frag と同じ印）
+// 鏡面の無い純ランバートの材質。GBuffer の法線の A に受け手の印を書く（gbuffer.frag と同じ印）
 const uint VIS_MATERIAL_FLAG_DIFFUSE_ONLY = 16u;
 // 地形の面の材質（MegaTerrainBlend::IsTerrainSurface。混ぜ合わせの無い灰色の地形も含む）。撮影の AOV の地形の印に使う
 const uint VIS_MATERIAL_FLAG_TERRAIN_SURFACE = 32u;
+// VisibilityMaterialTable.h の MATERIAL_FLAG_OPAQUE_ALBEDO_ALPHA と同じ値
+const uint VIS_MATERIAL_FLAG_OPAQUE_ALBEDO_ALPHA = 256u;
+// VisibilityMaterialTable.h の MATERIAL_FLAG_TWO_SIDED と同じ値
+const uint VIS_MATERIAL_FLAG_TWO_SIDED = 512u;
+// 発光テクスチャと、接空間の法線への NormalScale の適用（TexturesE）
+const uint VIS_MATERIAL_FLAG_EMISSIVE_TEXTURE = 1024u;
+const uint VIS_MATERIAL_FLAG_NORMAL_SCALE = 2048u;
 
 // ========================================
 // 頂点の読み出し（デバイスアドレスから。頂点・インデックスの読み出しは Common/VisibilityTriangleFetch.glsl と共有）
@@ -302,6 +333,17 @@ bool VisLoadTriangle(VisibilityDrawRecord record, uint triangleIndex, out VisTri
     const bool bHasPreviousTransform = previousTransformIndex != VIS_NO_PREVIOUS_TRANSFORM &&
                                        previousTransformIndex < uint(drawInstances.length());
 
+    vec4 instanceParams = vec4(-1.0);
+    if (kind == VIS_KIND_PROCEDURAL_CHUNK)
+    {
+        instanceParams = drawInstances[instanceIndex].shadingParams;
+    }
+    else if (kind == VIS_KIND_SKINNED_CHUNK)
+    {
+        instanceParams = VisRecordVertexAnimParams(record);
+    }
+    const vec4 animationParams = VertexAnimationParamsForFrame(instanceParams, params.vertexAnimTime);
+
     // reference 型の変数には const を付けられない
     VisIndexWords indices = VisIndexWords(VisRecordIndexAddress(record));
     VisVertexArray vertices = VisVertexArray(VisRecordVertexAddress(record));
@@ -324,7 +366,7 @@ bool VisLoadTriangle(VisibilityDrawRecord record, uint triangleIndex, out VisTri
         else if (kind == VIS_KIND_PROCEDURAL_CHUNK)
         {
             // gbuffer.vert と同じ式: 法線は法線行列の行から作る
-            const VisDrawInstance instance = drawInstances[instanceIndex];
+            const InstanceData instance = drawInstances[instanceIndex];
             triangle.position[k] = (instance.world * vec4(local, 1.0)).xyz;
             triangle.normal[k] = VisNormalizeVertexNormal(instance.normalRows[0].xyz * localNormal.x +
                                                           instance.normalRows[1].xyz * localNormal.y +
@@ -348,6 +390,13 @@ bool VisLoadTriangle(VisibilityDrawRecord record, uint triangleIndex, out VisTri
                 triangle.previous[k] = local;
             }
         }
+        // 前の履歴が無い場合も、動かす前の今の位置を前の時刻で評価する。
+        // 恒等では従来の計算結果をそのまま保つ。法線の変形は GR46 が扱う。
+        if (VertexAnimationKind(animationParams) != VERTEX_ANIMATION_KIND_NONE)
+        {
+            triangle.position[k] = ApplyVertexAnimation(triangle.position[k], local, animationParams, params.vertexAnimTime.x);
+            triangle.previous[k] = ApplyVertexAnimation(triangle.previous[k], local, animationParams, params.vertexAnimTime.y);
+        }
         triangle.uv[k] = vec2(vertex.u, vertex.v);
     }
     return true;
@@ -358,13 +407,13 @@ bool VisLoadTriangle(VisibilityDrawRecord record, uint triangleIndex, out VisTri
 // ========================================
 
 // 画素の位置（中心なら +0.5 した値）を通る光線（カメラ相対のワールド空間。原点がカメラの位置）。
-// 深度 0.25 と 0.75 の 2 点（標準・反転のどちらの深度でも有限）から作るので、直交投影（光線が平行）でも成り立つ。
+// 深度の規約に応じて手前と奥の有限な 2 点を選ぶので、直交投影（光線が平行）でも成り立つ。
 // ビュー空間の位置をそのまま回すだけで、大きなワールド座標を引かない。
 void VisPixelRay(vec2 pixel, out vec3 origin, out vec3 direction)
 {
     const vec2 ndc = (pixel - params.viewport.xy) / params.viewport.zw * 2.0 - 1.0;
-    const vec4 nearPoint = params.invProj * vec4(ndc, 0.25, 1.0);
-    const vec4 farPoint = params.invProj * vec4(ndc, 0.75, 1.0);
+    const vec4 nearPoint = params.invProj * vec4(ndc, DepthAsStandard(0.25), 1.0);
+    const vec4 farPoint = params.invProj * vec4(ndc, DepthAsStandard(0.75), 1.0);
     const mat3 rotation = mat3(params.invView);
     const vec3 viewNear = nearPoint.xyz / nearPoint.w;
     const vec3 viewFar = farPoint.xyz / farPoint.w;
@@ -452,13 +501,15 @@ struct VisResolvedPixel
     vec3 dposdx;
     vec3 dposdy;
     vec3 normal;         // 補間して正規化したワールド法線
+    vec3 normalDx;       // 同じ三角形の平面上の x+1 の正規化した法線との差（両面の反転も共通）
+    vec3 normalDy;       // 同じ三角形の平面上の y+1 の正規化した法線との差
     mat3 tangentFrame;   // T, B, N（CalculateCotangentFrame と同じ規約）
     vec4 previousClip;   // 前のフレームのカメラの、同じ点のクリップ座標
     vec3 viewDir;        // 表面からカメラへ向かう単位のワールド方向（ラスタの fragViewDir と同じ作り方）
 };
 
 // pixelCenter は画素の中心（整数の画素の位置 + 0.5）
-VisResolvedPixel VisResolveTriangle(VisTriangle triangle, vec2 pixelCenter)
+VisResolvedPixel VisResolveTriangle(VisTriangle triangle, vec2 pixelCenter, bool bTwoSided)
 {
     const vec3 cameraPosition = params.cameraPosition.xyz;
     const vec3 p0 = triangle.position[0] - cameraPosition;
@@ -483,9 +534,40 @@ VisResolvedPixel VisResolveTriangle(VisTriangle triangle, vec2 pixelCenter)
     result.duvdx = VisInterpolate(triangle.uv[0], triangle.uv[1], triangle.uv[2], baryX) - result.uv;
     result.duvdy = VisInterpolate(triangle.uv[0], triangle.uv[1], triangle.uv[2], baryY) - result.uv;
 
-    const vec3 interpolatedNormal =
+    vec3 interpolatedNormal =
         VisInterpolate(triangle.normal[0], triangle.normal[1], triangle.normal[2], baryCenter);
+    float normalSign = 1.0;
+    // 両面の材質は裏の面も描くので、カメラから見て表の向きの反対側にある三角形の法線を反転する。
+    // 表の向きは頂点の法線の側で決め、巻きの符号には依らない。
+    // 頂点の法線と巻きが不揃いなメッシュでは、ラスタの経路（gl_FrontFacing）と反転の判定が違いうる。
+    if (bTwoSided)
+    {
+        const vec3 vertexNormalSum = triangle.normal[0] + triangle.normal[1] + triangle.normal[2];
+        if (dot(vertexNormalSum, vertexNormalSum) > 1.0e-6)
+        {
+            vec3 faceCross = cross(e1, e2);
+            if (dot(faceCross, vertexNormalSum) < 0.0)
+            {
+                faceCross = -faceCross;
+            }
+            if (dot(faceCross, cameraPosition - triangle.position[0]) < 0.0)
+            {
+                normalSign = -1.0;
+            }
+        }
+    }
+    interpolatedNormal *= normalSign;
     result.normal = normalize(interpolatedNormal);
+    const vec3 interpolatedNormalX =
+        VisInterpolate(triangle.normal[0], triangle.normal[1], triangle.normal[2], baryX) * normalSign;
+    const vec3 interpolatedNormalY =
+        VisInterpolate(triangle.normal[0], triangle.normal[1], triangle.normal[2], baryY) * normalSign;
+    // 中心か隣の法線が退化した方向は差を 0 にし、正規化で不定な差を作らない。
+    const bool bValidNormal = dot(interpolatedNormal, interpolatedNormal) > 1.0e-12;
+    result.normalDx = bValidNormal && dot(interpolatedNormalX, interpolatedNormalX) > 1.0e-12
+                          ? normalize(interpolatedNormalX) - result.normal : vec3(0.0);
+    result.normalDy = bValidNormal && dot(interpolatedNormalY, interpolatedNormalY) > 1.0e-12
+                          ? normalize(interpolatedNormalY) - result.normal : vec3(0.0);
     result.tangentFrame = VisCotangentFrame(interpolatedNormal, result.dposdx, result.dposdy, result.duvdx, result.duvdy);
 
     const vec3 previousPosition =
@@ -500,21 +582,15 @@ VisResolvedPixel VisResolveTriangle(VisTriangle triangle, vec2 pixelCenter)
     return result;
 }
 
-// ラスタの経路（gbuffer.frag）と同じ式・同じ無効の扱いの速度（現在の NDC - 前の NDC の半分）
+// ラスタの経路（gbuffer.frag）と同じ UV 差と無効時の 0 を返し、前のフレームの w が閾値以下なら履歴なしの印を返す。
 vec2 VisComputeVelocity(vec2 pixelCenter, vec4 previousClip)
 {
-    if ((params.screen.z & RESOLVE_FLAG_PREVIOUS_VALID) == 0u || abs(previousClip.w) <= 1.0e-6)
+    if ((params.screen.z & RESOLVE_FLAG_PREVIOUS_VALID) == 0u)
     {
         return vec2(0.0);
     }
     const vec2 currentNdc = (pixelCenter - params.viewport.xy) / params.viewport.zw * 2.0 - 1.0;
-    const vec2 previousNdc = previousClip.xy / previousClip.w;
-    const vec2 velocity = (currentNdc - previousNdc) * 0.5;
-    if (any(notEqual(velocity, velocity)) || dot(velocity, velocity) >= 1.0e6)
-    {
-        return vec2(0.0);
-    }
-    return velocity;
+    return VelocityFromClip(currentNdc, previousClip);
 }
 
 // ========================================
@@ -525,7 +601,7 @@ vec2 VisComputeVelocity(vec2 pixelCenter, vec4 previousClip)
 bool VisLoadMaterial(uint materialIndex, out VisMaterialEntry entry)
 {
     entry = VisMaterialEntry(vec4(1.0), vec4(0.0), vec4(-1.0, -1.0, 0.05, 0.0), uvec4(0u), uvec4(0u), uvec4(0u),
-                             uvec4(0u), uvec4(0u));
+                             uvec4(0u), uvec4(0u), vec4(-1.0), uvec4(0u));
     if (materialIndex >= uint(materials.length()))
     {
         return false;
@@ -534,7 +610,7 @@ bool VisLoadMaterial(uint materialIndex, out VisMaterialEntry entry)
     return true;
 }
 
-// ラスタの頂点シェーダーが fragObjectColor へ渡す色。MegaGeometry は区間の材質の基本色（材質の表の基本色）、
+// ラスタの頂点シェーダーが fragObjectColor へ渡す色。MegaGeometry は区間の材質の基本色 × インスタンスの色味、
 // 手続きメッシュはインスタンスの表の色、スキニングは 1
 vec3 VisObjectColor(VisibilityDrawRecord record, VisMaterialEntry entry, bool bHasMaterial)
 {
@@ -548,7 +624,34 @@ vec3 VisObjectColor(VisibilityDrawRecord record, VisMaterialEntry entry, bool bH
     {
         return vec3(1.0);
     }
-    return bHasMaterial ? entry.baseColor.rgb : vec3(1.0);
+    const vec3 color = bHasMaterial ? entry.baseColor.rgb : vec3(1.0);
+    if (kind == VIS_KIND_MEGA_CLUSTER)
+    {
+        const uint instanceIndex = VisRecordInstanceIndex(record);
+        if (instanceIndex < uint(megaInstanceRows.length()))
+        {
+            const uint tint = LoadMegaInstanceTint(instanceIndex);
+            if (!MegaTintIsWhite(tint))
+            {
+                return color * MegaTintRgb(tint);
+            }
+        }
+    }
+    return color;
+}
+
+// 手続きの描画だけインスタンスの表を読む。スキニングの値は材質の表へ重ね済み
+vec4 VisShadingParamsForRecord(VisibilityDrawRecord record)
+{
+    if (VisRecordKind(record) == VIS_KIND_PROCEDURAL_CHUNK)
+    {
+        const uint instanceIndex = VisRecordInstanceIndex(record);
+        if (instanceIndex < uint(drawInstances.length()))
+        {
+            return drawInstances[instanceIndex].shadingParams;
+        }
+    }
+    return vec4(-1.0);
 }
 
 // 画素の面の値（GBuffer の 3 枚に書くもの）
@@ -556,8 +659,11 @@ struct VisMaterialSurface
 {
     vec4 albedo;     // rgb = インスタンスの色 × アルベド、a = アルベドのテクスチャの α
     vec3 normal;     // 法線マップを適用したワールド法線
+    vec3 normalDx;   // 書く法線の画素あたりの変化（x+1）
+    vec3 normalDy;   // 書く法線の画素あたりの変化（y+1）
     vec3 material;   // 金属度・粗さ・AO
-    float terrain;   // 地形の受け手なら 1、影を起伏に詰める地形の受け手なら 2（法線の A に書く。lighting.frag の影の余裕・ずらしを変える）
+    vec3 emissiveSample; // タイルの版で標本した発光テクスチャの RGB
+    uint receiverFlags; // 地形などの受け手の印（材質 ID と合わせて法線の A に書く）
 };
 
 // 8bit の 1x1 テクスチャの値（ラスタは材質のスカラー値を 1x1 の UNORM テクスチャにして張る）
@@ -572,8 +678,11 @@ VisMaterialSurface VisFlatMaterialSurface(vec3 objectColor, VisMaterialEntry ent
 {
     VisMaterialSurface surface;
     surface.albedo = vec4(objectColor, 1.0);
+    surface.emissiveSample = vec3(1.0);
     surface.normal = resolved.normal;
-    surface.terrain = 0.0;
+    surface.normalDx = resolved.normalDx;
+    surface.normalDy = resolved.normalDy;
+    surface.receiverFlags = 0u;
     const float metallic = (bHasMaterial && entry.scalars.x >= 0.0) ? VisQuantize8(entry.scalars.x) : 0.0;
     // 粗さの既定は、手続き・スキニング（GBufferPass）が中間灰、MegaGeometry（MegaGeometryPass）が白
     const bool bMegaGeometry = bHasMaterial && (entry.header.x & VIS_MATERIAL_FLAG_MEGA_GEOMETRY) != 0u;
@@ -638,20 +747,24 @@ MaterialTextureFootprint VisMakeFootprint(vec2 uvDx, vec2 uvDy, bool bHasORM, bo
     return footprint;
 }
 
-// 高さの場で変位させたメッシュ（MegaGeometry）の法線マップの補正（megageometry.frag の RemoveDisplacedNormalSlope と同じ式）。
+// 高さの場で変位させたメッシュ（MegaGeometry）の粗い法線を一度だけ標本し、中心と隣の画素の傾きの補正で共用する。
 // lodLevel は描いているクラスタの LOD の段
-vec3 VisRemoveDisplacedNormalSlope(vec3 tangentNormal,
-                                   vec2 texCoord,
-                                   float displacementUVSpacing,
-                                   float normalLod,
-                                   float lodLevel,
-                                   bool bNormalTwoChannel,
-                                   bool bVirtualTexture)
+vec3 VisSampleDisplacedCoarseNormal(vec2 texCoord,
+                                  float displacementUVSpacing,
+                                  float normalLod,
+                                  float lodLevel,
+                                  bool bNormalTwoChannel,
+                                  bool bVirtualTexture)
 {
     const float vertexMip = log2(max(displacementUVSpacing * float(textureSize(normalTexture, 0).x), 1.0)) + lodLevel;
     const float coarseMip = max(vertexMip, normalLod);
-    const vec3 coarseNormal = DecodePbrTangentNormal(
+    return DecodePbrTangentNormal(
         SampleMaterialTextureLod(normalTexture, texCoord, coarseMip, bVirtualTexture), bNormalTwoChannel);
+}
+
+// 標本済みの粗い法線で傾きを除く（megageometry.frag の RemoveDisplacedNormalSlope と同じ式）。
+vec3 VisRemoveDisplacedNormalSlope(vec3 tangentNormal, vec3 coarseNormal)
+{
     const vec2 detailSlope = tangentNormal.xy / max(tangentNormal.z, 0.1) - coarseNormal.xy / max(coarseNormal.z, 0.1);
     return normalize(vec3(detailSlope, 1.0));
 }
@@ -691,6 +804,7 @@ VisMaterialSurface VisEvaluateMaterialSurface(vec3 objectColor, VisMaterialEntry
     // （ラスタの megageometry.frag と同じ関数。位置はカメラ相対からワールドへ戻し、傾斜は補間した頂点の法線で測る。
     // 上の 1 層の標本は VT の要求にだけ使う）
     const bool bTerrain = (tileParams.tile.z & VIS_TILE_FLAG_TERRAIN) != 0u;
+    const bool bTerrainSplat = (tileParams.tile.z & VIS_TILE_FLAG_TERRAIN_SPLAT) != 0u;
     vec3 terrainNormal = resolved.normal;
     if (bTerrain)
     {
@@ -712,6 +826,19 @@ VisMaterialSurface VisEvaluateMaterialSurface(vec3 objectColor, VisMaterialEntry
                                      terrainNormal);
     }
 
+    else if (bTerrainSplat)
+    {
+        TerrainSurfaceInput terrainSurface;
+        terrainSurface.WorldPosition = resolved.hitPosition + params.cameraPosition.xyz;
+        terrainSurface.WorldDx = resolved.dposdx;
+        terrainSurface.WorldDy = resolved.dposdy;
+        terrainSurface.GeometricNormal = resolved.normal;
+        terrainSurface.CameraDistance = length(resolved.hitPosition);
+        samples = ShadeTerrainSplat(MakeTerrainSplatParams(tileParams.terrainSplat),
+                                   terrainSplatAlbedoTexture, terrainSplatNormalTexture, terrainSplatArmTexture,
+                                   terrainSplatMapTexture, terrainSurface, terrainNormal);
+    }
+
     // VT のフィードバック（ラスタの gbuffer.frag と同じ: アルベド・法線・ORM は POM の後の UV、高さは元の UV）
     WriteVirtualTextureFeedbackAtPixel(albedoTexture, texCoord, tileParams.vt.x,
                                        g_VirtualTextureAlbedoEscaped, footprint.AlbedoLod, pixel);
@@ -726,21 +853,76 @@ VisMaterialSurface VisEvaluateMaterialSurface(vec3 objectColor, VisMaterialEntry
     }
 
     vec3 tangentNormal = samples.TangentNormal;
+    const bool bNormalScale = !bTerrain && !bTerrainSplat && (entry.header.x & VIS_MATERIAL_FLAG_NORMAL_SCALE) != 0u;
+    if (bNormalScale)
+    {
+        tangentNormal = ApplyPbrNormalScale(tangentNormal, uintBitsToFloat(entry.texturesE.z));
+    }
+    vec3 coarseNormal = vec3(0.0, 0.0, 1.0);
     if (bDisplaced)
     {
         // 描画番号の payload が LOD の段でない（デバッグの表示用の番号を求められている）ときの大きな値は 31 で頭打ちにする
         const float lodLevel = float(min(VisRecordLodPayload(record), 31u));
-        tangentNormal = VisRemoveDisplacedNormalSlope(tangentNormal, texCoord, displacementUVSpacing, footprint.NormalLod,
+        coarseNormal = VisSampleDisplacedCoarseNormal(texCoord, displacementUVSpacing, footprint.NormalLod,
                                                       lodLevel, bNormalTwoChannel, bVirtualTexture);
+        tangentNormal = VisRemoveDisplacedNormalSlope(tangentNormal, coarseNormal);
     }
 
     VisMaterialSurface surface;
-    surface.albedo = vec4(ComposePbrSurfaceAlbedo(objectColor, samples), samples.Albedo.a);
-    surface.normal = bTerrain ? terrainNormal : ApplyTangentSpaceNormal(resolved.tangentFrame, tangentNormal);
+    surface.emissiveSample = vec3(1.0);
+    if ((entry.header.x & VIS_MATERIAL_FLAG_EMISSIVE_TEXTURE) != 0u)
+    {
+        // アルベドと同じ POM 後の UV・解析的な勾配・サンプラーで標本する。発光は VT ではない。
+        surface.emissiveSample = textureGrad(emissiveTexture, texCoord, footprint.UvDx, footprint.UvDy).rgb;
+    }
+    const bool bOpaqueAlbedoAlpha = (entry.header.x & VIS_MATERIAL_FLAG_OPAQUE_ALBEDO_ALPHA) != 0u;
+    // Fur の材質は RequiresGBufferOverlay で ID のラスタから外れ、重ね描きの GBufferFragment.glsl が書く。
+    // この経路には届かないので、ここでは Fur の A をそろえない。
+    surface.albedo = vec4(ComposePbrSurfaceAlbedo(objectColor, samples),
+                          bOpaqueAlbedoAlpha ? 1.0 : samples.Albedo.a);
+    surface.normal = (bTerrain || bTerrainSplat) ? terrainNormal : ApplyTangentSpaceNormal(resolved.tangentFrame, tangentNormal);
+    // 地形・スプラットは補間法線の変化だけを使い、層の法線マップの変化は含めない。
+    // 予備のラスタの経路は画面微分なので層の法線の変化も含む。
+    surface.normalDx = resolved.normalDx;
+    surface.normalDy = resolved.normalDy;
+    if (!bTerrain && !bTerrainSplat && params.frame.w > 0.0)
+    {
+        // POM の後の UV に元の UV の微分を足す。POM のずれの画素間の変化は含めない。
+        // 中心と同じ勾配・標本ミップ・VT の扱いを使い、追加の標本から VT の要求は書かない。
+        bool bUnusedEscaped;
+        vec3 tangentNormalX = DecodePbrTangentNormal(
+            SampleMaterialTextureTracked(normalTexture, texCoord + resolved.duvdx, footprint, footprint.NormalLod,
+                                         bVirtualTexture, bUnusedEscaped), bNormalTwoChannel);
+        vec3 tangentNormalY = DecodePbrTangentNormal(
+            SampleMaterialTextureTracked(normalTexture, texCoord + resolved.duvdy, footprint, footprint.NormalLod,
+                                         bVirtualTexture, bUnusedEscaped), bNormalTwoChannel);
+        if (bNormalScale)
+        {
+            tangentNormalX = ApplyPbrNormalScale(tangentNormalX, uintBitsToFloat(entry.texturesE.z));
+            tangentNormalY = ApplyPbrNormalScale(tangentNormalY, uintBitsToFloat(entry.texturesE.z));
+        }
+        if (bDisplaced)
+        {
+            tangentNormalX = VisRemoveDisplacedNormalSlope(tangentNormalX, coarseNormal);
+            tangentNormalY = VisRemoveDisplacedNormalSlope(tangentNormalY, coarseNormal);
+        }
+        const vec3 normalX = ApplyTangentSpaceNormal(
+            mat3(resolved.tangentFrame[0], resolved.tangentFrame[1], normalize(resolved.normal + resolved.normalDx)),
+            tangentNormalX);
+        const vec3 normalY = ApplyTangentSpaceNormal(
+            mat3(resolved.tangentFrame[0], resolved.tangentFrame[1], normalize(resolved.normal + resolved.normalDy)),
+            tangentNormalY);
+        surface.normalDx = normalX - surface.normal;
+        surface.normalDy = normalY - surface.normal;
+    }
     surface.material = samples.Material;
-    surface.terrain = (tileParams.tile.z & VIS_TILE_FLAG_TERRAIN_TIGHT_SHADOW) != 0u                    ? 2.0
-                      : bTerrain || (tileParams.tile.z & VIS_TILE_FLAG_TERRAIN_SURFACE) != 0u ? 1.0
-                                                                                             : 0.0;
+    surface.receiverFlags = bTerrain || bTerrainSplat || (tileParams.tile.z & VIS_TILE_FLAG_TERRAIN_SURFACE) != 0u
+                                ? GBUFFER_RECEIVER_FLAG_TERRAIN
+                                : 0u;
+    if ((tileParams.tile.z & VIS_TILE_FLAG_TERRAIN_TIGHT_SHADOW) != 0u)
+    {
+        surface.receiverFlags |= GBUFFER_RECEIVER_FLAG_TERRAIN | GBUFFER_RECEIVER_FLAG_TIGHT_TERRAIN_SHADOW;
+    }
     return surface;
 }
 #endif
@@ -792,14 +974,16 @@ void main()
         return;
     }
 
-    const vec2 pixelCenter = vec2(pixel) + vec2(0.5);
-    const VisResolvedPixel resolved = VisResolveTriangle(triangle, pixelCenter);
-    const vec2 velocity = VisComputeVelocity(pixelCenter, resolved.previousClip);
-
     // 材質の表から引けない材質の番号は、白・幾何の法線の面にする
     const uint materialIndex = VisRecordMaterialIndex(record);
     VisMaterialEntry materialEntry;
     const bool bHasMaterial = VisLoadMaterial(materialIndex, materialEntry);
+    const bool bTwoSided = bHasMaterial && (materialEntry.header.x & VIS_MATERIAL_FLAG_TWO_SIDED) != 0u;
+
+    const vec2 pixelCenter = vec2(pixel) + vec2(0.5);
+    const VisResolvedPixel resolved = VisResolveTriangle(triangle, pixelCenter, bTwoSided);
+    const vec2 velocity = VisComputeVelocity(pixelCenter, resolved.previousClip);
+
     const vec3 objectColor = VisObjectColor(record, materialEntry, bHasMaterial);
     // MegaGeometry のデバッグの表示（megageometry.frag の WriteDebugGBuffer と同じ面: 幾何の法線・金属度 0・粗さ 1・AO 1・発光 0）。
     // ラスタと同じく、材質のテクスチャは引かず VT の要求も書かない
@@ -811,8 +995,11 @@ void main()
         const uint payload = VisRecordLodPayload(record);
         surface.albedo = vec4(debugView == RESOLVE_DEBUG_CLUSTERS ? ClusterDebugColor(payload) : LODLevelDebugColor(payload), 1.0);
         surface.normal = resolved.normal;
+        surface.emissiveSample = vec3(1.0);
+        surface.normalDx = vec3(0.0);
+        surface.normalDy = vec3(0.0);
         surface.material = vec3(0.0, 1.0, 1.0);
-        surface.terrain = 0.0;
+        surface.receiverFlags = 0u;
     }
 #ifdef NORVES_VISRESOLVE_TILES
     // 表から引ける材質の dispatch だけがテクスチャを束ねている（引けない材質の番号は定数の面）
@@ -826,16 +1013,65 @@ void main()
         surface = VisFlatMaterialSurface(objectColor, materialEntry, bHasMaterial, resolved);
     }
 
-    imageStore(albedoImage, ivec2(pixel), surface.albedo);
-    imageStore(normalImage, ivec2(pixel), vec4(surface.normal, surface.terrain));
     const bool bDiffuseOnly = bHasMaterial && !bDebugView && (materialEntry.header.x & VIS_MATERIAL_FLAG_DIFFUSE_ONLY) != 0u;
-    imageStore(materialImage, ivec2(pixel), vec4(surface.material, bDiffuseOnly ? 1.0 : 0.0));
+    const uint receiverFlags = surface.receiverFlags | (bDiffuseOnly ? GBUFFER_RECEIVER_FLAG_DIFFUSE_ONLY : 0u);
+    uint shadingModelId = GBUFFER_SHADING_MODEL_DEFAULT_LIT;
+    vec4 shadingParams = vec4(0.0, 0.0, 0.0, 1.0);
+    if (bHasMaterial && !bDebugView)
+    {
+        shadingModelId = materialEntry.header.y & GBUFFER_SHADING_MODEL_ID_MASK;
+        shadingParams = ResolveShadingParams(VisShadingParamsForRecord(record), materialEntry.shadingParams);
+    }
+    float puddleCoverage = 0.0;
+    if (!bDebugView)
+    {
+        const float rawInstanceP0 = bHasMaterial ? VisShadingParamsForRecord(record).x : -1.0;
+        const float rawMaterialP0 = bHasMaterial ? materialEntry.shadingParams.x : -1.0;
+        // 材質は x が金属度、y が粗さ。値をそのまま渡し、濡れ 0 では既存の値と法線を保つ。
+        // 幾何法線はラスタの経路と同じ補間の頂点の法線（両面は反転済み）。
+        const vec3 worldPos = resolved.hitPosition + params.cameraPosition.xyz;
+        const float rainExposure = PuddleRainExposure(overheadHeightMapTexture, u_PuddleSurface.params, worldPos);
+        float puddleCavity;
+#ifdef NORVES_VISRESOLVE_TILES
+        const TerrainSplatParams splat = MakeTerrainSplatParams(tileParams.terrainSplat);
+        if ((tileParams.tile.z & VIS_TILE_FLAG_TERRAIN_SPLAT) != 0u && IsTerrainSplatEnabled(splat))
+        {
+            puddleCavity = TerrainSplatPuddlePotential(terrainSplatMapTexture, splat, worldPos.xz);
+        }
+        else
+#endif
+        {
+            puddleCavity = SamplePuddleFieldLayer(puddleFieldTexture, u_PuddleSurface.params.puddleField, worldPos.xz);
+        }
+        puddleCoverage = ApplyWetSurfaceWithPuddle(surface.albedo.rgb, surface.material.y, surface.material.x, surface.normal,
+                                                  resolved.normal, u_Environment.params,
+                                                  ResolveWetSurfaceResponse(rawInstanceP0, rawMaterialP0,
+                                                                            shadingModelId == GBUFFER_SHADING_MODEL_DEFAULT_LIT),
+                                                  rainExposure, puddleCavity, worldPos.xz);
+    }
+    imageStore(albedoImage, ivec2(pixel), surface.albedo);
+    imageStore(normalImage, ivec2(pixel), GBufferEncodeNormal(surface.normal, shadingModelId, receiverFlags));
+    if (!bDebugView)
+    {
+        surface.material = SpecularAAFilterMaterial(surface.material, surface.normalDx, surface.normalDy, params.frame.w);
+    }
+    // シェーディングモデルに応じた材質値と P0 を書く。
+    imageStore(materialImage, ivec2(pixel), GBufferEncodeMaterialForShadingModel(surface.material, shadingParams.x, shadingModelId));
     imageStore(velocityImage, ivec2(pixel), vec4(velocity, 0.0, 0.0));
     // 発光: 色度 × 輝度（nits）× プリエクスポージャ（ラスタの gbuffer.frag・megageometry.frag と同じ関数）。表から引けない材質は 0
+    vec3 emissiveChromaticity = materialEntry.emissive.rgb;
+#ifdef NORVES_VISRESOLVE_TILES
+    if (bHasMaterial && !bDebugView && (materialEntry.header.x & VIS_MATERIAL_FLAG_EMISSIVE_TEXTURE) != 0u)
+    {
+        emissiveChromaticity *= surface.emissiveSample;
+    }
+#endif
     const vec3 emissive = (bHasMaterial && !bDebugView)
-                              ? ComputePreExposedEmissive(materialEntry.emissive.rgb, materialEntry.emissive.a, params.frame.x)
+                              ? ComputePreExposedEmissive(emissiveChromaticity, materialEntry.emissive.a, params.frame.x)
                               : vec3(0.0);
-    imageStore(emissiveImage, ivec2(pixel), vec4(emissive, 1.0));
+    const float emissiveP1 = !bDebugView && shadingModelId == GBUFFER_SHADING_MODEL_DEFAULT_LIT
+                                 ? puddleCoverage : shadingParams.y;
+    imageStore(emissiveImage, ivec2(pixel), GBufferEncodeEmissive(emissive, emissiveP1));
     if ((params.screen.z & RESOLVE_FLAG_GEOMETRIC_NORMAL) != 0u)
     {
         // 面の法線は 3 頂点の辺の外積（補間の法線や法線マップを含まない形そのもの）。巻きの向きに依らず頂点の法線の側へ向け、

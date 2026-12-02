@@ -1,9 +1,13 @@
 ﻿#include "RigSplitCook.h"
+#include "SurfaceSampleTableBuilder.h"
 #include "Animation/RigRootFrame.h"
+#include "Animation/SkeletalBindRowMath.h"
 #include "MeshMaterialV1Plan.h"
 #include "AssetCookOutput.h"
 #include "GeometryInspection.h"
 #include "Resource/SkeletalImportPolicy.h"
+#include "Resource/MaterialImportSettings.h"
+#include "Resource/MaterialImportPolicy.h"
 #include "Asset/CookedSkeletalNameCodec.h"
 #include <algorithm>
 #include <bit>
@@ -14,6 +18,8 @@ namespace NorvesLib::Tools::AssetCook
     namespace S = Core::Skeletal;
     namespace I = Core::AssetImport;
     namespace A = Core::Asset;
+    static_assert(I::MaximumSkinnedLodTargets == S::MaximumSkinLodCount);
+    static_assert(I::MaximumSkinnedLodParts == S::MaximumSkinPartCount);
     namespace
     {
         using Text = C::AnsiString;
@@ -201,6 +207,131 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
     } // namespace
+    bool ApplyClipImportSettings(const I::ClipImportSettings& sidecar, uint32_t explicitKeys,
+                                 bool& bAnalyzeClips, S::RigClipAnalysisOptions& analysis,
+                                 Text& rootJoint, Text& error)
+    {
+        uint32_t callerKeys = explicitKeys;
+        if (!rootJoint.empty())
+        {
+            callerKeys |= I::ClipKeyRootJoint;
+        }
+        if (analysis.Loop != S::RigClipLoopMode::Auto)
+        {
+            callerKeys |= I::ClipKeyLoop;
+        }
+        if (analysis.LoopThreshold != 0.01)
+        {
+            callerKeys |= I::ClipKeyLoopThreshold;
+        }
+        if (analysis.AuthoredFps != 0)
+        {
+            callerKeys |= I::ClipKeyAuthoredFps;
+        }
+        if (analysis.SourceFps != 0)
+        {
+            callerKeys |= I::ClipKeySourceFps;
+        }
+        if (analysis.TimeScale != 1)
+        {
+            callerKeys |= I::ClipKeyTimeScale;
+        }
+
+        bool bMergedAnalysis = bAnalyzeClips;
+        auto merged = analysis;
+        Text mergedRoot(rootJoint.size(), '\0');
+        if (!rootJoint.empty())
+        {
+            std::copy(rootJoint.begin(), rootJoint.end(), mergedRoot.begin());
+        }
+        const auto fail = [&](const char* reason)
+        {
+            error = reason;
+            return false;
+        };
+        if (sidecar.Keys & I::ClipKeyRootJoint)
+        {
+            if ((callerKeys & I::ClipKeyRootJoint) &&
+                (rootJoint.size() != sidecar.RootJoint.size() ||
+                 (!rootJoint.empty() && !std::equal(rootJoint.begin(), rootJoint.end(), sidecar.RootJoint.begin()))))
+            {
+                return fail("clip_conflict_root_joint");
+            }
+            mergedRoot = Text(sidecar.RootJoint.size(), '\0');
+            if (!sidecar.RootJoint.empty())
+            {
+                std::copy(sidecar.RootJoint.begin(), sidecar.RootJoint.end(), mergedRoot.begin());
+            }
+        }
+        if (sidecar.Keys & I::ClipKeyLoop)
+        {
+            S::RigClipLoopMode loop;
+            switch (sidecar.Loop)
+            {
+            case I::ClipLoopSetting::Auto:
+                loop = S::RigClipLoopMode::Auto;
+                break;
+            case I::ClipLoopSetting::Loop:
+                loop = S::RigClipLoopMode::Loop;
+                break;
+            case I::ClipLoopSetting::Once:
+                loop = S::RigClipLoopMode::Once;
+                break;
+            default:
+                return fail("clip_conflict_loop");
+            }
+            if ((callerKeys & I::ClipKeyLoop) && merged.Loop != loop)
+            {
+                return fail("clip_conflict_loop");
+            }
+            merged.Loop = loop;
+        }
+        const auto applyNumber = [&](uint32_t key, double value, double& target, const char* reason)
+        {
+            if (sidecar.Keys & key)
+            {
+                if ((callerKeys & key) && !(target == value))
+                {
+                    return fail(reason);
+                }
+                target = value;
+            }
+            return true;
+        };
+        if (!applyNumber(I::ClipKeyLoopThreshold, sidecar.LoopThreshold, merged.LoopThreshold,
+                         "clip_conflict_loop_threshold") ||
+            !applyNumber(I::ClipKeyAuthoredFps, sidecar.AuthoredFps, merged.AuthoredFps,
+                         "clip_conflict_authored_fps") ||
+            !applyNumber(I::ClipKeySourceFps, sidecar.SourceFps, merged.SourceFps,
+                         "clip_conflict_source_fps") ||
+            !applyNumber(I::ClipKeyTimeScale, sidecar.TimeScale, merged.TimeScale,
+                         "clip_conflict_time_scale"))
+        {
+            return false;
+        }
+        if (sidecar.Keys & I::ClipKeyAnalysis)
+        {
+            if ((callerKeys & I::ClipKeyAnalysis) && bMergedAnalysis != sidecar.bAnalysis)
+            {
+                return fail("clip_conflict_analysis");
+            }
+            bMergedAnalysis = sidecar.bAnalysis;
+        }
+        constexpr uint32_t analysisKeys = I::ClipKeyRootJoint | I::ClipKeyLoop | I::ClipKeyLoopThreshold |
+                                          I::ClipKeyAuthoredFps | I::ClipKeySourceFps | I::ClipKeyTimeScale;
+        if (!bMergedAnalysis && ((sidecar.Keys | callerKeys) & analysisKeys))
+        {
+            return fail("clip_analysis_disabled");
+        }
+        if ((merged.AuthoredFps == 0) != (merged.SourceFps == 0))
+        {
+            return fail("clip_fps_pair");
+        }
+        bAnalyzeClips = bMergedAnalysis;
+        analysis = merged;
+        rootJoint = std::move(mergedRoot);
+        return true;
+    }
     bool SerializeRigSplitManifest(C::Span<const A::AssetCookedReference> references, Text& out, Text& error)
     {
         Text candidate = "{\"version\":1,\"assets\":[";
@@ -259,11 +390,29 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return fail("split_cook_request");
             }
+            std::string clipOptimizeError;
+            if (!ValidateClipOptimizeOptions(request.ClipOptimize, clipOptimizeError))
+            {
+                return fail(clipOptimizeError.c_str());
+            }
             RigSplitCookResult candidate;
             if (I::LoadImportSettingsDocument(request.SourcePath, request.ImportOptions, candidate.Import).Result !=
                 I::SettingsFileResult::Success)
             {
                 return fail("split_import_settings");
+            }
+            bool bAnalyzeClips = request.bAnalyzeClips;
+            auto analysisOptions = request.ClipAnalysis;
+            Text rootJoint(request.ClipRootJoint.size(), '\0');
+            if (!request.ClipRootJoint.empty())
+            {
+                std::copy(request.ClipRootJoint.begin(), request.ClipRootJoint.end(), rootJoint.begin());
+            }
+            Text clipError;
+            if (!ApplyClipImportSettings(candidate.Import.Settings.Clip, request.ClipExplicitKeys, bAnalyzeClips,
+                                         analysisOptions, rootJoint, clipError))
+            {
+                return fail(clipError.c_str());
             }
             I::LoadedImportSettings geometrySettings;
             geometrySettings.Settings = candidate.Import.Settings.Geometry;
@@ -278,10 +427,9 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return fail("split_author_import");
             }
-            auto analysisOptions = request.ClipAnalysis;
-            if (!request.ClipRootJoint.empty())
+            if (!rootJoint.empty())
             {
-                if (!request.bAnalyzeClips || analysisOptions.RootJoint != UINT32_MAX)
+                if (!bAnalyzeClips || analysisOptions.RootJoint != UINT32_MAX)
                 {
                     return fail("split_clip_root_ambiguous");
                 }
@@ -289,7 +437,7 @@ namespace NorvesLib::Tools::AssetCook
                 bool found = false;
                 for (size_t i = 0; i < topology.Joints.size(); ++i)
                 {
-                    if (topology.Joints[i].Name == request.ClipRootJoint)
+                    if (topology.Joints[i].Name == rootJoint)
                     {
                         analysisOptions.RootJoint = topology.CanonicalToSource[i];
                         found = true;
@@ -331,11 +479,17 @@ namespace NorvesLib::Tools::AssetCook
             }
             I::SourceMaterialCatalog catalog;
             I::ResolvedMaterialImportPlan resolved;
-            if (I::ReadSourceMaterialCatalog(root, catalog) != I::SettingsResult::Success ||
-                !I::ResolveMaterialImportPlan(catalog, candidate.Import.Settings, request.AssetSetEmission, resolved)
-                     .Succeeded())
+            if (I::ReadSourceMaterialCatalog(root, catalog) != I::SettingsResult::Success)
             {
                 return fail("split_material_selector_or_settings");
+            }
+            const auto outcome =
+                I::ResolveMaterialImportPlan(catalog, candidate.Import.Settings, request.AssetSetEmission, resolved);
+            if (!outcome.Succeeded())
+            {
+                return fail(outcome.Status == I::MaterialImportPlanStatus::SettingsFailed
+                                ? I::MaterialSettingsErrorKey(outcome.Settings)
+                                : "split_material_selector_or_settings");
             }
             // 保存先(GR81)ができるまで surface を受け取って捨てない。
             for (const auto& entry : resolved.Materials)
@@ -375,6 +529,18 @@ namespace NorvesLib::Tools::AssetCook
             loaded.ReserveDerived = Derived;
             C::VariableArray<MeshMaterialV1Plan> plans;
             plans.reserve(keys.size());
+            // Entries の再確保をまたぐので、全材質を読むまでは画像の ID だけを持つ。
+            struct PendingSurfaceAlbedo
+            {
+                uint32_t ImageIndex = UINT32_MAX;
+                float Factor[3] = {1, 1, 1};
+            };
+            const bool bSurfaceSamples = candidate.Import.Settings.SurfaceSamples.bRequested;
+            C::VariableArray<PendingSurfaceAlbedo> sourceAlbedos;
+            if (bSurfaceSamples)
+            {
+                sourceAlbedos.reserve(keys.size());
+            }
             Hash hash;
             hash.String(request.Profile == S::RigImportProfile::DirectTrs128 ? "NorvesLib.RigSplit.v1"
                         : request.Profile == S::RigImportProfile::StaticRootFrame128
@@ -385,7 +551,7 @@ namespace NorvesLib::Tools::AssetCook
             {
                 hash.Number(uint32_t(request.Profile));
             }
-            if (request.bAnalyzeClips)
+            if (bAnalyzeClips)
             {
                 hash.String("RigClipAnalysis.v1");
                 const auto& a = analysisOptions;
@@ -398,6 +564,7 @@ namespace NorvesLib::Tools::AssetCook
                     hash.Number(std::bit_cast<uint64_t>(value));
                 }
             }
+            hash.Value = I::AppendClipImportSettingsHash(hash.Value, candidate.Import.Settings.Clip);
             hash.Number(GeometryClosureAlgorithmRevision);
             hash.Data(source);
             hash.Number(capture.Buffers.GetCount());
@@ -429,6 +596,129 @@ namespace NorvesLib::Tools::AssetCook
                 hash.Number(key);
                 hash.Number(plan.SourceHash);
                 hash.Number(plan.SettingsHash);
+                if (bSurfaceSamples)
+                {
+                    PendingSurfaceAlbedo sourceAlbedo;
+                    for (size_t channel = 0; channel < 3; ++channel)
+                    {
+                        sourceAlbedo.Factor[channel] = plan.Material.BaseColor[channel];
+                    }
+                    if (!plan.Textures[0].empty())
+                    {
+                        const auto albedo = std::find_if(plan.Images.begin(), plan.Images.end(),
+                            [&](const auto& image) { return image.LogicalPath == plan.Textures[0]; });
+                        if (albedo == plan.Images.end())
+                        {
+                            return fail("split_surface_samples_albedo");
+                        }
+                        const auto sourceImage = std::find_if(images.Entries.begin(), images.Entries.end(),
+                            [&](const auto& entry) { return entry.Index == albedo->ImageIndex; });
+                        if (sourceImage == images.Entries.end())
+                        {
+                            return fail("split_surface_samples_albedo");
+                        }
+                        sourceAlbedo.ImageIndex = sourceImage->Index;
+                    }
+                    sourceAlbedos.push_back(sourceAlbedo);
+                }
+                if (plan.Material.BaseColor[0] != 1.0f || plan.Material.BaseColor[1] != 1.0f ||
+                    plan.Material.BaseColor[2] != 1.0f)
+                {
+                    const float factor[] = {plan.Material.BaseColor[0], plan.Material.BaseColor[1],
+                                            plan.Material.BaseColor[2]};
+                    const bool bSolid = plan.Textures[0].empty();
+                    auto albedo = plan.Images.end();
+                    const DecodedTextureRgba8* decoded = nullptr;
+                    uint32_t width = 4, height = 4;
+                    if (!bSolid)
+                    {
+                        albedo = std::find_if(plan.Images.begin(), plan.Images.end(),
+                                              [&](const auto& image) { return image.LogicalPath == plan.Textures[0]; });
+                        if (albedo == plan.Images.end())
+                        {
+                            return fail("split_albedo_bake");
+                        }
+                        const auto sourceImage = std::find_if(images.Entries.begin(), images.Entries.end(),
+                                                              [&](const auto& entry)
+                                                              { return entry.Index == albedo->ImageIndex; });
+                        if (sourceImage == images.Entries.end())
+                        {
+                            return fail("split_albedo_bake");
+                        }
+                        decoded = &sourceImage->Decoded;
+                        width = decoded->Width;
+                        height = decoded->Height;
+                    }
+                    const uint64_t byteCount = uint64_t(width) * height * 4;
+                    if (!images.ReserveDerived(byteCount, width, height, error))
+                    {
+                        error = "split_albedo_output_limit";
+                        return false;
+                    }
+                    uint8_t table[3][256]{};
+                    for (size_t channel = 0; channel < 3; ++channel)
+                    {
+                        for (unsigned value = 0; value < 256; ++value)
+                        {
+                            if (I::BakeBaseColorByte(static_cast<uint8_t>(value), factor[channel],
+                                                     table[channel][value]) != I::MaterialPolicyStatus::Success)
+                            {
+                                return fail("split_albedo_bake");
+                            }
+                        }
+                    }
+                    if (decoded && decoded->Pixels.size() != byteCount)
+                    {
+                        return fail("split_albedo_bake");
+                    }
+                    Bytes pixels(static_cast<size_t>(byteCount));
+                    for (size_t offset = 0; offset < pixels.size(); offset += 4)
+                    {
+                        for (size_t channel = 0; channel < 3; ++channel)
+                        {
+                            pixels[offset + channel] = table[channel][decoded ? decoded->Pixels[offset + channel] : 255];
+                        }
+                        pixels[offset + 3] = decoded ? decoded->Pixels[offset + 3] : 255;
+                    }
+                    MeshEmbeddedImage baked;
+                    if (!baked.SetRawRgba8(pixels, width, height))
+                    {
+                        return fail("split_albedo_bake");
+                    }
+                    baked.ImageIndex = key == UINT64_MAX ? (uint64_t{3} << 33) : (uint64_t{1} << 34) + key;
+                    baked.Roles = static_cast<uint8_t>(MeshImageRole::Albedo);
+                    baked.Format = "nvtex.v0.rgba8.srgb";
+                    baked.LogicalPath = request.MeshPath + (key == UINT64_MAX ? Text(".matdefault.albedo.rgba8")
+                                                                               : Text(".mat") + Number(key) + ".albedo.rgba8");
+                    Hash raw;
+                    raw.String("NorvesLib.RigSplit.baked-albedo.v1");
+                    raw.Number(static_cast<uint8_t>(baked.Payload));
+                    raw.Number(baked.Width);
+                    raw.Number(baked.Height);
+                    raw.String(baked.Format);
+                    raw.Data(baked.GetBytes());
+                    baked.SourceHash = raw.Value;
+                    if (!bSolid)
+                    {
+                        albedo->Roles &= static_cast<uint8_t>(~static_cast<uint8_t>(MeshImageRole::Albedo));
+                        if (albedo->Roles == 0)
+                        {
+                            plan.Images.erase(albedo);
+                        }
+                    }
+                    plan.Textures[0] = baked.LogicalPath;
+                    for (size_t channel = 0; channel < 3; ++channel)
+                    {
+                        plan.Material.BaseColor[channel] = 1.0f;
+                    }
+                    plan.Images.push_back(std::move(baked));
+                    hash.String("NorvesLib.RigSplit.base-color-bake.v1");
+                    for (float value : factor)
+                    {
+                        hash.Number(std::bit_cast<uint32_t>(value));
+                    }
+                    candidate.BaseColorBakes.push_back({key, {factor[0], factor[1], factor[2]}, bSolid});
+                }
                 for (auto& image : plan.Images)
                 {
                     if (image.ImageIndex == SyntheticArmImageIndex)
@@ -453,6 +743,12 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return fail("split_material_closure");
             }
+            // ここから画像の読み込みは増えず、images は標本の生成が終わるまで生存する。
+            C::VariableArray<SurfaceSampleAlbedoSource> slotAlbedo;
+            if (bSurfaceSamples)
+            {
+                slotAlbedo.reserve(candidate.SlotSourceMaterials.size());
+            }
             C::VariableArray<S::SkinMaterialV1> slots;
             slots.reserve(candidate.SlotSourceMaterials.size());
             for (const auto key : candidate.SlotSourceMaterials)
@@ -463,7 +759,28 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     return fail("split_slot_source_mapping");
                 }
-                const auto& p = plans[size_t(found - keys.begin())];
+                const size_t planIndex = size_t(found - keys.begin());
+                const auto& p = plans[planIndex];
+                if (bSurfaceSamples)
+                {
+                    const auto& pending = sourceAlbedos[planIndex];
+                    SurfaceSampleAlbedoSource albedo;
+                    for (size_t channel = 0; channel < 3; ++channel)
+                    {
+                        albedo.Factor[channel] = pending.Factor[channel];
+                    }
+                    if (pending.ImageIndex != UINT32_MAX)
+                    {
+                        const auto image = std::find_if(images.Entries.begin(), images.Entries.end(),
+                            [&](const auto& entry) { return entry.Index == pending.ImageIndex; });
+                        if (image == images.Entries.end())
+                        {
+                            return fail("split_surface_samples_albedo");
+                        }
+                        albedo.Image = &image->Decoded;
+                    }
+                    slotAlbedo.push_back(albedo);
+                }
                 S::SkinMaterialV1 material;
                 material.Record = p.Material;
                 if (p.Sidedness == I::DoubleSidedSetting::Auto && !closure.bAlmostClosed)
@@ -478,6 +795,36 @@ namespace NorvesLib::Tools::AssetCook
             }
             std::sort(candidate.TexturePlans.begin(), candidate.TexturePlans.end(),
                       [](const auto& a, const auto& b) { return a.ImageIndex < b.ImageIndex; });
+            if (request.ClipOptimize.bEnabled)
+            {
+                hash.String("norves.clip-optimize.v1");
+                const auto& settings = request.ClipOptimize.Settings;
+                hash.Number(std::bit_cast<uint64_t>(settings.MaxVertexErrorMeters));
+                hash.Number(std::bit_cast<uint64_t>(settings.MaxJointErrorMeters));
+                hash.Number(std::bit_cast<uint64_t>(settings.MaxRotationErrorDegrees));
+            }
+            if (request.ClipOptimize.bQuantize)
+            {
+                hash.String("norves.clip-quantize.v1");
+            }
+            if (candidate.Import.Settings.SkinnedLod.bRequested)
+            {
+                const auto& settings = candidate.Import.Settings.SkinnedLod;
+                hash.String("norves.skinned-lod.v1");
+                hash.Number(settings.MinParts);
+                hash.Number(settings.MaxParts);
+                hash.Number(settings.Targets.size());
+                for (double target : settings.Targets)
+                {
+                    hash.Number(std::bit_cast<uint64_t>(target));
+                }
+                hash.Number(std::bit_cast<uint64_t>(settings.ThetaRef));
+            }
+            if (bSurfaceSamples)
+            {
+                hash.String("norves.surface-samples.v1");
+                hash.Number(candidate.Import.Settings.SurfaceSamples.Count);
+            }
             candidate.SourceHash = hash.Value;
             if (request.bInventoryOnly)
             {
@@ -486,6 +833,18 @@ namespace NorvesLib::Tools::AssetCook
                 bSucceeded = true;
                 return true;
             }
+            C::VariableArray<S::SkeletalAnimationClip> optimizedClips;
+            if (request.ClipOptimize.bEnabled)
+            {
+                const auto* data = rig.GetData();
+                optimizedClips = data->Geometry.Clips;
+                const Core::Animation::ClipOptimizeRig optimizeRig{
+                    data->Geometry.Joints, data->LocalRest, data->Geometry.Vertices};
+                if (!RunClipOptimizeStage(request.ClipOptimize, optimizeRig, optimizedClips, clipOptimizeError))
+                {
+                    return fail(clipOptimizeError.c_str());
+                }
+            }
             S::SkeletonV1 skeleton;
             S::SkinMeshV1 mesh;
             S::ClipBankV1 bank;
@@ -493,10 +852,121 @@ namespace NorvesLib::Tools::AssetCook
                 !S::BuildSkinMeshV1(rig, skeleton, request.SkeletonPath, slots, mesh, report, request.Limits,
                                     request.Profile) ||
                 !S::BuildClipBankV1({&rig, 1}, bank, report, request.Limits, request.Profile,
-                                    request.bAnalyzeClips ? &analysisOptions : nullptr) ||
-                !S::WriteSkeletonV1(skeleton, candidate.Skeleton.Payload, report, request.Limits, request.Profile) ||
+                                    bAnalyzeClips ? &analysisOptions : nullptr, optimizedClips))
+            {
+                return fail("split_role_payload");
+            }
+            if (candidate.Import.Settings.SkinnedLod.bRequested)
+            {
+                const auto& settings = candidate.Import.Settings.SkinnedLod;
+                const auto& data = *mesh.GetData();
+                C::VariableArray<SkinnedLodSubMeshRange> subMeshRanges;
+                subMeshRanges.reserve(data.SubMeshes.size());
+                for (const auto& subMesh : data.SubMeshes)
+                {
+                    subMeshRanges.push_back({subMesh.IndexStart, subMesh.IndexCount});
+                }
+                // 逆バインド行列の逆を行ベクトルとして読み、メッシュ空間の関節位置を取る。
+                C::VariableArray<float> jointBindPositions;
+                jointBindPositions.reserve(data.InverseBindMatrices.size() * 3);
+                for (const auto& v : data.InverseBindMatrices)
+                {
+                    const Math::Matrix4x4 inverseBind(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7],
+                                                       v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15]);
+                    Math::Matrix4x4 bind;
+                    if (!Core::Animation::Detail::TryInverseMatrix(inverseBind, bind))
+                    {
+                        return fail("skinned_lod_build");
+                    }
+                    const auto position = bind.GetTranslationRow();
+                    jointBindPositions.push_back(position.x);
+                    jointBindPositions.push_back(position.y);
+                    jointBindPositions.push_back(position.z);
+                }
+                const SkinnedLodInput input{
+                    {data.Vertices.data(), data.Vertices.size()},
+                    {data.Indices.data(), data.Indices.size()},
+                    {subMeshRanges.data(), subMeshRanges.size()},
+                    uint32_t(data.Topology.Joints.size()),
+                    {jointBindPositions.data(), jointBindPositions.size()}};
+                SkinnedLodParams params;
+                params.MinParts = settings.MinParts;
+                params.MaxParts = settings.MaxParts;
+                params.MaxPartJoints = S::MaximumSkinPartJointCount;
+                params.Targets.clear();
+                for (double target : settings.Targets)
+                {
+                    params.Targets.push_back(float(target));
+                }
+                params.ThetaRef = float(settings.ThetaRef);
+                SkinnedLodResult lodResult;
+                Text lodError;
+                if (!BuildSkinnedLods(input, params, lodResult, lodError))
+                {
+                    return fail(lodError.empty() ? "skinned_lod_build" : lodError.c_str());
+                }
+                S::SkinLodTablesV1 tables;
+                tables.Lods.reserve(lodResult.Lods.size());
+                for (const auto& lod : lodResult.Lods)
+                {
+                    tables.Lods.push_back({lod.TriangleCount, lod.MaxError});
+                }
+                tables.Parts.reserve(lodResult.Parts.size());
+                for (const auto& sourcePart : lodResult.Parts)
+                {
+                    S::SkinPartV1 part;
+                    part.SubMeshIndex = sourcePart.SubMeshIndex;
+                    for (size_t i = 0; i < sourcePart.LodRanges.size(); ++i)
+                    {
+                        part.LodRanges[i] = {sourcePart.LodRanges[i].FirstIndex, sourcePart.LodRanges[i].IndexCount};
+                    }
+                    part.JointBounds.reserve(sourcePart.JointBounds.size());
+                    for (const auto& bounds : sourcePart.JointBounds)
+                    {
+                        part.JointBounds.push_back({bounds.JointIndex, bounds.Min, bounds.Max});
+                    }
+                    tables.Parts.push_back(std::move(part));
+                }
+                auto subMeshes = data.SubMeshes;
+                for (size_t i = 0; i < subMeshes.size(); ++i)
+                {
+                    subMeshes[i].IndexStart = lodResult.SubMeshes[i].IndexStart;
+                    subMeshes[i].IndexCount = lodResult.SubMeshes[i].IndexCount;
+                }
+                S::SkinMeshV1 meshWithLods;
+                if (!S::AttachSkinMeshLodsV1(mesh, std::move(lodResult.Indices), std::move(subMeshes),
+                                             std::move(tables), meshWithLods, report, request.Limits, request.Profile))
+                {
+                    return fail("skinned_lod_attach");
+                }
+                mesh = std::move(meshWithLods);
+                candidate.SkinnedLod.bBuilt = true;
+                candidate.SkinnedLod.PartCount = uint32_t(lodResult.Parts.size());
+                candidate.SkinnedLod.ZeroWeightVertexCount = lodResult.ZeroWeightVertexCount;
+                candidate.SkinnedLod.DegenerateTriangleCount = lodResult.DegenerateTriangleCount;
+                candidate.SkinnedLod.DuplicateTriangleCount = lodResult.DuplicateTriangleCount;
+                candidate.SkinnedLod.Lods = std::move(lodResult.Lods);
+            }
+            if (bSurfaceSamples)
+            {
+                C::VariableArray<S::SurfaceSampleRecord> samples;
+                if (!BuildSurfaceSampleTable(*mesh.GetData(), {slotAlbedo.data(), slotAlbedo.size()},
+                                             candidate.Import.Settings.SurfaceSamples.Count, samples, error))
+                {
+                    return fail("split_surface_samples_build");
+                }
+                S::SkinMeshV1 meshWithSamples;
+                if (!S::AttachSkinMeshSurfaceSamplesV1(mesh, std::move(samples), meshWithSamples, report,
+                                                      request.Limits, request.Profile))
+                {
+                    return fail("split_surface_samples_attach");
+                }
+                mesh = std::move(meshWithSamples);
+            }
+            if (!S::WriteSkeletonV1(skeleton, candidate.Skeleton.Payload, report, request.Limits, request.Profile) ||
                 !S::WriteSkinMeshV1(mesh, candidate.Mesh.Payload, report, request.Limits, request.Profile) ||
-                !S::WriteClipBankV1(bank, candidate.Bank.Payload, report, request.Limits, request.Profile))
+                !S::WriteClipBankV1(bank, candidate.Bank.Payload, report, request.Limits, request.Profile,
+                                    S::ClipBankV1WriteOptions{.bQuantize = request.ClipOptimize.bQuantize}))
             {
                 return fail("split_role_payload");
             }
@@ -573,6 +1043,47 @@ namespace NorvesLib::Tools::AssetCook
             report.Status = S::RigV1Status::Exception;
             error = "split_cook_exception";
             return false;
+        }
+    }
+    void PrintRigSplitBaseColorImportReport(const RigSplitCookRequest& request, const RigSplitCookResult& result)
+    {
+        if (result.SkinnedLod.bBuilt)
+        {
+            const auto& lodReport = result.SkinnedLod;
+            std::fprintf(stderr, "skinned_lod_report={\"parts\":%u,\"zero_weight_vertices\":%u,"
+                                 "\"degenerate_triangles\":%u,\"duplicate_triangles\":%u,\"lods\":[",
+                         lodReport.PartCount, lodReport.ZeroWeightVertexCount, lodReport.DegenerateTriangleCount,
+                         lodReport.DuplicateTriangleCount);
+            for (size_t i = 0; i < lodReport.Lods.size(); ++i)
+            {
+                const auto& lod = lodReport.Lods[i];
+                std::fprintf(stderr, "%s{\"triangles\":%u,\"target_triangles\":%u,\"max_error\":%.9g,"
+                                     "\"position_error\":%.9g,\"skin_error\":%.9g}",
+                             i ? "," : "", lod.TriangleCount, lod.TargetTriangleCount,
+                             double(lod.MaxError), double(lod.PositionError), double(lod.SkinError));
+            }
+            std::fprintf(stderr, "]}\n");
+        }
+        if (result.BaseColorBakes.empty())
+        {
+            return;
+        }
+        SkeletalImportReportInput input;
+        input.Outcome = SkeletalImportOutcome::PayloadReady;
+        input.SourceHash = result.SourceHash;
+        input.Options = request.DecodeOptions;
+        input.Diagnostics.bDecodeAttempted = true;
+        input.Diagnostics.DecodeStatus = 0;
+        input.Diagnostics.Report = result.DecodeReport;
+        input.BaseColorBakes = {result.BaseColorBakes.data(), result.BaseColorBakes.size()};
+        const auto json = BuildSkeletalImportReport(input);
+        if (json.bValid)
+        {
+            std::fprintf(stderr, "import_report=%.*s\n", int(json.Size), json.Bytes);
+        }
+        else
+        {
+            std::fprintf(stderr, "骨格ImportReportの測定値が不正です\n");
         }
     }
 } // namespace NorvesLib::Tools::AssetCook

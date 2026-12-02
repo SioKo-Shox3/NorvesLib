@@ -8,6 +8,8 @@
 
 layout(set = 0, binding = 0) uniform accelerationStructureEXT scene;
 #include "PathTracing/PathTracingCommon.glsl"
+#include "Common/DepthConvention.glsl"
+#include "Common/HeightFog.glsl"
 #include "PathTracing/PathTracingScene.glsl"
 #include "Common/PbrMaterialEvaluation.glsl"
 #include "PathTracing/PathTracingBsdf.glsl"
@@ -278,13 +280,11 @@ void ApplyFogSegment(vec3 origin, vec3 direction, vec3 surfacePosition,
         return;
     }
     float transmittance = FogTransmittance(origin.y, direction.y, distance);
-    vec3 fogColor = parameters.fogColorAndPreExposure.rgb;
-    if (parameters.skyState.z > 0.5)
-    {
-        fogColor = textureLod(skyRadiance, EquirectangularUV(direction), 0.0).rgb;
-    }
-    fogColor = max(fogColor, vec3(0.0)) *
-               parameters.fogColorAndPreExposure.w;
+    // 体積の霧・前向きの霧と同じ式で、色味と空への寄せを掛ける。
+    vec3 fogColor = HeightFogRadiance(skyRadiance, parameters.skyState.z > 0.5,
+                                      parameters.fogColorAndPreExposure.rgb, direction,
+                                      parameters.fogTintAndSkyBlend, parameters.fogReferenceElevation) *
+                    parameters.fogColorAndPreExposure.w;
     vec3 scattering = FogSingleScattering(origin, direction, distance);
     radiance += throughput *
         (fogColor * clamp(1.0 - transmittance, 0.0, 1.0) + scattering);
@@ -614,7 +614,7 @@ vec4 TracePixelSample(ivec2 pixel, ivec2 extent, uint sampleIndex)
         pixelOffset = vec2(0.5);
     }
     vec2 uv = (vec2(pixel) + pixelOffset) / vec2(extent);
-    vec4 farPoint = parameters.inverseViewProjection * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+    vec4 farPoint = parameters.inverseViewProjection * vec4(uv * 2.0 - 1.0, kDepthClear, 1.0);
     if (isnan(farPoint.w) || isinf(farPoint.w) || abs(farPoint.w) < 0.000001)
     {
         return vec4(0.0, 0.0, 0.0, 1.0);
@@ -623,8 +623,8 @@ vec4 TracePixelSample(ivec2 pixel, ivec2 extent, uint sampleIndex)
     vec3 direction = normalize(farPoint.xyz / farPoint.w - origin);
     if ((parameters.sampleState.y & 1u) != 0u)
     {
-        // 正射影は画素ごとに近平面上の点から視線方向へ平行に飛ばす（深度は近平面0・遠平面1）。
-        vec4 nearPoint = parameters.inverseViewProjection * vec4(uv * 2.0 - 1.0, 0.0, 1.0);
+        // 正射影は深度の規約に従い、画素ごとに近方面の点から遠方面へ平行に光線を飛ばす。
+        vec4 nearPoint = parameters.inverseViewProjection * vec4(uv * 2.0 - 1.0, kDepthNearest, 1.0);
         if (isnan(nearPoint.w) || isinf(nearPoint.w) || abs(nearPoint.w) < 0.000001)
         {
             return vec4(0.0, 0.0, 0.0, 1.0);

@@ -1,16 +1,28 @@
 ﻿#pragma once
 
 #include "RenderTypes.h"
+#include "Rendering/ImpostorMath.h"
+#include "Rendering/PostProcessProfile.h"
 #include "MeshTypes.h"
 #include "MaterialTypes.h"
 #include "SkinnedMeshTypes.h"
 #include "MegaGeometry/MegaGeometryTypes.h"
 #include "DDGIVolume.h"
 #include "SkyAtmosphere.h"
+#include "CloudShadow.h"
+#include "SunShadowParameters.h"
+#include "ViewClearance.h"
 #include "VolumetricFog.h"
+#include "PaleFlatShading.h"
+#include "Wind.h"
+#include "RainModel.h"
+#include "EnvironmentParameters.h"
+#include "SkyOcclusion.h"
 #include "FoliageTypes.h"
 #include "RibbonTrailTypes.h"
 #include "DecalTypes.h"
+#include "Rendering/GpuParticle/GpuParticleFrame.h"
+#include "RenderExtension/RenderExtensionData.h"
 #include "DistortionTypes.h"
 #include "AutoExposure.h"
 #include "Container/Containers.h"
@@ -29,6 +41,16 @@ namespace NorvesLib::Core::Rendering
     // ========================================
     // MeshProxy
     // ========================================
+
+    /**
+     * @brief メッシュのLODの鎖にある段1以降のデータ。
+     */
+    struct MeshLODChainLevel
+    {
+        MeshDataHandle MeshHandle; // この段のメッシュ
+        Container::FixedArray<SubMeshRange, MAX_MATERIAL_SLOTS> SubMeshes; // この段のサブメッシュ範囲
+        uint32_t SubMeshCount = 0;
+    };
 
     /**
      * @brief 描画用メッシュプロキシ
@@ -54,10 +76,25 @@ namespace NorvesLib::Core::Rendering
         // ========================================
 
         MeshDataHandle MeshHandle; // メッシュデータへのハンドル
-        uint8_t LODLevel = 0;      // 現在のLODレベル
+        // MeshHandle・SubMeshes が表す段。SceneView が段を差し替えた1フレームの写しでは選んだ段。
+        uint8_t LODLevel = 0;
 
         Container::FixedArray<SubMeshRange, MAX_MATERIAL_SLOTS> SubMeshes;
         uint32_t SubMeshCount = 0;
+
+        // 段1～3。段0は MeshHandle・SubMeshes・SubMeshCount に入る。
+        Container::FixedArray<MeshLODChainLevel, MAX_MESH_LOD_LEVELS - 1> LODChain;
+        // 境界球の画面の大きさに対する段ごとのしきい値。
+        Container::FixedArray<float, MAX_MESH_LOD_LEVELS> LODScreenSizeThresholds =
+            Container::FixedArray<float, MAX_MESH_LOD_LEVELS>(0.0f);
+        uint8_t LODLevelCount = 1; // 段0を含む段数。1ならLODなし。
+        int8_t ForcedLODLevel = -1; // -1は自動、0以上はその段に固定。
+        // SceneView が前のフレームに選んだ段。proxy の内容ではないため hash に含めない。
+        uint8_t LODSelectionState = 0;
+        // SceneView が持つ段の遷移の状態。proxy の内容ではないため hash に含めない。
+        LODCrossfadeState LODCrossfade;
+        // このフレームに描く写しのフェードの値。SceneView が書く。hash に含めない。
+        float LODCrossfadeValue = 0.0f;
 
         // ========================================
         // トランスフォーム
@@ -93,6 +130,9 @@ namespace NorvesLib::Core::Rendering
 
         bool bVisible = true;                       // 描画するか
         bool bCastShadow = true;                    // シャドウを落とすか
+        // 空の遮蔽のマップ（樹冠だけの組）が光線の代わりに遮蔽を受け持つ物か。
+        // 影を落とす物はTLASへinstance mask 0x04で入り、DDGI・RTGIの光線に当たらない。
+        bool bSkyMapProxy = false;
         bool bReceiveShadow = true;                 // シャドウを受けるか
         bool bAffectDynamicIndirectLighting = true; // 動的間接光の影響を受けるか
         bool bAffectDistanceFieldLighting = false;  // ディスタンスフィールドライティング
@@ -104,6 +144,7 @@ namespace NorvesLib::Core::Rendering
         // ========================================
 
         float CustomData[4] = {0.0f, 0.0f, 0.0f, 0.0f}; // シェーダーに渡すカスタムデータ
+        float ShadingParams[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
 
         // ========================================
         // ユーティリティ
@@ -215,15 +256,31 @@ namespace NorvesLib::Core::Rendering
 
         bool bVisible = true;
         bool bCastShadow = true;
+        bool bRayTracing = true; // TLAS の選択に入れるか
+        // 空の遮蔽のマップ（樹冠だけの組）が光線の代わりに遮蔽を受け持つ物か。
+        // 影を落とす物はTLASへinstance mask 0x04で入り、DDGI・RTGIの光線に当たらない。
+        bool bSkyMapProxy = false;
         RenderLayer LayerMask = RenderLayer::Default;
+
+        /// 散布の 1 本ごとの色味（RGBA8。白は色を変えない）。1 本ずつの MegaGeometryComponent は既定のまま
+        uint32_t Tint = 0xFFFFFFFFu;
+        /// 散布の 1 本ごとの個体差の種。1 本ずつの MegaGeometryComponent は既定のまま
+        uint32_t VariationSeed = 0;
 
         // 行の席（EcsGpuSceneSlot の値 = 席の番号 + 1。0 は席なし）。World が公開するときに書く。
         // 値の比較や hash には含めない（席は行の寿命で決まり、proxy の内容ではない）
         uint32_t SceneSlot = 0;
 
+        // SceneView がインポスターへ切り替えた元を抑える印。World が公開する proxy では常に false。
+        // proxy の内容ではないため hash に含めない。
+        bool bHiddenByImpostor = false;
+        // SceneView がインポスターとの遷移中に書くフェードの値。World が公開する proxy では常に0。
+        // proxy の内容ではないため hash に含めない。
+        float LODCrossfadeValue = 0.0f;
+
         bool IsValid() const
         {
-            return MegaMeshHandle.IsValid() && bVisible;
+            return MegaMeshHandle.IsValid() && bVisible && !bHiddenByImpostor;
         }
     };
 
@@ -252,11 +309,27 @@ namespace NorvesLib::Core::Rendering
         float SortDepth = 0.0f;
         uint64_t SourceMeshComponentId = 0;
         float LODSwitchDistance = 0.0f;
+        // インポスターへ切り替える画面の大きさのしきい値。0なら LODSwitchDistance を使う。
+        float LODSwitchScreenSize = 0.0f;
+        // SceneView が前のフレームに選んだ段（0は元のメッシュ、1はインポスター）。hash には含めない。
+        uint8_t LODSelectionState = 0;
+        // SceneView が持つ遷移の状態。0は元のメッシュ、1はインポスター。hash に含めない。
+        LODCrossfadeState LODCrossfade;
+        // このフレームに描く写しのフェードの値。SceneView が書く。hash に含めない。
+        float LODCrossfadeValue = 0.0f;
         uint32_t ImpostorCellResolution = 0;
         uint32_t ImpostorAxisCellCountX = 0;
         uint32_t ImpostorAxisCellCountY = 0;
         uint32_t ImpostorAtlasWidth = 0;
         uint32_t ImpostorAtlasHeight = 0;
+        /// インポスターのオブジェクト空間法線。無効なら GBuffer パスが既定値を使う。
+        TextureHandle ImpostorNormalTexture = TextureHandle::Invalid();
+        /// インポスターの ORM。無効なら GBuffer パスが既定値を使う。
+        TextureHandle ImpostorOrmTexture = TextureHandle::Invalid();
+        /// インポスターの深度。無効なら GBuffer パスが既定値を使う。
+        TextureHandle ImpostorDepthTexture = TextureHandle::Invalid();
+        /// 焼きの ImpostorBakeMetadata::Layout が表す八面体の配置。
+        ImpostorOctahedralLayout ImpostorLayout = ImpostorOctahedralLayout::HemiOctahedral;
         Math::Vector4 Tint = Math::Vector4(1.0f, 1.0f, 1.0f, 0.75f);
         bool bFlipX = false;
         bool bFlipY = false;
@@ -264,6 +337,15 @@ namespace NorvesLib::Core::Rendering
         Math::Vector2 SizePx = Math::Vector2(0.0f, 0.0f);
         Math::Vector2 SizeWorld = Math::Vector2(0.0f, 0.0f);
         Math::Vector4 UVRect = Math::Vector4(0.0f, 0.0f, 1.0f, 1.0f);
+        /// Canvas の板だけが使うテクスチャの引き方。
+        BoardSampler Sampler = BoardSampler::Point;
+        /// Canvas の板だけが使うフラグメントシェーダーの種類。
+        BoardShaderKind ShaderKind = BoardShaderKind::Standard;
+        /// Canvas の板だけが使う、シェーダーの種類に応じた板ごとの値。
+        Math::Vector4 ShaderParams = Math::Vector4(0.0f, 0.0f, 0.0f, 0.0f);
+        /// Canvas の板だけが使う、元の板の中で描く範囲。x,y は起点、z,w は幅と高さで、板の中の UV は左下が 0。
+        /// 円弧と円マスクのシェーダーはこの範囲の UV で元の円を測る。既定は板の全体。
+        Math::Vector4 LocalUVRect = Math::Vector4(0.0f, 0.0f, 1.0f, 1.0f);
 
         bool bVisible = true;
 
@@ -433,6 +515,78 @@ namespace NorvesLib::Core::Rendering
         float Intensity = 1.0f;
     };
 
+    /** @brief 透視カメラの画角の指定方法。既定は垂直画角、Physical は焦点距離で指定する。 */
+    enum class CameraLensMode : uint8_t
+    {
+        FieldOfView,
+        Physical
+    };
+
+    /** @brief 描画の縦横比に合わせて撮像面の横幅・高さのどちらを保つか。既定の Fill は画像を満たす側を使う。 */
+    enum class CameraGateFit : uint8_t
+    {
+        Horizontal,
+        Vertical,
+        Fill
+    };
+
+    /** @brief 透視カメラのレンズと撮像面。既定は垂直画角で指定する。 */
+    struct CameraCinematicLens
+    {
+        /** @brief 焦点距離（mm）。既定の 0 は FieldOfView を使う。 */
+        float FocalLengthMm = 0.0f;
+        /** @brief 撮像面の幅（mm）。 */
+        float SensorWidthMm = 36.0f;
+        /** @brief 撮像面の高さ（mm）。画角の確定後は画像の縦に写る範囲の高さ。 */
+        float SensorHeightMm = 24.0f;
+        /** @brief 物理レンズの画角に使う撮像面の範囲の決め方。 */
+        CameraGateFit GateFit = CameraGateFit::Fill;
+        /** @brief ピントを近くに合わせるほど画角を狭める。既定は有効。 */
+        bool bFocusBreathing = true;
+    };
+
+    /** @brief 絞り羽根の形とぼけの広がり。既定は円形。 */
+    struct CameraCinematicBokeh
+    {
+        /** @brief 絞り羽根の枚数。0 は円板。 */
+        uint32_t BladeCount = 0;
+        /** @brief 絞り羽根の回転角（ラジアン）。 */
+        float BladeRotationRad = 0.0f;
+        /** @brief 画像の高さに対する錯乱円の最大半径の割合。既定 0.06。0 は従来の 16 画素。 */
+        float MaxCocRadiusFraction = 0.06f;
+    };
+
+    /** @brief 動きぼけ用のシャッター。露出の計算は独立した ShutterSpeed を使う。 */
+    struct CameraCinematicShutter
+    {
+        /** @brief シャッター角（度）。0 なら PT は ShutterSpeed、ラスタは MotionBlurSettings を使う。 */
+        float ShutterAngleDegrees = 0.0f;
+        /** @brief シャッター角の基準フレームレート（フレーム毎秒）。0 は実フレームの長さを使う。 */
+        float VirtualFrameRate = 0.0f;
+    };
+
+    /** @brief レターボックスとフェードの設定。既定はどちらも無効。 */
+    struct CameraCinematicFraming
+    {
+        /** @brief レターボックス適用後の画像の縦横比（幅 / 高さ）。 */
+        float LetterboxAspect = 2.39f;
+        /** @brief レターボックスの適用量（0〜1）。 */
+        float LetterboxAmount = 0.0f;
+        /** @brief フェード先の色（RGB）。既定は黒。 */
+        float FadeColor[3] = {0.0f, 0.0f, 0.0f};
+        /** @brief フェード先の色の混合割合（0〜1）。 */
+        float FadeAmount = 0.0f;
+    };
+
+    /** @brief フレームごとに描画へ渡すレンズ・絞り羽根・シャッター・フレーミングの値。 */
+    struct CameraCinematicProxy
+    {
+        CameraCinematicLens Lens;
+        CameraCinematicBokeh Bokeh;
+        CameraCinematicShutter Shutter;
+        CameraCinematicFraming Framing;
+    };
+
     /**
      * @brief 描画用カメラプロキシ
      */
@@ -453,6 +607,14 @@ namespace NorvesLib::Core::Rendering
          * （ApplyPathTracingSequenceCarry）、パストレーサーの連番の経路は同じフレームとして累積し続ける。
          */
         uint64_t SequenceFrame = 0;
+        /**
+         * @brief カメラの不連続の通し番号（カットのたびに 1 増える。既定 0）
+         *
+         * 前のフレームのカメラ・TAA の履歴・パストレーサーの連番の前の値は、この値と SourceCameraId が前のフレームの
+         * カメラと同じときだけ使う。1 フレームだけ立てる印ではなく通し番号なので、カットのパケットが描かれずに
+         * 捨てられても、次に描くパケットで違いが分かる。規約は Docs/Architecture/CameraDiscontinuity.md。
+         */
+        uint32_t CutSerial = 0;
 
         // ビュー行列用
         float PositionX = 0.0f, PositionY = 0.0f, PositionZ = 0.0f;
@@ -512,8 +674,17 @@ namespace NorvesLib::Core::Rendering
         // グレーディング用の見た目の3D LUT（既定は無効）
         CameraLookLut LookLut;
 
-        // ポストプロセス設定（ハンドル参照）
-        // PostProcessHandle PostProcess;
+        // カメラ〜主人公の切り抜きと近接のフェード（既定は無効。CameraComponent が同じ Entity の
+        // ViewClearanceComponent から埋める）。
+        ViewClearanceParameters ViewClearance;
+
+        // データ駆動のポストプロセスの値。既定は bValid=false で描画は従来の設定を使う。
+        // FramePacket で値のままコピーする。LUT のパスは静的な寿命の文字列だけを借りる。
+        PostProcessSettings PostProcess;
+        // 物理レンズ（焦点距離・撮像面・ゲートフィット・ピント呼吸）、絞り羽根、動きぼけのシャッター角、フレーミングの値。
+        // 既定値では従来と同じ描画になる。露出（Aperture・ShutterSpeed・ISO）の計算には使わない。
+        // 物理レンズの垂直 FOV は ResolveCameraLens が描画の縦横比から確定する。
+        CameraCinematicProxy Cinematic;
 
         bool IsValid() const
         {
@@ -570,6 +741,24 @@ namespace NorvesLib::Core::Rendering
         float AmbientIntensity = 1.0f;
         SkyAtmosphereParameters SkyAtmosphere;
         VolumetricFogParameters VolumetricFog;
+        // PaleFlat の画素の見え方をフレームごとに値で保持する。
+        PaleFlatParameters PaleFlat = MakeDefaultPaleFlatParameters();
+        // 世界で共通の風。SceneRevision には含めない。
+        WindParameters Wind = MakeDefaultWindParameters();
+        /**
+         * @brief RenderThread が雨の写像の評価に使う調整の値。
+         * 値が変わったときだけ新しい共有の値になり、パケットへはポインタだけを写す。
+         * SceneRevision に入れない。
+         */
+        Container::TSharedPtr<const RainTuning> RainTuningSnapshot;
+        // 天気と時刻の環境の値。SceneRevision には DiscontinuityId だけを含める。
+        EnvironmentParameters Environment = MakeDefaultEnvironmentParameters();
+        SkyOcclusionParameters SkyOcclusion = MakeDefaultSkyOcclusionParameters();
+        Container::VariableArray<SkyOccluderProxy> SkyOccluders;
+        // 楕円体の局所霧。スナップショットでカメラに近い順に最大 MaxLocalFogVolumes 個。SceneRevision には含めない。
+        Container::VariableArray<LocalFogVolumeProxy> LocalFogVolumes;
+        // 遮蔽物と値が変わったときだけ進む版。SceneRevision とは別で、RTGI の履歴を捨てない。
+        uint64_t SkyOcclusionRevision = 0;
         // 空が無効なときの静的HDR環境（背景とIBL）の明るさの倍率（1で従来どおり。夜の環境光などに使う）
         float StaticEnvironmentIntensityScale = 1.0f;
         // 静的HDR環境の鏡面（IBLの前計算の値と背景）の放射輝度の上限（倍率を掛ける前のHDRの値。0は上限なし）。
@@ -579,19 +768,30 @@ namespace NorvesLib::Core::Rendering
         // 背景・IBL・RTGI と DDGI の不交差がこの値になる。倍率と上限はそのまま掛かる）
         bool bStaticEnvironmentUniform = false;
         Math::Vector3 StaticEnvironmentUniformRadiance = Math::Vector3::Zero;
-        // 太陽の影を受ける最大のカメラからの距離（m）。CSM の分割の奥と VSM のクリップマップの印付けの範囲の両方に効く。
-        // 0 は ShadowMapPass の設定（ShadowMapPassSettings::MaxShadowDistance、既定 80 m）のまま
-        float SunShadowMaxDistance = 0.0f;
+        // MaxDistance は太陽の影を受ける最大のカメラからの距離（m）。CSM の分割の奥と VSM のクリップマップの印付けの範囲に効く。
+        // SplitLambda は CSM の分割に効く。MaxDistance と SplitLambda の 0 は ShadowMapPass の設定（既定 80 m・λ 0.5）のまま。
+        // bEnabled=false は太陽の影を切り、AutoDisableBelowSunIlluminanceLux は空の太陽の地表照度が設定値未満なら影を省く（0 は自動停止しない）。
+        // MaxShadowCasterTriangles は MegaGeometry 投影物 1 つの三角形数の上限（CSM・点光源キューブ、0 は上限なし）。
+        SunShadowParameters SunShadow;
+        // 検証用。false ならスキンの描画を主カメラの視錐台で省かない（既定 true）。
+        bool bSkinnedViewCulling = true;
         // 不透明物に掛ける空気遠近（遠景の霞）。空が有効なときだけ VolumetricsPass が掛ける
         AerialPerspectiveParameters AerialPerspective;
         // 空に描く雲の層。空が有効なときだけ CloudLayerPass が描く
         CloudLayerParameters CloudLayer;
+        // 雲の影の値。既定は無効で、SceneRevision には含めない。
+        CloudShadowParameters CloudShadow;
         // 草・低木の株の束と風。FoliagePass が GBuffer へ描く
         FoliageScene Foliage;
         // このフレームの帯の頂点と描画範囲
         RibbonTrailScene RibbonTrails;
         // 箱で投影するデカールの一覧。DecalPass が GBuffer の色と法線へ描く
         DecalScene Decals;
+        // GPU の実行先のエミッタの写し。GpuParticleSimulationPass が読む。毎フレーム入れ直し、SceneRevision には含めない。
+        GpuParticleScene GpuParticles;
+
+        /** @brief 拡張データの表。共有ポインタを写すだけで、変わらないフレームはデータの写しが 0。 */
+        RenderExtensionDataSet Extensions;
         // 半透明の後のシーンの色をずらす歪みの源の一覧
         DistortionScene Distortions;
 
@@ -616,16 +816,28 @@ namespace NorvesLib::Core::Rendering
             DDGIVolume = MakeDefaultDDGIVolumeParameters();
             SkyAtmosphere = SkyAtmosphereParameters{};
             VolumetricFog = MakeDefaultVolumetricFogParameters();
+            PaleFlat = MakeDefaultPaleFlatParameters();
+            Wind = MakeDefaultWindParameters();
+            RainTuningSnapshot = nullptr;
+            Environment = MakeDefaultEnvironmentParameters();
+            SkyOcclusion = MakeDefaultSkyOcclusionParameters();
+            SkyOccluders.clear();
+            LocalFogVolumes.clear();
+            SkyOcclusionRevision = 0;
             StaticEnvironmentIntensityScale = 1.0f;
             StaticEnvironmentMaxRadiance = 0.0f;
             bStaticEnvironmentUniform = false;
             StaticEnvironmentUniformRadiance = Math::Vector3::Zero;
-            SunShadowMaxDistance = 0.0f;
+            SunShadow = SunShadowParameters{};
+            bSkinnedViewCulling = true;
             AerialPerspective = AerialPerspectiveParameters{};
             CloudLayer = CloudLayerParameters{};
+            CloudShadow = CloudShadowParameters{};
             Foliage = FoliageScene{};
             RibbonTrails.Clear();
             Decals = DecalScene{};
+            GpuParticles.Clear();
+            Extensions.clear();
             Distortions = DistortionScene{};
         }
 
@@ -637,6 +849,26 @@ namespace NorvesLib::Core::Rendering
         void SetVolumetricFogParameters(const VolumetricFogParameters& parameters)
         {
             VolumetricFog = SanitizeVolumetricFogParameters(parameters);
+        }
+
+        void SetPaleFlatParameters(const PaleFlatParameters& parameters)
+        {
+            PaleFlat = SanitizePaleFlatParameters(parameters);
+        }
+
+        void SetWindParameters(const WindParameters& parameters)
+        {
+            Wind = SanitizeWindParameters(parameters);
+        }
+
+        void SetEnvironmentParameters(const EnvironmentParameters& parameters)
+        {
+            Environment = SanitizeEnvironmentParameters(parameters);
+        }
+
+        void SetSkyOcclusionParameters(const SkyOcclusionParameters& parameters)
+        {
+            SkyOcclusion = SanitizeSkyOcclusionParameters(parameters);
         }
 
         /**

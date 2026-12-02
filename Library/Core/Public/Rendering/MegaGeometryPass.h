@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "Rendering/FrameReadback.h"
+#include "Rendering/FrameUploadArena.h"
 #include "Rendering/FrameUseRing.h"
 #include "Rendering/HiZPyramidPass.h"
 #include "Rendering/IViewPass.h"
@@ -400,6 +401,7 @@ namespace NorvesLib::Core::Rendering
                 uint32_t Capacity = 0;    // 1パスのコマンドの最大数
                 uint32_t CommandBase = 0; // 1パスの範囲での先頭（コマンドの位置）
                 MegaGeometry::MegaMeshMaterial Material; // 区間の材質（値。ビジビリティバッファの材質の表が引く）
+                bool bLodCrossfade = false; // このフレームに段の遷移中の個体を含む
             };
 
             bool bValid = false;
@@ -552,6 +554,23 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief 記録したフレームの数（フレームの通し番号が変わるたびに 1 進む。通し番号が無い記録は記録ごとに 1 進む） */
         uint64_t GetRenderFrameCount() const { return m_RenderFrameCount; }
+
+        /** @brief 最後に生成できた HZB と、その深度の契約を読み取り用に返す。 */
+        bool GetLatestHiZForRead(RHI::TexturePtr& outTexture, MegaHiZContract& outContract,
+                                 uint32_t& outMipCount) const
+        {
+            outTexture.reset();
+            outContract = MegaHiZContract{};
+            outMipCount = 0;
+            if (!m_bHiZReady || !m_HiZContracts[m_HiZIndex].bValid || !m_HiZ[m_HiZIndex].IsReady())
+            {
+                return false;
+            }
+            outTexture = m_HiZ[m_HiZIndex].GetTexture();
+            outContract = m_HiZContracts[m_HiZIndex];
+            outMipCount = m_HiZ[m_HiZIndex].GetMipCount();
+            return true;
+        }
         /** @brief 最後に記録した 2 パスのフレームで、前のフレームの HZB が使えたか（Ready）と使えない理由 */
         MegaPrevHiZStatus GetPreviousHiZStatus() const { return m_PrevHiZStatus; }
         /** @brief フレームごとの資源の組の数（選んだ飛行中のフレームの番号の枠。検査用） */
@@ -621,10 +640,6 @@ namespace NorvesLib::Core::Rendering
          */
         void TakeShadowInvalidation(MegaGeometryShadowInvalidation &out);
 
-    private:
-        /** @brief カリング用ユニフォームデータ（Common/MegaGeometryCull.glsl の CullUniforms と一致。VSM の投影物のカリングと同じ構造を使う） */
-        using CullUniformData = MegaGeometry::CullUniformData;
-
         /**
          * @brief 描く順のインスタンスの表の1要素（Common/MegaInstanceTable.glsl の MegaInstanceRow と一致）
          *
@@ -638,10 +653,13 @@ namespace NorvesLib::Core::Rendering
             float PreviousWorldMatrix[16]; // 直前のフレームの変換（velocity 用）
             uint32_t MeshIndex;            // メッシュの表の番号
             uint32_t FirstGroup;           // このインスタンスの最初のワークグループの通し番号
-            uint32_t Reserved0;
-            uint32_t Reserved1;
+            uint32_t Tint;                 // 色味（RGBA8。R が下位 8 bit。白は色を変えない）
+            uint32_t VariationSeed;        // 個体差の種
         };
         static_assert(sizeof(GPUMegaInstance) == 144, "Common/MegaInstanceTable.glsl の MegaInstanceRow と大きさが一致しません");
+
+        // Common/MegaInstanceTable.glsl の MEGA_MESH_FLAG_TWO_SIDED と一致する材質の印
+        static constexpr uint32_t MegaMeshFlagTwoSided = 1u;
 
         /**
          * @brief メッシュの表の1要素（GPU送信用。Common/MegaInstanceTable.glsl の MegaMeshEntry と一致）
@@ -656,7 +674,7 @@ namespace NorvesLib::Core::Rendering
             uint32_t SectionIndex;         // 材質の区間の番号
             uint32_t VertexBase;           // 頂点の基点（プールの塊の先頭から。頂点単位）
             uint32_t IndexBase;            // インデックスの基点（プールの塊の先頭から。インデックス単位）
-            uint32_t Reserved1;
+            uint32_t Flags;                // 材質の印（bit 0 = 両面。Common/MegaInstanceTable.glsl の MEGA_MESH_FLAG_TWO_SIDED と一致）
             uint32_t BvhAddressLow;        // グループの BVH の節の配列のデバイスアドレス（BVH をたどらないメッシュは 0）
             uint32_t BvhAddressHigh;
             uint32_t BvhNodeCount;
@@ -665,8 +683,32 @@ namespace NorvesLib::Core::Rendering
         };
         static_assert(sizeof(GPUMegaMesh) == 80, "Common/MegaInstanceTable.glsl の MegaMeshEntry と大きさが一致しません");
 
+        /** @brief cluster_cull.comp・cluster_bvh_cull.comp のカリングの記述子セットの形。パイプライン・セット・GPU の試験が同じ形を使う */
+        static RHI::DescriptorSetDesc BuildCullDescriptorSetDesc();
+
+        /** @brief 1 回のカリングの記録が使う HZB（今のフレームと前のフレーム）の情報 */
+        struct CullOcclusionInputs
+        {
+            uint32_t DepthWidth = 0;   // HZB の元になった深度の寸法（HZB のミップ0 はその半分）
+            uint32_t DepthHeight = 0;
+            bool bCurrentHiZ = false;  // 今のフレームの HZB がある（2 パス目だけが使う）
+            uint32_t CurrentHiZMipCount = 0;
+            bool bPrevHiZ = false;     // 前のフレームの HZB を使う（契約が合ったフレームだけ。CanUsePreviousHiZ）
+            uint32_t PrevHiZMipCount = 0;
+            Math::Matrix4x4 PrevViewProjection = Math::Matrix4x4::Identity; // 前の HZB の深度を描いた VP
+        };
+
+        /** @brief この記録で使う HZB の欄だけをユニフォームへ書く */
+        static void ApplyCullOcclusion(MegaGeometry::CullUniformData& uniform, uint32_t cullPass, const CullOcclusionInputs& inputs);
+        /** @brief 前のフレームの HZB の契約が合い、構築済みかを判定する */
+        static bool CanUsePreviousHiZ(MegaPrevHiZStatus status, bool bPreviousHiZBuilt);
+
+    private:
+        /** @brief カリング用ユニフォームデータ（Common/MegaGeometryCull.glsl の CullUniforms と一致。VSM の投影物のカリングと同じ構造を使う） */
+        using CullUniformData = MegaGeometry::CullUniformData;
+
         /**
-         * @brief 席の表の1要素（席ごと 128 B。mega_scene_scatter.comp の SceneSlotRows と一致）
+         * @brief 席の表の1要素（席ごと 144 B。変換・前の変換・色味・種を持ち、SceneSlotRows と一致）
          *
          * 席の番号は行の席（MegaGeometryProxy::SceneSlot）。0 は空行のために予約する。行と一緒に動き、その実体が消えるまで変わらないので、
          * 動いた席の行だけを書き直せば、描く順が変わっても行を送り直さずに済む。
@@ -675,8 +717,14 @@ namespace NorvesLib::Core::Rendering
         {
             float WorldMatrix[16];         // ワールド変換（行ベクトル規約の列優先の並びのまま）
             float PreviousWorldMatrix[16]; // 直前のフレームの変換（velocity 用）
+            uint32_t Reserved0;            // 予約（0）
+            uint32_t Reserved1;            // 予約（0）
+            uint32_t Tint;                 // 色味（RGBA8）
+            uint32_t VariationSeed;        // 個体差の種
         };
-        static_assert(sizeof(GPUMegaSlotRow) == 128, "mega_scene_scatter.comp の席の表の行と大きさが一致しません");
+        static_assert(sizeof(GPUMegaSlotRow) == 144, "mega_scene_scatter.comp の席の表の行と大きさが一致しません");
+        static_assert(offsetof(GPUMegaSlotRow, Tint) == offsetof(GPUMegaInstance, Tint), "色味の位置が一致しません");
+        static_assert(offsetof(GPUMegaSlotRow, VariationSeed) == offsetof(GPUMegaInstance, VariationSeed), "個体差の種の位置が一致しません");
 
         /** @brief 描く順の表の 1 行の出所（席・メッシュの表の番号・ワークグループ）。CPU 側の値 */
         struct GPUMegaEntry
@@ -698,6 +746,9 @@ namespace NorvesLib::Core::Rendering
             MegaGeometry::MegaMeshHandle Handle;
             float WorldMatrix[16];
             float PreviousWorldMatrix[16];
+            uint32_t Tint = 0xFFFFFFFFu; // 色味の RGB と段の遷移値の A（RGBA8）
+            bool bLodCrossfade = false; // 段の遷移中か
+            uint32_t VariationSeed = 0; // プロキシの個体差の種
             // 影: 影を落とすか（プロキシの bCastShadow）と、ワールドの境界（プロキシの WorldBounds。半径が 0 以下なら分からない）
             bool bCastShadow = true;
             BoundingSphere WorldBounds;
@@ -724,6 +775,9 @@ namespace NorvesLib::Core::Rendering
         /** @brief proxy から描くインスタンスを作る */
         static MegaMeshInstance MakeMegaMeshInstance(const MegaGeometryProxy &proxy);
 
+        /** @brief 書き換えた個体の位置を、段の遷移中の一覧へ反映する */
+        void UpdateLodCrossfadePosition(size_t position);
+
         /**
          * @brief RenderThread の写しの、変わった席のインスタンスだけを直す
          *
@@ -737,10 +791,7 @@ namespace NorvesLib::Core::Rendering
          */
         bool CreateCullResources(RHI::IDevice *device);
 
-        /** @brief カリングのディスクリプタセットの形（cluster_cull.comp の binding 0〜13）。パイプラインとセットが同じ形を使う */
-        static RHI::DescriptorSetDesc BuildCullDescriptorSetDesc();
-
-        /** @brief 描画のディスクリプタセットの形（megageometry.vert/frag の binding 0〜9）。パイプラインとセットが同じ形を使う */
+        /** @brief 描画のディスクリプタセットの形（megageometry.vert/frag の binding 0〜23）。パイプラインとセットが同じ形を使う */
         RHI::DescriptorSetDesc BuildDrawDescriptorSetDesc() const;
 
         /**
@@ -749,7 +800,8 @@ namespace NorvesLib::Core::Rendering
         bool CreateDrawPipeline(ViewRenderContext &context,
                                 bool bRequireDrawPipeline = true,
                                 bool bUseRenderGraphAttachmentStates = false);
-        bool CreateDrawPipelineVariant(RHI::PolygonMode polygonMode, RHI::PipelinePtr &outPipeline);
+        bool CreateDrawPipelineVariant(RHI::PolygonMode polygonMode, RHI::CullMode cullMode,
+                                       RHI::PipelinePtr &outPipeline, const RHI::ShaderPtr &fragmentShader);
         RHI::PipelinePtr SelectDrawPipeline(DebugViewMode mode) const;
 
         /**
@@ -763,6 +815,7 @@ namespace NorvesLib::Core::Rendering
         struct SectionDraw
         {
             RHI::BufferPtr Uniform;              // 材質の区間ごとの定数（PerObject UBO）
+            RHI::BufferPtr TerrainSplatUniform;   // 同じ区間のスプラットの並び（48 float）
             RHI::DescriptorSetPtr DescriptorSet; // 描画用（UBO・材質のテクスチャ・VTの要求・インスタンスの表・描画情報）
             uint64_t BufferRevision = 0; // 最後に結んだ GPU Scene バッファの版
         };
@@ -896,6 +949,12 @@ namespace NorvesLib::Core::Rendering
             uint64_t FrameSerial = 0;
             uint32_t InFlightIndex = 0;
             FrameSlot *Slot = nullptr;
+            float TerrainWetness = 0.0f; // 同じフレームの写しから読んだ地形の濡れ度
+            FrameUploadAllocation EnvironmentConstants; // 同じフレームの記録へ渡す環境の定数
+            FrameUploadAllocation PuddleSurfaceConstants; // 同じフレームの水たまりと雨の遮蔽の定数
+            RHI::TexturePtr OverheadHeightMap;
+            RHI::SamplerPtr OverheadHeightMapSampler;
+            RHI::TexturePtr PuddleField;
         };
 
         /**
@@ -1163,7 +1222,7 @@ namespace NorvesLib::Core::Rendering
         /** @brief グラフの GBuffer の Texture を引いて、添付に使うかを決める */
         void ResolveGraphGBufferTextures(RenderGraphResources &resources);
         /** @brief 表の準備（PrepareSceneTables）と、記録を ID のラスタへ移すかを決め、Execute が積むものを返す */
-        PreparedFrameAction PrepareFrame(ViewRenderContext &context);
+        PreparedFrameAction PrepareFrame(ViewRenderContext &context, RenderGraphResources *resources);
         /** @brief 記録（ID のラスタのワーカー）が引く材質の定数の 1x1 テクスチャ（作成と転送を伴う）を先に作る */
         void PrepareConstantMaterialTextures();
 
@@ -1246,9 +1305,19 @@ namespace NorvesLib::Core::Rendering
 
         // GBuffer描画用グラフィックスパイプライン
         RHI::PipelinePtr m_DrawPipeline;
+        RHI::PipelinePtr m_DrawTwoSidedPipeline;
+        RHI::PipelinePtr m_DrawClearancePipeline;
+        RHI::PipelinePtr m_DrawClearanceTwoSidedPipeline;
+        RHI::PipelinePtr m_DrawCrossfadePipeline;
+        RHI::PipelinePtr m_DrawCrossfadeTwoSidedPipeline;
         RHI::PipelinePtr m_DrawWireframePipeline;
+        bool m_bTwoSidedPipelineWarningLogged = false;
+        bool m_bClearancePipelineWarningLogged = false;
+        bool m_bCrossfadePipelineWarningLogged = false;
         RHI::ShaderPtr m_DrawVertexShader;
         RHI::ShaderPtr m_DrawFragmentShader;
+        RHI::ShaderPtr m_DrawClearanceFragmentShader;
+        RHI::ShaderPtr m_DrawCrossfadeFragmentShader;
 
         // GBuffer描画用レンダーパス・フレームバッファ（GBufferPassから共有）
         RHI::RenderPassPtr m_GBufferRenderPass;
@@ -1372,17 +1441,27 @@ namespace NorvesLib::Core::Rendering
         RGResourceHandle m_GBufferEmissiveHandle;
         RGResourceHandle m_GBufferDepthHandle;
         RGResourceHandle m_GBufferVelocityHandle;
+        RGTextureHandle m_PuddleFieldHandle;
 
         // デフォルトPBRテクスチャ（マテリアル未設定時のフォールバック）
         Container::TUniquePtr<ConstantMaterialTextureCache> m_ConstantMaterialTextures;
+        RHI::BufferPtr m_DefaultEnvironmentBuffer; // 環境を借りられないときの不変な既定値
+        RHI::BufferPtr m_DefaultPuddleSurfaceBuffer; // 水たまりの定数を借りられないときの無効値
         RHI::TexturePtr m_DefaultWhiteTexture;      // 1x1 白 — Albedo/AO/Roughnessデフォルト
         RHI::TexturePtr m_DefaultFlatNormalTexture; // 1x1 フラット法線 (128,128,255) — Normalデフォルト
         RHI::TexturePtr m_DefaultBlackTexture;      // 1x1 黒 — Metallic/Heightデフォルト
         RHI::SamplerPtr m_DefaultLinearSampler;     // Linear/Wrapサンプラー
         RHI::SamplerPtr m_TerrainSampler;           // 地形の混ぜ合わせの材質のサンプラー（異方性 16、Wrap。地面を斜めに見てもぼけない）
+        RHI::TexturePtr m_DefaultTerrainSplatArray; // 未使用時に束ねる 2 層の配列テクスチャ
+        RHI::SamplerPtr m_TerrainSplatSampler;     // スプラットの地図の線形・端に固定するサンプラー
 
         // フレーム単位のインスタンスリスト
         Container::VariableArray<MegaMeshInstance> m_Instances;
+        // 段の遷移中の位置だけを持ち、通常のフレームで全個体を走査しない
+        Container::UnorderedSet<size_t> m_LodCrossfadePositions;
+        // 区間の印は記録ごとの番号で区別し、全区間の初期化と毎回の確保を避ける
+        Container::VariableArray<uint64_t> m_SectionLodCrossfadeStamps;
+        uint64_t m_LodCrossfadeStamp = 0;
         // 解放の前の位置と表の行、移動の前後の位置、追加の位置。表を作るまで順に積む
         Container::VariableArray<SceneInstanceDelta> m_SceneInstanceDeltas;
 #if NORVES_BUILD_DEVELOPMENT
@@ -1405,7 +1484,7 @@ namespace NorvesLib::Core::Rendering
         const void *m_InstanceSourceProxies = nullptr;
 
         // 常駐の表（device-local。フレームをまたいで残り、前段が変わった行だけを staging から散在書き込みする）。
-        // 席の表（席ごと 128 B）が変換の元で、描く順の表（MegaInstanceRow）は GPU が席の表と描く順の記録から組む。
+        // 席の表（席ごと 144 B）が変換・色味・種の元で、描く順の表（MegaInstanceRow）は GPU が席の表と描く順の記録から組む。
         // 影の表は描く順の表と同じ並び・同じ容量。転送は RenderResources のリング（ジオメトリ・テクスチャのタイル）とは
         // 別の道（フレームスロットの staging）で、予算もリングの 1 フレームの上限とは別（書く量だけ staging を広げる）
         RHI::ShaderPtr m_SceneScatterShader;
@@ -1549,6 +1628,8 @@ namespace NorvesLib::Core::Rendering
         };
         SceneTablesStats m_SceneTablesStats;
         PreparedSceneTables m_PreparedSceneTables;
+        // このビューの記録前に準備した頂点アニメの時刻（記録中は読み取り専用）。
+        float m_VertexAnimTime[4] = {};
 
         // ビジビリティバッファのラスタへ渡す描画の写し（TakeVisibilityDrawPlan が取り出す）
         bool m_bVisibilityPlanEnabled = false;

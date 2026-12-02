@@ -1,7 +1,10 @@
 ﻿#pragma once
 
+#include "Debug/CaptureSettle.h"
+
 #include "Core/Public/Container/String.h"
 #include "Core/Public/Container/VariableArray.h"
+#include "Core/Public/Rendering/AovExport.h"
 
 #include <cstdint>
 
@@ -69,6 +72,13 @@ namespace Game::Debug
         void SetCaptureAov(bool bCaptureAov) { m_bCaptureAov = bCaptureAov; }
 
         /**
+         * @brief --capture-aov と併せたときの AOV の書き出しの設定（--aov-export= など）
+         *
+         * 頼んだ項目があれば、視点ごとに <視点>.export.* の EXR と PNG を書き、<視点>.aov.json に export 節を足す。
+         */
+        void SetAovExport(const NorvesLib::Core::Rendering::AovExportOptions& options) { m_AovExport = options; }
+
+        /**
          * @brief 視点ごとの PNG の横へ、同じフレームの空と霞の値を書くか（--atmosphere-dump）
          *
          * 書き出しの形式は Core の SaveCapturedAtmosphere（<視点>.atmos.json と <視点>.atmos.*.f32）。書けなければ撮影の失敗にする。
@@ -114,28 +124,22 @@ namespace Game::Debug
             Failed,
         };
 
-        bool IsLoading(NorvesLib::Core::Rendering::RenderWorld& renderWorld, bool bOtherPending,
-                       uint64_t renderedFrameCount) const;
         void Fail(const char* reason);
 
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String> m_ViewNames;
         NorvesLib::Core::Container::String m_OutputDirectory;
-        uint64_t m_SettledRenderedFrames = 0;
         uint64_t m_ViewSettleRenderedFrames = kDefaultViewSettleRenderedFrames;
+        CaptureSettle m_Settle;
         Game::Scenes::SceneViewSwitch* m_pViewSwitch = nullptr;
         bool m_bCaptureHdr = false;
         bool m_bCaptureAov = false;
+        NorvesLib::Core::Rendering::AovExportOptions m_AovExport;
         bool m_bCaptureAtmosphere = false;
         bool m_bCaptureClouds = false;
         bool m_bCaptureCloudOpacity = false;
 
         Phase m_Phase = Phase::Settling;
         size_t m_ViewIndex = 0;
-        bool m_bObservedPendingAssets = false;
-        bool m_bBaselineLatched = false;
-        uint64_t m_BaselineRenderedFrame = 0;
-        /// この描画フレーム数に届くまでは読み込み中として扱う（視点を置き直した後の待ち）
-        uint64_t m_SettleUntilRenderedFrame = 0;
         /// 撮影の要求・視点の切り替えの依頼を出したときの描画フレーム数（待ちの上限を数える）
         uint64_t m_WaitStartRenderedFrame = 0;
     };

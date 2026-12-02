@@ -1,13 +1,17 @@
 ﻿// 高さフォグと空気遠近の評価（volumetrics.frag の合成と、撮影の大気の書き出し volumetrics_probe.frag が同じ式を使うための共通の include）。
 // 記述子の束縛（0〜3）と定数（VolumetricsParams）もここで宣言する。値は VolumetricsPass が詰める。
 // 束縛 4（空の透過率 LUT）は記述子の形に残っているが、空気遠近は高度ごとの表（定数）で積むので読まない。
+// 局所霧は透過率と散乱光を別に求め、既存の結果の手前に重ねる。
 
 #ifndef VOLUMETRICS_COMMON_GLSL
 #define VOLUMETRICS_COMMON_GLSL
+#include "Common/HeightFog.glsl"
+#include "Common/CloudShadowMaskSample.glsl"
 
 layout(set = 0, binding = 0) uniform sampler2D sceneDepthTexture;
 layout(set = 0, binding = 1) uniform sampler2D skyAtmosphereRadiance;
 layout(set = 0, binding = 3) uniform sampler2DArray cascadedShadowMap;
+layout(set = 0, binding = 10) uniform sampler2D cloudShadowMask;
 
 #ifdef VOLUMETRICS_USE_VSM
 // 大気の書き出しは CSM のまま。VSM の資源は画面へ霧を重ねるときだけ束縛する。
@@ -33,9 +37,14 @@ layout(std430, set = 0, binding = 8) readonly buffer VsmPoolBuffer
 #include "Common/VirtualShadowMap.glsl"
 #endif
 
-// 空気遠近の高度ごとの表の段の数（SkyAerialProfileSize）と、霧と空気遠近を一緒に積む視線の歩数
+// 空気遠近の高度ごとの表の段数と、霧・空気遠近・参照の視線の歩数
 const uint kAerialProfileSize = 128u;
 const int kAtmosphereSteps = 32;
+const int kFogOnlySteps = 24;
+const int kLocalFogSteps = 16;
+const int kAtmosphereFarSteps = 8;
+const int kReferenceSteps = 256;
+const float kMinimumExponentialStepRatio = 1.0001;
 
 layout(std140, set = 0, binding = 2) uniform VolumetricsParams
 {
@@ -57,6 +66,14 @@ layout(std140, set = 0, binding = 2) uniform VolumetricsParams
     // 高度ごとの表: [i] = 太陽の照度 × 透過率(lux), [kAerialProfileSize + i] = 太陽の照度 × 多重散乱の表 Ψ_ms(cd/m²)
     vec4 aerialProfile[2u * kAerialProfileSize];
     vec4 fogRange; // x=霧の距離の上限(m、0 で視線全体), y=周りの光の倍率, zw=未使用
+    vec4 fogTintAndSkyBlend;    // rgb=霧の色味, w=空への寄せ（0..1）
+    vec4 fogReferenceElevation; // x=基準の仰角の正弦, y=余弦, zw=未使用
+    vec4 fogSteps;  // x=歩の配置（0=等間隔、1=指数）, y=指数の比, z=影つきの散乱を歩で積む距離の上限(m、0で上限なし), w=参照の256歩なら1
+    vec4 fogJitter; // x=画素ごとのずらしが有効なら1, y=TAAが掛かるフレームで時間方向のずらしが有効なら1, z=フレーム番号を64で割った余り, w=未使用
+    vec4 cloudShadowCenterAndExtent; // x=中心X(m), y=中心Z(m), z=一辺(m), w=有効なら1
+    vec4 cloudShadowSunAndBottom; // xyz=太陽への向き, w=雲の底の高度(m)
+    vec4 cloudShadowOutside; // x=マスクの外の透過率, yzw=未使用
+    LocalFogParams localFog; // 局所霧（C++ の GPULocalFogParams）
 } params;
 
 bool IsFiniteFloat(float value)
@@ -64,71 +81,98 @@ bool IsFiniteFloat(float value)
     return !isnan(value) && !isinf(value);
 }
 
+struct FogStep
+{
+    float Start;
+    float Length;
+};
+
+// 視線の区間を分け、指数配置では手前から隣の歩の長さを比率に従って伸ばす。
+FogStep PlaceFogStep(int stepIndex, int stepCount, float span, bool bExponential, float ratio)
+{
+    FogStep step;
+    if (!bExponential || !IsFiniteFloat(ratio) || ratio < kMinimumExponentialStepRatio || stepCount <= 1)
+    {
+        step.Length = span / float(stepCount);
+        step.Start = float(stepIndex) * step.Length;
+        return step;
+    }
+    float denominator = pow(ratio, float(stepCount)) - 1.0;
+    float growth = pow(ratio, float(stepIndex));
+    step.Start = span * (growth - 1.0) / denominator;
+    step.Length = span * growth * (ratio - 1.0) / denominator;
+    return step;
+}
+
+// 距離の上限より奥がある場合、手前は選んだ配置、奥は等間隔で分ける。
+FogStep PlaceAtmosphereMarchStep(int stepIndex, int stepCount, float rayDistance,
+                                bool bExponential, float ratio, float cutoff)
+{
+    if (cutoff > 0.0 && rayDistance > cutoff && stepCount > kAtmosphereFarSteps)
+    {
+        int nearCount = stepCount - kAtmosphereFarSteps;
+        if (stepIndex < nearCount)
+        {
+            return PlaceFogStep(stepIndex, nearCount, cutoff, bExponential, ratio);
+        }
+        FogStep farStep = PlaceFogStep(stepIndex - nearCount, kAtmosphereFarSteps,
+                                       rayDistance - cutoff, false, 1.0);
+        farStep.Start += cutoff;
+        return farStep;
+    }
+    return PlaceFogStep(stepIndex, stepCount, rayDistance, bExponential, ratio);
+}
+
+// 原点からの等間隔では、標本距離を従来と同じ演算順で求める。
+float FogSampleDistance(FogStep step, int stepIndex, float sampleOffset, bool bUniformFromOrigin)
+{
+    if (bUniformFromOrigin)
+    {
+        return (float(stepIndex) + sampleOffset) * step.Length;
+    }
+    return step.Start + sampleOffset * step.Length;
+}
+
+// 整数の画素座標から画素ごとに固定されたノイズを求める（Jimenez 2014）。
+float InterleavedGradientNoise(vec2 p)
+{
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+// 参照と大気の書き出しは中点を使い、必要に応じて画素と時間で標本をずらす。
+float FogStepOffset(vec2 pixelPosition, bool bJitterFog, bool bLegacyPixelJitter)
+{
+    if (params.fogSteps.w > 0.5 || !bJitterFog)
+    {
+        return 0.5;
+    }
+    if (params.fogJitter.x > 0.5)
+    {
+        vec2 p = floor(pixelPosition);
+        if (params.fogJitter.y > 0.5)
+        {
+            p += vec2(5.588238 * params.fogJitter.z);
+        }
+        return InterleavedGradientNoise(p);
+    }
+    if (bLegacyPixelJitter)
+    {
+        return InterleavedGradientNoise(floor(pixelPosition));
+    }
+    return 0.5;
+}
+
 vec2 EquirectangularUV(vec3 direction)
 {
-    vec2 uv = vec2(atan(direction.z, direction.x),
-                   asin(clamp(-direction.y, -1.0, 1.0)));
-    uv *= vec2(0.15915494, 0.31830989);
-    uv += 0.5;
-    return uv;
+    return HeightFogEquirectUV(direction);
 }
 
 float ComputeAnalyticTransmittance(float originHeight,
                                    float rayDirectionY,
                                    float rayDistance)
 {
-    float density = max(params.fogParameters.x, 0.0);
-    float baseHeight = params.fogParameters.y;
-    float falloff = max(params.fogParameters.z, 0.0);
-    if (density <= 0.0 || rayDistance <= 0.0 ||
-        !IsFiniteFloat(originHeight) || !IsFiniteFloat(rayDirectionY) ||
-        !IsFiniteFloat(rayDistance))
-    {
-        return 1.0;
-    }
-
-    float originExponent = -falloff * (originHeight - baseHeight);
-    float verticalRate = falloff * clamp(rayDirectionY, -1.0, 1.0);
-    float exponentChange = verticalRate * rayDistance;
-    float logIntegral;
-    if (abs(verticalRate) < 1.0e-8 || abs(exponentChange) < 1.0e-4)
-    {
-        logIntegral = log(rayDistance);
-    }
-    else
-    {
-        float logNumerator;
-        if (exponentChange > 80.0)
-        {
-            logNumerator = 0.0;
-        }
-        else if (exponentChange > 0.0)
-        {
-            logNumerator = log(max(1.0 - exp(-exponentChange), 1.0e-35));
-        }
-        else if (exponentChange < -80.0)
-        {
-            logNumerator = -exponentChange;
-        }
-        else
-        {
-            logNumerator = log(max(exp(-exponentChange) - 1.0, 1.0e-35));
-        }
-        logIntegral = logNumerator - log(abs(verticalRate));
-    }
-
-    float logOpticalDepth = log(density) + originExponent + logIntegral;
-    if (!IsFiniteFloat(logOpticalDepth))
-    {
-        return logOpticalDepth > 0.0 ? exp(-80.0) : 1.0;
-    }
-    if (logOpticalDepth >= log(80.0))
-    {
-        return exp(-80.0);
-    }
-
-    float opticalDepth = clamp(exp(logOpticalDepth), 0.0, 80.0);
-    return exp(-opticalDepth);
+    return HeightFogTransmittance(params.fogParameters.x, params.fogParameters.y,
+                                  params.fogParameters.z, originHeight, rayDirectionY, rayDistance);
 }
 
 float GetCascadeSplitDistance(uint splitIndex)
@@ -170,7 +214,7 @@ float SampleVolumetricShadowCascade(vec3 worldPosition, uint cascadeIndex)
     return receiverDepth - 0.005 > storedDepth ? 0.0 : 1.0;
 }
 
-float CalculateVolumetricShadowVisibility(vec3 worldPosition)
+float CalculateVolumetricShadowMapVisibility(vec3 worldPosition)
 {
     if (params.cameraForwardAndScatteringEnabled.w <= 0.5 ||
         params.directionalLightRadianceAndEnabled.w <= 0.5)
@@ -243,6 +287,19 @@ float CalculateVolumetricShadowVisibility(vec3 worldPosition)
     return visibility;
 }
 
+float CalculateVolumetricShadowVisibility(vec3 worldPosition)
+{
+    float visibility = CalculateVolumetricShadowMapVisibility(worldPosition);
+    if (params.cloudShadowCenterAndExtent.w > 0.5)
+    {
+        return visibility * CloudShadowMaskLookup(cloudShadowMask, worldPosition,
+                                                   params.cloudShadowCenterAndExtent,
+                                                   params.cloudShadowSunAndBottom,
+                                                   params.cloudShadowOutside.x);
+    }
+    return visibility;
+}
+
 vec3 IntegrateDirectionalSingleScattering(vec3 rayDirection, float rayDistance, float sampleOffset)
 {
     if (params.cameraForwardAndScatteringEnabled.w <= 0.5 ||
@@ -263,12 +320,19 @@ vec3 IntegrateDirectionalSingleScattering(vec3 rayDirection, float rayDistance, 
                                        1.0e-4);
     const float phase = (1.0 - anisotropy * anisotropy) /
                         (12.5663706 * pow(phaseDenominator, 1.5));
-    const float stepLength = rayDistance / 24.0;
+    bool bReference = params.fogSteps.w > 0.5;
+    int stepCount = bReference ? kReferenceSteps : kFogOnlySteps;
+    float span = !bReference && params.fogSteps.z > 0.0 ? min(rayDistance, params.fogSteps.z) : rayDistance;
+    bool bExponential = !bReference && params.fogSteps.x > 0.5;
+    float ratio = bReference ? 1.0 : params.fogSteps.y;
+    bool bUniformFromOrigin = !bExponential || !IsFiniteFloat(ratio) ||
+                              ratio < kMinimumExponentialStepRatio || stepCount <= 1;
     vec3 scatteringRadiance = vec3(0.0);
 
-    for (int stepIndex = 0; stepIndex < 24; ++stepIndex)
+    for (int stepIndex = 0; stepIndex < stepCount; ++stepIndex)
     {
-        float sampleDistance = (float(stepIndex) + sampleOffset) * stepLength;
+        FogStep step = PlaceFogStep(stepIndex, stepCount, span, bExponential, ratio);
+        float sampleDistance = FogSampleDistance(step, stepIndex, sampleOffset, bUniformFromOrigin);
         vec3 samplePosition = params.cameraPositionAndPreExposure.xyz +
                               rayDirection * sampleDistance;
         float densityExponent = -params.fogParameters.z *
@@ -286,7 +350,28 @@ vec3 IntegrateDirectionalSingleScattering(vec3 rayDirection, float rayDistance, 
         {
             scatteringRadiance += params.directionalLightRadianceAndEnabled.rgb *
                                   (phase * localDensity * viewTransmittance *
-                                   shadowVisibility * stepLength);
+                                   shadowVisibility * step.Length);
+        }
+    }
+    if (span < rayDistance)
+    {
+        // 上限より奥は影を引かず、解析した透過率の差で散乱を足す。
+        float nearTransmittance = ComputeAnalyticTransmittance(
+            params.cameraPositionAndPreExposure.y, rayDirection.y, span);
+        float farTransmittance = ComputeAnalyticTransmittance(
+            params.cameraPositionAndPreExposure.y, rayDirection.y, rayDistance);
+        if (IsFiniteFloat(nearTransmittance) && IsFiniteFloat(farTransmittance))
+        {
+            vec3 farRadiance = params.directionalLightRadianceAndEnabled.rgb *
+                               (phase * max(nearTransmittance - farTransmittance, 0.0));
+            if (params.cloudShadowCenterAndExtent.w > 0.5)
+            {
+                farRadiance *= params.cloudShadowOutside.x;
+            }
+            if (IsFiniteFloat(farRadiance.x) && IsFiniteFloat(farRadiance.y) && IsFiniteFloat(farRadiance.z))
+            {
+                scatteringRadiance += farRadiance;
+            }
         }
     }
     return scatteringRadiance;
@@ -313,16 +398,143 @@ float HenyeyGreensteinPhase(float cosine, float anisotropy)
     return (1.0 - anisotropy * anisotropy) / (12.5663706 * pow(denominator, 1.5));
 }
 
-// 1 本の視線（カメラから rayDirection の向きに rayDistance m）の高さフォグと空気遠近（どれも事前露出の前の値）
+// 局所霧の透過率は解析し、交差する楕円体の範囲だけを進んで周りの光と影つきの太陽を積む。
+void IntegrateLocalFog(vec3 rayDirection, float rayDistance, float sampleOffset,
+                       out float transmittance, out vec3 radiance)
+{
+    transmittance = 1.0;
+    radiance = vec3(0.0);
+    int count = LocalFogCount(params.localFog);
+    if (count == 0)
+    {
+        return;
+    }
+
+    vec3 camera = params.cameraPositionAndPreExposure.xyz;
+    transmittance = exp(-min(LocalFogOpticalDepth(params.localFog, camera, rayDirection,
+                                                0.0, rayDistance), 80.0));
+
+    // 視線の区間に交わる体積だけから、歩で進む範囲を求める。
+    float rangeStart = rayDistance;
+    float rangeEnd = 0.0;
+    for (int volumeIndex = 0; volumeIndex < count; ++volumeIndex)
+    {
+        vec2 volumeRange = LocalFogVolumeRange(params.localFog.volumes[volumeIndex],
+                                               camera, rayDirection);
+        float start = max(volumeRange.x, 0.0);
+        float end = min(volumeRange.y, rayDistance);
+        if (volumeRange.x <= volumeRange.y && start < end)
+        {
+            rangeStart = min(rangeStart, start);
+            rangeEnd = max(rangeEnd, end);
+        }
+    }
+    if (rangeStart >= rangeEnd)
+    {
+        return;
+    }
+
+    bool bAerialEnabled = params.aerialPerspective.x > 0.5;
+    vec3 fallbackAmbient = vec3(0.0);
+    if (!bAerialEnabled)
+    {
+        fallbackAmbient = HeightFogRadiance(skyAtmosphereRadiance, params.fogParameters.w > 0.5,
+                                            params.fallbackFogColor.rgb, rayDirection,
+                                            vec4(1.0, 1.0, 1.0, params.fogTintAndSkyBlend.w),
+                                            params.fogReferenceElevation) * params.fogRange.y;
+    }
+
+    bool bDirectionalEnabled = params.cameraForwardAndScatteringEnabled.w > 0.5 &&
+                               params.directionalLightRadianceAndEnabled.w > 0.5;
+    vec3 directionalRadiance = vec3(0.0);
+    if (bDirectionalEnabled)
+    {
+        float cosine = clamp(dot(params.directionalLightDirectionAndAnisotropy.xyz, -rayDirection),
+                             -1.0, 1.0);
+        float anisotropy = clamp(params.directionalLightDirectionAndAnisotropy.w, -0.95, 0.95);
+        directionalRadiance = params.directionalLightRadianceAndEnabled.rgb *
+                              HenyeyGreensteinPhase(cosine, anisotropy);
+    }
+
+    float fogDistance = params.fogRange.x > 0.0 ? min(rayDistance, params.fogRange.x) : rayDistance;
+    float opticalDepth = LocalFogOpticalDepth(params.localFog, camera, rayDirection, 0.0, rangeStart);
+    float stepLength = (rangeEnd - rangeStart) / float(kLocalFogSteps);
+    float planetRadius = params.aerialScattering.z;
+    float originHeight = camera.y + params.mieExtinctionAndScaleHeight.z;
+    for (int stepIndex = 0; stepIndex < kLocalFogSteps; ++stepIndex)
+    {
+        float ta = rangeStart + float(stepIndex) * stepLength;
+        float tb = stepIndex == kLocalFogSteps - 1
+            ? rangeEnd : rangeStart + float(stepIndex + 1) * stepLength;
+        float sampleDistance = ta + sampleOffset * (tb - ta);
+        vec3 samplePosition = camera + rayDirection * sampleDistance;
+        float stepDepth = 0.0;
+        vec3 weightedColor = vec3(0.0);
+        for (int volumeIndex = 0; volumeIndex < count; ++volumeIndex)
+        {
+            LocalFogVolume volume = params.localFog.volumes[volumeIndex];
+            float volumeDepth = LocalFogVolumeOpticalDepth(volume, camera, rayDirection, ta, tb);
+            if (volumeDepth > 0.0)
+            {
+                stepDepth += volumeDepth;
+                weightedColor += volumeDepth * volume.colorAndReserved.rgb *
+                                 LocalFogNoiseFactor(params.localFog, volume, samplePosition);
+            }
+        }
+        if (stepDepth <= 0.0)
+        {
+            continue;
+        }
+
+        vec3 ambient = fallbackAmbient;
+        if (bAerialEnabled)
+        {
+            vec3 fromCenter = vec3(rayDirection.x * sampleDistance,
+                                   planetRadius + originHeight + rayDirection.y * sampleDistance,
+                                   rayDirection.z * sampleDistance);
+            float altitude = length(fromCenter) - planetRadius;
+            if (!IsFiniteFloat(altitude))
+            {
+                opticalDepth += stepDepth;
+                continue;
+            }
+            ambient = SampleAerialProfile(1u, altitude) * params.fogRange.y;
+        }
+
+        vec3 sun = vec3(0.0);
+        if (bDirectionalEnabled)
+        {
+            float shadowVisibility = CalculateVolumetricShadowVisibility(samplePosition);
+            if (IsFiniteFloat(shadowVisibility) && shadowVisibility > 0.0)
+            {
+                sun = directionalRadiance * shadowVisibility;
+            }
+        }
+        float heightTransmittance = ComputeAnalyticTransmittance(camera.y, rayDirection.y,
+                                                                 min(sampleDistance, fogDistance));
+        vec3 stepRadiance = exp(-opticalDepth) * heightTransmittance *
+                            (1.0 - exp(-stepDepth)) * (weightedColor / stepDepth) * (ambient + sun);
+        vec3 accumulatedRadiance = radiance + stepRadiance;
+        if (LocalFogIsFinite(accumulatedRadiance))
+        {
+            radiance = accumulatedRadiance;
+        }
+        opticalDepth += stepDepth;
+    }
+}
+
+// 1 本の視線（カメラから rayDirection の向きに rayDistance m）の高さフォグ・空気遠近・局所霧（どれも事前露出の前の値）
 struct VolumetricsRayResult
 {
     // 高さフォグの透過率と不透明度（1 - 透過率）
     float FogTransmittance;
     float FogOpacity;
-    // 高さフォグの周りの光の色（空の放射輝度 LUT の視線の向きの値か、LUT が無いときの既定の色。負は 0）
+    // 高さフォグの周りの光の色。空の放射輝度 LUT では視線の向きと基準の仰角の値を空への寄せで混ぜ、
+    // LUT が無いときは既定の色を使う。どちらも色味を掛け、負は 0
     vec3 FogRadiance;
     // 高さフォグの周りの光。空気遠近が有効なら、各点の空の多重散乱の表 Ψ_ms（高度ごとの表）× 霧の散乱係数 × 透過率を
-    // 視線で積んだ値。無効なら FogRadiance × 不透明度。どちらも周りの光の倍率を掛ける
+    // 視線で積んだ値に色味を掛ける。無効なら空への寄せと色味を反映した FogRadiance × 不透明度。
+    // 空への寄せは LUT の経路だけで混ぜ、どちらも周りの光の倍率を掛ける
     vec3 FogAmbient;
     // 高さフォグの太陽の単一散乱（影つき）。不透明度が 0 のときは数えない
     vec3 FogDirectional;
@@ -331,6 +543,9 @@ struct VolumetricsRayResult
     vec3 AerialScattering;
     vec3 AerialSingle;
     vec3 AerialMultiple;
+    // 局所霧だけの透過率と散乱光
+    float LocalFogTransmittance;
+    vec3 LocalFogRadiance;
 };
 
 // 空気遠近が有効なとき: 霧と空の媒質（Rayleigh・Mie）を 1 本の視線で一緒に進め、各点の散乱光をその点までの両方の透過率で減らして
@@ -338,8 +553,9 @@ struct VolumetricsRayResult
 // 掛け始める距離より手前は数えない。各点の空の散乱の源は空の LUT と同じ大気の値で、太陽の単一散乱（Rayleigh と Mie の位相 ×
 // 高度ごとの表の太陽の照度 × 透過率）と多重散乱（散乱係数 × 表の Ψ_ms）。霧は太陽の単一散乱（影つき）と周りの光を散乱する。
 // 霧の周りの光は空の媒質と同じ多重散乱の表 Ψ_ms（等方の近似）で数える。視線の向きの空の輝度を使うと、その輝度が視線の奥の
-// 太陽の散乱まで含むので、霧の点の周りの光を多く数える（正解 B の 1.3〜1.6 倍）。中点則で kAtmosphereSteps 歩
-void MarchFogAndAerial(vec3 rayDirection, float rayDistance, float fogDistance,
+// 太陽の散乱まで含むので、霧の点の周りの光を多く数える（正解 B の 1.3〜1.6 倍）。歩は等間隔または指数に配置し、上限より奥は等間隔に分ける。
+// 標本は画素と時間でずらせる。参照の 256 歩と大気の書き出しは中点を使う。
+void MarchFogAndAerial(vec3 rayDirection, float rayDistance, float fogDistance, float sampleOffset,
                        inout VolumetricsRayResult result)
 {
     float startDistance = max(params.aerialPerspective.z, 0.0);
@@ -358,16 +574,27 @@ void MarchFogAndAerial(vec3 rayDirection, float rayDistance, float fogDistance,
     float fogPhase = HenyeyGreensteinPhase(
         clamp(dot(params.directionalLightDirectionAndAnisotropy.xyz, -rayDirection), -1.0, 1.0), fogAnisotropy);
 
-    float stepLength = rayDistance / float(kAtmosphereSteps);
+    bool bReference = params.fogSteps.w > 0.5;
+    int stepCount = bReference ? kReferenceSteps : kAtmosphereSteps;
+    bool bExponential = !bReference && params.fogSteps.x > 0.5;
+    float ratio = bReference ? 1.0 : params.fogSteps.y;
+    float cutoff = bReference ? 0.0 : params.fogSteps.z;
+    bool bSplitAtCutoff = cutoff > 0.0 && rayDistance > cutoff && stepCount > kAtmosphereFarSteps;
+    int nearCount = bSplitAtCutoff ? stepCount - kAtmosphereFarSteps : stepCount;
+    bool bUniformNear = !bExponential || !IsFiniteFloat(ratio) ||
+                        ratio < kMinimumExponentialStepRatio || nearCount <= 1;
     vec3 airDepth = vec3(0.0);
     float fogDepth = 0.0;
     vec3 single = vec3(0.0);
     vec3 multiple = vec3(0.0);
     vec3 fogAmbient = vec3(0.0);
     vec3 fogDirectional = vec3(0.0);
-    for (int stepIndex = 0; stepIndex < kAtmosphereSteps; ++stepIndex)
+    for (int stepIndex = 0; stepIndex < stepCount; ++stepIndex)
     {
-        float sampleDistance = (float(stepIndex) + 0.5) * stepLength;
+        FogStep step = PlaceAtmosphereMarchStep(stepIndex, stepCount, rayDistance, bExponential, ratio, cutoff);
+        bool bUniformFromOrigin = bUniformNear && (!bSplitAtCutoff || stepIndex < nearCount);
+        float sampleDistance = FogSampleDistance(step, stepIndex, sampleOffset, bUniformFromOrigin);
+        float stepLength = step.Length;
         vec3 fromCenter = vec3(rayDirection.x * sampleDistance,
                                planetRadius + originHeight + rayDirection.y * sampleDistance,
                                rayDirection.z * sampleDistance);
@@ -388,8 +615,9 @@ void MarchFogAndAerial(vec3 rayDirection, float rayDistance, float fogDistance,
 
         vec3 stepAirDepth = airExtinction * stepLength;
         float stepFogDepth = fogScattering * stepLength;
-        // その歩の中点までの透過率（空の媒質と霧の両方）
-        vec3 transmittance = exp(-(airDepth + 0.5 * stepAirDepth) - vec3(fogDepth + 0.5 * stepFogDepth));
+        // その歩の標本までの透過率（空の媒質と霧の両方）
+        vec3 transmittance = exp(-(airDepth + sampleOffset * stepAirDepth) -
+                                 vec3(fogDepth + sampleOffset * stepFogDepth));
         vec3 sunIlluminance = SampleAerialProfile(0u, altitude);
         vec3 multipleScattering = SampleAerialProfile(1u, altitude);
         single += transmittance * (rayleighScattering * rayleighPhase + vec3(mieScattering * miePhase)) *
@@ -419,7 +647,7 @@ void MarchFogAndAerial(vec3 rayDirection, float rayDistance, float fogDistance,
     result.AerialScattering = result.AerialSingle + result.AerialMultiple;
     if (result.FogOpacity > 0.0)
     {
-        result.FogAmbient = fogAmbient * params.fogRange.y;
+        result.FogAmbient = fogAmbient * (params.fogRange.y * params.fogTintAndSkyBlend.rgb);
         result.FogDirectional = fogDirectional;
     }
 }
@@ -441,31 +669,31 @@ VolumetricsRayResult EvaluateVolumetricsRay(vec3 rayDirection, float rayDistance
     result.AerialScattering = vec3(0.0);
     result.AerialSingle = vec3(0.0);
     result.AerialMultiple = vec3(0.0);
+    result.LocalFogTransmittance = 1.0;
+    result.LocalFogRadiance = vec3(0.0);
     if (result.FogOpacity > 0.0)
     {
-        vec3 fogRadiance = params.fallbackFogColor.rgb;
-        if (params.fogParameters.w > 0.5)
-        {
-            fogRadiance = texture(skyAtmosphereRadiance,
-                                  EquirectangularUV(rayDirection)).rgb;
-        }
-        result.FogRadiance = max(fogRadiance, vec3(0.0));
+        result.FogRadiance = HeightFogRadiance(skyAtmosphereRadiance, params.fogParameters.w > 0.5,
+                                                params.fallbackFogColor.rgb, rayDirection,
+                                                params.fogTintAndSkyBlend, params.fogReferenceElevation);
     }
     if (params.aerialPerspective.x > 0.5 && rayDistance > 0.0)
     {
-        MarchFogAndAerial(rayDirection, rayDistance, fogDistance, result);
+        MarchFogAndAerial(rayDirection, rayDistance, fogDistance,
+                          FogStepOffset(pixelPosition, bJitterFog, false), result);
     }
     else if (result.FogOpacity > 0.0)
     {
-        // 霧だけ: 周りの光は不透明度を掛け、太陽の単一散乱は霧の透過率だけで減らして積む
+        // 霧だけ: 周りの光には不透明度を掛け、太陽の散乱は選んだ配置とずらしで積む。
+        // 距離の上限より奥は、影を引かずに解析した透過率の差を使う。
         result.FogAmbient = result.FogRadiance * result.FogOpacity * params.fogRange.y;
-        float sampleOffset = 0.5;
-        if (bJitterFog && params.fogRange.x > 0.0)
-        {
-            // 画素ごとに固定した Interleaved Gradient Noise で歩の位置をずらす。
-            sampleOffset = fract(52.9829189 * fract(dot(floor(pixelPosition), vec2(0.06711056, 0.00583715))));
-        }
+        float sampleOffset = FogStepOffset(pixelPosition, bJitterFog, params.fogRange.x > 0.0);
         result.FogDirectional = IntegrateDirectionalSingleScattering(rayDirection, fogDistance, sampleOffset);
+    }
+    if (LocalFogCount(params.localFog) > 0)
+    {
+        IntegrateLocalFog(rayDirection, rayDistance, FogStepOffset(pixelPosition, bJitterFog, true),
+                          result.LocalFogTransmittance, result.LocalFogRadiance);
     }
     return result;
 }

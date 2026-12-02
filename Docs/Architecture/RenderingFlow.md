@@ -58,6 +58,47 @@ GameThread から RenderThread へ渡るのは `FramePacket` に複製された 
 - `DebugViewMode != Normal` のときは postprocess bypass を有効化し、SSR / Bloom / ToneMapping / FXAA は local GPU params で無効化する。RenderGraph の named resource / export contract は通常経路と同じまま維持する。
 - シェーダーは CMake copy ではなく、`NORVES_SHADER_DIR=${CMAKE_SOURCE_DIR}/Assets/Shaders` を使って `ShaderManager` が実行時コンパイルする。
 
+## 名前つきテクスチャのデバッグ表示（DebugOverlay）
+
+機能ごとに `DebugViewMode`（`RenderTypes.h`）の enum や `lighting.frag` の同じ番号の定数を増やさず、RenderGraph に名前で公開されたテクスチャを 1 枚選んで、最後の出力の前に全画面で見る汎用の表示。`DebugViewMode` の enum は増やさない。
+
+### 名前の約束
+
+- 表示したい量（風・濡れ・草の状態・シェルの数・雨の遮蔽など）は、各機能のパスがその名前で RenderGraph にテクスチャを公開する（`RenderGraphBuilder::PublishTexture`、または名前つきの `WriteTexture`）だけで表示できる。表示の側（パス・シェーダー・ImGui）は直さない。
+- 名前は `<機能>.<中身>` の形にし、定数は `RenderGraphResourceNames.h` に置く（既存の例: `GBuffer.Velocity`・`GBuffer.Normal`・`Lighting.SpecularReflectance`）。これからの例: `Wind.Field`・`Wetness.Mask`・`Grass.State`・`Shell.Count`・`Rain.Occlusion`。
+- 1 チャンネルの量は r に、2 成分のベクトルは xy に入れておくと、`heat`・`vector` の形でそのまま見られる。
+- 表示できるのは、浮動小数で標本にできる 2D のテクスチャ（UNORM・FLOAT・深度）と符号なし整数の 2D のテクスチャ（`R32_UINT` など）。符号なし整数は `debug_overlay_uint.frag` が `usampler2D` で読み、単精度に変換して同じ方法で色にする。2^24 を超える値には丸めが入る。ステンシル付きの深度・キューブ・3D・配列・シェーダーから読めない用途のテクスチャは描かない。
+- 選べるのは `DebugOverlayPass` より前に宣言されたパスが公開した名前だけ（遅延描画では Upscale まで、パストレースでは ToneMapping まで）。
+- パストレースの後段の束では、オーバーレイが最後のパスとして `PresentationColor` を作る。
+  この束の後ろに `PresentationColor` を公開するパス（`UpscalePass` など）を足すときは、オーバーレイをそのパスの後ろへ移す。現時点でこの構成は使っておらず、その場合の表示と候補は保証しない。
+
+### 選び方
+
+- `--imgui` で起動し、Engine Statistics の「デバッグ表示」の欄を開く。コンボの候補は、同じフレームの全ビューで `DebugOverlayPass` より前に宣言されたパスが公開したテクスチャの名前。重複を除いて名前順に並べ、次に名前を収集したフレームで公開するため、収集が続く間は 1 フレーム遅れて出る。RenderThread は欄を開いている間だけ名前を集める。対象は後段の束にオーバーレイがあるビュー。形と範囲もそこで変えられる。
+  - 選択中は `DebugOverlayPass::Declare` の冒頭で写した名前を使う。パストレースの経路でオーバーレイ自身が作って公開する `PresentationColor` や、後続パスが公開する名前は候補に入らない。
+  - 選ばないフレームはパスを登録しない。統計が有効な構成では、グラフが名前ごとに初めて公開したパスの番号を記録し、SceneView は差し込み位置より前に公開された名前だけを使う（差し込み位置は、グラフのパス数から後段の束でオーバーレイより後ろの有効なパスと表示用パスの数を引いて求める）。選択の有無で同じ候補になり、オーバーレイより後ろのパスが初めて公開する名前は候補から外れる。
+- 起動引数は `--debug-overlay=<名前>[:rgb|heat|vector][:最小,最大]`。形と範囲を省くと `rgb`・`0,1`。形だけを省くときは `<名前>:最小,最大` と書く（形は `rgb`）。名前は完全一致のほか、`.` を除いて同じなら合う（`GBufferVelocity` は `GBuffer.Velocity`）。空の名前・空白を含む名前・知らない形・不正な範囲（カンマ 1 つで区切った有限の小数で、最小 < 最大）は無視する。受け付けたときは `DEBUG_OVERLAY_OPTION`、不正なときは `DEBUG_OVERLAY_OPTION_INVALID` をログに出す。指定例は `--debug-overlay=GBufferVelocity:0,0.01`、`--debug-overlay=GBufferVelocity:vector:0,0.01`、`--debug-overlay=GBuffer.Depth:heat:0,1`。
+- 起動引数の解析は純関数 `ParseDebugOverlaySpec`（`Rendering/DebugOverlay.h`）。
+
+### 形と範囲
+
+`t(x) = clamp((x − 最小) / (最大 − 最小), 0, 1)` とする。差（最大 − 最小）が単精度で無限大にあふれるときだけ、値と範囲の両端を 0.5 倍してから差を取る。たとえば `heat:-3e38,3e38` で入力が 0 のとき、`t(0)` は 0.5 になる。範囲の幅が非正規化数になる場合の結果は、GPU による非正規化数の扱いの違いに依存する。
+
+- `rgb`: `(t(r), t(g), t(b))` をそのまま表示用の線形の色として出す。
+- `heat`: `t(r)` を Turbo のヒートマップ（0 = 濃い青 → 0.5 = 緑 → 1 = 暗い赤）の色にする。
+- `vector`: `xy` の向きを色相、長さの `t` を明度にする（長さ 0 は黒）。
+- 形が使う成分に NaN・±Inf がある画素はマゼンタにする。
+
+### 置き場所と登録しない条件
+
+- `SceneView` の後段の束で、遅延描画では `UpscalePass` の後・`DebugDrawPass` の前、パストレースでは `ToneMappingPass` の後に置く。最終解像度の `PresentationColor`（表示用の線形の色。この後に表示の OETF が掛かる）へ全画面で描く。選んだ資源が `PresentationColor` と同じとき（拡大なしで `ToneMappedColor`・`PresentationColor` を選んだとき）か、`PresentationColor` が未公開のときは、元の資源を読むように宣言してから新しい `PresentationColor` を作って公開し、そこへ描く。解像度が違うテクスチャは、画面の UV で最も近い texel を読んで全画面に伸ばす。
+- 統計が有効な構成（`NORVES_ENABLE_STATS`。Debug・RelWithDebInfo）だけに存在し、Release には入らない。
+- 選ばないフレームはパスを無効のままにし、`View::Render` がグラフに登録しない（描画の結果も GPU の時間も選ばないときと同じ）。シェーダー・パイプラインも初めて選ばれたフレームに作る。
+- 選択は GameThread の `RenderingCoordinator::SetDebugOverlaySelection` → `FramePacket::DebugOverlay` → `ViewRenderContext::DebugOverlay` → `SceneView` と値の写しで渡す。名前の一覧は RenderThread が排他つきの板（`DebugOverlayTextureNameBoard`）に書き、GameThread が写す。描けない理由の報告は `ViewRenderContext::DebugOverlayResults` を通して `RenderingCoordinator` の `DebugOverlayProblemLog` へ渡す。
+- パスは `RenderGraph::HasNamedTexture`・`ForEachNamedTexture`（読むだけ。グラフをエラーにしない）で名前を確かめてから `TryReadTexture` で読む。バッファの名前を `TryReadTexture` に渡すとフレーム全体が失敗するため。
+- 公開されていない名前（`DEBUG_OVERLAY_MISSING`）、バッファの名前（`DEBUG_OVERLAY_NOT_TEXTURE`）、標本にできない形式（`DEBUG_OVERLAY_UNSAMPLEABLE`）、初期化の失敗（`DEBUG_OVERLAY_INIT_FAILED`）、描き先が使えない場合（`DEBUG_OVERLAY_TARGET_UNAVAILABLE`）、定数または記述子セットを借りられない場合（`DEBUG_OVERLAY_FRAME_RESOURCES_UNAVAILABLE`）は、オーバーレイを描かず、パスは理由をフレームの報告として返す。ログを出すのは `RenderingCoordinator` のメンバ `DebugOverlayProblemLog`。同じフレームの全ビューの報告をまとめ、1 つも描画に回らず理由の報告があったときに、最初に受け取った理由で選択ごとに 1 回だけ警告を出す。選択が変わると再び警告できる。
+- 新しい `PresentationColor` は黒でクリアしてから描くため、標本にできない形式を選んだ場合はその描き先に黒が残る。既存の `PresentationColor` を使う場合は元の色が残る。選択を変えたときは `DEBUG_OVERLAY_SELECT` を 1 行出す。
+
 ## RenderGraph 主経路
 
 `SceneView::Render(ViewRenderContext&)` は登録済み `IViewPass` / `IRenderGraphPass` から 1 viewport 分の `RenderGraph` を組み立て、compile 後に実行する。
@@ -73,6 +114,80 @@ Deferred pipeline の production 経路は pass pointer や `SharedResourceRegis
 
 `SceneView::SetupDeferredPipeline()` では production pass pointer 接続を行わない。
 `SetGBufferPass()` / `SetInputPass()` などの setter は legacy/fallback bridge 用の互換 API として残す。
+
+### IBL（環境光）
+
+全球の平均照度 E_avg は `CreateIblResources` が IBL の組ごとに CPU で求める。
+拡散照度の資源と同じ選び方で、強度（`ambientColor.w`）を掛ける前の値を照明の UBO に載せる。
+G11 の GR54 が雲量によって IBL を GPU で混ぜるときは、E_avg も同じ重みで線形に混ぜて更新する。
+
+### スキンの転送と視錐台の絞り込み
+
+`SkinnedMeshGpuStore` の頂点バッファ（VB）とインデックスバッファ（IB）は `CPUAccessible = false` の DeviceLocal に置き、ステージングを経由して転送する。`FramePacket` のフレームリースに初めて載った資産は、RenderThread のフレームの始めに、パスの記録より前に転送する。ボーンパレットは毎フレーム書き込むため CPU から見えるメモリに置く。ログ有効時は、最初の転送で `SKINNED_MESH_MEMORY vb=<型> ib=<型>` を一度だけ出す。
+
+`AppendSkinnedDrawCommands` は姿勢に応じた局所の `AnimatedBounds` を `DrawCommand::Skinned.LocalBounds` に持たせる。`SkinnedLodSelection.h` の純関数 `MakeSkinnedViewFrustum` と `IsSkinnedDrawInView` は、主カメラの View×Projection から作った視錐台とワールド変換後の境界を照合する。判定は保守的で、面をまたぐ描画、境界がない描画、視錐台が無効な場合は残す。`RenderWorld::SetSkinnedViewCullingEnabled` は検証用の切り替えで、`SceneProxy::bSkinnedViewCulling` に写される。既定は on。
+
+可視バッファの経路では、`SkinningComputePass` は主カメラに見える描画と、影の出力を読むときは視錐台外でも影を落とす描画を変形する。VSM は主カメラの視錐台外の影も描くためである。`VisibilityRasterPass` は主カメラに見えないインスタンスを ID のラスタに記録しない。予備の `GBufferPass` も視錐台外のスキンを記録しない。両経路で記録したスキンの描画は `SkinnedGBufferRecordedDraws` に数える。
+
+### スキンの RT（BLAS と TLAS）
+
+GameThread では `RenderingCoordinator.cpp` の `RayTracingSceneSubsystem::BuildFrameSnapshot` が通常のメッシュを集めた後、`AppendRayTracingSkinnedInstances` を呼ぶ。
+フレームの借用があるときだけ、主ビューの不透明描画の範囲（`packet.OpaqueCommandRange`）を走査する。範囲内で `AppendSkinnedDrawCommands` が作った `DrawPayloadKind::Skinned` の描画から、コンポーネントのサブメッシュごとに `bSkinned = true` のインスタンスを一つ足す。
+差分同期の `packet.Scene.SkinnedMeshProxies` は全量を持たない。描画コマンドを起点に、`packet.SkinnedMeshFrameLeases` の強い参照と、ラスタと同じビット列のパレットと変換を使う。
+借用が切れた描画やパレットが空の描画は除き、`mask` は `bCastShadow` で分ける。
+`FramePacket.h` の `Skinned`（`RayTracingSkinnedInstanceSource`）には借用、パレット、ワールド変換、`ComponentId`、`SubMeshIndex`、`MeshHandle`、パレットとワールド変換のハッシュが入る。
+
+RenderThread では `BuildAccelerationStructures` が通常のメッシュの BLAS と TLAS を作る前に、`Private/Rendering` の `SkinnedRtStore` で変形を記録する。
+`SkinnedRtStore` は `SkinningComputePass.h` の `SkinningCompute` を独自に持ち、RenderGraph のパスとは別の UBO と記述子の輪を使う。
+出力はパストレーサーがヒット時に読む並びと同じ、ワールド空間の位置と法線、それに UV を収めた 1 頂点 32 バイトの形式である。
+出力のデバイスローカルバッファはコンポーネントとパケットスロットの組ごとに持ち、`VertexBuffer`、`StorageBuffer`、`BufferDeviceAddress` を指定して加速構造の入力にも使う。
+影と同じく `SkinnedMeshResources::PrepareDraw` には現在のパレットだけを渡す。フレーム内の共有は [SkinnedPaletteSharing.md](SkinnedPaletteSharing.md) に従う。
+インデックスは資産ごとに保持する。元のバッファにデバイスアドレスがあれば共有し、必要な場合はアドレス付きの複製を一度作る。
+変形の書き込み後、シェーダーの読み取りへの障壁は `SkinnedRtStore` が張り、加速構造の入力への障壁は RHI が張る。
+同じスロットの出力などを使い回すフレームでは、前の GPU 利用との間に全体の障壁を一度張る。
+
+BLAS はスロット内のサブメッシュの範囲（`IndexOffset`、`IndexCount`）ごとに RHI のコマンドとして記録し、提出の `CommitRecordedFrame` と `AbortRecordedFrame` で記録の状態を確定・取り消しする。
+出力がワールド空間にあるため、TLAS のインスタンス変換は単位行列になる。スキンの BLAS の記録に失敗したインスタンスはその回の TLAS から外し、フレームは続行する。
+スキンが一つでも残れば、入力が一致する場合も TLAS を記録する。既存の TLAS があり、インスタンスの顔ぶれ、並び、BLAS、属性が一致すれば `Update` を試みる。条件が揃わない場合や `Update` の記録に失敗した場合は `Build` を記録する。
+
+方針は `RayTracingSceneSubsystem::SetSkinnedBlasPolicy(RayTracingSkinnedBlasPolicy{bRefit, RebuildIntervalFrames})` で設定する。既定の `bRefit = false` では毎フレーム BLAS を作り直す。
+`bRefit = true` では同じ BLAS をリフィットし、`RebuildIntervalFrames`（既定 8）ごとに作り直す。間隔は同じ BLAS の使用回数で数え、切り替えの閾値は `G18-GR104-CHECK` の計測で決める。
+Debug と RelWithDebInfo に限って統計を集計し、値が変わったときだけ `RT_SKIN components=… instances=… kept=… failures=… refit=… interval=…` を一行出す。
+
+`PathTracingPass.inl` の `HashPathGeometry` は、スキンではスロットごとに替わる頂点バッファのアドレスに代えて、`ComponentId`、`SubMeshIndex`、`MeshHandle`、現在と前回のパレットのハッシュを混ぜる。
+動くスキンは通常の描画では毎フレーム累積をリセットする。累積は連番撮影の同じ `SequenceFrame` 内で行い、`ApplyPathTracingSequenceCarry` が現在と前回のパレットのハッシュを持ち越す。スキンの動きぼけは対象外である。
+
+スキンの BLAS は `AccelerationStructureDesc::preferFastBuild = true` で作り、Vulkan は容量の照会と構築の記録の両方で `ePreferFastBuild` を立てる。ほかの BLAS と TLAS には既定の `ePreferFastTrace` を使う。
+作り直しの負荷は三角形の数に比例する。巨大なシ者（GR63）は、AI で生成した高密度メッシュから張り直した低ポリゴン版（GR103）だけをこの経路に入れる前提である。
+スキンのないフレームでは変形も BLAS の記録も行わず、パイプライン作成や障壁の記録も発生しない。この経路による描画結果の変更や GPU の描画時間の増加はない。以前にスキンを処理していれば、`SkinnedRtStore` の残りのエントリを解放する。
+ラスタの通常の影（CSM と VSM）は従来からスキンを含み、RT とは別の経路で描く。
+
+### 太陽の影とカスケードの絞り込み
+
+`ShadowMapPass` は CSM の各カスケードで、MegaGeometry に加え、スキンと通常のメッシュの影を落とす描画を絞り込む。スキンの境界は `BuildSkinnedShadowCasterWorldBounds`、通常のメッシュは `MeshProxy` の境界球から求める。インスタンシングでは、同じメッシュの影を落とす proxy の境界球を包む球を使う。`SelectCascadedShadowCasterDraws` は `CascadedShadowCascadeMayContainCaster` を使い、影の地図の XY にかからないカスケードには描画を出さない。境界を求められない描画はすべての有効なカスケードに残す。ログ有効時は描画数か候補数が変わったときに `CSM_CASTER_CULL c0=<描いた>/<候補> …` を出す。
+
+`RenderWorld::SetSunShadowParameters` は `SunShadowParameters` の `MaxDistance` と `SplitLambda` を設定し、`SceneProxy::SunShadow` と `FramePacket` を経由して `ShadowMapPass` に渡す。`MaxDistance` は CSM と VSM の影の範囲、`SplitLambda` は CSM の分割に効く。`SanitizeSunShadowParameters` は非有限値と 0 以下を「設定のまま」を表す 0 にし、`SplitLambda` の上限を 1 にする。既定は 80 m と λ 0.5。旧 `SetSunShadowMaxDistance` も残り、新しい設定口へ転送する。
+
+### トーンマップとグレーディング
+
+- `CameraProxy::PostProcess.bValid == true` のとき、`ToneMappingPass` は `CameraProxy::PostProcess`（`Library/Core/Public/Rendering/PostProcessProfile.h`）の値だけでポストプロセス定数を作る。`GradingContrast`、`GradingOverride`、`LookLut` と、View のグレーディング・ビネット・グレイン設定は読まない。
+- 既定の `bValid == false` では従来の経路を通り、同じ設定で同じ色を出力する。
+- `Assets/Shaders/tonemapping.frag` の入力 `SceneColor` は、照明の段で `PreExposure` を掛けたシーンリニアの色である。トーンマップのパスでは露出を掛け直さない。`ContrastPivot` の既定値 0.18 は露出後の 18% グレー、すなわちこの入力の 0.18 を指す。
+- `gradingMode == 2` のときだけ、トーンマップ演算子の前にシーンリニアで Grade を掛ける。順序は露出バイアス → ホワイトバランス → 暗部の持ち上げ → log2 空間のコントラスト（`出力 = pivot × (c / pivot)^contrast`）→ 彩度 → ハイライトの肩 → スプリットトーン。彩度の調整では、有効な保護色相の彩度を残す。Grade の各値が中立なら入力色をそのまま返す。
+- トーンマップ演算子の後、`gradingMode` が 0・1 なら従来の display-linear グレーディングと 1 枚のルック LUT を掛ける。ACES 2.0 SDR LUT 演算子では、この二つを省く。
+- `gradingMode == 2` の Look は、ACES 2.0 SDR LUT を含む全演算子の出力に掛ける。`LutA` と `LutB` の結果を `Blend` で混ぜ、`Intensity` で元の色への適用率を決める。
+- 仕上げの順序はビネット → フィルムグレイン → ディザ。`Lens.Grain` は sRGB 符号化値でのフィルムグレインの標準偏差を表す。ディザは sRGB 符号化値に三角分布のノイズを加え、強さが 0 なら省く。
+- `bValid == true` のビネットは `ToneMappingPass` が掛ける。`VignettePass` は `PostProcess.Lens` の色収差だけを掛け、`BloomPass` は同じ `PostProcess.Lens` からレンズダートの強さを読む。
+
+コントラストの調整箇所は三つある。新しい調整はシーンリニアの Grade（`PostProcess.Grade.Contrast`）で行う。display-linear の `CameraProxy::GradingContrast` と `GradingOverride` は既存シーンの見た目を保つ互換経路とし、表示段の利得（GR120 の `ContrastGain`）は Grade の上に掛ける。`ToneMappingPassGpuTypes.h` の `GPUToneMappingParams` を広げるときは欄を末尾に足し、ブロックの大きさと各欄のオフセットの `static_assert`、`tonemapping.frag` の GLSL ブロック `ToneMappingParams` を同じ変更で更新する。GR120 の欄は GR61 の欄（80 バイトから 192 バイトまで）の後ろに足す。
+
+## 材質ごとの GBuffer プログラム
+
+GameThread は `RenderWorld::RegisterGBufferProgram(GBufferProgramDesc)` に名前とシェーダーのファイル名を渡す。初期化の窓では即時に登録され、窓が閉じた後の登録・解除は保留されて RenderThread の `SceneView::Render` 冒頭で反映される。頂点シェーダーの名前が空なら標準を使う。材質は `MaterialCreateData::Program` で名前を指定し、空なら標準を使う。未登録、シェーダーを読めない、またはパイプラインを作れない場合は標準へ落ちる。
+
+`GBufferPass` は `{program, cull, alphaClip, polygon, skinned}` を鍵とする表を持ち、初めて必要になった鍵のパイプラインを同期して作り、同じ鍵の材質で再利用する。作成成功時には `GBufferPipelineCreated program=<名前|standard> skinned=<0|1> polygon=<fill|line> cull=<back|none|front> alphaClip=<0|1> total=<N>` を INFO で出す。並列のコマンド記録中は表の検索だけを行い、シェーダーやパイプラインは記録の準備段で作る。パイプライン作成時に永続キャッシュは使わないため、新しい鍵の初回描画ではヒッチが生じうる。
+
+可視バッファ on ではプログラム指定の物は ID のラスタに含めず、`VisibilityResolvePass` の後・`DecalPass` の前の `GBufferProgramOverlayPass` が GBuffer と深度へ重ねる。標準材質だけのフレームでは重ねる資源を宣言しない。fallback（`--visibility-buffer=off`）では `GBufferPass` が標準材質の後にプログラム材質を描く。重ねる物は ID のラスタの深度に載らないため、2 パスの遮蔽に使う HZB の遮蔽物にならない。
 
 ## Legacy fallback 境界
 
@@ -111,20 +226,114 @@ RenderGraph 対応済み view では pass chain を登録して graph 経路を�
 
 `NORVES_ENABLE_RENDERGRAPH_DUMP` が無効な build では dump 文字列と file write は無効化されるが、`RenderGraphDebugStats` は compile / execute / barrier / transient acquire の確認に使える。
 
-CI / regression 確認では以下を使う。
-
-```powershell
-cmake --build build --config Debug --target RenderGraphDumpTest
-ctest --test-dir build -C Debug -R RenderGraphDumpTest --output-on-failure
-```
-
-描画経路を変更した場合は、必要に応じて `RenderGraphCompileTest` / `RenderFrameExecutorPlanTest` / `RenderGraphPresentationPassTest` も併走し、named resource の version、barrier、presentation handled/fallback の期待を確認する。
-
 ## Resize と Shutdown
 
 - Resize は `RenderWorld::Resize()` で保留し、次の `BeginFrame()` で `WaitForRender()` 後に適用する。
 - Shutdown は RenderThread を先に停止し、その後 RenderResources、RenderingCoordinator、RHI 参照を解放する。
 - SwapChain 依存リソースは Resize/dirty presentation のタイミングで再作成する。
+
+## Canvas(画面空間の UI)と画面の寸法
+
+- **起動**　Canvas は既定では作らない。`BootConfig::bEnableCanvasView` または `--enable-canvas-view` で有効にする。Game は初期化前の `ConfigureFromArguments` で、`--game-flow`、`--scene=ui-gallery`、`--capture-ui` のいずれかがあるときだけこの設定を有効にする。
+- **寸法**　シーンの描画寸法には `RenderScale` を適用する。Canvas とそのカメラの正射影は、`RenderScale` にかかわらず画面の幅と高さに合わせる。
+- **合成と表示**　Canvas があるとき、`CompositePass` は `Composite.Color` を Canvas の寸法で作り、寸法の異なるシーンと Canvas のテクスチャを同じ UV で読んで重ねる。Canvas がなければシーンをそのまま通す。表示時は、その出力を UV で読み、出力先のビューポート全体に描く。
+- **撮影**　`--capture-png` は Canvas を無効にして最終出力を写す。`--capture-ui` を併用すると Canvas を残し、製品の UI も写す。ImGui のオーバーレイは撮影時には既定で描かず、ランチャーなどが明示的に撮影を有効にした場合だけ描く。
+- **入力**　製品の UI の標準順位は `InputRouter::PriorityUI`（500）。ゲーム入力（0）より先に受け取り、オーバーレイ（1000）とデバッグオーバーレイによる入力の遮断（999）がそれに優先する。
+- **DPI**　`WinMain` の冒頭でプロセスを Per-Monitor V2 に設定する。`BootConfig::WindowWidth` と `WindowHeight` は起動時のクライアント領域の物理 px 数で、`AdjustWindowRectExForDpi` がその寸法に必要な外枠を求める。`WM_DPICHANGED` を受けると OS が提案した矩形にウィンドウを移す。`WM_SIZE` がクライアント領域の幅と高さを物理 px で保持し、`ApplicationProcessor::ProcessPlatformMessages` がメッセージ処理の直後にメインウィンドウの `IWindow::GetClientSize` でその寸法を読み、`RenderWorld::Resize` へ渡す。`RenderWorld` は寸法が変わったときだけ変更を保留し、次の `BeginFrame` で描画の完了を待つ。その後、`RenderingCoordinator::Resize` がスワップチェーンを再作成し、RenderScale の寸法を更新して Canvas とキャンバスのカメラ、各 View を新しい寸法に合わせて作り直す。スワップチェーンの `OutOfDate` による再作成経路も残る。
+
+## 描画の拡張の段（GR25）
+
+ゲーム側は `RenderExtensionDesc` の `Name`・`Stage`・`Order` と `RenderExtensionFactory` を指定してパスを登録する。`Stage` が決める差し込み位置と書き込み先の例は次のとおり。`ShadowCaster` 以外のパスは `Declare` で RenderGraph 資源の読み書きを宣言し、後続が参照する名前へ接続する。
+
+| `RenderExtensionStage` | 差し込む位置 | 書き込む対象の例 |
+|---|---|---|
+| `GBuffer` | `FoliagePass` の後、`SSAOPass` の前 | `GBuffer` の色・法線・深度 |
+| `AfterLighting` | `LightingPass` の直後、`ShadowProbePass`・`SSRPass` の前 | 照明後の HDR シーンカラー `Scene.Color` |
+| `Transparent` | 半透明の `ForwardPass` の後、`DistortionPass` の前 | 半透明合成後の HDR シーンカラー `SSR.SceneColor` または `Scene.Color` |
+| `PostTemporalAA` | 後段スタックの `TemporalAAPass` の後 | TAA が有効なら TAA 適用後の HDR シーンカラー |
+| `PostTonemap` | 後段スタックの `VignettePass` の後 | トーンマップ・Vignette 適用後の `ToneMappedColor` |
+| `ShadowCaster` | RenderGraph のパスとして差し込まず、`View::Render` の直前に RenderThread で束を集める | 太陽の CSM のカスケードと VSM、印のある束は点光源のキューブまたは VSM の面 |
+
+`GBuffer` は、GBuffer を書く最後のパスの後に当たり、`--visibility-buffer` の on / off で位置は変わらない。同じ段の拡張は `Order` の小さい順に並び、同じ `Order` なら登録順に並ぶ。
+
+パス名の規約は `Ext.<Game>.<Name>` とする。`Ext.` で始まらない名前と、登録済みまたは保留中の同名パスは拒否される。`ShadowCaster` 以外の段は `IViewPass` と `IRenderGraphPass` の両方を実装したパスだけを登録でき、レガシー経路のパスは拒否される。ファクトリは生成関数ポインタと `context` の組であり、登録時に一度呼んで返された実体の型を検査し、初期化せず破棄する。実際の差し込みや再構築でも呼ばれるため、`context` は登録解除の反映まで有効に保ち、ファクトリから登録表へ再入しない。
+
+登録・解除・有効状態の変更は GameThread から `Register`・`Unregister`・`SetEnabled` で行い、mutex で守られた保留の列に積む。初期化の窓では即時に反映され、モジュールの登録と `OnPostInitialize` の後、ゲームスレッドが走り出す前に `CloseInitializationWindow` で窓を閉じる。呼ばれない場合は最初の `ApplyPending` で閉じる。以後、通常の登録操作による `m_Passes` と後段スタックの変更は RenderThread の `SceneView::Render(ViewRenderContext&)` 冒頭の `ApplyPending` で行う。`SetupDeferredPipeline` で組み直す場合は末尾の `ReinsertAll` が登録済みの拡張を入れ直し、既にある実体は重複して挿入しない。
+
+拡張パスは守りの包みを通して呼ばれる。`Initialize` の失敗や `Setup`・`Declare`・`Execute` などで発生した例外はそのパスの実体だけを無効にし、失敗のログをその実体につき一度だけ出す。失敗を `View::Render` に伝播させず、ほかのパスの描画を続ける。後段スタックの初期化後に拡張が追加された場合も、`View::Render` が未初期化のネイティブパスを初期化してから RenderGraph に追加する。
+
+ゲーム側の窓口には `RenderWorld::RegisterRenderExtension(desc, factory)` などがある。描画モジュールは `IRenderModule::RegisterRenderExtensions(RenderExtensionRegistry&)` でも登録でき、この関数はモジュールのインストール後に一度呼ばれる。
+
+`SetupPathTracingPipeline` の経路には拡張を挿入しない。セットアップ時に登録があればその時点で、なければ後から初めて登録された時点で、登録表につき一度だけ警告を出す。
+
+被写界深度の `DepthOfFieldPass` と動きぼけの `MotionBlurPass` は `SetupDeferredPipeline` で、検証用パスの後・後段スタックの前に、この順で追加される。パイプラインの組み直し時にも追加される。
+
+### 影を落とす物の段（ShadowCaster）
+
+- 登録する `Stage = ShadowCaster` の `IViewPass` は `IRenderExtensionShadowCaster` も実装する。実装していなければ登録を拒否する。RenderGraph にパスを差し込まず、`Order` の小さい順、同値なら登録順に集める。
+- RenderThread の `SceneView::Render` は、パスがある場合に毎フレーム Viewport ごとに `View::Render` の直前で一覧を空にし、有効な拡張に `SubmitShadowCasters(context, sink)` を呼ぶ。初期化の失敗や提出中の例外はその拡張だけを無効にし、提出中に例外が起きた場合はその拡張が途中まで追加した束とインスタンスを取り除く。登録解除や終了時には初期化を試みた拡張の `Shutdown` を呼ぶ。パストレーシングの経路では集めない。
+- `RenderExtensionShadowCasterBatch` の頂点は `Mesh3DVertex`（位置 3・法線 3・UV 2 の 32 バイト）、インデックスは 32 bit。`FirstIndex` と `IndexCount` はインデックス単位で、`IndexCount` は 0 より大きい 3 の倍数。`VertexOffset` は頂点単位の開始位置で、`LocalBounds` は全頂点を含むローカルの境界とする。
+- `Instances` は `MeshProxy::WorldTransform` と同じワールド行列の配列で、`Submit` の呼び出し中だけ有効ならよい。`Material` が無効なら不透明、Masked なら切り抜きに使う。`CoverageMultiplier` が負なら材質の値を使い、`bPointLightShadow` は既定で false。`Key` は拡張内で束ごとに異なる安定した値とし、0 なら提出順を使う。`ContentRevision` は頂点やインデックスの中身を変えるたびに増やす。鍵と版は VSM のキャッシュの無効化に使う。
+- 受理した束は View の描画中、頂点・インデックスの `RHI::BufferPtr` を保持するため、拡張は自分の参照を手放せる。参照がなくなった資源の破棄時期は RHI が管理する。頂点・インデックスのバッファにはそれぞれ `VertexBuffer`・`IndexBuffer` と `StorageBuffer` の用途を付け、VSM 用に装置のアドレスを取れるようにする。アドレスを取れない束は VSM では省かれる。
+- `Submit` はバッファの有無、インデックス数、インデックス範囲、開始位置の頂点 1 個が頂点バッファに収まること、境界の妥当性と有限性、空でないインスタンス、束とインスタンスの上限、ワールド行列の有限性を順に検査する。GPU 内のインデックス値までは検査しない。不正な束は捨て、ログ有効時は理由ごとに拡張につき 1 回だけ警告する。上限は一覧全体で `RENDER_EXTENSION_SHADOW_CASTER_MAX_DRAWS` の 4096 束と `RENDER_EXTENSION_SHADOW_CASTER_MAX_INSTANCES` の 65536 インスタンス。
+- CSM の `ShadowMapPass::PlanShadowFrame` は各インスタンスの境界球をカスケードの深度範囲の入力に足す。各カスケードにかかるインスタンスを、UBO の `world` と `worldSource` を使い 1 インスタンスにつき 1 描画で描く。Masked は G5-GR27 の切り抜きパイプラインを使い、必要な資源が使えなければ不透明で描く。ログ有効時、件数が変わると `CSM_EXTENSION_CASTERS c0 c1 c2 c3 masked fallback omitted` を出す。
+- 点光源のキューブでは `bPointLightShadow` が true の束だけを対象とし、光源と各面の境界判定を通ったインスタンスを同じ形で描く。ログ有効時、件数が変わると `POINT_SHADOW_EXTENSION_CASTERS draws masked fallback omitted` を出す。
+- VSM の `VirtualShadowMapPass::CollectCasters` はスキニングの後・草の前で、`PlanProceduralChunks` と `AppendProceduralInstance` により束を三角形 128 個以下の手続きメッシュの塊にする。新しい `RecordKind` は追加していない。Masked は `AppendMaskedCasterDraw` で切り抜きの範囲を作るが、材質の資源が使えない場合や範囲の上限を超えた場合は不透明になる。印のない束は太陽の段だけ、印のある束は点光源 VSM が有効なら点光源の面にも写る。鍵・版・行列などをキャッシュの無効化の入力にする。ログ有効時、件数が変わると `VSM_EXTENSION_CASTERS draws instances chunks masked_chunks skipped point_draws` を出す。草などと共有する `MAX_CASTER_CHUNKS`（32768）の上限を超えた塊は捨て、`VSM_CASTERS` の `dropped` に数える。
+- 最初から拡張の束が 0 件なら、境界・記録・描画・拡張のログは増えない。一度束があった後に 0 件になった場合は、件数の変化を知らせるログが出ることがある。
+- 拡張は影のマップに直接描かない。CSM とキューブのレンダーパスは消去を前提とし、描画は `FrameCommand` 経由で記録される。VSM の物理ページも塊の展開と `atomicMin` による専用の流れで描く。
+- この束は RT の影・DDGI・RTGI・パストレーサーには渡らない。MegaGeometry と草の株の専用経路も変わらない。CSM とキューブでは描画ごとに UBO の枠と記述子を使い、枠が足りない場合などは描画が省かれる。
+
+### 拡張データ枠
+
+- キーは `inline constexpr RenderExtensionDataKey<MyParams> kMyKey{Identity::Literal("MyKey", sizeof("MyKey") - 1)};` の形で定義する。値の型 `T` は trivially copyable とする。
+- GameThread から `RenderWorld::SetExtensionData(key, value)` または `SetExtensionArray(key, values)` で設定する。バイト列の入口は `SetExtensionBytes`、削除は `RemoveExtensionData(key.Name)`。いずれもロック無しの GameThread 専用で、次の `FramePacket` から反映される。
+- 値は不変の `RenderExtensionBlob` として保持する。`LayoutHash` は型名・サイズ・アラインメントのハッシュ、`Count` は要素数、`Revision` は更新の識別値。同じ名前への Set でレイアウト・要素サイズ・要素数・全バイトが前回と一致すれば、同じブロブと `Revision` を使い回す。
+- `SnapshotSceneParameters` は `Scene.Extensions` へ共有ポインタだけを写す。変わらないフレームのデータ本体のコピーは 0 で、RenderThread はパケットが共有する不変の値を読む。
+- RenderThread のパスは `context.FindExtension(key)` で値、`context.FindExtensionArray(key)` で配列を借用する。`LayoutHash` が合わなければ値は `nullptr`、配列は空の `Span` を返し、ログ有効時はブロブごとに一度だけ警告する。借用はそのブロブの共有参照が保持されている間だけ有効。
+- パスはブロブの `Revision` を比較し、必要なときだけ GPU へアップロードする。
+
+### 拡張データと履歴の約束
+
+- GPU 資源をブロブに入れない。GameThread は GPU に触れない。
+- MB 級の配列を毎フレーム Set しない。同じバイト列でも比較の費用は掛かる。
+- 1 つの View に複数の Viewport があると、パスは Viewport ごとに `Declare`・`Execute` される。パス内の履歴は Viewport の id で分ける。
+- 拡張データの変化は `ComputeSceneRevisionHash` に含めず、それだけでは RTGI・DDGI の履歴をリセットしない。
+
+### 拡張パスの時間（ExtensionFrame）
+
+`ViewRenderContext::ExtensionFrame`（`RenderExtensionFrameInfo`）は、描画するパケットのゲーム時間と、最後に描いたパケットの時間を渡す。
+
+| メンバ | 意味 |
+|---|---|
+| `FrameNumber` | パケットのゲームのフレーム番号 |
+| `GameTotalTime` | パケットに記録したゲームの累積時間（秒） |
+| `GameDeltaTime` | パケットに記録したゲームのフレーム時間（秒） |
+| `PreviousRenderedTotalTime` | RenderThread が最後に描いたパケットの `GameTotalTime`。初回は `GameTotalTime - GameDeltaTime` |
+
+- `ViewRenderContext::DeltaTime` は通常 RenderThread のフレーム時間であり、ゲームの dt ではない。ゲーム時間には `ExtensionFrame` を使う。決定的撮影時は `DeltaTime` もパケットの固定刻みに置き換わる。
+- `PreviousRenderedTotalTime` は `RenderedObjectHistory` が渡す値で、描画がゲームのフレームを飛ばしても、物体の前の位置を最後に描いたフレームへ付け替える処理と同じ基準になる。
+
+### TAA と半透明
+
+`Scene.Reactive` は TAA 前の半透明による被覆率を R8_UNORM で表す。ForwardPass は材質の `bWritesReactive` の印のある半透明の描画だけを、主の描画の後に Scene.Reactive へ同じブレンドで描き直し、Transparent 段の拡張パスは `ReactiveTargetBinder` で書ける。
+TAA はリアクティブに応じて現在の色の割合を 1 へ寄せ、前フレームのリアクティブを専用の R8 履歴で減衰させながら持ち越す。色の履歴を収める箱の半幅は現在のリアクティブで広げる。
+雨や粒子は `PostTemporalAA` 段で TAA の後に合成することを推奨する。この経路ではリアクティブも velocity も要らない。
+リアクティブは湯気など TAA の前に描く半透明に使う。
+
+### 拡張パスの補助
+
+- `GBuffer` の段では `GBufferTargetBinder` を使える。パスの `Initialize` でデバイスを渡し、`Declare` で 5 枚の色と深度の Load/Store を宣言する。`Execute` で `Prepare` が成功したら `BeginRenderPass(GetRenderPass(), GetFramebuffer())` へ進む。描画先が替わると Framebuffer、形式が替わると RenderPass も作り直す。RenderPass が替わったらパス側のパイプラインも作り直し、`Shutdown` では `Reset` する。
+- `PostTemporalAA` の段では `ResolveHdrChainHead(builder)` が `SSR.SceneColor`、次に `Scene.Color` の順で存在する資源名を返す。どちらも無ければ空の `Identity` を返す。アクセスは宣言しないので、パス自身が戻り値を使って必要な読み書きを宣言する。
+
+## RT の無い経路（必須）
+
+- 新しい描画の機能は、RT（加速構造・レイクエリ・RT パイプライン）の無い GPU でも描ける経路を必ず持つ。RT の経路は上乗せとして足し、RT が無いとフレームが壊れる形や、機能が黙って消える形にしない（RT が無いことで機能を切るときは、理由をログに出す）。
+- 分岐は `IDevice::GetCapabilities()` が返す `DeviceCapabilities` の `RayTracing`（`RayTracingCapabilities` の `bAccelerationStructure`・`bRayQuery`・`bRayTracingPipeline`）で行い、DDGI のように機能によっては `DeviceCapabilities` のほかの値（`bBufferDeviceAddress`・`bShaderInt64` など）も合わせて見る。GPU の型番や種別（離散か統合か）では分けない。
+- 今ある例:
+  - DDGI: `DDGIProbePass` と `LightingPass` の `SupportsDDGILighting` は、`RayTracing.bAccelerationStructure`・`RayTracing.bRayQuery` と、`DeviceCapabilities` の `bBufferDeviceAddress`・`bShaderInt64` の 4 つがそろうときだけ DDGI を使う。
+  - RT の影: `RayTracingShadowPass` は、`bAccelerationStructure`・`bRayTracingPipeline` が無ければパイプラインを作らない。
+  - パストレーサー: `PathTracingPass::IsSupported` が偽なら、`RenderingCoordinator` が警告を出して既定の Deferred の経路で描く。
+- 対応の段（RT の無い離散 GPU・統合 GPU）は [`Docs/Platform/HardwareRequirements.md`](../Platform/HardwareRequirements.md) を見る。
 
 ## 今後の拡張方針
 

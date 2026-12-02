@@ -54,6 +54,10 @@ namespace NorvesLib::Core::Rendering
             uint32_t SampleState[4] = {};
             /** @brief rgb=地表での太陽の事前露出照度（大気の透過率込み） */
             float SkySunIlluminance[4] = {};
+            /** @brief rgb=霧の色味、w=空への寄せ（0..1） */
+            float FogTintAndSkyBlend[4] = {};
+            /** @brief x=基準の仰角の正弦、y=余弦、zw=0 */
+            float FogReferenceElevation[4] = {};
         };
 
         struct PathTracingInstance
@@ -85,7 +89,7 @@ namespace NorvesLib::Core::Rendering
             uint32_t Reserved = 0u;
         };
 
-        static_assert(sizeof(PathTracingParameters) == 272u);
+        static_assert(sizeof(PathTracingParameters) == 304u);
         static_assert(sizeof(PathTracingInstance) == 144u);
         static_assert(sizeof(PathTracingEmissiveInstance) == 16u);
         static_assert(sizeof(GPULightData) == 64u);
@@ -116,6 +120,9 @@ namespace NorvesLib::Core::Rendering
             return hash;
         }
 
+        // スキンは変形済み頂点バッファのアドレスの代わりに、識別子と現在・前回の姿勢を混ぜる。
+        // 動くスキンは通常の描画では毎フレーム累積をリセットし、累積できるのは連番撮影の同一フレーム内に限る。
+        // 連番撮影では GameThread が同一フレーム内の前回のパレットハッシュを固定する。
         uint64_t HashPathGeometry(const RayTracingSceneSnapshot& scene)
         {
             uint64_t hash = 14695981039346656037ull;
@@ -150,15 +157,30 @@ namespace NorvesLib::Core::Rendering
                                      sizeof(instance.VertexCount));
                 hash = HashPathBytes(hash, &instance.VertexStride,
                                      sizeof(instance.VertexStride));
-                const uint64_t vertexAddress =
-                    instance.AccelerationStructureVertexBuffer
-                        ? instance.AccelerationStructureVertexBuffer->GetDeviceAddress()
-                        : 0u;
+                if (instance.bSkinned)
+                {
+                    const RayTracingSkinnedInstanceSource& skinned = instance.Skinned;
+                    hash = HashPathBytes(hash, &skinned.ComponentId, sizeof(skinned.ComponentId));
+                    hash = HashPathBytes(hash, &skinned.SubMeshIndex, sizeof(skinned.SubMeshIndex));
+                    hash = HashPathBytes(hash, &skinned.MeshHandle.Id, sizeof(skinned.MeshHandle.Id));
+                    hash = HashPathBytes(hash, &skinned.PaletteHash, sizeof(skinned.PaletteHash));
+                    hash = HashPathBytes(hash, &skinned.PreviousPaletteHash,
+                                         sizeof(skinned.PreviousPaletteHash));
+                    hash = HashPathBytes(hash, &skinned.bHasPreviousPaletteHash,
+                                         sizeof(skinned.bHasPreviousPaletteHash));
+                }
+                else
+                {
+                    const uint64_t vertexAddress =
+                        instance.AccelerationStructureVertexBuffer
+                            ? instance.AccelerationStructureVertexBuffer->GetDeviceAddress()
+                            : 0u;
+                    hash = HashPathBytes(hash, &vertexAddress, sizeof(vertexAddress));
+                }
                 const uint64_t indexAddress =
                     instance.AccelerationStructureIndexBuffer
                         ? instance.AccelerationStructureIndexBuffer->GetDeviceAddress()
                         : 0u;
-                hash = HashPathBytes(hash, &vertexAddress, sizeof(vertexAddress));
                 hash = HashPathBytes(hash, &indexAddress, sizeof(indexAddress));
             }
             return hash;
@@ -184,6 +206,16 @@ namespace NorvesLib::Core::Rendering
             hash = HashPathBytes(hash, &sky.GroundAlbedo.x, sizeof(float));
             hash = HashPathBytes(hash, &sky.GroundAlbedo.y, sizeof(float));
             hash = HashPathBytes(hash, &sky.GroundAlbedo.z, sizeof(float));
+            hash = HashPathBytes(hash, &sky.GroundAltitudeMeters, sizeof(float));
+            hash = HashPathBytes(hash, &sky.CloudCover, sizeof(float));
+            hash = HashPathBytes(hash, &sky.OvercastIlluminanceFraction, sizeof(float));
+            hash = HashPathBytes(hash, &sky.OvercastZenithToHorizonRatio, sizeof(float));
+            hash = HashPathBytes(hash, &sky.DirectLightExponent, sizeof(float));
+            hash = HashPathBytes(hash, &sky.SunDiskVisibleBelowCover, sizeof(float));
+            hash = HashPathBytes(hash, &sky.SunDiskHiddenAboveCover, sizeof(float));
+            hash = HashPathBytes(hash, &sky.OvercastTint.x, sizeof(float));
+            hash = HashPathBytes(hash, &sky.OvercastTint.y, sizeof(float));
+            hash = HashPathBytes(hash, &sky.OvercastTint.z, sizeof(float));
             return HashPathBytes(hash, &preExposure, sizeof(preExposure));
         }
 
@@ -213,6 +245,17 @@ namespace NorvesLib::Core::Rendering
             parameters.FogDensityHeightFalloffAndEnabled[2] =
                 fog.HeightFalloffPerUnit;
             parameters.FogDensityHeightFalloffAndEnabled[3] = 1.0f;
+            for (uint32_t channel = 0u; channel < 3u; ++channel)
+            {
+                parameters.FogTintAndSkyBlend[channel] = fog.Tint[channel];
+            }
+            parameters.FogTintAndSkyBlend[3] = fog.SkyBlend;
+            const FogReferenceElevationSinCos referenceElevation =
+                ComputeFogReferenceElevationSinCos(fog);
+            parameters.FogReferenceElevation[0] = referenceElevation.Sin;
+            parameters.FogReferenceElevation[1] = referenceElevation.Cos;
+            parameters.FogReferenceElevation[2] = 0.0f;
+            parameters.FogReferenceElevation[3] = 0.0f;
             const float color[] = {
                 scene->FogColorR, scene->FogColorG, scene->FogColorB};
             for (uint32_t channel = 0u; channel < 3u; ++channel)
@@ -302,8 +345,12 @@ namespace NorvesLib::Core::Rendering
                                  sizeof(parameters.FogColorAndPreExposure));
             hash = HashPathBytes(hash, parameters.FogLightDirectionAndAnisotropy,
                                  sizeof(parameters.FogLightDirectionAndAnisotropy));
-            return HashPathBytes(hash, parameters.FogLightRadianceAndEnabled,
+            hash = HashPathBytes(hash, parameters.FogLightRadianceAndEnabled,
                                  sizeof(parameters.FogLightRadianceAndEnabled));
+            hash = HashPathBytes(hash, parameters.FogTintAndSkyBlend,
+                                 sizeof(parameters.FogTintAndSkyBlend));
+            return HashPathBytes(hash, parameters.FogReferenceElevation,
+                                 sizeof(parameters.FogReferenceElevation));
         }
 
         RHI::DescriptorSetDesc CreatePathTracingDescriptorSetDesc()
@@ -1107,6 +1154,19 @@ namespace NorvesLib::Core::Rendering
                                         sizeof(activeCamera.ShutterSpeed));
         cameraSignature = HashPathBytes(cameraSignature, &activeCamera.FocusDistance,
                                         sizeof(activeCamera.FocusDistance));
+        const auto& cinematic = activeCamera.Cinematic;
+        cameraSignature = HashPathBytes(cameraSignature, &cinematic.Shutter.ShutterAngleDegrees,
+                                        sizeof(cinematic.Shutter.ShutterAngleDegrees));
+        cameraSignature = HashPathBytes(cameraSignature, &cinematic.Shutter.VirtualFrameRate,
+                                        sizeof(cinematic.Shutter.VirtualFrameRate));
+        cameraSignature = HashPathBytes(cameraSignature, &cinematic.Lens.SensorHeightMm,
+                                        sizeof(cinematic.Lens.SensorHeightMm));
+        cameraSignature = HashPathBytes(cameraSignature, &cinematic.Lens.bFocusBreathing,
+                                        sizeof(cinematic.Lens.bFocusBreathing));
+        cameraSignature = HashPathBytes(cameraSignature, &cinematic.Bokeh.BladeCount,
+                                        sizeof(cinematic.Bokeh.BladeCount));
+        cameraSignature = HashPathBytes(cameraSignature, &cinematic.Bokeh.BladeRotationRad,
+                                        sizeof(cinematic.Bokeh.BladeRotationRad));
         // 発光と環境はプリエクスポージャを掛けて累積するため、露出の変化でも履歴を捨てる。
         cameraSignature = HashPathBytes(cameraSignature, &activeCamera.PreExposure,
                                         sizeof(activeCamera.PreExposure));
@@ -1248,11 +1308,11 @@ namespace NorvesLib::Core::Rendering
             m_SequenceFrame.bEnabled ? m_SequenceFrame.FrameDuration : context.SnapshotDeltaTime,
             history.DispatchCount);
         CameraProxy opticalCamera = cameraSample.Camera;
-        if (cameraSample.bThinLens)
+        if (cameraSample.bThinLens && opticalCamera.Cinematic.Lens.bFocusBreathing)
         {
             const float focalLength = PathTracingCameraDetail::FocalLength(
-                opticalCamera.FieldOfView);
-            const float filmScale = 1.0f - focalLength / opticalCamera.FocusDistance;
+                opticalCamera.FieldOfView, CameraSensorHeightMeters(opticalCamera));
+            const float filmScale = ComputeFocusBreathingScale(opticalCamera, focalLength);
             opticalCamera.FieldOfView = 360.0f / PathTracingCameraDetail::Pi *
                 std::atan(std::tan(opticalCamera.FieldOfView *
                                    PathTracingCameraDetail::Pi / 360.0f) *

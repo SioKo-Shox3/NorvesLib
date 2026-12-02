@@ -16,13 +16,11 @@ RuntimeRootは存在してはならない。空directory、file、junctionも拒
 
 ## PS5.1との互換
 
-固定した旧2specの10生成物を生byte比較する。manifestのkey順、spec順、CRLF、indent、colon後空白2つ、BOM無し、末尾改行無しを専用serializerで保つ。既存BuildMergedManifestJsonは整形とsortが異なるため利用しない。
+manifestのkey順、spec順、CRLF、indent、colon後空白2つ、BOM無し、末尾改行無しを専用serializerで保つ。既存BuildMergedManifestJsonは整形とsortが異なるため利用しない。
 
-ASCII quote/backslashとapostrophe/山括弧/ampersandをPS5.1に合わせてescapeする。実Windows PowerShell5.1をhash固定し、全printable ASCIIをvariantに持つ実cook結果を同じConvertTo-Jsonで再生成して全byte比較する。基準: [PS5.1 ConvertTo-Json](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/convertto-json?view=powershell-5.1)、[Microsoft HttpEncoder](https://github.com/microsoft/referencesource/blob/main/System.Web/Util/HttpEncoder.cs)。
+ASCII quote/backslashとapostrophe/山括弧/ampersandをPS5.1に合わせてescapeする。基準: [PS5.1 ConvertTo-Json](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/convertto-json?view=powershell-5.1)、[Microsoft HttpEncoder](https://github.com/microsoft/referencesource/blob/main/System.Web/Util/HttpEncoder.cs)。
 
 ## 検証と次の境界
-
-Windows CIで13CPU、既存7CLI/79出力一致、新規2spec各2回/10出力一致、ASCII probe、default/explicit SourceRoot、custom manifest、late画像不正、予約名、prefix衝突、既存root、junction、公開時競合を検証する。実CI前の純試験は実cook成功の代わりにしない。
 
 既存RuntimeRootの置換・増分印・model/raw/audio batch・jobs/budget・CMakeのproduction caller切替はこの段階では未対応。次工程で既存出力の置換/復旧契約とC++中央の増分判定を追加し、glTF外部buffer/imageおよびsidecarの内容・不在状態を印へ含める。texture v1互換だけでGR96全体を完了にしない。非ASCIIのCLI/output rootも別の実Windows検証が必要。
 

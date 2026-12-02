@@ -7,10 +7,16 @@
 #include "Core/Public/Component/MegaGeometryComponent.h"
 #include "Core/Public/Component/MeshComponent.h"
 #include "Core/Public/Component/PointLightComponent.h"
+#include "Core/Public/Component/SkyOccluderComponent.h"
 #include "Core/Public/Component/SpringArmComponent.h"
 #include "Core/Public/Component/TextComponent.h"
 #include "Core/Public/Debug/DebugConfig.h"
+#include "Cinematic/CameraDirector.h"
+#include "Cinematic/ICinematicModule.h"
 #include "Core/Public/Engine/Engine.h"
+#include "Core/Public/Engine/NorvesEngine.h"
+#include "Core/Public/Platform/PlatformFile.h"
+#include "Core/Public/Platform/RuntimePaths.h"
 #include "Core/Public/GameMode/GameModeScope.h"
 #include "Core/Public/Input/InputRouter.h"
 #include "Core/Public/Input/InputState.h"
@@ -31,6 +37,7 @@
 #include "Core/Public/Rendering/RenderingCoordinator.h"
 #include "Core/Public/Rendering/SceneProxy.h"
 #include "Core/Public/Rendering/SceneView.h"
+#include "Core/Public/Rendering/SkyAtmosphere.h"
 #include "Core/Public/Resource/GLTFAnalyzer.h"
 #include "GameModes/Rendering3DTest/M9WorldAcceptance.h"
 #include "GameModes/Rendering3DTest/M9WorldSkeletal.h"
@@ -69,11 +76,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
 #include <limits>
-#include <system_error>
 #include <utility>
 
 using namespace NorvesLib::Core::Container;
@@ -347,17 +353,15 @@ namespace Game::GameModes
                 return true;
             }
 
-            const AnsiString assetRoot = Asset::AssetFileReader::GetCompiledDefaultAssetRoot();
+            const auto &runtimePaths = NorvesLib::Core::GEngine.GetRuntimePaths();
             const char *suffixes[] = {"diff", "nor_dx", "rough", "ao", "disp"};
             const uint32_t suffixCount = spec.HeightDepthMeters > 0.0f ? 5u : 4u;
             for (uint32_t suffixIndex = 0; suffixIndex < suffixCount; ++suffixIndex)
             {
                 const String relativePath = String("Textures/PolyHaven/") + spec.AssetId + "/" + spec.AssetId + "_" +
                                             suffixes[suffixIndex] + "_4k.jpg";
-                const String fullPath = assetRoot.empty() ? String("Assets/") + relativePath
-                                                          : String(assetRoot.c_str()) + "/" + relativePath;
-                std::error_code errorCode;
-                if (!std::filesystem::exists(std::filesystem::path(fullPath.c_str()), errorCode) || errorCode)
+                const String fullPath = runtimePaths.ResolveAssetPath(String("Assets/") + relativePath);
+                if (!NorvesLib::Core::Platform::PathExists(fullPath))
                 {
                     return false;
                 }
@@ -450,14 +454,18 @@ namespace Game::GameModes
         {
             const auto buildStartTime = std::chrono::steady_clock::now();
 
-            const AnsiString assetRoot = Asset::AssetFileReader::GetCompiledDefaultAssetRoot();
-            const String heightMapPath = assetRoot.empty()
-                                             ? String("Assets/") + kBigSphereHeightMapRelativePath
-                                             : String(assetRoot.c_str()) + "/" + kBigSphereHeightMapRelativePath;
+            const String heightMapPath = NorvesLib::Core::GEngine.GetRuntimePaths().ResolveAssetPath(
+                String("Assets/") + kBigSphereHeightMapRelativePath);
             int width = 0;
             int height = 0;
             int channels = 0;
-            stbi_us *pixels = stbi_load_16(heightMapPath.c_str(), &width, &height, &channels, 1);
+            // 非 ASCII の資産のルートでも開けるよう、UTF-8 のパスで開いたファイルから読む。
+            stbi_us *pixels = nullptr;
+            if (std::FILE *file = NorvesLib::Core::Platform::OpenFileUtf8(heightMapPath, "rb"))
+            {
+                pixels = stbi_load_from_file_16(file, &width, &height, &channels, 1);
+                std::fclose(file);
+            }
             const double decodeMs = ElapsedMilliseconds(buildStartTime);
 
             const auto heightFieldStartTime = std::chrono::steady_clock::now();
@@ -932,7 +940,7 @@ namespace Game::GameModes
                 const NorvesLib::Math::Vector3 yAxis(0.0f, 1.0f, 0.0f);
                 object->SetRotation(NorvesLib::Math::Quaternion(yAxis, spec.YawDegrees * (3.14159265f / 180.0f)));
                 auto *component = world.CreateComponent<Component::MegaGeometryComponent>(object);
-                component->SetMegaMeshHandle(megaMeshHandle);
+                component->SetMegaMeshHandle(megaMeshHandle, megaGeometry.GetModelSourcePath(state->m_Handle));
                 component->SetCastShadow(true);
                 // 消費したモデルはスコープに解放を委ねる。
                 ctx.ScopeRef.TrackModel(state->m_Handle);
@@ -1623,6 +1631,11 @@ namespace Game::GameModes
             data.m_pCameraComponent->SetShutterSpeed(1.0f / 100.0f);
             data.m_pCameraComponent->SetISO(100.0f);
             data.m_pCameraComponent->SetExposureCompensation(0.0f);
+            // 動きぼけを確かめるため、起動引数で正のシャッター角を指定したときだけ適用する。
+            if (data.m_StartupCameraShutterAngleDegrees > 0.0f)
+            {
+                data.m_pCameraComponent->SetShutterAngleDegrees(data.m_StartupCameraShutterAngleDegrees);
+            }
             // --exposure-ev100 の指定があれば、絞り・ISO を保ったままシャッター速度で合わせる。
             data.m_ExposureEV100 = ComputeEV100(data.m_pCameraComponent->GetAperture(),
                                                 data.m_pCameraComponent->GetShutterSpeed(),
@@ -1675,7 +1688,10 @@ namespace Game::GameModes
             data.m_bLensEffects = ReadStartupLensEffectsEnabled();
             data.m_bLookLut = ReadStartupLookLutEnabled();
             ApplyStartupGrading(initialCamera, data.m_bLensEffects, data.m_bLookLut);
-            ctx.EngineRef.GetRenderWorld().SetMainCamera(initialCamera);
+            if (auto* cinematic = NorvesLib::Modules::Cinematic::FindCinematicModule(NorvesLib::Core::Module::GetModuleRegistry()))
+                cinematic->GetCameraDirector().SubmitGameCameraImmediate(initialCamera, ctx.EngineRef.GetRenderWorld());
+            else
+                ctx.EngineRef.GetRenderWorld().SetMainCamera(initialCamera);
             // 起動画面の間接光はRTGI（レイトレが使えない環境では環境光（IBL）へ落ちる）。
             // 環境変数 NORVES_STARTUP_RTGI=0 で切り、IBLだけの画面と撮り比べられる。
             // M9 の受入れでは、フレームごとに乱数と履歴で変わる RTGI を切り、陰性対照を IBL の画面で取る。
@@ -1965,6 +1981,58 @@ namespace Game::GameModes
         {
             return GameModeEnterResult::Failed;
         }
+        Entity* demoCanopies[3] = {};
+        if (data.m_bSkyOccluderDemo)
+        {
+            // 地面は Y=-1 m。樹冠と岩の代理を初期視点の正面に置く。
+            struct DemoOccluder
+            {
+                Math::Vector3 Center;
+                Math::Vector3 HalfExtents;
+                SkyOccluderShape Shape;
+                SkyOccluderClass Class;
+                float Opacity;
+            };
+            const DemoOccluder occluders[] = {
+                {Math::Vector3(-4.0f, 4.5f, -3.0f), Math::Vector3(3.0f, 1.5f, 3.5f),
+                 SkyOccluderShape::Ellipsoid, SkyOccluderClass::Canopy, 0.6f},
+                {Math::Vector3(0.0f, 5.0f, -4.5f), Math::Vector3(3.5f, 2.0f, 3.0f),
+                 SkyOccluderShape::Ellipsoid, SkyOccluderClass::Canopy, 0.7f},
+                {Math::Vector3(4.5f, 4.0f, -3.0f), Math::Vector3(3.0f, 1.5f, 3.5f),
+                 SkyOccluderShape::Ellipsoid, SkyOccluderClass::Canopy, 0.8f},
+                {Math::Vector3(3.0f, 0.0f, 0.0f), Math::Vector3(1.0f, 1.0f, 1.0f),
+                 SkyOccluderShape::Box, SkyOccluderClass::Solid, 1.0f},
+            };
+            uint32_t canopyIndex = 0;
+            for (const DemoOccluder& spec : occluders)
+            {
+                Entity* object = ctx.ScopeRef.SpawnObject<Entity>();
+                if (!object)
+                {
+                    LOG_ERROR("空の遮蔽物のオブジェクトを作成できませんでした");
+                    return GameModeEnterResult::Failed;
+                }
+                object->SetPosition(spec.Center);
+                object->SetScale(spec.HalfExtents);
+                auto* occluder = ctx.WorldRef.CreateComponent<Component::SkyOccluderComponent>(object);
+                if (!occluder)
+                {
+                    LOG_ERROR("空の遮蔽物のコンポーネントを作成できませんでした");
+                    return GameModeEnterResult::Failed;
+                }
+                occluder->getShape() = spec.Shape;
+                occluder->getOccluderClass() = spec.Class;
+                // 半寸法に持ち主の拡大率が掛かるため、形状の半寸法は単位値にする。
+                occluder->getHalfExtents() = Math::Vector3(1.0f, 1.0f, 1.0f);
+                occluder->getOpacity() = spec.Opacity;
+                occluder->getbBlocksRain() = false;
+                occluder->RefreshSkyOccluder();
+                if (spec.Class == SkyOccluderClass::Canopy)
+                {
+                    demoCanopies[canopyIndex++] = object;
+                }
+            }
+        }
         if (data.m_bPhysicsSmoke && !data.m_M8MinimalPhysicsSmoke.Enter(ctx))
         {
             return GameModeEnterResult::Failed;
@@ -2057,6 +2125,92 @@ namespace Game::GameModes
             }
             LOG_INFO("Rendering3DTest vfx effect created valid=%d", data.m_VfxEmbers.IsValid());
         }
+
+#if NORVES_BUILD_DEVELOPMENT
+        if (data.m_GpuParticleStressCount > 0)
+        {
+            using namespace NorvesLib::Core::Particle;
+            VfxEffectAsset effect;
+            effect.Name = "Rendering3DTestGpuParticleStress";
+            Container::String error;
+            const auto addEmitter = [&effect, &error](const char* name, uint32_t capacity, bool bAdditive)
+            {
+                // N=1 のときは割当が 0 の煙を省き、火の粉だけを生成する。
+                if (capacity == 0)
+                {
+                    return true;
+                }
+                constexpr float kLifetimeSeconds = 2.0f;
+                VfxEmitterAsset emitter = MakeVfxDefaultEmitter(name);
+                VfxModule spawnRate = MakeVfxDefaultModule(VfxModuleType::SpawnRate);
+                VfxModule shape = MakeVfxDefaultModule(VfxModuleType::InitShape);
+                VfxModule velocity = MakeVfxDefaultModule(VfxModuleType::InitVelocityBox);
+                VfxModule lifetime = MakeVfxDefaultModule(VfxModuleType::InitLifetime);
+                VfxModule color = MakeVfxDefaultModule(VfxModuleType::InitColor);
+                VfxModule size = MakeVfxDefaultModule(VfxModuleType::InitSize);
+                VfxModule renderer = MakeVfxDefaultModule(VfxModuleType::GpuSpriteRenderer);
+                const float particleSize = bAdditive ? 0.04f : 0.12f;
+                const Math::Vector4 particleColor = bAdditive
+                    ? Math::Vector4(0.8f, 0.24f, 0.04f, 0.08f)
+                    : Math::Vector4(0.18f, 0.18f, 0.18f, 0.12f);
+                // Capacity は実行時の粒数上限。MaxParticles のスキーマ上限を超える数も指定できる。
+                const bool bConfigured =
+                    SetVfxEmitterProperty(emitter, "Capacity", VfxValue::MakeUInt(capacity), &error) &&
+                    SetVfxEmitterProperty(emitter, "Executor", VfxValue::MakeEnum(static_cast<uint32_t>(VfxExecutor::Gpu)), &error) &&
+                    SetVfxEmitterProperty(emitter, "RandomStream", VfxValue::MakeEnum(static_cast<uint32_t>(VfxRandomStream::Counter)), &error) &&
+                    SetVfxEmitterProperty(emitter, "Space", VfxValue::MakeEnum(static_cast<uint32_t>(VfxSimulationSpace::World)), &error) &&
+                    SetVfxModuleParameter(spawnRate, "Rate", VfxValue::MakeFloat(static_cast<float>(capacity) / kLifetimeSeconds), &error) &&
+                    SetVfxModuleParameter(shape, "Shape", VfxValue::MakeEnum(static_cast<uint32_t>(VfxSpawnShape::Box)), &error) &&
+                    SetVfxModuleParameter(shape, "BoxHalfExtents", VfxValue::MakeVector3(Math::Vector3(1.5f, 1.0f, 1.0f)), &error) &&
+                    SetVfxModuleParameter(velocity, "Min", VfxValue::MakeVector3(Math::Vector3(-0.1f, 0.05f, -0.1f)), &error) &&
+                    SetVfxModuleParameter(velocity, "Max", VfxValue::MakeVector3(Math::Vector3(0.1f, 0.25f, 0.1f)), &error) &&
+                    SetVfxModuleParameter(lifetime, "Lifetime", VfxValue::MakeFloat(kLifetimeSeconds), &error) &&
+                    SetVfxModuleParameter(color, "Color", VfxValue::MakeColor(particleColor), &error) &&
+                    SetVfxModuleParameter(size, "Size", VfxValue::MakeVector2(Math::Vector2(particleSize, particleSize)), &error) &&
+                    SetVfxModuleParameter(renderer, "Blend", VfxValue::MakeEnum(bAdditive ? 1u : 0u), &error) &&
+                    SetVfxModuleParameter(renderer, "Pass", VfxValue::MakeEnum(bAdditive ? 1u : 0u), &error);
+                if (!bConfigured)
+                {
+                    return false;
+                }
+                emitter.Modules.push_back(spawnRate);
+                emitter.Modules.push_back(shape);
+                emitter.Modules.push_back(velocity);
+                emitter.Modules.push_back(lifetime);
+                emitter.Modules.push_back(color);
+                emitter.Modules.push_back(size);
+                emitter.Modules.push_back(renderer);
+                effect.Emitters.push_back(emitter);
+                return true;
+            };
+            const uint32_t smokeCount = data.m_GpuParticleStressCount / 2u;
+            if (!addEmitter("StressPremultiplied", smokeCount, false) ||
+                !addEmitter("StressAdditive", data.m_GpuParticleStressCount - smokeCount, true))
+            {
+                LOG_ERROR("GPU の粒の負荷用エフェクトの設定に失敗しました: %s", error.c_str());
+            }
+            else
+            {
+                // 初期化済みの起動カメラのワールド位置と向きから、前方 5 m の箱の中心を決める。
+                const auto cameraTransform = data.m_pCameraObject->GetWorldTransform();
+                const Math::Vector3 cameraForward = cameraTransform.rotation * Math::Vector3::Forward;
+                VfxInstanceDesc instanceDesc;
+                instanceDesc.Position = cameraTransform.position + cameraForward * 5.0f;
+                instanceDesc.Seed = 0x47505553u;
+                instanceDesc.Texture = TextureHandle::Invalid();
+                instanceDesc.bEnabled = true;
+                data.m_VfxGpuParticleStress = ctx.EngineRef.GetParticleSystem().GetVfxEffects().CreateInstance(effect, instanceDesc, &error);
+                if (!data.m_VfxGpuParticleStress.IsValid())
+                {
+                    LOG_ERROR("GPU の粒の負荷用エフェクトの生成に失敗しました: %s", error.c_str());
+                }
+                else
+                {
+                    LOG_INFO("GPU の粒の負荷用エフェクトを生成しました: %u 粒", data.m_GpuParticleStressCount);
+                }
+            }
+        }
+#endif
 
         // ========================================
         // 1. プロシージャルメッシュの生成とGPU登録
@@ -3370,7 +3524,7 @@ namespace Game::GameModes
         if (data.m_bAnimationDebug)
         {
             data.m_AnimationDebug = NorvesLib::Core::Container::MakeShared<AnimationDebugScene>();
-            if (!data.m_AnimationDebug->Prepare(ctx, data.m_CobbleStoneMaterial))
+            if (!data.m_AnimationDebug->Prepare(ctx, data.m_CobbleStoneMaterial, !data.m_bAnimationDebugPoseModifiersOff))
             {
                 LOG_ERROR("ANIMATION_DEBUG 合成sceneの準備に失敗しました");
                 return GameModeEnterResult::Failed;
@@ -3398,7 +3552,10 @@ namespace Game::GameModes
             }
             if (!cameraReady) return;
             ApplyStartupGrading(cameraProxy, state->bLensEffects, state->bLookLut);
-            renderWorld->SetMainCamera(cameraProxy);
+            if (auto* cinematic = NorvesLib::Modules::Cinematic::FindCinematicModule(NorvesLib::Core::Module::GetModuleRegistry()))
+                cinematic->GetCameraDirector().SubmitGameCamera(cameraProxy);
+            else
+                renderWorld->SetMainCamera(cameraProxy);
 #if NORVES_BUILD_DEVELOPMENT
             if (startupProbeData->m_StartupSkinnedProbeMaterialCount == 2u)
             {
@@ -3414,6 +3571,36 @@ namespace Game::GameModes
                 state->bSmokeSyncEmitted = true;
             }
         });
+        if (data.m_bSkyOccluderDemo)
+        {
+            if (data.m_ShowcaseMaterials.size() > 4u)
+            {
+                for (Entity* object : demoCanopies)
+                {
+                    // 同じ寸法の球を目印として描く。直接光の影は追加しない。
+                    auto* mesh = ctx.WorldRef.CreateComponent<Component::MeshComponent>(object);
+                    if (mesh)
+                    {
+                        mesh->SetMeshHandle(data.m_SphereMeshHandle);
+                        mesh->SetMaterial(0, data.m_ShowcaseMaterials[4]);
+                        mesh->SetCastShadow(false);
+                        mesh->SetCustomData(0, 0.12f);
+                        mesh->SetCustomData(1, 0.30f);
+                        mesh->SetCustomData(2, 0.08f);
+                        mesh->SetCustomData(3, 1.0f);
+                    }
+                }
+            }
+
+            auto& renderWorld = ctx.EngineRef.GetRenderWorld();
+            auto parameters = renderWorld.GetRenderingCoordinator().GetSkyOcclusionParameters();
+            data.m_bSkyOcclusionEnabledBeforeDemo = parameters.bEnabled;
+            data.m_SkyOcclusionGroundHeightBeforeDemo = parameters.GroundHeightMeters;
+            parameters.bEnabled = true;
+            parameters.GroundHeightMeters = -1.0f;
+            renderWorld.SetSkyOcclusionParameters(parameters);
+        }
+
         m9FailureGuard.bCommitted = true;
         // 決定的な撮影では、組み立てが終わるまで読み込み中として扱う（最初の
         // Tick が判定する）。
@@ -3477,14 +3664,14 @@ namespace Game::GameModes
             }
         }
 
-        // 操作の角度（矢印キー・ImGui）を空の太陽の仰角・方位へ写す。太陽は地平線より下へ
-        // 行かせない（光が上向きに進む角度は水平へ戻す）。変わったときだけ空へ渡し、
+        // 操作の角度（矢印キー・ImGui）を空の太陽の仰角・方位へ写す。太陽は -20° より下へ
+        // 行かせない（それより上向きに進む光の角度は -20° へ戻す）。変わったときだけ空へ渡し、
         // 空由来のIBLの作り直しを角度が動いたフレームに限る。
         if (data.m_SkyAtmosphere.bEnabled)
         {
-            if (data.m_LightController.GetPitch() > 0.0f)
+            if (data.m_LightController.GetPitch() > -SkySunMinAltitudeDegrees)
             {
-                data.m_LightController.SetDirection(data.m_LightController.GetYaw(), 0.0f);
+                data.m_LightController.SetDirection(data.m_LightController.GetYaw(), -SkySunMinAltitudeDegrees);
             }
             float altitude = 0.0f;
             float azimuth = 0.0f;
@@ -3495,7 +3682,31 @@ namespace Game::GameModes
             {
                 data.m_SkyAtmosphere.SunAltitudeDegrees = altitude;
                 data.m_SkyAtmosphere.SunAzimuthDegrees = azimuth;
-                ctx.EngineRef.GetRenderWorld().SetSkyAtmosphere(data.m_SkyAtmosphere);
+                auto& environment = ctx.EngineRef.GetEnvironment();
+                if (environment.IsEnabled())
+                {
+                    using namespace NorvesLib::Core::Environment;
+                    // 気象が有効な間は空を PublishTo が毎フレーム書くので、操作の角度は状態の Manual の太陽へ書く。
+                    // 時計のときは手動の太陽の上書きで、時計の太陽より操作の角度を優先する。
+                    if (environment.IsClockActive())
+                    {
+                        environment.SetManualSunOverride(altitude, azimuth);
+                    }
+                    else
+                    {
+                        // 所要 0 秒の SetTarget は即時で、描画の履歴を切る DiscontinuityId は進めない。
+                        EnvironmentTarget target;
+                        target.Mask = EnvironmentFieldBit(EEnvironmentField::SunAltitude) | EnvironmentFieldBit(EEnvironmentField::SunAzimuth);
+                        target.Values = environment.GetBaseState();
+                        target.Values.SunAltitudeDegrees = altitude;
+                        target.Values.SunAzimuthDegrees = azimuth;
+                        environment.SetTarget(target);
+                    }
+                }
+                else
+                {
+                    ctx.EngineRef.GetRenderWorld().SetSkyAtmosphere(data.m_SkyAtmosphere);
+                }
             }
         }
 
@@ -3916,7 +4127,7 @@ namespace Game::GameModes
                         data.m_pBoulderObject->SetPosition(3.0f, -0.93f, 0.0f);
 
                         data.m_pBoulderMegaGeometryComponent = world.CreateComponent<Component::MegaGeometryComponent>(data.m_pBoulderObject);
-                        data.m_pBoulderMegaGeometryComponent->SetMegaMeshHandle(megaMeshHandle);
+                        data.m_pBoulderMegaGeometryComponent->SetMegaMeshHandle(megaMeshHandle, megaGeometry.GetModelSourcePath(data.m_BoulderModelHandle));
                         data.m_pBoulderMegaGeometryComponent->SetCastShadow(true);
                     }
 
@@ -3977,7 +4188,7 @@ namespace Game::GameModes
                 data.m_pCottageObject->SetPosition(0.0f, -0.984f, -18.0f);
                 data.m_pCottageMegaGeometryComponent =
                     world.CreateComponent<Component::MegaGeometryComponent>(data.m_pCottageObject);
-                data.m_pCottageMegaGeometryComponent->SetMegaMeshHandle(megaMeshHandle);
+                data.m_pCottageMegaGeometryComponent->SetMegaMeshHandle(megaMeshHandle, megaGeometry.GetModelSourcePath(data.m_CottageModelHandle));
                 data.m_pCottageMegaGeometryComponent->SetCastShadow(true);
                 if (data.m_bStressGeometry)
                 {
@@ -4190,6 +4401,15 @@ namespace Game::GameModes
         data.m_CottageModelHandle = ModelHandle::Invalid();
         data.m_ShowcaseSphereObjects.clear();
         data.m_ShowcaseMaterials.clear();
+        if (data.m_bSkyOccluderDemo)
+        {
+            // デモで変更した値だけを戻し、他のシーンの設定を保つ。
+            auto& renderWorld = ctx.EngineRef.GetRenderWorld();
+            auto parameters = renderWorld.GetRenderingCoordinator().GetSkyOcclusionParameters();
+            parameters.bEnabled = data.m_bSkyOcclusionEnabledBeforeDemo;
+            parameters.GroundHeightMeters = data.m_SkyOcclusionGroundHeightBeforeDemo;
+            renderWorld.SetSkyOcclusionParameters(parameters);
+        }
         // 空はRenderWorldの設定なので、ほかのモードへ持ち越さないよう無効へ戻す。
         data.m_SkyAtmosphere = MakeDefaultSkyAtmosphereParameters();
         ctx.EngineRef.GetRenderWorld().SetSkyAtmosphere(data.m_SkyAtmosphere);
@@ -4249,6 +4469,13 @@ namespace Game::GameModes
             ctx.EngineRef.GetParticleSystem().GetVfxEffects().DestroyInstance(data.m_VfxEmbers);
             data.m_VfxEmbers = {};
         }
+#if NORVES_BUILD_DEVELOPMENT
+        if (data.m_VfxGpuParticleStress.IsValid())
+        {
+            ctx.EngineRef.GetParticleSystem().GetVfxEffects().DestroyInstance(data.m_VfxGpuParticleStress);
+            data.m_VfxGpuParticleStress = {};
+        }
+#endif
     }
 
 } // namespace Game::GameModes

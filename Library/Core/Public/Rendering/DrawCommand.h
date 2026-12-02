@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "RenderTypes.h"
+#include "Rendering/FurTypes.h"
 #include "SkinnedMeshTypes.h"
 #include "MaterialTypes.h"
 #include "MeshTypes.h"
@@ -66,8 +67,15 @@ namespace NorvesLib::Core::Rendering
 
         uint32_t FrameLeaseIndex = InvalidFrameLeaseIndex;
         SkinnedMeshPassKind PassKind = SkinnedMeshPassKind::None;
+        float Opacity = 1.0f; // 部品の不透明度。1 未満は残像
+        uint32_t ShellCount = 1; // GBuffer で描く殻数。1 は体の面だけ。Fur の slot にだけ設定し、影では使わない。
+        float LastShellFraction = 1.0f; // 最後の殻を残す割合（0 より大きく 1 以下）。断片シェーダーの間引きに使う。
+        Container::TSharedPtr<const FurMaterialData> Fur; // Fur の slot の材質の写し。ほかの slot は null。
         Container::TSharedPtr<const SkinnedMeshFrameLease> FrameLease;
         Container::VariableArray<Math::Matrix4x4> BonePalette;
+        // 姿勢から求めた AnimatedBounds。WorldMatrix を掛けると世界の境界になる。
+        Math::AABB LocalBounds;
+        bool bHasLocalBounds = false;
         // 直前のゲームのフレームの変換とパレット（velocity 用）。bHasPrevious が false なら現在と同じとみなす。
         Math::Matrix4x4 PreviousWorldMatrix;
         Container::VariableArray<Math::Matrix4x4> PreviousBonePalette;
@@ -115,10 +123,15 @@ namespace NorvesLib::Core::Rendering
 
         // フラグ
         bool bCastShadow = true; // シャドウを落とすか
+        bool bSkyMapProxy = false; // 空の遮蔽のマップが受け持つ樹冠か
         bool bInstanced = false; // インスタンシング描画か
+        // インスタンスのデータの NormalMatrix[3] に段の遷移のフェードの値を持つ描画か。
+        // GBuffer はディザの版で、解決の後の重ね描きとして描く。
+        bool bLodCrossfade = false;
 
         // カスタムデータ
         float CustomData[4] = {0.0f, 0.0f, 0.0f, 0.0f}; // シェーダーに渡すカスタムデータ
+        float ShadingParams[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
     };
 
     // ========================================
@@ -371,6 +384,7 @@ namespace NorvesLib::Core::Rendering
         BlendMode MaterialBlendMode = BlendMode::Opaque;
         float SortDepth = 0.0f;
         bool bCastShadow = true;       // シャドウを落とすか
+        bool bSkyMapProxy = false;     // 空の遮蔽のマップが受け持つ樹冠か
 
         // ========================================
         // バッチキー
@@ -383,10 +397,12 @@ namespace NorvesLib::Core::Rendering
          */
         uint64_t GetBatchKey() const
         {
-            // メッシュID + マテリアルID + サブメッシュ + シャドウ有無をキーにする
+            // 上位32 bitにメッシュID、8 bit以降にマテリアルID、2〜7 bitにサブメッシュ、1 bitに樹冠、0 bitに影の有無を置く
+            static_assert(MAX_MATERIAL_SLOTS <= 64u);
             return (static_cast<uint64_t>(MeshHandle.Id) << 32) |
                    (static_cast<uint64_t>(MaterialHandle.Id) << 8) |
-                   (static_cast<uint64_t>(SubMeshIndex) << 1) |
+                   (static_cast<uint64_t>(SubMeshIndex) << 2) |
+                   (bSkyMapProxy ? 2ull : 0ull) |
                    (bCastShadow ? 1ull : 0ull);
         }
 
@@ -404,6 +420,7 @@ namespace NorvesLib::Core::Rendering
         struct PerInstanceExtraData
         {
             float CustomData[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            float ShadingParams[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
             float SortDepth = 0.0f;
             bool bCastShadow = true;
         };
@@ -421,7 +438,8 @@ namespace NorvesLib::Core::Rendering
         void AddInstance(const Math::Matrix4x4 &worldTransform, uint64_t objectId = 0,
                          const float *customData = nullptr, bool bCastShadow = true,
                          float sortDepth = 0.0f,
-                         const Math::Matrix4x4 *previousWorldTransform = nullptr)
+                         const Math::Matrix4x4 *previousWorldTransform = nullptr,
+                         const float *shadingParams = nullptr)
         {
             InstanceTransforms.push_back(worldTransform);
             InstancePreviousTransforms.push_back(previousWorldTransform ? *previousWorldTransform : worldTransform);
@@ -433,6 +451,13 @@ namespace NorvesLib::Core::Rendering
                 extra.CustomData[1] = customData[1];
                 extra.CustomData[2] = customData[2];
                 extra.CustomData[3] = customData[3];
+            }
+            if (shadingParams)
+            {
+                for (uint32_t i = 0; i < ShadingParamCount; ++i)
+                {
+                    extra.ShadingParams[i] = shadingParams[i];
+                }
             }
             extra.SortDepth = sortDepth;
             extra.bCastShadow = bCastShadow;

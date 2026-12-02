@@ -3,7 +3,13 @@
 #include "Core/Public/Input/InputBindingPersistence.h"
 #include "Core/Public/Input/InputMapper.h"
 #include "Core/Public/Input/InputRebindCaptureManager.h"
+#include "Core/Public/Save/SettingsStore.h"
 #include "GameInputRebindTypes.h"
+
+namespace NorvesLib::Core::Input
+{
+    class InputGlyphResolver;
+}
 
 namespace Game::Input
 {
@@ -31,6 +37,9 @@ namespace Game::Input
         GameInputSettings()=default;
         GameInputSettings(const GameInputSettings&)=delete;
         GameInputSettings& operator=(const GameInputSettings&)=delete;
+        /// 割当の確定を知らせる解決器を借りる。解決器には GetConfiguration().Current を Bind しておく。
+        /// 設定より先に解決器を破棄する場合は nullptr を渡す。
+        void SetGlyphResolver(NorvesLib::Core::Input::InputGlyphResolver* resolver) { m_GlyphResolver = resolver; }
         bool Initialize(NorvesLib::Core::Input::InputMapper& mapper);
         bool Initialize(NorvesLib::Core::Input::InputMapper& mapper,const NorvesLib::Core::Asset::AssetFileReader& reader,
             NorvesLib::Core::Container::TUniquePtr<NorvesLib::Core::Input::IInputBindingStore> store);
@@ -59,13 +68,23 @@ namespace Game::Input
         }
         NorvesLib::Core::Input::InputBindingStoreSaveResult Save() const;
         bool IsReady() const { return m_Ready; }
+        // 設定ストアはこの持ち主と同じ寿命を持ち、GameThread 専用。
+        NorvesLib::Core::Save::SettingsStore* GetUserSettings() { return m_UserSettings.get(); }
+        const NorvesLib::Core::Save::SettingsStore* GetUserSettings() const { return m_UserSettings.get(); }
+        const NorvesLib::Core::Save::SettingsLoadResult& GetUserSettingsLoadResult() const { return m_UserSettingsLoad; }
+        const NorvesLib::Core::Input::LegacyInputBindingMigrationResult& GetLegacyMigrationResult() const { return m_LegacyMigration; }
         // 内部設定への借用viewは更新成功/破棄で失効する。
         const NorvesLib::Core::Input::InputBindingConfiguration& GetConfiguration() const { return m_Configuration; }
         const NorvesLib::Core::Container::String& GetLastError() const { return m_LastError; }
     private:
         bool ApplyCandidate(NorvesLib::Core::Input::InputMapper& mapper,
             NorvesLib::Core::Input::InputBindingSet candidate);
+        NorvesLib::Core::Input::InputGlyphResolver* m_GlyphResolver = nullptr;
         NorvesLib::Core::Input::InputBindingConfiguration m_Configuration;
+        NorvesLib::Core::Container::TUniquePtr<NorvesLib::Core::Save::SettingsStore> m_UserSettings;
+        NorvesLib::Core::Save::SettingsLoadResult m_UserSettingsLoad;
+        NorvesLib::Core::Input::LegacyInputBindingMigrationResult m_LegacyMigration{
+            NorvesLib::Core::Input::ELegacyInputBindingMigration::NoLegacy, {}};
         NorvesLib::Core::Container::TUniquePtr<NorvesLib::Core::Input::IInputBindingStore> m_Store;
         NorvesLib::Core::Container::String m_LastError;
         bool m_Ready=false;

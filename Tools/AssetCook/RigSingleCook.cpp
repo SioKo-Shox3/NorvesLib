@@ -78,6 +78,17 @@ namespace NorvesLib::Tools::AssetCook::Detail
                                    C::AnsiString& error)
     {
         const bool bMesh = request.Format == "nvskel.v1.skinmesh.pnujiw.u32";
+        std::string clipError;
+        if (!ValidateClipOptimizeOptions(request.ClipOptimize, clipError))
+        {
+            return Fail(error, clipError.c_str());
+        }
+        if ((request.ClipOptimize.bEnabled || request.ClipOptimize.bAnyLimitGiven ||
+             request.ClipOptimize.bReportGiven || !request.ClipOptimize.ReportPath.empty()) &&
+            !HasRigRetarget(request))
+        {
+            return Fail(error, "リターゲット以外の v1 cook ではクリップ最適化を指定できません");
+        }
         if (!IsRigSingleFormat(request.Format) || request.Kind != (bMesh ? "model" : "animation") ||
             request.EntryTypeText != (bMesh ? "Skm1" : "Anm1") || HasSkeletalRoleFileRequest(request.RoleProfile) ||
             (bMesh && !request.ClipJointNodes.empty()) || request.ClipJointNodes.size() > 256 ||
@@ -100,6 +111,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
         legacy.RetargetProfilePath.clear();
         legacy.RetargetSourceClip.clear();
         legacy.RetargetClipName.clear();
+        legacy.ClipOptimize = {};
         SingleAssetCookRequest normalized;
         if (!NormalizeCacheCookRequest(legacy, normalized, error))
         {
@@ -110,6 +122,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
         normalized.EntryTypeText = request.EntryTypeText;
         normalized.AssetSetEmission = request.AssetSetEmission;
         normalized.ClipJointNodes = request.ClipJointNodes;
+        normalized.ClipOptimize = request.ClipOptimize;
         if (HasRigRetarget(request))
         {
             std::error_code ec;
@@ -125,6 +138,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
             {
                 return Fail(error, "retarget_profile_or_clip");
             }
+            normalized.RetargetReportPath = request.RetargetReportPath;
             normalized.RetargetSourceClip = request.RetargetSourceClip;
             normalized.RetargetClipName = request.RetargetClipName;
         }
@@ -169,6 +183,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
                 {
                     std::fprintf(stderr, "AssetCook warning: %s\n", warning.c_str());
                 }
+                PrintRigSplitBaseColorImportReport(split, result);
             }
             hash = result.SourceHash;
             images = std::move(result.TexturePlans);
@@ -217,12 +232,31 @@ namespace NorvesLib::Tools::AssetCook::Detail
                 return Fail(error, "clip_source_snapshot_mismatch");
             }
             I::LoadedImportSettingsDocument document;
-            if (!IsBvhRetargetSource(request))
+            bool bAnalyze = true;
+            S::RigClipAnalysisOptions analysis;
+            C::AnsiString rootJoint;
+            const bool bLoadDocument = !IsBvhRetargetSource(request);
+            if (bLoadDocument)
             {
                 if (I::LoadImportSettingsDocument(request.InputPath, options, document).Result !=
                     I::SettingsFileResult::Success)
                 {
                     return Fail(error, "clip_sidecar");
+                }
+                if (HasRigRetarget(request))
+                {
+                    if (document.Settings.Clip.IsPresent())
+                    {
+                        return Fail(error, "retarget_clip_settings");
+                    }
+                }
+                else
+                {
+                    C::AnsiString reason;
+                    if (!ApplyClipImportSettings(document.Settings.Clip, 0, bAnalyze, analysis, rootJoint, reason))
+                    {
+                        return Fail(error, reason.c_str());
+                    }
                 }
                 const auto sidecarPath =
                     document.Path.empty() ? std::filesystem::path{} : std::filesystem::weakly_canonical(document.Path);
@@ -297,6 +331,10 @@ namespace NorvesLib::Tools::AssetCook::Detail
                 }
             }
             hash = dependencies.Fingerprint;
+            if (!HasRigRetarget(request) && bLoadDocument)
+            {
+                hash = I::AppendClipImportSettingsHash(hash, document.Settings.Clip);
+            }
             RigSplitCookEntry entry;
             auto& r = entry.Reference;
             r.LogicalPath = request.LogicalPath;
@@ -327,14 +365,15 @@ namespace NorvesLib::Tools::AssetCook::Detail
                 geometry.Path = document.Path;
                 geometry.bPresent = document.bPresent;
                 S::RigClipSourceSelection selection{request.ClipJointNodes};
-                S::RigClipAnalysisOptions analysis;
                 S::RigGltfImportCapture capture;
                 RigClipBankCookResult cooked;
+                bool bRootJointMissing = false;
                 if (!CookRigClipBankV1NativePath(source, request.InputPath, request.Format, cooked, report, limits,
-                                                 &geometry, &request.SkeletalDecode, profile, &selection, &analysis,
-                                                 &capture))
+                                                 &geometry, &request.SkeletalDecode, profile, &selection,
+                                                 bAnalyze ? &analysis : nullptr, &capture, rootJoint,
+                                                 &bRootJointMissing))
                 {
-                    return Fail(error, "clip_source_cook");
+                    return Fail(error, bRootJointMissing ? "clip_root_not_found" : "clip_source_cook");
                 }
                 for (size_t i = 0; i < capture.Buffers.GetCount(); ++i)
                 {

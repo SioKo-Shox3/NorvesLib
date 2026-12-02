@@ -161,6 +161,36 @@ namespace NorvesLib::Core
         return m_version;
     }
 
+    Save::GameStateStore& NorvesEngine::GetGameStateStore()
+    {
+        return m_GameStateStore;
+    }
+
+    const Save::GameStateStore& NorvesEngine::GetGameStateStore() const
+    {
+        return m_GameStateStore;
+    }
+
+    Save::SaveService& NorvesEngine::GetSaveService()
+    {
+        return m_SaveService;
+    }
+
+    const Save::SaveService& NorvesEngine::GetSaveService() const
+    {
+        return m_SaveService;
+    }
+
+    Rendering::DepthConventionMode NorvesEngine::GetDepthConventionMode() const
+    {
+        return m_DepthConventionMode;
+    }
+
+    void NorvesEngine::SetDepthConventionMode(Rendering::DepthConventionMode mode)
+    {
+        m_DepthConventionMode = mode;
+    }
+
     ScriptRuntime& NorvesEngine::GetScriptRuntime()
     {
         return m_ScriptRuntime;
@@ -169,6 +199,16 @@ namespace NorvesLib::Core
     const ScriptRuntime& NorvesEngine::GetScriptRuntime() const
     {
         return m_ScriptRuntime;
+    }
+
+    const Platform::RuntimePaths& NorvesEngine::GetRuntimePaths() const
+    {
+        return m_RuntimePaths;
+    }
+
+    void NorvesEngine::SetRuntimePaths(const Platform::RuntimePaths& paths)
+    {
+        m_RuntimePaths = paths;
     }
 
 } // namespace NorvesLib::Core

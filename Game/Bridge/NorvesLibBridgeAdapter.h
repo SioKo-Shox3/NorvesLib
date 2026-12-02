@@ -16,6 +16,9 @@
 
 #if defined(NORVES_BRIDGE_ENABLED)
 
+#include "Bridge/BridgeAssetEditProtocol.h"
+#include "Bridge/BridgeCaptureProtocol.h"
+
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -78,6 +81,11 @@ namespace Game::Bridge
          * @param host イベント発火用の host（借用）
          */
         void SetHost(Game::Bridge::BridgeServerHost& host) { m_Host = &host; }
+
+        /**
+         * @brief GameThread の EndFrame の後・次の AdvanceFrame の前に毎フレーム 1 回、撮影を進める。
+         */
+        void TickDeterministicCapture();
 
 #if defined(NORVES_BRIDGE_TESTING)
         struct ViewportThumbnailCaptureProviderForTesting
@@ -408,6 +416,30 @@ namespace Game::Bridge
         Norves::Bridge::Result<Norves::Bridge::JsonValue, Norves::Bridge::BridgeError>
         assetReloadManifest(const Norves::Bridge::JsonValue& params) override;
 
+        /**
+         * @brief asset.getProperties。資産のプロパティ一覧を値コピーで返す。
+         * @param params {logicalPath}。拒否は ENGINE_ASSET_EDIT_REJECTED と data {method, reason, path?}。
+         * @return {logicalPath, properties:[{path, valueType, value, unit?, minimum?, maximum?, description?}]}。
+         */
+        Norves::Bridge::Result<Norves::Bridge::JsonValue, Norves::Bridge::BridgeError>
+        assetGetProperties(const Norves::Bridge::JsonValue& params) override;
+
+        /**
+         * @brief asset.setProperty。資産の指定プロパティを編集サービスで変更する。
+         * @param params {logicalPath, path, value}。拒否は ENGINE_ASSET_EDIT_REJECTED と data {method, reason, path?}。
+         * @return {previousValue, appliedValue?}。変更前の値を必ず含む。
+         */
+        Norves::Bridge::Result<Norves::Bridge::JsonValue, Norves::Bridge::BridgeError>
+        assetSetProperty(const Norves::Bridge::JsonValue& params) override;
+
+        /**
+         * @brief asset.save。編集サービスが保持する資産を同期で保存する。
+         * @param params {logicalPath}。拒否は ENGINE_ASSET_EDIT_REJECTED と data {method, reason, path?}。
+         * @return {saved:true}。応答の完了が保存の完了を表す。
+         */
+        Norves::Bridge::Result<Norves::Bridge::JsonValue, Norves::Bridge::BridgeError>
+        assetSave(const Norves::Bridge::JsonValue& params) override;
+
         // --- Viewport ---
 
         /**
@@ -417,6 +449,7 @@ namespace Game::Bridge
          * encoder と Bridge の base64 helper で schema 準拠の成功応答を返す。フレーム未到着、
          * pending、未初期化、GEngine null、キャプチャ/エンコード失敗、params 不正はいずれも
          * BridgeError にせず、cap に収まる直近キャッシュまたは placeholder を返す。
+         * 決定的な撮影が撮影枠を使用中の場合は ENGINE_CAPTURE_BUSY を返す。
          *
          * @param params リクエスト params（借用、maxWidth/maxHeight を lenient に読む）
          * @return {imageBase64,mimeType,width,height} を収めた成功 JsonValue
@@ -425,7 +458,20 @@ namespace Game::Bridge
         Norves::Bridge::Result<Norves::Bridge::JsonValue, Norves::Bridge::BridgeError>
         viewportGetThumbnail(const Norves::Bridge::JsonValue& params) override;
 
+        /**
+         * @brief viewport.captureDeterministic の要求を受け付け、撮影 ID を返す。
+         * @param params 撮影先、出力名、待機フレーム数、最大寸法を含む要求。
+         * @return 受付結果または理由を含むエラー。
+         */
+        Norves::Bridge::Result<Norves::Bridge::JsonValue, Norves::Bridge::BridgeError>
+        viewportCaptureDeterministic(const Norves::Bridge::JsonValue& params) override;
+
     private:
+        /** @brief 初回の資産編集要求でサービスを生成し、未保存の編集を保持する。 */
+        BridgeAssetEditService& GetAssetEditService();
+
+        Container::TUniquePtr<BridgeAssetEditService> m_AssetEditService;
+
         /**
          * @brief セッション id 採番用の単調カウンタ
          *
@@ -455,6 +501,8 @@ namespace Game::Bridge
          * @note SetHost で注入され、EmitEvent / Start・StopLogForwarding はゲームスレッド上から呼ばれる。
          */
         Game::Bridge::BridgeServerHost* m_Host = nullptr;
+
+        BridgeCaptureProtocol m_CaptureProtocol;
 
         std::string m_CachedViewportThumbnailBase64;
         uint32_t m_CachedViewportThumbnailWidth = 0;

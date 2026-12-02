@@ -218,6 +218,77 @@ namespace NorvesLib::RHI
         return capabilities;
     }
 
+    /** @brief 開発ビルドの起動引数で GPU の能力を絞る上書き。既定では何も絞らない */
+    struct CapabilityOverrides
+    {
+        /** @brief 加速構造・ray query・RT パイプラインの拡張と feature を有効にしない */
+        bool bDisableRayTracing = false;
+
+        /** @brief VK_NV_cooperative_vector を有効にしない */
+        bool bDisableCooperativeVector = false;
+
+        /** @brief VK_NV_cluster_acceleration_structure を利用不可として扱う */
+        bool bDisableMegaGeometry = false;
+
+        /** @brief DeviceLocal ヒープの見かけの上限（MiB）。0 は上書きなし */
+        uint32_t VramBudgetMiB = 0;
+
+        /** @brief 能力や予算の指定が一つでもあるか */
+        constexpr bool HasAny() const
+        {
+            return bDisableRayTracing || bDisableCooperativeVector || bDisableMegaGeometry || VramBudgetMiB != 0;
+        }
+    };
+
+    /** @brief 上書きの前後で使う任意の能力の有無。物理デバイスの拡張と機能の照会結果を元にする */
+    struct OptionalFeatureAvailability
+    {
+        /** @brief レイトレーシングの拡張と機能の有無 */
+        RayTracingFeatureAvailability RayTracing;
+
+        /** @brief VK_NV_cooperative_vector 拡張が利用可能か */
+        bool bCooperativeVectorExtension = false;
+
+        /** @brief VK_NV_cluster_acceleration_structure 拡張が利用可能か */
+        bool bClusterAccelerationStructureExtension = false;
+    };
+
+    /** @brief 指定された能力を利用不可にする。RT を無効にすると、加速構造が前提のクラスタ加速構造も無効になる */
+    constexpr OptionalFeatureAvailability ApplyCapabilityOverrides(
+        const OptionalFeatureAvailability& availability, const CapabilityOverrides& overrides)
+    {
+        OptionalFeatureAvailability result = availability;
+        if (overrides.bDisableRayTracing)
+        {
+            result.RayTracing = RayTracingFeatureAvailability{};
+        }
+        if (overrides.bDisableRayTracing || overrides.bDisableMegaGeometry)
+        {
+            result.bClusterAccelerationStructureExtension = false;
+        }
+        if (overrides.bDisableCooperativeVector)
+        {
+            result.bCooperativeVectorExtension = false;
+        }
+        return result;
+    }
+
+    /** @brief 予算と DeviceLocal ヒープの大きさを指定上限まで絞り、使用量と予算の有効性を保つ */
+    constexpr VideoMemoryBudget ApplyVideoMemoryBudgetOverride(
+        const VideoMemoryBudget& budget, const CapabilityOverrides& overrides)
+    {
+        if (overrides.VramBudgetMiB == 0)
+        {
+            return budget;
+        }
+
+        const uint64_t limitBytes = static_cast<uint64_t>(overrides.VramBudgetMiB) * 1024 * 1024;
+        VideoMemoryBudget result = budget;
+        result.BudgetBytes = budget.BudgetBytes < limitBytes ? budget.BudgetBytes : limitBytes;
+        result.DeviceLocalHeapBytes = budget.DeviceLocalHeapBytes < limitBytes ? budget.DeviceLocalHeapBytes : limitBytes;
+        return result;
+    }
+
     /**
      * @brief GPUデバイスの能力情報
      *
@@ -274,6 +345,9 @@ namespace NorvesLib::RHI
 
         /** @brief DrawIndirectFirstInstance（Vulkanコア機能）が論理デバイスで有効か */
         bool bDrawIndirectFirstInstance = false;
+
+        /** @brief multiDrawIndirect（Vulkan コア機能。drawCount > 1 の間接描画）が論理デバイスで有効か */
+        bool bMultiDrawIndirect = false;
 
         /** @brief バッファのdevice address機能が論理デバイスで有効か */
         bool bBufferDeviceAddress = false;

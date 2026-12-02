@@ -1052,6 +1052,16 @@ namespace NorvesLib::Core::Rendering
         }
     }
 
+    void SkinnedMeshResources::PreloadFrameLeases(
+        const Container::VariableArray<Container::TSharedPtr<const SkinnedMeshFrameLease>>& frameLeases)
+    {
+        auto* impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        if (impl && impl->SkinnedMeshes)
+        {
+            impl->SkinnedMeshes->PreloadFrameLeases(frameLeases);
+        }
+    }
+
     bool SkinnedMeshResources::PrepareDraw(
         const Container::TSharedPtr<const SkinnedMeshFrameLease>& frameLease,
         const Container::VariableArray<Math::Matrix4x4>& bonePalette,
@@ -1116,6 +1126,13 @@ namespace NorvesLib::Core::Rendering
         out.clear();
         auto* impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
         return impl && impl->SkinnedMeshes && impl->SkinnedMeshes->TryGetChunks(handle, out);
+    }
+
+    bool SkinnedMeshResources::TryGetSurfaceSource(SkinnedMeshHandle handle, SkinnedSurfaceGpuSource& out) const
+    {
+        out = {};
+        auto* impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        return impl && impl->SkinnedMeshes && impl->SkinnedMeshes->TryGetSurfaceSource(handle, out);
     }
 
     void SkinnedMeshResources::SetChunkBuilderForTesting(MeshIndexChunkBuilder builder)
@@ -1380,6 +1397,14 @@ namespace NorvesLib::Core::Rendering
         return impl && impl->MegaGeometryResources
                    ? impl->MegaGeometryResources->GetModelMegaMeshHandle(handle)
                    : MegaGeometry::MegaMeshHandle::Invalid();
+    }
+
+    Container::String MegaGeometryResources::GetModelSourcePath(ModelHandle handle) const
+    {
+        auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        return impl && impl->MegaGeometryResources
+                   ? impl->MegaGeometryResources->GetModelSourcePath(handle)
+                   : Container::String{};
     }
 
     size_t MegaGeometryResources::GetModelCount() const

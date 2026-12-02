@@ -1,4 +1,5 @@
 ﻿#include "MeshCooker.h"
+#include "ClipOptimizeCliOptions.h"
 #include "SkeletalBvhCook.h"
 #include "MeshMaterialV1Plan.h"
 #include "Resource/GltfNativePath.h"
@@ -19,6 +20,7 @@
 #include "Resource/GltfBufferJson.h"
 #include "Resource/GltfDocumentProfile.h"
 #include "Resource/GltfImageSource.h"
+#include "Resource/GltfNodeTransform.h"
 #include "Resource/ImportSettingsFile.h"
 #include "Resource/ImportSettingsHash.h"
 #include "Resource/ImportTransform.h"
@@ -28,9 +30,12 @@
 #include "Resource/SkeletalLimits.h"
 #include "Resource/SkeletalSubmeshBounds.h"
 #include "Resource/SkeletalSubmeshLayout.h"
+#include "Resource/VertexTangentGeneration.h"
 #include "Text/JsonDocument.h"
 #include "Sha256Digest.h"
+#include "Asset/CookedTerrainFormat.h"
 #include "TerrainCliffDetail.h"
+#include "TerrainSpec.h"
 
 #include <algorithm>
 #include <bit>
@@ -40,6 +45,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <type_traits>
 #include <utility>
@@ -72,7 +78,11 @@ namespace NorvesLib::Tools::AssetCook
         namespace SubmeshRecordOffset = NorvesLib::Core::Asset::CookedMeshFormatV0::SubmeshRecordOffset;
         namespace VertexRecordOffset = NorvesLib::Core::Asset::CookedMeshFormatV0::VertexRecordOffset;
 
+        constexpr auto UnsupportedFbxSourceReason =
+            u8"unsupported_source_format: fbx（FBX は直接取り込まない。Blender で glTF/GLB に書き出してから渡す）";
+
         constexpr uint32_t GltfFloatComponent = 5126;
+        constexpr uint32_t GltfUInt8Component = 5121;
         constexpr uint32_t GltfUInt16Component = 5123;
         constexpr uint32_t GltfUInt32Component = 5125;
         constexpr uint32_t GltfTrianglesMode = 4;
@@ -86,6 +96,8 @@ namespace NorvesLib::Tools::AssetCook
         // の形式名を指定した従来のクックは変わらない。
         constexpr AnsiStringView SupportedMeshFormatLodGraph = "nvmesh.v1.mesh3d.pnt.u32.lodgraph";
         constexpr AnsiStringView SupportedSkeletalFormat = "nvskel.v0.skinned.pnujiw.u32";
+        constexpr float kTerrainNvtrnTextureTileMeters = 4.0f;
+        constexpr uint32_t kTerrainNvtrnTileVersion = 1;
 
         using MeshByteArray = NorvesLib::Core::Container::VariableArray<uint8_t>;
 
@@ -97,12 +109,7 @@ namespace NorvesLib::Tools::AssetCook
             Index,
         };
 
-        struct MeshVertexPnt
-        {
-            float Position[3] = {};
-            float Normal[3] = {};
-            float TexCoord[2] = {};
-        };
+        using MeshVertexPnt = TerrainNvtrnTileVertex;
 
         static_assert(sizeof(MeshVertexPnt) == Format::VertexRecordSize);
 
@@ -113,6 +120,7 @@ namespace NorvesLib::Tools::AssetCook
             uint32_t ComponentType = 0;
             uint32_t Count = 0;
             AnsiString Type;
+            bool bNormalized = false;
         };
 
         struct BufferViewInfo
@@ -132,6 +140,12 @@ namespace NorvesLib::Tools::AssetCook
             uint32_t IndexAccessor = 0;
             uint32_t MaterialIndex = 0;
             bool bHasMaterial = false;
+            uint32_t TangentAccessor = 0;
+            bool bHasTangent = false;
+            uint32_t ColorAccessor = 0;
+            bool bHasColor = false;
+            uint32_t TexCoord1Accessor = 0;
+            bool bHasTexCoord1 = false;
         };
 
         struct AccessorLayout
@@ -243,6 +257,15 @@ namespace NorvesLib::Tools::AssetCook
                 bytes[index] = static_cast<uint8_t>((value >> (index * 8)) & 0xffull);
             }
             return Fnv1a64Update(hash, bytes, sizeof(bytes));
+        }
+
+        uint64_t AppendClipOptimizeHash(uint64_t hash, const ClipOptimizeCookOptions& options)
+        {
+            constexpr char tag[] = "norves.clip-optimize.v1";
+            hash = Fnv1a64Update(hash, reinterpret_cast<const uint8_t*>(tag), sizeof(tag));
+            hash = Fnv1a64UpdateLe64(hash, std::bit_cast<uint64_t>(options.Settings.MaxVertexErrorMeters));
+            hash = Fnv1a64UpdateLe64(hash, std::bit_cast<uint64_t>(options.Settings.MaxJointErrorMeters));
+            return Fnv1a64UpdateLe64(hash, std::bit_cast<uint64_t>(options.Settings.MaxRotationErrorDegrees));
         }
 
         // 埋込みbufferは元sourceに含まれる。外部bufferは余剰を含む全量をJSON順で加える。
@@ -512,10 +535,14 @@ namespace NorvesLib::Tools::AssetCook
                 }
 
                 const JsonValue normalized = value.FindMember("normalized");
-                if (normalized.IsValid() && (!normalized.IsBoolean() || normalized.AsBool()))
+                if (normalized.IsValid())
                 {
-                    error = "normalized glTF accessors are not supported";
-                    return false;
+                    if (!normalized.IsBoolean())
+                    {
+                        error = AnsiString("glTF の accessor ") + FormatInteger(index) + " の normalized が真偽値ではない";
+                        return false;
+                    }
+                    accessor.bNormalized = normalized.AsBool();
                 }
                 outAccessors.push_back(std::move(accessor));
             }
@@ -567,6 +594,43 @@ namespace NorvesLib::Tools::AssetCook
                 (!bMultiple && primitives.GetArraySize() != 1))
             {
                 error = "NVMESH v0 requires exactly one glTF primitive";
+                if (!bMultiple && primitives.IsArray() && primitives.GetArraySize() > 1)
+                {
+                    error += ": materials=";
+                    const JsonValue materials = root.FindMember("materials");
+                    for (size_t index = 0; index < primitives.GetArraySize(); ++index)
+                    {
+                        if (index != 0)
+                        {
+                            error += ",";
+                        }
+                        uint32_t materialIndex = 0;
+                        AnsiString materialName = "(none)";
+                        if (TryReadRequiredUInt32(primitives.GetArrayElement(index), "material", materialIndex))
+                        {
+                            materialName = AnsiString("#") + FormatInteger(materialIndex);
+                            const JsonValue name = materials.GetArrayElement(materialIndex).FindMember("name");
+                            if (name.IsString() && !name.AsString().empty())
+                            {
+                                const String& text = name.AsString();
+                                const auto measured = Core::Asset::MeasureSkeletalNameEncoding<String::value_type>(
+                                    2, {text.data(), text.size()});
+                                if (measured.Succeeded())
+                                {
+                                    VariableArray<uint8_t> encoded(measured.ByteCount);
+                                    if (Core::Asset::EncodeSkeletalWireName<String::value_type>(
+                                            2, {text.data(), text.size()}, {encoded.data(), encoded.size()}).Succeeded())
+                                    {
+                                        materialName = AnsiString(AnsiStringView(
+                                            reinterpret_cast<const char*>(encoded.data()), encoded.size()));
+                                    }
+                                }
+                            }
+                        }
+                        error += AnsiString("\"") + materialName + "\"";
+                    }
+                    error += "（材質の違う primitive は nvmesh.v1.mesh3d.pnt.u32.clustered で焼く）";
+                }
                 return false;
             }
 
@@ -582,6 +646,23 @@ namespace NorvesLib::Tools::AssetCook
                 !TryReadOptionalUInt32(primitive, "material", 0, outPrimitive.MaterialIndex, &outPrimitive.bHasMaterial))
             {
                 error = "glTF primitive must be indexed TRIANGLES with POSITION, NORMAL and TEXCOORD_0";
+                return false;
+            }
+            if (!TryReadOptionalUInt32(attributes, "TANGENT", 0, outPrimitive.TangentAccessor,
+                                       &outPrimitive.bHasTangent))
+            {
+                error = "TANGENT の accessor 番号が不正";
+                return false;
+            }
+            if (!TryReadOptionalUInt32(attributes, "COLOR_0", 0, outPrimitive.ColorAccessor, &outPrimitive.bHasColor))
+            {
+                error = "COLOR_0 の accessor 番号が不正";
+                return false;
+            }
+            if (!TryReadOptionalUInt32(attributes, "TEXCOORD_1", 0, outPrimitive.TexCoord1Accessor,
+                                       &outPrimitive.bHasTexCoord1))
+            {
+                error = "TEXCOORD_1 の accessor 番号が不正";
                 return false;
             }
             return true;
@@ -718,7 +799,8 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
 
-            const size_t componentSize = requiredComponentType == GltfUInt16Component ? 2 : 4;
+            const size_t componentSize = requiredComponentType == GltfUInt8Component
+                ? 1 : (requiredComponentType == GltfUInt16Component ? 2 : 4);
             size_t elementSize = 0;
             if (!CheckedMultiply(componentSize, componentCount, elementSize))
             {
@@ -833,6 +915,11 @@ namespace NorvesLib::Tools::AssetCook
             const AccessorInfo& normals = accessors[primitive.NormalAccessor];
             const AccessorInfo& texCoords = accessors[primitive.TexCoordAccessor];
             const AccessorInfo& indices = accessors[primitive.IndexAccessor];
+            if (positions.bNormalized || normals.bNormalized || texCoords.bNormalized || indices.bNormalized)
+            {
+                error = "POSITION・NORMAL・TEXCOORD_0・indices の accessor は normalized に対応しない";
+                return false;
+            }
             if (positions.Count == 0 || positions.Count != normals.Count || positions.Count != texCoords.Count)
             {
                 error = "glTF vertex attribute counts must match and be non-zero";
@@ -929,6 +1016,97 @@ namespace NorvesLib::Tools::AssetCook
             for (size_t index = 0; index < outIndices.size(); index += 3)
             {
                 std::swap(outIndices[index + 1], outIndices[index + 2]);
+            }
+            return true;
+        }
+
+        enum class VertexExtraAttribute : uint8_t
+        {
+            Tangent,
+            Color0,
+            TexCoord1,
+        };
+
+        bool ExtractVertexExtraAttribute(const VariableArray<AccessorInfo>& accessors,
+                                         const VariableArray<BufferViewInfo>& bufferViews,
+                                         const Gltf::BufferSet& buffers, uint32_t accessorIndex, uint32_t vertexCount,
+                                         VertexExtraAttribute attribute, VariableArray<float>& outValues,
+                                         AnsiString& error)
+        {
+            const bool bTangent = attribute == VertexExtraAttribute::Tangent;
+            const bool bColor = attribute == VertexExtraAttribute::Color0;
+            const char* label = bTangent ? "TANGENT" : (bColor ? "COLOR_0" : "TEXCOORD_1");
+            if (accessorIndex >= accessors.size())
+            {
+                error = AnsiString(label) + " の accessor 番号が範囲外";
+                return false;
+            }
+
+            const AccessorInfo& accessor = accessors[accessorIndex];
+            if (accessor.Count != vertexCount)
+            {
+                error = AnsiString(label) + " の accessor の要素数が POSITION と一致しない";
+                return false;
+            }
+
+            const AnsiStringView type(accessor.Type);
+            const bool bColorVec3 = bColor && type == AnsiStringView("VEC3");
+            const size_t outputComponentCount = bTangent || bColor ? 4 : 2;
+            const size_t componentCount = bColorVec3 ? 3 : outputComponentCount;
+            const AnsiStringView requiredType = bColorVec3 ? "VEC3" : (outputComponentCount == 4 ? "VEC4" : "VEC2");
+            const bool bFloat = accessor.ComponentType == GltfFloatComponent && !accessor.bNormalized;
+            const bool bUnorm8 = !bTangent && accessor.ComponentType == GltfUInt8Component && accessor.bNormalized;
+            const bool bUnorm16 = !bTangent && accessor.ComponentType == GltfUInt16Component && accessor.bNormalized;
+            if (type != requiredType || (!bFloat && !bUnorm8 && !bUnorm16))
+            {
+                error = AnsiString(label) + " の accessor の型が対応外";
+                return false;
+            }
+
+            AccessorLayout layout;
+            if (!ValidateAccessorLayout(accessor, bufferViews, buffers, accessor.ComponentType, requiredType,
+                                        componentCount, label, AccessorUsage::VertexAttribute, layout, error))
+            {
+                error = AnsiString(label) + " の accessor の配置が不正";
+                return false;
+            }
+
+            size_t outputSize = 0;
+            if (!CheckedMultiply(vertexCount, outputComponentCount * sizeof(float), outputSize))
+            {
+                error = AnsiString(label) + " の展開後の属性サイズが上限を超える";
+                return false;
+            }
+            outValues.resize(outputSize / sizeof(float));
+            static_assert(std::endian::native == std::endian::little);
+            for (size_t vertexIndex = 0; vertexIndex < vertexCount; ++vertexIndex)
+            {
+                const uint8_t* source = layout.pData + vertexIndex * layout.Stride;
+                float* destination = outValues.data() + vertexIndex * outputComponentCount;
+                if (bFloat)
+                {
+                    std::memcpy(destination, source, componentCount * sizeof(float));
+                }
+                else if (bUnorm8)
+                {
+                    for (size_t component = 0; component < componentCount; ++component)
+                    {
+                        destination[component] = source[component] / 255.0f;
+                    }
+                }
+                else
+                {
+                    for (size_t component = 0; component < componentCount; ++component)
+                    {
+                        uint16_t value;
+                        std::memcpy(&value, source + component * sizeof(value), sizeof(value));
+                        destination[component] = value / 65535.0f;
+                    }
+                }
+                if (bColorVec3)
+                {
+                    destination[3] = 1.0f;
+                }
             }
             return true;
         }
@@ -1436,9 +1614,21 @@ namespace NorvesLib::Tools::AssetCook
                               const MaterialReferences& materialReferences, MeshByteArray& outBytes, AnsiString& error,
                               const MeshMaterialV1Plan* materialV1 = nullptr,
                               const MeshMaterialV1SetPlan* materialSet = nullptr,
-                              Core::Container::Span<const Core::Asset::CookedMeshSubmesh> submeshes = {})
+                              Core::Container::Span<const Core::Asset::CookedMeshSubmesh> submeshes = {},
+                              Core::Container::Span<const Core::Rendering::MeshVertexExtra> vertexExtras = {})
         {
             const bool bV1 = materialV1 || materialSet;
+            const bool bHasVertexExtras = !vertexExtras.empty();
+            if (bHasVertexExtras && bV1)
+            {
+                error = "clustered NVMESH v1 は拡張頂点に対応していない";
+                return false;
+            }
+            if (bHasVertexExtras && vertexExtras.size() != vertices.size())
+            {
+                error = "NVMESH の拡張頂点数が通常の頂点数と一致しない";
+                return false;
+            }
             const size_t materialCount = materialSet ? materialSet->Materials.size() : 1;
             const size_t submeshCount = materialSet ? submeshes.size() : 1;
             if ((materialV1 && materialSet) || materialCount == 0 || materialCount > UINT32_MAX || submeshCount == 0 ||
@@ -1507,11 +1697,13 @@ namespace NorvesLib::Tools::AssetCook
             size_t submeshTableSize = 0, materialTableSize = 0;
             size_t clusterTableSize = 0;
             size_t vertexPayloadSize = 0;
+            size_t extraVertexSize = 0;
             size_t indexPayloadSize = 0;
             if (!CheckedMultiply(submeshCount, Format::SubmeshRecordSize, submeshTableSize) ||
                 !CheckedMultiply(materialCount, materialRecordSize, materialTableSize) ||
                 !CheckedMultiply(clusters.size(), clusterRecordSize, clusterTableSize) ||
                 !CheckedMultiply(vertices.size(), Format::VertexRecordSize, vertexPayloadSize) ||
+                !CheckedMultiply(vertexExtras.size(), Format::ExtraVertexRecordSize, extraVertexSize) ||
                 !CheckedMultiply(indices.size(), sizeof(uint32_t), indexPayloadSize))
             {
                 error = "mesh section size overflow";
@@ -1523,6 +1715,7 @@ namespace NorvesLib::Tools::AssetCook
             size_t clusterTableOffset = 0;
             size_t stringTableOffset = 0;
             size_t vertexPayloadOffset = 0;
+            size_t extraVertexOffset = 0;
             size_t indexPayloadOffset = 0;
             size_t fileSize = 0;
             size_t sectionEnd = 0;
@@ -1535,6 +1728,9 @@ namespace NorvesLib::Tools::AssetCook
                 !CheckedAdd(stringTableOffset, stringTable.size(), sectionEnd) ||
                 !AlignUp(sectionEnd, Format::SectionAlignment, vertexPayloadOffset) ||
                 !CheckedAdd(vertexPayloadOffset, vertexPayloadSize, sectionEnd) ||
+                (bHasVertexExtras &&
+                 (!AlignUp(sectionEnd, Format::SectionAlignment, extraVertexOffset) ||
+                  !CheckedAdd(extraVertexOffset, extraVertexSize, sectionEnd))) ||
                 !AlignUp(sectionEnd, Format::SectionAlignment, indexPayloadOffset) ||
                 !CheckedAdd(indexPayloadOffset, indexPayloadSize, fileSize))
             {
@@ -1556,7 +1752,8 @@ namespace NorvesLib::Tools::AssetCook
             WriteLe32(outBytes, HeaderOffset::HeaderSize, static_cast<uint32_t>(Format::HeaderSize));
             WriteLe16(outBytes, HeaderOffset::VersionMajor,
                       bV1 ? Core::Asset::CookedMeshClusteredFormatV1::VersionMajor : Format::VersionMajor);
-            WriteLe16(outBytes, HeaderOffset::VersionMinor, Format::VersionMinor);
+            WriteLe16(outBytes, HeaderOffset::VersionMinor,
+                      bHasVertexExtras ? Format::VersionMinorVertexExtra : Format::VersionMinor);
             WriteLe32(outBytes, HeaderOffset::EndianMarker, Format::EndianMarker);
             WriteLe32(outBytes, HeaderOffset::VertexRecordSize, static_cast<uint32_t>(Format::VertexRecordSize));
             WriteLe32(outBytes, HeaderOffset::SubmeshRecordSize, static_cast<uint32_t>(Format::SubmeshRecordSize));
@@ -1591,6 +1788,12 @@ namespace NorvesLib::Tools::AssetCook
             WriteLe32(outBytes, HeaderOffset::ClusterMaxTriangles, Format::ClusterMaxTriangles);
             WriteLe32(outBytes, HeaderOffset::ClusterMaxVertices, Format::ClusterMaxVertices);
             WriteLe32(outBytes, HeaderOffset::ClusterSettingsFlags, Format::ClusterSettingsFlags);
+            if (bHasVertexExtras)
+            {
+                WriteLe32(outBytes, HeaderOffset::Flags, Format::HeaderFlagVertexExtra);
+                WriteLe64(outBytes, HeaderOffset::ExtraVertexOffset, extraVertexOffset);
+                WriteLe64(outBytes, HeaderOffset::ExtraVertexSize, extraVertexSize);
+            }
 
             if (materialSet)
             {
@@ -1707,6 +1910,24 @@ namespace NorvesLib::Tools::AssetCook
                 WriteFloat32(outBytes, recordOffset + VertexRecordOffset::NormalZ, vertex.Normal[2]);
                 WriteFloat32(outBytes, recordOffset + VertexRecordOffset::TexCoordU, vertex.TexCoord[0]);
                 WriteFloat32(outBytes, recordOffset + VertexRecordOffset::TexCoordV, vertex.TexCoord[1]);
+            }
+
+            namespace ExtraOffset = Core::Rendering::MeshVertexExtraOffset;
+            for (size_t vertexIndex = 0; vertexIndex < vertexExtras.size(); ++vertexIndex)
+            {
+                const Core::Rendering::MeshVertexExtra& extra = vertexExtras[vertexIndex];
+                const size_t recordOffset = extraVertexOffset + vertexIndex * Format::ExtraVertexRecordSize;
+                for (size_t component = 0; component < 4; ++component)
+                {
+                    WriteLe16(outBytes, recordOffset + ExtraOffset::Tangent + component * sizeof(uint16_t),
+                              extra.Tangent[component]);
+                    outBytes[recordOffset + ExtraOffset::Color0 + component] = extra.Color0[component];
+                }
+                for (size_t component = 0; component < 2; ++component)
+                {
+                    WriteLe16(outBytes, recordOffset + ExtraOffset::TexCoord1 + component * sizeof(uint16_t),
+                              extra.TexCoord1[component]);
+                }
             }
 
             for (size_t index = 0; index < indices.size(); ++index)
@@ -2034,11 +2255,20 @@ namespace NorvesLib::Tools::AssetCook
                 error = "NVMESH v1 vertex byte size overflow";
                 return false;
             }
+            const AssetImport::ImportVertexLayout layout{sizeof(MeshVertexPnt), offsetof(MeshVertexPnt, Position),
+                                                         offsetof(MeshVertexPnt, Normal),
+                                                         offsetof(MeshVertexPnt, TexCoord)};
+            const auto nodeTransform = Gltf::ResolveMeshNodeTransform(root, 0);
+            const auto nodeResult = Gltf::BakeMeshNodeTransform(nodeTransform,
+                {reinterpret_cast<uint8_t*>(vertices.data()), vertices.size() * sizeof(MeshVertexPnt)},
+                vertices.size(), layout, indices);
+            if (nodeResult != Gltf::NodeTransformResult::Success)
+            {
+                error = AnsiString("glTF node transform rejected: ") + Gltf::NodeTransformResultName(nodeResult);
+                return false;
+            }
             if (materials.Import.bPresent)
             {
-                const AssetImport::ImportVertexLayout layout{sizeof(MeshVertexPnt), offsetof(MeshVertexPnt, Position),
-                                                             offsetof(MeshVertexPnt, Normal),
-                                                             offsetof(MeshVertexPnt, TexCoord)};
                 const auto transformed = AssetImport::ApplyImportTransform(
                     {reinterpret_cast<uint8_t*>(vertices.data()), vertices.size() * sizeof(MeshVertexPnt)},
                     vertices.size(), layout, indices, materials.Import.Settings.Geometry);
@@ -2381,8 +2611,15 @@ namespace NorvesLib::Tools::AssetCook
         bool CookLodGraphMesh(const VariableArray<MeshVertexPnt>& vertices, const VariableArray<uint32_t>& indices,
                               const MaterialReferences& materialReferences, MeshCookResult& outResult,
                               AnsiString& error, uint32_t fallbackMinTriangles, uint32_t dagRootMaxClusters,
-                              uint32_t dagRootMinTriangles = 0, bool bLockOpenBoundary = false)
+                              uint32_t dagRootMinTriangles = 0, bool bLockOpenBoundary = false,
+                              Core::Container::Span<const Core::Rendering::MeshVertexExtra> vertexExtras = {})
         {
+            if (!vertexExtras.empty() && vertexExtras.size() != vertices.size())
+            {
+                error = "LOD の階層へ渡す拡張の頂点の数が頂点の数と一致しません";
+                return false;
+            }
+
             const auto bakeStart = std::chrono::steady_clock::now();
 
             VariableArray<NorvesLib::Core::Asset::CookedMeshVertex> cookedVertices;
@@ -2400,7 +2637,7 @@ namespace NorvesLib::Tools::AssetCook
             AnsiString dagError;
             if (!BakeMeshLodDag(cookedVertices.data(), cookedVertices.size(), indices.data(), indices.size(), dag,
                                 dagError, fallbackMinTriangles, dagRootMaxClusters, dagRootMinTriangles,
-                                bLockOpenBoundary))
+                                bLockOpenBoundary, vertexExtras.empty() ? nullptr : vertexExtras.data()))
             {
                 error = AnsiString("LOD の階層の焼き込みに失敗しました: ") + dagError;
                 return false;
@@ -2552,6 +2789,22 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return false;
             }
+            if (vertices.size() > std::numeric_limits<size_t>::max() / sizeof(MeshVertexPnt))
+            {
+                error = "import vertex byte size overflow";
+                return false;
+            }
+            const AssetImport::ImportVertexLayout layout{sizeof(MeshVertexPnt),
+                offsetof(MeshVertexPnt, Position), offsetof(MeshVertexPnt, Normal), offsetof(MeshVertexPnt, TexCoord)};
+            const auto nodeTransform = Gltf::ResolveMeshNodeTransform(root, 0);
+            const auto nodeResult = Gltf::BakeMeshNodeTransform(nodeTransform,
+                {reinterpret_cast<uint8_t*>(vertices.data()), vertices.size() * sizeof(MeshVertexPnt)},
+                vertices.size(), layout, indices);
+            if (nodeResult != Gltf::NodeTransformResult::Success)
+            {
+                error = AnsiString("glTF node transform rejected: ") + Gltf::NodeTransformResultName(nodeResult);
+                return false;
+            }
 
             const bool bV1 = format == SupportedMeshFormatV1;
             MeshMaterialV1Plan materialV1;
@@ -2574,19 +2827,60 @@ namespace NorvesLib::Tools::AssetCook
             }
             if (loadedImport.bPresent)
             {
-                if (vertices.size() > std::numeric_limits<size_t>::max() / sizeof(MeshVertexPnt))
-                {
-                    error = "import vertex byte size overflow";
-                    return false;
-                }
-                const AssetImport::ImportVertexLayout layout{sizeof(MeshVertexPnt),
-                    offsetof(MeshVertexPnt, Position), offsetof(MeshVertexPnt, Normal), offsetof(MeshVertexPnt, TexCoord)};
                 const auto transformed = AssetImport::ApplyImportTransform(
                     {reinterpret_cast<uint8_t*>(vertices.data()), vertices.size() * sizeof(MeshVertexPnt)},
                     vertices.size(), layout, indices, loadedImport.Settings);
                 if (transformed.Result != AssetImport::TransformResult::Success)
                 {
                     error = AnsiString("import transform rejected: status=") + FormatInteger(static_cast<int>(transformed.Result));
+                    return false;
+                }
+            }
+
+            VariableArray<Core::Rendering::MeshVertexExtra> vertexExtras;
+            if (!bV1)
+            {
+                VariableArray<float> tangents;
+                VariableArray<float> colors;
+                VariableArray<float> texCoords1;
+                const uint32_t vertexCount = accessors[primitive.PositionAccessor].Count;
+                if ((primitive.bHasTangent &&
+                     !ExtractVertexExtraAttribute(accessors, bufferViews, buffers, primitive.TangentAccessor,
+                                                  vertexCount, VertexExtraAttribute::Tangent, tangents, error)) ||
+                    (primitive.bHasColor &&
+                     !ExtractVertexExtraAttribute(accessors, bufferViews, buffers, primitive.ColorAccessor,
+                                                  vertexCount, VertexExtraAttribute::Color0, colors, error)) ||
+                    (primitive.bHasTexCoord1 &&
+                     !ExtractVertexExtraAttribute(accessors, bufferViews, buffers, primitive.TexCoord1Accessor,
+                                                  vertexCount, VertexExtraAttribute::TexCoord1, texCoords1, error)))
+                {
+                    return false;
+                }
+
+                AssetImport::VertexExtraInput input;
+                input.VertexCount = vertices.size();
+                input.Tangents = tangents;
+                input.Colors = colors;
+                input.TexCoords1 = texCoords1;
+                input.VertexBytes = {reinterpret_cast<const uint8_t*>(vertices.data()),
+                                     vertices.size() * sizeof(MeshVertexPnt)};
+                input.Layout = layout;
+                input.Indices = indices;
+                const JsonValue materials = root.FindMember("materials");
+                input.bMaterialHasNormalTexture = primitive.bHasMaterial && materials.IsArray() &&
+                    primitive.MaterialIndex < materials.GetArraySize() &&
+                    materials.GetArrayElement(primitive.MaterialIndex).FindMember("normalTexture").IsObject();
+                input.Import = loadedImport.bPresent ? &loadedImport.Settings : nullptr;
+                if (!nodeTransform.bIdentity)
+                {
+                    input.NodeMatrix = {nodeTransform.Matrix, 16};
+                    input.NodeDeterminant = nodeTransform.Determinant;
+                }
+
+                AnsiString extraError;
+                if (!AssetImport::BuildMeshVertexExtras(input, vertexExtras, extraError))
+                {
+                    error = extraError;
                     return false;
                 }
             }
@@ -2641,7 +2935,7 @@ namespace NorvesLib::Tools::AssetCook
             {
                 MeshCookResult v1Result;
                 if (!CookLodGraphMesh(vertices, indices, materialReferences, v1Result, error, fallbackMinTriangles,
-                                    dagRootMaxClusters))
+                                    dagRootMaxClusters, 0, false, vertexExtras))
                 {
                     return false;
                 }
@@ -2689,7 +2983,7 @@ namespace NorvesLib::Tools::AssetCook
             }
 
             if (!BuildNvmeshBytes(vertices, finalClusters, finalIndices, materialReferences, result.NvmeshBytes, error,
-                                  bV1 ? &materialV1 : nullptr))
+                                  bV1 ? &materialV1 : nullptr, nullptr, {}, vertexExtras))
             {
                 return false;
             }
@@ -3669,6 +3963,202 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        bool BuildTerrainNvtrnTileGeometryInternal(const Core::Asset::CookedTerrainData& terrain,
+            uint32_t tileX, uint32_t tileZ, TerrainNvtrnTileGeometry& outGeometry, AnsiString& error)
+        {
+            namespace Terrain = NorvesLib::Core::Rendering::Terrain;
+            outGeometry = {};
+            if (tileX >= terrain.TileCountX || tileZ >= terrain.TileCountZ)
+            {
+                error = AnsiString("terrain-tile:nvtrn の区画番号が範囲外です: tiles=") +
+                        FormatInteger(terrain.TileCountX) + "x" + FormatInteger(terrain.TileCountZ);
+                return false;
+            }
+            AnsiString fieldError;
+            const auto field = Terrain::TerrainHeightField::CreateFromCookedTerrain(terrain, fieldError);
+            if (!field)
+            {
+                error = AnsiString("NVTRN から高さ場を作れません: ") + fieldError;
+                return false;
+            }
+
+            const Terrain::TerrainGridLayout layout = field->GetGridLayout();
+            const uint32_t cells = terrain.TileCells;
+            const uint32_t side = cells + 1;
+            const uint32_t firstColumn = tileX * cells;
+            const uint32_t firstRow = tileZ * cells;
+            const float normalSpacing = static_cast<float>(layout.Spacing * 0.5);
+            const double lastX = layout.FirstX + static_cast<double>(layout.Columns - 1) * layout.Spacing;
+            const double lastZ = layout.FirstZ + static_cast<double>(layout.Rows - 1) * layout.Spacing;
+            // float に丸めた端が格子の外へ出たときだけ、法線の採取点を最も近い内側の float に寄せる。
+            const auto sampleCoordinate = [](float value, double first, double last)
+            {
+                if (static_cast<double>(value) < first)
+                {
+                    return std::nextafter(value, std::numeric_limits<float>::infinity());
+                }
+                if (static_cast<double>(value) > last)
+                {
+                    return std::nextafter(value, -std::numeric_limits<float>::infinity());
+                }
+                return value;
+            };
+            auto& vertices = outGeometry.Vertices;
+            vertices.resize(static_cast<size_t>(side) * side);
+            for (uint32_t row = 0; row < side; ++row)
+            {
+                for (uint32_t column = 0; column < side; ++column)
+                {
+                    const uint32_t globalColumn = firstColumn + column;
+                    const uint32_t globalRow = firstRow + row;
+                    const float x = static_cast<float>(layout.FirstX + static_cast<double>(globalColumn) * layout.Spacing);
+                    const float z = static_cast<float>(layout.FirstZ + static_cast<double>(globalRow) * layout.Spacing);
+                    const float y = field->GetGridVertexHeight(globalColumn, globalRow);
+                    Terrain::TerrainNormal normal = field->SampleNormal(x, z, normalSpacing);
+                    if (!field->Contains(x, z))
+                    {
+                        normal = field->SampleNormal(sampleCoordinate(x, layout.FirstX, lastX),
+                                                     sampleCoordinate(z, layout.FirstZ, lastZ), normalSpacing);
+                    }
+                    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) ||
+                        !std::isfinite(normal.X) || !std::isfinite(normal.Y) || !std::isfinite(normal.Z))
+                    {
+                        error = "NVTRN の区画の頂点の位置・法線が有限でありません";
+                        return false;
+                    }
+                    MeshVertexPnt& vertex = vertices[static_cast<size_t>(row) * side + column];
+                    vertex.Position[0] = x;
+                    vertex.Position[1] = y;
+                    vertex.Position[2] = z;
+                    vertex.Normal[0] = normal.X;
+                    vertex.Normal[1] = normal.Y;
+                    vertex.Normal[2] = normal.Z;
+                    vertex.TexCoord[0] = x / kTerrainNvtrnTextureTileMeters;
+                    vertex.TexCoord[1] = z / kTerrainNvtrnTextureTileMeters;
+                }
+            }
+
+            auto& indices = outGeometry.Indices;
+            indices.reserve(static_cast<size_t>(cells) * cells * 6);
+            for (uint32_t row = 0; row < cells; ++row)
+            {
+                for (uint32_t column = 0; column < cells; ++column)
+                {
+                    const uint32_t i00 = row * side + column;
+                    const uint32_t i10 = i00 + 1;
+                    const uint32_t i01 = i00 + side;
+                    const uint32_t i11 = i01 + 1;
+                    if (Terrain::UsesMainDiagonal(firstColumn + column, firstRow + row))
+                    {
+                        indices.push_back(i00);
+                        indices.push_back(i10);
+                        indices.push_back(i11);
+                        indices.push_back(i00);
+                        indices.push_back(i11);
+                        indices.push_back(i01);
+                    }
+                    else
+                    {
+                        indices.push_back(i00);
+                        indices.push_back(i10);
+                        indices.push_back(i01);
+                        indices.push_back(i10);
+                        indices.push_back(i11);
+                        indices.push_back(i01);
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        // NVTRN の全タイルを高さ場に戻し、指定区画の世界座標のメッシュを焼く。
+        bool CookTerrainNvtrnTileInternal(const uint8_t* inputBytes, size_t inputSize,
+                                          const std::filesystem::path& inputPath, uint32_t tileX, uint32_t tileZ,
+                                          AnsiStringView format, AnsiStringView logicalPath, MeshCookResult& outResult,
+                                          AnsiString& error, uint32_t fallbackMinTriangles, uint32_t dagRootMaxClusters,
+                                          bool bOuter = false)
+        {
+            namespace Asset = NorvesLib::Core::Asset;
+            namespace TerrainFormat = NorvesLib::Core::Asset::CookedTerrainFormatV0;
+
+            if (format != SupportedMeshFormatLodGraph)
+            {
+                error = "terrain-tile:nvtrn は nvmesh.v1.mesh3d.pnt.u32.lodgraph だけを焼けます";
+                return false;
+            }
+            if (!ValidateRelativePath(logicalPath, "model logical path", error))
+            {
+                return false;
+            }
+            if (inputBytes == nullptr && inputSize != 0)
+            {
+                error = "terrain-tile:nvtrn の入力バイト列が不正です";
+                return false;
+            }
+
+            TerrainSpecCookResult specResult;
+            const uint8_t* nvtrnBytes = inputBytes;
+            size_t nvtrnSize = inputSize;
+            if (inputSize < TerrainFormat::MagicSize ||
+                std::memcmp(inputBytes, TerrainFormat::Magic, TerrainFormat::MagicSize) != 0)
+            {
+                if (!CookTerrainSpecFile(inputPath, specResult, error))
+                {
+                    return false;
+                }
+                nvtrnBytes = specResult.Build.NvtrnBytes.data();
+                nvtrnSize = specResult.Build.NvtrnBytes.size();
+            }
+
+            const auto parsed = Asset::ParseCookedTerrain(AssetBlob::CopyBytes({nvtrnBytes, nvtrnSize}));
+            if (!parsed.Succeeded())
+            {
+                error = AnsiString("NVTRN の解析に失敗しました: status=") + FormatInteger(static_cast<int>(parsed.Status));
+                return false;
+            }
+            const Asset::CookedTerrainData& terrain = parsed.Terrain;
+            TerrainNvtrnTileGeometry geometry;
+            if (!(bOuter ? BuildTerrainNvtrnOuterTileGeometry(terrain, tileX, tileZ, geometry, error)
+                         : BuildTerrainNvtrnTileGeometry(terrain, tileX, tileZ, geometry, error)))
+            {
+                return false;
+            }
+            const auto& vertices = geometry.Vertices;
+            const auto& indices = geometry.Indices;
+            const uint32_t cells = bOuter ? terrain.OuterRing.TileCells : terrain.TileCells;
+            MeshCookResult result;
+            if (!CookLodGraphMesh(vertices, indices, {}, result, error, fallbackMinTriangles, dagRootMaxClusters, 0, true))
+            {
+                return false;
+            }
+            uint64_t hash = Fnv1a64Update(Format::Fnv1a64OffsetBasis, nvtrnBytes, nvtrnSize);
+            if (bOuter)
+            {
+                constexpr AnsiStringView outerMarker("terrain-tile:nvtrn:outer");
+                hash = Fnv1a64Update(hash, reinterpret_cast<const uint8_t*>(outerMarker.data()), outerMarker.size());
+            }
+            hash = Fnv1a64UpdateLe64(hash, tileX);
+            hash = Fnv1a64UpdateLe64(hash, tileZ);
+            hash = Fnv1a64UpdateLe64(hash, cells);
+            hash = Fnv1a64UpdateLe64(hash, std::bit_cast<uint32_t>(kTerrainNvtrnTextureTileMeters));
+            hash = Fnv1a64UpdateLe64(hash, kTerrainNvtrnTileVersion);
+            result.SourceHash = hash;
+            if (bOuter)
+            {
+                std::printf("TERRAIN_NVTRN_OUTER_TILE tile=%u,%u tiles=%ux%u vertices=%zu triangles=%zu edge_vertices=%u\n",
+                    tileX, tileZ, terrain.OuterRing.TileCountX, terrain.OuterRing.TileCountZ,
+                    vertices.size(), indices.size() / 3, geometry.EdgeVertexCount);
+            }
+            else
+            {
+                std::printf("TERRAIN_NVTRN_TILE tile=%u,%u tiles=%ux%u vertices=%zu triangles=%zu\n",
+                            tileX, tileZ, terrain.TileCountX, terrain.TileCountZ, vertices.size(), indices.size() / 3);
+            }
+            outResult = std::move(result);
+            return true;
+        }
+
         struct SkeletalStringReference
         {
             uint64_t Offset = 0;
@@ -4037,7 +4527,8 @@ namespace NorvesLib::Tools::AssetCook
                                       AnsiString& error,
                           const Core::AssetImport::ImportSettingsFileOptions* importOptions,
                           const Core::Skeletal::SkeletalGltfDecodeOptions* decodeOptions, SkeletalCookDiagnostics& diagnostics,
-                          const SkeletalBvhCookRequest* bvhRequest = nullptr, SkeletalBvhCookResult* bvhResult = nullptr)
+                          const SkeletalBvhCookRequest* bvhRequest = nullptr, SkeletalBvhCookResult* bvhResult = nullptr,
+                          const ClipOptimizeCookOptions* clipOptimize = nullptr)
         {
             if (format != SupportedSkeletalFormat)
             {
@@ -4110,6 +4601,10 @@ namespace NorvesLib::Tools::AssetCook
                     error += " morph_validated_targets=" + FormatInteger(decoded.Report.DroppedMorphTargetCount);
                     error += " morph_validated_channels=" + FormatInteger(decoded.Report.DroppedMorphAnimationChannelCount);
                 }
+                if (decoded.Status == Core::Skeletal::SkeletalGltfDecodeStatus::InvalidSkeleton)
+                {
+                    error += reinterpret_cast<const char*>(u8" 関節の親が関節ではない node（Blender の Armature など）の場合、旧 NVSKEL 0.2 では対応していません。--rig-split（NVSKEL v1）で cook してください。");
+                }
                 return false;
             }
 
@@ -4117,6 +4612,23 @@ namespace NorvesLib::Tools::AssetCook
                 !Detail::ApplyBvhCookRequest(*bvhRequest, decoded.Data, bvhResult->Report, bvhResult->ClipIndex, error))
             {
                 return false;
+            }
+            if (clipOptimize && clipOptimize->bEnabled)
+            {
+                Core::Container::VariableArray<Core::Skeletal::SkeletalRestTransform> defaultLocal;
+                if (!Core::Animation::BuildLegacyClipOptimizeDefaultLocal(decoded.Data.Joints, defaultLocal))
+                {
+                    error = reinterpret_cast<const char*>(u8"クリップの最適化に失敗した: 既定ローカルの構築に失敗しました");
+                    return false;
+                }
+                const Core::Animation::ClipOptimizeRig rig{decoded.Data.Joints, defaultLocal, decoded.Data.Vertices};
+                std::string reason;
+                if (!RunClipOptimizeStage(*clipOptimize, rig, decoded.Data.Clips, reason))
+                {
+                    error = AnsiString(reinterpret_cast<const char*>(u8"クリップの最適化に失敗した: ")) +
+                            AnsiString(reason.c_str());
+                    return false;
+                }
             }
             SkeletalCookResult result;
             if (!BuildNvskelBytes(decoded.Data, result.NvskelBytes, error,
@@ -4196,6 +4708,10 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
             result.SourceHash = policyHash.Value;
+            if (clipOptimize && clipOptimize->bEnabled)
+            {
+                result.SourceHash = AppendClipOptimizeHash(result.SourceHash, *clipOptimize);
+            }
             if (bvhRequest != nullptr)
             {
                 if (!Detail::AppendBvhCookHash(result.SourceHash, *bvhRequest, result.SourceHash))
@@ -4231,6 +4747,50 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
     } // namespace
+
+    bool IsFbxModelSource(const std::filesystem::path& path,
+                          Core::Container::Span<const uint8_t> head) noexcept
+    {
+        // 拡張子を取り出すための確保を避け、隠しファイル名そのものの .fbx は除く。
+        const auto& native = path.native();
+        const size_t size = native.size();
+        if (size > 4 && native[size - 4] == '.' &&
+            (native[size - 3] == 'f' || native[size - 3] == 'F') &&
+            (native[size - 2] == 'b' || native[size - 2] == 'B') &&
+            (native[size - 1] == 'x' || native[size - 1] == 'X') &&
+            native[size - 5] != '/' && native[size - 5] != '\\' && native[size - 5] != ':')
+        {
+            return true;
+        }
+        constexpr char binarySignature[] = "Kaydara FBX Binary";
+        constexpr char asciiSignature[] = "; FBX";
+        return head.data() != nullptr &&
+               ((head.size() >= sizeof(binarySignature) - 1 &&
+                 std::memcmp(head.data(), binarySignature, sizeof(binarySignature) - 1) == 0) ||
+                (head.size() >= sizeof(asciiSignature) - 1 &&
+                 std::memcmp(head.data(), asciiSignature, sizeof(asciiSignature) - 1) == 0));
+    }
+
+    bool RejectFbxModelSourceFile(const std::filesystem::path& path, Core::Container::AnsiString& error)
+    {
+        uint8_t head[18] = {};
+        size_t size = 0;
+        if (!IsFbxModelSource(path, {}))
+        {
+            std::ifstream file(path, std::ios::binary);
+            if (file.is_open())
+            {
+                file.read(reinterpret_cast<char*>(head), sizeof(head));
+                size = static_cast<size_t>(file.gcount());
+            }
+            if (!IsFbxModelSource(path, {head, size}))
+            {
+                return false;
+            }
+        }
+        error = reinterpret_cast<const char*>(UnsupportedFbxSourceReason);
+        return true;
+    }
 
     MeshEmbeddedImage& MeshEmbeddedImage::operator=(const MeshEmbeddedImage& other)
     {
@@ -4310,6 +4870,11 @@ namespace NorvesLib::Tools::AssetCook
                                     const std::filesystem::path& sourcePath, ModelInspection& outInspection,
                                     Core::Container::AnsiString& error)
     {
+        if (IsFbxModelSource(sourcePath, {sourceBytes, sourceSize}))
+        {
+            error = reinterpret_cast<const char*>(UnsupportedFbxSourceReason);
+            return false;
+        }
         if (!ValidateNativeCookPaths(sourcePath, nullptr, error))
         {
             return false;
@@ -4323,14 +4888,23 @@ namespace NorvesLib::Tools::AssetCook
                                               Core::Container::AnsiStringView logicalPath,
                                               ModelCookFingerprint& outResult, Core::Container::AnsiString& error,
                                               const Core::AssetImport::ImportSettingsFileOptions* importOptions,
-                                              const Core::Skeletal::SkeletalGltfDecodeOptions* decodeOptions)
+                                              const Core::Skeletal::SkeletalGltfDecodeOptions* decodeOptions,
+                                              const ClipOptimizeCookOptions* clipOptimize)
     {
         if (!ValidateNativeCookPaths(sourcePath, importOptions, error))
         {
             return false;
         }
-        return FingerprintModelCookSourceInternal(sourceBytes, sourceSize, format, sourcePath, logicalPath, outResult,
-                                                  error, importOptions, decodeOptions);
+        if (!FingerprintModelCookSourceInternal(sourceBytes, sourceSize, format, sourcePath, logicalPath, outResult,
+                                                error, importOptions, decodeOptions))
+        {
+            return false;
+        }
+        if (clipOptimize && clipOptimize->bEnabled)
+        {
+            outResult.SourceHash = AppendClipOptimizeHash(outResult.SourceHash, *clipOptimize);
+        }
+        return true;
     }
 
     bool CookGltfToNvmeshNativePath(const uint8_t *sourceBytes, size_t sourceSize,
@@ -4359,7 +4933,8 @@ namespace NorvesLib::Tools::AssetCook
                                     SkeletalCookResult& outResult, Core::Container::AnsiString& error,
                                     const Core::AssetImport::ImportSettingsFileOptions* importOptions,
                                     const Core::Skeletal::SkeletalGltfDecodeOptions* decodeOptions,
-                                    SkeletalCookDiagnostics* outDiagnostics)
+                                    SkeletalCookDiagnostics* outDiagnostics,
+                                    const ClipOptimizeCookOptions* clipOptimize)
     {
         if (outDiagnostics)
         {
@@ -4372,7 +4947,7 @@ namespace NorvesLib::Tools::AssetCook
         AnsiString internalError;
         SkeletalCookDiagnostics diagnostics;
         if (!CookGltfToNvskelInternal(sourceBytes, sourceSize, format, sourcePath, outResult, internalError,
-                                      importOptions, decodeOptions, diagnostics))
+                                      importOptions, decodeOptions, diagnostics, nullptr, nullptr, clipOptimize))
         {
             if (outDiagnostics)
             {
@@ -4392,7 +4967,8 @@ namespace NorvesLib::Tools::AssetCook
         Core::Container::AnsiStringView format, const std::filesystem::path& sourcePath,
         const SkeletalBvhCookRequest& request, SkeletalBvhCookResult& outResult,
         Core::Container::AnsiString& error, const Core::AssetImport::ImportSettingsFileOptions* importOptions,
-        const Core::Skeletal::SkeletalGltfDecodeOptions* decodeOptions)
+        const Core::Skeletal::SkeletalGltfDecodeOptions* decodeOptions,
+        const ClipOptimizeCookOptions* clipOptimize)
     {
         if (!ValidateNativeCookPaths(sourcePath, importOptions, error))
         {
@@ -4401,13 +4977,23 @@ namespace NorvesLib::Tools::AssetCook
         SkeletalBvhCookResult candidate;
         SkeletalCookDiagnostics diagnostics;
         if (!CookGltfToNvskelInternal(sourceBytes, sourceSize, format, sourcePath, candidate.Cook, error,
-                importOptions, decodeOptions, diagnostics, &request, &candidate))
+                importOptions, decodeOptions, diagnostics, &request, &candidate, clipOptimize))
         {
             return false;
         }
         static_assert(std::is_nothrow_move_assignable_v<SkeletalBvhCookResult>);
         outResult = std::move(candidate);
         return true;
+    }
+
+    bool CookGltfWithBvhToNvskelNativePath(const uint8_t* sourceBytes, size_t sourceSize,
+        Core::Container::AnsiStringView format, const std::filesystem::path& sourcePath,
+        const SkeletalBvhCookRequest& request, SkeletalBvhCookResult& outResult,
+        Core::Container::AnsiString& error, const Core::AssetImport::ImportSettingsFileOptions* importOptions,
+        const Core::Skeletal::SkeletalGltfDecodeOptions* decodeOptions)
+    {
+        return CookGltfWithBvhToNvskelNativePath(sourceBytes, sourceSize, format, sourcePath, request, outResult,
+                                                 error, importOptions, decodeOptions, nullptr);
     }
 
     // 既存narrow呼出元のASCII互換境界。native APIと同名overloadを増やさず、literal/{}を曖昧にしない。
@@ -4446,7 +5032,7 @@ namespace NorvesLib::Tools::AssetCook
     }
 
     bool TryParseTerrainTileGenerate(NorvesLib::Core::Container::AnsiStringView generate, uint32_t& outTileX,
-                                     uint32_t& outTileZ, bool& outDem)
+                                     uint32_t& outTileZ, TerrainTileSource& outSource)
     {
         namespace Spec = NorvesLib::Core::Rendering::Terrain::WastelandTerrain;
         if (IsTerrainTileCliffDetailOffGenerate(generate))
@@ -4455,7 +5041,7 @@ namespace NorvesLib::Tools::AssetCook
             const AnsiStringView plainPrefix("terrain-tile:dem-plain:");
             const AnsiString demGenerate =
                 AnsiString("terrain-tile:dem:") + AnsiString(generate.substr(plainPrefix.size()));
-            return TryParseTerrainTileGenerate(AnsiStringView(demGenerate), outTileX, outTileZ, outDem);
+            return TryParseTerrainTileGenerate(AnsiStringView(demGenerate), outTileX, outTileZ, outSource);
         }
         const AnsiStringView prefix("terrain-tile:");
         if (generate.size() <= prefix.size() || generate.substr(0, prefix.size()) != prefix)
@@ -4463,12 +5049,25 @@ namespace NorvesLib::Tools::AssetCook
             return false;
         }
         AnsiStringView rest = generate.substr(prefix.size());
-        // "dem:" が付けば DEM の格子の区画（番号の範囲は格子の記述で決まるので、ここでは上限だけを見る）
+        // DEM と NVTRN の区画数はそれぞれの入力から決まる。
         const AnsiStringView demPrefix("dem:");
-        const bool bDem = rest.size() > demPrefix.size() && rest.substr(0, demPrefix.size()) == demPrefix;
-        if (bDem)
+        const AnsiStringView nvtrnPrefix("nvtrn:");
+        TerrainTileSource source = TerrainTileSource::Procedural;
+        if (rest.size() > demPrefix.size() && rest.substr(0, demPrefix.size()) == demPrefix)
         {
+            source = TerrainTileSource::Dem;
             rest = rest.substr(demPrefix.size());
+        }
+        else if (rest.size() > nvtrnPrefix.size() && rest.substr(0, nvtrnPrefix.size()) == nvtrnPrefix)
+        {
+            source = TerrainTileSource::Nvtrn;
+            rest = rest.substr(nvtrnPrefix.size());
+            const AnsiStringView outerPrefix("outer:");
+            if (rest.size() > outerPrefix.size() && rest.substr(0, outerPrefix.size()) == outerPrefix)
+            {
+                source = TerrainTileSource::NvtrnOuter;
+                rest = rest.substr(outerPrefix.size());
+            }
         }
         const size_t comma = rest.find(',');
         if (comma == AnsiStringView::npos || comma == 0)
@@ -4480,15 +5079,16 @@ namespace NorvesLib::Tools::AssetCook
         const char* const end = rest.data() + rest.size();
         const auto parsedX = std::from_chars(rest.data(), rest.data() + comma, x);
         const auto parsedZ = std::from_chars(rest.data() + comma + 1, end, z);
-        const uint32_t limit = bDem ? 65536u : Spec::kTilesPerSide;
+        const uint32_t limit = source == TerrainTileSource::Dem ? 65536u : Spec::kTilesPerSide;
         if (parsedX.ec != std::errc{} || parsedX.ptr != rest.data() + comma || parsedZ.ec != std::errc{} ||
-            parsedZ.ptr != end || x >= limit || z >= limit)
+            parsedZ.ptr != end || (source != TerrainTileSource::Nvtrn && source != TerrainTileSource::NvtrnOuter &&
+                                 (x >= limit || z >= limit)))
         {
             return false;
         }
         outTileX = x;
         outTileZ = z;
-        outDem = bDem;
+        outSource = source;
         return true;
     }
 
@@ -4527,6 +5127,270 @@ namespace NorvesLib::Tools::AssetCook
             return false;
         }
         return true;
+    }
+
+    bool BuildTerrainNvtrnTileGeometry(const Core::Asset::CookedTerrainData& terrain,
+        uint32_t tileX, uint32_t tileZ, TerrainNvtrnTileGeometry& outGeometry, AnsiString& error)
+    {
+        return BuildTerrainNvtrnTileGeometryInternal(terrain, tileX, tileZ, outGeometry, error);
+    }
+
+    bool BuildTerrainNvtrnOuterTileGeometry(const Core::Asset::CookedTerrainData& terrain,
+        uint32_t tileX, uint32_t tileZ, TerrainNvtrnTileGeometry& outGeometry, AnsiString& error)
+    {
+        namespace Terrain = Core::Rendering::Terrain;
+        namespace TerrainFormat = Core::Asset::CookedTerrainFormatV0;
+        outGeometry = {};
+        if (!terrain.bHasOuterRing)
+        {
+            error = "terrain-tile:nvtrn:outer の入力に外周がありません";
+            return false;
+        }
+        const auto& ring = terrain.OuterRing;
+        if (tileX >= ring.TileCountX || tileZ >= ring.TileCountZ)
+        {
+            error = AnsiString("terrain-tile:nvtrn:outer の区画番号が範囲外です: tiles=") +
+                FormatInteger(ring.TileCountX) + "x" + FormatInteger(ring.TileCountZ);
+            return false;
+        }
+        const auto* tile = terrain.FindOuterTile(tileX, tileZ);
+        if (tile == nullptr)
+        {
+            error = "terrain-tile:nvtrn:outer の区画番号は穴の中です";
+            return false;
+        }
+        const auto field = Terrain::TerrainHeightField::CreateOuterRingFromCookedTerrain(terrain, error);
+        if (!field)
+        {
+            return false;
+        }
+        const auto nearField = Terrain::TerrainHeightField::CreateFromCookedTerrain(terrain, error);
+        if (!nearField)
+        {
+            return false;
+        }
+        const auto layout = field->GetGridLayout();
+        const auto nearLayout = nearField->GetGridLayout();
+        const uint32_t cells = ring.TileCells;
+        const uint32_t side = cells + 1;
+        const uint32_t firstColumn = tileX * cells;
+        const uint32_t firstRow = tileZ * cells;
+        const uint32_t minX = ring.HoleTileMinX * cells;
+        const uint32_t minZ = ring.HoleTileMinZ * cells;
+        const uint32_t maxX = minX + ring.HoleTileCountX * cells;
+        const uint32_t maxZ = minZ + ring.HoleTileCountZ * cells;
+        const uint64_t ratio = static_cast<uint64_t>(std::round(layout.Spacing / nearLayout.Spacing));
+        const uint64_t fineCells64 = ratio * cells;
+        if (fineCells64 >= UINT32_MAX || static_cast<uint64_t>(side) * side + fineCells64 > UINT32_MAX)
+        {
+            error = "NVTRN の外周区画の頂点数が上限を超えます";
+            return false;
+        }
+        const uint32_t fineCells = static_cast<uint32_t>(fineCells64);
+        // 近景と同じ計算順で座標・高さ・法線・UV を作る。端の採取点だけを内側へ寄せる。
+        const auto makeVertex = [&](const Terrain::TerrainHeightField& source, uint32_t column, uint32_t row,
+                                    TerrainNvtrnTileVertex& vertex)
+        {
+            const auto grid = source.GetGridLayout();
+            const float x = static_cast<float>(grid.FirstX + static_cast<double>(column) * grid.Spacing);
+            const float z = static_cast<float>(grid.FirstZ + static_cast<double>(row) * grid.Spacing);
+            const float y = source.GetGridVertexHeight(column, row);
+            const float normalSpacing = static_cast<float>(grid.Spacing * 0.5);
+            auto normal = source.SampleNormal(x, z, normalSpacing);
+            if (!source.Contains(x, z))
+            {
+                const auto sampleCoordinate = [](float value, double first, double last)
+                {
+                    if (static_cast<double>(value) < first)
+                    {
+                        return std::nextafter(value, std::numeric_limits<float>::infinity());
+                    }
+                    if (static_cast<double>(value) > last)
+                    {
+                        return std::nextafter(value, -std::numeric_limits<float>::infinity());
+                    }
+                    return value;
+                };
+                normal = source.SampleNormal(
+                    sampleCoordinate(x, grid.FirstX, grid.FirstX + static_cast<double>(grid.Columns - 1) * grid.Spacing),
+                    sampleCoordinate(z, grid.FirstZ, grid.FirstZ + static_cast<double>(grid.Rows - 1) * grid.Spacing),
+                    normalSpacing);
+            }
+            if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) ||
+                !std::isfinite(normal.X) || !std::isfinite(normal.Y) || !std::isfinite(normal.Z))
+            {
+                error = "NVTRN の外周区画の頂点の位置・法線が有限でありません";
+                return false;
+            }
+            vertex.Position[0] = x;
+            vertex.Position[1] = y;
+            vertex.Position[2] = z;
+            vertex.Normal[0] = normal.X;
+            vertex.Normal[1] = normal.Y;
+            vertex.Normal[2] = normal.Z;
+            vertex.TexCoord[0] = x / kTerrainNvtrnTextureTileMeters;
+            vertex.TexCoord[1] = z / kTerrainNvtrnTextureTileMeters;
+            return true;
+        };
+        // 穴の角も格子の整数座標で判定し、近景の終端は近景自身の番号に合わせる。
+        const auto nearColumn = [&](uint32_t column)
+        {
+            return column == maxX ? terrain.CellCountX : static_cast<uint32_t>((column - minX) * ratio);
+        };
+        const auto nearRow = [&](uint32_t row)
+        {
+            return row == maxZ ? terrain.CellCountZ : static_cast<uint32_t>((row - minZ) * ratio);
+        };
+        auto& vertices = outGeometry.Vertices;
+        auto& indices = outGeometry.Indices;
+        vertices.resize(static_cast<size_t>(side) * side);
+        for (uint32_t row = 0; row <= cells; ++row)
+        {
+            for (uint32_t column = 0; column <= cells; ++column)
+            {
+                const uint32_t gx = firstColumn + column;
+                const uint32_t gz = firstRow + row;
+                const bool bHoleEdge = gx >= minX && gx <= maxX && gz >= minZ && gz <= maxZ &&
+                    (gx == minX || gx == maxX || gz == minZ || gz == maxZ);
+                auto& vertex = vertices[static_cast<size_t>(row) * side + column];
+                if (!(bHoleEdge ? makeVertex(*nearField, nearColumn(gx), nearRow(gz), vertex)
+                                : makeVertex(*field, gx, gz, vertex)))
+                {
+                    return false;
+                }
+            }
+        }
+        const uint32_t shared = tile->Flags & ~TerrainFormat::OuterTileFlagOuter;
+        const bool bNegZ = (shared & TerrainFormat::OuterTileFlagSharedNegZ) != 0;
+        const bool bPosZ = (shared & TerrainFormat::OuterTileFlagSharedPosZ) != 0;
+        const bool bNegX = (shared & TerrainFormat::OuterTileFlagSharedNegX) != 0;
+        const bool bPosX = (shared & TerrainFormat::OuterTileFlagSharedPosX) != 0;
+        const auto appendTriangle = [&](uint32_t a, uint32_t b, uint32_t c)
+        {
+            const auto& pa = vertices[a].Position;
+            const auto& pb = vertices[b].Position;
+            const auto& pc = vertices[c].Position;
+            const double crossY = (double(pb[2]) - pa[2]) * (double(pc[0]) - pa[0]) -
+                                  (double(pb[0]) - pa[0]) * (double(pc[2]) - pa[2]);
+            if (crossY == 0.0)
+            {
+                error = "NVTRN の外周区画に面積 0 の三角形があります";
+                return false;
+            }
+            if (crossY > 0.0)
+            {
+                std::swap(b, c);
+            }
+            indices.push_back(a);
+            indices.push_back(b);
+            indices.push_back(c);
+            return true;
+        };
+        for (uint32_t row = 0; row < cells; ++row)
+        {
+            for (uint32_t column = 0; column < cells; ++column)
+            {
+                if ((bNegZ && row == 0) || (bPosZ && row + 1 == cells) ||
+                    (bNegX && column == 0) || (bPosX && column + 1 == cells))
+                {
+                    continue;
+                }
+                const uint32_t i00 = row * side + column;
+                const uint32_t i10 = i00 + 1;
+                const uint32_t i01 = i00 + side;
+                const uint32_t i11 = i01 + 1;
+                if (Terrain::UsesMainDiagonal(firstColumn + column, firstRow + row))
+                {
+                    if (!appendTriangle(i00, i10, i11) || !appendTriangle(i00, i11, i01))
+                    {
+                        return false;
+                    }
+                }
+                else if (!appendTriangle(i00, i10, i01) || !appendTriangle(i10, i11, i01))
+                {
+                    return false;
+                }
+            }
+        }
+        if (shared != 0)
+        {
+            const bool bHorizontal = bNegZ || bPosZ;
+            const uint32_t edgeColumn = bPosX ? cells : 0;
+            const uint32_t edgeRow = bPosZ ? cells : 0;
+            const auto coarseEdgeIndex = [&](uint32_t along, bool bInside)
+            {
+                const uint32_t column = bHorizontal ? along : (bInside ? (bPosX ? cells - 1 : 1) : edgeColumn);
+                const uint32_t row = bHorizontal ? (bInside ? (bPosZ ? cells - 1 : 1) : edgeRow) : along;
+                return row * side + column;
+            };
+            VariableArray<uint32_t> fineEdge(static_cast<size_t>(fineCells) + 1);
+            for (uint32_t i = 0; i <= fineCells; ++i)
+            {
+                if (i % ratio == 0)
+                {
+                    fineEdge[i] = coarseEdgeIndex(static_cast<uint32_t>(i / ratio), false);
+                    continue;
+                }
+                const uint32_t gx = firstColumn + (bHorizontal ? 0 : edgeColumn);
+                const uint32_t gz = firstRow + (bHorizontal ? edgeRow : 0);
+                TerrainNvtrnTileVertex vertex;
+                if (!makeVertex(*nearField, nearColumn(gx) + (bHorizontal ? i : 0),
+                    nearRow(gz) + (bHorizontal ? 0 : i), vertex))
+                {
+                    return false;
+                }
+                fineEdge[i] = static_cast<uint32_t>(vertices.size());
+                vertices.push_back(vertex);
+            }
+            // 辺の始点からの比が小さい列を進める。同点は細かい側を先に進める。
+            // 比の比較を整数の交差積にして、両端は隣のタイルと共有する粗い辺で閉じる。
+            uint32_t i = 0, j = 0;
+            while (i < fineCells || j < cells)
+            {
+                const bool bAdvanceFine = j == cells || (i < fineCells &&
+                    static_cast<uint64_t>(i + 1) * cells <= static_cast<uint64_t>(j + 1) * fineCells);
+                if (bAdvanceFine)
+                {
+                    if (!appendTriangle(fineEdge[i], fineEdge[i + 1], coarseEdgeIndex(j, true)))
+                    {
+                        return false;
+                    }
+                    ++i;
+                }
+                else
+                {
+                    if (!appendTriangle(fineEdge[i], coarseEdgeIndex(j + 1, true), coarseEdgeIndex(j, true)))
+                    {
+                        return false;
+                    }
+                    ++j;
+                }
+            }
+            outGeometry.EdgeVertexCount = fineCells + 1;
+        }
+        return true;
+    }
+
+    bool CookTerrainNvtrnTileToNvmesh(const uint8_t* inputBytes, size_t inputSize,
+                                      const std::filesystem::path& inputPath, uint32_t tileX, uint32_t tileZ,
+                                      NorvesLib::Core::Container::AnsiStringView format,
+                                      NorvesLib::Core::Container::AnsiStringView logicalPath, MeshCookResult& outResult,
+                                      NorvesLib::Core::Container::AnsiString& error, uint32_t fallbackMinTriangles,
+                                      uint32_t dagRootMaxClusters)
+    {
+        return CookTerrainNvtrnTileInternal(inputBytes, inputSize, inputPath, tileX, tileZ, format, logicalPath,
+                                            outResult, error, fallbackMinTriangles, dagRootMaxClusters);
+    }
+
+    bool CookTerrainNvtrnOuterTileToNvmesh(const uint8_t* inputBytes, size_t inputSize,
+                                      const std::filesystem::path& inputPath, uint32_t tileX, uint32_t tileZ,
+                                      NorvesLib::Core::Container::AnsiStringView format,
+                                      NorvesLib::Core::Container::AnsiStringView logicalPath, MeshCookResult& outResult,
+                                      NorvesLib::Core::Container::AnsiString& error, uint32_t fallbackMinTriangles,
+                                      uint32_t dagRootMaxClusters)
+    {
+        return CookTerrainNvtrnTileInternal(inputBytes, inputSize, inputPath, tileX, tileZ, format, logicalPath,
+                                            outResult, error, fallbackMinTriangles, dagRootMaxClusters, true);
     }
 
     bool CheckTerrainDemTileSeam(uint32_t tileAX, uint32_t tileAZ, uint32_t tileBX, uint32_t tileBZ, bool& outPass,

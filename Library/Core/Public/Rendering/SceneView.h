@@ -4,6 +4,9 @@
 #include "Viewport.h"
 #include "ViewportSnapshot.h"
 #include "SceneProxy.h"
+#include "Rendering/ImpostorBatch.h"
+#include "Rendering/LayerImpostor.h"
+#include "Debug/DebugConfig.h"
 #include "DrawCommand.h"
 #include "PathTracingTransportScope.h"
 #include "RasterDirectBrdf.h"
@@ -11,15 +14,28 @@
 #include "SwRasterMode.h"
 #include "ShadowMethod.h"
 #include "Rendering/AutoExposure.h"
+#include "Rendering/RenderExtension/RenderExtension.h"
+#include "Rendering/GBufferProgramRegistry.h"
 #include "Container/Containers.h"
 #include "Container/PointerTypes.h"
 #include "Container/UnorderedSet.h"
 #include "Ecs/EcsSlotGate.h"
 #include <cstdint>
+#include <limits>
 
 namespace NorvesLib::Core::Rendering
 {
     class SceneRenderer;
+    class CanvasView;
+
+    /** @brief CPU のメッシュのプロキシのカリングをチャンクに分けて並列に回す設定 */
+    struct SceneViewCullParallelSettings
+    {
+        // メッシュのプロキシがこの数以上のときだけ並列に回す（既定は並列にしない）
+        size_t MinProxyCount = std::numeric_limits<size_t>::max();
+        // 1 チャンクのプロキシの数（0 は 1 として扱う）
+        size_t ChunkSize = 1024;
+    };
 
     /**
      * @brief SceneView設定
@@ -33,10 +49,20 @@ namespace NorvesLib::Core::Rendering
         bool bEnableInstancing = true;        // インスタンシング有効
         uint32_t MinInstanceCount = 2;        // インスタンシング最小数
 
+        SceneViewCullParallelSettings CullParallel;
+
         SceneViewSettings()
         {
             Type = ViewType::Scene;
         }
+    };
+
+    // カリングで LOD の段とインポスターの切り替えを決めるためのカメラの値
+    struct SceneViewScreenSizeContext
+    {
+        bool bOrthographic = false;
+        float TanHalfFovY = 0.0f; // 透視のときの tan(縦の視野角/2)
+        float OrthoHeight = 0.0f; // 正射影のときの画面の縦の世界の長さ
     };
 
     /**
@@ -58,12 +84,39 @@ namespace NorvesLib::Core::Rendering
         /**
          * @brief デフォルトコンストラクタ
          */
-        SceneView() = default;
+        SceneView()
+            : m_RenderExtensions(this)
+        {
+        }
 
         /**
          * @brief デストラクタ
          */
         virtual ~SceneView() = default;
+
+        /** @brief 拡張の登録表。Register/Unregister/SetEnabled は GameThread から、反映は RenderThread の Render の先頭。 */
+        RenderExtensionRegistry& GetRenderExtensionRegistry()
+        {
+            return m_RenderExtensions;
+        }
+
+        /** @brief 拡張の登録表の読み取り。Register/Unregister/SetEnabled は GameThread から、反映は RenderThread の Render の先頭。 */
+        const RenderExtensionRegistry& GetRenderExtensionRegistry() const
+        {
+            return m_RenderExtensions;
+        }
+
+        /** @brief GBuffer プログラムの登録簿。Register/Unregister は GameThread、Find は RenderThread から呼ぶ。 */
+        GBufferProgramRegistry& GetGBufferProgramRegistry()
+        {
+            return m_GBufferPrograms;
+        }
+
+        /** @brief GBuffer プログラムの登録簿の読み取り。Register/Unregister は GameThread、Find は RenderThread から呼ぶ。 */
+        const GBufferProgramRegistry& GetGBufferProgramRegistry() const
+        {
+            return m_GBufferPrograms;
+        }
 
         // ========================================
         // ライフサイクル
@@ -122,6 +175,33 @@ namespace NorvesLib::Core::Rendering
          */
         void AddMegaGeometryProxy(const MegaGeometryProxy &proxy);
 
+        /// 散布の個体を遠方で描くインポスターを登録する。無効な記述では以前の登録を保つ。
+        bool SetMegaMeshImpostor(MegaGeometry::MegaMeshHandle mesh, const MegaMeshImpostorDesc& desc);
+        /// 登録を外し、次のカリングから対象の個体を Mega に戻す。
+        void ClearMegaMeshImpostor(MegaGeometry::MegaMeshHandle mesh);
+        void ClearMegaMeshImpostors();
+        const MegaMeshImpostorDesc* FindMegaMeshImpostor(MegaGeometry::MegaMeshHandle mesh) const;
+
+        /// このフレームに描く散布のインポスター。
+        struct LayerImpostorInstance
+        {
+            uint64_t ObjectId = 0; // 散布の proxy の鍵
+            uint32_t ProxyIndex = 0; // 同じフレームの GenerateCommands まで有効な番号
+            float CrossfadeValue = 0.0f; // 板に渡す符号付きの遷移値。0 は遷移なし
+            bool bVisible = false; // 板の境界球が視錐台にかかる
+            bool bCastShadow = false; // 視錐台によらない太陽の影
+        };
+        const Container::VariableArray<LayerImpostorInstance>& GetLayerImpostorInstances() const
+        {
+            return m_LayerImpostorInstances;
+        }
+
+        /** @brief ComponentId ごとの TLAS への参加を設定し、保持中の proxy にも反映する。除外の印は proxy の全消去後も保持する。 */
+        void SetMegaGeometryRayTracing(uint64_t componentId, bool bRayTracing);
+
+        /** @brief ComponentId が TLAS の除外対象でなければ true を返す（既定は参加）。 */
+        bool IsMegaGeometryRayTracing(uint64_t componentId) const;
+
         /**
          * @brief LightProxyを削除
          * @param lightId 削除するLightId（LightComponentId）
@@ -153,6 +233,11 @@ namespace NorvesLib::Core::Rendering
          * @param proxy 更新するProxy（ComponentIdで照合）
          */
         void UpdateBoardProxy(const BoardProxy &proxy);
+
+        /**
+         * @brief このフレームの有効なワールド空間の一時の板で置き換える
+         */
+        void SetTransientBoardProxies(const Container::VariableArray<BoardProxy>& proxies);
 
         /**
          * @brief BoardProxyを削除
@@ -414,6 +499,9 @@ namespace NorvesLib::Core::Rendering
          */
         void PrepareDrawCommands();
 
+        /** @brief 段の遷移を進める時計。描画のパケットのフレーム番号と前のフレームからの経過秒を渡す。呼ばれなければ遷移は即座に切り替える */
+        void SetLODCrossfadeClock(uint64_t frameNumber, float deltaSeconds);
+
         /**
          * @brief Viewport snapshotに対応するDrawCommand準備
          *
@@ -454,9 +542,17 @@ namespace NorvesLib::Core::Rendering
         const Container::VariableArray<BoardProxy> &GetBoardProxies() const { return m_BoardProxies; }
 
         /**
+         * @brief このフレームのワールド空間の一時の板を取得
+         */
+        const Container::VariableArray<BoardProxy>& GetTransientBoardProxies() const { return m_TransientBoardProxies; }
+
+        /**
          * @brief 可視MeshProxyを取得
          */
         const Container::VariableArray<MeshProxy *> &GetVisibleMeshProxies() const { return m_VisibleMeshProxies; }
+
+        /** @brief 直近のカリングで板が抑えたメッシュの ComponentId */
+        const Container::UnorderedSet<uint64_t>& GetSuppressedMeshComponentIds() const { return m_SuppressedMeshComponentIds; }
 
         /**
          * @brief DrawCommandを取得
@@ -478,6 +574,13 @@ namespace NorvesLib::Core::Rendering
          */
         const Container::VariableArray<GPUSceneInstanceData> &GetInstanceData() const { return m_InstanceData; }
 
+        /** @brief 可視インポスターの束を取得 */
+        const Container::VariableArray<ImpostorBatch> &GetImpostorBatches() const { return m_ImpostorBatches; }
+
+        /** @brief 太陽の影へ落とす層のインポスターと、そのアトラスの表を取得 */
+        const Container::VariableArray<ImpostorShadowCaster>& GetImpostorShadowCasters() const { return m_ImpostorShadowCasters; }
+        const Container::VariableArray<ImpostorShadowAtlas>& GetImpostorShadowAtlases() const { return m_ImpostorShadowAtlases; }
+
         // ========================================
         // 設定
         // ========================================
@@ -488,6 +591,8 @@ namespace NorvesLib::Core::Rendering
         void SetFrustumCullingEnabled(bool bEnabled) { m_bEnableFrustumCulling = bEnabled; }
         void SetOcclusionCullingEnabled(bool bEnabled) { m_bEnableOcclusionCulling = bEnabled; }
         void SetDistanceCullingEnabled(bool bEnabled) { m_bEnableDistanceCulling = bEnabled; }
+        void SetCullParallelSettings(const SceneViewCullParallelSettings& settings) { m_CullParallelSettings = settings; }
+        const SceneViewCullParallelSettings& GetCullParallelSettings() const { return m_CullParallelSettings; }
         void SetMaxDrawDistance(float distance) { m_MaxDrawDistance = distance; }
 
         /**
@@ -518,6 +623,42 @@ namespace NorvesLib::Core::Rendering
         const SceneViewStats &GetStats() const { return m_Stats; }
 
     private:
+        // 同じメッシュと XZ セルに属する個体の境界。
+        struct LayerImpostorCell
+        {
+            uint64_t MeshId = 0;
+            Container::VariableArray<uint32_t> ProxyIndices;
+            BoundingBox Bounds = BoundingBox::CreateInvalid();
+            float MinRadius = std::numeric_limits<float>::max();
+            float MaxRadius = 0.0f;
+            bool bValidBounds = true;
+        };
+
+        struct LayerImpostorSelectionState
+        {
+            uint8_t Selection = 0;
+            LODCrossfadeState Crossfade;
+        };
+
+#if NORVES_ENABLE_LOGGING
+        struct LayerImpostorLogStats
+        {
+            uint32_t Groups = 0;
+            uint32_t Mixed = 0;
+            uint32_t Mesh = 0;
+            uint32_t Impostor = 0;
+            uint32_t Crossfading = 0;
+            uint32_t Shadow = 0;
+        };
+        void LogLayerImpostorStats(const LayerImpostorLogStats& stats);
+#endif
+
+        // セルの索引を必要なときだけ作り直し、消えた個体の状態を捨てる。
+        void RebuildLayerImpostorCells();
+        void CullLayerImpostors(const Math::Vector3& cameraPosition,
+                                const SceneViewScreenSizeContext& context,
+                                const Math::Matrix4x4& viewProjection);
+
         /**
          * @brief 視錐台カリングを実行
          * @param proxy チェック対象のProxy
@@ -536,7 +677,34 @@ namespace NorvesLib::Core::Rendering
         bool DistanceCull(const MeshProxy &proxy, const Math::Vector3 &cameraPosition) const;
         bool DistanceCull(const BoardProxy &proxy, const Math::Vector3 &cameraPosition) const;
 
+        // 板の段を選び、可視の板と抑える元を集める。
+        void CullBoardProxy(BoardProxy& proxy,
+                            const CameraProxy& camera,
+                            const Math::Matrix4x4& viewProjection,
+                            const Math::Vector3& cameraPosition,
+                            const SceneViewScreenSizeContext& context,
+                            Container::UnorderedSet<uint64_t>& suppressedMeshComponentIds,
+                            bool& bRebuiltMegaIndex);
+        // 散布を除く MegaGeometry の元を探し、必要なときだけ索引を作り直す。
+        const MegaGeometryProxy* FindImpostorMegaProxy(const BoardProxy& board, bool& bRebuiltIndex);
+        // 元の表示を切り替え、復帰の遅れを板で補う。
+        void ApplyImpostorMegaSuppression();
+
+        void CullMeshProxyRange(size_t begin, size_t end,
+                                const Math::Matrix4x4& viewProjection,
+                                const Math::Vector3& cameraPosition,
+                                const SceneViewScreenSizeContext& context,
+                                Container::VariableArray<MeshProxy*>& outVisible,
+                                Container::VariableArray<MeshProxy>& outLODCopies);
+        void CullMeshProxies(const Math::Matrix4x4& viewProjection,
+                             const Math::Vector3& cameraPosition,
+                             const SceneViewScreenSizeContext& context,
+                             Container::VariableArray<MeshProxy>& outLODCopies);
+
+        // 同じフレームの複数のビューでは時間を一度だけ進める。
+        void PrepareLODCrossfadeCullClock();
         void AppendWorldBoardDrawCommands();
+        void AppendLayerImpostorBatches();
 
         /**
          * @brief このフレームの Viewport に TAA を掛けるかでパスの有効・無効を切り替える
@@ -548,11 +716,15 @@ namespace NorvesLib::Core::Rendering
         void SetTemporalAAApplied(bool bApplied, uint32_t viewportId);
 
     private:
+        RenderExtensionRegistry m_RenderExtensions;
+        GBufferProgramRegistry m_GBufferPrograms;
+
         // MeshProxy（WorldからSceneViewに直接渡される）
         // MeshProxyの索引はComponentIdで管理し、ObjectIdはソートや所有元の文脈に使います。
         Container::VariableArray<MeshProxy> m_MeshProxies;
         Container::VariableArray<SkinnedMeshProxy> m_SkinnedMeshProxies;
         Container::VariableArray<BoardProxy> m_BoardProxies;
+        Container::VariableArray<BoardProxy> m_TransientBoardProxies;
         Container::VariableArray<MegaGeometryProxy> m_MegaGeometryProxies;
         Container::VariableArray<LightProxy> m_LightProxies;
         Container::UnorderedMap<uint64_t, uint32_t> m_MeshProxyIndex;
@@ -560,25 +732,76 @@ namespace NorvesLib::Core::Rendering
         Container::UnorderedMap<uint64_t, uint32_t> m_BoardProxyIndex;
         Container::UnorderedMap<uint64_t, uint32_t> m_LightProxyIndex;
         Container::UnorderedMap<uint64_t, uint32_t> m_MegaGeometryProxyIndex;
+        // TLAS から外す ComponentId。proxy の有無とは独立し、所有元が設定を解除する。
+        Container::UnorderedSet<uint64_t> m_RayTracingExcludedMegaComponentIds;
+        // 散布を除く ComponentId から ObjectId への索引。
+        Container::UnorderedMap<uint64_t, uint64_t> m_MegaComponentObjectIds;
+        // 散布以外の追加・削除・ComponentId の変更で立ち、索引の作り直しで下ろす印。
+        bool m_bMegaComponentIndexMayBeStale = false;
+        // 前回と今回の抑制対象（ObjectId と板の ComponentId）。
+        Container::UnorderedMap<uint64_t, uint64_t> m_SuppressedMegaBoardIds;
+        Container::UnorderedMap<uint64_t, uint64_t> m_NextSuppressedMegaBoardIds;
+        // 板の選択が終わってから並列のメッシュのカリングが読む。
+        Container::UnorderedMap<uint64_t, float> m_ImpostorMeshCrossfadeValues;
+        Container::UnorderedMap<uint64_t, float> m_ImpostorMegaCrossfadeValues;
+        Container::UnorderedMap<uint64_t, float> m_NextImpostorMegaCrossfadeValues;
+
+        // 散布は板と交わらない鍵・状態の表で管理する。
+        Container::UnorderedMap<uint64_t, MegaMeshImpostorDesc> m_MegaMeshImpostors;
+        Container::VariableArray<LayerImpostorCell> m_LayerImpostorCells;
+        Container::UnorderedMap<uint64_t, LayerImpostorSelectionState> m_LayerImpostorStates;
+        Container::UnorderedSet<uint64_t> m_SuppressedLayerMegaIds;
+        Container::UnorderedSet<uint64_t> m_NextSuppressedLayerMegaIds;
+        Container::UnorderedMap<uint64_t, float> m_LayerMegaCrossfadeValues;
+        Container::UnorderedMap<uint64_t, float> m_NextLayerMegaCrossfadeValues;
+        Container::VariableArray<LayerImpostorInstance> m_LayerImpostorInstances;
+        bool m_bLayerImpostorCellsDirty = false;
+#if NORVES_ENABLE_LOGGING
+        LayerImpostorLogStats m_LastLayerImpostorLogStats;
+#endif
+
+        bool m_bHasLODCrossfadeClock = false;
+        bool m_bHasAdvancedLODCrossfadeFrame = false;
+        uint64_t m_LODCrossfadeFrameNumber = 0;
+        uint64_t m_LastLODCrossfadeFrameNumber = 0;
+        float m_LODCrossfadeDeltaSeconds = 0.0f;
+        // カリングの入口で決め、並列のチャンクからは読むだけにする。
+        float m_LODCrossfadeCullDeltaSeconds = 0.0f;
+        bool m_bLODCrossfadeCullSnap = true;
+
 
         // 可視Proxy（カリング後）
         Container::VariableArray<MeshProxy *> m_VisibleMeshProxies;
+        // 選んだ段の写しは、次のカリングまで可視一覧の参照先として保持する
+        Container::VariableArray<MeshProxy> m_LODProxyCopies;
+        Container::UnorderedSet<uint64_t> m_SuppressedMeshComponentIds;
+        // チャンクごとの可視一覧の確保をフレーム間で使い回す
+        Container::VariableArray<Container::VariableArray<MeshProxy*>> m_CullChunkVisible;
+        Container::VariableArray<Container::VariableArray<MeshProxy>> m_CullChunkLODCopies;
         Container::VariableArray<BoardProxy *> m_VisibleBoardProxies;
 
         // バッチャー
         MeshBatcher m_Batcher;
+        MeshBatcher m_LODCrossfadeBatcher;
+        Container::VariableArray<MeshProxy*> m_LODCrossfadeProxies;
+        Container::VariableArray<DrawCommand> m_LODCrossfadeCommands;
+        Container::VariableArray<GPUSceneInstanceData> m_LODCrossfadeInstanceData;
 
         // DrawCommand
         Container::VariableArray<DrawCommand> m_DrawCommands;
         Container::VariableArray<DrawCommand> m_OpaqueCommands;
         Container::VariableArray<DrawCommand> m_TransparentCommands;
         Container::VariableArray<GPUSceneInstanceData> m_InstanceData;
+        Container::VariableArray<ImpostorBatch> m_ImpostorBatches;
+        Container::VariableArray<ImpostorShadowCaster> m_ImpostorShadowCasters;
+        Container::VariableArray<ImpostorShadowAtlas> m_ImpostorShadowAtlases;
 
         // 設定
         bool m_bEnableFrustumCulling = true;
         bool m_bEnableOcclusionCulling = false;
         bool m_bEnableDistanceCulling = true;
         float m_MaxDrawDistance = 10000.0f;
+        SceneViewCullParallelSettings m_CullParallelSettings;
         bool m_bEnableInstancing = true;
         uint32_t m_MinInstanceCount = 2;
         bool m_bTemporalAAForced = false;
@@ -616,5 +839,14 @@ namespace NorvesLib::Core::Rendering
         // 統計
         SceneViewStats m_Stats;
     };
+
+    /**
+     * @brief 一時の板を空間で分け、ワールド空間は SceneView、スクリーン空間は CanvasView に渡す
+     *
+     * 空の列も毎回渡して前フレームの板を消し、同じ板を両方のビューで描かない。
+     */
+    void DistributeTransientBoardProxies(const Container::VariableArray<BoardProxy>& frameProxies,
+                                         SceneView* sceneView,
+                                         CanvasView* canvasView);
 
 } // namespace NorvesLib::Core::Rendering

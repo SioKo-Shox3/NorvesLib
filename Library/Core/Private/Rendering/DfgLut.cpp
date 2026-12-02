@@ -8,66 +8,6 @@
 
 namespace NorvesLib::Core::Rendering
 {
-    uint16_t FloatToHalfRne(float value)
-    {
-        union
-        {
-            float f;
-            uint32_t u;
-        } conv;
-        conv.f = value;
-        uint32_t f32 = conv.u;
-
-        const uint16_t sign = static_cast<uint16_t>((f32 >> 16u) & 0x8000u);
-        const uint32_t exponentBits = (f32 >> 23u) & 0xFFu;
-        const uint32_t mantissa = f32 & 0x007FFFFFu;
-        if (exponentBits == 0xFFu)
-        {
-            return mantissa == 0u ? sign | 0x7C00u : 0x7E00u;
-        }
-
-        const int32_t exponent = static_cast<int32_t>(exponentBits) - 127;
-        if (exponent > 15)
-        {
-            return sign | 0x7C00u;
-        }
-        if (exponent >= -14)
-        {
-            uint32_t roundedMantissa = mantissa;
-            const uint32_t truncated = roundedMantissa >> 13u;
-            const uint32_t remainder = roundedMantissa & 0x1FFFu;
-            const bool bRoundUp = remainder > 0x1000u ||
-                                   (remainder == 0x1000u && (truncated & 1u) != 0u);
-            roundedMantissa = truncated + (bRoundUp ? 1u : 0u);
-            int32_t roundedExponent = exponent;
-            if (roundedMantissa >= 0x400u)
-            {
-                roundedMantissa = 0u;
-                ++roundedExponent;
-            }
-            if (roundedExponent > 15)
-            {
-                return sign | 0x7C00u;
-            }
-            return sign |
-                   static_cast<uint16_t>((roundedExponent + 15) << 10u) |
-                   static_cast<uint16_t>(roundedMantissa);
-        }
-        if (exponent >= -25)
-        {
-            const uint32_t normalizedMantissa = mantissa | 0x00800000u;
-            const uint32_t shift = static_cast<uint32_t>(-exponent - 1);
-            const uint32_t truncated = normalizedMantissa >> shift;
-            const uint32_t remainderMask = (1u << shift) - 1u;
-            const uint32_t remainder = normalizedMantissa & remainderMask;
-            const uint32_t halfway = 1u << (shift - 1u);
-            const bool bRoundUp = remainder > halfway ||
-                                   (remainder == halfway && (truncated & 1u) != 0u);
-            return sign | static_cast<uint16_t>(truncated + (bRoundUp ? 1u : 0u));
-        }
-        return sign;
-    }
-
     namespace
     {
         void BuildDfgLutHalfData(uint16_t* outData)

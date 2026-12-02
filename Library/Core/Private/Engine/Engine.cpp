@@ -2,7 +2,13 @@
 #include "Application/IApplication.h"
 #include "Application/IWindow.h"
 #include "Application/IApplicationHandler.h"
+#include "Component/GroundContactComponent.h"
+#include "Logging/LogMacros.h"
+#include "Module/ModuleRegistry.h"
+#include "RHI/IDevice.h"
+#include "RHI/RHIErrors.h"
 #include <cmath>
+#include <cstring>
 
 namespace NorvesLib::Core::Engine
 {
@@ -41,20 +47,173 @@ namespace NorvesLib::Core::Engine
     Engine *GEngine = nullptr;
 
     Engine::Engine()
-        : m_InputMapper(m_InputSystem.GetState()),
+        : m_TerrainSurfaceProvider(m_TerrainSystem, m_SurfaceRegistry, m_EnvironmentSystem, m_Vegetation),
+          m_VegetationSurfaceProvider(m_Vegetation, m_SurfaceRegistry, m_TerrainSystem, m_EnvironmentSystem),
+          m_InputMapper(m_InputSystem.GetState()),
           m_InputDebugOverlay(m_InputSystem, m_InputRouter, m_InputMapper),
           m_InputRebindCapture(m_InputSystem, m_InputRouter, m_InputMapper)
     {
+        (void)Component::WorldFieldInteractorComponent::StaticClass();
+        // 静的ライブラリから型が落ちず、シーンの読み込みで名前から作れるように登録する。
+        (void)Component::GroundContactComponent::StaticClass();
+        m_ScatterSystem.SetRenderWorld(&m_RenderWorld);
+        // 物理モジュールの有無にかかわらず地形の高さを照会できるよう、生成時に結ぶ。
+        // m_TerrainSystem は m_SceneQuery より先に宣言され、後で破棄される。
+        m_SceneQuery.SetTerrainSystem(&m_TerrainSystem);
+        // 地形は照会ごとに TerrainSystem::FindTerrain で探し、地形の外では種別を返さない。
+        // TerrainComponent の登録・解除をまたいで provider を結んでおける。
+        const auto terrainResult = m_SceneQuery.BindSurfaceProvider(m_TerrainSurfaceProvider, Scene::kTerrainSurfaceProviderPriority);
+        if (terrainResult != Scene::EPhysicsSceneQueryResult::Success)
+        {
+            LOG_WARNING("SURFACE_PROVIDER_BIND_FAILED kind=terrain result=%u 表面の provider を結べません", static_cast<unsigned>(terrainResult));
+        }
+        const auto vegetationResult = m_SceneQuery.BindSurfaceProvider(m_VegetationSurfaceProvider, Scene::kVegetationSurfaceProviderPriority);
+        if (vegetationResult != Scene::EPhysicsSceneQueryResult::Success)
+        {
+            LOG_WARNING("SURFACE_PROVIDER_BIND_FAILED kind=vegetation result=%u 表面の provider を結べません", static_cast<unsigned>(vegetationResult));
+        }
+        m_ParticleSystem.GetHitEffects().SetSurfaceRegistry(&m_SurfaceRegistry);
+
+        // 音の通りにくさの評価に使うシーンと環境の情報をエンジンから借りる。
+        m_Acoustics.SetSources(Scene::AcousticSources{&m_SceneQuery, &m_SurfaceRegistry, &m_Vegetation, &m_TerrainSystem, &m_EnvironmentSystem});
         m_InputSystem.SetRouter(&m_InputRouter);
         // 設定/active contextが無ければ入力を消費せず、旧controllerへ透過する。
         m_InputMapper.Attach(m_InputRouter);
         // 同一Engineの正本/配線と単一ownerがctorで確定している。
         (void)m_InputDebugOverlay.Attach();
         (void)m_InputRebindCapture.Attach();
+        m_SimulationPauseState.OnChanged.Add([](uint32_t reasons)
+        {
+            Module::GetModuleRegistry().DispatchPauseStateChanged(reasons);
+        });
+    }
+
+    bool Engine::ReportFatalError(const std::exception* exception, const char* fallbackMessage) noexcept
+    {
+        const char* message = exception ? exception->what() : (fallbackMessage ? fallbackMessage : "");
+        const char* gpuName = "";
+        char lastGpuUploadAsset[sizeof(m_LastGpuUploadAsset)]{};
+        FatalErrorKind kind = FatalErrorKind::Unknown;
+        bool bRecorded = false;
+
+        try
+        {
+            Container::TSharedPtr<RHI::IDevice> device;
+            {
+                Thread::ScopedLock lock(m_FatalErrorMutex);
+                if (!m_bHasFatalErrorInfo)
+                {
+                    if (const auto* deviceError = dynamic_cast<const RHI::DeviceLostError*>(exception))
+                    {
+                        kind = deviceError->GetKind() == RHI::DeviceLostKind::OutOfDeviceMemory
+                            ? FatalErrorKind::GpuOutOfMemory
+                            : FatalErrorKind::GpuDeviceLost;
+                    }
+
+                    std::memcpy(lastGpuUploadAsset, m_LastGpuUploadAsset, sizeof(lastGpuUploadAsset));
+                    try
+                    {
+                        device = GetRenderWorld().GetRenderingCoordinator().GetDevice();
+                        if (device)
+                        {
+                            if (kind == FatalErrorKind::Unknown)
+                            {
+                                RHI::DeviceLostKind deviceKind{};
+                                if (device->TryGetFatalResultKind(deviceKind))
+                                {
+                                    kind = deviceKind == RHI::DeviceLostKind::OutOfDeviceMemory
+                                        ? FatalErrorKind::GpuOutOfMemory
+                                        : FatalErrorKind::GpuDeviceLost;
+                                }
+                                else if (device->IsDeviceLost())
+                                {
+                                    kind = FatalErrorKind::GpuDeviceLost;
+                                }
+                            }
+                            gpuName = device->GetCapabilities().DeviceName;
+                        }
+
+                        m_FatalErrorInfo.Message = message;
+                        m_FatalErrorInfo.LastGpuUploadAsset = lastGpuUploadAsset;
+                        m_FatalErrorInfo.GpuName = gpuName;
+                    }
+                    catch (...)
+                    {
+                        // 文字列の確保に失敗しても、種別と確保できた項目を残す。
+                    }
+
+                    m_FatalErrorInfo.Kind = kind;
+                    m_bHasFatalErrorInfo = true;
+                    bRecorded = true;
+                }
+            }
+
+            if (bRecorded)
+            {
+                NORVES_LOG_ERROR("Engine",
+                                 "FATAL_ERROR kind=%s gpu=\"%s\" last_upload=\"%s\" message=\"%s\"",
+                                 ToString(kind), gpuName, lastGpuUploadAsset, message);
+            }
+            else
+            {
+                NORVES_LOG_ERROR("Engine", "FATAL_ERROR_IGNORED");
+            }
+        }
+        catch (...)
+        {
+            // 記録やログ出力で例外が発生しても、終了要求は発行する。
+        }
+
+        RequestExit(1);
+        return bRecorded;
+    }
+
+    bool Engine::TryGetFatalErrorInfo(FatalErrorInfo& outInfo) const
+    {
+        Thread::ScopedLock lock(m_FatalErrorMutex);
+        if (!m_bHasFatalErrorInfo)
+        {
+            return false;
+        }
+
+        outInfo = m_FatalErrorInfo;
+        return true;
+    }
+
+    void Engine::NoteGpuUploadAsset(const char* name)
+    {
+        Thread::ScopedLock lock(m_FatalErrorMutex);
+        size_t index = 0;
+        if (name)
+        {
+            for (; index < sizeof(m_LastGpuUploadAsset) - 1 && name[index] != '\0'; ++index)
+            {
+                m_LastGpuUploadAsset[index] = name[index];
+            }
+        }
+        m_LastGpuUploadAsset[index] = '\0';
+    }
+
+    void Engine::UpdateWorldFieldInteractors()
+    {
+        const auto& camera = m_RenderWorld.GetRenderingCoordinator().GetMainCamera();
+        Container::VariableArray<Rendering::WorldFieldInteractor> interactors;
+        m_WorldFieldInteractorGatherer.Gather(
+            Math::Vector3(camera.PositionX, camera.PositionY, camera.PositionZ), interactors);
+        m_RenderWorld.SetWorldFieldInteractors({interactors.data(), interactors.size()});
+        // 枯れ度の源も毎フレーム渡す。
+        m_Vegetation.PublishDrynessSources(m_RenderWorld,
+            static_cast<float>(camera.PositionX), static_cast<float>(camera.PositionZ));
     }
 
     Engine::~Engine()
     {
+        (void)m_SceneQuery.UnbindSurfaceProvider(m_VegetationSurfaceProvider);
+        (void)m_SceneQuery.UnbindSurfaceProvider(m_TerrainSurfaceProvider);
+        m_ParticleSystem.GetHitEffects().SetSurfaceRegistry(nullptr);
+        // セルの解放が参照する World と描画資源が生きている間に停止する。
+        m_StreamingSystem.Shutdown();
+        m_ScatterSystem.Clear();
         (void)ShutdownInputDevices();
         m_InputRebindCapture.Detach();
         m_InputDebugOverlay.Detach();

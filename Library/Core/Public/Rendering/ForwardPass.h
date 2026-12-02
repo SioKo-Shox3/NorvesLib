@@ -4,6 +4,8 @@
 #include "DynamicUniformAllocator.h"
 #include "Rendering/RibbonTrailRenderer.h"
 #include "Rendering/RenderGraph/IRenderGraphPass.h"
+#include "Rendering/RenderExtension/RenderExtensionHelpers.h"
+#include "RHI/IDevice.h"
 #include "RHI/RHITypes.h"
 #include "Container/Containers.h"
 #include "Container/PointerTypes.h"
@@ -13,6 +15,7 @@ using namespace NorvesLib::Core::Container;
 
 namespace NorvesLib::Core::Rendering
 {
+    struct DrawCommand;
     class SceneView;
     class SceneRenderer;
     class GBufferPass;
@@ -126,7 +129,11 @@ namespace NorvesLib::Core::Rendering
                                          const RHI::TexturePtr& sceneColorTexture,
                                          const RHI::TexturePtr& gbufferDepthTexture,
                                          bool bUseRenderGraphInitialStates);
-        void ExecuteTransparentCommands(ViewRenderContext& context, bool bUseRenderGraphManagedStates);
+        void ExecuteTransparentCommands(
+            ViewRenderContext& context,
+            bool bUseRenderGraphManagedStates,
+            const RHI::TexturePtr& skyRadianceTexture,
+            const Container::TSharedPtr<Container::VariableArray<DrawCommand>>& reactiveCommands = {});
         void EnqueueEmptyTransparentPass(ViewRenderContext& context) const;
         void RegisterTransparentBridge(ViewRenderContext& context,
                                        const RHI::TexturePtr& sceneColorTexture,
@@ -149,25 +156,28 @@ namespace NorvesLib::Core::Rendering
         RHI::TexturePtr m_GBufferDepthTexture;
         RGResourceHandle m_RenderGraphSceneColorHandle;
         RGResourceHandle m_RenderGraphDepthHandle;
+        RGResourceHandle m_SkyAtmosphereRadianceHandle;
 
         // フォワード用リソース
         RHI::RenderPassPtr m_ForwardRenderPass;
         RHI::RenderPassPtr m_RibbonTrailRenderPass;
         RHI::FramebufferPtr m_ForwardFramebuffer;
         RHI::PipelinePtr m_TransparentPipeline;
+        ReactiveTargetBinder m_ReactiveTargetBinder;
+        RHI::PipelinePtr m_ReactivePipeline;
+        RHI::GraphicsPipelineDesc m_ReactivePipelineDesc;
+        bool m_bReactiveDeclared = false;
         RHI::PipelinePtr m_WorldBoardPipeline;
         RibbonTrailRenderer m_RibbonTrailRenderer;
-        RHI::PipelinePtr m_ImpostorPipeline;
         RHI::ShaderPtr m_TransparentVertexShader;
         RHI::ShaderPtr m_TransparentFragmentShader;
         RHI::ShaderPtr m_WorldBoardVertexShader;
         RHI::ShaderPtr m_WorldBoardFragmentShader;
-        RHI::ShaderPtr m_ImpostorVertexShader;
-        RHI::ShaderPtr m_ImpostorFragmentShader;
 
         // 透明フォワード用PerObject UBOアロケータ
         DynamicUniformAllocator m_UniformAllocator;
         DynamicUniformAllocator m_WorldBoardUniformAllocator;
+        RHI::BufferPtr m_DefaultEnvironmentBuffer;
 
         // マテリアル未設定時のフォールバック
         RHI::TexturePtr m_DefaultWhiteTexture;
@@ -178,6 +188,8 @@ namespace NorvesLib::Core::Rendering
         RHI::TexturePtr m_DefaultPointShadowCubeTexture;
         RHI::TexturePtr m_DefaultMidGrayTexture;
         RHI::SamplerPtr m_DefaultLinearSampler;
+        // 高さフォグの空の放射輝度 LUT 用。VolumetricsPass と同じ設定。
+        RHI::SamplerPtr m_SkyRadianceSampler;
 
         // 設定
         bool m_bTransparentOnly = false;
