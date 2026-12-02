@@ -14651,3 +14651,17 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 開発ビルドで `DebugFreeCamera` を `Ctrl+F8` に変えて保存し、Release で入力設定を開いて保存したあと開発ビルドへ戻っても `Ctrl+F8` のまま。開発ビルドの重ね描き（Camera の可視化の錐台など）は前と同じに出る。
 - Next: 見た目と操作の確かめは `G18-GR99-CHECK`。既定のキー F6・F7・F8 は仮。
 - Notes: 前の節の Notes の「Release で入力設定を保存すると 3 アクションの割り当てが消える」は、この再開の (6a) で解消した。
+
+## G8-GR76-RESET-LIFETIME-P1(2026-12-02、run 20261202-090454 の反復 1、完了)
+- Done: `GameModeStateMachine` に const の公開関数 `HasPendingTransitions()`(`!m_PendingQueue.empty()`)を足した。キューの積み方・ドレインの順は変えていない。`SaveService::Update` の呼び出しを `GameApplicationHandler::OnUpdate`(PreUpdate、`false` 固定)から `OnLateUpdate`(PostLateTick)のカメラの Dispatch の直後へ移し、状態機械の保留の有無を渡すようにした。状態機械の Update は PreSimulation で走るので、その Tick の中で出た遷移の要求はここで保留として見え、保留がある間は書き込みを始めない。これで自動保存と `Save` の要求が、終了時の `FlushAndWait` を待たずにプレイ中に書かれる。Game と Library の中の `GetSaveService().Update` の呼び出しは OnLateUpdate の 1 か所だけ。
+- 確かめ: `.harness/runs/20261202-090454/verify-G8-GR76-RESET-LIFETIME-P1-build.txt`(`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0、`Game.exe` まで通った。1 回目はコンパイラのヒープ不足 C1060 で触っていない VulkanDevice.cpp などが落ち、そのまま回し直して通った)。`.harness/runs/20261202-090454/verify-G8-GR76-RESET-LIFETIME-P1-grep.txt`(`HasPendingTransitions` が OnLateUpdate の 1 行に出る、`GetSaveService().Update` の呼び出しは 1 か所、numstat 2 通り一致)。
+- 人が見るときの見どころ(G8-GR76-RESET-CHECK の範囲): プレイ中に自動保存・`Save` の要求を出すと、終了を待たずに保存のファイルが書かれること。ゲームモードの遷移(ランチャー⇔各シーン・リセット)の途中のフレームでは書き始めないこと。見た目の変更は無い。
+- Notes: 試験は作らない決まりにより、元の done-when (3)(GameModeStateMachineTest のケース)は作っていない(判断役の判断で欄から外した)。`TASKS.md` のこの項目の done-when・verify・paths は判断役が書き換えた欄に合わせた。
+- Notes: `ApplicationProcessor` の PostLateTick はワールドが進むフレームだけ走る(ゲーム内ポーズ中は走らない)。ポーズ中に出した保存の要求は、ポーズが明けたフレームか終了時の `FlushAndWait` で書かれる。
+
+## G8-GR76-RESET-LIFETIME-P1(2026-12-02、run 20261202-090454 の反復 3、完了)
+- Done: `SaveService::Update` の呼び出しを `GameApplicationHandler::OnLateUpdate` から `OnUpdate` の末尾(`m_SceneCycle.Update` の後)へ移した。引数は `HasPendingTransitions()` の値(状態機械が無いときは false)のまま。OnLateUpdate には保存の呼び出しを置かない。Game と Library の中の `GetSaveService().Update` の呼び出しは OnUpdate の 1 か所だけ。`HasPendingTransitions()` は反復 1 のまま変えていない。
+- 理由: OnLateUpdate のある PostLateTick はワールドが進むフレームだけで走る(`ApplicationProcessor.cpp:3134-3137`)ので、ゲーム内ポーズ中と Bridge の停止中は保存の書き始めも書き込みの完了の回収も止まっていた。OnUpdate は PreUpdate の段にあり、ポーズ中も含めて毎フレーム走る(`ApplicationProcessor.cpp:2498-2507`)。状態機械は後の PreSimulation の先頭で保留をドレインする(3103 行)ので、OnUpdate の末尾は遷移の途中ではなく、前のフレームの Tick・UI・モジュールとこの OnUpdate で出た遷移の要求は保留として見え、その間は書き始めない。`TASKS.md` の done-when (2) は判断役の判断の文に書き換えた。
+- 確かめ: `.harness/runs/20261202-090454/verify-G8-GR76-RESET-LIFETIME-P1-build-3.txt`(`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0、`GameApplicationHandler.cpp` を再コンパイルして `Game.exe` まで通った)。`.harness/runs/20261202-090454/verify-G8-GR76-RESET-LIFETIME-P1-grep-3.txt`(`HasPendingTransitions` が OnUpdate の 1 行に出る、`GetSaveService().Update` の呼び出しは 1 か所、numstat 2 通り一致)。試験は作らず回さず、Game は起動していない。
+- 人が見るときの見どころ(G8-GR76-RESET-CHECK の範囲): Tick の中で出た保存の要求は、早くても次のフレームの先頭(OnUpdate)で書き始める。プレイ中に自動保存・`Save` の要求を出すと、終了を待たずに保存のファイルが書かれること、ゲームモードの遷移(ランチャー⇔各シーン・リセット)の途中では書き始めないことを、人がゲームで確かめる。見た目の変更は無い。
+- Notes: Codex の利用枠が切れているため、反復 1 の判断役の判断(このタスクに限り指揮役が書く)に沿って、1 ファイルの変更を指揮役が直接入れた。計画の U1(作業ツリー `NorvesLib-5-u1`)は使っていない。
