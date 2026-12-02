@@ -242,6 +242,11 @@ namespace NorvesLib::Core::Rendering
          * ベクトル v との積は out[r] = Σ_c m[c * 4 + r] * v[c]。
          */
         float CameraRelativeInverseViewProjection[16] = {};
+        /**
+         * @brief 同じフレームの物の ID の表（ObjectIdExportPass が作り GBufferAovPass が写す）。
+         * カメラと同じ道で撮影の記録へ運ぶ。添字は ID - 1、値は物の ObjectId。空なら表が無い。
+         */
+        Container::VariableArray<uint64_t> ObjectIds;
     };
 
     /** @brief 大気の書き出し（AtmosphereProbePass）が評価する視線の数の上限（volumetrics_probe.frag の kAtmosphereProbeMaxRays と同じ） */
@@ -533,7 +538,8 @@ namespace NorvesLib::Core::Rendering
          * @brief RGBA32F。r = 画素の三角形が地形の面の材質なら 1、ほかの物なら 0（可視バッファの解決が面の法線と同じフレームに書いた値）。
          * r は空の画素なら 0、このフレームに解決が書いていない物の画素なら 255。
          * g = 物の画素のデバイス深度（AOV の書き出しが Camera.CameraRelativeInverseViewProjection で戻す）。
-         * b = 物の画素は 1、a = 0。空の画素は r・g・b・a とも 0。
+         * b = 物の画素は 1、空は 0。a = 物の ID（1〜16777215 の正確な整数。物が無いか書かなかったときは 0）。
+         * 空の画素は r・g・b・a とも 0。
          */
         CapturedImage Ids;
         FrameCaptureAovCamera Camera;
