@@ -14646,3 +14646,20 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 見た目の変化は無い。animation-debug の場面と調整の画面で、足 IK の表示と地面への接地が前と同じに働くこと。
 - Next: なし。
 - Notes: 項目の paths に `PoseModifier.h`・`FootIKModifier.h/.cpp`・`PoseModifierConfig.cpp` を足した（判断役の判断）。使われなくなった `ConfiguredPoseModifier::GetModifier()` は消した。
+
+- U1 SceneQuery と TerrainSystem の結びを Engine の生成時へ移す: 着地(直し 0 回)
+
+## G5-GR38-PHYSICS-HEIGHTFIELD-P1（2026-12-02、run 20261202-192047 の反復 1、完了）
+
+- Done: `Engine::Engine()` で `m_SceneQuery.SetTerrainSystem(&m_TerrainSystem)` を呼び、地形の結びを Engine の生成時へ移した（`m_TerrainSystem` は `Engine.h` で `m_SceneQuery` より先に宣言され、後に壊れる）。`PhysicsModule::Install` と `Uninstall` からは `SetTerrainSystem` の呼び出しを外し、物理モジュールを入れていない構成でも、外した後でも `GetSceneQuery().QueryGround` が登録済みの地形を引ける。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0 で `Game.exe` まで通った（1 回目は同時に走るビルドによるコンパイラのヒープ不足 C1060・PDB の C1090 で落ち、`_CL_=/Z7` の再実行と元の環境の増分ビルドで通った）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。
+- 人が見るときの見どころ: 物理モジュールを入れない構成で地形のあるシーン（荒野など）に入り、`QueryGround` を使う足の接地・しぶきが地形の上で出ること。物理モジュールの入る既定の構成では見た目もログも前と同じこと。
+- Next: なし。
+- Notes: 完了条件の `SceneQueryPhysicsFacadeTest` へのケースの追加は、試験を作らない・回さない決まり（絶対規則 11）により作っていない。ctest は回していない。撮影・計測の確かめは回さない決まり。
+
+## G5-GR38-PHYSICS-HEIGHTFIELD-P1（2026-12-02、run 20261202-192047 の反復 2、完了）
+
+- Done: 反復 1 の再確認の失敗（`Core` のコンパイルで C1060 ヒープ不足・`System.OutOfMemoryException`・C2471 の PDB 更新失敗、巻き添えの C1083）は、同時に走る並列ワーカーのビルドと共有の `mspdbsrv` によるメモリ不足で、コードの不具合ではない（`Asset/CookedSkeletalFormat.h` は実在）。コードの変更は無し。
+- 確かめ: この作業ツリーの `build` で `cmake --build build --config Debug --target Game -- /m:1` を回すと 1 回目は同じ C1060・C2471 で落ち、`_CL_=/Z7`（デバッグ情報を .obj に埋め、共有の PDB サーバーを使わない）で回すと EXIT=0・エラー 0 で `Game.exe` まで通った。続けて素の形を回し直して EXIT=0・エラー 0（増分）。`Engine.h` の宣言順は `m_TerrainSystem`（691 行）が `m_SceneQuery`（710 行）より先。
+- Next: なし。
+- Notes: verify の 1 行目が名指す `SceneQueryRaycastTest`・`PhysicsDynamicsTest` は試験の撤去で構成から消えており、ビルドは試験を外した `--target Game` の形で回した。ctest は回していない（試験を作らない・回さない決まり）。並列ワーカーが重なるとメモリ不足の再発はあり得る。
