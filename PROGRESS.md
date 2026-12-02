@@ -14635,3 +14635,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U8 スワップチェーンに画面に出さないフレーム(BeginOffscreenFrame / EndOffscreenFrame)を足す: 着地(直し 0 回)
 - U7 ウォームアップのパケットを主ビューの差分・写しから切り離し、箱 1 個と 2 灯だけを描く: 着地(直し 0 回)
 - U9 ウォームアップの RenderFrame を画面に出さないフレームで回し、バックバッファ・提示用のフレームバッファ・黒クリアに触らない: 着地(直し 0 回)
+- Done(差し戻しへの対応): ウォームアップは提示しない。スワップチェーンに画面に出さないフレーム(`ISwapChain::BeginOffscreenFrame`/`EndOffscreenFrame`。画像を取らず提示せず、通し番号・フェンス・slot は通常のフレームと同じに進む)を足し、ウォームアップの `RenderFrame` はこれで回す。バックバッファ・提示用のフレームバッファ・黒クリアには触らない(上の「裏のバッファは黒」「起動直後に数フレーム黒い画面」はもう当たらない)。
+- Done(差し戻しへの対応): ウォームアップのパケットは主ビューの差分・写しから切り離し、箱 1 個と影つきの 2 灯だけを全量で運ぶ(表示中のシーンの物体・光源は入れない)。要求した n フレームを全部描けたときだけ成功を返す。`--pipeline-cache=off`(保存先が空)では `VkPipelineCache` を作らずキャッシュなしでパイプラインを作る。作成の数えの基準は最初の可視フレームの提示の後に取る。
+- 確かめ(差し戻しへの対応): `cmake --build build --config Debug --target Game -- /m:1` は EXIT=0(`RenderingCoordinator.cpp` を再コンパイルし `Core.lib`・`Game.exe` まで生成)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。verify の ctest の行は選ぶ試験がすべて外れるので回していない。
+- 人が見るときの見どころ(改め): 起動のロード中に黒い画面が挟まらず、そのままランチャーが出ること。ログの `PIPELINE_CACHE_LOAD`(2 回目の起動で `result=accepted`)と、終了時の `PIPELINE_CREATE_AFTER_WARMUP` の数。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから `RunWarmupFrames` を呼ぶ)。
+- Notes: 画面に出さないフレームの口のため `ISwapChain.h`・`VulkanSwapChain.*` を paths に足した(判断役の決定)。
