@@ -2,7 +2,9 @@
 
 #include "RHI/IAccelerationStructure.h"
 #include "Rendering/FramePacket.h"
+#include "Container/PointerTypes.h"
 #include "Container/UnorderedMap.h"
+#include "Debug/DebugConfig.h"
 
 #include <cstdint>
 
@@ -17,6 +19,25 @@ namespace NorvesLib::Core::Rendering
     class MaterialResources;
     class MegaGeometryResources;
     class MegaGeometryMirror;
+    class SkinnedRtStore;
+    class SkinnedMeshResources;
+    class ShaderManager;
+
+    /** @brief RenderThread でスキンの変形と BLAS の記録に使うサービス */
+    struct RayTracingSkinnedBuildContext
+    {
+        SkinnedMeshResources* SkinnedMeshes = nullptr;
+        ShaderManager* Shaders = nullptr;
+        uint32_t InFlightFrameIndex = 0;
+    };
+
+    /** @brief スキンの BLAS の構築方針。既定では使うたびに作り直す */
+    struct RayTracingSkinnedBlasPolicy
+    {
+        bool bRefit = false;
+        // リフィットを使う場合も、同じ BLAS の使用回数がこの間隔に達するたびに構築する。
+        uint32_t RebuildIntervalFrames = 8;
+    };
 
     /**
      * @brief TLAS に入れるインスタンス（描画コマンドから作るメッシュと MegaGeometry の全部）を選ぶ規則
@@ -63,7 +84,7 @@ namespace NorvesLib::Core::Rendering
     class RayTracingSceneSubsystem
     {
     public:
-        RayTracingSceneSubsystem() = default;
+        RayTracingSceneSubsystem();
         ~RayTracingSceneSubsystem();
 
         RayTracingSceneSubsystem(const RayTracingSceneSubsystem&) = delete;
@@ -131,18 +152,26 @@ namespace NorvesLib::Core::Rendering
          * 1 つも無くても、出てきた順にフレームの予算（本数と三角形の数）に収まる分だけをコマンドリストに記録して作り
          * （記録できなければ同期で作る）、残りの幾何を使うインスタンスはパケットから外して次の回へ回す
          * （残ったインスタンスの custom index は詰めた後の並びの番号）。
+         * スキンはこの回の姿勢でワールド空間に変形し、BLAS の構築またはリフィットを記録する。
+         * スキン用のサービスを使えない場合や記録に失敗した場合は、該当するスキンを TLAS から外す。
          * 記録した BLAS と TLAS は、提出できたフレームのものとして CommitRecordedFrame で確定するまで仮の扱いで、
          * 確定しないまま次の回に入るか AbortRecordedFrame を受けると取り消す（記録だけで GPU が作っていない物を使わない）。
          * @param device 加速構造を作成するRHIデバイス
          * @param commandList BLAS・TLAS の構築を記録するコマンドリスト
          * @param frameSlot FramePacketManagerのslot index
          * @param packet GameThreadが確定したシーンスナップショット
+         * @param skinned スキン用のサービスと飛行中の枠。null の場合はスキンを外す
          * @return buildを記録できた場合true
          */
         bool BuildAccelerationStructures(RHI::DevicePtr device,
                                          RHI::ICommandList& commandList,
                                          uint32_t frameSlot,
-                                         FramePacket& packet);
+                                         FramePacket& packet,
+                                         const RayTracingSkinnedBuildContext* skinned = nullptr);
+
+        /** @brief 次の記録に使うスキンの BLAS の構築方針を設定する（RenderThread） */
+        void SetSkinnedBlasPolicy(const RayTracingSkinnedBlasPolicy& policy) { m_SkinnedBlasPolicy = policy; }
+        [[nodiscard]] RayTracingSkinnedBlasPolicy GetSkinnedBlasPolicy() const { return m_SkinnedBlasPolicy; }
 
         /**
          * @brief 直前の BuildAccelerationStructures が記録した BLAS・TLAS を確定する（RenderThread）
@@ -384,6 +413,25 @@ namespace NorvesLib::Core::Rendering
         Container::FixedArray<TopLevelCacheEntry, FRAME_PACKET_BUFFER_COUNT> m_TopLevelCache;
         TopLevelUpdateStats m_TopLevelUpdateStats;
         uint32_t m_TopLevelLogCounter = 0;
+        Container::TUniquePtr<SkinnedRtStore> m_SkinnedRt;
+        RayTracingSkinnedBlasPolicy m_SkinnedBlasPolicy;
+
+#if NORVES_ENABLE_STATS
+        struct SkinnedBuildStats
+        {
+            uint32_t Components = 0;
+            uint32_t Instances = 0;
+            uint32_t Kept = 0;
+            uint32_t Failures = 0;
+            bool bRefit = false;
+            uint32_t Interval = 0;
+
+            bool operator==(const SkinnedBuildStats& other) const = default;
+        };
+
+        void LogSkinnedBuild(uint32_t components, uint32_t instances, uint32_t kept, uint32_t failures);
+        SkinnedBuildStats m_LastLoggedSkinnedBuild;
+#endif
 
         // ここから下は RenderThread だけが触る（AppendMegaGeometryInstancesFromMirror）
         /** @brief 席（SceneSlot の値。0 は使わない）ごとの入力 */

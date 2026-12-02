@@ -459,6 +459,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/MegaGeometryPass.cpp
     Private/Rendering/HiZPyramidPass.cpp
     Private/Rendering/SkinningComputePass.cpp
+    Private/Rendering/SkinnedRtStore.h
+    Private/Rendering/SkinnedRtStore.cpp
     Private/Rendering/MaterialTileClassifyPass.cpp
     Private/Rendering/ShadowProbePass.cpp
     Private/Rendering/VirtualShadowMapPass.cpp
