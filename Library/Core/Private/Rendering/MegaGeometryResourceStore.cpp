@@ -202,6 +202,16 @@ namespace NorvesLib::Core::Rendering
             return MegaGeometry::MegaMeshHandle::Invalid();
         }
 
+        // プールの頂点は 32 バイト刻み（位置・法線・UV）だけを受ける。描画の頂点の結び付け（MegaGeometryPass）・ページの配置・
+        // RT の BLAS の入力と当たりの頂点の読み出しは、どれもプールの頂点をこの刻みで読む（別の刻みは複製しても描けない）
+        if (createInfo.VertexStride != MegaGeometry::GeometryPageLayout::VertexStrideBytes)
+        {
+            NORVES_LOG_ERROR("MegaGeometryResources", "MegaMesh の頂点の刻みが %llu バイトではありません: %s stride=%u",
+                             static_cast<unsigned long long>(MegaGeometry::GeometryPageLayout::VertexStrideBytes),
+                             createInfo.DebugName.c_str(), createInfo.VertexStride);
+            return MegaGeometry::MegaMeshHandle::Invalid();
+        }
+
         if (!std::isfinite(createInfo.Material.Metallic) || !std::isfinite(createInfo.Material.Roughness) ||
             !std::isfinite(createInfo.Material.OcclusionStrength))
         {

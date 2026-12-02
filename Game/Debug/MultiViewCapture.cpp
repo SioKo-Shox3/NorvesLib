@@ -152,7 +152,7 @@ namespace Game::Debug
         }
         if (m_bCaptureAov)
         {
-            if (!NorvesLib::Core::Rendering::SaveCapturedAov(capturedFrame, path))
+            if (!NorvesLib::Core::Rendering::SaveCapturedAov(capturedFrame, path, &m_AovExport))
             {
                 LOG_ERROR_F("CAPTURE_VIEWS view=%s aov save failed aov=%d", viewName.c_str(),
                             capturedFrame.Aov.bValid ? 1 : 0);
