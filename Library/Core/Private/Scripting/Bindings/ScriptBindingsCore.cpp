@@ -1,8 +1,9 @@
-﻿// AngelScript の add-on と、スクリプトから気象を操作する EnvironmentRef の束縛を登録する。
+﻿// AngelScript の add-on と、気象・時間・ログ・乱数の束縛を登録する。
 #include "Scripting/Bindings/ScriptBindingContext.h"
 
 #include "Environment/EnvironmentSystem.h"
 #include "Logging/LogMacros.h"
+#include "Random/RandomStreamRegistry.h"
 #include "Scripting/ScriptBindingRegistry.h"
 #include "scriptstdstring/scriptstdstring.h"
 #include "scriptarray/scriptarray.h"
@@ -10,6 +11,8 @@
 #include "scriptmath/scriptmath.h"
 
 #include <cmath>
+#include <cstdint>
+#include <string>
 
 namespace NorvesLib::Core::Scripting
 {
@@ -167,6 +170,101 @@ namespace NorvesLib::Core::Scripting
             Environment::EnvironmentSystem* system = ResolveEnvironmentSystem(reference);
             return system != nullptr ? system->GetState().CloudCover : 0.0f;
         }
+
+        float TimeGetDeltaSeconds()
+        {
+            const ScriptBindingContext* context = ScriptBindingContext::FromActiveContext();
+            return context != nullptr ? context->GetDeltaSeconds() : 0.0f;
+        }
+
+        float TimeGetFixedDeltaSeconds()
+        {
+            const ScriptBindingContext* context = ScriptBindingContext::FromActiveContext();
+            return context != nullptr ? context->GetFixedDeltaSeconds() : 0.0f;
+        }
+
+        double TimeGetNowSeconds()
+        {
+            const ScriptBindingContext* context = ScriptBindingContext::FromActiveContext();
+            return context != nullptr ? context->GetNowSeconds() : 0.0;
+        }
+
+        float TimeGetTimeScale()
+        {
+            const ScriptBindingContext* context = ScriptBindingContext::FromActiveContext();
+            return context != nullptr ? context->GetTimeScale() : 1.0f;
+        }
+
+        template<Logging::LogLevel Level>
+        void ScriptLogMessage(const std::string& message)
+        {
+            const auto write = []([[maybe_unused]] const char* format, [[maybe_unused]] auto... args)
+            {
+                if constexpr (Level == Logging::LogLevel::Info)
+                {
+                    NORVES_LOG_INFO("Script", format, args...);
+                }
+                else if constexpr (Level == Logging::LogLevel::Warning)
+                {
+                    NORVES_LOG_WARNING("Script", format, args...);
+                }
+                else if constexpr (Level == Logging::LogLevel::Error)
+                {
+                    NORVES_LOG_ERROR("Script", format, args...);
+                }
+            };
+
+            if (asIScriptContext* context = asGetActiveContext())
+            {
+                int column = 0;
+                const char* section = nullptr;
+                const int line = context->GetLineNumber(0, &column, &section);
+                if (section != nullptr && *section != '\0' && line > 0)
+                {
+                    write("%s:%d: %s", section, line, message.c_str());
+                    return;
+                }
+            }
+            write("%s", message.c_str());
+        }
+
+        Random::RandomStream* ResolveRandomStream(int streamId)
+        {
+            // AngelScript の列挙値を絞り込んでから、基底型が狭い C++ の列挙型に変換する。
+            if (streamId < static_cast<int>(Random::ERandomStreamId::Gameplay) ||
+                streamId > static_cast<int>(Random::ERandomStreamId::Cosmetic))
+            {
+                return nullptr;
+            }
+
+            const ScriptBindingContext* context = ScriptBindingContext::FromActiveContext();
+            Random::RandomStreamRegistry* streams = context != nullptr ? context->GetRandomStreams() : nullptr;
+            return streams != nullptr ? streams->GetStream(static_cast<Random::ERandomStreamId>(streamId)) : nullptr;
+        }
+
+        uint32_t RandomNextUInt(int streamId)
+        {
+            Random::RandomStream* stream = ResolveRandomStream(streamId);
+            return stream != nullptr ? stream->NextU32() : 0u;
+        }
+
+        float RandomNextFloat(int streamId)
+        {
+            Random::RandomStream* stream = ResolveRandomStream(streamId);
+            return stream != nullptr ? stream->NextFloat01() : 0.0f;
+        }
+
+        float RandomRange(int streamId, float minValue, float maxValue)
+        {
+            Random::RandomStream* stream = ResolveRandomStream(streamId);
+            return stream != nullptr ? stream->NextFloatRange(minValue, maxValue) : minValue;
+        }
+
+        uint32_t RandomBelow(int streamId, uint32_t bound)
+        {
+            Random::RandomStream* stream = ResolveRandomStream(streamId);
+            return stream != nullptr ? stream->NextUIntBelow(bound) : 0u;
+        }
     }
 
     // Tick などで self.GetEnvironment() から 実行環境ごとの気象を取得する。
@@ -179,21 +277,53 @@ namespace NorvesLib::Core::Scripting
             return false;
         }
 
-        return registry.RegisterObjectType("EnvironmentRef", sizeof(ScriptEnvironmentRef),
-                                           asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<ScriptEnvironmentRef>()) &&
-               registry.RegisterObjectMethod("EnvironmentRef", "bool SetRain(float, float)",
-                                             asFUNCTION(EnvironmentRefSetRain), asCALL_CDECL_OBJLAST) &&
-               registry.RegisterObjectMethod("EnvironmentRef", "bool SetWind(float, float, float, float)",
-                                             asFUNCTION(EnvironmentRefSetWind), asCALL_CDECL_OBJLAST) &&
-               registry.RegisterObjectMethod("EnvironmentRef", "bool SetCloudCover(float, float)",
-                                             asFUNCTION(EnvironmentRefSetCloudCover), asCALL_CDECL_OBJLAST) &&
-               registry.RegisterObjectMethod("EnvironmentRef", "bool SetFogDensity(float, float)",
-                                             asFUNCTION(EnvironmentRefSetFogDensity), asCALL_CDECL_OBJLAST) &&
-               registry.RegisterObjectMethod("EnvironmentRef", "float GetRain() const",
-                                             asFUNCTION(EnvironmentRefGetRain), asCALL_CDECL_OBJLAST) &&
-               registry.RegisterObjectMethod("EnvironmentRef", "float GetWetness() const",
-                                             asFUNCTION(EnvironmentRefGetWetness), asCALL_CDECL_OBJLAST) &&
-               registry.RegisterObjectMethod("EnvironmentRef", "float GetCloudCover() const",
-                                             asFUNCTION(EnvironmentRefGetCloudCover), asCALL_CDECL_OBJLAST);
+        const bool bRegistered =
+            registry.RegisterObjectType("EnvironmentRef", sizeof(ScriptEnvironmentRef),
+                                            asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<ScriptEnvironmentRef>()) &&
+            registry.RegisterObjectMethod("EnvironmentRef", "bool SetRain(float, float)",
+                                            asFUNCTION(EnvironmentRefSetRain), asCALL_CDECL_OBJLAST) &&
+            registry.RegisterObjectMethod("EnvironmentRef", "bool SetWind(float, float, float, float)",
+                                            asFUNCTION(EnvironmentRefSetWind), asCALL_CDECL_OBJLAST) &&
+            registry.RegisterObjectMethod("EnvironmentRef", "bool SetCloudCover(float, float)",
+                                            asFUNCTION(EnvironmentRefSetCloudCover), asCALL_CDECL_OBJLAST) &&
+            registry.RegisterObjectMethod("EnvironmentRef", "bool SetFogDensity(float, float)",
+                                            asFUNCTION(EnvironmentRefSetFogDensity), asCALL_CDECL_OBJLAST) &&
+            registry.RegisterObjectMethod("EnvironmentRef", "float GetRain() const",
+                                            asFUNCTION(EnvironmentRefGetRain), asCALL_CDECL_OBJLAST) &&
+            registry.RegisterObjectMethod("EnvironmentRef", "float GetWetness() const",
+                                            asFUNCTION(EnvironmentRefGetWetness), asCALL_CDECL_OBJLAST) &&
+            registry.RegisterObjectMethod("EnvironmentRef", "float GetCloudCover() const",
+                                            asFUNCTION(EnvironmentRefGetCloudCover), asCALL_CDECL_OBJLAST) &&
+            registry.SetDefaultNamespace("Time") &&
+            registry.RegisterGlobalFunction("float get_dt() property",
+                                            asFUNCTION(TimeGetDeltaSeconds), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("float get_fixedDt() property",
+                                            asFUNCTION(TimeGetFixedDeltaSeconds), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("double get_now() property",
+                                            asFUNCTION(TimeGetNowSeconds), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("float get_timeScale() property",
+                                            asFUNCTION(TimeGetTimeScale), asCALL_CDECL) &&
+            registry.SetDefaultNamespace("Log") &&
+            registry.RegisterGlobalFunction("void Info(const string &in)",
+                                            asFUNCTION(ScriptLogMessage<Logging::LogLevel::Info>), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("void Warning(const string &in)",
+                                            asFUNCTION(ScriptLogMessage<Logging::LogLevel::Warning>), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("void Error(const string &in)",
+                                            asFUNCTION(ScriptLogMessage<Logging::LogLevel::Error>), asCALL_CDECL) &&
+            registry.SetDefaultNamespace("Random") &&
+            registry.RegisterEnum("Stream") &&
+            registry.RegisterEnumValue("Stream", "Gameplay", static_cast<int>(Random::ERandomStreamId::Gameplay)) &&
+            registry.RegisterEnumValue("Stream", "AI", static_cast<int>(Random::ERandomStreamId::AI)) &&
+            registry.RegisterEnumValue("Stream", "Cosmetic", static_cast<int>(Random::ERandomStreamId::Cosmetic)) &&
+            registry.RegisterGlobalFunction("uint NextUInt(Stream)",
+                                            asFUNCTION(RandomNextUInt), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("float NextFloat(Stream)",
+                                            asFUNCTION(RandomNextFloat), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("float Range(Stream, float min, float max)",
+                                            asFUNCTION(RandomRange), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("uint Below(Stream, uint bound)",
+                                            asFUNCTION(RandomBelow), asCALL_CDECL);
+
+        return registry.SetDefaultNamespace("") && bRegistered;
     }
 } // namespace NorvesLib::Core::Scripting
