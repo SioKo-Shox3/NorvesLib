@@ -5,6 +5,7 @@
 #include "Math/MatrixUtils.h"
 #include "Animation/SkeletonResource.h"
 #include "Platform/PlatformFile.h"
+#include "Logging/LogMacros.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -133,6 +134,12 @@ namespace NorvesLib::Core::Component
         mesh->SetExternalAnimationDriven(true);
         m_LastDelta = 0;
         InvalidateRootMotionFrame(true);
+        // 設定から作った modifier は古い骨格の関節の添字と古いグラフのパラメータを前提にしているので、
+        // 付け替えのたびに解決し直す。解決の成否にかかわらず付け替え自体は成功とする。
+        if (m_bHasPoseModifierConfig)
+        {
+            ReresolvePoseModifierConfig();
+        }
         return true;
     }
     void AnimatorComponent::SetLookTarget(int32_t priority, const AnimatorLookTarget& target)
@@ -281,6 +288,7 @@ namespace NorvesLib::Core::Component
         m_Modifiers.push_back(modifier);
         std::stable_sort(m_Modifiers.begin(), m_Modifiers.end(),
                          [](const auto& a, const auto& b) { return a->Order() < b->Order(); });
+        m_bModifierApplyFailing = false;
         return true;
     }
     void AnimatorComponent::ClearModifiers()
@@ -288,7 +296,55 @@ namespace NorvesLib::Core::Component
         if (!m_bApplyingModifiers)
         {
             m_Modifiers.clear();
+            // 消した後の付け替えで設定の modifier が戻らないように、設定の元も消す。
+            m_ConfigModifiers.clear();
+            m_PoseModifierConfigJson.clear();
+            m_PoseModifierConfigTypes.clear();
+            m_bHasPoseModifierConfig = false;
+            m_bModifierApplyFailing = false;
         }
+    }
+    void AnimatorComponent::ReresolvePoseModifierConfig()
+    {
+        using namespace Animation::Procedural;
+        // AddModifier で足した分は残し、設定から作った分だけを差し替える。
+        Container::VariableArray<Container::TSharedPtr<Animation::IPoseModifier>> added;
+        for (const auto& modifier : m_Modifiers)
+        {
+            if (std::find(m_ConfigModifiers.begin(), m_ConfigModifiers.end(), modifier) == m_ConfigModifiers.end())
+            {
+                added.push_back(modifier);
+            }
+        }
+        const PoseModifierTypeTable types{
+            Container::Span<const PoseModifierTypeEntry>(m_PoseModifierConfigTypes.data(), m_PoseModifierConfigTypes.size())};
+        Container::VariableArray<Container::TSharedPtr<Animation::IPoseModifier>> candidate;
+        PoseModifierConfigReport report;
+        if (ParsePoseModifierConfig(m_PoseModifierConfigJson, *m_BoundSkeleton, &m_Instance.Parameters(), types,
+                                    candidate, report))
+        {
+            m_ConfigModifiers = candidate;
+            // 設定の分を先に並べて安定に整列し、同じ order では設定の分を AddModifier の分より先にする。
+            for (auto& modifier : added)
+            {
+                candidate.push_back(std::move(modifier));
+            }
+            std::stable_sort(candidate.begin(), candidate.end(),
+                             [](const auto& a, const auto& b) { return a->Order() < b->Order(); });
+            m_Modifiers = std::move(candidate);
+        }
+        else
+        {
+            // 元は残し、次に解決できる骨格へ付け替えたときにまた付ける。
+            m_ConfigModifiers.clear();
+            m_Modifiers = std::move(added);
+            NORVES_LOG_WARNING("Animation",
+                               "グラフの付け替えで姿勢の後処理の設定を解決できないため、設定から作った modifier を外しました"
+                               "（エラー %u、パス '%s'）。",
+                               unsigned(report.Error), report.Path);
+        }
+        m_PoseModifierConfigReport = report;
+        m_bModifierApplyFailing = false;
     }
     bool AnimatorComponent::ApplyPoseModifiersJson(
         const Container::String& json, const Animation::Procedural::PoseModifierTypeTable& types,
@@ -298,26 +354,37 @@ namespace NorvesLib::Core::Component
         PoseModifierConfigReport localReport;
         auto& result = report ? *report : localReport;
         result = {};
+        // 成否にかかわらず、最後の解決の報告として残す。
+        const auto finish = [&](bool bApplied) {
+            m_PoseModifierConfigReport = result;
+            return bApplied;
+        };
         if (m_bApplyingModifiers)
         {
             result.Error = PoseModifierConfigError::Busy;
-            return false;
+            return finish(false);
         }
         if (!m_BoundSkeleton)
         {
             result.Error = PoseModifierConfigError::NoSkeleton;
-            return false;
+            return finish(false);
         }
         Container::VariableArray<Container::TSharedPtr<Animation::IPoseModifier>> candidate;
         if (!ParsePoseModifierConfig(json, *m_BoundSkeleton, m_Graph ? &m_Instance.Parameters() : nullptr,
                                      types, candidate, result))
         {
-            return false;
+            return finish(false);
         }
         std::stable_sort(candidate.begin(), candidate.end(),
                          [](const auto& a, const auto& b) { return a->Order() < b->Order(); });
         m_Modifiers = std::move(candidate);
-        return true;
+        m_ConfigModifiers = m_Modifiers;
+        // 付け替えで解決し直すための元を写す。型の表は呼び出し側の配列の寿命に頼らず項目を値で持つ。
+        m_PoseModifierConfigJson = json;
+        m_PoseModifierConfigTypes.assign(types.Entries.begin(), types.Entries.end());
+        m_bHasPoseModifierConfig = true;
+        m_bModifierApplyFailing = false;
+        return finish(true);
     }
     bool AnimatorComponent::ApplyPoseModifiersJson(
         const Container::String& json, Animation::Procedural::PoseModifierConfigReport* report)
@@ -332,22 +399,25 @@ namespace NorvesLib::Core::Component
         PoseModifierConfigReport localReport;
         auto& result = report ? *report : localReport;
         result = {};
+        // 解析の前の失敗も、最後の解決の報告として残す。成功の経路は JSON 側が残す。
+        const auto reject = [&](PoseModifierConfigError error) {
+            result.Error = error;
+            m_PoseModifierConfigReport = result;
+            return false;
+        };
         if (m_bApplyingModifiers)
         {
-            result.Error = PoseModifierConfigError::Busy;
-            return false;
+            return reject(PoseModifierConfigError::Busy);
         }
         if (!m_BoundSkeleton)
         {
-            result.Error = PoseModifierConfigError::NoSkeleton;
-            return false;
+            return reject(PoseModifierConfigError::NoSkeleton);
         }
         Container::VariableArray<uint8_t> bytes;
         if (!Platform::ReadFileBytes(path, bytes).bSuccess)
         {
-            result.Error = PoseModifierConfigError::FileReadFailed;
             result.Path = path;
-            return false;
+            return reject(PoseModifierConfigError::FileReadFailed);
         }
         const size_t skip = bytes.size() >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf ? 3 : 0;
         Container::String json;
@@ -364,22 +434,19 @@ namespace NorvesLib::Core::Component
             const auto length = bytes.size() - skip;
             if (length > size_t(std::numeric_limits<int>::max()))
             {
-                result.Error = PoseModifierConfigError::InvalidJson;
-                return false;
+                return reject(PoseModifierConfigError::InvalidJson);
             }
             const char* data = reinterpret_cast<const char*>(bytes.data() + skip);
             const int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, data, int(length), nullptr, 0);
             Container::VariableArray<wchar_t> wide;
             if (count <= 0)
             {
-                result.Error = PoseModifierConfigError::InvalidJson;
-                return false;
+                return reject(PoseModifierConfigError::InvalidJson);
             }
             wide.resize(size_t(count));
             if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, data, int(length), wide.data(), count) != count)
             {
-                result.Error = PoseModifierConfigError::InvalidJson;
-                return false;
+                return reject(PoseModifierConfigError::InvalidJson);
             }
             for (const auto unit : wide)
             {
@@ -526,14 +593,27 @@ namespace NorvesLib::Core::Component
         context.SetSkeletonAsset(m_BoundSkeleton.get());
         m_bApplyingModifiers = true;
         m_bEvaluationSucceeded = true;
-        for (const auto& modifier : m_Modifiers)
+        for (size_t i = 0; i < m_Modifiers.size(); ++i)
         {
+            const auto& modifier = m_Modifiers[i];
             context.Invalidate();
             if (!modifier->Apply(m_FinalPose, context))
             {
+                // 成功から失敗に変わったフレームだけ警告し、失敗が続く間は出し直さない。
+                if (!m_bModifierApplyFailing)
+                {
+                    NORVES_LOG_WARNING("Animation",
+                                       "姿勢の後処理（添字 %zu、order %d）の適用に失敗したため、このフレームの姿勢を出しません。",
+                                       i, int(modifier->Order()));
+                    m_bModifierApplyFailing = true;
+                }
                 m_bEvaluationSucceeded = false;
                 break;
             }
+        }
+        if (m_bEvaluationSucceeded)
+        {
+            m_bModifierApplyFailing = false;
         }
         m_bApplyingModifiers = false;
     }
