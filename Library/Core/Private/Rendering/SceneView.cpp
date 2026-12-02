@@ -1816,6 +1816,10 @@ namespace NorvesLib::Core::Rendering
         postProcessStack->AddPass(MakeUnique<ToneMappingPass>(toneMappingSettings));
 #if NORVES_ENABLE_STATS
         // デバッグ表示は選択があるフレームだけ有効にする。
+        // この束ではオーバーレイが最後のパスとして PresentationColor を作る。
+        // PresentationPass は PresentationColor を ToneMappedColor より先に読む。
+        // UpscalePass など PresentationColor を公開するパスを後ろに足すときは、そのパスの後ろへオーバーレイを移す。
+        // 移さないと、名前の重複でグラフのコンパイルが失敗するか、最終出力からオーバーレイが消える。
         {
             auto debugOverlayPass = MakeUnique<DebugOverlayPass>();
             debugOverlayPass->SetEnabled(false);
