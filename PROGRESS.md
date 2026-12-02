@@ -14746,3 +14746,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U19 U15 のレビュー済みのパッチを今の先頭に当ててビルドする: 着地(直し 0 回)
 - U20 U16 のレビュー済みのパッチを今の先頭に当ててビルドする: 着地(直し 0 回)
 - U17 World::Spawn で生成したインスタンスの中の EntityRefId を生成した Entity へ張り替える: 着地(直し 0 回)
+- U18 文書を直しの後の動きに合わせ、タスクの verify（Game の Debug ビルド）で仕上げを確かめる: 着地(直し 1 回)
