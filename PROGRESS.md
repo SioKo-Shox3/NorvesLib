@@ -14812,3 +14812,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 パストレーサーのシーンの変化の見張りにスキンのパレットを入れる: 着地(直し 0 回)
 - U3 BuildAccelerationStructures に店を組み込み、スキンの BLAS を TLAS に入れる: 着地(直し 1 回)
 - U5 Docs にスキンの RT の経路と限界を書き、Game のビルドを通す: 着地(直し 0 回)
+
+## G18-GR104-SKINNED-BLAS（2026-12-02、run 20261202-153018 の反復 2、完了）
+
+- Done: スキンメッシュ（犬・シ者など）を骨で変形した後の頂点で毎フレーム BLAS にして TLAS に入れ、RT の影・RTGI・DDGI・パストレーサーに写るようにした。(1) GameThread: `RayTracingSceneSubsystem::BuildFrameSnapshot` がメッシュの後に `AppendRayTracingSkinnedInstances` でスキンの描画（`DrawPayloadKind::Skinned`）からサブメッシュごとに `bSkinned` のインスタンスを足す（mask は bCastShadow で分け、借用の切れた・パレットが空の物は除く。TLAS の変換は単位）。(2) RenderThread: 新しい `SkinnedRtStore`（Private/Rendering）が `BuildAccelerationStructures` の中・メッシュの BLAS と TLAS の前に、`SkinningCompute` の本体でワールド空間の 32 バイトの頂点をコンポーネント × パケットのスロットごとの出力（VB・Storage・BDA・AS の入力の用途）へ書き、障壁を張って BLAS を記録の経路で作る。インデックスは資産ごとにアドレスつきの物を 1 回用意する。スキンが TLAS に残る回は TLAS の記録を省かず、顔ぶれと BLAS が同じなら Update、違えば Build。確定・取り消し・終わりは店へ伝える。(3) 方針の設定口 `SetSkinnedBlasPolicy(RayTracingSkinnedBlasPolicy{bRefit, RebuildIntervalFrames})`（既定は毎フレームの作り直し。リフィット＋N 回ごとの作り直しへ切り替え可）。(4) パストレーサーの `HashPathGeometry` はスキンでは頂点のアドレスの代わりに ComponentId・SubMeshIndex・MeshHandle・今と前のパレットのハッシュを混ぜ、連番の持ち越し（`ApplyPathTracingSequenceCarry`）が今と前のパレットのハッシュを運ぶ。経路・方針・限界は `Docs/Architecture/RenderingFlow.md` の「スキンの RT（BLAS と TLAS）」に書いた。
+- 確かめ: 全部の変更が入った木で、タスクの verify のビルド（試験のターゲットを外した形）`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（`Game.exe` までリンク。`RenderingCoordinator.obj`・`SkinnedRtStore.obj` がソースより新しいことも確かめた。出力は `.harness/runs/20261202-153018/G18-GR104-SKINNED-BLAS-final-build.txt`）。編集した既存ファイルは `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。
+- 人が見るときの見どころ: 犬の移動の確かめのシーン（Gameplay の文脈）と、シ者の出るシーンで RT の影を有効にして、犬・シ者の脚が動くのに合わせて RT の影と RTGI・DDGI の照り返しが付いてくること（前はスキンが TLAS に入らず RT の影が無かった）。ログ（Debug・RelWithDebInfo）の `RT_SKIN components=… instances=… kept=… failures=0` で kept が instances と同じこと。スキンの無いシーン（Rendering3DTest など）の見た目と時間が変わらないこと（店に触れず `RT_SKIN` も出ない）。
+- Next: G18-GR104-CHECK（GPU の上でのスキンの BLAS の作り直し・リフィットと rayQuery の当たり、作り直しとリフィットの切り替えの閾値の計測）。
+- Notes: 判断: スキンの RT のインスタンスは `packet.Scene.SkinnedMeshProxies` を直に読まず、そこから作られたスキンの描画から作る（差分の同期ではパケットのプロキシが全量を持たず、描画は強い参照のフレームの借用とラスタと同じビット列のパレット・変換を持つため）。
+- Notes: 判断: 完了条件の UNCERTAIN（RenderGraph の外から `SkinningComputePass` の本体を呼ぶときの descriptor と UBO の輪）は、店が `SkinningCompute` を自分の実体で持ち、パスの実体と枠を取り合わない形にした。パレットは影と同じく前の値を求めずに準備し、シェーダーが書く前の値の出力は捨てる用のバッファへ向ける。
+- Notes: 既知の限界: RHI の公開の desc に fast build の指定が無く Vulkan の記録は PreferFastTrace で固定なので、毎フレームの作り直しも fast trace で作る。巨大なシ者（GR63）は張り直した低ポリ（GR103）だけを入れる前提（Docs に記載）。GPU の上で正しく動くか（同じスロットを続けて使うときの書き換えの順序を含む）はまだ確かめていない（G18-GR104-CHECK）。
+- Notes: 完了条件の (5) の試験（`SkinnedRtSnapshotTest`・`SkinnedBlasVulkanTest`）と `Docs/Testing.md` の 3 点は、試験を作らない・回さない決まり（絶対規則 11）により作っていない。ctest は回していない。撮影・計測の確かめは回さない決まり。
