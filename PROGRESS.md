@@ -14641,3 +14641,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U8 SkinnedRtStore の統計を NORVES_ENABLE_STATS の構成だけにする: 着地(直し 0 回)
 - U9 スキンの RT のインスタンスの収集を主ビューの不透明の描画の範囲に絞る: 着地(直し 0 回)
 - U10 スキンの BLAS を構築の速さ優先で作り、文書を直して Game をビルドする: 着地(直し 0 回)
+
+## G18-GR104-SKINNED-BLAS（2026-12-02、run 20261202-153018 の反復 3、差し戻しの直し・完了）
+- Done: 評価の差し戻し 3 点を直した。(1) RHI の `AccelerationStructureDesc` に `preferFastBuild`（既定 false）を足し、Vulkan の容量の照会（`VulkanDevice.cpp` の `ToVkAccelerationStructureBuildFlags`）と構築の記録（`VulkanCommandList.cpp` の `GetAccelerationStructureBuildFlags`）の両方で、true なら `ePreferFastBuild`、false なら従来の `ePreferFastTrace` を立てる。スキンの BLAS（`SkinnedRtStore::RecordBlas`）は true で作る。ほかの BLAS と TLAS の旗は従来とビット単位で同じ。(2) `AppendRayTracingSkinnedInstances` は `packet.DrawCommands` の全部ではなく、通常のメッシュと同じ主ビューの不透明の描画の範囲（`packet.OpaqueCommandRange`）だけを走査し、フレームの借用が無いフレームは走査しない（別のシーンビューのスキンが主シーンの TLAS に入らない）。(3) `SkinnedRtStore` の統計（`SkinnedRtFrameStats`・`m_Stats`・`GetFrameStats`）を `#if NORVES_ENABLE_STATS` の中だけにした。作り直しの時期の判断に使う `RefitsSinceBuild` は全構成に残る。`Docs/Architecture/RenderingFlow.md` の収集元・構築の旗・統計の構成を直した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0、エラー 0 件（`.harness/runs/20261202-153018/G18-GR104-SKINNED-BLAS-final-build.txt`）。変えたファイルは `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。Release の構成のビルドは回していない（このワーカーに Release の生成物が無く、全体のビルドになるため）。統計の参照が囲みの外に残っていないことはソースの照合で確かめた。ctest は回していない（試験を回さない決まり）。
+- Next: G18-GR104-CHECK（GPU の上でのスキンの BLAS の作り直し・リフィットと rayQuery の当たり、作り直しとリフィットの切り替えの閾値の計測）。
+- Notes: 判断: 完了条件 (3) の FastBuild のため、`paths:` の外の `Library/Core/Public/RHI/IAccelerationStructure.h` に既定値つきの 1 欄（`preferFastBuild`）を足した。既定の false では既存の使う側の動きは変わらない。前の反復の Notes の「RHI の公開の desc に fast build の指定が無い」の既知の限界は解消した。
