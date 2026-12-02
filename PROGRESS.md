@@ -8900,3 +8900,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: リモートの `feature/scene-launcher`(head d84ef7ff)が 66499489 と P7 の統合(d84ef7ff)を含むことを確かめた。P7 は 6103573f で「消した試験の期待値の直し」を済んだ扱いにして閉じている。
 - Notes: 同じブランチでは、TEST-REMOVE-1114 の c9226a9b(2026-11-14)が `.github/workflows/windows-assetcook.yml`・`Scripts/VerifyTextureAssetSet.py`・`Scripts/VerifyManagedTextureCli.py` を消し、c2081c70 が `Docs/Architecture/ManagedTextureAssetSetCli.md` から CI 手動起動の受入れの節を外している。起動する workflow も確かめる段も対象のブランチに無いので、done-when(`VerifyTextureAssetSet.py` の段と `texture_parity` が CI で完走する)と verify(手動起動の run が success)は、人の決定(試験を作らない・回さない)の後では満たせない。`gh workflow run` は起動していない。
 - Next: P3 を TEST-REMOVE-1114 で役目を終えたものとして閉じるかを、判断役か人が決める(`blocked/G2-S6-ASSET-SET-P3.md`)。
+## 2026-12-03 G2-S6-ASSET-SET-P3（run 20261202-235546 の反復 2、done）
+- Done: 判断役の判断に従い、P3 を TEST-REMOVE-1114 で役目を終えたものとして閉じた。確かめに使う workflow(`windows-assetcook.yml`)とスクリプト(`VerifyTextureAssetSet.py`・`VerifyManagedTextureCli.py`)は c9226a9b で、受入れの節は c2081c70 で統合ブランチから消えた。絶対規則 11 により CI での完走の確かめは行わない。`gh workflow run` の起動・プッシュ・消えたファイルの復元はしていない。`ManagedTextureAssetSetCli.md` には書き戻さない。
+- Notes: この項目のブランチは b64f7aa(2026-11-02)から切られており、`ManagedTextureAssetSetCli.md` の受入れ節への 1〜4 回目の手動起動の記録(cc495a1d・74382b2c・92df9f59・f4b27d67)は、統合ブランチで c2081c70 が外した節への追記になっている。統合のときはこの節を c2081c70 の側(節なし)に揃える。
