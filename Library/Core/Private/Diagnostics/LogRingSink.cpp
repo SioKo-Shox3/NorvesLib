@@ -7,8 +7,14 @@ namespace NorvesLib::Core::Diagnostics
 {
     namespace
     {
+        // 書式ポインタを頻度制限のキーにし、書式が無いときはファイル名と行番号の FNV-1a ハッシュを使う。
         uint64_t GetFloodKey(const Logging::LogEntry& entry) noexcept
         {
+            if (entry.format != nullptr)
+            {
+                return reinterpret_cast<uintptr_t>(entry.format);
+            }
+
             if (entry.filename.empty() && entry.lineNumber == 0)
             {
                 return 0;

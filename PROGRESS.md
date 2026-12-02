@@ -14557,3 +14557,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 試験(done-when (7) の `DiagnosticLogRingTest`・`CrashReportWriterTest`)は試験を作らない決まりにより作っていない。ctest の verify の行は回していない。
 - Notes: 規約 3(シングルトン禁止)の例外として、診断の状態は名前空間 `NorvesLib::Core::Diagnostics` の自由関数 + 翻訳単位の中の静的な POD にした(`Get()` を持つクラスは作っていない)。GEngine より前から要り OS のコールバックから参照されるため。作者の確認が要る(UNCERTAIN、ロードマップ A10)。
 - Notes: 絶対規則 8 に従い Release のログの層は作っていないので、Release の報告の log_tail.txt は「Release ではログを持たない」旨の 1 行だけになる。
+- U7 書式のポインタを LogEntry まで渡し、sink の洪水のキーにする: 着地(直し 0 回)
