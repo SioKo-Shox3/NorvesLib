@@ -329,6 +329,8 @@ namespace NorvesLib::RHI::Vulkan
             presentResult = m_device->GetPresentQueue().presentKHR(&presentInfo);
         }
 
+        result.bPresented = presentResult == vk::Result::eSuccess || presentResult == vk::Result::eSuboptimalKHR;
+
         if (presentResult == vk::Result::eErrorOutOfDateKHR || presentResult == vk::Result::eSuboptimalKHR)
         {
             Resize(m_width, m_height);

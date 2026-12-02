@@ -30,6 +30,13 @@ namespace NorvesLib::RHI
         uint64_t SubmissionSerial = 0;
         SwapChainEndFrameStatus Status = SwapChainEndFrameStatus::InvalidCommandList;
 
+        /**
+         * @brief 提示の要求がスワップチェーンに受け付けられたか。
+         * Vulkan では presentKHR が VK_SUCCESS または VK_SUBOPTIMAL_KHR を返したときだけ true。
+         * 画面に出さないフレーム（EndOffscreenFrame）、提出・提示の失敗、OutOfDate で提示できなかった場合は false。
+         */
+        bool bPresented = false;
+
         [[nodiscard]] bool HasError() const
         {
             return Status != SwapChainEndFrameStatus::Success;

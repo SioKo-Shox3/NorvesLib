@@ -7396,10 +7396,10 @@ namespace NorvesLib::Core::Rendering
         }
 
 #if NORVES_BUILD_DEVELOPMENT
-        if (!m_bWarmupFrameInProgress && endFrameResult.SubmissionSerial != 0 &&
+        if (!m_bWarmupFrameInProgress && endFrameResult.bPresented &&
             !m_bFirstVisibleFrameCountsCaptured.Load(std::memory_order_relaxed))
         {
-            // 描画を担当するスレッドが一度だけ値を書き、終了処理へ公開する。
+            // 提示が受け付けられた最初の通常フレームで、描画を担当するスレッドが一度だけ値を書き、終了処理へ公開する。
             m_PipelineCreationCountsAtFirstVisibleFrame = m_Device->GetPipelineCreationCounts();
             m_bFirstVisibleFrameCountsCaptured.Store(true, std::memory_order_release);
         }
