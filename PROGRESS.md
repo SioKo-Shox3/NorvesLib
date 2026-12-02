@@ -14306,73 +14306,96 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G18-GR102-CHECK(書き出した画像の確かめと PT・R8 の EXR の不変の確かめ)。広い正射影の PFM の深度の直しは G18-GR102-CHECK-P1。
 - Notes: 規約の正本は `AovExport.h` の doc コメントと 3 回目の差し戻しの直しの節。最初の節にある「法線の軸を (n·Right, …) とする」「depth_dist を画角の式で出し正射影は z」の記述と、2 回目の節の「シェーダー側も倍精度の逆行列を使う」は古い。
 
-## G18-GR99-DEBUG-VIS デバッグ描画の形・重ね描き・持続の線・文字、可視化の切り替え、物理の形、ポーズとコマ送り、デバッグのフリーカメラ（2026-12-01、run 20261201-170220 の反復 1、完了）
-- Done: `DebugDrawQueue` に `AddCapsule`・`AddOBB`・`AddArrow`・`AddPolyline`・`AddCircle`（AddLine の合成）、深度を無視する重ね描きの第 2 の列（`DebugDrawDepth::Overlay`）、数秒残す持続のキュー（寿命の秒を World の dt で減らし、ポーズ中は残る）、可視化の切り替え `Debug::VisFlag`（Physics・IK・Nav・Scent・Grass・Camera の表）、文字のキュー `DebugLabelQueue` を足した。列が溢れたら警告を列ごとに 1 回出して以後は形ごと捨て、Clear で戻る。
-- Done: 重ね描きの列を FramePacket へ写し、`DebugDrawPass` の第 2 のパイプライン（深度の試験なし・`Assets/Shaders/line_overlay.frag`）で深度ありの線の後に描く。文字は ImGui の前景へ主カメラで投影して描く（受け付けるのは ImGui のデバッグ画面を開く起動 = `--imgui`、または ImGui を伴う `--animation-debug` のときだけで、撮影の起動では積まない）。
-- Done: `PhysicsModule::Tick` で、`VisFlag::Physics` が有効なときだけ公開済みのブロードフェーズの球・箱・カプセルを、間引きの中心（フリーカメラの上書き中はその位置、ほかは主カメラ）から 80 m 以内・近い順に最大 1024 個描く（FixedTick では描かない）。
-- Done: `ApplicationProcessor` に `SetSimulationStepPaused`・`RequestSimulationSteps(n)`。ポーズ中は 1 Tick = 1 固定ステップで、余りは変えない。`--capture-*` の起動ではデバッグの線と文字を出さない。
-- Done: `Game/Debug/DebugCameraOverride`（`FreeFlyCameraController` で、有効な間だけ入力を消費して主カメラを上書きする）、`Game/Debug/DebugVisImGuiView`（「デバッグ表示」の窓）、Debug の文脈の `DebugPause`（F6）・`DebugStep`（F7）・`DebugFreeCamera`（F8）。新しい処理は開発ビルドだけで、ImGui の窓は `NORVES_ENABLE_IMGUI` のときだけ。
-- 確かめ: verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`DebugVisImGuiView.cpp`・`DebugCameraOverride.cpp`・`GameApplicationHandler.cpp`・`PhysicsModule.cpp`・`ImGuiModule.cpp` などを再コンパイルして `Game.exe` まで。触ったファイルからの警告 0）。`glslc -fshader-stage=frag -I Assets/Shaders Assets/Shaders/line_overlay.frag` が終了コード 0。Release の設定で中身が変わる触った翻訳単位 8 本（Core の 6 本・`PhysicsModule.cpp`・`ImGuiModule.cpp`）を Release でコンパイルしてエラー 0。
-- 人が見るときの見どころ: `--imgui` で起動し、「デバッグ表示」の窓の「可視化」で Physics を入れると、当たりの形が静的・動的・トリガーの色分けで出る（Rendering3DTest の地面・球・岩）。窓の「シミュレーション」のポーズと「1 歩進める」、「カメラ」のフリーカメラも同じ窓から切り替えられる。F6・F7・F8 は Debug の文脈がいちばん上のときだけ届く（Gameplay の場面では窓を使う）。フリーカメラの上書き中に Camera を入れると、元のカメラの位置と錐台が重ね描きで出る。自由飛行のカメラを持つシーンでも二重に動かないこと。`--capture-*` の起動では何も出ず、可視化を入れないかぎり既定の画面は変わらない。
-- Next: 見た目と操作の確かめは `G18-GR99-CHECK`。既定のキー F6・F7・F8 は仮。
-- Notes: 試験は作らない・回さない決まりにより、done-when の試験（`DebugDrawQueueTest` のケース・`PhysicsDebugDrawTest`・`ApplicationFixedStepPipelineTest` の `RequestSimulationSteps`）は作っていない。溢れの警告（列ごとに 1 回・Clear で戻る）と、コマ送りが余りを変えないこと（スケジューラを `Advance(0, false)` で確かめてから 1 歩だけ走らせる）はコードで照合した。Release の Core の全体のビルドは、この実行枠に Release の生成物が無く 509 本を一から作ることになるため、Release で中身が変わる触った翻訳単位だけのコンパイルで代えた（追加した公開ヘッダに構成ごとの分岐は無い）。
-## G18-GR99-DEBUG-VIS 差し戻しの直し: 可視化の切り替えの配線・ポーズ中の GameMode・歩数の要求・フリーカメラの入力の占有・文字の受け付けと投影・Release からの切り離し（2026-12-01、run 20261201-170220 の反復 2、完了）
-- Done: 可視化の切り替えを各機能の描画につないだ。Nav は `AIModule` の経路探索の線を `VisFlag::Nav` が有効なときだけ描き、シーンの `SetNavDebugDrawEnabled` も同じ印を書く（シーンが入れると窓でも入って見え、窓で切れる）。Scent は匂いの跡を折れ線で重ね描きする（照会の対象は桃色・外した跡は灰色）。Grass は間引きの中心から 16 m 以内の 1 m 格子で、地面から草の先までの縦の線を密度の色で描く（`Library/Core/Public/Debug/DebugVisDraw.h`）。IK は `PoseModifierDebugView` の「デバッグ描画」を `VisFlag::IK` の読み書きにした（付けたときに有効にする）。
-- Done: デバッグのポーズ中は GameMode（段 PreSimulation）も止め、コマ送りを受けたフレームだけ固定ステップ 1 つ分の秒で進める。ポーズ中の描画の補間は最後に進めた固定ステップの状態（alpha 1）。
-- Done: `RequestSimulationSteps(n)` は受けた歩数を全部残し、足すと上限 600 を超える要求は残りを変えずに false。
-- Done: フリーカメラを有効にするとき入力のルーターへ取り消しを流し、下の受け手（シーンの自由飛行のカメラ・入力の対応表）で押していたキー・スティックを離した扱いにする。上書き中はゲームパッドのスティックとトリガーも消費する。Debug の文脈が上にない場面（Gameplay など）でも、Debug の文脈の同じアクションに割り当てたキーを `Game/Debug/DebugToolInput` が受け取る（`--imgui` なしでも F6・F7・F8 が効く）。
-- Done: 文字のキューは ImGui のデバッグ画面を開く起動（`--imgui`、または ImGui を伴う `--animation-debug`）で Game が受け付けを有効にし（ImGui のモジュールは開始しない）、撮影の抑止をキュー自身が持つ（`GetLabels().AddLabel` を直に呼んでも撮影の起動では積まれない）。
-- Done: 文字の投影は、フリーカメラが OnPreRender で書く姿勢（`DebugDrawQueue::SetViewPoseOverride`）を当てた主カメラを、`ResolveCameraLens`（画面の縦横比）とビューポート（描画の画素 ÷ 描画スケール。無ければ画面の全体）で確定してから写す。
-- Done: 重ね描きの列の写し・シェーダーの読み込み・第 2 のパイプラインの生成と描画を `NORVES_BUILD_DEVELOPMENT` で囲み、Release は従来の深度ありの線だけを描く。列は一度溢れたら Clear まで残りの形を捨てる（警告は列ごとに 1 回）。
-- 確かめ: verify `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（触った 12 本をコンパイルして `Game.exe` まで。触ったファイルからの警告 0。`.harness/runs/20261201-170220/verify-build-game-debug-iter2.txt`）。`glslc` の `line_overlay.frag` も EXIT=0。触った 12 本（Core 6 本・AI・ImGui・Game 4 本）を Release の設定で 1 本ずつコンパイルし、全部 EXIT=0・警告 0（`verify-release-touched-tu-iter2.txt`）。
-- 人が見るときの見どころ: Grassland で F6 を押すと走行体も草も止まり、F7 で 1 歩ずつ進む。`--imgui` なしで Gameplay の文脈のシーン（四足の移動の確かめのシーンなど）に入っても F6・F7・F8 が効く。W を押したまま F8 でフリーカメラにして離しても、シーン側のカメラは動き続けない。ゲームパッドの左スティックはフリーカメラだけを動かす。`--imgui` で「デバッグ表示」の窓の Nav（経路探索のシーン）・Scent（匂いのシーン）・Grass（Grassland）・IK（四足の Animator の窓のあるシーン）を切り替えると、それぞれの線が出入りする。
-- Next: 見た目と操作の確かめは `G18-GR99-CHECK`。既定のキー F6・F7・F8 は仮。
-- Notes: Codex の利用枠が 12-03 20:43 まで切れているため、判断役の指示どおり指揮役が直接直した（`units.mjs` は使っていない）。paths の外で触ったのは、経路探索と匂いの印の `Library/Modules/AI/Private/AI/AIModule.cpp`・`AIModule.h`、IK の印の `Game/Debug/PoseModifierDebugView.cpp`・`.h`、新しい `Game/Debug/DebugToolInput.h`・`.cpp` と `Library/Core/Public/Debug/DebugVisDraw.h`・`Library/Core/Private/Debug/DebugVisDraw.cpp`、説明を直した `Game/Debug/DebugToolActions.h`・`DebugVisImGuiView.h`。デバッグのポーズ中は GameMode を止めるので、Esc のポーズメニュー・ランチャーへの戻りはポーズを解いてから。文字の投影は、主カメラを OnPreRender で書くのがフリーカメラと撮影の部品だけ（撮影の起動では文字を受け付けない）という今の前提に立つ。
-## G18-GR99-DEBUG-VIS 判断役の再開: 撮影の抑止の判定・フリーカメラのマウスの向き・デバッグの道具の割り当ての照合・文字の投影（2026-12-01、run 20261201-200503）
-- Notes: 要起票: デバッグのポーズ中に Nav・Scent の線が消える(AIModule::LateTick がワールドの進むフレームだけ走る)
-- U1 文字の投影を、描画が主ビューを描くときの矩形・縦横比・レンズの規則と共有する: 着地(直し 0 回)
-- U2 フリーカメラ: カーソルを固定している間は生の移動量で向きを変える: 着地(直し 0 回)
-- U3 デバッグの道具の 3 アクションを、どの文脈が上でも入力の対応表と同じ規則で照合する: 着地(直し 0 回)
-- U4 撮影の抑止の判定を全構成で同じにし、--debug-draw-test-lines の起動では抑止しない(統合の確かめを含む): 着地(直し 0 回)
-- Done: 文字の投影は、描画が主ビューポートを描くときと同じ規則（`Viewport::GetPixelRect` の矩形と、その矩形の縦横比で `ResolveCameraLens` したカメラ）を `RenderingCoordinator::ResolvePrimarySceneViewport` で描画側と共有する。`ProjectWorldToScreen` は確定済みのカメラ（ジッタを外した射影）と、画面の画素へ換算した矩形だけを受け取り、自分では縦横比・レンズ・ビューポートの式を持たない。部分ビューポートでも文字と線の位置がそろう。
-- Done: デバッグのフリーカメラは、カーソルを固定する文脈（Gameplay など）では生の移動量（`MouseRawMoveEvent`）で、固定していない間は通常の移動で向きを変える（どちらか片方だけを数える）。
-- Done: ポーズ・1 歩・フリーカメラの 3 アクションは、Gameplay などが上の場面でも、修飾キーつきのキー・マウスのボタン・ゲームパッドのボタン（スロットも）の割り当てを、入力の対応表と同じ規則で照合する（Library の入力の対応表は変えていない）。
-- Done: 撮影の起動（`--capture-*`）でデバッグの線・重ね描き・持続の線・文字を抑止する判定を Debug・RelWithDebInfo・Release で同じにし、`--debug-draw-test-lines` を指定した起動では抑止しない（`Scripts/CaptureStartupScene.ps1 -DebugDrawTestLines` の箱の線が撮影に戻る）。
-- 確かめ: verify `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（`Game.exe` まで）、`glslc` の `line_overlay.frag` が EXIT=0、Release の設定で触った 8 本の翻訳単位を 1 本ずつコンパイルして全部 EXIT=0（警告は範囲外の `FrameUploadArena.h:207` の C4101 だけ）、`23912e752` からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致（`.harness/runs/20261201-220218/verify-u4.txt`）。確かめのビルドの構成は ImGui が OFF だったため、`ImGuiModule.cpp` は開発ビルドの定義つきの構文の検査と、ImGui を ON にした Release の単体のコンパイルで確かめた。
-- 人が見るときの見どころ: Gameplay の文脈のシーン（四足の移動の確かめのシーンなど）で F8 のフリーカメラに入り、右ドラッグで向きが変わる。Debug の文脈の `DebugFreeCamera` を `Ctrl+F8` やゲームパッドのボタンへ割り当て直しても、そのシーンで効く。`Scripts/CaptureStartupScene.ps1 -DebugDrawTestLines` の撮影に箱の線が写る。
-- Next: 見た目と操作の確かめは `G18-GR99-CHECK`。既定のキー F6・F7・F8 は仮。
-- Notes: 文字の投影に当てるフリーカメラの姿勢は、ImGui の描画（PostUpdate）が OnPreRender より先に走るため、前のフレームに書いた値になる（フリーカメラを動かしている間は文字が 1 フレーム遅れる）。試験は作らない・回さない決まりにより、試験は足していない。
-## G18-GR99-DEBUG-VIS 評価の差し戻しの直し: デバッグの道具の押下の立ち上がり・持続の形・Release の切り離し・フリーカメラの入力の文脈（2026-12-02、run 20261202-030224）
-- U5 デバッグの道具の 3 アクションを、対応表と同じ評価核で「アクション全体の押下の立ち上がり」として受け取る: 着地(直し 0 回)
-- U6 持続の線を形ごと積み、新しいデバッグの処理(形・持続・文字・可視化・カメラの印)を Release で止める: 着地(直し 0 回)
-- U7 フリーカメラの間は専用の入力の文脈を積み、シーン側の移動・視点・操作の評価を止める(統合の確かめを含む): 着地(直し 0 回)
-- Done: ポーズ・1 歩・フリーカメラの 3 アクションは、道具ごとの `InputActionRuntime`（入力の対応表と同じ評価核）で、どの文脈が上でも「アクション全体の押下の立ち上がり」として受け取る。F8 を押したまま Ctrl を押しても `Ctrl+F8` の割り当てが効き、同じアクションに割り当てたパッドの A を押したまま B を押しても再び切り替わらない。handler は文脈で分けず、3 つとも `DebugToolInput` から読む。
-- Done: 持続のキューは線ではなく形（点の列・閉じるか・色・寿命・深度）で持ち、毎フレーム形ごとに `AddPolyline` で頂点を一括に確保して積む。列の上限に掛かった形は途中まで描かれず、形ごと捨てられる。
-- Done: Release では、新しい形（OBB・カプセル・矢印・折れ線・円）・持続のキュー・文字・可視化の印・間引きの中心・姿勢の上書き・草の可視化が何もしない。既存の `AddLine`・`AddAABB`・`AddSphere`・`Clear` と撮影の抑止は全構成で今のまま。
-- Done: デバッグのフリーカメラを有効にする間は、アクションを持たない入力の文脈 `DebugCamera`（カーソルは通常表示）を積む。シーン側の対応表のアクション（Gameplay の Move・Look・Bite など）は評価されず、パッドのスティックも四足・追従カメラに届かない。無効にすると元の文脈へ戻る。上の文脈が `DebugCamera` でもポーズメニューの `Menu` でもなくなったら（シーンが文脈を積んだ・設定を作り直した）、フリーカメラを自動で切る。
-- 確かめ: verify `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（`Game.exe` まで）、`glslc` の `line_overlay.frag` が EXIT=0、入力の設定の JSON の読み込みで文脈の末尾に `DebugCamera`、Release の設定で触った 12 本の翻訳単位（Game 側 3 本・Core 6 本・Physics・AI・ImGui のモジュール）を 1 本ずつコンパイルして全部 EXIT=0、`ca74ebbf6` からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致（`.harness/runs/20261202-030224/verify-u7.txt`）。試験は作らない・回さない決まりにより、試験は足していない。
-- 人が見るときの見どころ: 四足の移動の確かめのシーン（Gameplay の文脈）で F8 のフリーカメラに入り、左右のスティックとキーでフリーカメラだけが動き、四足と追従カメラが止まっている。もう一度 F8 で四足の操作に戻る。`DebugFreeCamera` を `Ctrl+F8` に割り当て直し、F8 を先に押してから Ctrl を押しても切り替わる。持続の折れ線は列が埋まっても途中まで描かれない。
-- Next: 見た目と操作の確かめは `G18-GR99-CHECK`。既定のキー F6・F7・F8 は仮。
-- Notes: フリーカメラの間はカーソルが通常表示になる（右ドラッグで向きを変える）。自由飛行のカメラを持つシーンのパッドの Y ボタン（経路の再生）は移動・視点ではないので、フリーカメラの間もシーン側へ届く（表示はフリーカメラのまま）。ポーズメニューを開いたまま F8 を押すと `DebugCamera` がメニューの上に積まれ、フリーカメラを切るまでメニューを操作できない。Release では Nav などの可視化の線も出ない（可視化の印が常に偽）。
+## G5-GR37-TERRAIN-COMPONENT-P1 地形の worlds の印にペイントの PNG を含める(2026-12-01、run 20261201-220227・反復 1)
+- Done: 判断役の判断(案 C)に従い、`Scripts/CookAssets.ps1` を直した。`Get-TerrainPaintStampTexts` を足し、地形のスペックの `recipe.paint[].path` を AssetCook の `ReadSpecPath` と同じ規則で解く(完全な絶対パスはそのまま、相対パスはスペックの置き場所が基準、ルートだけ・ドライブだけの半端なパスは日本語の文言で止める)。返すのはリポジトリ相対パスで、別のドライブなどで相対化できなければ絶対パスのまま。地形のスペックを読む worlds の 3 つの分岐(`nvtrn.v0.height16`・`source.type` が `terrain` でスペックを指す `nvgfld.v0`・`terrain.path` が `.nvtrn` でない `nvsct.v0.inst16`)で呼び、`$stampTexts = @($sourceTexts) + $paintTexts` を印の元(`-StampTexts`)だけに渡す。`-SourceTexts` は変えていないので、ペイントのファイルが無ければ `Invoke-CookEntry` が「変更の検出に使うファイルが見つかりません」で止まる。`"recipe": {}` のような空のオブジェクトでも StrictMode で落ちないよう、項目は `PSObject.Properties[...]` で引く。
+- ペイントを持たないスペックの印: `$paintTexts` は分岐の前に `@()` で始まり、関数はペイントが無ければ何も返さず `@(...)` で受けるので、`$stampTexts` は `$sourceTexts` と同じ要素・同じ並びになる(空の要素も入らない)。印の文字列は前と同じで、Grassland などは焼き直されない。今のリポジトリでペイントを持つスペックは 0 件(`git grep -l '"paint"' -- '*.json'` が 0)なので、どの印も変わらない。
+- 確かめ: `cmake --build build --config Debug --target AssetCook -- /m:1` が EXIT=0(エラー 0 件。`AssetCook.exe` まで通った。1 回目はほかのビルドと重なったメモリ不足で Core のコンパイルが C1060 になり、同じコマンドの 2 回目で通った)。構文の検査 `[ScriptBlock]::Create(...)` が `COOKASSETS_PARSE ok`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致(UTF-8 BOM・CRLF のまま)。出力は `.harness/runs/20261201-220227/verify-gr37-build.txt`・`verify-gr37-parse.txt`。
+- 扱わなかったもの: 元の done-when (3) の確かめの台本 `Scripts/Test-CookAssetsTerrainStamp.ps1` と試しのクックは、判断役の判断と試験を作らない決まりにより作っていない・回していない。ペイントだけを書き換えたときに stale → 焼き直し → match と進むことは、実際に焼いて確かめていない。
+- 人が見るときの見どころ: 見た目の変更は無い。地形のスペックに `recipe.paint` を足して PNG を書き換えたあと `Scripts/CookAssets.ps1 -OnlyLogicalPath <その地形> -CheckStamps` を回すと `status=stale` になり、`-Force` 無しのクックで焼き直されること。
+- Notes: `terrain-tile:nvtrn` の model の区画(`MeshCooker.cpp` の `CookTerrainNvtrnTileInternal`)は、頂点・法線・UV・添字を NVTRN の高さ場だけから作り、ペイントで変わるマスクを使わない。区画の `SourceHash` は NVTRN のバイト列全体から求めるのでペイントで値は変わるが、実行時にこれを NVTRN と照らす箇所は無く、見た目は古くならないので起票はしない。
 
-## G18-GR99-DEBUG-VIS 評価の差し戻しの直し: 押下の状態の保持・Release からのコマ送りとデバッグ入力の切り離し・錐台の縦横比（2026-12-02、run 20261202-030224 の反復 2）
-- U8 フリーカメラを有効にするときの入力の取り消しで、デバッグの道具の押下の状態を消さない: 着地(直し 0 回)
-- U9 コマ送りの状態と分岐、デバッグの道具の 3 アクションの登録を Release から外す: 着地(直し 0 回)
-- U10 元のカメラの錐台を、描画が主ビューに使う縦横比とレンズで描く(統合の確かめを含む): 着地(直し 0 回)
-- Done: フリーカメラを有効にするときの入力の取り消し（`NotifyInputReset`）の間、`DebugToolInput` は押下の状態（修飾キーの記録・道具ごとの評価・未読の印）を保つ。`Ctrl+F8` で有効にして Ctrl を押したまま F8 を押し直すと解除でき、パッドの A で有効にして押したまま B を押しても再び切り替わらない。シーン側の受け手の押下は今までどおり離し、フォーカスの変化・登録の解除では今までどおり消す。
-- Done: Release では、デバッグのポーズと残りの歩数の状態・`AdvanceDebugFixedStep` を持たず、`TickSimulation`・`ShouldAdvanceWorld` は作業前と同じ式になる（Release の `ApplicationProcessor.obj` に `AdvanceDebugFixedStep` の記号が無い）。公開の 4 つの関数は Release では何もしない（false・0）。Release の入力設定は、読み込んだ既定と現在の割り当てから DebugPause・DebugStep・DebugFreeCamera を外してから対応表を構成する。
-- Done: Camera の可視化で出す元のカメラの錐台は、`ResolvePrimarySceneViewport` で確定した主ビューの矩形の縦横比と `ResolveCameraLens` 済みの画角で組む（部分ビューポート・物理レンズでも描画と同じ幅）。解決できないときだけ保存したカメラの値に戻る。
-- 確かめ: verify `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（`Game.exe` まで）、`glslc` の `line_overlay.frag` が EXIT=0。Release の設定で、この反復で触った翻訳単位 6 本（DebugCameraOverride・DebugToolInput・DebugVisImGuiView・GameApplicationHandler・GameInputSettings・ApplicationProcessor）を 1 本ずつコンパイルして全部 EXIT=0。枝全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まり。
-- 人が見るときの見どころ: `DebugFreeCamera` を `Ctrl+F8` に割り当て、Ctrl を押したまま F8 を 2 回押すとフリーカメラが入って切れる。Camera の可視化を入れてフリーカメラで離れると、元のカメラの錐台の横幅が画面の縦横比と合っている。
-- Next: 見た目と操作の確かめは `G18-GR99-CHECK`。既定のキー F6・F7・F8 は仮。
-- Notes: Release の入力設定は Debug の 3 アクションを持たないので、開発ビルドで変えた 3 アクションの割り当ては、Release で入力設定を保存すると消える見込み（未確認）。
+## G5-GR37-TERRAIN-COMPONENT-P1 差し戻しの直し(2026-12-01、run 20261201-220227・反復 2)
+- Done: 反復 1 の差し戻しは、この枝の `TASKS.md` の項目に判断役の書き換え(done-when・verify・paths から確かめの台本と verify の 3 行目を外した版)が入っておらず、存在しない `Scripts/Test-CookAssetsTerrainStamp.ps1` を verify で回したことによる。統合ブランチ `feature/scene-launcher` の同じ項目(52d50c4b0 で書き換え済み)の done-when・verify・paths をそのまま写し、`status:` を done にした。台本は作っていない(試験を作らない決まりと判断役の判断)。`Scripts/CookAssets.ps1` の実装は反復 1(c48788ea2)のままで変えていない。
+- 確かめ: `cmake --build build --config Debug --target AssetCook -- /m:1` が EXIT=0(エラー 0 件、`AssetCook.exe` まで通った)。構文の検査 `[ScriptBlock]::Create(...)` が `COOKASSETS_PARSE ok`・EXIT=0。出力は `.harness/runs/20261201-220227/verify-gr37-it2-build.txt`・`verify-gr37-it2-parse.txt`。`TASKS.md` の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(CRLF のまま)。
+- Notes: 判断役の書き換えは統合ブランチの `TASKS.md` にだけ入り、実行枠の作業ブランチ(4263859ce)には status の行しか入っていなかった。同じ形で再開した項目は、統合ブランチの項目と欄が食い違っていないかを見る。
 
-## G18-GR99-DEBUG-VIS 再開で閉じる 2 点: Release の入力設定の保存の正本・Release の重ね描きの列の後始末（2026-12-02、run 20261202-080235）
-- U13 レビュー済みのパッチを当て、Release の入力設定で保存の正本を読み込んだまま持つ: 着地(直し 0 回)
-- U12 Release の重ね描きの列の後始末を開発ビルドの中に置き、タスク全体の確かめを回す: 着地(直し 0 回)
-- Done: (6a) Release の入力設定は、読み込んだ `Defaults`・`Current` をそのまま `m_Configuration` に持つ。Debug の文脈の 3 アクション（`DebugPause`・`DebugStep`・`DebugFreeCamera`）を外すのは、`PrepareMapperBindings` が作る写し（`ConfigureWithContext` の起動の読み込みと、`ConfigurePreservingContexts` の `ApplyCandidate`。割り当ての変更・既定へ戻す・割り当ての取り込みはここを通る）だけ。開発ビルドで変えた 3 アクションの割り当ては、Release で `Save()` しても消えない。写しを作れないときは黙って進まず false と `m_LastError` を返す。開発ビルドは受け取った集合をそのまま渡す。
-- Done: (6b) Release の通常のフレームから、重ね描きの列の操作を外した。`DebugDrawQueue::Clear` の重ね描きの列と警告の印、`SetSuppressed` の重ね描きの列の clear、`ReserveVertices`・`GetVertexList` の重ね描きの分岐（Release は深度ありの列・上限・警告の印だけを見る）、`FramePacket` のリセットの `DebugOverlayLineVertices.clear()`、`RenderingCoordinator` の転送前の clear と `SnapshotDebugOverlayLineVertices` の設定を `NORVES_BUILD_DEVELOPMENT` の中に置いた。列のメンバと取得関数は残す。開発ビルドの式・深度ありの線・撮影の抑止の判定は全構成で前のまま。
-- 確かめ: verify `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（`Game.exe` まで。差分を入れた後に `DebugDrawQueue.cpp`・`RenderingCoordinator.cpp`・`DebugDrawPass.cpp` をコンパイル）、`glslc` の `line_overlay.frag` が EXIT=0。Release の設定（`NORVES_BUILD_DEVELOPMENT=0`）で `DebugDrawQueue.cpp`・`RenderingCoordinator.cpp`・`GameInputSettings.cpp` を 1 本ずつコンパイルしてエラー 0（警告は既存の `FrameUploadArena.h` の C4101 だけ）。numstat の 2 通りが一致。出力は `.harness/runs/20261202-080235/verify-u12.txt`。試験は作らない・回さない決まり。
-- 人が見るときの見どころ: 開発ビルドで `DebugFreeCamera` を `Ctrl+F8` に変えて保存し、Release で入力設定を開いて保存したあと開発ビルドへ戻っても `Ctrl+F8` のまま。開発ビルドの重ね描き（Camera の可視化の錐台など）は前と同じに出る。
-- Next: 見た目と操作の確かめは `G18-GR99-CHECK`。既定のキー F6・F7・F8 は仮。
-- Notes: 前の節の Notes の「Release で入力設定を保存すると 3 アクションの割り当てが消える」は、この再開の (6a) で解消した。
+## G5-GR37-TERRAIN-COMPONENT-P1 `\\?\` の形の絶対パスの直し(2026-12-01、run 20261201-220227・反復 3)
+- Done: 反復 2 の差し戻し(`recipe.paint[].path` に `\\?\C:\...` の形の絶対パスを書くと、ファイルがあっても `Get-TerrainPaintStampTexts` の URI への変換が `Invalid URI: The hostname could not be parsed.` で止まる)を直した。解いたパスが `\\?\`・`\\.\` の形のときは URI にせず、解いた絶対パスをそのまま印の元へ返す。地形・草の場・散布の 3 つの分岐はどれもこの関数を通るので、3 つとも直る。印の元の確かめ(`Invoke-CookEntry` の `Resolve-RepoPath`・`Test-Path`・`Get-FileSha256`)はこの形の絶対パスをそのまま扱える。ふつうの絶対パス・相対パス・ペイントの無いスペックの返り値は前と同じで、(2) の「ペイントが無ければ印の元の並びが今と同じ」は変わらない。
+- 確かめ: `cmake --build build --config Debug --target AssetCook -- /m:1` が EXIT=0(エラー 0 件、`AssetCook.exe` まで通った)。構文の検査 `[ScriptBlock]::Create(...)` が `COOKASSETS_PARSE ok`・EXIT=0。出力は `.harness/runs/20261201-220227/verify-gr37-it3-build.txt`・`verify-gr37-it3-parse.txt`。PowerShell 5.1 のメモリ上で関数だけを取り出して呼ぶと、ペイント無しは 0 件、相対パスと同じドライブの絶対パスはリポジトリ相対、`\\?\`・`\\.\` の形は絶対パスのままで返った(ファイルは書いていない)。`Scripts/CookAssets.ps1` の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(UTF-8 BOM・CRLF のまま)。
+- Notes: Git Bash からビルドの行を回すと `/m:1` がパスに書き換わって MSBuild が MSB1008 で落ちる。ビルドの行は PowerShell か cmd で回す。
+- U2 \?\・\.\ の形のペイントのパスで、ルートより後ろの . と .. を字句で畳む: 着地(直し 0 回)
+
+## G5-GR37-TERRAIN-COMPONENT-P1 `\\?\` の形のパスの `.`・`..` の畳み(2026-12-02、run 20261202-053802・反復 1)
+- Done: 反復 3 の差し戻しを直した。`\\?\<repo>\Assets\UI\..\UI\ui_atlas.png` のように `\\?\` の形のペイントのパスに `..` があると、Windows PowerShell 5.1 の .NET Framework の `GetFullPath` が畳まずに返し、印の元の確かめが「変更の検出に使うファイルが見つかりません」で止まっていた。`Get-TerrainPaintStampTexts` の `\\?\`・`\\.\` の分岐だけを変えた。接頭辞(`/` は `\` にそろえる)とルート(`\\?\C:\`、`\\?\UNC\server\share\`、`\\?\Volume{…}\` のような最初の要素)を保ち、ルートより後ろを `\`・`/` で分けて空と `.` を捨て、`..` は 1 つ前の要素を外す(ルートより上へは上がらない)。結果は絶対パスのまま印の元へ返す。最初の要素が空・`UNC` の後ろに server と share がそろわない半端な形は、ほかの半端なパスと同じ日本語の文言で止める。相対パス・ドライブの絶対パス・UNC の分岐と `-SourceTexts` は変えていない。地形・草の場・散布の 3 つの分岐はどれもこの関数を通る。
+- ペイントの無いスペックの印(done-when (2)): 今回の変更は `\\?\`・`\\.\` の形のペイントがあるときだけ通る分岐の中にある。`$paintTexts` は `@()` から始まり、`$stampTexts = @($sourceTexts) + $paintTexts` でペイントを今の並びの後ろに `recipe.paint` の順で足す形のままなので、ペイントの無いスペックの印の元の並びは前と同じ(差分を読んで確かめた)。今のリポジトリでペイントを持つスペックは 0 件で、Grassland などは焼き直されない。
+- 確かめ: `cmake --build build --config Debug --target AssetCook -- /m:1` が exit_code 0(`AssetCook.vcxproj -> …\AssetCook.exe` まで通った)。構文の検査 `[ScriptBlock]::Create(...)` が `COOKASSETS_PARSE ok`・exit_code 0(作業ツリーで回し直しても同じ)。出力は `.harness/relay/G5-GR37-TERRAIN-COMPONENT-P1-U2-verify.txt`。PowerShell 5.1 の StrictMode で関数だけを呼ぶと、`\\?\<repo>\Assets\UI\..\UI\ui_atlas.png` は `\\?\<repo>\Assets\UI\ui_atlas.png`、`\\?\UNC\server\share\a\..\b.png` は `\\?\UNC\server\share\b.png` を返した(ファイルは書いていない)。`Scripts/CookAssets.ps1` の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(31/3、UTF-8 BOM・CRLF のまま)。確かめの台本・fixture・試しのクックは作っていない・回していない。
+- 対象の外とした形(判断役が書き換えた done-when (1) による): 装置名(`CON`・`NUL` など)、名前に `#` や `%xx` を含むファイル、末尾が点や空白のパス、8.3 の短い名前、ルートより上へ出る `..`。これらは既存の `height_source` と同じ扱いのままで、AssetCook の `ReadSpecPath`(`lexically_normal()`)と結果が食い違うおそれが残る。
+- 人が見るときの見どころ: 見た目の変更は無い。
+- Notes: この枝の `TASKS.md` の項目の done-when は判断役の書き換え前の版のまま(書き換えは統合ブランチの f62c3f621 にだけある)。この反復では `status:` だけを変えたので、統合では統合ブランチ側の done-when を残す。
+
+## G19-GR112-BUILD-INFO ビルド ID・Release の PDB・シンボルの保管(2026-12-01、run 20261201-192222)
+
+- 比べの基準(変更前。HEAD 1a0584cdf、`cmake --build build --config Release --target Game` EXIT=0): `build/Game/Release/Game.exe` は 16,673,792 バイト。`Game.pdb` は出ない。ビルドの出力の `warning` を含む行は 198。
+- 変更後(HEAD 2d5a9b98e、verify の 3 行、出力は .harness/runs/20261202-030232/aux-G19-GR112-BUILD-INFO-verify-{debug,release,archive}.txt): Debug・Release の `cmake --build build --config <構成> --target Game -- /m:1` はともに EXIT=0。C1041 は出ず、`/Zi` のまま(`/Z7` には替えていない)。
+- Release の `build/Game/Release/Game.exe` は 16,681,472 バイトで、基準の 16,673,792 から +7,680 バイト(+0.046%。±1% 以内。BuildInfo の分を含む)。`Game.pdb`(159,494,144 バイト)が出る。`dumpbin /headers` の CodeView は `Format: RSDS, {3DA91976-680F-4DDC-B9B5-79B1508A82FE}, 1, Game.pdb` で、ビルド機のパスは残らない。
+- `Scripts/ArchiveReleaseSymbols.ps1 -BuildDirectory build -CheckOnly -AllowDirty` は EXIT=0(ビルド ID 0.1.0+2d5a9b98e、dirty false、exe と PDB の GUID・Age が一致、PDB のパスは素の Game.pdb)。一時フォルダへの試しで、dirty の控えを -AllowDirty なしで渡すと拒否(EXIT=1)、-AllowDirty で `<ビルドID>/Game.exe・Game.pdb・symbols.json` を保管、2 回目は「保管済み」で EXIT=0。
+- 続けて 2 回目の Debug ビルドをして、Core.lib・Game.exe・生成した BuildInfo.cpp の更新時刻が変わらない(再コンパイル・再リンクなし)ことを確かめた。Release と Debug を交互にビルドしても BuildInfo.cpp は書き換わらない(構成名はソース単位の定義で渡す)。
+- Done: G19-GR112-BUILD-INFO(ビルド ID の生成と開発ビルドのログの 1 行、MSVC の Release・MinSizeRel の PDB、exe と PDB の照合と保管の台本、`.gitignore` の `/symbols/` と `!/cmake/*.cmake`)。
+- Next: G19-GR112-CRASH-WRITER。
+- Notes: `/PDBALTPATH` は Visual Studio の生成器では `%` が `%%` に逃がされて `%_PDB%` が展開されないので、VS では `$(TargetName).pdb`、ほかの生成器では `%_PDB%` を渡す。
+- Notes: ビルド ID の git のハッシュは `git rev-parse --short` の長さ(このリポジトリでは 9 文字。例 `0.1.0+2d5a9b98e`)。
+- Notes: ログの 1 行は撮影・起動の確かめを回さない決まりで見ていない。人が見るときは、開発ビルド(Debug・RelWithDebInfo)の Game を起動して Game.log の先頭付近の `BUILD_INFO id=0.1.0+<ハッシュ> git=... dirty=... git_time=... config=...` の行を見る(Release では出ない)。
+
+## G19-GR112-BUILD-INFO 差し戻しの直し(2026-12-02、run 20261202-030232 の反復 2)
+
+- 直したこと(3f18ac223): 生成する BuildInfo.cpp にビルド ID の印 `NorvesBuildIdMarker`(`NORVES_BUILD_ID=<ID>`)を置き、Core を使うリンクに `/INCLUDE:NorvesBuildIdMarker` を足して Release の exe にも残す。`ArchiveReleaseSymbols.ps1` は (a) exe の印の ID と控えの JSON の ID が一致しないと拒否、(b) PDB の DBI の Age の一致に加えて情報ストリームの Age が exe より小さいと拒否、(c) 保管先が既にあるときは保管先の exe の SHA-256 と PDB の GUID・Age を確かめ直し、欠け・差し替えは失敗(複製の直後も同じ確かめを通してから symbols.json を書く)。出力をリダイレクトするときは UTF-8 で書く。
+- verify の 3 行(HEAD 3f18ac223、出力は .harness/runs/20261202-030232/aux-G19-GR112-BUILD-INFO-iter2-verify-{1,2,3}.txt): Debug・Release のビルドはともに EXIT=0(`error` 0 件)。台本は EXIT=0(ビルド ID 0.1.0+3f18ac223、dirty false、exe の印は控えと一致、GUID 一致、Age は exe 4・DBI 4・情報ストリーム 4、PDB のパスは素の Game.pdb)。
+- Release の Game.exe は 16,681,472 バイトのまま(基準 16,673,792 から +0.046%。±1% 以内)。続けて 2 回目の Release ビルドで Game.exe・Core.lib・BuildInfo.cpp・BuildInfo.Release.json の更新時刻は変わらない(再リンクなし。aux-G19-GR112-BUILD-INFO-iter2-release-norelink.txt)。
+- 拒否の試し(一時フォルダ。aux-G19-GR112-BUILD-INFO-iter2-reject-trials.txt): 控えだけ新しい組(exe .dirty・控え clean)は確かめも保管も EXIT=1、情報ストリームの Age を 1 減らした PDB は EXIT=1、印を消した exe は EXIT=1。保管は 1 回目「保管した」・2 回目「保管済み」で EXIT=0、保管先の Game.pdb を消す・Age の古い PDB に差し替える・Game.exe を 1 バイト書き換えるといずれも EXIT=1、戻すと EXIT=0。dirty を -AllowDirty なしで渡すと EXIT=1。
+- Done: G19-GR112-BUILD-INFO(差し戻しの 3 点を直した)。
+- Notes: ビルドの verify を Git Bash から回すときは `MSYS_NO_PATHCONV=1` を付ける(付けないと `/m:1` が `m:1` に書き換わり MSBuild が MSB1008 で落ちる)。
+
+## G19-GR112-BUILD-INFO 統合ブランチの取り込み(2026-12-02、run 20261202-030232 の反復 3)
+
+- 統合ブランチ feature/scene-launcher を取り込み、ルートの `CMakeLists.txt` の衝突は両方を残して解いた(Release・MinSizeRel の PDB のフラグの後ろに、統合側のアプリケーション マニフェストの `norves_apply_app_manifest`)。
+- verify の 3 行(HEAD 7a2cb2066、出力は .harness/runs/20261202-030232/merge-verify-{debug,release,archive-check}.txt): Debug・Release のビルドはともに EXIT=0。台本は EXIT=0(ビルド ID 0.1.0+7a2cb2066、dirty false、exe の印は控えと一致、GUID {3DA91976-680F-4DDC-B9B5-79B1508A82FE} 一致、Age は exe 6・DBI 6・情報ストリーム 6、PDB のパスは素の Game.pdb)。
+- 取り込み後の Release の Game.exe は 16,787,456 バイト。基準(16,673,792)からの +0.68% は統合側の変更(AOV の書き出し・マニフェストなど)を含む。このタスクのフラグだけの差は取り込み前の +0.046%。
+- Done: G19-GR112-BUILD-INFO(統合ブランチの取り込みの後も verify の 3 行が合格)。
+
+## G18-GR104-BLAS-RECORD BLAS をコマンドリストに記録して作り直し・リフィットできるようにし、キャッシュを鍵の表にして、初回の構築をフレームごとの予算で分ける（2026-12-01、run 20261201-220224）
+- Done: 判断役の判断（このタスクの今回の再開に限り指揮役が自分で書く）に従い、計画の 5 単位を順に入れた。
+  - RHI: 加速構造の記録の一時作業領域とインスタンスの表を、コマンドリストの枠ごとの輪から切り出す（足りなければ倍で作り直し、古い方は枠の完了まで保つ）。`ICommandList::BuildAccelerationStructure`・`UpdateAccelerationStructure` は BLAS も記録する。BLAS の幾何の変換は同期の Build と共用する（`VulkanAccelerationStructure::MakeBottomLevelGeometries`）。Update は最後に構築した幾何の形（種類・頂点の形式・インデックスの型・最大頂点・三角形の数）が同じときだけ記録し、source に構築の履歴が無ければ Build に置き換える。同期の Build は残した。
+  - BLAS のキャッシュを、今の比較と同じ 12 の欄を鍵にした `UnorderedMap` にした（その回に使わなかった項目を消す寿命は今のまま）。
+  - 初回の構築の予算で選ぶ純関数 `SelectRayTracingBlasBuildCount`（`RayTracingBlasBudget.h/.cpp`。既定は仮の 2 本・100 万三角形）。`BuildAccelerationStructures` は、表が空の回（起動直後・RT の物が無い回を挟んだシーンの切り替えの後）は全部を今と同じ同期で作り（反復 2 で改めた）、それ以外の回はまだ BLAS の無い幾何を出てきた順に予算の分だけコマンドリストに記録して作る（記録できなければ同期に戻す）。残りの幾何を使うインスタンスはパケットから外して次の回へ回し、残ったインスタンスは順を保って詰め、位置の変わった物の custom index を詰めた後の並びの番号に振り直す。`RT_BLAS` に recorded・recorded_triangles・pending・pending_triangles・record_fallback を足し、開発ビルド（`NORVES_ENABLE_STATS`）だけで出す。
+  - MegaGeometry の頂点・インデックスは、すでに BufferDeviceAddress つきのプールに載っている（`GeometryPool.h` の `DeviceGeometryBlockFactory`。RT が使える機では `VulkanBuffer` が AS の入力の用途も付ける）ので、`CreateAddressableMeshBuffer` は複製せずに元のバッファを返す。この部分はコードを足していない。
+- 確かめ: `cmake --build build --config Debug --target Game -- -m:1` が EXIT=0（`Game.exe` まで通った。触ったファイルに警告なし）。RHI の単位は `cmake --build build --config Debug --target Core -- -m:1` の EXIT=0 で確かめた。
+- 人が見るときの見どころ: mega-stress の区画の出し入れと、各シーンへ入った直後。新しく出た物の RT の影・照り返し（RTGI・DDGI）が 1〜2 フレーム欠けるだけで、フレームが止まらないこと。AI の生成の高密度のメッシュ（約 70 万三角形）が視界に入っても止まらないこと。ログの `RT_BLAS` の pending が 0 に戻ること。
+- Next: G18-GR104-CHECK（GPU の上での記録の BLAS の Build → Update → TLAS の Update と rayQuery の当たり、区画の出し入れでの BLAS の構築・破棄）、G18-GR104-SKINNED-BLAS（この記録の経路を毎フレームの作り直しに使う）。
+- Notes: 判断: 全部を同期で作るのは「表が空の回」だけ（反復 1 の「表のどれにも当たらない回」も含める形は、幾何が全部入れ替わる回に予算が効かないので反復 2 でやめた）。予算はメンバに持たず、.cpp で既定値を使う（予算の型は Private の見出しにあり、公開の見出しに置けないため）。
+- Notes: 判断: 公開の見出しを触る単位が 2 つあり Game の全体の再翻訳が重いので、RHI の単位は Core のビルドで確かめ、Game のビルドは最後に 1 回で通した。
+- Notes: 既知の限界: 記録の経路が GPU の上で正しく動くかは、まだ確かめていない（G18-GR104-CHECK）。一時作業領域の輪は枠ごとに、そのフレームで最大の構築に合わせて育つ。TLAS の記録で毎フレーム使われるので、大きな BLAS（約 70 万三角形）を記録した枠の輪はその大きさのまま残る（240 回続けて使わない輪だけ手放す）。BLAS の Update の経路は今の `RayTracingSceneSubsystem` からは使わない（allowUpdate を付けない。G18-GR104-SKINNED-BLAS が使う）。
+- Notes: 試験（`BlasBuildBudgetTest`、`RHIAccelerationStructureVulkanTest` のケース）は試験を作らない決まりにより作っていない。撮影・計測の確かめは回さない決まり。
+- Done（反復 2。評価の差し戻しへの対応）:
+  - 全部を同期で作るのは、表が空の回（起動直後・RT の物が無い回を挟んだシーンの切り替えの後）だけにした。表に項目がある回は、当たる物が 1 つも無くても（幾何が全部入れ替わった回も）予算で分けて記録する。
+  - 記録した BLAS・TLAS を提出の確定まで仮にした（`RayTracingSceneSubsystem::CommitRecordedFrame`・`AbortRecordedFrame`）。RenderThread は提出できたら確定し、提出に失敗したら取り消し、例外で抜けたフレームは `ScopedRayTracingRecordAbort` が取り消す。取り消すと、記録して作った BLAS を表から消し、そのスロットの TLAS の入力を忘れる（次の回に作り直す）。確定も取り消しも受けていない記録は、次の `BuildAccelerationStructures` の頭でも取り消す。同期で作った BLAS は GPU が作り終えているので残す。
+  - MegaGeometry の登録（`MegaGeometryResourceStore::CreateMegaMesh`）は、頂点の刻みが 32 バイトでないメッシュを受けない（エラーのログを出して無効のハンドルを返す）。描画の頂点の結び付け（`MegaGeometryPass` の `sizeof(Mesh3DVertex)`）・ページの配置（`GeometryPageLayout::VertexStrideBytes`）・RT の BLAS の入力はどれもプールの頂点を 32 バイトで読むので、別の刻みは複製しても描けない。今ある登録の元（クック済みメッシュの `CookedMeshVertex`、`ModelStaging` と Rendering3DTest の `Mesh3DVertex`）はどれも 32 バイトなので、今のシーンの見た目は変わらない。RT のスナップショットの刻みは `GeometryPageLayout::VertexStrideBytes` から取り、`Mesh3DVertex` の大きさとの一致を static_assert で確かめる。
+- 確かめ（反復 2）: `cmake --build build --config Debug --target Game -- -m:1` が EXIT=0（エラー 0・C の警告 0、`Game.exe` まで通った）。
+- 人が見るときの見どころ（反復 2）: ランチャーから各シーンへ入ると表が空なので、最初のフレームから全部の物が RT に入ること。mega-stress の区画の出し入れで新しく出た物の RT の影・照り返しが数フレーム欠けるだけで止まらないこと。
+- Notes: 判断: 表が空の回を全部同期で作るのは、判断役の決定（再開の指示 5「キャッシュが空の回は全部を同期で作る」）に従った。生成のメッシュが RT の物の無い場面へ最初の物として入る回は同期で作るので、その 1 回は止まりうる。
+- Notes: 既知の限界: 予算で待つ列は毎回入力の順に選ぶので、鍵が毎フレーム変わる幾何が予算を超えて並ぶと、後ろの物は TLAS に入らないまま残りうる（今は RT にスキンの物が入らないので起きない。G18-GR104-SKINNED-BLAS で鍵の付け方に注意）。
+- Done（反復 3。判断役の決定による仕上げ）: コードは変えずに閉じる。task ブランチの実装が書き換えた done-when に合うことを読んで確かめた（`RenderingCoordinator.cpp` の `bInitialBuild` は表が空のときだけ真、記録に失敗した物は `record_fallback` に数えて同期で作る、`MegaGeometryResourceStore::CreateMegaMesh` は 32 バイト以外の頂点の刻みをエラーのログつきで無効のハンドルで返す）。
+- 確かめ（反復 3）: `cmake --build build --config Debug --target Game -- -m:1` が EXIT=0（エラー 0、`Core.lib` と `Game.exe` まで通った。C の警告はこのタスクで触っていない `VulkanDevice.h`・`VulkanSwapChain.h`・`TerrainBlendShading.h`・`VisibilityRasterPass.cpp` の既存の物だけ）。
+- Notes: 既知の限界: キャッシュの表が空の回（起動直後・RT の物が無い回を挟んだシーンの切り替えの直後）は、本数・三角形の数が予算を超えても全部を同期で作る。その 1 フレームは止まりうる（入場直後に RT の物を欠かさないための仕様）。
+- Notes: 既知の限界: 表が空でない回でも、記録に失敗した物はその回に同期の Build で作る（`record_fallback` に数え、pending には回さない）。その回は止まりうる。
+- Notes: 既知の限界: MegaGeometry は 32 バイト刻み（位置・法線・UV）の頂点だけを受ける。ほかの刻みは登録の時点で拒み、詰め直しや複製の経路は作らない（拡張の頂点は G17-GR33 の第 2 のストリームで運び、RT の BLAS は第 1 のストリームのまま）。
+- U5 BLAS の記録の Update で幾何の形が直前の構築と違えば Build に置き換える: 着地(直し 0 回)
+- Done（run 20261202-045531 の反復 2。評価の差し戻しへの対応）: BLAS の記録の Update で、source の直近の構築と幾何の形（種類・頂点の形式・インデックスの型・最大頂点・三角形の数）が違うときは、false を返さず destination の Build として記録する（`VulkanCommandList::RecordBottomLevelAccelerationStructureBuild`。Build の一時作業領域を使い、source を外す。容量を超える幾何は今どおり記録しない）。`ICommandList::UpdateAccelerationStructure` の説明も合わせた。TLAS の Update はインスタンスの数が違えば false のまま。
+- 確かめ（run 20261202-045531 の反復 2）: `cmake --build build --config Debug --target Game -- /m:1` が exit 0（エラー 0、`Core.lib` と `Game.exe` まで通った。C の警告はこのタスクで触っていない `VulkanDevice.h`・`VulkanSwapChain.h`・`TerrainBlendShading.h`・`VisibilityRasterPass.cpp` だけ）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- Notes: 今の `RayTracingSceneSubsystem` は BLAS の Update を使わない（allowUpdate を付けない）ので、この変更でシーンの見た目は変わらない。Update で三角形の数が変わる幾何は G18-GR104-SKINNED-BLAS から通る。GPU の上での確かめは G18-GR104-CHECK。撮影・計測の確かめは回さない決まり。
+
+## 2026-12-02 G2-GR82-B4-STATIC-ROOT-FRAME128-P1-P2（run 20261202-080242 の反復 1、完了）
+- Done: `CookManagedStoreNative.h` に、leaf と実長名か short alias で fold 一致する項目だけを残す列挙 `EnumerateMatching` を足した。`CookManagedTransactionController.cpp` の `Find` の一致の読み流しの分岐(commit で workspace へ出し入れする `Rename` と復旧の `KnownDirectory` が使う)をこれに替えた。`CookManagedBootstrap.cpp` の公開前の RootLeaf の不在確認を、workspace 用の `AbsentInWorkspace`(再確認 → `EnumerateMatching` → `Fixed` → `destination_exists`)に替えた。上限は残した項目にだけ掛かるので、workspace の項目数では `entry_limit` にならない。store の制御領域(claim の不在確認を含む)と `EnsureParents` は全件の列挙のまま。`Docs/Architecture/CookManagedBootstrap.md` の「配置と公開順」に workspace は読み流しで検査することを書いた。
+- 確かめ: `cmake --build build --config Debug --target AssetCook -- /m:1` が EXIT=0(`AssetCook.exe` まで通った。`.harness/runs/20261202-080242/verify-AssetCook-Debug.txt`)。AssetCookLib を使う ImpostorBaker の Debug ビルドも EXIT=0。Game は AssetCookLib を使わない。
+- Notes: 判断役の判断に従い、Codex の利用枠切れ(2026-12-03 20:43 まで)のため、この反復に限り指揮役が計画 U3 の中身を自分で書いた。U2・U3 は units.json の dir が他の実行枠を指すため drop していない。
+- Notes: 元の done-when の試験 2 件(workspace に 16385 個のファイルがあっても bootstrap が `Executed`、大文字小文字だけ違う RootLeaf で失敗)は試験を作らない決まりで足していない。人が見るときは、16385 個を超える項目を置いた workspace で新規 runtime の管理付き cook を一度通すと確実。
+- Next: なし(この項目は完了)。
