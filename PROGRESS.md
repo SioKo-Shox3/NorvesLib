@@ -14616,3 +14616,17 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 VulkanCommandList の使われていない PipelineStateCache 一式を消す: 着地(直し 0 回)
 - U3 RenderingCoordinator::RunWarmupFrames(n) — 小さな場面を画面に出さずに n フレーム描く: 着地(直し 0 回)
 - U4 起動の配線(パスの決定・--pipeline-cache=off・--no-warmup・ウォームアップの呼び出しと保存・5 分ごとの保存・終了時の数えのログ): 着地(直し 0 回)
+
+## G19-GR106-PIPELINE-CACHE(2026-12-02、run 20261202-142552)
+- Done: `RHIDeviceDesc::PipelineCachePath`(文字列だけ)を `VulkanInitParams` へ渡し、`VulkanDevice` が論理デバイスの後に `VkPipelineCache` を作る。ディスクの初期データは自前の 56 バイトのヘッダ(マジック `NVPC`・版・vendorID・deviceID・pipelineCacheUUID・driverVersion・大きさ・FNV-1a 64)と、データの頭の `VkPipelineCacheHeaderVersionOne` の両方が今の GPU とドライバに一致したときだけ使い、不一致・破損は捨てて空で始める。
+- Done: graphics・compute・RT のパイプラインの作成の 3 か所へキャッシュを渡し、`vkCreate*Pipelines` の呼び出しを開発ビルドだけ種類別に数える(`IDevice::GetPipelineCreationCounts()`。Release は 0)。
+- Done: `IDevice::SavePipelineCache()`(既定は何もしない)。Vulkan は前回の保存より大きくなったときだけ `Platform::WriteFileAtomic` で書く。呼ぶのはウォームアップの終わり・`ApplicationProcessor::Tick` の 5 分ごと・`~VulkanDevice` の待機の直後(`m_device.destroy()` の前)。
+- Done: `VulkanCommandList` の使われていない `PipelineStateCache`・`GetOrCreate*Pipeline`・`Save/LoadPipelineCache` を消した。
+- Done: `RenderingCoordinator::RunWarmupFrames(n)`: 1 m の箱 1 個・影つきの方向光・影つきの点光源を一時的に入れ、主ビューを最終の解像度で TAA・RTGI(対応デバイス)・自動露出・DOF つきで n フレーム描く(合成を省いて裏のバッファは黒)。終わりに GPU を待って一時資源を外し、カメラ・時間・フレーム番号を戻し、次の本物のフレームで時間的な履歴を捨てる。ティアの切り替え(G19-GR107-QUALITY-TIERS)からも呼べる。
+- Done: 起動の配線: 置き場は `<ユーザーデータ>/PipelineCache/pipeline_cache.bin`(`PIPELINE_CACHE path="..."` をログへ)。`--pipeline-cache=off` で使わない(`PIPELINE_CACHE disabled reason=argument`)。`--no-warmup` でウォームアップを切る。ウォームアップは初期化の終わり(`SetRunning(true)` の前)で 4 フレーム(仮の値)。終了時に開発ビルドで `PIPELINE_CREATE_AFTER_WARMUP count=<N> graphics=<n> compute=<n> rt=<n>` を出す。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は EXIT=0(エラー 0 件。`ApplicationProcessor.cpp`・`RenderingCoordinator.cpp` を再コンパイル、変えたファイルの警告 0 件)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: 開発の構成で Game を 2 回起動し、ログの `PIPELINE_CACHE path=` と `PIPELINE_CACHE_LOAD`(2 回目は `result=accepted`)、終了時の `PIPELINE_CREATE_AFTER_WARMUP` の数。起動直後に数フレーム黒い画面が出てからランチャーが出ること。`--no-warmup`・`--pipeline-cache=off` で起動が前と同じに動くこと。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから `RunWarmupFrames` を呼ぶ)。
+- Notes: done-when (7) の `PipelineCacheVulkanTest` と verify の ctest は、試験を作らない・回さない決まりにより作っていない・回していない。撮影・計測の確かめは回さない決まり。
+- Notes: ウォームアップの 4 フレームと保存の間隔 5 分は根拠のない仮の値(`ApplicationProcessor.cpp` の `kStartupWarmupFrameCount`・`kPipelineCacheSaveInterval`)。
+- Notes: このタスクは危険地帯(RHI/Vulkan・デバイスの寿命)。
