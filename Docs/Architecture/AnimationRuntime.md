@@ -254,6 +254,19 @@ NoHit / NotReady / WrongThread / TooSteep / Unavailableの脚は最後の当た�
 
 地面はSetGroundQueryで借用して渡し、問い合わせの使用中は呼出側が生存させる。ParsePoseModifierConfigで作った包みからはFindFootIKModifierで取り出す。物理を使う場合は `MakePhysicsGroundQuerySettings(ground)` を渡してPhysicsGroundQueryを作る。layerMaskとmaxSlopeDegはそこで物理の問い合わせに反映し、FootIKもmaxSlopeDegで法線を検証する。
 
+設定ファイルから作った足 IK には、GameThread で `AnimatorComponent::SetGroundQuery(query)` を使って問い合わせを渡す。
+
+1. `SkinnedMeshComponent` に骨格を設定し、Animator に `SetGraph` でグラフを設定してから `ApplyPoseModifiersFile(path)` を呼ぶ。
+2. `GetModifierCount()` と `GetModifier(i)` で適用順に列挙し、`FindFootIKModifier` で取り出した足 IK の `GetSettings().Ground` を読む。
+3. その設定を `ground` として `PhysicsGroundQuery(sceneQuery, MakePhysicsGroundQuerySettings(ground))` で問い合わせを作り、
+   `SetGroundQuery(&query)` で登録する。問い合わせは借用で、使用中は呼び手が生存させる。
+4. 使用を終えるときは、問い合わせを破棄する前に `SetGroundQuery(nullptr)` で現在の足 IK 全部から外す。
+
+`SetGroundQuery` で登録した値（`nullptr` を含む）は、`ApplyPoseModifiersJson/File` による全件置き換え、`AddModifier`、`SetGraph` での解決し直しで入った足 IK にも渡す。`nullptr` を登録した後は、新しく入る足 IK からも問い合わせを外す。
+Animator で一度も `SetGroundQuery` を呼んでいない間は、新しく入る足 IK に直接設定されている問い合わせを保持する。
+modifier の適用中は `SetGroundQuery` が変更を拒否して false を返す。`EndPlay` と `Finalize` では、登録済みなら現在の足 IK から問い合わせを外す。その後 modifier 群を外し、未登録に戻る。
+`FindFootIKModifier` は `IPoseModifier::AsFootIKModifier()` の仮想呼び出しで足 IK を見分け、設定の包みは中身へ委ねる。RTTI（`dynamic_cast`）は使わない。
+
 ## 胴の傾き・背骨の波・視線
 
 `GetBuiltinPoseModifierTypes` の組み込みの型の表には Lean・Spine・Look・FootIK・SpringBone・FollowThrough の 6 型が登録されている。次の 3 型は、既定の `order` では足 IK（`FootIK`: 500）より前に掛かる。明示した `order` があればそちらを使う。

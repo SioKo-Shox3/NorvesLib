@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "Container/String.h"
+#include "DeviceCapabilities.h"
 #include "Debug/DebugConfig.h"
 
 #include <cstdint>
@@ -68,6 +69,15 @@ namespace NorvesLib::RHI
 
         /** @brief キャッシュの保存先。空なら VkPipelineCache を作成せず、ディスクの入出力も行いません。 */
         Core::Container::String PipelineCachePath;
+
+        /**
+         * @brief GPU の能力の上書き
+         *
+         * 開発ビルドの起動引数（--force-no-rt、--force-no-neural、--force-no-mega-geometry、
+         * --vram-budget-mib=N）と環境変数 NORVES_FORCE_NO_RT=1 から設定する。
+         * Release ではこれらを読まないため、何も絞らない既定のままになる。
+         */
+        CapabilityOverrides Overrides;
     };
 
 } // namespace NorvesLib::RHI

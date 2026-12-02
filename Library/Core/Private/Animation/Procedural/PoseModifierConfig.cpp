@@ -127,9 +127,9 @@ namespace NorvesLib::Core::Animation::Procedural
                 : m_Modifier(std::move(modifier)), m_Order(order), m_bEnabled(bEnabled), m_Weight(std::move(weight))
             {
             }
-            IPoseModifier* GetModifier() const
+            FootIKModifier* AsFootIKModifier() override
             {
-                return m_Modifier.get();
+                return m_Modifier ? m_Modifier->AsFootIKModifier() : nullptr;
             }
             int32_t Order() const override
             {
@@ -489,10 +489,6 @@ namespace NorvesLib::Core::Animation
 {
     FootIKModifier* FindFootIKModifier(IPoseModifier* modifier)
     {
-        while (auto* configured = dynamic_cast<Procedural::ConfiguredPoseModifier*>(modifier))
-        {
-            modifier = configured->GetModifier();
-        }
-        return dynamic_cast<FootIKModifier*>(modifier);
+        return modifier ? modifier->AsFootIKModifier() : nullptr;
     }
 } // namespace NorvesLib::Core::Animation

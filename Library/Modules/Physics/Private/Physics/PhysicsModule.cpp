@@ -112,7 +112,6 @@ namespace NorvesLib::Modules::Physics
         {
             LOG_WARNING("PHYSICS_STREAMING_HANDLER_SKIPPED マニフェストが既にあるか、同じ種類のハンドラが登録済みです");
         }
-        engine.GetSceneQuery().SetTerrainSystem(&engine.GetTerrainSystem());
         RegisterWorldSystems(engine.GetWorld());
         return true;
     }
@@ -468,6 +467,7 @@ namespace NorvesLib::Modules::Physics
         {
             return;
         }
+        // Unavailable は provider が既に存在しないため dangling binding はない。
 
         engine.GetStreamingSystem().UnregisterHandler(&m_StaticColliderPayloadHandler);
         m_StaticColliderPayloadHandler.SetScatterSystem(nullptr);
@@ -476,8 +476,6 @@ namespace NorvesLib::Modules::Physics
             engine.GetScatterSystem().SetColliderListener(nullptr);
         }
 
-        // Unavailable は provider が既に存在しないため dangling binding はない。
-        engine.GetSceneQuery().SetTerrainSystem(nullptr);
         m_Engine = nullptr;
         m_bBound = false;
         ResetTransientState();

@@ -74,6 +74,7 @@ namespace NorvesLib::Core::Animation
         explicit FootIKModifier(FootIKSettings settings);
         int32_t Order() const override;
         bool Apply(LocalPose& pose, PoseModifierContext& context) override;
+        FootIKModifier* AsFootIKModifier() override;
         // 借用する問い合わせを差し替える。所有権は移らない。
         void SetGroundQuery(const IGroundQuery* query);
         const IGroundQuery* GetGroundQuery() const;

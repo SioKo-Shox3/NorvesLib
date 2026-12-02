@@ -631,6 +631,11 @@ namespace NorvesLib::Core::Animation
         return Procedural::PoseModifierDefaultOrder::FootIK;
     }
 
+    FootIKModifier* FootIKModifier::AsFootIKModifier()
+    {
+        return this;
+    }
+
     bool FootIKModifier::Apply(LocalPose& pose, PoseModifierContext& context)
     {
         const float w = context.Weight;
