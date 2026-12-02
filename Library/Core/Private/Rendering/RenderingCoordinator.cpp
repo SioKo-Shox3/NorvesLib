@@ -5079,7 +5079,7 @@ namespace NorvesLib::Core::Rendering
     {
         if (frameCount == 0 || !m_bInitialized || !m_MainSceneView || !m_MainSceneView->IsEnabled() ||
             !m_Device || !m_RenderResources || m_bWarmupFrameInProgress || m_CurrentPacket ||
-            m_PacketManager.HasInflightPackets())
+            m_PacketManager.HasInflightPackets() || m_PacketManager.GetReadyPacketCount() != 0)
         {
             return false;
         }
@@ -5129,6 +5129,7 @@ namespace NorvesLib::Core::Rendering
         const auto savedStats = m_GameThreadStats;
 
         bool bSucceeded = true;
+        bool bMeshRegisterAttempted = false;
         bool bMeshRegistered = false;
         bool bAttemptedRendering = false;
         bool bWarmupRTGI = false;
@@ -5140,11 +5141,15 @@ namespace NorvesLib::Core::Rendering
         try
         {
             auto box = MeshResource::CreateBox(1.0f, 1.0f, 1.0f);
-            // この登録経路の頂点・インデックスは CPU 可視バッファへその場で書き込まれる。
-            bMeshRegistered = box && meshes.Register(meshHandle,
-                                                     box->GetVertexData().data(), box->GetVertexData().size(),
-                                                     box->GetIndexData().data(), box->GetIndexCount(),
-                                                     box->GetSubMeshes().data(), box->GetSubMeshCount());
+            if (box)
+            {
+                // この登録経路の頂点・インデックスは CPU 可視バッファへその場で書き込まれる。
+                bMeshRegisterAttempted = true;
+                bMeshRegistered = meshes.Register(meshHandle,
+                                                  box->GetVertexData().data(), box->GetVertexData().size(),
+                                                  box->GetIndexData().data(), box->GetIndexCount(),
+                                                  box->GetSubMeshes().data(), box->GetSubMeshCount());
+            }
             bSucceeded = bMeshRegistered;
             if (bMeshRegistered)
             {
@@ -5283,10 +5288,27 @@ namespace NorvesLib::Core::Rendering
                     warmupError = std::current_exception();
                 }
             }
+
+            // WaitIdle はデバイスの喪失を記録して戻るため、待機後に確かめる。
+            RHI::DeviceLostKind lostKind{};
+            if (!warmupError && (m_Device->TryGetFatalResultKind(lostKind) || m_Device->IsDeviceLost()))
+            {
+                bSucceeded = false;
+                warmupError = std::make_exception_ptr(
+                    std::runtime_error("ウォームアップの後の GPU の待機で、デバイスの致命的なエラーを検出しました"));
+            }
         }
-        if (bMeshRegistered)
+        if (bMeshRegisterAttempted)
         {
-            cleanup([&]() { meshes.Unregister(meshHandle); });
+            cleanup([&]()
+            {
+                // 表への登録後に通知で例外が出ても、箱は表に残る。
+                // 登録前に空きだったハンドルなので、そこにあるのは自分の箱だけ。
+                if (bMeshRegistered || meshes.GetGPUData(meshHandle) != nullptr)
+                {
+                    meshes.Unregister(meshHandle);
+                }
+            });
         }
 
         m_MainCamera = savedCamera;
@@ -7104,6 +7126,14 @@ namespace NorvesLib::Core::Rendering
         m_PresentationPass.SetDeferBlit(true);
         RenderFrameExecutor frameExecutor;
         RenderFrameExecutionResult executionResult = frameExecutor.Execute(executionRequest);
+        if (m_bWarmupFrameInProgress && executionResult.bRenderedAnyViewport &&
+            (!m_MainSceneView || !m_MainSceneView->GetFrameOutputTexture()))
+        {
+            // 主ビューを描こうとして出力が無いときは、描画グラフのコンパイルか記録に失敗している。
+            // 提出前に投げ、コマンドリストの中止と加速構造の記録の取り消しはスコープの後始末に任せる。
+            m_PresentationPass.SetDeferBlit(false);
+            throw std::runtime_error("ウォームアップのフレームで主ビューの描画を記録できませんでした");
+        }
 #if NORVES_ENABLE_STATS
         m_DebugOverlayProblemLog.FinishFrame();
 #endif
