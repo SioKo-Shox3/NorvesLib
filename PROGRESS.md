@@ -14641,3 +14641,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ(改め): 起動のロード中に黒い画面が挟まらず、そのままランチャーが出ること。ログの `PIPELINE_CACHE_LOAD`(2 回目の起動で `result=accepted`)と、終了時の `PIPELINE_CREATE_AFTER_WARMUP` の数。
 - Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから `RunWarmupFrames` を呼ぶ)。
 - Notes: 画面に出さないフレームの口のため `ISwapChain.h`・`VulkanSwapChain.*` を paths に足した(判断役の決定)。
+- 確かめ(再検証の失敗への対応): 反復 5 の再検証の失敗はコードの誤りではなく、同じ機械で並列ワーカーの Game のビルドが 5 本同時に走り、物理メモリが尽きて出た C1060(ヒープの領域を使い果たしました)と、それに続く C2471(Core.pdb を更新できません)だった。U9 の着地の後に変わったのは `PROGRESS.md`・`TASKS.md` だけ。`cmake --build build --config Debug --target Game -- -m:1 -p:CL_MPCount=2` で実行枠のビルドを最新にし、EXIT=0(`Core.lib`・`Game.exe` まで生成、コンパイル・リンクのエラー 0)。
