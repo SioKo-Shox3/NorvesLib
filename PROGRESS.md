@@ -14726,3 +14726,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: Apply の失敗の警告を止めるフラグを、`AddModifier`・`ClearModifiers`・付け替えでの解決し直し・`ApplyPoseModifiersJson` の成功のたびに戻していたため、成功したフレームを挟まずに失敗が続いても、modifier 群を編集した直後に同じ警告がもう一度出ていた。編集では戻さず、全件の `Apply` が成功したフレームでだけ戻すように直した。ヘッダのメンバのコメントと `AnimationRuntime.md` の `### グラフの付け替え` の該当の文も合わせた(modifier が無いフレームは成功にも失敗にも数えない)。
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(`AnimatorComponent.cpp` を再コンパイルし `Game.exe` まで通った。エラー 0 件、警告は関係の無い既存の LNK4006 だけ)。`git grep -n "GetPoseModifierConfigReport"` がヘッダ(127 行)と文書(168 行)で当たる。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。出力は `.harness/runs/20261202-095703/verify-build-game-iter2.txt`・`verify-grep-iter2.txt`。
 - 人が見るときの見どころ: 見た目の変更は無い。modifier の Apply が失敗し続ける間に modifier を足したり付け替えたりしても、`Animation` の警告が増えないこと。ビルドと差分の読みでしか確かめていない。
+
+## G5-GR42-GRASS-FIELD-ASSET-P1(2026-12-02、run 20261202-104130)
+- Done: `GrassFieldComponent::BeginPlay` で `RegisterGrassField` が通って `PublishRenderData` した直後に `LOG_INFO("GRASS_FIELD_COMPONENT_REGISTERED path=%s chunks=%u species=%u ground=terrain|flat 草原を登録しました")` を出し、`EndPlay` では実際に解除した分岐(`m_RegisteredEngine && m_Field`)の中だけで `LOG_INFO("GRASS_FIELD_COMPONENT_UNREGISTERED path=%s chunks=%u 草原の登録を解除しました")` を出すようにした。マクロは `Logging/LogMacros.h` の既存の `LOG_INFO` のままで、Release では出ない。新しい include・試験は足していない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` EXIT=0(エラー 0 件。`Game.exe` までリンクした)。`git grep -n -e "GRASS_FIELD_COMPONENT_REGISTERED" -e "GRASS_FIELD_COMPONENT_UNREGISTERED" -- Library/Core/Private/Component/GrassFieldComponent.cpp` EXIT=0(173 行と 185 行)。証拠は `.harness/runs/20261202-104130/verify-build-debug-game.txt`・`verify-grep.txt`。
+- 人が見るときの見どころ: Game を Debug で起動し、草原(GrassFieldComponent)を置いたシーンへ入ってからランチャーへ戻る。ログに `GRASS_FIELD_COMPONENT_REGISTERED` と `GRASS_FIELD_COMPONENT_UNREGISTERED` が 1 回ずつ出て、path と chunks が両者でそろい、ground が地形に沿わせる設定なら terrain・そうでなければ flat になっていること。
+- Next: なし(この項目はここで閉じる)。
+- Notes: Git Bash から verify のビルドの行を回すと、MSYS のパス変換で `/m:1` が `m:1` になり MSBuild が MSB1008 で止まる。`MSYS_NO_PATHCONV=1` を付けるか cmd・PowerShell から回す。
+
+## G5-GR42-GRASS-FIELD-ASSET-P1 の解除ログの修正(2026-12-02、run 20261202-104130 反復 2)
+- Done: `EndPlay` は `UnregisterGrassField` の戻り値を受け、解除できたときだけ `GRASS_FIELD_COMPONENT_UNREGISTERED` を出す(先にほかから解除されていたときは出さない。`PublishRenderData` と後始末は前のまま)。解除のログの `path` は `EndPlay` のときの `CookedFieldPath` ではなく、登録に使ったパス(private メンバ `m_RegisteredFieldPath`。`EndPlay` で空に戻す)にし、再生中にパスを書き換えても登録のログと同じ草原を指す。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` EXIT=0(エラー 0 件。ヘッダを include する `GrassFieldComponent.cpp` と `GrasslandRoutine.cpp` を再コンパイルし、`Game.exe` までリンクした)。`git grep -n -e "GRASS_FIELD_COMPONENT_REGISTERED" -e "GRASS_FIELD_COMPONENT_UNREGISTERED" -- Library/Core/Private/Component/GrassFieldComponent.cpp` EXIT=0(174 行と 189 行)。出力は `.harness/runs/20261202-104130/verify-build-debug-game-iter2.txt`・`verify-grep-iter2.txt`。
+- 人が見るときの見どころ: 前の記録と同じ(草原を置いたシーンに出入りし、REGISTERED と UNREGISTERED が 1 回ずつ出て、両者の path がそろうこと)。
+- Notes: メンバを足すため `Library/Core/Public/Component/GrassFieldComponent.h` を `paths:` の外で 2 行触った(同じクラスの private のメンバ 1 つとそのコメントだけ。保存するプロパティは変えていない)。
