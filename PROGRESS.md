@@ -14580,3 +14580,74 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 判断役の判断に従い、Codex の利用枠切れ(2026-12-03 20:43 まで)のため、この反復に限り指揮役が計画 U3 の中身を自分で書いた。U2・U3 は units.json の dir が他の実行枠を指すため drop していない。
 - Notes: 元の done-when の試験 2 件(workspace に 16385 個のファイルがあっても bootstrap が `Executed`、大文字小文字だけ違う RootLeaf で失敗)は試験を作らない決まりで足していない。人が見るときは、16385 個を超える項目を置いた workspace で新規 runtime の管理付き cook を一度通すと確実。
 - Next: なし(この項目は完了)。
+
+## G18-GR99-DEBUG-VIS デバッグ描画の形・重ね描き・持続の線・文字、可視化の切り替え、物理の形、ポーズとコマ送り、デバッグのフリーカメラ（2026-12-01、run 20261201-170220 の反復 1、完了）
+- Done: `DebugDrawQueue` に `AddCapsule`・`AddOBB`・`AddArrow`・`AddPolyline`・`AddCircle`（AddLine の合成）、深度を無視する重ね描きの第 2 の列（`DebugDrawDepth::Overlay`）、数秒残す持続のキュー（寿命の秒を World の dt で減らし、ポーズ中は残る）、可視化の切り替え `Debug::VisFlag`（Physics・IK・Nav・Scent・Grass・Camera の表）、文字のキュー `DebugLabelQueue` を足した。列が溢れたら警告を列ごとに 1 回出して以後は形ごと捨て、Clear で戻る。
+- Done: 重ね描きの列を FramePacket へ写し、`DebugDrawPass` の第 2 のパイプライン（深度の試験なし・`Assets/Shaders/line_overlay.frag`）で深度ありの線の後に描く。文字は ImGui の前景へ主カメラで投影して描く（受け付けるのは ImGui のデバッグ画面を開く起動 = `--imgui`、または ImGui を伴う `--animation-debug` のときだけで、撮影の起動では積まない）。
+- Done: `PhysicsModule::Tick` で、`VisFlag::Physics` が有効なときだけ公開済みのブロードフェーズの球・箱・カプセルを、間引きの中心（フリーカメラの上書き中はその位置、ほかは主カメラ）から 80 m 以内・近い順に最大 1024 個描く（FixedTick では描かない）。
+- Done: `ApplicationProcessor` に `SetSimulationStepPaused`・`RequestSimulationSteps(n)`。ポーズ中は 1 Tick = 1 固定ステップで、余りは変えない。`--capture-*` の起動ではデバッグの線と文字を出さない。
+- Done: `Game/Debug/DebugCameraOverride`（`FreeFlyCameraController` で、有効な間だけ入力を消費して主カメラを上書きする）、`Game/Debug/DebugVisImGuiView`（「デバッグ表示」の窓）、Debug の文脈の `DebugPause`（F6）・`DebugStep`（F7）・`DebugFreeCamera`（F8）。新しい処理は開発ビルドだけで、ImGui の窓は `NORVES_ENABLE_IMGUI` のときだけ。
+- 確かめ: verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`DebugVisImGuiView.cpp`・`DebugCameraOverride.cpp`・`GameApplicationHandler.cpp`・`PhysicsModule.cpp`・`ImGuiModule.cpp` などを再コンパイルして `Game.exe` まで。触ったファイルからの警告 0）。`glslc -fshader-stage=frag -I Assets/Shaders Assets/Shaders/line_overlay.frag` が終了コード 0。Release の設定で中身が変わる触った翻訳単位 8 本（Core の 6 本・`PhysicsModule.cpp`・`ImGuiModule.cpp`）を Release でコンパイルしてエラー 0。
+- 人が見るときの見どころ: `--imgui` で起動し、「デバッグ表示」の窓の「可視化」で Physics を入れると、当たりの形が静的・動的・トリガーの色分けで出る（Rendering3DTest の地面・球・岩）。窓の「シミュレーション」のポーズと「1 歩進める」、「カメラ」のフリーカメラも同じ窓から切り替えられる。F6・F7・F8 は Debug の文脈がいちばん上のときだけ届く（Gameplay の場面では窓を使う）。フリーカメラの上書き中に Camera を入れると、元のカメラの位置と錐台が重ね描きで出る。自由飛行のカメラを持つシーンでも二重に動かないこと。`--capture-*` の起動では何も出ず、可視化を入れないかぎり既定の画面は変わらない。
+- Next: 見た目と操作の確かめは `G18-GR99-CHECK`。既定のキー F6・F7・F8 は仮。
+- Notes: 試験は作らない・回さない決まりにより、done-when の試験（`DebugDrawQueueTest` のケース・`PhysicsDebugDrawTest`・`ApplicationFixedStepPipelineTest` の `RequestSimulationSteps`）は作っていない。溢れの警告（列ごとに 1 回・Clear で戻る）と、コマ送りが余りを変えないこと（スケジューラを `Advance(0, false)` で確かめてから 1 歩だけ走らせる）はコードで照合した。Release の Core の全体のビルドは、この実行枠に Release の生成物が無く 509 本を一から作ることになるため、Release で中身が変わる触った翻訳単位だけのコンパイルで代えた（追加した公開ヘッダに構成ごとの分岐は無い）。
+## G18-GR99-DEBUG-VIS 差し戻しの直し: 可視化の切り替えの配線・ポーズ中の GameMode・歩数の要求・フリーカメラの入力の占有・文字の受け付けと投影・Release からの切り離し（2026-12-01、run 20261201-170220 の反復 2、完了）
+- Done: 可視化の切り替えを各機能の描画につないだ。Nav は `AIModule` の経路探索の線を `VisFlag::Nav` が有効なときだけ描き、シーンの `SetNavDebugDrawEnabled` も同じ印を書く（シーンが入れると窓でも入って見え、窓で切れる）。Scent は匂いの跡を折れ線で重ね描きする（照会の対象は桃色・外した跡は灰色）。Grass は間引きの中心から 16 m 以内の 1 m 格子で、地面から草の先までの縦の線を密度の色で描く（`Library/Core/Public/Debug/DebugVisDraw.h`）。IK は `PoseModifierDebugView` の「デバッグ描画」を `VisFlag::IK` の読み書きにした（付けたときに有効にする）。
+- Done: デバッグのポーズ中は GameMode（段 PreSimulation）も止め、コマ送りを受けたフレームだけ固定ステップ 1 つ分の秒で進める。ポーズ中の描画の補間は最後に進めた固定ステップの状態（alpha 1）。
+- Done: `RequestSimulationSteps(n)` は受けた歩数を全部残し、足すと上限 600 を超える要求は残りを変えずに false。
+- Done: フリーカメラを有効にするとき入力のルーターへ取り消しを流し、下の受け手（シーンの自由飛行のカメラ・入力の対応表）で押していたキー・スティックを離した扱いにする。上書き中はゲームパッドのスティックとトリガーも消費する。Debug の文脈が上にない場面（Gameplay など）でも、Debug の文脈の同じアクションに割り当てたキーを `Game/Debug/DebugToolInput` が受け取る（`--imgui` なしでも F6・F7・F8 が効く）。
+- Done: 文字のキューは ImGui のデバッグ画面を開く起動（`--imgui`、または ImGui を伴う `--animation-debug`）で Game が受け付けを有効にし（ImGui のモジュールは開始しない）、撮影の抑止をキュー自身が持つ（`GetLabels().AddLabel` を直に呼んでも撮影の起動では積まれない）。
+- Done: 文字の投影は、フリーカメラが OnPreRender で書く姿勢（`DebugDrawQueue::SetViewPoseOverride`）を当てた主カメラを、`ResolveCameraLens`（画面の縦横比）とビューポート（描画の画素 ÷ 描画スケール。無ければ画面の全体）で確定してから写す。
+- Done: 重ね描きの列の写し・シェーダーの読み込み・第 2 のパイプラインの生成と描画を `NORVES_BUILD_DEVELOPMENT` で囲み、Release は従来の深度ありの線だけを描く。列は一度溢れたら Clear まで残りの形を捨てる（警告は列ごとに 1 回）。
+- 確かめ: verify `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（触った 12 本をコンパイルして `Game.exe` まで。触ったファイルからの警告 0。`.harness/runs/20261201-170220/verify-build-game-debug-iter2.txt`）。`glslc` の `line_overlay.frag` も EXIT=0。触った 12 本（Core 6 本・AI・ImGui・Game 4 本）を Release の設定で 1 本ずつコンパイルし、全部 EXIT=0・警告 0（`verify-release-touched-tu-iter2.txt`）。
+- 人が見るときの見どころ: Grassland で F6 を押すと走行体も草も止まり、F7 で 1 歩ずつ進む。`--imgui` なしで Gameplay の文脈のシーン（犬の移動の確かめのシーンなど）に入っても F6・F7・F8 が効く。W を押したまま F8 でフリーカメラにして離しても、シーン側のカメラは動き続けない。ゲームパッドの左スティックはフリーカメラだけを動かす。`--imgui` で「デバッグ表示」の窓の Nav（経路探索のシーン）・Scent（匂いのシーン）・Grass（Grassland）・IK（四足の Animator の窓のあるシーン）を切り替えると、それぞれの線が出入りする。
+- Next: 見た目と操作の確かめは `G18-GR99-CHECK`。既定のキー F6・F7・F8 は仮。
+- Notes: Codex の利用枠が 12-03 20:43 まで切れているため、判断役の指示どおり指揮役が直接直した（`units.mjs` は使っていない）。paths の外で触ったのは、経路探索と匂いの印の `Library/Modules/AI/Private/AI/AIModule.cpp`・`AIModule.h`、IK の印の `Game/Debug/PoseModifierDebugView.cpp`・`.h`、新しい `Game/Debug/DebugToolInput.h`・`.cpp` と `Library/Core/Public/Debug/DebugVisDraw.h`・`Library/Core/Private/Debug/DebugVisDraw.cpp`、説明を直した `Game/Debug/DebugToolActions.h`・`DebugVisImGuiView.h`。デバッグのポーズ中は GameMode を止めるので、Esc のポーズメニュー・ランチャーへの戻りはポーズを解いてから。文字の投影は、主カメラを OnPreRender で書くのがフリーカメラと撮影の部品だけ（撮影の起動では文字を受け付けない）という今の前提に立つ。
+## G18-GR99-DEBUG-VIS 判断役の再開: 撮影の抑止の判定・フリーカメラのマウスの向き・デバッグの道具の割り当ての照合・文字の投影（2026-12-01、run 20261201-200503）
+- Notes: 要起票: デバッグのポーズ中に Nav・Scent の線が消える(AIModule::LateTick がワールドの進むフレームだけ走る)
+- U1 文字の投影を、描画が主ビューを描くときの矩形・縦横比・レンズの規則と共有する: 着地(直し 0 回)
+- U2 フリーカメラ: カーソルを固定している間は生の移動量で向きを変える: 着地(直し 0 回)
+- U3 デバッグの道具の 3 アクションを、どの文脈が上でも入力の対応表と同じ規則で照合する: 着地(直し 0 回)
+- U4 撮影の抑止の判定を全構成で同じにし、--debug-draw-test-lines の起動では抑止しない(統合の確かめを含む): 着地(直し 0 回)
+- Done: 文字の投影は、描画が主ビューポートを描くときと同じ規則（`Viewport::GetPixelRect` の矩形と、その矩形の縦横比で `ResolveCameraLens` したカメラ）を `RenderingCoordinator::ResolvePrimarySceneViewport` で描画側と共有する。`ProjectWorldToScreen` は確定済みのカメラ（ジッタを外した射影）と、画面の画素へ換算した矩形だけを受け取り、自分では縦横比・レンズ・ビューポートの式を持たない。部分ビューポートでも文字と線の位置がそろう。
+- Done: デバッグのフリーカメラは、カーソルを固定する文脈（Gameplay など）では生の移動量（`MouseRawMoveEvent`）で、固定していない間は通常の移動で向きを変える（どちらか片方だけを数える）。
+- Done: ポーズ・1 歩・フリーカメラの 3 アクションは、Gameplay などが上の場面でも、修飾キーつきのキー・マウスのボタン・ゲームパッドのボタン（スロットも）の割り当てを、入力の対応表と同じ規則で照合する（Library の入力の対応表は変えていない）。
+- Done: 撮影の起動（`--capture-*`）でデバッグの線・重ね描き・持続の線・文字を抑止する判定を Debug・RelWithDebInfo・Release で同じにし、`--debug-draw-test-lines` を指定した起動では抑止しない（`Scripts/CaptureStartupScene.ps1 -DebugDrawTestLines` の箱の線が撮影に戻る）。
+- 確かめ: verify `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（`Game.exe` まで）、`glslc` の `line_overlay.frag` が EXIT=0、Release の設定で触った 8 本の翻訳単位を 1 本ずつコンパイルして全部 EXIT=0（警告は範囲外の `FrameUploadArena.h:207` の C4101 だけ）、`23912e752` からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致（`.harness/runs/20261201-220218/verify-u4.txt`）。確かめのビルドの構成は ImGui が OFF だったため、`ImGuiModule.cpp` は開発ビルドの定義つきの構文の検査と、ImGui を ON にした Release の単体のコンパイルで確かめた。
+- 人が見るときの見どころ: Gameplay の文脈のシーン（犬の移動の確かめのシーンなど）で F8 のフリーカメラに入り、右ドラッグで向きが変わる。Debug の文脈の `DebugFreeCamera` を `Ctrl+F8` やゲームパッドのボタンへ割り当て直しても、そのシーンで効く。`Scripts/CaptureStartupScene.ps1 -DebugDrawTestLines` の撮影に箱の線が写る。
+- Next: 見た目と操作の確かめは `G18-GR99-CHECK`。既定のキー F6・F7・F8 は仮。
+- Notes: 文字の投影に当てるフリーカメラの姿勢は、ImGui の描画（PostUpdate）が OnPreRender より先に走るため、前のフレームに書いた値になる（フリーカメラを動かしている間は文字が 1 フレーム遅れる）。試験は作らない・回さない決まりにより、試験は足していない。
+## G18-GR99-DEBUG-VIS 評価の差し戻しの直し: デバッグの道具の押下の立ち上がり・持続の形・Release の切り離し・フリーカメラの入力の文脈（2026-12-02、run 20261202-030224）
+- U5 デバッグの道具の 3 アクションを、対応表と同じ評価核で「アクション全体の押下の立ち上がり」として受け取る: 着地(直し 0 回)
+- U6 持続の線を形ごと積み、新しいデバッグの処理(形・持続・文字・可視化・カメラの印)を Release で止める: 着地(直し 0 回)
+- U7 フリーカメラの間は専用の入力の文脈を積み、シーン側の移動・視点・操作の評価を止める(統合の確かめを含む): 着地(直し 0 回)
+- Done: ポーズ・1 歩・フリーカメラの 3 アクションは、道具ごとの `InputActionRuntime`（入力の対応表と同じ評価核）で、どの文脈が上でも「アクション全体の押下の立ち上がり」として受け取る。F8 を押したまま Ctrl を押しても `Ctrl+F8` の割り当てが効き、同じアクションに割り当てたパッドの A を押したまま B を押しても再び切り替わらない。handler は文脈で分けず、3 つとも `DebugToolInput` から読む。
+- Done: 持続のキューは線ではなく形（点の列・閉じるか・色・寿命・深度）で持ち、毎フレーム形ごとに `AddPolyline` で頂点を一括に確保して積む。列の上限に掛かった形は途中まで描かれず、形ごと捨てられる。
+- Done: Release では、新しい形（OBB・カプセル・矢印・折れ線・円）・持続のキュー・文字・可視化の印・間引きの中心・姿勢の上書き・草の可視化が何もしない。既存の `AddLine`・`AddAABB`・`AddSphere`・`Clear` と撮影の抑止は全構成で今のまま。
+- Done: デバッグのフリーカメラを有効にする間は、アクションを持たない入力の文脈 `DebugCamera`（カーソルは通常表示）を積む。シーン側の対応表のアクション（Gameplay の Move・Look・Bite など）は評価されず、パッドのスティックも犬・追従カメラに届かない。無効にすると元の文脈へ戻る。上の文脈が `DebugCamera` でもポーズメニューの `Menu` でもなくなったら（シーンが文脈を積んだ・設定を作り直した）、フリーカメラを自動で切る。
+- 確かめ: verify `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（`Game.exe` まで）、`glslc` の `line_overlay.frag` が EXIT=0、入力の設定の JSON の読み込みで文脈の末尾に `DebugCamera`、Release の設定で触った 12 本の翻訳単位（Game 側 3 本・Core 6 本・Physics・AI・ImGui のモジュール）を 1 本ずつコンパイルして全部 EXIT=0、`ca74ebbf6` からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致（`.harness/runs/20261202-030224/verify-u7.txt`）。試験は作らない・回さない決まりにより、試験は足していない。
+- 人が見るときの見どころ: 犬の移動の確かめのシーン（Gameplay の文脈）で F8 のフリーカメラに入り、左右のスティックとキーでフリーカメラだけが動き、犬と追従カメラが止まっている。もう一度 F8 で犬の操作に戻る。`DebugFreeCamera` を `Ctrl+F8` に割り当て直し、F8 を先に押してから Ctrl を押しても切り替わる。持続の折れ線は列が埋まっても途中まで描かれない。
+- Next: 見た目と操作の確かめは `G18-GR99-CHECK`。既定のキー F6・F7・F8 は仮。
+- Notes: フリーカメラの間はカーソルが通常表示になる（右ドラッグで向きを変える）。自由飛行のカメラを持つシーンのパッドの Y ボタン（経路の再生）は移動・視点ではないので、フリーカメラの間もシーン側へ届く（表示はフリーカメラのまま）。ポーズメニューを開いたまま F8 を押すと `DebugCamera` がメニューの上に積まれ、フリーカメラを切るまでメニューを操作できない。Release では Nav などの可視化の線も出ない（可視化の印が常に偽）。
+
+## G18-GR99-DEBUG-VIS 評価の差し戻しの直し: 押下の状態の保持・Release からのコマ送りとデバッグ入力の切り離し・錐台の縦横比（2026-12-02、run 20261202-030224 の反復 2）
+- U8 フリーカメラを有効にするときの入力の取り消しで、デバッグの道具の押下の状態を消さない: 着地(直し 0 回)
+- U9 コマ送りの状態と分岐、デバッグの道具の 3 アクションの登録を Release から外す: 着地(直し 0 回)
+- U10 元のカメラの錐台を、描画が主ビューに使う縦横比とレンズで描く(統合の確かめを含む): 着地(直し 0 回)
+- Done: フリーカメラを有効にするときの入力の取り消し（`NotifyInputReset`）の間、`DebugToolInput` は押下の状態（修飾キーの記録・道具ごとの評価・未読の印）を保つ。`Ctrl+F8` で有効にして Ctrl を押したまま F8 を押し直すと解除でき、パッドの A で有効にして押したまま B を押しても再び切り替わらない。シーン側の受け手の押下は今までどおり離し、フォーカスの変化・登録の解除では今までどおり消す。
+- Done: Release では、デバッグのポーズと残りの歩数の状態・`AdvanceDebugFixedStep` を持たず、`TickSimulation`・`ShouldAdvanceWorld` は作業前と同じ式になる（Release の `ApplicationProcessor.obj` に `AdvanceDebugFixedStep` の記号が無い）。公開の 4 つの関数は Release では何もしない（false・0）。Release の入力設定は、読み込んだ既定と現在の割り当てから DebugPause・DebugStep・DebugFreeCamera を外してから対応表を構成する。
+- Done: Camera の可視化で出す元のカメラの錐台は、`ResolvePrimarySceneViewport` で確定した主ビューの矩形の縦横比と `ResolveCameraLens` 済みの画角で組む（部分ビューポート・物理レンズでも描画と同じ幅）。解決できないときだけ保存したカメラの値に戻る。
+- 確かめ: verify `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（`Game.exe` まで）、`glslc` の `line_overlay.frag` が EXIT=0。Release の設定で、この反復で触った翻訳単位 6 本（DebugCameraOverride・DebugToolInput・DebugVisImGuiView・GameApplicationHandler・GameInputSettings・ApplicationProcessor）を 1 本ずつコンパイルして全部 EXIT=0。枝全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まり。
+- 人が見るときの見どころ: `DebugFreeCamera` を `Ctrl+F8` に割り当て、Ctrl を押したまま F8 を 2 回押すとフリーカメラが入って切れる。Camera の可視化を入れてフリーカメラで離れると、元のカメラの錐台の横幅が画面の縦横比と合っている。
+- Next: 見た目と操作の確かめは `G18-GR99-CHECK`。既定のキー F6・F7・F8 は仮。
+- Notes: Release の入力設定は Debug の 3 アクションを持たないので、開発ビルドで変えた 3 アクションの割り当ては、Release で入力設定を保存すると消える見込み（未確認）。
+
+## G18-GR99-DEBUG-VIS 再開で閉じる 2 点: Release の入力設定の保存の正本・Release の重ね描きの列の後始末（2026-12-02、run 20261202-080235）
+- U13 レビュー済みのパッチを当て、Release の入力設定で保存の正本を読み込んだまま持つ: 着地(直し 0 回)
+- U12 Release の重ね描きの列の後始末を開発ビルドの中に置き、タスク全体の確かめを回す: 着地(直し 0 回)
+- Done: (6a) Release の入力設定は、読み込んだ `Defaults`・`Current` をそのまま `m_Configuration` に持つ。Debug の文脈の 3 アクション（`DebugPause`・`DebugStep`・`DebugFreeCamera`）を外すのは、`PrepareMapperBindings` が作る写し（`ConfigureWithContext` の起動の読み込みと、`ConfigurePreservingContexts` の `ApplyCandidate`。割り当ての変更・既定へ戻す・割り当ての取り込みはここを通る）だけ。開発ビルドで変えた 3 アクションの割り当ては、Release で `Save()` しても消えない。写しを作れないときは黙って進まず false と `m_LastError` を返す。開発ビルドは受け取った集合をそのまま渡す。
+- Done: (6b) Release の通常のフレームから、重ね描きの列の操作を外した。`DebugDrawQueue::Clear` の重ね描きの列と警告の印、`SetSuppressed` の重ね描きの列の clear、`ReserveVertices`・`GetVertexList` の重ね描きの分岐（Release は深度ありの列・上限・警告の印だけを見る）、`FramePacket` のリセットの `DebugOverlayLineVertices.clear()`、`RenderingCoordinator` の転送前の clear と `SnapshotDebugOverlayLineVertices` の設定を `NORVES_BUILD_DEVELOPMENT` の中に置いた。列のメンバと取得関数は残す。開発ビルドの式・深度ありの線・撮影の抑止の判定は全構成で前のまま。
+- 確かめ: verify `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（`Game.exe` まで。差分を入れた後に `DebugDrawQueue.cpp`・`RenderingCoordinator.cpp`・`DebugDrawPass.cpp` をコンパイル）、`glslc` の `line_overlay.frag` が EXIT=0。Release の設定（`NORVES_BUILD_DEVELOPMENT=0`）で `DebugDrawQueue.cpp`・`RenderingCoordinator.cpp`・`GameInputSettings.cpp` を 1 本ずつコンパイルしてエラー 0（警告は既存の `FrameUploadArena.h` の C4101 だけ）。numstat の 2 通りが一致。出力は `.harness/runs/20261202-080235/verify-u12.txt`。試験は作らない・回さない決まり。
+- 人が見るときの見どころ: 開発ビルドで `DebugFreeCamera` を `Ctrl+F8` に変えて保存し、Release で入力設定を開いて保存したあと開発ビルドへ戻っても `Ctrl+F8` のまま。開発ビルドの重ね描き（Camera の可視化の錐台など）は前と同じに出る。
+- Next: 見た目と操作の確かめは `G18-GR99-CHECK`。既定のキー F6・F7・F8 は仮。
+- Notes: 前の節の Notes の「Release で入力設定を保存すると 3 アクションの割り当てが消える」は、この再開の (6a) で解消した。
