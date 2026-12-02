@@ -357,64 +357,6 @@ namespace NorvesLib::RHI::Vulkan
     };
 
     /**
-     * @brief パイプラインステートキャッシュ
-     */
-    struct PipelineStateCache
-    {
-        // グラフィックスパイプラインのキーと生成済みパイプラインのマッピング
-        struct GraphicsPipelineCacheKey
-        {
-            vk::RenderPass renderPass;
-            VariableArray<vk::ShaderModule> shaderModules;
-            VariableArray<vk::VertexInputBindingDescription> vertexBindings;
-            VariableArray<vk::VertexInputAttributeDescription> vertexAttributes;
-            vk::PrimitiveTopology topology;
-            vk::CullModeFlags cullMode;
-            vk::FrontFace frontFace;
-            vk::PolygonMode polygonMode;
-            bool bDepthTestEnable;
-            bool bDepthWriteEnable;
-            vk::CompareOp depthCompareOp;
-            bool bBlendEnable;
-            vk::BlendFactor srcColorBlendFactor;
-            vk::BlendFactor dstColorBlendFactor;
-            vk::BlendOp colorBlendOp;
-            vk::BlendFactor srcAlphaBlendFactor;
-            vk::BlendFactor dstAlphaBlendFactor;
-            vk::BlendOp alphaBlendOp;
-
-            // ハッシュ計算用関数
-            bool operator==(const GraphicsPipelineCacheKey &other) const;
-        };
-
-        struct GraphicsPipelineCacheKeyHash
-        {
-            std::size_t operator()(const GraphicsPipelineCacheKey &key) const;
-        };
-
-        // コンピュートパイプラインのキーと生成済みパイプラインのマッピング
-        struct ComputePipelineCacheKey
-        {
-            vk::ShaderModule computeShader;
-
-            // ハッシュ計算用関数
-            bool operator==(const ComputePipelineCacheKey &other) const;
-        };
-
-        struct ComputePipelineCacheKeyHash
-        {
-            std::size_t operator()(const ComputePipelineCacheKey &key) const;
-        };
-
-        // パイプラインキャッシュ
-        UnorderedMap<GraphicsPipelineCacheKey, vk::Pipeline, GraphicsPipelineCacheKeyHash> graphicsPipelines;
-        UnorderedMap<ComputePipelineCacheKey, vk::Pipeline, ComputePipelineCacheKeyHash> computePipelines;
-
-        // Vulkanパイプラインキャッシュオブジェクト
-        vk::PipelineCache pipelineCache;
-    };
-
-    /**
      * @brief シェーダーバインディングキー（ディスクリプタリソース管理用）
      */
     struct ShaderBindingKey
@@ -613,32 +555,6 @@ namespace NorvesLib::RHI::Vulkan
         void OptimizedTextureBarrier(VulkanTexture *texture, ResourceState newState, const vk::ImageSubresourceRange &subresourceRange);
 
         /**
-         * @brief グラフィックスパイプラインのキャッシュ取得/作成
-         * @param key パイプラインキャッシュキー
-         * @return キャッシュされたパイプライン、または新しく作成されたパイプライン
-         */
-        vk::Pipeline GetOrCreateGraphicsPipeline(const PipelineStateCache::GraphicsPipelineCacheKey &key);
-
-        /**
-         * @brief コンピュートパイプラインのキャッシュ取得/作成
-         * @param key パイプラインキャッシュキー
-         * @return キャッシュされたパイプライン、または新しく作成されたパイプライン
-         */
-        vk::Pipeline GetOrCreateComputePipeline(const PipelineStateCache::ComputePipelineCacheKey &key);
-
-        /**
-         * @brief パイプラインキャッシュの保存
-         * @param filePath 保存先ファイルパス
-         */
-        void SavePipelineCache(const String &filePath);
-
-        /**
-         * @brief パイプラインキャッシュの読み込み
-         * @param filePath 読み込み元ファイルパス
-         */
-        void LoadPipelineCache(const String &filePath);
-
-        /**
          * @brief リソースバリア追跡のリセット
          */
         void ResetResourceBarriers();
@@ -787,9 +703,6 @@ namespace NorvesLib::RHI::Vulkan
 
         // リソースバリア追跡
         ResourceBarrierTracker m_barrierTracker;
-
-        // パイプラインステートキャッシュ
-        PipelineStateCache m_pipelineStateCache;
 
         // フレームスロットのGPU処理が完了するまで一時リソースを保持する
         FixedArray<FrameResourceLease, MAX_COMMAND_BUFFERS> m_frameResourceLeases = {};

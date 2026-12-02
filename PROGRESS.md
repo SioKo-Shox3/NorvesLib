@@ -14613,3 +14613,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 上の 2 周目の Notes の「根の文字列を渡す `LoadEnvironmentPreset` などは置き場の型を受ける」は改めた。根の文字列の関数は前の型のまま、置き場の型は `...From` と `SetPresetLocation` で受ける。
 - Notes: このタスクは危険地帯(資産の読み込み)。Codex(Astra)側の評価が未実施なら、枠の回復後に回す。
 - U1 VulkanDevice のパイプラインキャッシュ(作成・検査つき読み込み・保存・破棄)と作成の数え、3 か所の作成へ渡す: 着地(直し 0 回)
+- U2 VulkanCommandList の使われていない PipelineStateCache 一式を消す: 着地(直し 0 回)

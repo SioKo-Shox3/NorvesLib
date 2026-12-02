@@ -291,44 +291,6 @@ namespace NorvesLib::RHI::Vulkan
     }
 
     //===========================================================================================
-    // PipelineStateCacheの実装
-    //===========================================================================================
-
-    bool PipelineStateCache::GraphicsPipelineCacheKey::operator==(const GraphicsPipelineCacheKey &other) const
-    {
-        return renderPass == other.renderPass &&
-               topology == other.topology &&
-               cullMode == other.cullMode &&
-               frontFace == other.frontFace &&
-               polygonMode == other.polygonMode &&
-               bDepthTestEnable == other.bDepthTestEnable &&
-               bDepthWriteEnable == other.bDepthWriteEnable &&
-               depthCompareOp == other.depthCompareOp &&
-               bBlendEnable == other.bBlendEnable;
-    }
-
-    std::size_t PipelineStateCache::GraphicsPipelineCacheKeyHash::operator()(const GraphicsPipelineCacheKey &key) const
-    {
-        std::size_t h = 0;
-        h ^= std::hash<VkRenderPass>()(static_cast<VkRenderPass>(key.renderPass)) << 1;
-        h ^= std::hash<int>()(static_cast<int>(key.topology)) << 2;
-        h ^= std::hash<VkCullModeFlags>()(static_cast<VkCullModeFlags>(key.cullMode)) << 3;
-        h ^= std::hash<bool>()(key.bDepthTestEnable) << 4;
-        h ^= std::hash<bool>()(key.bBlendEnable) << 5;
-        return h;
-    }
-
-    bool PipelineStateCache::ComputePipelineCacheKey::operator==(const ComputePipelineCacheKey &other) const
-    {
-        return computeShader == other.computeShader;
-    }
-
-    std::size_t PipelineStateCache::ComputePipelineCacheKeyHash::operator()(const ComputePipelineCacheKey &key) const
-    {
-        return std::hash<VkShaderModule>()(static_cast<VkShaderModule>(key.computeShader));
-    }
-
-    //===========================================================================================
     // VulkanCommandListの実装
     //===========================================================================================
 
@@ -2776,42 +2738,6 @@ namespace NorvesLib::RHI::Vulkan
             1, &barrier);
 
         WriteSharedTextureLayout(*texture, barrier.newLayout);
-    }
-
-    vk::Pipeline VulkanCommandList::GetOrCreateGraphicsPipeline(const PipelineStateCache::GraphicsPipelineCacheKey &key)
-    {
-        auto it = m_pipelineStateCache.graphicsPipelines.find(key);
-        if (it != m_pipelineStateCache.graphicsPipelines.end())
-        {
-            return it->second;
-        }
-
-        // パイプラインキャッシュにない場合は作成が必要
-        // 現時点では未実装
-        return nullptr;
-    }
-
-    vk::Pipeline VulkanCommandList::GetOrCreateComputePipeline(const PipelineStateCache::ComputePipelineCacheKey &key)
-    {
-        auto it = m_pipelineStateCache.computePipelines.find(key);
-        if (it != m_pipelineStateCache.computePipelines.end())
-        {
-            return it->second;
-        }
-
-        // パイプラインキャッシュにない場合は作成が必要
-        // 現時点では未実装
-        return nullptr;
-    }
-
-    void VulkanCommandList::SavePipelineCache(const NorvesLib::Core::Container::String & /*filePath*/)
-    {
-        // 実装予定
-    }
-
-    void VulkanCommandList::LoadPipelineCache(const NorvesLib::Core::Container::String & /*filePath*/)
-    {
-        // 実装予定
     }
 
     void VulkanCommandList::ResetResourceBarriers()
