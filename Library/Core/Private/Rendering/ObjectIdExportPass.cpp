@@ -1,20 +1,18 @@
-﻿// 撮影の AOV 用に、可視バッファの解決と不透明な静的メッシュ・スキンメッシュの再描画で画素ごとの連番を Capture.ObjectId へ書く。
+﻿// 撮影の AOV 用に、可視バッファの解決と不透明な静的メッシュ・スキンメッシュ・MegaGeometry の再描画で画素ごとの連番を Capture.ObjectId へ書く。
 #include "ObjectIdExportPass.h"
 
 #if NORVES_ENABLE_STATS
 
-#include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
 #include "Rendering/CameraViewConstants.h"
-#include "Rendering/FramePacket.h"
 #include "Rendering/FrameResourceOwner.h"
 #include "Rendering/FurShellLod.h"
+#include "Rendering/GBufferProgramRegistry.h"
 #include "Rendering/MaterialTypes.h"
 #include "Rendering/MegaGeometryPass.h"
 #include "Rendering/ProceduralMeshGenerator.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
 #include "Rendering/RenderResources.h"
-#include "Rendering/SceneView.h"
 #include "Rendering/ShaderManager.h"
 #include "Rendering/SkinningComputePass.h"
 #include "Rendering/VertexAnimation.h"
@@ -142,15 +140,6 @@ namespace NorvesLib::Core::Rendering
             return command.Draw.PayloadKind == DrawPayloadKind::Skinned && command.Skinned.Fur;
         }
 
-        const GBufferProgramRegistry* FindGBufferPrograms(const ObjectIdExportPass& pass)
-        {
-            const auto sceneView = Engine::GEngine
-                ? Engine::GEngine->GetRenderWorld().GetRenderingCoordinator().GetMainSceneView() : nullptr;
-            // AOV を設定したメインビューの登録簿を使い、パスの所有元を照合する。
-            return sceneView && sceneView->FindPass(pass.GetName()) == &pass
-                ? &sceneView->GetGBufferProgramRegistry() : nullptr;
-        }
-
         Container::TSharedPtr<const SkinnedMeshFrameLease> FindSkinnedRedrawLease(
             const ViewRenderContext& context, const DrawCommand& command, const GBufferProgramRegistry* programs)
         {
@@ -250,6 +239,11 @@ namespace NorvesLib::Core::Rendering
 
     uint32_t ObjectIdTable::Assign(uint64_t objectId)
     {
+        if (objectId == 0u)
+        {
+            return 0u;
+        }
+
         const auto found = m_Ids.find(objectId);
         if (found != m_Ids.end())
         {
@@ -336,6 +330,14 @@ namespace NorvesLib::Core::Rendering
             m_SkinnedRedrawDescriptorSetLayout = device->GetOrCreateDescriptorSetLayout(MakeSkinnedRedrawDescriptorSetDesc());
         }
 
+        RHI::DescriptorSetDesc megaLookupLayout;
+        megaLookupLayout.bindings.push_back({0, RHI::ResourceBindType::StructuredBuffer, RHI::ShaderStage::Pixel});
+        m_MegaRedrawDescriptorSetLayout = device->GetOrCreateDescriptorSetLayout(megaLookupLayout);
+        if (!m_MegaRedrawDescriptorSetLayout)
+        {
+            NORVES_LOG_WARNING("ObjectIdExportPass", "撮影用 ID の MegaGeometry 再描画に必要な記述子の形を作れませんでした");
+        }
+
         if (!m_Pipeline)
         {
             NORVES_LOG_WARNING("ObjectIdExportPass", "撮影用 ID の全画面解決に必要な描画資源を作れませんでした");
@@ -366,6 +368,7 @@ namespace NorvesLib::Core::Rendering
         m_SkinnedRedrawVertexShader.reset();
         m_SkinnedRedrawPixelShader.reset();
         m_SkinnedRedrawDescriptorSetLayout.reset();
+        m_MegaRedrawDescriptorSetLayout.reset();
         m_OutputHandle = {};
         m_VisibilityHandle = {};
         m_DepthHandle = {};
@@ -403,7 +406,7 @@ namespace NorvesLib::Core::Rendering
 
     RHI::FramebufferPtr ObjectIdExportPass::PrepareRedrawFramebuffer(
         ViewRenderContext& context, const RHI::TexturePtr& color, const RHI::TexturePtr& depth,
-        bool bRedrawMesh, bool bRedrawSkinned)
+        bool bRedrawMesh, bool bRedrawSkinned, bool bRedrawMega)
     {
         if (!depth || color->GetWidth() != depth->GetWidth() || color->GetHeight() != depth->GetHeight())
         {
@@ -451,7 +454,7 @@ namespace NorvesLib::Core::Rendering
             m_SkinnedRedrawPipeline = CreateRedrawPipeline<SkinnedMeshVertex>(*context.Device, m_RedrawRenderPass,
                 m_SkinnedRedrawVertexShader, m_SkinnedRedrawPixelShader, MakeSkinnedRedrawDescriptorSetDesc());
         }
-        if (!(bRedrawMesh && m_RedrawPipeline) && !(bRedrawSkinned && m_SkinnedRedrawPipeline))
+        if (!bRedrawMega && !(bRedrawMesh && m_RedrawPipeline) && !(bRedrawSkinned && m_SkinnedRedrawPipeline))
         {
             return {};
         }
@@ -466,8 +469,7 @@ namespace NorvesLib::Core::Rendering
     }
 
     bool ObjectIdExportPass::EnqueueRedraw(ViewRenderContext& context, const RHI::FramebufferPtr& framebuffer,
-                                         const FrameUploadAllocation& lookup, const GBufferProgramRegistry* programs,
-                                         bool bRedrawMesh, bool bRedrawSkinned)
+                                         const FrameUploadAllocation& lookup, bool bRedrawMesh, bool bRedrawSkinned)
     {
         VertexAnimationWindFrame windFrame{};
         PackVertexAnimationWindConstants(context.Wind, windFrame.windA, windFrame.windB);
@@ -523,7 +525,7 @@ namespace NorvesLib::Core::Rendering
                 {
                     continue;
                 }
-                const auto lease = FindSkinnedRedrawLease(context, source, programs);
+                const auto lease = FindSkinnedRedrawLease(context, source, m_GBufferPrograms);
                 if (!lease)
                 {
                     continue;
@@ -643,7 +645,7 @@ namespace NorvesLib::Core::Rendering
             lookup[MegaRange + 1] = static_cast<uint32_t>(objectIds.size());
             for (size_t row = 0; row < objectIds.size(); ++row)
             {
-                lookup.push_back(valid[row] ? m_Table.Assign(objectIds[row]) : 0u);
+                lookup.push_back(valid[row] && objectIds[row] != 0u ? m_Table.Assign(objectIds[row]) : 0u);
             }
         }
 
@@ -653,7 +655,7 @@ namespace NorvesLib::Core::Rendering
             ? context.InstanceDataBuffer->GetSize() / sizeof(GPUSceneInstanceData)
             : 0u;
         const DrawCommandView commands = context.GetActiveOpaqueCommands();
-        Container::VariableArray<uint64_t> instanceObjectIds;
+        const auto* instanceObjectIds = context.SnapshotInstanceObjectIds;
         for (uint32_t commandIndex = 0; commandIndex < commands.Count; ++commandIndex)
         {
             const DrawParams& draw = commands.Data[commandIndex].Draw;
@@ -665,16 +667,15 @@ namespace NorvesLib::Core::Rendering
             const uint64_t end = static_cast<uint64_t>(draw.FirstInstance) + instanceCount;
             lookup.resize(std::max<uint64_t>(lookup.size(), proceduralBase + end), 0u);
 
-            instanceObjectIds.clear();
-            if (draw.bInstanced && context.SnapshotMeshProxies && context.SnapshotInstanceData)
-            {
-                ResolveInstancedDrawObjectIds(*context.SnapshotMeshProxies, *context.SnapshotInstanceData,
-                                              draw, instanceObjectIds);
-            }
             for (uint32_t i = 0; i < instanceCount; ++i)
             {
-                const uint64_t objectId = i < instanceObjectIds.size() ? instanceObjectIds[i] : 0u;
-                lookup[proceduralBase + draw.FirstInstance + i] = m_Table.Assign(objectId != 0 ? objectId : draw.ObjectId);
+                const uint64_t instanceIndex = static_cast<uint64_t>(draw.FirstInstance) + i;
+                uint64_t objectId = draw.bInstanced ? 0u : draw.ObjectId;
+                if (instanceObjectIds && instanceIndex < instanceObjectIds->size())
+                {
+                    objectId = (*instanceObjectIds)[instanceIndex];
+                }
+                lookup[proceduralBase + instanceIndex] = m_Table.Assign(objectId);
             }
         }
         lookup[ProceduralRange + 1] = static_cast<uint32_t>(lookup.size() - proceduralBase);
@@ -725,7 +726,8 @@ namespace NorvesLib::Core::Rendering
         const uint64_t recordBytes = records ? m_RasterPass->GetRecordTableBytes() : 0u;
         FrameDescriptorAllocation resolve;
         RHI::FramebufferPtr redrawFramebuffer;
-        const GBufferProgramRegistry* programs = nullptr;
+        const bool bRedrawMega = m_MegaGeometryPass && m_DepthHandle.IsValid() &&
+            m_MegaGeometryPass->HasObjectIdRedrawRecord(context);
         bool bRedrawMesh = false;
         bool bRedrawSkinned = false;
         if (context.FrameResources)
@@ -753,17 +755,16 @@ namespace NorvesLib::Core::Rendering
                     });
                 if (context.SkinnedMeshes)
                 {
-                    programs = FindGBufferPrograms(*this);
                     bRedrawSkinned = std::any_of(commands.begin(), commands.end(), [&](const DrawCommand& command)
                     {
-                        return static_cast<bool>(FindSkinnedRedrawLease(context, command, programs));
+                        return static_cast<bool>(FindSkinnedRedrawLease(context, command, m_GBufferPrograms));
                     });
                 }
-                if (bRedrawMesh || bRedrawSkinned)
-                {
-                    redrawFramebuffer = PrepareRedrawFramebuffer(context, output, resources.GetTexture(m_DepthHandle),
-                                                                 bRedrawMesh, bRedrawSkinned);
-                }
+            }
+            if (bRedrawMesh || bRedrawSkinned || bRedrawMega)
+            {
+                redrawFramebuffer = PrepareRedrawFramebuffer(context, output, resources.GetTexture(m_DepthHandle),
+                                                             bRedrawMesh, bRedrawSkinned, bRedrawMega);
             }
         }
 
@@ -803,9 +804,29 @@ namespace NorvesLib::Core::Rendering
         }
         commandList->EndRenderPass();
 
-        const bool bRedrawn = redrawFramebuffer && upload.IsValid() &&
-            EnqueueRedraw(context, redrawFramebuffer, upload, programs, bRedrawMesh, bRedrawSkinned);
-        if (bResolve || bRedrawn)
+        bool bRedrawnMega = false;
+        if (bRedrawMega && redrawFramebuffer && upload.IsValid() && m_MegaRedrawDescriptorSetLayout)
+        {
+            const FrameDescriptorAllocation lookupSet =
+                context.FrameResources->AllocateDescriptorSet(m_MegaRedrawDescriptorSetLayout);
+            if (lookupSet.IsValid())
+            {
+                lookupSet.Set->BindStorageBuffer(0, upload.Buffer, upload.GetOffset32(), upload.GetSize32());
+                lookupSet.Set->Update();
+                // 直前の色の書き込みを、再描画の添付の読み込みから参照できるようにする。
+                commandList->GlobalMemoryBarrier();
+                bRedrawnMega = m_MegaGeometryPass->RecordObjectIdRedraw(
+                    context, m_RedrawRenderPass, redrawFramebuffer, lookupSet.Set);
+            }
+            else
+            {
+                NORVES_LOG_WARNING("ObjectIdExportPass", "撮影用 ID の MegaGeometry 再描画の記述子を借りられませんでした");
+            }
+        }
+
+        const bool bRedrawn = (bRedrawMesh || bRedrawSkinned) && redrawFramebuffer && upload.IsValid() &&
+            EnqueueRedraw(context, redrawFramebuffer, upload, bRedrawMesh, bRedrawSkinned);
+        if (bResolve || bRedrawn || bRedrawnMega)
         {
             m_TableFrameNumber = context.FrameNumber;
         }

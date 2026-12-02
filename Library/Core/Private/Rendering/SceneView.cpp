@@ -1687,6 +1687,7 @@ namespace NorvesLib::Core::Rendering
             objectIdExportPass->SetRasterPass(visibilityRasterPassPtr);
             objectIdExportPass->SetMegaGeometryPass(megaGeometryPassPtr);
             objectIdExportPass->SetSkinningComputePass(skinningComputePassPtr);
+            objectIdExportPass->SetGBufferProgramRegistry(&GetGBufferProgramRegistry());
             ObjectIdExportPass *objectIdExportPassPtr = objectIdExportPass.get();
             AddPass(std::move(objectIdExportPass));
 
