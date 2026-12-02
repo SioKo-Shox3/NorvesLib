@@ -14630,3 +14630,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: done-when (7) の `PipelineCacheVulkanTest` と verify の ctest は、試験を作らない・回さない決まりにより作っていない・回していない。撮影・計測の確かめは回さない決まり。
 - Notes: ウォームアップの 4 フレームと保存の間隔 5 分は根拠のない仮の値(`ApplicationProcessor.cpp` の `kStartupWarmupFrameCount`・`kPipelineCacheSaveInterval`)。
 - Notes: このタスクは危険地帯(RHI/Vulkan・デバイスの寿命)。
+- U5 保存先が空(--pipeline-cache=off・ユーザーデータの場所なし)なら VkPipelineCache を作らない: 着地(直し 0 回)

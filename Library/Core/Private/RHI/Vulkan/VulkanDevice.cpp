@@ -1599,9 +1599,11 @@ namespace NorvesLib::RHI::Vulkan
     {
         if (m_pipelineCachePath.empty())
         {
-            NORVES_LOG_INFO("VulkanDevice", "PIPELINE_CACHE_LOAD result=disabled ディスクキャッシュは無効です");
+            NORVES_LOG_INFO("VulkanDevice", "PIPELINE_CACHE_LOAD result=disabled 保存先が無いので VkPipelineCache を使いません");
+            return;
         }
-        else if (TryLoadPipelineCache())
+
+        if (TryLoadPipelineCache())
         {
             return;
         }

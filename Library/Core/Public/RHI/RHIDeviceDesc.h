@@ -66,7 +66,7 @@ namespace NorvesLib::RHI
          */
         bool bAllowIntegrated = true;
 
-        /** @brief 空ならディスクのキャッシュを使わない（メモリの中のキャッシュだけ） */
+        /** @brief キャッシュの保存先。空なら VkPipelineCache を作成せず、ディスクの入出力も行いません。 */
         Core::Container::String PipelineCachePath;
     };
 

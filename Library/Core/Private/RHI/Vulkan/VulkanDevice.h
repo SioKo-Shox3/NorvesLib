@@ -89,6 +89,7 @@ namespace NorvesLib::RHI::Vulkan
 
         /** @brief 統合 GPU・APU も候補にするか。true でも離散 GPU があれば離散を選ぶ */
         bool bAllowIntegrated = true;
+        /** @brief キャッシュの保存先。空なら VkPipelineCache を使いません。 */
         Core::Container::String PipelineCachePath;
     };
 
@@ -224,6 +225,7 @@ namespace NorvesLib::RHI::Vulkan
 
         // Vulkan固有のメソッド (vulkan.hpp型)
         vk::Device GetVkDevice() const { return m_device; }
+        /** @brief キャッシュが無効または未作成なら VK_NULL_HANDLE を返します。 */
         vk::PipelineCache GetVkPipelineCache() const { return m_pipelineCache; }
 
         enum class PipelineKind : uint8_t
