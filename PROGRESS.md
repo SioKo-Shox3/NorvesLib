@@ -14561,3 +14561,13 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U10 セッションの起動で強制 TAA を外し、解像度はセッションを優先する: 着地(直し 0 回。前の実行枠の作業ツリーの差分を取り込んだ)
 - U11 台本が出力先を常に渡し、期待の出力を manifest と実ファイルへ厳密に照合する: 着地(直し 0 回)
 - U8 凍結を切り替えの間も保ち、最初の撮影の待ちを直し、manifest の投影を描画の値にする: 着地(直し 1 回)
+## G18-GR102-CAPTURE-SESSION(2026-12-02、run 20261202-190101、差し戻しの直し)
+- Done: 経路の姿勢を正規直交の基底(Forward・Up・Right)で持つようにした。`rotation` のロールを保ち、真上・真下を向く `target` も受ける(自由飛行のピッチ上限で拒まない)。`rotation` を含む区間は四元数の球面線形補間、`target` だけの区間は注視点の補間で、主カメラへは基底をそのまま書く。前の記録の「ロールは扱わない(上は世界の +Y)」はこれで置き換わる。
+- Done: 撮影を始めた後は、名前の視点の切り替えを待つ間も凍結を保つ。凍結中に視点の依頼があれば `GameApplicationHandler::OnUpdate` が GameMode の状態機械だけを dt = 0 で 1 回進めて視点を置かせる(World は Tick しない。`CAPTURE_SESSION view_switch_tick` のログを出す)。起動の時点で読み込み待ちが無くても、最初に準備が整った描画から待ちを数えて撮影を始める。
+- Done: `--capture-session` の起動で `NORVES_TEMPORAL_AA=1` の強制 TAA を外す(警告を出す)。窓の大きさはセッションの解像度を優先し、違う `--window-size` は無視して警告する。manifest のカメラは描画が確定した値(AOV のカメラがあればその位置・基底・縦の画角・縦横比・近遠、無ければ計画の縦横比で `ResolveCameraLens` した値)を書く。
+- Done: `Scripts/ExportSceneAov.ps1` は出力先を常に絶対パスで `--capture-session-output` として渡す。セッションの passes と起動引数(`--renderer=path-tracing`・`--path-tracing-debug-output`)からフレームごとの期待の (pass, file, channel) を作り、manifest の files・renderer・pathTracing.debugOutput と実ファイルに厳密に照合する(欠け・余り・重複・チャンネル違いは終了コード 1)。
+- Done: 完了条件から試験(CaptureSessionTest)を外し、確かめを Game の Debug ビルドと台本の構文の検査にした。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は全部の C++ の変更を入れた作業ツリーで終了コード 0、`Game.exe` までリンク(1 回目は機械全体のメモリ不足による変えていない Core のファイルの `error C1060`、2 回目で通過。出力は `.harness/runs/20261202-190101/final-game-debug-build.txt`)。台本の構文の検査はエラー 0 件・終了コード 0(`.harness/runs/20261202-190101/final-ps1-parse.txt`)。台本の照合は `-SkipLaunch` と合成の出力で、正しい出力 0・files が空 1・channel 違い 1・PT の起動なのに manifest が raster で EXR 欠落 1・正しい PT 0・余分なファイル 1 を確かめた。
+- 人が見るときの見どころ: `powershell -File Scripts/ExportSceneAov.ps1 -Scene sandbox -Session Scripts/CaptureSessions/sandbox-orbit.json` で `build/capture/sandbox-orbit/` の 8 フレームの色・深度・法線と manifest.json を見る。名前の視点の列のセッションで視点の間に動くものが進んでいないこと、`rotation` にロールを入れた経路で画面が傾くこと、`NORVES_TEMPORAL_AA=1` でも FXAA で撮れること。起動しての実行は G18-GR102-CHECK。撮影・計測の確かめは回さない決まり。
+- Notes: `target` だけの経路が真上・真下の近く(|Forward.y| > 0.9999)をまたぐと、上方向の参照が切り替わって画面の傾きが急に変わることがある。傾きを決めたいときは `rotation` で書く。強制 TAA の解除は戻さない(撮影のセッションは成功・失敗とも終わるとプロセスを閉じる)。凍結の間はストリーミングの更新も止まる(前の記録と同じ。G18-GR102-CHECK で見る)。
+- Next: G18-GR102-CHECK(起動しての書き出しと、スキン・Mega を含まない場面での PT とラスタの距離の比べ)。
