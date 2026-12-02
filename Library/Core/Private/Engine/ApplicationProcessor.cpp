@@ -26,6 +26,11 @@
 #include "Platform/PlatformInputDevices.h"
 #include "Debug/DebugConfig.h"
 #include "Debug/Stats.h"
+#if NORVES_BUILD_DEVELOPMENT
+#include "Debug/DebugVisDraw.h"
+#include "Debug/DebugVisFlags.h"
+#include "Rendering/DebugDrawQueue.h"
+#endif
 #include "Logging/LogMacros.h"
 #include "Thread/JobSystem.h"
 #include "Scripting/ScriptRuntime.h"
@@ -705,6 +710,25 @@ namespace
         return false;
     }
 
+#if NORVES_ENABLE_STATS
+    // --debug-overlay=<名前>[:rgb|heat|vector][:最小,最大]: 描画のグラフの名前つきテクスチャを全画面に重ねる（統計が有効な構成だけ）。
+    // 値の解析は Rendering::ParseDebugOverlaySpec。不正なら false で、理由を outError に入れる。
+    bool TryParseDebugOverlayOption(const String& argument,
+                                    NorvesLib::Core::Rendering::DebugOverlaySelection& outSelection,
+                                    String& outError,
+                                    bool& bMatched)
+    {
+        const String prefix = TEXT("--debug-overlay=");
+        bMatched = argument.size() >= prefix.size() &&
+                   argument.substr(0, prefix.size()) == prefix;
+        if (!bMatched)
+        {
+            return false;
+        }
+        return NorvesLib::Core::Rendering::ParseDebugOverlaySpec(argument.substr(prefix.size()), outSelection, &outError);
+    }
+#endif
+
     // --capture-png=<path> を読む。値が空なら不正。
     bool TryParseCapturePngOption(const String& argument, String& outPath, bool& bMatched)
     {
@@ -1053,6 +1077,42 @@ namespace
         return true;
     }
 
+    // --gpu=<0 以上の整数>（使う GPU の番号。物理デバイスの列挙の順）。範囲の外かは GPU を列挙するまで分からないので、ここでは見ない。
+    bool TryParseGpuOption(const String& argument, int32_t& outIndex, bool& bMatched)
+    {
+        const String prefix = TEXT("--gpu=");
+        bMatched = argument.size() >= prefix.size() &&
+                   argument.substr(0, prefix.size()) == prefix;
+        if (!bMatched)
+        {
+            return false;
+        }
+
+        const String value = argument.substr(prefix.size());
+        if (value.empty())
+        {
+            return false;
+        }
+
+        int32_t parsed = 0;
+        for (const auto character : value)
+        {
+            if (character < TEXT('0') || character > TEXT('9'))
+            {
+                return false;
+            }
+            const int32_t digit = static_cast<int32_t>(character - TEXT('0'));
+            if (parsed > (INT32_MAX - digit) / 10)
+            {
+                return false;
+            }
+            parsed = parsed * 10 + digit;
+        }
+
+        outIndex = parsed;
+        return true;
+    }
+
     // --sw-raster-max-px=<正の数>（ソフトウェアラスタへ振り分けるクラスタの画面上の半径（画素）のしきい値）
     bool TryParseSwRasterMaxPixelsOption(const String& argument, float& outMaxPixels, bool& bMatched)
     {
@@ -1320,8 +1380,11 @@ namespace NorvesLib::Core::Engine
         m_bCaptureRequested = false;
         m_bCaptureHdr = false;
         m_bCaptureAov = false;
+        m_CaptureAovExport = {};
         // --capture-aov のパスは、1 視点の撮影（--capture-png）でも Game の複数視点の撮影でも足す
         bool bCaptureAovPass = false;
+        // 書き出しの引数を 1 つでも読んだかを、--capture-aov が無いときの警告に使う
+        bool bAovExportArgumentSeen = false;
         Detail::ExitFrameOptionsAccumulator exitFrameOptions{};
         bool bEnableMultiThreadedRendering = config.bEnableMultiThreadedRendering;
         bool bCaptureDeterministic = false;
@@ -1364,8 +1427,42 @@ namespace NorvesLib::Core::Engine
         float filmGrainStrength = 0.0f;
         uint32_t filmGrainSeed = 0u;
         bool bFilmGrainRequested = false;
+#if NORVES_ENABLE_STATS
+        Rendering::DebugOverlaySelection debugOverlaySelection;
+        bool bDebugOverlayRequested = false;
+#endif
         Rendering::PathTracingSequenceFrameSettings pathTracingSequenceFrame;
         const VariableArray<String> &args = config.Arguments;
+        // 撮影の起動（--capture-*）では、デバッグの線と文字を抑止する
+        {
+            const String capturePrefix = TEXT("--capture-");
+            bool bCaptureLaunch = false;
+            bool bDebugDrawTestLines = false;
+            for (const String& argument : args)
+            {
+                if (argument.size() >= capturePrefix.size() &&
+                    argument.substr(0, capturePrefix.size()) == capturePrefix)
+                {
+                    bCaptureLaunch = true;
+                }
+                // 撮影で箱の線を確認できるように、ここで Game の起動引数も照合する
+                else if (argument == TEXT("--debug-draw-test-lines"))
+                {
+                    bDebugDrawTestLines = true;
+                }
+            }
+
+            const bool bSuppressDebugDraw = bCaptureLaunch && !bDebugDrawTestLines;
+            NorvesLib::Core::GEngine.GetDebugDraw().SetSuppressed(bSuppressDebugDraw);
+            if (bSuppressDebugDraw)
+            {
+                LOG_INFO("撮影の起動なのでデバッグの線と文字を出さない");
+            }
+            else if (bCaptureLaunch)
+            {
+                LOG_INFO("--debug-draw-test-lines が指定されたので撮影でもデバッグの線と文字の抑止を解除する");
+            }
+        }
         int windowWidth = config.WindowWidth;
         int windowHeight = config.WindowHeight;
         bool bWindowBackground = config.bWindowBackground;
@@ -1375,6 +1472,8 @@ namespace NorvesLib::Core::Engine
         }
         uint64_t masterSeed = 0u;
         bool bSeedFromArgument = false;
+        // 使う GPU の番号。-1 は自動（最後に現れた --gpu= が効く）。
+        int32_t preferredGpu = -1;
         for (size_t i = 0; i < args.size(); ++i)
         {
             bool bMatchedSeed = false;
@@ -1385,6 +1484,23 @@ namespace NorvesLib::Core::Engine
                 if (!bParsedSeed)
                 {
                     LOG_WARNING("ApplicationProcessor の起動引数 --seed を無視します。uint64 の範囲の10進整数を指定してください");
+                }
+            }
+
+            bool bMatchedGpu = false;
+            int32_t parsedGpu = -1;
+            const bool bParsedGpu = TryParseGpuOption(args[i], parsedGpu, bMatchedGpu);
+            if (bMatchedGpu)
+            {
+                if (bParsedGpu)
+                {
+                    preferredGpu = parsedGpu;
+                    LOG_INFO("ApplicationProcessor の起動引数 gpu=%d（使う GPU の番号）", preferredGpu);
+                }
+                else
+                {
+                    preferredGpu = -1;
+                    LOG_WARNING("ApplicationProcessor の起動引数 --gpu を無視します。0 以上の整数（GPU の番号）を指定してください");
                 }
             }
 
@@ -1626,6 +1742,26 @@ namespace NorvesLib::Core::Engine
                 LOG_WARNING("ApplicationProcessor runtime option --tone-map ignored: value must be 'aces' or 'aces20-lut'");
             }
 
+#if NORVES_ENABLE_STATS
+            bool bMatchedDebugOverlay = false;
+            String debugOverlayError;
+            if (TryParseDebugOverlayOption(args[i], debugOverlaySelection, debugOverlayError, bMatchedDebugOverlay))
+            {
+                bDebugOverlayRequested = true;
+                LOG_INFO("ApplicationProcessor DEBUG_OVERLAY_OPTION 起動引数 --debug-overlay を受け付けた name=%s mode=%s min=%g max=%g",
+                         debugOverlaySelection.Name.c_str(),
+                         Rendering::DebugOverlayModeToString(debugOverlaySelection.Mode),
+                         static_cast<double>(debugOverlaySelection.RangeMin),
+                         static_cast<double>(debugOverlaySelection.RangeMax));
+            }
+            else if (bMatchedDebugOverlay)
+            {
+                LOG_WARNING("ApplicationProcessor DEBUG_OVERLAY_OPTION_INVALID 起動引数 --debug-overlay を無視する: %s"
+                            "（<名前>[:rgb|heat|vector][:最小,最大] の形にする）",
+                            debugOverlayError.c_str());
+            }
+#endif
+
             bool bMatchedFilmGrain = false;
             if (TryParseFilmGrainOption(args[i], filmGrainStrength, filmGrainSeed, bMatchedFilmGrain))
             {
@@ -1699,6 +1835,11 @@ namespace NorvesLib::Core::Engine
             {
                 m_bCaptureAov = true;
                 bCaptureAovPass = true;
+            }
+            // --aov-export= などの書き出しの設定（--capture-aov と併せたときだけ効く。複数視点の撮影は Game の側が同じ引数を読む）
+            if (Rendering::TryParseAovExportArgument(args[i], m_CaptureAovExport))
+            {
+                bAovExportArgumentSeen = true;
             }
 #endif
 
@@ -1790,6 +1931,16 @@ namespace NorvesLib::Core::Engine
             if (m_bCaptureAov)
             {
                 LOG_INFO("ApplicationProcessor runtime option capture_aov=1");
+                if (m_CaptureAovExport.IsAnyRequested() || !m_CaptureAovExport.bValid)
+                {
+                    LOG_INFO("ApplicationProcessor runtime option aov_export depth_z=%d depth_dist=%d normal_view=%d mask=%d depth_png_mapping=%s depth_near=%.9g depth_far=%.9g valid=%d",
+                             m_CaptureAovExport.bDepthZ ? 1 : 0, m_CaptureAovExport.bDepthDistance ? 1 : 0,
+                             m_CaptureAovExport.bNormalView ? 1 : 0, m_CaptureAovExport.bMask ? 1 : 0,
+                             Rendering::GetAovDepthPngMappingName(m_CaptureAovExport.DepthPngMapping),
+                             static_cast<double>(m_CaptureAovExport.DepthNearMeters),
+                             static_cast<double>(m_CaptureAovExport.DepthFarMeters),
+                             m_CaptureAovExport.bValid ? 1 : 0);
+                }
             }
         }
         else
@@ -1804,6 +1955,15 @@ namespace NorvesLib::Core::Engine
                 m_bCaptureHdr = false;
             }
             m_bCaptureAov = false;
+        }
+        // --aov-export などは --capture-aov と併せたときだけ効く（1 枚の撮影はここで、複数視点の撮影は Game の側で使う）
+        if (!bCaptureAovPass && bAovExportArgumentSeen)
+        {
+            LOG_WARNING("ApplicationProcessor runtime option --aov-export・--depth-png-mapping・--depth-near・--depth-far は --capture-aov と併せたときだけ効くので無視する");
+        }
+        if (!m_bCaptureAov)
+        {
+            m_CaptureAovExport = {};
         }
 
         const Detail::ExitFrameSelection exitFrameSelection = Detail::SelectExitFrameSelection(exitFrameOptions);
@@ -1868,10 +2028,36 @@ namespace NorvesLib::Core::Engine
             RHI::RHIDeviceDesc deviceDesc;
             deviceDesc.Api = config.Api;
             deviceDesc.bEnableValidation = config.bEnableRHIValidation;
+            deviceDesc.PreferredDevice = preferredGpu;
 
-            m_Device = RHI::CreateRHIDevice(deviceDesc);
+            RHI::RHIDeviceCreateFailure deviceFailure;
+            m_Device = RHI::CreateRHIDevice(deviceDesc, &deviceFailure);
             if (!m_Device)
             {
+                if (deviceFailure.bNoSuitableDevice)
+                {
+                    // 適合する GPU が無い。ランチャーが窓を出して終了コード 3 で終えるよう、致命的なエラーの写しに入れる。
+                    // 巻き戻しは写しが既にあるときは GEngine から取り直さないので、ここで入れた値が残る。
+                    m_FatalErrorSnapshot = {};
+                    m_FatalErrorSnapshot.Kind = FatalErrorKind::NoSuitableGpu;
+                    m_FatalErrorSnapshot.Message = deviceFailure.Reason;
+                    m_FatalErrorSnapshot.DetectedGpuNames = deviceFailure.DetectedDeviceNames;
+                    m_bHasFatalErrorSnapshot = true;
+
+                    String joinedNames;
+                    for (size_t nameIndex = 0; nameIndex < deviceFailure.DetectedDeviceNames.size(); ++nameIndex)
+                    {
+                        if (nameIndex > 0)
+                        {
+                            joinedNames += "; ";
+                        }
+                        joinedNames += deviceFailure.DetectedDeviceNames[nameIndex];
+                    }
+                    NORVES_LOG_ERROR("Engine", "FATAL_ERROR kind=%s gpus=%zu names=\"%s\"",
+                                     ToString(FatalErrorKind::NoSuitableGpu),
+                                     deviceFailure.DetectedDeviceNames.size(),
+                                     joinedNames.c_str());
+                }
                 LOG_ERROR("Failed to initialize RHI");
                 return false;
             }
@@ -1921,6 +2107,12 @@ namespace NorvesLib::Core::Engine
 
             auto &coordinator = GEngine->GetRenderWorld().GetRenderingCoordinator();
             coordinator.SetBoardInstanceBatchingEnabled(bBoardInstanceBatchingEnabled);
+#if NORVES_ENABLE_STATS
+            if (bDebugOverlayRequested)
+            {
+                coordinator.SetDebugOverlaySelection(debugOverlaySelection);
+            }
+#endif
 
             if (bToneMapOperatorRequested &&
                 !ApplyMainViewToneMapOperator(coordinator.GetMainSceneView().get(), toneMapOperator))
@@ -2105,6 +2297,64 @@ namespace NorvesLib::Core::Engine
     uint32_t ApplicationProcessor::GetFixedUpdateRateHz() const
     {
         return m_FixedStepScheduler->GetRate();
+    }
+
+    void ApplicationProcessor::SetSimulationStepPaused(bool bPaused)
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        m_bSimulationStepPaused = bPaused;
+        if (!bPaused)
+        {
+            m_PendingSimulationSteps = 0;
+        }
+#else
+        (void)bPaused;
+#endif
+    }
+
+    bool ApplicationProcessor::IsSimulationStepPaused() const
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        return m_bSimulationStepPaused;
+#else
+        return false;
+#endif
+    }
+
+    bool ApplicationProcessor::RequestSimulationSteps(uint32_t steps)
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        // 受けた要求は全部の歩数を残す。足すと上限を超える要求は、残りを変えずに断る
+        if (!m_bSimulationStepPaused || steps == 0 || m_PendingSimulationSteps > kMaxPendingSimulationSteps ||
+            steps > kMaxPendingSimulationSteps - m_PendingSimulationSteps)
+        {
+            return false;
+        }
+        m_PendingSimulationSteps += steps;
+        return true;
+#else
+        (void)steps;
+        return false;
+#endif
+    }
+
+    uint32_t ApplicationProcessor::GetPendingSimulationSteps() const
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        return m_PendingSimulationSteps;
+#else
+        return 0;
+#endif
+    }
+
+    bool ApplicationProcessor::ShouldAdvanceWorld(bool bBridgeAdvance) const
+    {
+        const bool bWorldAdvance = bBridgeAdvance && !GEngine->GetSimulationPauseState().IsWorldPaused();
+#if NORVES_BUILD_DEVELOPMENT
+        return bWorldAdvance && (!m_bSimulationStepPaused || m_PendingSimulationSteps > 0);
+#else
+        return bWorldAdvance;
+#endif
     }
 
     int ApplicationProcessor::Run()
@@ -2572,6 +2822,30 @@ namespace NorvesLib::Core::Engine
             }
         }
 
+#if NORVES_BUILD_DEVELOPMENT
+        {
+            auto& debugDraw = NorvesLib::Core::GEngine.GetDebugDraw();
+            // 草の可視化（Grass が有効なときだけ）。間引きの中心（フリーカメラの位置。無ければ主カメラの位置）の周りを描く
+            if (debugDraw.IsVisEnabled(NorvesLib::Debug::VisFlag::Grass))
+            {
+                if (const Vegetation::GrassField* grassField = GEngine->GetVegetation().GetGrassField())
+                {
+                    ::NorvesLib::Math::Vector3 center;
+                    if (!debugDraw.TryGetCullOrigin(center))
+                    {
+                        const Rendering::CameraProxy& camera =
+                            GEngine->GetRenderWorld().GetRenderingCoordinator().GetMainCamera();
+                        center = ::NorvesLib::Math::Vector3(camera.PositionX, camera.PositionY, camera.PositionZ);
+                    }
+                    (void)NorvesLib::Debug::SubmitGrassDebug(*grassField, center, debugDraw);
+                }
+            }
+            // 数秒残すデバッグの線を、RenderingCoordinator が FramePacket へ写す前に今のフレームの列へ積む
+            // （寿命は World の秒で減らすので、ポーズの間は残る）
+            debugDraw.TickPersistent(GEngine->GetTimeSystem().GetFrameTimes().World);
+        }
+#endif
+
         // OnPreRender呼び出し
         if (handler)
         {
@@ -2712,7 +2986,7 @@ namespace NorvesLib::Core::Engine
                             const bool bHdrSaved =
                                 !m_bCaptureHdr || Rendering::SaveCapturedSceneColorHdr(capturedFrame, m_CapturePngPath);
                             const bool bAovSaved =
-                                !m_bCaptureAov || Rendering::SaveCapturedAov(capturedFrame, m_CapturePngPath);
+                                !m_bCaptureAov || Rendering::SaveCapturedAov(capturedFrame, m_CapturePngPath, &m_CaptureAovExport);
                             if (m_bCaptureAov)
                             {
                                 if (bAovSaved)
@@ -3048,7 +3322,7 @@ namespace NorvesLib::Core::Engine
         }
         (void)ApplyPendingInputDeviceFocus();
         const bool bBridgeAdvance = handler ? handler->ShouldAdvanceSimulation() : true;
-        const bool bWorldAdvance = bBridgeAdvance && !GEngine->GetSimulationPauseState().IsWorldPaused();
+        const bool bWorldAdvance = ShouldAdvanceWorld(bBridgeAdvance);
         // シミュレーションが振動の再生を要求する前に、ワールドの停止状態を振動出力に反映する。
         (void)GEngine->SetHapticsPaused(!bWorldAdvance);
         TickSimulation(rawDeltaNanoseconds, deltaTime, bBridgeAdvance, handler);
@@ -3076,9 +3350,21 @@ namespace NorvesLib::Core::Engine
         Application::IApplicationHandler* handler)
     {
         // GameMode がこのフレーム中にポーズを切り替えた場合は、次のフレームから反映する。
-        const bool bWorldAdvance = bBridgeAdvance && !GEngine->GetSimulationPauseState().IsWorldPaused();
+        const bool bWorldAdvance = ShouldAdvanceWorld(bBridgeAdvance);
+#if NORVES_BUILD_DEVELOPMENT
+        // デバッグのポーズ中に歩数が残っていれば、このフレームは固定ステップ 1 つ分だけ進める（1 Tick = 1 固定ステップ）
+        const bool bDebugStep = m_bSimulationStepPaused && bWorldAdvance;
+        const uint32_t fixedRate = m_FixedStepScheduler->GetRate();
+        const int64_t frameNanoseconds = (bDebugStep && fixedRate > 0)
+            ? static_cast<int64_t>(1'000'000'000ull / fixedRate)
+            : rawDeltaNanoseconds;
+        const float frameSeconds = bDebugStep ? m_FixedStepScheduler->GetDeltaSeconds() : deltaTime;
+#else
+        const int64_t frameNanoseconds = rawDeltaNanoseconds;
+        const float frameSeconds = deltaTime;
+#endif
         auto& timeSystem = GEngine->GetTimeSystem();
-        if (timeSystem.BeginFrame(rawDeltaNanoseconds, deltaTime, bWorldAdvance) != TimeSystemResult::Success)
+        if (timeSystem.BeginFrame(frameNanoseconds, frameSeconds, bWorldAdvance) != TimeSystemResult::Success)
         {
             LOG_ERROR("時間倍率の計算に失敗したためシミュレーションを停止します");
             GEngine->RequestExit(1);
@@ -3097,7 +3383,14 @@ namespace NorvesLib::Core::Engine
         timing.Rate = m_FixedStepScheduler->GetRate();
         timing.InputNanoseconds = times.PhysicsDeltaNanoseconds;
         timing.StartRemainderScaledUnits = m_FixedStepScheduler->GetRemainderScaledUnits();
+#if NORVES_BUILD_DEVELOPMENT
+        // デバッグのポーズ中は、コマ送りを受けたフレームだけ GameMode も固定ステップ 1 つ分の秒で進める
+        // （シーンの物体を止める。ポーズの解除とフリーカメラは handler の OnUpdate で毎フレーム読む）
+        const bool bDebugHold = m_bSimulationStepPaused && !bDebugStep;
+        if (bBridgeAdvance && !bDebugHold)
+#else
         if (bBridgeAdvance)
+#endif
         {
             // Bridge が進む間は、ゲーム内ポーズ中も GameMode の状態機械を進める。
             RunFrameStage(EFrameStage::PreSimulation, times.Unscaled, handler);
@@ -3117,10 +3410,24 @@ namespace NorvesLib::Core::Engine
             GEngine->GetWorld().TickWhenPaused(elapsedSeconds);
             GEngine->GetStreamingSystem().Update();
         }
+#if NORVES_BUILD_DEVELOPMENT
+        const FixedStepAdvanceResult result = bDebugStep
+            ? AdvanceDebugFixedStep(&timing)
+            : AdvanceFixedSimulation(times.PhysicsDeltaNanoseconds, bWorldAdvance, &timing);
+        if (bDebugStep && m_PendingSimulationSteps > 0)
+        {
+            --m_PendingSimulationSteps;
+        }
+        // デバッグのポーズ中は最後に進めた固定ステップの状態をそのまま見せる（前後の歩の間へ補間しない）
+        const float interpolationAlpha = m_bSimulationStepPaused
+            ? 1.0f
+            : static_cast<float>(result.RemainderScaledUnits) / 1'000'000'000.0f;
+#else
         const FixedStepAdvanceResult result =
             AdvanceFixedSimulation(times.PhysicsDeltaNanoseconds, bWorldAdvance, &timing);
-        (void)GEngine->GetWorld().SetRenderInterpolationAlpha(static_cast<float>(result.RemainderScaledUnits) /
-                                                              1'000'000'000.0f);
+        const float interpolationAlpha = static_cast<float>(result.RemainderScaledUnits) / 1'000'000'000.0f;
+#endif
+        (void)GEngine->GetWorld().SetRenderInterpolationAlpha(interpolationAlpha);
         if (bWorldAdvance)
         {
             // ワールドが進むフレームだけ LateTick と後続の PostLateTick を実行する。
@@ -3214,6 +3521,39 @@ namespace NorvesLib::Core::Engine
             return result;
         }
 
+        RunFixedSteps(result.ExecutedSteps);
+        return result;
+    }
+
+#if NORVES_BUILD_DEVELOPMENT
+    FixedStepAdvanceResult ApplicationProcessor::AdvanceDebugFixedStep(FixedStepFrameTiming* timing)
+    {
+        // 止めた扱いで呼び、走っているか・持ち主のスレッドかだけを確かめる（この呼び出しは余りを変えない）
+        FixedStepAdvanceResult result = m_FixedStepScheduler->Advance(0, false);
+        if (result.Status == EFixedStepAdvanceStatus::Paused)
+        {
+            result = {EFixedStepAdvanceStatus::Advanced, 1, 0, m_FixedStepScheduler->GetRemainderScaledUnits()};
+        }
+        if (timing)
+        {
+            timing->Advance = result;
+            timing->bScheduled = true;
+        }
+        if (result.Status == EFixedStepAdvanceStatus::Advanced)
+        {
+            RunFixedSteps(1);
+        }
+        return result;
+    }
+#endif
+
+    void ApplicationProcessor::RunFixedSteps(uint64_t steps)
+    {
+        if (steps == 0)
+        {
+            return;
+        }
+
         const float FixedDeltaTime = m_FixedStepScheduler->GetDeltaSeconds();
         World& world = GEngine->GetWorld();
         // 同じフレームの複数の固定ステップは、更新への参加の番号を共有する
@@ -3243,7 +3583,7 @@ namespace NorvesLib::Core::Engine
         } fixedStageDelta(world.GetScheduler(), FixedDeltaTime);
         // 1 歩: World の段 FixedBegin → 段 FixedModulePre: モジュールの PreFixedTick → World の段 FixedTick →
         // 段 FixedModulePost: モジュールの FixedTick → World の段 FixedEnd
-        for (uint64_t step = 0; step < result.ExecutedSteps; ++step)
+        for (uint64_t step = 0; step < steps; ++step)
         {
             world.BeginFixedStep();
             RunFrameStage(EFrameStage::FixedModulePre, FixedDeltaTime, nullptr);
@@ -3251,8 +3591,6 @@ namespace NorvesLib::Core::Engine
             RunFrameStage(EFrameStage::FixedModulePost, FixedDeltaTime, nullptr);
             world.EndFixedStep();
         }
-
-        return result;
     }
 
     void ApplicationProcessor::EnsureFrameStages()
