@@ -14545,3 +14545,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 見た目の変更は無い。modifier の Apply が失敗し続ける間に modifier を足したり付け替えたりしても、`Animation` の警告が増えないこと。ビルドと差分の読みでしか確かめていない。
 - U1 公開の口のヘッダ 5 本と空の実装・CMake の登録: 着地(直し 0 回)
 - U2 ログの静的なリングと LogRingSink、AppLauncher への登録: 着地(直し 0 回)
+- U3 CrashBreadcrumbs の実装: 着地(直し 0 回)
