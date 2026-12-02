@@ -14573,3 +14573,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G18-GR102-CHECK(起動しての書き出しと、スキン・Mega を含まない場面での PT とラスタの距離の比べ)。
 - U12 manifest の投影を描画の主ビューポートで確定した値にする: 着地(直し 0 回)
 - U13 台本の起動引数の解釈を Game にそろえ、EXR のチャンネルと連番画像を厳密に照合する: 着地(直し 0 回)
+- Done(反復 2 の差し戻しの直し): manifest の投影を、`RenderingCoordinator::ResolvePrimarySceneViewport` で描画と同じ主ビューポートの画素の矩形(内部解像度)から縦横比と物理レンズの画角を確定したカメラの値で書く(色だけの撮影や描画の縮小で計画の寸法と内部解像度の比がずれても描画の値になる。AOV があればそのカメラの値で上書きするのは前のまま)。書き出しの台本は、`--renderer=` を最後の有効な値(path-tracing|raster)、`--path-tracing-debug-output=` を Game と同じ値の集合の最後に認識した値で読み、PT のときだけ期待に入れる。EXR は期待と実際のチャンネルの集合の一致を見て、足りない・余分なチャンネルを失敗にする。検査は出力先の連番の PNG・EXR(`<数字>.*.png|exr`)を全部列挙して期待と突き合わせる(起動前に消すのは既知の名前だけのまま)。
+- 確かめ: Game の Debug ビルド(`cmake --build build --config Debug --target Game -- /m:1`)は `MultiViewCapture.cpp` を再コンパイルして `Game.exe` までリンクし Exit code 0。台本の構文の検査は parse_errors=0・exit=0。試験は作らない・回さない決まり。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ(追加): `-GameArgs renderer=path-tracing,renderer=raster` のように同じ引数を重ねても台本が Game と同じ解釈で照合すること。荒野で描画の縮小を掛けたセッションの manifest の `aspectRatio` が内部解像度の比になること。起動しての実行は G18-GR102-CHECK。
