@@ -14758,3 +14758,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U9 MegaGeometryPass に、そのフレームの GBuffer の間接描画を ID のパイプラインで描き直す口を足す: 着地(直し 0 回)
 - U10 ObjectIdExportPass の表と描き直しをつなぐ（インスタンスの ObjectId・ObjectId 0・Mega の描き直し・登録簿）: 着地(直し 0 回)
 - U11 可視バッファの深度を写し、最終の深度と一致する画素だけ記録の ID を書く（と、タスクの verify）: 着地(直し 0 回)
+## G18-GR102-OBJECT-ID 評価の差し戻しへの対応(2026-12-02、run 20261202-121849 反復 4〜7、セッションの manifest 待ち)
+- Done: 印の出力を (r = 地形の印, g = 物の ID, b = 物の画素の印, a = デバイス深度) に入れ替え、AovExport の深度・ID の読み手と記述を合わせた(PFM は r だけなので `--capture-aov` だけの値は変わらない)。Entity の名前は、AOV を含む撮影の要求を RenderWorld が受けた時点で World の ObjectId → 名前を写し、撮った記録の `FrameCaptureAovCamera::ObjectNames` に表と同じ並びで載せる。`AppendAovObjectTableJson` は記録の名前から書き(保存のときに World を引かない)、CapturedAov を受ける形で公開した。
+- Done: まとめ描き(LOD の切り替えを含む)のインスタンスの ObjectId を、インスタンスデータと同じ並びでパケットから `ViewRenderContext::SnapshotInstanceObjectIds` まで運び、表はそれを引く(メッシュのハンドルの照合をやめた)。ObjectId 0 の描画には ID を割り当てない(画素は 0、表に出さない)。
+- Done: GBuffer の経路でも、不透明のスキンの描画(毛の殻は基の面だけ)を描画ごとの定数の ID で深度 EQUAL に描き直し、GBuffer へ直に描いた MegaGeometry の間接描画を同じ引数のまま ID のパイプラインで描き直す(`MegaGeometryPass::RecordObjectIdRedraw`)。
+- Done: 可視バッファの経路では、解決の直後・重ね描きの前の GBuffer の深度を `ObjectIdVisDepthSnapshotPass` が R32F の `Capture.ObjectIdVisDepth` へ写し(`--capture-aov` で解決を足す構成だけ。`CanResolve` が偽のフレームは写さない)、全画面の解決は写した深度を `gl_FragDepth` に書いて最終の深度と EQUAL の画素だけ記録の ID を書く。後から手前に深度を書いた物の画素は 0 のまま残り、表に載る物はメッシュ・スキン・MegaGeometry の描き直しが埋める。撮影しないときの描画は変えない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` EXIT=0(`ObjectIdExportPass.cpp`・`SceneView.cpp` を再コンパイルし、`Game.exe` までリンクした)。glslc(BOM を除いた写しで `-I .`)で `object_id_resolve.frag`・`object_id_depth_snapshot.frag`・`object_id.vert`・`object_id.frag`・`object_id_skinned.vert`・`object_id_constant.frag`・`megageometry_object_id.vert`・`object_id_mega.frag` が全部 EXIT=0。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。試験は作らない・回さない決まり。撮影・アプリの起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 前の記録に加えて、`--visibility-buffer=off` でスキンの人物と MegaGeometry の岩にも ID が入ること。既定の経路で、岩の手前に草・葉・インポスターが重なる画素が岩の ID でなく 0 になること。同じメッシュを LOD でまとめ描きした別々の Entity が別の ID になること。印の g が ID、a が深度になったこと。
+- 既知の限界: 表に載らない物(草・葉・インポスター)の画素は 0。頂点の式が `gbuffer.vert` と違うプログラムの材質の重ね描きは、EQUAL が合わずに 0 になることがある。
+- Next: セッションの `manifest.json` に物の表を出すのは、manifest を作る G18-GR102-CAPTURE-SESSION(todo。`object_id` は本項目が入るまで拒んでよいと決まっている)の後。本項目に `after: G18-GR102-CAPTURE-SESSION` を足した。再開したら統合ブランチを取り込み、セッションの `object_id` の pass を有効にして、manifest へ `AppendAovObjectTableJson` と同じ表を出す。
