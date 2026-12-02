@@ -73,14 +73,21 @@ namespace NorvesLib::Core::Platform
     void GetCrashLocalTime(CrashLocalTime& out) noexcept;
     uint32_t GetCrashCurrentThreadId() noexcept;
 
-    /** @brief 末尾に区切りを付けた %TEMP% を書き、文字数を返す。失敗時は 0 */
+    /**
+     * @brief 起動時に写した %TEMP% を末尾の区切り付きで書き、文字数を返す。失敗時は 0
+     * 一時ディレクトリの写しがなければ、現在の値を取得する。
+     */
     uint32_t GetCrashTempDirectory(wchar_t* out, uint32_t outChars) noexcept;
 
+    /** @brief ローダーロックを取らずにシステム情報を得る。OS の版は起動時の写しを使う */
     void GetCrashSystemInfo(CrashSystemInfo& out) noexcept;
     uint32_t GetCrashCommandLine(wchar_t* out, uint32_t outChars) noexcept;
     uint32_t GetCrashEnvironmentVariable(const wchar_t* name, wchar_t* out, uint32_t outChars) noexcept;
 
-    /** @brief 例外情報を写す。platformExceptionPointers が nullptr なら bValid を false にする */
+    /**
+     * @brief 例外情報を写し、ローダーロックを取らずに例外アドレスのモジュールを調べる
+     * platformExceptionPointers が nullptr なら bValid を false にする。
+     */
     void DescribeCrashException(const void* platformExceptionPointers, CrashExceptionDetail& out) noexcept;
 
     uint32_t WideToUtf8ForCrash(const wchar_t* src, uint32_t srcChars, char* out, uint32_t outBytes) noexcept;
@@ -88,7 +95,10 @@ namespace NorvesLib::Core::Platform
     /** @brief UTF-8 として妥当ならそのまま写し、妥当でなければ ACP の文字列として UTF-8 に変換する */
     uint32_t NarrowToUtf8ForCrash(const char* src, uint32_t srcBytes, char* out, uint32_t outBytes) noexcept;
 
-    /** @brief 固有のスタックを持つ専用スレッドとイベントを作る。複数回呼べる */
+    /**
+     * @brief 固有のスタックを持つ専用スレッドとイベントを作る。複数回呼べる
+     * 初回の呼び出しで OS の版、%TEMP%、モジュール名の照会に使う関数のポインタを写す。
+     */
     bool InitializeCrashDumpWriter() noexcept;
 
     void ShutdownCrashDumpWriter() noexcept;
@@ -96,7 +106,8 @@ namespace NorvesLib::Core::Platform
     /**
      * @brief 専用スレッドにダンプを書かせ、最大 timeoutMilliseconds ミリ秒待つ
      *
-     * 専用スレッドがなければ呼び出し元のスレッドで書く。comment は CommentStreamA に入れる。
+     * 専用スレッドが要求を受けられない場合は書かずに Failed を返す。
+     * 例外情報は静的領域に写してから専用スレッドに渡す。comment は CommentStreamA に入れる。
      */
     CrashDumpResult WriteCrashMiniDump(const wchar_t* path, const void* platformExceptionPointers,
                                       uint32_t crashedThreadId, const char* comment,

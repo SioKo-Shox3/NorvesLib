@@ -5,6 +5,7 @@
 
 #include <Windows.h>
 #include <DbgHelp.h>
+#include <winternl.h>
 
 namespace NorvesLib::Core::Platform
 {
@@ -139,10 +140,61 @@ namespace NorvesLib::Core::Platform
             return width;
         }
 
+        uint32_t ReadTempDirectory(wchar_t* out, uint32_t capacity) noexcept
+        {
+            uint32_t length = GetTempPathW(capacity, out);
+            if (!length || length >= capacity)
+            {
+                out[0] = L'\0';
+                return 0;
+            }
+
+            if (out[length - 1] != L'\\')
+            {
+                if (length + 1 >= capacity)
+                {
+                    out[0] = L'\0';
+                    return 0;
+                }
+                out[length++] = L'\\';
+            }
+            out[length] = L'\0';
+            return length;
+        }
+
+        using NtQueryVirtualMemoryFunction = NTSTATUS(NTAPI*)(HANDLE, PVOID, ULONG, PVOID, SIZE_T, PSIZE_T);
+        constexpr ULONG MemoryMappedFilenameInformation = 2;
+
+        struct CrashStartupInfo
+        {
+            uint32_t m_OsMajor;
+            uint32_t m_OsMinor;
+            uint32_t m_OsBuild;
+            NtQueryVirtualMemoryFunction m_QueryVirtualMemory;
+            wchar_t m_TempDirectory[CrashPathChars];
+            uint32_t m_TempDirectoryLength;
+        };
+
+        struct MappedFilenameBuffer
+        {
+            UNICODE_STRING m_Name;
+            wchar_t m_Storage[CrashPathChars];
+        };
+
+        constexpr LONG CrashInfoUninitialized = 0;
+        constexpr LONG CrashInfoInitializing = 1;
+        constexpr LONG CrashInfoReady = 2;
+        volatile LONG GCrashInfoState = CrashInfoUninitialized;
+        CrashStartupInfo GCrashStartupInfo{};
+        alignas(8) MappedFilenameBuffer GMappedFilename{};
+
         struct DumpRequest
         {
             wchar_t m_Path[CrashPathChars];
-            const void* m_ExceptionPointers;
+            EXCEPTION_RECORD m_ExceptionRecord;
+            alignas(16) CONTEXT m_Context;
+            EXCEPTION_POINTERS m_Pointers;
+            bool m_HasException;
             DWORD m_ThreadId;
             char m_Comment[DumpCommentBytes];
             DWORD m_CommentBytes;
@@ -200,7 +252,7 @@ namespace NorvesLib::Core::Platform
             }
         }
 
-        CrashDumpResult WriteDump(const DumpRequest& request) noexcept
+        CrashDumpResult WriteDump(DumpRequest& request) noexcept
         {
             const HANDLE file = CreateFileW(request.m_Path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                                             FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -211,14 +263,13 @@ namespace NorvesLib::Core::Platform
 
             MINIDUMP_EXCEPTION_INFORMATION exception{};
             exception.ThreadId = request.m_ThreadId;
-            exception.ExceptionPointers =
-                const_cast<EXCEPTION_POINTERS*>(static_cast<const EXCEPTION_POINTERS*>(request.m_ExceptionPointers));
+            exception.ExceptionPointers = request.m_HasException ? &request.m_Pointers : nullptr;
             exception.ClientPointers = FALSE;
 
             MINIDUMP_USER_STREAM stream{};
             stream.Type = CommentStreamA;
             stream.BufferSize = request.m_CommentBytes;
-            stream.Buffer = const_cast<char*>(request.m_Comment);
+            stream.Buffer = request.m_Comment;
             MINIDUMP_USER_STREAM_INFORMATION streams{1, &stream};
             constexpr auto dumpType = static_cast<MINIDUMP_TYPE>(
                 MiniDumpNormal | MiniDumpWithDataSegs | MiniDumpWithHandleData | MiniDumpWithThreadInfo |
@@ -386,43 +437,26 @@ namespace NorvesLib::Core::Platform
         }
 
         const uint32_t capacity = outChars < CrashPathChars ? outChars : CrashPathChars;
-        uint32_t length = GetTempPathW(capacity, out);
-        if (!length || length >= capacity)
+        if (ReadInterlocked(GCrashInfoState) == CrashInfoReady && GCrashStartupInfo.m_TempDirectoryLength)
         {
-            out[0] = L'\0';
-            return 0;
-        }
-
-        if (out[length - 1] != L'\\')
-        {
-            if (length + 1 >= capacity)
+            if (GCrashStartupInfo.m_TempDirectoryLength >= capacity)
             {
                 out[0] = L'\0';
                 return 0;
             }
-            out[length++] = L'\\';
+            return CopyTerminated(GCrashStartupInfo.m_TempDirectory, out, capacity);
         }
-        out[length] = L'\0';
-        return length;
+        return ReadTempDirectory(out, capacity);
     }
 
     void GetCrashSystemInfo(CrashSystemInfo& out) noexcept
     {
         out = {};
-        const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-        if (ntdll)
+        if (ReadInterlocked(GCrashInfoState) == CrashInfoReady)
         {
-            using RtlGetVersionFunction = LONG(WINAPI*)(OSVERSIONINFOW*);
-            const auto rtlGetVersion = reinterpret_cast<RtlGetVersionFunction>(
-                GetProcAddress(ntdll, "RtlGetVersion"));
-            OSVERSIONINFOW version{};
-            version.dwOSVersionInfoSize = sizeof(version);
-            if (rtlGetVersion && rtlGetVersion(&version) == 0)
-            {
-                out.OsMajor = version.dwMajorVersion;
-                out.OsMinor = version.dwMinorVersion;
-                out.OsBuild = version.dwBuildNumber;
-            }
+            out.OsMajor = GCrashStartupInfo.m_OsMajor;
+            out.OsMinor = GCrashStartupInfo.m_OsMinor;
+            out.OsBuild = GCrashStartupInfo.m_OsBuild;
         }
 
         MEMORYSTATUSEX memory{};
@@ -478,6 +512,8 @@ namespace NorvesLib::Core::Platform
         return length;
     }
 
+    // VirtualQuery と NtQueryVirtualMemory はローダーロックもヒープも使わない。
+    // 報告は入れ子にならないため、パスの取得には固定の静的領域を使う。
     void DescribeCrashException(const void* platformExceptionPointers, CrashExceptionDetail& out) noexcept
     {
         out = {};
@@ -492,27 +528,39 @@ namespace NorvesLib::Core::Platform
         out.Address = reinterpret_cast<uintptr_t>(record.ExceptionAddress);
         out.bValid = true;
 
-        HMODULE module = nullptr;
-        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                                static_cast<LPCWSTR>(record.ExceptionAddress), &module))
+        MEMORY_BASIC_INFORMATION mapping{};
+        if (!VirtualQuery(record.ExceptionAddress, &mapping, sizeof(mapping)) || mapping.Type != MEM_IMAGE)
         {
             return;
         }
-        out.ModuleBase = reinterpret_cast<uintptr_t>(module);
+        out.ModuleBase = reinterpret_cast<uintptr_t>(mapping.AllocationBase);
 
-        wchar_t path[CrashPathChars];
-        const DWORD length = GetModuleFileNameW(module, path, CrashPathChars);
-        if (!length || length >= CrashPathChars)
+        if (ReadInterlocked(GCrashInfoState) != CrashInfoReady || !GCrashStartupInfo.m_QueryVirtualMemory)
         {
             return;
         }
 
+        SIZE_T returned = 0;
+        if (GCrashStartupInfo.m_QueryVirtualMemory(GetCurrentProcess(), mapping.AllocationBase,
+                                                   MemoryMappedFilenameInformation, &GMappedFilename,
+                                                   sizeof(GMappedFilename), &returned) != 0)
+        {
+            return;
+        }
+
+        const UNICODE_STRING& path = GMappedFilename.m_Name;
+        const uint32_t length = path.Length / sizeof(wchar_t);
         uint32_t nameStart = length;
-        while (nameStart && !IsPathSeparator(path[nameStart - 1]))
+        while (nameStart && path.Buffer[nameStart - 1] != L'\\')
         {
             --nameStart;
         }
-        CopyTerminated(path + nameStart, out.ModuleName, CrashModuleNameChars);
+        uint32_t copied = 0;
+        while (nameStart < length && copied + 1 < CrashModuleNameChars)
+        {
+            out.ModuleName[copied++] = path.Buffer[nameStart++];
+        }
+        out.ModuleName[copied] = L'\0';
     }
 
     uint32_t WideToUtf8ForCrash(const wchar_t* src, uint32_t srcChars, char* out, uint32_t outBytes) noexcept
@@ -602,6 +650,36 @@ namespace NorvesLib::Core::Platform
 
     bool InitializeCrashDumpWriter() noexcept
     {
+        const LONG crashInfoState = InterlockedCompareExchange(&GCrashInfoState, CrashInfoInitializing,
+                                                                CrashInfoUninitialized);
+        if (crashInfoState == CrashInfoInitializing)
+        {
+            return false;
+        }
+        if (crashInfoState == CrashInfoUninitialized)
+        {
+            const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+            if (ntdll)
+            {
+                GCrashStartupInfo.m_QueryVirtualMemory = reinterpret_cast<NtQueryVirtualMemoryFunction>(
+                    GetProcAddress(ntdll, "NtQueryVirtualMemory"));
+                using RtlGetVersionFunction = LONG(WINAPI*)(OSVERSIONINFOW*);
+                const auto rtlGetVersion = reinterpret_cast<RtlGetVersionFunction>(
+                    GetProcAddress(ntdll, "RtlGetVersion"));
+                OSVERSIONINFOW version{};
+                version.dwOSVersionInfoSize = sizeof(version);
+                if (rtlGetVersion && rtlGetVersion(&version) == 0)
+                {
+                    GCrashStartupInfo.m_OsMajor = version.dwMajorVersion;
+                    GCrashStartupInfo.m_OsMinor = version.dwMinorVersion;
+                    GCrashStartupInfo.m_OsBuild = version.dwBuildNumber;
+                }
+            }
+            GCrashStartupInfo.m_TempDirectoryLength = ReadTempDirectory(GCrashStartupInfo.m_TempDirectory,
+                                                                        CrashPathChars);
+            InterlockedExchange(&GCrashInfoState, CrashInfoReady);
+        }
+
         const LONG previousState = InterlockedCompareExchange(&GWriterState, WriterStarting, WriterAbsent);
         if (previousState != WriterAbsent)
         {
@@ -651,65 +729,72 @@ namespace NorvesLib::Core::Platform
                                       uint32_t crashedThreadId, const char* comment,
                                       uint32_t timeoutMilliseconds) noexcept
     {
-        if (!path || !*path || InterlockedCompareExchange(&GDumpUse, DumpInUse, DumpIdle) != DumpIdle)
+        if (!path || !*path || ReadInterlocked(GWriterState) != WriterReady ||
+            InterlockedCompareExchange(&GDumpUse, DumpInUse, DumpIdle) != DumpIdle)
         {
             return CrashDumpResult::Failed;
         }
-
-        const uint32_t length = CopyTerminated(path, GDumpRequest.m_Path, CrashPathChars);
-        if (path[length])
+        if (!AcquireWriterReference())
         {
             InterlockedExchange(&GDumpUse, DumpIdle);
             return CrashDumpResult::Failed;
         }
 
         const DWORD callingThreadId = GetCurrentThreadId();
-        GDumpRequest.m_ExceptionPointers = platformExceptionPointers;
+        if (ReadInterlocked(GWriterState) != WriterReady || callingThreadId == GDumpThreadId)
+        {
+            ReleaseWriterReference();
+            InterlockedExchange(&GDumpUse, DumpIdle);
+            return CrashDumpResult::Failed;
+        }
+
+        const uint32_t length = CopyTerminated(path, GDumpRequest.m_Path, CrashPathChars);
+        if (path[length])
+        {
+            ReleaseWriterReference();
+            InterlockedExchange(&GDumpUse, DumpIdle);
+            return CrashDumpResult::Failed;
+        }
+
+        const auto* pointers = static_cast<const EXCEPTION_POINTERS*>(platformExceptionPointers);
+        GDumpRequest.m_HasException = pointers && pointers->ExceptionRecord && pointers->ContextRecord;
+        if (GDumpRequest.m_HasException)
+        {
+            GDumpRequest.m_ExceptionRecord = *pointers->ExceptionRecord;
+            GDumpRequest.m_ExceptionRecord.ExceptionRecord = nullptr;
+            CopyMemory(&GDumpRequest.m_Context, pointers->ContextRecord, sizeof(CONTEXT));
+            // 写しには CONTEXT に続く XSTATE 領域がないため、XSTATE ビットだけを外す。
+#if defined(CONTEXT_XSTATE) && defined(CONTEXT_AMD64)
+            GDumpRequest.m_Context.ContextFlags &= ~(CONTEXT_XSTATE & ~CONTEXT_AMD64);
+#elif defined(CONTEXT_XSTATE) && defined(CONTEXT_i386)
+            GDumpRequest.m_Context.ContextFlags &= ~(CONTEXT_XSTATE & ~CONTEXT_i386);
+#endif
+            GDumpRequest.m_Pointers = {&GDumpRequest.m_ExceptionRecord, &GDumpRequest.m_Context};
+        }
         GDumpRequest.m_ThreadId = crashedThreadId ? crashedThreadId : callingThreadId;
         GDumpRequest.m_CommentBytes = CopyTerminated(comment, GDumpRequest.m_Comment, DumpCommentBytes) + 1;
         GDumpRequest.m_Result = CrashDumpResult::Failed;
 
         CrashDumpResult result = CrashDumpResult::Failed;
-        const LONG state = ReadInterlocked(GWriterState);
-        if (state == WriterReady)
+        if (ResetEvent(GDumpFinished) && ReadInterlocked(GStopWriter) == 0 && SetEvent(GDumpRequested))
         {
-            if (AcquireWriterReference())
+            const DWORD timeout = timeoutMilliseconds == INFINITE ? INFINITE - 1 : timeoutMilliseconds;
+            const DWORD waitResult = WaitForSingleObject(GDumpFinished, timeout);
+            if (waitResult == WAIT_OBJECT_0)
             {
-                LONG use = DumpIdle;
-                if (callingThreadId == GDumpThreadId)
-                {
-                    result = WriteDump(GDumpRequest);
-                }
-                else if (ResetEvent(GDumpFinished) && ReadInterlocked(GStopWriter) == 0 &&
-                         SetEvent(GDumpRequested))
-                {
-                    const DWORD timeout = timeoutMilliseconds == INFINITE ? INFINITE - 1 : timeoutMilliseconds;
-                    const DWORD waitResult = WaitForSingleObject(GDumpFinished, timeout);
-                    if (waitResult == WAIT_OBJECT_0)
-                    {
-                        result = GDumpRequest.m_Result;
-                    }
-                    else
-                    {
-                        result = waitResult == WAIT_TIMEOUT ? CrashDumpResult::TimedOut : CrashDumpResult::Failed;
-                        // 終了を確認できなければ、専用スレッドが参照する要求を使い回さない。
-                        use = DumpAbandoned;
-                    }
-                }
-                if (use == DumpAbandoned)
-                {
-                    InterlockedExchange(&GDumpUse, DumpAbandoned);
-                    ReleaseWriterReference();
-                    return result;
-                }
+                result = GDumpRequest.m_Result;
+            }
+            else
+            {
+                result = waitResult == WAIT_TIMEOUT ? CrashDumpResult::TimedOut : CrashDumpResult::Failed;
+                // 終了を確認できなければ、専用スレッドが参照する要求を使い回さない。
+                InterlockedExchange(&GDumpUse, DumpAbandoned);
                 ReleaseWriterReference();
+                return result;
             }
         }
-        else if (state != WriterStopping)
-        {
-            result = WriteDump(GDumpRequest);
-        }
 
+        ReleaseWriterReference();
         InterlockedExchange(&GDumpUse, DumpIdle);
         return result;
     }
