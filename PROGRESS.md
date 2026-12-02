@@ -14370,3 +14370,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: `EnvironmentSystem::SetPresetRoot` と `LoadEnvironmentPreset`・`LoadSunPath`・`LoadNightLight`・`LoadWeatherSchedule` の根は「資産のルート」になった(空なら前と同じく作業ディレクトリの `Assets/...`)。根を渡すのは Game だけ。
 - Notes: `NorvesLibBridgeAdapter.cpp` の変更は `NORVES_BRIDGE_ENABLED` の中にあり、Bridge の SDK を指定しない今の構成ではコンパイルされない。
 - Notes: このタスクは危険地帯(資産の読み込み)。Codex(Astra)側の評価が未実施なら、枠の回復後に回す。
+
+## G19-GR110-RUNTIME-PATHS 2 周目の差し戻しの直し(2026-12-02、run 20261202-080237)
+- Done: `--texture-asset-manifest` を渡したときは、`<exeDir>/Assets` のディレクトリと指定したマニフェストがあれば実行ファイルの隣を cook のルートに選ぶ(`<exeDir>/Assets/manifest.json` が無くても配布の構成で起動する)。cook のルートから既定のマニフェストのパスを作るときにドライブの根の区切りを重ねない。
+- Done: 環境データの置き場を値の型 `Environment::EnvironmentDataLocation` にした。根の文字列を渡す `LoadEnvironmentPreset(repoRoot, "clear", …)`・`LoadSunPath`・`LoadNightLight`・`LoadWeatherSchedule`・`LoadWeatherPresets` は前と同じく `<根>/Assets/Data/Environment/…` を読み、Game は `EnvironmentDataLocation::FromRuntimePaths` で選んだ資産のルートの下(`ResolveContentPath`)から読む。
+- Done: 同期のテクスチャ読み込み(絶対パスと cook 済みのフォールバック)は `Platform::OpenFileUtf8` と `stbi_load_from_file` で開き、非 ASCII の資産のルートでも読める。レベル編集の保存先とマスクの置き場の既定は、入力欄(512 バイト)に収まらなければ空にしてエラーを出し、空のまま保存しようとしたら断る(途中で切れたパスへ保存しない)。MegaStress のメッシュの一覧は `FileStream` で開いて大きさを先に確かめ、1 MiB を超えるファイルを確保しない。名前空間を閉じるコメントと HDR の環境マップの読み込みのログを日本語にした。
+- Done: 途中の保存で全体が書き換わった `Game/GameApplicationHandler.cpp` と `Library/Core/CMakeLists.txt` の行末を元の CRLF と LF の混在に戻した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は EXIT=0(エラー 0 件、変えたファイルの警告 0 件)。`cmake -S . -B build/Distribution/cmake -DNORVES_DISTRIBUTION_BUILD=ON` は EXIT=0(`NORVES_DISTRIBUTION_BUILD:BOOL=ON`)、`cmake --build build/Distribution/cmake --config Release --target Game -- /m:1` は EXIT=0(エラー 0 件)。配布の構成の `Game.exe` にソースツリーの `Assets`・`CookedAssets` のパスの文字列は 0 件。verify の ctest の行は試験を回さない決まりにより回していない。
+- 人が見るときの見どころ: 開発の構成で `--environment=<名前>` の気象のプリセットと、昼夜の太陽の道筋・夜の光・天候の予定表が前と同じに読まれること。レベル編集の画面の保存先とマスクの置き場の既定が資産のルートの `Levels/Sample/…` を指すこと。MegaStress の起動とメッシュの一覧の読み込みが前と同じこと。
+- Next: G19-GR110-COOKED-ONLY(配布の構成で cooked だけを読む)、G19-GR110-DIST-PACKAGE(配布物の組み立て)。
+- Notes: 上の 1 周目の Notes の「`LoadEnvironmentPreset` などの根は資産のルートになった」は改めた。根の文字列は前と同じリポジトリの根の意味で、選んだ資産のルートから読むときは `EnvironmentDataLocation::FromRuntimePaths` を渡す。`EnvironmentDataLocation.h` を `Library/Core/Public/Environment/` に足した(paths の外。差し戻し 2 への対応)。
+- Notes: このタスクは危険地帯(資産の読み込み)。Codex(Astra)側の評価が未実施なら、枠の回復後に回す。
