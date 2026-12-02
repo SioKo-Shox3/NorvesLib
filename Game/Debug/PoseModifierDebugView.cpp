@@ -1,6 +1,8 @@
 ﻿#if defined(NORVES_ENABLE_IMGUI)
 #include "PoseModifierDebugView.h"
 #include "Core/Public/Animation/SkeletonResource.h"
+#include "Core/Public/Debug/DebugVisFlags.h"
+#include "Core/Public/Rendering/DebugDrawQueue.h"
 #include "Core/Public/Component/SkinnedMeshComponent.h"
 #include "Core/Public/Engine/NorvesEngine.h"
 #include "Core/Public/Math/MatrixUtils.h"
@@ -275,6 +277,8 @@ namespace Game::Debug
         m_Ground.Source = ground;
         m_Json = json;
         m_bEnabled = bEnabled;
+        // 付けたときは IK の可視化を有効にする（以前の「デバッグ描画」の既定と同じ。窓の切り替えと同じ印）
+        GEngine.GetDebugDraw().GetVisFlags().SetEnabled(NorvesLib::Debug::VisFlag::IK, true);
         if (JsonDocument::TryParse(json, m_Document))
         {
             BuildRows();
@@ -305,7 +309,6 @@ namespace Game::Debug
         m_Rows.clear();
         m_Report = {};
         m_bEnabled = false;
-        m_bDraw = true;
     }
     void PoseModifierDebugView::BuildRows()
     {
@@ -473,7 +476,13 @@ namespace Game::Debug
                 }
             }
             ImGui::TextUnformatted(m_bEnabled ? "現在: A（補正あり）" : "現在: B（補正なし）");
-            ImGui::Checkbox("デバッグ描画", &m_bDraw);
+            // IK の可視化（Debug::VisFlag::IK）。「デバッグ表示」の窓の切り替えと同じ印を読み書きする
+            NorvesLib::Debug::VisFlagSet& visFlags = GEngine.GetDebugDraw().GetVisFlags();
+            bool bDraw = visFlags.IsEnabled(NorvesLib::Debug::VisFlag::IK);
+            if (ImGui::Checkbox("デバッグ描画", &bDraw))
+            {
+                visFlags.SetEnabled(NorvesLib::Debug::VisFlag::IK, bDraw);
+            }
             ImGui::TextUnformatted("地面: 緑=当たり / 赤=外れ・取得不可 / 橙=急斜面");
             ImGui::TextUnformatted("固定点: 水色 / ポールの設定方向・膝: 黄 / 視線: 紫 / ばね先端: 青");
             ImGui::TextUnformatted("ポールは設定方向の参考表示です。実際の解と異なる場合があります。");
@@ -556,9 +565,9 @@ namespace Game::Debug
         auto* animator = FindAnimator();
         auto* entity = animator ? m_World->FindEntityByObjectId(m_EntityId) : nullptr;
         auto* mesh = entity ? entity->GetComponent<Component::SkinnedMeshComponent>() : nullptr;
-        if (m_bDraw && mesh && !mesh->IsPendingDestroy())
+        auto& draw = GEngine.GetDebugDraw();
+        if (draw.IsVisEnabled(NorvesLib::Debug::VisFlag::IK) && mesh && !mesh->IsPendingDestroy())
         {
-            auto& draw = GEngine.GetDebugDraw();
             const M::Vector4 green(0, 1, 0, 1), red(1, .1f, .1f, 1), orange(1, .5f, 0, 1);
             const M::Vector4 cyan(0, 1, 1, 1), yellow(1, 1, 0, 1), purple(1, 0, 1, 1), blue(.2f, .5f, 1, 1);
             // 他の view の線を残し、この view の追加は最大 8192 頂点に収める。

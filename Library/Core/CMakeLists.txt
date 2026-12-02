@@ -222,7 +222,10 @@ set(PRIVATE_SOURCES
     Private/Text/FontAtlasTextMetrics.cpp
     Private/Logging/Logger.cpp
     Private/Logging/LogTypes.cpp
+    Private/Debug/DebugLabelQueue.cpp
     Private/Debug/DebugOutput.cpp
+    Private/Debug/DebugVisDraw.cpp
+    Private/Debug/DebugVisFlags.cpp
     Private/Debug/EngineChecks.cpp
     Private/Debug/Stats.cpp
     Private/Ecs/EcsCommandBuffer.cpp
@@ -698,7 +701,10 @@ set(PUBLIC_HEADERS
     Public/Logging/Logger.h
     Public/Logging/LogMacros.h
     Public/Debug/DebugConfig.h
+    Public/Debug/DebugLabelQueue.h
     Public/Debug/DebugOutput.h
+    Public/Debug/DebugVisDraw.h
+    Public/Debug/DebugVisFlags.h
     Public/Debug/EngineChecks.h
     Public/Debug/Stats.h
     Public/Ecs/EcsCommandBuffer.h
