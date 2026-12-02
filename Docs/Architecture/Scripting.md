@@ -13,13 +13,13 @@ Application 初期化は transaction であり、false と C++ exception は同�
 `Shutdown()` に集約する。Shutdown は到達済み phase を逆順に一度だけ解放する。ScriptRuntime cleanup が
 失敗した場合は依存を破棄せず fail-fast する。
 
-frame safe point は `OnUpdate` の後に Begin maintenance、SceneQuery 再構築の後に End maintenance を置く。
+frame safe point は `OnUpdate` の後に Begin maintenance、SceneQuery 更新の後に End maintenance を置く。
 pause 中も maintenance は実行する。End maintenance は AngelScript の `asGC_ONE_STEP` を一回実行し、
 成功 return ごとに `GcStepCount` を増やす。C++ exception と AngelScript callback exception は process
 境界を越えない。
 
-Memory lifecycle は本 phase の対象外である。global allocation と static/process lifetime の設計は別 phase
-で扱う。hot reload candidate transaction と generation swap は Phase 4 の対象である。
+`AngelScriptEngineOwner` はエンジン作成前に AngelScript の大域アロケータを設定し、エンジンの解放後に戻す。
+再読込では `BeginFrameMaintenance` で候補の束縛を用意し、候補がそろってから束縛とその世代を差し替える。
 
 ## コンパイルの診断
 
@@ -66,9 +66,9 @@ World の段 `FixedTick` に GameThreadOnly の系 `Script.FixedTick` を登録�
 スクリプトが FixedTick で決めた速度は同じ歩の積分に入る。モジュールの導入を ScriptRuntime の初期化より前へ動かすと
 この順が入れ替わる。
 
-固定ステップの中の入力は `InputMapper::ConsumeFixedPress`・`ConsumeFixedButtonEvent` で取る。フレームごとの
-押下の読み方を FixedTick で使うと、1 フレームに 0 歩や複数歩が入ったときに押下を取りこぼしたり重ねて数えたりする。
-スクリプトへの入力の公開は別の変更で行う。
+固定ステップ中の `Input::Pressed` は `InputMapper::ConsumeFixedPress` で蓄積した押下を取り出す。
+フレームごとの押下の読み方を FixedTick で使うと、1 フレームに 0 歩や複数歩が入ったときに押下を
+取りこぼしたり重ねて数えたりする。
 
 ## 実行の上限
 
@@ -105,6 +105,220 @@ SCRIPT_EXCEPTION path=<スクリプトのパス> class=<クラス名> function=<
 呼び出し段数かスタック容量の上限を変えると、束縛ごとに使い回すコンテキストを次の呼び出しで作り直す。
 実行中の呼び出しはそのまま終え、コンテキストが実行中でなくなってから作り直す。
 
-メッセージのコールバック、コンテキストのコールバック、両方のスタック上限、固定ステップの系は初期化に必須である。
+メッセージのコールバック、コンテキストのコールバック、両方のスタック上限、組み込みの束縛、
+固定ステップの系は初期化に必須である。
 いずれかを設定または登録できなければエンジンを閉じ、初期化は `LoadFailed` を返す。エンジンを閉じられない
 場合は `ExecutionFailed` を返し、後始末を保留する。
+
+## 束縛の登録と公開 API
+
+### 登録の口とモジュールのフック
+
+型・関数・名前空間などの登録には、GameThread 専用の `IScriptBindingRegistry` を使う。実装の
+`AngelScriptBindingRegistry` は AngelScript のエンジンを借り、登録に失敗すると宣言の文字列と
+出どころを `Scripting` のログに出して `false` を返す。累計の失敗件数は `GetFailureCount` で読める。
+`GetEngine` で取得したエンジンに直接登録した場合、その呼び出しは登録の口の集計外になる。
+
+`ScriptRuntime::Impl::RegisterTypes` は `Library/Core/Private/Scripting/Bindings/` の
+`ScriptBindingsCore.cpp` → `ScriptBindingsMath.cpp` → `ScriptBindingsEntity.cpp` →
+`ScriptBindingsInput.cpp` → `ScriptBindingsQuery.cpp` の順に登録関数を呼ぶ。
+Core は add-on・気象・時間・ログ・乱数、Math は数学型と関数、Entity は `EntityRef` と `World`、
+Input は入力、Query は物理クエリを登録する。後の登録が、それまでに登録した `string`、`array<T>`、
+`Vector2`、`Vector3`、`Quaternion`、`EntityRef` などを使う。組み込みの束縛の登録に失敗すると
+ScriptRuntime の初期化を中断する。
+
+`IModule::RegisterScriptBindings(IScriptBindingRegistry&)` は、既定では何もしない。
+ScriptRuntime の初期化は `InstallAll` より先に済む。`InstallAll` の成功後、
+`ApplicationProcessor` が全モジュールを登録順にたどり、各モジュールに対して
+`ScriptRuntime::RegisterModuleBindings` を呼ぶ。失敗はログに出し、残りの登録と起動を続ける。
+Core は `IModule` のフックを呼び、Modules へのリンク依存を持たない。
+
+### サービスの借用
+
+`ScriptRuntimeServices` は気象の `EnvironmentSystem`、乱数の `RandomStreamRegistry`、
+`InputSystem`、`InputMapper`、`SceneQuery`、`TimeSystem` を Application のエンジンから借りる。
+`ScriptBindingContext` が借用先を保持する。実行中のサービスを使う大域関数は
+`ScriptBindingContext::FromActiveContext()` で AngelScript のエンジンのユーザーデータから文脈を引く。
+`EntityRef` や `EnvironmentRef` のメソッドは値に入っている文脈を使う。借用先が `nullptr` のときは
+そのサービスを使えず、束縛の関数は失敗または既定値を返す。
+
+### AngelScript の add-on
+
+AngelScript 2.38.0 の公式 zip から `scriptstdstring`・`scriptarray`・`scriptdictionary`・
+`scriptmath`・`scripthelper` と、`scripthelper` が参照する `autowrapper/aswrappedcall.h` を
+無改変で収録している。配布元と収録ファイルは [AngelScript の来歴](../ThirdParty/AngelScript.md) と
+[`UPSTREAM.json`](../../Library/ThirdParty/angelscript/UPSTREAM.json) に記録している。
+
+Core の登録後は大域の `string`・`array<T>`・`dictionary` と `float sqrt(float)` などの数学関数を
+使える。`std::string` は add-on の `string` を受け渡す束縛の境界に限る。受け取った文字列をエンジンで
+使うときはすぐ `Container::String` または `Container::StringView` に渡す。
+
+### 数学の値型と `Math`
+
+`Vector2`・`Vector3`・`Quaternion`・`Transform` は大域にある値型で、エンジンの数学型との
+受け渡しでは値を写す。表の `void f(...)` は AngelScript に登録するコンストラクタの宣言で、
+スクリプトからは型名で構築する。
+
+| 型 | 公開するもの | 宣言 |
+| --- | --- | --- |
+| `Vector2` | プロパティ | `float x`<br>`float y` |
+| `Vector2` | コンストラクタ | `void f()`<br>`void f(float, float)` |
+| `Vector2` | メソッド | `Vector2 opAdd(const Vector2 &in) const`<br>`Vector2 opSub(const Vector2 &in) const`<br>`Vector2 opMul(float) const`<br>`Vector2 opMul_r(float) const`<br>`Vector2 opDiv(float) const`<br>`Vector2 opNeg() const`<br>`Vector2 &opAddAssign(const Vector2 &in)`<br>`Vector2 &opSubAssign(const Vector2 &in)`<br>`Vector2 &opMulAssign(float)`<br>`Vector2 &opDivAssign(float)`<br>`bool opEquals(const Vector2 &in) const`<br>`float Length() const`<br>`Vector2 Normalized() const` |
+| `Vector3` | プロパティ | `float x`<br>`float y`<br>`float z` |
+| `Vector3` | コンストラクタ | `void f()`<br>`void f(float, float, float)` |
+| `Vector3` | メソッド | `Vector3 opAdd(const Vector3 &in) const`<br>`Vector3 opSub(const Vector3 &in) const`<br>`Vector3 opMul(float) const`<br>`Vector3 opMul_r(float) const`<br>`Vector3 opDiv(float) const`<br>`Vector3 opNeg() const`<br>`Vector3 &opAddAssign(const Vector3 &in)`<br>`Vector3 &opSubAssign(const Vector3 &in)`<br>`Vector3 &opMulAssign(float)`<br>`Vector3 &opDivAssign(float)`<br>`bool opEquals(const Vector3 &in) const`<br>`float Length() const`<br>`float LengthSquared() const`<br>`Vector3 Normalized() const` |
+| `Quaternion` | プロパティ | `float x`<br>`float y`<br>`float z`<br>`float w` |
+| `Quaternion` | コンストラクタ | `void f()`<br>`void f(float, float, float, float)` |
+| `Quaternion` | メソッド | `Quaternion opMul(const Quaternion &in) const`<br>`Vector3 opMul(const Vector3 &in) const`<br>`bool opEquals(const Quaternion &in) const`<br>`Quaternion Normalized() const`<br>`Quaternion Inverse() const`<br>`Quaternion Conjugate() const`<br>`Vector3 ToEuler() const` |
+| `Transform` | プロパティ | `Vector3 position`<br>`Quaternion rotation`<br>`Vector3 scale` |
+| `Transform` | コンストラクタ | `void f()`<br>`void f(const Vector3 &in, const Quaternion &in, const Vector3 &in)` |
+| `Transform` | メソッド | `Transform opMul(const Transform &in) const`<br>`Vector3 TransformPoint(const Vector3 &in) const`<br>`Vector3 TransformDirection(const Vector3 &in) const`<br>`Vector3 TransformVector(const Vector3 &in) const`<br>`Transform Inverse() const` |
+
+`Math` 名前空間の関数は次のとおり。
+
+| 宣言 |
+| --- |
+| `float Dot(const Vector3 &in, const Vector3 &in)` |
+| `Vector3 Cross(const Vector3 &in, const Vector3 &in)` |
+| `float Distance(const Vector3 &in, const Vector3 &in)` |
+| `Vector3 Lerp(const Vector3 &in, const Vector3 &in, float)` |
+| `Quaternion Slerp(const Quaternion &in, const Quaternion &in, float)` |
+| `Quaternion Lerp(const Quaternion &in, const Quaternion &in, float)` |
+| `Quaternion LookRotation(const Vector3 &in)` |
+| `Quaternion LookRotation(const Vector3 &in, const Vector3 &in)` |
+| `Quaternion FromAxisAngle(const Vector3 &in, float)` |
+| `Quaternion FromEuler(const Vector3 &in)` |
+| `Quaternion FromToRotation(const Vector3 &in, const Vector3 &in)` |
+| `float Dot(const Quaternion &in, const Quaternion &in)` |
+| `float Angle(const Quaternion &in, const Quaternion &in)` |
+| `Quaternion RotateTowards(const Quaternion &in, const Quaternion &in, float)` |
+
+### `EntityRef` の寿命とメソッド
+
+`EntityRef` は文脈・ハンドル番号・世代を持つ値型である。`ScriptBindingContext` はハンドル番号ごとに
+`Entity*` と世代を保持する。Entity 自身か祖先に破棄予約が立つとすぐに無効になる。World から取り除かれる
+ときは `World::NotifyEntitySubtreeRemoved` の通知で表の世代を進め、取り除いた Entity の参照を無効にする。
+参照の単位は Entity なので、ScriptComponent だけが破棄された場合は同じ Entity を参照し続けられる。
+
+| 型 | メソッドの宣言 |
+| --- | --- |
+| `EntityRef` | `EnvironmentRef GetEnvironment() const` |
+| `EntityRef` | `bool IsValid() const` |
+| `EntityRef` | `Vector3 GetPosition() const` |
+| `EntityRef` | `bool SetPosition(const Vector3 &in)` |
+| `EntityRef` | `bool SetAnimFloatByIndex(uint, float)` |
+| `EntityRef` | `bool SetAnimIntByIndex(uint, int)` |
+| `EntityRef` | `bool SetAnimBoolByIndex(uint, bool)` |
+| `EntityRef` | `bool SetAnimTriggerByIndex(uint)` |
+| `EntityRef` | `bool SetHoldProfileByIndex(uint)` |
+| `EntityRef` | `bool DetachHeldItem()` |
+| `EntityRef` | `Quaternion GetRotation() const` |
+| `EntityRef` | `bool SetRotation(const Quaternion &in)` |
+| `EntityRef` | `string GetName() const` |
+| `EnvironmentRef` | `bool SetRain(float, float)` |
+| `EnvironmentRef` | `bool SetWind(float, float, float, float)` |
+| `EnvironmentRef` | `bool SetCloudCover(float, float)` |
+| `EnvironmentRef` | `bool SetFogDensity(float, float)` |
+| `EnvironmentRef` | `float GetRain() const` |
+| `EnvironmentRef` | `float GetWetness() const` |
+| `EnvironmentRef` | `float GetCloudCover() const` |
+
+### 名前空間ごとの宣言
+
+#### `Time`
+
+`Time::dt` は通常のフレームの長さで、`FixedTickComponent` の実行中は固定ステップの長さになる。
+`Time::fixedDt` は直近の固定ステップの長さで、最初の固定ステップまでは 0。
+`Time::now` は `BeginFrameMaintenance` に渡された dt の累計で、負の値や非有限値は 0 として扱う。
+`Time::timeScale` は `TimeSystem` の `World / Unscaled` で、借用先がない場合や `Unscaled` が
+正でない場合は 1 を返す。
+
+| 宣言 |
+| --- |
+| `float get_dt() property` |
+| `float get_fixedDt() property` |
+| `double get_now() property` |
+| `float get_timeScale() property` |
+
+#### `Log`
+
+カテゴリ `Script` にログを出す。呼び出し元の節と行を取得できる場合は本文の前に
+`<section>:<line>:` を付ける。Release ではログ出力が無効で無音になる。
+
+| 宣言 |
+| --- |
+| `void Info(const string &in)` |
+| `void Warning(const string &in)` |
+| `void Error(const string &in)` |
+
+#### `Random`
+
+`RandomStreamRegistry` から `Random::Stream` で選んだ乱数の流れを使う。
+`Random::Stream` の列挙値は `Gameplay`・`AI`・`Cosmetic`。
+
+| 宣言 |
+| --- |
+| `uint NextUInt(Stream)` |
+| `float NextFloat(Stream)` |
+| `float Range(Stream, float min, float max)` |
+| `uint Below(Stream, uint bound)` |
+
+#### `Input`
+
+アクションと軸は登録した名前で `InputMapper` から読む。固定ステップ中の `Pressed` は
+`ConsumeFixedPress` で蓄積した押下を消費する。生のキーはキー名の表の綴り (`Space` など) を使う。
+[キー名の表](../../Library/Core/Public/Input/InputBindingNames.h)
+
+| 宣言 |
+| --- |
+| `bool IsActive(const string &in action)` |
+| `bool Pressed(const string &in action)` |
+| `bool Held(const string &in action)` |
+| `bool Released(const string &in action)` |
+| `Vector2 Axis(const string &in action)` |
+| `bool IsKeyDown(const string &in key)` |
+| `bool IsKeyPressed(const string &in key)` |
+| `bool IsKeyReleased(const string &in key)` |
+
+#### `Query`
+
+`QueryHit`・`QueryFilter`・`QueryTrigger` は大域にある。`QueryHit.normal` は当たった面の外向き
+(対象から問い合わせ側への押し出し向き)である。`Raycast`・`SweepSphere`・`SweepCapsule` は
+最も近い当たり 1 件を `hit` に入れ、当たりがなければ `false` を返す。
+
+| 型 | 公開するもの | 宣言・列挙値 |
+| --- | --- | --- |
+| `QueryHit` | コンストラクタ | `void f()` |
+| `QueryHit` | プロパティ | `EntityRef entity`<br>`bool hasEntity`<br>`Vector3 point`<br>`Vector3 normal`<br>`float distance`<br>`float depth`<br>`bool startPenetrating`<br>`uint8 surfaceId` |
+| `QueryFilter` | コンストラクタ | `void f()` |
+| `QueryFilter` | プロパティ | `uint layerMask`<br>`QueryTrigger trigger`<br>`EntityRef ignoreEntity`<br>`bool staticOnly`<br>`bool excludeHeightFields` |
+| `QueryTrigger` | 列挙値 | `Include`・`Exclude`・`Only` |
+
+| 宣言 |
+| --- |
+| `bool Raycast(const Vector3 &in origin, const Vector3 &in direction, float maxDistance, QueryHit &out hit, const QueryFilter &in filter = QueryFilter())` |
+| `array<QueryHit>@ RaycastAll(const Vector3 &in origin, const Vector3 &in direction, float maxDistance, const QueryFilter &in filter = QueryFilter())` |
+| `array<QueryHit>@ OverlapSphere(const Vector3 &in center, float radius, const QueryFilter &in filter = QueryFilter())` |
+| `array<QueryHit>@ OverlapCapsule(const Vector3 &in pointA, const Vector3 &in pointB, float radius, const QueryFilter &in filter = QueryFilter())` |
+| `bool SweepSphere(const Vector3 &in center, float radius, const Vector3 &in direction, float maxDistance, QueryHit &out hit, const QueryFilter &in filter = QueryFilter())` |
+| `bool SweepCapsule(const Vector3 &in pointA, const Vector3 &in pointB, float radius, const Vector3 &in direction, float maxDistance, QueryHit &out hit, const QueryFilter &in filter = QueryFilter())` |
+
+#### `World`
+
+`Spawn` はシーンの JSON を読み、最初のルートを Prefab としてパスごとにキャッシュする。
+`Find` は World のルートから木を深さ優先で線形にたどり、破棄予約の部分木を飛ばして、
+名前が一致する最初の Entity を返す。`Destroy` は `MarkForDestroy` で破棄を予約する。
+
+| 宣言 |
+| --- |
+| `EntityRef Spawn(const string &in path, const Vector3 &in position, const Quaternion &in rotation)` |
+| `EntityRef Find(const string &in name)` |
+| `bool Destroy(const EntityRef &in entity)` |
+
+### 既知の制限
+
+- `World::Spawn` は Prefab の木の中の Entity 参照 (`EntityRefId`) を張り替えない。公開の
+  `SceneSerializer::ReconcileWithSchema` が参照を出力する木から外すためである。
+- シーンの JSON にルートが 2 つ以上ある場合、生成対象は最初のルートだけになる。
+- 指定した位置と回転は `SpawnPrefab` の後に適用する。
+- 名前・`ObjectId` の索引は別項目で扱う。現在の `Find` は木を線形に探索する。

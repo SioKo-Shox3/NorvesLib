@@ -14540,3 +14540,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U10 Input の名前空間を公開する（アクション・軸・固定ステップの押下・生のキー）: 着地(直し 0 回)
 - U11 Query の名前空間を公開する（Raycast・Overlap・球とカプセルの掃引、レイヤーとフィルタ）: 着地(直し 0 回)
 - U12 World の名前空間（Spawn・Find・Destroy）と EntityRef の回転・名前を公開する: 着地(直し 0 回)
+- U13 文書を登録の口と公開 API に合わせ、Game の Debug ビルドで仕上げを確かめる: 着地(直し 0 回)
