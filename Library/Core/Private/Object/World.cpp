@@ -1143,6 +1143,7 @@ namespace NorvesLib::Core
         LOG_INFO("World::Finalize() - Destroying %llu objects",
                  static_cast<uint64_t>(GetObjectCount()));
 
+        ScopedWorldFlag finalizing(m_bFinalizing);
         while (!m_Inners.empty())
         {
             IUnknown* inner = m_Inners.back();
@@ -1398,6 +1399,12 @@ namespace NorvesLib::Core
         if (pOutAliases)
         {
             pOutAliases->clear();
+        }
+
+        if (m_bFinalizing)
+        {
+            NORVES_LOG_WARNING("World", "World の終了中はプレハブを生成できません。");
+            return nullptr;
         }
 
         if (!HasFlag(OF_Initialized))

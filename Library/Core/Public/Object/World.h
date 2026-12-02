@@ -118,6 +118,9 @@ namespace NorvesLib::Core
         virtual void Initialize() override;
         virtual void Finalize() override;
 
+        /// @brief Finalize がルートを破棄している間は true。この間、SpawnPrefab は生成を拒む。
+        bool IsFinalizing() const { return m_bFinalizing; }
+
         /**
          * @brief Component を持ち主として非同期の仕事を受け付ける。全操作は GameThread で呼ぶ。
          * 結果の配送は World の段 Tick の先頭だけで行う。Component とその祖先が破棄予約中、
@@ -204,6 +207,7 @@ namespace NorvesLib::Core
             return SpawnEntity<T>(nullptr);
         }
 
+        /// @brief World の終了中（IsFinalizing）は nullptr を返す。
         Entity* SpawnPrefab(
             const PrefabAsset& prefab,
             Entity* parent = nullptr,
@@ -587,6 +591,7 @@ namespace NorvesLib::Core
         Container::TUniquePtr<Thread::FrameAsyncQueue> m_FrameAsyncQueue;
         uint32_t m_FrameAsyncMaxConcurrent = Thread::FrameAsyncQueueSettings{}.MaxConcurrent;
         bool m_bClosingFrameAsyncQueue = false;
+        bool m_bFinalizing = false;
         uint64_t m_TickSerial = 0;
         float m_RenderInterpolationAlpha = 1;
         bool m_bRenderInterpolationAllowed = true;
