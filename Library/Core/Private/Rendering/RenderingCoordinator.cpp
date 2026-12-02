@@ -55,6 +55,7 @@
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/VisibilityRasterPass.h"
 #include "Rendering/Viewport.h"
+#include "Thread/Atomic.h"
 #include <algorithm>
 #include <cassert>
 #include <chrono>
@@ -69,6 +70,52 @@ namespace NorvesLib::Core::Rendering
 {
     namespace
     {
+        enum class RayTracingFallbackFeature
+        {
+            Ddgi,
+            Rtgi,
+            PathTracing
+        };
+
+        void WarnRayTracingFallbackOnce(RayTracingFallbackFeature feature)
+        {
+#if NORVES_ENABLE_LOGGING
+            struct FallbackWarning
+            {
+                Thread::Atomic<bool> bWarned;
+                const char* Message;
+            };
+
+            static constinit FallbackWarning warnings[] = {
+                {false, "RT_FALLBACK feature=ddgi デバイスにレイトレーシング（加速構造と ray query）が無いので DDGI を切り、環境光で描きます"},
+                {false, "RT_FALLBACK feature=rtgi デバイスに RTGI に必要なレイトレーシング機能が無いので RTGI を切り、環境光（IBL）で描きます"},
+                {false, "RT_FALLBACK feature=path_tracing デバイスに必要なレイトレーシング機能が無いのでパストレーサーの代わりにラスタ（遅延描画）で描きます"}
+            };
+
+            FallbackWarning& warning = warnings[static_cast<size_t>(feature)];
+            if (!warning.bWarned.Exchange(true))
+            {
+                NORVES_LOG_WARNING("RenderingCoordinator", warning.Message);
+            }
+#else
+            (void)feature;
+#endif
+        }
+
+        DDGIVolumeParameters SanitizeRequestedDDGIVolume(
+            const DDGIVolumeParameters& parameters,
+            const RHI::RayTracingCapabilities& capabilities)
+        {
+            const DDGIVolumeParameters volume = SanitizeDDGIVolumeParametersForRHI(
+                parameters, capabilities.bAccelerationStructure, capabilities.bRayQuery);
+            if (parameters.bEnabled && !volume.bEnabled &&
+                (!capabilities.bAccelerationStructure || !capabilities.bRayQuery))
+            {
+                WarnRayTracingFallbackOnce(RayTracingFallbackFeature::Ddgi);
+            }
+            return volume;
+        }
+
         constexpr uint64_t RevisionHashOffset = 1469598103934665603ull;
         constexpr uint64_t RevisionHashPrime = 1099511628211ull;
         constexpr uint64_t MeshProxyRevisionTag = 0x4D45534850524F58ull;
@@ -2680,12 +2727,13 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        const RHI::RayTracingCapabilities& rayTracingCapabilities =
-            m_Device->GetCapabilities().RayTracing;
-        m_DDGIVolume = SanitizeDDGIVolumeParametersForRHI(
-            m_DDGIVolume,
-            rayTracingCapabilities.bAccelerationStructure,
-            rayTracingCapabilities.bRayQuery);
+        const RHI::DeviceCapabilities& capabilities = m_Device->GetCapabilities();
+        m_DDGIVolume = SanitizeRequestedDDGIVolume(m_DDGIVolume, capabilities.RayTracing);
+        if (m_bRTGIEnabled && !m_bRayTracingForcedOff &&
+            !MakeRTGIRayQueryCapability(capabilities).IsUsable())
+        {
+            WarnRayTracingFallbackOnce(RayTracingFallbackFeature::Rtgi);
+        }
 
         // ========================================
         // 2. Screenの初期化（SwapChain作成を含む）
@@ -3118,8 +3166,7 @@ namespace NorvesLib::Core::Rendering
             }
             else
             {
-                NORVES_LOG_WARNING("RenderingCoordinator",
-                                   "Path tracing was requested but the device lacks ray tracing support; using the deferred pipeline");
+                WarnRayTracingFallbackOnce(RayTracingFallbackFeature::PathTracing);
             }
         }
         if (m_MainViewRenderer == RenderingMainViewRenderer::PathTracing)
@@ -7068,18 +7115,19 @@ namespace NorvesLib::Core::Rendering
         m_DDGIVolume = SanitizeDDGIVolumeParameters(parameters);
         if (m_Device)
         {
-            const RHI::RayTracingCapabilities& rayTracingCapabilities =
-                m_Device->GetCapabilities().RayTracing;
-            m_DDGIVolume = SanitizeDDGIVolumeParametersForRHI(
-                m_DDGIVolume,
-                rayTracingCapabilities.bAccelerationStructure,
-                rayTracingCapabilities.bRayQuery);
+            m_DDGIVolume =
+                SanitizeRequestedDDGIVolume(m_DDGIVolume, m_Device->GetCapabilities().RayTracing);
         }
     }
 
     void RenderingCoordinator::SetRTGIEnabled(bool bEnabled)
     {
         m_bRTGIEnabled = bEnabled;
+        if (bEnabled && !m_bRayTracingForcedOff && m_Device &&
+            !MakeRTGIRayQueryCapability(m_Device->GetCapabilities()).IsUsable())
+        {
+            WarnRayTracingFallbackOnce(RayTracingFallbackFeature::Rtgi);
+        }
     }
 
 #if NORVES_BUILD_DEVELOPMENT
