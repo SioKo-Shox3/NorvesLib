@@ -14564,3 +14564,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U20 U16 のレビュー済みのパッチを今の先頭に当ててビルドする: 着地(直し 0 回)
 - U17 World::Spawn で生成したインスタンスの中の EntityRefId を生成した Entity へ張り替える: 着地(直し 0 回)
 - U18 文書を直しの後の動きに合わせ、タスクの verify（Game の Debug ビルド）で仕上げを確かめる: 着地(直し 1 回)
+
+## G18-GR98-API-CORE(2026-12-03、run 20261202-230228 の反復 2、差し戻しの直しと完了)
+- Done: 差し戻しの 6 件と軽微な 1 件を直した。World の木から部分木が外れる全経路（破棄・`RemoveInner` による切り離し・木にいるままの解放）で除去を通知して EntityRef の世代を進める。スクリプトの呼び出しをまたいで束縛の表の要素を持ち越さず、戻った後に番号と世代で引き直す。`Time::fixedDt` は FixedTick の無いシーンでも固定ステップの各歩の入口で記録する。`World::Spawn` の位置と回転は PrefabOverrideSet で World に入れる前に当て、BeginPlay から見える。読み込みに成功したシーンだけをキャッシュする。EntityRef の例外の文を日本語にした。
+- Done: `World::Spawn` で生成したルートの中の `EntityRefId`（Entity・Component のプロパティ）を、`SpawnPrefab` の alias の対応表で生成した Entity の新しい ObjectId へ張り替える（BeginPlay の後。シーンの読み込みと同じ順）。張り替えの表は Prefab と一緒にパスごとにキャッシュする。`Docs/Architecture/Scripting.md` を直しの後の動きと残る制限に合わせた。
+- 確かめ: 先頭 afe7b51 の内容で `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（Game.exe のリンクまで、エラー 0。参照の張り替えのコードは初回が別ワーカーと重なったコンパイラのヒープ不足 C1060 で、同じコマンドの再実行で EXIT=0）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は全単位で一致。
+- Next: 人がゲームで見るときの見どころ — スクリプトから `World::Spawn` で、同じルートの中で親の Component が子 Entity を指すシーンの JSON を生成し、生成した子を参照が指すこと、`BeginPlay` で読む位置が指定した位置であること、生成した Entity を `World::Destroy` した後に古い `EntityRef` の `IsValid()` が false になること。
+- Notes: 上の反復 1〜3 の Notes のうち「Prefab の木の中の Entity 参照は張り替えない」「位置・回転は SpawnPrefab の後に入れる」はこの反復で解消した。残る制限は、別のルートを指す `EntityRefId` は参照なしになること、スキーマ照合で Entity か Component が落ちた文書では張り替えをあきらめる（参照があれば警告）こと、ルートが 2 つ以上なら最初のルートだけを生成すること、`World::Find` が線形の探索であること。
+- Notes: 試験は作らない・回さない決まりにより、done-when (5) の試験 2 本・`ScriptApiSurface.txt`・`Docs/Testing.md` の 3 点は作っていない。verify の ctest は回していない。
