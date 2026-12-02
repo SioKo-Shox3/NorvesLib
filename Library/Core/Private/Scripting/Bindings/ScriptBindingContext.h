@@ -1,8 +1,10 @@
 ﻿// スクリプトの束縛で使う参照型、解決の文脈、登録の入口を宣言する。
 #pragma once
 
+#include "Container/PointerTypes.h"
 #include "Container/UnorderedMap.h"
 #include "Container/VariableArray.h"
+#include "Math/MathForward.h"
 #include "Scripting/ScriptRuntime.h"
 
 #include <cstdint>
@@ -13,6 +15,8 @@ namespace NorvesLib::Core
 {
     class Entity;
     class IScriptBindingRegistry;
+    class PrefabAsset;
+    class ResourceRegistry;
 }
 
 namespace NorvesLib::Core::Scripting
@@ -32,7 +36,7 @@ namespace NorvesLib::Core::Scripting
     class ScriptBindingContext
     {
     public:
-        ScriptBindingContext() = default;
+        ScriptBindingContext();
         ~ScriptBindingContext();
         ScriptBindingContext(const ScriptBindingContext&) = delete;
         ScriptBindingContext& operator=(const ScriptBindingContext&) = delete;
@@ -71,6 +75,12 @@ namespace NorvesLib::Core::Scripting
         /// 発行済みの参照をすべて無効にし、全番号を再利用できるようにする。
         void ClearEntityHandles();
 
+        /// シーンファイルの最初のルートを、指定された位置と回転で生成する。
+        Entity* SpawnSceneFile(const Container::String& path, const Math::Vector3& position,
+                               const Math::Quaternion& rotation);
+        /// 破棄予約の部分木を除き、名前が一致する最初の Entity を返す。
+        Entity* FindEntityByName(Container::StringView name) const;
+
         void AttachToEngine(asIScriptEngine& engine);
         void DetachFromEngine(asIScriptEngine& engine);
         static ScriptBindingContext* FromActiveContext();
@@ -83,7 +93,14 @@ namespace NorvesLib::Core::Scripting
             uint32_t Generation = 1;
         };
 
+        struct ScenePathHash
+        {
+            size_t operator()(const Container::String& path) const noexcept;
+        };
+
         static void HandleEntityRemoved(void* user, Entity& entity);
+        Container::TSharedPtr<PrefabAsset> LoadScenePrefab(const Container::String& path);
+        void ClearPrefabCache();
 
         World* m_World = nullptr;
         ScriptRuntimeServices m_Services;
@@ -94,6 +111,8 @@ namespace NorvesLib::Core::Scripting
         Container::VariableArray<EntityHandleEntry> m_EntityHandles;
         Container::VariableArray<uint32_t> m_FreeEntityHandles;
         Container::UnorderedMap<uint64_t, uint32_t> m_EntityHandleIndices;
+        Container::TUniquePtr<ResourceRegistry> m_PrefabRegistry;
+        Container::UnorderedMap<Container::String, Container::TSharedPtr<PrefabAsset>, ScenePathHash> m_PrefabCache;
     };
 
     /// 生存中だけ固定ステップの印を立てる。

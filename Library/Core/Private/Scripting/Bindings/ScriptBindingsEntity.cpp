@@ -1,4 +1,4 @@
-﻿// EntityRef の位置、アニメーション、保持、気象参照の束縛を登録する。
+﻿// EntityRef と World 名前空間の束縛を登録する。
 #include "Scripting/Bindings/ScriptBindingContext.h"
 #include "Scripting/Bindings/ScriptMathTypes.h"
 
@@ -6,6 +6,8 @@
 #include "Component/SocketAttachmentComponent.h"
 #include "Object/Entity.h"
 #include "Scripting/ScriptBindingRegistry.h"
+
+#include <string>
 
 namespace NorvesLib::Core::Scripting
 {
@@ -126,11 +128,74 @@ namespace NorvesLib::Core::Scripting
             auto* animator = ResolveAnimator(reference);
             return animator && animator->SetTrigger(index);
         }
+
+        ScriptQuaternion EntityRefGetRotation(const ScriptEntityRef* reference)
+        {
+            const Entity* entity = ResolveEntity(reference);
+            return MakeScriptQuaternion(entity ? entity->GetRotation() : Math::Quaternion::Identity);
+        }
+
+        bool EntityRefSetRotation(const ScriptQuaternion& rotation, ScriptEntityRef* reference)
+        {
+            if (Entity* entity = ResolveEntity(reference))
+            {
+                entity->SetRotation(MakeMathQuaternion(rotation));
+                return true;
+            }
+            return false;
+        }
+
+        std::string EntityRefGetName(const ScriptEntityRef* reference)
+        {
+            const Entity* entity = ResolveEntity(reference);
+            if (entity == nullptr)
+            {
+                return {};
+            }
+
+            const Container::String& name = *entity->getName();
+            return std::string(name.c_str(), name.size());
+        }
+
+        ScriptEntityRef WorldSpawn(const std::string& path, const ScriptVector3& position,
+                                   const ScriptQuaternion& rotation)
+        {
+            const Container::String scenePath(path);
+            auto* context = ScriptBindingContext::FromActiveContext();
+            if (context == nullptr)
+            {
+                return {};
+            }
+
+            Entity* entity = context->SpawnSceneFile(scenePath, MakeMathVector3(position), MakeMathQuaternion(rotation));
+            return context->MakeEntityRef(entity);
+        }
+
+        ScriptEntityRef WorldFind(const std::string& name)
+        {
+            const Container::String entityName(name);
+            auto* context = ScriptBindingContext::FromActiveContext();
+            return context ? context->MakeEntityRef(context->FindEntityByName(entityName)) : ScriptEntityRef{};
+        }
+
+        bool WorldDestroy(const ScriptEntityRef& reference)
+        {
+            auto* context = ScriptBindingContext::FromActiveContext();
+            Entity* entity = context ? context->ResolveEntity(reference) : nullptr;
+            if (entity == nullptr)
+            {
+                return false;
+            }
+
+            entity->MarkForDestroy();
+            return true;
+        }
     }
 
     bool RegisterScriptEntityBindings(IScriptBindingRegistry& registry, ScriptBindingContext&)
     {
-        return registry.RegisterObjectType("EntityRef", sizeof(ScriptEntityRef),
+        const bool bRegisteredEntityRef =
+               registry.RegisterObjectType("EntityRef", sizeof(ScriptEntityRef),
                                            asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<ScriptEntityRef>()) &&
                registry.RegisterObjectMethod("EntityRef", "EnvironmentRef GetEnvironment() const",
                                              asFUNCTION(EntityRefGetEnvironment), asCALL_CDECL_OBJLAST) &&
@@ -151,6 +216,21 @@ namespace NorvesLib::Core::Scripting
                registry.RegisterObjectMethod("EntityRef", "bool SetHoldProfileByIndex(uint)",
                                              asFUNCTION(EntityRefSetHoldProfile), asCALL_CDECL_OBJLAST) &&
                registry.RegisterObjectMethod("EntityRef", "bool DetachHeldItem()",
-                                             asFUNCTION(EntityRefDetachHold), asCALL_CDECL_OBJLAST);
+                                             asFUNCTION(EntityRefDetachHold), asCALL_CDECL_OBJLAST) &&
+               registry.RegisterObjectMethod("EntityRef", "Quaternion GetRotation() const",
+                                             asFUNCTION(EntityRefGetRotation), asCALL_CDECL_OBJLAST) &&
+               registry.RegisterObjectMethod("EntityRef", "bool SetRotation(const Quaternion &in)",
+                                             asFUNCTION(EntityRefSetRotation), asCALL_CDECL_OBJLAST) &&
+               registry.RegisterObjectMethod("EntityRef", "string GetName() const",
+                                             asFUNCTION(EntityRefGetName), asCALL_CDECL_OBJLAST);
+
+        const bool bRegisteredWorld = bRegisteredEntityRef && registry.SetDefaultNamespace("World") &&
+            registry.RegisterGlobalFunction("EntityRef Spawn(const string &in path, const Vector3 &in position, const Quaternion &in rotation)",
+                                            asFUNCTION(WorldSpawn), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("EntityRef Find(const string &in name)",
+                                            asFUNCTION(WorldFind), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("bool Destroy(const EntityRef &in entity)",
+                                            asFUNCTION(WorldDestroy), asCALL_CDECL);
+        return registry.SetDefaultNamespace("") && bRegisteredWorld;
     }
 } // namespace NorvesLib::Core::Scripting
