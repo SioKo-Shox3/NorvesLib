@@ -10342,7 +10342,7 @@
 - notes: 受け入れ確認はロードマップ 4105〜4106 行と要件 `#### GR123`。needs-gr GR110（実行ファイルからの相対の資産の根。今の開発の Game は資産の根を `NORVES_ASSET_DIR`（`Library/Core/CMakeLists.txt:961` のビルド時の絶対パス）で引くので、写した先でも元の Assets を読む）と GR112（Release の用のログの置き場所。ログが利用者のデータの領域へ移った後に、その非 ASCII のパスで確かめる）。GR110 の前に回すと「資産の根が非 ASCII」の経路は踏めないので、両方を待つ。性能の計測ではないので `gpu: exclusive` は付けない。この項目ではコードを直さない。失敗したら原因を PROGRESS.md に書き、直す項目を TASKS.md に足す。
 
 ## G18-GR102-CAPTURE-SESSION: カメラの経路のファイルを読んで、場面を止めたまま各フレームの色・深度・法線を連番で書き出す撮影のセッションと、パストレーサーの距離・法線の EXR の経路と、書き出しの台本を足す
-- status: done
+- status: doing
 - after: G18-GR102-AOV-EXPORT
 - gr: GR102
 - done-when: (1) `Library/Core/Public/Rendering/CaptureSession.h`（読み込みと検査は GPU の要らない部品）が `--capture-session=<json>` を読む。中身は {出力先, 解像度, passes: [color, depth_z, depth_dist, normal_view, mask, object_id], 深度の写像と近遠, パストレーサーなら最小の試料数, camera: 視点の名前の列か `camera_path`}。`object_id` は `G18-GR102-OBJECT-ID` が入るまで起動時に理由つきで拒んでよい。
