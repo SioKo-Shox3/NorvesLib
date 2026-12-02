@@ -2198,11 +2198,19 @@ namespace NorvesLib::Core::Engine
             LOG_INFO("World initialized successfully");
         }
 
+        const ScriptRuntimeServices scriptServices{
+            .Environment = &GEngine->GetEnvironment(),
+            .RandomStreams = &GEngine->GetRandomStreams(),
+            .InputSystem = &GEngine->GetInputSystem(),
+            .InputMapper = &GEngine->GetInputMapper(),
+            .SceneQuery = &GEngine->GetSceneQuery(),
+            .TimeSystem = &GEngine->GetTimeSystem(),
+        };
+        ScriptRuntime& scriptRuntime = NorvesLib::Core::GEngine.GetScriptRuntime();
         GApplicationLifecycleState.bScriptRuntime = true;
-        if (NorvesLib::Core::GEngine.GetScriptRuntime().Initialize(GEngine->GetWorld(), &GEngine->GetEnvironment()) !=
-            EScriptRuntimeResult::Success)
+        if (scriptRuntime.Initialize(GEngine->GetWorld(), scriptServices) != EScriptRuntimeResult::Success)
         {
-            LOG_ERROR("Failed to initialize ScriptRuntime");
+            LOG_ERROR("ScriptRuntime を初期化できませんでした");
             return false;
         }
 
@@ -2244,6 +2252,27 @@ namespace NorvesLib::Core::Engine
                 return false;
             }
             GApplicationLifecycleState.bModules = true;
+            if (scriptRuntime.IsInitialized())
+            {
+                const auto& modules = Module::GetModuleRegistry().m_Modules;
+                const size_t moduleCount = modules.size();
+                for (size_t index = 0; index < moduleCount; ++index)
+                {
+                    Module::IModule& module = *modules[index];
+                    if (scriptRuntime.RegisterModuleBindings(module) != EScriptRuntimeResult::Success)
+                    {
+                        try
+                        {
+                            const char* name = module.GetName();
+                            LOG_ERROR("モジュール「%s」のスクリプト束縛を登録できませんでした", name != nullptr ? name : "");
+                        }
+                        catch (...)
+                        {
+                            LOG_ERROR("スクリプト束縛を登録できなかったモジュールの名前を取得できませんでした");
+                        }
+                    }
+                }
+            }
 
             if (auto* registry = GEngine->GetRenderWorld().GetRenderExtensionRegistry())
             {

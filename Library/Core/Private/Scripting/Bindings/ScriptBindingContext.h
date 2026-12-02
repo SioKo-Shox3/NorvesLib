@@ -3,6 +3,7 @@
 
 #include "Container/UnorderedMap.h"
 #include "Container/VariableArray.h"
+#include "Scripting/ScriptRuntime.h"
 
 #include <cstdint>
 
@@ -12,12 +13,6 @@ namespace NorvesLib::Core
 {
     class Entity;
     class IScriptBindingRegistry;
-    class World;
-
-    namespace Environment
-    {
-        class EnvironmentSystem;
-    }
 }
 
 namespace NorvesLib::Core::Scripting
@@ -47,6 +42,25 @@ namespace NorvesLib::Core::Scripting
         void SetEnvironment(Environment::EnvironmentSystem* environment);
         Environment::EnvironmentSystem* GetEnvironment() const;
 
+        /// 気象を含む借用先をまとめて差し替える。各取得関数は nullptr を返し得る。
+        void SetServices(const ScriptRuntimeServices& services);
+        NorvesLib::Random::RandomStreamRegistry* GetRandomStreams() const;
+        Input::InputSystem* GetInputSystem() const;
+        Input::InputMapper* GetInputMapper() const;
+        Scene::SceneQuery* GetSceneQuery() const;
+        Engine::TimeSystem* GetTimeSystem() const;
+
+        /// GameThread でフレームの長さを記録し、経過時間に加算する。
+        void BeginFrame(float deltaSeconds);
+        void SetFrameDeltaSeconds(float deltaSeconds);
+        void EnterFixedStep(float fixedDeltaSeconds);
+        void LeaveFixedStep();
+        bool IsInFixedStep() const;
+        float GetDeltaSeconds() const;
+        float GetFixedDeltaSeconds() const;
+        double GetNowSeconds() const;
+        float GetTimeScale() const;
+        void ResetTime();
 
         /// 文脈の World に属する Entity の参照を作る。同じ Entity には同じ番号を使う。
         ScriptEntityRef MakeEntityRef(Entity* entity);
@@ -72,10 +86,35 @@ namespace NorvesLib::Core::Scripting
         static void HandleEntityRemoved(void* user, Entity& entity);
 
         World* m_World = nullptr;
-        Environment::EnvironmentSystem* m_Environment = nullptr;
+        ScriptRuntimeServices m_Services;
+        float m_FrameDeltaSeconds = 0.0f;
+        float m_FixedDeltaSeconds = 0.0f;
+        double m_NowSeconds = 0.0;
+        uint32_t m_FixedStepDepth = 0;
         Container::VariableArray<EntityHandleEntry> m_EntityHandles;
         Container::VariableArray<uint32_t> m_FreeEntityHandles;
         Container::UnorderedMap<uint64_t, uint32_t> m_EntityHandleIndices;
+    };
+
+    /// 生存中だけ固定ステップの印を立てる。
+    struct ScriptFixedStepScope
+    {
+        ScriptFixedStepScope(ScriptBindingContext& context, float fixedDeltaSeconds)
+            : m_Context(context)
+        {
+            m_Context.EnterFixedStep(fixedDeltaSeconds);
+        }
+
+        ~ScriptFixedStepScope()
+        {
+            m_Context.LeaveFixedStep();
+        }
+
+        ScriptFixedStepScope(const ScriptFixedStepScope&) = delete;
+        ScriptFixedStepScope& operator=(const ScriptFixedStepScope&) = delete;
+
+    private:
+        ScriptBindingContext& m_Context;
     };
 
     bool RegisterScriptCoreBindings(IScriptBindingRegistry& registry, ScriptBindingContext& context);
