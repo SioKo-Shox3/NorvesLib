@@ -4987,6 +4987,10 @@ namespace NorvesLib::Core::Rendering
                             framesDrawn, elapsedMs, bWarmupRTGI ? 1 : 0, bWarmupTAA ? 1 : 0);
         });
 #endif
+        if (m_Device)
+        {
+            cleanup([&]() { m_Device->SavePipelineCache(); });
+        }
         return bSucceeded && framesDrawn > 0;
     }
 

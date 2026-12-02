@@ -10,6 +10,7 @@
 #include "Application/IApplication.h"
 #include "Application/IWindow.h"
 #include "Platform/PlatformApplicationFactory.h"
+#include "Platform/PlatformFile.h"
 #include "Rendering/FrameCaptureHdrWriter.h"
 #include "Rendering/GpuParticle/GpuParticleSimulationPass.h"
 #include "Rendering/RenderWorld.h"
@@ -123,6 +124,22 @@ namespace
     };
 
     ApplicationLifecycleState GApplicationLifecycleState;
+
+    // 根拠のない仮のフレーム数。
+    constexpr uint32_t kStartupWarmupFrameCount = 4u;
+    // 根拠のない仮の間隔。Docs/Performance/ShaderStartup.md の記録を見て調整してよい。
+    constexpr std::chrono::minutes kPipelineCacheSaveInterval{5};
+
+    struct PipelineCacheRuntimeState
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        NorvesLib::RHI::PipelineCreationCounts CountsAtFirstVisibleFrame;
+        bool bCountsCaptured = false;
+#endif
+        std::chrono::steady_clock::time_point LastSaveTime;
+    };
+
+    PipelineCacheRuntimeState GPipelineCacheRuntimeState;
 
     uint64_t ParsePositiveFrameCount(const TCHAR *pValueText, bool &bValid)
     {
@@ -817,6 +834,16 @@ namespace
         return argument == String(TEXT("--capture-deterministic"));
     }
 
+    bool IsPipelineCacheOption(const String& argument)
+    {
+        return argument.find(TEXT("--pipeline-cache=")) == 0;
+    }
+
+    bool IsNoWarmupOption(const String& argument)
+    {
+        return argument == TEXT("--no-warmup");
+    }
+
     // --capture-ui: --capture-png の撮影に画面空間の Canvas（製品の UI）を載せる（値を取らない）。
     bool IsCaptureUiOption(const String& argument)
     {
@@ -1315,6 +1342,7 @@ namespace NorvesLib::Core::Engine
         if (!m_FixedStepScheduler->SetRate(fixedRate))
         { LOG_ERROR("固定更新の設定が不正か、既に実行中です");return false; }
         GApplicationLifecycleState = {};
+        GPipelineCacheRuntimeState = {};
         m_FatalErrorSnapshot = {};
         m_bHasFatalErrorSnapshot = false;
         m_bDeviceLostAwaitingReport = false;
@@ -1395,6 +1423,8 @@ namespace NorvesLib::Core::Engine
         bool bCaptureUi = false;
         bool bEnableCanvasView = config.bEnableCanvasView;
         bool bBoardInstanceBatchingEnabled = true;
+        bool bPipelineCacheEnabled = true;
+        bool bSkipWarmup = false;
         Rendering::RenderingMainViewRenderer mainViewRenderer = Rendering::RenderingMainViewRenderer::Raster;
         uint32_t pathTracingSamplesPerFrame = 1u;
         Rendering::PathTracingTransportScope pathTracingTransport =
@@ -1819,6 +1849,26 @@ namespace NorvesLib::Core::Engine
                 bCaptureUi = true;
             }
 
+            if (IsPipelineCacheOption(args[i]))
+            {
+                if (args[i] == TEXT("--pipeline-cache=off") || args[i] == TEXT("--pipeline-cache=on"))
+                {
+                    bPipelineCacheEnabled = args[i] == TEXT("--pipeline-cache=on");
+                    LOG_INFO("PIPELINE_CACHE_OPTION value=%s 起動引数を受け付けました",
+                             bPipelineCacheEnabled ? "on" : "off");
+                }
+                else
+                {
+                    LOG_WARNING("PIPELINE_CACHE_OPTION_INVALID 起動引数 --pipeline-cache には on または off を指定してください");
+                }
+            }
+
+            if (IsNoWarmupOption(args[i]))
+            {
+                bSkipWarmup = true;
+                LOG_INFO("PIPELINE_WARMUP_OPTION enabled=0 起動引数 --no-warmup を受け付けました");
+            }
+
             if (IsCaptureDeterministicOption(args[i]))
             {
                 bCaptureDeterministic = true;
@@ -2029,6 +2079,19 @@ namespace NorvesLib::Core::Engine
             deviceDesc.Api = config.Api;
             deviceDesc.bEnableValidation = config.bEnableRHIValidation;
             deviceDesc.PreferredDevice = preferredGpu;
+
+            const auto& userDataDir = NorvesLib::Core::GEngine.GetRuntimePaths().GetUserDataDirectory();
+            if (bPipelineCacheEnabled && !userDataDir.empty())
+            {
+                deviceDesc.PipelineCachePath =
+                    Platform::JoinPath(Platform::JoinPath(userDataDir, "PipelineCache"), "pipeline_cache.bin");
+                LOG_INFO("PIPELINE_CACHE path=\"%s\" キャッシュの保存先を設定しました", deviceDesc.PipelineCachePath.c_str());
+            }
+            else
+            {
+                LOG_INFO("PIPELINE_CACHE disabled reason=%s ディスクのキャッシュを無効にしました",
+                         bPipelineCacheEnabled ? "no_user_data_dir" : "argument");
+            }
 
             RHI::RHIDeviceCreateFailure deviceFailure;
             m_Device = RHI::CreateRHIDevice(deviceDesc, &deviceFailure);
@@ -2281,6 +2344,18 @@ namespace NorvesLib::Core::Engine
         {
             registry->CloseInitializationWindow();
         }
+
+        if (!bSkipWarmup &&
+            !GEngine->GetRenderWorld().GetRenderingCoordinator().RunWarmupFrames(kStartupWarmupFrameCount))
+        {
+            LOG_WARNING("PIPELINE_WARMUP result=failed パイプラインのウォームアップを完了できなかったため、起動を続けます");
+        }
+#if NORVES_BUILD_DEVELOPMENT
+        GPipelineCacheRuntimeState.CountsAtFirstVisibleFrame = m_Device->GetPipelineCreationCounts();
+        GPipelineCacheRuntimeState.bCountsCaptured = true;
+#endif
+        GPipelineCacheRuntimeState.LastSaveTime = std::chrono::steady_clock::now();
+
         GEngine->SetRunning(true);
         GApplicationLifecycleState.bRunning = true;
         transaction.Commit();
@@ -2601,6 +2676,18 @@ namespace NorvesLib::Core::Engine
             if (lifecycle.bDevice)
             {
                 ReportUnrecordedDeviceLost("終了処理の最後の GPU の待機で致命的なエラーを受けました");
+#if NORVES_BUILD_DEVELOPMENT
+                if (m_Device && GPipelineCacheRuntimeState.bCountsCaptured)
+                {
+                    const auto counts = m_Device->GetPipelineCreationCounts();
+                    const auto& baseline = GPipelineCacheRuntimeState.CountsAtFirstVisibleFrame;
+                    const auto graphics = static_cast<unsigned long long>(counts.Graphics - baseline.Graphics);
+                    const auto compute = static_cast<unsigned long long>(counts.Compute - baseline.Compute);
+                    const auto rt = static_cast<unsigned long long>(counts.RayTracing - baseline.RayTracing);
+                    LOG_INFO("PIPELINE_CREATE_AFTER_WARMUP count=%llu graphics=%llu compute=%llu rt=%llu 最初の可視フレーム以降の作成呼び出し数",
+                             graphics + compute + rt, graphics, compute, rt);
+                }
+#endif
                 m_Device.reset();
                 lifecycle.bDevice = false;
             }
@@ -3081,6 +3168,16 @@ namespace NorvesLib::Core::Engine
 
         // 入力システムのフレーム終了
         GEngine->GetInputSystem().EndFrame();
+
+        if (m_Device)
+        {
+            const auto now = std::chrono::steady_clock::now();
+            if (now - GPipelineCacheRuntimeState.LastSaveTime >= kPipelineCacheSaveInterval)
+            {
+                m_Device->SavePipelineCache();
+                GPipelineCacheRuntimeState.LastSaveTime = now;
+            }
+        }
 
 #if NORVES_ENABLE_STATS
         if (bTraceActive)
