@@ -1,4 +1,5 @@
 ﻿// DDGI の光線が非不透明な三角形に当たったとき、材質のアルファで通過するかを判定する。
+#ifdef NORVES_RAY_ALPHA_CLIP
 #include "Common/SparseResidencySampling.glsl"
 
 vec4 SampleProbeRayAlphaTexture(uint textureIndex, vec2 uv)
@@ -61,3 +62,4 @@ bool ProbeRayCandidateAlphaClipped(rayQueryEXT query)
     float albedoAlpha = SampleProbeRayAlphaTexture(instanceData.alphaClip.x, uv).a;
     return RayAlphaClipShouldIgnore(albedoAlpha, instanceData.alphaClip);
 }
+#endif
