@@ -1414,6 +1414,11 @@ namespace NorvesLib::Core::Rendering
                     ? RayTracingInstanceMaskShadowCaster : RayTracingInstanceMaskNonShadowCaster;
                 if (instance.Material.bAlphaMasked)
                 {
+                    // GBuffer の ResolveShadingParams と同じ優先で解決する。
+                    instance.Material.AlphaCoverageMultiplier = ResolveShadingParam(
+                        draw.ShadingParams[ShadingParamCoverageScale],
+                        materialData->ShadingParams[ShadingParamCoverageScale],
+                        ShadingParamCoverageScale);
                     instance.bGeometryOpaque = false;
                     instance.Instance.mask = RayTracingInstanceMaskToMasked(instance.Instance.mask);
                 }
@@ -1651,6 +1656,16 @@ namespace NorvesLib::Core::Rendering
                     std::memcpy(instance.Material.ObjectColor,
                                 packet.InstanceData[dataIndex].ObjectColor,
                                 sizeof(instance.Material.ObjectColor));
+                }
+                if (instance.Material.bAlphaMasked)
+                {
+                    const float instanceCoverage = bHasInstanceData
+                        ? packet.InstanceData[dataIndex].ShadingParams[ShadingParamCoverageScale]
+                        : draw.ShadingParams[ShadingParamCoverageScale];
+                    // GBuffer の ResolveShadingParams と同じ優先で解決する。
+                    instance.Material.AlphaCoverageMultiplier = ResolveShadingParam(
+                        instanceCoverage, materialData->ShadingParams[ShadingParamCoverageScale],
+                        ShadingParamCoverageScale);
                 }
                 instance.Instance.customIndex =
                     static_cast<uint32_t>(packet.RayTracingScene.Instances.size());

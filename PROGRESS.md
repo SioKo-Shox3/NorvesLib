@@ -14708,3 +14708,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 RT の影のパイプラインに any-hit を足す: 着地(直し 0 回)
 - U5 パストレーサーの hit group に any-hit を足す: 着地(直し 0 回)
 - U6 instance mask の注釈を実際の光線にそろえ、全体を確かめる: 着地(直し 1 回)
+- U8 インスタンスの被覆率の乗数を光線の材質の写しへ渡す: 着地(直し 0 回)
