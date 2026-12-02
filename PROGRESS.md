@@ -14755,3 +14755,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 書き出し側を直す（印の g に ID・a に深度、撮影の要求の時点の名前を記録に載せて表を書く）: 着地(直し 0 回)
 - U7 描画のインスタンスごとの ObjectId を、インスタンスデータと同じ並びでパケットから描画の文脈まで運ぶ: 着地(直し 0 回)
 - U8 スキンの不透明の描画を深度 EQUAL で描き直して物の ID を書く: 着地(直し 0 回)
+- U9 MegaGeometryPass に、そのフレームの GBuffer の間接描画を ID のパイプラインで描き直す口を足す: 着地(直し 0 回)

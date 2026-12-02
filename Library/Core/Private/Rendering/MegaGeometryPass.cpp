@@ -12,6 +12,7 @@
 #include "RHI/IDevice.h"
 #include "RHI/IFramebuffer.h"
 #include "RHI/IGPUResourceAllocator.h"
+#include "RHI/IRenderPass.h"
 #include "RHI/ISampler.h"
 #include "RHI/ITexture.h"
 #include "Rendering/CameraViewConstants.h"
@@ -842,6 +843,9 @@ namespace NorvesLib::Core::Rendering
 
     void MegaGeometryPass::Shutdown()
     {
+        m_ObjectIdRedrawRecord = {};
+        m_ObjectIdRedrawPipeline.reset();
+        m_ObjectIdRedrawDepthFormat = RHI::Format::UNKNOWN;
         m_CullPipeline.reset();
         m_CullShader.reset();
         m_BvhCullPipeline.reset();
@@ -1970,6 +1974,8 @@ namespace NorvesLib::Core::Rendering
 
     MegaGeometryPass::PreparedFrameAction MegaGeometryPass::PrepareFrame(ViewRenderContext &context, RenderGraphResources *resources)
     {
+        // 空の描画やビジビリティバッファの経路でも、前のビューの間接描画は使わない。
+        m_ObjectIdRedrawRecord.Clear();
         MakeVertexAnimationTimeConstants(context.ExtensionFrame, context.bVertexAnimationTestDisplacement,
                                          m_VertexAnimTime);
         m_bFrameRecordDeferred = false;
@@ -3802,6 +3808,9 @@ namespace NorvesLib::Core::Rendering
         NORVES_PROFILE_SCOPE("MegaGeometryPass.RecordFrameCommand");
         ScopedGpuTimestamp gpuTimestamp(commandList, "MegaGeometry");
 
+        // 同じフレームでも、次のカリングは共通の間接描画バッファを使い回す。
+        m_ObjectIdRedrawRecord.Clear();
+
         // 前のフレームの描画の写しのために残したバッファが戻されていなければ戻し、写しも捨てる
         // （ビジビリティバッファのラスタが取り出さなかったフレームの後始末）
         m_VisibilityPlan = VisibilityDrawPlan{};
@@ -5387,7 +5396,10 @@ namespace NorvesLib::Core::Rendering
                                                      1, IndirectCommandBytes);
                     }
                 }
-        }
+                m_ObjectIdRedrawRecord.Sections.push_back({
+                    gpuData->VertexBuffer, gpuData->IndexBuffer, frameSlot.Sections[sectionIndex].DescriptorSet,
+                    passIndex, sectionIndex, section.Capacity, section.CommandBase});
+            }
 
             cmdList->EndRenderPass();
         };
@@ -5543,6 +5555,24 @@ namespace NorvesLib::Core::Rendering
             cmdList->BufferBarrier(m_BinCheckMarkBuffer, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::Common);
         }
 
+        // 2 パスの場合も、両方の描画を発行した後で同じビューの記録として公開する。
+        if (!m_ObjectIdRedrawRecord.Sections.empty())
+        {
+            auto& redraw = m_ObjectIdRedrawRecord;
+            redraw.IndirectBuffer = m_IndirectDrawBuffer;
+            redraw.CountBuffer = m_DrawCountBuffer;
+            redraw.DrawInfoBuffer = m_DrawInfoBuffer;
+            redraw.Viewport = command.Viewport;
+            redraw.Scissor = command.Scissor;
+            redraw.FrameSerial = frameSerial;
+            redraw.ViewId = command.ViewId;
+            redraw.ViewportId = command.ViewportId;
+            redraw.CommandsPerPass = static_cast<uint32_t>(commandsPerPass);
+            redraw.SectionCount = sectionCount;
+            redraw.bDrawIndirectCount = caps.bDrawIndirectCount;
+            redraw.bMultiDrawIndirect = caps.bMultiDrawIndirect;
+        }
+
         if (m_bVisibilityPlanEnabled || bStaged)
         {
             // ビジビリティバッファのラスタが同じコマンドをもう一度描くので、バッファは戻さず、描画の写しを渡す
@@ -5575,6 +5605,89 @@ namespace NorvesLib::Core::Rendering
 #if NORVES_BUILD_DEVELOPMENT
         UpdateGpuSceneVram();
 #endif
+    }
+
+    bool MegaGeometryPass::HasObjectIdRedrawRecord(const ViewRenderContext& context) const
+    {
+        const auto& redraw = m_ObjectIdRedrawRecord;
+        const auto* viewport = context.CurrentViewport;
+        return !redraw.Sections.empty() && redraw.FrameSerial == context.ResolveRenderFrameSerial() &&
+               redraw.ViewId == (viewport ? viewport->ViewId : UINT32_MAX) &&
+               redraw.ViewportId == (viewport ? viewport->ViewportId : UINT32_MAX);
+    }
+
+    bool MegaGeometryPass::RecordObjectIdRedraw(ViewRenderContext& context, const RHI::RenderPassPtr& renderPass,
+                                                const RHI::FramebufferPtr& framebuffer,
+                                                const RHI::DescriptorSetPtr& lookupSet)
+    {
+        RHI::ICommandList* commandList = context.CommandList;
+        if (!commandList || !framebuffer || !lookupSet || !HasObjectIdRedrawRecord(context) ||
+            !PrepareObjectIdRedrawPipeline(context, renderPass))
+        {
+            return false;
+        }
+
+        const auto& redraw = m_ObjectIdRedrawRecord;
+        // 可視バッファ側が保持している間は既に読み取り用の状態にある。
+        const bool bRestoreCommon = !m_bVisibilityBuffersHeld;
+        if (bRestoreCommon)
+        {
+            commandList->BufferBarrier(redraw.IndirectBuffer, RHI::ResourceState::Common, RHI::ResourceState::IndirectArgument);
+            if (redraw.bDrawIndirectCount)
+            {
+                commandList->BufferBarrier(redraw.CountBuffer, RHI::ResourceState::Common, RHI::ResourceState::IndirectArgument);
+            }
+            commandList->BufferBarrier(redraw.DrawInfoBuffer, RHI::ResourceState::Common, RHI::ResourceState::GenericRead);
+        }
+
+        commandList->BeginRenderPass(renderPass, framebuffer);
+        commandList->SetViewport(redraw.Viewport);
+        commandList->SetScissor(redraw.Scissor);
+        commandList->SetPipeline(m_ObjectIdRedrawPipeline);
+        commandList->SetDescriptorSet(lookupSet, 1);
+
+        constexpr uint32_t commandBytes = sizeof(MegaGeometry::DrawIndexedIndirectCommand);
+        for (const auto& section : redraw.Sections)
+        {
+            commandList->SetDescriptorSet(section.DescriptorSet, 0);
+            commandList->SetVertexBuffer(section.VertexBuffer, 0, 0);
+            commandList->SetIndexBuffer(section.IndexBuffer, 0);
+
+            const uint64_t commandOffset =
+                (static_cast<uint64_t>(section.PassIndex) * redraw.CommandsPerPass + section.CommandBase) * commandBytes;
+            if (redraw.bDrawIndirectCount)
+            {
+                const uint64_t countOffset =
+                    (static_cast<uint64_t>(section.PassIndex) * redraw.SectionCount + section.SectionIndex) * sizeof(uint32_t);
+                commandList->DrawIndexedIndirectCount(redraw.IndirectBuffer, commandOffset, redraw.CountBuffer,
+                                                      countOffset, section.Capacity, commandBytes);
+            }
+            else if (redraw.bMultiDrawIndirect)
+            {
+                commandList->DrawIndexedIndirect(redraw.IndirectBuffer, commandOffset, section.Capacity, commandBytes);
+            }
+            else
+            {
+                for (uint32_t i = 0; i < section.Capacity; ++i)
+                {
+                    commandList->DrawIndexedIndirect(redraw.IndirectBuffer,
+                                                     commandOffset + static_cast<uint64_t>(i) * commandBytes,
+                                                     1, commandBytes);
+                }
+            }
+        }
+        commandList->EndRenderPass();
+
+        if (bRestoreCommon)
+        {
+            commandList->BufferBarrier(redraw.IndirectBuffer, RHI::ResourceState::IndirectArgument, RHI::ResourceState::Common);
+            if (redraw.bDrawIndirectCount)
+            {
+                commandList->BufferBarrier(redraw.CountBuffer, RHI::ResourceState::IndirectArgument, RHI::ResourceState::Common);
+            }
+            commandList->BufferBarrier(redraw.DrawInfoBuffer, RHI::ResourceState::GenericRead, RHI::ResourceState::Common);
+        }
+        return true;
     }
 
     bool MegaGeometryPass::TakeVisibilityDrawPlan(VisibilityDrawPlan &outPlan)
@@ -7823,6 +7936,56 @@ namespace NorvesLib::Core::Rendering
         }
 
         return true;
+    }
+
+    bool MegaGeometryPass::PrepareObjectIdRedrawPipeline(const ViewRenderContext& context,
+                                                       const RHI::RenderPassPtr& renderPass)
+    {
+        if (!renderPass || renderPass->GetColorAttachmentCount() != 1 ||
+            renderPass->GetColorAttachmentFormat(0) != RHI::Format::R32_FLOAT || !renderPass->HasDepthStencilAttachment())
+        {
+            return false;
+        }
+        const RHI::Format depthFormat = renderPass->GetDepthStencilFormat();
+        if (m_ObjectIdRedrawPipeline && m_ObjectIdRedrawDepthFormat == depthFormat)
+        {
+            return true;
+        }
+        if (!m_Device || !context.ShaderMgr)
+        {
+            return false;
+        }
+
+        RHI::GraphicsPipelineDesc desc;
+        desc.vertexShader = context.ShaderMgr->LoadShader("megageometry_object_id.vert", RHI::ShaderStage::Vertex);
+        desc.pixelShader = context.ShaderMgr->LoadShader("object_id_mega.frag", RHI::ShaderStage::Pixel);
+        if (!desc.vertexShader || !desc.pixelShader)
+        {
+            return false;
+        }
+
+        desc.vertexBindings.push_back({0, sizeof(Mesh3DVertex), RHI::VertexInputRate::Vertex});
+        desc.vertexAttributes = {
+            {0, 0, RHI::Format::R32G32B32_FLOAT, offsetof(Mesh3DVertex, Position)},
+            {1, 0, RHI::Format::R32G32B32_FLOAT, offsetof(Mesh3DVertex, Normal)},
+            {2, 0, RHI::Format::R32G32_FLOAT, offsetof(Mesh3DVertex, TexCoord)},
+        };
+        desc.rasterState.cullMode = RHI::CullMode::None;
+        desc.rasterState.frontFace = RHI::FrontFace::Clockwise;
+        desc.depthStencilState.depthTestEnable = true;
+        desc.depthStencilState.depthWriteEnable = false;
+        desc.depthStencilState.depthCompareOp = RHI::CompareOp::Equal;
+        desc.blendState.attachments.push_back(RHI::BlendAttachmentDesc{});
+        desc.renderPass = renderPass;
+        desc.descriptorSetLayouts.push_back(BuildDrawDescriptorSetDesc());
+
+        RHI::DescriptorSetDesc lookupLayout;
+        lookupLayout.bindings.push_back({0, RHI::ResourceBindType::StructuredBuffer, RHI::ShaderStage::Pixel});
+        desc.descriptorSetLayouts.push_back(lookupLayout);
+
+        m_ObjectIdRedrawPipeline = m_Device->CreateGraphicsPipeline(desc);
+        m_ObjectIdRedrawDepthFormat = depthFormat;
+        return static_cast<bool>(m_ObjectIdRedrawPipeline);
     }
 
     bool MegaGeometryPass::CreateDrawPipelineVariant(RHI::PolygonMode polygonMode, RHI::CullMode cullMode,

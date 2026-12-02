@@ -613,6 +613,24 @@ namespace NorvesLib::Core::Rendering
         bool TakeVisibilityDrawPlan(VisibilityDrawPlan &outPlan);
 
         /**
+         * @brief 同じフレーム・ビュー・ビューポートに GBuffer の間接描画の記録があるかを返す。
+         * 撮影の物の ID（ObjectIdExportPass）だけが使う。描画の結果は変えない。
+         */
+        bool HasObjectIdRedrawRecord(const ViewRenderContext& context) const;
+
+        /**
+         * @brief GBuffer へ発行済みの間接描画を、深度を読み取って撮影用 ID の色添付へ描き直す。
+         * 撮影の物の ID（ObjectIdExportPass）だけが使う。描画の結果は変えない。
+         * @param context GBuffer の間接描画がコマンドリストへ記録済みのビュー
+         * @param renderPass R32_FLOAT の色添付 1 枚と読み取り専用の GBuffer 深度を持つパス
+         * @param framebuffer 撮影用 ID と GBuffer 深度を持つフレームバッファ
+         * @param lookupSet set 1 binding 0 に撮影用 ID の連番表を持つ記述子
+         * @return 描き直しを記録したとき true。記録が無効か、必要な資源を用意できなければ false。
+         */
+        bool RecordObjectIdRedraw(ViewRenderContext& context, const RHI::RenderPassPtr& renderPass,
+                                  const RHI::FramebufferPtr& framebuffer, const RHI::DescriptorSetPtr& lookupSet);
+
+        /**
          * @brief 残してあった IndirectDraw・カウンタ・描画情報のバッファを、次のフレーム用の状態（Common）へ戻す
          *
          * ビジビリティバッファのラスタが使い終わった後に呼ぶ。次の RecordFrameCommand は、残っていれば自分で戻す。
@@ -811,6 +829,9 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief 描画のディスクリプタセットの形（megageometry.vert/frag の binding 0〜23）。パイプラインとセットが同じ形を使う */
         RHI::DescriptorSetDesc BuildDrawDescriptorSetDesc() const;
+
+        /** @brief 撮影の物の ID（ObjectIdExportPass）だけが使うパイプラインを用意する。描画の結果は変えない。 */
+        bool PrepareObjectIdRedrawPipeline(const ViewRenderContext& context, const RHI::RenderPassPtr& renderPass);
 
         /**
          * @brief GBuffer互換のグラフィックスパイプラインを作成
@@ -1668,6 +1689,51 @@ namespace NorvesLib::Core::Rendering
         RHI::BufferPtr m_HeldIndirectDrawBuffer;
         RHI::BufferPtr m_HeldDrawCountBuffer;
         RHI::BufferPtr m_HeldDrawInfoBuffer;
+
+        /**
+         * @brief 撮影の物の ID（ObjectIdExportPass）だけが使う、そのビューの GBuffer 間接描画の写し。
+         * 既存のバッファと記述子を参照する。描画の結果は変えない。
+         */
+        struct ObjectIdRedrawRecord
+        {
+            struct Section
+            {
+                RHI::BufferPtr VertexBuffer;
+                RHI::BufferPtr IndexBuffer;
+                RHI::DescriptorSetPtr DescriptorSet;
+                uint32_t PassIndex;
+                uint32_t SectionIndex;
+                uint32_t Capacity;
+                uint32_t CommandBase;
+            };
+
+            void Clear()
+            {
+                Sections.clear();
+                IndirectBuffer.reset();
+                CountBuffer.reset();
+                DrawInfoBuffer.reset();
+            }
+
+            Container::VariableArray<Section> Sections;
+            RHI::BufferPtr IndirectBuffer;
+            RHI::BufferPtr CountBuffer;
+            RHI::BufferPtr DrawInfoBuffer;
+            RHI::Viewport Viewport;
+            RHI::ScissorRect Scissor;
+            uint64_t FrameSerial = 0;
+            uint32_t ViewId = UINT32_MAX;
+            uint32_t ViewportId = UINT32_MAX;
+            uint32_t CommandsPerPass = 0;
+            uint32_t SectionCount = 0;
+            bool bDrawIndirectCount = false;
+            bool bMultiDrawIndirect = false;
+        };
+        ObjectIdRedrawRecord m_ObjectIdRedrawRecord;
+
+        /** @brief 撮影の物の ID（ObjectIdExportPass）だけが使うパイプラインと深度形式。描画の結果は変えない。 */
+        RHI::PipelinePtr m_ObjectIdRedrawPipeline;
+        RHI::Format m_ObjectIdRedrawDepthFormat = RHI::Format::UNKNOWN;
 
         // 現在のGBufferサイズ
         uint32_t m_CurrentWidth = 0;
