@@ -43,7 +43,7 @@ function Get-ExportFiles([string]$Root, [switch]$IncludeUnexpected)
 {
     if ([IO.Directory]::Exists($Root))
     {
-        $namePattern = if ($IncludeUnexpected) { '^\d+\..+\.(?i:png|exr)$' } else { $exportName }
+        $namePattern = if ($IncludeUnexpected) { '^\d+\.(?:.+\.)?(?i:png|exr)$' } else { $exportName }
         Get-ChildItem -LiteralPath $Root -File -Force | Where-Object { $_.Name -cmatch $namePattern }
     }
 }
