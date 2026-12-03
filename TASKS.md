@@ -10916,7 +10916,7 @@
 - from: G5-GR38-PHYSICS-HEIGHTFIELD
 
 ## G8-GR17-SLICE-CHECK-P1: 関節に束縛しない hitbox・hurtbox の姿勢を、描画が使う行ベクトルの世界行列と同じ向きにする
-- status: todo
+- status: done
 - done-when: (1) 回転させた Entity に関節に束縛しない hitbox(カプセル)と hurtbox(箱)を付けて評価する。回転は 1 軸でない四元数にする(例: 軸 (1,2,3)・0.7 rad)。評価した体積の点(`pose.Position + pose.Rotation * 形の点`)が、`MatrixUtils::TransformPointRowVector(MatrixUtils::CreateWorldRowVector(その Entity の世界の変換), 形の点)` と 1e-4 以内で一致する。この行列は `MeshComponent.cpp:385` が描画に使うものと同じ。(2) 骨格つきの対象に `SocketAttachmentComponent` で付けた剣の Entity に、関節に束縛しない hitbox を付ける。その形の点が、ソケットの描画の行列(`Animation::BuildSocketWorldTransform` の結果を `CreateWorldRowVector` にした行列)で写した点と一致する。同じ点を同じソケットの親の関節に束縛した hitbox(`ResolveJointPose` の経路)とも一致する。(3) (1) と (2) は `CombatJointFollowTest.cpp` の中にケースとして足し、新しいテストの実行ファイルは作らない。既存の `Combat*` の試験は Debug で全部通る。(4) 食い違いが確かめられたら、`CombatRuntime.cpp` の 470 行・527 行(`binding->GetWorldTransform()` をそのまま使う所)を、関節の経路と同じ「行ベクトルの基底を共役にして四元数にする」変換を通す形に直す。変換は `CombatJointBinding` の補助関数にまとめ、2 つの経路で共有する。
 - verify: `cmake --build build --config Debug --target PhysicsDynamicsTest -- /m:1`
 - verify: `ctest --test-dir build -C Debug -R "^Combat" --output-on-failure --timeout 180`
