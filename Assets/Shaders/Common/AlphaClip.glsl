@@ -42,7 +42,7 @@ const uint RAY_ALPHA_CLIP_FLAG_ENABLED = 1u;
 const uint RAY_ALPHA_TEXTURE_SPARSE_BIT = 0x40000000u;
 const uint RAY_ALPHA_TEXTURE_INDEX_MASK = 0x3FFFFFFFu;
 // C++ の RayTracingAlphaTextureCapacity と一致させる。
-const uint RAY_ALPHA_TEXTURE_CAPACITY = 4096u;
+const uint RAY_ALPHA_TEXTURE_CAPACITY = 1024u;
 const uint RAY_ALPHA_VERTEX_MIN_STRIDE_BYTES = 32u; // 位置3・法線3・UV2
 const uint RAY_ALPHA_VERTEX_UV_FLOAT_OFFSET = 6u;   // UV の float の位置
 

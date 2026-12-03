@@ -11,8 +11,8 @@
 
 namespace NorvesLib::Core::Rendering
 {
-    // 1 フレームの切り抜き用テクスチャ数が届かない容量。シェーダーの RAY_ALPHA_TEXTURE_CAPACITY と一致させる。
-    inline constexpr uint32_t RayTracingAlphaTextureCapacity = 4096u;
+    // RHI が 1 binding の配列に受ける要素数の上限（MaxDescriptorBindingArrayCount）と同じ容量。シェーダーの RAY_ALPHA_TEXTURE_CAPACITY と一致させる。
+    inline constexpr uint32_t RayTracingAlphaTextureCapacity = 1024u;
     inline constexpr uint32_t RayTracingAlphaTextureSparseBit = 0x40000000u; // bit30 は sparse テクスチャの印。
     inline constexpr uint32_t RayTracingAlphaTextureIndexMask = 0x3FFFFFFFu;
     inline constexpr uint32_t RayTracingAlphaClipFlagEnabled = 1u;
