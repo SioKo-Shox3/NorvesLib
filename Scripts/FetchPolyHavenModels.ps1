@@ -12,18 +12,29 @@
 # 落とす。-Set を省くと起動画面の組（既定）を落とす。
 # 荒野の組のクックの一覧は Assets/AssetSets/WastelandModels.json。
 #
+# -Set grassland を付けると、草原のシーン（grassland）の散布（Assets/Scatter/grassland.scatter.json）が置く
+# スキャンの岩と倒木（CC0）を落とす。岩は荒野と同じ boulder_01 を使う。クックの一覧は
+# Assets/AssetSets/WastelandModels.json に既にあるので、草原の一覧には重ねない。
+# Poly Haven のモデルのうち地面に横たわる丸太・倒れた幹は dead_tree_trunk と dead_tree_trunk_02 の 2 つ。
+# 倒木に使う dead_tree_trunk_02 は長さ約 4 m・太さ約 1 m の横たわった枯れ幹（メッシュ名 fallen_log_5m_PROXY）。
+# 日に晒されて灰色に抜けた木肌に茶の樹皮が斑に残り、苔でなく地衣が付く乾いた環境の撮影なので、温帯の乾いた草地に合う。
+# dead_tree_trunk は細い（約 0.28 m）暗褐色の丸太で緑の苔の斑があり、湿った森の床向きなので採らない。
+# 倒木のクックの一覧は Assets/AssetSets/GrasslandModels.json。
+#
 # 終了コード: すべてそろえば0、どれかを落とせない・MD5が合わなければ1。
 [CmdletBinding()]
 param(
     # 既にあるファイルも落とし直す
     [switch]$Force,
 
-    # 落とす組。startup = 起動画面の地面の外周（既定）、wasteland = 荒野のシーン
-    [ValidateSet('startup', 'wasteland')]
+    # 落とす組。startup = 起動画面の地面の外周（既定）、wasteland = 荒野のシーン、grassland = 草原の散布
+    [ValidateSet('startup', 'wasteland', 'grassland')]
     [string]$Set = 'startup'
 )
 
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell 5.1 の Invoke-WebRequest は進捗の表示で大きなファイルの転送が極端に遅くなるので、表示を切る。
+$ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -52,7 +63,18 @@ $wastelandAssetIds = @(
     # 崖の足元の落石（SCN-WL-CLIFF-ASSETS）の薄い板状の岩。角張った岩塊は上の boulder_01 を使う
     'rock_09'
 )
-$assetIds = if ($Set -eq 'wasteland') { $wastelandAssetIds } else { $startupAssetIds }
+$grasslandAssetIds = @(
+    # 散布の岩の種（rock）
+    'boulder_01',
+    # 散布の倒木の種（fallen_log）
+    'dead_tree_trunk_02'
+)
+$assetIds = switch ($Set)
+{
+    'wasteland' { $wastelandAssetIds }
+    'grassland' { $grasslandAssetIds }
+    default { $startupAssetIds }
+}
 $resolution = '4k'
 
 function Get-FileMd5([string]$Path)
