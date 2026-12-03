@@ -10,6 +10,7 @@ layout(set = 0, binding = 0) uniform accelerationStructureEXT scene;
 #include "PathTracing/PathTracingCommon.glsl"
 #include "Common/DepthConvention.glsl"
 #include "Common/HeightFog.glsl"
+#include "Common/RayTracingInstanceMask.glsl"
 #include "PathTracing/PathTracingScene.glsl"
 #include "Common/PbrMaterialEvaluation.glsl"
 #include "PathTracing/PathTracingBsdf.glsl"
@@ -42,7 +43,7 @@ layout(location = 0) rayPayloadEXT PathPayload payload;
 
 uint PathRayOpaqueFlag()
 {
-    return parameters.rayAlphaClip.x != 0u ? 0u : gl_RayFlagsOpaqueEXT;
+    return RayTracingRayFlagsForMasked(gl_RayFlagsOpaqueEXT, 0xffu, parameters.rayAlphaClip.x);
 }
 
 uint NextRandom(inout uint state)

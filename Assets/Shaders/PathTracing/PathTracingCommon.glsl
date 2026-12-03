@@ -18,7 +18,7 @@ layout(set = 0, binding = 1, std140) uniform PathTracingParameters
     vec4 skySunIlluminance; // rgb=地表での太陽の事前露出照度（大気の透過率込み。ラスタの空の太陽の方向光と同じ値）
     vec4 fogTintAndSkyBlend; // rgb=霧の色味、w=空への寄せ（0..1）
     vec4 fogReferenceElevation; // x=基準の仰角の正弦、y=余弦、zw=0
-    uvec4 rayAlphaClip; // x=場面に切り抜きがあるか（1/0）
+    uvec4 rayAlphaClip; // x=場面に実在する切り抜きのビット（0 なら不透明のフラグのまま）
 } parameters;
 
 // 表面BSDF（PathTracingBsdfModeと同じ値）。

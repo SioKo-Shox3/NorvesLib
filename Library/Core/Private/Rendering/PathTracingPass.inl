@@ -60,7 +60,7 @@ namespace NorvesLib::Core::Rendering
             float FogTintAndSkyBlend[4] = {};
             /** @brief x=基準の仰角の正弦、y=余弦、zw=0 */
             float FogReferenceElevation[4] = {};
-            uint32_t RayAlphaClip[4] = {}; ///< x=場面に切り抜きがあるか（1/0）
+            uint32_t RayAlphaClip[4] = {}; ///< x=場面に実在する切り抜きのビット
         };
 
         struct PathTracingInstance
@@ -827,7 +827,8 @@ namespace NorvesLib::Core::Rendering
         textureTable.push_back(m_DefaultFlatNormalTexture);
         textureTable.push_back(m_DefaultBlackTexture);
         textureTable.push_back(m_DefaultMidGrayTexture);
-        const auto resolveTextureIndex = [&](TextureHandle handle, uint32_t defaultIndex) -> uint32_t
+        const auto resolveTextureIndex = [&](TextureHandle handle, uint32_t defaultIndex,
+                                             bool* bOverflow = nullptr) -> uint32_t
         {
             if (!handle.IsValid() || !context.Resources.Textures)
             {
@@ -853,6 +854,10 @@ namespace NorvesLib::Core::Rendering
                     NORVES_LOG_WARNING("PathTracingPass",
                                        "Material texture table is full; remaining textures use defaults");
                     m_bMaterialTextureOverflowReported = true;
+                }
+                if (bOverflow)
+                {
+                    *bOverflow = true;
                 }
                 return defaultIndex;
             }
@@ -931,12 +936,13 @@ namespace NorvesLib::Core::Rendering
                 }
                 instance.ObjectColor[channel] = snapshot.Material.ObjectColor[channel];
             }
+            bool bAlbedoTextureOverflow = false;
             instance.Textures[0] = resolveTextureIndex(snapshot.Material.AlbedoTexture,
-                                                       PathDefaultAlbedoTextureIndex);
+                                                       PathDefaultAlbedoTextureIndex,
+                                                       &bAlbedoTextureOverflow);
             if (snapshot.Material.bAlphaMasked && !snapshot.bGeometryOpaque &&
                 snapshot.VertexStride >= RayTracingAlphaVertexMinimumStride &&
-                snapshot.VertexStride % 4u == 0u &&
-                instance.Textures[0] != PathDefaultAlbedoTextureIndex)
+                snapshot.VertexStride % 4u == 0u && !bAlbedoTextureOverflow)
             {
                 instance.AlphaClip[0] = instance.Textures[0];
                 instance.AlphaClip[1] = std::bit_cast<uint32_t>(snapshot.Material.AlphaCutoff);
@@ -1366,7 +1372,7 @@ namespace NorvesLib::Core::Rendering
         parameters.ImageState[3] = static_cast<uint32_t>(
             context.SnapshotRayTracingScene->Instances.size());
         parameters.ImageState[2] = history.SampleCount;
-        parameters.RayAlphaClip[0] = context.SnapshotRayTracingScene->HasMaskedInstances() ? 1u : 0u;
+        parameters.RayAlphaClip[0] = context.SnapshotRayTracingScene->GetMaskedInstanceBits();
         if (bSkyValid)
         {
             const Math::Vector3 sunDirection = MakeSunDirectionFromAltitudeAzimuth(

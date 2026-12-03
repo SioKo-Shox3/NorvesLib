@@ -45,7 +45,7 @@ void main()
     }
 
     uint textureIndex = instance.alphaClip.x & RAY_ALPHA_TEXTURE_INDEX_MASK;
-    if (textureIndex == 0u || textureIndex >= uint(materialTextures.length()))
+    if (textureIndex >= uint(materialTextures.length()))
     {
         return;
     }
