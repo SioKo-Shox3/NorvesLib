@@ -14760,3 +14760,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: Game の Debug ビルド(`cmake --build build --config Debug --target Game -- /m:1`)は `MultiViewCapture.cpp` を再コンパイルして `Game.exe` までリンクし Exit code 0。台本の構文の検査は parse_errors=0・exit=0。試験は作らない・回さない決まり。撮影・計測の確かめは回さない決まり。
 - 人が見るときの見どころ(追加): `-GameArgs renderer=path-tracing,renderer=raster` のように同じ引数を重ねても台本が Game と同じ解釈で照合すること。荒野で描画の縮小を掛けたセッションの manifest の `aspectRatio` が内部解像度の比になること。起動しての実行は G18-GR102-CHECK。
 - U14 余分なファイルの照合で名前の無い連番の PNG・EXR も拾う: 着地(直し 0 回)
+- Done(G18-GR102-CAPTURE-SESSION 再開後の直し): 書き出しの台本の余分なファイルの照合で、出力先の列挙の条件を `^\d+\.(?:.+\.)?(?i:png|exr)$` にし、`0000.png`・`0001.exr` のような名前の無い連番も拾って余分なファイルとして終了コード 1 にする。`Get-ExportFiles` の呼び出しは起動前の削除(既知の名前だけ)と出力の照合(連番の PNG・EXR 全部)の 2 か所で、削除の範囲は変えていない。
+- 確かめ: 台本の構文の検査は exit code 0。新しい条件は `0000.color.png`・`0000.png`・`0001.exr`・`0000.export.depth.exr`・`0000.object_id.exr`・`0000.PNG` に当たり、`manifest.json`・`a0000.png`・`0000.txt`・`0000png` に当たらない。Game の Debug ビルド(`cmake --build build --config Debug --target Game -- /m:1`)は `Game.exe` までリンクしてエラー 0 件・exit code 0。試験は作らない・回さない決まり。撮影・計測の確かめは回さない決まり。
+- Next: 起動しての書き出しの実行と PT・ラスタの距離の比べは G18-GR102-CHECK。
