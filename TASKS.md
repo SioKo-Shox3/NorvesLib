@@ -10199,7 +10199,7 @@
 - notes: 設計はロードマップ 3708〜3710 行（1-1・1-2）・3760 行（4-1）と受け入れ確認 A1（4068 行）、要件 `#### GR112`（11521 行〜）。今の事実: ルートの `CMakeLists.txt` に MSVC のフラグの設定は無く、`cmake/` のディレクトリも無い（新しく作る）。Release は PDB を出さない（ロードマップ 3682 行）。PDB はシンボルでコードの振る舞いを変えないので、AGENTS.md の絶対規則 8（Release にデバッグ機能を入れない）には当たらないと読んだ。試験は足さない（ビルドの設定と台本の `-CheckOnly` で確かめる。BuildInfo の中身の写しの試験は契約を反証しない）。配布物に PDB を入れないことは G19-GR110-DIST-PACKAGE の中身の検査が見る。共有のファイル（ルートの `CMakeLists.txt`）は差分を小さくする。
 
 ## G19-GR112-CRASH-WRITER: 落ちたときに、ヒープとロックを使わずに report.txt・ログの末尾・ミニダンプを書く仕組みと、ログの末尾を持つ静的なリングを作る
-- status: todo
+- status: blocked
 - after: G19-GR112-BUILD-INFO
 - gr: GR112
 - done-when: (1) `Library/Core/Public/Diagnostics/DiagnosticLogRing.h`・`Private/Diagnostics/DiagnosticLogRing.cpp`: 256 バイト固定の POD のスロット(stamp 8B・QPC 8B・threadId 4B・level 1B・flags 1B・line 2B・category[24]・text[208])を 2048 個(512 KiB)、静的な領域に置く(ヒープ無し・ダンプの DataSegs に入る)。書き手は `idx = head.FetchAdd(1)`、stamp = idx×2+1 → 本文 → stamp = idx×2+2(release)。読み手は stamp を前後で確かめ、食い違えば捨てる。本文も `Thread::Atomic` の語で読み書きし、読み手と書き手が同じスロットに同時にアクセスしてもデータ競合(未定義動作)にならないようにする(`RingBuffer.h` は SPSC なので使わない)。洪水の制限: 書式の文字列のポインタをキーにした 64 枠の表を使う。ポインタは `LogEntry` に足す既定 nullptr の欄で `Logger::Log` から渡し、無いときは呼ぶ所のファイル名 + 行のハッシュを使う。64 枠を全部探し、空きの枠か最も古い枠を使う。窓の秒と件数は 1 つの原子の値で一緒に更新し、古い秒で巻き戻さない。1 秒あたり 30 件を超えた分を捨てて数え、次の窓(または枠を追い出す前)に「省略 N 件」を 1 行入れる。
