@@ -671,6 +671,7 @@ namespace NorvesLib::Core::Rendering
 
         if (view->GetPassCount() > 0)
         {
+            view->ResetLastRenderRecordFailed();
             view->Render(*request.Context);
             if (view->HasLastRenderRecordFailed())
             {
@@ -681,6 +682,7 @@ namespace NorvesLib::Core::Rendering
 
         if (dynamic_cast<CanvasView*>(view))
         {
+            view->ResetLastRenderRecordFailed();
             view->Render(*request.Context);
             if (view->HasLastRenderRecordFailed())
             {

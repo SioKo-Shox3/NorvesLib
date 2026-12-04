@@ -33,26 +33,34 @@ namespace NorvesLib::Core::Rendering
 
     bool PostProcessStack::Initialize(ViewRenderContext &context)
     {
-        if (m_bInitialized)
-        {
-            return true;
-        }
-
-        // 既に追加されているパスを初期化
+        // スタックの初期化時は無効なパスも初期化し、以降は有効なパスだけを初期化する。
+        // 有効なパスの初期化失敗は呼び出し元へ返し、無効なパスの失敗は警告して処理を続ける。
         for (auto &pass : m_Passes)
         {
-            if (pass && !pass->IsInitialized())
+            if (!pass || pass->IsInitialized() || (m_bInitialized && !pass->IsEnabled()))
             {
-                if (!pass->Initialize(context))
-                {
-                    NORVES_LOG_ERROR("PostProcessStack", "パス '%s' の初期化に失敗しました", pass->GetName());
-                    return false;
-                }
+                continue;
             }
+
+            if (pass->Initialize(context))
+            {
+                continue;
+            }
+
+            if (pass->IsEnabled())
+            {
+                NORVES_LOG_ERROR("PostProcessStack", "パス '%s' の初期化に失敗しました", pass->GetName());
+                return false;
+            }
+
+            NORVES_LOG_WARNING("PostProcessStack", "無効なパス '%s' の初期化に失敗しました", pass->GetName());
         }
 
-        m_bInitialized = true;
-        NORVES_LOG_INFO("PostProcessStack", "PostProcessStack initialized (%u passes)", GetPassCount());
+        if (!m_bInitialized)
+        {
+            m_bInitialized = true;
+            NORVES_LOG_INFO("PostProcessStack", "後段スタックを初期化しました（パス %u 個）", GetPassCount());
+        }
         return true;
     }
 

@@ -66,14 +66,11 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
-        if (!m_PostProcessStack->IsInitialized())
+        if (!m_PostProcessStack->Initialize(context))
         {
-            if (!m_PostProcessStack->Initialize(context))
-            {
-                m_bInitializeFailed = true;
-                NORVES_LOG_ERROR("LegacyViewPassAdapter", "後段スタックの初期化に失敗しました");
-                return;
-            }
+            m_bInitializeFailed = true;
+            NORVES_LOG_ERROR("LegacyViewPassAdapter", "後段スタックの初期化に失敗しました");
+            return;
         }
 
         m_PostProcessStack->Setup(context);

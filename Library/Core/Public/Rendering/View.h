@@ -255,6 +255,12 @@ namespace NorvesLib::Core::Rendering
          */
         bool HasLastRenderRecordFailed() const { return m_bLastRenderRecordFailed; }
 
+        /**
+         * @brief Render の呼び出し側が描画前に呼び、記録失敗フラグを解除する。
+         * 派生クラスの Render が View::Render を通らずに戻っても、前回の失敗状態が残らないようにする。
+         */
+        void ResetLastRenderRecordFailed() { m_bLastRenderRecordFailed = false; }
+
         /** @brief RenderThread-only executor seam for the exported SceneColor texture. */
         const RHI::TexturePtr& GetFrameSceneColorTexture() const;
 
