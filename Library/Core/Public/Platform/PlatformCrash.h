@@ -75,14 +75,19 @@ namespace NorvesLib::Core::Platform
 
     /**
      * @brief 起動時に写した %TEMP% を末尾の区切り付きで書き、文字数を返す。失敗時は 0
-     * 一時ディレクトリの写しがなければ、現在の値を取得する。
+     * 写しがなければ 0 を返す。報告時の環境参照を避けるため、InitializeCrashDumpWriter を先に呼ぶ。
      */
     uint32_t GetCrashTempDirectory(wchar_t* out, uint32_t outChars) noexcept;
 
     /** @brief ローダーロックを取らずにシステム情報を得る。OS の版は起動時の写しを使う */
     void GetCrashSystemInfo(CrashSystemInfo& out) noexcept;
     uint32_t GetCrashCommandLine(wchar_t* out, uint32_t outChars) noexcept;
+
+    /** @brief 平常時の初期化だけで使う。環境ブロックのロックを取るため、報告中は呼ばない */
     uint32_t GetCrashEnvironmentVariable(const wchar_t* name, wchar_t* out, uint32_t outChars) noexcept;
+
+    /** @brief 2 つのコード点が、OS の大文字の表で大文字・小文字を区別せずに等しければ true。ヒープもロックも使わない */
+    bool CodePointsEqualIgnoreCaseForCrash(uint32_t a, uint32_t b) noexcept;
 
     /**
      * @brief 例外情報を写し、ローダーロックを取らずに例外アドレスのモジュールを調べる

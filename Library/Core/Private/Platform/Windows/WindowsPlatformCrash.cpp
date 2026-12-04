@@ -446,7 +446,8 @@ namespace NorvesLib::Core::Platform
             }
             return CopyTerminated(GCrashStartupInfo.m_TempDirectory, out, capacity);
         }
-        return ReadTempDirectory(out, capacity);
+        out[0] = L'\0';
+        return 0;
     }
 
     void GetCrashSystemInfo(CrashSystemInfo& out) noexcept
@@ -510,6 +511,34 @@ namespace NorvesLib::Core::Platform
         }
         out[length] = L'\0';
         return length;
+    }
+
+    // ファイルシステムと同じ OS の大文字の表をロックなしで使えるため、CompareStringOrdinal を選ぶ。
+    bool CodePointsEqualIgnoreCaseForCrash(uint32_t a, uint32_t b) noexcept
+    {
+        if (a == b)
+        {
+            return true;
+        }
+
+        if (a <= 0x7F || b <= 0x7F)
+        {
+            const auto toUpperAscii = [](uint32_t codePoint) noexcept
+            {
+                return codePoint >= 'a' && codePoint <= 'z' ? codePoint - ('a' - 'A') : codePoint;
+            };
+            return toUpperAscii(a) == toUpperAscii(b);
+        }
+
+        if (a > 0xFFFF || b > 0xFFFF ||
+            (a >= 0xD800 && a <= 0xDFFF) || (b >= 0xD800 && b <= 0xDFFF))
+        {
+            return false;
+        }
+
+        const wchar_t wa = static_cast<wchar_t>(a);
+        const wchar_t wb = static_cast<wchar_t>(b);
+        return CompareStringOrdinal(&wa, 1, &wb, 1, TRUE) == CSTR_EQUAL;
     }
 
     // VirtualQuery と NtQueryVirtualMemory はローダーロックもヒープも使わない。
