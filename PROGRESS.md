@@ -14976,3 +14976,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: `--visibility-buffer=off` で、画面の端の外から頂点アニメで画面内へ動くスキンと、その位置に立つ別のスキンを置いた所(見えている方の ID が入ること)。毛の人物が画面の端にかかる所(殻だけが見える画素にも ID が入ること)。
 - Next: GPU と起動の確かめは G18-GR102-CHECK(撮影・計測の確かめは回さない決まり)。
 - U1 split の全 mesh に Load で描画 lease を出し、Matches を lease ありの照合に替える: 着地(直し 0 回)
+- U2 split の描画 lease について文書を今の振る舞いに書き直す: 着地(直し 0 回)
