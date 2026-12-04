@@ -14916,3 +14916,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: U1 を載せた内容で `cmake --build build --config Debug -- /m:1` が終了コード 0、`NorvesModule_Gameplay.lib`(ProgressionState.cpp を含む)と `Game.exe` のリンクまで通り、`: error ` は 0 件(`.harness/runs/20261204-154823/G8-GR76-RESET-LIFETIME-P2-U1-verify.txt`)。git diff の numstat は 2 通りで一致(BOM・CRLF を保持)。
 - Notes: done-when (3) の `ProgressionStateTest` の確かめと、verify の ctest(ProgressionStateTest・EnemyStateMachineTest・DefeatGateTest・EncounterSerializationTest)は、試験を作らない・回さない決まりにより作っていない・回していない(`Test/` は既に無い)。verify のビルドの行は試験のターゲットを外した Debug の全体のビルドで回した。
 - U1 装置の maxDrawIndirectCount を能力に載せ、間接描画の検査に使う: 着地(直し 0 回)
+- U2 MegaGeometry の区間の容量を maxDrawIndirectCount 以下に抑える: 着地(直し 0 回)
