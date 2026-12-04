@@ -256,6 +256,12 @@ namespace NorvesLib::Core::Environment
         return ClockHoursForGameTime(m_BaseState.GameTimeSeconds);
     }
 
+    float EnvironmentSystem::ToPublicClockHours(double wrappedHours)
+    {
+        const float hours = static_cast<float>(wrappedHours);
+        return hours < 24.0f ? hours : 0.0f;
+    }
+
     bool EnvironmentSystem::TransitionClockToHours(double hours, double seconds)
     {
         if (!m_bEnabled)
@@ -268,7 +274,15 @@ namespace NorvesLib::Core::Environment
             return false;
         }
 
-        const double forwardHours = WrapClockHours(WrapClockHours(hours) - GetClockHours());
+        const double targetHours = WrapClockHours(hours);
+        const double currentHours = GetClockHours();
+        if (ToPublicClockHours(targetHours) == ToPublicClockHours(currentHours))
+        {
+            m_ClockTransition = {};
+            return true;
+        }
+
+        const double forwardHours = WrapClockHours(targetHours - currentHours);
         const double forwardSeconds = forwardHours * SecondsPerHour;
         if (forwardSeconds == 0.0)
         {
@@ -553,22 +567,20 @@ namespace NorvesLib::Core::Environment
         }
 
         const bool bClockActive = IsClockActive();
-        const double clampedDelta = worldDeltaSeconds < MaxTickDeltaSeconds
-            ? static_cast<double>(worldDeltaSeconds) : MaxTickDeltaSeconds;
-        const double delta = bClockActive ? clampedDelta * m_BaseState.ClockTimeScale : clampedDelta;
-        const bool bTransitionActive = bClockActive && m_ClockTransition.DurationSeconds > 0.0;
-        if (delta <= 0.0 && !bTransitionActive)
-        {
-            return;
-        }
-
-        if (delta > 0.0)
-        {
-            AdvanceNanoseconds(NanosecondsForGameTime(delta));
-        }
-        if (bTransitionActive)
+        if (bClockActive && m_ClockTransition.DurationSeconds > 0.0)
         {
             AdvanceClockTransition(worldDeltaSeconds);
+        }
+        else
+        {
+            const double clampedDelta = worldDeltaSeconds < MaxTickDeltaSeconds
+                ? static_cast<double>(worldDeltaSeconds) : MaxTickDeltaSeconds;
+            const double delta = bClockActive ? clampedDelta * m_BaseState.ClockTimeScale : clampedDelta;
+            if (delta <= 0.0)
+            {
+                return;
+            }
+            AdvanceNanoseconds(NanosecondsForGameTime(delta));
         }
         RebuildEffective();
     }
@@ -1066,8 +1078,7 @@ namespace NorvesLib::Core::Environment
         {
             return;
         }
-        const float hours = static_cast<float>(GetClockHours());
-        m_BaseState.TimeOfDayHours = hours < 24.0f ? hours : 0.0f;
+        m_BaseState.TimeOfDayHours = ToPublicClockHours(GetClockHours());
         const SunAltAz sun = ComputeSunAltAz(m_BaseState.TimeOfDayHours, m_SunPath);
         m_BaseState.SunAltitudeDegrees = sun.AltitudeDegrees;
         m_BaseState.SunAzimuthDegrees = sun.AzimuthDegrees;

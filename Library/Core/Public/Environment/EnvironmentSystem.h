@@ -42,7 +42,7 @@ namespace NorvesLib::Core::Environment
      * 次のフレームで上書きされる。Manual では天気と太陽を SetTarget または SetImmediate で変える。
      * Clock では GameTimeSeconds / 3600 を 24 時間に巻き、太陽は SunPath、天候は種から作る予定表で決める。
      * ClockTimeScale は Clock の通常の進みに掛け、手動の太陽は上書きの層で重ねる。
-     * 時計の遷移は World の経過時間に沿って、指定時刻までの前進量を通常の時計の進みに加える。
+     * 時計の遷移中は通常の進行を止め、World の経過時間に沿って次に来る指定時刻へ滑らかに進む。
      * Clock が太陽を動かす間だけ、SceneRevision の太陽の量子化の幅を 1 度にする。
      * 解決には Enable で受けた場面の土台を使い、状態にある欄だけを重ねて大気定数などを保持する。
      * Enable で RainTuning.json を読み、上書き後の雨量に応じた霧の密度の増分を Resolve で足す。
@@ -80,8 +80,9 @@ namespace NorvesLib::Core::Environment
         bool IsClockActive() const;
         /// 時計の時刻（時、[0, 24)）。GameTimeSeconds / 3600 を 24 時間に巻いた値。
         double GetClockHours() const;
-        /// Clock のとき、次に指定時刻になるまでの前進量を World の seconds 秒で滑らかに加える。
-        /// seconds が 0 なら SkipTo で飛ばす。Clock が無効、引数が非有限、または seconds が負なら false。
+        /// Clock の通常の進行を止め、World の seconds 秒で次に来る指定時刻に着く。
+        /// 公開の float 精度で現在と同じ時刻なら、進行中の遷移を解除し、時刻を変えずに true を返す。
+        /// 異なる時刻で seconds が 0 なら SkipTo で飛ばす。Clock が無効、引数が非有限、または seconds が負なら false。
         bool TransitionClockToHours(double hours, double seconds);
         /// Clock が現在書き込む太陽・時刻と、天候の予定表が決める欄を返す。
         EnvironmentFieldMask GetClockDrivenFields() const;
@@ -208,6 +209,7 @@ namespace NorvesLib::Core::Environment
             uint32_t moduleIndex, const char* name, const Particle::VfxValue& value);
         void LoadClockData();
         void RebuildWeatherTrack();
+        static float ToPublicClockHours(double wrappedHours);
         void ApplyClock();
         bool EvaluateClockWeather(double gameTimeSeconds, EnvironmentTarget& outTarget) const;
         float ScheduledRainAt(double gameTimeSeconds) const;
