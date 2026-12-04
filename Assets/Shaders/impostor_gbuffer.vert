@@ -33,10 +33,63 @@ layout(location = 9) flat out float fragCellResolution;
 layout(location = 10) flat out vec3 fragTint;
 layout(location = 11) flat out float fragLodCrossfade;
 
-vec3 NormalizeAxisOrDefault(vec3 axis, vec3 defaultAxis)
+// CreateWorldRowVector が作る世界行列は GLSL では S·Q となり、各行に拡縮が掛かる。
+// 拡縮がほぼ 0 の行は、1 行なら残る 2 行の外積、2 行なら残る軸に直交する基底で補う。
+// 3 行とも退化する場合は単位行列を使い、いずれの場合も Q の直交性を保つ。
+// 負の拡縮は正規化後も符号を残し、鏡映した形に合うセルと法線を得る。
+mat3 ExtractWorldToObjectRotation(mat3 objectAxes)
 {
-    float axisLength = length(axis);
-    return axisLength > 0.0 ? axis / axisLength : defaultAxis;
+    mat3 rotation = mat3(
+        vec3(objectAxes[0][0], objectAxes[1][0], objectAxes[2][0]),
+        vec3(objectAxes[0][1], objectAxes[1][1], objectAxes[2][1]),
+        vec3(objectAxes[0][2], objectAxes[1][2], objectAxes[2][2]));
+    vec3 rowLengths = vec3(length(rotation[0]), length(rotation[1]), length(rotation[2]));
+    float maxLength = max(max(rowLengths.x, rowLengths.y), rowLengths.z);
+    float threshold = max(maxLength * 1e-4, 1e-12);
+
+    int validCount = 0;
+    int validRow = 0;
+    int degenerateRow = 0;
+    for (int i = 0; i < 3; ++i)
+    {
+        if (rowLengths[i] < threshold)
+        {
+            degenerateRow = i;
+        }
+        else
+        {
+            rotation[i] /= rowLengths[i];
+            validRow = i;
+            ++validCount;
+        }
+    }
+
+    if (validCount == 0)
+    {
+        return mat3(1.0);
+    }
+    if (validCount == 1)
+    {
+        vec3 axis = rotation[validRow];
+        vec3 absAxis = abs(axis);
+        int helperIndex = absAxis.x <= absAxis.y ? 0 : 1;
+        if (absAxis.z < absAxis[helperIndex])
+        {
+            helperIndex = 2;
+        }
+        vec3 helperAxis = vec3(0.0);
+        helperAxis[helperIndex] = 1.0;
+
+        vec3 perpendicular = normalize(cross(axis, helperAxis));
+        rotation[(validRow + 1) % 3] = perpendicular;
+        rotation[(validRow + 2) % 3] = cross(axis, perpendicular);
+    }
+    else if (validCount == 2)
+    {
+        rotation[degenerateRow] = cross(rotation[(degenerateRow + 1) % 3],
+                                        rotation[(degenerateRow + 2) % 3]);
+    }
+    return rotation;
 }
 
 void main()
@@ -72,13 +125,7 @@ void main()
                     impostor.cameraRight.xyz * (local.x * sizeWorld.x) +
                     impostor.cameraUp.xyz * (local.y * sizeWorld.y);
 
-    // GLSL の世界行列は回転後にワールドの各軸で拡縮する形 (S·Q) なので、
-    // 各行を正規化して拡縮を取り除き、回転を取り出す。
-    mat3 objectAxes = mat3(instanceData.world);
-    mat3 worldToObject = mat3(
-        NormalizeAxisOrDefault(vec3(objectAxes[0][0], objectAxes[1][0], objectAxes[2][0]), vec3(1.0, 0.0, 0.0)),
-        NormalizeAxisOrDefault(vec3(objectAxes[0][1], objectAxes[1][1], objectAxes[2][1]), vec3(0.0, 1.0, 0.0)),
-        NormalizeAxisOrDefault(vec3(objectAxes[0][2], objectAxes[1][2], objectAxes[2][2]), vec3(0.0, 0.0, 1.0)));
+    mat3 worldToObject = ExtractWorldToObjectRotation(mat3(instanceData.world));
 
     gl_Position = impostor.projection * impostor.view * vec4(worldPos, 1.0);
     fragWorldPos = worldPos;
