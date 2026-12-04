@@ -15179,3 +15179,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`FurShellLod.cpp`・`GBufferPass.cpp`・`ObjectIdExportPass.cpp` を再コンパイルし、`Core.lib` と `Game.exe` までリンク)、`: error ` は 0 件。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。ctest・撮影・起動は回さない決まり。
 - 人が見るときの見どころ: `--visibility-buffer=off` で、画面の端の外から頂点アニメで画面内へ動くスキンと、その位置に立つ別のスキンを置いた所(見えている方の ID が入ること)。毛の人物が画面の端にかかる所(殻だけが見える画素にも ID が入ること)。
 - Next: GPU と起動の確かめは G18-GR102-CHECK(撮影・計測の確かめは回さない決まり)。
+- U1 全ミップの転送に失敗したら TextureAssetRuntime::CreateTexture が Invalid を返す: 着地(直し 0 回)
