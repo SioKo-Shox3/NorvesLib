@@ -14923,3 +14923,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: done-when (6) の試験(`ScriptGameplayBindingsTest`・`ScriptPhysicsEventTest`・`ScriptApiSurface.txt` の更新)は、試験を作らない・回さない決まりにより作っていない。verify の ctest も回していない。
 - Notes: 取得の口が無い値は `Anim` の名前つきのパラメータとトリガー、`Audio` の音量と音程(設定のみ)。カメラの値はすべて取得の口がある。ソケットの付け外しは配送の直前に状態を見比べて拾うので、2 回の配送の間に付けて外す(またはその逆)と届かない。どちらも Scripting.md に書いた。
 - U9 イベントの配送を固定ステップのループの後(段 LateTick の先頭)へ移す: 着地(直し 0 回)
+- U10 主カメラを描画中の主カメラから引き、ソケットの付け外しを付け先とソケットの組で見比べる: 着地(直し 0 回)
