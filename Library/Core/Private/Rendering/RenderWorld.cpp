@@ -167,8 +167,9 @@ namespace NorvesLib::Core::Rendering
 
         // RenderingCoordinatorの終了（RHIリソース解放を含む）
         m_RenderingCoordinator.Shutdown();
-        m_AovObjectNameSnapshot.reset();
-        m_AovObjectNameRequestId = 0;
+#if NORVES_ENABLE_STATS
+        m_AovObjectNamesByFrame.clear();
+#endif
 
         // デバイス参照の解放（Engine層がRHI終了を管理）
         m_Device.reset();
@@ -525,6 +526,20 @@ namespace NorvesLib::Core::Rendering
         // パケットを確定（Writing→Ready）して返す
         FramePacket *packet = m_RenderingCoordinator.EndFrame();
 
+#if NORVES_ENABLE_STATS
+        // 同じ要求が複数のパケットに載るため、確定したパケットごとに名前を写す。
+        if (packet && packet->CaptureRequest.IsValid() && packet->CaptureRequest.bIncludeAov)
+        {
+            constexpr size_t MaxAovObjectNameFrames = 8;
+            if (m_AovObjectNamesByFrame.size() >= MaxAovObjectNameFrames)
+            {
+                m_AovObjectNamesByFrame.erase(m_AovObjectNamesByFrame.begin());
+            }
+            m_AovObjectNamesByFrame.push_back({
+                packet->CaptureRequest.RequestId, packet->FrameNumber, BuildAovObjectNameSnapshot()});
+        }
+#endif
+
         if (m_bMultiThreadedRendering && m_RenderThread.IsRunning())
         {
             // ========================================
@@ -613,13 +628,7 @@ namespace NorvesLib::Core::Rendering
             return {};
         }
 
-        const FrameCaptureRequestResult result = m_RenderingCoordinator.RequestFrameCapture(request);
-        if (result.IsAccepted() && request.bIncludeAov)
-        {
-            m_AovObjectNameSnapshot = BuildAovObjectNameSnapshot();
-            m_AovObjectNameRequestId = result.RequestId;
-        }
-        return result;
+        return m_RenderingCoordinator.RequestFrameCapture(request);
     }
 
     bool RenderWorld::TryConsumeCapturedFrame(CapturedFrame& outFrame)
@@ -635,12 +644,21 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        if (outFrame.RequestId == m_AovObjectNameRequestId && outFrame.Aov.bValid && m_AovObjectNameSnapshot)
+#if NORVES_ENABLE_STATS
+        // 要求 ID は受付順に増えるため、受け取った要求以前の記録は表の先頭に並ぶ。
+        const auto first = m_AovObjectNamesByFrame.begin();
+        const auto end = m_AovObjectNamesByFrame.end();
+        auto firstNewer = first;
+        for (; firstNewer != end && firstNewer->RequestId <= outFrame.RequestId; ++firstNewer)
         {
-            ApplyAovObjectNameSnapshot(*m_AovObjectNameSnapshot, outFrame.Aov.Camera);
+            if (outFrame.Aov.bValid && firstNewer->RequestId == outFrame.RequestId &&
+                firstNewer->FrameNumber == outFrame.FrameNumber)
+            {
+                ApplyAovObjectNameSnapshot(*firstNewer->Snapshot, outFrame.Aov.Camera);
+            }
         }
-        m_AovObjectNameSnapshot.reset();
-        m_AovObjectNameRequestId = 0;
+        m_AovObjectNamesByFrame.erase(first, firstNewer);
+#endif
         return true;
     }
 

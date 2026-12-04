@@ -99,7 +99,7 @@ namespace NorvesLib::Core::Rendering
      *   照明の出力がグラフに無い構成では -1。
      * 印（RGBA32F）: r = 画素の三角形が地形の面（MegaTerrainBlend::IsTerrainSurface の材質）なら 1、ほかの物なら 0。
      *   地形の判定は可視バッファの解決が面の法線と同じフレームに書いた画素だけにあり、書かれていない画素の r は 255。
-     *   g = デバイス深度、b = 物の画素は 1、a = 物の ID（無いときは 0）。
+     *   g = 物の ID（無いときは 0）、b = 物の画素は 1、a = デバイス深度。
      * 空の画素（照明と同じ判定: アルベドの a < 0.01）は表面 0・法線 0・深度 +∞・可視率 0・印 0。
      * GBufferDebugPass の可視化と違い後処理を通さず、出力は "Capture.AovSurface"・"Capture.AovGeometry"・"Capture.AovLighting"・
      * "Capture.AovIds" としてグラフの外へ出す（View が拾い、撮影の元にする）。統計が有効な構成（Debug・RelWithDebInfo）だけに存在する。

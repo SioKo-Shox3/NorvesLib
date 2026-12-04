@@ -14,7 +14,7 @@ layout(set = 0, binding = 0) uniform MVPData
     vec4 cameraPosition;
     vec4 objectColor;
     vec4 emissiveColor;  // rgb=エミッシブカラー, a=エミッシブ強度
-    vec4 pomParams;      // x=heightScale, y=hasHeightMap, z=debugMode, w=debugPayloadSupported
+    vec4 pomParams;      // x=高さの倍率、y=高さマップの有無（1/0）、z=デバッグ表示モード、w=デバッグ用データを渡せるか（1/0）
     mat4 previousView;
     mat4 previousProjection;
     vec4 frameParams;    // x=前のカメラがあるか（1/0）, y=発光に掛けるプリエクスポージャ, z=変位の頂点の間隔（UV）, w=描画の番号がLODの段か（1/0）
