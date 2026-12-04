@@ -3,12 +3,24 @@
 #include "Asset/RigSplitWire.h"
 #include "Resource/SkeletalSubmeshLayout.h"
 #include "Asset/CookedSkeletalNameCodec.h"
+#include "Thread/Atomic.h"
 
 #include <utility>
 
 namespace NorvesLib::Core
 {
+    namespace
+    {
+        // 全インスタンスで採番を共有し、0 は未設定値として予約する。
+        Thread::Atomic<uint64_t> g_NextPoseRevision{1};
+    }
+
     IMPLEMENT_CLASS(SkinnedMeshResource, Resource)
+
+    uint64_t SkinnedMeshResource::AcquirePoseRevision() noexcept
+    {
+        return g_NextPoseRevision.FetchAdd(1);
+    }
 
     SkinnedMeshResource::SkinnedMeshResource() = default;
 
@@ -67,7 +79,7 @@ namespace NorvesLib::Core
 
     void SkinnedMeshResource::Unload()
     {
-        ++m_PoseRevision;
+        m_PoseRevision = AcquirePoseRevision();
         ++m_SplitMeshGeneration;
         m_PoseBounds = {};
         m_SplitMesh.reset();
@@ -176,7 +188,7 @@ namespace NorvesLib::Core
         m_SubMeshes.clear();
         m_MaterialSlots = std::move(slots);
         m_SlotMaterialSources = std::move(sources);
-        ++m_PoseRevision;
+        m_PoseRevision = AcquirePoseRevision();
         m_SplitMesh = mesh.m_Data;
         m_bSplitV1 = true;
         Animation::BuildMeshPoseBounds(m_SplitMesh->Vertices, 0, m_PoseBounds);
@@ -206,7 +218,7 @@ namespace NorvesLib::Core
         {
             return;
         }
-        ++m_PoseRevision;
+        m_PoseRevision = AcquirePoseRevision();
         m_Vertices = std::move(vertices);
         Animation::BuildMeshPoseBounds(m_Vertices, 0, m_PoseBounds);
     }
@@ -217,6 +229,7 @@ namespace NorvesLib::Core
         {
             return;
         }
+        m_PoseRevision = AcquirePoseRevision();
         m_Indices = std::move(indices);
     }
 
@@ -247,7 +260,7 @@ namespace NorvesLib::Core
         {
             return;
         }
-        ++m_PoseRevision;
+        m_PoseRevision = AcquirePoseRevision();
         m_MeshNodeGlobalTransform = transform;
     }
 
