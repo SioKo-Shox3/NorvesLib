@@ -1,4 +1,4 @@
-﻿// 撮影の AOV 用に、可視バッファの解決と、毛の全殻を含む GBuffer 深度に一致する再描画で連番を Capture.ObjectId へ書く。
+﻿// 撮影用に可視バッファを解決し、不透明物を GBuffer の順で再描画して、深度と一致した最初の ID を保持する。
 #include "ObjectIdExportPass.h"
 
 #if NORVES_ENABLE_STATS
@@ -7,7 +7,7 @@
 #include "Rendering/CameraViewConstants.h"
 #include "Rendering/FrameResourceOwner.h"
 #include "Rendering/FurShellLod.h"
-#include "Rendering/GBufferProgramRegistry.h"
+#include "Rendering/GBufferPass.h"
 #include "Rendering/MaterialTypes.h"
 #include "Rendering/MegaGeometryPass.h"
 #include "Rendering/ProceduralMeshGenerator.h"
@@ -29,16 +29,18 @@ namespace NorvesLib::Core::Rendering
 {
     namespace
     {
-        constexpr RHI::Format ObjectIdFormat = RHI::Format::R32_FLOAT;
+        constexpr RHI::Format ObjectIdFormat = RHI::Format::R32G32B32A32_FLOAT;
+        constexpr RHI::Format VisDepthSnapshotFormat = RHI::Format::R32_FLOAT;
         constexpr uint32_t MegaRange = 0;
         constexpr uint32_t ProceduralRange = 2;
         constexpr uint32_t SkinnedRange = 4;
         constexpr uint32_t LookupHeaderWords = 6;
 
-        RHI::RenderPassPtr CreateObjectIdClearRenderPass(RHI::IDevice& device)
+        RHI::RenderPassPtr CreateObjectIdClearRenderPass(RHI::IDevice& device, RHI::Format format)
         {
             RHI::AttachmentDesc colorAttachment;
-            colorAttachment.format = ObjectIdFormat;
+            colorAttachment.format = format;
+            colorAttachment.clearColor[3] = format == ObjectIdFormat ? 0.0f : 1.0f;
             colorAttachment.initialState = RHI::ResourceState::RenderTarget;
             colorAttachment.finalState = RHI::ResourceState::ShaderResource;
             RHI::RenderPassDesc desc;
@@ -81,7 +83,7 @@ namespace NorvesLib::Core::Rendering
             desc.depthStencilState.depthTestEnable = bCompareDepth;
             desc.depthStencilState.depthWriteEnable = false;
             desc.depthStencilState.depthCompareOp = RHI::CompareOp::Equal;
-            desc.blendState.attachments.push_back(RHI::BlendAttachmentDesc{});
+            desc.blendState.attachments.push_back(bCompareDepth ? ObjectIdBlendAttachment : RHI::BlendAttachmentDesc{});
             desc.renderPass = renderPass;
             desc.descriptorSetLayouts.push_back(layout->GetDesc());
             return device.CreateGraphicsPipeline(desc);
@@ -155,11 +157,15 @@ namespace NorvesLib::Core::Rendering
         }
 
         template <typename Vertex>
-        RHI::PipelinePtr CreateRedrawPipeline(RHI::IDevice& device, const RHI::RenderPassPtr& renderPass,
-                                             const RHI::ShaderPtr& vertexShader, const RHI::ShaderPtr& pixelShader,
-                                             const RHI::DescriptorSetDesc& descriptors,
-                                             RHI::CullMode cull = RHI::CullMode::None)
+        const RHI::PipelinePtr& GetOrCreateRedrawPipeline(RHI::PipelinePtr& pipeline, RHI::IDevice& device,
+                                                          const RHI::RenderPassPtr& renderPass,
+                                                          const RHI::ShaderPtr& vertexShader, const RHI::ShaderPtr& pixelShader,
+                                                          const RHI::DescriptorSetLayoutPtr& layout, RHI::CullMode cull)
         {
+            if (pipeline || !vertexShader || !pixelShader || !layout)
+            {
+                return pipeline;
+            }
             RHI::GraphicsPipelineDesc desc;
             desc.vertexShader = vertexShader;
             desc.pixelShader = pixelShader;
@@ -175,10 +181,11 @@ namespace NorvesLib::Core::Rendering
             desc.depthStencilState.depthTestEnable = true;
             desc.depthStencilState.depthWriteEnable = false;
             desc.depthStencilState.depthCompareOp = RHI::CompareOp::Equal;
-            desc.blendState.attachments.push_back(RHI::BlendAttachmentDesc{});
+            desc.blendState.attachments.push_back(ObjectIdBlendAttachment);
             desc.renderPass = renderPass;
-            desc.descriptorSetLayouts.push_back(descriptors);
-            return device.CreateGraphicsPipeline(desc);
+            desc.descriptorSetLayouts.push_back(layout->GetDesc());
+            pipeline = device.CreateGraphicsPipeline(desc);
+            return pipeline;
         }
 
         uint32_t GetMeshInstanceCount(const DrawParams& draw, uint64_t instanceCapacity)
@@ -295,7 +302,7 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        m_RenderPass = CreateObjectIdClearRenderPass(*context.Device);
+        m_RenderPass = CreateObjectIdClearRenderPass(*context.Device, VisDepthSnapshotFormat);
         if (!m_RenderPass)
         {
             return false;
@@ -352,7 +359,7 @@ namespace NorvesLib::Core::Rendering
                                RHI::ResourceState::ShaderResource);
         m_OutputHandle = builder.WriteTextureAttachment(
             RenderGraphResourceNames::CaptureObjectIdVisDepth,
-            RGTextureDesc::RenderTarget(width, height, ObjectIdFormat, "Capture_ObjectIdVisDepth"),
+            RGTextureDesc::RenderTarget(width, height, VisDepthSnapshotFormat, "Capture_ObjectIdVisDepth"),
             RGAttachmentKind::Color, RHI::AttachmentLoadOp::Clear, RHI::AttachmentStoreOp::Store,
             RHI::ResourceState::RenderTarget, RHI::ResourceState::ShaderResource);
         builder.PreserveInsertionOrder();
@@ -465,7 +472,7 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        m_RenderPass = CreateObjectIdClearRenderPass(*device);
+        m_RenderPass = CreateObjectIdClearRenderPass(*device, ObjectIdFormat);
         if (!m_RenderPass)
         {
             return false;
@@ -534,14 +541,15 @@ namespace NorvesLib::Core::Rendering
         m_ResolveDescriptorSetLayout.reset();
         m_ResolveSampler.reset();
         m_RenderPass.reset();
-        m_RedrawPipeline.reset();
+        m_MegaRedrawLookupSet.reset();
+        m_MegaRedrawFramebuffer.reset();
         m_RedrawRenderPass.reset();
         m_RedrawVertexShader.reset();
         m_RedrawPixelShader.reset();
         m_RedrawDescriptorSetLayout.reset();
-        m_SkinnedRedrawPipeline.reset();
-        m_FurRedrawPipeline.reset();
-        m_TwoSidedFurRedrawPipeline.reset();
+        m_RedrawPipelines = {};
+        m_SkinnedRedrawPipelines = {};
+        m_FurRedrawPipelines = {};
         m_FurRedrawVertexShader.reset();
         m_SkinnedRedrawVertexShader.reset();
         m_SkinnedRedrawPixelShader.reset();
@@ -562,6 +570,8 @@ namespace NorvesLib::Core::Rendering
         m_VisibilityHandle = {};
         m_VisDepthSnapshotHandle = {};
         m_DepthHandle = {};
+        m_MegaRedrawLookupSet.reset();
+        m_MegaRedrawFramebuffer.reset();
         const ViewRenderContext* context = builder.GetContext();
         const uint32_t width = context ? context->GetActiveRenderWidth() : 0;
         const uint32_t height = context ? context->GetActiveRenderHeight() : 0;
@@ -591,7 +601,7 @@ namespace NorvesLib::Core::Rendering
 
     RHI::FramebufferPtr ObjectIdExportPass::PrepareRedrawFramebuffer(
         ViewRenderContext& context, const RHI::TexturePtr& color, const RHI::TexturePtr& depth,
-        bool bResolve, bool bRedrawMesh, bool bRedrawSkinned, bool bRedrawMega)
+        bool bResolve)
     {
         if (!depth || color->GetWidth() != depth->GetWidth() || color->GetHeight() != depth->GetHeight())
         {
@@ -601,10 +611,9 @@ namespace NorvesLib::Core::Rendering
         if (!m_RedrawRenderPass || m_RedrawRenderPass->GetDepthStencilFormat() != depth->GetFormat())
         {
             m_ResolvePipeline.reset();
-            m_RedrawPipeline.reset();
-            m_SkinnedRedrawPipeline.reset();
-            m_FurRedrawPipeline.reset();
-            m_TwoSidedFurRedrawPipeline.reset();
+            m_RedrawPipelines = {};
+            m_SkinnedRedrawPipelines = {};
+            m_FurRedrawPipelines = {};
 
             RHI::RenderPassDesc renderPassDesc;
             RHI::AttachmentDesc colorAttachment;
@@ -640,37 +649,6 @@ namespace NorvesLib::Core::Rendering
                 NORVES_LOG_WARNING("ObjectIdExportPass", "撮影用 ID の深度照合に使う全画面パイプラインを作れませんでした");
             }
         }
-        if (bRedrawMesh && !m_RedrawPipeline && m_RedrawVertexShader && m_RedrawPixelShader && m_RedrawDescriptorSetLayout)
-        {
-            m_RedrawPipeline = CreateRedrawPipeline<Mesh3DVertex>(*context.Device, m_RedrawRenderPass,
-                m_RedrawVertexShader, m_RedrawPixelShader, MakeRedrawDescriptorSetDesc());
-        }
-        if (bRedrawSkinned && !m_SkinnedRedrawPipeline &&
-            m_SkinnedRedrawVertexShader && m_SkinnedRedrawPixelShader && m_SkinnedRedrawDescriptorSetLayout)
-        {
-            m_SkinnedRedrawPipeline = CreateRedrawPipeline<SkinnedMeshVertex>(*context.Device, m_RedrawRenderPass,
-                m_SkinnedRedrawVertexShader, m_SkinnedRedrawPixelShader, MakeSkinnedRedrawDescriptorSetDesc());
-        }
-        if (bRedrawSkinned && m_FurRedrawVertexShader && m_SkinnedRedrawPixelShader && m_SkinnedRedrawDescriptorSetLayout)
-        {
-            const auto& descriptors = m_SkinnedRedrawDescriptorSetLayout->GetDesc();
-            if (!m_FurRedrawPipeline)
-            {
-                m_FurRedrawPipeline = CreateRedrawPipeline<SkinnedMeshVertex>(*context.Device, m_RedrawRenderPass,
-                    m_FurRedrawVertexShader, m_SkinnedRedrawPixelShader, descriptors, RHI::CullMode::Back);
-            }
-            if (!m_TwoSidedFurRedrawPipeline)
-            {
-                m_TwoSidedFurRedrawPipeline = CreateRedrawPipeline<SkinnedMeshVertex>(*context.Device, m_RedrawRenderPass,
-                    m_FurRedrawVertexShader, m_SkinnedRedrawPixelShader, descriptors, RHI::CullMode::None);
-            }
-        }
-        if (!(bResolve && m_ResolvePipeline) && !bRedrawMega && !(bRedrawMesh && m_RedrawPipeline) &&
-            !(bRedrawSkinned && (m_SkinnedRedrawPipeline || m_FurRedrawPipeline || m_TwoSidedFurRedrawPipeline)))
-        {
-            return {};
-        }
-
         RHI::FramebufferDesc framebufferDesc;
         framebufferDesc.renderPass = m_RedrawRenderPass;
         framebufferDesc.colorTargets.push_back(color);
@@ -715,50 +693,65 @@ namespace NorvesLib::Core::Rendering
         const auto* materials = context.Resources.Materials;
         const uint64_t instanceBytes = context.InstanceDataBuffer ? context.InstanceDataBuffer->GetSize() : 0u;
         const uint64_t instanceCapacity = instanceBytes / sizeof(GPUSceneInstanceData);
-        auto MakeVertexUniform = [&](MaterialHandle material)
+        auto MakeVertexUniform = [&](const MaterialResourceData* material)
         {
             ObjectIdVertexUniform uniform = frameUniform;
-            if (const auto* data = materials && material.IsValid() ? materials->GetData(material) : nullptr)
+            if (material)
             {
-                PackVertexAnimationMaterialConstants(data->VertexAnimation,
+                PackVertexAnimationMaterialConstants(material->VertexAnimation,
                                                      uniform.vertexAnimMaterial0, uniform.vertexAnimMaterial1);
             }
             return uniform;
         };
 
-        auto draws = MakeShared<Container::VariableArray<DrawCommand>>();
-        Container::UnorderedMap<uint64_t, RHI::DescriptorSetPtr> materialDescriptors;
-        for (const DrawCommand& source : context.GetActiveOpaqueCommands())
+        struct OverlayDraw
         {
-            const MaterialHandle material = source.Draw.MaterialHandle;
+            const DrawCommand* Source;
+            DrawCommand Command;
+        };
+
+        auto draws = MakeShared<Container::VariableArray<DrawCommand>>();
+        Container::VariableArray<OverlayDraw> overlayDraws;
+        Container::UnorderedMap<uint64_t, RHI::DescriptorSetPtr> materialDescriptors;
+        const auto prepareDraw = [&](const DrawCommand& source, const MaterialResourceData* materialData, bool bOverlay)
+        {
+            const auto appendDraw = [&](DrawCommand&& draw)
+            {
+                if (bOverlay)
+                {
+                    overlayDraws.push_back({&source, std::move(draw)});
+                }
+                else
+                {
+                    draws->push_back(std::move(draw));
+                }
+            };
+
             if (source.Draw.PayloadKind == DrawPayloadKind::Skinned)
             {
                 if (!bRedrawSkinned)
                 {
-                    continue;
+                    return;
                 }
                 const bool bFurShell = IsFurShellDraw(source);
-                const auto* materialData = bFurShell && materials && material.IsValid() ? materials->GetData(material) : nullptr;
-                RHI::PipelinePtr pipeline = m_SkinnedRedrawPipeline;
-                if (bFurShell)
-                {
-                    // 毛のプログラムは GBuffer のキーで決めた片面・両面のカリングを使う。
-                    const auto cull = MakeGBufferPipelineKey(materialData, true, false, source.Skinned.Opacity).Cull;
-                    pipeline = cull == RHI::CullMode::None ? m_TwoSidedFurRedrawPipeline : m_FurRedrawPipeline;
-                }
+                const auto cull = MakeGBufferPipelineKey(materialData, true, false, source.Skinned.Opacity).Cull;
+                auto& variant = (bFurShell ? m_FurRedrawPipelines : m_SkinnedRedrawPipelines)[static_cast<size_t>(cull)];
+                const auto& pipeline = GetOrCreateRedrawPipeline<SkinnedMeshVertex>(variant, *context.Device,
+                    m_RedrawRenderPass, bFurShell ? m_FurRedrawVertexShader : m_SkinnedRedrawVertexShader,
+                    m_SkinnedRedrawPixelShader, m_SkinnedRedrawDescriptorSetLayout, cull);
                 if (!pipeline)
                 {
-                    continue;
+                    return;
                 }
                 const auto lease = FindSkinnedRedrawLease(context, source, m_GBufferPrograms);
                 if (!lease)
                 {
-                    continue;
+                    return;
                 }
                 DrawCommand draw = source;
                 if (!PrepareSkinnedRedraw(context, draw, lease))
                 {
-                    continue;
+                    return;
                 }
 
                 const auto& prepared = draw.Skinned.Prepared;
@@ -767,15 +760,15 @@ namespace NorvesLib::Core::Rendering
                 const uint64_t previousBytes = prepared.PreviousPaletteBuffer->GetSize();
                 if (paletteBytes > UINT32_MAX || vertexBytes > UINT32_MAX || previousBytes > UINT32_MAX)
                 {
-                    continue;
+                    return;
                 }
                 const uint32_t id = m_Table.Assign(draw.Draw.ObjectId);
                 if (id == 0u)
                 {
-                    continue;
+                    return;
                 }
 
-                ObjectIdVertexUniform uniform = MakeVertexUniform(material);
+                ObjectIdVertexUniform uniform = MakeVertexUniform(materialData);
                 for (uint32_t i = 0; i < ShadingParamCount; ++i)
                 {
                     uniform.vertexAnimInstanceParams[i] = draw.Draw.ShadingParams[i];
@@ -814,13 +807,13 @@ namespace NorvesLib::Core::Rendering
                 const FrameUploadAllocation idConstants = context.FrameResources->AllocateConstants(objectId);
                 if (!constants.IsValid() || !idConstants.IsValid())
                 {
-                    continue;
+                    return;
                 }
                 const FrameDescriptorAllocation descriptor =
                     context.FrameResources->AllocateDescriptorSet(m_SkinnedRedrawDescriptorSetLayout);
                 if (!descriptor.IsValid())
                 {
-                    continue;
+                    return;
                 }
 
                 descriptor.Set->BindConstantBuffer(0, constants.Buffer, constants.GetOffset32(), constants.GetSize32());
@@ -833,30 +826,38 @@ namespace NorvesLib::Core::Rendering
                 draw.Pipeline = pipeline;
                 draw.DescriptorSet = descriptor.Set;
                 draw.DescriptorSetSlot = 0;
-                draws->push_back(std::move(draw));
-                continue;
+                appendDraw(std::move(draw));
+                return;
             }
 
-            if (!bRedrawMesh || !m_RedrawPipeline || !CanRedrawMesh(source.Draw, instanceCapacity, *meshes))
+            if (!bRedrawMesh || !CanRedrawMesh(source.Draw, instanceCapacity, *meshes))
             {
-                continue;
+                return;
+            }
+            const auto cull = MakeGBufferPipelineKey(materialData, false, false, 1.0f).Cull;
+            const auto& pipeline = GetOrCreateRedrawPipeline<Mesh3DVertex>(
+                m_RedrawPipelines[static_cast<size_t>(cull)], *context.Device, m_RedrawRenderPass,
+                m_RedrawVertexShader, m_RedrawPixelShader, m_RedrawDescriptorSetLayout, cull);
+            if (!pipeline)
+            {
+                return;
             }
 
-            const auto [entry, bInserted] = materialDescriptors.try_emplace(material.Id);
+            const auto [entry, bInserted] = materialDescriptors.try_emplace(source.Draw.MaterialHandle.Id);
             auto& descriptorSet = entry->second;
             if (bInserted)
             {
-                const ObjectIdVertexUniform uniform = MakeVertexUniform(material);
+                const ObjectIdVertexUniform uniform = MakeVertexUniform(materialData);
                 const FrameUploadAllocation constants = context.FrameResources->AllocateConstants(uniform);
                 if (!constants.IsValid())
                 {
-                    continue;
+                    return;
                 }
                 const FrameDescriptorAllocation descriptor =
                     context.FrameResources->AllocateDescriptorSet(m_RedrawDescriptorSetLayout);
                 if (!descriptor.IsValid())
                 {
-                    continue;
+                    return;
                 }
                 descriptorSet = descriptor.Set;
                 descriptorSet->BindConstantBuffer(0, constants.Buffer, constants.GetOffset32(), constants.GetSize32());
@@ -867,10 +868,34 @@ namespace NorvesLib::Core::Rendering
             }
             if (descriptorSet)
             {
-                DrawCommand& draw = draws->emplace_back(source);
-                draw.Pipeline = m_RedrawPipeline;
+                DrawCommand draw = source;
+                draw.Pipeline = pipeline;
                 draw.DescriptorSet = descriptorSet;
                 draw.DescriptorSetSlot = 0;
+                appendDraw(std::move(draw));
+            }
+        };
+
+        // 連番は従来どおり入力順で割り当て、重ね描きの発行だけを 2 周目に回す。
+        const DrawCommandView commands = context.GetActiveOpaqueCommands();
+        for (const DrawCommand& source : commands)
+        {
+            const MaterialHandle material = source.Draw.MaterialHandle;
+            const auto* materialData = materials && material.IsValid() ? materials->GetData(material) : nullptr;
+            prepareDraw(source, materialData, IsGBufferOverlayDrawCommand(source, materialData));
+        }
+
+        auto overlay = overlayDraws.begin();
+        for (const DrawCommand& source : commands)
+        {
+            if (overlay == overlayDraws.end())
+            {
+                break;
+            }
+            if (overlay->Source == &source)
+            {
+                draws->push_back(std::move(overlay->Command));
+                ++overlay;
             }
         }
 
@@ -951,6 +976,8 @@ namespace NorvesLib::Core::Rendering
     {
         m_Table.Reset();
         m_TableFrameNumber = UINT64_MAX;
+        m_MegaRedrawLookupSet.reset();
+        m_MegaRedrawFramebuffer.reset();
         RHI::ICommandList* commandList = context.CommandList;
         if (!commandList || !context.Device || !m_OutputHandle.IsValid() ||
             (!m_bInitialized && !Initialize(context)))
@@ -996,12 +1023,14 @@ namespace NorvesLib::Core::Rendering
             const auto* meshes = context.Resources.Meshes;
             if (m_DepthHandle.IsValid() && (context.PendingFrameCommands || context.Renderer) && !commands.empty())
             {
-                bRedrawMesh = meshes && instanceBytes <= UINT32_MAX &&
+                bRedrawMesh = meshes && m_RedrawVertexShader && m_RedrawPixelShader && m_RedrawDescriptorSetLayout &&
+                    instanceBytes <= UINT32_MAX &&
                     std::any_of(commands.begin(), commands.end(), [&](const DrawCommand& command)
                     {
                         return CanRedrawMesh(command.Draw, instanceCapacity, *meshes);
                     });
-                if (context.SkinnedMeshes)
+                if (context.SkinnedMeshes && m_SkinnedRedrawPixelShader && m_SkinnedRedrawDescriptorSetLayout &&
+                    (m_SkinnedRedrawVertexShader || m_FurRedrawVertexShader))
                 {
                     bRedrawSkinned = std::any_of(commands.begin(), commands.end(), [&](const DrawCommand& command)
                     {
@@ -1012,7 +1041,7 @@ namespace NorvesLib::Core::Rendering
             if (bPrepareResolve || bRedrawMesh || bRedrawSkinned || bRedrawMega)
             {
                 redrawFramebuffer = PrepareRedrawFramebuffer(context, output, resources.GetTexture(m_DepthHandle),
-                                                             bPrepareResolve, bRedrawMesh, bRedrawSkinned, bRedrawMega);
+                                                             bPrepareResolve);
             }
             if (bPrepareResolve && redrawFramebuffer && m_ResolvePipeline)
             {
@@ -1061,7 +1090,6 @@ namespace NorvesLib::Core::Rendering
             commandList->EndRenderPass();
         }
 
-        bool bRedrawnMega = false;
         if (bRedrawMega && redrawFramebuffer && upload.IsValid() && m_MegaRedrawDescriptorSetLayout)
         {
             const FrameDescriptorAllocation lookupSet =
@@ -1070,10 +1098,8 @@ namespace NorvesLib::Core::Rendering
             {
                 lookupSet.Set->BindStorageBuffer(0, upload.Buffer, upload.GetOffset32(), upload.GetSize32());
                 lookupSet.Set->Update();
-                // 直前の色の書き込みを、再描画の添付の読み込みから参照できるようにする。
-                commandList->GlobalMemoryBarrier();
-                bRedrawnMega = m_MegaGeometryPass->RecordObjectIdRedraw(
-                    context, m_RedrawRenderPass, redrawFramebuffer, lookupSet.Set);
+                m_MegaRedrawFramebuffer = redrawFramebuffer;
+                m_MegaRedrawLookupSet = lookupSet.Set;
             }
             else
             {
@@ -1083,13 +1109,48 @@ namespace NorvesLib::Core::Rendering
 
         const bool bRedrawn = (bRedrawMesh || bRedrawSkinned) && redrawFramebuffer && upload.IsValid() &&
             EnqueueRedraw(context, redrawFramebuffer, upload, bRedrawMesh, bRedrawSkinned);
-        if (bResolve || bRedrawn || bRedrawnMega)
+        if (bResolve || bRedrawn)
         {
             m_TableFrameNumber = context.FrameNumber;
         }
-        else
+        else if (!m_MegaRedrawLookupSet)
         {
             m_Table.Reset();
+        }
+    }
+
+    void ObjectIdMegaRedrawPass::Declare(RenderGraphBuilder& builder)
+    {
+        RGTextureHandle color;
+        RGTextureHandle depth;
+        m_bAttachmentsDeclared = builder.TryUseAttachment(
+            RenderGraphResourceNames::CaptureObjectId, color, RGAttachmentKind::Color, RGAttachmentMutability::Write,
+            RHI::AttachmentLoadOp::Load, RHI::AttachmentStoreOp::Store,
+            RHI::ResourceState::ShaderResource, RHI::ResourceState::ShaderResource) &&
+            builder.TryUseAttachment(
+                RenderGraphResourceNames::GBufferDepth, depth, RGAttachmentKind::DepthStencil,
+                RGAttachmentMutability::ReadOnly, RHI::AttachmentLoadOp::Load, RHI::AttachmentStoreOp::Store,
+                RHI::ResourceState::DepthRead, RHI::ResourceState::DepthRead);
+        builder.PreserveInsertionOrder();
+    }
+
+    void ObjectIdMegaRedrawPass::Execute(RenderGraphResources&, ViewRenderContext& context)
+    {
+        const auto framebuffer = std::move(m_ExportPass.m_MegaRedrawFramebuffer);
+        const auto lookupSet = std::move(m_ExportPass.m_MegaRedrawLookupSet);
+        if (m_bAttachmentsDeclared && framebuffer && lookupSet && context.CommandList)
+        {
+            // 通常メッシュの再描画が書いた色を、MegaGeometry の添付から読み込めるようにする。
+            context.CommandList->GlobalMemoryBarrier();
+            if (m_ExportPass.m_MegaGeometryPass->RecordObjectIdRedraw(
+                    context, m_ExportPass.m_RedrawRenderPass, framebuffer, lookupSet))
+            {
+                m_ExportPass.m_TableFrameNumber = context.FrameNumber;
+            }
+        }
+        if (m_ExportPass.m_TableFrameNumber == UINT64_MAX)
+        {
+            m_ExportPass.m_Table.Reset();
         }
     }
 } // namespace NorvesLib::Core::Rendering

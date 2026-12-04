@@ -1711,6 +1711,7 @@ namespace NorvesLib::Core::Rendering
             objectIdExportPass->SetGBufferProgramRegistry(&GetGBufferProgramRegistry());
             ObjectIdExportPass *objectIdExportPassPtr = objectIdExportPass.get();
             AddPass(std::move(objectIdExportPass));
+            AddPass(MakeUnique<ObjectIdMegaRedrawPass>(*objectIdExportPassPtr));
 
             auto gbufferAovPass = MakeUnique<GBufferAovPass>();
             gbufferAovPass->SetObjectIdExportPass(objectIdExportPassPtr);

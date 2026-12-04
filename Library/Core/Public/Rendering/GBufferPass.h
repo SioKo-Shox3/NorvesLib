@@ -26,6 +26,9 @@ namespace NorvesLib::Core::Rendering
         return RequiresGBufferOverlay(material, opacity) || MaterialHasVertexAnimation(material);
     }
 
+    /** @brief 毛の殻・LOD の遷移・材質に基づき、描画を重ね描きに回すか判定する。 */
+    bool IsGBufferOverlayDrawCommand(const DrawCommand& command, const MaterialResourceData* material);
+
     /**
      * @brief GBufferパス設定
      */

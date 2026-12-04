@@ -1,6 +1,6 @@
 ﻿#version 450
 // 撮影用の物の ID を、入力 location 0 の MegaGeometry インスタンス表の行番号から引く。
-// set 1 の binding 0 は連番表。出力 location 0 の R32_FLOAT へ ID を書く。
+// set 1 の binding 0 は連番表。出力 location 0 の RGBA32F に ID と書き込み済みの印を出す。
 
 layout(location = 0) flat in uint fragMegaSceneRow;
 layout(std430, set = 1, binding = 0) readonly buffer ObjectIdLookup
@@ -8,7 +8,7 @@ layout(std430, set = 1, binding = 0) readonly buffer ObjectIdLookup
     uint lookup[];
 };
 
-layout(location = 0) out float outObjectId;
+layout(location = 0) out vec4 outObjectId;
 
 void main()
 {
@@ -30,5 +30,5 @@ void main()
     {
         discard;
     }
-    outObjectId = float(id);
+    outObjectId = vec4(float(id), 0.0, 0.0, 1.0);
 }
