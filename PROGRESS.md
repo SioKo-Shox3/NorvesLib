@@ -14909,6 +14909,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 人がゲームで見るときの見どころ — `EndPlay` で ScriptComponent 付きのプレハブを `World::Spawn` するスクリプトを置いたままゲームを閉じても、終了時のログに束縛の失敗の警告が出るだけで後始末が終わり、プロセスが閉じること。既存の `.as` が動くかの確かめは G18-GR98-CHECK(撮影・起動の確かめは回さない決まり)。
 - Notes: done-when (5) の試験 2 本(`ScriptBindingsApiTest`・`ScriptApiSurfaceTest`)は、試験を作らない・回さない決まりにより作っていない。verify の ctest も回していない。公開面の変化と宣言の登録の失敗は、起動時のログ(`IScriptBindingRegistry` が失敗した宣言の文字列を出す)で見る。
 - Notes: 残課題 — 木にいるまま解放される Entity(`Entity::Finalize`)では、除去の通知の後に子の Component を解放するので、ScriptComponent の `EndPlay` の中で `MakeEntityRef(owner)` が作った参照の表の行が掃除されずに残る。今の API ではその行を解決する経路は無い。直すなら `MakeEntityRef` で除去中の Entity を拒む。
+## G18-GR98-API-GAMEPLAY(2026-12-04、run 20261204-134415 の反復 1〜2、完了)
 - U1 スクリプトのイベントの購読・遅延キュー・配送の核: 着地(直し 0 回)
 - U4 Camera と Anim の名前空間: 着地(直し 0 回)
 - U5 Audio の名前空間(モジュールの登録の口): 着地(直し 0 回)
@@ -14916,3 +14917,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U7 物理の OnHit・OnOverlap をスクリプトへ遅延で届ける: 着地(直し 0 回)
 - U6 アニメのイベントとソケットの付け外しの購読: 着地(直し 1 回)
 - U8 Scripting.md への記載と仕上げの確かめ: 着地(直し 1 回)
+- Done: AngelScript に `Camera`(主カメラ・画角・焦点距離・合焦距離・近遠・SpringArm のアーム長・注視のオフセット・支点。Game の `FollowCameraComponent` にも効く)、`Env`(雨量・濡れ・風・雲量・霧・時刻の取得と、遷移の秒数つきの設定)、`Anim`(名前でのパラメータとトリガー、状態の要求・今と次の状態・正規化の時刻・遷移中の問い合わせ、再生と速さ。`SetAnim*ByIndex` は残す)、`Audio`(Audio モジュールの `RegisterScriptBindings` で、値型 `SoundHandle` と論理サウンド層の名前での再生・停止・音量・音程・再生中)、`Events`(funcdef `EventCallback`・`ScriptEvent`・`EventKind`、Animator のイベントとソケットの付け外しの購読、`Unsubscribe`)、`Physics`(`OnHit`・`OnOverlapBegin`・`OnOverlapEnd`)を足した。源のコールバックの中ではスクリプトを呼ばず遅延のキュー(全購読で 1024 件)に積み、物理の通知は起きた固定ステップの `FixedEnd` の最後(World と `GameplayModule` の `LateTick` の前)に、アニメとソケットは遅くとも同じフレームの `EndFrameMaintenance` で `Script.DeliverEvents` がまとめて渡す。購読は EndPlay・Unbind・再読込・fault・Runtime の終了で外れる。公開面は `Docs/Architecture/Scripting.md` に書いた。
+- 確かめ: 全単位の入った先頭 bc1b717 に文書の変更を載せた内容で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、`Game.exe` のリンクまで通りエラー 0 件(`.harness/runs/20261204-134415/verify-G18-GR98-API-GAMEPLAY-build.txt`)。
+- Next: 人がゲームで見るときの見どころ — ScriptComponent のスクリプトで `Physics::OnHit` を購読した物体を別の物体に当てると、当たったフレームのうちにコールバックが 1 回ずつ呼ばれ、その中でコライダーを足しても落ちない。`Env::SetTimeOfDay(時, 秒)` で空が秒数をかけて移り、23 時から 1 時へは 0 時をまたいで進む。`Anim::RequestState` で状態機械が切り替わり、`Events::OnAnimEvent` に足音などのイベントが届く。
+- Notes: done-when (6) の試験(`ScriptGameplayBindingsTest`・`ScriptPhysicsEventTest`・`ScriptApiSurface.txt` の更新)は、試験を作らない・回さない決まりにより作っていない。verify の ctest も回していない。
+- Notes: 取得の口が無い値は `Anim` の名前つきのパラメータとトリガー、`Audio` の音量と音程(設定のみ)。カメラの値はすべて取得の口がある。ソケットの付け外しは配送の直前に状態を見比べて拾うので、2 回の配送の間に付けて外す(またはその逆)と届かない。どちらも Scripting.md に書いた。
