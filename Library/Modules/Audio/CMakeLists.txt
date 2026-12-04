@@ -61,6 +61,8 @@ add_library(NorvesAudioDomain STATIC
     Private/Audio/AudioMixerDomain.h
     Private/Audio/AudioNoiseQueue.cpp
     Private/Audio/AudioReverb.cpp
+    Private/Audio/AudioScriptBindings.h
+    Private/Audio/AudioScriptBindings.cpp
     Private/Audio/AudioServiceModule.cpp
     Private/Audio/AudioListenerComponent.cpp
     Private/Audio/AudioListenerResolver.cpp
@@ -139,6 +141,8 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES
     Private/Audio/AudioNoiseQueue.cpp
     Private/Audio/AudioReverb.cpp
     Private/Audio/AudioModule.cpp
+    Private/Audio/AudioScriptBindings.h
+    Private/Audio/AudioScriptBindings.cpp
     Private/Audio/AudioServiceModule.cpp
     Private/Audio/AudioListenerComponent.cpp
     Private/Audio/AudioListenerResolver.cpp
