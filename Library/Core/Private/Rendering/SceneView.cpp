@@ -354,7 +354,9 @@ namespace NorvesLib::Core::Rendering
         m_OpaqueCommands.clear();
         m_TransparentCommands.clear();
         m_InstanceData.clear();
+#if NORVES_ENABLE_STATS
         m_InstanceObjectIds.clear();
+#endif
         m_ImpostorBatches.clear();
 
         // Batcherをクリア
@@ -1698,6 +1700,8 @@ namespace NorvesLib::Core::Rendering
         // 撮影の AOV（--capture-aov）では、物の ID を書いてから GBuffer と照明の値とともに撮影へ渡す。
         if (m_bCaptureAovEnabled)
         {
+            // 開発ビルドで撮影用 AOV を出すビューだけ、GBuffer の間接描画を記録する。
+            megaGeometryPassPtr->SetObjectIdRedrawRecordEnabled(true);
             NORVES_LOG_INFO("SceneView", "CAPTURE_AOV --capture-aov により GBuffer の生の値と物の ID を書くパスを追加する");
             auto objectIdExportPass = MakeUnique<ObjectIdExportPass>();
             objectIdExportPass->SetRasterPass(visibilityRasterPassPtr);
@@ -2804,7 +2808,12 @@ namespace NorvesLib::Core::Rendering
             FillWorldBoardInstanceData(*proxy, instanceData);
             const uint32_t instanceIndex = static_cast<uint32_t>(m_InstanceData.size());
             m_InstanceData.push_back(instanceData);
-            m_InstanceObjectIds.push_back(0);
+#if NORVES_ENABLE_STATS
+            if (m_bCaptureAovEnabled)
+            {
+                m_InstanceObjectIds.push_back(0);
+            }
+#endif
 
             DrawCommand command = DrawCommand::CreateDraw();
             command.Type = DrawCommandType::DrawInstanced;
@@ -2869,7 +2878,12 @@ namespace NorvesLib::Core::Rendering
             GPUSceneInstanceData instanceData;
             FillWorldBoardInstanceData(*proxy, instanceData);
             m_InstanceData.push_back(instanceData);
-            m_InstanceObjectIds.push_back(0);
+#if NORVES_ENABLE_STATS
+            if (m_bCaptureAovEnabled)
+            {
+                m_InstanceObjectIds.push_back(0);
+            }
+#endif
             ++m_ImpostorBatches.back().InstanceCount;
         }
     }
@@ -3024,7 +3038,12 @@ namespace NorvesLib::Core::Rendering
             const Math::Vector3 center(item.CenterX, item.CenterY, item.CenterZ);
             FillLayerImpostorInstanceData(*item.Proxy, desc, center, item.HalfSize, item.CrossfadeValue, instanceData);
             m_InstanceData.push_back(instanceData);
-            m_InstanceObjectIds.push_back(0);
+#if NORVES_ENABLE_STATS
+            if (m_bCaptureAovEnabled)
+            {
+                m_InstanceObjectIds.push_back(0);
+            }
+#endif
             ++m_ImpostorBatches.back().InstanceCount;
         }
     }
@@ -3035,7 +3054,13 @@ namespace NorvesLib::Core::Rendering
         m_OpaqueCommands.clear();
         m_TransparentCommands.clear();
         m_InstanceData.clear();
-        m_InstanceObjectIds.clear();
+#if NORVES_ENABLE_STATS
+        // 開発ビルドで撮影用 AOV を出すビューだけ、描画データと同じ添字で ObjectId を記録する。
+        if (m_bCaptureAovEnabled)
+        {
+            m_InstanceObjectIds.clear();
+        }
+#endif
         m_ImpostorBatches.clear();
         m_ImpostorShadowCasters.clear();
         m_ImpostorShadowAtlases.clear();
@@ -3045,7 +3070,11 @@ namespace NorvesLib::Core::Rendering
                                        m_InstanceData,
                                        m_bEnableInstancing,
                                        m_MinInstanceCount,
-                                       &m_InstanceObjectIds);
+#if NORVES_ENABLE_STATS
+                                       m_bCaptureAovEnabled ? &m_InstanceObjectIds : nullptr);
+#else
+                                       nullptr);
+#endif
 
         for (const MeshProxy* proxy : m_LODCrossfadeProxies)
         {
@@ -3060,7 +3089,12 @@ namespace NorvesLib::Core::Rendering
             {
                 instance.NormalMatrix[3] = proxy->LODCrossfadeValue;
                 m_InstanceData.push_back(instance);
-                m_InstanceObjectIds.push_back(proxy->ObjectId);
+#if NORVES_ENABLE_STATS
+                if (m_bCaptureAovEnabled)
+                {
+                    m_InstanceObjectIds.push_back(proxy->ObjectId);
+                }
+#endif
             }
             for (DrawCommand cmd : m_LODCrossfadeCommands)
             {

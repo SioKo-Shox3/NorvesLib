@@ -843,9 +843,11 @@ namespace NorvesLib::Core::Rendering
 
     void MegaGeometryPass::Shutdown()
     {
+#if NORVES_ENABLE_STATS
         m_ObjectIdRedrawRecord = {};
         m_ObjectIdRedrawPipeline.reset();
         m_ObjectIdRedrawDepthFormat = RHI::Format::UNKNOWN;
+#endif
         m_CullPipeline.reset();
         m_CullShader.reset();
         m_BvhCullPipeline.reset();
@@ -1974,8 +1976,13 @@ namespace NorvesLib::Core::Rendering
 
     MegaGeometryPass::PreparedFrameAction MegaGeometryPass::PrepareFrame(ViewRenderContext &context, RenderGraphResources *resources)
     {
+#if NORVES_ENABLE_STATS
         // 空の描画やビジビリティバッファの経路でも、前のビューの間接描画は使わない。
-        m_ObjectIdRedrawRecord.Clear();
+        if (m_bObjectIdRedrawRecordEnabled)
+        {
+            m_ObjectIdRedrawRecord.Clear();
+        }
+#endif
         MakeVertexAnimationTimeConstants(context.ExtensionFrame, context.bVertexAnimationTestDisplacement,
                                          m_VertexAnimTime);
         m_bFrameRecordDeferred = false;
@@ -3808,8 +3815,13 @@ namespace NorvesLib::Core::Rendering
         NORVES_PROFILE_SCOPE("MegaGeometryPass.RecordFrameCommand");
         ScopedGpuTimestamp gpuTimestamp(commandList, "MegaGeometry");
 
+#if NORVES_ENABLE_STATS
         // 同じフレームでも、次のカリングは共通の間接描画バッファを使い回す。
-        m_ObjectIdRedrawRecord.Clear();
+        if (m_bObjectIdRedrawRecordEnabled)
+        {
+            m_ObjectIdRedrawRecord.Clear();
+        }
+#endif
 
         // 前のフレームの描画の写しのために残したバッファが戻されていなければ戻し、写しも捨てる
         // （ビジビリティバッファのラスタが取り出さなかったフレームの後始末）
@@ -5396,9 +5408,15 @@ namespace NorvesLib::Core::Rendering
                                                      1, IndirectCommandBytes);
                     }
                 }
-                m_ObjectIdRedrawRecord.Sections.push_back({
-                    gpuData->VertexBuffer, gpuData->IndexBuffer, frameSlot.Sections[sectionIndex].DescriptorSet,
-                    passIndex, sectionIndex, section.Capacity, section.CommandBase});
+#if NORVES_ENABLE_STATS
+                // 開発ビルドで撮影用 AOV を出すビューだけ、発行済みの間接描画を記録する。
+                if (m_bObjectIdRedrawRecordEnabled)
+                {
+                    m_ObjectIdRedrawRecord.Sections.push_back({
+                        gpuData->VertexBuffer, gpuData->IndexBuffer, frameSlot.Sections[sectionIndex].DescriptorSet,
+                        passIndex, sectionIndex, section.Capacity, section.CommandBase});
+                }
+#endif
             }
 
             cmdList->EndRenderPass();
@@ -5555,8 +5573,9 @@ namespace NorvesLib::Core::Rendering
             cmdList->BufferBarrier(m_BinCheckMarkBuffer, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::Common);
         }
 
+#if NORVES_ENABLE_STATS
         // 2 パスの場合も、両方の描画を発行した後で同じビューの記録として公開する。
-        if (!m_ObjectIdRedrawRecord.Sections.empty())
+        if (m_bObjectIdRedrawRecordEnabled && !m_ObjectIdRedrawRecord.Sections.empty())
         {
             auto& redraw = m_ObjectIdRedrawRecord;
             redraw.IndirectBuffer = m_IndirectDrawBuffer;
@@ -5572,6 +5591,7 @@ namespace NorvesLib::Core::Rendering
             redraw.bDrawIndirectCount = caps.bDrawIndirectCount;
             redraw.bMultiDrawIndirect = caps.bMultiDrawIndirect;
         }
+#endif
 
         if (m_bVisibilityPlanEnabled || bStaged)
         {
@@ -5607,11 +5627,13 @@ namespace NorvesLib::Core::Rendering
 #endif
     }
 
+#if NORVES_ENABLE_STATS
     bool MegaGeometryPass::HasObjectIdRedrawRecord(const ViewRenderContext& context) const
     {
         const auto& redraw = m_ObjectIdRedrawRecord;
         const auto* viewport = context.CurrentViewport;
-        return !redraw.Sections.empty() && redraw.FrameSerial == context.ResolveRenderFrameSerial() &&
+        return m_bObjectIdRedrawRecordEnabled && !redraw.Sections.empty() &&
+               redraw.FrameSerial == context.ResolveRenderFrameSerial() &&
                redraw.ViewId == (viewport ? viewport->ViewId : UINT32_MAX) &&
                redraw.ViewportId == (viewport ? viewport->ViewportId : UINT32_MAX);
     }
@@ -5689,6 +5711,7 @@ namespace NorvesLib::Core::Rendering
         }
         return true;
     }
+#endif
 
     bool MegaGeometryPass::TakeVisibilityDrawPlan(VisibilityDrawPlan &outPlan)
     {
@@ -7938,6 +7961,7 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
+#if NORVES_ENABLE_STATS
     bool MegaGeometryPass::PrepareObjectIdRedrawPipeline(const ViewRenderContext& context,
                                                        const RHI::RenderPassPtr& renderPass)
     {
@@ -7987,6 +8011,7 @@ namespace NorvesLib::Core::Rendering
         m_ObjectIdRedrawDepthFormat = depthFormat;
         return static_cast<bool>(m_ObjectIdRedrawPipeline);
     }
+#endif
 
     bool MegaGeometryPass::CreateDrawPipelineVariant(RHI::PolygonMode polygonMode, RHI::CullMode cullMode,
                                                       RHI::PipelinePtr &outPipeline, const RHI::ShaderPtr &fragmentShader)
