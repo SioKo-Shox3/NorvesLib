@@ -16,6 +16,8 @@
 #include "RHI/TransientResourcePool.h"
 #include "Logging/LogMacros.h"
 #include "FileStream/FileStream.h"
+#include "Engine/NorvesEngine.h"
+#include "Platform/RuntimePaths.h"
 
 #include <algorithm>
 #include <cmath>
@@ -62,11 +64,7 @@ namespace NorvesLib::Core::Rendering
 
         Container::String ResolveAssetPath(const char* relativePath)
         {
-            Container::String resolvedPath = relativePath;
-#ifdef NORVES_ASSET_DIR
-            resolvedPath = Container::String(NORVES_ASSET_DIR) + "/" + resolvedPath;
-#endif
-            return resolvedPath;
+            return GEngine.GetRuntimePaths().ResolveAssetPath(Container::String(relativePath));
         }
 
         RHI::TexturePtr ResolveSharedTexturePtr(ViewRenderContext& context, const char* name)

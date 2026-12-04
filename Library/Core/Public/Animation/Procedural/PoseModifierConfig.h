@@ -14,6 +14,8 @@ namespace NorvesLib::Core::Animation::Procedural
         inline constexpr int32_t FootIK = 500;
         inline constexpr int32_t SpringBone = 700;
         inline constexpr int32_t FollowThrough = 710;
+        // 後段の modifier の後、ソケットの前で足 IK を解き直す段。
+        inline constexpr int32_t FootIKReapply = 720;
     } // namespace PoseModifierDefaultOrder
 
     [[nodiscard]] bool TryGetDefaultPoseModifierOrder(Identity name, int32_t& out);
@@ -55,6 +57,7 @@ namespace NorvesLib::Core::Animation::Procedural
     [[nodiscard]] bool CheckPoseModifierKeys(JsonValue object, Container::Span<const char* const> allowed,
                                             PoseModifierConfigReport& report);
     // 全件成功したときだけ out を記載順の modifier 群で置き換える。
+    // settings の reapply が真の FootIK ごとに、解き直しの段（order FootIKReapply）を記載順の群の後ろに足す。
     // 作り手の報告パスは settings からの相対位置として扱う。
     [[nodiscard]] bool ParsePoseModifierConfig(const Container::String& json, const SkeletonResource& skeleton,
                                               const AnimParamSet* params, const PoseModifierTypeTable& types,
