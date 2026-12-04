@@ -15194,3 +15194,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target AssetCook Game -- /m:1` が終了コード 0・`: error ` 0 件(`SkinnedMeshComponent.cpp` とヘッダに依存する 36 ファイルを再コンパイルし、`AssetCook.exe`・`Game.exe` のリンクまで通った)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
 - 人が見るときの見どころ: 骨格つきの資産を `LoadRigSplitAsync` で読み `SkinnedMaterialBuilder` で材質を付けたあと、資産を読み直しても全 slot が一つの材質に揃って描かれないこと。既存のシーンの骨格つきの材質(共通の `SetMaterial` を使う CombatSlice の犬、slot 0 と 1 を付ける Rendering3DTest の StartupSkinnedProbe)の見た目は変わらない。
 - Notes: 直しは paths の外の `SkinnedMeshComponent.cpp`・`.h` に入れた(差し戻しの原因がそこにあり、done-when の (4) の component の振る舞いそのもののため)。同じ世代の中で slot 0 に無効 handle を渡すと、前は共通材質も無効になったが、今は slot 0 の上書きだけが外れて共通材質を使う。
+- U4 引数なしの GetMaterial を slot 0 の別名に戻し、移行の一覧の記述を今の振る舞いに直す(人の判断での再開): 着地(直し 0 回)

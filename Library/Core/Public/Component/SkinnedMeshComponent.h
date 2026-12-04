@@ -67,6 +67,7 @@ namespace NorvesLib::Core::Component
         float GetPlaybackRate() const;
         // 全 slot の共通材質を設定し、現在の世代の slot 0 の上書きも外す。
         void SetMaterial(Rendering::MaterialHandle material);
+        // slot 0 の別名。描画 lease があれば GetMaterial(0) と同じ値を返し、無ければ共通材質を返す。
         Rendering::MaterialHandle GetMaterial() const;
         // SetMaterial(slot, …) は SetSlotMaterial の別名。上書きは描画 lease の handle（mesh の ID と描画世代）に結び付く。
         // 未指定の slot は同じ世代の slot 0 の上書き、それも無ければ共通材質を使う。
