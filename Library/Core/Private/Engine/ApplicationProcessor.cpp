@@ -29,6 +29,7 @@
 #if NORVES_BUILD_DEVELOPMENT
 #include "Debug/DebugVisDraw.h"
 #include "Debug/DebugVisFlags.h"
+#include "Rendering/CaptureSession.h"
 #include "Rendering/DebugDrawQueue.h"
 #endif
 #include "Logging/LogMacros.h"
@@ -1113,6 +1114,72 @@ namespace
         return true;
     }
 
+#if NORVES_BUILD_DEVELOPMENT
+    bool TryParseVramBudgetMiBOption(const String& argument, uint32_t& outMiB, bool& bMatched)
+    {
+        const String prefix = TEXT("--vram-budget-mib=");
+        bMatched = argument.size() >= prefix.size() &&
+                   argument.substr(0, prefix.size()) == prefix;
+        if (!bMatched)
+        {
+            return false;
+        }
+
+        uint32_t parsed = 0;
+        const String value = argument.substr(prefix.size());
+        for (const auto character : value)
+        {
+            if (character < TEXT('0') || character > TEXT('9'))
+            {
+                return false;
+            }
+            const uint32_t digit = static_cast<uint32_t>(character - TEXT('0'));
+            if (parsed > (UINT32_MAX - digit) / 10)
+            {
+                return false;
+            }
+            parsed = parsed * 10 + digit;
+        }
+
+        if (parsed == 0)
+        {
+            return false;
+        }
+
+        outMiB = parsed;
+        return true;
+    }
+
+    void ApplyCapabilityOverrideFlag(const String& argument, NorvesLib::RHI::CapabilityOverrides& overrides)
+    {
+        if (argument == TEXT("--force-no-rt"))
+        {
+            overrides.bDisableRayTracing = true;
+            LOG_INFO("ApplicationProcessor の起動引数 force_no_rt=1（RT の拡張を有効にしない）");
+        }
+        else if (argument == TEXT("--force-no-neural"))
+        {
+            overrides.bDisableCooperativeVector = true;
+            LOG_INFO("ApplicationProcessor の起動引数 force_no_neural=1（協調ベクトルの拡張を有効にしない）");
+        }
+        else if (argument == TEXT("--force-no-mega-geometry"))
+        {
+            overrides.bDisableMegaGeometry = true;
+            LOG_INFO("ApplicationProcessor の起動引数 force_no_mega_geometry=1（Mega Geometry の拡張を有効にしない）");
+        }
+    }
+
+    bool IsRayTracingDisabledByEnvironment()
+    {
+        char* value = nullptr;
+        size_t length = 0;
+        const bool bDisabled = _dupenv_s(&value, &length, "NORVES_FORCE_NO_RT") == 0 &&
+                               value != nullptr && value[0] == '1' && value[1] == '\0';
+        std::free(value);
+        return bDisabled;
+    }
+#endif
+
     // --sw-raster-max-px=<正の数>（ソフトウェアラスタへ振り分けるクラスタの画面上の半径（画素）のしきい値）
     bool TryParseSwRasterMaxPixelsOption(const String& argument, float& outMaxPixels, bool& bMatched)
     {
@@ -1388,6 +1455,12 @@ namespace NorvesLib::Core::Engine
         Detail::ExitFrameOptionsAccumulator exitFrameOptions{};
         bool bEnableMultiThreadedRendering = config.bEnableMultiThreadedRendering;
         bool bCaptureDeterministic = false;
+        bool bCaptureSessionEnabled = false;
+#if NORVES_BUILD_DEVELOPMENT
+        const String captureSessionPrefix = TEXT("--capture-session=");
+        String captureSessionPath;
+        bool bWindowSizeSpecified = false;
+#endif
         m_FixedFrameClock.Disable();
         bool bFixedFrameDelta = false;
         int64_t fixedFrameNumeratorNanoseconds = 0;
@@ -1474,6 +1547,9 @@ namespace NorvesLib::Core::Engine
         bool bSeedFromArgument = false;
         // 使う GPU の番号。-1 は自動（最後に現れた --gpu= が効く）。
         int32_t preferredGpu = -1;
+#if NORVES_BUILD_DEVELOPMENT
+        RHI::CapabilityOverrides capabilityOverrides;
+#endif
         for (size_t i = 0; i < args.size(); ++i)
         {
             bool bMatchedSeed = false;
@@ -1503,6 +1579,24 @@ namespace NorvesLib::Core::Engine
                     LOG_WARNING("ApplicationProcessor の起動引数 --gpu を無視します。0 以上の整数（GPU の番号）を指定してください");
                 }
             }
+
+#if NORVES_BUILD_DEVELOPMENT
+            ApplyCapabilityOverrideFlag(args[i], capabilityOverrides);
+
+            bool bMatchedVramBudget = false;
+            uint32_t parsedVramBudgetMiB = 0;
+            if (TryParseVramBudgetMiBOption(args[i], parsedVramBudgetMiB, bMatchedVramBudget))
+            {
+                capabilityOverrides.VramBudgetMiB = parsedVramBudgetMiB;
+                LOG_INFO("ApplicationProcessor の起動引数 vram_budget_mib=%u（VRAM の見かけの上限）",
+                         capabilityOverrides.VramBudgetMiB);
+            }
+            else if (bMatchedVramBudget)
+            {
+                capabilityOverrides.VramBudgetMiB = 0;
+                LOG_WARNING("ApplicationProcessor の起動引数 --vram-budget-mib を無視します。1 以上の整数（MiB）を指定してください");
+            }
+#endif
 
             bool bParsedMultiThreadedRendering = false;
             bool bMatchedRenderThread = false;
@@ -1841,6 +1935,19 @@ namespace NorvesLib::Core::Engine
             {
                 bAovExportArgumentSeen = true;
             }
+            if (args[i].size() >= captureSessionPrefix.size() &&
+                args[i].substr(0, captureSessionPrefix.size()) == captureSessionPrefix)
+            {
+                const String path = args[i].substr(captureSessionPrefix.size());
+                if (path.empty())
+                {
+                    LOG_WARNING("ApplicationProcessor runtime option --capture-session は空のパスを指定されたため無視する");
+                }
+                else
+                {
+                    captureSessionPath = path;
+                }
+            }
 #endif
 
             if (IsWindowBackgroundOption(args[i]))
@@ -1852,6 +1959,9 @@ namespace NorvesLib::Core::Engine
             bool bMatchedWindowSize = false;
             if (TryParseWindowSizeOption(args[i], windowWidth, windowHeight, bMatchedWindowSize))
             {
+#if NORVES_BUILD_DEVELOPMENT
+                bWindowSizeSpecified = true;
+#endif
                 LOG_INFO("ApplicationProcessor runtime option window_size=%dx%d", windowWidth, windowHeight);
             }
             else if (bMatchedWindowSize)
@@ -1859,6 +1969,49 @@ namespace NorvesLib::Core::Engine
                 LOG_WARNING("ApplicationProcessor runtime option --window-size ignored: <幅>x<高さ>（幅は 64 から 7680、高さは 64 から 4320）で指定する");
             }
         }
+
+#if NORVES_BUILD_DEVELOPMENT
+        if (!captureSessionPath.empty() && !m_CapturePngPath.empty())
+        {
+            LOG_WARNING("ApplicationProcessor runtime option --capture-session と --capture-png は併用できない");
+        }
+        else if (!captureSessionPath.empty())
+        {
+            bCaptureSessionEnabled = true;
+            bCaptureAovPass = true;
+            bCaptureDeterministic = true;
+
+            Rendering::CaptureSessionPlan plan;
+            String error;
+            if (!Rendering::LoadCaptureSessionFile(captureSessionPath, plan, error))
+            {
+                LOG_ERROR("ApplicationProcessor 撮影セッションを読み込めなかった path=%s reason=%s",
+                          captureSessionPath.c_str(), error.c_str());
+            }
+            else
+            {
+                const int sessionWidth = static_cast<int>(plan.Width);
+                const int sessionHeight = static_cast<int>(plan.Height);
+                if (bWindowSizeSpecified && (windowWidth != sessionWidth || windowHeight != sessionHeight))
+                {
+                    LOG_WARNING("CAPTURE_SESSION --window-size=%dx%d を無視し、撮影セッションの解像度 %dx%d を使う",
+                                windowWidth, windowHeight, sessionWidth, sessionHeight);
+                }
+                windowWidth = sessionWidth;
+                windowHeight = sessionHeight;
+            }
+            LOG_INFO("ApplicationProcessor runtime option capture_session=1 path=%s window=%dx%d",
+                     captureSessionPath.c_str(), windowWidth, windowHeight);
+        }
+#endif
+
+#if NORVES_BUILD_DEVELOPMENT
+        if (IsRayTracingDisabledByEnvironment())
+        {
+            capabilityOverrides.bDisableRayTracing = true;
+            LOG_INFO("ApplicationProcessor の環境変数 NORVES_FORCE_NO_RT=1（RT の拡張を有効にしない）");
+        }
+#endif
 
         const auto seedSource = bSeedFromArgument
                                     ? NorvesLib::Random::ERandomSeedSource::Argument
@@ -1875,7 +2028,7 @@ namespace NorvesLib::Core::Engine
         // フレームを飛ばしたり遅れたりして、撮る瞬間の履歴が変わらないようにする）。
         if (bCaptureDeterministic)
         {
-            if (m_CapturePngPath.empty())
+            if (m_CapturePngPath.empty() && !bCaptureSessionEnabled)
             {
                 LOG_WARNING("ApplicationProcessor runtime option --capture-deterministic "
                             "は --capture-png が無いので無視する");
@@ -2029,6 +2182,9 @@ namespace NorvesLib::Core::Engine
             deviceDesc.Api = config.Api;
             deviceDesc.bEnableValidation = config.bEnableRHIValidation;
             deviceDesc.PreferredDevice = preferredGpu;
+#if NORVES_BUILD_DEVELOPMENT
+            deviceDesc.Overrides = capabilityOverrides;
+#endif
 
             RHI::RHIDeviceCreateFailure deviceFailure;
             m_Device = RHI::CreateRHIDevice(deviceDesc, &deviceFailure);
@@ -2107,6 +2263,18 @@ namespace NorvesLib::Core::Engine
 
             auto &coordinator = GEngine->GetRenderWorld().GetRenderingCoordinator();
             coordinator.SetBoardInstanceBatchingEnabled(bBoardInstanceBatchingEnabled);
+#if NORVES_BUILD_DEVELOPMENT
+            if (bCaptureSessionEnabled)
+            {
+                if (auto mainSceneView = coordinator.GetMainSceneView();
+                    mainSceneView && mainSceneView->IsTemporalAAForced())
+                {
+                    // 最初の描画パケットを渡す前に解除する。撮影の成功時も失敗時もプロセスが終了するため、復元は不要。
+                    mainSceneView->SetTemporalAAForced(false);
+                    LOG_WARNING("CAPTURE_SESSION NORVES_TEMPORAL_AA=1 を撮影セッションの間は無視し、FXAA で撮る");
+                }
+            }
+#endif
 #if NORVES_ENABLE_STATS
             if (bDebugOverlayRequested)
             {

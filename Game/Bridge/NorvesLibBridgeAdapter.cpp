@@ -11,6 +11,7 @@
 #include "Core/Public/Application/IWindow.h"
 #include "Core/Public/Component/Component.h"
 #include "Core/Public/Engine/Engine.h"
+#include "Core/Public/Engine/NorvesEngine.h"
 #include "Core/Public/Logging/LogMacros.h"
 #include "Core/Public/Object/Entity.h"
 #include "Core/Public/Object/IClass.h"
@@ -2975,11 +2976,8 @@ namespace Game::Bridge
     {
         if (!m_AssetEditService)
         {
-#if defined(NORVES_SOURCE_ASSET_DIR)
-            const Container::String assetRoot(NORVES_SOURCE_ASSET_DIR);
-#else
-            const Container::String assetRoot;
-#endif
+            // 資産の編集は選んだ資産のルートの下で行う（開発ではソースの Assets/）。
+            const Container::String& assetRoot = NorvesLib::Core::GEngine.GetRuntimePaths().GetAssetRoot();
             m_AssetEditService = Container::MakeUnique<BridgeAssetEditService>(assetRoot);
         }
         return *m_AssetEditService;

@@ -13,6 +13,8 @@
 #include "Logging/LogMacros.h"
 #include "Math/MatrixUtils.h"
 #include "Rendering/ShaderManager.h"
+#include "Engine/NorvesEngine.h"
+#include "Platform/RuntimePaths.h"
 #include "RHI/IBuffer.h"
 #include "RHI/ICommandList.h"
 #include "RHI/IDevice.h"
@@ -25,6 +27,18 @@ namespace NorvesLib::Core::Rendering
     namespace
     {
         constexpr uint32_t kGrassEnvironmentBinding = 6;
+
+        /** @brief 実行時のシェーダーのルートで草のシェーダーの管理を初期化する。ルートが決まらなければ失敗する */
+        bool InitializeGrassShaderManager(ShaderManager& shaderManager, RHI::IDevice* device)
+        {
+            const Container::String& shaderRoot = NorvesLib::Core::GEngine.GetRuntimePaths().GetShaderRoot();
+            if (shaderRoot.empty())
+            {
+                NORVES_LOG_ERROR("GrassPass", "シェーダーのルートが決まりません。--shader-root か実行ファイルの隣の Shaders が要ります");
+                return false;
+            }
+            return shaderManager.Initialize(device, shaderRoot);
+        }
 
         RHI::DescriptorSetDesc MakeGrassDescriptorSetDesc()
         {
@@ -107,7 +121,7 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
         ShaderManager shaderManager;
-        if (!shaderManager.Initialize(device, NORVES_SHADER_DIR))
+        if (!InitializeGrassShaderManager(shaderManager, device))
         {
             return false;
         }
@@ -316,7 +330,7 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
         ShaderManager shaderManager;
-        if (!shaderManager.Initialize(device, NORVES_SHADER_DIR))
+        if (!InitializeGrassShaderManager(shaderManager, device))
         {
             return false;
         }

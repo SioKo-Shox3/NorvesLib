@@ -498,6 +498,15 @@ namespace Game::Debug
                 ImGui::Separator();
                 const int32_t order = i < m_Modifiers.size() ? m_Modifiers[i]->Order() : row.Order;
                 ImGui::Text("%s  順序: %d", row.Type.c_str(), order);
+                if (i < m_Modifiers.size())
+                {
+                    if (const auto* foot = A::FindFootIKModifier(m_Modifiers[i].get());
+                        foot && foot->GetSettings().bReapply)
+                    {
+                        ImGui::Text("解き直し  順序: %d（後段の modifier の後で脚の IK を解き直す）",
+                            P::PoseModifierDefaultOrder::FootIKReapply);
+                    }
+                }
                 const bool bPrevious = row.bEnabled;
                 bool bChanged = ImGui::Checkbox("有効", &row.bEnabled);
                 if (row.bEnabled && !bPrevious && !EnableConfiguredRow(i))
@@ -600,9 +609,10 @@ namespace Game::Debug
                 }
             }
             const auto configs = m_Document.GetRoot().FindMember("modifiers");
-            for (size_t i = 0; i < m_Modifiers.size(); ++i)
+            const size_t rowCount = std::min(m_Modifiers.size(), m_Rows.size());
+            for (size_t i = 0; i < rowCount; ++i)
             {
-                if (m_bEnabled && i < m_Rows.size() && m_Rows[i].bEnabled && m_Rows[i].Weight > 0)
+                if (m_bEnabled && m_Rows[i].bEnabled && m_Rows[i].Weight > 0)
                 {
                     if (auto* foot = A::FindFootIKModifier(m_Modifiers[i].get()))
                     {

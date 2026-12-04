@@ -4,7 +4,8 @@
 #include "Debug/DebugToolActions.h"
 #endif
 #include "Core/Public/Input/InputGlyphResolver.h"
-#include "Core/Public/Platform/PlatformPaths.h"
+#include "Core/Public/Engine/NorvesEngine.h"
+#include "Core/Public/Platform/RuntimePaths.h"
 #include "Core/Public/Thread/Atomic.h"
 #include <utility>
 #include <type_traits>
@@ -88,7 +89,8 @@ namespace Game::Input
             return Initialize(mapper, reader, CoreInput::CreateSettingsInputBindingStore(*m_UserSettings));
         }
 
-        const auto directory = NorvesLib::Core::Platform::GetUserDataDirectory("Game");
+        // セーブと同じ実行時のユーザーデータのディレクトリ（--user-data-dir に従う）へ設定を置く。
+        const auto directory = NorvesLib::Core::GEngine.GetRuntimePaths().GetUserDataDirectory();
         if (directory.empty())
         {
             return Initialize(mapper, reader, CoreInput::CreateWorkingDirectoryInputBindingStore());
