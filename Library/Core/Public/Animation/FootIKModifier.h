@@ -59,6 +59,8 @@ namespace NorvesLib::Core::Animation
         bool bPlantEnabled = false;
         FootPlantSettings Plant;
         FootLandSettings Land;
+        // 真なら、設定の読み込みが後段の modifier の後で脚の IK を解き直す段を作る。
+        bool bReapply = false;
     };
 
     /**
@@ -74,6 +76,14 @@ namespace NorvesLib::Core::Animation
         explicit FootIKModifier(FootIKSettings settings);
         int32_t Order() const override;
         bool Apply(LocalPose& pose, PoseModifierContext& context) override;
+        /**
+         * @brief このフレームの Apply が解いた脚だけを、そのときの足首のモデル空間位置と
+         * グローバル回転に向けて、脚の重みで二関節 IK を解き直す。
+         *
+         * 地面の問い合わせや接地の固定・着地の状態の更新は行わない。
+         * 記録を消費するため、Apply を挟まずに再度呼んだ場合は何もしない。
+         */
+        bool Reapply(LocalPose& pose, PoseModifierContext& context);
         FootIKModifier* AsFootIKModifier() override;
         // 借用する問い合わせを差し替える。所有権は移らない。
         void SetGroundQuery(const IGroundQuery* query);
@@ -100,6 +110,7 @@ namespace NorvesLib::Core::Animation
         friend bool CreateFootIKModifier(const Procedural::PoseModifierCreateArgs&,
                                          Container::TSharedPtr<IPoseModifier>&,
                                          Procedural::PoseModifierConfigReport&);
+        void ClearSolvedLegs();
         FootIKSettings m_Settings;
         const IGroundQuery* m_GroundQuery = nullptr;
         // 骨盤を含まず、胸を含む順に保持する。
@@ -116,6 +127,11 @@ namespace NorvesLib::Core::Animation
             Math::Vector3 PoleUsed;
             Math::Vector3 FootWorld;
             Math::Vector3 ToeTargetWorld;
+            Math::Vector3 SolvedAnkle;
+            Math::Quaternion SolvedAnkleRotation = Math::Quaternion::Identity;
+            float SolvedWeight = 0.0f;
+            float SolvedStretch = 1.0f;
+            bool bHasSolved = false;
             bool bHasHit = false;
             bool bHasPole = false;
             bool bUsable = false;
@@ -140,6 +156,15 @@ namespace NorvesLib::Core::Animation
                                              Procedural::PoseModifierConfigReport& report);
     /** @brief 設定による包みの中も含めて足の接地補正を探す。 */
     [[nodiscard]] FootIKModifier* FindFootIKModifier(IPoseModifier* modifier);
+    /**
+     * @brief footIK（設定による包みも可）を強参照し、order が PoseModifierDefaultOrder::FootIKReapply で
+     * Apply が FootIKModifier::Reapply を呼ぶ段を返す。
+     *
+     * FindFootIKModifier で対象が見つからなければ空を返す。
+     * 解き直しの段の AsFootIKModifier は、地面の問い合わせを二重に配らないよう既定の nullptr を返す。
+     */
+    [[nodiscard]] Container::TSharedPtr<IPoseModifier> MakeFootIKReapplyModifier(
+        const Container::TSharedPtr<IPoseModifier>& footIK);
     /** @brief 接地設定から物理問い合わせに共通する設定を作る。 */
     [[nodiscard]] PhysicsGroundQuerySettings MakePhysicsGroundQuerySettings(const FootIKGroundSettings& ground);
 } // namespace NorvesLib::Core::Animation

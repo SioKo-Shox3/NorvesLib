@@ -392,6 +392,7 @@ namespace NorvesLib::Core::Animation::Procedural
             return Fail(report, Error::TypeMismatch, Text("modifiers"));
         }
         Container::VariableArray<Container::TSharedPtr<IPoseModifier>> candidate;
+        Container::VariableArray<Container::TSharedPtr<IPoseModifier>> reapplies;
         const char* const modifierKeys[] = {"type", "order", "enabled", "weight", "settings"};
         for (size_t i = 0; i < modifiers.GetArraySize(); ++i)
         {
@@ -477,8 +478,24 @@ namespace NorvesLib::Core::Animation::Procedural
             {
                 return Fail(report, Error::CreateFailed, path);
             }
-            candidate.push_back(Container::MakeShared<ConfiguredPoseModifier>(
-                std::move(modifier), order, enabledValue.AsBool(true), std::move(weight)));
+            Container::TSharedPtr<IPoseModifier> wrapped = Container::MakeShared<ConfiguredPoseModifier>(
+                std::move(modifier), order, enabledValue.AsBool(true), std::move(weight));
+            candidate.push_back(wrapped);
+            const auto* footIK = FindFootIKModifier(wrapped.get());
+            if (footIK && footIK->GetSettings().bReapply)
+            {
+                if (order >= PoseModifierDefaultOrder::FootIKReapply)
+                {
+                    return Fail(report, Error::OutOfRange, MemberPath(settingsPath, Text("reapply")));
+                }
+                reapplies.push_back(MakeFootIKReapplyModifier(wrapped));
+            }
+        }
+        // 呼び出し側のデバッグ表示などが modifiers と同じ添字で対応づけるため、設定の項目を先頭に置く。
+        // 適用順は呼び出し側が order で安定に整列して決める。
+        for (auto& reapply : reapplies)
+        {
+            candidate.push_back(std::move(reapply));
         }
         out = std::move(candidate);
         return true;
