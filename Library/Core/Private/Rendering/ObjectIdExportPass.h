@@ -1,4 +1,4 @@
-﻿// 撮影の AOV 用に、物に 1 から連番を割り当てる表と、画素ごとの連番を R32F の Capture.ObjectId に書くパスを定義する。
+﻿// 撮影の AOV 用に、可視バッファと GBuffer 深度（毛の全殻を含む）から画素ごとの連番を Capture.ObjectId に書くパスを定義する。
 #pragma once
 
 #include "Debug/DebugConfig.h"
@@ -80,7 +80,7 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<uint64_t> m_ObjectIds;
     };
 
-    /** @brief 可視バッファの解決と、不透明な静的メッシュ・スキンメッシュ・MegaGeometry の深度一致による再描画で撮影用 ID を R32F へ書く。 */
+    /** @brief 可視バッファの解決と、静的メッシュ・スキンメッシュ（毛の全殻を含む）・MegaGeometry の深度一致による再描画で撮影用 ID を R32F へ書く。 */
     class ObjectIdExportPass final : public IViewPass, public IRenderGraphPass
     {
     public:
@@ -111,7 +111,7 @@ namespace NorvesLib::Core::Rendering
         RHI::FramebufferPtr PrepareRedrawFramebuffer(ViewRenderContext& context,
                                                      const RHI::TexturePtr& color, const RHI::TexturePtr& depth,
                                                      bool bResolve, bool bRedrawMesh, bool bRedrawSkinned, bool bRedrawMega);
-        /** @brief 深度と照合する静的メッシュとスキンメッシュの描画を積む。 */
+        /** @brief 深度と照合する静的メッシュとスキンメッシュの描画を積む。毛は GBuffer と同じ枚数の殻を描く。 */
         bool EnqueueRedraw(ViewRenderContext& context, const RHI::FramebufferPtr& framebuffer,
                            const FrameUploadAllocation& lookup, bool bRedrawMesh, bool bRedrawSkinned);
 
@@ -143,11 +143,16 @@ namespace NorvesLib::Core::Rendering
         RHI::DescriptorSetLayoutPtr m_RedrawDescriptorSetLayout;
         /** @brief 同じ深度添付に対してスキンメッシュを再描画するパイプライン。 */
         RHI::PipelinePtr m_SkinnedRedrawPipeline;
-        /** @brief GBuffer と頂点処理を共有するスキンメッシュの頂点シェーダー。 */
+        /** @brief 深度と照合する毛の殻の再描画用パイプライン。片面用と両面用。 */
+        RHI::PipelinePtr m_FurRedrawPipeline;
+        RHI::PipelinePtr m_TwoSidedFurRedrawPipeline;
+        /** @brief GBuffer と殻の頂点処理を共有する頂点シェーダー。 */
+        RHI::ShaderPtr m_FurRedrawVertexShader;
+        /** @brief GBuffer と頂点処理を共有する標準・ディゾルブのスキンメッシュ用頂点シェーダー。 */
         RHI::ShaderPtr m_SkinnedRedrawVertexShader;
         /** @brief 描画ごとの定数から ID を出力するフラグメントシェーダー。 */
         RHI::ShaderPtr m_SkinnedRedrawPixelShader;
-        /** @brief 頂点の定数、スキンのパレットと頂点、風の定数、描画の ID を結ぶレイアウト。 */
+        /** @brief 通常のスキンと毛で共用する、頂点の定数・スキンのパレットと頂点・風・ID のレイアウト。 */
         RHI::DescriptorSetLayoutPtr m_SkinnedRedrawDescriptorSetLayout;
         /** @brief MegaGeometry の再描画で連番表を結ぶ set 1 のレイアウト。 */
         RHI::DescriptorSetLayoutPtr m_MegaRedrawDescriptorSetLayout;

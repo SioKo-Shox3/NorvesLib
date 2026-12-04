@@ -1,6 +1,7 @@
 ﻿// 距離に応じたファーの殻数と描画定数を定義する。
 #pragma once
 
+#include "Math/GeometryTypes.h"
 #include "Rendering/FurTypes.h"
 
 namespace NorvesLib::Core::Rendering
@@ -44,6 +45,11 @@ namespace NorvesLib::Core::Rendering
      * @return 描く殻数・最後の殻の割合・連続した殻数。
      */
     FurShellSelection SelectFurShells(const FurParams& params, float distanceMeters);
+
+    /** @brief スキンの世界境界の中心からカメラまでの距離で殻数を選ぶ。境界が無効なら世界行列の平行移動を使う。 */
+    FurShellSelection SelectFurShellsForDraw(const FurParams& params, const Math::Matrix4x4& worldMatrix,
+                                            bool bHasLocalBounds, const Math::AABB& localBounds,
+                                            const Math::Vector3& cameraPosition);
 
     /**
      * @brief 一番外の殻が体の面から離れる距離の保守的な上限を返す。

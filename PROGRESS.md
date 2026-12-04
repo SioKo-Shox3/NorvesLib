@@ -15080,3 +15080,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: `Scripts/ExportSceneAov.ps1 -Scene <シーン> -Session <passes に color と object_id を入れた JSON>` で撮り、各フレームの `<stem>.object_id.png` の色(ID)が `manifest.json` の同じフレームの `objects` の id と対応し、名前が Entity の名前になること。aov.json の物の表と同じ形であること。
 - Notes: `paths:` の外で、object_id の拒否を外して manifest に表を出すために `Library/Core/Public/Rendering/CaptureSession.h`・`Library/Core/Private/Rendering/CaptureSession.cpp`・`Game/Debug/MultiViewCapture.cpp`・`Game/GameApplicationHandler.cpp`・`Scripts/ExportSceneAov.ps1` を最小に触った。
 - Next: GPU と起動の確かめは G18-GR102-CHECK(回さない決まりで backlog)。
+- U13 ディゾルブのスキンと毛の全部の殻を、GBuffer と同じ頂点の式で深度 EQUAL に描き直す: 着地(直し 0 回)
