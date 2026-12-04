@@ -6683,12 +6683,12 @@ namespace NorvesLib::Core::Rendering
              imageIndex >= m_GraphPresentationLoadFramebuffers.size()))
         {
             NORVES_LOG_ERROR("RenderingCoordinator",
-                             "Swapchain framebuffer index out of range: image=%u framebufferCount=%zu loadFramebufferCount=%zu graphClearFramebufferCount=%zu graphLoadFramebufferCount=%zu",
+                             "スワップチェーンのフレームバッファの添え字が範囲外です: image=%u framebufferCount=%zu loadFramebufferCount=%zu graphClearFramebufferCount=%zu graphLoadFramebufferCount=%zu",
                              imageIndex,
                              m_SwapChainFramebuffers.size(),
                              m_PresentationLoadFramebuffers.size(),
-                              m_GraphPresentationClearFramebuffers.size(),
-                              m_GraphPresentationLoadFramebuffers.size());
+                             m_GraphPresentationClearFramebuffers.size(),
+                             m_GraphPresentationLoadFramebuffers.size());
             PrepareJobCommandLists(*m_Device, m_JobCommandLists, 1u, frameIndex);
             m_CommandList->BeginRecording();
             ScopedJobCommandListsAbort jobCommandListsAbort(m_JobCommandLists);

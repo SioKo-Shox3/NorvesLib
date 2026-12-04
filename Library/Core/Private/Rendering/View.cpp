@@ -321,6 +321,17 @@ namespace NorvesLib::Core::Rendering
         }
 
         RenderGraphExecutionResult executionResult = context.Graph->ExecuteWithResult(context);
+
+        // 旧形式のパスと後段スタックの初期化の失敗も記録の失敗に数える。
+        for (const LegacyViewPassAdapter& adapter : adapters)
+        {
+            if (adapter.HasInitializeFailed())
+            {
+                m_bLastRenderRecordFailed = true;
+                break;
+            }
+        }
+
         if (!executionResult.bSuccess)
         {
             m_bLastRenderRecordFailed = true;
