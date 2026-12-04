@@ -14775,3 +14775,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 前の節と同じ(G19-GR106-CHECK、G19-GR107-QUALITY-TIERS)。
 - Notes: パスの初期化の失敗は、通常のフレームでは今までどおりログを出して続けるが、起動のウォームアップで起きると致命エラーで起動が止まる。`CanvasView` の独自の描画グラフの失敗は記録の失敗に数えない(ウォームアップのパケットは主ビューだけを描く)。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は見どころに書いた。
 - U18 旧形式のパスを包むアダプターの初期化の失敗を保持し、View::Render が記録の失敗へ反映する: 着地(直し 0 回)
+
+## G19-GR106-PIPELINE-CACHE(2026-12-04、run 20261204-171306、判断役の判断で再開した直し・完了)
+- Done(差し戻しへの対応): `LegacyViewPassAdapter` が包む旧形式のパスと後段スタックの `Initialize` の失敗を保持する(`HasInitializeFailed()`)。`View::Render` は描画グラフの実行の後に、成否に関係なくアダプターを見て、1 つでも失敗していれば記録の失敗の旗を立てる。通常のフレームの出力と続行は変えていない(致命になるのはウォームアップの判定だけ)。
+- Done: アダプターの 2 つのログと、`RenderingCoordinator.cpp` のスワップチェーンのフレームバッファの添え字が範囲外のログを日本語にした。
+- 記録の失敗として数えるのは次の 4 つで閉じた: 描画グラフが渡されない、描画グラフのコンパイル・実行の失敗、`View::Render` が自分で初期化するパスの `Initialize` の失敗、アダプターが包むパスの `Initialize` の失敗。`CanvasView` 独自の描画グラフの失敗と、パスの `Execute` の中でログだけ出して続ける失敗は数えない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が Exit code 0(エラー 0 件、`Core.lib`・`Game.exe` まで生成)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 5 ファイルで一致。
+- 人が見るときの見どころ: 前の節と同じ(開発の構成のログの `PIPELINE_CACHE_LOAD`・`PIPELINE_WARMUP`・終了時の `PIPELINE_CREATE_AFTER_WARMUP`、ロード中に黒い画面が挟まらずランチャーが出ること)。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS。
+- Notes(既知の限界): 5 分ごとの保存は GameThread の上で書く(間隔の 5 分は根拠の無い仮の値)。ログは有効で統計は無効の構成では `PIPELINE_WARMUP ms=0` になる。Release のビルドは確かめていない(verify は Debug だけ)。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は見どころに書いた。
