@@ -539,11 +539,13 @@ namespace NorvesLib::Core::Rendering
          * @brief DrawCommandを生成
          * @param outCommands 出力先のDrawCommandリスト
          * @param outInstanceData 出力先のGPUインスタンスデータリスト
+         * @param outInstanceObjectIds インスタンスデータと同じ順序の ObjectId の出力先（省略可）
          */
         void GenerateDrawCommands(Container::VariableArray<DrawCommand> &outCommands,
                                   Container::VariableArray<GPUSceneInstanceData> &outInstanceData,
                                   bool bAllowInstancing,
-                                  uint32_t minInstanceCount);
+                                  uint32_t minInstanceCount,
+                                  Container::VariableArray<uint64_t>* outInstanceObjectIds = nullptr);
 
         /**
          * @brief バッチをクリア

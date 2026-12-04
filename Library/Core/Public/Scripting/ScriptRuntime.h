@@ -147,6 +147,10 @@ namespace NorvesLib::Core
         EScriptRuntimeResult Shutdown();
         EScriptRuntimeResult BeginFrameMaintenance(float deltaSeconds);
         EScriptRuntimeResult EndFrameMaintenance();
+        /// GameThread 専用。物理のイベントはそのフレームの固定ステップのループを終えた後、World の段 LateTick の先頭で 1 回まとめて配送する。
+        /// アニメのイベントとソケットの通知は遅くとも同じフレームの EndFrameMaintenance で配送する。
+        /// 配送のコールバックが積んだ項目は次の配送に回す。未初期化なら NotInitialized。
+        EScriptRuntimeResult DeliverPendingEvents();
         EScriptRuntimeResult BindComponent(Component::ScriptComponent& component, ScriptBindingHandle& outHandle);
         EScriptRuntimeResult UnbindComponent(ScriptBindingHandle& handle);
         EScriptRuntimeResult TickComponent(const ScriptBindingHandle& handle, float deltaSeconds);

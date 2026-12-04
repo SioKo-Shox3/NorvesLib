@@ -69,6 +69,8 @@ World の段 `FixedTick` に GameThreadOnly の系 `Script.FixedTick` を登録�
 4. フレームの段 `FixedModulePost`(モジュールの FixedTick)
 5. World の段 `FixedEnd`
 
+固定ステップのループが終わると、World の段 `LateTick` の先頭で、そのフレームの物理通知をまとめて配送する。
+
 段の中の GameThreadOnly の系は登録の順に走る。`ScriptRuntime::Initialize` はモジュールの `InstallAll`
 (物理の `PhysicsModule::RegisterWorldSystems`)より前に呼ばれるので、`Script.FixedTick` は物理の系より先に走り、
 スクリプトが FixedTick で決めた速度は同じ歩の積分に入る。モジュールの導入を ScriptRuntime の初期化より前へ動かすと
@@ -335,6 +337,207 @@ Prefab の上書きとして適用するため、`BeginPlay` から参照でき�
 | `EntityRef Find(const string &in name)` |
 | `bool Destroy(const EntityRef &in entity)` |
 
+#### `Camera`
+
+`GetMain` は、`RenderWorld::SetMainCamera` に渡した主カメラのプロキシの生成元を、この World の
+`CameraComponent` から探し、その持ち主の Entity を返す。生成元 ID があり、デバッグカメラや手で作った
+プロキシのように対応する `CameraComponent` がない場合や、生成元が破棄済みまたは破棄予約済みの場合は、
+無効な `EntityRef` を返す。
+
+エンジンがないか、主カメラが未設定などで生成元 ID が 0 のときだけ、有効かつアクティブで破棄予約されていない
+`CameraComponent` のうち、描画順が最小のものを選ぶ。描画順が同じなら、World のルートから親を先に深さ優先で
+たどって最初に見つかったものを選ぶ。どちらの探索でも破棄予約された部分木は飛ばす。
+画角は度、焦点距離はミリメートルで渡す。クリップ面は `0 < nearPlane < farPlane` が必要。
+
+アーム長・オフセット・支点の関数は `SpringArmComponent` を持つ Entity に使う。Game の `FollowCameraComponent` は
+その派生なので同じ関数で扱える。`SetPivot` は支点を解決できない `EntityRef` を渡すと、支点を解除して `true` を返す。
+
+| 宣言 | 失敗時の戻り値 |
+| --- | --- |
+| `EntityRef GetMain()` | 対応する Entity が見つからなければ無効な `EntityRef` |
+| `float GetFieldOfView(const EntityRef &in)` | `0.0f` |
+| `bool SetFieldOfView(const EntityRef &in, float degrees)` | `false` |
+| `float GetFocalLength(const EntityRef &in)` | `0.0f` |
+| `bool SetFocalLength(const EntityRef &in, float millimeters)` | `false` |
+| `float GetFocusDistance(const EntityRef &in)` | `0.0f` |
+| `bool SetFocusDistance(const EntityRef &in, float distance)` | `false` |
+| `float GetNearPlane(const EntityRef &in)` | `0.0f` |
+| `float GetFarPlane(const EntityRef &in)` | `0.0f` |
+| `bool SetClipPlanes(const EntityRef &in, float nearPlane, float farPlane)` | `false` |
+| `float GetArmLength(const EntityRef &in)` | `0.0f` |
+| `bool SetArmLength(const EntityRef &in, float length)` | `false` |
+| `Vector3 GetTargetOffset(const EntityRef &in)` | ゼロベクトル |
+| `bool SetTargetOffset(const EntityRef &in, const Vector3 &in)` | `false` |
+| `EntityRef GetPivot(const EntityRef &in arm)` | 支点がなければ無効な `EntityRef` |
+| `bool SetPivot(const EntityRef &in arm, const EntityRef &in pivot)` | アームがないか、解決した支点を設定できなければ `false` |
+
+#### `Env`
+
+設定関数は環境が無効か引数に有限でない数があれば `false` を返す。天候の設定と `Manual` モードでの
+`SetTimeOfDay` は、`seconds` が正なら `SmoothStep` で遷移し、0 以下なら即時に設定する。
+`Manual` での時刻の遷移は 24 時間周期の短い向きに進むため、23 時から 1 時へは 0 時をまたいで進む。
+
+太陽が `Clock` モードのとき、`SetTimeOfDay` は現在から次に来る指定の時刻へ時計を進める。
+`seconds` が 0 なら `SkipTo` で飛ばし、`DiscontinuityId` を進める。正なら時計の通常の進行を止め、開始時刻から
+次に来る指定の時刻までを `SmoothStep` で補間する。`seconds` 秒で指定の時刻に着き、完了したフレームの余り時間は
+捨てて、次の `Tick` から `ClockTimeScale` に従う通常の進行に戻る。例えば、23 時に `ClockTimeScale` が 1800 の状態で
+`SetTimeOfDay(1, 2)` を呼び、1 秒ずつ `Tick` を 2 回進めると 1 時になる。
+
+現在の時刻と公開 API の `float` 精度で同じ時刻を指定すると、進行中の遷移を止め、時刻を変えずに `true` を返す。
+そのため、有効な `s` を使った `SetTimeOfDay(GetTimeOfDay(), s)` では時刻が変わらない。
+遷移を受け付けた時点で `OnChanged(TargetSet)` を 1 回出す。途中と終了時には通知を出さず、`DiscontinuityId` も進めない。
+`SkipTo`・`SkipTime`・`LoadState`・`SetImmediate`・`Disable` は進行中の時計の遷移を止める。
+
+`Clock` の間、予定表が決める天候の欄を設定しようとすると `false` を返す。対象の欄は
+`EnvironmentSystem::GetClockDrivenFields()` で確認でき、この制限は `EnvironmentRef` の設定関数にも当てはまる。
+
+取得関数は環境の現在の状態を読み、借用先がないときは `0.0f` を返す。環境が有効かは `IsEnabled` で確かめる。
+
+| 宣言 | 失敗時の戻り値 |
+| --- | --- |
+| `bool SetRain(float intensity, float seconds)` | `false`。`Clock` の予定表が雨量を決める場合も含む。 |
+| `bool SetWind(float directionYawDegrees, float speed, float gust, float seconds)` | `false`。`Clock` の予定表が風向・風速・突風のいずれかを決める場合も含む。 |
+| `bool SetCloudCover(float cover, float seconds)` | `false`。`Clock` の予定表が雲量を決める場合も含む。 |
+| `bool SetFogDensity(float density, float seconds)` | `false`。`Clock` の予定表が霧の密度を決める場合も含む。 |
+| `bool SetTimeOfDay(float hours, float seconds)` | `false`。`Clock` で `seconds` が負の場合も含む。 |
+| `float GetRain()` | `0.0f` |
+| `float GetWetness()` | `0.0f` |
+| `float GetCloudCover()` | `0.0f` |
+| `float GetFogDensity()` | `0.0f` |
+| `float GetTimeOfDay()` | `0.0f` |
+| `float GetWindDirection()` | `0.0f` |
+| `float GetWindSpeed()` | `0.0f` |
+| `float GetWindGust()` | `0.0f` |
+| `bool IsEnabled()` | `false` |
+
+#### `Anim`
+
+名前付きのパラメータと状態機械の関数は `AnimatorComponent` を、再生状態と再生速度の関数は
+`SkinnedMeshComponent` を持つ Entity に使う。パラメータの名前や型がグラフと合わない場合、設定は失敗する。
+`GetNextState` は遷移先がない場合も空文字列を返す。
+
+| 宣言 | 失敗時の戻り値 |
+| --- | --- |
+| `bool SetFloat(const EntityRef &in, const string &in name, float value)` | `false` |
+| `bool SetInt(const EntityRef &in, const string &in name, int value)` | `false` |
+| `bool SetBool(const EntityRef &in, const string &in name, bool value)` | `false` |
+| `bool SetTrigger(const EntityRef &in, const string &in name)` | `false` |
+| `bool RequestState(const EntityRef &in, const string &in machine, const string &in state, float seconds)` | `false` |
+| `string GetState(const EntityRef &in, const string &in machine)` | 空文字列 |
+| `string GetNextState(const EntityRef &in, const string &in machine)` | 空文字列 |
+| `double GetNormalizedTime(const EntityRef &in, const string &in machine)` | `0.0` |
+| `bool IsTransitioning(const EntityRef &in, const string &in machine)` | `false` |
+| `bool SetPlaying(const EntityRef &in, bool playing)` | `false` |
+| `bool IsPlaying(const EntityRef &in)` | `false` |
+| `bool SetPlaybackRate(const EntityRef &in, float rate)` | `false` |
+| `float GetPlaybackRate(const EntityRef &in)` | `0.0f` |
+
+#### `Audio`
+
+Audio モジュールは `IModule::RegisterScriptBindings` を通して登録する。大域の `SoundHandle` は音の再生番号と
+世代を持つ値型で、`void f()` で無効な値を作る。音が破棄されたり、鳴り終わって再生枠が解放されたりすると、
+既存のハンドルも無効になる。`bool IsValid() const` と `Audio::IsPlaying` は、世代が一致する有効な再生枠があり、
+停止要求が出ていない場合に `true` を返す。停止を受け付けた音はフェード中も無効と扱う。
+
+| 宣言 | 失敗時の戻り値 |
+| --- | --- |
+| `SoundHandle Play(const string &in name, float volume = 1.0f)` | 無効な `SoundHandle` |
+| `SoundHandle PlayAt(const string &in name, const Vector3 &in position, float volume = 1.0f)` | 無効な `SoundHandle` |
+| `bool Stop(SoundHandle handle, float fadeSeconds = -1.0f)` | `false` |
+| `bool SetVolume(SoundHandle handle, float volume)` | `false` |
+| `bool SetPitch(SoundHandle handle, float semitones)` | `false` |
+| `bool IsPlaying(SoundHandle handle)` | `false` |
+
+#### `Events`
+
+`OnAnimEvent` は対象の `AnimatorComponent`、`OnSocketAttached` と `OnSocketDetached` は対象の
+`SocketAttachmentComponent` を購読する。購読は呼び出したスクリプトの束縛に属する。成功すると 0 以外の
+購読 ID を返し、`Unsubscribe` にその ID を渡して解除できる。
+
+| 宣言 | 失敗時の戻り値 |
+| --- | --- |
+| `uint64 OnAnimEvent(const EntityRef &in target, EventCallback@ callback)` | `0` |
+| `uint64 OnSocketAttached(const EntityRef &in target, EventCallback@ callback)` | `0` |
+| `uint64 OnSocketDetached(const EntityRef &in target, EventCallback@ callback)` | `0` |
+| `bool Unsubscribe(uint64 id)` | 未知または解除済みの ID なら `false` |
+
+#### `Physics`
+
+Physics モジュールの購読は、対象 Entity の登録済みの `ColliderComponent` に対して行う。成功時の購読 ID は
+`Events::Unsubscribe` で解除できる。
+
+| 宣言 | 失敗時の戻り値 |
+| --- | --- |
+| `uint64 OnHit(const EntityRef &in target, EventCallback@+ callback)` | `0` |
+| `uint64 OnOverlapBegin(const EntityRef &in target, EventCallback@+ callback)` | `0` |
+| `uint64 OnOverlapEnd(const EntityRef &in target, EventCallback@+ callback)` | `0` |
+
+### 取得の口が無い値
+
+`Anim` の名前付き `float`・`int`・`bool` パラメータとトリガーは設定のみできる。`Audio` の音量とピッチも設定のみできる。
+
+### イベントの型と配送
+
+大域のコールバック型は `funcdef void EventCallback(const ScriptEvent &in)`。`ScriptEvent` は値型で、
+`void f()`、`void f(const ScriptEvent &in)`、`ScriptEvent &opAssign(const ScriptEvent &in)` を持つ。
+
+| 型 | 公開するもの | 宣言・列挙値 |
+| --- | --- | --- |
+| `EventKind` | 列挙値 | `AnimationEvent`・`SocketAttached`・`SocketDetached`・`Hit`・`OverlapBegin`・`OverlapEnd` |
+| `ScriptEvent` | プロパティ | `EventKind kind`<br>`EntityRef self`<br>`EntityRef other`<br>`Vector3 point`<br>`Vector3 normal`<br>`float value`<br>`int intValue`<br>`string name` |
+
+`kind` はイベントの種類、`self` は購読の対象 Entity。`self` と `other` はキューに積む時点で `EntityRef` に写す。
+使うときは `IsValid()` で確認する。種類ごとに使わない欄は、無効な参照・ゼロ・空文字列のいずれかの既定値になる。
+
+| `kind` | 種類ごとの欄 |
+| --- | --- |
+| `AnimationEvent` | `name` はイベント名、`value` はイベントに設定された数値。`intValue` は `0` が `Point`、`1` が `Begin`、`2` が `End`。 |
+| `SocketAttached` | `Attach` が成立したときにキューに積む。`other` と `name` はその時点の付け先 Entity とソケット名。 |
+| `SocketDetached` | `Detach` が装着状態を解除したときにキューに積む。`other` と `name` は取り外す前の付け先 Entity とソケット名。 |
+| `Hit`・`OverlapBegin`・`OverlapEnd` | `other` は相手のコライダーの Entity、`point` は接触点、`normal` は接触法線（受け手に合わせて符号を反転）、`value` は法線方向の力積。重なりの開始・終了では `value` は `0.0f`、終了時の接触点と法線は最後の重なりの値。 |
+
+#### 配送の時点とキュー
+
+物理のネイティブ通知は遅延キューに積む。1 フレームに固定ステップが何回あっても、そのループが終わってから、
+World の段 `LateTick` の先頭で系 `Script.DeliverEvents` が GameThread でまとめて 1 回配送する。
+World の変換更新、`PostPhysics` 以降の群の Tick、`GameplayModule::LateTick` より前に届く。
+コールバックからコライダーや Entity を追加でき、追加したコライダーは次のフレームの固定ステップから入る。
+
+フレーム末尾の `EndFrameMaintenance` でも配送を行い、`LateTick` より後にキューに積まれたアニメのイベントや
+ソケットの付け外しなどを配送する。ポーズなどで World が進まないフレームはここで配送する。
+
+ソケットの付け外しは、`SocketAttachmentComponent::OnAttached`・`OnDetached` のネイティブ通知を受け、
+`Attach` が成立した直後と `Detach` が付け先を消した直後に、対象・付け先・ソケット名をキューに積む。
+`EndPlay`・`Finalize`・追従の失敗に伴う取り外しも含む。配送の間に付けて外した場合や、外して同じ付け先の
+同じソケットへ付け直した場合も、各操作の通知を 1 件ずつ配送する。通常は発生の順に届く。プロファイルの
+切り替えや装着時の混ぜの完了では通知しない。
+
+対象またはその親階層が破棄予約済みであれば、キューに積む時点で `self` は無効になる。付け先を解決できない場合や
+付け先またはその親階層が破棄予約済みの場合は、`other` が無効になる。キューに積んだ後で破棄予約や除去が
+行われた場合も、該当する参照は使う時点で無効になる。
+
+保留中のキューは全購読で 1024 件まで。満杯になると、先に積んだ項目を残し、新しい項目を捨てる。
+破棄件数を数え、最初のあふれで警告をログに出す。配送を始めるときにその回の項目を取り出し、
+コールバック中に積んだ項目は次の配送に回す。
+
+#### 購読の自動解除
+
+購読した束縛の `EndPlay` に伴う解放、`UnbindComponent`、再読込での旧版の差し替え、Runtime の終了で購読を解除する。
+再読込の候補を作れず旧版が残る場合は、その購読も残る。実行失敗で fault になった束縛の購読はその時点で解除する。
+解除済みの購読宛てにキューへ積まれていた項目は、配送時に飛ばす。
+
+#### モジュールから購読の源を足す
+
+モジュールは `IModule::RegisterScriptBindings` で購読関数を登録する。購読関数は GameThread で
+`IScriptEventSink::FromActiveScript()` から受け口を取得し、必要に応じて `ResolveEntityRef` で対象を解決する。
+`AddSubscription` にコールバックと `IScriptEventSource` を渡すと、成功時は受け口がコールバックの参照を 1 つ保持する。
+引数として受けた参照の解放は呼び手が受け持つ。
+
+源は借用されるため、解除までモジュール側で生かす。ネイティブ通知を使う源は、通知の受け手から `EnqueueEvent` に
+購読 ID と `ScriptEventPayload` を渡す。状態差分を使う源は、配送直前に GameThread で呼ばれる
+`PollScriptEvents` で積める。解除時に一度呼ばれる `OnScriptSubscriptionReleased` でネイティブの通知口を外し、
+資源を解放する。以後、その源からはキューに積まない。
+
 ### 既知の制限
 
 - `World::Spawn` では、別のルートを指す `EntityRefId` は参照なしになる。
@@ -342,3 +545,14 @@ Prefab の上書きとして適用するため、`BeginPlay` から参照でき�
   照合後の構造が文書の記録と組にできない場合（クラスの安定 ID か数が合わない場合）は、張り替えをすべて省略して警告を出す。
 - シーンの JSON にルートが 2 つ以上ある場合、スキーマ照合を通った最初のルートだけを生成する。
 - `World::Find` は木を線形に探索する。
+- `Script.DeliverEvents` を World の段 `LateTick` の先頭に置くため、既存の系は名前の接頭辞 `LateTick.` で見分ける。
+  別の名前で `ScriptRuntime::Initialize` より前に登録された系は、配送より前に走ることがある。
+- 配送は固定ステップの描画補間用の変換を取り込んだ後に走る。固定ステップで補間する Entity の位置をコールバックで
+  動かした場合、その位置が描画の補間に入るのは次の固定ステップから。
+- アニメのイベントとソケットの付け外しの購読を外すときは、破棄予約中の Entity も探すために World の木をたどる。
+  購読が多いシーンでは、終了時や `EndPlay` で走査が重なる。
+- 系の実行中に生成した付け先 Entity の ECS の行の作成が後回しになっている場合、行ができる前に付けると `other` が無効になる。
+  付け先は通知をキューに積む時点で解決するため、配送までに行ができても、その通知の `other` は無効のままになる。
+- `OnAttached`・`OnDetached` のネイティブの受け手が、スクリプトの購読が通知を受ける前に逆の操作を行うと、
+  入れ子の通知が先にキューに積まれることがある。例えば `OnAttached` の受け手が `Detach` を呼び、スクリプトに
+  取り外しが装着より先に届くことがある。
