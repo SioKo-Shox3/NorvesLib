@@ -15111,3 +15111,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 人がゲームで見るときの見どころ — `EndPlay` で ScriptComponent 付きのプレハブを `World::Spawn` するスクリプトを置いたままゲームを閉じても、終了時のログに束縛の失敗の警告が出るだけで後始末が終わり、プロセスが閉じること。既存の `.as` が動くかの確かめは G18-GR98-CHECK(撮影・起動の確かめは回さない決まり)。
 - Notes: done-when (5) の試験 2 本(`ScriptBindingsApiTest`・`ScriptApiSurfaceTest`)は、試験を作らない・回さない決まりにより作っていない。verify の ctest も回していない。公開面の変化と宣言の登録の失敗は、起動時のログ(`IScriptBindingRegistry` が失敗した宣言の文字列を出す)で見る。
 - Notes: 残課題 — 木にいるまま解放される Entity(`Entity::Finalize`)では、除去の通知の後に子の Component を解放するので、ScriptComponent の `EndPlay` の中で `MakeEntityRef(owner)` が作った参照の表の行が掃除されずに残る。今の API ではその行を解決する経路は無い。直すなら `MakeEntityRef` で除去中の Entity を拒む。
+
+## G8-GR76-RESET-LIFETIME-P2(2026-12-04、run 20261204-154823 の反復 1、完了)
+- Done: `ProgressionState::LoadStateFromJson`・`LoadDefinitionFromJson` は読み込みに成功した後、通知済みの旗 `m_bUnlockAnnouncedOrRestored` を読み込み後の `IsFinalUnlocked()` と同じ値にする。未解放の状態を読めば旗が下がり、巻き戻した後に `MarkDefeated` で解放し直すと `OnFinalUnlocked` が 1 回だけ通知される。読み込みでは通知せず、失敗したときは旗も状態も変えない(早期 return のまま)。`OnFinalUnlocked` の doc コメントを「1 回の解放につき 1 回、読み込みでは通知しない」約束に書き直した。
+- U1 読み込みの成功後に通知済みの旗を IsFinalUnlocked() と同じ値にし、OnFinalUnlocked の約束を書き直す: 着地(直し 0 回)
+- 確かめ: U1 を載せた内容で `cmake --build build --config Debug -- /m:1` が終了コード 0、`NorvesModule_Gameplay.lib`(ProgressionState.cpp を含む)と `Game.exe` のリンクまで通り、`: error ` は 0 件(`.harness/runs/20261204-154823/G8-GR76-RESET-LIFETIME-P2-U1-verify.txt`)。git diff の numstat は 2 通りで一致(BOM・CRLF を保持)。
+- Next: 人がゲームで見るときの見どころ — 最後のシ者を解放してからリセット(進行の状態を未解放へ巻き戻す)し、必要なシ者をもう一度倒すと、解放の通知(OnFinalUnlocked に繋いだ演出・ログ)が 1 回だけ出る。同じ敵の撃破を重ねても増えない。
+- Notes: done-when (3) の `ProgressionStateTest` の確かめと、verify の ctest(ProgressionStateTest・EnemyStateMachineTest・DefeatGateTest・EncounterSerializationTest)は、試験を作らない・回さない決まりにより作っていない・回していない(`Test/` は既に無い)。verify のビルドの行は試験のターゲットを外した Debug の全体のビルドで回した。
