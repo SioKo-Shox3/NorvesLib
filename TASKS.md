@@ -10411,7 +10411,7 @@
 - notes: ロードマップ 3364 行（段階 1 スキン）と完了条件 3441〜3444 行。選定課題 G18-S13（スキンの BLAS）: 毎フレームの作り直しから始めて計測し、脚の大きな動きでの劣化を見てリフィットへ移る（推奨）。変形はロードマップの新しい `skin_vertices_rt.comp`（モデル空間）を作らず、10-02 の後に入った計算のスキニング（`SkinningComputePass`、`Assets/Shaders/skinning_compute.comp`。出力 32 バイトはパストレーサーのヒットが読む位置・法線・UV と同じ並び）を使う。理由: 変形の式を 2 つにしない（`FIX-NORMAL-MATRIX-SCALE-CHECK-P1` で法線の行列の規則を揃えたばかり）。パレットはフレームの中で共有済み（`Docs/Architecture/SkinnedPaletteSharing.md`）なので、ロードマップ 3491 行のパレットの確保の重複は今は起きない。巨大な敵（GR63）を AI の高密度のメッシュのまま入れると毎フレームの作り直しが破綻するので、張り直した低ポリ（GR103）だけを入れる前提を Docs に書く。GR12 の実装は入っていて残りは起動の確かめだけなので needs-gr に書かない。ラスタの通常の影（CSM・VSM）は既にスキンを含むので変えない。UNCERTAIN: `SkinningComputePass` の本体を RenderGraph の外（`BuildAccelerationStructures` の中）から呼ぶときの descriptor と UBO の輪（FrameUseRing）の枠の使い方は、パスの中の呼び方と食い違わないかを読んで確かめる。危険地帯（RenderThread・RHI・RT・スキン）なので評価者を通す。スキンの無い場面の描画の結果と時間を変えない。
 
 ## G18-GR104-MASKED-ANYHIT: 切り抜きの材質（葉・穴あき板）を、RT の影・RTGI・DDGI・パストレーサーの光線でもアルファで抜く
-- status: todo
+- status: blocked
 - after: G18-GR104-SKINNED-BLAS, G5-GR27-MASKED-GBUFFER, G5-GR27-MASKED-SHADOW
 - gr: GR104
 - needs-gr: GR27
