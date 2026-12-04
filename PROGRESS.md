@@ -15264,3 +15264,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G5-GR28-DRAW-INDIRECT-P1): done-when の `IndirectDrawVulkanTest` への試験の追加と verify の ctest は、試験を作らない・回さない決まりにより行っていない(判断役が done-when・verify から外した)。`VulkanDevice.h` の `GetMaxDrawIndirectCount()` は呼ぶ箇所が無くなったが paths の外なので残した。
 - Notes: 要起票: VirtualShadowMapRaster.cpp:975 の DrawIndexedIndirectCount(…, dispatch.MegaCapacity, …) の maxDrawCount と GPU が書く件数を MaxDrawIndirectCount 以下に抑える
 - U1 GPU の粒子に局所霧を掛ける: 着地(直し 0 回)
+- U2 剣のトレイルに局所霧を掛ける: 着地(直し 0 回)
