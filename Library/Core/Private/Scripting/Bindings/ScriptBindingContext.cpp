@@ -2,6 +2,8 @@
 #include "Scripting/Bindings/ScriptBindingContext.h"
 
 #include "Component/Component.h"
+#include "Ecs/EcsScheduler.h"
+#include "Engine/NorvesEngine.h"
 #include "Engine/TimeSystem.h"
 #include "FileStream/FileStream.h"
 #include "Logging/LogMacros.h"
@@ -11,18 +13,47 @@
 #include "Object/ResourceRegistry.h"
 #include "Object/World.h"
 #include "Scene/SceneSerializer.h"
+#include "Scripting/ScriptBindingRegistry.h"
 #include "Text/IdentityPool.h"
 
 #include <angelscript.h>
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <new>
 
 namespace NorvesLib::Core::Scripting
 {
     namespace
     {
         constexpr asPWORD kScriptBindingContextUserDataType = 0x4E534243u;
+        constexpr size_t kMaxPendingScriptEvents = 1024;
+
+        void ConstructScriptEvent(ScriptEventValue* event)
+        {
+            new (event) ScriptEventValue();
+        }
+
+        void CopyConstructScriptEvent(const ScriptEventValue& other, ScriptEventValue* event)
+        {
+            new (event) ScriptEventValue(other);
+        }
+
+        void DestroyScriptEvent(ScriptEventValue* event)
+        {
+            event->~ScriptEventValue();
+        }
+
+        ScriptEventValue& AssignScriptEvent(const ScriptEventValue& other, ScriptEventValue& event)
+        {
+            return event = other;
+        }
+
+        bool UnsubscribeEvent(asQWORD id)
+        {
+            ScriptBindingContext* context = ScriptBindingContext::FromActiveContext();
+            return context != nullptr && context->RemoveSubscription(id);
+        }
 
         float SanitizeDeltaSeconds(float deltaSeconds)
         {
@@ -304,6 +335,234 @@ namespace NorvesLib::Core::Scripting
     bool ScriptBindingContext::IsShuttingDown() const
     {
         return m_bShuttingDown;
+    }
+
+    ScriptBindingContext::CurrentBindingScope::CurrentBindingScope(
+        ScriptBindingContext& context, asIScriptContext& scriptContext, const ScriptBindingHandle& binding)
+        : m_Context(context)
+        , m_ScriptContext(scriptContext)
+        , m_Binding(binding)
+        , m_Previous(context.m_CurrentBinding)
+    {
+        m_Context.m_CurrentBinding = this;
+    }
+
+    ScriptBindingContext::CurrentBindingScope::~CurrentBindingScope()
+    {
+        m_Context.m_CurrentBinding = m_Previous;
+    }
+
+    ScriptBindingHandle ScriptBindingContext::GetCurrentBinding() const
+    {
+        // VM はネイティブから呼んだコンストラクタやデストラクタに同じ文脈を借りることがある。
+        if (m_CurrentBinding != nullptr && &m_CurrentBinding->m_ScriptContext == asGetActiveContext() &&
+            !m_CurrentBinding->m_ScriptContext.IsNested())
+        {
+            return m_CurrentBinding->m_Binding;
+        }
+        return {};
+    }
+
+    uint64_t ScriptBindingContext::MakeSubscriptionId(uint32_t index, uint32_t generation)
+    {
+        return (static_cast<uint64_t>(generation) << 32) | index;
+    }
+
+    bool ScriptBindingContext::EnsureEventDeliverySystem(World& world)
+    {
+        constexpr const char* systemName = "Script.DeliverEvents";
+        Ecs::SystemScheduler& scheduler = world.GetScheduler();
+        if (scheduler.FindSystem(systemName) != Ecs::kInvalidEcsSystem)
+        {
+            return true;
+        }
+
+        Ecs::SystemDesc desc;
+        desc.Name = systemName;
+        desc.Stage = scheduler.FindStage("FixedEnd");
+        desc.Thread = ThreadPolicy::GameThreadOnly;
+        desc.Run = [](void*, const Ecs::EcsSystemContext&)
+        {
+            ScriptRuntime& runtime = GEngine.GetScriptRuntime();
+            if (runtime.IsInitialized())
+            {
+                runtime.DeliverPendingEvents();
+            }
+        };
+        if (desc.Stage == Ecs::kInvalidEcsStage || scheduler.RegisterSystem(desc) == Ecs::kInvalidEcsSystem)
+        {
+            NORVES_LOG_WARNING("Scripting", "段 FixedEnd に系 %s を登録できません", systemName);
+            return false;
+        }
+        return true;
+    }
+
+    uint64_t ScriptBindingContext::AddSubscription(asIScriptFunction* callback, IScriptEventSource* source)
+    {
+        const ScriptBindingHandle owner = GetCurrentBinding();
+        if (m_bShuttingDown || !owner.IsValid() || callback == nullptr || source == nullptr ||
+            m_World == nullptr || !EnsureEventDeliverySystem(*m_World))
+        {
+            return 0;
+        }
+
+        uint32_t index = 0;
+        for (; index < m_EventSubscriptions.size(); ++index)
+        {
+            const EventSubscription& entry = m_EventSubscriptions[index];
+            // 世代を使い切った番号は再利用せず、過去に発行した ID と重ならないようにする。
+            if (entry.Callback == nullptr && entry.Generation != UINT32_MAX)
+            {
+                break;
+            }
+        }
+        if (index == UINT32_MAX)
+        {
+            return 0;
+        }
+        if (index == m_EventSubscriptions.size())
+        {
+            m_EventSubscriptions.emplace_back();
+        }
+
+        EventSubscription& entry = m_EventSubscriptions[index];
+        callback->AddRef();
+        entry = {callback, source, owner, entry.Generation + 1};
+        return MakeSubscriptionId(index, entry.Generation);
+    }
+
+    const ScriptBindingContext::EventSubscription* ScriptBindingContext::FindSubscription(uint64_t subscriptionId) const
+    {
+        const uint32_t index = static_cast<uint32_t>(subscriptionId);
+        const uint32_t generation = static_cast<uint32_t>(subscriptionId >> 32);
+        if (generation == 0 || index >= m_EventSubscriptions.size())
+        {
+            return nullptr;
+        }
+        const EventSubscription& entry = m_EventSubscriptions[index];
+        return entry.Callback != nullptr && entry.Generation == generation ? &entry : nullptr;
+    }
+
+    bool ScriptBindingContext::RemoveSubscription(uint64_t subscriptionId)
+    {
+        const EventSubscription* entry = FindSubscription(subscriptionId);
+        if (entry == nullptr)
+        {
+            return false;
+        }
+
+        const EventSubscription removed = *entry;
+        m_EventSubscriptions[static_cast<uint32_t>(subscriptionId)] = {nullptr, nullptr, {}, removed.Generation};
+        // 源はここで自分自身を破棄したり、別の購読を外したりできる。
+        try
+        {
+            removed.Source->OnScriptSubscriptionReleased(subscriptionId);
+        }
+        catch (...)
+        {
+            NORVES_LOG_ERROR("Scripting", "イベントの購読解除を源に通知した際に例外が発生しました（ID %llu）",
+                            static_cast<unsigned long long>(subscriptionId));
+        }
+        removed.Callback->Release();
+        return true;
+    }
+
+    void ScriptBindingContext::RemoveSubscriptionsOwnedBy(uint32_t slotIndex)
+    {
+        // 入れ子の呼び出しで束縛を解放した場合、復帰したスクリプトから同じ束縛に購読を足せないようにする。
+        for (CurrentBindingScope* scope = m_CurrentBinding; scope != nullptr; scope = scope->m_Previous)
+        {
+            if (scope->m_Binding.SlotIndex == slotIndex)
+            {
+                scope->m_Binding.Reset();
+            }
+        }
+        for (uint32_t index = 0; index < m_EventSubscriptions.size(); ++index)
+        {
+            const EventSubscription& entry = m_EventSubscriptions[index];
+            if (entry.Callback != nullptr && entry.Owner.SlotIndex == slotIndex)
+            {
+                RemoveSubscription(MakeSubscriptionId(index, entry.Generation));
+            }
+        }
+    }
+
+    void ScriptBindingContext::RemoveAllSubscriptions()
+    {
+        for (uint32_t index = 0; index < m_EventSubscriptions.size(); ++index)
+        {
+            const EventSubscription& entry = m_EventSubscriptions[index];
+            if (entry.Callback != nullptr)
+            {
+                RemoveSubscription(MakeSubscriptionId(index, entry.Generation));
+            }
+        }
+    }
+
+    bool ScriptBindingContext::EnqueueEvent(uint64_t subscriptionId, const ScriptEventPayload& payload)
+    {
+        if (m_bShuttingDown || FindSubscription(subscriptionId) == nullptr)
+        {
+            return false;
+        }
+        if (m_PendingEvents.size() >= kMaxPendingScriptEvents)
+        {
+            if (m_DroppedEventCount++ == 0)
+            {
+                NORVES_LOG_WARNING("Scripting", "イベントの配送キューが満杯のため、追加のイベントを破棄します（上限 %zu）",
+                                   kMaxPendingScriptEvents);
+            }
+            return false;
+        }
+
+        m_PendingEvents.push_back({subscriptionId, payload.Kind, MakeEntityRef(payload.Self), MakeEntityRef(payload.Other),
+                                   payload.Point, payload.Normal, payload.Value, payload.IntValue, payload.Name.ToString()});
+        return true;
+    }
+
+    void ScriptBindingContext::PollEventSources()
+    {
+        Container::VariableArray<uint64_t> subscriptions;
+        for (uint32_t index = 0; index < m_EventSubscriptions.size(); ++index)
+        {
+            const EventSubscription& entry = m_EventSubscriptions[index];
+            if (entry.Callback != nullptr)
+            {
+                subscriptions.push_back(MakeSubscriptionId(index, entry.Generation));
+            }
+        }
+        for (const uint64_t id : subscriptions)
+        {
+            if (const EventSubscription* entry = FindSubscription(id))
+            {
+                try
+                {
+                    entry->Source->PollScriptEvents(id);
+                }
+                catch (...)
+                {
+                    NORVES_LOG_ERROR("Scripting", "イベントの源の状態を確認した際に例外が発生しました（ID %llu）",
+                                    static_cast<unsigned long long>(id));
+                }
+            }
+        }
+    }
+
+    Container::VariableArray<PendingScriptEvent> ScriptBindingContext::TakePendingEvents()
+    {
+        Container::VariableArray<PendingScriptEvent> events;
+        m_PendingEvents.swap(events);
+        return events;
+    }
+
+    void ScriptBindingContext::ClearPendingEvents()
+    {
+        m_PendingEvents.clear();
+    }
+
+    Entity* ScriptBindingContext::ResolveEntityRef(const void* scriptEntityRef) const
+    {
+        return scriptEntityRef != nullptr ? ResolveEntity(*static_cast<const ScriptEntityRef*>(scriptEntityRef)) : nullptr;
     }
 
     Entity* ScriptBindingContext::SpawnSceneFile(const Container::String& path, const Math::Vector3& position,
@@ -763,4 +1022,52 @@ namespace NorvesLib::Core::Scripting
     {
         return static_cast<ScriptBindingContext*>(context);
     }
+
+    bool RegisterScriptEventBindings(IScriptBindingRegistry& registry, ScriptBindingContext&)
+    {
+        using Kind = EScriptEventKind;
+        if (!registry.SetDefaultNamespace("") ||
+            !registry.RegisterEnum("EventKind") ||
+            !registry.RegisterEnumValue("EventKind", "AnimationEvent", static_cast<int>(Kind::AnimationEvent)) ||
+            !registry.RegisterEnumValue("EventKind", "SocketAttached", static_cast<int>(Kind::SocketAttached)) ||
+            !registry.RegisterEnumValue("EventKind", "SocketDetached", static_cast<int>(Kind::SocketDetached)) ||
+            !registry.RegisterEnumValue("EventKind", "Hit", static_cast<int>(Kind::Hit)) ||
+            !registry.RegisterEnumValue("EventKind", "OverlapBegin", static_cast<int>(Kind::OverlapBegin)) ||
+            !registry.RegisterEnumValue("EventKind", "OverlapEnd", static_cast<int>(Kind::OverlapEnd)) ||
+            !registry.RegisterObjectType("ScriptEvent", sizeof(ScriptEventValue), asOBJ_VALUE | asOBJ_APP_CLASS_CDAK) ||
+            !registry.RegisterObjectBehaviour("ScriptEvent", asBEHAVE_CONSTRUCT, "void f()",
+                                              asFUNCTION(ConstructScriptEvent), asCALL_CDECL_OBJLAST) ||
+            !registry.RegisterObjectBehaviour("ScriptEvent", asBEHAVE_CONSTRUCT, "void f(const ScriptEvent &in)",
+                                              asFUNCTION(CopyConstructScriptEvent), asCALL_CDECL_OBJLAST) ||
+            !registry.RegisterObjectBehaviour("ScriptEvent", asBEHAVE_DESTRUCT, "void f()",
+                                              asFUNCTION(DestroyScriptEvent), asCALL_CDECL_OBJLAST) ||
+            !registry.RegisterObjectMethod("ScriptEvent", "ScriptEvent &opAssign(const ScriptEvent &in)",
+                                           asFUNCTION(AssignScriptEvent), asCALL_CDECL_OBJLAST) ||
+            !registry.RegisterObjectProperty("ScriptEvent", "EventKind kind", asOFFSET(ScriptEventValue, kind)) ||
+            !registry.RegisterObjectProperty("ScriptEvent", "EntityRef self", asOFFSET(ScriptEventValue, self)) ||
+            !registry.RegisterObjectProperty("ScriptEvent", "EntityRef other", asOFFSET(ScriptEventValue, other)) ||
+            !registry.RegisterObjectProperty("ScriptEvent", "Vector3 point", asOFFSET(ScriptEventValue, point)) ||
+            !registry.RegisterObjectProperty("ScriptEvent", "Vector3 normal", asOFFSET(ScriptEventValue, normal)) ||
+            !registry.RegisterObjectProperty("ScriptEvent", "float value", asOFFSET(ScriptEventValue, value)) ||
+            !registry.RegisterObjectProperty("ScriptEvent", "int intValue", asOFFSET(ScriptEventValue, intValue)) ||
+            !registry.RegisterObjectProperty("ScriptEvent", "string name", asOFFSET(ScriptEventValue, name)) ||
+            !registry.RegisterFuncdef("void EventCallback(const ScriptEvent &in)") ||
+            !registry.SetDefaultNamespace("Events"))
+        {
+            return false;
+        }
+
+        const bool bRegistered = registry.RegisterGlobalFunction("bool Unsubscribe(uint64 id)",
+                                                                asFUNCTION(UnsubscribeEvent), asCALL_CDECL);
+        return registry.SetDefaultNamespace("") && bRegistered;
+    }
 } // namespace NorvesLib::Core::Scripting
+
+namespace NorvesLib::Core
+{
+    IScriptEventSink* IScriptEventSink::FromActiveScript()
+    {
+        Scripting::ScriptBindingContext* context = Scripting::ScriptBindingContext::FromActiveContext();
+        return context != nullptr && !context->IsShuttingDown() ? context : nullptr;
+    }
+} // namespace NorvesLib::Core
