@@ -10954,7 +10954,7 @@
 - from: G5-GR90-SCATTER-RUNTIME
 
 ## G9-GR15-AB-CAPTURE-CHECK-P1: 足 IK より後の modifier が脚の祖先を回しても接地を保つため、FollowThrough・SpringBone の後で脚の IK を同じフレームの目標へ解き直す
-- status: doing
+- status: done
 - after: G9-GR15-ORDER-DEBUG-VIEW
 - gr: GR14, GR15
 - done-when: 以下の (1)〜(6) をすべて満たす。
