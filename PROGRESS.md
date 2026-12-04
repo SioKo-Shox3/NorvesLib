@@ -14753,3 +14753,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 受入れ節の追記を戻し、文書を分岐元 b64f7aa と同じ内容にする: 着地(直し 0 回)
 - Notes: 反復 1・2 の記録の「受入れの節は c2081c70 で消えた」を訂正した。この受入れ節は統合ブランチに入ったことがなく、文書から CI 手動起動で確かめる案内を外したのは c8e7dcaf8(c2081c70 は同じ文書の別の試験の説明を外したコミット)。1〜4 回目の手動起動の結果は、この PROGRESS.md の各反復の記録に残る。`gh workflow run` の起動・プッシュはしていない。
 - U1 スキンメッシュのリビジョンをプロセス内で一意の番号から採り、インデックスの差し替えでも進める: 着地(直し 2 回)
+## 2026-12-04 G10-GR19-ANCHOR-ATTACH-P1（run 20261204-062513 の反復 2、done）
+- Done: `SkinnedMeshResource` のリビジョンを、全インスタンスで共有する採番(`Thread::Atomic<uint64_t>` を 1 から FetchAdd。0 は未設定として使わない)から採るようにした。作成時・`SetVertices`・`SetIndices`(split の資産で拒否したときは進めない)・`SetSplitMesh`・`SetMeshNodeGlobalTransform`・`Unload` のたびに新しい値を割り当てるので、別のメッシュどうしで値が重ならない。値の重複を防ぐためコピーと代入を禁止した。`JointTriangleBuckets` と `GetPoseRevision` のコメントを新しい保証に合わせた。
+- 確かめ: Debug の全体のビルド(`cmake --build build --config Debug -- -m:1`)が EXIT=0・エラー 0 件で、`Core.lib` と `Game.exe` まで通った。行末は numstat の 2 通りで一致。
+- Notes: done-when (3) の `SkinnedSurfaceAnchorTest` への追加と (5) の既存の試験の実行は、試験を作らない・回さない決まり(絶対規則 11)で行っていない。描画の見た目は変わらない(アンカーの照合の値だけが変わる)ので、ゲームで見る場所は無い。
+- Next: G10-GR19-ANCHOR-ATTACH の「資産の差し替えで外れる」はこの保証の上で成り立つ。
