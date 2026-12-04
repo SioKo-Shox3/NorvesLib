@@ -1,7 +1,8 @@
 ﻿#version 460
 
 // set 0: 0 = 生成定数、1 = タイル、2 = 種別、3 = LayerA、4 = LayerB、
-//        5 = ブレードの記録、6 = 間接描画の引数とカウンタ、7 = HZB、8 = 近傍の枯れ度、9 = 遠景の枯れ度。
+//        5 = ブレードの記録、6 = 間接描画の引数とカウンタ、7 = HZB、8 = 近傍の枯れ度、9 = 遠景の枯れ度、
+//        10 = タイルごとの高さ。
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
 #include "Grass/GrassCommon.glsl"
@@ -29,6 +30,11 @@ layout(std430, set = 0, binding = 5) writeonly buffer GrassRecords
 layout(set = 0, binding = 7) uniform sampler2D hiZ;
 layout(set = 0, binding = 8) uniform sampler2D drynessNear;
 layout(set = 0, binding = 9) uniform sampler2D drynessFar;
+
+layout(std430, set = 0, binding = 10) readonly buffer GrassTileHeights
+{
+    float Heights[];
+} tileHeights;
 
 int ClampPixel(int value, uint resolution)
 {
@@ -101,6 +107,45 @@ float SampleLayerB(uint resolution, float invPixelWidth, float localX, float loc
     return value;
 }
 
+// CPU の SampleGrassTileHeight と同じ順で、地形の三角形の高さを補間する。
+bool SampleGrassTileHeight(GrassTileInfo tile, float x, float z, out precise float outHeight)
+{
+    precise float windowX = constants.HeightGrid[0] + float(tile.HeightFirstColumn) * constants.HeightGrid[2];
+    precise float windowZ = constants.HeightGrid[1] + float(tile.HeightFirstRow) * constants.HeightGrid[2];
+    precise float u = (x - windowX) * constants.HeightGrid[3];
+    precise float v = (z - windowZ) * constants.HeightGrid[3];
+    uint columns = tile.HeightSize & 0xFFFFu;
+    uint rows = tile.HeightSize >> 16u;
+    if (!(u >= 0.0) || !(v >= 0.0) || u > float(columns - 1u) || v > float(rows - 1u))
+    {
+        return false;
+    }
+
+    uint ci = min(uint(floor(u)), columns - 2u);
+    uint ri = min(uint(floor(v)), rows - 2u);
+    precise float fu = u - float(ci);
+    precise float fv = v - float(ri);
+    uint base = tile.HeightOffset + ri * columns + ci;
+    precise float h00 = tileHeights.Heights[base];
+    precise float h10 = tileHeights.Heights[base + 1u];
+    precise float h01 = tileHeights.Heights[base + columns];
+    precise float h11 = tileHeights.Heights[base + columns + 1u];
+    bool bMain = ((tile.HeightFirstColumn + ci + tile.HeightFirstRow + ri) & 1u) == 0u;
+    if (bMain)
+    {
+        outHeight = fu >= fv
+            ? ((1.0 - fu) * h00 + (fu - fv) * h10) + fv * h11
+            : ((1.0 - fv) * h00 + (fv - fu) * h01) + fu * h11;
+    }
+    else
+    {
+        outHeight = fu + fv <= 1.0
+            ? (((1.0 - fu) - fv) * h00 + fu * h10) + fv * h01
+            : (((fu + fv) - 1.0) * h11 + (1.0 - fv) * h10) + (1.0 - fu) * h01;
+    }
+    return true;
+}
+
 void main()
 {
     uint tileIndex = gl_WorkGroupID.x;
@@ -143,7 +188,11 @@ void main()
         precise float jz = GrassHashToUnit(GrassHash(gx, gz, saltBase + kGrassHashSaltJitterZ));
         precise float x = tile.OriginX + (float(i) + jx) * spacing;
         precise float z = tile.OriginZ + (float(j) + jz) * spacing;
-        float y = tile.GroundY;
+        precise float y = tile.GroundY;
+        if ((tile.Flags & kGrassTileFlagHeightField) != 0u && !SampleGrassTileHeight(tile, x, z, y))
+        {
+            continue;
+        }
 
         precise float dx = x - constants.CameraPosition[0];
         precise float dy = y - constants.CameraPosition[1];
