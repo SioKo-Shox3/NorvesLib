@@ -545,15 +545,34 @@ namespace NorvesLib::Core::Platform
         return codePoint;
     }
 
-    // BMP は OS の大文字の表、補助平面は Unicode の単純な大文字・小文字の対応の表で比べる。
+    static uint32_t FoldSpecialCaseForCrash(uint32_t codePoint) noexcept
+    {
+        switch (codePoint)
+        {
+        case 0x017F: return 0x0073;
+        case 0x212A: return 0x006B;
+        case 0x212B: return 0x00E5;
+        case 0x2126: return 0x03C9;
+        case 0x1E9E: return 0x00DF;
+        case 0x03F4: return 0x03B8;
+        default: return codePoint;
+        }
+    }
+
+    // 両側の 6 種類の特殊なコード点を先に畳む。
+    // 両方が ASCII なら ASCII の大文字の表で比べる。
+    // 両方が BMP で片方でも ASCII の範囲外なら OS の大文字の表で比べる。
+    // 補助平面は Unicode の単純な大文字・小文字の対応を示す 8 範囲の表で比べる。
     bool CodePointsEqualIgnoreCaseForCrash(uint32_t a, uint32_t b) noexcept
     {
+        a = FoldSpecialCaseForCrash(a);
+        b = FoldSpecialCaseForCrash(b);
         if (a == b)
         {
             return true;
         }
 
-        if (a <= 0x7F || b <= 0x7F)
+        if (a <= 0x7F && b <= 0x7F)
         {
             const auto toUpperAscii = [](uint32_t codePoint) noexcept
             {

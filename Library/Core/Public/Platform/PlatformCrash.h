@@ -88,7 +88,10 @@ namespace NorvesLib::Core::Platform
 
     /**
      * @brief 2 つのコード点を大文字・小文字を区別せずに比べる。
-     * BMP は OS の大文字の表、補助平面は Unicode の単純な大文字・小文字の対応の表で比べる。
+     * 両側の 6 種類の特殊なコード点を先に畳む。
+     * 両方が ASCII なら ASCII の大文字の表で比べる。
+     * 両方が BMP で片方でも ASCII の範囲外なら OS の大文字の表で比べる。
+     * 補助平面は Unicode の単純な大文字・小文字の対応を示す 8 範囲の表で比べる。
      * ヒープもロックも使わない。
      */
     bool CodePointsEqualIgnoreCaseForCrash(uint32_t a, uint32_t b) noexcept;

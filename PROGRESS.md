@@ -14594,3 +14594,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 既知の限界: 省略の行は、窓が過ぎた後に次の書き込みがあったときに書く。洪水が止まった後に何も書かれずに落ちると、最後の秒の省略の件数は log_tail.txt に出ない。表の排他を取れずに数えずに書いた行は頻度制限を通らない(組み込みの経路は Logger が sink を直列に呼ぶので取り合わない)。8.3 の短い名前の %USERPROFILE% は置き換えない。crash.dmp の CommentStreamA の last_pass は伏せ字を通さない。
 - Notes: 規約 3(シングルトン禁止)の例外(診断の状態を名前空間の自由関数と TU の静的な POD に置く)は、作者の確認が要るまま(UNCERTAIN、ロードマップ A10)。
 - U18 頻度表の排他を取れなかった書き込みを取り合いの枠で 1 秒 30 件までにする: 着地(直し 0 回)
+- U19 大小文字の照合の頭で 6 点を畳み、タスクの verify を通す: 着地(直し 0 回)
