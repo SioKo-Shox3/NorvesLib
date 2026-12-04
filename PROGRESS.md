@@ -14753,3 +14753,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから呼ぶときは描画スレッドの待機の後、Ready のパケットを描き切ってから `RunWarmupFrames` を呼び、例外は致命エラーとして扱う)。
 - Notes: 試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は見どころに書いた。
 - U14 MeshResources::Register は変更の通知で例外が出たら自分の入れた行を外してから投げ直す: 着地(直し 0 回)
+- U15 View に直近の Render の記録の失敗を返す口を足し、RenderFrameExecutor が失敗したビューポートの数を数える: 着地(直し 0 回)

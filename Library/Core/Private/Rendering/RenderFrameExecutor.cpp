@@ -263,7 +263,7 @@ namespace NorvesLib::Core::Rendering
                 const bool bClearPresentation = result.PresentationBlitCount == 0;
                 ApplyViewportRenderPlan(*request.Context, &viewportPlan);
                 ConfigurePresentationGraphPass(request, bClearPresentation);
-                if (!RenderViewForCurrentViewport(request, view.get()))
+                if (!RenderViewForCurrentViewport(request, view.get(), result))
                 {
                     continue;
                 }
@@ -296,7 +296,7 @@ namespace NorvesLib::Core::Rendering
             const bool bClearPresentation = result.PresentationBlitCount == 0;
             ApplyViewportRenderPlan(*request.Context, FindPrimaryViewportRenderPlan(*request.Packet));
             ConfigurePresentationGraphPass(request, bClearPresentation);
-            if (RenderViewForCurrentViewport(request, request.FallbackView))
+            if (RenderViewForCurrentViewport(request, request.FallbackView, result))
             {
                 ++result.RenderedViewportCount;
             }
@@ -385,7 +385,7 @@ namespace NorvesLib::Core::Rendering
 
                 ApplyViewportRenderPlan(*request.Context, &viewportPlan);
                 ConfigureNoPresentationGraphPass(request);
-                if (!RenderViewForCurrentViewport(request, view))
+                if (!RenderViewForCurrentViewport(request, view, result))
                 {
                     view->ResetFrameOutput();
                     continue;
@@ -660,7 +660,9 @@ namespace NorvesLib::Core::Rendering
         request.PendingFrameCommands->clear();
     }
 
-    bool RenderFrameExecutor::RenderViewForCurrentViewport(const RenderFrameExecutionRequest &request, View *view)
+    bool RenderFrameExecutor::RenderViewForCurrentViewport(const RenderFrameExecutionRequest &request,
+                                                           View *view,
+                                                           RenderFrameExecutionResult &result)
     {
         if (!view || !view->IsEnabled())
         {
@@ -670,12 +672,20 @@ namespace NorvesLib::Core::Rendering
         if (view->GetPassCount() > 0)
         {
             view->Render(*request.Context);
+            if (view->HasLastRenderRecordFailed())
+            {
+                ++result.RecordFailedViewportCount;
+            }
             return true;
         }
 
         if (dynamic_cast<CanvasView*>(view))
         {
             view->Render(*request.Context);
+            if (view->HasLastRenderRecordFailed())
+            {
+                ++result.RecordFailedViewportCount;
+            }
             return true;
         }
 

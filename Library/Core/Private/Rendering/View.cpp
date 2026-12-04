@@ -180,6 +180,7 @@ namespace NorvesLib::Core::Rendering
     void View::Render(ViewRenderContext &context)
     {
         ResetFrameOutput();
+        m_bLastRenderRecordFailed = false;
         context.CurrentGraphExecutionResult = nullptr;
 
         if (!m_bEnabled || !m_bInitialized)
@@ -309,7 +310,8 @@ namespace NorvesLib::Core::Rendering
 
         if (!context.Graph->Compile(context))
         {
-            NORVES_LOG_ERROR("View", "RenderGraph compile failed");
+            m_bLastRenderRecordFailed = true;
+            NORVES_LOG_ERROR("View", "描画グラフのコンパイルに失敗しました");
             ResetFrameOutput();
             return;
         }
@@ -317,8 +319,9 @@ namespace NorvesLib::Core::Rendering
         RenderGraphExecutionResult executionResult = context.Graph->ExecuteWithResult(context);
         if (!executionResult.bSuccess)
         {
+            m_bLastRenderRecordFailed = true;
             NORVES_LOG_ERROR("View",
-                             "RenderGraph execution failed after %u pass(es)",
+                             "描画グラフの実行に失敗しました（実行済みのパスは %u 個）",
                              context.Graph->GetLastExecutedPassCount());
             ResetFrameOutput();
             return;
