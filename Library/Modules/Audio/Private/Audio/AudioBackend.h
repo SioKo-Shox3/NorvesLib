@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Audio/AudioReverb.h"
 #include "Audio/AudioTypes.h"
 #include "Container/Span.h"
 #include "Thread/Atomic.h"
@@ -8,6 +9,10 @@
 
 namespace NorvesLib::Modules::Audio::Private
 {
+    inline constexpr uint32_t kAudioStreamChunkFrames = 4096;
+    // キューの深さは仮の値。48 kHz で各チャンクが最大長なら約 1 秒分を保持する。
+    inline constexpr uint32_t kAudioStreamQueueDepth = 12;
+
     enum class AudioBackendEventKind : uint8_t
     {
         Drained,
@@ -182,18 +187,51 @@ namespace NorvesLib::Modules::Audio::Private
         uint32_t StartFrame = 0;       // 再生を始めるフレーム。
     };
 
+    struct AudioBackendVoiceDesc
+    {
+        AudioPcmFormat Format;
+        float MaxFrequencyRatio = 2.0f;
+        AudioBusId OutputBus = AudioBusId::Se;
+        float ReverbSendGain = 0.0f; ///< リバーブの submix への送りの線形倍率 [0, 1]。0 なら送らない。
+        bool bStreaming = false; ///< PCM チャンクを順に受け取るボイスか。
+    };
+
     class IAudioBackend
     {
     public:
         virtual ~IAudioBackend() = default;
         virtual AudioResult Initialize(IAudioBackendEventSink& eventSink, uint64_t shutdownEpoch) = 0;
+        /** @brief 指定のバスへ送る。未作成なら Master へ、Master も未作成なら出力へ直接送る。 */
+        virtual AudioResult CreateVoice(VoiceHandle handle,
+                                        const AudioBackendVoiceDesc& desc,
+                                        AudioBackendEventMailbox& mailbox) = 0;
+        /** @brief 既存の呼び出しと派生クラス向けの仮想関数。既定では送り先を Se にして記述構造体版へ渡す。 */
         virtual AudioResult CreateVoice(VoiceHandle handle,
                                         const AudioPcmFormat& format,
                                         float maxFrequencyRatio,
-                                        AudioBackendEventMailbox& mailbox) = 0;
+                                        AudioBackendEventMailbox& mailbox)
+        {
+            AudioBackendVoiceDesc desc;
+            desc.Format = format;
+            desc.MaxFrequencyRatio = maxFrequencyRatio;
+            desc.OutputBus = AudioBusId::Se;
+            return CreateVoice(handle, desc, mailbox);
+        }
+        /** @brief PCM を一括で提出する。ストリームのボイスでは BackendFailure を返す。 */
         virtual AudioResult SubmitVoice(VoiceHandle handle,
                                         Core::Container::Span<const uint8_t> pcmBytes,
                                         const AudioBufferDesc& bufferDesc) = 0;
+        /**
+         * @brief ストリームのボイスに PCM16 のチャンクを提出する。
+         * pcmBytes は空でなく、バイト数は BlockAlignment の倍数で、長さは kAudioStreamChunkFrames フレーム以下とする。
+         * バックエンドのスロットへコピーするため、呼び出し元は復帰後すぐに pcmBytes を再利用できる。
+         * キューが kAudioStreamQueueDepth 本で満ちていれば BackendFailure を返す。
+         * bEndOfStream を指定したチャンクの再生完了時だけ、Drained を 1 回通知する。
+         */
+        virtual AudioResult SubmitVoiceChunk(VoiceHandle handle, Core::Container::Span<const uint8_t> pcmBytes,
+                                             bool bEndOfStream) = 0;
+        /** @brief 再生中の 1 本を含む未再生完了のチャンク数を返す。無効なハンドルでは outCount を 0 にして BackendFailure を返す。 */
+        virtual AudioResult GetVoiceQueuedBufferCount(VoiceHandle handle, uint32_t& outCount) = 0;
         virtual AudioResult SetVoiceVolume(VoiceHandle handle, float volume) = 0;
         virtual AudioResult SetVoiceFrequencyRatio(VoiceHandle handle, float ratio) = 0;
         // ドメインは常にステレオの左右係数を渡し、バックエンドが出力のスピーカー配置へ展開する。
@@ -210,6 +248,25 @@ namespace NorvesLib::Modules::Audio::Private
          * its mailbox or submitted PCM bytes.
          */
         virtual AudioResult DestroyVoice(VoiceHandle handle) = 0;
+        /** @brief 全バスを破棄する。再び Initialize した後はバスを作り直す。 */
         virtual void Shutdown() = 0;
+
+        /**
+         * @brief Master は親を無視して出力へ直接送り、他のバスは作成済みの親へ送る。
+         * @details 作成済みのバスは変更せず AlreadyInState を返す。
+         */
+        virtual AudioResult CreateBus(AudioBusId bus, AudioBusId parent) = 0;
+        /** @brief 作成済みのバスの音量を有限で 0 以上の線形倍率に設定する。 */
+        virtual AudioResult SetBusVolume(AudioBusId bus, float gain) = 0;
+        // ローパスの遮断周波数 (Hz) と 1/Q を設定する。ドメインは Created・Submitted・Playing の声にだけ呼ぶ。
+        virtual AudioResult SetVoiceFilter(VoiceHandle handle, float lowpassCutoffHz, float oneOverQ) = 0;
+
+        // リバーブの submix の値を当てる。ドメインが検査済み（IsValidAudioReverbPreset）の値だけを渡す。
+        // リバーブを持たないバックエンドは既定の実装で受け取って捨て、Success を返す。
+        virtual AudioResult SetReverbParameters(const AudioReverbPreset& params)
+        {
+            (void)params;
+            return AudioResult::Success;
+        }
     };
 } // namespace NorvesLib::Modules::Audio::Private

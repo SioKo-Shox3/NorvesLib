@@ -185,6 +185,7 @@ namespace NorvesLib::Core::Rendering
         h.Add(p.WorldBounds);
         h.Add(p.bVisible);
         h.Add(p.bCastShadow);
+        h.Add(p.bRayTracing);
         h.Add(p.bSkyMapProxy);
         h.Add(p.LayerMask);
         h.Add(p.Tint);
@@ -208,6 +209,9 @@ namespace NorvesLib::Core::Rendering
         h.Add(p.Space);
         h.Add(p.RenderSubtype);
         h.Add(p.BlendModeProp);
+        h.Add(p.Sampler);
+        h.Add(p.ShaderKind);
+        h.Add(p.ShaderParams);
         h.Add(p.SourceMeshComponentId);
         h.Add(p.LODSwitchDistance);
         h.Add(p.ImpostorCellResolution);
@@ -215,6 +219,10 @@ namespace NorvesLib::Core::Rendering
         h.Add(p.ImpostorAxisCellCountY);
         h.Add(p.ImpostorAtlasWidth);
         h.Add(p.ImpostorAtlasHeight);
+        h.Add(p.ImpostorNormalTexture);
+        h.Add(p.ImpostorOrmTexture);
+        h.Add(p.ImpostorDepthTexture);
+        h.Add(p.ImpostorLayout);
         h.Add(p.Tint);
         h.Add(p.bFlipX);
         h.Add(p.bFlipY);
@@ -222,6 +230,7 @@ namespace NorvesLib::Core::Rendering
         h.Add(p.SizePx);
         h.Add(p.SizeWorld);
         h.Add(p.UVRect);
+        h.Add(p.LocalUVRect);
         h.Add(p.bVisible);
         return h.Value();
     }

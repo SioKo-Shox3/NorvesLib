@@ -1,4 +1,5 @@
 ﻿// クック済み草原の読み込みと、再生中の登録・公開・解除を行う。
+// 地形の高さ場を見張り、切り替わるたびに草の場の描画データへ載せる。
 #include "Component/GrassFieldComponent.h"
 
 #include "Asset/AssetFileReader.h"
@@ -13,6 +14,7 @@
 #include "Vegetation/TerrainGroundHeightSource.h"
 #include "Vegetation/Vegetation.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace NorvesLib::Core::Component
@@ -154,7 +156,8 @@ namespace NorvesLib::Core::Component
             LOG_WARNING("GRASS_FIELD_SPECIES_TABLE path=%s status=MissingSpecies names=%s 表にない種別を既定値で補います",
                         speciesPath.c_str(), missingNames.c_str());
         }
-        if (GetUseTerrainGround())
+        const bool bUseTerrainGround = GetUseTerrainGround();
+        if (bUseTerrainGround)
         {
             m_GroundSource = Container::MakeUnique<Vegetation::TerrainGroundHeightSource>(&engine->GetTerrainSystem());
             m_Field->SetGroundHeightSource(m_GroundSource.get());
@@ -169,20 +172,93 @@ namespace NorvesLib::Core::Component
             return;
         }
         m_RegisteredEngine = engine;
+        m_RegisteredFieldPath = fieldPath;
+
+        const auto& chunks = parsed.Field.Chunks;
+        m_GroundQueryX = 0.0f;
+        m_GroundQueryZ = 0.0f;
+        if (!chunks.empty())
+        {
+            int32_t minX = chunks.front().X;
+            int32_t maxX = minX;
+            int32_t minZ = chunks.front().Z;
+            int32_t maxZ = minZ;
+            for (const auto& chunk : chunks)
+            {
+                minX = std::min(minX, chunk.X);
+                maxX = std::max(maxX, chunk.X);
+                minZ = std::min(minZ, chunk.Z);
+                maxZ = std::max(maxZ, chunk.Z);
+            }
+            const double halfChunkSize = 0.5 * parsed.Field.ChunkSizeMeters;
+            m_GroundQueryX = static_cast<float>((static_cast<double>(minX) + maxX + 1.0) * halfChunkSize);
+            m_GroundQueryZ = static_cast<float>((static_cast<double>(minZ) + maxZ + 1.0) * halfChunkSize);
+        }
+
+        if (bUseTerrainGround)
+        {
+            m_GroundHeightField = engine->GetTerrainSystem().FindTerrain(m_GroundQueryX, m_GroundQueryZ);
+            vegetation.SetGroundHeightField(m_GroundHeightField);
+            if (!world->FindComponentTick(StaticClass()))
+            {
+                ComponentTickRegistration tick;
+                tick.Name = "GrassField.FollowTerrain";
+                tick.Run = [](Component& component, float)
+                {
+                    static_cast<GrassFieldComponent&>(component).FollowTerrainHeightField();
+                };
+                tick.TimeChannel = Engine::TimeChannel::Unscaled;
+                world->RegisterComponentTick(StaticClass(), tick);
+            }
+            SetTickEnabled(true);
+        }
         vegetation.PublishRenderData(engine->GetRenderWorld());
+        LOG_INFO("GRASS_FIELD_COMPONENT_REGISTERED path=%s chunks=%u species=%u ground=%s 草原を登録しました",
+                 fieldPath.c_str(), m_Field->GetChunkCount(), m_Field->GetSpeciesTable().GetCount(),
+                 bUseTerrainGround ? "terrain" : "flat");
+    }
+
+    void GrassFieldComponent::FollowTerrainHeightField()
+    {
+        if (!m_RegisteredEngine || !m_Field || !GetUseTerrainGround())
+        {
+            return;
+        }
+
+        auto heightField = m_RegisteredEngine->GetTerrainSystem().FindTerrain(m_GroundQueryX, m_GroundQueryZ);
+        if (heightField.get() == m_GroundHeightField.get())
+        {
+            return;
+        }
+
+        m_GroundHeightField = std::move(heightField);
+        auto& vegetation = m_RegisteredEngine->GetVegetation();
+        vegetation.SetGroundHeightField(m_GroundHeightField);
+        vegetation.PublishRenderData(m_RegisteredEngine->GetRenderWorld());
+        LOG_INFO("GRASS_FIELD_GROUND path=%s ground=%s 草原の描画データに使う地面を更新しました",
+                 m_RegisteredFieldPath.c_str(), m_GroundHeightField ? "terrain" : "flat");
     }
 
     void GrassFieldComponent::EndPlay()
     {
+        SetTickEnabled(false);
         if (m_RegisteredEngine && m_Field)
         {
             auto& vegetation = m_RegisteredEngine->GetVegetation();
-            vegetation.UnregisterGrassField(m_Field.get());
+            const bool bUnregistered = vegetation.UnregisterGrassField(m_Field.get());
             vegetation.PublishRenderData(m_RegisteredEngine->GetRenderWorld());
+            // 先にほかから解除されていたときは、ここで解除したことにしない。
+            if (bUnregistered)
+            {
+                LOG_INFO("GRASS_FIELD_COMPONENT_UNREGISTERED path=%s chunks=%u 草原の登録を解除しました",
+                         m_RegisteredFieldPath.c_str(), m_Field->GetChunkCount());
+            }
         }
         m_RegisteredEngine = nullptr;
+        m_RegisteredFieldPath.clear();
         m_Field.reset();
         m_GroundSource.reset();
+        m_GroundHeightField.reset();
         Component::EndPlay();
     }
 } // namespace NorvesLib::Core::Component

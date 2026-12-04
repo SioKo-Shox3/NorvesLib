@@ -8,11 +8,14 @@
 #include "Rendering/MegaGeometryPass.h"
 #include "Rendering/RenderGraph/RenderGraphBuilder.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
+#include "Rendering/Terrain/TerrainHeightField.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/Wind.h"
 #include "Logging/LogMacros.h"
 #include "Math/MatrixUtils.h"
 #include "Rendering/ShaderManager.h"
+#include "Engine/NorvesEngine.h"
+#include "Platform/RuntimePaths.h"
 #include "RHI/IBuffer.h"
 #include "RHI/ICommandList.h"
 #include "RHI/IDevice.h"
@@ -25,6 +28,18 @@ namespace NorvesLib::Core::Rendering
     namespace
     {
         constexpr uint32_t kGrassEnvironmentBinding = 6;
+
+        /** @brief 実行時のシェーダーのルートで草のシェーダーの管理を初期化する。ルートが決まらなければ失敗する */
+        bool InitializeGrassShaderManager(ShaderManager& shaderManager, RHI::IDevice* device)
+        {
+            const Container::String& shaderRoot = NorvesLib::Core::GEngine.GetRuntimePaths().GetShaderRoot();
+            if (shaderRoot.empty())
+            {
+                NORVES_LOG_ERROR("GrassPass", "シェーダーのルートが決まりません。--shader-root か実行ファイルの隣の Shaders が要ります");
+                return false;
+            }
+            return shaderManager.Initialize(device, shaderRoot);
+        }
 
         RHI::DescriptorSetDesc MakeGrassDescriptorSetDesc()
         {
@@ -47,6 +62,7 @@ namespace NorvesLib::Core::Rendering
             add(7, RHI::ResourceBindType::CombinedImageSampler);
             add(8, RHI::ResourceBindType::CombinedImageSampler);
             add(9, RHI::ResourceBindType::CombinedImageSampler);
+            add(10, RHI::ResourceBindType::StructuredBuffer);
             return desc;
         }
 
@@ -107,7 +123,7 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
         ShaderManager shaderManager;
-        if (!shaderManager.Initialize(device, NORVES_SHADER_DIR))
+        if (!InitializeGrassShaderManager(shaderManager, device))
         {
             return false;
         }
@@ -265,7 +281,8 @@ namespace NorvesLib::Core::Rendering
         if (inputs.TileCount != 0 &&
             (!HasRange(inputs.Tiles, static_cast<uint64_t>(inputs.TileCount) * sizeof(GrassTileInfo)) ||
              !HasRange(inputs.Species, sizeof(GrassSpeciesGpuData)) || !inputs.LayerA || !inputs.LayerB ||
-             !hiZ || !inputs.Sampler))
+             !hiZ || !inputs.Sampler ||
+             (inputs.TileHeights.Buffer && !HasRange(inputs.TileHeights, sizeof(float)))))
         {
             return false;
         }
@@ -288,6 +305,8 @@ namespace NorvesLib::Core::Rendering
             inputs.DescriptorSet->BindSampler(8, m_DrynessSampler);
             inputs.DescriptorSet->BindTexture(9, bHasDryness ? inputs.DrynessFar : m_NeutralDryness);
             inputs.DescriptorSet->BindSampler(9, m_DrynessSampler);
+            const GrassGenerateBufferRange& tileHeights = inputs.TileHeights.Buffer ? inputs.TileHeights : inputs.Tiles;
+            inputs.DescriptorSet->BindStorageBuffer(10, tileHeights.Buffer, tileHeights.Offset, tileHeights.Size);
         }
         inputs.DescriptorSet->Update();
 
@@ -316,7 +335,7 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
         ShaderManager shaderManager;
-        if (!shaderManager.Initialize(device, NORVES_SHADER_DIR))
+        if (!InitializeGrassShaderManager(shaderManager, device))
         {
             return false;
         }
@@ -594,6 +613,7 @@ namespace NorvesLib::Core::Rendering
         m_FieldWindow.Reset();
         m_TileSelector = GrassTileSelector{};
         m_SelectedTiles.clear();
+        m_TileHeights.clear();
         m_DummyHiZ.reset();
         m_Sampler.reset();
         m_bHasGrass = false;
@@ -610,6 +630,7 @@ namespace NorvesLib::Core::Rendering
         m_DrynessConstants = {};
 #if NORVES_BUILD_DEVELOPMENT
         m_LastLoggedTileCount = UINT32_MAX;
+        m_LastLoggedGroundMode = GroundMode::Unknown;
 #endif
         m_bInitialized = false;
     }
@@ -773,12 +794,28 @@ namespace NorvesLib::Core::Rendering
             }
             m_SelectedTiles.resize(kept);
         }
-#if NORVES_BUILD_DEVELOPMENT
+
+        const Terrain::TerrainHeightField* heightField = GetGrassGroundHeightField(field->GroundHeightField.get(), m_Settings);
         const uint32_t selectedCount = static_cast<uint32_t>(m_SelectedTiles.size());
+        m_TileHeights.clear();
+        if (heightField && selectedCount != 0)
+        {
+            AppendGrassTileHeights(*heightField, m_SelectedTiles.data(), selectedCount, m_TileHeights);
+        }
+
+#if NORVES_BUILD_DEVELOPMENT
         if (selectedCount != m_LastLoggedTileCount)
         {
             m_LastLoggedTileCount = selectedCount;
             NORVES_LOG_INFO("GrassPass", "GRASS_TILES count=%u 選択した草のタイル数", selectedCount);
+        }
+
+        const GroundMode groundMode = heightField ? GroundMode::Terrain : GroundMode::Flat;
+        if (groundMode != m_LastLoggedGroundMode)
+        {
+            m_LastLoggedGroundMode = groundMode;
+            NORVES_LOG_INFO("GrassPass", "GRASS_GROUND mode=%s 草の根元の高さを決める地面の種類",
+                heightField ? "terrain" : "flat");
         }
 #endif
 
@@ -798,6 +835,7 @@ namespace NorvesLib::Core::Rendering
         GrassGenerateConstants constants = BuildGrassGenerateConstants(
             m_Settings, cameraPosition, planes.Planes, field->LayerAResolution, field->LayerBResolution,
             field->ChunkSizeMeters, bUseHiZ ? &hiZContract : nullptr);
+        SetGrassHeightGrid(constants, heightField);
         GrassGenerateRecordInputs inputs;
         if (resources && m_DrynessNearHandle.IsValid() && m_DrynessFarHandle.IsValid())
         {
@@ -828,6 +866,13 @@ namespace NorvesLib::Core::Rendering
                 m_SelectedTiles.data(), static_cast<uint64_t>(m_SelectedTiles.size()) * sizeof(GrassTileInfo),
                 FrameUploadUsage::Storage);
         }
+        FrameUploadAllocation heightAllocation;
+        if (!m_TileHeights.empty())
+        {
+            heightAllocation = frameResources->AllocateUploadData(
+                m_TileHeights.data(), static_cast<uint64_t>(m_TileHeights.size()) * sizeof(float),
+                FrameUploadUsage::Storage);
+        }
         const FrameDescriptorAllocation descriptorAllocation =
             frameResources->AllocateDescriptorSet(m_Generator.GetDescriptorSetLayout());
         if (!constantAllocation.IsValid() || !descriptorAllocation.IsValid())
@@ -837,11 +882,16 @@ namespace NorvesLib::Core::Rendering
 
         inputs.DescriptorSet = descriptorAllocation.Set;
         inputs.Constants = ToBufferRange(constantAllocation);
-        if (speciesAllocation.IsValid() && tileAllocation.IsValid())
+        if (speciesAllocation.IsValid() && tileAllocation.IsValid() &&
+            (m_TileHeights.empty() || heightAllocation.IsValid()))
         {
             inputs.Tiles = ToBufferRange(tileAllocation);
             inputs.Species = ToBufferRange(speciesAllocation);
-            inputs.TileCount = static_cast<uint32_t>(m_SelectedTiles.size());
+            inputs.TileCount = selectedCount;
+            if (heightAllocation.IsValid())
+            {
+                inputs.TileHeights = ToBufferRange(heightAllocation);
+            }
         }
         inputs.LayerA = m_FieldWindow.GetLayerATexture();
         inputs.LayerB = m_FieldWindow.GetLayerBTexture();

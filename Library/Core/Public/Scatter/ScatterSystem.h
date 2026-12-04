@@ -1,15 +1,19 @@
 ﻿// 焼いた散布の要求・常駐予算・解放と、種ごとの描画経路を GameThread で管理する。
 // セルからチャンクの常駐を固定・解除し、休眠を切り替える口を持つ。
+// 常駐個体の空間照会と個体ごとの非表示、および非表示集合の保存・復元を提供する。
+// 常駐する当たり付き個体をチャンク単位で登録・解除する通知を出す。
 // ScatterSystem は Engine::Engine が所有し、Entity は Load に渡した World の木が所有する。
 // Unload で Entity を World に返し、CookedScatterData は共有参照で保持する。
 // World が先に Finalize された場合、Clear は Entity に触らず状態だけ捨てる。
 // foliage はチャンクを FoliageCell とし、常駐の組が変わったときだけ種ごとの束を作り直す。
-// foliage の影は結び付けの bCastShadow に従い、無効なら束の ShadowDistance を 0 にする。
+// mega に色味・個体差の種・RT の印を渡し、mega と foliage の影に NVSCT の印を反映する。
+// foliage の影は結び付けと NVSCT の印に従い、無効なら束の ShadowDistance を 0 にする。
 #pragma once
 
 #include "Asset/CookedScatterFormat.h"
 #include "Container/PointerTypes.h"
 #include "Container/StringView.h"
+#include "Math/Transform.h"
 #include "Math/Vector3.h"
 #include "Object/EntityHandle.h"
 #include "Rendering/FoliageTypes.h"
@@ -79,6 +83,64 @@ namespace NorvesLib::Core::Scatter
 
     using ScatterHandle = uint32_t;
     inline constexpr ScatterHandle kInvalidScatterHandle = 0;
+    /// 当たりの半径の仮の既定値[m]。
+    inline constexpr float kDefaultScatterColliderRadiusMeters = 150.0f;
+
+    /// 当たりを持つ個体 1 本。変換は描画と同じで、Index はチャンク内の通し番号。
+    struct ScatterColliderInstance
+    {
+        Math::Transform Transform;
+        uint32_t Index = 0;
+    };
+
+    /// 当たりを持つ種 1 種分。形は種の局所座標で、個体は非表示を除く。
+    struct ScatterColliderSpecies
+    {
+        uint32_t Species = 0;
+        Container::Span<const Asset::CookedScatterCollisionShape> Shapes;
+        Container::Span<const ScatterColliderInstance> Instances;
+    };
+
+    /// チャンクの当たりの出し入れ。解除時の Species は空で、ビューは呼び出し中だけ有効。
+    struct ScatterColliderChunkEvent
+    {
+        ScatterHandle Scatter = kInvalidScatterHandle;
+        uint32_t Chunk = 0;
+        bool bRegister = true;
+        Container::Span<const ScatterColliderSpecies> Species;
+    };
+
+    /// GameThread で通知を受ける。通知の中から ScatterSystem を操作しない。
+    class IScatterColliderListener
+    {
+    public:
+        virtual ~IScatterColliderListener() = default;
+        virtual void OnScatterColliderChunk(const ScatterColliderChunkEvent& event) = 0;
+    };
+
+    /// 散布の 1 本の識別子。Index は種の番号順に各種の範囲を続けて数えたチャンク内の通し番号。
+    struct ScatterInstanceId
+    {
+        ScatterHandle Scatter = kInvalidScatterHandle;
+        uint32_t Chunk = 0;
+        uint32_t Index = 0;
+    };
+
+    /// Scatter が無効なら全散布。SpeciesMask は種の番号のビット（64 種まで）。
+    struct ScatterQueryFilter
+    {
+        ScatterHandle Scatter = kInvalidScatterHandle;
+        uint64_t SpeciesMask = ~0ull;
+    };
+
+    struct ScatterQueryHit
+    {
+        ScatterInstanceId Id;
+        uint32_t Species = 0;
+        Math::Vector3 Position;
+        float YawRadians = 0.0f;
+        float Scale = 1.0f;
+    };
 
     /// すべての操作は GameThread の並列の段の外で行う。
     class ScatterSystem
@@ -91,6 +153,13 @@ namespace NorvesLib::Core::Scatter
         void SetRenderWorld(Rendering::RenderWorld* renderWorld);
         void SetBudget(const ScatterBudget& budget);
         const ScatterBudget& GetBudget() const;
+        /// 借用する受け手を付け替え、登録中のチャンクを引き継ぐ。
+        void SetColliderListener(IScatterColliderListener* listener);
+        IScatterColliderListener* GetColliderListener() const;
+        /// 負・非有限は受け付けず、0 なら次の照合で当たりをすべて解除する。
+        bool SetColliderRadius(float meters);
+        float GetColliderRadius() const;
+        bool IsChunkColliderRegistered(ScatterHandle handle, uint32_t chunk) const;
         /// mega の種ごとに原点・単位変換の Entity と Component を作る。失敗時は 0。
         ScatterHandle Load(World& world, Container::TSharedPtr<const Asset::CookedScatterData> data,
                            Container::Span<const ScatterSpeciesBinding> bindings);
@@ -130,6 +199,30 @@ namespace NorvesLib::Core::Scatter
         void GetChunkRanges(ScatterHandle handle, uint32_t chunk, uint32_t species,
                             uint32_t& outFirst, uint32_t& outCount) const;
         bool IsResident(ScatterHandle handle, uint32_t chunk, uint32_t species) const;
+        /// center から 3 次元の距離が radius 以下の常駐個体を渡す。隠した個体は渡さない。
+        /// 球と交わるチャンクの対象の単位がすべて常駐なら true。負・非有限の radius は何も呼ばず true。
+        template <typename TVisitor>
+        bool ForEachInstanceInRadius(const Math::Vector3& center, float radius, const ScatterQueryFilter& filter,
+                                     TVisitor&& visitor) const
+        {
+            auto callback = [&visitor](const ScatterQueryHit& hit)
+            {
+                visitor(hit);
+            };
+            return VisitInstancesInRadius(center, radius, filter, &callback,
+                                          [](void* context, const ScatterQueryHit& hit)
+            {
+                (*static_cast<decltype(callback)*>(context))(hit);
+            });
+        }
+        /// 範囲外の識別子は false。非表示の印はチャンクの解放後も保持する。
+        bool SetInstanceHidden(const ScatterInstanceId& id, bool bHidden);
+        bool IsInstanceHidden(const ScatterInstanceId& id) const;
+        uint32_t GetHiddenInstanceCount(ScatterHandle handle) const;
+        /// 非表示の集合をバイト列にする。失敗時は出力を変えない。
+        bool SerializeHiddenInstances(ScatterHandle handle, Container::VariableArray<uint8_t>& outBytes) const;
+        /// バイト列から非表示の集合を置き換える。失敗時は何も変えない。
+        bool RestoreHiddenInstances(ScatterHandle handle, Container::Span<const uint8_t> bytes);
         void Clear();
 
     private:
@@ -157,6 +250,7 @@ namespace NorvesLib::Core::Scatter
             uint32_t Priority = 0;
             Rendering::FoliageBatch FoliageTemplate;
             bool bCastShadow = true;
+            bool bRayTracingExcluded = false;
             Rendering::SkyOccluderSpeciesDesc SkyOccluderDesc;
             Container::VariableArray<ChunkUnit> Chunks;
         };
@@ -165,6 +259,8 @@ namespace NorvesLib::Core::Scatter
         {
             bool bPinned = false;
             bool bDormant = false;
+            bool bColliderRegistered = false;
+            uint64_t ColliderSpeciesMask = 0;
         };
 
         struct SkyOccluderChunk
@@ -182,8 +278,12 @@ namespace NorvesLib::Core::Scatter
             Container::TSharedPtr<const Asset::CookedScatterData> Data;
             Container::AnsiString Name;
             bool bDistanceResidency = true;
+            /// 当たりの形がある種を記憶し、形のない散布の照合を省く。
+            uint64_t ColliderSpeciesMask = 0;
             Container::VariableArray<ChunkState> Chunks;
             Container::VariableArray<SpeciesState> Species;
+            /// 描画用の常駐配列とは独立した、チャンク内の番号の昇順集合。
+            Container::VariableArray<Container::VariableArray<uint32_t>> HiddenInstances;
             Container::VariableArray<ScatterResidencyEvent> Log;
             bool bSkyOccluderKeysValid = true;
             Container::VariableArray<SkyOccluderChunk> SkyOccluderChunks;
@@ -196,8 +296,19 @@ namespace NorvesLib::Core::Scatter
         void ReleaseEntities(ScatterState& scatter);
         void RecountStats();
         void RecordEvent(ScatterState& scatter, uint32_t chunk, uint32_t species, bool bResident);
+        void NotifyColliderChunk(const ScatterState& scatter, uint32_t chunk, bool bRegister);
+        void UnregisterColliderChunk(ScatterState& scatter, uint32_t chunk);
+        void ReconcileColliderChunk(ScatterState& scatter, uint32_t chunk);
+        void RefreshColliderChunk(const ScatterState& scatter, uint32_t chunk);
         bool ReleaseChunkUnits(ScatterState& scatter, uint32_t chunk);
         bool MakeFoliageResident(ScatterState& scatter, uint32_t chunk, uint32_t species);
+        bool BuildFoliageUnit(const ScatterState& scatter, uint32_t chunk, uint32_t species,
+                              const Container::VariableArray<uint32_t>& hidden, ChunkUnit& outUnit) const;
+        bool ResolveInstanceIndex(const ScatterState& scatter, uint32_t chunk, uint32_t index,
+                                  uint32_t& outSpecies, uint32_t& outLocalIndex) const;
+        void ApplyMegaHiddenInstances(const ScatterState& scatter, uint32_t chunk, uint32_t species) const;
+        bool VisitInstancesInRadius(const Math::Vector3& center, float radius, const ScatterQueryFilter& filter,
+                                    void* context, void (*visitor)(void*, const ScatterQueryHit&)) const;
         void RebuildFoliageScene();
         void RebuildSkyOccluderChunk(ScatterState& scatter, uint32_t chunk);
         void PublishSkyOccluders();
@@ -205,6 +316,13 @@ namespace NorvesLib::Core::Scatter
         Container::VariableArray<ScatterState> m_Scatters;
         ScatterBudget m_Budget;
         ScatterResidencyStats m_Stats;
+        IScatterColliderListener* m_ColliderListener = nullptr;
+        float m_ColliderRadius = kDefaultScatterColliderRadiusMeters;
+        Math::Vector3 m_ColliderFocus;
+        bool m_bHasColliderFocus = false;
+        Container::VariableArray<ScatterColliderSpecies> m_ColliderSpecies;
+        Container::VariableArray<ScatterColliderInstance> m_ColliderInstances;
+        Container::VariableArray<size_t> m_ColliderInstanceOffsets;
         Rendering::FoliageScene m_FoliageScene;
         uint64_t m_FoliageVersion = 0;
         uint64_t m_SkyOccluderRevision = 0;

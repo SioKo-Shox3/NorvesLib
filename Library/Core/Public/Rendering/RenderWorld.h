@@ -22,6 +22,7 @@
 #include "Platform/NativeWindowHandle.h"
 #include "Container/Containers.h"
 #include "Container/PointerTypes.h"
+#include "Debug/DebugConfig.h"
 #include "Thread/Atomic.h"
 #include <cstdint>
 
@@ -33,6 +34,9 @@ namespace NorvesLib::RHI
 
 namespace NorvesLib::Core::Rendering
 {
+#if NORVES_ENABLE_STATS
+    struct AovObjectNameSnapshot;
+#endif
 
     // ========================================
     // レンダリングシステム設定
@@ -183,6 +187,10 @@ namespace NorvesLib::Core::Rendering
          * @param camera メインカメラ情報
          */
         void SetMainCamera(const CameraProxy &camera);
+#if NORVES_BUILD_DEVELOPMENT
+        /// 開発ビルドで SetMainCamera が呼ばれた回数を返す。同じ値の書き込みも数える。
+        [[nodiscard]] uint64_t GetMainCameraWriteCount() const { return m_MainCameraWriteCount; }
+#endif
 
         /**
          * @brief 空パラメータを設定（GameThread）
@@ -233,6 +241,10 @@ namespace NorvesLib::Core::Rendering
         SkyOccluderHandle RegisterSkyOccluder(const SkyOccluderProxy& proxy);
         void UpdateSkyOccluder(SkyOccluderHandle handle, const SkyOccluderProxy& proxy);
         void UnregisterSkyOccluder(SkyOccluderHandle handle);
+
+        LocalFogVolumeHandle RegisterLocalFogVolume(const LocalFogVolumeProxy& proxy);
+        void UpdateLocalFogVolume(LocalFogVolumeHandle handle, const LocalFogVolumeProxy& proxy);
+        void UnregisterLocalFogVolume(LocalFogVolumeHandle handle);
 
         /**
          * @brief 空が無効なときの静的HDR環境（背景とIBL）の明るさの倍率を設定する（GameThread）
@@ -446,6 +458,7 @@ namespace NorvesLib::Core::Rendering
 
         FrameCaptureRequestResult RequestFrameCapture();
         FrameCaptureRequestResult RequestFrameCapture(const FrameCaptureRequest& request);
+        /// 撮影結果を受け取り、対応するパケットの確定時点の名前を AOV に反映する。
         bool TryConsumeCapturedFrame(CapturedFrame& outFrame);
         bool TryConsumeCompletedGPUTimings(
             Container::VariableArray<RenderPassGPUTiming>& outTimings,
@@ -663,6 +676,21 @@ namespace NorvesLib::Core::Rendering
 
         // レンダリングコーディネーター（描画フロー管理）
         RenderingCoordinator m_RenderingCoordinator;
+#if NORVES_BUILD_DEVELOPMENT
+        uint64_t m_MainCameraWriteCount = 0;
+#endif
+
+#if NORVES_ENABLE_STATS
+        struct AovObjectNamesForFrame
+        {
+            uint64_t RequestId;
+            uint64_t FrameNumber;
+            Container::TSharedPtr<const AovObjectNameSnapshot> Snapshot;
+        };
+
+        // 撮影要求を載せたパケットを確定した時点の名前を、確定順に保持する（GameThread 専用）。
+        Container::VariableArray<AovObjectNamesForFrame> m_AovObjectNamesByFrame;
+#endif
 
         // 出どころごとの草・低木の束（GameThread 専用）
         FoliageScene m_FoliageSources[static_cast<uint32_t>(FoliageSourceSlot::Count)];

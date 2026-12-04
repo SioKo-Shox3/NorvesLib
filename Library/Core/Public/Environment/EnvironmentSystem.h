@@ -4,6 +4,7 @@
 #include "Container/VariableArray.h"
 #include "Delegate/MulticastDelegate.h"
 #include "Environment/EnvironmentState.h"
+#include "Environment/RainSplashBudget.h"
 #include "Environment/SunPath.h"
 #include "Environment/WeatherSchedule.h"
 #include "Particle/VfxEffectSystem.h"
@@ -40,10 +41,12 @@ namespace NorvesLib::Core::Environment
      * Enable 後はポーズ中も毎フレーム、空・霧・雲の層・風・環境を書き出すため、シーンの直接設定は
      * 次のフレームで上書きされる。Manual では天気と太陽を SetTarget または SetImmediate で変える。
      * Clock では GameTimeSeconds / 3600 を 24 時間に巻き、太陽は SunPath、天候は種から作る予定表で決める。
-     * ClockTimeScale は Clock の Tick の進みにだけ掛け、手動の太陽は上書きの層で重ねる。
+     * ClockTimeScale は Clock の通常の進みに掛け、手動の太陽は上書きの層で重ねる。
+     * 時計の遷移中は通常の進行を止め、World の経過時間に沿って次に来る指定時刻へ滑らかに進む。
      * Clock が太陽を動かす間だけ、SceneRevision の太陽の量子化の幅を 1 度にする。
      * 解決には Enable で受けた場面の土台を使い、状態にある欄だけを重ねて大気定数などを保持する。
      * Enable で RainTuning.json を読み、上書き後の雨量に応じた霧の密度の増分を Resolve で足す。
+     * Enable で NightLight.json を読み、解決後の太陽高度から月明かりと夜の露出の下限を空へ書く。
      * Enable 後の最初の PublishTo で雨の調整値を一度渡す。
      * 近距離の雨は雨量と連動する効果として管理し、毎フレーム PublishTo の後で更新する。
      * 霧と雨の調整値はシーンの revision に入らない。
@@ -77,6 +80,12 @@ namespace NorvesLib::Core::Environment
         bool IsClockActive() const;
         /// 時計の時刻（時、[0, 24)）。GameTimeSeconds / 3600 を 24 時間に巻いた値。
         double GetClockHours() const;
+        /// Clock の通常の進行を止め、World の seconds 秒で次に来る指定時刻に着く。
+        /// 公開の float 精度で現在と同じ時刻なら、進行中の遷移を解除し、時刻を変えずに true を返す。
+        /// 異なる時刻で seconds が 0 なら SkipTo で飛ばす。Clock が無効、引数が非有限、または seconds が負なら false。
+        bool TransitionClockToHours(double hours, double seconds);
+        /// Clock が現在書き込む太陽・時刻と、天候の予定表が決める欄を返す。
+        EnvironmentFieldMask GetClockDrivenFields() const;
         /// 手動の太陽を上書きの層で重ねる。Clock の太陽より勝つ。DiscontinuityId は進めない。
         void SetManualSunOverride(float altitudeDegrees, float azimuthDegrees);
         /// 手動の太陽の上書きを外す。
@@ -85,8 +94,14 @@ namespace NorvesLib::Core::Environment
         void SetTarget(const EnvironmentTarget& target);
         /// プリセットの根を設定する。無効中も受け付け、有効・無効の切り替え後も保持する。空なら作業ディレクトリを使う。
         void SetPresetRoot(const Container::String& rootDirectory);
-        /// プリセットの根を返す。空なら作業ディレクトリを使う。
+        /// SetPresetRoot で設定した根を返す。空なら作業ディレクトリを使う。
+        /// SetPresetLocation で選んだ資産のルートを置き場にしたときも空を返すので、置き場は GetPresetLocation で見る。
         const Container::String& GetPresetRoot() const;
+        /// プリセットと環境データの置き場を設定する。選んだ資産のルートから読むときは
+        /// EnvironmentDataLocation::FromRuntimePaths を渡す。無効中も受け付け、有効・無効の切り替え後も保持する。
+        void SetPresetLocation(const EnvironmentDataLocation& location);
+        /// プリセットと環境データの置き場を返す。
+        const EnvironmentDataLocation& GetPresetLocation() const;
         /// 名前のプリセットを読み、遷移の目標として SetTarget へ渡す。DiscontinuityId は進めない。
         bool ApplyPreset(const Container::String& name);
         void SetImmediate(const EnvironmentTarget& target);
@@ -116,7 +131,7 @@ namespace NorvesLib::Core::Environment
         void PublishTo(Rendering::RenderWorld& renderWorld);
 
         /// 有効で雨量 > 0 の間だけ近距離の雨の効果のインスタンスを 1 つ持ち、
-        /// 雨量・風・調整値から求めた値を変わったときに渡す。
+        /// 雨量・風・調整値と草の密度から求めた値と、着水・滴りの確率を変わったときに渡す。
         /// 雨量 0・無効・効果が読めないときは破棄する。毎フレーム PublishTo の後に呼ぶ。
         void UpdateRainNear(Particle::VfxEffectSystem& effects);
 
@@ -138,6 +153,10 @@ namespace NorvesLib::Core::Environment
             Fraction,
             Shutter,
             FadeDistance,
+            HeightFieldChildProbability,
+            DepthChildProbability,
+            ShelterChildProbability,
+            ShelterMinClearance,
             Count
         };
 
@@ -157,6 +176,8 @@ namespace NorvesLib::Core::Environment
             uint32_t Wind = 0;
             uint32_t Activation = 0;
             uint32_t Renderer = 0;
+            uint32_t HeightField = 0;
+            uint32_t Depth = 0;
         };
 
         struct FieldTransition
@@ -167,6 +188,14 @@ namespace NorvesLib::Core::Environment
             uint64_t StartStep = 0;
             float DurationSeconds = 0.0f;
             ETransitionCurve Curve = ETransitionCurve::SmoothStep;
+        };
+
+        struct ClockTransition
+        {
+            uint64_t TotalNanoseconds = 0;
+            uint64_t AppliedNanoseconds = 0;
+            double DurationSeconds = 0.0;
+            double ElapsedSeconds = 0.0;
         };
 
         struct OverrideEntry
@@ -180,6 +209,7 @@ namespace NorvesLib::Core::Environment
             uint32_t moduleIndex, const char* name, const Particle::VfxValue& value);
         void LoadClockData();
         void RebuildWeatherTrack();
+        static float ToPublicClockHours(double wrappedHours);
         void ApplyClock();
         bool EvaluateClockWeather(double gameTimeSeconds, EnvironmentTarget& outTarget) const;
         float ScheduledRainAt(double gameTimeSeconds) const;
@@ -191,25 +221,32 @@ namespace NorvesLib::Core::Environment
         void RebuildEffective();
         void StepOnce();
         void AdvanceNanoseconds(uint64_t nanoseconds);
+        void AdvanceClockWithoutSteps(uint64_t nanoseconds);
+        void AdvanceClockTransition(double worldDeltaSeconds);
         void Notify(EEnvironmentChange change);
 
         bool m_bEnabled = false;
         bool m_bRestorePending = false;
         bool m_bRainTuningPublishPending = false;
         Rendering::RainTuning m_RainTuning = Rendering::MakeDefaultRainTuning();
+        RainSplashBudgetSettings m_RainSplashBudget = MakeDefaultRainSplashBudgetSettings();
         Particle::VfxEffectAsset m_RainNearAsset;
         RainNearModules m_RainNearModules;
         Particle::VfxEffectHandle m_RainNearHandle;
         RainNearParameterState m_RainNearParameters[static_cast<uint32_t>(RainNearParameter::Count)];
+        uint32_t m_RainNearParticleCount = 0;
+        float m_RainSplashLifetimeSeconds = 0.0f;
+        float m_RainNearGrassDensity = 0.0f;
         float m_RainNearWindCoupling = 0.0f;
         float m_RainNearWindScale = 0.0f;
         bool m_bRainNearAssetReady = false;
         bool m_bRainNearRecreatePending = false;
         bool m_bRainNearCreateWarning = false;
         bool m_bRainNearParameterWarning = false;
-        /// プリセットの根。既定の空文字列は作業ディレクトリを表す。
-        Container::String m_PresetRoot;
+        /// プリセットと環境データの置き場。既定は作業ディレクトリ。
+        EnvironmentDataLocation m_PresetLocation;
         SunPathSettings m_SunPath;
+        NightLightSettings m_NightLight;
         WeatherScheduleSettings m_WeatherSchedule;
         Container::VariableArray<EnvironmentTarget> m_WeatherPresets;
         WeatherTrack m_WeatherTrack;
@@ -220,6 +257,7 @@ namespace NorvesLib::Core::Environment
         uint64_t m_TotalNanoseconds = 0;
         uint64_t m_StepCount = 0;
         FieldTransition m_Transitions[EnvironmentFieldCount] = {};
+        ClockTransition m_ClockTransition;
         Container::VariableArray<OverrideEntry> m_Overrides;
         MulticastDelegate<EEnvironmentChange, const EnvironmentState&> m_OnChanged;
         MulticastDelegate<double, double> m_OnTimeSkipped;

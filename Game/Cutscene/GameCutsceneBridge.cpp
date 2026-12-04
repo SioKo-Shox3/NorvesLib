@@ -1,0 +1,104 @@
+﻿// アクターの論理名を解決し、カットシーンの通知とスキップ時刻を扱う。
+#include "GameCutsceneBridge.h"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace Game::Cutscene
+{
+    using NorvesLib::Core::Container::String;
+    using NorvesLib::Modules::Cinematic::CutsceneDispatchContext;
+    using NorvesLib::Modules::Cinematic::CutsceneEndReason;
+    using NorvesLib::Modules::Cinematic::TimelineEvent;
+
+    bool GameCutsceneBridge::RegisterActor(const String& logicalName, uint64_t objectId)
+    {
+        if (logicalName.empty() || objectId == 0)
+        {
+            return false;
+        }
+
+        const auto found = std::ranges::find(m_Actors, logicalName, &ActorRegistration::LogicalName);
+        if (found != m_Actors.end())
+        {
+            found->ObjectId = objectId;
+        }
+        else
+        {
+            m_Actors.push_back({logicalName, objectId});
+        }
+        return true;
+    }
+
+    void GameCutsceneBridge::UnregisterActor(const String& logicalName)
+    {
+        const auto found = std::ranges::find(m_Actors, logicalName, &ActorRegistration::LogicalName);
+        if (found != m_Actors.end())
+        {
+            m_Actors.erase(found);
+        }
+    }
+
+    void GameCutsceneBridge::ClearActors()
+    {
+        m_Actors.clear();
+    }
+
+    bool GameCutsceneBridge::TryFindActor(const String& logicalName, uint64_t& outObjectId) const
+    {
+        const auto found = std::ranges::find(m_Actors, logicalName, &ActorRegistration::LogicalName);
+        if (found == m_Actors.end())
+        {
+            return false;
+        }
+        outObjectId = found->ObjectId;
+        return true;
+    }
+
+    void GameCutsceneBridge::SetEventHandler(EventHandler handler)
+    {
+        m_EventHandler = std::move(handler);
+    }
+
+    void GameCutsceneBridge::SetEndHandler(EndHandler handler)
+    {
+        m_EndHandler = std::move(handler);
+    }
+
+    void GameCutsceneBridge::SetPauseHandler(PauseHandler handler)
+    {
+        m_PauseHandler = std::move(handler);
+    }
+
+    void GameCutsceneBridge::NotifyEvent(const TimelineEvent& event, const CutsceneDispatchContext& context) const
+    {
+        m_EventHandler.InvokeIfBound(event, context);
+    }
+
+    void GameCutsceneBridge::NotifyEnded(CutsceneEndReason reason) const
+    {
+        m_EndHandler.InvokeIfBound(reason);
+    }
+
+    void GameCutsceneBridge::NotifyPauseChanged(bool bPaused) const
+    {
+        m_PauseHandler.InvokeIfBound(bPaused);
+    }
+
+    void GameCutsceneBridge::SetSkipAtSeconds(double seconds)
+    {
+        m_SkipAtSeconds = seconds;
+    }
+
+    double GameCutsceneBridge::GetSkipAtSeconds() const
+    {
+        return m_SkipAtSeconds;
+    }
+
+    bool GameCutsceneBridge::ShouldSkip(double elapsedSeconds) const
+    {
+        return std::isfinite(m_SkipAtSeconds) && m_SkipAtSeconds >= 0.0 &&
+               std::isfinite(elapsedSeconds) && elapsedSeconds >= m_SkipAtSeconds;
+    }
+} // namespace Game::Cutscene
