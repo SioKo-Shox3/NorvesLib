@@ -15179,6 +15179,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`FurShellLod.cpp`・`GBufferPass.cpp`・`ObjectIdExportPass.cpp` を再コンパイルし、`Core.lib` と `Game.exe` までリンク)、`: error ` は 0 件。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。ctest・撮影・起動は回さない決まり。
 - 人が見るときの見どころ: `--visibility-buffer=off` で、画面の端の外から頂点アニメで画面内へ動くスキンと、その位置に立つ別のスキンを置いた所(見えている方の ID が入ること)。毛の人物が画面の端にかかる所(殻だけが見える画素にも ID が入ること)。
 - Next: GPU と起動の確かめは G18-GR102-CHECK(撮影・計測の確かめは回さない決まり)。
+
 ## G12-GR39-FAR-RING-P1 地形の煙試験のコードページ(2026-12-05、run 20261205-000126 の反復 1、完了)
 - Done: 変更なしで閉じた。対象の `Tools/AssetCook/AssetCookTerrainSmoke.cmake.in` とその ctest の登録は 6a8daafd0(AssetCook の煙試験の登録・雛形・fixture を消す)で既に消えており、`AssetCookTerrainSmoke` は存在しない。試験を作らない・直さない決まりなので、雛形は戻さない。
 - Notes: `MeshCooker.cpp` の地形の区画の拒否理由(`terrain-tile:nvtrn:outer の区画番号は穴の中です` など)は素の narrow リテラルのまま。照合する試験が無いので UTF-8 化はしていない。AssetCook のコードは変えていないので、ビルドは前と同じ。
