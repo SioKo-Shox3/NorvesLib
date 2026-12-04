@@ -14909,40 +14909,73 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 人がゲームで見るときの見どころ — `EndPlay` で ScriptComponent 付きのプレハブを `World::Spawn` するスクリプトを置いたままゲームを閉じても、終了時のログに束縛の失敗の警告が出るだけで後始末が終わり、プロセスが閉じること。既存の `.as` が動くかの確かめは G18-GR98-CHECK(撮影・起動の確かめは回さない決まり)。
 - Notes: done-when (5) の試験 2 本(`ScriptBindingsApiTest`・`ScriptApiSurfaceTest`)は、試験を作らない・回さない決まりにより作っていない。verify の ctest も回していない。公開面の変化と宣言の登録の失敗は、起動時のログ(`IScriptBindingRegistry` が失敗した宣言の文字列を出す)で見る。
 - Notes: 残課題 — 木にいるまま解放される Entity(`Entity::Finalize`)では、除去の通知の後に子の Component を解放するので、ScriptComponent の `EndPlay` の中で `MakeEntityRef(owner)` が作った参照の表の行が掃除されずに残る。今の API ではその行を解決する経路は無い。直すなら `MakeEntityRef` で除去中の Entity を拒む。
-## G18-GR98-API-GAMEPLAY(2026-12-04、run 20261204-134415 の反復 1〜2、完了)
-- U1 スクリプトのイベントの購読・遅延キュー・配送の核: 着地(直し 0 回)
-- U4 Camera と Anim の名前空間: 着地(直し 0 回)
-- U5 Audio の名前空間(モジュールの登録の口): 着地(直し 0 回)
-- U3 Env の名前空間: 着地(直し 0 回)
-- U7 物理の OnHit・OnOverlap をスクリプトへ遅延で届ける: 着地(直し 0 回)
-- U6 アニメのイベントとソケットの付け外しの購読: 着地(直し 1 回)
-- U8 Scripting.md への記載と仕上げの確かめ: 着地(直し 1 回)
-- Done: AngelScript に `Camera`(主カメラ・画角・焦点距離・合焦距離・近遠・SpringArm のアーム長・注視のオフセット・支点。Game の `FollowCameraComponent` にも効く)、`Env`(雨量・濡れ・風・雲量・霧・時刻の取得と、遷移の秒数つきの設定)、`Anim`(名前でのパラメータとトリガー、状態の要求・今と次の状態・正規化の時刻・遷移中の問い合わせ、再生と速さ。`SetAnim*ByIndex` は残す)、`Audio`(Audio モジュールの `RegisterScriptBindings` で、値型 `SoundHandle` と論理サウンド層の名前での再生・停止・音量・音程・再生中)、`Events`(funcdef `EventCallback`・`ScriptEvent`・`EventKind`、Animator のイベントとソケットの付け外しの購読、`Unsubscribe`)、`Physics`(`OnHit`・`OnOverlapBegin`・`OnOverlapEnd`)を足した。源のコールバックの中ではスクリプトを呼ばず遅延のキュー(全購読で 1024 件)に積み、物理の通知は起きた固定ステップの `FixedEnd` の最後(World と `GameplayModule` の `LateTick` の前)に、アニメとソケットは遅くとも同じフレームの `EndFrameMaintenance` で `Script.DeliverEvents` がまとめて渡す。購読は EndPlay・Unbind・再読込・fault・Runtime の終了で外れる。公開面は `Docs/Architecture/Scripting.md` に書いた。
-- 確かめ: 全単位の入った先頭 bc1b717 に文書の変更を載せた内容で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、`Game.exe` のリンクまで通りエラー 0 件(`.harness/runs/20261204-134415/verify-G18-GR98-API-GAMEPLAY-build.txt`)。
-- Next: 人がゲームで見るときの見どころ — ScriptComponent のスクリプトで `Physics::OnHit` を購読した物体を別の物体に当てると、当たったフレームのうちにコールバックが 1 回ずつ呼ばれ、その中でコライダーを足しても落ちない。`Env::SetTimeOfDay(時, 秒)` で空が秒数をかけて移り、23 時から 1 時へは 0 時をまたいで進む。`Anim::RequestState` で状態機械が切り替わり、`Events::OnAnimEvent` に足音などのイベントが届く。
-- Notes: done-when (6) の試験(`ScriptGameplayBindingsTest`・`ScriptPhysicsEventTest`・`ScriptApiSurface.txt` の更新)は、試験を作らない・回さない決まりにより作っていない。verify の ctest も回していない。
-- Notes: 取得の口が無い値は `Anim` の名前つきのパラメータとトリガー、`Audio` の音量と音程(設定のみ)。カメラの値はすべて取得の口がある。ソケットの付け外しは配送の直前に状態を見比べて拾うので、2 回の配送の間に付けて外す(またはその逆)と届かない。どちらも Scripting.md に書いた。
-- U9 イベントの配送を固定ステップのループの後(段 LateTick の先頭)へ移す: 着地(直し 0 回)
-- U10 主カメラを描画中の主カメラから引き、ソケットの付け外しを付け先とソケットの組で見比べる: 着地(直し 0 回)
-- U11 Clock の間の時刻を時計の遷移で変え、予定表が決める天候の Set を断る: 着地(直し 0 回)
-- U12 Scripting.md を直しの後の動きにそろえ、仕上げのビルドを回す: 着地(直し 1 回)
-## G18-GR98-API-GAMEPLAY 差し戻しの直し(2026-12-04、run 20261204-134415 の反復 3〜4、完了)
-- Done: スクリプトのイベントの配送(系 `Script.DeliverEvents`)を、各固定ステップの `FixedEnd` から、そのフレームの固定ステップのループが終わった後の World の段 `LateTick` の先頭へ移した。1 フレームに固定ステップが何回あっても物理の通知はまとめて 1 回で届き、コールバックで足したコライダーは次のフレームの固定ステップから入る。World が進まないフレームは `EndFrameMaintenance` で配る。
-- Done: `Camera::GetMain` は描画側の主カメラ(`RenderingCoordinator::GetMainCamera().SourceCameraId`)の生成元の `CameraComponent` の持ち主を返す。生成元がこの World に無い・破棄予約済みなら無効。生成元 ID が 0(エンジンが無い・主カメラが未設定)のときだけ描画順が最小のカメラを選ぶ。
-- Done: ソケットの付け外しは「装着中(混ぜの途中を含む)・付け先・ソケット名」の組で見比べる。プロファイルの切り替えでは出さず、別の付け先・ソケットへの付け直しは外れと付きの両方を出す。
-- Done: 太陽が `Clock` の間の `Env::SetTimeOfDay` は、時計(`EnvironmentSystem::TransitionClockToHours`)を次にその時刻になるまで前へ進める(0 秒は飛ばし、正なら秒数をかけて滑らかに。時計は戻さない)。予定表が決める天候の欄(`GetClockDrivenFields()`)への `Env` と `EnvironmentRef` の設定は `Clock` の間 `false` を返す。`Docs/Architecture/Scripting.md` を直しの後の動きにそろえた。
-- 確かめ: 全単位の入った先頭 567f1b8 に文書の変更を載せた内容で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、エラー 0 件で `Game.exe` のリンクまで通った(`.harness/runs/20261204-134415/unit-U12-verify-build.txt` の 258 行目)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 46 追加・21 削除で一致。
-- Next: 人がゲームで見るときの見どころ — 固定ステップが 1 フレームに 2 回以上走る重い場面で `Physics::OnHit` を購読した物体を当てると、コールバックはそのフレームの固定ステップがすべて終わった後に 1 回ずつ届く。カメラを 2 台置いて主カメラを切り替えると、`Camera::GetMain()` が描画中のカメラの Entity を返し、画角の変更が見えている側に効く。太陽が `Clock` のシーンで `Env::SetTimeOfDay(1, 2)` を呼ぶと、空が 2 秒かけて次の 1 時へ進む。
-- Notes: 最初の仕上げのビルドで、新しくコンパイルした `ScriptBindingsEntity.obj` が Game のリンクで LNK1163(COMDAT の選択が無効)になった。その .obj だけを消して作り直すと再現せずに通ったので、生成物の一時的な破損と判断し、ソースは変えていない。再び出たら同じ .obj を消して作り直す。
-- Notes: done-when (6) の試験は、試験を作らない・回さない決まりにより作っていない。verify の ctest も回していない。
-## G18-GR98-API-GAMEPLAY 再開後の直し(2026-12-04、run 20261204-203646 の反復 1、完了)
-- Done: ソケットの付け外しは、`SocketAttachmentComponent` の `OnAttached`・`OnDetached` の通知(`SocketAttachmentEvent`: 付け先 ID・ソケット・スロット)から積む。通知は `Attach()` の成立の直後と、`Detach()` が状態を片付けた直後に出る。`Detach()` の通知が運ぶ付け先とソケット名は、消す前の値。`EndPlay`・`Finalize`・追従の失敗による取り外しでも出る。スクリプトの購読は、この通知を受けて対象・付け先・ソケット名を発生の順に遅延のキューへ積むだけにし、前後の見比べはやめた。配送の間に付けて外した場合も、外して同じソケットへ付け直した場合も、装着と解除が 1 件ずつ届く。プロファイルの切り替えや混ぜの完了では届かない。
-- Done: 太陽が `Clock` の間の `Env::SetTimeOfDay(h, s)`(`EnvironmentSystem::TransitionClockToHours`)は、遷移の間 `ClockTimeScale` による通常の進行を止める。開始の時刻から次に来る h 時へ `SmoothStep` で補間し、s 秒でちょうど着ける。終わりのフレームの残りの時間は捨て、次の Tick から通常の進行に戻る。公開の float の精度で今と同じ時刻を渡すと、進行中の遷移を止め、時刻を変えずに true を返す。
-- Done: コードを追って数値で確かめた。23 時(`GameTimeSeconds` 82800)・`ClockTimeScale` 1800 で `SetTimeOfDay(1, 2)` を呼ぶと、`Tick(1)` の後は 86400(0 時)、2 回目の後は 90000(1 時ちょうど)、3 回目は通常の進行で 91800。12 時 00 分 01 秒(43201)では、`GetTimeOfDay()` の値 12.000277519…f を秒数 0 と 2 のどちらで渡しても true を返し、時刻は 43201 のまま。
-- Done: `Anim` の名前での指定(`FindAnimName`)は、名前の文字列でも照合する。一致しなければ無効な名前として扱い、設定と `RequestState` は false を返す。`ScriptRuntime.h` の `DeliverPendingEvents` の説明は「固定ステップのループの後、段 LateTick の先頭で 1 回」に直した。`Docs/Architecture/Scripting.md` はソケットと Clock の節を書き直した。既知の制限には次の 5 点を書いた: LateTick の系を名前の接頭辞で見分けること、補間に入るのが次の固定ステップからであること、購読の解除で World の木をたどること、ECS の行がまだ無い付け先では `other` が無効になること、ネイティブの受け手の入れ子の通知で順が入れ替わりうること。
-- 確かめ: 全単位の入った先頭 5264ba3 に U15 を載せた内容で、`cmake --build build --config Debug --target Game -- /m:1` がエラー 0 件で `Game.exe` のリンクまで通った(`.harness/runs/20261204-203646/unit-U15-verify-build.txt` の 212 行目)。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。
-- Next: 人がゲームで見るときの見どころは 2 つ。1 つ目はソケットで、物をソケットへ付けてすぐ外すスクリプトで `Events::OnSocketAttached`・`OnSocketDetached` を購読すると、同じフレームの中でも付き→外れの順に 1 件ずつ届く。2 つ目は時刻で、太陽が `Clock` のシーンで 23 時に `Env::SetTimeOfDay(1, 2)` を呼ぶと、空が 2 秒で 1 時ちょうどまで進み、その後は通常の速さで進む。
-- Notes: 試験は作らない・回さない決まりにより、done-when の試験は作っておらず、verify の ctest も回していない。撮影と計測の確かめも、回さない決まりにより回していない。
-- U13 ソケットの付け外しを部品のネイティブの通知から発生の順に積む: 着地(直し 0 回)
-- U14 Clock の間の時刻の遷移で通常の進行を止め、指定の時刻へちょうど着ける: 着地(直し 0 回)
-- U15 アニメの名前の照合・配送の時点の説明・Scripting.md をそろえ、仕上げのビルドを回す: 着地(直し 0 回)
+
+## G8-GR76-RESET-LIFETIME-P2(2026-12-04、run 20261204-154823 の反復 1、完了)
+- Done: `ProgressionState::LoadStateFromJson`・`LoadDefinitionFromJson` は読み込みに成功した後、通知済みの旗 `m_bUnlockAnnouncedOrRestored` を読み込み後の `IsFinalUnlocked()` と同じ値にする。未解放の状態を読めば旗が下がり、巻き戻した後に `MarkDefeated` で解放し直すと `OnFinalUnlocked` が 1 回だけ通知される。読み込みでは通知せず、失敗したときは旗も状態も変えない(早期 return のまま)。`OnFinalUnlocked` の doc コメントを「1 回の解放につき 1 回、読み込みでは通知しない」約束に書き直した。
+- U1 読み込みの成功後に通知済みの旗を IsFinalUnlocked() と同じ値にし、OnFinalUnlocked の約束を書き直す: 着地(直し 0 回)
+- 確かめ: U1 を載せた内容で `cmake --build build --config Debug -- /m:1` が終了コード 0、`NorvesModule_Gameplay.lib`(ProgressionState.cpp を含む)と `Game.exe` のリンクまで通り、`: error ` は 0 件(`.harness/runs/20261204-154823/G8-GR76-RESET-LIFETIME-P2-U1-verify.txt`)。git diff の numstat は 2 通りで一致(BOM・CRLF を保持)。
+- Notes: done-when (3) の `ProgressionStateTest` の確かめと、verify の ctest(ProgressionStateTest・EnemyStateMachineTest・DefeatGateTest・EncounterSerializationTest)は、試験を作らない・回さない決まりにより作っていない・回していない(`Test/` は既に無い)。verify のビルドの行は試験のターゲットを外した Debug の全体のビルドで回した。
+
+- U1 object_id の書き出し（引数・RGBA8 の PNG・aov.json の物の表と名前）と、表を運ぶ欄: 着地(直し 1 回)
+- U2 物の ID の表と、可視バッファの記録から画素の ID を引く撮影専用のパス: 着地(直し 1 回)
+- U3 ObjectIdExportPass を登録し、GBufferAovPass が ID を印の a に書いて表を撮影の記録へ写す: 着地(直し 0 回)
+- U4 可視バッファに載らない不透明の物を深度 EQUAL で描き直して ID を書く（GBuffer の経路・重ね描き）: 着地(直し 0 回)
+- U5 全部をそろえた状態でのタスクの verify（Game の Debug ビルド）とシェーダーのコンパイル: 着地(直し 0 回)
+
+## G18-GR102-OBJECT-ID 撮影の AOV に画素ごとの物の ID を足し、ID と Entity の名前の対応を aov.json に出す(2026-12-02、run 20261202-121849 反復 1〜3、完了)
+- Done: `ObjectIdExportPass`(撮影の `--capture-aov` のときだけ GBufferAovPass の直前に足す)が、描いた物(描画のインスタンスの `DrawParams::ObjectId`・MegaGeometry の表の行・スキンのインスタンス)へ ObjectId ごとに 1 から詰めた 24 ビットまでの ID を割り当て(溢れは拒否してログ)、表を GPU へ渡す。可視バッファの経路は `VisBuffer.Id` → 記録の Kind と InstanceIndex → ID を全画面で引いて R32F の `Capture.ObjectId` に書き、可視バッファに載らない不透明の物と GBuffer の経路は、不透明の DrawCommand のメッシュを `gbuffer.vert` と同じ頂点の式(`GBufferVertex.glsl` を `OBJECT_ID_PASS` で取り込む)で深度 EQUAL に描き直して ID を書く。GBufferAovPass は同じフレームの表があるときだけ印の出力の a に ID を書き(空・表の無いフレームは 0)、表を `FrameCaptureAovCamera::ObjectIds` で撮影の記録へ写す(表の無いフレームは空にする)。`--aov-export=object_id` で `<名前>.export.object_id.png`(RGBA8、ID = r + 256g + 65536b、a = 255)と、aov.json の物の表(ID・ObjectId・保存のときに World から引いた Entity の名前)を書く。`all` には含めない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` EXIT=0(1 回目は機械のメモリ不足の C1060、`_CL_=/MP4` の 2 回目で `SceneView.cpp`・`ObjectIdExportPass.cpp` を再コンパイルし、`GBufferDebugPass.cpp` は 1 回目でコンパイル済み。`Game.exe` までリンクした)。glslc(BOM を除いた写しで `-I .`)で `object_id_resolve.frag`・`object_id.frag`・`gbuffer_aov.frag`・`object_id.vert`・`gbuffer.vert` が全部 EXIT=0。試験は作らない・回さない決まりなので、done-when の `ObjectIdTableTest`・`ObjectIdExportVulkanTest`・`Docs/Testing.md` の 3 点は扱っていない。撮影・アプリの起動の確かめは回さない決まり。
+- 人が見るときの見どころ: Game を Debug で `--capture-aov --aov-export=object_id` を付けて Rendering3DTest(球・岩・地面)を撮り、`<名前>.export.object_id.png` で球と岩と地面が別の色になり空が黒(0)、輪郭の画素がどちらかの物の色になること。aov.json の物の表の ID・ObjectId・名前が画素の ID と対応すること。`--visibility-buffer=off` でも不透明のメッシュに ID が入ること。`--capture-aov` だけの撮影の印の r と各 PFM は前と同じ。
+- 既知の限界: 印の出力の g は AOV-EXPORT でデバイス深度に使ったので、done-when の「g に ID」は空いていた a に書いた(PFM は r だけを書くので `--capture-aov` だけの値は変わらない)。可視バッファの解決の後に深度を書く物(草・葉・インポスター、EQUAL が合わない重ね描き)の画素は、可視バッファの記録の物(後ろの物)の ID が残る。GBuffer の経路の MegaGeometry とスキンは描き直さないので ID が 0 になる。セッションの manifest.json は G18-GR102-CAPTURE-SESSION(未完)が作るので、こちらは aov.json に出した。
+- Next: G18-GR102-CAPTURE-SESSION が manifest.json に物の表を写す。GPU と起動の確かめは G18-GR102-CHECK(回さない決まりで backlog)。
+- Notes: `paths:` の外で、`Library/Core/Public/Rendering/MegaGeometryPass.h`(表の行 → ObjectId を読む口)・`Library/Core/Private/Rendering/SceneView.cpp`(パスの登録と参照の受け渡し)・`Library/Core/Public/Rendering/PngWriter16.h`・`Library/Core/Private/Rendering/PngWriter16.cpp`(RGBA8 の書き出し)を最小に触った。
+- U6 書き出し側を直す（印の g に ID・a に深度、撮影の要求の時点の名前を記録に載せて表を書く）: 着地(直し 0 回)
+- U7 描画のインスタンスごとの ObjectId を、インスタンスデータと同じ並びでパケットから描画の文脈まで運ぶ: 着地(直し 0 回)
+- U8 スキンの不透明の描画を深度 EQUAL で描き直して物の ID を書く: 着地(直し 0 回)
+- U9 MegaGeometryPass に、そのフレームの GBuffer の間接描画を ID のパイプラインで描き直す口を足す: 着地(直し 0 回)
+- U10 ObjectIdExportPass の表と描き直しをつなぐ（インスタンスの ObjectId・ObjectId 0・Mega の描き直し・登録簿）: 着地(直し 0 回)
+- U11 可視バッファの深度を写し、最終の深度と一致する画素だけ記録の ID を書く（と、タスクの verify）: 着地(直し 0 回)
+## G18-GR102-OBJECT-ID 評価の差し戻しへの対応(2026-12-02、run 20261202-121849 反復 4〜7、セッションの manifest 待ち)
+- Done: 印の出力を (r = 地形の印, g = 物の ID, b = 物の画素の印, a = デバイス深度) に入れ替え、AovExport の深度・ID の読み手と記述を合わせた(PFM は r だけなので `--capture-aov` だけの値は変わらない)。Entity の名前は、AOV を含む撮影の要求を RenderWorld が受けた時点で World の ObjectId → 名前を写し、撮った記録の `FrameCaptureAovCamera::ObjectNames` に表と同じ並びで載せる。`AppendAovObjectTableJson` は記録の名前から書き(保存のときに World を引かない)、CapturedAov を受ける形で公開した。
+- Done: まとめ描き(LOD の切り替えを含む)のインスタンスの ObjectId を、インスタンスデータと同じ並びでパケットから `ViewRenderContext::SnapshotInstanceObjectIds` まで運び、表はそれを引く(メッシュのハンドルの照合をやめた)。ObjectId 0 の描画には ID を割り当てない(画素は 0、表に出さない)。
+- Done: GBuffer の経路でも、不透明のスキンの描画(毛の殻は基の面だけ)を描画ごとの定数の ID で深度 EQUAL に描き直し、GBuffer へ直に描いた MegaGeometry の間接描画を同じ引数のまま ID のパイプラインで描き直す(`MegaGeometryPass::RecordObjectIdRedraw`)。
+- Done: 可視バッファの経路では、解決の直後・重ね描きの前の GBuffer の深度を `ObjectIdVisDepthSnapshotPass` が R32F の `Capture.ObjectIdVisDepth` へ写し(`--capture-aov` で解決を足す構成だけ。`CanResolve` が偽のフレームは写さない)、全画面の解決は写した深度を `gl_FragDepth` に書いて最終の深度と EQUAL の画素だけ記録の ID を書く。後から手前に深度を書いた物の画素は 0 のまま残り、表に載る物はメッシュ・スキン・MegaGeometry の描き直しが埋める。撮影しないときの描画は変えない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` EXIT=0(`ObjectIdExportPass.cpp`・`SceneView.cpp` を再コンパイルし、`Game.exe` までリンクした)。glslc(BOM を除いた写しで `-I .`)で `object_id_resolve.frag`・`object_id_depth_snapshot.frag`・`object_id.vert`・`object_id.frag`・`object_id_skinned.vert`・`object_id_constant.frag`・`megageometry_object_id.vert`・`object_id_mega.frag` が全部 EXIT=0。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。試験は作らない・回さない決まり。撮影・アプリの起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 前の記録に加えて、`--visibility-buffer=off` でスキンの人物と MegaGeometry の岩にも ID が入ること。既定の経路で、岩の手前に草・葉・インポスターが重なる画素が岩の ID でなく 0 になること。同じメッシュを LOD でまとめ描きした別々の Entity が別の ID になること。印の g が ID、a が深度になったこと。
+- 既知の限界: 表に載らない物(草・葉・インポスター)の画素は 0。頂点の式が `gbuffer.vert` と違うプログラムの材質の重ね描きは、EQUAL が合わずに 0 になることがある。
+- Next: セッションの `manifest.json` に物の表を出すのは、manifest を作る G18-GR102-CAPTURE-SESSION(todo。`object_id` は本項目が入るまで拒んでよいと決まっている)の後。本項目に `after: G18-GR102-CAPTURE-SESSION` を足した。再開したら統合ブランチを取り込み、セッションの `object_id` の pass を有効にして、manifest へ `AppendAovObjectTableJson` と同じ表を出す。
+- U12 セッションの object_id の pass を有効にし、manifest.json のフレームごとに aov.json と同じ物の表を出す: 着地(直し 0 回)
+## G18-GR102-OBJECT-ID 撮影セッションの object_id(2026-12-04、run 20261204-111448 反復 1、完了)
+- Done: 撮影セッション(`--capture-session`)の `passes` に `object_id` を書けるようにした(起動時の拒否と `Scripts/ExportSceneAov.ps1` の拒否を外した)。各フレームで `<stem>.object_id.png`(RGBA8、ID = r + 256g + 65536b、a = 255)を書いて `files` に載せ、`manifest.json` のフレームに `objects`(aov.json と同じ表: id・object_id・name、散布は scatter の batch・input)、根に `objectId`(encoding・emptyValue・maxId・table)を出す。名前は撮影の要求の時点で写した記録の `ObjectNames` から書く。表の書き方は `WriteAovObjectTableJson`(JsonWriter)の 1 か所にまとめ、aov.json の `AppendAovObjectTableJson` もそれを使う。パストレーサーのセッションでは、ほかのラスタの AOV と同じく object_id を拒む。`ExportSceneAov.ps1` は object_id の PNG の有無と、各フレームの `objects` の id が 1 から詰まった整数・object_id が非負の整数であることを検査する。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` EXIT=0(`AovExport.cpp`・`CaptureSession.cpp`・`MultiViewCapture.cpp`・`GameApplicationHandler.cpp` を再コンパイルし、`Game.exe` までリンクした)。`ExportSceneAov.ps1` は PowerShell の構文解析だけを通した(実行していない)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。試験は作らない・回さない決まりなので、done-when の `ObjectIdTableTest`・`ObjectIdExportVulkanTest`・`Docs/Testing.md` の 3 点と verify の ctest は扱っていない。撮影・アプリの起動の確かめは回さない決まり。
+- 人が見るときの見どころ: `Scripts/ExportSceneAov.ps1 -Scene <シーン> -Session <passes に color と object_id を入れた JSON>` で撮り、各フレームの `<stem>.object_id.png` の色(ID)が `manifest.json` の同じフレームの `objects` の id と対応し、名前が Entity の名前になること。aov.json の物の表と同じ形であること。
+- Notes: `paths:` の外で、object_id の拒否を外して manifest に表を出すために `Library/Core/Public/Rendering/CaptureSession.h`・`Library/Core/Private/Rendering/CaptureSession.cpp`・`Game/Debug/MultiViewCapture.cpp`・`Game/GameApplicationHandler.cpp`・`Scripts/ExportSceneAov.ps1` を最小に触った。
+- Next: GPU と起動の確かめは G18-GR102-CHECK(回さない決まりで backlog)。
+- U13 ディゾルブのスキンと毛の全部の殻を、GBuffer と同じ頂点の式で深度 EQUAL に描き直す: 着地(直し 0 回)
+- U14 物の名前を、撮影の要求を載せたパケットの確定の直後に写してそのフレームへ結び、説明の取り違えを直す: 着地(直し 0 回)
+- U15 物の ID のためだけの記録（インスタンスの ObjectId の並び・パケットへの写し・Mega の描き直しの記録）を、開発ビルドの --capture-aov のビューだけにする: 着地(直し 0 回)
+- U16 最初に深度 EQUAL を通った断片が画素を取るようにし、GBuffer と同じ順・同じカリングで描き直す（と、タスクの verify）: 着地(直し 0 回)
+## G18-GR102-OBJECT-ID 評価の差し戻しへの対応(2026-12-04、run 20261204-111448 反復 2〜3、完了)
+- Done: ディゾルブのスキンを通常のスキンと同じ頂点の式で深度 EQUAL に描き直し、毛は GBuffer と同じ殻の数・殻の定数で全部の殻を描き直す。Entity の名前は、撮影の要求を載せたパケットを確定した直後に (RequestId, パケットの FrameNumber) で写し、受け取ったフレームの番号で引く。インスタンスの ObjectId の並び・パケットへの写し・MegaGeometry の描き直しの記録は `NORVES_ENABLE_STATS` かつ `--capture-aov` のビューだけで行う(Release の通常描画には入らない)。
+- Done: 同じ深度の勝者を GBuffer に合わせた。`Capture.ObjectId` を RGBA32F(クリア値 0)にし、ID を書く全部のパイプライン(解決・メッシュ・スキン・毛・MegaGeometry)を「色 = src × (1 − dstA) + dst × dstA」のブレンドにして、断片は (ID, 0, 0, 1) を書く(深度 EQUAL を最初に通った断片が画素を取る)。描き直しは GBuffer と同じ順(可視バッファの解決 → 重ね描きでないメッシュ・スキン → 重ね描きのメッシュ・スキン・毛 → MegaGeometry)と、GBuffer と同じカリング(`MakeGBufferPipelineKey(...).Cull`、MegaGeometry は区間ごとに GBuffer で使った片面・両面)で発行する。重ね描きの判定は `IsGBufferOverlayDrawCommand` として GBufferPass と共有し、MegaGeometry の描き直しはメッシュの描き直しが流れた後の `ObjectIdMegaRedrawPass` で記録する。可視バッファの深度の写し(`Capture.ObjectIdVisDepth`)は R32F のまま。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` EXIT=0(`ObjectIdExportPass.cpp`・`MegaGeometryPass.cpp`・`GBufferPass.cpp`・`SceneView.cpp`・`GBufferDebugPass.cpp` を再コンパイルし、`Game.exe` までリンクした)。glslc(BOM を除いた写しで `-I .`)で `object_id.vert`・`object_id.frag`・`object_id_constant.frag`・`object_id_mega.frag`・`object_id_resolve.frag`・`object_id_depth_snapshot.frag`・`object_id_skinned.vert`・`object_id_skinned_fur.vert`・`megageometry_object_id.vert` が終了コード 0。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。ctest・撮影・起動は回さない決まり。
+- 既知の限界: GBuffer の断片の破棄(Masked の alpha test・ディゾルブのしきい値・LOD のクロスフェードと視界確保のディザ・毛の切り抜き)は描き直しで再現しないので、別の物の断片と最終の深度がちょうど一致する画素では ID が GBuffer の勝者とずれることがある。RHI に形式ごとのブレンド対応を問い合わせる口が無く、RGBA32F のブレンドを前提にしている。表に載らない物(草・葉・インポスター)の画素は 0。
+- Next: GPU と起動の確かめは G18-GR102-CHECK(回さない決まりで backlog)。
+- U17 描き直しが GBuffer の断片の破棄を再現しない限界を ObjectIdExportPass.h に書き、タスクの verify を通す: 着地(直し 0 回)
+
+## G18-GR102-OBJECT-ID(2026-12-04、run 20261204-184359 の反復 1、人の判断で再開して完了)
+- Done: 判断役の判断に従い、描き直しが GBuffer の断片の破棄(Masked の alpha test・ディゾルブのしきい値・LOD のクロスフェードと視界確保のディザ・毛の切り抜き)を再現しない件を既知の限界として受け入れた。`ObjectIdExportPass.h` の `ObjectIdBlendAttachment` の説明に限界を日本語で書き、上の既知の限界の文を同じ範囲にそろえた。統合ブランチ `feature/scene-launcher` を取り込んだ(衝突は PROGRESS.md の追記どうしだけで、両方を残した)。
+- 確かめ: 取り込みと限界のコメントを載せた内容で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、`Core.lib` と `Game.exe` のリンクまで通り、`: error ` は 0 件。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。
+- Next: 人がゲームで見るときの見どころ — `--aov-export=object_id` で撮ると `<名前>.export.object_id.png` と aov.json の `objects` の表が出る。撮影セッションでは各フレームの `<stem>.object_id.png` と manifest.json の `objects` が同じ表になる。Rendering3DTest で球・岩・地面がそれぞれ別の ID になり、表の名前が Entity の名前と一致すること。荒野では草・葉・インポスターの画素が 0 になること。GPU と起動の確かめは G18-GR102-CHECK(撮影・計測の確かめは回さない決まり)。
+- Notes: 試験(ObjectIdTableTest・ObjectIdExportVulkanTest)は試験を作らない・回さない決まりにより作っていない。verify の ctest も回していない。ほかの既知の限界(RGBA32F のブレンドを装置に問い合わせずに前提にする・名前の写しは 8 フレーム分・MegaGeometry の描き直しは間接描画のバッファが GBuffer の後に書き換わらない前提・草・葉・インポスターの画素は 0)は受け入れた。
+- U18 スキンと毛の視錐台カリングを GBuffer と ID の描き直しで 1 つの関数に共有し、タスクの verify を通す: 着地(直し 0 回)
+
+## G18-GR102-OBJECT-ID 評価の差し戻しへの対応(2026-12-04、run 20261204-184359 の反復 2、完了)
+- Done: スキンと毛の視錐台カリングを GBuffer と物の ID の描き直しで 1 つの関数 `IsGBufferSkinnedDrawInView`(`FurShellLod.h`)に共有した。毛は世界の境界を最大殻長だけ広げて判定し、視錐台が無効・境界が無い描画は残す(GBuffer の今までの判定をそのまま移した)。`ObjectIdExportPass::EnqueueRedraw` は GBuffer と同じカメラ定数・同じ `bSkinnedViewCulling` の条件で視錐台を作り、スキンと毛の描画を連番の割り当ての前に同じ判定で飛ばす。これで、GBuffer が視錐台の外として描かなかったスキン(頂点アニメで画面内へ動くもの)が、見えている別の物の画素に ID を残さない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`FurShellLod.cpp`・`GBufferPass.cpp`・`ObjectIdExportPass.cpp` を再コンパイルし、`Core.lib` と `Game.exe` までリンク)、`: error ` は 0 件。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。ctest・撮影・起動は回さない決まり。
+- 人が見るときの見どころ: `--visibility-buffer=off` で、画面の端の外から頂点アニメで画面内へ動くスキンと、その位置に立つ別のスキンを置いた所(見えている方の ID が入ること)。毛の人物が画面の端にかかる所(殻だけが見える画素にも ID が入ること)。
+- Next: GPU と起動の確かめは G18-GR102-CHECK(撮影・計測の確かめは回さない決まり)。
+
+## G12-GR39-FAR-RING-P1 地形の煙試験のコードページ(2026-12-05、run 20261205-000126 の反復 1、完了)
+- Done: 変更なしで閉じた。対象の `Tools/AssetCook/AssetCookTerrainSmoke.cmake.in` とその ctest の登録は 6a8daafd0(AssetCook の煙試験の登録・雛形・fixture を消す)で既に消えており、`AssetCookTerrainSmoke` は存在しない。試験を作らない・直さない決まりなので、雛形は戻さない。
+- Notes: `MeshCooker.cpp` の地形の区画の拒否理由(`terrain-tile:nvtrn:outer の区画番号は穴の中です` など)は素の narrow リテラルのまま。照合する試験が無いので UTF-8 化はしていない。AssetCook のコードは変えていないので、ビルドは前と同じ。

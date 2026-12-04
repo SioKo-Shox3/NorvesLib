@@ -86,13 +86,17 @@ namespace NorvesLib::Core::Rendering
         {
             return command.Draw.PayloadKind == DrawPayloadKind::Skinned ? command.Skinned.Opacity : 1.0f;
         }
-        // 重ね描きに回す描画: ファーの殻・段の遷移・重ね描きの材質。
         bool IsGBufferOverlayDraw(const DrawCommand& command, const MaterialResourceData* material)
         {
-            return IsFurShellDraw(command) || command.Draw.bLodCrossfade ||
-                   RequiresGBufferOverlayDraw(material, ResolveGBufferDrawOpacity(command));
+            return IsGBufferOverlayDrawCommand(command, material);
         }
     } // namespace
+
+    bool IsGBufferOverlayDrawCommand(const DrawCommand& command, const MaterialResourceData* material)
+    {
+        return IsFurShellDraw(command) || command.Draw.bLodCrossfade ||
+               RequiresGBufferOverlayDraw(material, ResolveGBufferDrawOpacity(command));
+    }
 
     GBufferPass::GBufferPass(const GBufferPassSettings& settings)
         : m_Settings(settings)
@@ -1470,25 +1474,7 @@ namespace NorvesLib::Core::Rendering
                 const bool bSkinned = cmd.Draw.PayloadKind == DrawPayloadKind::Skinned;
                 if (bSkinned)
                 {
-                    // ファーは世界の境界を毛の最大長だけ広げ、体の面が視錐台外でも殻が見えれば残す。
-                    Vector3 furCenter = cmd.Draw.WorldMatrix.GetTranslationRow();
-                    if (IsFurShellDraw(cmd) && cmd.Skinned.bHasLocalBounds)
-                    {
-                        AABB worldBounds;
-                        if (ComputeSkinnedWorldBounds(cmd.Skinned.LocalBounds, cmd.Draw.WorldMatrix, worldBounds))
-                        {
-                            furCenter = worldBounds.Center();
-                            const float length = ComputeFurMaxShellLengthMeters(*cmd.Skinned.Fur);
-                            const Vector3 expansion(length, length, length);
-                            worldBounds.Min -= expansion;
-                            worldBounds.Max += expansion;
-                            if (!IsSkinnedBoundsInView(worldBounds, Matrix4x4::Identity, skinnedViewFrustum))
-                            {
-                                continue;
-                            }
-                        }
-                    }
-                    else if (!IsSkinnedDrawInView(cmd, skinnedViewFrustum))
+                    if (!IsGBufferSkinnedDrawInView(cmd, skinnedViewFrustum))
                     {
                         continue;
                     }
@@ -1498,8 +1484,9 @@ namespace NorvesLib::Core::Rendering
                     }
                     if (IsFurShellDraw(drawCommand))
                     {
-                        const float distance = (furCenter - Vector3(cameraPos[0], cameraPos[1], cameraPos[2])).Length();
-                        const FurShellSelection shells = SelectFurShells(drawCommand.Skinned.Fur->Params, distance);
+                        const FurShellSelection shells = SelectFurShellsForDraw(drawCommand.Skinned.Fur->Params,
+                            cmd.Draw.WorldMatrix, cmd.Skinned.bHasLocalBounds, cmd.Skinned.LocalBounds,
+                            Vector3(cameraPos[0], cameraPos[1], cameraPos[2]));
                         drawCommand.Skinned.ShellCount = shells.ShellCount;
                         drawCommand.Skinned.LastShellFraction = shells.LastShellFraction;
                     }
