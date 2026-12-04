@@ -15287,3 +15287,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 骨格つきの資産が材質つきで描けるか。asset-preview の場面と、Rendering3DTest の起動画面のスキンの見本(StartupSkinnedProbe の slot 0 と 1 の 2 材質)で見る。
 - Next: なし(このタスクは完了)。
 - Notes: done-when の試験(`SkeletalSplitRuntimeTest` への (1)〜(4) の追加、`SkeletalSplitPublicationTest`・`SkeletalSplitAssetLoaderTest` の合格)は、試験を作らない・回さない決まりと `Test/` の削除により判断役が done-when から外した。split でない mesh を読み直したときも slot 0 の上書きは共通材質へ落ちる(通常のプレイでは世代が変わらないので見た目は変わらない見込み)。`Matches` のコメントと実装の言い回しのずれ、`GetMemorySize` が lease の頂点の写しを数えない件は、判断役の指示どおりこのタスクでは直していない。撮影・計測の確かめは回さない決まり。
+
+## G10-GR63-LOD-RUNTIME 前提の待ち（2026-11-17、run 20261117-232300 の反復 1）
+- Notes: split の `SkinnedMeshResource` は描画 lease を出さない（`SkinnedMeshResource::Load` の split の分岐、`RigSplitPublicationIdentity.cpp:575` も lease が無いことを照合する）ので、done-when (1) の「RigSplit の読み込みから LOD・部位の表を lease に持たせる」は、lease を出す G2-GR79-SKINNED-MATERIAL-BUILDER-P1 の後でないとできない。`after:` に足した。P1 の後にこの項目で、split の lease の索引を `Indices` の後ろに `LodIndices` をつないだ全体にし（部位×LOD の `FirstIndex` は INDX 全体の位置で、サブメッシュの範囲は LOD0 だけを覆う）、表は `LodTables` の写しにする。
+- Notes: 各パスは RenderThread で描画コマンドの写しを作る（`GBufferPass::TryPrepareSkinnedCommand`、`ShadowMapPass::TryPrepareSkinnedCommand` は CSM のカスケードと点光源の影の両方）ので、`PartDraws` はそこで詰める。可視バッファと VSM は `SkinningComputePass` の計画の描画を範囲ごと（主カメラ用・影用）に分ければ、`VisibilityRasterPass.cpp`・`VirtualShadowMapPass.cpp` は 1 インスタンス 1 範囲のまま変えずに済む。ヒステリシスの「上げ 1.0・下げ 0.8」は、粗い LOD へ移るのはその誤差が閾値×0.8 以下、細かい LOD へ戻るのは今の誤差が閾値×1.0 を超えたとき、と読む（±5% の往復でちらつかず、同じフレームで何度呼んでも結果が同じ）。
