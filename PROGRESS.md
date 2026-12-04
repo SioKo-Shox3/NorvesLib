@@ -14975,7 +14975,19 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/runs/20261204-062506/iter3-verify-1.txt`〜`iter3-verify-6.txt`。取得 `result=pass downloaded=0 skipped=10`・EXIT=0。AssetCook の Debug のビルド EXIT=0。絞った置き場の焼き `COOK_ASSETS cooked=4 skipped=0`・EXIT=0（倒木のメッシュ 1604 クラスタ・8 段）。散布の焼き `SCATTER_COOKED chunks=256 species=4 instances=36745`・`SCATTER_SPECIES name=fallen_log instances=2218`・EXIT=0。`FALLEN_LOG_COOKED Models/PolyHaven/dead_tree_trunk_02/dead_tree_trunk_02_4k.gltf`・EXIT=0。`FALLEN_LOG_SET_UNIQUE`・EXIT=0。生成物の `build/VerifyCook/` はコミットしていない。撮影・起動・試験は回さない決まり。
 - Next: G5-GR90-SCATTER-CHECK で見た目を確かめる（見どころは反復 1 の Next のとおり）。
 
-## 2026-12-04 G18-GR102-CAPTURE-SESSION（run 20261204-062500 の反復 3、done）
-- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ。`Library/Core/Private/Engine/ApplicationProcessor.cpp` の衝突は、起動引数の読み取りの直後に双方が足した開発ビルドの節（撮影のセッションの読み込みと窓の大きさの上書き、`NORVES_FORCE_NO_RT=1` による RT の無効化）を両方残して解いた。撮影のセッションの実装と台本は前の反復で着地済みで、この反復で直したコードは無い。
-- 証拠: Game の Debug ビルド `.harness/runs/20261204-062500/iter-3-merge-game-debug-build.txt`（`ApplicationProcessor.cpp`・`MultiViewCapture.cpp` をコンパイルし `Game.exe` をリンク、EXIT=0）。台本の構文検査 `.harness/runs/20261204-062500/iter-3-merge-ps1-parse.txt`（`parse_errors=0`、EXIT=0）。撮影・起動・試験は回さない決まり。
-- Next: G18-GR102-CHECK で `Scripts/ExportSceneAov.ps1` と見本のセッション `Scripts/CaptureSessions/sandbox-orbit.json` を起動して確かめる（sandbox の 8 フレームの連番と manifest.json、PT の距離・法線の EXR）。
+- U1 FootIK の解き直しの段（設定 reapply・Reapply・order 720 の段の生成）: 着地(直し 0 回)
+- U2 デバッグ表示の添字の守り・四足の設定で有効化・設計文書の更新: 着地(直し 1 回)
+## 2026-12-04 G9-GR15-AB-CAPTURE-CHECK-P1（run 20261204-062511 の反復 2、done）
+- Done: FootIK の settings に `reapply`（既定 false）を足した。真なら `ParsePoseModifierConfig` が設定の項目の後ろに order 720（`PoseModifierDefaultOrder::FootIKReapply`）の解き直しの段を作り、SpringBone・FollowThrough の後で、FootIK の Apply がそのフレームに解いた足首の位置・向き・脚の重み・伸びの記録へ二関節 IK を解き直す。解き直しは地面の問い合わせも接地の固定の更新もせず、記録は使うと消すので、FootIK を OFF にした・重み 0・当たりの無い脚には掛からない。`reapply` が真で FootIK の order が 720 以上なら設定の読み込みが `OutOfRange` で拒む。
+- Done: 四足の `AnimationDebugQuadruped.posemod.json` の FootIK で `reapply: true` にした（ほかの値は変えていない）。`PoseModifierDebugView` は解き直しの段のぶん modifier が設定の行より多くなっても添字を外さず、FootIK の行に「解き直し 順序: 720」を出す。`AnimationRuntime.md` の順序の表に解き直しの段（FollowThrough の後・ソケットの前）を足し、脚の祖先の段落を「後段の modifier が脚の祖先を回すときは、解き直しで接地を保つ」決まりに書き換え、FootIK の設定の表と Apply の手順に `reapply` を足した。
+- Done: 確かめ: `cmake --build build --config Debug --target Game -- -m:1` は終了コード 0・error を含む行 0。四足の JSON は読み込めて `modifiers[3].settings.reapply == true`。
+- Notes: done-when (1)〜(4) の数値の確かめ（ModifierOrderTest の足先の誤差 5 mm・胸の遅れ 1°・重み 0 での一致・問い合わせの回数）は、試験を作らない・回さない決まりのため試験を作っていない。verify の ctest の行も回していない。撮影・計測の確かめは回さない決まり。
+- Notes: 人が見るときの見どころ: `--animation-debug` の AnimationDebugScene の合成の四足。18 度の斜面と階段を通るとき、胸と首の遅れ（FollowThrough）が出ている間も前脚の足先が地面から浮かず沈まないか。「姿勢の後処理」画面の FootIK の行に「解き直し 順序: 720」が出ること。
+- Next: 見た目の確かめは G9-GR15-AB-CAPTURE-CHECK（人がゲームで見る）。
+- U3 解き直しの目標を Apply の狙いへ直し、FootIK を飛ばすフレームで記録を捨てる: 着地(直し 0 回)
+## 2026-12-04 G9-GR15-AB-CAPTURE-CHECK-P1（run 20261204-062511 の反復 3、done）
+- Done: 評価の差し戻し 2 点を直した。(1) 解き直しの目標を、Apply が実際に届いた足首の位置から、Apply が二関節 IK に渡した足首の目標（重みを掛けた後・届く範囲へ縮める前、`LegState::AimedAnkle`）へ変えた。式は `AimedAnkle + (今の足首 − 解いた足首) × (1 − 脚の重み)` で、重み 1 なら `GetLegToeTargetWorld` から求めた足首の目標そのもの。Apply が目標に届いていた場合は前の式と同じ値になる。届く範囲の外（伸びの上限・折り畳みの下限）で解いた後に胸の遅れで根が動いても、元の目標を狙い直す。ポールは Apply と同じく今の姿勢の親から求め、使えなければ前の解のポール（`PoleUsed` は書き換えない）。
+- Done: (2) 解き直しの記録を FootIK の Apply の先頭（検証の前）で捨て、`ClearSolvedLegs` を公開して、設定の包み（`ConfiguredPoseModifier::Apply`）の先頭でも FootIK の記録を捨てる。FootIK の後・解き直しの前の modifier が失敗してそのフレームが打ち切られ、次のフレームで FootIK が無効・重み 0 で飛ばされても、前のフレームの解で脚を動かさない。`AnimationRuntime.md` の順序の表・脚の祖先の段落・reapply の説明を合わせた。
+- Done: 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0・エラー 0 で `Game.exe` までリンク。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 4 ファイルとも一致。
+- Notes: done-when (1)〜(4) の数値の確かめは、試験を作らない・回さない決まりのため試験を作っていない。verify の ctest の行も回していない。撮影・計測の確かめは回さない決まり。人が見るときの見どころは反復 2 の Notes と同じ（`--animation-debug` の合成の四足で、胸と首の遅れが出ている間も前脚の足先が地面から浮かず沈まないか）。
+- Next: 見た目の確かめは G9-GR15-AB-CAPTURE-CHECK（人がゲームで見る）。
