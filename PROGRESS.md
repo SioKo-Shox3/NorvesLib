@@ -14915,3 +14915,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 Env の名前空間: 着地(直し 0 回)
 - U7 物理の OnHit・OnOverlap をスクリプトへ遅延で届ける: 着地(直し 0 回)
 - U6 アニメのイベントとソケットの付け外しの購読: 着地(直し 1 回)
+- U8 Scripting.md への記載と仕上げの確かめ: 着地(直し 1 回)
