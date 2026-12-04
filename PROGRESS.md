@@ -15082,3 +15082,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: GPU と起動の確かめは G18-GR102-CHECK(回さない決まりで backlog)。
 - U13 ディゾルブのスキンと毛の全部の殻を、GBuffer と同じ頂点の式で深度 EQUAL に描き直す: 着地(直し 0 回)
 - U14 物の名前を、撮影の要求を載せたパケットの確定の直後に写してそのフレームへ結び、説明の取り違えを直す: 着地(直し 0 回)
+- U15 物の ID のためだけの記録（インスタンスの ObjectId の並び・パケットへの写し・Mega の描き直しの記録）を、開発ビルドの --capture-aov のビューだけにする: 着地(直し 0 回)
