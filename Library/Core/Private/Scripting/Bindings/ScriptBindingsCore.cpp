@@ -1,4 +1,5 @@
 ﻿// AngelScript の add-on と、気象（Env 名前空間と EnvironmentRef）・時間・ログ・乱数の束縛を登録する。
+// Clock の時刻指定は時計を進め、予定表が決める天候の欄への Set は false を返す。
 #include "Scripting/Bindings/ScriptBindingContext.h"
 
 #include "Environment/EnvironmentSystem.h"
@@ -104,10 +105,16 @@ namespace NorvesLib::Core::Scripting
                 return false;
             }
 
+            const Environment::EnvironmentFieldMask mask = Environment::EnvironmentFieldBit(field);
+            if ((mask & system->GetClockDrivenFields()) != 0)
+            {
+                return false;
+            }
+
             Environment::EnvironmentTarget target;
             target.Values = system->GetBaseState();
             Environment::SetEnvironmentField(target.Values, field, value);
-            target.Mask = Environment::EnvironmentFieldBit(field);
+            target.Mask = mask;
             SubmitEnvironmentTarget(*system, target, seconds);
             return true;
         }
@@ -121,14 +128,20 @@ namespace NorvesLib::Core::Scripting
                 return false;
             }
 
+            constexpr Environment::EnvironmentFieldMask mask = Environment::EnvironmentFieldBit(EEnvironmentField::WindDirectionYaw) |
+                Environment::EnvironmentFieldBit(EEnvironmentField::WindBaseSpeed) |
+                Environment::EnvironmentFieldBit(EEnvironmentField::WindGustStrength);
+            if ((mask & system->GetClockDrivenFields()) != 0)
+            {
+                return false;
+            }
+
             Environment::EnvironmentTarget target;
             target.Values = system->GetBaseState();
             target.Values.WindDirectionYawDegrees = directionYawDegrees;
             target.Values.WindBaseSpeed = speed;
             target.Values.WindGustStrength = gust;
-            target.Mask = Environment::EnvironmentFieldBit(EEnvironmentField::WindDirectionYaw) |
-                          Environment::EnvironmentFieldBit(EEnvironmentField::WindBaseSpeed) |
-                          Environment::EnvironmentFieldBit(EEnvironmentField::WindGustStrength);
+            target.Mask = mask;
             SubmitEnvironmentTarget(*system, target, seconds);
             return true;
         }
@@ -181,6 +194,16 @@ namespace NorvesLib::Core::Scripting
         bool EnvSetField(float value, float seconds)
         {
             return SetEnvironmentFieldTarget(ResolveActiveEnvironmentSystem(), Field, value, seconds);
+        }
+
+        bool EnvSetTimeOfDay(float hours, float seconds)
+        {
+            Environment::EnvironmentSystem* system = ResolveActiveEnvironmentSystem();
+            if (system != nullptr && system->IsClockActive())
+            {
+                return system->TransitionClockToHours(hours, seconds);
+            }
+            return SetEnvironmentFieldTarget(system, EEnvironmentField::TimeOfDayHours, hours, seconds);
         }
 
         bool EnvSetWind(float directionYawDegrees, float speed, float gust, float seconds)
@@ -298,6 +321,7 @@ namespace NorvesLib::Core::Scripting
     // Tick などで self.GetEnvironment() から 実行環境ごとの気象を取得する。
     // 例: void Tick(EntityRef self, float dt) { EnvironmentRef env = self.GetEnvironment(); env.SetRain(0.8, 30.0); }
     // 気象の系が無効の間、Set は false を返す。
+    // Clock の間、Env::SetTimeOfDay は時計を進め、予定表が決める天候の欄への Set は false を返す。
     bool RegisterScriptCoreBindings(IScriptBindingRegistry& registry, ScriptBindingContext&)
     {
         if (!RegisterScriptAddOns(registry))
@@ -332,7 +356,7 @@ namespace NorvesLib::Core::Scripting
             registry.RegisterGlobalFunction("bool SetFogDensity(float density, float seconds)",
                                             asFUNCTION(EnvSetField<EEnvironmentField::FogDensityAtBaseHeight>), asCALL_CDECL) &&
             registry.RegisterGlobalFunction("bool SetTimeOfDay(float hours, float seconds)",
-                                            asFUNCTION(EnvSetField<EEnvironmentField::TimeOfDayHours>), asCALL_CDECL) &&
+                                            asFUNCTION(EnvSetTimeOfDay), asCALL_CDECL) &&
             registry.RegisterGlobalFunction("float GetRain()",
                                             asFUNCTION(EnvGetField<EEnvironmentField::RainIntensity>), asCALL_CDECL) &&
             registry.RegisterGlobalFunction("float GetWetness()",
