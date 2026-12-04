@@ -247,8 +247,10 @@ namespace NorvesLib::Core::Rendering
         RHI::TexturePtr GetFrameOutputTexture() const { return m_FrameOutputTexture; }
 
         /**
-         * @brief 直近の Render(ViewRenderContext&) が描画グラフのコンパイルまたは実行に失敗したかを返す。
-         * Render の入口で失敗状態を解除する。
+         * @brief 直近の Render(ViewRenderContext&) で描画の記録に失敗したかを返す。
+         * 描画グラフのコンパイルや実行、パスや後段スタックの初期化に失敗した場合と、
+         * パスの描画に必要な描画グラフが渡されなかった場合を含む。
+         * 有効なパスが 0 件で描画を見送った場合は false。Render の入口で失敗状態を解除する。
          */
         bool HasLastRenderRecordFailed() const { return m_bLastRenderRecordFailed; }
 

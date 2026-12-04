@@ -7123,12 +7123,11 @@ namespace NorvesLib::Core::Rendering
         m_PresentationPass.SetDeferBlit(true);
         RenderFrameExecutor frameExecutor;
         RenderFrameExecutionResult executionResult = frameExecutor.Execute(executionRequest);
-        // 主ビューのフォールバック描画や2つ目以降を含め、どのビューポートでも描画グラフの
-        // コンパイルまたは実行に失敗したら、ウォームアップでは提出前に例外を投げる。
-        // 通常のフレームは今どおりログを出して描画を続ける。
-        if (m_bWarmupFrameInProgress &&
-            (executionResult.RecordFailedViewportCount != 0 ||
-             (executionResult.bRenderedAnyViewport && (!m_MainSceneView || !m_MainSceneView->GetFrameOutputTexture()))))
+        // ウォームアップでは、グラフのコンパイル・実行、パスの初期化、グラフの欠落による
+        // 記録失敗がどのビューポートで起きても提出前に例外を投げる。
+        // 描画を見送って出力が空のフレームは描いた数に入らず、RunWarmupFrames が false を返す。
+        // 通常のフレームはログを出して描画を続ける。
+        if (m_bWarmupFrameInProgress && executionResult.RecordFailedViewportCount != 0)
         {
             // コマンドリストの中止と加速構造の記録の取り消しはスコープの後始末に任せる。
             m_PresentationPass.SetDeferBlit(false);

@@ -53,7 +53,7 @@ namespace NorvesLib::Core::Rendering
         bool bComposite = false;
         FrameCaptureSourceSet CaptureSources;
 
-        // 描画グラフのコンパイルまたは実行に失敗したビューポートの数。フォールバック描画も含む。
+        // View が描画の記録に失敗したビューポートの数。フォールバック描画も含む。
         uint32_t RecordFailedViewportCount = 0;
     };
 
