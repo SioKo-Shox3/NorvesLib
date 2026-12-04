@@ -11035,7 +11035,7 @@
 - from: G5-GR29-RHI-FORMATS
 
 ## G5-GR43-GRASS-GENERATE-P1: 草の生成に地形の高さ場を渡し、ブレードの根元を地面に置き、タイルの選別も地形の高さで行う
-- status: todo
+- status: done
 - done-when: (1) grassland の地形の高さ場(`TerrainComponent::GetHeightField()` と同じ `TSharedPtr<const Rendering::Terrain::TerrainHeightField>`)を `GrassFieldRenderData` に値で載せ、FramePacket の草の場のスナップショット越しに RenderThread へ渡す(RenderThread から GameThread の Component は引かない)。(2) GrassPass は選んだタイルの高さの格子を GPU へ送る。送り方は、フレームの持ち主から借りる切れ端か、ステージングとコピーのどちらか。同期の `ITexture::Update` は使わない。(3) `GrassGenerate.comp` と `GrassGenerateReference` の両方で、ブレードの根元の Y を、その XZ での高さ場の値(`TerrainHeightField::SampleHeight` の LOD 0 と同じ三角形の補間)にする。`GrassTileSelector` は、視錐台の判定と距離の帯を、タイルの地形の高さの範囲(最小から、最大に草丈を足したところまで)で行う。高さ場が無いときは、今の `GroundHeightMeters` の動きのまま。(4) Debug の Game のビルドが通る。試験は作らない・回さない。見た目は人が `--scene=grassland` で確かめる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Public/Rendering/GrassFieldRenderData.h, Library/Core/Public/Component/GrassFieldComponent.h, Library/Core/Private/Component/GrassFieldComponent.cpp, Library/Core/Public/Vegetation/Vegetation.h, Library/Core/Private/Vegetation/Vegetation.cpp, Library/Core/Public/Rendering/GrassPass.h, Library/Core/Private/Rendering/GrassPass.cpp, Library/Core/Public/Rendering/GrassFieldGpuWindow.h, Library/Core/Private/Rendering/GrassFieldGpuWindow.cpp, Library/Core/Public/Rendering/GrassTileSelector.h, Library/Core/Private/Rendering/GrassTileSelector.cpp, Library/Core/Public/Rendering/GrassGenerateReference.h, Library/Core/Private/Rendering/GrassGenerateReference.cpp, Assets/Shaders/Grass, Test/Core/Rendering/GrassTileSelectionTest.cpp, Test/Core/Rendering/GrassGenerateVulkanTest.cpp, TASKS.md, PROGRESS.md
