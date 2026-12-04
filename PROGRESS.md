@@ -14581,3 +14581,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: 台本の構文の検査は exit code 0。新しい条件は `0000.color.png`・`0000.png`・`0001.exr`・`0000.export.depth.exr`・`0000.object_id.exr`・`0000.PNG` に当たり、`manifest.json`・`a0000.png`・`0000.txt`・`0000png` に当たらない。Game の Debug ビルド(`cmake --build build --config Debug --target Game -- /m:1`)は `Game.exe` までリンクしてエラー 0 件・exit code 0。試験は作らない・回さない決まり。撮影・計測の確かめは回さない決まり。
 - Next: 起動しての書き出しの実行と PT・ラスタの距離の比べは G18-GR102-CHECK。
 - U15 余分なファイルの列挙を「数字とドットで始まる名前」と「PNG・EXR の拡張子」の 2 条件にする: 着地(直し 0 回)
+- Done(G18-GR102-CAPTURE-SESSION 再開後の直し・2 回目): 書き出しの台本の余分なファイルの照合で、出力先の列挙を正規表現 1 本でなく「名前が `^\d+\.` で始まる」と「拡張子が `.png`・`.exr`(大文字小文字を区別しない)」の 2 条件にし、`0000..png`・`0001..exr` のようにドットが続く名前も余分なファイルとして終了コード 1 にする。起動前の削除(既知の名前 `$exportName` だけ)と照合の処理は変えていない。
+- 確かめ: 台本の構文の検査は exit code 0。台本の `Get-ExportFiles` そのものを一時フォルダの実ファイルに当て、`-IncludeUnexpected` で `0000.color.png`・`0000.png`・`0001.exr`・`0000..png`・`0001..exr`・`0000...color.png`・`0002.PNG` などが列挙され、`manifest.json`・`a0000.png`・`0000.txt`・`0000png`・`0000-color.png` は外れ、既知の名前の絞り込みでは `0000.color.png` だけが残る。Game の Debug ビルド(`cmake --build build --config Debug --target Game -- /m:1`)は `Game.exe` までリンクしてエラー 0 件・終了コード 0。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 10 追加・2 削除で一致。
+- Next: 起動しての書き出しの実行と PT・ラスタの距離の比べは G18-GR102-CHECK(撮影・起動の確かめは回さない決まり)。
