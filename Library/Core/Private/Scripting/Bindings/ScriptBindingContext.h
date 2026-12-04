@@ -5,10 +5,14 @@
 #include "Container/UnorderedMap.h"
 #include "Container/VariableArray.h"
 #include "Math/MathForward.h"
+#include "Scripting/Bindings/ScriptMathTypes.h"
+#include "Scripting/ScriptEventBridge.h"
 #include "Scripting/ScriptRuntime.h"
 
 #include <cstdint>
+#include <string>
 
+class asIScriptContext;
 class asIScriptEngine;
 
 namespace NorvesLib::Core
@@ -34,7 +38,34 @@ namespace NorvesLib::Core::Scripting
         void* Context;
     };
 
-    class ScriptBindingContext
+    /// キューにはエンジンの値を持ち、配送時にスクリプトの値へ変換する。
+    struct PendingScriptEvent
+    {
+        uint64_t SubscriptionId;
+        EScriptEventKind Kind;
+        ScriptEntityRef Self;
+        ScriptEntityRef Other;
+        Math::Vector3 Point;
+        Math::Vector3 Normal;
+        float Value;
+        int32_t IntValue;
+        Container::String Name;
+    };
+
+    /// AngelScript の enum は 32 ビットで、string はアドオンと同じ型を使う。
+    struct ScriptEventValue
+    {
+        int32_t kind = static_cast<int32_t>(EScriptEventKind::AnimationEvent);
+        ScriptEntityRef self{};
+        ScriptEntityRef other{};
+        ScriptVector3 point{};
+        ScriptVector3 normal{};
+        float value = 0.0f;
+        int32_t intValue = 0;
+        std::string name;
+    };
+
+    class ScriptBindingContext final : public IScriptEventSink
     {
     public:
         ScriptBindingContext();
@@ -48,6 +79,45 @@ namespace NorvesLib::Core::Scripting
         void SetShuttingDown(bool bShuttingDown);
         /// Runtime が後始末の途中なら true を返す。
         bool IsShuttingDown() const;
+
+        /// 実行の間だけ束縛を設定し、入れ子から戻ると前の束縛を復元する。
+        class CurrentBindingScope
+        {
+        public:
+            CurrentBindingScope(ScriptBindingContext& context, asIScriptContext& scriptContext,
+                                const ScriptBindingHandle& binding);
+            ~CurrentBindingScope();
+            CurrentBindingScope(const CurrentBindingScope&) = delete;
+            CurrentBindingScope& operator=(const CurrentBindingScope&) = delete;
+
+        private:
+            friend class ScriptBindingContext;
+            ScriptBindingContext& m_Context;
+            asIScriptContext& m_ScriptContext;
+            ScriptBindingHandle m_Binding;
+            CurrentBindingScope* m_Previous;
+        };
+
+        struct EventSubscription
+        {
+            asIScriptFunction* Callback = nullptr;
+            IScriptEventSource* Source = nullptr;
+            ScriptBindingHandle Owner;
+            uint32_t Generation = 0;
+        };
+
+        uint64_t AddSubscription(asIScriptFunction* callback, IScriptEventSource* source) override;
+        bool RemoveSubscription(uint64_t subscriptionId) override;
+        bool EnqueueEvent(uint64_t subscriptionId, const ScriptEventPayload& payload) override;
+        Entity* ResolveEntityRef(const void* scriptEntityRef) const override;
+        const EventSubscription* FindSubscription(uint64_t subscriptionId) const;
+        void RemoveSubscriptionsOwnedBy(uint32_t slotIndex);
+        void RemoveAllSubscriptions();
+        void PollEventSources();
+        Container::VariableArray<PendingScriptEvent> TakePendingEvents();
+        void ClearPendingEvents();
+        static bool EnsureEventDeliverySystem(World& world);
+
         void SetEnvironment(Environment::EnvironmentSystem* environment);
         Environment::EnvironmentSystem* GetEnvironment() const;
 
@@ -92,6 +162,9 @@ namespace NorvesLib::Core::Scripting
         static ScriptBindingContext* FromPointer(void* context);
 
     private:
+        ScriptBindingHandle GetCurrentBinding() const;
+        static uint64_t MakeSubscriptionId(uint32_t index, uint32_t generation);
+
         struct EntityHandleEntry
         {
             Entity* Target = nullptr;
@@ -125,6 +198,10 @@ namespace NorvesLib::Core::Scripting
 
         World* m_World = nullptr;
         bool m_bShuttingDown = false;
+        CurrentBindingScope* m_CurrentBinding = nullptr;
+        Container::VariableArray<EventSubscription> m_EventSubscriptions;
+        Container::VariableArray<PendingScriptEvent> m_PendingEvents;
+        uint64_t m_DroppedEventCount = 0;
         ScriptRuntimeServices m_Services;
         float m_FrameDeltaSeconds = 0.0f;
         float m_FixedDeltaSeconds = 0.0f;
@@ -163,4 +240,5 @@ namespace NorvesLib::Core::Scripting
     bool RegisterScriptEntityBindings(IScriptBindingRegistry& registry, ScriptBindingContext& context);
     bool RegisterScriptInputBindings(IScriptBindingRegistry& registry, ScriptBindingContext& context);
     bool RegisterScriptQueryBindings(IScriptBindingRegistry& registry, ScriptBindingContext& context);
+    bool RegisterScriptEventBindings(IScriptBindingRegistry& registry, ScriptBindingContext& context);
 } // namespace NorvesLib::Core::Scripting
