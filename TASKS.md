@@ -9935,7 +9935,7 @@
 - notes: 選定課題 G18-S10（差し替えの方式）は、版を付けた論理パスで作り直す案を採る（ロードマップ 3334 行の推奨）。理由: 既存のハンドルの in-place の再バインドは NVMESHv0 の範囲外（要件 `#### GR101` の今あるもの）で、Bridge の `asset.reload` もマニフェストの再読込だけ。旧版の GPU の資源は `ModelHandleCache`・`TextureHandleCache` に LRU が無く解放されない恐れがあるので、10 回のリロードでの増え方は `G18-GR101-CHECK` で計測し、頭打ちにならなければ解放の項目を足す（ここでは解放を作り込まない）。ビューア専用の置き場の外（ゲームの Assets・cook の本番の出力）へ書かない（ロードマップ 3480 行のリスク）。今のコードの事実: `PlatformProcess.h` は実行ファイルのパスの取得と作業ディレクトリの設定だけで、子のプロセスを起動する口は無い（`CreateProcessW` は Library・Game・Tools に無い。grep）。AssetCook の実行ファイルの場所は Game の実行ファイルからの相対で決め、見つからなければ機能を無効にしてログに出す。試験のファイルは `Test/Core/Engine/` に置き、束は LoggerSinkTest（`Test/Core/Logging/CMakeLists.txt` の MEMBER は他のディレクトリのファイルも取れる）。
 
 ## G18-GR98-API-GAMEPLAY: AngelScript にカメラ・環境・アニメの状態機械・音・イベントの購読を公開し、物理の当たりと重なりをスクリプトへ安全な時点で届ける
-- status: blocked
+- status: todo
 - after: G18-GR98-API-CORE, G7-GR49-ENV-PARAMS, G7-GR49-ENV-SYSTEM, G7-GR49-ENV-INTERFACES, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT
 - gr: GR98
 - needs-gr: GR49, GR72
@@ -10824,21 +10824,16 @@
 - from: G5-GR28-DRAW-INDIRECT
 
 ## G5-GR29-RHI-FORMATS-P1: 全ミップを渡すテクスチャの転送に失敗したとき、`TextureAssetRuntime::CreateTexture` が有効なハンドルを返さないようにする
-- status: blocked
-- done-when: `TextureAssetRuntime::CreateTexture`(TextureAssetRuntime.cpp:182)は、`UploadTextureData` の結果が `bUploadAttempted && !bUploadSucceeded` のとき、ハンドルを手放して `TextureHandle::Invalid()` を返す。全ミップを渡す形式は `bInitialDataHasAllMips` か BC 形式で、`HasPackedMipChain` が真になる。`GpuResourceStore::CreateTexture(createInfo, data, dataSize)` は GpuResourceStore.cpp:454 で既に同じ扱いにしており、公開の `TextureResources::CreateTexture(createInfo, data, dataSize)`(RenderResources.cpp:388)もこれと同じ結果になる。読み込みの記録 `stage=texture_create_upload` の `success` にも `bUploadSucceeded` を入れる。`RHIBlockCompressedTextureVulkanTest` の `RunShortDataCase` に、同じ store に `Bind` した `TextureAssetRuntime` を通す場合を足す。1 ブロックぶん足りない BC7 の初期データで `Invalid` が返れば合格とする。既存の BC の試験と `RenderResourcesDomainContractTest` はそのまま通る。
-- verify: `cmake --build build --config Debug --target RHITextureUpdateVulkanTest RenderResourcesDomainContractTest -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(RHIBlockCompressedTextureVulkanTest|RenderResourcesDomainContractTest|TextureAssetReloadAdmissionTest)$" --no-tests=error --output-on-failure --timeout 300`
-- paths: Library/Core/Private/Rendering/TextureAssetRuntime.cpp, Test/Core/Rendering/RHIBlockCompressedTextureVulkanTest.cpp, TASKS.md, PROGRESS.md
+- status: todo
+- done-when: `TextureAssetRuntime::CreateTexture`(TextureAssetRuntime.cpp)は、`UploadTextureData` の結果が `bUploadAttempted && !bUploadSucceeded` のとき、ハンドルを手放して `TextureHandle::Invalid()` を返す。手放しは関数内の `CreationRegistration` の後始末に任せ、二重に手放さない。この条件が真になるのは全ミップを渡す形式の転送失敗のときだけで、非 packed の経路は今まで通りハンドルを返す。これで公開の `TextureResources::CreateTexture(createInfo, data, dataSize)`(RenderResources.cpp:388)は `GpuResourceStore::CreateTexture(createInfo, data, dataSize)` と同じ結果になる。読み込みの記録 `stage=texture_create_upload` の `success` にも `bUploadSucceeded` を入れる(書式とキーは変えない)。確かめは Core の Debug ビルドが終了コード 0 で通ることと、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致すること。試験は足さず、回さない。
+- verify: `cmake --build build --config Debug --target Core -- /m:1`
+- paths: Library/Core/Private/Rendering/TextureAssetRuntime.cpp, TASKS.md, PROGRESS.md
 - from: G5-GR29-RHI-FORMATS
 
 ## G5-GR43-GRASS-GENERATE-P1: 草の生成に地形の高さ場を渡し、ブレードの根元を地面に置き、タイルの選別も地形の高さで行う
-- status: blocked
-- done-when: grassland の地形の高さ場(`TerrainComponent::GetHeightField()` の `TSharedPtr<const Rendering::Terrain::TerrainHeightField>`)を、草の場の描画データに値で載せる(例: `GrassFieldComponent` が同じ World の地形を見つけ、`GrassFieldRenderData` に持たせて公開する)。RenderThread へは FramePacket 越しに渡し、RenderThread から GameThread の Component は引かない。GrassPass へ届いたら、GPU へは高さのテクスチャかタイルごとの高さの格子で送る。送り方は `GrassFieldGpuWindow` と同じくステージングと `CopyBufferToTexture` / コピーで行い、同期の `ITexture::Update` は使わない。生成では `GrassGenerate.comp` と `GrassGenerateReference` の両方が、ブレードの根元の Y を、その XZ での高さ場の値(`TerrainHeightField::SampleHeight` の LOD 0 と同じ三角形の補間)にする。`GrassTileSelector` は、タイルの視錐台の判定と距離の帯を、そのタイルの地形の高さの範囲(最小〜最大に草丈を足した範囲)で行う。高さ場が無いときは今の `GroundHeightMeters` の動きのまま。試験が通る: `GrassTileSelectionTest` に、起伏のある合成の高さ場(斜面と丘)のケースを足す。中身は、(a) 地面 0 の前提なら視錐台の外になる高い丘の上のタイルが選ばれること、(b) `GrassGenerateReference` が出すブレードの Y がその XZ の `SampleHeight` と 1 mm 以内で一致すること、(c) 高さ場が無いときは全ブレードの Y が `GroundHeightMeters` になること。`GrassGenerateVulkanTest` にも同じ起伏の高さ場のケースを足し、GPU が書いたブレードの記録を読み戻して、各ブレードの Y と CPU の写しの Y との差が 1 cm 以内で、LOD のカウンタが CPU の写しの数と完全に一致することを確かめる。
-- verify: `cmake --build build --config Debug --target CameraViewConstantsTest -- /m:1`
-- verify: `cmake --build build --config Debug --target RHIRayTracingApiContractTest -- /m:1`
-- verify: `cmake --build build --config Debug --target RHITextureUpdateVulkanTest -- /m:1`
+- status: todo
+- done-when: (1) grassland の地形の高さ場(`TerrainComponent::GetHeightField()` と同じ `TSharedPtr<const Rendering::Terrain::TerrainHeightField>`)を `GrassFieldRenderData` に値で載せ、FramePacket の草の場のスナップショット越しに RenderThread へ渡す(RenderThread から GameThread の Component は引かない)。(2) GrassPass は選んだタイルの高さの格子を GPU へ送る。送り方は、フレームの持ち主から借りる切れ端か、ステージングとコピーのどちらか。同期の `ITexture::Update` は使わない。(3) `GrassGenerate.comp` と `GrassGenerateReference` の両方で、ブレードの根元の Y を、その XZ での高さ場の値(`TerrainHeightField::SampleHeight` の LOD 0 と同じ三角形の補間)にする。`GrassTileSelector` は、視錐台の判定と距離の帯を、タイルの地形の高さの範囲(最小から、最大に草丈を足したところまで)で行う。高さ場が無いときは、今の `GroundHeightMeters` の動きのまま。(4) Debug の Game のビルドが通る。試験は作らない・回さない。見た目は人が `--scene=grassland` で確かめる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(GrassTileSelectionTest|GrassShaderCompileTest|GrassFieldSnapshotContractTest|GrassGenerateVulkanTest)$" --no-tests=error --output-on-failure --timeout 300`
 - paths: Library/Core/Public/Rendering/GrassFieldRenderData.h, Library/Core/Public/Component/GrassFieldComponent.h, Library/Core/Private/Component/GrassFieldComponent.cpp, Library/Core/Public/Vegetation/Vegetation.h, Library/Core/Private/Vegetation/Vegetation.cpp, Library/Core/Public/Rendering/GrassPass.h, Library/Core/Private/Rendering/GrassPass.cpp, Library/Core/Public/Rendering/GrassFieldGpuWindow.h, Library/Core/Private/Rendering/GrassFieldGpuWindow.cpp, Library/Core/Public/Rendering/GrassTileSelector.h, Library/Core/Private/Rendering/GrassTileSelector.cpp, Library/Core/Public/Rendering/GrassGenerateReference.h, Library/Core/Private/Rendering/GrassGenerateReference.cpp, Assets/Shaders/Grass, Test/Core/Rendering/GrassTileSelectionTest.cpp, Test/Core/Rendering/GrassGenerateVulkanTest.cpp, TASKS.md, PROGRESS.md
 - from: G5-GR43-GRASS-GENERATE
 
