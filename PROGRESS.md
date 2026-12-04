@@ -15044,3 +15044,32 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: Debug の全体のビルド(`cmake --build build --config Debug -- -m:1`)が EXIT=0・エラー 0 件で、`Core.lib` と `Game.exe` まで通った。行末は numstat の 2 通りで一致。
 - Notes: done-when (3) の `SkinnedSurfaceAnchorTest` への追加と (5) の既存の試験の実行は、試験を作らない・回さない決まり(絶対規則 11)で行っていない。描画の見た目は変わらない(アンカーの照合の値だけが変わる)ので、ゲームで見る場所は無い。
 - Next: G10-GR19-ANCHOR-ATTACH の「資産の差し替えで外れる」はこの保証の上で成り立つ。
+
+- U1 object_id の書き出し（引数・RGBA8 の PNG・aov.json の物の表と名前）と、表を運ぶ欄: 着地(直し 1 回)
+- U2 物の ID の表と、可視バッファの記録から画素の ID を引く撮影専用のパス: 着地(直し 1 回)
+- U3 ObjectIdExportPass を登録し、GBufferAovPass が ID を印の a に書いて表を撮影の記録へ写す: 着地(直し 0 回)
+- U4 可視バッファに載らない不透明の物を深度 EQUAL で描き直して ID を書く（GBuffer の経路・重ね描き）: 着地(直し 0 回)
+- U5 全部をそろえた状態でのタスクの verify（Game の Debug ビルド）とシェーダーのコンパイル: 着地(直し 0 回)
+
+## G18-GR102-OBJECT-ID 撮影の AOV に画素ごとの物の ID を足し、ID と Entity の名前の対応を aov.json に出す(2026-12-02、run 20261202-121849 反復 1〜3、完了)
+- Done: `ObjectIdExportPass`(撮影の `--capture-aov` のときだけ GBufferAovPass の直前に足す)が、描いた物(描画のインスタンスの `DrawParams::ObjectId`・MegaGeometry の表の行・スキンのインスタンス)へ ObjectId ごとに 1 から詰めた 24 ビットまでの ID を割り当て(溢れは拒否してログ)、表を GPU へ渡す。可視バッファの経路は `VisBuffer.Id` → 記録の Kind と InstanceIndex → ID を全画面で引いて R32F の `Capture.ObjectId` に書き、可視バッファに載らない不透明の物と GBuffer の経路は、不透明の DrawCommand のメッシュを `gbuffer.vert` と同じ頂点の式(`GBufferVertex.glsl` を `OBJECT_ID_PASS` で取り込む)で深度 EQUAL に描き直して ID を書く。GBufferAovPass は同じフレームの表があるときだけ印の出力の a に ID を書き(空・表の無いフレームは 0)、表を `FrameCaptureAovCamera::ObjectIds` で撮影の記録へ写す(表の無いフレームは空にする)。`--aov-export=object_id` で `<名前>.export.object_id.png`(RGBA8、ID = r + 256g + 65536b、a = 255)と、aov.json の物の表(ID・ObjectId・保存のときに World から引いた Entity の名前)を書く。`all` には含めない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` EXIT=0(1 回目は機械のメモリ不足の C1060、`_CL_=/MP4` の 2 回目で `SceneView.cpp`・`ObjectIdExportPass.cpp` を再コンパイルし、`GBufferDebugPass.cpp` は 1 回目でコンパイル済み。`Game.exe` までリンクした)。glslc(BOM を除いた写しで `-I .`)で `object_id_resolve.frag`・`object_id.frag`・`gbuffer_aov.frag`・`object_id.vert`・`gbuffer.vert` が全部 EXIT=0。試験は作らない・回さない決まりなので、done-when の `ObjectIdTableTest`・`ObjectIdExportVulkanTest`・`Docs/Testing.md` の 3 点は扱っていない。撮影・アプリの起動の確かめは回さない決まり。
+- 人が見るときの見どころ: Game を Debug で `--capture-aov --aov-export=object_id` を付けて Rendering3DTest(球・岩・地面)を撮り、`<名前>.export.object_id.png` で球と岩と地面が別の色になり空が黒(0)、輪郭の画素がどちらかの物の色になること。aov.json の物の表の ID・ObjectId・名前が画素の ID と対応すること。`--visibility-buffer=off` でも不透明のメッシュに ID が入ること。`--capture-aov` だけの撮影の印の r と各 PFM は前と同じ。
+- 既知の限界: 印の出力の g は AOV-EXPORT でデバイス深度に使ったので、done-when の「g に ID」は空いていた a に書いた(PFM は r だけを書くので `--capture-aov` だけの値は変わらない)。可視バッファの解決の後に深度を書く物(草・葉・インポスター、EQUAL が合わない重ね描き)の画素は、可視バッファの記録の物(後ろの物)の ID が残る。GBuffer の経路の MegaGeometry とスキンは描き直さないので ID が 0 になる。セッションの manifest.json は G18-GR102-CAPTURE-SESSION(未完)が作るので、こちらは aov.json に出した。
+- Next: G18-GR102-CAPTURE-SESSION が manifest.json に物の表を写す。GPU と起動の確かめは G18-GR102-CHECK(回さない決まりで backlog)。
+- Notes: `paths:` の外で、`Library/Core/Public/Rendering/MegaGeometryPass.h`(表の行 → ObjectId を読む口)・`Library/Core/Private/Rendering/SceneView.cpp`(パスの登録と参照の受け渡し)・`Library/Core/Public/Rendering/PngWriter16.h`・`Library/Core/Private/Rendering/PngWriter16.cpp`(RGBA8 の書き出し)を最小に触った。
+- U6 書き出し側を直す（印の g に ID・a に深度、撮影の要求の時点の名前を記録に載せて表を書く）: 着地(直し 0 回)
+- U7 描画のインスタンスごとの ObjectId を、インスタンスデータと同じ並びでパケットから描画の文脈まで運ぶ: 着地(直し 0 回)
+- U8 スキンの不透明の描画を深度 EQUAL で描き直して物の ID を書く: 着地(直し 0 回)
+- U9 MegaGeometryPass に、そのフレームの GBuffer の間接描画を ID のパイプラインで描き直す口を足す: 着地(直し 0 回)
+- U10 ObjectIdExportPass の表と描き直しをつなぐ（インスタンスの ObjectId・ObjectId 0・Mega の描き直し・登録簿）: 着地(直し 0 回)
+- U11 可視バッファの深度を写し、最終の深度と一致する画素だけ記録の ID を書く（と、タスクの verify）: 着地(直し 0 回)
+## G18-GR102-OBJECT-ID 評価の差し戻しへの対応(2026-12-02、run 20261202-121849 反復 4〜7、セッションの manifest 待ち)
+- Done: 印の出力を (r = 地形の印, g = 物の ID, b = 物の画素の印, a = デバイス深度) に入れ替え、AovExport の深度・ID の読み手と記述を合わせた(PFM は r だけなので `--capture-aov` だけの値は変わらない)。Entity の名前は、AOV を含む撮影の要求を RenderWorld が受けた時点で World の ObjectId → 名前を写し、撮った記録の `FrameCaptureAovCamera::ObjectNames` に表と同じ並びで載せる。`AppendAovObjectTableJson` は記録の名前から書き(保存のときに World を引かない)、CapturedAov を受ける形で公開した。
+- Done: まとめ描き(LOD の切り替えを含む)のインスタンスの ObjectId を、インスタンスデータと同じ並びでパケットから `ViewRenderContext::SnapshotInstanceObjectIds` まで運び、表はそれを引く(メッシュのハンドルの照合をやめた)。ObjectId 0 の描画には ID を割り当てない(画素は 0、表に出さない)。
+- Done: GBuffer の経路でも、不透明のスキンの描画(毛の殻は基の面だけ)を描画ごとの定数の ID で深度 EQUAL に描き直し、GBuffer へ直に描いた MegaGeometry の間接描画を同じ引数のまま ID のパイプラインで描き直す(`MegaGeometryPass::RecordObjectIdRedraw`)。
+- Done: 可視バッファの経路では、解決の直後・重ね描きの前の GBuffer の深度を `ObjectIdVisDepthSnapshotPass` が R32F の `Capture.ObjectIdVisDepth` へ写し(`--capture-aov` で解決を足す構成だけ。`CanResolve` が偽のフレームは写さない)、全画面の解決は写した深度を `gl_FragDepth` に書いて最終の深度と EQUAL の画素だけ記録の ID を書く。後から手前に深度を書いた物の画素は 0 のまま残り、表に載る物はメッシュ・スキン・MegaGeometry の描き直しが埋める。撮影しないときの描画は変えない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` EXIT=0(`ObjectIdExportPass.cpp`・`SceneView.cpp` を再コンパイルし、`Game.exe` までリンクした)。glslc(BOM を除いた写しで `-I .`)で `object_id_resolve.frag`・`object_id_depth_snapshot.frag`・`object_id.vert`・`object_id.frag`・`object_id_skinned.vert`・`object_id_constant.frag`・`megageometry_object_id.vert`・`object_id_mega.frag` が全部 EXIT=0。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。試験は作らない・回さない決まり。撮影・アプリの起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 前の記録に加えて、`--visibility-buffer=off` でスキンの人物と MegaGeometry の岩にも ID が入ること。既定の経路で、岩の手前に草・葉・インポスターが重なる画素が岩の ID でなく 0 になること。同じメッシュを LOD でまとめ描きした別々の Entity が別の ID になること。印の g が ID、a が深度になったこと。
+- 既知の限界: 表に載らない物(草・葉・インポスター)の画素は 0。頂点の式が `gbuffer.vert` と違うプログラムの材質の重ね描きは、EQUAL が合わずに 0 になることがある。
+- Next: セッションの `manifest.json` に物の表を出すのは、manifest を作る G18-GR102-CAPTURE-SESSION(todo。`object_id` は本項目が入るまで拒んでよいと決まっている)の後。本項目に `after: G18-GR102-CAPTURE-SESSION` を足した。再開したら統合ブランチを取り込み、セッションの `object_id` の pass を有効にして、manifest へ `AppendAovObjectTableJson` と同じ表を出す。
