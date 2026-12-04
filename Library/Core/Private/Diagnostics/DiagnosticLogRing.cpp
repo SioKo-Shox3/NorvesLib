@@ -1,5 +1,6 @@
 ﻿// クラッシュ報告に使う診断ログのリングを実装する。
 #include "Diagnostics/DiagnosticLogRing.h"
+#include "Logging/LogTypes.h"
 
 #include <atomic>
 #include <bit>
@@ -44,7 +45,8 @@ namespace NorvesLib::Core::Diagnostics
         enum class FloodSummaryKind : uint8_t
         {
             Format,
-            Overflow
+            Overflow,
+            Contended
         };
 
         struct FloodSummary
@@ -54,7 +56,9 @@ namespace NorvesLib::Core::Diagnostics
             FloodSummaryKind Kind;
         };
 
-        constexpr size_t MaxFloodSummaries = DiagnosticLogFloodTableSize + 1;
+        constexpr size_t MaxFloodSummaries = DiagnosticLogFloodTableSize + 2;
+        constexpr FloodOrigin ContendedFloodOrigin{
+            static_cast<uint8_t>(Logging::LogLevel::Warning), 0, "DiagnosticLogRing"};
 
         static constinit DiagnosticLogSlot g_slots[DiagnosticLogRingCapacity]{};
         static constinit Thread::Atomic<uint64_t> g_head{0};
@@ -62,6 +66,9 @@ namespace NorvesLib::Core::Diagnostics
         static constinit Thread::Atomic<uint32_t> g_floodGuard{0};
         static constinit FloodEntry g_floodTable[DiagnosticLogFloodTableSize]{};
         static constinit FloodEntry g_floodOverflow{};
+        // 上位 32 ビットに窓の秒、下位 32 ビットにその窓で通した件数を保持する。
+        static constinit Thread::Atomic<uint64_t> g_floodContended{0};
+        static constinit Thread::Atomic<uint32_t> g_floodContendedDropped{0};
         static constinit Thread::Atomic<uint64_t> g_suppressedTotal{0};
 
         template <size_t Size>
@@ -204,6 +211,38 @@ namespace NorvesLib::Core::Diagnostics
             return false;
         }
 
+        bool CountContendedWrite(uint64_t window, uint32_t& droppedToReport) noexcept
+        {
+            const auto windowSeconds = static_cast<uint32_t>(window > UINT32_MAX ? UINT32_MAX : window);
+            droppedToReport = 0;
+            uint64_t state = g_floodContended.Load(std::memory_order_relaxed);
+            for (;;)
+            {
+                const auto stateWindow = static_cast<uint32_t>(state >> 32);
+                // 遅れてきた書き込みも保存済みの窓で数え、窓を巻き戻さない。
+                const bool advanceWindow = windowSeconds > stateWindow;
+                const uint32_t count = advanceWindow ? 0 : static_cast<uint32_t>(state);
+                if (count >= DiagnosticLogFloodLimitPerSecond)
+                {
+                    g_floodContendedDropped.FetchAdd(1, std::memory_order_relaxed);
+                    g_suppressedTotal.FetchAdd(1, std::memory_order_relaxed);
+                    return false;
+                }
+
+                const uint32_t countedWindow = advanceWindow ? windowSeconds : stateWindow;
+                const uint64_t nextState = (static_cast<uint64_t>(countedWindow) << 32) | (count + 1);
+                if (g_floodContended.CompareExchangeWeak(state, nextState, std::memory_order_acq_rel,
+                                                        std::memory_order_relaxed))
+                {
+                    if (advanceWindow)
+                    {
+                        droppedToReport = g_floodContendedDropped.Exchange(0, std::memory_order_relaxed);
+                    }
+                    return true;
+                }
+            }
+        }
+
         FloodOrigin MakeFloodOrigin(uint8_t level, const char* category, uint16_t line) noexcept
         {
             FloodOrigin origin{};
@@ -230,6 +269,14 @@ namespace NorvesLib::Core::Diagnostics
             if (g_floodOverflow.Window < window && g_floodOverflow.Dropped > 0)
             {
                 CaptureFloodSummary(g_floodOverflow, summaries[summaryCount++], FloodSummaryKind::Overflow);
+            }
+            if ((g_floodContended.Load(std::memory_order_relaxed) >> 32) < window)
+            {
+                const uint32_t dropped = g_floodContendedDropped.Exchange(0, std::memory_order_relaxed);
+                if (dropped != 0)
+                {
+                    summaries[summaryCount++] = {dropped, ContendedFloodOrigin, FloodSummaryKind::Contended};
+                }
             }
 
             for (auto& entry : g_floodTable)
@@ -309,6 +356,11 @@ namespace NorvesLib::Core::Diagnostics
                                        "省略 %u 件(頻度制限の表が満杯の間に、表に入らなかった書式が 1 秒に %u 件を超えた分)",
                                        entry.Dropped, DiagnosticLogFloodLimitPerSecond);
                 break;
+            case FloodSummaryKind::Contended:
+                length = std::snprintf(summary, sizeof(summary),
+                                       "省略 %u 件(頻度制限の表の排他を取れなかった書き込みが 1 秒に %u 件を超えた分)",
+                                       entry.Dropped, DiagnosticLogFloodLimitPerSecond);
+                break;
             }
             if (length > 0)
             {
@@ -328,19 +380,27 @@ namespace NorvesLib::Core::Diagnostics
                                   DiagnosticLogFlagNone, text, textLength);
         }
 
-        FloodSummary summaries[MaxFloodSummaries];
-        size_t summaryCount = 0;
-        if (!TryAcquireFloodGuard())
-        {
-            // 組み込みの経路では Logger が sink を直列に呼ぶため、公開関数を直接呼ぶ場合に取り合いが起きる。
-            // 排他を持つスレッドが止まっていてもログの配送を続け、クラッシュ前の手がかりを残す。
-            return WriteLogRecord(GetDiagnosticLogTimestampNs(), level, category, recordLine, threadId,
-                                  DiagnosticLogFlagNone, text, textLength);
-        }
-
+        const bool acquiredFloodGuard = TryAcquireFloodGuard();
         constexpr uint64_t NanosecondsPerSecond = 1'000'000'000;
         const uint64_t timestampNs = GetDiagnosticLogTimestampNs();
         const uint64_t window = timestampNs / NanosecondsPerSecond;
+        if (!acquiredFloodGuard)
+        {
+            // Logger は sink を直列に呼ぶため、取り合いはこの関数を直接呼ぶ場合に起きる。
+            // 排他を持つスレッドが止まっても配送を続け、取り合いの枠を 1 秒 30 件に制限して洪水を防ぐ。
+            uint32_t droppedToReport = 0;
+            const bool write = CountContendedWrite(window, droppedToReport);
+            if (droppedToReport != 0)
+            {
+                WriteSuppressedSummary(timestampNs, threadId,
+                                       {droppedToReport, ContendedFloodOrigin, FloodSummaryKind::Contended});
+            }
+            return write && WriteLogRecord(timestampNs, level, category, recordLine, threadId, DiagnosticLogFlagNone,
+                                           text, textLength);
+        }
+
+        FloodSummary summaries[MaxFloodSummaries];
+        size_t summaryCount = 0;
         const bool write = CountFloodWrite(floodKey, window, level, category, recordLine, summaries, summaryCount);
         g_floodGuard.Store(0, std::memory_order_release);
 
