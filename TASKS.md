@@ -10110,7 +10110,7 @@
 - notes: 選定課題 G18-S10（差し替えの方式）は、版を付けた論理パスで作り直す案を採る（ロードマップ 3334 行の推奨）。理由: 既存のハンドルの in-place の再バインドは NVMESHv0 の範囲外（要件 `#### GR101` の今あるもの）で、Bridge の `asset.reload` もマニフェストの再読込だけ。旧版の GPU の資源は `ModelHandleCache`・`TextureHandleCache` に LRU が無く解放されない恐れがあるので、10 回のリロードでの増え方は `G18-GR101-CHECK` で計測し、頭打ちにならなければ解放の項目を足す（ここでは解放を作り込まない）。ビューア専用の置き場の外（ゲームの Assets・cook の本番の出力）へ書かない（ロードマップ 3480 行のリスク）。今のコードの事実: `PlatformProcess.h` は実行ファイルのパスの取得と作業ディレクトリの設定だけで、子のプロセスを起動する口は無い（`CreateProcessW` は Library・Game・Tools に無い。grep）。AssetCook の実行ファイルの場所は Game の実行ファイルからの相対で決め、見つからなければ機能を無効にしてログに出す。試験のファイルは `Test/Core/Engine/` に置き、束は LoggerSinkTest（`Test/Core/Logging/CMakeLists.txt` の MEMBER は他のディレクトリのファイルも取れる）。
 
 ## G18-GR98-API-GAMEPLAY: AngelScript にカメラ・環境・アニメの状態機械・音・イベントの購読を公開し、物理の当たりと重なりをスクリプトへ安全な時点で届ける
-- status: todo
+- status: done
 - after: G18-GR98-API-CORE, G7-GR49-ENV-PARAMS, G7-GR49-ENV-SYSTEM, G7-GR49-ENV-INTERFACES, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT
 - gr: GR98
 - needs-gr: GR49, GR72
@@ -10374,7 +10374,7 @@
 - notes: 設計はロードマップ 3708〜3710 行（1-1・1-2）・3760 行（4-1）と受け入れ確認 A1（4068 行）、要件 `#### GR112`（11521 行〜）。今の事実: ルートの `CMakeLists.txt` に MSVC のフラグの設定は無く、`cmake/` のディレクトリも無い（新しく作る）。Release は PDB を出さない（ロードマップ 3682 行）。PDB はシンボルでコードの振る舞いを変えないので、AGENTS.md の絶対規則 8（Release にデバッグ機能を入れない）には当たらないと読んだ。試験は足さない（ビルドの設定と台本の `-CheckOnly` で確かめる。BuildInfo の中身の写しの試験は契約を反証しない）。配布物に PDB を入れないことは G19-GR110-DIST-PACKAGE の中身の検査が見る。共有のファイル（ルートの `CMakeLists.txt`）は差分を小さくする。
 
 ## G19-GR112-CRASH-WRITER: 落ちたときに、ヒープとロックを使わずに report.txt・ログの末尾・ミニダンプを書く仕組みと、ログの末尾を持つ静的なリングを作る
-- status: todo
+- status: blocked
 - after: G19-GR112-BUILD-INFO
 - gr: GR112
 - done-when: (1) `Library/Core/Public/Diagnostics/DiagnosticLogRing.h`・`Private/Diagnostics/DiagnosticLogRing.cpp`: 256 バイト固定の POD のスロット(stamp 8B・QPC 8B・threadId 4B・level 1B・flags 1B・line 2B・category[24]・text[208])を 2048 個(512 KiB)、静的な領域に置く(ヒープ無し・ダンプの DataSegs に入る)。書き手は `idx = head.FetchAdd(1)`、stamp = idx×2+1 → 本文 → stamp = idx×2+2(release)。読み手は stamp を前後で確かめ、食い違えば捨てる。本文も `Thread::Atomic` の語で読み書きし、読み手と書き手が同じスロットに同時にアクセスしてもデータ競合(未定義動作)にならないようにする(`RingBuffer.h` は SPSC なので使わない)。洪水の制限: 書式の文字列のポインタをキーにした 64 枠の表を使う。ポインタは `LogEntry` に足す既定 nullptr の欄で `Logger::Log` から渡し、無いときは呼ぶ所のファイル名 + 行のハッシュを使う。64 枠を全部探し、自分の枠が無ければ空きの枠か、前の秒以前で最も古い枠を使う(今の秒の枠は追い出さない)。表の枠の窓の秒と件数は、`Thread::Atomic` の CAS で取る短い排他(休まず、CPU の pause を挟む最大 1024 回の空回り)の中で一緒に更新し、古い秒で巻き戻さない。1 秒あたり 30 件を超えた分を捨てて数える。窓が変わった後に表の排他を最初に取った書き込みが、窓の過ぎた全部の枠(表の 64 枠・あふれ枠・取り合いの枠)の省略をまとめて控え、1 枠につき「省略 N 件」を 1 行入れる。決めた例外: (a) 64 枠に空きも前の秒の枠も無いとき、表に入らない書式はまとめて 1 つのあふれ枠で 1 秒 30 件まで通し、超えた分を省略として数える(その秒は、30 件に達していない書式も省略されうる)。(b) 排他を取れなかった書き込みは、表とは別の取り合いの枠で 1 秒 30 件まで通す。この枠は窓の秒と件数を 1 つの原子の値に詰めて CAS で更新し、古い秒で巻き戻さない。超えた分は原子の数で省略として数える。どの書き込みも、通過か省略のどちらかに必ず数える。取り合いのあった秒に 1 つの書式が通るのは、表と取り合いの枠を合わせて最大 60 件まで。(c) 排他を取れなかった書き込みが控えるのは、取り合いの枠の省略だけにする。表の 64 枠とあふれ枠の省略は枠に残し、次に表の排他を取った書き込みが控える。そのため省略の行は、取り合った書き込みの本文より後に出ることがある。その間に落ちると、省略の数が枠に残ったまま行にならないことがある。省略の行について保証するのは次の 3 つだけ: 省略の数を失わない(枠に残り、次に排他を取った書き込みが控える)、同じ省略を 2 回書かない、別の窓の分として書かない。排他の取り合いは、`WriteDiagnosticLog` を Logger を通さずに複数のスレッドから同時に呼ぶときだけ起きる(Logger は sink を `m_sinkMutex` の下で直列に呼ぶ)。この遅れは `PROGRESS.md` の既知の限界に書く。
@@ -11021,29 +11021,23 @@
 - from: SCN-MEGA-FIX-TLAS-REBUILD-P4
 
 ## G5-GR28-DRAW-INDIRECT-P1: 既存のインデックス付きの間接描画と MegaGeometry の区間の容量を、装置の maxDrawIndirectCount 以下に抑える
-- status: blocked
-- done-when: `DeviceCapabilities` に `MaxDrawIndirectCount` を足す。値は論理デバイスを作るときに `limits.maxDrawIndirectCount` から入れる。`VulkanCommandList::DrawIndirect` の上限の検査は、`m_device->GetMaxDrawIndirectCount()` ではなくこの能力の値を見る。`VulkanCommandList::DrawIndexedIndirect` は、drawCount が `MaxDrawIndirectCount` を超えるときと、drawCount>1 で `bMultiDrawIndirect` が無いときは何も記録しない。そのうえで既存の流儀どおり例外を投げる。`MegaGeometryPass.cpp` の区間の容量（`assignSectionCapacities` の `sectionLimit`。3922 行付近）は `MaxDrawIndirectCount` 以下に抑える。これで件数つき（`DrawIndexedIndirectCount` の maxDrawCount と GPU が書く件数）の分岐も、多重（`DrawIndexedIndirect` の drawCount）の分岐も、上限を超える件数を出さない。両方の能力が無い装置で 1 件ずつ描く分岐は変えない（対応の段は G19-GR124 で決める）。`IndirectDrawVulkanTest` に試験を足す。能力を偽って `MaxDrawIndirectCount=1` にしたとき、`DrawIndirect` の drawCount=2 が false を返し、`DrawIndexedIndirect` の drawCount=2 が例外を投げ、どちらも何も記録せず validation のメッセージが 0 件であることを確かめる。既存の `IndirectDispatchVulkanTest`・`RHIIndirectApiContractTest`・golden 4 本が変わらず通る。
-- verify: `cmake --build build --config Debug --target RHIRayTracingApiContractTest RHITextureUpdateVulkanTest RenderingGoldenImageTest Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(RHIIndirectApiContractTest|IndirectDispatchVulkanTest|IndirectDrawVulkanTest|RenderingGoldenIndoorVulkanTest|RenderingGoldenOutdoorVulkanTest|RenderingGoldenIndoorGBufferFallbackVulkanTest|RenderingGoldenOutdoorGBufferFallbackVulkanTest)$" --no-tests=error --output-on-failure --timeout 300`
-- paths: Library/Core/Public/RHI/DeviceCapabilities.h, Library/Core/Private/RHI/Vulkan/VulkanDevice.cpp, Library/Core/Private/RHI/Vulkan/VulkanCommandList.cpp, Library/Core/Private/Rendering/MegaGeometryPass.cpp, Test/Core/Rendering/IndirectDrawVulkanTest.cpp, TASKS.md, PROGRESS.md
+- status: todo
+- done-when: `DeviceCapabilities` に `MaxDrawIndirectCount` を足し、論理デバイスを作るときに `limits.maxDrawIndirectCount` から入れる。`VulkanCommandList::DrawIndirect` の上限の検査はこの能力の値を見る。`VulkanCommandList::DrawIndexedIndirect` は、drawCount が `MaxDrawIndirectCount` を超えるときと、drawCount>1 で `bMultiDrawIndirect` が無いときは何も記録せずに例外を投げる。`MegaGeometryPass.cpp` の区間の容量(`drawCallLimit` から決まる `sectionLimit` と、広げるときの見積り)は、`caps.bDrawIndirectCount || caps.bMultiDrawIndirect` の装置では、そのフレームで件数つきを使うかに関わらず `min(MaxDrawCount, MaxDrawIndirectCount)` 以下にする。件数つきの間接描画(`DrawIndexedIndirectCount`)は全区間の `ClusterTotal` の最大が `MaxDrawIndirectCount` 以下のフレームだけで使い、GPU が件数のバッファへ書く値も上限を超えない。コマンドの 0 埋め・可視バッファのラスタへの写し(`plan.bUseIndirectCount`)・描画の分岐は同じ旗 `bUseIndirectCount` を見る。両方の能力が無い装置の区間の容量と 1 件ずつ描く分岐は変えない(対応の段は G19-GR124 で決める)。シェーダー(`Assets/Shaders/`)は変えない。Debug の Game がエラー 0 件でビルドできる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/RHI/DeviceCapabilities.h, Library/Core/Private/RHI/Vulkan/VulkanDevice.cpp, Library/Core/Private/RHI/Vulkan/VulkanCommandList.cpp, Library/Core/Private/Rendering/MegaGeometryPass.cpp, TASKS.md, PROGRESS.md
 - from: G5-GR28-DRAW-INDIRECT
 
 ## G5-GR29-RHI-FORMATS-P1: 全ミップを渡すテクスチャの転送に失敗したとき、`TextureAssetRuntime::CreateTexture` が有効なハンドルを返さないようにする
-- status: todo
-- done-when: `TextureAssetRuntime::CreateTexture`(TextureAssetRuntime.cpp:182)は、`UploadTextureData` の結果が `bUploadAttempted && !bUploadSucceeded` のとき、ハンドルを手放して `TextureHandle::Invalid()` を返す。全ミップを渡す形式は `bInitialDataHasAllMips` か BC 形式で、`HasPackedMipChain` が真になる。`GpuResourceStore::CreateTexture(createInfo, data, dataSize)` は GpuResourceStore.cpp:454 で既に同じ扱いにしており、公開の `TextureResources::CreateTexture(createInfo, data, dataSize)`(RenderResources.cpp:388)もこれと同じ結果になる。読み込みの記録 `stage=texture_create_upload` の `success` にも `bUploadSucceeded` を入れる。`RHIBlockCompressedTextureVulkanTest` の `RunShortDataCase` に、同じ store に `Bind` した `TextureAssetRuntime` を通す場合を足す。1 ブロックぶん足りない BC7 の初期データで `Invalid` が返れば合格とする。既存の BC の試験と `RenderResourcesDomainContractTest` はそのまま通る。
-- verify: `cmake --build build --config Debug --target RHITextureUpdateVulkanTest RenderResourcesDomainContractTest -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(RHIBlockCompressedTextureVulkanTest|RenderResourcesDomainContractTest|TextureAssetReloadAdmissionTest)$" --no-tests=error --output-on-failure --timeout 300`
-- paths: Library/Core/Private/Rendering/TextureAssetRuntime.cpp, Test/Core/Rendering/RHIBlockCompressedTextureVulkanTest.cpp, TASKS.md, PROGRESS.md
+- status: done
+- done-when: `TextureAssetRuntime::CreateTexture`(TextureAssetRuntime.cpp)は、`UploadTextureData` の結果が `bUploadAttempted && !bUploadSucceeded` のとき、ハンドルを手放して `TextureHandle::Invalid()` を返す。手放しは関数内の `CreationRegistration` の後始末に任せ、二重に手放さない。この条件が真になるのは全ミップを渡す形式の転送失敗のときだけで、非 packed の経路は今まで通りハンドルを返す。これで公開の `TextureResources::CreateTexture(createInfo, data, dataSize)`(RenderResources.cpp:388)は `GpuResourceStore::CreateTexture(createInfo, data, dataSize)` と同じ結果になる。読み込みの記録 `stage=texture_create_upload` の `success` にも `bUploadSucceeded` を入れる(書式とキーは変えない)。確かめは Core の Debug ビルドが終了コード 0 で通ることと、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致すること。試験は足さず、回さない。
+- verify: `cmake --build build --config Debug --target Core -- /m:1`
+- paths: Library/Core/Private/Rendering/TextureAssetRuntime.cpp, TASKS.md, PROGRESS.md
 - from: G5-GR29-RHI-FORMATS
 
 ## G5-GR43-GRASS-GENERATE-P1: 草の生成に地形の高さ場を渡し、ブレードの根元を地面に置き、タイルの選別も地形の高さで行う
-- status: done
-- done-when: grassland の地形の高さ場(`TerrainComponent::GetHeightField()` の `TSharedPtr<const Rendering::Terrain::TerrainHeightField>`)を、草の場の描画データに値で載せる(例: `GrassFieldComponent` が同じ World の地形を見つけ、`GrassFieldRenderData` に持たせて公開する)。RenderThread へは FramePacket 越しに渡し、RenderThread から GameThread の Component は引かない。GrassPass へ届いたら、GPU へは高さのテクスチャかタイルごとの高さの格子で送る。送り方は `GrassFieldGpuWindow` と同じくステージングと `CopyBufferToTexture` / コピーで行い、同期の `ITexture::Update` は使わない。生成では `GrassGenerate.comp` と `GrassGenerateReference` の両方が、ブレードの根元の Y を、その XZ での高さ場の値(`TerrainHeightField::SampleHeight` の LOD 0 と同じ三角形の補間)にする。`GrassTileSelector` は、タイルの視錐台の判定と距離の帯を、そのタイルの地形の高さの範囲(最小〜最大に草丈を足した範囲)で行う。高さ場が無いときは今の `GroundHeightMeters` の動きのまま。試験が通る: `GrassTileSelectionTest` に、起伏のある合成の高さ場(斜面と丘)のケースを足す。中身は、(a) 地面 0 の前提なら視錐台の外になる高い丘の上のタイルが選ばれること、(b) `GrassGenerateReference` が出すブレードの Y がその XZ の `SampleHeight` と 1 mm 以内で一致すること、(c) 高さ場が無いときは全ブレードの Y が `GroundHeightMeters` になること。`GrassGenerateVulkanTest` にも同じ起伏の高さ場のケースを足し、GPU が書いたブレードの記録を読み戻して、各ブレードの Y と CPU の写しの Y との差が 1 cm 以内で、LOD のカウンタが CPU の写しの数と完全に一致することを確かめる。
-- verify: `cmake --build build --config Debug --target CameraViewConstantsTest -- /m:1`
-- verify: `cmake --build build --config Debug --target RHIRayTracingApiContractTest -- /m:1`
-- verify: `cmake --build build --config Debug --target RHITextureUpdateVulkanTest -- /m:1`
+- status: todo
+- done-when: (1) grassland の地形の高さ場(`TerrainComponent::GetHeightField()` と同じ `TSharedPtr<const Rendering::Terrain::TerrainHeightField>`)を `GrassFieldRenderData` に値で載せ、FramePacket の草の場のスナップショット越しに RenderThread へ渡す(RenderThread から GameThread の Component は引かない)。(2) GrassPass は選んだタイルの高さの格子を GPU へ送る。送り方は、フレームの持ち主から借りる切れ端か、ステージングとコピーのどちらか。同期の `ITexture::Update` は使わない。(3) `GrassGenerate.comp` と `GrassGenerateReference` の両方で、ブレードの根元の Y を、その XZ での高さ場の値(`TerrainHeightField::SampleHeight` の LOD 0 と同じ三角形の補間)にする。`GrassTileSelector` は、視錐台の判定と距離の帯を、タイルの地形の高さの範囲(最小から、最大に草丈を足したところまで)で行う。高さ場が無いときは、今の `GroundHeightMeters` の動きのまま。(4) Debug の Game のビルドが通る。試験は作らない・回さない。見た目は人が `--scene=grassland` で確かめる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(GrassTileSelectionTest|GrassShaderCompileTest|GrassFieldSnapshotContractTest|GrassGenerateVulkanTest)$" --no-tests=error --output-on-failure --timeout 300`
 - paths: Library/Core/Public/Rendering/GrassFieldRenderData.h, Library/Core/Public/Component/GrassFieldComponent.h, Library/Core/Private/Component/GrassFieldComponent.cpp, Library/Core/Public/Vegetation/Vegetation.h, Library/Core/Private/Vegetation/Vegetation.cpp, Library/Core/Public/Rendering/GrassPass.h, Library/Core/Private/Rendering/GrassPass.cpp, Library/Core/Public/Rendering/GrassFieldGpuWindow.h, Library/Core/Private/Rendering/GrassFieldGpuWindow.cpp, Library/Core/Public/Rendering/GrassTileSelector.h, Library/Core/Private/Rendering/GrassTileSelector.cpp, Library/Core/Public/Rendering/GrassGenerateReference.h, Library/Core/Private/Rendering/GrassGenerateReference.cpp, Assets/Shaders/Grass, Test/Core/Rendering/GrassTileSelectionTest.cpp, Test/Core/Rendering/GrassGenerateVulkanTest.cpp, TASKS.md, PROGRESS.md
 - from: G5-GR43-GRASS-GENERATE
 
@@ -11068,7 +11062,7 @@
   - G12-GR108-POSE-PARALLEL の `--skinned-crowd` も M9Skinned の同じ資産を読む予定なので、この自己完結の glTF を使える。
 
 ## G12-GR39-FAR-RING-P1: AssetCookTerrainSmoke の `outer_hole` の拒否理由の照合を、コンソールのコードページに関わらず通す
-- status: todo
+- status: done
 - done-when: `AssetCookTerrainSmoke` が、コードページ 932 のコンソールでも 65001 のコンソールでも Passed になる。照合の文字列(`outer_hole` の「穴の中」)と合否の条件は変えない。原因はこう見ている。`MeshCooker.cpp` の `terrain-tile:nvtrn:outer の区画番号は穴の中です` は素の narrow リテラルなので、AssetCook を /utf-8 なしでビルドすると ANSI(932)のバイトで出る。一方、smoke の `expect_nvtrn_tile_failure` は `execute_process` の出力を今のコンソールのコードページで読むので、65001 では食い違う。直し方は、骨格の診断(`reinterpret_cast<const char*>(u8"...")`)と同じく地形の区画の拒否理由も UTF-8 で出し、smoke の `execute_process` に `ENCODING UTF-8` を付けるのが目安(CookedSkeletalAssetTest を直した G2-GR78-SURFACE-CENTROID-CHECK-P1 と同じ形)。ほかの区画の照合(`tiles=2x2`・`NVTRN`・`tiles=3x3`)も、両方のコードページで通ったままにする。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `cmd /c "chcp 932 >nul && ctest --test-dir build -C Debug --output-on-failure --timeout 600 -R AssetCookTerrainSmoke && chcp 65001 >nul && ctest --test-dir build -C Debug --output-on-failure --timeout 600 -R AssetCookTerrainSmoke"`

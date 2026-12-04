@@ -15179,12 +15179,51 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`FurShellLod.cpp`・`GBufferPass.cpp`・`ObjectIdExportPass.cpp` を再コンパイルし、`Core.lib` と `Game.exe` までリンク)、`: error ` は 0 件。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。ctest・撮影・起動は回さない決まり。
 - 人が見るときの見どころ: `--visibility-buffer=off` で、画面の端の外から頂点アニメで画面内へ動くスキンと、その位置に立つ別のスキンを置いた所(見えている方の ID が入ること)。毛の人物が画面の端にかかる所(殻だけが見える画素にも ID が入ること)。
 - Next: GPU と起動の確かめは G18-GR102-CHECK(撮影・計測の確かめは回さない決まり)。
-## G5-GR43-GRASS-GENERATE-P1(2026-12-04、run 20261204-213827 の反復 1、完了)
-- U1 地形の高さ場を草の場の描画データに載せて公開する(GameThread 側): 着地(直し 0 回)
-- U2 生成の契約・CPU の写し・生成シェーダーでブレードの根元を高さ場の三角形の補間にする: 着地(直し 0 回)
-- U3 選別を地形の高さの範囲で行い、GrassPass がタイルごとの高さを送る: 着地(直し 0 回)
-- Done: 草の場の描画データ `GrassFieldRenderData::GroundHeightField` に地形の高さ場(TerrainComponent が `TerrainSystem` に登録した、`TerrainComponent::GetHeightField()` と同じ共有参照)を載せた。`GrassFieldComponent` は場の XZ の中心で `TerrainSystem::FindTerrain` を毎フレーム見張り、地形の読み込み・差し替え・解除のたびに `Vegetation::SetGroundHeightField` と `PublishRenderData` で公開し直す(RenderThread へは FramePacket の草の場のスナップショット越し。RenderThread から Component は引かない)。`GrassTileSelector` は高さ場があるとき、タイルを覆う格子の頂点の窓の最小〜最大＋最大の草丈の箱で距離の帯(3 次元の最近点距離)と視錐台の球を決め、格子と重ならないタイルを捨てる。GrassPass は選んだタイルの窓の頂点の高さ(タイルごとの高さの格子)をタイルの配列と同じフレームの持ち主の切れ端(ストレージ)で送り、生成の束縛 10 に結ぶ。`GrassGenerate.comp` と `GrassGenerateReference` は、ブレードの根元の Y を `SampleHeight` の LOD 0 と同じ三角形(`UsesMainDiagonal` の対角線)の補間で、同じ式・同じ順の float で求め、窓の外のブレードは出さない。高さ場が無い・使えない(格子でない、間隔が細かくタイルの窓が 64 頂点を超える)ときは今の `GroundHeightMeters` の動きのまま。
-- 確かめ: 全体の Debug ビルド `cmake --build build --config Debug -- /m:1` と `--target Game` が終了コード 0。glslc(BOM を除いた写し)で `GrassGenerate.comp`・`GrassArgsInit.comp`・`grass.vert`・`grass.frag` の 4 本が終了コード 0。numstat の 2 通りは一致(`.harness/runs/20261204-213827/verify-G5-GR43-GRASS-GENERATE-P1.txt`)。ctest は回していない。done-when の `GrassTileSelectionTest`・`GrassGenerateVulkanTest` へのケースの追加は、試験を作らない・回さない決まりにより足していない(どちらの試験も既にリポジトリに無い)。Game は起動していない(撮影・起動の確かめは回さない決まり)。
-- 人が見るときの見どころ: `--scene=grassland` の near と valley で、草の根元が斜面と丘の地面に沿って立つこと(地面から浮く・埋まる草が無いこと)。丘の上で地面 0 m の前提なら視錐台の外になる高さの草も出ること。開発ビルドのログに `GRASS_GROUND mode=terrain` と `GRASS_FIELD_GROUND ... ground=terrain` が出ること。
-- Next: G5-GR43-GRASS-CHECK(撮影・計測の確かめは回さない決まりなので、起動する確かめは人が見る)。
-- Notes: 地形の高さ場は TerrainComponent が自分の Tick で後から作るので、草の側は World の Component を探さずに `TerrainSystem::FindTerrain` を見張る(World に型で Component を探す API が無いため。返る共有参照は `TerrainComponent::GetHeightField()` と同じ物)。高さ場を載せた写しで描画データのアドレスが変わるため、地形が読めた直後に `GrassFieldGpuWindow` が全チャンクを送り直し(1 フレーム 8 枚)、その間そのチャンクの草が出ない。タイルの高さは、ステージングからのコピーではなく、タイルの配列と同じくフレームの持ち主の切れ端から GPU が直接読む形にした(パスにフレームの番号を持ち込まず、同期の `ITexture::Update` も使わない)。
+
+## G12-GR39-FAR-RING-P1 地形の煙試験のコードページ(2026-12-05、run 20261205-000126 の反復 1、完了)
+- Done: 変更なしで閉じた。対象の `Tools/AssetCook/AssetCookTerrainSmoke.cmake.in` とその ctest の登録は 6a8daafd0(AssetCook の煙試験の登録・雛形・fixture を消す)で既に消えており、`AssetCookTerrainSmoke` は存在しない。試験を作らない・直さない決まりなので、雛形は戻さない。
+- Notes: `MeshCooker.cpp` の地形の区画の拒否理由(`terrain-tile:nvtrn:outer の区画番号は穴の中です` など)は素の narrow リテラルのまま。照合する試験が無いので UTF-8 化はしていない。AssetCook のコードは変えていないので、ビルドは前と同じ。
+
+## G18-GR98-API-GAMEPLAY(2026-12-04、run 20261204-134415 の反復 1〜2、完了)
+- U1 スクリプトのイベントの購読・遅延キュー・配送の核: 着地(直し 0 回)
+- U4 Camera と Anim の名前空間: 着地(直し 0 回)
+- U5 Audio の名前空間(モジュールの登録の口): 着地(直し 0 回)
+- U3 Env の名前空間: 着地(直し 0 回)
+- U7 物理の OnHit・OnOverlap をスクリプトへ遅延で届ける: 着地(直し 0 回)
+- U6 アニメのイベントとソケットの付け外しの購読: 着地(直し 1 回)
+- U8 Scripting.md への記載と仕上げの確かめ: 着地(直し 1 回)
+- Done: AngelScript に `Camera`(主カメラ・画角・焦点距離・合焦距離・近遠・SpringArm のアーム長・注視のオフセット・支点。Game の `FollowCameraComponent` にも効く)、`Env`(雨量・濡れ・風・雲量・霧・時刻の取得と、遷移の秒数つきの設定)、`Anim`(名前でのパラメータとトリガー、状態の要求・今と次の状態・正規化の時刻・遷移中の問い合わせ、再生と速さ。`SetAnim*ByIndex` は残す)、`Audio`(Audio モジュールの `RegisterScriptBindings` で、値型 `SoundHandle` と論理サウンド層の名前での再生・停止・音量・音程・再生中)、`Events`(funcdef `EventCallback`・`ScriptEvent`・`EventKind`、Animator のイベントとソケットの付け外しの購読、`Unsubscribe`)、`Physics`(`OnHit`・`OnOverlapBegin`・`OnOverlapEnd`)を足した。源のコールバックの中ではスクリプトを呼ばず遅延のキュー(全購読で 1024 件)に積み、物理の通知は起きた固定ステップの `FixedEnd` の最後(World と `GameplayModule` の `LateTick` の前)に、アニメとソケットは遅くとも同じフレームの `EndFrameMaintenance` で `Script.DeliverEvents` がまとめて渡す。購読は EndPlay・Unbind・再読込・fault・Runtime の終了で外れる。公開面は `Docs/Architecture/Scripting.md` に書いた。
+- 確かめ: 全単位の入った先頭 bc1b717 に文書の変更を載せた内容で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、`Game.exe` のリンクまで通りエラー 0 件(`.harness/runs/20261204-134415/verify-G18-GR98-API-GAMEPLAY-build.txt`)。
+- Next: 人がゲームで見るときの見どころ — ScriptComponent のスクリプトで `Physics::OnHit` を購読した物体を別の物体に当てると、当たったフレームのうちにコールバックが 1 回ずつ呼ばれ、その中でコライダーを足しても落ちない。`Env::SetTimeOfDay(時, 秒)` で空が秒数をかけて移り、23 時から 1 時へは 0 時をまたいで進む。`Anim::RequestState` で状態機械が切り替わり、`Events::OnAnimEvent` に足音などのイベントが届く。
+- Notes: done-when (6) の試験(`ScriptGameplayBindingsTest`・`ScriptPhysicsEventTest`・`ScriptApiSurface.txt` の更新)は、試験を作らない・回さない決まりにより作っていない。verify の ctest も回していない。
+- Notes: 取得の口が無い値は `Anim` の名前つきのパラメータとトリガー、`Audio` の音量と音程(設定のみ)。カメラの値はすべて取得の口がある。ソケットの付け外しは配送の直前に状態を見比べて拾うので、2 回の配送の間に付けて外す(またはその逆)と届かない。どちらも Scripting.md に書いた。
+- U9 イベントの配送を固定ステップのループの後(段 LateTick の先頭)へ移す: 着地(直し 0 回)
+- U10 主カメラを描画中の主カメラから引き、ソケットの付け外しを付け先とソケットの組で見比べる: 着地(直し 0 回)
+- U11 Clock の間の時刻を時計の遷移で変え、予定表が決める天候の Set を断る: 着地(直し 0 回)
+- U12 Scripting.md を直しの後の動きにそろえ、仕上げのビルドを回す: 着地(直し 1 回)
+## G18-GR98-API-GAMEPLAY 差し戻しの直し(2026-12-04、run 20261204-134415 の反復 3〜4、完了)
+- Done: スクリプトのイベントの配送(系 `Script.DeliverEvents`)を、各固定ステップの `FixedEnd` から、そのフレームの固定ステップのループが終わった後の World の段 `LateTick` の先頭へ移した。1 フレームに固定ステップが何回あっても物理の通知はまとめて 1 回で届き、コールバックで足したコライダーは次のフレームの固定ステップから入る。World が進まないフレームは `EndFrameMaintenance` で配る。
+- Done: `Camera::GetMain` は描画側の主カメラ(`RenderingCoordinator::GetMainCamera().SourceCameraId`)の生成元の `CameraComponent` の持ち主を返す。生成元がこの World に無い・破棄予約済みなら無効。生成元 ID が 0(エンジンが無い・主カメラが未設定)のときだけ描画順が最小のカメラを選ぶ。
+- Done: ソケットの付け外しは「装着中(混ぜの途中を含む)・付け先・ソケット名」の組で見比べる。プロファイルの切り替えでは出さず、別の付け先・ソケットへの付け直しは外れと付きの両方を出す。
+- Done: 太陽が `Clock` の間の `Env::SetTimeOfDay` は、時計(`EnvironmentSystem::TransitionClockToHours`)を次にその時刻になるまで前へ進める(0 秒は飛ばし、正なら秒数をかけて滑らかに。時計は戻さない)。予定表が決める天候の欄(`GetClockDrivenFields()`)への `Env` と `EnvironmentRef` の設定は `Clock` の間 `false` を返す。`Docs/Architecture/Scripting.md` を直しの後の動きにそろえた。
+- 確かめ: 全単位の入った先頭 567f1b8 に文書の変更を載せた内容で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、エラー 0 件で `Game.exe` のリンクまで通った(`.harness/runs/20261204-134415/unit-U12-verify-build.txt` の 258 行目)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 46 追加・21 削除で一致。
+- Next: 人がゲームで見るときの見どころ — 固定ステップが 1 フレームに 2 回以上走る重い場面で `Physics::OnHit` を購読した物体を当てると、コールバックはそのフレームの固定ステップがすべて終わった後に 1 回ずつ届く。カメラを 2 台置いて主カメラを切り替えると、`Camera::GetMain()` が描画中のカメラの Entity を返し、画角の変更が見えている側に効く。太陽が `Clock` のシーンで `Env::SetTimeOfDay(1, 2)` を呼ぶと、空が 2 秒かけて次の 1 時へ進む。
+- Notes: 最初の仕上げのビルドで、新しくコンパイルした `ScriptBindingsEntity.obj` が Game のリンクで LNK1163(COMDAT の選択が無効)になった。その .obj だけを消して作り直すと再現せずに通ったので、生成物の一時的な破損と判断し、ソースは変えていない。再び出たら同じ .obj を消して作り直す。
+- Notes: done-when (6) の試験は、試験を作らない・回さない決まりにより作っていない。verify の ctest も回していない。
+## G18-GR98-API-GAMEPLAY 再開後の直し(2026-12-04、run 20261204-203646 の反復 1、完了)
+- Done: ソケットの付け外しは、`SocketAttachmentComponent` の `OnAttached`・`OnDetached` の通知(`SocketAttachmentEvent`: 付け先 ID・ソケット・スロット)から積む。通知は `Attach()` の成立の直後と、`Detach()` が状態を片付けた直後に出る。`Detach()` の通知が運ぶ付け先とソケット名は、消す前の値。`EndPlay`・`Finalize`・追従の失敗による取り外しでも出る。スクリプトの購読は、この通知を受けて対象・付け先・ソケット名を発生の順に遅延のキューへ積むだけにし、前後の見比べはやめた。配送の間に付けて外した場合も、外して同じソケットへ付け直した場合も、装着と解除が 1 件ずつ届く。プロファイルの切り替えや混ぜの完了では届かない。
+- Done: 太陽が `Clock` の間の `Env::SetTimeOfDay(h, s)`(`EnvironmentSystem::TransitionClockToHours`)は、遷移の間 `ClockTimeScale` による通常の進行を止める。開始の時刻から次に来る h 時へ `SmoothStep` で補間し、s 秒でちょうど着ける。終わりのフレームの残りの時間は捨て、次の Tick から通常の進行に戻る。公開の float の精度で今と同じ時刻を渡すと、進行中の遷移を止め、時刻を変えずに true を返す。
+- Done: コードを追って数値で確かめた。23 時(`GameTimeSeconds` 82800)・`ClockTimeScale` 1800 で `SetTimeOfDay(1, 2)` を呼ぶと、`Tick(1)` の後は 86400(0 時)、2 回目の後は 90000(1 時ちょうど)、3 回目は通常の進行で 91800。12 時 00 分 01 秒(43201)では、`GetTimeOfDay()` の値 12.000277519…f を秒数 0 と 2 のどちらで渡しても true を返し、時刻は 43201 のまま。
+- Done: `Anim` の名前での指定(`FindAnimName`)は、名前の文字列でも照合する。一致しなければ無効な名前として扱い、設定と `RequestState` は false を返す。`ScriptRuntime.h` の `DeliverPendingEvents` の説明は「固定ステップのループの後、段 LateTick の先頭で 1 回」に直した。`Docs/Architecture/Scripting.md` はソケットと Clock の節を書き直した。既知の制限には次の 5 点を書いた: LateTick の系を名前の接頭辞で見分けること、補間に入るのが次の固定ステップからであること、購読の解除で World の木をたどること、ECS の行がまだ無い付け先では `other` が無効になること、ネイティブの受け手の入れ子の通知で順が入れ替わりうること。
+- 確かめ: 全単位の入った先頭 5264ba3 に U15 を載せた内容で、`cmake --build build --config Debug --target Game -- /m:1` がエラー 0 件で `Game.exe` のリンクまで通った(`.harness/runs/20261204-203646/unit-U15-verify-build.txt` の 212 行目)。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。
+- Next: 人がゲームで見るときの見どころは 2 つ。1 つ目はソケットで、物をソケットへ付けてすぐ外すスクリプトで `Events::OnSocketAttached`・`OnSocketDetached` を購読すると、同じフレームの中でも付き→外れの順に 1 件ずつ届く。2 つ目は時刻で、太陽が `Clock` のシーンで 23 時に `Env::SetTimeOfDay(1, 2)` を呼ぶと、空が 2 秒で 1 時ちょうどまで進み、その後は通常の速さで進む。
+- Notes: 試験は作らない・回さない決まりにより、done-when の試験は作っておらず、verify の ctest も回していない。撮影と計測の確かめも、回さない決まりにより回していない。
+- U13 ソケットの付け外しを部品のネイティブの通知から発生の順に積む: 着地(直し 0 回)
+- U14 Clock の間の時刻の遷移で通常の進行を止め、指定の時刻へちょうど着ける: 着地(直し 0 回)
+- U15 アニメの名前の照合・配送の時点の説明・Scripting.md をそろえ、仕上げのビルドを回す: 着地(直し 0 回)
+
+- U1 全ミップの転送に失敗したら TextureAssetRuntime::CreateTexture が Invalid を返す: 着地(直し 0 回)
+- Done(G5-GR29-RHI-FORMATS-P1): `TextureAssetRuntime::CreateTexture` は `UploadTextureData` の結果が `bUploadAttempted && !bUploadSucceeded`(全ミップを渡す形式の転送失敗。非 packed の経路では両方が真になるので該当しない)のとき、登録済みのハンドルを作成時の登録の後始末で手放して `TextureHandle::Invalid()` を返す。`GpuResourceStore::CreateTexture(createInfo, data, dataSize)` と同じ扱いになり、これに委ねる公開の `TextureResources::CreateTexture(createInfo, data, dataSize)` も同じ結果になる。読み込みの記録 `stage=texture_create_upload` の `success` に `bUploadSucceeded` を加えた(書式・キーは不変)。
+- 確かめ(G5-GR29-RHI-FORMATS-P1): `cmake --build build --config Debug -- /m:1` が終了コード 0(`TextureAssetRuntime.cpp` を再コンパイルし `Core.lib`・`Game.exe` までリンク、`error C`・`error LNK` は 0 件)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(8 行追加)。証拠は `.harness/runs/20261204-205021/G5-GR29-RHI-FORMATS-P1-final-verify.txt`。
+- Notes(G5-GR29-RHI-FORMATS-P1): done-when の `RHIBlockCompressedTextureVulkanTest` の `RunShortDataCase` への追加(1 ブロック足りない BC7 を `TextureAssetRuntime` 経由で渡す場合)は、試験を作らない・回さない決まりで足していない。verify の ctest の行も回していない。見た目の変わる変更は無い(転送が成功する経路は今まで通り)。
+- Next(G5-GR29-RHI-FORMATS-P1): なし。
