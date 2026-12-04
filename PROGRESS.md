@@ -15180,3 +15180,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: `--visibility-buffer=off` で、画面の端の外から頂点アニメで画面内へ動くスキンと、その位置に立つ別のスキンを置いた所(見えている方の ID が入ること)。毛の人物が画面の端にかかる所(殻だけが見える画素にも ID が入ること)。
 - Next: GPU と起動の確かめは G18-GR102-CHECK(撮影・計測の確かめは回さない決まり)。
 - U1 全ミップの転送に失敗したら TextureAssetRuntime::CreateTexture が Invalid を返す: 着地(直し 0 回)
+- Done(G5-GR29-RHI-FORMATS-P1): `TextureAssetRuntime::CreateTexture` は `UploadTextureData` の結果が `bUploadAttempted && !bUploadSucceeded`(全ミップを渡す形式の転送失敗。非 packed の経路では両方が真になるので該当しない)のとき、登録済みのハンドルを作成時の登録の後始末で手放して `TextureHandle::Invalid()` を返す。`GpuResourceStore::CreateTexture(createInfo, data, dataSize)` と同じ扱いになり、これに委ねる公開の `TextureResources::CreateTexture(createInfo, data, dataSize)` も同じ結果になる。読み込みの記録 `stage=texture_create_upload` の `success` に `bUploadSucceeded` を加えた(書式・キーは不変)。
+- 確かめ(G5-GR29-RHI-FORMATS-P1): `cmake --build build --config Debug -- /m:1` が終了コード 0(`TextureAssetRuntime.cpp` を再コンパイルし `Core.lib`・`Game.exe` までリンク、`error C`・`error LNK` は 0 件)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(8 行追加)。証拠は `.harness/runs/20261204-205021/G5-GR29-RHI-FORMATS-P1-final-verify.txt`。
+- Notes(G5-GR29-RHI-FORMATS-P1): done-when の `RHIBlockCompressedTextureVulkanTest` の `RunShortDataCase` への追加(1 ブロック足りない BC7 を `TextureAssetRuntime` 経由で渡す場合)は、試験を作らない・回さない決まりで足していない。verify の ctest の行も回していない。見た目の変わる変更は無い(転送が成功する経路は今まで通り)。
+- Next(G5-GR29-RHI-FORMATS-P1): なし。
