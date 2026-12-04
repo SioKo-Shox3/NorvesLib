@@ -427,8 +427,9 @@ namespace NorvesLib::Core::Scripting
 
         Identity FindAnimName(const std::string& name)
         {
-            // アニメーショングラフの名前は読み込み時にプールに登録される。
-            return IdentityPool::Get().GetIdentity(IdentityHash(name.data(), name.size()));
+            // ハッシュが衝突しても、読み込み時に登録された名前が一致する場合だけ使う。
+            const auto id = IdentityPool::Get().GetIdentity(IdentityHash(name.data(), name.size()));
+            return id.GetView() == Container::StringView(name.data(), name.size()) ? id : Identity{};
         }
 
         bool AnimSetFloat(const ScriptEntityRef& reference, const std::string& name, float value)
