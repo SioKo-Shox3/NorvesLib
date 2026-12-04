@@ -14927,3 +14927,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next(G5-GR28-DRAW-INDIRECT-P1): 人が見るときの見どころ — 普通のデスクトップの GPU は maxDrawIndirectCount が 2^32-1 なので、MegaGeometry の描画は今までどおり件数つきで描かれ、見た目は変わらない(荒野・ランチャーの MegaGeometry を使うシーン)
 - Notes(G5-GR28-DRAW-INDIRECT-P1): 上の Notes の「件数のバッファの値が区間の容量・上限を超えうる」は、件数つきを使うフレームを絞ることで上限を超えないようにした。上限の小さい装置で区間のクラスタが多いフレームは、件数つきの代わりに区間の容量まで描く分岐へ回る(描く数の扱いは G19-GR124 で決める)。`VulkanDevice::GetMaxDrawIndirectCount()` はどこからも呼ばれなくなった(このタスクの paths の外なので残した)
 - U4 件数つきの能力がある装置では、件数つきを使わないフレームも区間の容量を装置の上限以下に抑える: 着地(直し 0 回)
+- Done(G5-GR28-DRAW-INDIRECT-P1 の 2 回目の差し戻しの直し): `MegaGeometryPass.cpp` の区間の容量の上限 `drawCallLimit` は、件数つきか多重の能力(`caps.bDrawIndirectCount || caps.bMultiDrawIndirect`)がある装置では、そのフレームで件数つきを使うかに関わらず `min(MaxDrawCount, MaxDrawIndirectCount)` にした。件数つきだけの装置で件数つきを使えないフレームも区間の容量は上限以下。その装置で描く数の扱いは G19-GR124。`bUseIndirectCount` はコマンドの 0 埋め・`plan.bUseIndirectCount`・描画の分岐だけが見る。
+- 確かめ(G5-GR28-DRAW-INDIRECT-P1 の 2 回目の差し戻しの直し): 先頭 a71d3cd に直しを載せた内容で `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0・エラー 0 件で、`MegaGeometryPass.cpp` をコンパイルし直し `Game.exe` のリンクまで通った。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(3 3)。
+- Next(G5-GR28-DRAW-INDIRECT-P1): 人が見るときの見どころは変わらない — 普通のデスクトップの GPU では maxDrawIndirectCount が十分大きく多重の能力もあるので、MegaGeometry の描画(荒野・ランチャーの各シーン)の見た目は今までと同じ。
+- Notes(G5-GR28-DRAW-INDIRECT-P1): done-when の `IndirectDrawVulkanTest` への試験の追加と verify の ctest は、試験を作らない・回さない決まりにより行っていない(判断役が done-when・verify から外した)。`VulkanDevice.h` の `GetMaxDrawIndirectCount()` は呼ぶ箇所が無くなったが paths の外なので残した。
+- Notes: 要起票: VirtualShadowMapRaster.cpp:975 の DrawIndexedIndirectCount(…, dispatch.MegaCapacity, …) の maxDrawCount と GPU が書く件数を MaxDrawIndirectCount 以下に抑える
