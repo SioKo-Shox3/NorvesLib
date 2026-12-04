@@ -15263,3 +15263,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next(G5-GR28-DRAW-INDIRECT-P1): 人が見るときの見どころは変わらない — 普通のデスクトップの GPU では maxDrawIndirectCount が十分大きく多重の能力もあるので、MegaGeometry の描画(荒野・ランチャーの各シーン)の見た目は今までと同じ。
 - Notes(G5-GR28-DRAW-INDIRECT-P1): done-when の `IndirectDrawVulkanTest` への試験の追加と verify の ctest は、試験を作らない・回さない決まりにより行っていない(判断役が done-when・verify から外した)。`VulkanDevice.h` の `GetMaxDrawIndirectCount()` は呼ぶ箇所が無くなったが paths の外なので残した。
 - Notes: 要起票: VirtualShadowMapRaster.cpp:975 の DrawIndexedIndirectCount(…, dispatch.MegaCapacity, …) の maxDrawCount と GPU が書く件数を MaxDrawIndirectCount 以下に抑える
+- U1 絞ったクックで既存マニフェストに無い対象外の項目を焼いて足す: 着地(直し 2 回)
