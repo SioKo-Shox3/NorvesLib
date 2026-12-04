@@ -14926,3 +14926,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U10 主カメラを描画中の主カメラから引き、ソケットの付け外しを付け先とソケットの組で見比べる: 着地(直し 0 回)
 - U11 Clock の間の時刻を時計の遷移で変え、予定表が決める天候の Set を断る: 着地(直し 0 回)
 - U12 Scripting.md を直しの後の動きにそろえ、仕上げのビルドを回す: 着地(直し 1 回)
+## G18-GR98-API-GAMEPLAY 差し戻しの直し(2026-12-04、run 20261204-134415 の反復 3〜4、完了)
+- Done: スクリプトのイベントの配送(系 `Script.DeliverEvents`)を、各固定ステップの `FixedEnd` から、そのフレームの固定ステップのループが終わった後の World の段 `LateTick` の先頭へ移した。1 フレームに固定ステップが何回あっても物理の通知はまとめて 1 回で届き、コールバックで足したコライダーは次のフレームの固定ステップから入る。World が進まないフレームは `EndFrameMaintenance` で配る。
+- Done: `Camera::GetMain` は描画側の主カメラ(`RenderingCoordinator::GetMainCamera().SourceCameraId`)の生成元の `CameraComponent` の持ち主を返す。生成元がこの World に無い・破棄予約済みなら無効。生成元 ID が 0(エンジンが無い・主カメラが未設定)のときだけ描画順が最小のカメラを選ぶ。
+- Done: ソケットの付け外しは「装着中(混ぜの途中を含む)・付け先・ソケット名」の組で見比べる。プロファイルの切り替えでは出さず、別の付け先・ソケットへの付け直しは外れと付きの両方を出す。
+- Done: 太陽が `Clock` の間の `Env::SetTimeOfDay` は、時計(`EnvironmentSystem::TransitionClockToHours`)を次にその時刻になるまで前へ進める(0 秒は飛ばし、正なら秒数をかけて滑らかに。時計は戻さない)。予定表が決める天候の欄(`GetClockDrivenFields()`)への `Env` と `EnvironmentRef` の設定は `Clock` の間 `false` を返す。`Docs/Architecture/Scripting.md` を直しの後の動きにそろえた。
+- 確かめ: 全単位の入った先頭 567f1b8 に文書の変更を載せた内容で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、エラー 0 件で `Game.exe` のリンクまで通った(`.harness/runs/20261204-134415/unit-U12-verify-build.txt` の 258 行目)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 46 追加・21 削除で一致。
+- Next: 人がゲームで見るときの見どころ — 固定ステップが 1 フレームに 2 回以上走る重い場面で `Physics::OnHit` を購読した物体を当てると、コールバックはそのフレームの固定ステップがすべて終わった後に 1 回ずつ届く。カメラを 2 台置いて主カメラを切り替えると、`Camera::GetMain()` が描画中のカメラの Entity を返し、画角の変更が見えている側に効く。太陽が `Clock` のシーンで `Env::SetTimeOfDay(1, 2)` を呼ぶと、空が 2 秒かけて次の 1 時へ進む。
+- Notes: 最初の仕上げのビルドで、新しくコンパイルした `ScriptBindingsEntity.obj` が Game のリンクで LNK1163(COMDAT の選択が無効)になった。その .obj だけを消して作り直すと再現せずに通ったので、生成物の一時的な破損と判断し、ソースは変えていない。再び出たら同じ .obj を消して作り直す。
+- Notes: done-when (6) の試験は、試験を作らない・回さない決まりにより作っていない。verify の ctest も回していない。
