@@ -7,6 +7,7 @@
 #include "Component/SkinnedMeshComponent.h"
 #include "Component/SocketAttachmentComponent.h"
 #include "Component/SpringArmComponent.h"
+#include "Engine/Engine.h"
 #include "Object/Entity.h"
 #include "Object/World.h"
 #include "Scripting/ScriptBindingRegistry.h"
@@ -227,7 +228,35 @@ namespace NorvesLib::Core::Scripting
             }
         }
 
-        // 破棄予約の部分木を除き、有効かつアクティブなカメラのうち描画順が最小の Entity を返す。
+        Entity* FindCameraEntityByComponentId(Entity& entity, uint64_t componentId)
+        {
+            if (entity.IsPendingDestroy())
+            {
+                return nullptr;
+            }
+
+            for (auto* inner : entity.GetInners())
+            {
+                const auto* camera = CastTo<Component::CameraComponent>(inner);
+                if (camera && !camera->IsPendingDestroy() && camera->GetComponentId() == componentId)
+                {
+                    return &entity;
+                }
+            }
+
+            for (Entity* child : entity.GetChildEntities())
+            {
+                if (Entity* found = FindCameraEntityByComponentId(*child, componentId))
+                {
+                    return found;
+                }
+            }
+            return nullptr;
+        }
+
+        // 破棄予約の部分木を飛ばして深さ優先でたどり、描画中の主カメラと部品 ID が一致する Entity を返す。
+        // 描画側に部品 ID があり、この World に ID が一致する破棄予約されていないカメラが見つからなければ無効な参照を返す。
+        // エンジンが無いか部品 ID が 0 のときは、有効かつアクティブで描画順が最小のカメラを選ぶ。
         // 描画順が同じなら、ルートから親を先にたどる深さ優先順で最初の Entity を選ぶ。
         ScriptEntityRef CameraGetMain()
         {
@@ -236,6 +265,21 @@ namespace NorvesLib::Core::Scripting
             if (!world)
             {
                 return {};
+            }
+
+            auto* engine = Engine::GEngine;
+            const uint64_t sourceCameraId = engine == nullptr ? 0 :
+                engine->GetRenderWorld().GetRenderingCoordinator().GetMainCamera().SourceCameraId;
+            if (sourceCameraId != 0)
+            {
+                for (Entity* root : world->GetRootEntities())
+                {
+                    if (Entity* found = FindCameraEntityByComponentId(*root, sourceCameraId))
+                    {
+                        return context->MakeEntityRef(found);
+                    }
+                }
+                return context->MakeEntityRef(nullptr);
             }
 
             Entity* main = nullptr;
@@ -627,16 +671,34 @@ namespace NorvesLib::Core::Scripting
             const Delegate<void, const Animation::AnimEventInfo&> m_Listener;
         };
 
+        // 購読時と配送前に、装着中かどうか、付け先の ID、ソケット名を記録する。
+        // ブレンド中も装着中とし、装着を初めて観測したときは今回の組、外れたときは前回の組で通知する。
+        // 装着したまま付け先かソケット名が変わったときは、前回の組で外れ、今回の組で付きを通知する。
+        // 装着中にブレンド状態だけが変わっても通知しない。
+        // 部品に付け外しの通知口がないため、配送の間に同じ組へ付け直した場合や、
+        // 付けてから外した場合は、前後の見比べでは検出できない。
         class SocketEventSource final : public TGameplayEventSource<Component::SocketAttachmentComponent>
         {
+            struct AttachmentSnapshot
+            {
+                explicit AttachmentSnapshot(const ComponentType& attachment)
+                    : bAttached(attachment.GetAttachState() != Component::AttachState::Detached)
+                    , TargetId(attachment.GetTargetId())
+                    , SocketName(attachment.GetSocketName())
+                {
+                }
+
+                bool bAttached;
+                uint64_t TargetId;
+                Identity SocketName;
+            };
+
         public:
             SocketEventSource(IScriptEventSink& sink, const ScriptEntityRef& target, Entity& entity,
                               ComponentType& attachment, EScriptEventKind kind)
                 : TGameplayEventSource(sink, target, entity, attachment)
                 , m_Kind(kind)
-                , m_PreviousState(attachment.GetAttachState())
-                , m_LastTargetId(attachment.GetTargetId())
-                , m_LastSocketName(attachment.GetSocketName())
+                , m_Previous(attachment)
             {
             }
 
@@ -654,35 +716,29 @@ namespace NorvesLib::Core::Scripting
                     return;
                 }
 
-                using Component::AttachState;
-                const AttachState state = attachment->GetAttachState();
-                const bool bAttached = state == AttachState::Attached && m_PreviousState != AttachState::Attached;
-                const bool bDetached = state == AttachState::Detached && m_PreviousState != AttachState::Detached;
-                m_PreviousState = state;
+                const AttachmentSnapshot current(*attachment);
+                const bool bSocketChanged =
+                    current.TargetId != m_Previous.TargetId || current.SocketName != m_Previous.SocketName;
+                const bool bDidAttach = current.bAttached && (!m_Previous.bAttached || bSocketChanged);
+                const bool bDidDetach = m_Previous.bAttached && (!current.bAttached || bSocketChanged);
 
-                // Detach は付け先と名前を消すため、最後に観測した接続の値を使う。
-                if (state != AttachState::Detached)
+                const bool bNotifyAttached = m_Kind == EScriptEventKind::SocketAttached;
+                if (bNotifyAttached ? bDidAttach : bDidDetach)
                 {
-                    m_LastTargetId = attachment->GetTargetId();
-                    m_LastSocketName = attachment->GetSocketName();
-                }
-
-                if (m_Kind == EScriptEventKind::SocketAttached ? bAttached : bDetached)
-                {
+                    const auto& connection = bNotifyAttached ? current : m_Previous;
                     ScriptEventPayload payload;
                     payload.Kind = m_Kind;
                     payload.Self = entity;
-                    payload.Other = m_World.FindEntityByObjectId(m_LastTargetId);
-                    payload.Name = m_LastSocketName;
+                    payload.Other = m_World.FindEntityByObjectId(connection.TargetId);
+                    payload.Name = connection.SocketName;
                     m_Sink.EnqueueEvent(m_SubscriptionId, payload);
                 }
+                m_Previous = current;
             }
 
         private:
             EScriptEventKind m_Kind;
-            Component::AttachState m_PreviousState;
-            uint64_t m_LastTargetId;
-            Identity m_LastSocketName;
+            AttachmentSnapshot m_Previous;
         };
 
         void ReleaseEventCallback(asIScriptFunction* callback)
