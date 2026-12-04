@@ -15023,3 +15023,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ(G5-GR29-RHI-FORMATS-P1): `cmake --build build --config Debug -- /m:1` が終了コード 0(`TextureAssetRuntime.cpp` を再コンパイルし `Core.lib`・`Game.exe` までリンク、`error C`・`error LNK` は 0 件)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(8 行追加)。証拠は `.harness/runs/20261204-205021/G5-GR29-RHI-FORMATS-P1-final-verify.txt`。
 - Notes(G5-GR29-RHI-FORMATS-P1): done-when の `RHIBlockCompressedTextureVulkanTest` の `RunShortDataCase` への追加(1 ブロック足りない BC7 を `TextureAssetRuntime` 経由で渡す場合)は、試験を作らない・回さない決まりで足していない。verify の ctest の行も回していない。見た目の変わる変更は無い(転送が成功する経路は今まで通り)。
 - Next(G5-GR29-RHI-FORMATS-P1): なし。
+
+- U1 自己完結の代役 glTF を作り、場面 base の読み先を替える: 着地(直し 0 回)
+
