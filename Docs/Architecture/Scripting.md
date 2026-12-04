@@ -69,6 +69,8 @@ World の段 `FixedTick` に GameThreadOnly の系 `Script.FixedTick` を登録�
 4. フレームの段 `FixedModulePost`(モジュールの FixedTick)
 5. World の段 `FixedEnd`
 
+固定ステップのループが終わると、World の段 `LateTick` の先頭で、そのフレームの物理通知をまとめて配送する。
+
 段の中の GameThreadOnly の系は登録の順に走る。`ScriptRuntime::Initialize` はモジュールの `InstallAll`
 (物理の `PhysicsModule::RegisterWorldSystems`)より前に呼ばれるので、`Script.FixedTick` は物理の系より先に走り、
 スクリプトが FixedTick で決めた速度は同じ歩の積分に入る。モジュールの導入を ScriptRuntime の初期化より前へ動かすと
@@ -337,16 +339,22 @@ Prefab の上書きとして適用するため、`BeginPlay` から参照でき�
 
 #### `Camera`
 
-`GetMain` は World のルートから親を先に深さ優先でたどり、破棄予約された部分木を飛ばす。有効かつアクティブで
-破棄予約されていない `CameraComponent` のうち、描画順が最小のものを持つ Entity を返す。描画順が同じなら
-探索で最初に見つかったものを選ぶ。画角は度、焦点距離はミリメートルで渡す。クリップ面は `0 < nearPlane < farPlane` が必要。
+`GetMain` は、`RenderWorld::SetMainCamera` に渡した主カメラのプロキシの生成元を、この World の
+`CameraComponent` から探し、その持ち主の Entity を返す。生成元 ID があり、デバッグカメラや手で作った
+プロキシのように対応する `CameraComponent` がない場合や、生成元が破棄済みまたは破棄予約済みの場合は、
+無効な `EntityRef` を返す。
+
+エンジンがないか、主カメラが未設定などで生成元 ID が 0 のときだけ、有効かつアクティブで破棄予約されていない
+`CameraComponent` のうち、描画順が最小のものを選ぶ。描画順が同じなら、World のルートから親を先に深さ優先で
+たどって最初に見つかったものを選ぶ。どちらの探索でも破棄予約された部分木は飛ばす。
+画角は度、焦点距離はミリメートルで渡す。クリップ面は `0 < nearPlane < farPlane` が必要。
 
 アーム長・オフセット・支点の関数は `SpringArmComponent` を持つ Entity に使う。Game の `FollowCameraComponent` は
 その派生なので同じ関数で扱える。`SetPivot` は支点を解決できない `EntityRef` を渡すと、支点を解除して `true` を返す。
 
 | 宣言 | 失敗時の戻り値 |
 | --- | --- |
-| `EntityRef GetMain()` | 主カメラがなければ無効な `EntityRef` |
+| `EntityRef GetMain()` | 対応する Entity が見つからなければ無効な `EntityRef` |
 | `float GetFieldOfView(const EntityRef &in)` | `0.0f` |
 | `bool SetFieldOfView(const EntityRef &in, float degrees)` | `false` |
 | `float GetFocalLength(const EntityRef &in)` | `0.0f` |
@@ -365,18 +373,29 @@ Prefab の上書きとして適用するため、`BeginPlay` から参照でき�
 
 #### `Env`
 
-設定関数は環境が無効か引数に有限でない数があれば `false` を返す。`seconds` が正なら `SmoothStep` で遷移し、
-0 以下なら即時に設定する。`SetTimeOfDay` の遷移は 24 時間周期の短い向きに進むため、23 時から 1 時へは
-0 時をまたいで進む。太陽が `Clock` モードのときは、環境の更新で時計の時刻が反映される。
+設定関数は環境が無効か引数に有限でない数があれば `false` を返す。天候の設定と `Manual` モードでの
+`SetTimeOfDay` は、`seconds` が正なら `SmoothStep` で遷移し、0 以下なら即時に設定する。
+`Manual` での時刻の遷移は 24 時間周期の短い向きに進むため、23 時から 1 時へは 0 時をまたいで進む。
+
+太陽が `Clock` モードのとき、`SetTimeOfDay` は現在から次に指定の時刻になるまでの分だけ時計を前へ進める。
+`seconds` が 0 なら `SkipTo` で飛ばし、`DiscontinuityId` を進める。正なら指定の秒数をかけて `SmoothStep` で
+前進分を加える。時計は戻さない。現在と同じ時刻を指定すると何もせず `true` を返す。
+遷移中も `ClockTimeScale` に従って時計が通常どおり進むため、終了時の時刻はその進みの分だけ指定の時刻より先になる。
+遷移を受け付けた時点で `OnChanged(TargetSet)` を 1 回出す。途中と終了時には通知を出さず、`DiscontinuityId` も進めない。
+`SkipTo`・`SkipTime`・`LoadState`・`SetImmediate`・`Disable` は進行中の時計の遷移を止める。
+
+`Clock` の間、予定表が決める天候の欄を設定しようとすると `false` を返す。対象の欄は
+`EnvironmentSystem::GetClockDrivenFields()` で確認でき、この制限は `EnvironmentRef` の設定関数にも当てはまる。
+
 取得関数は環境の現在の状態を読み、借用先がないときは `0.0f` を返す。環境が有効かは `IsEnabled` で確かめる。
 
 | 宣言 | 失敗時の戻り値 |
 | --- | --- |
-| `bool SetRain(float intensity, float seconds)` | `false` |
-| `bool SetWind(float directionYawDegrees, float speed, float gust, float seconds)` | `false` |
-| `bool SetCloudCover(float cover, float seconds)` | `false` |
-| `bool SetFogDensity(float density, float seconds)` | `false` |
-| `bool SetTimeOfDay(float hours, float seconds)` | `false` |
+| `bool SetRain(float intensity, float seconds)` | `false`。`Clock` の予定表が雨量を決める場合も含む。 |
+| `bool SetWind(float directionYawDegrees, float speed, float gust, float seconds)` | `false`。`Clock` の予定表が風向・風速・突風のいずれかを決める場合も含む。 |
+| `bool SetCloudCover(float cover, float seconds)` | `false`。`Clock` の予定表が雲量を決める場合も含む。 |
+| `bool SetFogDensity(float density, float seconds)` | `false`。`Clock` の予定表が霧の密度を決める場合も含む。 |
+| `bool SetTimeOfDay(float hours, float seconds)` | `false`。`Clock` で `seconds` が負の場合も含む。 |
 | `float GetRain()` | `0.0f` |
 | `float GetWetness()` | `0.0f` |
 | `float GetCloudCover()` | `0.0f` |
@@ -469,20 +488,25 @@ Physics モジュールの購読は、対象 Entity の登録済みの `Collider
 | `kind` | 種類ごとの欄 |
 | --- | --- |
 | `AnimationEvent` | `name` はイベント名、`value` はイベントに設定された数値。`intValue` は `0` が `Point`、`1` が `Begin`、`2` が `End`。 |
-| `SocketAttached` | `other` は付け先 Entity、`name` はソケット名。 |
-| `SocketDetached` | `other` と `name` は最後に観測した付け先とソケット名。付け先を解決できない場合は `other` が無効になる。 |
+| `SocketAttached` | 成立した `Attach` を観測したときに届く。混ぜの途中も装着中として扱う。`other` と `name` は今の付け先 Entity とソケット名。 |
+| `SocketDetached` | 取り外しや別の付け先・ソケットへの付け直しを観測したときに届く。`other` と `name` は前回の付け先 Entity とソケット名。付け先を解決できない場合は `other` が無効になる。 |
 | `Hit`・`OverlapBegin`・`OverlapEnd` | `other` は相手のコライダーの Entity、`point` は接触点、`normal` は接触法線（受け手に合わせて符号を反転）、`value` は法線方向の力積。重なりの開始・終了では `value` は `0.0f`、終了時の接触点と法線は最後の重なりの値。 |
 
 #### 配送の時点とキュー
 
-物理のネイティブ通知はその場でスクリプトを呼ばず、遅延キューに積む。起きた固定ステップの World の段
-`FixedEnd` の最後に、系 `Script.DeliverEvents` が GameThread でまとめて配送する。そのフレームの World の
-`LateTick` や、攻撃判定を行う `GameplayModule::LateTick` より前に届く。物理のネイティブ配送はすでに終わっているので、
-スクリプトのコールバックからコライダーや Entity を追加できる。
+物理のネイティブ通知は遅延キューに積む。1 フレームに固定ステップが何回あっても、そのループが終わってから、
+World の段 `LateTick` の先頭で系 `Script.DeliverEvents` が GameThread でまとめて 1 回配送する。
+World の変換更新、`PostPhysics` 以降の群の Tick、`GameplayModule::LateTick` より前に届く。
+コールバックからコライダーや Entity を追加でき、追加したコライダーは次のフレームの固定ステップから入る。
 
-アニメのイベントとソケットの付け外しは、遅くとも同じフレームの `EndFrameMaintenance` で配送する。
-ソケットは配送の直前に前回観測した状態と見比べる。2 回の観測の間に付けて外した場合や、外して付け直した場合は、
-元の状態に戻るため通知されない。
+フレーム末尾の `EndFrameMaintenance` でも購読の源を確認し、`LateTick` より後に生じたアニメのイベントや
+ソケットの付け外しなどを拾って配送する。ポーズなどで World が進まないフレームはここで配送する。
+
+ソケットは配送の直前に、装着中かどうか（混ぜの途中を含む）、付け先、ソケット名の組を前回の観測と見比べる。
+付きは `Attach` の成立を観測した時点で届く。混ぜの完了や、組を変えないプロファイルの切り替えでは通知しない。
+別の付け先やソケットへの付け直しでは、前の組の外れと今の組の付きが両方出る。同じ見比べで両方出るときは
+購読のスロット順に届く。空きスロットの再利用がなければ登録順になる。
+配送の間に同じ付け先・同じソケットに付け直した場合や、付けて外した場合は、組が元に戻るため届かない。
 
 保留中のキューは全購読で 1024 件まで。満杯になると、先に積んだ項目を残し、新しい項目を捨てる。
 破棄件数を数え、最初のあふれで警告をログに出す。配送を始めるときにその回の項目を取り出し、
@@ -512,3 +536,4 @@ Physics モジュールの購読は、対象 Entity の登録済みの `Collider
   照合後の構造が文書の記録と組にできない場合（クラスの安定 ID か数が合わない場合）は、張り替えをすべて省略して警告を出す。
 - シーンの JSON にルートが 2 つ以上ある場合、スキーマ照合を通った最初のルートだけを生成する。
 - `World::Find` は木を線形に探索する。
+- 配送の間にソケットを付けて外した場合や、同じ付け先・同じソケットへ付け直した場合は通知が届かない。
