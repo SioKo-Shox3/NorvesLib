@@ -5,6 +5,11 @@
 
 #include <cstdint>
 
+namespace NorvesLib::Random
+{
+    class RandomStreamRegistry;
+}
+
 namespace NorvesLib::Core
 {
     class World;
@@ -18,6 +23,38 @@ namespace NorvesLib::Core
     {
         class ScriptComponent;
     }
+
+    namespace Input
+    {
+        class InputSystem;
+        class InputMapper;
+    }
+
+    namespace Scene
+    {
+        class SceneQuery;
+    }
+
+    namespace Engine
+    {
+        class TimeSystem;
+    }
+
+    namespace Module
+    {
+        class IModule;
+    }
+
+    /// 束縛が GameThread で使う借用先。所有権は持たず、nullptr は利用できないことを示す。
+    struct ScriptRuntimeServices
+    {
+        Environment::EnvironmentSystem* Environment = nullptr;
+        NorvesLib::Random::RandomStreamRegistry* RandomStreams = nullptr;
+        Input::InputSystem* InputSystem = nullptr;
+        Input::InputMapper* InputMapper = nullptr;
+        Scene::SceneQuery* SceneQuery = nullptr;
+        Engine::TimeSystem* TimeSystem = nullptr;
+    };
 
     enum class EScriptRuntimeResult : uint8_t
     {
@@ -103,6 +140,10 @@ namespace NorvesLib::Core
         /// スクリプトの天気の関数が操作する気象の正本を渡す。nullptr なら天気の Set は false、Get は 0 を返す。
         /// 気象は GameThread 専用で、Runtime と同じスレッドで使う。
         EScriptRuntimeResult Initialize(World& world, Environment::EnvironmentSystem* environment);
+        /// GameThread で初期化し、終了まで束縛が使うサービスを借りる。
+        EScriptRuntimeResult Initialize(World& world, const ScriptRuntimeServices& services);
+        /// 初期化後に GameThread で呼び、モジュールの宣言を登録する。宣言の登録に失敗したら BindFailed を返す。
+        EScriptRuntimeResult RegisterModuleBindings(Module::IModule& module);
         EScriptRuntimeResult Shutdown();
         EScriptRuntimeResult BeginFrameMaintenance(float deltaSeconds);
         EScriptRuntimeResult EndFrameMaintenance();

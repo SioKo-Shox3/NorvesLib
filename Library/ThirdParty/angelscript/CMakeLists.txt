@@ -47,10 +47,25 @@ if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8)
     )
 endif()
 
-add_library(NorvesThirdParty_AngelScript STATIC ${ANGELSCRIPT_CORE_SOURCES})
+set(ANGELSCRIPT_ADDON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/add_on")
+set(ANGELSCRIPT_ADDON_SOURCES
+    ${ANGELSCRIPT_ADDON_DIR}/scriptstdstring/scriptstdstring.cpp
+    ${ANGELSCRIPT_ADDON_DIR}/scriptstdstring/scriptstdstring_utils.cpp
+    ${ANGELSCRIPT_ADDON_DIR}/scriptarray/scriptarray.cpp
+    ${ANGELSCRIPT_ADDON_DIR}/scriptdictionary/scriptdictionary.cpp
+    ${ANGELSCRIPT_ADDON_DIR}/scriptmath/scriptmath.cpp
+    ${ANGELSCRIPT_ADDON_DIR}/scriptmath/scriptmathcomplex.cpp
+    ${ANGELSCRIPT_ADDON_DIR}/scripthelper/scripthelper.cpp
+)
+
+add_library(NorvesThirdParty_AngelScript STATIC
+    ${ANGELSCRIPT_CORE_SOURCES}
+    ${ANGELSCRIPT_ADDON_SOURCES}
+)
 target_include_directories(NorvesThirdParty_AngelScript
     PUBLIC
         ${ANGELSCRIPT_UPSTREAM_DIR}/include
+        ${ANGELSCRIPT_ADDON_DIR}
 )
 target_compile_definitions(NorvesThirdParty_AngelScript PRIVATE
     ANGELSCRIPT_EXPORT

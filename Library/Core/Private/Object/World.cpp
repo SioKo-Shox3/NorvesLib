@@ -1143,6 +1143,7 @@ namespace NorvesLib::Core
         LOG_INFO("World::Finalize() - Destroying %llu objects",
                  static_cast<uint64_t>(GetObjectCount()));
 
+        ScopedWorldFlag finalizing(m_bFinalizing);
         while (!m_Inners.empty())
         {
             IUnknown* inner = m_Inners.back();
@@ -1400,6 +1401,12 @@ namespace NorvesLib::Core
             pOutAliases->clear();
         }
 
+        if (m_bFinalizing)
+        {
+            NORVES_LOG_WARNING("World", "World の終了中はプレハブを生成できません。");
+            return nullptr;
+        }
+
         if (!HasFlag(OF_Initialized))
         {
             return nullptr;
@@ -1485,6 +1492,35 @@ namespace NorvesLib::Core
             return true;
         }
         return DestroyEntitySubtree(*entity);
+    }
+
+    bool World::AddEntityRemovedListener(EntityRemovedCallback callback, void* user)
+    {
+        if (!callback)
+        {
+            return false;
+        }
+        for (const auto& listener : m_EntityRemovedListeners)
+        {
+            if (listener.Callback == callback && listener.User == user)
+            {
+                return false;
+            }
+        }
+        m_EntityRemovedListeners.push_back({callback, user});
+        return true;
+    }
+
+    void World::RemoveEntityRemovedListener(EntityRemovedCallback callback, void* user)
+    {
+        for (auto it = m_EntityRemovedListeners.begin(); it != m_EntityRemovedListeners.end(); ++it)
+        {
+            if (it->Callback == callback && it->User == user)
+            {
+                m_EntityRemovedListeners.erase(it);
+                return;
+            }
+        }
     }
 
     bool World::ReparentEntity(Entity* entity, Entity* newParent)
@@ -5845,6 +5881,7 @@ namespace NorvesLib::Core
 
     void World::UnbindEntitySubtreeRows(Entity& entity)
     {
+        NotifyEntityRemovedListeners(entity);
         if (!m_EcsWorld)
         {
             return;
@@ -6624,6 +6661,20 @@ namespace NorvesLib::Core
         for (auto* child : children)
         {
             NotifyEntitySubtreeRemoved(*child);
+        }
+    }
+
+    void World::NotifyEntityRemovedListeners(Entity& entity)
+    {
+        for (const auto& listener : m_EntityRemovedListeners)
+        {
+            listener.Callback(listener.User, entity);
+        }
+
+        auto children = entity.GetChildEntities();
+        for (auto* child : children)
+        {
+            NotifyEntityRemovedListeners(*child);
         }
     }
 
