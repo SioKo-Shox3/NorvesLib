@@ -10545,7 +10545,7 @@
 - notes: ロードマップ 3345 行（CaptureSession）・3353 行（(4) カメラの経路）・3355 行（(5) PT の経路）と完了条件 3438〜3439 行。ロードマップの `Game/Debug/CameraPathPlayer`（SpringArm を迂回して OnUpdate でカメラを動かす）は新しく作らず、今ある複数の視点の撮影の置き直しと `CameraPath` の補間を使う（SCN-CAMERA-PATH・SCN-WL-CAPTURE-FAST の仕組みと重ねない）。G14 の GR66・GR67 のタイムラインにカメラのトラックができたら同じ形式にそろえる（G14 の計画を読む）。PT の場面にはスキン・Mega が入らない（GR104）ので、PT と ラスタの距離の差の比べは `G18-GR102-CHECK` でスキン・Mega を含まない試験の場面で行う。UNCERTAIN: `SceneViewSwitch`（`Game/Scenes/SceneViewSwitch.h`）が名前の無い任意の姿勢を受けられるかは読んで確かめる。受けられなければ姿勢を渡す口を足す（シーンの GameMode を個別に直さない）。共有のファイルの差分を小さくする。危険地帯（capture・RenderThread）なので評価者を通す。
 
 ## G18-GR102-OBJECT-ID: 撮影の AOV に画素ごとの物の ID を足し、ID と Entity の名前の対応を manifest に出す
-- status: doing
+- status: done
 - after: G18-GR102-AOV-EXPORT, G18-GR102-CAPTURE-SESSION
 - gr: GR102
 - done-when: (1) 撮影のフレームごとに、描いた物(`DrawParams::ObjectId` と MegaGeometry・スキンのインスタンス)へ 1 から始まる詰めた ID を割り当て、その表を GPU へ渡す。ID は 24bit まで(超えたら拒否して `OBJECT_ID_OVERFLOW` をログに出す)。(2) 可視バッファの経路では、解決が画素の記録から物を引き、`gbuffer_aov.frag` の出力 3 の g に ID を整数(2^24 以下)として書く。可視バッファを使わない経路では、GBuffer と同じ順・同じカリング・同じ頂点の式(ディゾルブのスキン・毛の全部の殻を含む)で深度 EQUAL に描き直し、最初に通った断片が画素を取る。空・書かなかった画素・表に載らない物(草・葉・インポスター)は 0。既知の限界として受け入れる: GBuffer の断片の破棄(Masked の alpha test・ディゾルブのしきい値・LOD のクロスフェードと視界確保のディザ・毛の切り抜き)は描き直しで再現しない。そのため別の物の断片と最終の深度がちょうど一致する画素では、ID が GBuffer の勝者とずれることがある。この限界を `ObjectIdExportPass.h` の日本語のコメントと PROGRESS.md に書く。(3) 書き出し: `--aov-export` に `object_id` を足し、`<名前>.export.object_id.png`(RGBA8 に 24bit の ID を詰める)と、ID → ObjectId → Entity の名前の対応を aov.json とセッションの manifest.json に出す。`--capture-aov` だけの撮影の今の値(印の r と各 PFM)は変えず、撮影しないかぎり描画の結果を変えない。(4) Debug の Game のビルドが通る。試験は作らない・回さない。
