@@ -245,10 +245,15 @@ namespace NorvesLib::Core::Rendering
     void MeshBatcher::GenerateDrawCommands(Container::VariableArray<DrawCommand> &outCommands,
                                            Container::VariableArray<GPUSceneInstanceData> &outInstanceData,
                                            bool bAllowInstancing,
-                                           uint32_t minInstanceCount)
+                                           uint32_t minInstanceCount,
+                                           Container::VariableArray<uint64_t>* outInstanceObjectIds)
     {
         outCommands.clear();
         outInstanceData.clear();
+        if (outInstanceObjectIds)
+        {
+            outInstanceObjectIds->clear();
+        }
         m_Stats.TotalBatches = static_cast<uint32_t>(m_Batches.size());
         m_Stats.TotalDrawCommands = 0;
         m_Stats.InstancedDrawCalls = 0;
@@ -310,6 +315,12 @@ namespace NorvesLib::Core::Rendering
                                              shadingParams,
                                              instanceData);
                     outInstanceData.push_back(instanceData);
+                    if (outInstanceObjectIds)
+                    {
+                        outInstanceObjectIds->push_back(instanceIndex < batch.InstanceObjectIds.size()
+                                                           ? batch.InstanceObjectIds[instanceIndex]
+                                                           : 0);
+                    }
 
                     if (instanceIndex == 0)
                     {
@@ -368,6 +379,10 @@ namespace NorvesLib::Core::Rendering
                                          cmd.Draw.ShadingParams,
                                          instanceData);
                 outInstanceData.push_back(instanceData);
+                if (outInstanceObjectIds)
+                {
+                    outInstanceObjectIds->push_back(cmd.Draw.ObjectId);
+                }
 
                 outCommands.push_back(cmd);
             }

@@ -482,6 +482,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/VirtualShadowMapSample.cpp
     Private/Rendering/VisibilityRasterPass.cpp
     Private/Rendering/VisibilitySwRaster.cpp
+    Private/Rendering/ObjectIdExportPass.h
+    Private/Rendering/ObjectIdExportPass.cpp
     Private/Rendering/GBufferDebugPass.h
     Private/Rendering/GBufferDebugPass.cpp
     Private/Rendering/DebugOverlayPass.h

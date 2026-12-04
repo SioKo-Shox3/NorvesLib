@@ -911,8 +911,12 @@ namespace NorvesLib::Core::Rendering
             return plan;
         }
 
-        uint32_t AppendInstanceDataToPacket(FramePacket *packet,
-                                            const Container::VariableArray<GPUSceneInstanceData> &instanceData)
+        uint32_t AppendInstanceDataToPacket(FramePacket* packet,
+                                            const Container::VariableArray<GPUSceneInstanceData>& instanceData
+#if NORVES_ENABLE_STATS
+                                            , const Container::VariableArray<uint64_t>* instanceObjectIds = nullptr
+#endif
+                                            )
         {
             if (!packet)
             {
@@ -925,6 +929,21 @@ namespace NorvesLib::Core::Rendering
                 packet->InstanceData.insert(packet->InstanceData.end(),
                                             instanceData.begin(),
                                             instanceData.end());
+#if NORVES_ENABLE_STATS
+                // 開発ビルドで撮影用 AOV の ID が届いた時点で、先行する区間を 0 で埋める。
+                if (instanceObjectIds && !instanceObjectIds->empty())
+                {
+                    packet->InstanceObjectIds.resize(baseInstance, 0);
+                    const auto objectIdCount = std::min(instanceData.size(), instanceObjectIds->size());
+                    packet->InstanceObjectIds.insert(packet->InstanceObjectIds.end(),
+                                                     instanceObjectIds->begin(),
+                                                     instanceObjectIds->begin() + objectIdCount);
+                }
+                if (!packet->InstanceObjectIds.empty())
+                {
+                    packet->InstanceObjectIds.resize(packet->InstanceData.size(), 0);
+                }
+#endif
             }
             return baseInstance;
         }
@@ -5578,6 +5597,9 @@ namespace NorvesLib::Core::Rendering
             m_CurrentPacket->SkinnedMeshFrameLeases.clear();
             m_CurrentPacket->TransparentCommandRange = CommandRange{};
             m_CurrentPacket->InstanceData.clear();
+#if NORVES_ENABLE_STATS
+            m_CurrentPacket->InstanceObjectIds.clear();
+#endif
             m_CurrentPacket->ImpostorBatches.clear();
             m_CurrentPacket->ImpostorShadowCasters.clear();
             m_CurrentPacket->ImpostorShadowAtlases.clear();
@@ -5636,7 +5658,11 @@ namespace NorvesLib::Core::Rendering
                 sceneView->PrepareDrawCommands();
 
                 const uint32_t instanceBase =
-                    AppendInstanceDataToPacket(m_CurrentPacket, sceneView->GetInstanceData());
+                    AppendInstanceDataToPacket(m_CurrentPacket, sceneView->GetInstanceData()
+#if NORVES_ENABLE_STATS
+                                               , sceneView->IsCaptureAovEnabled() ? &sceneView->GetInstanceObjectIds() : nullptr
+#endif
+                                               );
 
                 CommandRange opaqueCommandRange;
                 CommandRange transparentCommandRange;
@@ -5706,7 +5732,11 @@ namespace NorvesLib::Core::Rendering
                     sceneView->PrepareDrawCommandsForViewport(viewportPlan);
 
                     const uint32_t instanceBase =
-                        AppendInstanceDataToPacket(m_CurrentPacket, sceneView->GetInstanceData());
+                        AppendInstanceDataToPacket(m_CurrentPacket, sceneView->GetInstanceData()
+#if NORVES_ENABLE_STATS
+                                                   , sceneView->IsCaptureAovEnabled() ? &sceneView->GetInstanceObjectIds() : nullptr
+#endif
+                                                   );
                     if (m_CurrentPacket)
                     {
                         viewportPlan.OpaqueCommandRange =
@@ -6628,6 +6658,12 @@ namespace NorvesLib::Core::Rendering
         viewContext.SnapshotMeshProxies =
             packet->MeshDelta.bActive ? &m_MeshMirror.GetProxies() : &packet->Scene.MeshProxies;
         viewContext.SnapshotInstanceData = &packet->InstanceData;
+#if NORVES_ENABLE_STATS
+        if (!packet->InstanceObjectIds.empty())
+        {
+            viewContext.SnapshotInstanceObjectIds = &packet->InstanceObjectIds;
+        }
+#endif
         viewContext.SnapshotImpostorBatches = &packet->ImpostorBatches;
         viewContext.SnapshotImpostorShadowCasters = &packet->ImpostorShadowCasters;
         viewContext.SnapshotImpostorShadowAtlases = &packet->ImpostorShadowAtlases;
