@@ -758,6 +758,28 @@ namespace NorvesLib::Core::Component
         return getbCastShadow().Get();
     }
 
+    void SkinnedMeshComponent::SetMinLod(uint32_t lod)
+    {
+        m_MinLod = lod;
+        MarkRenderStateDirty();
+    }
+
+    uint32_t SkinnedMeshComponent::GetMinLod() const
+    {
+        return m_MinLod;
+    }
+
+    void SkinnedMeshComponent::SetForcedLod(int32_t lod)
+    {
+        m_ForcedLod = lod < 0 ? -1 : lod;
+        MarkRenderStateDirty();
+    }
+
+    int32_t SkinnedMeshComponent::GetForcedLod() const
+    {
+        return m_ForcedLod;
+    }
+
     bool SkinnedMeshComponent::BuildSkinnedMeshProxy(Rendering::SkinnedMeshProxy& outProxy, const Rendering::MaterialResources* materials)
     {
         if ((!SkeletalAssetPath->IsEmpty() && !m_SkeletalAsset) ||
@@ -825,6 +847,8 @@ namespace NorvesLib::Core::Component
         outProxy.BonePalette = m_Pose.BonePalette;
         outProxy.AnimatedBounds = m_Pose.AnimatedBounds;
         outProxy.bCastShadow = getbCastShadow().Get();
+        outProxy.MinLod = m_MinLod;
+        outProxy.ForcedLod = m_ForcedLod;
         outProxy.bHasAnimatedBounds = m_Pose.bHasAnimatedBounds;
         outProxy.bVisible = true;
         return outProxy.IsValid();
