@@ -137,6 +137,11 @@ namespace NorvesLib::Core::Animation::Procedural
             }
             bool Apply(LocalPose& pose, PoseModifierContext& context) override
             {
+                // 中の Apply を飛ばすフレーム（無効・重み 0・重みの評価の失敗）に、前のフレームの解を解き直しへ残さない。
+                if (auto* footIK = m_Modifier ? m_Modifier->AsFootIKModifier() : nullptr)
+                {
+                    footIK->ClearSolvedLegs();
+                }
                 if (!m_bEnabled)
                 {
                     return true;

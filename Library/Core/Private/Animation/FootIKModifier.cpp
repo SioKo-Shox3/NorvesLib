@@ -761,6 +761,7 @@ namespace NorvesLib::Core::Animation
 
     bool FootIKModifier::Apply(LocalPose& pose, PoseModifierContext& context)
     {
+        ClearSolvedLegs();
         const float w = context.Weight;
         const float dt = context.DeltaSeconds;
         const auto& ground = m_Settings.Ground;
@@ -808,7 +809,6 @@ namespace NorvesLib::Core::Animation
         {
             return false;
         }
-        ClearSolvedLegs();
         if (m_bTeleportRequested ||
             (m_bHasOwnerPosition && Distance(ownerPosition, m_PreviousOwnerPosition) > m_Settings.Land.TeleportDistance))
         {
@@ -1126,6 +1126,7 @@ namespace NorvesLib::Core::Animation
             {
                 continue;
             }
+            state.AimedAnkle = input.Target;
             state.SolvedAnkle = solved.Position;
             state.SolvedAnkleRotation = solved.Rotation;
             state.SolvedWeight = lw;
@@ -1202,17 +1203,19 @@ namespace NorvesLib::Core::Animation
             input.Root = root;
             input.Mid = mid;
             input.End = ankle;
-            input.Target = ankle + (state.SolvedAnkle - ankle) * state.SolvedWeight;
-            input.Pole = state.PoleUsed;
-            if (!state.bHasPole && !TryLegPole(leg, context.Skeleton, *models, input.Pole))
+            // 後段で足首が d = 今の足首 − 解いた足首 だけ動いたとき、FootIK を後で掛けた目標は
+            // 狙った目標 + (1 − 重み) × d になる。重み 1 なら狙った目標そのものを使う。
+            // 狙った目標に届いていたなら、今の足首から解いた足首へ重みの割合だけ戻す式と同じになる。
+            input.Target = state.AimedAnkle + (ankle - state.SolvedAnkle) * (1.0f - state.SolvedWeight);
+            if (!TryLegPole(leg, context.Skeleton, *models, input.Pole))
             {
                 continue;
             }
-            input.FallbackPole = input.Pole;
+            input.FallbackPole = state.bHasPole ? state.PoleUsed : input.Pole;
             // 現在の区間長は Apply で伸びているため、残りの倍率だけ使う。
             input.MaxStretch = std::max(1.0f, leg.MaxStretch / state.SolvedStretch);
             input.SoftLimitWidth = 0.0f;
-            if (!IsFinite(input.Target) || !IsFinite(input.Pole))
+            if (!IsFinite(input.Target) || !IsFinite(input.Pole) || !IsFinite(input.FallbackPole))
             {
                 continue;
             }
