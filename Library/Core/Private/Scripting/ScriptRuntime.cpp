@@ -262,25 +262,15 @@ namespace NorvesLib::Core
         EScriptRuntimeResult Cleanup()
         {
             m_BindingContext.SetShuttingDown(true);
+            bool bPhysicalCleanupFailed = false;
             if (m_BindingStorage != nullptr)
             {
-                uint32_t liveCount = 0;
-                for (const BindingSlot& slot : m_BindingStorage->Slots)
-                {
-                    if (slot.Component != nullptr)
-                    {
-                        ++liveCount;
-                    }
-                }
-
-                m_BindingStorage->FreeSlots.reserve(m_BindingStorage->FreeSlots.size() + liveCount);
-                bool bPhysicalCleanupFailed = false;
                 for (uint32_t index = 0; index < m_BindingStorage->Slots.size(); ++index)
                 {
                     if (m_BindingStorage->Slots[index].Component != nullptr)
                     {
                         const uint32_t generation = m_BindingStorage->Slots[index].Generation;
-                        bPhysicalCleanupFailed = !ReleaseSlot(index, true, true) || bPhysicalCleanupFailed;
+                        bPhysicalCleanupFailed = !ReleaseSlot(index, true, false) || bPhysicalCleanupFailed;
                         m_SourceTracker.UnregisterBinding(index, generation);
                     }
                 }
@@ -298,33 +288,22 @@ namespace NorvesLib::Core
                 }
                 m_BindingStorage.reset();
                 m_SourceTracker.Reset();
-
-                if (m_bCleanupPending && !m_EngineOwner.Shutdown())
-                {
-                    // エンジンを解放できなければ、次の Shutdown まで終了中の印を残す。
-                    SetResult(EScriptRuntimeResult::ExecutionFailed);
-                    return EScriptRuntimeResult::ExecutionFailed;
-                }
-
-                ClearLifecycleState();
-                if (bPhysicalCleanupFailed)
-                {
-                    SetResult(EScriptRuntimeResult::ExecutionFailed);
-                    return EScriptRuntimeResult::ExecutionFailed;
-                }
-                SetResult(EScriptRuntimeResult::Success);
-                return EScriptRuntimeResult::Success;
             }
 
+            m_BindingContext.RemoveAllSubscriptions();
+            m_BindingContext.ClearPendingEvents();
             if (m_bCleanupPending && !m_EngineOwner.Shutdown())
             {
+                // エンジンを解放できなければ、次の Shutdown まで終了中の印を残す。
                 SetResult(EScriptRuntimeResult::ExecutionFailed);
                 return EScriptRuntimeResult::ExecutionFailed;
             }
 
             ClearLifecycleState();
-            SetResult(EScriptRuntimeResult::Success);
-            return EScriptRuntimeResult::Success;
+            const EScriptRuntimeResult result = bPhysicalCleanupFailed
+                ? EScriptRuntimeResult::ExecutionFailed : EScriptRuntimeResult::Success;
+            SetResult(result);
+            return result;
         }
 
         void CleanupForDestruction()
@@ -337,6 +316,8 @@ namespace NorvesLib::Core
                 }
                 catch (...)
                 {
+                    m_BindingContext.RemoveAllSubscriptions();
+                    m_BindingContext.ClearPendingEvents();
                 }
             }
             if (asIScriptEngine* engine = m_EngineOwner.GetEngine())
@@ -362,7 +343,9 @@ namespace NorvesLib::Core
                 !Scripting::RegisterScriptMathBindings(registry, m_BindingContext) ||
                 !Scripting::RegisterScriptEntityBindings(registry, m_BindingContext) ||
                 !Scripting::RegisterScriptInputBindings(registry, m_BindingContext) ||
-                !Scripting::RegisterScriptQueryBindings(registry, m_BindingContext))
+                !Scripting::RegisterScriptQueryBindings(registry, m_BindingContext) ||
+                !Scripting::RegisterScriptEventBindings(registry, m_BindingContext) ||
+                !Scripting::RegisterScriptGameplayEventBindings(registry, m_BindingContext))
             {
                 NORVES_LOG_ERROR("Scripting", "AngelScript の束縛を登録できません（失敗件数: %u）",
                                  registry.GetFailureCount());
@@ -603,8 +586,18 @@ namespace NorvesLib::Core
                                path.c_str(), className.c_str(), functionName, line, text != nullptr ? text : "");
         }
 
-        /// slot のスクリプトの関数を 1 回呼ぶ。時間の上限を越えたら止め、失敗したらその束縛だけ fault にする（ほかの束縛は止めない）
-        EScriptRuntimeResult Invoke(uint32_t slotIndex, asIScriptFunction* function, float deltaSeconds, bool bHasDeltaArgument)
+        void FaultBinding(uint32_t slotIndex, uint32_t generation)
+        {
+            if (BindingSlot* slot = FindSlotAfterCall(slotIndex, generation))
+            {
+                slot->bFaulted = true;
+                m_BindingContext.RemoveSubscriptionsOwnedBy(slotIndex);
+            }
+        }
+
+        /// ライフサイクル関数とイベントのコールバックに同じ時間の上限と故障時の処理を適用する。
+        EScriptRuntimeResult Invoke(uint32_t slotIndex, asIScriptFunction* function, float deltaSeconds,
+                                    bool bHasDeltaArgument, Scripting::ScriptEventValue* event = nullptr)
         {
             if (function == nullptr)
             {
@@ -634,12 +627,12 @@ namespace NorvesLib::Core
             }
             if (context == nullptr || currentSlot->Object == nullptr)
             {
-                currentSlot->bFaulted = true;
+                FaultBinding(slotIndex, generation);
                 return EScriptRuntimeResult::ExecutionFailed;
             }
-            asIScriptObject* object = currentSlot->Object;
 
             ScriptExecutionWatch watch;
+            Scripting::ScriptEntityRef ownerReference{};
             int executionResult = asEXECUTION_ERROR;
             int exceptionLine = 0;
             Container::AnsiString exceptionText;
@@ -647,17 +640,27 @@ namespace NorvesLib::Core
             double elapsedMilliseconds = 0.0;
             try
             {
-                Entity* owner = currentSlot->Component->GetOwner();
-                Scripting::ScriptEntityRef ownerReference = m_BindingContext.MakeEntityRef(owner);
-                const bool bPrepared = context->Prepare(function) >= 0;
-                const bool bBoundObject = bPrepared && context->SetObject(object) >= 0;
-                const bool bBoundOwner = bBoundObject && context->SetArgObject(0, &ownerReference) >= 0;
-                const bool bBoundDelta = bBoundOwner && (!bHasDeltaArgument || context->SetArgFloat(1, deltaSeconds) >= 0);
-                if (bBoundDelta)
+                bool bReady = context->Prepare(function) >= 0;
+                if (bReady && event != nullptr)
+                {
+                    bReady = context->SetArgObject(0, event) >= 0;
+                }
+                else if (bReady)
+                {
+                    ownerReference = m_BindingContext.MakeEntityRef(currentSlot->Component->GetOwner());
+                    bReady = context->SetObject(currentSlot->Object) >= 0 &&
+                             context->SetArgObject(0, &ownerReference) >= 0 &&
+                             (!bHasDeltaArgument || context->SetArgFloat(1, deltaSeconds) >= 0);
+                }
+                if (bReady)
                 {
                     StartExecutionWatch(watch, m_ExecutionLimits.TimeBudgetMilliseconds);
                     context->SetUserData(&watch, kExecutionWatchUserDataType);
-                    executionResult = context->Execute();
+                    {
+                        Scripting::ScriptBindingContext::CurrentBindingScope binding(
+                            m_BindingContext, *context, {slotIndex, generation});
+                        executionResult = context->Execute();
+                    }
                     elapsedMilliseconds = FinishExecutionWatch(watch);
                     context->SetUserData(nullptr, kExecutionWatchUserDataType);
                 }
@@ -683,6 +686,11 @@ namespace NorvesLib::Core
             try
             {
                 context->SetUserData(nullptr, kExecutionWatchUserDataType);
+                if (context->GetState() == asEXECUTION_SUSPENDED)
+                {
+                    // 中断した呼び出しを終了し、この呼び出しだけが持つ引数への参照も離す。
+                    context->Abort();
+                }
                 context->Unprepare();
             }
             catch (...)
@@ -713,10 +721,7 @@ namespace NorvesLib::Core
             catch (...)
             {
             }
-            if (failedSlot != nullptr)
-            {
-                failedSlot->bFaulted = true;
-            }
+            FaultBinding(slotIndex, generation);
             return EScriptRuntimeResult::ExecutionFailed;
         }
 
@@ -771,12 +776,14 @@ namespace NorvesLib::Core
             }
             slot.Component = nullptr;
             slot.bFaulted = false;
+            const uint32_t activeBindingCount = m_EngineOwner.GetDiagnostics().ActiveBindingCount;
+            m_EngineOwner.SetActiveBindingCount(activeBindingCount > 0 ? activeBindingCount - 1 : 0);
+            // 源への通知で別の束縛や購読が変わっても、以後は slot の参照を使わない。
+            m_BindingContext.RemoveSubscriptionsOwnedBy(slotIndex);
             if (bRecycleSlot)
             {
                 ReturnAvailableSlot(slotIndex);
             }
-            const uint32_t activeBindingCount = m_EngineOwner.GetDiagnostics().ActiveBindingCount;
-            m_EngineOwner.SetActiveBindingCount(activeBindingCount > 0 ? activeBindingCount - 1 : 0);
 
             bool bPhysicalCleanupSucceeded = true;
             if (object != nullptr)
@@ -1233,6 +1240,7 @@ namespace NorvesLib::Core
         bool m_bOwnerThreadCaptured = false;
         bool m_bInitialized = false;
         bool m_bCleanupPending = false;
+        bool m_bDeliveringEvents = false;
     };
 
     bool ScriptBindingHandle::IsValid() const
@@ -1324,6 +1332,11 @@ namespace NorvesLib::Core
             // 固定ステップの段 FixedTick の系。段の中は登録の順に走り、ここはモジュールの導入（物理の系の登録）より前なので、
             // スクリプトの FixedTick は物理の Physics.CharacterFixed・Physics.FixedStep より先に走る。登録できなければ初期化は失敗する
             if (!Component::ScriptComponent::RegisterFixedTick(world))
+            {
+                return failInitialization();
+            }
+            // 段の実行中は系を足せないため、最初の購読が Tick や FixedTick からでも配送できるよう先に登録する。
+            if (!Scripting::ScriptBindingContext::EnsureEventDeliverySystem(world))
             {
                 return failInitialization();
             }
@@ -1573,6 +1586,10 @@ namespace NorvesLib::Core
             bool bRetireFailed = false;
             for (const Container::TUniquePtr<Impl::CompiledBindingCandidate>& candidate : candidates)
             {
+                if (m_Impl->FindSlotAfterCall(candidate->SlotIndex, candidate->PreviousGeneration) != nullptr)
+                {
+                    m_Impl->m_BindingContext.RemoveSubscriptionsOwnedBy(candidate->SlotIndex);
+                }
                 if (Impl::BindingSlot* slot =
                     m_Impl->FindSlotAfterCall(candidate->SlotIndex, candidate->PreviousGeneration))
                 {
@@ -1648,11 +1665,7 @@ namespace NorvesLib::Core
                     candidate->SlotIndex, slot->BeginPlay);
                 if (lifecycleResult != EScriptRuntimeResult::Success)
                 {
-                    if (Impl::BindingSlot* currentSlot =
-                        m_Impl->FindSlotAfterCall(candidate->SlotIndex, candidate->FreshGeneration))
-                    {
-                        currentSlot->bFaulted = true;
-                    }
+                    m_Impl->FaultBinding(candidate->SlotIndex, candidate->FreshGeneration);
                     bLifecycleFailed = true;
                 }
             }
@@ -1675,6 +1688,73 @@ namespace NorvesLib::Core
         }
     }
 
+    EScriptRuntimeResult ScriptRuntime::DeliverPendingEvents()
+    {
+        if (!m_Impl->IsOwnerThread())
+        {
+            return EScriptRuntimeResult::WrongThread;
+        }
+        if (!m_Impl->m_bInitialized)
+        {
+            return EScriptRuntimeResult::NotInitialized;
+        }
+        if (m_Impl->m_bDeliveringEvents || m_Impl->m_BindingContext.IsShuttingDown() || asGetActiveContext() != nullptr)
+        {
+            return EScriptRuntimeResult::Success;
+        }
+
+        struct DeliveryScope
+        {
+            bool& Active;
+            ~DeliveryScope() { Active = false; }
+        };
+        DeliveryScope delivery{m_Impl->m_bDeliveringEvents};
+        m_Impl->m_bDeliveringEvents = true;
+
+        try
+        {
+            m_Impl->m_BindingContext.PollEventSources();
+            const auto events = m_Impl->m_BindingContext.TakePendingEvents();
+
+            EScriptRuntimeResult result = EScriptRuntimeResult::Success;
+            for (const Scripting::PendingScriptEvent& pending : events)
+            {
+                const auto* subscription = m_Impl->m_BindingContext.FindSubscription(pending.SubscriptionId);
+                if (subscription == nullptr)
+                {
+                    continue;
+                }
+                const ScriptBindingHandle owner = subscription->Owner;
+                const Impl::BindingSlot* slot = m_Impl->FindSlotAfterCall(owner.SlotIndex, owner.Generation);
+                if (slot == nullptr || slot->bFaulted || slot->Object == nullptr)
+                {
+                    continue;
+                }
+
+                Scripting::ScriptEventValue event{
+                    static_cast<int32_t>(pending.Kind), pending.Self, pending.Other,
+                    Scripting::MakeScriptVector3(pending.Point), Scripting::MakeScriptVector3(pending.Normal),
+                    pending.Value, pending.IntValue, std::string(pending.Name.data(), pending.Name.size())};
+                // VM が Prepare で関数を保持する。解除や配列の再確保が起きるので実行後は表の参照を使わない。
+                if (m_Impl->Invoke(owner.SlotIndex, subscription->Callback, 0.0f, false, &event) !=
+                    EScriptRuntimeResult::Success)
+                {
+                    result = EScriptRuntimeResult::ExecutionFailed;
+                }
+            }
+            if (result != EScriptRuntimeResult::Success)
+            {
+                m_Impl->SetResult(result);
+            }
+            return result;
+        }
+        catch (...)
+        {
+            m_Impl->SetResult(EScriptRuntimeResult::ExecutionFailed);
+            return EScriptRuntimeResult::ExecutionFailed;
+        }
+    }
+
     EScriptRuntimeResult ScriptRuntime::EndFrameMaintenance()
     {
         if (m_Impl->m_bOwnerThreadCaptured && !m_Impl->IsOwnerThread())
@@ -1688,11 +1768,16 @@ namespace NorvesLib::Core
             {
                 return EScriptRuntimeResult::NotInitialized;
             }
+            const EScriptRuntimeResult deliveryResult = DeliverPendingEvents();
+            if (!m_Impl->m_bInitialized)
+            {
+                return deliveryResult;
+            }
             NORVES_STAT_SCOPE_CATEGORY("ScriptRuntime::GarbageCollect", "Scripting");
             m_Impl->m_EngineOwner.GetEngine()->GarbageCollect(asGC_ONE_STEP);
             m_Impl->m_EngineOwner.IncrementGcStepCount();
-            m_Impl->SetResult(EScriptRuntimeResult::Success);
-            return EScriptRuntimeResult::Success;
+            m_Impl->SetResult(deliveryResult);
+            return deliveryResult;
         }
         catch (...)
         {
