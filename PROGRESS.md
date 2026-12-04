@@ -14961,3 +14961,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` EXIT=0(`ObjectIdExportPass.cpp`・`MegaGeometryPass.cpp`・`GBufferPass.cpp`・`SceneView.cpp`・`GBufferDebugPass.cpp` を再コンパイルし、`Game.exe` までリンクした)。glslc(BOM を除いた写しで `-I .`)で `object_id.vert`・`object_id.frag`・`object_id_constant.frag`・`object_id_mega.frag`・`object_id_resolve.frag`・`object_id_depth_snapshot.frag`・`object_id_skinned.vert`・`object_id_skinned_fur.vert`・`megageometry_object_id.vert` が終了コード 0。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。ctest・撮影・起動は回さない決まり。
 - 既知の限界: Masked の alpha test と毛の断片の切り抜きは描き直しで再現しないので、切り抜かれた断片が最終の深度とちょうど一致する画素では ID がずれることがある。RHI に形式ごとのブレンド対応を問い合わせる口が無く、RGBA32F のブレンドを前提にしている。表に載らない物(草・葉・インポスター)の画素は 0。
 - Next: GPU と起動の確かめは G18-GR102-CHECK(回さない決まりで backlog)。
+- U17 描き直しが GBuffer の断片の破棄を再現しない限界を ObjectIdExportPass.h に書き、タスクの verify を通す: 着地(直し 0 回)

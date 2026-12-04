@@ -21,7 +21,12 @@ namespace NorvesLib::Core::Rendering::RenderGraphResourceNames
 
 namespace NorvesLib::Core::Rendering
 {
-    /** @brief 添付のアルファが 0 のときだけ ID を受け入れ、以降は先に書いた ID を保持する。 */
+    /**
+     * @brief 添付のアルファが 0 のときだけ ID を受け入れ、以降は先に書いた ID を保持する。
+     * @note 描き直しは GBuffer の断片の破棄(Masked の alpha test・ディゾルブのしきい値・LOD のクロスフェードと
+     *       視界確保のディザ・毛の切り抜き)を再現しない。そのため別の物の断片と最終の深度がちょうど一致する画素では、
+     *       ID が GBuffer の勝者とずれることがある。
+     */
     inline constexpr RHI::BlendAttachmentDesc ObjectIdBlendAttachment{
         .blendEnable = true,
         .srcColorBlendFactor = RHI::BlendFactor::InvDstAlpha,
