@@ -15181,3 +15181,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: GPU と起動の確かめは G18-GR102-CHECK(撮影・計測の確かめは回さない決まり)。
 - U1 split の全 mesh に Load で描画 lease を出し、Matches を lease ありの照合に替える: 着地(直し 0 回)
 - U2 split の描画 lease について文書を今の振る舞いに書き直す: 着地(直し 0 回)
+
+## G2-GR79-SKINNED-MATERIAL-BUILDER-P1(2026-12-05、run 20261205-000127 の反復 1、完了)
+- Done: 3 資産の split で読んだ `SkinnedMeshResource` が、表面標本の表の有無にかかわらず `Load` で描画 lease を出すようにした。頂点・索引・submesh は split の mesh、slot の名前は MATS の slot 順、handle は ResourceId と描画の世代。lease を作れなければ `Load` は失敗する。`Unload` と `SetSplitMesh` は従来どおり `ReleaseAssetLease` で lease を離す。split でない経路は変えていない。`RigSplitAssetAccess::Matches` の lease の条件を「lease が無いこと」から「lease があり、handle の Id が mesh の ResourceId と同じこと」に替えた(組み立て直後と読み込み済みの資産の照会では lease があるので cache hit は今と同じに成り立つ)。`RigSplitV1Wire.md`・`SkeletalAssetRuntime.md`・`RigSplitPublicationRuntime.md` の「split は lease を出さない/`Rejected`/描画は境界の外」を今の振る舞いに書き直した。
+- 確かめ: `cmake --build build --config Debug --target AssetCook Game -- /m:1` が終了コード 0(`SkinnedMeshResource.cpp`・`RigSplitPublicationIdentity.cpp` を再コンパイルし、`Core.lib`・`AssetCook.exe`・`Game.exe` のリンクまで通った)。編集したファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: `LoadRigSplitAsync` で 2 材質以上の rig を読み、`SkinnedMaterialBuilder::Build` → `Bind` で付けた資産を World に置いたとき、slot ごとに材質が付いて描かれること(既定の材質の灰色にならないこと)。`asset-preview` は単一パスの `LoadAsync` を使うので split の経路はまだ通らない。
+- Notes: done-when の CPU の試験(`SkeletalSplitRuntimeTest` への追加)と verify の ctest は、試験を作らない・回さない決まりにより作っておらず回していない(試験の実行ファイルは削除済み)。`RigSplitPublicationRuntime.md:33` は paths の外だが、同じ「lease を出さない」の記述なので 1 文だけ直した。split の lease は描画用の頂点の写しを持つが、`GetMemorySize` は従来どおり表面標本の分だけを数える。
