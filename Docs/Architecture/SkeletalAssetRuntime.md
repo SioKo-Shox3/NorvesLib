@@ -60,7 +60,7 @@ builder の項目は mesh の弱参照と世代、作った材質と ARM の R8 
 
 `Collect` は mesh が破棄された・読み込み済みでない・世代が変わった項目を離す。項目は材質を先に解放してから texture の所有を離す。`Clear` と builder の破棄では全項目を離す。
 
-`Bind` は component の mesh と結果の資産 ID・世代を照合し、作れた slot だけ `SkinnedMeshComponent::SetSlotMaterial` する。split の mesh は描画 lease を出さないので、現在は `SetSlotMaterial` が失敗し `Rejected` になる。split の描画はこの境界の外である。
+`Bind` は component の mesh と結果の資産 ID・世代を照合し、作れた slot だけ `SkinnedMeshComponent::SetSlotMaterial` する。split の mesh は `Load` で描画 lease を出す。`SetSlotMaterial` はその handle で slot 材質を結ぶので split の mesh でも成功し、`Bind` は作れた slot を `Bound` にする。`BuildSkinnedMeshProxy` は MATS の slot 数の材質で proxy を作れる。`Unload` と `SetSplitMesh` による差し替えでは `ReleaseAssetLease` で lease を離し、component は古い handle の slot 材質を返さない。`RigSplitAssetAccess::Matches` は mesh が lease を持ち、その handle の ID が mesh の `ResourceId` と一致することをキャッシュヒットの条件にする。
 
 スキンの GBuffer は材質の BaseColor を読まないため、色は cook の焼き込みに頼る（[CookedMaterialV1.md](CookedMaterialV1.md)）。`MaterialCreateData` には staging の BaseColor をそのまま入れる。
 
@@ -144,7 +144,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/CaptureScene.ps1 `
 
 骨格つきの材質は `SkinnedMaterialBuilder` の `Build`・`Bind` で slot ごとに付ける。付かない slot は既定の材質で描き、`ASSET_PREVIEW_MATERIAL` を記録する。このシーンが使う単一パスの `LoadAsync` は split でない旧経路なので、`Build` が `NotSplitMesh` を返す資産も既定の材質になり、`status=not_split_mesh` を記録する。静的モデルの材質は cooked モデルのまま使う。
 
-3 資産の split を読む `LoadRigSplitAsync` はこのシーンの引数では使わない。split の mesh の描画 lease は `G2-GR79-SKINNED-MATERIAL-BUILDER-P1` の範囲である。
+3 資産の split を読む `LoadRigSplitAsync` はこのシーンの引数では使わない。split の mesh は `Load` で描画 lease を出すので、split で読めば `Build`・`Bind` で slot ごとに材質を付けられる。
 
 ### ログと欠けの報告
 
