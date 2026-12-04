@@ -15293,3 +15293,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 各パスは RenderThread で描画コマンドの写しを作る（`GBufferPass::TryPrepareSkinnedCommand`、`ShadowMapPass::TryPrepareSkinnedCommand` は CSM のカスケードと点光源の影の両方）ので、`PartDraws` はそこで詰める。可視バッファと VSM は `SkinningComputePass` の計画の描画を範囲ごと（主カメラ用・影用）に分ければ、`VisibilityRasterPass.cpp`・`VirtualShadowMapPass.cpp` は 1 インスタンス 1 範囲のまま変えずに済む。ヒステリシスの「上げ 1.0・下げ 0.8」は、粗い LOD へ移るのはその誤差が閾値×0.8 以下、細かい LOD へ戻るのは今の誤差が閾値×1.0 を超えたとき、と読む（±5% の往復でちらつかず、同じフレームで何度呼んでも結果が同じ）。
 - U1 lease に LOD・部位の表を持たせ、split の lease の索引を全 LOD にし、proxy と component に MinLod・ForcedLod を足す: 着地(直し 0 回)
 - U2 描画コマンドに PartDraws・MinLod・ForcedLod を足し、LOD の選択の純関数を SkinnedLodSelection に足す: 着地(直し 0 回)
+- U3 ヒステリシスの状態を SkinnedMeshGpuStore に持ち、パスが使う解決の口を作り、MinLod・ForcedLod を描画コマンドへ写す: 着地(直し 0 回)

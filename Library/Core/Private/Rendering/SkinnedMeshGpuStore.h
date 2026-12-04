@@ -14,6 +14,10 @@ namespace NorvesLib::RHI
 
 namespace NorvesLib::Core::Rendering
 {
+    struct DrawCommand;
+    struct SkinnedLodView;
+    struct SkinnedPartDraw;
+
     class SkinnedMeshGpuStore final
     {
     public:
@@ -34,6 +38,11 @@ namespace NorvesLib::Core::Rendering
                          SkinnedMeshPreparedDraw& outPrepared,
                          const Container::VariableArray<Math::Matrix4x4>* previousBonePalette = nullptr,
                          const Math::Matrix4x4* previousWorldTransform = nullptr);
+        bool ResolvePartDraws(const Container::TSharedPtr<const SkinnedMeshFrameLease>& frameLease,
+                              const DrawCommand& command,
+                              const SkinnedLodView& mainView,
+                              float shadowTexelWorldMeters,
+                              Container::VariableArray<SkinnedPartDraw>& outPartDraws);
         bool MarkLastUse(const SkinnedMeshPreparedDraw& prepared,
                          const Container::TSharedPtr<const SkinnedMeshFrameLease>& frameLease);
         bool CommitSubmittedFrame(uint64_t submissionSerial);
@@ -51,6 +60,13 @@ namespace NorvesLib::Core::Rendering
         void ForceClearAfterWaitIdle();
 
     private:
+        struct LodState
+        {
+            SkinnedMeshHandle MeshHandle;
+            Container::VariableArray<uint8_t> PartLods;
+            uint64_t LastEpoch = 0;
+        };
+
         struct PaletteUse
         {
             RHI::BufferPtr Buffer;
@@ -104,6 +120,8 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<PendingUse> m_PendingUses;
         // この表の所有は準備用。GPU/packet寿命はEntry::PaletteUsesで別に保持する。
         Container::Map<uint64_t, Container::TSharedPtr<PaletteUse>> m_ActivePalettes;
+        Container::Map<uint64_t, LodState> m_LodStates;
+        Container::VariableArray<uint8_t> m_PartLodScratch;
         uint64_t m_PreparationEpoch = 0;
         uint64_t m_CompletedSubmissionSerial = 0;
         bool m_bFrameOpen = false;

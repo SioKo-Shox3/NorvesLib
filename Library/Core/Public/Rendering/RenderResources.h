@@ -40,6 +40,9 @@ namespace NorvesLib::Core::Asset
 namespace NorvesLib::Core::Rendering
 {
     struct SubMesh;
+    struct DrawCommand;
+    struct SkinnedLodView;
+    struct SkinnedPartDraw;
     struct AssetRuntimeSnapshotReloadTestAccess;
     struct TextureAssetRuntimeShutdownTestAccess;
     class ModelAssetRuntime;
@@ -271,6 +274,15 @@ namespace NorvesLib::Core::Rendering
                          SkinnedMeshPreparedDraw& outPrepared,
                          const Container::VariableArray<Math::Matrix4x4>* previousBonePalette = nullptr,
                          const Math::Matrix4x4* previousWorldTransform = nullptr);
+        // LOD 表の無い資産では false を返す。呼び出し側はサブメッシュ全体を描く。
+        // LOD 表のある資産では true を返す。列が空なら描かない。
+        // mainView は MakeSkinnedLodView(CameraViewConstants, context.GetActiveRenderHeight()) で作った主カメラの値。
+        // shadowTexelWorldMeters は影の 1 テクセルのワールド空間での大きさ（m）。0 以下なら主カメラの LOD を使う。
+        bool ResolvePartDraws(const Container::TSharedPtr<const SkinnedMeshFrameLease>& frameLease,
+                              const DrawCommand& command,
+                              const SkinnedLodView& mainView,
+                              float shadowTexelWorldMeters,
+                              Container::VariableArray<SkinnedPartDraw>& outPartDraws);
         bool MarkLastUse(const SkinnedMeshPreparedDraw& prepared,
                          const Container::TSharedPtr<const SkinnedMeshFrameLease>& frameLease);
         bool CommitSubmittedFrame(uint64_t submissionSerial);
