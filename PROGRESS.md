@@ -14610,3 +14610,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: 単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(どちらも DiagnosticLogRing.cpp を再コンパイルして Game.exe のリンクまで。変えたファイルに由来する警告・エラーは 0 件)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まりのため ctest は回していない。
 - Next: 評価(ランナー)。
 - Notes: 前の節の既知の限界「取り合いの枠の窓の切り替わりに書き込みが重なると、隣り合う窓の省略が同じ 1 行にまとまる」は、この直しで当たらなくなった。
+- U21 洪水の制限のコメントを省略の行の 3 つの保証に揃え、タスクの verify を通す: 着地(直し 0 回)

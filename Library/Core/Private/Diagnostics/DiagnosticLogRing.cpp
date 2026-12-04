@@ -294,6 +294,9 @@ namespace NorvesLib::Core::Diagnostics
             entry.Dropped = 0;
         }
 
+        // 表の排他の中で呼ぶ。窓が変わった後に表の排他を最初に取った書き込みが、窓の過ぎた全部の枠
+        // （表の 64 枠・あふれ枠・取り合いの枠）の省略を控えて 0 に戻す。表とあふれ枠は枠の窓を進める前に
+        // 控えるので、省略はその枠の窓の分として 1 回だけ書かれる。
         bool CountFloodWrite(uint64_t floodKey, uint64_t window, uint8_t level, const char* category,
                              uint16_t line, FloodSummary (&summaries)[MaxFloodSummaries],
                              size_t& summaryCount) noexcept
@@ -419,8 +422,11 @@ namespace NorvesLib::Core::Diagnostics
         const uint64_t window = timestampNs / NanosecondsPerSecond;
         if (!acquiredFloodGuard)
         {
-            // Logger は sink を直列に呼ぶため、取り合いはこの関数を直接呼ぶ場合に起きる。
-            // 排他を持つスレッドが止まっても配送を続け、取り合いの枠を 1 秒 30 件に制限して洪水を防ぐ。
+            // Logger は sink を直列に呼ぶため、取り合いはこの関数を Logger を通さずに複数のスレッドから
+            // 直接呼ぶ場合に起きる。排他を持つスレッドが止まっても配送を続け、取り合いの枠を 1 秒 30 件に
+            // 制限して洪水を防ぐ。ここで控えるのは取り合いの枠の省略だけで、表の 64 枠とあふれ枠の省略は
+            // 枠に残す。それらは次に表の排他を取った書き込みが CountFloodWrite で控えるので、省略の行は
+            // この本文より後に出ることがある。
             uint32_t droppedToReport = 0;
             bool write = true;
             if (floodKey == 0)
