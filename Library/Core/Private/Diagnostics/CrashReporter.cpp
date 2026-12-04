@@ -16,7 +16,9 @@ namespace NorvesLib::Core::Diagnostics
     {
         constexpr uint32_t FileBufferBytes = 64 * 1024;
         constexpr uint32_t CommandLineChars = 32768;
-        constexpr uint32_t RedactionTermBytes = 512;
+        constexpr uint32_t RedactionTermChars = CrashPathChars;
+        // UTF-16 のコード単位あたり最大 3 バイトと、終端の 1 バイトを確保する。
+        constexpr uint32_t RedactionTermBytes = 3 * RedactionTermChars + 1;
         constexpr uint32_t DumpCommentBytes = 512;
         constexpr uint64_t BytesPerMiB = 1024 * 1024;
 
@@ -30,9 +32,8 @@ namespace NorvesLib::Core::Diagnostics
         struct RedactionStorage
         {
             RedactionTerms Terms;
-            wchar_t Wide[RedactionTermBytes];
-            // 511 バイトを超えた語を、UTF-8 の途中で切れたかどうかにかかわらず検出する。
-            char Utf8[RedactionTermBytes + 4];
+            wchar_t Wide[RedactionTermChars];
+            char Utf8[RedactionTermBytes];
         };
 
         constinit wchar_t g_storageRoot[CrashPathChars]{};
@@ -254,21 +255,32 @@ namespace NorvesLib::Core::Diagnostics
             return static_cast<uint8_t>(ch) < 0x20 ? ' ' : ch;
         }
 
-        void ReadRedactionTerms(RedactionStorage& storage) noexcept
+        bool ReadRedactionTerms(RedactionStorage& storage) noexcept
         {
             constexpr const wchar_t* Names[] = {L"USERPROFILE", L"USERNAME", L"COMPUTERNAME"};
             for (uint32_t rule = 0; rule < 3; ++rule)
             {
                 const uint32_t chars = Platform::GetCrashEnvironmentVariable(
-                    Names[rule], storage.Wide, RedactionTermBytes);
+                    Names[rule], storage.Wide, RedactionTermChars);
+                if (!chars)
+                {
+                    return false;
+                }
+
                 const uint32_t bytes = Platform::WideToUtf8ForCrash(
                     storage.Wide, chars, storage.Utf8, sizeof(storage.Utf8));
-                storage.Terms.Lengths[rule] = bytes < RedactionTermBytes ? bytes : 0;
-                for (uint32_t i = 0; i < storage.Terms.Lengths[rule]; ++i)
+                if (!bytes || bytes >= sizeof(storage.Utf8))
+                {
+                    return false;
+                }
+
+                storage.Terms.Lengths[rule] = bytes;
+                for (uint32_t i = 0; i < bytes; ++i)
                 {
                     storage.Terms.Values[rule][i] = CleanValueByte(storage.Utf8[i]);
                 }
             }
+            return true;
         }
 
         bool PrepareRedactionTerms() noexcept
@@ -279,8 +291,7 @@ namespace NorvesLib::Core::Diagnostics
             {
                 return expected == 2;
             }
-            ReadRedactionTerms(g_redaction);
-            g_redaction.Terms.bAvailable = true;
+            g_redaction.Terms.bAvailable = ReadRedactionTerms(g_redaction);
             g_redactionState.Store(2, std::memory_order_release);
             return true;
         }
