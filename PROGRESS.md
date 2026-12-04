@@ -15180,3 +15180,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: `--visibility-buffer=off` で、画面の端の外から頂点アニメで画面内へ動くスキンと、その位置に立つ別のスキンを置いた所(見えている方の ID が入ること)。毛の人物が画面の端にかかる所(殻だけが見える画素にも ID が入ること)。
 - Next: GPU と起動の確かめは G18-GR102-CHECK(撮影・計測の確かめは回さない決まり)。
 - U1 自己完結の代役 glTF を作り、場面 base の読み先を替える: 着地(直し 0 回)
+
+## G10-SHISHA-SHOWCASE-P1 シ者の場面 base の代役を自己完結の glTF から読む(2026-12-05、run 20261205-000125 の反復 1、完了)
+- Done: `Assets/Models/ShishaShowcase/Standin.gltf` を新しく作った。中身は `Assets/Models/M9Skinned/ValidU8Float.gltf` と同じで、`buffers[0].uri` だけを `data:application/octet-stream;base64,` の 416 バイト(削除済みの `Scripts/Test-M9World.ps1` の `Write-M9FixtureBin` が作るものとバイト単位で同じ。SHA256 CC451AD4…DB65)に替えた。`ShishaShowcaseBaseScene.cpp` の `AnalyzeSkeletal` の読み先をこの glTF に替えた。`Assets/Models/M9Skinned` は変えていない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(Game.exe までリンク)。タスクの verify の PowerShell の行が終了コード 0(全バッファが data URI で、復号のバイト数が byteLength と一致し、ShishaShowcase のソースに M9Skinned が無い)。uri を除いた JSON は ValidU8Float.gltf と一致。既存の Debug の AssetCook で `--kind model` を一時の置き場へ回し、骨 2・三角形 1・クリップ 1 に復号できた(終了コード 0)。起動・撮影は回さない決まり。
+- 人が見るときの見どころ: ランチャーからシ者の場面 base に入り、原点に代役の三角形のスキン 1 体(身長 1.8 m)が立ってアニメすること(以前は `asset_decode_failed` で止まっていた)。
+- Next: G12-GR108-POSE-PARALLEL の `--skinned-crowd` も同じ代役 glTF を読める。
