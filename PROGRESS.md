@@ -14716,3 +14716,23 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U16 パストレーサーで白のアルファにも乗数とカットオフを掛けるパッチを当てる: 着地(直し 0 回)
 - U17 切り抜きのテクスチャの表の容量を 1024 にするパッチを当てる: 着地(直し 0 回)
 - U14 古い関数を消して注釈をそろえ、全体を確かめる: 着地(直し 1 回)
+
+## G18-GR104-MASKED-ANYHIT（2026-12-04、run 20261204-062502 の反復 2、差し戻しの直し・完了）
+- Done: 評価の差し戻しの 4 点を直した。
+  - (1) RT の影・RTGI・DDGI は、場面に実在する切り抜きの bit（`GetMaskedInstanceBits`）がパスの光線の mask に掛かるフレームだけ、any-hit・切り抜きの配列を持つ構成で撃つ（`RayTracingPassNeedsAlphaClip`）。
+    ほかのフレームは、追加の能力・記述子を求めない従来の構成で撃つ。不透明の flag も、光線ごとの mask が場面の切り抜きの bit に掛かるときだけ外す（`RayTracingRayFlagsForMasked`）。
+  - (2) 光線の材質の写しの被覆率の乗数を、GBuffer と同じ優先で解決する。静的メッシュはインスタンスの `ShadingParams[3]`、スキンは描画コマンドの同じ値を使う。
+  - (3) パストレーサーは、アルベド未指定の切り抜きの材質にも、既定の白のアルファへ乗数とカットオフを掛ける。
+  - (4) 切り抜きのテクスチャの表の容量を 64 から 1024 にした（RHI が 1 binding の配列に受ける上限）。
+  - あわせて、呼び手の無くなった古い mask の関数（`RayTracingCullMaskWithMasked`・`RayTracingCullMaskHasMasked`・`HasMaskedInstances`）を消し、mask の定数の注釈を今の決まりにそろえた。
+- 確かめ: 全部の単位が入った木で次の 2 つを確かめた（記録は実行枠 u1 の `.harness/unit-verify.txt`）。
+  - `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0 行。触ったファイルからの警告は 0 件。
+  - 光線のシェーダー 14 本を通常と sparse の 2 構成で glslc にかけ、`SHADER_CHECK checked=28 failures=0`。14 本は RT の影・パストレーサーの rgen/rchit/rmiss/rahit と、RTGI・DDGI の従来・切り抜きの入口の comp。
+  - 従来構成の RTGI・DDGI の SPIR-V に、NonUniform の能力が無いこと。
+- 人が見るときの見どころ: 既定のシーン（Rendering3DTest・荒野・ランチャーの各シーン）は切り抜きの材質を使わない。RT の影・RTGI・DDGI は従来の構成で撃つので、見た目も、足りない能力で止まる条件も前と同じ想定。glTF の alphaMode MASK の葉や穴あき板を置いた場面では、次を見る。
+  - RT の影・RTGI・DDGI・パストレーサーの画で、穴から光が抜け、板の部分だけが影を落とすこと。
+  - インスタンスの被覆率の指定を 0 にした板が、光線でも抜けること。
+- Next: G18-GR104-CHECK（GPU の上での切り抜きの rayQuery・any-hit の当たりと、穴あき板の golden の差の再承認）。
+- Notes: 既知の限界: 1 フレームで異なる切り抜きのテクスチャが 1024 枚（白を除いて 1023 枚）を超えると、超えた分の材質は当たりとして数え、各パスが 1 回だけログを出す。超えた分を抜くには、配列の束縛の上限（RHI の `MaxDescriptorBindingArrayCount`）か、テクスチャの持ち方を変える必要があり、`paths:` の外になる。
+- Notes: DiffuseIndirect.comp は本体を `RTGI/DiffuseIndirectMain.glsl` へ移し、従来と切り抜きの 2 つの入口（`DiffuseIndirect.comp`・`DiffuseIndirectAlphaClip.comp`）から読む形にした。元から行末が混在していたので、3 行の入口の行末は LF にそろえた。
+- Notes: 試験は作らない・回さない決まり（絶対規則 11）により、完了条件 (3) の試験は作っていない。ctest も回していない。撮影・計測の確かめも回さない決まり。
