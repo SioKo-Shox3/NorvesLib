@@ -15261,3 +15261,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G12-GR48-CROSSFADE、G12-GR48-LAYER-SHADOW。
 - Notes: 要起票: F11 のインポスターの見本が 1 体も出ない。`Rendering3DTestRoutine.cpp:3295-3303` の `ImpostorBakeMetadata` が `BoundsRadius` を設定せず、f7d2523aa(2026-11-16)から `ImpostorBakeMetadata::IsValid`(`ImpostorBake.h:41`)が `BoundsRadius > 0` を求めるので、`ImpostorComponent::SetBakedAtlas` が false を返し、各個体は `RemoveObject` で消える(コードの上では、ログ `impostor smoke created` の count が 0 になる)。
 - U3 頂点シェーダーで、拡縮 0 の行を残る行から作り直し、回転をどの拡縮でも直交にする: 着地(直し 0 回)
+
+## G12-GR48-IMPOSTOR-GBUFFER-P1 反復 3: 拡縮 0 の行を残る行から作り直し、個体の回転をどの拡縮でも直交にする(2026-12-05、run 20261205-074700 の反復 1、完了)
+- Done: `impostor_gbuffer.vert` の個体の回転 Q の取り出し(`ExtractWorldToObjectRotation`)で、長さ 0 の行を固定の軸で置き換えるのをやめ、残る行から作り直すようにした。最長の行に対する比が 1e-4 未満(または長さが 1e-12 未満)の行を退化とみなし、退化が 1 行なら残る 2 行の巡回の順の外積、2 行なら残る 1 行を軸にした直交の基底(補助の軸は、残る軸の成分の絶対値が最も小さいワールドの軸)、3 行なら単位行列にする。退化していない行は符号を残した正規化のままなので、回っていない個体・回転だけの個体・拡縮が 0 でない個体の Q は前と同じ(回っていない上半球の個体のセルの選び方も前と同じ)。Z 軸 45°・拡縮 (0,1,1) の個体は、拡縮が無い同じ回転の個体と同じ Q になる。負の拡縮(鏡映)は符号を残した直交行列のまま使うので、セルの選び方と法線は鏡映した形に合う(回転なし・拡縮 (-1,1,1) を +X から見ると -X 側のセルを選び、法線の X が反転する)。frag はこの Q を共有するので変えていない(視線の符号化・法線のワールドへの戻し・`gl_FragDepth` の補正の向きが同じ Q を使う)。
+- 確かめ: `impostor_gbuffer.vert`・`impostor_gbuffer.frag` を、BOM を除いた一時コピー(共通の include も BOM を除いた写しを先に探す `-I`)から glslc(`--target-env=vulkan1.2`)で通して終了コード 0。`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(Game.exe までリンク、`: error ` は 0 件)。numstat の 2 通りは一致(57 行追加・10 行削除)。証拠は `.harness/runs/20261205-074700/verify-G12-GR48-IMPOSTOR-GBUFFER-P1-U3.txt`。撮影・計測の確かめは回さない決まり。
+- 既知の限界: 鏡映した個体は、セルの中の絵の左右を反転しない(セルの選び方と法線だけが鏡映した形に合う)。拡縮 0 の個体も、板は今までどおり SizeWorld の大きさで描く。アトラスの法線は回転 Q だけでワールドへ戻し、非一様の拡縮の分(S⁻¹)は入れていない。2 行が退化した個体(線に潰れた形)の残る 2 軸は補助の軸から作るので、回っていない個体でも単位行列にはならない。
+- 人が見るときの見どころ: 木を回して置いた配置の層(G12-GR48-LAYER-SHADOW の経路)で、木の向きに合ったセルが選ばれ、陰影とメッシュとの境の前後が跳ばないこと。F11 のインポスターの見本が出るようになったら(上の要起票の `BoundsRadius` の件)、見本が地面と交わる所の前後(深度のアトラスがあれば `gl_FragDepth` が個体ごとの視線の分だけわずかに変わる)。
+- Next: G12-GR48-CROSSFADE、G12-GR48-LAYER-SHADOW。
+- Notes: 要起票: MatrixUtils::ExtractScale・ExtractRotationRowVector が論理行の長さを拡縮とみなし、列に拡縮を掛ける CreateWorldRowVector と食い違う(回転と非一様の拡縮を併せると、MegaGeometryScatterComponent.cpp:1068-1071 の境界半径が小さく出る)。
