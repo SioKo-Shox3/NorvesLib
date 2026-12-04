@@ -10411,7 +10411,7 @@
 - notes: ロードマップ 3364 行（段階 1 スキン）と完了条件 3441〜3444 行。選定課題 G18-S13（スキンの BLAS）: 毎フレームの作り直しから始めて計測し、脚の大きな動きでの劣化を見てリフィットへ移る（推奨）。変形はロードマップの新しい `skin_vertices_rt.comp`（モデル空間）を作らず、10-02 の後に入った計算のスキニング（`SkinningComputePass`、`Assets/Shaders/skinning_compute.comp`。出力 32 バイトはパストレーサーのヒットが読む位置・法線・UV と同じ並び）を使う。理由: 変形の式を 2 つにしない（`FIX-NORMAL-MATRIX-SCALE-CHECK-P1` で法線の行列の規則を揃えたばかり）。パレットはフレームの中で共有済み（`Docs/Architecture/SkinnedPaletteSharing.md`）なので、ロードマップ 3491 行のパレットの確保の重複は今は起きない。巨大な敵（GR63）を AI の高密度のメッシュのまま入れると毎フレームの作り直しが破綻するので、張り直した低ポリ（GR103）だけを入れる前提を Docs に書く。GR12 の実装は入っていて残りは起動の確かめだけなので needs-gr に書かない。ラスタの通常の影（CSM・VSM）は既にスキンを含むので変えない。UNCERTAIN: `SkinningComputePass` の本体を RenderGraph の外（`BuildAccelerationStructures` の中）から呼ぶときの descriptor と UBO の輪（FrameUseRing）の枠の使い方は、パスの中の呼び方と食い違わないかを読んで確かめる。危険地帯（RenderThread・RHI・RT・スキン）なので評価者を通す。スキンの無い場面の描画の結果と時間を変えない。
 
 ## G18-GR104-MASKED-ANYHIT: 切り抜きの材質（葉・穴あき板）を、RT の影・RTGI・DDGI・パストレーサーの光線でもアルファで抜く
-- status: todo
+- status: blocked
 - after: G18-GR104-SKINNED-BLAS, G5-GR27-MASKED-GBUFFER, G5-GR27-MASKED-SHADOW
 - gr: GR104
 - needs-gr: GR27
@@ -10773,7 +10773,7 @@
   - Public API と姿勢の後処理の変更なので、評価者の反証を通す。見た目の確かめは `G9-GR15-AB-CAPTURE-CHECK` で行う。
 
 ## G10-GR19-ANCHOR-ATTACH-P1: スキンメッシュのリビジョンをインデックスの差し替えで進め、別のメッシュどうしで値が重ならないようにして、古いアンカーと三角形のバケットの照合を確実に外す
-- status: todo
+- status: done
 - after: G10-GR19-ANCHOR-CORE
 - done-when: (1) `SkinnedMeshResource::SetIndices` が `GetPoseRevision()` を進める(split の資産で拒否する場合は進めない)。(2) 別々の `SkinnedMeshResource` のインスタンスが、作成・`SetVertices`・`SetIndices`・`SetSplitMesh`・`SetMeshNodeGlobalTransform`・`Unload` をどう重ねても同じリビジョンの値を持たない(例: プロセスで単調に増える番号から採る。シングルトンの `Get()` は作らない)。(3) `SkinnedSurfaceAnchorTest` に次を足して通る: インデックスだけを差し替えると、前の `SurfaceAnchorDesc` の `EvaluateSurfaceAnchor` が無効なフレームを返し、`JointTriangleBuckets::IsBuiltFor` が false になり、`FindSurfacePoint` が `InvalidInput` を返す。同じ内容で作った 2 つのメッシュの一方で作ったアンカーとバケットを、もう一方に使うと同じく外れる。(4) `SkinnedSurfaceAnchor.h` の `JointTriangleBuckets` のコメント(「リビジョンだけを照合するため、構築元と同じメッシュに使い…」)を新しい保証に合わせて直す。(5) リビジョンを照合する既存の姿勢の準備(`SkeletalPoseBuilder::IsPreparedFor`)の試験と、骨格の資源の寿命の試験が通る。
 - verify: `cmake --build build --config Debug --target SkeletalAnimationSamplingTest ResourceRegistryTest SkinnedRenderPathContractTest -- /m:1`
@@ -10985,3 +10985,11 @@ TASK にした理由（判断の根拠）:
 - paths: Library/Core/Public/Math/MatrixUtils.h, Library/Core/Private/Rendering/CameraViewConstants.cpp
 - effort: high
 - from: G18-GR102-CHECK
+
+## G18-GR104-RHI-UAB-ARRAY: RHI に update-after-bind・partially bound の CombinedImageSampler 配列を足す
+- status: todo
+- done-when: (1) `IDescriptorSet.h` の `DescriptorBinding` に update-after-bind の印を足す。印の付いた binding だけ、layout の binding flags に `UPDATE_AFTER_BIND | PARTIALLY_BOUND` を付け、その set layout に `UPDATE_AFTER_BIND_POOL` を付ける。`VulkanDescriptorSet.cpp` の 2 つのプール(通常の作成とフレームの記述子の確保 `VulkanFrameDescriptorAllocator`)は、印付きの layout から確保するときに `UPDATE_AFTER_BIND` 付きで作る。`VulkanPipeline.cpp` の set layout にも同じ印を通す。(2) 印の付いた binding には 1024 要素の上限を当てない。代わりに `IsWithinDescriptorArrayLimits` が `maxPerStageDescriptorUpdateAfterBind*` と `maxDescriptorSetUpdateAfterBind*` の上限で数える。印の無いセットの数え方は変えない。(3) `VulkanDevice.cpp` で `descriptorBindingSampledImageUpdateAfterBind` と `descriptorBindingPartiallyBound` を問い合わせ、対応していれば有効にする。可否と要素数の上限は `DeviceCapabilities.h` に出す。対応していない装置では印付きの作成を失敗として返し、呼び手は従来の構成へ戻れる。(4) 印付きの set layout に `UNIFORM_BUFFER_DYNAMIC` か `STORAGE_BUFFER_DYNAMIC` の binding が混ざったら、作成を失敗として返す(update-after-bind の layout は動的なバッファを持てないという Vulkan の規則に合わせる)。(5) 印の無い binding・layout・プールの作り方は変えない。(6) Debug の Game のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/RHI/IDescriptorSet.h, Library/Core/Public/RHI/DeviceCapabilities.h, Library/Core/Private/RHI/Vulkan/VulkanDevice.h, Library/Core/Private/RHI/Vulkan/VulkanDevice.cpp, Library/Core/Private/RHI/Vulkan/VulkanDescriptorSet.h, Library/Core/Private/RHI/Vulkan/VulkanDescriptorSet.cpp, Library/Core/Private/RHI/Vulkan/VulkanPipeline.cpp, TASKS.md, PROGRESS.md
+- from: G18-GR104-MASKED-ANYHIT
+- notes: 判断の理由: 元のタスクの done-when を満たせていない取りこぼし。元のタスクは done-when (1)(2) で切り抜きのアルファの判定をする。そのために、光線の経路から材質のテクスチャを引く配列が要る。判断役は (A) と判断し、RHI の変更を前提のこの項目に分けると決めた(`blocked/resolved/G18-GR104-MASKED-ANYHIT.md`)。ところが、この項目が一覧に無いため止まっている(`blocked/G18-GR104-MASKED-ANYHIT.md`)。今の RHI には 1024 要素の上限がある(`VulkanDescriptorSet.h`、`VulkanDevice.cpp:3521` の `IsWithinDescriptorArrayLimits`)。提案の verify にあった `RHIRayTracingApiContractTest` は、TEST-REMOVE-1114 で消えて CMake に無いので、Game のビルドだけにした。`VulkanCommandList.cpp` のプールは CombinedImageSampler を持たないので、範囲の外にした。`G5-GR28-DRAW-INDIRECT-P1`(todo)と `DeviceCapabilities.h`・`VulkanDevice.cpp` が重なるので、同時には走らない。危険地帯(RHI/Vulkan)なので評価者を通す。これが done になったら、`G18-GR104-MASKED-ANYHIT` に `after: G18-GR104-RHI-UAB-ARRAY` を足して todo に戻す。
