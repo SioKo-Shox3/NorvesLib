@@ -32,6 +32,9 @@ namespace NorvesLib::Core
         explicit SkinnedMeshResource(const FieldInitializer* initializer);
         explicit SkinnedMeshResource(const IUnknown* sourceObject);
         ~SkinnedMeshResource() override;
+        // コピーするとリビジョンが重なるので、コピーと代入を禁止する。
+        SkinnedMeshResource(const SkinnedMeshResource&) = delete;
+        SkinnedMeshResource& operator=(const SkinnedMeshResource&) = delete;
 
         void Initialize() override;
         void Finalize() override;
@@ -66,10 +69,14 @@ namespace NorvesLib::Core
         void ReleaseRenderAssetLease();
 
         const Animation::MeshPoseBounds& GetPoseBounds() const noexcept { return m_PoseBounds; }
+        // 作成時と、頂点・インデックス・split・メッシュノード変換の差し替えおよび Unload のたびに、
+        // プロセス内のほかのインスタンスと重ならない新しい値を割り当てる。0 は使わない。
         uint64_t GetPoseRevision() const noexcept { return m_PoseRevision; }
 
     private:
-        uint64_t m_PoseRevision = 0;
+        static uint64_t AcquirePoseRevision() noexcept;
+
+        uint64_t m_PoseRevision = AcquirePoseRevision();
         Animation::MeshPoseBounds m_PoseBounds;
       Container::TSharedPtr<const Skeletal::SkinMeshV1Data> m_SplitMesh;
       uint64_t m_SplitMeshGeneration = 0;
