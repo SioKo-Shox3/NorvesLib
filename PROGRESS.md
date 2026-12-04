@@ -15227,3 +15227,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ(G5-GR29-RHI-FORMATS-P1): `cmake --build build --config Debug -- /m:1` が終了コード 0(`TextureAssetRuntime.cpp` を再コンパイルし `Core.lib`・`Game.exe` までリンク、`error C`・`error LNK` は 0 件)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(8 行追加)。証拠は `.harness/runs/20261204-205021/G5-GR29-RHI-FORMATS-P1-final-verify.txt`。
 - Notes(G5-GR29-RHI-FORMATS-P1): done-when の `RHIBlockCompressedTextureVulkanTest` の `RunShortDataCase` への追加(1 ブロック足りない BC7 を `TextureAssetRuntime` 経由で渡す場合)は、試験を作らない・回さない決まりで足していない。verify の ctest の行も回していない。見た目の変わる変更は無い(転送が成功する経路は今まで通り)。
 - Next(G5-GR29-RHI-FORMATS-P1): なし。
+
+- U1 自己完結の代役 glTF を作り、場面 base の読み先を替える: 着地(直し 0 回)
+
+## G10-SHISHA-SHOWCASE-P1 シ者の場面 base の代役を自己完結の glTF から読む(2026-12-05、run 20261205-000125 の反復 1、完了)
+- Done: `Assets/Models/ShishaShowcase/Standin.gltf` を新しく作った。中身は `Assets/Models/M9Skinned/ValidU8Float.gltf` と同じで、`buffers[0].uri` だけを `data:application/octet-stream;base64,` の 416 バイト(削除済みの `Scripts/Test-M9World.ps1` の `Write-M9FixtureBin` が作るものとバイト単位で同じ。SHA256 CC451AD4…DB65)に替えた。`ShishaShowcaseBaseScene.cpp` の `AnalyzeSkeletal` の読み先をこの glTF に替えた。`Assets/Models/M9Skinned` は変えていない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(Game.exe までリンク)。タスクの verify の PowerShell の行が終了コード 0(全バッファが data URI で、復号のバイト数が byteLength と一致し、ShishaShowcase のソースに M9Skinned が無い)。uri を除いた JSON は ValidU8Float.gltf と一致。既存の Debug の AssetCook で `--kind model` を一時の置き場へ回し、骨 2・三角形 1・クリップ 1 に復号できた(終了コード 0)。起動・撮影は回さない決まり。
+- 人が見るときの見どころ: ランチャーからシ者の場面 base に入り、原点に代役の三角形のスキン 1 体(身長 1.8 m)が立ってアニメすること(以前は `asset_decode_failed` で止まっていた)。
+- Next: G12-GR108-POSE-PARALLEL の `--skinned-crowd` も同じ代役 glTF を読める。
