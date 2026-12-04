@@ -234,9 +234,9 @@ namespace Game::GameModes
             return false;
         }
 
-        // 小さな検証用資産を同期で解析する。元の glTF を読み、クック済みのマニフェストに依存しない。
+        // バッファを埋め込んだ自己完結の小さな代役 glTF を同期で解析する。クック済みのマニフェストに依存しない。
         auto decoded = ResourceIO::GLTFAnalyzer::AnalyzeSkeletal(
-            Container::String(TEXT("Assets/Models/M9Skinned/ValidU8Float.gltf")));
+            Container::String(TEXT("Assets/Models/ShishaShowcase/Standin.gltf")));
         if (!decoded.Succeeded() || decoded.Data.Clips.empty())
         {
             return FailStage(ctx, *state, "asset_decode_failed");
