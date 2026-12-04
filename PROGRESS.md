@@ -15017,3 +15017,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U13 ソケットの付け外しを部品のネイティブの通知から発生の順に積む: 着地(直し 0 回)
 - U14 Clock の間の時刻の遷移で通常の進行を止め、指定の時刻へちょうど着ける: 着地(直し 0 回)
 - U15 アニメの名前の照合・配送の時点の説明・Scripting.md をそろえ、仕上げのビルドを回す: 着地(直し 0 回)
+
+- U1 全ミップの転送に失敗したら TextureAssetRuntime::CreateTexture が Invalid を返す: 着地(直し 0 回)
+- Done(G5-GR29-RHI-FORMATS-P1): `TextureAssetRuntime::CreateTexture` は `UploadTextureData` の結果が `bUploadAttempted && !bUploadSucceeded`(全ミップを渡す形式の転送失敗。非 packed の経路では両方が真になるので該当しない)のとき、登録済みのハンドルを作成時の登録の後始末で手放して `TextureHandle::Invalid()` を返す。`GpuResourceStore::CreateTexture(createInfo, data, dataSize)` と同じ扱いになり、これに委ねる公開の `TextureResources::CreateTexture(createInfo, data, dataSize)` も同じ結果になる。読み込みの記録 `stage=texture_create_upload` の `success` に `bUploadSucceeded` を加えた(書式・キーは不変)。
+- 確かめ(G5-GR29-RHI-FORMATS-P1): `cmake --build build --config Debug -- /m:1` が終了コード 0(`TextureAssetRuntime.cpp` を再コンパイルし `Core.lib`・`Game.exe` までリンク、`error C`・`error LNK` は 0 件)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(8 行追加)。証拠は `.harness/runs/20261204-205021/G5-GR29-RHI-FORMATS-P1-final-verify.txt`。
+- Notes(G5-GR29-RHI-FORMATS-P1): done-when の `RHIBlockCompressedTextureVulkanTest` の `RunShortDataCase` への追加(1 ブロック足りない BC7 を `TextureAssetRuntime` 経由で渡す場合)は、試験を作らない・回さない決まりで足していない。verify の ctest の行も回していない。見た目の変わる変更は無い(転送が成功する経路は今まで通り)。
+- Next(G5-GR29-RHI-FORMATS-P1): なし。

@@ -10824,7 +10824,7 @@
 - from: G5-GR28-DRAW-INDIRECT
 
 ## G5-GR29-RHI-FORMATS-P1: 全ミップを渡すテクスチャの転送に失敗したとき、`TextureAssetRuntime::CreateTexture` が有効なハンドルを返さないようにする
-- status: todo
+- status: done
 - done-when: `TextureAssetRuntime::CreateTexture`(TextureAssetRuntime.cpp)は、`UploadTextureData` の結果が `bUploadAttempted && !bUploadSucceeded` のとき、ハンドルを手放して `TextureHandle::Invalid()` を返す。手放しは関数内の `CreationRegistration` の後始末に任せ、二重に手放さない。この条件が真になるのは全ミップを渡す形式の転送失敗のときだけで、非 packed の経路は今まで通りハンドルを返す。これで公開の `TextureResources::CreateTexture(createInfo, data, dataSize)`(RenderResources.cpp:388)は `GpuResourceStore::CreateTexture(createInfo, data, dataSize)` と同じ結果になる。読み込みの記録 `stage=texture_create_upload` の `success` にも `bUploadSucceeded` を入れる(書式とキーは変えない)。確かめは Core の Debug ビルドが終了コード 0 で通ることと、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致すること。試験は足さず、回さない。
 - verify: `cmake --build build --config Debug --target Core -- /m:1`
 - paths: Library/Core/Private/Rendering/TextureAssetRuntime.cpp, TASKS.md, PROGRESS.md
