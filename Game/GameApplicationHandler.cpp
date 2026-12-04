@@ -3974,11 +3974,6 @@ namespace Game
                 LOG_ERROR("--capture-session を読めません: %s", error.c_str());
                 return false;
             }
-            if (Rendering::HasCaptureSessionPass(m_CaptureSessionPlan, Rendering::CaptureSessionPass::ObjectId))
-            {
-                LOG_ERROR("--capture-session の object_id はまだ撮れません");
-                return false;
-            }
             if (bSessionPathTracing)
             {
                 if (m_CaptureSessionPlan.MinimumPathTracingSamples == 0)

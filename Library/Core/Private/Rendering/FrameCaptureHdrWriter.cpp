@@ -419,7 +419,7 @@ namespace NorvesLib::Core::Rendering
             {
                 return false;
             }
-            AppendAovExportJson(*pExportOptions, exportFiles, exportJson);
+            AppendAovExportJson(aov, *pExportOptions, exportFiles, exportJson);
         }
         exportJson.push_back('\0');
 

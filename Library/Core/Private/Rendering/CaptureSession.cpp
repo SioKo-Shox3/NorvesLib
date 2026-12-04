@@ -748,6 +748,10 @@ namespace NorvesLib::Core::Rendering
                 writer.EndObject();
             }
             writer.EndArray();
+            if (record.bHasObjectTable)
+            {
+                WriteAovObjectTableJson(writer, "objects", record.ObjectIds, record.ObjectNames);
+            }
             writer.EndObject();
         }
     } // namespace
@@ -827,6 +831,7 @@ namespace NorvesLib::Core::Rendering
         options.bDepthDistance = HasCaptureSessionPass(plan, CaptureSessionPass::DepthDistance);
         options.bNormalView = HasCaptureSessionPass(plan, CaptureSessionPass::NormalView);
         options.bMask = HasCaptureSessionPass(plan, CaptureSessionPass::Mask);
+        options.bObjectId = HasCaptureSessionPass(plan, CaptureSessionPass::ObjectId);
         options.DepthPngMapping = plan.DepthMapping;
         options.DepthNearMeters = plan.DepthNearMeters;
         options.DepthFarMeters = plan.DepthFarMeters;
@@ -899,6 +904,15 @@ namespace NorvesLib::Core::Rendering
         writer.EndObject();
         writer.WriteUInt64("settleFrames", plan.SettleRenderedFrames);
         writer.WriteUInt64("viewSettleFrames", plan.ViewSettleRenderedFrames);
+        if (HasCaptureSessionPass(plan, CaptureSessionPass::ObjectId))
+        {
+            writer.BeginObject("objectId");
+            writer.WriteString("encoding", AOV_OBJECT_ID_ENCODING);
+            writer.WriteUInt64("emptyValue", 0);
+            writer.WriteUInt64("maxId", AOV_OBJECT_ID_MAX);
+            writer.WriteString("table", "frames[].objects");
+            writer.EndObject();
+        }
         writer.WriteUInt64("frameCount", frames.size());
         writer.BeginArray("frames");
         for (const CaptureSessionFrameRecord& frame : frames)
