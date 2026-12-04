@@ -1474,23 +1474,7 @@ namespace NorvesLib::Core::Rendering
                 const bool bSkinned = cmd.Draw.PayloadKind == DrawPayloadKind::Skinned;
                 if (bSkinned)
                 {
-                    // ファーは世界の境界を毛の最大長だけ広げ、体の面が視錐台外でも殻が見えれば残す。
-                    if (IsFurShellDraw(cmd) && cmd.Skinned.bHasLocalBounds)
-                    {
-                        AABB worldBounds;
-                        if (ComputeSkinnedWorldBounds(cmd.Skinned.LocalBounds, cmd.Draw.WorldMatrix, worldBounds))
-                        {
-                            const float length = ComputeFurMaxShellLengthMeters(*cmd.Skinned.Fur);
-                            const Vector3 expansion(length, length, length);
-                            worldBounds.Min -= expansion;
-                            worldBounds.Max += expansion;
-                            if (!IsSkinnedBoundsInView(worldBounds, Matrix4x4::Identity, skinnedViewFrustum))
-                            {
-                                continue;
-                            }
-                        }
-                    }
-                    else if (!IsSkinnedDrawInView(cmd, skinnedViewFrustum))
+                    if (!IsGBufferSkinnedDrawInView(cmd, skinnedViewFrustum))
                     {
                         continue;
                     }
