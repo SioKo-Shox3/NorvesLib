@@ -14611,3 +14611,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 評価(ランナー)。
 - Notes: 前の節の既知の限界「取り合いの枠の窓の切り替わりに書き込みが重なると、隣り合う窓の省略が同じ 1 行にまとまる」は、この直しで当たらなくなった。
 - U21 洪水の制限のコメントを省略の行の 3 つの保証に揃え、タスクの verify を通す: 着地(直し 0 回)
+
+## G19-GR112-CRASH-WRITER 省略の行の約束を判断役の (1)(c) に揃えて閉じる(2026-12-04、run 20261204-204821 の反復 1、完了)
+- Done: 盤面の判断役が done-when (1) に足した (c) に合わせて閉じた(判断の記録は `blocked/resolved/G19-GR112-CRASH-WRITER-20261204-204821.md`)。実装は書き直していない。今の実装が (c) を満たすことを読んで確かめた: 頻度表の排他を取れなかった書き込みは `CollectContendedDrops`・`CountContendedWrite` で取り合いの枠の省略だけを控え、表の 64 枠とあふれ枠の `Dropped` は枠に残る。次に表の排他を取った書き込みの `CountFloodWrite` が、枠の窓を進める前に全枠を走って窓の過ぎた枠の省略を控えて 0 に戻すので、省略の数は失われず、2 回書かれず、別の窓の分として書かれない。`DiagnosticLogRing.h` の `WriteDiagnosticLog` の doc と `.cpp` の取り合いの経路・`CountFloodWrite` の上のコメントを、「窓が変わった後に表の排他を最初に取った書き込みが控える」「排他を取れなかった書き込みは取り合いの枠の省略だけを控える」「省略の行の 3 つの保証」の言い方に揃えた(コードの行は変えていない)。
+- 確かめ: 単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(どちらも DiagnosticLogRing.cpp を再コンパイルして Game.exe のリンクまで。Diagnostics・CrashReporter・WindowsPlatformCrash・AppLauncher に由来する warning・error は 0 件)。出力は `.harness/runs/20261204-204821/verify-G19-GR112-CRASH-WRITER-U21-debug-release.txt`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(8/2 と 15/8)、2 ファイルとも BOM 付きで全行 CRLF。ctest は試験を回さない決まりで回していない。
+- Next: G19-GR112-CRASH-HANDLERS、G19-GR112-GPU-LOST。
+- 人が見るときの見どころ: 呼ぶ所がまだ無いので、ゲームの動きと見た目は変わらない。
+- Notes: 既知の限界(done-when (1)(c)): 秒の境で頻度表の排他を取り合うと、表の 64 枠とあふれ枠の「省略 N 件」の行は、取り合った書き込みの本文より後に出る(次に表の排他を取った書き込みが書く)。その間に落ちると、省略の数は枠に残ったまま log_tail.txt に行として出ない。
+- Notes: 排他の取り合いは、`WriteDiagnosticLog` を Logger を通さずに複数のスレッドから同時に直接呼ぶときだけ起きる。今のビルドで呼ぶのは `LogRingSink` の 1 か所だけで、Logger は sink を `m_sinkMutex` の下で直列に呼ぶので、取り合いは起きない。
+- Notes: G19-GR112-CRASH-HANDLERS が落ちた経路から `WriteDiagnosticLog` を Logger を通さずに直接呼ぶなら、上の行の遅れが実際の報告に現れうる。
+- Notes: 追跡している `TASKS.md` の done-when の文は書き換える前のまま。端の扱い (a)(b)(c) と照合の範囲の正は判断役の記録(`blocked/resolved/`)とこの節の Notes。
+- Notes: 規約 3(シングルトン禁止)の例外(診断の状態を名前空間の自由関数と TU の静的な POD に置く)は、作者の確認待ちのまま(UNCERTAIN、ロードマップ A10)。
