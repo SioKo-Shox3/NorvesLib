@@ -9,6 +9,11 @@ owner 外は `WrongThread` を返し、destructor は private cleanup path で�
 initialized と cleanup-pending は別状態であり、pending resource は owner cleanup または destructor が
 解放する。
 
+`Shutdown()` と破棄時の後始末では、最初の `EndPlay` より前に Runtime を終了中にする。
+終了中の `World::Spawn` は生成を行わず無効な `EntityRef` を返し、`BindComponent()` は新しい束縛に `NotInitialized` を返す（ScriptComponent は警告をログに出す）。
+既存の束縛の `EndPlay` は通常どおり呼ばれ、後始末の後はどの ScriptComponent にも束縛のハンドルが残らない。
+エンジンの解放に失敗して cleanup-pending のまま戻った場合は、終了中のまま次の `Shutdown()` を待つ。
+
 Application 初期化は transaction であり、false と C++ exception は同一 ApplicationProcessor の
 `Shutdown()` に集約する。Shutdown は到達済み phase を逆順に一度だけ解放する。ScriptRuntime cleanup が
 失敗した場合は依存を破棄せず fail-fast する。

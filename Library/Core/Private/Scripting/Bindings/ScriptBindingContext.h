@@ -44,6 +44,10 @@ namespace NorvesLib::Core::Scripting
 
         void SetWorld(World* world);
         World* GetWorld() const;
+        /// Runtime の後始末に合わせて、生成の受け付けを切り替える。
+        void SetShuttingDown(bool bShuttingDown);
+        /// Runtime が後始末の途中なら true を返す。
+        bool IsShuttingDown() const;
         void SetEnvironment(Environment::EnvironmentSystem* environment);
         Environment::EnvironmentSystem* GetEnvironment() const;
 
@@ -120,6 +124,7 @@ namespace NorvesLib::Core::Scripting
         void ClearPrefabCache();
 
         World* m_World = nullptr;
+        bool m_bShuttingDown = false;
         ScriptRuntimeServices m_Services;
         float m_FrameDeltaSeconds = 0.0f;
         float m_FixedDeltaSeconds = 0.0f;
