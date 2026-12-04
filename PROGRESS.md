@@ -15287,3 +15287,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 骨格つきの資産が材質つきで描けるか。asset-preview の場面と、Rendering3DTest の起動画面のスキンの見本(StartupSkinnedProbe の slot 0 と 1 の 2 材質)で見る。
 - Next: なし(このタスクは完了)。
 - Notes: done-when の試験(`SkeletalSplitRuntimeTest` への (1)〜(4) の追加、`SkeletalSplitPublicationTest`・`SkeletalSplitAssetLoaderTest` の合格)は、試験を作らない・回さない決まりと `Test/` の削除により判断役が done-when から外した。split でない mesh を読み直したときも slot 0 の上書きは共通材質へ落ちる(通常のプレイでは世代が変わらないので見た目は変わらない見込み)。`Matches` のコメントと実装の言い回しのずれ、`GetMemorySize` が lease の頂点の写しを数えない件は、判断役の指示どおりこのタスクでは直していない。撮影・計測の確かめは回さない決まり。
+
+- U1 GPU の粒子に局所霧を掛ける: 着地(直し 0 回)
+- U2 剣のトレイルに局所霧を掛ける: 着地(直し 0 回)
+- Done(G11-GR52-CLOUD-SHAFTS-P1): GPU の粒子（ParticleDraw.frag）と剣のトレイル（ribbon_trail.frag）に、高さフォグの後で局所霧を掛けた。粒子はアルファ＝ApplyLocalFogPremultiplied・加算＝ApplyLocalFogAdditive で、粒ごとの fogInfluence で弱める。トレイルはアルファ＝ApplyLocalFogStraightAlpha・加算＝ApplyLocalFogAdditive。定数は粒子の描画定数の offset 368（全体 1056）、帯の UBO の offset 240（全体 928）に足し、static_assert で固定した。局所霧が 0 個なら EvaluateLocalFogForward が透過 1・光 0 を返し、出力は前と同じ。Debug の Game のビルドは統合後の先頭で終了コード 0。
+- Next(G11-GR52-CLOUD-SHAFTS-P1): 人が見るときの見どころ — 局所霧（LocalFogVolume）を置いたシーンで、霧の奥にある GPU の粒子（煙・火花）と剣を振ったトレイルが、霧の色に沈み、霧の外では前と同じ見た目のままか。撮影・計測の確かめは回さない決まり。
+- Notes(G11-GR52-CLOUD-SHAFTS-P1): done-when (2) のインポスターの前向きのシェーダー `impostor.frag` は d4ac740b3 で前向きのパイプラインごと消えているため、掛ける先が無く変更していない。シェーダーは Game のビルドでコンパイルされないので、include を展開して BOM を除いた形で glslc と spirv-val を通した（ParticleDraw.frag/vert・ribbon_trail.frag）。
+- Done(G11-GR52-CLOUD-SHAFTS-P1): 粒子とトレイルの局所霧は実装済み。インポスターは前向きのシェーダーが無く、GBuffer の深度を通じて VolumetricsPass の局所霧の合成に参加するので、変更なしで (2)・(4) を満たすとして完了にした。
