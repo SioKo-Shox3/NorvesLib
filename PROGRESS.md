@@ -14583,3 +14583,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 洪水の表の排他は、組み込みでは Logger が sink を直列に呼ぶので取り合わない。既知の限界: 1 秒に 94 を超える別々の書式が出る瞬間だけ、その先が省略になる。`InitializeCrashReporter`(`ConfigureStorage`)を呼ぶ前に報告すると伏せ字の欄は `<redacted>` になり、%TEMP% への退避と crash.dmp は使えない。8.3 の短い名前の `%USERPROFILE%` と、BMP の外の文字の大文字・小文字の違いは伏せない。
 - Notes: 規約 3(シングルトン禁止)の例外として診断の状態を自由関数 + 翻訳単位の中の静的な POD にしたことは、引き続き作者の確認が要る(UNCERTAIN、ロードマップ A10)。
 - U15 洪水の表で窓が変わったときに全枠の省略を出し、表の排他で休まず待ちきれなければ数えずに書く: 着地(直し 0 回)
+- U16 補助平面の文字の大文字・小文字を対応の表で同一視する: 着地(直し 0 回)

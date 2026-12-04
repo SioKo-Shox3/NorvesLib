@@ -513,7 +513,39 @@ namespace NorvesLib::Core::Platform
         return length;
     }
 
-    // ファイルシステムと同じ OS の大文字の表をロックなしで使えるため、CompareStringOrdinal を選ぶ。
+    static uint32_t FoldSupplementaryCaseForCrash(uint32_t codePoint) noexcept
+    {
+        struct CaseRange
+        {
+            uint32_t first;
+            uint32_t last;
+            uint32_t offset;
+        };
+
+        // Unicode 16.0 の CaseFolding.txt の補助平面における単純な対応（状態 C）。
+        // Vithkuqi の範囲に含まれる未割り当てのコード点は、写した先も未割り当て。
+        static constexpr CaseRange ranges[] = {
+            {0x10400, 0x10427, 0x28},
+            {0x104B0, 0x104D3, 0x28},
+            {0x10570, 0x10595, 0x27},
+            {0x10C80, 0x10CB2, 0x40},
+            {0x10D50, 0x10D65, 0x20},
+            {0x118A0, 0x118BF, 0x20},
+            {0x16E40, 0x16E5F, 0x20},
+            {0x1E900, 0x1E921, 0x22},
+        };
+
+        for (const CaseRange& range : ranges)
+        {
+            if (codePoint >= range.first && codePoint <= range.last)
+            {
+                return codePoint + range.offset;
+            }
+        }
+        return codePoint;
+    }
+
+    // BMP は OS の大文字の表、補助平面は Unicode の単純な大文字・小文字の対応の表で比べる。
     bool CodePointsEqualIgnoreCaseForCrash(uint32_t a, uint32_t b) noexcept
     {
         if (a == b)
@@ -530,10 +562,15 @@ namespace NorvesLib::Core::Platform
             return toUpperAscii(a) == toUpperAscii(b);
         }
 
-        if (a > 0xFFFF || b > 0xFFFF ||
+        if (a > 0x10FFFF || b > 0x10FFFF ||
             (a >= 0xD800 && a <= 0xDFFF) || (b >= 0xD800 && b <= 0xDFFF))
         {
             return false;
+        }
+
+        if (a > 0xFFFF || b > 0xFFFF)
+        {
+            return FoldSupplementaryCaseForCrash(a) == FoldSupplementaryCaseForCrash(b);
         }
 
         const wchar_t wa = static_cast<wchar_t>(a);

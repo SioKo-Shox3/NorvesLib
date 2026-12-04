@@ -86,7 +86,11 @@ namespace NorvesLib::Core::Platform
     /** @brief 平常時の初期化だけで使う。環境ブロックのロックを取るため、報告中は呼ばない */
     uint32_t GetCrashEnvironmentVariable(const wchar_t* name, wchar_t* out, uint32_t outChars) noexcept;
 
-    /** @brief 2 つのコード点が、OS の大文字の表で大文字・小文字を区別せずに等しければ true。ヒープもロックも使わない */
+    /**
+     * @brief 2 つのコード点を大文字・小文字を区別せずに比べる。
+     * BMP は OS の大文字の表、補助平面は Unicode の単純な大文字・小文字の対応の表で比べる。
+     * ヒープもロックも使わない。
+     */
     bool CodePointsEqualIgnoreCaseForCrash(uint32_t a, uint32_t b) noexcept;
 
     /**
