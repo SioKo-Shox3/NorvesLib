@@ -5094,10 +5094,15 @@ namespace NorvesLib::Core::Rendering
 
     void RenderingCoordinator::AdvanceGameTime(float worldDeltaSeconds, bool bAdvanceSimulation)
     {
+        m_bGameTimeDriven = true;
         if (bAdvanceSimulation && std::isfinite(worldDeltaSeconds) && worldDeltaSeconds > 0.0f)
         {
             m_GameTime += static_cast<double>(worldDeltaSeconds);
-            m_PendingGameDeltaTime += worldDeltaSeconds;
+            m_PendingGameDeltaTime = worldDeltaSeconds;
+        }
+        else
+        {
+            m_PendingGameDeltaTime = 0.0f;
         }
     }
 
@@ -5149,7 +5154,8 @@ namespace NorvesLib::Core::Rendering
         m_bFixedFrameTimePending = false;
 
         float gameDeltaTime = m_PendingGameDeltaTime;
-        if (m_bDeterministicCapture)
+        // NorvesEngine::Update など、AdvanceGameTime を呼ばない入口では従来どおり TotalTime をゲームの時間にする。
+        if (m_bDeterministicCapture || !m_bGameTimeDriven)
         {
             m_GameTime = m_TotalTime;
             gameDeltaTime = deltaTime;
@@ -6636,7 +6642,10 @@ namespace NorvesLib::Core::Rendering
                                              ? &packet->PreviousMainCamera
                                              : nullptr;
         viewContext.SnapshotScene = &packet->Scene;
-        viewContext.ExtensionFrame = RenderExtensionFrameInfo{packet->FrameNumber, packet->GameTime, packet->GameDeltaTime, renderedObjectHistory.PreviousRenderedTotalTime};
+        viewContext.ExtensionFrame = RenderExtensionFrameInfo{
+            packet->FrameNumber, packet->GameTime, packet->GameDeltaTime,
+            renderedObjectHistory.PreviousRenderedTotalTime,
+            renderedObjectHistory.PreviousRenderedPacketTotalTime};
         viewContext.bVertexAnimationTestDisplacement = packet->bVertexAnimationTestDisplacement;
         viewContext.Wind = packet->Scene.Wind;
         viewContext.SnapshotRayTracingScene = &packet->RayTracingScene;
