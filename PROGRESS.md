@@ -15033,3 +15033,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: `--scene=grassland` の near と valley で、草の根元が斜面と丘の地面に沿って立つこと(地面から浮く・埋まる草が無いこと)。丘の上で地面 0 m の前提なら視錐台の外になる高さの草も出ること。開発ビルドのログに `GRASS_GROUND mode=terrain` と `GRASS_FIELD_GROUND ... ground=terrain` が出ること。
 - Next: G5-GR43-GRASS-CHECK(撮影・計測の確かめは回さない決まりなので、起動する確かめは人が見る)。
 - Notes: 地形の高さ場は TerrainComponent が自分の Tick で後から作るので、草の側は World の Component を探さずに `TerrainSystem::FindTerrain` を見張る(World に型で Component を探す API が無いため。返る共有参照は `TerrainComponent::GetHeightField()` と同じ物)。高さ場を載せた写しで描画データのアドレスが変わるため、地形が読めた直後に `GrassFieldGpuWindow` が全チャンクを送り直し(1 フレーム 8 枚)、その間そのチャンクの草が出ない。タイルの高さは、ステージングからのコピーではなく、タイルの配列と同じくフレームの持ち主の切れ端から GPU が直接読む形にした(パスにフレームの番号を持ち込まず、同期の `ITexture::Update` も使わない)。
+
+- U1 自己完結の代役 glTF を作り、場面 base の読み先を替える: 着地(直し 0 回)
+
