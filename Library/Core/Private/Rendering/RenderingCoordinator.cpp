@@ -5097,6 +5097,9 @@ namespace NorvesLib::Core::Rendering
         constexpr uint32_t kMaxMeshHandleCandidates = 256u;
         auto& meshes = m_RenderResources->Meshes();
         MeshDataHandle meshHandle = MeshDataHandle::Invalid();
+        // 起動時は SetRunning(true) より前に主スレッドで同期実行する。
+        // 手続きメッシュの同時登録がないため、空きの確認と Register はストア内で一体化しない。
+        // ティアの切り替えなどから呼ぶ場合も、GameThread と描画スレッドが止まっている間に呼ぶ。
         for (uint32_t offset = 0; offset < kMaxMeshHandleCandidates; ++offset)
         {
             const MeshDataHandle candidate{kWarmupIdBase - offset};
@@ -5129,7 +5132,6 @@ namespace NorvesLib::Core::Rendering
         const auto savedStats = m_GameThreadStats;
 
         bool bSucceeded = true;
-        bool bMeshRegisterAttempted = false;
         bool bMeshRegistered = false;
         bool bAttemptedRendering = false;
         bool bWarmupRTGI = false;
@@ -5144,7 +5146,6 @@ namespace NorvesLib::Core::Rendering
             if (box)
             {
                 // この登録経路の頂点・インデックスは CPU 可視バッファへその場で書き込まれる。
-                bMeshRegisterAttempted = true;
                 bMeshRegistered = meshes.Register(meshHandle,
                                                   box->GetVertexData().data(), box->GetVertexData().size(),
                                                   box->GetIndexData().data(), box->GetIndexCount(),
@@ -5298,16 +5299,12 @@ namespace NorvesLib::Core::Rendering
                     std::runtime_error("ウォームアップの後の GPU の待機で、デバイスの致命的なエラーを検出しました"));
             }
         }
-        if (bMeshRegisterAttempted)
+        // 登録中に例外が出た場合は Register 自身が表への挿入を取り消す。
+        if (bMeshRegistered)
         {
             cleanup([&]()
             {
-                // 表への登録後に通知で例外が出ても、箱は表に残る。
-                // 登録前に空きだったハンドルなので、そこにあるのは自分の箱だけ。
-                if (bMeshRegistered || meshes.GetGPUData(meshHandle) != nullptr)
-                {
-                    meshes.Unregister(meshHandle);
-                }
+                meshes.Unregister(meshHandle);
             });
         }
 
@@ -7126,13 +7123,16 @@ namespace NorvesLib::Core::Rendering
         m_PresentationPass.SetDeferBlit(true);
         RenderFrameExecutor frameExecutor;
         RenderFrameExecutionResult executionResult = frameExecutor.Execute(executionRequest);
-        if (m_bWarmupFrameInProgress && executionResult.bRenderedAnyViewport &&
-            (!m_MainSceneView || !m_MainSceneView->GetFrameOutputTexture()))
+        // 主ビューのフォールバック描画や2つ目以降を含め、どのビューポートでも描画グラフの
+        // コンパイルまたは実行に失敗したら、ウォームアップでは提出前に例外を投げる。
+        // 通常のフレームは今どおりログを出して描画を続ける。
+        if (m_bWarmupFrameInProgress &&
+            (executionResult.RecordFailedViewportCount != 0 ||
+             (executionResult.bRenderedAnyViewport && (!m_MainSceneView || !m_MainSceneView->GetFrameOutputTexture()))))
         {
-            // 主ビューを描こうとして出力が無いときは、描画グラフのコンパイルか記録に失敗している。
-            // 提出前に投げ、コマンドリストの中止と加速構造の記録の取り消しはスコープの後始末に任せる。
+            // コマンドリストの中止と加速構造の記録の取り消しはスコープの後始末に任せる。
             m_PresentationPass.SetDeferBlit(false);
-            throw std::runtime_error("ウォームアップのフレームで主ビューの描画を記録できませんでした");
+            throw std::runtime_error("ウォームアップのフレームで描画を記録できませんでした");
         }
 #if NORVES_ENABLE_STATS
         m_DebugOverlayProblemLog.FinishFrame();
