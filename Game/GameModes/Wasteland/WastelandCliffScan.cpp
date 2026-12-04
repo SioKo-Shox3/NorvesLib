@@ -1,11 +1,13 @@
 ﻿#include "GameModes/Wasteland/WastelandCliffScan.h"
 
 #include "Core/Public/Container/Span.h"
+#include "Core/Public/Engine/NorvesEngine.h"
+#include "Core/Public/Platform/PlatformFile.h"
+#include "Core/Public/Platform/RuntimePaths.h"
 #include "Core/Public/Text/JsonDocument.h"
 
 #include <cmath>
 #include <cstdio>
-#include <fstream>
 #include <utility>
 
 using namespace NorvesLib::Core;
@@ -20,20 +22,14 @@ namespace Game::GameModes::WastelandCliffScan
 
         bool ReadFileBytes(const String &path, VariableArray<uint8_t> &outBytes)
         {
-            std::ifstream stream(path.c_str(), std::ios::binary | std::ios::ate);
-            if (!stream)
+            // 非 ASCII の資産のルートでも開けるよう、UTF-8 のパスのまま読む。
+            VariableArray<uint8_t> bytes;
+            if (!Platform::ReadFileBytes(path, bytes).bSuccess || bytes.empty())
             {
                 return false;
             }
-            const std::streamoff size = stream.tellg();
-            if (size <= 0)
-            {
-                return false;
-            }
-            outBytes.resize(static_cast<size_t>(size));
-            stream.seekg(0, std::ios::beg);
-            stream.read(reinterpret_cast<char *>(outBytes.data()), size);
-            return static_cast<bool>(stream);
+            outBytes = std::move(bytes);
+            return true;
         }
 
         /// 有限の数を count 個並べた配列を読む
@@ -77,12 +73,8 @@ namespace Game::GameModes::WastelandCliffScan
 
     String TablePath()
     {
-#if defined(NORVES_SOURCE_ASSET_DIR)
-        // 作業ディレクトリは実行ファイルのディレクトリのことがあるので、リポジトリの Assets の隣を基準に探す
-        return String(NORVES_SOURCE_ASSET_DIR) + "/../" + kTableRelativePath;
-#else
-        return String(kTableRelativePath);
-#endif
+        // 作業ディレクトリは実行ファイルのディレクトリのことがあるので、内容のルート（資産のルートの親）を基準に探す
+        return NorvesLib::Core::GEngine.GetRuntimePaths().ResolveContentPath(String(kTableRelativePath));
     }
 
     bool LoadTable(Table &outTable, String &outError)

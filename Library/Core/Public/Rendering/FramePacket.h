@@ -74,6 +74,28 @@ namespace NorvesLib::Core::Rendering
     /// SetRTGINonShadowCasterOcclusionの拡散の光線（0x03）にも当てないため。
     inline constexpr uint8_t RayTracingInstanceMaskSkyMapProxy = 0x04u;
 
+    /** @brief スキンの描画から借りる、レイトレーシング用の変形入力と選別用の境界 */
+    struct RayTracingSkinnedInstanceSource
+    {
+        /** @brief FramePacket の SkinnedMeshFrameLeases に入ったフレームの借用 */
+        Container::TSharedPtr<const SkinnedMeshFrameLease> FrameLease;
+        /** @brief 同じコンポーネントのサブメッシュで共有する、描画のボーンパレット */
+        Container::TSharedPtr<const Container::VariableArray<Math::Matrix4x4>> BonePalette;
+        /** @brief 描画のワールド変換の写し。変形済み頂点はワールド空間に出力する */
+        Math::Matrix4x4 WorldTransform;
+        SkinnedMeshHandle MeshHandle;
+        uint64_t ComponentId = 0;
+        uint32_t SubMeshIndex = 0;
+        /** @brief ワールド変換とボーンパレットのビット列から求めたハッシュ */
+        uint64_t PaletteHash = 0;
+        /** @brief 前の姿勢のハッシュ。有効な前の姿勢がなければ現在のハッシュ */
+        uint64_t PreviousPaletteHash = 0;
+        bool bHasPreviousPaletteHash = false;
+        /** @brief TLAS の選別に使う世界の球（中心 XYZ と半径）。境界がなければ並進と半径 0 */
+        float SelectBoundsSphere[4] = {};
+        bool bHasSelectBounds = false;
+    };
+
     /**
      * @brief レイトレーシング用シーンのフレームスナップショット
      *
@@ -130,6 +152,9 @@ namespace NorvesLib::Core::Rendering
         float RayProxyErrorMeters = 0.0f;
         /** @brief 地形の混ぜ合わせの材質か。RTGI は当たりの色を RayTracingSceneSnapshot::TerrainBlend から決める */
         bool bTerrainBlend = false;
+        /** @brief スキンの描画が出どころで、RenderThread が変形済みの頂点を用意する */
+        bool bSkinned = false;
+        RayTracingSkinnedInstanceSource Skinned;
     };
 
     /**
@@ -600,7 +625,7 @@ namespace NorvesLib::Core::Rendering
      */
     struct PathTracingSequenceCarry
     {
-        /** @brief フレームをまたいでinstanceを対応付ける鍵と変換（行優先3x4） */
+        /** @brief フレームをまたいでインスタンスを対応付ける鍵、変換（行優先3x4）、スキンの姿勢 */
         struct InstanceState
         {
             uint64_t ObjectId = 0;
@@ -609,10 +634,15 @@ namespace NorvesLib::Core::Rendering
             uint32_t IndexOffset = 0;
             uint32_t IndexCount = 0;
             uint32_t VertexOffset = 0;
+            /** @brief スキンの描画を区別する番号。スキン以外は 0 */
+            uint64_t SkinnedComponentId = 0;
+            uint32_t SkinnedSubMeshIndex = 0;
             /** @brief 同じ鍵が並んだときの出現順 */
             uint32_t Ordinal = 0;
             bool bHasTransform = false;
             float Transform[12] = {};
+            uint64_t PaletteHash = 0;
+            bool bHasPaletteHash = false;
         };
 
         /** @brief 前の値を固定している連番のフレーム（0はなし） */
@@ -736,7 +766,9 @@ namespace NorvesLib::Core::Rendering
             return a.ObjectId == b.ObjectId && a.MeshId == b.MeshId &&
                    a.ObjectInstanceIndex == b.ObjectInstanceIndex &&
                    a.IndexOffset == b.IndexOffset && a.IndexCount == b.IndexCount &&
-                   a.VertexOffset == b.VertexOffset && a.Ordinal == b.Ordinal;
+                   a.VertexOffset == b.VertexOffset &&
+                   a.SkinnedComponentId == b.SkinnedComponentId &&
+                   a.SkinnedSubMeshIndex == b.SkinnedSubMeshIndex && a.Ordinal == b.Ordinal;
         }
 
         /** @brief パケットのinstanceの並びから鍵を作る。同じ鍵には出現順を振る。 */
@@ -754,6 +786,14 @@ namespace NorvesLib::Core::Rendering
                 state.IndexOffset = instance.IndexOffset;
                 state.IndexCount = instance.IndexCount;
                 state.VertexOffset = instance.VertexOffset;
+                if (instance.bSkinned)
+                {
+                    state.MeshId = instance.Skinned.MeshHandle.Id;
+                    state.SkinnedComponentId = instance.Skinned.ComponentId;
+                    state.SkinnedSubMeshIndex = instance.Skinned.SubMeshIndex;
+                    state.PaletteHash = instance.Skinned.PaletteHash;
+                    state.bHasPaletteHash = true;
+                }
                 for (const PathTracingSequenceCarry::InstanceState& earlier : outStates)
                 {
                     if (SameKey(earlier, state))
@@ -765,7 +805,7 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
-        /** @brief 鍵の全順序（物体ID・メッシュ・描画内番号・部分範囲・出現順の辞書順） */
+        /** @brief 鍵の全順序（物体ID・メッシュ・描画内番号・部分範囲・スキンの描画・出現順の辞書順） */
         inline bool KeyLess(const PathTracingSequenceCarry::InstanceState& a,
                             const PathTracingSequenceCarry::InstanceState& b)
         {
@@ -776,6 +816,14 @@ namespace NorvesLib::Core::Rendering
             if (a.IndexOffset != b.IndexOffset) return a.IndexOffset < b.IndexOffset;
             if (a.IndexCount != b.IndexCount) return a.IndexCount < b.IndexCount;
             if (a.VertexOffset != b.VertexOffset) return a.VertexOffset < b.VertexOffset;
+            if (a.SkinnedComponentId != b.SkinnedComponentId)
+            {
+                return a.SkinnedComponentId < b.SkinnedComponentId;
+            }
+            if (a.SkinnedSubMeshIndex != b.SkinnedSubMeshIndex)
+            {
+                return a.SkinnedSubMeshIndex < b.SkinnedSubMeshIndex;
+            }
             return a.Ordinal < b.Ordinal;
         }
 
@@ -834,6 +882,7 @@ namespace NorvesLib::Core::Rendering
      * 状態）を前の値にし、なければこのパケットの前の値を使う。同じSequenceFrameの間は、覚えた前の値で
      * パケットの前のカメラ・instance変換を上書きする。instanceは物体ID・メッシュ・部分範囲・描画内の
      * instance番号（同じ鍵は出現順）で対応付け、覚えた値にないinstanceは前の変換なし（動かない）にする。
+     * スキンの描画はさらにコンポーネントとサブメッシュで区別し、前のパレットのハッシュも固定する。
      * 同じフレームの中で描画の並びが変わっても累積を捨てないよう、snapshotのinstanceを鍵の順へ並べ、
      * customIndexを並びの番号に振り直す。
      * 直前に見たメインカメラとSourceCameraIdかCutSerialが違えば、すべてのinstanceの前の変換を捨てる。
@@ -865,6 +914,11 @@ namespace NorvesLib::Core::Rendering
                     std::memcpy(instance.PreviousTransform, instance.Instance.transform,
                                 sizeof(instance.PreviousTransform));
                     instance.bHasPreviousTransform = false;
+                    if (instance.bSkinned)
+                    {
+                        instance.Skinned.PreviousPaletteHash = instance.Skinned.PaletteHash;
+                        instance.Skinned.bHasPreviousPaletteHash = false;
+                    }
                 }
                 // RenderThreadのcarryがカットのパケットを見逃しても、GameThreadが渡したカット後の前のカメラは、
                 // 次の3値が今のカメラと一致すればラスタのvelocityとモーションブラーに使える。
@@ -927,12 +981,19 @@ namespace NorvesLib::Core::Rendering
                 if (bCameraCut)
                 {
                     previous.bHasTransform = false;
+                    previous.bHasPaletteHash = false;
                     continue;
                 }
                 const RayTracingSceneInstanceSnapshot& instance =
                     packet.RayTracingScene.Instances[index];
                 const PathTracingSequenceCarry::InstanceState* last =
                     bFromLast ? Find(carry.LastInstances, previous) : nullptr;
+                if (instance.bSkinned)
+                {
+                    const bool bHasLastPaletteHash = last && last->bHasPaletteHash;
+                    previous.PaletteHash = bHasLastPaletteHash ? last->PaletteHash : instance.Skinned.PreviousPaletteHash;
+                    previous.bHasPaletteHash = bHasLastPaletteHash || instance.Skinned.bHasPreviousPaletteHash;
+                }
                 if (last)
                 {
                     std::memcpy(previous.Transform, last->Transform, sizeof(previous.Transform));
@@ -970,6 +1031,12 @@ namespace NorvesLib::Core::Rendering
                 std::memcpy(instance.PreviousTransform, instance.Instance.transform,
                             sizeof(instance.PreviousTransform));
                 instance.bHasPreviousTransform = false;
+            }
+            if (instance.bSkinned)
+            {
+                instance.Skinned.bHasPreviousPaletteHash = previous && previous->bHasPaletteHash;
+                instance.Skinned.PreviousPaletteHash = instance.Skinned.bHasPreviousPaletteHash
+                    ? previous->PaletteHash : instance.Skinned.PaletteHash;
             }
         }
         carry.LastFrame = camera.SequenceFrame;

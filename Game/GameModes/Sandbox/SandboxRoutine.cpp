@@ -335,10 +335,9 @@ namespace Game::GameModes
         // 共有資産と時刻 0 の境界を先に作り、読み込み失敗時は Entity を作らない。
         bool LoadSkinnedCrowdAsset(SandboxData &data, Math::Vector3 &outOffset)
         {
-            Container::String sourcePath("Assets/Models/M9Skinned/ValidU8Float.gltf");
-#if defined(NORVES_SOURCE_ASSET_DIR)
-            sourcePath = Container::String(NORVES_SOURCE_ASSET_DIR) + "/Models/M9Skinned/ValidU8Float.gltf";
-#endif
+            // 資産のルートの下から読む（ルートが決まらなければ作業ディレクトリの Assets/）。
+            const Container::String sourcePath = NorvesLib::Core::GEngine.GetRuntimePaths().ResolveAssetPath(
+                Container::String("Assets/Models/M9Skinned/ValidU8Float.gltf"));
             Container::VariableArray<uint8_t> sourceBytes;
             if (!Platform::ReadFileBytes(sourcePath, sourceBytes).bSuccess)
             {
@@ -529,15 +528,13 @@ namespace Game::GameModes
         }
         if (!data.m_LoadScenePaths.empty())
         {
-            // モデル・テクスチャと同じ資産の設定を使う。未設定ならソースのばらファイルを読む。
+            // モデル・テクスチャと同じ資産の設定を使う。未設定なら資産のルートのばらファイルを読む。
             auto assetSystem = ctx.EngineRef.GetTerrainSystem().GetAssetSystem();
             if (!assetSystem)
             {
-#if defined(NORVES_SOURCE_ASSET_DIR)
-                assetSystem = Container::MakeShared<Asset::AssetSystem>(Container::AnsiString(NORVES_SOURCE_ASSET_DIR));
-#else
-                assetSystem = Container::MakeShared<Asset::AssetSystem>(Container::AnsiString("Assets"));
-#endif
+                const Container::String &assetRoot = NorvesLib::Core::GEngine.GetRuntimePaths().GetAssetRoot();
+                assetSystem = Container::MakeShared<Asset::AssetSystem>(
+                    Container::AnsiString(assetRoot.empty() ? "Assets" : assetRoot.c_str()));
             }
             for (const auto &path : data.m_LoadScenePaths)
             {
