@@ -14585,3 +14585,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U15 洪水の表で窓が変わったときに全枠の省略を出し、表の排他で休まず待ちきれなければ数えずに書く: 着地(直し 0 回)
 - U16 補助平面の文字の大文字・小文字を対応の表で同一視する: 着地(直し 0 回)
 - U17 伏せ字の語を 3 つとも完全に取れたときだけ伏せ字を使えるとし、タスクの verify を通す: 着地(直し 0 回)
+
+## G19-GR112-CRASH-WRITER 評価の差し戻しの直し(2026-12-04、run 20261204-062456 の反復 3、完了)
+- Done: 反復 2 の差し戻しの 3 点を直した。①ログのリングの頻度制限は、窓が変わった後の最初の書き込みで、窓の過ぎた全枠(64 枠 + あふれ枠)の省略を一度に控えて 1 枠 1 行で書く(控えの 8 件の上限を除いた)。②頻度表の排他は CPU の pause だけを挟む最大 1024 回の空回りで取り、休まない。取れなければ数えずに本文を書く(捨てない)。待ちきれの省略の仕組みは除いた。③伏せ字の語(USERPROFILE・USERNAME・COMPUTERNAME)は 3 つとも完全に取れたときだけ使い、1 つでも取れなければ report.txt は `redaction=unavailable`、値の欄は `<redacted>` になる。語の写しは 1024 文字と、その UTF-8 が必ず収まる大きさにした。補助平面の文字の大文字・小文字は Unicode 16.0 の単純な対応の表(Deseret・Osage・Vithkuqi・Old Hungarian・Garay・Warang Citi・Medefaidrin・Adlam)で同一視する。
+- 確かめ: 最後の単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(どちらも Game.exe のリンクまで。変えたファイルに由来する warning・error は 0 件)。出力は `.harness/runs/20261204-062456/verify-G19-GR112-CRASH-WRITER-U17-debug-release.txt`。ctest は試験を回さない決まりで回していない。
+- Next: G19-GR112-CRASH-HANDLERS、G19-GR112-GPU-LOST。
+- Notes: 決めたこと: 同じ秒に 64 を超える別々の書式が出たとき、表に入らない書式はあふれ枠でまとめて 1 秒 30 件まで通す。表に入らない書式を制限せずに通すと、1 つの書式の洪水でリングの 2048 枠が流れ、落ちる前の手がかりが消えるため、リングを守る方を採った。その秒だけ、30 件に達していない書式の行も省略の 1 行に畳まれることがある(既知の限界)。
+- Notes: 既知の限界: 省略の行は、窓が過ぎた後に次の書き込みがあったときに書く。洪水が止まった後に何も書かれずに落ちると、最後の秒の省略の件数は log_tail.txt に出ない。表の排他を取れずに数えずに書いた行は頻度制限を通らない(組み込みの経路は Logger が sink を直列に呼ぶので取り合わない)。8.3 の短い名前の %USERPROFILE% は置き換えない。crash.dmp の CommentStreamA の last_pass は伏せ字を通さない。
+- Notes: 規約 3(シングルトン禁止)の例外(診断の状態を名前空間の自由関数と TU の静的な POD に置く)は、作者の確認が要るまま(UNCERTAIN、ロードマップ A10)。
