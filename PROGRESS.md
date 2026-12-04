@@ -14983,3 +14983,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target AssetCook Game -- /m:1` が終了コード 0(`SkinnedMeshResource.cpp`・`RigSplitPublicationIdentity.cpp` を再コンパイルし、`Core.lib`・`AssetCook.exe`・`Game.exe` のリンクまで通った)。編集したファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
 - 人が見るときの見どころ: `LoadRigSplitAsync` で 2 材質以上の rig を読み、`SkinnedMaterialBuilder::Build` → `Bind` で付けた資産を World に置いたとき、slot ごとに材質が付いて描かれること(既定の材質の灰色にならないこと)。`asset-preview` は単一パスの `LoadAsync` を使うので split の経路はまだ通らない。
 - Notes: done-when の CPU の試験(`SkeletalSplitRuntimeTest` への追加)と verify の ctest は、試験を作らない・回さない決まりにより作っておらず回していない(試験の実行ファイルは削除済み)。`RigSplitPublicationRuntime.md:33` は paths の外だが、同じ「lease を出さない」の記述なので 1 文だけ直した。split の lease は描画用の頂点の写しを持つが、`GetMemorySize` は従来どおり表面標本の分だけを数える。
+- U3 slot 0 の上書きも lease の世代に結び、世代が変わったら SetMaterial の共通材質だけへ落とす(差し戻しの直し): 着地(直し 1 回)

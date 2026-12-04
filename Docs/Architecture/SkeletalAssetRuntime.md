@@ -60,7 +60,7 @@ builder の項目は mesh の弱参照と世代、作った材質と ARM の R8 
 
 `Collect` は mesh が破棄された・読み込み済みでない・世代が変わった項目を離す。項目は材質を先に解放してから texture の所有を離す。`Clear` と builder の破棄では全項目を離す。
 
-`Bind` は component の mesh と結果の資産 ID・世代を照合し、作れた slot だけ `SkinnedMeshComponent::SetSlotMaterial` する。split の mesh は `Load` で描画 lease を出す。`SetSlotMaterial` はその handle で slot 材質を結ぶので split の mesh でも成功し、`Bind` は作れた slot を `Bound` にする。`BuildSkinnedMeshProxy` は MATS の slot 数の材質で proxy を作れる。`Unload` と `SetSplitMesh` による差し替えでは `ReleaseAssetLease` で lease を離し、component は古い handle の slot 材質を返さない。`RigSplitAssetAccess::Matches` は mesh が lease を持ち、その handle の ID が mesh の `ResourceId` と一致することをキャッシュヒットの条件にする。
+`Bind` は component の mesh と結果の資産 ID・世代を照合し、作れた slot だけ `SkinnedMeshComponent::SetSlotMaterial` する。split の mesh は `Load` で描画 lease を出す。`SetSlotMaterial` はその handle で slot 材質を結ぶので split の mesh でも成功し、`Bind` は作れた slot を `Bound` にする。`BuildSkinnedMeshProxy` は MATS の slot 数の材質で proxy を作れる。`Unload` と `SetSplitMesh` による差し替えでは `ReleaseAssetLease` で lease を離し、component は古い handle の slot 材質を返さない。slot 0 を含む上書きは描画 lease の handle に結び付き、共通材質はそのまま保持される。世代が変わった場合や資産を差し替えた場合は、`SetMaterial` か `MaterialTexture` で決めた共通材質を使う。`RigSplitAssetAccess::Matches` は mesh が lease を持ち、その handle の ID が mesh の `ResourceId` と一致することをキャッシュヒットの条件にする。
 
 スキンの GBuffer は材質の BaseColor を読まないため、色は cook の焼き込みに頼る（[CookedMaterialV1.md](CookedMaterialV1.md)）。`MaterialCreateData` には staging の BaseColor をそのまま入れる。
 
