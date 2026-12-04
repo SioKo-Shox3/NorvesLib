@@ -11100,9 +11100,13 @@
 - from: G7-GR49-ENV-SYSTEM
 
 ## G12-GR48-IMPOSTOR-GBUFFER-P1: GBuffer へ書くインポスターで、アトラスの方式(上半球・全球)と個体の回転を使ってセルを選び、法線をワールドへ戻す
-- status: blocked
+- status: todo
 - after: G12-GR48-IMPOSTOR-GBUFFER
-- done-when: (1) 計画の文書にある要件なのに、どのタスクにも入っていない作業(上の 3 に当たる)。ロードマップ 2275 行は、ベイクと実行時の両方で「Y-up のオブジェクトの座標へ回してから符号化する」規約にそろえると決めている。ところが今の実行時の `impostor.frag:44-46` は、個体の回転を無いものとして扱い、方式を `IMPOSTOR_LAYOUT_HEMI_OCTAHEDRAL` に決め打ちしていて、コメントにも「全球のアトラスは選べない」とある。G12-GR48-IMPOSTOR-GBUFFER の done-when にもこの点は無い。一方で `Tools/ImpostorBaker/Main.cpp:371` は `FullOctahedral` で焼けて、`ImpostorBakeMetadata::Layout`(`ImpostorBake.h:34`)に方式を残す。また、後に回る G12-GR48-LAYER-SHADOW は、GR47 の配置の層にある回った個体を `ImpostorGBufferPass` で描く。そこで次の (2)〜(5) を満たす。(2) `ImpostorBatch`(またはそのパスの束ごとの定数)が、アトラスの `ImpostorBakeMetadata::Layout` を運ぶ。`impostor_gbuffer.frag` は決め打ちの上半球をやめ、その方式を `EncodeImpostorOctahedral`(`Assets/Shaders/Common/ImpostorOctahedral.glsl`)に渡してセルを選ぶ。全球で焼いたアトラスも、ベイクと同じ関数・同じ式でセルを引く。(3) 視線の向きは、`packet.InstanceData` にある個体の世界行列の回転の逆(拡縮は除いて正規化する)で Y-up のオブジェクトの座標へ回してから符号化する。アトラスから読んだオブジェクトの空間の法線は、同じ回転でワールドへ戻す。深度のアトラスで `gl_FragDepth` を補正するときも、同じオブジェクトの空間の視線を使う。(4) 回っていない上半球の個体では、セルの選び方が変更の前と同じになる。F11 のインポスターの見本と既定の起動画面は変えない(絶対規則 7)。(5) Debug で `Game` のビルドが通る。
+- done-when: (1) ロードマップ 2275 行の規約(ベイクと実行時の両方で、Y-up のオブジェクトの座標へ回してから符号化する)に、GBuffer へ書くインポスターをそろえる。全球(`FullOctahedral`)で焼いたアトラスも、後に回る G12-GR48-LAYER-SHADOW の回った個体も、正しいセルで描く。(2) `ImpostorBatch`(またはパスの束ごとの定数)が、アトラスの `ImpostorBakeMetadata::Layout` を運ぶ。`impostor_gbuffer.frag` は決め打ちの上半球をやめ、その方式を `EncodeImpostorOctahedral`(`Assets/Shaders/Common/ImpostorOctahedral.glsl`)に渡してセルを選ぶ。全球のアトラスも、ベイクと同じ式でセルを引く。(3) 視線の向きは、`packet.InstanceData` にある個体の世界行列から取り出した回転 Q の逆で Y-up のオブジェクトの座標へ回してから符号化する。Q は、GLSL の世界行列(`CreateWorldRowVector` が作る S·Q の形)の各行を正規化して取り出す。オブジェクトの空間の法線は同じ Q でワールドへ戻す。深度のアトラスで `gl_FragDepth` を補正するときも、同じ視線を Q でワールドへ戻した向きを使う。Q はどの入力でも直交にする。
+  - 退化した行(拡縮 0)が 1 行なら、残る 2 行の外積で作り直す。2 行なら、残る 1 行を軸にした直交の基底にする。3 行なら単位行列にする。固定の軸では置き換えない。例: Z 軸 45°・拡縮 (0,1,1) の個体は、拡縮が無い同じ回転の個体と同じセルを選ぶ。
+  - 負の拡縮(鏡映)は、正規化した行に残る符号を含む直交行列のまま使う。セルの選び方と法線は鏡映した形に合わせる。例: 回転なし・拡縮 (-1,1,1) を +X から見ると、-X 側のセルを選び、法線の X が反転する。
+  - セルの中の絵の左右の反転と、法線への非一様の拡縮(S⁻¹)の分は扱わない。この 2 点は `PROGRESS.md` に既知の限界として書く。
+  (4) 回っていない上半球の個体では、セルの選び方を変更の前と同じにする。F11 のインポスターの見本と既定の起動画面は変えない(絶対規則 7)。(5) BOM を除いた一時コピーで vert と frag が glslc を通る。Debug で `Game` のビルドが通る。試験は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Assets/Shaders/impostor_gbuffer.vert, Assets/Shaders/impostor_gbuffer.frag, Library/Core/Public/Rendering/ImpostorGBufferPass.h, Library/Core/Private/Rendering/ImpostorGBufferPass.cpp, Library/Core/Public/Rendering/FramePacket.h, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Library/Core/Private/Component/ImpostorComponent.cpp, TASKS.md, PROGRESS.md
 - from: G12-GR48-IMPOSTOR-GBUFFER
