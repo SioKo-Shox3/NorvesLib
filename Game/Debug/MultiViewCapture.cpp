@@ -84,11 +84,6 @@ namespace Game::Debug
         const VariableArray<String>& arguments, Game::Scenes::SceneViewSwitch* pViewSwitch)
     {
 #if NORVES_BUILD_DEVELOPMENT
-        if (Rendering::HasCaptureSessionPass(plan, Rendering::CaptureSessionPass::ObjectId))
-        {
-            LOG_ERROR("CAPTURE_SESSION object_id はまだ撮影できません");
-            return false;
-        }
         if (plan.Frames.empty())
         {
             LOG_ERROR("CAPTURE_SESSION 撮影するフレームがありません");
@@ -646,7 +641,8 @@ namespace Game::Debug
                 !MoveSessionAovFile(files.Depth16Png, basePath + ".depth16.png") ||
                 !MoveSessionAovFile(files.Depth8Png, basePath + ".depth8.png") ||
                 !MoveSessionAovFile(files.NormalExr, basePath + ".normal.exr") ||
-                !MoveSessionAovFile(files.Normal8Png, basePath + ".normal8.png"))
+                !MoveSessionAovFile(files.Normal8Png, basePath + ".normal8.png") ||
+                !MoveSessionAovFile(files.ObjectIdPng, basePath + ".object_id.png"))
             {
                 Fail("aov_save_failed");
                 return false;
@@ -669,6 +665,13 @@ namespace Game::Debug
             {
                 addFile(CaptureSessionPass::NormalView, ".normal.exr");
                 addFile(CaptureSessionPass::NormalView, ".normal8.png");
+            }
+            if (options.bObjectId)
+            {
+                addFile(CaptureSessionPass::ObjectId, ".object_id.png");
+                record.bHasObjectTable = true;
+                record.ObjectIds = aov.Camera.ObjectIds;
+                record.ObjectNames = aov.Camera.ObjectNames;
             }
         }
         return true;

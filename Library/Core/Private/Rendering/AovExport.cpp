@@ -8,7 +8,6 @@
 #include "Engine/Engine.h"
 #include "Object/Entity.h"
 #include "Object/World.h"
-#include "Rendering/SceneProxy.h"
 #endif
 
 #include "Logging/LogMacros.h"
@@ -16,6 +15,8 @@
 #include "Rendering/ExrImageWriter.h"
 #include "Rendering/FrameCaptureTypes.h"
 #include "Rendering/PngWriter16.h"
+#include "Rendering/SceneProxy.h"
+#include "Text/JsonWriter.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -85,6 +86,47 @@ namespace NorvesLib::Core::Rendering
         return static_cast<uint32_t>(rgba[0]) |
                (static_cast<uint32_t>(rgba[1]) << 8u) |
                (static_cast<uint32_t>(rgba[2]) << 16u);
+    }
+
+    void WriteAovObjectTableJson(JsonWriter& writer, const char* key,
+                                 const Container::VariableArray<uint64_t>& objectIds,
+                                 const Container::VariableArray<Container::String>& objectNames)
+    {
+        if (key)
+        {
+            writer.BeginArray(key);
+        }
+        else
+        {
+            writer.BeginArray();
+        }
+        for (size_t index = 0; index < objectIds.size(); ++index)
+        {
+            const uint64_t objectId = objectIds[index];
+            writer.BeginObject();
+            writer.WriteUInt64("id", index + 1u);
+            writer.WriteUInt64("object_id", objectId);
+            if (IsMegaScatterProxyKey(objectId))
+            {
+                const uint32_t batch = static_cast<uint32_t>((objectId >> 32u) & 0x3FFFFFFFu);
+                const uint32_t input = static_cast<uint32_t>(objectId);
+                writer.WriteNull("name");
+                writer.BeginObject("scatter");
+                writer.WriteUInt64("batch", batch);
+                writer.WriteUInt64("input", input);
+                writer.EndObject();
+            }
+            else if (index < objectNames.size() && !objectNames[index].empty())
+            {
+                writer.WriteString("name", objectNames[index]);
+            }
+            else
+            {
+                writer.WriteNull("name");
+            }
+            writer.EndObject();
+        }
+        writer.EndArray();
     }
 
 #if NORVES_BUILD_DEVELOPMENT
@@ -670,34 +712,10 @@ namespace NorvesLib::Core::Rendering
 
     void AppendAovObjectTableJson(const FrameCaptureAovCamera& camera, Container::VariableArray<char>& outJson)
     {
-        const auto& objectIds = camera.ObjectIds;
-        const auto& objectNames = camera.ObjectNames;
-        const char* separator = "";
-        outJson.push_back('[');
-        for (size_t index = 0; index < objectIds.size(); ++index)
-        {
-            const uint64_t objectId = objectIds[index];
-            AppendFormat(outJson, "%s{\"id\": %zu, \"object_id\": %llu, \"name\": ",
-                         separator, index + 1u, static_cast<unsigned long long>(objectId));
-            separator = ", ";
-            if (IsMegaScatterProxyKey(objectId))
-            {
-                const uint32_t batch = static_cast<uint32_t>((objectId >> 32u) & 0x3FFFFFFFu);
-                const uint32_t input = static_cast<uint32_t>(objectId);
-                AppendFormat(outJson, "null, \"scatter\": {\"batch\": %u, \"input\": %u}", batch, input);
-            }
-            else if (index < objectNames.size() && !objectNames[index].empty())
-            {
-                const String& name = objectNames[index];
-                AppendQuotedJsonString(outJson, name.c_str(), name.size());
-            }
-            else
-            {
-                AppendFormat(outJson, "null");
-            }
-            outJson.push_back('}');
-        }
-        outJson.push_back(']');
+        JsonWriter writer;
+        WriteAovObjectTableJson(writer, nullptr, camera.ObjectIds, camera.ObjectNames);
+        const String json = writer.ToString();
+        outJson.insert(outJson.end(), json.begin(), json.end());
     }
 
     void AppendAovExportJson(const CapturedAov& aov, const AovExportOptions& options, const AovExportFiles& files,
@@ -764,9 +782,9 @@ namespace NorvesLib::Core::Rendering
         {
             AppendFormat(outJson,
                          "    \"object_id\": {\"meaning\": \"per_pixel_object_id\", "
-                         "\"encoding\": \"id = r + 256 * g + 65536 * b, a = 255\", \"empty_value\": 0, \"max_id\": %u, "
+                         "\"encoding\": \"%s\", \"empty_value\": 0, \"max_id\": %u, "
                          "\"source\": \"capture_aov_ids_green\", \"count\": %zu, \"objects\": ",
-                         AOV_OBJECT_ID_MAX, aov.Camera.ObjectIds.size());
+                         AOV_OBJECT_ID_ENCODING, AOV_OBJECT_ID_MAX, aov.Camera.ObjectIds.size());
             AppendAovObjectTableJson(aov.Camera, outJson);
             AppendFormat(outJson, "},\n");
         }
