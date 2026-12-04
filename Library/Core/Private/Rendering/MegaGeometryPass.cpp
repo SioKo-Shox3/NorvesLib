@@ -4102,9 +4102,9 @@ namespace NorvesLib::Core::Rendering
         // 件数バッファの値も装置の maxDrawIndirectCount 以下でなければならない。超えうるフレームは、
         // 多重描画か 1 件ずつの間接描画で区間の容量まで描く。
         const bool bUseIndirectCount = caps.bDrawIndirectCount && maxSectionClusterTotal <= caps.MaxDrawIndirectCount;
-        // 件数つきか多重の間接描画では、区間の容量を装置の上限以下に抑える。
-        // 1 件ずつ描く場合は、設定値を区間の上限として使う。
-        const uint32_t drawCallLimit = (bUseIndirectCount || caps.bMultiDrawIndirect)
+        // 件数つきか多重の能力がある装置では、そのフレームで件数つきを使うかに関わらず、区間の容量を装置の上限以下に抑える。
+        // どちらの能力も無い装置は 1 件ずつ描き、設定値を区間の上限として使う。
+        const uint32_t drawCallLimit = (caps.bDrawIndirectCount || caps.bMultiDrawIndirect)
                                            ? std::min(m_Settings.MaxDrawCount, caps.MaxDrawIndirectCount)
                                            : m_Settings.MaxDrawCount;
         uint64_t commandsPerPass = 0;
