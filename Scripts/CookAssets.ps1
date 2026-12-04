@@ -34,10 +34,11 @@
 # 古ければ AssetCook のビルドし直しを求めて止める（飛ばし・移行・-CheckStamps には適用しない）。
 # 元画像が無い項目は飛ばし、"COOK_ASSETS missing=<path>" を出す（クックの失敗にはしない）。
 #
-# 対象を絞る: -OnlyLogicalPath（ワイルドカード可。論理パスと -like で照合）に合う項目だけを焼き（印が同じなら飛ばす。
-# -Force で印が同じでも焼き直す）、合わない項目は焼かず、既存の manifest.json の項目をそのまま引き継ぐ（パッケージにも状態にも触れない）。
-# AssetCook の実行ファイルが変わって全項目の印が変わっていても、対象外は焼き直されない。既存のマニフェストに無い項目があれば失敗する
-# （先に全体をクックする）。
+# 対象を絞る: -OnlyLogicalPath（ワイルドカード可。論理パスと -like で照合）に合う項目を焼く（印が同じなら飛ばす。-Force で焼き直す）。
+# 対象外の項目が既存の manifest.json にあればそのまま引き継ぐ（パッケージにも状態にも触れない）。
+# 既存のマニフェストに無い対象外の項目は COOK_ASSETS cooked_missing_untargeted=<論理パス> を出し、対象と同じ手順で処理して加える。
+# 未登録の対象外項目を焼けなければ COOK_ASSETS failed_missing_untargeted=<論理パス> を出し、マニフェストに載せずに続ける。
+# manifest.json 自体が無ければ失敗する（先に全体をクックする）。
 #
 # 印だけ照らす: -CheckStamps は焼かず、-OnlyLogicalPath に合う項目ごとに今の入力から印を求めて状態の印と比べ、
 # "COOK_STAMP logical=<論理パス> package=<パッケージ> status=<match|stale|state_missing|state_invalid|package_missing>" を出す
@@ -497,16 +498,21 @@ function Invoke-CookEntry {
         [bool]$IsNvtrnTerrain = $false
     )
 
-    # 対象を絞っているとき、対象外は焼かず、既存のマニフェストの項目（埋め込みの画像を含む）を引き継ぐ
+    $isMissingUntargeted = $false
+    # 対象外の項目が既存のマニフェストにあれば、埋め込みの画像も含めて引き継ぐ
     if (($script:OnlyPatterns.Count -gt 0) -and (-not (Test-OnlyTarget -LogicalPath $LogicalPath))) {
         $carried = @($script:PreviousAssets | Where-Object {
                 ($_.cooked_package -eq $CookedPackage) -or $_.cooked_package.StartsWith("$CookedPackage.")
             })
-        if (($carried.Count -lt 1) -or ($carried[0].cooked_package -ne $CookedPackage)) {
-            throw "対象外の項目が既存のマニフェストにありません（先に全体をクックしてください）: $LogicalPath"
+        if (($carried.Count -ge 1) -and ($carried[0].cooked_package -eq $CookedPackage)) {
+            $script:untouchedCount++
+            return $carried
         }
-        $script:untouchedCount++
-        return $carried
+        if ($script:CheckStampsOnly) {
+            return @()
+        }
+        $isMissingUntargeted = $true
+        Write-Host "COOK_ASSETS cooked_missing_untargeted=$LogicalPath"
     }
 
     $missing = @($SourceTexts | Where-Object { -not (Test-Path -LiteralPath (Resolve-RepoPath $_) -PathType Leaf) })
@@ -623,6 +629,11 @@ function Invoke-CookEntry {
     # AssetCook の標準出力が関数の戻り値（項目）に混ざらないよう、ホストへ流す
     & $script:AssetCookPath @arguments | Out-Host
     if ($LASTEXITCODE -ne 0) {
+        if ($isMissingUntargeted) {
+            Write-Host "COOK_ASSETS failed_missing_untargeted=$LogicalPath exit=$LASTEXITCODE"
+            Remove-Item -LiteralPath $script:TemporaryManifestPath -ErrorAction SilentlyContinue
+            return $null
+        }
         throw "AssetCook が失敗しました（exit code $LASTEXITCODE）: $LogicalPath"
     }
 
