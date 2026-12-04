@@ -14912,3 +14912,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 スクリプトのイベントの購読・遅延キュー・配送の核: 着地(直し 0 回)
 - U4 Camera と Anim の名前空間: 着地(直し 0 回)
 - U5 Audio の名前空間(モジュールの登録の口): 着地(直し 0 回)
+- U3 Env の名前空間: 着地(直し 0 回)
