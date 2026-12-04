@@ -14711,63 +14711,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `.harness/runs/20261202-090454/verify-G8-GR76-RESET-LIFETIME-P1-build-3.txt`(`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0、`GameApplicationHandler.cpp` を再コンパイルして `Game.exe` まで通った)。`.harness/runs/20261202-090454/verify-G8-GR76-RESET-LIFETIME-P1-grep-3.txt`(`HasPendingTransitions` が OnUpdate の 1 行に出る、`GetSaveService().Update` の呼び出しは 1 か所、numstat 2 通り一致)。試験は作らず回さず、Game は起動していない。
 - 人が見るときの見どころ(G8-GR76-RESET-CHECK の範囲): Tick の中で出た保存の要求は、早くても次のフレームの先頭(OnUpdate)で書き始める。プレイ中に自動保存・`Save` の要求を出すと、終了を待たずに保存のファイルが書かれること、ゲームモードの遷移(ランチャー⇔各シーン・リセット)の途中では書き始めないことを、人がゲームで確かめる。見た目の変更は無い。
 - Notes: Codex の利用枠が切れているため、反復 1 の判断役の判断(このタスクに限り指揮役が書く)に沿って、1 ファイルの変更を指揮役が直接入れた。計画の U1(作業ツリー `NorvesLib-5-u1`)は使っていない。
-- U2 World に Entity の除去の通知の口を足す: 着地(直し 0 回)
-- U3 スクリプトの登録の口 IScriptBindingRegistry と AngelScript の実装、IModule の登録のフックを足す: 着地(直し 0 回)
-- U1 公式 zip から add-on 5 つを写し、ベンダーのターゲットでビルドする: 着地(直し 1 回)
-- U4 RegisterTypes の中身を Bindings/ の 5 つのファイルと束縛の文脈へ分け、ScriptRuntime からはそれを呼ぶだけにする: 着地(直し 1 回)
-- U5 EntityRef を束縛の文脈が持つハンドルの表（Entity* と世代）の値型へ一般化する: 着地(直し 0 回)
-- U6 add-on（文字列・配列・文字列の補助・辞書・数学）をスクリプトのエンジンに登録する: 着地(直し 1 回)
-- U7 Vector2・Vector3 の演算と Quaternion・Transform を値の写しで登録し、Math 名前空間に Slerp・Lerp・LookRotation などを出す: 着地(直し 1 回)
-- U8 ScriptRuntime に乱数・入力・クエリ・時間の持ち主を渡す口、時間の状態、固定ステップの印、モジュールの束縛の呼び出しを足す: 着地(直し 0 回)
-- U9 Time・Log・Random の名前空間を公開する: 着地(直し 0 回)
-- U10 Input の名前空間を公開する（アクション・軸・固定ステップの押下・生のキー）: 着地(直し 0 回)
-- U11 Query の名前空間を公開する（Raycast・Overlap・球とカプセルの掃引、レイヤーとフィルタ）: 着地(直し 0 回)
-- U12 World の名前空間（Spawn・Find・Destroy）と EntityRef の回転・名前を公開する: 着地(直し 0 回)
-- U13 文書を登録の口と公開 API に合わせ、Game の Debug ビルドで仕上げを確かめる: 着地(直し 0 回)
-
-## G18-GR98-API-CORE(2026-12-02、run 20261202-114508 の反復 1〜3、完了)
-- Done: AngelScript 2.38.0 の公式 zip（SHA-256 一致）から scriptstdstring・scriptarray・scriptdictionary・scriptmath・scripthelper を無改変で `Library/ThirdParty/angelscript/add_on/` へ写し、`UPSTREAM.json` にファイルごとの大きさと SHA-256 を足してベンダーのターゲットでビルドする。`Docs/ThirdParty/AngelScript.md` を直した。
-- Done: 登録の口 `IScriptBindingRegistry`（失敗した宣言と出どころをログに出す）と AngelScript の実装を足し、`RegisterTypes` は `Bindings/ScriptBindings{Core,Math,Entity,Input,Query}.cpp` をこの順に呼ぶだけにした。`IModule::RegisterScriptBindings` を足し、ApplicationProcessor が InstallAll の後に全モジュールへ `ScriptRuntime::RegisterModuleBindings` を呼ぶ。
-- Done: `ScriptRuntimeServices`（気象・乱数・InputSystem・InputMapper・SceneQuery・TimeSystem）と `Initialize(World&, const ScriptRuntimeServices&)` を足した（既存の Initialize は署名を保って委ねる）。
-- Done: 型 `Vector2`・`Vector3`・`Quaternion`・`Transform`（値の写し）と `Math` の Slerp・Lerp・LookRotation ほか。`EntityRef` を束縛の文脈が持つハンドルの表（Entity* と世代）の値型にし、名前と既存のメソッドを保ったまま `GetRotation`・`SetRotation`・`GetName` を足した。World から除かれた Entity の参照は `NotifyEntitySubtreeRemoved` の通知で世代を進めて無効にする。
-- Done: 名前空間 `Time`（dt・fixedDt・now・timeScale）・`Log`（Info・Warning・Error）・`Random`（Gameplay・AI・Cosmetic のストリーム）・`Input`（アクション・軸・生のキー。固定ステップ中の Pressed は ConsumeFixedPress）・`Query`（Raycast・RaycastAll・OverlapSphere・OverlapCapsule・SweepSphere・SweepCapsule と QueryFilter のレイヤー・トリガー・無視する Entity）・`World`（Spawn・Find・Destroy）を公開した。宣言の一覧は `Docs/Architecture/Scripting.md` の「束縛の登録と公開 API」。
-- 確かめ: `.harness/runs/20261202-114508/verify-G18-GR98-API-CORE-final-build.txt`（全単位の入った先頭 8b35eab で `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0、Scripting/Bindings の全ファイルを再コンパイルして `Game.exe` まで通った）。verify の ctest の行は回さない決まり。
-- 人が見るときの見どころ: `Assets/Scripts/M6Mover.as` を載せたシーンで、スクリプトの動き（位置・アニメの指定・保持）が前と同じこと。新しい API（Time・Log・Random・Input・Query・World・Math）はスクリプトから呼んだときに確かめる。
-- Notes: 試験は作らない決まりにより、done-when (5) の `ScriptBindingsApiTest`・`ScriptApiSurfaceTest` と `Test/Core/Scripting/ScriptApiSurface.txt`、`Docs/Testing.md` の 3 点は作っていない。既存の Scripting の試験は回していない。
-- Notes: scripthelper が参照する公式の `add_on/autowrapper/aswrappedcall.h` も無改変で写した（ヘッダだけ。`UPSTREAM.json` の `addOnIncludeDependencies`）。std::string は add-on の `string` の束縛の境界だけで使う。
-- Notes: EntityRef は Entity 単位の参照で、ScriptComponent の破棄だけでは無効にならない（Entity かその祖先の破棄予約・World からの除去で無効）。気象の関数（G7-GR49-ENV-INTERFACES）は名前を変えずに Core の登録へ移した。
-- Notes: モジュールのスクリプトの束縛の登録が失敗したときはログに出して起動を続ける。`Time::dt` は固定ステップ中は固定の長さ、`Time::now` は BeginFrameMaintenance の dt の合計。`Log` は Release で無音。
-- Notes: `World::Spawn` はシーンの JSON の最初のルートだけを Prefab にしてパスごとにキャッシュする。Prefab の木の中の Entity 参照（EntityRefId）は張り替えない（公開の ReconcileWithSchema が外すため）。位置・回転は SpawnPrefab の後に入れる。`World::Find` は木の線形の探索（名前・ObjectId の索引は G12 の GR41）。
-
-## G18-GR98-API-CORE(2026-12-02、run 20261202-114508 の反復 4、再検証の取り直し)
-- Done: 反復 3 の後の再検証の失敗は、`NorvesAudioDomain` のコンパイル中の `C1060: ヒープの領域を使い果たしました`（ほかの並列ワーカーのビルドが重なり、空きメモリが 1.9 GB まで減っていた）だけで、コードの誤りではない。この作業ツリーの build で同時のコンパイル数を絞って続きをビルドした後、`cmake --build build --config Debug --target Game -- /m:1` を回し直して EXIT=0・エラー 0（`.harness/runs/20261202-114508/aux-G18-GR98-API-CORE-verify-build.txt`、続きのビルドは `aux-G18-GR98-API-CORE-warm-build.txt`）。コードは反復 3 で確かめた先頭 8b35eab から変えていない。
-- Notes: verify の `AngelScriptBootstrapTest`・`ScriptComponentTickTest`・`ScriptHotReloadTest` のターゲットは試験を消した後なので CMake に無く、ビルドの行は `--target Game` だけで回す。
-- U14 World の木から部分木が外れる全経路で除去の通知を出す: 着地(直し 0 回)
-- U19 U15 のレビュー済みのパッチを今の先頭に当ててビルドする: 着地(直し 0 回)
-- U20 U16 のレビュー済みのパッチを今の先頭に当ててビルドする: 着地(直し 0 回)
-- U17 World::Spawn で生成したインスタンスの中の EntityRefId を生成した Entity へ張り替える: 着地(直し 0 回)
-- U18 文書を直しの後の動きに合わせ、タスクの verify（Game の Debug ビルド）で仕上げを確かめる: 着地(直し 1 回)
-
-## G18-GR98-API-CORE(2026-12-03、run 20261202-230228 の反復 2、差し戻しの直しと完了)
-- Done: 差し戻しの 6 件と軽微な 1 件を直した。World の木から部分木が外れる全経路（破棄・`RemoveInner` による切り離し・木にいるままの解放）で除去を通知して EntityRef の世代を進める。スクリプトの呼び出しをまたいで束縛の表の要素を持ち越さず、戻った後に番号と世代で引き直す。`Time::fixedDt` は FixedTick の無いシーンでも固定ステップの各歩の入口で記録する。`World::Spawn` の位置と回転は PrefabOverrideSet で World に入れる前に当て、BeginPlay から見える。読み込みに成功したシーンだけをキャッシュする。EntityRef の例外の文を日本語にした。
-- Done: `World::Spawn` で生成したルートの中の `EntityRefId`（Entity・Component のプロパティ）を、`SpawnPrefab` の alias の対応表で生成した Entity の新しい ObjectId へ張り替える（BeginPlay の後。シーンの読み込みと同じ順）。張り替えの表は Prefab と一緒にパスごとにキャッシュする。`Docs/Architecture/Scripting.md` を直しの後の動きと残る制限に合わせた。
-- 確かめ: 先頭 afe7b51 の内容で `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（Game.exe のリンクまで、エラー 0。参照の張り替えのコードは初回が別ワーカーと重なったコンパイラのヒープ不足 C1060 で、同じコマンドの再実行で EXIT=0）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は全単位で一致。
-- Next: 人がゲームで見るときの見どころ — スクリプトから `World::Spawn` で、同じルートの中で親の Component が子 Entity を指すシーンの JSON を生成し、生成した子を参照が指すこと、`BeginPlay` で読む位置が指定した位置であること、生成した Entity を `World::Destroy` した後に古い `EntityRef` の `IsValid()` が false になること。
-- Notes: 上の反復 1〜3 の Notes のうち「Prefab の木の中の Entity 参照は張り替えない」「位置・回転は SpawnPrefab の後に入れる」はこの反復で解消した。残る制限は、別のルートを指す `EntityRefId` は参照なしになること、スキーマ照合で Entity か Component が落ちた文書では張り替えをあきらめる（参照があれば警告）こと、ルートが 2 つ以上なら最初のルートだけを生成すること、`World::Find` が線形の探索であること。
-- Notes: 試験は作らない・回さない決まりにより、done-when (5) の試験 2 本・`ScriptApiSurface.txt`・`Docs/Testing.md` の 3 点は作っていない。verify の ctest は回していない。
-- U21 束縛の世代番号をスクリプトを呼ぶ前に発行し、再読込の候補の分も先に確保する: 着地(直し 0 回)
-- U22 Spawn の参照の張り替えを、照合で除外された Component・Entity・ルートがあっても生き残った組で行う: 着地(直し 0 回)
-- U23 World の終了中は SpawnPrefab を拒み、EndPlay からの生成で Finalize が終わらなくなるのを防ぐ: 着地(直し 0 回)
-- U24 文書を直しの後の動きに合わせ、タスクの verify（Game の Debug ビルド）で仕上げを確かめる: 着地(直し 0 回)
-
-## G18-GR98-API-CORE(2026-12-03、run 20261202-230228 の反復 3、差し戻しの直しと完了)
-- Done: スクリプトの束縛の世代番号を、`BindComponent` ではスクリプト（コンストラクタ・BeginPlay）を呼ぶ前に発行し、再読込では候補を作る前に候補の数だけ確保する。BeginPlay の中の `World::Spawn` で入れ子に束ねた束縛が、固定ステップの「この歩の途中で束ねた束縛」の判定で毎歩飛ばされなくなった（次の歩から呼ばれる）。
-- Done: `World::Spawn` の参照の張り替えを、スキーマ照合がルート・Entity・Component を除外した文書でも行う。照合と同じ除外の規則（ルートの formatVersion、Entity と Component のクラスの解決）で文書の記録と生成する節を組にし、クラスの安定 ID と数で突き合わせ、持ち主と参照先がどちらも生成された参照を張り替える。対象は照合を通った最初の文書のルートの添字を指す参照。
-- Done: `World::Finalize` がルートを破棄している間は `World::IsFinalizing()` が true になり、`SpawnPrefab` は警告を出して nullptr を返す（スクリプトの `Spawn` は無効な EntityRef）。終了時に EndPlay から後継を生成するプレハブで Finalize が終わらなくなるのを防ぐ。通常のプレイ中の EndPlay からの生成はそのまま。`Docs/Architecture/Scripting.md` を合わせた。
-- 確かめ: 全単位の入った先頭 578b2fb（文書の変更の前）の内容で `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（Game.exe のリンクまで、エラー 0。`.harness/relay/G18-GR98-API-CORE-U24-verify.txt`）。各単位でも同じビルドが EXIT=0、`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
-- Next: 人がゲームで見るときの見どころ — BeginPlay の中で `World::Spawn` からスクリプト付きのプレハブを 2 体生成し、2 体目の FixedTick が毎歩呼ばれること。旧版の未知の Component を含むシーンの JSON を `Spawn` しても、同じルートの中の親から子への参照（例: SpringArm の PivotObjectId）が生成した子を指すこと。EndPlay で後継を `Spawn` するプレハブを置いたままゲームを閉じても終了できること。
-- Notes: 張り替えの組の作り方は SceneSerializer の照合の除外の規則をなぞっている（SceneSerializer はこのタスクの paths の外）。照合側の規則が変わってクラスの安定 ID か数が合わなくなったときは、張り替えを全部省いて警告する。
-- Notes: 試験は作らない・回さない決まりにより、done-when (5) の試験 2 本は作っていない。verify の ctest は回していない。
 
 ## G9-GR15-POSE-MODIFIER-BASE-P1(2026-12-01、run 20261201-020142・反復 1)
 - In progress: 1 単位に切った。U1 は AnimatorComponent に最後に成功した設定の元(JSON と型の表の項目の写し)・設定から作った modifier の一覧・最後の解決の報告(`GetPoseModifierConfigReport`)を持たせ、`SetGraph` の成功時に新しい骨格とパラメータで解決し直して設定の分だけ差し替え(解決できなければ外して警告し、`SetGraph` は true のまま)、Apply の成功→失敗の変わり目だけ警告を出し、`AnimationRuntime.md` に付け替えの規則を書く。確かめは Debug の全体ビルドと numstat の 2 通り。
@@ -15095,11 +15038,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: 台本の構文の検査は exit code 0。台本の `Get-ExportFiles` そのものを一時フォルダの実ファイルに当て、`-IncludeUnexpected` で `0000.color.png`・`0000.png`・`0001.exr`・`0000..png`・`0001..exr`・`0000...color.png`・`0002.PNG` などが列挙され、`manifest.json`・`a0000.png`・`0000.txt`・`0000png`・`0000-color.png` は外れ、既知の名前の絞り込みでは `0000.color.png` だけが残る。Game の Debug ビルド(`cmake --build build --config Debug --target Game -- /m:1`)は `Game.exe` までリンクしてエラー 0 件・終了コード 0。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 10 追加・2 削除で一致。
 - Next: 起動しての書き出しの実行と PT・ラスタの距離の比べは G18-GR102-CHECK(撮影・起動の確かめは回さない決まり)。
 
-## G18-GR98-API-CORE(2026-12-04、run 20261204-104442 の反復 1、人の判断で再開・差し戻しの直しと完了)
-- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ(PROGRESS.md の追記どうしの衝突だけで、両方を残して解決)。取り込みで TASKS.md の verify は `Game` の Debug ビルドの 1 行、paths は試験の置き場を外した形になった。
-- Done: `ScriptRuntime::Shutdown()` と破棄時の後始末は、最初の `EndPlay` より前に終了中の印(`ScriptBindingContext::SetShuttingDown`)を立て、`ClearLifecycleState` と `Initialize` で下ろす。終了中は `BindComponent()` が新しい束縛を受け付けずに `NotInitialized` を返し(ScriptComponent は今の警告のログを出す)、スクリプトの `World::Spawn` は生成せずに無効な `EntityRef` を返す。既存の束縛の `EndPlay` は今のまま呼ぶ。走査の後・束縛の表を捨てる前に Component が残る番号があれば、警告を出して `EndPlay` を呼ばずに解放し、後始末の後にどの ScriptComponent にも束縛のハンドルが残らないようにした。エンジンの解放に失敗して cleanup-pending のまま戻るときは、終了中のまま次の `Shutdown()` を待つ。`World::Finalize` 中の `SpawnPrefab` の拒否はそのまま。`Docs/Architecture/Scripting.md` に終了中の扱いを書いた。
-- U25 ScriptRuntime の後始末の間は終了中にし、新しい束縛と Spawn を拒み、走査の後に残った束縛を EndPlay なしで解放する: 着地(直し 0 回)
-- 確かめ: 取り込み後の先頭 067a8ea に U25 を載せた内容で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、`Game.exe` のリンクまで通りエラー 0 件(`.harness/runs/20261204-104442/G18-GR98-API-CORE-U25-verify.txt`)。ScriptRuntime.cpp・ScriptBindingContext.cpp はコンパイルされ、警告も出ていない。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 42 追加・1 削除で一致。
-- Next: 人がゲームで見るときの見どころ — `EndPlay` で ScriptComponent 付きのプレハブを `World::Spawn` するスクリプトを置いたままゲームを閉じても、終了時のログに束縛の失敗の警告が出るだけで後始末が終わり、プロセスが閉じること。既存の `.as` が動くかの確かめは G18-GR98-CHECK(撮影・起動の確かめは回さない決まり)。
-- Notes: done-when (5) の試験 2 本(`ScriptBindingsApiTest`・`ScriptApiSurfaceTest`)は、試験を作らない・回さない決まりにより作っていない。verify の ctest も回していない。公開面の変化と宣言の登録の失敗は、起動時のログ(`IScriptBindingRegistry` が失敗した宣言の文字列を出す)で見る。
-- Notes: 残課題 — 木にいるまま解放される Entity(`Entity::Finalize`)では、除去の通知の後に子の Component を解放するので、ScriptComponent の `EndPlay` の中で `MakeEntityRef(owner)` が作った参照の表の行が掃除されずに残る。今の API ではその行を解決する経路は無い。直すなら `MakeEntityRef` で除去中の Entity を拒む。
+- U1 スキンメッシュのリビジョンをプロセス内で一意の番号から採り、インデックスの差し替えでも進める: 着地(直し 2 回)
+## 2026-12-04 G10-GR19-ANCHOR-ATTACH-P1（run 20261204-062513 の反復 2、done）
+- Done: `SkinnedMeshResource` のリビジョンを、全インスタンスで共有する採番(`Thread::Atomic<uint64_t>` を 1 から FetchAdd。0 は未設定として使わない)から採るようにした。作成時・`SetVertices`・`SetIndices`(split の資産で拒否したときは進めない)・`SetSplitMesh`・`SetMeshNodeGlobalTransform`・`Unload` のたびに新しい値を割り当てるので、別のメッシュどうしで値が重ならない。値の重複を防ぐためコピーと代入を禁止した。`JointTriangleBuckets` と `GetPoseRevision` のコメントを新しい保証に合わせた。
+- 確かめ: Debug の全体のビルド(`cmake --build build --config Debug -- -m:1`)が EXIT=0・エラー 0 件で、`Core.lib` と `Game.exe` まで通った。行末は numstat の 2 通りで一致。
+- Notes: done-when (3) の `SkinnedSurfaceAnchorTest` への追加と (5) の既存の試験の実行は、試験を作らない・回さない決まり(絶対規則 11)で行っていない。描画の見た目は変わらない(アンカーの照合の値だけが変わる)ので、ゲームで見る場所は無い。
+- Next: G10-GR19-ANCHOR-ATTACH の「資産の差し替えで外れる」はこの保証の上で成り立つ。
