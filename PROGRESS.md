@@ -14603,3 +14603,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 伏せ字の照合の範囲: 6 点の固定の畳み → 両方が ASCII なら ASCII の表 → 片方でも ASCII でない BMP の対は OS の CompareStringOrdinal → 補助平面は Unicode 16.0 の CaseFolding の 8 範囲(Deseret・Osage・Vithkuqi・Old Hungarian・Garay・Warang Citi・Medefaidrin・Adlam)。既知の限界(対象外): これ以外の OS の比べと Unicode の単純ケースフォールドの違い、OS の表に無い文字、T(İ・ı)、F(ß と ss など)、正規化(NFC と NFD)の違い、8.3 の短い名前、crash.dmp の CommentStreamA(last_pass は伏せ字を通さない)。
 - Notes: 既知の限界: 取り合いの枠の窓の更新と省略の数の回収は別々の原子の操作なので、窓の切り替わりに書き込みが重なると、隣り合う窓の省略が同じ 1 行にまとまることがある(件数は失われない)。
 - Notes: 規約 3(シングルトン禁止)の例外(診断の状態を名前空間の自由関数と TU の静的な POD に置く)は、作者の確認待ちのまま(UNCERTAIN、ロードマップ A10)。
+- U20 取り合いの枠を窓と受けた件数の 1 語にし、キー 0 の書き込みでも省略を控える: 着地(直し 0 回)
