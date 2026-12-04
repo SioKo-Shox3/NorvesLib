@@ -14761,3 +14761,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: done-when (1)〜(4) の数値の確かめ（ModifierOrderTest の足先の誤差 5 mm・胸の遅れ 1°・重み 0 での一致・問い合わせの回数）は、試験を作らない・回さない決まりのため試験を作っていない。verify の ctest の行も回していない。撮影・計測の確かめは回さない決まり。
 - Notes: 人が見るときの見どころ: `--animation-debug` の AnimationDebugScene の合成の四足。18 度の斜面と階段を通るとき、胸と首の遅れ（FollowThrough）が出ている間も前脚の足先が地面から浮かず沈まないか。「姿勢の後処理」画面の FootIK の行に「解き直し 順序: 720」が出ること。
 - Next: 見た目の確かめは G9-GR15-AB-CAPTURE-CHECK（人がゲームで見る）。
+- U3 解き直しの目標を Apply の狙いへ直し、FootIK を飛ばすフレームで記録を捨てる: 着地(直し 0 回)

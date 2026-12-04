@@ -77,13 +77,17 @@ namespace NorvesLib::Core::Animation
         int32_t Order() const override;
         bool Apply(LocalPose& pose, PoseModifierContext& context) override;
         /**
-         * @brief このフレームの Apply が解いた脚だけを、そのときの足首のモデル空間位置と
-         * グローバル回転に向けて、脚の重みで二関節 IK を解き直す。
+         * @brief このフレームの Apply が解いた脚だけを、Apply が二関節 IK に渡した足首の目標と
+         * 解いた足首のグローバル回転に向けて解き直す。
          *
+         * 後段の modifier による足首のずれは脚の重みの割合だけ戻す。重みが 1 なら目標そのものを狙う。
+         * ポールは Apply と同じく今の姿勢から求める。
          * 地面の問い合わせや接地の固定・着地の状態の更新は行わない。
          * 記録を消費するため、Apply を挟まずに再度呼んだ場合は何もしない。
          */
         bool Reapply(LocalPose& pose, PoseModifierContext& context);
+        /** @brief 解き直しの記録を捨てる。このフレームに Apply を呼ばない場合も前のフレームの解を使わないようにする。 */
+        void ClearSolvedLegs();
         FootIKModifier* AsFootIKModifier() override;
         // 借用する問い合わせを差し替える。所有権は移らない。
         void SetGroundQuery(const IGroundQuery* query);
@@ -110,7 +114,6 @@ namespace NorvesLib::Core::Animation
         friend bool CreateFootIKModifier(const Procedural::PoseModifierCreateArgs&,
                                          Container::TSharedPtr<IPoseModifier>&,
                                          Procedural::PoseModifierConfigReport&);
-        void ClearSolvedLegs();
         FootIKSettings m_Settings;
         const IGroundQuery* m_GroundQuery = nullptr;
         // 骨盤を含まず、胸を含む順に保持する。
@@ -127,6 +130,8 @@ namespace NorvesLib::Core::Animation
             Math::Vector3 PoleUsed;
             Math::Vector3 FootWorld;
             Math::Vector3 ToeTargetWorld;
+            // Apply が二関節 IK に渡した足首の目標。重みを掛けた後で、届く範囲へ縮める前のモデル空間位置。
+            Math::Vector3 AimedAnkle;
             Math::Vector3 SolvedAnkle;
             Math::Quaternion SolvedAnkleRotation = Math::Quaternion::Identity;
             float SolvedWeight = 0.0f;
