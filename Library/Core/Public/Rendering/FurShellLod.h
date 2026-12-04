@@ -6,6 +6,9 @@
 
 namespace NorvesLib::Core::Rendering
 {
+    struct DrawCommand;
+    struct SkinnedViewFrustum;
+
     /** @brief GBuffer の殻描画プログラムを登録簿で識別する名前。 */
     inline constexpr const char* FurShellGBufferProgramName = "fur_shell";
 
@@ -57,6 +60,12 @@ namespace NorvesLib::Core::Rendering
      * @return 最大長と全体および使用中の領域の倍率から求めた距離（m）。
      */
     float ComputeFurMaxShellLengthMeters(const FurMaterialData& fur);
+
+    /**
+     * @brief GBuffer がスキンと毛の描画に使う視錐台判定。毛は世界の境界を最大殻長だけ広げる。
+     * @return 視錐台に入る場合は true。視錐台が無効な場合や境界が無い場合も true。
+     */
+    bool IsGBufferSkinnedDrawInView(const DrawCommand& command, const SkinnedViewFrustum& frustum);
 
     /**
      * @brief per-object UBO の FurMaterialGpuParams の後ろに置く、描画ごとの std140 定数。

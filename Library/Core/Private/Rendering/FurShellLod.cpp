@@ -1,5 +1,6 @@
 ﻿// スキンの境界または世界位置からファーの殻数を選び、殻の境界の上限を求める。
 #include "Rendering/FurShellLod.h"
+#include "Rendering/DrawCommand.h"
 #include "Rendering/SkinnedLodSelection.h"
 
 #include <algorithm>
@@ -93,5 +94,26 @@ namespace NorvesLib::Core::Rendering
             maxRegionScale = std::max(maxRegionScale, fur.Regions[index].LengthScale);
         }
         return fur.Params.MaxLengthMeters * fur.Params.LengthScale * maxRegionScale;
+    }
+
+    bool IsGBufferSkinnedDrawInView(const DrawCommand& command, const SkinnedViewFrustum& frustum)
+    {
+        if (command.Draw.PayloadKind == DrawPayloadKind::Skinned && command.Skinned.Fur &&
+            command.Skinned.bHasLocalBounds)
+        {
+            Math::AABB worldBounds;
+            if (!ComputeSkinnedWorldBounds(command.Skinned.LocalBounds, command.Draw.WorldMatrix, worldBounds))
+            {
+                return true;
+            }
+
+            const float length = ComputeFurMaxShellLengthMeters(*command.Skinned.Fur);
+            const Math::Vector3 expansion(length, length, length);
+            worldBounds.Min -= expansion;
+            worldBounds.Max += expansion;
+            return IsSkinnedBoundsInView(worldBounds, Math::Matrix4x4::Identity, frustum);
+        }
+
+        return IsSkinnedDrawInView(command, frustum);
     }
 } // namespace NorvesLib::Core::Rendering

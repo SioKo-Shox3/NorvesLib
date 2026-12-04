@@ -14,6 +14,7 @@
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
 #include "Rendering/RenderResources.h"
 #include "Rendering/ShaderManager.h"
+#include "Rendering/SkinnedLodSelection.h"
 #include "Rendering/SkinningComputePass.h"
 #include "Rendering/VertexAnimation.h"
 #include "Rendering/ViewRenderContext.h"
@@ -671,9 +672,11 @@ namespace NorvesLib::Core::Rendering
 
         ObjectIdVertexUniform frameUniform{};
         CameraViewConstants cameraConstants;
-        if (const CameraProxy* camera = context.GetActiveCamera())
+        const CameraProxy* activeCamera = context.GetActiveCamera();
+        if (activeCamera)
         {
-            cameraConstants = CameraViewConstants::BuildForDevice(*camera, context.GetActiveAspectRatio(), context.Device);
+            cameraConstants =
+                CameraViewConstants::BuildForDevice(*activeCamera, context.GetActiveAspectRatio(), context.Device);
             cameraConstants.CopyCameraPosition(frameUniform.cameraPosition);
         }
         else
@@ -682,6 +685,13 @@ namespace NorvesLib::Core::Rendering
             frameUniform.cameraPosition[2] = 4.0f;
             frameUniform.cameraPosition[3] = 1.0f;
         }
+
+        SkinnedViewFrustum skinnedViewFrustum;
+        if (activeCamera && context.SnapshotScene && context.SnapshotScene->bSkinnedViewCulling)
+        {
+            skinnedViewFrustum = MakeSkinnedViewFrustum(cameraConstants.ViewProjectionMatrix);
+        }
+
         cameraConstants.CopyShaderView(frameUniform.view);
         cameraConstants.CopyShaderProjection(frameUniform.projection);
         cameraConstants.CopyShaderView(frameUniform.previousView);
@@ -730,6 +740,11 @@ namespace NorvesLib::Core::Rendering
             if (source.Draw.PayloadKind == DrawPayloadKind::Skinned)
             {
                 if (!bRedrawSkinned)
+                {
+                    return;
+                }
+                // GBuffer と同じ視錐台判定で、GBuffer が描かなかったスキンと毛を描き直さない。
+                if (!IsGBufferSkinnedDrawInView(source, skinnedViewFrustum))
                 {
                     return;
                 }

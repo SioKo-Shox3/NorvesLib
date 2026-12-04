@@ -14968,3 +14968,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: 取り込みと限界のコメントを載せた内容で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、`Core.lib` と `Game.exe` のリンクまで通り、`: error ` は 0 件。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。
 - Next: 人がゲームで見るときの見どころ — `--aov-export=object_id` で撮ると `<名前>.export.object_id.png` と aov.json の `objects` の表が出る。撮影セッションでは各フレームの `<stem>.object_id.png` と manifest.json の `objects` が同じ表になる。Rendering3DTest で球・岩・地面がそれぞれ別の ID になり、表の名前が Entity の名前と一致すること。荒野では草・葉・インポスターの画素が 0 になること。GPU と起動の確かめは G18-GR102-CHECK(撮影・計測の確かめは回さない決まり)。
 - Notes: 試験(ObjectIdTableTest・ObjectIdExportVulkanTest)は試験を作らない・回さない決まりにより作っていない。verify の ctest も回していない。ほかの既知の限界(RGBA32F のブレンドを装置に問い合わせずに前提にする・名前の写しは 8 フレーム分・MegaGeometry の描き直しは間接描画のバッファが GBuffer の後に書き換わらない前提・草・葉・インポスターの画素は 0)は受け入れた。
+- U18 スキンと毛の視錐台カリングを GBuffer と ID の描き直しで 1 つの関数に共有し、タスクの verify を通す: 着地(直し 0 回)
