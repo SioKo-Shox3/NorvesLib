@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <thread>
 
 namespace NorvesLib::Core::Diagnostics
 {
@@ -17,20 +18,47 @@ namespace NorvesLib::Core::Diagnostics
                       std::atomic<uint8_t>::is_always_lock_free);
         static_assert(std::endian::native == std::endian::little);
 
+        struct FloodOrigin
+        {
+            uint8_t Level;
+            uint16_t Line;
+            char Category[DiagnosticLogCategoryBytes];
+        };
+
         struct FloodEntry
         {
-            Thread::Atomic<uint64_t> Key;
-            // 上位 32 ビットが窓の秒、下位 32 ビットがその窓で数えた件数。
-            Thread::Atomic<uint64_t> State;
-            Thread::Atomic<uint32_t> Dropped;
-            // 下位 8 ビットがレベル、その直上の 16 ビットが行番号。
-            Thread::Atomic<uint32_t> Origin;
-            Thread::Atomic<uint64_t> Category[DiagnosticLogCategoryBytes / 8];
+            // 0 は空き枠。あふれ枠ではキーを使わない。
+            uint64_t Key;
+            // 窓の秒、その窓で通した件数と省略した件数、省略行の見出し。
+            uint64_t Window;
+            uint32_t Count;
+            uint32_t Dropped;
+            FloodOrigin Origin;
         };
+
+        enum class FloodSummaryKind : uint8_t
+        {
+            Format,
+            Overflow,
+            GuardTimeout
+        };
+
+        struct FloodSummary
+        {
+            uint32_t Dropped;
+            FloodOrigin Origin;
+            FloodSummaryKind Kind;
+        };
+
+        constexpr size_t MaxFloodSummaries = 8;
 
         static constinit DiagnosticLogSlot g_slots[DiagnosticLogRingCapacity]{};
         static constinit Thread::Atomic<uint64_t> g_head{0};
+        // キーと件数を一緒に初期化し、今の窓の件数を枠の入れ替えで戻さない。
+        static constinit Thread::Atomic<uint32_t> g_floodGuard{0};
         static constinit FloodEntry g_floodTable[DiagnosticLogFloodTableSize]{};
+        static constinit FloodEntry g_floodOverflow{};
+        static constinit Thread::Atomic<uint32_t> g_floodGuardTimeoutDropped{0};
         static constinit Thread::Atomic<uint64_t> g_suppressedTotal{0};
 
         template <size_t Size>
@@ -145,144 +173,208 @@ namespace NorvesLib::Core::Diagnostics
             return true;
         }
 
-        void WriteSuppressedSummary(uint64_t timestampNs, uint8_t level, const char* category,
-                                    uint16_t line, uint32_t threadId, uint32_t dropped) noexcept
+        bool TryAcquireFloodGuard() noexcept
         {
-            char summary[DiagnosticLogTextBytes];
-            const int length = std::snprintf(summary, sizeof(summary),
-                                             "省略 %u 件(同じ書式が 1 秒に %u 件を超えた分)",
-                                             dropped, DiagnosticLogFloodLimitPerSecond);
-            if (length > 0)
+            constexpr uint64_t TimeoutNs = 100'000'000;
+            const uint64_t startedAt = GetDiagnosticLogTimestampNs();
+            for (uint32_t retry = 0;; ++retry)
             {
-                WriteLogRecord(timestampNs, level, category, line, threadId,
-                               DiagnosticLogFlagSuppressedSummary, summary, static_cast<size_t>(length));
+                if (retry > 256)
+                {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                else if (retry > 64)
+                {
+                    std::this_thread::yield();
+                }
+                if (retry != 0 && GetDiagnosticLogTimestampNs() - startedAt >= TimeoutNs)
+                {
+                    return false;
+                }
+
+                uint32_t expected = 0;
+                if (g_floodGuard.CompareExchangeStrong(expected, 1, std::memory_order_acquire,
+                                                        std::memory_order_relaxed))
+                {
+                    return true;
+                }
             }
         }
 
-        FloodEntry* FindFloodEntry(uint64_t floodKey, uint32_t window, uint8_t level, const char* category,
-                                   uint16_t line, uint32_t threadId, uint64_t timestampNs) noexcept
+        FloodOrigin MakeFloodOrigin(uint8_t level, const char* category, uint16_t line) noexcept
         {
-            constexpr uint64_t HashMultiplier = 0x9E3779B97F4A7C15ull;
-            const uint64_t hash = (floodKey ^ (floodKey >> 32)) * HashMultiplier;
-            const size_t start = hash / (UINT64_MAX / DiagnosticLogFloodTableSize + 1);
+            FloodOrigin origin{};
+            origin.Level = level;
+            origin.Line = line;
+            CopyLogCategory(origin.Category, category);
+            return origin;
+        }
 
-            constexpr uint32_t MaxAttempts = 3;
-            for (uint32_t attempt = 0; attempt < MaxAttempts; ++attempt)
+        void CaptureFloodSummary(FloodEntry& entry, FloodSummary& summary, FloodSummaryKind kind) noexcept
+        {
+            summary = {entry.Dropped, entry.Origin, kind};
+            entry.Dropped = 0;
+        }
+
+        bool CountFloodWrite(uint64_t floodKey, uint64_t window, uint8_t level, const char* category,
+                             uint16_t line, FloodSummary (&summaries)[MaxFloodSummaries],
+                             size_t& summaryCount) noexcept
+        {
+            FloodEntry* own = nullptr;
+            FloodEntry* firstEmpty = nullptr;
+            FloodEntry* oldest = nullptr;
+            FloodEntry* deferredSummary = nullptr;
+
+            if (g_floodOverflow.Window < window && g_floodOverflow.Dropped > 0)
             {
-                FloodEntry* firstEmpty = nullptr;
-                FloodEntry* oldest = nullptr;
-                uint64_t oldestKey = 0;
-                uint32_t oldestWindow = 0;
-                for (size_t probe = 0; probe < DiagnosticLogFloodTableSize; ++probe)
+                CaptureFloodSummary(g_floodOverflow, summaries[summaryCount++], FloodSummaryKind::Overflow);
+            }
+
+            for (auto& entry : g_floodTable)
+            {
+                if (entry.Key == 0)
                 {
-                    auto& entry = g_floodTable[(start + probe) % DiagnosticLogFloodTableSize];
-                    const uint64_t key = entry.Key.Load(std::memory_order_relaxed);
-                    if (key == floodKey)
+                    if (firstEmpty == nullptr)
                     {
-                        return &entry;
+                        firstEmpty = &entry;
                     }
-                    if (key == 0)
-                    {
-                        if (firstEmpty == nullptr)
-                        {
-                            firstEmpty = &entry;
-                        }
-                        continue;
-                    }
-
-                    const auto entryWindow = static_cast<uint32_t>(entry.State.Load(std::memory_order_relaxed) >> 32);
-                    if (oldest == nullptr || entryWindow < oldestWindow)
-                    {
-                        oldest = &entry;
-                        oldestKey = key;
-                        oldestWindow = entryWindow;
-                    }
+                    continue;
                 }
-
-                auto& entry = firstEmpty != nullptr ? *firstEmpty : *oldest;
-                uint64_t previousKey = firstEmpty != nullptr ? 0 : oldestKey;
-                if (!entry.Key.CompareExchangeStrong(previousKey, floodKey, std::memory_order_relaxed,
-                                                     std::memory_order_relaxed))
+                if (entry.Key == floodKey)
+                {
+                    own = &entry;
+                }
+                if (entry.Window >= window)
                 {
                     continue;
                 }
 
-                if (firstEmpty == nullptr)
+                if (oldest == nullptr || entry.Window < oldest->Window)
                 {
-                    const uint32_t dropped = entry.Dropped.Exchange(0, std::memory_order_relaxed);
-                    if (dropped > 0)
+                    oldest = &entry;
+                }
+
+                if (entry.Dropped > 0)
+                {
+                    // 窓を更新する枠や追い出す枠の省略を控えられるよう、最後の 1 件分を空ける。
+                    if (summaryCount < MaxFloodSummaries - 1)
                     {
-                        const uint32_t origin = entry.Origin.Load(std::memory_order_relaxed);
-                        char previousCategory[DiagnosticLogCategoryBytes];
-                        LoadLogWords(previousCategory, entry.Category);
-                        WriteSuppressedSummary(timestampNs, static_cast<uint8_t>(origin), previousCategory,
-                                               static_cast<uint16_t>(origin >> 8), threadId, dropped);
+                        CaptureFloodSummary(entry, summaries[summaryCount++], FloodSummaryKind::Format);
+                    }
+                    else if (deferredSummary == nullptr)
+                    {
+                        deferredSummary = &entry;
                     }
                 }
-
-                entry.State.Store(static_cast<uint64_t>(window) << 32, std::memory_order_relaxed);
-                if (firstEmpty != nullptr)
-                {
-                    entry.Dropped.Store(0, std::memory_order_relaxed);
-                }
-                entry.Origin.Store((static_cast<uint32_t>(line) << 8) | level, std::memory_order_relaxed);
-                char categoryBytes[DiagnosticLogCategoryBytes]{};
-                CopyLogCategory(categoryBytes, category);
-                StoreLogWords(entry.Category, categoryBytes);
-                return &entry;
             }
 
-            return nullptr;
+            FloodEntry* const replacement = firstEmpty != nullptr ? firstEmpty : oldest;
+            FloodEntry* const reused = own != nullptr ? own : replacement;
+            if (reused != nullptr && reused->Window < window && reused->Dropped > 0)
+            {
+                deferredSummary = reused;
+            }
+            if (deferredSummary != nullptr)
+            {
+                CaptureFloodSummary(*deferredSummary, summaries[summaryCount++], FloodSummaryKind::Format);
+            }
+
+            if (own == nullptr && replacement != nullptr)
+            {
+                *replacement = {floodKey, window, 1, 0, MakeFloodOrigin(level, category, line)};
+                return true;
+            }
+
+            const bool overflow = own == nullptr;
+            auto& entry = overflow ? g_floodOverflow : *own;
+            if (window > entry.Window)
+            {
+                entry.Window = window;
+                entry.Count = 0;
+            }
+            if (overflow && entry.Count == 0)
+            {
+                entry.Origin = MakeFloodOrigin(level, category, line);
+            }
+            if (entry.Count >= DiagnosticLogFloodLimitPerSecond)
+            {
+                ++entry.Dropped;
+                g_suppressedTotal.FetchAdd(1, std::memory_order_relaxed);
+                return false;
+            }
+
+            ++entry.Count;
+            return true;
+        }
+
+        void WriteSuppressedSummary(uint64_t timestampNs, uint32_t threadId, const FloodSummary& entry) noexcept
+        {
+            char summary[DiagnosticLogTextBytes];
+            int length = 0;
+            switch (entry.Kind)
+            {
+            case FloodSummaryKind::Format:
+                length = std::snprintf(summary, sizeof(summary),
+                                       "省略 %u 件(同じ書式が 1 秒に %u 件を超えた分)",
+                                       entry.Dropped, DiagnosticLogFloodLimitPerSecond);
+                break;
+            case FloodSummaryKind::Overflow:
+                length = std::snprintf(summary, sizeof(summary),
+                                       "省略 %u 件(頻度制限の表が満杯の間に、表に入らなかった書式が 1 秒に %u 件を超えた分)",
+                                       entry.Dropped, DiagnosticLogFloodLimitPerSecond);
+                break;
+            case FloodSummaryKind::GuardTimeout:
+                length = std::snprintf(summary, sizeof(summary),
+                                       "省略 %u 件(頻度制限の表を待ちきれずに書かなかった分)", entry.Dropped);
+                break;
+            }
+            if (length > 0)
+            {
+                WriteLogRecord(timestampNs, entry.Origin.Level, entry.Origin.Category, entry.Origin.Line, threadId,
+                               DiagnosticLogFlagSuppressedSummary, summary, static_cast<size_t>(length));
+            }
         }
     }
 
     bool WriteDiagnosticLog(uint8_t level, const char* category, uint32_t line, uint32_t threadId,
                             uint64_t floodKey, const char* text, size_t textLength) noexcept
     {
-        const uint64_t timestampNs = GetDiagnosticLogTimestampNs();
         const auto recordLine = static_cast<uint16_t>(line > UINT16_MAX ? UINT16_MAX : line);
-        constexpr uint64_t NanosecondsPerSecond = 1'000'000'000;
-        const auto window = static_cast<uint32_t>(timestampNs / NanosecondsPerSecond);
-        FloodEntry* flood = floodKey != 0
-                                ? FindFloodEntry(floodKey, window, level, category, recordLine, threadId, timestampNs)
-                                : nullptr;
-        if (flood != nullptr)
+        if (floodKey == 0)
         {
-            uint64_t state = flood->State.Load(std::memory_order_relaxed);
-            for (;;)
-            {
-                const auto currentWindow = static_cast<uint32_t>(state >> 32);
-                const auto count = static_cast<uint32_t>(state);
-                const bool advanceWindow = window > currentWindow;
-                if (!advanceWindow && count >= DiagnosticLogFloodLimitPerSecond)
-                {
-                    flood->Dropped.FetchAdd(1, std::memory_order_relaxed);
-                    g_suppressedTotal.FetchAdd(1, std::memory_order_relaxed);
-                    return false;
-                }
-
-                const uint64_t nextState = advanceWindow ? (static_cast<uint64_t>(window) << 32) | 1 : state + 1;
-                if (!flood->State.CompareExchangeStrong(state, nextState, std::memory_order_relaxed,
-                                                       std::memory_order_relaxed))
-                {
-                    continue;
-                }
-
-                if (advanceWindow)
-                {
-                    const uint32_t dropped = flood->Dropped.Exchange(0, std::memory_order_relaxed);
-                    if (dropped > 0)
-                    {
-                        WriteSuppressedSummary(timestampNs, level, category, recordLine, threadId, dropped);
-                    }
-                }
-
-                break;
-            }
+            return WriteLogRecord(GetDiagnosticLogTimestampNs(), level, category, recordLine, threadId,
+                                  DiagnosticLogFlagNone, text, textLength);
         }
 
-        return WriteLogRecord(timestampNs, level, category, recordLine, threadId, DiagnosticLogFlagNone,
-                              text, textLength);
+        FloodSummary summaries[MaxFloodSummaries];
+        size_t summaryCount = 0;
+        if (!TryAcquireFloodGuard())
+        {
+            g_suppressedTotal.FetchAdd(1, std::memory_order_relaxed);
+            g_floodGuardTimeoutDropped.FetchAdd(1, std::memory_order_relaxed);
+            return false;
+        }
+
+        constexpr uint64_t NanosecondsPerSecond = 1'000'000'000;
+        const uint64_t timestampNs = GetDiagnosticLogTimestampNs();
+        const uint64_t window = timestampNs / NanosecondsPerSecond;
+        const uint32_t timeoutDropped = g_floodGuardTimeoutDropped.Exchange(0, std::memory_order_relaxed);
+        const bool write = CountFloodWrite(floodKey, window, level, category, recordLine, summaries, summaryCount);
+        g_floodGuard.Store(0, std::memory_order_release);
+
+        if (timeoutDropped > 0)
+        {
+            const FloodSummary timeoutSummary{
+                timeoutDropped, MakeFloodOrigin(level, category, recordLine), FloodSummaryKind::GuardTimeout};
+            WriteSuppressedSummary(timestampNs, threadId, timeoutSummary);
+        }
+        for (size_t index = 0; index < summaryCount; ++index)
+        {
+            WriteSuppressedSummary(timestampNs, threadId, summaries[index]);
+        }
+
+        return write && WriteLogRecord(timestampNs, level, category, recordLine, threadId, DiagnosticLogFlagNone,
+                                       text, textLength);
     }
 
     uint64_t GetDiagnosticLogHead() noexcept

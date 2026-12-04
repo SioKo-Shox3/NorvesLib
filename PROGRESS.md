@@ -14571,3 +14571,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 既知の限界: 8.3 の短い名前(`C:\Users\LONGUS~1\…`)の `%USERPROFILE%` は伏せない。ダンプの専用のスレッドの中の `MiniDumpWriteDump` 自体はローダーロックを取りうる(呼び手の待ちは 30 秒で切れる)。`CreateDirectoryW`・`CreateFileW` は OS の中でヒープを使いうる。crash.dmp のコメントの `last_pass` はエンジンのパスの名前なので置き換えをかけていない。
 - Notes: Logging の 3 ファイル(`LogTypes.h`・`Logger.h`・`Logger.cpp`)は、書式のポインタを sink まで渡すために触った(再開のときに paths へ足されたもの)。既存の `Logger::Log` の呼び出しは既定の引数で変えていない。
 - Notes: 規約 3(シングルトン禁止)の例外として診断の状態を自由関数 + 翻訳単位の中の静的な POD にしたことは、引き続き作者の確認が要る(UNCERTAIN、ロードマップ A10)。
+- U12 洪水の制限の表を短い排他の中で作り直す: 着地(直し 0 回)
