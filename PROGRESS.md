@@ -15042,3 +15042,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: Rendering3DTest で F11 のインポスターの見本を出し、前と見た目が変わらないこと(回っていない上半球の個体)。配置の層で向きの違う木のインポスター(G12-GR48-LAYER-SHADOW の経路)で、木の向きに合ったセルが選ばれ、陰影が太陽の向きに合い、メッシュとの境で前後が跳ばないこと。
 - Notes: シェーダーのファイルは UTF-8 の BOM 付きなので、glslc で直に通すと 1 行目で落ちる(実行時の shaderc の読み込みは BOM を除く)。オフラインで通すときは BOM を除いた一時コピーで通す。既知の限界: 板はカメラの右・上へ展開するので、X・Z の軸まわりに傾いた個体では、セルの絵の上(オブジェクトの +Y)と板の上がずれる(Y の軸まわりの回転では合う)。
 - U2 頂点シェーダーで、世界行列の各行から拡縮を除いて個体の回転を作る: 着地(直し 0 回)
+
+## G12-GR48-IMPOSTOR-GBUFFER-P1 反復 2: 非一様の拡縮でも個体の回転を直交に取り出す(2026-12-05、run 20261205-033037 の反復 2、完了)
+- Done: `impostor_gbuffer.vert` の個体の回転を、GLSL の `mat3(world)` の各列ではなく各行を正規化して作るようにした。世界行列はどの経路も `CreateWorldRowVector` で作られ、`CopyToShaderData` の後の GLSL の上 3x3 は S·Q(回転の後にワールドの軸で拡縮)なので、拡縮が乗るのは各行。メッシュのシェーダーも `world * vec4(p, 1)` で描くので、行を正規化した Q が描かれるメッシュの回転と一致する。`fragObjectRotation` = Q(オブジェクト→ワールド)、視線は Qᵀ でオブジェクトの空間へ回す。セルの選択・法線・深度の補正が同じ直交の回転を共有し、Z 軸まわり 45°・拡縮 (2, 1, 1) のような個体でも視線が往復でずれない。回転が無い・一様の拡縮の個体は前と同じ値になる。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(Game.exe までリンク)。`impostor_gbuffer.vert`・`impostor_gbuffer.frag` を、BOM を除いた一時コピー(共通の include も BOM を除いた写しを先に探す)から glslc(`--target-env=vulkan1.2`)で通して終了コード 0。numstat の 2 通りは一致(8 行追加・7 行削除)。証拠は `.harness/runs/20261205-033037/verify-G12-GR48-IMPOSTOR-GBUFFER-P1-iter2.txt`。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: 配置の層で、回転と非一様の拡縮が掛かった木のインポスター(G12-GR48-LAYER-SHADOW の経路)で、木の向きに合ったセルが選ばれ、陰影とメッシュとの境の前後が跳ばないこと。
+- Next: G12-GR48-CROSSFADE、G12-GR48-LAYER-SHADOW。
+- Notes: 要起票: F11 のインポスターの見本が 1 体も出ない。`Rendering3DTestRoutine.cpp:3295-3303` の `ImpostorBakeMetadata` が `BoundsRadius` を設定せず、f7d2523aa(2026-11-16)から `ImpostorBakeMetadata::IsValid`(`ImpostorBake.h:41`)が `BoundsRadius > 0` を求めるので、`ImpostorComponent::SetBakedAtlas` が false を返し、各個体は `RemoveObject` で消える(コードの上では、ログ `impostor smoke created` の count が 0 になる)。
