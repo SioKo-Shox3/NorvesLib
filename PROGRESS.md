@@ -14977,3 +14977,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: GPU と起動の確かめは G18-GR102-CHECK(撮影・計測の確かめは回さない決まり)。
 - U1 地形の高さ場を草の場の描画データに載せて公開する(GameThread 側): 着地(直し 0 回)
 - U2 生成の契約・CPU の写し・生成シェーダーでブレードの根元を高さ場の三角形の補間にする: 着地(直し 0 回)
+- U3 選別を地形の高さの範囲で行い、GrassPass がタイルごとの高さを送る: 着地(直し 0 回)
