@@ -184,10 +184,17 @@ namespace NorvesLib::Core::Rendering
         /** @brief パケットのゲームのフレーム番号。 */
         uint64_t FrameNumber = 0;
 
-        /** @brief パケットに記録したゲームの累積時間。 */
+        /**
+         * @brief パケットのゲームの時間（FramePacket::GameTime）。World チャンネルの時間の積算で、ポーズ中は止まる。
+         * EnvironmentState::GameTimeSeconds と同じ刻みを使う。起点は別で、Enable・SkipTime・LoadState は環境の起点だけを動かす。
+         * 決定的な撮影では 1/60 秒の固定刻みで、エポックの 0 番のフレームから数え直す。
+         */
         double GameTotalTime = 0.0;
 
-        /** @brief ゲームのフレーム時間。RenderThread のフレーム時間である ViewRenderContext::DeltaTime とは別。 */
+        /**
+         * @brief このフレームで GameTotalTime が進んだ秒。ポーズ中は 0。
+         * RenderThread のフレーム時間である ViewRenderContext::DeltaTime とは別。
+         */
         float GameDeltaTime = 0.0f;
 
         /**
