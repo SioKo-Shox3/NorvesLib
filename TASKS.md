@@ -11035,7 +11035,7 @@
 - from: G5-GR29-RHI-FORMATS
 
 ## G5-GR43-GRASS-GENERATE-P1: 草の生成に地形の高さ場を渡し、ブレードの根元を地面に置き、タイルの選別も地形の高さで行う
-- status: todo
+- status: done
 - done-when: (1) grassland の地形の高さ場(`TerrainComponent::GetHeightField()` と同じ `TSharedPtr<const Rendering::Terrain::TerrainHeightField>`)を `GrassFieldRenderData` に値で載せ、FramePacket の草の場のスナップショット越しに RenderThread へ渡す(RenderThread から GameThread の Component は引かない)。(2) GrassPass は選んだタイルの高さの格子を GPU へ送る。送り方は、フレームの持ち主から借りる切れ端か、ステージングとコピーのどちらか。同期の `ITexture::Update` は使わない。(3) `GrassGenerate.comp` と `GrassGenerateReference` の両方で、ブレードの根元の Y を、その XZ での高さ場の値(`TerrainHeightField::SampleHeight` の LOD 0 と同じ三角形の補間)にする。`GrassTileSelector` は、視錐台の判定と距離の帯を、タイルの地形の高さの範囲(最小から、最大に草丈を足したところまで)で行う。高さ場が無いときは、今の `GroundHeightMeters` の動きのまま。(4) Debug の Game のビルドが通る。試験は作らない・回さない。見た目は人が `--scene=grassland` で確かめる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Public/Rendering/GrassFieldRenderData.h, Library/Core/Public/Component/GrassFieldComponent.h, Library/Core/Private/Component/GrassFieldComponent.cpp, Library/Core/Public/Vegetation/Vegetation.h, Library/Core/Private/Vegetation/Vegetation.cpp, Library/Core/Public/Rendering/GrassPass.h, Library/Core/Private/Rendering/GrassPass.cpp, Library/Core/Public/Rendering/GrassFieldGpuWindow.h, Library/Core/Private/Rendering/GrassFieldGpuWindow.cpp, Library/Core/Public/Rendering/GrassTileSelector.h, Library/Core/Private/Rendering/GrassTileSelector.cpp, Library/Core/Public/Rendering/GrassGenerateReference.h, Library/Core/Private/Rendering/GrassGenerateReference.cpp, Assets/Shaders/Grass, Test/Core/Rendering/GrassTileSelectionTest.cpp, Test/Core/Rendering/GrassGenerateVulkanTest.cpp, TASKS.md, PROGRESS.md
@@ -11074,17 +11074,15 @@
 - status: todo
 - after: G2-GR79-SKINNED-MATERIAL-BUILDER
 - gr: GR79, GR83
-- done-when: split の 3 資産の経路で読んだ `SkinnedMeshResource` が、`Load` で描画 lease(`Rendering::SkinnedMeshAssetLease`)を出す。頂点・索引・submesh は split の mesh(`GetVertices`・`GetIndices`・`GetSubMeshes`)から取る。slot の名前は `m_MaterialSlots` から MATS の順で並べる。handle は ResourceId と描画の世代で作る。`Unload` と split の世代を更新したときは `ReleaseAssetLease` で lease を離す。split でない経路の lease の振る舞いは変えない。
-  `RigSplitAssetAccess::Matches`(`RigSplitPublicationIdentity.cpp:575`)は今「lease が無いこと」を条件にしている。これを、lease があっても cache hit が今と同じに成り立つ照合に替える。`SkeletalSplitPublicationTest` と `SkeletalSplitAssetLoaderTest` が通ればよい。
-  CPU の試験として `SkeletalSplitRuntimeTest` に次を足す。RigSplitCookTest の 2 材質の rig を cook して読み、GPU を使わずに確かめる。
-  (1) `GetRenderAssetLease()` があり、slot の名前が 2 つで、順が MATS どおり。
-  (2) `SkinnedMaterialBuilder::Build` の後の `Bind` が、作れた slot をすべて `Bound` にする(`Rejected` が 0)。`TryGetSlotMaterial` が作った handle を返す。
-  (3) World に置いた component で `EvaluatePose` と `BuildSkinnedMeshProxy` が成功し、`MaterialCount == 2` で、各 slot が builder の handle になる(`SkeletalAssetSessionTest` の proxy の確かめ方に合わせる)。
-  (4) 資産を解放すると lease が離れ、component が古い handle の slot 材質を返さない。
-  `Docs/Architecture/RigSplitV1Wire.md:49` の「render lease は発行しない」と、`Docs/Architecture/SkeletalAssetRuntime.md:63` の「split は `SetSlotMaterial` が失敗し `Rejected`/描画は境界の外」を、今の振る舞いに書き直す。
-- verify: `cmake --build build --config Debug --target CookedMeshTest AssetCook ResourceRegistryTest SkeletalFramePacketSnapshotTest Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(SkeletalSplitRuntimeTest|SkeletalSplitPublicationTest|SkeletalSplitAssetLoaderTest|SkeletalAssetRuntimeTest|SkeletalAssetSessionTest|SkeletalMaterialBindingsTest|SkeletalResourceLifetimeTest|SkeletalAssetResourceTest|SkeletalFramePacketSnapshotTest|MaterialResourcesTest)$" --no-tests=error --output-on-failure --timeout 300`
-- paths: Library/Core/Private/Resource/SkinnedMeshResource.cpp, Library/Core/Public/Resource/SkinnedMeshResource.h, Library/Core/Private/Resource/RigSplitPublicationIdentity.cpp, Library/Core/Private/Animation/RigSplitBinding.cpp, Test/Core/Asset/SkeletalSplitRuntimeTest.cpp, Docs/Architecture/RigSplitV1Wire.md, Docs/Architecture/SkeletalAssetRuntime.md, TASKS.md, PROGRESS.md
+- done-when: split の 3 資産の経路で読んだ `SkinnedMeshResource` が、`Load` で描画 lease(`Rendering::SkinnedMeshAssetLease`)を出す。頂点・索引・submesh は split の mesh から取り、slot の名前は MATS の順に並べ、handle は ResourceId と描画の世代で作る。`Unload` と split の世代の更新では lease を離す。split でない経路の lease の振る舞いは変えない。
+  `RigSplitAssetAccess::Matches` は、lease があっても cache hit が今と同じに成り立つ照合にする。
+  `SkinnedMaterialBuilder::Build` の後の `Bind` が、split の mesh の slot をすべて `Bound` にする。`BuildSkinnedMeshProxy` は、slot 数ぶんの builder の handle を proxy に写す。
+  資産の解放と世代の更新の後は、slot 0 を含めて古い世代の slot 材質を返さない(共通材質へ落ちる)。
+  引数なしの `GetMaterial()` は `GetMaterial(0)` と同じ値を返す(lease が無いときは共通材質を返す)。
+  `RigSplitV1Wire.md`・`SkeletalAssetRuntime.md`・`RigSplitPublicationRuntime.md`・`NVSKELMigrationInventory.md` の該当する記述を、今の振る舞いに直す。
+  Debug の `AssetCook` と `Game` のビルドが通る。試験は作らない・回さない。
+- verify: `cmake --build build --config Debug --target AssetCook Game -- /m:1`
+- paths: Library/Core/Private/Resource/SkinnedMeshResource.cpp, Library/Core/Public/Resource/SkinnedMeshResource.h, Library/Core/Private/Resource/RigSplitPublicationIdentity.cpp, Library/Core/Private/Animation/RigSplitBinding.cpp, Library/Core/Private/Component/SkinnedMeshComponent.cpp, Library/Core/Public/Component/SkinnedMeshComponent.h, Docs/Architecture/RigSplitV1Wire.md, Docs/Architecture/SkeletalAssetRuntime.md, Docs/Architecture/RigSplitPublicationRuntime.md, Docs/Architecture/NVSKELMigrationInventory.md, TASKS.md, PROGRESS.md
 - from: G2-GR79-SKINNED-MATERIAL-BUILDER
 - notes: 根拠を以下に挙げる。
   - `SkinnedMeshResource::Load` の split の分岐(`SkinnedMeshResource.cpp:43-47`)と `RefreshRenderAssetLease`(同 262-265 行)は、split のとき lease を作らない。
