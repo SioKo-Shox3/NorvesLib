@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Container/PointerTypes.h"
 #include "Vegetation/DrynessMap.h"
 
 #include <cstdint>
@@ -7,6 +8,10 @@
 namespace NorvesLib::Core::Rendering
 {
     class RenderWorld;
+    namespace Terrain
+    {
+        class TerrainHeightField;
+    }
 }
 
 namespace NorvesLib::Core::Vegetation
@@ -23,6 +28,10 @@ namespace NorvesLib::Core::Vegetation
         bool UnregisterGrassField(GrassField* pField);
         GrassField* GetGrassField();
         const GrassField* GetGrassField() const;
+        /** @brief GameThread 専用。次の PublishRenderData で描画データに載せる高さ場を設定する。 */
+        void SetGroundHeightField(Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField> heightField);
+        /** @brief GameThread 専用。次の PublishRenderData で描画データに載せる高さ場を取得する。 */
+        const Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField>& GetGroundHeightField() const;
         /** @brief 枯れ度マップを取得する。 */
         DrynessMap& GetDrynessMap();
         /** @brief 読み取り専用の枯れ度マップを取得する。 */
@@ -39,8 +48,10 @@ namespace NorvesLib::Core::Vegetation
         Container::VariableArray<DrynessSource> m_GpuDrynessSources;
         Container::VariableArray<Rendering::WorldFieldDrynessSource> m_RenderDrynessSources;
         GrassField* m_pGrassField = nullptr;
+        Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField> m_GroundHeightField;
         uint64_t m_PublishedRevision = 0; // 公開した場の Revision。
         const GrassField* m_pPublishedField = nullptr;
+        const Rendering::Terrain::TerrainHeightField* m_pPublishedGroundHeightField = nullptr;
         bool m_bPublishedOnce = false;
     };
 } // namespace NorvesLib::Core::Vegetation
