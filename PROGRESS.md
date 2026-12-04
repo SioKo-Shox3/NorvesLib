@@ -15129,3 +15129,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ(G5-GR28-DRAW-INDIRECT-P1 の差し戻しの直し): `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0・エラー 0 件で、`MegaGeometryPass.cpp` をコンパイルし Game.exe のリンクまで通った。`MegaGeometryPass.cpp` で `caps.bDrawIndirectCount` を見るのは旗の定義の 1 か所だけ。verify の ctest は試験を作らない・回さない決まりにより回していない
 - Next(G5-GR28-DRAW-INDIRECT-P1): 人が見るときの見どころ — 普通のデスクトップの GPU は maxDrawIndirectCount が 2^32-1 なので、MegaGeometry の描画は今までどおり件数つきで描かれ、見た目は変わらない(荒野・ランチャーの MegaGeometry を使うシーン)
 - Notes(G5-GR28-DRAW-INDIRECT-P1): 上の Notes の「件数のバッファの値が区間の容量・上限を超えうる」は、件数つきを使うフレームを絞ることで上限を超えないようにした。上限の小さい装置で区間のクラスタが多いフレームは、件数つきの代わりに区間の容量まで描く分岐へ回る(描く数の扱いは G19-GR124 で決める)。`VulkanDevice::GetMaxDrawIndirectCount()` はどこからも呼ばれなくなった(このタスクの paths の外なので残した)
+- U4 件数つきの能力がある装置では、件数つきを使わないフレームも区間の容量を装置の上限以下に抑える: 着地(直し 0 回)
