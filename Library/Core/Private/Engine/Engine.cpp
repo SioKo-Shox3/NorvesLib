@@ -57,6 +57,9 @@ namespace NorvesLib::Core::Engine
         // 静的ライブラリから型が落ちず、シーンの読み込みで名前から作れるように登録する。
         (void)Component::GroundContactComponent::StaticClass();
         m_ScatterSystem.SetRenderWorld(&m_RenderWorld);
+        // 物理モジュールの有無にかかわらず地形の高さを照会できるよう、生成時に結ぶ。
+        // m_TerrainSystem は m_SceneQuery より先に宣言され、後で破棄される。
+        m_SceneQuery.SetTerrainSystem(&m_TerrainSystem);
         // 地形は照会ごとに TerrainSystem::FindTerrain で探し、地形の外では種別を返さない。
         // TerrainComponent の登録・解除をまたいで provider を結んでおける。
         const auto terrainResult = m_SceneQuery.BindSurfaceProvider(m_TerrainSurfaceProvider, Scene::kTerrainSurfaceProviderPriority);

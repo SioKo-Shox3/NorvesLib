@@ -246,6 +246,7 @@ set(PRIVATE_SOURCES
     Private/Platform/Windows/WindowsEntryPoint.cpp
     Private/Platform/Windows/WindowsPlatformProcess.cpp
     Private/Platform/Windows/WindowsPlatformPaths.cpp
+    Private/Platform/RuntimePaths.cpp
     Private/Platform/Windows/WindowsPlatformFile.cpp
     Private/Platform/Windows/WindowsPlatformString.cpp
     Private/Platform/Windows/WindowsPlatformConsole.cpp
@@ -459,6 +460,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/MegaGeometryPass.cpp
     Private/Rendering/HiZPyramidPass.cpp
     Private/Rendering/SkinningComputePass.cpp
+    Private/Rendering/SkinnedRtStore.h
+    Private/Rendering/SkinnedRtStore.cpp
     Private/Rendering/MaterialTileClassifyPass.cpp
     Private/Rendering/ShadowProbePass.cpp
     Private/Rendering/VirtualShadowMapPass.cpp
@@ -721,6 +724,7 @@ set(PUBLIC_HEADERS
     Public/Platform/PlatformInputDevices.h
     Public/Platform/PlatformProcess.h
     Public/Platform/PlatformPaths.h
+    Public/Platform/RuntimePaths.h
     Public/Platform/PlatformFile.h
     Public/Platform/PlatformString.h
     Public/Platform/PlatformConsole.h
@@ -877,6 +881,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/Wind.h
     Public/Rendering/RainModel.h
     Public/Rendering/EnvironmentParameters.h
+    Public/Environment/EnvironmentDataLocation.h
     Public/Environment/EnvironmentState.h
     Public/Environment/EnvironmentSystem.h
     Public/Environment/RainSplashBudget.h
@@ -1326,21 +1331,36 @@ if(NORVES_HAS_SLANG)
     target_compile_definitions(${MODULE_NAME} PRIVATE NORVES_HAS_SLANG)
 endif()
 
-# シェーダーアセットディレクトリ（ソースからランタイムコンパイル用）
-set(NORVES_SHADER_DIR "${CMAKE_SOURCE_DIR}/Assets/Shaders")
-string(REPLACE "\\" "/" NORVES_SHADER_DIR "${NORVES_SHADER_DIR}")
-
-# アセットルートディレクトリ（テクスチャ、モデル等のリソース用）
-set(NORVES_ASSET_DIR "${CMAKE_SOURCE_DIR}/Assets")
-string(REPLACE "\\" "/" NORVES_ASSET_DIR "${NORVES_ASSET_DIR}")
-
 # Vulkan設定
-target_compile_definitions(${MODULE_NAME}
-    PRIVATE
-        VULKAN_HPP_NO_EXCEPTIONS
-        NORVES_SHADER_DIR="${NORVES_SHADER_DIR}"
-        NORVES_ASSET_DIR="${NORVES_ASSET_DIR}"
-)
+target_compile_definitions(${MODULE_NAME} PRIVATE VULKAN_HPP_NO_EXCEPTIONS)
+
+# 配布の構成はソースツリーの絶対パスを焼かない（資産・シェーダー・cook の出力は実行ファイルの隣か起動引数から決める）。
+# 開発の構成だけ、ソースツリーと build のパスを実行時の場所の既定として定義する。読むのは RuntimePaths.cpp だけ。
+option(NORVES_DISTRIBUTION_BUILD "ソースツリーのパスを焼かない配布の構成" OFF)
+if(NOT NORVES_DISTRIBUTION_BUILD)
+    # シェーダーアセットディレクトリ（ソースからランタイムコンパイル用）
+    set(NORVES_SHADER_DIR "${CMAKE_SOURCE_DIR}/Assets/Shaders")
+    string(REPLACE "\\" "/" NORVES_SHADER_DIR "${NORVES_SHADER_DIR}")
+
+    # アセットルートディレクトリ（テクスチャ、モデル等のリソース用）
+    set(NORVES_ASSET_DIR "${CMAKE_SOURCE_DIR}/Assets")
+    string(REPLACE "\\" "/" NORVES_ASSET_DIR "${NORVES_ASSET_DIR}")
+
+    target_compile_definitions(${MODULE_NAME}
+        PRIVATE
+            NORVES_SHADER_DIR="${NORVES_SHADER_DIR}"
+            NORVES_ASSET_DIR="${NORVES_ASSET_DIR}"
+    )
+
+    # cook の出力のディレクトリ（そのファイルにだけ定義する）
+    string(REPLACE "\\" "/" NORVES_COOKED_ASSET_DIR "${CMAKE_BINARY_DIR}/CookedAssets")
+    set_source_files_properties(Private/Platform/RuntimePaths.cpp
+        PROPERTIES COMPILE_DEFINITIONS "NORVES_COOKED_ASSET_DIR=\"${NORVES_COOKED_ASSET_DIR}\""
+    )
+else()
+    # 配布の構成の印。Core を使う側(Game など)にも見せる
+    target_compile_definitions(${MODULE_NAME} PUBLIC NORVES_BUILD_DISTRIBUTION=1)
+endif()
 
 # C++23の設定
 target_compile_features(${MODULE_NAME} PUBLIC cxx_std_23)

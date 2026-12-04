@@ -49,5 +49,7 @@ namespace NorvesLib::Core::Component
         Container::TUniquePtr<Vegetation::TerrainGroundHeightSource> m_GroundSource;
         Container::TUniquePtr<Vegetation::GrassField> m_Field;
         Engine::Engine* m_RegisteredEngine = nullptr;
+        // 解除のログが登録した草原を指すよう、登録に使ったパスを持つ。
+        Container::String m_RegisteredFieldPath;
     };
 } // namespace NorvesLib::Core::Component
