@@ -15036,3 +15036,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - U1 自己完結の代役 glTF を作り、場面 base の読み先を替える: 着地(直し 0 回)
 
+## G12-GR48-IMPOSTOR-GBUFFER-P1 GBuffer のインポスターで方式と個体の回転を使ってセルを選び、法線と深度の補正をワールドへ戻す(2026-12-05、run 20261205-033037 の反復 1、完了)
+- Done: 着手時に、方式の受け渡しと視線・法線の回転は入っていた。`ImpostorBatch::Layout` は `ImpostorComponent`(焼きのメタデータの `Layout`)と配置の層(`LayerImpostor.h`)から束へ運ばれ、`ImpostorGBufferPass` が束ごとの定数 `atlasParams.x` に入れ、`impostor_gbuffer.frag` がそれを `EncodeImpostorOctahedral` に渡して、ベイクと同じ式(セル番号 / (セル数 - 1))でセルを引く。`impostor_gbuffer.vert` は世界行列の列を正規化した回転の転置で視線を Y-up のオブジェクトの空間へ回し、断片シェーダーが同じ回転で法線をワールドへ戻す。残っていた深度のアトラスの補正を、画素ごとのワールドの視線でなく、セルを選んだオブジェクトの空間の視線を同じ回転でワールドへ戻した向きに沿って行うようにした(`impostor_gbuffer.frag`)。セルの選び方は変えていないので、回っていない上半球の個体のセルは前と同じ。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(Game.exe までリンク)。`impostor_gbuffer.frag`・`impostor_gbuffer.vert` を、BOM を除いた一時コピーから glslc(`--target-env=vulkan1.2`)で通して終了コード 0。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: Rendering3DTest で F11 のインポスターの見本を出し、前と見た目が変わらないこと(回っていない上半球の個体)。配置の層で向きの違う木のインポスター(G12-GR48-LAYER-SHADOW の経路)で、木の向きに合ったセルが選ばれ、陰影が太陽の向きに合い、メッシュとの境で前後が跳ばないこと。
+- Notes: シェーダーのファイルは UTF-8 の BOM 付きなので、glslc で直に通すと 1 行目で落ちる(実行時の shaderc の読み込みは BOM を除く)。オフラインで通すときは BOM を除いた一時コピーで通す。既知の限界: 板はカメラの右・上へ展開するので、X・Z の軸まわりに傾いた個体では、セルの絵の上(オブジェクトの +Y)と板の上がずれる(Y の軸まわりの回転では合う)。
