@@ -14752,9 +14752,86 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: `ManagedTextureAssetSetCli.md` に足した CI 手動起動の受入れ節(cc495a1d・74382b2c・92df9f59・f4b27d67)を外し、文書を分岐元 b64f7aa と byte 単位で同じにした(`git diff --exit-code b64f7aa -- Docs/Architecture/ManagedTextureAssetSetCli.md` が差なし)。統合では統合ブランチ側の文書がそのまま残る。
 - U5 受入れ節の追記を戻し、文書を分岐元 b64f7aa と同じ内容にする: 着地(直し 0 回)
 - Notes: 反復 1・2 の記録の「受入れの節は c2081c70 で消えた」を訂正した。この受入れ節は統合ブランチに入ったことがなく、文書から CI 手動起動で確かめる案内を外したのは c8e7dcaf8(c2081c70 は同じ文書の別の試験の説明を外したコミット)。1〜4 回目の手動起動の結果は、この PROGRESS.md の各反復の記録に残る。`gh workflow run` の起動・プッシュはしていない。
-- U1 スキンメッシュのリビジョンをプロセス内で一意の番号から採り、インデックスの差し替えでも進める: 着地(直し 2 回)
-## 2026-12-04 G10-GR19-ANCHOR-ATTACH-P1（run 20261204-062513 の反復 2、done）
-- Done: `SkinnedMeshResource` のリビジョンを、全インスタンスで共有する採番(`Thread::Atomic<uint64_t>` を 1 から FetchAdd。0 は未設定として使わない)から採るようにした。作成時・`SetVertices`・`SetIndices`(split の資産で拒否したときは進めない)・`SetSplitMesh`・`SetMeshNodeGlobalTransform`・`Unload` のたびに新しい値を割り当てるので、別のメッシュどうしで値が重ならない。値の重複を防ぐためコピーと代入を禁止した。`JointTriangleBuckets` と `GetPoseRevision` のコメントを新しい保証に合わせた。
-- 確かめ: Debug の全体のビルド(`cmake --build build --config Debug -- -m:1`)が EXIT=0・エラー 0 件で、`Core.lib` と `Game.exe` まで通った。行末は numstat の 2 通りで一致。
-- Notes: done-when (3) の `SkinnedSurfaceAnchorTest` への追加と (5) の既存の試験の実行は、試験を作らない・回さない決まり(絶対規則 11)で行っていない。描画の見た目は変わらない(アンカーの照合の値だけが変わる)ので、ゲームで見る場所は無い。
-- Next: G10-GR19-ANCHOR-ATTACH の「資産の差し替えで外れる」はこの保証の上で成り立つ。
+
+- U2 GrasslandModels.json を新しく作り倒木のモデルとテクスチャを載せる: 着地(直し 0 回)
+- U1 FetchPolyHavenModels.ps1 に -Set grassland を足す: 着地(直し 1 回)
+- U3 grassland の散布の倒木を dead_tree_trunk_02 に向け、倒木と散布を焼いて manifest を確かめる: 着地(直し 0 回)
+
+## 2026-12-04 G5-GR90-SCATTER-RUNTIME-P1（run 20261204-062506 の反復 1、done）
+- Done: grassland の散布の倒木の種 `fallen_log` の `lods` を、実在しない `Assets/Models/Grassland/FallenLog/FallenLog.gltf` から Poly Haven の CC0 のスキャン `Assets/Models/PolyHaven/dead_tree_trunk_02/dead_tree_trunk_02_4k.gltf` に替えた。`Scripts/FetchPolyHavenModels.ps1 -Set grassland` が岩の `boulder_01` と倒木を落とし（Windows PowerShell 5.1 で大きなファイルの転送が止まらないよう進捗の表示を切った）、新しい `Assets/AssetSets/GrasslandModels.json`（package_root `Cooked/GrasslandModels`、package `Grassland/`）が倒木の glTF・.bin と色・法線・ARM の 3 枚を焼く。`boulder_01` は `WastelandModels.json` が既に焼くので重ねていない。
+- 倒木の選び方: Poly Haven のモデルで地面に横たわる丸太・倒れた幹は `dead_tree_trunk` と `dead_tree_trunk_02` の 2 つ。`dead_tree_trunk_02`（長さ 4.05 m・太さ約 1 m、メッシュ名 `fallen_log_5m_PROXY`、83128 三角形）は日に晒されて灰色に抜けた木肌に茶の樹皮が斑に残り、苔でなく地衣の付く乾いた環境の撮影なので、温帯の乾いた草地に合う。`dead_tree_trunk` は細い暗褐色で緑の苔の斑があり、湿った森の床向き。
+- 半径と間隔の根拠: glTF の 46112 頂点の、原点からの水平（Y-up の x・z）の距離の最大が 2.1316 m なので `mesh_radius_m` は 0.05 m で切り上げて 2.15（前は 1.4）。`min_spacing_m` は 2 × 2.15 × scale_range の上限 1.3 = 5.59 を 0.1 m で切り上げて 5.6（前は 3.0）。岩の 2 × 1.25 × 1.1 = 2.75 → 2.8 と同じ規則で、拡大の最大どうしでも外接の円が重ならない（`NVSCTv0.md` の `min_spacing_m` が 0 のときの既定の式と同じ）。ほかの種・seed・地形の参照は変えていない。
+- 証拠: `.harness/runs/20261204-062506/verify-G5-GR90-SCATTER-RUNTIME-P1-final.txt`。取得 `result=pass`・EXIT=0（空の置き場からの取得は 10 ファイル 85.3 MB を 30 秒）。`cmake --build build --config Debug --target AssetCook -- /m:1` は EXIT=0（初回はコンパイラーのヒープ不足 C1060 で落ち、コンパイラーの並列数を 1 にして通した）。倒木と散布の焼きは `COOK_ASSETS cooked=5 skipped=0`・EXIT=0（`SCATTER_SPECIES name=fallen_log instances=2218`、倒木のメッシュは 1604 クラスタ・8 段）。最後の verify は `FALLEN_LOG_COOKED Models/PolyHaven/dead_tree_trunk_02/dead_tree_trunk_02_4k.gltf`・EXIT=0（この枠の `build/CookedAssets` でも同じ）。
+- 回さなかったもの: verify の `CookAssets.ps1 -OnlyLogicalPath "Models/PolyHaven/*"` と `"Terrain/Grassland/*"` の 2 行は、どの枠にも全体のクックの `manifest.json` が無く「対象を絞るには既存の manifest.json が要ります」で EXIT=1 になる（全体のクックは荒野の地形を含み何時間もかかる）。G12-GR47-PLACEMENT-COOK と同じく、`GrasslandModels.json` と `GrasslandTerrain.json` の散布の項目 1 つだけを置いた一時の一覧（`-SpecDir`）で、同じ CookAssets.ps1・Debug の AssetCook で倒木と散布を焼いて manifest を作った。撮影・起動・試験は回さない決まり。
+- Next: G5-GR90-SCATTER-CHECK で見た目を確かめる。人が見るときの見どころ: grassland（ランチャーの草原）の高さ 20〜45 m・傾き 12° 以下の乾いた草地に、灰色の枯れ幹が横たわって出ること（前は倒木が 1 本も描かれていなかった）。折れた枝の突起が原点より 0.33 m 下へ出るので地面に刺さって見えるかと、色（下の Notes）。
+- Notes: 倒木の色は較正の画像が無いので、荒野の `dead_quiver_trunk` と同じく生の sRGB の JPG を `albedo` で焼く。今の grassland の散布はメッシュだけを登録してテクスチャを張らないので、見た目には効かない。張るときは、MegaGeometry の材質が標本を線形へ戻さない件（`Scripts/CalibrateScanRockAlbedo.py` の冒頭）に合わせて較正するかを決める。
+- Notes: （2026-12-04、run 20261204-062506 の反復 2）G5-GR90-SCATTER-RUNTIME-P1 はランナーの回し直しで verify の 3 行目（`CookAssets.ps1 -OnlyLogicalPath "Models/PolyHaven/*"`）が `CookAssets.ps1:506` の「対象外の項目が既存のマニフェストにありません: Terrain/Grassland/Layers/soil_albedo」で EXIT=1 になり、`doing` に戻った。枠の `build/CookedAssets/manifest.json` は一時の一覧で焼いた 5 項目だけで、`-OnlyLogicalPath` が前提にする全体のクック（約 700 項目、荒野の地形を含み何時間もかかる）はどの枠にも無い。4 行目も同じ理由で落ちる。5 行目は今の枠で `FALLEN_LOG_COOKED Models/PolyHaven/dead_tree_trunk_02/dead_tree_trunk_02_4k.gltf`（EXIT=0）。実装は着地済みで直すコードは無い。verify の 3〜5 行目を G12-GR47-PLACEMENT-COOK と同じ AssetCook の直接の焼きに替えるかは判断待ち。
+
+## 2026-12-04 G5-GR90-SCATTER-RUNTIME-P1（run 20261204-062506 の反復 3、done）
+- Done: verify の 3〜5 行目を、全体のクックの manifest に頼らない形に替え（3 行目は `GrasslandModels.json` だけを置いた一覧 `build/VerifyCook/GrasslandSpecs` を `CookAssets.ps1 -SpecDir … -RuntimeRoot build/VerifyCook/GrasslandRuntime` で焼く、4 行目は散布を AssetCook で `build/VerifyCook/Grassland` へ直に焼く、5 行目は `build/VerifyCook/GrasslandRuntime/manifest.json` を見る）、倒木の論理パスが資産の一覧のどれか 1 本にだけあることを確かめる 6 行目を足した。コードの変更は無い。
+- done-when (4) の確かめ方: 枠には全体のクックの `manifest.json` が無く `-OnlyLogicalPath` が使えないので、同じ CookAssets.ps1 を一覧を絞った置き場で回し、`GrasslandModels.json` → CookAssets → manifest → 散布の `fallen_log` の `lods[0]` のつながりで確かめた。この枠の `build/CookedAssets/manifest.json` にも、反復 1 の焼きで同じ項目 `Models/PolyHaven/dead_tree_trunk_02/dead_tree_trunk_02_4k.gltf` が載っている。
+- 証拠: `.harness/runs/20261204-062506/iter3-verify-1.txt`〜`iter3-verify-6.txt`。取得 `result=pass downloaded=0 skipped=10`・EXIT=0。AssetCook の Debug のビルド EXIT=0。絞った置き場の焼き `COOK_ASSETS cooked=4 skipped=0`・EXIT=0（倒木のメッシュ 1604 クラスタ・8 段）。散布の焼き `SCATTER_COOKED chunks=256 species=4 instances=36745`・`SCATTER_SPECIES name=fallen_log instances=2218`・EXIT=0。`FALLEN_LOG_COOKED Models/PolyHaven/dead_tree_trunk_02/dead_tree_trunk_02_4k.gltf`・EXIT=0。`FALLEN_LOG_SET_UNIQUE`・EXIT=0。生成物の `build/VerifyCook/` はコミットしていない。撮影・起動・試験は回さない決まり。
+- Next: G5-GR90-SCATTER-CHECK で見た目を確かめる（見どころは反復 1 の Next のとおり）。
+
+- U1 FootIK の解き直しの段（設定 reapply・Reapply・order 720 の段の生成）: 着地(直し 0 回)
+- U2 デバッグ表示の添字の守り・四足の設定で有効化・設計文書の更新: 着地(直し 1 回)
+## 2026-12-04 G9-GR15-AB-CAPTURE-CHECK-P1（run 20261204-062511 の反復 2、done）
+- Done: FootIK の settings に `reapply`（既定 false）を足した。真なら `ParsePoseModifierConfig` が設定の項目の後ろに order 720（`PoseModifierDefaultOrder::FootIKReapply`）の解き直しの段を作り、SpringBone・FollowThrough の後で、FootIK の Apply がそのフレームに解いた足首の位置・向き・脚の重み・伸びの記録へ二関節 IK を解き直す。解き直しは地面の問い合わせも接地の固定の更新もせず、記録は使うと消すので、FootIK を OFF にした・重み 0・当たりの無い脚には掛からない。`reapply` が真で FootIK の order が 720 以上なら設定の読み込みが `OutOfRange` で拒む。
+- Done: 四足の `AnimationDebugQuadruped.posemod.json` の FootIK で `reapply: true` にした（ほかの値は変えていない）。`PoseModifierDebugView` は解き直しの段のぶん modifier が設定の行より多くなっても添字を外さず、FootIK の行に「解き直し 順序: 720」を出す。`AnimationRuntime.md` の順序の表に解き直しの段（FollowThrough の後・ソケットの前）を足し、脚の祖先の段落を「後段の modifier が脚の祖先を回すときは、解き直しで接地を保つ」決まりに書き換え、FootIK の設定の表と Apply の手順に `reapply` を足した。
+- Done: 確かめ: `cmake --build build --config Debug --target Game -- -m:1` は終了コード 0・error を含む行 0。四足の JSON は読み込めて `modifiers[3].settings.reapply == true`。
+- Notes: done-when (1)〜(4) の数値の確かめ（ModifierOrderTest の足先の誤差 5 mm・胸の遅れ 1°・重み 0 での一致・問い合わせの回数）は、試験を作らない・回さない決まりのため試験を作っていない。verify の ctest の行も回していない。撮影・計測の確かめは回さない決まり。
+- Notes: 人が見るときの見どころ: `--animation-debug` の AnimationDebugScene の合成の四足。18 度の斜面と階段を通るとき、胸と首の遅れ（FollowThrough）が出ている間も前脚の足先が地面から浮かず沈まないか。「姿勢の後処理」画面の FootIK の行に「解き直し 順序: 720」が出ること。
+- Next: 見た目の確かめは G9-GR15-AB-CAPTURE-CHECK（人がゲームで見る）。
+- U3 解き直しの目標を Apply の狙いへ直し、FootIK を飛ばすフレームで記録を捨てる: 着地(直し 0 回)
+## 2026-12-04 G9-GR15-AB-CAPTURE-CHECK-P1（run 20261204-062511 の反復 3、done）
+- Done: 評価の差し戻し 2 点を直した。(1) 解き直しの目標を、Apply が実際に届いた足首の位置から、Apply が二関節 IK に渡した足首の目標（重みを掛けた後・届く範囲へ縮める前、`LegState::AimedAnkle`）へ変えた。式は `AimedAnkle + (今の足首 − 解いた足首) × (1 − 脚の重み)` で、重み 1 なら `GetLegToeTargetWorld` から求めた足首の目標そのもの。Apply が目標に届いていた場合は前の式と同じ値になる。届く範囲の外（伸びの上限・折り畳みの下限）で解いた後に胸の遅れで根が動いても、元の目標を狙い直す。ポールは Apply と同じく今の姿勢の親から求め、使えなければ前の解のポール（`PoleUsed` は書き換えない）。
+- Done: (2) 解き直しの記録を FootIK の Apply の先頭（検証の前）で捨て、`ClearSolvedLegs` を公開して、設定の包み（`ConfiguredPoseModifier::Apply`）の先頭でも FootIK の記録を捨てる。FootIK の後・解き直しの前の modifier が失敗してそのフレームが打ち切られ、次のフレームで FootIK が無効・重み 0 で飛ばされても、前のフレームの解で脚を動かさない。`AnimationRuntime.md` の順序の表・脚の祖先の段落・reapply の説明を合わせた。
+- Done: 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0・エラー 0 で `Game.exe` までリンク。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 4 ファイルとも一致。
+- Notes: done-when (1)〜(4) の数値の確かめは、試験を作らない・回さない決まりのため試験を作っていない。verify の ctest の行も回していない。撮影・計測の確かめは回さない決まり。人が見るときの見どころは反復 2 の Notes と同じ（`--animation-debug` の合成の四足で、胸と首の遅れが出ている間も前脚の足先が地面から浮かず沈まないか）。
+- Next: 見た目の確かめは G9-GR15-AB-CAPTURE-CHECK（人がゲームで見る）。
+
+## 2026-12-04 G18-GR102-CAPTURE-SESSION（run 20261204-062500 の反復 3、done）
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ。`Library/Core/Private/Engine/ApplicationProcessor.cpp` の衝突は、起動引数の読み取りの直後に双方が足した開発ビルドの節（撮影のセッションの読み込みと窓の大きさの上書き、`NORVES_FORCE_NO_RT=1` による RT の無効化）を両方残して解いた。撮影のセッションの実装と台本は前の反復で着地済みで、この反復で直したコードは無い。
+- 証拠: Game の Debug ビルド `.harness/runs/20261204-062500/iter-3-merge-game-debug-build.txt`（`ApplicationProcessor.cpp`・`MultiViewCapture.cpp` をコンパイルし `Game.exe` をリンク、EXIT=0）。台本の構文検査 `.harness/runs/20261204-062500/iter-3-merge-ps1-parse.txt`（`parse_errors=0`、EXIT=0）。撮影・起動・試験は回さない決まり。
+- Next: G18-GR102-CHECK で `Scripts/ExportSceneAov.ps1` と見本のセッション `Scripts/CaptureSessions/sandbox-orbit.json` を起動して確かめる（sandbox の 8 フレームの連番と manifest.json、PT の距離・法線の EXR）。
+- U1 Core の撮影のセッションの読み込み・検査・撮影の計画・補間・manifest の書き出し: 着地(直し 0 回)
+- U6 書き出しの台本と見本のセッション: 着地(直し 0 回)
+- U2 ApplicationProcessor が --capture-session で決定的な撮影・AOV のパス・解像度を整える: 着地(直し 0 回)
+- U3 MultiViewCapture にセッションの撮影（ラスタ）を足す: 着地(直し 0 回)
+- U4 GameApplicationHandler で --capture-session をつなぐ: 着地(直し 0 回)
+- U5 パストレーサーの距離・法線の EXR をセッションで書く: 着地(直し 1 回)
+## G18-GR102-CAPTURE-SESSION(2026-12-02、run 20261202-120447、完了)
+- Done: 撮影のセッション `--capture-session=<json>` を足した。Core の `Rendering/CaptureSession.h` がセッションの JSON(出力先・解像度・passes・深度の写像と近遠・露出 ev100・パストレーサーの最小の試料数・落ち着きのフレーム数・camera = 視点の名前の列か `camera_path`)を読んで検査し(知らないキー・frame の重複と逆順・近 ≥ 遠・知らない pass・画角 1〜179 の外・ピッチ ±89 度の外を拒む)、名前の列と経路の両方を同じ撮影の計画(フレームごとの姿勢と pass の列)にする。`camera_path` は linear と catmull-rom(既存の `CameraPath`)で最初から最後のキーまでの全部の整数のフレームを補間し、`rotation` は G14 のタイムラインのカメラと同じ四元数 [x,y,z,w](ローカル +Z を前)。実行は `Game/Debug/MultiViewCapture` を広げ、名前のフレームは既存の `SceneViewSwitch`、経路のフレームは GameMode を直さず OnPreRender で主カメラを上書きして置き、各フレームで落ち着き → エポック → 撮影を回す。撮影の間は TAA を切って FXAA、手動の露出、デバッグ描画の抑止、`ShouldAdvanceSimulation` を偽(名前の視点の切り替えを待つ間だけ進める)。出力は `<出力先>/<4 桁の frame>.color.png`・`.depth.exr`(Z・distance・mask)・`.depth16.png`・`.depth8.png`・`.normal.exr`・`.normal8.png` と `manifest.json`(各フレームのカメラ・近遠・写像・解像度・使った引数)。`--renderer=path-tracing --path-tracing-debug-output=hit-distance|shading-normal` では試料数を待った SceneColor を `ExrImageWriter` で `<frame>.pt_distance.exr`(distance、m)・`<frame>.pt_normal.exr`(R・G・B、ワールド空間の法線)に書き、manifest に試料数を残す。ApplicationProcessor は `--capture-session` で `--capture-png` 無しでも決定的な撮影と AOV のパスを有効にし、`--window-size` が無ければ窓をセッションの解像度にする。台本 `Scripts/ExportSceneAov.ps1`(起動・ファイルの数と寸法と EXR のチャンネルと manifest の検査・manifest への `git rev-parse HEAD` の追記・`-SkipLaunch`)と見本 `Scripts/CaptureSessions/sandbox-orbit.json`(sandbox の原点を半径 16 m・高さ 4 m で回る 8 フレーム、出力は `build/capture/sandbox-orbit`)を置いた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0・エラー 0 件で `Game.exe` のリンクまで通った(全単位を積んだ作業ツリー。`.harness/runs/20261202-120447/verify-G18-GR102-CAPTURE-SESSION-build.txt`)。各単位の変えた既存のファイルは `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致し、新しいファイルは BOM 付き・CRLF(JSON は BOM なし・CRLF)。台本は PowerShell の構文の誤り 0 件。verify の `CameraViewConstantsTest` のビルドと ctest の行は、試験を作らない・回さない決まりにより回していない。
+- 人が見るときの見どころ: `powershell -File Scripts/ExportSceneAov.ps1 -Scene sandbox -Session Scripts/CaptureSessions/sandbox-orbit.json` で 8 フレームを撮り、`build/capture/sandbox-orbit` の `0000`〜`0007` の色の PNG が原点の周りを回り、各フレームの深度の PNG で手前が白く、法線の PNG で正面の面が青紫 (128,128,255) 付近になること。撮影中に場面の動き(風・回る物)が止まっていること。名前の列のセッションは `"camera": ["default", "<視点>"]` で同じ台本から撮れる。撮影・起動での確かめは G18-GR102-CHECK の側(撮影・計測の確かめは回さない決まり)。
+- Next: G18-GR102-CHECK(書き出しと撮影のセッションの起動での確かめ)。G18-GR102-OBJECT-ID の後に、セッションの `object_id` の pass を受ける。
+- Notes: 試験(done-when (5) の `CaptureSessionTest`・`Docs/Testing.md` の 3 点)は試験を作らない決まりにより作っていない。`SceneViewSwitch` は名前しか受けないので変えず、経路の姿勢は MultiViewCapture の主カメラの上書きで渡した(荒野の名前の視点が行う地形への持ち上げ・太陽・草の区画の置き直しは、経路のフレームでは行わない)。経路の向きは注視点で補間するので、ロールは扱わない(上は世界の +Y)。露出は ev100 が無ければシーンのカメラの値をそのまま手動にする(自動露出のシーンは `CAPTURE_SESSION exposure=auto_to_manual` を警告する)。パストレーサーのメインのビューには `GBufferAovPass` が無いので、パストレーサーのセッションでラスタの AOV の pass(depth_z など)は起動時に拒む。凍結の間はストリーミングの更新(`StreamingSystem::Update`)も止まるので、経路で読み込みの要る遠い所へ動くと落ち着きを待ち続ける見込みがある(G18-GR102-CHECK で見る)。
+- 確かめ(再検証の失敗の直し): 前回の再検証は Core の再コンパイル中の `error C1060`(コンパイラのヒープ不足。変えていない `DirectionalLightComponent.cpp`・`VariableArray.h` で出た)で落ちていた。コードは変えず、実行枠の `build` で `cmake --build build --config Debug --target Game -- /m:1` を回し直して EXIT=0(`Core.lib` を作り直し `Game.exe` までリンク。エラー 0 件、警告は既存の LNK4099 だけ。出力は `.harness/runs/20261202-120447/iter-2-build.txt`)。
+- U7 経路の姿勢を正規直交の基底で持ち、ロールを保ち、真上・真下も受ける: 着地(直し 0 回。前の実行枠の作業ツリーの差分を取り込んだ)
+- U9 凍結したまま名前の視点を置き直す(GameMode を dt=0 で 1 回進める): 着地(直し 0 回。前の実行枠の作業ツリーの差分を取り込んだ)
+- U10 セッションの起動で強制 TAA を外し、解像度はセッションを優先する: 着地(直し 0 回。前の実行枠の作業ツリーの差分を取り込んだ)
+- U11 台本が出力先を常に渡し、期待の出力を manifest と実ファイルへ厳密に照合する: 着地(直し 0 回)
+- U8 凍結を切り替えの間も保ち、最初の撮影の待ちを直し、manifest の投影を描画の値にする: 着地(直し 1 回)
+## G18-GR102-CAPTURE-SESSION(2026-12-02、run 20261202-190101、差し戻しの直し)
+- Done: 経路の姿勢を正規直交の基底(Forward・Up・Right)で持つようにした。`rotation` のロールを保ち、真上・真下を向く `target` も受ける(自由飛行のピッチ上限で拒まない)。`rotation` を含む区間は四元数の球面線形補間、`target` だけの区間は注視点の補間で、主カメラへは基底をそのまま書く。前の記録の「ロールは扱わない(上は世界の +Y)」はこれで置き換わる。
+- Done: 撮影を始めた後は、名前の視点の切り替えを待つ間も凍結を保つ。凍結中に視点の依頼があれば `GameApplicationHandler::OnUpdate` が GameMode の状態機械だけを dt = 0 で 1 回進めて視点を置かせる(World は Tick しない。`CAPTURE_SESSION view_switch_tick` のログを出す)。起動の時点で読み込み待ちが無くても、最初に準備が整った描画から待ちを数えて撮影を始める。
+- Done: `--capture-session` の起動で `NORVES_TEMPORAL_AA=1` の強制 TAA を外す(警告を出す)。窓の大きさはセッションの解像度を優先し、違う `--window-size` は無視して警告する。manifest のカメラは描画が確定した値(AOV のカメラがあればその位置・基底・縦の画角・縦横比・近遠、無ければ計画の縦横比で `ResolveCameraLens` した値)を書く。
+- Done: `Scripts/ExportSceneAov.ps1` は出力先を常に絶対パスで `--capture-session-output` として渡す。セッションの passes と起動引数(`--renderer=path-tracing`・`--path-tracing-debug-output`)からフレームごとの期待の (pass, file, channel) を作り、manifest の files・renderer・pathTracing.debugOutput と実ファイルに厳密に照合する(欠け・余り・重複・チャンネル違いは終了コード 1)。
+- Done: 完了条件から試験(CaptureSessionTest)を外し、確かめを Game の Debug ビルドと台本の構文の検査にした。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は全部の C++ の変更を入れた作業ツリーで終了コード 0、`Game.exe` までリンク(1 回目は機械全体のメモリ不足による変えていない Core のファイルの `error C1060`、2 回目で通過。出力は `.harness/runs/20261202-190101/final-game-debug-build.txt`)。台本の構文の検査はエラー 0 件・終了コード 0(`.harness/runs/20261202-190101/final-ps1-parse.txt`)。台本の照合は `-SkipLaunch` と合成の出力で、正しい出力 0・files が空 1・channel 違い 1・PT の起動なのに manifest が raster で EXR 欠落 1・正しい PT 0・余分なファイル 1 を確かめた。
+- 人が見るときの見どころ: `powershell -File Scripts/ExportSceneAov.ps1 -Scene sandbox -Session Scripts/CaptureSessions/sandbox-orbit.json` で `build/capture/sandbox-orbit/` の 8 フレームの色・深度・法線と manifest.json を見る。名前の視点の列のセッションで視点の間に動くものが進んでいないこと、`rotation` にロールを入れた経路で画面が傾くこと、`NORVES_TEMPORAL_AA=1` でも FXAA で撮れること。起動しての実行は G18-GR102-CHECK。撮影・計測の確かめは回さない決まり。
+- Notes: `target` だけの経路が真上・真下の近く(|Forward.y| > 0.9999)をまたぐと、上方向の参照が切り替わって画面の傾きが急に変わることがある。傾きを決めたいときは `rotation` で書く。強制 TAA の解除は戻さない(撮影のセッションは成功・失敗とも終わるとプロセスを閉じる)。凍結の間はストリーミングの更新も止まる(前の記録と同じ。G18-GR102-CHECK で見る)。
+- Next: G18-GR102-CHECK(起動しての書き出しと、スキン・Mega を含まない場面での PT とラスタの距離の比べ)。
+- U12 manifest の投影を描画の主ビューポートで確定した値にする: 着地(直し 0 回)
+- U13 台本の起動引数の解釈を Game にそろえ、EXR のチャンネルと連番画像を厳密に照合する: 着地(直し 0 回)
+- Done(反復 2 の差し戻しの直し): manifest の投影を、`RenderingCoordinator::ResolvePrimarySceneViewport` で描画と同じ主ビューポートの画素の矩形(内部解像度)から縦横比と物理レンズの画角を確定したカメラの値で書く(色だけの撮影や描画の縮小で計画の寸法と内部解像度の比がずれても描画の値になる。AOV があればそのカメラの値で上書きするのは前のまま)。書き出しの台本は、`--renderer=` を最後の有効な値(path-tracing|raster)、`--path-tracing-debug-output=` を Game と同じ値の集合の最後に認識した値で読み、PT のときだけ期待に入れる。EXR は期待と実際のチャンネルの集合の一致を見て、足りない・余分なチャンネルを失敗にする。検査は出力先の連番の PNG・EXR(`<数字>.*.png|exr`)を全部列挙して期待と突き合わせる(起動前に消すのは既知の名前だけのまま)。
+- 確かめ: Game の Debug ビルド(`cmake --build build --config Debug --target Game -- /m:1`)は `MultiViewCapture.cpp` を再コンパイルして `Game.exe` までリンクし Exit code 0。台本の構文の検査は parse_errors=0・exit=0。試験は作らない・回さない決まり。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ(追加): `-GameArgs renderer=path-tracing,renderer=raster` のように同じ引数を重ねても台本が Game と同じ解釈で照合すること。荒野で描画の縮小を掛けたセッションの manifest の `aspectRatio` が内部解像度の比になること。起動しての実行は G18-GR102-CHECK。
+- U14 余分なファイルの照合で名前の無い連番の PNG・EXR も拾う: 着地(直し 0 回)
+- Done(G18-GR102-CAPTURE-SESSION 再開後の直し): 書き出しの台本の余分なファイルの照合で、出力先の列挙の条件を `^\d+\.(?:.+\.)?(?i:png|exr)$` にし、`0000.png`・`0001.exr` のような名前の無い連番も拾って余分なファイルとして終了コード 1 にする。`Get-ExportFiles` の呼び出しは起動前の削除(既知の名前だけ)と出力の照合(連番の PNG・EXR 全部)の 2 か所で、削除の範囲は変えていない。
+- 確かめ: 台本の構文の検査は exit code 0。新しい条件は `0000.color.png`・`0000.png`・`0001.exr`・`0000.export.depth.exr`・`0000.object_id.exr`・`0000.PNG` に当たり、`manifest.json`・`a0000.png`・`0000.txt`・`0000png` に当たらない。Game の Debug ビルド(`cmake --build build --config Debug --target Game -- /m:1`)は `Game.exe` までリンクしてエラー 0 件・exit code 0。試験は作らない・回さない決まり。撮影・計測の確かめは回さない決まり。
+- Next: 起動しての書き出しの実行と PT・ラスタの距離の比べは G18-GR102-CHECK。
+- U15 余分なファイルの列挙を「数字とドットで始まる名前」と「PNG・EXR の拡張子」の 2 条件にする: 着地(直し 0 回)
+- Done(G18-GR102-CAPTURE-SESSION 再開後の直し・2 回目): 書き出しの台本の余分なファイルの照合で、出力先の列挙を正規表現 1 本でなく「名前が `^\d+\.` で始まる」と「拡張子が `.png`・`.exr`(大文字小文字を区別しない)」の 2 条件にし、`0000..png`・`0001..exr` のようにドットが続く名前も余分なファイルとして終了コード 1 にする。起動前の削除(既知の名前 `$exportName` だけ)と照合の処理は変えていない。
+- 確かめ: 台本の構文の検査は exit code 0。台本の `Get-ExportFiles` そのものを一時フォルダの実ファイルに当て、`-IncludeUnexpected` で `0000.color.png`・`0000.png`・`0001.exr`・`0000..png`・`0001..exr`・`0000...color.png`・`0002.PNG` などが列挙され、`manifest.json`・`a0000.png`・`0000.txt`・`0000png`・`0000-color.png` は外れ、既知の名前の絞り込みでは `0000.color.png` だけが残る。Game の Debug ビルド(`cmake --build build --config Debug --target Game -- /m:1`)は `Game.exe` までリンクしてエラー 0 件・終了コード 0。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 10 追加・2 削除で一致。
+- Next: 起動しての書き出しの実行と PT・ラスタの距離の比べは G18-GR102-CHECK(撮影・起動の確かめは回さない決まり)。

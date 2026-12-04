@@ -206,6 +206,10 @@ namespace Game
         // 保存先は --capture-png のパスのフォルダの <視点>.png（--capture-png 自身はこの撮影が書く。Debug/MultiViewCapture.h）。
         // 2つ以上の視点は、実行中に視点を置き直せるシーン（自由飛行カメラのシーン）だけで撮れる。
         constexpr const TCHAR *kCaptureViewsOption = TEXT("--capture-views=");
+        // --capture-session=<json>: 名前付き視点かカメラ経路を、撮影セッションの JSON に従って撮る（開発ビルドだけ）。
+        constexpr const TCHAR *kCaptureSessionOption = TEXT("--capture-session=");
+        // --capture-session-output=<dir>: 撮影セッションの出力先を差し替える。
+        constexpr const TCHAR *kCaptureSessionOutputOption = TEXT("--capture-session-output=");
         // --capture-views-settle-frames=<n>: --capture-views で視点を置き直してから、撮る手順（落ち着きの判定・エポック）を始めるまでに
         // 待つ描画フレーム数（既定 MultiViewCapture::kDefaultViewSettleRenderedFrames）
         constexpr const TCHAR *kCaptureViewsSettleFramesOption = TEXT("--capture-views-settle-frames=");
@@ -3782,6 +3786,15 @@ namespace Game
         // --capture-views と、その保存先・撮るまでのフレーム数を決める --capture-png・--exit-after-rendered-frames
         String capturePngPath;
         String mapCaptureSpecPath;
+        bool bCaptureSession = false;
+        bool bHasCaptureSessionOutput = false;
+#if NORVES_BUILD_DEVELOPMENT
+        String captureSessionPath;
+        String captureSessionOutput;
+        bool bSessionPathTracing = false;
+        auto sessionPathTracingDebugOutput = Rendering::PathTracingDebugOutput::None;
+        m_CaptureSessionPlan = {};
+#endif
         bool bCaptureDeterministic = false;
         uint64_t captureSettledRenderedFrames = kCapturePngDefaultSettledRenderedFrames;
         uint64_t captureViewSettleRenderedFrames = Game::Debug::MultiViewCapture::kDefaultViewSettleRenderedFrames;
@@ -3845,6 +3858,31 @@ namespace Game
                 }
                 m_CaptureViewsRequest = value;
             }
+            else if (TryStripPrefix(args[i], kCaptureSessionOption, value) || args[i] == TEXT("--capture-session"))
+            {
+#if NORVES_BUILD_DEVELOPMENT
+                if (bCaptureSession || value.empty())
+                {
+                    LOG_ERROR("--capture-session は1回だけ、空でない JSON のパスを指定してください");
+                    return false;
+                }
+                captureSessionPath = value;
+#endif
+                bCaptureSession = true;
+            }
+            else if (TryStripPrefix(args[i], kCaptureSessionOutputOption, value) ||
+                     args[i] == TEXT("--capture-session-output"))
+            {
+#if NORVES_BUILD_DEVELOPMENT
+                if (bHasCaptureSessionOutput || value.empty())
+                {
+                    LOG_ERROR("--capture-session-output は1回だけ、空でない出力先を指定してください");
+                    return false;
+                }
+                captureSessionOutput = value;
+#endif
+                bHasCaptureSessionOutput = true;
+            }
             else if (TryStripPrefix(args[i], kCapturePngOption, value))
             {
                 capturePngPath = value;
@@ -3877,6 +3915,119 @@ namespace Game
                 }
             }
         }
+        if (!bCaptureSession && bHasCaptureSessionOutput)
+        {
+#if NORVES_ENABLE_LOGGING
+            LOG_ERROR("--capture-session-output は --capture-session と併せて指定してください");
+#else
+            std::fputs("--capture-session-output は --capture-session と併せて指定してください\n", stderr);
+#endif
+            return false;
+        }
+#if NORVES_BUILD_DEVELOPMENT
+        if (bCaptureSession)
+        {
+            constexpr const TCHAR* incompatibleOptions[] = {
+                TEXT("--capture-png"), TEXT("--capture-views"), TEXT("--capture-sequence"), TEXT("--map-capture"),
+                TEXT("--camera-script"), TEXT("--camera-path-capture-time"), TEXT("--exit-after-rendered-frames"),
+                TEXT("--capture-views-settle-frames"), TEXT("--capture-hdr"), TEXT("--capture-aov"),
+                TEXT("--atmosphere-dump"), TEXT("--cloud-dump"), TEXT("--scene-view"),
+            };
+            for (const auto& argument : args)
+            {
+                String suffix;
+                if (TryStripPrefix(argument, TEXT("--renderer="), suffix) &&
+                    (suffix == TEXT("path-tracing") || suffix == TEXT("raster")))
+                {
+                    bSessionPathTracing = suffix == TEXT("path-tracing");
+                }
+                else if (TryStripPrefix(argument, TEXT("--path-tracing-debug-output="), suffix))
+                {
+                    using Rendering::PathTracingDebugOutput;
+                    if (suffix == TEXT("hit-distance"))
+                    {
+                        sessionPathTracingDebugOutput = PathTracingDebugOutput::HitDistance;
+                    }
+                    else if (suffix == TEXT("shading-normal"))
+                    {
+                        sessionPathTracingDebugOutput = PathTracingDebugOutput::ShadingNormal;
+                    }
+                    else if (suffix == TEXT("none") || suffix == TEXT("albedo") ||
+                             suffix == TEXT("metallic-roughness") || suffix == TEXT("sun-visibility"))
+                    {
+                        sessionPathTracingDebugOutput = PathTracingDebugOutput::None;
+                    }
+                }
+                for (const TCHAR* option : incompatibleOptions)
+                {
+                    if (TryStripPrefix(argument, option, suffix) && (suffix.empty() || suffix[0] == TEXT('=')))
+                    {
+                        LOG_ERROR("--capture-session は %s と併用できません", option);
+                        return false;
+                    }
+                }
+            }
+
+            String error;
+            if (!Rendering::LoadCaptureSessionFile(captureSessionPath, m_CaptureSessionPlan, error))
+            {
+                LOG_ERROR("--capture-session を読めません: %s", error.c_str());
+                return false;
+            }
+            if (Rendering::HasCaptureSessionPass(m_CaptureSessionPlan, Rendering::CaptureSessionPass::ObjectId))
+            {
+                LOG_ERROR("--capture-session の object_id はまだ撮れません");
+                return false;
+            }
+            if (bSessionPathTracing)
+            {
+                if (m_CaptureSessionPlan.MinimumPathTracingSamples == 0)
+                {
+                    LOG_ERROR("--capture-session でパストレーサーを使う場合は pathTracing.minSamples を指定してください");
+                    return false;
+                }
+                if (Rendering::MakeCaptureSessionAovExportOptions(m_CaptureSessionPlan).IsAnyRequested())
+                {
+                    LOG_ERROR("--capture-session ではパストレーサーでラスタの AOV の pass を使えません");
+                    return false;
+                }
+                if (sessionPathTracingDebugOutput == Rendering::PathTracingDebugOutput::None)
+                {
+                    LOG_WARNING("--capture-session のパストレーサーでは hit-distance または shading-normal を指定すると EXR も保存できます。今回は色だけを撮ります");
+                }
+            }
+            if (bHasCaptureSessionOutput)
+            {
+                m_CaptureSessionPlan.OutputDirectory = captureSessionOutput;
+            }
+
+            m_CaptureViewsRequest.clear();
+            if (!m_CaptureSessionPlan.bCameraPath)
+            {
+                for (const auto& frame : m_CaptureSessionPlan.Frames)
+                {
+                    if (frame.ViewName.find(TEXT(',')) != String::npos ||
+                        frame.ViewName.find(TEXT('\0')) != String::npos)
+                    {
+                        LOG_ERROR("--capture-session の視点名にカンマやヌル文字は指定できません");
+                        return false;
+                    }
+                    if (!m_CaptureViewsRequest.empty())
+                    {
+                        m_CaptureViewsRequest += TEXT(',');
+                    }
+                    m_CaptureViewsRequest += frame.ViewName;
+                }
+            }
+        }
+#else
+        if (bCaptureSession)
+        {
+            // Release ではログが無効なので、起動引数の警告を標準エラーに出す。
+            std::fputs("--capture-session は開発ビルドだけで使えます。無視します\n", stderr);
+            bCaptureSession = false;
+        }
+#endif
         if (!s_LoadScenePaths.empty())
         {
             if (!m_StartupSceneId.empty() &&
@@ -3944,7 +4095,7 @@ namespace Game
             }
         }
 #endif
-        if (!m_CaptureViewsRequest.empty())
+        if (!bCaptureSession && !m_CaptureViewsRequest.empty())
         {
             if (capturePngPath.empty())
             {
@@ -3978,8 +4129,25 @@ namespace Game
             m_CameraPathCaptureTime = -1.0;
             m_CameraPathCapturePngPath = {};
         }
+        if (bCaptureSession)
+        {
+            const String sceneId = m_bLauncherStartup ? String(Scenes::kLauncherSceneId) : m_StartupSceneId;
+            if (!m_MultiViewCapture.ConfigureSession(m_CaptureSessionPlan, sceneId, captureSessionPath,
+                                                     args, &m_SceneViewSwitch))
+            {
+                return false;
+            }
+            if (bSessionPathTracing)
+            {
+                m_MultiViewCapture.SetSessionPathTracing(sessionPathTracingDebugOutput);
+            }
+            LOG_INFO_F("CAPTURE_SESSION configured scene=%s frames=%zu mode=%s dir=%s",
+                       sceneId.c_str(), m_CaptureSessionPlan.Frames.size(),
+                       m_CaptureSessionPlan.bCameraPath ? "camera_path" : "views",
+                       m_CaptureSessionPlan.OutputDirectory.c_str());
+        }
 #endif
-        if (!m_CaptureViewNames.empty())
+        if (!bCaptureSession && !m_CaptureViewNames.empty())
         {
             // 保存先は --capture-png のパスのフォルダ（区切りが無ければ作業ディレクトリ）
             String captureDirectory = TEXT(".");
@@ -5246,9 +5414,25 @@ namespace Game
             m_SceneCycle.Update(*NorvesLib::Core::Engine::GEngine, *m_pGameModeStateMachine);
         }
 
+#if NORVES_BUILD_DEVELOPMENT
+        if (auto* engine = NorvesLib::Core::Engine::GEngine;
+            engine != nullptr && m_MultiViewCapture.IsFreezingSimulation() && m_SceneViewSwitch.IsRequested())
+        {
+            // 凍結中は PreSimulation が回らないため、World の Tick を止めたまま GameMode だけを dt = 0 で更新する。
+            engine->UpdateGameModeStateMachine(0.0f);
+            using ViewSwitchState = Game::Scenes::SceneViewSwitch::State;
+            const auto state = m_SceneViewSwitch.GetState();
+            if (state != ViewSwitchState::Requested)
+            {
+                LOG_INFO("CAPTURE_SESSION view_switch_tick view=%s result=%s", m_SceneViewSwitch.GetViewName().c_str(),
+                         state == ViewSwitchState::Applied ? "applied" : "failed");
+            }
+        }
+#endif
+
         // 保存の書き込みを毎フレーム進める。OnUpdate は PreUpdate の段にあり、ゲーム内ポーズ中も Bridge の停止中も毎フレーム走る。
-        // 状態機械は後の PreSimulation の先頭で保留をドレインするので、ここは遷移の途中ではなく、前のフレームの Tick・UI・
-        // モジュールで出た遷移の要求と、この OnUpdate で出た遷移の要求は保留として見える。保留がある間は書き込みを始めない。
+        // 状態機械は通常、後の PreSimulation で保留を処理する。撮影中の視点切り替えで状態機械を更新した場合も、
+        // ここで遷移の保留を確かめ、残っている間は書き込みを始めない。
         const bool bModeTransitionPending =
             m_pGameModeStateMachine != nullptr && m_pGameModeStateMachine->HasPendingTransitions();
         NorvesLib::Core::GEngine.GetSaveService().Update(bModeTransitionPending);
@@ -5465,6 +5649,12 @@ namespace Game
 
     bool GameApplicationHandler::ShouldAdvanceSimulation() const
     {
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_MultiViewCapture.IsFreezingSimulation())
+        {
+            return false;
+        }
+#endif
         // Bridge 無効なら従来挙動（常に進行）。
         if (!m_bBridgeEnabled)
         {
@@ -5817,7 +6007,12 @@ namespace Game
 
         // 「all」は既定の視点（default）と残りの全視点。それ以外はカンマ区切りの視点の名前
         VariableArray<String> viewNames;
-        if (m_CaptureViewsRequest == String(TEXT("all")))
+        bool bExpandAll = m_CaptureViewsRequest == String(TEXT("all"));
+#if NORVES_BUILD_DEVELOPMENT
+        // セッションの名前はそのまま照合する。
+        bExpandAll = bExpandAll && m_CaptureSessionPlan.Frames.empty();
+#endif
+        if (bExpandAll)
         {
             viewNames.push_back(String(TEXT("default")));
             for (std::size_t index = 1; pScene != nullptr && index < pScene->ViewCount; ++index)
