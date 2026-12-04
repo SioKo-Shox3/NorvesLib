@@ -15124,3 +15124,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 人がゲームで見るときの見どころ — ScriptComponent のスクリプトで `Physics::OnHit` を購読した物体を別の物体に当てると、当たったフレームのうちにコールバックが 1 回ずつ呼ばれ、その中でコライダーを足しても落ちない。`Env::SetTimeOfDay(時, 秒)` で空が秒数をかけて移り、23 時から 1 時へは 0 時をまたいで進む。`Anim::RequestState` で状態機械が切り替わり、`Events::OnAnimEvent` に足音などのイベントが届く。
 - Notes: done-when (6) の試験(`ScriptGameplayBindingsTest`・`ScriptPhysicsEventTest`・`ScriptApiSurface.txt` の更新)は、試験を作らない・回さない決まりにより作っていない。verify の ctest も回していない。
 - Notes: 取得の口が無い値は `Anim` の名前つきのパラメータとトリガー、`Audio` の音量と音程(設定のみ)。カメラの値はすべて取得の口がある。ソケットの付け外しは配送の直前に状態を見比べて拾うので、2 回の配送の間に付けて外す(またはその逆)と届かない。どちらも Scripting.md に書いた。
+- U9 イベントの配送を固定ステップのループの後(段 LateTick の先頭)へ移す: 着地(直し 0 回)
