@@ -14766,3 +14766,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから呼ぶときは GameThread と描画スレッドを止め、Ready のパケットを描き切ってから `RunWarmupFrames` を呼び、例外は致命エラーとして扱う)。
 - Notes: 5 分ごとの保存は GameThread の上で書く。ログは有効で統計は無効の構成では `PIPELINE_WARMUP ms=` が 0 になる。Release は未ビルド(verify は Debug だけ)。どれも今回は変えていない。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は見どころに書いた。
 - U17 ウォームアップの提出前の致命の判定を記録の失敗だけにし、パスの初期化の失敗とグラフ無しも記録の失敗に数える: 着地(直し 0 回)
+
+## G19-GR106-PIPELINE-CACHE(2026-12-04、run 20261204-105341 の反復 3、反復 2 の差し戻しの直し・完了)
+- Done(差し戻しへの対応): ウォームアップの提出前の致命の判定を `RecordFailedViewportCount != 0` だけにした。有効なパスが 0 件で描くものが無く、主ビューの出力が空なだけのフレームは致命にしない。描いたフレームに数えないので、`RunWarmupFrames` は後始末の後に false を返し、起動は続く。
+- Done(差し戻しへの対応): `View::Render` の、記録の失敗の旗を立てずに抜けていた 4 つの分岐(ネイティブのパス・後段スタック・ネイティブの後段パスの `Initialize` の失敗、パスがあるのに描画グラフが渡されない)でも旗を立てる。ウォームアップではこれらも致命として扱う。英語のログ文 3 つを日本語にした。通常のフレームの振る舞いはログ文のほかは変わらない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が Build exit code 0(エラー 0 件、`Core.lib`・`Game.exe` まで生成)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: 前の節と同じ(開発の構成のログの `PIPELINE_CACHE_LOAD`・`PIPELINE_WARMUP`・終了時の `PIPELINE_CREATE_AFTER_WARMUP`、ロード中に黒い画面が挟まらずランチャーが出ること)。
+- Next: 前の節と同じ(G19-GR106-CHECK、G19-GR107-QUALITY-TIERS)。
+- Notes: パスの初期化の失敗は、通常のフレームでは今までどおりログを出して続けるが、起動のウォームアップで起きると致命エラーで起動が止まる。`CanvasView` の独自の描画グラフの失敗は記録の失敗に数えない(ウォームアップのパケットは主ビューだけを描く)。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は見どころに書いた。
