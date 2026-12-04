@@ -14785,3 +14785,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS。
 - Notes(既知の限界): 5 分ごとの保存は GameThread の上で書く(間隔の 5 分は根拠の無い仮の値)。ログは有効で統計は無効の構成では `PIPELINE_WARMUP ms=0` になる。Release のビルドは確かめていない(verify は Debug だけ)。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は見どころに書いた。
 - U19 無効な後段パスの初期化の失敗を後段スタックの失敗に数えず、ビューの記録の失敗の旗を描画の前に下ろす: 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-04、run 20261204-171306 の反復 2、差し戻しへの対応・完了)
+- Done(差し戻しへの対応): `PostProcessStack::Initialize` を何度呼んでもよい形にした。最初の初期化では今までどおり無効なパスも初期化するが、無効なパスの初期化の失敗は警告にして続け、有効なパスの失敗だけを false で返す。初期化の後は、無効な未初期化のパスは有効にされたフレームで初期化する。これで、描くものが無効なパスだけのとき(例: 無効な FXAA だけの後段スタックで `fxaa.frag` を読めない)に、ウォームアップが致命にならず描画の見送り(false)になる。
+- Done: `LegacyViewPassAdapter` の後段スタックの分岐は毎フレーム `Initialize` を呼び、後から有効にした旧形式のパスの初期化とその失敗を拾う。`View` に `ResetLastRenderRecordFailed()` を足し、`RenderFrameExecutor::RenderViewForCurrentViewport` が `Render` の前に呼ぶ(`SceneView::Render` が未初期化で `View::Render` を通らずに戻っても、前のフレームの記録の失敗が残らない)。
+- 成功のときの振る舞いは変えていない: 最初のフレームで全パスを初期化する時期と描画の結果は同じ。変わるのは、無効なパスの初期化に失敗したときに後段スタック全体を飛ばさなくなることだけ。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(エラー 0 件、`Core.lib`・`Game.exe` まで生成)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 5 ファイルで一致。
+- 人が見るときの見どころ: 前の節と同じ(開発の構成のログの `PIPELINE_CACHE_LOAD`・`PIPELINE_WARMUP`・終了時の `PIPELINE_CREATE_AFTER_WARMUP`、ロード中に黒い画面が挟まらずランチャーが出ること)。TAA を選んだカメラと FXAA のカメラを切り替えても後段の効果が消えないこと。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS。
+- Notes: 差し戻しの直しは `paths:` の外の `PostProcessStack.cpp`/`.h` を触った(同じ Rendering の中で、done-when (5) の「描画の見送りは false」を満たすため。呼び出し元は `View.cpp` とアダプターの 2 か所だけ)。既知の限界は前の節のとおり(5 分ごとの保存は GameThread の上、統計なしの構成で `PIPELINE_WARMUP ms=0`、Release は未ビルド)。
