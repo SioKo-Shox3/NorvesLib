@@ -3,6 +3,7 @@
 #include "Asset/RigSplitWire.h"
 #include "Resource/SkeletalSubmeshLayout.h"
 #include "Asset/CookedSkeletalNameCodec.h"
+#include "Logging/LogMacros.h"
 #include "Thread/Atomic.h"
 
 #include <utility>
@@ -341,6 +342,29 @@ namespace NorvesLib::Core
 
         Container::VariableArray<uint32_t> renderIndices = indices;
         Container::VariableArray<Skeletal::SkeletalSubMesh> renderSubmeshes = submeshes;
+        Container::VariableArray<Skeletal::SurfaceSampleRecord> surfaceSamples;
+        Skeletal::SkinLodTablesV1 lodTables;
+        if (m_SplitMesh)
+        {
+            surfaceSamples = m_SplitMesh->SurfaceSamples;
+            if (!m_SplitMesh->LodTables.IsEmpty() && !m_SplitMesh->LodIndices.empty())
+            {
+                renderIndices.insert(renderIndices.end(), m_SplitMesh->LodIndices.begin(), m_SplitMesh->LodIndices.end());
+                const auto status = Skeletal::SplitWire::ValidateSkinLodTables(m_SplitMesh->LodTables,
+                    {renderIndices.data(), renderIndices.size()}, {submeshes.data(), submeshes.size()},
+                    vertices.size(), static_cast<uint32_t>(m_SplitMesh->Topology.Joints.size()));
+                if (status == Skeletal::RigV1Status::Success)
+                {
+                    lodTables = m_SplitMesh->LodTables;
+                }
+                else
+                {
+                    renderIndices.resize(indices.size());
+                    NORVES_LOG_WARNING("SkinnedMeshResource", "LOD 表と索引の整合性を確認できなかったため、LOD0 だけを使います。");
+                }
+            }
+        }
+
         Rendering::SkinnedMeshHandle handle;
         handle.Id = GetResourceId();
         ++m_RenderAssetGeneration;
@@ -349,26 +373,14 @@ namespace NorvesLib::Core
             ++m_RenderAssetGeneration;
         }
         handle.Generation = m_RenderAssetGeneration;
-        if (m_SplitMesh && !m_SplitMesh->SurfaceSamples.empty())
-        {
-            Container::VariableArray<Skeletal::SurfaceSampleRecord> surfaceSamples = m_SplitMesh->SurfaceSamples;
-            m_RenderAssetLease = Container::MakeShared<Rendering::SkinnedMeshAssetLease>(
-                handle,
-                std::move(renderVertices),
-                std::move(renderIndices),
-                std::move(renderSubmeshes),
-                std::move(slotNames),
-                std::move(surfaceSamples));
-        }
-        else
-        {
-            m_RenderAssetLease = Container::MakeShared<Rendering::SkinnedMeshAssetLease>(
-                handle,
-                std::move(renderVertices),
-                std::move(renderIndices),
-                std::move(renderSubmeshes),
-                std::move(slotNames));
-        }
+        m_RenderAssetLease = Container::MakeShared<Rendering::SkinnedMeshAssetLease>(
+            handle,
+            std::move(renderVertices),
+            std::move(renderIndices),
+            std::move(renderSubmeshes),
+            std::move(slotNames),
+            std::move(surfaceSamples),
+            std::move(lodTables));
     }
 
     void SkinnedMeshResource::ReleaseRenderAssetLease()
