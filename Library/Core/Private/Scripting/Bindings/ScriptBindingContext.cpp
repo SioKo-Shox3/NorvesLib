@@ -19,6 +19,7 @@
 #include <angelscript.h>
 #include <charconv>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <new>
 
@@ -368,6 +369,9 @@ namespace NorvesLib::Core::Scripting
         return (static_cast<uint64_t>(generation) << 32) | index;
     }
 
+    // そのフレームの固定ステップのループが終わった後、段 LateTick の先頭でイベントをまとめて配送する。
+    // World の変換更新や PostPhysics 以降の群の Tick より先に走らせる。
+    // 既存の系には登録の逆順で AddAfter を付け、登録順による衝突の制約との循環を避ける。
     bool ScriptBindingContext::EnsureEventDeliverySystem(World& world)
     {
         constexpr const char* systemName = "Script.DeliverEvents";
@@ -379,7 +383,7 @@ namespace NorvesLib::Core::Scripting
 
         Ecs::SystemDesc desc;
         desc.Name = systemName;
-        desc.Stage = scheduler.FindStage("FixedEnd");
+        desc.Stage = scheduler.FindStage("LateTick");
         desc.Thread = ThreadPolicy::GameThreadOnly;
         desc.Run = [](void*, const Ecs::EcsSystemContext&)
         {
@@ -389,10 +393,25 @@ namespace NorvesLib::Core::Scripting
                 runtime.DeliverPendingEvents();
             }
         };
-        if (desc.Stage == Ecs::kInvalidEcsStage || scheduler.RegisterSystem(desc) == Ecs::kInvalidEcsSystem)
+        const Ecs::EcsSystemId deliverySystem = desc.Stage == Ecs::kInvalidEcsStage
+            ? Ecs::kInvalidEcsSystem : scheduler.RegisterSystem(desc);
+        if (deliverySystem == Ecs::kInvalidEcsSystem)
         {
-            NORVES_LOG_WARNING("Scripting", "段 FixedEnd に系 %s を登録できません", systemName);
+            NORVES_LOG_WARNING("Scripting", "段 LateTick に系 %s を登録できません", systemName);
             return false;
+        }
+
+        constexpr char lateTickScopePrefix[] = "Ecs.Sys.LateTick.";
+        for (Ecs::EcsSystemId system = deliverySystem; system > 0;)
+        {
+            --system;
+            const char* scopeName = scheduler.GetSystemScopeName(system);
+            if (std::strncmp(scopeName, lateTickScopePrefix, sizeof(lateTickScopePrefix) - 1) == 0 &&
+                !scheduler.AddAfter(system, deliverySystem))
+            {
+                NORVES_LOG_WARNING("Scripting", "段 LateTick で系 %s を系 %s の後に配置できません", scopeName, systemName);
+                return false;
+            }
         }
         return true;
     }
