@@ -974,19 +974,29 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        const bool bRegistered = impl->ProceduralMeshes->RegisterMesh(handle,
-                                                                       vertices,
-                                                                       vertexSize,
-                                                                       indices,
-                                                                       indexCount,
-                                                                       subMeshes,
-                                                                       subMeshCount);
-        if (bRegistered)
+        try
         {
-            // 行が先に handle を持っていた場合、境界と部分メッシュの範囲がこの登録で決まる
-            m_pOwner->ChangeLog().Notify(RenderResourceKind::Mesh, handle.Id);
+            const bool bRegistered = impl->ProceduralMeshes->RegisterMesh(handle,
+                                                                         vertices,
+                                                                         vertexSize,
+                                                                         indices,
+                                                                         indexCount,
+                                                                         subMeshes,
+                                                                         subMeshCount);
+            if (bRegistered)
+            {
+                // 行が先に handle を持っていた場合、境界と部分メッシュの範囲がこの登録で決まる
+                m_pOwner->ChangeLog().Notify(RenderResourceKind::Mesh, handle.Id);
+            }
+            return bRegistered;
         }
-        return bRegistered;
+        catch (...)
+        {
+            // RegisterMesh は登録を始めるときに同じ ID の行を消す。
+            // この呼び出しが入れた行があれば、ここで取り除く。
+            impl->ProceduralMeshes->UnregisterMesh(handle);
+            throw;
+        }
     }
 
     const MeshResources::MeshGPUData *MeshResources::GetGPUData(MeshDataHandle handle) const
