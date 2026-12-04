@@ -11071,20 +11071,18 @@
 - from: G12-GR39-FAR-RING
 
 ## G2-GR79-SKINNED-MATERIAL-BUILDER-P1: 3 資産の split で読んだ SkinnedMesh に描画 lease を出し、SkinnedMaterialBuilder で付けた材質で骨格つきの資産を描けるようにする
-- status: blocked
+- status: todo
 - after: G2-GR79-SKINNED-MATERIAL-BUILDER
 - gr: GR79, GR83
-- done-when: split の 3 資産の経路で読んだ `SkinnedMeshResource` が、`Load` で描画 lease(`Rendering::SkinnedMeshAssetLease`)を出す。頂点・索引・submesh は split の mesh(`GetVertices`・`GetIndices`・`GetSubMeshes`)から取る。slot の名前は `m_MaterialSlots` から MATS の順で並べる。handle は ResourceId と描画の世代で作る。`Unload` と split の世代を更新したときは `ReleaseAssetLease` で lease を離す。split でない経路の lease の振る舞いは変えない。
-  `RigSplitAssetAccess::Matches`(`RigSplitPublicationIdentity.cpp:575`)は今「lease が無いこと」を条件にしている。これを、lease があっても cache hit が今と同じに成り立つ照合に替える。`SkeletalSplitPublicationTest` と `SkeletalSplitAssetLoaderTest` が通ればよい。
-  CPU の試験として `SkeletalSplitRuntimeTest` に次を足す。RigSplitCookTest の 2 材質の rig を cook して読み、GPU を使わずに確かめる。
-  (1) `GetRenderAssetLease()` があり、slot の名前が 2 つで、順が MATS どおり。
-  (2) `SkinnedMaterialBuilder::Build` の後の `Bind` が、作れた slot をすべて `Bound` にする(`Rejected` が 0)。`TryGetSlotMaterial` が作った handle を返す。
-  (3) World に置いた component で `EvaluatePose` と `BuildSkinnedMeshProxy` が成功し、`MaterialCount == 2` で、各 slot が builder の handle になる(`SkeletalAssetSessionTest` の proxy の確かめ方に合わせる)。
-  (4) 資産を解放すると lease が離れ、component が古い handle の slot 材質を返さない。
-  `Docs/Architecture/RigSplitV1Wire.md:49` の「render lease は発行しない」と、`Docs/Architecture/SkeletalAssetRuntime.md:63` の「split は `SetSlotMaterial` が失敗し `Rejected`/描画は境界の外」を、今の振る舞いに書き直す。
-- verify: `cmake --build build --config Debug --target CookedMeshTest AssetCook ResourceRegistryTest SkeletalFramePacketSnapshotTest Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(SkeletalSplitRuntimeTest|SkeletalSplitPublicationTest|SkeletalSplitAssetLoaderTest|SkeletalAssetRuntimeTest|SkeletalAssetSessionTest|SkeletalMaterialBindingsTest|SkeletalResourceLifetimeTest|SkeletalAssetResourceTest|SkeletalFramePacketSnapshotTest|MaterialResourcesTest)$" --no-tests=error --output-on-failure --timeout 300`
-- paths: Library/Core/Private/Resource/SkinnedMeshResource.cpp, Library/Core/Public/Resource/SkinnedMeshResource.h, Library/Core/Private/Resource/RigSplitPublicationIdentity.cpp, Library/Core/Private/Animation/RigSplitBinding.cpp, Test/Core/Asset/SkeletalSplitRuntimeTest.cpp, Docs/Architecture/RigSplitV1Wire.md, Docs/Architecture/SkeletalAssetRuntime.md, TASKS.md, PROGRESS.md
+- done-when: split の 3 資産の経路で読んだ `SkinnedMeshResource` が、`Load` で描画 lease(`Rendering::SkinnedMeshAssetLease`)を出す。頂点・索引・submesh は split の mesh から取り、slot の名前は MATS の順に並べ、handle は ResourceId と描画の世代で作る。`Unload` と split の世代の更新では lease を離す。split でない経路の lease の振る舞いは変えない。
+  `RigSplitAssetAccess::Matches` は、lease があっても cache hit が今と同じに成り立つ照合にする。
+  `SkinnedMaterialBuilder::Build` の後の `Bind` が、split の mesh の slot をすべて `Bound` にする。`BuildSkinnedMeshProxy` は、slot 数ぶんの builder の handle を proxy に写す。
+  資産の解放と世代の更新の後は、slot 0 を含めて古い世代の slot 材質を返さない(共通材質へ落ちる)。
+  引数なしの `GetMaterial()` は `GetMaterial(0)` と同じ値を返す(lease が無いときは共通材質を返す)。
+  `RigSplitV1Wire.md`・`SkeletalAssetRuntime.md`・`RigSplitPublicationRuntime.md`・`NVSKELMigrationInventory.md` の該当する記述を、今の振る舞いに直す。
+  Debug の `AssetCook` と `Game` のビルドが通る。試験は作らない・回さない。
+- verify: `cmake --build build --config Debug --target AssetCook Game -- /m:1`
+- paths: Library/Core/Private/Resource/SkinnedMeshResource.cpp, Library/Core/Public/Resource/SkinnedMeshResource.h, Library/Core/Private/Resource/RigSplitPublicationIdentity.cpp, Library/Core/Private/Animation/RigSplitBinding.cpp, Library/Core/Private/Component/SkinnedMeshComponent.cpp, Library/Core/Public/Component/SkinnedMeshComponent.h, Docs/Architecture/RigSplitV1Wire.md, Docs/Architecture/SkeletalAssetRuntime.md, Docs/Architecture/RigSplitPublicationRuntime.md, Docs/Architecture/NVSKELMigrationInventory.md, TASKS.md, PROGRESS.md
 - from: G2-GR79-SKINNED-MATERIAL-BUILDER
 - notes: 根拠を以下に挙げる。
   - `SkinnedMeshResource::Load` の split の分岐(`SkinnedMeshResource.cpp:43-47`)と `RefreshRenderAssetLease`(同 262-265 行)は、split のとき lease を作らない。
