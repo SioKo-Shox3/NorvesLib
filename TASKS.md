@@ -11076,7 +11076,7 @@
 - from: G12-GR39-FAR-RING
 
 ## G2-GR79-SKINNED-MATERIAL-BUILDER-P1: 3 資産の split で読んだ SkinnedMesh に描画 lease を出し、SkinnedMaterialBuilder で付けた材質で骨格つきの資産を描けるようにする
-- status: doing
+- status: done
 - after: G2-GR79-SKINNED-MATERIAL-BUILDER
 - gr: GR79, GR83
 - done-when: split の 3 資産の経路で読んだ `SkinnedMeshResource` が、`Load` で描画 lease(`Rendering::SkinnedMeshAssetLease`)を出す。頂点・索引・submesh は split の mesh(`GetVertices`・`GetIndices`・`GetSubMeshes`)から取る。slot の名前は `m_MaterialSlots` から MATS の順で並べる。handle は ResourceId と描画の世代で作る。`Unload` と split の世代を更新したときは `ReleaseAssetLease` で lease を離す。split でない経路の lease の振る舞いは変えない。
