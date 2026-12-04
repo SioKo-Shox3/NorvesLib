@@ -14969,3 +14969,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 人がゲームで見るときの見どころ — `--aov-export=object_id` で撮ると `<名前>.export.object_id.png` と aov.json の `objects` の表が出る。撮影セッションでは各フレームの `<stem>.object_id.png` と manifest.json の `objects` が同じ表になる。Rendering3DTest で球・岩・地面がそれぞれ別の ID になり、表の名前が Entity の名前と一致すること。荒野では草・葉・インポスターの画素が 0 になること。GPU と起動の確かめは G18-GR102-CHECK(撮影・計測の確かめは回さない決まり)。
 - Notes: 試験(ObjectIdTableTest・ObjectIdExportVulkanTest)は試験を作らない・回さない決まりにより作っていない。verify の ctest も回していない。ほかの既知の限界(RGBA32F のブレンドを装置に問い合わせずに前提にする・名前の写しは 8 フレーム分・MegaGeometry の描き直しは間接描画のバッファが GBuffer の後に書き換わらない前提・草・葉・インポスターの画素は 0)は受け入れた。
 - U18 スキンと毛の視錐台カリングを GBuffer と ID の描き直しで 1 つの関数に共有し、タスクの verify を通す: 着地(直し 0 回)
+
+## G18-GR102-OBJECT-ID 評価の差し戻しへの対応(2026-12-04、run 20261204-184359 の反復 2、完了)
+- Done: スキンと毛の視錐台カリングを GBuffer と物の ID の描き直しで 1 つの関数 `IsGBufferSkinnedDrawInView`(`FurShellLod.h`)に共有した。毛は世界の境界を最大殻長だけ広げて判定し、視錐台が無効・境界が無い描画は残す(GBuffer の今までの判定をそのまま移した)。`ObjectIdExportPass::EnqueueRedraw` は GBuffer と同じカメラ定数・同じ `bSkinnedViewCulling` の条件で視錐台を作り、スキンと毛の描画を連番の割り当ての前に同じ判定で飛ばす。これで、GBuffer が視錐台の外として描かなかったスキン(頂点アニメで画面内へ動くもの)が、見えている別の物の画素に ID を残さない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`FurShellLod.cpp`・`GBufferPass.cpp`・`ObjectIdExportPass.cpp` を再コンパイルし、`Core.lib` と `Game.exe` までリンク)、`: error ` は 0 件。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。ctest・撮影・起動は回さない決まり。
+- 人が見るときの見どころ: `--visibility-buffer=off` で、画面の端の外から頂点アニメで画面内へ動くスキンと、その位置に立つ別のスキンを置いた所(見えている方の ID が入ること)。毛の人物が画面の端にかかる所(殻だけが見える画素にも ID が入ること)。
+- Next: GPU と起動の確かめは G18-GR102-CHECK(撮影・計測の確かめは回さない決まり)。
