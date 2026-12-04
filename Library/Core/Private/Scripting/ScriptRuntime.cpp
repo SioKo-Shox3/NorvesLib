@@ -344,7 +344,8 @@ namespace NorvesLib::Core
                 !Scripting::RegisterScriptEntityBindings(registry, m_BindingContext) ||
                 !Scripting::RegisterScriptInputBindings(registry, m_BindingContext) ||
                 !Scripting::RegisterScriptQueryBindings(registry, m_BindingContext) ||
-                !Scripting::RegisterScriptEventBindings(registry, m_BindingContext))
+                !Scripting::RegisterScriptEventBindings(registry, m_BindingContext) ||
+                !Scripting::RegisterScriptGameplayEventBindings(registry, m_BindingContext))
             {
                 NORVES_LOG_ERROR("Scripting", "AngelScript の束縛を登録できません（失敗件数: %u）",
                                  registry.GetFailureCount());

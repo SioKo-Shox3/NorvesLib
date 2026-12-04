@@ -241,4 +241,5 @@ namespace NorvesLib::Core::Scripting
     bool RegisterScriptInputBindings(IScriptBindingRegistry& registry, ScriptBindingContext& context);
     bool RegisterScriptQueryBindings(IScriptBindingRegistry& registry, ScriptBindingContext& context);
     bool RegisterScriptEventBindings(IScriptBindingRegistry& registry, ScriptBindingContext& context);
+    bool RegisterScriptGameplayEventBindings(IScriptBindingRegistry& registry, ScriptBindingContext& context);
 } // namespace NorvesLib::Core::Scripting
