@@ -15165,3 +15165,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: `--visibility-buffer=off` で同じメッシュを同じ変換に 2 つ置いた所(先に描いた物の ID が残ること)、ShishaShowcaseDissolve の人物(ディゾルブのしきい値 0 で ID が入ること)と毛の外側の殻、既定の経路で岩の手前に草・葉が重なる画素が 0 になること。
 - 既知の限界: Masked の alpha test と毛の断片の切り抜きは描き直しで再現しないので、切り抜かれた断片が最終の深度とちょうど一致する画素では ID がずれることがある。RHI に形式ごとのブレンド対応を問い合わせる口が無く、RGBA32F のブレンドを前提にしている。表に載らない物(草・葉・インポスター)の画素は 0。
 - Next: GPU と起動の確かめは G18-GR102-CHECK(回さない決まりで backlog)。
+- U17 描き直しが GBuffer の断片の破棄を再現しない限界を ObjectIdExportPass.h に書き、タスクの verify を通す: 着地(直し 0 回)
