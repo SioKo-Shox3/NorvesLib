@@ -14913,3 +14913,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 Camera と Anim の名前空間: 着地(直し 0 回)
 - U5 Audio の名前空間(モジュールの登録の口): 着地(直し 0 回)
 - U3 Env の名前空間: 着地(直し 0 回)
+- U7 物理の OnHit・OnOverlap をスクリプトへ遅延で届ける: 着地(直し 0 回)
