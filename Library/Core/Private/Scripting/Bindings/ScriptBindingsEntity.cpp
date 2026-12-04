@@ -1,4 +1,4 @@
-﻿// EntityRef と World・Camera・Anim の名前空間の束縛を登録する。
+﻿// EntityRef と World・Camera・Anim・Events の名前空間の束縛を登録する。
 #include "Scripting/Bindings/ScriptBindingContext.h"
 #include "Scripting/Bindings/ScriptMathTypes.h"
 
@@ -497,6 +497,255 @@ namespace NorvesLib::Core::Scripting
             const auto* mesh = ResolveComponent<Component::SkinnedMeshComponent>(&reference);
             return mesh ? FiniteOrZero(mesh->GetPlaybackRate()) : 0.0f;
         }
+
+        Entity* FindEntityIncludingPendingDestroy(const IUnknown& owner, uint64_t id)
+        {
+            // デリゲートから外すときは、破棄予約中も World の木にいる Entity をたどる。
+            for (auto* inner : owner.GetInners())
+            {
+                auto* entity = CastTo<Entity>(inner);
+                if (entity == nullptr)
+                {
+                    continue;
+                }
+                if (entity->GetObjectId() == id)
+                {
+                    return entity;
+                }
+                if (Entity* found = FindEntityIncludingPendingDestroy(*entity, id))
+                {
+                    return found;
+                }
+            }
+            return nullptr;
+        }
+
+        template <typename T>
+        class TGameplayEventSource : public IScriptEventSource
+        {
+        public:
+            using ComponentType = T;
+
+            void Start(uint64_t id, T&)
+            {
+                m_SubscriptionId = id;
+            }
+
+        protected:
+            TGameplayEventSource(IScriptEventSink& sink, const ScriptEntityRef& target, Entity& entity, T& component)
+                : m_Sink(sink)
+                , m_World(*entity.GetWorld())
+                , m_EntityId(entity.GetObjectId())
+                , m_Target(target)
+                , m_Component(&component)
+                , m_ComponentId(component.GetComponentId())
+            {
+            }
+
+            T* FindComponent(const Entity* entity) const
+            {
+                if (entity != nullptr)
+                {
+                    for (auto* inner : entity->GetInners())
+                    {
+                        auto* component = CastTo<T>(inner);
+                        if (component != nullptr && component == m_Component && component->GetComponentId() == m_ComponentId)
+                        {
+                            return component;
+                        }
+                    }
+                }
+                return nullptr;
+            }
+
+            IScriptEventSink& m_Sink;
+            World& m_World;
+            uint64_t m_EntityId;
+            const ScriptEntityRef m_Target;
+            uint64_t m_SubscriptionId = 0;
+
+        private:
+            T* m_Component;
+            uint64_t m_ComponentId;
+        };
+
+        class AnimEventSource final : public TGameplayEventSource<Component::AnimatorComponent>
+        {
+        public:
+            AnimEventSource(IScriptEventSink& sink, const ScriptEntityRef& target, Entity& entity, ComponentType& animator)
+                : TGameplayEventSource(sink, target, entity, animator)
+                , m_ListenerSource(Container::MakeShared<AnimEventSource*>(this))
+                , m_Listener([source = m_ListenerSource](const Animation::AnimEventInfo& event)
+                  {
+                      if (auto* listener = *source)
+                      {
+                          listener->OnAnimationEvent(event);
+                      }
+                  })
+            {
+            }
+
+            void Start(uint64_t id, ComponentType& animator)
+            {
+                TGameplayEventSource::Start(id, animator);
+                animator.OnEvent.Add(m_Listener);
+            }
+
+            void OnScriptSubscriptionReleased(uint64_t) override
+            {
+                // Animator はデリゲートを複製して配送するので、配送中の複製からも呼べないようにする。
+                *m_ListenerSource = nullptr;
+                const auto* entity = FindEntityIncludingPendingDestroy(m_World, m_EntityId);
+                if (auto* animator = FindComponent(entity))
+                {
+                    animator->OnEvent.Remove(m_Listener);
+                }
+                delete this;
+            }
+
+        private:
+            void OnAnimationEvent(const Animation::AnimEventInfo& event)
+            {
+                auto* entity = m_Sink.ResolveEntityRef(&m_Target);
+                const auto* animator = FindComponent(entity);
+                if (animator == nullptr || animator->IsPendingDestroy())
+                {
+                    return;
+                }
+
+                ScriptEventPayload payload;
+                payload.Kind = EScriptEventKind::AnimationEvent;
+                payload.Self = entity;
+                payload.Name = event.Name;
+                payload.Value = event.Value;
+                // intValue はアニメーションのイベント種別（0 = Point、1 = Begin、2 = End）。
+                payload.IntValue = static_cast<int32_t>(event.Kind);
+                m_Sink.EnqueueEvent(m_SubscriptionId, payload);
+            }
+
+            Container::TSharedPtr<AnimEventSource*> m_ListenerSource;
+            const Delegate<void, const Animation::AnimEventInfo&> m_Listener;
+        };
+
+        class SocketEventSource final : public TGameplayEventSource<Component::SocketAttachmentComponent>
+        {
+        public:
+            SocketEventSource(IScriptEventSink& sink, const ScriptEntityRef& target, Entity& entity,
+                              ComponentType& attachment, EScriptEventKind kind)
+                : TGameplayEventSource(sink, target, entity, attachment)
+                , m_Kind(kind)
+                , m_PreviousState(attachment.GetAttachState())
+                , m_LastTargetId(attachment.GetTargetId())
+                , m_LastSocketName(attachment.GetSocketName())
+            {
+            }
+
+            void OnScriptSubscriptionReleased(uint64_t) override
+            {
+                delete this;
+            }
+
+            void PollScriptEvents(uint64_t) override
+            {
+                auto* entity = m_Sink.ResolveEntityRef(&m_Target);
+                const auto* attachment = FindComponent(entity);
+                if (attachment == nullptr || attachment->IsPendingDestroy())
+                {
+                    return;
+                }
+
+                using Component::AttachState;
+                const AttachState state = attachment->GetAttachState();
+                const bool bAttached = state == AttachState::Attached && m_PreviousState != AttachState::Attached;
+                const bool bDetached = state == AttachState::Detached && m_PreviousState != AttachState::Detached;
+                m_PreviousState = state;
+
+                // Detach は付け先と名前を消すため、最後に観測した接続の値を使う。
+                if (state != AttachState::Detached)
+                {
+                    m_LastTargetId = attachment->GetTargetId();
+                    m_LastSocketName = attachment->GetSocketName();
+                }
+
+                if (m_Kind == EScriptEventKind::SocketAttached ? bAttached : bDetached)
+                {
+                    ScriptEventPayload payload;
+                    payload.Kind = m_Kind;
+                    payload.Self = entity;
+                    payload.Other = m_World.FindEntityByObjectId(m_LastTargetId);
+                    payload.Name = m_LastSocketName;
+                    m_Sink.EnqueueEvent(m_SubscriptionId, payload);
+                }
+            }
+
+        private:
+            EScriptEventKind m_Kind;
+            Component::AttachState m_PreviousState;
+            uint64_t m_LastTargetId;
+            Identity m_LastSocketName;
+        };
+
+        void ReleaseEventCallback(asIScriptFunction* callback)
+        {
+            callback->Release();
+        }
+
+        template <typename TSource, typename... Args>
+        uint64_t SubscribeGameplayEvent(const ScriptEntityRef& target, asIScriptFunction* callback, Args... args)
+        {
+            // AngelScript から受け取った参照は成否にかかわらず離す。購読側は成功時に参照を持つ。
+            const Container::TUniquePtr<asIScriptFunction, decltype(&ReleaseEventCallback)>
+                callbackRef(callback, &ReleaseEventCallback);
+            auto* sink = IScriptEventSink::FromActiveScript();
+            if (sink == nullptr || callback == nullptr)
+            {
+                return 0;
+            }
+
+            auto* entity = sink->ResolveEntityRef(&target);
+            using ComponentType = typename TSource::ComponentType;
+            auto* component = entity ? entity->GetComponent<ComponentType>() : nullptr;
+            if (component == nullptr || component->IsPendingDestroy())
+            {
+                return 0;
+            }
+
+            uint64_t id = 0;
+            try
+            {
+                auto source = Container::MakeUnique<TSource>(*sink, target, *entity, *component, args...);
+                id = sink->AddSubscription(callback, source.get());
+                if (id != 0)
+                {
+                    auto* registered = source.release();
+                    registered->Start(id, *component);
+                }
+                return id;
+            }
+            catch (...)
+            {
+                if (id != 0)
+                {
+                    sink->RemoveSubscription(id);
+                }
+                return 0;
+            }
+        }
+
+        uint64_t SubscribeAnimEvent(const ScriptEntityRef& target, asIScriptFunction* callback)
+        {
+            return SubscribeGameplayEvent<AnimEventSource>(target, callback);
+        }
+
+        uint64_t SubscribeSocketAttached(const ScriptEntityRef& target, asIScriptFunction* callback)
+        {
+            return SubscribeGameplayEvent<SocketEventSource>(target, callback, EScriptEventKind::SocketAttached);
+        }
+
+        uint64_t SubscribeSocketDetached(const ScriptEntityRef& target, asIScriptFunction* callback)
+        {
+            return SubscribeGameplayEvent<SocketEventSource>(target, callback, EScriptEventKind::SocketDetached);
+        }
     }
 
     bool RegisterScriptEntityBindings(IScriptBindingRegistry& registry, ScriptBindingContext&)
@@ -601,5 +850,17 @@ namespace NorvesLib::Core::Scripting
             registry.RegisterGlobalFunction("float GetPlaybackRate(const EntityRef &in)",
                                             asFUNCTION(AnimGetPlaybackRate), asCALL_CDECL);
         return registry.SetDefaultNamespace("") && bRegisteredAnim;
+    }
+
+    bool RegisterScriptGameplayEventBindings(IScriptBindingRegistry& registry, ScriptBindingContext&)
+    {
+        const bool bRegistered = registry.SetDefaultNamespace("Events") &&
+            registry.RegisterGlobalFunction("uint64 OnAnimEvent(const EntityRef &in target, EventCallback@ callback)",
+                                            asFUNCTION(SubscribeAnimEvent), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("uint64 OnSocketAttached(const EntityRef &in target, EventCallback@ callback)",
+                                            asFUNCTION(SubscribeSocketAttached), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("uint64 OnSocketDetached(const EntityRef &in target, EventCallback@ callback)",
+                                            asFUNCTION(SubscribeSocketDetached), asCALL_CDECL);
+        return registry.SetDefaultNamespace("") && bRegistered;
     }
 } // namespace NorvesLib::Core::Scripting
