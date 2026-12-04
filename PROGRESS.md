@@ -15252,3 +15252,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(Game.exe までリンク)。`impostor_gbuffer.frag`・`impostor_gbuffer.vert` を、BOM を除いた一時コピーから glslc(`--target-env=vulkan1.2`)で通して終了コード 0。撮影・計測の確かめは回さない決まり。
 - 人が見るときの見どころ: Rendering3DTest で F11 のインポスターの見本を出し、前と見た目が変わらないこと(回っていない上半球の個体)。配置の層で向きの違う木のインポスター(G12-GR48-LAYER-SHADOW の経路)で、木の向きに合ったセルが選ばれ、陰影が太陽の向きに合い、メッシュとの境で前後が跳ばないこと。
 - Notes: シェーダーのファイルは UTF-8 の BOM 付きなので、glslc で直に通すと 1 行目で落ちる(実行時の shaderc の読み込みは BOM を除く)。オフラインで通すときは BOM を除いた一時コピーで通す。既知の限界: 板はカメラの右・上へ展開するので、X・Z の軸まわりに傾いた個体では、セルの絵の上(オブジェクトの +Y)と板の上がずれる(Y の軸まわりの回転では合う)。
+- U2 頂点シェーダーで、世界行列の各行から拡縮を除いて個体の回転を作る: 着地(直し 0 回)

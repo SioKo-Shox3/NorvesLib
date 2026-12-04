@@ -72,18 +72,19 @@ void main()
                     impostor.cameraRight.xyz * (local.x * sizeWorld.x) +
                     impostor.cameraUp.xyz * (local.y * sizeWorld.y);
 
-    // 各列から拡大を取り除き、長さが 0 の軸は単位行列の対応する列へ戻す。
+    // GLSL の世界行列は回転後にワールドの各軸で拡縮する形 (S·Q) なので、
+    // 各行を正規化して拡縮を取り除き、回転を取り出す。
     mat3 objectAxes = mat3(instanceData.world);
-    mat3 objectRotation = mat3(
-        NormalizeAxisOrDefault(objectAxes[0], vec3(1.0, 0.0, 0.0)),
-        NormalizeAxisOrDefault(objectAxes[1], vec3(0.0, 1.0, 0.0)),
-        NormalizeAxisOrDefault(objectAxes[2], vec3(0.0, 0.0, 1.0)));
+    mat3 worldToObject = mat3(
+        NormalizeAxisOrDefault(vec3(objectAxes[0][0], objectAxes[1][0], objectAxes[2][0]), vec3(1.0, 0.0, 0.0)),
+        NormalizeAxisOrDefault(vec3(objectAxes[0][1], objectAxes[1][1], objectAxes[2][1]), vec3(0.0, 1.0, 0.0)),
+        NormalizeAxisOrDefault(vec3(objectAxes[0][2], objectAxes[1][2], objectAxes[2][2]), vec3(0.0, 0.0, 1.0)));
 
     gl_Position = impostor.projection * impostor.view * vec4(worldPos, 1.0);
     fragWorldPos = worldPos;
     fragQuadUV = sampleUV;
-    fragObjectRotation = objectRotation;
-    fragObjectViewDirection = transpose(objectRotation) * (impostor.cameraPosition.xyz - origin);
+    fragObjectRotation = transpose(worldToObject);
+    fragObjectViewDirection = worldToObject * (impostor.cameraPosition.xyz - origin);
     fragPreviousOriginDelta = instanceData.previousWorld[3].xyz - origin;
     fragSizeWorld = sizeWorld;
     fragAtlasInfo = vec4(instanceData.normalRows[2].zw, instanceData.customData.yz);
