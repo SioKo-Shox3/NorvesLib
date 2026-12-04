@@ -1,5 +1,6 @@
-﻿// 距離に応じたファーの殻数と殻の境界の上限を求める。
+﻿// スキンの境界または世界位置からファーの殻数を選び、殻の境界の上限を求める。
 #include "Rendering/FurShellLod.h"
+#include "Rendering/SkinnedLodSelection.h"
 
 #include <algorithm>
 #include <cmath>
@@ -71,6 +72,16 @@ namespace NorvesLib::Core::Rendering
             ? 1.0f
             : selection.ContinuousCount - static_cast<float>(selection.ShellCount - 1u);
         return selection;
+    }
+
+    FurShellSelection SelectFurShellsForDraw(const FurParams& params, const Math::Matrix4x4& worldMatrix,
+                                            bool bHasLocalBounds, const Math::AABB& localBounds,
+                                            const Math::Vector3& cameraPosition)
+    {
+        Math::AABB worldBounds;
+        const Math::Vector3 center = bHasLocalBounds && ComputeSkinnedWorldBounds(localBounds, worldMatrix, worldBounds)
+            ? worldBounds.Center() : worldMatrix.GetTranslationRow();
+        return SelectFurShells(params, (center - cameraPosition).Length());
     }
 
     float ComputeFurMaxShellLengthMeters(const FurMaterialData& fur)

@@ -1471,13 +1471,11 @@ namespace NorvesLib::Core::Rendering
                 if (bSkinned)
                 {
                     // ファーは世界の境界を毛の最大長だけ広げ、体の面が視錐台外でも殻が見えれば残す。
-                    Vector3 furCenter = cmd.Draw.WorldMatrix.GetTranslationRow();
                     if (IsFurShellDraw(cmd) && cmd.Skinned.bHasLocalBounds)
                     {
                         AABB worldBounds;
                         if (ComputeSkinnedWorldBounds(cmd.Skinned.LocalBounds, cmd.Draw.WorldMatrix, worldBounds))
                         {
-                            furCenter = worldBounds.Center();
                             const float length = ComputeFurMaxShellLengthMeters(*cmd.Skinned.Fur);
                             const Vector3 expansion(length, length, length);
                             worldBounds.Min -= expansion;
@@ -1498,8 +1496,9 @@ namespace NorvesLib::Core::Rendering
                     }
                     if (IsFurShellDraw(drawCommand))
                     {
-                        const float distance = (furCenter - Vector3(cameraPos[0], cameraPos[1], cameraPos[2])).Length();
-                        const FurShellSelection shells = SelectFurShells(drawCommand.Skinned.Fur->Params, distance);
+                        const FurShellSelection shells = SelectFurShellsForDraw(drawCommand.Skinned.Fur->Params,
+                            cmd.Draw.WorldMatrix, cmd.Skinned.bHasLocalBounds, cmd.Skinned.LocalBounds,
+                            Vector3(cameraPos[0], cameraPos[1], cameraPos[2]));
                         drawCommand.Skinned.ShellCount = shells.ShellCount;
                         drawCommand.Skinned.LastShellFraction = shells.LastShellFraction;
                     }
