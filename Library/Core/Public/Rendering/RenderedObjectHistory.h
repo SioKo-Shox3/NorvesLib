@@ -22,6 +22,11 @@ namespace NorvesLib::Core::Rendering
          * 初回は現在のゲームの時間からゲームのフレーム時間を引いた値。
          */
         double PreviousRenderedTotalTime = 0.0;
+        /**
+         * @brief 最後に描いたパケットの壁時計（FramePacket::TotalTime）。
+         * 初回は現在の TotalTime から DeltaTime を引いた値。
+         */
+        double PreviousRenderedPacketTotalTime = 0.0;
         // 描いた物体をすべて PreviousFrameNumber のフレームへ揃えられたか
         bool bComplete = true;
         // 前の変換を付け替えたか
@@ -44,7 +49,7 @@ namespace NorvesLib::Core::Rendering
      * （その物体は履歴に写っていない）。照合できないインスタンスがあれば bComplete を false にする。
      * MegaGeometry の前の変換は、bRewriteOnGap に関わらず飛んだフレームでは最後に描いたフレームの変換にする。
      * 付け替えた後、このパケットの変換を次のフレームのために覚える。
-     * TAA の有無やフレームの連続・飛びに関わらず、最後に描いたパケットのゲーム時刻も覚える。
+     * TAA の有無やフレームの連続・飛びに関わらず、最後に描いたパケットのゲーム時刻と壁時計の時刻も覚える。
      */
     class RenderedObjectHistory
     {
@@ -65,6 +70,7 @@ namespace NorvesLib::Core::Rendering
         {
             RenderedObjectHistoryResult result;
             result.PreviousRenderedTotalTime = m_bValid ? m_GameTime : packet.GameTime - packet.GameDeltaTime;
+            result.PreviousRenderedPacketTotalTime = m_bValid ? m_PacketTotalTime : packet.TotalTime - packet.DeltaTime;
             result.PreviousFrameNumber = packet.FrameNumber > 0u ? packet.FrameNumber - 1u : 0u;
             const bool bGap = m_bValid && packet.FrameNumber > m_FrameNumber + 1u;
             if (m_bValid && packet.FrameNumber == m_FrameNumber + 1u)
@@ -93,6 +99,7 @@ namespace NorvesLib::Core::Rendering
             m_bValid = false;
             m_FrameNumber = 0u;
             m_GameTime = 0.0;
+            m_PacketTotalTime = 0.0;
             m_MeshWorlds.clear();
             m_MegaGeometryWorlds.clear();
             m_SkinnedStates.Reset();
@@ -259,12 +266,14 @@ namespace NorvesLib::Core::Rendering
             m_SkinnedStates.Record(packet);
             m_FrameNumber = packet.FrameNumber;
             m_GameTime = packet.GameTime;
+            m_PacketTotalTime = packet.TotalTime;
             m_bValid = true;
         }
 
         bool m_bValid = false;
         uint64_t m_FrameNumber = 0u;
         double m_GameTime = 0.0;
+        double m_PacketTotalTime = 0.0;
         // 最後に描いたフレームの変換（MeshProxy は ComponentId、MegaGeometry は ObjectId、スキニングは元の MeshComponent の ID ごと）。
         Container::UnorderedMap<uint64_t, Math::Matrix4x4> m_MeshWorlds;
         Container::UnorderedMap<uint64_t, Math::Matrix4x4> m_MegaGeometryWorlds;

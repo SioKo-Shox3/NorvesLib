@@ -333,11 +333,15 @@ namespace NorvesLib::Core::Rendering
         /**
          * @brief シミュレーションを進めるフレームの World チャンネルの時間を積算したゲームの時間（秒）。
          * ポーズ中やシミュレーションが進まない間は止まる。
+         * AdvanceGameTime を呼ばない入口では TotalTime を使う。
          * 決定的な撮影では TotalTime と同じ 1/60 秒刻みで、エポックの 0 番のフレームから数え直す。
          */
         double GameTime = 0.0;
 
-        /** @brief このフレームで GameTime が進んだ秒。進まないフレームは 0。 */
+        /**
+         * @brief このフレームのシミュレーションで GameTime が進んだ秒。進まないフレームは 0。
+         * 決定的な撮影と AdvanceGameTime を呼ばない入口では DeltaTime を使う。
+         */
         float GameDeltaTime = 0.0f;
 
         /** @brief 決定的な撮影（--capture-deterministic）のフレームか。経過時間は 1/60 秒の固定刻み。 */

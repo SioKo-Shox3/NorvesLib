@@ -15232,3 +15232,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ(G7-GR49-ENV-SYSTEM-P1): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`Game.exe` までリンク、エラーの行 0。警告は `shaderc_combinedd.lib` の PDB の LNK4099 だけ)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
 - Notes(G7-GR49-ENV-SYSTEM-P1): 撮影・起動の確かめは回さない決まりで回していない。人が見るときの見どころは、共通の風(`Scene.Wind` が有効)で草・低木が揺れるシーンでゲームのポーズを入れると、草・低木・その影(VSM)と頂点アニメの揺れが止まり、解除すると止まった位相から続くこと。`ExtensionFrame.GameTotalTime` を読む GPU 粒子・匂いの跡・ボリューム・撮影の記録の時刻も同じくポーズで止まる。既知の限界: 共通の風が無効なときの `FoliagePass` の従来の時計は done-when の指定どおり `context.TotalTime`(壁時計)のままなので、ポーズ中も揺れ続け、前の時刻との差だけが 0 になる。`NorvesEngine::Tick`(`NorvesEngine.cpp`)の描画の経路は `AdvanceGameTime` を呼ばないので、その経路のゲームの時間は進まない。決定的な撮影の間はポーズでも時刻が進む(今の列を保つため)。
 - Next(G7-GR49-ENV-SYSTEM-P1): なし。
+- U2 差し戻しの 3 点を直す(描画を見送った後のポーズの増分・従来の風の影と前の時刻・ゲームの時間を積まない入口): 着地(直し 0 回)
