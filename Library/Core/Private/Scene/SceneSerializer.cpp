@@ -1,5 +1,6 @@
 ﻿#include "Scene/SceneSerializer.h"
 
+#include "Asset/AssetPath.h"
 #include "Asset/AssetRef.h"
 #include "Asset/AssetSystem.h"
 #include "Component/Component.h"
@@ -490,6 +491,58 @@ namespace NorvesLib::Core::Scene
                 *pOutError = message;
             }
             return false;
+        }
+
+        const ObjectSnapshot* FindPrefabObjectByAlias(
+            const EntitySubtreeSnapshotNode& node, SubtreeSnapshotAliasId alias)
+        {
+            if (node.Alias == alias)
+            {
+                return &node.Object;
+            }
+            for (const ComponentSubtreeSnapshot& component : node.Components)
+            {
+                if (component.Alias == alias)
+                {
+                    return &component.Object;
+                }
+            }
+            for (const EntitySubtreeSnapshotNode& child : node.Children)
+            {
+                if (const ObjectSnapshot* object = FindPrefabObjectByAlias(child, alias))
+                {
+                    return object;
+                }
+            }
+            return nullptr;
+        }
+
+        const ObjectSnapshot* ResolvePrefabOverrideTarget(const PrefabAsset& prefab, const PrefabTargetPath& target)
+        {
+            // 入れ子に保存された上書きは、その入れ子自身の Prefab を基点とする。
+            const PrefabAsset* current = &prefab;
+            for (PrefabNestedInstanceId instanceId : target.NestedInstances)
+            {
+                const PrefabAsset* next = nullptr;
+                for (const PrefabNestedPrefabInstance& nested : current->GetNestedPrefabs())
+                {
+                    if (nested.InstanceId == instanceId)
+                    {
+                        next = nested.Prefab.Get();
+                        break;
+                    }
+                }
+                if (!next || !next->HasTree())
+                {
+                    return nullptr;
+                }
+                current = next;
+            }
+            if (!current->HasTree() || target.Alias == InvalidSubtreeSnapshotAliasId)
+            {
+                return nullptr;
+            }
+            return FindPrefabObjectByAlias(current->GetTree().Root, target.Alias);
         }
 
         bool TryReadExactFormatVersion(const JsonValue& value, uint32_t& outVersion)
@@ -1422,6 +1475,14 @@ namespace NorvesLib::Core::Scene
             Container::VariableArray<Container::UnorderedMap<SubtreeSnapshotAliasId, SubtreeSnapshotAliasId>> EntityAliases;
         };
 
+        struct SceneSpawnedObjectIds
+        {
+            uint64_t EntityId = 0;
+            uint64_t ComponentId = 0;
+        };
+
+        using SceneSpawnAliasIds = Container::UnorderedMap<SubtreeSnapshotAliasId, SceneSpawnedObjectIds>;
+
         enum class PropertyReconcileResult : uint8_t
         {
             Accepted,
@@ -1528,9 +1589,31 @@ namespace NorvesLib::Core::Scene
             return PropertyReconcileResult::Accepted;
         }
 
+        bool ReconcilePrefabReference(const IClass& cls, const ScenePropertyRecord& record,
+                                      const SceneReferenceFixup& reference, ProjectedPropertyValue& outValue)
+        {
+            if (reference.Target.Alias != InvalidSubtreeSnapshotAliasId)
+            {
+                NORVES_LOG_WARNING("Scene", "参照プロパティ '%s' は Prefab の生成時に参照先を張り替えられないため除外します",
+                                   record.Name.c_str());
+                return false;
+            }
+
+            const TypeInfo* typeInfo = TypeRegistry::Get().Find(reference.Property->GetRuntimeTypeId());
+            if (!typeInfo)
+            {
+                return false;
+            }
+            outValue.Property = MakeSceneStablePropertyId(cls.GetClassName().GetView(),
+                                                         reference.Property->GetName().GetView());
+            outValue.Type = typeInfo->StableId;
+            outValue.SerializedValue = "0";
+            return true;
+        }
+
         void ReconcileObjectInto(const IClass& cls, const SceneObjectRecord& record, ObjectSnapshot& outSnapshot,
                                  SceneLoadStats& stats, size_t rootIndex, SubtreeSnapshotAliasId ownerAlias,
-                                 SceneReferencePlan& references)
+                                 SceneReferencePlan& references, bool bPreserveAliases)
         {
             outSnapshot.Class = MakeSceneStableClassId(cls.GetClassName().GetView());
             outSnapshot.Path = record.Path;
@@ -1547,9 +1630,23 @@ namespace NorvesLib::Core::Scene
                 }
                 else if (result == PropertyReconcileResult::DeferredReference)
                 {
-                    reference.OwnerRootIndex = rootIndex;
-                    reference.OwnerAlias = ownerAlias;
-                    references.Fixups.push_back(reference);
+                    if (bPreserveAliases)
+                    {
+                        if (ReconcilePrefabReference(cls, propertyRecord, reference, value))
+                        {
+                            outSnapshot.Properties.push_back(std::move(value));
+                        }
+                        else
+                        {
+                            ++stats.DroppedProperties;
+                        }
+                    }
+                    else
+                    {
+                        reference.OwnerRootIndex = rootIndex;
+                        reference.OwnerAlias = ownerAlias;
+                        references.Fixups.push_back(reference);
+                    }
                 }
                 else if (result == PropertyReconcileResult::Dropped)
                 {
@@ -1565,7 +1662,8 @@ namespace NorvesLib::Core::Scene
             EntitySubtreeSnapshotNode& outNode,
             SceneLoadStats& stats,
             size_t rootIndex,
-            SceneReferencePlan& references)
+            SceneReferencePlan& references,
+            bool bPreserveAliases)
         {
             const IClass* cls = ResolveRecordClass(record.Object);
             if (!cls || !cls->IsChildOf(Entity::StaticClass()))
@@ -1578,10 +1676,11 @@ namespace NorvesLib::Core::Scene
                 return false;
             }
 
-            outNode.Alias = nextAlias++;
+            outNode.Alias = bPreserveAliases ? record.Alias : nextAlias++;
             outNode.ParentAlias = parentAlias;
             references.EntityAliases[rootIndex][record.Alias] = outNode.Alias;
-            ReconcileObjectInto(*cls, record.Object, outNode.Object, stats, rootIndex, outNode.Alias, references);
+            ReconcileObjectInto(*cls, record.Object, outNode.Object, stats, rootIndex, outNode.Alias, references,
+                                bPreserveAliases);
 
             outNode.Components.reserve(record.Components.size());
             for (const SceneComponentRecord& componentRecord : record.Components)
@@ -1597,10 +1696,10 @@ namespace NorvesLib::Core::Scene
                 }
 
                 ComponentSubtreeSnapshot componentSnapshot;
-                componentSnapshot.Alias = nextAlias++;
+                componentSnapshot.Alias = bPreserveAliases ? componentRecord.Alias : nextAlias++;
                 componentSnapshot.OwnerAlias = outNode.Alias;
                 ReconcileObjectInto(*componentClass, componentRecord.Object, componentSnapshot.Object, stats,
-                                    rootIndex, componentSnapshot.Alias, references);
+                                    rootIndex, componentSnapshot.Alias, references, bPreserveAliases);
                 outNode.Components.push_back(std::move(componentSnapshot));
             }
 
@@ -1608,7 +1707,8 @@ namespace NorvesLib::Core::Scene
             for (const SceneEntityRecord& childRecord : record.Children)
             {
                 EntitySubtreeSnapshotNode childNode;
-                if (ReconcileEntityRecord(childRecord, outNode.Alias, nextAlias, childNode, stats, rootIndex, references))
+                if (ReconcileEntityRecord(childRecord, outNode.Alias, nextAlias, childNode, stats, rootIndex,
+                                          references, bPreserveAliases))
                 {
                     outNode.Children.push_back(std::move(childNode));
                 }
@@ -1754,36 +1854,318 @@ namespace NorvesLib::Core::Scene
         return document;
     }
 
+    namespace
+    {
+        void WriteSceneDocumentMembers(JsonWriter& writer, const SceneDocument& document, bool bPrefab)
+        {
+            writer.WriteUInt64("formatVersion", document.FormatVersion);
+            writer.WriteString("module", kModuleName);
+            if (bPrefab)
+            {
+                writer.WriteString("kind", "prefab");
+            }
+            writer.BeginArray("assets");
+            for (const SceneAssetDependency& asset : document.Assets)
+            {
+                writer.BeginObject();
+                writer.WriteString("path", asset.Path);
+                const size_t kindIndex = static_cast<size_t>(asset.Kind);
+                writer.WriteString("kind", kindIndex < 8 ? kSceneAssetKindNames[kindIndex] : "Unknown");
+                writer.WriteString("variant", asset.Variant);
+                writer.EndObject();
+            }
+            writer.EndArray();
+            writer.BeginArray("roots");
+            for (const SceneRootRecord& record : document.Roots)
+            {
+                writer.BeginObject();
+                writer.WriteUInt64("formatVersion", record.FormatVersion);
+                writer.WriteString("rootAlias", ToDecimalString(record.RootAlias));
+                writer.WriteString("rootPath", record.RootPath);
+                writer.BeginObject("root");
+                WriteEntityRecordMembers(writer, record.Root);
+                writer.EndObject();
+                writer.EndObject();
+            }
+            writer.EndArray();
+        }
+
+        bool ParseSceneDocumentStructure(const JsonValue& root, SceneDocument& outDocument, Container::String* pOutError)
+        {
+            if (!root.IsObject())
+            {
+                return SetParseError(pOutError, "scene: document root must be an object");
+            }
+
+            const JsonValue formatVersion = root.FindMember("formatVersion");
+            uint32_t version = 0;
+            if (!TryReadExactFormatVersion(formatVersion, version))
+            {
+                return SetParseError(pOutError, "scene: formatVersion is required");
+            }
+            if (version != SceneSerializer::SceneFileFormatVersion && version != 2 && version != kPreviousSceneFileFormatVersion)
+            {
+                return SetParseError(pOutError, "scene: unsupported formatVersion");
+            }
+            outDocument.FormatVersion = version;
+
+            // "module"フィールドは診断専用。ロード時は読み取り・検証せずSceneDocumentにも保持しない。
+
+            if (version == SceneSerializer::SceneFileFormatVersion && root.HasMember("assets"))
+            {
+                const JsonValue assets = root.FindMember("assets");
+                if (!assets.IsArray())
+                {
+                    return SetParseError(pOutError, "scene: assets は配列である必要があります");
+                }
+                for (size_t index = 0; index < assets.GetArraySize(); ++index)
+                {
+                    const JsonValue entry = assets.GetArrayElement(index);
+                    const JsonValue path = entry.FindMember("path");
+                    const JsonValue kind = entry.FindMember("kind");
+                    const JsonValue variant = entry.FindMember("variant");
+                    if (!entry.IsObject() || !path.IsString() || !kind.IsString() || !variant.IsString())
+                    {
+                        return SetParseError(pOutError, "scene: assets の各項目には文字列の path・kind・variant が必要です");
+                    }
+                    TAssetRef<Asset::AssetKind::Unknown> validatedPath;
+                    if (path.AsString().empty() || !validatedPath.DeserializeFromString(path.AsString()))
+                    {
+                        return SetParseError(pOutError, "scene: assets の論理パスが不正です");
+                    }
+                    bool bKnownKind = false;
+                    for (size_t kindIndex = 0; kindIndex < 8; ++kindIndex)
+                    {
+                        if (kind.AsString() == kSceneAssetKindNames[kindIndex])
+                        {
+                            outDocument.Assets.push_back(SceneAssetDependency{
+                                path.AsString(), kSceneAssetKinds[kindIndex], variant.AsString()});
+                            bKnownKind = true;
+                            break;
+                        }
+                    }
+                    if (!bKnownKind)
+                    {
+                        return SetParseError(pOutError, "scene: assets の種別が不明です");
+                    }
+                }
+            }
+
+            const JsonValue roots = root.FindMember("roots");
+            if (!roots.IsArray())
+            {
+                return SetParseError(pOutError, "scene: roots must be an array");
+            }
+
+            outDocument.Roots.reserve(roots.GetArraySize());
+            for (size_t index = 0; index < roots.GetArraySize(); ++index)
+            {
+                const JsonValue rootValue = roots.GetArrayElement(index);
+                if (!rootValue.IsObject())
+                {
+                    return SetParseError(pOutError, "scene: root entry must be an object");
+                }
+
+                SceneRootRecord record;
+                const JsonValue rootFormatVersion = rootValue.FindMember("formatVersion");
+                if (!TryReadExactFormatVersion(rootFormatVersion, record.FormatVersion))
+                {
+                    return SetParseError(pOutError, "scene: root formatVersion is required");
+                }
+                if (record.FormatVersion != version)
+                {
+                    return SetParseError(pOutError, "scene: root formatVersion does not match document formatVersion");
+                }
+                if (!ReadUInt64Member(rootValue, "rootAlias", record.RootAlias))
+                {
+                    return SetParseError(pOutError, "scene: rootAlias must be a decimal string");
+                }
+                record.RootPath = rootValue.FindMember("rootPath").AsString();
+                if (!ParseEntityRecord(rootValue.FindMember("root"), record.Root, pOutError))
+                {
+                    return false;
+                }
+                outDocument.Roots.push_back(std::move(record));
+            }
+
+            return true;
+        }
+
+        bool FinalizeSceneDocument(SceneDocument& document, Container::String* pOutError)
+        {
+            if (document.FormatVersion == kPreviousSceneFileFormatVersion && !MigrateV1Document(document, pOutError))
+            {
+                return false;
+            }
+
+            if (document.FormatVersion == 2)
+            {
+                MigrateV2Document(document);
+            }
+
+            Container::String physicalValidationError;
+            if (!ValidatePhysicalLightDocument(document, &physicalValidationError))
+            {
+                return SetParseError(pOutError, physicalValidationError.c_str());
+            }
+            return true;
+        }
+
+        bool ParseSceneDocument(const JsonValue& root, SceneDocument& outDocument, Container::String* pOutError)
+        {
+            return ParseSceneDocumentStructure(root, outDocument, pOutError) &&
+                FinalizeSceneDocument(outDocument, pOutError);
+        }
+
+        bool IsDecimalDigits(const Container::String& text)
+        {
+            if (text.empty())
+            {
+                return false;
+            }
+            for (size_t index = 0; index < text.size(); ++index)
+            {
+                if (text[index] < '0' || text[index] > '9')
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        bool ReadPrefabIdMember(const JsonValue& object, const char* key, uint64_t& outValue)
+        {
+            const JsonValue member = object.FindMember(key);
+            return member.IsString() && IsDecimalDigits(member.AsString()) &&
+                ReadUInt64Member(object, key, outValue);
+        }
+
+        bool ReadNonzeroPrefabIdMember(const JsonValue& object, const char* key, uint64_t& outValue)
+        {
+            return ReadPrefabIdMember(object, key, outValue) && outValue != 0;
+        }
+
+        bool ReadNonzeroPrefabIdElement(const JsonValue& value, uint64_t& outValue)
+        {
+            return value.IsString() && IsDecimalDigits(value.AsString()) &&
+                TryParseUInt64(value.AsString(), outValue) && outValue != 0;
+        }
+
+        bool ParsePrefabOverride(const JsonValue& value, PrefabOverrideRecord& outRecord, Container::String* pOutError)
+        {
+            if (!value.IsObject())
+            {
+                return SetParseError(pOutError, "prefab: overrides の各項目はオブジェクトである必要があります");
+            }
+            const JsonValue target = value.FindMember("target");
+            if (!target.IsObject())
+            {
+                return SetParseError(pOutError, "prefab: target はオブジェクトである必要があります");
+            }
+            const JsonValue targetNested = target.FindMember("nested");
+            if (!targetNested.IsArray())
+            {
+                return SetParseError(pOutError, "prefab: target.nested は配列である必要があります");
+            }
+            outRecord.TargetNested.reserve(targetNested.GetArraySize());
+            for (size_t index = 0; index < targetNested.GetArraySize(); ++index)
+            {
+                uint64_t nestedId = 0;
+                if (!ReadNonzeroPrefabIdElement(targetNested.GetArrayElement(index), nestedId))
+                {
+                    return SetParseError(pOutError, "prefab: target.nested の各項目は0でない10進数の文字列である必要があります");
+                }
+                outRecord.TargetNested.push_back(nestedId);
+            }
+            if (!ReadNonzeroPrefabIdMember(target, "alias", outRecord.TargetAlias))
+            {
+                return SetParseError(pOutError, "prefab: target.alias は0でない10進数の文字列である必要があります");
+            }
+
+            const JsonValue property = value.FindMember("property");
+            if (!property.IsObject())
+            {
+                return SetParseError(pOutError, "prefab: property はオブジェクトである必要があります");
+            }
+            const JsonValue name = property.FindMember("name");
+            const JsonValue type = property.FindMember("type");
+            if (!name.IsString() || !type.IsString())
+            {
+                return SetParseError(pOutError, "prefab: property の name と type は文字列である必要があります");
+            }
+            outRecord.Property.Name = name.AsString();
+            outRecord.Property.TypeName = type.AsString();
+            if (!ReadPrefabIdMember(property, "propertyId", outRecord.Property.PropertyId) ||
+                !ReadPrefabIdMember(property, "typeId", outRecord.Property.TypeId))
+            {
+                return SetParseError(pOutError, "prefab: propertyId と typeId は10進数の文字列である必要があります");
+            }
+            const JsonValue serialized = value.FindMember("value");
+            if (!serialized.IsString())
+            {
+                return SetParseError(pOutError, "prefab: value は文字列である必要があります");
+            }
+            outRecord.Property.Value = serialized.AsString();
+            return true;
+        }
+
+        bool ParsePrefabNested(const JsonValue& value, PrefabNestedRecord& outRecord, Container::String* pOutError)
+        {
+            if (!value.IsObject())
+            {
+                return SetParseError(pOutError, "prefab: nested の各項目はオブジェクトである必要があります");
+            }
+            if (!ReadNonzeroPrefabIdMember(value, "instanceId", outRecord.InstanceId))
+            {
+                return SetParseError(pOutError, "prefab: instanceId は0でない10進数の文字列である必要があります");
+            }
+            if (!ReadNonzeroPrefabIdMember(value, "parentAlias", outRecord.ParentAlias))
+            {
+                return SetParseError(pOutError, "prefab: parentAlias は0でない10進数の文字列である必要があります");
+            }
+
+            const JsonValue prefab = value.FindMember("prefab");
+            TAssetRef<Asset::AssetKind::Unknown> validatedPath;
+            if (!prefab.IsString() || prefab.AsString().empty() ||
+                !validatedPath.DeserializeFromString(prefab.AsString()))
+            {
+                return SetParseError(pOutError, "prefab: prefab の論理パスが不正です");
+            }
+            outRecord.PrefabPath = prefab.AsString();
+            const size_t suffixLength = std::strlen(SceneSerializer::PrefabFileSuffix);
+            if (outRecord.PrefabPath.size() < suffixLength ||
+                outRecord.PrefabPath.substr(outRecord.PrefabPath.size() - suffixLength) != SceneSerializer::PrefabFileSuffix)
+            {
+                return SetParseError(pOutError, "prefab: prefab のパスは .prefab.json で終わる必要があります");
+            }
+
+            if (value.HasMember("overrides"))
+            {
+                const JsonValue overrides = value.FindMember("overrides");
+                if (!overrides.IsArray())
+                {
+                    return SetParseError(pOutError, "prefab: overrides は配列である必要があります");
+                }
+                outRecord.Overrides.reserve(overrides.GetArraySize());
+                for (size_t index = 0; index < overrides.GetArraySize(); ++index)
+                {
+                    PrefabOverrideRecord overrideRecord;
+                    if (!ParsePrefabOverride(overrides.GetArrayElement(index), overrideRecord, pOutError))
+                    {
+                        return false;
+                    }
+                    outRecord.Overrides.push_back(std::move(overrideRecord));
+                }
+            }
+            return true;
+        }
+    } // namespace
+
     Container::String SceneSerializer::ToJson(const SceneDocument& document)
     {
         JsonWriter writer(true);
         writer.BeginObject();
-        writer.WriteUInt64("formatVersion", document.FormatVersion);
-        writer.WriteString("module", kModuleName);
-        writer.BeginArray("assets");
-        for (const SceneAssetDependency& asset : document.Assets)
-        {
-            writer.BeginObject();
-            writer.WriteString("path", asset.Path);
-            const size_t kindIndex = static_cast<size_t>(asset.Kind);
-            writer.WriteString("kind", kindIndex < 8 ? kSceneAssetKindNames[kindIndex] : "Unknown");
-            writer.WriteString("variant", asset.Variant);
-            writer.EndObject();
-        }
-        writer.EndArray();
-        writer.BeginArray("roots");
-        for (const SceneRootRecord& record : document.Roots)
-        {
-            writer.BeginObject();
-            writer.WriteUInt64("formatVersion", record.FormatVersion);
-            writer.WriteString("rootAlias", ToDecimalString(record.RootAlias));
-            writer.WriteString("rootPath", record.RootPath);
-            writer.BeginObject("root");
-            WriteEntityRecordMembers(writer, record.Root);
-            writer.EndObject();
-            writer.EndObject();
-        }
-        writer.EndArray();
+        WriteSceneDocumentMembers(writer, document, false);
         writer.EndObject();
 
         // 防御チェック: 書き出しロジックの退行でエラー/未完成のまま不正JSONを返さない
@@ -1813,128 +2195,316 @@ namespace NorvesLib::Core::Scene
             return false;
         }
 
+        return ParseSceneDocument(document.GetRoot(), outDocument, pOutError);
+    }
+
+    Container::String SceneSerializer::PrefabToJson(const PrefabDocument& document)
+    {
+        JsonWriter writer(true);
+        writer.BeginObject();
+        WriteSceneDocumentMembers(writer, document.Tree, true);
+        writer.WriteString("nextNestedInstanceId", ToDecimalString(document.NextNestedInstanceId));
+        writer.BeginArray("nested");
+        for (const PrefabNestedRecord& nested : document.Nested)
+        {
+            writer.BeginObject();
+            writer.WriteString("instanceId", ToDecimalString(nested.InstanceId));
+            writer.WriteString("parentAlias", ToDecimalString(nested.ParentAlias));
+            writer.WriteString("prefab", nested.PrefabPath);
+            writer.BeginArray("overrides");
+            for (const PrefabOverrideRecord& overrideRecord : nested.Overrides)
+            {
+                writer.BeginObject();
+                writer.BeginObject("target");
+                writer.BeginArray("nested");
+                for (uint64_t nestedId : overrideRecord.TargetNested)
+                {
+                    writer.WriteStringElement(ToDecimalString(nestedId));
+                }
+                writer.EndArray();
+                writer.WriteString("alias", ToDecimalString(overrideRecord.TargetAlias));
+                writer.EndObject();
+                writer.BeginObject("property");
+                writer.WriteString("name", overrideRecord.Property.Name);
+                writer.WriteString("propertyId", ToDecimalString(overrideRecord.Property.PropertyId));
+                writer.WriteString("type", overrideRecord.Property.TypeName);
+                writer.WriteString("typeId", ToDecimalString(overrideRecord.Property.TypeId));
+                writer.EndObject();
+                writer.WriteString("value", overrideRecord.Property.Value);
+                writer.EndObject();
+            }
+            writer.EndArray();
+            writer.EndObject();
+        }
+        writer.EndArray();
+        writer.EndObject();
+
+        if (!writer.IsComplete())
+        {
+            NORVES_LOG_ERROR("Scene", "PrefabToJson: JSON の書き出しが完了しませんでした");
+            return Container::String();
+        }
+        return writer.ToString();
+    }
+
+    bool SceneSerializer::TryParsePrefabJson(
+        const Container::String& jsonText,
+        PrefabDocument& outDocument,
+        Container::String* pOutError)
+    {
+        outDocument = PrefabDocument();
+
+        JsonDocument document;
+        if (!JsonDocument::TryParse(jsonText, document))
+        {
+            return SetParseError(pOutError, "prefab: JSON の解析に失敗しました");
+        }
+
         const JsonValue root = document.GetRoot();
         if (!root.IsObject())
         {
-            return SetParseError(pOutError, "scene: document root must be an object");
+            return SetParseError(pOutError, "prefab: 文書のルートはオブジェクトである必要があります");
         }
-
-        const JsonValue formatVersion = root.FindMember("formatVersion");
         uint32_t version = 0;
-        if (!TryReadExactFormatVersion(formatVersion, version))
+        if (!TryReadExactFormatVersion(root.FindMember("formatVersion"), version) ||
+            version != SceneFileFormatVersion)
         {
-            return SetParseError(pOutError, "scene: formatVersion is required");
+            return SetParseError(pOutError, "prefab: formatVersion は現在の形式である必要があります");
         }
-        if (version != SceneFileFormatVersion && version != 2 && version != kPreviousSceneFileFormatVersion)
+        if (root.HasMember("kind"))
         {
-            return SetParseError(pOutError, "scene: unsupported formatVersion");
-        }
-        outDocument.FormatVersion = version;
-
-        // "module"フィールドは診断専用。ロード時は読み取り・検証せずSceneDocumentにも保持しない。
-
-        if (version == SceneFileFormatVersion && root.HasMember("assets"))
-        {
-            const JsonValue assets = root.FindMember("assets");
-            if (!assets.IsArray())
+            const JsonValue kind = root.FindMember("kind");
+            if (!kind.IsString() || kind.AsString() != "prefab")
             {
-                return SetParseError(pOutError, "scene: assets は配列である必要があります");
-            }
-            for (size_t index = 0; index < assets.GetArraySize(); ++index)
-            {
-                const JsonValue entry = assets.GetArrayElement(index);
-                const JsonValue path = entry.FindMember("path");
-                const JsonValue kind = entry.FindMember("kind");
-                const JsonValue variant = entry.FindMember("variant");
-                if (!entry.IsObject() || !path.IsString() || !kind.IsString() || !variant.IsString())
-                {
-                    return SetParseError(pOutError, "scene: assets の各項目には文字列の path・kind・variant が必要です");
-                }
-                TAssetRef<Asset::AssetKind::Unknown> validatedPath;
-                if (path.AsString().empty() || !validatedPath.DeserializeFromString(path.AsString()))
-                {
-                    return SetParseError(pOutError, "scene: assets の論理パスが不正です");
-                }
-                bool bKnownKind = false;
-                for (size_t kindIndex = 0; kindIndex < 8; ++kindIndex)
-                {
-                    if (kind.AsString() == kSceneAssetKindNames[kindIndex])
-                    {
-                        outDocument.Assets.push_back(SceneAssetDependency{
-                            path.AsString(), kSceneAssetKinds[kindIndex], variant.AsString()});
-                        bKnownKind = true;
-                        break;
-                    }
-                }
-                if (!bKnownKind)
-                {
-                    return SetParseError(pOutError, "scene: assets の種別が不明です");
-                }
+                return SetParseError(pOutError, "prefab: kind は prefab である必要があります");
             }
         }
-
         const JsonValue roots = root.FindMember("roots");
-        if (!roots.IsArray())
+        if (!roots.IsArray() || roots.GetArraySize() != 1)
         {
-            return SetParseError(pOutError, "scene: roots must be an array");
+            return SetParseError(pOutError, "prefab: roots は要素が1つの配列である必要があります");
         }
-
-        outDocument.Roots.reserve(roots.GetArraySize());
-        for (size_t index = 0; index < roots.GetArraySize(); ++index)
+        if (pOutError)
         {
-            const JsonValue rootValue = roots.GetArrayElement(index);
-            if (!rootValue.IsObject())
-            {
-                return SetParseError(pOutError, "scene: root entry must be an object");
-            }
-
-            SceneRootRecord record;
-            const JsonValue rootFormatVersion = rootValue.FindMember("formatVersion");
-            if (!TryReadExactFormatVersion(rootFormatVersion, record.FormatVersion))
-            {
-                return SetParseError(pOutError, "scene: root formatVersion is required");
-            }
-            if (record.FormatVersion != version)
-            {
-                return SetParseError(pOutError, "scene: root formatVersion does not match document formatVersion");
-            }
-            if (!ReadUInt64Member(rootValue, "rootAlias", record.RootAlias))
-            {
-                return SetParseError(pOutError, "scene: rootAlias must be a decimal string");
-            }
-            record.RootPath = rootValue.FindMember("rootPath").AsString();
-            if (!ParseEntityRecord(rootValue.FindMember("root"), record.Root, pOutError))
-            {
-                return false;
-            }
-            outDocument.Roots.push_back(std::move(record));
+            pOutError->clear();
         }
-
-        if (version == kPreviousSceneFileFormatVersion && !MigrateV1Document(outDocument, pOutError))
+        if (!ParseSceneDocument(root, outDocument.Tree, pOutError))
         {
+            if (pOutError && pOutError->empty())
+            {
+                return SetParseError(pOutError, "prefab: assets または roots の内容や物理量が不正です");
+            }
             return false;
         }
 
-        if (outDocument.FormatVersion == 2)
+        uint64_t maxInstanceId = 0;
+        Container::UnorderedSet<uint64_t> instanceIds;
+        if (root.HasMember("nested"))
         {
-            MigrateV2Document(outDocument);
+            const JsonValue nested = root.FindMember("nested");
+            if (!nested.IsArray())
+            {
+                return SetParseError(pOutError, "prefab: nested は配列である必要があります");
+            }
+            outDocument.Nested.reserve(nested.GetArraySize());
+            for (size_t index = 0; index < nested.GetArraySize(); ++index)
+            {
+                PrefabNestedRecord record;
+                if (!ParsePrefabNested(nested.GetArrayElement(index), record, pOutError))
+                {
+                    return false;
+                }
+                if (!instanceIds.insert(record.InstanceId).second)
+                {
+                    return SetParseError(pOutError, "prefab: instanceId が重複しています");
+                }
+                maxInstanceId = std::max(maxInstanceId, record.InstanceId);
+                outDocument.Nested.push_back(std::move(record));
+            }
         }
 
-        Container::String physicalValidationError;
-        if (!ValidatePhysicalLightDocument(outDocument, &physicalValidationError))
+        if (root.HasMember("nextNestedInstanceId"))
         {
-            return SetParseError(pOutError, physicalValidationError.c_str());
+            if (!ReadNonzeroPrefabIdMember(root, "nextNestedInstanceId", outDocument.NextNestedInstanceId) ||
+                outDocument.NextNestedInstanceId <= maxInstanceId)
+            {
+                return SetParseError(pOutError, "prefab: nextNestedInstanceId はすべての instanceId より大きい10進数の文字列である必要があります");
+            }
         }
+        else
+        {
+            if (maxInstanceId == std::numeric_limits<uint64_t>::max())
+            {
+                return SetParseError(pOutError, "prefab: 次の入れ子 ID を採番できません");
+            }
+            outDocument.NextNestedInstanceId = maxInstanceId + 1;
+        }
+        return true;
+    }
+
+    bool SceneSerializer::BuildPrefabDocument(
+        const PrefabAsset& prefab, PrefabDocument& outDocument, Container::String* pOutError)
+    {
+        outDocument = PrefabDocument();
+        if (pOutError)
+        {
+            pOutError->clear();
+        }
+        if (!prefab.HasTree())
+        {
+            return SetParseError(pOutError, "prefab: 保存する木がありません");
+        }
+
+        PrefabDocument document;
+        document.Tree = BuildDocument({prefab.GetTree()});
+        document.NextNestedInstanceId = prefab.GetNextNestedInstanceId();
+        document.Nested.reserve(prefab.GetNestedPrefabs().size());
+        SchemaNameResolver resolver;
+        const size_t suffixLength = std::strlen(PrefabFileSuffix);
+        for (const PrefabNestedPrefabInstance& instance : prefab.GetNestedPrefabs())
+        {
+            const PrefabAsset* nestedPrefab = instance.Prefab.Get();
+            if (!nestedPrefab || !nestedPrefab->HasTree())
+            {
+                return SetParseError(pOutError, "prefab: 入れ子の Prefab またはその木がありません");
+            }
+
+            PrefabNestedRecord record;
+            record.InstanceId = instance.InstanceId;
+            record.ParentAlias = instance.ParentAlias;
+            record.PrefabPath = nestedPrefab->GetResourcePath();
+            TAssetRef<Asset::AssetKind::Unknown> validatedPath;
+            if (record.PrefabPath.empty() || !validatedPath.DeserializeFromString(record.PrefabPath))
+            {
+                return SetParseError(pOutError, "prefab: 入れ子の Prefab の論理パスが不正です");
+            }
+            if (record.PrefabPath.size() < suffixLength ||
+                record.PrefabPath.substr(record.PrefabPath.size() - suffixLength) != PrefabFileSuffix)
+            {
+                return SetParseError(pOutError, "prefab: 入れ子の Prefab のパスは .prefab.json で終わる必要があります");
+            }
+
+            // 木から同じパスを収集済みでも、Prefab の依存は Raw として一度だけ載せる。
+            auto& assets = document.Tree.Assets;
+            assets.erase(std::remove_if(assets.begin(), assets.end(),
+                [&record](const SceneAssetDependency& asset)
+                {
+                    return asset.Path == record.PrefabPath;
+                }), assets.end());
+            assets.push_back(SceneAssetDependency{record.PrefabPath, Asset::AssetKind::Raw, ""});
+
+            record.Overrides.reserve(instance.Overrides.Properties.size());
+            for (const PrefabPropertyOverride& overrideValue : instance.Overrides.Properties)
+            {
+                const ObjectSnapshot* target = ResolvePrefabOverrideTarget(*nestedPrefab, overrideValue.Target);
+                if (!target)
+                {
+                    return SetParseError(pOutError, "prefab: 上書き対象の Entity または Component が見つかりません");
+                }
+
+                PrefabOverrideRecord overrideRecord;
+                overrideRecord.TargetNested = overrideValue.Target.NestedInstances;
+                overrideRecord.TargetAlias = overrideValue.Target.Alias;
+                overrideRecord.Property.PropertyId = overrideValue.Value.Property;
+                overrideRecord.Property.TypeId = overrideValue.Value.Type;
+                overrideRecord.Property.Value = overrideValue.Value.SerializedValue;
+                overrideRecord.Property.Name = resolver.FindPropertyName(target->Class, overrideValue.Value.Property);
+                overrideRecord.Property.TypeName = resolver.FindTypeName(overrideValue.Value.Type);
+                if (overrideRecord.Property.Name.empty() || overrideRecord.Property.TypeName.empty())
+                {
+                    return SetParseError(pOutError, "prefab: 上書き対象のプロパティ名または型名が見つかりません");
+                }
+                record.Overrides.push_back(std::move(overrideRecord));
+            }
+            document.Nested.push_back(std::move(record));
+        }
+        std::sort(document.Tree.Assets.begin(), document.Tree.Assets.end(),
+            [](const SceneAssetDependency& lhs, const SceneAssetDependency& rhs)
+            {
+                return lhs.Path == rhs.Path ? lhs.Kind < rhs.Kind : lhs.Path < rhs.Path;
+            });
+        outDocument = std::move(document);
+        return true;
+    }
+
+    bool SceneSerializer::SavePrefabToFile(
+        const PrefabAsset& prefab, const Container::String& filePath,
+        Container::String* pOutError, const SceneSaveOptions& options)
+    {
+        PrefabDocument document;
+        if (!BuildPrefabDocument(prefab, document, pOutError))
+        {
+            return false;
+        }
+        const Container::String json = PrefabToJson(document);
+        if (json.empty())
+        {
+            NORVES_LOG_ERROR("Scene", "SavePrefabToFile: JSON の直列化に失敗しました");
+            return SetParseError(pOutError, "prefab: JSON の直列化に失敗しました");
+        }
+
+        const Container::String temporaryPath = filePath + ".tmp";
+        std::FILE* file = nullptr;
+        if (fopen_s(&file, temporaryPath.c_str(), "wb") != 0 || !file)
+        {
+            NORVES_LOG_ERROR("Scene", "SavePrefabToFile: 一時ファイル '%s' を開けません", temporaryPath.c_str());
+            return SetParseError(pOutError, "prefab: 一時ファイルを開けません");
+        }
+
+        // FileStream の Flush/Close は成否を返さないため、各段階の結果を直接確認する。
+        const size_t bytesToWrite = options.bInjectWriteFailureForTesting ? json.size() / 2 : json.size();
+        const size_t written = std::fwrite(json.c_str(), 1, bytesToWrite, file);
+        const bool bFlushed = std::fflush(file) == 0;
+        const bool bClosed = std::fclose(file) == 0;
+        if (options.bInjectWriteFailureForTesting || written != json.size() || !bFlushed || !bClosed)
+        {
+            std::remove(temporaryPath.c_str());
+            NORVES_LOG_ERROR("Scene", "SavePrefabToFile: 一時ファイル '%s' の書き込みに失敗しました", temporaryPath.c_str());
+            return SetParseError(pOutError, "prefab: 一時ファイルの書き込みに失敗しました");
+        }
+        if (!MoveFileExA(temporaryPath.c_str(), filePath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        {
+            std::remove(temporaryPath.c_str());
+            NORVES_LOG_ERROR("Scene", "SavePrefabToFile: '%s' の置換に失敗しました", filePath.c_str());
+            return SetParseError(pOutError, "prefab: 保存先のファイルの置換に失敗しました");
+        }
+
+        NORVES_LOG_INFO("Scene", "SavePrefabToFile: Prefab を '%s' に保存しました", filePath.c_str());
         return true;
     }
 
     namespace
     {
+        bool ValidatePrefabAliases(const SceneEntityRecord& node,
+                                   Container::UnorderedSet<SubtreeSnapshotAliasId>& aliases)
+        {
+            if (node.Alias == InvalidSubtreeSnapshotAliasId || !aliases.insert(node.Alias).second)
+            {
+                return false;
+            }
+            for (const SceneComponentRecord& component : node.Components)
+            {
+                if (component.Alias == InvalidSubtreeSnapshotAliasId || !aliases.insert(component.Alias).second)
+                {
+                    return false;
+                }
+            }
+            for (const SceneEntityRecord& child : node.Children)
+            {
+                if (!ValidatePrefabAliases(child, aliases))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         bool ReconcileWithSchemaInternal(
             const SceneDocument& document,
             Container::VariableArray<EntitySubtreeSnapshot>& outRoots,
             SceneLoadStats& outStats,
-            SceneReferencePlan& references)
+            SceneReferencePlan& references,
+            bool bPreserveAliases = false)
         {
             outRoots.clear();
             outStats = SceneLoadStats(); // outRootsのclear()と対称にゼロ化する（累積させない）
@@ -1957,6 +2527,17 @@ namespace NorvesLib::Core::Scene
             for (size_t rootIndex = 0; rootIndex < document.Roots.size(); ++rootIndex)
             {
                 const SceneRootRecord& rootRecord = document.Roots[rootIndex];
+                if (bPreserveAliases)
+                {
+                    Container::UnorderedSet<SubtreeSnapshotAliasId> aliases;
+                    if (rootRecord.RootAlias == InvalidSubtreeSnapshotAliasId ||
+                        rootRecord.RootAlias != rootRecord.Root.Alias ||
+                        !ValidatePrefabAliases(rootRecord.Root, aliases))
+                    {
+                        NORVES_LOG_WARNING("Scene", "Prefab の alias が無効か重複しています");
+                        return false;
+                    }
+                }
                 // root単位のformatVersionはトップレベルと同方針で検証するが、
                 // ファイル全体は殺さず該当ルートのみ警告付きdrop（寛容ロード）。
                 if (rootRecord.FormatVersion != SceneSerializer::SceneFileFormatVersion)
@@ -1970,12 +2551,12 @@ namespace NorvesLib::Core::Scene
 
                 EntitySubtreeSnapshot snapshot;
                 snapshot.FormatVersion = rootRecord.FormatVersion;
-                snapshot.RootAlias = 1;
+                snapshot.RootAlias = bPreserveAliases ? rootRecord.RootAlias : 1;
                 snapshot.RootPath = rootRecord.RootPath;
 
                 SubtreeSnapshotAliasId nextAlias = 1;
                 if (!ReconcileEntityRecord(rootRecord.Root, InvalidSubtreeSnapshotAliasId, nextAlias, snapshot.Root,
-                                           outStats, rootIndex, references))
+                                           outStats, rootIndex, references, bPreserveAliases))
                 {
                     continue; // ルートごとdrop（警告出力済み）
                 }
@@ -1986,14 +2567,32 @@ namespace NorvesLib::Core::Scene
             return true;
         }
 
-        void ApplyEntityReferencePlan(const SceneReferencePlan& references,
-                                      const Container::VariableArray<PrefabSpawnAliasMap>& spawnedRoots)
+        Object* ResolveSpawnedObject(World& world, const SceneSpawnedObjectIds& ids)
+        {
+            Entity* entity = world.FindEntityByObjectId(ids.EntityId);
+            if (!entity || ids.ComponentId == 0)
+            {
+                return entity;
+            }
+            for (Component::Component* component : entity->GetComponents())
+            {
+                if (component && !component->IsPendingDestroy() && component->GetComponentId() == ids.ComponentId)
+                {
+                    return component;
+                }
+            }
+            return nullptr;
+        }
+
+        void ApplyEntityReferencePlan(World& world, const SceneReferencePlan& references,
+                                      const Container::VariableArray<SceneSpawnAliasIds>& spawnedRoots)
         {
             for (const SceneReferenceFixup& fixup : references.Fixups)
             {
-                const PrefabSpawnAliasMap& owners = spawnedRoots[fixup.OwnerRootIndex];
+                const SceneSpawnAliasIds& owners = spawnedRoots[fixup.OwnerRootIndex];
                 const auto owner = owners.find(fixup.OwnerAlias);
-                if (owner == owners.end())
+                Object* object = owner != owners.end() ? ResolveSpawnedObject(world, owner->second) : nullptr;
+                if (!object)
                 {
                     NORVES_LOG_WARNING("Scene", "参照プロパティの持ち主を生成できなかったため張り替えを省略します");
                     continue;
@@ -2010,9 +2609,9 @@ namespace NorvesLib::Core::Scene
                         if (alias != entityAliases.end())
                         {
                             const auto spawned = targets.find(alias->second);
-                            if (spawned != targets.end())
+                            if (spawned != targets.end() && spawned->second.ComponentId == 0)
                             {
-                                target = spawned->second.EntityPtr;
+                                target = world.FindEntityByObjectId(spawned->second.EntityId);
                             }
                         }
                     }
@@ -2024,8 +2623,6 @@ namespace NorvesLib::Core::Scene
                     }
                 }
 
-                Object* object = owner->second.ComponentPtr
-                    ? static_cast<Object*>(owner->second.ComponentPtr) : static_cast<Object*>(owner->second.EntityPtr);
                 PropertyValue value = PropertyValue::Create(EntityRefId(target ? target->GetObjectId() : 0));
                 if (!fixup.Property->ApplyValue(object, value))
                 {
@@ -2035,6 +2632,63 @@ namespace NorvesLib::Core::Scene
             }
         }
     } // namespace
+
+    struct SceneSpawnJob::State
+    {
+        Container::VariableArray<EntitySubtreeSnapshot> Roots;
+        SceneReferencePlan References;
+        Container::VariableArray<SceneSpawnAliasIds> SpawnedRoots;
+        ResourceRegistry Registry;
+        Container::VariableArray<Container::TSharedPtr<PrefabAsset>> Prefabs;
+        Container::VariableArray<uint64_t> SpawnedRootIds;
+        Container::String SourceName;
+        SceneLoadStats Stats;
+        size_t NextRootIndex = 0;
+        bool bFinished = false;
+        bool bHasFailures = false;
+    };
+
+    SceneSpawnJob::SceneSpawnJob() = default;
+    SceneSpawnJob::~SceneSpawnJob() = default;
+    SceneSpawnJob::SceneSpawnJob(SceneSpawnJob&&) noexcept = default;
+    SceneSpawnJob& SceneSpawnJob::operator=(SceneSpawnJob&&) noexcept = default;
+
+    bool SceneSpawnJob::IsValid() const
+    {
+        return m_State && !m_State->bFinished;
+    }
+
+    bool SceneSpawnJob::IsFinished() const
+    {
+        return m_State && m_State->bFinished;
+    }
+
+    size_t SceneSpawnJob::GetRootCount() const
+    {
+        return m_State ? m_State->Roots.size() : 0;
+    }
+
+    size_t SceneSpawnJob::GetNextRootIndex() const
+    {
+        return m_State ? m_State->NextRootIndex : 0;
+    }
+
+    bool SceneSpawnJob::HasFailures() const
+    {
+        return m_State && m_State->bHasFailures;
+    }
+
+    const SceneLoadStats& SceneSpawnJob::GetStats() const
+    {
+        static const SceneLoadStats emptyStats;
+        return m_State ? m_State->Stats : emptyStats;
+    }
+
+    const Container::VariableArray<uint64_t>& SceneSpawnJob::GetSpawnedRootIds() const
+    {
+        static const Container::VariableArray<uint64_t> emptyIds;
+        return m_State ? m_State->SpawnedRootIds : emptyIds;
+    }
 
     bool SceneSerializer::ReconcileWithSchema(
         const SceneDocument& document,
@@ -2153,107 +2807,390 @@ namespace NorvesLib::Core::Scene
             }
         }
 
-        bool LoadSceneJson(World& world, const Container::String& jsonText, const Container::String& sourceName,
-                           SceneLoadStats* pOutStats, Container::VariableArray<Entity*>* pOutRoots)
+
+        enum class PrefabLoadStatus : uint8_t
         {
-            SceneDocument document;
+            Success,
+            Failed,
+            Cycle
+        };
+
+        struct PrefabLoadResult
+        {
+            PrefabLoadStatus Status = PrefabLoadStatus::Failed;
+            ResourceRef<PrefabAsset> Prefab;
+            Container::String Reason;
+        };
+
+        bool ReconcilePrefabOverride(const PrefabAsset& prefab, const PrefabOverrideRecord& record,
+                                     PrefabPropertyOverride& outOverride)
+        {
+            outOverride.Target.NestedInstances = record.TargetNested;
+            outOverride.Target.Alias = record.TargetAlias;
+            const ObjectSnapshot* target = ResolvePrefabOverrideTarget(prefab, outOverride.Target);
+            if (!target)
+            {
+                return false;
+            }
+
+            SceneObjectRecord classRecord;
+            classRecord.ClassId = target->Class;
+            const IClass* cls = ResolveRecordClass(classRecord);
+            if (!cls)
+            {
+                return false;
+            }
+
+            SceneReferenceFixup reference;
+            const PropertyReconcileResult result =
+                ReconcileProperty(*cls, record.Property, outOverride.Value, reference);
+            if (result == PropertyReconcileResult::DeferredReference)
+            {
+                if (!ReconcilePrefabReference(*cls, record.Property, reference, outOverride.Value))
+                {
+                    return false;
+                }
+            }
+            else if (result != PropertyReconcileResult::Accepted)
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        PrefabLoadResult LoadPrefabRecursive(ResourceRegistry& registry, const Asset::AssetSystem& assetSystem,
+                                             Container::AnsiStringView logicalPath,
+                                             Container::VariableArray<Container::String>& loadingPaths,
+                                             SceneLoadStats& stats)
+        {
+            PrefabLoadResult result;
+            const Asset::AssetPath normalized = Asset::AssetPath::Normalize(logicalPath);
+            if (!normalized.IsValid() || normalized.IsAbsolute() || !normalized.HasLogicalPath())
+            {
+                result.Reason = "論理パスが不正です";
+                return result;
+            }
+            const Container::String path(normalized.GetLogicalPath());
+
+            for (const Container::String& loadingPath : loadingPaths)
+            {
+                if (loadingPath == path)
+                {
+                    Container::String chain;
+                    for (const Container::String& entry : loadingPaths)
+                    {
+                        if (!chain.empty())
+                        {
+                            chain += " -> ";
+                        }
+                        chain += entry;
+                    }
+                    chain += " -> ";
+                    chain += path;
+                    NORVES_LOG_ERROR("Scene", "Prefab の循環を検出しました: %s", chain.c_str());
+                    result.Status = PrefabLoadStatus::Cycle;
+                    result.Reason = chain;
+                    return result;
+                }
+            }
+
+            const ResourceHandle<PrefabAsset> cached = registry.FindHandle<PrefabAsset>(path);
+            if (cached.IsValid())
+            {
+                result.Prefab = ResourceRef<PrefabAsset>(registry, cached);
+                if (result.Prefab.IsValid())
+                {
+                    result.Status = PrefabLoadStatus::Success;
+                    return result;
+                }
+            }
+
+            const Container::AnsiString& normalizedPath = normalized.GetLogicalPath();
+            const Asset::AssetResolveResult resolved = assetSystem.ResolveAsset(
+                Container::AnsiStringView(normalizedPath.data(), normalizedPath.size()), Asset::AssetKind::Raw);
+            if (!resolved.Succeeded())
+            {
+                result.Reason = Container::String("資産を解決できません: ") + resolved.Reason;
+                return result;
+            }
+
+            const size_t byteCount = resolved.Blob.GetSize();
+            Container::String jsonText(byteCount, '\0');
+            if (byteCount > 0)
+            {
+                std::memcpy(&jsonText[0], resolved.Blob.GetData(), byteCount);
+            }
+
+            PrefabDocument document;
             Container::String parseError;
-            if (!SceneSerializer::TryParseJson(jsonText, document, &parseError))
+            if (!SceneSerializer::TryParsePrefabJson(jsonText, document, &parseError))
+            {
+                result.Reason = Container::String("JSON を解析できません: ") + parseError;
+                return result;
+            }
+
+            Container::VariableArray<EntitySubtreeSnapshot> roots;
+            SceneReferencePlan references;
+            SceneLoadStats treeStats;
+            const bool bReconciled = ReconcileWithSchemaInternal(document.Tree, roots, treeStats, references, true);
+            stats.DroppedEntities += treeStats.DroppedEntities;
+            stats.DroppedComponents += treeStats.DroppedComponents;
+            stats.DroppedProperties += treeStats.DroppedProperties;
+            if (!bReconciled || roots.size() != 1)
+            {
+                result.Reason = "Prefab の木を復元できません";
+                return result;
+            }
+
+            Container::TSharedPtr<PrefabAsset> prefab = registry.CreateResource<PrefabAsset>(path);
+            if (!prefab)
+            {
+                result.Reason = "Prefab を作成できません";
+                return result;
+            }
+            prefab->SetTree(std::move(roots[0]));
+            if (!prefab->HasTree())
+            {
+                result.Reason = "Prefab のルートが不正です";
+                return result;
+            }
+
+            loadingPaths.push_back(path);
+            for (const PrefabNestedRecord& nested : document.Nested)
+            {
+                const PrefabLoadResult child = LoadPrefabRecursive(
+                    registry, assetSystem, Container::AnsiStringView(nested.PrefabPath.data(), nested.PrefabPath.size()),
+                    loadingPaths, stats);
+                if (child.Status == PrefabLoadStatus::Cycle)
+                {
+                    loadingPaths.pop_back();
+                    return child;
+                }
+                if (child.Status != PrefabLoadStatus::Success)
+                {
+                    NORVES_LOG_WARNING("Scene", "Prefab '%s' の入れ子 '%s' を除外します: %s",
+                                       path.c_str(), nested.PrefabPath.c_str(), child.Reason.c_str());
+                    ++stats.DroppedNestedPrefabs;
+                    continue;
+                }
+
+                PrefabOverrideSet overrides;
+                overrides.Properties.reserve(nested.Overrides.size());
+                for (const PrefabOverrideRecord& record : nested.Overrides)
+                {
+                    PrefabPropertyOverride value;
+                    if (!ReconcilePrefabOverride(*child.Prefab.Get(), record, value))
+                    {
+                        NORVES_LOG_WARNING("Scene", "Prefab '%s' の入れ子 %llu の上書き '%s' を除外します",
+                                           path.c_str(), static_cast<unsigned long long>(nested.InstanceId),
+                                           record.Property.Name.c_str());
+                        ++stats.DroppedOverrides;
+                        continue;
+                    }
+                    overrides.Properties.push_back(std::move(value));
+                }
+
+                if (!prefab->RestoreNestedPrefab(nested.InstanceId, nested.ParentAlias, child.Prefab, overrides))
+                {
+                    NORVES_LOG_WARNING("Scene", "Prefab '%s' の入れ子 %llu を復元できないため除外します",
+                                       path.c_str(), static_cast<unsigned long long>(nested.InstanceId));
+                    ++stats.DroppedNestedPrefabs;
+                }
+            }
+            loadingPaths.pop_back();
+
+            if (!prefab->SetNextNestedInstanceId(document.NextNestedInstanceId))
+            {
+                NORVES_LOG_WARNING("Scene", "Prefab '%s' の次の入れ子番号を復元できないため現在の番号を使います",
+                                   path.c_str());
+            }
+
+            const ResourceHandle<PrefabAsset> handle = registry.Register<PrefabAsset>(prefab, path);
+            result.Prefab = ResourceRef<PrefabAsset>(registry, handle);
+            if (!result.Prefab.IsValid())
+            {
+                result.Reason = "Prefab を登録できません";
+                return result;
+            }
+            result.Status = PrefabLoadStatus::Success;
+            return result;
+        }
+
+        bool ParseSceneJsonStructure(const Container::String& jsonText, const Container::String& sourceName,
+                                     SceneDocument& outDocument, Container::String* pOutError)
+        {
+            outDocument = SceneDocument();
+            Container::String parseError;
+            JsonDocument document;
+            if (!JsonDocument::TryParse(jsonText, document, &parseError) ||
+                !ParseSceneDocumentStructure(document.GetRoot(), outDocument, &parseError))
             {
                 NORVES_LOG_ERROR("Scene", "シーン '%s' のJSON解析に失敗しました: %s",
                                  sourceName.c_str(), parseError.c_str());
-                if (pOutStats)
+                if (pOutError)
                 {
-                    *pOutStats = SceneLoadStats();
+                    *pOutError = parseError;
                 }
                 return false;
             }
-
-            SceneLoadStats stats;
-            Container::VariableArray<EntitySubtreeSnapshot> roots;
-            SceneReferencePlan references;
-            if (!ReconcileWithSchemaInternal(document, roots, stats, references))
+            if (pOutError)
             {
-                if (pOutStats)
-                {
-                    *pOutStats = stats;
-                }
+                pOutError->clear();
+            }
+            return true;
+        }
+
+        bool LoadSceneDocument(World& world, SceneDocument document, const Container::String& sourceName,
+                               SceneLoadStats* pOutStats, Container::VariableArray<Entity*>* pOutRoots)
+        {
+            SceneSpawnJob job;
+            if (!SceneSerializer::BeginSpawn(std::move(document), sourceName, job, pOutStats))
+            {
                 return false;
             }
-
-            // ReconcileWithSchemaはreconcile成功ルート数をLoadedRootsに計上するが、
-            // LoadIntoWorldは実際にSpawnPrefabできたルート数を報告するため一旦ゼロ化する。
-            stats.LoadedRoots = 0;
-
-            // Bridge sceneDuplicateObjectと同経路: 関数ローカルRegistry＋一時PrefabAsset。
-            // SpawnPrefabは同期消費するため関数ローカル寿命で十分。
-            ResourceRegistry registry;
-            if (!registry.Initialize())
+            while (SceneSerializer::SpawnNextRoot(world, job, pOutRoots) != ESceneSpawnStepResult::Done)
             {
-                NORVES_LOG_ERROR("Scene", "一時ResourceRegistryの初期化に失敗しました");
-                if (pOutStats)
-                {
-                    *pOutStats = stats;
-                }
-                return false;
             }
-
-            bool bAllSpawned = true;
+            if (pOutStats)
             {
-                Container::VariableArray<PrefabSpawnAliasMap> spawnedRoots;
-                spawnedRoots.resize(document.Roots.size());
-                Container::VariableArray<Container::TSharedPtr<PrefabAsset>> prefabs;
-                prefabs.reserve(roots.size());
-                for (size_t index = 0; index < roots.size(); ++index)
+                *pOutStats = job.GetStats();
+            }
+            return !job.HasFailures();
+        }
+    } // namespace
+
+    bool SceneSerializer::BeginSpawn(SceneDocument document, const Container::String& sourceName,
+                                     SceneSpawnJob& outJob, SceneLoadStats* pOutStats)
+    {
+        outJob.m_State.reset();
+        Container::String parseError;
+        if (!FinalizeSceneDocument(document, &parseError))
+        {
+            NORVES_LOG_ERROR("Scene", "シーン '%s' のJSON解析に失敗しました: %s",
+                             sourceName.c_str(), parseError.c_str());
+            if (pOutStats)
+            {
+                *pOutStats = SceneLoadStats();
+            }
+            return false;
+        }
+        auto state = Container::MakeUnique<SceneSpawnJob::State>();
+        if (!ReconcileWithSchemaInternal(document, state->Roots, state->Stats, state->References))
+        {
+            if (pOutStats)
+            {
+                *pOutStats = state->Stats;
+            }
+            return false;
+        }
+
+        // 生成に成功したルートだけを LoadedRoots に計上する。
+        state->Stats.LoadedRoots = 0;
+        if (!state->Registry.Initialize())
+        {
+            NORVES_LOG_ERROR("Scene", "一時ResourceRegistryの初期化に失敗しました");
+            if (pOutStats)
+            {
+                *pOutStats = state->Stats;
+            }
+            return false;
+        }
+        state->SourceName = sourceName;
+        state->SpawnedRoots.resize(document.Roots.size());
+        state->Prefabs.reserve(state->Roots.size());
+        outJob.m_State = std::move(state);
+        return true;
+    }
+
+    ESceneSpawnStepResult SceneSerializer::SpawnNextRoot(World& world, SceneSpawnJob& job,
+                                                          Container::VariableArray<Entity*>* pOutRoots)
+    {
+        if (!job.IsValid())
+        {
+            return ESceneSpawnStepResult::Done;
+        }
+
+        SceneSpawnJob::State& state = *job.m_State;
+        if (state.NextRootIndex < state.Roots.size())
+        {
+            const size_t index = state.NextRootIndex++;
+            Container::TSharedPtr<PrefabAsset> prefab = state.Registry.CreateTransient<PrefabAsset>("SceneLoad");
+            if (prefab == nullptr)
+            {
+                state.bHasFailures = true;
+            }
+            else
+            {
+                state.Prefabs.push_back(prefab);
+                prefab->SetTree(std::move(state.Roots[index]));
+                PrefabSpawnAliasMap aliases;
+                Entity* spawned = world.SpawnPrefab(*prefab, nullptr, nullptr, &aliases);
+                if (spawned == nullptr)
                 {
-                    EntitySubtreeSnapshot& root = roots[index];
-                    Container::TSharedPtr<PrefabAsset> prefab = registry.CreateTransient<PrefabAsset>("SceneLoad");
-                    if (prefab == nullptr)
+                    NORVES_LOG_ERROR("Scene", "シーン '%s' のルートの生成に失敗しました", state.SourceName.c_str());
+                    state.bHasFailures = true;
+                }
+                else
+                {
+                    SceneSpawnAliasIds& ids = state.SpawnedRoots[state.References.RootIndices[index]];
+                    for (const auto& entry : aliases)
                     {
-                        bAllSpawned = false;
-                        continue;
+                        Component::Component* component = entry.second.ComponentPtr;
+                        Entity* entity = component ? component->GetOwner() : entry.second.EntityPtr;
+                        if (entity)
+                        {
+                            ids[entry.first] = {entity->GetObjectId(), component ? component->GetComponentId() : 0};
+                        }
                     }
-                    prefabs.push_back(prefab);
-                    prefab->SetTree(std::move(root));
-
-                    Entity* spawned = world.SpawnPrefab(*prefab, nullptr, nullptr,
-                                                         &spawnedRoots[references.RootIndices[index]]);
-                    if (spawned == nullptr)
-                    {
-                        NORVES_LOG_ERROR("Scene", "シーン '%s' のルートの生成に失敗しました", sourceName.c_str());
-                        bAllSpawned = false;
-                        continue;
-                    }
-                    ++stats.LoadedRoots;
+                    ++state.Stats.LoadedRoots;
+                    state.SpawnedRootIds.push_back(spawned->GetObjectId());
                     if (pOutRoots)
                     {
                         pOutRoots->push_back(spawned);
                     }
                 }
-                ApplyEntityReferencePlan(references, spawnedRoots);
-                prefabs.clear();
             }
-            registry.Shutdown();
-
-            if (pOutStats)
-            {
-                *pOutStats = stats;
-            }
-            NORVES_LOG_INFO("Scene", "シーンから%llu個のルートを生成しました: '%s'（除外: Entity %llu、Component %llu、プロパティ %llu）",
-                            static_cast<unsigned long long>(stats.LoadedRoots),
-                            sourceName.c_str(),
-                            static_cast<unsigned long long>(stats.DroppedEntities),
-                            static_cast<unsigned long long>(stats.DroppedComponents),
-                            static_cast<unsigned long long>(stats.DroppedProperties));
-            return bAllSpawned;
         }
-    } // namespace
 
-    bool SceneSerializer::LoadIntoWorld(World& world, const Container::String& filePath,
-                                        SceneLoadStats* pOutStats, Container::VariableArray<Entity*>* pOutRoots)
+        if (state.NextRootIndex < state.Roots.size())
+        {
+            return ESceneSpawnStepResult::InProgress;
+        }
+        ApplyEntityReferencePlan(world, state.References, state.SpawnedRoots);
+        state.Prefabs.clear();
+        state.Registry.Shutdown();
+        NORVES_LOG_INFO("Scene", "シーンから%llu個のルートを生成しました: '%s'（除外: Entity %llu、Component %llu、プロパティ %llu）",
+                        static_cast<unsigned long long>(state.Stats.LoadedRoots),
+                        state.SourceName.c_str(),
+                        static_cast<unsigned long long>(state.Stats.DroppedEntities),
+                        static_cast<unsigned long long>(state.Stats.DroppedComponents),
+                        static_cast<unsigned long long>(state.Stats.DroppedProperties));
+        state.bFinished = true;
+        return ESceneSpawnStepResult::Done;
+    }
+
+    void SceneSerializer::CancelSpawn(World& world, SceneSpawnJob& job)
     {
-        ResetSceneLoadOutputs(pOutStats, pOutRoots);
+        if (!job.IsValid())
+        {
+            return;
+        }
+        for (uint64_t id : job.m_State->SpawnedRootIds)
+        {
+            if (Entity* root = world.FindEntityByObjectId(id))
+            {
+                world.RemoveEntity(root);
+            }
+        }
+        job.m_State->Prefabs.clear();
+        job.m_State->Registry.Shutdown();
+        job.m_State.reset();
+    }
 
+    bool SceneSerializer::ReadDocumentFromFile(const Container::String& filePath, SceneDocument& outDocument,
+                                               Container::String* pOutError)
+    {
         Container::String jsonText;
         {
             NorvesLib::FileStream::FileStreamUniquePtr stream = NorvesLib::FileStream::FileStream::CreateUnique(
@@ -2263,26 +3200,33 @@ namespace NorvesLib::Core::Scene
             if (!stream || !stream->IsOpen())
             {
                 NORVES_LOG_ERROR("Scene", "シーンファイル '%s' を開けません", filePath.c_str());
+                outDocument = SceneDocument();
+                if (pOutError)
+                {
+                    *pOutError = Container::String("シーンファイル '") + filePath + "' を開けません";
+                }
                 return false;
             }
             jsonText = stream->ReadString();
         }
-
-        return LoadSceneJson(world, jsonText, filePath, pOutStats, pOutRoots);
+        return ParseSceneJsonStructure(jsonText, filePath, outDocument, pOutError);
     }
 
-    bool SceneSerializer::LoadIntoWorldFromAsset(World& world, const Asset::AssetSystem& assetSystem,
-                                                 Container::AnsiStringView logicalPath, SceneLoadStats* pOutStats,
-                                                 Container::VariableArray<Entity*>* pOutRoots)
+    bool SceneSerializer::ReadDocumentFromAsset(const Asset::AssetSystem& assetSystem,
+                                                Container::AnsiStringView logicalPath, SceneDocument& outDocument,
+                                                Container::String* pOutError)
     {
-        ResetSceneLoadOutputs(pOutStats, pOutRoots);
-
         const Container::String sourceName(logicalPath);
         const Asset::AssetResolveResult resolved = assetSystem.ResolveAsset(logicalPath, Asset::AssetKind::Raw);
         if (!resolved.Succeeded())
         {
             NORVES_LOG_ERROR("Scene", "シーン資産 '%s' の解決に失敗しました: %s",
                              sourceName.c_str(), resolved.Reason.c_str());
+            outDocument = SceneDocument();
+            if (pOutError)
+            {
+                *pOutError = Container::String("シーン資産 '") + sourceName + "' の解決に失敗しました: " + resolved.Reason;
+            }
             return false;
         }
 
@@ -2292,7 +3236,112 @@ namespace NorvesLib::Core::Scene
         {
             std::memcpy(&jsonText[0], resolved.Blob.GetData(), byteCount);
         }
-        return LoadSceneJson(world, jsonText, sourceName, pOutStats, pOutRoots);
+        return ParseSceneJsonStructure(jsonText, sourceName, outDocument, pOutError);
+    }
+
+    bool SceneSerializer::LoadIntoWorld(World& world, const Container::String& filePath,
+                                        SceneLoadStats* pOutStats, Container::VariableArray<Entity*>* pOutRoots)
+    {
+        ResetSceneLoadOutputs(pOutStats, pOutRoots);
+        SceneDocument document;
+        if (!ReadDocumentFromFile(filePath, document))
+        {
+            return false;
+        }
+        return LoadSceneDocument(world, std::move(document), filePath, pOutStats, pOutRoots);
+    }
+
+    bool SceneSerializer::LoadIntoWorldFromAsset(World& world, const Asset::AssetSystem& assetSystem,
+                                                 Container::AnsiStringView logicalPath, SceneLoadStats* pOutStats,
+                                                 Container::VariableArray<Entity*>* pOutRoots)
+    {
+        ResetSceneLoadOutputs(pOutStats, pOutRoots);
+        const Container::String sourceName(logicalPath);
+        SceneDocument document;
+        if (!ReadDocumentFromAsset(assetSystem, logicalPath, document))
+        {
+            return false;
+        }
+        return LoadSceneDocument(world, std::move(document), sourceName, pOutStats, pOutRoots);
+    }
+
+
+    ResourceRef<PrefabAsset> SceneSerializer::LoadPrefabFromAsset(ResourceRegistry& registry,
+                                                                 const Asset::AssetSystem& assetSystem,
+                                                                 Container::AnsiStringView logicalPath,
+                                                                 SceneLoadStats* pOutStats)
+    {
+        SceneLoadStats stats;
+        if (pOutStats)
+        {
+            *pOutStats = stats;
+        }
+        Container::VariableArray<Container::String> loadingPaths;
+        PrefabLoadResult result = LoadPrefabRecursive(registry, assetSystem, logicalPath, loadingPaths, stats);
+        if (result.Status == PrefabLoadStatus::Success)
+        {
+            stats.LoadedRoots = 1;
+        }
+        else if (result.Status != PrefabLoadStatus::Cycle)
+        {
+            const Container::String sourceName(logicalPath);
+            NORVES_LOG_ERROR("Scene", "Prefab '%s' の読み込みに失敗しました: %s",
+                             sourceName.c_str(), result.Reason.c_str());
+        }
+        if (pOutStats)
+        {
+            *pOutStats = stats;
+        }
+        return result.Prefab;
+    }
+
+    bool SceneSerializer::LoadIntoWorldFromAsset(World& world, ResourceRegistry& registry,
+                                                const Asset::AssetSystem& assetSystem,
+                                                Container::AnsiStringView logicalPath, SceneLoadStats* pOutStats,
+                                                Container::VariableArray<Entity*>* pOutRoots)
+    {
+        ResetSceneLoadOutputs(pOutStats, pOutRoots);
+        const Container::String sourceName(logicalPath);
+        const size_t suffixLength = std::strlen(PrefabFileSuffix);
+        if (sourceName.size() < suffixLength ||
+            sourceName.substr(sourceName.size() - suffixLength) != PrefabFileSuffix)
+        {
+            return LoadIntoWorldFromAsset(world, assetSystem, logicalPath, pOutStats, pOutRoots);
+        }
+
+        SceneLoadStats stats;
+        const ResourceRef<PrefabAsset> prefab = LoadPrefabFromAsset(registry, assetSystem, logicalPath, &stats);
+        stats.LoadedRoots = 0;
+        if (!prefab.IsValid())
+        {
+            if (pOutStats)
+            {
+                *pOutStats = stats;
+            }
+            return false;
+        }
+
+        Entity* root = world.SpawnPrefab(*prefab.Get());
+        if (!root)
+        {
+            NORVES_LOG_ERROR("Scene", "Prefab '%s' のルートの生成に失敗しました", sourceName.c_str());
+            if (pOutStats)
+            {
+                *pOutStats = stats;
+            }
+            return false;
+        }
+
+        stats.LoadedRoots = 1;
+        if (pOutRoots)
+        {
+            pOutRoots->push_back(root);
+        }
+        if (pOutStats)
+        {
+            *pOutStats = stats;
+        }
+        return true;
     }
 
 } // namespace NorvesLib::Core::Scene

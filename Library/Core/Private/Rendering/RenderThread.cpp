@@ -466,11 +466,23 @@ namespace NorvesLib::Core::Rendering
                     }
                     m_Coordinator->ReleasePacket(packetToRecycle);
                 };
-                auto handleFatalRenderThreadFailure = [this, packet, &recyclePacket](const char* message)
+                auto handleFatalRenderThreadFailure = [this, packet, &recyclePacket](
+                    const std::exception* exception, const char* message)
                 {
-                    NORVES_LOG_ERROR("Rendering",
-                                     "RenderThread stopped after an unhandled exception: %s",
-                                     message);
+                    try
+                    {
+                        NORVES_LOG_ERROR("Rendering",
+                                         "描画スレッドが処理されない例外で止まりました: %s",
+                                         message);
+                    }
+                    catch (...)
+                    {
+                        // 診断ログを出せなくても、パケットの回収と致命的エラーの報告を続ける。
+                    }
+                    if (Engine::GEngine)
+                    {
+                        Engine::GEngine->ReportFatalError(exception, message);
+                    }
                     m_bShouldExit.Store(true, std::memory_order_release);
                     recyclePacket(packet);
 
@@ -483,11 +495,6 @@ namespace NorvesLib::Core::Rendering
                     m_bAssetGpuFlushWindowReady = false;
                     m_FrameMutex.Unlock();
                     recyclePacket(pendingPacket);
-
-                    if (Engine::GEngine)
-                    {
-                        Engine::GEngine->RequestExit(1);
-                    }
                     m_IdleCondition.NotifyAll();
                 };
 
@@ -556,11 +563,11 @@ namespace NorvesLib::Core::Rendering
                 }
                 catch (const std::exception& exception)
                 {
-                    handleFatalRenderThreadFailure(exception.what());
+                    handleFatalRenderThreadFailure(&exception, exception.what());
                 }
                 catch (...)
                 {
-                    handleFatalRenderThreadFailure("unknown exception");
+                    handleFatalRenderThreadFailure(nullptr, "不明な例外");
                 }
             }
 

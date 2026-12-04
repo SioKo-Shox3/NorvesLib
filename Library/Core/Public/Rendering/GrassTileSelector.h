@@ -44,6 +44,9 @@ namespace NorvesLib::Core::Rendering
          * @brief outTiles を空にして TileZ、TileX の昇順で選別結果を格納し、数を返す。
          * 設定は GrassGenerateSettings の契約に従い、WindowSize は正数とする。
          * カメラと距離範囲のタイル座標は int32_t に収まること。
+         * 使える高さ場がある場合、窓の頂点の最低標高から最高標高に最大草丈を足した高さまでを使い、
+         * タイルまでの 3 次元の最近点距離で帯を選び、その範囲を覆う球で視錐台を判定する。
+         * 格子と重ならないタイルは除く。HeightOffset は呼び出し側が AppendGrassTileHeights で書く。
          */
         uint32_t Select(const GrassFieldRenderData& field, const GrassGenerateSettings& settings,
                         const GrassTileSelectionInput& input, Container::VariableArray<GrassTileInfo>& outTiles);

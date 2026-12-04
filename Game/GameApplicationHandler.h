@@ -15,10 +15,14 @@
 #include "Bridge/BridgeRuntimeState.h"
 #include "Bridge/BridgeServerHost.h"
 #include "Bridge/NorvesLibBridgeAdapter.h"
+#include "Cutscene/GameCutsceneBridge.h"
 #include "Debug/CameraScriptCapture.h"
 #include "Debug/GeometrySettleTrace.h"
 #include "Debug/MapCapture.h"
 #include "Debug/MultiViewCapture.h"
+#if NORVES_BUILD_DEVELOPMENT
+#include "Core/Public/Rendering/CaptureSession.h"
+#endif
 #include "Debug/SequenceFrameCapture.h"
 #include "GameModes/AssetPreview/AssetPreviewLayout.h"
 #include "GameModes/Rendering3DTest/M9WorldAcceptance.h"
@@ -29,9 +33,13 @@
 #include "Scenes/SceneCycleSmoke.h"
 #include "Scenes/SceneViewSwitch.h"
 #include "Scripting/M6ScriptSmokeController.h"
+#include "Debug/DebugCameraOverride.h"
+#include "Debug/DebugToolInput.h"
 
 #if defined(NORVES_ENABLE_IMGUI)
+#include "Debug/DebugVisImGuiView.h"
 #include "Debug/EngineStatsImGuiView.h"
+#include "Gameplay/Level/LevelEditView.h"
 #include "Pause/PauseMenuView.h"
 #endif
 
@@ -74,6 +82,7 @@ namespace Game
         // フォーカスイベント
         virtual void OnFocusGained() override;
         virtual void OnFocusLost() override;
+        virtual NorvesLib::ECursorMode ResolveCursorMode(NorvesLib::ECursorMode requested) const override;
 
         // GameModeステートマシン作成
         virtual NorvesLib::Core::Container::TUniquePtr<NorvesLib::Core::GameMode::IStateMachine>
@@ -174,6 +183,10 @@ namespace Game
         bool IsInteractPressed() const;
         void FailAudioSmoke(const char* reason);
         void UpdateAudioSmoke();
+#if NORVES_BUILD_DEVELOPMENT
+        /// デバッグの道具（Debug の文脈のポーズ・1 歩・フリーカメラ）を読み、フリーカメラを進める（OnUpdate の始めで呼ぶ）
+        void UpdateDebugTools(float deltaTime);
+#endif
 
         enum class AudioSmokeStage : uint8_t
         {
@@ -244,6 +257,10 @@ namespace Game
         Game::Debug::SequenceFrameCapture m_SequenceFrameCapture;
         // --capture-views で、1回の起動の中でシーンの複数の名前付き視点を順に撮る。
         Game::Debug::MultiViewCapture m_MultiViewCapture;
+#if NORVES_BUILD_DEVELOPMENT
+        /// --capture-session の JSON を読み込んだ撮影計画。
+        NorvesLib::Core::Rendering::CaptureSessionPlan m_CaptureSessionPlan;
+#endif
         // --map-capture でシーンを真上からタイルごとに撮る。
         Game::Debug::MapCapture m_MapCapture;
 #if NORVES_BUILD_DEVELOPMENT
@@ -289,6 +306,10 @@ namespace Game
         bool m_bAnimationDebugRequested = false;
         bool m_bPoseModifiersOffRequested = false;
         bool m_bDogMovementSmoke = false;
+        bool m_bAINavSmoke = false;
+        bool m_bAIScentSmoke = false;
+        NorvesLib::Core::Container::String m_AIScentCapturePath;
+        float m_AIScentFogDensity = 0.0f;
         bool m_bCombatSmoke = false;
         bool m_bEncounterSmoke = false;
         bool m_bEnemySmoke = false;
@@ -310,10 +331,17 @@ namespace Game
         float m_ShishaSunElevationDegrees = 40.0f;
         /// --shisha-overcast で曇天を指定したか。
         bool m_bShishaOvercast = false;
+        /// --shisha-vanish-set で指定された消滅のセット。
+        NorvesLib::Core::Container::String m_ShishaVanishSet = TEXT("ash");
+        /// 消滅のセットが指定済みか。
+        bool m_bShishaVanishSetSet = false;
         /// 数値引数が指定済みか。
         bool m_bShishaCameraOrbitSet = false;
         bool m_bShishaScaleSet = false;
         bool m_bShishaSunElevationSet = false;
+        NorvesLib::Core::Container::String m_CinematicShowcaseScene;
+        double m_CinematicShowcaseSkipAtSeconds = -1.0;
+        bool m_bCinematicShowcaseSkipAtSet = false;
 #endif
         /// --scene=<id> で指定された起動シーンの id。空なら既定のシーン（ResolveStartupScene が決める）
         NorvesLib::Core::Container::String m_StartupSceneId;
@@ -341,6 +369,9 @@ namespace Game
         uint32_t m_ParallelPoseGrain = 0;
         /// --grassland-scatter-stress で指定された、合成する散布の本数（0 なら通常の散布）。
         uint32_t m_GrasslandScatterStressCount = 0;
+        /// --grassland-forest で森の配置を切り替える。
+        bool m_bGrasslandForest = true;
+        bool m_bGrasslandForestSet = false;
         /// --grassland-streaming で草原をセル単位で出し入れする。
         bool m_bGrasslandStreaming = false;
         /// --streaming-snap-test=<x>,<z> で組み立て後にスナップロードと自由飛行カメラの移動を一度行う。
@@ -405,14 +436,28 @@ namespace Game
 #if defined(NORVES_ENABLE_IMGUI)
         Game::Pause::PauseMenuView m_PauseMenuView{&m_PauseMenu};
 #endif
+        /// Engine がステートマシンを解放するまで、カットシーンのホストが借りる通知窓口を保持する。
+        Game::Cutscene::GameCutsceneBridge m_CutsceneBridge;
         /// CreateGameModeStateMachine が作ったステートマシン（非所有。Engine が所有する。OnPreShutdown で外す）
         NorvesLib::Core::GameMode::GameModeStateMachine *m_pGameModeStateMachine = nullptr;
         NorvesLib::Modules::Physics::CharacterDriveMode m_DogDrive =
             NorvesLib::Modules::Physics::CharacterDriveMode::Fixed;
+#if NORVES_BUILD_DEVELOPMENT
+        /// どのシーンでも使えるデバッグのフリーカメラ（有効な間だけ主カメラを上書きする）
+        Game::Debug::DebugCameraOverride m_DebugCameraOverride;
+        /// デバッグの道具のキーを、Debug の文脈が上にない場面でも受け取る
+        Game::Debug::DebugToolInput m_DebugToolInput;
+#endif
 #if defined(NORVES_ENABLE_IMGUI)
         bool m_bImGuiRequested = false;
         bool m_bEngineStatsImGuiViewRegistered = false;
         Game::Debug::EngineStatsImGuiView m_EngineStatsImGuiView;
+#if NORVES_BUILD_DEVELOPMENT
+        bool m_bDebugVisImGuiViewRegistered = false;
+        Game::Debug::DebugVisImGuiView m_DebugVisImGuiView;
+#endif
+        bool m_bLevelEditViewRegistered = false;
+        Game::LevelEdit::LevelEditView m_LevelEditView;
 #endif
     };
 

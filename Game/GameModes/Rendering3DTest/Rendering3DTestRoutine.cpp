@@ -11,7 +11,12 @@
 #include "Core/Public/Component/SpringArmComponent.h"
 #include "Core/Public/Component/TextComponent.h"
 #include "Core/Public/Debug/DebugConfig.h"
+#include "Cinematic/CameraDirector.h"
+#include "Cinematic/ICinematicModule.h"
 #include "Core/Public/Engine/Engine.h"
+#include "Core/Public/Engine/NorvesEngine.h"
+#include "Core/Public/Platform/PlatformFile.h"
+#include "Core/Public/Platform/RuntimePaths.h"
 #include "Core/Public/GameMode/GameModeScope.h"
 #include "Core/Public/Input/InputRouter.h"
 #include "Core/Public/Input/InputState.h"
@@ -32,6 +37,7 @@
 #include "Core/Public/Rendering/RenderingCoordinator.h"
 #include "Core/Public/Rendering/SceneProxy.h"
 #include "Core/Public/Rendering/SceneView.h"
+#include "Core/Public/Rendering/SkyAtmosphere.h"
 #include "Core/Public/Resource/GLTFAnalyzer.h"
 #include "GameModes/Rendering3DTest/M9WorldAcceptance.h"
 #include "GameModes/Rendering3DTest/M9WorldSkeletal.h"
@@ -70,11 +76,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
 #include <limits>
-#include <system_error>
 #include <utility>
 
 using namespace NorvesLib::Core::Container;
@@ -348,17 +353,15 @@ namespace Game::GameModes
                 return true;
             }
 
-            const AnsiString assetRoot = Asset::AssetFileReader::GetCompiledDefaultAssetRoot();
+            const auto &runtimePaths = NorvesLib::Core::GEngine.GetRuntimePaths();
             const char *suffixes[] = {"diff", "nor_dx", "rough", "ao", "disp"};
             const uint32_t suffixCount = spec.HeightDepthMeters > 0.0f ? 5u : 4u;
             for (uint32_t suffixIndex = 0; suffixIndex < suffixCount; ++suffixIndex)
             {
                 const String relativePath = String("Textures/PolyHaven/") + spec.AssetId + "/" + spec.AssetId + "_" +
                                             suffixes[suffixIndex] + "_4k.jpg";
-                const String fullPath = assetRoot.empty() ? String("Assets/") + relativePath
-                                                          : String(assetRoot.c_str()) + "/" + relativePath;
-                std::error_code errorCode;
-                if (!std::filesystem::exists(std::filesystem::path(fullPath.c_str()), errorCode) || errorCode)
+                const String fullPath = runtimePaths.ResolveAssetPath(String("Assets/") + relativePath);
+                if (!NorvesLib::Core::Platform::PathExists(fullPath))
                 {
                     return false;
                 }
@@ -451,14 +454,18 @@ namespace Game::GameModes
         {
             const auto buildStartTime = std::chrono::steady_clock::now();
 
-            const AnsiString assetRoot = Asset::AssetFileReader::GetCompiledDefaultAssetRoot();
-            const String heightMapPath = assetRoot.empty()
-                                             ? String("Assets/") + kBigSphereHeightMapRelativePath
-                                             : String(assetRoot.c_str()) + "/" + kBigSphereHeightMapRelativePath;
+            const String heightMapPath = NorvesLib::Core::GEngine.GetRuntimePaths().ResolveAssetPath(
+                String("Assets/") + kBigSphereHeightMapRelativePath);
             int width = 0;
             int height = 0;
             int channels = 0;
-            stbi_us *pixels = stbi_load_16(heightMapPath.c_str(), &width, &height, &channels, 1);
+            // 非 ASCII の資産のルートでも開けるよう、UTF-8 のパスで開いたファイルから読む。
+            stbi_us *pixels = nullptr;
+            if (std::FILE *file = NorvesLib::Core::Platform::OpenFileUtf8(heightMapPath, "rb"))
+            {
+                pixels = stbi_load_from_file_16(file, &width, &height, &channels, 1);
+                std::fclose(file);
+            }
             const double decodeMs = ElapsedMilliseconds(buildStartTime);
 
             const auto heightFieldStartTime = std::chrono::steady_clock::now();
@@ -1624,6 +1631,11 @@ namespace Game::GameModes
             data.m_pCameraComponent->SetShutterSpeed(1.0f / 100.0f);
             data.m_pCameraComponent->SetISO(100.0f);
             data.m_pCameraComponent->SetExposureCompensation(0.0f);
+            // 動きぼけを確かめるため、起動引数で正のシャッター角を指定したときだけ適用する。
+            if (data.m_StartupCameraShutterAngleDegrees > 0.0f)
+            {
+                data.m_pCameraComponent->SetShutterAngleDegrees(data.m_StartupCameraShutterAngleDegrees);
+            }
             // --exposure-ev100 の指定があれば、絞り・ISO を保ったままシャッター速度で合わせる。
             data.m_ExposureEV100 = ComputeEV100(data.m_pCameraComponent->GetAperture(),
                                                 data.m_pCameraComponent->GetShutterSpeed(),
@@ -1676,7 +1688,10 @@ namespace Game::GameModes
             data.m_bLensEffects = ReadStartupLensEffectsEnabled();
             data.m_bLookLut = ReadStartupLookLutEnabled();
             ApplyStartupGrading(initialCamera, data.m_bLensEffects, data.m_bLookLut);
-            ctx.EngineRef.GetRenderWorld().SetMainCamera(initialCamera);
+            if (auto* cinematic = NorvesLib::Modules::Cinematic::FindCinematicModule(NorvesLib::Core::Module::GetModuleRegistry()))
+                cinematic->GetCameraDirector().SubmitGameCameraImmediate(initialCamera, ctx.EngineRef.GetRenderWorld());
+            else
+                ctx.EngineRef.GetRenderWorld().SetMainCamera(initialCamera);
             // 起動画面の間接光はRTGI（レイトレが使えない環境では環境光（IBL）へ落ちる）。
             // 環境変数 NORVES_STARTUP_RTGI=0 で切り、IBLだけの画面と撮り比べられる。
             // M9 の受入れでは、フレームごとに乱数と履歴で変わる RTGI を切り、陰性対照を IBL の画面で取る。
@@ -3537,7 +3552,10 @@ namespace Game::GameModes
             }
             if (!cameraReady) return;
             ApplyStartupGrading(cameraProxy, state->bLensEffects, state->bLookLut);
-            renderWorld->SetMainCamera(cameraProxy);
+            if (auto* cinematic = NorvesLib::Modules::Cinematic::FindCinematicModule(NorvesLib::Core::Module::GetModuleRegistry()))
+                cinematic->GetCameraDirector().SubmitGameCamera(cameraProxy);
+            else
+                renderWorld->SetMainCamera(cameraProxy);
 #if NORVES_BUILD_DEVELOPMENT
             if (startupProbeData->m_StartupSkinnedProbeMaterialCount == 2u)
             {
@@ -3646,14 +3664,14 @@ namespace Game::GameModes
             }
         }
 
-        // 操作の角度（矢印キー・ImGui）を空の太陽の仰角・方位へ写す。太陽は地平線より下へ
-        // 行かせない（光が上向きに進む角度は水平へ戻す）。変わったときだけ空へ渡し、
+        // 操作の角度（矢印キー・ImGui）を空の太陽の仰角・方位へ写す。太陽は -20° より下へ
+        // 行かせない（それより上向きに進む光の角度は -20° へ戻す）。変わったときだけ空へ渡し、
         // 空由来のIBLの作り直しを角度が動いたフレームに限る。
         if (data.m_SkyAtmosphere.bEnabled)
         {
-            if (data.m_LightController.GetPitch() > 0.0f)
+            if (data.m_LightController.GetPitch() > -SkySunMinAltitudeDegrees)
             {
-                data.m_LightController.SetDirection(data.m_LightController.GetYaw(), 0.0f);
+                data.m_LightController.SetDirection(data.m_LightController.GetYaw(), -SkySunMinAltitudeDegrees);
             }
             float altitude = 0.0f;
             float azimuth = 0.0f;

@@ -5,6 +5,7 @@
 #include "Logging/LogMacros.h"
 #include "Object/World.h"
 #include "Rendering/RenderWorld.h"
+#include "Rendering/SceneView.h"
 
 #include <algorithm>
 #include <chrono>
@@ -18,6 +19,19 @@ namespace NorvesLib::Core::Scatter
     {
         constexpr uint32_t kRangeRows = Component::MegaGeometryScatterComponent::kRangeRows;
         constexpr size_t kMaxLogEvents = 1u << 20;
+
+        uint32_t PackMegaTint(const float (&tint)[3])
+        {
+            // NVSCT の色は倍率の半分なので 2 倍し、1 で打ち切って 8 ビットに四捨五入する。
+            uint32_t packed = 0xFF000000u;
+            for (uint32_t channel = 0; channel < 3; ++channel)
+            {
+                const float multiplier = std::min(1.0f, 2.0f * tint[channel]);
+                const uint32_t value = static_cast<uint32_t>(std::round(multiplier * 255.0f));
+                packed |= value << (channel * 8);
+            }
+            return packed;
+        }
 
         float FoliageWindPhase(uint32_t seed, uint32_t chunk, uint32_t index)
         {
@@ -45,6 +59,34 @@ namespace NorvesLib::Core::Scatter
                 squared += delta * delta;
             }
             return std::sqrt(squared);
+        }
+
+        uint64_t SpeciesInstanceOffset(const Asset::CookedScatterData& data, uint32_t chunk, uint32_t species)
+        {
+            uint64_t offset = 0;
+            for (uint32_t index = 0; index < species; ++index)
+            {
+                offset += data.GetInstances(chunk, index).size() / sizeof(Asset::InstanceRecord16);
+            }
+            return offset;
+        }
+
+        void WriteHiddenInteger(Container::VariableArray<uint8_t>& bytes, uint64_t value, uint32_t width)
+        {
+            for (uint32_t byte = 0; byte < width; ++byte)
+            {
+                bytes.push_back(static_cast<uint8_t>(value >> (byte * 8)));
+            }
+        }
+
+        uint64_t ReadHiddenInteger(Container::Span<const uint8_t> bytes, size_t offset, uint32_t width)
+        {
+            uint64_t value = 0;
+            for (uint32_t byte = 0; byte < width; ++byte)
+            {
+                value |= static_cast<uint64_t>(bytes[offset + byte]) << (byte * 8);
+            }
+            return value;
         }
 
         Math::Quaternion InstanceRotation(const Asset::ScatterInstanceValue& value, float slopeFollow)
@@ -82,6 +124,57 @@ namespace NorvesLib::Core::Scatter
         return m_Budget;
     }
 
+    void ScatterSystem::SetColliderListener(IScatterColliderListener* listener)
+    {
+        for (const auto& scatter : m_Scatters)
+        {
+            for (uint32_t chunk = 0; chunk < scatter.Chunks.size(); ++chunk)
+            {
+                if (scatter.Chunks[chunk].bColliderRegistered)
+                {
+                    NotifyColliderChunk(scatter, chunk, false);
+                }
+            }
+        }
+        m_ColliderListener = listener;
+        for (const auto& scatter : m_Scatters)
+        {
+            for (uint32_t chunk = 0; chunk < scatter.Chunks.size(); ++chunk)
+            {
+                if (scatter.Chunks[chunk].bColliderRegistered)
+                {
+                    NotifyColliderChunk(scatter, chunk, true);
+                }
+            }
+        }
+    }
+
+    IScatterColliderListener* ScatterSystem::GetColliderListener() const
+    {
+        return m_ColliderListener;
+    }
+
+    bool ScatterSystem::SetColliderRadius(float meters)
+    {
+        if (meters < 0.0f || !std::isfinite(meters))
+        {
+            return false;
+        }
+        m_ColliderRadius = meters;
+        return true;
+    }
+
+    float ScatterSystem::GetColliderRadius() const
+    {
+        return m_ColliderRadius;
+    }
+
+    bool ScatterSystem::IsChunkColliderRegistered(ScatterHandle handle, uint32_t chunk) const
+    {
+        const auto* scatter = Find(handle);
+        return scatter != nullptr && chunk < scatter->Chunks.size() && scatter->Chunks[chunk].bColliderRegistered;
+    }
+
     ScatterHandle ScatterSystem::Load(World& world, Container::TSharedPtr<const Asset::CookedScatterData> data,
                                        Container::Span<const ScatterSpeciesBinding> bindings)
     {
@@ -115,6 +208,7 @@ namespace NorvesLib::Core::Scatter
         scatter.WorldPtr = &world;
         scatter.Data = std::move(data);
         scatter.Chunks.resize(scatter.Data->Chunks.size());
+        scatter.HiddenInstances.resize(scatter.Data->Chunks.size());
         scatter.Species.resize(scatter.Data->Species.size());
         // 取っ手に 24 ビット、格子の各軸に 20 ビットを割り当てる。
         scatter.bSkyOccluderKeysValid = scatter.Handle < (1u << 24);
@@ -137,6 +231,10 @@ namespace NorvesLib::Core::Scatter
         {
             const auto& source = scatter.Data->Species[speciesIndex];
             auto& species = scatter.Species[speciesIndex];
+            if (speciesIndex < 64 && !scatter.Data->GetCollisionShapes(speciesIndex).empty())
+            {
+                scatter.ColliderSpeciesMask |= uint64_t{1} << speciesIndex;
+            }
             species.RenderPath = source.RenderPath;
             const ScatterSpeciesBinding* binding = nullptr;
             for (const auto& candidate : bindings)
@@ -189,7 +287,7 @@ namespace NorvesLib::Core::Scatter
                 species.FoliageTemplate = binding->FoliageTemplate;
                 species.FoliageTemplate.Instances.reset();
                 species.FoliageTemplate.Cells.reset();
-                species.bCastShadow = binding->bCastShadow;
+                species.bCastShadow = binding->bCastShadow && (source.Flags & Asset::ScatterSpeciesFlagNoCastShadow) == 0;
                 uint64_t speciesInstances = 0;
                 for (uint32_t chunkIndex = 0; chunkIndex < species.Chunks.size(); ++chunkIndex)
                 {
@@ -208,7 +306,13 @@ namespace NorvesLib::Core::Scatter
             for (uint32_t chunkIndex = 0; chunkIndex < species.Chunks.size(); ++chunkIndex)
             {
                 const auto bytes = scatter.Data->GetInstances(chunkIndex, speciesIndex);
+                const auto variationSeeds = scatter.Data->GetVariationSeeds(chunkIndex, speciesIndex);
                 const size_t count = bytes.size() / sizeof(Asset::InstanceRecord16);
+                constexpr size_t seedSize = Asset::CookedScatterFormatV0::VariationSeedRecordSize;
+                if (!variationSeeds.empty() && variationSeeds.size() != count * seedSize)
+                {
+                    return fail();
+                }
                 const size_t paddedCount = ((count + kRangeRows - 1) / kRangeRows) * kRangeRows;
                 if (paddedCount > std::numeric_limits<uint32_t>::max() - instances.size())
                 {
@@ -235,6 +339,13 @@ namespace NorvesLib::Core::Scatter
                     instance.Rotation = InstanceRotation(value, source.SlopeFollow);
                     instance.Scale = Math::Vector3(value.Scale, value.Scale, value.Scale);
                     instance.MeshIndex = 0;
+                    instance.Tint = PackMegaTint(value.Tint);
+                    if (!variationSeeds.empty() &&
+                        !Asset::ReadScatterVariationSeed(variationSeeds.subspan(index * seedSize, seedSize),
+                                                         instance.VariationSeed))
+                    {
+                        return fail();
+                    }
                     instances.push_back(instance);
                 }
                 for (size_t index = count; index < paddedCount; ++index)
@@ -258,10 +369,20 @@ namespace NorvesLib::Core::Scatter
                 return fail();
             }
             species.ComponentId = component->GetComponentId();
+            if ((source.Flags & Asset::ScatterSpeciesFlagNoRayTracing) != 0)
+            {
+                if (auto* sceneView = world.GetSceneView())
+                {
+                    sceneView->SetMegaGeometryRayTracing(species.ComponentId, false);
+                    species.bRayTracingExcluded = true;
+                }
+            }
             component->SetMegaMeshHandle(binding->MegaMesh);
-            component->SetCastShadow(binding->bCastShadow);
-            // 樹冠の種は空の遮蔽のマップの樹冠だけの組が RTGI・DDGI の拡散を補うので、TLAS では影と PT にだけ当てる
-            component->SetSkyMapProxy(occluder.bEnabled && occluder.Class == Rendering::SkyOccluderClass::Canopy);
+            component->SetCastShadow(binding->bCastShadow && (source.Flags & Asset::ScatterSpeciesFlagNoCastShadow) == 0);
+            // 樹冠の種は空の遮蔽のマップの樹冠だけの組が RTGI・DDGI の拡散を補うので、TLAS では影と PT にだけ当てる。
+            // TLAS に入れない種は樹冠の組にも入れない。
+            component->SetSkyMapProxy(occluder.bEnabled && occluder.Class == Rendering::SkyOccluderClass::Canopy &&
+                                      (source.Flags & Asset::ScatterSpeciesFlagNoRayTracing) == 0);
             if (!component->SetInstances({instances.data(), instances.size()},
                                          {Component::MegaScatterRowOrder::Input, false}))
             {
@@ -338,6 +459,13 @@ namespace NorvesLib::Core::Scatter
     {
         for (auto& species : scatter.Species)
         {
+            if (species.bRayTracingExcluded && scatter.WorldPtr != nullptr && scatter.WorldPtr->HasFlag(OF_Initialized))
+            {
+                if (auto* sceneView = scatter.WorldPtr->GetSceneView())
+                {
+                    sceneView->SetMegaGeometryRayTracing(species.ComponentId, true);
+                }
+            }
             if (Entity* owner = ResolveOwner(scatter, species))
             {
                 scatter.WorldPtr->RemoveEntity(owner);
@@ -345,6 +473,7 @@ namespace NorvesLib::Core::Scatter
             species.OwnerHandle = {};
             species.ObjectId = 0;
             species.ComponentId = 0;
+            species.bRayTracingExcluded = false;
         }
     }
 
@@ -354,6 +483,10 @@ namespace NorvesLib::Core::Scatter
         {
             if (it->Handle == handle)
             {
+                for (uint32_t chunk = 0; chunk < it->Chunks.size(); ++chunk)
+                {
+                    UnregisterColliderChunk(*it, chunk);
+                }
                 ReleaseEntities(*it);
                 m_bSkyOccludersDirty |= !it->SkyOccluderChunks.empty();
                 m_Scatters.erase(it);
@@ -377,9 +510,139 @@ namespace NorvesLib::Core::Scatter
         }
     }
 
+    void ScatterSystem::NotifyColliderChunk(const ScatterState& scatter, uint32_t chunk, bool bRegister)
+    {
+        if (m_ColliderListener == nullptr)
+        {
+            return;
+        }
+        if (!bRegister)
+        {
+            m_ColliderListener->OnScatterColliderChunk({scatter.Handle, chunk, false, {}});
+            return;
+        }
+
+        m_ColliderSpecies.clear();
+        m_ColliderInstances.clear();
+        m_ColliderInstanceOffsets.clear();
+        const auto& data = *scatter.Data;
+        const auto& hidden = scatter.HiddenInstances[chunk];
+        const uint64_t mask = scatter.Chunks[chunk].ColliderSpeciesMask;
+        uint64_t firstIndex = 0;
+        for (uint32_t speciesIndex = 0; speciesIndex < scatter.Species.size(); ++speciesIndex)
+        {
+            const auto bytes = data.GetInstances(chunk, speciesIndex);
+            const size_t count = bytes.size() / sizeof(Asset::InstanceRecord16);
+            const uint64_t speciesFirst = firstIndex;
+            firstIndex += count;
+            if (speciesIndex >= 64 || (mask & (uint64_t{1} << speciesIndex)) == 0)
+            {
+                continue;
+            }
+            m_ColliderInstanceOffsets.push_back(m_ColliderInstances.size());
+            m_ColliderSpecies.push_back({speciesIndex, data.GetCollisionShapes(speciesIndex), {}});
+            auto hiddenIt = std::lower_bound(hidden.begin(), hidden.end(), speciesFirst);
+            for (size_t index = 0; index < count; ++index)
+            {
+                const uint64_t instanceIndex = speciesFirst + index;
+                if (hiddenIt != hidden.end() && *hiddenIt == instanceIndex)
+                {
+                    ++hiddenIt;
+                    continue;
+                }
+                if (instanceIndex > std::numeric_limits<uint32_t>::max())
+                {
+                    continue;
+                }
+                Asset::InstanceRecord16 record;
+                Asset::ScatterInstanceValue value;
+                if (!Asset::ReadScatterInstance(bytes.subspan(index * sizeof(record), sizeof(record)), record) ||
+                    !Asset::DecodeScatterInstance(record, data.Chunks[chunk], data.Species[speciesIndex],
+                                                  data.ChunkSizeMeters, data.OriginX, data.OriginZ, value))
+                {
+                    continue;
+                }
+                const Math::Vector3 position(static_cast<float>(value.PositionX), static_cast<float>(value.PositionY),
+                                             static_cast<float>(value.PositionZ));
+                const Math::Vector3 scale(value.Scale, value.Scale, value.Scale);
+                m_ColliderInstances.push_back({
+                    Math::Transform(position, InstanceRotation(value, data.Species[speciesIndex].SlopeFollow), scale),
+                    static_cast<uint32_t>(instanceIndex)});
+            }
+        }
+        // 個体配列の拡張が終わってからビューを作り、途中の再確保で無効にならないようにする。
+        for (size_t index = 0; index < m_ColliderSpecies.size(); ++index)
+        {
+            const size_t first = m_ColliderInstanceOffsets[index];
+            const size_t end = index + 1 < m_ColliderInstanceOffsets.size()
+                ? m_ColliderInstanceOffsets[index + 1] : m_ColliderInstances.size();
+            if (end != first)
+            {
+                m_ColliderSpecies[index].Instances = {m_ColliderInstances.data() + first, end - first};
+            }
+        }
+        m_ColliderListener->OnScatterColliderChunk({
+            scatter.Handle, chunk, true, {m_ColliderSpecies.data(), m_ColliderSpecies.size()}});
+    }
+
+    void ScatterSystem::UnregisterColliderChunk(ScatterState& scatter, uint32_t chunk)
+    {
+        auto& state = scatter.Chunks[chunk];
+        if (!state.bColliderRegistered)
+        {
+            return;
+        }
+        NotifyColliderChunk(scatter, chunk, false);
+        state.bColliderRegistered = false;
+        state.ColliderSpeciesMask = 0;
+    }
+
+    void ScatterSystem::ReconcileColliderChunk(ScatterState& scatter, uint32_t chunk)
+    {
+        auto& state = scatter.Chunks[chunk];
+        uint64_t mask = 0;
+        const float distanceLimit = m_ColliderRadius +
+            (state.bColliderRegistered ? m_Budget.ReleaseHysteresisMeters : 0.0f);
+        if (m_bHasColliderFocus && m_ColliderRadius > 0.0f &&
+            DistanceToChunk(m_ColliderFocus, scatter.Data->Chunks[chunk]) <= distanceLimit)
+        {
+            for (uint32_t species = 0; species < scatter.Species.size() && species < 64; ++species)
+            {
+                const auto& speciesState = scatter.Species[species];
+                if ((scatter.ColliderSpeciesMask & (uint64_t{1} << species)) != 0 &&
+                    chunk < speciesState.Chunks.size() && speciesState.Chunks[chunk].Bytes > 0 &&
+                    speciesState.Chunks[chunk].bResident)
+                {
+                    mask |= uint64_t{1} << species;
+                }
+            }
+        }
+        if (state.bColliderRegistered && state.ColliderSpeciesMask == mask)
+        {
+            return;
+        }
+        UnregisterColliderChunk(scatter, chunk);
+        if (mask != 0)
+        {
+            state.bColliderRegistered = true;
+            state.ColliderSpeciesMask = mask;
+            NotifyColliderChunk(scatter, chunk, true);
+        }
+    }
+
+    void ScatterSystem::RefreshColliderChunk(const ScatterState& scatter, uint32_t chunk)
+    {
+        if (scatter.Chunks[chunk].bColliderRegistered)
+        {
+            NotifyColliderChunk(scatter, chunk, false);
+            NotifyColliderChunk(scatter, chunk, true);
+        }
+    }
+
     bool ScatterSystem::ReleaseChunkUnits(ScatterState& scatter, uint32_t chunk)
     {
         bool bFoliageChanged = false;
+        uint64_t releasedMask = 0;
         for (uint32_t speciesIndex = 0; speciesIndex < scatter.Species.size(); ++speciesIndex)
         {
             auto& species = scatter.Species[speciesIndex];
@@ -405,7 +668,15 @@ namespace NorvesLib::Core::Scatter
                 bFoliageChanged = true;
             }
             unit.bResident = false;
+            if (speciesIndex < 64)
+            {
+                releasedMask |= uint64_t{1} << speciesIndex;
+            }
             RecordEvent(scatter, chunk, speciesIndex, false);
+        }
+        if ((scatter.Chunks[chunk].ColliderSpeciesMask & releasedMask) != 0)
+        {
+            ReconcileColliderChunk(scatter, chunk);
         }
         return bFoliageChanged;
     }
@@ -546,12 +817,17 @@ namespace NorvesLib::Core::Scatter
                 }
             }
             unit.bResident = true;
+            ApplyMegaHiddenInstances(*scatter, chunk, speciesIndex);
             RecordEvent(*scatter, chunk, speciesIndex, true);
         }
         RecountStats();
         if (bFoliageChanged)
         {
             RebuildFoliageScene();
+        }
+        if (scatter->ColliderSpeciesMask != 0)
+        {
+            ReconcileColliderChunk(*scatter, chunk);
         }
         return true;
     }
@@ -706,6 +982,8 @@ namespace NorvesLib::Core::Scatter
 
     void ScatterSystem::Update(const Math::Vector3& cameraPosition)
     {
+        m_ColliderFocus = cameraPosition;
+        m_bHasColliderFocus = true;
         ++m_Frame;
         m_Stats = {};
         bool bFoliageChanged = false;
@@ -824,6 +1102,7 @@ namespace NorvesLib::Core::Scatter
                 }
             }
             unit.bResident = true;
+            ApplyMegaHiddenInstances(scatter, candidate.Chunk, candidate.Species);
             ++m_Stats.ResidentThisFrame;
             m_Stats.BytesThisFrame += unit.Bytes;
             RecordEvent(scatter, candidate.Chunk, candidate.Species, true);
@@ -834,6 +1113,17 @@ namespace NorvesLib::Core::Scatter
             RebuildFoliageScene();
         }
         PublishSkyOccluders();
+        for (auto& scatter : m_Scatters)
+        {
+            if (scatter.ColliderSpeciesMask == 0)
+            {
+                continue;
+            }
+            for (uint32_t chunk = 0; chunk < scatter.Chunks.size(); ++chunk)
+            {
+                ReconcileColliderChunk(scatter, chunk);
+            }
+        }
     }
 
     void ScatterSystem::RebuildSkyOccluderChunk(ScatterState& scatter, uint32_t chunkIndex)
@@ -859,8 +1149,15 @@ namespace NorvesLib::Core::Scatter
             const auto& source = scatter.Data->Species[speciesIndex];
             const auto bytes = scatter.Data->GetInstances(chunkIndex, speciesIndex);
             const size_t count = bytes.size() / sizeof(Asset::InstanceRecord16);
+            // 隠した個体は描画と同じく遮蔽物にも入れない。
+            const uint64_t firstIndex = SpeciesInstanceOffset(*scatter.Data, chunkIndex, speciesIndex);
+            const auto& hidden = scatter.HiddenInstances[chunkIndex];
             for (size_t index = 0; index < count; ++index)
             {
+                if (std::binary_search(hidden.begin(), hidden.end(), static_cast<uint32_t>(firstIndex + index)))
+                {
+                    continue;
+                }
                 Asset::InstanceRecord16 record;
                 Asset::ScatterInstanceValue value;
                 if (!Asset::ReadScatterInstance(bytes.subspan(index * sizeof(record), sizeof(record)), record) ||
@@ -998,8 +1295,14 @@ namespace NorvesLib::Core::Scatter
 
     bool ScatterSystem::MakeFoliageResident(ScatterState& scatter, uint32_t chunkIndex, uint32_t speciesIndex)
     {
-        auto& species = scatter.Species[speciesIndex];
-        auto& unit = species.Chunks[chunkIndex];
+        return BuildFoliageUnit(scatter, chunkIndex, speciesIndex, scatter.HiddenInstances[chunkIndex],
+                                scatter.Species[speciesIndex].Chunks[chunkIndex]);
+    }
+
+    bool ScatterSystem::BuildFoliageUnit(const ScatterState& scatter, uint32_t chunkIndex, uint32_t speciesIndex,
+                                         const Container::VariableArray<uint32_t>& hidden, ChunkUnit& unit) const
+    {
+        const auto& species = scatter.Species[speciesIndex];
         const auto& source = scatter.Data->Species[speciesIndex];
         const auto& chunk = scatter.Data->Chunks[chunkIndex];
         const auto bytes = scatter.Data->GetInstances(chunkIndex, speciesIndex);
@@ -1008,8 +1311,15 @@ namespace NorvesLib::Core::Scatter
         instances.reserve(count);
         bool bSorted = true;
         uint8_t previousRank = 0;
+        const uint64_t firstIndex = SpeciesInstanceOffset(*scatter.Data, chunkIndex, speciesIndex);
+        auto hiddenIt = std::lower_bound(hidden.begin(), hidden.end(), firstIndex);
         for (size_t index = 0; index < count; ++index)
         {
+            if (hiddenIt != hidden.end() && *hiddenIt == firstIndex + index)
+            {
+                ++hiddenIt;
+                continue;
+            }
             Asset::InstanceRecord16 record;
             Asset::ScatterInstanceValue value;
             if (!Asset::ReadScatterInstance(bytes.subspan(index * sizeof(record), sizeof(record)), record) ||
@@ -1223,10 +1533,404 @@ namespace NorvesLib::Core::Scatter
                scatter->Species[species].Chunks[chunk].bResident;
     }
 
+    bool ScatterSystem::ResolveInstanceIndex(const ScatterState& scatter, uint32_t chunk, uint32_t index,
+                                              uint32_t& outSpecies, uint32_t& outLocalIndex) const
+    {
+        if (chunk >= scatter.Chunks.size())
+        {
+            return false;
+        }
+        uint64_t remaining = index;
+        for (uint32_t species = 0; species < scatter.Species.size(); ++species)
+        {
+            const size_t count = scatter.Data->GetInstances(chunk, species).size() / sizeof(Asset::InstanceRecord16);
+            if (remaining < count)
+            {
+                outSpecies = species;
+                outLocalIndex = static_cast<uint32_t>(remaining);
+                return true;
+            }
+            remaining -= count;
+        }
+        return false;
+    }
+
+    void ScatterSystem::ApplyMegaHiddenInstances(const ScatterState& scatter, uint32_t chunk, uint32_t speciesIndex) const
+    {
+        const auto& species = scatter.Species[speciesIndex];
+        auto* component = ResolveMega(scatter, species);
+        if (component == nullptr || chunk >= species.Chunks.size())
+        {
+            return;
+        }
+        const auto& unit = species.Chunks[chunk];
+        const uint64_t first = SpeciesInstanceOffset(*scatter.Data, chunk, speciesIndex);
+        const uint64_t end = first + scatter.Data->GetInstances(chunk, speciesIndex).size() / sizeof(Asset::InstanceRecord16);
+        const auto& hidden = scatter.HiddenInstances[chunk];
+        for (auto it = std::lower_bound(hidden.begin(), hidden.end(), first); it != hidden.end() && *it < end; ++it)
+        {
+            component->SetInstanceHidden(unit.FirstRange * kRangeRows + static_cast<uint32_t>(*it - first), true);
+        }
+    }
+
+    bool ScatterSystem::VisitInstancesInRadius(const Math::Vector3& center, float radius,
+                                                const ScatterQueryFilter& filter, void* context,
+                                                void (*visitor)(void*, const ScatterQueryHit&)) const
+    {
+        if (radius < 0.0f || !std::isfinite(radius))
+        {
+            return true;
+        }
+        bool bComplete = true;
+        const double radiusSquared = static_cast<double>(radius) * radius;
+        for (const auto& scatter : m_Scatters)
+        {
+            if (filter.Scatter != kInvalidScatterHandle && filter.Scatter != scatter.Handle)
+            {
+                continue;
+            }
+            const auto& data = *scatter.Data;
+            for (uint32_t chunkIndex = 0; chunkIndex < data.Chunks.size(); ++chunkIndex)
+            {
+                const auto& chunk = data.Chunks[chunkIndex];
+                // 箱との距離も double で計算し、大きい有限の半径での二乗の桁あふれを避ける。
+                const double coordinates[] = {center.x, center.y, center.z};
+                double chunkDistanceSquared = 0.0;
+                for (uint32_t axis = 0; axis < 3; ++axis)
+                {
+                    const double delta = std::max(static_cast<double>(chunk.AabbMin[axis]) - coordinates[axis],
+                                                  std::max(0.0, coordinates[axis] - chunk.AabbMax[axis]));
+                    chunkDistanceSquared += delta * delta;
+                }
+                if (chunkDistanceSquared > radiusSquared)
+                {
+                    continue;
+                }
+                uint64_t firstIndex = 0;
+                const auto& hidden = scatter.HiddenInstances[chunkIndex];
+                for (uint32_t speciesIndex = 0; speciesIndex < scatter.Species.size(); ++speciesIndex)
+                {
+                    const auto bytes = data.GetInstances(chunkIndex, speciesIndex);
+                    const size_t count = bytes.size() / sizeof(Asset::InstanceRecord16);
+                    const uint64_t speciesFirst = firstIndex;
+                    firstIndex += count;
+                    const auto& species = scatter.Species[speciesIndex];
+                    if (speciesIndex >= 64 || (filter.SpeciesMask & (1ull << speciesIndex)) == 0 ||
+                        species.Chunks.empty() || count == 0)
+                    {
+                        continue;
+                    }
+                    if (!species.Chunks[chunkIndex].bResident)
+                    {
+                        bComplete = false;
+                        continue;
+                    }
+                    auto hiddenIt = std::lower_bound(hidden.begin(), hidden.end(), speciesFirst);
+                    for (size_t index = 0; index < count; ++index)
+                    {
+                        const uint64_t instanceIndex = speciesFirst + index;
+                        if (hiddenIt != hidden.end() && *hiddenIt == instanceIndex)
+                        {
+                            ++hiddenIt;
+                            continue;
+                        }
+                        Asset::InstanceRecord16 record;
+                        Asset::ScatterInstanceValue value;
+                        if (!Asset::ReadScatterInstance(bytes.subspan(index * sizeof(record), sizeof(record)), record) ||
+                            !Asset::DecodeScatterInstance(record, chunk, data.Species[speciesIndex], data.ChunkSizeMeters,
+                                                          data.OriginX, data.OriginZ, value))
+                        {
+                            continue;
+                        }
+                        const double dx = value.PositionX - center.x;
+                        const double dy = value.PositionY - center.y;
+                        const double dz = value.PositionZ - center.z;
+                        if (dx * dx + dy * dy + dz * dz <= radiusSquared &&
+                            instanceIndex <= std::numeric_limits<uint32_t>::max())
+                        {
+                            ScatterQueryHit hit;
+                            hit.Id = {scatter.Handle, chunkIndex, static_cast<uint32_t>(instanceIndex)};
+                            hit.Species = speciesIndex;
+                            hit.Position = Math::Vector3(static_cast<float>(value.PositionX), static_cast<float>(value.PositionY),
+                                                         static_cast<float>(value.PositionZ));
+                            hit.YawRadians = value.YawRadians;
+                            hit.Scale = value.Scale;
+                            visitor(context, hit);
+                        }
+                    }
+                }
+            }
+        }
+        return bComplete;
+    }
+
+    bool ScatterSystem::SetInstanceHidden(const ScatterInstanceId& id, bool bHidden)
+    {
+        auto* scatter = Find(id.Scatter);
+        uint32_t speciesIndex = 0;
+        uint32_t localIndex = 0;
+        if (scatter == nullptr || !ResolveInstanceIndex(*scatter, id.Chunk, id.Index, speciesIndex, localIndex))
+        {
+            return false;
+        }
+        auto& hidden = scatter->HiddenInstances[id.Chunk];
+        const auto it = std::lower_bound(hidden.begin(), hidden.end(), id.Index);
+        const bool bWasHidden = it != hidden.end() && *it == id.Index;
+        if (bWasHidden == bHidden)
+        {
+            return true;
+        }
+        if (bHidden && GetHiddenInstanceCount(id.Scatter) == std::numeric_limits<uint32_t>::max())
+        {
+            return false;
+        }
+        auto replacement = hidden;
+        const auto replacementIt = std::lower_bound(replacement.begin(), replacement.end(), id.Index);
+        if (bHidden)
+        {
+            replacement.insert(replacementIt, id.Index);
+        }
+        else
+        {
+            replacement.erase(replacementIt);
+        }
+        auto& species = scatter->Species[speciesIndex];
+        const bool bRebuildFoliage = species.RenderPath == Asset::ScatterRenderPath::Foliage &&
+                                    !species.Chunks.empty() && species.Chunks[id.Chunk].bResident;
+        ChunkUnit rebuilt;
+        if (bRebuildFoliage)
+        {
+            rebuilt.bWarnedUnsortedRank = species.Chunks[id.Chunk].bWarnedUnsortedRank;
+            if (!BuildFoliageUnit(*scatter, id.Chunk, speciesIndex, replacement, rebuilt))
+            {
+                return false;
+            }
+        }
+        hidden = std::move(replacement);
+        if (auto* component = ResolveMega(*scatter, species))
+        {
+            component->SetInstanceHidden(species.Chunks[id.Chunk].FirstRange * kRangeRows + localIndex, bHidden);
+        }
+        if (bRebuildFoliage)
+        {
+            auto& unit = species.Chunks[id.Chunk];
+            unit.FoliageInstances = std::move(rebuilt.FoliageInstances);
+            unit.FoliageBounds = rebuilt.FoliageBounds;
+            unit.bWarnedUnsortedRank = rebuilt.bWarnedUnsortedRank;
+            RebuildFoliageScene();
+        }
+        // 常駐中に切り替えた個体は、そのチャンクの遮蔽物の配列を作り直して外す・戻す。
+        if (species.SkyOccluderDesc.bEnabled && id.Chunk < species.Chunks.size() && species.Chunks[id.Chunk].bResident)
+        {
+            RebuildSkyOccluderChunk(*scatter, id.Chunk);
+            PublishSkyOccluders();
+        }
+        if (speciesIndex < 64 && (scatter->Chunks[id.Chunk].ColliderSpeciesMask & (uint64_t{1} << speciesIndex)) != 0)
+        {
+            RefreshColliderChunk(*scatter, id.Chunk);
+        }
+        return true;
+    }
+
+    bool ScatterSystem::IsInstanceHidden(const ScatterInstanceId& id) const
+    {
+        const auto* scatter = Find(id.Scatter);
+        uint32_t species = 0;
+        uint32_t localIndex = 0;
+        if (scatter == nullptr || !ResolveInstanceIndex(*scatter, id.Chunk, id.Index, species, localIndex))
+        {
+            return false;
+        }
+        const auto& hidden = scatter->HiddenInstances[id.Chunk];
+        return std::binary_search(hidden.begin(), hidden.end(), id.Index);
+    }
+
+    uint32_t ScatterSystem::GetHiddenInstanceCount(ScatterHandle handle) const
+    {
+        const auto* scatter = Find(handle);
+        uint32_t count = 0;
+        if (scatter != nullptr)
+        {
+            for (const auto& hidden : scatter->HiddenInstances)
+            {
+                count += static_cast<uint32_t>(hidden.size());
+            }
+        }
+        return count;
+    }
+
+    bool ScatterSystem::SerializeHiddenInstances(ScatterHandle handle, Container::VariableArray<uint8_t>& outBytes) const
+    {
+        const auto* scatter = Find(handle);
+        if (scatter == nullptr)
+        {
+            return false;
+        }
+        Container::VariableArray<uint8_t> bytes;
+        const uint32_t count = GetHiddenInstanceCount(handle);
+        bytes.reserve(24ull + static_cast<uint64_t>(count) * 8);
+        bytes.push_back('N');
+        bytes.push_back('V');
+        bytes.push_back('H');
+        bytes.push_back('D');
+        WriteHiddenInteger(bytes, 0, 4);
+        WriteHiddenInteger(bytes, scatter->Data->PayloadHash, 8);
+        WriteHiddenInteger(bytes, scatter->Chunks.size(), 4);
+        WriteHiddenInteger(bytes, count, 4);
+        for (uint32_t chunk = 0; chunk < scatter->HiddenInstances.size(); ++chunk)
+        {
+            for (uint32_t index : scatter->HiddenInstances[chunk])
+            {
+                WriteHiddenInteger(bytes, chunk, 4);
+                WriteHiddenInteger(bytes, index, 4);
+            }
+        }
+        outBytes = std::move(bytes);
+        return true;
+    }
+
+    bool ScatterSystem::RestoreHiddenInstances(ScatterHandle handle, Container::Span<const uint8_t> bytes)
+    {
+        auto* scatter = Find(handle);
+        if (scatter == nullptr || bytes.size() < 24 || bytes[0] != 'N' || bytes[1] != 'V' ||
+            bytes[2] != 'H' || bytes[3] != 'D' || ReadHiddenInteger(bytes, 4, 4) != 0 ||
+            ReadHiddenInteger(bytes, 8, 8) != scatter->Data->PayloadHash ||
+            ReadHiddenInteger(bytes, 16, 4) != scatter->Chunks.size())
+        {
+            return false;
+        }
+        const uint64_t count = ReadHiddenInteger(bytes, 20, 4);
+        if (bytes.size() != 24 + count * 8)
+        {
+            return false;
+        }
+        Container::VariableArray<Container::VariableArray<uint32_t>> replacement(scatter->Chunks.size());
+        uint32_t previousChunk = 0;
+        uint32_t previousIndex = 0;
+        for (uint64_t entry = 0; entry < count; ++entry)
+        {
+            const size_t offset = static_cast<size_t>(24 + entry * 8);
+            const uint32_t chunk = static_cast<uint32_t>(ReadHiddenInteger(bytes, offset, 4));
+            const uint32_t index = static_cast<uint32_t>(ReadHiddenInteger(bytes, offset + 4, 4));
+            uint32_t species = 0;
+            uint32_t localIndex = 0;
+            if ((entry != 0 && (chunk < previousChunk || (chunk == previousChunk && index <= previousIndex))) ||
+                !ResolveInstanceIndex(*scatter, chunk, index, species, localIndex))
+            {
+                return false;
+            }
+            replacement[chunk].push_back(index);
+            previousChunk = chunk;
+            previousIndex = index;
+        }
+        // foliage の復号も置き換え前に済ませ、失敗時に集合や描画を変えない。
+        struct FoliageReplacement
+        {
+            uint32_t Chunk = 0;
+            uint32_t Species = 0;
+            ChunkUnit Unit;
+        };
+        Container::VariableArray<FoliageReplacement> foliage;
+        for (uint32_t chunk = 0; chunk < replacement.size(); ++chunk)
+        {
+            const auto& oldHidden = scatter->HiddenInstances[chunk];
+            const auto& newHidden = replacement[chunk];
+            for (uint32_t speciesIndex = 0; speciesIndex < scatter->Species.size(); ++speciesIndex)
+            {
+                const auto& species = scatter->Species[speciesIndex];
+                if (species.RenderPath != Asset::ScatterRenderPath::Foliage || species.Chunks.empty() ||
+                    !species.Chunks[chunk].bResident)
+                {
+                    continue;
+                }
+                const uint64_t first = SpeciesInstanceOffset(*scatter->Data, chunk, speciesIndex);
+                const uint64_t end = first + scatter->Data->GetInstances(chunk, speciesIndex).size() / sizeof(Asset::InstanceRecord16);
+                const auto oldBegin = std::lower_bound(oldHidden.begin(), oldHidden.end(), first);
+                const auto oldEnd = std::lower_bound(oldBegin, oldHidden.end(), end);
+                const auto newBegin = std::lower_bound(newHidden.begin(), newHidden.end(), first);
+                const auto newEnd = std::lower_bound(newBegin, newHidden.end(), end);
+                if (std::equal(oldBegin, oldEnd, newBegin, newEnd))
+                {
+                    continue;
+                }
+                foliage.emplace_back();
+                auto& prepared = foliage.back();
+                prepared.Chunk = chunk;
+                prepared.Species = speciesIndex;
+                prepared.Unit.bWarnedUnsortedRank = species.Chunks[chunk].bWarnedUnsortedRank;
+                if (!BuildFoliageUnit(*scatter, chunk, speciesIndex, newHidden, prepared.Unit))
+                {
+                    return false;
+                }
+            }
+        }
+        auto previous = std::move(scatter->HiddenInstances);
+        scatter->HiddenInstances = std::move(replacement);
+        for (uint32_t chunk = 0; chunk < previous.size(); ++chunk)
+        {
+            const auto& hidden = scatter->HiddenInstances[chunk];
+            for (uint32_t index : previous[chunk])
+            {
+                if (!std::binary_search(hidden.begin(), hidden.end(), index))
+                {
+                    uint32_t speciesIndex = 0;
+                    uint32_t localIndex = 0;
+                    if (ResolveInstanceIndex(*scatter, chunk, index, speciesIndex, localIndex))
+                    {
+                        const auto& species = scatter->Species[speciesIndex];
+                        if (auto* component = ResolveMega(*scatter, species))
+                        {
+                            component->SetInstanceHidden(species.Chunks[chunk].FirstRange * kRangeRows + localIndex, false);
+                        }
+                    }
+                }
+            }
+            bool bOccluderResident = false;
+            for (uint32_t species = 0; species < scatter->Species.size(); ++species)
+            {
+                ApplyMegaHiddenInstances(*scatter, chunk, species);
+                const auto& state = scatter->Species[species];
+                bOccluderResident |= state.SkyOccluderDesc.bEnabled && chunk < state.Chunks.size() &&
+                                     state.Chunks[chunk].bResident;
+            }
+            // 隠す集合が変わった常駐のチャンクは、遮蔽物の配列も同じ集合で作り直す。
+            if (bOccluderResident && !std::equal(previous[chunk].begin(), previous[chunk].end(), hidden.begin(), hidden.end()))
+            {
+                RebuildSkyOccluderChunk(*scatter, chunk);
+            }
+        }
+        for (auto& prepared : foliage)
+        {
+            auto& unit = scatter->Species[prepared.Species].Chunks[prepared.Chunk];
+            unit.FoliageInstances = std::move(prepared.Unit.FoliageInstances);
+            unit.FoliageBounds = prepared.Unit.FoliageBounds;
+            unit.bWarnedUnsortedRank = prepared.Unit.bWarnedUnsortedRank;
+        }
+        if (!foliage.empty())
+        {
+            RebuildFoliageScene();
+        }
+        PublishSkyOccluders();
+        for (uint32_t chunk = 0; chunk < previous.size(); ++chunk)
+        {
+            const auto& hidden = scatter->HiddenInstances[chunk];
+            if (scatter->Chunks[chunk].bColliderRegistered &&
+                !std::equal(previous[chunk].begin(), previous[chunk].end(), hidden.begin(), hidden.end()))
+            {
+                RefreshColliderChunk(*scatter, chunk);
+            }
+        }
+        return true;
+    }
+
     void ScatterSystem::Clear()
     {
         for (auto& scatter : m_Scatters)
         {
+            for (uint32_t chunk = 0; chunk < scatter.Chunks.size(); ++chunk)
+            {
+                UnregisterColliderChunk(scatter, chunk);
+            }
             ReleaseEntities(scatter);
             m_bSkyOccludersDirty |= !scatter.SkyOccluderChunks.empty();
         }

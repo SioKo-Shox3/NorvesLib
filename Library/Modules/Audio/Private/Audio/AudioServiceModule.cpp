@@ -1,11 +1,21 @@
 ﻿#include "Audio/AudioDomain.h"
 #include "Audio/AudioComponent.h"
 
+#include "Audio/AudioEventBindingImpl.h"
+#include "Audio/AudioListenerComponent.h"
+#include "Audio/AudioListenerResolver.h"
+#include "Audio/AudioMixerDomain.h"
+#include "Audio/AudioOcclusionUpdater.h"
+#include "Audio/AudioScriptBindings.h"
+#include "Audio/AudioSpatialHost.h"
+#include "Audio/FootstepSystemImpl.h"
 #include "Audio/NullAudioBackend.h"
 #include "Audio/SoundSystem.h"
 #include "CoreTypes.h"
+#include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace NorvesLib::Modules::Audio
@@ -45,20 +55,48 @@ namespace NorvesLib::Modules::Audio::Private
 {
     namespace
     {
-        class AudioServiceModule final : public IAudioModule
+        template <typename T>
+        void RegisterComponent(Core::Container::VariableArray<T*>& components, T& component)
+        {
+            if (std::find(components.begin(), components.end(), &component) == components.end())
+            {
+                components.push_back(&component);
+            }
+        }
+
+        template <typename T>
+        void UnregisterComponent(Core::Container::VariableArray<T*>& components, T& component)
+        {
+            const auto it = std::find(components.begin(), components.end(), &component);
+            if (it != components.end())
+            {
+                components.erase(it);
+            }
+        }
+
+        class AudioServiceModule final : public IAudioModule, public IAudioSpatialHost
         {
         public:
             explicit AudioServiceModule(Core::Container::TUniquePtr<IAudioService> service,
                                         const AudioModuleOptions& options, bool bBackendCreateFailed)
-                : m_Service(std::move(service)), m_Options(options)
+                : m_Service(std::move(service)), m_Mixer(Core::Container::MakeUnique<AudioMixerDomain>()), m_Options(options)
             {
+                m_FootstepSystem = Core::Container::MakeUnique<FootstepSystemImpl>(Random::Generator{});
+                m_EventBinding = Core::Container::MakeUnique<AudioEventBindingImpl>();
                 if (bBackendCreateFailed)
                 {
                     SetFallbackStatus("backend_create_failed");
                 }
+                m_Mixer->BindService(m_Service.get());
                 if (m_Service)
                 {
                     m_SoundSystem = Core::Container::MakeUnique<SoundSystem>(*m_Service, Random::Generator{});
+                    SetAudioServiceSpatialVoiceSource(*m_Service, m_SoundSystem.get());
+                    m_SoundSystem->BindMixer(m_Mixer.get());
+                    m_FootstepSystem->SetSoundSystem(m_SoundSystem.get());
+                    m_EventBinding->SetSoundSystem(m_SoundSystem.get());
+                    m_SoundSystem->SetAudioOcclusion(GetAudioServiceOcclusion(*m_Service));
+                    m_SoundSystem->SetNoiseQueue(&m_NoiseQueue);
                 }
             }
 
@@ -72,14 +110,28 @@ namespace NorvesLib::Modules::Audio::Private
                 return kAudioModuleName;
             }
 
-            bool Install(Core::Engine::Engine&) override
+            bool Install(Core::Engine::Engine& engine) override
             {
-                return m_Service != nullptr;
+                if (!m_Service)
+                {
+                    return false;
+                }
+                m_Engine = &engine;
+                SetAudioServiceAcousticsEvaluator(*m_Service, &engine.GetAcoustics());
+                m_CameraListenerSource.SetEngine(&engine);
+                return true;
             }
 
             void RegisterReflectedTypes() override
             {
                 Core::ClassRegistry::Get().RegisterClass(AudioComponent::StaticClass());
+                Core::ClassRegistry::Get().RegisterClass(AudioListenerComponent::StaticClass());
+            }
+
+            void RegisterScriptBindings(Core::IScriptBindingRegistry& registry) override
+            {
+                m_ScriptBindingState.SoundSystem = m_bShutdown ? nullptr : m_SoundSystem.get();
+                Private::RegisterAudioScriptBindings(registry, m_ScriptBindingState);
             }
 
             bool Initialize() override
@@ -88,18 +140,33 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return false;
                 }
-                AudioResult result = m_Service->Initialize();
+                bool bServiceInitialized = false;
+                AudioResult result = InitializeServiceAndBuses(bServiceInitialized);
                 if (result != AudioResult::Success && m_Options.bAllowNullBackendFallback &&
                     m_BackendStatus.Kind != AudioBackendKind::Null)
                 {
-                    const char* reason = GetFailureReason(result);
+                    const char* reason = bServiceInitialized ? "bus_setup_failed" : GetFailureReason(result);
                     // SoundSystem の参照先を破棄する前に、参照する側を終了して外す。
+                    m_FootstepSystem->SetSoundSystem(nullptr);
+                    m_EventBinding->SetSoundSystem(nullptr);
                     m_SoundSystem->Shutdown();
+                    SetAudioServiceSpatialVoiceSource(*m_Service, nullptr);
                     m_SoundSystem.reset();
+                    m_Mixer->BindService(nullptr);
                     m_Service->Shutdown();
                     m_Service = CreateAudioServiceForBackend(Core::Container::MakeUnique<NullAudioBackend>());
+                    if (m_Engine)
+                    {
+                        SetAudioServiceAcousticsEvaluator(*m_Service, &m_Engine->GetAcoustics());
+                    }
                     m_SoundSystem = Core::Container::MakeUnique<SoundSystem>(*m_Service, Random::Generator{});
-                    result = m_Service->Initialize();
+                    SetAudioServiceSpatialVoiceSource(*m_Service, m_SoundSystem.get());
+                    m_SoundSystem->BindMixer(m_Mixer.get());
+                    m_FootstepSystem->SetSoundSystem(m_SoundSystem.get());
+                    m_EventBinding->SetSoundSystem(m_SoundSystem.get());
+                    m_SoundSystem->SetAudioOcclusion(GetAudioServiceOcclusion(*m_Service));
+                    m_SoundSystem->SetNoiseQueue(&m_NoiseQueue);
+                    result = InitializeServiceAndBuses(bServiceInitialized);
                     if (result == AudioResult::Success)
                     {
                         SetFallbackStatus(reason);
@@ -107,6 +174,11 @@ namespace NorvesLib::Modules::Audio::Private
                 }
                 if (result != AudioResult::Success)
                 {
+                    if (bServiceInitialized)
+                    {
+                        m_Mixer->BindService(nullptr);
+                        m_Service->Shutdown();
+                    }
                     return false;
                 }
                 m_bInitialized = true;
@@ -119,9 +191,31 @@ namespace NorvesLib::Modules::Audio::Private
 
             void Tick(float deltaSeconds) override
             {
+                m_NoiseQueue.Advance(deltaSeconds);
                 if (m_Service)
                 {
                     m_Service->Tick();
+                    const AudioListenerState listener = m_ListenerResolver.Resolve(m_CameraListenerSource,
+                        Core::Container::Span<AudioListenerComponent* const>(m_Listeners), deltaSeconds);
+                    // GR73 の解決位置を次の更新に渡し、退避中は外す。呼び手が明示した位置があれば、そちらを優先する。
+                    if (auto* occlusion = GetAudioServiceOcclusion(*m_Service))
+                    {
+                        if (m_ListenerResolver.IsUsingFallback())
+                        {
+                            occlusion->ClearResolvedListenerPosition();
+                        }
+                        else
+                        {
+                            occlusion->SetResolvedListenerPosition(listener.Position);
+                        }
+                    }
+                    m_SoundSystem->SetListener(listener);
+                    for (AudioComponent* emitter : m_SpatialEmitters)
+                    {
+                        emitter->SyncSpatialEmitter(*m_SoundSystem);
+                    }
+                    m_FootstepSystem->Update(deltaSeconds);
+                    m_EventBinding->Update(deltaSeconds);
                     m_SoundSystem->Update(deltaSeconds);
                 }
             }
@@ -129,15 +223,54 @@ namespace NorvesLib::Modules::Audio::Private
             void Shutdown() override
             {
                 m_bShutdown = true;
+                m_ScriptBindingState.SoundSystem = nullptr;
+                m_NoiseQueue.Clear();
+                m_Listeners.clear();
+                m_SpatialEmitters.clear();
+                m_ListenerResolver.Reset();
+                m_FootstepSystem->Shutdown();
+                m_EventBinding->Shutdown();
                 if (m_Service)
                 {
                     m_SoundSystem->Shutdown();
+                    SetAudioServiceSpatialVoiceSource(*m_Service, nullptr);
+                    m_SoundSystem->SetAudioOcclusion(nullptr);
+                    m_Mixer->Shutdown();
                     m_Service->Shutdown();
                 }
             }
 
-            void Uninstall(Core::Engine::Engine&) override
+            void Uninstall(Core::Engine::Engine& engine) override
             {
+                if (m_Engine == &engine)
+                {
+                    if (m_Service)
+                    {
+                        SetAudioServiceAcousticsEvaluator(*m_Service, nullptr);
+                    }
+                    m_Engine = nullptr;
+                    m_CameraListenerSource.SetEngine(nullptr);
+                }
+            }
+
+            void RegisterListener(AudioListenerComponent& listener) override
+            {
+                RegisterComponent(m_Listeners, listener);
+            }
+
+            void UnregisterListener(AudioListenerComponent& listener) override
+            {
+                UnregisterComponent(m_Listeners, listener);
+            }
+
+            void RegisterSpatialEmitter(AudioComponent& emitter) override
+            {
+                RegisterComponent(m_SpatialEmitters, emitter);
+            }
+
+            void UnregisterSpatialEmitter(AudioComponent& emitter) override
+            {
+                UnregisterComponent(m_SpatialEmitters, emitter);
             }
 
             IAudioService& GetAudioService() override
@@ -150,12 +283,54 @@ namespace NorvesLib::Modules::Audio::Private
                 return *m_SoundSystem;
             }
 
+            IAudioMixer& GetMixer() override
+            {
+                return *m_Mixer;
+            }
+
+            IAudioOcclusion* GetAudioOcclusion() override
+            {
+                return m_Service ? GetAudioServiceOcclusion(*m_Service) : nullptr;
+            }
+
+            IFootstepSystem* GetFootstepSystem() override
+            {
+                return m_FootstepSystem.get();
+            }
+
+            IAudioEventBinding* GetEventBinding() override
+            {
+                return m_EventBinding.get();
+            }
+
+            const AudioNoiseQueue* GetNoiseQueue() const override
+            {
+                return &m_NoiseQueue;
+            }
+
             const AudioBackendStatus& GetBackendStatus() const override
             {
                 return m_BackendStatus;
             }
 
         private:
+            AudioResult InitializeServiceAndBuses(bool& bServiceInitialized)
+            {
+                AudioResult result = m_Service->Initialize();
+                bServiceInitialized = result == AudioResult::Success;
+                if (!bServiceInitialized)
+                {
+                    return result;
+                }
+                m_Mixer->BindService(m_Service.get());
+                result = m_Mixer->ReapplyBackendState();
+                if (result != AudioResult::Success)
+                {
+                    LOG_WARNING("AUDIO_MIXER bus_setup=failed result=%d", static_cast<int>(result));
+                }
+                return result;
+            }
+
             void SetFallbackStatus(const char* reason)
             {
                 m_BackendStatus.Kind = AudioBackendKind::Null;
@@ -165,7 +340,17 @@ namespace NorvesLib::Modules::Audio::Private
             }
 
             Core::Container::TUniquePtr<IAudioService> m_Service;
+            Core::Container::TUniquePtr<AudioMixerDomain> m_Mixer;
+            AudioNoiseQueue m_NoiseQueue;
             Core::Container::TUniquePtr<SoundSystem> m_SoundSystem;
+            Private::AudioScriptBindingState m_ScriptBindingState;
+            Core::Container::TUniquePtr<FootstepSystemImpl> m_FootstepSystem;
+            Core::Container::TUniquePtr<AudioEventBindingImpl> m_EventBinding;
+            Core::Engine::Engine* m_Engine = nullptr;
+            MainCameraAudioListenerSource m_CameraListenerSource;
+            AudioListenerResolver m_ListenerResolver;
+            Core::Container::VariableArray<AudioListenerComponent*> m_Listeners;
+            Core::Container::VariableArray<AudioComponent*> m_SpatialEmitters;
             AudioModuleOptions m_Options;
             AudioBackendStatus m_BackendStatus;
             const char* m_FallbackReason = "";

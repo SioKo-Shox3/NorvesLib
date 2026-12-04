@@ -35,6 +35,24 @@ namespace NorvesLib::Modules::Physics
             EPhysicsSceneQueryResult Error = EPhysicsSceneQueryResult::Success;
             float WalkableCos;
             bool bPlatformTransfer = false;
+            CharacterMoveResult* Result = nullptr;
+
+            void RecordWall(const Vector3& normal)
+            {
+                if (normal.y >= WalkableCos || Result->WallNormalCount >= CharacterMoveResult::MaxWallNormals)
+                    return;
+                const Vector3 horizontal(normal.x, 0, normal.z);
+                const float length = horizontal.Length();
+                if (length <= 1e-3f)
+                    return;
+                const Vector3 wallNormal = horizontal / length;
+                for (uint32_t i = 0; i < Result->WallNormalCount; ++i)
+                {
+                    if (Vector3::Dot(wallNormal, Result->WallNormals[i]) > 0.9999f)
+                        return;
+                }
+                Result->WallNormals[Result->WallNormalCount++] = wallNormal;
+            }
 
             bool Query(const Math::Capsule& shape, const Vector3& movement, bool overlap, size_t& count)
             {
@@ -138,6 +156,7 @@ namespace NorvesLib::Modules::Physics
                         Translate(shape, remaining);
                         return true;
                     }
+                    RecordWall(hit.Normal);
                     if (landing && remaining.y < 0 && hit.Normal.y >= WalkableCos)
                         Ground(hit, *landing);
                     const float travel = std::clamp(hit.Distance - Settings.SkinWidth, 0.f, length);
@@ -330,6 +349,7 @@ namespace NorvesLib::Modules::Physics
                     else
                     {
                         // 歩けない斜面は足場にせず、残りの下降を面に沿って滑らせる。
+                        RecordWall(hit.Normal);
                         return Slide(shape, move - advance, false, &result);
                     }
                 }
@@ -361,6 +381,7 @@ namespace NorvesLib::Modules::Physics
                       EPhysicsSceneQueryResult::Success,
                       std::cos(settings.MaximumSlopeDegrees * Math::Constants::PI / 180.f)};
         CharacterMoveResult result;
+        solver.Result = &result;
         result.Shape = request.Shape;
         solver.bPlatformTransfer = true;
         if (!solver.Slide(result.Shape, request.PlatformDisplacement, false))

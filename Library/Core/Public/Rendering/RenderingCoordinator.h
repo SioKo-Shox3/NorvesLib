@@ -64,6 +64,7 @@ namespace NorvesLib::Core::Rendering
     class FrameCaptureReadbackHelper;
 
     // 0 は無効。解除済みのハンドルは再利用しない。
+    using LocalFogVolumeHandle = uint32_t;
     using SkyOccluderHandle = uint32_t;
 
     /**
@@ -288,6 +289,35 @@ namespace NorvesLib::Core::Rendering
          */
         void SetOverlayPassesForNextFrame(Container::Span<IViewPass *> passes);
 
+#if NORVES_ENABLE_STATS
+        /**
+         * @brief 名前つきテクスチャのデバッグ表示の選択を設定する（GameThread。統計が有効な構成だけ）
+         *
+         * 次の BeginFrame からパケットへ写し、SceneView の DebugOverlayPass が読む。名前が空なら選ばない
+         * （パスをグラフに登録せず、描画の結果も時間も選ばないときと同じ）。前と違うときだけログを 1 行出す。
+         */
+        void SetDebugOverlaySelection(const DebugOverlaySelection& selection);
+
+        /** @brief 今のデバッグ表示の選択（GameThread） */
+        const DebugOverlaySelection& GetDebugOverlaySelection() const { return m_DebugOverlaySelection; }
+
+        /**
+         * @brief 描画のグラフの名前つきテクスチャの一覧を集めるかを設定する（GameThread）
+         *
+         * true の間だけ、RenderThread がフレームごとに一覧を板へ書く（ImGui の選択の欄が開いている間だけ使う）。
+         */
+        void SetDebugOverlayTextureNamesRequested(bool bRequested) { m_bDebugOverlayTextureNamesRequested = bRequested; }
+
+        /**
+         * @brief RenderThread が最後に書いた名前つきテクスチャの一覧を写す（GameThread）
+         * @return 一覧を書いたフレームの番号。まだ一度も書かれていなければ 0
+         */
+        uint64_t CopyDebugOverlayTextureNames(Container::VariableArray<Container::String>& outNames) const
+        {
+            return m_DebugOverlayTextureNames.CopyTo(outNames);
+        }
+#endif
+
         FrameCaptureRequestResult RequestFrameCapture();
         FrameCaptureRequestResult RequestFrameCapture(const FrameCaptureRequest& request);
         bool TryConsumeCapturedFrame(CapturedFrame& outFrame);
@@ -437,6 +467,11 @@ namespace NorvesLib::Core::Rendering
         void UnregisterSkyOccluder(SkyOccluderHandle handle);
         uint32_t GetSkyOccluderCount() const { return static_cast<uint32_t>(m_SkyOccluders.size()); }
 
+        LocalFogVolumeHandle RegisterLocalFogVolume(const LocalFogVolumeProxy& proxy);
+        void UpdateLocalFogVolume(LocalFogVolumeHandle handle, const LocalFogVolumeProxy& proxy);
+        void UnregisterLocalFogVolume(LocalFogVolumeHandle handle);
+        uint32_t GetLocalFogVolumeCount() const { return static_cast<uint32_t>(m_LocalFogVolumes.size()); }
+
         /**
          * @brief 空が無効なときの静的HDR環境（背景とIBL）の明るさの倍率を次のFramePacketへ公開する
          * @param scale 0以上の有限の倍率（1で従来どおり）。範囲外は1へ戻す
@@ -549,6 +584,18 @@ namespace NorvesLib::Core::Rendering
          * @brief メインカメラを取得
          */
         const CameraProxy &GetMainCamera() const { return m_MainCamera; }
+
+        /**
+         * @brief 描画の主シーンビューポートのカメラ、描画画素の矩形、描画解像度を取得する（GameThread）。
+         *
+         * mainCameraOverride があれば、主カメラの登録 ID と主シーンビューの代替カメラに使う。
+         * 描画可能なシーンビューポートが無ければ false を返す。
+         */
+        bool ResolvePrimarySceneViewport(const CameraProxy *mainCameraOverride,
+                                         CameraProxy &outCamera,
+                                         ViewportRect &outPixelRect,
+                                         uint32_t &outRenderWidth,
+                                         uint32_t &outRenderHeight) const;
 
         /**
          * @brief GameThread owned camera tableへカメラを登録する
@@ -783,6 +830,15 @@ namespace NorvesLib::Core::Rendering
         // 連番が一周したら登録を拒否し、古いハンドルとの衝突を防ぐ。
         SkyOccluderHandle m_NextSkyOccluderHandle = 1u;
         uint64_t m_SkyOcclusionRevision = 0;
+        struct LocalFogVolumeEntry
+        {
+            LocalFogVolumeHandle Handle;
+            LocalFogVolumeProxy Proxy;
+        };
+        Container::VariableArray<LocalFogVolumeEntry> m_LocalFogVolumes;
+        LocalFogVolumeHandle m_NextLocalFogVolumeHandle = 1u;
+        Container::VariableArray<LocalFogVolumeProxy> m_LocalFogVolumeScratch;
+        bool m_bLocalFogVolumeOverflowWarned = false;
         float m_StaticEnvironmentIntensityScale = 1.0f;
         float m_StaticEnvironmentMaxRadiance = 0.0f;
         bool m_bStaticEnvironmentUniform = false;
@@ -879,6 +935,16 @@ namespace NorvesLib::Core::Rendering
 
         // Viewパスチェーン用RenderGraph
         RenderGraph m_RenderGraph;
+
+#if NORVES_ENABLE_STATS
+        // 名前つきテクスチャのデバッグ表示の選択と、名前の一覧を求めるか（どちらも GameThread だけが触り、BeginFrame でパケットへ写す）
+        DebugOverlaySelection m_DebugOverlaySelection;
+        bool m_bDebugOverlayTextureNamesRequested = false;
+        // RenderThread が書き GameThread が読む名前の一覧（排他つき）
+        DebugOverlayTextureNameBoard m_DebugOverlayTextureNames;
+        // RenderThread がフレームの全ビューのデバッグ表示の報告をまとめ、描けなかった理由を選択ごとに 1 回だけ出す。
+        DebugOverlayProblemLog m_DebugOverlayProblemLog;
+#endif
 
         // RenderGraph最終swapchain合成パス
         CompositePass m_CompositePass;
