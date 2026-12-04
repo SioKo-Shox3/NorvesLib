@@ -96,10 +96,8 @@ namespace NorvesLib::Modules::Gameplay
         String nextFinalId = finalId.AsString();
         m_RequiredShishaIds = std::move(requiredIds);
         m_FinalShishaId = std::move(nextFinalId);
-        if (IsFinalUnlocked())
-        {
-            m_bUnlockAnnouncedOrRestored = true;
-        }
+        // 読み込み後の解放状態に旗を合わせる。未解放なら次の解放で 1 回だけ通知する。読み込みでは通知しない。
+        m_bUnlockAnnouncedOrRestored = IsFinalUnlocked();
         return true;
     }
 
@@ -117,10 +115,8 @@ namespace NorvesLib::Modules::Gameplay
         }
 
         m_DefeatedEnemyIds = std::move(defeatedIds);
-        if (IsFinalUnlocked())
-        {
-            m_bUnlockAnnouncedOrRestored = true;
-        }
+        // 読み込み後の解放状態に旗を合わせる。未解放なら次の解放で 1 回だけ通知する。読み込みでは通知しない。
+        m_bUnlockAnnouncedOrRestored = IsFinalUnlocked();
         return true;
     }
 
