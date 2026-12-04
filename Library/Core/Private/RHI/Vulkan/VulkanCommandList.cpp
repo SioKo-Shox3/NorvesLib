@@ -33,7 +33,9 @@ namespace NorvesLib::RHI::Vulkan
             const AccelerationStructureDesc& desc)
         {
             vk::BuildAccelerationStructureFlagsKHR flags =
-                vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastTrace;
+                desc.preferFastBuild
+                    ? vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastBuild
+                    : vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastTrace;
             if (desc.allowUpdate)
             {
                 flags |= vk::BuildAccelerationStructureFlagBitsKHR::eAllowUpdate;

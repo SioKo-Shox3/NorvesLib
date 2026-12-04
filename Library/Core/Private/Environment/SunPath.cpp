@@ -281,8 +281,14 @@ namespace NorvesLib::Core::Environment
     bool LoadSunPath(const Container::String& rootDirectory, SunPathSettings& inOutSettings,
                      Container::String* pOutError)
     {
+        return LoadSunPathFrom(EnvironmentDataLocation(rootDirectory), inOutSettings, pOutError);
+    }
+
+    bool LoadSunPathFrom(const EnvironmentDataLocation& location, SunPathSettings& inOutSettings,
+                         Container::String* pOutError)
+    {
         Container::VariableArray<uint8_t> bytes;
-        return ReadEnvironmentDataFile(rootDirectory, SunPathRelativePath, bytes, pOutError) &&
+        return ReadEnvironmentDataFile(location, SunPathRelativePath, bytes, pOutError) &&
                SunPathFromJsonUtf8({bytes.data(), bytes.size()}, inOutSettings, pOutError);
     }
 
@@ -340,8 +346,14 @@ namespace NorvesLib::Core::Environment
     bool LoadNightLight(const Container::String& rootDirectory, NightLightSettings& inOutSettings,
                         Container::String* pOutError)
     {
+        return LoadNightLightFrom(EnvironmentDataLocation(rootDirectory), inOutSettings, pOutError);
+    }
+
+    bool LoadNightLightFrom(const EnvironmentDataLocation& location, NightLightSettings& inOutSettings,
+                            Container::String* pOutError)
+    {
         Container::VariableArray<uint8_t> bytes;
-        return ReadEnvironmentDataFile(rootDirectory, NightLightRelativePath, bytes, pOutError) &&
+        return ReadEnvironmentDataFile(location, NightLightRelativePath, bytes, pOutError) &&
                NightLightFromJsonUtf8({bytes.data(), bytes.size()}, inOutSettings, pOutError);
     }
 

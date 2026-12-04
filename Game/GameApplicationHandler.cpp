@@ -210,6 +210,10 @@ namespace Game
         // 保存先は --capture-png のパスのフォルダの <視点>.png（--capture-png 自身はこの撮影が書く。Debug/MultiViewCapture.h）。
         // 2つ以上の視点は、実行中に視点を置き直せるシーン（自由飛行カメラのシーン）だけで撮れる。
         constexpr const TCHAR *kCaptureViewsOption = TEXT("--capture-views=");
+        // --capture-session=<json>: 名前付き視点かカメラ経路を、撮影セッションの JSON に従って撮る（開発ビルドだけ）。
+        constexpr const TCHAR *kCaptureSessionOption = TEXT("--capture-session=");
+        // --capture-session-output=<dir>: 撮影セッションの出力先を差し替える。
+        constexpr const TCHAR *kCaptureSessionOutputOption = TEXT("--capture-session-output=");
         // --capture-views-settle-frames=<n>: --capture-views で視点を置き直してから、撮る手順（落ち着きの判定・エポック）を始めるまでに
         // 待つ描画フレーム数（既定 MultiViewCapture::kDefaultViewSettleRenderedFrames）
         constexpr const TCHAR *kCaptureViewsSettleFramesOption = TEXT("--capture-views-settle-frames=");
@@ -505,18 +509,10 @@ namespace Game
         float s_SunSweepElapsedSeconds = 0.0f;
 #endif
 
-        String ResolveEnvironmentPresetRoot()
+        Environment::EnvironmentDataLocation ResolveEnvironmentPresetRoot()
         {
-            // 作業ディレクトリは実行ファイルのディレクトリなので、資産が無ければリポジトリの根を使う。
-            if (Platform::DirectoryExists(String("Assets/Data/Environment")))
-            {
-                return {};
-            }
-#if defined(NORVES_SOURCE_ASSET_DIR)
-            return Platform::GetParentPath(String(NORVES_SOURCE_ASSET_DIR));
-#else
-            return {};
-#endif
+            // 気象のプリセット・環境データは選んだ資産のルートから読む（資産のルートが決まらなければ作業ディレクトリの Assets/）。
+            return Environment::EnvironmentDataLocation::FromRuntimePaths(NorvesLib::Core::GEngine.GetRuntimePaths());
         }
 
         bool HasEnvironmentArguments()
@@ -1584,8 +1580,8 @@ namespace Game
             if (TryStripPrefix(args[i], kEnvironmentPresetOption, environmentValue))
             {
                 String error;
-                if (!Environment::LoadEnvironmentPreset(ResolveEnvironmentPresetRoot(), environmentValue,
-                                                        s_EnvironmentPresetTarget, &error))
+                if (!Environment::LoadEnvironmentPresetFrom(ResolveEnvironmentPresetRoot(), environmentValue,
+                                                            s_EnvironmentPresetTarget, &error))
                 {
                     LOG_ERROR("--environment-preset の読み込みに失敗しました: %s", error.c_str());
                     return false;
@@ -3301,20 +3297,17 @@ namespace Game
                 }
 #if NORVES_BUILD_DEVELOPMENT
                 m_CameraScriptPath = sceneValue;
-#if defined(NORVES_SOURCE_ASSET_DIR)
                 {
-                    // 作業ディレクトリは実行ファイルのディレクトリなので、相対パスで見つからなければリポジトリのルートを基準に探す。
+                    // 作業ディレクトリは実行ファイルのディレクトリなので、相対パスで見つからなければ内容のルートを基準に探す。
                     if (!Platform::IsAbsolutePath(sceneValue) && !Platform::PathExists(sceneValue))
                     {
-                        const String fromRepo =
-                            Platform::JoinPath(Platform::GetParentPath(String(NORVES_SOURCE_ASSET_DIR)), sceneValue);
-                        if (Platform::PathExists(fromRepo))
+                        const String fromContentRoot = NorvesLib::Core::GEngine.GetRuntimePaths().ResolveContentPath(sceneValue);
+                        if (fromContentRoot != sceneValue && Platform::PathExists(fromContentRoot))
                         {
-                            m_CameraScriptPath = fromRepo;
+                            m_CameraScriptPath = fromContentRoot;
                         }
                     }
                 }
-#endif
 #else
                 LOG_WARNING("--camera-script は開発ビルドだけで使えます。無視します");
 #endif
@@ -3807,11 +3800,35 @@ namespace Game
 
         const bool bHasRoot = !m_TextureAssetRoot.empty();
         const bool bHasManifest = !m_TextureAssetManifestPath.empty();
+
+        // 相対パスは実行ファイルのディレクトリから解決する（AssetFileReader は絶対のルートしか受けない）。
+        const Platform::RuntimePaths& runtimePaths = NorvesLib::Core::GEngine.GetRuntimePaths();
+        if (bHasRoot)
+        {
+            m_TextureAssetRoot = runtimePaths.ResolveExecutableRelativePath(m_TextureAssetRoot);
+        }
+        if (bHasManifest)
+        {
+            m_TextureAssetManifestPath = runtimePaths.ResolveExecutableRelativePath(m_TextureAssetManifestPath);
+        }
+
         if (!bHasRoot && bHasManifest)
         {
-            LOG_ERROR("テクスチャ資産の引数を解析できません: --texture-asset-manifest "
-                      "には --texture-asset-root の指定も必要です");
-            return false;
+            // マニフェストだけの指定は、クック済みの置き場を既定（RuntimePaths の cook のルート）で補う。
+            // 既定と同じく、マニフェストに無い項目はばらの元画像で読む。
+            m_TextureAssetRoot = runtimePaths.GetCookedAssetRoot();
+            if (m_TextureAssetRoot.empty())
+            {
+                LOG_ERROR("テクスチャ資産の引数を解析できません: --texture-asset-manifest=\"%s\" の"
+                          "クック済みの置き場が決まりません（マニフェストが無いか、実行ファイルの隣に Assets がありません。"
+                          "--texture-asset-root を指定してください）",
+                          m_TextureAssetManifestPath.c_str());
+                return false;
+            }
+            if (!m_bNoCookedTextures && !runtimePaths.GetAssetRoot().empty())
+            {
+                m_TextureLooseAssetRoot = runtimePaths.GetAssetRoot();
+            }
         }
 
         if (bHasRoot && !bHasManifest)
@@ -3825,33 +3842,25 @@ namespace Game
                 rootPrefix = rootPrefix.substr(0, rootPrefix.size() - 1);
             }
             m_TextureAssetManifestPath = rootPrefix + "/manifest.json";
-#if defined(NORVES_SOURCE_ASSET_DIR)
-            if (!m_bNoCookedTextures)
+            if (!m_bNoCookedTextures && !runtimePaths.GetAssetRoot().empty())
             {
-                m_TextureLooseAssetRoot = String(NORVES_SOURCE_ASSET_DIR);
+                m_TextureLooseAssetRoot = runtimePaths.GetAssetRoot();
             }
-#endif
         }
 
         m_bHasTextureAssetRuntimeConfig = !m_TextureAssetRoot.empty() && !m_TextureAssetManifestPath.empty();
-        if (m_bRendering3DTestUseCookedModel &&
-            (!m_bHasTextureAssetRuntimeConfig || m_Rendering3DTestModelPath.empty()))
-        {
-            LOG_ERROR("Rendering3DTest command line parse failed: --rendering3dtest-use-cooked-model requires --texture-asset-root, --texture-asset-manifest, and --rendering3dtest-model");
-            return false;
-        }
-#if defined(NORVES_COOKED_ASSET_DIR) && defined(NORVES_SOURCE_ASSET_DIR)
         if (!m_bHasTextureAssetRuntimeConfig && !m_bNoCookedTextures)
         {
-            // 既定は build/CookedAssets/（CookAssets 対象が焼く）。マニフェストが無ければ従来どおりばらの元画像を読む。
-            // マニフェストにない項目は Assets/ のばらの元画像を無圧縮で読む。
-            const String cookedRoot(NORVES_COOKED_ASSET_DIR);
-            const String cookedManifest = cookedRoot + "/manifest.json";
-            if (Platform::FileExists(cookedManifest))
+            // 既定は実行時の cook の置き場（開発では build/CookedAssets/。CookAssets 対象が焼く）。マニフェストが無ければばらの元画像を読む。
+            // マニフェストにない項目は資産のルートのばらの元画像を無圧縮で読む。
+            const String& cookedRoot = runtimePaths.GetCookedAssetRoot();
+            const String& cookedManifest = runtimePaths.GetCookedManifestPath();
+            const String& looseRoot = runtimePaths.GetAssetRoot();
+            if (!cookedRoot.empty() && !cookedManifest.empty() && Platform::FileExists(cookedManifest))
             {
                 m_TextureAssetRoot = cookedRoot;
                 m_TextureAssetManifestPath = cookedManifest;
-                m_TextureLooseAssetRoot = String(NORVES_SOURCE_ASSET_DIR);
+                m_TextureLooseAssetRoot = looseRoot;
                 m_bHasTextureAssetRuntimeConfig = true;
             }
             else
@@ -3859,13 +3868,22 @@ namespace Game
                 LOG_WARNING_F("COOKED_ASSETS_MISSING manifest=\"%s\" "
                               "ばらの元画像を無圧縮で読みます"
                               "（ビルド対象 CookAssets でクック済みを作れます）",
-                              cookedManifest.c_str());
+                              cookedManifest.empty() ? "(none)" : cookedManifest.c_str());
                 // 読む各パスに TEXTURE_COOKED_MISSING を出すため、ばらの元画像の root を持ち、起動後に入れ直す。
-                m_TextureLooseAssetRoot = String(NORVES_SOURCE_ASSET_DIR);
-                m_bCookedManifestUnavailable = true;
+                if (!looseRoot.empty())
+                {
+                    m_TextureLooseAssetRoot = looseRoot;
+                    m_bCookedManifestUnavailable = true;
+                }
             }
         }
-#endif
+        if (m_bRendering3DTestUseCookedModel &&
+            (!m_bHasTextureAssetRuntimeConfig || m_Rendering3DTestModelPath.empty()))
+        {
+            LOG_ERROR("--rendering3dtest-use-cooked-model にはクック済みの置き場（--texture-asset-root か既定の CookedAssets）と "
+                      "--rendering3dtest-model が要ります");
+            return false;
+        }
         if (m_bHasTextureAssetRuntimeConfig)
         {
             LOG_INFO_F("Texture asset runtime config parsed root=\"%s\" manifest=\"%s\"",
@@ -4070,6 +4088,15 @@ namespace Game
         // --capture-views と、その保存先・撮るまでのフレーム数を決める --capture-png・--exit-after-rendered-frames
         String capturePngPath;
         String mapCaptureSpecPath;
+        bool bCaptureSession = false;
+        bool bHasCaptureSessionOutput = false;
+#if NORVES_BUILD_DEVELOPMENT
+        String captureSessionPath;
+        String captureSessionOutput;
+        bool bSessionPathTracing = false;
+        auto sessionPathTracingDebugOutput = Rendering::PathTracingDebugOutput::None;
+        m_CaptureSessionPlan = {};
+#endif
         bool bCaptureDeterministic = false;
         uint64_t captureSettledRenderedFrames = kCapturePngDefaultSettledRenderedFrames;
         uint64_t captureViewSettleRenderedFrames = Game::Debug::MultiViewCapture::kDefaultViewSettleRenderedFrames;
@@ -4133,6 +4160,31 @@ namespace Game
                 }
                 m_CaptureViewsRequest = value;
             }
+            else if (TryStripPrefix(args[i], kCaptureSessionOption, value) || args[i] == TEXT("--capture-session"))
+            {
+#if NORVES_BUILD_DEVELOPMENT
+                if (bCaptureSession || value.empty())
+                {
+                    LOG_ERROR("--capture-session は1回だけ、空でない JSON のパスを指定してください");
+                    return false;
+                }
+                captureSessionPath = value;
+#endif
+                bCaptureSession = true;
+            }
+            else if (TryStripPrefix(args[i], kCaptureSessionOutputOption, value) ||
+                     args[i] == TEXT("--capture-session-output"))
+            {
+#if NORVES_BUILD_DEVELOPMENT
+                if (bHasCaptureSessionOutput || value.empty())
+                {
+                    LOG_ERROR("--capture-session-output は1回だけ、空でない出力先を指定してください");
+                    return false;
+                }
+                captureSessionOutput = value;
+#endif
+                bHasCaptureSessionOutput = true;
+            }
             else if (TryStripPrefix(args[i], kCapturePngOption, value))
             {
                 capturePngPath = value;
@@ -4165,6 +4217,119 @@ namespace Game
                 }
             }
         }
+        if (!bCaptureSession && bHasCaptureSessionOutput)
+        {
+#if NORVES_ENABLE_LOGGING
+            LOG_ERROR("--capture-session-output は --capture-session と併せて指定してください");
+#else
+            std::fputs("--capture-session-output は --capture-session と併せて指定してください\n", stderr);
+#endif
+            return false;
+        }
+#if NORVES_BUILD_DEVELOPMENT
+        if (bCaptureSession)
+        {
+            constexpr const TCHAR* incompatibleOptions[] = {
+                TEXT("--capture-png"), TEXT("--capture-views"), TEXT("--capture-sequence"), TEXT("--map-capture"),
+                TEXT("--camera-script"), TEXT("--camera-path-capture-time"), TEXT("--exit-after-rendered-frames"),
+                TEXT("--capture-views-settle-frames"), TEXT("--capture-hdr"), TEXT("--capture-aov"),
+                TEXT("--atmosphere-dump"), TEXT("--cloud-dump"), TEXT("--scene-view"),
+            };
+            for (const auto& argument : args)
+            {
+                String suffix;
+                if (TryStripPrefix(argument, TEXT("--renderer="), suffix) &&
+                    (suffix == TEXT("path-tracing") || suffix == TEXT("raster")))
+                {
+                    bSessionPathTracing = suffix == TEXT("path-tracing");
+                }
+                else if (TryStripPrefix(argument, TEXT("--path-tracing-debug-output="), suffix))
+                {
+                    using Rendering::PathTracingDebugOutput;
+                    if (suffix == TEXT("hit-distance"))
+                    {
+                        sessionPathTracingDebugOutput = PathTracingDebugOutput::HitDistance;
+                    }
+                    else if (suffix == TEXT("shading-normal"))
+                    {
+                        sessionPathTracingDebugOutput = PathTracingDebugOutput::ShadingNormal;
+                    }
+                    else if (suffix == TEXT("none") || suffix == TEXT("albedo") ||
+                             suffix == TEXT("metallic-roughness") || suffix == TEXT("sun-visibility"))
+                    {
+                        sessionPathTracingDebugOutput = PathTracingDebugOutput::None;
+                    }
+                }
+                for (const TCHAR* option : incompatibleOptions)
+                {
+                    if (TryStripPrefix(argument, option, suffix) && (suffix.empty() || suffix[0] == TEXT('=')))
+                    {
+                        LOG_ERROR("--capture-session は %s と併用できません", option);
+                        return false;
+                    }
+                }
+            }
+
+            String error;
+            if (!Rendering::LoadCaptureSessionFile(captureSessionPath, m_CaptureSessionPlan, error))
+            {
+                LOG_ERROR("--capture-session を読めません: %s", error.c_str());
+                return false;
+            }
+            if (Rendering::HasCaptureSessionPass(m_CaptureSessionPlan, Rendering::CaptureSessionPass::ObjectId))
+            {
+                LOG_ERROR("--capture-session の object_id はまだ撮れません");
+                return false;
+            }
+            if (bSessionPathTracing)
+            {
+                if (m_CaptureSessionPlan.MinimumPathTracingSamples == 0)
+                {
+                    LOG_ERROR("--capture-session でパストレーサーを使う場合は pathTracing.minSamples を指定してください");
+                    return false;
+                }
+                if (Rendering::MakeCaptureSessionAovExportOptions(m_CaptureSessionPlan).IsAnyRequested())
+                {
+                    LOG_ERROR("--capture-session ではパストレーサーでラスタの AOV の pass を使えません");
+                    return false;
+                }
+                if (sessionPathTracingDebugOutput == Rendering::PathTracingDebugOutput::None)
+                {
+                    LOG_WARNING("--capture-session のパストレーサーでは hit-distance または shading-normal を指定すると EXR も保存できます。今回は色だけを撮ります");
+                }
+            }
+            if (bHasCaptureSessionOutput)
+            {
+                m_CaptureSessionPlan.OutputDirectory = captureSessionOutput;
+            }
+
+            m_CaptureViewsRequest.clear();
+            if (!m_CaptureSessionPlan.bCameraPath)
+            {
+                for (const auto& frame : m_CaptureSessionPlan.Frames)
+                {
+                    if (frame.ViewName.find(TEXT(',')) != String::npos ||
+                        frame.ViewName.find(TEXT('\0')) != String::npos)
+                    {
+                        LOG_ERROR("--capture-session の視点名にカンマやヌル文字は指定できません");
+                        return false;
+                    }
+                    if (!m_CaptureViewsRequest.empty())
+                    {
+                        m_CaptureViewsRequest += TEXT(',');
+                    }
+                    m_CaptureViewsRequest += frame.ViewName;
+                }
+            }
+        }
+#else
+        if (bCaptureSession)
+        {
+            // Release ではログが無効なので、起動引数の警告を標準エラーに出す。
+            std::fputs("--capture-session は開発ビルドだけで使えます。無視します\n", stderr);
+            bCaptureSession = false;
+        }
+#endif
         if (!s_LoadScenePaths.empty())
         {
             if (!m_StartupSceneId.empty() &&
@@ -4232,7 +4397,7 @@ namespace Game
             }
         }
 #endif
-        if (!m_CaptureViewsRequest.empty())
+        if (!bCaptureSession && !m_CaptureViewsRequest.empty())
         {
             if (capturePngPath.empty())
             {
@@ -4266,8 +4431,25 @@ namespace Game
             m_CameraPathCaptureTime = -1.0;
             m_CameraPathCapturePngPath = {};
         }
+        if (bCaptureSession)
+        {
+            const String sceneId = m_bLauncherStartup ? String(Scenes::kLauncherSceneId) : m_StartupSceneId;
+            if (!m_MultiViewCapture.ConfigureSession(m_CaptureSessionPlan, sceneId, captureSessionPath,
+                                                     args, &m_SceneViewSwitch))
+            {
+                return false;
+            }
+            if (bSessionPathTracing)
+            {
+                m_MultiViewCapture.SetSessionPathTracing(sessionPathTracingDebugOutput);
+            }
+            LOG_INFO_F("CAPTURE_SESSION configured scene=%s frames=%zu mode=%s dir=%s",
+                       sceneId.c_str(), m_CaptureSessionPlan.Frames.size(),
+                       m_CaptureSessionPlan.bCameraPath ? "camera_path" : "views",
+                       m_CaptureSessionPlan.OutputDirectory.c_str());
+        }
 #endif
-        if (!m_CaptureViewNames.empty())
+        if (!bCaptureSession && !m_CaptureViewNames.empty())
         {
             // 保存先は --capture-png のパスのフォルダ（区切りが無ければ作業ディレクトリ）
             String captureDirectory = TEXT(".");
@@ -4617,7 +4799,7 @@ namespace Game
 
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
-            engine->GetEnvironment().SetPresetRoot(ResolveEnvironmentPresetRoot());
+            engine->GetEnvironment().SetPresetLocation(ResolveEnvironmentPresetRoot());
             // RenderWorld の設定はシーン切り替えを通して保持される。
             if (s_bSkyOcclusion)
             {
@@ -4788,7 +4970,7 @@ namespace Game
         }
         else
         {
-            saveDirectory = Platform::GetUserDataDirectory("Game");
+            saveDirectory = NorvesLib::Core::GEngine.GetRuntimePaths().GetUserDataDirectory();
         }
         if (!saveDirectory.empty())
         {
@@ -4968,12 +5150,10 @@ namespace Game
                 if (!bankAssets)
                 {
                     String looseRoot = m_TextureLooseAssetRoot;
-#if defined(NORVES_SOURCE_ASSET_DIR)
                     if (looseRoot.empty())
                     {
-                        looseRoot = String(NORVES_SOURCE_ASSET_DIR);
+                        looseRoot = NorvesLib::Core::GEngine.GetRuntimePaths().GetAssetRoot();
                     }
-#endif
                     if (!looseRoot.empty())
                     {
                         bankAssets = MakeShared<Asset::AssetSystem>(AnsiString(looseRoot.c_str()));
@@ -5642,9 +5822,25 @@ namespace Game
             m_SceneCycle.Update(*NorvesLib::Core::Engine::GEngine, *m_pGameModeStateMachine);
         }
 
+#if NORVES_BUILD_DEVELOPMENT
+        if (auto* engine = NorvesLib::Core::Engine::GEngine;
+            engine != nullptr && m_MultiViewCapture.IsFreezingSimulation() && m_SceneViewSwitch.IsRequested())
+        {
+            // 凍結中は PreSimulation が回らないため、World の Tick を止めたまま GameMode だけを dt = 0 で更新する。
+            engine->UpdateGameModeStateMachine(0.0f);
+            using ViewSwitchState = Game::Scenes::SceneViewSwitch::State;
+            const auto state = m_SceneViewSwitch.GetState();
+            if (state != ViewSwitchState::Requested)
+            {
+                LOG_INFO("CAPTURE_SESSION view_switch_tick view=%s result=%s", m_SceneViewSwitch.GetViewName().c_str(),
+                         state == ViewSwitchState::Applied ? "applied" : "failed");
+            }
+        }
+#endif
+
         // 保存の書き込みを毎フレーム進める。OnUpdate は PreUpdate の段にあり、ゲーム内ポーズ中も Bridge の停止中も毎フレーム走る。
-        // 状態機械は後の PreSimulation の先頭で保留をドレインするので、ここは遷移の途中ではなく、前のフレームの Tick・UI・
-        // モジュールで出た遷移の要求と、この OnUpdate で出た遷移の要求は保留として見える。保留がある間は書き込みを始めない。
+        // 状態機械は通常、後の PreSimulation で保留を処理する。撮影中の視点切り替えで状態機械を更新した場合も、
+        // ここで遷移の保留を確かめ、残っている間は書き込みを始めない。
         const bool bModeTransitionPending =
             m_pGameModeStateMachine != nullptr && m_pGameModeStateMachine->HasPendingTransitions();
         NorvesLib::Core::GEngine.GetSaveService().Update(bModeTransitionPending);
@@ -5861,6 +6057,12 @@ namespace Game
 
     bool GameApplicationHandler::ShouldAdvanceSimulation() const
     {
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_MultiViewCapture.IsFreezingSimulation())
+        {
+            return false;
+        }
+#endif
         // Bridge 無効なら従来挙動（常に進行）。
         if (!m_bBridgeEnabled)
         {
@@ -6217,11 +6419,8 @@ namespace Game
         for (std::size_t index = 0; index < scene->RequiredAssetCount; ++index)
         {
             const char *assetPath = scene->RequiredAssets[index];
-            String resolvedPath(assetPath);
-#if defined(NORVES_SOURCE_ASSET_DIR)
-            // 作業ディレクトリは実行ファイルのディレクトリなので、リポジトリの Assets を基準に探す。
-            resolvedPath = Platform::JoinPath(Platform::GetParentPath(String(NORVES_SOURCE_ASSET_DIR)), resolvedPath);
-#endif
+            // 作業ディレクトリは実行ファイルのディレクトリなので、内容のルート（資産のルートの親）を基準に探す。
+            const String resolvedPath = NorvesLib::Core::GEngine.GetRuntimePaths().ResolveContentPath(String(assetPath));
             if (!Platform::PathExists(resolvedPath))
             {
                 LOG_WARNING_F("SCENE_ASSET_MISSING scene=%s path=%s", scene->Id, assetPath);
@@ -6260,7 +6459,12 @@ namespace Game
 
         // 「all」は既定の視点（default）と残りの全視点。それ以外はカンマ区切りの視点の名前
         VariableArray<String> viewNames;
-        if (m_CaptureViewsRequest == String(TEXT("all")))
+        bool bExpandAll = m_CaptureViewsRequest == String(TEXT("all"));
+#if NORVES_BUILD_DEVELOPMENT
+        // セッションの名前はそのまま照合する。
+        bExpandAll = bExpandAll && m_CaptureSessionPlan.Frames.empty();
+#endif
+        if (bExpandAll)
         {
             viewNames.push_back(String(TEXT("default")));
             for (std::size_t index = 1; pScene != nullptr && index < pScene->ViewCount; ++index)
