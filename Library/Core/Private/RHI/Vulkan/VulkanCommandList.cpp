@@ -1467,6 +1467,16 @@ namespace NorvesLib::RHI::Vulkan
             throw std::runtime_error("DrawIndexedIndirect: 無効な間接バッファです");
         }
 
+        const auto& capabilities = m_device->GetCapabilities();
+        if (drawCount > capabilities.MaxDrawIndirectCount)
+        {
+            throw std::runtime_error("DrawIndexedIndirect: drawCount が装置の maxDrawIndirectCount を超えています");
+        }
+        if (drawCount > 1u && !capabilities.bMultiDrawIndirect)
+        {
+            throw std::runtime_error("DrawIndexedIndirect: drawCount が 1 より大きいのに multiDrawIndirect が有効ではありません");
+        }
+
         vkBuffer->NoteFrameResourceReference(offset, ~0ull);
         m_commandBuffer.drawIndexedIndirect(vkBuffer->GetVkBuffer(), offset, drawCount, stride);
     }
@@ -1516,7 +1526,7 @@ namespace NorvesLib::RHI::Vulkan
     {
         auto vkBuffer = DynamicPointerCast<VulkanBuffer>(indirectBuffer);
         if (!vkBuffer || (vkBuffer->GetUsage() & ResourceUsage::IndirectBuffer) != ResourceUsage::IndirectBuffer ||
-            (offset % 4u) != 0u || drawCount > m_device->GetMaxDrawIndirectCount() ||
+            (offset % 4u) != 0u || drawCount > m_device->GetCapabilities().MaxDrawIndirectCount ||
             (drawCount > 1u && (!m_device->GetCapabilities().bMultiDrawIndirect ||
                                 (stride % 4u) != 0u || stride < sizeof(DrawIndirectCommand))))
         {

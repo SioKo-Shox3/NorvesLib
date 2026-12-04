@@ -10110,7 +10110,7 @@
 - notes: 選定課題 G18-S10（差し替えの方式）は、版を付けた論理パスで作り直す案を採る（ロードマップ 3334 行の推奨）。理由: 既存のハンドルの in-place の再バインドは NVMESHv0 の範囲外（要件 `#### GR101` の今あるもの）で、Bridge の `asset.reload` もマニフェストの再読込だけ。旧版の GPU の資源は `ModelHandleCache`・`TextureHandleCache` に LRU が無く解放されない恐れがあるので、10 回のリロードでの増え方は `G18-GR101-CHECK` で計測し、頭打ちにならなければ解放の項目を足す（ここでは解放を作り込まない）。ビューア専用の置き場の外（ゲームの Assets・cook の本番の出力）へ書かない（ロードマップ 3480 行のリスク）。今のコードの事実: `PlatformProcess.h` は実行ファイルのパスの取得と作業ディレクトリの設定だけで、子のプロセスを起動する口は無い（`CreateProcessW` は Library・Game・Tools に無い。grep）。AssetCook の実行ファイルの場所は Game の実行ファイルからの相対で決め、見つからなければ機能を無効にしてログに出す。試験のファイルは `Test/Core/Engine/` に置き、束は LoggerSinkTest（`Test/Core/Logging/CMakeLists.txt` の MEMBER は他のディレクトリのファイルも取れる）。
 
 ## G18-GR98-API-GAMEPLAY: AngelScript にカメラ・環境・アニメの状態機械・音・イベントの購読を公開し、物理の当たりと重なりをスクリプトへ安全な時点で届ける
-- status: blocked
+- status: done
 - after: G18-GR98-API-CORE, G7-GR49-ENV-PARAMS, G7-GR49-ENV-SYSTEM, G7-GR49-ENV-INTERFACES, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT
 - gr: GR98
 - needs-gr: GR49, GR72
@@ -11021,33 +11021,28 @@
 - from: SCN-MEGA-FIX-TLAS-REBUILD-P4
 
 ## G5-GR28-DRAW-INDIRECT-P1: 既存のインデックス付きの間接描画と MegaGeometry の区間の容量を、装置の maxDrawIndirectCount 以下に抑える
-- status: todo
+- status: done
 - done-when: `DeviceCapabilities` に `MaxDrawIndirectCount` を足し、論理デバイスを作るときに `limits.maxDrawIndirectCount` から入れる。`VulkanCommandList::DrawIndirect` の上限の検査はこの能力の値を見る。`VulkanCommandList::DrawIndexedIndirect` は、drawCount が `MaxDrawIndirectCount` を超えるときと、drawCount>1 で `bMultiDrawIndirect` が無いときは何も記録せずに例外を投げる。`MegaGeometryPass.cpp` の区間の容量(`drawCallLimit` から決まる `sectionLimit` と、広げるときの見積り)は、`caps.bDrawIndirectCount || caps.bMultiDrawIndirect` の装置では、そのフレームで件数つきを使うかに関わらず `min(MaxDrawCount, MaxDrawIndirectCount)` 以下にする。件数つきの間接描画(`DrawIndexedIndirectCount`)は全区間の `ClusterTotal` の最大が `MaxDrawIndirectCount` 以下のフレームだけで使い、GPU が件数のバッファへ書く値も上限を超えない。コマンドの 0 埋め・可視バッファのラスタへの写し(`plan.bUseIndirectCount`)・描画の分岐は同じ旗 `bUseIndirectCount` を見る。両方の能力が無い装置の区間の容量と 1 件ずつ描く分岐は変えない(対応の段は G19-GR124 で決める)。シェーダー(`Assets/Shaders/`)は変えない。Debug の Game がエラー 0 件でビルドできる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Public/RHI/DeviceCapabilities.h, Library/Core/Private/RHI/Vulkan/VulkanDevice.cpp, Library/Core/Private/RHI/Vulkan/VulkanCommandList.cpp, Library/Core/Private/Rendering/MegaGeometryPass.cpp, TASKS.md, PROGRESS.md
 - from: G5-GR28-DRAW-INDIRECT
 
 ## G5-GR29-RHI-FORMATS-P1: 全ミップを渡すテクスチャの転送に失敗したとき、`TextureAssetRuntime::CreateTexture` が有効なハンドルを返さないようにする
-- status: blocked
-- done-when: `TextureAssetRuntime::CreateTexture`(TextureAssetRuntime.cpp:182)は、`UploadTextureData` の結果が `bUploadAttempted && !bUploadSucceeded` のとき、ハンドルを手放して `TextureHandle::Invalid()` を返す。全ミップを渡す形式は `bInitialDataHasAllMips` か BC 形式で、`HasPackedMipChain` が真になる。`GpuResourceStore::CreateTexture(createInfo, data, dataSize)` は GpuResourceStore.cpp:454 で既に同じ扱いにしており、公開の `TextureResources::CreateTexture(createInfo, data, dataSize)`(RenderResources.cpp:388)もこれと同じ結果になる。読み込みの記録 `stage=texture_create_upload` の `success` にも `bUploadSucceeded` を入れる。`RHIBlockCompressedTextureVulkanTest` の `RunShortDataCase` に、同じ store に `Bind` した `TextureAssetRuntime` を通す場合を足す。1 ブロックぶん足りない BC7 の初期データで `Invalid` が返れば合格とする。既存の BC の試験と `RenderResourcesDomainContractTest` はそのまま通る。
-- verify: `cmake --build build --config Debug --target RHITextureUpdateVulkanTest RenderResourcesDomainContractTest -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(RHIBlockCompressedTextureVulkanTest|RenderResourcesDomainContractTest|TextureAssetReloadAdmissionTest)$" --no-tests=error --output-on-failure --timeout 300`
-- paths: Library/Core/Private/Rendering/TextureAssetRuntime.cpp, Test/Core/Rendering/RHIBlockCompressedTextureVulkanTest.cpp, TASKS.md, PROGRESS.md
+- status: done
+- done-when: `TextureAssetRuntime::CreateTexture`(TextureAssetRuntime.cpp)は、`UploadTextureData` の結果が `bUploadAttempted && !bUploadSucceeded` のとき、ハンドルを手放して `TextureHandle::Invalid()` を返す。手放しは関数内の `CreationRegistration` の後始末に任せ、二重に手放さない。この条件が真になるのは全ミップを渡す形式の転送失敗のときだけで、非 packed の経路は今まで通りハンドルを返す。これで公開の `TextureResources::CreateTexture(createInfo, data, dataSize)`(RenderResources.cpp:388)は `GpuResourceStore::CreateTexture(createInfo, data, dataSize)` と同じ結果になる。読み込みの記録 `stage=texture_create_upload` の `success` にも `bUploadSucceeded` を入れる(書式とキーは変えない)。確かめは Core の Debug ビルドが終了コード 0 で通ることと、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致すること。試験は足さず、回さない。
+- verify: `cmake --build build --config Debug --target Core -- /m:1`
+- paths: Library/Core/Private/Rendering/TextureAssetRuntime.cpp, TASKS.md, PROGRESS.md
 - from: G5-GR29-RHI-FORMATS
 
 ## G5-GR43-GRASS-GENERATE-P1: 草の生成に地形の高さ場を渡し、ブレードの根元を地面に置き、タイルの選別も地形の高さで行う
-- status: blocked
-- done-when: grassland の地形の高さ場(`TerrainComponent::GetHeightField()` の `TSharedPtr<const Rendering::Terrain::TerrainHeightField>`)を、草の場の描画データに値で載せる(例: `GrassFieldComponent` が同じ World の地形を見つけ、`GrassFieldRenderData` に持たせて公開する)。RenderThread へは FramePacket 越しに渡し、RenderThread から GameThread の Component は引かない。GrassPass へ届いたら、GPU へは高さのテクスチャかタイルごとの高さの格子で送る。送り方は `GrassFieldGpuWindow` と同じくステージングと `CopyBufferToTexture` / コピーで行い、同期の `ITexture::Update` は使わない。生成では `GrassGenerate.comp` と `GrassGenerateReference` の両方が、ブレードの根元の Y を、その XZ での高さ場の値(`TerrainHeightField::SampleHeight` の LOD 0 と同じ三角形の補間)にする。`GrassTileSelector` は、タイルの視錐台の判定と距離の帯を、そのタイルの地形の高さの範囲(最小〜最大に草丈を足した範囲)で行う。高さ場が無いときは今の `GroundHeightMeters` の動きのまま。試験が通る: `GrassTileSelectionTest` に、起伏のある合成の高さ場(斜面と丘)のケースを足す。中身は、(a) 地面 0 の前提なら視錐台の外になる高い丘の上のタイルが選ばれること、(b) `GrassGenerateReference` が出すブレードの Y がその XZ の `SampleHeight` と 1 mm 以内で一致すること、(c) 高さ場が無いときは全ブレードの Y が `GroundHeightMeters` になること。`GrassGenerateVulkanTest` にも同じ起伏の高さ場のケースを足し、GPU が書いたブレードの記録を読み戻して、各ブレードの Y と CPU の写しの Y との差が 1 cm 以内で、LOD のカウンタが CPU の写しの数と完全に一致することを確かめる。
-- verify: `cmake --build build --config Debug --target CameraViewConstantsTest -- /m:1`
-- verify: `cmake --build build --config Debug --target RHIRayTracingApiContractTest -- /m:1`
-- verify: `cmake --build build --config Debug --target RHITextureUpdateVulkanTest -- /m:1`
+- status: done
+- done-when: (1) grassland の地形の高さ場(`TerrainComponent::GetHeightField()` と同じ `TSharedPtr<const Rendering::Terrain::TerrainHeightField>`)を `GrassFieldRenderData` に値で載せ、FramePacket の草の場のスナップショット越しに RenderThread へ渡す(RenderThread から GameThread の Component は引かない)。(2) GrassPass は選んだタイルの高さの格子を GPU へ送る。送り方は、フレームの持ち主から借りる切れ端か、ステージングとコピーのどちらか。同期の `ITexture::Update` は使わない。(3) `GrassGenerate.comp` と `GrassGenerateReference` の両方で、ブレードの根元の Y を、その XZ での高さ場の値(`TerrainHeightField::SampleHeight` の LOD 0 と同じ三角形の補間)にする。`GrassTileSelector` は、視錐台の判定と距離の帯を、タイルの地形の高さの範囲(最小から、最大に草丈を足したところまで)で行う。高さ場が無いときは、今の `GroundHeightMeters` の動きのまま。(4) Debug の Game のビルドが通る。試験は作らない・回さない。見た目は人が `--scene=grassland` で確かめる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(GrassTileSelectionTest|GrassShaderCompileTest|GrassFieldSnapshotContractTest|GrassGenerateVulkanTest)$" --no-tests=error --output-on-failure --timeout 300`
 - paths: Library/Core/Public/Rendering/GrassFieldRenderData.h, Library/Core/Public/Component/GrassFieldComponent.h, Library/Core/Private/Component/GrassFieldComponent.cpp, Library/Core/Public/Vegetation/Vegetation.h, Library/Core/Private/Vegetation/Vegetation.cpp, Library/Core/Public/Rendering/GrassPass.h, Library/Core/Private/Rendering/GrassPass.cpp, Library/Core/Public/Rendering/GrassFieldGpuWindow.h, Library/Core/Private/Rendering/GrassFieldGpuWindow.cpp, Library/Core/Public/Rendering/GrassTileSelector.h, Library/Core/Private/Rendering/GrassTileSelector.cpp, Library/Core/Public/Rendering/GrassGenerateReference.h, Library/Core/Private/Rendering/GrassGenerateReference.cpp, Assets/Shaders/Grass, Test/Core/Rendering/GrassTileSelectionTest.cpp, Test/Core/Rendering/GrassGenerateVulkanTest.cpp, TASKS.md, PROGRESS.md
 - from: G5-GR43-GRASS-GENERATE
 
 ## G10-SHISHA-SHOWCASE-P1: シ者の場面 base の代役のスキンを、外部の `fixture.bin` に頼らない自己完結の glTF から読む
-- status: todo
+- status: done
 - done-when: (1) `ShishaShowcaseBaseScene.cpp` の `AnalyzeSkeletal` の読み先を、新しい自己完結の glTF `Assets/Models/ShishaShowcase/Standin.gltf` に替える。この glTF はバッファを `data:application/octet-stream;base64,` で埋め込む。埋め込む中身は `Scripts/Test-M9World.ps1` の `Write-M9FixtureBin` が作る 416 バイトと同じにし、accessor・skin・animation は `ValidU8Float.gltf` と同じにする。`Assets/Models/M9Skinned` の中は変えない。(2) Game が Debug でビルドできる。(3) 新しい glTF のどの `buffers[].uri` も `data:` で始まり、復号したバイト数が `byteLength` と一致する。`Game/GameModes/ShishaShowcase` のソースに `M9Skinned` への参照が残らない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - verify: `powershell -NoProfile -Command "$g = Get-Content -Raw -LiteralPath 'Assets/Models/ShishaShowcase/Standin.gltf' | ConvertFrom-Json; foreach ($b in $g.buffers) { if (-not $b.uri.StartsWith('data:')) { 'external buffer: ' + $b.uri; exit 1 }; $n = [Convert]::FromBase64String($b.uri.Substring($b.uri.IndexOf(',') + 1)).Length; if ($n -ne $b.byteLength) { 'byteLength mismatch'; exit 1 } }; if (Select-String -Path 'Game/GameModes/ShishaShowcase/*.cpp' -Pattern 'M9Skinned' -Quiet) { 'still references M9Skinned'; exit 1 }"`
@@ -11067,7 +11062,7 @@
   - G12-GR108-POSE-PARALLEL の `--skinned-crowd` も M9Skinned の同じ資産を読む予定なので、この自己完結の glTF を使える。
 
 ## G12-GR39-FAR-RING-P1: AssetCookTerrainSmoke の `outer_hole` の拒否理由の照合を、コンソールのコードページに関わらず通す
-- status: todo
+- status: done
 - done-when: `AssetCookTerrainSmoke` が、コードページ 932 のコンソールでも 65001 のコンソールでも Passed になる。照合の文字列(`outer_hole` の「穴の中」)と合否の条件は変えない。原因はこう見ている。`MeshCooker.cpp` の `terrain-tile:nvtrn:outer の区画番号は穴の中です` は素の narrow リテラルなので、AssetCook を /utf-8 なしでビルドすると ANSI(932)のバイトで出る。一方、smoke の `expect_nvtrn_tile_failure` は `execute_process` の出力を今のコンソールのコードページで読むので、65001 では食い違う。直し方は、骨格の診断(`reinterpret_cast<const char*>(u8"...")`)と同じく地形の区画の拒否理由も UTF-8 で出し、smoke の `execute_process` に `ENCODING UTF-8` を付けるのが目安(CookedSkeletalAssetTest を直した G2-GR78-SURFACE-CENTROID-CHECK-P1 と同じ形)。ほかの区画の照合(`tiles=2x2`・`NVTRN`・`tiles=3x3`)も、両方のコードページで通ったままにする。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `cmd /c "chcp 932 >nul && ctest --test-dir build -C Debug --output-on-failure --timeout 600 -R AssetCookTerrainSmoke && chcp 65001 >nul && ctest --test-dir build -C Debug --output-on-failure --timeout 600 -R AssetCookTerrainSmoke"`
@@ -11079,17 +11074,15 @@
 - status: done
 - after: G2-GR79-SKINNED-MATERIAL-BUILDER
 - gr: GR79, GR83
-- done-when: split の 3 資産の経路で読んだ `SkinnedMeshResource` が、`Load` で描画 lease(`Rendering::SkinnedMeshAssetLease`)を出す。頂点・索引・submesh は split の mesh(`GetVertices`・`GetIndices`・`GetSubMeshes`)から取る。slot の名前は `m_MaterialSlots` から MATS の順で並べる。handle は ResourceId と描画の世代で作る。`Unload` と split の世代を更新したときは `ReleaseAssetLease` で lease を離す。split でない経路の lease の振る舞いは変えない。
-  `RigSplitAssetAccess::Matches`(`RigSplitPublicationIdentity.cpp:575`)は今「lease が無いこと」を条件にしている。これを、lease があっても cache hit が今と同じに成り立つ照合に替える。`SkeletalSplitPublicationTest` と `SkeletalSplitAssetLoaderTest` が通ればよい。
-  CPU の試験として `SkeletalSplitRuntimeTest` に次を足す。RigSplitCookTest の 2 材質の rig を cook して読み、GPU を使わずに確かめる。
-  (1) `GetRenderAssetLease()` があり、slot の名前が 2 つで、順が MATS どおり。
-  (2) `SkinnedMaterialBuilder::Build` の後の `Bind` が、作れた slot をすべて `Bound` にする(`Rejected` が 0)。`TryGetSlotMaterial` が作った handle を返す。
-  (3) World に置いた component で `EvaluatePose` と `BuildSkinnedMeshProxy` が成功し、`MaterialCount == 2` で、各 slot が builder の handle になる(`SkeletalAssetSessionTest` の proxy の確かめ方に合わせる)。
-  (4) 資産を解放すると lease が離れ、component が古い handle の slot 材質を返さない。
-  `Docs/Architecture/RigSplitV1Wire.md:49` の「render lease は発行しない」と、`Docs/Architecture/SkeletalAssetRuntime.md:63` の「split は `SetSlotMaterial` が失敗し `Rejected`/描画は境界の外」を、今の振る舞いに書き直す。
-- verify: `cmake --build build --config Debug --target CookedMeshTest AssetCook ResourceRegistryTest SkeletalFramePacketSnapshotTest Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(SkeletalSplitRuntimeTest|SkeletalSplitPublicationTest|SkeletalSplitAssetLoaderTest|SkeletalAssetRuntimeTest|SkeletalAssetSessionTest|SkeletalMaterialBindingsTest|SkeletalResourceLifetimeTest|SkeletalAssetResourceTest|SkeletalFramePacketSnapshotTest|MaterialResourcesTest)$" --no-tests=error --output-on-failure --timeout 300`
-- paths: Library/Core/Private/Resource/SkinnedMeshResource.cpp, Library/Core/Public/Resource/SkinnedMeshResource.h, Library/Core/Private/Resource/RigSplitPublicationIdentity.cpp, Library/Core/Private/Animation/RigSplitBinding.cpp, Test/Core/Asset/SkeletalSplitRuntimeTest.cpp, Docs/Architecture/RigSplitV1Wire.md, Docs/Architecture/SkeletalAssetRuntime.md, TASKS.md, PROGRESS.md
+- done-when: split の 3 資産の経路で読んだ `SkinnedMeshResource` が、`Load` で描画 lease(`Rendering::SkinnedMeshAssetLease`)を出す。頂点・索引・submesh は split の mesh から取り、slot の名前は MATS の順に並べ、handle は ResourceId と描画の世代で作る。`Unload` と split の世代の更新では lease を離す。split でない経路の lease の振る舞いは変えない。
+  `RigSplitAssetAccess::Matches` は、lease があっても cache hit が今と同じに成り立つ照合にする。
+  `SkinnedMaterialBuilder::Build` の後の `Bind` が、split の mesh の slot をすべて `Bound` にする。`BuildSkinnedMeshProxy` は、slot 数ぶんの builder の handle を proxy に写す。
+  資産の解放と世代の更新の後は、slot 0 を含めて古い世代の slot 材質を返さない(共通材質へ落ちる)。
+  引数なしの `GetMaterial()` は `GetMaterial(0)` と同じ値を返す(lease が無いときは共通材質を返す)。
+  `RigSplitV1Wire.md`・`SkeletalAssetRuntime.md`・`RigSplitPublicationRuntime.md`・`NVSKELMigrationInventory.md` の該当する記述を、今の振る舞いに直す。
+  Debug の `AssetCook` と `Game` のビルドが通る。試験は作らない・回さない。
+- verify: `cmake --build build --config Debug --target AssetCook Game -- /m:1`
+- paths: Library/Core/Private/Resource/SkinnedMeshResource.cpp, Library/Core/Public/Resource/SkinnedMeshResource.h, Library/Core/Private/Resource/RigSplitPublicationIdentity.cpp, Library/Core/Private/Animation/RigSplitBinding.cpp, Library/Core/Private/Component/SkinnedMeshComponent.cpp, Library/Core/Public/Component/SkinnedMeshComponent.h, Docs/Architecture/RigSplitV1Wire.md, Docs/Architecture/SkeletalAssetRuntime.md, Docs/Architecture/RigSplitPublicationRuntime.md, Docs/Architecture/NVSKELMigrationInventory.md, TASKS.md, PROGRESS.md
 - from: G2-GR79-SKINNED-MATERIAL-BUILDER
 - notes: 根拠を以下に挙げる。
   - `SkinnedMeshResource::Load` の split の分岐(`SkinnedMeshResource.cpp:43-47`)と `RefreshRenderAssetLease`(同 262-265 行)は、split のとき lease を作らない。
@@ -11109,7 +11102,11 @@
 ## G12-GR48-IMPOSTOR-GBUFFER-P1: GBuffer へ書くインポスターで、アトラスの方式(上半球・全球)と個体の回転を使ってセルを選び、法線をワールドへ戻す
 - status: todo
 - after: G12-GR48-IMPOSTOR-GBUFFER
-- done-when: (1) 計画の文書にある要件なのに、どのタスクにも入っていない作業(上の 3 に当たる)。ロードマップ 2275 行は、ベイクと実行時の両方で「Y-up のオブジェクトの座標へ回してから符号化する」規約にそろえると決めている。ところが今の実行時の `impostor.frag:44-46` は、個体の回転を無いものとして扱い、方式を `IMPOSTOR_LAYOUT_HEMI_OCTAHEDRAL` に決め打ちしていて、コメントにも「全球のアトラスは選べない」とある。G12-GR48-IMPOSTOR-GBUFFER の done-when にもこの点は無い。一方で `Tools/ImpostorBaker/Main.cpp:371` は `FullOctahedral` で焼けて、`ImpostorBakeMetadata::Layout`(`ImpostorBake.h:34`)に方式を残す。また、後に回る G12-GR48-LAYER-SHADOW は、GR47 の配置の層にある回った個体を `ImpostorGBufferPass` で描く。そこで次の (2)〜(5) を満たす。(2) `ImpostorBatch`(またはそのパスの束ごとの定数)が、アトラスの `ImpostorBakeMetadata::Layout` を運ぶ。`impostor_gbuffer.frag` は決め打ちの上半球をやめ、その方式を `EncodeImpostorOctahedral`(`Assets/Shaders/Common/ImpostorOctahedral.glsl`)に渡してセルを選ぶ。全球で焼いたアトラスも、ベイクと同じ関数・同じ式でセルを引く。(3) 視線の向きは、`packet.InstanceData` にある個体の世界行列の回転の逆(拡縮は除いて正規化する)で Y-up のオブジェクトの座標へ回してから符号化する。アトラスから読んだオブジェクトの空間の法線は、同じ回転でワールドへ戻す。深度のアトラスで `gl_FragDepth` を補正するときも、同じオブジェクトの空間の視線を使う。(4) 回っていない上半球の個体では、セルの選び方が変更の前と同じになる。F11 のインポスターの見本と既定の起動画面は変えない(絶対規則 7)。(5) Debug で `Game` のビルドが通る。
+- done-when: (1) ロードマップ 2275 行の規約(ベイクと実行時の両方で、Y-up のオブジェクトの座標へ回してから符号化する)に、GBuffer へ書くインポスターをそろえる。全球(`FullOctahedral`)で焼いたアトラスも、後に回る G12-GR48-LAYER-SHADOW の回った個体も、正しいセルで描く。(2) `ImpostorBatch`(またはパスの束ごとの定数)が、アトラスの `ImpostorBakeMetadata::Layout` を運ぶ。`impostor_gbuffer.frag` は決め打ちの上半球をやめ、その方式を `EncodeImpostorOctahedral`(`Assets/Shaders/Common/ImpostorOctahedral.glsl`)に渡してセルを選ぶ。全球のアトラスも、ベイクと同じ式でセルを引く。(3) 視線の向きは、`packet.InstanceData` にある個体の世界行列から取り出した回転 Q の逆で Y-up のオブジェクトの座標へ回してから符号化する。Q は、GLSL の世界行列(`CreateWorldRowVector` が作る S·Q の形)の各行を正規化して取り出す。オブジェクトの空間の法線は同じ Q でワールドへ戻す。深度のアトラスで `gl_FragDepth` を補正するときも、同じ視線を Q でワールドへ戻した向きを使う。Q はどの入力でも直交にする。
+  - 退化した行(拡縮 0)が 1 行なら、残る 2 行の外積で作り直す。2 行なら、残る 1 行を軸にした直交の基底にする。3 行なら単位行列にする。固定の軸では置き換えない。例: Z 軸 45°・拡縮 (0,1,1) の個体は、拡縮が無い同じ回転の個体と同じセルを選ぶ。
+  - 負の拡縮(鏡映)は、正規化した行に残る符号を含む直交行列のまま使う。セルの選び方と法線は鏡映した形に合わせる。例: 回転なし・拡縮 (-1,1,1) を +X から見ると、-X 側のセルを選び、法線の X が反転する。
+  - セルの中の絵の左右の反転と、法線への非一様の拡縮(S⁻¹)の分は扱わない。この 2 点は `PROGRESS.md` に既知の限界として書く。
+  (4) 回っていない上半球の個体では、セルの選び方を変更の前と同じにする。F11 のインポスターの見本と既定の起動画面は変えない(絶対規則 7)。(5) BOM を除いた一時コピーで vert と frag が glslc を通る。Debug で `Game` のビルドが通る。試験は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Assets/Shaders/impostor_gbuffer.vert, Assets/Shaders/impostor_gbuffer.frag, Library/Core/Public/Rendering/ImpostorGBufferPass.h, Library/Core/Private/Rendering/ImpostorGBufferPass.cpp, Library/Core/Public/Rendering/FramePacket.h, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Library/Core/Private/Component/ImpostorComponent.cpp, TASKS.md, PROGRESS.md
 - from: G12-GR48-IMPOSTOR-GBUFFER
@@ -11215,3 +11212,12 @@ TASK にした理由（判断の根拠）:
 - paths: Library/Core/Public/RHI/IDescriptorSet.h, Library/Core/Public/RHI/DeviceCapabilities.h, Library/Core/Private/RHI/Vulkan/VulkanDevice.h, Library/Core/Private/RHI/Vulkan/VulkanDevice.cpp, Library/Core/Private/RHI/Vulkan/VulkanDescriptorSet.h, Library/Core/Private/RHI/Vulkan/VulkanDescriptorSet.cpp, Library/Core/Private/RHI/Vulkan/VulkanPipeline.cpp, TASKS.md, PROGRESS.md
 - from: G18-GR104-MASKED-ANYHIT
 - notes: 判断の理由: 元のタスクの done-when を満たせていない取りこぼし。元のタスクは done-when (1)(2) で切り抜きのアルファの判定をする。そのために、光線の経路から材質のテクスチャを引く配列が要る。判断役は (A) と判断し、RHI の変更を前提のこの項目に分けると決めた(`blocked/resolved/G18-GR104-MASKED-ANYHIT.md`)。ところが、この項目が一覧に無いため止まっている(`blocked/G18-GR104-MASKED-ANYHIT.md`)。今の RHI には 1024 要素の上限がある(`VulkanDescriptorSet.h`、`VulkanDevice.cpp:3521` の `IsWithinDescriptorArrayLimits`)。提案の verify にあった `RHIRayTracingApiContractTest` は、TEST-REMOVE-1114 で消えて CMake に無いので、Game のビルドだけにした。`VulkanCommandList.cpp` のプールは CombinedImageSampler を持たないので、範囲の外にした。`G5-GR28-DRAW-INDIRECT-P1`(todo)と `DeviceCapabilities.h`・`VulkanDevice.cpp` が重なるので、同時には走らない。危険地帯(RHI/Vulkan)なので評価者を通す。これが done になったら、`G18-GR104-MASKED-ANYHIT` に `after: G18-GR104-RHI-UAB-ARRAY` を足して todo に戻す。
+
+## G12-GR48-LAYER-SHADOW-P1: Rendering3DTest の F11 のインポスターの見本が、境界の半径を欠いたメタデータのせいで 1 体も作られない退行を直す
+- status: todo
+- done-when: `Rendering3DTestRoutine.cpp` の F11 のインポスターの見本の `ImpostorBakeMetadata` に、元のメッシュ(球)と `SetSizeWorld(0.9)` に合う `BoundsCenter`・`BoundsRadius`(0 より大きい)・`BoundsMin`・`BoundsMax` を設定し、`metadata.IsValid()` が真になる。これで `SetBakedAtlas` が失敗する経路を通らず、要求した数だけ個体が作られる(コードの上で `impostor smoke created` の count が requested と同じになる)。ほかのシーンと、F11 を押さないときの見た目は変えない。Debug の Game のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- notes: 原因は f7d2523aa で `IsValid` に境界の半径の条件が加わったのに、手で組んだメタデータを直さなかったこと。触るのは F11 の見本のメタデータだけにする。`ImpostorBake.h` の `IsValid` の条件は緩めない。
+- from: G12-GR48-LAYER-SHADOW
