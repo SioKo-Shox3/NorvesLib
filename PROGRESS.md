@@ -14574,3 +14574,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U12 洪水の制限の表を短い排他の中で作り直す: 着地(直し 0 回)
 - U13 Windows の下回りで報告のときに環境を読まず、大文字・小文字を区別しない比べの口を足す: 着地(直し 0 回)
 - U14 報告の書き手の伏せ字・保存先の初期化・GPU 名を直し、タスクの verify を通す: 着地(直し 0 回)
+
+## G19-GR112-CRASH-WRITER 評価の差し戻しの直し(2026-12-04、run 20261204-062456 の反復 1〜2、完了)
+- Done: 反復 1 の差し戻しの 4 点を直した。①洪水の制限の表(64 枠 + 共有のあふれ枠 1 つ)を `Thread::Atomic` の短い排他で守り、排他の中で時刻を取り、自分のキー・空き・窓の過ぎた枠を全枠から探す。今の秒の枠は追い出さず、満杯の間はあふれ枠で数える。窓の過ぎた枠の省略は排他の中で控えて 0 にし、排他を出てから「省略 N 件」の行を書く(同じ秒に同じ書式が 30 件を超えて通らず、省略の件数も失わない) ②報告のときに環境変数と %TEMP% を読まない。伏せ字の情報と %TEMP% は起動時(`InitializeCrashReporter`)の写しだけを使い、写しが無ければ伏せ字の欄を `<redacted>` にし、`report.txt` の schema の次に `redaction=applied` か `redaction=unavailable` の行、`log_tail.txt` の先頭に伏せた旨の 1 行を書く ③`ConfigureStorage` は保存先の指定(nullptr・空を含む)に依らず `InitializeCrashReporter` を呼んでその成否を返す(保存先が長すぎれば保存先を変えずに false) ④`gpu_name` も伏せ字に通し、利用者名・PC 名・`%USERPROFILE%` の照合を UTF-8 のコード点ごとの比べにした(ASCII は表で、BMP の非 ASCII は `CompareStringOrdinal` の大文字の表で同一視する)。あわせて `AppLauncher.cpp` の英語のログ文 3 つを日本語にした。
+- 確かめ: 最後の単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(どちらも Game.exe のリンクまで。`CL_MPCount=1`、回し直し 0 回)。CrashReporter・AppLauncher・DiagnosticLogRing・WindowsPlatformCrash・LogRingSink・CrashBreadcrumbs に由来する warning・error は Debug・Release とも 0 件。出力は `.harness/runs/20261204-062456/verify-G19-GR112-CRASH-WRITER-U14-debug-release.txt`。ctest の verify の行は試験を作らない・回さない決まりにより回していない。
+- Next: G19-GR112-CRASH-HANDLERS(起動時に `ConfigureStorage` を呼んで伏せ字の情報・%TEMP%・ダンプの専用のスレッドを用意し、未処理の例外・terminate・abort から `ReportFatal` を呼ぶ)、G19-GR112-GPU-LOST。
+- 人が見るときの見どころ: 呼ぶ所がまだ無いので、ゲームの動きと見た目は変わらない。開発ビルドのログのうち、トレースを開けなかったときの警告とアプリケーションの開始・終了の 2 行が日本語になる。
+- Notes: 洪水の表の排他は、組み込みでは Logger が sink を直列に呼ぶので取り合わない。既知の限界: 1 秒に 94 を超える別々の書式が出る瞬間だけ、その先が省略になる。`InitializeCrashReporter`(`ConfigureStorage`)を呼ぶ前に報告すると伏せ字の欄は `<redacted>` になり、%TEMP% への退避と crash.dmp は使えない。8.3 の短い名前の `%USERPROFILE%` と、BMP の外の文字の大文字・小文字の違いは伏せない。
+- Notes: 規約 3(シングルトン禁止)の例外として診断の状態を自由関数 + 翻訳単位の中の静的な POD にしたことは、引き続き作者の確認が要る(UNCERTAIN、ロードマップ A10)。
