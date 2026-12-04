@@ -216,6 +216,7 @@ namespace NorvesLib::Core::Component
                 return;
             }
             StoreMaterial(Rendering::MaterialHandle::Invalid());
+            ClearSlotZeroOverride();
             ReleaseOwnedMaterial();
             MarkRenderStateDirty();
             m_MaterialTextureBinding.Reset();
@@ -281,6 +282,7 @@ namespace NorvesLib::Core::Component
                 if (m_OwnedMaterial.IsValid())
                 {
                     StoreMaterial(m_OwnedMaterial);
+                    ClearSlotZeroOverride();
                     MarkRenderStateDirty();
                 }
                 else
@@ -288,6 +290,17 @@ namespace NorvesLib::Core::Component
                     LOG_WARNING("SKINNED_MATERIAL_CREATE_FAILED 基本色テクスチャの材質を作れません");
                 }
             }
+        }
+    }
+
+    void SkinnedMeshComponent::ClearSlotZeroOverride()
+    {
+        const auto lease = GetMaterialBindingLease();
+        if (lease)
+        {
+            const auto handle = lease->GetHandle();
+            const uint32_t count = lease->GetMaterialSlotNames().empty() ? 1u : static_cast<uint32_t>(lease->GetMaterialSlotNames().size());
+            (void)m_SlotMaterials.Set(handle.Id, handle.Generation, count, 0, 0);
         }
     }
 
@@ -541,6 +554,7 @@ namespace NorvesLib::Core::Component
     void SkinnedMeshComponent::SetMaterial(Rendering::MaterialHandle material)
     {
         StoreMaterial(material);
+        ClearSlotZeroOverride();
         if (material != m_OwnedMaterial)
         {
             ReleaseOwnedMaterial();
@@ -552,6 +566,12 @@ namespace NorvesLib::Core::Component
 
     Rendering::MaterialHandle SkinnedMeshComponent::GetMaterial() const
     {
+        // slot 0 の別名。描画 lease が無く slot を引けないときは共通材質を返す。
+        Rendering::MaterialHandle material;
+        if (TryGetSlotMaterial(0u, material))
+        {
+            return material;
+        }
         return LoadMaterial();
     }
 
@@ -692,13 +712,9 @@ namespace NorvesLib::Core::Component
         }
         const auto handle = lease->GetHandle();
         const uint32_t count = lease->GetMaterialSlotNames().empty() ? 1u : static_cast<uint32_t>(lease->GetMaterialSlotNames().size());
-        if (!m_SlotMaterials.Set(handle.Id, handle.Generation, count, slot, slot == 0 ? 0 : material.Id))
+        if (!m_SlotMaterials.Set(handle.Id, handle.Generation, count, slot, material.Id))
         {
             return false;
-        }
-        if (slot == 0)
-        {
-            StoreMaterial(material);
         }
         MarkRenderStateDirty();
         return true;
@@ -710,6 +726,7 @@ namespace NorvesLib::Core::Component
         return slot >= 0 && SetSlotMaterial(static_cast<uint32_t>(slot), material);
     }
 
+    // 同じ世代の指定 slot、同じ世代の slot 0、共通材質の順に材質を引く。
     bool SkinnedMeshComponent::TryGetSlotMaterial(uint32_t slot, Rendering::MaterialHandle& out) const
     {
         const auto lease = GetMaterialBindingLease();
@@ -719,8 +736,10 @@ namespace NorvesLib::Core::Component
         }
         const auto handle = lease->GetHandle();
         const uint32_t count = lease->GetMaterialSlotNames().empty() ? 1u : static_cast<uint32_t>(lease->GetMaterialSlotNames().size());
+        uint64_t slot0Id = 0;
         uint64_t id = 0;
-        if (!m_SlotMaterials.TryGet(handle.Id, handle.Generation, count, slot, LoadMaterial().Id, id))
+        if (!m_SlotMaterials.TryGet(handle.Id, handle.Generation, count, 0, LoadMaterial().Id, slot0Id) ||
+            !m_SlotMaterials.TryGet(handle.Id, handle.Generation, count, slot, slot0Id, id))
         {
             return false;
         }

@@ -87,7 +87,7 @@ SkeletonResource/SkinnedMeshResourceにはvalidated値をLoad前に設定する�
 
 palette = IBM * jointGlobal * ROOT * inverse(M)。JointModelMatricesはIBMを含まない。SamplerのM引数はcomponent overrideを許すので保存Mとの一致を強制しない。cold-loadでは保存Mを使用する。
 
-完全MATSはCPUで保持する。split MeshのLoadはCPU所有の成立であり、render leaseは発行しない。既定Opaqueへ潰して描画しない。renderer material staging、GPUと実物の見た目は未受入。
+完全MATSはCPUで保持する。split Meshの`Load`は表面標本の表の有無にかかわらず`Rendering::SkinnedMeshAssetLease`を発行する。頂点・索引・submeshはsplit Meshの`GetVertices`・`GetIndices`・`GetSubMeshes`から取り、slot名はMATSのslot順に取る。handleは`ResourceId`と描画世代から作る。leaseを作れなければ`Load`は失敗する。表面標本の表があればleaseは標本も持つ。slotごとの材質は`SkinnedMaterialBuilder`で作り、`Bind`で付ける。既定Opaqueへ潰して描画しない。GPUでの描画と実物の見た目は未受入で、人がゲームで確認する。
 
 ## cook、同一入力、予算
 
