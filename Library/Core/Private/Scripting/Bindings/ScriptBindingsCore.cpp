@@ -1,4 +1,4 @@
-﻿// AngelScript の add-on と、気象・時間・ログ・乱数の束縛を登録する。
+﻿// AngelScript の add-on と、気象（Env 名前空間と EnvironmentRef）・時間・ログ・乱数の束縛を登録する。
 #include "Scripting/Bindings/ScriptBindingContext.h"
 
 #include "Environment/EnvironmentSystem.h"
@@ -75,30 +75,48 @@ namespace NorvesLib::Core::Scripting
             return context != nullptr ? context->GetEnvironment() : nullptr;
         }
 
-        bool EnvironmentRefSetRain(float intensity, float seconds, const ScriptEnvironmentRef* reference)
+        Environment::EnvironmentSystem* ResolveActiveEnvironmentSystem()
         {
-            Environment::EnvironmentSystem* system = ResolveEnvironmentSystem(reference);
-            if (system == nullptr || !system->IsEnabled() || !std::isfinite(intensity) || !std::isfinite(seconds))
+            const ScriptBindingContext* context = ScriptBindingContext::FromActiveContext();
+            return context != nullptr ? context->GetEnvironment() : nullptr;
+        }
+
+        using Environment::EEnvironmentField;
+
+        bool IsEnvironmentEnabled(const Environment::EnvironmentSystem* system)
+        {
+            return system != nullptr && system->IsEnabled();
+        }
+
+        void SubmitEnvironmentTarget(Environment::EnvironmentSystem& system, Environment::EnvironmentTarget& target,
+                                     float seconds)
+        {
+            Environment::SetEnvironmentTargetDuration(target, seconds > 0.0f ? seconds : 0.0f,
+                                                       Environment::ETransitionCurve::SmoothStep);
+            system.SetTarget(target);
+        }
+
+        bool SetEnvironmentFieldTarget(Environment::EnvironmentSystem* system, EEnvironmentField field,
+                                       float value, float seconds)
+        {
+            if (!IsEnvironmentEnabled(system) || !std::isfinite(value) || !std::isfinite(seconds))
             {
                 return false;
             }
 
             Environment::EnvironmentTarget target;
             target.Values = system->GetBaseState();
-            target.Values.RainIntensity = intensity;
-            target.Mask = Environment::EnvironmentFieldBit(Environment::EEnvironmentField::RainIntensity);
-            Environment::SetEnvironmentTargetDuration(target, seconds > 0.0f ? seconds : 0.0f,
-                                                       Environment::ETransitionCurve::SmoothStep);
-            system->SetTarget(target);
+            Environment::SetEnvironmentField(target.Values, field, value);
+            target.Mask = Environment::EnvironmentFieldBit(field);
+            SubmitEnvironmentTarget(*system, target, seconds);
             return true;
         }
 
-        bool EnvironmentRefSetWind(float directionYawDegrees, float baseSpeed, float gustStrength,
-                                          float seconds, const ScriptEnvironmentRef* reference)
+        bool SetEnvironmentWindTarget(Environment::EnvironmentSystem* system, float directionYawDegrees,
+                                      float speed, float gust, float seconds)
         {
-            Environment::EnvironmentSystem* system = ResolveEnvironmentSystem(reference);
-            if (system == nullptr || !system->IsEnabled() || !std::isfinite(directionYawDegrees) ||
-                !std::isfinite(baseSpeed) || !std::isfinite(gustStrength) || !std::isfinite(seconds))
+            if (!IsEnvironmentEnabled(system) || !std::isfinite(directionYawDegrees) ||
+                !std::isfinite(speed) || !std::isfinite(gust) || !std::isfinite(seconds))
             {
                 return false;
             }
@@ -106,69 +124,79 @@ namespace NorvesLib::Core::Scripting
             Environment::EnvironmentTarget target;
             target.Values = system->GetBaseState();
             target.Values.WindDirectionYawDegrees = directionYawDegrees;
-            target.Values.WindBaseSpeed = baseSpeed;
-            target.Values.WindGustStrength = gustStrength;
-            target.Mask = Environment::EnvironmentFieldBit(Environment::EEnvironmentField::WindDirectionYaw) |
-                          Environment::EnvironmentFieldBit(Environment::EEnvironmentField::WindBaseSpeed) |
-                          Environment::EnvironmentFieldBit(Environment::EEnvironmentField::WindGustStrength);
-            Environment::SetEnvironmentTargetDuration(target, seconds > 0.0f ? seconds : 0.0f,
-                                                       Environment::ETransitionCurve::SmoothStep);
-            system->SetTarget(target);
+            target.Values.WindBaseSpeed = speed;
+            target.Values.WindGustStrength = gust;
+            target.Mask = Environment::EnvironmentFieldBit(EEnvironmentField::WindDirectionYaw) |
+                          Environment::EnvironmentFieldBit(EEnvironmentField::WindBaseSpeed) |
+                          Environment::EnvironmentFieldBit(EEnvironmentField::WindGustStrength);
+            SubmitEnvironmentTarget(*system, target, seconds);
             return true;
+        }
+
+        float GetEnvironmentFieldValue(const Environment::EnvironmentSystem* system, EEnvironmentField field)
+        {
+            return system != nullptr ? Environment::GetEnvironmentField(system->GetState(), field) : 0.0f;
+        }
+
+        bool EnvironmentRefSetRain(float intensity, float seconds, const ScriptEnvironmentRef* reference)
+        {
+            return SetEnvironmentFieldTarget(ResolveEnvironmentSystem(reference), EEnvironmentField::RainIntensity,
+                                             intensity, seconds);
+        }
+
+        bool EnvironmentRefSetWind(float directionYawDegrees, float speed, float gust,
+                                   float seconds, const ScriptEnvironmentRef* reference)
+        {
+            return SetEnvironmentWindTarget(ResolveEnvironmentSystem(reference), directionYawDegrees, speed, gust, seconds);
         }
 
         bool EnvironmentRefSetCloudCover(float cover, float seconds, const ScriptEnvironmentRef* reference)
         {
-            Environment::EnvironmentSystem* system = ResolveEnvironmentSystem(reference);
-            if (system == nullptr || !system->IsEnabled() || !std::isfinite(cover) || !std::isfinite(seconds))
-            {
-                return false;
-            }
-
-            Environment::EnvironmentTarget target;
-            target.Values = system->GetBaseState();
-            target.Values.CloudCover = cover;
-            target.Mask = Environment::EnvironmentFieldBit(Environment::EEnvironmentField::CloudCover);
-            Environment::SetEnvironmentTargetDuration(target, seconds > 0.0f ? seconds : 0.0f,
-                                                       Environment::ETransitionCurve::SmoothStep);
-            system->SetTarget(target);
-            return true;
+            return SetEnvironmentFieldTarget(ResolveEnvironmentSystem(reference), EEnvironmentField::CloudCover,
+                                             cover, seconds);
         }
 
         bool EnvironmentRefSetFogDensity(float density, float seconds, const ScriptEnvironmentRef* reference)
         {
-            Environment::EnvironmentSystem* system = ResolveEnvironmentSystem(reference);
-            if (system == nullptr || !system->IsEnabled() || !std::isfinite(density) || !std::isfinite(seconds))
-            {
-                return false;
-            }
-
-            Environment::EnvironmentTarget target;
-            target.Values = system->GetBaseState();
-            target.Values.FogDensityAtBaseHeight = density;
-            target.Mask = Environment::EnvironmentFieldBit(Environment::EEnvironmentField::FogDensityAtBaseHeight);
-            Environment::SetEnvironmentTargetDuration(target, seconds > 0.0f ? seconds : 0.0f,
-                                                       Environment::ETransitionCurve::SmoothStep);
-            system->SetTarget(target);
-            return true;
+            return SetEnvironmentFieldTarget(ResolveEnvironmentSystem(reference), EEnvironmentField::FogDensityAtBaseHeight,
+                                             density, seconds);
         }
 
         float EnvironmentRefGetRain(const ScriptEnvironmentRef* reference)
         {
-            Environment::EnvironmentSystem* system = ResolveEnvironmentSystem(reference);
-            return system != nullptr ? system->GetState().RainIntensity : 0.0f;
+            return GetEnvironmentFieldValue(ResolveEnvironmentSystem(reference), EEnvironmentField::RainIntensity);
         }
 
         float EnvironmentRefGetWetness(const ScriptEnvironmentRef* reference)
         {
-            Environment::EnvironmentSystem* system = ResolveEnvironmentSystem(reference);
-            return system != nullptr ? system->GetState().Wetness : 0.0f;
+            return GetEnvironmentFieldValue(ResolveEnvironmentSystem(reference), EEnvironmentField::Wetness);
         }
 
         float EnvironmentRefGetCloudCover(const ScriptEnvironmentRef* reference)
         {
-            Environment::EnvironmentSystem* system = ResolveEnvironmentSystem(reference);
-            return system != nullptr ? system->GetState().CloudCover : 0.0f;
+            return GetEnvironmentFieldValue(ResolveEnvironmentSystem(reference), EEnvironmentField::CloudCover);
+        }
+
+        template<EEnvironmentField Field>
+        bool EnvSetField(float value, float seconds)
+        {
+            return SetEnvironmentFieldTarget(ResolveActiveEnvironmentSystem(), Field, value, seconds);
+        }
+
+        bool EnvSetWind(float directionYawDegrees, float speed, float gust, float seconds)
+        {
+            return SetEnvironmentWindTarget(ResolveActiveEnvironmentSystem(), directionYawDegrees, speed, gust, seconds);
+        }
+
+        template<EEnvironmentField Field>
+        float EnvGetField()
+        {
+            return GetEnvironmentFieldValue(ResolveActiveEnvironmentSystem(), Field);
+        }
+
+        bool EnvIsEnabled()
+        {
+            return IsEnvironmentEnabled(ResolveActiveEnvironmentSystem());
         }
 
         float TimeGetDeltaSeconds()
@@ -294,6 +322,35 @@ namespace NorvesLib::Core::Scripting
                                             asFUNCTION(EnvironmentRefGetWetness), asCALL_CDECL_OBJLAST) &&
             registry.RegisterObjectMethod("EnvironmentRef", "float GetCloudCover() const",
                                             asFUNCTION(EnvironmentRefGetCloudCover), asCALL_CDECL_OBJLAST) &&
+            registry.SetDefaultNamespace("Env") &&
+            registry.RegisterGlobalFunction("bool SetRain(float intensity, float seconds)",
+                                            asFUNCTION(EnvSetField<EEnvironmentField::RainIntensity>), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("bool SetWind(float directionYawDegrees, float speed, float gust, float seconds)",
+                                            asFUNCTION(EnvSetWind), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("bool SetCloudCover(float cover, float seconds)",
+                                            asFUNCTION(EnvSetField<EEnvironmentField::CloudCover>), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("bool SetFogDensity(float density, float seconds)",
+                                            asFUNCTION(EnvSetField<EEnvironmentField::FogDensityAtBaseHeight>), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("bool SetTimeOfDay(float hours, float seconds)",
+                                            asFUNCTION(EnvSetField<EEnvironmentField::TimeOfDayHours>), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("float GetRain()",
+                                            asFUNCTION(EnvGetField<EEnvironmentField::RainIntensity>), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("float GetWetness()",
+                                            asFUNCTION(EnvGetField<EEnvironmentField::Wetness>), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("float GetCloudCover()",
+                                            asFUNCTION(EnvGetField<EEnvironmentField::CloudCover>), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("float GetFogDensity()",
+                                            asFUNCTION(EnvGetField<EEnvironmentField::FogDensityAtBaseHeight>), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("float GetTimeOfDay()",
+                                            asFUNCTION(EnvGetField<EEnvironmentField::TimeOfDayHours>), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("float GetWindDirection()",
+                                            asFUNCTION(EnvGetField<EEnvironmentField::WindDirectionYaw>), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("float GetWindSpeed()",
+                                            asFUNCTION(EnvGetField<EEnvironmentField::WindBaseSpeed>), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("float GetWindGust()",
+                                            asFUNCTION(EnvGetField<EEnvironmentField::WindGustStrength>), asCALL_CDECL) &&
+            registry.RegisterGlobalFunction("bool IsEnabled()",
+                                            asFUNCTION(EnvIsEnabled), asCALL_CDECL) &&
             registry.SetDefaultNamespace("Time") &&
             registry.RegisterGlobalFunction("float get_dt() property",
                                             asFUNCTION(TimeGetDeltaSeconds), asCALL_CDECL) &&
