@@ -566,6 +566,12 @@ namespace NorvesLib::Core::Component
 
     Rendering::MaterialHandle SkinnedMeshComponent::GetMaterial() const
     {
+        // slot 0 の別名。描画 lease が無く slot を引けないときは共通材質を返す。
+        Rendering::MaterialHandle material;
+        if (TryGetSlotMaterial(0u, material))
+        {
+            return material;
+        }
         return LoadMaterial();
     }
 
