@@ -109,6 +109,129 @@ namespace NorvesLib::Core::Animation
             return IsFinite(frame);
         }
 
+        bool IsJointInRange(int32_t joint, size_t jointCount)
+        {
+            return joint >= 0 && static_cast<size_t>(joint) < jointCount;
+        }
+
+        bool HasValidLegJoints(const FootIKLegSettings& leg, size_t jointCount)
+        {
+            return leg.JointCount >= 3 && leg.JointCount <= 4 &&
+                   std::all_of(leg.Joints, leg.Joints + leg.JointCount,
+                               [jointCount](int32_t joint) { return IsJointInRange(joint, jointCount); });
+        }
+
+        bool TryLegPole(const FootIKLegSettings& leg, const SkeletonPoseRuntime& skeleton,
+                        const Container::VariableArray<Math::Matrix4x4>& models, Math::Vector3& pole)
+        {
+            pole = leg.Pole;
+            if (leg.bAutoPole)
+            {
+                const int32_t parent = skeleton.Parents[leg.Joints[0]];
+                Math::Quaternion parentRotation = Math::Quaternion::Identity;
+                if (parent != -1 && (!IsJointInRange(parent, models.size()) ||
+                                     !TryRotation(models[parent], parentRotation)))
+                {
+                    return false;
+                }
+                pole = parentRotation * leg.PoleInParent;
+            }
+            return true;
+        }
+
+        bool IsValidLegSolve(const TwoBoneIKResult& result, float maxStretch)
+        {
+            return std::isfinite(result.Stretch) && result.Stretch >= 1.0f && result.Stretch <= maxStretch &&
+                   IsFinite(result.PoleUsed);
+        }
+
+        struct SolvedAnklePose
+        {
+            Math::Vector3 Position;
+            Math::Quaternion Rotation;
+        };
+
+        bool WriteLegPose(LocalPose& pose, const Container::VariableArray<Math::Matrix4x4>& models,
+                          const FootIKLegSettings& leg, const TwoBoneIKResult& result,
+                          const Math::Quaternion& ankleDelta, SolvedAnklePose* solved)
+        {
+            // 全関節を一時値で解く。途中の親の更新を反映し、検証後に脚全体を書き込む。
+            JointTransform candidates[3];
+            Math::Matrix4x4 oldModels[3], inverseModels[3], frames[3];
+            Math::Quaternion globals[3];
+            for (size_t j = 0; j < 3; ++j)
+            {
+                const size_t joint = static_cast<size_t>(leg.Joints[j]);
+                candidates[j] = pose[joint];
+                oldModels[j] = models[joint];
+                if (!TryParentFrame(candidates[j], oldModels[j], frames[j]) ||
+                    !TryRotation(oldModels[j], globals[j]) || !TryInverse(oldModels[j], inverseModels[j]))
+                {
+                    return false;
+                }
+            }
+            globals[0] = result.RootDelta * globals[0];
+            globals[1] = result.MidDelta * globals[1];
+            globals[2] = ankleDelta * globals[2];
+            Math::Matrix4x4 updatedModel;
+            for (size_t j = 0; j < 3; ++j)
+            {
+                // 間に省略された骨があっても、旧親から更新済み先祖への相対変換を保存する。
+                const auto parentFrame = j == 0 ? frames[j] : frames[j] * inverseModels[j - 1] * updatedModel;
+                Math::Quaternion parentRotation;
+                if (!TryRotation(parentFrame, parentRotation) || !TryNormalize(globals[j]))
+                {
+                    return false;
+                }
+                candidates[j].Rotation = Math::QuaternionUtils::Conjugate(parentRotation) * globals[j];
+                if (j > 0 && result.Stretch > 1.0f)
+                {
+                    candidates[j].Translation *= result.Stretch;
+                }
+                if (!TryNormalize(candidates[j].Rotation) || !IsValidTransform(candidates[j]))
+                {
+                    return false;
+                }
+                updatedModel = ToRowMatrix(candidates[j]) * parentFrame;
+                if (!IsFinite(updatedModel))
+                {
+                    return false;
+                }
+            }
+            for (size_t j = 0; j < 3; ++j)
+            {
+                pose[leg.Joints[j]] = candidates[j];
+            }
+            if (solved)
+            {
+                *solved = {updatedModel.GetTranslationRow(), globals[2]};
+            }
+            return true;
+        }
+
+        class FootIKReapplyModifier final : public IPoseModifier
+        {
+        public:
+            FootIKReapplyModifier(const Container::TSharedPtr<IPoseModifier>& owner, FootIKModifier& footIK)
+                : m_Owner(owner), m_FootIK(&footIK)
+            {
+            }
+
+            int32_t Order() const override
+            {
+                return Procedural::PoseModifierDefaultOrder::FootIKReapply;
+            }
+
+            bool Apply(LocalPose& pose, PoseModifierContext& context) override
+            {
+                return m_FootIK->Reapply(pose, context);
+            }
+
+        private:
+            Container::TSharedPtr<IPoseModifier> m_Owner;
+            FootIKModifier* m_FootIK;
+        };
+
         Container::String Text(const char* text)
         {
             Container::String result;
@@ -638,6 +761,7 @@ namespace NorvesLib::Core::Animation
 
     bool FootIKModifier::Apply(LocalPose& pose, PoseModifierContext& context)
     {
+        ClearSolvedLegs();
         const float w = context.Weight;
         const float dt = context.DeltaSeconds;
         const auto& ground = m_Settings.Ground;
@@ -659,26 +783,16 @@ namespace NorvesLib::Core::Animation
         {
             return false;
         }
-        auto validJoint = [&](int32_t joint)
-        {
-            return joint >= 0 && static_cast<size_t>(joint) < pose.size();
-        };
         for (const auto& leg : m_Settings.Legs)
         {
-            if (leg.JointCount < 3 || leg.JointCount > 4 || !std::isfinite(leg.Sole) || leg.Sole < 0.0f ||
+            if (!HasValidLegJoints(leg, pose.size()) || !std::isfinite(leg.Sole) || leg.Sole < 0.0f ||
                 !std::isfinite(leg.MaxStretch) || leg.MaxStretch < 1.0f)
             {
                 return false;
             }
-            for (uint32_t j = 0; j < leg.JointCount; ++j)
-            {
-                if (!validJoint(leg.Joints[j]))
-                {
-                    return false;
-                }
-            }
         }
-        if (body.bEnabled && (!validJoint(body.Pelvis) || !validJoint(body.Chest)))
+        if (body.bEnabled && (!IsJointInRange(body.Pelvis, pose.size()) ||
+                              !IsJointInRange(body.Chest, pose.size())))
         {
             return false;
         }
@@ -990,16 +1104,9 @@ namespace NorvesLib::Core::Animation
             input.Mid = mid;
             input.End = ankle;
             input.Target = ankle + (ankleTarget - ankle) * lw;
-            input.Pole = leg.Pole;
-            if (leg.bAutoPole)
+            if (!TryLegPole(leg, context.Skeleton, *models, input.Pole))
             {
-                const int32_t parent = context.Skeleton.Parents[leg.Joints[0]];
-                Math::Quaternion parentRotation = Math::Quaternion::Identity;
-                if (parent != -1 && (!validJoint(parent) || !TryRotation((*models)[parent], parentRotation)))
-                {
-                    continue;
-                }
-                input.Pole = parentRotation * leg.PoleInParent;
+                continue;
             }
             input.FallbackPole = state.bHasPole ? state.PoleUsed : input.Pole;
             input.MaxStretch = leg.MaxStretch;
@@ -1009,77 +1116,132 @@ namespace NorvesLib::Core::Animation
                 continue;
             }
             const auto result = SolveTwoBoneIK(input);
-            if (!std::isfinite(result.Stretch) || result.Stretch < 1.0f || result.Stretch > leg.MaxStretch ||
-                !IsFinite(result.PoleUsed))
+            if (!IsValidLegSolve(result, leg.MaxStretch))
             {
                 continue;
             }
 
-            // 全関節を一時値で解く。途中の親の更新を反映し、検証後に脚全体を書き込む。
-            JointTransform candidates[3];
-            Math::Matrix4x4 oldModels[3], inverseModels[3], frames[3];
-            Math::Quaternion globals[3];
-            bool bValid = true;
-            for (size_t j = 0; j < 3; ++j)
-            {
-                const size_t joint = static_cast<size_t>(leg.Joints[j]);
-                candidates[j] = pose[joint];
-                oldModels[j] = (*models)[joint];
-                if (!TryParentFrame(candidates[j], oldModels[j], frames[j]) ||
-                    !TryRotation(oldModels[j], globals[j]) || !TryInverse(oldModels[j], inverseModels[j]))
-                {
-                    bValid = false;
-                    break;
-                }
-            }
-            if (!bValid)
+            SolvedAnklePose solved;
+            if (!WriteLegPose(pose, *models, leg, result, align, &solved))
             {
                 continue;
             }
-            globals[0] = result.RootDelta * globals[0];
-            globals[1] = result.MidDelta * globals[1];
-            globals[2] = align * globals[2];
-            Math::Matrix4x4 updatedModel;
-            for (size_t j = 0; j < 3; ++j)
-            {
-                // 間に省略された骨があっても、旧親から更新済み先祖への相対変換を保存する。
-                const auto parentFrame = j == 0 ? frames[j] : frames[j] * inverseModels[j - 1] * updatedModel;
-                Math::Quaternion parentRotation;
-                if (!TryRotation(parentFrame, parentRotation) || !TryNormalize(globals[j]))
-                {
-                    bValid = false;
-                    break;
-                }
-                candidates[j].Rotation = Math::QuaternionUtils::Conjugate(parentRotation) * globals[j];
-                if (j > 0 && result.Stretch > 1.0f)
-                {
-                    candidates[j].Translation *= result.Stretch;
-                }
-                if (!TryNormalize(candidates[j].Rotation) || !IsValidTransform(candidates[j]))
-                {
-                    bValid = false;
-                    break;
-                }
-                updatedModel = ToRowMatrix(candidates[j]) * parentFrame;
-                if (!IsFinite(updatedModel))
-                {
-                    bValid = false;
-                    break;
-                }
-            }
-            if (!bValid)
-            {
-                continue;
-            }
-            for (size_t j = 0; j < 3; ++j)
-            {
-                pose[leg.Joints[j]] = candidates[j];
-            }
+            state.AimedAnkle = input.Target;
+            state.SolvedAnkle = solved.Position;
+            state.SolvedAnkleRotation = solved.Rotation;
+            state.SolvedWeight = lw;
+            state.SolvedStretch = result.Stretch;
+            state.bHasSolved = true;
             state.PoleUsed = result.PoleUsed;
             state.bHasPole = true;
             context.Invalidate();
         }
         return true;
+    }
+
+    void FootIKModifier::ClearSolvedLegs()
+    {
+        for (auto& state : m_LegStates)
+        {
+            state.bHasSolved = false;
+        }
+    }
+
+    bool FootIKModifier::Reapply(LocalPose& pose, PoseModifierContext& context)
+    {
+        if (std::none_of(m_LegStates.begin(), m_LegStates.end(),
+                         [](const LegState& state) { return state.bHasSolved; }))
+        {
+            return true;
+        }
+        if (pose.size() != context.Skeleton.Parents.size() ||
+            !std::all_of(m_Settings.Legs.begin(), m_Settings.Legs.end(),
+                         [&](const FootIKLegSettings& leg) { return HasValidLegJoints(leg, pose.size()); }))
+        {
+            ClearSolvedLegs();
+            return false;
+        }
+
+        for (size_t i = 0; i < m_Settings.Legs.size(); ++i)
+        {
+            const auto& leg = m_Settings.Legs[i];
+            auto& state = m_LegStates[i];
+            if (!std::exchange(state.bHasSolved, false) || !(state.SolvedWeight > 0.0f))
+            {
+                continue;
+            }
+            const auto* models = context.GetJointModelMatrices();
+            if (!models || models->size() != pose.size())
+            {
+                ClearSolvedLegs();
+                return false;
+            }
+
+            const auto root = (*models)[leg.Joints[0]].GetTranslationRow();
+            const auto mid = (*models)[leg.Joints[1]].GetTranslationRow();
+            const auto& ankleModel = (*models)[leg.Joints[2]];
+            const auto ankle = ankleModel.GetTranslationRow();
+            Math::Quaternion ankleRotation;
+            if (!IsFinite(root) || !IsFinite(mid) || !TryRotation(ankleModel, ankleRotation))
+            {
+                continue;
+            }
+            if (Distance(ankle, state.SolvedAnkle) <= 1e-6 &&
+                std::abs(Math::QuaternionUtils::Dot(ankleRotation, state.SolvedAnkleRotation)) >= 1.0f - 1e-7f)
+            {
+                // 後段で足首が動いていなければ、丸め誤差による姿勢の変化も避ける。
+                continue;
+            }
+
+            auto targetRotation = Math::QuaternionUtils::Slerp(
+                ankleRotation, state.SolvedAnkleRotation, state.SolvedWeight);
+            if (!TryNormalize(targetRotation))
+            {
+                continue;
+            }
+            TwoBoneIKInput input;
+            input.Root = root;
+            input.Mid = mid;
+            input.End = ankle;
+            // 後段で足首が d = 今の足首 − 解いた足首 だけ動いたとき、FootIK を後で掛けた目標は
+            // 狙った目標 + (1 − 重み) × d になる。重み 1 なら狙った目標そのものを使う。
+            // 狙った目標に届いていたなら、今の足首から解いた足首へ重みの割合だけ戻す式と同じになる。
+            input.Target = state.AimedAnkle + (ankle - state.SolvedAnkle) * (1.0f - state.SolvedWeight);
+            if (!TryLegPole(leg, context.Skeleton, *models, input.Pole))
+            {
+                continue;
+            }
+            input.FallbackPole = state.bHasPole ? state.PoleUsed : input.Pole;
+            // 現在の区間長は Apply で伸びているため、残りの倍率だけ使う。
+            input.MaxStretch = std::max(1.0f, leg.MaxStretch / state.SolvedStretch);
+            input.SoftLimitWidth = 0.0f;
+            if (!IsFinite(input.Target) || !IsFinite(input.Pole) || !IsFinite(input.FallbackPole))
+            {
+                continue;
+            }
+            const auto result = SolveTwoBoneIK(input);
+            if (!IsValidLegSolve(result, input.MaxStretch))
+            {
+                continue;
+            }
+
+            const auto ankleDelta = targetRotation * Math::QuaternionUtils::Conjugate(ankleRotation);
+            if (WriteLegPose(pose, *models, leg, result, ankleDelta, nullptr))
+            {
+                context.Invalidate();
+            }
+        }
+        return true;
+    }
+
+    Container::TSharedPtr<IPoseModifier> MakeFootIKReapplyModifier(const Container::TSharedPtr<IPoseModifier>& footIK)
+    {
+        auto* modifier = FindFootIKModifier(footIK.get());
+        if (!modifier)
+        {
+            return {};
+        }
+        return Container::MakeShared<FootIKReapplyModifier>(footIK, *modifier);
     }
 
     void FootIKModifier::SetGroundQuery(const IGroundQuery* query)
@@ -1164,7 +1326,7 @@ namespace NorvesLib::Core::Animation
         {
             return Fail(report, Error::MissingKey, Text("legs"));
         }
-        const char* const keys[] = {"legs", "body", "ground", "plant", "land"};
+        const char* const keys[] = {"legs", "body", "ground", "plant", "land", "reapply"};
         if (!Keys(settings, keys, {}, report))
         {
             return false;
@@ -1184,6 +1346,12 @@ namespace NorvesLib::Core::Animation
             return Fail(report, Error::OutOfRange, legsPath);
         }
         FootIKSettings candidate;
+        const auto reapply = settings.FindMember("reapply");
+        if (reapply.IsValid() && !reapply.IsBoolean())
+        {
+            return Fail(report, Error::TypeMismatch, Text("reapply"));
+        }
+        candidate.bReapply = reapply.AsBool();
         candidate.Legs.reserve(legs.GetArraySize());
         for (size_t i = 0; i < legs.GetArraySize(); ++i)
         {
