@@ -14935,6 +14935,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 人がゲームで見るときの見どころ — 固定ステップが 1 フレームに 2 回以上走る重い場面で `Physics::OnHit` を購読した物体を当てると、コールバックはそのフレームの固定ステップがすべて終わった後に 1 回ずつ届く。カメラを 2 台置いて主カメラを切り替えると、`Camera::GetMain()` が描画中のカメラの Entity を返し、画角の変更が見えている側に効く。太陽が `Clock` のシーンで `Env::SetTimeOfDay(1, 2)` を呼ぶと、空が 2 秒かけて次の 1 時へ進む。
 - Notes: 最初の仕上げのビルドで、新しくコンパイルした `ScriptBindingsEntity.obj` が Game のリンクで LNK1163(COMDAT の選択が無効)になった。その .obj だけを消して作り直すと再現せずに通ったので、生成物の一時的な破損と判断し、ソースは変えていない。再び出たら同じ .obj を消して作り直す。
 - Notes: done-when (6) の試験は、試験を作らない・回さない決まりにより作っていない。verify の ctest も回していない。
+## G18-GR98-API-GAMEPLAY 再開後の直し(2026-12-04、run 20261204-203646 の反復 1、完了)
+- Done: ソケットの付け外しは、`SocketAttachmentComponent` の `OnAttached`・`OnDetached` の通知(`SocketAttachmentEvent`: 付け先 ID・ソケット・スロット)から積む。通知は `Attach()` の成立の直後と、`Detach()` が状態を片付けた直後に出る。`Detach()` の通知が運ぶ付け先とソケット名は、消す前の値。`EndPlay`・`Finalize`・追従の失敗による取り外しでも出る。スクリプトの購読は、この通知を受けて対象・付け先・ソケット名を発生の順に遅延のキューへ積むだけにし、前後の見比べはやめた。配送の間に付けて外した場合も、外して同じソケットへ付け直した場合も、装着と解除が 1 件ずつ届く。プロファイルの切り替えや混ぜの完了では届かない。
+- Done: 太陽が `Clock` の間の `Env::SetTimeOfDay(h, s)`(`EnvironmentSystem::TransitionClockToHours`)は、遷移の間 `ClockTimeScale` による通常の進行を止める。開始の時刻から次に来る h 時へ `SmoothStep` で補間し、s 秒でちょうど着ける。終わりのフレームの残りの時間は捨て、次の Tick から通常の進行に戻る。公開の float の精度で今と同じ時刻を渡すと、進行中の遷移を止め、時刻を変えずに true を返す。
+- Done: コードを追って数値で確かめた。23 時(`GameTimeSeconds` 82800)・`ClockTimeScale` 1800 で `SetTimeOfDay(1, 2)` を呼ぶと、`Tick(1)` の後は 86400(0 時)、2 回目の後は 90000(1 時ちょうど)、3 回目は通常の進行で 91800。12 時 00 分 01 秒(43201)では、`GetTimeOfDay()` の値 12.000277519…f を秒数 0 と 2 のどちらで渡しても true を返し、時刻は 43201 のまま。
+- Done: `Anim` の名前での指定(`FindAnimName`)は、名前の文字列でも照合する。一致しなければ無効な名前として扱い、設定と `RequestState` は false を返す。`ScriptRuntime.h` の `DeliverPendingEvents` の説明は「固定ステップのループの後、段 LateTick の先頭で 1 回」に直した。`Docs/Architecture/Scripting.md` はソケットと Clock の節を書き直した。既知の制限には次の 5 点を書いた: LateTick の系を名前の接頭辞で見分けること、補間に入るのが次の固定ステップからであること、購読の解除で World の木をたどること、ECS の行がまだ無い付け先では `other` が無効になること、ネイティブの受け手の入れ子の通知で順が入れ替わりうること。
+- 確かめ: 全単位の入った先頭 5264ba3 に U15 を載せた内容で、`cmake --build build --config Debug --target Game -- /m:1` がエラー 0 件で `Game.exe` のリンクまで通った(`.harness/runs/20261204-203646/unit-U15-verify-build.txt` の 212 行目)。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。
+- Next: 人がゲームで見るときの見どころは 2 つ。1 つ目はソケットで、物をソケットへ付けてすぐ外すスクリプトで `Events::OnSocketAttached`・`OnSocketDetached` を購読すると、同じフレームの中でも付き→外れの順に 1 件ずつ届く。2 つ目は時刻で、太陽が `Clock` のシーンで 23 時に `Env::SetTimeOfDay(1, 2)` を呼ぶと、空が 2 秒で 1 時ちょうどまで進み、その後は通常の速さで進む。
+- Notes: 試験は作らない・回さない決まりにより、done-when の試験は作っておらず、verify の ctest も回していない。撮影と計測の確かめも、回さない決まりにより回していない。
 - U13 ソケットの付け外しを部品のネイティブの通知から発生の順に積む: 着地(直し 0 回)
 - U14 Clock の間の時刻の遷移で通常の進行を止め、指定の時刻へちょうど着ける: 着地(直し 0 回)
 - U15 アニメの名前の照合・配送の時点の説明・Scripting.md をそろえ、仕上げのビルドを回す: 着地(直し 0 回)
