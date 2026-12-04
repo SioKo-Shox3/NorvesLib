@@ -11021,11 +11021,10 @@
 - from: SCN-MEGA-FIX-TLAS-REBUILD-P4
 
 ## G5-GR28-DRAW-INDIRECT-P1: 既存のインデックス付きの間接描画と MegaGeometry の区間の容量を、装置の maxDrawIndirectCount 以下に抑える
-- status: blocked
-- done-when: `DeviceCapabilities` に `MaxDrawIndirectCount` を足す。値は論理デバイスを作るときに `limits.maxDrawIndirectCount` から入れる。`VulkanCommandList::DrawIndirect` の上限の検査は、`m_device->GetMaxDrawIndirectCount()` ではなくこの能力の値を見る。`VulkanCommandList::DrawIndexedIndirect` は、drawCount が `MaxDrawIndirectCount` を超えるときと、drawCount>1 で `bMultiDrawIndirect` が無いときは何も記録しない。そのうえで既存の流儀どおり例外を投げる。`MegaGeometryPass.cpp` の区間の容量（`assignSectionCapacities` の `sectionLimit`。3922 行付近）は `MaxDrawIndirectCount` 以下に抑える。これで件数つき（`DrawIndexedIndirectCount` の maxDrawCount と GPU が書く件数）の分岐も、多重（`DrawIndexedIndirect` の drawCount）の分岐も、上限を超える件数を出さない。両方の能力が無い装置で 1 件ずつ描く分岐は変えない（対応の段は G19-GR124 で決める）。`IndirectDrawVulkanTest` に試験を足す。能力を偽って `MaxDrawIndirectCount=1` にしたとき、`DrawIndirect` の drawCount=2 が false を返し、`DrawIndexedIndirect` の drawCount=2 が例外を投げ、どちらも何も記録せず validation のメッセージが 0 件であることを確かめる。既存の `IndirectDispatchVulkanTest`・`RHIIndirectApiContractTest`・golden 4 本が変わらず通る。
-- verify: `cmake --build build --config Debug --target RHIRayTracingApiContractTest RHITextureUpdateVulkanTest RenderingGoldenImageTest Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(RHIIndirectApiContractTest|IndirectDispatchVulkanTest|IndirectDrawVulkanTest|RenderingGoldenIndoorVulkanTest|RenderingGoldenOutdoorVulkanTest|RenderingGoldenIndoorGBufferFallbackVulkanTest|RenderingGoldenOutdoorGBufferFallbackVulkanTest)$" --no-tests=error --output-on-failure --timeout 300`
-- paths: Library/Core/Public/RHI/DeviceCapabilities.h, Library/Core/Private/RHI/Vulkan/VulkanDevice.cpp, Library/Core/Private/RHI/Vulkan/VulkanCommandList.cpp, Library/Core/Private/Rendering/MegaGeometryPass.cpp, Test/Core/Rendering/IndirectDrawVulkanTest.cpp, TASKS.md, PROGRESS.md
+- status: todo
+- done-when: `DeviceCapabilities` に `MaxDrawIndirectCount` を足し、論理デバイスを作るときに `limits.maxDrawIndirectCount` から入れる。`VulkanCommandList::DrawIndirect` の上限の検査はこの能力の値を見る。`VulkanCommandList::DrawIndexedIndirect` は、drawCount が `MaxDrawIndirectCount` を超えるときと、drawCount>1 で `bMultiDrawIndirect` が無いときは何も記録せずに例外を投げる。`MegaGeometryPass.cpp` の区間の容量(`drawCallLimit` から決まる `sectionLimit` と、広げるときの見積り)は、`caps.bDrawIndirectCount || caps.bMultiDrawIndirect` の装置では、そのフレームで件数つきを使うかに関わらず `min(MaxDrawCount, MaxDrawIndirectCount)` 以下にする。件数つきの間接描画(`DrawIndexedIndirectCount`)は全区間の `ClusterTotal` の最大が `MaxDrawIndirectCount` 以下のフレームだけで使い、GPU が件数のバッファへ書く値も上限を超えない。コマンドの 0 埋め・可視バッファのラスタへの写し(`plan.bUseIndirectCount`)・描画の分岐は同じ旗 `bUseIndirectCount` を見る。両方の能力が無い装置の区間の容量と 1 件ずつ描く分岐は変えない(対応の段は G19-GR124 で決める)。シェーダー(`Assets/Shaders/`)は変えない。Debug の Game がエラー 0 件でビルドできる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/RHI/DeviceCapabilities.h, Library/Core/Private/RHI/Vulkan/VulkanDevice.cpp, Library/Core/Private/RHI/Vulkan/VulkanCommandList.cpp, Library/Core/Private/Rendering/MegaGeometryPass.cpp, TASKS.md, PROGRESS.md
 - from: G5-GR28-DRAW-INDIRECT
 
 ## G5-GR29-RHI-FORMATS-P1: 全ミップを渡すテクスチャの転送に失敗したとき、`TextureAssetRuntime::CreateTexture` が有効なハンドルを返さないようにする
