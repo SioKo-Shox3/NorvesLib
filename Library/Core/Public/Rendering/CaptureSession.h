@@ -6,7 +6,7 @@
 
 namespace NorvesLib::Core::Rendering
 {
-    /** @brief 撮影する画像の種類。対応の可否は実行側が決める。 */
+    /** @brief 撮影セッションの passes に指定できる画像の種類。 */
     enum class CaptureSessionPass : uint8_t
     {
         Color,
@@ -128,6 +128,12 @@ namespace NorvesLib::Core::Rendering
         uint32_t Height = 0;
         uint32_t PathTracingSamples = 0;
         Container::VariableArray<CaptureSessionFileRecord> Files;
+        /** @brief object_id を撮影したフレームで true。 */
+        bool bHasObjectTable = false;
+        /** @brief 撮影の記録から写した ObjectId。ObjectIds[i] は画像内の ID i + 1 に対応する。 */
+        Container::VariableArray<uint64_t> ObjectIds;
+        /** @brief ObjectIds と同じ順の Entity の名前。名前が引けなければ空。 */
+        Container::VariableArray<Container::String> ObjectNames;
     };
 
     /** @brief 撮影の起動引数とレンダラーの情報。デバッグ出力の指定が無ければ空。 */
