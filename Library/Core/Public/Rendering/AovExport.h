@@ -7,6 +7,11 @@
 
 #include <cstdint>
 
+namespace NorvesLib::Core
+{
+    class JsonWriter;
+} // namespace NorvesLib::Core
+
 namespace NorvesLib::Core::Rendering
 {
     struct AovObjectNameSnapshot;
@@ -15,6 +20,9 @@ namespace NorvesLib::Core::Rendering
 
     /** @brief RGB の 24bit と float32 の両方で正確に表せる物の ID の上限 */
     constexpr uint32_t AOV_OBJECT_ID_MAX = 0xFFFFFFu;
+
+    /** @brief 物の ID を RGBA8 から取り出す式。JSON の encoding に書く。 */
+    constexpr char AOV_OBJECT_ID_ENCODING[] = "id = r + 256 * g + 65536 * b, a = 255";
 
     /** @brief 物の ID の下位 24bit を R・G・B に下位バイトから詰め、A を 255 にする */
     void PackObjectIdRgba8(uint32_t id, uint8_t outRgba[4]);
@@ -38,7 +46,7 @@ namespace NorvesLib::Core::Rendering
     };
 
     /**
-     * @brief AOV の書き出しの設定（起動引数 --aov-export= / --depth-png-mapping= / --depth-near= / --depth-far= から作る）
+     * @brief AOV の書き出しの設定。起動引数または撮影セッションの計画から作る。
      *
      * 既定の写像と近遠（log・0.8 m・400 m）は、ControlNet へ渡す既存の深度の画像（対数・近い = 白）に合わせた値。
      */
@@ -53,7 +61,7 @@ namespace NorvesLib::Core::Rendering
         float DepthFarMeters = 400.0f;
         /** @brief 引数に不正な値があったら false（書き出しは失敗にして、打ち間違いを黙って通さない） */
         bool bValid = true;
-        /** @brief object_id を頼んだら true（物の ID の RGBA8 PNG と aov.json の物の表を書く。all には含めない） */
+        /** @brief object_id を頼んだら true（物の ID の RGBA8 PNG と結果の JSON に物の表を書く。all には含めない） */
         bool bObjectId = false;
 
         bool IsAnyRequested() const { return bDepthZ || bDepthDistance || bNormalView || bMask || bObjectId; }
@@ -154,6 +162,16 @@ namespace NorvesLib::Core::Rendering
      * 開発ビルドでないときは何も足さない。
      */
     void AppendAovObjectTableJson(const FrameCaptureAovCamera& camera, Container::VariableArray<char>& outJson);
+
+    /**
+     * @brief 物の表を配列として書く。key が nullptr ならルートまたは配列の要素に書く。
+     *
+     * 各要素に連番 id（1 始まり）、object_id、name（名前が無ければ null）を書く。
+     * 散布の行では name を null にして scatter に batch と input を書く。
+     */
+    void WriteAovObjectTableJson(JsonWriter& writer, const char* key,
+                                 const Container::VariableArray<uint64_t>& objectIds,
+                                 const Container::VariableArray<Container::String>& objectNames);
 
     /**
      * @brief aov.json の export 節を outJson の後ろへ足す（先頭の ",\n" から節の閉じ括弧まで。末尾の改行と終端の NUL は付けない）
