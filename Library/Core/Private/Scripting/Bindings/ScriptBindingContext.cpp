@@ -296,10 +296,20 @@ namespace NorvesLib::Core::Scripting
         return m_World;
     }
 
+    void ScriptBindingContext::SetShuttingDown(bool bShuttingDown)
+    {
+        m_bShuttingDown = bShuttingDown;
+    }
+
+    bool ScriptBindingContext::IsShuttingDown() const
+    {
+        return m_bShuttingDown;
+    }
+
     Entity* ScriptBindingContext::SpawnSceneFile(const Container::String& path, const Math::Vector3& position,
                                                  const Math::Quaternion& rotation)
     {
-        if (GetWorld() == nullptr)
+        if (m_bShuttingDown || GetWorld() == nullptr)
         {
             return nullptr;
         }

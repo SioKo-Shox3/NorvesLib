@@ -255,11 +255,13 @@ namespace NorvesLib::Core
             m_OwnerThreadId = {};
             m_BindingContext.SetWorld(nullptr);
             m_BindingContext.SetServices({});
+            m_BindingContext.SetShuttingDown(false);
             m_BindingContext.ResetTime();
         }
 
         EScriptRuntimeResult Cleanup()
         {
+            m_BindingContext.SetShuttingDown(true);
             if (m_BindingStorage != nullptr)
             {
                 uint32_t liveCount = 0;
@@ -282,11 +284,24 @@ namespace NorvesLib::Core
                         m_SourceTracker.UnregisterBinding(index, generation);
                     }
                 }
+                for (uint32_t index = 0; index < m_BindingStorage->Slots.size(); ++index)
+                {
+                    if (m_BindingStorage->Slots[index].Component != nullptr)
+                    {
+                        NORVES_LOG_WARNING("Scripting",
+                                          "終了処理の走査後に束縛が残っていたため、EndPlay を呼ばずに解放します（番号 %u）",
+                                          index);
+                        const uint32_t generation = m_BindingStorage->Slots[index].Generation;
+                        bPhysicalCleanupFailed = !ReleaseSlot(index, false, false) || bPhysicalCleanupFailed;
+                        m_SourceTracker.UnregisterBinding(index, generation);
+                    }
+                }
                 m_BindingStorage.reset();
                 m_SourceTracker.Reset();
 
                 if (m_bCleanupPending && !m_EngineOwner.Shutdown())
                 {
+                    // エンジンを解放できなければ、次の Shutdown まで終了中の印を残す。
                     SetResult(EScriptRuntimeResult::ExecutionFailed);
                     return EScriptRuntimeResult::ExecutionFailed;
                 }
@@ -1314,6 +1329,7 @@ namespace NorvesLib::Core
             }
             m_Impl->m_BindingContext.SetWorld(&world);
             m_Impl->m_BindingContext.SetServices(services);
+            m_Impl->m_BindingContext.SetShuttingDown(false);
             m_Impl->m_BindingContext.ResetTime();
             m_Impl->m_bInitialized = true;
             m_Impl->SetResult(EScriptRuntimeResult::Success);
@@ -1697,6 +1713,11 @@ namespace NorvesLib::Core
         try
         {
             if (!m_Impl->m_bInitialized)
+            {
+                return EScriptRuntimeResult::NotInitialized;
+            }
+            // 後始末の走査が通過した空き番号に、解放されない束縛が作られるのを防ぐ。
+            if (m_Impl->m_BindingContext.IsShuttingDown())
             {
                 return EScriptRuntimeResult::NotInitialized;
             }
