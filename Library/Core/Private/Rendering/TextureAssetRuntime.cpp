@@ -240,6 +240,7 @@ namespace NorvesLib::Core::Rendering
         bool bSuccess = handle.IsValid() &&
                         uploadResult.bTextureFound &&
                         uploadResult.bUploadAttempted &&
+                        uploadResult.bUploadSucceeded &&
                         uploadResult.bMipgenSuccess;
         NORVES_LOG_INFO("AssetLoadProfile",
                         "stage=texture_create_upload role=%s debug_name=\"%s\" data_size=%zu mip_levels=%u texture_create_ms=%.3f upload_ms=%.3f mipgen_ms=%.3f success=%d",
@@ -251,6 +252,13 @@ namespace NorvesLib::Core::Rendering
                         uploadResult.UploadMs,
                         uploadResult.MipgenMs,
                         bSuccess ? 1 : 0);
+
+        // 全ミップの転送に失敗したテクスチャは描画に使わせない。
+        if (uploadResult.bUploadAttempted && !uploadResult.bUploadSucceeded)
+        {
+            return TextureHandle::Invalid();
+        }
+
         registration.bReturned = true;
         return handle;
     }
