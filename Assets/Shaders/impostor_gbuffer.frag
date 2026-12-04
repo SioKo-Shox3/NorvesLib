@@ -1,4 +1,6 @@
 ﻿// 八面体アトラスの近い 3 セルを補間し、インポスターの材質・補正した深度・速度を GBuffer へ書く。
+// アトラスの方式（上半球・全球）は束の定数から受け取り、個体の逆回転で視線をオブジェクト空間に移してセルを選ぶ。
+// アトラスの法線と深度補正の向きは、同じ個体の回転でワールド空間へ戻す。
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
@@ -121,8 +123,10 @@ void main()
                       texture(depthAtlas, uv1).r * weights.y +
                       texture(depthAtlas, uv2).r * weights.z;
         float radius = 0.5 * max(fragSizeWorld.x, fragSizeWorld.y);
-        // 焼きの深度 0 は手前、1 は奥なので、浅いほどカメラの側へずらす。
-        surfacePosition += geomNormal * radius * (1.0 - 2.0 * depth);
+        // セルを選んだオブジェクト空間の視線をワールド空間に戻し、その向きに沿って面をずらす。
+        vec3 objectViewDirection = NormalizeOrDefault(fragObjectViewDirection, transpose(fragObjectRotation) * geomNormal);
+        vec3 worldViewDirection = NormalizeOrDefault(fragObjectRotation * objectViewDirection, geomNormal);
+        surfacePosition += worldViewDirection * radius * (1.0 - 2.0 * depth);
     }
 
     // 暗黙の画面微分を使う標本は切り抜きより前に済ませる。

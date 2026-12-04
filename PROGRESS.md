@@ -15245,3 +15245,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(Game.exe までリンク)。タスクの verify の PowerShell の行が終了コード 0(全バッファが data URI で、復号のバイト数が byteLength と一致し、ShishaShowcase のソースに M9Skinned が無い)。uri を除いた JSON は ValidU8Float.gltf と一致。既存の Debug の AssetCook で `--kind model` を一時の置き場へ回し、骨 2・三角形 1・クリップ 1 に復号できた(終了コード 0)。起動・撮影は回さない決まり。
 - 人が見るときの見どころ: ランチャーからシ者の場面 base に入り、原点に代役の三角形のスキン 1 体(身長 1.8 m)が立ってアニメすること(以前は `asset_decode_failed` で止まっていた)。
 - Next: G12-GR108-POSE-PARALLEL の `--skinned-crowd` も同じ代役 glTF を読める。
+- U1 深度のアトラスの補正を、セルを選んだオブジェクトの空間の視線でワールドへ戻した向きに沿って行う: 着地(直し 0 回)
