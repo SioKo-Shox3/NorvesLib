@@ -10977,7 +10977,7 @@
   - Public API と姿勢の後処理の変更なので、評価者の反証を通す。見た目の確かめは `G9-GR15-AB-CAPTURE-CHECK` で行う。
 
 ## G10-GR19-ANCHOR-ATTACH-P1: スキンメッシュのリビジョンをインデックスの差し替えで進め、別のメッシュどうしで値が重ならないようにして、古いアンカーと三角形のバケットの照合を確実に外す
-- status: todo
+- status: done
 - after: G10-GR19-ANCHOR-CORE
 - done-when: (1) `SkinnedMeshResource::SetIndices` が `GetPoseRevision()` を進める(split の資産で拒否する場合は進めない)。(2) 別々の `SkinnedMeshResource` のインスタンスが、作成・`SetVertices`・`SetIndices`・`SetSplitMesh`・`SetMeshNodeGlobalTransform`・`Unload` をどう重ねても同じリビジョンの値を持たない(例: プロセスで単調に増える番号から採る。シングルトンの `Get()` は作らない)。(3) `SkinnedSurfaceAnchorTest` に次を足して通る: インデックスだけを差し替えると、前の `SurfaceAnchorDesc` の `EvaluateSurfaceAnchor` が無効なフレームを返し、`JointTriangleBuckets::IsBuiltFor` が false になり、`FindSurfacePoint` が `InvalidInput` を返す。同じ内容で作った 2 つのメッシュの一方で作ったアンカーとバケットを、もう一方に使うと同じく外れる。(4) `SkinnedSurfaceAnchor.h` の `JointTriangleBuckets` のコメント(「リビジョンだけを照合するため、構築元と同じメッシュに使い…」)を新しい保証に合わせて直す。(5) リビジョンを照合する既存の姿勢の準備(`SkeletalPoseBuilder::IsPreparedFor`)の試験と、骨格の資源の寿命の試験が通る。
 - verify: `cmake --build build --config Debug --target SkeletalAnimationSamplingTest ResourceRegistryTest SkinnedRenderPathContractTest -- /m:1`
