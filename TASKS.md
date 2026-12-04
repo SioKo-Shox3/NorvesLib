@@ -9935,7 +9935,7 @@
 - notes: 選定課題 G18-S10（差し替えの方式）は、版を付けた論理パスで作り直す案を採る（ロードマップ 3334 行の推奨）。理由: 既存のハンドルの in-place の再バインドは NVMESHv0 の範囲外（要件 `#### GR101` の今あるもの）で、Bridge の `asset.reload` もマニフェストの再読込だけ。旧版の GPU の資源は `ModelHandleCache`・`TextureHandleCache` に LRU が無く解放されない恐れがあるので、10 回のリロードでの増え方は `G18-GR101-CHECK` で計測し、頭打ちにならなければ解放の項目を足す（ここでは解放を作り込まない）。ビューア専用の置き場の外（ゲームの Assets・cook の本番の出力）へ書かない（ロードマップ 3480 行のリスク）。今のコードの事実: `PlatformProcess.h` は実行ファイルのパスの取得と作業ディレクトリの設定だけで、子のプロセスを起動する口は無い（`CreateProcessW` は Library・Game・Tools に無い。grep）。AssetCook の実行ファイルの場所は Game の実行ファイルからの相対で決め、見つからなければ機能を無効にしてログに出す。試験のファイルは `Test/Core/Engine/` に置き、束は LoggerSinkTest（`Test/Core/Logging/CMakeLists.txt` の MEMBER は他のディレクトリのファイルも取れる）。
 
 ## G18-GR98-API-GAMEPLAY: AngelScript にカメラ・環境・アニメの状態機械・音・イベントの購読を公開し、物理の当たりと重なりをスクリプトへ安全な時点で届ける
-- status: done
+- status: blocked
 - after: G18-GR98-API-CORE, G7-GR49-ENV-PARAMS, G7-GR49-ENV-SYSTEM, G7-GR49-ENV-INTERFACES, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT
 - gr: GR98
 - needs-gr: GR49, GR72
