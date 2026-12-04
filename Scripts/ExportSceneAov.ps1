@@ -20,7 +20,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$exportName = '^\d{4,}\.(color|depth|depth16|depth8|normal|normal8|pt_distance|pt_normal)\.(png|exr)$'
+$exportName = '^\d{4,}\.(?:(?:color|depth|depth16|depth8|normal|normal8|pt_distance|pt_normal)\.(?:png|exr)|object_id\.png)$'
 $failures = [Collections.Generic.List[string]]::new()
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
 
@@ -348,6 +348,7 @@ try
     {
         $failures.Add('セッションの passes に書き出すパスが必要です。')
     }
+    $expectObjectTable = 'object_id' -cin $definition.passes
     $expectedEntries = @(
         foreach ($pass in $definition.passes)
         {
@@ -367,7 +368,7 @@ try
                     New-ExpectedExport 'normal_view' 'normal.exr' -ExrChannels @('R', 'G', 'B')
                     New-ExpectedExport 'normal_view' 'normal8.png'
                 }
-                'object_id' { $failures.Add('セッションの object_id は未対応です。') }
+                'object_id' { New-ExpectedExport 'object_id' 'object_id.png' }
                 default { $failures.Add("セッションのパス '$pass' は未対応です。") }
             }
         }
@@ -474,6 +475,35 @@ try
             $frame.width -ne $width -or $frame.height -ne $height))
         {
             $failures.Add("$label の寸法が一致しません（$($frame.width)×$($frame.height)、期待 $($width)×$height）。")
+        }
+        if ($expectObjectTable)
+        {
+            if ($frame.objects -isnot [array])
+            {
+                $failures.Add("$label の objects が配列ではありません。")
+            }
+            else
+            {
+                for ($objectIndex = 0; $objectIndex -lt $frame.objects.Count; $objectIndex++)
+                {
+                    $object = $frame.objects[$objectIndex]
+                    $objectLabel = "$label.objects[$objectIndex]"
+                    if ($object -isnot [pscustomobject])
+                    {
+                        $failures.Add("$objectLabel がオブジェクトではありません。")
+                        continue
+                    }
+                    $expectedId = $objectIndex + 1
+                    if (-not (Test-JsonInteger $object.id) -or $object.id -ne $expectedId)
+                    {
+                        $failures.Add("$objectLabel の id は整数 $expectedId である必要があります。")
+                    }
+                    if (-not (Test-JsonInteger $object.object_id) -or $object.object_id -lt 0)
+                    {
+                        $failures.Add("$objectLabel の object_id が非負整数ではありません。")
+                    }
+                }
+            }
         }
         if ($frame.files -isnot [array])
         {
