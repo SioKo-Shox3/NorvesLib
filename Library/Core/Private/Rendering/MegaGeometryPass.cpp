@@ -4093,9 +4093,18 @@ namespace NorvesLib::Core::Rendering
 
         const uint32_t visibleListCapacity = ResolveVisibleListCapacity();
         const bool bCanCompact = m_Settings.bUseBinning && m_BinPrefixPipeline && m_BinScatterPipeline && m_VisibleListBuffer;
-        // 区間をまとめて間接描画する場合は、1 回の件数を装置の maxDrawIndirectCount 以下に抑える。
+        uint64_t maxSectionClusterTotal = 0;
+        for (const Section &section : sections)
+        {
+            maxSectionClusterTotal = std::max(maxSectionClusterTotal, section.ClusterTotal);
+        }
+        // GPU が書く件数は区間の容量で頭打ちにならず、1 パスでその区間に見えたクラスタ数（ClusterTotal 以下）まで増える。
+        // 件数バッファの値も装置の maxDrawIndirectCount 以下でなければならない。超えうるフレームは、
+        // 多重描画か 1 件ずつの間接描画で区間の容量まで描く。
+        const bool bUseIndirectCount = caps.bDrawIndirectCount && maxSectionClusterTotal <= caps.MaxDrawIndirectCount;
+        // 件数つきか多重の間接描画では、区間の容量を装置の上限以下に抑える。
         // 1 件ずつ描く場合は、設定値を区間の上限として使う。
-        const uint32_t drawCallLimit = (caps.bDrawIndirectCount || caps.bMultiDrawIndirect)
+        const uint32_t drawCallLimit = (bUseIndirectCount || caps.bMultiDrawIndirect)
                                            ? std::min(m_Settings.MaxDrawCount, caps.MaxDrawIndirectCount)
                                            : m_Settings.MaxDrawCount;
         uint64_t commandsPerPass = 0;
@@ -4681,12 +4690,12 @@ namespace NorvesLib::Core::Rendering
         }
 
         // 区間のカウンタ（全パス分）を0にし、コマンド・描画情報をカリングが書ける状態にする。
-        // GPU側のカウントを参照できない環境（DrawIndexedIndirect）では、積まれなかったコマンドが
-        // instanceCount=0 の空振りになるよう、コマンドも0で埋める
+        // 件数つきの間接描画を使わないフレームでは、積まれなかったコマンドが
+        // instanceCount=0 の空振りになるよう、コマンドも0で埋める。
         cmdList->BufferBarrier(m_DrawCountBuffer, RHI::ResourceState::Common, RHI::ResourceState::CopyDest);
         cmdList->FillBuffer(m_DrawCountBuffer, 0, static_cast<uint64_t>(drawCountWords) * sizeof(uint32_t), 0);
         cmdList->BufferBarrier(m_DrawCountBuffer, RHI::ResourceState::CopyDest, RHI::ResourceState::UnorderedAccess);
-        if (caps.bDrawIndirectCount)
+        if (bUseIndirectCount)
         {
             cmdList->BufferBarrier(m_IndirectDrawBuffer, RHI::ResourceState::Common, RHI::ResourceState::UnorderedAccess);
         }
@@ -5254,7 +5263,7 @@ namespace NorvesLib::Core::Rendering
             plan.SectionCount = sectionCount;
             plan.CommandsPerPass = static_cast<uint32_t>(commandsPerPass);
             plan.CommandsTotal = static_cast<uint32_t>(commandsTotal);
-            plan.bUseIndirectCount = caps.bDrawIndirectCount;
+            plan.bUseIndirectCount = bUseIndirectCount;
             plan.IndirectBuffer = m_IndirectDrawBuffer;
             plan.CountBuffer = m_DrawCountBuffer;
             plan.DrawInfoBuffer = m_DrawInfoBuffer;
@@ -5364,13 +5373,12 @@ namespace NorvesLib::Core::Rendering
                 cmdList->SetIndexBuffer(gpuData->IndexBuffer, 0);
 
                 // IndirectDraw発行
-                // DrawIndirectCount対応の場合はGPU側カウントを参照し、
-                // 実際に可視なクラスタ数だけドローコールを発行する。
-                // 非対応の場合は区間の容量まで、多重描画に対応していればまとめて、非対応なら1件ずつ発行する。
+                // 件数つきの間接描画を使うフレームは、GPU 側の件数と区間の容量の小さい方まで描く。
+                // それ以外のフレームは区間の容量まで、多重描画に対応していればまとめて、非対応なら1件ずつ発行する。
                 // 積まれなかったコマンドは instanceCount=0 で空振りする。
                 const uint64_t commandOffsetBytes =
                     (static_cast<uint64_t>(passIndex) * commandsPerPass + section.CommandBase) * IndirectCommandBytes;
-                if (caps.bDrawIndirectCount)
+                if (bUseIndirectCount)
                 {
                     cmdList->DrawIndexedIndirectCount(m_IndirectDrawBuffer, commandOffsetBytes, m_DrawCountBuffer,
                                                       static_cast<uint64_t>(passIndex * sectionCount + sectionIndex) *

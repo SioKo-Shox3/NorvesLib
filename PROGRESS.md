@@ -15124,3 +15124,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ(G5-GR28-DRAW-INDIRECT-P1): `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0・エラー 0 件で Game.exe のリンクまで通った。`IndirectDrawVulkanTest` への試験の追加と verify の ctest(間接描画・golden の 7 本)は、試験を作らない・回さない決まりにより作っていない・回していない。対象の実機(NVIDIA)は maxDrawIndirectCount が 2^32-1 なので、見た目は変わらない。人が見るなら、ランチャーから MegaGeometry で描くシーン(荒野など)の地形・岩が前と同じに出ること。
 - Next(G5-GR28-DRAW-INDIRECT-P1): 両方の能力が無い装置の描画の段は G19-GR124 で決める。
 - Notes(G5-GR28-DRAW-INDIRECT-P1): 区間の容量を抑えても、カリングが区間の件数のカウンタ(`MegaGeometryCull.glsl` の `atomicAdd(sectionCounts[...])`、詰めた経路は `mega_bin_prefix.comp` の `hardwareEnd - recordBegin`)へ書く値は区間の容量で頭打ちにしていない。描かれる件数は maxDrawCount(= 区間の容量)との小さい方だが、maxDrawIndirectCount が区間のクラスタ数より小さい装置では、件数のバッファの値が上限を超えうる(シェーダーはこのタスクの範囲の外)。
+- U3 件数つきの間接描画は、GPU が書く件数が装置の上限を超えないフレームだけで使う: 着地(直し 0 回)
