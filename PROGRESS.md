@@ -14990,3 +14990,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target AssetCook Game -- /m:1` が終了コード 0・`: error ` 0 件(`SkinnedMeshComponent.cpp` とヘッダに依存する 36 ファイルを再コンパイルし、`AssetCook.exe`・`Game.exe` のリンクまで通った)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
 - Notes: 直しは paths の外の `SkinnedMeshComponent.cpp`・`.h` に入れた(差し戻しの原因がそこにあり、done-when の (4) の component の振る舞いそのもののため)。同じ世代の中で slot 0 に無効 handle を渡すと、前は共通材質も無効になったが、今は slot 0 の上書きだけが外れて共通材質を使う。
 - U4 引数なしの GetMaterial を slot 0 の別名に戻し、移行の一覧の記述を今の振る舞いに直す(人の判断での再開): 着地(直し 0 回)
+
+## G2-GR79-SKINNED-MATERIAL-BUILDER-P1(2026-12-05、run 20261205-023941 の反復 1、人の判断で再開して完了)
+- Done: 判断役の判断に従い、引数なしの `SkinnedMeshComponent::GetMaterial()` を slot 0 の別名に戻した。`TryGetSlotMaterial(0u, …)` で引けたらその値(同じ世代の slot 0 の上書き、無ければ共通材質)、描画 lease が無く引けなければ共通材質を返す。`SetMaterial(A)` の後に `SetSlotMaterial(0u, B)` を呼ぶと、`GetMaterial()` と `GetMaterial(0)` がどちらも `B` を返す。ヘッダにこの振る舞いを日本語で書いた。`NVSKELMigrationInventory.md` の材質の slot の記述(173〜174 行)を、slot 0 も mesh の id・世代に結び、世代が変わったら共通材質へ落ちる今の振る舞いに直した。
+- 確かめ: `cmake --build build --config Debug --target AssetCook Game -- /m:1` が終了コード 0・`: error ` 0 件(`SkinnedMeshComponent.cpp` を再コンパイルし、`AssetCook.exe`・`Game.exe` のリンクまで通った)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 3 ファイルとも一致。
+- 人が見るときの見どころ: 骨格つきの資産が材質つきで描けるか。asset-preview の場面と、Rendering3DTest の起動画面のスキンの見本(StartupSkinnedProbe の slot 0 と 1 の 2 材質)で見る。
+- Next: なし(このタスクは完了)。
+- Notes: done-when の試験(`SkeletalSplitRuntimeTest` への (1)〜(4) の追加、`SkeletalSplitPublicationTest`・`SkeletalSplitAssetLoaderTest` の合格)は、試験を作らない・回さない決まりと `Test/` の削除により判断役が done-when から外した。split でない mesh を読み直したときも slot 0 の上書きは共通材質へ落ちる(通常のプレイでは世代が変わらないので見た目は変わらない見込み)。`Matches` のコメントと実装の言い回しのずれ、`GetMemorySize` が lease の頂点の写しを数えない件は、判断役の指示どおりこのタスクでは直していない。撮影・計測の確かめは回さない決まり。
