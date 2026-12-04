@@ -14593,5 +14593,13 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 決めたこと: 同じ秒に 64 を超える別々の書式が出たとき、表に入らない書式はあふれ枠でまとめて 1 秒 30 件まで通す。表に入らない書式を制限せずに通すと、1 つの書式の洪水でリングの 2048 枠が流れ、落ちる前の手がかりが消えるため、リングを守る方を採った。その秒だけ、30 件に達していない書式の行も省略の 1 行に畳まれることがある(既知の限界)。
 - Notes: 既知の限界: 省略の行は、窓が過ぎた後に次の書き込みがあったときに書く。洪水が止まった後に何も書かれずに落ちると、最後の秒の省略の件数は log_tail.txt に出ない。表の排他を取れずに数えずに書いた行は頻度制限を通らない(組み込みの経路は Logger が sink を直列に呼ぶので取り合わない)。8.3 の短い名前の %USERPROFILE% は置き換えない。crash.dmp の CommentStreamA の last_pass は伏せ字を通さない。
 - Notes: 規約 3(シングルトン禁止)の例外(診断の状態を名前空間の自由関数と TU の静的な POD に置く)は、作者の確認が要るまま(UNCERTAIN、ロードマップ A10)。
+## G19-GR112-CRASH-WRITER 判断役が決めた端の扱いに合わせた直し(2026-12-04、run 20261204-161637 の反復 1、完了)
 - U18 頻度表の排他を取れなかった書き込みを取り合いの枠で 1 秒 30 件までにする: 着地(直し 0 回)
 - U19 大小文字の照合の頭で 6 点を畳み、タスクの verify を通す: 着地(直し 0 回)
+- Done: ①ログのリングで頻度表の排他を取れなかった書き込みは、表とは別の取り合いの枠(窓の秒と件数を 1 つの原子の値に詰めて CAS で更新し、古い秒で巻き戻さない)で 1 秒 30 件まで通し、超えた分は省略として数える。取り合いの枠の省略は、窓が過ぎた後に「省略 N 件(頻度制限の表の排他を取れなかった書き込みが 1 秒に 30 件を超えた分)」の 1 行で書く。これでどの書き込みも通過か省略のどちらかに数える。②伏せ字の語の照合は、U+017F・U+212A・U+212B・U+2126・U+1E9E・U+03F4 の 6 点を両側で畳んでから比べ、ASCII の表は両方が ASCII のときだけ使う(ſ と S、ケルビン記号と k などが一致する)。片方でも ASCII でない BMP の対は CompareStringOrdinal(大小同一視)、補助平面は 8 範囲の表のまま。
+- 確かめ: 最後の単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(どちらも Game.exe のリンクまで。Release は今回変えた DiagnosticLogRing.cpp・WindowsPlatformCrash.cpp を再コンパイル。変えたファイルに由来する warning・error は 0 件)。出力は `.harness/runs/20261204-161637/verify-G19-GR112-CRASH-WRITER-U19-debug-release.txt`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、BOM と CRLF を保った。ctest は試験を回さない決まりで回していない。
+- Next: G19-GR112-CRASH-HANDLERS、G19-GR112-GPU-LOST。
+- Notes: 決めたこと(盤面の判断役が done-when に書き足した端の扱い): (a) 64 枠に空きも前の秒の枠も無いとき、表に入らない書式はあふれ枠でまとめて 1 秒 30 件まで通す(その秒は、30 件に達していない書式も省略されうる)。(b) 頻度表の排他を取れなかった書き込みは取り合いの枠で 1 秒 30 件まで通す。取り合いのあった秒は、1 つの書式が表と取り合いの枠を合わせて最大 60 件通りうる。取り合いは Logger を通さずに WriteDiagnosticLog を直接呼ぶときだけ起きる(Logger は sink を直列に呼ぶ)。前の節の「表の排他を取れずに数えずに書いた行は頻度制限を通らない」は、この直しで当たらなくなった。
+- Notes: 伏せ字の照合の範囲: 6 点の固定の畳み → 両方が ASCII なら ASCII の表 → 片方でも ASCII でない BMP の対は OS の CompareStringOrdinal → 補助平面は Unicode 16.0 の CaseFolding の 8 範囲(Deseret・Osage・Vithkuqi・Old Hungarian・Garay・Warang Citi・Medefaidrin・Adlam)。既知の限界(対象外): これ以外の OS の比べと Unicode の単純ケースフォールドの違い、OS の表に無い文字、T(İ・ı)、F(ß と ss など)、正規化(NFC と NFD)の違い、8.3 の短い名前、crash.dmp の CommentStreamA(last_pass は伏せ字を通さない)。
+- Notes: 既知の限界: 取り合いの枠の窓の更新と省略の数の回収は別々の原子の操作なので、窓の切り替わりに書き込みが重なると、隣り合う窓の省略が同じ 1 行にまとまることがある(件数は失われない)。
+- Notes: 規約 3(シングルトン禁止)の例外(診断の状態を名前空間の自由関数と TU の静的な POD に置く)は、作者の確認待ちのまま(UNCERTAIN、ロードマップ A10)。
