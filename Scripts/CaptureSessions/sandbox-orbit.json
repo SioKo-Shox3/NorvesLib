@@ -1,0 +1,19 @@
+{
+  "output": "build/capture/sandbox-orbit",
+  "resolution": { "width": 1280, "height": 720 },
+  "passes": ["color", "depth_z", "depth_dist", "normal_view", "mask"],
+  "depth": { "mapping": "log", "near": 0.8, "far": 400.0 },
+  "camera": {
+    "camera_path": {
+      "fps": 24,
+      "interpolation": "catmull-rom",
+      "frames": [
+        { "frame": 0, "position": [0, 4, -16], "target": [0, 0, 0], "fovDeg": 60, "near": 0.1, "far": 1000 },
+        { "frame": 2, "position": [16, 4, 0], "target": [0, 0, 0], "fovDeg": 60, "near": 0.1, "far": 1000 },
+        { "frame": 4, "position": [0, 4, 16], "target": [0, 0, 0], "fovDeg": 60, "near": 0.1, "far": 1000 },
+        { "frame": 6, "position": [-16, 4, 0], "target": [0, 0, 0], "fovDeg": 60, "near": 0.1, "far": 1000 },
+        { "frame": 7, "position": [-11.3137085, 4, -11.3137085], "target": [0, 0, 0], "fovDeg": 60, "near": 0.1, "far": 1000 }
+      ]
+    }
+  }
+}

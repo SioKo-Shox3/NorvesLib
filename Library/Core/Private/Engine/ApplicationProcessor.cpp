@@ -29,6 +29,7 @@
 #if NORVES_BUILD_DEVELOPMENT
 #include "Debug/DebugVisDraw.h"
 #include "Debug/DebugVisFlags.h"
+#include "Rendering/CaptureSession.h"
 #include "Rendering/DebugDrawQueue.h"
 #endif
 #include "Logging/LogMacros.h"
@@ -1454,6 +1455,12 @@ namespace NorvesLib::Core::Engine
         Detail::ExitFrameOptionsAccumulator exitFrameOptions{};
         bool bEnableMultiThreadedRendering = config.bEnableMultiThreadedRendering;
         bool bCaptureDeterministic = false;
+        bool bCaptureSessionEnabled = false;
+#if NORVES_BUILD_DEVELOPMENT
+        const String captureSessionPrefix = TEXT("--capture-session=");
+        String captureSessionPath;
+        bool bWindowSizeSpecified = false;
+#endif
         m_FixedFrameClock.Disable();
         bool bFixedFrameDelta = false;
         int64_t fixedFrameNumeratorNanoseconds = 0;
@@ -1928,6 +1935,19 @@ namespace NorvesLib::Core::Engine
             {
                 bAovExportArgumentSeen = true;
             }
+            if (args[i].size() >= captureSessionPrefix.size() &&
+                args[i].substr(0, captureSessionPrefix.size()) == captureSessionPrefix)
+            {
+                const String path = args[i].substr(captureSessionPrefix.size());
+                if (path.empty())
+                {
+                    LOG_WARNING("ApplicationProcessor runtime option --capture-session は空のパスを指定されたため無視する");
+                }
+                else
+                {
+                    captureSessionPath = path;
+                }
+            }
 #endif
 
             if (IsWindowBackgroundOption(args[i]))
@@ -1939,6 +1959,9 @@ namespace NorvesLib::Core::Engine
             bool bMatchedWindowSize = false;
             if (TryParseWindowSizeOption(args[i], windowWidth, windowHeight, bMatchedWindowSize))
             {
+#if NORVES_BUILD_DEVELOPMENT
+                bWindowSizeSpecified = true;
+#endif
                 LOG_INFO("ApplicationProcessor runtime option window_size=%dx%d", windowWidth, windowHeight);
             }
             else if (bMatchedWindowSize)
@@ -1946,6 +1969,41 @@ namespace NorvesLib::Core::Engine
                 LOG_WARNING("ApplicationProcessor runtime option --window-size ignored: <幅>x<高さ>（幅は 64 から 7680、高さは 64 から 4320）で指定する");
             }
         }
+
+#if NORVES_BUILD_DEVELOPMENT
+        if (!captureSessionPath.empty() && !m_CapturePngPath.empty())
+        {
+            LOG_WARNING("ApplicationProcessor runtime option --capture-session と --capture-png は併用できない");
+        }
+        else if (!captureSessionPath.empty())
+        {
+            bCaptureSessionEnabled = true;
+            bCaptureAovPass = true;
+            bCaptureDeterministic = true;
+
+            Rendering::CaptureSessionPlan plan;
+            String error;
+            if (!Rendering::LoadCaptureSessionFile(captureSessionPath, plan, error))
+            {
+                LOG_ERROR("ApplicationProcessor 撮影セッションを読み込めなかった path=%s reason=%s",
+                          captureSessionPath.c_str(), error.c_str());
+            }
+            else
+            {
+                const int sessionWidth = static_cast<int>(plan.Width);
+                const int sessionHeight = static_cast<int>(plan.Height);
+                if (bWindowSizeSpecified && (windowWidth != sessionWidth || windowHeight != sessionHeight))
+                {
+                    LOG_WARNING("CAPTURE_SESSION --window-size=%dx%d を無視し、撮影セッションの解像度 %dx%d を使う",
+                                windowWidth, windowHeight, sessionWidth, sessionHeight);
+                }
+                windowWidth = sessionWidth;
+                windowHeight = sessionHeight;
+            }
+            LOG_INFO("ApplicationProcessor runtime option capture_session=1 path=%s window=%dx%d",
+                     captureSessionPath.c_str(), windowWidth, windowHeight);
+        }
+#endif
 
 #if NORVES_BUILD_DEVELOPMENT
         if (IsRayTracingDisabledByEnvironment())
@@ -1970,7 +2028,7 @@ namespace NorvesLib::Core::Engine
         // フレームを飛ばしたり遅れたりして、撮る瞬間の履歴が変わらないようにする）。
         if (bCaptureDeterministic)
         {
-            if (m_CapturePngPath.empty())
+            if (m_CapturePngPath.empty() && !bCaptureSessionEnabled)
             {
                 LOG_WARNING("ApplicationProcessor runtime option --capture-deterministic "
                             "は --capture-png が無いので無視する");
@@ -2205,6 +2263,18 @@ namespace NorvesLib::Core::Engine
 
             auto &coordinator = GEngine->GetRenderWorld().GetRenderingCoordinator();
             coordinator.SetBoardInstanceBatchingEnabled(bBoardInstanceBatchingEnabled);
+#if NORVES_BUILD_DEVELOPMENT
+            if (bCaptureSessionEnabled)
+            {
+                if (auto mainSceneView = coordinator.GetMainSceneView();
+                    mainSceneView && mainSceneView->IsTemporalAAForced())
+                {
+                    // 最初の描画パケットを渡す前に解除する。撮影の成功時も失敗時もプロセスが終了するため、復元は不要。
+                    mainSceneView->SetTemporalAAForced(false);
+                    LOG_WARNING("CAPTURE_SESSION NORVES_TEMPORAL_AA=1 を撮影セッションの間は無視し、FXAA で撮る");
+                }
+            }
+#endif
 #if NORVES_ENABLE_STATS
             if (bDebugOverlayRequested)
             {
