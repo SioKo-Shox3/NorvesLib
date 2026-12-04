@@ -14956,3 +14956,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 反復 1・2 の記録の「受入れの節は c2081c70 で消えた」を訂正した。この受入れ節は統合ブランチに入ったことがなく、文書から CI 手動起動で確かめる案内を外したのは c8e7dcaf8(c2081c70 は同じ文書の別の試験の説明を外したコミット)。1〜4 回目の手動起動の結果は、この PROGRESS.md の各反復の記録に残る。`gh workflow run` の起動・プッシュはしていない。
 - U1 FootIK の解き直しの段（設定 reapply・Reapply・order 720 の段の生成）: 着地(直し 0 回)
 - U2 デバッグ表示の添字の守り・四足の設定で有効化・設計文書の更新: 着地(直し 1 回)
+## 2026-12-04 G9-GR15-AB-CAPTURE-CHECK-P1（run 20261204-062511 の反復 2、done）
+- Done: FootIK の settings に `reapply`（既定 false）を足した。真なら `ParsePoseModifierConfig` が設定の項目の後ろに order 720（`PoseModifierDefaultOrder::FootIKReapply`）の解き直しの段を作り、SpringBone・FollowThrough の後で、FootIK の Apply がそのフレームに解いた足首の位置・向き・脚の重み・伸びの記録へ二関節 IK を解き直す。解き直しは地面の問い合わせも接地の固定の更新もせず、記録は使うと消すので、FootIK を OFF にした・重み 0・当たりの無い脚には掛からない。`reapply` が真で FootIK の order が 720 以上なら設定の読み込みが `OutOfRange` で拒む。
+- Done: 四足の `AnimationDebugQuadruped.posemod.json` の FootIK で `reapply: true` にした（ほかの値は変えていない）。`PoseModifierDebugView` は解き直しの段のぶん modifier が設定の行より多くなっても添字を外さず、FootIK の行に「解き直し 順序: 720」を出す。`AnimationRuntime.md` の順序の表に解き直しの段（FollowThrough の後・ソケットの前）を足し、脚の祖先の段落を「後段の modifier が脚の祖先を回すときは、解き直しで接地を保つ」決まりに書き換え、FootIK の設定の表と Apply の手順に `reapply` を足した。
+- Done: 確かめ: `cmake --build build --config Debug --target Game -- -m:1` は終了コード 0・error を含む行 0。四足の JSON は読み込めて `modifiers[3].settings.reapply == true`。
+- Notes: done-when (1)〜(4) の数値の確かめ（ModifierOrderTest の足先の誤差 5 mm・胸の遅れ 1°・重み 0 での一致・問い合わせの回数）は、試験を作らない・回さない決まりのため試験を作っていない。verify の ctest の行も回していない。撮影・計測の確かめは回さない決まり。
+- Notes: 人が見るときの見どころ: `--animation-debug` の AnimationDebugScene の合成の四足。18 度の斜面と階段を通るとき、胸と首の遅れ（FollowThrough）が出ている間も前脚の足先が地面から浮かず沈まないか。「姿勢の後処理」画面の FootIK の行に「解き直し 順序: 720」が出ること。
+- Next: 見た目の確かめは G9-GR15-AB-CAPTURE-CHECK（人がゲームで見る）。
