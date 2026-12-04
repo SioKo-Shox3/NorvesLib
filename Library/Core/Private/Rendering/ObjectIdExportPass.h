@@ -1,10 +1,11 @@
-﻿// 撮影の AOV 用に、可視バッファと GBuffer 深度（毛の全殻を含む）から画素ごとの連番を Capture.ObjectId に書くパスを定義する。
+﻿// 撮影用の Capture.ObjectId に、GBuffer の深度と一致した最初の有効な ID を記録するパスを定義する。
 #pragma once
 
 #include "Debug/DebugConfig.h"
 
 #if NORVES_ENABLE_STATS
 
+#include "Container/FixedArray.h"
 #include "Container/UnorderedMap.h"
 #include "Container/VariableArray.h"
 #include "Rendering/IViewPass.h"
@@ -20,6 +21,13 @@ namespace NorvesLib::Core::Rendering::RenderGraphResourceNames
 
 namespace NorvesLib::Core::Rendering
 {
+    /** @brief 添付のアルファが 0 のときだけ ID を受け入れ、以降は先に書いた ID を保持する。 */
+    inline constexpr RHI::BlendAttachmentDesc ObjectIdBlendAttachment{
+        .blendEnable = true,
+        .srcColorBlendFactor = RHI::BlendFactor::InvDstAlpha,
+        .dstColorBlendFactor = RHI::BlendFactor::DstAlpha,
+    };
+
     struct FrameUploadAllocation;
     class GBufferProgramRegistry;
     class MegaGeometryPass;
@@ -80,7 +88,10 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<uint64_t> m_ObjectIds;
     };
 
-    /** @brief 可視バッファの解決と、静的メッシュ・スキンメッシュ（毛の全殻を含む）・MegaGeometry の深度一致による再描画で撮影用 ID を R32F へ書く。 */
+    /**
+     * @brief 可視バッファの解決とメッシュの再描画で ID を RGBA32F の赤に書き、アルファで最初の書き込みを保持する。
+     * Masked 材質と毛の切り抜きは再現しない。切り抜いた断片が最終深度とちょうど一致する画素では ID がずれることがある。
+     */
     class ObjectIdExportPass final : public IViewPass, public IRenderGraphPass
     {
     public:
@@ -105,12 +116,14 @@ namespace NorvesLib::Core::Rendering
         uint64_t GetTableFrameNumber() const { return m_TableFrameNumber; }
 
     private:
+        friend class ObjectIdMegaRedrawPass;
+
         Container::VariableArray<uint32_t> BuildLookup(const ViewRenderContext& context);
 
         /** @brief 深度形式に合う解決・再描画用のパイプラインとフレームバッファを準備する。 */
         RHI::FramebufferPtr PrepareRedrawFramebuffer(ViewRenderContext& context,
                                                      const RHI::TexturePtr& color, const RHI::TexturePtr& depth,
-                                                     bool bResolve, bool bRedrawMesh, bool bRedrawSkinned, bool bRedrawMega);
+                                                     bool bResolve);
         /** @brief 深度と照合する静的メッシュとスキンメッシュの描画を積む。毛は GBuffer と同じ枚数の殻を描く。 */
         bool EnqueueRedraw(ViewRenderContext& context, const RHI::FramebufferPtr& framebuffer,
                            const FrameUploadAllocation& lookup, bool bRedrawMesh, bool bRedrawSkinned);
@@ -133,19 +146,16 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief ID を保持し、最終深度と照合して解決・再描画するレンダーパス。 */
         RHI::RenderPassPtr m_RedrawRenderPass;
-        /** @brief 添付の深度形式に対応する静的メッシュの再描画用パイプライン。 */
-        RHI::PipelinePtr m_RedrawPipeline;
+        /** @brief 深度形式とカリングに対応する再描画用パイプライン。 */
+        Container::FixedArray<RHI::PipelinePtr, 3> m_RedrawPipelines;
+        Container::FixedArray<RHI::PipelinePtr, 3> m_SkinnedRedrawPipelines;
+        Container::FixedArray<RHI::PipelinePtr, 3> m_FurRedrawPipelines;
         /** @brief GBuffer と頂点位置の計算を共有する再描画用シェーダー。 */
         RHI::ShaderPtr m_RedrawVertexShader;
         /** @brief インスタンスの連番を出力する再描画用シェーダー。 */
         RHI::ShaderPtr m_RedrawPixelShader;
         /** @brief 材質の定数、インスタンス表、風の定数、連番表を結ぶレイアウト。 */
         RHI::DescriptorSetLayoutPtr m_RedrawDescriptorSetLayout;
-        /** @brief 同じ深度添付に対してスキンメッシュを再描画するパイプライン。 */
-        RHI::PipelinePtr m_SkinnedRedrawPipeline;
-        /** @brief 深度と照合する毛の殻の再描画用パイプライン。片面用と両面用。 */
-        RHI::PipelinePtr m_FurRedrawPipeline;
-        RHI::PipelinePtr m_TwoSidedFurRedrawPipeline;
         /** @brief GBuffer と殻の頂点処理を共有する頂点シェーダー。 */
         RHI::ShaderPtr m_FurRedrawVertexShader;
         /** @brief GBuffer と頂点処理を共有する標準・ディゾルブのスキンメッシュ用頂点シェーダー。 */
@@ -156,11 +166,38 @@ namespace NorvesLib::Core::Rendering
         RHI::DescriptorSetLayoutPtr m_SkinnedRedrawDescriptorSetLayout;
         /** @brief MegaGeometry の再描画で連番表を結ぶ set 1 のレイアウト。 */
         RHI::DescriptorSetLayoutPtr m_MegaRedrawDescriptorSetLayout;
+        /** @brief 直後の MegaGeometry 再描画に渡すフレームバッファと、アップロードした表を参照する記述子。 */
+        RHI::FramebufferPtr m_MegaRedrawFramebuffer;
+        RHI::DescriptorSetPtr m_MegaRedrawLookupSet;
         /** @brief 当該フレームの GBuffer の読み取り専用深度添付。 */
         RGTextureHandle m_DepthHandle;
 
         ObjectIdTable m_Table;
         uint64_t m_TableFrameNumber = UINT64_MAX;
+    };
+
+    /** @brief 通常メッシュの再描画が流れた後で、GBuffer の間接描画を同じ順とカリングで再発行する。 */
+    class ObjectIdMegaRedrawPass final : public IViewPass, public IRenderGraphPass
+    {
+    public:
+        explicit ObjectIdMegaRedrawPass(ObjectIdExportPass& exportPass) : m_ExportPass(exportPass) {}
+
+        const char* GetName() const override { return "ObjectIdMegaRedrawPass"; }
+        bool Initialize(ViewRenderContext&) override
+        {
+            m_bInitialized = true;
+            return true;
+        }
+        void Shutdown() override { m_bInitialized = false; }
+        void Setup(ViewRenderContext&) override {}
+        void Execute(ViewRenderContext&) override {}
+
+        void Declare(RenderGraphBuilder& builder) override;
+        void Execute(RenderGraphResources& resources, ViewRenderContext& context) override;
+
+    private:
+        ObjectIdExportPass& m_ExportPass;
+        bool m_bAttachmentsDeclared = false;
     };
 } // namespace NorvesLib::Core::Rendering
 

@@ -86,13 +86,17 @@ namespace NorvesLib::Core::Rendering
         {
             return command.Draw.PayloadKind == DrawPayloadKind::Skinned ? command.Skinned.Opacity : 1.0f;
         }
-        // 重ね描きに回す描画: ファーの殻・段の遷移・重ね描きの材質。
         bool IsGBufferOverlayDraw(const DrawCommand& command, const MaterialResourceData* material)
         {
-            return IsFurShellDraw(command) || command.Draw.bLodCrossfade ||
-                   RequiresGBufferOverlayDraw(material, ResolveGBufferDrawOpacity(command));
+            return IsGBufferOverlayDrawCommand(command, material);
         }
     } // namespace
+
+    bool IsGBufferOverlayDrawCommand(const DrawCommand& command, const MaterialResourceData* material)
+    {
+        return IsFurShellDraw(command) || command.Draw.bLodCrossfade ||
+               RequiresGBufferOverlayDraw(material, ResolveGBufferDrawOpacity(command));
+    }
 
     GBufferPass::GBufferPass(const GBufferPassSettings& settings)
         : m_Settings(settings)

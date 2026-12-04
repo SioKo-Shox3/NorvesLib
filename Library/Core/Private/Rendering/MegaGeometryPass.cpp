@@ -49,6 +49,9 @@
 #include "Rendering/VisibilityRasterPass.h"
 #include "Rendering/VisibilityResolvePass.h"
 #include "Text/IdentityPool.h"
+#if NORVES_ENABLE_STATS
+#include "ObjectIdExportPass.h"
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -845,7 +848,7 @@ namespace NorvesLib::Core::Rendering
     {
 #if NORVES_ENABLE_STATS
         m_ObjectIdRedrawRecord = {};
-        m_ObjectIdRedrawPipeline.reset();
+        m_ObjectIdRedrawPipelines = {};
         m_ObjectIdRedrawDepthFormat = RHI::Format::UNKNOWN;
 #endif
         m_CullPipeline.reset();
@@ -5412,9 +5415,13 @@ namespace NorvesLib::Core::Rendering
                 // 開発ビルドで撮影用 AOV を出すビューだけ、発行済みの間接描画を記録する。
                 if (m_bObjectIdRedrawRecordEnabled)
                 {
+                    const bool bCullNone = pipeline.get() == m_DrawTwoSidedPipeline.get() ||
+                                           pipeline.get() == m_DrawClearanceTwoSidedPipeline.get() ||
+                                           pipeline.get() == m_DrawCrossfadeTwoSidedPipeline.get();
                     m_ObjectIdRedrawRecord.Sections.push_back({
                         gpuData->VertexBuffer, gpuData->IndexBuffer, frameSlot.Sections[sectionIndex].DescriptorSet,
-                        passIndex, sectionIndex, section.Capacity, section.CommandBase});
+                        passIndex, sectionIndex, section.Capacity, section.CommandBase,
+                        bCullNone ? RHI::CullMode::None : RHI::CullMode::Back});
                 }
 #endif
             }
@@ -5643,13 +5650,19 @@ namespace NorvesLib::Core::Rendering
                                                 const RHI::DescriptorSetPtr& lookupSet)
     {
         RHI::ICommandList* commandList = context.CommandList;
-        if (!commandList || !framebuffer || !lookupSet || !HasObjectIdRedrawRecord(context) ||
-            !PrepareObjectIdRedrawPipeline(context, renderPass))
+        if (!commandList || !framebuffer || !lookupSet || !HasObjectIdRedrawRecord(context))
         {
             return false;
         }
 
         const auto& redraw = m_ObjectIdRedrawRecord;
+        for (const auto& section : redraw.Sections)
+        {
+            if (!PrepareObjectIdRedrawPipeline(context, renderPass, section.Cull))
+            {
+                return false;
+            }
+        }
         // 可視バッファ側が保持している間は既に読み取り用の状態にある。
         const bool bRestoreCommon = !m_bVisibilityBuffersHeld;
         if (bRestoreCommon)
@@ -5665,12 +5678,17 @@ namespace NorvesLib::Core::Rendering
         commandList->BeginRenderPass(renderPass, framebuffer);
         commandList->SetViewport(redraw.Viewport);
         commandList->SetScissor(redraw.Scissor);
-        commandList->SetPipeline(m_ObjectIdRedrawPipeline);
-        commandList->SetDescriptorSet(lookupSet, 1);
-
+        RHI::PipelinePtr currentPipeline;
         constexpr uint32_t commandBytes = sizeof(MegaGeometry::DrawIndexedIndirectCommand);
         for (const auto& section : redraw.Sections)
         {
+            const auto& pipeline = m_ObjectIdRedrawPipelines[static_cast<size_t>(section.Cull)];
+            if (currentPipeline.get() != pipeline.get())
+            {
+                commandList->SetPipeline(pipeline);
+                commandList->SetDescriptorSet(lookupSet, 1);
+                currentPipeline = pipeline;
+            }
             commandList->SetDescriptorSet(section.DescriptorSet, 0);
             commandList->SetVertexBuffer(section.VertexBuffer, 0, 0);
             commandList->SetIndexBuffer(section.IndexBuffer, 0);
@@ -7963,15 +7981,22 @@ namespace NorvesLib::Core::Rendering
 
 #if NORVES_ENABLE_STATS
     bool MegaGeometryPass::PrepareObjectIdRedrawPipeline(const ViewRenderContext& context,
-                                                       const RHI::RenderPassPtr& renderPass)
+                                                       const RHI::RenderPassPtr& renderPass, RHI::CullMode cull)
     {
         if (!renderPass || renderPass->GetColorAttachmentCount() != 1 ||
-            renderPass->GetColorAttachmentFormat(0) != RHI::Format::R32_FLOAT || !renderPass->HasDepthStencilAttachment())
+            renderPass->GetColorAttachmentFormat(0) != RHI::Format::R32G32B32A32_FLOAT ||
+            !renderPass->HasDepthStencilAttachment())
         {
             return false;
         }
         const RHI::Format depthFormat = renderPass->GetDepthStencilFormat();
-        if (m_ObjectIdRedrawPipeline && m_ObjectIdRedrawDepthFormat == depthFormat)
+        if (m_ObjectIdRedrawDepthFormat != depthFormat)
+        {
+            m_ObjectIdRedrawPipelines = {};
+            m_ObjectIdRedrawDepthFormat = depthFormat;
+        }
+        auto& pipeline = m_ObjectIdRedrawPipelines[static_cast<size_t>(cull)];
+        if (pipeline)
         {
             return true;
         }
@@ -7994,12 +8019,12 @@ namespace NorvesLib::Core::Rendering
             {1, 0, RHI::Format::R32G32B32_FLOAT, offsetof(Mesh3DVertex, Normal)},
             {2, 0, RHI::Format::R32G32_FLOAT, offsetof(Mesh3DVertex, TexCoord)},
         };
-        desc.rasterState.cullMode = RHI::CullMode::None;
+        desc.rasterState.cullMode = cull;
         desc.rasterState.frontFace = RHI::FrontFace::Clockwise;
         desc.depthStencilState.depthTestEnable = true;
         desc.depthStencilState.depthWriteEnable = false;
         desc.depthStencilState.depthCompareOp = RHI::CompareOp::Equal;
-        desc.blendState.attachments.push_back(RHI::BlendAttachmentDesc{});
+        desc.blendState.attachments.push_back(ObjectIdBlendAttachment);
         desc.renderPass = renderPass;
         desc.descriptorSetLayouts.push_back(BuildDrawDescriptorSetDesc());
 
@@ -8007,9 +8032,8 @@ namespace NorvesLib::Core::Rendering
         lookupLayout.bindings.push_back({0, RHI::ResourceBindType::StructuredBuffer, RHI::ShaderStage::Pixel});
         desc.descriptorSetLayouts.push_back(lookupLayout);
 
-        m_ObjectIdRedrawPipeline = m_Device->CreateGraphicsPipeline(desc);
-        m_ObjectIdRedrawDepthFormat = depthFormat;
-        return static_cast<bool>(m_ObjectIdRedrawPipeline);
+        pipeline = m_Device->CreateGraphicsPipeline(desc);
+        return static_cast<bool>(pipeline);
     }
 #endif
 

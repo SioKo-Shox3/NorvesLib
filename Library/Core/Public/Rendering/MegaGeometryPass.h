@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include "Container/FixedArray.h"
+
 #include "Rendering/FrameReadback.h"
 #include "Rendering/FrameUploadArena.h"
 #include "Rendering/FrameUseRing.h"
@@ -623,10 +625,9 @@ namespace NorvesLib::Core::Rendering
         bool HasObjectIdRedrawRecord(const ViewRenderContext& context) const;
 
         /**
-         * @brief GBuffer へ発行済みの間接描画を、深度を読み取って撮影用 ID の色添付へ描き直す。
-         * 撮影の物の ID（ObjectIdExportPass）だけが使う。描画の結果は変えない。
+         * @brief GBuffer へ発行済みの間接描画を、同じ順とカリングで撮影用 ID の色添付へ描き直す。
          * @param context GBuffer の間接描画がコマンドリストへ記録済みのビュー
-         * @param renderPass R32_FLOAT の色添付 1 枚と読み取り専用の GBuffer 深度を持つパス
+         * @param renderPass RGBA32F の色添付 1 枚と読み取り専用の GBuffer 深度を持つパス
          * @param framebuffer 撮影用 ID と GBuffer 深度を持つフレームバッファ
          * @param lookupSet set 1 binding 0 に撮影用 ID の連番表を持つ記述子
          * @return 描き直しを記録したとき true。記録が無効か、必要な資源を用意できなければ false。
@@ -839,7 +840,8 @@ namespace NorvesLib::Core::Rendering
 
 #if NORVES_ENABLE_STATS
         /** @brief 撮影の物の ID（ObjectIdExportPass）だけが使うパイプラインを用意する。描画の結果は変えない。 */
-        bool PrepareObjectIdRedrawPipeline(const ViewRenderContext& context, const RHI::RenderPassPtr& renderPass);
+        bool PrepareObjectIdRedrawPipeline(const ViewRenderContext& context, const RHI::RenderPassPtr& renderPass,
+                                           RHI::CullMode cull);
 #endif
 
         /**
@@ -1715,6 +1717,7 @@ namespace NorvesLib::Core::Rendering
                 uint32_t SectionIndex;
                 uint32_t Capacity;
                 uint32_t CommandBase;
+                RHI::CullMode Cull;
             };
 
             void Clear()
@@ -1742,8 +1745,8 @@ namespace NorvesLib::Core::Rendering
         bool m_bObjectIdRedrawRecordEnabled = false;
         ObjectIdRedrawRecord m_ObjectIdRedrawRecord;
 
-        /** @brief 撮影の物の ID（ObjectIdExportPass）だけが使うパイプラインと深度形式。描画の結果は変えない。 */
-        RHI::PipelinePtr m_ObjectIdRedrawPipeline;
+        /** @brief 撮影用 ID の再描画に使う、カリングごとのパイプラインと深度形式。 */
+        Container::FixedArray<RHI::PipelinePtr, 3> m_ObjectIdRedrawPipelines;
         RHI::Format m_ObjectIdRedrawDepthFormat = RHI::Format::UNKNOWN;
 #endif
 
