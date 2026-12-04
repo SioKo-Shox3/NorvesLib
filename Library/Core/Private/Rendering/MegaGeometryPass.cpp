@@ -4093,12 +4093,16 @@ namespace NorvesLib::Core::Rendering
 
         const uint32_t visibleListCapacity = ResolveVisibleListCapacity();
         const bool bCanCompact = m_Settings.bUseBinning && m_BinPrefixPipeline && m_BinScatterPipeline && m_VisibleListBuffer;
+        // 区間をまとめて間接描画する場合は、1 回の件数を装置の maxDrawIndirectCount 以下に抑える。
+        // 1 件ずつ描く場合は、設定値を区間の上限として使う。
+        const uint32_t drawCallLimit = (caps.bDrawIndirectCount || caps.bMultiDrawIndirect)
+                                           ? std::min(m_Settings.MaxDrawCount, caps.MaxDrawIndirectCount)
+                                           : m_Settings.MaxDrawCount;
         uint64_t commandsPerPass = 0;
         const auto assignSectionCapacities = [&](bool bUseCompact) -> void
         {
             commandsPerPass = 0;
-            const uint32_t sectionLimit = bUseCompact ? std::min(m_Settings.MaxDrawCount, visibleListCapacity)
-                                                      : m_Settings.MaxDrawCount;
+            const uint32_t sectionLimit = bUseCompact ? std::min(drawCallLimit, visibleListCapacity) : drawCallLimit;
             for (Section &section : sections)
             {
                 section.Capacity = static_cast<uint32_t>(std::min<uint64_t>(section.ClusterTotal, sectionLimit));
@@ -4172,7 +4176,7 @@ namespace NorvesLib::Core::Rendering
                 knownSections[sectionIndex].ClusterTotal += entry.second * gpuData->ClusterCount;
             }
             uint64_t knownClusterTotal = 0;
-            const uint32_t sectionLimit = std::min(m_Settings.MaxDrawCount, visibleListCapacity);
+            const uint32_t sectionLimit = std::min(drawCallLimit, visibleListCapacity);
             for (const Section &section : knownSections)
             {
                 knownClusterTotal += section.ClusterTotal;

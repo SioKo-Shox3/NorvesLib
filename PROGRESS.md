@@ -15119,3 +15119,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 人がゲームで見るときの見どころ — 最後のシ者を解放してからリセット(進行の状態を未解放へ巻き戻す)し、必要なシ者をもう一度倒すと、解放の通知(OnFinalUnlocked に繋いだ演出・ログ)が 1 回だけ出る。同じ敵の撃破を重ねても増えない。
 - Notes: done-when (3) の `ProgressionStateTest` の確かめと、verify の ctest(ProgressionStateTest・EnemyStateMachineTest・DefeatGateTest・EncounterSerializationTest)は、試験を作らない・回さない決まりにより作っていない・回していない(`Test/` は既に無い)。verify のビルドの行は試験のターゲットを外した Debug の全体のビルドで回した。
 - U1 装置の maxDrawIndirectCount を能力に載せ、間接描画の検査に使う: 着地(直し 0 回)
+- U2 MegaGeometry の区間の容量を maxDrawIndirectCount 以下に抑える: 着地(直し 0 回)
