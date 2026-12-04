@@ -256,6 +256,14 @@ namespace NorvesLib::Core::Rendering
         void SetFixedFrameTime(float deltaSeconds, double totalSeconds);
 
         /**
+         * @brief GameThread 専用。シミュレーションを進めるフレームの World チャンネルの時間をゲームの時間へ積む。
+         * 次の BeginFrame で、積算値とこのフレームの増分をパケットの GameTime と GameDeltaTime に写す。シミュレーションが進まないフレームの増分は 0。
+         * この関数を呼ばない入口では、BeginFrame が TotalTime と DeltaTime を使う。
+         * 決定的な撮影では、BeginFrame が固定刻みの TotalTime とその増分で上書きする。
+         */
+        void AdvanceGameTime(float worldDeltaSeconds, bool bAdvanceSimulation);
+
+        /**
          * @brief シーン収集
          *
          * 全SceneViewからProxyを収集し、カリング・バッチングを行います。
@@ -1058,6 +1066,12 @@ namespace NorvesLib::Core::Rendering
         // フレームタイミング
         double m_LastFrameTime = 0.0;
         double m_TotalTime = 0.0;
+        // GameThread 専用。ゲームの時間の積算値。
+        double m_GameTime = 0.0;
+        // GameThread 専用。このフレームのシミュレーションでゲームの時間が進んだ秒。
+        float m_PendingGameDeltaTime = 0.0f;
+        // GameThread 専用。AdvanceGameTime が一度でも呼ばれたか。
+        bool m_bGameTimeDriven = false;
         // GameThread 専用。次の BeginFrame で消費する固定刻みの時間。
         float m_FixedFrameDeltaSeconds = 0.0f;
         double m_FixedFrameTotalSeconds = 0.0;
