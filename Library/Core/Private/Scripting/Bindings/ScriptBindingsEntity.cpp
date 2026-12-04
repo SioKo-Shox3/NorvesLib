@@ -671,74 +671,79 @@ namespace NorvesLib::Core::Scripting
             const Delegate<void, const Animation::AnimEventInfo&> m_Listener;
         };
 
-        // 購読時と配送前に、装着中かどうか、付け先の ID、ソケット名を記録する。
-        // ブレンド中も装着中とし、装着を初めて観測したときは今回の組、外れたときは前回の組で通知する。
-        // 装着したまま付け先かソケット名が変わったときは、前回の組で外れ、今回の組で付きを通知する。
-        // 装着中にブレンド状態だけが変わっても通知しない。
-        // 部品に付け外しの通知口がないため、配送の間に同じ組へ付け直した場合や、
-        // 付けてから外した場合は、前後の見比べでは検出できない。
+        // 部品で付け外しが成立するたびに通知を受け、遅延配送のキューへ積む。
         class SocketEventSource final : public TGameplayEventSource<Component::SocketAttachmentComponent>
         {
-            struct AttachmentSnapshot
-            {
-                explicit AttachmentSnapshot(const ComponentType& attachment)
-                    : bAttached(attachment.GetAttachState() != Component::AttachState::Detached)
-                    , TargetId(attachment.GetTargetId())
-                    , SocketName(attachment.GetSocketName())
-                {
-                }
-
-                bool bAttached;
-                uint64_t TargetId;
-                Identity SocketName;
-            };
-
         public:
             SocketEventSource(IScriptEventSink& sink, const ScriptEntityRef& target, Entity& entity,
                               ComponentType& attachment, EScriptEventKind kind)
                 : TGameplayEventSource(sink, target, entity, attachment)
                 , m_Kind(kind)
-                , m_Previous(attachment)
+                , m_ListenerSource(Container::MakeShared<SocketEventSource*>(this))
+                , m_Listener([source = m_ListenerSource](const Component::SocketAttachmentEvent& event)
+                  {
+                      if (auto* listener = *source)
+                      {
+                          listener->OnSocketEvent(event);
+                      }
+                  })
             {
+            }
+
+            void Start(uint64_t id, ComponentType& attachment)
+            {
+                TGameplayEventSource::Start(id, attachment);
+                GetNotification(attachment).Add(m_Listener);
             }
 
             void OnScriptSubscriptionReleased(uint64_t) override
             {
+                *m_ListenerSource = nullptr;
+                const auto* entity = FindEntityIncludingPendingDestroy(m_World, m_EntityId);
+                if (auto* attachment = FindComponent(entity))
+                {
+                    GetNotification(*attachment).Remove(m_Listener);
+                }
                 delete this;
             }
 
-            void PollScriptEvents(uint64_t) override
+        private:
+            MulticastDelegate<const Component::SocketAttachmentEvent&>& GetNotification(ComponentType& attachment) const
             {
-                auto* entity = m_Sink.ResolveEntityRef(&m_Target);
-                const auto* attachment = FindComponent(entity);
-                if (attachment == nullptr || attachment->IsPendingDestroy())
-                {
-                    return;
-                }
-
-                const AttachmentSnapshot current(*attachment);
-                const bool bSocketChanged =
-                    current.TargetId != m_Previous.TargetId || current.SocketName != m_Previous.SocketName;
-                const bool bDidAttach = current.bAttached && (!m_Previous.bAttached || bSocketChanged);
-                const bool bDidDetach = m_Previous.bAttached && (!current.bAttached || bSocketChanged);
-
-                const bool bNotifyAttached = m_Kind == EScriptEventKind::SocketAttached;
-                if (bNotifyAttached ? bDidAttach : bDidDetach)
-                {
-                    const auto& connection = bNotifyAttached ? current : m_Previous;
-                    ScriptEventPayload payload;
-                    payload.Kind = m_Kind;
-                    payload.Self = entity;
-                    payload.Other = m_World.FindEntityByObjectId(connection.TargetId);
-                    payload.Name = connection.SocketName;
-                    m_Sink.EnqueueEvent(m_SubscriptionId, payload);
-                }
-                m_Previous = current;
+                return m_Kind == EScriptEventKind::SocketAttached ? attachment.OnAttached : attachment.OnDetached;
             }
 
-        private:
-            EScriptEventKind m_Kind;
-            AttachmentSnapshot m_Previous;
+            void OnSocketEvent(const Component::SocketAttachmentEvent& event)
+            {
+                ScriptEventPayload payload;
+                payload.Kind = m_Kind;
+                payload.Self = m_Sink.ResolveEntityRef(&m_Target);
+                payload.Other = FindEventTarget(event.TargetId);
+                payload.Name = event.Socket;
+                m_Sink.EnqueueEvent(m_SubscriptionId, payload);
+            }
+
+            Entity* FindEventTarget(uint64_t targetId) const
+            {
+                auto* target = m_World.FindEntityByObjectId(targetId);
+                // 直接の Finalize では除去通知と行の解除の後も木に残る間がある。
+                if (target == nullptr || target->GetEcsEntity().IsNull())
+                {
+                    return nullptr;
+                }
+                for (const auto* entity = target; entity != nullptr; entity = entity->GetParentEntity())
+                {
+                    if (entity->IsPendingDestroy())
+                    {
+                        return nullptr;
+                    }
+                }
+                return target;
+            }
+
+            const EScriptEventKind m_Kind;
+            Container::TSharedPtr<SocketEventSource*> m_ListenerSource;
+            const Delegate<void, const Component::SocketAttachmentEvent&> m_Listener;
         };
 
         void ReleaseEventCallback(asIScriptFunction* callback)
