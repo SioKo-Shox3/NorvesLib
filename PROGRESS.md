@@ -14752,6 +14752,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 前の節と同じ(開発の構成のログの `PIPELINE_CACHE_LOAD`・`PIPELINE_WARMUP`・終了時の `PIPELINE_CREATE_AFTER_WARMUP`、ロード中に黒い画面が挟まらずランチャーが出ること)。
 - Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから呼ぶときは描画スレッドの待機の後、Ready のパケットを描き切ってから `RunWarmupFrames` を呼び、例外は致命エラーとして扱う)。
 - Notes: 試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は見どころに書いた。
+
+## G19-GR106-PIPELINE-CACHE(2026-12-04、run 20261204-105341、再開後の直し・完了)
 - U14 MeshResources::Register は変更の通知で例外が出たら自分の入れた行を外してから投げ直す: 着地(直し 0 回)
 - U15 View に直近の Render の記録の失敗を返す口を足し、RenderFrameExecutor が失敗したビューポートの数を数える: 着地(直し 0 回)
 - U16 ウォームアップで記録に失敗したビューポートがあれば提出の前に投げ、箱は Register が true のときだけ解除する: 着地(直し 0 回)
+- Done: `MeshResources::Register` は、表へ入れた後の変更の通知で例外が出たら、入れた行を外してから投げ直す。false を返すときも例外で抜けるときも、表に何も残さない。
+- Done: `View::HasLastRenderRecordFailed()` を足した(`Render` の入口で下ろし、描画グラフのコンパイル・実行の失敗の分岐で立てる)。`RenderFrameExecutor` は、記録に失敗したビューポートの数を `RenderFrameExecutionResult::RecordFailedViewportCount` に数える(ビューポートのループ・主ビューのフォールバック・合成の経路のすべて)。
+- Done: ウォームアップのフレームでは、記録に失敗したビューポートが 1 つ以上あるか主ビューの出力が無ければ、提出の前に投げる。`RunWarmupFrames` が後始末の後に投げ直し、起動は致命エラーで止まる。通常のフレームは今までどおりログを出して続ける。
+- Done: 箱のメッシュは `Register` が true を返したときだけ解除する(`GetGPUData` で表を覗いて解除を決めない)。空きの確認と登録はストアの中で一体にしない。ウォームアップは GameThread が走り出す前に主スレッドで同期に回り、手続きメッシュを同時に登録する者がいないため。この前提を空きのハンドルの探索のそばと `RunWarmupFrames` の doc コメントに書いた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が Exit code 0(エラー 0 件、`Core.lib`・`Game.exe` まで生成)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は、この節の差分の全体で一致。
+- 人が見るときの見どころ: 前の節と同じ(開発の構成のログの `PIPELINE_CACHE_LOAD`・`PIPELINE_WARMUP`・終了時の `PIPELINE_CREATE_AFTER_WARMUP`、ロード中に黒い画面が挟まらずランチャーが出ること)。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから呼ぶときは GameThread と描画スレッドを止め、Ready のパケットを描き切ってから `RunWarmupFrames` を呼び、例外は致命エラーとして扱う)。
+- Notes: 5 分ごとの保存は GameThread の上で書く。ログは有効で統計は無効の構成では `PIPELINE_WARMUP ms=` が 0 になる。Release は未ビルド(verify は Debug だけ)。どれも今回は変えていない。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は見どころに書いた。
