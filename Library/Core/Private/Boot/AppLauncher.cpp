@@ -357,11 +357,11 @@ namespace NorvesLib::Core::Boot
             if (traceOptions.bEnableTrace &&
                 !Debug::StatsManager::Get().StartTrace(traceOptions.TraceFilePath))
             {
-                NORVES_LOG_WARNING("Trace", "Failed to open trace file: %s", traceOptions.TraceFilePath.c_str());
+                NORVES_LOG_WARNING("Trace", "トレースのファイルを開けなかった: %s", traceOptions.TraceFilePath.c_str());
             }
 #endif
 
-            LOG_INFO("AppLauncher::LaunchApplication() - Starting application...");
+            LOG_INFO("AppLauncher::LaunchApplication() - アプリケーションを開始する");
 
             // アプリケーション実行
             result = RunApplication(config);
@@ -370,7 +370,7 @@ namespace NorvesLib::Core::Boot
             Debug::StatsManager::Get().StopTrace();
 #endif
 
-            LOG_INFO("AppLauncher::LaunchApplication() - Application finished");
+            LOG_INFO("AppLauncher::LaunchApplication() - アプリケーションが終了した");
         }
 
         // ロガー終了

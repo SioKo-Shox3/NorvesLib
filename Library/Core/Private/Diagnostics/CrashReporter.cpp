@@ -6,6 +6,7 @@
 #include "Diagnostics/CrashBreadcrumbs.h"
 #include "Diagnostics/DiagnosticLogRing.h"
 #include "Platform/PlatformCrash.h"
+#include "Text/Utf8.h"
 
 #include <type_traits>
 
@@ -23,6 +24,7 @@ namespace NorvesLib::Core::Diagnostics
         {
             char Values[3][RedactionTermBytes];
             uint32_t Lengths[3];
+            bool bAvailable;
         };
 
         struct RedactionStorage
@@ -45,7 +47,6 @@ namespace NorvesLib::Core::Diagnostics
         // 0 は未取得、1 は取得中、2 は公開済み。
         constinit Thread::Atomic<uint32_t> g_redactionState{0};
         constinit RedactionStorage g_redaction{};
-        constinit RedactionStorage g_reportRedaction{};
 
         // 報告中の印を取った呼び出しだけが、ここから下の作業領域を使う。
         constinit wchar_t g_reportRoot[CrashPathChars]{};
@@ -72,7 +73,7 @@ namespace NorvesLib::Core::Diagnostics
             return length;
         }
 
-        bool IsPathSeparator(wchar_t ch) noexcept
+        bool IsPathSeparator(uint32_t ch) noexcept
         {
             return ch == L'\\' || ch == L'/';
         }
@@ -279,20 +280,15 @@ namespace NorvesLib::Core::Diagnostics
                 return expected == 2;
             }
             ReadRedactionTerms(g_redaction);
+            g_redaction.Terms.bAvailable = true;
             g_redactionState.Store(2, std::memory_order_release);
             return true;
         }
 
         const RedactionTerms& GetReportRedactionTerms() noexcept
         {
-            if (PrepareRedactionTerms())
-            {
-                return g_redaction.Terms;
-            }
-
-            // 初期化中のスレッドを待たず、報告専用の領域で取得する。
-            ReadRedactionTerms(g_reportRedaction);
-            return g_reportRedaction.Terms;
+            static constexpr RedactionTerms EmptyTerms{};
+            return g_redactionState.Load(std::memory_order_acquire) == 2 ? g_redaction.Terms : EmptyTerms;
         }
 
         struct TextWriter
@@ -377,25 +373,42 @@ namespace NorvesLib::Core::Diagnostics
             }
         };
 
-        char FoldForMatch(char ch, bool path) noexcept
+        uint32_t ReadMatchCodePoint(const char*& cursor, const char* end) noexcept
         {
-            if (ch >= 'A' && ch <= 'Z')
+            uint32_t codePoint;
+            size_t length;
+            if (Utf8Detail::TryDecodeUtf8Strict(cursor, static_cast<size_t>(end - cursor), codePoint, length))
             {
-                return static_cast<char>(ch + ('a' - 'A'));
+                cursor += length;
+                return codePoint;
             }
-            return path && ch == '\\' ? '/' : ch;
+
+            // 不正なバイトを Unicode の範囲外に写し、同じバイトとだけ一致させる。
+            return 0x110000 + static_cast<uint8_t>(*cursor++);
         }
 
-        bool MatchesTerm(const char* value, const char* term, uint32_t length, bool path) noexcept
+        uint32_t MatchTerm(const char* cursor, const char* end, const char* term,
+                           uint32_t termBytes, bool path) noexcept
         {
-            for (uint32_t i = 0; i < length; ++i)
+            const char* const start = cursor;
+            const char* const termEnd = term + termBytes;
+            while (term != termEnd)
             {
-                if (FoldForMatch(value[i], path) != FoldForMatch(term[i], path))
+                if (cursor == end)
                 {
-                    return false;
+                    return 0;
+                }
+
+                const uint32_t valuePoint = ReadMatchCodePoint(cursor, end);
+                const uint32_t termPoint = ReadMatchCodePoint(term, termEnd);
+                if (valuePoint != termPoint &&
+                    !(path && IsPathSeparator(valuePoint) && IsPathSeparator(termPoint)) &&
+                    !Platform::CodePointsEqualIgnoreCaseForCrash(valuePoint, termPoint))
+                {
+                    return 0;
                 }
             }
-            return true;
+            return static_cast<uint32_t>(cursor - start);
         }
 
         bool IsWordByte(char ch) noexcept
@@ -421,13 +434,15 @@ namespace NorvesLib::Core::Diagnostics
             if (length)
             {
                 const bool bShortName = rule != 0 && length < 3;
-                for (const char* cursor = begin; end - cursor >= length && out.Good;)
+                for (const char* cursor = begin; cursor != end && out.Good;)
                 {
-                    const char* matchEnd = cursor + length;
+                    const bool continuation = (static_cast<uint8_t>(*cursor) & 0xC0) == 0x80;
+                    const uint32_t matchBytes =
+                        continuation ? 0 : MatchTerm(cursor, end, terms.Values[rule], length, rule == 0);
+                    const char* matchEnd = cursor + matchBytes;
                     // 先に置換した部分の切れ目でも、元の文字列の前後で語境界を判定する。
-                    if ((bShortName && ((cursor != valueBegin && IsWordByte(cursor[-1])) ||
-                                        (matchEnd != valueEnd && IsWordByte(*matchEnd)))) ||
-                        !MatchesTerm(cursor, terms.Values[rule], length, rule == 0))
+                    if (!matchBytes || (bShortName && ((cursor != valueBegin && IsWordByte(cursor[-1])) ||
+                                                       (matchEnd != valueEnd && IsWordByte(*matchEnd)))))
                     {
                         ++cursor;
                         continue;
@@ -470,6 +485,15 @@ namespace NorvesLib::Core::Diagnostics
         template <typename Char>
         void WriteValue(TextWriter& out, const Char* value, const RedactionTerms& terms) noexcept
         {
+            if (!terms.bAvailable)
+            {
+                if (out.Good && value && *value)
+                {
+                    out.Append("<redacted>");
+                }
+                return;
+            }
+
             const uint32_t bytes = out.Good ? PrepareValueUtf8(value) : 0;
             if (bytes)
             {
@@ -577,7 +601,7 @@ namespace NorvesLib::Core::Diagnostics
             WriteDecimal(out, patch);
         }
 
-        void WriteGpuInfo(TextWriter& out) noexcept
+        void WriteGpuInfo(TextWriter& out, const RedactionTerms& terms) noexcept
         {
             const bool published = CopyGpuInfo(g_reportGpuInfo);
             out.Number("gpu_published", published ? 1 : 0);
@@ -589,7 +613,7 @@ namespace NorvesLib::Core::Diagnostics
             }
 
             const auto& gpu = g_reportGpuInfo;
-            WriteRawField(out, "gpu_name", gpu.DeviceName);
+            WriteField(out, "gpu_name", gpu.DeviceName, terms);
             out.Key("gpu_vendor_id");
             out.Hex(gpu.VendorId, 4);
             out.EndLine();
@@ -668,6 +692,7 @@ namespace NorvesLib::Core::Diagnostics
             TextWriter out{file, g_reportBuffer, sizeof(g_reportBuffer)};
             out.Append("schema=norves_crash_report_v1\n");
             const auto& terms = report.Terms;
+            out.Append(terms.bAvailable ? "redaction=applied\n" : "redaction=unavailable\n");
             const BuildInfo& build = GetBuildInfo();
             Platform::CrashSystemInfo system{};
             Platform::GetCrashSystemInfo(system);
@@ -689,7 +714,7 @@ namespace NorvesLib::Core::Diagnostics
             WriteField(out, "thread_name", g_threadName, terms);
             WriteField(out, "reason", report.Reason, terms);
             WriteField(out, "what", report.Exception ? report.Exception->What : nullptr, terms);
-            WriteGpuInfo(out);
+            WriteGpuInfo(out, terms);
 
             out.Key("os_version");
             WriteVersion(out, system.OsMajor, system.OsMinor, system.OsBuild);
@@ -724,6 +749,10 @@ namespace NorvesLib::Core::Diagnostics
             }
 
             TextWriter out{file, g_logBuffer, sizeof(g_logBuffer)};
+            if (!terms.bAvailable)
+            {
+                out.Append("伏せ字の情報を起動時に取れなかったので、カテゴリと本文を伏せた\n");
+            }
             if (!count)
             {
 #if NORVES_ENABLE_LOGGING
@@ -848,9 +877,9 @@ namespace NorvesLib::Core::Diagnostics
         uint32_t length = BoundedLength(rootDirectory, CrashPathChars);
         if (length == CrashPathChars)
         {
+            InitializeCrashReporter();
             return false;
         }
-        const bool hasRoot = length != 0;
         while (length && IsPathSeparator(rootDirectory[length - 1]))
         {
             --length;
@@ -862,11 +891,7 @@ namespace NorvesLib::Core::Diagnostics
         }
         g_storageRoot[length] = L'\0';
         g_storageRootAccess.Store(0, std::memory_order_release);
-        if (hasRoot)
-        {
-            InitializeCrashReporter();
-        }
-        return true;
+        return InitializeCrashReporter();
     }
 
     void PublishCrashGpuInfo(const CrashGpuInfo& info) noexcept

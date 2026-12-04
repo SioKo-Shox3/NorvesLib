@@ -52,16 +52,27 @@ namespace NorvesLib::Core::Diagnostics
      */
     using CrashGpuFaultWriter = void (*)(const wchar_t* reportDirectory);
 
-    /** @brief 起動時にダンプ専用のスレッドとイベントを作る。複数回呼べる */
+    /**
+     * @brief 起動時にダンプ専用のスレッドとイベントを作り、伏せ字の情報と %TEMP% と OS の版を写す
+     *
+     * 伏せ字の情報は USERPROFILE、USERNAME、COMPUTERNAME から取得する。
+     * 平常時に複数回呼べる。報告の前に少なくとも一度呼ぶ。
+     * 呼ばずに報告すると伏せ字の欄は `<redacted>` になり、%TEMP% への退避と crash.dmp は使えない。
+     *
+     * @return ダンプ専用のスレッドが使える場合は true
+     */
     bool InitializeCrashReporter() noexcept;
 
     void ShutdownCrashReporter() noexcept;
 
     /**
-     * @brief 報告の保存先のルートを設定し、InitializeCrashReporter も呼ぶ
+     * @brief 報告の保存先のルートを設定し、指定の有無にかかわらず InitializeCrashReporter を呼ぶ
      *
      * 報告は `<root>/Reports/<yyyyMMdd-HHmmss>-<ビルドID>/` に書く。
      * nullptr または空文字なら未設定に戻し、%TEMP%/NorvesLib/ を使う。
+     *
+     * @return 保存先を設定でき、InitializeCrashReporter が true を返した場合は true。
+     * 保存先が長すぎる場合は、保存先を変えずに false を返す。
      */
     bool ConfigureStorage(const wchar_t* rootDirectory) noexcept;
 
