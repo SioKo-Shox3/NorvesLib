@@ -15086,3 +15086,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done(G14-GR62-DIRECTOR-P1): `MegaHiZContract` に `CutSerial` を足し、HZB を作るときに `command.MainCamera.CutSerial` を写す。`EvaluatePreviousHiZ` は CutSerial が違うときも `CameraCut` を返し、草の `bUseHiZ` も `hiZContract.CutSerial == camera->CutSerial` を条件にした。CutSerial が既定 0 のままなら判定は従来と同じ。`cmake --build build --config Debug --target Game -- /m:1` は EXIT 0。
 - Next(G14-GR62-DIRECTOR-P1): なし。
 - Notes(G14-GR62-DIRECTOR-P1): 撮影・計測の確かめは回さない決まり。人が見るときの見どころは、`MarkCameraCut` を呼ぶ場面(Director の Cut・テレポート)で、カットしたフレームに草が欠けないこと。既定の起動画面とランチャーの各シーンは CutSerial が 0 のままなので見た目は変わらない。
+- U1 尺度に依らない退化判定の逆行列を足し、カメラの 4 つの逆行列をそれで求める: 着地(直し 0 回)
