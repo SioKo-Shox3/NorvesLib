@@ -15145,3 +15145,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: Rendering3DTest の F11 のインポスターの見本の `ImpostorBakeMetadata` に、SizeWorld 0.9 に合う原点中心・半径 0.45 の境界(BoundsCenter・BoundsRadius・BoundsMin・BoundsMax)を設定した。`IsValid()` が真になり、`SetBakedAtlas` が失敗しないので、要求した数だけ個体が作られる(`impostor smoke created` の count が requested と同じになる)。境界は板の描画では使わないので見た目は変わらない。Debug の Game のビルドは終了コード 0。
 - 人が見るときの見どころ: Rendering3DTest で F11 を押し、カメラの前(x -1.8〜1.8、y 0.65 付近)にインポスターの見本が並ぶこと。撮影・計測の確かめは回さない決まり。
 - Next: G12-GR48-LAYER-SHADOW。
+- U2 見本の境界を元の球(半径 1.0)に合わせる: 着地(直し 0 回)
