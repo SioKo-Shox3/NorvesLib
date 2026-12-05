@@ -287,7 +287,8 @@ namespace NorvesLib::Core::Scatter
 
         struct RetiredMegaImpostor
         {
-            uint64_t SubmittedFrames;
+            // 作成中かもしれない 1 個を含めて待つ、描画完了と破棄の合計数。
+            uint64_t CompletedFramesUntilSafe;
             uint64_t RenderFramesUntilSafe;
             Container::TSharedPtr<const void> Resources;
         };

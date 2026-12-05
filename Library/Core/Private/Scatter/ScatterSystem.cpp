@@ -615,9 +615,11 @@ namespace NorvesLib::Core::Scatter
         // パケットはハンドルだけを持ち、最後の所有参照を落とすとストアからハンドルが即座に消える。
         const auto stats = m_RenderWorld->GetFramePacingStats();
         const uint64_t outstanding = stats.GameFrames - (stats.RenderFrames + stats.Dropped);
-        // 未完了の提出済みパケットは、記録中と待機中の最大 2 個。以降の記録完了は提出順に進む。
+        // 記録中と待機中の最大 2 個に加え、ハンドルを写した作成中のパケットが 1 個ありうる。
         m_RetiredMegaImpostors.push_back({
-            stats.GameFrames, stats.RenderFrames + std::min(uint64_t{2}, outstanding), std::move(resources)});
+            stats.GameFrames + 1,
+            stats.RenderFrames + std::min(uint64_t{2}, outstanding) + 1,
+            std::move(resources)});
         CollectRetiredMegaImpostors();
     }
 
@@ -634,12 +636,12 @@ namespace NorvesLib::Core::Scatter
         }
         const auto stats = m_RenderWorld->GetFramePacingStats();
         const uint64_t completed = stats.RenderFrames + stats.Dropped;
-        // 新しいパケットの破棄が、古いパケットの記録完了より先に数えられることがある。
+        // 後続パケットの破棄が古いパケットの描画完了に先行しうるため、描画完了数にも下限を設ける。
         const auto end = std::remove_if(m_RetiredMegaImpostors.begin(), m_RetiredMegaImpostors.end(),
             [&](const RetiredMegaImpostor& entry)
             {
-                return completed == stats.GameFrames ||
-                       (completed >= entry.SubmittedFrames && stats.RenderFrames >= entry.RenderFramesUntilSafe);
+                return completed >= entry.CompletedFramesUntilSafe &&
+                       stats.RenderFrames >= entry.RenderFramesUntilSafe;
             });
         m_RetiredMegaImpostors.erase(end, m_RetiredMegaImpostors.end());
     }
@@ -791,6 +793,7 @@ namespace NorvesLib::Core::Scatter
                 RebuildFoliageScene();
                 RecountStats();
                 PublishSkyOccluders();
+                CollectRetiredMegaImpostors();
                 return;
             }
         }

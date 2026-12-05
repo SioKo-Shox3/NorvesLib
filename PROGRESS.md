@@ -15093,3 +15093,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ(G12-GR48-CHECK-P1 の差し戻しの直し): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0・`error C`/`error LNK`/`fatal` 0 件で、`LayerImpostorAsset.cpp`・`ScatterSystem.cpp`・`GrasslandScatter.cpp` をコンパイルして `Game.exe` のリンクまで通った(`.harness/runs/20261205-091441/verify-G12-GR48-CHECK-P1-U5.txt`)。編集した既存ファイルは `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。
 - Notes(G12-GR48-CHECK-P1 の差し戻しの直し): 前の Notes の既知の限界「World が先に Finalize されたときは登録の表だけを捨てる」は (1) で解消した。記述の無い種との混在は、`SceneView` の描画対象を種で絞る形が paths の外なので、メッシュ単位で登録を外す形を採った(混在する間はそのメッシュの記述のある種もインポスターにならない)。今のリポジトリには焼いたアトラスが無いので、草原に入ると Mega の種ごとに `status=not_found registered=0` の行が出るだけで、見た目は変わらない。撮影・起動の確かめは回さない決まりで回していない。
 - Next(G12-GR48-CHECK-P1 の差し戻しの直し): ランナーの評価者の反証。実の木を焼いて置く作業と距離のスイープは G12-GR48-CHECK。
+- U7 外したアトラスの退役の判定を、作成中かもしれないパケットまで含めた保守的な条件にする: 着地(直し 0 回)
