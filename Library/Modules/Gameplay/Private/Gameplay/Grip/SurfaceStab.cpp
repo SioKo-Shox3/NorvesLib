@@ -37,7 +37,8 @@ namespace NorvesLib::Modules::Gameplay::Grip
         Math::Ray MakeStabRay(const Combat::CombatSweepVolume& volume, const Combat::CombatHitEvent& event)
         {
             const auto& shape = volume.Shape;
-            const auto& pose = volume.Current;
+            const float s = std::isfinite(event.S) ? std::clamp(event.S, 0.0f, 1.0f) : 1.0f;
+            const auto pose = Combat::InterpolateCombatPose(volume.Previous, volume.Current, s);
             const bool bCapsule = shape.Type == Combat::ECombatShapeType::Capsule;
             const auto tip = pose.Position + pose.Rotation * (bCapsule ? shape.PointB : shape.Center);
             auto direction = UnitDirection(event.RelativeVelocity);
@@ -138,14 +139,21 @@ namespace NorvesLib::Modules::Gameplay::Grip
     void SurfaceStab::ProcessHit(Core::World& world, Combat::CombatRuntime& runtime,
                                  const Combat::CombatHitEvent& event)
     {
-        const auto* hitbox = runtime.FindHitbox(event.HitboxIndex);
-        const auto* hurtbox = runtime.FindHurtboxSet(event.HurtboxIndex);
-        if (!hitbox || !hurtbox || hitbox->IsPendingDestroy() || hurtbox->IsPendingDestroy())
+        const auto& volumes = runtime.GetLastEvaluatedVolumes();
+        const auto snapshot = std::find_if(volumes.begin(), volumes.end(),
+                                           [&event](const Combat::CombatVolumeSnapshot& candidate)
+        {
+            return candidate.bHitbox && candidate.RegistrationIndex == event.HitboxIndex;
+        });
+        if (snapshot == volumes.end() || snapshot->AttackInstanceId != event.AttackInstanceId ||
+            snapshot->ProfileId != event.ProfileId || !snapshot->bStab)
         {
             return;
         }
-        const auto& profile = hitbox->GetProfile();
-        if (!profile || !profile->bStab)
+
+        const auto* hitbox = runtime.FindHitbox(event.HitboxIndex);
+        const auto* hurtbox = runtime.FindHurtboxSet(event.HurtboxIndex);
+        if (!hitbox || !hurtbox || hitbox->IsPendingDestroy() || hurtbox->IsPendingDestroy())
         {
             return;
         }
@@ -223,13 +231,7 @@ namespace NorvesLib::Modules::Gameplay::Grip
         }
 
         const auto* buckets = FindOrBuildBuckets(*resource, jointCount);
-        const auto& volumes = runtime.GetLastEvaluatedVolumes();
-        const auto snapshot = std::find_if(volumes.begin(), volumes.end(),
-                                           [&event](const Combat::CombatVolumeSnapshot& candidate)
-        {
-            return candidate.bHitbox && candidate.RegistrationIndex == event.HitboxIndex;
-        });
-        if (!buckets || snapshot == volumes.end())
+        if (!buckets)
         {
             NotifyRejected(rejection, StabMissReason::InvalidInput);
             return;
@@ -266,7 +268,7 @@ namespace NorvesLib::Modules::Gameplay::Grip
         }
         const SurfaceAttachParams params{
             targetHandle, {result.TriangleIndex, result.U, result.V, result.MeshRevision, fallbackJoint, offset},
-            profile->StabDepthMeters, profile->StabInsertSeconds, profile->StabPullSeconds};
+            snapshot->StabDepthMeters, snapshot->StabInsertSeconds, snapshot->StabPullSeconds};
 
         if (!attach)
         {

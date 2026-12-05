@@ -15282,3 +15282,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(全単位を着地した先頭で、Game.exe までリンク。新しいコンパイラの警告なし)。numstat の 2 通りは一致。done-when (6) の試験 3 本と `Docs/Testing.md` の 3 点は、試験を作らない決まりで作っていない。ctest・撮影・Game の起動は回さない決まり。
 - 既知の限界: 突き立てのレイの後退量 0.3 m・探索距離 0.9 m・吸着距離 0.08 m と深さのカーブの既定は仮の値。突き立てたフレームは Module Late の中で frame0 × offset を 1 回当て、次のフレームから PostPhysics で追う。場面 `anchor` の剣の退化時の関節はルート関節。
 - U6 取り付けの直し(ソケットからの引き継ぎ・姿勢の欠けで外す・メッシュの Component の照合と LOD の数え・速度の起点・相手ローカルのアンカー点): 着地(直し 0 回)
+- U7 突き立ての選別を接触時の攻撃のデータと刀身の先端で行い、空の anchorJoints を拒否する: 着地(直し 0 回)

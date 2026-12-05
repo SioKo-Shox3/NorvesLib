@@ -718,6 +718,10 @@ namespace NorvesLib::Modules::Gameplay::Combat
 
             bool ReadAnchorJoints(JsonValue values, const String& path, HurtboxPart& part)
             {
+                if (!values.IsValid())
+                {
+                    return true;
+                }
                 if (!CheckArray(values, path, false, false))
                 {
                     return false;
@@ -725,7 +729,7 @@ namespace NorvesLib::Modules::Gameplay::Combat
                 const size_t count = values.GetArraySize();
                 if (count == 0)
                 {
-                    return true;
+                    return Fail(path, "空の配列は書けません。省略すると部位の関節を使います");
                 }
                 if ((static_cast<uint32_t>(part.Flags) & static_cast<uint32_t>(EHurtboxFlags::Anchorable)) == 0)
                 {
