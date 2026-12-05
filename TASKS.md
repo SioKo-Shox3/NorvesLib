@@ -10944,7 +10944,7 @@ TASK にした理由（判断の根拠）:
 新しいタスクは G6-GR35-WET-LOOK と `skinned_fur_gbuffer.frag`・`FurShading.glsl` の paths が重なるので、2 つが同時には走りません。
 
 ## G12-GR48-CHECK-P1: 散布の種に焼いたインポスターのアトラスを結び、`ScatterSystem` が `SceneView::SetMegaMeshImpostor` へ登録・解除する
-- status: todo
+- status: done
 - after: G12-GR48-LAYER-SHADOW
 - done-when: (1) `Scatter::ScatterSpeciesBinding`(`Library/Core/Public/Scatter/ScatterSystem.h`)に任意のインポスターの記述(`MegaMeshImpostorDesc`)を持たせる。`ScatterSystem::Load` は、記述が有効(`IsValid()`)な Mega の種の `MegaMesh` を、読み込み先の `World` の `SceneView::SetMegaMeshImpostor` へ登録する。散布を解放したとき(Unload・World の破棄・GameMode の終わり)は `ClearMegaMeshImpostor` で外す。同じ `MegaMesh` を複数の散布が使うときは、最後の解放まで登録を保つ。記述の無い種は今までどおり Mega だけで描く。(2) `Tools/ImpostorBaker` が書く `.impostor.json`(version 1。`layout`・`cellsX`/`cellsY`・`cellResolution`・`atlasWidth`/`atlasHeight`・`boundsCenter`・`boundsRadius`・`files` の cooked の 4 枚)を `Text/JsonDocument.h` で読み、cooked の NVTEX 4 枚をテクスチャにして `MegaMeshImpostorDesc` を作る口を Core に足す。切り替えの画面の大きさと影の距離は呼び出し側が渡す。版の違い・欄の欠け・テクスチャを読めないときは警告のログを出して記述を返さない(登録しない)。(3) Game の grassland の森(`LoadGrasslandForest`)と散布(`LoadGrasslandScatter`。`Game/GameModes/Grassland/GrasslandScatter.cpp`)の Mega の種は、種のメッシュに対応する焼いたアトラスがあるときだけ (2) で記述を作って binding に載せ、種の名前とアトラスの登録の成否をログに 1 行出す。今のリポジトリには焼いたアトラスが無いので、既定の起動画面とランチャーの各シーンの見た目は変わらない(絶対規則 7)。(4) `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で通る。編集した既存ファイルは `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致し、新規ファイルは UTF-8 + BOM + CRLF。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
