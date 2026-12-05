@@ -131,19 +131,61 @@ namespace NorvesLib::Core::Rendering
 
     float ComputeSkinnedMaxWorldScale(const Math::Matrix4x4& world)
     {
-        float maxScale = 0.0f;
-        // 行ベクトル規約の各基底の長さ。並進は 3 行目にあり、スケールに含めない。
+        // 並進を除いた上 3×3 の M から、MᵀM の対角と上三角を倍精度で求める。
+        double xx = 0.0;
+        double yy = 0.0;
+        double zz = 0.0;
+        double xy = 0.0;
+        double xz = 0.0;
+        double yz = 0.0;
+        double maxRowLengthSquared = 0.0;
         for (int rowIndex = 0; rowIndex < 3; ++rowIndex)
         {
             const Math::Vector4 row = world.GetRow(rowIndex);
-            const float scale = std::hypot(row.x, row.y, row.z);
-            if (!std::isfinite(scale))
+            const double x = row.x;
+            const double y = row.y;
+            const double z = row.z;
+            if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
             {
                 return 1.0f;
             }
-            maxScale = std::max(maxScale, scale);
+
+            xx += x * x;
+            yy += y * y;
+            zz += z * z;
+            xy += x * y;
+            xz += x * z;
+            yz += y * z;
+            maxRowLengthSquared = std::max(maxRowLengthSquared, x * x + y * y + z * z);
         }
-        return maxScale;
+
+        // 対角行列では対角の最大値が固有値。対角は各列の長さの二乗でもある。
+        double maxEigenvalue = std::max({xx, yy, zz});
+        const double offDiagonalSquared = xy * xy + xz * xz + yz * yz;
+        if (offDiagonalSquared > 0.0)
+        {
+            // 平均固有値を引き、フロベニウスノルムに基づく係数で正規化し、三角関数の式を使う。
+            const double mean = (xx + yy + zz) / 3.0;
+            const double centeredX = xx - mean;
+            const double centeredY = yy - mean;
+            const double centeredZ = zz - mean;
+            const double spread = std::sqrt(
+                (centeredX * centeredX + centeredY * centeredY + centeredZ * centeredZ + 2.0 * offDiagonalSquared) / 6.0);
+            const double nx = centeredX / spread;
+            const double ny = centeredY / spread;
+            const double nz = centeredZ / spread;
+            const double nxy = xy / spread;
+            const double nxz = xz / spread;
+            const double nyz = yz / spread;
+            const double determinant =
+                nx * ny * nz + 2.0 * nxy * nxz * nyz - nx * nyz * nyz - ny * nxz * nxz - nz * nxy * nxy;
+            const double angle = std::acos(std::clamp(determinant * 0.5, -1.0, 1.0)) / 3.0;
+            maxEigenvalue = std::max(mean + 2.0 * spread * std::cos(angle), maxEigenvalue);
+        }
+
+        // 丸めで行や列の最大長を下回らないようにする。
+        const double scale = std::sqrt(std::max(maxEigenvalue, maxRowLengthSquared));
+        return std::isfinite(scale) && scale <= std::numeric_limits<float>::max() ? static_cast<float>(scale) : 1.0f;
     }
 
     float ComputeSkinnedBoundsDistance(const Math::AABB& worldBounds, const Math::Vector3& point)
@@ -197,6 +239,23 @@ namespace NorvesLib::Core::Rendering
             --lod;
         }
         return lod;
+    }
+
+    float ComputeSkinnedCubeFaceTexelMeters(const Math::Vector3& boundsCenter, float boundsRadius,
+        const Math::Vector3& lightPosition, uint32_t faceResolution)
+    {
+        if (faceResolution == 0 || !IsFiniteVector(boundsCenter) || !IsFiniteVector(lightPosition))
+        {
+            return 0.0f;
+        }
+
+        const double dx = static_cast<double>(boundsCenter.x) - lightPosition.x;
+        const double dy = static_cast<double>(boundsCenter.y) - lightPosition.y;
+        const double dz = static_cast<double>(boundsCenter.z) - lightPosition.z;
+        const double distance = std::max({std::abs(dx), std::abs(dy), std::abs(dz)}) - boundsRadius;
+        const double texelWorldMeters = 2.0 * distance / faceResolution;
+        return texelWorldMeters > 0.0 && texelWorldMeters <= std::numeric_limits<float>::max()
+            ? static_cast<float>(texelWorldMeters) : 0.0f;
     }
 
     uint32_t SelectSkinnedShadowLod(uint32_t gbufferLod, Container::Span<const Skeletal::SkinLodV1> lods,
@@ -272,5 +331,42 @@ namespace NorvesLib::Core::Rendering
             }
             outPartDraws.push_back({range.FirstIndex, range.IndexCount, lod});
         }
+    }
+
+    void BuildSkinnedShadowPartDraws(const Skeletal::SkinLodTablesV1& tables, uint32_t subMeshIndex,
+        Container::Span<const uint8_t> gbufferPartLods, float maxWorldScale, float shadowTexelWorldMeters,
+        uint32_t minLod, int32_t forcedLod, Container::VariableArray<uint8_t>& scratchPartLods,
+        Container::VariableArray<SkinnedPartDraw>& outPartDraws, const SkinnedLodSettings& settings)
+    {
+        scratchPartLods.resize(tables.Parts.size());
+        const uint32_t lodCount = static_cast<uint32_t>(
+            std::min<size_t>(tables.Lods.size(), Skeletal::MaximumSkinLodCount));
+        if (lodCount == 0)
+        {
+            outPartDraws.clear();
+            return;
+        }
+
+        const Container::Span<const Skeletal::SkinLodV1> lods(tables.Lods.data(), lodCount);
+        for (size_t partIndex = 0; partIndex < tables.Parts.size(); ++partIndex)
+        {
+            if (tables.Parts[partIndex].SubMeshIndex != subMeshIndex)
+            {
+                continue;
+            }
+
+            const uint32_t requestedLod = partIndex < gbufferPartLods.size() ? gbufferPartLods[partIndex] : 0u;
+            const uint32_t gbufferLod = std::min(requestedLod, lodCount - 1);
+            uint32_t drawLod = gbufferLod;
+            if (shadowTexelWorldMeters > 0.0f)
+            {
+                const uint32_t shadowLod =
+                    SelectSkinnedShadowLod(gbufferLod, lods, maxWorldScale, shadowTexelWorldMeters, settings);
+                drawLod = ApplySkinnedLodLimits(shadowLod, lodCount, minLod, forcedLod);
+            }
+            scratchPartLods[partIndex] = static_cast<uint8_t>(drawLod);
+        }
+
+        BuildSkinnedPartDraws(tables, subMeshIndex, scratchPartLods, outPartDraws);
     }
 } // namespace NorvesLib::Core::Rendering

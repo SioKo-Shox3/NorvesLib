@@ -66,6 +66,11 @@ namespace NorvesLib::Core::Rendering
         float maxWorldScale, float distance, const SkinnedLodView& view,
         const SkinnedLodSettings& settings = DefaultSkinnedLodSettings);
 
+    // 球が写る 90° キューブ面の軸方向の距離の下限から、1 テクセルの幅（m）を見積もる。
+    // 距離や解像度から正の有限値を求められないときは 0。
+    float ComputeSkinnedCubeFaceTexelMeters(const Math::Vector3& boundsCenter, float boundsRadius,
+        const Math::Vector3& lightPosition, uint32_t faceResolution);
+
     uint32_t SelectSkinnedShadowLod(uint32_t gbufferLod, Container::Span<const Skeletal::SkinLodV1> lods,
         float maxWorldScale, float texelWorldMeters, const SkinnedLodSettings& settings = DefaultSkinnedLodSettings);
 
@@ -73,4 +78,12 @@ namespace NorvesLib::Core::Rendering
 
     void BuildSkinnedPartDraws(const Skeletal::SkinLodTablesV1& tables, uint32_t subMeshIndex,
         Container::Span<const uint8_t> partLods, Container::VariableArray<SkinnedPartDraw>& outPartDraws);
+
+    // gbufferPartLods は表の部位順で、主カメラの LOD に制限と固定指定を適用済みの値。
+    // ストアを書き換えない純関数。呼び出しごとに入力と別の作業領域と出力を渡せば、並列の記録から呼べる。
+    void BuildSkinnedShadowPartDraws(const Skeletal::SkinLodTablesV1& tables, uint32_t subMeshIndex,
+        Container::Span<const uint8_t> gbufferPartLods, float maxWorldScale, float shadowTexelWorldMeters,
+        uint32_t minLod, int32_t forcedLod, Container::VariableArray<uint8_t>& scratchPartLods,
+        Container::VariableArray<SkinnedPartDraw>& outPartDraws,
+        const SkinnedLodSettings& settings = DefaultSkinnedLodSettings);
 } // namespace NorvesLib::Core::Rendering

@@ -15072,3 +15072,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: ランチャーの既存のシーンの資産は LOD の表を持たないので見た目は変わらないはず（起動画面の Rendering3DTest とスキンの見本で変化が無いこと）。LOD を見るには、スキンメッシュの gltf の横に `{"version":1,"skinnedLod":{}}` の `.import.json` を置いて `AssetCook --rig-split` で焼いた資産を asset-preview で開き、カメラを引いて部位が粗い LOD へ切り替わるか、境目の距離で前後に動かしてちらつかないか、太陽の影（VSM・CSM）で影だけ先に粗くなっても欠けが出ないかを見る。
 - Next: 部位の境界と部位ごとの絞り込み（G10-GR63-PART-CULL。今は全部位が描画全体の境界までの距離で選ぶ）、巨大な資産での頂点の変形の量と描画の計測（G10-GR63-GIANT-CHECK）。
 - Notes: done-when (5) の `SkinnedLodSelectionTest` のケースと (6) の GPU の試験は、試験を作らない・回さない決まりで作っていない。閾値（1 px・1.0/0.8・影の誤差/テクセル 1）は `DefaultSkinnedLodSettings` の仮の既定値。計算スキニングは LOD に関わらず全頂点を変形する。HeroSilhouettePass・RT の BLAS（`SkinnedRtStore`）はサブメッシュの範囲（LOD0）を描く。
+- U8 最大スケールを特異値で求め、キューブの面のテクセルと影の LOD の部位の範囲を作る純関数を足す: 着地(直し 0 回)
