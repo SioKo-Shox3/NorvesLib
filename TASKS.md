@@ -10876,7 +10876,7 @@
 - from: G7-GR49-ENV-SYSTEM
 
 ## G12-GR48-IMPOSTOR-GBUFFER-P1: GBuffer へ書くインポスターで、アトラスの方式(上半球・全球)と個体の回転を使ってセルを選び、法線をワールドへ戻す
-- status: todo
+- status: done
 - after: G12-GR48-IMPOSTOR-GBUFFER
 - done-when: (1) ロードマップ 2275 行の規約(ベイクと実行時の両方で、Y-up のオブジェクトの座標へ回してから符号化する)に、GBuffer へ書くインポスターをそろえる。全球(`FullOctahedral`)で焼いたアトラスも、後に回る G12-GR48-LAYER-SHADOW の回った個体も、正しいセルで描く。(2) `ImpostorBatch`(またはパスの束ごとの定数)が、アトラスの `ImpostorBakeMetadata::Layout` を運ぶ。`impostor_gbuffer.frag` は決め打ちの上半球をやめ、その方式を `EncodeImpostorOctahedral`(`Assets/Shaders/Common/ImpostorOctahedral.glsl`)に渡してセルを選ぶ。全球のアトラスも、ベイクと同じ式でセルを引く。(3) 視線の向きは、`packet.InstanceData` にある個体の世界行列から取り出した回転 Q の逆で Y-up のオブジェクトの座標へ回してから符号化する。Q は、GLSL の世界行列(`CreateWorldRowVector` が作る S·Q の形)の各行を正規化して取り出す。オブジェクトの空間の法線は同じ Q でワールドへ戻す。深度のアトラスで `gl_FragDepth` を補正するときも、同じ視線を Q でワールドへ戻した向きを使う。Q はどの入力でも直交にする。
   - 拡縮 0 とみなすのは、行の成分の絶対値の最大が 1e-30 未満の行だけにする(最長の行との比では捨てない)。それ以外の行は、成分の絶対値の最大で割ってから正規化する。例: Y 軸 180°・拡縮 (1e-7,1,1e-7) の個体は、拡縮が無い同じ回転の個体と同じセルを選ぶ。
