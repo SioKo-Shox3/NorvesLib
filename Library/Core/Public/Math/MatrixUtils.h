@@ -92,6 +92,59 @@ namespace NorvesLib::Math
                 return MatrixType::Identity;
             }
 
+            return InverseWithDeterminant(matrix, det);
+        }
+
+        // 行・列の尺度で正規化した行列式を使って逆行列を求める
+        static MatrixType InverseScaleInvariant(const MatrixType &matrix)
+        {
+            const float det = Determinant(matrix);
+            if (!std::isfinite(det))
+            {
+                return MatrixType::Identity;
+            }
+
+            double rowProduct = 1.0;
+            double columnProduct = 1.0;
+            for (int i = 0; i < 4; ++i)
+            {
+                double rowLengthSquared = 0.0;
+                double columnLengthSquared = 0.0;
+                for (int j = 0; j < 4; ++j)
+                {
+                    const double rowElement = matrix.m[i][j];
+                    const double columnElement = matrix.m[j][i];
+                    rowLengthSquared += rowElement * rowElement;
+                    columnLengthSquared += columnElement * columnElement;
+                }
+                rowProduct *= std::sqrt(rowLengthSquared);
+                columnProduct *= std::sqrt(columnLengthSquared);
+            }
+
+            // 列ベクトル規約のビュー・ビュー射影行列では、第4列の平行移動が複数の行ノルムに効く。
+            // 原点から2 km離れたカメラでは、行ノルムの積で割った比が1e-9程度まで下がり、
+            // 正しいビュー行列でも退化と判定されることがある。列ノルムでは平行移動が
+            // 1列に収まるため、ビュー行列での比は位置の大きさの逆数程度に留まる。
+            // アダマールの不等式により、どちらの比も理論上は1以下で、階数が落ちると
+            // どちらも0に近づく。小さい方の積で割り、大きい方の比で判定する。
+            const double denominator = rowProduct < columnProduct ? rowProduct : columnProduct;
+            if (denominator <= 0.0 || !std::isfinite(denominator))
+            {
+                return MatrixType::Identity;
+            }
+
+            const double normalized = std::abs(static_cast<double>(det)) / denominator;
+            if (normalized < Constants::EPSILON)
+            {
+                return MatrixType::Identity;
+            }
+
+            return InverseWithDeterminant(matrix, det);
+        }
+
+    private:
+        static MatrixType InverseWithDeterminant(const MatrixType &matrix, float det)
+        {
             float invDet = 1.0f / det;
 
             // 余因子行列の計算
@@ -135,6 +188,7 @@ namespace NorvesLib::Math
             return result;
         }
 
+    public:
         // 平行移動行列の作成
         static MatrixType CreateTranslation(float x, float y, float z)
         {
