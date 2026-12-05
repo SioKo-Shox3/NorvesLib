@@ -15238,3 +15238,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: (1) VSM は部位×LOD ごとに塊を作るので、1 つの描画の塊の数が前より増える。上限（32768）を超えた塊は今の扱いのまま `DroppedChunks` に数えて落とす。数は G10-GR63-GIANT-CHECK で見る。(2) 毛の殻は下の部位と同じ判定で省くので、皮膚の部位は視錐台の外で殻の先だけが画面の端にかかる位置では、殻ごと省かれうる（毛の長さ分の差）。(3) 点光源の影の LOD に使うテクセルは投影物と光源の組ごとに 1 回求め、6 面で共有する。
 - Next: GR63 の残りは G10-GR63-GIANT-CHECK（前提の G10-GR63-PART-CULL と G10-GR63-VELOCITY-GUARD は済んだ）だが、撮影・計測を回さない決まりで止めてある。
 - U9 部位の境界を近似の全体境界で切り詰めず、部位の判定に毛の殻と試験の頂点変位の幅を含める: 着地(直し 0 回)
+## G10-GR63-PART-CULL 差し戻しの直し（2026-12-06、run 20261205-185722 の反復 4）
+- Done: 姿勢の評価で `WeightThreshold` が正の速い経路（全体の境界が弱い関節を除いた近似）では、部位の箱を全体の境界で切り詰めず、変換した部位の箱をそのまま使う（全体の境界との共通部分を取るのは、厳密計算の経路か `WeightThreshold == 0` のときだけ）。
+- Done: 予備の GBuffer の部位の判定で、毛を持つ描画は部位の世界の箱を `ComputeFurMaxShellLengthMeters` だけ全方向に広げる（前の節の Notes (2) の限界は無くなった）。試験の頂点変位（`bVertexAnimationTestDisplacement` かつ `ShadingParams[2] >= 0.5`）が効く描画は、可視バッファ・予備の GBuffer・CSM・点光源の影・VSM の部位の判定の箱を X 方向に `VertexAnimationTestSineAmplitudeMeters` だけ広げ（`VertexAnimation.h` の `ExpandBoundsForVertexAnimationTest`）、VSM はその箱を写るスライス・影の LOD・塊の境界のすべてに使う。描画全体の判定は変えていない。
+- 確かめ: 全部の変更を含む木（e1b0efd に直しを載せた木）で `cmake --build build --config Debug --target Game -- /m:1` は `EXIT_CODE=0`、`: error`・`error LNK`・`fatal error` は 0 件、`Core.lib` と `Game.exe` のリンクまで通った（`.harness/runs/20261205-185722/verify-G10-GR63-PART-CULL-U9-build-Game.txt`）。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: 毛の材質を持つ LOD 表つきの骨格つきメッシュを画面の端に置き、地肌の部位が画面の外で殻の先だけが入る位置で殻が欠けないか（予備の GBuffer: `--visibility-buffer=off`）。
+- Next: 前の節と同じ（G10-GR63-GIANT-CHECK は撮影・計測を回さない決まりで止めてある）。
