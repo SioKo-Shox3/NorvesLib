@@ -10985,7 +10985,7 @@ TASK にした理由（判断の根拠）:
 - from: G18-GR102-CHECK
 
 ## G18-GR104-RHI-UAB-ARRAY: RHI に update-after-bind・partially bound の CombinedImageSampler 配列を足す
-- status: blocked
+- status: todo
 - done-when: (1) `IDescriptorSet.h` の `DescriptorBinding` に update-after-bind の印を足す。印の付いた binding だけ、layout の binding flags に `UPDATE_AFTER_BIND | PARTIALLY_BOUND` を付け、その set layout に `UPDATE_AFTER_BIND_POOL` を付ける。`VulkanDescriptorSet.cpp` の 2 つのプール(通常の作成とフレームの記述子の確保 `VulkanFrameDescriptorAllocator`)は、印付きの layout から確保するときに `UPDATE_AFTER_BIND` 付きで作る。`VulkanPipeline.cpp` の set layout にも同じ印を通す。(2) 印の付いた binding には 1024 要素の上限を当てない。代わりに `IsWithinDescriptorArrayLimits` が `maxPerStageDescriptorUpdateAfterBind*` と `maxDescriptorSetUpdateAfterBind*` の上限で数える。印の無いセットの数え方は変えない。(3) `VulkanDevice.cpp` で `descriptorBindingSampledImageUpdateAfterBind` と `descriptorBindingPartiallyBound` を問い合わせ、対応していれば有効にする。可否と要素数の上限は `DeviceCapabilities.h` に出す。対応していない装置では印付きの作成を失敗として返し、呼び手は従来の構成へ戻れる。(4) 印付きの set layout に `UNIFORM_BUFFER_DYNAMIC` か `STORAGE_BUFFER_DYNAMIC` の binding が混ざったら、作成を失敗として返す(update-after-bind の layout は動的なバッファを持てないという Vulkan の規則に合わせる)。(5) 印の無い binding・layout・プールの作り方は変えない。(6) Debug の Game のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Public/RHI/IDescriptorSet.h, Library/Core/Public/RHI/DeviceCapabilities.h, Library/Core/Private/RHI/Vulkan/VulkanDevice.h, Library/Core/Private/RHI/Vulkan/VulkanDevice.cpp, Library/Core/Private/RHI/Vulkan/VulkanDescriptorSet.h, Library/Core/Private/RHI/Vulkan/VulkanDescriptorSet.cpp, Library/Core/Private/RHI/Vulkan/VulkanPipeline.cpp, TASKS.md, PROGRESS.md
