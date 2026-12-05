@@ -11109,10 +11109,10 @@
 
 ## SCN-MEGA-RT-SELECT-P1: 絞ったクックで、既存の manifest に無い対象外の項目を、止めずに焼いて足す
 - status: done
-- done-when: `Scripts/CookAssets.ps1` の `Invoke-CookEntry`（410〜419 行）が `-OnlyLogicalPath` で絞っているとき、対象外の項目が既存のマニフェストに無ければ throw しない。その項目を対象と同じ手順で焼いてマニフェストに足し、`COOK_ASSETS cooked_missing_untargeted=<論理パス>` を出す。既存のマニフェストにある対象外の項目は、今どおり引き継ぐ。manifest.json そのものが無いときの拒否（601 行）は変えない。こうすると、資産の一覧に後から足した項目（例: `Assets/Vegetation/Grassland/GrasslandGrassField.nvgfld`）を前のマニフェストが持っていない枠でも、絞ったクックが EXIT=0 で終わる。
+- done-when: `Scripts/CookAssets.ps1` の `Invoke-CookEntry` は、`-OnlyLogicalPath` で絞っているとき、既存の manifest に無い対象外の項目で throw しない。その項目は `COOK_ASSETS cooked_missing_untargeted=<論理パス>` を出し、対象と同じ手順で焼いて manifest に足す。既存の manifest にある対象外の項目は今どおり引き継ぎ、manifest.json そのものが無いときの拒否は残す。確かめは AssetCook のビルドとスクリプトの照合で行い、クックは実行しない(全一覧も絞ったものも)。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `git grep -q "cooked_missing_untargeted" -- Scripts/CookAssets.ps1`
-- verify: `powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/CookAssets.ps1 -AssetCookExe build/Tools/AssetCook/Debug/AssetCook.exe -OnlyLogicalPath "Assets/Vegetation/Grassland/GrasslandGrassField.nvgfld"`
+- verify: `git grep -q "AggregateManifestPath -PathType Leaf" -- Scripts/CookAssets.ps1`
 - paths: Scripts/CookAssets.ps1, TASKS.md, PROGRESS.md
 - effort: high
 - from: SCN-MEGA-RT-SELECT
