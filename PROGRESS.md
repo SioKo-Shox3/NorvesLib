@@ -15307,3 +15307,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U8 最大スケールを特異値で求め、キューブの面のテクセルと影の LOD の部位の範囲を作る純関数を足す: 着地(直し 0 回)
 - U9 LOD0 だけを焼いた split の資産でも LOD と部位の表を lease に渡す: 着地(直し 0 回)
 - U11 主人公のシルエットを主カメラの LOD の部位の範囲で描く: 着地(直し 0 回)
+- U10 点光源の影のテクセルを面の軸の向きの距離で求める: 着地(直し 0 回)
