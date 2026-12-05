@@ -225,6 +225,7 @@ namespace NorvesLib::Modules::Gameplay::Grip
         m_PropEntityId = owner->GetObjectId();
         m_TargetEntityId = target->GetObjectId();
         m_MeshComponentId = meshComponentId;
+        m_SkeletalAsset = mesh->GetSkeletalAsset();
         m_LodLockEpoch = runtime.GetEpoch();
 
         owner->SetWorldTransform({initialPosition, propWorld.rotation, m_PropScale});
@@ -291,6 +292,7 @@ namespace NorvesLib::Modules::Gameplay::Grip
         m_PropEntityId = 0;
         m_TargetEntityId = 0;
         m_MeshComponentId = 0;
+        m_SkeletalAsset.reset();
         m_LodLockEpoch = 0;
         m_CurrentDepth = 0.0f;
         m_ElapsedSeconds = 0.0f;
@@ -329,6 +331,12 @@ namespace NorvesLib::Modules::Gameplay::Grip
             return;
         }
         if (mesh->GetComponentId() != m_MeshComponentId)
+        {
+            Detach(ESurfaceDetachReason::MeshChanged);
+            return;
+        }
+        if (const auto attachedAsset = m_SkeletalAsset.lock();
+            !attachedAsset || attachedAsset != mesh->GetSkeletalAsset())
         {
             Detach(ESurfaceDetachReason::MeshChanged);
             return;

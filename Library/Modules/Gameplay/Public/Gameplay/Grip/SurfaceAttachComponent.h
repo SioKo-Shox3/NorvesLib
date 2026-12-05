@@ -3,12 +3,14 @@
 
 #include "Animation/SkinnedSurfaceAnchor.h"
 #include "Component/Component.h"
+#include "Container/PointerTypes.h"
 #include "Gameplay/Grip/SurfaceAnchorEvents.h"
 #include "Object/EntityHandle.h"
 
 namespace NorvesLib::Core
 {
     class Entity;
+    class SkeletalAssetResource;
     class World;
 }
 
@@ -87,6 +89,8 @@ namespace NorvesLib::Modules::Gameplay::Grip
         uint64_t m_PropEntityId = 0;
         uint64_t m_TargetEntityId = 0;
         uint64_t m_MeshComponentId = 0;
+        // 同じコンポーネントで骨格資産が替わったことを見分けるために覚える。資産の寿命は延ばさない。
+        Core::Container::TWeakPtr<Core::SkeletalAssetResource> m_SkeletalAsset;
         uint64_t m_LodLockEpoch = 0;
         float m_CurrentDepth = 0.0f;
         float m_ElapsedSeconds = 0.0f;
