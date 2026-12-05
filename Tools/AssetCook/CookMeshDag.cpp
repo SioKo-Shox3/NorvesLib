@@ -1015,24 +1015,67 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        // 1 段分の処理。段のクラスタをグループに分け、グループごとに簡略化して、次の段のクラスタを作る。
-        bool ProcessLevel(const WeldedMesh& mesh,
-                          const VariableArray<BuildCluster>& current,
-                          SimplifyScratch& scratch,
-                          size_t groupTargetSize,
-                          bool bAllowNonManifold,
-                          bool bLockOpenBoundary,
-                          LevelOutput& output,
-                          AnsiString& error)
+        // ページの書き出しと同じ頂点・索引の記録サイズを、クラスタごとに求める。
+        VariableArray<size_t> MeasureLevelClusterBytes(const WeldedMesh& mesh,
+                                                      const VariableArray<BuildCluster>& current)
+        {
+            const size_t vertexRecordBytes =
+                Format::VertexRecordSize + (mesh.VertexExtras.empty() ? 0 : Format::ExtraVertexRecordSize);
+            unsigned int localVertices[ClusterMaxVertices * 2] = {};
+            unsigned char localTriangles[ClusterMaxTriangles * 3] = {};
+            VariableArray<size_t> clusterBytes;
+            clusterBytes.reserve(current.size());
+            for (const BuildCluster& cluster : current)
+            {
+                const auto& indices = cluster.Indices;
+                const size_t vertexCount =
+                    meshopt_extractMeshletIndices(localVertices, localTriangles, indices.data(), indices.size());
+                clusterBytes.push_back(Format::ClusterRecordSize + vertexCount * vertexRecordBytes +
+                                       indices.size() * sizeof(uint32_t));
+            }
+            return clusterBytes;
+        }
+
+        bool LevelGroupsFitPage(const VariableArray<size_t>& clusterBytes,
+                                const VariableArray<uint32_t>& groupOfCluster,
+                                size_t groupCount)
+        {
+            constexpr uint64_t alignmentMask = Format::SectionAlignment - 1;
+            VariableArray<uint64_t> pageBytes(groupCount, Format::PageHeaderSize);
+            for (size_t cluster = 0; cluster < clusterBytes.size(); ++cluster)
+            {
+                uint64_t& groupBytes = pageBytes[groupOfCluster[cluster]];
+                groupBytes += clusterBytes[cluster];
+                if (((groupBytes + alignmentMask) & ~alignmentMask) > Format::PageSize)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        struct LevelPartition
+        {
+            VariableArray<uint32_t> GroupOfCluster;
+            size_t GroupCount = 0;
+            size_t TargetSize = 0;
+        };
+
+        // 収まらない分割は簡略化の前に除き、指定範囲で最も大きい目標の分割を残す。
+        bool FindLevelPartition(const WeldedMesh& mesh,
+                                const VariableArray<size_t>& clusterBytes,
+                                const VariableArray<BuildCluster>& current,
+                                size_t minTargetSize,
+                                size_t maxTargetSize,
+                                LevelPartition& partition,
+                                uint32_t& pageRejectedRetries)
         {
             const size_t clusterCount = current.size();
-            VariableArray<uint32_t> groupOfCluster(clusterCount, 0u);
-            size_t groupCount = 1;
-            if (clusterCount > SingleGroupMaxClusters(groupTargetSize))
+            VariableArray<uint32_t> clusterIndices;
+            VariableArray<uint32_t> clusterIndexCounts;
+            if (clusterCount > SingleGroupMaxClusters(minTargetSize))
             {
-                VariableArray<uint32_t> clusterIndices;
-                VariableArray<uint32_t> clusterIndexCounts;
-                // 隣り合うクラスタを判定する頂点は、位置が同じものを同じ頂点として数える(UV の継ぎ目で頂点が分かれていても隣とみなす)
+                // UV の継ぎ目などで分かれた頂点も、位置が同じなら隣接の判定で同じ頂点として扱う。
                 for (const BuildCluster& cluster : current)
                 {
                     for (const uint32_t vertex : cluster.Indices)
@@ -1041,20 +1084,49 @@ namespace NorvesLib::Tools::AssetCook
                     }
                     clusterIndexCounts.push_back(static_cast<uint32_t>(cluster.Indices.size()));
                 }
-                groupCount = meshopt_partitionClusters(groupOfCluster.data(), clusterIndices.data(),
-                                                       clusterIndices.size(), clusterIndexCounts.data(), clusterCount,
-                                                       mesh.Positions.data(), mesh.VertexCount(), sizeof(float) * 3,
-                                                       groupTargetSize);
             }
 
-            VariableArray<LevelGroup> groups(groupCount);
-            for (size_t c = 0; c < clusterCount; ++c)
+            VariableArray<uint32_t> groupOfCluster(clusterCount, 0u);
+            for (size_t targetSize = maxTargetSize; targetSize >= minTargetSize; --targetSize)
             {
-                groups[groupOfCluster[c]].Members.push_back(static_cast<uint32_t>(c));
+                size_t groupCount = 1;
+                if (clusterCount > SingleGroupMaxClusters(targetSize))
+                {
+                    groupCount = meshopt_partitionClusters(groupOfCluster.data(), clusterIndices.data(),
+                                                           clusterIndices.size(), clusterIndexCounts.data(), clusterCount,
+                                                           mesh.Positions.data(), mesh.VertexCount(), sizeof(float) * 3,
+                                                           targetSize);
+                }
+                if (LevelGroupsFitPage(clusterBytes, groupOfCluster, groupCount))
+                {
+                    partition.GroupOfCluster = std::move(groupOfCluster);
+                    partition.GroupCount = groupCount;
+                    partition.TargetSize = targetSize;
+                    return true;
+                }
+                ++pageRejectedRetries;
+            }
+            return false;
+        }
+
+        // 分割済みのグループを簡略化し、次の段のクラスタを作る。
+        bool ProcessLevel(const WeldedMesh& mesh,
+                          const VariableArray<BuildCluster>& current,
+                          SimplifyScratch& scratch,
+                          const LevelPartition& partition,
+                          bool bAllowNonManifold,
+                          bool bLockOpenBoundary,
+                          LevelOutput& output,
+                          AnsiString& error)
+        {
+            VariableArray<LevelGroup> groups(partition.GroupCount);
+            for (size_t c = 0; c < current.size(); ++c)
+            {
+                groups[partition.GroupOfCluster[c]].Members.push_back(static_cast<uint32_t>(c));
             }
 
             const VariableArray<uint8_t> lockByPosition =
-                ComputeGroupBoundaryLocks(mesh, current, groupOfCluster, bLockOpenBoundary);
+                ComputeGroupBoundaryLocks(mesh, current, partition.GroupOfCluster, bLockOpenBoundary);
             scratch.LevelInputEdges.clear();
             scratch.ClaimedEdges.clear();
             for (const BuildCluster& cluster : current)
@@ -1158,45 +1230,57 @@ namespace NorvesLib::Tools::AssetCook
                 rootReason = "min-triangles";
             }
             LevelOutput output;
-            size_t levelGroupTarget = GroupTargetSize;
             size_t acceptedGroupTarget = GroupTargetSize;
+            uint32_t pageRejectedRetries = 0;
             if (!bMakeRoot)
             {
-                if (!ProcessLevel(mesh, current, scratch, levelGroupTarget, false, bLockOpenBoundary, output, error))
+                const VariableArray<size_t> clusterBytes = MeasureLevelClusterBytes(mesh, current);
+                LevelPartition partition;
+                if (!FindLevelPartition(mesh, clusterBytes, current, GroupTargetSize, GroupTargetSize, partition,
+                                        pageRejectedRetries))
+                {
+                    error = "既定の LOD クラスタグループがメッシュのページに収まりません";
+                    return false;
+                }
+                if (!ProcessLevel(mesh, current, scratch, partition, false, bLockOpenBoundary, output, error))
                 {
                     return false;
                 }
-                // 根のクラスタ数の上限を指定した資産は、進みが鈍い段のグループを大きくしてやり直す。
-                // 小さなグループでは境界の頂点の固定が多く、簡略化がほとんど進まずに残るグループが出るため。
-                while (bRootLimited && levelGroupTarget < RootLimitedMaxGroupTargetSize &&
+                // 根のクラスタ数の上限があるときは、簡略化が進むまで分割の目標の上限を倍にして調べる。
+                size_t maxGroupTarget = GroupTargetSize;
+                while (bRootLimited && maxGroupTarget < RootLimitedMaxGroupTargetSize &&
                        output.NextTriangles * 100 > currentTriangles * (100 - MinProgressPercent))
                 {
-                    const size_t retryGroupTarget = levelGroupTarget * 2;
+                    const size_t minGroupTarget = maxGroupTarget + 1;
+                    maxGroupTarget *= 2;
+                    if (!FindLevelPartition(mesh, clusterBytes, current, minGroupTarget, maxGroupTarget, partition,
+                                            pageRejectedRetries))
+                    {
+                        continue;
+                    }
                     LevelOutput retry;
-                    if (!ProcessLevel(mesh, current, scratch, retryGroupTarget, false, bLockOpenBoundary, retry, error))
+                    if (!ProcessLevel(mesh, current, scratch, partition, false, bLockOpenBoundary, retry, error))
                     {
                         return false;
                     }
-                    levelGroupTarget = retryGroupTarget;
                     if (retry.NextTriangles < output.NextTriangles)
                     {
                         output = std::move(retry);
-                        acceptedGroupTarget = retryGroupTarget;
+                        acceptedGroupTarget = partition.TargetSize;
                     }
                 }
-                // それでも進みが鈍いなら、最も大きなグループで、非多様体の辺を許してやり直す（最後の手段）
+                // それでも進みが鈍いなら、ページに収まった最大の目標の分割で非多様体の辺を許す。
                 if (bRootLimited && output.NextTriangles * 100 > currentTriangles * (100 - MinProgressPercent))
                 {
                     LevelOutput relaxed;
-                    if (!ProcessLevel(mesh, current, scratch, RootLimitedMaxGroupTargetSize, true, bLockOpenBoundary, relaxed,
-                                      error))
+                    if (!ProcessLevel(mesh, current, scratch, partition, true, bLockOpenBoundary, relaxed, error))
                     {
                         return false;
                     }
                     if (relaxed.NextTriangles < output.NextTriangles)
                     {
                         output = std::move(relaxed);
-                        acceptedGroupTarget = RootLimitedMaxGroupTargetSize;
+                        acceptedGroupTarget = partition.TargetSize;
                     }
                 }
                 // 次の段が空、または三角形がほとんど減らないなら、簡略化が進まないのでこの段を根にする
@@ -1216,12 +1300,12 @@ namespace NorvesLib::Tools::AssetCook
                 NORVES_LOG_WARNING("CookMeshDag",
                                    "COOK_DAG level=%u clusters=%zu triangles=%llu groups=%zu next_clusters=%zu "
                                    "next_triangles=%llu reduction_percent=%.1f permissive=%u rejected=%u relaxed=%u min_progress_percent=%llu "
-                                   "group_target=%zu decision=%s",
+                                   "group_target=%zu page_rejected_retries=%u decision=%s",
                                    level, current.size(), static_cast<unsigned long long>(currentTriangles), output.Groups.size(),
                                    output.Next.size(), static_cast<unsigned long long>(output.NextTriangles), reductionPercent,
                                    output.PermissiveGroups, output.RejectedGroups, output.RelaxedGroups,
                                    static_cast<unsigned long long>(minProgressPercent), acceptedGroupTarget,
-                                   bMakeRoot ? rootReason : "continue");
+                                   pageRejectedRetries, bMakeRoot ? rootReason : "continue");
             }
 
             if (bMakeRoot)
