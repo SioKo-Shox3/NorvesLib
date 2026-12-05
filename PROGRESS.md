@@ -15094,3 +15094,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done(G18-GR102-CHECK-P1、差し戻しの直し): `MatrixUtils::InverseScaleInvariant` の退化の判定を、各行を倍精度でそのノルムで割った行列の行列式(= 行列式 / 行ノルムの積。0〜1)に改めた。閾値は倍精度の機械イプシロン。逆行列は正規化した行列の余因子から倍精度で求め、第 j 列を元の第 j 行のノルムで割り戻す。1 行だけの尺度の変更で判定が変わらず、`2^-40 × I` のような小さい尺度でも float の行列式のアンダーフローで単位行列に落ちない。ゼロ行・非有限の要素は単位行列。`Inverse` と `CameraViewConstants.cpp` の 7 か所の呼び出しは変えていない。Debug の Game のビルドは終了コード 0。
 - Next(G18-GR102-CHECK-P1): なし。
 - Notes(G18-GR102-CHECK-P1): 閾値を float の `Constants::EPSILON` にしないのは、列ベクトル規約のビュー行列で第 4 列の平行移動が 3 つの行ノルムに効き、原点から 2 km のカメラで比が 1e-10 程度まで下がるため(原点から約 160 km までのカメラが閾値の上に残る)。丸めで行列式が 0 にならない「ほぼ退化」の行列は閾値の上に残り得る。見た目の確かめは撮影を回さない決まりなので、人が見るときは地図の撮影(`Scripts/Map/map_spec.example.json` の正射影)の深度と、遠方カメラのシーンの描画を見る。
+- U3 退化の判定を丸め誤差の上限(16 × DBL_EPSILON × perm(|N|))との比較に替え、コメントを直す: 着地(直し 0 回)

@@ -96,7 +96,11 @@ namespace NorvesLib::Math
             return InverseWithDeterminant(matrix, det);
         }
 
-        // 各行を単位長に正規化し、倍精度で逆行列を求める
+        // ストレージの各行を単位長に正規化し、倍精度で逆行列を求める。
+        // 正規化では detN と perm を同じ行ノルムの積で割る。どのストレージ行・列の拡縮も
+        // |detN| と perm に同じ絶対倍率で効くため、比は変わらない。
+        // この比で、論理行・列を 2 の冪で拡縮しても、同じ論理行列を RowMajor と
+        // ColumnMajor のどちらで格納しても、同じ尺度で判定する。
         static MatrixType InverseScaleInvariant(const MatrixType &matrix)
         {
             double rowLengths[4];
@@ -139,10 +143,17 @@ namespace NorvesLib::Math
                 detN += normalized[0][j] * cofactors[0][j];
             }
 
-            // 列ベクトル規約のビュー行列では、第4列の平行移動が3つの行ノルムに効く。
-            // 原点から2 kmのカメラでは逆行列が存在しても比は1e-10程度まで下がる。
-            // 正規化と行列式の計算を倍精度で行うので、閾値には倍精度の機械イプシロンを使う。
-            if (!std::isfinite(detN) || std::abs(detN) < std::numeric_limits<double>::epsilon())
+            double perm = 0.0;
+            for (int j = 0; j < 4; ++j)
+            {
+                perm += std::abs(normalized[0][j]) * AbsoluteCofactor(normalized, 0, j);
+            }
+
+            // 16 × DBL_EPSILON は、正規化と入れ子の積和の丸め誤差の上限
+            // （約 12u × perm、u は単位丸め誤差）に余裕を持たせる係数。
+            // 厳密に退化していて丸めで detN が非ゼロになっても、上限内なので単位行列を返す。
+            // 遠いカメラでは perm も detN と同様に小さくなり、距離だけで退化とは判定されない。
+            if (!std::isfinite(detN) || std::abs(detN) <= 16.0 * std::numeric_limits<double>::epsilon() * perm)
             {
                 return MatrixType::Identity;
             }
@@ -181,6 +192,27 @@ namespace NorvesLib::Math
                                  a[y] * (b[x] * c[z] - b[z] * c[x]) +
                                  a[z] * (b[x] * c[y] - b[y] * c[x]);
             return (row + column) % 2 == 0 ? minor : -minor;
+        }
+
+        static double AbsoluteCofactor(const double (&matrix)[4][4], int row, int column)
+        {
+            int rows[3];
+            int columns[3];
+            for (int i = 0; i < 3; ++i)
+            {
+                rows[i] = i < row ? i : i + 1;
+                columns[i] = i < column ? i : i + 1;
+            }
+
+            const auto &a = matrix[rows[0]];
+            const auto &b = matrix[rows[1]];
+            const auto &c = matrix[rows[2]];
+            const int x = columns[0];
+            const int y = columns[1];
+            const int z = columns[2];
+            return std::abs(a[x]) * (std::abs(b[y]) * std::abs(c[z]) + std::abs(b[z]) * std::abs(c[y])) +
+                   std::abs(a[y]) * (std::abs(b[x]) * std::abs(c[z]) + std::abs(b[z]) * std::abs(c[x])) +
+                   std::abs(a[z]) * (std::abs(b[x]) * std::abs(c[y]) + std::abs(b[y]) * std::abs(c[x]));
         }
 
         static MatrixType InverseWithDeterminant(const MatrixType &matrix, float det)
