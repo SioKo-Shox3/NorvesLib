@@ -3668,18 +3668,9 @@ namespace NorvesLib::RHI::Vulkan
 
     DescriptorSetPtr VulkanDevice::CreateDescriptorSet(const DescriptorSetDesc &desc)
     {
-        {
-            VariableArray<DescriptorSetDesc> sets;
-            sets.push_back(desc);
-            if (!IsWithinDescriptorArrayLimits(sets))
-            {
-                NORVES_LOG_ERROR("VulkanDevice",
-                                 "Descriptor set arrays exceed the physical device descriptor limits");
-                return nullptr;
-            }
-        }
         // DescriptorBindingをDescriptorBindingDescに変換
         VariableArray<DescriptorBindingDesc> bindingDescs;
+        VariableArray<uint32_t> updateAfterBindBindings;
         bindingDescs.reserve(desc.bindings.size());
         for (const auto &binding : desc.bindings)
         {
@@ -3691,12 +3682,52 @@ namespace NorvesLib::RHI::Vulkan
             if (!IsSupportedDescriptorBindingCount(binding))
             {
                 NORVES_LOG_ERROR("VulkanDevice",
-                                 "Descriptor binding %u has an unsupported array count %u",
+                                 "ディスクリプタの binding %u の要素数 %u は扱えません",
                                  binding.binding,
                                  binding.count);
                 return nullptr;
             }
             bindingDescs.push_back(bindingDesc);
+            if (binding.bUpdateAfterBind)
+            {
+                updateAfterBindBindings.push_back(binding.binding);
+            }
+        }
+
+        const bool bUpdateAfterBind = !updateAfterBindBindings.empty();
+        if (bUpdateAfterBind && !GetCapabilities().DescriptorUpdateAfterBind.bSupported)
+        {
+            NORVES_LOG_ERROR("VulkanDevice", "このデバイスはディスクリプタの update-after-bind に対応していません");
+            return nullptr;
+        }
+        {
+            VariableArray<DescriptorSetDesc> sets;
+            sets.push_back(desc);
+            if (!IsWithinDescriptorArrayLimits(sets))
+            {
+                NORVES_LOG_ERROR("VulkanDevice",
+                                 "ディスクリプタセットの配列が物理デバイスの記述子の上限を超えています");
+                return nullptr;
+            }
+        }
+
+        if (bUpdateAfterBind)
+        {
+            try
+            {
+                const TSharedPtr<VulkanDevice> device(this, [](VulkanDevice *) {});
+                auto layout = MakeShared<VulkanDescriptorSetLayout>(device, bindingDescs, updateAfterBindBindings);
+                auto pool = MakeShared<VulkanDescriptorPool>(device, 10, bindingDescs, bUpdateAfterBind);
+                auto descriptorSet = MakeShared<VulkanDescriptorSet>(device, desc, layout, pool);
+                return StaticPointerCast<IDescriptorSet>(descriptorSet);
+            }
+            catch (const std::exception &exception)
+            {
+                NORVES_LOG_ERROR("VulkanDevice",
+                                 "update-after-bind のディスクリプタセットを作れません（%s）",
+                                 exception.what());
+                return nullptr;
+            }
         }
 
         // ディスクリプタセットレイアウトの作成
@@ -3721,17 +3752,8 @@ namespace NorvesLib::RHI::Vulkan
 
     DescriptorSetLayoutPtr VulkanDevice::GetOrCreateDescriptorSetLayout(const DescriptorSetDesc &desc)
     {
-        {
-            VariableArray<DescriptorSetDesc> sets;
-            sets.push_back(desc);
-            if (!IsWithinDescriptorArrayLimits(sets))
-            {
-                NORVES_LOG_ERROR("VulkanDevice",
-                                 "共有のディスクリプタセットレイアウトの配列が物理デバイスの記述子の上限を超えています");
-                return nullptr;
-            }
-        }
         VariableArray<DescriptorBindingDesc> bindingDescs;
+        VariableArray<uint32_t> updateAfterBindBindings;
         bindingDescs.reserve(desc.bindings.size());
         for (const auto &binding : desc.bindings)
         {
@@ -3749,6 +3771,27 @@ namespace NorvesLib::RHI::Vulkan
             bindingDesc.stages = binding.stages;
             bindingDesc.count = binding.count;
             bindingDescs.push_back(bindingDesc);
+            if (binding.bUpdateAfterBind)
+            {
+                updateAfterBindBindings.push_back(binding.binding);
+            }
+        }
+
+        const bool bUpdateAfterBind = !updateAfterBindBindings.empty();
+        if (bUpdateAfterBind && !GetCapabilities().DescriptorUpdateAfterBind.bSupported)
+        {
+            NORVES_LOG_ERROR("VulkanDevice", "このデバイスはディスクリプタの update-after-bind に対応していません");
+            return nullptr;
+        }
+        {
+            VariableArray<DescriptorSetDesc> sets;
+            sets.push_back(desc);
+            if (!IsWithinDescriptorArrayLimits(sets))
+            {
+                NORVES_LOG_ERROR("VulkanDevice",
+                                 "共有のディスクリプタセットレイアウトの配列が物理デバイスの記述子の上限を超えています");
+                return nullptr;
+            }
         }
 
         // 形の並びは binding の順にそろえる（並べる順だけが違う作成情報は同じレイアウトにする）。
@@ -3756,15 +3799,19 @@ namespace NorvesLib::RHI::Vulkan
         std::sort(bindingDescs.begin(), bindingDescs.end(),
                   [](const DescriptorBindingDesc &lhs, const DescriptorBindingDesc &rhs)
                   { return lhs.binding < rhs.binding; });
+        std::sort(updateAfterBindBindings.begin(), updateAfterBindBindings.end());
         VariableArray<uint32_t> signature;
-        signature.reserve(bindingDescs.size() * 4);
+        signature.reserve(bindingDescs.size() * 5);
         uint64_t hash = 14695981039346656037ull;
         for (const DescriptorBindingDesc &bindingDesc : bindingDescs)
         {
-            const uint32_t values[4] = {bindingDesc.binding,
+            const bool bBindingUpdateAfterBind = std::binary_search(
+                updateAfterBindBindings.begin(), updateAfterBindBindings.end(), bindingDesc.binding);
+            const uint32_t values[5] = {bindingDesc.binding,
                                         static_cast<uint32_t>(bindingDesc.type),
                                         static_cast<uint32_t>(bindingDesc.stages),
-                                        bindingDesc.count};
+                                        bindingDesc.count,
+                                        bBindingUpdateAfterBind ? 1u : 0u};
             for (const uint32_t value : values)
             {
                 signature.push_back(value);
@@ -3785,9 +3832,10 @@ namespace NorvesLib::RHI::Vulkan
         TSharedPtr<VulkanDescriptorSetLayout> layout;
         try
         {
-            layout = MakeShared<VulkanDescriptorSetLayout>(
-                TSharedPtr<VulkanDevice>(this, [](VulkanDevice *) {}),
-                bindingDescs);
+            const TSharedPtr<VulkanDevice> device(this, [](VulkanDevice *) {});
+            layout = bUpdateAfterBind
+                         ? MakeShared<VulkanDescriptorSetLayout>(device, bindingDescs, updateAfterBindBindings)
+                         : MakeShared<VulkanDescriptorSetLayout>(device, bindingDescs);
         }
         catch (const std::exception &exception)
         {

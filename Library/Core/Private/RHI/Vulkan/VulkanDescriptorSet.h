@@ -24,16 +24,22 @@ namespace NorvesLib::RHI::Vulkan
     class VulkanSampler;
     class VulkanAccelerationStructure;
 
-    /** @brief 1 bindingあたりの配列要素数の上限。device limitより十分小さく保つ。 */
+    /** @brief update-after-bind の印が無い binding だけに適用する配列要素数の上限。 */
     constexpr uint32_t MaxDescriptorBindingArrayCount = 1024u;
 
     /**
-     * @brief RHIのbinding配列数を受理できるか判定する
+     * @brief RHI の binding の要素数を受理できるか判定する
      *
-     * 配列（count>=2）はCombinedImageSamplerだけを対象にし、他の型は従来どおり1要素に限る。
+     * 印が無い binding は、1 要素か、上限内の CombinedImageSampler の配列を受理する。
+     * update-after-bind の印がある binding は 1 要素以上の CombinedImageSampler に限り、
+     * 上限は IsWithinDescriptorArrayLimits でデバイスの能力に照らして検査する。
      */
     inline bool IsSupportedDescriptorBindingCount(const DescriptorBinding &binding)
     {
+        if (binding.bUpdateAfterBind)
+        {
+            return binding.type == ResourceBindType::CombinedImageSampler && binding.count >= 1u;
+        }
         if (binding.count == 1u)
         {
             return true;

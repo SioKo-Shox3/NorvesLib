@@ -15141,3 +15141,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G12-GR48-CROSSFADE、G12-GR48-LAYER-SHADOW。
 - U1 公開の印と装置の update-after-bind の機能・上限・上限の検査: 着地(直し 0 回)
 - U2 Vulkan の layout・プール・フレームの記述子の確保を印に対応させる: 着地(直し 0 回)
+- U3 作成の経路へ印を通し、1024 の上限を印の binding から外す: 着地(直し 0 回)
