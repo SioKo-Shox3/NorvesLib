@@ -15062,3 +15062,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 lease に LOD・部位の表を持たせ、split の lease の索引を全 LOD にし、proxy と component に MinLod・ForcedLod を足す: 着地(直し 0 回)
 - U2 描画コマンドに PartDraws・MinLod・ForcedLod を足し、LOD の選択の純関数を SkinnedLodSelection に足す: 着地(直し 0 回)
 - U3 ヒステリシスの状態を SkinnedMeshGpuStore に持ち、パスが使う解決の口を作り、MinLod・ForcedLod を描画コマンドへ写す: 着地(直し 0 回)
+- U4 GBuffer の fallback・ObjectId の書き出しで PartDraws を詰め、RecordSkinnedDrawCall を範囲ごとの描画にする: 着地(直し 0 回)

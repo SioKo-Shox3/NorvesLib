@@ -272,7 +272,8 @@ namespace NorvesLib::Core::Rendering
         }
 
         bool PrepareSkinnedRedraw(ViewRenderContext& context, DrawCommand& command,
-                                  const Container::TSharedPtr<const SkinnedMeshFrameLease>& lease)
+                                  const Container::TSharedPtr<const SkinnedMeshFrameLease>& lease,
+                                  const SkinnedLodView& skinnedLodView)
         {
             auto& skinned = command.Skinned;
             if (skinned.PassKind == SkinnedMeshPassKind::None)
@@ -291,6 +292,11 @@ namespace NorvesLib::Core::Rendering
                 skinned.PassKind = SkinnedMeshPassKind::GBuffer;
                 skinned.FrameLease = lease;
                 skinned.ShellCount = 1u;
+            }
+            if (context.SkinnedMeshes->ResolvePartDraws(lease, command, skinnedLodView, 0.0f, skinned.PartDraws) &&
+                skinned.PartDraws.empty())
+            {
+                return false;
             }
             return true;
         }
@@ -686,6 +692,9 @@ namespace NorvesLib::Core::Rendering
             frameUniform.cameraPosition[3] = 1.0f;
         }
 
+        const SkinnedLodView skinnedLodView = activeCamera
+            ? MakeSkinnedLodView(cameraConstants, context.GetActiveRenderHeight())
+            : SkinnedLodView{};
         SkinnedViewFrustum skinnedViewFrustum;
         if (activeCamera && context.SnapshotScene && context.SnapshotScene->bSkinnedViewCulling)
         {
@@ -764,7 +773,7 @@ namespace NorvesLib::Core::Rendering
                     return;
                 }
                 DrawCommand draw = source;
-                if (!PrepareSkinnedRedraw(context, draw, lease))
+                if (!PrepareSkinnedRedraw(context, draw, lease, skinnedLodView))
                 {
                     return;
                 }
