@@ -15161,3 +15161,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done(SCN-MEGA-RT-SELECT-P1、2026-12-05 反復 6): `Scripts/CookAssets.ps1` に `[string]::Equals(a, b, [System.StringComparison]::Ordinal)` を包む `Test-OrdinalEqual` を足し、状態ファイルの照合(`Test-CookStateAssetMatch`)・対象外の引き継ぎの親項目の照合の `logical_path`・`kind`・`variant` と、集約マニフェストの書き込み判定をこれに替えた(エンジンの `AssetManifest::Resolve` のバイト列の一致と同じ)。スクリプトに `-ceq`・`-cne` は残っていない。冒頭の説明に、状態ファイルの前回の項目が違えば印が同じでも焼き直すことを足した。`cooked_package` は `-eq` のまま。
 - Next(SCN-MEGA-RT-SELECT-P1): 無し。
 - Notes(SCN-MEGA-RT-SELECT-P1、反復 6): 確かめは構文検査(エラー 0)・メモリ上の再現(NFC の `Models/`+U+30AC と NFD の `Models/`+U+30AB U+3099 は False で状態の照合も False・親項目も見つからない、`Models/Tile` と `Models/tile` は False、完全一致は True、`$null` と文字列は False で集約マニフェストが無いときは書き込む)・AssetCook の Debug ビルド(exit=0)・`git grep` の 3 本(`cooked_missing_untargeted`・`AggregateManifestPath -PathType Leaf`・`function Test-OrdinalEqual`)と `-ceq|-cne` が 0 件の照合(すべて exit=0)・`git diff --numstat` と `--ignore-cr-at-eol --numstat` の一致(20/6)。クックは実行していない。範囲の外(直さない): `cooked_package` の大文字小文字を区別しない照合、論理パスの Unicode の正規化、状態ファイルが一致して焼かずに再利用した未登録の対象外を `skipped` に数えること。古い manifest の枠で絞ったクックが EXIT=0 で終わるかは、次に `-OnlyLogicalPath` を使うタスクを走らせたときに分かる。
+
+- U1 F11 のインポスターの見本のメタデータに境界を設定する: 着地(直し 0 回)
+
+## G12-GR48-LAYER-SHADOW-P1（2026-12-05）
+- Done: Rendering3DTest の F11 のインポスターの見本の `ImpostorBakeMetadata` に、SizeWorld 0.9 に合う原点中心・半径 0.45 の境界(BoundsCenter・BoundsRadius・BoundsMin・BoundsMax)を設定した。`IsValid()` が真になり、`SetBakedAtlas` が失敗しないので、要求した数だけ個体が作られる(`impostor smoke created` の count が requested と同じになる)。境界は板の描画では使わないので見た目は変わらない。Debug の Game のビルドは終了コード 0。
+- 人が見るときの見どころ: Rendering3DTest で F11 を押し、カメラの前(x -1.8〜1.8、y 0.65 付近)にインポスターの見本が並ぶこと。撮影・計測の確かめは回さない決まり。
+- Next: G12-GR48-LAYER-SHADOW。
+- U2 見本の境界を元の球(半径 1.0)に合わせる: 着地(直し 0 回)
+
+## G12-GR48-LAYER-SHADOW-P1 の差し戻しの直し（2026-12-05）
+- Done: F11 のインポスターの見本の境界を、元のメッシュ(`GenerateUVSphere(1.0f, …)` の半径 1.0 の球)を囲む原点中心・半径 1.0・Min (-1,-1,-1)・Max (1,1,1) に直した(前の版の半径 0.45 は板の表示寸法 SizeWorld 0.9 の半分で、球の頂点を囲んでいなかった)。板の表示寸法は変えていない。`IsValid()` は真のままで、要求した数だけ個体が作られる。Debug の Game のビルドは終了コード 0(Game.exe のリンクまで)。
+- 人が見るときの見どころ: 見本は既定では出ない。`--scene=rendering3dtest --rendering3dtest-impostor-smoke-count=1`(生成数を正の値で渡す。既定は 0 で生成の分岐に入らない)で起動し、F11 を押して、ログの `impostor smoke created` の count が requested と同じで、見本の板が出ること。F11 を押さないときと、ほかのシーンの見た目は変わらない。撮影・計測の確かめは回さない決まり。
+- Next: G12-GR48-LAYER-SHADOW。
