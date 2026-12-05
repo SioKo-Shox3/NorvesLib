@@ -42,7 +42,8 @@ namespace NorvesLib::Core::Rendering
                               const DrawCommand& command,
                               const SkinnedLodView& mainView,
                               float shadowTexelWorldMeters,
-                              Container::VariableArray<SkinnedPartDraw>& outPartDraws);
+                              Container::VariableArray<SkinnedPartDraw>& outPartDraws,
+                              Container::VariableArray<uint8_t>* outPartLods = nullptr);
         bool MarkLastUse(const SkinnedMeshPreparedDraw& prepared,
                          const Container::TSharedPtr<const SkinnedMeshFrameLease>& frameLease);
         bool CommitSubmittedFrame(uint64_t submissionSerial);
