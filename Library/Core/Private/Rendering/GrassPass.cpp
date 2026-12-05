@@ -830,7 +830,8 @@ namespace NorvesLib::Core::Rendering
             hiZContract.DepthWidth == context.GetActiveRenderWidth() &&
             hiZContract.DepthHeight == context.GetActiveRenderHeight() &&
             hiZContract.ViewId == viewId && hiZContract.ViewportId == viewportId &&
-            hiZContract.CameraId == camera->CameraId && hiZContract.SourceCameraId == camera->SourceCameraId;
+            hiZContract.CameraId == camera->CameraId && hiZContract.SourceCameraId == camera->SourceCameraId &&
+            hiZContract.CutSerial == camera->CutSerial;
 
         GrassGenerateConstants constants = BuildGrassGenerateConstants(
             m_Settings, cameraPosition, planes.Planes, field->LayerAResolution, field->LayerBResolution,

@@ -9,6 +9,7 @@ layout(set = 0, binding = 0) uniform RibbonTrailData
     mat4 projection;
     vec4 sceneColorParams;
     HeightFogParams heightFog; // 高さフォグ（C++ の GPUHeightFogParams。offset 144）
+    LocalFogParams localFog; // 局所霧（C++ の GPULocalFogParams。offset 240）
 } ribbon;
 
 layout(set = 0, binding = 1) uniform sampler2D heightFogSkyRadiance; // 空の放射輝度 LUT（無いときは黒の 1×1）
@@ -28,4 +29,6 @@ void main()
     HeightFogForwardResult fog = EvaluateHeightFogForward(ribbon.heightFog, heightFogSkyRadiance, fragWorldPos);
     // 加算は背後の霧の光を足さず透過率だけ掛け、アルファは straight alpha の混合で霧の色を重ねる。
     outColor = bAdditive ? ApplyHeightFogAdditive(color, fog) : ApplyHeightFogStraightAlpha(color, fog);
+    LocalFogForwardResult localFog = EvaluateLocalFogForward(ribbon.localFog, ribbon.heightFog, heightFogSkyRadiance, fragWorldPos);
+    outColor = bAdditive ? ApplyLocalFogAdditive(outColor, localFog) : ApplyLocalFogStraightAlpha(outColor, localFog);
 }
