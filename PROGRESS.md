@@ -15223,3 +15223,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 接線を置き換えた数の警告を、頂点の拡張の組み立てが成功した後に出す: 着地(直し 0 回)
 - Done: 差し戻しの直し。接線を置き換えた数の警告を `BuildMeshVertexExtras` が成功した後に出すようにし、w=0 や非有限の成分で cook が失敗したときに「置き換えました」と出さないようにした。AssetCook の Debug ビルドと sofa・crate・banana の cook は EXIT=0(sofa 6・crate 7 頂点の警告は前と同じ)。
 - U1 姿勢の評価で部位ごとの境界を求めてスナップショットに持たせる: 着地(直し 0 回)
+- U2 部位の境界を proxy と描画コマンドへ値で運ぶ型と詰め替え: 着地(直し 0 回)

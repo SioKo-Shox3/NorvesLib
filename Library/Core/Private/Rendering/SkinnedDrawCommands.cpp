@@ -84,6 +84,7 @@ namespace NorvesLib::Core::Rendering
                 command.Skinned.FrameLeaseIndex = frameIndex;
                 command.Skinned.BonePalette = proxy.BonePalette;
                 command.Skinned.LocalBounds = proxy.AnimatedBounds;
+                command.Skinned.PartBounds = proxy.PartBounds;
                 command.Skinned.bHasLocalBounds = proxy.bHasAnimatedBounds;
                 command.Skinned.MinLod = proxy.MinLod;
                 command.Skinned.ForcedLod = proxy.ForcedLod;
