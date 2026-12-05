@@ -15271,7 +15271,13 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 既知の限界: 完了条件 (7) の比較の対象は、前の `Update()` の後に設定したスロットに絞った(設定していないスロットの値の変化は拾わない。束縛し直さずに画像のレイアウトだけが後から変わった場合は書き直さない)。範囲外として残したもの: 印付きのセットの単独作成の pool の `count * 10` の桁あふれ、印付きで `count==1` の binding の要素ごとの書き込み、`FrameResourceWriteTracker` の印付きのセットへの誤報(前の節の要起票)、GPU での動作の確かめ。
 - 人が見るときの見どころ: この項目だけでは見た目は変わらない。使い手の G18-GR104-MASKED-ANYHIT ができたら、切り抜きの材質(葉・草)の光線の当たりで、アルファの抜けが効いていること。
 - Next: G18-GR104-MASKED-ANYHIT に `after: G18-GR104-RHI-UAB-ARRAY` を足して todo に戻す(判断役の決定 `blocked/resolved/G18-GR104-MASKED-ANYHIT.md` のとおり)。
+
+## G10-GR19-ANCHOR-ATTACH(2026-12-05〜06、run 20261205-220410 の反復 1〜2、完了)
 - U1 攻撃のデータに stab の印と深さのカーブ、部位のデータに anchorJoints を足して読み込む: 着地(直し 0 回)
 - U2 SurfaceAttachComponent と LOD0 の固定の数え、OnStuck・OnPulled の配送を Gameplay の Grip に足す: 着地(直し 0 回)
 - U3 当たりの配送から突き立てを行い、外れた当たりを OnStabRejected で配る: 着地(直し 0 回)
 - U4 アンカーの点を注視点にする SurfaceAnchorLockOnTarget を足す: 着地(直し 0 回)
+- Done: `NorvesModule_Gameplay` の Grip に `SurfaceAttachComponent` を足した(PostPhysics・優先度 50)。相手の EntityHandle を毎フレーム解決し、`EvaluateSurfaceAnchor` と `SurfaceAnchorMotion` を更新して、自分のワールドを frame(t) × offset から法線の向きに刺さる深さ(刺す・抜くのカーブ)を引いた変換にする。相手の破棄・メッシュのリビジョンの不一致・無効なフレームで外れて OnPulled を出す。`SurfaceAnchorRuntime` が相手ごとのアンカーの数を数えて `SetForcedLod(0)` を掛け、0 になると元の値へ戻す。OnStuck・OnPulled・OnStabRejected(位置・法線の POD)を `IGameplayModule` のデリゲートで配り、GR20 向けに位置・法線・接線速度・平滑の加速度を読む口を公開した。
+- Done: 突き立ては `CombatRuntime::OnAnyHit` で当たりを溜め、`GameplayModule::LateTick` の `Evaluate` の直後に処理する。攻撃の `stab` と部位の `anchorable` がそろった当たりだけ、`anchorJoints`(無ければ部位の関節、それも無ければ全関節)を候補に、hitbox の刀身の先端から相対速度の向きのレイで `FindSurfacePoint` を引く。Hit・Snapped で刺さる物に `SurfaceAttachComponent` を付けて同じ攻撃の窓を閉じ、Miss は `OnStabRejected` で配る。`*.attack.json` に最上位の `stab`(`depth`・`insertSeconds`・`pullSeconds`。既定は仮の 0.10 m・0.08 秒・0.15 秒)、`*.hurtboxes.json` の部位に `anchorJoints`(上限 8。未知のキー・型違い・重複・空・上限超え・`anchorable` の無い部位への指定は拒否)を足した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(全単位を着地した先頭で、Game.exe までリンク。新しいコンパイラの警告なし)。numstat の 2 通りは一致。done-when (6) の試験 3 本と `Docs/Testing.md` の 3 点は、試験を作らない決まりで作っていない。ctest・撮影・Game の起動は回さない決まり。
+- 既知の限界: 突き立てのレイの後退量 0.3 m・探索距離 0.9 m・吸着距離 0.08 m と深さのカーブの既定は仮の値。突き立てたフレームは Module Late の中で frame0 × offset を 1 回当て、次のフレームから PostPhysics で追う。場面 `anchor` の剣の退化時の関節はルート関節。
