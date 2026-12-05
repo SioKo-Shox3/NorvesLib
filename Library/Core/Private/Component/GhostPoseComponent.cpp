@@ -1,6 +1,7 @@
 ﻿#include "Component/GhostPoseComponent.h"
 
 #include "Animation/SkeletalAssetResource.h"
+#include "Component/AnimatorComponent.h"
 #include "Component/SkinnedMeshComponent.h"
 #include "Logging/LogMacros.h"
 #include "Object/Entity.h"
@@ -221,6 +222,9 @@ namespace NorvesLib::Core::Component
 
     void GhostPoseComponent::ClearHistory()
     {
+        m_NextHistoryIndex = 0;
+        m_HistoryCount = 0;
+        m_HistoryElapsedSeconds = 0.0f;
     }
 
     Entity* GhostPoseComponent::FindGhostEntity(uint32_t index) const
@@ -302,13 +306,14 @@ namespace NorvesLib::Core::Component
 
     void GhostPoseComponent::DestroyGhosts()
     {
+        ClearHistory();
         World* world = GetGhostRemovalWorld(GetOwner());
         for (uint32_t index = kMaxGhostPoseStages; index > 0; --index)
         {
             RemoveGhost(world, index - 1);
         }
         m_LodPlan = GhostLodPlan{};
-        m_bUsedScheduledTransforms = false;
+        m_bUsedWorldTransforms = false;
     }
 
     SkinnedMeshComponent* GhostPoseComponent::CreateGhost(World& world, const SkinnedMeshComponent& source,
@@ -416,9 +421,57 @@ namespace NorvesLib::Core::Component
         return Builder::SampleClipToLocalPose(context, *clip, timeSeconds, m_LocalPose);
     }
 
+    void GhostPoseComponent::RecordHistory(float deltaTime, const Entity& owner, const SkinnedMeshComponent& source,
+                                           const SkeletonResource& skeleton, const SkinnedMeshResource& mesh,
+                                           const Math::Matrix4x4& meshTransform)
+    {
+        const float interval = std::fmax(HistoryIntervalSeconds.Get(), 1.0f / 240.0f);
+        m_HistoryElapsedSeconds += deltaTime;
+        if (m_HistoryCount != 0 && m_HistoryElapsedSeconds < interval)
+        {
+            return;
+        }
+
+        const Animation::LocalPose* pose = nullptr;
+        if (const auto* animator = owner.GetComponent<AnimatorComponent>(); animator && !animator->IsPendingDestroy())
+        {
+            // Animation 群では前のフレームに確定した姿勢を読める。
+            const auto& finalPose = animator->GetFinalPose();
+            if (!finalPose.empty() && finalPose.size() == skeleton.GetPoseRuntime().Parents.size())
+            {
+                pose = &finalPose;
+            }
+        }
+        if (!pose && SamplePose(source.GetAnimationClip(), source.GetAnimationTimeSeconds(), skeleton, mesh, meshTransform))
+        {
+            pose = &m_LocalPose;
+        }
+        if (!pose)
+        {
+            if (!m_bWarnedHistoryPoseFailure)
+            {
+                LOG_WARNING("GHOST_POSE_HISTORY_FAILED 持ち主の姿勢を履歴に記録できません");
+                m_bWarnedHistoryPoseFailure = true;
+            }
+            return;
+        }
+
+        auto& sample = m_History[m_NextHistoryIndex];
+        sample.Pose = *pose;
+        sample.WorldTransform = owner.GetWorldTransform();
+        m_NextHistoryIndex = (m_NextHistoryIndex + 1) % kMaxGhostPoseStages;
+        m_HistoryCount = std::min(m_HistoryCount + 1, kMaxGhostPoseStages);
+
+        m_HistoryElapsedSeconds = std::fmax(0.0f, m_HistoryElapsedSeconds - interval);
+        if (m_HistoryElapsedSeconds >= interval)
+        {
+            // 長い Tick の後に、残り時間で同じ姿勢を繰り返し記録しない。
+            m_HistoryElapsedSeconds = 0.0f;
+        }
+    }
+
     void GhostPoseComponent::TickGhosts(float deltaTime)
     {
-        (void)deltaTime;
         Entity* owner = GetOwner();
         World* world = GetGhostRemovalWorld(owner);
         auto* source = world ? owner->GetComponent<SkinnedMeshComponent>() : nullptr;
@@ -456,16 +509,28 @@ namespace NorvesLib::Core::Component
         const auto& mesh = *asset->GetMesh();
         const auto& skeleton = *asset->GetSkeleton();
         const auto& lease = *mesh.GetRenderAssetLease();
+        const auto meshTransform = LoadMeshNodeGlobalTransform(mesh.GetMeshNodeGlobalTransform());
 
         const GhostPoseMode mode = GetMode();
+        const uint32_t stageCount = GetStageCount();
+        if (stageCount != m_PreviousStageCount)
+        {
+            ClearHistory();
+            m_PreviousStageCount = stageCount;
+        }
+        if (mode == GhostPoseMode::History)
+        {
+            RecordHistory(deltaTime, *owner, *source, skeleton, mesh, meshTransform);
+        }
+
         uint32_t requestedStages = 0;
         if (mode == GhostPoseMode::Scheduled)
         {
             requestedStages = static_cast<uint32_t>(m_ScheduledPoses.size());
         }
-        else if (mode == GhostPoseMode::ClipTimes)
+        else if (mode == GhostPoseMode::ClipTimes || mode == GhostPoseMode::History)
         {
-            requestedStages = GetStageCount();
+            requestedStages = stageCount;
         }
 
         if (lease.HasLodTables())
@@ -492,7 +557,7 @@ namespace NorvesLib::Core::Component
         }
         if (m_LodPlan.StageCount == 0)
         {
-            m_bUsedScheduledTransforms = false;
+            m_bUsedWorldTransforms = false;
             return;
         }
 
@@ -554,15 +619,15 @@ namespace NorvesLib::Core::Component
             }
         }
 
-        const auto meshTransform = LoadMeshNodeGlobalTransform(mesh.GetMeshNodeGlobalTransform());
         const float timeExponent = std::fmax(TimeDistributionExponent.Get(), 1e-3f);
         const float opacityExponent = std::fmax(OpacityCurveExponent.Get(), 1e-3f);
         for (uint32_t index = 0; index < m_LodPlan.StageCount; ++index)
         {
             auto& ghost = *ghosts[index];
             ghost.SetMinLod(m_LodPlan.MinLods[index]);
-            float timeSeconds;
+            float timeSeconds = 0.0f;
             float opacity;
+            const Animation::LocalPose* pose = &m_LocalPose;
             if (mode == GhostPoseMode::Scheduled)
             {
                 const auto& scheduled = m_ScheduledPoses[index];
@@ -575,17 +640,33 @@ namespace NorvesLib::Core::Component
             {
                 const float t = m_LodPlan.StageCount == 1 ? 0.0f :
                     static_cast<float>(index) / static_cast<float>(m_LodPlan.StageCount - 1);
-                timeSeconds = std::lerp(start, end, std::pow(t, timeExponent));
                 opacity = std::lerp(OpacityNear.Get(), OpacityFar.Get(), std::pow(t, opacityExponent));
-                if (m_bUsedScheduledTransforms)
+                if (mode == GhostPoseMode::History)
                 {
-                    ResetLocalTransform(*ghost.GetOwner());
+                    if (index >= m_HistoryCount)
+                    {
+                        ghost.SetVisible(false);
+                        continue;
+                    }
+                    const uint32_t historyIndex = (m_NextHistoryIndex + kMaxGhostPoseStages - 1 - index) % kMaxGhostPoseStages;
+                    const auto& sample = m_History[historyIndex];
+                    pose = &sample.Pose;
+                    ghost.GetOwner()->SetWorldTransform(sample.WorldTransform);
+                }
+                else
+                {
+                    timeSeconds = std::lerp(start, end, std::pow(t, timeExponent));
+                    if (m_bUsedWorldTransforms)
+                    {
+                        ResetLocalTransform(*ghost.GetOwner());
+                    }
                 }
             }
 
             opacity = std::fmin(1.0f, std::fmax(0.0f, opacity));
-            const bool bPoseReady = SamplePose(clip, timeSeconds, skeleton, mesh, meshTransform) &&
-                                    ghost.SubmitLocalPose(m_LocalPose);
+            const bool bPoseReady = (mode == GhostPoseMode::History ||
+                                     SamplePose(clip, timeSeconds, skeleton, mesh, meshTransform)) &&
+                                    ghost.SubmitLocalPose(*pose);
             const bool bVisible = bPoseReady && opacity > 0.0f;
             ghost.SetVisible(bVisible);
             if (bVisible)
@@ -594,10 +675,17 @@ namespace NorvesLib::Core::Component
             }
             if (!bPoseReady && !m_bWarnedPoseFailure)
             {
-                LOG_WARNING("GHOST_POSE_SAMPLE_FAILED クリップを使って残像の姿勢を設定できません");
+                if (mode == GhostPoseMode::History)
+                {
+                    LOG_WARNING("GHOST_POSE_SAMPLE_FAILED 履歴を使って残像の姿勢を設定できません");
+                }
+                else
+                {
+                    LOG_WARNING("GHOST_POSE_SAMPLE_FAILED クリップを使って残像の姿勢を設定できません");
+                }
                 m_bWarnedPoseFailure = true;
             }
         }
-        m_bUsedScheduledTransforms = mode == GhostPoseMode::Scheduled;
+        m_bUsedWorldTransforms = mode == GhostPoseMode::Scheduled || mode == GhostPoseMode::History;
     }
 } // namespace NorvesLib::Core::Component

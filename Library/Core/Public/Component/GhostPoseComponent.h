@@ -5,6 +5,7 @@
 #include "Component.h"
 #include "Container/FixedArray.h"
 #include "Container/Span.h"
+#include "Math/Transform.h"
 #include "Rendering/SkinnedMeshTypes.h"
 
 #include <cstdint>
@@ -108,6 +109,12 @@ namespace NorvesLib::Core::Component
             Animation::SkeletalPoseContext Context;
         };
 
+        struct HistorySample
+        {
+            Animation::LocalPose Pose;
+            Math::Transform WorldTransform;
+        };
+
         void SetDefaults();
         Entity* FindGhostEntity(uint32_t index) const;
         void RemoveGhost(World* world, uint32_t index);
@@ -117,17 +124,27 @@ namespace NorvesLib::Core::Component
                         const SkeletonResource& skeleton, const SkinnedMeshResource& mesh,
                         const Math::Matrix4x4& meshTransform);
 
+        void RecordHistory(float deltaTime, const Entity& owner, const SkinnedMeshComponent& source,
+                           const SkeletonResource& skeleton, const SkinnedMeshResource& mesh,
+                           const Math::Matrix4x4& meshTransform);
+
         Container::FixedArray<GhostChildIds, kMaxGhostPoseStages> m_GhostChildIds{};
         Container::TSharedPtr<SkeletalAssetResource> m_SkeletalAsset;
         Container::VariableArray<CachedPoseContext> m_PoseContexts;
         Animation::LocalPose m_LocalPose;
+        Container::FixedArray<HistorySample, kMaxGhostPoseStages> m_History{};
+        uint32_t m_NextHistoryIndex = 0;
+        uint32_t m_HistoryCount = 0;
+        uint32_t m_PreviousStageCount = 0;
+        float m_HistoryElapsedSeconds = 0.0f;
         Container::VariableArray<Animation::GhostPoseSet> m_ScheduledPoses;
         GhostLodPlan m_LodPlan;
         Rendering::MaterialHandle m_SourceMaterial;
         Rendering::SkinnedMeshHandle m_MaterialMesh;
         GhostPoseMode m_AppliedMode = GhostPoseMode::ClipTimes;
         bool m_bRefreshGhostEntityIds = false;
-        bool m_bUsedScheduledTransforms = false;
+        bool m_bUsedWorldTransforms = false;
+        bool m_bWarnedHistoryPoseFailure = false;
         bool m_bWarnedCreateFailure = false;
         bool m_bWarnedMissingClip = false;
         bool m_bWarnedPoseFailure = false;
