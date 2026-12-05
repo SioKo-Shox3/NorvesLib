@@ -288,6 +288,7 @@ namespace NorvesLib::Core::Scatter
         struct RetiredMegaImpostor
         {
             // 退役元と、退役時の提出数・EndFrame の回数。
+            // null は描画先がないときに外した項目で、Clear か破棄まで保持する。
             const Rendering::RenderWorld* RenderWorld;
             uint64_t GameFramesAtRetire;
             uint64_t EndedFramesAtRetire;

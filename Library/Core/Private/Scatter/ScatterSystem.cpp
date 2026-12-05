@@ -623,8 +623,15 @@ namespace NorvesLib::Core::Scatter
 
     void ScatterSystem::RetireMegaImpostor(Container::TSharedPtr<const void> resources)
     {
-        if (!resources || m_RenderWorld == nullptr)
+        if (!resources)
         {
+            return;
+        }
+        if (m_RenderWorld == nullptr)
+        {
+            // 描画先は Engine の生成時に 1 回だけ結ぶ前提。
+            // 描画先がないと前の描画先のパケットが片付いたか確かめられないため、Clear か破棄まで保持する。
+            m_RetiredMegaImpostors.push_back({nullptr, 0, 0, 0, 0, std::move(resources)});
             return;
         }
         // パケットはハンドルだけを持ち、最後の所有参照を落とすとストアからハンドルが即座に消える。
@@ -2291,6 +2298,12 @@ namespace NorvesLib::Core::Scatter
         }
         m_WorldWatches.clear();
         DrainRetiredMegaImpostors();
+        const auto end = std::remove_if(m_RetiredMegaImpostors.begin(), m_RetiredMegaImpostors.end(),
+            [](const RetiredMegaImpostor& entry)
+            {
+                return entry.RenderWorld == nullptr;
+            });
+        m_RetiredMegaImpostors.erase(end, m_RetiredMegaImpostors.end());
         m_Stats = {};
         RebuildFoliageScene();
         PublishSkyOccluders();
