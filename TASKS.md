@@ -10888,7 +10888,7 @@
 - from: G12-GR48-IMPOSTOR-GBUFFER
 
 ## SCN-MEGA-RT-SELECT-P1: 絞ったクックで、既存の manifest に無い対象外の項目を、止めずに焼いて足す
-- status: todo
+- status: done
 - done-when: `Scripts/CookAssets.ps1` の `Invoke-CookEntry` は、`-OnlyLogicalPath` で絞っているとき、既存の manifest に無い対象外の項目で throw しない。その項目は `COOK_ASSETS cooked_missing_untargeted=<論理パス>` を出し、対象と同じ手順で焼いて manifest に足す。「既存の manifest にある」とは、同じ `cooked_package` を持ち、`logical_path`・`kind`・`variant` がエンジンの照合(`AssetManifest::Resolve` のバイト列の一致)と同じく序数比較で一致する項目があることを言う。そうした項目は今どおり引き継ぐ。状態ファイルの前回の項目の照合(`Test-CookStateAssetMatch`)と、集約 manifest の書き直しの判定も同じ序数比較で行う(大文字小文字だけ・Unicode の表現だけの違いも変更として扱う)。比較は `[string]::Equals(a, b, [System.StringComparison]::Ordinal)` を包む関数 `Test-OrdinalEqual` にまとめ、スクリプトに `-ceq`・`-cne` を残さない。焼けなかった未登録の対象外は `missing_entries` に数える。manifest.json そのものが無いときの拒否は残す。範囲の外(直さない): `cooked_package` の大文字小文字を区別しない照合、論理パスの Unicode の正規化、状態ファイルが一致して焼かずに再利用した未登録の対象外を `skipped` に数えること。確かめは AssetCook のビルドとスクリプトの照合で行い、クックは実行しない(全一覧も、絞ったものも)。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `git grep -q "cooked_missing_untargeted" -- Scripts/CookAssets.ps1`
