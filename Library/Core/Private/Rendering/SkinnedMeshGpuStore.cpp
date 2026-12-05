@@ -5,7 +5,6 @@
 #include "Logging/LogMacros.h"
 #include "Math/MatrixUtils.h"
 #include "Rendering/DrawCommand.h"
-#include "Rendering/SkinnedLodSelection.h"
 
 #include <cstring>
 #include <utility>
@@ -230,7 +229,8 @@ namespace NorvesLib::Core::Rendering
         const SkinnedLodView& mainView,
         float shadowTexelWorldMeters,
         Container::VariableArray<SkinnedPartDraw>& outPartDraws,
-        Container::VariableArray<uint8_t>* outPartLods)
+        Container::VariableArray<uint8_t>* outPartLods,
+        const SkinnedPartDrawOptions& options)
     {
         outPartDraws.clear();
         if (outPartLods)
@@ -249,15 +249,15 @@ namespace NorvesLib::Core::Rendering
             return true;
         }
 
-        // 部位ごとの境界がまだ無いため、すべての部位で描画全体の境界までの距離を使う。
+        // 部位の世界境界を求められない場合に備え、描画全体の境界までの距離を求める。
         const auto& skinned = command.Skinned;
         const auto& world = command.Draw.WorldMatrix;
-        float distance = 0.0f;
+        float wholeDistance = 0.0f;
         Math::AABB worldBounds;
         if (mainView.bValid && skinned.bHasLocalBounds &&
             ComputeSkinnedWorldBounds(skinned.LocalBounds, world, worldBounds))
         {
-            distance = ComputeSkinnedBoundsDistance(worldBounds, mainView.CameraPosition);
+            wholeDistance = ComputeSkinnedBoundsDistance(worldBounds, mainView.CameraPosition);
         }
         const float maxScale = ComputeSkinnedMaxWorldScale(world);
 
@@ -283,11 +283,28 @@ namespace NorvesLib::Core::Rendering
 
         auto& partLods = outPartLods ? *outPartLods : m_PartLodScratch;
         partLods.assign(parts.size(), 0);
+        if (options.bFrontToBack)
+        {
+            m_PartDistanceScratch.resize(parts.size());
+        }
+
+        // 可視の指定に関わらず、対象サブメッシュの全部位で LOD と状態を更新する。
         for (size_t partIndex = 0; partIndex < parts.size(); ++partIndex)
         {
             if (parts[partIndex].SubMeshIndex != subMeshIndex)
             {
                 continue;
+            }
+
+            float distance = wholeDistance;
+            Math::AABB partWorldBounds;
+            if (mainView.bValid && ComputeSkinnedPartWorldBounds(command, parts.size(), partIndex, partWorldBounds))
+            {
+                distance = ComputeSkinnedBoundsDistance(partWorldBounds, mainView.CameraPosition);
+            }
+            if (options.bFrontToBack)
+            {
+                m_PartDistanceScratch[partIndex] = distance;
             }
 
             const uint32_t previousLod = state ? state->PartLods[partIndex] : 0;
@@ -307,7 +324,15 @@ namespace NorvesLib::Core::Rendering
             partLods[partIndex] = static_cast<uint8_t>(drawLod);
         }
 
-        BuildSkinnedPartDraws(tables, subMeshIndex, partLods, outPartDraws);
+        if (options.bFrontToBack)
+        {
+            BuildSkinnedPartDrawsFrontToBack(tables, subMeshIndex, partLods, options.PartVisible,
+                m_PartDistanceScratch, m_PartOrderScratch, outPartDraws);
+        }
+        else
+        {
+            BuildSkinnedPartDraws(tables, subMeshIndex, partLods, outPartDraws, options.PartVisible);
+        }
         return true;
     }
 
@@ -501,6 +526,8 @@ namespace NorvesLib::Core::Rendering
         m_Entries.clear();
         m_LodStates.clear();
         m_PartLodScratch.clear();
+        m_PartDistanceScratch.clear();
+        m_PartOrderScratch.clear();
         m_CompletedSubmissionSerial = 0;
         m_bFrameOpen = false;
     }
