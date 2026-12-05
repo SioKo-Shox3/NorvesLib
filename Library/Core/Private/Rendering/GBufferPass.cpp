@@ -1491,10 +1491,17 @@ namespace NorvesLib::Core::Rendering
                     if (skinnedViewFrustum.bValid && frameLease && frameLease->IsValid() &&
                         frameLease->AssetLease->HasLodTables())
                     {
+                        const float furLength = drawCommand.Skinned.Fur
+                            ? ComputeFurMaxShellLengthMeters(*drawCommand.Skinned.Fur) : 0.0f;
+                        const Math::Vector3 furExpansion(furLength, furLength, furLength);
                         BuildSkinnedPartVisibility(frameLease->AssetLease->GetLodTables(), drawCommand.Draw.SubMeshIndex,
                             drawCommand,
-                            [&skinnedViewFrustum](const Math::AABB& partWorldBounds)
+                            [&](Math::AABB partWorldBounds)
                             {
+                                partWorldBounds.Min -= furExpansion;
+                                partWorldBounds.Max += furExpansion;
+                                ExpandBoundsForVertexAnimationTest(partWorldBounds, context.bVertexAnimationTestDisplacement,
+                                                                   drawCommand.Draw.ShadingParams[2]);
                                 return IsSkinnedBoundsInView(partWorldBounds, Math::Matrix4x4::Identity, skinnedViewFrustum);
                             },
                             skinnedPartVisible);

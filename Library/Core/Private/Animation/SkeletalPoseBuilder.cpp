@@ -319,8 +319,10 @@ namespace NorvesLib::Core::Animation
                 }
                 else
                 {
-                    BuildPartPoseBounds(tables, out.AnimatedBounds, context.FallbackBounds, out.BonePalette,
-                                        context.BoundsSettings.RelativePadding, context.MaximumWeightSum, out.PartBounds);
+                    const bool bCanClipToWholeBounds = !fast || context.BoundsSettings.WeightThreshold == 0.0f;
+                    BuildPartPoseBounds(tables, out.AnimatedBounds, bCanClipToWholeBounds, context.FallbackBounds,
+                                        out.BonePalette, context.BoundsSettings.RelativePadding, context.MaximumWeightSum,
+                                        out.PartBounds);
                 }
             }
         }

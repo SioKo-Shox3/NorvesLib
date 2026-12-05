@@ -1838,8 +1838,10 @@ namespace NorvesLib::Core::Rendering
                         {
                             BuildSkinnedPartVisibility(
                                 frameLease->AssetLease->GetLodTables(), drawCommand.Draw.SubMeshIndex, drawCommand,
-                                [&](const Math::AABB& worldBounds)
+                                [&](Math::AABB worldBounds)
                                 {
+                                    ExpandBoundsForVertexAnimationTest(worldBounds, context.bVertexAnimationTestDisplacement,
+                                                                       drawCommand.Draw.ShadingParams[2]);
                                     BoundingSphere sphere;
                                     return !TryMakeSkinnedPartBoundsSphere(worldBounds, sphere) ||
                                         CascadedShadowCascadeMayContainCaster(cascade, sphere);
@@ -3143,8 +3145,10 @@ namespace NorvesLib::Core::Rendering
                             const uint32_t subMeshIndex = caster.Command.Draw.SubMeshIndex;
                             BuildSkinnedPartVisibility(
                                 tables, subMeshIndex, caster.Command,
-                                [&](const Math::AABB& worldBounds)
+                                [&](Math::AABB worldBounds)
                                 {
+                                    ExpandBoundsForVertexAnimationTest(worldBounds, context.bVertexAnimationTestDisplacement,
+                                                                       caster.Command.Draw.ShadingParams[2]);
                                     BoundingSphere sphere;
                                     return !TryMakeSkinnedPartBoundsSphere(worldBounds, sphere) ||
                                         (PointShadowCasterIntersectsLight(sphere, *light) &&

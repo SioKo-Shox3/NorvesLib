@@ -813,16 +813,20 @@ namespace NorvesLib::Core::Rendering
                     continue;
                 }
 
-                VirtualShadowMap::CasterBounds partBounds = bounds;
                 Math::AABB localBounds;
                 Math::AABB worldBounds;
-                if (SelectSkinnedPartLocalBounds(proxy.PartBounds, tables.Parts.size(), partIndex,
-                                                 proxy.AnimatedBounds, proxy.bHasAnimatedBounds, localBounds) &&
-                    ComputeSkinnedWorldBounds(localBounds, proxy.WorldTransform, worldBounds))
+                if (!SelectSkinnedPartLocalBounds(proxy.PartBounds, tables.Parts.size(), partIndex,
+                                                  proxy.AnimatedBounds, proxy.bHasAnimatedBounds, localBounds) ||
+                    !ComputeSkinnedWorldBounds(localBounds, proxy.WorldTransform, worldBounds))
                 {
-                    partBounds = {{worldBounds.Min.x, worldBounds.Min.y, worldBounds.Min.z},
-                                  {worldBounds.Max.x, worldBounds.Max.y, worldBounds.Max.z}};
+                    worldBounds = Math::AABB(Math::Vector3(bounds.Min[0], bounds.Min[1], bounds.Min[2]),
+                                             Math::Vector3(bounds.Max[0], bounds.Max[1], bounds.Max[2]));
                 }
+                ExpandBoundsForVertexAnimationTest(worldBounds, context.bVertexAnimationTestDisplacement,
+                                                   instance.ShadingParams[2]);
+                const VirtualShadowMap::CasterBounds partBounds = {
+                    {worldBounds.Min.x, worldBounds.Min.y, worldBounds.Min.z},
+                    {worldBounds.Max.x, worldBounds.Max.y, worldBounds.Max.z}};
 
                 const VirtualShadowMap::SliceMasks masks = VirtualShadowMap::MasksForBounds(clipmap, slices, partBounds);
                 if (!masks.IsAny())

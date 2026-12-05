@@ -9,6 +9,7 @@
 #include "Rendering/SceneProxy.h"
 #include "Rendering/ShaderManager.h"
 #include "Rendering/SkinnedLodSelection.h"
+#include "Rendering/VertexAnimation.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/VisibilityResolvePass.h"
 #include "RHI/IBuffer.h"
@@ -490,8 +491,10 @@ namespace NorvesLib::Core::Rendering
             {
                 BuildSkinnedPartVisibility(
                     frameLease->AssetLease->GetLodTables(), command.Draw.SubMeshIndex, command,
-                    [&skinnedViewFrustum](const Math::AABB& partWorldBounds)
+                    [&](Math::AABB partWorldBounds)
                     {
+                        ExpandBoundsForVertexAnimationTest(partWorldBounds, context->bVertexAnimationTestDisplacement,
+                                                           command.Draw.ShadingParams[2]);
                         return IsSkinnedBoundsInView(partWorldBounds, Math::Matrix4x4::Identity, skinnedViewFrustum);
                     },
                     m_DeclarePartVisible);

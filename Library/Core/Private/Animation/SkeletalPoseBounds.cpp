@@ -202,8 +202,9 @@ namespace NorvesLib::Core::Animation
         return true;
     }
     void BuildPartPoseBounds(const Skeletal::SkinLodTablesV1& tables, const Math::AABB& wholeBounds,
-                             const Math::AABB& fallback, Container::Span<const Math::Matrix4x4> palette,
-                             float relativePadding, float maximumWeightSum, Container::VariableArray<Math::AABB>& out)
+                             bool bCanClipToWholeBounds, const Math::AABB& fallback,
+                             Container::Span<const Math::Matrix4x4> palette, float relativePadding,
+                             float maximumWeightSum, Container::VariableArray<Math::AABB>& out)
     {
         out.assign(tables.Parts.size(), wholeBounds);
         Container::FixedArray<JointBindBounds, Skeletal::MaximumSkinPartJointCount> joints;
@@ -225,6 +226,11 @@ namespace NorvesLib::Core::Animation
             Math::AABB partBox;
             if (!TransformJointBounds(partJoints, fallback, palette, relativePadding, partBox, maximumWeightSum))
             {
+                continue;
+            }
+            if (!bCanClipToWholeBounds)
+            {
+                out[partIndex] = partBox;
                 continue;
             }
             const Math::Vector3 minimum(std::fmax(partBox.Min.x, wholeBounds.Min.x),
