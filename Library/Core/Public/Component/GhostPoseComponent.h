@@ -57,6 +57,7 @@ namespace NorvesLib::Core::Component
         void EndPlay() override;
         void Enable() override;
         void Disable() override;
+        void OnOwnerDeactivated() override;
         void OnPropertyApplied(const ClassProperty& property) override;
 
         void TickGhosts(float deltaTime);

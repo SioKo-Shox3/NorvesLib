@@ -281,6 +281,10 @@ namespace NorvesLib::Core
 
         getbActive().Set(bNewActive);
         MarkRenderStateDirtyRecursive();
+        if (!bNewActive)
+        {
+            NotifyComponentsDeactivatedRecursive();
+        }
     }
 
     // ========================================
@@ -861,6 +865,28 @@ namespace NorvesLib::Core
         for (auto *child : children)
         {
             child->MarkRenderStateDirtyRecursive();
+        }
+    }
+
+    void Entity::NotifyComponentsDeactivatedRecursive()
+    {
+        // 通知先が子の Entity を削除しても走査を続けられるよう、配列の写しを使う。
+        const auto children = GetChildEntities();
+        for (auto *child : children)
+        {
+            if (child && !child->IsPendingDestroy())
+            {
+                child->NotifyComponentsDeactivatedRecursive();
+            }
+        }
+
+        const auto components = GetComponents();
+        for (auto *component : components)
+        {
+            if (component && !component->IsPendingDestroy())
+            {
+                component->OnOwnerDeactivated();
+            }
         }
     }
 

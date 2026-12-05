@@ -405,6 +405,8 @@ namespace NorvesLib::Core
         World* m_PausedTickWorld = nullptr;
         void RemoveComponentImmediately(Component::Component* component);
         void MarkRenderStateDirtyRecursive();
+        /// 部分木の Component に無効化を後順で通知する。
+        void NotifyComponentsDeactivatedRecursive();
         void SetLocalTransform(const Math::Transform& transform);
         Math::Transform EvaluateWorldTransformNonMutating() const;
         /// ローカルの変換の読み書き（行が付いていて列を持つ間は列、無い間は予備のプロパティ）

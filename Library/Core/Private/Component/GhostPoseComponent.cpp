@@ -173,6 +173,14 @@ namespace NorvesLib::Core::Component
         DestroyGhosts();
     }
 
+    void GhostPoseComponent::OnOwnerDeactivated()
+    {
+        Component::OnOwnerDeactivated();
+        // 持ち主か祖先が無効になった呼び出しの中で、残像の子の回収と履歴の消去を始める。
+        // Tick の中では World が破棄を遅らせ、外ではその場で消える。何度呼ばれても結果は同じ。
+        DestroyGhosts();
+    }
+
     void GhostPoseComponent::OnPropertyApplied(const ClassProperty& property)
     {
         Component::OnPropertyApplied(property);
