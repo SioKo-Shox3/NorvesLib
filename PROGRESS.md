@@ -15406,14 +15406,39 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: F11 のインポスターの見本の境界を、元のメッシュ(`GenerateUVSphere(1.0f, …)` の半径 1.0 の球)を囲む原点中心・半径 1.0・Min (-1,-1,-1)・Max (1,1,1) に直した(前の版の半径 0.45 は板の表示寸法 SizeWorld 0.9 の半分で、球の頂点を囲んでいなかった)。板の表示寸法は変えていない。`IsValid()` は真のままで、要求した数だけ個体が作られる。Debug の Game のビルドは終了コード 0(Game.exe のリンクまで)。
 - 人が見るときの見どころ: 見本は既定では出ない。`--scene=rendering3dtest --rendering3dtest-impostor-smoke-count=1`(生成数を正の値で渡す。既定は 0 で生成の分岐に入らない)で起動し、F11 を押して、ログの `impostor smoke created` の count が requested と同じで、見本の板が出ること。F11 を押さないときと、ほかのシーンの見た目は変わらない。撮影・計測の確かめは回さない決まり。
 - Next: G12-GR48-LAYER-SHADOW。
-- U1 長さ 0 の入力接線を UV から生成した接線に置き換え、置き換えた数を警告に出す: 着地(直し 0 回)
-- U2 根のクラスタ数を絞った資産で、LOD の階層のグループを 128 KiB のページに収める: 着地(直し 1 回)
 
-## SCN-MEGA-RT-SELECT-P1-P1 生成 GLB の長さ 0 の接線とバナナのグループのページ超過（2026-12-05）
-- Done: 入力の TANGENT の xyz の長さが 1e-6 以下の頂点は、cook を失敗にせず UV から生成した接線（取り込みの変換後の空間で作るので node・import の変換は掛けない。生成できなければ全成分 0）に置き換え、`AssetCook warning: asset=... TANGENT の xyz の長さが 1e-6 以下の頂点 N 個を UV から生成した接線に置き換えました` を出す。非有限の成分と w の検査は今のまま失敗にする。
-- Done: 根のクラスタ数を指定した資産の LOD の階層で、グループの分割をページの書き出しと同じ式で見積もり、128 KiB のページに収まる最大の目標の分割を簡略化の前に選ぶ（やり直し・relaxed とも）。既定の目標 4 の経路は前と同じ分割。banana（`--dag-root-max-clusters 2`）は根 2 クラスタ・182 三角形・15 段、最大グループ 107676 バイト・最大ページ 131056 バイト（変更前は段 9 のグループが 139212 バイトで失敗）。
-- 確かめ: AssetCook と Game の Debug ビルドは終了コード 0。sofa・crate・banana と floor_lamp・rug・torch_post・campfire_ring・well・barrel の cook はすべて EXIT=0（置き換えは sofa 6・crate 7・floor_lamp 4・rug 10・torch_post 1・campfire_ring 1・well 88・barrel 19 頂点）。
-- 人が見るときの見どころ: 全体のクックし直しの後、mega-bananas の遠景（根が 2 クラスタのまま）と、night-village・室内のシーンの家具・小物の法線の見た目。撮影・計測の確かめは回さない決まり。
-- Next: 人待ちの SCN-MEGA-RT-SELECT-P1（`-OnlyLogicalPath` の拒否）。
-- U4 接線を置き換えた数の警告を、頂点の拡張の組み立てが成功した後に出す: 着地(直し 0 回)
-- Done: 差し戻しの直し。接線を置き換えた数の警告を `BuildMeshVertexExtras` が成功した後に出すようにし、w=0 や非有限の成分で cook が失敗したときに「置き換えました」と出さないようにした。AssetCook の Debug ビルドと sofa・crate・banana の cook は EXIT=0(sofa 6・crate 7 頂点の警告は前と同じ)。
+## G10-GR63-LOD-RUNTIME 前提の待ち（2026-11-17、run 20261117-232300 の反復 1）
+- Notes: split の `SkinnedMeshResource` は描画 lease を出さない（`SkinnedMeshResource::Load` の split の分岐、`RigSplitPublicationIdentity.cpp:575` も lease が無いことを照合する）ので、done-when (1) の「RigSplit の読み込みから LOD・部位の表を lease に持たせる」は、lease を出す G2-GR79-SKINNED-MATERIAL-BUILDER-P1 の後でないとできない。`after:` に足した。P1 の後にこの項目で、split の lease の索引を `Indices` の後ろに `LodIndices` をつないだ全体にし（部位×LOD の `FirstIndex` は INDX 全体の位置で、サブメッシュの範囲は LOD0 だけを覆う）、表は `LodTables` の写しにする。
+- Notes: 各パスは RenderThread で描画コマンドの写しを作る（`GBufferPass::TryPrepareSkinnedCommand`、`ShadowMapPass::TryPrepareSkinnedCommand` は CSM のカスケードと点光源の影の両方）ので、`PartDraws` はそこで詰める。可視バッファと VSM は `SkinningComputePass` の計画の描画を範囲ごと（主カメラ用・影用）に分ければ、`VisibilityRasterPass.cpp`・`VirtualShadowMapPass.cpp` は 1 インスタンス 1 範囲のまま変えずに済む。ヒステリシスの「上げ 1.0・下げ 0.8」は、粗い LOD へ移るのはその誤差が閾値×0.8 以下、細かい LOD へ戻るのは今の誤差が閾値×1.0 を超えたとき、と読む（±5% の往復でちらつかず、同じフレームで何度呼んでも結果が同じ）。
+- U1 lease に LOD・部位の表を持たせ、split の lease の索引を全 LOD にし、proxy と component に MinLod・ForcedLod を足す: 着地(直し 0 回)
+- U2 描画コマンドに PartDraws・MinLod・ForcedLod を足し、LOD の選択の純関数を SkinnedLodSelection に足す: 着地(直し 0 回)
+- U3 ヒステリシスの状態を SkinnedMeshGpuStore に持ち、パスが使う解決の口を作り、MinLod・ForcedLod を描画コマンドへ写す: 着地(直し 0 回)
+- U4 GBuffer の fallback・ObjectId の書き出しで PartDraws を詰め、RecordSkinnedDrawCall を範囲ごとの描画にする: 着地(直し 0 回)
+- U6 計算スキニングの計画を範囲ごとにし、可視バッファと VSM を LOD の範囲で描く: 着地(直し 0 回)
+- U5 CSM と点光源の影を影の LOD の範囲で描く: 着地(直し 1 回)
+
+## G10-GR63-LOD-RUNTIME 完了（2026-12-05、run 20261205-055039 の反復 4）
+- Done: split の描画 lease が焼いた LOD と部位の表（`SkinLodTablesV1`）を値で持ち、索引を LOD0 の後ろに LOD1 以降を続けた全 LOD にした（表が検査で落ちた資産は LOD0 に切り詰めて表を空にする）。`SkinnedDrawParams` に `PartDraws`（FirstIndex・IndexCount・Lod）・`MinLod`・`ForcedLod` を足し、`SkinnedMeshComponent::SetMinLod`・`SetForcedLod` から proxy を経て描画コマンドへ値で渡す。`SkinnedLodSelection` に画面の誤差 px・GBuffer のヒステリシス（閾値 1 px、粗くするのは次の LOD が閾値×0.8 以下、細かくするのは今の LOD が閾値×1.0 超え）・影の LOD（誤差/テクセル ≤ 1 で GBuffer 以上に粗い）・固定と制限・部位の範囲の列の純関数を足した。ヒステリシスの状態は `SkinnedMeshGpuStore` に ComponentId を鍵で持ち、`CollectReleased` で前のフレームに使わなかった状態を消す。GBuffer の予備の経路・ObjectId の描き直し（主カメラの LOD）、CSM（カスケードの `TexelSize`）・点光源の影（2×距離/面の解像度）、計算スキニングのインスタンス（可視バッファは主カメラの LOD、VSM は段の `TexelMeters`）を範囲ごとに描く。表の無い資産は今どおり全体を 1 回描き、表のある資産で `PartDraws` が空なら描かない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が HEAD 62911be で終了コード 0・`: error ` 0 件（`Core.lib`・`Game.exe` のリンクまで）。
+- 人が見るときの見どころ: ランチャーの既存のシーンの資産は LOD の表を持たないので見た目は変わらないはず（起動画面の Rendering3DTest とスキンの見本で変化が無いこと）。LOD を見るには、スキンメッシュの gltf の横に `{"version":1,"skinnedLod":{}}` の `.import.json` を置いて `AssetCook --rig-split` で焼いた資産を asset-preview で開き、カメラを引いて部位が粗い LOD へ切り替わるか、境目の距離で前後に動かしてちらつかないか、太陽の影（VSM・CSM）で影だけ先に粗くなっても欠けが出ないかを見る。
+- Next: 部位の境界と部位ごとの絞り込み（G10-GR63-PART-CULL。今は全部位が描画全体の境界までの距離で選ぶ）、巨大な資産での頂点の変形の量と描画の計測（G10-GR63-GIANT-CHECK）。
+- Notes: done-when (5) の `SkinnedLodSelectionTest` のケースと (6) の GPU の試験は、試験を作らない・回さない決まりで作っていない。閾値（1 px・1.0/0.8・影の誤差/テクセル 1）は `DefaultSkinnedLodSettings` の仮の既定値。計算スキニングは LOD に関わらず全頂点を変形する。HeroSilhouettePass・RT の BLAS（`SkinnedRtStore`）はサブメッシュの範囲（LOD0）を描く。
+- U8 最大スケールを特異値で求め、キューブの面のテクセルと影の LOD の部位の範囲を作る純関数を足す: 着地(直し 0 回)
+- U9 LOD0 だけを焼いた split の資産でも LOD と部位の表を lease に渡す: 着地(直し 0 回)
+- U11 主人公のシルエットを主カメラの LOD の部位の範囲で描く: 着地(直し 0 回)
+- U10 点光源の影のテクセルを面の軸の向きの距離で求める: 着地(直し 0 回)
+- U12 計算スキニングの計画を主カメラの LOD の範囲ごとにし、影は段・面ごとに選ぶ元のインスタンスにする: 着地(直し 0 回)
+- U13 VSM で送り先の段・面ごとに影の LOD を選び、同じ LOD のスライスだけを同じ塊にまとめる: 着地(直し 0 回)
+## G10-GR63-LOD-RUNTIME 差し戻しの直し（2026-12-05、run 20261205-055039 の反復 5）
+- Done: 最大スケールを上 3×3 の最大特異値（MᵀM の最大固有値の平方根）で求め、回転した非一様スケールで画面の誤差・影の誤差を小さく見積もらないようにした。点光源のキューブの影のテクセルを面の軸の向きの距離（光源からの L∞ 距離 − 半径）で求める。LOD0 だけを焼いた split の資産でも LOD と部位の表を lease に渡す。主人公のシルエットを主カメラの LOD の部位の範囲で描く（表のある資産で範囲が無ければ描かない）。計算スキニングの計画（`SkinningComputePlanDraw`）を主カメラの LOD の部位の範囲ごとにし、記録時の範囲の上書きをやめた。影は部位ごとの GBuffer の LOD を載せた影の元のインスタンス（`bShadowLodPerSlice`、範囲はサブメッシュ）を 1 つ出し、VSM が境界の写るスライス（太陽の段・点光源の面）ごとのテクセル（正射影は texel の一辺、透視は texel の NDC の幅 × 面の軸の向きの距離）で影の LOD を選び、同じ範囲になったスライスだけを同じ塊の組にまとめる。VSM の記録は並列なので、選択は store を書き換えず資産の不変の表と計算スキニングの列だけで行う。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が全部の変更を含む状態（HEAD 5786a22 と同じ内容）で `: error` 0 件、`Core.lib`・`Game.exe` のリンクまで（出力 `.harness/runs/20261205-055039/iter5-final-build-Game-Debug.txt`）。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: 前の節の見どころに加えて、LOD を焼いた資産を点光源だけの場所と太陽の影の段の境目に置き、近い段・面で影の輪郭が本体より粗くならないか。`SetForcedLod(1)` を付けた主人公でシルエットが本体と同じ LOD の形になるか。
+- Next: 部位の境界と部位ごとの絞り込み（G10-GR63-PART-CULL）、巨大な資産での頂点の変形の量と描画・VSM の塊の数の計測（G10-GR63-GIANT-CHECK）。
+- Notes: VSM の影の元は段・面ごとに LOD を選ぶので、1 つの描画が LOD の違う範囲の塊の組に分かれうる。視錐台の外で影も落とさない表のある描画も、計算スキニングの `Declare` で主カメラの LOD を解決する（描画は積まない）。RT の BLAS（`SkinnedRtStore`）は今もサブメッシュの範囲（LOD0）を使う。
+- U14 従来の点光源の影で、光源ごとのテクセルで影の LOD の範囲を選ぶ: 着地(直し 0 回)
+## G10-GR63-LOD-RUNTIME 点光源の影の光源ごとの LOD（2026-12-05、run 20261205-143939 の反復 1）
+- Done: 従来の点光源の影（キューブマップ）で、骨格つきメッシュの影の LOD を光源ごとに選ぶようにした。投影物ごとに主カメラの部位の LOD（ヒステリシスの更新と `MinLod`・`ForcedLod` の適用を含む）を 1 回だけ解決して全光源で共有し、光源ごとにその光源の位置から `ComputeSkinnedCubeFaceTexelMeters` でテクセルを 1 回求め、`BuildSkinnedShadowPartDraws` でその光源の部位の範囲を作って 6 面の描画へ写す。交わる全光源の最小テクセルを 1 つ取って全光源へ同じ範囲を写す処理は消した。テクセルが 0 か有限でない光源では GBuffer の LOD のまま描く。表のある資産でその光源の範囲が空なら描かない。表の無い資産の経路は変えていない（全体を 1 回描く）。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が着地した変更と同じ内容で `: error`・`error LNK`・`fatal error` 0 件、`Core.lib`・`Game.exe` のリンクまで（出力 `.harness/runs/20261205-143939/verify-G10-GR63-LOD-RUNTIME-U14-build-Game-Debug.txt`）。試験・GPU の試験・FLIP や golden による比較は作らない・回さない決まり。撮影・計測の確かめも回さない決まり。
+- 人が見るときの見どころ: LOD を焼いたスキンの体に寄ったり離れたりして、部位の LOD の切り替わりのちらつきが無いか。近い点光源と遠い点光源の 2 灯で照らし、遠い光源の影が近い光源に引きずられず粗い LOD になり、近い光源の影の輪郭が粗くならないか。`SetForcedLod`・`SetMinLod` を付けた体で本体・影・シルエットが同じ制限に従うか。
+- Next: 部位の境界と部位ごとの絞り込み（G10-GR63-PART-CULL）、巨大な資産での頂点の変形の量と描画・VSM の塊の数の計測（G10-GR63-GIANT-CHECK）。
+- Notes: 既知の限界。(1) ヒステリシスの状態はビューを区別せずコンポーネントごとに 1 つで、1 フレームに別のカメラのビューが複数あると、ビューをまたいだヒステリシスは効かない（毎回その場で収まるので壊れはしない）。(2) VSM では 1 つの描画が LOD の違う塊の組に分かれうるので、`MAX_CASTER_CHUNKS` に対する塊の数は G10-GR63-GIANT-CHECK で見る。(3) LOD の閾値（画面の誤差 1 px・上げ 1.0・下げ 0.8、影は誤差/テクセル ≤ 1）は `DefaultSkinnedLodSettings` の仮の既定値。
