@@ -15223,38 +15223,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 接線を置き換えた数の警告を、頂点の拡張の組み立てが成功した後に出す: 着地(直し 0 回)
 - Done: 差し戻しの直し。接線を置き換えた数の警告を `BuildMeshVertexExtras` が成功した後に出すようにし、w=0 や非有限の成分で cook が失敗したときに「置き換えました」と出さないようにした。AssetCook の Debug ビルドと sofa・crate・banana の cook は EXIT=0(sofa 6・crate 7 頂点の警告は前と同じ)。
 
-- U1 公開の印と装置の update-after-bind の機能・上限・上限の検査: 着地(直し 0 回)
-- U2 Vulkan の layout・プール・フレームの記述子の確保を印に対応させる: 着地(直し 0 回)
-- U3 作成の経路へ印を通し、1024 の上限を印の binding から外す: 着地(直し 0 回)
-
-## G18-GR104-RHI-UAB-ARRAY: RHI に update-after-bind・partially bound の CombinedImageSampler 配列を足す(2026-12-05、run 20261205-142248 の反復 2、完了)
-- Done: `DescriptorBinding::bUpdateAfterBind` を足した。印の付いた binding だけ、layout の binding flags に `UPDATE_AFTER_BIND | PARTIALLY_BOUND`、その set layout に `UPDATE_AFTER_BIND_POOL` を付ける。`VulkanDescriptorPool`(通常の作成)と `VulkanFrameDescriptorAllocator`(印付きの layout は別の pool の列)は `UPDATE_AFTER_BIND` 付きで作る。`CreateDescriptorSet`・`GetOrCreateDescriptorSetLayout`(形の並びと hash に印を含める)・`VulkanPipeline.cpp` のグラフィックス・コンピュート・レイトレーシングの set layout に印を通した。印の binding には 1024 の上限を当てず、`IsWithinDescriptorArrayLimits` が `maxPerStageDescriptorUpdateAfterBind*`・`maxDescriptorSetUpdateAfterBind*` の上限で数える(印の無いセットの数え方は前のまま)。`VulkanDevice.cpp` で `descriptorBindingSampledImageUpdateAfterBind`・`descriptorBindingPartiallyBound` を問い合わせて有効にし、可否と上限を `DeviceCapabilities::DescriptorUpdateAfterBind` に出す。非対応の装置と、印付きの layout への動的バッファの混在は、セットと共有 layout の作成では nullptr、パイプラインの作成では例外で失敗を返す。印の無い binding・layout・プールの作り方は変えていない。
-- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`VulkanDevice.cpp`・`VulkanPipeline.cpp`・`VulkanDescriptorSet.cpp` を再コンパイルし、Game.exe までリンク。`: error` は 0 件)。numstat の 2 通りは一致し、BOM と CRLF は元のまま。試験・撮影・計測は回さない決まり。
-- 既知の限界: 1024 要素を超える配列の実機での確保と、非対応の装置で呼び手が印の無い構成へ戻る動きは、印を付ける使い手が無いので動かしていない。印付きのセットの単独作成(`CreateDescriptorSet`)の pool は、印の無い作成と同じ 10 セット分。
-- 人が見るときの見どころ: この項目だけでは見た目は変わらない。使い手の G18-GR104-MASKED-ANYHIT ができたら、切り抜きの材質(葉・草)の光線の当たりで、アルファの抜けが効いていること。
-- Next: G18-GR104-MASKED-ANYHIT に `after: G18-GR104-RHI-UAB-ARRAY` を足して todo に戻す(判断役の決定 `blocked/resolved/G18-GR104-MASKED-ANYHIT.md` のとおり)。
-- U4 差し戻しの直し(パイプラインのキャッシュのキー・上限の検査・印付きセットの差分の書き込み): 着地(直し 0 回)
-
-## G18-GR104-RHI-UAB-ARRAY の差し戻しの直し(2026-12-05、run 20261205-142248 の反復 3、完了)
-- Done: グラフィックス・コンピュートのパイプラインのキャッシュのキー(`AppendDescriptorSetLayoutsKey`)に binding ごとの `bUpdateAfterBind` を含め、印の有無だけが違う desc が同じパイプラインに解決されないようにした。`IsWithinDescriptorArrayLimits` は印付きのセットがあるときも、印の無いセットの小計を通常の上限(`maxPerStageDescriptor*`・`maxDescriptorSet*`)と照合する(印付きのセットが無いときの道は前のまま)。`VulkanDescriptorSet` は layout が update-after-bind のとき、前の書き込みの後に変わった binding・配列要素だけを `vkUpdateDescriptorSets` に渡す(中身が同じ束縛し直しは変わったものとして数えない)。見張りのバッファの参照は書かなかった束縛も含めて全部から作り直す。印の無い layout のセットは前のまま全部を書く。
-- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(`VulkanDevice.cpp`・`VulkanDescriptorSet.cpp`・`VulkanPipeline.cpp` を再コンパイルし、Game.exe までリンク。エラーは 0 件、警告は前からある C4005・LNK4099・MSB8065 だけ)。numstat の 2 通りは一致。試験・撮影・計測は回さない決まり。
-- 既知の限界: 印付きのセットでは、同じテクスチャを束縛し直しても記述子を書き直さないので、束縛した後にそのテクスチャのイメージのレイアウト(General と ShaderReadOnlyOptimal)や image view が変わっても記述子は前のまま。印付きのセットの単独作成の pool は前のとおり 10 セット分。
-- 人が見るときの見どころ: この項目だけでは見た目は変わらない。使い手の G18-GR104-MASKED-ANYHIT ができたら、切り抜きの材質(葉・草)の光線の当たりで、アルファの抜けが効いていること。
-- Next: G18-GR104-MASKED-ANYHIT に `after: G18-GR104-RHI-UAB-ARRAY` を足して todo に戻す(判断役の決定 `blocked/resolved/G18-GR104-MASKED-ANYHIT.md` のとおり)。
-- U5 印付きのセットは最後に書けた解決後の値と比べて違うものだけを書く: 着地(直し 1 回)
-
-## G18-GR104-RHI-UAB-ARRAY の差し戻しの直し 2(2026-12-05、run 20261205-171955 の反復 1、完了)
-- Done: 印付きの layout のセットの `Update()` は、各 binding・配列要素について解決した Vulkan の値(画像は imageView・sampler・imageLayout、バッファは VkBuffer・offset・range、加速構造はハンドル)を最後に書けた値と比べ、違うものだけを `vkUpdateDescriptorSets` に渡し、書けた後に保存値を更新する。保存値は書いた資源への参照も持ち、ハンドルの値の使い回しで誤って一致しないようにした。束縛の入力が変わったかの印(`bDirty`)は判定に使わなくした。同じ値に戻した印の無い binding は書き直さず、同じテクスチャを束縛し直したときに imageLayout か image view が変わっていれば書く。同じ binding に単独の束縛と配列要素 0 の両方があるときは、印の無いセットと同じく配列要素 0 を最後に書く。印の無い layout のセットは前のまま毎回全部を書く。
-- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(`VulkanDescriptorSet.cpp` を再コンパイルし、Game.exe までリンク。エラーは 0 件、警告は前からある C4005・LNK4099 だけ)。numstat の 2 通りは一致。試験・撮影・計測は回さない決まり。
-- 既知の限界: 前の節の「印付きのセットでは同じテクスチャを束縛し直しても記述子を書き直さない」は解消した。比べるのは `Update()` のときで、`Update()` は束縛の呼び出しがあったときだけ走るので、束縛し直さずに画像のレイアウトだけが後から変わった場合は書き直さない。テクスチャが内部で image view を作り直して同じハンドルの値が返った場合は、値の比較では拾えない。範囲外として残したもの: 印付きのセットの単独作成の pool の `count * 10` の桁あふれ、印付きで `count==1` の binding の要素ごとの書き込み、GPU での動作の確かめ。
-- 人が見るときの見どころ: この項目だけでは見た目は変わらない。使い手の G18-GR104-MASKED-ANYHIT ができたら、切り抜きの材質(葉・草)の光線の当たりで、アルファの抜けが効いていること。
-- Next: G18-GR104-MASKED-ANYHIT に `after: G18-GR104-RHI-UAB-ARRAY` を足して todo に戻す(判断役の決定 `blocked/resolved/G18-GR104-MASKED-ANYHIT.md` のとおり)。
-- Notes: 要起票: `FrameResourceWriteTracker::OnDescriptorWrite`(`FrameResourceWriteTracker.h`)が、update-after-bind の印付きのセットへの束縛後の書き込み(と書き込み 0 件の `Update()`)を `DescriptorBoundSameFrame`・`PreviousFrame` と誤って報告する(`NORVES_FRAME_RESOURCE_WRITE_TRACKING` が有効なビルドで、セットを束縛した同じフレームに `Update()` すると `ReportLocked` の警告が出る。コードを読んでたどったもの)。G18-GR104-MASKED-ANYHIT で使い始める前に、印付き binding への書き込みを見張りから外す。
-- U6 印付きのセットは前の Update の後に設定したスロットだけを、スロットごとの最後に書けた値と比べる: 着地(直し 0 回)
-
-## G18-GR104-RHI-UAB-ARRAY の差し戻しの直し 3(2026-12-05、run 20261205-171955 の反復 2、完了)
-- Done: 印付きの layout のセットの `Update()` は、前の成功した `Update()` の後に `Bind*` で設定された (binding, 配列要素) のスロットだけを書く候補にする(同じ値を設定し直したときも候補)。設定していないスロットは解決も比較も書き込みもしないので、バリアの記録で追跡のレイアウトが変わった印の無い画像を、配列の 1 要素の更新のついでに書き直さない。最後に書けた値は入力の経路ごとではなくスロットごと(単独の束縛はスロット (binding, 0))に持つ。単独の束縛と配列要素 0 が重なるスロットは、配列要素 0 を最終の値として 1 回だけ比べ、同じなら書かない。候補の印と保存値は、準備が例外なしに済んだときだけ更新する。印の無い layout のセットは前のまま、単独の束縛の全部、配列要素の全部の順で毎回書き、スロットの表を持たない。
-- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(`VulkanDescriptorSet.cpp` を再コンパイルし、Game.exe までリンク。エラーは 0 件、警告は前からある C4005・LNK4099 だけ)。numstat の 2 通りは一致。試験・撮影・計測は回さない決まり。
-- 既知の限界: 完了条件 (7) の比較の対象は、前の `Update()` の後に設定したスロットに絞った(設定していないスロットの値の変化は拾わない。束縛し直さずに画像のレイアウトだけが後から変わった場合は書き直さない)。範囲外として残したもの: 印付きのセットの単独作成の pool の `count * 10` の桁あふれ、印付きで `count==1` の binding の要素ごとの書き込み、`FrameResourceWriteTracker` の印付きのセットへの誤報(前の節の要起票)、GPU での動作の確かめ。
-- 人が見るときの見どころ: この項目だけでは見た目は変わらない。使い手の G18-GR104-MASKED-ANYHIT ができたら、切り抜きの材質(葉・草)の光線の当たりで、アルファの抜けが効いていること。
-- Next: G18-GR104-MASKED-ANYHIT に `after: G18-GR104-RHI-UAB-ARRAY` を足して todo に戻す(判断役の決定 `blocked/resolved/G18-GR104-MASKED-ANYHIT.md` のとおり)。
+- U1 尺度に依らない退化判定の逆行列を足し、カメラの 4 つの逆行列をそれで求める: 着地(直し 0 回)
+- Done(G18-GR102-CHECK-P1): `MatrixUtils::InverseScaleInvariant` を足した。行列式を行ノルムの積・列ノルムの積の小さい方で割った値(0〜1)が `Constants::EPSILON` 未満なら単位行列を返し、それ以外は既存の `Inverse` と同じ余因子の式で逆行列を返す。`CameraViewConstants.cpp` の逆行列 7 か所(Build の 4 つと BuildForDevice の逆 Z を含む分岐の 3 つ)をすべてこの関数にした。既存の `Inverse` の挙動は変えていない。`cmake --build build --config Debug --target Game -- /m:1` は EXIT 0。
+- Next(G18-GR102-CHECK-P1): なし。
+- Notes(G18-GR102-CHECK-P1): 判定は行ノルムだけでなく列ノルムでも割り、比の大きい方を使った。列ベクトル規約のビュー行列は平行移動が第 4 列にあり各行に入るので、行ノルムだけだと原点から 2 km のカメラで比が 1e-9 程度になり、正しいビュー行列を退化と誤判定するため。撮影・計測の確かめは回さない決まり。人が見るときの見どころは、`Scripts/Map/map_spec.example.json` の正射影(960 m × 540 m)で、逆ビュー射影行列を使う処理(画面の深度からの位置の復元など)が正しい位置になること。透視投影の既定のシーンは行列式が十分大きいので結果は変わらない。
+- U2 退化判定を行ノルムで正規化した行列の double の行列式に改め、正規化した行列から逆行列を組み立てる: 着地(直し 0 回)
+- Done(G18-GR102-CHECK-P1、差し戻しの直し): `MatrixUtils::InverseScaleInvariant` の退化の判定を、各行を倍精度でそのノルムで割った行列の行列式(= 行列式 / 行ノルムの積。0〜1)に改めた。閾値は倍精度の機械イプシロン。逆行列は正規化した行列の余因子から倍精度で求め、第 j 列を元の第 j 行のノルムで割り戻す。1 行だけの尺度の変更で判定が変わらず、`2^-40 × I` のような小さい尺度でも float の行列式のアンダーフローで単位行列に落ちない。ゼロ行・非有限の要素は単位行列。`Inverse` と `CameraViewConstants.cpp` の 7 か所の呼び出しは変えていない。Debug の Game のビルドは終了コード 0。
+- Next(G18-GR102-CHECK-P1): なし。
+- Notes(G18-GR102-CHECK-P1): (この判定は次の直しで丸め誤差の上限との比較に替えた。固定の閾値は遠いカメラの透視で単位行列に落ち、厳密に退化した行列を通すため。)見た目の確かめは撮影を回さない決まりなので、人が見るときは地図の撮影(`Scripts/Map/map_spec.example.json` の正射影)の深度と、遠方カメラのシーンの描画を見る。
+- U3 退化の判定を丸め誤差の上限(16 × DBL_EPSILON × perm(|N|))との比較に替え、コメントを直す: 着地(直し 0 回)
+- Done(G18-GR102-CHECK-P1、2 回目の差し戻しの直し): `MatrixUtils::InverseScaleInvariant` の退化の判定を `|detN| <= 16 × DBL_EPSILON × perm(|N|)` に替えた。N は各行を倍精度でそのノルムで割った行列、perm(|N|) は N の各要素の絶対値で行列式と同じ入れ子の式を符号をすべて正にして求めた値。ゼロ行・非有限の要素・非有限の detN は単位行列のまま。固定の閾値との比較は残していない。detN と perm はどの行・列の拡縮にも同じ倍率で効くので、判定は尺度とレイアウト(RowMajor・ColumnMajor)に依らない。定数 16 は正規化と入れ子の積和の丸め誤差(約 12u × perm)に余裕を持たせた値。`Inverse` と `CameraViewConstants.cpp` の 7 か所の呼び出しは変えていない。`cmake --build build --config Debug --target Game -- /m:1` は終了コード 0 で Game.exe までリンクした。
+- Next(G18-GR102-CHECK-P1): なし。
+- Notes(G18-GR102-CHECK-P1): 実装の式を写した使い捨ての計算(float32 の行列を入力に倍精度で判定。コミットしない)の値。地図の正射影(960 m × 540 m・near 5・far 84・高さ 74 から下向き)は位置 (208,74,208)・(256,74,−256)・(0,74,0) で detN = 2.93e-7・1.93e-7・1.27e-2(閾値 1.0e-21・6.9e-22・4.5e-17)、逆行列を返し `VP × 逆VP − I` の最大要素は 2.5e-8。標準の深度の透視(画角 90°・アスペクト 1・near 0.1・far 1000・視線 −Z)は位置 (8192,8192,8192)・(20000,…)・(50000,…)・(200000,…) で detN = 2.2e-17・6.2e-19・1.6e-20・5.7e-23(閾値 1.3e-26・8.9e-28・5.7e-29・8.9e-31)、どれも逆行列を返し、厳密な逆行列との相対誤差は 2.3e-8〜4.7e-8(距離で一律に落ちることはない)。厳密に退化した整数行列 [[486,678,-813,-104],…] は detN = 2.6e-16・閾値 4.1e-15 で単位行列、その転置も単位行列。2^-40 × I の逆行列は 2^40 × I。正射影の 1 行・1 列を 2^±20 倍しても detN/perm と判定は変わらない。退化に近いが階数は落ちていない行列は、単位行列でなく精度の落ちた逆行列を返すことがある。撮影・計測の確かめは回さない決まり。人が見るときの見どころは、地図の撮影(`Scripts/Map/map_spec.example.json` の正射影)の深度と、遠いカメラのシーンの描画。
