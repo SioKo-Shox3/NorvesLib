@@ -3301,6 +3301,12 @@ namespace Game::GameModes
             metadata.VertexCount = 3u;
             metadata.IndexCount = 3u;
             metadata.PixelFormat = TextureCreateInfo::Format::RGBA8_UNORM;
+            // 元のメッシュ(半径 1.0 の UV 球)を囲む境界。板の表示寸法 SizeWorld とは独立。
+            constexpr float impostorBoundsRadius = 1.0f;
+            metadata.BoundsCenter = Math::Vector3(0.0f, 0.0f, 0.0f);
+            metadata.BoundsRadius = impostorBoundsRadius;
+            metadata.BoundsMin = Math::Vector3(-impostorBoundsRadius, -impostorBoundsRadius, -impostorBoundsRadius);
+            metadata.BoundsMax = Math::Vector3(impostorBoundsRadius, impostorBoundsRadius, impostorBoundsRadius);
 
             uint32_t createdCount = 0u;
             for (uint32_t smokeIndex = 0; smokeIndex < data.m_ImpostorSmokeCount; ++smokeIndex)
