@@ -1478,7 +1478,7 @@ namespace NorvesLib::Core::Rendering
                 const bool bSkinned = cmd.Draw.PayloadKind == DrawPayloadKind::Skinned;
                 if (bSkinned)
                 {
-                    if (!IsGBufferSkinnedDrawInView(cmd, skinnedViewFrustum))
+                    if (!IsGBufferSkinnedDrawInView(cmd, skinnedViewFrustum, context.bVertexAnimationTestDisplacement))
                     {
                         continue;
                     }

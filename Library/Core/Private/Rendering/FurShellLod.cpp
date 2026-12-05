@@ -2,6 +2,7 @@
 #include "Rendering/FurShellLod.h"
 #include "Rendering/DrawCommand.h"
 #include "Rendering/SkinnedLodSelection.h"
+#include "Rendering/VertexAnimation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -96,7 +97,8 @@ namespace NorvesLib::Core::Rendering
         return fur.Params.MaxLengthMeters * fur.Params.LengthScale * maxRegionScale;
     }
 
-    bool IsGBufferSkinnedDrawInView(const DrawCommand& command, const SkinnedViewFrustum& frustum)
+    bool IsGBufferSkinnedDrawInView(const DrawCommand& command, const SkinnedViewFrustum& frustum,
+        bool bVertexAnimationTestDisplacement)
     {
         if (command.Draw.PayloadKind == DrawPayloadKind::Skinned && command.Skinned.Fur &&
             command.Skinned.bHasLocalBounds)
@@ -111,9 +113,10 @@ namespace NorvesLib::Core::Rendering
             const Math::Vector3 expansion(length, length, length);
             worldBounds.Min -= expansion;
             worldBounds.Max += expansion;
+            ExpandBoundsForVertexAnimationTest(worldBounds, bVertexAnimationTestDisplacement, command.Draw.ShadingParams[2]);
             return IsSkinnedBoundsInView(worldBounds, Math::Matrix4x4::Identity, frustum);
         }
 
-        return IsSkinnedDrawInView(command, frustum);
+        return IsSkinnedDrawInView(command, frustum, bVertexAnimationTestDisplacement);
     }
 } // namespace NorvesLib::Core::Rendering

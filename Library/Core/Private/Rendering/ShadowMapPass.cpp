@@ -1840,8 +1840,6 @@ namespace NorvesLib::Core::Rendering
                                 frameLease->AssetLease->GetLodTables(), drawCommand.Draw.SubMeshIndex, drawCommand,
                                 [&](Math::AABB worldBounds)
                                 {
-                                    ExpandBoundsForVertexAnimationTest(worldBounds, context.bVertexAnimationTestDisplacement,
-                                                                       drawCommand.Draw.ShadingParams[2]);
                                     BoundingSphere sphere;
                                     return !TryMakeSkinnedPartBoundsSphere(worldBounds, sphere) ||
                                         CascadedShadowCascadeMayContainCaster(cascade, sphere);
@@ -3147,8 +3145,6 @@ namespace NorvesLib::Core::Rendering
                                 tables, subMeshIndex, caster.Command,
                                 [&](Math::AABB worldBounds)
                                 {
-                                    ExpandBoundsForVertexAnimationTest(worldBounds, context.bVertexAnimationTestDisplacement,
-                                                                       caster.Command.Draw.ShadingParams[2]);
                                     BoundingSphere sphere;
                                     return !TryMakeSkinnedPartBoundsSphere(worldBounds, sphere) ||
                                         (PointShadowCasterIntersectsLight(sphere, *light) &&

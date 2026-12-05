@@ -2,6 +2,7 @@
 
 #include "Rendering/CameraViewConstants.h"
 #include "Rendering/DrawCommand.h"
+#include "Rendering/VertexAnimation.h"
 #include "Math/GeometryIntersection.h"
 
 #include <algorithm>
@@ -134,11 +135,22 @@ namespace NorvesLib::Core::Rendering
         return Math::FrustumIntersectsAABB(geometryFrustum, worldBounds);
     }
 
-    bool IsSkinnedDrawInView(const DrawCommand& command, const SkinnedViewFrustum& frustum)
+    bool IsSkinnedDrawInView(const DrawCommand& command, const SkinnedViewFrustum& frustum,
+        bool bVertexAnimationTestDisplacement)
     {
         if (command.Draw.PayloadKind != DrawPayloadKind::Skinned || !command.Skinned.bHasLocalBounds)
         {
             return true;
+        }
+        if (bVertexAnimationTestDisplacement && command.Draw.ShadingParams[2] >= 0.5f)
+        {
+            Math::AABB worldBounds;
+            if (!ComputeSkinnedWorldBounds(command.Skinned.LocalBounds, command.Draw.WorldMatrix, worldBounds))
+            {
+                return true;
+            }
+            ExpandBoundsForVertexAnimationTest(worldBounds, true, command.Draw.ShadingParams[2]);
+            return IsSkinnedBoundsInView(worldBounds, Math::Matrix4x4::Identity, frustum);
         }
         return IsSkinnedBoundsInView(command.Skinned.LocalBounds, command.Draw.WorldMatrix, frustum);
     }

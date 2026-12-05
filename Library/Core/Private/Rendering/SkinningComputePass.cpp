@@ -466,7 +466,8 @@ namespace NorvesLib::Core::Rendering
                 continue;
             }
 
-            const bool bMainViewVisible = IsSkinnedDrawInView(command, skinnedViewFrustum);
+            const bool bMainViewVisible = IsSkinnedDrawInView(command, skinnedViewFrustum,
+                context->bVertexAnimationTestDisplacement);
             const bool bShadowCaster = m_bShadowCasterOutput && command.Draw.bCastShadow;
             SkinningComputePlanDraw draw;
             draw.CommandIndex = commandIndex;

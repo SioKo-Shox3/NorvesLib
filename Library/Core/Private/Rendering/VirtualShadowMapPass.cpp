@@ -779,8 +779,10 @@ namespace NorvesLib::Core::Rendering
         bool AppendSkinnedSliceLodChunks(VirtualShadowMapCasterState& state, const ViewRenderContext& context,
                                          const SkinningComputePass& skinningPass, const SkinningComputeInstance& instance,
                                          const SkinnedMeshProxy& proxy, uint64_t indexAddress, const VirtualShadowMap::CasterBounds& bounds,
-                                         const VirtualShadowMapClipmap& clipmap, const VirtualShadowMap::CasterSliceTable* slices)
+                                         const VirtualShadowMapClipmap& clipmap, const VirtualShadowMap::CasterSliceTable* slices,
+                                         VirtualShadowMap::CasterBounds& outMotionBounds)
         {
+            outMotionBounds = bounds;
             if (!context.SnapshotSkinnedMeshFrameLeases ||
                 instance.FrameLeaseIndex >= context.SnapshotSkinnedMeshFrameLeases->size())
             {
@@ -822,6 +824,14 @@ namespace NorvesLib::Core::Rendering
                     worldBounds = Math::AABB(Math::Vector3(bounds.Min[0], bounds.Min[1], bounds.Min[2]),
                                              Math::Vector3(bounds.Max[0], bounds.Max[1], bounds.Max[2]));
                 }
+                // スライスの外にある部位も含める。頂点の揺れ幅は無効化の境界全体に後で足す。
+                outMotionBounds.Min[0] = std::min(outMotionBounds.Min[0], worldBounds.Min.x);
+                outMotionBounds.Min[1] = std::min(outMotionBounds.Min[1], worldBounds.Min.y);
+                outMotionBounds.Min[2] = std::min(outMotionBounds.Min[2], worldBounds.Min.z);
+                outMotionBounds.Max[0] = std::max(outMotionBounds.Max[0], worldBounds.Max.x);
+                outMotionBounds.Max[1] = std::max(outMotionBounds.Max[1], worldBounds.Max.y);
+                outMotionBounds.Max[2] = std::max(outMotionBounds.Max[2], worldBounds.Max.z);
+
                 ExpandBoundsForVertexAnimationTest(worldBounds, context.bVertexAnimationTestDisplacement,
                                                    instance.ShadingParams[2]);
                 const VirtualShadowMap::CasterBounds partBounds = {
@@ -1583,10 +1593,11 @@ namespace NorvesLib::Core::Rendering
                     continue;
                 }
                 const uint32_t firstChunk = static_cast<uint32_t>(state.Chunks.size());
+                VirtualShadowMap::CasterBounds motionBounds = bounds;
                 if (instance.bShadowLodPerSlice)
                 {
                     if (!AppendSkinnedSliceLodChunks(state, context, *m_SkinningPass, instance, *proxy,
-                                                     indexAddress, bounds, clipmap, slices))
+                                                     indexAddress, bounds, clipmap, slices, motionBounds))
                     {
                         ++state.Stats.SkippedDraws;
                         continue;
@@ -1620,7 +1631,7 @@ namespace NorvesLib::Core::Rendering
                                                                  instance.SourceFirstIndex);
                 motion.bAlwaysChanged = true;
                 motion.bHasBounds = true;
-                motion.Bounds = bounds;
+                motion.Bounds = motionBounds;
                 if (context.bVertexAnimationTestDisplacement && instance.ShadingParams[2] >= 0.5f)
                 {
                     motion.Bounds.Min[0] -= VertexAnimationTestSineAmplitudeMeters;

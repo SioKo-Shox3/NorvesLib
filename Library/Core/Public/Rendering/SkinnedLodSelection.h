@@ -62,7 +62,8 @@ namespace NorvesLib::Core::Rendering
     bool IsSkinnedBoundsInView(const Math::AABB& localBounds, const Math::Matrix4x4& worldMatrix,
         const SkinnedViewFrustum& frustum);
 
-    bool IsSkinnedDrawInView(const DrawCommand& command, const SkinnedViewFrustum& frustum);
+    bool IsSkinnedDrawInView(const DrawCommand& command, const SkinnedViewFrustum& frustum,
+        bool bVertexAnimationTestDisplacement = false);
 
     // 描画の定数。既定値は仮の値。
     struct SkinnedLodSettings
