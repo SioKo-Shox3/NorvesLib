@@ -5092,6 +5092,20 @@ namespace NorvesLib::Core::Rendering
         m_bFixedFrameTimePending = true;
     }
 
+    void RenderingCoordinator::AdvanceGameTime(float worldDeltaSeconds, bool bAdvanceSimulation)
+    {
+        m_bGameTimeDriven = true;
+        if (bAdvanceSimulation && std::isfinite(worldDeltaSeconds) && worldDeltaSeconds > 0.0f)
+        {
+            m_GameTime += static_cast<double>(worldDeltaSeconds);
+            m_PendingGameDeltaTime = worldDeltaSeconds;
+        }
+        else
+        {
+            m_PendingGameDeltaTime = 0.0f;
+        }
+    }
+
     void RenderingCoordinator::BeginFrame()
     {
         if (!m_bInitialized)
@@ -5139,6 +5153,15 @@ namespace NorvesLib::Core::Rendering
         }
         m_bFixedFrameTimePending = false;
 
+        float gameDeltaTime = m_PendingGameDeltaTime;
+        // NorvesEngine::Update など、AdvanceGameTime を呼ばない入口では従来どおり TotalTime をゲームの時間にする。
+        if (m_bDeterministicCapture || !m_bGameTimeDriven)
+        {
+            m_GameTime = m_TotalTime;
+            gameDeltaTime = deltaTime;
+        }
+        m_PendingGameDeltaTime = 0.0f;
+
         // ST経路ではReadyパケットがRTに消費されないため、フレーム開始時に再利用する。
         // MT経路ではReady→QueuedのハンドオフをRT側が行うため、ここでは触らない。
         if (!m_bMultiThreadedRendering)
@@ -5158,6 +5181,8 @@ namespace NorvesLib::Core::Rendering
             m_CurrentPacket->FrameNumber = m_GameThreadStats.FrameNumber;
             m_CurrentPacket->DeltaTime = deltaTime;
             m_CurrentPacket->TotalTime = m_TotalTime;
+            m_CurrentPacket->GameTime = m_GameTime;
+            m_CurrentPacket->GameDeltaTime = gameDeltaTime;
             m_CurrentPacket->bDeterministicCapture = m_bDeterministicCapture;
             m_CurrentPacket->bTemporalEpochStart = bTemporalEpochStart;
             m_CurrentPacket->EpochFrameIndex = m_bDeterministicEpochActive ? m_DeterministicEpochFrames : 0u;
@@ -6617,7 +6642,10 @@ namespace NorvesLib::Core::Rendering
                                              ? &packet->PreviousMainCamera
                                              : nullptr;
         viewContext.SnapshotScene = &packet->Scene;
-        viewContext.ExtensionFrame = RenderExtensionFrameInfo{packet->FrameNumber, packet->TotalTime, packet->DeltaTime, renderedObjectHistory.PreviousRenderedTotalTime};
+        viewContext.ExtensionFrame = RenderExtensionFrameInfo{
+            packet->FrameNumber, packet->GameTime, packet->GameDeltaTime,
+            renderedObjectHistory.PreviousRenderedTotalTime,
+            renderedObjectHistory.PreviousRenderedPacketTotalTime};
         viewContext.bVertexAnimationTestDisplacement = packet->bVertexAnimationTestDisplacement;
         viewContext.Wind = packet->Scene.Wind;
         viewContext.SnapshotRayTracingScene = &packet->RayTracingScene;

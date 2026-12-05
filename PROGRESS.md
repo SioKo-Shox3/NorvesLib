@@ -15288,38 +15288,108 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし(このタスクは完了)。
 - Notes: done-when の試験(`SkeletalSplitRuntimeTest` への (1)〜(4) の追加、`SkeletalSplitPublicationTest`・`SkeletalSplitAssetLoaderTest` の合格)は、試験を作らない・回さない決まりと `Test/` の削除により判断役が done-when から外した。split でない mesh を読み直したときも slot 0 の上書きは共通材質へ落ちる(通常のプレイでは世代が変わらないので見た目は変わらない見込み)。`Matches` のコメントと実装の言い回しのずれ、`GetMemorySize` が lease の頂点の写しを数えない件は、判断役の指示どおりこのタスクでは直していない。撮影・計測の確かめは回さない決まり。
 
-## G10-GR63-LOD-RUNTIME 前提の待ち（2026-11-17、run 20261117-232300 の反復 1）
-- Notes: split の `SkinnedMeshResource` は描画 lease を出さない（`SkinnedMeshResource::Load` の split の分岐、`RigSplitPublicationIdentity.cpp:575` も lease が無いことを照合する）ので、done-when (1) の「RigSplit の読み込みから LOD・部位の表を lease に持たせる」は、lease を出す G2-GR79-SKINNED-MATERIAL-BUILDER-P1 の後でないとできない。`after:` に足した。P1 の後にこの項目で、split の lease の索引を `Indices` の後ろに `LodIndices` をつないだ全体にし（部位×LOD の `FirstIndex` は INDX 全体の位置で、サブメッシュの範囲は LOD0 だけを覆う）、表は `LodTables` の写しにする。
-- Notes: 各パスは RenderThread で描画コマンドの写しを作る（`GBufferPass::TryPrepareSkinnedCommand`、`ShadowMapPass::TryPrepareSkinnedCommand` は CSM のカスケードと点光源の影の両方）ので、`PartDraws` はそこで詰める。可視バッファと VSM は `SkinningComputePass` の計画の描画を範囲ごと（主カメラ用・影用）に分ければ、`VisibilityRasterPass.cpp`・`VirtualShadowMapPass.cpp` は 1 インスタンス 1 範囲のまま変えずに済む。ヒステリシスの「上げ 1.0・下げ 0.8」は、粗い LOD へ移るのはその誤差が閾値×0.8 以下、細かい LOD へ戻るのは今の誤差が閾値×1.0 を超えたとき、と読む（±5% の往復でちらつかず、同じフレームで何度呼んでも結果が同じ）。
-- U1 lease に LOD・部位の表を持たせ、split の lease の索引を全 LOD にし、proxy と component に MinLod・ForcedLod を足す: 着地(直し 0 回)
-- U2 描画コマンドに PartDraws・MinLod・ForcedLod を足し、LOD の選択の純関数を SkinnedLodSelection に足す: 着地(直し 0 回)
-- U3 ヒステリシスの状態を SkinnedMeshGpuStore に持ち、パスが使う解決の口を作り、MinLod・ForcedLod を描画コマンドへ写す: 着地(直し 0 回)
-- U4 GBuffer の fallback・ObjectId の書き出しで PartDraws を詰め、RecordSkinnedDrawCall を範囲ごとの描画にする: 着地(直し 0 回)
-- U6 計算スキニングの計画を範囲ごとにし、可視バッファと VSM を LOD の範囲で描く: 着地(直し 0 回)
-- U5 CSM と点光源の影を影の LOD の範囲で描く: 着地(直し 1 回)
+- U1 GPU の粒子に局所霧を掛ける: 着地(直し 0 回)
+- U2 剣のトレイルに局所霧を掛ける: 着地(直し 0 回)
+- Done(G11-GR52-CLOUD-SHAFTS-P1): GPU の粒子（ParticleDraw.frag）と剣のトレイル（ribbon_trail.frag）に、高さフォグの後で局所霧を掛けた。粒子はアルファ＝ApplyLocalFogPremultiplied・加算＝ApplyLocalFogAdditive で、粒ごとの fogInfluence で弱める。トレイルはアルファ＝ApplyLocalFogStraightAlpha・加算＝ApplyLocalFogAdditive。定数は粒子の描画定数の offset 368（全体 1056）、帯の UBO の offset 240（全体 928）に足し、static_assert で固定した。局所霧が 0 個なら EvaluateLocalFogForward が透過 1・光 0 を返し、出力は前と同じ。Debug の Game のビルドは統合後の先頭で終了コード 0。
+- Next(G11-GR52-CLOUD-SHAFTS-P1): 人が見るときの見どころ — 局所霧（LocalFogVolume）を置いたシーンで、霧の奥にある GPU の粒子（煙・火花）と剣を振ったトレイルが、霧の色に沈み、霧の外では前と同じ見た目のままか。撮影・計測の確かめは回さない決まり。
+- Notes(G11-GR52-CLOUD-SHAFTS-P1): done-when (2) のインポスターの前向きのシェーダー `impostor.frag` は d4ac740b3 で前向きのパイプラインごと消えているため、掛ける先が無く変更していない。シェーダーは Game のビルドでコンパイルされないので、include を展開して BOM を除いた形で glslc と spirv-val を通した（ParticleDraw.frag/vert・ribbon_trail.frag）。
+- Done(G11-GR52-CLOUD-SHAFTS-P1): 粒子とトレイルの局所霧は実装済み。インポスターは前向きのシェーダーが無く、GBuffer の深度を通じて VolumetricsPass の局所霧の合成に参加するので、変更なしで (2)・(4) を満たすとして完了にした。
 
-## G10-GR63-LOD-RUNTIME 完了（2026-12-05、run 20261205-055039 の反復 4）
-- Done: split の描画 lease が焼いた LOD と部位の表（`SkinLodTablesV1`）を値で持ち、索引を LOD0 の後ろに LOD1 以降を続けた全 LOD にした（表が検査で落ちた資産は LOD0 に切り詰めて表を空にする）。`SkinnedDrawParams` に `PartDraws`（FirstIndex・IndexCount・Lod）・`MinLod`・`ForcedLod` を足し、`SkinnedMeshComponent::SetMinLod`・`SetForcedLod` から proxy を経て描画コマンドへ値で渡す。`SkinnedLodSelection` に画面の誤差 px・GBuffer のヒステリシス（閾値 1 px、粗くするのは次の LOD が閾値×0.8 以下、細かくするのは今の LOD が閾値×1.0 超え）・影の LOD（誤差/テクセル ≤ 1 で GBuffer 以上に粗い）・固定と制限・部位の範囲の列の純関数を足した。ヒステリシスの状態は `SkinnedMeshGpuStore` に ComponentId を鍵で持ち、`CollectReleased` で前のフレームに使わなかった状態を消す。GBuffer の予備の経路・ObjectId の描き直し（主カメラの LOD）、CSM（カスケードの `TexelSize`）・点光源の影（2×距離/面の解像度）、計算スキニングのインスタンス（可視バッファは主カメラの LOD、VSM は段の `TexelMeters`）を範囲ごとに描く。表の無い資産は今どおり全体を 1 回描き、表のある資産で `PartDraws` が空なら描かない。
-- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が HEAD 62911be で終了コード 0・`: error ` 0 件（`Core.lib`・`Game.exe` のリンクまで）。
-- 人が見るときの見どころ: ランチャーの既存のシーンの資産は LOD の表を持たないので見た目は変わらないはず（起動画面の Rendering3DTest とスキンの見本で変化が無いこと）。LOD を見るには、スキンメッシュの gltf の横に `{"version":1,"skinnedLod":{}}` の `.import.json` を置いて `AssetCook --rig-split` で焼いた資産を asset-preview で開き、カメラを引いて部位が粗い LOD へ切り替わるか、境目の距離で前後に動かしてちらつかないか、太陽の影（VSM・CSM）で影だけ先に粗くなっても欠けが出ないかを見る。
-- Next: 部位の境界と部位ごとの絞り込み（G10-GR63-PART-CULL。今は全部位が描画全体の境界までの距離で選ぶ）、巨大な資産での頂点の変形の量と描画の計測（G10-GR63-GIANT-CHECK）。
-- Notes: done-when (5) の `SkinnedLodSelectionTest` のケースと (6) の GPU の試験は、試験を作らない・回さない決まりで作っていない。閾値（1 px・1.0/0.8・影の誤差/テクセル 1）は `DefaultSkinnedLodSettings` の仮の既定値。計算スキニングは LOD に関わらず全頂点を変形する。HeroSilhouettePass・RT の BLAS（`SkinnedRtStore`）はサブメッシュの範囲（LOD0）を描く。
-- U8 最大スケールを特異値で求め、キューブの面のテクセルと影の LOD の部位の範囲を作る純関数を足す: 着地(直し 0 回)
-- U9 LOD0 だけを焼いた split の資産でも LOD と部位の表を lease に渡す: 着地(直し 0 回)
-- U11 主人公のシルエットを主カメラの LOD の部位の範囲で描く: 着地(直し 0 回)
-- U10 点光源の影のテクセルを面の軸の向きの距離で求める: 着地(直し 0 回)
-- U12 計算スキニングの計画を主カメラの LOD の範囲ごとにし、影は段・面ごとに選ぶ元のインスタンスにする: 着地(直し 0 回)
-- U13 VSM で送り先の段・面ごとに影の LOD を選び、同じ LOD のスライスだけを同じ塊にまとめる: 着地(直し 0 回)
-## G10-GR63-LOD-RUNTIME 差し戻しの直し（2026-12-05、run 20261205-055039 の反復 5）
-- Done: 最大スケールを上 3×3 の最大特異値（MᵀM の最大固有値の平方根）で求め、回転した非一様スケールで画面の誤差・影の誤差を小さく見積もらないようにした。点光源のキューブの影のテクセルを面の軸の向きの距離（光源からの L∞ 距離 − 半径）で求める。LOD0 だけを焼いた split の資産でも LOD と部位の表を lease に渡す。主人公のシルエットを主カメラの LOD の部位の範囲で描く（表のある資産で範囲が無ければ描かない）。計算スキニングの計画（`SkinningComputePlanDraw`）を主カメラの LOD の部位の範囲ごとにし、記録時の範囲の上書きをやめた。影は部位ごとの GBuffer の LOD を載せた影の元のインスタンス（`bShadowLodPerSlice`、範囲はサブメッシュ）を 1 つ出し、VSM が境界の写るスライス（太陽の段・点光源の面）ごとのテクセル（正射影は texel の一辺、透視は texel の NDC の幅 × 面の軸の向きの距離）で影の LOD を選び、同じ範囲になったスライスだけを同じ塊の組にまとめる。VSM の記録は並列なので、選択は store を書き換えず資産の不変の表と計算スキニングの列だけで行う。
-- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が全部の変更を含む状態（HEAD 5786a22 と同じ内容）で `: error` 0 件、`Core.lib`・`Game.exe` のリンクまで（出力 `.harness/runs/20261205-055039/iter5-final-build-Game-Debug.txt`）。撮影・計測の確かめは回さない決まり。
-- 人が見るときの見どころ: 前の節の見どころに加えて、LOD を焼いた資産を点光源だけの場所と太陽の影の段の境目に置き、近い段・面で影の輪郭が本体より粗くならないか。`SetForcedLod(1)` を付けた主人公でシルエットが本体と同じ LOD の形になるか。
-- Next: 部位の境界と部位ごとの絞り込み（G10-GR63-PART-CULL）、巨大な資産での頂点の変形の量と描画・VSM の塊の数の計測（G10-GR63-GIANT-CHECK）。
-- Notes: VSM の影の元は段・面ごとに LOD を選ぶので、1 つの描画が LOD の違う範囲の塊の組に分かれうる。視錐台の外で影も落とさない表のある描画も、計算スキニングの `Declare` で主カメラの LOD を解決する（描画は積まない）。RT の BLAS（`SkinnedRtStore`）は今もサブメッシュの範囲（LOD0）を使う。
-- U14 従来の点光源の影で、光源ごとのテクセルで影の LOD の範囲を選ぶ: 着地(直し 0 回)
-## G10-GR63-LOD-RUNTIME 点光源の影の光源ごとの LOD（2026-12-05、run 20261205-143939 の反復 1）
-- Done: 従来の点光源の影（キューブマップ）で、骨格つきメッシュの影の LOD を光源ごとに選ぶようにした。投影物ごとに主カメラの部位の LOD（ヒステリシスの更新と `MinLod`・`ForcedLod` の適用を含む）を 1 回だけ解決して全光源で共有し、光源ごとにその光源の位置から `ComputeSkinnedCubeFaceTexelMeters` でテクセルを 1 回求め、`BuildSkinnedShadowPartDraws` でその光源の部位の範囲を作って 6 面の描画へ写す。交わる全光源の最小テクセルを 1 つ取って全光源へ同じ範囲を写す処理は消した。テクセルが 0 か有限でない光源では GBuffer の LOD のまま描く。表のある資産でその光源の範囲が空なら描かない。表の無い資産の経路は変えていない（全体を 1 回描く）。
-- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が着地した変更と同じ内容で `: error`・`error LNK`・`fatal error` 0 件、`Core.lib`・`Game.exe` のリンクまで（出力 `.harness/runs/20261205-143939/verify-G10-GR63-LOD-RUNTIME-U14-build-Game-Debug.txt`）。試験・GPU の試験・FLIP や golden による比較は作らない・回さない決まり。撮影・計測の確かめも回さない決まり。
-- 人が見るときの見どころ: LOD を焼いたスキンの体に寄ったり離れたりして、部位の LOD の切り替わりのちらつきが無いか。近い点光源と遠い点光源の 2 灯で照らし、遠い光源の影が近い光源に引きずられず粗い LOD になり、近い光源の影の輪郭が粗くならないか。`SetForcedLod`・`SetMinLod` を付けた体で本体・影・シルエットが同じ制限に従うか。
-- Next: 部位の境界と部位ごとの絞り込み（G10-GR63-PART-CULL）、巨大な資産での頂点の変形の量と描画・VSM の塊の数の計測（G10-GR63-GIANT-CHECK）。
-- Notes: 既知の限界。(1) ヒステリシスの状態はビューを区別せずコンポーネントごとに 1 つで、1 フレームに別のカメラのビューが複数あると、ビューをまたいだヒステリシスは効かない（毎回その場で収まるので壊れはしない）。(2) VSM では 1 つの描画が LOD の違う塊の組に分かれうるので、`MAX_CASTER_CHUNKS` に対する塊の数は G10-GR63-GIANT-CHECK で見る。(3) LOD の閾値（画面の誤差 1 px・上げ 1.0・下げ 0.8、影は誤差/テクセル ≤ 1）は `DefaultSkinnedLodSettings` の仮の既定値。
+- U1 拡張のパスのゲームの時間を World のチャンネルの積算へ替える: 着地(直し 0 回)
+- Done(G7-GR49-ENV-SYSTEM-P1): `FramePacket` に `GameTime`(double)・`GameDeltaTime`(float)を足した。`ApplicationProcessor::TickSimulation` が `timeSystem.GetFrameTimes()` の直後に `RenderingCoordinator::AdvanceGameTime(times.World, bWorldAdvance)` を呼び、World を進めるフレーム(気象の PostTick.Environment と同じ条件・同じ dt。ヒットストップの倍率込み)だけ積む。`BeginFrame` が積んだ値と前の `BeginFrame` からの増分をパケットへ写し、増分を 0 に戻す(ポーズ・`bAdvanceSimulation=false` の間は同じ値のまま `GameDeltaTime=0`)。決定的な撮影では `GameTime=TotalTime`・`GameDeltaTime=1/60` にして、パスに渡る時刻の列を今と同じにした(エポックの 0 番のフレームで数え直す)。`RenderExtensionFrameInfo` の `GameTotalTime`・`GameDeltaTime` と `RenderedObjectHistory` の前の時刻はこの欄から取る。`RenderExtensionData.h` の注釈を直した。`FramePacket::TotalTime` とそれを読むパス、共通の風が無効なときの `FoliagePass` の従来の時計は変えていない。
+- 確かめ(G7-GR49-ENV-SYSTEM-P1): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`Game.exe` までリンク、エラーの行 0。警告は `shaderc_combinedd.lib` の PDB の LNK4099 だけ)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- Notes(G7-GR49-ENV-SYSTEM-P1): 撮影・起動の確かめは回さない決まりで回していない。人が見るときの見どころは、共通の風(`Scene.Wind` が有効)で草・低木が揺れるシーンでゲームのポーズを入れると、草・低木・その影(VSM)と頂点アニメの揺れが止まり、解除すると止まった位相から続くこと。`ExtensionFrame.GameTotalTime` を読む GPU 粒子・匂いの跡・ボリューム・撮影の記録の時刻も同じくポーズで止まる。既知の限界: 共通の風が無効なときの `FoliagePass` の従来の時計は done-when の指定どおり `context.TotalTime`(壁時計)のままなので、ポーズ中も揺れ続け、前の時刻との差だけが 0 になる。`NorvesEngine::Tick`(`NorvesEngine.cpp`)の描画の経路は `AdvanceGameTime` を呼ばないので、その経路のゲームの時間は進まない。決定的な撮影の間はポーズでも時刻が進む(今の列を保つため)。
+- Next(G7-GR49-ENV-SYSTEM-P1): なし。
+- U2 差し戻しの 3 点を直す(描画を見送った後のポーズの増分・従来の風の影と前の時刻・ゲームの時間を積まない入口): 着地(直し 0 回)
+- Done(G7-GR49-ENV-SYSTEM-P1 差し戻しの直し): `AdvanceGameTime` はゲームの増分を毎フレーム上書きし、World が進まないフレームは 0 にする(描画を見送った直後にポーズしても `GameDeltaTime` は 0)。`AdvanceGameTime` を一度も呼ばない入口(`NorvesEngine::Update`)では `BeginFrame` が `TotalTime`・`DeltaTime` をゲームの時間にする。描画履歴が最後に描いたパケットの `TotalTime` も覚えて `RenderExtensionFrameInfo::PreviousRenderedPacketTotalTime` に載せ、共通の風が無効なときの従来の草・低木の時計は本体(`FoliagePass`)・影(`VirtualShadowMapPass` の `CollectFoliageCasters` の従来の分岐)・前の時刻とも壁時計(`TotalTime`)に戻した(このタスクの前と同じ値)。共通の風の分岐と頂点アニメはゲームの時間のまま。
+- 確かめ(G7-GR49-ENV-SYSTEM-P1 差し戻しの直し): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`Game.exe` までリンク、`error C`・`error LNK`・`fatal error` は 0 件。警告は `shaderc_combinedd.lib` の PDB の LNK4099 だけ)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。証拠は `.harness/runs/20261205-023730/G7-GR49-ENV-SYSTEM-P1-U2-verify.txt`。
+- Notes(G7-GR49-ENV-SYSTEM-P1 差し戻しの直し): done-when (4)(従来の草・低木の時計を変えない)を満たすため、paths の外の `FoliagePass.cpp`(従来の分岐の前の時刻)と `VirtualShadowMapPass.cpp`(従来の分岐の時計の引数)を最小の範囲で触った。前回の Notes の既知の限界のうち、従来の時計の前の時刻の差と `NorvesEngine` の経路の 2 点は解消した。撮影・起動の確かめは回さない決まりで回していない。人が見るときの見どころは、荒野(従来の風)でポーズを入れても低木と地面の影が同じ位相で揺れ続けること、草原(共通の風)でポーズを入れると草・低木・その影が止まり、解除すると止まった位相から続くこと。
+- Next(G7-GR49-ENV-SYSTEM-P1): なし。
+
+- U1 毛の FS が領域の一つ目のローブの指数から GBuffer の粗さを書く: 着地(直し 0 回)
+- Done(G6-GR34-COAT-SCENE-P1): 毛の断片シェーダー `skinned_fur_gbuffer.frag` が GBuffer の粗さを、材質の `furShellParams.w` ではなく画素の領域の `lobes.z`(`PrimaryExponent`)から `FurStrandRoughnessFromExponent`(`Common/FurShading.glsl`、`(2/(e+2))^(1/4)`、e は 1〜2048)で求めて書く。殻 0 の皮膚面も同じ。濡れの粗さの低下はこの値の上に掛かる形のまま。二つ目の指数は `secondaryExponentScale` の倍率のままで、その限界と指数と粗さの対応を `Docs/Architecture/FurRendering.md` に書いた。
+- 確かめ(G6-GR34-COAT-SCENE-P1): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`Game.exe` までリンク)。シェーダーは実行時のコンパイルなので、`skinned_fur_gbuffer.frag` と `lighting.frag` を BOM を除いた写しで `glslc` にかけ、変更の前後とも終了コード 0。証拠は `.harness/runs/20261205-081800/G6-GR34-COAT-SCENE-P1-U1-verify.txt`。
+- Notes(G6-GR34-COAT-SCENE-P1): 撮影・起動の確かめは回さない決まりで回していない。人が見るときの見どころは、毛のある生き物のシーンで領域ごと(PrimaryExponent の違う部位)に一つ目のハイライトの鋭さが変わること。乾いた画素の e1 は GBuffer の粗さの量子化の範囲で PrimaryExponent に一致する。
+- Next(G6-GR34-COAT-SCENE-P1): なし。
+
+- U1 前フレームの HZB の再利用の条件に CutSerial を足す: 着地(直し 0 回)
+
+### G14-GR62-DIRECTOR-P1(2026-12-05)
+- Done(G14-GR62-DIRECTOR-P1): `MegaHiZContract` に `CutSerial` を足し、HZB を作るときに `command.MainCamera.CutSerial` を写す。`EvaluatePreviousHiZ` は CutSerial が違うときも `CameraCut` を返し、草の `bUseHiZ` も `hiZContract.CutSerial == camera->CutSerial` を条件にした。CutSerial が既定 0 のままなら判定は従来と同じ。`cmake --build build --config Debug --target Game -- /m:1` は EXIT 0。
+- Next(G14-GR62-DIRECTOR-P1): なし。
+- Notes(G14-GR62-DIRECTOR-P1): 撮影・計測の確かめは回さない決まり。人が見るときの見どころは、`MarkCameraCut` を呼ぶ場面(Director の Cut・テレポート)で、カットしたフレームに草が欠けないこと。既定の起動画面とランチャーの各シーンは CutSerial が 0 のままなので見た目は変わらない。
+
+- U1 深度のアトラスの補正を、セルを選んだオブジェクトの空間の視線でワールドへ戻した向きに沿って行う: 着地(直し 0 回)
+
+## G12-GR48-IMPOSTOR-GBUFFER-P1 GBuffer のインポスターで方式と個体の回転を使ってセルを選び、法線と深度の補正をワールドへ戻す(2026-12-05、run 20261205-033037 の反復 1、完了)
+- Done: 着手時に、方式の受け渡しと視線・法線の回転は入っていた。`ImpostorBatch::Layout` は `ImpostorComponent`(焼きのメタデータの `Layout`)と配置の層(`LayerImpostor.h`)から束へ運ばれ、`ImpostorGBufferPass` が束ごとの定数 `atlasParams.x` に入れ、`impostor_gbuffer.frag` がそれを `EncodeImpostorOctahedral` に渡して、ベイクと同じ式(セル番号 / (セル数 - 1))でセルを引く。`impostor_gbuffer.vert` は世界行列の列を正規化した回転の転置で視線を Y-up のオブジェクトの空間へ回し、断片シェーダーが同じ回転で法線をワールドへ戻す。残っていた深度のアトラスの補正を、画素ごとのワールドの視線でなく、セルを選んだオブジェクトの空間の視線を同じ回転でワールドへ戻した向きに沿って行うようにした(`impostor_gbuffer.frag`)。セルの選び方は変えていないので、回っていない上半球の個体のセルは前と同じ。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(Game.exe までリンク)。`impostor_gbuffer.frag`・`impostor_gbuffer.vert` を、BOM を除いた一時コピーから glslc(`--target-env=vulkan1.2`)で通して終了コード 0。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: Rendering3DTest で F11 のインポスターの見本を出し、前と見た目が変わらないこと(回っていない上半球の個体)。配置の層で向きの違う木のインポスター(G12-GR48-LAYER-SHADOW の経路)で、木の向きに合ったセルが選ばれ、陰影が太陽の向きに合い、メッシュとの境で前後が跳ばないこと。
+- Notes: シェーダーのファイルは UTF-8 の BOM 付きなので、glslc で直に通すと 1 行目で落ちる(実行時の shaderc の読み込みは BOM を除く)。オフラインで通すときは BOM を除いた一時コピーで通す。既知の限界: 板はカメラの右・上へ展開するので、X・Z の軸まわりに傾いた個体では、セルの絵の上(オブジェクトの +Y)と板の上がずれる(Y の軸まわりの回転では合う)。
+- U2 頂点シェーダーで、世界行列の各行から拡縮を除いて個体の回転を作る: 着地(直し 0 回)
+
+## G12-GR48-IMPOSTOR-GBUFFER-P1 反復 2: 非一様の拡縮でも個体の回転を直交に取り出す(2026-12-05、run 20261205-033037 の反復 2、完了)
+- Done: `impostor_gbuffer.vert` の個体の回転を、GLSL の `mat3(world)` の各列ではなく各行を正規化して作るようにした。世界行列はどの経路も `CreateWorldRowVector` で作られ、`CopyToShaderData` の後の GLSL の上 3x3 は S·Q(回転の後にワールドの軸で拡縮)なので、拡縮が乗るのは各行。メッシュのシェーダーも `world * vec4(p, 1)` で描くので、行を正規化した Q が描かれるメッシュの回転と一致する。`fragObjectRotation` = Q(オブジェクト→ワールド)、視線は Qᵀ でオブジェクトの空間へ回す。セルの選択・法線・深度の補正が同じ直交の回転を共有し、Z 軸まわり 45°・拡縮 (2, 1, 1) のような個体でも視線が往復でずれない。回転が無い・一様の拡縮の個体は前と同じ値になる。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(Game.exe までリンク)。`impostor_gbuffer.vert`・`impostor_gbuffer.frag` を、BOM を除いた一時コピー(共通の include も BOM を除いた写しを先に探す)から glslc(`--target-env=vulkan1.2`)で通して終了コード 0。numstat の 2 通りは一致(8 行追加・7 行削除)。証拠は `.harness/runs/20261205-033037/verify-G12-GR48-IMPOSTOR-GBUFFER-P1-iter2.txt`。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: 配置の層で、回転と非一様の拡縮が掛かった木のインポスター(G12-GR48-LAYER-SHADOW の経路)で、木の向きに合ったセルが選ばれ、陰影とメッシュとの境の前後が跳ばないこと。
+- Next: G12-GR48-CROSSFADE、G12-GR48-LAYER-SHADOW。
+- Notes: 要起票: F11 のインポスターの見本が 1 体も出ない。`Rendering3DTestRoutine.cpp:3295-3303` の `ImpostorBakeMetadata` が `BoundsRadius` を設定せず、f7d2523aa(2026-11-16)から `ImpostorBakeMetadata::IsValid`(`ImpostorBake.h:41`)が `BoundsRadius > 0` を求めるので、`ImpostorComponent::SetBakedAtlas` が false を返し、各個体は `RemoveObject` で消える(コードの上では、ログ `impostor smoke created` の count が 0 になる)。
+- U3 頂点シェーダーで、拡縮 0 の行を残る行から作り直し、回転をどの拡縮でも直交にする: 着地(直し 0 回)
+
+## G12-GR48-IMPOSTOR-GBUFFER-P1 反復 3: 拡縮 0 の行を残る行から作り直し、個体の回転をどの拡縮でも直交にする(2026-12-05、run 20261205-074700 の反復 1、完了)
+- Done: `impostor_gbuffer.vert` の個体の回転 Q の取り出し(`ExtractWorldToObjectRotation`)で、長さ 0 の行を固定の軸で置き換えるのをやめ、残る行から作り直すようにした。最長の行に対する比が 1e-4 未満(または長さが 1e-12 未満)の行を退化とみなし、退化が 1 行なら残る 2 行の巡回の順の外積、2 行なら残る 1 行を軸にした直交の基底(補助の軸は、残る軸の成分の絶対値が最も小さいワールドの軸)、3 行なら単位行列にする。退化していない行は符号を残した正規化のままなので、回っていない個体・回転だけの個体・拡縮が 0 でない個体の Q は前と同じ(回っていない上半球の個体のセルの選び方も前と同じ)。Z 軸 45°・拡縮 (0,1,1) の個体は、拡縮が無い同じ回転の個体と同じ Q になる。負の拡縮(鏡映)は符号を残した直交行列のまま使うので、セルの選び方と法線は鏡映した形に合う(回転なし・拡縮 (-1,1,1) を +X から見ると -X 側のセルを選び、法線の X が反転する)。frag はこの Q を共有するので変えていない(視線の符号化・法線のワールドへの戻し・`gl_FragDepth` の補正の向きが同じ Q を使う)。
+- 確かめ: `impostor_gbuffer.vert`・`impostor_gbuffer.frag` を、BOM を除いた一時コピー(共通の include も BOM を除いた写しを先に探す `-I`)から glslc(`--target-env=vulkan1.2`)で通して終了コード 0。`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(Game.exe までリンク、`: error ` は 0 件)。numstat の 2 通りは一致(57 行追加・10 行削除)。証拠は `.harness/runs/20261205-074700/verify-G12-GR48-IMPOSTOR-GBUFFER-P1-U3.txt`。撮影・計測の確かめは回さない決まり。
+- 既知の限界: 鏡映した個体は、セルの中の絵の左右を反転しない(セルの選び方と法線だけが鏡映した形に合う)。拡縮 0 の個体も、板は今までどおり SizeWorld の大きさで描く。アトラスの法線は回転 Q だけでワールドへ戻し、非一様の拡縮の分(S⁻¹)は入れていない。2 行が退化した個体(線に潰れた形)の残る 2 軸は補助の軸から作るので、回っていない個体でも単位行列にはならない。
+- 人が見るときの見どころ: 木を回して置いた配置の層(G12-GR48-LAYER-SHADOW の経路)で、木の向きに合ったセルが選ばれ、陰影とメッシュとの境の前後が跳ばないこと。F11 のインポスターの見本が出るようになったら(上の要起票の `BoundsRadius` の件)、見本が地面と交わる所の前後(深度のアトラスがあれば `gl_FragDepth` が個体ごとの視線の分だけわずかに変わる)。
+- Next: G12-GR48-CROSSFADE、G12-GR48-LAYER-SHADOW。
+- Notes: 要起票: MatrixUtils::ExtractScale・ExtractRotationRowVector が論理行の長さを拡縮とみなし、列に拡縮を掛ける CreateWorldRowVector と食い違う(回転と非一様の拡縮を併せると、MegaGeometryScatterComponent.cpp:1068-1071 の境界半径が小さく出る)。
+- U4 拡縮 0 の行が 2 本の個体を元の座標軸から補い、退化のしきい値を下げて、軸にそろった個体の回転を変更前と同じにする: 着地(直し 0 回)
+
+## G12-GR48-IMPOSTOR-GBUFFER-P1 反復 4: 拡縮 0 の行が 2 本の個体と小さな拡縮で、軸にそろった個体の回転を変更前と同じにする(2026-12-05、run 20261205-074700 の反復 2、完了)
+- Done: `impostor_gbuffer.vert` の `ExtractWorldToObjectRotation` で、拡縮 0 の行が 2 本のときは補助の軸との外積をやめ、元の座標軸 e_{(v+1)%3} を残る軸に対して直交化して補い(ほぼ平行なら e_{(v+2)%3})、もう 1 行は残る 2 行の外積を e_{(v+2)%3} の側へ向けるようにした。退化のしきい値を最長の行の 1e-6 倍(下限 1e-18)へ下げ、0 でない小さな拡縮は普通に正規化する。回っていない個体の拡縮 (0,0,2)・(0.00001,0.00001,1)・(0,0,-2) は変更前と同じ回転(同じセル)になる。拡縮 0 が 1 行のときの外積と、回った個体(例: Z 軸 45°・拡縮 (0,1,1))の扱いは変えていない。
+- 確かめ: `impostor_gbuffer.vert`・`impostor_gbuffer.frag` を BOM を除いた一時コピーから glslc(`--target-env=vulkan1.2`)で通して終了コード 0。`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(Game.exe までリンク、`: error ` は 0 件)。numstat の 2 通りは一致(22/12)、BOM は残っている。
+- 既知の限界: 鏡映した個体は、セルの中の絵の左右を反転しない(セルの選び方と法線だけが鏡映した形に合う)。拡縮 0 の個体も、板は SizeWorld の大きさで描く。アトラスの法線は回転 Q だけでワールドへ戻し、非一様の拡縮の分(S⁻¹)は入れていない。拡縮 0 の行が 2 本の回った個体(線に潰れた形)は、残る軸まわりの回転が行列から決まらないので、元の座標軸から補った向きのセルになる(前の節の「回っていない個体でも単位行列にならない」は解消した)。
+- 人が見るときの見どころ: 前の節と同じ(木を回して置いた配置の層でセルが木の向きに合うこと、F11 の見本が地面と交わる所の前後)。
+- Next: G12-GR48-CROSSFADE、G12-GR48-LAYER-SHADOW。
+- Notes: 判断: 拡縮 0 の行が 1 本で残る 2 行の片方だけが負の個体(例: 回転なし・拡縮 (0,-1,1))は、done-when (3) の「残る 2 行の外積で作り直す」に従い、変更前と別のセル(拡縮 0 の軸まわりに 180° 回った向き)を選ぶ。この世界行列は Z 軸 180°・拡縮 (0,1,1) の個体と同じで区別できず、外積の向きは潰れた形をその向きから見た絵(左右も合う)になるため。(4) の「回っていない個体は変更前と同じ」は、拡縮 0 と片側の負の拡縮が重なるこの入力だけ外れる。
+- U5 拡縮 0 の見分けを行の成分の絶対値の最大で行い、0 でない行は最大で割ってから正規化する: 着地(直し 1 回)
+
+## G12-GR48-IMPOSTOR-GBUFFER-P1 反復 5: 拡縮 0 の見分けを成分の絶対値で行い、極小の拡縮でも個体の回転を保つ(2026-12-05、run 20261205-104823 の反復 1、完了)
+- Done: `impostor_gbuffer.vert` の `ExtractWorldToObjectRotation` で、拡縮 0 とみなす行を、成分の絶対値の最大 m が 1e-30 未満の行だけにした(最長の行との比 1e-6・下限 1e-18 で捨てるのをやめた)。それ以外の行は m で割ってから正規化する。GLSL の世界行列の上 3x3 は S·Q で、各行は Q の行に拡縮が掛かっただけなので、極小の拡縮の行も向きを正しく持つ。拡縮 0 の行が 1・2・3 行のときの補い方(外積・元の座標軸を直交化した基底・単位行列)は変えていない。frag は同じ Q を共有するので変えていない。
+- 新しい式を手で追った結果(GLSL の行 j = s_j · Rc の列 j):
+  - Y 軸 180°・拡縮 (1e-7,1,1e-7) → diag(-1,1,-1)。拡縮の無い Y 軸 180° と同じ(前の式は X・Z の行を捨てて単位行列になり、反対側のセルを選んでいた)。
+  - 回転なし・拡縮 (1e-7,-1,1) → diag(1,-1,1)。変更前と同じ。
+  - 回転なし・拡縮 (0,0,2) と (0.00001,0.00001,1) → どちらも単位行列。変更前と同じ。
+  - Z 軸 45°・拡縮 (0,1,1) → r0 = r1 × r2 = (t,t,0)、r1 = (-t,t,0)、r2 = (0,0,1)(t = √2/2)。拡縮の無い Z 軸 45° と同じ Q。
+  - 回転なし・拡縮 (0,-1,1) → r0 = (-1,0,0)、r1 = (0,-1,0)、r2 = (0,0,1)。外積の向き(下の既知の限界の例外)。
+- 確かめ: `impostor_gbuffer.vert`・`impostor_gbuffer.frag` を、BOM を除いた一時コピー(共通の include も BOM を除いた写しを先に探す `-I`)から glslc(`--target-env=vulkan1.2`)で通して終了コード 0。`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(Game.exe までリンク、`: error ` は 0 件)。numstat の 2 通りは一致(6/6)、BOM と CRLF は元のまま。撮影・計測の確かめは回さない決まり。
+- 既知の限界(この項目の全体):
+  - 拡縮 0 の行が 1 本あり、残る 2 本のうち 1 本だけが負の個体(例: 回転なし・拡縮 (0,-1,1)・(0,1,-1)・(-1,0,1))は、done-when (4) の例外として、変更前と反対側のセルを選ぶ。この世界行列は、拡縮 0 の軸まわりに 180° 回った正の拡縮の個体(例: Z 軸 180°・拡縮 (0,1,1))と同じで区別できないので、外積の向き(行列式 +1)に合わせた。どれも板に潰れた形で、散布の拡縮は正なので、実際の配置には出ない見込み。
+  - 鏡映した個体は、セルの中の絵の左右を反転しない(セルの選び方と法線だけが鏡映した形に合う)。
+  - アトラスの法線は回転 Q だけでワールドへ戻し、非一様の拡縮の分(S⁻¹)は入れていない。
+  - 拡縮 0 の行が 2 本の回った個体(線に潰れた形)は、残る軸まわりの回転が行列から決まらないので、元の座標軸から補った向きのセルになり、残る軸の向きによっては鏡映(行列式 -1)の基底になる。
+  - 板はカメラの右・上へ展開するので、X・Z の軸まわりに傾いた個体では、セルの絵の上と板の上がずれる。
+- 人が見るときの見どころ: 木を回して置いた配置の層(G12-GR48-LAYER-SHADOW の経路)で、木の向きに合ったセルが選ばれ、陰影とメッシュとの境の前後が跳ばないこと。F11 のインポスターの見本が出るようになったら(`BoundsRadius` の要起票)、前と見た目が変わらないこと。
+- Next: G12-GR48-CROSSFADE、G12-GR48-LAYER-SHADOW。
+
+- U1 絞ったクックで既存マニフェストに無い対象外の項目を焼いて足す: 着地(直し 2 回)
+- Done(SCN-MEGA-RT-SELECT-P1): `Scripts/CookAssets.ps1` の `-OnlyLogicalPath` で絞ったクックは、既存のマニフェストに無い対象外の項目を throw せず、`COOK_ASSETS cooked_missing_untargeted=<論理パス>` を出して対象と同じ手順で焼いてマニフェストに足す。その焼きが AssetCook で失敗したときは `COOK_ASSETS failed_missing_untargeted=<論理パス> exit=<n>` を出して載せずに続ける。既存のマニフェストにある対象外は今どおり引き継ぎ、manifest.json 自体が無いときの拒否は変えない。`-CheckStamps` では、manifest に無い対象外の項目を焼かずに飛ばす(以前は throw)。確かめ: AssetCook の Debug ビルド EXIT=0、`git grep` EXIT=0、一覧を 3 つ（GrasslandTerrain・GrasslandModels・InteriorLightModels）に絞った `-SpecDir` で空のマニフェストから 2 回回して両方 EXIT=0（1 回目 cooked_missing_untargeted 93 件・登録 103 件で草の場の項目が載る、2 回目は引き継ぎ 90 件）。
+- Next(SCN-MEGA-RT-SELECT-P1): 無し。
+- Notes(SCN-MEGA-RT-SELECT-P1): 全一覧の verify 3 行目は、空のマニフェストからだと荒野の地形を含む約 690 項目を Debug の AssetCook で焼くことになり数時間かかる。この枠（NorvesLib-1）には `build/CookedAssets/manifest.json` が無いので、verify 3 行目はそのままだと done-when が残せと言う「manifest.json が要ります」の拒否で落ちる（一覧を絞った確かめで代えた）。
+- Notes(SCN-MEGA-RT-SELECT-P1、2026-12-05 再開後): 絞ったクックの verify は外し、AssetCook の Debug ビルド・`cooked_missing_untargeted` の照合・manifest が無いときの拒否（`AggregateManifestPath -PathType Leaf`）が残ることの照合で確かめた（3 本とも EXIT=0）。外した理由は、合否が枠の manifest の有無で決まることと、全一覧だと数時間かかること。振る舞いの確かめは上の 3 一覧に絞った 2 回の実行（EXIT=0、cooked_missing_untargeted 93 件・登録 103 件、2 回目は引き継ぎ 90 件）による。全一覧での EXIT=0 は回していない。
+- Notes(SCN-MEGA-RT-SELECT-P1、2026-12-05 反復 2): `TASKS.md` の done-when と verify を判断役の書き換えのとおり直した(絞ったクックの verify 3 行目を、manifest が無いときの拒否が残ることの照合 `AggregateManifestPath -PathType Leaf` に置き換え)。3 本とも EXIT=0(AssetCook の Debug ビルド・`cooked_missing_untargeted` の照合・拒否の照合)。クックは実行していない。
+- Notes: 要起票: 今の AssetCook で焼けない GLB がある。`Models/Generated/sofa/sofa.glb`・`floor_lamp.glb`・`rug.glb`（ほか torch_post・campfire_ring・well・barrel・crate も）は TANGENT の長さが 1e-6 以下で exit=1、banana はクラスタのグループがページの上限を超えて exit=1（`CookAssets.ps1 -SpecDir` に InteriorLightModels.json を含めて回すと再現）。
+- U2 差し戻しの直し(同じパッケージの別の論理パスの誤った引き継ぎ・未登録の NVTRN 区画の印の入力・DEM 区画の接地の格子): 着地(直し 0 回)
+- Done(SCN-MEGA-RT-SELECT-P1、2026-12-05 反復 3): 絞ったクックの対象外の引き継ぎは、親項目の出力パッケージと論理パスの両方が一致するときだけにした(同じパッケージに古い論理パスが残っていても、新しい項目は未登録として焼いて足す)。NVTRN の区画の印の入力は `Invoke-CookEntry` の中で引き継ぎ判定の後に足すようにし、未登録の対象外として焼いた区画も対象と同じ印になる。未登録の対象外として焼いた DEM 区画でも接地の格子を更新する。
+- Next(SCN-MEGA-RT-SELECT-P1): 無し。
+- Notes(SCN-MEGA-RT-SELECT-P1、反復 3): 確かめは AssetCook の Debug ビルド(exit=0)・`cooked_missing_untargeted` の照合(exit=0)・manifest が無いときの拒否 `AggregateManifestPath -PathType Leaf` の照合(exit=0)・スクリプトの構文の検査(エラー 0 件)。クックは回していない。対象の項目と絞らないときの印は、入力と順番が前と同じ。
+- U3 2 周目の差し戻しの直し(引き継ぎの照合を kind・variant・大文字小文字まで・集約 manifest の書き込み判定を -cne・焼けなかった未登録を missing_entries に数える): 着地(直し 0 回)
+- Done(SCN-MEGA-RT-SELECT-P1、2026-12-05 反復 4): この反復の差分は次の 4 点だけ。1) 対象外の引き継ぎの親項目を、同じ `cooked_package` で `logical_path`・`kind`・`variant` が大文字小文字まで一致するもの(エンジンの `AssetManifest::Resolve` と同じ鍵)に限った。埋め込み画像を集める条件は変えていない。2) 集約 manifest の書き込み判定を `-cne` にし、大文字小文字だけの違いも書き直す。3) 焼けなかった未登録の対象外(`failed_missing_untargeted`)を `missing_entries` に数える。終了コードは 0 のまま。4) 上の Done の「`-CheckStamps` の動きは変えない」を実際の動き(manifest に無い対象外は焼かずに飛ばす)に直した。
+- Notes(SCN-MEGA-RT-SELECT-P1、反復 4): 確かめは AssetCook の Debug ビルド(exit=0)・`git grep` の 4 本(`cooked_missing_untargeted`・`AggregateManifestPath -PathType Leaf`・`existingJson -cne`・`variant -ceq`、いずれも exit=0)・スクリプトの構文の検査(エラー 0 件)。判定の部分をメモリ上で再現し、同じ `Cooked/Tile.nvpkg` に `Models/OldTile|model|high`・`Models/Tile|model|low`・`Models/Tile|texture|high`・`Models/tile|model|high` があるときは 4 例とも親が見つからず未登録として焼く側へ回り、`Models/Tile|model|high` と埋め込み画像の 2 項目なら親が見つかって 2 項目を引き継ぐことを確かめた。クックは回していない。
+- U4 3 周目の差し戻しの直し(状態ファイルの再利用の前に、前回の項目の論理パス・種類・変種・出力パッケージを照合する): 着地(直し 0 回)
+- Done(SCN-MEGA-RT-SELECT-P1、2026-12-05 反復 5): 状態ファイルの印が一致しても、前回の項目 `$state.asset` の `cooked_package`(`-eq`)と `logical_path`・`kind`・`variant`(`-ceq`)が今の要求と一致しなければ再利用せず焼き直す(`Test-CookStateAssetMatch`)。欄の欠落・`$null`・文字列以外は不一致。`-CheckStamps` では不一致を `stale` と出す。印の形式と状態ファイルの欄は変えていない。この反復の差分はこの 1 点だけ。
+- Notes(SCN-MEGA-RT-SELECT-P1、反復 5): 確かめは構文検査(エラー 0)・照合のメモリ上の再現(`Models/Tile|model|high` だけ一致、`texture`・`low`・`Models/tile`・`kind` 欠落は不一致)・AssetCook の Debug ビルド(exit=0)・`git grep` の 4 本(exit=0)。クックは回していない。AssetCook が書く `kind`・`variant`・`logical_path` は要求の値のままなので、前回このスクリプトが書いた状態は新しい照合も通り、焼き直しは増えない見込み。
+- U5 4 周目の差し戻しの直し(論理パス・種類・変種と集約 manifest の比較を序数比較の Test-OrdinalEqual にまとめ、-ceq・-cne を無くす): 着地(直し 0 回)
+- Done(SCN-MEGA-RT-SELECT-P1、2026-12-05 反復 6): `Scripts/CookAssets.ps1` に `[string]::Equals(a, b, [System.StringComparison]::Ordinal)` を包む `Test-OrdinalEqual` を足し、状態ファイルの照合(`Test-CookStateAssetMatch`)・対象外の引き継ぎの親項目の照合の `logical_path`・`kind`・`variant` と、集約マニフェストの書き込み判定をこれに替えた(エンジンの `AssetManifest::Resolve` のバイト列の一致と同じ)。スクリプトに `-ceq`・`-cne` は残っていない。冒頭の説明に、状態ファイルの前回の項目が違えば印が同じでも焼き直すことを足した。`cooked_package` は `-eq` のまま。
+- Next(SCN-MEGA-RT-SELECT-P1): 無し。
+- Notes(SCN-MEGA-RT-SELECT-P1、反復 6): 確かめは構文検査(エラー 0)・メモリ上の再現(NFC の `Models/`+U+30AC と NFD の `Models/`+U+30AB U+3099 は False で状態の照合も False・親項目も見つからない、`Models/Tile` と `Models/tile` は False、完全一致は True、`$null` と文字列は False で集約マニフェストが無いときは書き込む)・AssetCook の Debug ビルド(exit=0)・`git grep` の 3 本(`cooked_missing_untargeted`・`AggregateManifestPath -PathType Leaf`・`function Test-OrdinalEqual`)と `-ceq|-cne` が 0 件の照合(すべて exit=0)・`git diff --numstat` と `--ignore-cr-at-eol --numstat` の一致(20/6)。クックは実行していない。範囲の外(直さない): `cooked_package` の大文字小文字を区別しない照合、論理パスの Unicode の正規化、状態ファイルが一致して焼かずに再利用した未登録の対象外を `skipped` に数えること。古い manifest の枠で絞ったクックが EXIT=0 で終わるかは、次に `-OnlyLogicalPath` を使うタスクを走らせたときに分かる。

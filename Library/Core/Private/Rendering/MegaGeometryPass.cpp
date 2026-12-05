@@ -5472,6 +5472,7 @@ namespace NorvesLib::Core::Rendering
             currentContract.SceneResyncCount = m_SceneResyncCount;
             currentContract.CameraId = command.MainCamera.CameraId;
             currentContract.SourceCameraId = command.MainCamera.SourceCameraId;
+            currentContract.CutSerial = command.MainCamera.CutSerial;
             currentContract.ViewId = command.ViewId;
             currentContract.ViewportId = command.ViewportId;
             const uint32_t previousHiZIndex = m_HiZIndex;
