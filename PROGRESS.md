@@ -15415,3 +15415,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: AssetCook と Game の Debug ビルドは終了コード 0。sofa・crate・banana と floor_lamp・rug・torch_post・campfire_ring・well・barrel の cook はすべて EXIT=0（置き換えは sofa 6・crate 7・floor_lamp 4・rug 10・torch_post 1・campfire_ring 1・well 88・barrel 19 頂点）。
 - 人が見るときの見どころ: 全体のクックし直しの後、mega-bananas の遠景（根が 2 クラスタのまま）と、night-village・室内のシーンの家具・小物の法線の見た目。撮影・計測の確かめは回さない決まり。
 - Next: 人待ちの SCN-MEGA-RT-SELECT-P1（`-OnlyLogicalPath` の拒否）。
+- U4 接線を置き換えた数の警告を、頂点の拡張の組み立てが成功した後に出す: 着地(直し 0 回)

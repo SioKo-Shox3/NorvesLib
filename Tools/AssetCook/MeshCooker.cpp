@@ -2877,6 +2877,13 @@ namespace NorvesLib::Tools::AssetCook
                     input.NodeDeterminant = nodeTransform.Determinant;
                 }
 
+                AnsiString extraError;
+                if (!AssetImport::BuildMeshVertexExtras(input, vertexExtras, extraError))
+                {
+                    error = extraError;
+                    return false;
+                }
+
                 size_t zeroLengthTangentCount = 0;
                 for (size_t i = 0; i < tangents.size(); i += 4)
                 {
@@ -2896,13 +2903,6 @@ namespace NorvesLib::Tools::AssetCook
                                  "AssetCook warning: asset=%.*s TANGENT の xyz の長さが 1e-6 以下の頂点 %zu 個を "
                                  "UV から生成した接線に置き換えました\n",
                                  assetLength, logicalPath.data(), zeroLengthTangentCount);
-                }
-
-                AnsiString extraError;
-                if (!AssetImport::BuildMeshVertexExtras(input, vertexExtras, extraError))
-                {
-                    error = extraError;
-                    return false;
                 }
             }
 
