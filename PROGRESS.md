@@ -15280,3 +15280,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 3 周目の差し戻しの直し(状態ファイルの再利用の前に、前回の項目の論理パス・種類・変種・出力パッケージを照合する): 着地(直し 0 回)
 - Done(SCN-MEGA-RT-SELECT-P1、2026-12-05 反復 5): 状態ファイルの印が一致しても、前回の項目 `$state.asset` の `cooked_package`(`-eq`)と `logical_path`・`kind`・`variant`(`-ceq`)が今の要求と一致しなければ再利用せず焼き直す(`Test-CookStateAssetMatch`)。欄の欠落・`$null`・文字列以外は不一致。`-CheckStamps` では不一致を `stale` と出す。印の形式と状態ファイルの欄は変えていない。この反復の差分はこの 1 点だけ。
 - Notes(SCN-MEGA-RT-SELECT-P1、反復 5): 確かめは構文検査(エラー 0)・照合のメモリ上の再現(`Models/Tile|model|high` だけ一致、`texture`・`low`・`Models/tile`・`kind` 欠落は不一致)・AssetCook の Debug ビルド(exit=0)・`git grep` の 4 本(exit=0)。クックは回していない。AssetCook が書く `kind`・`variant`・`logical_path` は要求の値のままなので、前回このスクリプトが書いた状態は新しい照合も通り、焼き直しは増えない見込み。
+- U5 4 周目の差し戻しの直し(論理パス・種類・変種と集約 manifest の比較を序数比較の Test-OrdinalEqual にまとめ、-ceq・-cne を無くす): 着地(直し 0 回)

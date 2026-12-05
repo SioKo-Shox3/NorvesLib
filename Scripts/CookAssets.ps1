@@ -35,6 +35,7 @@
 # 元画像が無い項目は飛ばし、"COOK_ASSETS missing=<path>" を出す（クックの失敗にはしない）。
 #
 # 対象を絞る: -OnlyLogicalPath（ワイルドカード可。論理パスと -like で照合）に合う項目を焼く（印が同じなら飛ばす。-Force で焼き直す）。
+# 状態ファイルの前回の項目と出力パッケージ・論理パス・種類・変種を照合し、違いがあれば印が同じでも焼き直す。
 # 対象外の項目が既存の manifest.json にあればそのまま引き継ぐ（パッケージにも状態にも触れない）。
 # 既存のマニフェストに無い対象外の項目は COOK_ASSETS cooked_missing_untargeted=<論理パス> を出し、対象と同じ手順で処理して加える。
 # 未登録の対象外項目を焼けなければ COOK_ASSETS failed_missing_untargeted=<論理パス> を出し、missing_entries に数えて、マニフェストに載せずに続ける。
@@ -480,6 +481,16 @@ function Test-OnlyTarget {
     return $false
 }
 
+# 文字列の一致はエンジンの照合に合わせて序数比較で判定する。
+function Test-OrdinalEqual {
+    param([object]$A, [object]$B)
+
+    if (($A -isnot [string]) -or ($B -isnot [string])) {
+        return $false
+    }
+    return [string]::Equals($A, $B, [System.StringComparison]::Ordinal)
+}
+
 function Test-CookStateAssetMatch {
     param(
         [object]$State,
@@ -506,9 +517,9 @@ function Test-CookStateAssetMatch {
     }
 
     return ($asset.cooked_package -eq $CookedPackage) -and
-        ($asset.logical_path -ceq $LogicalPath) -and
-        ($asset.kind -ceq $Kind) -and
-        ($asset.variant -ceq $Variant)
+        (Test-OrdinalEqual $asset.logical_path $LogicalPath) -and
+        (Test-OrdinalEqual $asset.kind $Kind) -and
+        (Test-OrdinalEqual $asset.variant $Variant)
 }
 
 function Invoke-CookEntry {
@@ -530,13 +541,16 @@ function Invoke-CookEntry {
     )
 
     $script:LastCookEntryMissingUntargeted = $false
-    # 同じパッケージで、論理パス・種類・変種が大文字小文字まで一致する親項目があれば、埋め込みの画像も含めて引き継ぐ
+    # 同じパッケージで、論理パス・種類・変種がエンジンと同じ序数比較で一致する親項目があれば、埋め込みの画像も含めて引き継ぐ
     if (($script:OnlyPatterns.Count -gt 0) -and (-not (Test-OnlyTarget -LogicalPath $LogicalPath))) {
         $carried = @($script:PreviousAssets | Where-Object {
                 ($_.cooked_package -eq $CookedPackage) -or $_.cooked_package.StartsWith("$CookedPackage.")
             })
         $carriedParent = $carried | Where-Object {
-            ($_.cooked_package -eq $CookedPackage) -and ($_.logical_path -ceq $LogicalPath) -and ($_.kind -ceq $Kind) -and ($_.variant -ceq $Variant)
+            ($_.cooked_package -eq $CookedPackage) -and
+                (Test-OrdinalEqual $_.logical_path $LogicalPath) -and
+                (Test-OrdinalEqual $_.kind $Kind) -and
+                (Test-OrdinalEqual $_.variant $Variant)
         } | Select-Object -First 1
         if ($null -ne $carriedParent) {
             $script:untouchedCount++
@@ -1194,7 +1208,7 @@ $existingJson = $null
 if (Test-Path -LiteralPath $AggregateManifestPath -PathType Leaf) {
     $existingJson = [System.IO.File]::ReadAllText($AggregateManifestPath)
 }
-if ($existingJson -cne $aggregateJson) {
+if (-not (Test-OrdinalEqual $existingJson $aggregateJson)) {
     Write-TextUtf8 -Path $AggregateManifestPath -Text $aggregateJson
 }
 
