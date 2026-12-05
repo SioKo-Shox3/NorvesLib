@@ -3136,6 +3136,7 @@ namespace NorvesLib::RHI::Vulkan
                     AppendEnumKey(key, binding.type);
                     AppendEnumKey(key, binding.stages);
                     key.push_back(binding.count);
+                    key.push_back(binding.bUpdateAfterBind ? 1u : 0u);
                 }
             }
         }
@@ -3645,7 +3646,8 @@ namespace NorvesLib::RHI::Vulkan
         };
 
         const vk::PhysicalDeviceLimits &limits = m_deviceProperties.limits;
-        if (bHasStandardArrayBinding &&
+        // 通常の上限には update-after-bind の印が無いセットだけを数える。
+        if ((bHasStandardArrayBinding || bHasUpdateAfterBindSet) &&
             !checkLimits(bHasUpdateAfterBindSet,
                          limits.maxPerStageDescriptorSamplers,
                          limits.maxPerStageDescriptorSampledImages,

@@ -15149,3 +15149,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 既知の限界: 1024 要素を超える配列の実機での確保と、非対応の装置で呼び手が印の無い構成へ戻る動きは、印を付ける使い手が無いので動かしていない。印付きのセットの単独作成(`CreateDescriptorSet`)の pool は、印の無い作成と同じ 10 セット分。
 - 人が見るときの見どころ: この項目だけでは見た目は変わらない。使い手の G18-GR104-MASKED-ANYHIT ができたら、切り抜きの材質(葉・草)の光線の当たりで、アルファの抜けが効いていること。
 - Next: G18-GR104-MASKED-ANYHIT に `after: G18-GR104-RHI-UAB-ARRAY` を足して todo に戻す(判断役の決定 `blocked/resolved/G18-GR104-MASKED-ANYHIT.md` のとおり)。
+- U4 差し戻しの直し(パイプラインのキャッシュのキー・上限の検査・印付きセットの差分の書き込み): 着地(直し 0 回)

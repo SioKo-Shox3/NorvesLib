@@ -317,7 +317,7 @@ namespace NorvesLib::RHI::Vulkan
                 AccelerationStructure
             };
 
-            ResourceType type;
+            ResourceType type = ResourceType::Buffer;
             BufferPtr buffer;
             TexturePtr texture;
             SamplerPtr sampler;
@@ -325,6 +325,9 @@ namespace NorvesLib::RHI::Vulkan
             uint64_t offset = 0;
             uint64_t range = VK_WHOLE_SIZE;
             int32_t mipLevel = -1; // -1 = 全ミップ（デフォルト）、0+ = 特定ミップ
+            bool bDirty = true;
+
+            void SetIfChanged(const BindingInfo &info);
         };
 
         UnorderedMap<uint32_t, BindingInfo> m_bindings;

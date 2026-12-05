@@ -534,6 +534,17 @@ namespace NorvesLib::RHI::Vulkan
         }
     }
 
+    void VulkanDescriptorSet::BindingInfo::SetIfChanged(const BindingInfo &info)
+    {
+        if (type != info.type || buffer != info.buffer || texture != info.texture ||
+            sampler != info.sampler || accelerationStructure != info.accelerationStructure ||
+            offset != info.offset || range != info.range || mipLevel != info.mipLevel)
+        {
+            *this = info;
+            bDirty = true;
+        }
+    }
+
     void VulkanDescriptorSet::BindConstantBuffer(uint32_t binding, BufferPtr buffer, uint32_t offset, uint32_t size)
     {
         BindingInfo info;
@@ -542,7 +553,7 @@ namespace NorvesLib::RHI::Vulkan
         info.offset = offset;
         info.range = size;
 
-        m_bindings[binding] = info;
+        m_bindings[binding].SetIfChanged(info);
         m_bNeedsUpdate = true;
     }
 
@@ -554,7 +565,7 @@ namespace NorvesLib::RHI::Vulkan
         info.offset = offset;
         info.range = size;
 
-        m_bindings[binding] = info;
+        m_bindings[binding].SetIfChanged(info);
         m_bNeedsUpdate = true;
     }
 
@@ -586,7 +597,7 @@ namespace NorvesLib::RHI::Vulkan
         info.type = BindingInfo::ResourceType::AccelerationStructure;
         info.accelerationStructure = accelerationStructure;
 
-        m_bindings[binding] = info;
+        m_bindings[binding].SetIfChanged(info);
         m_bNeedsUpdate = true;
         return true;
     }
@@ -594,19 +605,11 @@ namespace NorvesLib::RHI::Vulkan
     void VulkanDescriptorSet::BindTexture(uint32_t binding, TexturePtr texture)
     {
         // CombinedImageSamplerの場合、既存のサンプラーを保持してマージする
-        auto it = m_bindings.find(binding);
-        if (it != m_bindings.end() && it->second.sampler)
-        {
-            it->second.type = BindingInfo::ResourceType::Texture;
-            it->second.texture = texture;
-        }
-        else
-        {
-            BindingInfo info;
-            info.type = BindingInfo::ResourceType::Texture;
-            info.texture = texture;
-            m_bindings[binding] = info;
-        }
+        BindingInfo &current = m_bindings[binding];
+        BindingInfo info = current.sampler ? current : BindingInfo{};
+        info.type = BindingInfo::ResourceType::Texture;
+        info.texture = texture;
+        current.SetIfChanged(info);
         m_bNeedsUpdate = true;
     }
 
@@ -628,7 +631,8 @@ namespace NorvesLib::RHI::Vulkan
         info.type = BindingInfo::ResourceType::Texture;
         info.texture = texture;
         info.sampler = sampler;
-        m_arrayElementBindings[(static_cast<uint64_t>(binding) << 32u) | arrayElement] = info;
+        const uint64_t key = (static_cast<uint64_t>(binding) << 32u) | arrayElement;
+        m_arrayElementBindings[key].SetIfChanged(info);
         m_bNeedsUpdate = true;
         return true;
     }
@@ -639,7 +643,7 @@ namespace NorvesLib::RHI::Vulkan
         info.type = BindingInfo::ResourceType::Texture;
         info.texture = texture;
 
-        m_bindings[binding] = info;
+        m_bindings[binding].SetIfChanged(info);
         m_bNeedsUpdate = true;
     }
 
@@ -650,25 +654,22 @@ namespace NorvesLib::RHI::Vulkan
         info.texture = texture;
         info.mipLevel = static_cast<int32_t>(mipLevel);
 
-        m_bindings[binding] = info;
+        m_bindings[binding].SetIfChanged(info);
         m_bNeedsUpdate = true;
     }
 
     void VulkanDescriptorSet::BindSampler(uint32_t binding, SamplerPtr sampler)
     {
         // CombinedImageSamplerの場合、既存のテクスチャを保持してマージする
-        auto it = m_bindings.find(binding);
-        if (it != m_bindings.end() && it->second.texture)
+        BindingInfo &current = m_bindings[binding];
+        BindingInfo info;
+        info.type = BindingInfo::ResourceType::Sampler;
+        if (current.texture)
         {
-            it->second.sampler = sampler;
+            info = current;
         }
-        else
-        {
-            BindingInfo info;
-            info.type = BindingInfo::ResourceType::Sampler;
-            info.sampler = sampler;
-            m_bindings[binding] = info;
-        }
+        info.sampler = sampler;
+        current.SetIfChanged(info);
         m_bNeedsUpdate = true;
     }
 
@@ -749,8 +750,29 @@ namespace NorvesLib::RHI::Vulkan
         m_trackedBufferReferences.clear();
 #endif
 
+        const bool bWriteDirtyOnly = m_layout->IsUpdateAfterBind();
         for (const auto &[binding, info] : m_bindings)
         {
+            TSharedPtr<VulkanBuffer> vkBuffer;
+            if (info.type == BindingInfo::ResourceType::Buffer)
+            {
+                vkBuffer = DynamicPointerCast<VulkanBuffer>(info.buffer);
+                if (!vkBuffer)
+                {
+                    throw std::runtime_error("無効なバッファです");
+                }
+
+#if NORVES_FRAME_RESOURCE_WRITE_TRACKING
+                // 記述子を書き直さない束縛も、参照するバッファの一覧に含める。
+                m_trackedBufferReferences.push_back(TrackedBufferReference{
+                    vkBuffer.get(), info.offset, info.range == 0 || info.range == VK_WHOLE_SIZE ? ~0ull : info.range});
+#endif
+            }
+            if (bWriteDirtyOnly && !info.bDirty)
+            {
+                continue;
+            }
+
             vk::WriteDescriptorSet writeDesc;
             writeDesc.dstSet = m_descriptorSet;
             writeDesc.dstBinding = binding;
@@ -758,14 +780,8 @@ namespace NorvesLib::RHI::Vulkan
             writeDesc.descriptorCount = 1;
             writeDesc.descriptorType = GetVkDescriptorType(binding);
 
-            if (info.type == BindingInfo::ResourceType::Buffer)
+            if (vkBuffer)
             {
-                auto vkBuffer = DynamicPointerCast<VulkanBuffer>(info.buffer);
-                if (!vkBuffer)
-                {
-                    throw std::runtime_error("無効なバッファです");
-                }
-
                 vk::DescriptorBufferInfo bufferInfo;
                 bufferInfo.buffer = vkBuffer->GetVkBuffer();
                 bufferInfo.offset = info.offset;
@@ -773,10 +789,6 @@ namespace NorvesLib::RHI::Vulkan
 
                 bufferInfos.push_back(bufferInfo);
                 writeDesc.pBufferInfo = &bufferInfos.back();
-#if NORVES_FRAME_RESOURCE_WRITE_TRACKING
-                m_trackedBufferReferences.push_back(TrackedBufferReference{
-                    vkBuffer.get(), info.offset, info.range == 0 || info.range == VK_WHOLE_SIZE ? ~0ull : info.range});
-#endif
             }
             else if (info.type == BindingInfo::ResourceType::Texture)
             {
@@ -861,6 +873,11 @@ namespace NorvesLib::RHI::Vulkan
 
         for (const auto &[key, info] : m_arrayElementBindings)
         {
+            if (bWriteDirtyOnly && !info.bDirty)
+            {
+                continue;
+            }
+
             const uint32_t binding = static_cast<uint32_t>(key >> 32u);
             const uint32_t arrayElement = static_cast<uint32_t>(key & 0xFFFFFFFFu);
             auto vkTexture = DynamicPointerCast<VulkanTexture>(info.texture);
@@ -895,6 +912,18 @@ namespace NorvesLib::RHI::Vulkan
                 descriptorWrites.data(),
                 0,
                 nullptr);
+            if (bWriteDirtyOnly)
+            {
+                // 書き込みの準備に失敗した場合は、次の Update で再試行できるよう印を残す。
+                for (auto &entry : m_bindings)
+                {
+                    entry.second.bDirty = false;
+                }
+                for (auto &entry : m_arrayElementBindings)
+                {
+                    entry.second.bDirty = false;
+                }
+            }
         }
 
         return static_cast<uint32_t>(descriptorWrites.size());
