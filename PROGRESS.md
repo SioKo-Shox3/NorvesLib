@@ -15293,3 +15293,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(全単位を着地した先頭と同じ木で `SurfaceAnchorLockOnTarget.cpp` を再コンパイルし、Game.exe までリンク。新しいコンパイラの警告なし)。numstat の 2 通りは一致。試験・撮影・計測は回さない決まりなので回していない(done-when (6) の試験も作っていない)。
 - 既知の限界: 相手が描画の補間に入っていて刺さった物が入っていない組では、刺さった物は物理のワールドの変換に置かれるので、描画では補間の分だけ表面からずれて見えうる(注視点は描画の空間で求める)。`*.attack.json`・`*.hurtboxes.json` に `stab`・`anchorJoints` を書いた資産はまだ無く、戦闘スライスで突き立てが起きる場面は無い。
 - U9 相手のワールド変換と関節の変換の逆行列を小さいスケールでも求め、特異な変換を明示的に拒否する: 着地(直し 0 回)
+- U10 LOD0 の固定を Component で数え、付け替えられた Component にも元の値を戻す: 着地(直し 0 回)

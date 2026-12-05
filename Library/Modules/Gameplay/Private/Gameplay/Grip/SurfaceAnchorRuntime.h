@@ -1,4 +1,4 @@
-﻿// 相手ごとの LOD0 固定と表面アンカーの通知を管理する。
+﻿// メッシュ Component ごとの LOD0 固定と表面アンカーの通知を管理する。
 #pragma once
 
 #include "Container/VariableArray.h"
@@ -30,6 +30,7 @@ namespace NorvesLib::Modules::Gameplay::Grip
     private:
         struct LodLock
         {
+            // 元の LOD を戻すときに最初に探す Entity。
             Core::EntityHandle Target;
             uint64_t MeshComponentId;
             size_t Count;
