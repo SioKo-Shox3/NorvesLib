@@ -347,7 +347,8 @@ namespace NorvesLib::Core
         if (m_SplitMesh)
         {
             surfaceSamples = m_SplitMesh->SurfaceSamples;
-            if (!m_SplitMesh->LodTables.IsEmpty() && !m_SplitMesh->LodIndices.empty())
+            // LOD0 だけを焼いた資産でも、LOD と部位の表を検査する。
+            if (!m_SplitMesh->LodTables.IsEmpty())
             {
                 renderIndices.insert(renderIndices.end(), m_SplitMesh->LodIndices.begin(), m_SplitMesh->LodIndices.end());
                 const auto status = Skeletal::SplitWire::ValidateSkinLodTables(m_SplitMesh->LodTables,
