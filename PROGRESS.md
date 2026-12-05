@@ -15274,3 +15274,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done(SCN-MEGA-RT-SELECT-P1、2026-12-05 反復 3): 絞ったクックの対象外の引き継ぎは、親項目の出力パッケージと論理パスの両方が一致するときだけにした(同じパッケージに古い論理パスが残っていても、新しい項目は未登録として焼いて足す)。NVTRN の区画の印の入力は `Invoke-CookEntry` の中で引き継ぎ判定の後に足すようにし、未登録の対象外として焼いた区画も対象と同じ印になる。未登録の対象外として焼いた DEM 区画でも接地の格子を更新する。
 - Next(SCN-MEGA-RT-SELECT-P1): 無し。
 - Notes(SCN-MEGA-RT-SELECT-P1、反復 3): 確かめは AssetCook の Debug ビルド(exit=0)・`cooked_missing_untargeted` の照合(exit=0)・manifest が無いときの拒否 `AggregateManifestPath -PathType Leaf` の照合(exit=0)・スクリプトの構文の検査(エラー 0 件)。クックは回していない。対象の項目と絞らないときの印は、入力と順番が前と同じ。
+- U3 2 周目の差し戻しの直し(引き継ぎの照合を kind・variant・大文字小文字まで・集約 manifest の書き込み判定を -cne・焼けなかった未登録を missing_entries に数える): 着地(直し 0 回)

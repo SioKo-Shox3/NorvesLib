@@ -37,7 +37,7 @@
 # 対象を絞る: -OnlyLogicalPath（ワイルドカード可。論理パスと -like で照合）に合う項目を焼く（印が同じなら飛ばす。-Force で焼き直す）。
 # 対象外の項目が既存の manifest.json にあればそのまま引き継ぐ（パッケージにも状態にも触れない）。
 # 既存のマニフェストに無い対象外の項目は COOK_ASSETS cooked_missing_untargeted=<論理パス> を出し、対象と同じ手順で処理して加える。
-# 未登録の対象外項目を焼けなければ COOK_ASSETS failed_missing_untargeted=<論理パス> を出し、マニフェストに載せずに続ける。
+# 未登録の対象外項目を焼けなければ COOK_ASSETS failed_missing_untargeted=<論理パス> を出し、missing_entries に数えて、マニフェストに載せずに続ける。
 # manifest.json 自体が無ければ失敗する（先に全体をクックする）。
 #
 # 印だけ照らす: -CheckStamps は焼かず、-OnlyLogicalPath に合う項目ごとに今の入力から印を求めて状態の印と比べ、
@@ -499,13 +499,13 @@ function Invoke-CookEntry {
     )
 
     $script:LastCookEntryMissingUntargeted = $false
-    # 同じパッケージと論理パスの親項目があれば、埋め込みの画像も含めて引き継ぐ
+    # 同じパッケージで、論理パス・種類・変種が大文字小文字まで一致する親項目があれば、埋め込みの画像も含めて引き継ぐ
     if (($script:OnlyPatterns.Count -gt 0) -and (-not (Test-OnlyTarget -LogicalPath $LogicalPath))) {
         $carried = @($script:PreviousAssets | Where-Object {
                 ($_.cooked_package -eq $CookedPackage) -or $_.cooked_package.StartsWith("$CookedPackage.")
             })
         $carriedParent = $carried | Where-Object {
-            ($_.cooked_package -eq $CookedPackage) -and ($_.logical_path -eq $LogicalPath)
+            ($_.cooked_package -eq $CookedPackage) -and ($_.logical_path -ceq $LogicalPath) -and ($_.kind -ceq $Kind) -and ($_.variant -ceq $Variant)
         } | Select-Object -First 1
         if ($null -ne $carriedParent) {
             $script:untouchedCount++
@@ -639,6 +639,7 @@ function Invoke-CookEntry {
     if ($LASTEXITCODE -ne 0) {
         if ($script:LastCookEntryMissingUntargeted) {
             Write-Host "COOK_ASSETS failed_missing_untargeted=$LogicalPath exit=$LASTEXITCODE"
+            $script:missingEntryCount++
             Remove-Item -LiteralPath $script:TemporaryManifestPath -ErrorAction SilentlyContinue
             return $null
         }
@@ -1160,7 +1161,7 @@ $existingJson = $null
 if (Test-Path -LiteralPath $AggregateManifestPath -PathType Leaf) {
     $existingJson = [System.IO.File]::ReadAllText($AggregateManifestPath)
 }
-if ($existingJson -ne $aggregateJson) {
+if ($existingJson -cne $aggregateJson) {
     Write-TextUtf8 -Path $AggregateManifestPath -Text $aggregateJson
 }
 
