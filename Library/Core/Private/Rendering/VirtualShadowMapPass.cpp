@@ -556,7 +556,8 @@ namespace NorvesLib::Core::Rendering
                                    const FoliageScene& scene,
                                    const WindParameters& wind,
                                    const CameraProxy& camera,
-                                   double totalTime,
+                                   double gameTotalTime,
+                                   double wallTotalTime,
                                    const VirtualShadowMapClipmap& clipmap,
                                    const VirtualShadowMap::CasterSliceTable* slices,
                                    const WorldFieldState& fieldState,
@@ -568,11 +569,11 @@ namespace NorvesLib::Core::Rendering
             state.FoliagePriority0Farthest = 0.0f;
             state.FoliagePriority0OverBudget = 0;
             std::fill(std::begin(state.FoliageLodPlants), std::end(state.FoliageLodPlants), 0u);
-            // GBuffer の描画（FoliagePass）と同じ風の向きと時計
+            // GBuffer の描画（FoliagePass）と同じ風向を使う。共通の風はゲームの時間、従来の風は壁時計で進める。
             if (wind.bEnabled)
             {
                 WindDirectionXZ(wind, state.FoliageWind[0], state.FoliageWind[1]);
-                state.FoliageWind[2] = WindClockSeconds(totalTime);
+                state.FoliageWind[2] = WindClockSeconds(gameTotalTime);
                 state.FoliageWind[3] = wind.GustFrequencyHz;
                 state.FoliageWindParams[0] = wind.BaseSpeed;
                 state.FoliageWindParams[1] = wind.GustScaleMeters;
@@ -582,7 +583,7 @@ namespace NorvesLib::Core::Rendering
             else
             {
                 FoliageWindDirection(scene.Wind, state.FoliageWind[0], state.FoliageWind[1]);
-                state.FoliageWind[2] = FoliageWindClock(totalTime, scene.Wind);
+                state.FoliageWind[2] = FoliageWindClock(wallTotalTime, scene.Wind);
                 state.FoliageWind[3] = 0.0f;
                 state.FoliageWindParams[0] = scene.Wind.GustSpeed;
                 state.FoliageWindParams[1] = scene.Wind.GustScale;
@@ -1609,7 +1610,7 @@ namespace NorvesLib::Core::Rendering
         if (context.SnapshotFoliage && !context.SnapshotFoliage->IsEmpty() && camera)
         {
             CollectFoliageCasters(m_Device, state, *context.SnapshotFoliage, context.Wind, *camera,
-                                   context.ExtensionFrame.GameTotalTime, clipmap, slices,
+                                   context.ExtensionFrame.GameTotalTime, context.TotalTime, clipmap, slices,
                                    context.PhysicalLighting.WorldField.Current, fieldConstants, bFieldRecentlyActive);
         }
 

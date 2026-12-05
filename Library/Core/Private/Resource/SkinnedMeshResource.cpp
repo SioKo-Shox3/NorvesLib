@@ -54,18 +54,16 @@ namespace NorvesLib::Core
     {
         if (m_bSplitV1)
         {
-            // 表がある split だけ、粒の放出が GPU から頂点と標本を読むための lease を作る。
-            // 表が無い split は従来どおり lease を持たない。
-            if (m_SplitMesh && !m_SplitMesh->SurfaceSamples.empty())
+            // split の頂点・索引・submesh と MATS 順の slot 名から描画 lease を作る。
+            // lease を作れなければ読み込みを失敗にする。
+            RefreshRenderAssetLease();
+            if (!m_SplitMesh || !m_RenderAssetLease)
             {
-                RefreshRenderAssetLease();
+                SetResourceState(ResourceState::Failed);
+                return false;
             }
-            else
-            {
-                ReleaseRenderAssetLease();
-            }
-            SetResourceState(m_SplitMesh ? ResourceState::Loaded : ResourceState::Failed);
-            return bool(m_SplitMesh);
+            SetResourceState(ResourceState::Loaded);
+            return true;
         }
         RefreshRenderAssetLease();
         if (!m_RenderAssetLease)
@@ -292,7 +290,7 @@ namespace NorvesLib::Core
     void SkinnedMeshResource::RefreshRenderAssetLease()
     {
         ReleaseRenderAssetLease();
-        if (m_bSplitV1 && (!m_SplitMesh || m_SplitMesh->SurfaceSamples.empty()))
+        if (m_bSplitV1 && !m_SplitMesh)
         {
             return;
         }

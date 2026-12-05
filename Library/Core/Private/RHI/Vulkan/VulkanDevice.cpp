@@ -4468,6 +4468,7 @@ namespace NorvesLib::RHI::Vulkan
                 (m_enabledDeviceFeatures.drawIndirectFirstInstance == VK_TRUE);
             m_Capabilities.bMultiDrawIndirect =
                 (m_enabledDeviceFeatures.multiDrawIndirect == VK_TRUE);
+            m_Capabilities.MaxDrawIndirectCount = m_deviceProperties.limits.maxDrawIndirectCount;
             m_Capabilities.bTextureCompressionBC =
                 (m_enabledDeviceFeatures.textureCompressionBC == VK_TRUE);
             m_Capabilities.bGeometryShader =
