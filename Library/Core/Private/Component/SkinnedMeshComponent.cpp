@@ -846,6 +846,7 @@ namespace NorvesLib::Core::Component
         }
         outProxy.BonePalette = m_Pose.BonePalette;
         outProxy.AnimatedBounds = m_Pose.AnimatedBounds;
+        outProxy.PartBounds = m_Pose.PartBounds;
         outProxy.bCastShadow = getbCastShadow().Get();
         outProxy.MinLod = m_MinLod;
         outProxy.ForcedLod = m_ForcedLod;
