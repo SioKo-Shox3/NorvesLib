@@ -116,12 +116,46 @@ namespace NorvesLib::Core::Scatter
             const Math::Quaternion tilt(axis, angle * std::clamp(slopeFollow, 0.0f, 1.0f));
             return tilt * Math::Quaternion(up, value.YawRadians);
         }
-    } // namespace
+    } // 無名名前空間
+
+    class ScatterSystem::WorldWatch final : public UnknownImpl
+    {
+    public:
+        WorldWatch(ScatterSystem& system, World& world) : System(system), WatchedWorld(world)
+        {
+            SetFlag(OF_Transient, true);
+        }
+
+        void Finalize() override
+        {
+            // Entity が一つもない World でも、SceneView が外れる前に散布を切り離す。
+            if (WatchedWorld.IsFinalizing())
+            {
+                System.DetachFinalizingWorld(WatchedWorld);
+            }
+            // World は再初期化できるため、Entity の通知を抜けた後でリスナーを外す。
+            if (WatchedWorld.HasFlag(OF_Initialized))
+            {
+                WatchedWorld.RemoveEntityRemovedListener(&ScatterSystem::OnWorldEntityRemoved, &System);
+            }
+            UnknownImpl::Finalize();
+        }
+
+        void Detach()
+        {
+            WatchedWorld.RemoveInner(this);
+            Finalize();
+        }
+
+        ScatterSystem& System;
+        World& WatchedWorld;
+    };
 
     void ScatterSystem::SetRenderWorld(Rendering::RenderWorld* renderWorld)
     {
         if (m_RenderWorld != renderWorld)
         {
+            DrainRetiredMegaImpostors();
             m_bSkyOccludersDirty = true;
         }
         m_RenderWorld = renderWorld;
@@ -191,7 +225,7 @@ namespace NorvesLib::Core::Scatter
     ScatterHandle ScatterSystem::Load(World& world, Container::TSharedPtr<const Asset::CookedScatterData> data,
                                        Container::Span<const ScatterSpeciesBinding> bindings)
     {
-        if (!world.HasFlag(OF_Initialized) || !data || data->Species.empty() || data->Chunks.empty() ||
+        if (!world.HasFlag(OF_Initialized) || world.IsFinalizing() || !data || data->Species.empty() || data->Chunks.empty() ||
             m_NextHandle == kInvalidScatterHandle || data->Species.size() > std::numeric_limits<uint32_t>::max() ||
             data->Chunks.size() > std::numeric_limits<uint32_t>::max())
         {
@@ -210,7 +244,7 @@ namespace NorvesLib::Core::Scatter
                 totalInstances += bytes.size() / sizeof(Asset::InstanceRecord16);
             }
         }
-        if (totalInstances == 0)
+        if (totalInstances == 0 || !WatchWorld(world))
         {
             return kInvalidScatterHandle;
         }
@@ -237,6 +271,7 @@ namespace NorvesLib::Core::Scatter
         {
             ReleaseEntities(scatter);
             m_Scatters.pop_back();
+            UnwatchUnusedWorld(&world);
             return kInvalidScatterHandle;
         };
         uint32_t megaCount = 0;
@@ -401,46 +436,33 @@ namespace NorvesLib::Core::Scatter
             {
                 return fail();
             }
-            if (HasImpostorSettings(binding->Impostor))
-            {
-                if (!binding->Impostor.IsValid())
-                {
-                    LOG_WARNING("散布のインポスター記述が無効です species=%s", source.Name.c_str());
-                }
-                else
-                {
-                    const uint64_t meshId = binding->MegaMesh.Id;
-                    const auto registration = std::find_if(m_MegaImpostorRegistrations.begin(), m_MegaImpostorRegistrations.end(),
-                        [&world, meshId](const MegaImpostorRegistration& entry)
-                        {
-                            return entry.WorldPtr == &world && entry.MegaMeshId == meshId;
-                        });
-                    if (registration != m_MegaImpostorRegistrations.end())
-                    {
-                        // 同じメッシュには最初の記述とテクスチャの所有を使い続ける。
-                        ++registration->RefCount;
-                        species.bImpostorRegistered = true;
-                    }
-                    else if (auto* sceneView = world.GetSceneView();
-                             sceneView != nullptr && sceneView->SetMegaMeshImpostor(binding->MegaMesh, binding->Impostor))
-                    {
-                        m_MegaImpostorRegistrations.push_back({&world, meshId, 1, binding->ImpostorResources});
-                        species.bImpostorRegistered = true;
-                    }
-                    else
-                    {
-                        LOG_WARNING("散布のインポスターを SceneView に登録できませんでした species=%s", source.Name.c_str());
-                    }
-                    if (species.bImpostorRegistered)
-                    {
-                        species.ImpostorMegaMeshId = meshId;
-                    }
-                }
-                LOG_INFO_F("SCATTER_IMPOSTOR handle=%u species=%s registered=%d 散布のインポスター登録結果",
-                           scatter.Handle, source.Name.c_str(), species.bImpostorRegistered ? 1 : 0);
-            }
+            AddMegaImpostorSpecies(world, species, *binding, source.Name.c_str());
             ++megaCount;
         }
+#if NORVES_ENABLE_LOGGING
+        for (size_t speciesIndex = 0; speciesIndex < scatter.Species.size(); ++speciesIndex)
+        {
+            const auto& species = scatter.Species[speciesIndex];
+            if (species.Impostor != ImpostorRole::Described && species.Impostor != ImpostorRole::Invalid)
+            {
+                continue;
+            }
+            const auto& entry = m_MegaImpostorRegistrations[FindMegaImpostorRegistration(&world, species.ImpostorMegaMeshId)];
+            const bool bRegistered = species.Impostor == ImpostorRole::Described && entry.bRegistered;
+            const char* reason = "registered";
+            if (species.Impostor == ImpostorRole::Invalid)
+            {
+                reason = "invalid";
+            }
+            else if (!bRegistered)
+            {
+                reason = entry.UndescribedSpecies != 0 ? "mixed" : "register_failed";
+            }
+            LOG_INFO_F("SCATTER_IMPOSTOR handle=%u species=%s registered=%d reason=%s 散布のインポスター登録結果",
+                       scatter.Handle, scatter.Data->Species[speciesIndex].Name.c_str(),
+                       bRegistered ? 1 : 0, reason);
+        }
+#endif
         LOG_INFO_F("SCATTER_LOAD handle=%u species=%zu mega=%u chunks=%zu instances=%llu 散布を読み込みました",
                    scatter.Handle, scatter.Species.size(), megaCount, scatter.Data->Chunks.size(),
                    static_cast<unsigned long long>(totalInstances));
@@ -506,42 +528,243 @@ namespace NorvesLib::Core::Scatter
         return component != nullptr && component->GetComponentId() == species.ComponentId ? component : nullptr;
     }
 
-    void ScatterSystem::ReleaseEntities(ScatterState& scatter)
+    size_t ScatterSystem::FindMegaImpostorRegistration(const World* world, uint64_t meshId) const
     {
-        for (auto& species : scatter.Species)
+        const auto& entries = m_MegaImpostorRegistrations;
+        const auto it = std::find_if(entries.begin(), entries.end(), [world, meshId](const auto& entry)
         {
-            if (species.bRayTracingExcluded && scatter.WorldPtr != nullptr && scatter.WorldPtr->HasFlag(OF_Initialized))
+            return entry.WorldPtr == world && entry.MegaMeshId == meshId;
+        });
+        return static_cast<size_t>(it - entries.begin());
+    }
+
+    void ScatterSystem::AddMegaImpostorSpecies(World& world, SpeciesState& species, const ScatterSpeciesBinding& binding,
+                                               const char* speciesName)
+    {
+        const uint64_t meshId = binding.MegaMesh.Id;
+        const size_t index = FindMegaImpostorRegistration(&world, meshId);
+        if (index == m_MegaImpostorRegistrations.size())
+        {
+            m_MegaImpostorRegistrations.push_back({&world, meshId});
+        }
+        auto& entry = m_MegaImpostorRegistrations[index];
+        species.ImpostorMegaMeshId = meshId;
+        const bool bHasSettings = HasImpostorSettings(binding.Impostor);
+        if (bHasSettings && binding.Impostor.IsValid())
+        {
+            species.Impostor = ImpostorRole::Described;
+            if (entry.DescribedSpecies++ == 0)
             {
-                if (auto* sceneView = scatter.WorldPtr->GetSceneView())
-                {
-                    sceneView->SetMegaGeometryRayTracing(species.ComponentId, true);
-                }
+                // 同じメッシュには最初の記述とテクスチャの所有を使い続ける。
+                entry.Desc = binding.Impostor;
+                entry.Resources = binding.ImpostorResources;
             }
-            if (species.bImpostorRegistered)
+        }
+        else
+        {
+            species.Impostor = bHasSettings ? ImpostorRole::Invalid : ImpostorRole::Undescribed;
+            ++entry.UndescribedSpecies;
+            if (bHasSettings)
             {
-                const auto registration = std::find_if(m_MegaImpostorRegistrations.begin(), m_MegaImpostorRegistrations.end(),
-                    [&scatter, &species](const MegaImpostorRegistration& entry)
-                    {
-                        return entry.WorldPtr == scatter.WorldPtr && entry.MegaMeshId == species.ImpostorMegaMeshId;
-                    });
-                if (registration != m_MegaImpostorRegistrations.end() && --registration->RefCount == 0)
+                LOG_WARNING("SCATTER_IMPOSTOR_INVALID mesh=%llu species=%s 散布のインポスター記述が無効です",
+                            static_cast<unsigned long long>(meshId), speciesName);
+            }
+        }
+
+        if (entry.DescribedSpecies != 0 && entry.UndescribedSpecies != 0 &&
+            (species.Impostor == ImpostorRole::Described || entry.UndescribedSpecies == 1))
+        {
+            LOG_WARNING("SCATTER_IMPOSTOR_SUPPRESSED mesh=%llu species=%s 記述のない種とメッシュを共有するためインポスターを使いません",
+                        static_cast<unsigned long long>(meshId), speciesName);
+        }
+        RefreshMegaImpostorRegistration(entry, world.GetSceneView(), speciesName, true);
+    }
+
+    void ScatterSystem::RefreshMegaImpostorRegistration(MegaImpostorRegistration& entry, Rendering::SceneView* sceneView,
+                                                        [[maybe_unused]] const char* speciesName, bool bAllowRegistration)
+    {
+        const bool bShouldRegister = bAllowRegistration && entry.DescribedSpecies != 0 && entry.UndescribedSpecies == 0;
+        if (entry.bRegistered == bShouldRegister)
+        {
+            return;
+        }
+        if (!bShouldRegister)
+        {
+            if (sceneView != nullptr)
+            {
+                sceneView->ClearMegaMeshImpostor({entry.MegaMeshId});
+            }
+            entry.bRegistered = false;
+            return;
+        }
+
+        entry.bRegistered = sceneView != nullptr && sceneView->SetMegaMeshImpostor({entry.MegaMeshId}, entry.Desc);
+        if (!entry.bRegistered)
+        {
+            LOG_WARNING("SCATTER_IMPOSTOR_REGISTER_FAILED mesh=%llu species=%s 散布のインポスターを SceneView に登録できませんでした",
+                        static_cast<unsigned long long>(entry.MegaMeshId), speciesName);
+        }
+    }
+
+    void ScatterSystem::RetireMegaImpostor(Container::TSharedPtr<const void> resources)
+    {
+        if (!resources || m_RenderWorld == nullptr)
+        {
+            return;
+        }
+        // パケットはハンドルだけを持ち、最後の所有参照を落とすとストアからハンドルが即座に消える。
+        const auto stats = m_RenderWorld->GetFramePacingStats();
+        const uint64_t outstanding = stats.GameFrames - (stats.RenderFrames + stats.Dropped);
+        // 未完了の提出済みパケットは、記録中と待機中の最大 2 個。以降の記録完了は提出順に進む。
+        m_RetiredMegaImpostors.push_back({
+            stats.GameFrames, stats.RenderFrames + std::min(uint64_t{2}, outstanding), std::move(resources)});
+        CollectRetiredMegaImpostors();
+    }
+
+    void ScatterSystem::CollectRetiredMegaImpostors()
+    {
+        if (m_RetiredMegaImpostors.empty())
+        {
+            return;
+        }
+        if (m_RenderWorld == nullptr || !m_RenderWorld->IsInitialized())
+        {
+            m_RetiredMegaImpostors.clear();
+            return;
+        }
+        const auto stats = m_RenderWorld->GetFramePacingStats();
+        const uint64_t completed = stats.RenderFrames + stats.Dropped;
+        // 新しいパケットの破棄が、古いパケットの記録完了より先に数えられることがある。
+        const auto end = std::remove_if(m_RetiredMegaImpostors.begin(), m_RetiredMegaImpostors.end(),
+            [&](const RetiredMegaImpostor& entry)
+            {
+                return completed == stats.GameFrames ||
+                       (completed >= entry.SubmittedFrames && stats.RenderFrames >= entry.RenderFramesUntilSafe);
+            });
+        m_RetiredMegaImpostors.erase(end, m_RetiredMegaImpostors.end());
+    }
+
+    void ScatterSystem::DrainRetiredMegaImpostors()
+    {
+        CollectRetiredMegaImpostors();
+        if (!m_RetiredMegaImpostors.empty())
+        {
+            m_RenderWorld->WaitForRender();
+            m_RetiredMegaImpostors.clear();
+        }
+    }
+
+    bool ScatterSystem::WatchWorld(World& world)
+    {
+        if (std::any_of(m_WorldWatches.begin(), m_WorldWatches.end(),
+                        [&world](const WorldWatch* watch) { return &watch->WatchedWorld == &world; }))
+        {
+            return true;
+        }
+
+        auto watch = Container::MakeUnique<WorldWatch>(*this, world);
+        if (!world.AddInner(watch.get()))
+        {
+            return false;
+        }
+        m_WorldWatches.push_back(watch.release());
+        world.AddEntityRemovedListener(&ScatterSystem::OnWorldEntityRemoved, this);
+        return true;
+    }
+
+    void ScatterSystem::UnwatchUnusedWorld(World* world)
+    {
+        if (world == nullptr || world->IsFinalizing() ||
+            std::any_of(m_Scatters.begin(), m_Scatters.end(),
+                        [world](const ScatterState& scatter) { return scatter.WorldPtr == world; }))
+        {
+            return;
+        }
+        const auto it = std::find_if(m_WorldWatches.begin(), m_WorldWatches.end(),
+                                     [world](const WorldWatch* watch) { return &watch->WatchedWorld == world; });
+        if (it != m_WorldWatches.end())
+        {
+            auto* watch = *it;
+            m_WorldWatches.erase(it);
+            watch->Detach();
+            delete watch;
+        }
+    }
+
+    void ScatterSystem::OnWorldEntityRemoved(void* user, Entity& entity)
+    {
+        World* world = entity.GetWorld();
+        if (world == nullptr || !world->IsFinalizing())
+        {
+            return;
+        }
+        static_cast<ScatterSystem*>(user)->DetachFinalizingWorld(*world);
+    }
+
+    void ScatterSystem::DetachFinalizingWorld(World& world)
+    {
+        const auto it = std::find_if(m_WorldWatches.begin(), m_WorldWatches.end(),
+                                     [&world](const WorldWatch* watch) { return &watch->WatchedWorld == &world; });
+        if (it == m_WorldWatches.end())
+        {
+            return;
+        }
+        m_WorldWatches.erase(it);
+        for (auto& scatter : m_Scatters)
+        {
+            if (scatter.WorldPtr == &world)
+            {
+                ReleaseEntities(scatter);
+                scatter.WorldPtr = nullptr;
+                LOG_INFO("SCATTER_WORLD_FINALIZE handle=%u 終了する World から散布を切り離しました", scatter.Handle);
+            }
+        }
+    }
+
+    void ScatterSystem::ReleaseEntities(ScatterState& scatter, bool bRestoreImpostors)
+    {
+        World* const world = scatter.WorldPtr;
+        const bool bFinalizing = world != nullptr && world->IsFinalizing();
+        auto* sceneView = world != nullptr && world->HasFlag(OF_Initialized) ? world->GetSceneView() : nullptr;
+        for (size_t speciesIndex = 0; speciesIndex < scatter.Species.size(); ++speciesIndex)
+        {
+            auto& species = scatter.Species[speciesIndex];
+            if (species.bRayTracingExcluded && sceneView != nullptr)
+            {
+                sceneView->SetMegaGeometryRayTracing(species.ComponentId, true);
+            }
+            if (species.Impostor != ImpostorRole::None)
+            {
+                const size_t index = FindMegaImpostorRegistration(world, species.ImpostorMegaMeshId);
+                auto& entry = m_MegaImpostorRegistrations[index];
+                if (species.Impostor == ImpostorRole::Described)
                 {
-                    if (scatter.WorldPtr != nullptr && scatter.WorldPtr->HasFlag(OF_Initialized))
-                    {
-                        if (auto* sceneView = scatter.WorldPtr->GetSceneView())
-                        {
-                            sceneView->ClearMegaMeshImpostor({registration->MegaMeshId});
-                        }
-                    }
-                    // SceneView の登録を外してからテクスチャの共有参照を手放す。
-                    m_MegaImpostorRegistrations.erase(registration);
+                    --entry.DescribedSpecies;
                 }
-                species.bImpostorRegistered = false;
+                else
+                {
+                    --entry.UndescribedSpecies;
+                }
+                RefreshMegaImpostorRegistration(entry, sceneView, scatter.Data->Species[speciesIndex].Name.c_str(),
+                                                bRestoreImpostors && !bFinalizing);
+                if (entry.DescribedSpecies == 0)
+                {
+                    entry.Desc = {};
+                    RetireMegaImpostor(std::move(entry.Resources));
+                    if (entry.UndescribedSpecies == 0)
+                    {
+                        m_MegaImpostorRegistrations.erase(m_MegaImpostorRegistrations.begin() + index);
+                    }
+                }
+                species.Impostor = ImpostorRole::None;
                 species.ImpostorMegaMeshId = 0;
             }
-            if (Entity* owner = ResolveOwner(scatter, species))
+            if (!bFinalizing)
             {
-                scatter.WorldPtr->RemoveEntity(owner);
+                if (Entity* owner = ResolveOwner(scatter, species))
+                {
+                    world->RemoveEntity(owner);
+                }
             }
             species.OwnerHandle = {};
             species.ObjectId = 0;
@@ -560,9 +783,11 @@ namespace NorvesLib::Core::Scatter
                 {
                     UnregisterColliderChunk(*it, chunk);
                 }
+                World* const world = it->WorldPtr;
                 ReleaseEntities(*it);
                 m_bSkyOccludersDirty |= !it->SkyOccluderChunks.empty();
                 m_Scatters.erase(it);
+                UnwatchUnusedWorld(world);
                 RebuildFoliageScene();
                 RecountStats();
                 PublishSkyOccluders();
@@ -1055,6 +1280,7 @@ namespace NorvesLib::Core::Scatter
 
     void ScatterSystem::Update(const Math::Vector3& cameraPosition)
     {
+        CollectRetiredMegaImpostors();
         m_ColliderFocus = cameraPosition;
         m_bHasColliderFocus = true;
         ++m_Frame;
@@ -1527,7 +1753,7 @@ namespace NorvesLib::Core::Scatter
     bool ScatterSystem::IsSettled(ScatterHandle handle) const
     {
         const auto* scatter = Find(handle);
-        if (scatter == nullptr || !scatter->WorldPtr->HasFlag(OF_Initialized))
+        if (scatter == nullptr || scatter->WorldPtr == nullptr || !scatter->WorldPtr->HasFlag(OF_Initialized))
         {
             return false;
         }
@@ -1588,8 +1814,17 @@ namespace NorvesLib::Core::Scatter
     bool ScatterSystem::IsMegaImpostorRegistered(ScatterHandle handle, uint32_t speciesIndex) const
     {
         const auto* scatter = Find(handle);
-        return scatter != nullptr && speciesIndex < scatter->Species.size() &&
-               scatter->Species[speciesIndex].bImpostorRegistered;
+        if (scatter == nullptr || scatter->WorldPtr == nullptr || speciesIndex >= scatter->Species.size())
+        {
+            return false;
+        }
+        const auto& species = scatter->Species[speciesIndex];
+        if (species.Impostor != ImpostorRole::Described)
+        {
+            return false;
+        }
+        const size_t index = FindMegaImpostorRegistration(scatter->WorldPtr, species.ImpostorMegaMeshId);
+        return index < m_MegaImpostorRegistrations.size() && m_MegaImpostorRegistrations[index].bRegistered;
     }
 
     void ScatterSystem::GetChunkRanges(ScatterHandle handle, uint32_t chunk, uint32_t species,
@@ -2011,10 +2246,20 @@ namespace NorvesLib::Core::Scatter
             {
                 UnregisterColliderChunk(scatter, chunk);
             }
-            ReleaseEntities(scatter);
+            ReleaseEntities(scatter, false);
             m_bSkyOccludersDirty |= !scatter.SkyOccluderChunks.empty();
         }
         m_Scatters.clear();
+        for (auto* watch : m_WorldWatches)
+        {
+            if (!watch->WatchedWorld.IsFinalizing())
+            {
+                watch->Detach();
+                delete watch;
+            }
+        }
+        m_WorldWatches.clear();
+        DrainRetiredMegaImpostors();
         m_Stats = {};
         RebuildFoliageScene();
         PublishSkyOccluders();

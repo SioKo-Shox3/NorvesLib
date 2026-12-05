@@ -4,7 +4,7 @@
 // 常駐する当たり付き個体をチャンク単位で登録・解除する通知を出す。
 // ScatterSystem は Engine::Engine が所有し、Entity は Load に渡した World の木が所有する。
 // Unload で Entity を World に返し、CookedScatterData は共有参照で保持する。
-// World が先に Finalize された場合、Clear は Entity に触らず状態だけ捨てる。
+// World が先に終了する場合は、その場で描画の結び付きを外し、散布の取っ手を残す。
 // foliage はチャンクを FoliageCell とし、常駐の組が変わったときだけ種ごとの束を作り直す。
 // mega に色味・個体差の種・RT の印を渡し、mega と foliage の影に NVSCT の印を反映する。
 // foliage の影は結び付けと NVSCT の印に従い、無効なら束の ShadowDistance を 0 にする。
@@ -36,6 +36,7 @@ namespace NorvesLib::Core::Component
 namespace NorvesLib::Core::Rendering
 {
     class RenderWorld;
+    class SceneView;
 }
 
 namespace NorvesLib::Core::Scatter
@@ -201,7 +202,7 @@ namespace NorvesLib::Core::Scatter
         /// ビューは次の Update・固定や解放の操作・Unload・Clear まで有効。
         Container::Span<const ScatterResidencyEvent> GetResidencyLog(ScatterHandle handle) const;
         Component::MegaGeometryScatterComponent* GetMegaComponent(ScatterHandle handle, uint32_t speciesIndex) const;
-        /// 指定された散布の種がインポスターの登録を共有しているかを返す。
+        /// 有効な記述を持つ種の MegaMesh が、その World の SceneView に登録されているかを返す。
         bool IsMegaImpostorRegistered(ScatterHandle handle, uint32_t speciesIndex) const;
         /// 範囲の単位は 64 行。該当しなければ first と count を 0 にする。
         void GetChunkRanges(ScatterHandle handle, uint32_t chunk, uint32_t species,
@@ -248,6 +249,14 @@ namespace NorvesLib::Core::Scatter
             Rendering::FoliageCell FoliageBounds;
         };
 
+        enum class ImpostorRole : uint8_t
+        {
+            None,
+            Described,
+            Undescribed,
+            Invalid
+        };
+
         struct SpeciesState
         {
             Asset::ScatterRenderPath RenderPath = Asset::ScatterRenderPath::Mega;
@@ -259,7 +268,7 @@ namespace NorvesLib::Core::Scatter
             Rendering::FoliageBatch FoliageTemplate;
             bool bCastShadow = true;
             bool bRayTracingExcluded = false;
-            bool bImpostorRegistered = false;
+            ImpostorRole Impostor = ImpostorRole::None;
             uint64_t ImpostorMegaMeshId = 0;
             Rendering::SkyOccluderSpeciesDesc SkyOccluderDesc;
             Container::VariableArray<ChunkUnit> Chunks;
@@ -267,11 +276,23 @@ namespace NorvesLib::Core::Scatter
 
         struct MegaImpostorRegistration
         {
-            World* WorldPtr;
+            const World* WorldPtr;
             uint64_t MegaMeshId;
-            uint64_t RefCount;
+            uint64_t DescribedSpecies = 0;
+            uint64_t UndescribedSpecies = 0;
+            Rendering::MegaMeshImpostorDesc Desc;
+            Container::TSharedPtr<const void> Resources;
+            bool bRegistered = false;
+        };
+
+        struct RetiredMegaImpostor
+        {
+            uint64_t SubmittedFrames;
+            uint64_t RenderFramesUntilSafe;
             Container::TSharedPtr<const void> Resources;
         };
+
+        class WorldWatch;
 
         struct ChunkState
         {
@@ -311,7 +332,19 @@ namespace NorvesLib::Core::Scatter
         const ScatterState* Find(ScatterHandle handle) const;
         Entity* ResolveOwner(const ScatterState& scatter, const SpeciesState& species) const;
         Component::MegaGeometryScatterComponent* ResolveMega(const ScatterState& scatter, const SpeciesState& species) const;
-        void ReleaseEntities(ScatterState& scatter);
+        size_t FindMegaImpostorRegistration(const World* world, uint64_t meshId) const;
+        void AddMegaImpostorSpecies(World& world, SpeciesState& species, const ScatterSpeciesBinding& binding,
+                                    const char* speciesName);
+        void RefreshMegaImpostorRegistration(MegaImpostorRegistration& entry, Rendering::SceneView* sceneView,
+                                             const char* speciesName, bool bAllowRegistration);
+        void RetireMegaImpostor(Container::TSharedPtr<const void> resources);
+        void CollectRetiredMegaImpostors();
+        void DrainRetiredMegaImpostors();
+        bool WatchWorld(World& world);
+        void UnwatchUnusedWorld(World* world);
+        static void OnWorldEntityRemoved(void* user, Entity& entity);
+        void DetachFinalizingWorld(World& world);
+        void ReleaseEntities(ScatterState& scatter, bool bRestoreImpostors = true);
         void RecountStats();
         void RecordEvent(ScatterState& scatter, uint32_t chunk, uint32_t species, bool bResident);
         void NotifyColliderChunk(const ScatterState& scatter, uint32_t chunk, bool bRegister);
@@ -333,6 +366,8 @@ namespace NorvesLib::Core::Scatter
 
         Container::VariableArray<ScatterState> m_Scatters;
         Container::VariableArray<MegaImpostorRegistration> m_MegaImpostorRegistrations;
+        Container::VariableArray<RetiredMegaImpostor> m_RetiredMegaImpostors;
+        Container::VariableArray<WorldWatch*> m_WorldWatches;
         ScatterBudget m_Budget;
         ScatterResidencyStats m_Stats;
         IScatterColliderListener* m_ColliderListener = nullptr;
