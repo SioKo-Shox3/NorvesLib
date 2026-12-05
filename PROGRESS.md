@@ -15274,3 +15274,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 攻撃のデータに stab の印と深さのカーブ、部位のデータに anchorJoints を足して読み込む: 着地(直し 0 回)
 - U2 SurfaceAttachComponent と LOD0 の固定の数え、OnStuck・OnPulled の配送を Gameplay の Grip に足す: 着地(直し 0 回)
 - U3 当たりの配送から突き立てを行い、外れた当たりを OnStabRejected で配る: 着地(直し 0 回)
+- U4 アンカーの点を注視点にする SurfaceAnchorLockOnTarget を足す: 着地(直し 0 回)

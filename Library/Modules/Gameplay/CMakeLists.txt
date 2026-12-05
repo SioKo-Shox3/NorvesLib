@@ -14,6 +14,7 @@ set(GAMEPLAY_PUBLIC_HEADERS
     Public/Gameplay/Level/LevelPaintMask.h
     Public/Gameplay/Grip/GripTuning.h
     Public/Gameplay/Grip/SurfaceAttachComponent.h
+    Public/Gameplay/Grip/SurfaceAnchorLockOnTarget.h
     Public/Gameplay/Grip/SurfaceAnchorEvents.h
     Public/Gameplay/IGameplayModule.h
     Public/Gameplay/Combat/DamageTypes.h
@@ -56,6 +57,7 @@ set(GAMEPLAY_PRIVATE_SOURCES
     Private/Gameplay/Grip/GripSolver.h
     Private/Gameplay/Grip/GripSolver.cpp
     Private/Gameplay/Grip/SurfaceAttachComponent.cpp
+    Private/Gameplay/Grip/SurfaceAnchorLockOnTarget.cpp
     Private/Gameplay/Grip/SurfaceAnchorRuntime.h
     Private/Gameplay/Grip/SurfaceAnchorRuntime.cpp
     Private/Gameplay/Grip/SurfaceStab.h
