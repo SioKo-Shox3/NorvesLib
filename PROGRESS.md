@@ -15242,3 +15242,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: `GetPlannedGhostCount()`・`GetVisibleGhostCount()`・`GetVisibleTriangleCount()` を足し、姿勢を渡せて表示した段だけを数える。ghost の場面は計画した段が全部表示されたときだけ `stage=ready` にし、`ghosts`・`triangles` を同じ Tick の値で出す（History は標本が段数ぶん溜まってから ready になる）。
 - Notes: `paths:` の外を 1 か所足した: 型の起動時の登録の `Library/Core/Private/Engine/Engine.cpp`（`GroundContactComponent` と同じ置き場の 1 行）。持ち主の無効化の瞬間に子を消すには Entity の有効の切り替えを Component へ知らせる口（`Entity.cpp`、危険地帯）が要り、祖先の無効化も拾えないので、再開時の回収にした。Animator を持つ持ち主の History は、Animator の確定の姿勢が無いときに本体のクリップの標本へは落とさない（表示中の姿勢と違う姿勢を積まないため）。Prefab への書き出しが一時の印を見ない限界は前のまま。
 - U8 Entity の SetActive(false) を部分木の Component へ後順で知らせ、GhostPoseComponent がその呼び出しの中で子と履歴を回収する: 着地(直し 0 回)
+- U9 ghost の場面の scheduled の分岐で、代役のクリップが無いときに落ちないようにする: 着地(直し 0 回)
