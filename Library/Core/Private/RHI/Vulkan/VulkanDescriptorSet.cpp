@@ -125,8 +125,9 @@ namespace NorvesLib::RHI::Vulkan
 
     VulkanDescriptorSetLayout::VulkanDescriptorSetLayout(
         TSharedPtr<VulkanDevice> device,
-        const NorvesLib::Core::Container::VariableArray<DescriptorBindingDesc> &bindings)
-        : m_device(device), m_bindings(bindings)
+        const VariableArray<DescriptorBindingDesc> &bindings,
+        const VariableArray<uint32_t> &updateAfterBindBindings)
+        : m_device(device), m_bindings(bindings), m_updateAfterBindBindings(updateAfterBindBindings)
     {
         m_vkBindings.reserve(bindings.size());
 
@@ -146,12 +147,55 @@ namespace NorvesLib::RHI::Vulkan
         layoutInfo.bindingCount = static_cast<uint32_t>(m_vkBindings.size());
         layoutInfo.pBindings = m_vkBindings.data();
 
+        VariableArray<vk::DescriptorBindingFlags> bindingFlags;
+        vk::DescriptorSetLayoutBindingFlagsCreateInfo bindingFlagsInfo;
+        if (IsUpdateAfterBind())
+        {
+            for (const auto &vkBinding : m_vkBindings)
+            {
+                if (vkBinding.descriptorType == vk::DescriptorType::eUniformBufferDynamic ||
+                    vkBinding.descriptorType == vk::DescriptorType::eStorageBufferDynamic)
+                {
+                    throw std::runtime_error("update-after-bind のレイアウトに動的バッファを含めることはできません");
+                }
+            }
+
+            bindingFlags.resize(m_vkBindings.size());
+            for (uint32_t binding : m_updateAfterBindBindings)
+            {
+                const auto bindingIt = std::find_if(m_vkBindings.begin(), m_vkBindings.end(),
+                                                    [binding](const vk::DescriptorSetLayoutBinding &vkBinding)
+                                                    {
+                                                        return vkBinding.binding == binding;
+                                                    });
+                if (bindingIt == m_vkBindings.end() ||
+                    bindingIt->descriptorType != vk::DescriptorType::eCombinedImageSampler)
+                {
+                    throw std::runtime_error("update-after-bind にはレイアウト内の CombinedImageSampler の binding を指定してください");
+                }
+
+                const auto bindingIndex = static_cast<size_t>(bindingIt - m_vkBindings.begin());
+                bindingFlags[bindingIndex] = vk::DescriptorBindingFlagBits::eUpdateAfterBind |
+                                             vk::DescriptorBindingFlagBits::ePartiallyBound;
+            }
+            bindingFlagsInfo.bindingCount = layoutInfo.bindingCount;
+            bindingFlagsInfo.pBindingFlags = bindingFlags.data();
+            layoutInfo.pNext = &bindingFlagsInfo;
+            layoutInfo.flags = vk::DescriptorSetLayoutCreateFlagBits::eUpdateAfterBindPool;
+        }
+
         auto result = m_device->GetVkDevice().createDescriptorSetLayout(layoutInfo);
         if (result.result != vk::Result::eSuccess)
         {
             throw std::runtime_error("ディスクリプタセットレイアウトの作成に失敗しました");
         }
         m_layout = result.value;
+    }
+
+    bool VulkanDescriptorSetLayout::IsUpdateAfterBindBinding(uint32_t binding) const
+    {
+        return std::find(m_updateAfterBindBindings.begin(), m_updateAfterBindBindings.end(), binding) !=
+               m_updateAfterBindBindings.end();
     }
 
     VulkanDescriptorSetLayout::~VulkanDescriptorSetLayout()
@@ -294,21 +338,23 @@ namespace NorvesLib::RHI::Vulkan
     VulkanDescriptorPool::VulkanDescriptorPool(TSharedPtr<VulkanDevice> device, uint32_t maxSets)
         : m_device(device)
     {
-        CreatePool(maxSets, nullptr);
+        CreatePool(maxSets, nullptr, false);
     }
 
     VulkanDescriptorPool::VulkanDescriptorPool(
         TSharedPtr<VulkanDevice> device,
         uint32_t maxSets,
-        const VariableArray<DescriptorBindingDesc> &bindings)
+        const VariableArray<DescriptorBindingDesc> &bindings,
+        bool bUpdateAfterBind)
         : m_device(device)
     {
-        CreatePool(maxSets, &bindings);
+        CreatePool(maxSets, &bindings, bUpdateAfterBind);
     }
 
     void VulkanDescriptorPool::CreatePool(
         uint32_t maxSets,
-        const VariableArray<DescriptorBindingDesc> *bindings)
+        const VariableArray<DescriptorBindingDesc> *bindings,
+        bool bUpdateAfterBind)
     {
         Core::Container::FixedArray<vk::DescriptorPoolSize, 7> poolSizes = {{{vk::DescriptorType::eUniformBuffer, maxSets * 4},
                                                                              {vk::DescriptorType::eSampledImage, maxSets * 8},
@@ -369,6 +415,10 @@ namespace NorvesLib::RHI::Vulkan
         poolInfo.pPoolSizes = poolSizes.data();
         poolInfo.maxSets = maxSets;
         poolInfo.flags = vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet;
+        if (bUpdateAfterBind)
+        {
+            poolInfo.flags |= vk::DescriptorPoolCreateFlagBits::eUpdateAfterBind;
+        }
 
         auto result = m_device->GetVkDevice().createDescriptorPool(poolInfo);
         if (result.result != vk::Result::eSuccess)
@@ -936,7 +986,8 @@ namespace NorvesLib::RHI::Vulkan
         return true;
     }
 
-    bool VulkanFrameDescriptorAllocator::AddPoolLocked(const VulkanSharedDescriptorSetLayout &layout)
+    bool VulkanFrameDescriptorAllocator::AddPoolLocked(
+        const VulkanSharedDescriptorSetLayout &layout, PoolList &poolList, bool bUpdateAfterBind)
     {
         const bool bAccelerationStructure = m_device->GetCapabilities().RayTracing.bAccelerationStructure;
         PoolEntry entry;
@@ -971,6 +1022,10 @@ namespace NorvesLib::RHI::Vulkan
         poolInfo.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
         poolInfo.pPoolSizes = poolSizes.data();
         // セットを 1 つずつ解放しない（回収で pool ごと戻す）ので eFreeDescriptorSet は付けない
+        if (bUpdateAfterBind)
+        {
+            poolInfo.flags = vk::DescriptorPoolCreateFlagBits::eUpdateAfterBind;
+        }
         auto result = m_device->GetVkDevice().createDescriptorPool(poolInfo);
         if (result.result != vk::Result::eSuccess)
         {
@@ -981,7 +1036,7 @@ namespace NorvesLib::RHI::Vulkan
             return false;
         }
         entry.Pool = result.value;
-        m_pools.push_back(entry);
+        poolList.Pools.push_back(entry);
         ++m_totalPoolsAdded;
         ++m_state->Stats.PoolsAdded;
         return true;
@@ -1002,20 +1057,25 @@ namespace NorvesLib::RHI::Vulkan
             return nullptr;
         }
 
+        const bool bUpdateAfterBind = sharedLayout->IsUpdateAfterBind();
+        PoolList &poolList = bUpdateAfterBind ? m_updateAfterBindPools : m_regularPools;
+        auto &pools = poolList.Pools;
+        size_t &currentPool = poolList.CurrentPool;
+
         // 今の pool から前へ進み、入る pool を探す。どれにも入らなければ pool を足す
-        while (m_currentPool < m_pools.size() && !Fits(m_pools[m_currentPool], *sharedLayout))
+        while (currentPool < pools.size() && !Fits(pools[currentPool], *sharedLayout))
         {
-            ++m_currentPool;
+            ++currentPool;
         }
-        if (m_currentPool >= m_pools.size())
+        if (currentPool >= pools.size())
         {
-            if (!AddPoolLocked(*sharedLayout))
+            if (!AddPoolLocked(*sharedLayout, poolList, bUpdateAfterBind))
             {
                 ++m_state->Stats.Failures;
                 return nullptr;
             }
-            m_currentPool = m_pools.size() - 1;
-            if (!Fits(m_pools[m_currentPool], *sharedLayout))
+            currentPool = pools.size() - 1;
+            if (!Fits(pools[currentPool], *sharedLayout))
             {
                 // デバイスに無い型（加速構造など）を求めるレイアウトは、足した pool にも入らない
                 ++m_state->Stats.Failures;
@@ -1024,7 +1084,7 @@ namespace NorvesLib::RHI::Vulkan
             }
         }
 
-        PoolEntry &pool = m_pools[m_currentPool];
+        PoolEntry &pool = pools[currentPool];
         vk::DescriptorSetLayout layoutHandle = sharedLayout->GetLayout()->GetVkDescriptorSetLayout();
         vk::DescriptorSetAllocateInfo allocInfo;
         allocInfo.descriptorPool = pool.Pool;
@@ -1040,7 +1100,7 @@ namespace NorvesLib::RHI::Vulkan
             NORVES_LOG_ERROR("FrameResource",
                              "FRAME_RESOURCE_DESCRIPTOR_ALLOCATE_FAILED result=%d pool=%llu",
                              static_cast<int32_t>(result),
-                             static_cast<unsigned long long>(m_currentPool));
+                             static_cast<unsigned long long>(currentPool));
             return nullptr;
         }
         --pool.RemainingSets;
@@ -1063,29 +1123,37 @@ namespace NorvesLib::RHI::Vulkan
         Thread::ScopedLock lock(m_state->Mutex);
         // 前に借りたセットを使えなくしてから、pool をまとめて戻す
         m_state->Epoch.FetchAdd(1);
-        for (PoolEntry &pool : m_pools)
+        PoolList *poolLists[] = {&m_regularPools, &m_updateAfterBindPools};
+        for (PoolList *poolList : poolLists)
         {
-            m_device->GetVkDevice().resetDescriptorPool(pool.Pool, {});
-            pool.RemainingSets = pool.MaxSets;
-            for (uint32_t typeIndex = 0; typeIndex < FrameDescriptorPoolTypeCount; ++typeIndex)
+            for (PoolEntry &pool : poolList->Pools)
             {
-                pool.Remaining[typeIndex] = pool.Capacity[typeIndex];
+                m_device->GetVkDevice().resetDescriptorPool(pool.Pool, {});
+                pool.RemainingSets = pool.MaxSets;
+                for (uint32_t typeIndex = 0; typeIndex < FrameDescriptorPoolTypeCount; ++typeIndex)
+                {
+                    pool.Remaining[typeIndex] = pool.Capacity[typeIndex];
+                }
             }
+            poolList->CurrentPool = 0;
         }
-        m_currentPool = 0;
         m_state->Stats = {};
     }
 
     void VulkanFrameDescriptorAllocator::ReleasePoolsLocked()
     {
         m_state->Epoch.FetchAdd(1);
-        for (PoolEntry &pool : m_pools)
+        PoolList *poolLists[] = {&m_regularPools, &m_updateAfterBindPools};
+        for (PoolList *poolList : poolLists)
         {
-            // 前の提出が使っているかもしれないので、提出の完了まで破棄を遅らせる（確保したセットも一緒に戻る）
-            m_device->DeferDestroy(pool.Pool);
+            for (const PoolEntry &pool : poolList->Pools)
+            {
+                // 前の提出が使っているかもしれないので、提出の完了まで破棄を遅らせる（確保したセットも一緒に戻る）
+                m_device->DeferDestroy(pool.Pool);
+            }
+            poolList->Pools.clear();
+            poolList->CurrentPool = 0;
         }
-        m_pools.clear();
-        m_currentPool = 0;
         m_state->Stats = {};
     }
 
@@ -1108,7 +1176,7 @@ namespace NorvesLib::RHI::Vulkan
     uint32_t VulkanFrameDescriptorAllocator::GetPoolCount() const
     {
         Thread::ScopedLock lock(m_state->Mutex);
-        return static_cast<uint32_t>(m_pools.size());
+        return static_cast<uint32_t>(m_regularPools.Pools.size() + m_updateAfterBindPools.Pools.size());
     }
 
     uint64_t VulkanFrameDescriptorAllocator::GetTotalPoolsAdded() const
