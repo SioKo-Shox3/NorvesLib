@@ -7729,7 +7729,7 @@
 - notes: GR63 の Phase 1 の資産の側（ロードマップ 1942 行、要件 `#### GR63` の設計案 (1-a) とデータ形式）。選定課題 G10-S1（スキン LOD の簡略化の実装）は (B) meshoptimizer と決めた。理由: 推奨は「(B) の spike で品質を見て、足りなければ (A)」で、ThirdParty の追加が作者の判断とされていたが、meshoptimizer は既に `Library/ThirdParty/meshoptimizer`（`upstream/meshoptimizer.h:15` で 1.3）にあり、`Tools/AssetCook/CookMeshOptimizer.h` が頂点の固定・属性つきの簡略化を包んで静的メッシュの LOD の階層（`CookMeshDag`）に使っているので、新しい依存も作者の判断も要らない。品質の判定は (4) のスキン後の変位の試験で行い、満たせないときだけ (A)（`Library/Core/Public/Rendering/MegaGeometry/MeshSimplifier.h` の拡張）へ移ると PROGRESS.md に書く。同じ簡略化器を GR80（G17）と G11 の影専用の粗いメッシュも使える形にする（「段階をまたぐ注意」4391・4469 行）。UNCERTAIN: meshoptimizer 1.3 の属性つきの簡略化の属性の数の上限。部位ごとに簡略化して部位の関節（16 以下）の重みだけを属性に渡すのはこのため。超えるなら重みを大きい数本に絞る。GR80（G17）の修復は待たず、前処理の最小限（溶接・退化の除去・重みの正規化・重み合計 0 の報告）をこの中に持つ（ロードマップ 1967 行）。`LODS`・`PART` は `RigSplitV1Wire.md:83` で予約済みの FourCC で、未知の任意の節は読み飛ばす規約なので旧いローダを壊さない。部位とサブメッシュの関係（サブメッシュの中を部位に分ける）は「段階をまたぐ注意」4411・4448 行。100 万三角形の LOD の生成時間の記録は G10-GR63-GIANT-CHECK（RelWithDebInfo）。危険地帯（アセットの形式・アセットロード）なので評価者を通す。生成 AI の実物はリポジトリに入れない。G10-GR63-SKIN-CULL とは触るファイルが交わらないので並列に走れる。やらないこと: 実行時の LOD の選択と範囲の描画（G10-GR63-LOD-RUNTIME）、部位の境界の利用（G10-GR63-PART-CULL）。
 
 ## G10-GR63-LOD-RUNTIME: 焼いた LOD と部位の表を実行時に持ち、画面の誤差とヒステリシスで部位ごとの LOD を選んで範囲で描き、LOD0 に固定する口を足す
-- status: doing
+- status: done
 - after: G10-GR63-LOD-BUILDER, G10-GR63-SKIN-CULL, G2-GR79-SKINNED-MATERIAL-BUILDER-P1
 - gr: GR63
 - needs-gr: GR32, GR82
