@@ -15233,3 +15233,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 既知の限界。History の段 0 は最も新しい件で、間隔より短い分だけ過去の姿勢になる（本体とほぼ重なる）。三角形の上限 200000・不透明度（近 0.5・遠 0.1）・History の間隔 0.05 秒は仮の既定値。本体の三角形数は持ち主の `MinLod` の LOD の値で見積もる（実際の描画はより粗いことがある）。Prefab への書き出し（`BuildEntitySubtreeSnapshot` を直に使う経路）は一時の印を見ないので、残像の子を持つ Entity を Prefab にすると子が入る。描画の前フレームの姿勢の履歴（`SkinnedPoseHistory::Record`）は毎フレーム作り直すので、子を消しても残骸は残らない。
 - U5 起動時に GhostPoseComponent の型を登録し、新規起動で保存シーンを読んでも持ち主の設定を落とさない: 着地(直し 0 回)
 - U6 GhostPoseComponent の差し戻し 2〜7 を直す(無効化の回収・予算の本体の見積もり・全スロットの材質・メッシュノード変換・History の同時点の組・表示できた段の数): 着地(直し 0 回)
+- U7 ghost の場面の準備の印を、表示できた段の数と同じ時点の三角形から出し、タスクの verify のビルドを通す: 着地(直し 0 回)
