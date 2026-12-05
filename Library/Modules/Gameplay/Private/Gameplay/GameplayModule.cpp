@@ -8,6 +8,7 @@
 #include "Gameplay/Combat/HitboxComponent.h"
 #include "Gameplay/Combat/HurtboxSetComponent.h"
 #include "Gameplay/Enemy/EnemyComponent.h"
+#include "Gameplay/Grip/SurfaceAttachComponent.h"
 #include "Gameplay/Level/GameplayComponentClasses.h"
 #include "Gameplay/World/EncounterZoneComponent.h"
 #include "Gameplay/World/InteractableComponent.h"
@@ -122,6 +123,7 @@ namespace NorvesLib::Modules::Gameplay
     void GameplayModule::RegisterWorldSystems(Core::World& world)
     {
         Enemy::EnemyComponent::RegisterTick(world);
+        Grip::SurfaceAttachComponent::RegisterTick(world);
     }
 
     void GameplayModule::RegisterReflectedTypes()
@@ -137,6 +139,7 @@ namespace NorvesLib::Modules::Gameplay
         }
         m_CombatResponse.Reset();
         m_CombatRuntime.ResetTransientState();
+        m_SurfaceAnchorRuntime.Reset(m_Engine ? &m_Engine->GetWorld() : nullptr);
         m_bInitialized = m_Engine != nullptr;
         if (!m_bInitialized)
         {
@@ -185,9 +188,14 @@ namespace NorvesLib::Modules::Gameplay
 
     GameplayModule* GameplayModule::FindBoundModule(const Core::World& world)
     {
+        return FindBoundModule(&world);
+    }
+
+    GameplayModule* GameplayModule::FindBoundModule(const Core::World* world)
+    {
         auto* module = dynamic_cast<GameplayModule*>(FindGameplayModule(Core::Module::GetModuleRegistry()));
         if (module == nullptr || !module->m_bInitialized || module->m_Engine == nullptr ||
-            &module->m_Engine->GetWorld() != &world)
+            &module->m_Engine->GetWorld() != world)
         {
             return nullptr;
         }
@@ -234,6 +242,7 @@ namespace NorvesLib::Modules::Gameplay
         m_CombatResponse.Reset();
         m_CombatResponse.SetEngine(nullptr);
         m_CombatRuntime.ResetTransientState();
+        m_SurfaceAnchorRuntime.Reset(m_Engine ? &m_Engine->GetWorld() : nullptr);
         m_bInitialized = false;
         m_InteractionService.Reset();
         m_EncounterService.Reset();

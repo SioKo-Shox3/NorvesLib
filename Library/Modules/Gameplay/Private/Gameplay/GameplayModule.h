@@ -3,6 +3,7 @@
 #include "Gameplay/IGameplayModule.h"
 #include "Gameplay/Combat/CombatRuntime.h"
 #include "Gameplay/Combat/CombatResponse.h"
+#include "Gameplay/Grip/SurfaceAnchorRuntime.h"
 #include "Gameplay/Progression/DefeatGate.h"
 #include "Gameplay/Progression/ProgressionState.h"
 #include "Gameplay/World/EncounterService.h"
@@ -41,8 +42,18 @@ namespace NorvesLib::Modules::Gameplay
         ProgressionState& GetProgressionState() override { return m_ProgressionState; }
         DefeatGate& GetDefeatGate() override { return m_DefeatGate; }
         Core::MulticastDelegate<const Combat::CombatHitEvent&>& GetOnAnyHit() override { return m_CombatRuntime.OnAnyHit; }
+        Core::MulticastDelegate<const Grip::SurfaceAnchorEvent&>& GetOnSurfaceStuck() override
+        {
+            return m_SurfaceAnchorRuntime.OnStuck;
+        }
+        Core::MulticastDelegate<const Grip::SurfaceAnchorEvent&>& GetOnSurfacePulled() override
+        {
+            return m_SurfaceAnchorRuntime.OnPulled;
+        }
         Combat::CombatRuntime& GetCombatRuntime() { return m_CombatRuntime; }
+        Grip::SurfaceAnchorRuntime& GetSurfaceAnchorRuntime() { return m_SurfaceAnchorRuntime; }
         static GameplayModule* FindBoundModule(const Core::World& world);
+        static GameplayModule* FindBoundModule(const Core::World* world);
         bool IsOwnerThread() const;
         World::EncounterService& GetEncounterService() override { return m_EncounterService; }
         World::InteractionService& GetInteractionService() override { return m_InteractionService; }
@@ -57,6 +68,7 @@ namespace NorvesLib::Modules::Gameplay
         bool m_bInitialized = false;
         uint64_t m_RunSeed = 0;
         Combat::CombatRuntime m_CombatRuntime;
+        Grip::SurfaceAnchorRuntime m_SurfaceAnchorRuntime;
         Combat::CombatResponse m_CombatResponse;
         ProgressionState m_ProgressionState;
         DefeatGate m_DefeatGate;

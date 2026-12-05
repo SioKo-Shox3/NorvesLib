@@ -1,0 +1,318 @@
+﻿#include "Gameplay/Grip/SurfaceAttachComponent.h"
+
+#include "Component/SkinnedMeshComponent.h"
+#include "Ecs/EcsRenderTypes.h"
+#include "Ecs/EcsTypes.h"
+#include "Gameplay/GameplayModule.h"
+#include "Math/MatrixUtils.h"
+#include "Math/QuaternionUtils.h"
+#include "Object/World.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace NorvesLib::Modules::Gameplay::Grip
+{
+    namespace
+    {
+        Core::Component::SkinnedMeshComponent* FindActiveMesh(const Core::Entity* target)
+        {
+            if (!target || !target->IsActiveInHierarchy())
+            {
+                return nullptr;
+            }
+            auto* mesh = target->GetComponent<Core::Component::SkinnedMeshComponent>();
+            return mesh && mesh->IsActive() && !mesh->IsPendingDestroy() ? mesh : nullptr;
+        }
+
+        const Core::SkinnedMeshResource* FindMeshResource(const Core::Component::SkinnedMeshComponent& mesh)
+        {
+            const auto& asset = mesh.GetSkeletalAsset();
+            if (!asset || !asset->IsLoaded() || !asset->IsValid())
+            {
+                return nullptr;
+            }
+            const auto& resource = asset->GetMesh();
+            return resource && resource->IsLoaded() && resource->IsValid() ? resource.get() : nullptr;
+        }
+
+        bool IsFinite(const Math::Vector3& v)
+        {
+            return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+        }
+    }
+
+    IMPLEMENT_CLASS(SurfaceAttachComponent, Core::Component::Component)
+
+    void SurfaceAttachComponent::Initialize()
+    {
+        Super::Initialize();
+        SetTickGroup(Core::Component::ETickGroup::PostPhysics);
+        SetTickGroupMask(Core::Component::TickGroupBit(Core::Component::ETickGroup::PostPhysics));
+        SetTickPriority(kSurfaceAttachTickPriority);
+    }
+
+    void SurfaceAttachComponent::Finalize()
+    {
+        ClearAttachment(ESurfaceDetachReason::Manual, false);
+        Super::Finalize();
+    }
+
+    void SurfaceAttachComponent::RegisterTick(Core::World& world)
+    {
+        Core::Component::ComponentTickRegistration registration;
+        registration.Name = "SurfaceAttach.PostPhysics";
+        registration.Groups = Core::Component::TickGroupBit(Core::Component::ETickGroup::PostPhysics);
+        registration.TimeChannel = Core::Engine::TimeChannel::World;
+        registration.Run = [](Core::Component::Component& component, float deltaTime)
+        {
+            static_cast<SurfaceAttachComponent&>(component).TickAttach(deltaTime);
+        };
+        registration.Reads.push_back(Core::Ecs::EcsColumnInfoOf<Core::Ecs::EcsWorldTransform>().Type);
+        registration.Reads.push_back(Core::Ecs::EcsColumnInfoOf<Core::Ecs::EcsSkinnedRender>().Type);
+        registration.Writes.push_back(Core::Ecs::EcsColumnInfoOf<Core::Ecs::EcsLocalTransform>().Type);
+        world.RegisterComponentTick(StaticClass(), registration);
+    }
+
+    Math::Matrix4x4 SurfaceAttachComponent::BuildFrameMatrix(const Core::Animation::SurfaceAnchorFrame& frame)
+    {
+        const auto& x = frame.Tangent;
+        const auto& y = frame.Normal;
+        const auto z = Math::Vector3::Cross(x, y);
+        const auto& p = frame.Position;
+        return Math::Matrix4x4(
+            Math::Vector4(x.x, x.y, x.z, 0.0f),
+            Math::Vector4(y.x, y.y, y.z, 0.0f),
+            Math::Vector4(z.x, z.y, z.z, 0.0f),
+            Math::Vector4(p.x, p.y, p.z, 1.0f));
+    }
+
+    bool SurfaceAttachComponent::TryMakePoseView(const Core::Component::SkinnedMeshComponent& mesh,
+                                                  const Core::Entity& owner,
+                                                  Core::Animation::SurfaceAnchorPoseView& outPose,
+                                                  const Core::SkinnedMeshResource*& outMesh)
+    {
+        const auto* resource = FindMeshResource(mesh);
+        Core::Animation::SurfaceAnchorPoseView pose;
+        if (!resource || !mesh.TryGetBonePalette(pose.Palette))
+        {
+            return false;
+        }
+
+        const auto& joints = mesh.GetPoseSnapshot().JointModelMatrices;
+        pose.JointModelMatrices = {joints.data(), joints.size()};
+        const auto ownerWorld = owner.GetWorldTransform();
+        pose.OwnerWorld = Math::MatrixUtils::CreateWorldRowVector(ownerWorld.position, ownerWorld.rotation,
+                                                                ownerWorld.scale);
+        outPose = pose;
+        outMesh = resource;
+        return true;
+    }
+
+    bool SurfaceAttachComponent::AttachToSurface(const SurfaceAttachParams& params)
+    {
+        if (IsAttached() || !IsActive() || IsPendingDestroy() ||
+            !std::isfinite(params.DepthMeters) || !std::isfinite(params.InsertSeconds) ||
+            !std::isfinite(params.PullSeconds))
+        {
+            return false;
+        }
+
+        auto* owner = GetOwner();
+        auto* world = owner ? owner->GetWorld() : nullptr;
+        auto* module = world ? GameplayModule::FindBoundModule(*world) : nullptr;
+        if (!module || !module->IsOwnerThread() || owner->IsPendingDestroy())
+        {
+            return false;
+        }
+
+        const auto* target = world->ResolveEntityHandle(params.Target);
+        const auto* mesh = FindActiveMesh(target);
+        Core::Animation::SurfaceAnchorPoseView pose;
+        const Core::SkinnedMeshResource* resource = nullptr;
+        if (!mesh || !TryMakePoseView(*mesh, *target, pose, resource))
+        {
+            return false;
+        }
+
+        const auto frame = Core::Animation::EvaluateSurfaceAnchor(params.Desc, *resource, pose);
+        if (!frame.bValid)
+        {
+            return false;
+        }
+
+        const auto frameMatrix = BuildFrameMatrix(frame);
+        const auto inverseFrame = Math::MatrixUtils::Inverse(frameMatrix);
+        const auto propWorld = owner->GetWorldTransform();
+        const auto propMatrix = Math::MatrixUtils::CreateWorldRowVector(propWorld.position, propWorld.rotation,
+                                                                       propWorld.scale);
+        // 行ベクトルでは物 → アンカー → ワールドの順に右から掛ける。
+        const auto offset = propMatrix * inverseFrame;
+        const auto initialPosition = (offset * frameMatrix).GetTranslationRow();
+        auto& runtime = module->GetSurfaceAnchorRuntime();
+        if (!IsFinite(initialPosition) || !IsFinite(propWorld.scale) || !runtime.AcquireLodLock(*world, params.Target))
+        {
+            return false;
+        }
+
+        m_Params = params;
+        m_Params.DepthMeters = std::max(0.0f, params.DepthMeters);
+        m_Params.InsertSeconds = std::max(0.0f, params.InsertSeconds);
+        m_Params.PullSeconds = std::max(0.0f, params.PullSeconds);
+        m_Frame = frame;
+        m_Motion.Reset();
+        m_AttachOffset = offset;
+        // Entity の TRS で非一様な scale を保てるよう、回転の追従には剛体の基底を使う。
+        m_RotationOffset = Math::MatrixUtils::CreateWorldRowVector(Math::Vector3::Zero, propWorld.rotation,
+                                                                  Math::Vector3::One) * inverseFrame;
+        m_RotationOffset.SetTranslationRow(Math::Vector3::Zero);
+        m_PropScale = propWorld.scale;
+        m_LodLockWorld = world;
+        m_PropEntityId = owner->GetObjectId();
+        m_TargetEntityId = target->GetObjectId();
+        m_LodLockEpoch = runtime.GetEpoch();
+
+        owner->SetWorldTransform({initialPosition, propWorld.rotation, m_PropScale});
+        runtime.NotifyStuck({m_PropEntityId, m_TargetEntityId, frame.Position, frame.Normal});
+        return true;
+    }
+
+    void SurfaceAttachComponent::Pull()
+    {
+        if (!IsAttached() || IsPulling())
+        {
+            return;
+        }
+        m_bPulling = true;
+        m_PullStartDepth = m_CurrentDepth;
+        m_ElapsedSeconds = 0.0f;
+    }
+
+    void SurfaceAttachComponent::Detach(ESurfaceDetachReason reason)
+    {
+        ClearAttachment(reason, true);
+    }
+
+    void SurfaceAttachComponent::ClearAttachment(ESurfaceDetachReason reason, bool bNotify)
+    {
+        if (!IsAttached())
+        {
+            return;
+        }
+
+        auto* world = m_LodLockWorld;
+        const SurfaceAnchorEvent event{m_PropEntityId, m_TargetEntityId, m_Frame.Position, m_Frame.Normal, reason};
+        const auto target = m_Params.Target;
+        const auto epoch = m_LodLockEpoch;
+
+        m_Params = {};
+        m_Frame = {};
+        m_Motion.Reset();
+        m_MotionSample = {};
+        m_AttachOffset = Math::Matrix4x4::Identity;
+        m_RotationOffset = Math::Matrix4x4::Identity;
+        m_PropScale = Math::Vector3::One;
+        m_LodLockWorld = nullptr;
+        m_PropEntityId = 0;
+        m_TargetEntityId = 0;
+        m_LodLockEpoch = 0;
+        m_CurrentDepth = 0.0f;
+        m_ElapsedSeconds = 0.0f;
+        m_PullStartDepth = 0.0f;
+        m_bPulling = false;
+
+        // World の生存はモジュールとの結び付きで確認してから参照する。
+        if (auto* module = GameplayModule::FindBoundModule(world))
+        {
+            auto& runtime = module->GetSurfaceAnchorRuntime();
+            if (runtime.GetEpoch() == epoch)
+            {
+                runtime.ReleaseLodLock(*world, target);
+            }
+            if (bNotify)
+            {
+                runtime.NotifyPulled(event);
+            }
+        }
+    }
+
+    void SurfaceAttachComponent::TickAttach(float worldDeltaSeconds)
+    {
+        if (!IsAttached())
+        {
+            return;
+        }
+
+        auto* owner = GetOwner();
+        auto* world = owner ? owner->GetWorld() : nullptr;
+        const auto* target = world ? world->ResolveEntityHandle(m_Params.Target) : nullptr;
+        const auto* mesh = FindActiveMesh(target);
+        if (!mesh)
+        {
+            Detach(ESurfaceDetachReason::TargetDestroyed);
+            return;
+        }
+        const auto* resource = FindMeshResource(*mesh);
+        if (!resource || resource->GetPoseRevision() != m_Params.Desc.MeshRevision)
+        {
+            Detach(ESurfaceDetachReason::MeshChanged);
+            return;
+        }
+
+        // 再初期化で戻された固定は、存続中のアンカーが新しい世代で取り直す。
+        if (auto* module = GameplayModule::FindBoundModule(*world))
+        {
+            auto& runtime = module->GetSurfaceAnchorRuntime();
+            if (runtime.GetEpoch() != m_LodLockEpoch)
+            {
+                if (!runtime.AcquireLodLock(*world, m_Params.Target))
+                {
+                    Detach(ESurfaceDetachReason::TargetDestroyed);
+                    return;
+                }
+                m_LodLockEpoch = runtime.GetEpoch();
+            }
+        }
+
+        Core::Animation::SurfaceAnchorPoseView pose;
+        if (!TryMakePoseView(*mesh, *target, pose, resource))
+        {
+            // 姿勢の欠けた区間を 1 フレームの速度として扱わない。
+            m_Motion.Reset();
+            return;
+        }
+        const auto frame = Core::Animation::EvaluateSurfaceAnchor(m_Params.Desc, *resource, pose);
+        if (!frame.bValid)
+        {
+            Detach(ESurfaceDetachReason::InvalidFrame);
+            return;
+        }
+
+        m_Frame = frame;
+        m_MotionSample = m_Motion.Update(frame, worldDeltaSeconds);
+
+        const float duration = IsPulling() ? m_Params.PullSeconds : m_Params.InsertSeconds;
+        const float delta = std::isfinite(worldDeltaSeconds) ? std::max(0.0f, worldDeltaSeconds) : 0.0f;
+        m_ElapsedSeconds = std::min(duration, m_ElapsedSeconds + delta);
+        const float progress = duration > 0.0f ? m_ElapsedSeconds / duration : 1.0f;
+        m_CurrentDepth = IsPulling() ? m_PullStartDepth * (1.0f - progress)
+                                     : m_Params.DepthMeters * (progress * progress * (3.0f - 2.0f * progress));
+
+        const auto frameMatrix = BuildFrameMatrix(frame);
+        const auto worldMatrix = m_AttachOffset * frameMatrix;
+        const auto position = worldMatrix.GetTranslationRow() - frame.Normal * m_CurrentDepth;
+        if (!IsFinite(position))
+        {
+            Detach(ESurfaceDetachReason::InvalidFrame);
+            return;
+        }
+        const auto rotationMatrix = m_RotationOffset * frameMatrix;
+        const auto rotation = Math::QuaternionUtils::Normalize(Math::QuaternionUtils::FromRotationMatrix(rotationMatrix));
+        owner->SetWorldTransform({position, rotation, m_PropScale});
+
+        if (IsPulling() && progress >= 1.0f)
+        {
+            Detach(ESurfaceDetachReason::Pulled);
+        }
+    }
+} // namespace NorvesLib::Modules::Gameplay::Grip

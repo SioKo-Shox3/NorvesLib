@@ -15272,3 +15272,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: この項目だけでは見た目は変わらない。使い手の G18-GR104-MASKED-ANYHIT ができたら、切り抜きの材質(葉・草)の光線の当たりで、アルファの抜けが効いていること。
 - Next: G18-GR104-MASKED-ANYHIT に `after: G18-GR104-RHI-UAB-ARRAY` を足して todo に戻す(判断役の決定 `blocked/resolved/G18-GR104-MASKED-ANYHIT.md` のとおり)。
 - U1 攻撃のデータに stab の印と深さのカーブ、部位のデータに anchorJoints を足して読み込む: 着地(直し 0 回)
+- U2 SurfaceAttachComponent と LOD0 の固定の数え、OnStuck・OnPulled の配送を Gameplay の Grip に足す: 着地(直し 0 回)

@@ -1,0 +1,41 @@
+﻿// 相手ごとの LOD0 固定と表面アンカーの通知を管理する。
+#pragma once
+
+#include "Container/VariableArray.h"
+#include "Delegate/MulticastDelegate.h"
+#include "Gameplay/Grip/SurfaceAnchorEvents.h"
+#include "Object/EntityHandle.h"
+
+namespace NorvesLib::Core
+{
+    class World;
+}
+
+namespace NorvesLib::Modules::Gameplay::Grip
+{
+    class SurfaceAnchorRuntime
+    {
+    public:
+        bool AcquireLodLock(Core::World& world, Core::EntityHandle target);
+        void ReleaseLodLock(Core::World& world, Core::EntityHandle target);
+        void Reset(Core::World* world);
+        uint64_t GetEpoch() const { return m_Epoch; }
+
+        void NotifyStuck(const SurfaceAnchorEvent& event) const;
+        void NotifyPulled(const SurfaceAnchorEvent& event) const;
+
+        Core::MulticastDelegate<const SurfaceAnchorEvent&> OnStuck;
+        Core::MulticastDelegate<const SurfaceAnchorEvent&> OnPulled;
+
+    private:
+        struct LodLock
+        {
+            Core::EntityHandle Target;
+            size_t Count;
+            int32_t PreviousLod;
+        };
+
+        Core::Container::VariableArray<LodLock> m_LodLocks;
+        uint64_t m_Epoch = 0;
+    };
+} // namespace NorvesLib::Modules::Gameplay::Grip

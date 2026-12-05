@@ -13,6 +13,8 @@ set(GAMEPLAY_PUBLIC_HEADERS
     Public/Gameplay/Level/LevelEditOperations.h
     Public/Gameplay/Level/LevelPaintMask.h
     Public/Gameplay/Grip/GripTuning.h
+    Public/Gameplay/Grip/SurfaceAttachComponent.h
+    Public/Gameplay/Grip/SurfaceAnchorEvents.h
     Public/Gameplay/IGameplayModule.h
     Public/Gameplay/Combat/DamageTypes.h
     Public/Gameplay/Combat/HealthComponent.h
@@ -53,6 +55,9 @@ set(GAMEPLAY_PRIVATE_SOURCES
     Private/Gameplay/Grip/GripTuningLoader.cpp
     Private/Gameplay/Grip/GripSolver.h
     Private/Gameplay/Grip/GripSolver.cpp
+    Private/Gameplay/Grip/SurfaceAttachComponent.cpp
+    Private/Gameplay/Grip/SurfaceAnchorRuntime.h
+    Private/Gameplay/Grip/SurfaceAnchorRuntime.cpp
     Private/Gameplay/Combat/HealthComponent.cpp
     Private/Gameplay/Combat/HitboxComponent.cpp
     Private/Gameplay/Combat/HurtboxSetComponent.cpp
