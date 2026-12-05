@@ -15157,3 +15157,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 既知の限界: 印付きのセットでは、同じテクスチャを束縛し直しても記述子を書き直さないので、束縛した後にそのテクスチャのイメージのレイアウト(General と ShaderReadOnlyOptimal)や image view が変わっても記述子は前のまま。印付きのセットの単独作成の pool は前のとおり 10 セット分。
 - 人が見るときの見どころ: この項目だけでは見た目は変わらない。使い手の G18-GR104-MASKED-ANYHIT ができたら、切り抜きの材質(葉・草)の光線の当たりで、アルファの抜けが効いていること。
 - Next: G18-GR104-MASKED-ANYHIT に `after: G18-GR104-RHI-UAB-ARRAY` を足して todo に戻す(判断役の決定 `blocked/resolved/G18-GR104-MASKED-ANYHIT.md` のとおり)。
+- U5 印付きのセットは最後に書けた解決後の値と比べて違うものだけを書く: 着地(直し 1 回)

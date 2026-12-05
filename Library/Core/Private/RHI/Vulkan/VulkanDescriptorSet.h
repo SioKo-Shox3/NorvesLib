@@ -317,6 +317,23 @@ namespace NorvesLib::RHI::Vulkan
                 AccelerationStructure
             };
 
+            // 印付きのセットで最後に Vulkan へ書き込んだ解決後の値。
+            // Update() では今の解決後の値と比較し、差分を書き込む。
+            struct WrittenDescriptor
+            {
+                bool bWritten = false;
+                ResourceType type = ResourceType::Buffer;
+                vk::DescriptorBufferInfo bufferInfo{};
+                vk::DescriptorImageInfo imageInfo{};
+                vk::AccelerationStructureKHR accelerationStructureHandle{};
+
+                // 保存したハンドルが別の資源に再利用されないよう、書き込んだ資源を保持する。
+                BufferPtr buffer;
+                TexturePtr texture;
+                SamplerPtr sampler;
+                AccelerationStructurePtr accelerationStructure;
+            };
+
             ResourceType type = ResourceType::Buffer;
             BufferPtr buffer;
             TexturePtr texture;
@@ -325,9 +342,9 @@ namespace NorvesLib::RHI::Vulkan
             uint64_t offset = 0;
             uint64_t range = VK_WHOLE_SIZE;
             int32_t mipLevel = -1; // -1 = 全ミップ（デフォルト）、0+ = 特定ミップ
-            bool bDirty = true;
+            WrittenDescriptor written;
 
-            void SetIfChanged(const BindingInfo &info);
+            void AssignInputs(const BindingInfo& info);
         };
 
         UnorderedMap<uint32_t, BindingInfo> m_bindings;

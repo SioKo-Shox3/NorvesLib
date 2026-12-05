@@ -534,15 +534,16 @@ namespace NorvesLib::RHI::Vulkan
         }
     }
 
-    void VulkanDescriptorSet::BindingInfo::SetIfChanged(const BindingInfo &info)
+    void VulkanDescriptorSet::BindingInfo::AssignInputs(const BindingInfo& info)
     {
-        if (type != info.type || buffer != info.buffer || texture != info.texture ||
-            sampler != info.sampler || accelerationStructure != info.accelerationStructure ||
-            offset != info.offset || range != info.range || mipLevel != info.mipLevel)
-        {
-            *this = info;
-            bDirty = true;
-        }
+        type = info.type;
+        buffer = info.buffer;
+        texture = info.texture;
+        sampler = info.sampler;
+        accelerationStructure = info.accelerationStructure;
+        offset = info.offset;
+        range = info.range;
+        mipLevel = info.mipLevel;
     }
 
     void VulkanDescriptorSet::BindConstantBuffer(uint32_t binding, BufferPtr buffer, uint32_t offset, uint32_t size)
@@ -553,7 +554,7 @@ namespace NorvesLib::RHI::Vulkan
         info.offset = offset;
         info.range = size;
 
-        m_bindings[binding].SetIfChanged(info);
+        m_bindings[binding].AssignInputs(info);
         m_bNeedsUpdate = true;
     }
 
@@ -565,7 +566,7 @@ namespace NorvesLib::RHI::Vulkan
         info.offset = offset;
         info.range = size;
 
-        m_bindings[binding].SetIfChanged(info);
+        m_bindings[binding].AssignInputs(info);
         m_bNeedsUpdate = true;
     }
 
@@ -597,7 +598,7 @@ namespace NorvesLib::RHI::Vulkan
         info.type = BindingInfo::ResourceType::AccelerationStructure;
         info.accelerationStructure = accelerationStructure;
 
-        m_bindings[binding].SetIfChanged(info);
+        m_bindings[binding].AssignInputs(info);
         m_bNeedsUpdate = true;
         return true;
     }
@@ -609,7 +610,7 @@ namespace NorvesLib::RHI::Vulkan
         BindingInfo info = current.sampler ? current : BindingInfo{};
         info.type = BindingInfo::ResourceType::Texture;
         info.texture = texture;
-        current.SetIfChanged(info);
+        current.AssignInputs(info);
         m_bNeedsUpdate = true;
     }
 
@@ -632,7 +633,7 @@ namespace NorvesLib::RHI::Vulkan
         info.texture = texture;
         info.sampler = sampler;
         const uint64_t key = (static_cast<uint64_t>(binding) << 32u) | arrayElement;
-        m_arrayElementBindings[key].SetIfChanged(info);
+        m_arrayElementBindings[key].AssignInputs(info);
         m_bNeedsUpdate = true;
         return true;
     }
@@ -643,7 +644,7 @@ namespace NorvesLib::RHI::Vulkan
         info.type = BindingInfo::ResourceType::Texture;
         info.texture = texture;
 
-        m_bindings[binding].SetIfChanged(info);
+        m_bindings[binding].AssignInputs(info);
         m_bNeedsUpdate = true;
     }
 
@@ -654,7 +655,7 @@ namespace NorvesLib::RHI::Vulkan
         info.texture = texture;
         info.mipLevel = static_cast<int32_t>(mipLevel);
 
-        m_bindings[binding].SetIfChanged(info);
+        m_bindings[binding].AssignInputs(info);
         m_bNeedsUpdate = true;
     }
 
@@ -669,7 +670,7 @@ namespace NorvesLib::RHI::Vulkan
             info = current;
         }
         info.sampler = sampler;
-        current.SetIfChanged(info);
+        current.AssignInputs(info);
         m_bNeedsUpdate = true;
     }
 
@@ -740,6 +741,8 @@ namespace NorvesLib::RHI::Vulkan
         NorvesLib::Core::Container::VariableArray<vk::WriteDescriptorSetAccelerationStructureKHR>
             accelerationStructureInfos;
         NorvesLib::Core::Container::VariableArray<vk::AccelerationStructureKHR> accelerationStructureHandles;
+        VariableArray<BindingInfo*> writtenBindings;
+        VariableArray<uint32_t> writtenSingleBindings;
 
         // pImageInfo等は要素アドレスを保持するため、配列要素分も含めて先に容量を確保する。
         bufferInfos.reserve(m_bindings.size());
@@ -750,8 +753,8 @@ namespace NorvesLib::RHI::Vulkan
         m_trackedBufferReferences.clear();
 #endif
 
-        const bool bWriteDirtyOnly = m_layout->IsUpdateAfterBind();
-        for (const auto &[binding, info] : m_bindings)
+        const bool bCompareWritten = m_layout->IsUpdateAfterBind();
+        for (auto& [binding, info] : m_bindings)
         {
             TSharedPtr<VulkanBuffer> vkBuffer;
             if (info.type == BindingInfo::ResourceType::Buffer)
@@ -768,12 +771,9 @@ namespace NorvesLib::RHI::Vulkan
                     vkBuffer.get(), info.offset, info.range == 0 || info.range == VK_WHOLE_SIZE ? ~0ull : info.range});
 #endif
             }
-            if (bWriteDirtyOnly && !info.bDirty)
-            {
-                continue;
-            }
-
-            vk::WriteDescriptorSet writeDesc;
+            const auto& written = info.written;
+            const bool bWrittenTypeMatches = bCompareWritten && written.bWritten && written.type == info.type;
+            vk::WriteDescriptorSet writeDesc{};
             writeDesc.dstSet = m_descriptorSet;
             writeDesc.dstBinding = binding;
             writeDesc.dstArrayElement = 0;
@@ -786,6 +786,10 @@ namespace NorvesLib::RHI::Vulkan
                 bufferInfo.buffer = vkBuffer->GetVkBuffer();
                 bufferInfo.offset = info.offset;
                 bufferInfo.range = info.range == 0 ? VK_WHOLE_SIZE : info.range;
+                if (bWrittenTypeMatches && written.bufferInfo == bufferInfo)
+                {
+                    continue;
+                }
 
                 bufferInfos.push_back(bufferInfo);
                 writeDesc.pBufferInfo = &bufferInfos.back();
@@ -803,7 +807,7 @@ namespace NorvesLib::RHI::Vulkan
                     writeDesc.descriptorType,
                     vkTexture->GetVkImageLayout());
 
-                // per-mip ImageView指定がある場合はそちらを使用
+                // ミップレベルの指定があれば、そのレベルの画像ビューを使う。
                 if (info.mipLevel >= 0)
                 {
                     imageInfo.imageView = vkTexture->GetMipImageView(static_cast<uint32_t>(info.mipLevel));
@@ -813,7 +817,7 @@ namespace NorvesLib::RHI::Vulkan
                     imageInfo.imageView = vkTexture->GetVkImageView();
                 }
 
-                // CombinedImageSampler: テクスチャと同じバインドにサンプラーがある場合
+                // CombinedImageSampler では、同じ束縛に設定されたサンプラーを使う。
                 if (info.sampler)
                 {
                     auto vkSampler = DynamicPointerCast<VulkanSampler>(info.sampler);
@@ -829,6 +833,11 @@ namespace NorvesLib::RHI::Vulkan
                 else
                 {
                     imageInfo.sampler = nullptr;
+                }
+
+                if (bWrittenTypeMatches && written.imageInfo == imageInfo)
+                {
+                    continue;
                 }
 
                 imageInfos.push_back(imageInfo);
@@ -847,6 +856,11 @@ namespace NorvesLib::RHI::Vulkan
                 imageInfo.imageView = nullptr;
                 imageInfo.sampler = vkSampler->GetVkSampler();
 
+                if (bWrittenTypeMatches && written.imageInfo == imageInfo)
+                {
+                    continue;
+                }
+
                 imageInfos.push_back(imageInfo);
                 writeDesc.pImageInfo = &imageInfos.back();
             }
@@ -859,8 +873,13 @@ namespace NorvesLib::RHI::Vulkan
                     throw std::runtime_error("無効な加速構造です");
                 }
 
-                accelerationStructureHandles.push_back(
-                    vkAccelerationStructure->GetVkAccelerationStructure());
+                const auto handle = vkAccelerationStructure->GetVkAccelerationStructure();
+                if (bWrittenTypeMatches && written.accelerationStructureHandle == handle)
+                {
+                    continue;
+                }
+
+                accelerationStructureHandles.push_back(handle);
                 vk::WriteDescriptorSetAccelerationStructureKHR accelerationStructureInfo{};
                 accelerationStructureInfo.accelerationStructureCount = 1;
                 accelerationStructureInfo.pAccelerationStructures = &accelerationStructureHandles.back();
@@ -869,15 +888,15 @@ namespace NorvesLib::RHI::Vulkan
             }
 
             descriptorWrites.push_back(writeDesc);
+            if (bCompareWritten)
+            {
+                writtenBindings.push_back(&info);
+                writtenSingleBindings.push_back(binding);
+            }
         }
 
-        for (const auto &[key, info] : m_arrayElementBindings)
+        for (auto& [key, info] : m_arrayElementBindings)
         {
-            if (bWriteDirtyOnly && !info.bDirty)
-            {
-                continue;
-            }
-
             const uint32_t binding = static_cast<uint32_t>(key >> 32u);
             const uint32_t arrayElement = static_cast<uint32_t>(key & 0xFFFFFFFFu);
             auto vkTexture = DynamicPointerCast<VulkanTexture>(info.texture);
@@ -887,7 +906,7 @@ namespace NorvesLib::RHI::Vulkan
                 throw std::runtime_error("無効な配列テクスチャ要素です");
             }
 
-            vk::WriteDescriptorSet writeDesc;
+            vk::WriteDescriptorSet writeDesc{};
             writeDesc.dstSet = m_descriptorSet;
             writeDesc.dstBinding = binding;
             writeDesc.dstArrayElement = arrayElement;
@@ -900,9 +919,23 @@ namespace NorvesLib::RHI::Vulkan
                 vkTexture->GetVkImageLayout());
             imageInfo.imageView = vkTexture->GetVkImageView();
             imageInfo.sampler = vkSampler->GetVkSampler();
+            // 印の無いセットと同じ順序で、重なるスロットには配列要素 0 の値を最後に書く。
+            const bool bSingleBindingWritten = bCompareWritten && arrayElement == 0 &&
+                std::find(writtenSingleBindings.begin(), writtenSingleBindings.end(), binding) != writtenSingleBindings.end();
+            const auto& written = info.written;
+            if (bCompareWritten && !bSingleBindingWritten &&
+                written.bWritten && written.type == info.type && written.imageInfo == imageInfo)
+            {
+                continue;
+            }
+
             imageInfos.push_back(imageInfo);
             writeDesc.pImageInfo = &imageInfos.back();
             descriptorWrites.push_back(writeDesc);
+            if (bCompareWritten)
+            {
+                writtenBindings.push_back(&info);
+            }
         }
 
         if (!descriptorWrites.empty())
@@ -912,17 +945,25 @@ namespace NorvesLib::RHI::Vulkan
                 descriptorWrites.data(),
                 0,
                 nullptr);
-            if (bWriteDirtyOnly)
+            // 準備中に例外が出た場合はここに到達せず、次の Update でも前回の書き込み結果と比較する。
+            for (size_t index = 0; index < writtenBindings.size(); ++index)
             {
-                // 書き込みの準備に失敗した場合は、次の Update で再試行できるよう印を残す。
-                for (auto &entry : m_bindings)
-                {
-                    entry.second.bDirty = false;
-                }
-                for (auto &entry : m_arrayElementBindings)
-                {
-                    entry.second.bDirty = false;
-                }
+                BindingInfo& info = *writtenBindings[index];
+                const vk::WriteDescriptorSet& writeDesc = descriptorWrites[index];
+                const auto* accelerationInfo =
+                    static_cast<const vk::WriteDescriptorSetAccelerationStructureKHR*>(writeDesc.pNext);
+                info.written = BindingInfo::WrittenDescriptor{
+                    .bWritten = true,
+                    .type = info.type,
+                    .bufferInfo = writeDesc.pBufferInfo ? *writeDesc.pBufferInfo : vk::DescriptorBufferInfo{},
+                    .imageInfo = writeDesc.pImageInfo ? *writeDesc.pImageInfo : vk::DescriptorImageInfo{},
+                    .accelerationStructureHandle = accelerationInfo
+                                                       ? *accelerationInfo->pAccelerationStructures
+                                                       : vk::AccelerationStructureKHR{},
+                    .buffer = info.buffer,
+                    .texture = info.texture,
+                    .sampler = info.sampler,
+                    .accelerationStructure = info.accelerationStructure};
             }
         }
 
