@@ -15271,3 +15271,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(SCN-MEGA-RT-SELECT-P1、2026-12-05 反復 2): `TASKS.md` の done-when と verify を判断役の書き換えのとおり直した(絞ったクックの verify 3 行目を、manifest が無いときの拒否が残ることの照合 `AggregateManifestPath -PathType Leaf` に置き換え)。3 本とも EXIT=0(AssetCook の Debug ビルド・`cooked_missing_untargeted` の照合・拒否の照合)。クックは実行していない。
 - Notes: 要起票: 今の AssetCook で焼けない GLB がある。`Models/Generated/sofa/sofa.glb`・`floor_lamp.glb`・`rug.glb`（ほか torch_post・campfire_ring・well・barrel・crate も）は TANGENT の長さが 1e-6 以下で exit=1、banana はクラスタのグループがページの上限を超えて exit=1（`CookAssets.ps1 -SpecDir` に InteriorLightModels.json を含めて回すと再現）。
 - U2 差し戻しの直し(同じパッケージの別の論理パスの誤った引き継ぎ・未登録の NVTRN 区画の印の入力・DEM 区画の接地の格子): 着地(直し 0 回)
+- Done(SCN-MEGA-RT-SELECT-P1、2026-12-05 反復 3): 絞ったクックの対象外の引き継ぎは、親項目の出力パッケージと論理パスの両方が一致するときだけにした(同じパッケージに古い論理パスが残っていても、新しい項目は未登録として焼いて足す)。NVTRN の区画の印の入力は `Invoke-CookEntry` の中で引き継ぎ判定の後に足すようにし、未登録の対象外として焼いた区画も対象と同じ印になる。未登録の対象外として焼いた DEM 区画でも接地の格子を更新する。
+- Next(SCN-MEGA-RT-SELECT-P1): 無し。
+- Notes(SCN-MEGA-RT-SELECT-P1、反復 3): 確かめは AssetCook の Debug ビルド(exit=0)・`cooked_missing_untargeted` の照合(exit=0)・manifest が無いときの拒否 `AggregateManifestPath -PathType Leaf` の照合(exit=0)・スクリプトの構文の検査(エラー 0 件)。クックは回していない。対象の項目と絞らないときの印は、入力と順番が前と同じ。
