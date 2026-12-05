@@ -15158,3 +15158,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: この項目だけでは見た目は変わらない。使い手の G18-GR104-MASKED-ANYHIT ができたら、切り抜きの材質(葉・草)の光線の当たりで、アルファの抜けが効いていること。
 - Next: G18-GR104-MASKED-ANYHIT に `after: G18-GR104-RHI-UAB-ARRAY` を足して todo に戻す(判断役の決定 `blocked/resolved/G18-GR104-MASKED-ANYHIT.md` のとおり)。
 - U5 印付きのセットは最後に書けた解決後の値と比べて違うものだけを書く: 着地(直し 1 回)
+
+## G18-GR104-RHI-UAB-ARRAY の差し戻しの直し 2(2026-12-05、run 20261205-171955 の反復 1、完了)
+- Done: 印付きの layout のセットの `Update()` は、各 binding・配列要素について解決した Vulkan の値(画像は imageView・sampler・imageLayout、バッファは VkBuffer・offset・range、加速構造はハンドル)を最後に書けた値と比べ、違うものだけを `vkUpdateDescriptorSets` に渡し、書けた後に保存値を更新する。保存値は書いた資源への参照も持ち、ハンドルの値の使い回しで誤って一致しないようにした。束縛の入力が変わったかの印(`bDirty`)は判定に使わなくした。同じ値に戻した印の無い binding は書き直さず、同じテクスチャを束縛し直したときに imageLayout か image view が変わっていれば書く。同じ binding に単独の束縛と配列要素 0 の両方があるときは、印の無いセットと同じく配列要素 0 を最後に書く。印の無い layout のセットは前のまま毎回全部を書く。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(`VulkanDescriptorSet.cpp` を再コンパイルし、Game.exe までリンク。エラーは 0 件、警告は前からある C4005・LNK4099 だけ)。numstat の 2 通りは一致。試験・撮影・計測は回さない決まり。
+- 既知の限界: 前の節の「印付きのセットでは同じテクスチャを束縛し直しても記述子を書き直さない」は解消した。比べるのは `Update()` のときで、`Update()` は束縛の呼び出しがあったときだけ走るので、束縛し直さずに画像のレイアウトだけが後から変わった場合は書き直さない。テクスチャが内部で image view を作り直して同じハンドルの値が返った場合は、値の比較では拾えない。範囲外として残したもの: 印付きのセットの単独作成の pool の `count * 10` の桁あふれ、印付きで `count==1` の binding の要素ごとの書き込み、GPU での動作の確かめ。
+- 人が見るときの見どころ: この項目だけでは見た目は変わらない。使い手の G18-GR104-MASKED-ANYHIT ができたら、切り抜きの材質(葉・草)の光線の当たりで、アルファの抜けが効いていること。
+- Next: G18-GR104-MASKED-ANYHIT に `after: G18-GR104-RHI-UAB-ARRAY` を足して todo に戻す(判断役の決定 `blocked/resolved/G18-GR104-MASKED-ANYHIT.md` のとおり)。
+- Notes: 要起票: `FrameResourceWriteTracker::OnDescriptorWrite`(`FrameResourceWriteTracker.h`)が、update-after-bind の印付きのセットへの束縛後の書き込み(と書き込み 0 件の `Update()`)を `DescriptorBoundSameFrame`・`PreviousFrame` と誤って報告する(`NORVES_FRAME_RESOURCE_WRITE_TRACKING` が有効なビルドで、セットを束縛した同じフレームに `Update()` すると `ReportLocked` の警告が出る。コードを読んでたどったもの)。G18-GR104-MASKED-ANYHIT で使い始める前に、印付き binding への書き込みを見張りから外す。
