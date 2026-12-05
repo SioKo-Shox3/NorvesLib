@@ -16,8 +16,8 @@ namespace NorvesLib::Modules::Gameplay::Grip
     class SurfaceAnchorRuntime
     {
     public:
-        bool AcquireLodLock(Core::World& world, Core::EntityHandle target);
-        void ReleaseLodLock(Core::World& world, Core::EntityHandle target);
+        bool AcquireLodLock(Core::World& world, Core::EntityHandle target, uint64_t meshComponentId);
+        void ReleaseLodLock(Core::World& world, Core::EntityHandle target, uint64_t meshComponentId);
         void Reset(Core::World* world);
         uint64_t GetEpoch() const { return m_Epoch; }
 
@@ -31,6 +31,7 @@ namespace NorvesLib::Modules::Gameplay::Grip
         struct LodLock
         {
             Core::EntityHandle Target;
+            uint64_t MeshComponentId;
             size_t Count;
             int32_t PreviousLod;
         };

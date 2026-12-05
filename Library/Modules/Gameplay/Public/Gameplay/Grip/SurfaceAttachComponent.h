@@ -50,6 +50,9 @@ namespace NorvesLib::Modules::Gameplay::Grip
         const Core::Animation::SurfaceAnchorFrame& GetAnchorFrame() const { return m_Frame; }
         const Core::Animation::SurfaceAnchorMotionSample& GetMotionSample() const { return m_MotionSample; }
         Math::Vector3 GetAnchorPosition() const { return m_Frame.Position; }
+        /// 最後に評価したアンカー点を相手の Entity のローカル空間で返す。
+        /// 相手の描画のワールド変換を当てると、描画中のスキンの上の点になる。
+        Math::Vector3 GetAnchorLocalPosition() const { return m_AnchorLocalPosition; }
         Math::Vector3 GetAnchorNormal() const { return m_Frame.Normal; }
         Math::Vector3 GetTangentialVelocity() const { return m_MotionSample.TangentialVelocity; }
         Math::Vector3 GetSmoothedAcceleration() const { return m_MotionSample.Acceleration; }
@@ -71,6 +74,7 @@ namespace NorvesLib::Modules::Gameplay::Grip
 
         SurfaceAttachParams m_Params;
         Core::Animation::SurfaceAnchorFrame m_Frame;
+        Math::Vector3 m_AnchorLocalPosition;
         Core::Animation::SurfaceAnchorMotion m_Motion;
         Core::Animation::SurfaceAnchorMotionSample m_MotionSample;
         Math::Matrix4x4 m_AttachOffset = Math::Matrix4x4::Identity;
@@ -80,10 +84,12 @@ namespace NorvesLib::Modules::Gameplay::Grip
         Core::World* m_LodLockWorld = nullptr;
         uint64_t m_PropEntityId = 0;
         uint64_t m_TargetEntityId = 0;
+        uint64_t m_MeshComponentId = 0;
         uint64_t m_LodLockEpoch = 0;
         float m_CurrentDepth = 0.0f;
         float m_ElapsedSeconds = 0.0f;
         float m_PullStartDepth = 0.0f;
         bool m_bPulling = false;
+        bool m_bSocketHandoffInProgress = false;
     };
 } // namespace NorvesLib::Modules::Gameplay::Grip

@@ -9,46 +9,48 @@ namespace NorvesLib::Modules::Gameplay::Grip
 {
     namespace
     {
-        Core::Component::SkinnedMeshComponent* ResolveMesh(Core::World& world, Core::EntityHandle target)
+        Core::Component::SkinnedMeshComponent* ResolveMesh(Core::World& world, Core::EntityHandle target,
+                                                            uint64_t meshComponentId)
         {
             const auto* entity = world.ResolveEntityHandle(target);
-            return entity ? entity->GetComponent<Core::Component::SkinnedMeshComponent>() : nullptr;
+            auto* mesh = entity ? entity->GetComponent<Core::Component::SkinnedMeshComponent>() : nullptr;
+            return mesh && !mesh->IsPendingDestroy() && mesh->GetComponentId() == meshComponentId ? mesh : nullptr;
         }
     }
 
-    bool SurfaceAnchorRuntime::AcquireLodLock(Core::World& world, Core::EntityHandle target)
+    bool SurfaceAnchorRuntime::AcquireLodLock(Core::World& world, Core::EntityHandle target, uint64_t meshComponentId)
     {
-        auto* mesh = ResolveMesh(world, target);
-        if (!mesh || mesh->IsPendingDestroy())
+        auto* mesh = ResolveMesh(world, target, meshComponentId);
+        if (!mesh)
         {
             return false;
         }
 
         for (auto& lock : m_LodLocks)
         {
-            if (lock.Target == target)
+            if (lock.Target == target && lock.MeshComponentId == meshComponentId)
             {
                 ++lock.Count;
                 return true;
             }
         }
-        m_LodLocks.push_back({target, 1, mesh->GetForcedLod()});
+        m_LodLocks.push_back({target, meshComponentId, 1, mesh->GetForcedLod()});
         mesh->SetForcedLod(0);
         return true;
     }
 
-    void SurfaceAnchorRuntime::ReleaseLodLock(Core::World& world, Core::EntityHandle target)
+    void SurfaceAnchorRuntime::ReleaseLodLock(Core::World& world, Core::EntityHandle target, uint64_t meshComponentId)
     {
-        const auto lock = std::find_if(m_LodLocks.begin(), m_LodLocks.end(), [target](const LodLock& entry)
+        const auto lock = std::find_if(m_LodLocks.begin(), m_LodLocks.end(), [target, meshComponentId](const LodLock& entry)
         {
-            return entry.Target == target;
+            return entry.Target == target && entry.MeshComponentId == meshComponentId;
         });
         if (lock == m_LodLocks.end() || --lock->Count != 0)
         {
             return;
         }
 
-        if (auto* mesh = ResolveMesh(world, lock->Target))
+        if (auto* mesh = ResolveMesh(world, target, meshComponentId))
         {
             mesh->SetForcedLod(lock->PreviousLod);
         }
@@ -61,7 +63,7 @@ namespace NorvesLib::Modules::Gameplay::Grip
         {
             for (const auto& lock : m_LodLocks)
             {
-                if (auto* mesh = ResolveMesh(*world, lock.Target))
+                if (auto* mesh = ResolveMesh(*world, lock.Target, lock.MeshComponentId))
                 {
                     mesh->SetForcedLod(lock.PreviousLod);
                 }

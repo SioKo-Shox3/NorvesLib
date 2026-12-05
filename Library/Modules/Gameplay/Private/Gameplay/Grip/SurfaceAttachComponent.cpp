@@ -1,6 +1,7 @@
 ﻿#include "Gameplay/Grip/SurfaceAttachComponent.h"
 
 #include "Component/SkinnedMeshComponent.h"
+#include "Component/SocketAttachmentComponent.h"
 #include "Ecs/EcsRenderTypes.h"
 #include "Ecs/EcsTypes.h"
 #include "Gameplay/GameplayModule.h"
@@ -17,7 +18,7 @@ namespace NorvesLib::Modules::Gameplay::Grip
     {
         Core::Component::SkinnedMeshComponent* FindActiveMesh(const Core::Entity* target)
         {
-            if (!target || !target->IsActiveInHierarchy())
+            if (!target || target->IsPendingDestroy() || !target->IsActiveInHierarchy())
             {
                 return nullptr;
             }
@@ -111,7 +112,7 @@ namespace NorvesLib::Modules::Gameplay::Grip
 
     bool SurfaceAttachComponent::AttachToSurface(const SurfaceAttachParams& params)
     {
-        if (IsAttached() || !IsActive() || IsPendingDestroy() ||
+        if (IsAttached() || m_bSocketHandoffInProgress || !IsActive() || IsPendingDestroy() ||
             !std::isfinite(params.DepthMeters) || !std::isfinite(params.InsertSeconds) ||
             !std::isfinite(params.PullSeconds))
         {
@@ -141,6 +142,13 @@ namespace NorvesLib::Modules::Gameplay::Grip
             return false;
         }
 
+        const auto anchorLocalPosition = Math::MatrixUtils::TransformPointRowVector(
+            Math::MatrixUtils::Inverse(pose.OwnerWorld), frame.Position);
+        if (!IsFinite(anchorLocalPosition))
+        {
+            return false;
+        }
+
         const auto frameMatrix = BuildFrameMatrix(frame);
         const auto inverseFrame = Math::MatrixUtils::Inverse(frameMatrix);
         const auto propWorld = owner->GetWorldTransform();
@@ -150,7 +158,9 @@ namespace NorvesLib::Modules::Gameplay::Grip
         const auto offset = propMatrix * inverseFrame;
         const auto initialPosition = (offset * frameMatrix).GetTranslationRow();
         auto& runtime = module->GetSurfaceAnchorRuntime();
-        if (!IsFinite(initialPosition) || !IsFinite(propWorld.scale) || !runtime.AcquireLodLock(*world, params.Target))
+        const auto meshComponentId = mesh->GetComponentId();
+        if (!IsFinite(initialPosition) || !IsFinite(propWorld.scale) ||
+            !runtime.AcquireLodLock(*world, params.Target, meshComponentId))
         {
             return false;
         }
@@ -160,7 +170,9 @@ namespace NorvesLib::Modules::Gameplay::Grip
         m_Params.InsertSeconds = std::max(0.0f, params.InsertSeconds);
         m_Params.PullSeconds = std::max(0.0f, params.PullSeconds);
         m_Frame = frame;
+        m_AnchorLocalPosition = anchorLocalPosition;
         m_Motion.Reset();
+        m_MotionSample = m_Motion.Update(frame, 0.0f, {}, true);
         m_AttachOffset = offset;
         // Entity の TRS で非一様な scale を保てるよう、回転の追従には剛体の基底を使う。
         m_RotationOffset = Math::MatrixUtils::CreateWorldRowVector(Math::Vector3::Zero, propWorld.rotation,
@@ -170,9 +182,28 @@ namespace NorvesLib::Modules::Gameplay::Grip
         m_LodLockWorld = world;
         m_PropEntityId = owner->GetObjectId();
         m_TargetEntityId = target->GetObjectId();
+        m_MeshComponentId = meshComponentId;
         m_LodLockEpoch = runtime.GetEpoch();
 
         owner->SetWorldTransform({initialPosition, propWorld.rotation, m_PropScale});
+        auto* socket = owner->GetComponent<Core::Component::SocketAttachmentComponent>();
+        if (socket && socket->GetAttachState() != Core::Component::AttachState::Detached)
+        {
+            // 同期通知で表面から外されても、ソケット解除が戻るまで再取り付けを受け付けない。
+            m_bSocketHandoffInProgress = true;
+            socket->Detach();
+            m_bSocketHandoffInProgress = false;
+
+            const auto* currentSocket = owner->GetComponent<Core::Component::SocketAttachmentComponent>();
+            if (!IsAttached() || owner->IsPendingDestroy() ||
+                (currentSocket && currentSocket->GetAttachState() != Core::Component::AttachState::Detached))
+            {
+                ClearAttachment(ESurfaceDetachReason::Manual, false);
+                return false;
+            }
+        }
+
+        owner->ResetRenderInterpolation();
         runtime.NotifyStuck({m_PropEntityId, m_TargetEntityId, frame.Position, frame.Normal});
         return true;
     }
@@ -203,10 +234,12 @@ namespace NorvesLib::Modules::Gameplay::Grip
         auto* world = m_LodLockWorld;
         const SurfaceAnchorEvent event{m_PropEntityId, m_TargetEntityId, m_Frame.Position, m_Frame.Normal, reason};
         const auto target = m_Params.Target;
+        const auto meshComponentId = m_MeshComponentId;
         const auto epoch = m_LodLockEpoch;
 
         m_Params = {};
         m_Frame = {};
+        m_AnchorLocalPosition = Math::Vector3::Zero;
         m_Motion.Reset();
         m_MotionSample = {};
         m_AttachOffset = Math::Matrix4x4::Identity;
@@ -215,6 +248,7 @@ namespace NorvesLib::Modules::Gameplay::Grip
         m_LodLockWorld = nullptr;
         m_PropEntityId = 0;
         m_TargetEntityId = 0;
+        m_MeshComponentId = 0;
         m_LodLockEpoch = 0;
         m_CurrentDepth = 0.0f;
         m_ElapsedSeconds = 0.0f;
@@ -227,7 +261,7 @@ namespace NorvesLib::Modules::Gameplay::Grip
             auto& runtime = module->GetSurfaceAnchorRuntime();
             if (runtime.GetEpoch() == epoch)
             {
-                runtime.ReleaseLodLock(*world, target);
+                runtime.ReleaseLodLock(*world, target, meshComponentId);
             }
             if (bNotify)
             {
@@ -252,6 +286,11 @@ namespace NorvesLib::Modules::Gameplay::Grip
             Detach(ESurfaceDetachReason::TargetDestroyed);
             return;
         }
+        if (mesh->GetComponentId() != m_MeshComponentId)
+        {
+            Detach(ESurfaceDetachReason::MeshChanged);
+            return;
+        }
         const auto* resource = FindMeshResource(*mesh);
         if (!resource || resource->GetPoseRevision() != m_Params.Desc.MeshRevision)
         {
@@ -265,7 +304,7 @@ namespace NorvesLib::Modules::Gameplay::Grip
             auto& runtime = module->GetSurfaceAnchorRuntime();
             if (runtime.GetEpoch() != m_LodLockEpoch)
             {
-                if (!runtime.AcquireLodLock(*world, m_Params.Target))
+                if (!runtime.AcquireLodLock(*world, m_Params.Target, m_MeshComponentId))
                 {
                     Detach(ESurfaceDetachReason::TargetDestroyed);
                     return;
@@ -277,8 +316,7 @@ namespace NorvesLib::Modules::Gameplay::Grip
         Core::Animation::SurfaceAnchorPoseView pose;
         if (!TryMakePoseView(*mesh, *target, pose, resource))
         {
-            // 姿勢の欠けた区間を 1 フレームの速度として扱わない。
-            m_Motion.Reset();
+            Detach(ESurfaceDetachReason::InvalidFrame);
             return;
         }
         const auto frame = Core::Animation::EvaluateSurfaceAnchor(m_Params.Desc, *resource, pose);
@@ -288,7 +326,16 @@ namespace NorvesLib::Modules::Gameplay::Grip
             return;
         }
 
+        const auto anchorLocalPosition = Math::MatrixUtils::TransformPointRowVector(
+            Math::MatrixUtils::Inverse(pose.OwnerWorld), frame.Position);
+        if (!IsFinite(anchorLocalPosition))
+        {
+            Detach(ESurfaceDetachReason::InvalidFrame);
+            return;
+        }
+
         m_Frame = frame;
+        m_AnchorLocalPosition = anchorLocalPosition;
         m_MotionSample = m_Motion.Update(frame, worldDeltaSeconds);
 
         const float duration = IsPulling() ? m_Params.PullSeconds : m_Params.InsertSeconds;
