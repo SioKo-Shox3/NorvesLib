@@ -15073,3 +15073,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ(G7-GR49-ENV-SYSTEM-P1 差し戻しの直し): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`Game.exe` までリンク、`error C`・`error LNK`・`fatal error` は 0 件。警告は `shaderc_combinedd.lib` の PDB の LNK4099 だけ)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。証拠は `.harness/runs/20261205-023730/G7-GR49-ENV-SYSTEM-P1-U2-verify.txt`。
 - Notes(G7-GR49-ENV-SYSTEM-P1 差し戻しの直し): done-when (4)(従来の草・低木の時計を変えない)を満たすため、paths の外の `FoliagePass.cpp`(従来の分岐の前の時刻)と `VirtualShadowMapPass.cpp`(従来の分岐の時計の引数)を最小の範囲で触った。前回の Notes の既知の限界のうち、従来の時計の前の時刻の差と `NorvesEngine` の経路の 2 点は解消した。撮影・起動の確かめは回さない決まりで回していない。人が見るときの見どころは、荒野(従来の風)でポーズを入れても低木と地面の影が同じ位相で揺れ続けること、草原(共通の風)でポーズを入れると草・低木・その影が止まり、解除すると止まった位相から続くこと。
 - Next(G7-GR49-ENV-SYSTEM-P1): なし。
+- U1 毛の FS が領域の一つ目のローブの指数から GBuffer の粗さを書く: 着地(直し 0 回)
