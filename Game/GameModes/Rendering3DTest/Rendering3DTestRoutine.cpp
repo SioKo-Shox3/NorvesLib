@@ -3301,6 +3301,11 @@ namespace Game::GameModes
             metadata.VertexCount = 3u;
             metadata.IndexCount = 3u;
             metadata.PixelFormat = TextureCreateInfo::Format::RGBA8_UNORM;
+            constexpr float impostorBoundsRadius = 0.9f * 0.5f;
+            metadata.BoundsCenter = Math::Vector3(0.0f, 0.0f, 0.0f);
+            metadata.BoundsRadius = impostorBoundsRadius;
+            metadata.BoundsMin = Math::Vector3(-impostorBoundsRadius, -impostorBoundsRadius, -impostorBoundsRadius);
+            metadata.BoundsMax = Math::Vector3(impostorBoundsRadius, impostorBoundsRadius, impostorBoundsRadius);
 
             uint32_t createdCount = 0u;
             for (uint32_t smokeIndex = 0; smokeIndex < data.m_ImpostorSmokeCount; ++smokeIndex)
