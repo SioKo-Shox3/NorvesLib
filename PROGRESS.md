@@ -15228,3 +15228,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 可視バッファの経路で主カメラの視錐台の外の部位を描かない: 着地(直し 0 回)
 - U5 予備の GBuffer で視錐台の外の部位を省き、部位を手前から奥の順に描く: 着地(直し 0 回)
 - U6 CSM のカスケードと点光源の面ごとに範囲の外の部位を描かない: 着地(直し 0 回)
+- U7 VSM の塊の境界を部位の境界にし、部位ごとにスライスと影の LOD を選ぶ: 着地(直し 0 回)
