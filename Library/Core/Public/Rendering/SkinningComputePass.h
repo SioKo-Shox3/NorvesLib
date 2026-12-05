@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "Container/Containers.h"
+#include "Rendering/DrawCommand.h"
 #include "Rendering/FrameUseRing.h"
 #include "Rendering/IViewPass.h"
 #include "Rendering/RenderGraph/IRenderGraphPass.h"
@@ -342,6 +343,7 @@ namespace NorvesLib::Core::Rendering
         SkinningCompute m_Compute;
         const VisibilityResolvePass* m_ResolvePass = nullptr;
         bool m_bShadowCasterOutput = false;
+        bool m_bShadowCastersOnly = false;
         uint32_t m_MaxOutputVertices = SKINNING_MAX_OUTPUT_VERTICES;
         uint32_t m_DroppedInstanceCount = 0;
         uint64_t m_FrameDroppedSerial = 0;
@@ -352,6 +354,8 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<SkinningComputePlanDraw> m_PlanDraws;
         SkinningComputePlan m_Plan;
         Container::VariableArray<SkinningComputeInstance> m_Instances;
+        Container::VariableArray<SkinnedPartDraw> m_MainParts;
+        Container::VariableArray<SkinnedPartDraw> m_ShadowParts;
     };
 
 } // namespace NorvesLib::Core::Rendering
