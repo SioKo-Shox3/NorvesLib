@@ -15227,3 +15227,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 部位の境界で部位ごとに LOD の距離と描く/省くを決める純関数と ResolvePartDraws: 着地(直し 0 回)
 - U4 可視バッファの経路で主カメラの視錐台の外の部位を描かない: 着地(直し 0 回)
 - U5 予備の GBuffer で視錐台の外の部位を省き、部位を手前から奥の順に描く: 着地(直し 0 回)
+- U6 CSM のカスケードと点光源の面ごとに範囲の外の部位を描かない: 着地(直し 0 回)
