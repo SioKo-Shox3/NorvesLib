@@ -9,6 +9,7 @@
 #include "VectorUtils.h"
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <type_traits>
 
 namespace NorvesLib::Math
@@ -95,54 +96,93 @@ namespace NorvesLib::Math
             return InverseWithDeterminant(matrix, det);
         }
 
-        // 行・列の尺度で正規化した行列式を使って逆行列を求める
+        // 各行を単位長に正規化し、倍精度で逆行列を求める
         static MatrixType InverseScaleInvariant(const MatrixType &matrix)
         {
-            const float det = Determinant(matrix);
-            if (!std::isfinite(det))
-            {
-                return MatrixType::Identity;
-            }
-
-            double rowProduct = 1.0;
-            double columnProduct = 1.0;
+            double rowLengths[4];
+            double normalized[4][4];
             for (int i = 0; i < 4; ++i)
             {
                 double rowLengthSquared = 0.0;
-                double columnLengthSquared = 0.0;
                 for (int j = 0; j < 4; ++j)
                 {
-                    const double rowElement = matrix.m[i][j];
-                    const double columnElement = matrix.m[j][i];
-                    rowLengthSquared += rowElement * rowElement;
-                    columnLengthSquared += columnElement * columnElement;
+                    const double element = matrix.m[i][j];
+                    rowLengthSquared += element * element;
                 }
-                rowProduct *= std::sqrt(rowLengthSquared);
-                columnProduct *= std::sqrt(columnLengthSquared);
+
+                const double rowLength = std::sqrt(rowLengthSquared);
+                if (rowLength <= 0.0 || !std::isfinite(rowLength))
+                {
+                    return MatrixType::Identity;
+                }
+
+                rowLengths[i] = rowLength;
+                for (int j = 0; j < 4; ++j)
+                {
+                    normalized[i][j] = matrix.m[i][j] / rowLength;
+                }
             }
 
-            // 列ベクトル規約のビュー・ビュー射影行列では、第4列の平行移動が複数の行ノルムに効く。
-            // 原点から2 km離れたカメラでは、行ノルムの積で割った比が1e-9程度まで下がり、
-            // 正しいビュー行列でも退化と判定されることがある。列ノルムでは平行移動が
-            // 1列に収まるため、ビュー行列での比は位置の大きさの逆数程度に留まる。
-            // アダマールの不等式により、どちらの比も理論上は1以下で、階数が落ちると
-            // どちらも0に近づく。小さい方の積で割り、大きい方の比で判定する。
-            const double denominator = rowProduct < columnProduct ? rowProduct : columnProduct;
-            if (denominator <= 0.0 || !std::isfinite(denominator))
+            double cofactors[4][4];
+            for (int i = 0; i < 4; ++i)
+            {
+                for (int j = 0; j < 4; ++j)
+                {
+                    cofactors[i][j] = Cofactor(normalized, i, j);
+                }
+            }
+
+            // 正規化後の行列式は元の行列式を行ノルムの積で割った値で、絶対値は理論上1以下。
+            double detN = 0.0;
+            for (int j = 0; j < 4; ++j)
+            {
+                detN += normalized[0][j] * cofactors[0][j];
+            }
+
+            // 列ベクトル規約のビュー行列では、第4列の平行移動が3つの行ノルムに効く。
+            // 原点から2 kmのカメラでは逆行列が存在しても比は1e-10程度まで下がる。
+            // 正規化と行列式の計算を倍精度で行うので、閾値には倍精度の機械イプシロンを使う。
+            if (!std::isfinite(detN) || std::abs(detN) < std::numeric_limits<double>::epsilon())
             {
                 return MatrixType::Identity;
             }
 
-            const double normalized = std::abs(static_cast<double>(det)) / denominator;
-            if (normalized < Constants::EPSILON)
+            // 余因子行列を転置して逆行列を求め、各列を対応する元の行ノルムで割る。
+            MatrixType result;
+            for (int i = 0; i < 4; ++i)
             {
-                return MatrixType::Identity;
+                for (int j = 0; j < 4; ++j)
+                {
+                    const double inverseElement = cofactors[j][i] / detN;
+                    result.m[i][j] = static_cast<float>(inverseElement / rowLengths[j]);
+                }
             }
-
-            return InverseWithDeterminant(matrix, det);
+            return result;
         }
 
     private:
+        static double Cofactor(const double (&matrix)[4][4], int row, int column)
+        {
+            int rows[3];
+            int columns[3];
+            for (int i = 0; i < 3; ++i)
+            {
+                rows[i] = i < row ? i : i + 1;
+                columns[i] = i < column ? i : i + 1;
+            }
+
+            const auto &a = matrix[rows[0]];
+            const auto &b = matrix[rows[1]];
+            const auto &c = matrix[rows[2]];
+            const int x = columns[0];
+            const int y = columns[1];
+            const int z = columns[2];
+            const double minor = a[x] * (b[y] * c[z] - b[z] * c[y]) -
+                                 a[y] * (b[x] * c[z] - b[z] * c[x]) +
+                                 a[z] * (b[x] * c[y] - b[y] * c[x]);
+            return (row + column) % 2 == 0 ? minor : -minor;
+        }
+
         static MatrixType InverseWithDeterminant(const MatrixType &matrix, float det)
         {
             float invDet = 1.0f / det;
