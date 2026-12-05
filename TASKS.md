@@ -11103,22 +11103,25 @@
 - status: todo
 - after: G12-GR48-IMPOSTOR-GBUFFER
 - done-when: (1) ロードマップ 2275 行の規約(ベイクと実行時の両方で、Y-up のオブジェクトの座標へ回してから符号化する)に、GBuffer へ書くインポスターをそろえる。全球(`FullOctahedral`)で焼いたアトラスも、後に回る G12-GR48-LAYER-SHADOW の回った個体も、正しいセルで描く。(2) `ImpostorBatch`(またはパスの束ごとの定数)が、アトラスの `ImpostorBakeMetadata::Layout` を運ぶ。`impostor_gbuffer.frag` は決め打ちの上半球をやめ、その方式を `EncodeImpostorOctahedral`(`Assets/Shaders/Common/ImpostorOctahedral.glsl`)に渡してセルを選ぶ。全球のアトラスも、ベイクと同じ式でセルを引く。(3) 視線の向きは、`packet.InstanceData` にある個体の世界行列から取り出した回転 Q の逆で Y-up のオブジェクトの座標へ回してから符号化する。Q は、GLSL の世界行列(`CreateWorldRowVector` が作る S·Q の形)の各行を正規化して取り出す。オブジェクトの空間の法線は同じ Q でワールドへ戻す。深度のアトラスで `gl_FragDepth` を補正するときも、同じ視線を Q でワールドへ戻した向きを使う。Q はどの入力でも直交にする。
-  - 退化した行(拡縮 0)が 1 行なら、残る 2 行の外積で作り直す。2 行なら、残る 1 行を軸にした直交の基底にする。3 行なら単位行列にする。固定の軸では置き換えない。例: Z 軸 45°・拡縮 (0,1,1) の個体は、拡縮が無い同じ回転の個体と同じセルを選ぶ。
+  - 拡縮 0 とみなすのは、行の成分の絶対値の最大が 1e-30 未満の行だけにする(最長の行との比では捨てない)。それ以外の行は、成分の絶対値の最大で割ってから正規化する。例: Y 軸 180°・拡縮 (1e-7,1,1e-7) の個体は、拡縮が無い同じ回転の個体と同じセルを選ぶ。
+  - 拡縮 0 の行が 1 行なら、残る 2 行の外積で作り直す。2 行なら、残る 1 行を軸にした直交の基底にする。3 行なら単位行列にする。固定の軸では置き換えない。例: Z 軸 45°・拡縮 (0,1,1) の個体は、拡縮が無い同じ回転の個体と同じセルを選ぶ。
   - 負の拡縮(鏡映)は、正規化した行に残る符号を含む直交行列のまま使う。セルの選び方と法線は鏡映した形に合わせる。例: 回転なし・拡縮 (-1,1,1) を +X から見ると、-X 側のセルを選び、法線の X が反転する。
   - セルの中の絵の左右の反転と、法線への非一様の拡縮(S⁻¹)の分は扱わない。この 2 点は `PROGRESS.md` に既知の限界として書く。
-  (4) 回っていない上半球の個体では、セルの選び方を変更の前と同じにする。F11 のインポスターの見本と既定の起動画面は変えない(絶対規則 7)。(5) BOM を除いた一時コピーで vert と frag が glslc を通る。Debug で `Game` のビルドが通る。試験は作らない・回さない。
+  (4) 回っていない上半球の個体では、セルの選び方を変更の前と同じにする。ただし、拡縮 0 の行が 1 本あり、残る 2 本のうち 1 本だけが負の個体(例 (0,-1,1)・(-1,0,1))は除く。この世界行列は、拡縮 0 の軸まわりに 180° 回った正の拡縮の個体(例 Z 軸 180°・拡縮 (0,1,1))と同じで区別できないので、外積の向き(行列式 +1)に合わせる。この例外は `PROGRESS.md` に既知の限界として書く。F11 のインポスターの見本と既定の起動画面は変えない(絶対規則 7)。(5) BOM を除いた一時コピーで vert と frag が glslc を通る。Debug で `Game` のビルドが通る。試験は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Assets/Shaders/impostor_gbuffer.vert, Assets/Shaders/impostor_gbuffer.frag, Library/Core/Public/Rendering/ImpostorGBufferPass.h, Library/Core/Private/Rendering/ImpostorGBufferPass.cpp, Library/Core/Public/Rendering/FramePacket.h, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Library/Core/Private/Component/ImpostorComponent.cpp, TASKS.md, PROGRESS.md
 - from: G12-GR48-IMPOSTOR-GBUFFER
 
 ## SCN-MEGA-RT-SELECT-P1: 絞ったクックで、既存の manifest に無い対象外の項目を、止めずに焼いて足す
-- status: blocked
-- done-when: `Scripts/CookAssets.ps1` の `Invoke-CookEntry`（410〜419 行）が `-OnlyLogicalPath` で絞っているとき、対象外の項目が既存のマニフェストに無ければ throw しない。その項目を対象と同じ手順で焼いてマニフェストに足し、`COOK_ASSETS cooked_missing_untargeted=<論理パス>` を出す。既存のマニフェストにある対象外の項目は、今どおり引き継ぐ。manifest.json そのものが無いときの拒否（601 行）は変えない。こうすると、資産の一覧に後から足した項目（例: `Assets/Vegetation/Grassland/GrasslandGrassField.nvgfld`）を前のマニフェストが持っていない枠でも、絞ったクックが EXIT=0 で終わる。
+- status: todo
+- done-when: `Scripts/CookAssets.ps1` の `Invoke-CookEntry` は、`-OnlyLogicalPath` で絞っているとき、既存の manifest に無い対象外の項目で throw しない。その項目は `COOK_ASSETS cooked_missing_untargeted=<論理パス>` を出し、対象と同じ手順で焼いて manifest に足す。「既存の manifest にある」とは、同じ `cooked_package` を持ち、`logical_path`・`kind`・`variant` がエンジンの照合(`AssetManifest::Resolve`)と同じく大文字小文字まで一致する項目があることを言う。そうした項目は今どおり引き継ぐ。集約 manifest は、大文字小文字だけの違いも変更として書き直す。焼けなかった未登録の対象外は `missing_entries` に数える。manifest.json そのものが無いときの拒否は残す。確かめは AssetCook のビルドとスクリプトの照合で行い、クックは実行しない(全一覧も、絞ったものも)。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `git grep -q "cooked_missing_untargeted" -- Scripts/CookAssets.ps1`
-- verify: `powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/CookAssets.ps1 -AssetCookExe build/Tools/AssetCook/Debug/AssetCook.exe -OnlyLogicalPath "Assets/Vegetation/Grassland/GrasslandGrassField.nvgfld"`
+- verify: `git grep -q "AggregateManifestPath -PathType Leaf" -- Scripts/CookAssets.ps1`
+- verify: `git grep -q "existingJson -cne" -- Scripts/CookAssets.ps1`
+- verify: `git grep -q "variant -ceq" -- Scripts/CookAssets.ps1`
 - paths: Scripts/CookAssets.ps1, TASKS.md, PROGRESS.md
-- effort: high
+- effort: xhigh
 - from: SCN-MEGA-RT-SELECT
 - notes: 判断の理由（1. 実際に起きている不具合）: 枠 NorvesLib-2-u2 の反復 2 で、地形を 14 分焼いたあとに 415 行の throw で EXIT=1 になった。原因は、枠のマニフェストが G5-GR42-GRASS-FIELD-ASSET で足された `GrasslandTerrain.json` の草の場の項目より古いこと。資産の一覧に項目が足されるたびに、全体をクックし直していない枠では絞ったクックがすべて落ちる。`-OnlyLogicalPath` を verify に使う todo のタスク（G12-GR47-PLACEMENT-COOK、G5-GR37-TERRAIN-COMPONENT-P1 など）も同じ落ち方をする。
 
@@ -11221,3 +11224,19 @@ TASK にした理由（判断の根拠）:
 - effort: medium
 - notes: 原因は f7d2523aa で `IsValid` に境界の半径の条件が加わったのに、手で組んだメタデータを直さなかったこと。触るのは F11 の見本のメタデータだけにする。`ImpostorBake.h` の `IsValid` の条件は緩めない。
 - from: G12-GR48-LAYER-SHADOW
+
+## SCN-MEGA-RT-SELECT-P1-P1: 生成した GLB の長さ 0 の接線と、拡張の頂点で大きくなったバナナのクラスタのグループで、モデルの cook を止めない
+- status: todo
+- done-when: 入力の TANGENT に xyz の長さが 1e-6 以下の頂点があっても、モデルの cook(`Library/Core/Private/Resource/VertexTangentGeneration.cpp` 250 行の検査)を失敗にしない。その頂点の接線は、UV から生成した接線に置き換える(生成できなければ全成分 0 の「接線なし」にする)。置き換えた頂点の数は警告に出す。非有限の成分と w の検査は今のまま失敗にする。`dag_root_max_clusters` を指定した資産で拡張の頂点を運ぶときは、LOD の階層の焼き込み(`Tools/AssetCook/CookMeshDag.cpp`)がグループを 128 KiB のページに収まる大きさに抑え、`クラスタのグループがページに収まりません` で失敗しないようにする。`Assets/Models/Generated/` の sofa・floor_lamp・rug・torch_post・campfire_ring・well・barrel・crate の GLB と、MegaBananasModels の banana(`--dag-root-max-clusters 2`)が、AssetCook で EXIT=0 で焼ける。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `powershell -NoProfile -Command "& 'build/Tools/AssetCook/Debug/AssetCook.exe' --input Assets/Models/Generated/sofa/sofa.glb --entry-type Msh0 --format nvmesh.v1.mesh3d.pnt.u32.lodgraph --fallback-min-triangles 4096 --out build/TriageCook-sofa.nvpkg --manifest build/TriageCook-sofa.manifest.json --logical Assets/Models/Generated/sofa/sofa.glb --kind model --entry Assets/Models/Generated/sofa/sofa.nvmesh --variant default"`
+- verify: `powershell -NoProfile -Command "& 'build/Tools/AssetCook/Debug/AssetCook.exe' --input Assets/Models/Generated/crate/crate.glb --entry-type Msh0 --format nvmesh.v1.mesh3d.pnt.u32.lodgraph --fallback-min-triangles 4096 --out build/TriageCook-crate.nvpkg --manifest build/TriageCook-crate.manifest.json --logical Assets/Models/Generated/crate/crate.glb --kind model --entry Assets/Models/Generated/crate/crate.nvmesh --variant default"`
+- verify: `powershell -NoProfile -Command "& 'build/Tools/AssetCook/Debug/AssetCook.exe' --input Assets/Models/Generated/banana/banana.glb --entry-type Msh0 --format nvmesh.v1.mesh3d.pnt.u32.lodgraph --fallback-min-triangles 4096 --dag-root-max-clusters 2 --out build/TriageCook-banana.nvpkg --manifest build/TriageCook-banana.manifest.json --logical Assets/Models/Generated/banana/banana.glb --kind model --entry Assets/Models/Generated/banana/banana.nvmesh --variant default"`
+- paths: Library/Core/Private/Resource/VertexTangentGeneration.cpp, Tools/AssetCook/CookMeshDag.cpp, Tools/AssetCook/MeshCooker.cpp, TASKS.md, PROGRESS.md
+- effort: high
+- from: SCN-MEGA-RT-SELECT-P1
+- notes: 判断の理由(1. 実際に起きている退行): 2026-11-30 の G17-GR33-STATIC-IMPORT(757dada09・d81af4a6e・6eb32d673)で、cook が glTF の TANGENT を検査して読むようになった。あわせて、拡張の頂点を NVMESH v1.1 のページへ運ぶようになった。
+  - 接線: 検査は `VertexTangentGeneration.cpp:250` の「xyz の長さが 1e-6 以下」で cook を失敗にする。生成の GLB は長さ 0 の接線を持つので、それまで焼けていた室内と夜の集落の模型 8 つが exit=1 になる。
+  - バナナ: MegaBananasModels.json で `dag_root_max_clusters: 2` を指定していて、`CookMeshDag.cpp` はグループの目標を最大 32 クラスタ(`RootLimitedMaxGroupTargetSize`)まで上げる。そこへ拡張の頂点で 1 頂点が大きくなり、`MeshCooker.cpp:2655` の `GroupExceedsPage` に当たる。
+  - 影響: ランチャーに載った mega-bananas・night-village・室内のシーンの資産が、全体のクックし直しと新しい枠で焼けない。
+  - verify の分担: 接線の直しは sofa(室内)と crate(夜の集落)で、ページの直しは banana で確かめる。AssetCook を直接呼ぶ形にしたのは、人待ちの SCN-MEGA-RT-SELECT-P1(`-OnlyLogicalPath` の拒否)を通らずに確かめるため。
