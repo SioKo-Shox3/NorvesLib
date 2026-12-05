@@ -15074,3 +15074,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G7-GR49-ENV-SYSTEM-P1 差し戻しの直し): done-when (4)(従来の草・低木の時計を変えない)を満たすため、paths の外の `FoliagePass.cpp`(従来の分岐の前の時刻)と `VirtualShadowMapPass.cpp`(従来の分岐の時計の引数)を最小の範囲で触った。前回の Notes の既知の限界のうち、従来の時計の前の時刻の差と `NorvesEngine` の経路の 2 点は解消した。撮影・起動の確かめは回さない決まりで回していない。人が見るときの見どころは、荒野(従来の風)でポーズを入れても低木と地面の影が同じ位相で揺れ続けること、草原(共通の風)でポーズを入れると草・低木・その影が止まり、解除すると止まった位相から続くこと。
 - Next(G7-GR49-ENV-SYSTEM-P1): なし。
 - U1 毛の FS が領域の一つ目のローブの指数から GBuffer の粗さを書く: 着地(直し 0 回)
+- Done(G6-GR34-COAT-SCENE-P1): 毛の断片シェーダー `skinned_fur_gbuffer.frag` が GBuffer の粗さを、材質の `furShellParams.w` ではなく画素の領域の `lobes.z`(`PrimaryExponent`)から `FurStrandRoughnessFromExponent`(`Common/FurShading.glsl`、`(2/(e+2))^(1/4)`、e は 1〜2048)で求めて書く。殻 0 の皮膚面も同じ。濡れの粗さの低下はこの値の上に掛かる形のまま。二つ目の指数は `secondaryExponentScale` の倍率のままで、その限界と指数と粗さの対応を `Docs/Architecture/FurRendering.md` に書いた。
+- 確かめ(G6-GR34-COAT-SCENE-P1): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`Game.exe` までリンク)。シェーダーは実行時のコンパイルなので、`skinned_fur_gbuffer.frag` と `lighting.frag` を BOM を除いた写しで `glslc` にかけ、変更の前後とも終了コード 0。証拠は `.harness/runs/20261205-081800/G6-GR34-COAT-SCENE-P1-U1-verify.txt`。
+- Notes(G6-GR34-COAT-SCENE-P1): 撮影・起動の確かめは回さない決まりで回していない。人が見るときの見どころは、毛のある生き物のシーンで領域ごと(PrimaryExponent の違う部位)に一つ目のハイライトの鋭さが変わること。乾いた画素の e1 は GBuffer の粗さの量子化の範囲で PrimaryExponent に一致する。
+- Next(G6-GR34-COAT-SCENE-P1): なし。
