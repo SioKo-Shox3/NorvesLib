@@ -309,6 +309,20 @@ namespace NorvesLib::Core::Animation
                 return false;
             }
             out.bHasAnimatedBounds = true;
+            const auto* splitMesh = context.bSplit ? context.Mesh->GetSplitMesh() : nullptr;
+            if (splitMesh && !splitMesh->LodTables.Parts.empty())
+            {
+                const auto& tables = splitMesh->LodTables;
+                if (context.bNeedsExactBounds)
+                {
+                    out.PartBounds.assign(tables.Parts.size(), out.AnimatedBounds);
+                }
+                else
+                {
+                    BuildPartPoseBounds(tables, out.AnimatedBounds, context.FallbackBounds, out.BonePalette,
+                                        context.BoundsSettings.RelativePadding, context.MaximumWeightSum, out.PartBounds);
+                }
+            }
         }
         return true;
     }

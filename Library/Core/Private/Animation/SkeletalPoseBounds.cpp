@@ -1,5 +1,6 @@
 ﻿#include "Animation/SkeletalPoseBounds.h"
 #include "Animation/SkeletalBindRowMath.h"
+#include "Container/FixedArray.h"
 #include "Container/UnorderedMap.h"
 #include "Resource/SkeletalGltfData.h"
 #include <algorithm>
@@ -199,6 +200,44 @@ namespace NorvesLib::Core::Animation
         }
         out = result;
         return true;
+    }
+    void BuildPartPoseBounds(const Skeletal::SkinLodTablesV1& tables, const Math::AABB& wholeBounds,
+                             const Math::AABB& fallback, Container::Span<const Math::Matrix4x4> palette,
+                             float relativePadding, float maximumWeightSum, Container::VariableArray<Math::AABB>& out)
+    {
+        out.assign(tables.Parts.size(), wholeBounds);
+        Container::FixedArray<JointBindBounds, Skeletal::MaximumSkinPartJointCount> joints;
+        for (size_t partIndex = 0; partIndex < tables.Parts.size(); ++partIndex)
+        {
+            const auto& jointBounds = tables.Parts[partIndex].JointBounds;
+            if (jointBounds.empty() || jointBounds.size() > joints.size())
+            {
+                continue;
+            }
+            for (size_t i = 0; i < jointBounds.size(); ++i)
+            {
+                const auto& bounds = jointBounds[i];
+                const Math::Vector3 minimum(bounds.Min[0], bounds.Min[1], bounds.Min[2]);
+                const Math::Vector3 maximum(bounds.Max[0], bounds.Max[1], bounds.Max[2]);
+                joints[i] = {bounds.JointIndex, Math::AABB(minimum, maximum)};
+            }
+            const Container::Span<const JointBindBounds> partJoints(joints.data(), jointBounds.size());
+            Math::AABB partBox;
+            if (!TransformJointBounds(partJoints, fallback, palette, relativePadding, partBox, maximumWeightSum))
+            {
+                continue;
+            }
+            const Math::Vector3 minimum(std::fmax(partBox.Min.x, wholeBounds.Min.x),
+                                        std::fmax(partBox.Min.y, wholeBounds.Min.y),
+                                        std::fmax(partBox.Min.z, wholeBounds.Min.z));
+            const Math::Vector3 maximum(std::fmin(partBox.Max.x, wholeBounds.Max.x),
+                                        std::fmin(partBox.Max.y, wholeBounds.Max.y),
+                                        std::fmin(partBox.Max.z, wholeBounds.Max.z));
+            if (minimum.x <= maximum.x && minimum.y <= maximum.y && minimum.z <= maximum.z)
+            {
+                out[partIndex] = Math::AABB(minimum, maximum);
+            }
+        }
     }
     bool ApplyPoseBoundsPadding(float padding, Math::AABB& bounds)
     {

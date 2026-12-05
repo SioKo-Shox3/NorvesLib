@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include "Asset/SkinnedMeshLodTables.h"
 #include "Container/Span.h"
 #include "Container/VariableArray.h"
 #include "Math/GeometryTypes.h"
@@ -50,4 +51,9 @@ namespace NorvesLib::Core::Animation
     [[nodiscard]] bool TransformJointBounds(Container::Span<const JointBindBounds>, const Math::AABB& fallback,
                                             Container::Span<const Math::Matrix4x4> palette, float relativePadding,
                                             Math::AABB& out, float maximumWeightSum = 1);
+    // 部位ごとの境界を LOD 表の部位順に書く。変換できない部位には描画全体の境界を使う。
+    // 変換できた部位は描画全体の境界との共通部分に絞る。共通部分が空なら全体の境界を使う。
+    void BuildPartPoseBounds(const Skeletal::SkinLodTablesV1& tables, const Math::AABB& wholeBounds,
+                             const Math::AABB& fallback, Container::Span<const Math::Matrix4x4> palette,
+                             float relativePadding, float maximumWeightSum, Container::VariableArray<Math::AABB>& out);
 } // namespace NorvesLib::Core::Animation
