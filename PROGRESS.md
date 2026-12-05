@@ -15074,3 +15074,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: done-when (5) の `SkinnedLodSelectionTest` のケースと (6) の GPU の試験は、試験を作らない・回さない決まりで作っていない。閾値（1 px・1.0/0.8・影の誤差/テクセル 1）は `DefaultSkinnedLodSettings` の仮の既定値。計算スキニングは LOD に関わらず全頂点を変形する。HeroSilhouettePass・RT の BLAS（`SkinnedRtStore`）はサブメッシュの範囲（LOD0）を描く。
 - U8 最大スケールを特異値で求め、キューブの面のテクセルと影の LOD の部位の範囲を作る純関数を足す: 着地(直し 0 回)
 - U9 LOD0 だけを焼いた split の資産でも LOD と部位の表を lease に渡す: 着地(直し 0 回)
+- U11 主人公のシルエットを主カメラの LOD の部位の範囲で描く: 着地(直し 0 回)
