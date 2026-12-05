@@ -7659,7 +7659,7 @@
 - notes: 要件 `#### GR63` の受け入れ確認の [Phase 0] の実測・[Phase 2] の画面 50% のカット・[Phase 3 の採否ゲート]、ロードマップ 1956 行（計測は Release と書いてあるが、作業合意の絶対規則 8 のとおり RelWithDebInfo で測る）。GPU を占有するので `gpu: exclusive`。文書の名前は R0〜R8 の記録と衝突しない `SkinnedGiantAcceptance.md`（要件の規約）。目標の 3 ms は要件の仮の値で、作者が決めた値ではない（根拠なし）。超えたときに予算を変えるかは作者に回す。UNCERTAIN: `CookedMeshTest.exe` の出力の場所は `build/Test/Core/Asset/<構成>/` と推定した（`build/Test/Core/Rendering/CTestTestfile.cmake` の他の実行ファイルの並びから）。違えば `ctest --test-dir build -C RelWithDebInfo -N -V -R "^SkinnedLodBuilderTest$"` で実行ファイルの場所を確かめる。
 
 ## G10-GR64-GHOST-POSE: 同じ資産のスキンを子の Entity に並べ、決めた時刻・予告の予定・過去の姿勢の 3 つの方式で残像を重ねる GhostPoseComponent を作る
-- status: todo
+- status: blocked
 - after: G10-GR64-GHOST-RENDER, G10-GR63-LOD-RUNTIME
 - gr: GR64
 - needs-gr: GR10
