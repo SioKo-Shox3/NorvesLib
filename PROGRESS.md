@@ -15234,3 +15234,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 起動時に GhostPoseComponent の型を登録し、新規起動で保存シーンを読んでも持ち主の設定を落とさない: 着地(直し 0 回)
 - U6 GhostPoseComponent の差し戻し 2〜7 を直す(無効化の回収・予算の本体の見積もり・全スロットの材質・メッシュノード変換・History の同時点の組・表示できた段の数): 着地(直し 0 回)
 - U7 ghost の場面の準備の印を、表示できた段の数と同じ時点の三角形から出し、タスクの verify のビルドを通す: 着地(直し 0 回)
+## G10-GR64-GHOST-POSE 評価の差し戻しの直し（2026-12-05、run 20261205-195840 の反復 2、完了）
+- Done: エンジンの生成時（`Engine::Engine()`）に `GhostPoseComponent::StaticClass()` を登録し、ghost の場面を経ずに保存シーンを開いても持ち主の Component を未登録の型として落とさないようにした。
+- Done: 回収の条件に本体の `SkinnedMeshComponent` の無効（`Disable`）と非表示（`SetVisible(false)`）を足した。持ち主・祖先の Entity の `SetActive(false)` は Component へ通知が無く、無効の間は Tick が届かないので、`SpringBoneModifier` と同じく `World::GetTickSerial()` の途切れを見て、再開の最初の Tick で古い子と履歴を消してから作り直す（無効の間の子は非アクティブの部分木として描画から外れ、一時の印で保存にも載らない）。
+- Done: 三角形の予算の本体の見積もりを描画側と同じ `Rendering::ApplySkinnedLodLimits(0, LOD 数, MinLod, ForcedLod)` にした（固定 LOD の本体を細かい段で数える）。全スロットの有効な材質と ShadingParams の写しを持って毎 Tick 比べ、変われば全段へ写し直す。本体の `GetMeshNodeGlobalTransform()`（上書きを含む）を標本化に使い、違うときだけ子の `SetMeshNodeGlobalTransform` へ渡す。
+- Done: History の記録を PoseFinalize の群（優先度 100、Animator・SkinnedMesh の評価の後）へ移し、そのフレームに確定した姿勢とその時点の持ち主のワールドの変換を組にして積む（間隔の時間は Animation 群で足し、同じ TickSerial の Animation の処理が最後まで進んだときだけ積む）。Tick の登録は Animation・PoseFinalize の 2 群（`GhostPose.AnimationPoseFinalize`）にし、`TickStages.md` の行と優先度の注記を直した。
+- Done: `GetPlannedGhostCount()`・`GetVisibleGhostCount()`・`GetVisibleTriangleCount()` を足し、姿勢を渡せて表示した段だけを数える。ghost の場面は計画した段が全部表示されたときだけ `stage=ready` にし、`ghosts`・`triangles` を同じ Tick の値で出す（History は標本が段数ぶん溜まってから ready になる）。
+- Notes: `paths:` の外を 1 か所足した: 型の起動時の登録の `Library/Core/Private/Engine/Engine.cpp`（`GroundContactComponent` と同じ置き場の 1 行）。持ち主の無効化の瞬間に子を消すには Entity の有効の切り替えを Component へ知らせる口（`Entity.cpp`、危険地帯）が要り、祖先の無効化も拾えないので、再開時の回収にした。Animator を持つ持ち主の History は、Animator の確定の姿勢が無いときに本体のクリップの標本へは落とさない（表示中の姿勢と違う姿勢を積まないため）。Prefab への書き出しが一時の印を見ない限界は前のまま。
