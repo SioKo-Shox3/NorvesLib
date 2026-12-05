@@ -11188,7 +11188,7 @@ TASK にした理由（判断の根拠）:
 - from: G6-GR35-WET-CHECK
 
 ## G14-GR62-DIRECTOR-P1: 前のフレームの HZB の再利用（MegaGeometry と草）を、カメラの CutSerial が同じときだけにする
-- status: todo
+- status: done
 - after: G14-GR62-CUT-SERIAL
 - done-when: (1) `MegaHiZContract`（MegaGeometryPass.h:83）に `uint32_t CutSerial = 0` を足す。HZB を作るとき、MegaGeometryPass.cpp:5425 で `currentContract.SourceCameraId` を写している所の隣で `command.MainCamera.CutSerial` も写す。(2) `EvaluatePreviousHiZ`（MegaGeometryPass.h:140-180）は、`CameraId`・`SourceCameraId` が違うときに加え、`CutSerial` が違うときも `MegaPrevHiZStatus::CameraCut` を返す。(3) 草の HiZ の採用の条件 `bUseHiZ`（GrassPass.cpp:790-796）に `hiZContract.CutSerial == camera->CutSerial` を足す。(4) CutSerial が既定の 0 から変わらない間は、両方の判定の結果が今と変わらない（既定の起動画面とランチャーの各シーンの見た目も変わらない）。(5) Game が Debug でビルドできる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
