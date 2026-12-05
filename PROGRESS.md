@@ -15210,3 +15210,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: LOD を焼いたスキンの体に寄ったり離れたりして、部位の LOD の切り替わりのちらつきが無いか。近い点光源と遠い点光源の 2 灯で照らし、遠い光源の影が近い光源に引きずられず粗い LOD になり、近い光源の影の輪郭が粗くならないか。`SetForcedLod`・`SetMinLod` を付けた体で本体・影・シルエットが同じ制限に従うか。
 - Next: 部位の境界と部位ごとの絞り込み（G10-GR63-PART-CULL）、巨大な資産での頂点の変形の量と描画・VSM の塊の数の計測（G10-GR63-GIANT-CHECK）。
 - Notes: 既知の限界。(1) ヒステリシスの状態はビューを区別せずコンポーネントごとに 1 つで、1 フレームに別のカメラのビューが複数あると、ビューをまたいだヒステリシスは効かない（毎回その場で収まるので壊れはしない）。(2) VSM では 1 つの描画が LOD の違う塊の組に分かれうるので、`MAX_CASTER_CHUNKS` に対する塊の数は G10-GR63-GIANT-CHECK で見る。(3) LOD の閾値（画面の誤差 1 px・上げ 1.0・下げ 0.8、影は誤差/テクセル ≤ 1）は `DefaultSkinnedLodSettings` の仮の既定値。
+
+- U1 長さ 0 の入力接線を UV から生成した接線に置き換え、置き換えた数を警告に出す: 着地(直し 0 回)
+- U2 根のクラスタ数を絞った資産で、LOD の階層のグループを 128 KiB のページに収める: 着地(直し 1 回)
+
+## SCN-MEGA-RT-SELECT-P1-P1 生成 GLB の長さ 0 の接線とバナナのグループのページ超過（2026-12-05）
+- Done: 入力の TANGENT の xyz の長さが 1e-6 以下の頂点は、cook を失敗にせず UV から生成した接線（取り込みの変換後の空間で作るので node・import の変換は掛けない。生成できなければ全成分 0）に置き換え、`AssetCook warning: asset=... TANGENT の xyz の長さが 1e-6 以下の頂点 N 個を UV から生成した接線に置き換えました` を出す。非有限の成分と w の検査は今のまま失敗にする。
+- Done: 根のクラスタ数を指定した資産の LOD の階層で、グループの分割をページの書き出しと同じ式で見積もり、128 KiB のページに収まる最大の目標の分割を簡略化の前に選ぶ（やり直し・relaxed とも）。既定の目標 4 の経路は前と同じ分割。banana（`--dag-root-max-clusters 2`）は根 2 クラスタ・182 三角形・15 段、最大グループ 107676 バイト・最大ページ 131056 バイト（変更前は段 9 のグループが 139212 バイトで失敗）。
+- 確かめ: AssetCook と Game の Debug ビルドは終了コード 0。sofa・crate・banana と floor_lamp・rug・torch_post・campfire_ring・well・barrel の cook はすべて EXIT=0（置き換えは sofa 6・crate 7・floor_lamp 4・rug 10・torch_post 1・campfire_ring 1・well 88・barrel 19 頂点）。
+- 人が見るときの見どころ: 全体のクックし直しの後、mega-bananas の遠景（根が 2 クラスタのまま）と、night-village・室内のシーンの家具・小物の法線の見た目。撮影・計測の確かめは回さない決まり。
+- Next: 人待ちの SCN-MEGA-RT-SELECT-P1（`-OnlyLogicalPath` の拒否）。
+- U4 接線を置き換えた数の警告を、頂点の拡張の組み立てが成功した後に出す: 着地(直し 0 回)
+- Done: 差し戻しの直し。接線を置き換えた数の警告を `BuildMeshVertexExtras` が成功した後に出すようにし、w=0 や非有限の成分で cook が失敗したときに「置き換えました」と出さないようにした。AssetCook の Debug ビルドと sofa・crate・banana の cook は EXIT=0(sofa 6・crate 7 頂点の警告は前と同じ)。
