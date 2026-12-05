@@ -43,6 +43,7 @@ namespace NorvesLib::Modules::Gameplay
         virtual Core::MulticastDelegate<const Combat::CombatHitEvent&>& GetOnAnyHit() = 0;
         virtual Core::MulticastDelegate<const Grip::SurfaceAnchorEvent&>& GetOnSurfaceStuck() = 0;
         virtual Core::MulticastDelegate<const Grip::SurfaceAnchorEvent&>& GetOnSurfacePulled() = 0;
+        virtual Core::MulticastDelegate<const Grip::SurfaceStabRejectedEvent&>& GetOnSurfaceStabRejected() = 0;
         virtual World::EncounterService& GetEncounterService() = 0;
         virtual World::InteractionService& GetInteractionService() = 0;
     };

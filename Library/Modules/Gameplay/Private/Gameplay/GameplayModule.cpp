@@ -140,12 +140,15 @@ namespace NorvesLib::Modules::Gameplay
         m_CombatResponse.Reset();
         m_CombatRuntime.ResetTransientState();
         m_SurfaceAnchorRuntime.Reset(m_Engine ? &m_Engine->GetWorld() : nullptr);
+        m_CombatRuntime.OnAnyHit.Remove(this, &GameplayModule::QueueSurfaceStabHit);
+        m_SurfaceStab.Reset();
         m_bInitialized = m_Engine != nullptr;
         if (!m_bInitialized)
         {
             return false;
         }
         m_CombatResponse.SetEngine(m_Engine);
+        m_CombatRuntime.OnAnyHit.Add(this, &GameplayModule::QueueSurfaceStabHit);
 
         const auto definition = Core::Asset::AssetFileReader().Read("Gameplay/progression.json");
         if (!definition.Succeeded())
@@ -211,6 +214,14 @@ namespace NorvesLib::Modules::Gameplay
         }
     }
 
+    void GameplayModule::QueueSurfaceStabHit(const Combat::CombatHitEvent& event)
+    {
+        if (IsOwnerThread() && m_bInitialized)
+        {
+            m_SurfaceStab.QueueHit(event);
+        }
+    }
+
     void GameplayModule::LateTick(float)
     {
         if (!IsOwnerThread() || !m_bInitialized || m_Engine == nullptr)
@@ -221,6 +232,7 @@ namespace NorvesLib::Modules::Gameplay
         auto& world = m_Engine->GetWorld();
         const auto& times = m_Engine->GetTimeSystem().GetFrameTimes();
         m_CombatRuntime.Evaluate(world, times.World);
+        m_SurfaceStab.Process(world, m_CombatRuntime);
         m_CombatResponse.Flush();
 #if NORVES_ENABLE_DEBUG_OUTPUT
         if (m_CombatResponse.GetSettings().bDebugDraw)
@@ -244,6 +256,8 @@ namespace NorvesLib::Modules::Gameplay
         m_CombatRuntime.ResetTransientState();
         m_SurfaceAnchorRuntime.Reset(m_Engine ? &m_Engine->GetWorld() : nullptr);
         m_bInitialized = false;
+        m_CombatRuntime.OnAnyHit.Remove(this, &GameplayModule::QueueSurfaceStabHit);
+        m_SurfaceStab.Reset();
         m_InteractionService.Reset();
         m_EncounterService.Reset();
     }
