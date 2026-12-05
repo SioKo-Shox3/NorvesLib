@@ -15150,3 +15150,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: この項目だけでは見た目は変わらない。使い手の G18-GR104-MASKED-ANYHIT ができたら、切り抜きの材質(葉・草)の光線の当たりで、アルファの抜けが効いていること。
 - Next: G18-GR104-MASKED-ANYHIT に `after: G18-GR104-RHI-UAB-ARRAY` を足して todo に戻す(判断役の決定 `blocked/resolved/G18-GR104-MASKED-ANYHIT.md` のとおり)。
 - U4 差し戻しの直し(パイプラインのキャッシュのキー・上限の検査・印付きセットの差分の書き込み): 着地(直し 0 回)
+
+## G18-GR104-RHI-UAB-ARRAY の差し戻しの直し(2026-12-05、run 20261205-142248 の反復 3、完了)
+- Done: グラフィックス・コンピュートのパイプラインのキャッシュのキー(`AppendDescriptorSetLayoutsKey`)に binding ごとの `bUpdateAfterBind` を含め、印の有無だけが違う desc が同じパイプラインに解決されないようにした。`IsWithinDescriptorArrayLimits` は印付きのセットがあるときも、印の無いセットの小計を通常の上限(`maxPerStageDescriptor*`・`maxDescriptorSet*`)と照合する(印付きのセットが無いときの道は前のまま)。`VulkanDescriptorSet` は layout が update-after-bind のとき、前の書き込みの後に変わった binding・配列要素だけを `vkUpdateDescriptorSets` に渡す(中身が同じ束縛し直しは変わったものとして数えない)。見張りのバッファの参照は書かなかった束縛も含めて全部から作り直す。印の無い layout のセットは前のまま全部を書く。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(`VulkanDevice.cpp`・`VulkanDescriptorSet.cpp`・`VulkanPipeline.cpp` を再コンパイルし、Game.exe までリンク。エラーは 0 件、警告は前からある C4005・LNK4099・MSB8065 だけ)。numstat の 2 通りは一致。試験・撮影・計測は回さない決まり。
+- 既知の限界: 印付きのセットでは、同じテクスチャを束縛し直しても記述子を書き直さないので、束縛した後にそのテクスチャのイメージのレイアウト(General と ShaderReadOnlyOptimal)や image view が変わっても記述子は前のまま。印付きのセットの単独作成の pool は前のとおり 10 セット分。
+- 人が見るときの見どころ: この項目だけでは見た目は変わらない。使い手の G18-GR104-MASKED-ANYHIT ができたら、切り抜きの材質(葉・草)の光線の当たりで、アルファの抜けが効いていること。
+- Next: G18-GR104-MASKED-ANYHIT に `after: G18-GR104-RHI-UAB-ARRAY` を足して todo に戻す(判断役の決定 `blocked/resolved/G18-GR104-MASKED-ANYHIT.md` のとおり)。
