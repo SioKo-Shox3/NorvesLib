@@ -53,11 +53,13 @@ namespace NorvesLib::Core::Rendering
             return true;
         }
 
+        // 区切り文字を拒むため、名前の途中の .. は親ディレクトリを指さない。
+        // Baker の命名条件に合わせ、名前全体が .. の場合だけ拒む。
         bool IsAtlasFilename(Container::AnsiStringView name)
         {
             return !name.empty() && name.compare(".") != 0 &&
                    name.find_first_of("/\\:") == name.npos &&
-                   name.find("..") == name.npos && name.find('\0') == name.npos;
+                   name.compare("..") != 0 && name.find('\0') == name.npos;
         }
     }
 
