@@ -2883,6 +2883,27 @@ namespace NorvesLib::Tools::AssetCook
                     error = extraError;
                     return false;
                 }
+
+                size_t zeroLengthTangentCount = 0;
+                for (size_t i = 0; i < tangents.size(); i += 4)
+                {
+                    const double x = tangents[i];
+                    const double y = tangents[i + 1];
+                    const double z = tangents[i + 2];
+                    if (std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && std::isfinite(tangents[i + 3]) &&
+                        std::sqrt(x * x + y * y + z * z) <= 1e-6)
+                    {
+                        ++zeroLengthTangentCount;
+                    }
+                }
+                if (zeroLengthTangentCount > 0)
+                {
+                    const int assetLength = static_cast<int>(std::min<size_t>(logicalPath.size(), 4096));
+                    std::fprintf(stderr,
+                                 "AssetCook warning: asset=%.*s TANGENT の xyz の長さが 1e-6 以下の頂点 %zu 個を "
+                                 "UV から生成した接線に置き換えました\n",
+                                 assetLength, logicalPath.data(), zeroLengthTangentCount);
+                }
             }
 
             MeshCookResult result;

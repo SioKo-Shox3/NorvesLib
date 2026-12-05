@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Asset/SkinnedMeshLodTables.h"
 #include "Asset/SurfaceSampleTable.h"
 #include "Container/PointerTypes.h"
 #include "Container/Containers.h"
@@ -78,6 +79,14 @@ namespace NorvesLib::Core::Rendering
                               Container::VariableArray<Skeletal::SkeletalSubMesh>&& submeshes,
                               Container::VariableArray<Container::String>&& slotNames,
                               Container::VariableArray<Skeletal::SurfaceSampleRecord>&& surfaceSamples);
+        SkinnedMeshAssetLease(SkinnedMeshHandle handle,
+                              Container::VariableArray<SkinnedMeshVertex>&& vertices,
+                              Container::VariableArray<uint32_t>&& indices,
+                              Container::VariableArray<Skeletal::SkeletalSubMesh>&& submeshes,
+                              Container::VariableArray<Container::String>&& slotNames,
+                              Container::VariableArray<Skeletal::SurfaceSampleRecord>&& surfaceSamples,
+                              Skeletal::SkinLodTablesV1&& lodTables);
+
         [[nodiscard]] bool HasValidRenderData() const
         {
             return m_bValidRenderData;
@@ -103,9 +112,21 @@ namespace NorvesLib::Core::Rendering
             return m_Vertices;
         }
 
+        // 索引は LOD0 の後ろに LOD1 以降が続き、部位ごとの各 LOD の FirstIndex はこの全体での位置を示す。
+        // サブメッシュの範囲は LOD0 だけを覆う。
         [[nodiscard]] const Container::VariableArray<uint32_t>& GetIndices() const
         {
             return m_Indices;
+        }
+
+        [[nodiscard]] const Skeletal::SkinLodTablesV1& GetLodTables() const
+        {
+            return m_LodTables;
+        }
+
+        [[nodiscard]] bool HasLodTables() const
+        {
+            return !m_LodTables.IsEmpty();
         }
 
         [[nodiscard]] const Container::VariableArray<Skeletal::SurfaceSampleRecord>& GetSurfaceSamples() const
@@ -130,6 +151,7 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<Skeletal::SkeletalSubMesh> m_SubMeshes;
         Container::VariableArray<Container::String> m_MaterialSlotNames;
         Container::VariableArray<Skeletal::SurfaceSampleRecord> m_SurfaceSamples;
+        Skeletal::SkinLodTablesV1 m_LodTables;
         bool m_bValidRenderData = false;
         Thread::Atomic<bool> m_bAssetLeaseActive{true};
     };
@@ -228,6 +250,8 @@ namespace NorvesLib::Core::Rendering
         bool bCastShadow = true;
         bool bHasAnimatedBounds = false;
         bool bVisible = true;
+        uint32_t MinLod = 0; // これより細かい LOD にしない。
+        int32_t ForcedLod = -1; // 0 以上ならこの LOD に固定する。-1 は固定しない。
 
         [[nodiscard]] bool IsValid() const
         {

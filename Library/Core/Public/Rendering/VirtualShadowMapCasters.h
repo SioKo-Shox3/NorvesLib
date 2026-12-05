@@ -212,6 +212,60 @@ namespace NorvesLib::Core::Rendering
             uint32_t Count = 0;
         };
 
+        /** @brief AABB の外接球を求め、浮動小数の丸めを見込んで半径をわずかに広げる */
+        inline bool ComputeCasterBoundsSphere(const CasterBounds& bounds, double (&outCenter)[3], double& outRadius)
+        {
+            double extentSquared = 0.0;
+            for (uint32_t axis = 0; axis < 3u; ++axis)
+            {
+                if (!std::isfinite(bounds.Min[axis]) || !std::isfinite(bounds.Max[axis]) || bounds.Min[axis] > bounds.Max[axis])
+                {
+                    return false;
+                }
+                outCenter[axis] = 0.5 * (static_cast<double>(bounds.Min[axis]) + static_cast<double>(bounds.Max[axis]));
+                const double extent = 0.5 * (static_cast<double>(bounds.Max[axis]) - static_cast<double>(bounds.Min[axis]));
+                extentSquared += extent * extent;
+            }
+            outRadius = std::sqrt(extentSquared) * 1.0001 + 1.0e-3;
+            return true;
+        }
+
+        /** @brief 境界がこのスライスに写るときの 1 テクセルのワールドの一辺の下限 */
+        inline float SliceTexelMetersForBounds(const GPUVsmSlice& slice, const CasterBounds& bounds)
+        {
+            const float texelWidth = slice.info[1];
+            if (!std::isfinite(texelWidth) || texelWidth <= 0.0f)
+            {
+                return 0.0f;
+            }
+            if (slice.extra[2] == VirtualShadowMapSliceProjectionOrtho)
+            {
+                return texelWidth;
+            }
+            if (slice.extra[2] != VirtualShadowMapSliceProjectionPerspective)
+            {
+                return 0.0f;
+            }
+
+            double center[3] = {};
+            double radius;
+            if (!ComputeCasterBoundsSphere(bounds, center, radius))
+            {
+                return 0.0f;
+            }
+            const float* const row = slice.axisZ;
+            const double z = static_cast<double>(row[0]) * center[0] + static_cast<double>(row[1]) * center[1] +
+                             static_cast<double>(row[2]) * center[2] + static_cast<double>(row[3]);
+            const double nearPlane = static_cast<double>(slice.info[3]);
+            if (!std::isfinite(z) || !std::isfinite(nearPlane))
+            {
+                return 0.0f;
+            }
+            const double texelMeters = static_cast<double>(texelWidth) * std::max(z - radius, nearPlane);
+            return texelMeters > 0.0 && texelMeters <= std::numeric_limits<float>::max() ?
+                static_cast<float>(texelMeters) : 0.0f;
+        }
+
         /**
          * @brief 境界の球（AABB の外接球）が、透視のスライス（点光源の面）に写るか。展開（vsm_expand.comp の PerspectivePageRange）が
          *        ページを数える範囲と同じ手順を倍精度で行い、浮動小数の丸めで展開より狭くならないよう球をわずかに広げる
@@ -229,18 +283,11 @@ namespace NorvesLib::Core::Rendering
                 return false;
             }
             double center[3] = {};
-            double extentSquared = 0.0;
-            for (uint32_t axis = 0; axis < 3u; ++axis)
+            double radius;
+            if (!ComputeCasterBoundsSphere(bounds, center, radius))
             {
-                if (!std::isfinite(bounds.Min[axis]) || !std::isfinite(bounds.Max[axis]) || bounds.Min[axis] > bounds.Max[axis])
-                {
-                    return false;
-                }
-                center[axis] = 0.5 * (static_cast<double>(bounds.Min[axis]) + static_cast<double>(bounds.Max[axis]));
-                const double extent = 0.5 * (static_cast<double>(bounds.Max[axis]) - static_cast<double>(bounds.Min[axis]));
-                extentSquared += extent * extent;
+                return false;
             }
-            const double radius = std::sqrt(extentSquared) * 1.0001 + 1.0e-3;
             const float* const rows[3] = {slice.axisX, slice.axisY, slice.axisZ};
             double c[3] = {};
             for (uint32_t row = 0; row < 3u; ++row)
@@ -788,6 +835,39 @@ namespace NorvesLib::Core::Rendering
             inOutStats.ProceduralDraws += bAdded ? 1u : 0u;
         }
 
+        /** @brief スキニングの塊を指定されたスライスの印で記録し、追加した塊の数を返す */
+        inline uint32_t AppendSkinnedChunks(uint64_t vertexAddress,
+                                            uint64_t indexAddress,
+                                            const CasterBounds& worldBounds,
+                                            const Container::VariableArray<MeshIndexChunk>& chunks,
+                                            const SliceMasks& masks,
+                                            Container::VariableArray<VsmShadowChunk>& inOutChunks,
+                                            CasterStats& inOutStats,
+                                            const float* vertexAnimationParams = nullptr)
+        {
+            uint32_t totalPushed = 0u;
+            for (const MeshIndexChunk& entry : chunks)
+            {
+                VsmShadowChunk chunk;
+                chunk.Record.Kind = static_cast<uint32_t>(VisibilityBuffer::RecordKind::SkinnedChunk);
+                chunk.Record.TriangleCount = entry.IndexCount / 3u;
+                chunk.Record.FirstIndex = entry.FirstIndex;
+                chunk.Record.VertexBase = 0u;
+                chunk.Record.VertexAddress = vertexAddress;
+                chunk.Record.IndexAddress = indexAddress;
+                SetChunkVertexAnimationParams(chunk, vertexAnimationParams);
+                for (uint32_t axis = 0; axis < 3u; ++axis)
+                {
+                    chunk.BoundsMin[axis] = worldBounds.Min[axis];
+                    chunk.BoundsMax[axis] = worldBounds.Max[axis];
+                }
+                const uint32_t pushed = PushChunkPerGroup(chunk, masks, inOutChunks, inOutStats);
+                inOutStats.SkinnedChunks += pushed;
+                totalPushed += pushed;
+            }
+            return totalPushed;
+        }
+
         /**
          * @brief スキニングの 1 インスタンス（SkinningComputePass が変形したワールド空間の頂点）の塊を記録に足す
          *
@@ -814,27 +894,9 @@ namespace NorvesLib::Core::Rendering
                 inOutStats.CulledChunks += static_cast<uint32_t>(chunks.size());
                 return;
             }
-            bool bAdded = false;
-            for (const MeshIndexChunk& entry : chunks)
-            {
-                VsmShadowChunk chunk;
-                chunk.Record.Kind = static_cast<uint32_t>(VisibilityBuffer::RecordKind::SkinnedChunk);
-                chunk.Record.TriangleCount = entry.IndexCount / 3u;
-                chunk.Record.FirstIndex = entry.FirstIndex;
-                chunk.Record.VertexBase = 0u;
-                chunk.Record.VertexAddress = vertexAddress;
-                chunk.Record.IndexAddress = indexAddress;
-                SetChunkVertexAnimationParams(chunk, vertexAnimationParams);
-                for (uint32_t axis = 0; axis < 3u; ++axis)
-                {
-                    chunk.BoundsMin[axis] = worldBounds.Min[axis];
-                    chunk.BoundsMax[axis] = worldBounds.Max[axis];
-                }
-                const uint32_t pushed = PushChunkPerGroup(chunk, masks, inOutChunks, inOutStats);
-                inOutStats.SkinnedChunks += pushed;
-                bAdded = bAdded || pushed != 0u;
-            }
-            inOutStats.SkinnedDraws += bAdded ? 1u : 0u;
+            const uint32_t pushed = AppendSkinnedChunks(
+                vertexAddress, indexAddress, worldBounds, chunks, masks, inOutChunks, inOutStats, vertexAnimationParams);
+            inOutStats.SkinnedDraws += pushed != 0u ? 1u : 0u;
         }
     } // namespace VirtualShadowMap
 } // namespace NorvesLib::Core::Rendering

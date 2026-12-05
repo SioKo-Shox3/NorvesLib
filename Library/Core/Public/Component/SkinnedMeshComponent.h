@@ -110,6 +110,14 @@ namespace NorvesLib::Core::Component
         [[nodiscard]] bool TryGetSlotMaterial(uint32_t slot, Rendering::MaterialHandle& out) const;
         void SetCastShadow(bool bCastShadow);
         bool CastsShadow() const;
+
+        // 選べる最も細かい LOD を設定する。
+        void SetMinLod(uint32_t lod);
+        uint32_t GetMinLod() const;
+        // アンカー間の描画やゴーストでは 0 を指定して LOD0 に固定する。負の値で固定を解除する。
+        void SetForcedLod(int32_t lod);
+        int32_t GetForcedLod() const;
+
         void SetVisible(bool bVisible);
         bool IsVisible() const;
 
@@ -218,6 +226,8 @@ namespace NorvesLib::Core::Component
         Rendering::MaterialHandle m_OwnedMaterial;
         float m_ShadingParams[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
         float m_Opacity = 1.0f;
+        uint32_t m_MinLod = 0;
+        int32_t m_ForcedLod = -1;
         Skeletal::SkeletalMaterialBindings m_SlotMaterials;
         bool m_bExternalAnimationDriven = false;
         bool m_bPoseDirty = true;
