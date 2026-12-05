@@ -15036,3 +15036,106 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - U1 自己完結の代役 glTF を作り、場面 base の読み先を替える: 着地(直し 0 回)
 
+## G2-GR79-SKINNED-MATERIAL-BUILDER-P1(2026-12-05、run 20261205-000127 の反復 1、完了)
+- Done: 3 資産の split で読んだ `SkinnedMeshResource` が、表面標本の表の有無にかかわらず `Load` で描画 lease を出すようにした。頂点・索引・submesh は split の mesh、slot の名前は MATS の slot 順、handle は ResourceId と描画の世代。lease を作れなければ `Load` は失敗する。`Unload` と `SetSplitMesh` は従来どおり `ReleaseAssetLease` で lease を離す。split でない経路は変えていない。`RigSplitAssetAccess::Matches` の lease の条件を「lease が無いこと」から「lease があり、handle の Id が mesh の ResourceId と同じこと」に替えた(組み立て直後と読み込み済みの資産の照会では lease があるので cache hit は今と同じに成り立つ)。`RigSplitV1Wire.md`・`SkeletalAssetRuntime.md`・`RigSplitPublicationRuntime.md` の「split は lease を出さない/`Rejected`/描画は境界の外」を今の振る舞いに書き直した。
+- 確かめ: `cmake --build build --config Debug --target AssetCook Game -- /m:1` が終了コード 0(`SkinnedMeshResource.cpp`・`RigSplitPublicationIdentity.cpp` を再コンパイルし、`Core.lib`・`AssetCook.exe`・`Game.exe` のリンクまで通った)。編集したファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: `LoadRigSplitAsync` で 2 材質以上の rig を読み、`SkinnedMaterialBuilder::Build` → `Bind` で付けた資産を World に置いたとき、slot ごとに材質が付いて描かれること(既定の材質の灰色にならないこと)。`asset-preview` は単一パスの `LoadAsync` を使うので split の経路はまだ通らない。
+- Notes: done-when の CPU の試験(`SkeletalSplitRuntimeTest` への追加)と verify の ctest は、試験を作らない・回さない決まりにより作っておらず回していない(試験の実行ファイルは削除済み)。`RigSplitPublicationRuntime.md:33` は paths の外だが、同じ「lease を出さない」の記述なので 1 文だけ直した。split の lease は描画用の頂点の写しを持つが、`GetMemorySize` は従来どおり表面標本の分だけを数える。
+- U3 slot 0 の上書きも lease の世代に結び、世代が変わったら SetMaterial の共通材質だけへ落とす(差し戻しの直し): 着地(直し 1 回)
+
+## G2-GR79-SKINNED-MATERIAL-BUILDER-P1(2026-12-05、run 20261205-000127 の反復 2、差し戻しの直し、完了)
+- Done: `SkinnedMeshComponent` の slot 0 の材質の上書きも、ほかの slot と同じく描画 lease の handle(mesh の ID と描画世代)に結ぶようにした。`SetSlotMaterial(0, …)` は共通材質を書き換えない。`TryGetSlotMaterial` は「同じ世代のその slot の上書き → 同じ世代の slot 0 の上書き → 共通材質」の順に引くので、同じ世代の中の見え方は前と同じで、mesh を読み直して世代が変わったあと・資産を差し替えたあとは `SetMaterial` か `MaterialTexture` で決めた共通材質へ落ちる(builder が前の世代のために作った材質を返さない)。`SetMaterial(material)` と `MaterialTexture` による共通材質の更新は、前と同じく今の世代の slot 0 の上書きも外す。ヘッダのコメントと `SkeletalAssetRuntime.md` を合わせた。
+- 確かめ: `cmake --build build --config Debug --target AssetCook Game -- /m:1` が終了コード 0・`: error ` 0 件(`SkinnedMeshComponent.cpp` とヘッダに依存する 36 ファイルを再コンパイルし、`AssetCook.exe`・`Game.exe` のリンクまで通った)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- Notes: 直しは paths の外の `SkinnedMeshComponent.cpp`・`.h` に入れた(差し戻しの原因がそこにあり、done-when の (4) の component の振る舞いそのもののため)。同じ世代の中で slot 0 に無効 handle を渡すと、前は共通材質も無効になったが、今は slot 0 の上書きだけが外れて共通材質を使う。
+- U4 引数なしの GetMaterial を slot 0 の別名に戻し、移行の一覧の記述を今の振る舞いに直す(人の判断での再開): 着地(直し 0 回)
+
+## G2-GR79-SKINNED-MATERIAL-BUILDER-P1(2026-12-05、run 20261205-023941 の反復 1、人の判断で再開して完了)
+- Done: 判断役の判断に従い、引数なしの `SkinnedMeshComponent::GetMaterial()` を slot 0 の別名に戻した。`TryGetSlotMaterial(0u, …)` で引けたらその値(同じ世代の slot 0 の上書き、無ければ共通材質)、描画 lease が無く引けなければ共通材質を返す。`SetMaterial(A)` の後に `SetSlotMaterial(0u, B)` を呼ぶと、`GetMaterial()` と `GetMaterial(0)` がどちらも `B` を返す。ヘッダにこの振る舞いを日本語で書いた。`NVSKELMigrationInventory.md` の材質の slot の記述(173〜174 行)を、slot 0 も mesh の id・世代に結び、世代が変わったら共通材質へ落ちる今の振る舞いに直した。
+- 確かめ: `cmake --build build --config Debug --target AssetCook Game -- /m:1` が終了コード 0・`: error ` 0 件(`SkinnedMeshComponent.cpp` を再コンパイルし、`AssetCook.exe`・`Game.exe` のリンクまで通った)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 3 ファイルとも一致。
+- 人が見るときの見どころ: 骨格つきの資産が材質つきで描けるか。asset-preview の場面と、Rendering3DTest の起動画面のスキンの見本(StartupSkinnedProbe の slot 0 と 1 の 2 材質)で見る。
+- Next: なし(このタスクは完了)。
+- Notes: done-when の試験(`SkeletalSplitRuntimeTest` への (1)〜(4) の追加、`SkeletalSplitPublicationTest`・`SkeletalSplitAssetLoaderTest` の合格)は、試験を作らない・回さない決まりと `Test/` の削除により判断役が done-when から外した。split でない mesh を読み直したときも slot 0 の上書きは共通材質へ落ちる(通常のプレイでは世代が変わらないので見た目は変わらない見込み)。`Matches` のコメントと実装の言い回しのずれ、`GetMemorySize` が lease の頂点の写しを数えない件は、判断役の指示どおりこのタスクでは直していない。撮影・計測の確かめは回さない決まり。
+
+- U1 GPU の粒子に局所霧を掛ける: 着地(直し 0 回)
+- U2 剣のトレイルに局所霧を掛ける: 着地(直し 0 回)
+- Done(G11-GR52-CLOUD-SHAFTS-P1): GPU の粒子（ParticleDraw.frag）と剣のトレイル（ribbon_trail.frag）に、高さフォグの後で局所霧を掛けた。粒子はアルファ＝ApplyLocalFogPremultiplied・加算＝ApplyLocalFogAdditive で、粒ごとの fogInfluence で弱める。トレイルはアルファ＝ApplyLocalFogStraightAlpha・加算＝ApplyLocalFogAdditive。定数は粒子の描画定数の offset 368（全体 1056）、帯の UBO の offset 240（全体 928）に足し、static_assert で固定した。局所霧が 0 個なら EvaluateLocalFogForward が透過 1・光 0 を返し、出力は前と同じ。Debug の Game のビルドは統合後の先頭で終了コード 0。
+- Next(G11-GR52-CLOUD-SHAFTS-P1): 人が見るときの見どころ — 局所霧（LocalFogVolume）を置いたシーンで、霧の奥にある GPU の粒子（煙・火花）と剣を振ったトレイルが、霧の色に沈み、霧の外では前と同じ見た目のままか。撮影・計測の確かめは回さない決まり。
+- Notes(G11-GR52-CLOUD-SHAFTS-P1): done-when (2) のインポスターの前向きのシェーダー `impostor.frag` は d4ac740b3 で前向きのパイプラインごと消えているため、掛ける先が無く変更していない。シェーダーは Game のビルドでコンパイルされないので、include を展開して BOM を除いた形で glslc と spirv-val を通した（ParticleDraw.frag/vert・ribbon_trail.frag）。
+- Done(G11-GR52-CLOUD-SHAFTS-P1): 粒子とトレイルの局所霧は実装済み。インポスターは前向きのシェーダーが無く、GBuffer の深度を通じて VolumetricsPass の局所霧の合成に参加するので、変更なしで (2)・(4) を満たすとして完了にした。
+
+- U1 拡張のパスのゲームの時間を World のチャンネルの積算へ替える: 着地(直し 0 回)
+- Done(G7-GR49-ENV-SYSTEM-P1): `FramePacket` に `GameTime`(double)・`GameDeltaTime`(float)を足した。`ApplicationProcessor::TickSimulation` が `timeSystem.GetFrameTimes()` の直後に `RenderingCoordinator::AdvanceGameTime(times.World, bWorldAdvance)` を呼び、World を進めるフレーム(気象の PostTick.Environment と同じ条件・同じ dt。ヒットストップの倍率込み)だけ積む。`BeginFrame` が積んだ値と前の `BeginFrame` からの増分をパケットへ写し、増分を 0 に戻す(ポーズ・`bAdvanceSimulation=false` の間は同じ値のまま `GameDeltaTime=0`)。決定的な撮影では `GameTime=TotalTime`・`GameDeltaTime=1/60` にして、パスに渡る時刻の列を今と同じにした(エポックの 0 番のフレームで数え直す)。`RenderExtensionFrameInfo` の `GameTotalTime`・`GameDeltaTime` と `RenderedObjectHistory` の前の時刻はこの欄から取る。`RenderExtensionData.h` の注釈を直した。`FramePacket::TotalTime` とそれを読むパス、共通の風が無効なときの `FoliagePass` の従来の時計は変えていない。
+- 確かめ(G7-GR49-ENV-SYSTEM-P1): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`Game.exe` までリンク、エラーの行 0。警告は `shaderc_combinedd.lib` の PDB の LNK4099 だけ)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- Notes(G7-GR49-ENV-SYSTEM-P1): 撮影・起動の確かめは回さない決まりで回していない。人が見るときの見どころは、共通の風(`Scene.Wind` が有効)で草・低木が揺れるシーンでゲームのポーズを入れると、草・低木・その影(VSM)と頂点アニメの揺れが止まり、解除すると止まった位相から続くこと。`ExtensionFrame.GameTotalTime` を読む GPU 粒子・匂いの跡・ボリューム・撮影の記録の時刻も同じくポーズで止まる。既知の限界: 共通の風が無効なときの `FoliagePass` の従来の時計は done-when の指定どおり `context.TotalTime`(壁時計)のままなので、ポーズ中も揺れ続け、前の時刻との差だけが 0 になる。`NorvesEngine::Tick`(`NorvesEngine.cpp`)の描画の経路は `AdvanceGameTime` を呼ばないので、その経路のゲームの時間は進まない。決定的な撮影の間はポーズでも時刻が進む(今の列を保つため)。
+- Next(G7-GR49-ENV-SYSTEM-P1): なし。
+- U2 差し戻しの 3 点を直す(描画を見送った後のポーズの増分・従来の風の影と前の時刻・ゲームの時間を積まない入口): 着地(直し 0 回)
+- Done(G7-GR49-ENV-SYSTEM-P1 差し戻しの直し): `AdvanceGameTime` はゲームの増分を毎フレーム上書きし、World が進まないフレームは 0 にする(描画を見送った直後にポーズしても `GameDeltaTime` は 0)。`AdvanceGameTime` を一度も呼ばない入口(`NorvesEngine::Update`)では `BeginFrame` が `TotalTime`・`DeltaTime` をゲームの時間にする。描画履歴が最後に描いたパケットの `TotalTime` も覚えて `RenderExtensionFrameInfo::PreviousRenderedPacketTotalTime` に載せ、共通の風が無効なときの従来の草・低木の時計は本体(`FoliagePass`)・影(`VirtualShadowMapPass` の `CollectFoliageCasters` の従来の分岐)・前の時刻とも壁時計(`TotalTime`)に戻した(このタスクの前と同じ値)。共通の風の分岐と頂点アニメはゲームの時間のまま。
+- 確かめ(G7-GR49-ENV-SYSTEM-P1 差し戻しの直し): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`Game.exe` までリンク、`error C`・`error LNK`・`fatal error` は 0 件。警告は `shaderc_combinedd.lib` の PDB の LNK4099 だけ)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。証拠は `.harness/runs/20261205-023730/G7-GR49-ENV-SYSTEM-P1-U2-verify.txt`。
+- Notes(G7-GR49-ENV-SYSTEM-P1 差し戻しの直し): done-when (4)(従来の草・低木の時計を変えない)を満たすため、paths の外の `FoliagePass.cpp`(従来の分岐の前の時刻)と `VirtualShadowMapPass.cpp`(従来の分岐の時計の引数)を最小の範囲で触った。前回の Notes の既知の限界のうち、従来の時計の前の時刻の差と `NorvesEngine` の経路の 2 点は解消した。撮影・起動の確かめは回さない決まりで回していない。人が見るときの見どころは、荒野(従来の風)でポーズを入れても低木と地面の影が同じ位相で揺れ続けること、草原(共通の風)でポーズを入れると草・低木・その影が止まり、解除すると止まった位相から続くこと。
+- Next(G7-GR49-ENV-SYSTEM-P1): なし。
+
+- U1 毛の FS が領域の一つ目のローブの指数から GBuffer の粗さを書く: 着地(直し 0 回)
+- Done(G6-GR34-COAT-SCENE-P1): 毛の断片シェーダー `skinned_fur_gbuffer.frag` が GBuffer の粗さを、材質の `furShellParams.w` ではなく画素の領域の `lobes.z`(`PrimaryExponent`)から `FurStrandRoughnessFromExponent`(`Common/FurShading.glsl`、`(2/(e+2))^(1/4)`、e は 1〜2048)で求めて書く。殻 0 の皮膚面も同じ。濡れの粗さの低下はこの値の上に掛かる形のまま。二つ目の指数は `secondaryExponentScale` の倍率のままで、その限界と指数と粗さの対応を `Docs/Architecture/FurRendering.md` に書いた。
+- 確かめ(G6-GR34-COAT-SCENE-P1): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`Game.exe` までリンク)。シェーダーは実行時のコンパイルなので、`skinned_fur_gbuffer.frag` と `lighting.frag` を BOM を除いた写しで `glslc` にかけ、変更の前後とも終了コード 0。証拠は `.harness/runs/20261205-081800/G6-GR34-COAT-SCENE-P1-U1-verify.txt`。
+- Notes(G6-GR34-COAT-SCENE-P1): 撮影・起動の確かめは回さない決まりで回していない。人が見るときの見どころは、毛のある生き物のシーンで領域ごと(PrimaryExponent の違う部位)に一つ目のハイライトの鋭さが変わること。乾いた画素の e1 は GBuffer の粗さの量子化の範囲で PrimaryExponent に一致する。
+- Next(G6-GR34-COAT-SCENE-P1): なし。
+
+- U1 前フレームの HZB の再利用の条件に CutSerial を足す: 着地(直し 0 回)
+
+### G14-GR62-DIRECTOR-P1(2026-12-05)
+- Done(G14-GR62-DIRECTOR-P1): `MegaHiZContract` に `CutSerial` を足し、HZB を作るときに `command.MainCamera.CutSerial` を写す。`EvaluatePreviousHiZ` は CutSerial が違うときも `CameraCut` を返し、草の `bUseHiZ` も `hiZContract.CutSerial == camera->CutSerial` を条件にした。CutSerial が既定 0 のままなら判定は従来と同じ。`cmake --build build --config Debug --target Game -- /m:1` は EXIT 0。
+- Next(G14-GR62-DIRECTOR-P1): なし。
+- Notes(G14-GR62-DIRECTOR-P1): 撮影・計測の確かめは回さない決まり。人が見るときの見どころは、`MarkCameraCut` を呼ぶ場面(Director の Cut・テレポート)で、カットしたフレームに草が欠けないこと。既定の起動画面とランチャーの各シーンは CutSerial が 0 のままなので見た目は変わらない。
+
+- U1 深度のアトラスの補正を、セルを選んだオブジェクトの空間の視線でワールドへ戻した向きに沿って行う: 着地(直し 0 回)
+
+## G12-GR48-IMPOSTOR-GBUFFER-P1 GBuffer のインポスターで方式と個体の回転を使ってセルを選び、法線と深度の補正をワールドへ戻す(2026-12-05、run 20261205-033037 の反復 1、完了)
+- Done: 着手時に、方式の受け渡しと視線・法線の回転は入っていた。`ImpostorBatch::Layout` は `ImpostorComponent`(焼きのメタデータの `Layout`)と配置の層(`LayerImpostor.h`)から束へ運ばれ、`ImpostorGBufferPass` が束ごとの定数 `atlasParams.x` に入れ、`impostor_gbuffer.frag` がそれを `EncodeImpostorOctahedral` に渡して、ベイクと同じ式(セル番号 / (セル数 - 1))でセルを引く。`impostor_gbuffer.vert` は世界行列の列を正規化した回転の転置で視線を Y-up のオブジェクトの空間へ回し、断片シェーダーが同じ回転で法線をワールドへ戻す。残っていた深度のアトラスの補正を、画素ごとのワールドの視線でなく、セルを選んだオブジェクトの空間の視線を同じ回転でワールドへ戻した向きに沿って行うようにした(`impostor_gbuffer.frag`)。セルの選び方は変えていないので、回っていない上半球の個体のセルは前と同じ。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(Game.exe までリンク)。`impostor_gbuffer.frag`・`impostor_gbuffer.vert` を、BOM を除いた一時コピーから glslc(`--target-env=vulkan1.2`)で通して終了コード 0。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: Rendering3DTest で F11 のインポスターの見本を出し、前と見た目が変わらないこと(回っていない上半球の個体)。配置の層で向きの違う木のインポスター(G12-GR48-LAYER-SHADOW の経路)で、木の向きに合ったセルが選ばれ、陰影が太陽の向きに合い、メッシュとの境で前後が跳ばないこと。
+- Notes: シェーダーのファイルは UTF-8 の BOM 付きなので、glslc で直に通すと 1 行目で落ちる(実行時の shaderc の読み込みは BOM を除く)。オフラインで通すときは BOM を除いた一時コピーで通す。既知の限界: 板はカメラの右・上へ展開するので、X・Z の軸まわりに傾いた個体では、セルの絵の上(オブジェクトの +Y)と板の上がずれる(Y の軸まわりの回転では合う)。
+- U2 頂点シェーダーで、世界行列の各行から拡縮を除いて個体の回転を作る: 着地(直し 0 回)
+
+## G12-GR48-IMPOSTOR-GBUFFER-P1 反復 2: 非一様の拡縮でも個体の回転を直交に取り出す(2026-12-05、run 20261205-033037 の反復 2、完了)
+- Done: `impostor_gbuffer.vert` の個体の回転を、GLSL の `mat3(world)` の各列ではなく各行を正規化して作るようにした。世界行列はどの経路も `CreateWorldRowVector` で作られ、`CopyToShaderData` の後の GLSL の上 3x3 は S·Q(回転の後にワールドの軸で拡縮)なので、拡縮が乗るのは各行。メッシュのシェーダーも `world * vec4(p, 1)` で描くので、行を正規化した Q が描かれるメッシュの回転と一致する。`fragObjectRotation` = Q(オブジェクト→ワールド)、視線は Qᵀ でオブジェクトの空間へ回す。セルの選択・法線・深度の補正が同じ直交の回転を共有し、Z 軸まわり 45°・拡縮 (2, 1, 1) のような個体でも視線が往復でずれない。回転が無い・一様の拡縮の個体は前と同じ値になる。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(Game.exe までリンク)。`impostor_gbuffer.vert`・`impostor_gbuffer.frag` を、BOM を除いた一時コピー(共通の include も BOM を除いた写しを先に探す)から glslc(`--target-env=vulkan1.2`)で通して終了コード 0。numstat の 2 通りは一致(8 行追加・7 行削除)。証拠は `.harness/runs/20261205-033037/verify-G12-GR48-IMPOSTOR-GBUFFER-P1-iter2.txt`。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: 配置の層で、回転と非一様の拡縮が掛かった木のインポスター(G12-GR48-LAYER-SHADOW の経路)で、木の向きに合ったセルが選ばれ、陰影とメッシュとの境の前後が跳ばないこと。
+- Next: G12-GR48-CROSSFADE、G12-GR48-LAYER-SHADOW。
+- Notes: 要起票: F11 のインポスターの見本が 1 体も出ない。`Rendering3DTestRoutine.cpp:3295-3303` の `ImpostorBakeMetadata` が `BoundsRadius` を設定せず、f7d2523aa(2026-11-16)から `ImpostorBakeMetadata::IsValid`(`ImpostorBake.h:41`)が `BoundsRadius > 0` を求めるので、`ImpostorComponent::SetBakedAtlas` が false を返し、各個体は `RemoveObject` で消える(コードの上では、ログ `impostor smoke created` の count が 0 になる)。
+- U3 頂点シェーダーで、拡縮 0 の行を残る行から作り直し、回転をどの拡縮でも直交にする: 着地(直し 0 回)
+
+## G12-GR48-IMPOSTOR-GBUFFER-P1 反復 3: 拡縮 0 の行を残る行から作り直し、個体の回転をどの拡縮でも直交にする(2026-12-05、run 20261205-074700 の反復 1、完了)
+- Done: `impostor_gbuffer.vert` の個体の回転 Q の取り出し(`ExtractWorldToObjectRotation`)で、長さ 0 の行を固定の軸で置き換えるのをやめ、残る行から作り直すようにした。最長の行に対する比が 1e-4 未満(または長さが 1e-12 未満)の行を退化とみなし、退化が 1 行なら残る 2 行の巡回の順の外積、2 行なら残る 1 行を軸にした直交の基底(補助の軸は、残る軸の成分の絶対値が最も小さいワールドの軸)、3 行なら単位行列にする。退化していない行は符号を残した正規化のままなので、回っていない個体・回転だけの個体・拡縮が 0 でない個体の Q は前と同じ(回っていない上半球の個体のセルの選び方も前と同じ)。Z 軸 45°・拡縮 (0,1,1) の個体は、拡縮が無い同じ回転の個体と同じ Q になる。負の拡縮(鏡映)は符号を残した直交行列のまま使うので、セルの選び方と法線は鏡映した形に合う(回転なし・拡縮 (-1,1,1) を +X から見ると -X 側のセルを選び、法線の X が反転する)。frag はこの Q を共有するので変えていない(視線の符号化・法線のワールドへの戻し・`gl_FragDepth` の補正の向きが同じ Q を使う)。
+- 確かめ: `impostor_gbuffer.vert`・`impostor_gbuffer.frag` を、BOM を除いた一時コピー(共通の include も BOM を除いた写しを先に探す `-I`)から glslc(`--target-env=vulkan1.2`)で通して終了コード 0。`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(Game.exe までリンク、`: error ` は 0 件)。numstat の 2 通りは一致(57 行追加・10 行削除)。証拠は `.harness/runs/20261205-074700/verify-G12-GR48-IMPOSTOR-GBUFFER-P1-U3.txt`。撮影・計測の確かめは回さない決まり。
+- 既知の限界: 鏡映した個体は、セルの中の絵の左右を反転しない(セルの選び方と法線だけが鏡映した形に合う)。拡縮 0 の個体も、板は今までどおり SizeWorld の大きさで描く。アトラスの法線は回転 Q だけでワールドへ戻し、非一様の拡縮の分(S⁻¹)は入れていない。2 行が退化した個体(線に潰れた形)の残る 2 軸は補助の軸から作るので、回っていない個体でも単位行列にはならない。
+- 人が見るときの見どころ: 木を回して置いた配置の層(G12-GR48-LAYER-SHADOW の経路)で、木の向きに合ったセルが選ばれ、陰影とメッシュとの境の前後が跳ばないこと。F11 のインポスターの見本が出るようになったら(上の要起票の `BoundsRadius` の件)、見本が地面と交わる所の前後(深度のアトラスがあれば `gl_FragDepth` が個体ごとの視線の分だけわずかに変わる)。
+- Next: G12-GR48-CROSSFADE、G12-GR48-LAYER-SHADOW。
+- Notes: 要起票: MatrixUtils::ExtractScale・ExtractRotationRowVector が論理行の長さを拡縮とみなし、列に拡縮を掛ける CreateWorldRowVector と食い違う(回転と非一様の拡縮を併せると、MegaGeometryScatterComponent.cpp:1068-1071 の境界半径が小さく出る)。
+- U4 拡縮 0 の行が 2 本の個体を元の座標軸から補い、退化のしきい値を下げて、軸にそろった個体の回転を変更前と同じにする: 着地(直し 0 回)
+
+## G12-GR48-IMPOSTOR-GBUFFER-P1 反復 4: 拡縮 0 の行が 2 本の個体と小さな拡縮で、軸にそろった個体の回転を変更前と同じにする(2026-12-05、run 20261205-074700 の反復 2、完了)
+- Done: `impostor_gbuffer.vert` の `ExtractWorldToObjectRotation` で、拡縮 0 の行が 2 本のときは補助の軸との外積をやめ、元の座標軸 e_{(v+1)%3} を残る軸に対して直交化して補い(ほぼ平行なら e_{(v+2)%3})、もう 1 行は残る 2 行の外積を e_{(v+2)%3} の側へ向けるようにした。退化のしきい値を最長の行の 1e-6 倍(下限 1e-18)へ下げ、0 でない小さな拡縮は普通に正規化する。回っていない個体の拡縮 (0,0,2)・(0.00001,0.00001,1)・(0,0,-2) は変更前と同じ回転(同じセル)になる。拡縮 0 が 1 行のときの外積と、回った個体(例: Z 軸 45°・拡縮 (0,1,1))の扱いは変えていない。
+- 確かめ: `impostor_gbuffer.vert`・`impostor_gbuffer.frag` を BOM を除いた一時コピーから glslc(`--target-env=vulkan1.2`)で通して終了コード 0。`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(Game.exe までリンク、`: error ` は 0 件)。numstat の 2 通りは一致(22/12)、BOM は残っている。
+- 既知の限界: 鏡映した個体は、セルの中の絵の左右を反転しない(セルの選び方と法線だけが鏡映した形に合う)。拡縮 0 の個体も、板は SizeWorld の大きさで描く。アトラスの法線は回転 Q だけでワールドへ戻し、非一様の拡縮の分(S⁻¹)は入れていない。拡縮 0 の行が 2 本の回った個体(線に潰れた形)は、残る軸まわりの回転が行列から決まらないので、元の座標軸から補った向きのセルになる(前の節の「回っていない個体でも単位行列にならない」は解消した)。
+- 人が見るときの見どころ: 前の節と同じ(木を回して置いた配置の層でセルが木の向きに合うこと、F11 の見本が地面と交わる所の前後)。
+- Next: G12-GR48-CROSSFADE、G12-GR48-LAYER-SHADOW。
+- Notes: 判断: 拡縮 0 の行が 1 本で残る 2 行の片方だけが負の個体(例: 回転なし・拡縮 (0,-1,1))は、done-when (3) の「残る 2 行の外積で作り直す」に従い、変更前と別のセル(拡縮 0 の軸まわりに 180° 回った向き)を選ぶ。この世界行列は Z 軸 180°・拡縮 (0,1,1) の個体と同じで区別できず、外積の向きは潰れた形をその向きから見た絵(左右も合う)になるため。(4) の「回っていない個体は変更前と同じ」は、拡縮 0 と片側の負の拡縮が重なるこの入力だけ外れる。
+- U5 拡縮 0 の見分けを行の成分の絶対値の最大で行い、0 でない行は最大で割ってから正規化する: 着地(直し 1 回)
+
+## G12-GR48-IMPOSTOR-GBUFFER-P1 反復 5: 拡縮 0 の見分けを成分の絶対値で行い、極小の拡縮でも個体の回転を保つ(2026-12-05、run 20261205-104823 の反復 1、完了)
+- Done: `impostor_gbuffer.vert` の `ExtractWorldToObjectRotation` で、拡縮 0 とみなす行を、成分の絶対値の最大 m が 1e-30 未満の行だけにした(最長の行との比 1e-6・下限 1e-18 で捨てるのをやめた)。それ以外の行は m で割ってから正規化する。GLSL の世界行列の上 3x3 は S·Q で、各行は Q の行に拡縮が掛かっただけなので、極小の拡縮の行も向きを正しく持つ。拡縮 0 の行が 1・2・3 行のときの補い方(外積・元の座標軸を直交化した基底・単位行列)は変えていない。frag は同じ Q を共有するので変えていない。
+- 新しい式を手で追った結果(GLSL の行 j = s_j · Rc の列 j):
+  - Y 軸 180°・拡縮 (1e-7,1,1e-7) → diag(-1,1,-1)。拡縮の無い Y 軸 180° と同じ(前の式は X・Z の行を捨てて単位行列になり、反対側のセルを選んでいた)。
+  - 回転なし・拡縮 (1e-7,-1,1) → diag(1,-1,1)。変更前と同じ。
+  - 回転なし・拡縮 (0,0,2) と (0.00001,0.00001,1) → どちらも単位行列。変更前と同じ。
+  - Z 軸 45°・拡縮 (0,1,1) → r0 = r1 × r2 = (t,t,0)、r1 = (-t,t,0)、r2 = (0,0,1)(t = √2/2)。拡縮の無い Z 軸 45° と同じ Q。
+  - 回転なし・拡縮 (0,-1,1) → r0 = (-1,0,0)、r1 = (0,-1,0)、r2 = (0,0,1)。外積の向き(下の既知の限界の例外)。
+- 確かめ: `impostor_gbuffer.vert`・`impostor_gbuffer.frag` を、BOM を除いた一時コピー(共通の include も BOM を除いた写しを先に探す `-I`)から glslc(`--target-env=vulkan1.2`)で通して終了コード 0。`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(Game.exe までリンク、`: error ` は 0 件)。numstat の 2 通りは一致(6/6)、BOM と CRLF は元のまま。撮影・計測の確かめは回さない決まり。
+- 既知の限界(この項目の全体):
+  - 拡縮 0 の行が 1 本あり、残る 2 本のうち 1 本だけが負の個体(例: 回転なし・拡縮 (0,-1,1)・(0,1,-1)・(-1,0,1))は、done-when (4) の例外として、変更前と反対側のセルを選ぶ。この世界行列は、拡縮 0 の軸まわりに 180° 回った正の拡縮の個体(例: Z 軸 180°・拡縮 (0,1,1))と同じで区別できないので、外積の向き(行列式 +1)に合わせた。どれも板に潰れた形で、散布の拡縮は正なので、実際の配置には出ない見込み。
+  - 鏡映した個体は、セルの中の絵の左右を反転しない(セルの選び方と法線だけが鏡映した形に合う)。
+  - アトラスの法線は回転 Q だけでワールドへ戻し、非一様の拡縮の分(S⁻¹)は入れていない。
+  - 拡縮 0 の行が 2 本の回った個体(線に潰れた形)は、残る軸まわりの回転が行列から決まらないので、元の座標軸から補った向きのセルになり、残る軸の向きによっては鏡映(行列式 -1)の基底になる。
+  - 板はカメラの右・上へ展開するので、X・Z の軸まわりに傾いた個体では、セルの絵の上と板の上がずれる。
+- 人が見るときの見どころ: 木を回して置いた配置の層(G12-GR48-LAYER-SHADOW の経路)で、木の向きに合ったセルが選ばれ、陰影とメッシュとの境の前後が跳ばないこと。F11 のインポスターの見本が出るようになったら(`BoundsRadius` の要起票)、前と見た目が変わらないこと。
+- Next: G12-GR48-CROSSFADE、G12-GR48-LAYER-SHADOW。

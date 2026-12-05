@@ -10847,7 +10847,7 @@
 - from: G12-GR39-FAR-RING
 
 ## G2-GR79-SKINNED-MATERIAL-BUILDER-P1: 3 資産の split で読んだ SkinnedMesh に描画 lease を出し、SkinnedMaterialBuilder で付けた材質で骨格つきの資産を描けるようにする
-- status: todo
+- status: done
 - after: G2-GR79-SKINNED-MATERIAL-BUILDER
 - gr: GR79, GR83
 - done-when: split の 3 資産の経路で読んだ `SkinnedMeshResource` が、`Load` で描画 lease(`Rendering::SkinnedMeshAssetLease`)を出す。頂点・索引・submesh は split の mesh から取り、slot の名前は MATS の順に並べ、handle は ResourceId と描画の世代で作る。`Unload` と split の世代の更新では lease を離す。split でない経路の lease の振る舞いは変えない。
@@ -10869,28 +10869,35 @@
   - 危険地帯(アセットロード・Resource の寿命・Public API)なので、評価者を通す。
 
 ## G7-GR49-ENV-SYSTEM-P1: 拡張のパスに渡すゲームの時間 GameTotalTime を、壁時計の FramePacket::TotalTime から World のチャンネルの積算に替え、ポーズの間は風の位相と頂点の動きを止める
-- status: todo
+- status: done
 - done-when: (根拠) 計画の文書 `Docs/Plans/GameFeatureRoadmap.md` の 4460 行は「EnvironmentSystem の時計は GR02 の World チャンネル(ポーズの門の中)で進め、FramePacket::TotalTime(実時間)は位相の源に使わない」と決めている。1563 行には「壁時計を雨・風・雲・粒子の位相の源にすると、ポーズ中に動き、撮影が再現しない」とある。G5-GR46-WIND-FIELD の notes-board(TASKS.md 5510 行)も、風の時刻を「GR25 の GameTotalTime(World のチャンネル。ポーズで止まる)」から取る前提で書かれている。ところが実際は `RenderingCoordinator.cpp:5881` が `RenderExtensionFrameInfo::GameTotalTime` に `packet->TotalTime` を入れている。その値は `BeginFrame` が壁時計の dt で積んだもの(4497〜4526 行)なので、共通の風(GrassPass.cpp:909・FoliagePass.cpp:482・VirtualShadowMapPass.cpp:1393)と頂点の動き(VertexAnimation.h)がポーズ中も進む。源を替える作業は、一覧のどのタスクにも入っていない。(1) `FramePacket` にゲームの時間の欄 `GameTime`(double)と `GameDeltaTime`(float)を足す。ApplicationProcessor が EnvironmentSystem の Tick と同じ dt(`GEngine->GetTimeSystem().GetFrameTimes().World`)で、シミュレーションを進めるフレームのときだけ積み、パケットへ書く。`bAdvanceSimulation=false` とポーズの間は同じ値のまま `GameDeltaTime=0` にし、ヒットストップで World の倍率が下がれば遅くなる。(2) `RenderingCoordinator.cpp` の `RenderExtensionFrameInfo` の `GameTotalTime`・`GameDeltaTime` と、`RenderedObjectHistory.h` の `PreviousRenderedTotalTime`(今は `packet.TotalTime` を覚えている)を、その欄から取る。(3) 決定的な撮影では、今と同じ 1/60 の刻みを保ち、エポックの 0 番のフレームで 0 から数え直す。撮影でパスに渡る時刻の列は今と同じにする。(4) `FramePacket::TotalTime` を読むほかのパス(雲の層・WorldField・自動露出・歪みなど)と、共通の風が無効なときの従来の草・低木の時計(FoliagePass.cpp:495)は変えない。(5) `RenderExtensionData.h` の `GameTotalTime` の注釈を「World のチャンネルの dt の積算。ポーズで止まる。EnvironmentState::GameTimeSeconds と刻みは同じ源で、起点は別(Enable・SkipTime・LoadState で動くのは環境の側だけ)」に直す。(6) Debug の Game のビルドが通る
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Public/Rendering/FramePacket.h, Library/Core/Public/Rendering/RenderingCoordinator.h, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Library/Core/Public/Rendering/RenderedObjectHistory.h, Library/Core/Public/Rendering/RenderExtension/RenderExtensionData.h, Library/Core/Private/Engine/ApplicationProcessor.cpp, TASKS.md, PROGRESS.md
 - from: G7-GR49-ENV-SYSTEM
 
 ## G12-GR48-IMPOSTOR-GBUFFER-P1: GBuffer へ書くインポスターで、アトラスの方式(上半球・全球)と個体の回転を使ってセルを選び、法線をワールドへ戻す
-- status: todo
+- status: done
 - after: G12-GR48-IMPOSTOR-GBUFFER
-- done-when: (1) 計画の文書にある要件なのに、どのタスクにも入っていない作業(上の 3 に当たる)。ロードマップ 2275 行は、ベイクと実行時の両方で「Y-up のオブジェクトの座標へ回してから符号化する」規約にそろえると決めている。ところが今の実行時の `impostor.frag:44-46` は、個体の回転を無いものとして扱い、方式を `IMPOSTOR_LAYOUT_HEMI_OCTAHEDRAL` に決め打ちしていて、コメントにも「全球のアトラスは選べない」とある。G12-GR48-IMPOSTOR-GBUFFER の done-when にもこの点は無い。一方で `Tools/ImpostorBaker/Main.cpp:371` は `FullOctahedral` で焼けて、`ImpostorBakeMetadata::Layout`(`ImpostorBake.h:34`)に方式を残す。また、後に回る G12-GR48-LAYER-SHADOW は、GR47 の配置の層にある回った個体を `ImpostorGBufferPass` で描く。そこで次の (2)〜(5) を満たす。(2) `ImpostorBatch`(またはそのパスの束ごとの定数)が、アトラスの `ImpostorBakeMetadata::Layout` を運ぶ。`impostor_gbuffer.frag` は決め打ちの上半球をやめ、その方式を `EncodeImpostorOctahedral`(`Assets/Shaders/Common/ImpostorOctahedral.glsl`)に渡してセルを選ぶ。全球で焼いたアトラスも、ベイクと同じ関数・同じ式でセルを引く。(3) 視線の向きは、`packet.InstanceData` にある個体の世界行列の回転の逆(拡縮は除いて正規化する)で Y-up のオブジェクトの座標へ回してから符号化する。アトラスから読んだオブジェクトの空間の法線は、同じ回転でワールドへ戻す。深度のアトラスで `gl_FragDepth` を補正するときも、同じオブジェクトの空間の視線を使う。(4) 回っていない上半球の個体では、セルの選び方が変更の前と同じになる。F11 のインポスターの見本と既定の起動画面は変えない(絶対規則 7)。(5) Debug で `Game` のビルドが通る。
+- done-when: (1) ロードマップ 2275 行の規約(ベイクと実行時の両方で、Y-up のオブジェクトの座標へ回してから符号化する)に、GBuffer へ書くインポスターをそろえる。全球(`FullOctahedral`)で焼いたアトラスも、後に回る G12-GR48-LAYER-SHADOW の回った個体も、正しいセルで描く。(2) `ImpostorBatch`(またはパスの束ごとの定数)が、アトラスの `ImpostorBakeMetadata::Layout` を運ぶ。`impostor_gbuffer.frag` は決め打ちの上半球をやめ、その方式を `EncodeImpostorOctahedral`(`Assets/Shaders/Common/ImpostorOctahedral.glsl`)に渡してセルを選ぶ。全球のアトラスも、ベイクと同じ式でセルを引く。(3) 視線の向きは、`packet.InstanceData` にある個体の世界行列から取り出した回転 Q の逆で Y-up のオブジェクトの座標へ回してから符号化する。Q は、GLSL の世界行列(`CreateWorldRowVector` が作る S·Q の形)の各行を正規化して取り出す。オブジェクトの空間の法線は同じ Q でワールドへ戻す。深度のアトラスで `gl_FragDepth` を補正するときも、同じ視線を Q でワールドへ戻した向きを使う。Q はどの入力でも直交にする。
+  - 拡縮 0 とみなすのは、行の成分の絶対値の最大が 1e-30 未満の行だけにする(最長の行との比では捨てない)。それ以外の行は、成分の絶対値の最大で割ってから正規化する。例: Y 軸 180°・拡縮 (1e-7,1,1e-7) の個体は、拡縮が無い同じ回転の個体と同じセルを選ぶ。
+  - 拡縮 0 の行が 1 行なら、残る 2 行の外積で作り直す。2 行なら、残る 1 行を軸にした直交の基底にする。3 行なら単位行列にする。固定の軸では置き換えない。例: Z 軸 45°・拡縮 (0,1,1) の個体は、拡縮が無い同じ回転の個体と同じセルを選ぶ。
+  - 負の拡縮(鏡映)は、正規化した行に残る符号を含む直交行列のまま使う。セルの選び方と法線は鏡映した形に合わせる。例: 回転なし・拡縮 (-1,1,1) を +X から見ると、-X 側のセルを選び、法線の X が反転する。
+  - セルの中の絵の左右の反転と、法線への非一様の拡縮(S⁻¹)の分は扱わない。この 2 点は `PROGRESS.md` に既知の限界として書く。
+  (4) 回っていない上半球の個体では、セルの選び方を変更の前と同じにする。ただし、拡縮 0 の行が 1 本あり、残る 2 本のうち 1 本だけが負の個体(例 (0,-1,1)・(-1,0,1))は除く。この世界行列は、拡縮 0 の軸まわりに 180° 回った正の拡縮の個体(例 Z 軸 180°・拡縮 (0,1,1))と同じで区別できないので、外積の向き(行列式 +1)に合わせる。この例外は `PROGRESS.md` に既知の限界として書く。F11 のインポスターの見本と既定の起動画面は変えない(絶対規則 7)。(5) BOM を除いた一時コピーで vert と frag が glslc を通る。Debug で `Game` のビルドが通る。試験は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Assets/Shaders/impostor_gbuffer.vert, Assets/Shaders/impostor_gbuffer.frag, Library/Core/Public/Rendering/ImpostorGBufferPass.h, Library/Core/Private/Rendering/ImpostorGBufferPass.cpp, Library/Core/Public/Rendering/FramePacket.h, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Library/Core/Private/Component/ImpostorComponent.cpp, TASKS.md, PROGRESS.md
 - from: G12-GR48-IMPOSTOR-GBUFFER
 
 ## SCN-MEGA-RT-SELECT-P1: 絞ったクックで、既存の manifest に無い対象外の項目を、止めずに焼いて足す
-- status: done
-- done-when: `Scripts/CookAssets.ps1` の `Invoke-CookEntry` は、`-OnlyLogicalPath` で絞っているとき、既存の manifest に無い対象外の項目で throw しない。その項目は `COOK_ASSETS cooked_missing_untargeted=<論理パス>` を出し、対象と同じ手順で焼いて manifest に足す。既存の manifest にある対象外の項目は今どおり引き継ぎ、manifest.json そのものが無いときの拒否は残す。確かめは AssetCook のビルドとスクリプトの照合で行い、クックは実行しない(全一覧も絞ったものも)。
+- status: todo
+- done-when: `Scripts/CookAssets.ps1` の `Invoke-CookEntry` は、`-OnlyLogicalPath` で絞っているとき、既存の manifest に無い対象外の項目で throw しない。その項目は `COOK_ASSETS cooked_missing_untargeted=<論理パス>` を出し、対象と同じ手順で焼いて manifest に足す。「既存の manifest にある」とは、同じ `cooked_package` を持ち、`logical_path`・`kind`・`variant` がエンジンの照合(`AssetManifest::Resolve` のバイト列の一致)と同じく序数比較で一致する項目があることを言う。そうした項目は今どおり引き継ぐ。状態ファイルの前回の項目の照合(`Test-CookStateAssetMatch`)と、集約 manifest の書き直しの判定も同じ序数比較で行う(大文字小文字だけ・Unicode の表現だけの違いも変更として扱う)。比較は `[string]::Equals(a, b, [System.StringComparison]::Ordinal)` を包む関数 `Test-OrdinalEqual` にまとめ、スクリプトに `-ceq`・`-cne` を残さない。焼けなかった未登録の対象外は `missing_entries` に数える。manifest.json そのものが無いときの拒否は残す。範囲の外(直さない): `cooked_package` の大文字小文字を区別しない照合、論理パスの Unicode の正規化、状態ファイルが一致して焼かずに再利用した未登録の対象外を `skipped` に数えること。確かめは AssetCook のビルドとスクリプトの照合で行い、クックは実行しない(全一覧も、絞ったものも)。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `git grep -q "cooked_missing_untargeted" -- Scripts/CookAssets.ps1`
 - verify: `git grep -q "AggregateManifestPath -PathType Leaf" -- Scripts/CookAssets.ps1`
+- verify: `git grep -q "function Test-OrdinalEqual" -- Scripts/CookAssets.ps1`
+- verify: `powershell -NoProfile -Command "if (Select-String -Path Scripts/CookAssets.ps1 -Pattern '-ceq|-cne' -Quiet) { exit 1 } else { exit 0 }"`
 - paths: Scripts/CookAssets.ps1, TASKS.md, PROGRESS.md
-- effort: high
+- effort: xhigh
 - from: SCN-MEGA-RT-SELECT
 - notes: 判断の理由（1. 実際に起きている不具合）: 枠 NorvesLib-2-u2 の反復 2 で、地形を 14 分焼いたあとに 415 行の throw で EXIT=1 になった。原因は、枠のマニフェストが G5-GR42-GRASS-FIELD-ASSET で足された `GrasslandTerrain.json` の草の場の項目より古いこと。資産の一覧に項目が足されるたびに、全体をクックし直していない枠では絞ったクックがすべて落ちる。`-OnlyLogicalPath` を verify に使う todo のタスク（G12-GR47-PLACEMENT-COOK、G5-GR37-TERRAIN-COMPONENT-P1 など）も同じ落ち方をする。
 
@@ -10907,7 +10914,7 @@
   - 3 つ目: CPU の判定 `ComputeOverheadRainExposure` は実装済みだが、遮蔽物の一覧を GameThread から読む公開の口が無い。今の `RenderingCoordinator` には `GetSkyOccluderCount` しか無く、散布の遮蔽物は拡張データで RenderThread へ出ているだけ。
 
 ## G11-GR52-CLOUD-SHAFTS-P1: GPU の粒子・インポスター・剣のトレイルの前向きの霧に、局所霧を掛ける
-- status: todo
+- status: done
 - done-when: (1) `Assets/Shaders/Particles/ParticleDraw.glsl` の描画定数の UBO の末尾に `LocalFogParams localFog` を足す。C++ 側は `GpuParticleDraw.h` の定数の型の末尾に `GPULocalFogParams` を足し、offset と大きさを `static_assert` で固定する。`GpuParticleDrawPass.cpp` は `BuildLocalFogGpuParams` でこの欄を埋める（`context.SnapshotScene->LocalFogVolumes` から。`VolumetricsPass.cpp:758` と同じ呼び方）。`ParticleDraw.frag` は `forward_transparent.frag`・`world_board.frag` と同じ順と関数で `EvaluateLocalFogForward` を評価し、高さフォグの後に掛ける。掛け方はブレンドで分け、アルファは `ApplyLocalFogPremultiplied`、加算は `ApplyLocalFogAdditive` を使う。(2) `impostor.frag` の `WorldBoardForwardData` に `LocalFogParams localFog` を足し、同じ形で掛ける。置き場は C++ の `WorldBoardForwardUBO` と同じ offset 288 で、C++ 側は既に埋めているので触らない。(3) `RibbonTrailRenderer.h` の `RibbonTrailHeightFog` に `GPULocalFogParams` の欄を足す。`RibbonTrailRenderer.cpp` はその値を UBO の末尾へ写す（`static_assert` 付き）。`ForwardPass.cpp` の `RibbonTrailHeightFog` を作る所（1796 行付近）で、既にある `localFogParams` を渡す。`ribbon_trail.frag` は加算とアルファの別に合わせて局所霧を掛ける。(4) 局所霧が 0 個のときは、3 つのシェーダーとも出力が今と同じになる（`EvaluateLocalFogForward` が恒等になる経路を通る）。`rain_curtain.frag` は対象外。霧の放射輝度を幕の色に使っているだけで、前向きの霧の透過は掛けていないため。(5) Debug で Game のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Assets/Shaders/Particles/ParticleDraw.glsl, Assets/Shaders/Particles/ParticleDraw.frag, Assets/Shaders/impostor.frag, Assets/Shaders/ribbon_trail.frag, Library/Core/Public/Rendering/GpuParticle/GpuParticleDraw.h, Library/Core/Private/Rendering/GpuParticle/GpuParticleDrawPass.cpp, Library/Core/Public/Rendering/RibbonTrailRenderer.h, Library/Core/Private/Rendering/RibbonTrailRenderer.cpp, Library/Core/Private/Rendering/ForwardPass.cpp, TASKS.md, PROGRESS.md
@@ -10916,7 +10923,7 @@
 - notes: G11-GR52-LOCAL-FOG の done-when (3)（TASKS.md 7631 行）の取りこぼし。要件は「`Common/HeightFog.glsl` に同じ項を足し、半透明・板・粒子（GR51 が霧を掛ける前向きの描画）にも局所霧が効く」。ところが局所霧を掛けているのは `forward_transparent.frag` と `world_board.frag` だけで、`ParticleDraw.frag`・`impostor.frag`・`ribbon_trail.frag` は高さフォグしか掛けていない（`LocalFog` を grep しても当たらない）。インポスターは板と同じ UBO を使い、C++ 側は局所霧を offset 288 に既に詰めているので、変更はシェーダーの宣言と呼び出しだけで済む。局所霧は危険地帯（半透明・volumetrics）で、`ForwardPass.cpp` は共有のファイルなので、差分は呼び出しの 1 か所に絞る。試験は足さない（決まり）。
 
 ## G6-GR34-COAT-SCENE-P1: 毛の断片シェーダーが GBuffer の粗さを、領域の表の一つ目のローブの指数から書くようにする
-- status: todo
+- status: done
 - done-when: `Assets/Shaders/skinned_fur_gbuffer.frag` が Material の粗さを、材質の値 1 つ（今の `mvp.furShellParams.w`。187 行）ではなく、画素の領域（82 行の `region`）の一つ目のローブの指数（`FurMaterialGpuRegion::Lobes` の z。C++ の `FurRegion::PrimaryExponent`）から書く。指数から粗さへの変換には、`Common/FurShading.glsl` の `FurStrandExponentFromRoughness`（73 行。e = 2/α⁴ − 2）の逆関数 roughness = (2/(e + 2))^(1/4) を同じファイルの隣に置いて使う（断片シェーダーから include できない場合は、断片シェーダーに同じ式で置く）。こうすると、照明が GBuffer の粗さから求める e1 が、領域の表の PrimaryExponent に一致する（1〜2048 で頭打ち）。殻 0 の皮膚面も Fur の ID を書くので同じ扱いにする。二つ目の指数は、GBuffer の粗さの枠が 1 つしかないため今の照明の定数（`secondaryExponentScale`）の倍率のままにする。この限界とローブの指数から粗さへの対応を `Docs/Architecture/FurRendering.md` に書く。濡れによる粗さの低下（G6-GR35-WET-LOOK）は、この値の上に掛かる形を崩さない。Debug の Game がビルドできる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Assets/Shaders/skinned_fur_gbuffer.frag, Assets/Shaders/Common/FurShading.glsl, Docs/Architecture/FurRendering.md, TASKS.md, PROGRESS.md
@@ -10960,7 +10967,7 @@ TASK にした理由（判断の根拠）:
 - from: G6-GR35-WET-CHECK
 
 ## G14-GR62-DIRECTOR-P1: 前のフレームの HZB の再利用（MegaGeometry と草）を、カメラの CutSerial が同じときだけにする
-- status: todo
+- status: done
 - after: G14-GR62-CUT-SERIAL
 - done-when: (1) `MegaHiZContract`（MegaGeometryPass.h:83）に `uint32_t CutSerial = 0` を足す。HZB を作るとき、MegaGeometryPass.cpp:5425 で `currentContract.SourceCameraId` を写している所の隣で `command.MainCamera.CutSerial` も写す。(2) `EvaluatePreviousHiZ`（MegaGeometryPass.h:140-180）は、`CameraId`・`SourceCameraId` が違うときに加え、`CutSerial` が違うときも `MegaPrevHiZStatus::CameraCut` を返す。(3) 草の HiZ の採用の条件 `bUseHiZ`（GrassPass.cpp:790-796）に `hiZContract.CutSerial == camera->CutSerial` を足す。(4) CutSerial が既定の 0 から変わらない間は、両方の判定の結果が今と変わらない（既定の起動画面とランチャーの各シーンの見た目も変わらない）。(5) Game が Debug でビルドできる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
@@ -10984,3 +10991,28 @@ TASK にした理由（判断の根拠）:
 - paths: Library/Core/Public/RHI/IDescriptorSet.h, Library/Core/Public/RHI/DeviceCapabilities.h, Library/Core/Private/RHI/Vulkan/VulkanDevice.h, Library/Core/Private/RHI/Vulkan/VulkanDevice.cpp, Library/Core/Private/RHI/Vulkan/VulkanDescriptorSet.h, Library/Core/Private/RHI/Vulkan/VulkanDescriptorSet.cpp, Library/Core/Private/RHI/Vulkan/VulkanPipeline.cpp, TASKS.md, PROGRESS.md
 - from: G18-GR104-MASKED-ANYHIT
 - notes: 判断の理由: 元のタスクの done-when を満たせていない取りこぼし。元のタスクは done-when (1)(2) で切り抜きのアルファの判定をする。そのために、光線の経路から材質のテクスチャを引く配列が要る。判断役は (A) と判断し、RHI の変更を前提のこの項目に分けると決めた(`blocked/resolved/G18-GR104-MASKED-ANYHIT.md`)。ところが、この項目が一覧に無いため止まっている(`blocked/G18-GR104-MASKED-ANYHIT.md`)。今の RHI には 1024 要素の上限がある(`VulkanDescriptorSet.h`、`VulkanDevice.cpp:3521` の `IsWithinDescriptorArrayLimits`)。提案の verify にあった `RHIRayTracingApiContractTest` は、TEST-REMOVE-1114 で消えて CMake に無いので、Game のビルドだけにした。`VulkanCommandList.cpp` のプールは CombinedImageSampler を持たないので、範囲の外にした。`G5-GR28-DRAW-INDIRECT-P1`(todo)と `DeviceCapabilities.h`・`VulkanDevice.cpp` が重なるので、同時には走らない。危険地帯(RHI/Vulkan)なので評価者を通す。これが done になったら、`G18-GR104-MASKED-ANYHIT` に `after: G18-GR104-RHI-UAB-ARRAY` を足して todo に戻す。
+
+## G12-GR48-LAYER-SHADOW-P1: Rendering3DTest の F11 のインポスターの見本が、境界の半径を欠いたメタデータのせいで 1 体も作られない退行を直す
+- status: todo
+- done-when: `Rendering3DTestRoutine.cpp` の F11 のインポスターの見本の `ImpostorBakeMetadata` に、元のメッシュ(球)と `SetSizeWorld(0.9)` に合う `BoundsCenter`・`BoundsRadius`(0 より大きい)・`BoundsMin`・`BoundsMax` を設定し、`metadata.IsValid()` が真になる。これで `SetBakedAtlas` が失敗する経路を通らず、要求した数だけ個体が作られる(コードの上で `impostor smoke created` の count が requested と同じになる)。ほかのシーンと、F11 を押さないときの見た目は変えない。Debug の Game のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- notes: 原因は f7d2523aa で `IsValid` に境界の半径の条件が加わったのに、手で組んだメタデータを直さなかったこと。触るのは F11 の見本のメタデータだけにする。`ImpostorBake.h` の `IsValid` の条件は緩めない。
+- from: G12-GR48-LAYER-SHADOW
+
+## SCN-MEGA-RT-SELECT-P1-P1: 生成した GLB の長さ 0 の接線と、拡張の頂点で大きくなったバナナのクラスタのグループで、モデルの cook を止めない
+- status: todo
+- done-when: 入力の TANGENT に xyz の長さが 1e-6 以下の頂点があっても、モデルの cook(`Library/Core/Private/Resource/VertexTangentGeneration.cpp` 250 行の検査)を失敗にしない。その頂点の接線は、UV から生成した接線に置き換える(生成できなければ全成分 0 の「接線なし」にする)。置き換えた頂点の数は警告に出す。非有限の成分と w の検査は今のまま失敗にする。`dag_root_max_clusters` を指定した資産で拡張の頂点を運ぶときは、LOD の階層の焼き込み(`Tools/AssetCook/CookMeshDag.cpp`)がグループを 128 KiB のページに収まる大きさに抑え、`クラスタのグループがページに収まりません` で失敗しないようにする。`Assets/Models/Generated/` の sofa・floor_lamp・rug・torch_post・campfire_ring・well・barrel・crate の GLB と、MegaBananasModels の banana(`--dag-root-max-clusters 2`)が、AssetCook で EXIT=0 で焼ける。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `powershell -NoProfile -Command "& 'build/Tools/AssetCook/Debug/AssetCook.exe' --input Assets/Models/Generated/sofa/sofa.glb --entry-type Msh0 --format nvmesh.v1.mesh3d.pnt.u32.lodgraph --fallback-min-triangles 4096 --out build/TriageCook-sofa.nvpkg --manifest build/TriageCook-sofa.manifest.json --logical Assets/Models/Generated/sofa/sofa.glb --kind model --entry Assets/Models/Generated/sofa/sofa.nvmesh --variant default"`
+- verify: `powershell -NoProfile -Command "& 'build/Tools/AssetCook/Debug/AssetCook.exe' --input Assets/Models/Generated/crate/crate.glb --entry-type Msh0 --format nvmesh.v1.mesh3d.pnt.u32.lodgraph --fallback-min-triangles 4096 --out build/TriageCook-crate.nvpkg --manifest build/TriageCook-crate.manifest.json --logical Assets/Models/Generated/crate/crate.glb --kind model --entry Assets/Models/Generated/crate/crate.nvmesh --variant default"`
+- verify: `powershell -NoProfile -Command "& 'build/Tools/AssetCook/Debug/AssetCook.exe' --input Assets/Models/Generated/banana/banana.glb --entry-type Msh0 --format nvmesh.v1.mesh3d.pnt.u32.lodgraph --fallback-min-triangles 4096 --dag-root-max-clusters 2 --out build/TriageCook-banana.nvpkg --manifest build/TriageCook-banana.manifest.json --logical Assets/Models/Generated/banana/banana.glb --kind model --entry Assets/Models/Generated/banana/banana.nvmesh --variant default"`
+- paths: Library/Core/Private/Resource/VertexTangentGeneration.cpp, Tools/AssetCook/CookMeshDag.cpp, Tools/AssetCook/MeshCooker.cpp, TASKS.md, PROGRESS.md
+- effort: high
+- from: SCN-MEGA-RT-SELECT-P1
+- notes: 判断の理由(1. 実際に起きている退行): 2026-11-30 の G17-GR33-STATIC-IMPORT(757dada09・d81af4a6e・6eb32d673)で、cook が glTF の TANGENT を検査して読むようになった。あわせて、拡張の頂点を NVMESH v1.1 のページへ運ぶようになった。
+  - 接線: 検査は `VertexTangentGeneration.cpp:250` の「xyz の長さが 1e-6 以下」で cook を失敗にする。生成の GLB は長さ 0 の接線を持つので、それまで焼けていた室内と夜の集落の模型 8 つが exit=1 になる。
+  - バナナ: MegaBananasModels.json で `dag_root_max_clusters: 2` を指定していて、`CookMeshDag.cpp` はグループの目標を最大 32 クラスタ(`RootLimitedMaxGroupTargetSize`)まで上げる。そこへ拡張の頂点で 1 頂点が大きくなり、`MeshCooker.cpp:2655` の `GroupExceedsPage` に当たる。
+  - 影響: ランチャーに載った mega-bananas・night-village・室内のシーンの資産が、全体のクックし直しと新しい枠で焼けない。
+  - verify の分担: 接線の直しは sofa(室内)と crate(夜の集落)で、ページの直しは banana で確かめる。AssetCook を直接呼ぶ形にしたのは、人待ちの SCN-MEGA-RT-SELECT-P1(`-OnlyLogicalPath` の拒否)を通らずに確かめるため。

@@ -3568,6 +3568,9 @@ namespace NorvesLib::Core::Engine
             return {EFixedStepAdvanceStatus::InvalidDelta, 0, 0, m_FixedStepScheduler->GetRemainderScaledUnits()};
         }
         const auto times = timeSystem.GetFrameTimes();
+        // 拡張パスのゲームの時間は、気象と同じ World チャンネルの時間を World が進むフレームだけ積む。
+        // ポーズ中はゲームの時間も止まる。
+        GEngine->GetRenderWorld().GetRenderingCoordinator().AdvanceGameTime(times.World, bWorldAdvance);
         auto& timing = GEngine->m_FixedStepFrameTiming;
         if (timing.Serial == std::numeric_limits<uint64_t>::max())
         {

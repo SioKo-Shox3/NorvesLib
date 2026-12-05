@@ -42,8 +42,9 @@ namespace NorvesLib::Core
         void Unload() override;
         size_t GetMemorySize() const override;
 
-        // CPU専用split資産。完全MATSを保持し、未実装の描画leaseを発行しない。
-        // split設定後は旧setterを拒否し、Unloadでlegacy fallbackに戻らない。
+        // 3 資産の split の mesh。完全な MATS を CPU に保持する。
+        // Load で split の頂点・索引・submesh と MATS 順の slot 名から描画 lease を作る。
+        // split 設定後は旧 setter を拒み、Unload の後も旧経路へ戻らない。
         [[nodiscard]] bool SetSplitMesh(const Skeletal::SkinMeshV1& mesh);
         [[nodiscard]] bool IsSplitV1() const noexcept;
         [[nodiscard]] const Skeletal::SkinMeshV1Data* GetSplitMesh() const noexcept;
