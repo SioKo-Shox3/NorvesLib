@@ -15407,3 +15407,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 見本は既定では出ない。`--scene=rendering3dtest --rendering3dtest-impostor-smoke-count=1`(生成数を正の値で渡す。既定は 0 で生成の分岐に入らない)で起動し、F11 を押して、ログの `impostor smoke created` の count が requested と同じで、見本の板が出ること。F11 を押さないときと、ほかのシーンの見た目は変わらない。撮影・計測の確かめは回さない決まり。
 - Next: G12-GR48-LAYER-SHADOW。
 - U1 長さ 0 の入力接線を UV から生成した接線に置き換え、置き換えた数を警告に出す: 着地(直し 0 回)
+- U2 根のクラスタ数を絞った資産で、LOD の階層のグループを 128 KiB のページに収める: 着地(直し 1 回)
