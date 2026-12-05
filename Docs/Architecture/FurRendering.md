@@ -42,7 +42,7 @@ Length の R、Flow の RG、DensityClump の RG、Region の R を読み、未�
 
 殻 0 以外では、密度または `maxLength` が 0 以下なら破棄する。画素のセル座標の微分の最大が 0.7 以下なら毛の長さより高い殻と、セル内の円の外側を破棄する。円の直径の投影幅は最低 1 画素まで広げ、元の幅と広げた幅の比を被覆率として切り抜く。0.7 より大きい場合は近似した残存率 `clamp((maxLength - h) / (0.4 * maxLength), 0, 1)` と `min(1, PI * radius * radius)` を掛け、被覆率の期待値として切り抜く。TAA 適用時は画素と位相による Hash、それ以外は閾値 0.5 の Test を使う。
 
-殻 0 は毛の切り抜きを通さず皮膚面として残す。アルベドには根元の暗さから毛先の明るさへの補正と、根元ほど強い下毛色の混合を適用する。AO は `mix(AoRoot, 1, pow(h, AoExponent))`、法線は体の法線から流れの接線へ `Tilt * h` で補間して正規化する。GBuffer には金属度 0、材質の粗さ（未指定は 0.5）、この AO、`P0` に材質と個体から解決した濡れ度、`P1` に書き込み法線を基準とする流れの角を書く。`P1` の符号化・復号は `Common/FurShading.glsl` の `FurEncodeFlowAngle`・`FurDecodeFlowTangent` が担う。C++ の参照実装 `Library/Core/Private/Rendering/FurGBufferEncoding.cpp` と同じ式に保つ。発光 RGB は 0 である。
+殻 0 は毛の切り抜きを通さず皮膚面として残す。アルベドには根元の暗さから毛先の明るさへの補正と、根元ほど強い下毛色の混合を適用する。AO は `mix(AoRoot, 1, pow(h, AoExponent))`、法線は体の法線から流れの接線へ `Tilt * h` で補間して正規化する。GBuffer には金属度 0、領域の一つ目のローブの指数から求めて濡れを適用した粗さ、この AO、`P0` に材質と個体から解決した濡れ度、`P1` に書き込み法線を基準とする流れの角を書く。`P1` の符号化・復号は `Common/FurShading.glsl` の `FurEncodeFlowAngle`・`FurDecodeFlowTangent` が担う。C++ の参照実装 `Library/Core/Private/Rendering/FurGBufferEncoding.cpp` と同じ式に保つ。発光 RGB は 0 である。
 
 マップは既存の `set 0` の binding 3〜6 を Length・Flow・DensityClump・Region に読み替える。これは GR26 が材質ごとのテクスチャ枠を持つまでの暫定である。
 
@@ -50,7 +50,7 @@ Length の R、Flow の RG、DensityClump の RG、Region の R を読み、未�
 
 画素の濡れは `w = W × s`。`W` はスキンのインスタンスの `P0` を優先し、指定がなければ材質の値を使って 0〜1 に収めた濡れ度。`s` は Region マップの ID から領域の表を引いた `WetSusceptibility` を 0〜1 に収めた値である。殻 0 の皮膚も含む Fur の画素だけに適用し、GBuffer の `P0` に画素の `w` を UNORM8 で書く。
 
-`lum = 0.2126 R + 0.7152 G + 0.0722 B` とすると、色と粗さの式は次のとおり。アルベドの式は明るさの補正と下毛色の混合の後に適用し、粗さには材質の粗さ `furShellParams.w` を使う。式は `Common/SurfaceWetness.glsl` に材質に依らない形で置き、地面・草・岩の濡れにも使える。
+`lum = 0.2126 R + 0.7152 G + 0.0722 B` とすると、色と粗さの式は次のとおり。アルベドの式は明るさの補正と下毛色の混合の後に適用し、粗さには領域の表の一つ目のローブの指数 `PrimaryExponent`（`lobes.z`）を 1〜2048 に収めた `e` から `roughness = (2/(e + 2))^(1/4)` で求めた値を使う。式は `Common/SurfaceWetness.glsl` に材質に依らない形で置き、地面・草・岩の濡れにも使える。
 
 ```text
 albedo' = mix(albedo, vec3(lum), kDesat × w) × mix(1, kDark, w)
@@ -103,6 +103,8 @@ roughness' = mix(roughness, kWetRough, w)
 
 鏡面は Kajiya-Kay の 2 ローブで、`Ti = normalize(T + N × shift_i)`、`sinTH_i = sqrt(max(1 - (Ti·H)², 0))` とする。各ローブは `smoothstep(-1, 0, Ti·H) × sinTH_i^e_i × (e_i + 2) / (2π)`。1 つめは色なし、2 つめには毛色を掛け、それぞれの強さで加算してから光・`max(N·L, 0)`・影を掛ける。指数には下限を適用する前の GBuffer の粗さ `r` を使い、`α = r²`、`e1 = clamp(2 / max(α², 1e-6) - 2, 1, 2048)`、`e2 = max(e1 × FurSecondaryExponentScale, 1)` とする。`FurApplyWetLobes` は GBuffer の `Albedo.a` から復号した `g` を使い、2 つのローブの指数と強さに `1 + g` を掛ける。
 
+毛の FS は、殻 0 の皮膚面を含め `FurStrandRoughnessFromExponent(PrimaryExponent)` で求めた粗さに濡れの補正を掛けて GBuffer に書く。照明は `FurStrandExponentFromRoughness` で `e1` に戻す。乾いた画素の `e1` は、1〜2048 に収めた領域の `PrimaryExponent` に GBuffer の粗さの量子化の範囲で一致する。濡れによって粗さが下がると、上限に達するまで `e1` が大きくなる。GBuffer の粗さの枠は一つのため、二つ目の指数は `e1 × FurSecondaryExponentScale` を下限 1 に収めた値を使う。
+
 逆光の透過は `pow(saturate(V·−L), p) × (1 - AO) × 毛色 × 光 × 強さ × 影` を拡散へ足す。AO は直接光と同じ材質 AO、`p = FurTransmissionPower` である。
 
 環境光（IBL・DDGI・RTGI）は既存の式を使い、面の補正で粗さを少なくとも `FurMinSpecularRoughness` まで上げる。SSAO は殻の深度の段差で荒れるため、Fur の画素では材質 AO に `mix(1, SSAO, FurSsaoWeight)` を掛ける。SSR は Fur の画素を飛ばす。
@@ -135,7 +137,7 @@ roughness' = mix(roughness, kWetRough, w)
 - 頂点の押し出しは全体の `L` に基づく。Length と領域の長さ倍率は断片の残存判定に使い、領域の倍率が 1 を超えても最外殻を `L` より外へ押し出さない。濡れによる長さの縮みも断片の破棄で行い、頂点の押し出しは縮めない。
 - アルベドを含むテクスチャは通常の `texture` で読み、sparse の常駐確認・粗いミップへの退避・VT フィードバックを行わない。アルベドが VT の場合、未常駐領域の表示を保証できない。
 - アルベドの alpha や材質の `BaseColor`・被覆率、法線・粗さ・発光の各テクスチャは殻シェーダーでは使わない。殻 0 を含め出力の `Albedo.a` には濡れのつや `g` を符号化する。
-- 毛の FS（`skinned_fur_gbuffer.frag`）は材質の一つの粗さ（`furShellParams.w`）に濡れを適用し、領域表の `FurMaterialRegion::lobes` を書かないため、領域ごとのハイライトの違いはまだ出ない。
+- 毛の FS（`skinned_fur_gbuffer.frag`）は領域ごとの `PrimaryExponent` を粗さに反映する。GBuffer には二つ目の指数 `SecondaryExponent`（`lobes.w`）とローブのずれ（`lobes.xy`）の枠がない。照明は二つ目の指数を `e1` と `FurSecondaryExponentScale` から求め、ずれには `FurPrimaryShift`・`FurSecondaryShift` を使う。材質の粗さ `furShellParams.w` は毛の FS の参照対象から外れた。
 - 束の寄せは毛が自分のセルの中でしか判定されないため、中心をセルの内側に収める。束感は主に塊の境目の分け目として出る。遠い画素の被覆の期待値の分岐には束の寄せがない。
 - 垂れには領域の濡れやすさを掛けない。
 - 逆光の透過は `1 - AO` を掛けるため、AO が 1 に近い毛先ほど弱くなる。
