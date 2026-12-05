@@ -974,6 +974,9 @@ namespace NorvesLib::Core::Rendering
             cameraConstants.CopyCameraPosition(cameraPos);
         }
 
+        const SkinnedLodView skinnedLodView = activeCamera
+            ? MakeSkinnedLodView(cameraConstants, context.GetActiveRenderHeight())
+            : SkinnedLodView{};
         SkinnedViewFrustum skinnedViewFrustum;
         if (activeCamera && context.SnapshotScene && context.SnapshotScene->bSkinnedViewCulling)
         {
@@ -1479,6 +1482,12 @@ namespace NorvesLib::Core::Rendering
                         continue;
                     }
                     if (!TryPrepareSkinnedCommand(context, cmd, drawCommand))
+                    {
+                        continue;
+                    }
+                    if (context.SkinnedMeshes->ResolvePartDraws(drawCommand.Skinned.FrameLease, drawCommand,
+                                                               skinnedLodView, 0.0f, drawCommand.Skinned.PartDraws) &&
+                        drawCommand.Skinned.PartDraws.empty())
                     {
                         continue;
                     }
