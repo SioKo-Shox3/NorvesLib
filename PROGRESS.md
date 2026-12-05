@@ -15230,3 +15230,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 CSM のカスケードと点光源の面ごとに範囲の外の部位を描かない: 着地(直し 0 回)
 - U7 VSM の塊の境界を部位の境界にし、部位ごとにスライスと影の LOD を選ぶ: 着地(直し 0 回)
 - U8 姿勢の部位の境界を proxy へ渡す配線と、全体のビルドの確かめ: 着地(直し 0 回)
+## G10-GR63-PART-CULL 部位ごとの境界と、主カメラ・CSM・VSM・点光源の影の部位の絞り込み（2026-12-05）
+- Done: 姿勢の評価（`SkeletalPoseBuilder::BuildPose`）が、`PART` の部位×関節のバインド姿勢の箱を `TransformJointBounds` で部位ごとに変換して `SkeletalPoseSnapshot::PartBounds` を埋める（変換で包含を保証できない部位は描画全体の境界に戻す）。`SkinnedMeshComponent` が `SkinnedMeshProxy::PartBounds` へ写し、`SkinnedDrawParams::PartBounds` まで値で運ぶ。部位の表の無い資産は今どおり描画全体の境界で選ぶ。
+- Done: 部位の LOD の距離を部位の境界までの最短距離にした。主カメラは、可視バッファの経路で `SkinningComputePass` の計算スキニングの範囲を、予備の GBuffer で描く範囲を視錐台に入る部位だけにし、予備の GBuffer は部位を手前から奥の順に描く。CSM はカスケードごと、点光源の影は光源と面ごとに部位の境界球で判定する。VSM は部位の世界の境界で写るスライスと影の LOD を選び、塊の境界を部位の境界にする（キャッシュの消去に使う motion の境界は描画全体のまま）。
+- 確かめ: 全部の変更を含む木で `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0、`: error`・`error LNK`・`fatal error` は 0 件、`Core.lib` と `Game.exe` のリンクまで通った（`.harness/runs/20261205-185722/verify-G10-GR63-PART-CULL-build-Game.txt`）。done-when の試験（`SkinnedPartBoundsTest`・`SkinnedLodSelectionTest` のケース・`RenderingSkinnedPartCull*VulkanTest`・`RenderingSkinnedGiantTimingVulkanTest`）は試験を作らない決まりなので作っていない（`Docs/Testing.md` の 3 点も、試験を足さないので書いていない）。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: LOD 表（`LODS`・`PART`）を焼いた骨格つきメッシュを置いたシーンで、体の一部だけが画面に入るカット（画面の端の腕・尾・頭が欠けないか）と、カメラの外にある部位の太陽の影（VSM・CSM）と点光源の影が欠けないか。
+- Notes: (1) VSM は部位×LOD ごとに塊を作るので、1 つの描画の塊の数が前より増える。上限（32768）を超えた塊は今の扱いのまま `DroppedChunks` に数えて落とす。数は G10-GR63-GIANT-CHECK で見る。(2) 毛の殻は下の部位と同じ判定で省くので、皮膚の部位は視錐台の外で殻の先だけが画面の端にかかる位置では、殻ごと省かれうる（毛の長さ分の差）。(3) 点光源の影の LOD に使うテクセルは投影物と光源の組ごとに 1 回求め、6 面で共有する。
+- Next: GR63 の残りは G10-GR63-GIANT-CHECK（前提の G10-GR63-PART-CULL と G10-GR63-VELOCITY-GUARD は済んだ）だが、撮影・計測を回さない決まりで止めてある。
