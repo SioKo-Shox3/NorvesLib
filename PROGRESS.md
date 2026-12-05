@@ -15065,3 +15065,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 GBuffer の fallback・ObjectId の書き出しで PartDraws を詰め、RecordSkinnedDrawCall を範囲ごとの描画にする: 着地(直し 0 回)
 - U6 計算スキニングの計画を範囲ごとにし、可視バッファと VSM を LOD の範囲で描く: 着地(直し 0 回)
 - U5 CSM と点光源の影を影の LOD の範囲で描く: 着地(直し 1 回)
+
+## G10-GR63-LOD-RUNTIME 完了（2026-12-05、run 20261205-055039 の反復 4）
+- Done: split の描画 lease が焼いた LOD と部位の表（`SkinLodTablesV1`）を値で持ち、索引を LOD0 の後ろに LOD1 以降を続けた全 LOD にした（表が検査で落ちた資産は LOD0 に切り詰めて表を空にする）。`SkinnedDrawParams` に `PartDraws`（FirstIndex・IndexCount・Lod）・`MinLod`・`ForcedLod` を足し、`SkinnedMeshComponent::SetMinLod`・`SetForcedLod` から proxy を経て描画コマンドへ値で渡す。`SkinnedLodSelection` に画面の誤差 px・GBuffer のヒステリシス（閾値 1 px、粗くするのは次の LOD が閾値×0.8 以下、細かくするのは今の LOD が閾値×1.0 超え）・影の LOD（誤差/テクセル ≤ 1 で GBuffer 以上に粗い）・固定と制限・部位の範囲の列の純関数を足した。ヒステリシスの状態は `SkinnedMeshGpuStore` に ComponentId を鍵で持ち、`CollectReleased` で前のフレームに使わなかった状態を消す。GBuffer の予備の経路・ObjectId の描き直し（主カメラの LOD）、CSM（カスケードの `TexelSize`）・点光源の影（2×距離/面の解像度）、計算スキニングのインスタンス（可視バッファは主カメラの LOD、VSM は段の `TexelMeters`）を範囲ごとに描く。表の無い資産は今どおり全体を 1 回描き、表のある資産で `PartDraws` が空なら描かない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が HEAD 62911be で終了コード 0・`: error ` 0 件（`Core.lib`・`Game.exe` のリンクまで）。
+- 人が見るときの見どころ: ランチャーの既存のシーンの資産は LOD の表を持たないので見た目は変わらないはず（起動画面の Rendering3DTest とスキンの見本で変化が無いこと）。LOD を見るには、スキンメッシュの gltf の横に `{"version":1,"skinnedLod":{}}` の `.import.json` を置いて `AssetCook --rig-split` で焼いた資産を asset-preview で開き、カメラを引いて部位が粗い LOD へ切り替わるか、境目の距離で前後に動かしてちらつかないか、太陽の影（VSM・CSM）で影だけ先に粗くなっても欠けが出ないかを見る。
+- Next: 部位の境界と部位ごとの絞り込み（G10-GR63-PART-CULL。今は全部位が描画全体の境界までの距離で選ぶ）、巨大な資産での頂点の変形の量と描画の計測（G10-GR63-GIANT-CHECK）。
+- Notes: done-when (5) の `SkinnedLodSelectionTest` のケースと (6) の GPU の試験は、試験を作らない・回さない決まりで作っていない。閾値（1 px・1.0/0.8・影の誤差/テクセル 1）は `DefaultSkinnedLodSettings` の仮の既定値。計算スキニングは LOD に関わらず全頂点を変形する。HeroSilhouettePass・RT の BLAS（`SkinnedRtStore`）はサブメッシュの範囲（LOD0）を描く。
