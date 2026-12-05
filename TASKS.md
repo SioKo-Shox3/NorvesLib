@@ -10997,3 +10997,19 @@ TASK にした理由（判断の根拠）:
 - effort: medium
 - notes: 原因は f7d2523aa で `IsValid` に境界の半径の条件が加わったのに、手で組んだメタデータを直さなかったこと。触るのは F11 の見本のメタデータだけにする。`ImpostorBake.h` の `IsValid` の条件は緩めない。
 - from: G12-GR48-LAYER-SHADOW
+
+## SCN-MEGA-RT-SELECT-P1-P1: 生成した GLB の長さ 0 の接線と、拡張の頂点で大きくなったバナナのクラスタのグループで、モデルの cook を止めない
+- status: todo
+- done-when: 入力の TANGENT に xyz の長さが 1e-6 以下の頂点があっても、モデルの cook(`Library/Core/Private/Resource/VertexTangentGeneration.cpp` 250 行の検査)を失敗にしない。その頂点の接線は、UV から生成した接線に置き換える(生成できなければ全成分 0 の「接線なし」にする)。置き換えた頂点の数は警告に出す。非有限の成分と w の検査は今のまま失敗にする。`dag_root_max_clusters` を指定した資産で拡張の頂点を運ぶときは、LOD の階層の焼き込み(`Tools/AssetCook/CookMeshDag.cpp`)がグループを 128 KiB のページに収まる大きさに抑え、`クラスタのグループがページに収まりません` で失敗しないようにする。`Assets/Models/Generated/` の sofa・floor_lamp・rug・torch_post・campfire_ring・well・barrel・crate の GLB と、MegaBananasModels の banana(`--dag-root-max-clusters 2`)が、AssetCook で EXIT=0 で焼ける。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `powershell -NoProfile -Command "& 'build/Tools/AssetCook/Debug/AssetCook.exe' --input Assets/Models/Generated/sofa/sofa.glb --entry-type Msh0 --format nvmesh.v1.mesh3d.pnt.u32.lodgraph --fallback-min-triangles 4096 --out build/TriageCook-sofa.nvpkg --manifest build/TriageCook-sofa.manifest.json --logical Assets/Models/Generated/sofa/sofa.glb --kind model --entry Assets/Models/Generated/sofa/sofa.nvmesh --variant default"`
+- verify: `powershell -NoProfile -Command "& 'build/Tools/AssetCook/Debug/AssetCook.exe' --input Assets/Models/Generated/crate/crate.glb --entry-type Msh0 --format nvmesh.v1.mesh3d.pnt.u32.lodgraph --fallback-min-triangles 4096 --out build/TriageCook-crate.nvpkg --manifest build/TriageCook-crate.manifest.json --logical Assets/Models/Generated/crate/crate.glb --kind model --entry Assets/Models/Generated/crate/crate.nvmesh --variant default"`
+- verify: `powershell -NoProfile -Command "& 'build/Tools/AssetCook/Debug/AssetCook.exe' --input Assets/Models/Generated/banana/banana.glb --entry-type Msh0 --format nvmesh.v1.mesh3d.pnt.u32.lodgraph --fallback-min-triangles 4096 --dag-root-max-clusters 2 --out build/TriageCook-banana.nvpkg --manifest build/TriageCook-banana.manifest.json --logical Assets/Models/Generated/banana/banana.glb --kind model --entry Assets/Models/Generated/banana/banana.nvmesh --variant default"`
+- paths: Library/Core/Private/Resource/VertexTangentGeneration.cpp, Tools/AssetCook/CookMeshDag.cpp, Tools/AssetCook/MeshCooker.cpp, TASKS.md, PROGRESS.md
+- effort: high
+- from: SCN-MEGA-RT-SELECT-P1
+- notes: 判断の理由(1. 実際に起きている退行): 2026-11-30 の G17-GR33-STATIC-IMPORT(757dada09・d81af4a6e・6eb32d673)で、cook が glTF の TANGENT を検査して読むようになった。あわせて、拡張の頂点を NVMESH v1.1 のページへ運ぶようになった。
+  - 接線: 検査は `VertexTangentGeneration.cpp:250` の「xyz の長さが 1e-6 以下」で cook を失敗にする。生成の GLB は長さ 0 の接線を持つので、それまで焼けていた室内と夜の集落の模型 8 つが exit=1 になる。
+  - バナナ: MegaBananasModels.json で `dag_root_max_clusters: 2` を指定していて、`CookMeshDag.cpp` はグループの目標を最大 32 クラスタ(`RootLimitedMaxGroupTargetSize`)まで上げる。そこへ拡張の頂点で 1 頂点が大きくなり、`MeshCooker.cpp:2655` の `GroupExceedsPage` に当たる。
+  - 影響: ランチャーに載った mega-bananas・night-village・室内のシーンの資産が、全体のクックし直しと新しい枠で焼けない。
+  - verify の分担: 接線の直しは sofa(室内)と crate(夜の集落)で、ページの直しは banana で確かめる。AssetCook を直接呼ぶ形にしたのは、人待ちの SCN-MEGA-RT-SELECT-P1(`-OnlyLogicalPath` の拒否)を通らずに確かめるため。
