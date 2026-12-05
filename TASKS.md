@@ -10889,7 +10889,7 @@
 - from: G12-GR48-IMPOSTOR-GBUFFER
 
 ## SCN-MEGA-RT-SELECT-P1: 絞ったクックで、既存の manifest に無い対象外の項目を、止めずに焼いて足す
-- status: todo
+- status: blocked
 - done-when: `Scripts/CookAssets.ps1` の `Invoke-CookEntry` は、`-OnlyLogicalPath` で絞っているとき、既存の manifest に無い対象外の項目で throw しない。その項目は `COOK_ASSETS cooked_missing_untargeted=<論理パス>` を出し、対象と同じ手順で焼いて manifest に足す。「既存の manifest にある」とは、同じ `cooked_package` を持ち、`logical_path`・`kind`・`variant` がエンジンの照合(`AssetManifest::Resolve`)と同じく大文字小文字まで一致する項目があることを言う。そうした項目は今どおり引き継ぐ。集約 manifest は、大文字小文字だけの違いも変更として書き直す。焼けなかった未登録の対象外は `missing_entries` に数える。manifest.json そのものが無いときの拒否は残す。確かめは AssetCook のビルドとスクリプトの照合で行い、クックは実行しない(全一覧も、絞ったものも)。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `git grep -q "cooked_missing_untargeted" -- Scripts/CookAssets.ps1`
