@@ -72,6 +72,17 @@ namespace Game::GameModes
             return {status, std::move(metadataPath)};
         }
 
+        [[maybe_unused]] const char* GetImpostorStatusName(LayerImpostorAssetStatus status)
+        {
+            switch (status)
+            {
+            case LayerImpostorAssetStatus::Loaded: return "loaded";
+            case LayerImpostorAssetStatus::Failed: return "failed";
+            case LayerImpostorAssetStatus::NotFound: return "not_found";
+            }
+            return "failed";
+        }
+
         void LogImpostorRegistrations([[maybe_unused]] const Scatter::ScatterSystem& system,
                                       [[maybe_unused]] Scatter::ScatterHandle handle,
                                       [[maybe_unused]] const char* scatterName,
@@ -79,8 +90,10 @@ namespace Game::GameModes
         {
             for ([[maybe_unused]] const auto& registration : registrations)
             {
-                LOG_INFO_F("GRASSLAND_IMPOSTOR scatter=%s species=%s atlas=%s registered=%d 焼いたインポスターのアトラスを結びました",
+                LOG_INFO_F("GRASSLAND_IMPOSTOR scatter=%s species=%s atlas=%s status=%s registered=%d "
+                           "焼いたインポスターのアトラスの登録結果",
                            scatterName, registration.SpeciesName.c_str(), registration.Asset.MetadataPath.c_str(),
+                           GetImpostorStatusName(registration.Asset.Status),
                            registration.Asset.Status == LayerImpostorAssetStatus::Loaded &&
                                handle != Scatter::kInvalidScatterHandle &&
                                system.IsMegaImpostorRegistered(handle, registration.SpeciesIndex) ? 1 : 0);
@@ -375,10 +388,7 @@ namespace Game::GameModes
                 binding.ResidencyDistance = bRock ? 192.0f : 128.0f;
                 auto impostor = BindImpostor(ctx, *assetSystem, species,
                                              bRock ? kScatterRockImpostor : kScatterOtherImpostor, binding);
-                if (impostor.Status != LayerImpostorAssetStatus::NotFound)
-                {
-                    impostors.push_back({speciesIndex, species.Name, std::move(impostor)});
-                }
+                impostors.push_back({speciesIndex, species.Name, std::move(impostor)});
             }
             else if (species.RenderPath == Asset::ScatterRenderPath::Foliage &&
                      (species.Name == "shrub" || species.Name == "forb_clump"))
@@ -454,10 +464,7 @@ namespace Game::GameModes
             binding.Priority = bRock ? 2u : 1u;
             auto impostor = BindImpostor(ctx, *assetSystem, species,
                                          bRock ? kForestRockImpostor : kForestTreeImpostor, binding);
-            if (impostor.Status != LayerImpostorAssetStatus::NotFound)
-            {
-                impostors.push_back({speciesIndex, species.Name, std::move(impostor)});
-            }
+            impostors.push_back({speciesIndex, species.Name, std::move(impostor)});
             bindings.push_back(std::move(binding));
         }
 

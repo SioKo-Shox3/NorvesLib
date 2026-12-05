@@ -15088,3 +15088,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next(G12-GR48-CHECK-P1): ランナーの評価者の反証(RenderThread へ渡す記述・テクスチャの寿命 = 危険地帯)。実の木を焼いて置く作業と距離のスイープは G12-GR48-CHECK。
 - U4 焼いたアトラスのファイル名の検査で、名前の途中の `..` を許す: 着地(直し 0 回)
 - U6 ScatterSystem のインポスター登録を、記述の無い種との混在・提出済みフレーム・World の終了に対して正しく保つ: 着地(直し 0 回)
+- U5 草原の森と散布の Mega の種ごとに、アトラスが無いときも登録結果のログを 1 行出す: 着地(直し 0 回)
