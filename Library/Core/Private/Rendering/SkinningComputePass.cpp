@@ -485,9 +485,23 @@ namespace NorvesLib::Core::Rendering
                 continue;
             }
 
+            Container::Span<const uint8_t> partVisible;
+            if (skinnedViewFrustum.bValid && bMainViewVisible)
+            {
+                BuildSkinnedPartVisibility(
+                    frameLease->AssetLease->GetLodTables(), command.Draw.SubMeshIndex, command,
+                    [&skinnedViewFrustum](const Math::AABB& partWorldBounds)
+                    {
+                        return IsSkinnedBoundsInView(partWorldBounds, Math::Matrix4x4::Identity, skinnedViewFrustum);
+                    },
+                    m_DeclarePartVisible);
+                partVisible = m_DeclarePartVisible;
+            }
+
             // 視錐台の外でも主カメラの LOD を更新し、影の LOD 選択の入力にする。
-            context->SkinnedMeshes->ResolvePartDraws(frameLease, command, lodView, 0.0f,
-                                                     m_DeclareParts, &m_DeclarePartLods);
+            context->SkinnedMeshes->ResolvePartDraws(
+                frameLease, command, lodView, 0.0f, m_DeclareParts, &m_DeclarePartLods,
+                SkinnedPartDrawOptions{partVisible});
             if (bMainViewVisible && bResolveUsable)
             {
                 for (const SkinnedPartDraw& part : m_DeclareParts)
