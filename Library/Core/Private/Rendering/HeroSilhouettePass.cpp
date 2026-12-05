@@ -308,6 +308,7 @@ namespace NorvesLib::Core::Rendering
 
         const CameraViewConstants cameraConstants =
             CameraViewConstants::BuildForDevice(*camera, context.GetActiveAspectRatio(), context.Device);
+        const SkinnedLodView lodView = MakeSkinnedLodView(cameraConstants, context.GetActiveRenderHeight());
         SkinnedViewFrustum frustum;
         if (context.SnapshotScene && context.SnapshotScene->bSkinnedViewCulling)
         {
@@ -363,6 +364,12 @@ namespace NorvesLib::Core::Rendering
             {
                 continue;
             }
+            // 主カメラの LOD の部位の範囲を使い、LOD 表に描画範囲が無ければ描かない。
+            if (context.SkinnedMeshes->ResolvePartDraws(lease, draw.Command, lodView, 0.0f, draw.Command.Skinned.PartDraws) &&
+                draw.Command.Skinned.PartDraws.empty())
+            {
+                continue;
+            }
             auto allocation = m_UniformAllocator.Allocate(context.FrameResources);
             if (!allocation.IsValid())
             {
@@ -401,7 +408,19 @@ namespace NorvesLib::Core::Rendering
             commandList->SetDescriptorSet(draw.DescriptorSet, 0);
             commandList->SetVertexBuffer(prepared.VertexBuffer, 0, 0);
             commandList->SetIndexBuffer(prepared.IndexBuffer, 0, RHI::IndexType::Uint32);
-            commandList->DrawIndexed(draw.Range.IndexCount, draw.Range.IndexOffset, 0);
+            const auto& partDraws = draw.Command.Skinned.PartDraws;
+            if (partDraws.empty())
+            {
+                commandList->DrawIndexed(draw.Range.IndexCount, draw.Range.IndexOffset, 0);
+                continue;
+            }
+            for (const SkinnedPartDraw& part : partDraws)
+            {
+                if (part.IndexCount != 0)
+                {
+                    commandList->DrawIndexed(part.IndexCount, part.FirstIndex, 0);
+                }
+            }
         }
         commandList->EndRenderPass();
     }
