@@ -349,6 +349,13 @@ namespace NorvesLib::RHI
         /** @brief multiDrawIndirect（Vulkan コア機能。drawCount > 1 の間接描画）が論理デバイスで有効か */
         bool bMultiDrawIndirect = false;
 
+        /**
+         * @brief 1 回の間接描画で描ける件数の上限（物理デバイスの maxDrawIndirectCount）。
+         * drawCount、および件数付き間接描画の maxDrawCount と GPU が書く件数に適用される。
+         * 論理デバイスの作成時に設定する。既定値の 1 は Vulkan が全装置に保証する最小値。
+         */
+        uint32_t MaxDrawIndirectCount = 1;
+
         /** @brief バッファのdevice address機能が論理デバイスで有効か */
         bool bBufferDeviceAddress = false;
 
