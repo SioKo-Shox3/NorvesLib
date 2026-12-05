@@ -4,8 +4,10 @@
 #include "Component/AnimatorComponent.h"
 #include "Component/SkinnedMeshComponent.h"
 #include "Logging/LogMacros.h"
+#include "Math/MatrixUtils.h"
 #include "Object/Entity.h"
 #include "Object/World.h"
+#include "Rendering/SkinnedLodSelection.h"
 
 #include <algorithm>
 #include <cmath>
@@ -14,14 +16,7 @@ namespace NorvesLib::Core::Component
 {
     namespace
     {
-        Math::Matrix4x4 LoadMeshNodeGlobalTransform(const Container::FixedArray<float, 16>& values)
-        {
-            return Math::Matrix4x4(
-                values[0], values[1], values[2], values[3],
-                values[4], values[5], values[6], values[7],
-                values[8], values[9], values[10], values[11],
-                values[12], values[13], values[14], values[15]);
-        }
+        constexpr auto kGhostTickGroups = TickGroupBit(ETickGroup::Animation) | TickGroupBit(ETickGroup::PoseFinalize);
 
         void ResetLocalTransform(Entity& entity)
         {
@@ -95,6 +90,7 @@ namespace NorvesLib::Core::Component
         OpacityCurveExponent = 1.0f;
         TriangleBudget = 200000;
         SetTickGroup(ETickGroup::Animation);
+        SetTickGroupMask(kGhostTickGroups);
         SetTickPriority(100);
     }
 
@@ -121,9 +117,13 @@ namespace NorvesLib::Core::Component
         if (world && !world->FindComponentTick(StaticClass()))
         {
             ComponentTickRegistration tick;
-            tick.Name = "GhostPose.Animation";
-            tick.Run = [](Component& component, float deltaTime)
+            tick.Name = "GhostPose.AnimationPoseFinalize";
+            tick.bPrimaryGroupOnly = false;
+            tick.Groups = kGhostTickGroups;
+            tick.GroupRuns[static_cast<size_t>(ETickGroup::Animation)] = [](Component& component, float deltaTime)
             { static_cast<GhostPoseComponent&>(component).TickGhosts(deltaTime); };
+            tick.GroupRuns[static_cast<size_t>(ETickGroup::PoseFinalize)] = [](Component& component, float)
+            { static_cast<GhostPoseComponent&>(component).CaptureHistory(); };
             tick.TimeChannel = Engine::TimeChannel::Animation;
             tick.Reads.push_back(Ecs::EcsColumnInfoOf<Ecs::EcsWorldTransform>().Type);
             tick.Writes.push_back(Ecs::EcsColumnInfoOf<Ecs::EcsSkinnedRender>().Type);
@@ -225,6 +225,7 @@ namespace NorvesLib::Core::Component
         m_NextHistoryIndex = 0;
         m_HistoryCount = 0;
         m_HistoryElapsedSeconds = 0.0f;
+        m_bCaptureHistory = false;
     }
 
     Entity* GhostPoseComponent::FindGhostEntity(uint32_t index) const
@@ -313,6 +314,10 @@ namespace NorvesLib::Core::Component
             RemoveGhost(world, index - 1);
         }
         m_LodPlan = GhostLodPlan{};
+        m_VisibleGhostCount = 0;
+        m_VisibleTriangleCount = 0;
+        m_SourceMaterials.clear();
+        m_MaterialMesh = {};
         m_bUsedWorldTransforms = false;
     }
 
@@ -349,6 +354,7 @@ namespace NorvesLib::Core::Component
     {
         GhostLodPlan plan;
         plan.StageCount = std::min(requestedStages, kMaxGhostPoseStages);
+        plan.OwnerTriangles = ownerTriangles;
         plan.TotalTriangles = ownerTriangles;
         uint64_t remaining = budget > ownerTriangles ? budget - ownerTriangles : 0;
 
@@ -358,6 +364,10 @@ namespace NorvesLib::Core::Component
             {
                 plan.StageCount = static_cast<uint32_t>(std::min<uint64_t>(plan.StageCount, remaining / fallbackTriangles));
                 plan.TotalTriangles += plan.StageCount * fallbackTriangles;
+            }
+            for (uint32_t stage = 0; stage < plan.StageCount; ++stage)
+            {
+                plan.StageTriangles[stage] = fallbackTriangles;
             }
             return plan;
         }
@@ -378,6 +388,7 @@ namespace NorvesLib::Core::Component
                 if (triangles <= available)
                 {
                     plan.MinLods[stage] = static_cast<uint32_t>(lod);
+                    plan.StageTriangles[stage] = triangles;
                     plan.TotalTriangles += triangles;
                     remaining -= triangles;
                     break;
@@ -421,28 +432,49 @@ namespace NorvesLib::Core::Component
         return Builder::SampleClipToLocalPose(context, *clip, timeSeconds, m_LocalPose);
     }
 
-    void GhostPoseComponent::RecordHistory(float deltaTime, const Entity& owner, const SkinnedMeshComponent& source,
-                                           const SkeletonResource& skeleton, const SkinnedMeshResource& mesh,
-                                           const Math::Matrix4x4& meshTransform)
+    void GhostPoseComponent::CaptureHistory()
     {
+        if (!m_bCaptureHistory)
+        {
+            return;
+        }
+        m_bCaptureHistory = false;
+
+        Entity* owner = GetOwner();
+        const World* world = GetGhostRemovalWorld(owner);
+        if (!world || world->GetTickSerial() != m_HistoryTickSerial || GetMode() != GhostPoseMode::History ||
+            !IsActive() || IsPendingDestroy() || GetEcsEntity().IsNull() || !owner->IsActiveInHierarchy())
+        {
+            return;
+        }
+
         const float interval = std::fmax(HistoryIntervalSeconds.Get(), 1.0f / 240.0f);
-        m_HistoryElapsedSeconds += deltaTime;
         if (m_HistoryCount != 0 && m_HistoryElapsedSeconds < interval)
         {
             return;
         }
 
-        const Animation::LocalPose* pose = nullptr;
-        if (const auto* animator = owner.GetComponent<AnimatorComponent>(); animator && !animator->IsPendingDestroy())
+        const auto* source = owner->GetComponent<SkinnedMeshComponent>();
+        const auto& asset = m_SkeletalAsset;
+        if (!source || source->IsPendingDestroy() || !source->IsActive() || !source->IsVisible() ||
+            !asset || source->GetSkeletalAsset() != asset || !asset->GetMesh() || !asset->GetSkeleton() ||
+            !asset->GetMesh()->IsLoaded() || !asset->GetMesh()->GetRenderAssetLease())
         {
-            // Animation 群では前のフレームに確定した姿勢を読める。
+            return;
+        }
+        const auto& skeleton = *asset->GetSkeleton();
+
+        const Animation::LocalPose* pose = nullptr;
+        if (const auto* animator = owner->GetComponent<AnimatorComponent>(); animator && !animator->IsPendingDestroy())
+        {
             const auto& finalPose = animator->GetFinalPose();
             if (!finalPose.empty() && finalPose.size() == skeleton.GetPoseRuntime().Parents.size())
             {
                 pose = &finalPose;
             }
         }
-        if (!pose && SamplePose(source.GetAnimationClip(), source.GetAnimationTimeSeconds(), skeleton, mesh, meshTransform))
+        else if (SamplePose(source->GetAnimationClip(), source->GetAnimationTimeSeconds(), skeleton,
+                             *asset->GetMesh(), source->GetMeshNodeGlobalTransform()))
         {
             pose = &m_LocalPose;
         }
@@ -458,7 +490,7 @@ namespace NorvesLib::Core::Component
 
         auto& sample = m_History[m_NextHistoryIndex];
         sample.Pose = *pose;
-        sample.WorldTransform = owner.GetWorldTransform();
+        sample.WorldTransform = owner->GetWorldTransform();
         m_NextHistoryIndex = (m_NextHistoryIndex + 1) % kMaxGhostPoseStages;
         m_HistoryCount = std::min(m_HistoryCount + 1, kMaxGhostPoseStages);
 
@@ -472,11 +504,26 @@ namespace NorvesLib::Core::Component
 
     void GhostPoseComponent::TickGhosts(float deltaTime)
     {
+        m_bCaptureHistory = false;
+        m_VisibleGhostCount = 0;
+        m_VisibleTriangleCount = 0;
+
         Entity* owner = GetOwner();
         World* world = GetGhostRemovalWorld(owner);
+        const uint64_t tickSerial = world ? world->GetTickSerial() : 0;
+        if (world && m_bPreviousTickSerialValid && tickSerial != m_PreviousTickSerial &&
+            tickSerial != m_PreviousTickSerial + 1)
+        {
+            // 無効な部分木には Tick が届かないため、再開時に以前の残像と履歴を回収する。
+            DestroyGhosts();
+        }
+        m_PreviousTickSerial = tickSerial;
+        m_bPreviousTickSerialValid = world != nullptr;
+
         auto* source = world ? owner->GetComponent<SkinnedMeshComponent>() : nullptr;
         // 子を回収できるよう、生成はこの Component の ECS 行が付いてから行う。
-        if (!IsActive() || GetEcsEntity().IsNull() || !source || source->IsPendingDestroy())
+        if (!IsActive() || GetEcsEntity().IsNull() || !source || source->IsPendingDestroy() ||
+            !source->IsActive() || !source->IsVisible())
         {
             DestroyGhosts();
             return;
@@ -509,7 +556,7 @@ namespace NorvesLib::Core::Component
         const auto& mesh = *asset->GetMesh();
         const auto& skeleton = *asset->GetSkeleton();
         const auto& lease = *mesh.GetRenderAssetLease();
-        const auto meshTransform = LoadMeshNodeGlobalTransform(mesh.GetMeshNodeGlobalTransform());
+        const auto meshTransform = source->GetMeshNodeGlobalTransform();
 
         const GhostPoseMode mode = GetMode();
         const uint32_t stageCount = GetStageCount();
@@ -520,7 +567,7 @@ namespace NorvesLib::Core::Component
         }
         if (mode == GhostPoseMode::History)
         {
-            RecordHistory(deltaTime, *owner, *source, skeleton, mesh, meshTransform);
+            m_HistoryElapsedSeconds += deltaTime;
         }
 
         uint32_t requestedStages = 0;
@@ -537,12 +584,13 @@ namespace NorvesLib::Core::Component
         {
             const auto& lods = lease.GetLodTables().Lods;
             Container::FixedArray<uint32_t, Skeletal::MaximumSkinLodCount> triangles;
-            const size_t lodCount = std::min(lods.size(), triangles.size());
-            for (size_t lod = 0; lod < lodCount; ++lod)
+            const auto lodCount = static_cast<uint32_t>(std::min(lods.size(), triangles.size()));
+            for (uint32_t lod = 0; lod < lodCount; ++lod)
             {
                 triangles[lod] = lods[lod].TriangleCount;
             }
-            const uint64_t ownerTriangles = lodCount == 0 ? 0 : triangles[std::min<size_t>(source->GetMinLod(), lodCount - 1)];
+            const uint32_t ownerLod = Rendering::ApplySkinnedLodLimits(0, lodCount, source->GetMinLod(), source->GetForcedLod());
+            const uint64_t ownerTriangles = lodCount == 0 ? 0 : triangles[ownerLod];
             m_LodPlan = PlanGhostLods(ownerTriangles, {triangles.data(), lodCount}, 0, requestedStages, GetTriangleBudget());
         }
         else
@@ -562,7 +610,19 @@ namespace NorvesLib::Core::Component
         }
 
         const auto material = source->GetMaterial();
-        const bool bRefreshMaterials = material != m_SourceMaterial || lease.GetHandle() != m_MaterialMesh;
+        const auto meshHandle = lease.GetHandle();
+        const uint32_t slotCount = source->GetMaterialSlotCount();
+        bool bRefreshMaterials = meshHandle != m_MaterialMesh || slotCount != m_SourceMaterials.size();
+        for (uint32_t slot = 0; !bRefreshMaterials && slot < slotCount; ++slot)
+        {
+            Rendering::MaterialHandle slotMaterial;
+            bRefreshMaterials = !source->TryGetSlotMaterial(slot, slotMaterial) || slotMaterial != m_SourceMaterials[slot];
+        }
+        for (uint32_t index = 0; !bRefreshMaterials && index < Rendering::ShadingParamCount; ++index)
+        {
+            bRefreshMaterials = source->GetShadingParams(index) != m_SourceShadingParams[index];
+        }
+
         Container::FixedArray<SkinnedMeshComponent*, kMaxGhostPoseStages> ghosts;
         for (uint32_t index = 0; index < m_LodPlan.StageCount; ++index)
         {
@@ -579,6 +639,8 @@ namespace NorvesLib::Core::Component
             }
             if (!ghost)
             {
+                // 一部の段だけ写し直した場合にも、次の Tick では全段を更新する。
+                m_MaterialMesh = {};
                 if (!m_bWarnedCreateFailure)
                 {
                     LOG_WARNING("GHOST_POSE_SETUP_FAILED 残像の子 Entity または材質を設定できません");
@@ -589,8 +651,19 @@ namespace NorvesLib::Core::Component
             ghosts[index] = ghost;
         }
         m_bWarnedCreateFailure = false;
-        m_SourceMaterial = material;
-        m_MaterialMesh = lease.GetHandle();
+        if (bRefreshMaterials)
+        {
+            m_SourceMaterials.resize(slotCount);
+            for (uint32_t slot = 0; slot < slotCount; ++slot)
+            {
+                m_SourceMaterials[slot] = source->GetMaterial(slot);
+            }
+            for (uint32_t index = 0; index < Rendering::ShadingParamCount; ++index)
+            {
+                m_SourceShadingParams[index] = source->GetShadingParams(index);
+            }
+            m_MaterialMesh = meshHandle;
+        }
 
         const auto ownerClip = source->GetAnimationClip();
         auto clip = ownerClip;
@@ -621,6 +694,7 @@ namespace NorvesLib::Core::Component
 
         const float timeExponent = std::fmax(TimeDistributionExponent.Get(), 1e-3f);
         const float opacityExponent = std::fmax(OpacityCurveExponent.Get(), 1e-3f);
+        m_VisibleTriangleCount = m_LodPlan.OwnerTriangles;
         for (uint32_t index = 0; index < m_LodPlan.StageCount; ++index)
         {
             auto& ghost = *ghosts[index];
@@ -663,6 +737,10 @@ namespace NorvesLib::Core::Component
                 }
             }
 
+            if (!Math::MatrixUtils::ApproxEqual(ghost.GetMeshNodeGlobalTransform(), meshTransform))
+            {
+                ghost.SetMeshNodeGlobalTransform(meshTransform);
+            }
             opacity = std::fmin(1.0f, std::fmax(0.0f, opacity));
             const bool bPoseReady = (mode == GhostPoseMode::History ||
                                      SamplePose(clip, timeSeconds, skeleton, mesh, meshTransform)) &&
@@ -672,6 +750,8 @@ namespace NorvesLib::Core::Component
             if (bVisible)
             {
                 ghost.SetOpacity(opacity);
+                ++m_VisibleGhostCount;
+                m_VisibleTriangleCount += m_LodPlan.StageTriangles[index];
             }
             if (!bPoseReady && !m_bWarnedPoseFailure)
             {
@@ -687,5 +767,10 @@ namespace NorvesLib::Core::Component
             }
         }
         m_bUsedWorldTransforms = mode == GhostPoseMode::Scheduled || mode == GhostPoseMode::History;
+        if (mode == GhostPoseMode::History)
+        {
+            m_HistoryTickSerial = tickSerial;
+            m_bCaptureHistory = true;
+        }
     }
 } // namespace NorvesLib::Core::Component

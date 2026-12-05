@@ -1,4 +1,5 @@
-﻿#pragma once
+﻿// スキンの姿勢を標本化し、三角形の予算内で残像を表示する。
+#pragma once
 
 #include "Animation/GhostPoseSet.h"
 #include "Animation/SkeletalPoseBuilder.h"
@@ -35,6 +36,9 @@ namespace NorvesLib::Core::Component
         Container::FixedArray<uint32_t, kMaxGhostPoseStages> MinLods =
             Container::FixedArray<uint32_t, kMaxGhostPoseStages>(0);
         uint64_t TotalTriangles = 0;
+        uint64_t OwnerTriangles = 0;
+        Container::FixedArray<uint64_t, kMaxGhostPoseStages> StageTriangles =
+            Container::FixedArray<uint64_t, kMaxGhostPoseStages>(0);
     };
 
     class GhostPoseComponent : public Component
@@ -74,6 +78,14 @@ namespace NorvesLib::Core::Component
         void DestroyGhosts();
         uint32_t GetActiveGhostCount() const;
         uint64_t GetPlannedTriangleCount() const { return m_LodPlan.TotalTriangles; }
+
+        /// 予算内に収まる残像の段数を返す。
+        uint32_t GetPlannedGhostCount() const { return m_LodPlan.StageCount; }
+        /// 直前の TickGhosts で姿勢を渡して表示した残像の段数を返す。
+        uint32_t GetVisibleGhostCount() const { return m_VisibleGhostCount; }
+        /// 直前の TickGhosts で表示した残像と本体の三角形数の見積もりを返す。
+        uint64_t GetVisibleTriangleCount() const { return m_VisibleTriangleCount; }
+
         uint64_t GetGhostEntityId(uint32_t index) const;
         SkinnedMeshComponent* FindGhostMesh(uint32_t index) const;
 
@@ -124,9 +136,7 @@ namespace NorvesLib::Core::Component
                         const SkeletonResource& skeleton, const SkinnedMeshResource& mesh,
                         const Math::Matrix4x4& meshTransform);
 
-        void RecordHistory(float deltaTime, const Entity& owner, const SkinnedMeshComponent& source,
-                           const SkeletonResource& skeleton, const SkinnedMeshResource& mesh,
-                           const Math::Matrix4x4& meshTransform);
+        void CaptureHistory();
 
         Container::FixedArray<GhostChildIds, kMaxGhostPoseStages> m_GhostChildIds{};
         Container::TSharedPtr<SkeletalAssetResource> m_SkeletalAsset;
@@ -139,9 +149,17 @@ namespace NorvesLib::Core::Component
         float m_HistoryElapsedSeconds = 0.0f;
         Container::VariableArray<Animation::GhostPoseSet> m_ScheduledPoses;
         GhostLodPlan m_LodPlan;
-        Rendering::MaterialHandle m_SourceMaterial;
+        uint32_t m_VisibleGhostCount = 0;
+        uint64_t m_VisibleTriangleCount = 0;
+        uint64_t m_PreviousTickSerial = 0;
+        uint64_t m_HistoryTickSerial = 0;
+        Container::VariableArray<Rendering::MaterialHandle> m_SourceMaterials;
+        Container::FixedArray<float, Rendering::ShadingParamCount> m_SourceShadingParams =
+            Container::FixedArray<float, Rendering::ShadingParamCount>(0.0f);
         Rendering::SkinnedMeshHandle m_MaterialMesh;
         GhostPoseMode m_AppliedMode = GhostPoseMode::ClipTimes;
+        bool m_bPreviousTickSerialValid = false;
+        bool m_bCaptureHistory = false;
         bool m_bRefreshGhostEntityIds = false;
         bool m_bUsedWorldTransforms = false;
         bool m_bWarnedHistoryPoseFailure = false;
