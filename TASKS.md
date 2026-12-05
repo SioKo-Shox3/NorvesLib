@@ -11201,7 +11201,7 @@ TASK にした理由（判断の根拠）:
 - notes: 根拠は計画の文書に 2 つある。ロードマップ（GameFeatureRoadmap.md）4479 行の「CutSerial は、カメラの不連続の唯一の印にする」と、要件 GR62（GameFeatureRequirements.md 6414 行）の「カットの1フレームは前のカメラが無い扱い」。どのタスクもこの 2 か所を扱っていない。G14-GR62-CUT-SERIAL の done-when は RenderingCoordinator・TAA・PT の 3 経路だけで、G14-GR62-DIRECTOR も HiZ に触れない。そのため、前のフレームの HZB を使う 2 か所（MegaGeometry の 2 パス遮蔽の 1 パス目、草の生成の遮蔽）が取り残されている。これは、`blocked/G14-GR62-CUT-SERIAL.md` に評価者が残した残課題と同じ件。同じカメラのままカットすると（Director の Cut や、`MarkCameraCut` を呼ぶテレポートなど）、草はカット前の別のショットの深度へ契約の VP で投影し直して遮蔽を判定する。その結果、カットしたフレームだけ草が欠ける。MegaGeometry は 2 パス目で拾い直すので描画の正しさは保つが、1 パス目の判定は無駄になる。CutSerial は統合ブランチにまだ無い（grep で TASKS.md にしか出てこない。G14-GR62-CUT-SERIAL が人待ち）ので、after に置く。RenderThread の HZB の契約を触るので危険地帯にあたるが、差分は比べる条件を 2 つ足すのと、値を写す 1 行だけ。
 
 ## G18-GR102-CHECK-P1: 正射影のカメラの逆ビュー射影行列が、大きな撮影範囲で単位行列に落ちないようにする
-- status: done
+- status: doing
 - done-when: (1) `Library/Core/Public/Math/MatrixUtils.h` に、尺度に依らない退化の判定で逆行列を求める関数を足す。判定は、行列式を各行のノルムの積で割った値で行う。関数名は実装で決める。行列が本当に退化しているとき(階数が落ちているとき)は、今と同じく単位行列を返す。既存の `MatrixUtils::Inverse` の挙動は変えない。(2) `CameraViewConstants.cpp` の 4 つの逆行列(InverseView・InverseProjection・InverseViewProjection・CameraRelativeInverseViewProjection)を、すべてその関数で求める。対象は通常の分岐と逆 Z の分岐の両方。(3) こうすると、`Scripts/Map/map_spec.example.json` の正射影(960 m × 540 m × 遠近の差 79 m。行列式 ≈ 9.8e-8 で `Constants::EPSILON` を下回る)でも、逆ビュー射影行列が単位行列に落ちず、本当の逆行列になる。(4) Debug の Game のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Public/Math/MatrixUtils.h, Library/Core/Private/Rendering/CameraViewConstants.cpp
