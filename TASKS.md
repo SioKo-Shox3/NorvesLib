@@ -10993,7 +10993,7 @@ TASK にした理由（判断の根拠）:
 - notes: 判断の理由: 元のタスクの done-when を満たせていない取りこぼし。元のタスクは done-when (1)(2) で切り抜きのアルファの判定をする。そのために、光線の経路から材質のテクスチャを引く配列が要る。判断役は (A) と判断し、RHI の変更を前提のこの項目に分けると決めた(`blocked/resolved/G18-GR104-MASKED-ANYHIT.md`)。ところが、この項目が一覧に無いため止まっている(`blocked/G18-GR104-MASKED-ANYHIT.md`)。今の RHI には 1024 要素の上限がある(`VulkanDescriptorSet.h`、`VulkanDevice.cpp:3521` の `IsWithinDescriptorArrayLimits`)。提案の verify にあった `RHIRayTracingApiContractTest` は、TEST-REMOVE-1114 で消えて CMake に無いので、Game のビルドだけにした。`VulkanCommandList.cpp` のプールは CombinedImageSampler を持たないので、範囲の外にした。`G5-GR28-DRAW-INDIRECT-P1`(todo)と `DeviceCapabilities.h`・`VulkanDevice.cpp` が重なるので、同時には走らない。危険地帯(RHI/Vulkan)なので評価者を通す。これが done になったら、`G18-GR104-MASKED-ANYHIT` に `after: G18-GR104-RHI-UAB-ARRAY` を足して todo に戻す。
 
 ## G12-GR48-LAYER-SHADOW-P1: Rendering3DTest の F11 のインポスターの見本が、境界の半径を欠いたメタデータのせいで 1 体も作られない退行を直す
-- status: todo
+- status: done
 - done-when: `Rendering3DTestRoutine.cpp` の F11 のインポスターの見本の `ImpostorBakeMetadata` に、元のメッシュ(球)と `SetSizeWorld(0.9)` に合う `BoundsCenter`・`BoundsRadius`(0 より大きい)・`BoundsMin`・`BoundsMax` を設定し、`metadata.IsValid()` が真になる。これで `SetBakedAtlas` が失敗する経路を通らず、要求した数だけ個体が作られる(コードの上で `impostor smoke created` の count が requested と同じになる)。ほかのシーンと、F11 を押さないときの見た目は変えない。Debug の Game のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp, TASKS.md, PROGRESS.md
