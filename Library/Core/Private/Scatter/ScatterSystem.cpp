@@ -606,6 +606,21 @@ namespace NorvesLib::Core::Scatter
         }
     }
 
+    namespace
+    {
+        // MT では後続パケットの破棄が先行しうるため、描画完了数にも下限を設ける。
+        // EndFrame が進んでも提出数が同じなら、作成中のパケットはその場で描画済みか、そもそも無かった。
+        // この場合も、退役までに提出したパケットがすべて片付くまで待つ。
+        bool IsRetiredMegaImpostorSafe(const auto& entry, const Rendering::RenderThread::FramePacingStats& stats,
+                                      uint64_t frameNumber)
+        {
+            const uint64_t completed = stats.RenderFrames + stats.Dropped;
+            return (completed >= entry.CompletedFramesUntilSafe && stats.RenderFrames >= entry.RenderFramesUntilSafe) ||
+                   (stats.GameFrames == entry.GameFramesAtRetire && completed >= entry.GameFramesAtRetire &&
+                    frameNumber >= entry.EndedFramesAtRetire + 1);
+        }
+    } // 無名名前空間
+
     void ScatterSystem::RetireMegaImpostor(Container::TSharedPtr<const void> resources)
     {
         if (!resources || m_RenderWorld == nullptr)
@@ -617,6 +632,9 @@ namespace NorvesLib::Core::Scatter
         const uint64_t outstanding = stats.GameFrames - (stats.RenderFrames + stats.Dropped);
         // 記録中と待機中の最大 2 個に加え、ハンドルを写した作成中のパケットが 1 個ありうる。
         m_RetiredMegaImpostors.push_back({
+            m_RenderWorld,
+            stats.GameFrames,
+            m_RenderWorld->GetStats().FrameNumber,
             stats.GameFrames + 1,
             stats.RenderFrames + std::min(uint64_t{2}, outstanding) + 1,
             std::move(resources)});
@@ -625,23 +643,18 @@ namespace NorvesLib::Core::Scatter
 
     void ScatterSystem::CollectRetiredMegaImpostors()
     {
-        if (m_RetiredMegaImpostors.empty())
+        if (m_RetiredMegaImpostors.empty() || m_RenderWorld == nullptr)
         {
             return;
         }
-        if (m_RenderWorld == nullptr || !m_RenderWorld->IsInitialized())
-        {
-            m_RetiredMegaImpostors.clear();
-            return;
-        }
-        const auto stats = m_RenderWorld->GetFramePacingStats();
-        const uint64_t completed = stats.RenderFrames + stats.Dropped;
-        // 後続パケットの破棄が古いパケットの描画完了に先行しうるため、描画完了数にも下限を設ける。
+        const bool bInitialized = m_RenderWorld->IsInitialized();
+        const auto stats = bInitialized ? m_RenderWorld->GetFramePacingStats() : Rendering::RenderThread::FramePacingStats{};
+        const uint64_t frameNumber = m_RenderWorld->GetStats().FrameNumber;
         const auto end = std::remove_if(m_RetiredMegaImpostors.begin(), m_RetiredMegaImpostors.end(),
             [&](const RetiredMegaImpostor& entry)
             {
-                return completed >= entry.CompletedFramesUntilSafe &&
-                       stats.RenderFrames >= entry.RenderFramesUntilSafe;
+                return entry.RenderWorld == m_RenderWorld &&
+                       (!bInitialized || IsRetiredMegaImpostorSafe(entry, stats, frameNumber));
             });
         m_RetiredMegaImpostors.erase(end, m_RetiredMegaImpostors.end());
     }
@@ -649,11 +662,26 @@ namespace NorvesLib::Core::Scatter
     void ScatterSystem::DrainRetiredMegaImpostors()
     {
         CollectRetiredMegaImpostors();
-        if (!m_RetiredMegaImpostors.empty())
+        if (m_RetiredMegaImpostors.empty() || m_RenderWorld == nullptr || !m_RenderWorld->IsInitialized())
         {
-            m_RenderWorld->WaitForRender();
-            m_RetiredMegaImpostors.clear();
+            return;
         }
+
+        // WaitForRender が待てるのは提出済みのパケットだけ。EndFrame 前の項目と別の RenderWorld の項目は、
+        // 後の回収で安全を確認できるまで、または ScatterSystem の破棄まで保持する。
+        const uint64_t frameNumber = m_RenderWorld->GetStats().FrameNumber;
+        const auto canWaitForRetirement = [&](const RetiredMegaImpostor& entry)
+        {
+            return entry.RenderWorld == m_RenderWorld && frameNumber >= entry.EndedFramesAtRetire + 1;
+        };
+        const auto first = std::find_if(m_RetiredMegaImpostors.begin(), m_RetiredMegaImpostors.end(), canWaitForRetirement);
+        if (first == m_RetiredMegaImpostors.end())
+        {
+            return;
+        }
+        m_RenderWorld->WaitForRender();
+        const auto end = std::remove_if(first, m_RetiredMegaImpostors.end(), canWaitForRetirement);
+        m_RetiredMegaImpostors.erase(end, m_RetiredMegaImpostors.end());
     }
 
     bool ScatterSystem::WatchWorld(World& world)
