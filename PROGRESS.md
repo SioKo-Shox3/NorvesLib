@@ -15084,3 +15084,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 前の節の見どころに加えて、LOD を焼いた資産を点光源だけの場所と太陽の影の段の境目に置き、近い段・面で影の輪郭が本体より粗くならないか。`SetForcedLod(1)` を付けた主人公でシルエットが本体と同じ LOD の形になるか。
 - Next: 部位の境界と部位ごとの絞り込み（G10-GR63-PART-CULL）、巨大な資産での頂点の変形の量と描画・VSM の塊の数の計測（G10-GR63-GIANT-CHECK）。
 - Notes: VSM の影の元は段・面ごとに LOD を選ぶので、1 つの描画が LOD の違う範囲の塊の組に分かれうる。視錐台の外で影も落とさない表のある描画も、計算スキニングの `Declare` で主カメラの LOD を解決する（描画は積まない）。RT の BLAS（`SkinnedRtStore`）は今もサブメッシュの範囲（LOD0）を使う。
+- U14 従来の点光源の影で、光源ごとのテクセルで影の LOD の範囲を選ぶ: 着地(直し 0 回)

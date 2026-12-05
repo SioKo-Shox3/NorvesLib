@@ -2898,7 +2898,7 @@ namespace NorvesLib::Core::Rendering
                                               ? 0xFFFFFFFFu
                                               : static_cast<uint32_t>(instanceDataSize64);
 
-        // 影を落とす描画を1回だけ用意し、境界球を求めておく（スキンはパレットをここで確定する）。
+        // 影を落とす描画と境界球を用意し、スキンはパレットと主カメラの部位LODをここで確定する。
         struct PointShadowCaster
         {
             DrawCommand Command;
@@ -2909,6 +2909,9 @@ namespace NorvesLib::Core::Rendering
             BoundingSphere Bounds;
             bool bHasBounds = false;
             bool bSkinned = false;
+            Container::VariableArray<uint8_t> GBufferPartLods;
+            float MaxWorldScale = 1.0f;
+            bool bHasLodTables = false;
         };
         Container::VariableArray<PointShadowCaster> casters;
         const CameraProxy* mainCamera = context.GetActiveCamera();
@@ -2966,43 +2969,13 @@ namespace NorvesLib::Core::Rendering
                                                                  meshBoundsByObject,
                                                                  context.SnapshotSkinnedMeshProxies,
                                                                  caster.Bounds);
-                if (caster.bSkinned)
+                if (caster.bSkinned &&
+                    context.SkinnedMeshes->ResolvePartDraws(
+                        caster.Command.Skinned.FrameLease, caster.Command, mainSkinnedLodView,
+                        0.0f, caster.Command.Skinned.PartDraws, &caster.GBufferPartLods))
                 {
-                    float shadowTexelSize = 0.0f;
-                    if (caster.bHasBounds && m_Settings.PointShadowResolution != 0u)
-                    {
-                        const Math::Vector3 center(caster.Bounds.CenterX, caster.Bounds.CenterY,
-                                                   caster.Bounds.CenterZ);
-                        for (uint32_t lightIndex = 0; lightIndex < lightCount; ++lightIndex)
-                        {
-                            const PointShadowLightSnapshot& light = snapshot->Lights[lightIndex];
-                            if (!PointShadowCasterIntersectsLight(caster.Bounds, light))
-                            {
-                                continue;
-                            }
-
-                            // キューブの各面では、面の軸方向の距離がテクセルの幅を決める。
-                            const float lightTexelSize = ComputeSkinnedCubeFaceTexelMeters(
-                                center, caster.Bounds.Radius, light.Position, m_Settings.PointShadowResolution);
-                            if (!(lightTexelSize > 0.0f) || !std::isfinite(lightTexelSize))
-                            {
-                                shadowTexelSize = 0.0f;
-                                break;
-                            }
-                            if (shadowTexelSize == 0.0f || lightTexelSize < shadowTexelSize)
-                            {
-                                shadowTexelSize = lightTexelSize;
-                            }
-                        }
-                    }
-
-                    if (context.SkinnedMeshes->ResolvePartDraws(
-                            caster.Command.Skinned.FrameLease, caster.Command, mainSkinnedLodView,
-                            shadowTexelSize, caster.Command.Skinned.PartDraws) &&
-                        caster.Command.Skinned.PartDraws.empty())
-                    {
-                        continue;
-                    }
+                    caster.bHasLodTables = true;
+                    caster.MaxWorldScale = ComputeSkinnedMaxWorldScale(caster.Command.Draw.WorldMatrix);
                 }
                 casters.push_back(caster);
             }
@@ -3046,6 +3019,9 @@ namespace NorvesLib::Core::Rendering
         // 面ごとに描いたMegaGeometryの段（「l灯f面=メッシュ名:段/三角形数,...」）
         Container::String pointMegaLevels;
 
+        Container::VariableArray<Container::VariableArray<SkinnedPartDraw>> lightSkinnedPartDraws(casters.size());
+        Container::VariableArray<uint8_t> scratchPartLods;
+
         // 使わないキューブの面も消去だけ行い、配列の全層を読める状態にする。
         for (uint32_t cubeIndex = 0; cubeIndex < PointShadowMaxLights; ++cubeIndex)
         {
@@ -3056,6 +3032,49 @@ namespace NorvesLib::Core::Rendering
                 bActiveLight ? context.Device->AdjustProjectionForClipSpace(light->Faces.Projection,
                                                                             false)
                              : Math::Matrix4x4::Identity;
+
+            // 光源ごとに影の部位範囲を求め、キューブの6面で共有する。
+            if (bActiveLight)
+            {
+                for (size_t casterIndex = 0; casterIndex < casters.size(); ++casterIndex)
+                {
+                    const PointShadowCaster& caster = casters[casterIndex];
+                    if (!caster.bHasLodTables)
+                    {
+                        continue;
+                    }
+
+                    auto& partDraws = lightSkinnedPartDraws[casterIndex];
+                    partDraws.clear();
+                    if (caster.bHasBounds && !PointShadowCasterIntersectsLight(caster.Bounds, *light))
+                    {
+                        continue;
+                    }
+
+                    const auto& skinned = caster.Command.Skinned;
+                    const auto& lease = skinned.FrameLease;
+                    if (!lease || !lease->IsValid() || !lease->AssetLease->HasLodTables())
+                    {
+                        continue;
+                    }
+
+                    float shadowTexelSize = 0.0f;
+                    if (caster.bHasBounds && m_Settings.PointShadowResolution != 0u)
+                    {
+                        const Math::Vector3 center(caster.Bounds.CenterX, caster.Bounds.CenterY, caster.Bounds.CenterZ);
+                        const float texelSize = ComputeSkinnedCubeFaceTexelMeters(
+                            center, caster.Bounds.Radius, light->Position, m_Settings.PointShadowResolution);
+                        if (texelSize > 0.0f && std::isfinite(texelSize))
+                        {
+                            shadowTexelSize = texelSize;
+                        }
+                    }
+                    BuildSkinnedShadowPartDraws(
+                        lease->AssetLease->GetLodTables(), caster.Command.Draw.SubMeshIndex, caster.GBufferPartLods,
+                        caster.MaxWorldScale, shadowTexelSize, skinned.MinLod, skinned.ForcedLod,
+                        scratchPartLods, partDraws);
+                }
+            }
 
             for (uint32_t faceIndex = 0; faceIndex < PointShadowFaceCount; ++faceIndex)
             {
@@ -3093,8 +3112,9 @@ namespace NorvesLib::Core::Rendering
                         SkinnedShadowComponentBindings<RHI::DescriptorSetPtr> SkinnedSets;
                     };
                     Container::VariableArray<AlphaClipFaceBindings> alphaFaceSets;
-                    for (const PointShadowCaster& caster : casters)
+                    for (size_t casterIndex = 0; casterIndex < casters.size(); ++casterIndex)
                     {
+                        const PointShadowCaster& caster = casters[casterIndex];
                         if (caster.bHasBounds &&
                             !PointShadowCasterIntersectsLight(caster.Bounds, *light))
                         {
@@ -3102,6 +3122,15 @@ namespace NorvesLib::Core::Rendering
                         }
 
                         DrawCommand drawCommand = caster.Command;
+                        if (caster.bHasLodTables)
+                        {
+                            const auto& partDraws = lightSkinnedPartDraws[casterIndex];
+                            if (partDraws.empty())
+                            {
+                                continue;
+                            }
+                            drawCommand.Skinned.PartDraws = partDraws;
+                        }
                         const ShadowAlphaClipMaterial& material = caster.Material;
                         const RHI::PipelinePtr& alphaPipeline = caster.bSkinned
                             ? m_SkinnedPointShadowAlphaClipPipeline : m_PointShadowAlphaClipPipeline;
