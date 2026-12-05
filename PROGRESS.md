@@ -15176,3 +15176,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G12-GR48-LAYER-SHADOW。
 - U1 長さ 0 の入力接線を UV から生成した接線に置き換え、置き換えた数を警告に出す: 着地(直し 0 回)
 - U2 根のクラスタ数を絞った資産で、LOD の階層のグループを 128 KiB のページに収める: 着地(直し 1 回)
+
+## SCN-MEGA-RT-SELECT-P1-P1 生成 GLB の長さ 0 の接線とバナナのグループのページ超過（2026-12-05）
+- Done: 入力の TANGENT の xyz の長さが 1e-6 以下の頂点は、cook を失敗にせず UV から生成した接線（取り込みの変換後の空間で作るので node・import の変換は掛けない。生成できなければ全成分 0）に置き換え、`AssetCook warning: asset=... TANGENT の xyz の長さが 1e-6 以下の頂点 N 個を UV から生成した接線に置き換えました` を出す。非有限の成分と w の検査は今のまま失敗にする。
+- Done: 根のクラスタ数を指定した資産の LOD の階層で、グループの分割をページの書き出しと同じ式で見積もり、128 KiB のページに収まる最大の目標の分割を簡略化の前に選ぶ（やり直し・relaxed とも）。既定の目標 4 の経路は前と同じ分割。banana（`--dag-root-max-clusters 2`）は根 2 クラスタ・182 三角形・15 段、最大グループ 107676 バイト・最大ページ 131056 バイト（変更前は段 9 のグループが 139212 バイトで失敗）。
+- 確かめ: AssetCook と Game の Debug ビルドは終了コード 0。sofa・crate・banana と floor_lamp・rug・torch_post・campfire_ring・well・barrel の cook はすべて EXIT=0（置き換えは sofa 6・crate 7・floor_lamp 4・rug 10・torch_post 1・campfire_ring 1・well 88・barrel 19 頂点）。
+- 人が見るときの見どころ: 全体のクックし直しの後、mega-bananas の遠景（根が 2 クラスタのまま）と、night-village・室内のシーンの家具・小物の法線の見た目。撮影・計測の確かめは回さない決まり。
+- Next: 人待ちの SCN-MEGA-RT-SELECT-P1（`-OnlyLogicalPath` の拒否）。

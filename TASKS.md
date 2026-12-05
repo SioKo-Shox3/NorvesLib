@@ -11001,7 +11001,7 @@ TASK にした理由（判断の根拠）:
 - from: G12-GR48-LAYER-SHADOW
 
 ## SCN-MEGA-RT-SELECT-P1-P1: 生成した GLB の長さ 0 の接線と、拡張の頂点で大きくなったバナナのクラスタのグループで、モデルの cook を止めない
-- status: todo
+- status: done
 - done-when: 入力の TANGENT に xyz の長さが 1e-6 以下の頂点があっても、モデルの cook(`Library/Core/Private/Resource/VertexTangentGeneration.cpp` 250 行の検査)を失敗にしない。その頂点の接線は、UV から生成した接線に置き換える(生成できなければ全成分 0 の「接線なし」にする)。置き換えた頂点の数は警告に出す。非有限の成分と w の検査は今のまま失敗にする。`dag_root_max_clusters` を指定した資産で拡張の頂点を運ぶときは、LOD の階層の焼き込み(`Tools/AssetCook/CookMeshDag.cpp`)がグループを 128 KiB のページに収まる大きさに抑え、`クラスタのグループがページに収まりません` で失敗しないようにする。`Assets/Models/Generated/` の sofa・floor_lamp・rug・torch_post・campfire_ring・well・barrel・crate の GLB と、MegaBananasModels の banana(`--dag-root-max-clusters 2`)が、AssetCook で EXIT=0 で焼ける。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `powershell -NoProfile -Command "& 'build/Tools/AssetCook/Debug/AssetCook.exe' --input Assets/Models/Generated/sofa/sofa.glb --entry-type Msh0 --format nvmesh.v1.mesh3d.pnt.u32.lodgraph --fallback-min-triangles 4096 --out build/TriageCook-sofa.nvpkg --manifest build/TriageCook-sofa.manifest.json --logical Assets/Models/Generated/sofa/sofa.glb --kind model --entry Assets/Models/Generated/sofa/sofa.nvmesh --variant default"`
