@@ -15245,3 +15245,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 毛の材質を持つ LOD 表つきの骨格つきメッシュを画面の端に置き、地肌の部位が画面の外で殻の先だけが入る位置で殻が欠けないか（予備の GBuffer: `--visibility-buffer=off`）。
 - Next: 前の節と同じ（G10-GR63-GIANT-CHECK は撮影・計測を回さない決まりで止めてある）。
 - U10 描画全体の視錐台判定に試験の頂点変位を含め、VSM の無効化の箱を部位まで広げ、CSM と点光源の部位判定から変位の拡張を外す: 着地(直し 0 回)
+## G10-GR63-PART-CULL 差し戻しの直し（2026-12-06、run 20261206-010730 の反復 1）
+- Done: (a) 可視バッファ（`SkinningComputePass`）と予備の GBuffer（`IsGBufferSkinnedDrawInView`）の描画全体の視錐台判定も、試験の頂点変位（`bVertexAnimationTestDisplacement` かつ `ShadingParams[2] >= 0.5`）が効く描画では世界の箱を `ExpandBoundsForVertexAnimationTest` で広げてから判定する（`IsSkinnedDrawInView`・`IsGBufferSkinnedDrawInView` の既定 false の引数。ほかの呼び出し元は今のまま）。変位で画面内へ入る描画が部位の判定の前に丸ごと落ちることは無くなった。
+- Done: (b) VSM の部位の経路（`bShadowLodPerSlice`）で、ページの無効化に渡す `motion.Bounds` を、描画全体の箱とそのサブメッシュの全部位の世界境界（スライスの外で省く部位も含む）を合わせた箱にした（`AppendSkinnedSliceLodChunks` の出力）。試験の変位の幅は今までどおり合わせた箱の全体に足す。前のフレームと今のフレームの無効化は今ある追跡の処理のまま。この食い違いは `WeightThreshold > 0` のとき（部位の箱が近似の全体境界の外に出る）だけ起き、`WeightThreshold` の既定は 0 なので既定の設定では起きない。
+- Done: (c) CSM のカスケードごとと点光源の影の面ごとの部位の判定から、試験の頂点変位の拡張を外した（`skinned_shadow.vert`・`skinned_point_shadow.vert` は頂点を変位させない）。
+- 確かめ: 全部の変更を含む木（bb52ffd に直しを載せた木）で `cmake --build build --config Debug --target Game -- /m:1` は `EXIT_CODE=0`、`: error`・`error LNK`・`fatal error` は 0 件、触った 6 つの .cpp が再コンパイルされ `Core.lib` と `Game.exe` のリンクまで通った（`.harness/runs/20261206-010730/verify-G10-GR63-PART-CULL-U10-build-Game.txt`）。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まり。元の done-when の CPU の試験・GPU の画素一致の試験・`SKINNED_GIANT_TIMING` の計測の台は、作らない決まりに従って外した。
+- 人が見るときの見どころ: 部位の表を持つ骨格つきメッシュ（ランチャーから入るスキンのあるシーン）を画面の端に置き、カメラを回して部位が画面の端から出入りする所と、太陽の影（VSM）・点光源の影に欠けや残りが無いかを見る。試験の頂点変位を有効にしたときは、揺れで画面の端から入る部位が欠けないか。
+- Next: 前の節と同じ（G10-GR63-GIANT-CHECK は撮影・計測を回さない決まりで止めてある）。
