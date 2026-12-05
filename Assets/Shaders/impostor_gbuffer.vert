@@ -34,7 +34,8 @@ layout(location = 10) flat out vec3 fragTint;
 layout(location = 11) flat out float fragLodCrossfade;
 
 // CreateWorldRowVector が作る世界行列は GLSL では S·Q となり、各行に拡縮が掛かる。
-// 行の長さが最長行の 1e-6 倍未満または 1e-18 未満なら、拡縮 0 とみなす。
+// 行の成分の絶対値の最大が 1e-30 未満の行だけを拡縮 0 とみなす。
+// 極小の拡縮でも行の向きは保たれるので、それ以外の行はこの最大で割ってから正規化する。
 // 拡縮 0 が 1 行なら、残る 2 行の外積で補う。
 // 残る片方の拡縮だけが負の場合（例: 回転なしで (0, -1, 1)）、
 // 拡縮 0 の軸まわりに 180° 回った行列と区別できないため、外積の向きを採る。
@@ -46,22 +47,21 @@ mat3 ExtractWorldToObjectRotation(mat3 objectAxes)
         vec3(objectAxes[0][0], objectAxes[1][0], objectAxes[2][0]),
         vec3(objectAxes[0][1], objectAxes[1][1], objectAxes[2][1]),
         vec3(objectAxes[0][2], objectAxes[1][2], objectAxes[2][2]));
-    vec3 rowLengths = vec3(length(rotation[0]), length(rotation[1]), length(rotation[2]));
-    float maxLength = max(max(rowLengths.x, rowLengths.y), rowLengths.z);
-    float threshold = max(maxLength * 1e-6, 1e-18);
 
     int validCount = 0;
     int validRow = 0;
     int degenerateRow = 0;
     for (int i = 0; i < 3; ++i)
     {
-        if (rowLengths[i] < threshold)
+        vec3 absRow = abs(rotation[i]);
+        float m = max(max(absRow.x, absRow.y), absRow.z);
+        if (m < 1e-30)
         {
             degenerateRow = i;
         }
         else
         {
-            rotation[i] /= rowLengths[i];
+            rotation[i] = normalize(rotation[i] / m);
             validRow = i;
             ++validCount;
         }
