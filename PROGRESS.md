@@ -15081,3 +15081,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next(G6-GR34-COAT-SCENE-P1): なし。
 - U1 焼いたインポスターの .impostor.json と NVTEX 4 枚から MegaMeshImpostorDesc を作る読み込み口を Core に足す: 着地(直し 0 回)
 - U2 ScatterSpeciesBinding にインポスターの記述を持たせ、ScatterSystem が参照数つきで SceneView へ登録・解除する: 着地(直し 0 回)
+- U3 Grassland の森と散布の Mega の種に、焼いたアトラスがあるときだけ記述を載せ、登録の成否をログに出す: 着地(直し 0 回)
