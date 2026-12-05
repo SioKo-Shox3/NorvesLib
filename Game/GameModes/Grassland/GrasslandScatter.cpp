@@ -48,6 +48,8 @@ namespace Game::GameModes
             AnsiString MetadataPath;
             // Mega のメッシュを読めず、アトラスの読み込みに進まなかった種。
             bool bMeshFailed = false;
+            // 前の種のメッシュを読めず、森の読み込みが途中で終わったため処理しなかった種。
+            bool bSkipped = false;
         };
 
         struct ImpostorRegistration
@@ -80,6 +82,11 @@ namespace Game::GameModes
             return {LayerImpostorAssetStatus::Failed, MakeLayerImpostorMetadataPath(species.LodPaths[0]), true};
         }
 
+        ImpostorLoadResult MakeSkippedResult(const Asset::CookedScatterSpecies& species)
+        {
+            return {LayerImpostorAssetStatus::Failed, MakeLayerImpostorMetadataPath(species.LodPaths[0]), false, true};
+        }
+
         [[maybe_unused]] const char* GetImpostorStatusName(LayerImpostorAssetStatus status)
         {
             switch (status)
@@ -102,7 +109,8 @@ namespace Game::GameModes
                            "焼いたインポスターのアトラスの登録結果",
                            scatterName, registration.SpeciesName.c_str(), registration.Asset.MetadataPath.c_str(),
                            registration.Asset.bMeshFailed ? "mesh_failed" :
-                                                            GetImpostorStatusName(registration.Asset.Status),
+                           registration.Asset.bSkipped ? "skipped" :
+                                                         GetImpostorStatusName(registration.Asset.Status),
                            registration.Asset.Status == LayerImpostorAssetStatus::Loaded &&
                                handle != Scatter::kInvalidScatterHandle &&
                                system.IsMegaImpostorRegistered(handle, registration.SpeciesIndex) ? 1 : 0);
@@ -466,6 +474,14 @@ namespace Game::GameModes
                 LOG_WARNING_F("GRASSLAND_FOREST path=%s species=%s メッシュを読めません",
                               kForestPath, species.Name.c_str());
                 impostors.push_back({speciesIndex, species.Name, MakeMeshFailedResult(species)});
+                for (uint32_t remainingIndex = speciesIndex + 1; remainingIndex < parsed.Scatter.Species.size(); ++remainingIndex)
+                {
+                    const auto& remainingSpecies = parsed.Scatter.Species[remainingIndex];
+                    if (remainingSpecies.RenderPath == Asset::ScatterRenderPath::Mega)
+                    {
+                        impostors.push_back({remainingIndex, remainingSpecies.Name, MakeSkippedResult(remainingSpecies)});
+                    }
+                }
                 LogImpostorRegistrations(system, Scatter::kInvalidScatterHandle, "forest", impostors);
                 return Scatter::kInvalidScatterHandle;
             }
