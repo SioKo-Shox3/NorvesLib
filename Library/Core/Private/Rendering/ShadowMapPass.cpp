@@ -11,6 +11,8 @@
 #include "Rendering/VertexAnimation.h"
 #include "Rendering/SharedResourceRegistry.h"
 #include "Rendering/RenderResources.h"
+#include "Rendering/CameraViewConstants.h"
+#include "Rendering/SkinnedLodSelection.h"
 #include "Rendering/SceneView.h"
 #include "Rendering/RenderExtension/RenderExtensionShadowCaster.h"
 #include "Rendering/VirtualShadowMapPass.h"
@@ -1612,6 +1614,12 @@ namespace NorvesLib::Core::Rendering
         const uint32_t instanceDataSize = plan.InstanceDataSize;
         const RenderExtensionShadowCasterFrame* extensionCasters = GetExtensionShadowCasters(m_SceneView);
         auto& extensionMaterials = m_FramePlan->ExtensionMaterials;
+        const CameraProxy* mainCamera = context.GetActiveCamera();
+        const SkinnedLodView mainSkinnedLodView = mainCamera
+            ? MakeSkinnedLodView(CameraViewConstants::BuildForDevice(
+                                     *mainCamera, context.GetActiveAspectRatio(), context.Device),
+                                 context.GetActiveRenderHeight())
+            : SkinnedLodView{};
         extensionMaterials.clear();
         if (extensionCasters)
         {
@@ -1804,6 +1812,17 @@ namespace NorvesLib::Core::Rendering
                     if (bSkinned)
                     {
                         if (!TryPrepareSkinnedCommand(context, cmd, drawCommand))
+                        {
+                            continue;
+                        }
+                        const float cascadeTexelSize = cascadedShadowMatrices.Cascades[cascadeIndex].TexelSize;
+                        const float shadowTexelSize = std::isfinite(cascadeTexelSize) && cascadeTexelSize > 0.0f
+                            ? cascadeTexelSize
+                            : 0.0f;
+                        if (context.SkinnedMeshes->ResolvePartDraws(
+                                drawCommand.Skinned.FrameLease, drawCommand, mainSkinnedLodView,
+                                shadowTexelSize, drawCommand.Skinned.PartDraws) &&
+                            drawCommand.Skinned.PartDraws.empty())
                         {
                             continue;
                         }
@@ -2892,6 +2911,12 @@ namespace NorvesLib::Core::Rendering
             bool bSkinned = false;
         };
         Container::VariableArray<PointShadowCaster> casters;
+        const CameraProxy* mainCamera = context.GetActiveCamera();
+        const SkinnedLodView mainSkinnedLodView = mainCamera
+            ? MakeSkinnedLodView(CameraViewConstants::BuildForDevice(
+                                     *mainCamera, context.GetActiveAspectRatio(), context.Device),
+                                 context.GetActiveRenderHeight())
+            : SkinnedLodView{};
         const DrawCommandView drawCommands = context.GetActiveDrawCommands();
         auto* meshes = context.Resources.Meshes;
         if (m_SceneRenderer && (meshes || context.SkinnedMeshes))
@@ -2941,6 +2966,46 @@ namespace NorvesLib::Core::Rendering
                                                                  meshBoundsByObject,
                                                                  context.SnapshotSkinnedMeshProxies,
                                                                  caster.Bounds);
+                if (caster.bSkinned)
+                {
+                    float shadowTexelSize = 0.0f;
+                    if (caster.bHasBounds && m_Settings.PointShadowResolution != 0u)
+                    {
+                        const Math::Vector3 center(caster.Bounds.CenterX, caster.Bounds.CenterY,
+                                                   caster.Bounds.CenterZ);
+                        const float texelScale = 2.0f / static_cast<float>(m_Settings.PointShadowResolution);
+                        for (uint32_t lightIndex = 0; lightIndex < lightCount; ++lightIndex)
+                        {
+                            const PointShadowLightSnapshot& light = snapshot->Lights[lightIndex];
+                            if (!PointShadowCasterIntersectsLight(caster.Bounds, light))
+                            {
+                                continue;
+                            }
+
+                            const float nearestDistance =
+                                std::sqrt(Math::VectorUtils::DistanceSquared(light.Position, center)) -
+                                caster.Bounds.Radius;
+                            const float lightTexelSize = nearestDistance * texelScale;
+                            if (!(lightTexelSize > 0.0f) || !std::isfinite(lightTexelSize))
+                            {
+                                shadowTexelSize = 0.0f;
+                                break;
+                            }
+                            if (shadowTexelSize == 0.0f || lightTexelSize < shadowTexelSize)
+                            {
+                                shadowTexelSize = lightTexelSize;
+                            }
+                        }
+                    }
+
+                    if (context.SkinnedMeshes->ResolvePartDraws(
+                            caster.Command.Skinned.FrameLease, caster.Command, mainSkinnedLodView,
+                            shadowTexelSize, caster.Command.Skinned.PartDraws) &&
+                        caster.Command.Skinned.PartDraws.empty())
+                    {
+                        continue;
+                    }
+                }
                 casters.push_back(caster);
             }
         }
