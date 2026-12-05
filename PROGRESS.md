@@ -15142,3 +15142,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 公開の印と装置の update-after-bind の機能・上限・上限の検査: 着地(直し 0 回)
 - U2 Vulkan の layout・プール・フレームの記述子の確保を印に対応させる: 着地(直し 0 回)
 - U3 作成の経路へ印を通し、1024 の上限を印の binding から外す: 着地(直し 0 回)
+
+## G18-GR104-RHI-UAB-ARRAY: RHI に update-after-bind・partially bound の CombinedImageSampler 配列を足す(2026-12-05、run 20261205-142248 の反復 2、完了)
+- Done: `DescriptorBinding::bUpdateAfterBind` を足した。印の付いた binding だけ、layout の binding flags に `UPDATE_AFTER_BIND | PARTIALLY_BOUND`、その set layout に `UPDATE_AFTER_BIND_POOL` を付ける。`VulkanDescriptorPool`(通常の作成)と `VulkanFrameDescriptorAllocator`(印付きの layout は別の pool の列)は `UPDATE_AFTER_BIND` 付きで作る。`CreateDescriptorSet`・`GetOrCreateDescriptorSetLayout`(形の並びと hash に印を含める)・`VulkanPipeline.cpp` のグラフィックス・コンピュート・レイトレーシングの set layout に印を通した。印の binding には 1024 の上限を当てず、`IsWithinDescriptorArrayLimits` が `maxPerStageDescriptorUpdateAfterBind*`・`maxDescriptorSetUpdateAfterBind*` の上限で数える(印の無いセットの数え方は前のまま)。`VulkanDevice.cpp` で `descriptorBindingSampledImageUpdateAfterBind`・`descriptorBindingPartiallyBound` を問い合わせて有効にし、可否と上限を `DeviceCapabilities::DescriptorUpdateAfterBind` に出す。非対応の装置と、印付きの layout への動的バッファの混在は、セットと共有 layout の作成では nullptr、パイプラインの作成では例外で失敗を返す。印の無い binding・layout・プールの作り方は変えていない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`VulkanDevice.cpp`・`VulkanPipeline.cpp`・`VulkanDescriptorSet.cpp` を再コンパイルし、Game.exe までリンク。`: error` は 0 件)。numstat の 2 通りは一致し、BOM と CRLF は元のまま。試験・撮影・計測は回さない決まり。
+- 既知の限界: 1024 要素を超える配列の実機での確保と、非対応の装置で呼び手が印の無い構成へ戻る動きは、印を付ける使い手が無いので動かしていない。印付きのセットの単独作成(`CreateDescriptorSet`)の pool は、印の無い作成と同じ 10 セット分。
+- 人が見るときの見どころ: この項目だけでは見た目は変わらない。使い手の G18-GR104-MASKED-ANYHIT ができたら、切り抜きの材質(葉・草)の光線の当たりで、アルファの抜けが効いていること。
+- Next: G18-GR104-MASKED-ANYHIT に `after: G18-GR104-RHI-UAB-ARRAY` を足して todo に戻す(判断役の決定 `blocked/resolved/G18-GR104-MASKED-ANYHIT.md` のとおり)。
