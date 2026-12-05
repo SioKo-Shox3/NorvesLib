@@ -94,6 +94,7 @@ namespace NorvesLib::Core::Rendering
         uint64_t SceneResyncCount = 0; // インスタンスを全部作り直した回数（全量の再同期で進む）
         uint64_t CameraId = 0;
         uint64_t SourceCameraId = 0;  // GameThread のカメラの識別（替わったらカメラの切れ目）
+        uint32_t CutSerial = 0;      // カメラのカットの数え（CameraProxy::CutSerial。替わったらカメラの切れ目）
         uint32_t ViewId = UINT32_MAX;
         uint32_t ViewportId = UINT32_MAX;
     };
@@ -110,7 +111,7 @@ namespace NorvesLib::Core::Rendering
         PacketGap,  // ゲームのフレームが飛んだ・戻った（パケットの破棄・描画の見送りを挟んだ）
         Generation, // シーンの世代が替わった
         Resync,     // インスタンスを全部作り直した（全量の再同期）
-        CameraCut,  // カメラが替わった
+        CameraCut,  // カメラが替わった・カットした
     };
 
     /** @brief ログの理由の文字列（MEGA_PREV_HIZ の reason=） */
@@ -174,7 +175,8 @@ namespace NorvesLib::Core::Rendering
         {
             return MegaPrevHiZStatus::Resync;
         }
-        if (previous.CameraId != current.CameraId || previous.SourceCameraId != current.SourceCameraId)
+        if (previous.CameraId != current.CameraId || previous.SourceCameraId != current.SourceCameraId ||
+            previous.CutSerial != current.CutSerial)
         {
             return MegaPrevHiZStatus::CameraCut;
         }
