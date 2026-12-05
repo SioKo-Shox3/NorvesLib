@@ -8,6 +8,7 @@
 // foliage はチャンクを FoliageCell とし、常駐の組が変わったときだけ種ごとの束を作り直す。
 // mega に色味・個体差の種・RT の印を渡し、mega と foliage の影に NVSCT の印を反映する。
 // foliage の影は結び付けと NVSCT の印に従い、無効なら束の ShadowDistance を 0 にする。
+// 散布の読み込みと解放に合わせ、MegaMesh のインポスターを登録・解除する。
 #pragma once
 
 #include "Asset/CookedScatterFormat.h"
@@ -17,6 +18,7 @@
 #include "Math/Vector3.h"
 #include "Object/EntityHandle.h"
 #include "Rendering/FoliageTypes.h"
+#include "Rendering/LayerImpostor.h"
 #include "Rendering/MegaGeometry/MegaGeometryTypes.h"
 #include "Rendering/SkyOcclusion.h"
 
@@ -50,6 +52,10 @@ namespace NorvesLib::Core::Scatter
         float ResidencyDistance = 128.0f;
         /// 小さいほど先に要求する。
         uint32_t Priority = 0;
+        /// 任意のインポスター記述。有効な Mega の種だけ読み込み時に登録する。
+        Rendering::MegaMeshImpostorDesc Impostor;
+        /// 登録を解除するまでテクスチャを保持する共有参照。空の場合は呼び出し側が寿命を保証する。
+        Container::TSharedPtr<const void> ImpostorResources;
     };
 
     struct ScatterBudget
@@ -195,6 +201,8 @@ namespace NorvesLib::Core::Scatter
         /// ビューは次の Update・固定や解放の操作・Unload・Clear まで有効。
         Container::Span<const ScatterResidencyEvent> GetResidencyLog(ScatterHandle handle) const;
         Component::MegaGeometryScatterComponent* GetMegaComponent(ScatterHandle handle, uint32_t speciesIndex) const;
+        /// 指定された散布の種がインポスターの登録を共有しているかを返す。
+        bool IsMegaImpostorRegistered(ScatterHandle handle, uint32_t speciesIndex) const;
         /// 範囲の単位は 64 行。該当しなければ first と count を 0 にする。
         void GetChunkRanges(ScatterHandle handle, uint32_t chunk, uint32_t species,
                             uint32_t& outFirst, uint32_t& outCount) const;
@@ -251,8 +259,18 @@ namespace NorvesLib::Core::Scatter
             Rendering::FoliageBatch FoliageTemplate;
             bool bCastShadow = true;
             bool bRayTracingExcluded = false;
+            bool bImpostorRegistered = false;
+            uint64_t ImpostorMegaMeshId = 0;
             Rendering::SkyOccluderSpeciesDesc SkyOccluderDesc;
             Container::VariableArray<ChunkUnit> Chunks;
+        };
+
+        struct MegaImpostorRegistration
+        {
+            World* WorldPtr;
+            uint64_t MegaMeshId;
+            uint64_t RefCount;
+            Container::TSharedPtr<const void> Resources;
         };
 
         struct ChunkState
@@ -314,6 +332,7 @@ namespace NorvesLib::Core::Scatter
         void PublishSkyOccluders();
 
         Container::VariableArray<ScatterState> m_Scatters;
+        Container::VariableArray<MegaImpostorRegistration> m_MegaImpostorRegistrations;
         ScatterBudget m_Budget;
         ScatterResidencyStats m_Stats;
         IScatterColliderListener* m_ColliderListener = nullptr;

@@ -20,6 +20,19 @@ namespace NorvesLib::Core::Scatter
         constexpr uint32_t kRangeRows = Component::MegaGeometryScatterComponent::kRangeRows;
         constexpr size_t kMaxLogEvents = 1u << 20;
 
+        bool HasImpostorSettings(const Rendering::MegaMeshImpostorDesc& desc)
+        {
+            const Rendering::MegaMeshImpostorDesc defaults;
+            return desc.AlbedoAtlas != defaults.AlbedoAtlas || desc.NormalAtlas != defaults.NormalAtlas ||
+                   desc.OrmAtlas != defaults.OrmAtlas || desc.DepthAtlas != defaults.DepthAtlas ||
+                   desc.Layout != defaults.Layout || desc.CellResolution != defaults.CellResolution ||
+                   desc.AxisCellCountX != defaults.AxisCellCountX || desc.AxisCellCountY != defaults.AxisCellCountY ||
+                   desc.AtlasWidth != defaults.AtlasWidth || desc.AtlasHeight != defaults.AtlasHeight ||
+                   desc.BoundsCenter != defaults.BoundsCenter || desc.BoundsRadius != defaults.BoundsRadius ||
+                   desc.SwitchScreenSize != defaults.SwitchScreenSize || desc.bCastShadow != defaults.bCastShadow ||
+                   desc.ShadowDistance != defaults.ShadowDistance;
+        }
+
         uint32_t PackMegaTint(const float (&tint)[3])
         {
             // NVSCT の色は倍率の半分なので 2 倍し、1 で打ち切って 8 ビットに四捨五入する。
@@ -388,6 +401,44 @@ namespace NorvesLib::Core::Scatter
             {
                 return fail();
             }
+            if (HasImpostorSettings(binding->Impostor))
+            {
+                if (!binding->Impostor.IsValid())
+                {
+                    LOG_WARNING("散布のインポスター記述が無効です species=%s", source.Name.c_str());
+                }
+                else
+                {
+                    const uint64_t meshId = binding->MegaMesh.Id;
+                    const auto registration = std::find_if(m_MegaImpostorRegistrations.begin(), m_MegaImpostorRegistrations.end(),
+                        [&world, meshId](const MegaImpostorRegistration& entry)
+                        {
+                            return entry.WorldPtr == &world && entry.MegaMeshId == meshId;
+                        });
+                    if (registration != m_MegaImpostorRegistrations.end())
+                    {
+                        // 同じメッシュには最初の記述とテクスチャの所有を使い続ける。
+                        ++registration->RefCount;
+                        species.bImpostorRegistered = true;
+                    }
+                    else if (auto* sceneView = world.GetSceneView();
+                             sceneView != nullptr && sceneView->SetMegaMeshImpostor(binding->MegaMesh, binding->Impostor))
+                    {
+                        m_MegaImpostorRegistrations.push_back({&world, meshId, 1, binding->ImpostorResources});
+                        species.bImpostorRegistered = true;
+                    }
+                    else
+                    {
+                        LOG_WARNING("散布のインポスターを SceneView に登録できませんでした species=%s", source.Name.c_str());
+                    }
+                    if (species.bImpostorRegistered)
+                    {
+                        species.ImpostorMegaMeshId = meshId;
+                    }
+                }
+                LOG_INFO_F("SCATTER_IMPOSTOR handle=%u species=%s registered=%d 散布のインポスター登録結果",
+                           scatter.Handle, source.Name.c_str(), species.bImpostorRegistered ? 1 : 0);
+            }
             ++megaCount;
         }
         LOG_INFO_F("SCATTER_LOAD handle=%u species=%zu mega=%u chunks=%zu instances=%llu 散布を読み込みました",
@@ -465,6 +516,28 @@ namespace NorvesLib::Core::Scatter
                 {
                     sceneView->SetMegaGeometryRayTracing(species.ComponentId, true);
                 }
+            }
+            if (species.bImpostorRegistered)
+            {
+                const auto registration = std::find_if(m_MegaImpostorRegistrations.begin(), m_MegaImpostorRegistrations.end(),
+                    [&scatter, &species](const MegaImpostorRegistration& entry)
+                    {
+                        return entry.WorldPtr == scatter.WorldPtr && entry.MegaMeshId == species.ImpostorMegaMeshId;
+                    });
+                if (registration != m_MegaImpostorRegistrations.end() && --registration->RefCount == 0)
+                {
+                    if (scatter.WorldPtr != nullptr && scatter.WorldPtr->HasFlag(OF_Initialized))
+                    {
+                        if (auto* sceneView = scatter.WorldPtr->GetSceneView())
+                        {
+                            sceneView->ClearMegaMeshImpostor({registration->MegaMeshId});
+                        }
+                    }
+                    // SceneView の登録を外してからテクスチャの共有参照を手放す。
+                    m_MegaImpostorRegistrations.erase(registration);
+                }
+                species.bImpostorRegistered = false;
+                species.ImpostorMegaMeshId = 0;
             }
             if (Entity* owner = ResolveOwner(scatter, species))
             {
@@ -1510,6 +1583,13 @@ namespace NorvesLib::Core::Scatter
         const auto* scatter = Find(handle);
         return scatter != nullptr && speciesIndex < scatter->Species.size()
                    ? ResolveMega(*scatter, scatter->Species[speciesIndex]) : nullptr;
+    }
+
+    bool ScatterSystem::IsMegaImpostorRegistered(ScatterHandle handle, uint32_t speciesIndex) const
+    {
+        const auto* scatter = Find(handle);
+        return scatter != nullptr && speciesIndex < scatter->Species.size() &&
+               scatter->Species[speciesIndex].bImpostorRegistered;
     }
 
     void ScatterSystem::GetChunkRanges(ScatterHandle handle, uint32_t chunk, uint32_t species,
