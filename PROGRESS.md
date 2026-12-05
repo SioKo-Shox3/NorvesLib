@@ -15308,3 +15308,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U9 LOD0 だけを焼いた split の資産でも LOD と部位の表を lease に渡す: 着地(直し 0 回)
 - U11 主人公のシルエットを主カメラの LOD の部位の範囲で描く: 着地(直し 0 回)
 - U10 点光源の影のテクセルを面の軸の向きの距離で求める: 着地(直し 0 回)
+- U12 計算スキニングの計画を主カメラの LOD の範囲ごとにし、影は段・面ごとに選ぶ元のインスタンスにする: 着地(直し 0 回)

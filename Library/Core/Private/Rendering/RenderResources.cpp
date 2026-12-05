@@ -1083,15 +1083,21 @@ namespace NorvesLib::Core::Rendering
         const DrawCommand& command,
         const SkinnedLodView& mainView,
         float shadowTexelWorldMeters,
-        Container::VariableArray<SkinnedPartDraw>& outPartDraws)
+        Container::VariableArray<SkinnedPartDraw>& outPartDraws,
+        Container::VariableArray<uint8_t>* outPartLods)
     {
         auto* impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
         if (!impl || !impl->SkinnedMeshes)
         {
             outPartDraws.clear();
+            if (outPartLods)
+            {
+                outPartLods->clear();
+            }
             return false;
         }
-        return impl->SkinnedMeshes->ResolvePartDraws(frameLease, command, mainView, shadowTexelWorldMeters, outPartDraws);
+        return impl->SkinnedMeshes->ResolvePartDraws(frameLease, command, mainView, shadowTexelWorldMeters,
+                                                    outPartDraws, outPartLods);
     }
 
     bool SkinnedMeshResources::MarkLastUse(

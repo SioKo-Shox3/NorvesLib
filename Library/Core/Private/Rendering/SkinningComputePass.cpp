@@ -35,27 +35,6 @@ namespace NorvesLib::Core::Rendering
             return bShadowCasterOutput ? context.GetActiveDrawCommands() : context.GetActiveOpaqueCommands();
         }
 
-        float ResolveShadowTexelMeters(const DrawCommand& draw, const VirtualShadowMapClipmap& clipmap,
-                                       const CameraProxy* camera, uint32_t renderHeight)
-        {
-            if (!clipmap.bEnabled || !camera)
-            {
-                return 0.0f;
-            }
-
-            Math::AABB worldBounds;
-            float distance = 0.0f;
-            if (draw.Skinned.bHasLocalBounds &&
-                ComputeSkinnedWorldBounds(draw.Skinned.LocalBounds, draw.Draw.WorldMatrix, worldBounds))
-            {
-                const Math::Vector3 cameraPosition(camera->PositionX, camera->PositionY, camera->PositionZ);
-                distance = ComputeSkinnedBoundsDistance(worldBounds, cameraPosition);
-            }
-            const int32_t level = SelectVirtualShadowMapLevel(clipmap.Settings, distance, camera->FieldOfView,
-                                                              static_cast<float>(renderHeight));
-            return level >= 0 ? clipmap.Levels[level].TexelMeters : 0.0f;
-        }
-
         RHI::DescriptorSetDesc MakeDescriptorSetDesc()
         {
             RHI::DescriptorSetDesc desc;
@@ -194,6 +173,9 @@ namespace NorvesLib::Core::Rendering
             planned.SourceIndexCount = draw.SourceIndexCount;
             planned.bCastShadow = draw.bCastShadow;
             planned.bMainViewVisible = draw.bMainViewVisible;
+            planned.bShadowLodPerSlice = draw.bShadowLodPerSlice;
+            planned.ShadowPartLodOffset = draw.ShadowPartLodOffset;
+            planned.ShadowPartLodCount = draw.ShadowPartLodCount;
         }
     }
 
@@ -383,6 +365,7 @@ namespace NorvesLib::Core::Rendering
         m_PlanDraws.clear();
         m_Plan.Clear();
         m_Instances.clear();
+        m_ShadowPartLods.clear();
         m_DroppedInstanceCount = 0;
         m_FrameDroppedSerial = 0;
         m_FrameDroppedInstanceCount = 0;
@@ -414,8 +397,19 @@ namespace NorvesLib::Core::Rendering
         m_MaxOutputVertices = std::min(maxOutputVertices, SKINNING_MAX_OUTPUT_VERTICES);
     }
 
+    Container::Span<const uint8_t> SkinningComputePass::GetShadowPartLods(const SkinningComputeInstance& instance) const
+    {
+        const uint64_t end = uint64_t{instance.ShadowPartLodOffset} + instance.ShadowPartLodCount;
+        if (instance.ShadowPartLodCount == 0 || end > m_ShadowPartLods.size())
+        {
+            return {};
+        }
+        return {m_ShadowPartLods.data() + instance.ShadowPartLodOffset, instance.ShadowPartLodCount};
+    }
+
     void SkinningComputePass::Declare(RenderGraphBuilder& builder)
     {
+        m_ShadowPartLods.clear();
         m_CurrentHandle = {};
         m_PreviousHandle = {};
         m_PlanDraws.clear();
@@ -436,12 +430,16 @@ namespace NorvesLib::Core::Rendering
         }
 
         SkinnedViewFrustum skinnedViewFrustum;
-        const CameraProxy* camera = context->GetActiveCamera();
-        if (camera && context->SnapshotScene && context->SnapshotScene->bSkinnedViewCulling)
+        SkinnedLodView lodView;
+        if (const CameraProxy* camera = context->GetActiveCamera())
         {
             const CameraViewConstants cameraConstants =
                 CameraViewConstants::BuildForDevice(*camera, context->GetActiveAspectRatio(), context->Device);
-            skinnedViewFrustum = MakeSkinnedViewFrustum(cameraConstants.ViewProjectionMatrix);
+            lodView = MakeSkinnedLodView(cameraConstants, context->GetActiveRenderHeight());
+            if (context->SnapshotScene && context->SnapshotScene->bSkinnedViewCulling)
+            {
+                skinnedViewFrustum = MakeSkinnedViewFrustum(cameraConstants.ViewProjectionMatrix);
+            }
         }
 
         // 主カメラに見える描画と、影の出力を読むときは視錐台外でも影を落とす描画を変形する。
@@ -456,11 +454,6 @@ namespace NorvesLib::Core::Rendering
             {
                 continue;
             }
-            const bool bMainViewVisible = IsSkinnedDrawInView(command, skinnedViewFrustum);
-            if (!bMainViewVisible && !(m_bShadowCasterOutput && command.Draw.bCastShadow))
-            {
-                continue;
-            }
             const auto& frameLease = (*context->SnapshotSkinnedMeshFrameLeases)[command.Skinned.FrameLeaseIndex];
             if (!frameLease || !frameLease->IsValid() || command.Skinned.BonePalette.empty())
             {
@@ -472,6 +465,8 @@ namespace NorvesLib::Core::Rendering
                 continue;
             }
 
+            const bool bMainViewVisible = IsSkinnedDrawInView(command, skinnedViewFrustum);
+            const bool bShadowCaster = m_bShadowCasterOutput && command.Draw.bCastShadow;
             SkinningComputePlanDraw draw;
             draw.CommandIndex = commandIndex;
             draw.FrameLeaseIndex = command.Skinned.FrameLeaseIndex;
@@ -480,11 +475,50 @@ namespace NorvesLib::Core::Rendering
             draw.SourceIndexCount = command.Draw.IndexCount;
             draw.bCastShadow = command.Draw.bCastShadow;
             draw.bMainViewVisible = bMainViewVisible;
-            m_PlanDraws.push_back(draw);
+
+            if (!frameLease->AssetLease->HasLodTables() || !context->SkinnedMeshes)
+            {
+                if (bMainViewVisible || bShadowCaster)
+                {
+                    m_PlanDraws.push_back(draw);
+                }
+                continue;
+            }
+
+            // 視錐台の外でも主カメラの LOD を更新し、影の LOD 選択の入力にする。
+            context->SkinnedMeshes->ResolvePartDraws(frameLease, command, lodView, 0.0f,
+                                                     m_DeclareParts, &m_DeclarePartLods);
+            if (bMainViewVisible && bResolveUsable)
+            {
+                for (const SkinnedPartDraw& part : m_DeclareParts)
+                {
+                    if (part.IndexCount == 0)
+                    {
+                        continue;
+                    }
+                    SkinningComputePlanDraw mainDraw = draw;
+                    mainDraw.SourceFirstIndex = part.FirstIndex;
+                    mainDraw.SourceIndexCount = part.IndexCount;
+                    mainDraw.bMainViewVisible = true;
+                    mainDraw.bCastShadow = false;
+                    m_PlanDraws.push_back(mainDraw);
+                }
+            }
+
+            // 影の元にはサブメッシュの範囲を載せ、0（メッシュ全体を表す値）は渡さない。
+            if (bShadowCaster && draw.SourceIndexCount != 0)
+            {
+                draw.bMainViewVisible = false;
+                draw.bCastShadow = true;
+                draw.bShadowLodPerSlice = true;
+                draw.ShadowPartLodOffset = static_cast<uint32_t>(m_ShadowPartLods.size());
+                draw.ShadowPartLodCount = static_cast<uint32_t>(m_DeclarePartLods.size());
+                m_PlanDraws.push_back(draw);
+                m_ShadowPartLods.insert(m_ShadowPartLods.end(), m_DeclarePartLods.begin(), m_DeclarePartLods.end());
+            }
         }
-        m_bShadowCastersOnly = !bResolveUsable;
         BuildSkinningComputePlan(m_PlanDraws.data(), static_cast<uint32_t>(m_PlanDraws.size()),
-                                 m_bShadowCastersOnly, m_MaxOutputVertices, m_Plan);
+                                 !bResolveUsable, m_MaxOutputVertices, m_Plan);
         m_DroppedInstanceCount = m_Plan.DroppedComponentCount;
         // 外した数はフレームの通し番号ごとに持ち、RenderingCoordinator が GetDroppedInstanceCountForFrame の合算を
         // 統計（SkinningComputeDroppedInstances）へ設定する。ログは初回だけ。
@@ -560,12 +594,6 @@ namespace NorvesLib::Core::Rendering
     {
         const DrawCommandView commands = SelectCommands(context, m_bShadowCasterOutput);
         const DrawCommandView opaqueCommands = context.GetActiveOpaqueCommands();
-        const CameraProxy* camera = context.GetActiveCamera();
-        const uint32_t renderHeight = context.GetActiveRenderHeight();
-        const SkinnedLodView mainView = camera
-            ? MakeSkinnedLodView(CameraViewConstants::BuildForDevice(*camera, context.GetActiveAspectRatio(), context.Device),
-                                 renderHeight)
-            : SkinnedLodView{};
         m_Compute.BeginFrame(context.FrameIndex, context.ResolveRenderFrameSerial());
         for (uint32_t componentIndex = 0; componentIndex < m_Plan.Components.size(); ++componentIndex)
         {
@@ -642,13 +670,12 @@ namespace NorvesLib::Core::Rendering
                 }
                 const DrawCommand& draw = commands.Data[planned.CommandIndex];
                 if (draw.Draw.PayloadKind != DrawPayloadKind::Skinned || draw.Draw.bInstanced ||
-                    draw.Draw.InstanceCount != 1 || draw.Skinned.FrameLeaseIndex != component.FrameLeaseIndex ||
-                    draw.Skinned.FrameLeaseIndex >= context.SnapshotSkinnedMeshFrameLeases->size())
+                    draw.Draw.InstanceCount != 1 || draw.Skinned.FrameLeaseIndex != component.FrameLeaseIndex)
                 {
                     continue;
                 }
-                const auto& drawLease = (*context.SnapshotSkinnedMeshFrameLeases)[draw.Skinned.FrameLeaseIndex];
-                if (!drawLease || !drawLease->IsValid())
+                if (planned.SourceIndexCount != 0 &&
+                    uint64_t{planned.SourceFirstIndex} + planned.SourceIndexCount > prepared.IndexCount)
                 {
                     continue;
                 }
@@ -665,10 +692,18 @@ namespace NorvesLib::Core::Rendering
                 }
                 instance.bOpaque = &draw >= opaqueCommands.Data && &draw < opaqueCommands.Data + opaqueCommands.Count;
                 instance.bMainViewVisible = planned.bMainViewVisible;
-                instance.bCastShadow = draw.Draw.bCastShadow;
+                instance.bCastShadow = planned.bCastShadow;
+                instance.bShadowLodPerSlice = planned.bShadowLodPerSlice;
+                instance.FrameLeaseIndex = draw.Skinned.FrameLeaseIndex;
+                instance.SubMeshIndex = draw.Draw.SubMeshIndex;
+                instance.MinLod = draw.Skinned.MinLod;
+                instance.ForcedLod = draw.Skinned.ForcedLod;
+                instance.MaxWorldScale = ComputeSkinnedMaxWorldScale(draw.Draw.WorldMatrix);
+                instance.ShadowPartLodOffset = planned.ShadowPartLodOffset;
+                instance.ShadowPartLodCount = planned.ShadowPartLodCount;
                 instance.Opacity = draw.Skinned.Opacity;
-                instance.SourceFirstIndex = draw.Draw.IndexOffset;
-                instance.SourceIndexCount = draw.Draw.IndexCount;
+                instance.SourceFirstIndex = planned.SourceFirstIndex;
+                instance.SourceIndexCount = planned.SourceIndexCount;
                 instance.VertexBase = component.VertexBase;
                 instance.VertexCount = component.VertexCount;
                 instance.IndexCount = prepared.IndexCount;
@@ -677,58 +712,7 @@ namespace NorvesLib::Core::Rendering
                 instance.PreviousVertexAddress = previousAddress != 0 ? previousAddress + byteOffset : 0;
                 // 計算シェーダーは入力の頂点 i を出力の VertexBase + i に書くので、この 2 つの先頭からの番号は一致する。
                 instance.SourceVertexAddress = dispatch.SkinVertices->GetDeviceAddress();
-                if (!drawLease->AssetLease->HasLodTables())
-                {
-                    m_Instances.push_back(instance);
-                    continue;
-                }
-
-                m_MainParts.clear();
-                m_ShadowParts.clear();
-                if (!m_bShadowCastersOnly && planned.bMainViewVisible)
-                {
-                    context.SkinnedMeshes->ResolvePartDraws(drawLease, draw, mainView, 0.0f, m_MainParts);
-                }
-                if (m_bShadowCasterOutput && draw.Draw.bCastShadow)
-                {
-                    const float shadowTexel = ResolveShadowTexelMeters(draw, context.PhysicalLighting.SunClipmap,
-                                                                       camera, renderHeight);
-                    context.SkinnedMeshes->ResolvePartDraws(drawLease, draw, mainView, shadowTexel, m_ShadowParts);
-                }
-
-                // 同じ描画の同じ索引範囲を、主カメラと影で共有する。
-                const auto firstInstance = m_Instances.size();
-                const auto appendParts = [&](const Container::VariableArray<SkinnedPartDraw>& parts,
-                                             bool bMainView, bool bShadow)
-                {
-                    for (const SkinnedPartDraw& part : parts)
-                    {
-                        if (part.IndexCount == 0 || part.FirstIndex >= prepared.IndexCount ||
-                            part.IndexCount > prepared.IndexCount - part.FirstIndex)
-                        {
-                            continue;
-                        }
-                        const auto existing = std::find_if(m_Instances.begin() + firstInstance, m_Instances.end(),
-                            [&](const SkinningComputeInstance& candidate)
-                            {
-                                return candidate.SourceFirstIndex == part.FirstIndex &&
-                                       candidate.SourceIndexCount == part.IndexCount;
-                            });
-                        if (existing != m_Instances.end())
-                        {
-                            existing->bMainViewVisible |= bMainView;
-                            existing->bCastShadow |= bShadow;
-                            continue;
-                        }
-                        instance.SourceFirstIndex = part.FirstIndex;
-                        instance.SourceIndexCount = part.IndexCount;
-                        instance.bMainViewVisible = bMainView;
-                        instance.bCastShadow = bShadow;
-                        m_Instances.push_back(instance);
-                    }
-                };
-                appendParts(m_MainParts, true, false);
-                appendParts(m_ShadowParts, false, true);
+                m_Instances.push_back(instance);
             }
         }
     }

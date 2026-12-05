@@ -229,9 +229,14 @@ namespace NorvesLib::Core::Rendering
         const DrawCommand& command,
         const SkinnedLodView& mainView,
         float shadowTexelWorldMeters,
-        Container::VariableArray<SkinnedPartDraw>& outPartDraws)
+        Container::VariableArray<SkinnedPartDraw>& outPartDraws,
+        Container::VariableArray<uint8_t>* outPartLods)
     {
         outPartDraws.clear();
+        if (outPartLods)
+        {
+            outPartLods->clear();
+        }
         if (!frameLease || !frameLease->IsValid() || !frameLease->AssetLease->HasLodTables())
         {
             return false;
@@ -276,7 +281,8 @@ namespace NorvesLib::Core::Rendering
             state->LastEpoch = m_PreparationEpoch;
         }
 
-        m_PartLodScratch.resize(parts.size());
+        auto& partLods = outPartLods ? *outPartLods : m_PartLodScratch;
+        partLods.assign(parts.size(), 0);
         for (size_t partIndex = 0; partIndex < parts.size(); ++partIndex)
         {
             if (parts[partIndex].SubMeshIndex != subMeshIndex)
@@ -298,10 +304,10 @@ namespace NorvesLib::Core::Rendering
                 const uint32_t shadowLod = SelectSkinnedShadowLod(gbufferLod, lods, maxScale, shadowTexelWorldMeters);
                 drawLod = ApplySkinnedLodLimits(shadowLod, lodCount, skinned.MinLod, skinned.ForcedLod);
             }
-            m_PartLodScratch[partIndex] = static_cast<uint8_t>(drawLod);
+            partLods[partIndex] = static_cast<uint8_t>(drawLod);
         }
 
-        BuildSkinnedPartDraws(tables, subMeshIndex, m_PartLodScratch, outPartDraws);
+        BuildSkinnedPartDraws(tables, subMeshIndex, partLods, outPartDraws);
         return true;
     }
 
