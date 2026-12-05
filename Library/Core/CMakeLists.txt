@@ -357,6 +357,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/SharedResourceRegistry.cpp
     Private/Rendering/RenderResources.cpp
     Private/Rendering/ImpostorBake.cpp
+    Private/Rendering/LayerImpostorAsset.cpp
     Private/Rendering/ImpostorMath.cpp
     Private/Rendering/TextureAssetRuntime.cpp
     Private/Rendering/SkinnedMeshGpuStore.cpp
@@ -916,6 +917,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/RenderResources.h
     Public/Rendering/ImpostorBake.h
     Public/Rendering/ImpostorMath.h
+    Public/Rendering/LayerImpostorAsset.h
     Public/Rendering/RenderThread.h
     Public/Rendering/RenderWorld.h
     Public/Rendering/Screen.h
