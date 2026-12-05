@@ -480,6 +480,37 @@ function Test-OnlyTarget {
     return $false
 }
 
+function Test-CookStateAssetMatch {
+    param(
+        [object]$State,
+        [string]$CookedPackage,
+        [string]$LogicalPath,
+        [string]$Kind,
+        [string]$Variant
+    )
+
+    if (-not (Test-PropertyExists -Object $State -Name "asset")) {
+        return $false
+    }
+    $asset = $State.asset
+    if ($null -eq $asset) {
+        return $false
+    }
+
+    # 保存された鍵の欄が欠けている場合も、焼き直しの対象にする。
+    foreach ($name in @("cooked_package", "logical_path", "kind", "variant")) {
+        $property = $asset.PSObject.Properties[$name]
+        if (($null -eq $property) -or ($property.Value -isnot [string])) {
+            return $false
+        }
+    }
+
+    return ($asset.cooked_package -eq $CookedPackage) -and
+        ($asset.logical_path -ceq $LogicalPath) -and
+        ($asset.kind -ceq $Kind) -and
+        ($asset.variant -ceq $Variant)
+}
+
 function Invoke-CookEntry {
     param(
         [string]$SetName,
@@ -566,7 +597,9 @@ function Invoke-CookEntry {
         else {
             try {
                 $state = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
-                $stampMatches = if ($IsTerrain -and (Test-PropertyExists -Object $state -Name "terrain_stamp")) {
+                $stampMatches = if (-not (Test-CookStateAssetMatch -State $state -CookedPackage $CookedPackage -LogicalPath $LogicalPath -Kind $Kind -Variant $Variant)) {
+                    $false
+                } elseif ($IsTerrain -and (Test-PropertyExists -Object $state -Name "terrain_stamp")) {
                     $state.terrain_stamp -eq $terrainStamp
                 } else {
                     $state.stamp -eq $stamp
@@ -594,7 +627,7 @@ function Invoke-CookEntry {
         catch {
             # 状態ファイルが壊れていれば焼き直す
         }
-        if ((Test-PropertyExists -Object $state -Name "asset") -and ($null -ne $state.asset)) {
+        if (Test-CookStateAssetMatch -State $state -CookedPackage $CookedPackage -LogicalPath $LogicalPath -Kind $Kind -Variant $Variant) {
             $hasTerrainStamp = Test-PropertyExists -Object $state -Name "terrain_stamp"
             $stampMatches = if ($IsTerrain -and $hasTerrainStamp) {
                 $state.terrain_stamp -eq $terrainStamp
