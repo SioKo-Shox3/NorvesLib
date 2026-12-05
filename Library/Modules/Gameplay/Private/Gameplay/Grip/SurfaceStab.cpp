@@ -253,14 +253,13 @@ namespace NorvesLib::Modules::Gameplay::Grip
             return;
         }
         const auto jointWorld = pose.JointModelMatrices[fallbackJoint] * pose.OwnerWorld;
-        const float determinant = Math::MatrixUtils::Determinant(jointWorld);
-        if (!std::isfinite(determinant) || determinant == 0.0f)
+        Math::Matrix4x4 inverseJointWorld;
+        if (!SurfaceAttachComponent::TryInvertTransform(jointWorld, inverseJointWorld))
         {
             NotifyRejected(rejection, StabMissReason::InvalidInput);
             return;
         }
-        const auto offset = Math::MatrixUtils::TransformPointRowVector(Math::MatrixUtils::InverseScaleInvariant(jointWorld),
-                                                                       result.WorldPosition);
+        const auto offset = Math::MatrixUtils::TransformPointRowVector(inverseJointWorld, result.WorldPosition);
         if (!std::isfinite(offset.x) || !std::isfinite(offset.y) || !std::isfinite(offset.z))
         {
             NotifyRejected(rejection, StabMissReason::InvalidInput);

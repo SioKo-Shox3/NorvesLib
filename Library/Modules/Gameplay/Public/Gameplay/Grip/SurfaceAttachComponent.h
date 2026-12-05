@@ -61,6 +61,8 @@ namespace NorvesLib::Modules::Gameplay::Grip
         float GetCurrentDepth() const { return m_CurrentDepth; }
 
         static Math::Matrix4x4 BuildFrameMatrix(const Core::Animation::SurfaceAnchorFrame& frame);
+        /// 変換の逆行列を、小さいスケールでも桁を落とさずに求める。特異・非有限なら false を返し、出力を変えない。
+        static bool TryInvertTransform(const Math::Matrix4x4& matrix, Math::Matrix4x4& outInverse);
         /// 評価済みの姿勢を借りる。失敗時は出力を変えない。
         static bool TryMakePoseView(const Core::Component::SkinnedMeshComponent& mesh, const Core::Entity& owner,
                                     Core::Animation::SurfaceAnchorPoseView& outPose,

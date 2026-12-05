@@ -88,6 +88,40 @@ namespace NorvesLib::Modules::Gameplay::Grip
             Math::Vector4(p.x, p.y, p.z, 1.0f));
     }
 
+    bool SurfaceAttachComponent::TryInvertTransform(const Math::Matrix4x4& matrix, Math::Matrix4x4& outInverse)
+    {
+        const auto inverse = Math::MatrixUtils::InverseScaleInvariant(matrix);
+        for (int row = 0; row < 4; ++row)
+        {
+            for (int column = 0; column < 4; ++column)
+            {
+                if (!std::isfinite(matrix.m[row][column]) || !std::isfinite(inverse.m[row][column]))
+                {
+                    return false;
+                }
+            }
+        }
+
+        // 浮動小数点の積の丸め誤差を許容しつつ、特異時に返る単位行列を検出する。
+        constexpr float kIdentityTolerance = 1e-3f;
+        const auto product = matrix * inverse;
+        // 平行移動の行では大きな値同士が打ち消し合うため、左上の 3×3 だけを照合する。
+        for (int row = 0; row < 3; ++row)
+        {
+            for (int column = 0; column < 3; ++column)
+            {
+                const float expected = row == column ? 1.0f : 0.0f;
+                if (!(std::abs(product.m[row][column] - expected) <= kIdentityTolerance))
+                {
+                    return false;
+                }
+            }
+        }
+
+        outInverse = inverse;
+        return true;
+    }
+
     bool SurfaceAttachComponent::TryMakePoseView(const Core::Component::SkinnedMeshComponent& mesh,
                                                   const Core::Entity& owner,
                                                   Core::Animation::SurfaceAnchorPoseView& outPose,
@@ -142,15 +176,23 @@ namespace NorvesLib::Modules::Gameplay::Grip
             return false;
         }
 
-        const auto anchorLocalPosition = Math::MatrixUtils::TransformPointRowVector(
-            Math::MatrixUtils::Inverse(pose.OwnerWorld), frame.Position);
+        Math::Matrix4x4 inverseOwnerWorld;
+        if (!TryInvertTransform(pose.OwnerWorld, inverseOwnerWorld))
+        {
+            return false;
+        }
+        const auto anchorLocalPosition = Math::MatrixUtils::TransformPointRowVector(inverseOwnerWorld, frame.Position);
         if (!IsFinite(anchorLocalPosition))
         {
             return false;
         }
 
         const auto frameMatrix = BuildFrameMatrix(frame);
-        const auto inverseFrame = Math::MatrixUtils::Inverse(frameMatrix);
+        Math::Matrix4x4 inverseFrame;
+        if (!TryInvertTransform(frameMatrix, inverseFrame))
+        {
+            return false;
+        }
         const auto propWorld = owner->GetWorldTransform();
         const auto propMatrix = Math::MatrixUtils::CreateWorldRowVector(propWorld.position, propWorld.rotation,
                                                                        propWorld.scale);
@@ -326,8 +368,13 @@ namespace NorvesLib::Modules::Gameplay::Grip
             return;
         }
 
-        const auto anchorLocalPosition = Math::MatrixUtils::TransformPointRowVector(
-            Math::MatrixUtils::Inverse(pose.OwnerWorld), frame.Position);
+        Math::Matrix4x4 inverseOwnerWorld;
+        if (!TryInvertTransform(pose.OwnerWorld, inverseOwnerWorld))
+        {
+            Detach(ESurfaceDetachReason::InvalidFrame);
+            return;
+        }
+        const auto anchorLocalPosition = Math::MatrixUtils::TransformPointRowVector(inverseOwnerWorld, frame.Position);
         if (!IsFinite(anchorLocalPosition))
         {
             Detach(ESurfaceDetachReason::InvalidFrame);
