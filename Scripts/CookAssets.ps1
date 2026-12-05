@@ -498,21 +498,29 @@ function Invoke-CookEntry {
         [bool]$IsNvtrnTerrain = $false
     )
 
-    $isMissingUntargeted = $false
-    # 対象外の項目が既存のマニフェストにあれば、埋め込みの画像も含めて引き継ぐ
+    $script:LastCookEntryMissingUntargeted = $false
+    # 同じパッケージと論理パスの親項目があれば、埋め込みの画像も含めて引き継ぐ
     if (($script:OnlyPatterns.Count -gt 0) -and (-not (Test-OnlyTarget -LogicalPath $LogicalPath))) {
         $carried = @($script:PreviousAssets | Where-Object {
                 ($_.cooked_package -eq $CookedPackage) -or $_.cooked_package.StartsWith("$CookedPackage.")
             })
-        if (($carried.Count -ge 1) -and ($carried[0].cooked_package -eq $CookedPackage)) {
+        $carriedParent = $carried | Where-Object {
+            ($_.cooked_package -eq $CookedPackage) -and ($_.logical_path -eq $LogicalPath)
+        } | Select-Object -First 1
+        if ($null -ne $carriedParent) {
             $script:untouchedCount++
             return $carried
         }
         if ($script:CheckStampsOnly) {
             return @()
         }
-        $isMissingUntargeted = $true
+        $script:LastCookEntryMissingUntargeted = $true
         Write-Host "COOK_ASSETS cooked_missing_untargeted=$LogicalPath"
+    }
+
+    if ($IsNvtrnTerrain) {
+        Initialize-NvtrnTerrainStampSources
+        $StampTexts += $script:NvtrnTerrainStampSourcePaths
     }
 
     $missing = @($SourceTexts | Where-Object { -not (Test-Path -LiteralPath (Resolve-RepoPath $_) -PathType Leaf) })
@@ -629,7 +637,7 @@ function Invoke-CookEntry {
     # AssetCook の標準出力が関数の戻り値（項目）に混ざらないよう、ホストへ流す
     & $script:AssetCookPath @arguments | Out-Host
     if ($LASTEXITCODE -ne 0) {
-        if ($isMissingUntargeted) {
+        if ($script:LastCookEntryMissingUntargeted) {
             Write-Host "COOK_ASSETS failed_missing_untargeted=$LogicalPath exit=$LASTEXITCODE"
             Remove-Item -LiteralPath $script:TemporaryManifestPath -ErrorAction SilentlyContinue
             return $null
@@ -915,13 +923,8 @@ foreach ($specFile in $specFiles) {
             $cookArguments += @("--generate", $generate)
             $isTerrain = $generate -match '^terrain-tile:'
             $isNvtrnTerrain = $generate -match '^terrain-tile:nvtrn:(outer:)?\d+,\d+$'
-            if ($isNvtrnTerrain -and (($OnlyPatterns.Count -eq 0) -or (Test-OnlyTarget -LogicalPath $logicalPath))) {
-                Initialize-NvtrnTerrainStampSources
-                $stampTexts += $NvtrnTerrainStampSourcePaths
-            }
-            $isPlacementTerrain = ($generate -match '^terrain-tile:dem:\d+,\d+$') -and `
-                ($logicalPath -match '^Models/WastelandTerrain/WastelandDem_\d+_\d+\.generated$') -and `
-                (($OnlyPatterns.Count -eq 0) -or (Test-OnlyTarget -LogicalPath $logicalPath))
+            $isPlacementTerrain = ($generate -match '^terrain-tile:dem:\d+,\d+$') -and
+                ($logicalPath -match '^Models/WastelandTerrain/WastelandDem_\d+_\d+\.generated$')
         }
         $asset = Invoke-CookEntry -SetName $setName -PackageRootName $packageRoot -Variant $variant -Kind "model" `
             -LogicalPath $logicalPath -CookedPackage $cookedPackage -EntryName $entryName -Item $model `
@@ -929,7 +932,8 @@ foreach ($specFile in $specFiles) {
             -IsTerrain $isTerrain -IsNvtrnTerrain $isNvtrnTerrain
         if ($null -ne $asset) {
             $aggregateAssets += $asset
-            if ($isPlacementTerrain) {
+            if ($isPlacementTerrain -and
+                (($OnlyPatterns.Count -eq 0) -or (Test-OnlyTarget -LogicalPath $logicalPath) -or $script:LastCookEntryMissingUntargeted)) {
                 $placementGroundSelected = $true
             }
         }
@@ -1160,8 +1164,8 @@ if ($existingJson -ne $aggregateJson) {
     Write-TextUtf8 -Path $AggregateManifestPath -Text $aggregateJson
 }
 
-# DEM の区画が今回の対象に含まれるときだけ、集約済みの参照から接地用の格子を更新する。
-# 地形以外だけの絞り込み・印だけの確認・元の DEM が欠けた実行・-SkipPlacementGround を付けた実行では呼ばない。
+# 対象の DEM 区画か、未登録の対象外から処理した DEM 区画がマニフェストに載るとき、接地用の格子を更新する。
+# 引き継いだ区画だけでは更新しない。印だけの確認と -SkipPlacementGround を付けた実行では書き出さない。
 if ($placementGroundSelected -and -not $SkipPlacementGround) {
     $placementGroundPath = Join-Path $ResolvedRuntimeRoot "Terrain/WastelandPlacementGround.bin"
     $placementArguments = @(
