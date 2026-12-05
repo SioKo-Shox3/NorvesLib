@@ -15244,3 +15244,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U8 Entity の SetActive(false) を部分木の Component へ後順で知らせ、GhostPoseComponent がその呼び出しの中で子と履歴を回収する: 着地(直し 0 回)
 - U9 ghost の場面の scheduled の分岐で、代役のクリップが無いときに落ちないようにする: 着地(直し 0 回)
 - U10 GhostPoseComponent と GhostPoseSet に目的のコメントと公開関数の doc コメントを日本語で足し、タスクの verify のビルドを通す: 着地(直し 0 回)
+## G10-GR64-GHOST-POSE 持ち主の無効化の回収（2026-12-06、run 20261205-232806 の反復 1、完了）
+- Done: `Component` に公開の仮想関数 `OnOwnerDeactivated()`（既定は何もしない）を足した。`Entity::SetActive(false)` は描画の dirty を立てた後、同じ呼び出しの中で部分木の Component へ後順（子の Entity の Component が先、親が後）に知らせる。子と Component の配列は写しを取ってから回し、破棄予約されたものは飛ばす。有効へ戻したときは知らせない。
+- Done: `GhostPoseComponent` は `OnOwnerDeactivated()` を受けて `DestroyGhosts()` を呼び、持ち主か祖先を無効にした呼び出しの中で残像の子の回収（Tick の中は World の遅延の破棄、外はその場）と履歴の消去を始める。同じフレームで無効から有効へ戻しても、前の子と履歴は使わない。Tick の通し番号の途切れによる回収は残した。
+- Done: ghost の場面の scheduled で、代役のクリップが無いか長さが正でないときは予告を作らず、既存の 5 秒の失敗の印（`reason=no_ghosts`）で終える。`GhostPoseComponent.h`・`GhostPoseComponent.cpp`・`GhostPoseSet.h` に目的のコメントと、公開関数・PROPERTY・メンバの説明を日本語で足した（コメントだけで振る舞いは同じ）。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（タスクの verify のビルドの行）が、3 単位を積んだ木で終了コード 0、`: error`・`error LNK`・`fatal error` 0 件、`Game.exe` のリンクまで。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、触った新規の 3 ファイルは BOM 付き CRLF のまま。試験は作らない・回さない決まりで作らず回していない。
+- Notes: 要起票: 物理で動く持ち主の `History` は位置を PoseFinalize の時点で取るため、同じフレームの固定ステップで動いた分だけ描画の位置から 1 歩ずれる（ショーケースの代役は World の Tick の前に位置を置くので出ない）。
+- Notes: 要起票: Prefab の書き出し（`PrefabAsset.cpp` の `BuildEntitySubtreeSnapshot`）が一時の印（`OF_Transient`）を見ず、残像の子を Prefab に入れる。
