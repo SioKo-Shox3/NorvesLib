@@ -2973,7 +2973,6 @@ namespace NorvesLib::Core::Rendering
                     {
                         const Math::Vector3 center(caster.Bounds.CenterX, caster.Bounds.CenterY,
                                                    caster.Bounds.CenterZ);
-                        const float texelScale = 2.0f / static_cast<float>(m_Settings.PointShadowResolution);
                         for (uint32_t lightIndex = 0; lightIndex < lightCount; ++lightIndex)
                         {
                             const PointShadowLightSnapshot& light = snapshot->Lights[lightIndex];
@@ -2982,10 +2981,9 @@ namespace NorvesLib::Core::Rendering
                                 continue;
                             }
 
-                            const float nearestDistance =
-                                std::sqrt(Math::VectorUtils::DistanceSquared(light.Position, center)) -
-                                caster.Bounds.Radius;
-                            const float lightTexelSize = nearestDistance * texelScale;
+                            // キューブの各面では、面の軸方向の距離がテクセルの幅を決める。
+                            const float lightTexelSize = ComputeSkinnedCubeFaceTexelMeters(
+                                center, caster.Bounds.Radius, light.Position, m_Settings.PointShadowResolution);
                             if (!(lightTexelSize > 0.0f) || !std::isfinite(lightTexelSize))
                             {
                                 shadowTexelSize = 0.0f;
