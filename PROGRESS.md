@@ -15231,3 +15231,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: シーンの保存（`SceneSerializer::CaptureWorld`）が一時の印の Entity（部分木ごと）と Component を除き、除いた数を INFO のログに出すようにした（今まで `OF_Transient` を見ている所は無かった）。
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify のビルドの行から試験のターゲットを外した形）が、4 単位を積んだ木で終了コード 0、`: error`・`error LNK`・`fatal error` 0 件、`Game.exe` のリンクまで（出力 `.harness/runs/20261205-195840/verify-G10-GR64-GHOST-POSE-U4-build-Game-Debug.txt` の最後の回）。各単位で Core の Debug ビルドが終了コード 0、numstat の 2 通りが一致。
 - Notes: 既知の限界。History の段 0 は最も新しい件で、間隔より短い分だけ過去の姿勢になる（本体とほぼ重なる）。三角形の上限 200000・不透明度（近 0.5・遠 0.1）・History の間隔 0.05 秒は仮の既定値。本体の三角形数は持ち主の `MinLod` の LOD の値で見積もる（実際の描画はより粗いことがある）。Prefab への書き出し（`BuildEntitySubtreeSnapshot` を直に使う経路）は一時の印を見ないので、残像の子を持つ Entity を Prefab にすると子が入る。描画の前フレームの姿勢の履歴（`SkinnedPoseHistory::Record`）は毎フレーム作り直すので、子を消しても残骸は残らない。
+- U5 起動時に GhostPoseComponent の型を登録し、新規起動で保存シーンを読んでも持ち主の設定を落とさない: 着地(直し 0 回)
