@@ -317,23 +317,6 @@ namespace NorvesLib::RHI::Vulkan
                 AccelerationStructure
             };
 
-            // 印付きのセットで最後に Vulkan へ書き込んだ解決後の値。
-            // Update() では今の解決後の値と比較し、差分を書き込む。
-            struct WrittenDescriptor
-            {
-                bool bWritten = false;
-                ResourceType type = ResourceType::Buffer;
-                vk::DescriptorBufferInfo bufferInfo{};
-                vk::DescriptorImageInfo imageInfo{};
-                vk::AccelerationStructureKHR accelerationStructureHandle{};
-
-                // 保存したハンドルが別の資源に再利用されないよう、書き込んだ資源を保持する。
-                BufferPtr buffer;
-                TexturePtr texture;
-                SamplerPtr sampler;
-                AccelerationStructurePtr accelerationStructure;
-            };
-
             ResourceType type = ResourceType::Buffer;
             BufferPtr buffer;
             TexturePtr texture;
@@ -342,9 +325,31 @@ namespace NorvesLib::RHI::Vulkan
             uint64_t offset = 0;
             uint64_t range = VK_WHOLE_SIZE;
             int32_t mipLevel = -1; // -1 = 全ミップ（デフォルト）、0+ = 特定ミップ
-            WrittenDescriptor written;
 
             void AssignInputs(const BindingInfo& info);
+        };
+
+        // 印付きのセットで最後に Vulkan へ書き込んだ解決後の値。
+        // Update() では今の解決後の値と比較し、差分を書き込む。
+        struct WrittenDescriptor
+        {
+            bool bWritten = false;
+            BindingInfo::ResourceType type = BindingInfo::ResourceType::Buffer;
+            vk::DescriptorBufferInfo bufferInfo{};
+            vk::DescriptorImageInfo imageInfo{};
+            vk::AccelerationStructureKHR accelerationStructureHandle{};
+
+            // 保存したハンドルが別の資源に再利用されないよう、書き込んだ資源を保持する。
+            BufferPtr buffer;
+            TexturePtr texture;
+            SamplerPtr sampler;
+            AccelerationStructurePtr accelerationStructure;
+        };
+
+        struct DescriptorSlot
+        {
+            WrittenDescriptor written;
+            bool bPendingWrite = false;
         };
 
         UnorderedMap<uint32_t, BindingInfo> m_bindings;
@@ -352,6 +357,10 @@ namespace NorvesLib::RHI::Vulkan
         /** @brief 配列bindingの要素。キーは (binding << 32) | 要素番号。 */
         UnorderedMap<uint64_t, BindingInfo> m_arrayElementBindings;
 
+        // 印付きのセットだけ、配列束縛と同じキーで設定の印と書き込み結果を持つ。
+        UnorderedMap<uint64_t, DescriptorSlot> m_descriptorSlots;
+
+        void AssignBindingInputs(BindingInfo& binding, const BindingInfo& info, uint64_t slotKey);
         void CreatePipelineLayout();
         vk::DescriptorType GetVkDescriptorType(uint32_t binding) const;
         uint32_t GetDescriptorCount(uint32_t binding) const;
