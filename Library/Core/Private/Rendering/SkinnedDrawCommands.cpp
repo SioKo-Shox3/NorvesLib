@@ -85,6 +85,8 @@ namespace NorvesLib::Core::Rendering
                 command.Skinned.BonePalette = proxy.BonePalette;
                 command.Skinned.LocalBounds = proxy.AnimatedBounds;
                 command.Skinned.bHasLocalBounds = proxy.bHasAnimatedBounds;
+                command.Skinned.MinLod = proxy.MinLod;
+                command.Skinned.ForcedLod = proxy.ForcedLod;
                 packet->DrawCommands.push_back(std::move(command));
                 ++range.Count;
             }

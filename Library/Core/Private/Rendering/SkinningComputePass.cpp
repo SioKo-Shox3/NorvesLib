@@ -173,6 +173,9 @@ namespace NorvesLib::Core::Rendering
             planned.SourceIndexCount = draw.SourceIndexCount;
             planned.bCastShadow = draw.bCastShadow;
             planned.bMainViewVisible = draw.bMainViewVisible;
+            planned.bShadowLodPerSlice = draw.bShadowLodPerSlice;
+            planned.ShadowPartLodOffset = draw.ShadowPartLodOffset;
+            planned.ShadowPartLodCount = draw.ShadowPartLodCount;
         }
     }
 
@@ -362,6 +365,7 @@ namespace NorvesLib::Core::Rendering
         m_PlanDraws.clear();
         m_Plan.Clear();
         m_Instances.clear();
+        m_ShadowPartLods.clear();
         m_DroppedInstanceCount = 0;
         m_FrameDroppedSerial = 0;
         m_FrameDroppedInstanceCount = 0;
@@ -393,8 +397,19 @@ namespace NorvesLib::Core::Rendering
         m_MaxOutputVertices = std::min(maxOutputVertices, SKINNING_MAX_OUTPUT_VERTICES);
     }
 
+    Container::Span<const uint8_t> SkinningComputePass::GetShadowPartLods(const SkinningComputeInstance& instance) const
+    {
+        const uint64_t end = uint64_t{instance.ShadowPartLodOffset} + instance.ShadowPartLodCount;
+        if (instance.ShadowPartLodCount == 0 || end > m_ShadowPartLods.size())
+        {
+            return {};
+        }
+        return {m_ShadowPartLods.data() + instance.ShadowPartLodOffset, instance.ShadowPartLodCount};
+    }
+
     void SkinningComputePass::Declare(RenderGraphBuilder& builder)
     {
+        m_ShadowPartLods.clear();
         m_CurrentHandle = {};
         m_PreviousHandle = {};
         m_PlanDraws.clear();
@@ -415,12 +430,16 @@ namespace NorvesLib::Core::Rendering
         }
 
         SkinnedViewFrustum skinnedViewFrustum;
-        const CameraProxy* camera = context->GetActiveCamera();
-        if (camera && context->SnapshotScene && context->SnapshotScene->bSkinnedViewCulling)
+        SkinnedLodView lodView;
+        if (const CameraProxy* camera = context->GetActiveCamera())
         {
             const CameraViewConstants cameraConstants =
                 CameraViewConstants::BuildForDevice(*camera, context->GetActiveAspectRatio(), context->Device);
-            skinnedViewFrustum = MakeSkinnedViewFrustum(cameraConstants.ViewProjectionMatrix);
+            lodView = MakeSkinnedLodView(cameraConstants, context->GetActiveRenderHeight());
+            if (context->SnapshotScene && context->SnapshotScene->bSkinnedViewCulling)
+            {
+                skinnedViewFrustum = MakeSkinnedViewFrustum(cameraConstants.ViewProjectionMatrix);
+            }
         }
 
         // 主カメラに見える描画と、影の出力を読むときは視錐台外でも影を落とす描画を変形する。
@@ -435,11 +454,6 @@ namespace NorvesLib::Core::Rendering
             {
                 continue;
             }
-            const bool bMainViewVisible = IsSkinnedDrawInView(command, skinnedViewFrustum);
-            if (!bMainViewVisible && !(m_bShadowCasterOutput && command.Draw.bCastShadow))
-            {
-                continue;
-            }
             const auto& frameLease = (*context->SnapshotSkinnedMeshFrameLeases)[command.Skinned.FrameLeaseIndex];
             if (!frameLease || !frameLease->IsValid() || command.Skinned.BonePalette.empty())
             {
@@ -451,6 +465,8 @@ namespace NorvesLib::Core::Rendering
                 continue;
             }
 
+            const bool bMainViewVisible = IsSkinnedDrawInView(command, skinnedViewFrustum);
+            const bool bShadowCaster = m_bShadowCasterOutput && command.Draw.bCastShadow;
             SkinningComputePlanDraw draw;
             draw.CommandIndex = commandIndex;
             draw.FrameLeaseIndex = command.Skinned.FrameLeaseIndex;
@@ -459,7 +475,47 @@ namespace NorvesLib::Core::Rendering
             draw.SourceIndexCount = command.Draw.IndexCount;
             draw.bCastShadow = command.Draw.bCastShadow;
             draw.bMainViewVisible = bMainViewVisible;
-            m_PlanDraws.push_back(draw);
+
+            if (!frameLease->AssetLease->HasLodTables() || !context->SkinnedMeshes)
+            {
+                if (bMainViewVisible || bShadowCaster)
+                {
+                    m_PlanDraws.push_back(draw);
+                }
+                continue;
+            }
+
+            // 視錐台の外でも主カメラの LOD を更新し、影の LOD 選択の入力にする。
+            context->SkinnedMeshes->ResolvePartDraws(frameLease, command, lodView, 0.0f,
+                                                     m_DeclareParts, &m_DeclarePartLods);
+            if (bMainViewVisible && bResolveUsable)
+            {
+                for (const SkinnedPartDraw& part : m_DeclareParts)
+                {
+                    if (part.IndexCount == 0)
+                    {
+                        continue;
+                    }
+                    SkinningComputePlanDraw mainDraw = draw;
+                    mainDraw.SourceFirstIndex = part.FirstIndex;
+                    mainDraw.SourceIndexCount = part.IndexCount;
+                    mainDraw.bMainViewVisible = true;
+                    mainDraw.bCastShadow = false;
+                    m_PlanDraws.push_back(mainDraw);
+                }
+            }
+
+            // 影の元にはサブメッシュの範囲を載せ、0（メッシュ全体を表す値）は渡さない。
+            if (bShadowCaster && draw.SourceIndexCount != 0)
+            {
+                draw.bMainViewVisible = false;
+                draw.bCastShadow = true;
+                draw.bShadowLodPerSlice = true;
+                draw.ShadowPartLodOffset = static_cast<uint32_t>(m_ShadowPartLods.size());
+                draw.ShadowPartLodCount = static_cast<uint32_t>(m_DeclarePartLods.size());
+                m_PlanDraws.push_back(draw);
+                m_ShadowPartLods.insert(m_ShadowPartLods.end(), m_DeclarePartLods.begin(), m_DeclarePartLods.end());
+            }
         }
         BuildSkinningComputePlan(m_PlanDraws.data(), static_cast<uint32_t>(m_PlanDraws.size()),
                                  !bResolveUsable, m_MaxOutputVertices, m_Plan);
@@ -614,13 +670,12 @@ namespace NorvesLib::Core::Rendering
                 }
                 const DrawCommand& draw = commands.Data[planned.CommandIndex];
                 if (draw.Draw.PayloadKind != DrawPayloadKind::Skinned || draw.Draw.bInstanced ||
-                    draw.Draw.InstanceCount != 1 || draw.Skinned.FrameLeaseIndex != component.FrameLeaseIndex ||
-                    draw.Skinned.FrameLeaseIndex >= context.SnapshotSkinnedMeshFrameLeases->size())
+                    draw.Draw.InstanceCount != 1 || draw.Skinned.FrameLeaseIndex != component.FrameLeaseIndex)
                 {
                     continue;
                 }
-                const auto& drawLease = (*context.SnapshotSkinnedMeshFrameLeases)[draw.Skinned.FrameLeaseIndex];
-                if (!drawLease || !drawLease->IsValid())
+                if (planned.SourceIndexCount != 0 &&
+                    uint64_t{planned.SourceFirstIndex} + planned.SourceIndexCount > prepared.IndexCount)
                 {
                     continue;
                 }
@@ -637,10 +692,18 @@ namespace NorvesLib::Core::Rendering
                 }
                 instance.bOpaque = &draw >= opaqueCommands.Data && &draw < opaqueCommands.Data + opaqueCommands.Count;
                 instance.bMainViewVisible = planned.bMainViewVisible;
-                instance.bCastShadow = draw.Draw.bCastShadow;
+                instance.bCastShadow = planned.bCastShadow;
+                instance.bShadowLodPerSlice = planned.bShadowLodPerSlice;
+                instance.FrameLeaseIndex = draw.Skinned.FrameLeaseIndex;
+                instance.SubMeshIndex = draw.Draw.SubMeshIndex;
+                instance.MinLod = draw.Skinned.MinLod;
+                instance.ForcedLod = draw.Skinned.ForcedLod;
+                instance.MaxWorldScale = ComputeSkinnedMaxWorldScale(draw.Draw.WorldMatrix);
+                instance.ShadowPartLodOffset = planned.ShadowPartLodOffset;
+                instance.ShadowPartLodCount = planned.ShadowPartLodCount;
                 instance.Opacity = draw.Skinned.Opacity;
-                instance.SourceFirstIndex = draw.Draw.IndexOffset;
-                instance.SourceIndexCount = draw.Draw.IndexCount;
+                instance.SourceFirstIndex = planned.SourceFirstIndex;
+                instance.SourceIndexCount = planned.SourceIndexCount;
                 instance.VertexBase = component.VertexBase;
                 instance.VertexCount = component.VertexCount;
                 instance.IndexCount = prepared.IndexCount;

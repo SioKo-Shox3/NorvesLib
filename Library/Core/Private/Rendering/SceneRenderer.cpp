@@ -620,6 +620,24 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
+        const bool bHasLodTables = asset->HasLodTables();
+        const auto& partDraws = command.Skinned.PartDraws;
+        if (bHasLodTables)
+        {
+            if (partDraws.empty())
+            {
+                return false;
+            }
+            for (const SkinnedPartDraw& part : partDraws)
+            {
+                if (part.IndexCount == 0u || part.IndexCount % 3u != 0u ||
+                    static_cast<uint64_t>(part.FirstIndex) + part.IndexCount > asset->GetIndices().size())
+                {
+                    return false;
+                }
+            }
+        }
+
         if (!skinnedMeshResources->MarkLastUse(command.Skinned.Prepared, command.Skinned.FrameLease))
         {
             return false;
@@ -628,26 +646,41 @@ namespace NorvesLib::Core::Rendering
         commandList->SetDescriptorSet(descriptorSet, descriptorSetSlot);
         commandList->SetVertexBuffer(command.Skinned.Prepared.VertexBuffer, 0, 0);
         commandList->SetIndexBuffer(command.Skinned.Prepared.IndexBuffer, 0, RHI::IndexType::Uint32);
-        uint32_t drawnShellCount = 1u;
-        if (command.Skinned.PassKind == SkinnedMeshPassKind::GBuffer && command.Skinned.ShellCount > 1u)
+        const bool bGBuffer = command.Skinned.PassKind == SkinnedMeshPassKind::GBuffer;
+        const uint32_t drawnShellCount = bGBuffer ? command.Skinned.ShellCount : 1u;
+        const auto recordIndexedDraw = [&](uint32_t indexCount, uint32_t firstIndex)
         {
-            drawnShellCount = command.Skinned.ShellCount;
-            commandList->DrawIndexedInstanced(range.IndexCount, drawnShellCount, range.IndexOffset, 0, 0);
+            if (drawnShellCount > 1u)
+            {
+                commandList->DrawIndexedInstanced(indexCount, drawnShellCount, firstIndex, 0, 0);
+            }
+            else
+            {
+                commandList->DrawIndexed(indexCount, firstIndex, 0);
+            }
+
+            ++stats.DrawCallCount;
+            stats.TriangleCount += (indexCount / 3u) * drawnShellCount;
+            if (bGBuffer)
+            {
+                ++stats.SkinnedGBufferDrawCallCount;
+            }
+            else
+            {
+                ++stats.SkinnedShadowDrawCallCount;
+            }
+        };
+
+        if (bHasLodTables)
+        {
+            for (const SkinnedPartDraw& part : partDraws)
+            {
+                recordIndexedDraw(part.IndexCount, part.FirstIndex);
+            }
         }
         else
         {
-            commandList->DrawIndexed(range.IndexCount, range.IndexOffset, 0);
-        }
-
-        ++stats.DrawCallCount;
-        stats.TriangleCount += (range.IndexCount / 3u) * drawnShellCount;
-        if (command.Skinned.PassKind == SkinnedMeshPassKind::GBuffer)
-        {
-            ++stats.SkinnedGBufferDrawCallCount;
-        }
-        else if (command.Skinned.PassKind == SkinnedMeshPassKind::Shadow)
-        {
-            ++stats.SkinnedShadowDrawCallCount;
+            recordIndexedDraw(range.IndexCount, range.IndexOffset);
         }
         return true;
     }
