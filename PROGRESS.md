@@ -15284,3 +15284,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 取り付けの直し(ソケットからの引き継ぎ・姿勢の欠けで外す・メッシュの Component の照合と LOD の数え・速度の起点・相手ローカルのアンカー点): 着地(直し 0 回)
 - U7 突き立ての選別を接触時の攻撃のデータと刀身の先端で行い、空の anchorJoints を拒否する: 着地(直し 0 回)
 - U8 ロックオンの注視点を相手の描画のワールド変換で求める(タスクの最後の単位): 着地(直し 0 回)
+
+## G10-GR19-ANCHOR-ATTACH の差し戻しの直し(2026-12-06、run 20261205-220410 の反復 3〜4、完了)
+- Done: 取り付けで、刺さった物に `SocketAttachmentComponent` が付いていれば外して今のワールドの姿勢を引き継ぎ、表面へ置いたあと描画の補間の履歴を `ResetRenderInterpolation` で捨てる(戦闘スライスの口のソケットの剣が、刺さったあと描画で口へ戻らない)。姿勢のパレットが取れない・ローカルのアンカー点が非有限のときも `InvalidFrame` で外し、`OnPulled`・LOD の固定の解放・公開の標本の消去を一度に行う。相手の破棄予約でも外す。
+- Done: 取り付けたときの `SkinnedMeshComponent` の Component の id を覚えて毎フレーム照合し、違えば `MeshChanged` で外す。LOD0 の固定は (相手, メッシュの Component の id) で数え、戻すのは同じ Component が残っているときだけ。取り付けの姿勢 frame0 を `SurfaceAnchorMotion` の起点にして、次のフレームから GR20 へ速度を渡す。
+- Done: 当たりの評価の時点の hitbox の攻撃のデータ(`bStab`・深さ・秒)と攻撃の通し番号を当たりの標本に持たせ、突き立ては配送のあとの hitbox の今のデータでなくそれを使う(配送の購読者がデータを差し替えても選別が変わらない)。レイの始点は `InterpolateCombatPose(Previous, Current, event.S)` で戻した接触の時刻の刀身の先端。`*.hurtboxes.json` の明示した空の `anchorJoints` は読み込みで拒否する(キーの省略は今までどおり部位の関節へ)。
+- Done: `SurfaceAnchorLockOnTarget` の注視点は、相手ローカルのアンカー点(PostPhysics の評価のときの相手のワールドの逆で移したもの)に、相手の描画のワールド変換の回転・スケールを含む行列を当てて求める(スキンの描画と同じ `CreateWorldRowVector`)。平行移動の差だけを足す前の式はやめた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(全単位を着地した先頭と同じ木で `SurfaceAnchorLockOnTarget.cpp` を再コンパイルし、Game.exe までリンク。新しいコンパイラの警告なし)。numstat の 2 通りは一致。試験・撮影・計測は回さない決まりなので回していない(done-when (6) の試験も作っていない)。
+- 既知の限界: 相手が描画の補間に入っていて刺さった物が入っていない組では、刺さった物は物理のワールドの変換に置かれるので、描画では補間の分だけ表面からずれて見えうる(注視点は描画の空間で求める)。`*.attack.json`・`*.hurtboxes.json` に `stab`・`anchorJoints` を書いた資産はまだ無く、戦闘スライスで突き立てが起きる場面は無い。
