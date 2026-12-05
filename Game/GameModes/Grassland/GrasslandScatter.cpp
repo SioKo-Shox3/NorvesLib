@@ -46,6 +46,8 @@ namespace Game::GameModes
         {
             LayerImpostorAssetStatus Status;
             AnsiString MetadataPath;
+            // Mega のメッシュを読めず、アトラスの読み込みに進まなかった種。
+            bool bMeshFailed = false;
         };
 
         struct ImpostorRegistration
@@ -72,6 +74,12 @@ namespace Game::GameModes
             return {status, std::move(metadataPath)};
         }
 
+        // Mega のメッシュを読めなかった種の結果。アトラスは読まず、予定していたパスだけを残す。
+        ImpostorLoadResult MakeMeshFailedResult(const Asset::CookedScatterSpecies& species)
+        {
+            return {LayerImpostorAssetStatus::Failed, MakeLayerImpostorMetadataPath(species.LodPaths[0]), true};
+        }
+
         [[maybe_unused]] const char* GetImpostorStatusName(LayerImpostorAssetStatus status)
         {
             switch (status)
@@ -93,7 +101,8 @@ namespace Game::GameModes
                 LOG_INFO_F("GRASSLAND_IMPOSTOR scatter=%s species=%s atlas=%s status=%s registered=%d "
                            "焼いたインポスターのアトラスの登録結果",
                            scatterName, registration.SpeciesName.c_str(), registration.Asset.MetadataPath.c_str(),
-                           GetImpostorStatusName(registration.Asset.Status),
+                           registration.Asset.bMeshFailed ? "mesh_failed" :
+                                                            GetImpostorStatusName(registration.Asset.Status),
                            registration.Asset.Status == LayerImpostorAssetStatus::Loaded &&
                                handle != Scatter::kInvalidScatterHandle &&
                                system.IsMegaImpostorRegistered(handle, registration.SpeciesIndex) ? 1 : 0);
@@ -381,6 +390,7 @@ namespace Game::GameModes
                 if (!binding.MegaMesh.IsValid())
                 {
                     // 未結合の種は ScatterSystem::Load が一度だけ警告する。
+                    impostors.push_back({speciesIndex, species.Name, MakeMeshFailedResult(species)});
                     continue;
                 }
                 binding.bCastShadow = true;
@@ -455,6 +465,7 @@ namespace Game::GameModes
             {
                 LOG_WARNING_F("GRASSLAND_FOREST path=%s species=%s メッシュを読めません",
                               kForestPath, species.Name.c_str());
+                impostors.push_back({speciesIndex, species.Name, MakeMeshFailedResult(species)});
                 LogImpostorRegistrations(system, Scatter::kInvalidScatterHandle, "forest", impostors);
                 return Scatter::kInvalidScatterHandle;
             }

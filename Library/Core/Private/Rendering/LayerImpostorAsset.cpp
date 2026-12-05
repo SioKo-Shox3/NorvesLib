@@ -304,4 +304,4 @@ namespace NorvesLib::Core::Rendering
         outAsset = std::move(loaded);
         return LayerImpostorAssetStatus::Loaded;
     }
-} // namespace NorvesLib::Core::Rendering
+} // 名前空間 NorvesLib::Core::Rendering

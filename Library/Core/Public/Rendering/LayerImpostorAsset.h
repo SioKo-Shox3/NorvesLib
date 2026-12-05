@@ -47,4 +47,4 @@ namespace NorvesLib::Core::Rendering
                                                    const LayerImpostorAssetParams& params,
                                                    TextureResources& textures,
                                                    LayerImpostorAsset& outAsset);
-} // namespace NorvesLib::Core::Rendering
+} // 名前空間 NorvesLib::Core::Rendering
