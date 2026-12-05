@@ -1,7 +1,7 @@
 ﻿#include "Gameplay/Grip/SurfaceAnchorLockOnTarget.h"
 
 #include "Gameplay/Grip/SurfaceAttachComponent.h"
-#include "Math/Transform.h"
+#include "Math/MatrixUtils.h"
 #include "Object/Entity.h"
 #include "Object/World.h"
 
@@ -54,15 +54,22 @@ namespace NorvesLib::Modules::Gameplay::Grip
         }
 
         const auto& frame = attach->GetAnchorFrame();
-        const auto& position = frame.Position;
-        if (!frame.bValid || !std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z))
+        const auto local = attach->GetAnchorLocalPosition();
+        if (!frame.bValid || !std::isfinite(local.x) || !std::isfinite(local.y) || !std::isfinite(local.z))
         {
             return false;
         }
 
-        // 相手の描画補間による平行移動をアンカーの位置に反映する。
-        const auto renderOffset = target->GetRenderWorldTransform().position - target->GetWorldTransform().position;
-        out = {position + renderOffset, m_Radius};
+        // 相手ローカルのアンカー点に回転とスケールを含む描画用のワールド変換を適用し、描画中のスキン上の注視点を求める。
+        const auto render = target->GetRenderWorldTransform();
+        const auto renderMatrix = Math::MatrixUtils::CreateWorldRowVector(render.position, render.rotation, render.scale);
+        const auto point = Math::MatrixUtils::TransformPointRowVector(renderMatrix, local);
+        if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z))
+        {
+            return false;
+        }
+
+        out = {point, m_Radius};
         return true;
     }
 } // namespace NorvesLib::Modules::Gameplay::Grip
