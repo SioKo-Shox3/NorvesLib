@@ -15085,3 +15085,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 部位の境界と部位ごとの絞り込み（G10-GR63-PART-CULL）、巨大な資産での頂点の変形の量と描画・VSM の塊の数の計測（G10-GR63-GIANT-CHECK）。
 - Notes: VSM の影の元は段・面ごとに LOD を選ぶので、1 つの描画が LOD の違う範囲の塊の組に分かれうる。視錐台の外で影も落とさない表のある描画も、計算スキニングの `Declare` で主カメラの LOD を解決する（描画は積まない）。RT の BLAS（`SkinnedRtStore`）は今もサブメッシュの範囲（LOD0）を使う。
 - U14 従来の点光源の影で、光源ごとのテクセルで影の LOD の範囲を選ぶ: 着地(直し 0 回)
+## G10-GR63-LOD-RUNTIME 点光源の影の光源ごとの LOD（2026-12-05、run 20261205-143939 の反復 1）
+- Done: 従来の点光源の影（キューブマップ）で、骨格つきメッシュの影の LOD を光源ごとに選ぶようにした。投影物ごとに主カメラの部位の LOD（ヒステリシスの更新と `MinLod`・`ForcedLod` の適用を含む）を 1 回だけ解決して全光源で共有し、光源ごとにその光源の位置から `ComputeSkinnedCubeFaceTexelMeters` でテクセルを 1 回求め、`BuildSkinnedShadowPartDraws` でその光源の部位の範囲を作って 6 面の描画へ写す。交わる全光源の最小テクセルを 1 つ取って全光源へ同じ範囲を写す処理は消した。テクセルが 0 か有限でない光源では GBuffer の LOD のまま描く。表のある資産でその光源の範囲が空なら描かない。表の無い資産の経路は変えていない（全体を 1 回描く）。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が着地した変更と同じ内容で `: error`・`error LNK`・`fatal error` 0 件、`Core.lib`・`Game.exe` のリンクまで（出力 `.harness/runs/20261205-143939/verify-G10-GR63-LOD-RUNTIME-U14-build-Game-Debug.txt`）。試験・GPU の試験・FLIP や golden による比較は作らない・回さない決まり。撮影・計測の確かめも回さない決まり。
+- 人が見るときの見どころ: LOD を焼いたスキンの体に寄ったり離れたりして、部位の LOD の切り替わりのちらつきが無いか。近い点光源と遠い点光源の 2 灯で照らし、遠い光源の影が近い光源に引きずられず粗い LOD になり、近い光源の影の輪郭が粗くならないか。`SetForcedLod`・`SetMinLod` を付けた体で本体・影・シルエットが同じ制限に従うか。
+- Next: 部位の境界と部位ごとの絞り込み（G10-GR63-PART-CULL）、巨大な資産での頂点の変形の量と描画・VSM の塊の数の計測（G10-GR63-GIANT-CHECK）。
+- Notes: 既知の限界。(1) ヒステリシスの状態はビューを区別せずコンポーネントごとに 1 つで、1 フレームに別のカメラのビューが複数あると、ビューをまたいだヒステリシスは効かない（毎回その場で収まるので壊れはしない）。(2) VSM では 1 つの描画が LOD の違う塊の組に分かれうるので、`MAX_CASTER_CHUNKS` に対する塊の数は G10-GR63-GIANT-CHECK で見る。(3) LOD の閾値（画面の誤差 1 px・上げ 1.0・下げ 0.8、影は誤差/テクセル ≤ 1）は `DefaultSkinnedLodSettings` の仮の既定値。
