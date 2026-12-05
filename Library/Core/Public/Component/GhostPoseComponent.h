@@ -1,4 +1,12 @@
 ﻿// スキンの姿勢を標本化し、三角形の予算内で残像を表示する。
+// 持ち主の SkinnedMeshComponent と同じ資産・材質を使うスキンを、段ごとに子 Entity として置く。
+// 子は OF_Transient でシーンに保存されない。SetExternalAnimationDriven で外部駆動にし、SubmitLocalPose で姿勢を渡す。
+// ClipTimes はクリップの指定時刻を標本化し、Scheduled は実行時の GhostPoseSet 配列で攻撃を予告する。
+// History は PoseFinalize で同じフレームの局所姿勢とワールド変換を組にしてリングバッファに記録する。
+// Animation 群（優先度 100）で残像を更新し、本体と残像の三角形が TriangleBudget に収まるよう段数を抑え、
+// 必要に応じて SetMinLod で各段に粗い LOD を割り当てる。
+// 持ち主の破棄、Disable、持ち主か祖先の SetActive(false) で子を回収する。
+// 資産の差し替えや、本体スキンの無効化・非表示を検出したときも既存の子を回収する。
 #pragma once
 
 #include "Animation/GhostPoseSet.h"
@@ -21,22 +29,33 @@ namespace NorvesLib::Core::Component
 {
     class SkinnedMeshComponent;
 
+    /// 各段へ渡す姿勢と変換の取得方式。
     enum class GhostPoseMode : uint8_t
     {
+        /// 指定範囲の時刻でクリップを標本化し、持ち主に重ねる。
         ClipTimes,
+        /// 実行時に設定した予告の各段を、指定したワールド変換で表示する。
         Scheduled,
+        /// 記録した姿勢とワールド変換を、新しい順に表示する。
         History
     };
 
+    /// 残像の段数、予告の保持件数、履歴の記録件数の上限。
     inline constexpr uint32_t kMaxGhostPoseStages = 16;
 
+    /// 三角形予算から求めた残像の段数と、各段に割り当てる LOD の計画。
     struct GhostLodPlan
     {
+        /// 計画に含まれる残像の段数。
         uint32_t StageCount = 0;
+        /// 段ごとに SetMinLod に渡す LOD 番号。先頭の StageCount 件が有効。
         Container::FixedArray<uint32_t, kMaxGhostPoseStages> MinLods =
             Container::FixedArray<uint32_t, kMaxGhostPoseStages>(0);
+        /// 本体と計画に含まれる全段の三角形数の見積もり。
         uint64_t TotalTriangles = 0;
+        /// 予算から先に差し引く本体の三角形数の見積もり。
         uint64_t OwnerTriangles = 0;
+        /// 段ごとの三角形数の見積もり。先頭の StageCount 件が有効。
         Container::FixedArray<uint64_t, kMaxGhostPoseStages> StageTriangles =
             Container::FixedArray<uint64_t, kMaxGhostPoseStages>(0);
     };
@@ -57,27 +76,44 @@ namespace NorvesLib::Core::Component
         void EndPlay() override;
         void Enable() override;
         void Disable() override;
+        /// 持ち主か祖先の SetActive(false) に応じて子の回収を始め、履歴を消去する。
         void OnOwnerDeactivated() override;
         void OnPropertyApplied(const ClassProperty& property) override;
 
+        /// Animation 群で残像の子を作成・回収し、方式ごとの姿勢と表示を更新する。
+        /// deltaTime はアニメーションの経過秒数で、履歴の記録間隔を数えるために使う。
         void TickGhosts(float deltaTime);
 
+        /// 残像の方式を設定し、方式が変わったときは履歴を消去する。
         void SetMode(GhostPoseMode mode);
+        /// 設定されている残像の方式を返す。
         GhostPoseMode GetMode() const { return Mode.Get(); }
+        /// ClipTimes と History の希望段数を設定する。計画時に上限と予算を適用する。
         void SetStageCount(uint32_t count) { StageCount = count; }
+        /// 設定されている希望段数を返す。
         uint32_t GetStageCount() const { return StageCount.Get(); }
+        /// 本体と残像の LOD 計画に使う合計の三角形予算を設定する。
         void SetTriangleBudget(uint32_t budget) { TriangleBudget = budget; }
+        /// 設定されている三角形予算を、三角形の個数で返す。
         uint32_t GetTriangleBudget() const { return TriangleBudget.Get(); }
+        /// ClipTimes で標本化する開始・終了時刻を秒で設定する。
+        /// 標本化時は各時刻をクリップ内に収め、負の endSeconds はクリップ末尾として扱う。
         void SetClipTimeRange(float startSeconds, float endSeconds);
 
+        /// 予告の配列を先頭から上限までコピーして差し替え、標本化のキャッシュを消去する。
         void SetScheduledPoses(Container::Span<const Animation::GhostPoseSet> poses);
+        /// 予告の配列と標本化のキャッシュを消去する。
         void ClearScheduledPoses();
+        /// 現在保持している予告の配列を参照で返す。
         const Container::VariableArray<Animation::GhostPoseSet>& GetScheduledPoses() const { return m_ScheduledPoses; }
+        /// 履歴の記録件数、書き込み位置、経過時間を初期化し、保留中の記録を取り消す。
         void ClearHistory();
 
         /// 残像の子を破棄する。必要な段は次の Tick で作り直す。
         void DestroyGhosts();
+        /// 現存する残像の子 Entity を数える。非表示の子も含む。
         uint32_t GetActiveGhostCount() const;
+        /// 現在の LOD 計画に含まれる本体と全段の三角形数の見積もりを返す。
         uint64_t GetPlannedTriangleCount() const { return m_LodPlan.TotalTriangles; }
 
         /// 予算内に収まる残像の段数を返す。
@@ -87,9 +123,18 @@ namespace NorvesLib::Core::Component
         /// 直前の TickGhosts で表示した残像と本体の三角形数の見積もりを返す。
         uint64_t GetVisibleTriangleCount() const { return m_VisibleTriangleCount; }
 
+        /// 0 始まりの段番号から子 Entity のオブジェクト ID を返す。対象がなければ 0 を返す。
         uint64_t GetGhostEntityId(uint32_t index) const;
+        /// 0 始まりの段番号から子のスキンを探す。対象がないか破棄待ちなら nullptr を返す。
         SkinnedMeshComponent* FindGhostMesh(uint32_t index) const;
 
+        /// 本体分を差し引いた予算で段数を決め、後続段の最粗 LOD 分を確保しながら各段に収まる最細 LOD を選ぶ。
+        /// @param ownerTriangles 本体の三角形数の見積もり。
+        /// @param lodTriangles 各 LOD の三角形数。最も細かい LOD から最も粗い LOD の順。
+        /// @param fallbackTriangles LOD 別の三角形数が空の場合に使う、残像一段あたりの三角形数。
+        /// @param requestedStages 希望する残像の段数。kMaxGhostPoseStages を上限とする。
+        /// @param budget 本体と残像に割り当てる三角形の合計予算。
+        /// @return 採用した段数、各段の LOD と三角形数、および本体を含めた合計。合計には予算を超えた本体分も含む。
         static GhostLodPlan PlanGhostLods(uint64_t ownerTriangles, Container::Span<const uint32_t> lodTriangles,
                                           uint64_t fallbackTriangles, uint32_t requestedStages, uint64_t budget);
 
@@ -97,16 +142,27 @@ namespace NorvesLib::Core::Component
         void OnEcsRowAttached() override;
         void OnEcsRowDetaching() override;
 
+        // 姿勢と変換の取得方式。
         PROPERTY(GhostPoseMode, Mode)
+        // ClipTimes と History の希望段数。Scheduled の希望段数は予告の件数で決まる。
         PROPERTY(uint32_t, StageCount)
+        // ClipTimes で使うクリップ名。空欄または該当する名前がなければ本体のクリップを使う。
         PROPERTY(Container::String, ClipName)
+        // ClipTimes の標本化開始時刻（秒）。
         PROPERTY(float, ClipStartSeconds)
+        // ClipTimes の標本化終了時刻（秒）。負値はクリップ末尾を表す。
         PROPERTY(float, ClipEndSeconds)
+        // ClipTimes で段間の時刻を配分する無次元の指数。1 は等間隔。
         PROPERTY(float, TimeDistributionExponent)
+        // History の記録間隔（秒）。記録時は 1/240 秒を下限とする。
         PROPERTY(float, HistoryIntervalSeconds)
+        // ClipTimes と History の先頭段の不透明度（0 が透明、1 が不透明）。
         PROPERTY(float, OpacityNear)
+        // ClipTimes と History で複数段あるときの末尾段の不透明度（0 が透明、1 が不透明）。
         PROPERTY(float, OpacityFar)
+        // ClipTimes と History で不透明度を補間する無次元の指数。1 は線形補間。
         PROPERTY(float, OpacityCurveExponent)
+        // 本体と残像の LOD 計画に使う合計予算（三角形の個数）。
         PROPERTY(uint32_t, TriangleBudget)
 
     private:

@@ -1,4 +1,7 @@
-﻿#include "Component/GhostPoseComponent.h"
+﻿// GhostPoseComponent の子 Entity の管理と、残像の姿勢・LOD の更新を実装する。
+// Animation 群で必要な子を用意して姿勢と表示を更新し、History では PoseFinalize 群で同じフレームの姿勢とワールド変換を記録する。
+// 再利用する子はシーンに保存せず、持ち主の終了・無効化や本体スキンの変更に応じて回収する。
+#include "Component/GhostPoseComponent.h"
 
 #include "Animation/SkeletalAssetResource.h"
 #include "Component/AnimatorComponent.h"
