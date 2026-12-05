@@ -621,7 +621,7 @@ namespace NorvesLib::Core::Scatter
         }
     } // 無名名前空間
 
-    void ScatterSystem::RetireMegaImpostor(Container::TSharedPtr<const void> resources)
+    void ScatterSystem::RetireMegaImpostor(World* world, Container::TSharedPtr<const void> resources)
     {
         if (!resources)
         {
@@ -631,7 +631,7 @@ namespace NorvesLib::Core::Scatter
         {
             // 描画先は Engine の生成時に 1 回だけ結ぶ前提。
             // 描画先がないと前の描画先のパケットが片付いたか確かめられないため、Clear か破棄まで保持する。
-            m_RetiredMegaImpostors.push_back({nullptr, 0, 0, 0, 0, std::move(resources)});
+            m_RetiredMegaImpostors.push_back({world, nullptr, 0, 0, 0, 0, std::move(resources)});
             return;
         }
         // パケットはハンドルだけを持ち、最後の所有参照を落とすとストアからハンドルが即座に消える。
@@ -639,13 +639,37 @@ namespace NorvesLib::Core::Scatter
         const uint64_t outstanding = stats.GameFrames - (stats.RenderFrames + stats.Dropped);
         // 記録中と待機中の最大 2 個に加え、ハンドルを写した作成中のパケットが 1 個ありうる。
         m_RetiredMegaImpostors.push_back({
+            world,
             m_RenderWorld,
             stats.GameFrames,
             m_RenderWorld->GetStats().FrameNumber,
             stats.GameFrames + 1,
             stats.RenderFrames + std::min(uint64_t{2}, outstanding) + 1,
             std::move(resources)});
-        CollectRetiredMegaImpostors();
+    }
+
+    void ScatterSystem::EraseRetiredMegaImpostors(const auto& shouldErase)
+    {
+        Container::VariableArray<World*> releasedWorlds;
+        const auto end = std::remove_if(m_RetiredMegaImpostors.begin(), m_RetiredMegaImpostors.end(),
+            [&](const RetiredMegaImpostor& entry)
+            {
+                if (!shouldErase(entry))
+                {
+                    return false;
+                }
+                if (entry.WorldPtr != nullptr &&
+                    std::find(releasedWorlds.begin(), releasedWorlds.end(), entry.WorldPtr) == releasedWorlds.end())
+                {
+                    releasedWorlds.push_back(entry.WorldPtr);
+                }
+                return true;
+            });
+        m_RetiredMegaImpostors.erase(end, m_RetiredMegaImpostors.end());
+        for (auto* world : releasedWorlds)
+        {
+            UnwatchUnusedWorld(world);
+        }
     }
 
     void ScatterSystem::CollectRetiredMegaImpostors()
@@ -657,38 +681,33 @@ namespace NorvesLib::Core::Scatter
         const bool bInitialized = m_RenderWorld->IsInitialized();
         const auto stats = bInitialized ? m_RenderWorld->GetFramePacingStats() : Rendering::RenderThread::FramePacingStats{};
         const uint64_t frameNumber = m_RenderWorld->GetStats().FrameNumber;
-        const auto end = std::remove_if(m_RetiredMegaImpostors.begin(), m_RetiredMegaImpostors.end(),
+        EraseRetiredMegaImpostors(
             [&](const RetiredMegaImpostor& entry)
             {
                 return entry.RenderWorld == m_RenderWorld &&
                        (!bInitialized || IsRetiredMegaImpostorSafe(entry, stats, frameNumber));
             });
-        m_RetiredMegaImpostors.erase(end, m_RetiredMegaImpostors.end());
     }
 
     void ScatterSystem::DrainRetiredMegaImpostors()
     {
-        CollectRetiredMegaImpostors();
-        if (m_RetiredMegaImpostors.empty() || m_RenderWorld == nullptr || !m_RenderWorld->IsInitialized())
+        if (m_RetiredMegaImpostors.empty() || m_RenderWorld == nullptr)
         {
             return;
         }
 
-        // WaitForRender が待てるのは提出済みのパケットだけ。EndFrame 前の項目と別の RenderWorld の項目は、
-        // 後の回収で安全を確認できるまで、または ScatterSystem の破棄まで保持する。
+        // 待機前の時点で、退役後に EndFrame が進んだ項目だけを選ぶ。
         const uint64_t frameNumber = m_RenderWorld->GetStats().FrameNumber;
-        const auto canWaitForRetirement = [&](const RetiredMegaImpostor& entry)
+        const auto shouldErase = [renderWorld = m_RenderWorld, frameNumber](const RetiredMegaImpostor& entry)
         {
-            return entry.RenderWorld == m_RenderWorld && frameNumber >= entry.EndedFramesAtRetire + 1;
+            return entry.RenderWorld == renderWorld && frameNumber >= entry.EndedFramesAtRetire + 1;
         };
-        const auto first = std::find_if(m_RetiredMegaImpostors.begin(), m_RetiredMegaImpostors.end(), canWaitForRetirement);
-        if (first == m_RetiredMegaImpostors.end())
+        if (std::none_of(m_RetiredMegaImpostors.begin(), m_RetiredMegaImpostors.end(), shouldErase))
         {
             return;
         }
         m_RenderWorld->WaitForRender();
-        const auto end = std::remove_if(first, m_RetiredMegaImpostors.end(), canWaitForRetirement);
-        m_RetiredMegaImpostors.erase(end, m_RetiredMegaImpostors.end());
+        EraseRetiredMegaImpostors(shouldErase);
     }
 
     bool ScatterSystem::WatchWorld(World& world)
@@ -713,7 +732,9 @@ namespace NorvesLib::Core::Scatter
     {
         if (world == nullptr || world->IsFinalizing() ||
             std::any_of(m_Scatters.begin(), m_Scatters.end(),
-                        [world](const ScatterState& scatter) { return scatter.WorldPtr == world; }))
+                        [world](const ScatterState& scatter) { return scatter.WorldPtr == world; }) ||
+            std::any_of(m_RetiredMegaImpostors.begin(), m_RetiredMegaImpostors.end(),
+                        [world](const RetiredMegaImpostor& entry) { return entry.WorldPtr == world; }))
         {
             return;
         }
@@ -746,7 +767,7 @@ namespace NorvesLib::Core::Scatter
         {
             return;
         }
-        m_WorldWatches.erase(it);
+        auto* const watch = *it;
         for (auto& scatter : m_Scatters)
         {
             if (scatter.WorldPtr == &world)
@@ -756,6 +777,16 @@ namespace NorvesLib::Core::Scatter
                 LOG_INFO("SCATTER_WORLD_FINALIZE handle=%u 終了する World から散布を切り離しました", scatter.Handle);
             }
         }
+        DrainRetiredMegaImpostors();
+        for (auto& entry : m_RetiredMegaImpostors)
+        {
+            if (entry.WorldPtr == &world)
+            {
+                entry.WorldPtr = nullptr;
+            }
+        }
+        // 排出で別の World の見張りが外れると、先頭で得た反復子は無効になりうる。
+        std::erase(m_WorldWatches, watch);
     }
 
     void ScatterSystem::ReleaseEntities(ScatterState& scatter, bool bRestoreImpostors)
@@ -787,7 +818,7 @@ namespace NorvesLib::Core::Scatter
                 if (entry.DescribedSpecies == 0)
                 {
                     entry.Desc = {};
-                    RetireMegaImpostor(std::move(entry.Resources));
+                    RetireMegaImpostor(world, std::move(entry.Resources));
                     if (entry.UndescribedSpecies == 0)
                     {
                         m_MegaImpostorRegistrations.erase(m_MegaImpostorRegistrations.begin() + index);
@@ -2288,6 +2319,11 @@ namespace NorvesLib::Core::Scatter
             m_bSkyOccludersDirty |= !scatter.SkyOccluderChunks.empty();
         }
         m_Scatters.clear();
+        // 退役項目は持ち続けたまま、見張りを外す前に退役元との関連を切る。
+        for (auto& entry : m_RetiredMegaImpostors)
+        {
+            entry.WorldPtr = nullptr;
+        }
         for (auto* watch : m_WorldWatches)
         {
             if (!watch->WatchedWorld.IsFinalizing())
@@ -2298,12 +2334,11 @@ namespace NorvesLib::Core::Scatter
         }
         m_WorldWatches.clear();
         DrainRetiredMegaImpostors();
-        const auto end = std::remove_if(m_RetiredMegaImpostors.begin(), m_RetiredMegaImpostors.end(),
+        EraseRetiredMegaImpostors(
             [](const RetiredMegaImpostor& entry)
             {
                 return entry.RenderWorld == nullptr;
             });
-        m_RetiredMegaImpostors.erase(end, m_RetiredMegaImpostors.end());
         m_Stats = {};
         RebuildFoliageScene();
         PublishSkyOccluders();

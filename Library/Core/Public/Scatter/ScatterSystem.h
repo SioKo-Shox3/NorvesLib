@@ -287,7 +287,9 @@ namespace NorvesLib::Core::Scatter
 
         struct RetiredMegaImpostor
         {
-            // 退役元と、退役時の提出数・EndFrame の回数。
+            // 退役元の World。null でない間は対応する見張りを保持する。
+            World* WorldPtr;
+            // 描画先と、退役時の提出数・EndFrame の回数。
             // null は描画先がないときに外した項目で、Clear か破棄まで保持する。
             const Rendering::RenderWorld* RenderWorld;
             uint64_t GameFramesAtRetire;
@@ -343,7 +345,8 @@ namespace NorvesLib::Core::Scatter
                                     const char* speciesName);
         void RefreshMegaImpostorRegistration(MegaImpostorRegistration& entry, Rendering::SceneView* sceneView,
                                              const char* speciesName, bool bAllowRegistration);
-        void RetireMegaImpostor(Container::TSharedPtr<const void> resources);
+        void RetireMegaImpostor(World* world, Container::TSharedPtr<const void> resources);
+        void EraseRetiredMegaImpostors(const auto& shouldErase);
         void CollectRetiredMegaImpostors();
         void DrainRetiredMegaImpostors();
         bool WatchWorld(World& world);
