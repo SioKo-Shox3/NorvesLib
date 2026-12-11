@@ -15424,3 +15424,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 ## G10-GR19-ANCHOR-ATTACH の差し戻しの直し 5(2026-12-11、run 20261211-120940 の反復 2、完了)
 - Done: 突き立て(`OnAnyHit` → `SurfaceStab`)で表面を探すレイを、接触した時刻の刀身の先端(`InterpolateCombatPose(..., event.S)` で戻した姿勢のカプセルの `PointB`、箱は `Center`)から相対速度の向きへ出すようにした。前は先端から 0.30 m 後ろへ下げた点を始点にしていたため、先端より後ろで吸着距離(0.08 m)の外にある面にも刺さっていた。先端より後ろの面は吸着距離の内側だけ `Snapped` で拾う。先端より前の探索距離は前と同じ 0.6 m(`kRayMaxDistanceMeters`)。
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`SurfaceStab.cpp` を再コンパイルし、`Game.vcxproj -> …\Debug\Game.exe` までリンク。出力は `.harness/runs/20261211-120940/G10-GR19-ANCHOR-ATTACH-iter2-build.txt`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まり。撮影・起動の確かめは回さない決まり。
+
+## G10-GR64-GHOST-POSE 統合ブランチの取り込み（2026-12-11、run 20261211-192855 の反復 2、完了）
+- Notes: 要起票: 描画同期の直前に、ソケット・保持・残像の子を親の最終の変換へ置き直す共通の段を World に足す(PostPhysics より後の Camera・PreRender 群と Module の LateTick・Handler での移動に追従させる)
