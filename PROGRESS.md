@@ -15253,3 +15253,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 部位の表を持つ骨格つきメッシュ（ランチャーから入るスキンのあるシーン）を画面の端に置き、カメラを回して部位が画面の端から出入りする所と、太陽の影（VSM）・点光源の影に欠けや残りが無いかを見る。試験の頂点変位を有効にしたときは、揺れで画面の端から入る部位が欠けないか。
 - Next: 前の節と同じ（G10-GR63-GIANT-CHECK は撮影・計測を回さない決まりで止めてある）。
 - U11 描画全体の判定の変位を部位の表を持つ描画に限り、ID とシルエットに変位の印を渡し、近似の全体境界を部位の和まで広げる: 着地(直し 0 回)
+## G10-GR63-PART-CULL 差し戻しの直し（2026-12-11、run 20261206-010730 の反復 1 の指摘）
+- Done: (1) 描画全体の視錐台判定（`IsSkinnedDrawInView`・`IsGBufferSkinnedDrawInView`）で試験の頂点変位の幅を足すのは、部位の表を持つ描画（`Skinned.PartBounds` が空でない）だけにした。条件は `ShouldExpandSkinnedDrawForVertexAnimationTest` にまとめ、部位の表の無い資産の判定は前と同じ。
+- Done: (2) オブジェクト ID の描き直し（`ObjectIdExportPass`）と主人公のシルエット（`HeroSilhouettePass`）の視錐台判定にも `bVertexAnimationTestDisplacement` を渡し、予備の GBuffer・主カメラと同じ条件で判定する。
+- Done: (3) 姿勢の評価で全体の境界が近似（`WeightThreshold > 0` の速い経路）のとき、`AnimatedBounds` を部位の境界の和を含むように広げた。描画コマンドの全体の境界がこれを写すので、主カメラ・CSM の候補選択・点光源の先行判定・VSM の無効化の箱が部位の境界まで届く。`WeightThreshold` の既定は 0 なので、既定の設定では (3) は起きない。(1)(2) は試験の頂点変位を有効にしたときだけ効く。
+- 確かめ: 直しを載せた木で `cmake --build build --config Debug --target Game -- /m:1` は `EXIT_CODE=0`、`: error`・`error LNK`・`fatal error` は 0 件、触った 5 つの .cpp が再コンパイルされ `Core.lib` と `Game.exe` のリンクまで通った。試験・撮影・計測は回さない決まり。
+- 人が見るときの見どころ: 部位の表を持つ骨格つきメッシュ（ランチャーから入るスキンのあるシーン）を画面の端に置き、部位が画面の端から出入りする所で欠けや残りが無いか（予備の GBuffer は `--visibility-buffer=off`）。太陽の影（VSM）と点光源の影も同じ位置で見る。
+- Next: 前の節と同じ（G10-GR63-GIANT-CHECK は撮影・計測を回さない決まりで止めてある）。
