@@ -160,13 +160,6 @@ namespace NorvesLib::Core::Component
         Component::EndPlay();
     }
 
-    void GhostPoseComponent::OnEcsRowAttached()
-    {
-        Component::OnEcsRowAttached();
-        // 部分木を付け直すと World が Entity ID を振り直す。確定後の Tick で引き直す。
-        m_bRefreshGhostEntityIds = true;
-    }
-
     void GhostPoseComponent::OnEcsRowDetaching()
     {
         // 部分木を外すと子の行が Component の行より先に外れる。子の行が残るときだけ回収する。
@@ -263,13 +256,13 @@ namespace NorvesLib::Core::Component
         {
             return nullptr;
         }
-        const auto& ids = m_GhostChildIds[index];
-        if (ids.EntityId == 0)
+        const uint64_t meshComponentId = m_GhostMeshComponentIds[index];
+        if (meshComponentId == 0)
         {
             return nullptr;
         }
 
-        // 所有する子を ID で引き、Tick ごとの World 全体の探索と一時配列を避ける。
+        // 段ごとのメッシュ Component ID で持ち主の直下の子を引く。行の作成予約中でも ID は変わらない。
         for (auto* inner : owner->GetInners())
         {
             auto* child = CastTo<Entity>(inner);
@@ -277,15 +270,8 @@ namespace NorvesLib::Core::Component
             {
                 continue;
             }
-            if (m_bRefreshGhostEntityIds)
-            {
-                const auto* mesh = child->GetComponent<SkinnedMeshComponent>();
-                if (mesh && mesh->GetComponentId() == ids.MeshComponentId)
-                {
-                    return child;
-                }
-            }
-            else if (child->GetObjectId() == ids.EntityId)
+            const auto* mesh = child->GetComponent<SkinnedMeshComponent>();
+            if (mesh && mesh->GetComponentId() == meshComponentId)
             {
                 return child;
             }
@@ -321,20 +307,15 @@ namespace NorvesLib::Core::Component
 
     void GhostPoseComponent::RemoveGhost(World* world, uint32_t index, Entity* detachedOwner)
     {
-        Entity* detachedGhost = detachedOwner ? FindGhostEntity(index) : nullptr;
-        auto& ids = m_GhostChildIds[index];
-        const uint64_t id = world && m_bRefreshGhostEntityIds ? GetGhostEntityId(index) : ids.EntityId;
-        ids = {};
-        if (world && id != 0)
+        Entity* child = FindGhostEntity(index);
+        m_GhostMeshComponentIds[index] = 0;
+        if (child && world && child->GetWorld() == world && !child->IsPendingDestroy())
         {
-            if (Entity* child = world->FindEntityByObjectId(id); child && !child->IsPendingDestroy())
-            {
-                world->RemoveEntity(child);
-            }
+            world->RemoveEntity(child);
         }
-        else if (detachedGhost)
+        else if (child && detachedOwner)
         {
-            DestroyDetachedGhost(*detachedOwner, *detachedGhost);
+            DestroyDetachedGhost(*detachedOwner, *child);
         }
     }
 
@@ -376,7 +357,7 @@ namespace NorvesLib::Core::Component
             ghost->SetVisible(false);
             if (CopyGhostMaterials(source, material, *ghost))
             {
-                m_GhostChildIds[index] = {child->GetObjectId(), ghost->GetComponentId()};
+                m_GhostMeshComponentIds[index] = ghost->GetComponentId();
                 return ghost;
             }
         }
@@ -556,21 +537,12 @@ namespace NorvesLib::Core::Component
         m_bPreviousTickSerialValid = world != nullptr;
 
         auto* source = world ? owner->GetComponent<SkinnedMeshComponent>() : nullptr;
-        // 子を回収できるよう、生成はこの Component の ECS 行が付いてから行う。
+        // この Component の ECS 行が付いてから残像を生成する。
         if (!IsActive() || GetEcsEntity().IsNull() || !source || source->IsPendingDestroy() ||
             !source->IsActive() || !source->IsVisible())
         {
             DestroyGhosts();
             return;
-        }
-
-        if (m_bRefreshGhostEntityIds)
-        {
-            for (uint32_t index = 0; index < kMaxGhostPoseStages; ++index)
-            {
-                m_GhostChildIds[index].EntityId = GetGhostEntityId(index);
-            }
-            m_bRefreshGhostEntityIds = false;
         }
 
         const auto asset = source->GetSkeletalAsset();

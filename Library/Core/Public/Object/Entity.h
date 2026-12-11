@@ -404,6 +404,10 @@ namespace NorvesLib::Core
         /// 木に結合されている間の登録先。切り離しを開始した後は印を変更しても再登録しない。
         World* m_PausedTickWorld = nullptr;
         void RemoveComponentImmediately(Component::Component* component);
+        void InitializeActiveProperty();
+        static void OnActiveChanged(IUnknown* instance, const bool& previous, const bool& current);
+        /// 伝播前でも、自分から祖先まで現在の有効状態を調べる。
+        bool IsActiveThroughAncestors() const;
         void MarkRenderStateDirtyRecursive();
         /// 部分木の Component に無効化を後順で通知する。
         void NotifyComponentsDeactivatedRecursive();

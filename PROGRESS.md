@@ -15258,3 +15258,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: `World::ReparentEntity` は、移す前に階層で有効だった部分木が、移した後に祖先をたどって無効になったら、成功の直前に `NotifyComponentsDeactivatedRecursive()` で部分木の Component へ後順に知らせる。無効な親の下へ移した持ち主は、その呼び出しの中で残像の子と履歴を回収し、同じフレームで元の親へ戻しても前の子と履歴を使わない。`Component::OnOwnerDeactivated` と `GhostPoseComponent` の説明に付け替えの場合を足した。
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify のビルドの行から試験のターゲットを外した形）が終了コード 0、`: error`・`error LNK`・`fatal error` 0 件、`Game.exe` のリンクまで。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まりなので、verify の ctest の行と done-when の試験は回していない。
 - Notes: `World.cpp` は paths の外だが、done-when (3) の「持ち主の無効化で子を消す」を付け替えの経路でも満たすための 13 行の追加。
+- U13 bActive のどの書き込みでも、また無効な親への接続でも無効化を後順で知らせ、残像の子を振り直されない Component の ID で引く: 着地(直し 1 回)

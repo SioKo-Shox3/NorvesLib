@@ -143,7 +143,7 @@ namespace NorvesLib::Core
     {
         // PROPERTYマクロは値初期化（0/false）するため、非ゼロデフォルト値を設定
         getbTickEnabled().Set(true);
-        getbActive().Set(true);
+        InitializeActiveProperty();
         // RotationはQuaternionのデフォルトが単位回転(0,0,0,1)なので設定不要
         getScale().Set(Math::Vector3(1.0f, 1.0f, 1.0f));
     }
@@ -152,7 +152,7 @@ namespace NorvesLib::Core
         : Object(initializer)
     {
         getbTickEnabled().Set(true);
-        getbActive().Set(true);
+        InitializeActiveProperty();
         getScale().Set(Math::Vector3(1.0f, 1.0f, 1.0f));
     }
 
@@ -160,8 +160,21 @@ namespace NorvesLib::Core
         : Object(sourceObject)
     {
         getbTickEnabled().Set(true);
-        getbActive().Set(true);
+        InitializeActiveProperty();
         getScale().Set(Math::Vector3(1.0f, 1.0f, 1.0f));
+    }
+
+    void Entity::InitializeActiveProperty()
+    {
+        // 最初の Entity の構築時に、登録済みのプロパティへ観測を一度だけ付ける。
+        static const auto* property = []
+        {
+            s_PropertyPtr_bActive->SetChangeObserver(&Entity::OnActiveChanged);
+            return s_PropertyPtr_bActive;
+        }();
+
+        // 構築中の Entity は子も Component も持たないため、描画の dirty の再帰は何もしない。
+        property->Write(this, true);
     }
 
     Entity::~Entity()
@@ -262,6 +275,11 @@ namespace NorvesLib::Core
             }
         }
         // 行が無い・まだ求めていないときは、祖先をたどる
+        return IsActiveThroughAncestors();
+    }
+
+    bool Entity::IsActiveThroughAncestors() const
+    {
         for (const Entity* current = this; current; current = current->GetParentEntity())
         {
             if (!current->IsActive() || current->IsPendingDestroy())
@@ -280,10 +298,20 @@ namespace NorvesLib::Core
         }
 
         getbActive().Set(bNewActive);
-        MarkRenderStateDirtyRecursive();
-        if (!bNewActive)
+    }
+
+    void Entity::OnActiveChanged(IUnknown* instance, const bool& previous, const bool& current)
+    {
+        if (previous == current)
         {
-            NotifyComponentsDeactivatedRecursive();
+            return;
+        }
+
+        auto* entity = static_cast<Entity*>(instance);
+        entity->MarkRenderStateDirtyRecursive();
+        if (!current)
+        {
+            entity->NotifyComponentsDeactivatedRecursive();
         }
     }
 
@@ -388,14 +416,16 @@ namespace NorvesLib::Core
 
     bool Entity::AddInner(IUnknown* inner)
     {
-        if (CastTo<Entity>(inner) && IsInWorld())
+        auto* child = CastTo<Entity>(inner);
+        if (child && IsInWorld())
         {
             return false;
         }
 
+        const bool bWasActiveInHierarchy = child && child->IsActiveThroughAncestors();
         const bool bAdded = UnknownImpl::AddInner(inner);
         // 破棄予約済みの Component を木に戻したら、一覧へ積む
-        if (bAdded && inner->HasFlag(OF_PendingDestroy) && !CastTo<Entity>(inner))
+        if (bAdded && inner->HasFlag(OF_PendingDestroy) && !child)
         {
             if (World* world = GetWorld())
             {
@@ -411,6 +441,10 @@ namespace NorvesLib::Core
                 {
                     world->BindComponentRow(*component);
                 }
+            }
+            if (bWasActiveInHierarchy && !child->IsActiveThroughAncestors())
+            {
+                child->NotifyComponentsDeactivatedRecursive();
             }
         }
         return bAdded;

@@ -141,7 +141,6 @@ namespace NorvesLib::Core::Component
                                           uint64_t fallbackTriangles, uint32_t requestedStages, uint64_t budget);
 
     protected:
-        void OnEcsRowAttached() override;
         void OnEcsRowDetaching() override;
 
         // 姿勢と変換の取得方式。
@@ -168,12 +167,6 @@ namespace NorvesLib::Core::Component
         PROPERTY(uint32_t, TriangleBudget)
 
     private:
-        struct GhostChildIds
-        {
-            uint64_t EntityId = 0;
-            uint64_t MeshComponentId = 0;
-        };
-
         struct CachedPoseContext
         {
             Container::TSharedPtr<AnimationClipResource> Clip;
@@ -197,7 +190,9 @@ namespace NorvesLib::Core::Component
 
         void CaptureHistory();
 
-        Container::FixedArray<GhostChildIds, kMaxGhostPoseStages> m_GhostChildIds{};
+        // 各段の子は、World へ付け直しても同じメッシュ Component の ID で引く。0 は空の段。
+        Container::FixedArray<uint64_t, kMaxGhostPoseStages> m_GhostMeshComponentIds =
+            Container::FixedArray<uint64_t, kMaxGhostPoseStages>(0);
         Container::TSharedPtr<SkeletalAssetResource> m_SkeletalAsset;
         Container::VariableArray<CachedPoseContext> m_PoseContexts;
         Animation::LocalPose m_LocalPose;
@@ -219,7 +214,6 @@ namespace NorvesLib::Core::Component
         GhostPoseMode m_AppliedMode = GhostPoseMode::ClipTimes;
         bool m_bPreviousTickSerialValid = false;
         bool m_bCaptureHistory = false;
-        bool m_bRefreshGhostEntityIds = false;
         bool m_bUsedWorldTransforms = false;
         bool m_bWarnedHistoryPoseFailure = false;
         bool m_bWarnedCreateFailure = false;

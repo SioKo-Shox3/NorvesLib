@@ -1572,12 +1572,7 @@ namespace NorvesLib::Core
         MarkEntitySubtreeRenderStateDirty(*entity);
 
         // ECS の有効状態は付け替え前の値が残りうるため、現在の祖先をたどる。
-        bool bIsActiveInHierarchy = entity->IsActive() && !entity->IsPendingDestroy();
-        for (const Entity* parent = newParent; bIsActiveInHierarchy && parent; parent = parent->GetParentEntity())
-        {
-            bIsActiveInHierarchy = parent->IsActive() && !parent->IsPendingDestroy();
-        }
-        if (bWasActiveInHierarchy && !bIsActiveInHierarchy)
+        if (bWasActiveInHierarchy && !entity->IsActiveThroughAncestors())
         {
             // 有効な階層から無効な親の下へ移ったときは、SetActive(false) と同じく部分木の Component へ後順で知らせる。
             entity->NotifyComponentsDeactivatedRecursive();
@@ -5513,6 +5508,7 @@ namespace NorvesLib::Core
             return false;
         }
 
+        const bool bWasActiveInHierarchy = child->IsActiveThroughAncestors();
         AppendInnerReference(*parent, *child);
         SetOuterReference(*child, parent);
 
@@ -5522,6 +5518,10 @@ namespace NorvesLib::Core
         MarkEntitySubtreeTransformDirty(*child);
         MarkEntitySubtreeRenderStateDirty(*child);
         NotifyEntitySubtreeAdded(*child);
+        if (bWasActiveInHierarchy && !child->IsActiveThroughAncestors())
+        {
+            child->NotifyComponentsDeactivatedRecursive();
+        }
         return true;
     }
 
