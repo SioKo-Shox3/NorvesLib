@@ -11027,3 +11027,4 @@ TASK にした理由（判断の根拠）:
   - バナナ: MegaBananasModels.json で `dag_root_max_clusters: 2` を指定していて、`CookMeshDag.cpp` はグループの目標を最大 32 クラスタ(`RootLimitedMaxGroupTargetSize`)まで上げる。そこへ拡張の頂点で 1 頂点が大きくなり、`MeshCooker.cpp:2655` の `GroupExceedsPage` に当たる。
   - 影響: ランチャーに載った mega-bananas・night-village・室内のシーンの資産が、全体のクックし直しと新しい枠で焼けない。
   - verify の分担: 接線の直しは sofa(室内)と crate(夜の集落)で、ページの直しは banana で確かめる。AssetCook を直接呼ぶ形にしたのは、人待ちの SCN-MEGA-RT-SELECT-P1(`-OnlyLogicalPath` の拒否)を通らずに確かめるため。
+
