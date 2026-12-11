@@ -46,6 +46,14 @@ namespace NorvesLib::Modules::Gameplay::Grip
             size_t Count;
             int32_t PreviousLod;
             bool bPendingRestore = false;
+            // メッシュ自身・持ち主の Entity・その祖先のいずれかが破棄予約された部分木のまま
+            // World から外れたメッシュを、破棄されたものとみなしてこの印を付ける。
+            // 最後の固定を ReleaseLodLock または Reset（World を渡した場合）で解除するときに
+            // メッシュが World の外にあれば、元の LOD は戻らない（既知の限界）。
+            // たとえば破棄予約した相手を World::RemoveInner で外し、World の外にいる間に固定を解除してから
+            // メッシュの Component を別の Entity へ付け替えると、LOD0 の固定が残る。
+            // World の Entity 除去通知では破棄と World::RemoveInner による切り離しを区別できず、
+            // Gameplay から Component の破棄を確認できる API も Core にない。
             bool bMeshDestroyed = false;
             uint64_t PendingTicks = 0;
             Core::EntityHandle ReleaseTarget{};

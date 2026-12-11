@@ -122,6 +122,9 @@ namespace NorvesLib::Modules::Gameplay::Grip
         static_cast<SurfaceAnchorRuntime*>(user)->OnEntityRemoved(entity);
     }
 
+    // 破棄予約された部分木のまま World から外れたメッシュには破棄の印を付ける。
+    // 最後の固定を解除するときも World の外にあれば元の LOD は戻らない（LodLock::bMeshDestroyed を参照）。
+    // Entity 除去通知では破棄と World::RemoveInner を区別できず、Gameplay から Component の破棄を確認できる API も Core にない。
     void SurfaceAnchorRuntime::OnEntityRemoved(const Core::Entity& entity)
     {
         if (m_LodLocks.empty())
