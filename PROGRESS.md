@@ -15268,3 +15268,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify のビルドの行から試験のターゲットを外した形）が終了コード 0、`: error`・`error LNK`・`fatal error` 0 件、`Game.exe` のリンクまで。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、7 ファイルとも BOM 付き・全行 CRLF。試験は作らない・回さない決まりなので、verify の ctest の行と done-when の試験は回していない。
 - Notes: `IClass.h` は paths の外だが、done-when (3) の「持ち主の無効化で子を消す」を `bActive` のどの書き込みでも満たすため、個別の経路（ブリッジなど）を塞ぐ代わりにプロパティの書き込みの 1 か所に観測を置いた。観測の登録は static の初期化に頼らず、最初の Entity の構築時に一度だけ行う。
 - U14 残像の子を作った子 Entity そのもの(専用の派生と生成の通し番号)で引き、Entity::AddInner の循環と World の外での取り外しの取りこぼしを塞ぐ: 着地(直し 0 回)
+
+## G10-GR64-GHOST-POSE 残像の子の識別と AddInner の循環（2026-12-11、run 20261211-142423 の反復 1、完了）
+- Done: 残像の子を `GhostPoseComponent.cpp` の中だけの Entity の派生（生成ごとの通し番号を持つ。リフレクションには登録せず、保存・Prefab・複製・ECS からは普通の Entity に見える）で作る。段ごとに子の `Entity*`・通し番号・子のメッシュの ComponentId を持ち、持ち主の直下で指す先が一致し、派生で通し番号も一致した子だけを自分の子と見なす。付け直しで ObjectId が振り直されても、子のメッシュを外しても付け替えても同じ子を引き、メッシュを受け取った兄弟や、消された子の番地に作られた別の Entity は消さない。子のメッシュは覚えた ComponentId と一致するものだけを駆動し、外されていれば子ごと回収して作り直す。
+- Done: `Entity::AddInner` は、追加する物が自分自身か祖先なら接続せず false を返す（`a.AddInner(&b)` の後の `b.AddInner(&a)` で循環しない）。
+- Done: World の外の Entity から Component を外す直前に `Component::OnRemovingFromOwnerOutsideWorld()` を呼ぶ（World の中は今までどおり `OnEcsRowDetaching`）。`GhostPoseComponent` はこれで、World から外した持ち主から取り外されたときも残像の子と履歴を回収する。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）が終了コード 0、`: error`・`error LNK`・`fatal error` 0 件、`Game.exe` のリンクまで（`.harness/runs/20261211-142423/verify-G10-GR64-GHOST-POSE-U14-build-Game-Debug.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、5 ファイルとも BOM 付き・CRLF。試験は作らない・回さない決まり。
+- 確かめ（机上）: done-when (3) に列挙した経路（持ち主の破棄、Disable と取り外し、資産の差し替え、本体のスキンの無効化と非表示、`bActive` の全書き込み、無効な親への接続、World から外した後の無効化、Tick の中で付け直した直後の無効化、同じフレームで有効へ戻す場合）を呼び出し順で追い、どれも新しい識別で子を引いて回収することを確かめた。
+- Notes: 外のコードが残像の子を持ち主の外へ付け替えた場合は契約の外で、その子は引けず回収しないが、落ちず、ほかの Entity は消さない。外のコードが残像の子の下に付けた Entity は、子の部分木と一緒に消える（Inner/Outer の所有権のとおり）。
+- 要起票: Tick の中で `world.RemoveInner(owner)` → `world.AddObject(owner)` の直後に `owner->RemoveInner(ghostPose)` で直接外すと、`World::ReleaseComponentRow` が行の作成予約の取り消しで戻り `OnEcsRowDetaching` を呼ばないため、残像の子と履歴が持ち主の下に残る（`RemoveComponent` なら破棄が段の後まで遅れ、行ができてから回収される）。
+- 要起票: Tick の中で `owner->SetActive(false)` → `world.RemoveInner(owner)` の順に呼ぶと、破棄待ちの残像の子が World の破棄予約の一覧から外れ（`ForgetPendingDestroySubtree`）、持ち主を付け直すか破棄するまでその下に残る。
+- 要起票: 本体のスキンを `Disable` → `Enable`（または非表示 → 表示）と次の `TickGhosts` より前に戻すと、残像の子と履歴はそのまま使われる（本体のスキンの状態は Tick で読むため）。
