@@ -3,6 +3,7 @@
 #include "Container/Containers.h"
 #include "Container/PointerTypes.h"
 #include "Rendering/MeshIndexChunks.h"
+#include "Rendering/SkinnedLodSelection.h"
 #include "Rendering/SkinnedMeshTypes.h"
 
 #include <cstdint>
@@ -43,7 +44,8 @@ namespace NorvesLib::Core::Rendering
                               const SkinnedLodView& mainView,
                               float shadowTexelWorldMeters,
                               Container::VariableArray<SkinnedPartDraw>& outPartDraws,
-                              Container::VariableArray<uint8_t>* outPartLods = nullptr);
+                              Container::VariableArray<uint8_t>* outPartLods = nullptr,
+                              const SkinnedPartDrawOptions& options = {});
         bool MarkLastUse(const SkinnedMeshPreparedDraw& prepared,
                          const Container::TSharedPtr<const SkinnedMeshFrameLease>& frameLease);
         bool CommitSubmittedFrame(uint64_t submissionSerial);
@@ -123,6 +125,8 @@ namespace NorvesLib::Core::Rendering
         Container::Map<uint64_t, Container::TSharedPtr<PaletteUse>> m_ActivePalettes;
         Container::Map<uint64_t, LodState> m_LodStates;
         Container::VariableArray<uint8_t> m_PartLodScratch;
+        Container::VariableArray<float> m_PartDistanceScratch;
+        Container::VariableArray<uint32_t> m_PartOrderScratch;
         uint64_t m_PreparationEpoch = 0;
         uint64_t m_CompletedSubmissionSerial = 0;
         bool m_bFrameOpen = false;

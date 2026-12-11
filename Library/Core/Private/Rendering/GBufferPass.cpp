@@ -1452,6 +1452,7 @@ namespace NorvesLib::Core::Rendering
 
         // 同じ種類の並びを保ち、標準の後に重ね描きの材質と段の遷移の描画を積む。
         bool bAllocationFailed = false;
+        Container::VariableArray<uint8_t> skinnedPartVisible;
         for (uint32_t overlayPass = 0; overlayPass < 2 && !bAllocationFailed; ++overlayPass)
         {
             if ((selection == DrawSelection::StandardOnly && overlayPass == 1) ||
@@ -1477,7 +1478,7 @@ namespace NorvesLib::Core::Rendering
                 const bool bSkinned = cmd.Draw.PayloadKind == DrawPayloadKind::Skinned;
                 if (bSkinned)
                 {
-                    if (!IsGBufferSkinnedDrawInView(cmd, skinnedViewFrustum))
+                    if (!IsGBufferSkinnedDrawInView(cmd, skinnedViewFrustum, context.bVertexAnimationTestDisplacement))
                     {
                         continue;
                     }
@@ -1485,8 +1486,29 @@ namespace NorvesLib::Core::Rendering
                     {
                         continue;
                     }
-                    if (context.SkinnedMeshes->ResolvePartDraws(drawCommand.Skinned.FrameLease, drawCommand,
-                                                               skinnedLodView, 0.0f, drawCommand.Skinned.PartDraws) &&
+                    const auto& frameLease = drawCommand.Skinned.FrameLease;
+                    SkinnedPartDrawOptions partDrawOptions{.PartVisible = {}, .bFrontToBack = true};
+                    if (skinnedViewFrustum.bValid && frameLease && frameLease->IsValid() &&
+                        frameLease->AssetLease->HasLodTables())
+                    {
+                        const float furLength = drawCommand.Skinned.Fur
+                            ? ComputeFurMaxShellLengthMeters(*drawCommand.Skinned.Fur) : 0.0f;
+                        const Math::Vector3 furExpansion(furLength, furLength, furLength);
+                        BuildSkinnedPartVisibility(frameLease->AssetLease->GetLodTables(), drawCommand.Draw.SubMeshIndex,
+                            drawCommand,
+                            [&](Math::AABB partWorldBounds)
+                            {
+                                partWorldBounds.Min -= furExpansion;
+                                partWorldBounds.Max += furExpansion;
+                                ExpandBoundsForVertexAnimationTest(partWorldBounds, context.bVertexAnimationTestDisplacement,
+                                                                   drawCommand.Draw.ShadingParams[2]);
+                                return IsSkinnedBoundsInView(partWorldBounds, Math::Matrix4x4::Identity, skinnedViewFrustum);
+                            },
+                            skinnedPartVisible);
+                        partDrawOptions.PartVisible = skinnedPartVisible;
+                    }
+                    if (context.SkinnedMeshes->ResolvePartDraws(frameLease, drawCommand, skinnedLodView, 0.0f,
+                                                               drawCommand.Skinned.PartDraws, nullptr, partDrawOptions) &&
                         drawCommand.Skinned.PartDraws.empty())
                     {
                         continue;

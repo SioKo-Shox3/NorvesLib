@@ -2,6 +2,7 @@
 
 #include "Rendering/CameraViewConstants.h"
 #include "Rendering/DrawCommand.h"
+#include "Rendering/VertexAnimation.h"
 #include "Math/GeometryIntersection.h"
 
 #include <algorithm>
@@ -85,6 +86,32 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
+    bool SelectSkinnedPartLocalBounds(Container::Span<const Math::AABB> partBounds, size_t tablePartCount, size_t partIndex,
+        const Math::AABB& wholeBounds, bool bHasWholeBounds, Math::AABB& outLocalBounds)
+    {
+        if (partBounds.size() == tablePartCount && partIndex < tablePartCount && IsValidBounds(partBounds[partIndex]))
+        {
+            outLocalBounds = partBounds[partIndex];
+            return true;
+        }
+        if (bHasWholeBounds)
+        {
+            outLocalBounds = wholeBounds;
+            return true;
+        }
+        return false;
+    }
+
+    bool ComputeSkinnedPartWorldBounds(const DrawCommand& command, size_t tablePartCount, size_t partIndex,
+        Math::AABB& outWorldBounds)
+    {
+        const auto& skinned = command.Skinned;
+        Math::AABB localBounds;
+        return SelectSkinnedPartLocalBounds(skinned.PartBounds, tablePartCount, partIndex,
+                   skinned.LocalBounds, skinned.bHasLocalBounds, localBounds) &&
+            ComputeSkinnedWorldBounds(localBounds, command.Draw.WorldMatrix, outWorldBounds);
+    }
+
     bool IsSkinnedBoundsInView(const Math::AABB& localBounds, const Math::Matrix4x4& worldMatrix,
         const SkinnedViewFrustum& frustum)
     {
@@ -108,11 +135,28 @@ namespace NorvesLib::Core::Rendering
         return Math::FrustumIntersectsAABB(geometryFrustum, worldBounds);
     }
 
-    bool IsSkinnedDrawInView(const DrawCommand& command, const SkinnedViewFrustum& frustum)
+    bool ShouldExpandSkinnedDrawForVertexAnimationTest(const DrawCommand& command, bool bVertexAnimationTestDisplacement)
+    {
+        return bVertexAnimationTestDisplacement && command.Draw.ShadingParams[2] >= 0.5f &&
+               !command.Skinned.PartBounds.empty();
+    }
+
+    bool IsSkinnedDrawInView(const DrawCommand& command, const SkinnedViewFrustum& frustum,
+        bool bVertexAnimationTestDisplacement)
     {
         if (command.Draw.PayloadKind != DrawPayloadKind::Skinned || !command.Skinned.bHasLocalBounds)
         {
             return true;
+        }
+        if (ShouldExpandSkinnedDrawForVertexAnimationTest(command, bVertexAnimationTestDisplacement))
+        {
+            Math::AABB worldBounds;
+            if (!ComputeSkinnedWorldBounds(command.Skinned.LocalBounds, command.Draw.WorldMatrix, worldBounds))
+            {
+                return true;
+            }
+            ExpandBoundsForVertexAnimationTest(worldBounds, true, command.Draw.ShadingParams[2]);
+            return IsSkinnedBoundsInView(worldBounds, Math::Matrix4x4::Identity, frustum);
         }
         return IsSkinnedBoundsInView(command.Skinned.LocalBounds, command.Draw.WorldMatrix, frustum);
     }
@@ -289,8 +333,41 @@ namespace NorvesLib::Core::Rendering
         return std::min(requestedLod, lodCount - 1);
     }
 
+    namespace
+    {
+        bool AppendSkinnedPartDraw(const Skeletal::SkinPartV1& part, size_t partIndex, uint32_t lodCount,
+            Container::Span<const uint8_t> partLods, bool bCanMerge,
+            Container::VariableArray<SkinnedPartDraw>& outPartDraws)
+        {
+            // 部位の LOD は表全体の部位番号で引く。入力が足りない部位は LOD0 で描く。
+            const uint32_t requestedLod = partIndex < partLods.size() ? partLods[partIndex] : 0u;
+            const uint32_t lod = std::min(requestedLod, lodCount - 1);
+            const auto& range = part.LodRanges[lod];
+            if (range.IndexCount == 0)
+            {
+                return false;
+            }
+
+            if (bCanMerge && !outPartDraws.empty())
+            {
+                auto& previous = outPartDraws.back();
+                const uint64_t previousEnd = static_cast<uint64_t>(previous.FirstIndex) + previous.IndexCount;
+                // 全 LOD 共通の索引上で、同じ LOD の連続する範囲を一つにまとめる。
+                if (previous.Lod == lod && previousEnd == range.FirstIndex &&
+                    range.IndexCount <= UINT32_MAX - previous.IndexCount)
+                {
+                    previous.IndexCount += range.IndexCount;
+                    return true;
+                }
+            }
+            outPartDraws.push_back({range.FirstIndex, range.IndexCount, lod});
+            return true;
+        }
+    } // namespace
+
     void BuildSkinnedPartDraws(const Skeletal::SkinLodTablesV1& tables, uint32_t subMeshIndex,
-        Container::Span<const uint8_t> partLods, Container::VariableArray<SkinnedPartDraw>& outPartDraws)
+        Container::Span<const uint8_t> partLods, Container::VariableArray<SkinnedPartDraw>& outPartDraws,
+        Container::Span<const uint8_t> partVisible)
     {
         outPartDraws.clear();
         if (tables.Lods.empty())
@@ -300,6 +377,7 @@ namespace NorvesLib::Core::Rendering
 
         const uint32_t lodCount = static_cast<uint32_t>(
             std::min<size_t>(tables.Lods.size(), Skeletal::MaximumSkinLodCount));
+        bool bCanMerge = true;
         for (size_t partIndex = 0; partIndex < tables.Parts.size(); ++partIndex)
         {
             const auto& part = tables.Parts[partIndex];
@@ -308,35 +386,71 @@ namespace NorvesLib::Core::Rendering
                 continue;
             }
 
-            // 部位の LOD は表全体の部位番号で引く。入力が足りない部位は LOD0 で描く。
-            const uint32_t requestedLod = partIndex < partLods.size() ? partLods[partIndex] : 0u;
-            const uint32_t lod = std::min(requestedLod, lodCount - 1);
-            const auto& range = part.LodRanges[lod];
-            if (range.IndexCount == 0)
+            if (partIndex < partVisible.size() && partVisible[partIndex] == 0)
             {
+                bCanMerge = false;
                 continue;
             }
 
-            if (!outPartDraws.empty())
+            if (AppendSkinnedPartDraw(part, partIndex, lodCount, partLods, bCanMerge, outPartDraws))
             {
-                auto& previous = outPartDraws.back();
-                const uint64_t previousEnd = static_cast<uint64_t>(previous.FirstIndex) + previous.IndexCount;
-                // 全 LOD 共通の索引上で、同じ LOD の連続する範囲を一つにまとめる。
-                if (previous.Lod == lod && previousEnd == range.FirstIndex &&
-                    range.IndexCount <= UINT32_MAX - previous.IndexCount)
-                {
-                    previous.IndexCount += range.IndexCount;
-                    continue;
-                }
+                bCanMerge = true;
             }
-            outPartDraws.push_back({range.FirstIndex, range.IndexCount, lod});
+        }
+    }
+
+    void BuildSkinnedPartDrawsFrontToBack(const Skeletal::SkinLodTablesV1& tables, uint32_t subMeshIndex,
+        Container::Span<const uint8_t> partLods, Container::Span<const uint8_t> partVisible,
+        Container::Span<const float> partDistances, Container::VariableArray<uint32_t>& scratchOrder,
+        Container::VariableArray<SkinnedPartDraw>& outPartDraws)
+    {
+        scratchOrder.clear();
+        outPartDraws.clear();
+        const uint32_t lodCount = static_cast<uint32_t>(
+            std::min<size_t>(tables.Lods.size(), Skeletal::MaximumSkinLodCount));
+        if (lodCount == 0)
+        {
+            return;
+        }
+
+        for (size_t partIndex = 0; partIndex < tables.Parts.size(); ++partIndex)
+        {
+            if (tables.Parts[partIndex].SubMeshIndex == subMeshIndex &&
+                (partIndex >= partVisible.size() || partVisible[partIndex] != 0))
+            {
+                scratchOrder.push_back(static_cast<uint32_t>(partIndex));
+            }
+        }
+
+        const auto distanceForPart = [partDistances](uint32_t partIndex)
+        {
+            if (partIndex < partDistances.size() && !std::isnan(partDistances[partIndex]))
+            {
+                return partDistances[partIndex];
+            }
+            return std::numeric_limits<float>::infinity();
+        };
+        if (scratchOrder.size() > 1)
+        {
+            std::sort(scratchOrder.begin(), scratchOrder.end(), [&distanceForPart](uint32_t left, uint32_t right)
+            {
+                const float leftDistance = distanceForPart(left);
+                const float rightDistance = distanceForPart(right);
+                return leftDistance == rightDistance ? left < right : leftDistance < rightDistance;
+            });
+        }
+
+        for (const uint32_t partIndex : scratchOrder)
+        {
+            AppendSkinnedPartDraw(tables.Parts[partIndex], partIndex, lodCount, partLods, true, outPartDraws);
         }
     }
 
     void BuildSkinnedShadowPartDraws(const Skeletal::SkinLodTablesV1& tables, uint32_t subMeshIndex,
         Container::Span<const uint8_t> gbufferPartLods, float maxWorldScale, float shadowTexelWorldMeters,
         uint32_t minLod, int32_t forcedLod, Container::VariableArray<uint8_t>& scratchPartLods,
-        Container::VariableArray<SkinnedPartDraw>& outPartDraws, const SkinnedLodSettings& settings)
+        Container::VariableArray<SkinnedPartDraw>& outPartDraws, const SkinnedLodSettings& settings,
+        Container::Span<const uint8_t> partVisible)
     {
         scratchPartLods.resize(tables.Parts.size());
         const uint32_t lodCount = static_cast<uint32_t>(
@@ -367,6 +481,6 @@ namespace NorvesLib::Core::Rendering
             scratchPartLods[partIndex] = static_cast<uint8_t>(drawLod);
         }
 
-        BuildSkinnedPartDraws(tables, subMeshIndex, scratchPartLods, outPartDraws);
+        BuildSkinnedPartDraws(tables, subMeshIndex, scratchPartLods, outPartDraws, partVisible);
     }
 } // namespace NorvesLib::Core::Rendering

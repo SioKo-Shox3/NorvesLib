@@ -753,7 +753,7 @@ namespace NorvesLib::Core::Rendering
                     return;
                 }
                 // GBuffer と同じ視錐台判定で、GBuffer が描かなかったスキンと毛を描き直さない。
-                if (!IsGBufferSkinnedDrawInView(source, skinnedViewFrustum))
+                if (!IsGBufferSkinnedDrawInView(source, skinnedViewFrustum, context.bVertexAnimationTestDisplacement))
                 {
                     return;
                 }

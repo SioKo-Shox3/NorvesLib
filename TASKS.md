@@ -7633,7 +7633,7 @@
 - notes: GR63 の Phase 1 の実行時（ロードマップ 1942・1943 行、要件 `#### GR63` の設計案 (1-b)(1-c) と (d)）。`SkinnedDrawParams::PartDraws` は要件の名前。描画の単位はサブメッシュ×部位×LOD で、今の `AppendSkinnedDrawCommands` はサブメッシュごとに `DrawCommand` を作る（`SkinnedDrawCommands.cpp:43-67`）ので、その中に部位の範囲を入れ子にする（「段階をまたぐ注意」4469 行、要件の (c)）。頂点は全 LOD で共有で、LOD の頂点は LOD0 の部分集合なので、前のフレームのパレットで同じ頂点を動かす velocity は LOD の切り替えで壊れない（要件の (e)）。`SkinningComputePass` は頂点を全部変形する（LOD で減らさない）。それで足りるかは G10-GR63-GIANT-CHECK の計測で見る。`MinLod`・`ForcedLod` の名前は要件の構成要素のまま。10-02 の後に入った可視バッファと VSM の経路にも範囲を通す（ロードマップは GBuffer・CSM・点光源の影だけを書いている）。共有の `GBufferPass.cpp`・`ShadowMapPass.cpp`・`VisibilityRasterPass.cpp` は G5 の項目も触るので差分を小さくする。危険地帯（RenderThread・Public API・アセットの寿命）なので評価者を通す。表の無い資産は描画が今と同じなので起動画面（絶対規則 7）は golden で守る。やらないこと: 部位の境界と部位ごとの絞り込み（G10-GR63-PART-CULL）、計測。
 
 ## G10-GR63-PART-CULL: 部位×関節のバインド姿勢の箱から部位ごとの境界を毎フレーム求め、主カメラ・CSM・VSM・点光源の影で見えない部位を描かない
-- status: todo
+- status: done
 - after: G10-GR63-LOD-RUNTIME
 - gr: GR63
 - done-when: (1) 部位の境界 `PartBounds`: `PART` の部位×関節のバインド姿勢の AABB を、その姿勢のパレットで変換して部位ごとに合わせる(`TransformJointBounds` を部位ごとに使う。包含を保証できないときは描画全体の境界へ戻す)。姿勢の評価が `SkeletalPoseSnapshot` に部位の境界を持たせ、`SkinnedMeshProxy` → `DrawCommand` へ値で運ぶ。部位の表が無い資産は今どおり。(2) 部位ごとの絞り込み: 次の範囲に入らない部位を描かない。主カメラの視錐台(可視バッファと fallback)、CSM のカスケードごと、点光源の影の面ごと、VSM の塊(塊の境界は、その塊を含む部位の境界にする)。LOD の距離は部位の境界までの最短距離にする。fallback の GBuffer は部位を手前から奥の順に描く。(3) 評価者が残した 3 点:

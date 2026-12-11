@@ -331,7 +331,8 @@ namespace NorvesLib::Core::Rendering
         {
             if (source.Draw.PayloadKind != DrawPayloadKind::Skinned ||
                 source.Draw.ObjectId != camera->ViewClearance.HeroObjectId || source.Draw.bInstanced ||
-                source.Draw.InstanceCount != 1 || !IsSkinnedDrawInView(source, frustum) ||
+                source.Draw.InstanceCount != 1 ||
+                !IsSkinnedDrawInView(source, frustum, context.bVertexAnimationTestDisplacement) ||
                 source.Skinned.FrameLeaseIndex >= context.SnapshotSkinnedMeshFrameLeases->size())
             {
                 continue;
