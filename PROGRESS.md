@@ -15360,3 +15360,67 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: 直しを載せた木で `cmake --build build --config Debug --target Game -- /m:1` は `EXIT_CODE=0`、`: error`・`error LNK`・`fatal error` は 0 件、触った 5 つの .cpp が再コンパイルされ `Core.lib` と `Game.exe` のリンクまで通った。試験・撮影・計測は回さない決まり。
 - 人が見るときの見どころ: 部位の表を持つ骨格つきメッシュ（ランチャーから入るスキンのあるシーン）を画面の端に置き、部位が画面の端から出入りする所で欠けや残りが無いか（予備の GBuffer は `--visibility-buffer=off`）。太陽の影（VSM）と点光源の影も同じ位置で見る。
 - Next: 前の節と同じ（G10-GR63-GIANT-CHECK は撮影・計測を回さない決まりで止めてある）。
+
+## G10-GR19-ANCHOR-ATTACH(2026-12-05〜06、run 20261205-220410 の反復 1〜2、完了)
+- U1 攻撃のデータに stab の印と深さのカーブ、部位のデータに anchorJoints を足して読み込む: 着地(直し 0 回)
+- U2 SurfaceAttachComponent と LOD0 の固定の数え、OnStuck・OnPulled の配送を Gameplay の Grip に足す: 着地(直し 0 回)
+- U3 当たりの配送から突き立てを行い、外れた当たりを OnStabRejected で配る: 着地(直し 0 回)
+- U4 アンカーの点を注視点にする SurfaceAnchorLockOnTarget を足す: 着地(直し 0 回)
+- Done: `NorvesModule_Gameplay` の Grip に `SurfaceAttachComponent` を足した(PostPhysics・優先度 50)。相手の EntityHandle を毎フレーム解決し、`EvaluateSurfaceAnchor` と `SurfaceAnchorMotion` を更新して、自分のワールドを frame(t) × offset から法線の向きに刺さる深さ(刺す・抜くのカーブ)を引いた変換にする。相手の破棄・メッシュのリビジョンの不一致・無効なフレームで外れて OnPulled を出す。`SurfaceAnchorRuntime` が相手ごとのアンカーの数を数えて `SetForcedLod(0)` を掛け、0 になると元の値へ戻す。OnStuck・OnPulled・OnStabRejected(位置・法線の POD)を `IGameplayModule` のデリゲートで配り、GR20 向けに位置・法線・接線速度・平滑の加速度を読む口を公開した。
+- Done: 突き立ては `CombatRuntime::OnAnyHit` で当たりを溜め、`GameplayModule::LateTick` の `Evaluate` の直後に処理する。攻撃の `stab` と部位の `anchorable` がそろった当たりだけ、`anchorJoints`(無ければ部位の関節、それも無ければ全関節)を候補に、hitbox の刀身の先端から相対速度の向きのレイで `FindSurfacePoint` を引く。Hit・Snapped で刺さる物に `SurfaceAttachComponent` を付けて同じ攻撃の窓を閉じ、Miss は `OnStabRejected` で配る。`*.attack.json` に最上位の `stab`(`depth`・`insertSeconds`・`pullSeconds`。既定は仮の 0.10 m・0.08 秒・0.15 秒)、`*.hurtboxes.json` の部位に `anchorJoints`(上限 8。未知のキー・型違い・重複・空・上限超え・`anchorable` の無い部位への指定は拒否)を足した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(全単位を着地した先頭で、Game.exe までリンク。新しいコンパイラの警告なし)。numstat の 2 通りは一致。done-when (6) の試験 3 本と `Docs/Testing.md` の 3 点は、試験を作らない決まりで作っていない。ctest・撮影・Game の起動は回さない決まり。
+- 既知の限界: 突き立てのレイの後退量 0.3 m・探索距離 0.9 m・吸着距離 0.08 m と深さのカーブの既定は仮の値。突き立てたフレームは Module Late の中で frame0 × offset を 1 回当て、次のフレームから PostPhysics で追う。場面 `anchor` の剣の退化時の関節はルート関節。
+- U6 取り付けの直し(ソケットからの引き継ぎ・姿勢の欠けで外す・メッシュの Component の照合と LOD の数え・速度の起点・相手ローカルのアンカー点): 着地(直し 0 回)
+- U7 突き立ての選別を接触時の攻撃のデータと刀身の先端で行い、空の anchorJoints を拒否する: 着地(直し 0 回)
+- U8 ロックオンの注視点を相手の描画のワールド変換で求める(タスクの最後の単位): 着地(直し 0 回)
+
+## G10-GR19-ANCHOR-ATTACH の差し戻しの直し(2026-12-06、run 20261205-220410 の反復 3〜4、完了)
+- Done: 取り付けで、刺さった物に `SocketAttachmentComponent` が付いていれば外して今のワールドの姿勢を引き継ぎ、表面へ置いたあと描画の補間の履歴を `ResetRenderInterpolation` で捨てる(戦闘スライスの口のソケットの剣が、刺さったあと描画で口へ戻らない)。姿勢のパレットが取れない・ローカルのアンカー点が非有限のときも `InvalidFrame` で外し、`OnPulled`・LOD の固定の解放・公開の標本の消去を一度に行う。相手の破棄予約でも外す。
+- Done: 取り付けたときの `SkinnedMeshComponent` の Component の id を覚えて毎フレーム照合し、違えば `MeshChanged` で外す。LOD0 の固定は (相手, メッシュの Component の id) で数え、戻すのは同じ Component が残っているときだけ。取り付けの姿勢 frame0 を `SurfaceAnchorMotion` の起点にして、次のフレームから GR20 へ速度を渡す。
+- Done: 当たりの評価の時点の hitbox の攻撃のデータ(`bStab`・深さ・秒)と攻撃の通し番号を当たりの標本に持たせ、突き立ては配送のあとの hitbox の今のデータでなくそれを使う(配送の購読者がデータを差し替えても選別が変わらない)。レイの始点は `InterpolateCombatPose(Previous, Current, event.S)` で戻した接触の時刻の刀身の先端。`*.hurtboxes.json` の明示した空の `anchorJoints` は読み込みで拒否する(キーの省略は今までどおり部位の関節へ)。
+- Done: `SurfaceAnchorLockOnTarget` の注視点は、相手ローカルのアンカー点(PostPhysics の評価のときの相手のワールドの逆で移したもの)に、相手の描画のワールド変換の回転・スケールを含む行列を当てて求める(スキンの描画と同じ `CreateWorldRowVector`)。平行移動の差だけを足す前の式はやめた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(全単位を着地した先頭と同じ木で `SurfaceAnchorLockOnTarget.cpp` を再コンパイルし、Game.exe までリンク。新しいコンパイラの警告なし)。numstat の 2 通りは一致。試験・撮影・計測は回さない決まりなので回していない(done-when (6) の試験も作っていない)。
+- 既知の限界: 相手が描画の補間に入っていて刺さった物が入っていない組では、刺さった物は物理のワールドの変換に置かれるので、描画では補間の分だけ表面からずれて見えうる(注視点は描画の空間で求める)。`*.attack.json`・`*.hurtboxes.json` に `stab`・`anchorJoints` を書いた資産はまだ無く、戦闘スライスで突き立てが起きる場面は無い。
+- U9 相手のワールド変換と関節の変換の逆行列を小さいスケールでも求め、特異な変換を明示的に拒否する: 着地(直し 0 回)
+- U10 LOD0 の固定を Component で数え、付け替えられた Component にも元の値を戻す: 着地(直し 0 回)
+- U11 取り付けた骨格資産を覚え、同じ Component で資産が替わったら外す(タスクの最後の単位): 着地(直し 0 回)
+
+## G10-GR19-ANCHOR-ATTACH の差し戻しの直し 2(2026-12-06、run 20261206-011130 の反復 1、完了)
+- Done: LOD0 の固定の記録をメッシュの Component の id だけで照合して数える。最後のアンカーが外れたとき(`Reset` も同じ)、記録した相手と解除を頼んだ相手の Entity の全 Component から同じ id の `SkinnedMeshComponent` を探し、無ければ World の根から子をたどって探し、破棄予約されていなければ元の強制 LOD を戻す(別の Entity へ付け替えられた Component にも戻る。探すのは解除の時だけ)。
+- Done: 取り付けたときの骨格資産を弱参照で覚え、毎フレーム、同じメッシュの Component の今の `GetSkeletalAsset()` と同一でなければ(弱参照が切れた場合も)`Detach(MeshChanged)` で外して `OnPulled` を出す(同じ `SkinnedMeshResource` を共有する資産への差し替えも外れる)。
+- 既知の限界: どの Entity にも属していない(外したまま付け直していない)メッシュの Component は探せず、LOD の固定はそのまま残って記録だけが消える。非一様スケールの軸の比がおよそ 1e5 を超える変換は、積の照合の丸めで特異とみなして拒否する。同じ骨格資産を `SetSkeletalAsset` で設定し直しただけでは外れない(資産の中身の変更はメッシュのリビジョンの照合が受け持つ)。
+
+## G10-GR19-ANCHOR-ATTACH の差し戻しの直し 3(2026-12-11、run 20261211-085124 の反復 1、完了)
+- U12 World から外れたメッシュの Component の LOD を、World へ戻ったところで元の値に戻す: 着地(直し 0 回)
+- U13 刺せる物を一様スケールに限り、非一様なら取り付けを拒否する: 着地(直し 0 回)
+- U14 ショーケースの位置の誤差を剣の原点と刃先の両方で測る(タスクの最後の単位): 着地(直し 0 回)
+- Done: LOD0 の固定の最後の解除と `Reset` で、メッシュの Component が World のどこにも見つからず、記録した相手か解除を頼んだ相手の Entity が生きていれば、記録を戻し待ちにして残す(World の外にいる Component の生死は Core から確かめられないので、生のポインタには触れない)。`GameplayModule::LateTick` が戻し待ちを World から探し(最初の 120 回は毎フレーム、その後は 30 フレームに 1 回。割り当てなし・破棄予約中も含む)、見つかって強制 LOD が 0 のままなら元の値を戻す。戻し待ちの Component がまた固定されたら元の値を引き継ぐ。相手の Entity が消えていれば記録を消す(敵が倒れるたびに戻し待ちが溜まらない)。
+- Done: 刺せる物のワールドの scale を一様(相対 1e-4 以内)・0 でない・有限に限り、それ以外は取り付けを拒否する(突き立ての経路では `OnStabRejected`(`InvalidInput`))。Entity の変換は回転の後の軸に拡縮を当てる(`CreateWorldRowVector`)ので、非一様だとアンカーの回転で刃先が offset × frame(t) から外れ、1 つの TRS では表せない。一様なら回転と可換なので、回転を剛体の基底で追い scale を保つ今の式が offset × frame(t) と一致する。
+- Done: 場面 `anchor` の `max_pos_err` を、期待の変換(offset × frame(t) から法線の向きに深さを引いたもの)と剣の実際のワールドの変換で、剣のローカルの原点と刃先を移した差の大きい方にした(回転のずれも誤差に出る)。印の書式は変えていない。
+- 既知の限界: 外したあと消された(`RemoveComponentImmediately` など)メッシュの Component の戻し待ちは消えずに残り、30 フレームに 1 回 World をたどる。戻し待ちの間、World の外の Component の値は 0 のままで、World に戻った後の Module Late で戻る(Handler の OnLateUpdate で付け直すと 1 フレームだけ LOD0 で描かれる)。`Reset` で見つかった戻し待ちの Component は、外にいる間に値が変えられていても元の値で上書きする。非一様スケールの物は刺さらない(非一様な比率はメッシュの資産に焼き込み、刺さる Entity とその子のスケールは一様にする)。場面 `anchor` の誤差は、原点と刃先を結ぶ軸まわりの回転を捉えない。
+- U15 World の除去の通知でメッシュの死を見分け、見つからないメッシュは死が確かなときだけ記録を消す(タスクの最後の単位): 着地(直し 0 回)
+
+## G10-GR19-ANCHOR-ATTACH の差し戻しの直し 4(2026-12-11、run 20261211-085124 の反復 2、判断待ち)
+- Done: LOD0 の固定の記録は、World の除去の通知(`World::AddEntityRemovedListener`)で、外れる Entity の中に記録のメッシュがあり、その破棄が確か(World の Finalize 中・メッシュか Entity か祖先が破棄予約)なときだけ印を付けて消す。最後の解除と `Reset` でメッシュが World に見つからなければ、相手の生死に関わらず、印が無ければ戻し待ちに残す。メッシュを外した同じフレームに相手が破棄予約・破棄されても、別の Entity へ付け直したメッシュに元の値が戻る。通知は `GameplayModule::Install` で登録し `Uninstall` で外す(World は Engine の値メンバで、Uninstall の時点で生きている)。`cmake --build build --config Debug --target Game -- /m:1` は終了コード 0。
+- 既知の限界: メッシュの Component だけを破棄予約し、剣の PostPhysics より前に回収されると、破棄が分からず戻し待ちが残り続ける(見回りは 30 フレームに 1 回)。
+- Next: 刺せる物を一様スケールに限る仕様を採るかの判断(`blocked/G10-GR19-ANCHOR-ATTACH.md`)。Entity の変換は回転の後にワールドの軸で拡縮する(`CreateWorldRowVector`)ので、非一様スケールの物を任意の回転で frame(t) × offset に一致させる TRS は無い。
+
+## G10-GR19-ANCHOR-ATTACH の仕上げ(2026-12-11、run 20261211-085124 の反復 3、完了)
+- Done: 刺さる物のワールドのスケールを一様(相対 1e-4 以内)・0 でない・有限に限る仕様を採った。それ以外の物の Hit・Snapped は `OnStabRejected`(`InvalidInput`)になる(実装は 56284ab5b のまま)。
+- Done: 回避策の記述を「非一様な比率はメッシュの資産に焼き込み、刺さる Entity とその子のスケールは一様にする」に直した。描画は拡縮を回転の後にワールドの軸へ掛けるので、子に非一様スケールを持たせても親が回ると形が変わり、回避にならない。`SurfaceAttachComponent.h` の `AttachToSurface` の注記には子の Entity の主張が無いので変えていない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(`GameplayModule.cpp`・`SurfaceAnchorRuntime.cpp`・`SurfaceAttachComponent.cpp` などを再コンパイルし、`Game.vcxproj -> …\Debug\Game.exe` までリンク。警告なし)。試験は作らない・回さない決まり。撮影・起動の確かめは回さない決まり。
+- 既知の限界: 非一様スケールのまま追従させたいときは、Core の変換の規約を変える別の項目が要る。
+- Notes: 要起票: Core の変換の規約が、描いたメッシュと ECS の子の位置で食い違う。`MatrixUtils::CreateWorldRowVector` は 3x3 を `Transform::ToMatrix` の列ベクトルの形のまま並進だけ行 3 に置き、描画は行ベクトルで掛ける(`TransformPointRowVector`、`GBufferVertex.glsl` の `world * vec4`)ので、頂点は S·R(q)ᵀ·p(拡縮はワールドの軸)で描かれる。一方 `EcsComposeTransform`(`EcsTransformSystem.h` 38 行)と `Transform::TransformPoint` は R(q)·S·p(拡縮は局所の軸)。両方の式を写した計算で、親が Z 軸まわり 90°・拡縮 (2,1,1) のとき、局所 (1,0,0) の頂点は (0,-1,0) に描かれ、同じ局所の位置の子は (0,2,0) に置かれる(拡縮 (1,1,1) でも (0,-1,0) と (0,1,0) で、回転の向きも逆)。回った親に子の Entity を持つシーンで、描いたメッシュと子の位置がずれる。危険地帯で既存シーンの見た目に関わる。
+- U16 LOD0 の戻しの対象外の経路を既知の限界として日本語のコメントに書く(タスクの最後の単位): 着地(直し 0 回)
+
+## G10-GR19-ANCHOR-ATTACH の仕上げ 2(2026-12-11、run 20261211-120940 の反復 1、完了)
+- Done: done-when・verify・paths を判断役の書き換えにそろえた(統合ブランチと同じ文面)。(1) 刺さる物のワールドのスケールは一様(相対 1e-4 以内)・0 でない・有限に限る。(2) 条件を満たさない物の Hit・Snapped は `OnStabRejected`。(3) 破棄予約(メッシュ自身・持ち主の Entity・その祖先のどれか)の部分木にあるまま World から外れたメッシュは破棄されたものとみなし、最後の解除の時点で World の外にあれば元の LOD を戻さなくてよい。verify は Game の Debug ビルドだけ。
+- Done: (3) の対象外の経路と理由を、`SurfaceAnchorRuntime.h` の `LodLock::bMeshDestroyed` と `SurfaceAnchorRuntime.cpp` の `OnEntityRemoved` のコメントに書いた。判定の動きは変えていない。
+- 既知の限界: 破棄予約した相手を `World::RemoveInner` で World から外し、World の外にいる間に最後のアンカーが外れてから、メッシュの Component を抜いて別の Entity へ付け替えると、LOD0 の固定が残る。再現の順は、強制 LOD が -1 の相手に剣を 1 本刺す → `target->MarkForDestroy()` → `world.RemoveInner(target)` → `target->RemoveInner(mesh)` → 剣の PostPhysics → 別の Entity の `AddInner(mesh)`。World の Entity の除去の通知は破棄と `World::RemoveInner` の切り離しを区別せず、Gameplay から Component の破棄を確かめる口も Core に無いため。落ちることや形の崩れは無く、付け替えたメッシュが LOD0 のまま描かれるだけ。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`SurfaceAnchorRuntime.cpp` を再コンパイルし、`Game.vcxproj -> …\Debug\Game.exe` までリンク。出力は `.harness/runs/20261211-120940/G10-GR19-ANCHOR-ATTACH-final-build.txt`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まり。撮影・起動の確かめは回さない決まり。
+- Notes: 要起票: World の Entity の除去の通知に、破棄か切り離し(World::RemoveInner)かの理由を載せ、G10-GR19 の LOD0 の戻しをその理由で厳密にする
+- U17 突き立てのレイを接触した時刻の刀身の先端から出し、後退をやめる(タスクの最後の単位): 着地(直し 0 回)
+
+## G10-GR19-ANCHOR-ATTACH の差し戻しの直し 5(2026-12-11、run 20261211-120940 の反復 2、完了)
+- Done: 突き立て(`OnAnyHit` → `SurfaceStab`)で表面を探すレイを、接触した時刻の刀身の先端(`InterpolateCombatPose(..., event.S)` で戻した姿勢のカプセルの `PointB`、箱は `Center`)から相対速度の向きへ出すようにした。前は先端から 0.30 m 後ろへ下げた点を始点にしていたため、先端より後ろで吸着距離(0.08 m)の外にある面にも刺さっていた。先端より後ろの面は吸着距離の内側だけ `Snapped` で拾う。先端より前の探索距離は前と同じ 0.6 m(`kRayMaxDistanceMeters`)。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`SurfaceStab.cpp` を再コンパイルし、`Game.vcxproj -> …\Debug\Game.exe` までリンク。出力は `.harness/runs/20261211-120940/G10-GR19-ANCHOR-ATTACH-iter2-build.txt`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まり。撮影・起動の確かめは回さない決まり。

@@ -7673,7 +7673,7 @@
 - notes: ロードマップ 1947・1959 行、要件 `#### GR64` の置き場所と受け入れ確認の GhostPoseComponentTest・予算。`History` は要件の「PoseHistory（SkeletalPoseSnapshot のリングバッファ）」の案だが、子の姿勢は `SubmitLocalPose` で渡すので、パレットでなく局所の姿勢（`LocalPose`）を積む（パレットを積むと子の姿勢の評価と二重になる）。Animator が無い持ち主の `History` は、持ち主のクリップと時刻を積んで同じ形で並べる。子の Entity が RenderingCoordinator の前フレームの状態（`m_PreviousSkinnedStates`。`RenderingCoordinator.h:729`）に残骸を積まないことは要件のリスク。新しい Component はロードマップの「段階をまたぐ注意」4444 行のとおり TickStages.md の割り当て表に必ず載せる。危険地帯（Object の寿命・Public API）なので評価者を通す。やらないこと: 残像の描画（G10-GR64-GHOST-RENDER）、カメラの周回の撮影（確認用の場面）。
 
 ## G10-GR19-ANCHOR-ATTACH: 当たりから剣を体の表面に突き立て、刺さった物を毎フレーム表面の点に追従させ、その間は LOD0 に固定してロックオンの目標にもする
-- status: todo
+- status: done
 - after: G10-GR19-ANCHOR-CORE, G8-GR16-JOINT-DATA-RESPONSE, G10-GR63-LOD-RUNTIME, G4-GR06-CLING-LOCKON, G8-GR16-GAMEPLAY-MODULE, G8-GR16-COMBAT-RUNTIME, G4-GR06-FOLLOW-CASES
 - gr: GR19
 - needs-gr: GR16, GR06
