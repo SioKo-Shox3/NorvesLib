@@ -21,9 +21,9 @@ namespace NorvesLib::Modules::Gameplay::Grip
 
     namespace
     {
-        // レイの後退量、探索距離、吸着距離は仮の値。
-        constexpr float kRayBackoffMeters = 0.3f;
-        constexpr float kRayMaxDistanceMeters = 0.9f;
+        // レイは接触した時刻の刀身の先端から相対速度の向きへ出す。
+        // 先端より後ろの面は吸着距離の内側だけ拾う。探索距離と吸着距離は仮の値。
+        constexpr float kRayMaxDistanceMeters = 0.6f;
         constexpr float kRayMaxSnapDistanceMeters = 0.08f;
         constexpr size_t kMaxCachedBuckets = 8;
 
@@ -50,7 +50,7 @@ namespace NorvesLib::Modules::Gameplay::Grip
             {
                 direction = UnitDirection(event.Normal * -1.0f);
             }
-            return {tip - direction * kRayBackoffMeters, direction};
+            return {tip, direction};
         }
 
         uint32_t FindFallbackJoint(const JointTriangleBuckets& buckets, Core::Container::Span<const uint32_t> joints,
