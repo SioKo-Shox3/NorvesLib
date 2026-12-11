@@ -15282,3 +15282,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U15 bEnabled のどの書き込みでも true から false への変化を Component へ知らせ、GhostPoseComponent がその場で子と履歴を回収する: 着地(直し 0 回)
 - U16 Entity に親の描画の補間を継がない設定と、今のワールドの変換を求める公開の口を足す: 着地(直し 0 回)
 - U17 Scheduled と History の各段のワールドの変換を PostPhysics で置き直し、直前に積んだ履歴の変換を物理後の持ち主の変換にし、タスクの verify のビルドを通す: 着地(直し 0 回)
+## G10-GR64-GHOST-POSE 予告と履歴の位置・bEnabled の書き込みでの回収（2026-12-11、run 20261211-142423 の反復 2、完了）
+- Done: `Component` の `bEnabled` のプロパティに変化の観測を付け、`Disable()`・`getbEnabled().Set(false)`・プロパティの `ApplyValue`・`CopyValueFrom`・`ApplyDefaultValue`（ブリッジの書き込みを含む）で true から false へ変わった直後に、同じ呼び出しの中で新しい仮想関数 `Component::OnDisabled()` を呼ぶ。`GhostPoseComponent` は `OnDisabled()` で残像の子と履歴を回収し、`Enable()`・`Disable()` の上書きを外して回収を 1 回にした（`Component.cpp` は paths の外だが、`Component.h` の通知の実装に要る最小の変更）。
+- Done: `Entity` に `SetInheritParentRenderInterpolation(bool)`（既定 true）を足した。false の Entity は親の描画の補間を継がず、自分で要求していなければ描画の変換の列を持たない（描画の変換 = ワールドの変換）。`World` の `IsRenderParticipating`・`UpdateRenderRows`・`VerifyRenderRow` などを同じ規則にそろえ、継がない Entity はソケットによる描画の姿勢の上書きも使わない。あわせて、局所の変換から親の鎖を合成した今のワールドの変換を返す公開の `Entity::EvaluateWorldTransform()` を足した。
+- Done: `GhostPoseComponent` の Tick に PostPhysics（優先度 100）を足し、Animation 群で決めた Scheduled・History の段の目標のワールドの変換を、固定ステップと PostPhysics の移動の後に置き直す。PoseFinalize で積んだ履歴の枠の変換は、PostPhysics で物理後の持ち主の変換に書き換える（そのフレームに描かれる姿勢と位置の組）。Scheduled・History の子は持ち主の描画の補間を継がず、ClipTimes の子は継ぐ。`Docs/Architecture/TickStages.md` の割り当て表と優先度の注記を直した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）が終了コード 0、`: error`・`error LNK`・`fatal error` は 0 件、`Game.vcxproj -> ...\Game.exe` までリンク（`.harness/runs/20261211-142423/verify-G10-GR64-GHOST-POSE-U17-build-Game-Debug.txt`）。触ったファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まりなので ctest の行は回していない。
+- Notes: 前の反復までの要起票「物理で動く持ち主の History の位置が固定ステップ 1 歩分ずれる」は、履歴の枠の変換を PostPhysics で書き換える形で解けた。
+- Notes: `World::LateTick` の後（Module の `LateTick`・Handler の `OnLateUpdate`）で持ち主を動かすと、その分だけ予告と履歴の段が持ち主と一緒に動く。今の Library と Game に、その時点で残像の持ち主を動かす処理は無い。
