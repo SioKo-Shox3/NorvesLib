@@ -388,6 +388,7 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<uint8_t> m_ShadowPartLods;
         Container::VariableArray<SkinnedPartDraw> m_DeclareParts;
         Container::VariableArray<uint8_t> m_DeclarePartLods;
+        Container::VariableArray<uint8_t> m_DeclarePartVisible;
     };
 
 } // namespace NorvesLib::Core::Rendering

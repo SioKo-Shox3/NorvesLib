@@ -14,6 +14,7 @@
 #include "Rendering/RenderResourcesFwd.h"
 #include "Rendering/RenderTypes.h"
 #include "Rendering/ResourceChangeLog.h"
+#include "Rendering/SkinnedLodSelection.h"
 #include "Rendering/SkinnedMeshTypes.h"
 #include "Rendering/TextureAssetTypes.h"
 #include "Rendering/TextureAsyncTypes.h"
@@ -279,12 +280,14 @@ namespace NorvesLib::Core::Rendering
         // mainView は MakeSkinnedLodView(CameraViewConstants, context.GetActiveRenderHeight()) で作った主カメラの値。
         // shadowTexelWorldMeters は影の 1 テクセルのワールド空間での大きさ（m）。0 以下なら主カメラの LOD を使う。
         // outPartLods を渡すと、LOD 表の部位と同じ添字で描画に使う LOD を返す。指定のサブメッシュ以外の部位は 0。
+        // options は描画範囲の絞り込みと並び順を指定する。outPartLods は省いた部位も返す。
         bool ResolvePartDraws(const Container::TSharedPtr<const SkinnedMeshFrameLease>& frameLease,
                               const DrawCommand& command,
                               const SkinnedLodView& mainView,
                               float shadowTexelWorldMeters,
                               Container::VariableArray<SkinnedPartDraw>& outPartDraws,
-                              Container::VariableArray<uint8_t>* outPartLods = nullptr);
+                              Container::VariableArray<uint8_t>* outPartLods = nullptr,
+                              const SkinnedPartDrawOptions& options = {});
         bool MarkLastUse(const SkinnedMeshPreparedDraw& prepared,
                          const Container::TSharedPtr<const SkinnedMeshFrameLease>& frameLease);
         bool CommitSubmittedFrame(uint64_t submissionSerial);

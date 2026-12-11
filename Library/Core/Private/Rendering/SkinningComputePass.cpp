@@ -9,6 +9,7 @@
 #include "Rendering/SceneProxy.h"
 #include "Rendering/ShaderManager.h"
 #include "Rendering/SkinnedLodSelection.h"
+#include "Rendering/VertexAnimation.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/VisibilityResolvePass.h"
 #include "RHI/IBuffer.h"
@@ -465,7 +466,8 @@ namespace NorvesLib::Core::Rendering
                 continue;
             }
 
-            const bool bMainViewVisible = IsSkinnedDrawInView(command, skinnedViewFrustum);
+            const bool bMainViewVisible = IsSkinnedDrawInView(command, skinnedViewFrustum,
+                context->bVertexAnimationTestDisplacement);
             const bool bShadowCaster = m_bShadowCasterOutput && command.Draw.bCastShadow;
             SkinningComputePlanDraw draw;
             draw.CommandIndex = commandIndex;
@@ -485,9 +487,25 @@ namespace NorvesLib::Core::Rendering
                 continue;
             }
 
+            Container::Span<const uint8_t> partVisible;
+            if (skinnedViewFrustum.bValid && bMainViewVisible)
+            {
+                BuildSkinnedPartVisibility(
+                    frameLease->AssetLease->GetLodTables(), command.Draw.SubMeshIndex, command,
+                    [&](Math::AABB partWorldBounds)
+                    {
+                        ExpandBoundsForVertexAnimationTest(partWorldBounds, context->bVertexAnimationTestDisplacement,
+                                                           command.Draw.ShadingParams[2]);
+                        return IsSkinnedBoundsInView(partWorldBounds, Math::Matrix4x4::Identity, skinnedViewFrustum);
+                    },
+                    m_DeclarePartVisible);
+                partVisible = m_DeclarePartVisible;
+            }
+
             // 視錐台の外でも主カメラの LOD を更新し、影の LOD 選択の入力にする。
-            context->SkinnedMeshes->ResolvePartDraws(frameLease, command, lodView, 0.0f,
-                                                     m_DeclareParts, &m_DeclarePartLods);
+            context->SkinnedMeshes->ResolvePartDraws(
+                frameLease, command, lodView, 0.0f, m_DeclareParts, &m_DeclarePartLods,
+                SkinnedPartDrawOptions{partVisible});
             if (bMainViewVisible && bResolveUsable)
             {
                 for (const SkinnedPartDraw& part : m_DeclareParts)
