@@ -15301,3 +15301,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: 取り付けたときの骨格資産を弱参照で覚え、毎フレーム、同じメッシュの Component の今の `GetSkeletalAsset()` と同一でなければ(弱参照が切れた場合も)`Detach(MeshChanged)` で外して `OnPulled` を出す(同じ `SkinnedMeshResource` を共有する資産への差し替えも外れる)。
 - 既知の限界: どの Entity にも属していない(外したまま付け直していない)メッシュの Component は探せず、LOD の固定はそのまま残って記録だけが消える。非一様スケールの軸の比がおよそ 1e5 を超える変換は、積の照合の丸めで特異とみなして拒否する。同じ骨格資産を `SetSkeletalAsset` で設定し直しただけでは外れない(資産の中身の変更はメッシュのリビジョンの照合が受け持つ)。
 - U12 World から外れたメッシュの Component の LOD を、World へ戻ったところで元の値に戻す: 着地(直し 0 回)
+- U13 刺せる物を一様スケールに限り、非一様なら取り付けを拒否する: 着地(直し 0 回)

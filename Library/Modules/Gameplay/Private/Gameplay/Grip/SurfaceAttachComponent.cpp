@@ -41,6 +41,20 @@ namespace NorvesLib::Modules::Gameplay::Grip
         {
             return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
         }
+
+        bool IsUniformScale(const Math::Vector3& scale)
+        {
+            if (!IsFinite(scale))
+            {
+                return false;
+            }
+
+            constexpr float kRelativeTolerance = 1e-4f;
+            const double minScale = std::min(scale.x, std::min(scale.y, scale.z));
+            const double maxScale = std::max(scale.x, std::max(scale.y, scale.z));
+            const double maxMagnitude = std::max(std::abs(minScale), std::abs(maxScale));
+            return maxMagnitude > 0.0 && maxScale - minScale <= kRelativeTolerance * maxMagnitude;
+        }
     }
 
     IMPLEMENT_CLASS(SurfaceAttachComponent, Core::Component::Component)
@@ -194,6 +208,10 @@ namespace NorvesLib::Modules::Gameplay::Grip
             return false;
         }
         const auto propWorld = owner->GetWorldTransform();
+        if (!IsUniformScale(propWorld.scale))
+        {
+            return false;
+        }
         const auto propMatrix = Math::MatrixUtils::CreateWorldRowVector(propWorld.position, propWorld.rotation,
                                                                        propWorld.scale);
         // 行ベクトルでは物 → アンカー → ワールドの順に右から掛ける。
@@ -201,8 +219,7 @@ namespace NorvesLib::Modules::Gameplay::Grip
         const auto initialPosition = (offset * frameMatrix).GetTranslationRow();
         auto& runtime = module->GetSurfaceAnchorRuntime();
         const auto meshComponentId = mesh->GetComponentId();
-        if (!IsFinite(initialPosition) || !IsFinite(propWorld.scale) ||
-            !runtime.AcquireLodLock(*world, params.Target, meshComponentId))
+        if (!IsFinite(initialPosition) || !runtime.AcquireLodLock(*world, params.Target, meshComponentId))
         {
             return false;
         }
@@ -216,7 +233,8 @@ namespace NorvesLib::Modules::Gameplay::Grip
         m_Motion.Reset();
         m_MotionSample = m_Motion.Update(frame, 0.0f, {}, true);
         m_AttachOffset = offset;
-        // Entity の TRS で非一様な scale を保てるよう、回転の追従には剛体の基底を使う。
+        // 一様スケールは回転と可換なので、剛体の基底で回転を追い、
+        // 取り付け時のスケールを保つと offset × frame(t) の回転と拡縮を再現できる。
         m_RotationOffset = Math::MatrixUtils::CreateWorldRowVector(Math::Vector3::Zero, propWorld.rotation,
                                                                   Math::Vector3::One) * inverseFrame;
         m_RotationOffset.SetTranslationRow(Math::Vector3::Zero);

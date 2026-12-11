@@ -42,6 +42,9 @@ namespace NorvesLib::Modules::Gameplay::Grip
         void Initialize() override;
         void Finalize() override;
 
+        /// 刺せる物のワールドスケールは一様に限る。
+        /// Entity は回転後の軸に拡縮を適用するため、非一様だとアンカーの回転で刃先が offset × frame(t) の位置からずれる。
+        /// ワールドスケールが非一様、ゼロ、または非有限なら false を返す。
         bool AttachToSurface(const SurfaceAttachParams& params);
         void Pull();
         void Detach(ESurfaceDetachReason reason);
