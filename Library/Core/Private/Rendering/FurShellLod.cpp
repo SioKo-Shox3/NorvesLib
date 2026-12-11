@@ -113,7 +113,10 @@ namespace NorvesLib::Core::Rendering
             const Math::Vector3 expansion(length, length, length);
             worldBounds.Min -= expansion;
             worldBounds.Max += expansion;
-            ExpandBoundsForVertexAnimationTest(worldBounds, bVertexAnimationTestDisplacement, command.Draw.ShadingParams[2]);
+            if (ShouldExpandSkinnedDrawForVertexAnimationTest(command, bVertexAnimationTestDisplacement))
+            {
+                ExpandBoundsForVertexAnimationTest(worldBounds, true, command.Draw.ShadingParams[2]);
+            }
             return IsSkinnedBoundsInView(worldBounds, Math::Matrix4x4::Identity, frustum);
         }
 

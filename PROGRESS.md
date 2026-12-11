@@ -15252,3 +15252,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: 全部の変更を含む木（bb52ffd に直しを載せた木）で `cmake --build build --config Debug --target Game -- /m:1` は `EXIT_CODE=0`、`: error`・`error LNK`・`fatal error` は 0 件、触った 6 つの .cpp が再コンパイルされ `Core.lib` と `Game.exe` のリンクまで通った（`.harness/runs/20261206-010730/verify-G10-GR63-PART-CULL-U10-build-Game.txt`）。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まり。元の done-when の CPU の試験・GPU の画素一致の試験・`SKINNED_GIANT_TIMING` の計測の台は、作らない決まりに従って外した。
 - 人が見るときの見どころ: 部位の表を持つ骨格つきメッシュ（ランチャーから入るスキンのあるシーン）を画面の端に置き、カメラを回して部位が画面の端から出入りする所と、太陽の影（VSM）・点光源の影に欠けや残りが無いかを見る。試験の頂点変位を有効にしたときは、揺れで画面の端から入る部位が欠けないか。
 - Next: 前の節と同じ（G10-GR63-GIANT-CHECK は撮影・計測を回さない決まりで止めてある）。
+- U11 描画全体の判定の変位を部位の表を持つ描画に限り、ID とシルエットに変位の印を渡し、近似の全体境界を部位の和まで広げる: 着地(直し 0 回)

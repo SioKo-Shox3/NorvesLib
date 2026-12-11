@@ -62,6 +62,12 @@ namespace NorvesLib::Core::Rendering
     bool IsSkinnedBoundsInView(const Math::AABB& localBounds, const Math::Matrix4x4& worldMatrix,
         const SkinnedViewFrustum& frustum);
 
+    /** @brief 描画全体の境界に試験の頂点変位を含めるかを返す。部位の表が無い描画は従来どおり変位を含めない。 */
+    bool ShouldExpandSkinnedDrawForVertexAnimationTest(const DrawCommand& command, bool bVertexAnimationTestDisplacement);
+
+    /**
+     * @param bVertexAnimationTestDisplacement 真のとき、部位の表を持つ変位対象の描画は試験の頂点変位を境界に含める。
+     */
     bool IsSkinnedDrawInView(const DrawCommand& command, const SkinnedViewFrustum& frustum,
         bool bVertexAnimationTestDisplacement = false);
 

@@ -63,7 +63,7 @@ namespace NorvesLib::Core::Rendering
 
     /**
      * @brief GBuffer がスキンと毛の描画に使う視錐台判定。毛は世界の境界を最大殻長だけ広げる。
-     * @param bVertexAnimationTestDisplacement 真のときは試験の頂点の揺れ幅も境界に含める。
+     * @param bVertexAnimationTestDisplacement 真のとき、部位の表を持つ変位対象の描画は試験の頂点変位を境界に含める。
      * @return 視錐台に入る場合は true。視錐台が無効な場合や境界が無い場合も true。
      */
     bool IsGBufferSkinnedDrawInView(const DrawCommand& command, const SkinnedViewFrustum& frustum,

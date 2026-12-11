@@ -135,6 +135,12 @@ namespace NorvesLib::Core::Rendering
         return Math::FrustumIntersectsAABB(geometryFrustum, worldBounds);
     }
 
+    bool ShouldExpandSkinnedDrawForVertexAnimationTest(const DrawCommand& command, bool bVertexAnimationTestDisplacement)
+    {
+        return bVertexAnimationTestDisplacement && command.Draw.ShadingParams[2] >= 0.5f &&
+               !command.Skinned.PartBounds.empty();
+    }
+
     bool IsSkinnedDrawInView(const DrawCommand& command, const SkinnedViewFrustum& frustum,
         bool bVertexAnimationTestDisplacement)
     {
@@ -142,7 +148,7 @@ namespace NorvesLib::Core::Rendering
         {
             return true;
         }
-        if (bVertexAnimationTestDisplacement && command.Draw.ShadingParams[2] >= 0.5f)
+        if (ShouldExpandSkinnedDrawForVertexAnimationTest(command, bVertexAnimationTestDisplacement))
         {
             Math::AABB worldBounds;
             if (!ComputeSkinnedWorldBounds(command.Skinned.LocalBounds, command.Draw.WorldMatrix, worldBounds))

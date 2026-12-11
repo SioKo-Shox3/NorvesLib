@@ -323,6 +323,21 @@ namespace NorvesLib::Core::Animation
                     BuildPartPoseBounds(tables, out.AnimatedBounds, bCanClipToWholeBounds, context.FallbackBounds,
                                         out.BonePalette, context.BoundsSettings.RelativePadding, context.MaximumWeightSum,
                                         out.PartBounds);
+                    if (!bCanClipToWholeBounds)
+                    {
+                        // 描画と影の先行判定で部位が落ちないよう、近似の全体境界を部位の境界の和まで広げる。
+                        for (const Math::AABB& partBounds : out.PartBounds)
+                        {
+                            const auto& min = partBounds.Min;
+                            const auto& max = partBounds.Max;
+                            if (std::isfinite(min.x) && std::isfinite(min.y) && std::isfinite(min.z) &&
+                                std::isfinite(max.x) && std::isfinite(max.y) && std::isfinite(max.z) &&
+                                min.x <= max.x && min.y <= max.y && min.z <= max.z)
+                            {
+                                out.AnimatedBounds.Merge(partBounds);
+                            }
+                        }
+                    }
                 }
             }
         }
