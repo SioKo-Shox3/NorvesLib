@@ -15424,3 +15424,74 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 ## G10-GR19-ANCHOR-ATTACH の差し戻しの直し 5(2026-12-11、run 20261211-120940 の反復 2、完了)
 - Done: 突き立て(`OnAnyHit` → `SurfaceStab`)で表面を探すレイを、接触した時刻の刀身の先端(`InterpolateCombatPose(..., event.S)` で戻した姿勢のカプセルの `PointB`、箱は `Center`)から相対速度の向きへ出すようにした。前は先端から 0.30 m 後ろへ下げた点を始点にしていたため、先端より後ろで吸着距離(0.08 m)の外にある面にも刺さっていた。先端より後ろの面は吸着距離の内側だけ `Snapped` で拾う。先端より前の探索距離は前と同じ 0.6 m(`kRayMaxDistanceMeters`)。
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`SurfaceStab.cpp` を再コンパイルし、`Game.vcxproj -> …\Debug\Game.exe` までリンク。出力は `.harness/runs/20261211-120940/G10-GR19-ANCHOR-ATTACH-iter2-build.txt`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まり。撮影・起動の確かめは回さない決まり。
+
+## G10-GR64-GHOST-POSE 統合ブランチの取り込み（2026-12-11、run 20261211-192855 の反復 2、完了）
+- Notes: 要起票: 描画同期の直前に、ソケット・保持・残像の子を親の最終の変換へ置き直す共通の段を World に足す(PostPhysics より後の Camera・PreRender 群と Module の LateTick・Handler での移動に追従させる)
+- U2 シーンの保存で一時の印(OF_Transient)の Entity・Component を除く: 着地(直し 0 回)
+- U1 GhostPoseComponent の本体(子の Entity の寿命・決めた時刻・予告・不透明度・三角形の予算)と GhostPoseSet: 着地(直し 1 回)
+- U3 History の方式(過去の姿勢のリングバッファ)と TickStages.md の割り当て表: 着地(直し 0 回)
+## G10-GR64-GHOST-POSE 残像の姿勢を重ねる GhostPoseComponent（2026-12-05、run 20261205-195840 の反復 1、完了）
+- Done: `GhostPoseComponent`（`Library/Core/Public/Component/GhostPoseComponent.h`・Private）を足した。持ち主の `SkinnedMeshComponent` と同じ資産・材質（slot ごとの材質と ShadingParams を写す）の `SkinnedMeshComponent` を持つ子の Entity を段数だけ作って `OF_Transient` を付け、外部駆動（`SetExternalAnimationDriven`・`SubmitLocalPose`）で姿勢を、`SetOpacity` で不透明度を渡す。方式は `ClipTimes`（クリップの始め〜終わりを指数で割った時刻）・`Scheduled`（`Animation::GhostPoseSet` の配列: クリップ・時刻・ワールドの変換・不透明度。`SetScheduledPoses` で渡す実行時だけの値）・`History`（16 枠のリングバッファに間隔ごとに局所の姿勢と持ち主のワールドの変換を積み、新しい順に並べる。Animator があれば `GetFinalPose()`、無ければ持ち主のクリップと時刻の標本）。段数・クリップ名・時刻の範囲と割り方の指数・間隔・不透明度のカーブ（近・遠・指数）・三角形の上限・方式は PROPERTY。
+- Done: 三角形の予算（`PlanGhostLods`）: 上限から本体の三角形数を引いた残りに、LOD の表のある資産は後ろの段に最も粗い LOD を残しつつ前の段ほど細かい LOD を `SetMinLod` で割り当て、表の無い資産は段数を減らす。Tick は Animation 群・優先度 100（Animator・SkinnedMesh の後、子の PoseFinalize の前）に自己登録し、`Docs/Architecture/TickStages.md` の割り当て表に載せた。寿命: 持ち主の破棄では子は部分木ごと消え、Component の取り外し・`Disable`・`EndPlay`・資産の差し替えで子を消す。部分木を付け直して Entity の ID が振り直されても、子の SkinnedMesh の Component ID から引き直して使い続ける。
+- Done: シーンの保存（`SceneSerializer::CaptureWorld`）が一時の印の Entity（部分木ごと）と Component を除き、除いた数を INFO のログに出すようにした（今まで `OF_Transient` を見ている所は無かった）。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify のビルドの行から試験のターゲットを外した形）が、4 単位を積んだ木で終了コード 0、`: error`・`error LNK`・`fatal error` 0 件、`Game.exe` のリンクまで（出力 `.harness/runs/20261205-195840/verify-G10-GR64-GHOST-POSE-U4-build-Game-Debug.txt` の最後の回）。各単位で Core の Debug ビルドが終了コード 0、numstat の 2 通りが一致。
+- Notes: 既知の限界。History の段 0 は最も新しい件で、間隔より短い分だけ過去の姿勢になる（本体とほぼ重なる）。三角形の上限 200000・不透明度（近 0.5・遠 0.1）・History の間隔 0.05 秒は仮の既定値。本体の三角形数は持ち主の `MinLod` の LOD の値で見積もる（実際の描画はより粗いことがある）。Prefab への書き出し（`BuildEntitySubtreeSnapshot` を直に使う経路）は一時の印を見ないので、残像の子を持つ Entity を Prefab にすると子が入る。描画の前フレームの姿勢の履歴（`SkinnedPoseHistory::Record`）は毎フレーム作り直すので、子を消しても残骸は残らない。
+- U5 起動時に GhostPoseComponent の型を登録し、新規起動で保存シーンを読んでも持ち主の設定を落とさない: 着地(直し 0 回)
+- U6 GhostPoseComponent の差し戻し 2〜7 を直す(無効化の回収・予算の本体の見積もり・全スロットの材質・メッシュノード変換・History の同時点の組・表示できた段の数): 着地(直し 0 回)
+- U7 ghost の場面の準備の印を、表示できた段の数と同じ時点の三角形から出し、タスクの verify のビルドを通す: 着地(直し 0 回)
+## G10-GR64-GHOST-POSE 評価の差し戻しの直し（2026-12-05、run 20261205-195840 の反復 2、完了）
+- Done: エンジンの生成時（`Engine::Engine()`）に `GhostPoseComponent::StaticClass()` を登録し、ghost の場面を経ずに保存シーンを開いても持ち主の Component を未登録の型として落とさないようにした。
+- Done: 回収の条件に本体の `SkinnedMeshComponent` の無効（`Disable`）と非表示（`SetVisible(false)`）を足した。持ち主・祖先の Entity の `SetActive(false)` は Component へ通知が無く、無効の間は Tick が届かないので、`SpringBoneModifier` と同じく `World::GetTickSerial()` の途切れを見て、再開の最初の Tick で古い子と履歴を消してから作り直す（無効の間の子は非アクティブの部分木として描画から外れ、一時の印で保存にも載らない）。
+- Done: 三角形の予算の本体の見積もりを描画側と同じ `Rendering::ApplySkinnedLodLimits(0, LOD 数, MinLod, ForcedLod)` にした（固定 LOD の本体を細かい段で数える）。全スロットの有効な材質と ShadingParams の写しを持って毎 Tick 比べ、変われば全段へ写し直す。本体の `GetMeshNodeGlobalTransform()`（上書きを含む）を標本化に使い、違うときだけ子の `SetMeshNodeGlobalTransform` へ渡す。
+- Done: History の記録を PoseFinalize の群（優先度 100、Animator・SkinnedMesh の評価の後）へ移し、そのフレームに確定した姿勢とその時点の持ち主のワールドの変換を組にして積む（間隔の時間は Animation 群で足し、同じ TickSerial の Animation の処理が最後まで進んだときだけ積む）。Tick の登録は Animation・PoseFinalize の 2 群（`GhostPose.AnimationPoseFinalize`）にし、`TickStages.md` の行と優先度の注記を直した。
+- Done: `GetPlannedGhostCount()`・`GetVisibleGhostCount()`・`GetVisibleTriangleCount()` を足し、姿勢を渡せて表示した段だけを数える。ghost の場面は計画した段が全部表示されたときだけ `stage=ready` にし、`ghosts`・`triangles` を同じ Tick の値で出す（History は標本が段数ぶん溜まってから ready になる）。
+- Notes: `paths:` の外を 1 か所足した: 型の起動時の登録の `Library/Core/Private/Engine/Engine.cpp`（`GroundContactComponent` と同じ置き場の 1 行）。持ち主の無効化の瞬間に子を消すには Entity の有効の切り替えを Component へ知らせる口（`Entity.cpp`、危険地帯）が要り、祖先の無効化も拾えないので、再開時の回収にした。Animator を持つ持ち主の History は、Animator の確定の姿勢が無いときに本体のクリップの標本へは落とさない（表示中の姿勢と違う姿勢を積まないため）。Prefab への書き出しが一時の印を見ない限界は前のまま。
+- U8 Entity の SetActive(false) を部分木の Component へ後順で知らせ、GhostPoseComponent がその呼び出しの中で子と履歴を回収する: 着地(直し 0 回)
+- U9 ghost の場面の scheduled の分岐で、代役のクリップが無いときに落ちないようにする: 着地(直し 0 回)
+- U10 GhostPoseComponent と GhostPoseSet に目的のコメントと公開関数の doc コメントを日本語で足し、タスクの verify のビルドを通す: 着地(直し 0 回)
+## G10-GR64-GHOST-POSE 持ち主の無効化の回収（2026-12-06、run 20261205-232806 の反復 1、完了）
+- Done: `Component` に公開の仮想関数 `OnOwnerDeactivated()`（既定は何もしない）を足した。`Entity::SetActive(false)` は描画の dirty を立てた後、同じ呼び出しの中で部分木の Component へ後順（子の Entity の Component が先、親が後）に知らせる。子と Component の配列は写しを取ってから回し、破棄予約されたものは飛ばす。有効へ戻したときは知らせない。
+- Done: `GhostPoseComponent` は `OnOwnerDeactivated()` を受けて `DestroyGhosts()` を呼び、持ち主か祖先を無効にした呼び出しの中で残像の子の回収（Tick の中は World の遅延の破棄、外はその場）と履歴の消去を始める。同じフレームで無効から有効へ戻しても、前の子と履歴は使わない。Tick の通し番号の途切れによる回収は残した。
+- Done: ghost の場面の scheduled で、代役のクリップが無いか長さが正でないときは予告を作らず、既存の 5 秒の失敗の印（`reason=no_ghosts`）で終える。`GhostPoseComponent.h`・`GhostPoseComponent.cpp`・`GhostPoseSet.h` に目的のコメントと、公開関数・PROPERTY・メンバの説明を日本語で足した（コメントだけで振る舞いは同じ）。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（タスクの verify のビルドの行）が、3 単位を積んだ木で終了コード 0、`: error`・`error LNK`・`fatal error` 0 件、`Game.exe` のリンクまで。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、触った新規の 3 ファイルは BOM 付き CRLF のまま。試験は作らない・回さない決まりで作らず回していない。
+- Notes: 要起票: 物理で動く持ち主の `History` は位置を PoseFinalize の時点で取るため、同じフレームの固定ステップで動いた分だけ描画の位置から 1 歩ずれる（ショーケースの代役は World の Tick の前に位置を置くので出ない）。
+- Notes: 要起票: Prefab の書き出し（`PrefabAsset.cpp` の `BuildEntitySubtreeSnapshot`）が一時の印（`OF_Transient`）を見ず、残像の子を Prefab に入れる。
+- U12 U11 の差分(World の外での残像の回収・無効な親への付け替えの通知)をパッチから当て直し、タスクの verify のビルドを通す: 着地(直し 0 回)
+## G10-GR64-GHOST-POSE World の外の回収と付け替えの通知（2026-12-11、run 20261211-085123 の反復 1、完了）
+- Done: 持ち主が World の外にいる（`GetWorld()` が null）ときの `DestroyGhosts()` は、管理 ID から持ち主の直下の残像の子を引き、`Entity.cpp` の `DestroyContextOwnedInner` と同じ所有権の規則（持ち主から外し、HeapOwned なら PendingDestroy、そうでなければ Finalize と delete）でその場で回収してから ID を消す。`world.RemoveInner(owner)` の後に `owner->SetActive(false)` としても子が持ち主の下に残らない。World の終了中・持ち主の破棄待ちは従来どおり ID を消すだけ。
+- Done: `World::ReparentEntity` は、移す前に階層で有効だった部分木が、移した後に祖先をたどって無効になったら、成功の直前に `NotifyComponentsDeactivatedRecursive()` で部分木の Component へ後順に知らせる。無効な親の下へ移した持ち主は、その呼び出しの中で残像の子と履歴を回収し、同じフレームで元の親へ戻しても前の子と履歴を使わない。`Component::OnOwnerDeactivated` と `GhostPoseComponent` の説明に付け替えの場合を足した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify のビルドの行から試験のターゲットを外した形）が終了コード 0、`: error`・`error LNK`・`fatal error` 0 件、`Game.exe` のリンクまで。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まりなので、verify の ctest の行と done-when の試験は回していない。
+- Notes: `World.cpp` は paths の外だが、done-when (3) の「持ち主の無効化で子を消す」を付け替えの経路でも満たすための 13 行の追加。
+- U13 bActive のどの書き込みでも、また無効な親への接続でも無効化を後順で知らせ、残像の子を振り直されない Component の ID で引く: 着地(直し 1 回)
+## G10-GR64-GHOST-POSE 無効化の通知の経路をまとめる（2026-12-11、run 20261211-085123 の反復 2、完了）
+- Done: `TEcsColumnProperty<T>` に値の変化の観測（`SetChangeObserver`。前後の値を受ける関数ポインタ、既定は無し）を足した。`Write`（`EcsPropertyRef::Set`・`ApplyValue`・`ApplyDefaultValue`・`CopyValueFrom` が通る）は成功の後に観測を呼び、行の付け外しで値を移す `MoveValueToColumn` は呼ばない（並列の確かめは保つ）。観測の無いプロパティは今と同じで、前の値の読み出しもしない。
+- Done: Entity は `bActive` に観測を付け、`SetActive` の副作用（描画の dirty と、true→false での部分木の Component への後順の通知）を観測へ移した。ブリッジの `object.setProperty`・`getbActive().Set(false)`・Prefab や複製の値の写しで `bActive` を false にしても、その書き込みの中で残像の子と履歴を回収する。
+- Done: 祖先をたどる有効判定 `Entity::IsActiveThroughAncestors()` を足し、World の外の `Entity::AddInner` と `World::AttachChildEntity`（親を渡す `AddObject`・Prefab の生成）で有効から無効へ変わったら部分木へ後順に知らせる。`ReparentEntity` の手書きのたどりもこれに置き換えた。
+- Done: `GhostPoseComponent` は残像の子を、持ち主の直下の子の `SkinnedMeshComponent::GetComponentId()`（生成時に一度だけ振られる）で引く。Entity の ObjectId と振り直しの印を捨て、回収は引いた子をそのまま `World::RemoveEntity` か World の外の回収へ渡す。Tick の中で付け直した直後（ObjectId が振り直され、行が作成予約のまま）に無効にしても、子を取りこぼさない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify のビルドの行から試験のターゲットを外した形）が終了コード 0、`: error`・`error LNK`・`fatal error` 0 件、`Game.exe` のリンクまで。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、7 ファイルとも BOM 付き・全行 CRLF。試験は作らない・回さない決まりなので、verify の ctest の行と done-when の試験は回していない。
+- Notes: `IClass.h` は paths の外だが、done-when (3) の「持ち主の無効化で子を消す」を `bActive` のどの書き込みでも満たすため、個別の経路（ブリッジなど）を塞ぐ代わりにプロパティの書き込みの 1 か所に観測を置いた。観測の登録は static の初期化に頼らず、最初の Entity の構築時に一度だけ行う。
+- U14 残像の子を作った子 Entity そのもの(専用の派生と生成の通し番号)で引き、Entity::AddInner の循環と World の外での取り外しの取りこぼしを塞ぐ: 着地(直し 0 回)
+## G10-GR64-GHOST-POSE 残像の子の識別と AddInner の循環（2026-12-11、run 20261211-142423 の反復 1、完了）
+- Done: 残像の子を `GhostPoseComponent.cpp` の中だけの Entity の派生（生成ごとの通し番号を持つ。リフレクションには登録せず、保存・Prefab・複製・ECS からは普通の Entity に見える）で作る。段ごとに子の `Entity*`・通し番号・子のメッシュの ComponentId を持ち、持ち主の直下で指す先が一致し、派生で通し番号も一致した子だけを自分の子と見なす。付け直しで ObjectId が振り直されても、子のメッシュを外しても付け替えても同じ子を引き、メッシュを受け取った兄弟や、消された子の番地に作られた別の Entity は消さない。子のメッシュは覚えた ComponentId と一致するものだけを駆動し、外されていれば子ごと回収して作り直す。
+- Done: `Entity::AddInner` は、追加する物が自分自身か祖先なら接続せず false を返す（`a.AddInner(&b)` の後の `b.AddInner(&a)` で循環しない）。
+- Done: World の外の Entity から Component を外す直前に `Component::OnRemovingFromOwnerOutsideWorld()` を呼ぶ（World の中は今までどおり `OnEcsRowDetaching`）。`GhostPoseComponent` はこれで、World から外した持ち主から取り外されたときも残像の子と履歴を回収する。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）が終了コード 0、`: error`・`error LNK`・`fatal error` 0 件、`Game.exe` のリンクまで（`.harness/runs/20261211-142423/verify-G10-GR64-GHOST-POSE-U14-build-Game-Debug.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、5 ファイルとも BOM 付き・CRLF。試験は作らない・回さない決まり。
+- 確かめ（机上）: done-when (3) に列挙した経路（持ち主の破棄、Disable と取り外し、資産の差し替え、本体のスキンの無効化と非表示、`bActive` の全書き込み、無効な親への接続、World から外した後の無効化、Tick の中で付け直した直後の無効化、同じフレームで有効へ戻す場合）を呼び出し順で追い、どれも新しい識別で子を引いて回収することを確かめた。
+- Notes: 外のコードが残像の子を持ち主の外へ付け替えた場合は契約の外で、その子は引けず回収しないが、落ちず、ほかの Entity は消さない。外のコードが残像の子の下に付けた Entity は、子の部分木と一緒に消える（Inner/Outer の所有権のとおり）。
+- 要起票: Tick の中で `world.RemoveInner(owner)` → `world.AddObject(owner)` の直後に `owner->RemoveInner(ghostPose)` で直接外すと、`World::ReleaseComponentRow` が行の作成予約の取り消しで戻り `OnEcsRowDetaching` を呼ばないため、残像の子と履歴が持ち主の下に残る（`RemoveComponent` なら破棄が段の後まで遅れ、行ができてから回収される）。
+- 要起票: Tick の中で `owner->SetActive(false)` → `world.RemoveInner(owner)` の順に呼ぶと、破棄待ちの残像の子が World の破棄予約の一覧から外れ（`ForgetPendingDestroySubtree`）、持ち主を付け直すか破棄するまでその下に残る。
+- 要起票: 本体のスキンを `Disable` → `Enable`（または非表示 → 表示）と次の `TickGhosts` より前に戻すと、残像の子と履歴はそのまま使われる（本体のスキンの状態は Tick で読むため）。
+- U15 bEnabled のどの書き込みでも true から false への変化を Component へ知らせ、GhostPoseComponent がその場で子と履歴を回収する: 着地(直し 0 回)
+- U16 Entity に親の描画の補間を継がない設定と、今のワールドの変換を求める公開の口を足す: 着地(直し 0 回)
+- U17 Scheduled と History の各段のワールドの変換を PostPhysics で置き直し、直前に積んだ履歴の変換を物理後の持ち主の変換にし、タスクの verify のビルドを通す: 着地(直し 0 回)
+## G10-GR64-GHOST-POSE 予告と履歴の位置・bEnabled の書き込みでの回収（2026-12-11、run 20261211-142423 の反復 2、完了）
+- Done: `Component` の `bEnabled` のプロパティに変化の観測を付け、`Disable()`・`getbEnabled().Set(false)`・プロパティの `ApplyValue`・`CopyValueFrom`・`ApplyDefaultValue`（ブリッジの書き込みを含む）で true から false へ変わった直後に、同じ呼び出しの中で新しい仮想関数 `Component::OnDisabled()` を呼ぶ。`GhostPoseComponent` は `OnDisabled()` で残像の子と履歴を回収し、`Enable()`・`Disable()` の上書きを外して回収を 1 回にした（`Component.cpp` は paths の外だが、`Component.h` の通知の実装に要る最小の変更）。
+- Done: `Entity` に `SetInheritParentRenderInterpolation(bool)`（既定 true）を足した。false の Entity は親の描画の補間を継がず、自分で要求していなければ描画の変換の列を持たない（描画の変換 = ワールドの変換）。`World` の `IsRenderParticipating`・`UpdateRenderRows`・`VerifyRenderRow` などを同じ規則にそろえ、継がない Entity はソケットによる描画の姿勢の上書きも使わない。あわせて、局所の変換から親の鎖を合成した今のワールドの変換を返す公開の `Entity::EvaluateWorldTransform()` を足した。
+- Done: `GhostPoseComponent` の Tick に PostPhysics（優先度 100）を足し、Animation 群で決めた Scheduled・History の段の目標のワールドの変換を、固定ステップと PostPhysics の移動の後に置き直す。PoseFinalize で積んだ履歴の枠の変換は、PostPhysics で物理後の持ち主の変換に書き換える（そのフレームに描かれる姿勢と位置の組）。Scheduled・History の子は持ち主の描画の補間を継がず、ClipTimes の子は継ぐ。`Docs/Architecture/TickStages.md` の割り当て表と優先度の注記を直した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）が終了コード 0、`: error`・`error LNK`・`fatal error` は 0 件、`Game.vcxproj -> ...\Game.exe` までリンク（`.harness/runs/20261211-142423/verify-G10-GR64-GHOST-POSE-U17-build-Game-Debug.txt`）。触ったファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まりなので ctest の行は回していない。
+- Notes: 前の反復までの要起票「物理で動く持ち主の History の位置が固定ステップ 1 歩分ずれる」は、履歴の枠の変換を PostPhysics で書き換える形で解けた。
+- Notes: `World::LateTick` の後（Module の `LateTick`・Handler の `OnLateUpdate`）で持ち主を動かすと、その分だけ予告と履歴の段が持ち主と一緒に動く。今の Library と Game に、その時点で残像の持ち主を動かす処理は無い。
+- U18 残像の位置の契約(PostPhysics までの移動に追従し、その後の移動は契約の外)を doc コメントと TickStages.md に書き、Game のビルドを通す: 着地(直し 0 回)
+## G10-GR64-GHOST-POSE 残像の位置の契約を文書にする（2026-12-11、run 20261211-192855 の反復 1、完了）
+- Done: 判断役の判断どおりコードの振る舞いは変えず、`Scheduled`・`History` の段の位置の契約を `GhostPoseComponent.h` の冒頭の目的のコメントと `GhostPoseMode` の doc コメント、`Docs/Architecture/TickStages.md` の `GhostPoseComponent` の行に書いた。固定ステップと PostPhysics の優先度 100 未満の処理による持ち主の移動には追従する（`SocketAttachmentComponent`・`HoldSlotComponent` と同じ PostPhysics の規約）。PostPhysics で残像より後に走る処理・Camera と PreRender の群・`World::LateTick` の後（Module の LateTick・Handler の OnLateUpdate）で持ち主を動かした分は契約の外で、そのフレームは残像も一緒に動き、そのフレームに積む履歴の位置も動く前の値になる。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）が終了コード 0、`Game.vcxproj -> ...\Game\Debug\Game.exe` までリンク。触った 2 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致（ヘッダは CRLF・BOM、TickStages.md は元の LF のまま）。試験は作らない・回さない決まり。撮影・計測の確かめは回さない決まり。

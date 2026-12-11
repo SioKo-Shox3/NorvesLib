@@ -570,6 +570,7 @@ set(PRIVATE_SOURCES
     Private/Component/BoardComponent.cpp
     Private/Component/SpringArmComponent.cpp
     Private/Component/ViewClearanceComponent.cpp
+    Private/Component/GhostPoseComponent.cpp
     Private/Component/SkyOccluderComponent.cpp
     Private/Component/LocalFogVolumeComponent.cpp
     Private/Component/TextComponent.cpp
@@ -796,6 +797,7 @@ set(PUBLIC_HEADERS
     Public/Engine/FixedStepSettings.h
     # Animation
     Public/Animation/AnimationClipResource.h
+    Public/Animation/GhostPoseSet.h
     Public/Animation/SkeletalAnimationSampler.h
     Public/Animation/SkeletalAssetResource.h
     Public/Animation/SkeletalAssetRuntime.h
@@ -1050,6 +1052,7 @@ set(PUBLIC_HEADERS
     Public/Object/World.h
     Public/Component/SpringArmComponent.h
     Public/Component/ViewClearanceComponent.h
+    Public/Component/GhostPoseComponent.h
     Public/Component/SkyOccluderComponent.h
     Public/Component/LocalFogVolumeComponent.h
     Public/Component/SpringArmTypes.h

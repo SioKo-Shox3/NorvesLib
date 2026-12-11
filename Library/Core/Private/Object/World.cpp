@@ -1559,6 +1559,7 @@ namespace NorvesLib::Core
         }
 
         UpdateWorldTransforms();
+        const bool bWasActiveInHierarchy = entity->IsActiveInHierarchy();
         const Math::Transform savedWorldTransform = entity->GetWorldTransform();
 
         if (!MoveEntityInnerAtomic(*entity, *newOwner))
@@ -1569,6 +1570,13 @@ namespace NorvesLib::Core
         entity->SetWorldTransform(savedWorldTransform);
         MarkEntitySubtreeTransformDirty(*entity);
         MarkEntitySubtreeRenderStateDirty(*entity);
+
+        // ECS の有効状態は付け替え前の値が残りうるため、現在の祖先をたどる。
+        if (bWasActiveInHierarchy && !entity->IsActiveThroughAncestors())
+        {
+            // 有効な階層から無効な親の下へ移ったときは、SetActive(false) と同じく部分木の Component へ後順で知らせる。
+            entity->NotifyComponentsDeactivatedRecursive();
+        }
         return true;
     }
 
@@ -4474,6 +4482,20 @@ namespace NorvesLib::Core
                                                Ecs::EcsWorldTransform{rhs.position, rhs.rotation, rhs.scale});
         }
 
+        /// 描画で親に依存する場合だけ親を返す。
+        const Entity* GetRenderInterpolationParent(const Entity& entity)
+        {
+            return entity.InheritsParentRenderInterpolation() ? entity.GetParentEntity() : nullptr;
+        }
+
+        /// 自身の履歴で描画する設定では、ソケットの描画姿勢による上書きも止める。
+        Component::SocketAttachmentComponent* GetRenderSocketAttachment(const Entity& entity)
+        {
+            return entity.InheritsParentRenderInterpolation()
+                ? entity.GetComponent<Component::SocketAttachmentComponent>()
+                : nullptr;
+        }
+
         /// 根から数えた Entity の深さ（Outer/Inner の木で数える。階層の列が同期点まで古い間も正しい）
         uint32_t CountEntityDepth(const Entity& entity)
         {
@@ -4545,8 +4567,12 @@ namespace NorvesLib::Core
         if (!m_bRenderInterpolationAllowed)
             return false;
         for (const Entity* cursor = &entity; cursor; cursor = cursor->GetParentEntity())
+        {
             if (cursor->m_bRenderInterpolationEnabled)
                 return true;
+            if (!cursor->InheritsParentRenderInterpolation())
+                return false;
+        }
         return false;
     }
 
@@ -4583,7 +4609,7 @@ namespace NorvesLib::Core
     bool World::ReconcileRenderRow(Entity& entity, Ecs::EcsEntity row)
     {
         Ecs::EcsWorld& ecs = *m_EcsWorld;
-        // 要求と許可から決まる組: タグ = 要求した、描画の変換 = 要求した行かその子孫（許可されている間）、履歴 = 要求して許可されている
+        // タグは自身の要求を表す。許可されている間は、自身の要求か親からの継承で描画の変換を持ち、自身の要求で履歴を持つ
         const bool bTag = entity.m_bRenderInterpolationEnabled;
         const bool bRender = IsRenderParticipating(entity);
         const bool bHistory = m_bRenderInterpolationAllowed && bTag;
@@ -4781,7 +4807,7 @@ namespace NorvesLib::Core
             Entity* entity = ResolveRenderEntity(row);
             if (!entity || entity->IsPendingDestroy() || HasPendingEntityAncestor(*entity))
                 continue;
-            const auto* attachment = entity->GetComponent<Component::SocketAttachmentComponent>();
+            const auto* attachment = GetRenderSocketAttachment(*entity);
             if (attachment && attachment->GetRenderTarget())
             {
                 continue;
@@ -4843,7 +4869,8 @@ namespace NorvesLib::Core
             const uint64_t parentId = parent ? parent->GetObjectId() : 0;
             const Ecs::EcsRenderTransform* parentRender =
                 parent ? ecs.GetColumnValue<Ecs::EcsRenderTransform>(parent->m_EcsEntity) : nullptr;
-            const bool bInherited = m_bRenderInterpolationAllowed && parentRender != nullptr;
+            const bool bInherited = m_bRenderInterpolationAllowed && parentRender != nullptr &&
+                                    entity.InheritsParentRenderInterpolation();
             if ((render->ParentId != parentId || (render->bInherited != 0) != bInherited) && history && !target)
             {
                 history->History.Clear();
@@ -4875,7 +4902,7 @@ namespace NorvesLib::Core
             }
         };
 
-        // 付いた行とその子孫を後回しにし、それ以外は従来どおり親から処理する。
+        // ソケットから描画姿勢を求める行と、その描画姿勢を継ぐ行を後回しにする。
         for (const Ecs::EcsEntity row : m_RenderRows)
         {
             Entity* entity = ResolveRenderEntity(row);
@@ -4889,13 +4916,13 @@ namespace NorvesLib::Core
             {
                 continue;
             }
-            auto* attachment = entity->GetComponent<Component::SocketAttachmentComponent>();
+            auto* attachment = GetRenderSocketAttachment(*entity);
             Entity* target = attachment ? attachment->GetRenderTarget() : nullptr;
             bool bDefer = target != nullptr;
-            for (const Entity* ancestor = entity->GetParentEntity(); !bDefer && ancestor;
-                 ancestor = ancestor->GetParentEntity())
+            for (const Entity* ancestor = GetRenderInterpolationParent(*entity); !bDefer && ancestor;
+                 ancestor = GetRenderInterpolationParent(*ancestor))
             {
-                const auto* ancestorAttachment = ancestor->GetComponent<Component::SocketAttachmentComponent>();
+                const auto* ancestorAttachment = GetRenderSocketAttachment(*ancestor);
                 bDefer = ancestorAttachment && ancestorAttachment->GetRenderTarget();
             }
             if (bDefer)
@@ -4929,7 +4956,7 @@ namespace NorvesLib::Core
             bool bProgress = false;
             for (DeferredRow& item : deferred)
             {
-                if (item.bDone || isWaiting(item.EntityPtr->GetParentEntity()) || isWaiting(item.Target))
+                if (item.bDone || isWaiting(GetRenderInterpolationParent(*item.EntityPtr)) || isWaiting(item.Target))
                 {
                     continue;
                 }
@@ -4974,12 +5001,13 @@ namespace NorvesLib::Core
                                 uint32_t& count, const char*& error)
     {
         Ecs::EcsWorld& ecs = *m_EcsWorld;
-        const bool bInherited = m_bRenderInterpolationAllowed && bParentInterpolated;
+        const bool bInherited = m_bRenderInterpolationAllowed && bParentInterpolated &&
+                                entity.InheritsParentRenderInterpolation();
         const bool bInterpolated = m_bRenderInterpolationAllowed && (bInherited || entity.IsRenderInterpolationEnabled());
         const Math::Transform world = entity.GetWorldTransform();
         const bool bHasRow = !row.IsNull() && ecs.IsAlive(row);
         const bool bRender = bHasRow && ecs.GetColumnValue<Ecs::EcsRenderTransform>(row) != nullptr;
-        const auto* attachment = bRender ? entity.GetComponent<Component::SocketAttachmentComponent>() : nullptr;
+        const auto* attachment = bRender ? GetRenderSocketAttachment(entity) : nullptr;
         Entity* target = attachment ? attachment->GetRenderTarget() : nullptr;
         bool bUnresolved = false;
         if (target)
@@ -5001,9 +5029,9 @@ namespace NorvesLib::Core
                     return false;
                 }
                 visiting.push_back(current);
-                const auto* currentAttachment = current->GetComponent<Component::SocketAttachmentComponent>();
+                const auto* currentAttachment = GetRenderSocketAttachment(*current);
                 const Entity* currentTarget = currentAttachment ? currentAttachment->GetRenderTarget() : nullptr;
-                const bool bBlocked = self(self, current->GetParentEntity()) || self(self, currentTarget);
+                const bool bBlocked = self(self, GetRenderInterpolationParent(*current)) || self(self, currentTarget);
                 visiting.pop_back();
                 if (!bBlocked)
                 {
@@ -5500,6 +5528,7 @@ namespace NorvesLib::Core
             return false;
         }
 
+        const bool bWasActiveInHierarchy = child->IsActiveThroughAncestors();
         AppendInnerReference(*parent, *child);
         SetOuterReference(*child, parent);
 
@@ -5509,6 +5538,10 @@ namespace NorvesLib::Core
         MarkEntitySubtreeTransformDirty(*child);
         MarkEntitySubtreeRenderStateDirty(*child);
         NotifyEntitySubtreeAdded(*child);
+        if (bWasActiveInHierarchy && !child->IsActiveThroughAncestors())
+        {
+            child->NotifyComponentsDeactivatedRecursive();
+        }
         return true;
     }
 
