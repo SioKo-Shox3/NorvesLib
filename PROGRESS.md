@@ -15309,3 +15309,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: 刺せる物のワールドの scale を一様(相対 1e-4 以内)・0 でない・有限に限り、それ以外は取り付けを拒否する(突き立ての経路では `OnStabRejected`(`InvalidInput`))。Entity の変換は回転の後の軸に拡縮を当てる(`CreateWorldRowVector`)ので、非一様だとアンカーの回転で刃先が offset × frame(t) から外れ、1 つの TRS では表せない。一様なら回転と可換なので、回転を剛体の基底で追い scale を保つ今の式が offset × frame(t) と一致する。
 - Done: 場面 `anchor` の `max_pos_err` を、期待の変換(offset × frame(t) から法線の向きに深さを引いたもの)と剣の実際のワールドの変換で、剣のローカルの原点と刃先を移した差の大きい方にした(回転のずれも誤差に出る)。印の書式は変えていない。
 - 既知の限界: 外したあと消された(`RemoveComponentImmediately` など)メッシュの Component の戻し待ちは消えずに残り、30 フレームに 1 回 World をたどる。戻し待ちの間、World の外の Component の値は 0 のままで、World に戻った後の Module Late で戻る(Handler の OnLateUpdate で付け直すと 1 フレームだけ LOD0 で描かれる)。`Reset` で見つかった戻し待ちの Component は、外にいる間に値が変えられていても元の値で上書きする。非一様スケールの物は刺さらない(見た目の拡縮は子の Entity に持たせ、刺さる Entity は一様にする)。場面 `anchor` の誤差は、原点と刃先を結ぶ軸まわりの回転を捉えない。
+- U15 World の除去の通知でメッシュの死を見分け、見つからないメッシュは死が確かなときだけ記録を消す(タスクの最後の単位): 着地(直し 0 回)

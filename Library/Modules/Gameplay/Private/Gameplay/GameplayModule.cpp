@@ -117,6 +117,7 @@ namespace NorvesLib::Modules::Gameplay
         m_Engine = &engine;
         m_CombatResponse.SetEngine(m_Engine);
         RegisterWorldSystems(engine.GetWorld());
+        m_SurfaceAnchorRuntime.BindWorld(&engine.GetWorld());
         return true;
     }
 
@@ -269,6 +270,7 @@ namespace NorvesLib::Modules::Gameplay
         {
             return;
         }
+        m_SurfaceAnchorRuntime.BindWorld(nullptr);
         m_CombatResponse.Reset();
         m_CombatResponse.SetEngine(nullptr);
         m_CombatRuntime.ResetTransientState();

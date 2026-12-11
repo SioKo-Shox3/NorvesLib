@@ -97,11 +97,54 @@ namespace NorvesLib::Modules::Gameplay::Grip
             }
             return nullptr;
         }
+    }
 
-        bool IsLiveTarget(const Core::World& world, Core::EntityHandle target)
+    void SurfaceAnchorRuntime::BindWorld(Core::World* world)
+    {
+        if (m_BoundWorld == world)
         {
-            const auto* entity = world.ResolveEntityHandle(target);
-            return entity && !entity->IsPendingDestroy();
+            return;
+        }
+
+        if (m_BoundWorld)
+        {
+            m_BoundWorld->RemoveEntityRemovedListener(&SurfaceAnchorRuntime::HandleEntityRemoved, this);
+        }
+        m_BoundWorld = world;
+        if (m_BoundWorld)
+        {
+            m_BoundWorld->AddEntityRemovedListener(&SurfaceAnchorRuntime::HandleEntityRemoved, this);
+        }
+    }
+
+    void SurfaceAnchorRuntime::HandleEntityRemoved(void* user, Core::Entity& entity)
+    {
+        static_cast<SurfaceAnchorRuntime*>(user)->OnEntityRemoved(entity);
+    }
+
+    void SurfaceAnchorRuntime::OnEntityRemoved(const Core::Entity& entity)
+    {
+        if (m_LodLocks.empty())
+        {
+            return;
+        }
+
+        const auto* world = entity.GetWorld();
+        bool bDestroyingSubtree = world && world->IsFinalizing();
+        for (const Core::IUnknown* outer = &entity; outer && !bDestroyingSubtree; outer = outer->GetOuter())
+        {
+            const auto* owner = Core::CastTo<Core::Entity>(outer);
+            bDestroyingSubtree = owner && owner->IsPendingDestroy();
+        }
+
+        // 行が解放される前に Inner を参照し、通知では破棄の印だけを付ける。
+        for (auto& lock : m_LodLocks)
+        {
+            const auto* mesh = FindMeshForRestoreInEntity(&entity, lock.MeshComponentId);
+            if (mesh && (bDestroyingSubtree || mesh->IsPendingDestroy()))
+            {
+                lock.bMeshDestroyed = true;
+            }
         }
     }
 
@@ -117,6 +160,7 @@ namespace NorvesLib::Modules::Gameplay::Grip
         {
             if (lock.MeshComponentId == meshComponentId)
             {
+                lock.bMeshDestroyed = false;
                 if (lock.bPendingRestore)
                 {
                     const int32_t currentLod = mesh->GetForcedLod();
@@ -152,7 +196,7 @@ namespace NorvesLib::Modules::Gameplay::Grip
         {
             mesh->SetForcedLod(lock->PreviousLod);
         }
-        else if (IsLiveTarget(world, lock->Target) || IsLiveTarget(world, target))
+        else if (!lock->bMeshDestroyed)
         {
             lock->ReleaseTarget = target;
             SetPendingRestore(*lock, true);
@@ -171,7 +215,7 @@ namespace NorvesLib::Modules::Gameplay::Grip
             {
                 mesh->SetForcedLod(lock->PreviousLod);
             }
-            else if (!world || IsLiveTarget(*world, lock->Target) || IsLiveTarget(*world, lock->ReleaseTarget))
+            else if (!world || !lock->bMeshDestroyed)
             {
                 SetPendingRestore(*lock, true);
                 ++lock;
@@ -198,6 +242,13 @@ namespace NorvesLib::Modules::Gameplay::Grip
             if (!lock->bPendingRestore)
             {
                 ++lock;
+                continue;
+            }
+
+            if (lock->bMeshDestroyed)
+            {
+                SetPendingRestore(*lock, false);
+                lock = m_LodLocks.erase(lock);
                 continue;
             }
 
