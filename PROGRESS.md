@@ -15252,3 +15252,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 要起票: 物理で動く持ち主の `History` は位置を PoseFinalize の時点で取るため、同じフレームの固定ステップで動いた分だけ描画の位置から 1 歩ずれる（ショーケースの代役は World の Tick の前に位置を置くので出ない）。
 - Notes: 要起票: Prefab の書き出し（`PrefabAsset.cpp` の `BuildEntitySubtreeSnapshot`）が一時の印（`OF_Transient`）を見ず、残像の子を Prefab に入れる。
 - U12 U11 の差分(World の外での残像の回収・無効な親への付け替えの通知)をパッチから当て直し、タスクの verify のビルドを通す: 着地(直し 0 回)
+
+## G10-GR64-GHOST-POSE World の外の回収と付け替えの通知（2026-12-11、run 20261211-085123 の反復 1、完了）
+- Done: 持ち主が World の外にいる（`GetWorld()` が null）ときの `DestroyGhosts()` は、管理 ID から持ち主の直下の残像の子を引き、`Entity.cpp` の `DestroyContextOwnedInner` と同じ所有権の規則（持ち主から外し、HeapOwned なら PendingDestroy、そうでなければ Finalize と delete）でその場で回収してから ID を消す。`world.RemoveInner(owner)` の後に `owner->SetActive(false)` としても子が持ち主の下に残らない。World の終了中・持ち主の破棄待ちは従来どおり ID を消すだけ。
+- Done: `World::ReparentEntity` は、移す前に階層で有効だった部分木が、移した後に祖先をたどって無効になったら、成功の直前に `NotifyComponentsDeactivatedRecursive()` で部分木の Component へ後順に知らせる。無効な親の下へ移した持ち主は、その呼び出しの中で残像の子と履歴を回収し、同じフレームで元の親へ戻しても前の子と履歴を使わない。`Component::OnOwnerDeactivated` と `GhostPoseComponent` の説明に付け替えの場合を足した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify のビルドの行から試験のターゲットを外した形）が終了コード 0、`: error`・`error LNK`・`fatal error` 0 件、`Game.exe` のリンクまで。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まりなので、verify の ctest の行と done-when の試験は回していない。
+- Notes: `World.cpp` は paths の外だが、done-when (3) の「持ち主の無効化で子を消す」を付け替えの経路でも満たすための 13 行の追加。
