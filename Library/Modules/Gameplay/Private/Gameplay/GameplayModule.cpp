@@ -233,6 +233,7 @@ namespace NorvesLib::Modules::Gameplay
         const auto& times = m_Engine->GetTimeSystem().GetFrameTimes();
         m_CombatRuntime.Evaluate(world, times.World);
         m_SurfaceStab.Process(world, m_CombatRuntime);
+        m_SurfaceAnchorRuntime.ServicePendingRestores(world);
         m_CombatResponse.Flush();
 #if NORVES_ENABLE_DEBUG_OUTPUT
         if (m_CombatResponse.GetSettings().bDebugDraw)

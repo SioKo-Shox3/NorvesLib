@@ -15300,3 +15300,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: LOD0 の固定の記録をメッシュの Component の id だけで照合して数える。最後のアンカーが外れたとき(`Reset` も同じ)、記録した相手と解除を頼んだ相手の Entity の全 Component から同じ id の `SkinnedMeshComponent` を探し、無ければ World の根から子をたどって探し、破棄予約されていなければ元の強制 LOD を戻す(別の Entity へ付け替えられた Component にも戻る。探すのは解除の時だけ)。
 - Done: 取り付けたときの骨格資産を弱参照で覚え、毎フレーム、同じメッシュの Component の今の `GetSkeletalAsset()` と同一でなければ(弱参照が切れた場合も)`Detach(MeshChanged)` で外して `OnPulled` を出す(同じ `SkinnedMeshResource` を共有する資産への差し替えも外れる)。
 - 既知の限界: どの Entity にも属していない(外したまま付け直していない)メッシュの Component は探せず、LOD の固定はそのまま残って記録だけが消える。非一様スケールの軸の比がおよそ 1e5 を超える変換は、積の照合の丸めで特異とみなして拒否する。同じ骨格資産を `SetSkeletalAsset` で設定し直しただけでは外れない(資産の中身の変更はメッシュのリビジョンの照合が受け持つ)。
+- U12 World から外れたメッシュの Component の LOD を、World へ戻ったところで元の値に戻す: 着地(直し 0 回)
