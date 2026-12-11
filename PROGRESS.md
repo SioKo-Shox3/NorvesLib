@@ -15300,6 +15300,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: LOD0 の固定の記録をメッシュの Component の id だけで照合して数える。最後のアンカーが外れたとき(`Reset` も同じ)、記録した相手と解除を頼んだ相手の Entity の全 Component から同じ id の `SkinnedMeshComponent` を探し、無ければ World の根から子をたどって探し、破棄予約されていなければ元の強制 LOD を戻す(別の Entity へ付け替えられた Component にも戻る。探すのは解除の時だけ)。
 - Done: 取り付けたときの骨格資産を弱参照で覚え、毎フレーム、同じメッシュの Component の今の `GetSkeletalAsset()` と同一でなければ(弱参照が切れた場合も)`Detach(MeshChanged)` で外して `OnPulled` を出す(同じ `SkinnedMeshResource` を共有する資産への差し替えも外れる)。
 - 既知の限界: どの Entity にも属していない(外したまま付け直していない)メッシュの Component は探せず、LOD の固定はそのまま残って記録だけが消える。非一様スケールの軸の比がおよそ 1e5 を超える変換は、積の照合の丸めで特異とみなして拒否する。同じ骨格資産を `SetSkeletalAsset` で設定し直しただけでは外れない(資産の中身の変更はメッシュのリビジョンの照合が受け持つ)。
+
+## G10-GR19-ANCHOR-ATTACH の差し戻しの直し 3(2026-12-11、run 20261211-085124 の反復 1、完了)
 - U12 World から外れたメッシュの Component の LOD を、World へ戻ったところで元の値に戻す: 着地(直し 0 回)
 - U13 刺せる物を一様スケールに限り、非一様なら取り付けを拒否する: 着地(直し 0 回)
 - U14 ショーケースの位置の誤差を剣の原点と刃先の両方で測る(タスクの最後の単位): 着地(直し 0 回)
+- Done: LOD0 の固定の最後の解除と `Reset` で、メッシュの Component が World のどこにも見つからず、記録した相手か解除を頼んだ相手の Entity が生きていれば、記録を戻し待ちにして残す(World の外にいる Component の生死は Core から確かめられないので、生のポインタには触れない)。`GameplayModule::LateTick` が戻し待ちを World から探し(最初の 120 回は毎フレーム、その後は 30 フレームに 1 回。割り当てなし・破棄予約中も含む)、見つかって強制 LOD が 0 のままなら元の値を戻す。戻し待ちの Component がまた固定されたら元の値を引き継ぐ。相手の Entity が消えていれば記録を消す(敵が倒れるたびに戻し待ちが溜まらない)。
+- Done: 刺せる物のワールドの scale を一様(相対 1e-4 以内)・0 でない・有限に限り、それ以外は取り付けを拒否する(突き立ての経路では `OnStabRejected`(`InvalidInput`))。Entity の変換は回転の後の軸に拡縮を当てる(`CreateWorldRowVector`)ので、非一様だとアンカーの回転で刃先が offset × frame(t) から外れ、1 つの TRS では表せない。一様なら回転と可換なので、回転を剛体の基底で追い scale を保つ今の式が offset × frame(t) と一致する。
+- Done: 場面 `anchor` の `max_pos_err` を、期待の変換(offset × frame(t) から法線の向きに深さを引いたもの)と剣の実際のワールドの変換で、剣のローカルの原点と刃先を移した差の大きい方にした(回転のずれも誤差に出る)。印の書式は変えていない。
+- 既知の限界: 外したあと消された(`RemoveComponentImmediately` など)メッシュの Component の戻し待ちは消えずに残り、30 フレームに 1 回 World をたどる。戻し待ちの間、World の外の Component の値は 0 のままで、World に戻った後の Module Late で戻る(Handler の OnLateUpdate で付け直すと 1 フレームだけ LOD0 で描かれる)。`Reset` で見つかった戻し待ちの Component は、外にいる間に値が変えられていても元の値で上書きする。非一様スケールの物は刺さらない(見た目の拡縮は子の Entity に持たせ、刺さる Entity は一様にする)。場面 `anchor` の誤差は、原点と刃先を結ぶ軸まわりの回転を捉えない。
