@@ -411,11 +411,24 @@ namespace NorvesLib::Core
                 world->ForgetPendingDestroy(*inner);
             }
         }
+        else if (auto* component = CastTo<Component::Component>(inner); component && component->GetOuter() == this)
+        {
+            component->OnRemovingFromOwnerOutsideWorld();
+        }
         return UnknownImpl::RemoveInner(inner);
     }
 
     bool Entity::AddInner(IUnknown* inner)
     {
+        // 自分自身や祖先を子にすると、Outer をたどる処理が循環する。
+        for (const IUnknown* ancestor = this; ancestor; ancestor = ancestor->GetOuter())
+        {
+            if (inner == ancestor)
+            {
+                return false;
+            }
+        }
+
         auto* child = CastTo<Entity>(inner);
         if (child && IsInWorld())
         {

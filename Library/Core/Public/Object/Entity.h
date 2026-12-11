@@ -134,7 +134,7 @@ namespace NorvesLib::Core
         bool IsInWorld() const;
 
         /**
-         * @brief public AddInnerからのin-world子Entity追加を拒否します
+         * @brief 自分自身や祖先を Inner に加える要求と、World 内で子 Entity を直接加える要求を拒否します。
          */
         virtual bool AddInner(IUnknown* inner) override;
         // ObjectHeapも通るdetach入口で、Worldの非所有更新参照を無効化する。

@@ -15267,3 +15267,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: `GhostPoseComponent` は残像の子を、持ち主の直下の子の `SkinnedMeshComponent::GetComponentId()`（生成時に一度だけ振られる）で引く。Entity の ObjectId と振り直しの印を捨て、回収は引いた子をそのまま `World::RemoveEntity` か World の外の回収へ渡す。Tick の中で付け直した直後（ObjectId が振り直され、行が作成予約のまま）に無効にしても、子を取りこぼさない。
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify のビルドの行から試験のターゲットを外した形）が終了コード 0、`: error`・`error LNK`・`fatal error` 0 件、`Game.exe` のリンクまで。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、7 ファイルとも BOM 付き・全行 CRLF。試験は作らない・回さない決まりなので、verify の ctest の行と done-when の試験は回していない。
 - Notes: `IClass.h` は paths の外だが、done-when (3) の「持ち主の無効化で子を消す」を `bActive` のどの書き込みでも満たすため、個別の経路（ブリッジなど）を塞ぐ代わりにプロパティの書き込みの 1 か所に観測を置いた。観測の登録は static の初期化に頼らず、最初の Entity の構築時に一度だけ行う。
+- U14 残像の子を作った子 Entity そのもの(専用の派生と生成の通し番号)で引き、Entity::AddInner の循環と World の外での取り外しの取りこぼしを塞ぐ: 着地(直し 0 回)

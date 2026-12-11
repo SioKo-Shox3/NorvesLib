@@ -21,6 +21,30 @@ namespace NorvesLib::Core::Component
     {
         constexpr auto kGhostTickGroups = TickGroupBit(ETickGroup::Animation) | TickGroupBit(ETickGroup::PoseFinalize);
 
+        // 通し番号は実行時の回収だけに使う。保存・Prefab・複製・ECS では通常の Entity として扱えるよう、
+        // リフレクションを登録せず Entity::GetClass() を継承する。
+        class GhostPoseChildEntity final : public Entity
+        {
+        public:
+            GhostPoseChildEntity()
+                : m_Serial(s_NextSerial++)
+            {
+                if (s_NextSerial == 0)
+                {
+                    ++s_NextSerial;
+                }
+            }
+
+            GhostPoseChildEntity(const GhostPoseChildEntity&) = delete;
+            GhostPoseChildEntity& operator=(const GhostPoseChildEntity&) = delete;
+
+            uint64_t GetSerial() const { return m_Serial; }
+
+        private:
+            static inline uint64_t s_NextSerial = 1;
+            const uint64_t m_Serial;
+        };
+
         void ResetLocalTransform(Entity& entity)
         {
             entity.SetLocalPosition(Math::Vector3::Zero);
@@ -175,6 +199,11 @@ namespace NorvesLib::Core::Component
         Component::OnEcsRowDetaching();
     }
 
+    void GhostPoseComponent::OnRemovingFromOwnerOutsideWorld()
+    {
+        DestroyGhosts();
+    }
+
     void GhostPoseComponent::Enable()
     {
         Component::Enable();
@@ -249,6 +278,7 @@ namespace NorvesLib::Core::Component
         m_bCaptureHistory = false;
     }
 
+    // 持ち主の直下で番地が一致した子を調べ、生成時の通し番号で同じ Entity か確かめる。
     Entity* GhostPoseComponent::FindGhostEntity(uint32_t index) const
     {
         const Entity* owner = GetOwner();
@@ -256,22 +286,20 @@ namespace NorvesLib::Core::Component
         {
             return nullptr;
         }
-        const uint64_t meshComponentId = m_GhostMeshComponentIds[index];
-        if (meshComponentId == 0)
+        const auto& stage = m_GhostStages[index];
+        if (!stage.Child)
         {
             return nullptr;
         }
 
-        // 段ごとのメッシュ Component ID で持ち主の直下の子を引く。行の作成予約中でも ID は変わらない。
         for (auto* inner : owner->GetInners())
         {
-            auto* child = CastTo<Entity>(inner);
-            if (!child || child->IsPendingDestroy())
+            if (inner != stage.Child)
             {
                 continue;
             }
-            const auto* mesh = child->GetComponent<SkinnedMeshComponent>();
-            if (mesh && mesh->GetComponentId() == meshComponentId)
+            auto* child = dynamic_cast<GhostPoseChildEntity*>(inner);
+            if (child && child->GetSerial() == stage.ChildSerial && !child->IsPendingDestroy())
             {
                 return child;
             }
@@ -301,14 +329,27 @@ namespace NorvesLib::Core::Component
     SkinnedMeshComponent* GhostPoseComponent::FindGhostMesh(uint32_t index) const
     {
         const Entity* child = FindGhostEntity(index);
-        auto* mesh = child ? child->GetComponent<SkinnedMeshComponent>() : nullptr;
-        return mesh && !mesh->IsPendingDestroy() ? mesh : nullptr;
+        if (!child)
+        {
+            return nullptr;
+        }
+
+        const uint64_t meshComponentId = m_GhostStages[index].MeshComponentId;
+        for (auto* inner : child->GetInners())
+        {
+            auto* mesh = CastTo<SkinnedMeshComponent>(inner);
+            if (mesh && mesh->GetComponentId() == meshComponentId && !mesh->IsPendingDestroy())
+            {
+                return mesh;
+            }
+        }
+        return nullptr;
     }
 
     void GhostPoseComponent::RemoveGhost(World* world, uint32_t index, Entity* detachedOwner)
     {
         Entity* child = FindGhostEntity(index);
-        m_GhostMeshComponentIds[index] = 0;
+        m_GhostStages[index] = {};
         if (child && world && child->GetWorld() == world && !child->IsPendingDestroy())
         {
             world->RemoveEntity(child);
@@ -340,7 +381,7 @@ namespace NorvesLib::Core::Component
     SkinnedMeshComponent* GhostPoseComponent::CreateGhost(World& world, const SkinnedMeshComponent& source,
                                                          Rendering::MaterialHandle material, uint32_t index)
     {
-        Entity* child = world.SpawnEntity<Entity>(GetOwner());
+        auto* child = world.SpawnEntity<GhostPoseChildEntity>(GetOwner());
         if (!child)
         {
             return nullptr;
@@ -357,7 +398,7 @@ namespace NorvesLib::Core::Component
             ghost->SetVisible(false);
             if (CopyGhostMaterials(source, material, *ghost))
             {
-                m_GhostMeshComponentIds[index] = ghost->GetComponentId();
+                m_GhostStages[index] = {child, child->GetSerial(), ghost->GetComponentId()};
                 return ghost;
             }
         }

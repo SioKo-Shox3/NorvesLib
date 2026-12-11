@@ -286,6 +286,14 @@ namespace NorvesLib::Core::Component
          */
         virtual void OnEcsRowDetaching() {}
 
+        /**
+         * @brief World の外の Entity の Inner から外れる直前に、Outer がまだ持ち主の間に同じ呼び出しの中で 1 回呼ばれる。
+         *
+         * World の中では OnEcsRowDetaching が同じ時点で呼ばれるため、この関数は呼ばれない。
+         * ここで削除してよい Entity は持ち主の子孫に限る。
+         */
+        virtual void OnRemovingFromOwnerOutsideWorld() {}
+
         // ========================================
         // リフレクションプロパティ
         // ========================================
@@ -306,6 +314,7 @@ namespace NorvesLib::Core::Component
 
     private:
         friend class ::NorvesLib::Core::World;
+        friend class ::NorvesLib::Core::Entity;
         bool m_bTickWhenPaused = false;
         /// 持ち主が木にいる間の登録先。行を外す通知より先に解除する。
         ::NorvesLib::Core::World* m_PausedTickWorld = nullptr;

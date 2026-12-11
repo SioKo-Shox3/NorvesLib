@@ -142,6 +142,7 @@ namespace NorvesLib::Core::Component
 
     protected:
         void OnEcsRowDetaching() override;
+        void OnRemovingFromOwnerOutsideWorld() override;
 
         // 姿勢と変換の取得方式。
         PROPERTY(GhostPoseMode, Mode)
@@ -179,6 +180,13 @@ namespace NorvesLib::Core::Component
             Math::Transform WorldTransform;
         };
 
+        struct GhostStage
+        {
+            Entity* Child = nullptr;
+            uint64_t ChildSerial = 0;
+            uint64_t MeshComponentId = 0;
+        };
+
         void SetDefaults();
         Entity* FindGhostEntity(uint32_t index) const;
         void RemoveGhost(World* world, uint32_t index, Entity* detachedOwner = nullptr);
@@ -190,9 +198,9 @@ namespace NorvesLib::Core::Component
 
         void CaptureHistory();
 
-        // 各段の子は、World へ付け直しても同じメッシュ Component の ID で引く。0 は空の段。
-        Container::FixedArray<uint64_t, kMaxGhostPoseStages> m_GhostMeshComponentIds =
-            Container::FixedArray<uint64_t, kMaxGhostPoseStages>(0);
+        // 子の番地と通し番号で Entity を引き、子の中でメッシュの Component ID を照合する。
+        // 子のポインタは番地の比較にだけ使う。空の段ではポインタは null、番号と ID は 0。
+        Container::FixedArray<GhostStage, kMaxGhostPoseStages> m_GhostStages{};
         Container::TSharedPtr<SkeletalAssetResource> m_SkeletalAsset;
         Container::VariableArray<CachedPoseContext> m_PoseContexts;
         Animation::LocalPose m_LocalPose;
