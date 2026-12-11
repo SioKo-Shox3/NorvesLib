@@ -7672,7 +7672,7 @@
 - notes: ロードマップ 1947・1959 行、要件 `#### GR64` の置き場所と受け入れ確認の GhostPoseComponentTest・予算。`History` は要件の「PoseHistory（SkeletalPoseSnapshot のリングバッファ）」の案だが、子の姿勢は `SubmitLocalPose` で渡すので、パレットでなく局所の姿勢（`LocalPose`）を積む（パレットを積むと子の姿勢の評価と二重になる）。Animator が無い持ち主の `History` は、持ち主のクリップと時刻を積んで同じ形で並べる。子の Entity が RenderingCoordinator の前フレームの状態（`m_PreviousSkinnedStates`。`RenderingCoordinator.h:729`）に残骸を積まないことは要件のリスク。新しい Component はロードマップの「段階をまたぐ注意」4444 行のとおり TickStages.md の割り当て表に必ず載せる。危険地帯（Object の寿命・Public API）なので評価者を通す。やらないこと: 残像の描画（G10-GR64-GHOST-RENDER）、カメラの周回の撮影（確認用の場面）。
 
 ## G10-GR19-ANCHOR-ATTACH: 当たりから剣を体の表面に突き立て、刺さった物を毎フレーム表面の点に追従させ、その間は LOD0 に固定してロックオンの目標にもする
-- status: blocked
+- status: todo
 - after: G10-GR19-ANCHOR-CORE, G8-GR16-JOINT-DATA-RESPONSE, G10-GR63-LOD-RUNTIME, G4-GR06-CLING-LOCKON, G8-GR16-GAMEPLAY-MODULE, G8-GR16-COMBAT-RUNTIME, G4-GR06-FOLLOW-CASES
 - gr: GR19
 - needs-gr: GR16, GR06
@@ -7680,9 +7680,9 @@
   - 相手の破棄
   - 資産の差し替え(メッシュの Component の交換と、同じ Component の `SetSkeletalAsset` による骨格資産の交換。同じ `SkinnedMeshResource` を共有する資産への交換も含む)
   - 無効なフレーム
-  `OnStuck`・`OnPulled`(位置・法線の POD)を配り、位置・法線・接線速度・平滑の加速度を読む口を GR20 へ公開する。
-  (2) `OnAnyHit` の当たりのうち、攻撃の `stab` と hurtbox の部位の `anchorable` がそろったものだけ、`anchorJoints`(明示した空の配列は拒否)で候補の関節を絞って `FindSurfacePoint` を呼ぶ。レイは接触した時刻の刀身の先端と、相対速度の向き。Hit・Snapped で取り付け、Miss は `OnStabRejected` にする。
-  (3) アンカーの間、相手の `SkinnedMeshComponent` を `SetForcedLod(0)` で LOD0 に固定する。数で数え、最後のアンカーが外れたとき(`Reset` も同じ)、固定を取った Component が生きていれば、別の Entity へ付け替えられていてもその Component に元の値を戻す。
+  `OnStuck`・`OnPulled`(位置・法線の POD)を配り、位置・法線・接線速度・平滑の加速度を読む口を GR20 へ公開する。刺さる物のワールドのスケールは一様(相対 1e-4 以内)・0 でない・有限に限り、それ以外は取り付けない。
+  (2) `OnAnyHit` の当たりのうち、攻撃の `stab` と hurtbox の部位の `anchorable` がそろったものだけ、`anchorJoints`(明示した空の配列は拒否)で候補の関節を絞って `FindSurfacePoint` を呼ぶ。レイは接触した時刻の刀身の先端と、相対速度の向き。Hit・Snapped で取り付け、Miss と、(1) のスケールの条件を満たさない物の Hit・Snapped は `OnStabRejected` にする。
+  (3) アンカーの間、相手の `SkinnedMeshComponent` を `SetForcedLod(0)` で LOD0 に固定する。数で数え、最後のアンカーが外れたとき(`Reset` も同じ)、固定を取った Component が生きていれば、別の Entity へ付け替えられていてもその Component に元の値を戻す。ただし、破棄予約(メッシュ自身・持ち主の Entity・その祖先のどれか)の部分木にあるまま World から外れたメッシュは破棄されたものとみなし、最後の解除の時点でそのメッシュが World の外にあれば元の値を戻さなくてよい(World の Entity の除去の通知は破棄と `World::RemoveInner` の切り離しを区別せず、Gameplay から Component の破棄を確かめる口が Core に無いため)。この経路を既知の限界としてヘッダのコメントと PROGRESS.md に書く。
   (4) `SurfaceAnchorLockOnTarget` が `ILockOnTarget` を実装してアンカーの点を注視点にでき、相手の破棄でロックが外れる。相手のワールドの変換が小さい一様スケール(例 0.001)でも、注視点と刺さった物の追従が表面の点に一致する。取り付け・毎フレームの更新・ショーケースの退化時の offset の逆行列は `MatrixUtils::InverseScaleInvariant` を使い、特異な変換は取り付けの拒否か `InvalidFrame` の外れで明示的に扱う。
   (5) `Docs/Architecture/TickStages.md` の割り当て表に、PostPhysics の群・GR20 のしがみつきの拘束より前の優先度で載っている。
   (6) 確認用の場面 の場面 `anchor` に、`ENEMY_SHOWCASE scene=anchor stage=stuck|cycle|pulled max_pos_err=<m> max_speed=<m/s>` を出すコードがある(この項目では起動しない)。
