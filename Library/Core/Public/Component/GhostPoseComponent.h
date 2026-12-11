@@ -4,6 +4,10 @@
 // ClipTimes はクリップの指定時刻を標本化し、Scheduled は実行時の GhostPoseSet 配列で攻撃を予告する。
 // History は PoseFinalize で局所姿勢とワールド変換を履歴に積み、PostPhysics で物理後の持ち主の変換に書き換える。
 // Scheduled と History の段は持ち主の描画補間を継がず、PostPhysics で目標のワールド変換に置き直す。
+// 各段のワールド位置は、固定ステップと PostPhysics の優先度 100 未満の処理による持ち主の移動の後に置き直す。
+// これは SocketAttachmentComponent・HoldSlotComponent と同じ PostPhysics の規約に従う。
+// 残像より後に走る PostPhysics の処理（優先度 100 以上）、Camera・PreRender、World::LateTick の後（Module の LateTick・Handler の OnLateUpdate）での移動は契約の外とする。
+// そのフレームは残像も持ち主と一緒に動き、そのフレームに積む履歴の位置は移動前の値のままになる。
 // Animation 群（優先度 100）で残像を更新し、本体と残像の三角形が TriangleBudget に収まるよう段数を抑え、
 // 必要に応じて SetMinLod で各段に粗い LOD を割り当てる。
 // bEnabled がどの書き込み経路で false になっても、子を回収し履歴を消去する。
@@ -33,6 +37,7 @@ namespace NorvesLib::Core::Component
     class SkinnedMeshComponent;
 
     /// 各段へ渡す姿勢と変換の取得方式。
+    /// Scheduled と History の位置は PostPhysics の置き直しまでの移動に追従する。それより後の移動は契約の外とする（冒頭のコメント参照）。
     enum class GhostPoseMode : uint8_t
     {
         /// 指定範囲の時刻でクリップを標本化し、持ち主に重ねる。

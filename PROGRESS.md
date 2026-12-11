@@ -15289,3 +15289,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）が終了コード 0、`: error`・`error LNK`・`fatal error` は 0 件、`Game.vcxproj -> ...\Game.exe` までリンク（`.harness/runs/20261211-142423/verify-G10-GR64-GHOST-POSE-U17-build-Game-Debug.txt`）。触ったファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まりなので ctest の行は回していない。
 - Notes: 前の反復までの要起票「物理で動く持ち主の History の位置が固定ステップ 1 歩分ずれる」は、履歴の枠の変換を PostPhysics で書き換える形で解けた。
 - Notes: `World::LateTick` の後（Module の `LateTick`・Handler の `OnLateUpdate`）で持ち主を動かすと、その分だけ予告と履歴の段が持ち主と一緒に動く。今の Library と Game に、その時点で残像の持ち主を動かす処理は無い。
+- U18 残像の位置の契約(PostPhysics までの移動に追従し、その後の移動は契約の外)を doc コメントと TickStages.md に書き、Game のビルドを通す: 着地(直し 0 回)
