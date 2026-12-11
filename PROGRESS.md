@@ -15290,3 +15290,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 前の反復までの要起票「物理で動く持ち主の History の位置が固定ステップ 1 歩分ずれる」は、履歴の枠の変換を PostPhysics で書き換える形で解けた。
 - Notes: `World::LateTick` の後（Module の `LateTick`・Handler の `OnLateUpdate`）で持ち主を動かすと、その分だけ予告と履歴の段が持ち主と一緒に動く。今の Library と Game に、その時点で残像の持ち主を動かす処理は無い。
 - U18 残像の位置の契約(PostPhysics までの移動に追従し、その後の移動は契約の外)を doc コメントと TickStages.md に書き、Game のビルドを通す: 着地(直し 0 回)
+## G10-GR64-GHOST-POSE 残像の位置の契約を文書にする（2026-12-11、run 20261211-192855 の反復 1、完了）
+- Done: 判断役の判断どおりコードの振る舞いは変えず、`Scheduled`・`History` の段の位置の契約を `GhostPoseComponent.h` の冒頭の目的のコメントと `GhostPoseMode` の doc コメント、`Docs/Architecture/TickStages.md` の `GhostPoseComponent` の行に書いた。固定ステップと PostPhysics の優先度 100 未満の処理による持ち主の移動には追従する（`SocketAttachmentComponent`・`HoldSlotComponent` と同じ PostPhysics の規約）。PostPhysics で残像より後に走る処理・Camera と PreRender の群・`World::LateTick` の後（Module の LateTick・Handler の OnLateUpdate）で持ち主を動かした分は契約の外で、そのフレームは残像も一緒に動き、そのフレームに積む履歴の位置も動く前の値になる。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）が終了コード 0、`Game.vcxproj -> ...\Game\Debug\Game.exe` までリンク。触った 2 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致（ヘッダは CRLF・BOM、TickStages.md は元の LF のまま）。試験は作らない・回さない決まり。撮影・計測の確かめは回さない決まり。
+- Notes: 要起票: 描画同期の直前に、ソケット・保持・残像の子を親の最終の変換へ置き直す共通の段を World に足す(PostPhysics より後の Camera・PreRender 群と Module の LateTick・Handler での移動に追従させる)
