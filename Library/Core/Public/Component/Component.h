@@ -132,6 +132,7 @@ namespace NorvesLib::Core::Component
         /**
          * @brief 持ち主か祖先の Entity が SetActive(false) で無効になった直後に、同じ呼び出しの中で呼ばれる。
          *
+         * World::ReparentEntity で有効な階層から無効な親の下へ移ったときも、付け替えの直後に同じ形で呼ばれる。
          * 部分木は後順で走査し、子の Entity の Component を親より先に通知する。有効へ戻すときは呼ばれない。
          * ECS の EcsPropagatedTransform::bEffectiveActive にはまだ伝播していないので、通知中はこの列を読まない。
          * 削除してよい Entity は自分の持ち主の子孫に限る。後順なので、それらへの通知は済んでいる。

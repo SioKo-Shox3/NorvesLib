@@ -15251,3 +15251,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（タスクの verify のビルドの行）が、3 単位を積んだ木で終了コード 0、`: error`・`error LNK`・`fatal error` 0 件、`Game.exe` のリンクまで。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、触った新規の 3 ファイルは BOM 付き CRLF のまま。試験は作らない・回さない決まりで作らず回していない。
 - Notes: 要起票: 物理で動く持ち主の `History` は位置を PoseFinalize の時点で取るため、同じフレームの固定ステップで動いた分だけ描画の位置から 1 歩ずれる（ショーケースの代役は World の Tick の前に位置を置くので出ない）。
 - Notes: 要起票: Prefab の書き出し（`PrefabAsset.cpp` の `BuildEntitySubtreeSnapshot`）が一時の印（`OF_Transient`）を見ず、残像の子を Prefab に入れる。
+- U12 U11 の差分(World の外での残像の回収・無効な親への付け替えの通知)をパッチから当て直し、タスクの verify のビルドを通す: 着地(直し 0 回)

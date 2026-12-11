@@ -5,7 +5,8 @@
 // History は PoseFinalize で同じフレームの局所姿勢とワールド変換を組にしてリングバッファに記録する。
 // Animation 群（優先度 100）で残像を更新し、本体と残像の三角形が TriangleBudget に収まるよう段数を抑え、
 // 必要に応じて SetMinLod で各段に粗い LOD を割り当てる。
-// 持ち主の破棄、Disable、持ち主か祖先の SetActive(false) で子を回収する。
+// 持ち主の破棄、Disable、持ち主か祖先の SetActive(false)、無効な親への付け替えで子を回収する。
+// World の外では持ち主から子をその場で外し、所有権に従って破棄する。
 // 資産の差し替えや、本体スキンの無効化・非表示を検出したときも既存の子を回収する。
 #pragma once
 
@@ -76,7 +77,8 @@ namespace NorvesLib::Core::Component
         void EndPlay() override;
         void Enable() override;
         void Disable() override;
-        /// 持ち主か祖先の SetActive(false) に応じて子の回収を始め、履歴を消去する。
+        /// 持ち主か祖先の SetActive(false) や無効な親への付け替えに応じて、子を回収し履歴を消去する。
+        /// World の外では持ち主から子をその場で外し、所有権に従って破棄する。
         void OnOwnerDeactivated() override;
         void OnPropertyApplied(const ClassProperty& property) override;
 
@@ -186,7 +188,7 @@ namespace NorvesLib::Core::Component
 
         void SetDefaults();
         Entity* FindGhostEntity(uint32_t index) const;
-        void RemoveGhost(World* world, uint32_t index);
+        void RemoveGhost(World* world, uint32_t index, Entity* detachedOwner = nullptr);
         SkinnedMeshComponent* CreateGhost(World& world, const SkinnedMeshComponent& source,
                                            Rendering::MaterialHandle material, uint32_t index);
         bool SamplePose(const Container::TSharedPtr<AnimationClipResource>& clip, float timeSeconds,

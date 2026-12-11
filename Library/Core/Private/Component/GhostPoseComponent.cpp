@@ -55,6 +55,23 @@ namespace NorvesLib::Core::Component
             World* world = owner && !owner->IsPendingDestroy() ? owner->GetWorld() : nullptr;
             return world && !world->IsFinalizing() ? world : nullptr;
         }
+
+        void DestroyDetachedGhost(Entity& owner, Entity& child)
+        {
+            if (!owner.RemoveInner(&child))
+            {
+                return;
+            }
+
+            if (child.HasFlag(OF_HeapOwned))
+            {
+                child.SetFlag(OF_PendingDestroy, true);
+                return;
+            }
+
+            child.Finalize();
+            delete &child;
+        }
     } // namespace
 
     IMPLEMENT_CLASS(GhostPoseComponent, Component)
@@ -179,8 +196,8 @@ namespace NorvesLib::Core::Component
     void GhostPoseComponent::OnOwnerDeactivated()
     {
         Component::OnOwnerDeactivated();
-        // 持ち主か祖先が無効になった呼び出しの中で、残像の子の回収と履歴の消去を始める。
-        // Tick の中では World が破棄を遅らせ、外ではその場で消える。何度呼ばれても結果は同じ。
+        // 後順の通知なので残像の子の走査は済んでいる。
+        // 祖先が走査中の写しが参照するのは持ち主までなので、World の外で残像の子を外しても走査を続けられる。
         DestroyGhosts();
     }
 
@@ -302,8 +319,9 @@ namespace NorvesLib::Core::Component
         return mesh && !mesh->IsPendingDestroy() ? mesh : nullptr;
     }
 
-    void GhostPoseComponent::RemoveGhost(World* world, uint32_t index)
+    void GhostPoseComponent::RemoveGhost(World* world, uint32_t index, Entity* detachedOwner)
     {
+        Entity* detachedGhost = detachedOwner ? FindGhostEntity(index) : nullptr;
         auto& ids = m_GhostChildIds[index];
         const uint64_t id = world && m_bRefreshGhostEntityIds ? GetGhostEntityId(index) : ids.EntityId;
         ids = {};
@@ -314,15 +332,21 @@ namespace NorvesLib::Core::Component
                 world->RemoveEntity(child);
             }
         }
+        else if (detachedGhost)
+        {
+            DestroyDetachedGhost(*detachedOwner, *detachedGhost);
+        }
     }
 
     void GhostPoseComponent::DestroyGhosts()
     {
         ClearHistory();
-        World* world = GetGhostRemovalWorld(GetOwner());
+        Entity* owner = GetOwner();
+        World* world = GetGhostRemovalWorld(owner);
+        Entity* detachedOwner = owner && !owner->IsPendingDestroy() && owner->GetWorld() == nullptr ? owner : nullptr;
         for (uint32_t index = kMaxGhostPoseStages; index > 0; --index)
         {
-            RemoveGhost(world, index - 1);
+            RemoveGhost(world, index - 1, detachedOwner);
         }
         m_LodPlan = GhostLodPlan{};
         m_VisibleGhostCount = 0;
