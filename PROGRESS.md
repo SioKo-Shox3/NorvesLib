@@ -15310,3 +15310,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: 場面 `anchor` の `max_pos_err` を、期待の変換(offset × frame(t) から法線の向きに深さを引いたもの)と剣の実際のワールドの変換で、剣のローカルの原点と刃先を移した差の大きい方にした(回転のずれも誤差に出る)。印の書式は変えていない。
 - 既知の限界: 外したあと消された(`RemoveComponentImmediately` など)メッシュの Component の戻し待ちは消えずに残り、30 フレームに 1 回 World をたどる。戻し待ちの間、World の外の Component の値は 0 のままで、World に戻った後の Module Late で戻る(Handler の OnLateUpdate で付け直すと 1 フレームだけ LOD0 で描かれる)。`Reset` で見つかった戻し待ちの Component は、外にいる間に値が変えられていても元の値で上書きする。非一様スケールの物は刺さらない(見た目の拡縮は子の Entity に持たせ、刺さる Entity は一様にする)。場面 `anchor` の誤差は、原点と刃先を結ぶ軸まわりの回転を捉えない。
 - U15 World の除去の通知でメッシュの死を見分け、見つからないメッシュは死が確かなときだけ記録を消す(タスクの最後の単位): 着地(直し 0 回)
+
+## G10-GR19-ANCHOR-ATTACH の差し戻しの直し 4(2026-12-11、run 20261211-085124 の反復 2、判断待ち)
+- Done: LOD0 の固定の記録は、World の除去の通知(`World::AddEntityRemovedListener`)で、外れる Entity の中に記録のメッシュがあり、その破棄が確か(World の Finalize 中・メッシュか Entity か祖先が破棄予約)なときだけ印を付けて消す。最後の解除と `Reset` でメッシュが World に見つからなければ、相手の生死に関わらず、印が無ければ戻し待ちに残す。メッシュを外した同じフレームに相手が破棄予約・破棄されても、別の Entity へ付け直したメッシュに元の値が戻る。通知は `GameplayModule::Install` で登録し `Uninstall` で外す(World は Engine の値メンバで、Uninstall の時点で生きている)。`cmake --build build --config Debug --target Game -- /m:1` は終了コード 0。
+- 既知の限界: メッシュの Component だけを破棄予約し、剣の PostPhysics より前に回収されると、破棄が分からず戻し待ちが残り続ける(見回りは 30 フレームに 1 回)。
+- Next: 刺せる物を一様スケールに限る仕様を採るかの判断(`blocked/G10-GR19-ANCHOR-ATTACH.md`)。Entity の変換は回転の後にワールドの軸で拡縮する(`CreateWorldRowVector`)ので、非一様スケールの物を任意の回転で frame(t) × offset に一致させる TRS は無い。
