@@ -5,7 +5,8 @@
 // History は PoseFinalize で同じフレームの局所姿勢とワールド変換を組にしてリングバッファに記録する。
 // Animation 群（優先度 100）で残像を更新し、本体と残像の三角形が TriangleBudget に収まるよう段数を抑え、
 // 必要に応じて SetMinLod で各段に粗い LOD を割り当てる。
-// 持ち主の破棄、Disable、持ち主か祖先の SetActive(false)、無効な親への付け替えで子を回収する。
+// bEnabled がどの書き込み経路で false になっても、子を回収し履歴を消去する。
+// 持ち主の破棄、持ち主か祖先の SetActive(false)、無効な親への付け替えでも子を回収する。
 // World の外では持ち主から子をその場で外し、所有権に従って破棄する。
 // 資産の差し替えや、本体スキンの無効化・非表示を検出したときも既存の子を回収する。
 #pragma once
@@ -75,8 +76,8 @@ namespace NorvesLib::Core::Component
         void Finalize() override;
         void BeginPlay() override;
         void EndPlay() override;
-        void Enable() override;
-        void Disable() override;
+        /// bEnabled がどの書き込み経路で true から false に変わっても、子を回収し履歴を消去する。
+        void OnDisabled() override;
         /// 持ち主か祖先の SetActive(false) や無効な親への付け替えに応じて、子を回収し履歴を消去する。
         /// World の外では持ち主から子をその場で外し、所有権に従って破棄する。
         void OnOwnerDeactivated() override;
@@ -111,7 +112,7 @@ namespace NorvesLib::Core::Component
         /// 履歴の記録件数、書き込み位置、経過時間を初期化し、保留中の記録を取り消す。
         void ClearHistory();
 
-        /// 残像の子を破棄する。必要な段は次の Tick で作り直す。
+        /// 残像の子を破棄し、履歴を消去する。有効な状態で次に Tick するときに必要な段を作り直す。
         void DestroyGhosts();
         /// 現存する残像の子 Entity を数える。非表示の子も含む。
         uint32_t GetActiveGhostCount() const;

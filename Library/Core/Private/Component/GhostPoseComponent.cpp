@@ -204,14 +204,9 @@ namespace NorvesLib::Core::Component
         DestroyGhosts();
     }
 
-    void GhostPoseComponent::Enable()
+    void GhostPoseComponent::OnDisabled()
     {
-        Component::Enable();
-    }
-
-    void GhostPoseComponent::Disable()
-    {
-        Component::Disable();
+        Component::OnDisabled();
         DestroyGhosts();
     }
 

@@ -14,7 +14,7 @@ namespace NorvesLib::Core::Component
         : Object()
     {
         ComponentId = s_NextComponentId++;
-        getbEnabled().Set(true);
+        InitializeEnabledProperty();
         getbTickEnabled().Set(true);
     }
 
@@ -22,7 +22,7 @@ namespace NorvesLib::Core::Component
         : Object(initializer)
     {
         ComponentId = s_NextComponentId++;
-        getbEnabled().Set(true);
+        InitializeEnabledProperty();
         getbTickEnabled().Set(true);
     }
 
@@ -30,8 +30,28 @@ namespace NorvesLib::Core::Component
         : Object(sourceObject)
     {
         ComponentId = s_NextComponentId++;
-        getbEnabled().Set(true);
+        InitializeEnabledProperty();
         getbTickEnabled().Set(true);
+    }
+
+    void Component::InitializeEnabledProperty()
+    {
+        // 最初の Component の構築時に、登録済みのプロパティへ観測を一度だけ付ける。
+        static const auto* property = []
+        {
+            s_PropertyPtr_bEnabled->SetChangeObserver(&Component::OnEnabledChanged);
+            return s_PropertyPtr_bEnabled;
+        }();
+
+        property->Write(this, true);
+    }
+
+    void Component::OnEnabledChanged(IUnknown* instance, const bool& previous, const bool& current)
+    {
+        if (previous && !current)
+        {
+            static_cast<Component*>(instance)->OnDisabled();
+        }
     }
 
     Component::~Component()

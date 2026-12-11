@@ -142,6 +142,15 @@ namespace NorvesLib::Core::Component
         virtual void OnOwnerDeactivated() {}
 
         /**
+         * @brief bEnabled が true から false に変わった直後に、同じ呼び出しの中で呼ばれる。
+         *
+         * Disable()、getbEnabled().Set(false)、プロパティの ApplyValue、CopyValueFrom、ApplyDefaultValue など、
+         * すべての書き込みが対象。false から true へ戻すとき、行の付け外しに伴う値の移送時、
+         * 構築中に既定値 true を書くときは呼ばれない。削除してよい Entity は自分の持ち主の子孫に限る。
+         */
+        virtual void OnDisabled() {}
+
+        /**
          * @brief 有効かどうか
          */
         bool IsEnabled() const { return getbEnabled().Get(); }
@@ -315,6 +324,10 @@ namespace NorvesLib::Core::Component
     private:
         friend class ::NorvesLib::Core::World;
         friend class ::NorvesLib::Core::Entity;
+
+        void InitializeEnabledProperty();
+        static void OnEnabledChanged(IUnknown* instance, const bool& previous, const bool& current);
+
         bool m_bTickWhenPaused = false;
         /// 持ち主が木にいる間の登録先。行を外す通知より先に解除する。
         ::NorvesLib::Core::World* m_PausedTickWorld = nullptr;
