@@ -2,7 +2,8 @@
 // 持ち主の SkinnedMeshComponent と同じ資産・材質を使うスキンを、段ごとに子 Entity として置く。
 // 子は OF_Transient でシーンに保存されない。SetExternalAnimationDriven で外部駆動にし、SubmitLocalPose で姿勢を渡す。
 // ClipTimes はクリップの指定時刻を標本化し、Scheduled は実行時の GhostPoseSet 配列で攻撃を予告する。
-// History は PoseFinalize で同じフレームの局所姿勢とワールド変換を組にしてリングバッファに記録する。
+// History は PoseFinalize で局所姿勢とワールド変換を履歴に積み、PostPhysics で物理後の持ち主の変換に書き換える。
+// Scheduled と History の段は持ち主の描画補間を継がず、PostPhysics で目標のワールド変換に置き直す。
 // Animation 群（優先度 100）で残像を更新し、本体と残像の三角形が TriangleBudget に収まるよう段数を抑え、
 // 必要に応じて SetMinLod で各段に粗い LOD を割り当てる。
 // bEnabled がどの書き込み経路で false になっても、子を回収し履歴を消去する。
@@ -38,7 +39,7 @@ namespace NorvesLib::Core::Component
         ClipTimes,
         /// 実行時に設定した予告の各段を、指定したワールド変換で表示する。
         Scheduled,
-        /// 記録した姿勢とワールド変換を、新しい順に表示する。
+        /// PoseFinalize で積んだ姿勢と、PostPhysics で確定したワールド変換を新しい順に表示する。
         History
     };
 
@@ -84,6 +85,7 @@ namespace NorvesLib::Core::Component
         void OnPropertyApplied(const ClassProperty& property) override;
 
         /// Animation 群で残像の子を作成・回収し、方式ごとの姿勢と表示を更新する。
+        /// Scheduled と History の段は、PostPhysics で置き直すための目標も保持する。
         /// deltaTime はアニメーションの経過秒数で、履歴の記録間隔を数えるために使う。
         void TickGhosts(float deltaTime);
 
@@ -109,7 +111,7 @@ namespace NorvesLib::Core::Component
         void ClearScheduledPoses();
         /// 現在保持している予告の配列を参照で返す。
         const Container::VariableArray<Animation::GhostPoseSet>& GetScheduledPoses() const { return m_ScheduledPoses; }
-        /// 履歴の記録件数、書き込み位置、経過時間を初期化し、保留中の記録を取り消す。
+        /// 履歴の記録件数、書き込み位置、経過時間を初期化し、保留中の記録と変換の書き換えを取り消す。
         void ClearHistory();
 
         /// 残像の子を破棄し、履歴を消去する。有効な状態で次に Tick するときに必要な段を作り直す。
@@ -188,6 +190,12 @@ namespace NorvesLib::Core::Component
             uint64_t MeshComponentId = 0;
         };
 
+        struct GhostPlacement
+        {
+            Math::Transform WorldTransform;
+            bool bHasTarget = false;
+        };
+
         void SetDefaults();
         Entity* FindGhostEntity(uint32_t index) const;
         void RemoveGhost(World* world, uint32_t index, Entity* detachedOwner = nullptr);
@@ -197,16 +205,24 @@ namespace NorvesLib::Core::Component
                         const SkeletonResource& skeleton, const SkinnedMeshResource& mesh,
                         const Math::Matrix4x4& meshTransform);
 
+        /// PoseFinalize で持ち主の姿勢と、その時点のワールド変換を履歴に積む。
         void CaptureHistory();
+        /// PostPhysics で残像を置き直し、今フレームに積んだ履歴を物理後の持ち主の変換に書き換える。
+        void PlaceGhostsAfterMovement();
 
         // 子の番地と通し番号で Entity を引き、子の中でメッシュの Component ID を照合する。
         // 子のポインタは番地の比較にだけ使う。空の段ではポインタは null、番号と ID は 0。
         Container::FixedArray<GhostStage, kMaxGhostPoseStages> m_GhostStages{};
+        Container::FixedArray<GhostPlacement, kMaxGhostPoseStages> m_GhostPlacements{};
+        uint64_t m_PlacementTickSerial = 0;
         Container::TSharedPtr<SkeletalAssetResource> m_SkeletalAsset;
         Container::VariableArray<CachedPoseContext> m_PoseContexts;
         Animation::LocalPose m_LocalPose;
         Container::FixedArray<HistorySample, kMaxGhostPoseStages> m_History{};
         uint32_t m_NextHistoryIndex = 0;
+        // 上限と同じ番号は、PostPhysics で書き換える枠がないことを表す。
+        uint32_t m_CapturedHistoryIndex = kMaxGhostPoseStages;
+        uint64_t m_CapturedHistoryTickSerial = 0;
         uint32_t m_HistoryCount = 0;
         uint32_t m_PreviousStageCount = 0;
         float m_HistoryElapsedSeconds = 0.0f;

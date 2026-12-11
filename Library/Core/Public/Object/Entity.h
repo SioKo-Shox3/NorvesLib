@@ -221,6 +221,7 @@ namespace NorvesLib::Core
          * @brief 親の部分木の描画補間を継ぐか設定する。既定は true。実行時の設定で、保存はしない。
          * false の場合、自分で補間を要求していれば自身のワールド変換の履歴を使う。
          * 要求していなければ描画の変換の列を持たず、GetRenderWorldTransform は GetWorldTransform と同じ値を返す。
+         * false の場合、ソケット（SocketAttachmentComponent）による描画の姿勢の上書きも使わない。
          * 子孫が描画補間を継ぐときは、この Entity の描画補間に従う。
          */
         void SetInheritParentRenderInterpolation(bool inherit);

@@ -1,5 +1,6 @@
 ﻿// GhostPoseComponent の子 Entity の管理と、残像の姿勢・LOD の更新を実装する。
-// Animation 群で必要な子を用意して姿勢と表示を更新し、History では PoseFinalize 群で同じフレームの姿勢とワールド変換を記録する。
+// Animation 群で子の姿勢と表示を更新し、PostPhysics 群で Scheduled と History の段を目標のワールド変換に置き直す。
+// History は PoseFinalize 群で姿勢と変換を履歴に積み、PostPhysics 群で物理後の持ち主の変換に書き換える。
 // 再利用する子はシーンに保存せず、持ち主の終了・無効化や本体スキンの変更に応じて回収する。
 #include "Component/GhostPoseComponent.h"
 
@@ -19,7 +20,8 @@ namespace NorvesLib::Core::Component
 {
     namespace
     {
-        constexpr auto kGhostTickGroups = TickGroupBit(ETickGroup::Animation) | TickGroupBit(ETickGroup::PoseFinalize);
+        constexpr auto kGhostTickGroups = TickGroupBit(ETickGroup::Animation) | TickGroupBit(ETickGroup::PoseFinalize) |
+                                          TickGroupBit(ETickGroup::PostPhysics);
 
         // 通し番号は実行時の回収だけに使う。保存・Prefab・複製・ECS では通常の Entity として扱えるよう、
         // リフレクションを登録せず Entity::GetClass() を継承する。
@@ -161,13 +163,15 @@ namespace NorvesLib::Core::Component
         if (world && !world->FindComponentTick(StaticClass()))
         {
             ComponentTickRegistration tick;
-            tick.Name = "GhostPose.AnimationPoseFinalize";
+            tick.Name = "GhostPose.AnimationPoseFinalizePostPhysics";
             tick.bPrimaryGroupOnly = false;
             tick.Groups = kGhostTickGroups;
             tick.GroupRuns[static_cast<size_t>(ETickGroup::Animation)] = [](Component& component, float deltaTime)
             { static_cast<GhostPoseComponent&>(component).TickGhosts(deltaTime); };
             tick.GroupRuns[static_cast<size_t>(ETickGroup::PoseFinalize)] = [](Component& component, float)
             { static_cast<GhostPoseComponent&>(component).CaptureHistory(); };
+            tick.GroupRuns[static_cast<size_t>(ETickGroup::PostPhysics)] = [](Component& component, float)
+            { static_cast<GhostPoseComponent&>(component).PlaceGhostsAfterMovement(); };
             tick.TimeChannel = Engine::TimeChannel::Animation;
             tick.Reads.push_back(Ecs::EcsColumnInfoOf<Ecs::EcsWorldTransform>().Type);
             tick.Writes.push_back(Ecs::EcsColumnInfoOf<Ecs::EcsSkinnedRender>().Type);
@@ -268,6 +272,7 @@ namespace NorvesLib::Core::Component
     void GhostPoseComponent::ClearHistory()
     {
         m_NextHistoryIndex = 0;
+        m_CapturedHistoryIndex = kMaxGhostPoseStages;
         m_HistoryCount = 0;
         m_HistoryElapsedSeconds = 0.0f;
         m_bCaptureHistory = false;
@@ -358,6 +363,7 @@ namespace NorvesLib::Core::Component
     void GhostPoseComponent::DestroyGhosts()
     {
         ClearHistory();
+        m_PlacementTickSerial = 0;
         Entity* owner = GetOwner();
         World* world = GetGhostRemovalWorld(owner);
         Entity* detachedOwner = owner && !owner->IsPendingDestroy() && owner->GetWorld() == nullptr ? owner : nullptr;
@@ -543,6 +549,8 @@ namespace NorvesLib::Core::Component
         auto& sample = m_History[m_NextHistoryIndex];
         sample.Pose = *pose;
         sample.WorldTransform = owner->GetWorldTransform();
+        m_CapturedHistoryIndex = m_NextHistoryIndex;
+        m_CapturedHistoryTickSerial = world->GetTickSerial();
         m_NextHistoryIndex = (m_NextHistoryIndex + 1) % kMaxGhostPoseStages;
         m_HistoryCount = std::min(m_HistoryCount + 1, kMaxGhostPoseStages);
 
@@ -554,8 +562,40 @@ namespace NorvesLib::Core::Component
         }
     }
 
+    void GhostPoseComponent::PlaceGhostsAfterMovement()
+    {
+        Entity* owner = GetOwner();
+        const World* world = GetGhostRemovalWorld(owner);
+        if (!world || world->GetTickSerial() != m_PlacementTickSerial ||
+            !IsActive() || IsPendingDestroy() || GetEcsEntity().IsNull() || !owner->IsActiveInHierarchy())
+        {
+            return;
+        }
+
+        for (uint32_t index = 0; index < kMaxGhostPoseStages; ++index)
+        {
+            const auto& placement = m_GhostPlacements[index];
+            if (!placement.bHasTarget)
+            {
+                continue;
+            }
+            if (Entity* child = FindGhostEntity(index))
+            {
+                child->SetWorldTransform(placement.WorldTransform);
+            }
+        }
+
+        if (m_CapturedHistoryIndex < kMaxGhostPoseStages && world->GetTickSerial() == m_CapturedHistoryTickSerial)
+        {
+            m_History[m_CapturedHistoryIndex].WorldTransform = owner->EvaluateWorldTransform();
+            m_CapturedHistoryIndex = kMaxGhostPoseStages;
+        }
+    }
+
     void GhostPoseComponent::TickGhosts(float deltaTime)
     {
+        m_PlacementTickSerial = 0;
+        m_GhostPlacements.fill({});
         m_bCaptureHistory = false;
         m_VisibleGhostCount = 0;
         m_VisibleTriangleCount = 0;
@@ -741,6 +781,8 @@ namespace NorvesLib::Core::Component
         for (uint32_t index = 0; index < m_LodPlan.StageCount; ++index)
         {
             auto& ghost = *ghosts[index];
+            Entity& child = *ghost.GetOwner();
+            child.SetInheritParentRenderInterpolation(mode == GhostPoseMode::ClipTimes);
             ghost.SetMinLod(m_LodPlan.MinLods[index]);
             float timeSeconds = 0.0f;
             float opacity;
@@ -751,7 +793,8 @@ namespace NorvesLib::Core::Component
                 clip = scheduled.Clip ? scheduled.Clip : ownerClip;
                 timeSeconds = scheduled.TimeSeconds;
                 opacity = scheduled.Opacity;
-                ghost.GetOwner()->SetWorldTransform(scheduled.WorldTransform);
+                child.SetWorldTransform(scheduled.WorldTransform);
+                m_GhostPlacements[index] = {scheduled.WorldTransform, true};
             }
             else
             {
@@ -768,14 +811,15 @@ namespace NorvesLib::Core::Component
                     const uint32_t historyIndex = (m_NextHistoryIndex + kMaxGhostPoseStages - 1 - index) % kMaxGhostPoseStages;
                     const auto& sample = m_History[historyIndex];
                     pose = &sample.Pose;
-                    ghost.GetOwner()->SetWorldTransform(sample.WorldTransform);
+                    child.SetWorldTransform(sample.WorldTransform);
+                    m_GhostPlacements[index] = {sample.WorldTransform, true};
                 }
                 else
                 {
                     timeSeconds = std::lerp(start, end, std::pow(t, timeExponent));
                     if (m_bUsedWorldTransforms)
                     {
-                        ResetLocalTransform(*ghost.GetOwner());
+                        ResetLocalTransform(child);
                     }
                 }
             }
@@ -809,6 +853,7 @@ namespace NorvesLib::Core::Component
                 m_bWarnedPoseFailure = true;
             }
         }
+        m_PlacementTickSerial = tickSerial;
         m_bUsedWorldTransforms = mode == GhostPoseMode::Scheduled || mode == GhostPoseMode::History;
         if (mode == GhostPoseMode::History)
         {

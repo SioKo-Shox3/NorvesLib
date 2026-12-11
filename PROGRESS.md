@@ -15281,3 +15281,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 要起票: 本体のスキンを `Disable` → `Enable`（または非表示 → 表示）と次の `TickGhosts` より前に戻すと、残像の子と履歴はそのまま使われる（本体のスキンの状態は Tick で読むため）。
 - U15 bEnabled のどの書き込みでも true から false への変化を Component へ知らせ、GhostPoseComponent がその場で子と履歴を回収する: 着地(直し 0 回)
 - U16 Entity に親の描画の補間を継がない設定と、今のワールドの変換を求める公開の口を足す: 着地(直し 0 回)
+- U17 Scheduled と History の各段のワールドの変換を PostPhysics で置き直し、直前に積んだ履歴の変換を物理後の持ち主の変換にし、タスクの verify のビルドを通す: 着地(直し 0 回)
