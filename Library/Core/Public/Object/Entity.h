@@ -202,6 +202,12 @@ namespace NorvesLib::Core
          * @brief ワールドトランスフォームを取得（値で返す。キャッシュは ECS の列 EcsWorldTransform にある）
          */
         Math::Transform GetWorldTransform() const;
+
+        /**
+         * @brief 現在のローカル変換を親の鎖に沿って合成し、キャッシュを更新せずにワールド変換を返す。
+         * 同じ Tick 群で自分や親を動かした直後の値も反映する。SetWorldTransform が親に対して使う計算と同じ。
+         */
+        Math::Transform EvaluateWorldTransform() const;
         // 描画専用。opt-in root以下だけ補間し、物理/joint/AABBのworld姿勢は変更しない。
         // 明示ON/OFFはsubsystem由来の既定値より優先する。falseの明示も記録する。
         void SetRenderInterpolationEnabled(bool enabled);
@@ -211,6 +217,20 @@ namespace NorvesLib::Core
         {
             return m_bRenderInterpolationEnabled;
         }
+        /**
+         * @brief 親の部分木の描画補間を継ぐか設定する。既定は true。実行時の設定で、保存はしない。
+         * false の場合、自分で補間を要求していれば自身のワールド変換の履歴を使う。
+         * 要求していなければ描画の変換の列を持たず、GetRenderWorldTransform は GetWorldTransform と同じ値を返す。
+         * 子孫が描画補間を継ぐときは、この Entity の描画補間に従う。
+         */
+        void SetInheritParentRenderInterpolation(bool inherit);
+
+        /// 親の部分木の描画補間を継ぐ設定かを返す。
+        bool InheritsParentRenderInterpolation() const
+        {
+            return m_bInheritParentRenderInterpolation;
+        }
+
         Math::Transform GetRenderWorldTransform() const;
         uint64_t GetRenderTransformVersion() const
         {
@@ -400,6 +420,7 @@ namespace NorvesLib::Core
 
       private:
         friend class World;
+        bool m_bInheritParentRenderInterpolation = true;
         bool m_bTickWhenPaused = false;
         /// 木に結合されている間の登録先。切り離しを開始した後は印を変更しても再登録しない。
         World* m_PausedTickWorld = nullptr;

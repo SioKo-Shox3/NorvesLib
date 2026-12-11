@@ -555,6 +555,11 @@ namespace NorvesLib::Core
         return LoadWorldTransformCache();
     }
 
+    Math::Transform Entity::EvaluateWorldTransform() const
+    {
+        return EvaluateWorldTransformNonMutating();
+    }
+
     void Entity::SetRenderInterpolationEnabled(bool enabled)
     {
         m_bRenderInterpolationOverride = true;
@@ -584,9 +589,22 @@ namespace NorvesLib::Core
             world->NoteRenderInterpolationChange(*this);
         }
     }
+    void Entity::SetInheritParentRenderInterpolation(bool inherit)
+    {
+        if (m_bInheritParentRenderInterpolation == inherit)
+            return;
+
+        m_bInheritParentRenderInterpolation = inherit;
+        ResetRenderInterpolation();
+        if (World *world = GetWorld())
+        {
+            world->NoteRenderInterpolationChange(*this);
+        }
+    }
+
     Math::Transform Entity::GetRenderWorldTransform() const
     {
-        // 補間する行とその子孫だけが描画の変換の列を持つ。無い・値をまだ求めていない行はワールドの変換と同じ
+        // 描画の変換が無いか、まだ求めていない行では、ワールドの変換を使う
         Ecs::EcsRenderTransform column{};
         if (Ecs::EcsReadColumnPart(GetEcsRow(), Ecs::EcsColumnInfoOf<Ecs::EcsRenderTransform>().Type, 0,
                                    static_cast<uint32_t>(sizeof(column)), &column) &&
