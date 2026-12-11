@@ -15323,3 +15323,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 既知の限界: 非一様スケールのまま追従させたいときは、Core の変換の規約を変える別の項目が要る。
 - Notes: 要起票: Core の変換の規約が、描いたメッシュと ECS の子の位置で食い違う。`MatrixUtils::CreateWorldRowVector` は 3x3 を `Transform::ToMatrix` の列ベクトルの形のまま並進だけ行 3 に置き、描画は行ベクトルで掛ける(`TransformPointRowVector`、`GBufferVertex.glsl` の `world * vec4`)ので、頂点は S·R(q)ᵀ·p(拡縮はワールドの軸)で描かれる。一方 `EcsComposeTransform`(`EcsTransformSystem.h` 38 行)と `Transform::TransformPoint` は R(q)·S·p(拡縮は局所の軸)。両方の式を写した計算で、親が Z 軸まわり 90°・拡縮 (2,1,1) のとき、局所 (1,0,0) の頂点は (0,-1,0) に描かれ、同じ局所の位置の子は (0,2,0) に置かれる(拡縮 (1,1,1) でも (0,-1,0) と (0,1,0) で、回転の向きも逆)。回った親に子の Entity を持つシーンで、描いたメッシュと子の位置がずれる。危険地帯で既存シーンの見た目に関わる。
 - U16 LOD0 の戻しの対象外の経路を既知の限界として日本語のコメントに書く(タスクの最後の単位): 着地(直し 0 回)
+
+## G10-GR19-ANCHOR-ATTACH の仕上げ 2(2026-12-11、run 20261211-120940 の反復 1、完了)
+- Done: done-when・verify・paths を判断役の書き換えにそろえた(統合ブランチと同じ文面)。(1) 刺さる物のワールドのスケールは一様(相対 1e-4 以内)・0 でない・有限に限る。(2) 条件を満たさない物の Hit・Snapped は `OnStabRejected`。(3) 破棄予約(メッシュ自身・持ち主の Entity・その祖先のどれか)の部分木にあるまま World から外れたメッシュは破棄されたものとみなし、最後の解除の時点で World の外にあれば元の LOD を戻さなくてよい。verify は Game の Debug ビルドだけ。
+- Done: (3) の対象外の経路と理由を、`SurfaceAnchorRuntime.h` の `LodLock::bMeshDestroyed` と `SurfaceAnchorRuntime.cpp` の `OnEntityRemoved` のコメントに書いた。判定の動きは変えていない。
+- 既知の限界: 破棄予約した相手を `World::RemoveInner` で World から外し、World の外にいる間に最後のアンカーが外れてから、メッシュの Component を抜いて別の Entity へ付け替えると、LOD0 の固定が残る。再現の順は、強制 LOD が -1 の相手に剣を 1 本刺す → `target->MarkForDestroy()` → `world.RemoveInner(target)` → `target->RemoveInner(mesh)` → 剣の PostPhysics → 別の Entity の `AddInner(mesh)`。World の Entity の除去の通知は破棄と `World::RemoveInner` の切り離しを区別せず、Gameplay から Component の破棄を確かめる口も Core に無いため。落ちることや形の崩れは無く、付け替えたメッシュが LOD0 のまま描かれるだけ。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`SurfaceAnchorRuntime.cpp` を再コンパイルし、`Game.vcxproj -> …\Debug\Game.exe` までリンク。出力は `.harness/runs/20261211-120940/G10-GR19-ANCHOR-ATTACH-final-build.txt`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まり。撮影・起動の確かめは回さない決まり。
+- Notes: 要起票: World の Entity の除去の通知に、破棄か切り離し(World::RemoveInner)かの理由を載せ、G10-GR19 の LOD0 の戻しをその理由で厳密にする
