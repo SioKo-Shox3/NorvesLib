@@ -483,6 +483,16 @@ namespace NorvesLib::Modules::Gameplay::Combat
                 snapshot.RegistrationIndex = entry.RegistrationIndex;
                 snapshot.bWindowOpen = hitbox->m_bWindowOpen;
                 snapshot.Volume = frame.Volume;
+                snapshot.AttackInstanceId = hitbox->m_AttackInstanceId;
+                if (Core::Container::IsValid(hitbox->m_Profile))
+                {
+                    const auto& profile = *hitbox->m_Profile;
+                    snapshot.ProfileId = profile.ProfileId.GetHash();
+                    snapshot.bStab = profile.bStab;
+                    snapshot.StabDepthMeters = profile.StabDepthMeters;
+                    snapshot.StabInsertSeconds = profile.StabInsertSeconds;
+                    snapshot.StabPullSeconds = profile.StabPullSeconds;
+                }
                 m_LastEvaluatedVolumes.push_back(snapshot);
             }
             hitboxFrames.push_back(frame);

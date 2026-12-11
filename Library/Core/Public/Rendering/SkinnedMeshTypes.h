@@ -247,6 +247,9 @@ namespace NorvesLib::Core::Rendering
         Math::Matrix4x4 WorldTransform;
         Container::VariableArray<Math::Matrix4x4> BonePalette;
         Math::AABB AnimatedBounds;
+        // 姿勢の評価が求めた部位ごとの境界。LOD 表の部位順で AnimatedBounds と同じ空間。
+        // 空なら部位の境界なし(描画全体の境界を使う)。
+        Container::VariableArray<Math::AABB> PartBounds;
         bool bCastShadow = true;
         bool bHasAnimatedBounds = false;
         bool bVisible = true;

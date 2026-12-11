@@ -27,10 +27,49 @@ namespace NorvesLib::Core::Rendering
     bool ComputeSkinnedWorldBounds(const Math::AABB& localBounds, const Math::Matrix4x4& worldMatrix,
         Math::AABB& outWorldBounds);
 
+    // 部位の境界の数が表と一致し、指定の箱が有限で Min <= Max ならその箱を選ぶ。
+    // 部位の箱を選べないときは bHasWholeBounds が真なら描画全体の箱を選び、どちらも無ければ false。
+    bool SelectSkinnedPartLocalBounds(Container::Span<const Math::AABB> partBounds, size_t tablePartCount, size_t partIndex,
+        const Math::AABB& wholeBounds, bool bHasWholeBounds, Math::AABB& outLocalBounds);
+
+    // 部位または描画全体のローカル境界を WorldMatrix で世界空間に変換する。求められなければ false。
+    bool ComputeSkinnedPartWorldBounds(const DrawCommand& command, size_t tablePartCount, size_t partIndex,
+        Math::AABB& outWorldBounds);
+
+    // 表の全部位に描く=1、対象サブメッシュで mayContain が false の部位だけ省く=0 を書く。
+    // 世界の境界を求められない部位は描く。
+    template <typename MayContain>
+    void BuildSkinnedPartVisibility(const Skeletal::SkinLodTablesV1& tables, uint32_t subMeshIndex, const DrawCommand& command,
+        MayContain&& mayContain, Container::VariableArray<uint8_t>& outVisible)
+    {
+        const size_t partCount = tables.Parts.size();
+        outVisible.assign(partCount, 1);
+        for (size_t partIndex = 0; partIndex < partCount; ++partIndex)
+        {
+            if (tables.Parts[partIndex].SubMeshIndex != subMeshIndex)
+            {
+                continue;
+            }
+
+            Math::AABB worldBounds;
+            if (ComputeSkinnedPartWorldBounds(command, partCount, partIndex, worldBounds) && !mayContain(worldBounds))
+            {
+                outVisible[partIndex] = 0;
+            }
+        }
+    }
+
     bool IsSkinnedBoundsInView(const Math::AABB& localBounds, const Math::Matrix4x4& worldMatrix,
         const SkinnedViewFrustum& frustum);
 
-    bool IsSkinnedDrawInView(const DrawCommand& command, const SkinnedViewFrustum& frustum);
+    /** @brief 描画全体の境界に試験の頂点変位を含めるかを返す。部位の表が無い描画は従来どおり変位を含めない。 */
+    bool ShouldExpandSkinnedDrawForVertexAnimationTest(const DrawCommand& command, bool bVertexAnimationTestDisplacement);
+
+    /**
+     * @param bVertexAnimationTestDisplacement 真のとき、部位の表を持つ変位対象の描画は試験の頂点変位を境界に含める。
+     */
+    bool IsSkinnedDrawInView(const DrawCommand& command, const SkinnedViewFrustum& frustum,
+        bool bVertexAnimationTestDisplacement = false);
 
     // 描画の定数。既定値は仮の値。
     struct SkinnedLodSettings
@@ -76,8 +115,23 @@ namespace NorvesLib::Core::Rendering
 
     uint32_t ApplySkinnedLodLimits(uint32_t lod, uint32_t lodCount, uint32_t minLod, int32_t forcedLod);
 
+    struct SkinnedPartDrawOptions
+    {
+        Container::Span<const uint8_t> PartVisible; // 表の部位順の描く=1、省く=0。空なら全部位を描く。
+        bool bFrontToBack = false; // 主カメラに近い部位から並べる。
+    };
+
+    // 表の部位順に描画範囲を組み立てる。可視の列で 0 が指定された部位を省く。
     void BuildSkinnedPartDraws(const Skeletal::SkinLodTablesV1& tables, uint32_t subMeshIndex,
-        Container::Span<const uint8_t> partLods, Container::VariableArray<SkinnedPartDraw>& outPartDraws);
+        Container::Span<const uint8_t> partLods, Container::VariableArray<SkinnedPartDraw>& outPartDraws,
+        Container::Span<const uint8_t> partVisible = {});
+
+    // 表の部位順の LOD、可視、境界までの距離から、見える部位を距離順に並べる。同距離は部位番号順。
+    // 並べた後で隣り合い、索引が連続し、LOD が同じ範囲を結合する。距離が未指定または NaN の部位は無限遠とみなす。
+    void BuildSkinnedPartDrawsFrontToBack(const Skeletal::SkinLodTablesV1& tables, uint32_t subMeshIndex,
+        Container::Span<const uint8_t> partLods, Container::Span<const uint8_t> partVisible,
+        Container::Span<const float> partDistances, Container::VariableArray<uint32_t>& scratchOrder,
+        Container::VariableArray<SkinnedPartDraw>& outPartDraws);
 
     // gbufferPartLods は表の部位順で、主カメラの LOD に制限と固定指定を適用済みの値。
     // ストアを書き換えない純関数。呼び出しごとに入力と別の作業領域と出力を渡せば、並列の記録から呼べる。
@@ -85,5 +139,6 @@ namespace NorvesLib::Core::Rendering
         Container::Span<const uint8_t> gbufferPartLods, float maxWorldScale, float shadowTexelWorldMeters,
         uint32_t minLod, int32_t forcedLod, Container::VariableArray<uint8_t>& scratchPartLods,
         Container::VariableArray<SkinnedPartDraw>& outPartDraws,
-        const SkinnedLodSettings& settings = DefaultSkinnedLodSettings);
+        const SkinnedLodSettings& settings = DefaultSkinnedLodSettings,
+        Container::Span<const uint8_t> partVisible = {});
 } // namespace NorvesLib::Core::Rendering

@@ -84,6 +84,9 @@ namespace NorvesLib::Core::Rendering
         // 姿勢から求めた AnimatedBounds。WorldMatrix を掛けると世界の境界になる。
         Math::AABB LocalBounds;
         bool bHasLocalBounds = false;
+        // proxy の PartBounds の写し。LOD 表の部位順で LocalBounds と同じ空間(WorldMatrix を掛けると世界の境界)。
+        // 数が表の部位数と違えば使わない。
+        Container::VariableArray<Math::AABB> PartBounds;
         // 直前のゲームのフレームの変換とパレット（velocity 用）。bHasPrevious が false なら現在と同じとみなす。
         Math::Matrix4x4 PreviousWorldMatrix;
         Container::VariableArray<Math::Matrix4x4> PreviousBonePalette;

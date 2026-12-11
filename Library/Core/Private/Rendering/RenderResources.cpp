@@ -1084,7 +1084,8 @@ namespace NorvesLib::Core::Rendering
         const SkinnedLodView& mainView,
         float shadowTexelWorldMeters,
         Container::VariableArray<SkinnedPartDraw>& outPartDraws,
-        Container::VariableArray<uint8_t>* outPartLods)
+        Container::VariableArray<uint8_t>* outPartLods,
+        const SkinnedPartDrawOptions& options)
     {
         auto* impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
         if (!impl || !impl->SkinnedMeshes)
@@ -1097,7 +1098,7 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
         return impl->SkinnedMeshes->ResolvePartDraws(frameLease, command, mainView, shadowTexelWorldMeters,
-                                                    outPartDraws, outPartLods);
+                                                    outPartDraws, outPartLods, options);
     }
 
     bool SkinnedMeshResources::MarkLastUse(

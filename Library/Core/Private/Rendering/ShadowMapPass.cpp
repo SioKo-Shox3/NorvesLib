@@ -311,6 +311,21 @@ namespace NorvesLib::Core::Rendering
         // 荒野の地形の区画・遠景・建物・大岩（約 300）が入り、崖錐の小片（27 万）は入らない
         constexpr uint32_t CsmFogMegaCasterBudget = 384;
 
+        // 世界空間の箱を包む球を作る。非有限のときは呼び出し側で描画を残す。
+        bool TryMakeSkinnedPartBoundsSphere(const Math::AABB& worldBounds, BoundingSphere& outSphere)
+        {
+            const Math::Vector3 center = worldBounds.Center();
+            const float radius = worldBounds.HalfExtents().Length();
+            if (!std::isfinite(center.x) || !std::isfinite(center.y) ||
+                !std::isfinite(center.z) || !std::isfinite(radius))
+            {
+                return false;
+            }
+
+            outSphere = {center.x, center.y, center.z, radius};
+            return true;
+        }
+
         // 点光源のキューブの1面（90°の正方形の視錐台）に境界球がかかるか。かからない面へは描かない。
         bool PointShadowFaceMayContainSphere(const PointShadowLightSnapshot& light,
                                              uint32_t faceIndex,
@@ -1772,6 +1787,7 @@ namespace NorvesLib::Core::Rendering
         }
         const uint32_t casterCandidateCount = static_cast<uint32_t>(casterDrawBounds.size());
         Container::VariableArray<uint32_t> selectedCasterIndices;
+        Container::VariableArray<uint8_t> skinnedPartVisibility;
 #if NORVES_ENABLE_LOGGING
         uint32_t casterDrawCounts[PhysicalLightingShadowCascadeCount] = {};
         uint32_t alphaClipDrawCounts[PhysicalLightingShadowCascadeCount] = {};
@@ -1799,7 +1815,8 @@ namespace NorvesLib::Core::Rendering
             auto shadowCommands = MakeShared<Container::VariableArray<DrawCommand>>();
             if (bCanBuildShadowCommands)
             {
-                SelectCascadedShadowCasterDraws(cascadedShadowMatrices.Cascades[cascadeIndex],
+                const auto& cascade = cascadedShadowMatrices.Cascades[cascadeIndex];
+                SelectCascadedShadowCasterDraws(cascade,
                                                 casterDrawBounds.data(),
                                                 casterCandidateCount,
                                                 selectedCasterIndices);
@@ -1815,13 +1832,28 @@ namespace NorvesLib::Core::Rendering
                         {
                             continue;
                         }
-                        const float cascadeTexelSize = cascadedShadowMatrices.Cascades[cascadeIndex].TexelSize;
+                        const auto& frameLease = drawCommand.Skinned.FrameLease;
+                        skinnedPartVisibility.clear();
+                        if (frameLease->AssetLease->HasLodTables())
+                        {
+                            BuildSkinnedPartVisibility(
+                                frameLease->AssetLease->GetLodTables(), drawCommand.Draw.SubMeshIndex, drawCommand,
+                                [&](Math::AABB worldBounds)
+                                {
+                                    BoundingSphere sphere;
+                                    return !TryMakeSkinnedPartBoundsSphere(worldBounds, sphere) ||
+                                        CascadedShadowCascadeMayContainCaster(cascade, sphere);
+                                },
+                                skinnedPartVisibility);
+                        }
+
+                        const float cascadeTexelSize = cascade.TexelSize;
                         const float shadowTexelSize = std::isfinite(cascadeTexelSize) && cascadeTexelSize > 0.0f
                             ? cascadeTexelSize
                             : 0.0f;
                         if (context.SkinnedMeshes->ResolvePartDraws(
-                                drawCommand.Skinned.FrameLease, drawCommand, mainSkinnedLodView,
-                                shadowTexelSize, drawCommand.Skinned.PartDraws) &&
+                                frameLease, drawCommand, mainSkinnedLodView, shadowTexelSize,
+                                drawCommand.Skinned.PartDraws, nullptr, SkinnedPartDrawOptions{skinnedPartVisibility}) &&
                             drawCommand.Skinned.PartDraws.empty())
                         {
                             continue;
@@ -2911,9 +2943,13 @@ namespace NorvesLib::Core::Rendering
             bool bSkinned = false;
             Container::VariableArray<uint8_t> GBufferPartLods;
             float MaxWorldScale = 1.0f;
+            float ShadowTexelSize = 0.0f;
             bool bHasLodTables = false;
         };
         Container::VariableArray<PointShadowCaster> casters;
+        Container::VariableArray<SkinnedPartDraw> scratchPartDraws;
+        Container::VariableArray<uint8_t> scratchPartLods;
+        Container::VariableArray<uint8_t> skinnedPartVisibility;
         const CameraProxy* mainCamera = context.GetActiveCamera();
         const SkinnedLodView mainSkinnedLodView = mainCamera
             ? MakeSkinnedLodView(CameraViewConstants::BuildForDevice(
@@ -2939,6 +2975,7 @@ namespace NorvesLib::Core::Rendering
                         continue;
                     }
                     caster.Command.Pipeline = m_SkinnedPointShadowPipeline;
+                    caster.Command.Skinned.PartDraws.clear();
                 }
                 else
                 {
@@ -2972,7 +3009,7 @@ namespace NorvesLib::Core::Rendering
                 if (caster.bSkinned &&
                     context.SkinnedMeshes->ResolvePartDraws(
                         caster.Command.Skinned.FrameLease, caster.Command, mainSkinnedLodView,
-                        0.0f, caster.Command.Skinned.PartDraws, &caster.GBufferPartLods))
+                        0.0f, scratchPartDraws, &caster.GBufferPartLods))
                 {
                     caster.bHasLodTables = true;
                     caster.MaxWorldScale = ComputeSkinnedMaxWorldScale(caster.Command.Draw.WorldMatrix);
@@ -3019,9 +3056,6 @@ namespace NorvesLib::Core::Rendering
         // 面ごとに描いたMegaGeometryの段（「l灯f面=メッシュ名:段/三角形数,...」）
         Container::String pointMegaLevels;
 
-        Container::VariableArray<Container::VariableArray<SkinnedPartDraw>> lightSkinnedPartDraws(casters.size());
-        Container::VariableArray<uint8_t> scratchPartLods;
-
         // 使わないキューブの面も消去だけ行い、配列の全層を読める状態にする。
         for (uint32_t cubeIndex = 0; cubeIndex < PointShadowMaxLights; ++cubeIndex)
         {
@@ -3033,46 +3067,28 @@ namespace NorvesLib::Core::Rendering
                                                                             false)
                              : Math::Matrix4x4::Identity;
 
-            // 光源ごとに影の部位範囲を求め、キューブの6面で共有する。
+            // 部位の描画範囲は面ごとに組み立て、LOD に使うテクセル幅は光源ごとに求めて6面で共有する。
             if (bActiveLight)
             {
-                for (size_t casterIndex = 0; casterIndex < casters.size(); ++casterIndex)
+                for (PointShadowCaster& caster : casters)
                 {
-                    const PointShadowCaster& caster = casters[casterIndex];
                     if (!caster.bHasLodTables)
                     {
                         continue;
                     }
 
-                    auto& partDraws = lightSkinnedPartDraws[casterIndex];
-                    partDraws.clear();
-                    if (caster.bHasBounds && !PointShadowCasterIntersectsLight(caster.Bounds, *light))
-                    {
-                        continue;
-                    }
-
-                    const auto& skinned = caster.Command.Skinned;
-                    const auto& lease = skinned.FrameLease;
-                    if (!lease || !lease->IsValid() || !lease->AssetLease->HasLodTables())
-                    {
-                        continue;
-                    }
-
-                    float shadowTexelSize = 0.0f;
-                    if (caster.bHasBounds && m_Settings.PointShadowResolution != 0u)
+                    caster.ShadowTexelSize = 0.0f;
+                    if (caster.bHasBounds && m_Settings.PointShadowResolution != 0u &&
+                        PointShadowCasterIntersectsLight(caster.Bounds, *light))
                     {
                         const Math::Vector3 center(caster.Bounds.CenterX, caster.Bounds.CenterY, caster.Bounds.CenterZ);
                         const float texelSize = ComputeSkinnedCubeFaceTexelMeters(
                             center, caster.Bounds.Radius, light->Position, m_Settings.PointShadowResolution);
                         if (texelSize > 0.0f && std::isfinite(texelSize))
                         {
-                            shadowTexelSize = texelSize;
+                            caster.ShadowTexelSize = texelSize;
                         }
                     }
-                    BuildSkinnedShadowPartDraws(
-                        lease->AssetLease->GetLodTables(), caster.Command.Draw.SubMeshIndex, caster.GBufferPartLods,
-                        caster.MaxWorldScale, shadowTexelSize, skinned.MinLod, skinned.ForcedLod,
-                        scratchPartLods, partDraws);
                 }
             }
 
@@ -3112,25 +3128,40 @@ namespace NorvesLib::Core::Rendering
                         SkinnedShadowComponentBindings<RHI::DescriptorSetPtr> SkinnedSets;
                     };
                     Container::VariableArray<AlphaClipFaceBindings> alphaFaceSets;
-                    for (size_t casterIndex = 0; casterIndex < casters.size(); ++casterIndex)
+                    for (const PointShadowCaster& caster : casters)
                     {
-                        const PointShadowCaster& caster = casters[casterIndex];
                         if (caster.bHasBounds &&
                             !PointShadowCasterIntersectsLight(caster.Bounds, *light))
                         {
                             continue;
                         }
 
-                        DrawCommand drawCommand = caster.Command;
                         if (caster.bHasLodTables)
                         {
-                            const auto& partDraws = lightSkinnedPartDraws[casterIndex];
-                            if (partDraws.empty())
+                            const auto& skinned = caster.Command.Skinned;
+                            const auto& tables = skinned.FrameLease->AssetLease->GetLodTables();
+                            const uint32_t subMeshIndex = caster.Command.Draw.SubMeshIndex;
+                            BuildSkinnedPartVisibility(
+                                tables, subMeshIndex, caster.Command,
+                                [&](Math::AABB worldBounds)
+                                {
+                                    BoundingSphere sphere;
+                                    return !TryMakeSkinnedPartBoundsSphere(worldBounds, sphere) ||
+                                        (PointShadowCasterIntersectsLight(sphere, *light) &&
+                                         PointShadowFaceMayContainSphere(*light, faceIndex, sphere));
+                                },
+                                skinnedPartVisibility);
+                            BuildSkinnedShadowPartDraws(
+                                tables, subMeshIndex, caster.GBufferPartLods, caster.MaxWorldScale,
+                                caster.ShadowTexelSize, skinned.MinLod, skinned.ForcedLod,
+                                scratchPartLods, scratchPartDraws, DefaultSkinnedLodSettings, skinnedPartVisibility);
+                            if (scratchPartDraws.empty())
                             {
                                 continue;
                             }
-                            drawCommand.Skinned.PartDraws = partDraws;
                         }
+
+                        DrawCommand drawCommand = caster.Command;
                         const ShadowAlphaClipMaterial& material = caster.Material;
                         const RHI::PipelinePtr& alphaPipeline = caster.bSkinned
                             ? m_SkinnedPointShadowAlphaClipPipeline : m_PointShadowAlphaClipPipeline;
@@ -3304,7 +3335,11 @@ namespace NorvesLib::Core::Rendering
                             drawCommand.DescriptorSet = sharedFaceSet;
                         }
                         drawCommand.DescriptorSetSlot = 0;
-                        faceCommands->push_back(drawCommand);
+                        if (caster.bHasLodTables)
+                        {
+                            drawCommand.Skinned.PartDraws = scratchPartDraws;
+                        }
+                        faceCommands->push_back(std::move(drawCommand));
 #if NORVES_ENABLE_LOGGING
                         if (bAlphaClip)
                         {
