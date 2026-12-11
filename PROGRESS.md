@@ -15259,3 +15259,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify のビルドの行から試験のターゲットを外した形）が終了コード 0、`: error`・`error LNK`・`fatal error` 0 件、`Game.exe` のリンクまで。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まりなので、verify の ctest の行と done-when の試験は回していない。
 - Notes: `World.cpp` は paths の外だが、done-when (3) の「持ち主の無効化で子を消す」を付け替えの経路でも満たすための 13 行の追加。
 - U13 bActive のどの書き込みでも、また無効な親への接続でも無効化を後順で知らせ、残像の子を振り直されない Component の ID で引く: 着地(直し 1 回)
+
+## G10-GR64-GHOST-POSE 無効化の通知の経路をまとめる（2026-12-11、run 20261211-085123 の反復 2、完了）
+- Done: `TEcsColumnProperty<T>` に値の変化の観測（`SetChangeObserver`。前後の値を受ける関数ポインタ、既定は無し）を足した。`Write`（`EcsPropertyRef::Set`・`ApplyValue`・`ApplyDefaultValue`・`CopyValueFrom` が通る）は成功の後に観測を呼び、行の付け外しで値を移す `MoveValueToColumn` は呼ばない（並列の確かめは保つ）。観測の無いプロパティは今と同じで、前の値の読み出しもしない。
+- Done: Entity は `bActive` に観測を付け、`SetActive` の副作用（描画の dirty と、true→false での部分木の Component への後順の通知）を観測へ移した。ブリッジの `object.setProperty`・`getbActive().Set(false)`・Prefab や複製の値の写しで `bActive` を false にしても、その書き込みの中で残像の子と履歴を回収する。
+- Done: 祖先をたどる有効判定 `Entity::IsActiveThroughAncestors()` を足し、World の外の `Entity::AddInner` と `World::AttachChildEntity`（親を渡す `AddObject`・Prefab の生成）で有効から無効へ変わったら部分木へ後順に知らせる。`ReparentEntity` の手書きのたどりもこれに置き換えた。
+- Done: `GhostPoseComponent` は残像の子を、持ち主の直下の子の `SkinnedMeshComponent::GetComponentId()`（生成時に一度だけ振られる）で引く。Entity の ObjectId と振り直しの印を捨て、回収は引いた子をそのまま `World::RemoveEntity` か World の外の回収へ渡す。Tick の中で付け直した直後（ObjectId が振り直され、行が作成予約のまま）に無効にしても、子を取りこぼさない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify のビルドの行から試験のターゲットを外した形）が終了コード 0、`: error`・`error LNK`・`fatal error` 0 件、`Game.exe` のリンクまで。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、7 ファイルとも BOM 付き・全行 CRLF。試験は作らない・回さない決まりなので、verify の ctest の行と done-when の試験は回していない。
+- Notes: `IClass.h` は paths の外だが、done-when (3) の「持ち主の無効化で子を消す」を `bActive` のどの書き込みでも満たすため、個別の経路（ブリッジなど）を塞ぐ代わりにプロパティの書き込みの 1 か所に観測を置いた。観測の登録は static の初期化に頼らず、最初の Entity の構築時に一度だけ行う。
