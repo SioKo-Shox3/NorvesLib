@@ -15222,41 +15222,102 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 人待ちの SCN-MEGA-RT-SELECT-P1（`-OnlyLogicalPath` の拒否）。
 - U4 接線を置き換えた数の警告を、頂点の拡張の組み立てが成功した後に出す: 着地(直し 0 回)
 - Done: 差し戻しの直し。接線を置き換えた数の警告を `BuildMeshVertexExtras` が成功した後に出すようにし、w=0 や非有限の成分で cook が失敗したときに「置き換えました」と出さないようにした。AssetCook の Debug ビルドと sofa・crate・banana の cook は EXIT=0(sofa 6・crate 7 頂点の警告は前と同じ)。
-- U1 姿勢の評価で部位ごとの境界を求めてスナップショットに持たせる: 着地(直し 0 回)
-- U2 部位の境界を proxy と描画コマンドへ値で運ぶ型と詰め替え: 着地(直し 0 回)
-- U3 部位の境界で部位ごとに LOD の距離と描く/省くを決める純関数と ResolvePartDraws: 着地(直し 0 回)
-- U4 可視バッファの経路で主カメラの視錐台の外の部位を描かない: 着地(直し 0 回)
-- U5 予備の GBuffer で視錐台の外の部位を省き、部位を手前から奥の順に描く: 着地(直し 0 回)
-- U6 CSM のカスケードと点光源の面ごとに範囲の外の部位を描かない: 着地(直し 0 回)
-- U7 VSM の塊の境界を部位の境界にし、部位ごとにスライスと影の LOD を選ぶ: 着地(直し 0 回)
-- U8 姿勢の部位の境界を proxy へ渡す配線と、全体のビルドの確かめ: 着地(直し 0 回)
-## G10-GR63-PART-CULL 部位ごとの境界と、主カメラ・CSM・VSM・点光源の影の部位の絞り込み（2026-12-05）
-- Done: 姿勢の評価（`SkeletalPoseBuilder::BuildPose`）が、`PART` の部位×関節のバインド姿勢の箱を `TransformJointBounds` で部位ごとに変換して `SkeletalPoseSnapshot::PartBounds` を埋める（変換で包含を保証できない部位は描画全体の境界に戻す）。`SkinnedMeshComponent` が `SkinnedMeshProxy::PartBounds` へ写し、`SkinnedDrawParams::PartBounds` まで値で運ぶ。部位の表の無い資産は今どおり描画全体の境界で選ぶ。
-- Done: 部位の LOD の距離を部位の境界までの最短距離にした。主カメラは、可視バッファの経路で `SkinningComputePass` の計算スキニングの範囲を、予備の GBuffer で描く範囲を視錐台に入る部位だけにし、予備の GBuffer は部位を手前から奥の順に描く。CSM はカスケードごと、点光源の影は光源と面ごとに部位の境界球で判定する。VSM は部位の世界の境界で写るスライスと影の LOD を選び、塊の境界を部位の境界にする（キャッシュの消去に使う motion の境界は描画全体のまま）。
-- 確かめ: 全部の変更を含む木で `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0、`: error`・`error LNK`・`fatal error` は 0 件、`Core.lib` と `Game.exe` のリンクまで通った（`.harness/runs/20261205-185722/verify-G10-GR63-PART-CULL-build-Game.txt`）。done-when の試験（`SkinnedPartBoundsTest`・`SkinnedLodSelectionTest` のケース・`RenderingSkinnedPartCull*VulkanTest`・`RenderingSkinnedGiantTimingVulkanTest`）は試験を作らない決まりなので作っていない（`Docs/Testing.md` の 3 点も、試験を足さないので書いていない）。撮影・計測の確かめは回さない決まり。
-- 人が見るときの見どころ: LOD 表（`LODS`・`PART`）を焼いた骨格つきメッシュを置いたシーンで、体の一部だけが画面に入るカット（画面の端の腕・尾・頭が欠けないか）と、カメラの外にある部位の太陽の影（VSM・CSM）と点光源の影が欠けないか。
-- Notes: (1) VSM は部位×LOD ごとに塊を作るので、1 つの描画の塊の数が前より増える。上限（32768）を超えた塊は今の扱いのまま `DroppedChunks` に数えて落とす。数は G10-GR63-GIANT-CHECK で見る。(2) 毛の殻は下の部位と同じ判定で省くので、皮膚の部位は視錐台の外で殻の先だけが画面の端にかかる位置では、殻ごと省かれうる（毛の長さ分の差）。(3) 点光源の影の LOD に使うテクセルは投影物と光源の組ごとに 1 回求め、6 面で共有する。
-- Next: GR63 の残りは G10-GR63-GIANT-CHECK（前提の G10-GR63-PART-CULL と G10-GR63-VELOCITY-GUARD は済んだ）だが、撮影・計測を回さない決まりで止めてある。
-- U9 部位の境界を近似の全体境界で切り詰めず、部位の判定に毛の殻と試験の頂点変位の幅を含める: 着地(直し 0 回)
-## G10-GR63-PART-CULL 差し戻しの直し（2026-12-06、run 20261205-185722 の反復 4）
-- Done: 姿勢の評価で `WeightThreshold` が正の速い経路（全体の境界が弱い関節を除いた近似）では、部位の箱を全体の境界で切り詰めず、変換した部位の箱をそのまま使う（全体の境界との共通部分を取るのは、厳密計算の経路か `WeightThreshold == 0` のときだけ）。
-- Done: 予備の GBuffer の部位の判定で、毛を持つ描画は部位の世界の箱を `ComputeFurMaxShellLengthMeters` だけ全方向に広げる（前の節の Notes (2) の限界は無くなった）。試験の頂点変位（`bVertexAnimationTestDisplacement` かつ `ShadingParams[2] >= 0.5`）が効く描画は、可視バッファ・予備の GBuffer・CSM・点光源の影・VSM の部位の判定の箱を X 方向に `VertexAnimationTestSineAmplitudeMeters` だけ広げ（`VertexAnimation.h` の `ExpandBoundsForVertexAnimationTest`）、VSM はその箱を写るスライス・影の LOD・塊の境界のすべてに使う。描画全体の判定は変えていない。
-- 確かめ: 全部の変更を含む木（e1b0efd に直しを載せた木）で `cmake --build build --config Debug --target Game -- /m:1` は `EXIT_CODE=0`、`: error`・`error LNK`・`fatal error` は 0 件、`Core.lib` と `Game.exe` のリンクまで通った（`.harness/runs/20261205-185722/verify-G10-GR63-PART-CULL-U9-build-Game.txt`）。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まり。
-- 人が見るときの見どころ: 毛の材質を持つ LOD 表つきの骨格つきメッシュを画面の端に置き、地肌の部位が画面の外で殻の先だけが入る位置で殻が欠けないか（予備の GBuffer: `--visibility-buffer=off`）。
-- Next: 前の節と同じ（G10-GR63-GIANT-CHECK は撮影・計測を回さない決まりで止めてある）。
-- U10 描画全体の視錐台判定に試験の頂点変位を含め、VSM の無効化の箱を部位まで広げ、CSM と点光源の部位判定から変位の拡張を外す: 着地(直し 0 回)
-## G10-GR63-PART-CULL 差し戻しの直し（2026-12-06、run 20261206-010730 の反復 1）
-- Done: (a) 可視バッファ（`SkinningComputePass`）と予備の GBuffer（`IsGBufferSkinnedDrawInView`）の描画全体の視錐台判定も、試験の頂点変位（`bVertexAnimationTestDisplacement` かつ `ShadingParams[2] >= 0.5`）が効く描画では世界の箱を `ExpandBoundsForVertexAnimationTest` で広げてから判定する（`IsSkinnedDrawInView`・`IsGBufferSkinnedDrawInView` の既定 false の引数。ほかの呼び出し元は今のまま）。変位で画面内へ入る描画が部位の判定の前に丸ごと落ちることは無くなった。
-- Done: (b) VSM の部位の経路（`bShadowLodPerSlice`）で、ページの無効化に渡す `motion.Bounds` を、描画全体の箱とそのサブメッシュの全部位の世界境界（スライスの外で省く部位も含む）を合わせた箱にした（`AppendSkinnedSliceLodChunks` の出力）。試験の変位の幅は今までどおり合わせた箱の全体に足す。前のフレームと今のフレームの無効化は今ある追跡の処理のまま。この食い違いは `WeightThreshold > 0` のとき（部位の箱が近似の全体境界の外に出る）だけ起き、`WeightThreshold` の既定は 0 なので既定の設定では起きない。
-- Done: (c) CSM のカスケードごとと点光源の影の面ごとの部位の判定から、試験の頂点変位の拡張を外した（`skinned_shadow.vert`・`skinned_point_shadow.vert` は頂点を変位させない）。
-- 確かめ: 全部の変更を含む木（bb52ffd に直しを載せた木）で `cmake --build build --config Debug --target Game -- /m:1` は `EXIT_CODE=0`、`: error`・`error LNK`・`fatal error` は 0 件、触った 6 つの .cpp が再コンパイルされ `Core.lib` と `Game.exe` のリンクまで通った（`.harness/runs/20261206-010730/verify-G10-GR63-PART-CULL-U10-build-Game.txt`）。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まり。元の done-when の CPU の試験・GPU の画素一致の試験・`SKINNED_GIANT_TIMING` の計測の台は、作らない決まりに従って外した。
-- 人が見るときの見どころ: 部位の表を持つ骨格つきメッシュ（ランチャーから入るスキンのあるシーン）を画面の端に置き、カメラを回して部位が画面の端から出入りする所と、太陽の影（VSM）・点光源の影に欠けや残りが無いかを見る。試験の頂点変位を有効にしたときは、揺れで画面の端から入る部位が欠けないか。
-- Next: 前の節と同じ（G10-GR63-GIANT-CHECK は撮影・計測を回さない決まりで止めてある）。
-- U11 描画全体の判定の変位を部位の表を持つ描画に限り、ID とシルエットに変位の印を渡し、近似の全体境界を部位の和まで広げる: 着地(直し 0 回)
-## G10-GR63-PART-CULL 差し戻しの直し（2026-12-11、run 20261206-010730 の反復 1 の指摘）
-- Done: (1) 描画全体の視錐台判定（`IsSkinnedDrawInView`・`IsGBufferSkinnedDrawInView`）で試験の頂点変位の幅を足すのは、部位の表を持つ描画（`Skinned.PartBounds` が空でない）だけにした。条件は `ShouldExpandSkinnedDrawForVertexAnimationTest` にまとめ、部位の表の無い資産の判定は前と同じ。
-- Done: (2) オブジェクト ID の描き直し（`ObjectIdExportPass`）と主人公のシルエット（`HeroSilhouettePass`）の視錐台判定にも `bVertexAnimationTestDisplacement` を渡し、予備の GBuffer・主カメラと同じ条件で判定する。
-- Done: (3) 姿勢の評価で全体の境界が近似（`WeightThreshold > 0` の速い経路）のとき、`AnimatedBounds` を部位の境界の和を含むように広げた。描画コマンドの全体の境界がこれを写すので、主カメラ・CSM の候補選択・点光源の先行判定・VSM の無効化の箱が部位の境界まで届く。`WeightThreshold` の既定は 0 なので、既定の設定では (3) は起きない。(1)(2) は試験の頂点変位を有効にしたときだけ効く。
-- 確かめ: 直しを載せた木で `cmake --build build --config Debug --target Game -- /m:1` は `EXIT_CODE=0`、`: error`・`error LNK`・`fatal error` は 0 件、触った 5 つの .cpp が再コンパイルされ `Core.lib` と `Game.exe` のリンクまで通った。試験・撮影・計測は回さない決まり。
-- 人が見るときの見どころ: 部位の表を持つ骨格つきメッシュ（ランチャーから入るスキンのあるシーン）を画面の端に置き、部位が画面の端から出入りする所で欠けや残りが無いか（予備の GBuffer は `--visibility-buffer=off`）。太陽の影（VSM）と点光源の影も同じ位置で見る。
-- Next: 前の節と同じ（G10-GR63-GIANT-CHECK は撮影・計測を回さない決まりで止めてある）。
+
+- U1 尺度に依らない退化判定の逆行列を足し、カメラの 4 つの逆行列をそれで求める: 着地(直し 0 回)
+- Done(G18-GR102-CHECK-P1): `MatrixUtils::InverseScaleInvariant` を足した。行列式を行ノルムの積・列ノルムの積の小さい方で割った値(0〜1)が `Constants::EPSILON` 未満なら単位行列を返し、それ以外は既存の `Inverse` と同じ余因子の式で逆行列を返す。`CameraViewConstants.cpp` の逆行列 7 か所(Build の 4 つと BuildForDevice の逆 Z を含む分岐の 3 つ)をすべてこの関数にした。既存の `Inverse` の挙動は変えていない。`cmake --build build --config Debug --target Game -- /m:1` は EXIT 0。
+- Next(G18-GR102-CHECK-P1): なし。
+- Notes(G18-GR102-CHECK-P1): 判定は行ノルムだけでなく列ノルムでも割り、比の大きい方を使った。列ベクトル規約のビュー行列は平行移動が第 4 列にあり各行に入るので、行ノルムだけだと原点から 2 km のカメラで比が 1e-9 程度になり、正しいビュー行列を退化と誤判定するため。撮影・計測の確かめは回さない決まり。人が見るときの見どころは、`Scripts/Map/map_spec.example.json` の正射影(960 m × 540 m)で、逆ビュー射影行列を使う処理(画面の深度からの位置の復元など)が正しい位置になること。透視投影の既定のシーンは行列式が十分大きいので結果は変わらない。
+- U2 退化判定を行ノルムで正規化した行列の double の行列式に改め、正規化した行列から逆行列を組み立てる: 着地(直し 0 回)
+- Done(G18-GR102-CHECK-P1、差し戻しの直し): `MatrixUtils::InverseScaleInvariant` の退化の判定を、各行を倍精度でそのノルムで割った行列の行列式(= 行列式 / 行ノルムの積。0〜1)に改めた。閾値は倍精度の機械イプシロン。逆行列は正規化した行列の余因子から倍精度で求め、第 j 列を元の第 j 行のノルムで割り戻す。1 行だけの尺度の変更で判定が変わらず、`2^-40 × I` のような小さい尺度でも float の行列式のアンダーフローで単位行列に落ちない。ゼロ行・非有限の要素は単位行列。`Inverse` と `CameraViewConstants.cpp` の 7 か所の呼び出しは変えていない。Debug の Game のビルドは終了コード 0。
+- Next(G18-GR102-CHECK-P1): なし。
+- Notes(G18-GR102-CHECK-P1): (この判定は次の直しで丸め誤差の上限との比較に替えた。固定の閾値は遠いカメラの透視で単位行列に落ち、厳密に退化した行列を通すため。)見た目の確かめは撮影を回さない決まりなので、人が見るときは地図の撮影(`Scripts/Map/map_spec.example.json` の正射影)の深度と、遠方カメラのシーンの描画を見る。
+- U3 退化の判定を丸め誤差の上限(16 × DBL_EPSILON × perm(|N|))との比較に替え、コメントを直す: 着地(直し 0 回)
+- Done(G18-GR102-CHECK-P1、2 回目の差し戻しの直し): `MatrixUtils::InverseScaleInvariant` の退化の判定を `|detN| <= 16 × DBL_EPSILON × perm(|N|)` に替えた。N は各行を倍精度でそのノルムで割った行列、perm(|N|) は N の各要素の絶対値で行列式と同じ入れ子の式を符号をすべて正にして求めた値。ゼロ行・非有限の要素・非有限の detN は単位行列のまま。固定の閾値との比較は残していない。detN と perm はどの行・列の拡縮にも同じ倍率で効くので、判定は尺度とレイアウト(RowMajor・ColumnMajor)に依らない。定数 16 は正規化と入れ子の積和の丸め誤差(約 12u × perm)に余裕を持たせた値。`Inverse` と `CameraViewConstants.cpp` の 7 か所の呼び出しは変えていない。`cmake --build build --config Debug --target Game -- /m:1` は終了コード 0 で Game.exe までリンクした。
+- Next(G18-GR102-CHECK-P1): なし。
+- Notes(G18-GR102-CHECK-P1): 実装の式を写した使い捨ての計算(float32 の行列を入力に倍精度で判定。コミットしない)の値。地図の正射影(960 m × 540 m・near 5・far 84・高さ 74 から下向き)は位置 (208,74,208)・(256,74,−256)・(0,74,0) で detN = 2.93e-7・1.93e-7・1.27e-2(閾値 1.0e-21・6.9e-22・4.5e-17)、逆行列を返し `VP × 逆VP − I` の最大要素は 2.5e-8。標準の深度の透視(画角 90°・アスペクト 1・near 0.1・far 1000・視線 −Z)は位置 (8192,8192,8192)・(20000,…)・(50000,…)・(200000,…) で detN = 2.2e-17・6.2e-19・1.6e-20・5.7e-23(閾値 1.3e-26・8.9e-28・5.7e-29・8.9e-31)、どれも逆行列を返し、厳密な逆行列との相対誤差は 2.3e-8〜4.7e-8(距離で一律に落ちることはない)。厳密に退化した整数行列 [[486,678,-813,-104],…] は detN = 2.6e-16・閾値 4.1e-15 で単位行列、その転置も単位行列。2^-40 × I の逆行列は 2^40 × I。正射影の 1 行・1 列を 2^±20 倍しても detN/perm と判定は変わらない。退化に近いが階数は落ちていない行列は、単位行列でなく精度の落ちた逆行列を返すことがある。撮影・計測の確かめは回さない決まり。人が見るときの見どころは、地図の撮影(`Scripts/Map/map_spec.example.json` の正射影)の深度と、遠いカメラのシーンの描画。
+
+- U1 公開の印と装置の update-after-bind の機能・上限・上限の検査: 着地(直し 0 回)
+- U2 Vulkan の layout・プール・フレームの記述子の確保を印に対応させる: 着地(直し 0 回)
+- U3 作成の経路へ印を通し、1024 の上限を印の binding から外す: 着地(直し 0 回)
+
+## G18-GR104-RHI-UAB-ARRAY: RHI に update-after-bind・partially bound の CombinedImageSampler 配列を足す(2026-12-05、run 20261205-142248 の反復 2、完了)
+- Done: `DescriptorBinding::bUpdateAfterBind` を足した。印の付いた binding だけ、layout の binding flags に `UPDATE_AFTER_BIND | PARTIALLY_BOUND`、その set layout に `UPDATE_AFTER_BIND_POOL` を付ける。`VulkanDescriptorPool`(通常の作成)と `VulkanFrameDescriptorAllocator`(印付きの layout は別の pool の列)は `UPDATE_AFTER_BIND` 付きで作る。`CreateDescriptorSet`・`GetOrCreateDescriptorSetLayout`(形の並びと hash に印を含める)・`VulkanPipeline.cpp` のグラフィックス・コンピュート・レイトレーシングの set layout に印を通した。印の binding には 1024 の上限を当てず、`IsWithinDescriptorArrayLimits` が `maxPerStageDescriptorUpdateAfterBind*`・`maxDescriptorSetUpdateAfterBind*` の上限で数える(印の無いセットの数え方は前のまま)。`VulkanDevice.cpp` で `descriptorBindingSampledImageUpdateAfterBind`・`descriptorBindingPartiallyBound` を問い合わせて有効にし、可否と上限を `DeviceCapabilities::DescriptorUpdateAfterBind` に出す。非対応の装置と、印付きの layout への動的バッファの混在は、セットと共有 layout の作成では nullptr、パイプラインの作成では例外で失敗を返す。印の無い binding・layout・プールの作り方は変えていない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`VulkanDevice.cpp`・`VulkanPipeline.cpp`・`VulkanDescriptorSet.cpp` を再コンパイルし、Game.exe までリンク。`: error` は 0 件)。numstat の 2 通りは一致し、BOM と CRLF は元のまま。試験・撮影・計測は回さない決まり。
+- 既知の限界: 1024 要素を超える配列の実機での確保と、非対応の装置で呼び手が印の無い構成へ戻る動きは、印を付ける使い手が無いので動かしていない。印付きのセットの単独作成(`CreateDescriptorSet`)の pool は、印の無い作成と同じ 10 セット分。
+- 人が見るときの見どころ: この項目だけでは見た目は変わらない。使い手の G18-GR104-MASKED-ANYHIT ができたら、切り抜きの材質(葉・草)の光線の当たりで、アルファの抜けが効いていること。
+- Next: G18-GR104-MASKED-ANYHIT に `after: G18-GR104-RHI-UAB-ARRAY` を足して todo に戻す(判断役の決定 `blocked/resolved/G18-GR104-MASKED-ANYHIT.md` のとおり)。
+- U4 差し戻しの直し(パイプラインのキャッシュのキー・上限の検査・印付きセットの差分の書き込み): 着地(直し 0 回)
+
+## G18-GR104-RHI-UAB-ARRAY の差し戻しの直し(2026-12-05、run 20261205-142248 の反復 3、完了)
+- Done: グラフィックス・コンピュートのパイプラインのキャッシュのキー(`AppendDescriptorSetLayoutsKey`)に binding ごとの `bUpdateAfterBind` を含め、印の有無だけが違う desc が同じパイプラインに解決されないようにした。`IsWithinDescriptorArrayLimits` は印付きのセットがあるときも、印の無いセットの小計を通常の上限(`maxPerStageDescriptor*`・`maxDescriptorSet*`)と照合する(印付きのセットが無いときの道は前のまま)。`VulkanDescriptorSet` は layout が update-after-bind のとき、前の書き込みの後に変わった binding・配列要素だけを `vkUpdateDescriptorSets` に渡す(中身が同じ束縛し直しは変わったものとして数えない)。見張りのバッファの参照は書かなかった束縛も含めて全部から作り直す。印の無い layout のセットは前のまま全部を書く。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(`VulkanDevice.cpp`・`VulkanDescriptorSet.cpp`・`VulkanPipeline.cpp` を再コンパイルし、Game.exe までリンク。エラーは 0 件、警告は前からある C4005・LNK4099・MSB8065 だけ)。numstat の 2 通りは一致。試験・撮影・計測は回さない決まり。
+- 既知の限界: 印付きのセットでは、同じテクスチャを束縛し直しても記述子を書き直さないので、束縛した後にそのテクスチャのイメージのレイアウト(General と ShaderReadOnlyOptimal)や image view が変わっても記述子は前のまま。印付きのセットの単独作成の pool は前のとおり 10 セット分。
+- 人が見るときの見どころ: この項目だけでは見た目は変わらない。使い手の G18-GR104-MASKED-ANYHIT ができたら、切り抜きの材質(葉・草)の光線の当たりで、アルファの抜けが効いていること。
+- Next: G18-GR104-MASKED-ANYHIT に `after: G18-GR104-RHI-UAB-ARRAY` を足して todo に戻す(判断役の決定 `blocked/resolved/G18-GR104-MASKED-ANYHIT.md` のとおり)。
+- U5 印付きのセットは最後に書けた解決後の値と比べて違うものだけを書く: 着地(直し 1 回)
+
+## G18-GR104-RHI-UAB-ARRAY の差し戻しの直し 2(2026-12-05、run 20261205-171955 の反復 1、完了)
+- Done: 印付きの layout のセットの `Update()` は、各 binding・配列要素について解決した Vulkan の値(画像は imageView・sampler・imageLayout、バッファは VkBuffer・offset・range、加速構造はハンドル)を最後に書けた値と比べ、違うものだけを `vkUpdateDescriptorSets` に渡し、書けた後に保存値を更新する。保存値は書いた資源への参照も持ち、ハンドルの値の使い回しで誤って一致しないようにした。束縛の入力が変わったかの印(`bDirty`)は判定に使わなくした。同じ値に戻した印の無い binding は書き直さず、同じテクスチャを束縛し直したときに imageLayout か image view が変わっていれば書く。同じ binding に単独の束縛と配列要素 0 の両方があるときは、印の無いセットと同じく配列要素 0 を最後に書く。印の無い layout のセットは前のまま毎回全部を書く。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(`VulkanDescriptorSet.cpp` を再コンパイルし、Game.exe までリンク。エラーは 0 件、警告は前からある C4005・LNK4099 だけ)。numstat の 2 通りは一致。試験・撮影・計測は回さない決まり。
+- 既知の限界: 前の節の「印付きのセットでは同じテクスチャを束縛し直しても記述子を書き直さない」は解消した。比べるのは `Update()` のときで、`Update()` は束縛の呼び出しがあったときだけ走るので、束縛し直さずに画像のレイアウトだけが後から変わった場合は書き直さない。テクスチャが内部で image view を作り直して同じハンドルの値が返った場合は、値の比較では拾えない。範囲外として残したもの: 印付きのセットの単独作成の pool の `count * 10` の桁あふれ、印付きで `count==1` の binding の要素ごとの書き込み、GPU での動作の確かめ。
+- 人が見るときの見どころ: この項目だけでは見た目は変わらない。使い手の G18-GR104-MASKED-ANYHIT ができたら、切り抜きの材質(葉・草)の光線の当たりで、アルファの抜けが効いていること。
+- Next: G18-GR104-MASKED-ANYHIT に `after: G18-GR104-RHI-UAB-ARRAY` を足して todo に戻す(判断役の決定 `blocked/resolved/G18-GR104-MASKED-ANYHIT.md` のとおり)。
+- Notes: 要起票: `FrameResourceWriteTracker::OnDescriptorWrite`(`FrameResourceWriteTracker.h`)が、update-after-bind の印付きのセットへの束縛後の書き込み(と書き込み 0 件の `Update()`)を `DescriptorBoundSameFrame`・`PreviousFrame` と誤って報告する(`NORVES_FRAME_RESOURCE_WRITE_TRACKING` が有効なビルドで、セットを束縛した同じフレームに `Update()` すると `ReportLocked` の警告が出る。コードを読んでたどったもの)。G18-GR104-MASKED-ANYHIT で使い始める前に、印付き binding への書き込みを見張りから外す。
+- U6 印付きのセットは前の Update の後に設定したスロットだけを、スロットごとの最後に書けた値と比べる: 着地(直し 0 回)
+
+## G18-GR104-RHI-UAB-ARRAY の差し戻しの直し 3(2026-12-05、run 20261205-171955 の反復 2、完了)
+- Done: 印付きの layout のセットの `Update()` は、前の成功した `Update()` の後に `Bind*` で設定された (binding, 配列要素) のスロットだけを書く候補にする(同じ値を設定し直したときも候補)。設定していないスロットは解決も比較も書き込みもしないので、バリアの記録で追跡のレイアウトが変わった印の無い画像を、配列の 1 要素の更新のついでに書き直さない。最後に書けた値は入力の経路ごとではなくスロットごと(単独の束縛はスロット (binding, 0))に持つ。単独の束縛と配列要素 0 が重なるスロットは、配列要素 0 を最終の値として 1 回だけ比べ、同じなら書かない。候補の印と保存値は、準備が例外なしに済んだときだけ更新する。印の無い layout のセットは前のまま、単独の束縛の全部、配列要素の全部の順で毎回書き、スロットの表を持たない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(`VulkanDescriptorSet.cpp` を再コンパイルし、Game.exe までリンク。エラーは 0 件、警告は前からある C4005・LNK4099 だけ)。numstat の 2 通りは一致。試験・撮影・計測は回さない決まり。
+- 既知の限界: 完了条件 (7) の比較の対象は、前の `Update()` の後に設定したスロットに絞った(設定していないスロットの値の変化は拾わない。束縛し直さずに画像のレイアウトだけが後から変わった場合は書き直さない)。範囲外として残したもの: 印付きのセットの単独作成の pool の `count * 10` の桁あふれ、印付きで `count==1` の binding の要素ごとの書き込み、`FrameResourceWriteTracker` の印付きのセットへの誤報(前の節の要起票)、GPU での動作の確かめ。
+- 人が見るときの見どころ: この項目だけでは見た目は変わらない。使い手の G18-GR104-MASKED-ANYHIT ができたら、切り抜きの材質(葉・草)の光線の当たりで、アルファの抜けが効いていること。
+- Next: G18-GR104-MASKED-ANYHIT に `after: G18-GR104-RHI-UAB-ARRAY` を足して todo に戻す(判断役の決定 `blocked/resolved/G18-GR104-MASKED-ANYHIT.md` のとおり)。
+
+- U1 焼いたインポスターの .impostor.json と NVTEX 4 枚から MegaMeshImpostorDesc を作る読み込み口を Core に足す: 着地(直し 0 回)
+- U2 ScatterSpeciesBinding にインポスターの記述を持たせ、ScatterSystem が参照数つきで SceneView へ登録・解除する: 着地(直し 0 回)
+- U3 Grassland の森と散布の Mega の種に、焼いたアトラスがあるときだけ記述を載せ、登録の成否をログに出す: 着地(直し 0 回)
+- Done(G12-GR48-CHECK-P1): `Scatter::ScatterSpeciesBinding` に任意のインポスターの記述(`Impostor`)とテクスチャの所有(`ImpostorResources`)を足した。`ScatterSystem::Load` は記述の有効な Mega の種の MegaMesh を、(World, MegaMesh) ごとの参照数で `SceneView::SetMegaMeshImpostor` へ登録し、`ReleaseEntities`(Unload・Clear・Load の途中の失敗が通る)で最後の解放のときに `ClearMegaMeshImpostor` で外してから所有を手放す。種ごとの成否は `ScatterSystem::IsMegaImpostorRegistered` と `SCATTER_IMPOSTOR` の行で分かる。Core に `Rendering/LayerImpostorAsset.h`(`MakeLayerImpostorMetadataPath`・`LoadLayerImpostorAsset`)を足し、ImpostorBaker の `.impostor.json`(version 1)を `JsonDocument` で検証して cooked の NVTEX 4 枚をテクスチャにする。版の違い・欄の欠け・テクスチャを読めないときは `LAYER_IMPOSTOR_ASSET` の警告を出して記述を返さない。草原の森(`LoadGrasslandForest`)と散布(`LoadGrasslandScatter`)の Mega の種は、メッシュの隣に焼いたアトラスがあるときだけ記述を結び、`GRASSLAND_IMPOSTOR` の行に種の名前・アトラスのパス・登録の成否を出す。
+- 確かめ(G12-GR48-CHECK-P1): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0・エラー 0 で `Game.exe` のリンクまで通った(`.harness/runs/20261205-091441/verify-G12-GR48-CHECK-P1-U3.txt`)。編集した既存ファイルは `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致し、新規の 2 ファイルは BOM 付き・CRLF。
+- Notes(G12-GR48-CHECK-P1): 採った判断: (1) 焼いたアトラスの置き場は、種のメッシュの論理パス(`LodPaths[0]`)の拡張子を `.impostor.json` に替えたパスとし、NVTEX 4 枚は JSON の `files` の名前で同じディレクトリに置く(`ImpostorBaker --input <メッシュ> --output <メッシュのディレクトリ>` でこの形になる)。マニフェストに載らないので資産のばらの root から読む。(2) アルベドは実行時のベイク(RGBA8_UNORM)と同じ標本値になるよう Linear で上げる。(3) 同じ MegaMesh を複数の散布が使うときは、最初に登録した記述とテクスチャを使い続ける。(4) 切り替えの画面の大きさと影の距離は仮の値(森の木 0.05・600 m、森の岩 0.03・300 m、散布の rock 0.03・200 m、ほかの Mega の種 0.04・200 m)。既知の限界: World が先に Finalize された(アプリの終了)ときは、RT 除外の戻しと同じく SceneView に触れずに登録の表だけを捨てる。アトラスは散布の読み込みの中で同期に読む。今のリポジトリには焼いたアトラスが無いので、既定の起動画面とランチャーの各シーンの見た目は変わらない。撮影・起動の確かめは回さない決まりで回していない。人が見るときの見どころ: 草原の森の木のメッシュの隣に ImpostorBaker で焼いたアトラスを置いて草原に入り、ログの `GRASSLAND_IMPOSTOR ... registered=1` を確かめてから、遠景の木がインポスターに替わる距離の前後へカメラを動かす(見る点は G12-GR48-LAYER-SHADOW の見どころと同じ)。
+- Next(G12-GR48-CHECK-P1): ランナーの評価者の反証(RenderThread へ渡す記述・テクスチャの寿命 = 危険地帯)。実の木を焼いて置く作業と距離のスイープは G12-GR48-CHECK。
+- U4 焼いたアトラスのファイル名の検査で、名前の途中の `..` を許す: 着地(直し 0 回)
+- U6 ScatterSystem のインポスター登録を、記述の無い種との混在・提出済みフレーム・World の終了に対して正しく保つ: 着地(直し 0 回)
+- U5 草原の森と散布の Mega の種ごとに、アトラスが無いときも登録結果のログを 1 行出す: 着地(直し 0 回)
+- Done(G12-GR48-CHECK-P1 の差し戻しの直し): (1) World の終了: `ScatterSystem` が World の Inner に見張りを置き、World が SceneView を切り離す前にその World の散布の描画の結び付き(インポスターの登録を含む)を外し、以後その World をたどらない。(2) 記述の無い種との混在: (World, MegaMesh) の登録表に記述のある種と記述の無い Mega の種の数を持たせ、同じメッシュを記述の無い種が使う間は SceneView から外す(記述の無い種がインポスターに替わらない)。(3) 提出済みのフレーム: 表から消えるアトラスの所有は、渡済みのパケットを描画側が描き終えるまで退役の列で持つ。(4) 焼いたアトラスのファイル名は、名前全体が `..` のときだけ拒み、`oak..summer_albedo.nvtex` のような名前を読む。(5) 草原の森と散布は、`BindImpostor` を呼んだ Mega の種ごとに状態によらず `GRASSLAND_IMPOSTOR scatter=… species=… atlas=… status=<loaded|failed|not_found> registered=<0|1>` の情報ログを 1 行出す。
+- 確かめ(G12-GR48-CHECK-P1 の差し戻しの直し): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0・`error C`/`error LNK`/`fatal` 0 件で、`LayerImpostorAsset.cpp`・`ScatterSystem.cpp`・`GrasslandScatter.cpp` をコンパイルして `Game.exe` のリンクまで通った(`.harness/runs/20261205-091441/verify-G12-GR48-CHECK-P1-U5.txt`)。編集した既存ファイルは `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。
+- Notes(G12-GR48-CHECK-P1 の差し戻しの直し): 前の Notes の既知の限界「World が先に Finalize されたときは登録の表だけを捨てる」は (1) で解消した。記述の無い種との混在は、`SceneView` の描画対象を種で絞る形が paths の外なので、メッシュ単位で登録を外す形を採った(混在する間はそのメッシュの記述のある種もインポスターにならない)。今のリポジトリには焼いたアトラスが無いので、草原に入ると Mega の種ごとに `status=not_found registered=0` の行が出るだけで、見た目は変わらない。撮影・起動の確かめは回さない決まりで回していない。
+- Next(G12-GR48-CHECK-P1 の差し戻しの直し): ランナーの評価者の反証。実の木を焼いて置く作業と距離のスイープは G12-GR48-CHECK。
+- U7 外したアトラスの退役の判定を、作成中かもしれないパケットまで含めた保守的な条件にする: 着地(直し 0 回)
+- U8 メッシュを読めなかった Mega の種にも登録結果のログを出し、新規ファイルの名前空間のコメントを日本語にする: 着地(直し 0 回)
+- Done(G12-GR48-CHECK-P1 の再開後の直し): (1) 外したアトラスの退役の判定を、解放の時点で作成中かもしれないパケット(`GameFrames + 1` 個目)まで含めて数える形にした。待つ完了数は `GameFrames + 1`、描画完了数の守りは `RenderFrames + min(2, 未完了の数) + 1` で、`completed == GameFrames` だけで即時に手放す道を外した。`Unload` の終わりで一度退役の列を掃除する。`Clear`・`SetRenderWorld`・World の終了で `WaitForRender` を使って列を空にする経路は変えていない。(2) 草原の散布と森で Mega のメッシュを読めなかった種にも、予定のアトラスのパス・`status=mesh_failed`・`registered=0` で `GRASSLAND_IMPOSTOR` の行を出す。(3) `LayerImpostorAsset.h`・`.cpp` の名前空間の閉じのコメントを日本語にした。
+- 確かめ(G12-GR48-CHECK-P1 の再開後の直し): `cmake --build build --config Debug --target Game -- /m:1` が exit_code=0・`error C`/`error LNK`/`fatal error` 0 件で `Game.exe` のリンクまで通った(`.harness/runs/20261205-163540/verify-G12-GR48-CHECK-P1-U8.txt`)。変更した 5 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、`LayerImpostorAsset.h`・`.cpp` は BOM 付きで全行 CRLF(50/50・307/307)。
+- Notes(G12-GR48-CHECK-P1 の再開後の直し): 記述の有る種と無い種が同じ World で同じ `MegaMesh` を共有する間は、そのメッシュの登録を外して両方を Mega だけで描き(`SCATTER_IMPOSTOR_SUPPRESSED`)、記述の無い種がすべて解放されたら登録を戻す。これを仕様とした。理由: SceneView のインポスターの選別はメッシュ単位で、ComponentId は散布ごとなので種を分けられない。種ごとに切り替えるには、SceneView の選別を種単位へ広げる別の改修が要る。Game はアトラスを `LodPaths[0]` の隣で引くので、同じメッシュの種はアトラスの有無がそろい、この衝突は起きない。既知の限界: 退役の列のアトラス(4 枚分)は、草原を出た後は次の `ScatterSystem::Update`・次の解放・エンジンの終了(`Clear`)まで残りうる。人が見るときの見どころ: 今のリポジトリには焼いたアトラスが無いので、草原に入ったときのログに Mega の種ごとの `GRASSLAND_IMPOSTOR ... status=not_found registered=0` が並び、見た目は変わらない。撮影・計測の確かめは回さない決まり。
+- Next(G12-GR48-CHECK-P1 の再開後の直し): ランナーの評価者の反証(RenderThread へ渡すアトラスの寿命は危険地帯)。実の木を焼いて置く作業と距離のスイープは G12-GR48-CHECK。
+- U9 外したアトラスの退役を、単一スレッド描画と作成中のパケットに対して正しく手放す: 着地(直し 0 回)
+## G12-GR48-CHECK-P1(2026-12-05、run 20261205-163540 の反復 2、差し戻しの直しと完了)
+- Done(G12-GR48-CHECK-P1 の反復 2 の直し): 外したアトラスの退役の列の項目に、退役の時点の RenderWorld・`GameFrames`・`RenderWorld::GetStats().FrameNumber`(EndFrame ごとに MT・ST どちらの経路でも 1 増える)を持たせた。手放す条件は、今までの条件(描画完了と破棄の合計が `GameFrames + 1` に届き、描画完了が `RenderFrames + min(2, 未完了の数) + 1` に届く)か、「退役の後に EndFrame が 1 回以上進み、その間に RenderThread へ 1 枚も渡しておらず、それまでに渡したパケットが全部片付いた」のどちらか。後者で、単一スレッド描画(`--render-thread=st`)でも退役の列が回収される。`Clear`・`SetRenderWorld` の Drain は、退役の後に EndFrame が進んだ項目があるときだけ `WaitForRender` してその項目を手放し、退役から EndFrame が進んでいない項目(作成中のパケットが持ちうる)は持ち続ける。退役の列は今の RenderWorld の項目だけを判定し、ほかの RenderWorld の項目は ScatterSystem の破棄まで持つ。
+- 確かめ(G12-GR48-CHECK-P1 の反復 2 の直し): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0・`error C`/`error LNK`/`fatal error` 0 件で、`ScatterSystem.cpp` をコンパイルして `Game.exe` のリンクまで通った(`.harness/runs/20261205-163540/verify-G12-GR48-CHECK-P1-U9.txt`)。変更した 2 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した(42/14・4/0)。
+- Notes(G12-GR48-CHECK-P1 の反復 2 の直し): 記述の有る種と無い種が同じ World で同じ `MegaMesh` を共有する間にメッシュの登録を外す挙動は、判断役の決定で書き換えた done-when の仕様(`SCATTER_IMPOSTOR_SUPPRESSED`)なので変えていない。`Clear` の中で外したアトラス(作成中のパケットが持ちうる分)は、`Engine::~Engine` の後の ScatterSystem の破棄で手放される。テクスチャの所有の札は描画資源の終了の後に手放しても何もしないので、破棄の順に依らず安全。デバッグ用にパケットを落とす設定(`TryDropPacketForDebug`)が有効な間は、落としたパケットが数えられず、退役の列が `Clear` まで残りうる(手放すのが遅れる向き)。今のリポジトリには焼いたアトラスが無いので、見た目は変わらない。撮影・計測の確かめは回さない決まり。人が見るときの見どころは前の Notes と同じ(草原に入ったときの `GRASSLAND_IMPOSTOR` の行)。
+- Next(G12-GR48-CHECK-P1 の反復 2 の直し): ランナーの評価者の反証(RenderThread へ渡すアトラスの寿命は危険地帯)。実の木を焼いて置く作業と距離のスイープは G12-GR48-CHECK。
+- U10 描画先が null のときに外したアトラスを、Clear か ScatterSystem の破棄まで持ち続ける: 着地(直し 0 回)
+- U11 森の読み込みがメッシュの失敗で途中で終わったとき、後続の Mega の種も status=skipped で登録結果のログに出す: 着地(直し 0 回)
+## G12-GR48-CHECK-P1(2026-12-05、run 20261205-204107 の反復 1〜2、差し戻しの直しと完了)
+- Done(G12-GR48-CHECK-P1 の run 20261205-204107 の直し): (1) 描画先が null のときに外したアトラスは、即時に手放さず描画先の無い項目として退役の列に積み、`Clear` か ScatterSystem の破棄まで持ち続ける。(2) 森の読み込み(`LoadGrasslandForest`)が Mega のメッシュの失敗で途中で終わったとき、失敗した種の後ろにある Mega の種も、予定のアトラスのパスと `status=skipped registered=0` で `GRASSLAND_IMPOSTOR` に 1 行ずつ出す。メッシュを読めなかった種は今までどおり `status=mesh_failed registered=0`。森全体を失敗にする挙動と、既存の警告 `GRASSLAND_FOREST ... メッシュを読めません` は保つ。
+- 確かめ(G12-GR48-CHECK-P1 の run 20261205-204107 の直し): `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・`error C`/`error LNK`/`fatal error` 0 件で、`ScatterSystem.cpp`(U10)と `GrasslandScatter.cpp`(U11)をそれぞれコンパイルして `Game.exe` のリンクまで通った(`.harness/relay/G12-GR48-CHECK-P1-U10-verify.txt`・`.harness/runs/20261205-204107/verify-G12-GR48-CHECK-P1-U11.txt`)。編集した既存ファイルは `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。作業ツリーの `TASKS.md` のこの項目の done-when は統合ブランチの文と一致する。
+- Notes(G12-GR48-CHECK-P1 の run 20261205-204107 の直し): 描画先の付け替えをまたいでパケットが資源を保つ改修(RenderingCoordinator・FramePacket に所有参照を持たせる)は done-when の範囲外なので入れていない。撮影・計測の確かめは回さない決まり。人が見るときの見どころ: 焼いたアトラスはリポジトリに無いので、起動画面・ランチャーの各シーン・草原の見た目は変わらない。草原(grassland)に入ったときのログに、森と散布の Mega の種ごとに `GRASSLAND_IMPOSTOR ... status=not_found registered=0` が 1 行ずつ出る。
+- Next(G12-GR48-CHECK-P1 の run 20261205-204107 の直し): ランナーの評価者の反証(RenderThread へ渡すアトラスの寿命は危険地帯)。実の木を焼いて置く作業と距離のスイープは G12-GR48-CHECK。
+- U12 Clear・SetRenderWorld・World の終了で、退役の後に EndFrame が進んだアトラスだけを WaitForRender の後に手放す: 着地(直し 1 回)
+## G12-GR48-CHECK-P1(2026-12-05、run 20261205-204107 の反復 3、差し戻しの直しと完了)
+- Done(G12-GR48-CHECK-P1 の反復 3 の直し): `Clear`・`SetRenderWorld`・World の終了の 3 経路が通る `DrainRetiredMegaImpostors` から先行の通常回収を外し、描画先の初期化の有無によらず「退役の後に EndFrame が進んだ今の描画先の項目」を待つ前に選び、`WaitForRender` を 1 回呼んでから選んだ項目だけを手放す形にした。進んでいない項目とほかの描画先の項目は持ち続ける。`RetireMegaImpostor` の中の回収をやめ、通常の回収は `Unload` の末尾と `Update` だけにした。退役の項目に退役元の World を持たせ、その World の項目が残る間は World の見張りを外さないので、最後の散布を `Unload` した後の World の終了でも通知が届き、`DetachFinalizingWorld` が散布の切り離しの後に排出する。排出で残ったその World の項目と、`Clear` の後に残った項目は World を null にして持ち続ける。回収・排出で項目を手放した World は、散布も項目も残らなければ見張りを外す。
+- 確かめ(G12-GR48-CHECK-P1 の反復 3 の直し): `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・`error C`/`error LNK`/`fatal error` 0 件で、`ScatterSystem.cpp` をコンパイルして `Game.exe` のリンクまで通った(`.harness/runs/20261205-204107/verify-G12-GR48-CHECK-P1-U12.txt`)。`ScatterSystem.h`・`ScatterSystem.cpp` は `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した(55/20・5/2)。作業ツリーの `TASKS.md` のこの項目の done-when は統合ブランチ `feature/scene-launcher` と一致した。
+- Notes(G12-GR48-CHECK-P1 の反復 3 の直し): 描画先が止まった後(`RenderWorld::Shutdown` の後)の `Clear` でも同じ手順を通し、EndFrame が進んでいない項目は ScatterSystem の破棄で手放す(`WaitForRender` は止まった描画先では待たずに戻る)。焼いたアトラスはリポジトリに無いので、既定の起動画面とランチャーの各シーンの見た目は変わらない。撮影・計測の確かめは回さない決まり。
+- Next(G12-GR48-CHECK-P1 の反復 3 の直し): ランナーの評価者の反証(RenderThread へ渡すアトラスの寿命は危険地帯)。実の木を焼いて置く作業と距離のスイープは G12-GR48-CHECK。
+
+
+
+
+## G12-GR48-CHECK-P1(2026-12-06、run 20261206-002947 の反復 1、完了)
+- Done(G12-GR48-CHECK-P1): 統合ブランチ `feature/scene-launcher` を取り込み、作業ツリーの `TASKS.md` のこの項目の done-when を統合ブランチの文(早く手放さないことを守り、手放すのが遅れる向きは許す)にそろえた。`ScatterSystem.cpp` の `RetireMegaImpostor`・`CollectRetiredMegaImpostors`・`DrainRetiredMegaImpostors`・`DetachFinalizingWorld`・`Clear` を読み直し、早く手放す道が無いことを確かめた。退役は列に積むだけで、その場では手放さない。通常の回収(`Update`・`Unload` の末尾)は、退役の後の提出と描画数の下限がそろったとき、単一スレッドで退役の後に EndFrame が進んだとき、描画先が止まった後(`RenderWorld::Shutdown` は描画スレッドの停止と `WaitIdle` の後に初期化済みの印を下ろす)のどれかに限る。`Clear`・`SetRenderWorld`・World の終了は、退役の後に EndFrame が進んだ項目だけを `WaitForRender` の後に手放す。所有参照を持つのは登録の表の 1 か所だけで、退役の列へ移すまで落とさない。コードは変えていない。
+- 確かめ(G12-GR48-CHECK-P1): 取り込み後の HEAD(add3ff779)で `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・`error C`/`error LNK`/`fatal error` 0 件で、`ScatterSystem.cpp`・`LayerImpostorAsset.cpp` と取り込んだ RHI の変更をコンパイルし、`Game.exe` のリンクまで通った(`.harness/runs/20261206-002947/verify-G12-GR48-CHECK-P1-final.txt`)。作業ツリーの `TASKS.md` のこの項目の done-when は統合ブランチの文と一致する。
+- 既知の限界(G12-GR48-CHECK-P1): 退役したアトラスは早く手放さないことだけを守り、手放すのが遅れる向きは許す。草原を出た後の項目は次の `Unload`・World の終了・`Clear` まで、描画スレッドを起動し直した後やデバッグ用にパケットを捨てた後の項目はカウンタが追いつくか `Clear` まで残る。`Clear` は `~Engine` からだけ呼ばれ、`Clear` で World から切り離した項目のうち EndFrame が進んでいないものは、その後の World の終了ではなく ScatterSystem の破棄のときに手放す。
+- Notes(G12-GR48-CHECK-P1): 撮影・計測の確かめは回さない決まり。焼いたアトラスはリポジトリに無いので、起動画面・ランチャーの各シーン・草原の見た目は変わらない。人が見るときの見どころは、草原(grassland)に入ったときのログに、森と散布の Mega の種ごとに `GRASSLAND_IMPOSTOR ... status=not_found registered=0` が 1 行ずつ出ること。
+- Next(G12-GR48-CHECK-P1): ランナーの評価者の反証(RenderThread へ渡すアトラスの寿命は危険地帯)。実の木を焼いて置く作業と距離のスイープは G12-GR48-CHECK。

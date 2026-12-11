@@ -1806,6 +1806,11 @@ namespace NorvesLib::RHI::Vulkan
         // 配列sampled imageの非一様添字は、PTの材質texture配列が対応時だけ使う。
         m_vulkan12Features.shaderSampledImageArrayNonUniformIndexing =
             vulkan12Query.shaderSampledImageArrayNonUniformIndexing == VK_TRUE ? VK_TRUE : VK_FALSE;
+        // 光線の経路から材質のテクスチャを引く配列に使う。
+        m_vulkan12Features.descriptorBindingSampledImageUpdateAfterBind =
+            vulkan12Query.descriptorBindingSampledImageUpdateAfterBind == VK_TRUE ? VK_TRUE : VK_FALSE;
+        m_vulkan12Features.descriptorBindingPartiallyBound =
+            vulkan12Query.descriptorBindingPartiallyBound == VK_TRUE ? VK_TRUE : VK_FALSE;
         // storage buffer・shared memory の 64bit アトミック（ソフトウェアラスタの深度+IDの詰め込み用）。
         // SPIR-V の Int64Atomics は Int64 が前提なので、shaderInt64 を有効にできるときだけ載せる。
         const bool bInt64Enabled = features2.features.shaderInt64 == VK_TRUE;
@@ -3131,6 +3136,7 @@ namespace NorvesLib::RHI::Vulkan
                     AppendEnumKey(key, binding.type);
                     AppendEnumKey(key, binding.stages);
                     key.push_back(binding.count);
+                    key.push_back(binding.bUpdateAfterBind ? 1u : 0u);
                 }
             }
         }
@@ -3521,104 +3527,152 @@ namespace NorvesLib::RHI::Vulkan
     bool VulkanDevice::IsWithinDescriptorArrayLimits(const VariableArray<DescriptorSetDesc> &sets,
                                                      uint32_t fragmentColorAttachmentCount) const
     {
-        bool bHasArrayBinding = false;
+        const DescriptorUpdateAfterBindCapabilities &updateAfterBind = m_Capabilities.DescriptorUpdateAfterBind;
+        bool bHasUpdateAfterBindSet = false;
+        bool bHasStandardArrayBinding = false;
         for (const DescriptorSetDesc &set : sets)
         {
+            bool bSetUpdateAfterBind = false;
+            bool bSetHasArrayBinding = false;
             for (const DescriptorBinding &binding : set.bindings)
             {
-                bHasArrayBinding = bHasArrayBinding || binding.count > 1u;
+                if (binding.bUpdateAfterBind)
+                {
+                    if (!updateAfterBind.bSupported || binding.type != ResourceBindType::CombinedImageSampler)
+                    {
+                        return false;
+                    }
+                    bSetUpdateAfterBind = true;
+                }
+                bSetHasArrayBinding = bSetHasArrayBinding || binding.count > 1u;
             }
+            bHasUpdateAfterBindSet = bHasUpdateAfterBindSet || bSetUpdateAfterBind;
+            bHasStandardArrayBinding = bHasStandardArrayBinding || (!bSetUpdateAfterBind && bSetHasArrayBinding);
         }
-        if (!bHasArrayBinding)
+        if (!bHasStandardArrayBinding && !bHasUpdateAfterBindSet)
         {
             return true;
         }
 
-        const vk::PhysicalDeviceLimits &limits = m_deviceProperties.limits;
-        const ShaderStage stages[] = {
-            ShaderStage::Vertex, ShaderStage::Hull, ShaderStage::Domain, ShaderStage::Geometry,
-            ShaderStage::Pixel, ShaderStage::Compute, ShaderStage::RayGen, ShaderStage::Miss,
-            ShaderStage::ClosestHit, ShaderStage::AnyHit, ShaderStage::Intersection,
-            ShaderStage::Callable};
-        uint64_t totalSamplers = 0u;
-        uint64_t totalSampledImages = 0u;
-        for (const DescriptorSetDesc &set : sets)
+        const auto checkLimits = [&](bool bSkipUpdateAfterBindSets,
+                                     uint32_t maxPerStageSamplers,
+                                     uint32_t maxPerStageSampledImages,
+                                     uint32_t maxPerStageResources,
+                                     uint32_t maxSetSamplers,
+                                     uint32_t maxSetSampledImages)
         {
-            for (const DescriptorBinding &binding : set.bindings)
+            const auto shouldSkipSet = [bSkipUpdateAfterBindSets](const DescriptorSetDesc &set)
             {
-                if (binding.type == ResourceBindType::CombinedImageSampler ||
-                    binding.type == ResourceBindType::Sampler)
-                {
-                    totalSamplers += binding.count;
-                }
-                if (binding.type == ResourceBindType::CombinedImageSampler ||
-                    binding.type == ResourceBindType::Texture)
-                {
-                    totalSampledImages += binding.count;
-                }
-            }
-        }
-        if (totalSamplers > limits.maxDescriptorSetSamplers ||
-            totalSampledImages > limits.maxDescriptorSetSampledImages)
-        {
-            return false;
-        }
-
-        for (ShaderStage stage : stages)
-        {
-            uint64_t stageSamplers = 0u;
-            uint64_t stageSampledImages = 0u;
-            // maxPerStageResourcesは単独samplerと加速構造を数えず、fragmentのcolor attachmentを数える。
-            uint64_t stageResources = stage == ShaderStage::Pixel ? fragmentColorAttachmentCount : 0u;
+                return bSkipUpdateAfterBindSets &&
+                       std::any_of(set.bindings.begin(), set.bindings.end(),
+                                   [](const DescriptorBinding &binding) { return binding.bUpdateAfterBind; });
+            };
+            const ShaderStage stages[] = {
+                ShaderStage::Vertex, ShaderStage::Hull, ShaderStage::Domain, ShaderStage::Geometry,
+                ShaderStage::Pixel, ShaderStage::Compute, ShaderStage::RayGen, ShaderStage::Miss,
+                ShaderStage::ClosestHit, ShaderStage::AnyHit, ShaderStage::Intersection,
+                ShaderStage::Callable};
+            uint64_t totalSamplers = 0u;
+            uint64_t totalSampledImages = 0u;
             for (const DescriptorSetDesc &set : sets)
             {
+                if (shouldSkipSet(set))
+                {
+                    continue;
+                }
                 for (const DescriptorBinding &binding : set.bindings)
                 {
-                    if ((binding.stages & stage) == ShaderStage::None)
-                    {
-                        continue;
-                    }
-                    if (binding.type != ResourceBindType::Sampler &&
-                        binding.type != ResourceBindType::AccelerationStructure)
-                    {
-                        stageResources += binding.count;
-                    }
                     if (binding.type == ResourceBindType::CombinedImageSampler ||
                         binding.type == ResourceBindType::Sampler)
                     {
-                        stageSamplers += binding.count;
+                        totalSamplers += binding.count;
                     }
                     if (binding.type == ResourceBindType::CombinedImageSampler ||
                         binding.type == ResourceBindType::Texture)
                     {
-                        stageSampledImages += binding.count;
+                        totalSampledImages += binding.count;
                     }
                 }
             }
-            if (stageSamplers > limits.maxPerStageDescriptorSamplers ||
-                stageSampledImages > limits.maxPerStageDescriptorSampledImages ||
-                stageResources > limits.maxPerStageResources)
+            if (totalSamplers > maxSetSamplers ||
+                totalSampledImages > maxSetSampledImages)
             {
                 return false;
             }
+
+            for (ShaderStage stage : stages)
+            {
+                uint64_t stageSamplers = 0u;
+                uint64_t stageSampledImages = 0u;
+                // 単独サンプラーと加速構造を除き、フラグメント段ではカラーアタッチメント数を加える。
+                uint64_t stageResources = stage == ShaderStage::Pixel ? fragmentColorAttachmentCount : 0u;
+                for (const DescriptorSetDesc &set : sets)
+                {
+                    if (shouldSkipSet(set))
+                    {
+                        continue;
+                    }
+                    for (const DescriptorBinding &binding : set.bindings)
+                    {
+                        if ((binding.stages & stage) == ShaderStage::None)
+                        {
+                            continue;
+                        }
+                        if (binding.type != ResourceBindType::Sampler &&
+                            binding.type != ResourceBindType::AccelerationStructure)
+                        {
+                            stageResources += binding.count;
+                        }
+                        if (binding.type == ResourceBindType::CombinedImageSampler ||
+                            binding.type == ResourceBindType::Sampler)
+                        {
+                            stageSamplers += binding.count;
+                        }
+                        if (binding.type == ResourceBindType::CombinedImageSampler ||
+                            binding.type == ResourceBindType::Texture)
+                        {
+                            stageSampledImages += binding.count;
+                        }
+                    }
+                }
+                if (stageSamplers > maxPerStageSamplers ||
+                    stageSampledImages > maxPerStageSampledImages ||
+                    stageResources > maxPerStageResources)
+                {
+                    return false;
+                }
+            }
+            return true;
+        };
+
+        const vk::PhysicalDeviceLimits &limits = m_deviceProperties.limits;
+        // 通常の上限には update-after-bind の印が無いセットだけを数える。
+        if ((bHasStandardArrayBinding || bHasUpdateAfterBindSet) &&
+            !checkLimits(bHasUpdateAfterBindSet,
+                         limits.maxPerStageDescriptorSamplers,
+                         limits.maxPerStageDescriptorSampledImages,
+                         limits.maxPerStageResources,
+                         limits.maxDescriptorSetSamplers,
+                         limits.maxDescriptorSetSampledImages))
+        {
+            return false;
         }
-        return true;
+
+        // update-after-bind の上限には印の有無にかかわらず全セットを数える。
+        return !bHasUpdateAfterBindSet ||
+               checkLimits(false,
+                           updateAfterBind.MaxPerStageSamplers,
+                           updateAfterBind.MaxPerStageSampledImages,
+                           updateAfterBind.MaxPerStageResources,
+                           updateAfterBind.MaxSetSamplers,
+                           updateAfterBind.MaxSetSampledImages);
     }
 
     DescriptorSetPtr VulkanDevice::CreateDescriptorSet(const DescriptorSetDesc &desc)
     {
-        {
-            VariableArray<DescriptorSetDesc> sets;
-            sets.push_back(desc);
-            if (!IsWithinDescriptorArrayLimits(sets))
-            {
-                NORVES_LOG_ERROR("VulkanDevice",
-                                 "Descriptor set arrays exceed the physical device descriptor limits");
-                return nullptr;
-            }
-        }
         // DescriptorBindingをDescriptorBindingDescに変換
         VariableArray<DescriptorBindingDesc> bindingDescs;
+        VariableArray<uint32_t> updateAfterBindBindings;
         bindingDescs.reserve(desc.bindings.size());
         for (const auto &binding : desc.bindings)
         {
@@ -3630,12 +3684,52 @@ namespace NorvesLib::RHI::Vulkan
             if (!IsSupportedDescriptorBindingCount(binding))
             {
                 NORVES_LOG_ERROR("VulkanDevice",
-                                 "Descriptor binding %u has an unsupported array count %u",
+                                 "ディスクリプタの binding %u の要素数 %u は扱えません",
                                  binding.binding,
                                  binding.count);
                 return nullptr;
             }
             bindingDescs.push_back(bindingDesc);
+            if (binding.bUpdateAfterBind)
+            {
+                updateAfterBindBindings.push_back(binding.binding);
+            }
+        }
+
+        const bool bUpdateAfterBind = !updateAfterBindBindings.empty();
+        if (bUpdateAfterBind && !GetCapabilities().DescriptorUpdateAfterBind.bSupported)
+        {
+            NORVES_LOG_ERROR("VulkanDevice", "このデバイスはディスクリプタの update-after-bind に対応していません");
+            return nullptr;
+        }
+        {
+            VariableArray<DescriptorSetDesc> sets;
+            sets.push_back(desc);
+            if (!IsWithinDescriptorArrayLimits(sets))
+            {
+                NORVES_LOG_ERROR("VulkanDevice",
+                                 "ディスクリプタセットの配列が物理デバイスの記述子の上限を超えています");
+                return nullptr;
+            }
+        }
+
+        if (bUpdateAfterBind)
+        {
+            try
+            {
+                const TSharedPtr<VulkanDevice> device(this, [](VulkanDevice *) {});
+                auto layout = MakeShared<VulkanDescriptorSetLayout>(device, bindingDescs, updateAfterBindBindings);
+                auto pool = MakeShared<VulkanDescriptorPool>(device, 10, bindingDescs, bUpdateAfterBind);
+                auto descriptorSet = MakeShared<VulkanDescriptorSet>(device, desc, layout, pool);
+                return StaticPointerCast<IDescriptorSet>(descriptorSet);
+            }
+            catch (const std::exception &exception)
+            {
+                NORVES_LOG_ERROR("VulkanDevice",
+                                 "update-after-bind のディスクリプタセットを作れません（%s）",
+                                 exception.what());
+                return nullptr;
+            }
         }
 
         // ディスクリプタセットレイアウトの作成
@@ -3660,17 +3754,8 @@ namespace NorvesLib::RHI::Vulkan
 
     DescriptorSetLayoutPtr VulkanDevice::GetOrCreateDescriptorSetLayout(const DescriptorSetDesc &desc)
     {
-        {
-            VariableArray<DescriptorSetDesc> sets;
-            sets.push_back(desc);
-            if (!IsWithinDescriptorArrayLimits(sets))
-            {
-                NORVES_LOG_ERROR("VulkanDevice",
-                                 "共有のディスクリプタセットレイアウトの配列が物理デバイスの記述子の上限を超えています");
-                return nullptr;
-            }
-        }
         VariableArray<DescriptorBindingDesc> bindingDescs;
+        VariableArray<uint32_t> updateAfterBindBindings;
         bindingDescs.reserve(desc.bindings.size());
         for (const auto &binding : desc.bindings)
         {
@@ -3688,6 +3773,27 @@ namespace NorvesLib::RHI::Vulkan
             bindingDesc.stages = binding.stages;
             bindingDesc.count = binding.count;
             bindingDescs.push_back(bindingDesc);
+            if (binding.bUpdateAfterBind)
+            {
+                updateAfterBindBindings.push_back(binding.binding);
+            }
+        }
+
+        const bool bUpdateAfterBind = !updateAfterBindBindings.empty();
+        if (bUpdateAfterBind && !GetCapabilities().DescriptorUpdateAfterBind.bSupported)
+        {
+            NORVES_LOG_ERROR("VulkanDevice", "このデバイスはディスクリプタの update-after-bind に対応していません");
+            return nullptr;
+        }
+        {
+            VariableArray<DescriptorSetDesc> sets;
+            sets.push_back(desc);
+            if (!IsWithinDescriptorArrayLimits(sets))
+            {
+                NORVES_LOG_ERROR("VulkanDevice",
+                                 "共有のディスクリプタセットレイアウトの配列が物理デバイスの記述子の上限を超えています");
+                return nullptr;
+            }
         }
 
         // 形の並びは binding の順にそろえる（並べる順だけが違う作成情報は同じレイアウトにする）。
@@ -3695,15 +3801,19 @@ namespace NorvesLib::RHI::Vulkan
         std::sort(bindingDescs.begin(), bindingDescs.end(),
                   [](const DescriptorBindingDesc &lhs, const DescriptorBindingDesc &rhs)
                   { return lhs.binding < rhs.binding; });
+        std::sort(updateAfterBindBindings.begin(), updateAfterBindBindings.end());
         VariableArray<uint32_t> signature;
-        signature.reserve(bindingDescs.size() * 4);
+        signature.reserve(bindingDescs.size() * 5);
         uint64_t hash = 14695981039346656037ull;
         for (const DescriptorBindingDesc &bindingDesc : bindingDescs)
         {
-            const uint32_t values[4] = {bindingDesc.binding,
+            const bool bBindingUpdateAfterBind = std::binary_search(
+                updateAfterBindBindings.begin(), updateAfterBindBindings.end(), bindingDesc.binding);
+            const uint32_t values[5] = {bindingDesc.binding,
                                         static_cast<uint32_t>(bindingDesc.type),
                                         static_cast<uint32_t>(bindingDesc.stages),
-                                        bindingDesc.count};
+                                        bindingDesc.count,
+                                        bBindingUpdateAfterBind ? 1u : 0u};
             for (const uint32_t value : values)
             {
                 signature.push_back(value);
@@ -3724,9 +3834,10 @@ namespace NorvesLib::RHI::Vulkan
         TSharedPtr<VulkanDescriptorSetLayout> layout;
         try
         {
-            layout = MakeShared<VulkanDescriptorSetLayout>(
-                TSharedPtr<VulkanDevice>(this, [](VulkanDevice *) {}),
-                bindingDescs);
+            const TSharedPtr<VulkanDevice> device(this, [](VulkanDevice *) {});
+            layout = bUpdateAfterBind
+                         ? MakeShared<VulkanDescriptorSetLayout>(device, bindingDescs, updateAfterBindBindings)
+                         : MakeShared<VulkanDescriptorSetLayout>(device, bindingDescs);
         }
         catch (const std::exception &exception)
         {
@@ -4445,6 +4556,28 @@ namespace NorvesLib::RHI::Vulkan
         m_Capabilities.RayTracing.bRayQuery = m_rayQueryFeatures.rayQuery == VK_TRUE;
         m_Capabilities.RayTracing.bRayTracingPipeline =
             m_rayTracingPipelineFeatures.rayTracingPipeline == VK_TRUE;
+
+        DescriptorUpdateAfterBindCapabilities &updateAfterBind = m_Capabilities.DescriptorUpdateAfterBind;
+        updateAfterBind.bSupported =
+            m_vulkan12Features.descriptorBindingSampledImageUpdateAfterBind == VK_TRUE &&
+            m_vulkan12Features.descriptorBindingPartiallyBound == VK_TRUE;
+        if (updateAfterBind.bSupported)
+        {
+            vk::PhysicalDeviceVulkan12Properties vulkan12Props{};
+            vk::PhysicalDeviceProperties2 props2{};
+            props2.pNext = &vulkan12Props;
+            m_physicalDevice.getProperties2(&props2);
+
+            updateAfterBind.MaxPerStageSamplers = vulkan12Props.maxPerStageDescriptorUpdateAfterBindSamplers;
+            updateAfterBind.MaxPerStageSampledImages = vulkan12Props.maxPerStageDescriptorUpdateAfterBindSampledImages;
+            updateAfterBind.MaxPerStageResources = vulkan12Props.maxPerStageUpdateAfterBindResources;
+            updateAfterBind.MaxSetSamplers = vulkan12Props.maxDescriptorSetUpdateAfterBindSamplers;
+            updateAfterBind.MaxSetSampledImages = vulkan12Props.maxDescriptorSetUpdateAfterBindSampledImages;
+        }
+        NORVES_LOG_INFO("VulkanDevice", "DEVICE_CAPS descriptor_uab supported=%d stage_sampled=%u set_sampled=%u",
+                        updateAfterBind.bSupported ? 1 : 0,
+                        updateAfterBind.MaxPerStageSampledImages,
+                        updateAfterBind.MaxSetSampledImages);
 
         // ========================================
         // Draw Indirect (論理デバイスで有効化済みのコア機能)
