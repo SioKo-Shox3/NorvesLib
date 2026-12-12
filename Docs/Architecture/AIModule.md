@@ -367,7 +367,9 @@ a = clamp(a + (Gain * I * Sensitivity - Decay * (1 - I)) * dt, 0, 1)
 
 ### 知覚者と刺激源の Component
 
-どちらも `Initialize` で AI モジュールに登録する。サービスは非所有参照を保持し、固定歩ごとに Engine の World に属する Entity の各型の先頭 Component を読む。`EndPlay`・`Finalize`・デストラクタで登録を外す。
+どちらも `Initialize` で AI モジュールに登録する。サービスは登録時に Component への非所有参照だけを保持し、固定歩ごとに Engine の World に属する Entity の各型の先頭 Component を読む。`EndPlay`・`Finalize`・デストラクタで登録を外す。
+
+知覚者を所有する Entity の `ObjectId` が 0 以外に決まった最初の固定歩で、`GatherListeners` がその番号に対応する記憶を作り、更新の順番を決める `PerceptionScheduler` に知覚者を登録する。登録中のどの知覚者にも対応しなくなった記憶は、その固定歩のうちに消し、該当する番号を `PerceptionScheduler` からも外す。番号 0 はプレイヤー向けのヒントの更新に使う。
 
 | Component | 欄と既定値 |
 |---|---|
@@ -376,7 +378,7 @@ a = clamp(a + (Gain * I * Sensitivity - Decay * (1 - I)) * dt, 0, 1)
 
 ### 固定ステップと予算
 
-1. `AIModule::PreFixedTick` は動的障害物の更新、操舵の `BeginStep`、経路探索の `RunBudget`、操舵の `Compute` の順に進み、最後に `PerceptionService::Step(dt)` を呼ぶ。サービスは刺激源の位置・姿勢・匂い・接地面と、聞き手の目の位置・向き・感度を集める。刺激源の XZ 座標で `UniformGridHash` を作り、視覚の最大距離、聞き手の聴覚の感度と `noise.maxLoudnessMeters` から求めた聴覚の探索半径、聞き手の感度から求めた嗅覚の探索半径のうち、最も大きい半径で近傍の刺激源を引く。
+1. `AIModule::PreFixedTick` は動的障害物の更新、操舵の `BeginStep`、経路探索の `RunBudget`、操舵の `Compute` の順に進み、最後に `PerceptionService::Step(dt)` を呼ぶ。サービスは刺激源の位置・姿勢・匂い・接地面と、聞き手の目の位置・向き・感度を集める。刺激源の現在の XZ 座標から格子（`UniformGridHash`）を作り、視覚と嗅覚の候補を探す。格子の探索半径には、視覚の最大距離と嗅覚の探索半径のうち大きい方を使う。
 2. 動きの騒音は、前の固定歩からの移動距離を `dt` で割った速さから求める。接地面の主・副の `NoiseLevelDb` を混合し、接地情報が無ければ 0 dB とする。速さが下限以上なら、開けた場所での可聴半径は `min(maxLoudnessMeters, metersPerSpeed × 速さ × MovementNoiseCoefficient × 10^(NoiseLevelDb / 20))`。半径が正ならその源の騒音と寿命を更新する。外部の騒音は `INoiseSink::Submit` が有限の位置、正の有限な半径と寿命（`NoiseEvent::Lifetime`、秒）を受け取る。動きの騒音も外部の騒音も、その歩の知覚とヒントの処理後に残り寿命から `dt` を引き、期限切れを取り除く。足音の再生と騒音の列は音声側の担当で、列から知覚へ騒音を渡す窓口が `INoiseSink` である。
 3. `PerceptionScheduler` は知覚者の希望周波数を既定で 5～10 Hz に収め、所有 Entity の `ObjectId` で最初の期限をずらす。プレイヤーのヒントも番号 0 の参加者として `MaxUpdateHz` で同じ列に入る。同じ歩で期限を迎えた参加者は番号順に列の末尾へ加わる。各更新の開始時に対象と感覚の組を確定し、対象、感覚、同種の騒音の発生順で並べる。
 4. 配り役は 1 回の番で、固定歩の残り予算に収まる組を最大 `PairsPerTurn` 組（既定 8、仮）まで配る。未完の参加者は続きの位置を保って末尾へ戻り、同じ歩で再び番を得ることもある。次の組が残り予算に収まらなければ、その歩を終える。1 組だけで歩の全予算を超える場合は、まだ何も配っていない歩で単独に取り、その参加者について初回に警告する。
@@ -385,11 +387,11 @@ a = clamp(a + (Gain * I * Sensitivity - Decay * (1 - I)) * dt, 0, 1)
 
    採用下限が有効な場合、`ComputeHearingSearchRadius` は強さが下限に届く水平距離の上界を求める。計算では遮蔽もマスキングもないものとし、風の係数には最大値を使う。可聴半径を `R`、基準距離を `m`、水平距離を `d`、距離による振幅利得を `g` とする。`g(max(R, m))` が利得の下限 `1e-6` を上回るとき、聴覚量の上界は `(max(g(d), 1e-6) / g(max(R, m)))² × windFactorMax`。採用下限と感度から必要な聴覚量を逆算し、この上界から距離を求める。強さ・聴覚量・利得・距離の単精度の丸めで候補を落とさないように余裕を取る。音の大きさと感度が正の有限値なら、探索半径は 0 にならない。採用下限が無効のときや、丸めの余裕を引いた下限より感度が低いときは、全件走査を示す値を返し、音を刺激として採るかどうかは個別に評価する。
 
-   既定では聴覚の採用下限が 0（無効）なので、知覚者もプレイヤー向けのヒントも聴覚の候補を全件走査する。探索半径の 2000 m は全件走査を示し、それより遠い音も候補に含める。近傍を検索するときは `R` に `noise.maxLoudnessMeters`、`m` に足音の基準距離を使う。例えば下限を 0.05 に設定した場合、感度 1、`windFactorMax = 1.6`、`m = 1` m、`R = 80` m なら、探索半径は約 447 m（`R` の約 5.6 倍）。動きの騒音と外部の騒音はそれぞれの可聴半径と音の種類ごとの基準距離から同じ方法で探索半径を求め、全件走査の場合を除いて個別に水平距離を判定する。
+   知覚者とプレイヤー向けのヒントのどちらでも、動きの騒音を探すときは格子を使わず、すべての刺激源について寿命の残った騒音を調べる。刺激源が移動しても、音の発生位置は変わらない。動きの騒音と外部の騒音は、音ごとの可聴半径 `R` と種類ごとの基準距離 `m` から探索半径を求める。全件走査の場合を除き、発生位置から耳までの水平距離が探索半径以内の音に候補を絞る。知覚者は目の位置を耳の位置として使う。既定では聴覚の採用下限が 0（無効）なので、探索半径は全件走査を示す 2000 m となり、それより遠い音も候補に含める。例えば下限を 0.05 に設定した場合、感度 1、`windFactorMax = 1.6`、`m = 1` m、`R = 80` m なら、探索半径は約 447 m（`R` の約 5.6 倍）。
 
    嗅覚は平滑化した風と源の強さから濃さを求め、感度を反映した強さが `stimulus.minSmellStrength`（既定 0.05、仮）未満なら捨てる。嗅覚の探索半径は源の強さの最大値と聞き手の感度を使い、無風・風上・風下・横風の各項の上界が採用下限に届く距離から求める。採用の判定で濃さと強さが単精度に丸められて下限に届く分の余裕も含める。源の強さと感度が正の有限値なら、探索半径は 0 にならない。匂いが弱く、距離 0 でも採用下限に届かずに上界が 0 になることがある。この場合は全件走査を示す値を返し、匂いを刺激として採るかどうかは個別に評価する。源の強さと感度がともに 1 なら、既定の探索半径は約 212 m。
 
-   嗅覚と聴覚の探索半径は倍精度で求める。水平距離の上界を有限に絞れない場合や、上界が 2000 m 以上になる場合は、全件走査を示す `kMaxStimulusSearchRadiusMeters` を返す。嗅覚では丸めの余裕を引いた濃さの下限が正にならないときや、上界が 0 になるときもこの値を返す。嗅覚モデルの調整値が無効な場合や、検知濃度か採用下限が正の有限値でない場合も同じ扱いとする。聴覚では採用下限が無効のとき、風の係数の最大値が正の有限値でないとき、`g(max(R, m))` が利得の下限（−120 dB）以下のとき、または利得が下限でも刺激を採りうるときにもこの値を返す。個別の騒音にこの値が返れば、水平距離で候補を絞らない。格子の検索用に求めた聴覚か嗅覚の半径がこの値以上の場合、または各感覚を合わせた半径に有限の float で表せる上界がない場合は、知覚者もプレイヤー向けのヒントも近傍の格子を使わず、水平位置が有限な登録済みの刺激源を全件走査する。各感覚の強さは 0～1 とし、視線を一括で解決してから、全組を処理し終えた知覚者の記憶を確定する。[PerceptionService.cpp](../../Library/Modules/AI/Private/AI/Perception/PerceptionService.cpp)・[PerceptionScheduler.cpp](../../Library/Modules/AI/Private/AI/Perception/PerceptionScheduler.cpp)・[StimulusEvaluation.cpp](../../Library/Modules/AI/Private/AI/Perception/StimulusEvaluation.cpp)
+   嗅覚と聴覚の探索半径は倍精度で求める。水平距離の上界を有限に絞れない場合や、上界が 2000 m 以上になる場合は、全件走査を示す `kMaxStimulusSearchRadiusMeters` を返す。嗅覚では丸めの余裕を引いた濃さの下限が正にならないときや、上界が 0 になるときもこの値を返す。嗅覚モデルの調整値が無効な場合や、検知濃度か採用下限が正の有限値でない場合も同じ扱いとする。聴覚では採用下限が無効のとき、風の係数の最大値が正の有限値でないとき、`g(max(R, m))` が利得の下限（−120 dB）以下のとき、または利得が下限でも刺激を採りうるときにもこの値を返す。個別の騒音にこの値が返れば、水平距離で候補を絞らない。嗅覚の探索半径がこの値以上の場合、視覚の最大距離が有限でない場合、または格子の探索半径が `float` の最大値を超える場合は、知覚者もプレイヤー向けのヒントも格子を使わず、水平位置が有限な登録済みの刺激源を全件走査する。各感覚の強さは 0～1 とし、視線を一括で解決してから、全組を処理し終えた知覚者の記憶を確定する。[PerceptionService.cpp](../../Library/Modules/AI/Private/AI/Perception/PerceptionService.cpp)・[PerceptionScheduler.cpp](../../Library/Modules/AI/Private/AI/Perception/PerceptionScheduler.cpp)・[StimulusEvaluation.cpp](../../Library/Modules/AI/Private/AI/Perception/StimulusEvaluation.cpp)
 
 ### 固体の遮蔽
 
@@ -423,7 +425,9 @@ a = clamp(a + (Gain * I * Sensitivity - Decay * (1 - I)) * dt, 0, 1)
 
 ### 開発ビルドの一覧と描画
 
-Debug と RelWithDebInfo では、どのシーンでも F9 を押すと `IAIModule::LogVisibleWithoutCollision()` が現在のワールドを調べ、`VISIBLE_WITHOUT_COLLISION count=<件数>` をログに出す。対象は有効な描画境界球の半径が下限（既定 0.5 m）以上の可視メッシュ。`MeshComponent` は描画の代理の境界（取得できなければワールド境界）、`SkinnedMeshComponent` は現在の姿勢から求めた境界を使う。
+Debug と RelWithDebInfo では、どのシーンでも F9 を押すと `IAIModule::LogVisibleWithoutCollision()` が現在のワールドを調べ、`VISIBLE_WITHOUT_COLLISION count=<件数>` をログに出す。階層内で無効な Entity や破棄待ちの Entity は、その子孫も含めて調べない。描画用のデータを作れないメッシュも対象外とする。
+
+対象は有効な描画境界球の半径が下限（既定 0.5 m）以上の可視メッシュ。`MeshComponent` は `BuildMeshProxy` が作った描画データの境界を使う。`MegaGeometryComponent` は専用の `BuildMegaGeometryProxy` で描画データを作り、その境界を使う。`SkinnedMeshComponent` は現在の姿勢から求めた境界を使う。
 
 各 Entity について、自分と子孫、および親をたどった祖先の Entity が直接持つ `ColliderComponent`（祖先のほかの子は含めない）の有効なハンドルを集める。描画境界球との重なりをトリガーと高さ場を除いて照会し、集めたハンドルのどれかに当たればそのメッシュは一覧から外す。親にコライダー、子にメッシュを置く配置でも、子の描画境界球が親の固体形状に重なれば一覧から外れる。Entity の無いコライダーや他の物体だけに当たったメッシュ、所有する有効なハンドルが無いメッシュは候補に残る。照会できない場合と、所有形状を見つける前に当たりの上限（256 件）に達した場合は未確認として載せる。件数は Entity ごとに数え、先頭 64 件までの詳細をログに出す。Entity を持たない草や岩のインスタンス描画は一覧の対象外である。[VisibleWithoutCollisionAudit.cpp](../../Library/Modules/AI/Private/AI/Perception/VisibleWithoutCollisionAudit.cpp)
 
