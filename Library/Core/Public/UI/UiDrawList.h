@@ -7,6 +7,8 @@
 
 namespace NorvesLib::Core::UI
 {
+    inline constexpr uint64_t kUiUntrackedTextureClearSerial = UINT64_MAX;
+
     struct UiQuad
     {
         /// 画面の左上を原点とし、Y が下に増える矩形。呼び出し側で整数 px に丸める。
@@ -26,6 +28,8 @@ namespace NorvesLib::Core::UI
         float RotationRadians = 0.0f;
         /// 板の中の回転中心。左上が (0, 0)、右下が (1, 1)。
         Math::Vector2 RotationPivot{0.5f, 0.5f};
+        /// テクスチャを登録した時の資源の消去番号。既定値では照合しない。
+        uint64_t TextureClearSerial = kUiUntrackedTextureClearSerial;
     };
 
     /// GameThread 専用。毎フレーム Reset してから板を積み、AppendTo で一時の板の列へ足す。
@@ -57,6 +61,8 @@ namespace NorvesLib::Core::UI
         bool AddQuad(const UiQuad& quad);
         const Container::VariableArray<Rendering::BoardProxy>& GetProxies() const;
         void AppendTo(Container::VariableArray<Rendering::BoardProxy>& outProxies) const;
+        /// 登録後に資源が消去された板を除いて追加する。
+        void AppendTo(Container::VariableArray<Rendering::BoardProxy>& outProxies, uint64_t currentTextureClearSerial) const;
         size_t GetCount() const;
 
     private:
@@ -65,5 +71,6 @@ namespace NorvesLib::Core::UI
         Container::VariableArray<UiRect> m_ClipStack;
         Container::VariableArray<float> m_GroupAlphaStack;
         Container::VariableArray<Rendering::BoardProxy> m_Proxies;
+        Container::VariableArray<uint64_t> m_TextureClearSerials;
     };
 } // namespace NorvesLib::Core::UI
