@@ -15523,3 +15523,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 単位の作業ツリーでの初回のビルドは、古い `AIPerceptionSmokeRoutine.obj` が残っていて `Enter`・`Tick`・`Leave` の LNK2019 で落ちた。ソースには定義があり、そのファイルを作り直した後のビルドは通った（ソースの不具合ではない）。
 - Notes: 要起票: 動きの騒音は発生した時の位置を寿命のあいだ持ち続けるが、近傍の格子は刺激源の今の位置で引くので、騒音の位置と格子の位置がずれる（`PerceptionService.cpp` の `QueryNearbySources` と `MovementNoise`。今の既定の下限 0.2 m/s・寿命 0.25 s ではずれは 0.05 m 以下だが、調整値を大きくすると探索の余裕を超えうる）。
 - Notes: 要起票: 視線の判定 `LineOfSightQuery` が自分と対象から除くのは所有 Entity の先頭の `ColliderComponent` だけなので、子の Entity に体の形状を置く構成では自分や対象の形状で視線が遮られる。
+
+## G13-GR24-PERCEPTION-SERVICE 再検証のビルドの失敗への対応（2026-12-12、run 20261212-205001 の反復 2、完了）
+- Done: ランナーの再検証（`cmake --build build --config Debug --target Game -- /m:1`）が `AIPerceptionSmokeRoutine` の `Enter`・`Tick`・`Leave` の LNK2019 で落ちた件を調べた。原因は、実行枠のビルドの置き場に残っていた 11 月 29 日の古い `build/Game/Game.dir/Debug/AIPerceptionSmokeRoutine.obj`（今の `AIPerceptionSmokeData` を含まない）。再検証のビルドは Game のほかのソースを作り直したのに、このファイルだけ作り直さずに古いものをリンクしていた。ソースには定義があり、変えていない。古いオブジェクトファイルを消して同じコマンドを回し、`AIPerceptionSmokeRoutine.cpp` のコンパイル・`Game.exe` の生成・終了コード 0 を確かめた（`.harness/runs/20261212-205001/verify-Game-Debug-iter2.txt` の 26・263・264 行。error は 0 件）。
+- 人が見るときの見どころ: 前回と同じく `--ai-perception-smoke`。撮影・計測・起動の確かめは回さない決まりなので、起動の確かめは G13-GR22-AI-SMOKE-CHECK と人が受け持つ。
+- Next: ランナーの評価者の反証。
+- Notes: 要起票: 使い回した作業ツリーのビルドの置き場に同じ名前の古いオブジェクトファイルが残っていると、MSBuild がそのソースを作り直さずにリンクし、定義のある関数が LNK2019 で落ちる（この項目で単位の作業ツリーと実行枠の 2 回起きた。再現: 11 月 29 日の `AIPerceptionSmokeRoutine.obj` が残る置き場で上のビルド。`.harness/runs/20261212-205001/recheck-G13-GR24-PERCEPTION-SERVICE-1-1.txt` の 689〜692 行。そのオブジェクトファイルを消すと通る）。
