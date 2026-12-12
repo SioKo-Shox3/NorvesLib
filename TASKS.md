@@ -8511,17 +8511,18 @@
 - notes: ロードマップ 2880 行（共通の完了条件: 起動画面の 3 視点と metrics.json が変更前と一致し PNG を開いて見る）と 2876 行（シャッター角の筋）、絶対規則 7。トーンマップ（GR61）・前のカメラ・DOF・後処理の並び（GR62）は全シーンの描画の経路を通るので、ランチャーの全シーンを撮る。シーンの id は G5-GR30-TAA-SCENES-CHECK と同じ並び。`-GameArgs` は先頭の `--` を除いたカンマ区切り（G7-GR49-ENV-INTERFACES の notes。CaptureStartupScene.ps1:108-109）。`-OrbitRenderedFrames` は描画フレーム数の並び（CaptureStartupScene.ps1:129）。golden（RenderingGolden*）の数値の確かめは実装の項目の verify が受け持ち、ここは目で見る確かめ。性能は測らない。
 
 ## G14-GR61-LAYERS: プロファイルの重ね合わせを毎フレームのカメラの確定に入れ、場所・天候・ショットのレイヤーを結線する
-- status: blocked
+- status: todo
 - after: G14-GR61-GRADE-PASS, G14-GR62-DIRECTOR, G7-GR49-ENV-PARAMS, G7-GR49-ENV-SYSTEM, G7-GR49-ENV-INTERFACES
 - gr: GR61
 - needs-gr: GR49
-- done-when: (1) Cinematic のサービス(G14-GR62-DIRECTOR の `ICinematicModule`)が `PostProcessProfileMixer` を 1 つ持つ。`CameraDirector::Commit`(Game の `OnLateUpdate`)で、ショットの上書き(`CameraShotState` の post の欄)を最上段にした畳み込みの結果を、最終のカメラの proxy の `PostProcess` として書く。ショットもゲームカメラの提出もない、直接書き・据え置きの主カメラにも同じ結果を重ねる。どのレイヤーも空なら書かず、入力の PostProcess のままにする(既定のカメラは bValid=false で、今の見た目)。最後のレイヤーが外れたとき、主カメラが Director の書いた値のまま据え置かれていれば、上書きする前の入力の PostProcess へ戻す(固有の設定を持つカメラはその設定、既定のカメラは bValid=false)。「据え置かれている」とは、主カメラの SourceCameraId(RenderingCoordinator が解決した値)が Director の控えたときと同じで、かつ PostProcess が Director の最後に書いた値と等しいことをいう。控えた入力の PostProcess は SourceCameraId と組で持つ。主カメラが別の SourceCameraId へ替わったら控えを捨て、新しいカメラの値を入力として取り直し、前のカメラの値を別のカメラへ書き戻さない。同じ SourceCameraId の再提出で値が Director の書いた値と等しいものは据え置きとみなす(書き込みの世代は持たない)。`PostProcessSettings{}` は書かない。Mixer の遷移は Commit と同じ Unscaled の dt で進める。
-  (2) 場所: GameMode が `SetBaseProfile(name, seconds)` で基盤のレイヤーを置く。場所の表 `Assets/PostProcess/locations.pplocations.json` に載ったモードへ入ると置き、離れると外す。天候: GR49 の `EnvironmentState`(雨量・雲量・霧・時刻)から天候のレイヤーの重みを決める表 `Assets/PostProcess/weather.ppmap.json`(値は仮)を読み、`EnvironmentSystem` の解決の後に `BlendTo` する。霧・空との色合わせは `SetWeatherTint` の口までで、空の評価はしない。プロファイルと表は `TextAssetReloadTracker` でホットリロードする。
+- done-when: (1) Cinematic のサービス(G14-GR62-DIRECTOR の `ICinematicModule`)が `PostProcessProfileMixer` を 1 つ持つ。`CameraDirector::Commit`(Game の `OnLateUpdate`)で、ショットの上書き(`CameraShotState` の post の欄)を最上段にした畳み込みの結果を、最終のカメラの proxy の `PostProcess` として書く。ショットもゲームカメラの提出もない、直接書き・据え置きの主カメラにも同じ結果を重ねる。どのレイヤーも空なら書かず、入力の PostProcess のままにする(既定のカメラは bValid=false で、今の見た目)。最後のレイヤーが外れたとき、主カメラが Director の書いた値のまま据え置かれていれば、上書きする前の入力の PostProcess へ戻す(固有の設定を持つカメラはその設定、既定のカメラは bValid=false)。「据え置かれている」とは、主カメラの SourceCameraId(RenderingCoordinator が解決した値)が Director の控えたときと同じで、かつ PostProcess が Director の最後に書いた値と等しいことをいう。控えた入力の PostProcess は SourceCameraId と組で持つ。主カメラが別の SourceCameraId へ替わったら控えを捨て、新しいカメラの値を入力として取り直し、前のカメラの値を別のカメラへ書き戻さない。同じ SourceCameraId の再提出で値が Director の書いた値と等しいものは据え置きとみなす(書き込みの世代は持たない)。この据え置きの判定は、ゲームカメラの提出(通常・即時)・ショット・直接書きの主カメラへの重ねのどの書き込みの経路でも同じに行い、据え置きとみなした提出では控えた入力の PostProcess を上書きしない。再提出とレイヤーの解除が同じフレームに重なったときも控えた入力へ戻す。`PostProcessSettings{}` は書かない。Mixer の遷移は Commit と同じ Unscaled の dt で進める。
+  (2) 場所: GameMode が `SetBaseProfile(name, seconds)` で基盤のレイヤーを置く。場所の表 `Assets/PostProcess/locations.pplocations.json` に載ったモードへ入ると置き、離れると外す。基盤を置いたモードを控え、そのモードが積みから外れたときは、下のモードの基盤のプロファイルが読めず切り替えに失敗しても、離れたモードの基盤を外す(場所の基盤なしにして警告を出す)。基盤を置いたモードが積みに残っていて、そのプロファイルが壊れただけなら前の値を保つ。天候: GR49 の `EnvironmentState`(雨量・雲量・霧・時刻)から天候のレイヤーの重みを決める表 `Assets/PostProcess/weather.ppmap.json`(値は仮)を読み、`EnvironmentSystem` の解決の後に `BlendTo` する。霧・空との色合わせは `SetWeatherTint` の口までで、空の評価はしない。プロファイルと表は `TextAssetReloadTracker` でホットリロードする。
   失敗からの復帰: 一度読めなかった名前でも、`SetBaseProfile`・`SetWeatherProfile` の明示の再指定と天候の表による再選択では、その時点のファイルを読み直し、読めれば適用する。天候の表が今と違う候補へ切り替えるのは、候補のファイルの最新の読み込みと解析が成功しているときだけにする。未配置・壊れている間は、以前に読めたことがあっても、今の天候のプロファイルと重みを保つ。候補は追い続け、読めたフレームで切り替える。適用中のプロファイル・表が壊れたときは前の値を保つ。
   (3) 開発ビルドの起動引数 `--postprocess-profile=<name>`。指定したときだけ基盤のレイヤーを置く。
   (4) Game が Debug でビルドできる。試験は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Modules/Cinematic, Library/Core/Public/Rendering/PostProcessProfile.h, Library/Core/Private/Rendering/PostProcessProfile.cpp, Library/Core/Private/Rendering/PostProcessProfileJson.cpp, Game/GameApplicationHandler.cpp, Assets/PostProcess, TASKS.md, PROGRESS.md
+- weight: heavy
 - notes: 要件 `#### GR61` の設計案の 3（天候 GR49 がベース・天候のレイヤーを、カットシーン GR66 がショットのレイヤーを積む）と 6（霧との色合わせは値を運ぶだけ）。重ね合わせの結果を最終の proxy に書く場所を Director の Commit にしたのは、ショットの上書きと最終のカメラが同じ所で決まり、確定点を 1 つに保てるため（G14-GR62-DIRECTOR の notes、TickStages.md:117-118）。`needs-gr: GR49` は EnvironmentState と EnvironmentSystem（G7-GR49-ENV-SYSTEM が `Library/Core/Public/Environment` に足す）を読むため。G7 の名前・欄が違えば実物に合わせる。起動画面の metrics.json に輝度・彩度の統計を出す確かめ（要件の受け入れ確認の最後の行）は GR100（G18）の指標が前提なので、ここでは行わない。起動画面は基盤のレイヤーを置かないので変わらない。試験を足す理由: レイヤーが空のときに bValid=true の中立の値が書かれると、全シーンのトーンマップの経路が黙って替わる（中立でも ACES 2.0 LUT の演算子でグレーディングの有無が変わる）。危険地帯（カメラの確定の順）。評価者を通す。
 
 ## G14-GR66-TIMELINE-CORE: カットシーンのタイムラインのデータ型・補間の曲線・JSON の読み書きと検査・時刻の純関数の評価器を足す
@@ -8570,7 +8571,7 @@
 - notes: 設計は要件 `#### GR68` の設計 1〜4・8 と制約 e、ロードマップ 2904 行。Module（`IModule::Tick`）にしない理由: `ModuleRegistry::TickAll` は一時の板の収集の後（段 PostUpdate、`ApplicationProcessor.cpp:2938`）なので板が 1 フレーム遅れる。テストの置き場: ロードマップは `Test/Core/UI` の新設と `add_subdirectory(UI)` を書くが、「段階をまたぐ注意」の「全体 / テストの実行ファイル」（4489 行）と `Docs/Testing.md` に従い、ソースだけを `Test/Core/UI` に置いて既存の `CanvasViewRenderTest` の束へ入れる（他のディレクトリのソースを MEMBER にする前例は `Test/Core/Logging/CMakeLists.txt:10-49`）。`TickStages.md` の表に UiSystem を「ポーズ中も更新する」として足す。倍率の範囲 0.5〜2.5 は要件の仮の値（ImGui の流儀に合わせた、の根拠だけで、企画の決定ではない）。試験を足す理由: 反証する契約は「解像度ごとのアンカーの位置と倍率」「クリップの寸法」「1 層のバッチの数の上限（Canvas はバッチごとに DescriptorSet を作る。`CanvasView.cpp:497`）」。ずれは解像度を替えたときだけ出て撮影 1 枚では見えず、黙って起きる。危険地帯: Engine の構成とフレームの順序なので評価者を通す。やらないこと: 操作の部品・フォーカス・入力・画面の積み（G15-GR68-UI-INTERACT）、Game の画面（G15-GR119-GAME-FLOW・G15-GR68-GAME-SCREENS）。
 
 ## G15-GR68-UI-INTERACT: UI の操作の部品・方向キーとパッドのフォーカスの移動・UI の入力の取り込み・画面の積みとポーズの要求を作る
-- status: todo
+- status: blocked
 - after: G15-GR68-UI-CORE, G15-GR119-PAUSE-GATE
 - gr: GR68
 - done-when: (1) 部品: Button・Slider・Toggle・ScrollList(CPU のクリップを使う)。Slider は同じ Tick の中で押して離してもクリックの位置を値に反映し、重なった ScrollList のホイールは前面の画面から先に受ける。`UiFocusNavigator`: 明示のリンク(NavUp/Down/Left/Right の ID)を優先する。リンクが無ければ、方向の成分が正でコーンの中にある候補だけを「中心の間の距離 + 直交のずれの重み」で比べて最小へ移り、候補が無ければフォーカスを保つ(コーンの外へ移らない。コーンの中の近い候補を固定のしきい値で落とさない)。Tab/Shift+Tab は並びの順、マウスは hover = focus・クリック = 決定、無効の部品は飛ばす。キーのリピートは OS の `InputAction::Repeat`、パッドは自前のタイマ(初回と以後の間隔は設定の値。既定は根拠なしの仮)。パッドの保持の状態はスロットごとに持ち、別のスロットの中立・解放・切断で解除しない。
@@ -8691,7 +8692,7 @@
 - notes: 選定課題 G16-S7 の音の出来事を決めた: (E3) `AudioNoiseQueue` を Audio に置き、G13 の GR24 の `INoiseSink`(`G13-GR24-PERCEPTION-SERVICE`)へは Game の側の薄いアダプタで橋渡しする(G13 の計画が「G16 がアダプタで流す」と書くので、アダプタは G16-GR73-ACOUSTICS-AI-WIRE で作る。AI は Audio にリンクしない)。理由: Audio と AI の依存を Core までに保ち、音を実際に出すかと AI に聞こえるかを分ける(ロードマップ 4594 行の推奨)。距離の関数は G16-GR73-SPATIAL-LISTENER の Core の `AcousticDistance`。衝突の結線を Game に置く理由: `NorvesAudioDomain` は Core だけにリンクし(`Library/Modules/Audio/CMakeLists.txt:16`)、`PhysicsContactEvent` は Physics のモジュールの型(`PhysicsTypes.h:50`)。Game のソースは GLOB で拾われ(`Game/CMakeLists.txt:4`)、試験の束が Game のソースを SOURCES で組み込む前例は `Test/Modules/Physics/CMakeLists.txt:70-74`。『濡れた毛』の身震いの SE も専用の部品は作らず、この対応表と濡れの層で表す(ロードマップ 2964 行)。ダッキング(duck_tag)を使うので G16-GR73-BUS-MIXER の後にした。`PhysicsDynamicsTest` の束へ Audio のリンクを最初に足すのはこの項目で、後の G16-GR75-REAL-INPUTS・G16-GR73-ACOUSTICS-AI-WIRE はそれを使う。共有の `Test/Modules/Physics/CMakeLists.txt` は差分を小さくする。試験を足す前に `Docs/Testing.md` の 3 点を書く。ロードマップ 2964〜2965・3010〜3012 行。危険地帯: Public API なので評価者を通す。
 
 ## G16-GR75-AMBIENCE: 環境音のミキサー(入力 → 層のゲインの曲線・グループの等パワー・平滑・−55dB の休眠・切替のフェード)と、リスナーの居場所で屋内度とリバーブを上書きする AudioZoneComponent を作る
-- status: todo
+- status: done
 - after: G16-GR73-REVERB-OCCLUSION, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT
 - gr: GR75
 - needs-gr: GR72
