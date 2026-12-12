@@ -99,9 +99,11 @@ $expected = [ordered]@{
     samples_per_frame = $SamplesPerFrame
     seed = $Seed
     frame_rate = $fps
+    frame_duration = "1/$fps"
     shutter = $Shutter
     aperture = if ($PSBoundParameters.ContainsKey('Aperture')) { $Aperture } else { 'camera' }
     focus_distance = if ($PSBoundParameters.ContainsKey('FocusDistance')) { $FocusDistance } else { 'camera' }
+    ticks_per_frame = [int](48000 / $fps)
 }
 
 function Get-SequenceManifest {
@@ -233,6 +235,10 @@ if ($manifests.Count -eq 0) {
 $manifestPattern = '^' + [regex]::Escape($Scene) + '_manifest_frames([0-9]{6})-([0-9]{6})\.txt$'
 $covered = [Collections.BitArray]::new($Frames)
 $cutFrames = [Collections.Generic.SortedSet[long]]::new()
+# 最初にカットの有無を記録した manifest の名前を残す。未確認のフレームは名前が空のまま。
+$cutSources = [string[]]::new($Frames)
+$isCut = [bool[]]::new($Frames)
+$cutMismatchFrames = [Collections.Generic.HashSet[int]]::new()
 foreach ($manifest in $manifests) {
     $fields = $manifest.Fields
     foreach ($message in $manifest.Mismatches) {
@@ -263,22 +269,47 @@ foreach ($manifest in $manifests) {
     for ($frame = $first; $frame -le $last; ++$frame) {
         $covered[$frame] = $true
     }
-    if ($fields['cut_frames'] -eq '') {
-        continue
-    }
-    if ($fields['cut_frames'] -notmatch '^[0-9]+(,[0-9]+)*$') {
-        Write-Warning "$($manifest.Name) の cut_frames が不正です。"
-        $checkExit = 1
-        continue
-    }
-    foreach ($number in $fields['cut_frames'] -split ',') {
-        $cut = 0
-        if (-not [int]::TryParse($number, [ref]$cut) -or $cut -lt $first -or $cut -gt $last) {
-            Write-Warning "$($manifest.Name) の cut_frames に範囲外の番号 $number があります（範囲 $first〜$last）。"
+
+    # 番号が一つでも不正なら、この manifest のカットは比較にも集計にも使わない。
+    $manifestCuts = [Collections.Generic.HashSet[int]]::new()
+    if ($fields['cut_frames'] -ne '') {
+        if ($fields['cut_frames'] -notmatch '^[0-9]+(,[0-9]+)*$') {
+            Write-Warning "$($manifest.Name) の cut_frames が不正です。"
             $checkExit = 1
             continue
         }
-        [void]$cutFrames.Add($cut)
+        $validCuts = $true
+        foreach ($number in $fields['cut_frames'] -split ',') {
+            $cut = 0
+            if (-not [int]::TryParse($number, [ref]$cut) -or $cut -lt $first -or $cut -gt $last) {
+                Write-Warning "$($manifest.Name) の cut_frames に範囲外の番号 $number があります（範囲 $first〜$last）。"
+                $checkExit = 1
+                $validCuts = $false
+                continue
+            }
+            [void]$manifestCuts.Add($cut)
+        }
+        if (-not $validCuts) {
+            continue
+        }
+    }
+
+    # 空の一覧も「全フレームにカットなし」として照合し、食い違いは同じフレームで一度だけ数える。
+    for ($frame = $first; $frame -le $last; ++$frame) {
+        $hasCut = $manifestCuts.Contains($frame)
+        if ($hasCut) {
+            [void]$cutFrames.Add($frame)
+        }
+        if ($null -eq $cutSources[$frame]) {
+            $cutSources[$frame] = $manifest.Name
+            $isCut[$frame] = $hasCut
+        }
+        elseif ($isCut[$frame] -ne $hasCut -and $cutMismatchFrames.Add($frame)) {
+            if ($cutMismatchFrames.Count -le 5) {
+                Write-Warning "フレーム $frame のカットの有無が $($cutSources[$frame]) と $($manifest.Name) で食い違います。"
+            }
+            $checkExit = 1
+        }
     }
 }
 
@@ -317,6 +348,7 @@ $summary = @(
     "missing_after=$missingAfter"
     "uncovered_frames=$uncoveredFrames"
     "cut_frames=$($cutFrames -join ',')"
+    "cut_mismatch_frames=$($cutMismatchFrames.Count)"
     "check_exit=$checkExit"
     ''
 )
