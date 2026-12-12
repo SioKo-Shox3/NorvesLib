@@ -13543,26 +13543,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 前の記録の見どころに加えて、球のコライダーの局所の位置を横へずらしたカラスを整列の重みを付けて並べたとき、旋回やバンクの戻りで所有者の原点が動いても、隣のカラスがつられて動き出さないこと。
 - Next: 行動の決定(GR24)から飛ぶ個体の要求(Perch・TakeOff・Wander)を使う。
 - Notes: 採った判断: 飛行個体の操舵の内側の速度(自分と群れの近傍)は掃引球の中心の速度、外へ公開する操舵速度は所有者の原点の速度として分ける。既知の限界の追加: 追跡・距離保ち・逃走・跡追いの相手が飛行個体でも、相手の位置は所有 Entity の原点、速度は公開する操舵速度で読むので、球の中心が原点からずれた相手では、相手の球の中心ではなく原点を追う。`FlightSeek` はどこからも呼ばれていない。前の記録の既知の限界のうち「`RequestPerchNearest` の候補選びは所有者の原点からの距離で決める」は無くなり、ほかはそのまま。
-- U1 CPU の画素から作る非同期のテクスチャの要求を TextureAssetRuntime と TextureResources に足す: 着地(直し 0 回)
-- U2 UiTextStyles の焼きを「入力の収集・CPU の焼き・差し替え」に分け、テクスチャのハンドルをスタイルが持つ: 着地(直し 0 回)
-- U3 UiFontService（デバウンス・JobSystem の焼き・非同期の差し替え・遅らせての解放）を作り、UiSystem へ配線する: 着地(直し 1 回)
-## G15-GR69-ASYNC-ATLAS 言語・UI の倍率の変更で文字の atlas を非同期に焼き直して差し替える（2026-11-29、run 20261129-145223 の反復 1〜2、完了）
-- Done: (1) `TextureResources::CreateTextureAsyncFromPixels(createInfo, pixels, onReady)`（`TextureAssetRuntime` の保留の列）。要求は `GetPendingAsyncLoadCount` に数え、`FlushCompletedTextureLoads`（アセットの GPU の窓）の中でだけ `CreateTexture` して onReady を 1 回呼ぶ。拒否は 0 を返して呼ばず、Unbind・ClearRuntimeResources・CloseAndWait・CloseForResourceClear の取り消しでも呼ばない。(2) `UiTextStyles` を入力の収集（`CollectBakeInputs`）・CPU の焼き（static `BakeCpu`）・差し替え（`ReplaceBakedStyles`。旧 atlas とハンドルを返す）に分け、atlas のテクスチャはスタイルが持つ。起動の最初の atlas は同じ部品で同期に焼いて `CreateTexture` で作る。(3) `UiFontService`（`UiSystem` が値で持つ）: `StringTable::OnLanguageChanged` と UiScale の変化を 0.25 秒（仮の値・根拠なし。`UiSystemInitDesc::FontRebuildDebounceSeconds`・`SetDebounceSeconds` で替えられる）のデバウンスで 1 回にまとめ、JobSystem の 1 タスクで `BakeCpu` を回し（`Task::Then` を使わず `IsCompleted` をポーリング）、スタイルごとに `CreateTextureAsyncFromPixels` を出し、全部届いた次の Tick で差し替え、旧 atlas のテクスチャは `FRAME_PACKET_BUFFER_COUNT + 2` 回の Tick の後に 1 回だけ Release する。差し替えまでは旧 atlas を焼いた倍率との比で拡縮して描く。焼き・作成の失敗は旧 atlas のまま警告。焼きの最中に来た変化は差し替えの後にもう一度焼く。Shutdown の後や古い世代に届いた onReady は、寿命の印からハンドルを自分で手放す。
-- 証拠: `.harness/runs/20261129-145223/G15-GR69-ASYNC-ATLAS-U3-verify.txt`（`cmake --build build --config Debug --target Game -- /m:1` が `cmake exit code = 0`、Game.exe まで生成。新規の 2 ファイルは BOM + 全行 CRLF、既存ファイルの numstat は 2 通りで一致）。
-- 試験: done-when (3) の `TextureAsyncFromPixelsTest`・`UiFontServiceTest` と (4) の GPU の試験 `TextRenderVulkanTest` は、試験を作らない決まりと GPU の試験を足さない決まりにより作っていない。ctest の verify の行は回していない。
-- 人が見るときの見どころ: 今は Game のどのシーンも UI の Label（`DrawLabel`）を描かず、実行時に言語を替える入口も無いので、目で見られるのは Label を出す画面が入ってから（G15-GR69-TEXT-CHECK など）。そのときは文字を出した画面でウィンドウの大きさを変え（UiScale はビューポートの高さから決まる）、約 0.25 秒後に文字が新しい atlas へ切り替わり、その間も文字が白い四角にならないことを見る。ログに「文字の atlas を差し替えました。styles=… uiScale=…」が出る。
-- Next: ランナーの評価者の反証（危険地帯: アセットの読み込みと Resource の寿命）。
-- Notes: 採った判断: 旧 atlas の解放の遅れは GameThread の `UiSystem::Tick` の回数で数える（描画を飛ばしたフレームも 1 回に数え、RenderThread の完了とは照合しない）。onReady は窓の中の GameThread で呼ばれるので、差し替えは呼び戻しの中でせず次の Tick で行う。JobSystem は `UiSystemInitDesc::Jobs` が null なら既存の `Thread::JobSystem::Get()` を使う。
-- U4 画素の要求の受付で長さと形式を検証し、転送の失敗を無効なハンドルで返し、受付の可否と取り消しの番号を公開する: 着地(直し 0 回)
-- U5 作成したハンドルを FontAtlas に引き渡して所有を一か所にし、焼いた倍率をスタイルごとに持つ: 着地(直し 0 回)
-- U7 旧 atlas の解放を描画済みのフレームに結び、取り消し・ジョブの拒否・言語の読み込みの失敗から立ち直る（U6 の切り直し。受付が閉じていたときだけ出し直す）: 着地(直し 0 回)
-## G15-GR69-ASYNC-ATLAS 差し戻しの直しの仕上げ（2026-11-29、run 20261129-195221、完了）
-- Done: 差し戻しの 7 点を直した。(1) 旧 atlas は、差し替えからの `UiSystem::Tick` の回数が `FRAME_PACKET_BUFFER_COUNT + 2` に達し、かつ `RenderWorld::GetRenderedFrameCount()`（RenderThread が描き終えたパケットの数）が差し替えの時の値から同じ数だけ進むまで手放さない（`UiSystemInitDesc::RenderWorld`。省略時は `Engine::GEngine->GetRenderWorld()`）。描画を飛ばすフレームが続く間は保持し続ける。(2) `CreateTextureAsyncFromPixels` は受付の時に形式（非圧縮の色）・寸法・深さ 1・配列 1・sparse でない・全ミップ同梱でないことと、`pixels.size()` がミップ 0 の 1 枚のバイト数と一致することを桁あふれなしに確かめ、受付の後の作成・転送の失敗は登録を手放して onReady に無効なハンドルを渡す。(3) `IsAcceptingAsyncTextureRequests()` と、閉鎖のたびに増える `GetAsyncTextureCancelSerial()` を足し、UI 側は待ちの間に番号が変わったら待ちを閉じて全スタイルを焼き直す。焼き始めは受付が開いているときだけ。受付が閉じていて拒否されたときだけ出し直し、形の検証で拒否されたスタイルは旧 atlas のまま出し直さない。(4) 焼いた UI の倍率をスタイルごとに持ち、`DrawLabel` は描くスタイルの倍率で拡縮する。(5) ジョブが無い・提出を拒否されたときは GameThread で焼かず、警告して旧 atlas のまま待ち時間の後に出し直す。(6) 起動の既定の言語の読み込みに失敗しても、呼び出し元の `desc.Strings` を購読する（最初の同期の焼きは基本文字）。(7) 窓の中で作ったハンドルを `FontAtlas::AdoptTexture` で atlas に引き渡し、`GetAtlas(style)->IsValid()`・`GetTextureHandle()` が正しく返る。
-- 確かめ: タスクの verify のビルドの行 `cmake --build build --config Debug --target Game -- /m:1` が `exit_code=0`、エラー 0 件で `UiFontService.cpp`・`UiSystem.cpp` を作り直して `Core.lib`・`Game.exe` まで（`.harness/runs/20261129-195221/G15-GR69-ASYNC-ATLAS-U7-verify.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、触った 4 ファイルは BOM + 全行 CRLF。ctest の verify の行は試験を回さない決まりにより回していない。done-when (3)・(4) の試験は試験を作らない決まりにより作っていない。
-- 人が見るときの見どころ: 前の記録と同じく、Label を描く画面と実行時に言語を替える入口が入ってから（G15-GR69-TEXT-CHECK など）。そのとき、言語か UI の倍率を替えた直後に別のアセットの読み込みが続いて描画が飛ぶ間も、文字が白い四角にならないこと。倍率を 1.0 → 1.25 に替えた直後（差し替えの前）も文字の大きさが新しい倍率で出ること。
-- Next: ランナーの評価者の反証（危険地帯: アセットの読み込みと Resource の寿命）。
-- Notes: 採った判断: 前の記録の「旧 atlas の解放の遅れは Tick の回数で数える」を、Tick の回数と描画済みのフレーム数の両方で数える形に置き換えた（描画済みのフレーム数は描き終えたパケットだけを数え、捨てたパケットは数えないので、遅れる側にだけずれる）。資源の消去（`ClearAllResources`）は今は `RenderResources::Shutdown` からだけ呼ばれるので、取り消しの後の焼き直しは受付が開き直す構成のための備え。既知の限界: 描画が長く止まる間に言語・倍率を何度も替えると、旧 atlas がその分たまり、描画が戻ってから手放す。`UiFontService::Shutdown` は旧 atlas をすぐ手放す（前と同じ）。
-- U9 画素の要求を 2D・作れるミップ数に限り、資源の消去の番号を公開し、文字の焼き直しを描画先と一体で結んで、消去の後は消えた atlas を描かずに焼き直す（U8 の切り直しを含む）: 着地(直し 1 回)
 
 - U1 地図の座標の変換 MapProjection(世界⇄UV⇄窓): 着地(直し 0 回)
 - U3 発見済みの格子 DiscoveredGrid: 着地(直し 0 回)
@@ -15515,29 +15495,91 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 ## G10-GR64-GHOST-POSE 残像の位置の契約を文書にする（2026-12-11、run 20261211-192855 の反復 1、完了）
 - Done: 判断役の判断どおりコードの振る舞いは変えず、`Scheduled`・`History` の段の位置の契約を `GhostPoseComponent.h` の冒頭の目的のコメントと `GhostPoseMode` の doc コメント、`Docs/Architecture/TickStages.md` の `GhostPoseComponent` の行に書いた。固定ステップと PostPhysics の優先度 100 未満の処理による持ち主の移動には追従する（`SocketAttachmentComponent`・`HoldSlotComponent` と同じ PostPhysics の規約）。PostPhysics で残像より後に走る処理・Camera と PreRender の群・`World::LateTick` の後（Module の LateTick・Handler の OnLateUpdate）で持ち主を動かした分は契約の外で、そのフレームは残像も一緒に動き、そのフレームに積む履歴の位置も動く前の値になる。
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）が終了コード 0、`Game.vcxproj -> ...\Game\Debug\Game.exe` までリンク。触った 2 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致（ヘッダは CRLF・BOM、TickStages.md は元の LF のまま）。試験は作らない・回さない決まり。撮影・計測の確かめは回さない決まり。
-- U10 feature/scene-launcher を取り込んだ後の Game のビルドを通す(paths の中のコンパイルエラーだけ直す): 捨てた(変更なし。ビルドの確かめだけ)
-## G15-GR69-ASYNC-ATLAS 統合ブランチの取り込みと Game のビルドの確かめ（2026-12-12、run 20261212-162604 の反復 2、完了）
-- Done: 判断役の判断どおり `feature/scene-launcher` をこの項目のブランチへ取り込んだ（取り込みのコミット 6c76f7caa。衝突は `PROGRESS.md` だけで、両方の行を残して解いた。`RenderResources.h/.cpp`・`TextureAssetRuntime.cpp`・`Library/Core/CMakeLists.txt` は自動で混ざった）。分岐元の `Game/GameApplicationHandler.cpp` の `option` の未定義は統合ブランチの版に置き換わった。この項目のファイルに取り込み先の API の変化による直しは要らなかった。
-- 確かめ: 取り込みの後のツリー（6c76f7caa、変更なし）で `cmake --build build --config Debug --target Game -- /m:1`（verify のビルドの行）が exit code = 0、`error` を含む行 0 件。`UiFontService.cpp`・`UiTextStyles.cpp`・`UiSystem.cpp`・`UiWidgets.cpp`・`TextureAssetRuntime.cpp`・`RenderResources.cpp`・`FontAtlas.cpp` と `GameApplicationHandler.cpp` を取り込み先の上でコンパイルし直し、`Game.vcxproj -> ...\Game\Debug\Game.exe` までリンク（`.harness/runs/20261212-162604/G15-GR69-ASYNC-ATLAS-U10-verify.txt`）。取り込みのコミットの統合ブランチとの差は 15 ファイルで、`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。
-- 未実施: done-when (3) の `TextureAsyncFromPixelsTest`・`UiFontServiceTest` と (4) の GPU の試験 `TextRenderVulkanTest` は、試験を作らない決まりにより作っていない。verify の ctest の行は回していない。撮影・起動の確かめは回さない決まり。
-- 人が見るときの見どころ: 前の記録と同じ。Label（`DrawLabel`）を描く画面で、実行中に言語を替えるか、ウィンドウの大きさを変えて UiScale を替える。0.25 秒後に文字が新しい atlas へ切り替わる間も、白い四角が出ず、文字の大きさが新しい倍率で出ること。
-- Next: ランナーの評価者の反証（危険地帯: アセットの読み込みと Resource の寿命）。評価の差分の起点は取り込みの後の merge-base（取り込んだ時点の `feature/scene-launcher` の先端 5a1e36be2）。
-- U11 反復 2 の差し戻し 4 件を直す(消去前に積んだ文字の板を外す・Bind で登録先を結び再 Bind を拒否・消去前に始めた焼きの結果を捨てる): 着地(直し 0 回)
-## G15-GR69-ASYNC-ATLAS 差し戻し 4 件の直し（2026-12-12、run 20261212-162604 の反復 3、完了）
-- Done: 反復 2 の評価の指摘 4 件を直した（172551493）。(1) 資源の消去の前に描画リストへ積んだ文字の板を、Canvas へ渡す前に外す（`UiQuad::TextureClearSerial` を板ごとに `UiDrawList` が持ち、`UiSystem::AppendBoardProxies` が今の消去番号と違う文字の板を除く）。(2) `UiTextStyles::BindTextures` でスタイルの登録先を描画先に結び、別の登録先なら `UiFontService::Bind` を拒否する。(3) `Bind` は結び付け済み・描画先なしを今の状態に触れずに拒否する（冒頭の `Shutdown` を外し、戻り値を `bool` にした）。(4) 焼き始めの消去番号を `FontBake` に持ち、CPU 焼きの完了を検出した時に番号が変わっていれば、画素の要求を出さずに結果を捨てて全スタイルを焼き直す。
-- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify）が exit_code=0、`error` を含む行 0 件。変えた 5 つの cpp（`UiDrawList`・`UiFontService`・`UiSystem`・`UiTextStyles`・`UiWidgets`）をコンパイルし直し、`Core.lib`・`Game.exe` までリンク（`.harness/runs/20261212-162604/G15-GR69-ASYNC-ATLAS-U11-verify.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 8 ファイルで一致。
-- 未実施: done-when の試験は、試験を作らない決まりにより作っていない。撮影・起動の確かめは回さない決まり。
-- 人が見るときの見どころ: 前の記録と同じ（Label を描く画面で言語や UiScale を替え、切り替えの間も白い四角が出ないこと）。加えて、描画資源の消去（`ClearAllResources`）の直後のフレームで、文字が白い四角にならずに消え、焼き直しの後に戻ること。
-- Next: ランナーの評価者の反証（危険地帯: アセットの読み込みと Resource の寿命）。評価の差分の起点は 5a1e36be2。
-- U12 資源の一括消去を private にし、文字スタイルの Build でも登録先を照合する(人の判断で閉じる範囲): 着地(直し 0 回)
-## G15-GR69-ASYNC-ATLAS 人の判断で閉じた範囲の仕上げ（2026-12-13、run 20261213-013038 の反復 1、完了）
-- Done: 判断役の判断どおり、評価の残り 2 件を経路ごと塞いだ（87e7776ff）。(1) `RenderResources::ClearAllResources` の宣言を private へ移した。呼ぶのは RenderThread を止めて WaitIdle した後の `RenderResources::Shutdown` だけで、描画の途中で資源が消える経路は無くなった（`git grep -n ClearAllResources` の呼び出しは `RenderResources.cpp` の `Shutdown` の 1 か所）。(2) `UiTextStyles::Build` の冒頭（JSON の読み込み・定義の読み取り・同期のアップロードより前）で、`BindTextures` と同じ照合（private の `CanBindTextures`）を行い、別の登録先に結ばれていれば警告して false を返す。`CanvasView`・`BoardProxy` は変えていない。
-- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が exit=0、`: error`・`error C`・`error LNK`・`fatal error` を含む行 0 件、`Core.lib` と `build\Game\Debug\Game.exe` までリンク（`.harness/relay/G15-GR69-ASYNC-ATLAS.verify/verify-1.txt`）。触った 3 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
-- 未実施: done-when の試験は、試験を作らない決まりにより作っていない。verify の ctest の行は回していない。撮影・起動の確かめは回さない決まり。
-- 既知の限界: Canvas へ渡した後の文字の板は資源の消去番号を照合しない（消去は描画を止めた後の Shutdown だけなので今は起きない。動作中に資源をまとめて消す機能を足すときは、Canvas の描画の側で文字の板を除く処理が要る）。
-- 既知の限界: 画像の atlas（`UiAtlas`）の板は資源の消去番号を照合しない。
-- 既知の限界: JobSystem が焼きのタスクを取り消したとき（`IsCanceled`）は、焼き直しを出し直さない（JobSystem を止めるときだけ起きる）。
-- 既知の限界: 描画が長く止まる間に言語や倍率を何度も替えると、旧 atlas がその分たまり、描画が戻ってから手放す。
-- 既知の限界: `UiSystem::Initialize` は `UiFontService::Bind` の戻り値を見ない（失敗すると警告のログが出て、実行中の焼き直しが無効になる）。
-- 人が見るときの見どころ: Label（`DrawLabel`）を描く画面で、実行中に言語を替えるか、ウィンドウの大きさを変えて UiScale を替える。0.25 秒後に文字が新しい atlas へ切り替わる間も白い四角が出ず、文字が新しい倍率の大きさで出ること。前の記録の「描画資源の消去の直後のフレーム」は、消去の口を外から呼べなくしたので、もう見る場面が無い。
-- Next: ランナーの評価者の反証（危険地帯: アセットの読み込みと Resource の寿命）。評価の差分の起点は 5a1e36be2。
+
+- U18 環境音の受入れ記録の既知の限界に、平滑が極小の目標の重みに届かないことがある点を足し、タスクの確かめを回す: 着地(直し 0 回)
+## G16-GR75-AMBIENCE 仕上げ（2026-11-30、run 20261130-105209・反復 1、完了）
+- Done: 前の走行で取り込んだ統合ブランチ（85b4f9a2）の衝突の解き方を読み直した。衝突した 5 つ（`IAudioModule.h`・`SoundSystem.h`・`AudioServiceModule.cpp`・`AudioFlow.md`・`GR75Acceptance.md`）はどれも両側の変更を残しており、音声モジュールの Tick の順は `FootstepSystemImpl` → `AudioEventBindingImpl` → `AmbienceMixerImpl` → `SoundSystem` の `Update`。判断役の指示 (c) の 1 点目（平滑の `std::lerp` が 0 から非正規化数ほど小さい目標の重みに届かないことがあり、`SnapTo` では届く）を `GR75Acceptance.md` の環境音の既知の限界に足した（2 点目は前の反復で記載済み）。
+- 確かめ: 取り込み後の HEAD でタスクの verify `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT=0、`error C`/`error LNK`/`error MSB` 0 件で `Game.exe` までリンクした（`AmbienceMixerImpl.cpp`・`AudioServiceModule.cpp` をコンパイル。`.harness/relay/G16-GR75-AMBIENCE-U18-verify.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。
+- 確かめ（判断役の指示 (d)、コードの手追い）: 例 1 は、同じ group の 2 層 `"rain": [[0, 6e-7]]`・`[[0, 9e-7]]` の最大の重みがどちらも 0 を超えるので `Reload` が受理し、実行時のゲインは (0.5547, 0.8321)。例 2 は、曲線 `[[0, 6e-7], [1, 1]]`・`[[0, 9e-7], [1, 0]]` で `Rain=1` の `Update`（ゲイン (1, 0)）の後に `SnapTo({Rain=0}, 0)` を呼ぶと、次の `Update` は保持中で平滑を飛ばして重みが (6e-7, 9e-7) になり、最大 9e-7 > 0 なので double の二乗和の平方根で割って (0.5547, 0.8321) へ移る（フェード 0 秒で進み具合 1）。
+- 人が聴くときの見どころ: 前と同じ。既定の ambience.json と実の入力（天気・時刻・草）がまだ無いので、今はゲームの音は変わらない。G16-GR75-AMBIENCE-CHECK で `Docs/AudioValidation/GR75Acceptance.md` の「環境音」の「作者が聴くときの見どころ」を聴く。
+- Next: G16-GR75-REAL-INPUTS が実の入力と既定の ambience.json をつなぎ、G16-GR75-AMBIENCE-CHECK で起動して聴く。
+- Notes(G16-GR75-AMBIENCE): 取り込みで PROGRESS.md の衝突を統合ブランチ側で解いたため、このブランチの前の反復の記録（run 20261130-005211・055946・064843）は統合の前に帳簿をそろえるときに履歴から拾い直される。撮影・計測の確かめは回さない決まり、試験は作らない決まりにより、done-when の試験は作っていない。
+- U19 差し戻しの直しに合わせて、環境音の文書の group の無音・音量の送り方・リバーブの結線・二次診断の記述を直す: 着地(直し 1 回)
+- U20 group の全層 0 で直前に出したゲインを保ち、SnapTo のフェードの終わりと値の止まった層には音量とピッチを正確に送り、タスクの確かめを回す: 着地(直し 0 回)
+## G16-GR75-AMBIENCE 仕上げ（2026-11-30、run 20261130-105209・反復 2、完了）
+- Done: 反復 1 の評価で差し戻された 2 件を直した。(1) group の全層の重みが 0 の間は、各層が直前の `Update` で出したゲインを保つ。`SnapTo` のフェードの途中で 0 になっても、その時点の比で止まる（例: 雨と霧の 2 層を (1, 0) から (0, 1) へ 2 秒で切り替え、1 秒後に `SnapTo({}, 0)` を呼んでも (0.7071, 0.7071) のまま）。(2) 再生中の層への音量とピッチは、途中は前回送った値との差が音量で 1e-4・ピッチで 1e-3 半音以上のときに送る。値が前の `Update` から変わらないときと、`SnapTo` のフェードが終わる `Update` から送った値がそろうまでは、少しでも違えば送り、送れなければ次の `Update` で送り直す。公開ヘッダと文書（`AudioFlow.md` の環境音の 1 フレームの手順 4・5・7、`GR75Acceptance.md` の (1)・(3) と既知の限界）をこの振る舞いに合わせた。前回の評価者の残課題 2 件も、文書をコードに合わせた（`SetReverbTarget` はモジュールの生成時に一度だけ結ぶ。曲線の不正がある層は鳴りうる層として扱い、二次的な `GroupZeroWeight` を出さない）。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT=0、`error C`/`error LNK`/`error MSB` 0 件で、`AmbienceMixerImpl.cpp` をコンパイルして `Game.exe` までリンクした（U20 の作業ツリーの `.harness/unit-verify.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、触った 5 ファイルは BOM 付きの CRLF のまま。
+- 人が聴くときの見どころ: 前と同じ。既定の ambience.json と実の入力（天気・時刻・草）がまだ無いので、今はゲームの音は変わらない。G16-GR75-AMBIENCE-CHECK で `Docs/AudioValidation/GR75Acceptance.md` の「環境音」の「作者が聴くときの見どころ」を聴く。
+- Next: G16-GR75-REAL-INPUTS が実の入力と既定の ambience.json をつなぎ、G16-GR75-AMBIENCE-CHECK で起動して聴く。
+- Notes(G16-GR75-AMBIENCE): 全層 0 の group がフェードの途中で 0 になり、同じフェードの中で再び正の重みに戻ると、フェードの残りは止めた時点のゲインから進み具合の分だけ一度に寄る（フェードが終わる `Update` のゲインは目標に一致する）。フェード中に変わる入力は屋内度だけなので、屋内度だけで書いた group が時定数 0 のゾーンを出入りしたときに起こりうる。撮影・計測の確かめは回さない決まり、試験は作らない決まりにより、done-when の試験は作っていない。
+- U21 group の全層 0 の保持の比を、全層 0 に入った Update で 1 度だけ決める形に直し、公開ヘッダと文書をそろえ、タスクの確かめを回す: 着地(直し 1 回)
+## G16-GR75-AMBIENCE 仕上げ（2026-11-30、run 20261130-155222・反復 1、完了）
+- Done: group の全層の重みが 0 の間に目標にする保持の比を、group が全層 0 に入った `Update` で 1 度だけ決める形に直した。履歴があれば直前の `Update` で出した各層のゲイン、無ければ（初回の読み込み・再読込で構成員が変わった group）等配分 1/√n。保持に入った `Update` だけ各層のフェードの始点を直前のゲインに置き、全層 0 が続く間は `SnapTo` を重ねても決め直さず、正の重みに戻れば保持を解く。再読込で名前と構成員が同じ group は保持の状態と比を引き継ぐ。公開ヘッダの説明、`AudioFlow.md` の手順 1・4、`GR75Acceptance.md` の (1)・(3) と既知の限界 (a)〜(c) をこの規則にそろえた。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT=0、`error C`/`error LNK`/`error MSB` 0 件で、`AmbienceMixerImpl.cpp` をコンパイルして `Game.exe` までリンクした（`.harness/relay/G16-GR75-AMBIENCE-U21-verify.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、触った 5 ファイルは BOM 付き・全行 CRLF。試験は作らない・回さない決まりなので回していない。
+- 人が聴くときの見どころ: 前と同じ。既定の ambience.json と実の入力（天気・時刻・草）がまだ無いので、今はゲームの音は変わらない。G16-GR75-AMBIENCE-CHECK で `Docs/AudioValidation/GR75Acceptance.md` の表に沿って聴く。
+- Next: G16-GR75-REAL-INPUTS が実の入力と既定の ambience.json をつなぎ、G16-GR75-AMBIENCE-CHECK で起動して聴く。
+- Notes(G16-GR75-AMBIENCE): 判断役の判断（`blocked/resolved/G16-GR75-AMBIENCE-20261130-122819.md`）で、統合ブランチの `TASKS.md`（b46894a3c）の done-when (3) に保持の比の規則と既知の限界 (a)〜(c) が足され、weight が heavy になった。このブランチの `TASKS.md` の欄は統合の取り込みでそろう。
+- Notes(G16-GR75-AMBIENCE): 例を式で追った値（f51db4584 のコード）。(i) 同じ group に雨量・霧の量をそのまま重みにする 2 層。ゲイン (1, 0) から (Rain, Fog) = (0, 1) へ 2 秒で `SnapTo` し `Update(1)` → 二乗の補間 (0.5, 0.5) で (0.707107, 0.707107)。ここで `SnapTo({}, 0)` → 次の `Update` で全層 0 に入り、履歴ありなので保持の比 = 始点 = (0.707107, 0.707107)、進み具合 1 で (0.707107, 0.707107)。以後も {} のままなら同じ比を保つ。(ii) group のない層 A（ゲイン 1）と新しい層 B を、gain の曲線 `rain: [[0, 0], [1, 1]]` の新しい group にして `Reload`、次の `Update` の前に `SnapTo({Rain=0}, 2)` → `Update(2)` 1 回: 全層 0 に入り履歴なしで保持の比 (1/√2, 1/√2)、始点 (1, 0)、進み具合 1 で (0.707107, 0.707107)。(iii) 同じ条件で `Update(1)` 2 回: 1 回目は保持に入って進み具合 0.5、二乗 (0.75, 0.25) で (0.866025, 0.5)。2 回目は保持が続くので比と始点を書き換えず、進み具合 1 で (0.707107, 0.707107)。(iv) group のない 2D の層で雨量をそのままゲインにし、0.00260 で再生中に `SnapTo({Rain=0.00269}, 0)` → 次の `Update` でゲインは `std::lerp(0.00260, 0.00269, 1)` = 0.00269、フェードの終わる `Update` なので `SetVolume(handle, 0.00269)` を送る（`UpdatePlayback` は変えていない）。
+
+
+
+- U23 環境音のミキサーが決めた音量とピッチを、3D の層でも物理ボイスまで正確に届け、公開ヘッダと文書をそろえ、タスクの確かめを回す(U22 の渡し直し): 着地(直し 0 回)
+
+## G16-GR75-AMBIENCE 仕上げ（2026-12-12、run 20261212-203804・反復 1、完了）
+- Done: 評価で差し戻された 1 件を直した。3D の環境音の層では、`SnapTo` のフェードが終わる `Update` や値が止まった層でミキサーが送る音量とピッチが、`SoundSystem` の空間化の差の省略（ε = 1e-4）に掛かって物理ボイスまで届かないことがあった。`SoundSystem`（Private）に ε で省かない `SetVolumeExact`・`SetPitchExact` を足し（公開の `ISoundSystem` は変えない）、ミキサーは起きている層へ送るときいつもこの 2 つを使う。送るかどうかを決めるミキサー側の規則は変えていない。ほかの呼び手（コンポーネント・スクリプトの束縛など）の `SetVolume`・`SetPitch` は今までどおり ε で省く。公開ヘッダの `SnapTo` の説明、`AudioFlow.md` の手順 4 と環境音の手順 7、`GR75Acceptance.md` の (1) の 2 行と既知の限界をこの形にそろえた。
+- 確かめ: 統合ブランチを取り込んだ後の HEAD（6ce5c29ac）に U23 を載せた状態で、タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT=0、`error C`/`error LNK`/`error MSB` 0 件。`SoundSystem.cpp`・`AmbienceMixerImpl.cpp` をコンパイルし、`NorvesAudioDomain.lib` から `Game.exe` までリンクした（`.harness/relay/G16-GR75-AMBIENCE-U23-verify.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、触った 6 ファイルは BOM 付き・全行 CRLF。試験は作らない・回さない決まりなので回していない。
+- 人が聴くときの見どころ: 前と同じ。既定の ambience.json と実の入力（天気・時刻・草）がまだ無いので、今はゲームの音は変わらない。G16-GR75-AMBIENCE-CHECK で `Docs/AudioValidation/GR75Acceptance.md` の表に沿って聴く。
+- Next: G16-GR75-REAL-INPUTS が実の入力と既定の ambience.json をつなぎ、G16-GR75-AMBIENCE-CHECK で起動して聴く。
+- Notes(G16-GR75-AMBIENCE): 判断役の判断（`blocked/resolved/G16-GR75-AMBIENCE-20261212-203804.md`）どおり、統合ブランチ `feature/scene-launcher` を取り込み（ぶつかったのは `PROGRESS.md` の末尾だけで、両方の記述を残した）、Codex の利用枠切れで止まっていた U22 の中身を U23 として渡し直した。
+- Notes(G16-GR75-AMBIENCE): 例を式で追った値（U23 のコード）。(i) group の無い 3D モノラルの層を静止させ、カテゴリとマスターの音量 1、ゲイン 0.00260 で鳴っている状態から `SnapTo({Rain=0.00269}, 0)` → 次の `Update` で `SetVolumeExact` が差 0.00009 でも `SetVoiceVolume` を呼び、`LastVoiceVolume` = 0.00269。以後の毎フレームの `ApplyVolume` は完全一致で送らない。(ii) 3D の層のピッチを 0 から 0.001 半音へ → 周波数比 ≈ 1.0000578 を `SetVoiceFrequencyRatio` で送り、以後の `UpdateSpatial` は同じ比で送らない。(iii) カテゴリの音量 0.8 でゲインが 0.00260 から 0.00271 へ動く → 物理ボイス側の差 0.88e-4 でも送る。リスナーの向きや位置で `SoundSystem` が毎フレーム掛け直す背後減衰・左右の利得・ドップラーの差は、ほかの 3D の音と同じく ε で省く（既知の限界に記載）。
+- U24 環境音のミキサーの再生では、毎 Update の音量の適用でも微小な差を省かず、音源のフェードインの終わりの音量を物理ボイスまで届け、文書をそろえ、タスクの確かめを回す: 着地(直し 0 回)
+
+## G16-GR75-AMBIENCE 仕上げ（2026-12-12、run 20261212-203804・反復 2、完了）
+- Done: 評価で差し戻された 1 件を直した。3D の環境音の層で、バンクの `fade_in_ms` による音源のフェードインが終わる `Update` の音量が、`SoundSystem::Update` の毎フレームの音量の適用の差の省略（ε = 1e-4）に掛かって物理ボイスまで届かず、目標より低いまま残ることがあった。`SoundSystem::Instance` に印 `bExactVolume` を足し、休眠で始める入口（`PlayGlobalDormant`・`PlayAtDormant`。使うのは環境音のミキサーだけ）で始めた再生に立てた。`SoundSystem::Update` はこの印の再生だけ、物理ボイスに最後に適用した音量と少しでも違えば送る（音源のフェードイン・停止のフェード・背後の音量倍率を含む。送れなければ次の `Update` で同じ比較からもう一度送る）。ほかの 3D の音の ε の規則、左右の利得と周波数比（ドップラー）の ε、公開ヘッダ、ミキサーの送る規則は変えていない。`AudioFlow.md` の手順 4 と環境音の手順 7、`GR75Acceptance.md` の (1) と既知の限界をこの形にそろえた。
+- 確かめ: U24 を載せた状態で、タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT=0、`error C`/`error LNK`/`error MSB` 0 件。`SoundSystem.cpp` をコンパイルし、`NorvesAudioDomain.lib` から `Game.exe` までリンクした（`.harness/relay/G16-GR75-AMBIENCE-U24-verify.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、触った 4 ファイルは BOM 付き・全行 CRLF。試験は作らない・回さない決まりなので回していない。撮影・計測の確かめは回さない決まり。
+- 人が聴くときの見どころ: 前と同じ。既定の ambience.json と実の入力（天気・時刻・草）がまだ無いので、今はゲームの音は変わらない。G16-GR75-AMBIENCE-CHECK で `Docs/AudioValidation/GR75Acceptance.md` の表に沿って聴く。
+- Next: G16-GR75-REAL-INPUTS が実の入力と既定の ambience.json をつなぎ、G16-GR75-AMBIENCE-CHECK で起動して聴く。
+- Notes(G16-GR75-AMBIENCE): 直し方は、フェードインの終わりだけを見分けて送る形ではなく、環境音の再生では `Update` のたびに音量を正確に比べる形を採った。持つ状態が印 1 つで済み、送れなかったときの送り直しも同じ比較で足りる。3D の層ではリスナーが回っている間、背後の音量倍率の小さな変化でも `SetVoiceVolume` を呼ぶ（層の数だけ・1 `Update` に 1 回まで）。
+- Notes(G16-GR75-AMBIENCE): 差し戻しの例を式で追った値（U24 のコード）。group の無い 3D モノラルの層（`fade_in_ms=1000`、ほかの倍率 1）を雨量 0.00260 で始めて `Update(0.96875)` → 物理ボイス 0.00251875。`SnapTo({Rain=0.00269}, 0.03125)` と `Update(0.03125)` → ミキサーの `SetVolumeExact` が倍率 31/32 で 0.0026059375 を送り、続く `SoundSystem::Update` で倍率 1 の 0.00269 を、差 0.0000840625 でも送る。以後は完全一致で送らない。ミキサーが `SetVolumeExact` を 1 度も呼ばない層（作られてすぐ起き、ゲインが変わらない）でも、フェードインが終わる `Update` で目標に届く。休眠中にフェードインが終わった層は、起きるとき `StartInstanceVoice` がその時点の音量を送る。
+- U7 SoundSystem に休眠で始める再生と、休眠中のループの復帰位相を置き直す口を足す(U1 の差分の当て直し): 着地(直し 0 回)
+- U8 環境音の公開ヘッダと ambience.json の解析・検査を作る(U2 の差分の当て直し): 着地(直し 0 回)
+- U9 環境音のミキサーとゾーンの新しいファイルを空の形で作り、ビルドに登録する: 着地(直し 0 回)
+- U4 AudioZoneComponent とリスナーの位置から勝つゾーンを選ぶ解決器を作る: 着地(直し 0 回)
+- U3 環境音のミキサー本体(曲線の積・平滑・group の等パワー・休眠と復帰・SnapTo・ピッチ・ゾーンの上書き・リバーブの環境)を作る: 着地(直し 1 回)
+- U6 環境音の流れと受入れ・Tick の割当の表を文書にする: 着地(直し 1 回)
+- U5 音声モジュールに環境音のミキサーとゾーンを結線し、タスクの確かめを回す: 着地(直し 0 回)
+### G16-GR75-AMBIENCE 環境音のミキサーと AudioZoneComponent（2026-11-30、run 20261130-005211 の反復 1〜2、完了）
+- Done: 公開の `AmbienceMixer.h`（`AudioEnvironmentSample`・`IAudioEnvironmentSource`・`IAmbienceMixer`）、`AmbienceDefinition`（`*.ambience.json` 版 1 の解析と検査: 存在しない音・ループでない音・3D のステレオ・group の重みが常に 0・曲線の x が単調でない）、`AmbienceMixerImpl`（曲線の積 → 1 次平滑 → group の等パワー → バスごとの `SnapTo` のフェード → −55dB で休眠・−52dB で復帰と固定シードの位相 → ゾーンで屋内度とリバーブの環境を寄せて `SetReverbEnvironment` へ）、`AudioZoneComponent`（Box/Sphere・Indoor・リバーブの上書き・Priority・時定数）と物理に依らない `SelectAudioZone` を足し、音声モジュールに結んだ（`IAudioModule::GetAmbienceMixer()`、`RegisterReflectedTypes`、Tick で足音の後・`SoundSystem::Update` の前に更新）。`SoundSystem` に休眠で始める再生と休眠中のループの復帰位相を置く口を足した。文書は `AudioFlow.md` の「GR75 の環境音」、`TickStages.md` の割り当て表の `AudioZoneComponent`、`GR75Acceptance.md` の環境音の節。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT=0 で `Game.exe` をリンク、エラー 0 件（`.harness/runs/20261130-005211/verify-G16-GR75-AMBIENCE-U5-build.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は各単位で一致。
+- Notes(G16-GR75-AMBIENCE): done-when (4) の `AudioAmbienceTest` は試験を作らない決まりにより作っていない（`Docs/Testing.md` の 3 点も書いていない）。verify の ctest の行は回していない。`Scripts/Test-M9World.ps1 -ContractOnly` は c9226a9b で消えているので回していない。
+- Notes(G16-GR75-AMBIENCE): 採った判断: ゾーンの Priority が同じなら持ち主の ObjectId の小さい方（リスナーの選択と同じ）、それも同じなら登録の早い方。group の全員の重みが 0 に近いときは直前の比を保ち、履歴が無ければ等配分。定義を最初に当てた層は目標のゲインから始める（立ち上がりの傾斜なし）。再読込で消えた層は 0.5 秒（仮）で止める。リバーブの環境は環境音のミキサーが持ち主で、変わったときだけ渡す。ゾーンの箱は持ち主の拡縮を掛けない。`tau_sec` の 0 はパーサーが受け付けない。
+- 人が聴くときの見どころ: 既定の ambience.json と実の入力（天気・時刻・草）がまだ無いので、今はゲームの音は変わらない。G16-GR75-REAL-INPUTS の後に、G16-GR75-AMBIENCE-CHECK で、雨を強めたときの軽い雨から強い雨への移り、屋内のゾーンへ出入りしたときの屋内度とリバーブの寄り（0.8 秒）、時刻・天気の跳びでの `SnapTo` のフェード（1.5 秒）、草地を歩いたときの草擦れを聴く。
+- Done(反復 3、run 20261130-005211): 前回の差し戻しは verify の 3 行目 `Scripts/Test-M9World.ps1 -ContractOnly` が「-File の引数が存在しません」で落ちたもの。台本は 2026-11-14 の c9226a9b(試験だけが使うスクリプトの削除)で消えている。判断役の決定(G16-GR73-BUS-MIXER の判断の 4 項。この項目を名指しで、その行だけ外してよい)は 47d624ff2 で一度当たったが、帳簿をそろえる c522ac355 で行が戻っていた。同じ決定を当て直してその行だけを外し、`status: done` に戻した。実装は 41eb1490 から変えていない。
+- 証拠: ランナーの再検証 `.harness/runs/20261130-005211/recheck-G16-GR75-AMBIENCE-2-1.txt`(今の HEAD の後に回したもの)で、ビルドの行が exit=0・`Game.exe` までリンク・`error C`/`error LNK` は 0 件。ctest の行は試験を回さない決まりで回していない(`-2-2.txt`)。撮影・計測の確かめは回さない決まり。
+- U10 休眠で始める再生の入口に送り先のバスを足し、環境音の層の bus を渡す: 着地(直し 0 回)
+- U11 group の重みが常に 0 かを、各入力の有効範囲の中で判定する: 着地(直し 0 回)
+- U13 差し戻しの直しに合わせて環境音の文書を直す: 着地(直し 0 回)
+- U12 ミキサーの SnapTo の標本の保持・group の等パワーのフェード・bus の変わる再読込・ゾーンの平滑の独立を直し、タスクの確かめを回す: 着地(直し 0 回)
+- Done(反復 4、run 20261130-005211): 評価の差し戻し 5 件を直した。(1) `SnapTo` の標本をフェードが終わる Update まで `IAudioEnvironmentSource` より優先して目標に使い、次の Update から供給元に戻す。(2) `SnapTo` のフェード中、group の層は二乗ゲインを補間して group 内で二乗和 1 に正規化する（フェード中も Σg² = 1）。(3) 休眠で始める再生 `PlayGlobalDormant` / `PlayAtDormant` に送り先のバスを渡し、層の `bus` を初回の再生と休眠からの復帰の出力先にした。再読込で `bus` が変わった層は重みの履歴を保って鳴らし直す。(4) 屋内度とリバーブの平滑から `SnapTo` の即時を外し、ゾーンの時定数で寄せ続ける。(5) `GroupZeroWeight` を各入力の有効範囲（`rain` などは [0, 1]、`wind_speed` は [0, +∞)、`time_of_day_hours` は [0, 24)）の中で判定する。`AudioFlow.md` と `GR75Acceptance.md` を合わせた。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT=0 で `Game.exe` をリンク、エラー 0 件（`.harness/runs/20261130-005211/verify-G16-GR75-AMBIENCE-U12-build.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は全単位で一致。verify の ctest の行は試験を回さない決まりで回していない。
+- Notes(G16-GR75-AMBIENCE): 採った判断: `SnapTo` の標本を保つ間に `SetEnvironmentSample` を呼ぶと、その値が目標になる（供給元より優先）。`bus` が変わる再読込では前の音を 0.5 秒でフェード停止して新しいバスで鳴らし直すので、その 0.5 秒は新旧が重なる。
+- 人が聴くときの見どころ: 既定の ambience.json と実の入力がまだ無いので、今はゲームの音は変わらない。G16-GR75-AMBIENCE-CHECK で、`SnapTo` で天気を跳ばしたときに雨の 2 層が途中で痩せずに移るか、屋内のゾーンで天気を切り替えても響きと屋内度が跳ばないか、`ambient` のバスを下げると環境音の層がすべて下がるかを聴く。
+- U14 SnapTo の標本の専用の保持と group の無音の閾値の検査に合わせて環境音の文書を直す: 着地(直し 0 回)
+- U15 SnapTo の標本をミキサーが専用に保ち、group の重みの検査を実行時と同じ float の積と共有の無音の閾値で行い、タスクの確かめを回す: 着地(直し 0 回)
+## G16-GR75-AMBIENCE 差し戻しの直し（2026-11-30、run 20261130-055946・反復 1、完了）
+- Done: 反復 4 の評価の差し戻し 2 件を直した。(1) `SnapTo` の標本をミキサーが専用に保ち（`m_SnapSample`）、フェードが終わる Update まで `SetEnvironmentSample`・`IAudioEnvironmentSource` のどちらの値が来てもその標本から各層の目標を求める。フェード中は層の重みの平滑を飛ばすので、フェードの終わりの Update の各層のゲインは目標（group は正規化後のゲイン）に一致する。通常の入力はフェードが終わった次の Update から効く。(2) group の無音の閾値を `kAmbienceGroupSilenceWeight`（1e-6、`Private/Audio/AmbienceDefinition.h`）にして検査と実行時の正規化で共有し、`AmbienceLayerDefinition::EvaluateMaxWeight()`（各曲線の有効範囲内の最大値を `EvaluateWeight` と同じ順序・float で掛けて [0,1] に丸める）が group のどの層でも閾値以下なら `GroupZeroWeight` で拒否する。新しいファイルの名前空間の閉じのコメントを日本語にした。`AudioFlow.md`・`GR75Acceptance.md` を同じ中身に直した。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT=0 で `Game.exe` をリンク、`error C`/`error LNK`/`error MSB` 0 件（`.harness/runs/20261130-055946/verify-G16-GR75-AMBIENCE-U15-build.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。verify の ctest の行は試験を回さない決まりにより回していない。
+- Notes(G16-GR75-AMBIENCE): 反復 4 の Notes の「`SnapTo` の標本を保つ間に `SetEnvironmentSample` を呼ぶと、その値が目標になる」は取り消し。今は SnapTo の標本がフェードの終わりまで目標を決め、手動の標本はフェードの後に効く。屋内度は今までどおりゾーンの時定数で寄せ、フェード中の目標はその屋内度で評価する。
+- 人が聴くときの見どころ: 前と同じ。既定の ambience.json と実の入力がまだ無いので、今はゲームの音は変わらない。G16-GR75-AMBIENCE-CHECK で、`SnapTo` で天気を跳ばした直後に手動の標本を変えても、指定の秒数で切替後の音に着くかを聴く。
+- U16 group の無音の判定を検査と実行時で同じ「層の最大の重み」にそろえ、タスクの確かめを回す: 着地(直し 0 回)
+## G16-GR75-AMBIENCE 差し戻しの直し（2026-11-30、run 20261130-055946・反復 2、完了）
+- Done: 反復 1 の評価の差し戻しを直した。group の無音の判定が、定義の検査（層ごとの最大の重みと閾値）と実行時（平滑後の重みの二乗和の平方根と閾値）で違う量を見ていたので、実行時も group の層の平滑後の重みの最大で無音を判定するようにした（正規化の割り算は今のまま二乗和の平方根）。閾値との比べ方は `ExceedsAmbienceGroupSilence`（`Private/Audio/AmbienceDefinition.h`）1 つにまとめ、検査と実行時の両方から呼ぶ。これで「group のどの層でも最大の重みが閾値以下」で拒否する条件が、実行時にどの入力でも無音になる条件とちょうど一致する（例: 同じ group の `[[0, 6e-7]]` と `[[0, 9e-7]]` の 2 層は拒否し、実行時でも無音の扱い）。公開ヘッダの `GroupZeroWeight` の説明・`AudioFlow.md`・`GR75Acceptance.md` を同じ中身に直した。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT=0 で `Game.exe` をリンク、`error C`/`error LNK`/`error MSB` 0 件（`.harness/runs/20261130-055946/verify-G16-GR75-AMBIENCE-U16-build.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。verify の ctest の行は試験を回さない決まりにより回していない。
+- Notes(G16-GR75-AMBIENCE): 判定の量を検査の側（done-when が名指しする層ごとの最大の重み）に合わせ、実行時の側を変えた。最大の重みが閾値を超えれば二乗和の平方根も超えるので、正規化の割り算は今までどおり安全。閾値の値（1e-6）は変えていない。
+- 人が聴くときの見どころ: 前と同じ。既定の ambience.json と実の入力がまだ無いので、今はゲームの音は変わらない。G16-GR75-AMBIENCE-CHECK で聴く。
+- U17 group の無音の閾値を厳密な 0 にし、検査・実行時・公開ヘッダ・文書の記述をそろえ、タスクの確かめを回す: 着地(直し 0 回)
+## G16-GR75-AMBIENCE 人の判断による再開（2026-11-30、run 20261130-064843・反復 1、完了）
+- Done: 人の判断に従い、group の無音の閾値 `kAmbienceGroupSilenceWeight`（`Private/Audio/AmbienceDefinition.h`）を 1e-6 から厳密な 0 にした。定義の検査は、各曲線の有効範囲内の最大値を実行時の `EvaluateWeight` と同じ順序・float で掛けた層の最大の重みが group のどの層でも 0（float の積が 0 に丸まる場合を含む）のときだけ `GroupZeroWeight` で拒否し、正の重みの層が 1 つでもあれば受理する。実行時は group の層の平滑後の重みの最大が 0 を超えれば二乗和の平方根（double）で割って正規化し、全層が 0 のときだけ直前のゲイン比を保つ（履歴が無ければ等配分）。判定は `ExceedsAmbienceGroupSilence` と値 0 の定数を検査と実行時で共有する。公開ヘッダの `GroupZeroWeight` と `Gain` の説明、`GroupZeroWeight` の診断文、`AudioFlow.md`・`GR75Acceptance.md` をこの判定に合わせた（同じ group の `[[0, 6e-7]]` と `[[0, 9e-7]]` の 2 層は受理され、`(0.5547002, 0.8320503)` で鳴る）。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が BUILD_EXIT=0 で `Game.exe` をリンク、`error C`/`error LNK`/`error MSB` 0 件（`.harness/runs/20261130-064843/verify-G16-GR75-AMBIENCE-U17-build.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。verify の ctest の行は試験を回さない決まりにより回していない。試験は作っていない（done-when の書き換えどおり）。
+- Notes(G16-GR75-AMBIENCE): 既知の限界として `GR75Acceptance.md` に 2 点を書いた。等パワーの group は全体の音量を持たないので、全層の入力が 0 に向かっても直前の比で鳴り続ける（雨が止んでも雨の group は消えない。消えるべき層を group に入れないなど、G16-GR75-REAL-INPUTS のデータの作り方で扱う）。1e-6 以下のような極小の重みだけの group も拒否されず、比で等パワーに鳴る。
+- 人が聴くときの見どころ: 既定の ambience.json と実の入力がまだ無いので、今はゲームの音は変わらない。G16-GR75-AMBIENCE-CHECK で、雨を止めたときに雨の group の層が消えるか（group に入れた層は直前の比で鳴り続ける）を聴く。
