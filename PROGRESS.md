@@ -15505,3 +15505,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U27 知覚のスモークの名前から題材を外し、入場で知覚の描画を有効にする: 着地(直し 0 回)
 - U25 聴覚の採用下限を設け、聴覚の探索半径を感度込みの倍精度の上界にする: 着地(直し 1 回)
 - U28 知覚の文書を聴覚の採用下限・ヒントの方位の補間・スモークの描画に合わせ、仕上げのビルドを通す: 着地(直し 0 回)
+## G13-GR24-PERCEPTION-SERVICE 評価の差し戻しへの対応（2026-12-12、run 20261212-162549 の反復 2、完了）
+- Done: 聴覚に採用の下限 `stimulus.minHearingStrength`（既定 0.05、仮）を足し、`EvaluateHearingStimulus` は感度を掛けた強さが下限未満なら 0 にする。`ComputeHearingSearchRadius` は、聞き手の聴覚の感度と下限から、遮蔽・マスキング無し・風の係数が最大の聴覚量の上界が下限に届く水平距離を、距離の利得 `g(d)` を逆に解いて倍精度で求める（単精度の丸めの余裕つき。上界が有限にならないか 2000 m 以上なら全件走査）。知覚者とヒントの両方で、外部の騒音・動きの騒音の個別の判定と近傍の格子の半径にこれを使う。既定の調整値・感度 1 の格子の半径は約 447 m（可聴半径 80 m の約 5.6 倍。前は 128 m）。
+- Done: プレイヤー向けのヒントの水平方向を、線形補間から方位角の最短の差の補間に替えた（ちょうど反対なら X 軸から Z 軸へ回る）。180 度反転で前の方位に固まらない。`PerceptionScheduler::RemoveQueuedWork` は見つかったときだけ消す。
+- Done: `--ai-perception-smoke` の識別子から題材の動物の名前を外し（`VisibleSubjectId`・`ScentSubjectId`・`SpawnSubject`）、入場で `SetPerceptionDebugDrawEnabled(true)`、退場で `false` に戻す。AIModule.md を合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）を全単位を含む先頭（bfd7a5c）から回し、終了コード 0、`error C`・`error LNK` 0 件、`Game.vcxproj -> ...\Game\Debug\Game.exe` までリンク（`.harness/runs/20261212-162549/verify-Game-Debug-iter2.txt`）。触ったファイルの `git diff --numstat` と `--ignore-cr-at-eol` は一致。試験・Game の起動・撮影は回していない（決まり）。
+- 人が見るときの見どころ: `--ai-perception-smoke` に入ると知覚の描画が出る（視線の赤=固体で遮蔽・黄=物理が判定できず見える扱い・緑=見える、視野の両端の白線、風向の青線）。原点の観測者から +X 8 m の伏せた対象への視線と、x=180〜220 m の嗅覚の組の風向を見る。
+- Next: ランナーの評価者の反証（2 周目）。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
+- Notes: 聴覚の下限 0.05 は嗅覚・ヒントの下限にそろえた仮の値。前の候補の絞り込み（可聴半径 × 1.6）より聴覚の組が遠くまで増えるので、多数の音源がある場面では予算の内で知覚者の更新の間隔が延びうる（未計測）。
