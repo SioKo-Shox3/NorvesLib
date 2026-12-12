@@ -2,6 +2,7 @@
 #include "Cinematic/TimelineEditModelInternal.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace NorvesLib::Modules::Cinematic
@@ -81,8 +82,12 @@ namespace NorvesLib::Modules::Cinematic
 
     bool TimelineEditModel::AddKey(const TimelineChannelRef& channel, TimelineTick tick, const TimelineKeyValue& value)
     {
-        if (!HasChannel(channel) || value.Type != GetTimelineChannelValueType(channel.Channel) ||
-            !TimelineEditInternal::IsUsableKeyValue(value) || !IsTimelineTickInRange(tick))
+        return AddKeys(tick, {{channel, value}});
+    }
+
+    bool TimelineEditModel::AddKeys(TimelineTick tick, const Container::VariableArray<TimelineKeyEdit>& keys)
+    {
+        if (keys.empty() || !IsTimelineTickInRange(tick))
         {
             return false;
         }
@@ -92,18 +97,33 @@ namespace NorvesLib::Modules::Cinematic
             return false;
         }
 
+        for (auto it = keys.begin(); it != keys.end(); ++it)
+        {
+            if (!HasChannel(it->Channel) || it->Value.Type != GetTimelineChannelValueType(it->Channel.Channel) ||
+                !TimelineEditInternal::IsUsableKeyValue(it->Value))
+            {
+                return false;
+            }
+            if (std::any_of(keys.begin(), it, [&](const auto& previous) { return previous.Channel == it->Channel; }))
+            {
+                return false;
+            }
+        }
+
         Timeline edited = m_Timeline;
         bool bChanged = false;
-        TimelineEditInternal::VisitChannel(edited, channel, [&](auto& target)
+        for (const auto& key : keys)
         {
-            bChanged = WriteKeyValue(target, snapped, value, true);
-        });
-        if (!bChanged)
-        {
-            return false;
+            TimelineEditInternal::VisitChannel(edited, key.Channel, [&](auto& target)
+            {
+                if (WriteKeyValue(target, snapped, key.Value, true))
+                {
+                    TimelineEditInternal::SyncFocusModeWithDistance(edited, key.Channel);
+                    bChanged = true;
+                }
+            });
         }
-        TimelineEditInternal::SyncFocusModeWithDistance(edited, channel);
-        return CommitEdit(std::move(edited));
+        return bChanged && CommitEdit(std::move(edited));
     }
 
     bool TimelineEditModel::MoveKeys(TimelineTick deltaTicks)
@@ -264,5 +284,32 @@ namespace NorvesLib::Modules::Cinematic
         }
         TimelineEditInternal::SyncFocusModeWithDistance(edited, key.Channel);
         return CommitEdit(std::move(edited));
+    }
+
+    bool TimelineEditModel::SetBezierHandles(const TimelineKeyRef& key, TimelineBezierHandle tangentIn, TimelineBezierHandle tangentOut)
+    {
+        const auto isValid = [](TimelineBezierHandle handle)
+        {
+            return std::isfinite(handle.X) && handle.X >= 0.0f && handle.X <= 1.0f && std::isfinite(handle.Y);
+        };
+        if (!isValid(tangentIn) || !isValid(tangentOut))
+        {
+            return false;
+        }
+
+        Timeline edited = m_Timeline;
+        bool bChanged = false;
+        VisitExistingKey(edited, key, [&](auto& target, int32_t index)
+        {
+            auto& existing = target.Keys[index];
+            if (existing.TangentIn.X != tangentIn.X || existing.TangentIn.Y != tangentIn.Y ||
+                existing.TangentOut.X != tangentOut.X || existing.TangentOut.Y != tangentOut.Y)
+            {
+                existing.TangentIn = tangentIn;
+                existing.TangentOut = tangentOut;
+                bChanged = true;
+            }
+        });
+        return bChanged && CommitEdit(std::move(edited));
     }
 } // namespace NorvesLib::Modules::Cinematic
