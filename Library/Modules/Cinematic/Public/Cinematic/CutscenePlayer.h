@@ -51,6 +51,11 @@ namespace NorvesLib::Modules::Cinematic
         bool Resume();
         /// 再生中または一時停止中に、イベントを送らず指定時刻の状態を反映する。
         bool Seek(TimelineTick tick);
+        /// 再生中か一時停止中に、アクターの一覧と requires が同じタイムラインへ差し替え、今の時刻を新しい長さで丸めて
+        /// event を出さずに反映する（Seek と同じ経路）。編集の道具が借用を保ったまま編集の結果を見せるために使う。
+        /// アクターの一覧（名前・出どころ・資産・終わりの扱い）か requires が違う、状態が合わない、ホストの処理中からの再入なら、
+        /// 差し替えずに false を返す。そのときは呼び出し側が Abort してから Play し直す。
+        bool ReplaceTimeline(Timeline timeline);
         /// 終端までの経路を決めて終了の状態を書き、onSkip=run の項目を順に送ってアクターを返す。
         /// 経路が終端に届かなければ中断する。準備中なら実行を予約する。
         bool Skip();

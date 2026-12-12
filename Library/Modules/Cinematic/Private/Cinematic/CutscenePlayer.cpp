@@ -19,6 +19,22 @@ namespace NorvesLib::Modules::Cinematic
             ~PlaybackOperation() { Busy = false; }
             bool& Busy;
         };
+
+        bool HasSameActorsAndAssets(const Timeline& current, const Timeline& replacement)
+        {
+            if (current.Actors.size() != replacement.Actors.size())
+                return false;
+            for (size_t i = 0; i < current.Actors.size(); ++i)
+            {
+                const auto& a = current.Actors[i];
+                const auto& b = replacement.Actors[i];
+                if (a.Name != b.Name || a.Source != b.Source || a.Asset != b.Asset || a.OnEnd != b.OnEnd)
+                    return false;
+            }
+            return current.Requires.Models == replacement.Requires.Models &&
+                   current.Requires.Clips == replacement.Requires.Clips &&
+                   current.Requires.Audio == replacement.Requires.Audio;
+        }
     }
 
     CutscenePlayer::CutscenePlayer(const CutscenePlayerSettings& settings) : m_Settings(settings) {}
@@ -181,6 +197,26 @@ namespace NorvesLib::Modules::Cinematic
             return false;
         PlaybackOperation operation(m_bBusy);
         m_Tick = std::clamp(tick, TimelineTick{0}, std::max(m_Timeline.Duration, TimelineTick{0}));
+        m_TickRemainder = 0.0;
+        m_Actors.ValidateLiveness(*m_Host);
+        if (!ApplyPendingAbort())
+        {
+            WriteFrame(true);
+            ApplyPendingAbort();
+        }
+        return true;
+    }
+
+    bool CutscenePlayer::ReplaceTimeline(Timeline timeline)
+    {
+        if (RejectReentry("ReplaceTimeline") || (m_State != CutscenePlayerState::Playing && m_State != CutscenePlayerState::Paused))
+            return false;
+        if (!HasSameActorsAndAssets(m_Timeline, timeline))
+            return false;
+
+        PlaybackOperation operation(m_bBusy);
+        m_Timeline = std::move(timeline);
+        m_Tick = std::clamp(m_Tick, TimelineTick{0}, std::max(m_Timeline.Duration, TimelineTick{0}));
         m_TickRemainder = 0.0;
         m_Actors.ValidateLiveness(*m_Host);
         if (!ApplyPendingAbort())
