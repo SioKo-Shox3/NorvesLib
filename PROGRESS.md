@@ -14127,3 +14127,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い。Game を起動するとログに `RANDOM_MASTER_SEED seed=<n> source=clock` が 1 行出て、`--seed=<n>` を付けると `source=arg` になる。
 - Next: GPU と CPU のハッシュの一致と起動のシードのログを実機で確かめる作業は `G18-GR126-CHECK` に残っている。ゲームプレイ・AI の乱数は `GEngine->GetRandomStreams().GetStream(ERandomStreamId::Gameplay)` などから引く。
 - Notes: 非正規化数（|x| < 1.2e-38）の座標とセルの大きさは正確な floor を求めずセル 0 とする。GPU は非正規化数を 0 に切り捨てることがあり、切り捨てた座標は ±0 でセル 0 に入るので、正確な floor にすると負の非正規化数で CPU が -1・GPU が 0 と食い違う。今の規定なら CPU と GLSL がどの入力のビット列でも同じセルを返す。done-when の (5) の試験（`RandomStreamTest`・`RandomHashTest`・`RandomHashVulkanTest`）は、試験を作らない・回さない決まりにより外した。
+- U5 BootConfig に起動の前の確かめの口を足し、AppLauncher で初期化の前に呼ぶ(U1 の切り直し): 着地(直し 0 回)
