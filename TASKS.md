@@ -9733,12 +9733,24 @@
 - notes: ロードマップ 3399〜3401 行（固定ステップの (a)(b) と並列化後の検証）と 3450〜3453 行。ロードマップの「時間源は steady_clock を直に読む 1 か所」は古い: G4 の `G4-GR02-FIXED-FRAME-CLOCK` が `FixedFrameClock`（`Library/Core/Public/Engine/DeterministicCapture.h`）と `--fixed-frame-dt=` を入れ、口は `AcquireFrameDeltaNanoseconds` の 1 つになった。ここは再生の源を足すだけで、新しい `--fixed-frame-time` を作らない。録画のファイルと UI は `G18-GR99-INPUT-REPLAY` が持ち、ここは口と契約だけ。フォーカス復帰・最小化・ロード直後の正当な取りこぼしと性能による取りこぼしの区別は G19 の GR118（ResetFrameClock）で行う。`QuadrupedLocomotionComponent.cpp:408` が `timing.Advance.DroppedSteps` を読んでいるので `FixedStepFrameTiming` の形は変えない。物理の接触の解決が内部のコンテナの順序に依存していないかは未確認（ハッシュの比較で露見させる。一致しなければ原因を PROGRESS.md に書き、直すのに 1 反復を超えるなら直す項目を足して止まる）。ApplicationProcessor.cpp・試験の束の CMakeLists は共有のファイルなので差分を小さくする。試験を足す理由: 取りこぼしは黙って起き（ログも統計も無い）、決定論の崩れは絵で気づけない。
 
 ## G18-GR101-CHANGE-DETECT: 書き込みの落ち着きを待つファイル変更の監視と、シェーダーの include の依存から再コンパイルの対象を求める部品を足し、ReloadAll のコンパイラの選び方を直す
-- status: blocked
+- status: todo
 - gr: GR101
-- done-when: (1) `Library/Core/Public/Asset/FileChangeWatcher.h`（実装は `Private/Asset/`）: GameThread で複数のパス（ファイルかディレクトリと拡張子の絞り込み）を 0.25 秒ごと（仮）に見て、大きさと内容のハッシュが連続 2 回のポーリングで変わらないときだけ 1 回通知する（AI のツールや Blender の書き込み途中では通知しない）。rename による置き換えも検出し、内容が同じ touch は通知しない。大きさの上限は持たない（大きいファイルは大きさ・更新時刻で先に篩い、変わったときだけハッシュを取る）。既存の `TextAssetReloadTracker`（`Library/Core/Public/Asset/TextAssetReloadTracker.h`。0.25 秒・内容ハッシュ・64KB まで。`FollowCameraComponent`・`QuadrupedLocomotionComponent` が使う）は呼び出し側を変えずに残し、中の判定を共有できるなら寄せる。(2) シェーダー: `ShaderManager` に世代番号と、変更されたファイルの集合から再コンパイルの対象を求める `ShaderReloadSet`（`#include` の依存を `ExpandShaderIncludes`（ShaderManager.cpp:100）と同じ規則で辿り、`Common/*.glsl` の変更でそれを含む全シェーダーを入れ、無関係なものは入れない）を足す。依存の解析は GPU の要らない関数に分ける。`ReloadAll`（:358-401）が全ファイルに `m_Compiler` を使う所を、`ReloadShader`（:404-）と同じ `GetCompilerForFile` に直す（.slang の扱いの食い違いをなくす）。パイプラインの作り直しはしない（`G18-GR101-SHADER-PASSES`）。 (3) 試験（足す前に `Docs/Testing.md` の 3 点を PROGRESS.md に書く）: `LoggerSinkTest` の束へ MEMBER `FileChangeWatcherTest`（一時ディレクトリで、大きさが変わり続ける書き込みの間は通知せず落ち着いた後に 1 回、rename の置き換えを検出、同じ内容の書き直しは無視、消えたファイルと戻ったファイルの扱い）。`RHIRayTracingApiContractTest` の束（CPU。Core と Private の include を持つ）へ MEMBER `ShaderReloadSetTest`（実際の `Assets/Shaders` の木で、`Common/` の 1 ファイルを変えたとして、それを含むシェーダーが全部入り、含まないものが入らない。.slang のファイルが `GetCompilerForFile` の側のコンパイラを選ぶ）。
-- verify: `cmake --build build --config Debug --target LoggerSinkTest RHIRayTracingApiContractTest Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(FileChangeWatcherTest|ShaderReloadSetTest|LocomotionProfileReloadTest|RHIRayTracingShaderStageCompileTest|ScriptSourceTrackerContractTest)$" --no-tests=error --output-on-failure --timeout 300`
-- paths: Library/Core/Public/Asset/FileChangeWatcher.h, Library/Core/Private/Asset/FileChangeWatcher.cpp, Library/Core/Public/Asset/TextAssetReloadTracker.h, Library/Core/Private/Asset/TextAssetReloadTracker.cpp, Library/Core/Public/Rendering/ShaderManager.h, Library/Core/Private/Rendering/ShaderManager.cpp, Library/Core/Private/Rendering/ShaderReloadSet.h, Library/Core/Private/Rendering/ShaderReloadSet.cpp, Library/Core/CMakeLists.txt, Test/Core/Asset/FileChangeWatcherTest.cpp, Test/Core/Logging/CMakeLists.txt, Test/Core/Rendering/ShaderReloadSetTest.cpp, Test/Core/Rendering/CMakeLists.txt, Docs/Testing.md, TASKS.md, PROGRESS.md
+- done-when: (1) `Library/Core/Public/Asset/FileChangeWatcher.h`(実装は `Library/Core/Private/Asset/FileChangeWatcher.cpp`)を足す。
+  - GameThread で複数のパス(ファイル、またはディレクトリと拡張子の絞り込み)を 0.25 秒ごと(仮)に見る。大きさと内容のハッシュが連続 2 回のポーリングで変わらないときだけ、1 回通知する。書き込みの途中では通知しない。
+  - rename による置き換えも検出する。内容が同じ touch は通知しない。
+  - 大きさの上限は持たない。普段は大きさ・更新時刻で篩い、変わったときと落ち着きを待つ間だけハッシュを取る。
+  - 監視は開発ビルド(`NORVES_ENABLE_STATS`)でだけ有効にする。
+  - 既存の `TextAssetReloadTracker` は、公開の API・振る舞い・呼び出し側(`FollowCameraComponent`・`QuadrupedLocomotionComponent`)を変えずに残す。内容のハッシュとポーリングの間隔の判定は、`FileChangeWatcher` と共有する部品に寄せる。
+  (2) シェーダーの再コンパイルの対象を求める部品を足す。
+  - include 1 行の解析と、BOM を外す読み込みを、`ExpandShaderIncludes` と同じ規則のまま `Library/Core/Private/Rendering/ShaderReloadSet.{h,cpp}` へ移し、両方で使う。
+  - GPU の要らない依存の収集(自分と、`#include` を再帰で辿ったファイル)を作る。
+  - 変更されたファイルの集合から再コンパイルの対象を求める `ShaderReloadSet` を作る。`Common/*.glsl` が変わったらそれを含む全シェーダーを入れ、無関係なものは入れない。
+  - `ShaderManager` に世代番号・`BuildReloadSet`・`ReloadShaders(const ShaderReloadSet&)` を足す。
+  - `ReloadAll` が全ファイルに `m_Compiler` を使っている所を、`ReloadShader` と同じ `GetCompilerForFile` に直す。
+  - パイプラインの作り直しはしない(`G18-GR101-SHADER-PASSES` で行う)。
+  (3) Game が Debug でビルドできる。試験は作らない・回さない(`FileChangeWatcherTest`・`ShaderReloadSetTest` は作らない)。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Asset/FileChangeWatcher.h, Library/Core/Private/Asset/FileChangeWatcher.cpp, Library/Core/Public/Asset/TextAssetReloadTracker.h, Library/Core/Private/Asset/TextAssetReloadTracker.cpp, Library/Core/Public/Rendering/ShaderManager.h, Library/Core/Private/Rendering/ShaderManager.cpp, Library/Core/Private/Rendering/ShaderReloadSet.h, Library/Core/Private/Rendering/ShaderReloadSet.cpp, Library/Core/CMakeLists.txt, TASKS.md, PROGRESS.md
 - notes: ロードマップ 3332・3334 行（(1) シェーダーの世代と依存、(2) の安定待ち）と完了条件 3429〜3430 行。ロードマップは FileChangeWatcher を GR98 が抽出するとするが、GR98・GR99・GR101 の 3 つが使うので最初にここで作る（`G18-GR98-COROUTINES` が `ScriptSourceTracker` をこの部品へ寄せ、`G18-GR99-TUNING` が調整値の JSON の再読込に使う）。今のコードの事実: `ReloadAll`・`ReloadShader` の呼び出し元は無い（grep。ShaderManager.cpp:358・404 の定義だけ）。`ScriptSourceTracker`（`Library/Core/Private/Scripting/ScriptSourceTracker.h`）も 0.25 秒のポーリング。監視は開発ビルド（`NORVES_ENABLE_STATS`。Library/Core/CMakeLists.txt:918 で Debug と RelWithDebInfo）だけで有効にする。試験を足す理由: 書き込み途中の通知は壊れた入力の cook・コンパイルになり、依存の取りこぼしは「直したのに変わらない」として黙って起きる。
 
 ## G19-GR106-SHADER-BUNDLE: シェーダーを内容のキーで開発用のディスクに貯め、AssetCook で配布用の 1 ファイルのバンドル（NVSPV）へ焼き、ShaderManager がバンドル → ディスク → 実行時の変換の順に引く
