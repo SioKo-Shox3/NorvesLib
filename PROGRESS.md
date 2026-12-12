@@ -13232,3 +13232,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証（IWindow・IApplication の Public API が変わったので危険地帯）。
 - Notes: 既知の限界: 閉じる要求の時刻は要求ごとには測らず、メッセージを回した後にフレームごとに 1 回測った値でまとめて扱う。WM_CLOSE はスレッドがメッセージを回して DefWindowProc が SC_CLOSE を処理したときにしか届かないので、1 回の回しの中の要求どうしの差は ms の単位で、上限（既定 10 秒）よりずっと短い。そのため同じフレームに 2 件届いて 1 件目が Defer なら、2 件目は上限の内として確認を待たずに終える。回数は `WM_CLOSE` を受けた窓の後片付け（`WM_NCDESTROY`）で 0 に戻すので、登録を外す前に破棄した窓の取り出していない要求は捨てる。
 - U12 Game の起動シーンの判定で未定義の option を使うログ 2 行を直し、Debug の Game のビルドを通す: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 完了条件の写しと仕上げ（2026-12-13、run 20261213-020957・反復 1。上の U12 はこの項目の単位）
+- Done: 作業ブランチの `TASKS.md` の本項目の done-when・verify・paths を、統合ブランチの文面（判断役の書き換えの後）にそろえた。今のコードを新しい (1)〜(5) と照らし合わせ、ずれが無いことを確かめた（`ConsumeCloseRequests()` は引数なしで回数を返して 0 に戻す。時刻は `PumpMessages` の後にフレームで 1 回だけ取り、上限の内かどうかはそのフレームの時刻と保留を記録したフレームの時刻の差で決める。上限 0 以下は 0 に丸めて、保留中の次の要求で時間に関わらず `RequestExit(0)`。閉じる要求の経路にメモリの確保と try/catch は無い）。前の節の古い記述（`ConsumeCloseRequest`・受信時刻の列・確保の失敗の扱い・試験 (6)）には、後の節で作り直したことを書き添えた。仕上げのビルドで、分岐元（df615a0d4）から `GameApplicationHandler::ResolveStartupScene` の `--ai-nav-smoke` の分岐のログ 2 行が未定義の `option` を参照し、Debug の Game が C2065 で落ちていたので、引数を `"--ai-nav-smoke"` に直した（統合ブランチでは後の変更でこの分岐が書き直されて直っている）。
+- 証拠: `.harness/relay/G15-GR119-WINDOW-EVENTS.verify/verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0・エラー 0 で `Core.lib`・`NorvesModule_Audio.lib`・`Game.exe` まで生成。警告は shaderc の LNK4099 と変えていないファイルの既存のものだけ）。U12 を当てる前の同じコマンドは `GameApplicationHandler.cpp` の C2065 が 2 件で落ちた。2 通りの numstat は `TASKS.md`・`PROGRESS.md`・`GameApplicationHandler.cpp` で一致。verify の ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、Alt+Tab・最小化でゲームの時間と音が止まり、戻ると動き出す。× ボタンではすぐ終わる（Game の handler は既定の AllowExit）。
+- Next: ランナーの評価者の反証（IWindow・IApplication・IApplicationHandler の Public API）。統合ブランチの取り込み直しはタスクボードに任せる（`ApplicationProcessor.cpp`・`IApplicationHandler.h`・`AudioDomain.cpp`・`PROGRESS.md` に加えて `GameApplicationHandler.cpp` の 2 行も衝突する。後者は統合ブランチ側の書き直しを採ればよい）。
+- Notes: 既知の限界は前の節のとおり（閉じる要求の時刻はフレームごとに 1 回測った値でまとめて扱い、要求ごとの受信の間隔は測らず保証もしない）。上限 0 以下のときは、保留中の次の要求で時間に関わらず確認を待たずに終える。
