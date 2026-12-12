@@ -35,6 +35,7 @@ namespace NorvesLib::Modules::AI::Perception
         float SmellDetectionConcentration = 0.1f; ///< 嗅覚の強さ 1 に相当する濃さ（源の強さと同じ単位）。
         float SolidRayClearanceMeters = 0.02f; ///< 固体へのレイを可視点の手前で止める余裕（m）。
         float MinSmellStrength = 0.05f; ///< 嗅覚の刺激として採る強さの下限。
+        float MinHearingStrength = 0.05f; ///< 聴覚の刺激として採る強さの下限。
     };
 
     /// プレイヤー向けのヒントの調整値。既定値はすべて仮の値。

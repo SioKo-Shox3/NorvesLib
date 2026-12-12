@@ -42,15 +42,17 @@ namespace NorvesLib::Modules::AI::Perception
 
     struct HearingStimulus
     {
-        float Strength = 0.0f; ///< clamp(Intensity × 感度, 0, 1)。
+        float Strength = 0.0f; ///< clamp(Intensity × 感度, 0, 1)。MinHearingStrength 未満なら 0。
         Math::Vector3 PerceivedDirection; ///< 聞き手から感じた音源への水平単位ベクトル。
         float DirUncertainty = 0.0f; ///< 方向の不確かさ（rad）。
         Core::Scene::EPhysicsSceneQueryResult QueryResult = Core::Scene::EPhysicsSceneQueryResult::InvalidArgument;
     };
 
-    /// EvaluateHearing の方向・不確かさ・照会結果を保ち、強さを感度で換算する。感度が非有限・負なら強さは 0。
+    /// EvaluateHearing の方向・不確かさ・照会結果を保ち、強さを感度で換算する。
+    /// 感度・採用の下限が正の有限値でない場合や、換算した強さが下限未満の場合は強さを 0 とする。
     HearingStimulus EvaluateHearingStimulus(const Core::Scene::AcousticTransmissionEvaluator& evaluator,
-                                           const HearingQuery& query, float sensitivity, const HearingTuning& tuning);
+                                           const HearingQuery& query, float sensitivity, const HearingTuning& tuning,
+                                           const StimulusTuning& stimulus);
 
     struct SmellStimulus
     {
@@ -63,10 +65,16 @@ namespace NorvesLib::Modules::AI::Perception
     SmellStimulus EvaluateSmellStimulus(const SmellQuery& query, float sensitivity, const SmellTuning& smell,
                                         const StimulusTuning& stimulus);
 
-    /// 上界を絞れないか、この半径（m）以上を探す必要があるときの戻り値。呼び出し側は近傍検索をやめて全件を走査する。
-    inline constexpr float kMaxSmellSearchRadiusMeters = 2000.0f;
+    /// 聴覚・嗅覚の上界を絞れないか、この半径（m）以上を探すときの戻り値。距離で候補を絞らず全件を走査する。
+    inline constexpr float kMaxStimulusSearchRadiusMeters = 2000.0f;
+
+    /// すべての入力について、聴覚の採用下限に届く水平距離の上界（m）を返す。
+    /// 上界が有限にならないか、全件走査の基準以上なら kMaxStimulusSearchRadiusMeters を返す。
+    double ComputeHearingSearchRadius(const HearingTuning& hearing, const StimulusTuning& stimulus, double loudnessMeters,
+                                      double referenceDistanceMeters, double sensitivity);
+
     /// 源の強さと感度を別々に受け、濃さと強さが単精度への丸めで採用下限に届く分も含めて水平距離の上界を返す。
-    /// 丸めの余裕を引いた濃さの下限が正にならない場合も kMaxSmellSearchRadiusMeters を返し、全件走査を使わせる。
+    /// 丸めの余裕を引いた濃さの下限が正にならない場合も kMaxStimulusSearchRadiusMeters を返し、全件走査を使わせる。
     double ComputeSmellSearchRadius(const SmellTuning& smell, const StimulusTuning& stimulus, double sourceStrength, double sensitivity);
 
     /// 動きの可聴半径（m）= min(MaxLoudnessMeters, MetersPerSpeed × 速さ × 係数 × 10^(表面の dB / 20))。

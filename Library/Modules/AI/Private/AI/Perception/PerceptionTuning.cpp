@@ -163,6 +163,7 @@ namespace NorvesLib::Modules::AI::Perception
             {"stimulus", {
                 {"smellDetectionConcentration", next.Stimulus.SmellDetectionConcentration, Range::Positive},
                 {"minSmellStrength", next.Stimulus.MinSmellStrength, Range::PositiveUnit},
+                {"minHearingStrength", next.Stimulus.MinHearingStrength, Range::PositiveUnit},
                 {"solidRayClearanceMeters", next.Stimulus.SolidRayClearanceMeters, Range::NonNegative},
             }},
             {"hint", {

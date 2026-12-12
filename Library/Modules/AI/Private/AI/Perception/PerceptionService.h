@@ -169,9 +169,9 @@ namespace NorvesLib::Modules::AI::Perception
         void GatherListeners(const Core::World& world, float dt);
         void EvaluatePair(MemoryRecord& record, const Pair& pair);
         PerceptionTargetId ResolveNoiseTarget(Core::Scene::ColliderHandle collider) const;
-        void QueryNearbySources(const Math::Vector3& position, float smellSensitivity);
+        void QueryNearbySources(const Math::Vector3& position, float smellSensitivity, float hearingSensitivity);
         void AddHearingPair(Core::Container::VariableArray<Pair>& pairs, const ActiveNoise& noise, const PerceptionTargetId& target,
-                            const PerceptionTargetId& listener, const Math::Vector3& ear) const;
+                            const PerceptionTargetId& listener, const Math::Vector3& ear, float hearingSensitivity) const;
         static void SortPairs(Core::Container::VariableArray<Pair>& pairs);
         /// 聞き手と刺激を開始時に控え、知覚者と共通の固定歩予算でヒントを評価する。
         uint32_t BeginHintUpdate();

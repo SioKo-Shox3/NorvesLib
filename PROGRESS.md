@@ -15503,3 +15503,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 要起票: ヒントの聞き手を替えた直後の 1 回だけ、平滑に渡す経過時間に替える前の聞き手の時間が入る（`Library/Modules/AI/Private/AI/Perception/PerceptionScheduler.cpp:201` の `perceiver.bHasCompleted ? perceiver.ElapsedSeconds : perceiver.PeriodSeconds`。評価者の軽微な所見）。
 - U26 ヒントの方位を最短の角度差で補間し、配り役の待ち行列の削除を確かめてから行う: 着地(直し 0 回)
 - U27 知覚のスモークの名前から題材を外し、入場で知覚の描画を有効にする: 着地(直し 0 回)
+- U25 聴覚の採用下限を設け、聴覚の探索半径を感度込みの倍精度の上界にする: 着地(直し 1 回)

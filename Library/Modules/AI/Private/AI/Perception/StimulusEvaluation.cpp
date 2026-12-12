@@ -1,5 +1,6 @@
 ﻿// 知覚モデルの結果を共通の強さに換算し、評価の予算と刺激の識別値を求める。
 #include "AI/Perception/StimulusEvaluation.h"
+#include "Scene/AcousticDistance.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -163,11 +164,16 @@ namespace NorvesLib::Modules::AI::Perception
     }
 
     HearingStimulus EvaluateHearingStimulus(const Core::Scene::AcousticTransmissionEvaluator& evaluator,
-                                           const HearingQuery& query, float sensitivity, const HearingTuning& tuning)
+                                           const HearingQuery& query, float sensitivity, const HearingTuning& tuning,
+                                           const StimulusTuning& stimulus)
     {
         const HearingResult result = EvaluateHearing(evaluator, query, tuning);
-        const float strength = std::isfinite(sensitivity) && sensitivity > 0.0f
+        float strength = IsPositiveFinite(sensitivity) && IsPositiveFinite(stimulus.MinHearingStrength)
             ? ClampStrength(static_cast<double>(result.Intensity) * sensitivity) : 0.0f;
+        if (strength < stimulus.MinHearingStrength)
+        {
+            strength = 0.0f;
+        }
         return {strength, result.PerceivedDirection, result.DirectionUncertaintyRadians, result.QueryResult};
     }
 
@@ -188,6 +194,80 @@ namespace NorvesLib::Modules::AI::Perception
         return result;
     }
 
+    double ComputeHearingSearchRadius(const HearingTuning& hearing, const StimulusTuning& stimulus, double loudnessMeters,
+                                      double referenceDistanceMeters, double sensitivity)
+    {
+        if (!IsPositiveFinite(loudnessMeters) || !IsPositiveFinite(sensitivity) ||
+            !IsPositiveFinite(hearing.WindFactorMax) || !IsPositiveFinite(stimulus.MinHearingStrength))
+        {
+            return 0.0;
+        }
+
+        // 強さを単精度に丸めるときの相対誤差と、非正規化数の領域での絶対誤差を覆う。
+        const double minStrength = stimulus.MinHearingStrength * (1.0 - 0x1p-23) - 0x1p-149;
+        if (minStrength <= 0.0)
+        {
+            return kMaxStimulusSearchRadiusMeters;
+        }
+        // Intensity は最大でも 1 なので、距離 0 でも下限に届かない。
+        if (sensitivity < minStrength)
+        {
+            return 0.0;
+        }
+
+        // Intensity = 1 − exp(−A) を逆算する。単精度の expm1 と丸めに 2^-20、
+        // 聴覚量 A、利得の dB 値、風の係数の丸めに 2^-12 の余裕を取る。
+        const double p = minStrength / sensitivity;
+        const double q = p * (1.0 - 0x1p-20);
+        const double minAmount = -std::log1p(-q) * (1.0 - 0x1p-12);
+        if (!IsPositiveFinite(minAmount))
+        {
+            return kMaxStimulusSearchRadiusMeters;
+        }
+
+        // InverseClamped の利得 g(x) は最大距離 Max 以上で 0、それより近く基準距離 m 以下なら 1。
+        // m < x < Max では f = m/Max として g(x) = (m/x − f)/(1 − f)。
+        constexpr double maxDistance = Core::Scene::kAcousticDistanceMaxM;
+        constexpr double gainFloor = 1.0e-6; // 音響側の −120 dB に相当する線形利得。
+        const double m = std::max(IsPositiveFinite(referenceDistanceMeters) ? referenceDistanceMeters : 1.0,
+                                  static_cast<double>(Core::Scene::kAcousticMinDistanceFloor));
+        const double rc = std::max(loudnessMeters, m);
+        if (rc >= maxDistance)
+        {
+            return kMaxStimulusSearchRadiusMeters;
+        }
+        const double f = m / maxDistance;
+        const double thresholdGain = rc <= m ? 1.0 : (m / rc - f) / (1.0 - f);
+        // 閾値の利得 g(Rc) が床に達すると、距離による減衰だけでは候補を絞れない。
+        if (thresholdGain <= gainFloor)
+        {
+            return kMaxStimulusSearchRadiusMeters;
+        }
+
+        // 三次元距離は水平距離 d 以上で、利得は距離とともに増えない。AddLoss が加える遮蔽損失も非負。
+        // 風の係数は WindFactorMax 以下、マスキングは 1 以下なので A ≤ (max(g(d), 床) / g(Rc))² × WindFactorMax。
+        // よって採用には max(g(d), 床) ≥ g(Rc) × sqrt(Amin / WindFactorMax) が必要。
+        // 単精度の利得、log10 で求める dB 値、風の係数の丸めに 2^-12 の余裕を取る。
+        const double requiredGain = thresholdGain * std::sqrt(minAmount / hearing.WindFactorMax);
+        const double minGain = requiredGain * (1.0 - 0x1p-12);
+        if (minGain <= gainFloor)
+        {
+            // 利得が床に達した先でも採用下限に届きうる。
+            return kMaxStimulusSearchRadiusMeters;
+        }
+
+        // 必要な利得が 1 以上なら d ≤ m に限られる。それ以外は (m, Max) で g が狭義に減少するため、
+        // g(d) ≥ minGain を解くと、d と Rc の大小によらず d ≤ m / (minGain × (1 − f) + f)。
+        const double distance = minGain >= 1.0 ? m : m / (minGain * (1.0 - f) + f);
+        // d ≤ m の範囲も含め、距離の丸めに 2^-12 の余裕を取る。
+        const double radius = std::max(distance, m) * (1.0 + 0x1p-12);
+        if (!std::isfinite(radius) || radius >= kMaxStimulusSearchRadiusMeters)
+        {
+            return kMaxStimulusSearchRadiusMeters;
+        }
+        return radius;
+    }
+
     double ComputeSmellSearchRadius(const SmellTuning& smell, const StimulusTuning& stimulus, double sourceStrength, double sensitivity)
     {
         if (!IsPositiveFinite(sourceStrength) || !IsPositiveFinite(sensitivity) || !IsValidSmellTuning(smell) ||
@@ -205,7 +285,7 @@ namespace NorvesLib::Modules::AI::Perception
         const double minConcentration = (minConcentrationFloat * floatLowerFactor - floatAbsoluteMargin) * (1.0 - 0x1p-40);
         if (minStrength <= 0.0 || minConcentration <= 0.0)
         {
-            return kMaxSmellSearchRadiusMeters;
+            return kMaxStimulusSearchRadiusMeters;
         }
 
         // 無風と風ありの補間は両者の最大値以下。水平距離 d で無風・風上の減衰は exp(−d/L) で、
@@ -222,15 +302,15 @@ namespace NorvesLib::Modules::AI::Perception
         const double spread = smell.CrossSigmaSpreadPerMeter * q;
         if (spread >= 1.0)
         {
-            return kMaxSmellSearchRadiusMeters;
+            return kMaxStimulusSearchRadiusMeters;
         }
         const double crossRadius = smell.CrossSigmaBaseMeters * q / (1.0 - spread);
         // log の誤差と、格子の二乗距離と嗅覚モデルの hypot の丸めの差を覆う。
         const double radius = std::max({smell.CalmLengthMeters * logK, upwindRadius, smell.DownwindLengthMeters * logK, crossRadius})
             * (1.0 + 0x1p-40);
-        if (!std::isfinite(radius) || radius >= kMaxSmellSearchRadiusMeters)
+        if (!std::isfinite(radius) || radius >= kMaxStimulusSearchRadiusMeters)
         {
-            return kMaxSmellSearchRadiusMeters;
+            return kMaxStimulusSearchRadiusMeters;
         }
         return radius;
     }
