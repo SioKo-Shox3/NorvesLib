@@ -68,8 +68,9 @@ namespace NorvesLib::Core::UI
 
     /// GameThread 専用。配送を止めるかは、直前に描き終えたフレームの状態
     /// （SetModalOpen・SetPointerActive・SetInteractiveRects）を使って配送時に決める。
-    /// ポインタ位置で配送を止めるのはマウス入力と UI 操作に束縛されたキー・パッドのボタンだけ。
-    /// 文字とスティックはモーダル中だけ取り込み、解放と非モーダル時のドラッグは押下時の配送先に従う。
+    /// ポインタ位置で配送を止めるのはマウスのボタン・ホイールと UI 操作に束縛されたキー・パッドのボタンだけ。
+    /// マウスの移動はモーダル中と、UI が押下を取り込んだボタンを押している間だけ取り込む。
+    /// 文字とスティックはモーダル中だけ取り込み、解放は押下時の配送先に従う。
     class UiInputController final : public Input::IInputController
     {
     public:
@@ -133,7 +134,6 @@ namespace NorvesLib::Core::UI
         uint32_t m_DroppedEvents = 0;
         bool m_ConsumedKeys[static_cast<size_t>(Input::KeyCode::Count)]{};
         bool m_ConsumedMouseButtons[static_cast<size_t>(Input::MouseButton::Count)]{};
-        bool m_ForwardedMouseButtons[static_cast<size_t>(Input::MouseButton::Count)]{};
         uint16_t m_ConsumedPadButtons[Input::GamepadSlotCount]{};
         uint16_t m_PhysicalPadButtons[Input::GamepadSlotCount]{};
         uint16_t m_SuppressedPadButtons[Input::GamepadSlotCount]{};

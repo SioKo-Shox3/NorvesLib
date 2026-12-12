@@ -37,6 +37,16 @@ namespace NorvesLib::Core::UI
         {
             return {.Type = UiInputEventType::Action, .Action = action, .Phase = phase, .Device = device};
         }
+
+        void ClearPadPress(UiAction& pressAction, UiNavRepeatTimer& repeat)
+        {
+            UiNavDirection direction;
+            if (TryGetNavDirection(pressAction, direction))
+            {
+                repeat.Release(direction);
+            }
+            pressAction = UiAction::None;
+        }
     }
 
     void UiNavRepeatTimer::Press(UiNavDirection direction)
@@ -341,16 +351,14 @@ namespace NorvesLib::Core::UI
         {
             return true;
         }
-        bool gameDragging = false;
-        for (size_t i = 0; i < static_cast<size_t>(Input::MouseButton::Count); ++i)
+        for (bool consumed : m_ConsumedMouseButtons)
         {
-            if (m_ConsumedMouseButtons[i])
+            if (consumed)
             {
                 return true;
             }
-            gameDragging |= m_ForwardedMouseButtons[i];
         }
-        return !gameDragging && IsPointerCapturing();
+        return false;
     }
 
     Input::InputModifierMask UiInputController::UpdateModifiers(const Input::KeyEvent& event)
@@ -483,14 +491,12 @@ namespace NorvesLib::Core::UI
         if (pressed)
         {
             held = consume = IsCapturingPointerInput();
-            m_ForwardedMouseButtons[index] = !held;
             action = consume ? m_Bindings.FindMouseAction(event.Button, m_LeftModifiers | m_RightModifiers) : UiAction::None;
             m_MousePressActions[index] = action;
         }
         else if (event.Action == InputAction::Released)
         {
             held = false;
-            m_ForwardedMouseButtons[index] = false;
             m_MousePressActions[index] = UiAction::None;
         }
         else
@@ -507,10 +513,9 @@ namespace NorvesLib::Core::UI
             if (left)
             {
                 QueueEvent({.Type = pressed ? UiInputEventType::PointerDown : UiInputEventType::PointerUp,
-                            .X = m_PointerX, .Y = m_PointerY});
+                            .Action = action, .Phase = event.Action, .X = m_PointerX, .Y = m_PointerY});
             }
-            // 左クリックは離したときに部品を決定するため、Confirm を重ねて送らない。
-            if (action != UiAction::None && !(left && action == UiAction::Confirm))
+            else if (action != UiAction::None)
             {
                 QueueEvent(ActionEvent(action, event.Action, UiInputDevice::KeyboardMouse));
             }
@@ -546,34 +551,36 @@ namespace NorvesLib::Core::UI
 
         auto& pressAction = m_PadPressActions[event.Slot][std::countr_zero(button)];
         auto& repeat = m_DpadRepeat[event.Slot];
-        UiNavDirection direction;
         if (event.Action == InputAction::Pressed)
         {
-            const UiAction action = m_Bindings.FindGamepadAction(event.Slot, event.Button, m_LeftModifiers | m_RightModifiers);
-            // ReleaseAll やバックグラウンドからの復帰で、押したままのボタンにも再び Pressed が届く。
-            const bool bRepress = (physical & button) != 0;
-            consume = m_bModalOpen || (action != UiAction::None && IsPointerCapturing());
-            pressAction = consume && !bRepress ? action : UiAction::None;
-            held &= ~button;
-            suppressed &= ~button;
-            if (consume)
+            // 押したまま復帰したときは、モーダル中でも解放の配送先を変えない。
+            const bool bRepress = (physical & button) != 0 || (suppressed & button) != 0;
+            if (bRepress)
             {
-                held |= button;
-            }
-            if (consume && bRepress)
-            {
+                ClearPadPress(pressAction, repeat);
                 suppressed |= button;
+                consume = consume || m_bModalOpen;
             }
-            else if (consume)
+            else
             {
-                m_LastDevice = UiInputDevice::Gamepad;
-                if (TryGetNavDirection(action, direction))
+                const UiAction action = m_Bindings.FindGamepadAction(event.Slot, event.Button, m_LeftModifiers | m_RightModifiers);
+                consume = m_bModalOpen || (action != UiAction::None && IsPointerCapturing());
+                pressAction = consume ? action : UiAction::None;
+                held &= ~button;
+                suppressed &= ~button;
+                if (consume)
                 {
-                    repeat.Press(direction);
-                }
-                if (action != UiAction::None)
-                {
-                    QueueEvent(ActionEvent(action, event.Action, UiInputDevice::Gamepad));
+                    held |= button;
+                    m_LastDevice = UiInputDevice::Gamepad;
+                    UiNavDirection direction;
+                    if (TryGetNavDirection(action, direction))
+                    {
+                        repeat.Press(direction);
+                    }
+                    if (action != UiAction::None)
+                    {
+                        QueueEvent(ActionEvent(action, event.Action, UiInputDevice::Gamepad));
+                    }
                 }
             }
             physical |= button;
@@ -581,13 +588,9 @@ namespace NorvesLib::Core::UI
         else
         {
             const UiAction action = pressAction;
-            pressAction = UiAction::None;
-            if (consume && (suppressed & button) == 0 && action != UiAction::None)
+            ClearPadPress(pressAction, repeat);
+            if (consume && action != UiAction::None)
             {
-                if (TryGetNavDirection(action, direction))
-                {
-                    repeat.Release(direction);
-                }
                 QueueEvent(ActionEvent(action, event.Action, UiInputDevice::Gamepad));
             }
             held &= ~button;
@@ -605,6 +608,17 @@ namespace NorvesLib::Core::UI
             return false;
         }
         m_PhysicalPadButtons[slot] = event.State.Buttons;
+        // リセット直後やバックグラウンドで Released が届かずに離れたボタンを片付ける。
+        auto& held = m_ConsumedPadButtons[slot];
+        auto& suppressed = m_SuppressedPadButtons[slot];
+        auto released = static_cast<uint16_t>((held | suppressed) & ~event.State.Buttons);
+        held &= event.State.Buttons;
+        suppressed &= event.State.Buttons;
+        while (released != 0)
+        {
+            ClearPadPress(m_PadPressActions[slot][std::countr_zero(released)], m_DpadRepeat[slot]);
+            released &= released - 1;
+        }
         if (event.Mode != Input::EGamepadSampleMode::Live)
         {
             return m_bModalOpen;
@@ -687,14 +701,12 @@ namespace NorvesLib::Core::UI
         m_DroppedEvents = 0;
         m_LeftModifiers = 0;
         m_RightModifiers = 0;
-        // キーとマウスは ReleaseAll 後も物理的な Released が届く。UI が受けた押下とその操作、
-        // ゲームへ通したマウスの押下を残し、解放とドラッグの配送先を保つ。
-        // パッドは中立に戻され、離しても Released が届かないため、配送先と操作を抑えた印を消す。
-        // 押したままなら再び Pressed が届くので、それを見分ける物理ボタンの印は残す。
+        // キーとマウスは ReleaseAll 後も Released が届くので、押下時の配送先と操作を残す。
+        // パッドは押したままのボタンの配送先を残し、再び届く Pressed では操作を始めない。
         for (uint8_t slot = 0; slot < Input::GamepadSlotCount; ++slot)
         {
-            m_ConsumedPadButtons[slot] = 0;
-            m_SuppressedPadButtons[slot] = 0;
+            m_ConsumedPadButtons[slot] &= m_PhysicalPadButtons[slot];
+            m_SuppressedPadButtons[slot] = m_PhysicalPadButtons[slot];
             std::ranges::fill(m_PadPressActions[slot], UiAction::None);
             m_DpadRepeat[slot].Reset();
             m_StickRepeat[slot].Reset();

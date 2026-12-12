@@ -215,6 +215,13 @@ namespace NorvesLib::Core::UI
             return;
         }
 
+        if (event.Type == UiInputEventType::PointerMove &&
+            !m_InputController.IsModalOpen() && !m_InputController.IsPointerActive())
+        {
+            m_Interaction.SetHovered(kInvalidUiWidgetId);
+            return;
+        }
+
         const auto hit = UiFocusNavigator::HitTest(m_Interaction.GetCompletedFocusables(), event.X, event.Y,
                                                    m_Interaction.GetInputScopeFloor(), false);
         switch (event.Type)
@@ -232,6 +239,15 @@ namespace NorvesLib::Core::UI
             if (hit != kInvalidUiWidgetId)
             {
                 m_Interaction.SetFocus(hit, true);
+            }
+            else if (event.Action == UiAction::Confirm)
+            {
+                // 部品の外での決定は、フォーカス中の部品を操作せず画面へ送る。
+                m_Screens.DispatchAction(UiAction::Confirm);
+            }
+            else if (event.Action != UiAction::None)
+            {
+                ApplyAction(event.Action, Input::InputAction::Pressed);
             }
             break;
         case UiInputEventType::PointerUp:
