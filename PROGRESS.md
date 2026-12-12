@@ -15689,3 +15689,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 試験: 試験は作らず回していない（人の決まり）。撮影・計測・Game の起動の確かめは回さない決まり。
 - 人が見るときの見どころ: `Game.exe --ai-perception-smoke` の `AI_SMOKE mode=perception result=pass|fail`（起動の確かめは G13-GR22-AI-SMOKE-CHECK と人が受け持つ）。聴覚の候補探索は既定で全件走査なので、騒音や動物が多い場面で知覚の更新が遅れないかを見る（未計測）。重ければ `Assets/AI/PerceptionTuning.json` の `stimulus.minHearingStrength` を正にすると探索が絞られる。
 - Next: ランナーの評価者の反証。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
+- U31 知覚者の記憶を ObjectId が決まった固定歩で作り、動きの騒音を発生位置で探す: 着地(直し 0 回)

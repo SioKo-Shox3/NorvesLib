@@ -71,6 +71,7 @@ namespace NorvesLib::Modules::AI::Perception
         /// AIModule の PreFixedTick で呼ぶ固定ステップの知覚の処理。
         void Step(float dt);
 
+        /// ここでは登録だけ行い、所有 Entity の番号が決まった最初の固定ステップで記憶と更新の仕事を作る。
         void RegisterPerceiver(PerceiverComponent& perceiver);
         void UnregisterPerceiver(PerceiverComponent& perceiver);
         void RegisterEmitter(StimulusEmitterComponent& emitter);
@@ -167,9 +168,13 @@ namespace NorvesLib::Modules::AI::Perception
         PerceptionWorkCost GetPairCost(uint64_t id, uint32_t index) const override;
         void GatherEmitters(const Core::World& world, float dt);
         void GatherListeners(const Core::World& world, float dt);
+        bool HasPerceiver(uint64_t id) const;
+        void RemoveUnregisteredMemories(bool bOnlyUnresolved);
         void EvaluatePair(MemoryRecord& record, const Pair& pair);
         PerceptionTargetId ResolveNoiseTarget(Core::Scene::ColliderHandle collider) const;
-        void QueryNearbySources(const Math::Vector3& position, float smellSensitivity, float hearingSensitivity);
+        void QueryNearbySources(const Math::Vector3& position, float smellSensitivity);
+        void GatherHearingPairs(Core::Container::VariableArray<Pair>& pairs, const PerceptionTargetId& listener,
+                                const Math::Vector3& ear, float hearingSensitivity) const;
         void AddHearingPair(Core::Container::VariableArray<Pair>& pairs, const ActiveNoise& noise, const PerceptionTargetId& target,
                             const PerceptionTargetId& listener, const Math::Vector3& ear, float hearingSensitivity) const;
         static void SortPairs(Core::Container::VariableArray<Pair>& pairs);
@@ -208,6 +213,8 @@ namespace NorvesLib::Modules::AI::Perception
         // 知覚者番号順に保持し、他の知覚者の追加・解除をまたいで記憶のアドレスを保つ。
         Core::Container::Map<uint64_t, MemoryRecord> m_Memories;
         PerceptionScheduler m_Scheduler;
+        bool m_bProcessingWork = false;
+        bool m_bPendingMemoryCleanup = false;
         Spatial::UniformGridHash m_Grid;
         Core::Container::VariableArray<EmitterSnapshot> m_Sources, m_PreviousSources;
         float m_MaxScentStrength = 0.0f;

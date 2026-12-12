@@ -96,6 +96,8 @@ namespace NorvesLib::Modules::AI::Perception
         m_ActiveNoises.clear();
         m_Memories.clear();
         m_Scheduler.Clear();
+        m_bProcessingWork = false;
+        m_bPendingMemoryCleanup = false;
         m_Scheduler.AddPerceiver(kPlayerHintWorkId, m_Tuning.Service.MaxUpdateHz);
         m_HintPairs.clear();
         m_HintLastBeginSeconds = 0.0;
@@ -134,14 +136,6 @@ namespace NorvesLib::Modules::AI::Perception
         {
             m_Perceivers.push_back(&perceiver);
             perceiver.m_bRegistered = true;
-            const auto id = perceiver.GetOwnerId();
-            auto [it, inserted] = m_Memories.try_emplace(id);
-            if (inserted)
-            {
-                const auto* primary = perceiver.GetOwner()->GetComponent<PerceiverComponent>();
-                it->second.UpdateHz = primary ? primary->UpdateHz.Get() : perceiver.UpdateHz.Get();
-                m_Scheduler.AddPerceiver(id, it->second.UpdateHz);
-            }
         }
     }
 
@@ -155,15 +149,16 @@ namespace NorvesLib::Modules::AI::Perception
         m_Perceivers.erase(it);
         perceiver.m_bRegistered = false;
 
-        const auto hasPerceiver = [this](uint64_t id)
+        // 風や草の照会中に解除された場合も、配った仕事と視線の処理が終わるまで記憶を保つ。
+        if (m_bProcessingWork)
         {
-            return std::any_of(m_Perceivers.begin(), m_Perceivers.end(),
-                [id](const PerceiverComponent* other) { return other->GetOwnerId() == id; });
-        };
+            m_bPendingMemoryCleanup = true;
+            return;
+        }
         if (const auto* owner = perceiver.GetOwner())
         {
             const auto id = owner->GetObjectId();
-            if (!hasPerceiver(id))
+            if (id != kPlayerHintWorkId && m_Memories.contains(id) && !HasPerceiver(id))
             {
                 m_Scheduler.RemovePerceiver(id);
                 m_Memories.erase(id);
@@ -172,16 +167,28 @@ namespace NorvesLib::Modules::AI::Perception
         else
         {
             // Entity から先に外された場合も、登録者がいなくなった記憶を取り除く。
-            for (auto record = m_Memories.begin(); record != m_Memories.end();)
+            RemoveUnregisteredMemories(false);
+        }
+    }
+
+    bool PerceptionService::HasPerceiver(uint64_t id) const
+    {
+        return std::any_of(m_Perceivers.begin(), m_Perceivers.end(),
+            [id](const PerceiverComponent* perceiver) { return perceiver->GetOwnerId() == id; });
+    }
+
+    void PerceptionService::RemoveUnregisteredMemories(bool bOnlyUnresolved)
+    {
+        for (auto record = m_Memories.begin(); record != m_Memories.end();)
+        {
+            // 別のワールドにいる知覚者も、所有 Entity の番号が同じ間は記憶を残す。
+            if ((bOnlyUnresolved && record->second.bResolved) || HasPerceiver(record->first))
             {
-                if (hasPerceiver(record->first))
-                {
-                    ++record;
-                    continue;
-                }
-                m_Scheduler.RemovePerceiver(record->first);
-                record = m_Memories.erase(record);
+                ++record;
+                continue;
             }
+            m_Scheduler.RemovePerceiver(record->first);
+            record = m_Memories.erase(record);
         }
     }
 
@@ -351,19 +358,31 @@ namespace NorvesLib::Modules::AI::Perception
             }
             const auto& owner = *perceiver->GetOwner();
             const auto id = owner.GetObjectId();
-            auto& record = m_Memories.at(id);
+            if (id == kPlayerHintWorkId)
+            {
+                continue;
+            }
+            // ResolvePerceiver が返すのは所有 Entity の先頭の PerceiverComponent。
+            const float hz = perceiver->UpdateHz;
+            auto [it, inserted] = m_Memories.try_emplace(id);
+            auto& record = it->second;
+            if (inserted)
+            {
+                record.UpdateHz = hz;
+                m_Scheduler.AddPerceiver(id, hz);
+            }
+            else if (hz != record.UpdateHz && !(std::isnan(hz) && std::isnan(record.UpdateHz)))
+            {
+                m_Scheduler.SetPerceiverUpdateHz(id, hz);
+                record.UpdateHz = hz;
+            }
             const auto transform = owner.GetWorldTransform();
             record.Current = {{id, GetCollider(owner)}, transform.position, transform.rotation * Math::Vector3::UnitZ,
                 transform.position + Math::Vector3{0.0f, perceiver->EyeHeight, 0.0f}, perceiver->VisionSensitivity,
                 perceiver->HearingSensitivity, perceiver->SmellSensitivity, perceiver->FieldOfViewDegrees};
             record.bResolved = true;
-            const float hz = perceiver->UpdateHz;
-            if (hz != record.UpdateHz && !(std::isnan(hz) && std::isnan(record.UpdateHz)))
-            {
-                m_Scheduler.SetPerceiverUpdateHz(id, hz);
-                record.UpdateHz = hz;
-            }
         }
+        RemoveUnregisteredMemories(true);
     }
 
     void PerceptionService::SetPlayerHintSink(PlayerHintSink* sink)
@@ -429,17 +448,14 @@ namespace NorvesLib::Modules::AI::Perception
         return source != m_ColliderTargets.end() && source->Collider == collider ? *source : PerceptionTargetId{0, collider};
     }
 
-    void PerceptionService::QueryNearbySources(const Math::Vector3& position, float smellSensitivity, float hearingSensitivity)
+    void PerceptionService::QueryNearbySources(const Math::Vector3& position, float smellSensitivity)
     {
         const double smellRadius = ComputeSmellSearchRadius(m_Tuning.Smell, m_Tuning.Stimulus,
             m_MaxScentStrength, smellSensitivity);
-        const auto& movement = m_Engine->GetAcoustics().GetSettings().GetClass(kMovementSoundClass);
-        const double hearingRadius = ComputeHearingSearchRadius(m_Tuning.Hearing, m_Tuning.Stimulus,
-            m_Tuning.Noise.MaxLoudnessMeters, movement.ReferenceDistanceM, hearingSensitivity);
         const double visionRadius = m_Tuning.Vision.MaxDistanceMeters;
-        const double radius = std::fmax(visionRadius, std::fmax(hearingRadius, smellRadius));
-        if (smellRadius >= kMaxStimulusSearchRadiusMeters || hearingRadius >= kMaxStimulusSearchRadiusMeters ||
-            !std::isfinite(visionRadius) || !std::isfinite(hearingRadius) || radius > std::numeric_limits<float>::max())
+        const double radius = std::fmax(visionRadius, smellRadius);
+        if (smellRadius >= kMaxStimulusSearchRadiusMeters || !std::isfinite(visionRadius) ||
+            radius > std::numeric_limits<float>::max())
         {
             m_Neighbors.clear();
             for (uint32_t i = 0; i < m_Sources.size(); ++i)
@@ -458,6 +474,23 @@ namespace NorvesLib::Modules::AI::Perception
             gridRadius = std::nextafter(gridRadius, std::numeric_limits<float>::infinity());
         }
         m_Grid.QueryRadius(position.x, position.z, gridRadius, m_Neighbors);
+    }
+
+    void PerceptionService::GatherHearingPairs(Core::Container::VariableArray<Pair>& pairs, const PerceptionTargetId& listener,
+                                              const Math::Vector3& ear, float hearingSensitivity) const
+    {
+        for (const auto& noise : m_ActiveNoises)
+        {
+            AddHearingPair(pairs, noise, ResolveNoiseTarget(noise.Event.SourceCollider), listener, ear, hearingSensitivity);
+        }
+        // 刺激源が移動しても音は発生位置に残るので、現在位置の格子では候補を絞らない。
+        for (const auto& source : m_Sources)
+        {
+            if (source.MovementNoise.RemainingSeconds > 0.0f)
+            {
+                AddHearingPair(pairs, source.MovementNoise, source.Target, listener, ear, hearingSensitivity);
+            }
+        }
     }
 
     void PerceptionService::AddHearingPair(Core::Container::VariableArray<Pair>& pairs, const ActiveNoise& noise,
@@ -507,12 +540,8 @@ namespace NorvesLib::Modules::AI::Perception
         record.Listener = record.Current;
         const auto& listener = record.Listener;
         record.Vision = MakePerceiverVisionTuning(m_Tuning.Vision, listener.FieldOfViewDegrees);
-        for (const auto& noise : m_ActiveNoises)
-        {
-            AddHearingPair(record.Pairs, noise, ResolveNoiseTarget(noise.Event.SourceCollider),
-                listener.Target, listener.Eye, listener.HearingSensitivity);
-        }
-        QueryNearbySources(listener.Eye, listener.SmellSensitivity, listener.HearingSensitivity);
+        GatherHearingPairs(record.Pairs, listener.Target, listener.Eye, listener.HearingSensitivity);
+        QueryNearbySources(listener.Eye, listener.SmellSensitivity);
         const bool hasVision = std::isfinite(listener.VisionSensitivity) && listener.VisionSensitivity > 0.0f;
         for (const auto index : m_Neighbors)
         {
@@ -533,11 +562,6 @@ namespace NorvesLib::Modules::AI::Perception
                 {
                     record.Pairs.push_back(pair);
                 }
-            }
-            if (source.MovementNoise.RemainingSeconds > 0.0f)
-            {
-                AddHearingPair(record.Pairs, source.MovementNoise, source.Target, listener.Target, listener.Eye,
-                    listener.HearingSensitivity);
             }
             if (source.ScentStrength > 0.0f)
             {
@@ -740,19 +764,11 @@ namespace NorvesLib::Modules::AI::Perception
         m_HintWind = GetWindSource().SampleWind(ear, m_ElapsedSeconds);
         m_HintWindFilter.Update(m_HintWind, dt, m_Tuning.Smell.WindFilterSeconds);
 
-        for (const auto& noise : m_ActiveNoises)
-        {
-            AddHearingPair(m_HintPairs, noise, ResolveNoiseTarget(noise.Event.SourceCollider), self, ear,
-                m_HintListener.HearingSensitivity);
-        }
-        QueryNearbySources(ear, m_HintListener.SmellSensitivity, m_HintListener.HearingSensitivity);
+        GatherHearingPairs(m_HintPairs, self, ear, m_HintListener.HearingSensitivity);
+        QueryNearbySources(ear, m_HintListener.SmellSensitivity);
         for (const auto index : m_Neighbors)
         {
             const auto& source = m_Sources[index];
-            if (source.MovementNoise.RemainingSeconds > 0.0f)
-            {
-                AddHearingPair(m_HintPairs, source.MovementNoise, source.Target, self, ear, m_HintListener.HearingSensitivity);
-            }
             if (source.ScentStrength > 0.0f && source.Target.ObjectId != self.ObjectId &&
                 !(self.Collider.IsValid() && self.Collider == source.Target.Collider))
             {
@@ -835,6 +851,7 @@ namespace NorvesLib::Modules::AI::Perception
         GatherEmitters(world, dt);
         GatherListeners(world, dt);
         SyncHintListener();
+        m_bProcessingWork = true;
         m_Scheduler.Step(dt, *this, m_Items);
         for (const auto& item : m_Items)
         {
@@ -883,6 +900,12 @@ namespace NorvesLib::Modules::AI::Perception
                     CompleteUpdate(record, item.UpdateDeltaSeconds);
                 }
             }
+        }
+        m_bProcessingWork = false;
+        if (m_bPendingMemoryCleanup)
+        {
+            RemoveUnregisteredMemories(false);
+            m_bPendingMemoryCleanup = false;
         }
         for (auto& source : m_Sources)
         {
