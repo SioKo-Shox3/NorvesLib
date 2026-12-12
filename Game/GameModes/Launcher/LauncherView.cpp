@@ -4,15 +4,18 @@
 
 #include "GameModes/Launcher/LauncherMenu.h"
 #include "Core/Public/Container/String.h"
+#include "Core/Public/Container/VariableArray.h"
+#include "Core/Public/Engine/NorvesEngine.h"
 #include "Core/Public/Logging/LogMacros.h"
+#include "Core/Public/Platform/PlatformFile.h"
+#include "Core/Public/Platform/RuntimePaths.h"
 
 #include <algorithm>
 #include <cfloat>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <filesystem>
-#include <system_error>
 
 #include "imgui.h"
 #include "stb_image.h"
@@ -289,18 +292,21 @@ namespace Game::GameModes
             LauncherThumbnail &thumbnail = g_LauncherThumbnails[index];
             if (scene.ThumbnailPath != nullptr && scene.ThumbnailPath[0] != '\0')
             {
-                std::filesystem::path resolvedPath(scene.ThumbnailPath);
-#if defined(NORVES_SOURCE_ASSET_DIR)
-                // 実行時の作業ディレクトリによらず、リポジトリの Assets を基準に探す。
-                resolvedPath = std::filesystem::path(NORVES_SOURCE_ASSET_DIR).parent_path() / resolvedPath;
-#endif
-                std::error_code error;
-                if (std::filesystem::exists(resolvedPath, error) && !error)
+                // 実行時の作業ディレクトリによらず、内容のルート（資産のルートの親）を基準に探す。
+                // 非 ASCII のパスでも読めるよう、ファイルは UTF-8 のパスで読んでからメモリ上で展開する。
+                const NorvesLib::Core::Container::String resolvedPath =
+                    NorvesLib::Core::GEngine.GetRuntimePaths().ResolveContentPath(
+                        NorvesLib::Core::Container::String(scene.ThumbnailPath));
+                NorvesLib::Core::Container::VariableArray<uint8_t> fileBytes;
+                if (NorvesLib::Core::Platform::PathExists(resolvedPath) &&
+                    NorvesLib::Core::Platform::ReadFileBytes(resolvedPath, fileBytes).bSuccess &&
+                    !fileBytes.empty() && fileBytes.size() <= static_cast<std::size_t>(INT_MAX))
                 {
                     int width = 0;
                     int height = 0;
                     int channels = 0;
-                    stbi_uc *pixels = stbi_load(resolvedPath.string().c_str(), &width, &height, &channels, 4);
+                    stbi_uc *pixels = stbi_load_from_memory(fileBytes.data(), static_cast<int>(fileBytes.size()),
+                                                            &width, &height, &channels, 4);
                     // 登録できない寸法はここで除外し、失敗の警告を最後の一行へまとめる。
                     if (pixels != nullptr && width > 0 && height > 0 && width <= 4096 && height <= 4096)
                     {
