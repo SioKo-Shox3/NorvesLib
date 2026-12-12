@@ -8938,7 +8938,7 @@
 - notes: ロードマップ 2864 行、要件 `#### GR67` の設計案の 1・4・5。編集モデルを ImGui から離すのは、操作列と保存・読込の往復を CPU だけの試験で固定するため（要件の設計案）。Bezier のハンドルを曲線として編集する画面・複数選択のコピー貼付の拡張・ノンリニアの編集は v2 で非ゴール（ロードマップ 2873 行）。ここのコピー貼付は単一の選択の範囲まで。編集の状態（選択・ズーム・折りたたみ）は保存しない。試験を足す理由: Undo の世代の取り違えと canonical の崩れは、保存の差分（git diff）が読めなくなる形で黙って起きる。
 
 ## G14-GR67-EDITOR-UI: ImGui のカットシーンの編集の道具（スクラブ・レーンとキー・インスペクタ・カメラの取り込み・原子的な保存・ホットリロード）を足す
-- status: blocked
+- status: todo
 - after: G14-GR67-EDIT-MODEL, G14-GR66-GAMEMODE, G8-GR76-SAVE-STORAGE, G8-GR76-STATE-AUTOSAVE, G8-GR76-SETTINGS, G8-GR76-RESET-LIFETIME
 - gr: GR67
 - needs-gr: GR76
