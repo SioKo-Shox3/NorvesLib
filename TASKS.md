@@ -8859,7 +8859,7 @@
 - notes: ロードマップ 2862 行（連番の録画は `--render-cutscene=<id>`、R8SequenceRenderer の手順を Game 側へ）と 2894 行（連番の driver の Game 側への移しは GR66 で 1 回だけ行い、GR127 はそこへラスタの蓄積を足す）、要件 `#### GR66` の設計案の 9。`needs-gr: GR02` は固定の刻みの時計（段階をまたぐ注意 4455 行の直す点。G4-GR02-FIXED-FRAME-CLOCK）が前提のため。パストレーサーの TLAS は Mesh だけでスキンの四足は写らない（要件 `#### GR127` の根拠、RenderingCoordinator.cpp の BuildFrameSnapshot）。四足の出るカットの書き出しは G14-GR127-VIDEO-EXPORT のラスタの蓄積が受け持つ。Game の撮影の既存の部品（`Game/Debug/SequenceFrameCapture.h` の PNG の連番、`FrameCaptureHdrWriter.h` の SceneColor の書き出し）は重ねて作らず使える所は使う。Test 側の float の画像への変換（`DecodeCapturedRgbaFloat`）は Library に無いので、必要なら Library へ薄い変換を足す。`R8ExrSequenceValidator` は意図したカットをポッピングとして検出する（要件のリスク）ので境界の一覧を渡す。実際の書き出しと 2 回の byte 一致・240 フレームの確かめは G14-GR66-PLAYBACK-CHECK。試験を足す理由: フレームの tick の丸めの誤差は長い連番で 1 フレームのずれになって黙って溜まる。危険地帯（撮影の要求・RenderThread との受け渡し）。評価者を通す。
 
 ## G15-GR119-WINDOW-EVENTS: 窓のフォーカス・最小化・閉じる要求をポーズの理由と終了の確認へつなぎ、音を止める
-- status: blocked
+- status: todo
 - after: G15-GR119-PAUSE-GATE, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT
 - gr: GR119
 - needs-gr: GR72
@@ -8871,6 +8871,7 @@
   (2) `IApplicationHandler::OnCloseRequested()` を足す(既定は AllowExit。`ApplicationHandlerBase.h` にも既定を置く)。`ApplicationProcessor::ProcessPlatformMessages` は `PumpMessages` の後に回数を取る。時刻はそのフレームで 1 回取った steady_clock の値を全部の要求に使い、1 件ずつ次のように扱う。
   - 保留中で、前の保留から上限(`CloseRequestForceExitSeconds`。既定 10 秒は根拠の無い仮の値)の内なら、確認を待たずに `RequestExit(0)`
   - そうでなければ handler に聞き、AllowExit なら `RequestExit(0)`、Defer なら保留の時刻を記録してループを続ける
+  上限の内かどうかは、そのフレームの時刻と、保留を記録したフレームの時刻の差で決める(要求ごとの受信の間隔は測らず、保証もしない)。上限が 0 以下なら、保留中の次の要求は時間に関わらず `RequestExit(0)` する。
   閉じる要求の経路(窓の記録・窓をまたぐ合計・配送)ではメモリを確保せず、確保の失敗の分岐(try/catch)を持たない。受信時刻の列・窓ごとの先頭の枠・配送の列は残さない。偽の閉じる要求は、実の要求を配り終えた後に、同じ時刻・同じ関数で配る。`--exit-after-frames` などの自動の終了は今のまま。
   (3) フォーカスの喪失では、設定 `bPauseOnFocusLoss`(既定 true。BootConfig)に従って FocusLost を積み、復帰で外す。入力の解除は `InputSystem::ReleaseAll` のまま。最小化で Minimized を積み、復元で外す。Menu の理由は自動で外さない。
   (4) Audio のモジュールが `OnPauseStateChanged` を受ける。FocusLost か Minimized のときは全体を一時停止する。Menu だけのときは、SoundSystem の世界の音の区分だけを止めて UI の音は鳴らす。
