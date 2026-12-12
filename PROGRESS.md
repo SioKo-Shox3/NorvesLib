@@ -15682,3 +15682,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 四足を操作してヒントの貸し先や聞き手を切り替える場面（`Game.exe --ai-perception-smoke` など）で、切り替えて戻した直後に消えたはずの足音・匂いのヒントが再び出ないこと。`AI_SMOKE mode=perception result=pass|fail` と F9 の `VISIBLE_WITHOUT_COLLISION count=` は前の反復と同じ見どころ。
 - Next: ランナーの評価者の反証（新しい Public API の危険地帯）。`--ai-perception-smoke` の起動の確かめは G13-GR22-AI-SMOKE-CHECK。
 - Notes: 非正規化数の領域の検知の濃さ・採用下限（余裕を引いた濃さの下限が正にならない設定）では、嗅覚は常に全件走査になる（費用は登録済みの刺激源の数に比例）。配り役の再開で `ElapsedSeconds` を戻さないため、聞き手を替えた直後の最初の更新の平滑化の時間に旧聞き手の経過が含まれる（追跡は消しているので、0 から立ち上がる速さだけに効く）。
+
+## G13-GR24-PERCEPTION-SERVICE 仕上げの確かめ（2026-12-13、run 20261213-003017 の反復 1、完了）
+- Done: 作業単位 U1〜U30 はすべて着地済みで、残りの直しは無い。聴覚の採用下限の既定は無効（0）、有限で正の入力から聴覚・嗅覚の探索半径 0 を返さない形になっていることを、`PerceptionTuning.h`・`PerceptionTuning.cpp`・`Assets/AI/PerceptionTuning.json`・`StimulusEvaluation.cpp` で読んで確かめた。この反復でコードは変えていない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）が終了コード 0。`PerceptionService.cpp`・`StimulusEvaluation.cpp` をコンパイルし、`NorvesModule_AI.lib` と `Game.vcxproj -> ...\Game\Debug\Game.exe` までリンク、`error C`・`error LNK`・`fatal error` は 0 件（`.harness/relay/G13-GR24-PERCEPTION-SERVICE.verify/verify-1.txt`）。
+- 試験: 試験は作らず回していない（人の決まり）。撮影・計測・Game の起動の確かめは回さない決まり。
+- 人が見るときの見どころ: `Game.exe --ai-perception-smoke` の `AI_SMOKE mode=perception result=pass|fail`（起動の確かめは G13-GR22-AI-SMOKE-CHECK と人が受け持つ）。聴覚の候補探索は既定で全件走査なので、騒音や動物が多い場面で知覚の更新が遅れないかを見る（未計測）。重ければ `Assets/AI/PerceptionTuning.json` の `stimulus.minHearingStrength` を正にすると探索が絞られる。
+- Next: ランナーの評価者の反証。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
