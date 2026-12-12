@@ -311,6 +311,8 @@ namespace Game
         NorvesLib::Core::Container::String m_SaveDirectoryOverride;
 #if NORVES_BUILD_DEVELOPMENT
         NorvesLib::Core::Container::String m_CinematicShowcaseScene;
+        /// --cutscene-edit=<path> で指定された、編集するカットシーンの JSON のパス。空なら編集の道具を開かない。
+        NorvesLib::Core::Container::String m_CutsceneEditPath;
         double m_CinematicShowcaseSkipAtSeconds = -1.0;
         bool m_bCinematicShowcaseSkipAtSet = false;
 #endif

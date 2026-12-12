@@ -5,6 +5,10 @@
 #include "Core/Public/Engine/Engine.h"
 #include "Core/Public/GameMode/IGameModeController.h"
 #include "Core/Public/Text/IdentityPool.h"
+#include "Cutscene/CutsceneEditorConfig.h"
+#if NORVES_CUTSCENE_EDITOR
+#include "Cutscene/CutsceneEditorSubRoutine.h"
+#endif
 #include "Cutscene/GameCutsceneBridge.h"
 #include "GameModes/CinematicShowcase/CinematicShowcaseMarker.h"
 #include "GameModes/GameModeIds.h"
@@ -105,9 +109,20 @@ namespace Game::GameModes
         const auto& scene = *data.m_pScene;
         if (data.m_bReady && !data.m_bPushRequested)
         {
+            data.m_bPushRequested = true;
+#if NORVES_CUTSCENE_EDITOR
+            if (!data.m_CutsceneEditPath.empty())
+            {
+                ctx.ControllerRef.RequestPushSubRoutine(
+                    Container::MakeUnique<Cutscene::CutsceneEditorSubRoutine>(*data.m_pBridge, data.m_CutsceneEditPath));
+                Container::AnsiString values("path=");
+                values += data.m_CutsceneEditPath.c_str();
+                LogCinematicShowcaseMarker(scene.Name, "editor_push", values.c_str());
+                return;
+            }
+#endif
             GameModeParams params;
             params.CutsceneId = Identity(scene.CutsceneName);
-            data.m_bPushRequested = true;
             ctx.ControllerRef.RequestPush(CutsceneMode, params);
             Container::AnsiString values("cutscene=");
             values += scene.CutsceneName;
@@ -153,10 +168,13 @@ namespace Game::GameModes
         bridge.ClearActors();
     }
 
-    CinematicShowcaseMode::CinematicShowcaseMode(Cutscene::GameCutsceneBridge& bridge, const Container::String& sceneName)
+    CinematicShowcaseMode::CinematicShowcaseMode(Cutscene::GameCutsceneBridge& bridge,
+                                                 const Container::String& sceneName,
+                                                 const Container::String& cutsceneEditPath)
     {
         m_Data.m_pBridge = &bridge;
         m_Data.m_SceneName = sceneName;
+        m_Data.m_CutsceneEditPath = cutsceneEditPath;
     }
 
     void CinematicShowcaseMode::Suspend(GameModeContext& ctx)

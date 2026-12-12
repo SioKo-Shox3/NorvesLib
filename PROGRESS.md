@@ -15636,3 +15636,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U11 編集の道具のサブルーチン(読み込み・原子的な保存・ホットリロード・再生ヘッド・Seek・閉じたらアクターを戻す): 着地(直し 0 回)
 - U5 タイムラインのパネル(トラックの木・ルーラー・レーン・再生ヘッドのスクラブ・ズームとパン): 着地(直し 0 回)
 - U6 インスペクタと event・診断の一覧、アニメのクリップの編集: 着地(直し 0 回)
+- U4 起動引数 --cutscene-edit と CinematicShowcase からの積み込み: 着地(直し 0 回)
