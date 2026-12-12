@@ -8341,7 +8341,7 @@
 - notes: 選定課題 G13-S4（草による遮蔽の正本と踏み倒し・枯れ度。ロードマップ 4560 行）は推奨 (A) を採る（G5 の `G5-GR42-GRASS-FIELD-CORE`・`G5-GR44-TRAMPLE` の notes が既に (A) に合わせて決めている）: GR24 が `GrassField::QueryOcclusion` を呼び、強さの調整値は GR42 の種別の表（不透明度）と GR24 の倍率に分ける。踏み倒し（GR44）は GPU の場だけで CPU から読めないので知覚へは反映しない（`G5-GR44-TRAMPLE` の notes と同じ）。枯れ度（GR45）は反映する: G12 が描画で密度と高さを種別ごとの倍率で変える（`G12-GR45-GRASS-DRYNESS`）ので、知覚も同じ関数と倍率を通して見た目と知覚を一致させる。理由: 描画と知覚が同じ草の場を読み、見えない所は見られないが一致し、企画の回答（高い草で視界が遮られることと遠くの枯れ草が見えることの両立）を待たずに値だけで調整できる。UNCERTAIN: 枯れ度を `GrassField::QueryOcclusion` の中に入れるか GR24 の側で同じ式を掛けるかは、G12-GR45 の実装を読んで決める（二重に掛けない）。`GrassField.h` は G5 のファイルなので差分を小さくする。風: G7-S1 の推奨（GR46 の `WindParameters` と `Common/Wind.glsl`）に合わせ、G16 の GR75 が書く `WindField::SampleWind`（ロードマップ 4405 行）の名前は使わない。GR08 のフィルタ・除外・バッチは既にあるので、要件の暫定策（原点の送り出し、最近接の当たりと対象の比べ）は採らない（固体の遮蔽は G13-GR24-PERCEPTION-SERVICE）。雨音で聞こえにくくなる効果は評価器の騒音床で入る（GR116）。匂いは雨の影響を受けない（GR23 の決定事項）。閾値・係数は全部要件の仮の値で根拠は無い。試験を足す理由: 反証する契約は「草・地形・風・距離で決まった式どおりに感じ、閾値の付近で暴れない」こと。外れると敵が少し早く・遅く気づくだけで、遊んでも撮っても原因が分からず、黙って起きる。
 
 ## G13-GR24-PERCEPTION-SERVICE: 知覚者と刺激の Component・予算つきの知覚の処理・固体の遮蔽・記憶・プレイヤー向けのヒントを作り、知覚のスモークの場面を作る
-- status: blocked
+- status: todo
 - after: G13-GR24-SENSE-MODELS, G13-GR22-STEERING-MOTOR, G13-GR21-NAV-OBSTACLES, G13-GR115-GROUND-CONTACT, G12-GR09-BROADPHASE-S0S1, G12-GR09-STATIC-TREE, G12-GR09-DETACHED-COLLIDERS
 - gr: GR24
 - needs-gr: GR08, GR09
@@ -8354,6 +8354,7 @@
   Debug の Game のビルドが通る。試験と起動の台本は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Modules/AI, Assets/AI/PerceptionTuning.json, Game/GameModes/AISmoke, Game/GameApplicationHandler.cpp, Game/GameApplicationHandler.h, Docs/Architecture/AIModule.md, Docs/Architecture/TickStages.md, TASKS.md, PROGRESS.md
+- weight: heavy
 - notes: 設計は要件 `#### GR24` の P2・P3・P4、ロードマップ 2814・2825 行。依存の向きは GR22 → GR24 の一方向（GR24 は行動を知らない）。足音の再生と騒音の列（GR75 の AudioNoiseQueue、G16）は後の段階なので、ここは `NoiseEvent` と `INoiseSink` まで（ロードマップ 2819 行）。G16 は GR75 の騒音をアダプタでこの口へ流す（段階をまたぐ注意 4477 行）。ヒントの表示（GR68、G15）は作らず `HintSample` まで。物理の問い合わせは前ステップのスナップショット（1 ステップの差は許す）。予算 64 本・4096 標本・5〜10 Hz は要件の仮の値で未計測。新しい Component は `Docs/Architecture/TickStages.md` の割当表に載せる。危険地帯（新しい Public API）なので評価者を通す。試験を足す理由: 反証する契約は「予算の内で全組を公平に、順に依らず決定的に評価し、自分や対象で遮らない」こと。外れると一部の動物だけ気づかない形で出て、撮影・ログでは気づけず黙って起きる。
 
 ## G13-GR22-BEHAVIOR-AFFINITY: 動物の行動（ブラックボード・階層状態機械・JSON の遷移）と好感の状態から距離・視線・体の向き・尾耳への写しを作り、追従のスモークの場面を作る
