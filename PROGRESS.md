@@ -15530,3 +15530,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証。
 - Notes: 要起票: 使い回した作業ツリーのビルドの置き場に同じ名前の古いオブジェクトファイルが残っていると、MSBuild がそのソースを作り直さずにリンクし、定義のある関数が LNK2019 で落ちる（この項目で単位の作業ツリーと実行枠の 2 回起きた。再現: 11 月 29 日の `AIPerceptionSmokeRoutine.obj` が残る置き場で上のビルド。`.harness/runs/20261212-205001/recheck-G13-GR24-PERCEPTION-SERVICE-1-1.txt` の 689〜692 行。そのオブジェクトファイルを消すと通る）。
 - U30 源の強さと感度が有限で正なら、嗅覚・聴覚の探索半径 0 を返さない: 着地(直し 0 回)
+
+## G13-GR24-PERCEPTION-SERVICE 評価の差し戻しへの対応（2026-12-12、run 20261212-205001 の反復 3、完了）
+- Done: 嗅覚の探索半径 `ComputeSmellSearchRadius` が 0 を返すのを、源の強さか感度が正の有限値でないときだけにした。匂いが弱くて距離 0 でも採用下限に届かないとき（上界の半径が 0。例: 匂いの強さ 0.001・感度 1・既定の調整値）は全件走査の印（2000 m）を返し、採るかどうかは `EvaluateSmellStimulus` の個別の評価で決める。嗅覚の調整値・検知濃度・採用下限が使えないときも印を返す（このとき個別の評価の強さは 0）。嗅覚の採用下限と採否は変えていない。
+- Done: 聴覚の `ComputeHearingSearchRadius` も同じ決まりにそろえた。0 を返すのは音の大きさか感度が正の有限値でないときだけで、風の係数の最大値が使えないときは全件走査の印を返す（このとき聴覚モデルの強さは 0）。`StimulusEvaluation.h` の説明と AIModule.md の知覚の手順 6 番を合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）が終了コード 0、`StimulusEvaluation.cpp`・`PerceptionService.cpp` のコンパイル、`Game.vcxproj -> ...\Game\Debug\Game.exe` までリンク、`error C`・`error LNK` 0 件（`.harness/runs/20261212-205001/verify-Game-Debug-iter3.txt`。警告は既存の LNK4006 だけ）。触った 3 ファイルの `git diff --numstat` と `--ignore-cr-at-eol` は一致。試験・Game の起動・撮影は回していない（決まり）。
+- 人が見るときの見どころ: 前回と同じく `--ai-perception-smoke`。匂いの弱い刺激源しか無い場面では嗅覚の候補探索が全件走査になるので、刺激源が多い場面で知覚の更新が遅れないかを見る（未計測）。
+- Next: ランナーの評価者の反証。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
