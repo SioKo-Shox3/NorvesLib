@@ -34,6 +34,8 @@
 #include "RHI/TransientResourcePool.h"
 #include "Math/MatrixUtils.h"
 #include "Logging/LogMacros.h"
+#include "Engine/NorvesEngine.h"
+#include "Platform/RuntimePaths.h"
 
 // HDR環境マップロード用
 #include "stb_image.h"
@@ -1758,14 +1760,8 @@ namespace NorvesLib::Core::Rendering
         // ========================================
         if (!m_Settings.NeuralBRDFWeightPath.empty())
         {
-            Container::String resolvedPath = m_Settings.NeuralBRDFWeightPath;
-#ifdef NORVES_ASSET_DIR
-            if (resolvedPath.size() > 0 && resolvedPath[0] != '/' && resolvedPath[0] != '\\' &&
-                (resolvedPath.size() < 2 || resolvedPath[1] != ':'))
-            {
-                resolvedPath = Container::String(NORVES_ASSET_DIR) + "/" + resolvedPath;
-            }
-#endif
+            const Container::String resolvedPath =
+                GEngine.GetRuntimePaths().ResolveAssetPath(m_Settings.NeuralBRDFWeightPath);
 
             if (m_NeuralBRDFData.LoadFromFile(resolvedPath))
             {

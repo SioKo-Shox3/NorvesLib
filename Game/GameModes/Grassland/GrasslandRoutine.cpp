@@ -35,6 +35,7 @@
 #include "Core/Public/Rendering/VolumetricFog.h"
 #include "Core/Public/Rendering/Wind.h"
 #include "GameModes/Rendering3DTest/SkySunControl.h"
+#include "AI/Navigation/NavTilePayload.h"
 #include "Physics/TerrainColliderBinding.h"
 #include "Scenes/SceneCatalog.h"
 #include "Scenes/SceneReadiness.h"
@@ -779,9 +780,9 @@ namespace Game::GameModes
                 text.append(reinterpret_cast<const char*>(bytes), size);
             }
             const char* kinds[] = {Streaming::kTerrainTilePayloadKind, Streaming::kScatterChunkPayloadKind,
-                                   Streaming::kStaticCollidersPayloadKind};
+                                   Streaming::kStaticCollidersPayloadKind, NorvesLib::Modules::AI::kNavTilePayloadKind};
             Streaming::CellManifestError error;
-            if (!Streaming::CellManifest::TryParse(text, {kinds, 3}, data.m_StreamingManifest, &error))
+            if (!Streaming::CellManifest::TryParse(text, {kinds, 4}, data.m_StreamingManifest, &error))
             {
                 LOG_ERROR("GRASSLAND_STREAMING error=%s cell=%d payload=%d %s",
                           Streaming::ToString(error.Code), error.CellIndex, error.PayloadIndex, error.Message.c_str());

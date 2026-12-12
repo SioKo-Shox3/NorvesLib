@@ -21,6 +21,9 @@
 #include "Rendering/SkinningComputePass.h"
 #include "Rendering/VisibilityRasterPass.h"
 #include "Rendering/GBufferDebugPass.h"
+#include "Rendering/ObjectIdExportPass.h"
+#include "Rendering/DebugOverlayPass.h"
+#include "Rendering/RenderGraph/RenderGraph.h"
 #include "Rendering/VisibilityResolvePass.h"
 #include "Rendering/LightingPass.h"
 #include "Rendering/ShadowProbePass.h"
@@ -278,6 +281,24 @@ namespace NorvesLib::Core::Rendering
             }
             return nullptr;
         }
+
+#if NORVES_ENABLE_STATS
+        DebugOverlayPass *FindDebugOverlayPass(const PostProcessStack *postProcessStack)
+        {
+            if (!postProcessStack)
+            {
+                return nullptr;
+            }
+            for (const auto &pass : postProcessStack->GetPasses())
+            {
+                if (auto *debugOverlayPass = dynamic_cast<DebugOverlayPass *>(pass.get()))
+                {
+                    return debugOverlayPass;
+                }
+            }
+            return nullptr;
+        }
+#endif
     } // namespace
 
     bool SceneView::TryGetAutoExposureMeasurement(AutoExposureMeasurement &outMeasurement) const
@@ -333,6 +354,9 @@ namespace NorvesLib::Core::Rendering
         m_OpaqueCommands.clear();
         m_TransparentCommands.clear();
         m_InstanceData.clear();
+#if NORVES_ENABLE_STATS
+        m_InstanceObjectIds.clear();
+#endif
         m_ImpostorBatches.clear();
 
         // Batcherをクリア
@@ -1288,7 +1312,64 @@ namespace NorvesLib::Core::Rendering
             // DrawCommandはGameThreadのGenerateDrawCommands()でスナップショット済み
             // context.SnapshotDrawCommands等から各パスが参照する
             m_RenderExtensions.CollectShadowCasters(context);
+#if NORVES_ENABLE_STATS
+            DebugOverlayPass *debugOverlayPass = FindDebugOverlayPass(GetPostProcessStack());
+            const bool bDebugOverlayActive = context.DebugOverlay && context.DebugOverlay->IsActive();
+            const uint32_t presentationPassCount = context.PresentationGraphPass ? 1u : 0u;
+            uint32_t afterSlotCount = presentationPassCount;
+            bool bStackHasNativePass = false;
+            if (debugOverlayPass)
+            {
+                debugOverlayPass->BeginFrame(bDebugOverlayActive ? *context.DebugOverlay : DebugOverlaySelection{},
+                                             bDebugOverlayActive && context.DebugOverlayTextureNames != nullptr);
+                debugOverlayPass->SetEnabled(bDebugOverlayActive);
+
+                bool bAfterOverlay = false;
+                for (const auto& postPass : GetPostProcessStack()->GetPasses())
+                {
+                    if (postPass && postPass->IsEnabled())
+                    {
+                        bStackHasNativePass = bStackHasNativePass || dynamic_cast<IRenderGraphPass*>(postPass.get());
+                        if (bAfterOverlay)
+                        {
+                            ++afterSlotCount;
+                        }
+                    }
+                    if (postPass.get() == debugOverlayPass)
+                    {
+                        bAfterOverlay = true;
+                    }
+                }
+            }
+#endif
             View::Render(context);
+#if NORVES_ENABLE_STATS
+            if (debugOverlayPass && bDebugOverlayActive && context.DebugOverlayResults)
+            {
+                context.DebugOverlayResults->AddViewReport(debugOverlayPass->GetReport());
+            }
+            if (debugOverlayPass && context.DebugOverlayTextureNames && context.Graph)
+            {
+                Container::VariableArray<Container::String> debugOverlayNames;
+                if (!bDebugOverlayActive)
+                {
+                    // 選ばないフレームはパスを登録せず、グラフに記録した初回公開のパス番号で差し込み位置より前の名前に限る。
+                    // 選択の有無で同じ候補になり、後ろのパスが初めて公開する名前は候補から外れる。
+                    const uint32_t passesAfterSlot = bStackHasNativePass ? afterSlotCount : presentationPassCount;
+                    const uint32_t passCount = context.Graph->GetPassCount();
+                    const uint32_t slotIndex = passCount >= passesAfterSlot ? passCount - passesAfterSlot : 0;
+                    context.Graph->ForEachNamedTexturePublishedBefore(
+                        slotIndex, [&debugOverlayNames](const Identity& name)
+                        {
+                            debugOverlayNames.push_back(Container::String(name.GetView()));
+                        });
+                }
+                if (!bDebugOverlayActive || debugOverlayPass->TakeInputTextureNames(debugOverlayNames))
+                {
+                    context.DebugOverlayTextureNames->AddFrameNames(std::move(debugOverlayNames), context.FrameNumber);
+                }
+            }
+#endif
         }
         else
         {
@@ -1437,6 +1518,9 @@ namespace NorvesLib::Core::Rendering
             AddPass(std::move(materialTileClassifyPass));
         }
 
+#if NORVES_ENABLE_STATS
+        ObjectIdVisDepthSnapshotPass *objectIdVisDepthSnapshotPassPtr = nullptr;
+#endif
         // VisibilityResolvePass: VisBuffer.Id から三角形を引いて、GBuffer の Albedo・Normal・Velocity を書く（--visibility-buffer=on）。
         // 分類のパスの引数・一覧で、材質ごとに 1 回ずつ間接 dispatch する（分類を使えないフレームは画面全体の直接 dispatch）。
         // 使えないとき（装置の非対応・ID のラスタや解決のパイプラインが無い・計算スキニングのパイプラインが無い）は何も宣言せず、
@@ -1455,7 +1539,20 @@ namespace NorvesLib::Core::Rendering
             megaGeometryPassPtr->SetVisibilityResolvePass(visibilityResolvePass.get());
             // 2パスの遮蔽の HZB は、GBuffer の描画を止めている間は ID のラスタの深度から作る（記録をラスタの Execute へ移す）
             megaGeometryPassPtr->SetVisibilityRasterPass(visibilityRasterPassPtr);
+#if NORVES_ENABLE_STATS
+            const VisibilityResolvePass *visibilityResolvePassPtr = visibilityResolvePass.get();
+#endif
             AddPass(std::move(visibilityResolvePass));
+
+#if NORVES_ENABLE_STATS
+            if (m_bCaptureAovEnabled)
+            {
+                auto snapshotPass = MakeUnique<ObjectIdVisDepthSnapshotPass>();
+                snapshotPass->SetResolvePass(visibilityResolvePassPtr);
+                objectIdVisDepthSnapshotPassPtr = snapshotPass.get();
+                AddPass(std::move(snapshotPass));
+            }
+#endif
 
             // 重ね描きの対象となる材質（プログラム・Masked・両面・頂点アニメ）は草と同じく解決せず、解決の後の GBuffer と深度へ重ねて描く。
             // ID のラスタの深度には載らず、2 パスの遮蔽の HZB の遮蔽物にはならない。
@@ -1600,11 +1697,25 @@ namespace NorvesLib::Core::Rendering
                 AddPass(MakeUnique<GBufferDebugPass>(gbufferDebugView));
             }
         }
-        // GBufferAovPass: 撮影の AOV（GBuffer の生の値を浮動小数の 2 枚へ。--capture-aov）。シーンの色へは書かない
+        // 撮影の AOV（--capture-aov）では、物の ID を書いてから GBuffer と照明の値とともに撮影へ渡す。
         if (m_bCaptureAovEnabled)
         {
-            NORVES_LOG_INFO("SceneView", "CAPTURE_AOV --capture-aov により GBuffer の生の値を書くパスを追加する");
-            AddPass(MakeUnique<GBufferAovPass>());
+            // 開発ビルドで撮影用 AOV を出すビューだけ、GBuffer の間接描画を記録する。
+            megaGeometryPassPtr->SetObjectIdRedrawRecordEnabled(true);
+            NORVES_LOG_INFO("SceneView", "CAPTURE_AOV --capture-aov により GBuffer の生の値と物の ID を書くパスを追加する");
+            auto objectIdExportPass = MakeUnique<ObjectIdExportPass>();
+            objectIdExportPass->SetRasterPass(visibilityRasterPassPtr);
+            objectIdExportPass->SetVisDepthSnapshotPass(objectIdVisDepthSnapshotPassPtr);
+            objectIdExportPass->SetMegaGeometryPass(megaGeometryPassPtr);
+            objectIdExportPass->SetSkinningComputePass(skinningComputePassPtr);
+            objectIdExportPass->SetGBufferProgramRegistry(&GetGBufferProgramRegistry());
+            ObjectIdExportPass *objectIdExportPassPtr = objectIdExportPass.get();
+            AddPass(std::move(objectIdExportPass));
+            AddPass(MakeUnique<ObjectIdMegaRedrawPass>(*objectIdExportPassPtr));
+
+            auto gbufferAovPass = MakeUnique<GBufferAovPass>();
+            gbufferAovPass->SetObjectIdExportPass(objectIdExportPassPtr);
+            AddPass(std::move(gbufferAovPass));
         }
         // AtmosphereProbePass: 撮影の大気の書き出し（決めた視線の高さフォグと空気遠近。Game の --atmosphere-dump が
         // 環境変数 NORVES_ATMOSPHERE_DUMP で渡す）。シーンの色へは書かない
@@ -1627,7 +1738,8 @@ namespace NorvesLib::Core::Rendering
         // 動きぼけは被写界深度の後のSceneColorへ掛ける。シャッター時間が0（既定）なら働かない。
         AddPass(Container::MakeUnique<MotionBlurPass>());
 
-        // PostProcessStack: TemporalAA -> AutoExposure -> Bloom -> ToneMapping -> Vignette -> FXAA -> Upscale -> DebugDraw -> Letterbox
+        // PostProcessStack: TemporalAA -> AutoExposure -> Bloom -> ToneMapping -> Vignette -> FXAA -> Upscale
+        //                   -> (DebugOverlay。統計の構成で選んだときだけ) -> DebugDraw -> Letterbox
         auto postProcessStack = MakeUnique<PostProcessStack>();
 
         // TemporalAA（ライティング・SSR・半透明の後、ブルームの前。既定は無効で、カメラが TAA を選んだ
@@ -1674,6 +1786,17 @@ namespace NorvesLib::Core::Rendering
         // Upscale（内部解像度描画時のみ最終画像をスクリーン解像度へ拡大）
         auto upscalePass = MakeUnique<UpscalePass>();
         postProcessStack->AddPass(std::move(upscalePass));
+
+#if NORVES_ENABLE_STATS
+        // DebugOverlay（名前つきテクスチャのデバッグ表示。Upscale後の最終解像度の色へ全画面で上書きする）。
+        // 統計が有効な構成だけ。既定は無効で、選択があるフレームだけ Render が有効にする
+        // （無効のパスは View がグラフに登録しないので、選ばないフレームの描画の結果も時間も変わらない）
+        {
+            auto debugOverlayPass = MakeUnique<DebugOverlayPass>();
+            debugOverlayPass->SetEnabled(false);
+            postProcessStack->AddPass(std::move(debugOverlayPass));
+        }
+#endif
 
         // DebugDraw（Upscale後の最終解像度のdisplay-linear色へ、ジッタを外したカメラで描き、SceneDepthで深度遮蔽）
         auto debugDrawPass = MakeUnique<DebugDrawPass>();
@@ -1725,6 +1848,18 @@ namespace NorvesLib::Core::Rendering
         toneMappingSettings.Operator = ToneMappingOperator::ACES;
         toneMappingSettings.VignetteIntensity = 0.0f;
         postProcessStack->AddPass(MakeUnique<ToneMappingPass>(toneMappingSettings));
+#if NORVES_ENABLE_STATS
+        // デバッグ表示は選択があるフレームだけ有効にする。
+        // この束ではオーバーレイが最後のパスとして PresentationColor を作る。
+        // PresentationPass は PresentationColor を ToneMappedColor より先に読む。
+        // UpscalePass など PresentationColor を公開するパスを後ろに足すときは、そのパスの後ろへオーバーレイを移す。
+        // 移さないと、名前の重複でグラフのコンパイルが失敗するか、最終出力からオーバーレイが消える。
+        {
+            auto debugOverlayPass = MakeUnique<DebugOverlayPass>();
+            debugOverlayPass->SetEnabled(false);
+            postProcessStack->AddPass(std::move(debugOverlayPass));
+        }
+#endif
         SetPostProcessStack(std::move(postProcessStack));
         m_RenderExtensions.NotePathTracingPipeline();
     }
@@ -2674,6 +2809,12 @@ namespace NorvesLib::Core::Rendering
             FillWorldBoardInstanceData(*proxy, instanceData);
             const uint32_t instanceIndex = static_cast<uint32_t>(m_InstanceData.size());
             m_InstanceData.push_back(instanceData);
+#if NORVES_ENABLE_STATS
+            if (m_bCaptureAovEnabled)
+            {
+                m_InstanceObjectIds.push_back(0);
+            }
+#endif
 
             DrawCommand command = DrawCommand::CreateDraw();
             command.Type = DrawCommandType::DrawInstanced;
@@ -2738,6 +2879,12 @@ namespace NorvesLib::Core::Rendering
             GPUSceneInstanceData instanceData;
             FillWorldBoardInstanceData(*proxy, instanceData);
             m_InstanceData.push_back(instanceData);
+#if NORVES_ENABLE_STATS
+            if (m_bCaptureAovEnabled)
+            {
+                m_InstanceObjectIds.push_back(0);
+            }
+#endif
             ++m_ImpostorBatches.back().InstanceCount;
         }
     }
@@ -2892,6 +3039,12 @@ namespace NorvesLib::Core::Rendering
             const Math::Vector3 center(item.CenterX, item.CenterY, item.CenterZ);
             FillLayerImpostorInstanceData(*item.Proxy, desc, center, item.HalfSize, item.CrossfadeValue, instanceData);
             m_InstanceData.push_back(instanceData);
+#if NORVES_ENABLE_STATS
+            if (m_bCaptureAovEnabled)
+            {
+                m_InstanceObjectIds.push_back(0);
+            }
+#endif
             ++m_ImpostorBatches.back().InstanceCount;
         }
     }
@@ -2902,6 +3055,13 @@ namespace NorvesLib::Core::Rendering
         m_OpaqueCommands.clear();
         m_TransparentCommands.clear();
         m_InstanceData.clear();
+#if NORVES_ENABLE_STATS
+        // 開発ビルドで撮影用 AOV を出すビューだけ、描画データと同じ添字で ObjectId を記録する。
+        if (m_bCaptureAovEnabled)
+        {
+            m_InstanceObjectIds.clear();
+        }
+#endif
         m_ImpostorBatches.clear();
         m_ImpostorShadowCasters.clear();
         m_ImpostorShadowAtlases.clear();
@@ -2910,7 +3070,12 @@ namespace NorvesLib::Core::Rendering
         m_Batcher.GenerateDrawCommands(m_DrawCommands,
                                        m_InstanceData,
                                        m_bEnableInstancing,
-                                       m_MinInstanceCount);
+                                       m_MinInstanceCount,
+#if NORVES_ENABLE_STATS
+                                       m_bCaptureAovEnabled ? &m_InstanceObjectIds : nullptr);
+#else
+                                       nullptr);
+#endif
 
         for (const MeshProxy* proxy : m_LODCrossfadeProxies)
         {
@@ -2925,6 +3090,12 @@ namespace NorvesLib::Core::Rendering
             {
                 instance.NormalMatrix[3] = proxy->LODCrossfadeValue;
                 m_InstanceData.push_back(instance);
+#if NORVES_ENABLE_STATS
+                if (m_bCaptureAovEnabled)
+                {
+                    m_InstanceObjectIds.push_back(proxy->ObjectId);
+                }
+#endif
             }
             for (DrawCommand cmd : m_LODCrossfadeCommands)
             {

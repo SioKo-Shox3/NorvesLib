@@ -1,0 +1,64 @@
+﻿// Game が管理するカットシーンのアクター登録と通知の窓口を宣言する。
+#pragma once
+
+#include "Cinematic/ICutsceneHost.h"
+#include "Core/Public/Container/String.h"
+#include "Core/Public/Container/VariableArray.h"
+#include "Core/Public/Delegate/Delegate.h"
+#include <cstdint>
+
+namespace Game::Cutscene
+{
+    /// カットシーンのアクターの論理名と、ゲーム側の受け手をまとめる。GameApplicationHandler が所有する。GameThread 専用。
+    class GameCutsceneBridge
+    {
+    public:
+        using EventHandler = NorvesLib::Core::Delegate<void, const NorvesLib::Modules::Cinematic::TimelineEvent&,
+                                                       const NorvesLib::Modules::Cinematic::CutsceneDispatchContext&>;
+        using EndHandler = NorvesLib::Core::Delegate<void, NorvesLib::Modules::Cinematic::CutsceneEndReason>;
+        using PauseHandler = NorvesLib::Core::Delegate<void, bool>;
+
+        /// 論理名に Entity の ObjectId を結ぶ。同じ名前は後勝ち。空の名前と 0 は拒否して false を返す。
+        bool RegisterActor(const NorvesLib::Core::Container::String& logicalName, uint64_t objectId);
+        /// 論理名の登録を外す。無ければ何もしない。
+        void UnregisterActor(const NorvesLib::Core::Container::String& logicalName);
+        /// 全部の登録を外す。
+        void ClearActors();
+        /// 論理名に結んだ ObjectId を返す。無ければ false を返す。
+        [[nodiscard]] bool TryFindActor(const NorvesLib::Core::Container::String& logicalName, uint64_t& outObjectId) const;
+
+        /// event の受け手を差し替える。未束縛の Delegate で解除する。
+        void SetEventHandler(EventHandler handler);
+        /// 終わりの理由の受け手を差し替える。未束縛の Delegate で解除する。
+        void SetEndHandler(EndHandler handler);
+        /// 一時停止（true）と再開（false）の受け手を差し替える。未束縛の Delegate で解除する。
+        /// 演出が所有する再生中の音を止めたり、再開したりするために使う。
+        void SetPauseHandler(PauseHandler handler);
+        /// 受け手が束縛されていれば event を送る。
+        void NotifyEvent(const NorvesLib::Modules::Cinematic::TimelineEvent& event,
+                         const NorvesLib::Modules::Cinematic::CutsceneDispatchContext& context) const;
+        /// 受け手が束縛されていれば終わりの理由を送る。
+        void NotifyEnded(NorvesLib::Modules::Cinematic::CutsceneEndReason reason) const;
+        /// 受け手が束縛されていれば一時停止または再開を送る。
+        void NotifyPauseChanged(bool bPaused) const;
+
+        /// 確かめ用に再生開始からスキップまでの実時間を秒で設定する。負の値（既定 -1）で無効にする。
+        void SetSkipAtSeconds(double seconds);
+        [[nodiscard]] double GetSkipAtSeconds() const;
+        /// 経過時間が設定した秒以上なら true を返す。設定や経過時間が非有限なら false を返す。
+        [[nodiscard]] bool ShouldSkip(double elapsedSeconds) const;
+
+    private:
+        struct ActorRegistration
+        {
+            NorvesLib::Core::Container::String LogicalName;
+            uint64_t ObjectId;
+        };
+
+        NorvesLib::Core::Container::VariableArray<ActorRegistration> m_Actors;
+        EventHandler m_EventHandler;
+        EndHandler m_EndHandler;
+        PauseHandler m_PauseHandler;
+        double m_SkipAtSeconds = -1.0;
+    };
+} // namespace Game::Cutscene

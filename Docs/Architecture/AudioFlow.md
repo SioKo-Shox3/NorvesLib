@@ -21,11 +21,12 @@ IAudioBackend → XAudio2Backend または NullAudioBackend
 |---|---|
 | `NorvesAudioDomain` | バックエンド非依存の静的ライブラリ。`Library/Modules/Audio/CMakeLists.txt` に構成がある。 |
 | `IAudioMixer` / `AudioMixerDomain` | 音声モジュールが所有するミキサーの公開窓口と実装。バスの構成・音量・ダッキングの状態を保持し、サービスに反映する。 |
-| `IAudioService` | voice の生成・再生・停止・破棄、世代付きハンドル、PCM の保持とイベントを管理する。 |
+| `IAudioService` | voice の生成・再生・停止・破棄、世代付きハンドル、PCM の保持とイベントを管理し、ストリームの voice の補充を行う。 |
 | `ISoundSystem` / `SoundSystem` | 音の定義とバンク、フェード、同時発音の制限と奪取、cooldown・dedupe、持ち主のキーを扱う。 |
 | `SoundBank` | JSON のバンクを解析し、音の定義とクリップの参照を検証する。 |
 | `AudioClipLoader` | 解決された cook 済みの nvaud を読み、cook 資産を使わない解決が成功した場合はばらの PCM16 WAV を読む。 |
-| `NullAudioBackend` | 音を出さずに voice を扱う。ワンショットの開始時とループの停止時に終端通知を発行する。 |
+| `AudioStreamResource` | NVAUD v1 の Vorbis ペイロードを圧縮のまま保持し、voice ごとに独立したデコーダを作る。 |
+| `NullAudioBackend` | 音を出さずに voice を扱う。PCM はワンショットの開始時とループの停止時に終端を通知する。ストリームは開始後、一時停止していない間だけ、`GetVoiceQueuedBufferCount` の問い合わせごとに提出済みのチャンクを 1 本消費する。自然終了の `Drained` は終端の印が付いたチャンクを消費したときだけ通知する。 |
 | `AudioComponent` | Entity に属する音の再生と持ち主の寿命を結び付ける。 |
 | `AudioGameModeOwner` | GameMode を包み、退場後にそのモードのキーに属する音を停止する。 |
 | `NorvesAudioBackend_XAudio2` | XAudio2 を使って voice を実出力するプラットフォーム側のアダプタ。 |
@@ -161,8 +162,8 @@ XAudio2 の callback は別スレッドから届きうるが、voice の状態�
 1. `ModuleRegistry::InstallAll` は、全モジュールに登録順で `Install` と `RegisterReflectedTypes` を行い、その後に登録順で `Initialize` する。音声は `AudioComponent` の型を登録し、サービスを初期化する。
 2. `ApplicationProcessor` は `OnPostInitialize` より前に `InstallAll` を呼ぶ。失敗した場合は到達した段階に応じて逆順にロールバックする。
 3. 毎フレームの `PostUpdate.ModuleTick` は `ModuleRegistry::TickAll` を呼ぶ。登録は `GameThreadOnly` で、描画用の World 同期とスクリプト後処理の後、`OnPreRender` と描画の前に実行する。
-4. この通常の Module Tick はシミュレーションの進行 gate の外にある。音声の `Tick` は `IAudioService::Tick()`、次いで `SoundSystem::Update(deltaSeconds)` を呼ぶ。
-5. サービスの `Tick` は callback が各 voice のメールボックスに入れた `Drained` / `VoiceError` を消費して状態を進め、古い世代や終了後の通知を扱う。
+4. この通常の Module Tick はシミュレーションの進行 gate の外にある。音声の `Tick` は列の `Advance(deltaSeconds)`、`IAudioService::Tick()`、リスナーの解決と音源位置の同期、足音の `Update`、イベントの `Update`、`SoundSystem::Update(deltaSeconds)` の順に進む。
+5. サービスの `Tick` は callback が各 voice のメールボックスに入れた `Drained` / `VoiceError` を消費して状態を進め、古い世代や終了後の通知を扱う。メールボックスを消費した後、遮蔽を更新する前に、ストリームの voice ごとにキューの不足分を補う。
 6. 続く `SoundSystem::Update` は `Drained` の voice を破棄して論理インスタンスを回収し、残った音のフェードと音量、停止を進める。休眠への移行と復帰もここで行う。時間には上限付きの可変フレーム delta を使う。
 7. 終了時は `ModuleRegistry::ShutdownAll` が登録の逆順で終了する。音声モジュールは `SoundSystem` を終了し、ミキサーとサービスの結合を外してからサービスを終了する。サービスは callback を静止させてから voice とバックエンドを破棄する。
 
@@ -278,6 +279,26 @@ XAudio2 は遮断周波数 `f` を `2·sin(π·f/fs)` でフィルタ係数に�
 
 休眠・復帰の切替にフェードは掛けない。距離による切替点では距離利得が 0 であり、呼び出し側の指定では GR75 が −55 dB 未満で休眠させるため、切替の段差は聞こえない前提である。受入れの閾値は [GR73 3D 定位とリスナーの受入れ記録](../AudioValidation/GR73Acceptance.md#受入れの閾値)を参照。
 
+## GR74 のストリームの voice
+
+**作成。** `AudioStreamResource` は `AudioClipResource` とは独立した資源で、NVAUD v1 の `CookedAudioData` を圧縮のまま保持する。`Load` はコーデックが Vorbis であること、復号後の PCM16 の形式、総フレーム数、ループ指定時の範囲を検査する。さらにデコーダを一度開き、`SampleRate`・`ChannelCount`・`TotalFrames` が資産のヘッダと一致することを確かめる。`GetMemorySize()` は `sizeof(AudioStreamResource) + PayloadSize` を返す。
+
+`IAudioService::CreateStreamVoice(stream, desc, outHandle)` は PCM と同じ条件で再生指定を検査する。PCM サイズの上限はチャンク 1 本分に適用する。`CreateDecoder()` で voice 専用のデコーダを作り、`AudioStreamFeeder` が `desc.StartFrame` へシークする。共通のバックエンド作成経路に `bStreaming` と `bStreamLoop` を渡すので、XAudio2 の出力バス、リバーブへの送り、`XAUDIO2_VOICE_USEFILTER` は PCM と同じである。`Created` の間に 1 本最大 4096 フレームを復号し、12 本または音源の終端までキューを満たしてから `Submitted` に進む。
+
+**補充。** GameThread の `Tick` はメールボックスを消費した後、遮蔽の更新前に `PumpStreams` を呼ぶ。`GetVoiceQueuedBufferCount(handle, outCount)` で残数を読み、12 本に足りるまでチャンクを 1 本ずつ復号する。`SubmitVoiceChunk(handle, span, bEndOfStream)` を受けた XAudio2 は空きのある環状キューの次のスロットへ PCM を写して提出するので、フィーダーは同じ復号領域を再利用できる。補充の提出に失敗した voice は停止処理に移す。
+
+復号と補充を GameThread に置くのは、専用スレッドからのアクセスが XAudio2 バックエンドの `m_Voices` の再配置や `DestroyVoice` と競合するのを避けるためである。キューの深さは仮に 12 本とし、48 kHz・等速なら満杯で 1.024 秒分を保持する。
+
+**終わり。** ワンショットは最後の実データを含むチャンクに終端の印を付ける。復号やループのシークに失敗したら、そのチャンクで復号済みのフレームを終端とし、まだ 1 フレームもなければ無音 1 フレームを提出する。XAudio2 のストリームでは `OnBufferEnd` から通知を送らず、自然終了は `XAUDIO2_END_OF_STREAM` を付けた最終チャンクの `OnStreamEnd` だけで `Drained` とする。メールボックスは同じ voice の未処理通知を 1 件に合流するため、チャンクの消費まで送ると先の消費通知が最後の `Drained` を飲み込む。消費はキューの残数から読み、停止中（`Stopping`）も残数が 0 になれば `Drained` に進む。開始前（`Submitted`）の補充に失敗した voice は通知もキューの消費も起きないため、すぐに `Drained` にする。
+
+**アンダーラン。** 復号するデータが残り、一時停止していない `Playing` の voice のキューが空なら、`AudioDiagnostics.StreamUnderrunCount` を 1 増やす。空の間は無音で時間が進み、同じ途切れを重ねて数えない。補充が成功すると、飛ばさずに次のフレームから鳴り、次のアンダーランを数えられる。GameThread がキューの保持時間を超えて止まると、その間は音が途切れる。
+
+**ループ。** フィーダーは区間の終端を含めずに復号し、終端で `LoopBeginFrame` にシークして同じチャンクの残りを埋める。`LoopLengthFrames` が 0 なら音源の末尾を終端とする。区間長が 4096 の倍数でなくても、終端直前と先頭のフレームは隙間なく並ぶ。
+
+**休眠からの復帰。** 再開位置を `desc.StartFrame` に渡してストリームの voice を作り直すと、新しいデコーダはそのフレームから復号する。`SoundSystem` のバンク再生と復帰をこの経路につなぐ作業は `G16-GR74-SOUND-STREAM-WIRE`、実機での確認は `G16-GR74-STREAM-CHECK` が扱う。
+
+**寿命。** `ActiveVoiceRecord` は `DestroyVoice`・`AbortVoice`・`Shutdown` で voice を回収するまで、資源の参照、圧縮ペイロードを含む `AssetBlob` の写し、フィーダーを保持する。写しは圧縮バイト列を複製せずに所有権を共有するため、再生中に資源が `Unload` されてもデコーダはバイト列を読める。解放時にはフィーダーを先に、写しと資源の参照を後に手放す。常駐量の式と聴感の確認項目は [GR74 ストリームの voice の受入れ記録](../AudioValidation/GR74Acceptance.md)を参照。
+
 ## GR75 の足音
 
 音声モジュールが足音の仕組みを所有し、`IAudioModule::GetFootstepSystem()` で `IFootstepSystem` を返す。定義の再読込、接地の通知、地表の照会、位相の累積、毎フレームの更新はすべて GameThread で行う。部品は `Library/Modules/Audio` の `NorvesAudioDomain` にある。
@@ -303,10 +324,81 @@ XAudio2 は遮断周波数 `f` を `2·sin(π·f/fs)` でフィルタ係数に�
 
 ### 再読込と 1 フレームの更新
 
-`Reload(bytes)` は現在の `SoundSystem` の定義に照らして JSON と参照先の音を検査する。通れば定義を保留し、不正なら有効な定義と保留中の定義を保ち、診断を返す。音声モジュールの `Tick` はリスナーと音源の位置を同期した後、`SoundSystem::Update` の直前に `FootstepSystemImpl::Update` を呼ぶ。ここで保留中の定義を有効にし、層ごとの候補と袋を作り直す。以降の接地から新しい定義を使う。
+`Reload(bytes)` は現在の `SoundSystem` の定義に照らして JSON と参照先の音を検査する。通れば定義を保留し、不正なら有効な定義と保留中の定義を保ち、診断を返す。音声モジュールの `Tick` はリスナーと音源の位置を同期した後、イベントの `Update` の直前に `FootstepSystemImpl::Update` を呼ぶ。ここで保留中の定義を有効にし、層ごとの候補と袋を作り直す。以降の接地から新しい定義を使う。
 
 `SoundSystem` は `RegisterDefinition` で登録したとき、`UnregisterDefinition` で登録を外したとき、`Shutdown` で定義を消去したときに、`GetDefinitionVersion` が返す版を増やす。`LoadBank`・`UnloadBank` による登録・解除もこの版に反映される。足音は `Update` と各接地の再生前に版を比べ、変わっていれば全層の候補と袋を作り直す。`SetSoundSystem` で結び直した後も、次の更新または再生前に作り直す。
 
 各層は直前に再生に成功したクリップの PCM・形式・フレーム数の写しを持ち、候補を作り直すときにその中身を候補のクリップと比べる。元のクリップが `Unload` された後に同じ中身のクリップが登録し直されても、直前に鳴ったものとみなす。足音の定義を切り替えるときは、同じキーの項目の `dry` と `wet` がそれぞれの写しを引き継ぎ、水しぶきの写しは共通の `splash` が引き継ぐ。`no_repeat` が true で異なる候補が二つ以上あれば、候補や袋を作り直した後の最初の再生でも、そのクリップが続かない。音声モジュールの `Shutdown` は `FootstepSystemImpl::Shutdown` を呼び、`SoundSystem` と地表の照会を外し、各層の候補と直前のクリップの写しを手放す。足音の定義と診断は保つ。`Initialize` の中で `SoundSystem` を作り直すときは `SetSoundSystem` で結び直し、各層の直前のクリップの写しを引き継ぐ。
 
 既定の足音データと、気象の濡れ・地形の地表・アニメーションの接地・移動の歩様への接続は `G16-GR75-REAL-INPUTS`、定義ファイルの監視は G18 の GR99 が扱う。定義の例と受入れ条件は [GR75 足音の受入れ記録](../AudioValidation/GR75Acceptance.md)を参照。
+
+## GR75 の音のイベント
+
+剣戟・噛みつき・崩壊・身震い（GR16・GR17・GR60・GR66・GR36）の発生はゲーム側が判定し、イベント名を送る。音声側は定義と名前から再生設定を引く対応表を持つ。`IAudioModule::GetEventBinding()` が返す `IAudioEventBinding` は GameThread で使う。以下の音声側のパスは `Library/Modules/Audio` からの相対パスである。
+
+| 置き場 | 役割 |
+|---|---|
+| `Public/Audio/AudioEventBinding.h` | 定義を渡す `Reload`、名前を送る `Post`、検査結果と実行時の診断を公開する。 |
+| `Private/Audio/AudioEventDefinition.cpp` | 版 1 の JSON と参照先の音を検査し、イベント名で引ける表を作る。 |
+| `Private/Audio/AudioEventBindingImpl.cpp` | 保留中の表を有効にし、登録された名前を 1 回の再生要求に変換する。 |
+
+1. `Reload` に渡す JSON の最上位には `version`（数値の 1）と `events`（イベント名をキーとするオブジェクト）が必要である。名前は 1〜128 バイトで、使える文字は `a-z`、`0-9`、`.`、`_`、`-`。先頭と末尾に `.` は使えない。空の `events: {}` は 0 件の定義として受理する。
+2. 各イベントには登録済みの音を指す空でない文字列 `sound` が必要である。任意の `volume_db` は −96〜12 dB、`pitch` は −24〜24 半音の有限値で、どちらも既定は 0。`3d` は真偽値（既定は false）、`duck_tag` は文字列（既定は空）である。
+3. 検査を通れば `Reload` は新しい定義を保留し、`Success` を返す。次の音声モジュールの `Tick` で、足音の `Update` の直後、`SoundSystem::Update` の前にイベントの `Update` が定義を有効にする。検査に失敗すれば `Rejected` と診断を返し、有効な定義も保留中の定義も保つ。
+4. `Post(eventName, position, ownerKey)` に有効な定義がなければ、`DroppedNoDefinitionCount` を増やし `InvalidState` を返す。定義があっても名前が未登録なら無音とし、呼ぶたびに `UnknownEventCount` を増やして `Rejected` を返す。`AUDIO_EVENT_UNKNOWN` の警告は名前ごとに初回だけ出す。警告済みの名前は定義を適用し直しても保ち、同じ名前で再び警告しない。
+5. 登録済みなら `3d` が true のときは指定位置で `World3D` の `PlayAt`、false のときは `PlayGlobal` を 1 回だけ呼び、再生の結果を返す。`SoundPlayParams` の `Volume` に `10^(volume_db/20)`、`PitchSemitones` に `pitch`、`OwnerKey` に `ownerKey`、`DuckTag` にイベントの `duck_tag` を渡す。タグが空なら音の定義の `duck_tag` でダッキングの規則を引く。サウンドシステムが既に外れていれば再生せず、`InvalidState` を返す。
+
+検査で返す `AudioEventRejectReason` と該当条件は次のとおり。定義ファイルの置き場と監視は、この対応表の範囲外である。
+
+| 拒否理由 | 条件 |
+|---|---|
+| `ParseError` | JSON が空、解析できない、または最上位がオブジェクトでない。 |
+| `UnsupportedVersion` | 数値の `version` が 1 以外である。 |
+| `UnknownKey` | 最上位またはイベントの再生設定に未知のキーがある。 |
+| `MissingField` | `version`、`events`、各イベントの `sound` のいずれかが欠ける。 |
+| `InvalidValue` | 値の型または範囲が不正、音の名前が空、あるいはイベント数が上限を超える。 |
+| `InvalidName` | イベント名の長さ、文字、または両端の形式が不正である。 |
+| `DuplicateName` | イベント名が重複する。 |
+| `MissingSound` | `sound` が未登録の音を指す。 |
+| `SpatialStereoClip` | `3d` が true で、音の定義に有効なステレオクリップが含まれる。 |
+| `NoSoundSystem` | 参照先の音を検査するサウンドシステムがない。 |
+
+## GR75 の衝突の音
+
+| 置き場 | 役割 |
+|---|---|
+| `Public/Audio/ImpactSoundMap.h`、`Private/Audio/ImpactSoundMap.cpp` | `ImpactSoundMap` は法線方向の力積（N·s）を `float` で受け、線形音量とバリエーションを返す。 |
+| `Game/Gameplay/Audio/ImpactSoundBinding.h` / `.cpp` | `Game::Gameplay::Audio::ImpactSoundBinding` はコライダーの衝突通知を受け、選んだ音の再生を接触点で要求する。 |
+
+1. `Configure` で閾値 `ThresholdImpulse`、上限 `MaxImpulse`、音量の両端 `MinVolume` と `MaxVolume`、弱い順の `Variations` を設定する。不正な設定は受理せず、前の設定を保つ。
+2. `Bind` が `ColliderComponent::AddOnHit` に登録した受け手は、通知の `PhysicsContactEvent::NormalImpulse` を `ImpactSoundMap::Evaluate` に渡す。未設定、非有限、または閾値未満なら無音となる。
+3. 閾値ちょうどで音量は `MinVolume`、上限で `MaxVolume` となり、その間は線形に補間する。音量は単調非減少で、バリエーションは閾値から上限までを候補数で等分した区間ごとに弱い順に切り替わる。上限以上の有限な力積では最大音量と最後の候補に固定する。
+4. 音が選ばれた通知では、受け手がその音量と設定済みの `OwnerKey` を使い、`Contact.Point` で `World3D` の `PlayAt` を 1 回呼ぶ。同じ接触で相手側のコライダーにも結線があれば、それぞれが自分の通知に対して 1 回ずつ要求する。
+
+`NorvesAudioDomain` のリンク先は `Core` と `NorvesAudioDecode` で、力積の写像には Physics の型を使わない。`PhysicsContactEvent` を扱う結線は両方のモジュールを使える Game に置く。結線はコライダーとサウンドシステムを借用するため、呼び手はコライダーの登録解除と音声モジュールの破棄のどちらよりも先に `Unbind` する。`Bind` は呼ぶたびに新しい購読の状態を作る。付け替え時とデストラクタでも `Unbind` を呼び、購読を無効にしてからコライダーの登録を外す。Physics が配送前に写した通知も、その購読が無効なら結線に触れない。同じ配送中に付け替えても前のコライダーの接触で新しい結線が鳴ることはなく、破棄しても通知が破棄済みの結線に届くことはない。各シーンへの取り付けはこの範囲外である。
+
+## GR75 の音の出来事
+
+| 置き場 | 役割 |
+|---|---|
+| `Public/Audio/AudioNoiseEvents.h`、`Private/Audio/AudioNoiseQueue.cpp` | `AudioNoiseQueue` は `AudioNoiseEvent` を固定 256 件のリングに保持し、読み手ごとのカーソルで渡す。 |
+| `Private/Audio/SoundSystem.cpp` | 共通の再生入口 `SoundSystem::Play` が `PushNoiseEvent` を呼び、再生要求から出来事を作る。 |
+| `Private/Audio/AudioServiceModule.cpp` | 各音声モジュールが列をメンバとして所有する。`IAudioModule::GetNoiseQueue()` は GameThread の読み手に `const AudioNoiseQueue*` を貸す。 |
+
+1. ゲームの更新中に `PlayGlobal`、`PlayAt`、`PlayAtClip` が要求されると、`Play` が音の定義を引き、音量・ピッチの有限性・フェード・位置と、3D の場合は音源設定を検査する。ここを通過し、定義の `noise_radius > 0` なら、`PushNoiseEvent` がその場で出来事を 1 件渡す。振幅は倍精度で計算し、`Volume` が 0 なら 0、それ以外は `float` の最大有限値で頭打ちにして列に渡す。列は位置・半径・振幅が有限で、半径が正、振幅が 0 以上のものを受け取る。有効な再生引数なら振幅のあふれで出来事を落とさない。
+2. 物理 voice を必要とする `PlayAtClip` が休眠で始まる場合は、出来事を積んだ後で再生を拒否する。続く受付判定ではクールダウン・重複抑制・同時発音数を調べ、必要なら奪取の候補を決める。受付後にピッチの上限を調べ、3D ではクリップを選ぶ。選択の失敗、無効なクリップ、再生できない voice 設定、ステレオクリップはいずれもここで再生を断る。次に voice の音量を検査し、候補があれば奪取する。3D 以外はこの後でクリップを選び、休眠しない音は voice を作成して開始する。どの段階で再生に失敗しても、音が鳴らなくても、積んだ出来事は 1 件残る。デバイスの有無や `NullAudioBackend` の使用もこの件数を変えない。
+3. 音声モジュールの `Tick` は先頭の `Advance(deltaSeconds)` で列のフレーム番号を 1 増やし、経過秒数で列の時刻を進める。出来事は追加から 1 秒で失効する。満杯のリングでは最も古い出来事を上書きし、それが未失効のときだけ `GetDroppedNoiseEventCount()` の値を 1 増やす。`Shutdown` は列の全件を捨てる。
+4. 読み手は `CreateCursor()` の戻り値を自分で保持し、`Read` に渡す。作成後に積まれた未失効で上書きされていない出来事を、古い順に各 1 回だけ読む。出力に収まらなかった分は次の読みへ持ち越し、ほかの読み手のカーソルは進めない。
+
+| `AudioNoiseEvent` の欄 | 値 |
+|---|---|
+| `Position` | `PlayGlobal` では音声モジュールの `Tick` が `SetListener` で最後に渡したリスナーのワールド位置。`Tick` はゲームの更新後に走るため、そのフレームの `Tick` より前の要求には直前の `Tick` の位置を使う。`PlayAt`・`PlayAtClip` では指定したワールド位置。 |
+| `RadiusMeters` | 音の定義の `noise_radius`（m）。 |
+| `Loudness` | 音の定義の `10^(volume_db/20)` × 再生要求の `Volume` を倍精度で計算し、`float` の最大有限値で頭打ちにした振幅。音量の揺らぎ、バス、マスター、ユーザーの音量を含まない。 |
+| `Category` | 音の定義の `sound_class`。 |
+| `SourceObjectId` | 再生要求の `OwnerKey`。0 は持ち主なし。 |
+| `Frame` | 積んだ時点の列のフレーム番号。 |
+
+**AI の更新順による遅れは最大 1 フレームである。** AI が毎フレーム列を読む場合、再生要求の後に更新されれば同じフレームで読める。要求より先に更新されていれば、保持されている出来事が見えるのは次のフレームの読みである。
+
+AI は Audio にリンクせず、Game 側のアダプタが列を読み、G13 の `INoiseSink` に渡す設計である（`G16-GR73-ACOUSTICS-AI-WIRE`）。再生要求の時点で記録することで、プレイヤーの音量設定や出力機器、空いている voice の数が変わっても、AI の聴覚に渡す入力を一定に保つ。

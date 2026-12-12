@@ -6,11 +6,14 @@ endif()
 
 set(AUDIO_PUBLIC_HEADERS
     Public/Audio/AudioClipResource.h
+    Public/Audio/AudioStreamResource.h
     Public/Audio/AudioComponent.h
+    Public/Audio/AudioEventBinding.h
     Public/Audio/AudioGameModeOwner.h
     Public/Audio/AudioListener.h
     Public/Audio/AudioListenerComponent.h
     Public/Audio/AudioMixer.h
+    Public/Audio/AudioNoiseEvents.h
     Public/Audio/AudioReverb.h
     Public/Audio/AudioSpatial.h
     Public/Audio/AudioTypes.h
@@ -18,6 +21,7 @@ set(AUDIO_PUBLIC_HEADERS
     Public/Audio/IAudioModule.h
     Public/Audio/IAudioOcclusion.h
     Public/Audio/IAudioService.h
+    Public/Audio/ImpactSoundMap.h
     Public/Audio/ISoundSystem.h
     Public/Audio/SoundBankTypes.h
 )
@@ -40,15 +44,25 @@ add_library(NorvesAudioDomain STATIC
     Private/Audio/NullAudioBackend.h
     Private/Audio/NullAudioBackend.cpp
     Private/Audio/AudioClipResource.cpp
+    Private/Audio/AudioStreamResource.cpp
+    Private/Audio/AudioStreamFeeder.h
+    Private/Audio/AudioStreamFeeder.cpp
     Private/Audio/AudioComponent.cpp
     Private/Audio/AudioGameModeOwner.cpp
     Private/Audio/AudioDomain.cpp
     Private/Audio/AudioDomain.h
+    Private/Audio/AudioEventDefinition.h
+    Private/Audio/AudioEventDefinition.cpp
+    Private/Audio/AudioEventBindingImpl.h
+    Private/Audio/AudioEventBindingImpl.cpp
     Private/Audio/AudioMixerConfig.cpp
     Private/Audio/AudioMixerConfig.h
     Private/Audio/AudioMixerDomain.cpp
     Private/Audio/AudioMixerDomain.h
+    Private/Audio/AudioNoiseQueue.cpp
     Private/Audio/AudioReverb.cpp
+    Private/Audio/AudioScriptBindings.h
+    Private/Audio/AudioScriptBindings.cpp
     Private/Audio/AudioServiceModule.cpp
     Private/Audio/AudioListenerComponent.cpp
     Private/Audio/AudioListenerResolver.cpp
@@ -62,6 +76,7 @@ add_library(NorvesAudioDomain STATIC
     Private/Audio/FootstepDefinition.cpp
     Private/Audio/FootstepSystemImpl.h
     Private/Audio/FootstepSystemImpl.cpp
+    Private/Audio/ImpactSoundMap.cpp
     Private/Audio/SoundBank.h
     Private/Audio/SoundBank.cpp
     Private/Audio/AudioClipLoader.h
@@ -108,16 +123,26 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES
     Private/Audio/NullAudioBackend.cpp
     Private/Audio/AudioBackendFactory.h
     Private/Audio/AudioClipResource.cpp
+    Private/Audio/AudioStreamResource.cpp
+    Private/Audio/AudioStreamFeeder.h
+    Private/Audio/AudioStreamFeeder.cpp
     Private/Audio/AudioComponent.cpp
     Private/Audio/AudioGameModeOwner.cpp
     Private/Audio/AudioDomain.cpp
     Private/Audio/AudioDomain.h
+    Private/Audio/AudioEventDefinition.h
+    Private/Audio/AudioEventDefinition.cpp
+    Private/Audio/AudioEventBindingImpl.h
+    Private/Audio/AudioEventBindingImpl.cpp
     Private/Audio/AudioMixerConfig.cpp
     Private/Audio/AudioMixerConfig.h
     Private/Audio/AudioMixerDomain.cpp
     Private/Audio/AudioMixerDomain.h
+    Private/Audio/AudioNoiseQueue.cpp
     Private/Audio/AudioReverb.cpp
     Private/Audio/AudioModule.cpp
+    Private/Audio/AudioScriptBindings.h
+    Private/Audio/AudioScriptBindings.cpp
     Private/Audio/AudioServiceModule.cpp
     Private/Audio/AudioListenerComponent.cpp
     Private/Audio/AudioListenerResolver.cpp
@@ -131,6 +156,7 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES
     Private/Audio/FootstepDefinition.cpp
     Private/Audio/FootstepSystemImpl.h
     Private/Audio/FootstepSystemImpl.cpp
+    Private/Audio/ImpactSoundMap.cpp
     Private/Audio/SoundBank.h
     Private/Audio/SoundBank.cpp
     Private/Audio/AudioClipLoader.h

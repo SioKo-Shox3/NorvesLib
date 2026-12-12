@@ -127,9 +127,9 @@ namespace NorvesLib::Core::Animation::Procedural
                 : m_Modifier(std::move(modifier)), m_Order(order), m_bEnabled(bEnabled), m_Weight(std::move(weight))
             {
             }
-            IPoseModifier* GetModifier() const
+            FootIKModifier* AsFootIKModifier() override
             {
-                return m_Modifier.get();
+                return m_Modifier ? m_Modifier->AsFootIKModifier() : nullptr;
             }
             int32_t Order() const override
             {
@@ -137,6 +137,11 @@ namespace NorvesLib::Core::Animation::Procedural
             }
             bool Apply(LocalPose& pose, PoseModifierContext& context) override
             {
+                // 中の Apply を飛ばすフレーム（無効・重み 0・重みの評価の失敗）に、前のフレームの解を解き直しへ残さない。
+                if (auto* footIK = m_Modifier ? m_Modifier->AsFootIKModifier() : nullptr)
+                {
+                    footIK->ClearSolvedLegs();
+                }
                 if (!m_bEnabled)
                 {
                     return true;
@@ -392,6 +397,7 @@ namespace NorvesLib::Core::Animation::Procedural
             return Fail(report, Error::TypeMismatch, Text("modifiers"));
         }
         Container::VariableArray<Container::TSharedPtr<IPoseModifier>> candidate;
+        Container::VariableArray<Container::TSharedPtr<IPoseModifier>> reapplies;
         const char* const modifierKeys[] = {"type", "order", "enabled", "weight", "settings"};
         for (size_t i = 0; i < modifiers.GetArraySize(); ++i)
         {
@@ -477,8 +483,24 @@ namespace NorvesLib::Core::Animation::Procedural
             {
                 return Fail(report, Error::CreateFailed, path);
             }
-            candidate.push_back(Container::MakeShared<ConfiguredPoseModifier>(
-                std::move(modifier), order, enabledValue.AsBool(true), std::move(weight)));
+            Container::TSharedPtr<IPoseModifier> wrapped = Container::MakeShared<ConfiguredPoseModifier>(
+                std::move(modifier), order, enabledValue.AsBool(true), std::move(weight));
+            candidate.push_back(wrapped);
+            const auto* footIK = FindFootIKModifier(wrapped.get());
+            if (footIK && footIK->GetSettings().bReapply)
+            {
+                if (order >= PoseModifierDefaultOrder::FootIKReapply)
+                {
+                    return Fail(report, Error::OutOfRange, MemberPath(settingsPath, Text("reapply")));
+                }
+                reapplies.push_back(MakeFootIKReapplyModifier(wrapped));
+            }
+        }
+        // 呼び出し側のデバッグ表示などが modifiers と同じ添字で対応づけるため、設定の項目を先頭に置く。
+        // 適用順は呼び出し側が order で安定に整列して決める。
+        for (auto& reapply : reapplies)
+        {
+            candidate.push_back(std::move(reapply));
         }
         out = std::move(candidate);
         return true;
@@ -489,10 +511,6 @@ namespace NorvesLib::Core::Animation
 {
     FootIKModifier* FindFootIKModifier(IPoseModifier* modifier)
     {
-        while (auto* configured = dynamic_cast<Procedural::ConfiguredPoseModifier*>(modifier))
-        {
-            modifier = configured->GetModifier();
-        }
-        return dynamic_cast<FootIKModifier*>(modifier);
+        return modifier ? modifier->AsFootIKModifier() : nullptr;
     }
 } // namespace NorvesLib::Core::Animation

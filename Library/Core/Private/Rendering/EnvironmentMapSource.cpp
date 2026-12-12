@@ -1,11 +1,15 @@
 ﻿// HDR正距円筒の環境マップを読み、ラスタのIBLとパストレーサーが共有する放射輝度へ換算する。
 #include "Rendering/EnvironmentMapSource.h"
 
+#include "Engine/NorvesEngine.h"
 #include "Logging/LogMacros.h"
+#include "Platform/PlatformFile.h"
+#include "Platform/RuntimePaths.h"
 
 #include "stb_image.h"
 
 #include <cmath>
+#include <cstdio>
 #include <utility>
 
 namespace NorvesLib::Core::Rendering
@@ -46,34 +50,23 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        Container::String resolvedPath = path;
-#ifdef NORVES_ASSET_DIR
-        if (path.size() > 0 && path[0] != '/' && path[0] != '\\' &&
-            (path.size() < 2 || path[1] != ':'))
-        {
-            Container::String relativePath = path;
-            if (relativePath.size() > 7)
-            {
-                Container::String prefix = relativePath.substr(0, 7);
-                if (prefix == "Assets/" || prefix == "Assets\\")
-                {
-                    relativePath = relativePath.substr(7);
-                }
-            }
-            resolvedPath = Container::String(NORVES_ASSET_DIR) + "/" + relativePath;
-        }
-#endif
+        const Container::String resolvedPath = GEngine.GetRuntimePaths().ResolveAssetPath(path);
 
-        NORVES_LOG_INFO("EnvironmentMap", "Loading HDR environment map...");
-        NORVES_LOG_INFO("EnvironmentMap", resolvedPath.c_str());
+        NORVES_LOG_INFO("EnvironmentMap", "HDR の環境マップを読み込みます: %s", resolvedPath.c_str());
 
         int width = 0;
         int height = 0;
         int channels = 0;
-        float* hdrData = stbi_loadf(resolvedPath.c_str(), &width, &height, &channels, 4);
+        // 非 ASCII の資産のルートでも開けるよう、UTF-8 のパスで開いたファイルから読む。
+        float* hdrData = nullptr;
+        if (std::FILE* file = Platform::OpenFileUtf8(resolvedPath, "rb"))
+        {
+            hdrData = stbi_loadf_from_file(file, &width, &height, &channels, 4);
+            std::fclose(file);
+        }
         if (hdrData == nullptr)
         {
-            NORVES_LOG_ERROR("EnvironmentMap", "Failed to load HDR environment map");
+            NORVES_LOG_ERROR("EnvironmentMap", "HDR の環境マップを読めません");
             return false;
         }
         if (width <= 0 || height <= 0)

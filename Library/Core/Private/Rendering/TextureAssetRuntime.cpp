@@ -1,6 +1,7 @@
 ﻿#include "Rendering/TextureAssetRuntime.h"
 
 #include "Asset/AssetSystem.h"
+#include "Engine/Engine.h"
 #include "Rendering/CookedTextureUpload.h"
 #include "Rendering/GpuResourceStore.h"
 #include "Rendering/TextureAsyncLoadQueue.h"
@@ -265,6 +266,7 @@ namespace NorvesLib::Core::Rendering
         bool bSuccess = handle.IsValid() &&
                         uploadResult.bTextureFound &&
                         uploadResult.bUploadAttempted &&
+                        uploadResult.bUploadSucceeded &&
                         uploadResult.bMipgenSuccess;
         NORVES_LOG_INFO("AssetLoadProfile",
                         "stage=texture_create_upload role=%s debug_name=\"%s\" data_size=%zu mip_levels=%u texture_create_ms=%.3f upload_ms=%.3f mipgen_ms=%.3f success=%d",
@@ -276,6 +278,13 @@ namespace NorvesLib::Core::Rendering
                         uploadResult.UploadMs,
                         uploadResult.MipgenMs,
                         bSuccess ? 1 : 0);
+
+        // 全ミップの転送に失敗したテクスチャは描画に使わせない。
+        if (uploadResult.bUploadAttempted && !uploadResult.bUploadSucceeded)
+        {
+            return TextureHandle::Invalid();
+        }
+
         registration.bReturned = true;
         return handle;
     }
@@ -456,6 +465,10 @@ namespace NorvesLib::Core::Rendering
 
         auto payload = prepared.Payload;
         auto uploadStartTime = LoadProfileNow();
+        if (Engine::GEngine)
+        {
+            Engine::GEngine->NoteGpuUploadAsset(prepared.RequestPath.c_str());
+        }
         CookedTextureUploadResult uploadResult = CreateAndUploadCookedTexture(
             m_pDevice,
             payload->Texture,
@@ -598,6 +611,10 @@ namespace NorvesLib::Core::Rendering
         auto uploadCpuTexture = [this, &cacheTextureIfCurrent](const TextureAssetLoadPlan &loadPlan,
                                                                TextureAssetCpuLoadResult &loadResult)
         {
+            if (Engine::GEngine)
+            {
+                Engine::GEngine->NoteGpuUploadAsset(loadPlan.RequestPath.c_str());
+            }
             TextureHandle handle = CreateTexture(
                 loadResult.CreateInfo,
                 loadResult.GetPixelData(),
@@ -623,6 +640,10 @@ namespace NorvesLib::Core::Rendering
         }
 
         auto uploadStartTime = LoadProfileNow();
+        if (Engine::GEngine)
+        {
+            Engine::GEngine->NoteGpuUploadAsset(plan.RequestPath.c_str());
+        }
         CookedTextureUploadResult uploadResult = CreateAndUploadCookedTexture(
             m_pDevice,
             loadResult.CookedTexture->Texture,
@@ -1005,6 +1026,10 @@ namespace NorvesLib::Core::Rendering
             }
 
             ScopedTextureCreateUploadProfileRole profileRole("main_render");
+            if (Engine::GEngine)
+            {
+                Engine::GEngine->NoteGpuUploadAsset(result.Path.c_str());
+            }
             return CreateTexture(decoded.CreateInfo, decoded.PixelData.data(), decoded.PixelData.size());
         };
 
@@ -1062,6 +1087,10 @@ namespace NorvesLib::Core::Rendering
                 if (result.Source == TextureLoadSource::CookedNvtex && result.CookedTexture)
                 {
                     auto uploadStartTime = LoadProfileNow();
+                    if (Engine::GEngine)
+                    {
+                        Engine::GEngine->NoteGpuUploadAsset(result.Path.c_str());
+                    }
                     CookedTextureUploadResult uploadResult = CreateAndUploadCookedTexture(
                         m_pDevice,
                         result.CookedTexture->Texture,
@@ -1097,6 +1126,10 @@ namespace NorvesLib::Core::Rendering
                 else
                 {
                     ScopedTextureCreateUploadProfileRole profileRole("main_render");
+                    if (Engine::GEngine)
+                    {
+                        Engine::GEngine->NoteGpuUploadAsset(result.Path.c_str());
+                    }
                     handle = CreateTexture(
                         result.CreateInfo,
                         result.PixelData.data(),
