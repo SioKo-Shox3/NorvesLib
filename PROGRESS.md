@@ -15599,3 +15599,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U14 連番の driver の撮影条件・刻みの照合・単一スレッドの要求・失敗時の終了を直す(評価の差し戻し): 着地(直し 0 回)
 - U15 連番の再生中、ショットの無いフレームでもカメラを確定して SequenceFrame と CutSerial を描画へ届ける(評価の差し戻し): 着地(直し 0 回)
 - U16 確認用の場面 basic にも毎フレームの環境設定の関数を登録する(評価の差し戻し): 着地(直し 0 回)
+- U17 台本 RenderCutscene.ps1 の検査を直し、タスクの verify を回す(評価の差し戻し): 着地(直し 0 回)

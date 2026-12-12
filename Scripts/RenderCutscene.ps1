@@ -1,4 +1,5 @@
 ﻿# カットシーンの EXR 連番を作る。再実行すると、欠番と空のファイルだけを連続した範囲ごとに描き直す。
+# --render-thread=st で描画を単一スレッドに固定する。撮影条件を変えるときは別の出力先を指定する。
 # 旧 R8 のポッピング検査用 exe は試験とともに削除されたため、ここでは呼び出さない。
 # -Cutscene は尺とフレームレートを読む JSON の名前。Game に渡す場面名は -Scene で指定する。
 [CmdletBinding()]
@@ -89,32 +90,50 @@ function Get-FrameLength([int]$Frame) {
     return 0
 }
 
+$expected = [ordered]@{
+    scene = $Scene
+    cutscene = $Cutscene
+    width = $Width
+    height = $Height
+    spp = $Spp
+    samples_per_frame = $SamplesPerFrame
+    seed = $Seed
+    frame_rate = $fps
+    shutter = $Shutter
+    aperture = if ($PSBoundParameters.ContainsKey('Aperture')) { $Aperture } else { 'camera' }
+    focus_distance = if ($PSBoundParameters.ContainsKey('FocusDistance')) { $FocusDistance } else { 'camera' }
+}
+
 function Get-SequenceManifest {
     $filter = '{0}_manifest_frames*.txt' -f $Scene
-    foreach ($file in Get-ChildItem -LiteralPath $OutputDirectory -File -Filter $filter) {
-        $fields = @{}
+    foreach ($file in Get-ChildItem -LiteralPath $OutputDirectory -File -Force -Filter $filter) {
+        $fields = [hashtable]::new([StringComparer]::Ordinal)
         foreach ($line in Get-Content -LiteralPath $file.FullName -Encoding UTF8) {
             $parts = $line -split '=', 2
             if ($parts.Count -eq 2) {
                 $fields[$parts[0]] = $parts[1]
             }
         }
-        [pscustomobject]@{ Name = $file.Name; Fields = $fields }
+        $mismatches = [Collections.Generic.List[string]]::new()
+        foreach ($key in $expected.Keys) {
+            if (-not $fields.ContainsKey($key)) {
+                $mismatches.Add("$($file.Name) に $key の記録がありません。")
+            }
+            elseif ($fields[$key] -cne [string]$expected[$key]) {
+                $mismatches.Add("$($file.Name) の $key が指定と一致しません（記録値 $($fields[$key])、期待値 $($expected[$key])）。")
+            }
+        }
+        [pscustomobject]@{ Name = $file.Name; Fields = $fields; Mismatches = $mismatches }
     }
 }
 
-# EXR の名前に寸法は含まれないので、既存の連番を使う前に照合する。
+# manifest の名前には試料数や seed が入らず、同じ範囲を描くと上書きされる。
 foreach ($manifest in Get-SequenceManifest) {
-    $fields = $manifest.Fields
-    if ($fields['spp'] -eq "$Spp" -and $fields['seed'] -eq "$Seed" -and
-        ($fields['width'] -ne "$Width" -or $fields['height'] -ne "$Height")) {
-        throw ("{0} の寸法は {1}x{2} です。{3}x{4} で描くには別の出力先を指定してください。" -f
-            $manifest.Name, $fields['width'], $fields['height'], $Width, $Height)
+    if ($manifest.Mismatches.Count -gt 0) {
+        throw "$($manifest.Mismatches -join ' ') 別の出力先を指定してください。"
     }
 }
 
-# 前回の書き出しが中断したときの一時ファイルを取り除く。
-Get-ChildItem -LiteralPath $OutputDirectory -Filter 'pt*.tmp' -File | Remove-Item -Force
 $missing = [Collections.Generic.List[int]]::new()
 for ($frame = 0; $frame -lt $Frames; ++$frame) {
     if ((Get-FrameLength $frame) -eq 0) {
@@ -129,6 +148,7 @@ $commonArguments = @(
     "--render-cutscene-spp=$Spp"
     ('"--render-cutscene-out={0}"' -f ($OutputDirectory -replace '\\', '/'))
     '--renderer=path-tracing'
+    '--render-thread=st'
     "--fixed-frame-dt=1/$fps"
     "--path-tracing-frame-duration=1/$fps"
     "--path-tracing-samples-per-frame=$SamplesPerFrame"
@@ -210,15 +230,38 @@ if ($manifests.Count -eq 0) {
     Write-Warning "場面 $Scene の manifest が $OutputDirectory にありません。"
     $checkExit = 1
 }
-$expected = @{ width = $Width; height = $Height; spp = $Spp; seed = $Seed; frame_rate = $fps }
+$manifestPattern = '^' + [regex]::Escape($Scene) + '_manifest_frames([0-9]{6})-([0-9]{6})\.txt$'
+$covered = [Collections.BitArray]::new($Frames)
 $cutFrames = [Collections.Generic.SortedSet[long]]::new()
 foreach ($manifest in $manifests) {
     $fields = $manifest.Fields
-    foreach ($key in $expected.Keys) {
-        if ($fields[$key] -ne [string]$expected[$key]) {
-            Write-Warning "$($manifest.Name) の $key が指定と一致しません（記録値 $($fields[$key])、期待値 $($expected[$key])）。"
-            $checkExit = 1
-        }
+    foreach ($message in $manifest.Mismatches) {
+        Write-Warning $message
+        $checkExit = 1
+    }
+    if ($manifest.Name -cnotmatch $manifestPattern) {
+        Write-Warning "$($manifest.Name) のファイル名が不正です。開始番号と終了番号はそれぞれ6桁です。"
+        $checkExit = 1
+        continue
+    }
+    $first = 0
+    $count = 0
+    if (-not [int]::TryParse($fields['first_frame'], [ref]$first) -or
+        -not [int]::TryParse($fields['frame_count'], [ref]$count) -or $count -lt 1 -or
+        $first -ne [int]$Matches[1] -or $first + $count - 1 -ne [int]$Matches[2]) {
+        Write-Warning "$($manifest.Name) の first_frame と frame_count が不正か、ファイル名の範囲と一致しません。"
+        $checkExit = 1
+        continue
+    }
+    $last = $first + $count - 1
+    if ($first -lt 0 -or $last -ge $Frames) {
+        Write-Warning "$($manifest.Name) の範囲は指定した連番（0〜$($Frames - 1)）を超えています。"
+        $checkExit = 1
+        continue
+    }
+    # 欠番を描き直すと、元の範囲と新しい範囲が重なることがある。
+    for ($frame = $first; $frame -le $last; ++$frame) {
+        $covered[$frame] = $true
     }
     if ($fields['cut_frames'] -eq '') {
         continue
@@ -229,8 +272,29 @@ foreach ($manifest in $manifests) {
         continue
     }
     foreach ($number in $fields['cut_frames'] -split ',') {
-        [void]$cutFrames.Add([long]$number)
+        $cut = 0
+        if (-not [int]::TryParse($number, [ref]$cut) -or $cut -lt $first -or $cut -gt $last) {
+            Write-Warning "$($manifest.Name) の cut_frames に範囲外の番号 $number があります（範囲 $first〜$last）。"
+            $checkExit = 1
+            continue
+        }
+        [void]$cutFrames.Add($cut)
     }
+}
+
+$uncoveredFrames = 0
+$uncoveredExamples = [Collections.Generic.List[int]]::new()
+for ($frame = 0; $frame -lt $Frames; ++$frame) {
+    if (-not $covered[$frame]) {
+        ++$uncoveredFrames
+        if ($uncoveredExamples.Count -lt 5) {
+            $uncoveredExamples.Add($frame)
+        }
+    }
+}
+if ($uncoveredFrames -gt 0) {
+    Write-Warning "どの manifest の範囲にも入らないフレームが $uncoveredFrames 枚あります（先頭から $($uncoveredExamples -join ', ')）。"
+    $checkExit = 1
 }
 
 $summary = @(
@@ -242,12 +306,16 @@ $summary = @(
     "spp=$Spp"
     "samples_per_frame=$SamplesPerFrame"
     "seed=$Seed"
+    "shutter=$($expected.shutter)"
+    "aperture=$($expected.aperture)"
+    "focus_distance=$($expected.focus_distance)"
     "configuration=$Configuration"
     "rendered_this_run=$renderedFrames"
     ("render_seconds_this_run={0:F1}" -f $stopwatch.Elapsed.TotalSeconds)
     "exr_files=$exrFiles"
     "exr_bytes=$exrBytes"
     "missing_after=$missingAfter"
+    "uncovered_frames=$uncoveredFrames"
     "cut_frames=$($cutFrames -join ',')"
     "check_exit=$checkExit"
     ''
