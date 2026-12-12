@@ -15627,3 +15627,50 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G15-GR119-GAME-FLOW が `GameUiHost`（`IUiHost` の Game 側の実装）と画面を作る。
 - U19 離した位置の部品へ hover とフォーカスをそろえ、取り込みの矩形を部品と表示領域に分ける: 着地(直し 0 回)
 - U20 ポインタの有効の規則を UiScreen.h と入力の文書に書き、仕上げの Game のビルドを回す: 着地(直し 0 回)
+
+- U1 CPU の画素から作る非同期のテクスチャの要求を TextureAssetRuntime と TextureResources に足す: 着地(直し 0 回)
+- U2 UiTextStyles の焼きを「入力の収集・CPU の焼き・差し替え」に分け、テクスチャのハンドルをスタイルが持つ: 着地(直し 0 回)
+- U3 UiFontService（デバウンス・JobSystem の焼き・非同期の差し替え・遅らせての解放）を作り、UiSystem へ配線する: 着地(直し 1 回)
+## G15-GR69-ASYNC-ATLAS 言語・UI の倍率の変更で文字の atlas を非同期に焼き直して差し替える（2026-11-29、run 20261129-145223 の反復 1〜2、完了）
+- Done: (1) `TextureResources::CreateTextureAsyncFromPixels(createInfo, pixels, onReady)`（`TextureAssetRuntime` の保留の列）。要求は `GetPendingAsyncLoadCount` に数え、`FlushCompletedTextureLoads`（アセットの GPU の窓）の中でだけ `CreateTexture` して onReady を 1 回呼ぶ。拒否は 0 を返して呼ばず、Unbind・ClearRuntimeResources・CloseAndWait・CloseForResourceClear の取り消しでも呼ばない。(2) `UiTextStyles` を入力の収集（`CollectBakeInputs`）・CPU の焼き（static `BakeCpu`）・差し替え（`ReplaceBakedStyles`。旧 atlas とハンドルを返す）に分け、atlas のテクスチャはスタイルが持つ。起動の最初の atlas は同じ部品で同期に焼いて `CreateTexture` で作る。(3) `UiFontService`（`UiSystem` が値で持つ）: `StringTable::OnLanguageChanged` と UiScale の変化を 0.25 秒（仮の値・根拠なし。`UiSystemInitDesc::FontRebuildDebounceSeconds`・`SetDebounceSeconds` で替えられる）のデバウンスで 1 回にまとめ、JobSystem の 1 タスクで `BakeCpu` を回し（`Task::Then` を使わず `IsCompleted` をポーリング）、スタイルごとに `CreateTextureAsyncFromPixels` を出し、全部届いた次の Tick で差し替え、旧 atlas のテクスチャは `FRAME_PACKET_BUFFER_COUNT + 2` 回の Tick の後に 1 回だけ Release する。差し替えまでは旧 atlas を焼いた倍率との比で拡縮して描く。焼き・作成の失敗は旧 atlas のまま警告。焼きの最中に来た変化は差し替えの後にもう一度焼く。Shutdown の後や古い世代に届いた onReady は、寿命の印からハンドルを自分で手放す。
+- 証拠: `.harness/runs/20261129-145223/G15-GR69-ASYNC-ATLAS-U3-verify.txt`（`cmake --build build --config Debug --target Game -- /m:1` が `cmake exit code = 0`、Game.exe まで生成。新規の 2 ファイルは BOM + 全行 CRLF、既存ファイルの numstat は 2 通りで一致）。
+- 試験: done-when (3) の `TextureAsyncFromPixelsTest`・`UiFontServiceTest` と (4) の GPU の試験 `TextRenderVulkanTest` は、試験を作らない決まりと GPU の試験を足さない決まりにより作っていない。ctest の verify の行は回していない。
+- 人が見るときの見どころ: 今は Game のどのシーンも UI の Label（`DrawLabel`）を描かず、実行時に言語を替える入口も無いので、目で見られるのは Label を出す画面が入ってから（G15-GR69-TEXT-CHECK など）。そのときは文字を出した画面でウィンドウの大きさを変え（UiScale はビューポートの高さから決まる）、約 0.25 秒後に文字が新しい atlas へ切り替わり、その間も文字が白い四角にならないことを見る。ログに「文字の atlas を差し替えました。styles=… uiScale=…」が出る。
+- Next: ランナーの評価者の反証（危険地帯: アセットの読み込みと Resource の寿命）。
+- Notes: 採った判断: 旧 atlas の解放の遅れは GameThread の `UiSystem::Tick` の回数で数える（描画を飛ばしたフレームも 1 回に数え、RenderThread の完了とは照合しない）。onReady は窓の中の GameThread で呼ばれるので、差し替えは呼び戻しの中でせず次の Tick で行う。JobSystem は `UiSystemInitDesc::Jobs` が null なら既存の `Thread::JobSystem::Get()` を使う。
+- U4 画素の要求の受付で長さと形式を検証し、転送の失敗を無効なハンドルで返し、受付の可否と取り消しの番号を公開する: 着地(直し 0 回)
+- U5 作成したハンドルを FontAtlas に引き渡して所有を一か所にし、焼いた倍率をスタイルごとに持つ: 着地(直し 0 回)
+- U7 旧 atlas の解放を描画済みのフレームに結び、取り消し・ジョブの拒否・言語の読み込みの失敗から立ち直る（U6 の切り直し。受付が閉じていたときだけ出し直す）: 着地(直し 0 回)
+## G15-GR69-ASYNC-ATLAS 差し戻しの直しの仕上げ（2026-11-29、run 20261129-195221、完了）
+- Done: 差し戻しの 7 点を直した。(1) 旧 atlas は、差し替えからの `UiSystem::Tick` の回数が `FRAME_PACKET_BUFFER_COUNT + 2` に達し、かつ `RenderWorld::GetRenderedFrameCount()`（RenderThread が描き終えたパケットの数）が差し替えの時の値から同じ数だけ進むまで手放さない（`UiSystemInitDesc::RenderWorld`。省略時は `Engine::GEngine->GetRenderWorld()`）。描画を飛ばすフレームが続く間は保持し続ける。(2) `CreateTextureAsyncFromPixels` は受付の時に形式（非圧縮の色）・寸法・深さ 1・配列 1・sparse でない・全ミップ同梱でないことと、`pixels.size()` がミップ 0 の 1 枚のバイト数と一致することを桁あふれなしに確かめ、受付の後の作成・転送の失敗は登録を手放して onReady に無効なハンドルを渡す。(3) `IsAcceptingAsyncTextureRequests()` と、閉鎖のたびに増える `GetAsyncTextureCancelSerial()` を足し、UI 側は待ちの間に番号が変わったら待ちを閉じて全スタイルを焼き直す。焼き始めは受付が開いているときだけ。受付が閉じていて拒否されたときだけ出し直し、形の検証で拒否されたスタイルは旧 atlas のまま出し直さない。(4) 焼いた UI の倍率をスタイルごとに持ち、`DrawLabel` は描くスタイルの倍率で拡縮する。(5) ジョブが無い・提出を拒否されたときは GameThread で焼かず、警告して旧 atlas のまま待ち時間の後に出し直す。(6) 起動の既定の言語の読み込みに失敗しても、呼び出し元の `desc.Strings` を購読する（最初の同期の焼きは基本文字）。(7) 窓の中で作ったハンドルを `FontAtlas::AdoptTexture` で atlas に引き渡し、`GetAtlas(style)->IsValid()`・`GetTextureHandle()` が正しく返る。
+- 確かめ: タスクの verify のビルドの行 `cmake --build build --config Debug --target Game -- /m:1` が `exit_code=0`、エラー 0 件で `UiFontService.cpp`・`UiSystem.cpp` を作り直して `Core.lib`・`Game.exe` まで（`.harness/runs/20261129-195221/G15-GR69-ASYNC-ATLAS-U7-verify.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、触った 4 ファイルは BOM + 全行 CRLF。ctest の verify の行は試験を回さない決まりにより回していない。done-when (3)・(4) の試験は試験を作らない決まりにより作っていない。
+- 人が見るときの見どころ: 前の記録と同じく、Label を描く画面と実行時に言語を替える入口が入ってから（G15-GR69-TEXT-CHECK など）。そのとき、言語か UI の倍率を替えた直後に別のアセットの読み込みが続いて描画が飛ぶ間も、文字が白い四角にならないこと。倍率を 1.0 → 1.25 に替えた直後（差し替えの前）も文字の大きさが新しい倍率で出ること。
+- Next: ランナーの評価者の反証（危険地帯: アセットの読み込みと Resource の寿命）。
+- Notes: 採った判断: 前の記録の「旧 atlas の解放の遅れは Tick の回数で数える」を、Tick の回数と描画済みのフレーム数の両方で数える形に置き換えた（描画済みのフレーム数は描き終えたパケットだけを数え、捨てたパケットは数えないので、遅れる側にだけずれる）。資源の消去（`ClearAllResources`）は今は `RenderResources::Shutdown` からだけ呼ばれるので、取り消しの後の焼き直しは受付が開き直す構成のための備え。既知の限界: 描画が長く止まる間に言語・倍率を何度も替えると、旧 atlas がその分たまり、描画が戻ってから手放す。`UiFontService::Shutdown` は旧 atlas をすぐ手放す（前と同じ）。
+- U9 画素の要求を 2D・作れるミップ数に限り、資源の消去の番号を公開し、文字の焼き直しを描画先と一体で結んで、消去の後は消えた atlas を描かずに焼き直す（U8 の切り直しを含む）: 着地(直し 1 回)
+- U10 feature/scene-launcher を取り込んだ後の Game のビルドを通す(paths の中のコンパイルエラーだけ直す): 捨てた(変更なし。ビルドの確かめだけ)
+## G15-GR69-ASYNC-ATLAS 統合ブランチの取り込みと Game のビルドの確かめ（2026-12-12、run 20261212-162604 の反復 2、完了）
+- Done: 判断役の判断どおり `feature/scene-launcher` をこの項目のブランチへ取り込んだ（取り込みのコミット 6c76f7caa。衝突は `PROGRESS.md` だけで、両方の行を残して解いた。`RenderResources.h/.cpp`・`TextureAssetRuntime.cpp`・`Library/Core/CMakeLists.txt` は自動で混ざった）。分岐元の `Game/GameApplicationHandler.cpp` の `option` の未定義は統合ブランチの版に置き換わった。この項目のファイルに取り込み先の API の変化による直しは要らなかった。
+- 確かめ: 取り込みの後のツリー（6c76f7caa、変更なし）で `cmake --build build --config Debug --target Game -- /m:1`（verify のビルドの行）が exit code = 0、`error` を含む行 0 件。`UiFontService.cpp`・`UiTextStyles.cpp`・`UiSystem.cpp`・`UiWidgets.cpp`・`TextureAssetRuntime.cpp`・`RenderResources.cpp`・`FontAtlas.cpp` と `GameApplicationHandler.cpp` を取り込み先の上でコンパイルし直し、`Game.vcxproj -> ...\Game\Debug\Game.exe` までリンク（`.harness/runs/20261212-162604/G15-GR69-ASYNC-ATLAS-U10-verify.txt`）。取り込みのコミットの統合ブランチとの差は 15 ファイルで、`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。
+- 未実施: done-when (3) の `TextureAsyncFromPixelsTest`・`UiFontServiceTest` と (4) の GPU の試験 `TextRenderVulkanTest` は、試験を作らない決まりにより作っていない。verify の ctest の行は回していない。撮影・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 前の記録と同じ。Label（`DrawLabel`）を描く画面で、実行中に言語を替えるか、ウィンドウの大きさを変えて UiScale を替える。0.25 秒後に文字が新しい atlas へ切り替わる間も、白い四角が出ず、文字の大きさが新しい倍率で出ること。
+- Next: ランナーの評価者の反証（危険地帯: アセットの読み込みと Resource の寿命）。評価の差分の起点は取り込みの後の merge-base（取り込んだ時点の `feature/scene-launcher` の先端 5a1e36be2）。
+- U11 反復 2 の差し戻し 4 件を直す(消去前に積んだ文字の板を外す・Bind で登録先を結び再 Bind を拒否・消去前に始めた焼きの結果を捨てる): 着地(直し 0 回)
+## G15-GR69-ASYNC-ATLAS 差し戻し 4 件の直し（2026-12-12、run 20261212-162604 の反復 3、完了）
+- Done: 反復 2 の評価の指摘 4 件を直した（172551493）。(1) 資源の消去の前に描画リストへ積んだ文字の板を、Canvas へ渡す前に外す（`UiQuad::TextureClearSerial` を板ごとに `UiDrawList` が持ち、`UiSystem::AppendBoardProxies` が今の消去番号と違う文字の板を除く）。(2) `UiTextStyles::BindTextures` でスタイルの登録先を描画先に結び、別の登録先なら `UiFontService::Bind` を拒否する。(3) `Bind` は結び付け済み・描画先なしを今の状態に触れずに拒否する（冒頭の `Shutdown` を外し、戻り値を `bool` にした）。(4) 焼き始めの消去番号を `FontBake` に持ち、CPU 焼きの完了を検出した時に番号が変わっていれば、画素の要求を出さずに結果を捨てて全スタイルを焼き直す。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify）が exit_code=0、`error` を含む行 0 件。変えた 5 つの cpp（`UiDrawList`・`UiFontService`・`UiSystem`・`UiTextStyles`・`UiWidgets`）をコンパイルし直し、`Core.lib`・`Game.exe` までリンク（`.harness/runs/20261212-162604/G15-GR69-ASYNC-ATLAS-U11-verify.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 8 ファイルで一致。
+- 未実施: done-when の試験は、試験を作らない決まりにより作っていない。撮影・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 前の記録と同じ（Label を描く画面で言語や UiScale を替え、切り替えの間も白い四角が出ないこと）。加えて、描画資源の消去（`ClearAllResources`）の直後のフレームで、文字が白い四角にならずに消え、焼き直しの後に戻ること。
+- Next: ランナーの評価者の反証（危険地帯: アセットの読み込みと Resource の寿命）。評価の差分の起点は 5a1e36be2。
+- U12 資源の一括消去を private にし、文字スタイルの Build でも登録先を照合する(人の判断で閉じる範囲): 着地(直し 0 回)
+## G15-GR69-ASYNC-ATLAS 人の判断で閉じた範囲の仕上げ（2026-12-13、run 20261213-013038 の反復 1、完了）
+- Done: 判断役の判断どおり、評価の残り 2 件を経路ごと塞いだ（87e7776ff）。(1) `RenderResources::ClearAllResources` の宣言を private へ移した。呼ぶのは RenderThread を止めて WaitIdle した後の `RenderResources::Shutdown` だけで、描画の途中で資源が消える経路は無くなった（`git grep -n ClearAllResources` の呼び出しは `RenderResources.cpp` の `Shutdown` の 1 か所）。(2) `UiTextStyles::Build` の冒頭（JSON の読み込み・定義の読み取り・同期のアップロードより前）で、`BindTextures` と同じ照合（private の `CanBindTextures`）を行い、別の登録先に結ばれていれば警告して false を返す。`CanvasView`・`BoardProxy` は変えていない。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が exit=0、`: error`・`error C`・`error LNK`・`fatal error` を含む行 0 件、`Core.lib` と `build\Game\Debug\Game.exe` までリンク（`.harness/relay/G15-GR69-ASYNC-ATLAS.verify/verify-1.txt`）。触った 3 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未実施: done-when の試験は、試験を作らない決まりにより作っていない。verify の ctest の行は回していない。撮影・起動の確かめは回さない決まり。
+- 既知の限界: Canvas へ渡した後の文字の板は資源の消去番号を照合しない（消去は描画を止めた後の Shutdown だけなので今は起きない。動作中に資源をまとめて消す機能を足すときは、Canvas の描画の側で文字の板を除く処理が要る）。
+- 既知の限界: 画像の atlas（`UiAtlas`）の板は資源の消去番号を照合しない。
+- 既知の限界: JobSystem が焼きのタスクを取り消したとき（`IsCanceled`）は、焼き直しを出し直さない（JobSystem を止めるときだけ起きる）。
+- 既知の限界: 描画が長く止まる間に言語や倍率を何度も替えると、旧 atlas がその分たまり、描画が戻ってから手放す。
+- 既知の限界: `UiSystem::Initialize` は `UiFontService::Bind` の戻り値を見ない（失敗すると警告のログが出て、実行中の焼き直しが無効になる）。
+- 人が見るときの見どころ: Label（`DrawLabel`）を描く画面で、実行中に言語を替えるか、ウィンドウの大きさを変えて UiScale を替える。0.25 秒後に文字が新しい atlas へ切り替わる間も白い四角が出ず、文字が新しい倍率の大きさで出ること。前の記録の「描画資源の消去の直後のフレーム」は、消去の口を外から呼べなくしたので、もう見る場面が無い。
+- Next: ランナーの評価者の反証（危険地帯: アセットの読み込みと Resource の寿命）。評価の差分の起点は 5a1e36be2。

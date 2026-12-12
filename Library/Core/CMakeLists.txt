@@ -96,6 +96,7 @@ set(PRIVATE_SOURCES
     Private/UI/UiDrawList.cpp
     Private/UI/UiAtlas.cpp
     Private/UI/UiTextStyles.cpp
+    Private/UI/UiFontService.cpp
     Private/UI/UiFade.cpp
     Private/UI/UiHudChannel.cpp
     Private/UI/UiWidgets.cpp
@@ -794,6 +795,7 @@ set(PUBLIC_HEADERS
     Public/UI/UiDrawList.h
     Public/UI/UiAtlas.h
     Public/UI/UiTextStyles.h
+    Public/UI/UiFontService.h
     Public/UI/UiFade.h
     Public/UI/UiHudChannel.h
     Public/UI/UiWidgets.h
