@@ -264,6 +264,7 @@ namespace NorvesLib::Core::UI
         m_Screens.ApplyPending();
         m_Interaction.SetInputScopeFloor(m_Screens.GetInputScopeFloor());
         m_InputController.SetModalOpen(m_Screens.IsModalOpen());
+        m_InputController.SetPointerActive(m_Screens.IsCursorRequested());
 
         // OnTick 内の RemoveNow で添字が詰まっても次の画面を飛ばさないよう、更新前に画面とスコープを写す。
         m_TickScreens.clear();
@@ -330,6 +331,7 @@ namespace NorvesLib::Core::UI
         m_InputController.SetInteractiveRects(m_InteractiveRects);
         const bool modalOpen = m_Screens.IsModalOpen();
         m_InputController.SetModalOpen(modalOpen);
+        m_InputController.SetPointerActive(m_Screens.IsCursorRequested());
         if (modalOpen && !GetOperableFocus())
         {
             m_Interaction.SetFocus(UiFocusNavigator::FindFirstEnabled(items, floor), false);

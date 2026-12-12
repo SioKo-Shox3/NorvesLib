@@ -48,6 +48,7 @@ namespace NorvesLib::Core::UI
     };
 
     /// 物理入力から UiAction への表。Key・MouseButton・GamepadButton の束縛だけを使う。
+    /// パッドの束縛はスロットの一致を求め、修飾キーはすべての種類で照合する。
     class UiInputBindings
     {
     public:
@@ -58,8 +59,10 @@ namespace NorvesLib::Core::UI
         /// 入力設定の文脈（GR03 の Menu）から指定の操作の束縛を写す。見つかった操作だけ置き換え、その数を返す。
         size_t LoadFromContext(const Input::InputBindingSet& set, Identity context, Container::Span<const UiActionBindingSource> sources);
         UiAction FindKeyAction(Input::KeyCode code, Input::InputModifierMask modifiers) const;
-        UiAction FindGamepadAction(Input::GamepadButton button) const;
+        UiAction FindMouseAction(Input::MouseButton button, Input::InputModifierMask modifiers) const;
+        UiAction FindGamepadAction(uint8_t slot, Input::GamepadButton button, Input::InputModifierMask modifiers) const;
     private:
+        UiAction FindAction(Input::InputPhysicalSource source, Input::InputModifierMask modifiers) const;
         Container::VariableArray<Input::InputBinding> m_Bindings[static_cast<size_t>(UiAction::Count)];
     };
 
@@ -134,6 +137,10 @@ namespace NorvesLib::Core::UI
         uint16_t m_ConsumedPadButtons[Input::GamepadSlotCount]{};
         uint16_t m_PhysicalPadButtons[Input::GamepadSlotCount]{};
         uint16_t m_SuppressedPadButtons[Input::GamepadSlotCount]{};
+        // 修飾キーが途中で変わっても、リピートと解放には押下時の操作を使う。
+        UiAction m_KeyPressActions[static_cast<size_t>(Input::KeyCode::Count)]{};
+        UiAction m_MousePressActions[static_cast<size_t>(Input::MouseButton::Count)]{};
+        UiAction m_PadPressActions[Input::GamepadSlotCount][16]{};
         Input::InputModifierMask m_LeftModifiers = 0;
         Input::InputModifierMask m_RightModifiers = 0;
         float m_PointerX = 0.0f;

@@ -3,6 +3,7 @@
 #include "Input/InputBindingSet.h"
 #include "Logging/LogMacros.h"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 
@@ -111,8 +112,11 @@ namespace NorvesLib::Core::UI
         };
         const auto addPad = [this](UiAction action, GamepadButton button)
         {
-            m_Bindings[static_cast<size_t>(action)].push_back({
-                .Source = {EInputBindingSource::GamepadButton, static_cast<uint16_t>(button)}});
+            for (uint8_t slot = 0; slot < Input::GamepadSlotCount; ++slot)
+            {
+                m_Bindings[static_cast<size_t>(action)].push_back({
+                    .Source = {EInputBindingSource::GamepadButton, static_cast<uint16_t>(button), slot}});
+            }
         };
         addKey(UiAction::Confirm, KeyCode::Enter);
         addKey(UiAction::Confirm, KeyCode::NumpadEnter);
@@ -185,6 +189,21 @@ namespace NorvesLib::Core::UI
 
     UiAction UiInputBindings::FindKeyAction(KeyCode code, Input::InputModifierMask modifiers) const
     {
+        return FindAction({EInputBindingSource::Key, static_cast<uint16_t>(code)}, modifiers);
+    }
+
+    UiAction UiInputBindings::FindMouseAction(Input::MouseButton button, Input::InputModifierMask modifiers) const
+    {
+        return FindAction({EInputBindingSource::MouseButton, static_cast<uint16_t>(button)}, modifiers);
+    }
+
+    UiAction UiInputBindings::FindGamepadAction(uint8_t slot, GamepadButton button, Input::InputModifierMask modifiers) const
+    {
+        return FindAction({EInputBindingSource::GamepadButton, static_cast<uint16_t>(button), slot}, modifiers);
+    }
+
+    UiAction UiInputBindings::FindAction(Input::InputPhysicalSource source, Input::InputModifierMask modifiers) const
+    {
         UiAction best = UiAction::None;
         int bestCount = -1;
         for (size_t i = 1; i < static_cast<size_t>(UiAction::Count); ++i)
@@ -192,8 +211,9 @@ namespace NorvesLib::Core::UI
             for (const auto& binding : m_Bindings[i])
             {
                 const auto required = binding.RequiredModifiers;
-                if (binding.Source.Kind != EInputBindingSource::Key ||
-                    binding.Source.Code != static_cast<uint16_t>(code) || (modifiers & required) != required)
+                if (binding.Source.Kind != source.Kind || binding.Source.Code != source.Code ||
+                    (source.Kind == EInputBindingSource::GamepadButton && binding.Source.Slot != source.Slot) ||
+                    (modifiers & required) != required)
                 {
                     continue;
                 }
@@ -206,22 +226,6 @@ namespace NorvesLib::Core::UI
             }
         }
         return best;
-    }
-
-    UiAction UiInputBindings::FindGamepadAction(GamepadButton button) const
-    {
-        for (size_t i = 1; i < static_cast<size_t>(UiAction::Count); ++i)
-        {
-            for (const auto& binding : m_Bindings[i])
-            {
-                if (binding.Source.Kind == EInputBindingSource::GamepadButton &&
-                    binding.Source.Code == static_cast<uint16_t>(button))
-                {
-                    return static_cast<UiAction>(i);
-                }
-            }
-        }
-        return UiAction::None;
     }
 
     UiInputController::UiInputController()
@@ -395,13 +399,16 @@ namespace NorvesLib::Core::UI
             return false;
         }
         const auto modifiers = UpdateModifiers(event);
-        bool& held = m_ConsumedKeys[static_cast<size_t>(event.Code)];
-        const UiAction action = m_Bindings.FindKeyAction(event.Code, modifiers);
+        const auto index = static_cast<size_t>(event.Code);
+        bool& held = m_ConsumedKeys[index];
+        UiAction action = m_KeyPressActions[index];
         bool consume = held;
         switch (event.Action)
         {
         case InputAction::Pressed:
+            action = m_Bindings.FindKeyAction(event.Code, modifiers);
             held = consume = m_bModalOpen || (action != UiAction::None && IsPointerCapturing());
+            m_KeyPressActions[index] = consume ? action : UiAction::None;
             if (consume)
             {
                 m_LastDevice = UiInputDevice::KeyboardMouse;
@@ -416,6 +423,7 @@ namespace NorvesLib::Core::UI
             break;
         case InputAction::Released:
             held = false;
+            m_KeyPressActions[index] = UiAction::None;
             break;
         default:
             return false;
@@ -469,25 +477,42 @@ namespace NorvesLib::Core::UI
         m_PointerY = event.PositionY;
         const auto index = static_cast<size_t>(event.Button);
         bool& held = m_ConsumedMouseButtons[index];
-        if (event.Action == InputAction::Pressed)
+        UiAction action = m_MousePressActions[index];
+        bool consume = held;
+        const bool pressed = event.Action == InputAction::Pressed;
+        if (pressed)
         {
-            held = IsCapturingPointerInput();
+            held = consume = IsCapturingPointerInput();
             m_ForwardedMouseButtons[index] = !held;
-            if (held && event.Button == Input::MouseButton::Left)
-            {
-                m_LastDevice = UiInputDevice::KeyboardMouse;
-                QueueEvent({.Type = UiInputEventType::PointerDown, .X = m_PointerX, .Y = m_PointerY});
-            }
-            return held;
+            action = consume ? m_Bindings.FindMouseAction(event.Button, m_LeftModifiers | m_RightModifiers) : UiAction::None;
+            m_MousePressActions[index] = action;
         }
-        const bool consume = held;
-        if (event.Action == InputAction::Released)
+        else if (event.Action == InputAction::Released)
         {
             held = false;
             m_ForwardedMouseButtons[index] = false;
-            if (consume && event.Button == Input::MouseButton::Left)
+            m_MousePressActions[index] = UiAction::None;
+        }
+        else
+        {
+            return consume;
+        }
+        if (consume)
+        {
+            const bool left = event.Button == Input::MouseButton::Left;
+            if (pressed && (left || action != UiAction::None))
             {
-                QueueEvent({.Type = UiInputEventType::PointerUp, .X = m_PointerX, .Y = m_PointerY});
+                m_LastDevice = UiInputDevice::KeyboardMouse;
+            }
+            if (left)
+            {
+                QueueEvent({.Type = pressed ? UiInputEventType::PointerDown : UiInputEventType::PointerUp,
+                            .X = m_PointerX, .Y = m_PointerY});
+            }
+            // 左クリックは離したときに部品を決定するため、Confirm を重ねて送らない。
+            if (action != UiAction::None && !(left && action == UiAction::Confirm))
+            {
+                QueueEvent(ActionEvent(action, event.Action, UiInputDevice::KeyboardMouse));
             }
         }
         return consume;
@@ -519,14 +544,16 @@ namespace NorvesLib::Core::UI
             return consume;
         }
 
-        const UiAction action = m_Bindings.FindGamepadAction(event.Button);
+        auto& pressAction = m_PadPressActions[event.Slot][std::countr_zero(button)];
         auto& repeat = m_DpadRepeat[event.Slot];
         UiNavDirection direction;
         if (event.Action == InputAction::Pressed)
         {
+            const UiAction action = m_Bindings.FindGamepadAction(event.Slot, event.Button, m_LeftModifiers | m_RightModifiers);
             // ReleaseAll やバックグラウンドからの復帰で、押したままのボタンにも再び Pressed が届く。
             const bool bRepress = (physical & button) != 0;
             consume = m_bModalOpen || (action != UiAction::None && IsPointerCapturing());
+            pressAction = consume && !bRepress ? action : UiAction::None;
             held &= ~button;
             suppressed &= ~button;
             if (consume)
@@ -553,6 +580,8 @@ namespace NorvesLib::Core::UI
         }
         else
         {
+            const UiAction action = pressAction;
+            pressAction = UiAction::None;
             if (consume && (suppressed & button) == 0 && action != UiAction::None)
             {
                 if (TryGetNavDirection(action, direction))
@@ -642,12 +671,13 @@ namespace NorvesLib::Core::UI
         m_StickRepeat[slot].Reset();
         m_StickDirection[slot] = UiAction::None;
         m_bWaitForStickNeutral[slot] = false;
-        // 切断通知の後に Released が届くため、配送先と操作を抑えた印は解放まで残す。
+        // 切断通知の後に Released が届くため、配送先、押下時の操作、抑止の印は解放まで残す。
         // 接続時は新しい機器として扱い、前の機器の印を引き継がない。
         if (event.Connected)
         {
             m_ConsumedPadButtons[slot] = 0;
             m_SuppressedPadButtons[slot] = 0;
+            std::ranges::fill(m_PadPressActions[slot], UiAction::None);
         }
     }
 
@@ -657,7 +687,7 @@ namespace NorvesLib::Core::UI
         m_DroppedEvents = 0;
         m_LeftModifiers = 0;
         m_RightModifiers = 0;
-        // キーとマウスは ReleaseAll 後も物理的な Released が届く。UI が受けた押下と
+        // キーとマウスは ReleaseAll 後も物理的な Released が届く。UI が受けた押下とその操作、
         // ゲームへ通したマウスの押下を残し、解放とドラッグの配送先を保つ。
         // パッドは中立に戻され、離しても Released が届かないため、配送先と操作を抑えた印を消す。
         // 押したままなら再び Pressed が届くので、それを見分ける物理ボタンの印は残す。
@@ -665,6 +695,7 @@ namespace NorvesLib::Core::UI
         {
             m_ConsumedPadButtons[slot] = 0;
             m_SuppressedPadButtons[slot] = 0;
+            std::ranges::fill(m_PadPressActions[slot], UiAction::None);
             m_DpadRepeat[slot].Reset();
             m_StickRepeat[slot].Reset();
             m_StickDirection[slot] = UiAction::None;
