@@ -22,8 +22,8 @@ namespace Game::GameModes
         uint64_t ViewerId = 0;
         uint64_t DownwindId = 0;
         uint64_t UpwindId = 0;
-        uint64_t VisibleDogId = 0;
-        uint64_t ScentDogId = 0;
+        uint64_t VisibleSubjectId = 0;
+        uint64_t ScentSubjectId = 0;
         PerceptionSmokeStage Stage = PerceptionSmokeStage::Preparing;
         double Elapsed = 0.0;
         double ReadyAt = 0.0;

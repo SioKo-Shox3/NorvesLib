@@ -177,13 +177,13 @@ namespace Game::GameModes
             return true;
         }
 
-        bool SpawnDog(GameModeContext& ctx, const M::Vector3& position, MaterialHandle material,
-                      float scentStrength, bool bProne, uint64_t& id)
+        bool SpawnSubject(GameModeContext& ctx, const M::Vector3& position, MaterialHandle material,
+                          float scentStrength, bool bProne, uint64_t& id)
         {
             auto* actor = SpawnActor(ctx, position, material);
             if (!actor)
             {
-                NORVES_LOG_ERROR("AIPerceptionSmoke", "四足の生成に失敗しました");
+                NORVES_LOG_ERROR("AIPerceptionSmoke", "知覚対象の生成に失敗しました");
                 return false;
             }
             auto* emitter = ctx.WorldRef.CreateComponent<AI::StimulusEmitterComponent>(actor);
@@ -241,23 +241,23 @@ namespace Game::GameModes
             ctx.ScopeRef.TrackMesh(BoxMesh);
             const auto floor = CreateMaterial(ctx, {0.27f, 0.36f, 0.29f});
             const auto perceiver = CreateMaterial(ctx, {0.08f, 0.26f, 0.73f});
-            const auto dog = CreateMaterial(ctx, {0.94f, 0.72f, 0.12f});
+            const auto subject = CreateMaterial(ctx, {0.94f, 0.72f, 0.12f});
             using Sense = AI::EPerceptionSense;
-            return floor && perceiver && dog &&
+            return floor && perceiver && subject &&
                    SpawnFloor(ctx, {5, -0.5f, 0}, floor) && SpawnFloor(ctx, {200, -0.5f, 0}, floor) &&
                    SpawnPerceiver(ctx, {0, 0, 0}, perceiver, Sense::Vision, data.ViewerId) &&
-                   SpawnDog(ctx, {8, 0, 0}, dog, 0.0f, true, data.VisibleDogId) &&
-                   SpawnDog(ctx, {200, 0, 0}, dog, 1.0f, false, data.ScentDogId) &&
+                   SpawnSubject(ctx, {8, 0, 0}, subject, 0.0f, true, data.VisibleSubjectId) &&
+                   SpawnSubject(ctx, {200, 0, 0}, subject, 1.0f, false, data.ScentSubjectId) &&
                    SpawnPerceiver(ctx, {220, 0, 0}, perceiver, Sense::Smell, data.DownwindId) &&
                    SpawnPerceiver(ctx, {180, 0, 0}, perceiver, Sense::Smell, data.UpwindId) && CreateView(ctx);
         }
 
-        AI::EPerceptionAwareness GetLevel(const AI::PerceptionMemory& memory, uint64_t dogId)
+        AI::EPerceptionAwareness GetLevel(const AI::PerceptionMemory& memory, uint64_t subjectId)
         {
             auto level = AI::EPerceptionAwareness::Unaware;
             for (const auto& target : memory.Targets)
             {
-                if (target.Target.ObjectId == dogId)
+                if (target.Target.ObjectId == subjectId)
                 {
                     level = std::max(level, target.Level);
                 }
@@ -265,12 +265,12 @@ namespace Game::GameModes
             return level;
         }
 
-        void RecordStrength(const AI::PerceptionMemory& memory, uint64_t dogId, AI::EPerceptionSense sense,
+        void RecordStrength(const AI::PerceptionMemory& memory, uint64_t subjectId, AI::EPerceptionSense sense,
                             float& maximum)
         {
             for (const auto& stimulus : memory.Stimuli)
             {
-                if (stimulus.Target.ObjectId == dogId && stimulus.Sense == sense)
+                if (stimulus.Target.ObjectId == subjectId && stimulus.Sense == sense)
                 {
                     maximum = std::max(maximum, stimulus.Strength);
                 }
@@ -295,6 +295,7 @@ namespace Game::GameModes
         }
         ai->GetPerception().SetGrassFieldSource(&Grass);
         ai->GetPerception().SetWindSource(&Wind);
+        ai->SetPerceptionDebugDrawEnabled(true);
         return GameModeEnterResult::Succeeded;
     }
 
@@ -341,15 +342,15 @@ namespace Game::GameModes
         }
 
         const double sinceReady = data.Elapsed - data.ReadyAt;
-        RecordStrength(*upwind, data.ScentDogId, Sense::Smell, data.UpwindMax);
-        if (GetLevel(*upwind, data.ScentDogId) != Level::Unaware)
+        RecordStrength(*upwind, data.ScentSubjectId, Sense::Smell, data.UpwindMax);
+        if (GetLevel(*upwind, data.ScentSubjectId) != Level::Unaware)
         {
             Fail(ctx, data, "upwind_detected");
             return;
         }
         if (data.DownwindDetectionSeconds < 0.0)
         {
-            if (sinceReady <= 8.0 && GetLevel(*downwind, data.ScentDogId) >= Level::Suspicious)
+            if (sinceReady <= 8.0 && GetLevel(*downwind, data.ScentSubjectId) >= Level::Suspicious)
             {
                 data.DownwindDetectionSeconds = sinceReady;
             }
@@ -360,10 +361,10 @@ namespace Game::GameModes
             }
         }
 
-        const auto visibleLevel = GetLevel(*viewer, data.VisibleDogId);
+        const auto visibleLevel = GetLevel(*viewer, data.VisibleSubjectId);
         if (data.Stage == Stage::Prone)
         {
-            RecordStrength(*viewer, data.VisibleDogId, Sense::Vision, data.ProneMax);
+            RecordStrength(*viewer, data.VisibleSubjectId, Sense::Vision, data.ProneMax);
             if (visibleLevel != Level::Unaware)
             {
                 Fail(ctx, data, "prone_detected");
@@ -371,7 +372,7 @@ namespace Game::GameModes
             }
             if (sinceReady >= 4.0)
             {
-                auto* actor = ctx.WorldRef.FindEntityByObjectId(data.VisibleDogId);
+                auto* actor = ctx.WorldRef.FindEntityByObjectId(data.VisibleSubjectId);
                 auto* emitter = actor ? actor->GetComponent<AI::StimulusEmitterComponent>() : nullptr;
                 if (!emitter)
                 {
@@ -411,6 +412,7 @@ namespace Game::GameModes
     {
         if (auto* ai = AI::FindAIModule(Module::GetModuleRegistry()))
         {
+            ai->SetPerceptionDebugDrawEnabled(false);
             ai->GetPerception().SetGrassFieldSource(nullptr);
             ai->GetPerception().SetWindSource(nullptr);
         }
