@@ -15511,3 +15511,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）が終了コード 0、`Game.vcxproj -> ...\Game\Debug\Game.exe` までリンク。触った 2 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致（ヘッダは CRLF・BOM、TickStages.md は元の LF のまま）。試験は作らない・回さない決まり。撮影・計測の確かめは回さない決まり。
 - U13 方向のコーンの外の候補へ移らず、ごく近い前方の候補を落とさない: 着地(直し 1 回)
 - U14 UI の入力の受け手の配送先を押下から解放まで保ち、押しっぱなしを新しい操作にしない: 着地(直し 1 回)
+- U15 Slider の押下と位置を部品の更新まで保ち、ホイールを最前面のリストへ渡し、OnTick の中の画面の取り外しで更新を飛ばさない: 着地(直し 1 回)

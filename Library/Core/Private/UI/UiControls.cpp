@@ -113,9 +113,10 @@ namespace NorvesLib::Core::UI
                     const float step = range.Step > 0.0f ? range.Step : extent / 10.0f;
                     value += static_cast<float>(state.ValueSteps) * step;
                 }
-                if (state.bPressed && track.Width > 0.0f)
+                if (state.bPointerOperated && track.Width > 0.0f)
                 {
-                    const float t = std::clamp((interaction.GetPointerX() - track.X) / track.Width, 0.0f, 1.0f);
+                    const float x = interaction.GetPointerOperationX();
+                    const float t = std::clamp((x - track.X) / track.Width, 0.0f, 1.0f);
                     value = range.Min + t * extent;
                     if (range.Step > 0.0f)
                     {
@@ -175,6 +176,7 @@ namespace NorvesLib::Core::UI
         : m_Context(ctx), m_Interaction(interaction), m_Desc(desc), m_State(state)
     {
         m_Context.DrawList.PushClipRect(m_Desc.ViewRectPx);
+        m_Interaction.RegisterScrollTarget(m_Desc.Id, m_Desc.ViewRectPx);
         m_Interaction.PushHitClip(m_Desc.ViewRectPx);
         m_FirstItem = m_Interaction.GetCurrentCount();
     }
@@ -192,7 +194,7 @@ namespace NorvesLib::Core::UI
 
         const auto& view = m_Desc.ViewRectPx;
         const float previousOffset = m_State.OffsetPx;
-        float offset = previousOffset - m_Interaction.ConsumeScroll(view) * m_Desc.WheelStepPx;
+        float offset = previousOffset - m_Interaction.ConsumeScroll(m_Desc.Id) * m_Desc.WheelStepPx;
         const UiWidgetId focus = m_Interaction.GetFocus();
         if (focus != kInvalidUiWidgetId && !m_Interaction.IsFocusFromPointer())
         {

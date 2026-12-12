@@ -47,6 +47,7 @@ namespace NorvesLib::Core::UI
         state.bHovered = item.Id == m_Hovered;
         state.bFocused = item.Id == m_Focus;
         state.bPressed = m_bPointerDown && item.Id == m_PressedId;
+        state.bPointerOperated = item.Id == m_PointerOpId;
         state.bActivated = std::ranges::find(m_Activated, item.Id) != m_Activated.end();
         const auto steps = std::ranges::find(m_ValueSteps, item.Id, &ValueStepEntry::Id);
         if (steps != m_ValueSteps.end())
@@ -89,6 +90,16 @@ namespace NorvesLib::Core::UI
         return m_PointerY;
     }
 
+    float UiInteraction::GetPointerOperationX() const
+    {
+        return m_PointerOpX;
+    }
+
+    float UiInteraction::GetPointerOperationY() const
+    {
+        return m_PointerOpY;
+    }
+
     bool UiInteraction::IsPointerDown() const
     {
         return m_bPointerDown;
@@ -99,9 +110,19 @@ namespace NorvesLib::Core::UI
         return m_PressedId;
     }
 
-    float UiInteraction::ConsumeScroll(const UiRect& regionPx)
+    void UiInteraction::RegisterScrollTarget(UiWidgetId id, const UiRect& viewPx)
     {
-        if (m_Scroll == 0.0f || !regionPx.Contains(m_PointerX, m_PointerY))
+        if (id == kInvalidUiWidgetId)
+        {
+            return;
+        }
+        const UiRect view = m_HitClips.empty() ? viewPx : UiRect::Intersect(m_HitClips.back(), viewPx);
+        m_CurrentScrollTargets.push_back({id, view, m_Scope});
+    }
+
+    float UiInteraction::ConsumeScroll(UiWidgetId id)
+    {
+        if (id != m_ScrollTargetId)
         {
             return 0.0f;
         }
@@ -124,6 +145,13 @@ namespace NorvesLib::Core::UI
     {
         m_Activated.clear();
         m_ValueSteps.clear();
+        if (!m_bPointerDown)
+        {
+            m_PointerOpId = kInvalidUiWidgetId;
+            m_PointerOpX = 0.0f;
+            m_PointerOpY = 0.0f;
+        }
+        m_ScrollTargetId = kInvalidUiWidgetId;
         m_Scroll = 0.0f;
     }
 
@@ -131,12 +159,24 @@ namespace NorvesLib::Core::UI
     {
         m_PointerX = x;
         m_PointerY = y;
+        if (m_bPointerDown)
+        {
+            m_PointerOpX = x;
+            m_PointerOpY = y;
+        }
     }
 
     void UiInteraction::SetPointerDown(bool bDown, UiWidgetId pressedId)
     {
         m_bPointerDown = bDown;
         m_PressedId = bDown ? pressedId : kInvalidUiWidgetId;
+        // 同じ入力フレームで離しても、部品の更新までは最後の操作位置を残す。
+        if (bDown)
+        {
+            m_PointerOpId = pressedId;
+            m_PointerOpX = m_PointerX;
+            m_PointerOpY = m_PointerY;
+        }
     }
 
     void UiInteraction::SetHovered(UiWidgetId id)
@@ -191,9 +231,22 @@ namespace NorvesLib::Core::UI
                                                                 std::numeric_limits<int32_t>::max()));
     }
 
-    void UiInteraction::AddScroll(float delta)
+    void UiInteraction::AddScroll(float delta, float x, float y)
     {
-        m_Scroll += delta;
+        for (auto it = m_CompletedScrollTargets.rbegin(); it != m_CompletedScrollTargets.rend(); ++it)
+        {
+            if (it->Scope < m_InputScopeFloor || !it->ViewRectPx.Contains(x, y))
+            {
+                continue;
+            }
+            if (it->Id != m_ScrollTargetId)
+            {
+                m_ScrollTargetId = it->Id;
+                m_Scroll = 0.0f;
+            }
+            m_Scroll += delta;
+            return;
+        }
     }
 
     void UiInteraction::SetInputScopeFloor(uint32_t floor)
@@ -211,10 +264,17 @@ namespace NorvesLib::Core::UI
         return m_Completed;
     }
 
+    Container::Span<const UiScrollTarget> UiInteraction::GetCompletedScrollTargets() const
+    {
+        return m_CompletedScrollTargets;
+    }
+
     void UiInteraction::EndFrame()
     {
         m_Current.swap(m_Completed);
         m_Current.clear();
+        m_CurrentScrollTargets.swap(m_CompletedScrollTargets);
+        m_CurrentScrollTargets.clear();
         m_HitClips.clear();
         m_Scope = 0;
     }

@@ -81,6 +81,12 @@ namespace NorvesLib::Core::UI
         void ApplyAction(UiAction action, Input::InputAction phase);
         const UiFocusable* GetOperableFocus() const;
 
+        struct ScreenTickEntry
+        {
+            UiScreen* Screen;
+            uint32_t Scope;
+        };
+
         UiScaleModel m_ScaleModel;
         UiDrawList m_DrawList;
         UiAtlas m_Atlas;
@@ -89,6 +95,7 @@ namespace NorvesLib::Core::UI
         UiHudChannels m_HudChannels;
         UiInteraction m_Interaction;
         UiScreenStack m_Screens;
+        Container::VariableArray<ScreenTickEntry> m_TickScreens;
         UiInputController m_InputController;
         UiFocusNavSettings m_NavSettings;
         Container::VariableArray<UiInputEvent> m_InputEvents;

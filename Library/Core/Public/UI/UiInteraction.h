@@ -15,6 +15,14 @@ namespace NorvesLib::Core::UI
         bool bPressed = false;   ///< ポインタで押している間。
         bool bActivated = false; ///< 決定されたとき（クリックの離し・Confirm）。
         int32_t ValueSteps = 0;  ///< 左右の方向の段（Slider）。
+        bool bPointerOperated = false; ///< この入力のフレームでポインタで押していた(離した後も次の入力のフレームまで)
+    };
+
+    struct UiScrollTarget
+    {
+        UiWidgetId Id = kInvalidUiWidgetId;
+        UiRect ViewRectPx; ///< 親の当たり判定の窓で切った表示領域。
+        uint32_t Scope = 0;
     };
 
     /// GameThread 専用。部品は毎フレーム Register し、入力は UiSystem::Tick が反映する。
@@ -30,10 +38,14 @@ namespace NorvesLib::Core::UI
         void PopHitClip();
         float GetPointerX() const;
         float GetPointerY() const;
+        float GetPointerOperationX() const;
+        float GetPointerOperationY() const;
         bool IsPointerDown() const;
         UiWidgetId GetPressedId() const;
-        /// 領域の中にポインタがあれば溜まったホイールの量（段）を返して 0 にする。無ければ 0。
-        float ConsumeScroll(const UiRect& regionPx);
+        /// 現在のスコープと当たり判定の窓でホイールの受け先を登録する。
+        void RegisterScrollTarget(UiWidgetId id, const UiRect& viewPx);
+        /// 受け先の ID が一致すれば溜まったホイールの量（段）を返して 0 にする。一致しなければ 0。
+        float ConsumeScroll(UiWidgetId id);
         size_t GetCurrentCount() const;
         Container::Span<const UiFocusable> GetCurrentFocusables() const;
 
@@ -48,11 +60,13 @@ namespace NorvesLib::Core::UI
         bool IsFocusFromPointer() const;
         void Activate(UiWidgetId id);
         void AddValueSteps(UiWidgetId id, int32_t steps);
-        void AddScroll(float delta);
+        /// イベントの位置を含む最前面の受け先にホイールの量を加える。
+        void AddScroll(float delta, float x, float y);
         void SetInputScopeFloor(uint32_t floor);
         uint32_t GetInputScopeFloor() const;
         /// 直前に描き終えたフレームの登録。入力の解釈と配送を止める判定に使う。
         Container::Span<const UiFocusable> GetCompletedFocusables() const;
+        Container::Span<const UiScrollTarget> GetCompletedScrollTargets() const;
         void EndFrame();
         void Reset();
 
@@ -65,6 +79,8 @@ namespace NorvesLib::Core::UI
 
         Container::VariableArray<UiFocusable> m_Current;
         Container::VariableArray<UiFocusable> m_Completed;
+        Container::VariableArray<UiScrollTarget> m_CurrentScrollTargets;
+        Container::VariableArray<UiScrollTarget> m_CompletedScrollTargets;
         Container::VariableArray<UiRect> m_HitClips;
         Container::VariableArray<UiWidgetId> m_Activated;
         Container::VariableArray<ValueStepEntry> m_ValueSteps;
@@ -72,6 +88,10 @@ namespace NorvesLib::Core::UI
         uint32_t m_InputScopeFloor = 0;
         float m_PointerX = 0.0f;
         float m_PointerY = 0.0f;
+        float m_PointerOpX = 0.0f;
+        float m_PointerOpY = 0.0f;
+        UiWidgetId m_PointerOpId = kInvalidUiWidgetId;
+        UiWidgetId m_ScrollTargetId = kInvalidUiWidgetId;
         float m_Scroll = 0.0f;
         UiWidgetId m_PressedId = kInvalidUiWidgetId;
         UiWidgetId m_Hovered = kInvalidUiWidgetId;

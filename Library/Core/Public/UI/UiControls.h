@@ -43,7 +43,7 @@ namespace NorvesLib::Core::UI
         float Max = 1.0f;
         float Step = 0.1f;
     };
-    /// 値が変わったときに true。左右の入力は Step ずつ、ポインタで押している間は位置で決める。
+    /// 値が変わったときに true。左右の入力は Step ずつ、ポインタ操作は離した時点を含む最後の位置で決める。
     bool DrawSlider(const UiWidgetContext& ctx, UiInteraction& interaction, const UiControlDesc& desc,
                     const UiSliderRange& range, float& inOutValue);
     /// 決定で切り替わったときに true。
@@ -56,7 +56,7 @@ namespace NorvesLib::Core::UI
     };
     struct UiScrollListDesc
     {
-        UiWidgetId Id = kInvalidUiWidgetId;
+        UiWidgetId Id = kInvalidUiWidgetId; ///< ホイールの受け先の ID。無効の ID ならホイールを受けない
         UiRect ViewRectPx;
         float ContentHeightPx = 0.0f;
         float WheelStepPx = 48.0f;

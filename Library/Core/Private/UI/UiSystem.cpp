@@ -211,7 +211,7 @@ namespace NorvesLib::Core::UI
         m_Interaction.SetPointerPosition(event.X, event.Y);
         if (event.Type == UiInputEventType::Scroll)
         {
-            m_Interaction.AddScroll(event.ScrollDelta);
+            m_Interaction.AddScroll(event.ScrollDelta, event.X, event.Y);
             return;
         }
 
@@ -265,11 +265,23 @@ namespace NorvesLib::Core::UI
         m_Interaction.SetInputScopeFloor(m_Screens.GetInputScopeFloor());
         m_InputController.SetModalOpen(m_Screens.IsModalOpen());
 
-        const UiWidgetContext widgets = MakeWidgetContext();
+        // OnTick 内の RemoveNow で添字が詰まっても次の画面を飛ばさないよう、更新前に画面とスコープを写す。
+        m_TickScreens.clear();
         for (size_t i = 0; i < m_Screens.GetCount(); ++i)
         {
-            m_Interaction.SetScope(m_Screens.GetScopeAt(i));
-            m_Screens.GetAt(i).OnTick({widgets, m_Interaction, realDeltaSeconds, i + 1 == m_Screens.GetCount()});
+            m_TickScreens.push_back({&m_Screens.GetAt(i), m_Screens.GetScopeAt(i)});
+        }
+
+        const UiWidgetContext widgets = MakeWidgetContext();
+        for (const auto& entry : m_TickScreens)
+        {
+            UiScreen* screen = entry.Screen;
+            if (!m_Screens.Contains(*screen))
+            {
+                continue;
+            }
+            m_Interaction.SetScope(entry.Scope);
+            screen->OnTick({widgets, m_Interaction, realDeltaSeconds, m_Screens.GetTop() == screen});
         }
         m_Interaction.SetScope(0);
 
@@ -306,6 +318,13 @@ namespace NorvesLib::Core::UI
                 {
                     m_InteractiveRects.push_back(rect);
                 }
+            }
+        }
+        for (const auto& target : m_Interaction.GetCompletedScrollTargets())
+        {
+            if (target.Scope >= floor && !target.ViewRectPx.IsEmpty())
+            {
+                m_InteractiveRects.push_back(target.ViewRectPx);
             }
         }
         m_InputController.SetInteractiveRects(m_InteractiveRects);
