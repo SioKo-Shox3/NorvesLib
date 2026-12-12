@@ -410,17 +410,19 @@ namespace NorvesLib::Modules::Audio::Private
         }
         if (!play.bDormant)
         {
+            // 送ると決めた値は、3D の層でも SoundSystem の空間化の ε で省かず物理ボイスまで届ける。
+            // これで送信成功の記録と物理ボイスへの最後の適用値が一致する。
             const bool bVolumeChanged = (play.bSendExact || layer.Gain == play.PreviousGain)
                                             ? layer.Gain != play.LastVolume
                                             : std::abs(layer.Gain - play.LastVolume) >= 1e-4f;
-            if (bVolumeChanged && m_SoundSystem->SetVolume(play.Handle, layer.Gain) == AudioResult::Success)
+            if (bVolumeChanged && m_SoundSystem->SetVolumeExact(play.Handle, layer.Gain) == AudioResult::Success)
             {
                 play.LastVolume = layer.Gain;
             }
             const bool bPitchChanged = (play.bSendExact || layer.Pitch == play.PreviousPitch)
                                            ? layer.Pitch != play.LastPitch
                                            : std::abs(layer.Pitch - play.LastPitch) >= 1e-3f;
-            if (bPitchChanged && m_SoundSystem->SetPitch(play.Handle, layer.Pitch) == AudioResult::Success)
+            if (bPitchChanged && m_SoundSystem->SetPitchExact(play.Handle, layer.Pitch) == AudioResult::Success)
             {
                 play.LastPitch = layer.Pitch;
             }

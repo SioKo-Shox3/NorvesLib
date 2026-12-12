@@ -79,6 +79,17 @@ namespace NorvesLib::Modules::Audio::Private
         AudioResult ReleaseOwner(uint64_t ownerKey, const SoundFade& fade) override;
         AudioResult SetVolume(SoundInstanceHandle handle, float volume) override;
         AudioResult SetPitch(SoundInstanceHandle handle, float semitones) override;
+        /**
+         * 環境音のミキサーが決めた音量を再生に正確に反映する。検査と戻り値は SetVolume と同じ。GameThread 専用。
+         * 3D でも物理ボイスに最後に適用した音量と少しでも違えば送り、kAudioSpatialParameterEpsilon 以下の差も省かない。
+         * 休眠中は値だけを保存し、ボイスを作り直すときに使う。
+         */
+        AudioResult SetVolumeExact(SoundInstanceHandle handle, float volume);
+        /**
+         * ピッチを設定する。検査と戻り値は SetPitch と同じ。GameThread 専用。
+         * 3D でも物理ボイスに最後に適用した周波数比と少しでも違えば送る。
+         */
+        AudioResult SetPitchExact(SoundInstanceHandle handle, float semitones);
         AudioResult SetEmitterPosition(SoundInstanceHandle handle, const Math::Vector3& position) override;
         AudioResult SetInstanceAudible(SoundInstanceHandle handle, bool bAudible) override;
         /**
@@ -206,7 +217,10 @@ namespace NorvesLib::Modules::Audio::Private
         float ResolveFadeSeconds(const SoundFade& fade, uint32_t defaultMs, bool bStopping);
         void BeginStop(Instance& instance, const SoundFade& fade);
         [[nodiscard]] float GetVoiceVolume(const Instance& instance) const;
-        AudioResult ApplyVolume(Instance& instance);
+        AudioResult SetVolumeImpl(SoundInstanceHandle handle, float volume, bool bExact);
+        AudioResult SetPitchImpl(SoundInstanceHandle handle, float semitones, bool bExact);
+        /** bExact が真なら 3D でも ε で更新を省かず、LastVoiceVolume と違えば送る。 */
+        AudioResult ApplyVolume(Instance& instance, bool bExact = false);
         /** 音源の移動を反映し、左右の利得と周波数比の変化をボイスに送る。 */
         void UpdateSpatial(Instance& instance, float deltaSeconds);
 

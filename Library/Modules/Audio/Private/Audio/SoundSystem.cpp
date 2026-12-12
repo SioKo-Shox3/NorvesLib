@@ -928,15 +928,16 @@ namespace NorvesLib::Modules::Audio::Private
         return volume * instance.SpatialVolumeScale;
     }
 
-    AudioResult SoundSystem::ApplyVolume(Instance& instance)
+    AudioResult SoundSystem::ApplyVolume(Instance& instance, bool bExact)
     {
         const float volume = GetVoiceVolume(instance);
         if (!IsValidVolume(volume))
         {
             return AudioResult::InvalidState;
         }
+        // 環境音のミキサーが送った音量は、減衰後の差が ε 以下でも反映する。
         if (instance.bVirtual || volume == instance.LastVoiceVolume ||
-            (instance.bSpatial && volume != 0.0f &&
+            (!bExact && instance.bSpatial && volume != 0.0f &&
              std::fabs(volume - instance.LastVoiceVolume) <= kAudioSpatialParameterEpsilon))
         {
             return AudioResult::Success;
@@ -1171,6 +1172,16 @@ namespace NorvesLib::Modules::Audio::Private
 
     AudioResult SoundSystem::SetVolume(SoundInstanceHandle handle, float volume)
     {
+        return SetVolumeImpl(handle, volume, false);
+    }
+
+    AudioResult SoundSystem::SetVolumeExact(SoundInstanceHandle handle, float volume)
+    {
+        return SetVolumeImpl(handle, volume, true);
+    }
+
+    AudioResult SoundSystem::SetVolumeImpl(SoundInstanceHandle handle, float volume, bool bExact)
+    {
         if (!IsOwnerThread() || m_bShutdown)
         {
             return AudioResult::InvalidState;
@@ -1186,7 +1197,7 @@ namespace NorvesLib::Modules::Audio::Private
         }
         const float previous = instance->Params.Volume;
         instance->Params.Volume = volume;
-        const AudioResult result = ApplyVolume(*instance);
+        const AudioResult result = ApplyVolume(*instance, bExact);
         if (result != AudioResult::Success)
         {
             instance->Params.Volume = previous;
@@ -1195,6 +1206,16 @@ namespace NorvesLib::Modules::Audio::Private
     }
 
     AudioResult SoundSystem::SetPitch(SoundInstanceHandle handle, float semitones)
+    {
+        return SetPitchImpl(handle, semitones, false);
+    }
+
+    AudioResult SoundSystem::SetPitchExact(SoundInstanceHandle handle, float semitones)
+    {
+        return SetPitchImpl(handle, semitones, true);
+    }
+
+    AudioResult SoundSystem::SetPitchImpl(SoundInstanceHandle handle, float semitones, bool bExact)
     {
         if (!IsOwnerThread() || m_bShutdown)
         {
@@ -1217,7 +1238,10 @@ namespace NorvesLib::Modules::Audio::Private
         if (instance->bSpatial)
         {
             const float ratio = GetSpatialFrequencyRatio(semitones, instance->DopplerRatio, instance->MaxFrequencyRatio);
-            if (std::fabs(ratio - instance->LastFrequencyRatio) <= kAudioSpatialParameterEpsilon)
+            // 環境音のミキサーが送ったピッチは、周波数比が完全に一致するときだけ更新を省く。
+            const bool bUnchanged = bExact ? ratio == instance->LastFrequencyRatio
+                                           : std::fabs(ratio - instance->LastFrequencyRatio) <= kAudioSpatialParameterEpsilon;
+            if (bUnchanged)
             {
                 instance->Params.PitchSemitones = semitones;
                 return AudioResult::Success;
