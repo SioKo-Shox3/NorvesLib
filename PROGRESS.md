@@ -15692,3 +15692,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U31 知覚者の記憶を ObjectId が決まった固定歩で作り、動きの騒音を発生位置で探す: 着地(直し 0 回)
 - U32 「衝突の形が無い描画物」の一覧から、描画されない物を外す: 着地(直し 0 回)
 - U33 知覚の文書を、記憶の作成の時期・動きの騒音の探し方・一覧の対象に合わせ、仕上げのビルドを通す: 着地(直し 0 回)
+
+## G13-GR24-PERCEPTION-SERVICE 差し戻し 3 件の直しと仕上げ（2026-12-13、run 20261213-013030 の反復 1〜2、完了）
+- Done: (U31) プレハブから作った知覚者でも落ちないよう、記憶と更新順の登録を `ObjectId` が決まった最初の固定歩へ遅らせた。動きの騒音は格子を使わず、全刺激源の寿命の残った騒音を発生位置で絞る（知覚者とヒントの両方）。(U32) 衝突の形が無い描画物の一覧から、無効・破棄待ちの部分木と描画用のデータを作れないメッシュを外し、`MegaGeometryComponent` は専用の描画データで判定する。(U33) `Docs/Architecture/AIModule.md` を上の振る舞いに合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）が終了コード 0、`Game.vcxproj -> ...\Game\Debug\Game.exe` までリンク（`.harness/relay/G13-GR24-PERCEPTION-SERVICE.verify/verify-1.txt`）。
+- 試験: 試験は作らず回していない（人の決まり）。撮影・計測・Game の起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 知覚者を持つプレハブを置いた場面で最初の固定歩に落ちないこと。走って離れた動物の足音が、寿命のあいだ発生した場所で聞こえること。F9 の `VISIBLE_WITHOUT_COLLISION` の一覧に、無効にした親の下のメッシュが出ないこと。
+- Notes: 動きの騒音の候補探しは刺激源の全件走査なので、刺激源が多い場面での負荷は未計測。
+- Notes: 要起票: 視線の判定（`LineOfSightQuery`）が自分と対象から除くのは各 Entity の先頭のコライダーだけなので、体の形状を子の Entity に置く構成では、自分か対象の体でレイが遮られて「見えない」になる（`PerceptionService.cpp` 28 行付近が `owner.GetComponent<Physics::ColliderComponent>()` で 1 つだけ取る）。
+- Next: ランナーの評価者の反証。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
