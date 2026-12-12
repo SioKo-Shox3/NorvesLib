@@ -12,6 +12,11 @@ namespace NorvesLib::Core::Engine
     class Engine;
 } // namespace NorvesLib::Core::Engine
 
+namespace NorvesLib::Core
+{
+    class IScriptBindingRegistry;
+} // namespace NorvesLib::Core
+
 namespace NorvesLib::Core::Module
 {
     class ModuleRegistry;
@@ -76,6 +81,10 @@ namespace NorvesLib::Core::Module
         // module-scoped ClassId 範囲予約が前提条件になる(計画 Risks 表参照)。
         virtual void RegisterReflectedTypes() {}   // Install 後に Registry が呼ぶ予約点
         virtual void UnregisterReflectedTypes() {} // Shutdown 前に Registry が呼ぶ予約点
+
+        // ScriptRuntime の初期化と InstallAll の後に GameThread で 1 回呼ばれる。AngelScript へ型・関数を登録する。
+        // 失敗した宣言は口がログに出す。既定は何もしない。
+        virtual void RegisterScriptBindings(IScriptBindingRegistry& /*registry*/) {}
 
         EModulePhase GetPhase() const { return m_Phase; }
 

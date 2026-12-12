@@ -33,10 +33,73 @@ layout(location = 9) flat out float fragCellResolution;
 layout(location = 10) flat out vec3 fragTint;
 layout(location = 11) flat out float fragLodCrossfade;
 
-vec3 NormalizeAxisOrDefault(vec3 axis, vec3 defaultAxis)
+// CreateWorldRowVector が作る世界行列は GLSL では S·Q となり、各行に拡縮が掛かる。
+// 行の成分の絶対値の最大が 1e-30 未満の行だけを拡縮 0 とみなす。
+// 極小の拡縮でも行の向きは保たれるので、それ以外の行はこの最大で割ってから正規化する。
+// 拡縮 0 が 1 行なら、残る 2 行の外積で補う。
+// 残る片方の拡縮だけが負の場合（例: 回転なしで (0, -1, 1)）、
+// 拡縮 0 の軸まわりに 180° 回った行列と区別できないため、外積の向きを採る。
+// 2 行なら元の座標軸を残る軸に対して直交化して補い、軸にそろった個体では元の座標軸に戻す。3 行なら単位行列を使う。
+// 負の拡縮は正規化後も符号を残し、鏡映した形に合うセルと法線を得る。
+mat3 ExtractWorldToObjectRotation(mat3 objectAxes)
 {
-    float axisLength = length(axis);
-    return axisLength > 0.0 ? axis / axisLength : defaultAxis;
+    mat3 rotation = mat3(
+        vec3(objectAxes[0][0], objectAxes[1][0], objectAxes[2][0]),
+        vec3(objectAxes[0][1], objectAxes[1][1], objectAxes[2][1]),
+        vec3(objectAxes[0][2], objectAxes[1][2], objectAxes[2][2]));
+
+    int validCount = 0;
+    int validRow = 0;
+    int degenerateRow = 0;
+    for (int i = 0; i < 3; ++i)
+    {
+        vec3 absRow = abs(rotation[i]);
+        float m = max(max(absRow.x, absRow.y), absRow.z);
+        if (m < 1e-30)
+        {
+            degenerateRow = i;
+        }
+        else
+        {
+            rotation[i] = normalize(rotation[i] / m);
+            validRow = i;
+            ++validCount;
+        }
+    }
+
+    if (validCount == 0)
+    {
+        return mat3(1.0);
+    }
+    if (validCount == 1)
+    {
+        int a = (validRow + 1) % 3;
+        int b = (validRow + 2) % 3;
+        vec3 axis = rotation[validRow];
+        vec3 ea = vec3(0.0);
+        ea[a] = 1.0;
+        vec3 first = ea - dot(ea, axis) * axis;
+        if (dot(first, first) < 1e-6)
+        {
+            vec3 eb = vec3(0.0);
+            eb[b] = 1.0;
+            first = eb - dot(eb, axis) * axis;
+        }
+        rotation[a] = normalize(first);
+
+        vec3 second = cross(axis, rotation[a]);
+        if (second[b] < 0.0)
+        {
+            second = -second;
+        }
+        rotation[b] = second;
+    }
+    else if (validCount == 2)
+    {
+        rotation[degenerateRow] = cross(rotation[(degenerateRow + 1) % 3],
+                                        rotation[(degenerateRow + 2) % 3]);
+    }
+    return rotation;
 }
 
 void main()
@@ -72,18 +135,13 @@ void main()
                     impostor.cameraRight.xyz * (local.x * sizeWorld.x) +
                     impostor.cameraUp.xyz * (local.y * sizeWorld.y);
 
-    // 各列から拡大を取り除き、長さが 0 の軸は単位行列の対応する列へ戻す。
-    mat3 objectAxes = mat3(instanceData.world);
-    mat3 objectRotation = mat3(
-        NormalizeAxisOrDefault(objectAxes[0], vec3(1.0, 0.0, 0.0)),
-        NormalizeAxisOrDefault(objectAxes[1], vec3(0.0, 1.0, 0.0)),
-        NormalizeAxisOrDefault(objectAxes[2], vec3(0.0, 0.0, 1.0)));
+    mat3 worldToObject = ExtractWorldToObjectRotation(mat3(instanceData.world));
 
     gl_Position = impostor.projection * impostor.view * vec4(worldPos, 1.0);
     fragWorldPos = worldPos;
     fragQuadUV = sampleUV;
-    fragObjectRotation = objectRotation;
-    fragObjectViewDirection = transpose(objectRotation) * (impostor.cameraPosition.xyz - origin);
+    fragObjectRotation = transpose(worldToObject);
+    fragObjectViewDirection = worldToObject * (impostor.cameraPosition.xyz - origin);
     fragPreviousOriginDelta = instanceData.previousWorld[3].xyz - origin;
     fragSizeWorld = sizeWorld;
     fragAtlasInfo = vec4(instanceData.normalRows[2].zw, instanceData.customData.yz);

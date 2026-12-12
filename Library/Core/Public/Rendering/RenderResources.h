@@ -14,6 +14,7 @@
 #include "Rendering/RenderResourcesFwd.h"
 #include "Rendering/RenderTypes.h"
 #include "Rendering/ResourceChangeLog.h"
+#include "Rendering/SkinnedLodSelection.h"
 #include "Rendering/SkinnedMeshTypes.h"
 #include "Rendering/TextureAssetTypes.h"
 #include "Rendering/TextureAsyncTypes.h"
@@ -40,6 +41,9 @@ namespace NorvesLib::Core::Asset
 namespace NorvesLib::Core::Rendering
 {
     struct SubMesh;
+    struct DrawCommand;
+    struct SkinnedLodView;
+    struct SkinnedPartDraw;
     struct AssetRuntimeSnapshotReloadTestAccess;
     struct TextureAssetRuntimeShutdownTestAccess;
     class ModelAssetRuntime;
@@ -271,6 +275,19 @@ namespace NorvesLib::Core::Rendering
                          SkinnedMeshPreparedDraw& outPrepared,
                          const Container::VariableArray<Math::Matrix4x4>* previousBonePalette = nullptr,
                          const Math::Matrix4x4* previousWorldTransform = nullptr);
+        // LOD 表の無い資産では false を返す。呼び出し側はサブメッシュ全体を描く。
+        // LOD 表のある資産では true を返す。列が空なら描かない。
+        // mainView は MakeSkinnedLodView(CameraViewConstants, context.GetActiveRenderHeight()) で作った主カメラの値。
+        // shadowTexelWorldMeters は影の 1 テクセルのワールド空間での大きさ（m）。0 以下なら主カメラの LOD を使う。
+        // outPartLods を渡すと、LOD 表の部位と同じ添字で描画に使う LOD を返す。指定のサブメッシュ以外の部位は 0。
+        // options は描画範囲の絞り込みと並び順を指定する。outPartLods は省いた部位も返す。
+        bool ResolvePartDraws(const Container::TSharedPtr<const SkinnedMeshFrameLease>& frameLease,
+                              const DrawCommand& command,
+                              const SkinnedLodView& mainView,
+                              float shadowTexelWorldMeters,
+                              Container::VariableArray<SkinnedPartDraw>& outPartDraws,
+                              Container::VariableArray<uint8_t>* outPartLods = nullptr,
+                              const SkinnedPartDrawOptions& options = {});
         bool MarkLastUse(const SkinnedMeshPreparedDraw& prepared,
                          const Container::TSharedPtr<const SkinnedMeshFrameLease>& frameLease);
         bool CommitSubmittedFrame(uint64_t submissionSerial);

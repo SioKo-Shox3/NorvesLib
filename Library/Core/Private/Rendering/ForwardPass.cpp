@@ -1762,7 +1762,7 @@ namespace NorvesLib::Core::Rendering
             context.CommandList->BeginRenderPass(m_RibbonTrailRenderPass, m_ForwardFramebuffer);
             context.CommandList->SetViewport(context.GetActiveLocalViewport());
             context.CommandList->SetScissor(context.GetActiveLocalScissor());
-            const RibbonTrailHeightFog ribbonHeightFog{heightFogParams, heightFogSkyTexture, m_SkyRadianceSampler};
+            const RibbonTrailHeightFog ribbonHeightFog{heightFogParams, heightFogSkyTexture, m_SkyRadianceSampler, localFogParams};
             if (!m_RibbonTrailRenderer.Record(context.CommandList, context.FrameResources,
                                              *context.SnapshotRibbonTrails, viewData, projectionData,
                                              sceneColorPreExposure, &ribbonHeightFog))

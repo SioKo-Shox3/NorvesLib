@@ -92,7 +92,7 @@ namespace NorvesLib::Modules::Audio
         uint32_t InFlightCallbackCount = 0;
         uint64_t StaleEventCount = 0;
         uint64_t LateEventCount = 0;
-        // Duplicate terminal callbacks coalesced behind a pending event for the same voice.
+        // 同じボイスの終端通知が処理待ちの間に、重複して届いた通知の数。
         uint64_t DroppedEventCount = 0;
         uint32_t QuarantinedVoiceCount = 0;
         // 論理サウンド層が数え、ボイス層では 0 のまま。
@@ -102,6 +102,7 @@ namespace NorvesLib::Modules::Audio
         uint32_t VirtualVoiceCount = 0; ///< 現在休眠しているインスタンス数。
         uint64_t VirtualizeCount = 0; ///< 物理ボイスを手放して休眠に移った回数。
         uint64_t DevirtualizeCount = 0; ///< 休眠から物理ボイスへの復帰に成功した回数。
+        uint64_t StreamUnderrunCount = 0; ///< ストリームの voice が再生中にキューを空にした回数(空になるたびに 1 回)。
     };
 
     // サービスがボイス作成時に受け付けるピッチの上限（半音）。周波数比は 1024。

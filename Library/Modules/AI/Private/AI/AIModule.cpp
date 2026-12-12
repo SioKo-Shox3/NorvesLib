@@ -7,12 +7,16 @@
 #include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
 #include "Object/IClass.h"
+#include "Rendering/RenderExtension/RenderExtension.h"
+#include "Rendering/RenderWorld.h"
+#include "Rendering/ScentTrailPass.h"
 
 #if NORVES_ENABLE_DEBUG_OUTPUT
 #include "AI/Navigation/NavDebugDraw.h"
 #include "AI/Steering/SteeringDebugDraw.h"
+#include "Debug/DebugVisFlags.h"
 #include "Engine/NorvesEngine.h"
-#include "Rendering/RenderWorld.h"
+#include "Rendering/DebugDrawQueue.h"
 #include "Rendering/RenderingCoordinator.h"
 #endif
 
@@ -23,6 +27,26 @@ namespace NorvesLib::Modules::AI
     namespace
     {
         constexpr const char* kAIModuleName = "NorvesAIModule";
+
+#if NORVES_ENABLE_DEBUG_OUTPUT
+        /// 匂いの跡を折れ線で重ね描きする（照会の対象の跡は桃色、外した跡は灰色）。入りきらない跡は列が捨てる
+        void SubmitScentTrailDebug(const ScentTrailService& trails, Core::Rendering::DebugDrawQueue& queue)
+        {
+            const Math::Vector4 activeColor(1.0f, 0.4f, 0.8f, 1.0f);
+            const Math::Vector4 inactiveColor(0.5f, 0.5f, 0.5f, 1.0f);
+            for (uint32_t index = 0; index < trails.GetTrailCount(); ++index)
+            {
+                const ScentTrail* trail = trails.GetTrailAt(index);
+                if (trail == nullptr)
+                {
+                    continue;
+                }
+                const Core::Container::Span<const Math::Vector3> points = trail->Path.GetPoints();
+                queue.AddPolyline(points.data(), points.size(), trail->bActive ? activeColor : inactiveColor, false,
+                                  Core::Rendering::DebugDrawDepth::Overlay);
+            }
+        }
+#endif
     } // namespace
 
     Core::Identity AIModule::GetModuleId() const
@@ -48,7 +72,29 @@ namespace NorvesLib::Modules::AI
         }
         m_Engine = &engine;
         m_EngineTerrain.Bind(&engine);
+        m_NavTilePayloads.SetAssetSystem(engine.GetTerrainSystem().GetAssetSystem());
+        if (!engine.GetStreamingSystem().RegisterHandler(&m_NavTilePayloads))
+        {
+            NORVES_LOG_WARNING("AI", "NAV_TILE_HANDLER_SKIPPED マニフェストが既にあるか、同じ種類のハンドラが登録済みです");
+        }
         return true;
+    }
+
+    void AIModule::RegisterRenderExtensions(Core::Rendering::RenderExtensionRegistry& registry)
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        m_bScentExtensionRegistered = Core::Rendering::RegisterScentTrailExtension(registry, &m_ScentDrawFeedback);
+#else
+        m_bScentExtensionRegistered = Core::Rendering::RegisterScentTrailExtension(registry);
+#endif
+        if (m_bScentExtensionRegistered)
+        {
+            registry.SetEnabled(Core::Rendering::kScentTrailExtensionName, false);
+        }
+        else
+        {
+            NORVES_LOG_WARNING("AI", "匂いの帯の描画拡張を登録できませんでした。");
+        }
     }
 
     void AIModule::RegisterReflectedTypes()
@@ -78,6 +124,34 @@ namespace NorvesLib::Modules::AI
             m_Obstacles.Unregister(obstacle, m_Navigation);
         }
     }
+
+    void AIModule::SubmitScentDisplay(uint64_t requesterId, const ScentDisplayRequest& request)
+    {
+        if (IsOwnerThread())
+        {
+            m_ScentDisplay.Submit(requesterId, request);
+        }
+    }
+
+    void AIModule::ClearScentDisplay(uint64_t requesterId)
+    {
+        if (IsOwnerThread())
+        {
+            m_ScentDisplay.Clear(requesterId);
+        }
+    }
+
+    bool AIModule::GetActiveScentDisplay(Core::Rendering::ScentTrailRenderData& outData) const
+    {
+        return IsOwnerThread() && m_ScentDisplay.Get(outData);
+    }
+
+#if NORVES_BUILD_DEVELOPMENT
+    uint64_t AIModule::GetScentTrailRecordedDraws() const
+    {
+        return IsOwnerThread() && m_ScentDrawFeedback ? m_ScentDrawFeedback->RecordedDraws.Load() : 0;
+    }
+#endif
 
     bool AIModule::SetNavObstacleSettings(const NavObstacleSettings& settings)
     {
@@ -139,6 +213,7 @@ namespace NorvesLib::Modules::AI
         {
             return false;
         }
+        m_NavTilePayloads.SetAssetSystem(m_Engine->GetTerrainSystem().GetAssetSystem());
         if (m_bInitialized)
         {
             return true;
@@ -163,6 +238,7 @@ namespace NorvesLib::Modules::AI
             NORVES_LOG_WARNING("AI", "AI/NavProfiles.json を読み込めないため、組み込みのナビプロファイルを使います。");
         }
         m_Navigation.SetProfiles(std::move(profiles));
+        m_Navigation.SetAsyncWorld(&m_Engine->GetWorld());
         m_bInitialized = true;
         return true;
     }
@@ -171,6 +247,7 @@ namespace NorvesLib::Modules::AI
     {
         if (IsOwnerThread() && m_bInitialized)
         {
+            m_NavTilePayloads.SetAssetSystem(m_Engine->GetTerrainSystem().GetAssetSystem());
             m_Obstacles.Step(dt, m_Navigation, m_Engine->GetWorld(), m_ObstacleSettings);
             const auto stepAgents = m_Steering.BeginStep(m_Navigation, m_Engine->GetWorld());
             m_Navigation.RunBudget();
@@ -197,7 +274,8 @@ namespace NorvesLib::Modules::AI
 #if NORVES_ENABLE_DEBUG_OUTPUT
         if (IsOwnerThread())
         {
-            m_bNavDebugDrawEnabled = bEnabled;
+            // 経路探索の可視化の正本は Debug::VisFlag::Nav（「デバッグ表示」の窓と同じ印を書く）
+            Core::GEngine.GetDebugDraw().GetVisFlags().SetEnabled(::NorvesLib::Debug::VisFlag::Nav, bEnabled);
         }
 #else
         (void)bEnabled;
@@ -207,7 +285,8 @@ namespace NorvesLib::Modules::AI
     bool AIModule::IsNavDebugDrawEnabled() const
     {
 #if NORVES_ENABLE_DEBUG_OUTPUT
-        return IsOwnerThread() && m_bNavDebugDrawEnabled;
+        return IsOwnerThread() &&
+               Core::GEngine.GetDebugDraw().GetVisFlags().IsEnabled(::NorvesLib::Debug::VisFlag::Nav);
 #else
         return false;
 #endif
@@ -251,34 +330,44 @@ namespace NorvesLib::Modules::AI
         }
 
 #if NORVES_ENABLE_DEBUG_OUTPUT
-        if (!m_bNavDebugDrawEnabled && !m_bSteeringDebugDrawEnabled)
-        {
-            return;
-        }
-        const auto& camera = m_Engine->GetRenderWorld().GetRenderingCoordinator().GetMainCamera();
-        const Math::Vector3 center(camera.PositionX, camera.PositionY, camera.PositionZ);
         auto& queue = Core::GEngine.GetDebugDraw();
-        if (m_bNavDebugDrawEnabled)
+        // 経路探索と匂いの可視化は Debug::VisFlag が有効なときだけ描く（撮影の起動では IsVisEnabled が偽）
+        const bool bNavDebugDraw = queue.IsVisEnabled(::NorvesLib::Debug::VisFlag::Nav);
+        const bool bScentDebugDraw = queue.IsVisEnabled(::NorvesLib::Debug::VisFlag::Scent);
+        if (bNavDebugDraw || bScentDebugDraw || m_bSteeringDebugDrawEnabled)
         {
-            const NavDebugDrawSettings settings{};
-            SubmitNavGridDebug(m_Navigation.GetGrid(), center, settings, queue);
-            const Math::Vector4 green(0.0f, 1.0f, 0.0f, 1.0f);
-            const Math::Vector4 yellow(1.0f, 1.0f, 0.0f, 1.0f);
-            for (uint32_t i = 0; i < m_Navigation.GetPathSlotCount(); ++i)
+            const auto& camera = m_Engine->GetRenderWorld().GetRenderingCoordinator().GetMainCamera();
+            const Math::Vector3 center(camera.PositionX, camera.PositionY, camera.PositionZ);
+            if (bScentDebugDraw)
             {
-                const auto status = m_Navigation.GetSlotStatus(i);
-                if (status == ENavPathStatus::Succeeded || status == ENavPathStatus::Partial)
+                SubmitScentTrailDebug(m_ScentTrails, queue);
+            }
+            if (bNavDebugDraw)
+            {
+                const NavDebugDrawSettings settings{};
+                SubmitNavGridDebug(m_Navigation.GetGrid(), center, settings, queue);
+                const Math::Vector4 green(0.0f, 1.0f, 0.0f, 1.0f);
+                const Math::Vector4 yellow(1.0f, 1.0f, 0.0f, 1.0f);
+                for (uint32_t i = 0; i < m_Navigation.GetPathSlotCount(); ++i)
                 {
-                    SubmitNavPathDebug(m_Navigation.GetSlotPath(i), center, settings,
-                                       status == ENavPathStatus::Partial ? yellow : green, queue);
+                    const auto status = m_Navigation.GetSlotStatus(i);
+                    if (status == ENavPathStatus::Succeeded || status == ENavPathStatus::Partial)
+                    {
+                        SubmitNavPathDebug(m_Navigation.GetSlotPath(i), center, settings,
+                                           status == ENavPathStatus::Partial ? yellow : green, queue);
+                    }
                 }
             }
-        }
-        if (m_bSteeringDebugDrawEnabled)
-        {
-            SubmitSteeringDebug(m_Steering, world, center, {}, queue);
+            if (m_bSteeringDebugDrawEnabled)
+            {
+                SubmitSteeringDebug(m_Steering, world, center, {}, queue);
+            }
         }
 #endif
+        if (m_bScentExtensionRegistered)
+        {
+            m_ScentDisplay.Update(m_ScentTrails, m_Engine->GetRenderWorld());
+        }
     }
 
     void AIModule::Shutdown()
@@ -290,22 +379,39 @@ namespace NorvesLib::Modules::AI
             m_Archetypes.Clear();
             m_Obstacles.Reset(m_Navigation);
             m_LocomotionProfiles.Clear();
+            if (m_Engine)
+            {
+                auto& renderWorld = m_Engine->GetRenderWorld();
+                m_ScentDisplay.Shutdown(renderWorld);
+                if (m_bScentExtensionRegistered)
+                {
+                    renderWorld.UnregisterRenderExtension(Core::Rendering::kScentTrailExtensionName);
+                    m_bScentExtensionRegistered = false;
+                }
+            }
+            else
+            {
+                m_ScentDisplay.ClearAll();
+            }
             m_ScentTrails.Clear();
             m_Navigation.Reset();
+            m_Navigation.SetAsyncWorld(nullptr);
             m_bInitialized = false;
         }
     }
 
-    void AIModule::Uninstall(Core::Engine::Engine&)
+    void AIModule::Uninstall(Core::Engine::Engine& engine)
     {
         if (!IsOwnerThread())
         {
             return;
         }
-        if (m_bInitialized || m_Steering.GetAgentCount() != 0 || m_Obstacles.HasRegisteredObstacles())
+        if (m_bInitialized || m_bScentExtensionRegistered || m_Steering.GetAgentCount() != 0 || m_Obstacles.HasRegisteredObstacles())
         {
             Shutdown();
         }
+        engine.GetStreamingSystem().UnregisterHandler(&m_NavTilePayloads);
+        m_NavTilePayloads.SetAssetSystem(nullptr);
         m_EngineTerrain.Bind(nullptr);
         m_FlightTerrain = nullptr;
         m_Engine = nullptr;

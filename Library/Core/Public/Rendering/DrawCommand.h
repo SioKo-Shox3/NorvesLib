@@ -61,6 +61,14 @@ namespace NorvesLib::Core::Rendering
         RHI::IndexType IndexType = RHI::IndexType::Uint16;  // インデックス要素型
     };
 
+    // 索引バッファ全体の位置で指定する一つの描画範囲と、その LOD。
+    struct SkinnedPartDraw
+    {
+        uint32_t FirstIndex = 0;
+        uint32_t IndexCount = 0;
+        uint32_t Lod = 0;
+    };
+
     struct SkinnedDrawParams
     {
         static constexpr uint32_t InvalidFrameLeaseIndex = UINT32_MAX;
@@ -76,11 +84,19 @@ namespace NorvesLib::Core::Rendering
         // 姿勢から求めた AnimatedBounds。WorldMatrix を掛けると世界の境界になる。
         Math::AABB LocalBounds;
         bool bHasLocalBounds = false;
+        // proxy の PartBounds の写し。LOD 表の部位順で LocalBounds と同じ空間(WorldMatrix を掛けると世界の境界)。
+        // 数が表の部位数と違えば使わない。
+        Container::VariableArray<Math::AABB> PartBounds;
         // 直前のゲームのフレームの変換とパレット（velocity 用）。bHasPrevious が false なら現在と同じとみなす。
         Math::Matrix4x4 PreviousWorldMatrix;
         Container::VariableArray<Math::Matrix4x4> PreviousBonePalette;
         bool bHasPrevious = false;
         SkinnedMeshPreparedDraw Prepared;
+        // RenderThread のパスで詰める部位の描画範囲。GameThread では空。
+        // 空の場合、LOD 表の無い資産はサブメッシュ全体を描き、表のある資産は描画を省く。
+        Container::VariableArray<SkinnedPartDraw> PartDraws;
+        uint32_t MinLod = 0; // これより細かい LOD は選ばない。
+        int32_t ForcedLod = -1; // 0 以上で LOD を固定し、-1 で固定を解除する。
     };
 
     // ========================================
@@ -539,11 +555,13 @@ namespace NorvesLib::Core::Rendering
          * @brief DrawCommandを生成
          * @param outCommands 出力先のDrawCommandリスト
          * @param outInstanceData 出力先のGPUインスタンスデータリスト
+         * @param outInstanceObjectIds インスタンスデータと同じ順序の ObjectId の出力先（省略可）
          */
         void GenerateDrawCommands(Container::VariableArray<DrawCommand> &outCommands,
                                   Container::VariableArray<GPUSceneInstanceData> &outInstanceData,
                                   bool bAllowInstancing,
-                                  uint32_t minInstanceCount);
+                                  uint32_t minInstanceCount,
+                                  Container::VariableArray<uint64_t>* outInstanceObjectIds = nullptr);
 
         /**
          * @brief バッチをクリア

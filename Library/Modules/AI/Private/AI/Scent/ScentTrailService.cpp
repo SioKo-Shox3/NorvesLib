@@ -130,8 +130,9 @@ namespace NorvesLib::Modules::AI
             return x * x + y * y + z * z;
         }
 
-        void SimplifyWindow(const VariableArray<Vector3>& points, const ScentWindowSettings& settings,
-                            VariableArray<Vector3>& outPoints)
+        void SimplifyWindow(const VariableArray<Vector3>& points, const VariableArray<float>& arcLengths,
+                            const ScentWindowSettings& settings, VariableArray<Vector3>& outPoints,
+                            VariableArray<float>* outArcLengths)
         {
             struct Range
             {
@@ -179,15 +180,21 @@ namespace NorvesLib::Modules::AI
                     [tolerance](double squared) { return squared > tolerance * tolerance; });
             }
             outPoints.reserve(segmentCount + 1);
-            outPoints.push_back(points.front());
-            for (size_t i = 1; i + 1 < points.size(); ++i)
+            if (outArcLengths)
             {
-                if (errorsSquared[i] > tolerance * tolerance)
+                outArcLengths->reserve(segmentCount + 1);
+            }
+            for (size_t i = 0; i < points.size(); ++i)
+            {
+                if (i == 0 || i == points.size() - 1 || errorsSquared[i] > tolerance * tolerance)
                 {
                     outPoints.push_back(points[i]);
+                    if (outArcLengths)
+                    {
+                        outArcLengths->push_back(arcLengths[i]);
+                    }
                 }
             }
-            outPoints.push_back(points.back());
         }
     }
 
@@ -343,9 +350,13 @@ namespace NorvesLib::Modules::AI
     }
 
     bool ScentTrailService::ExtractDisplayWindow(ScentTrailId trailId, float s, const ScentWindowSettings& settings,
-                                                 VariableArray<Vector3>& outPoints) const
+                                                 VariableArray<Vector3>& outPoints, VariableArray<float>* outArcLengths) const
     {
         outPoints.clear();
+        if (outArcLengths)
+        {
+            outArcLengths->clear();
+        }
         const ScentTrail* trail = FindTrail(trailId);
         if (!trail || !std::isfinite(s) || settings.MaxSegments == 0
             || !std::isfinite(settings.Behind) || settings.Behind < 0.0f
@@ -362,10 +373,16 @@ namespace NorvesLib::Modules::AI
         if (start == end)
         {
             outPoints.push_back(path.Evaluate(start));
+            if (outArcLengths)
+            {
+                outArcLengths->push_back(start);
+            }
             return false;
         }
         VariableArray<Vector3> points;
+        VariableArray<float> arcLengths;
         points.push_back(path.Evaluate(start));
+        arcLengths.push_back(start);
         const auto vertices = path.GetPoints();
         for (uint32_t i = 1; i < path.GetPointCount() - 1; ++i)
         {
@@ -373,10 +390,12 @@ namespace NorvesLib::Modules::AI
             if (vertexS > start && vertexS < end)
             {
                 points.push_back(vertices[i]);
+                arcLengths.push_back(vertexS);
             }
         }
         points.push_back(path.Evaluate(end));
-        SimplifyWindow(points, settings, outPoints);
+        arcLengths.push_back(end);
+        SimplifyWindow(points, arcLengths, settings, outPoints, outArcLengths);
         return true;
     }
 

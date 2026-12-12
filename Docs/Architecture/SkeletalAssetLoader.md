@@ -33,4 +33,4 @@ resolve は `FailOnCookedFailure` を維持し、cooked の読み・parse・entr
 
 AssetLoadProfileのskeletal_asset_resolve / skeletal_cooked_parse / skeletal_resource_createはsource・status・成功/失敗を分ける。Releaseは既存設定でlogging無効とする。
 
-128関節、現在のmesh必須・単一root・wireの旧minor契約はparserのまま。作者時rest snapshot、安全な別骨格束縛、3資産split、256関節、auto C、root motion、async/cache/delegate配線、M9移行は別の作業。オオカミと敵の骨格構成は未定のまま扱う。
+128関節、現在のmesh必須・単一root・wireの旧minor契約はparserのまま。作者時rest snapshot、安全な別骨格束縛、3資産split、256関節、auto C、root motion、async/cache/delegate配線、M9移行は別の作業。体型ごとの骨格構成は未定のまま扱う。
