@@ -15663,3 +15663,26 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 既知の限界: manifest の照合は done-when (3) の (a)〜(d) に限る。手で書き換えた・壊した manifest や、出力先に置いた別用途のファイルへの頑健さは含めていない。
 - 人が見るときの見どころ: G14-GR66-PLAYBACK-CHECK で `Scripts/RenderCutscene.ps1 -Scene outdoor` を回し、要約の `cut_mismatch_frames=0`・`uncovered_frames=0`・`check_exit=0` と、ログに `CUTSCENE_SEQUENCE stage=done` が出て終了コード 0 で終わることを見る。書き出し中にスキップのキーを長押ししても再生が飛ばないこと。
 - Next: ランナーの評価者の反証（危険地帯: 撮影の要求と RenderThread との受け渡し）。その後 G14-GR66-PLAYBACK-CHECK。
+
+- U1 拡張の頂点の欄・旗・16B の記録の読み書きと検査を足す: 着地(直し 0 回)
+- U2 スキンの glTF の読みが 3 属性を任意で読み、拡張を組み立てる: 着地(直し 0 回)
+- U3 NVSKEL 0.2 の読みが拡張の節を受け、SkinnedMeshResource が拡張を持つ: 着地(直し 0 回)
+- U4 NVSKEL 0.2 の書きが拡張の節を書き、skeletal の cook の版を上げる: 着地(直し 0 回)
+- U5 rig-split の SkinnedMesh に任意の節 VEXT を足す: 着地(直し 0 回)
+
+## G17-GR33-SKINNED-IMPORT スキンメッシュの取り込みと cook が接線・頂点カラー・第 2 UV を読み、NVSKEL の拡張の頂点の節で運ぶ（2026-12-13、run 20261213-041804）
+- Done: スキンの glTF の読み（`SkeletalGltfDecode.cpp`）が TANGENT・COLOR_0・TEXCOORD_1 を静的メッシュと同じ型・拒否の規則で任意に読み、`SkeletalGltfData::VertexExtras`（頂点と同数の 16B の `MeshVertexExtra`）と旗を作る。属性を持たない primitive は既定値（接線なし・白・UV1 = UV0）で埋める。TANGENT が無く材質に法線マップがあれば、静的メッシュと同じ接線の生成を使う。
+- Done: rig-split の SkinnedMesh（role2）に任意の節 `VEXT`（記録 0 = 旗と頂点数、記録 1〜N = 頂点ごとの拡張）を足した。NVSKEL 0.2 の予約の欄（ExtraVertexOffset・RecordSize = 16・Flags）を書き・受けるようにした。範囲外の旗・大きさの食い違い・詰め物の非 0 はどちらの形式も拒否する。拡張が無い入力では `VEXT` も予約の欄も書かず、出力は従来とバイト単位で一致する。`CookerRevisions` は Skeletal 4・Model 6 に上げた。
+- Done: 読んだ拡張は `SkinnedMeshResource::GetVertexExtras()`・`GetVertexExtraFlags()` で取れる（rig-split・NVSKEL 0.2・glTF の直読みのどれでも）。GPU へはまだ載せない。
+- 文書: `Docs/Architecture/RigSplitV1Wire.md` に `VEXT` の書式・検査・古いローダが読み飛ばすことを、`Docs/Architecture/NVSKELv0.md` に予約の欄の受け入れの条件を書いた。
+- 確かめ: `cmake --build build --config Debug --target AssetCook Game -- /m:1` exit 0（エラー 0 件。`.harness/relay/G17-GR33-SKINNED-IMPORT.verify/verify-1.txt`）、文書の `VEXT` の検査 exit 0。試験は作らず回していない。
+- 人が見るときの見どころ: 見た目はまだ変わらない（拡張を描画で使うのは G17-GR33-RASTER-STREAM）。接線・頂点カラー・第 2 UV を持つスキンの glTF を `--rig-split` で cook し、ログに `split_vertex_extras_mismatch` が出ず cook が通ること。
+- Next: G17-GR33-RASTER-STREAM が拡張を第 2 の頂点ストリームで読む。危険地帯（アセットの形式・ロード）なのでランナーの評価者の反証を通す。
+- U7 NVSKEL 0.2 の頂点拡張の大きさ違いを UnsupportedExtraVertex で返す: 着地(直し 0 回)
+
+## G17-GR33-SKINNED-IMPORT 反復 3: 差し戻しの直し（2026-12-13、run 20261213-041804）
+- Done: NVSKEL 0.2 の頂点拡張の節の大きさが頂点数 × 16 と違うとき、`ReadCookedSkeletalV02Extension`・`ValidateCookedSkeletalWireSections` が `InvalidSectionRange` ではなく `UnsupportedExtraVertex` を返すようにした（ローダは他の `UnsupportedExtraVertex` と同じく `InvalidHeader` で失敗する）。拡張の開始位置・詰め物の違反は今どおり範囲の違反。`Docs/Architecture/NVSKELv0.md` に拒否の条件を足した。
+- Done: 上の Done の行の既定値の記述を、実装と文書どおり「UV1 = UV0」に訂正した。
+- 確かめ: `cmake --build build --config Debug --target AssetCook Game -- /m:1` exit 0（`.harness/relay/G17-GR33-SKINNED-IMPORT.verify/verify-1.txt`）、文書の `VEXT` の検査 exit 0。試験は作らず回していない。
+- Next: G17-GR33-RASTER-STREAM。
+- Notes: 旧来のクリップバンク経由の組み立て（`Library/Core/Private/Animation/ClipBankBinding.cpp`）は拡張を渡さない。このタスクの範囲外で、拡張を描画で使うまでは見た目に出ない。
