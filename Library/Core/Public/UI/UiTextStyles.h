@@ -64,15 +64,18 @@ namespace NorvesLib::Core::UI
                             Container::VariableArray<UiFontBakeResult>& out);
         static Rendering::TextureCreateInfo MakeAtlasTextureCreateInfo(const FontAtlas& atlas);
         /// GameThread で登録済みの結果を反映し、外れた atlas を outRetired に追記する。
+        /// textureClearSerial は結果のテクスチャを登録した時の消去番号。差し替えないスタイルの番号は維持する。
         void ReplaceBakedStyles(Container::VariableArray<UiFontBakeResult>&& results, float uiScale,
-                                Container::VariableArray<UiRetiredFont>& outRetired);
+                                uint64_t textureClearSerial, Container::VariableArray<UiRetiredFont>& outRetired);
         void Shutdown(Rendering::TextureResources& textures);
         static uint32_t ComputeEffectivePx(float basePx, float uiScale);
         float GetBakedUiScale() const { return m_BakedUiScale; }
         float GetBakedUiScale(Container::AnsiStringView style) const;
         bool HasDefinitions() const { return !m_Definitions.empty(); }
         bool HasStyle(Container::AnsiStringView style) const;
+        /// 資源の消去で登録が消えた atlas は、焼き直して差し替えるまで nullptr を返す。
         const FontAtlas* GetAtlas(Container::AnsiStringView style) const;
+        /// 資源の消去で登録が消えた atlas は、焼き直して差し替えるまで無効なハンドルを返す。
         Rendering::TextureHandle GetTextureHandle(Container::AnsiStringView style) const;
         const ITextMetrics* GetMetrics(Container::AnsiStringView style) const;
         uint32_t GetEffectivePx(Container::AnsiStringView style) const;
@@ -96,11 +99,14 @@ namespace NorvesLib::Core::UI
             Container::TSharedPtr<FontAtlas> Atlas;
             Container::TUniquePtr<FontAtlasTextMetrics> Metrics;
             float BakedUiScale = 0.0f;
+            uint64_t TextureClearSerial = 0;
             TextLayoutCache Cache;
         };
 
         bool ReadStyles(const JsonValue& root);
         BakedStyle* FindBakedStyle(Container::AnsiStringView name) const;
+        bool IsTextureCurrent(const BakedStyle& style) const;
+        const Rendering::TextureResources* m_Textures = nullptr;
         Container::VariableArray<StyleDefinition> m_Definitions;
         Container::VariableArray<Container::TUniquePtr<BakedStyle>> m_BakedStyles;
         float m_BakedUiScale = 0.0f;

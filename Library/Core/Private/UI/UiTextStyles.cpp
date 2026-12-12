@@ -157,6 +157,8 @@ namespace NorvesLib::Core::UI
         }
         Container::VariableArray<UiFontBakeResult> results;
         BakeCpu(inputs, reader, results);
+        m_Textures = &textures;
+        const uint64_t textureClearSerial = textures.GetTextureClearSerial();
         bool bAnyUploaded = false;
         for (size_t i = 0; i < results.size(); ++i)
         {
@@ -180,7 +182,7 @@ namespace NorvesLib::Core::UI
             return false;
         }
         Container::VariableArray<UiRetiredFont> retired;
-        ReplaceBakedStyles(std::move(results), uiScale, retired);
+        ReplaceBakedStyles(std::move(results), uiScale, textureClearSerial, retired);
         return true;
 #endif
     }
@@ -251,7 +253,7 @@ namespace NorvesLib::Core::UI
     }
 
     void UiTextStyles::ReplaceBakedStyles(Container::VariableArray<UiFontBakeResult>&& results, float uiScale,
-                                          Container::VariableArray<UiRetiredFont>& outRetired)
+                                          uint64_t textureClearSerial, Container::VariableArray<UiRetiredFont>& outRetired)
     {
         // 焼き直しを省いたスタイルも、同じ実効画素数なら新しい倍率で等倍表示する。
         for (const auto& definition : m_Definitions)
@@ -284,6 +286,7 @@ namespace NorvesLib::Core::UI
             }
             style->EffectivePx = result.EffectivePx;
             style->Atlas = std::move(result.Atlas);
+            style->TextureClearSerial = textureClearSerial;
             style->Metrics = std::move(result.Metrics);
             style->BakedUiScale = uiScale;
         }
@@ -299,6 +302,7 @@ namespace NorvesLib::Core::UI
             style->Atlas->Shutdown(textures);
         }
         m_BakedStyles.clear();
+        m_Textures = nullptr;
         m_Definitions.clear();
         m_BakedUiScale = 0.0f;
     }
@@ -320,16 +324,21 @@ namespace NorvesLib::Core::UI
         return FindBakedStyle(style) != nullptr;
     }
 
+    bool UiTextStyles::IsTextureCurrent(const BakedStyle& style) const
+    {
+        return !m_Textures || m_Textures->GetTextureClearSerial() == style.TextureClearSerial;
+    }
+
     const FontAtlas* UiTextStyles::GetAtlas(Container::AnsiStringView style) const
     {
         const auto* baked = FindBakedStyle(style);
-        return baked ? baked->Atlas.get() : nullptr;
+        return baked && IsTextureCurrent(*baked) ? baked->Atlas.get() : nullptr;
     }
 
     Rendering::TextureHandle UiTextStyles::GetTextureHandle(Container::AnsiStringView style) const
     {
-        const auto* baked = FindBakedStyle(style);
-        return baked ? baked->Atlas->GetTextureHandle() : Rendering::TextureHandle::Invalid();
+        const auto* atlas = GetAtlas(style);
+        return atlas ? atlas->GetTextureHandle() : Rendering::TextureHandle::Invalid();
     }
 
     const ITextMetrics* UiTextStyles::GetMetrics(Container::AnsiStringView style) const

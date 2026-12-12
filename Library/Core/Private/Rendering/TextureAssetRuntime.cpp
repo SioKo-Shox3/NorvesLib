@@ -13,6 +13,7 @@
 #include "RHI/IDevice.h"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <utility>
 
@@ -778,9 +779,21 @@ namespace NorvesLib::Core::Rendering
         {
             return reject("幅・高さは正の値、深さと配列の要素数は 1 が必要です");
         }
+        if (createInfo.Type != TextureType::Texture2D)
+        {
+            return reject("2D のテクスチャだけに対応しています");
+        }
+        if (createInfo.bRenderTarget || createInfo.bDepthStencil)
+        {
+            return reject("レンダーターゲットと深度ステンシルには対応していません");
+        }
         if (createInfo.bSparse || createInfo.MipLevels == 0 || createInfo.bInitialDataHasAllMips)
         {
             return reject("部分常駐と全ミップ同梱には対応していません。ミップ数は 1 以上が必要です");
+        }
+        if (createInfo.MipLevels > static_cast<uint32_t>(std::bit_width(std::max(createInfo.Width, createInfo.Height))))
+        {
+            return reject("ミップ数が画像の寸法から作れる段数を超えています");
         }
 
         const uint32_t bytesPerPixel = GetPixelTextureBytesPerPixel(createInfo.PixelFormat);

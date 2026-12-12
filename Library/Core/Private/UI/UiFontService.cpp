@@ -25,6 +25,7 @@ namespace NorvesLib::Core::UI
             Container::VariableArray<UiFontBakeInput> Inputs;
             Container::VariableArray<UiFontBakeResult> Results;
             uint64_t TextureCancelSerial = 0;
+            uint64_t TextureClearSerial = 0;
             // 受付が閉じていて拒否された要求があれば、再開後に全スタイルを焼き直す。
             bool HadClosedRejection = false;
 
@@ -65,8 +66,10 @@ namespace NorvesLib::Core::UI
     {
         UiFontServiceDesc Desc;
         UiTextStyles& Styles;
+        Rendering::TextureResources* Textures;
         Container::TSharedPtr<UploadLifetime> Lifetime;
         float TargetUiScale;
+        uint64_t KnownTextureClearSerial;
 
         bool RebuildRequested = false;
         bool AllStyles = false;
@@ -78,6 +81,14 @@ namespace NorvesLib::Core::UI
         Thread::TaskPtr BakeTask;
         size_t PendingTextures = 0;
         Container::Deque<RetiredFont> Retired;
+
+        void DiscardTextureRequests()
+        {
+            ++Lifetime->Generation;
+            Bake->ReleaseAtlases(*Textures);
+            Bake.reset();
+            PendingTextures = 0;
+        }
 
         void RequestRebuild(bool allStyles)
         {
@@ -92,24 +103,21 @@ namespace NorvesLib::Core::UI
 
     UiFontService::~UiFontService()
     {
-        if (m_State)
-        {
-            Shutdown(*m_State->Desc.Textures);
-        }
+        Shutdown();
     }
 
     void UiFontService::Bind(const UiFontServiceDesc& desc, UiTextStyles& styles, float bakedUiScale)
     {
-        if (m_State)
+        Shutdown();
+        if (!desc.RenderWorld)
         {
-            Shutdown(*m_State->Desc.Textures);
-        }
-        if (!desc.Textures)
-        {
+            LOG_WARNING("文字の焼き直しに使う描画先がないため、起動時の atlas のまま焼き直しません");
             return;
         }
-        auto lifetime = Container::MakeShared<UploadLifetime>(this, desc.Textures);
-        m_State = Container::MakeUnique<State>(desc, styles, std::move(lifetime), bakedUiScale);
+        auto* textures = &desc.RenderWorld->GetRenderResources().Textures();
+        auto lifetime = Container::MakeShared<UploadLifetime>(this, textures);
+        m_State = Container::MakeUnique<State>(desc, styles, textures, std::move(lifetime), bakedUiScale,
+                                               textures->GetTextureClearSerial());
         SetDebounceSeconds(desc.DebounceSeconds);
         if (desc.Strings)
         {
@@ -145,8 +153,7 @@ namespace NorvesLib::Core::UI
             return;
         }
         auto& state = *m_State;
-        const auto* renderWorld = state.Desc.RenderWorld;
-        const uint64_t renderedFrames = renderWorld ? renderWorld->GetRenderedFrameCount() : 0;
+        const uint64_t renderedFrames = state.Desc.RenderWorld->GetRenderedFrameCount();
         for (auto& retired : state.Retired)
         {
             if (retired.TicksLeft > 0)
@@ -158,17 +165,29 @@ namespace NorvesLib::Core::UI
         while (!state.Retired.empty())
         {
             auto& retired = state.Retired.front();
-            if (retired.TicksLeft > 0 ||
-                (renderWorld && renderedFrames - retired.RenderedFramesAtRetirement < kRetireDelayFrames))
+            if (retired.TicksLeft > 0 || renderedFrames - retired.RenderedFramesAtRetirement < kRetireDelayFrames)
             {
                 break;
             }
-            ReleaseRetiredFont(retired.Font, *state.Desc.Textures);
+            ReleaseRetiredFont(retired.Font, *state.Textures);
             state.Retired.pop_front();
         }
         if (!state.Styles.HasDefinitions())
         {
             return;
+        }
+
+        const uint64_t textureClearSerial = state.Textures->GetTextureClearSerial();
+        if (textureClearSerial != state.KnownTextureClearSerial)
+        {
+            state.KnownTextureClearSerial = textureClearSerial;
+            // CPU 焼き中はまだ登録していない。要求済みなら全件が届いていても反映せずに破棄する。
+            if (state.Bake && !state.BakeTask)
+            {
+                state.DiscardTextureRequests();
+            }
+            LOG_WARNING("テクスチャ資源が消去されたため、文字の atlas を全スタイル焼き直します");
+            state.RequestRebuild(true);
         }
 
         if (currentUiScale != state.TargetUiScale)
@@ -192,12 +211,9 @@ namespace NorvesLib::Core::UI
             }
         }
         else if (state.Bake && state.PendingTextures > 0 &&
-                 state.Bake->TextureCancelSerial != state.Desc.Textures->GetAsyncTextureCancelSerial())
+                 state.Bake->TextureCancelSerial != state.Textures->GetAsyncTextureCancelSerial())
         {
-            ++state.Lifetime->Generation;
-            state.Bake->ReleaseAtlases(*state.Desc.Textures);
-            state.Bake.reset();
-            state.PendingTextures = 0;
+            state.DiscardTextureRequests();
             LOG_WARNING("文字のテクスチャ要求が取り消されたため、全スタイルを焼き直します");
             state.RequestRebuild(true);
         }
@@ -206,7 +222,7 @@ namespace NorvesLib::Core::UI
             ApplyTextures(renderedFrames);
         }
         if (!state.Bake && state.RebuildRequested && state.ElapsedSeconds >= state.Desc.DebounceSeconds &&
-            state.Desc.Textures->IsAcceptingAsyncTextureRequests())
+            state.Textures->IsAcceptingAsyncTextureRequests())
         {
             StartBake();
         }
@@ -245,7 +261,7 @@ namespace NorvesLib::Core::UI
         if (inputs.empty())
         {
             Container::VariableArray<UiRetiredFont> retired;
-            state.Styles.ReplaceBakedStyles({}, state.TargetUiScale, retired);
+            state.Styles.ReplaceBakedStyles({}, state.TargetUiScale, state.KnownTextureClearSerial, retired);
             return;
         }
 
@@ -266,7 +282,8 @@ namespace NorvesLib::Core::UI
     void UiFontService::QueueTextures()
     {
         auto& state = *m_State;
-        state.Bake->TextureCancelSerial = state.Desc.Textures->GetAsyncTextureCancelSerial();
+        state.Bake->TextureCancelSerial = state.Textures->GetAsyncTextureCancelSerial();
+        state.Bake->TextureClearSerial = state.Textures->GetTextureClearSerial();
         const auto& results = state.Bake->Results;
         const uint64_t generation = ++state.Lifetime->Generation;
         for (size_t i = 0; i < results.size(); ++i)
@@ -293,12 +310,12 @@ namespace NorvesLib::Core::UI
                 }
                 --active.PendingTextures;
             };
-            if (state.Desc.Textures->CreateTextureAsyncFromPixels(
+            if (state.Textures->CreateTextureAsyncFromPixels(
                     UiTextStyles::MakeAtlasTextureCreateInfo(*result.Atlas), result.Atlas->GetPixels(), onReady) != 0)
             {
                 ++state.PendingTextures;
             }
-            else if (state.Desc.Textures->IsAcceptingAsyncTextureRequests())
+            else if (state.Textures->IsAcceptingAsyncTextureRequests())
             {
                 LOG_WARNING("文字のテクスチャ要求が形の検証で拒否されたため、旧 atlas のまま出し直しません。style=%s", result.Style.c_str());
             }
@@ -327,7 +344,7 @@ namespace NorvesLib::Core::UI
 
         // 省略したスタイルと失敗したスタイルを区別できるよう、失敗も含めて渡す。
         Container::VariableArray<UiRetiredFont> retired;
-        state.Styles.ReplaceBakedStyles(std::move(results), bake->UiScale, retired);
+        state.Styles.ReplaceBakedStyles(std::move(results), bake->UiScale, bake->TextureClearSerial, retired);
         if (bake->HadClosedRejection)
         {
             state.RequestRebuild(true);
@@ -344,7 +361,7 @@ namespace NorvesLib::Core::UI
         LOG_INFO("文字の atlas を差し替えました。styles=%zu uiScale=%g", count, bake->UiScale);
     }
 
-    void UiFontService::Shutdown(Rendering::TextureResources& textures)
+    void UiFontService::Shutdown()
     {
         if (!m_State)
         {
@@ -362,11 +379,11 @@ namespace NorvesLib::Core::UI
         state.Lifetime->Owner = nullptr;
         if (state.Bake)
         {
-            state.Bake->ReleaseAtlases(textures);
+            state.Bake->ReleaseAtlases(*state.Textures);
         }
         for (auto& retired : state.Retired)
         {
-            ReleaseRetiredFont(retired.Font, textures);
+            ReleaseRetiredFont(retired.Font, *state.Textures);
         }
         m_State.reset();
     }

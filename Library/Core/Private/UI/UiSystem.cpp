@@ -3,6 +3,8 @@
 
 #include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
+#include "Rendering/RenderResources.h"
+#include "Rendering/RenderWorld.h"
 #include "Text/StringTable.h"
 #include "Thread/JobSystem.h"
 #if NORVES_ENABLE_LOGGING
@@ -111,9 +113,17 @@ namespace NorvesLib::Core::UI
         {
             renderWorld = &Engine::GEngine->GetRenderWorld();
         }
+        if (renderWorld && &renderWorld->GetRenderResources().Textures() != desc.Textures)
+        {
+            LOG_WARNING("UI のテクスチャの登録先が描画先と違うため、文字の焼き直しを無効にします");
+            renderWorld = nullptr;
+        }
         const UiFontServiceDesc fontServiceDesc{
-            *desc.Reader, desc.Textures, desc.Strings, desc.Jobs ? desc.Jobs : &Thread::JobSystem::Get(),
-            desc.FontRebuildDebounceSeconds, renderWorld};
+            .Reader = *desc.Reader,
+            .RenderWorld = renderWorld,
+            .Strings = desc.Strings,
+            .Jobs = desc.Jobs ? desc.Jobs : &Thread::JobSystem::Get(),
+            .DebounceSeconds = desc.FontRebuildDebounceSeconds};
         const float bakedUiScale = m_TextStyles.GetBakedUiScale();
         m_FontService.Bind(fontServiceDesc, m_TextStyles, bakedUiScale > 0.0f ? bakedUiScale : uiScale);
 
@@ -135,7 +145,7 @@ namespace NorvesLib::Core::UI
         m_DrawList.Reset();
         m_Fade = UiFade{};
         m_HudChannels.Clear();
-        m_FontService.Shutdown(textures);
+        m_FontService.Shutdown();
         m_TextStyles.Shutdown(textures);
         m_Atlas.Shutdown(textures);
         m_bInitialized = false;
