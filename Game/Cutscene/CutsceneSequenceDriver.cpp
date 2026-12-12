@@ -381,7 +381,7 @@ namespace Game::Cutscene
         {
             if (player.GetState() == State::Preparing)
                 player.Tick(deltaTime);
-            if (player.GetState() == State::Preparing)
+            if (HasFailed() || player.GetState() == State::Preparing)
                 return;
             if (player.GetState() != State::Playing)
                 return Fail("prepare_failed", "カットシーンの再生を開始できません。");
@@ -407,7 +407,10 @@ namespace Game::Cutscene
         {
             if (!m_bSettled || director->IsBlending())
                 return;
-            if (!player.Seek(m_Plan.GetPlayerTick(m_Frame)) || player.GetState() != State::Playing)
+            const bool sought = player.Seek(m_Plan.GetPlayerTick(m_Frame));
+            if (HasFailed())
+                return;
+            if (!sought || player.GetState() != State::Playing)
                 return Fail("seek_failed", "先行フレームへ移動できません。");
             director->SetSequenceFrame(1, m_FrameDuration);
             m_Phase = Phase::Preroll;
@@ -415,6 +418,9 @@ namespace Game::Cutscene
         else
         {
             const bool advanced = player.AdvanceTo(m_Plan.GetPlayerTick(m_Frame));
+            // AdvanceTo の途中で再生終了の通知を受けた場合は、失敗の状態を上書きしない。
+            if (HasFailed())
+                return;
             const auto state = player.GetState();
             if (!advanced || (state != State::Playing && state != State::Finished))
                 return Fail("advance_failed", "指定したフレームまで再生できません。");
@@ -498,6 +504,12 @@ namespace Game::Cutscene
                                                "CUTSCENE_SEQUENCE", m_Manifest.SceneName.c_str());
             return;
         }
+        if (m_Phase == Phase::Advance)
+        {
+            if (renderWorld.GetRenderedFrameCount() - m_StampRenderedFrame > kResultTimeoutRenderedFrames)
+                return Fail("advance_timeout", "描画回数が上限に達するまでに次のフレームへ再生を進められませんでした。");
+            return;
+        }
         if (m_Phase != Phase::Preroll && m_Phase != Phase::Capturing)
             return;
 
@@ -553,6 +565,7 @@ namespace Game::Cutscene
         m_PreviousCutSerial = serial;
         ++m_Frame;
         m_Phase = Phase::Advance;
+        m_StampRenderedFrame = renderWorld.GetRenderedFrameCount();
         RequestCapture(renderWorld, m_Manifest.SamplesPerPixel);
     }
 #else

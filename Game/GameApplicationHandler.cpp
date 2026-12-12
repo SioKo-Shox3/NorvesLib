@@ -6160,24 +6160,29 @@ namespace Game
         });
         cutsceneConfig.LoadTimeline.Bind(&Game::Cutscene::LoadGameCutsceneTimeline);
         cutsceneConfig.InputContext = Game::InputActions::CutsceneContext;
-        cutsceneConfig.SkipAction = Game::InputActions::CutsceneSkip;
-        cutsceneConfig.PauseAction = Game::InputActions::CutscenePause;
         // スキップでも通常の終わりと同じブレンドでゲームカメラへ戻す。
         cutsceneConfig.PlayerSettings.SkipBlendOut = cutsceneConfig.PlayerSettings.EndBlendOut;
-        cutsceneConfig.ExternalSkip.Bind([bridge = &m_CutsceneBridge](double elapsed)
-        {
-            return bridge->ShouldSkip(elapsed);
-        });
 #if NORVES_BUILD_DEVELOPMENT
         if (m_CutsceneBridge.GetSequenceDriver().IsEnabled())
         {
+            // 連番の書き出し中はスキップ・一時停止の入力と外部スキップを結ばない。一時停止すると決めた時間刻みで描画できないため。
+            // --cinematic-showcase-skip-at との併用は起動引数の確認時に拒否する。
             cutsceneConfig.DrivePlayer.Bind(
                 [bridge = &m_CutsceneBridge](NorvesLib::Modules::Cinematic::CutscenePlayer& player, float deltaTime)
                 {
                     bridge->GetSequenceDriver().DrivePlayer(player, deltaTime);
                 });
         }
+        else
 #endif
+        {
+            cutsceneConfig.SkipAction = Game::InputActions::CutsceneSkip;
+            cutsceneConfig.PauseAction = Game::InputActions::CutscenePause;
+            cutsceneConfig.ExternalSkip.Bind([bridge = &m_CutsceneBridge](double elapsed)
+            {
+                return bridge->ShouldSkip(elapsed);
+            });
+        }
         // Push で下のモードの環境設定に触れないよう、レジストリに直接登録する。
         if (!NorvesLib::Modules::Cinematic::RegisterCutsceneGameMode(stateMachine->Registry(), CutsceneMode, cutsceneConfig))
         {

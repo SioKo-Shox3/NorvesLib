@@ -62,7 +62,7 @@ namespace Game::Cutscene
     {
     public:
         void Configure(const CutsceneSequenceOptions& options);
-        /// 場面やカットシーンの準備に失敗したら、進行中の書き出しを中止する。
+        /// 準備に失敗したときや再生が予定より早く終わったときに、進行中の書き出しを中止する。
         void Abort(const char* reason, const char* message);
         [[nodiscard]] bool IsEnabled() const;
         [[nodiscard]] bool HasFailed() const;
