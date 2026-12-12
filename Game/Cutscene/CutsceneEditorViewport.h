@@ -1,7 +1,13 @@
-﻿// 自由なカメラの操作とアクターの選択の窓口を宣言する。
+﻿// カットシーン編集中の自由なカメラとアクターの操作、キーの取り込みを宣言する。
 #include "Cutscene/CutsceneEditorConfig.h"
 #if NORVES_CUTSCENE_EDITOR
 #pragma once
+
+#include "Cinematic/CameraDirector.h"
+#include "Core/Public/Container/String.h"
+#include "Core/Public/Container/VariableArray.h"
+#include "Core/Public/Input/FreeFlyCameraController.h"
+#include "Input/CameraInputCollector.h"
 
 namespace NorvesLib::Core::GameMode
 {
@@ -24,6 +30,30 @@ namespace Game::Cutscene
         void Leave(NorvesLib::Core::GameMode::GameModeContext& ctx);
         /// 右の区画の下に自由なカメラ、キーの取り込み、アクターの選択の操作を描く。
         void DrawImGui(CutsceneEditorState& state);
+
+    private:
+        void InitializeCamera(const NorvesLib::Modules::Cinematic::CameraDirector& director);
+        void ReleaseCamera();
+        void TickCamera(CutsceneEditorState& state, bool bSeekedThisFrame, float deltaTime);
+        void TickActor(NorvesLib::Core::GameMode::GameModeContext& ctx, CutsceneEditorState& state, bool bSeekedThisFrame);
+
+        GameCutsceneBridge* m_Bridge = nullptr;
+        Input::CameraInputCollector m_Collector;
+        bool m_bRegistered = false;
+        NorvesLib::Core::Input::FreeFlyCameraController m_Controller;
+        NorvesLib::Modules::Cinematic::ShotHandle m_Shot;
+        NorvesLib::Core::Rendering::CameraProxy m_Camera;
+        bool m_bRequestCameraKey = false;
+
+        NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String> m_ActorNames;
+        size_t m_SelectedActor = 0;
+        uint64_t m_DisplayedActorId = 0;
+        bool m_bActorHasParent = false;
+        float m_Position[3]{};
+        float m_RotationDegrees[3]{};
+        bool m_bSetPosition = false;
+        bool m_bSetRotation = false;
+        bool m_bRequestActorKey = false;
     };
 } // namespace Game::Cutscene
 
