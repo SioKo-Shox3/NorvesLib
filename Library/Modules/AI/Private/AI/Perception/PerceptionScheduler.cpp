@@ -69,7 +69,10 @@ namespace NorvesLib::Modules::AI::Perception
         if (perceiver.State != EUpdateState::Idle)
         {
             const auto queued = std::find(m_Queue.begin() + m_QueueHead, m_Queue.end(), perceiver.Id);
-            m_Queue.erase(queued);
+            if (queued != m_Queue.end())
+            {
+                m_Queue.erase(queued);
+            }
         }
     }
 

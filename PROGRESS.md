@@ -15501,3 +15501,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: `--ai-perception-smoke` の合成の草場（伏せた四足の代役が 8 m で未検知・立つと検知、風下 20 m で嗅覚の検知・風上で未検知、ログの `AI_SMOKE mode=perception result=pass`）。開発ビルドで F9 を押すと、見えるのに衝突の形が無い描画物の数と名前がログに出る。
 - Next: ランナーの評価者の反証（新しい Public API）。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
 - Notes: 要起票: ヒントの聞き手を替えた直後の 1 回だけ、平滑に渡す経過時間に替える前の聞き手の時間が入る（`Library/Modules/AI/Private/AI/Perception/PerceptionScheduler.cpp:201` の `perceiver.bHasCompleted ? perceiver.ElapsedSeconds : perceiver.PeriodSeconds`。評価者の軽微な所見）。
+- U26 ヒントの方位を最短の角度差で補間し、配り役の待ち行列の削除を確かめてから行う: 着地(直し 0 回)

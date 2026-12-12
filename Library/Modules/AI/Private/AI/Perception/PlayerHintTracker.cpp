@@ -4,6 +4,7 @@
 #include "AI/Perception/PerceptionTuning.h"
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace NorvesLib::Modules::AI::Perception
 {
@@ -37,6 +38,31 @@ namespace NorvesLib::Modules::AI::Perception
             }
             direction = {static_cast<float>(direction.x / length), 0.0f, static_cast<float>(direction.z / length)};
             return true;
+        }
+
+        // 線形補間は反対向きで前の方位に戻るので、方位角の最短の差を補間する。
+        // ちょうど反対なら X 軸から Z 軸へ回る向きとする。
+        Math::Vector3 InterpolateHorizontalDirection(const Math::Vector3& from, const Math::Vector3& to, float alpha)
+        {
+            if (alpha >= 1.0f)
+            {
+                return to;
+            }
+
+            const double a0 = std::atan2(static_cast<double>(from.z), static_cast<double>(from.x));
+            const double a1 = std::atan2(static_cast<double>(to.z), static_cast<double>(to.x));
+            double delta = a1 - a0;
+            if (delta > std::numbers::pi)
+            {
+                delta -= 2.0 * std::numbers::pi;
+            }
+            else if (delta <= -std::numbers::pi)
+            {
+                delta += 2.0 * std::numbers::pi;
+            }
+
+            const double angle = a0 + alpha * delta;
+            return {static_cast<float>(std::cos(angle)), 0.0f, static_cast<float>(std::sin(angle))};
         }
     }
 
@@ -85,11 +111,7 @@ namespace NorvesLib::Modules::AI::Perception
                 if (old != m_Records.end() && !KeyLess(record, *old))
                 {
                     record.Strength = old->Strength;
-                    auto direction = Math::Vector3::Lerp(old->Direction, record.Direction, alpha);
-                    if (NormalizeHorizontal(direction))
-                    {
-                        record.Direction = direction;
-                    }
+                    record.Direction = InterpolateHorizontalDirection(old->Direction, record.Direction, alpha);
                     ++old;
                 }
             }
