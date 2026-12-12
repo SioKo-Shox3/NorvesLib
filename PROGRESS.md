@@ -15523,3 +15523,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 前の記録と同じ。Label（`DrawLabel`）を描く画面で、実行中に言語を替えるか、ウィンドウの大きさを変えて UiScale を替える。0.25 秒後に文字が新しい atlas へ切り替わる間も、白い四角が出ず、文字の大きさが新しい倍率で出ること。
 - Next: ランナーの評価者の反証（危険地帯: アセットの読み込みと Resource の寿命）。評価の差分の起点は取り込みの後の merge-base（取り込んだ時点の `feature/scene-launcher` の先端 5a1e36be2）。
 - U11 反復 2 の差し戻し 4 件を直す(消去前に積んだ文字の板を外す・Bind で登録先を結び再 Bind を拒否・消去前に始めた焼きの結果を捨てる): 着地(直し 0 回)
+## G15-GR69-ASYNC-ATLAS 差し戻し 4 件の直し（2026-12-12、run 20261212-162604 の反復 3、完了）
+- Done: 反復 2 の評価の指摘 4 件を直した（172551493）。(1) 資源の消去の前に描画リストへ積んだ文字の板を、Canvas へ渡す前に外す（`UiQuad::TextureClearSerial` を板ごとに `UiDrawList` が持ち、`UiSystem::AppendBoardProxies` が今の消去番号と違う文字の板を除く）。(2) `UiTextStyles::BindTextures` でスタイルの登録先を描画先に結び、別の登録先なら `UiFontService::Bind` を拒否する。(3) `Bind` は結び付け済み・描画先なしを今の状態に触れずに拒否する（冒頭の `Shutdown` を外し、戻り値を `bool` にした）。(4) 焼き始めの消去番号を `FontBake` に持ち、CPU 焼きの完了を検出した時に番号が変わっていれば、画素の要求を出さずに結果を捨てて全スタイルを焼き直す。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify）が exit_code=0、`error` を含む行 0 件。変えた 5 つの cpp（`UiDrawList`・`UiFontService`・`UiSystem`・`UiTextStyles`・`UiWidgets`）をコンパイルし直し、`Core.lib`・`Game.exe` までリンク（`.harness/runs/20261212-162604/G15-GR69-ASYNC-ATLAS-U11-verify.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 8 ファイルで一致。
+- 未実施: done-when の試験は、試験を作らない決まりにより作っていない。撮影・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 前の記録と同じ（Label を描く画面で言語や UiScale を替え、切り替えの間も白い四角が出ないこと）。加えて、描画資源の消去（`ClearAllResources`）の直後のフレームで、文字が白い四角にならずに消え、焼き直しの後に戻ること。
+- Next: ランナーの評価者の反証（危険地帯: アセットの読み込みと Resource の寿命）。評価の差分の起点は 5a1e36be2。
