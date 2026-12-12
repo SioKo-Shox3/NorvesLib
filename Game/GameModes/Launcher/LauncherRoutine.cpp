@@ -3,6 +3,7 @@
 #include "Core/Public/Component/CameraComponent.h"
 #include "Core/Public/Component/SpringArmComponent.h"
 #include "Core/Public/Engine/Engine.h"
+#include "Core/Public/Engine/NorvesEngine.h"
 #include "Core/Public/GameMode/GameModeScope.h"
 #include "Core/Public/GameMode/IGameModeController.h"
 #include "Core/Public/Input/InputRouter.h"
@@ -10,6 +11,8 @@
 #include "Core/Public/Module/ModuleRegistry.h"
 #include "Core/Public/Object/Entity.h"
 #include "Core/Public/Object/World.h"
+#include "Core/Public/Platform/PlatformFile.h"
+#include "Core/Public/Platform/RuntimePaths.h"
 #include "Core/Public/Rendering/RenderWorld.h"
 #include "Core/Public/Rendering/RenderingCoordinator.h"
 #include "Core/Public/Rendering/SceneProxy.h"
@@ -24,8 +27,6 @@
 #endif
 
 #include <cstdint>
-#include <filesystem>
-#include <system_error>
 
 using namespace NorvesLib::Core;
 using namespace NorvesLib::Core::GameMode;
@@ -54,13 +55,10 @@ namespace Game::GameModes
         {
             for (std::size_t index = 0; index < scene.RequiredAssetCount; ++index)
             {
-                std::filesystem::path resolvedPath(scene.RequiredAssets[index]);
-#if defined(NORVES_SOURCE_ASSET_DIR)
-                // 作業ディレクトリは実行ファイルのディレクトリなので、リポジトリの Assets を基準に探す。
-                resolvedPath = std::filesystem::path(NORVES_SOURCE_ASSET_DIR).parent_path() / resolvedPath;
-#endif
-                std::error_code error;
-                if (!std::filesystem::exists(resolvedPath, error) || error)
+                // 作業ディレクトリは実行ファイルのディレクトリなので、内容のルート（資産のルートの親）を基準に探す。
+                const Container::String resolvedPath = NorvesLib::Core::GEngine.GetRuntimePaths().ResolveContentPath(
+                    Container::String(scene.RequiredAssets[index]));
+                if (!Platform::PathExists(resolvedPath))
                 {
                     return true;
                 }

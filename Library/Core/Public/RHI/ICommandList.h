@@ -583,7 +583,9 @@ namespace NorvesLib::RHI
         }
 
         /**
-         * @brief TLASのBuildコマンドを記録
+         * @brief TLAS・BLAS の Build を記録する
+         *
+         * 一時作業領域はコマンドリストの枠ごとの輪から取り、入力のバッファと構築の先は枠の完了まで保つ。
          * @param desc 構築内容
          * @return RT未対応、入力不正、または記録失敗時はfalse
          */
@@ -594,7 +596,12 @@ namespace NorvesLib::RHI
         }
 
         /**
-         * @brief TLASのUpdateコマンドを記録。sourceのBuild数が不明な場合はdestinationを再Buildすることがあります
+         * @brief TLAS・BLAS の Update を記録する
+         *
+         * TLAS は source の直近の構築とインスタンスの数が同じときだけ Update として記録する。
+         * BLAS は source の直近の構築と幾何の形（種類・頂点の形式・インデックスの型・最大頂点・三角形の数）が
+         * 同じなら Update、違えば destination の Build として記録する。
+         * BLAS と TLAS はどちらも、source の構築の履歴が無ければ destination の Build として記録する。
          * @param desc 更新内容
          * @return RT未対応、入力不正、または記録失敗時はfalse
          */

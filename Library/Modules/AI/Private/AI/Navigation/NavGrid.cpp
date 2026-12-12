@@ -99,6 +99,40 @@ namespace NorvesLib::Modules::AI
     {
     }
 
+    NavGrid::NavGrid(const NavGrid& other)
+        : m_Desc(other.m_Desc), m_Tiles(other.m_Tiles),
+          m_LastTileGeneration(other.m_LastTileGeneration), m_Version(other.m_Version)
+    {
+    }
+
+    NavGrid& NavGrid::operator=(const NavGrid& other)
+    {
+        if (this != &other)
+        {
+            *this = NavGrid(other);
+        }
+        return *this;
+    }
+
+    NavGrid::NavGrid(NavGrid&& other) noexcept
+        : m_Desc(other.m_Desc), m_Tiles(std::move(other.m_Tiles)),
+          m_LastTileGeneration(other.m_LastTileGeneration), m_Version(other.m_Version)
+    {
+    }
+
+    NavGrid& NavGrid::operator=(NavGrid&& other) noexcept
+    {
+        if (this != &other)
+        {
+            m_Desc = other.m_Desc;
+            m_Tiles = std::move(other.m_Tiles);
+            m_LastTileGeneration = other.m_LastTileGeneration;
+            m_Version = other.m_Version;
+            m_CachedTileIndex.Store(kInvalidTileIndex, std::memory_order_relaxed);
+        }
+        return *this;
+    }
+
     const NavGridDesc& NavGrid::GetDesc() const
     {
         return m_Desc;
@@ -111,7 +145,7 @@ namespace NorvesLib::Modules::AI
             return false;
         }
         m_Desc = desc;
-        m_CachedTileIndex = static_cast<size_t>(-1);
+        m_CachedTileIndex.Store(kInvalidTileIndex, std::memory_order_relaxed);
         return true;
     }
 
@@ -124,7 +158,7 @@ namespace NorvesLib::Modules::AI
         if (m_Tiles.empty())
         {
             m_Desc = tile.Grid;
-            m_CachedTileIndex = static_cast<size_t>(-1);
+            m_CachedTileIndex.Store(kInvalidTileIndex, std::memory_order_relaxed);
         }
         else if (!GridDescriptionsMatch(tile.Grid, m_Desc))
         {
@@ -134,9 +168,9 @@ namespace NorvesLib::Modules::AI
         const size_t index = FindTileIndex(tile.Coord);
         const bool bReplace = index < m_Tiles.size() && m_Tiles[index].Tile->Coord == tile.Coord;
         TileEntry entry;
-        entry.Tile = Core::Container::MakeUnique<NavTile>(std::move(tile));
+        entry.Tile = Core::Container::MakeShared<NavTile>(std::move(tile));
         entry.Generation = ++m_LastTileGeneration;
-        m_CachedTileIndex = static_cast<size_t>(-1);
+        m_CachedTileIndex.Store(kInvalidTileIndex, std::memory_order_relaxed);
         if (bReplace)
         {
             m_Tiles[index] = std::move(entry);
@@ -157,7 +191,7 @@ namespace NorvesLib::Modules::AI
         {
             return false;
         }
-        m_CachedTileIndex = static_cast<size_t>(-1);
+        m_CachedTileIndex.Store(kInvalidTileIndex, std::memory_order_relaxed);
         m_Tiles.erase(m_Tiles.begin() + static_cast<ptrdiff_t>(index));
         RebuildConnectivity();
         ++m_Version;
@@ -166,24 +200,31 @@ namespace NorvesLib::Modules::AI
 
     void NavGrid::Clear()
     {
-        m_CachedTileIndex = static_cast<size_t>(-1);
+        m_CachedTileIndex.Store(kInvalidTileIndex, std::memory_order_relaxed);
         m_Tiles.clear();
         ++m_Version;
     }
 
     const NavTile* NavGrid::FindTile(NavTileCoord coord) const
     {
-        if (m_CachedTileIndex < m_Tiles.size() && m_Tiles[m_CachedTileIndex].Tile->Coord == coord)
+        const TileEntry* entry = FindTileEntry(coord);
+        return entry ? entry->Tile.get() : nullptr;
+    }
+
+    const NavGrid::TileEntry* NavGrid::FindTileEntry(NavTileCoord coord) const
+    {
+        const size_t cachedIndex = m_CachedTileIndex.Load(std::memory_order_relaxed);
+        if (cachedIndex < m_Tiles.size() && m_Tiles[cachedIndex].Tile->Coord == coord)
         {
-            return m_Tiles[m_CachedTileIndex].Tile.get();
+            return &m_Tiles[cachedIndex];
         }
         const size_t index = FindTileIndex(coord);
         if (index >= m_Tiles.size() || !(m_Tiles[index].Tile->Coord == coord))
         {
             return nullptr;
         }
-        m_CachedTileIndex = index;
-        return m_Tiles[index].Tile.get();
+        m_CachedTileIndex.Store(index, std::memory_order_relaxed);
+        return &m_Tiles[index];
     }
 
     uint32_t NavGrid::GetTileGeneration(NavTileCoord coord) const
@@ -262,13 +303,18 @@ namespace NorvesLib::Modules::AI
 
     uint32_t NavGrid::GetConnectivityRegion(NavCellCoord cell) const
     {
-        const NavCellRef ref = FindCell(cell);
-        if (!ref || (ref.Tile->Flags[ref.Index] & kNavBlockingFlags) != 0)
+        const TileEntry* entry = FindTileEntry(CellToTile(cell));
+        if (!entry)
         {
             return 0;
         }
-        const uint16_t region = ref.Tile->Region[ref.Index];
-        return m_Tiles[m_CachedTileIndex].Connectivity[region];
+        const uint32_t index = CellToLocalIndex(cell);
+        if ((entry->Tile->Flags[index] & kNavBlockingFlags) != 0)
+        {
+            return 0;
+        }
+        const uint16_t region = entry->Tile->Region[index];
+        return entry->Connectivity[region];
     }
 
     size_t NavGrid::FindTileIndex(NavTileCoord coord) const

@@ -6,6 +6,11 @@
 #include "Core/Public/Save/SettingsStore.h"
 #include "GameInputRebindTypes.h"
 
+namespace NorvesLib::Core::Input
+{
+    class InputGlyphResolver;
+}
+
 namespace Game::Input
 {
     // 値request。設定/managerへの借用pointerは持たない。設定変更後は適用不可。
@@ -32,6 +37,9 @@ namespace Game::Input
         GameInputSettings()=default;
         GameInputSettings(const GameInputSettings&)=delete;
         GameInputSettings& operator=(const GameInputSettings&)=delete;
+        /// 割当の確定を知らせる解決器を借りる。解決器には GetConfiguration().Current を Bind しておく。
+        /// 設定より先に解決器を破棄する場合は nullptr を渡す。
+        void SetGlyphResolver(NorvesLib::Core::Input::InputGlyphResolver* resolver) { m_GlyphResolver = resolver; }
         bool Initialize(NorvesLib::Core::Input::InputMapper& mapper);
         bool Initialize(NorvesLib::Core::Input::InputMapper& mapper,const NorvesLib::Core::Asset::AssetFileReader& reader,
             NorvesLib::Core::Container::TUniquePtr<NorvesLib::Core::Input::IInputBindingStore> store);
@@ -71,6 +79,7 @@ namespace Game::Input
     private:
         bool ApplyCandidate(NorvesLib::Core::Input::InputMapper& mapper,
             NorvesLib::Core::Input::InputBindingSet candidate);
+        NorvesLib::Core::Input::InputGlyphResolver* m_GlyphResolver = nullptr;
         NorvesLib::Core::Input::InputBindingConfiguration m_Configuration;
         NorvesLib::Core::Container::TUniquePtr<NorvesLib::Core::Save::SettingsStore> m_UserSettings;
         NorvesLib::Core::Save::SettingsLoadResult m_UserSettingsLoad;

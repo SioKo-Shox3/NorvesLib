@@ -49,6 +49,8 @@ workspace直下のS=`.norves-assetcook`で、排他作成した`.transaction-sta
 
 全renameは同volume、no-replace、既知ID/byte印/親/実長名を照合する。rename成功直後に公開済みflagを立て、後続観測やclose失敗を未公開扱いに戻さない。manifest/package/state/indexがパスごとに途中状態を見せない保証はない。協調writerはvolume mutex、ordinary observerはpendingで停止する。
 
+workspaceを親にする存在確認と移動（公開前のRootLeafの不在確認、root.stage→workspace/RootLeafとその巻き戻し、復旧のRootLeaf探索）は、対象のleafと実長名かshort aliasがfold一致する項目だけを残す読み流しの列挙で検査する。ほかの項目はためず、上限（1 directory 16384件・全列挙65536件・metadata 32MiB）は残した項目にだけ掛かるので、workspaceの項目数ではentry_limitにならない。列挙の失敗は不在と扱わず、大文字小文字違いやshort aliasの一致は従来どおり存在（destination_existsまたはcontrol_name_collision）として拒否する。Sの制御領域（pending・stage・claim）とpackageの親directoryは、従来どおり全件を列挙して上限を掛ける。
+
 ## 復旧
 
 source/specを読まず、receipt.stageまたはreceipt.commitの既知ID/bodyで判断する。どちらも不明、両方存在、同bytes別IDならConflictで保持する。

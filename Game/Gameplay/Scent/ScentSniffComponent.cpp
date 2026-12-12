@@ -121,6 +121,11 @@ namespace Game::Gameplay::Scent
         m_HasDestination = false;
     }
 
+    bool ScentSniffComponent::RequestSniff()
+    {
+        return m_State.RequestStart();
+    }
+
     void ScentSniffComponent::OnSniffStarted()
     {
         auto* owner = GetOwner();
@@ -138,11 +143,37 @@ namespace Game::Gameplay::Scent
 
     void ScentSniffComponent::OnSniffEnded()
     {
+        ClearScentDisplay();
         PlaySniffSound(GetOwner(), Core::Identity("Foley.SniffEnd"));
         SetNoseTarget(nullptr);
     }
 
     void ScentSniffComponent::TickInputGroup(float dt)
+    {
+        AdvanceSniff(dt);
+        if (!m_State.IsSniffing() || !m_LastQuery.bValid)
+        {
+            ClearScentDisplay();
+            return;
+        }
+        if (auto* ai = AI::FindAIModule(Core::Module::GetModuleRegistry()))
+        {
+            ai->SubmitScentDisplay(GetComponentId(),
+                                   {m_LastQuery.TrailId, m_LastQuery.S, GetDisplayIntensity(), m_LastQuery.Strength});
+            m_HasSubmittedDisplay = true;
+        }
+    }
+
+    void ScentSniffComponent::ClearScentDisplay()
+    {
+        if (!m_HasSubmittedDisplay)
+            return;
+        if (auto* ai = AI::FindAIModule(Core::Module::GetModuleRegistry()))
+            ai->ClearScentDisplay(GetComponentId());
+        m_HasSubmittedDisplay = false;
+    }
+
+    void ScentSniffComponent::AdvanceSniff(float dt)
     {
         auto* owner = GetOwner();
         if (!owner || !std::isfinite(dt) || dt <= 0.0f)
@@ -167,7 +198,7 @@ namespace Game::Gameplay::Scent
             Core::Input::InputButtonEvent event;
             while (m_Input->ConsumeFixedButtonEvent(InputActions::Sniff, event))
                 if (gameplay && event.Type == Core::Input::EInputButtonEventType::Pressed)
-                    m_State.RequestStart();
+                    RequestSniff();
         }
         for (int i = 0; i < MaxStepsPerFrame && m_FixedRemainder >= FixedStep; ++i)
         {
@@ -239,6 +270,7 @@ namespace Game::Gameplay::Scent
 
     void ScentSniffComponent::ResetSniff()
     {
+        ClearScentDisplay();
         m_State.Reset();
         SetNoseTarget(nullptr);
         ResetNavRequest();

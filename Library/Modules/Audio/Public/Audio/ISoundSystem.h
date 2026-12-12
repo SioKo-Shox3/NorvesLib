@@ -96,6 +96,7 @@ namespace NorvesLib::Modules::Audio
         uint64_t OwnerKey = 0; // 0 は持ち主なし。
         AudioSpatialization Spatialization = AudioSpatialization::None; ///< World3D なら PlayAt を 3D で鳴らす。
         AudioEmitterSpatialSettings Spatial; ///< World3D を指定したときの音源設定。
+        Core::Identity DuckTag; ///< 空でなければ、定義の duck_tag の代わりにこのタグでダッキングの規則を照合する。
     };
 
     struct SoundSystemDiagnostics

@@ -9,6 +9,8 @@
 #include "Rendering/SceneProxy.h"
 #include "Rendering/ShaderManager.h"
 #include "Rendering/ViewRenderContext.h"
+#include "Rendering/VolumetricFog.h"
+#include "Rendering/Wind.h"
 #include "RHI/IBuffer.h"
 #include "RHI/ICommandList.h"
 #include "RHI/IDevice.h"
@@ -543,6 +545,13 @@ namespace NorvesLib::Core::Rendering
         constants.Flags[3] = kGpuParticleDrawSourceDirect;
         const RHI::TexturePtr sky = m_SkyHandle.IsValid() ? resources.GetTexture(m_SkyHandle) : nullptr;
         constants.HeightFog = BuildHeightFogGpuParams(context, camera, static_cast<bool>(sky));
+        if (!context.SnapshotScene->LocalFogVolumes.empty())
+        {
+            constants.LocalFog = BuildLocalFogGpuParams(
+                context.SnapshotScene->LocalFogVolumes.data(),
+                static_cast<uint32_t>(context.SnapshotScene->LocalFogVolumes.size()),
+                context.Wind, WindClockSeconds(context.ExtensionFrame.GameTotalTime));
+        }
         if (!emitterData.IsValid() || !slotData.IsValid() || !curveData.IsValid())
         {
             finishWithoutDraw();
