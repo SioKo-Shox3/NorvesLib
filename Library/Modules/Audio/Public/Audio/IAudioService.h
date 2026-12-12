@@ -8,6 +8,7 @@
 namespace NorvesLib::Modules::Audio
 {
     class AudioClipResource;
+    class AudioStreamResource;
     struct AudioSpatialVoiceRecord;
 
     /**
@@ -36,6 +37,19 @@ namespace NorvesLib::Modules::Audio
         virtual AudioResult CreateVoice(const Core::Container::TSharedPtr<AudioClipResource>& clip,
                                         const AudioVoiceDesc& desc,
                                         VoiceHandle& outHandle) = 0;
+
+        /**
+         * @brief 圧縮状態で常駐する音を GameThread で少しずつ復号して再生するボイスを作る。
+         * @details desc の検査、送り先のバス、リバーブの送りは PCM の CreateVoice と同じ。
+         * ループ時は desc の区間末尾でデコーダを区間先頭へシークする。休眠からの復帰時は
+         * desc.StartFrame に再開位置を渡して作り直す。作成時に約 1 秒分をキューに入れ、以後は Tick が不足分を補う。
+         * 再生中にキューが空になると、補充して再生が戻るまで無音で進む。空になった回数は StreamUnderrunCount に記録する。
+         * ボイスは DestroyVoice、AbortVoice または Shutdown で破棄されるまでストリームを保持する。
+         * stream または desc が無効な場合やデコーダを開けない場合は InvalidState、バックエンドの失敗は BackendFailure を返す。
+         */
+        virtual AudioResult CreateStreamVoice(const Core::Container::TSharedPtr<AudioStreamResource>& stream,
+                                              const AudioVoiceDesc& desc,
+                                              VoiceHandle& outHandle) = 0;
 
         /**
          * @brief 音量を線形倍率で設定する。

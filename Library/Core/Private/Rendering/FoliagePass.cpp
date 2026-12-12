@@ -472,9 +472,9 @@ namespace NorvesLib::Core::Rendering
         frameTemplate.cameraPosition[3] =
             renderHeight > 0 ? 2.0f * std::tan(halfFovRadians) / static_cast<float>(renderHeight) : 0.0f;
 
-        // 共通の風はゲーム時間を使い、無効なときは従来の草・低木の風と時計を使う
-        // どちらの風も、前の時刻は最後に描いたフレームの時刻を基準にする
-        // 影の描画 VirtualShadowMapPass も同じ風向と現在の時計を使う
+        // 共通の風はゲームの時間を使い、無効なときは従来の草・低木の風と壁時計（TotalTime）を使う。
+        // 前の時刻は、それぞれの時計で最後に描いたパケットの時刻を基準にする。
+        // 影を描く VirtualShadowMapPass も同じ風向と現在の時刻を使う。
         const FoliageWindParameters &wind = scene->Wind;
         if (context.Wind.bEnabled)
         {
@@ -494,7 +494,8 @@ namespace NorvesLib::Core::Rendering
             FoliageWindDirection(wind, frameTemplate.wind[0], frameTemplate.wind[1]);
             const float windTime = FoliageWindClock(context.TotalTime, wind);
             frameTemplate.wind[2] = windTime;
-            frameTemplate.wind[3] = windTime - VertexAnimationPreviousDeltaSeconds(context.ExtensionFrame);
+            frameTemplate.wind[3] = windTime -
+                                    static_cast<float>(context.TotalTime - context.ExtensionFrame.PreviousRenderedPacketTotalTime);
             frameTemplate.windParams[0] = wind.GustSpeed;
             frameTemplate.windParams[1] = wind.GustScale;
         }

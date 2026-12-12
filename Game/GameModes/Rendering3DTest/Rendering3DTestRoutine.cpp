@@ -14,6 +14,9 @@
 #include "Cinematic/CameraDirector.h"
 #include "Cinematic/ICinematicModule.h"
 #include "Core/Public/Engine/Engine.h"
+#include "Core/Public/Engine/NorvesEngine.h"
+#include "Core/Public/Platform/PlatformFile.h"
+#include "Core/Public/Platform/RuntimePaths.h"
 #include "Core/Public/GameMode/GameModeScope.h"
 #include "Core/Public/Input/InputRouter.h"
 #include "Core/Public/Input/InputState.h"
@@ -73,11 +76,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
 #include <limits>
-#include <system_error>
 #include <utility>
 
 using namespace NorvesLib::Core::Container;
@@ -351,17 +353,15 @@ namespace Game::GameModes
                 return true;
             }
 
-            const AnsiString assetRoot = Asset::AssetFileReader::GetCompiledDefaultAssetRoot();
+            const auto &runtimePaths = NorvesLib::Core::GEngine.GetRuntimePaths();
             const char *suffixes[] = {"diff", "nor_dx", "rough", "ao", "disp"};
             const uint32_t suffixCount = spec.HeightDepthMeters > 0.0f ? 5u : 4u;
             for (uint32_t suffixIndex = 0; suffixIndex < suffixCount; ++suffixIndex)
             {
                 const String relativePath = String("Textures/PolyHaven/") + spec.AssetId + "/" + spec.AssetId + "_" +
                                             suffixes[suffixIndex] + "_4k.jpg";
-                const String fullPath = assetRoot.empty() ? String("Assets/") + relativePath
-                                                          : String(assetRoot.c_str()) + "/" + relativePath;
-                std::error_code errorCode;
-                if (!std::filesystem::exists(std::filesystem::path(fullPath.c_str()), errorCode) || errorCode)
+                const String fullPath = runtimePaths.ResolveAssetPath(String("Assets/") + relativePath);
+                if (!NorvesLib::Core::Platform::PathExists(fullPath))
                 {
                     return false;
                 }
@@ -454,14 +454,18 @@ namespace Game::GameModes
         {
             const auto buildStartTime = std::chrono::steady_clock::now();
 
-            const AnsiString assetRoot = Asset::AssetFileReader::GetCompiledDefaultAssetRoot();
-            const String heightMapPath = assetRoot.empty()
-                                             ? String("Assets/") + kBigSphereHeightMapRelativePath
-                                             : String(assetRoot.c_str()) + "/" + kBigSphereHeightMapRelativePath;
+            const String heightMapPath = NorvesLib::Core::GEngine.GetRuntimePaths().ResolveAssetPath(
+                String("Assets/") + kBigSphereHeightMapRelativePath);
             int width = 0;
             int height = 0;
             int channels = 0;
-            stbi_us *pixels = stbi_load_16(heightMapPath.c_str(), &width, &height, &channels, 1);
+            // 非 ASCII の資産のルートでも開けるよう、UTF-8 のパスで開いたファイルから読む。
+            stbi_us *pixels = nullptr;
+            if (std::FILE *file = NorvesLib::Core::Platform::OpenFileUtf8(heightMapPath, "rb"))
+            {
+                pixels = stbi_load_from_file_16(file, &width, &height, &channels, 1);
+                std::fclose(file);
+            }
             const double decodeMs = ElapsedMilliseconds(buildStartTime);
 
             const auto heightFieldStartTime = std::chrono::steady_clock::now();
@@ -3297,6 +3301,12 @@ namespace Game::GameModes
             metadata.VertexCount = 3u;
             metadata.IndexCount = 3u;
             metadata.PixelFormat = TextureCreateInfo::Format::RGBA8_UNORM;
+            // 元のメッシュ(半径 1.0 の UV 球)を囲む境界。板の表示寸法 SizeWorld とは独立。
+            constexpr float impostorBoundsRadius = 1.0f;
+            metadata.BoundsCenter = Math::Vector3(0.0f, 0.0f, 0.0f);
+            metadata.BoundsRadius = impostorBoundsRadius;
+            metadata.BoundsMin = Math::Vector3(-impostorBoundsRadius, -impostorBoundsRadius, -impostorBoundsRadius);
+            metadata.BoundsMax = Math::Vector3(impostorBoundsRadius, impostorBoundsRadius, impostorBoundsRadius);
 
             uint32_t createdCount = 0u;
             for (uint32_t smokeIndex = 0; smokeIndex < data.m_ImpostorSmokeCount; ++smokeIndex)

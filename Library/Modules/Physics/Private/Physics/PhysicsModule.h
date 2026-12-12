@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "Container/Containers.h"
+#include "Container/PointerTypes.h"
 #include "Container/StringView.h"
 #include "Container/UnorderedMap.h"
 #include "Physics/CharacterMover.h"
@@ -40,6 +41,7 @@ namespace NorvesLib::Modules::Physics
 
         bool Install(Core::Engine::Engine& engine) override;
         void RegisterReflectedTypes() override;
+        void RegisterScriptBindings(Core::IScriptBindingRegistry& registry) override;
         bool Initialize() override;
         void Tick(float deltaTime) override;
         void StepPreFixed(float fixedDeltaTime) override;
@@ -51,6 +53,9 @@ namespace NorvesLib::Modules::Physics
         void Uninstall(Core::Engine::Engine& engine) override;
 
     private:
+        class ScriptEventSource;
+        void ReleaseScriptEventSources();
+
         struct ColliderSlot
         {
             bool bDetached = false;
@@ -250,6 +255,7 @@ namespace NorvesLib::Modules::Physics
         uint64_t m_SurfaceRegistryRevision = 0;
         uint64_t m_PublishedSnapshotSequence = 0;
         Core::Container::VariableArray<ColliderSlot> m_ColliderSlots;
+        Core::Container::UnorderedMap<ScriptEventSource*, Core::Container::TSharedPtr<ScriptEventSource>> m_ScriptEventSources;
         Core::Container::VariableArray<BodySlot> m_BodySlots;
         Core::Container::UnorderedMap<uint64_t, StaticColliderChunk> m_StaticColliderChunks;
         Core::Container::VariableArray<PendingStaticColliderChunkOperation> m_PendingStaticColliderChunkOperations;

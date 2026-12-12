@@ -23,6 +23,7 @@ namespace NorvesLib::Modules::AI
         struct TerrainCell
         {
             float Height;
+            float SurfaceSlope;
             float WaterDepth;
             uint8_t Grass;
             uint8_t Flags;
@@ -75,7 +76,12 @@ namespace NorvesLib::Modules::AI
                         };
                         const double gx = gradient(left, right);
                         const double gz = gradient(top, bottom);
-                        const double degrees = std::atan(std::sqrt(gx * gx + gz * gz)) * (180.0 / std::numbers::pi);
+                        double degrees = std::atan(std::sqrt(gx * gx + gz * gz)) * (180.0 / std::numbers::pi);
+                        // 尾根のように高さの中心差分が 0 になる場所も、地表の面の傾斜で拾う。
+                        if (std::isfinite(cell.SurfaceSlope))
+                        {
+                            degrees = (std::max)(degrees, static_cast<double>(cell.SurfaceSlope));
+                        }
                         cell.Slope = QuantizeNavSlopeDegrees(static_cast<float>(degrees));
                         if (degrees > settings.MaxWalkableSlopeDegrees)
                         {
@@ -93,14 +99,17 @@ namespace NorvesLib::Modules::AI
                         }
                     }
 
-                    // 深水を先に判定し、浅瀬と深水のフラグを排他的に付ける。
-                    if (cell.WaterDepth >= settings.DeepWaterDepth)
+                    // 正の水深だけをしきい値と比べ、しきい値が 0 でも乾いた地面を水にしない。
+                    if (cell.WaterDepth > 0.0f)
                     {
-                        cell.Flags |= static_cast<uint8_t>(ENavCellFlags::WaterDeep);
-                    }
-                    else if (cell.WaterDepth >= settings.ShallowWaterDepth)
-                    {
-                        cell.Flags |= static_cast<uint8_t>(ENavCellFlags::WaterShallow);
+                        if (cell.WaterDepth >= settings.DeepWaterDepth)
+                        {
+                            cell.Flags |= static_cast<uint8_t>(ENavCellFlags::WaterDeep);
+                        }
+                        else if (cell.WaterDepth >= settings.ShallowWaterDepth)
+                        {
+                            cell.Flags |= static_cast<uint8_t>(ENavCellFlags::WaterShallow);
+                        }
                     }
                 }
             }
@@ -268,7 +277,7 @@ namespace NorvesLib::Modules::AI
             return false;
         }
 
-        // 高さ、水深、草を各中心で一度だけ取得し、非有限の高さは通行不能にする。
+        // 高さ、面の傾斜、水深、草を各セルの中心で取得し、非有限の高さは通行不能にする。
         const FlatNavTerrainSource flat;
         const INavTerrainSource& terrain = input.Terrain ? *input.Terrain : flat;
         VariableArray<TerrainCell> cells(width * width);
@@ -280,6 +289,10 @@ namespace NorvesLib::Modules::AI
                 const float wz = static_cast<float>(centersZ[z]);
                 TerrainCell& cell = cells[z * width + x];
                 cell.Height = terrain.SampleHeight(wx, wz);
+                if (!terrain.SampleSurfaceSlopeDegrees(wx, wz, cell.SurfaceSlope))
+                {
+                    cell.SurfaceSlope = std::numeric_limits<float>::quiet_NaN();
+                }
                 cell.WaterDepth = terrain.SampleWaterDepth(wx, wz);
                 cell.Grass = terrain.SampleGrassDensity(wx, wz);
                 if (!std::isfinite(cell.Height))

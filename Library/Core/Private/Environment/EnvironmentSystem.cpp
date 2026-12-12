@@ -16,6 +16,12 @@ namespace NorvesLib::Core::Environment
     namespace
     {
         constexpr uint64_t NanosecondsPerSecond = 1'000'000'000;
+        constexpr double HoursPerDay = 24.0;
+        constexpr double SecondsPerHour = 3600.0;
+        constexpr EnvironmentFieldMask ClockSunAndTimeMask = EnvironmentFieldBit(EEnvironmentField::SunAltitude) |
+            EnvironmentFieldBit(EEnvironmentField::SunAzimuth) | EnvironmentFieldBit(EEnvironmentField::TimeOfDayHours);
+        constexpr EnvironmentFieldMask ClockWeatherExcludedMask = ClockSunAndTimeMask |
+            EnvironmentFieldBit(EEnvironmentField::Wetness);
         constexpr const char* RainNearEffectPath = "Assets/Data/Vfx/Rain_Near.vfx.json";
         constexpr uint32_t RainNearSeed = 0x5241494Eu;
 
@@ -142,14 +148,19 @@ namespace NorvesLib::Core::Environment
             (void)command;
         }
 
-        double ClockHoursForGameTime(double seconds)
+        double WrapClockHours(double hours)
         {
-            double hours = std::fmod(seconds / 3600.0, 24.0);
+            hours = std::fmod(hours, HoursPerDay);
             if (hours < 0.0)
             {
-                hours += 24.0;
+                hours += HoursPerDay;
             }
-            return std::isfinite(hours) && hours < 24.0 ? hours : 0.0;
+            return std::isfinite(hours) && hours < HoursPerDay ? hours : 0.0;
+        }
+
+        double ClockHoursForGameTime(double seconds)
+        {
+            return WrapClockHours(seconds / SecondsPerHour);
         }
 
         void WarnClockDataLoadFailure(const char* fileName, const Container::String& error)
@@ -245,6 +256,66 @@ namespace NorvesLib::Core::Environment
         return ClockHoursForGameTime(m_BaseState.GameTimeSeconds);
     }
 
+    float EnvironmentSystem::ToPublicClockHours(double wrappedHours)
+    {
+        const float hours = static_cast<float>(wrappedHours);
+        return hours < 24.0f ? hours : 0.0f;
+    }
+
+    bool EnvironmentSystem::TransitionClockToHours(double hours, double seconds)
+    {
+        if (!m_bEnabled)
+        {
+            WarnDisabledCommand("TransitionClockToHours");
+            return false;
+        }
+        if (!IsClockActive() || !std::isfinite(hours) || !std::isfinite(seconds) || seconds < 0.0)
+        {
+            return false;
+        }
+
+        const double targetHours = WrapClockHours(hours);
+        const double currentHours = GetClockHours();
+        if (ToPublicClockHours(targetHours) == ToPublicClockHours(currentHours))
+        {
+            m_ClockTransition = {};
+            return true;
+        }
+
+        const double forwardHours = WrapClockHours(targetHours - currentHours);
+        const double forwardSeconds = forwardHours * SecondsPerHour;
+        if (forwardSeconds == 0.0)
+        {
+            return true;
+        }
+        if (seconds == 0.0)
+        {
+            SkipTo(m_BaseState.GameTimeSeconds + forwardSeconds);
+            return true;
+        }
+
+        m_ClockTransition = {};
+        m_ClockTransition.TotalNanoseconds = NanosecondsForGameTime(forwardSeconds);
+        m_ClockTransition.DurationSeconds = seconds;
+        Notify(EEnvironmentChange::TargetSet);
+        return true;
+    }
+
+    EnvironmentFieldMask EnvironmentSystem::GetClockDrivenFields() const
+    {
+        if (!IsClockActive())
+        {
+            return 0;
+        }
+
+        EnvironmentTarget target;
+        if (EvaluateClockWeather(m_BaseState.GameTimeSeconds, target))
+        {
+            return ClockSunAndTimeMask | (target.Mask & ~ClockWeatherExcludedMask);
+        }
+        return ClockSunAndTimeMask;
+    }
+
     void EnvironmentSystem::SetManualSunOverride(float altitudeDegrees, float azimuthDegrees)
     {
         EnvironmentTarget target;
@@ -312,12 +383,22 @@ namespace NorvesLib::Core::Environment
 
     void EnvironmentSystem::SetPresetRoot(const Container::String& rootDirectory)
     {
-        m_PresetRoot = rootDirectory;
+        m_PresetLocation = EnvironmentDataLocation(rootDirectory);
     }
 
     const Container::String& EnvironmentSystem::GetPresetRoot() const
     {
-        return m_PresetRoot;
+        return m_PresetLocation.GetRootDirectory();
+    }
+
+    void EnvironmentSystem::SetPresetLocation(const EnvironmentDataLocation& location)
+    {
+        m_PresetLocation = location;
+    }
+
+    const EnvironmentDataLocation& EnvironmentSystem::GetPresetLocation() const
+    {
+        return m_PresetLocation;
     }
 
     bool EnvironmentSystem::ApplyPreset(const Container::String& name)
@@ -329,7 +410,7 @@ namespace NorvesLib::Core::Environment
         }
         EnvironmentTarget target;
         Container::String error;
-        if (!LoadEnvironmentPreset(m_PresetRoot, name, target, &error))
+        if (!LoadEnvironmentPresetFrom(m_PresetLocation, name, target, &error))
         {
 #ifdef UNICODE
             LOG_WARNING("EnvironmentSystem のプリセットを読み込めません: %ls", error.c_str());
@@ -350,6 +431,7 @@ namespace NorvesLib::Core::Environment
             return;
         }
 
+        m_ClockTransition = {};
         const EnvironmentState values = SanitizeEnvironmentState(target.Values);
         for (uint32_t index = 0; index < EnvironmentFieldCount; ++index)
         {
@@ -423,6 +505,7 @@ namespace NorvesLib::Core::Environment
 
     void EnvironmentSystem::SkipTime(double seconds)
     {
+        m_ClockTransition = {};
         SkipBy(seconds);
     }
 
@@ -433,6 +516,7 @@ namespace NorvesLib::Core::Environment
             WarnDisabledCommand("SkipTo");
             return;
         }
+        m_ClockTransition = {};
         if (!std::isfinite(gameTimeSeconds) || gameTimeSeconds <= m_BaseState.GameTimeSeconds)
         {
             return;
@@ -462,17 +546,7 @@ namespace NorvesLib::Core::Environment
         const uint64_t nanoseconds = static_cast<uint64_t>(std::llround(seconds * static_cast<double>(NanosecondsPerSecond)));
         if (IsClockActive())
         {
-            const uint64_t maximum = std::numeric_limits<uint64_t>::max();
-            m_TotalNanoseconds = nanoseconds > maximum - m_TotalNanoseconds
-                ? maximum : m_TotalNanoseconds + nanoseconds;
-            m_StepCount = StepsForNanoseconds(m_TotalNanoseconds);
-            RefreshFields();
-            m_BaseState.GameTimeSeconds = static_cast<double>(m_TotalNanoseconds) * 1e-9;
-            ApplyClock();
-            const double windowStartSeconds = m_BaseState.GameTimeSeconds - WetnessRestoreWindowSeconds;
-            m_BaseState.Wetness = RestoreClockWetness(oldTimeSeconds > windowStartSeconds
-                                                          ? oldTimeSeconds : windowStartSeconds,
-                                                      m_BaseState.GameTimeSeconds, m_BaseState.Wetness);
+            AdvanceClockWithoutSteps(nanoseconds);
         }
         else
         {
@@ -492,17 +566,23 @@ namespace NorvesLib::Core::Environment
             return;
         }
 
-        double delta = static_cast<double>(worldDeltaSeconds) < MaxTickDeltaSeconds
-            ? static_cast<double>(worldDeltaSeconds) : MaxTickDeltaSeconds;
-        if (IsClockActive())
+        const bool bClockActive = IsClockActive();
+        if (bClockActive && m_ClockTransition.DurationSeconds > 0.0)
         {
-            delta *= m_BaseState.ClockTimeScale;
+            AdvanceClockTransition(worldDeltaSeconds);
         }
-        if (delta <= 0.0)
+        else
         {
-            return;
+            const double clampedDelta = worldDeltaSeconds < MaxTickDeltaSeconds
+                ? static_cast<double>(worldDeltaSeconds) : MaxTickDeltaSeconds;
+            const double delta = bClockActive ? clampedDelta * m_BaseState.ClockTimeScale : clampedDelta;
+            if (delta <= 0.0)
+            {
+                return;
+            }
+            AdvanceNanoseconds(NanosecondsForGameTime(delta));
         }
-        AdvanceNanoseconds(static_cast<uint64_t>(std::llround(delta * static_cast<double>(NanosecondsPerSecond))));
+        RebuildEffective();
     }
 
     const EnvironmentState& EnvironmentSystem::GetState() const
@@ -910,23 +990,23 @@ namespace NorvesLib::Core::Environment
     {
         Container::String error;
         m_SunPath = SunPathSettings{};
-        if (!LoadSunPath(m_PresetRoot, m_SunPath, &error))
+        if (!LoadSunPathFrom(m_PresetLocation, m_SunPath, &error))
         {
             WarnClockDataLoadFailure("SunPath.json", error);
         }
         m_NightLight = NightLightSettings{};
-        if (!LoadNightLight(m_PresetRoot, m_NightLight, &error))
+        if (!LoadNightLightFrom(m_PresetLocation, m_NightLight, &error))
         {
             WarnClockDataLoadFailure("NightLight.json", error);
         }
         m_WeatherSchedule = MakeDefaultWeatherScheduleSettings();
-        if (!LoadWeatherSchedule(m_PresetRoot, m_WeatherSchedule, &error))
+        if (!LoadWeatherScheduleFrom(m_PresetLocation, m_WeatherSchedule, &error))
         {
             WarnClockDataLoadFailure("WeatherSchedule.json", error);
         }
         m_bWeatherReady = false;
         m_WeatherPresets.clear();
-        if (!LoadWeatherPresets(m_PresetRoot, m_WeatherSchedule, m_WeatherPresets, &error))
+        if (!LoadWeatherPresetsFrom(m_PresetLocation, m_WeatherSchedule, m_WeatherPresets, &error))
         {
             WarnClockDataLoadFailure("*.env.json", error);
             LOG_WARNING("EnvironmentSystem の時計は天候の資料が揃わないため太陽だけを動かします");
@@ -998,8 +1078,7 @@ namespace NorvesLib::Core::Environment
         {
             return;
         }
-        const float hours = static_cast<float>(GetClockHours());
-        m_BaseState.TimeOfDayHours = hours < 24.0f ? hours : 0.0f;
+        m_BaseState.TimeOfDayHours = ToPublicClockHours(GetClockHours());
         const SunAltAz sun = ComputeSunAltAz(m_BaseState.TimeOfDayHours, m_SunPath);
         m_BaseState.SunAltitudeDegrees = sun.AltitudeDegrees;
         m_BaseState.SunAzimuthDegrees = sun.AzimuthDegrees;
@@ -1009,10 +1088,7 @@ namespace NorvesLib::Core::Environment
         {
             return;
         }
-        constexpr EnvironmentFieldMask excludedMask = EnvironmentFieldBit(EEnvironmentField::SunAltitude) |
-            EnvironmentFieldBit(EEnvironmentField::SunAzimuth) | EnvironmentFieldBit(EEnvironmentField::TimeOfDayHours) |
-            EnvironmentFieldBit(EEnvironmentField::Wetness);
-        const EnvironmentFieldMask mask = target.Mask & ~excludedMask;
+        const EnvironmentFieldMask mask = target.Mask & ~ClockWeatherExcludedMask;
         for (uint32_t index = 0; index < EnvironmentFieldCount; ++index)
         {
             const auto field = static_cast<EEnvironmentField>(index);
@@ -1026,6 +1102,7 @@ namespace NorvesLib::Core::Environment
 
     void EnvironmentSystem::ClearTransitions()
     {
+        m_ClockTransition = {};
         for (FieldTransition& transition : m_Transitions)
         {
             transition = {};
@@ -1148,7 +1225,48 @@ namespace NorvesLib::Core::Environment
         RefreshFields();
         m_BaseState.GameTimeSeconds = static_cast<double>(m_TotalNanoseconds) * 1e-9;
         ApplyClock();
-        RebuildEffective();
+    }
+
+    void EnvironmentSystem::AdvanceClockWithoutSteps(uint64_t nanoseconds)
+    {
+        const double oldTimeSeconds = m_BaseState.GameTimeSeconds;
+        const uint64_t maximum = std::numeric_limits<uint64_t>::max();
+        m_TotalNanoseconds = nanoseconds > maximum - m_TotalNanoseconds
+            ? maximum : m_TotalNanoseconds + nanoseconds;
+        m_StepCount = StepsForNanoseconds(m_TotalNanoseconds);
+        RefreshFields();
+        m_BaseState.GameTimeSeconds = static_cast<double>(m_TotalNanoseconds) * 1e-9;
+        ApplyClock();
+
+        const double windowStartSeconds = m_BaseState.GameTimeSeconds - WetnessRestoreWindowSeconds;
+        m_BaseState.Wetness = RestoreClockWetness(oldTimeSeconds > windowStartSeconds
+                                                      ? oldTimeSeconds : windowStartSeconds,
+                                                  m_BaseState.GameTimeSeconds, m_BaseState.Wetness);
+    }
+
+    void EnvironmentSystem::AdvanceClockTransition(double worldDeltaSeconds)
+    {
+        ClockTransition& transition = m_ClockTransition;
+        transition.ElapsedSeconds += worldDeltaSeconds;
+        const bool bFinished = transition.ElapsedSeconds >= transition.DurationSeconds;
+        uint64_t targetNanoseconds = transition.TotalNanoseconds;
+        if (!bFinished)
+        {
+            const double progress = transition.ElapsedSeconds / transition.DurationSeconds;
+            // 累積の前進量をナノ秒単位で求めるため、SmoothStep も倍精度で計算する。
+            const double eased = progress * progress * (3.0 - 2.0 * progress);
+            targetNanoseconds = static_cast<uint64_t>(
+                std::llround(static_cast<double>(transition.TotalNanoseconds) * eased));
+        }
+        if (targetNanoseconds > transition.AppliedNanoseconds)
+        {
+            AdvanceClockWithoutSteps(targetNanoseconds - transition.AppliedNanoseconds);
+            transition.AppliedNanoseconds = targetNanoseconds;
+        }
+        if (bFinished)
+        {
+            transition = {};
+        }
     }
 
     void EnvironmentSystem::Notify(EEnvironmentChange change)

@@ -15,6 +15,7 @@ const uint kGrassHashSaltClearance0 = 5u;
 const uint kGrassHashSaltClearance1 = 6u;
 const uint kGrassHashSaltClearance2 = 7u;
 const uint kGrassGenerateFlagHiZ = 1u;
+const uint kGrassTileFlagHeightField = 1u;
 
 struct GrassTileInfo
 {
@@ -26,6 +27,10 @@ struct GrassTileInfo
     uint Flags;
     int TileX;
     int TileZ;
+    uint HeightOffset;
+    uint HeightFirstColumn;
+    uint HeightFirstRow;
+    uint HeightSize;
 };
 
 struct GrassBladeRecord
@@ -61,7 +66,7 @@ struct GrassSpeciesGpuData
     vec4 DrynessFar; // 遠景で草丈を潰す重み。yzw は予約の 0。
 };
 
-// GrassGenerateConstants と同じ 592 バイトの std140 配置。
+// GrassGenerateConstants と同じ 608 バイトの std140 配置。
 layout(std140, set = 0, binding = 0) uniform GrassGenerateConstants
 {
     vec4 CameraPosition;
@@ -89,6 +94,7 @@ layout(std140, set = 0, binding = 0) uniform GrassGenerateConstants
     ViewClearanceData ViewClearance;
     WorldFieldDrynessSampleConstants Dryness; // GPU のフィールドを束縛するときに呼び出し側が設定する。
     vec4 DrynessParams; // x: 近景の最大二乗距離、y: 二乗距離幅の逆数、z: LayerB の画素幅の逆数、w: 予約
+    vec4 HeightGrid; // FirstX、FirstZ、Spacing、1/Spacing。高さ場が無ければ 0。
 } constants;
 
 // 引数は各 5 語、カウンタはバイト位置 64 から。予約語も含めて 80 バイト。

@@ -1,4 +1,4 @@
-﻿// 四足の嗅ぐ操作と、経路の匂いを追う鼻の視線を管理する。
+﻿// 嗅ぐ操作と、経路の匂いを追う鼻の視線を管理する。
 #pragma once
 
 #include "AI/Scent/ScentSniffState.h"
@@ -35,9 +35,13 @@ namespace Game::Gameplay::Scent
         const AI::ScentSniffState& GetSniffState() const { return m_State; }
         const AI::ScentQueryResult& GetLastQuery() const { return m_LastQuery; }
         float GetDisplayIntensity() const;
+        /// 台本から嗅ぎ始める。待機中なら嗅ぎ始めて真を返す。
+        bool RequestSniff();
 
     private:
         void TickInputGroup(float dt);
+        void AdvanceSniff(float dt);
+        void ClearScentDisplay();
         void OnSniffStarted();
         void OnSniffEnded();
         void QueryTrail();
@@ -49,6 +53,7 @@ namespace Game::Gameplay::Scent
         uint64_t m_NoseSourceId = 0;
         AI::ScentSniffState m_State;
         AI::ScentQueryResult m_LastQuery;
+        bool m_HasSubmittedDisplay = false;
         ScentNavTrailRequest m_NavRequest;
         NorvesLib::Math::Vector3 m_Goal{};
         NorvesLib::Core::Container::String m_DestinationKey;

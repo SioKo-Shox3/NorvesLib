@@ -55,8 +55,10 @@ namespace NorvesLib::Modules::AI
         /// アクティブな痕跡から XZ 距離が最小のものを返す。
         ScentQueryResult QueryNearestAny(const Math::Vector3& position, float maxLateral) const;
         /// 指定弧長の前後を切り出し、両端を保って線分数の上限まで間引く。
+        /// outArcLengths を指定すると、outPoints の各点に対応する、痕跡の始点からの元の弧長を同じ順序と個数で格納する。
         bool ExtractDisplayWindow(ScentTrailId trailId, float s, const ScentWindowSettings& settings,
-                                  Core::Container::VariableArray<Math::Vector3>& outPoints) const;
+                                  Core::Container::VariableArray<Math::Vector3>& outPoints,
+                                  Core::Container::VariableArray<float>* outArcLengths = nullptr) const;
         /// 地形の読み込み通知で呼ぶ。未吸着の痕跡のうち、今回全点が吸着した本数を返す。
         uint32_t ResnapUnsnapped(const INavTerrainSource& terrain);
         /// 吸着が完了していない痕跡があれば true を返す。
