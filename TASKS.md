@@ -8341,7 +8341,7 @@
 - notes: 選定課題 G13-S4（草による遮蔽の正本と踏み倒し・枯れ度。ロードマップ 4560 行）は推奨 (A) を採る（G5 の `G5-GR42-GRASS-FIELD-CORE`・`G5-GR44-TRAMPLE` の notes が既に (A) に合わせて決めている）: GR24 が `GrassField::QueryOcclusion` を呼び、強さの調整値は GR42 の種別の表（不透明度）と GR24 の倍率に分ける。踏み倒し（GR44）は GPU の場だけで CPU から読めないので知覚へは反映しない（`G5-GR44-TRAMPLE` の notes と同じ）。枯れ度（GR45）は反映する: G12 が描画で密度と高さを種別ごとの倍率で変える（`G12-GR45-GRASS-DRYNESS`）ので、知覚も同じ関数と倍率を通して見た目と知覚を一致させる。理由: 描画と知覚が同じ草の場を読み、見えない所は見られないが一致し、企画の回答（高い草で視界が遮られることと遠くの枯れ草が見えることの両立）を待たずに値だけで調整できる。UNCERTAIN: 枯れ度を `GrassField::QueryOcclusion` の中に入れるか GR24 の側で同じ式を掛けるかは、G12-GR45 の実装を読んで決める（二重に掛けない）。`GrassField.h` は G5 のファイルなので差分を小さくする。風: G7-S1 の推奨（GR46 の `WindParameters` と `Common/Wind.glsl`）に合わせ、G16 の GR75 が書く `WindField::SampleWind`（ロードマップ 4405 行）の名前は使わない。GR08 のフィルタ・除外・バッチは既にあるので、要件の暫定策（原点の送り出し、最近接の当たりと対象の比べ）は採らない（固体の遮蔽は G13-GR24-PERCEPTION-SERVICE）。雨音で聞こえにくくなる効果は評価器の騒音床で入る（GR116）。匂いは雨の影響を受けない（GR23 の決定事項）。閾値・係数は全部要件の仮の値で根拠は無い。試験を足す理由: 反証する契約は「草・地形・風・距離で決まった式どおりに感じ、閾値の付近で暴れない」こと。外れると敵が少し早く・遅く気づくだけで、遊んでも撮っても原因が分からず、黙って起きる。
 
 ## G13-GR24-PERCEPTION-SERVICE: 知覚者と刺激の Component・予算つきの知覚の処理・固体の遮蔽・記憶・プレイヤー向けのヒントを作り、知覚のスモークの場面を作る
-- status: blocked
+- status: todo
 - after: G13-GR24-SENSE-MODELS, G13-GR22-STEERING-MOTOR, G13-GR21-NAV-OBSTACLES, G13-GR115-GROUND-CONTACT, G12-GR09-BROADPHASE-S0S1, G12-GR09-STATIC-TREE, G12-GR09-DETACHED-COLLIDERS
 - gr: GR24
 - needs-gr: GR08, GR09
@@ -8354,6 +8354,7 @@
   Debug の Game のビルドが通る。試験と起動の台本は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Modules/AI, Assets/AI/PerceptionTuning.json, Game/GameModes/AISmoke, Game/GameApplicationHandler.cpp, Game/GameApplicationHandler.h, Docs/Architecture/AIModule.md, Docs/Architecture/TickStages.md, TASKS.md, PROGRESS.md
+- weight: heavy
 - notes: 設計は要件 `#### GR24` の P2・P3・P4、ロードマップ 2814・2825 行。依存の向きは GR22 → GR24 の一方向（GR24 は行動を知らない）。足音の再生と騒音の列（GR75 の AudioNoiseQueue、G16）は後の段階なので、ここは `NoiseEvent` と `INoiseSink` まで（ロードマップ 2819 行）。G16 は GR75 の騒音をアダプタでこの口へ流す（段階をまたぐ注意 4477 行）。ヒントの表示（GR68、G15）は作らず `HintSample` まで。物理の問い合わせは前ステップのスナップショット（1 ステップの差は許す）。予算 64 本・4096 標本・5〜10 Hz は要件の仮の値で未計測。新しい Component は `Docs/Architecture/TickStages.md` の割当表に載せる。危険地帯（新しい Public API）なので評価者を通す。試験を足す理由: 反証する契約は「予算の内で全組を公平に、順に依らず決定的に評価し、自分や対象で遮らない」こと。外れると一部の動物だけ気づかない形で出て、撮影・ログでは気づけず黙って起きる。
 
 ## G13-GR22-BEHAVIOR-AFFINITY: 動物の行動（ブラックボード・階層状態機械・JSON の遷移）と好感の状態から距離・視線・体の向き・尾耳への写しを作り、追従のスモークの場面を作る
@@ -8514,13 +8515,14 @@
 - after: G14-GR61-GRADE-PASS, G14-GR62-DIRECTOR, G7-GR49-ENV-PARAMS, G7-GR49-ENV-SYSTEM, G7-GR49-ENV-INTERFACES
 - gr: GR61
 - needs-gr: GR49
-- done-when: (1) Cinematic のサービス(G14-GR62-DIRECTOR の `ICinematicModule`)が `PostProcessProfileMixer` を 1 つ持つ。`CameraDirector::Commit`(Game の `OnLateUpdate`)で、ショットの上書き(`CameraShotState` の post の欄)を最上段にした畳み込みの結果を、最終のカメラの proxy の `PostProcess` として書く。ショットもゲームカメラの提出もない、直接書き・据え置きの主カメラにも同じ結果を重ねる。どのレイヤーも空なら書かず、入力の PostProcess のままにする(既定のカメラは bValid=false で、今の見た目)。最後のレイヤーが外れたとき、主カメラが Director の書いた値のまま据え置かれていれば、上書きする前の入力の PostProcess へ戻す(固有の設定を持つカメラはその設定、既定のカメラは bValid=false)。「据え置かれている」とは、主カメラの SourceCameraId(RenderingCoordinator が解決した値)が Director の控えたときと同じで、かつ PostProcess が Director の最後に書いた値と等しいことをいう。控えた入力の PostProcess は SourceCameraId と組で持つ。主カメラが別の SourceCameraId へ替わったら控えを捨て、新しいカメラの値を入力として取り直し、前のカメラの値を別のカメラへ書き戻さない。同じ SourceCameraId の再提出で値が Director の書いた値と等しいものは据え置きとみなす(書き込みの世代は持たない)。`PostProcessSettings{}` は書かない。Mixer の遷移は Commit と同じ Unscaled の dt で進める。
-  (2) 場所: GameMode が `SetBaseProfile(name, seconds)` で基盤のレイヤーを置く。場所の表 `Assets/PostProcess/locations.pplocations.json` に載ったモードへ入ると置き、離れると外す。天候: GR49 の `EnvironmentState`(雨量・雲量・霧・時刻)から天候のレイヤーの重みを決める表 `Assets/PostProcess/weather.ppmap.json`(値は仮)を読み、`EnvironmentSystem` の解決の後に `BlendTo` する。霧・空との色合わせは `SetWeatherTint` の口までで、空の評価はしない。プロファイルと表は `TextAssetReloadTracker` でホットリロードする。
+- done-when: (1) Cinematic のサービス(G14-GR62-DIRECTOR の `ICinematicModule`)が `PostProcessProfileMixer` を 1 つ持つ。`CameraDirector::Commit`(Game の `OnLateUpdate`)で、ショットの上書き(`CameraShotState` の post の欄)を最上段にした畳み込みの結果を、最終のカメラの proxy の `PostProcess` として書く。ショットもゲームカメラの提出もない、直接書き・据え置きの主カメラにも同じ結果を重ねる。どのレイヤーも空なら書かず、入力の PostProcess のままにする(既定のカメラは bValid=false で、今の見た目)。最後のレイヤーが外れたとき、主カメラが Director の書いた値のまま据え置かれていれば、上書きする前の入力の PostProcess へ戻す(固有の設定を持つカメラはその設定、既定のカメラは bValid=false)。「据え置かれている」とは、主カメラの SourceCameraId(RenderingCoordinator が解決した値)が Director の控えたときと同じで、かつ PostProcess が Director の最後に書いた値と等しいことをいう。控えた入力の PostProcess は SourceCameraId と組で持つ。主カメラが別の SourceCameraId へ替わったら控えを捨て、新しいカメラの値を入力として取り直し、前のカメラの値を別のカメラへ書き戻さない。同じ SourceCameraId の再提出で値が Director の書いた値と等しいものは据え置きとみなす(書き込みの世代は持たない)。この据え置きの判定は、ゲームカメラの提出(通常・即時)・ショット・直接書きの主カメラへの重ねのどの書き込みの経路でも同じに行い、据え置きとみなした提出では控えた入力の PostProcess を上書きしない。再提出とレイヤーの解除が同じフレームに重なったときも控えた入力へ戻す。`PostProcessSettings{}` は書かない。Mixer の遷移は Commit と同じ Unscaled の dt で進める。
+  (2) 場所: GameMode が `SetBaseProfile(name, seconds)` で基盤のレイヤーを置く。場所の表 `Assets/PostProcess/locations.pplocations.json` に載ったモードへ入ると置き、離れると外す。基盤を置いたモードを控え、そのモードが積みから外れたときは、下のモードの基盤のプロファイルが読めず切り替えに失敗しても、離れたモードの基盤を外す(場所の基盤なしにして警告を出す)。基盤を置いたモードが積みに残っていて、そのプロファイルが壊れただけなら前の値を保つ。天候: GR49 の `EnvironmentState`(雨量・雲量・霧・時刻)から天候のレイヤーの重みを決める表 `Assets/PostProcess/weather.ppmap.json`(値は仮)を読み、`EnvironmentSystem` の解決の後に `BlendTo` する。霧・空との色合わせは `SetWeatherTint` の口までで、空の評価はしない。プロファイルと表は `TextAssetReloadTracker` でホットリロードする。
   失敗からの復帰: 一度読めなかった名前でも、`SetBaseProfile`・`SetWeatherProfile` の明示の再指定と天候の表による再選択では、その時点のファイルを読み直し、読めれば適用する。天候の表が今と違う候補へ切り替えるのは、候補のファイルの最新の読み込みと解析が成功しているときだけにする。未配置・壊れている間は、以前に読めたことがあっても、今の天候のプロファイルと重みを保つ。候補は追い続け、読めたフレームで切り替える。適用中のプロファイル・表が壊れたときは前の値を保つ。
   (3) 開発ビルドの起動引数 `--postprocess-profile=<name>`。指定したときだけ基盤のレイヤーを置く。
   (4) Game が Debug でビルドできる。試験は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Modules/Cinematic, Library/Core/Public/Rendering/PostProcessProfile.h, Library/Core/Private/Rendering/PostProcessProfile.cpp, Library/Core/Private/Rendering/PostProcessProfileJson.cpp, Game/GameApplicationHandler.cpp, Assets/PostProcess, TASKS.md, PROGRESS.md
+- weight: heavy
 - notes: 要件 `#### GR61` の設計案の 3（天候 GR49 がベース・天候のレイヤーを、カットシーン GR66 がショットのレイヤーを積む）と 6（霧との色合わせは値を運ぶだけ）。重ね合わせの結果を最終の proxy に書く場所を Director の Commit にしたのは、ショットの上書きと最終のカメラが同じ所で決まり、確定点を 1 つに保てるため（G14-GR62-DIRECTOR の notes、TickStages.md:117-118）。`needs-gr: GR49` は EnvironmentState と EnvironmentSystem（G7-GR49-ENV-SYSTEM が `Library/Core/Public/Environment` に足す）を読むため。G7 の名前・欄が違えば実物に合わせる。起動画面の metrics.json に輝度・彩度の統計を出す確かめ（要件の受け入れ確認の最後の行）は GR100（G18）の指標が前提なので、ここでは行わない。起動画面は基盤のレイヤーを置かないので変わらない。試験を足す理由: レイヤーが空のときに bValid=true の中立の値が書かれると、全シーンのトーンマップの経路が黙って替わる（中立でも ACES 2.0 LUT の演算子でグレーディングの有無が変わる）。危険地帯（カメラの確定の順）。評価者を通す。
 
 ## G14-GR66-TIMELINE-CORE: カットシーンのタイムラインのデータ型・補間の曲線・JSON の読み書きと検査・時刻の純関数の評価器を足す
