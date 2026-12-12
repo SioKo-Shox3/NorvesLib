@@ -2,8 +2,11 @@
 #include "GameModes/CinematicShowcase/CinematicShowcaseMode.h"
 
 #include "Cinematic/ICinematicModule.h"
+#include "Core/Public/Container/PointerTypes.h"
 #include "Core/Public/Engine/Engine.h"
+#include "Core/Public/GameMode/GameModeScope.h"
 #include "Core/Public/GameMode/IGameModeController.h"
+#include "Core/Public/GameMode/ISubRoutine.h"
 #include "Core/Public/Text/IdentityPool.h"
 #include "Cutscene/GameCutsceneBridge.h"
 #include "GameModes/CinematicShowcase/CinematicShowcaseMarker.h"
@@ -19,6 +22,43 @@ namespace Game::GameModes
 
     namespace
     {
+        void ApplySceneEnvironment(GameModeContext& ctx, CinematicShowcaseData& data)
+        {
+            if (data.m_bReady && data.m_pScene->ApplyEnvironment)
+            {
+                CinematicShowcaseSceneContext sceneContext{ctx, data, *data.m_pBridge};
+                data.m_pScene->ApplyEnvironment(sceneContext);
+            }
+        }
+
+        // 再生中は元のモードの Tick が止まるので、環境だけを CutsceneMode と並行して更新する。
+        class ShowcaseEnvironmentRoutine final : public ISubRoutine
+        {
+        public:
+            ShowcaseEnvironmentRoutine(GameModeScope& scope, CinematicShowcaseData& data)
+                : m_Binding(Container::MakeShared<Binding>(&data))
+            {
+                // 遷移要求の処理前に場面が破棄された場合も、借りていたデータを参照しない。
+                scope.AddCleanup(GameModeCleanupPhase::BeforeEntities,
+                    [binding = m_Binding] { binding->Data = nullptr; });
+            }
+
+            void Tick(GameModeContext& ctx, float) override
+            {
+                if (auto* data = m_Binding->Data; data && !data->m_bFailed)
+                {
+                    ApplySceneEnvironment(ctx, *data);
+                }
+            }
+
+        private:
+            struct Binding
+            {
+                CinematicShowcaseData* Data;
+            };
+            Container::TSharedPtr<Binding> m_Binding;
+        };
+
         const char* GetEndReasonValues(CutsceneEndReason reason)
         {
             switch (reason)
@@ -30,10 +70,17 @@ namespace Game::GameModes
             return "reason=unknown";
         }
 
-        GameModeEnterResult FailEnter(CinematicShowcaseData& data, const char* scene, const char* reason)
+        GameModeEnterResult FailEnter(CinematicShowcaseData& data, const char* scene, const char* reason,
+                                      [[maybe_unused]] const char* message)
         {
             data.m_bFailed = true;
             LogCinematicShowcaseMarker(scene, "failed", reason);
+#if NORVES_BUILD_DEVELOPMENT
+            if (data.m_pBridge)
+            {
+                data.m_pBridge->GetSequenceDriver().Abort("showcase_failed", message);
+            }
+#endif
             return GameModeEnterResult::Failed;
         }
     } // namespace
@@ -43,17 +90,18 @@ namespace Game::GameModes
         const Container::AnsiString name(data.m_SceneName.c_str());
         if (data.m_pBridge == nullptr)
         {
-            return FailEnter(data, name.c_str(), "reason=missing_bridge");
+            return FailEnter(data, name.c_str(), "reason=missing_bridge", "カットシーンの接続先がありません。");
         }
         data.m_pScene = FindCinematicShowcaseScene(name.c_str());
         if (data.m_pScene == nullptr)
         {
-            return FailEnter(data, name.c_str(), "reason=unknown_scene");
+            return FailEnter(data, name.c_str(), "reason=unknown_scene", "指定した場面が見つかりません。");
         }
         auto* cinematic = FindCinematicModule(Module::GetModuleRegistry());
         if (cinematic == nullptr)
         {
-            return FailEnter(data, data.m_pScene->Name, "reason=missing_cinematic_module");
+            return FailEnter(data, data.m_pScene->Name, "reason=missing_cinematic_module",
+                             "カットシーンの再生モジュールを取得できません。");
         }
 
         auto& bridge = *data.m_pBridge;
@@ -62,7 +110,7 @@ namespace Game::GameModes
         {
             // Enter に失敗すると Leave が呼ばれないため、途中まで登録したアクターを外す。
             bridge.ClearActors();
-            return FailEnter(data, data.m_pScene->Name, "reason=assembly_failed");
+            return FailEnter(data, data.m_pScene->Name, "reason=assembly_failed", "場面の組み立てに失敗しました。");
         }
 
         bridge.SetEventHandler([scene = data.m_pScene->Name](const TimelineEvent& event,
@@ -93,6 +141,7 @@ namespace Game::GameModes
 
     void CinematicShowcaseRoutine::Tick(GameModeContext& ctx, CinematicShowcaseData& data, float deltaTime)
     {
+        ApplySceneEnvironment(ctx, data);
         data.m_ElapsedSeconds += deltaTime;
         auto* cinematic = FindCinematicModule(Module::GetModuleRegistry());
         if (cinematic == nullptr)
@@ -109,6 +158,11 @@ namespace Game::GameModes
             params.CutsceneId = Identity(scene.CutsceneName);
             data.m_bPushRequested = true;
             ctx.ControllerRef.RequestPush(CutsceneMode, params);
+            if (scene.ApplyEnvironment)
+            {
+                ctx.ControllerRef.RequestPushSubRoutine(
+                    Container::MakeUnique<ShowcaseEnvironmentRoutine>(ctx.ScopeRef, data));
+            }
             Container::AnsiString values("cutscene=");
             values += scene.CutsceneName;
             LogCinematicShowcaseMarker(scene.Name, "cutscene_push", values.c_str());
@@ -137,6 +191,12 @@ namespace Game::GameModes
         {
             data.m_bFailed = true;
             LogCinematicShowcaseMarker(data.m_pScene->Name, "failed", "reason=cutscene_enter_failed");
+#if NORVES_BUILD_DEVELOPMENT
+            if (data.m_pBridge)
+            {
+                data.m_pBridge->GetSequenceDriver().Abort("showcase_failed", "カットシーンを開始できませんでした。");
+            }
+#endif
         }
 
         if (auto* cinematic = FindCinematicModule(Module::GetModuleRegistry()))
