@@ -2,6 +2,7 @@
 #include "Cinematic/PostProcessLayers.h"
 
 #include "Asset/AssetFileReader.h"
+#include "Asset/TextAssetReloadTracker.h"
 #include "Logging/LogMacros.h"
 #include <algorithm>
 #include <cmath>
@@ -33,6 +34,7 @@ namespace NorvesLib::Modules::Cinematic
     PostProcessLayers::PostProcessLayers()
         : m_AssetRoot(Core::Asset::AssetFileReader::GetCompiledDefaultAssetRoot())
     {
+        ResetLocationTracker();
         ResetWeatherMapSource();
     }
 
@@ -45,6 +47,7 @@ namespace NorvesLib::Modules::Cinematic
             return;
         }
         m_AssetRoot = assetRoot;
+        ResetLocationTracker();
         ResetWeatherMapSource();
         for (auto& target : m_Targets)
         {
@@ -131,7 +134,7 @@ namespace NorvesLib::Modules::Cinematic
     bool PostProcessLayers::SetNamedProfile(Layer layer, AnsiStringView name, float seconds)
     {
         const auto& target = Target(layer);
-        if (target.Source && name.data() && name == AnsiStringView(target.Source->Name))
+        if (target.Source && name.data() && name == AnsiStringView(target.Source->Name) && target.Source->Source.IsCurrentValid())
         {
             return true;
         }
@@ -186,6 +189,121 @@ namespace NorvesLib::Modules::Cinematic
     void PostProcessLayers::ClearBaseProfile(float seconds)
     {
         ClearTarget(Layer::Base, seconds, Curve::SmoothStep);
+    }
+
+    void PostProcessLayers::ResetLocationTracker()
+    {
+        constexpr char path[] = "PostProcess/locations.pplocations.json";
+        m_bLocationReadFailed = false;
+        m_LocationTracker = Core::Container::MakeUnique<Core::Asset::TextAssetReloadTracker>(m_AssetRoot);
+        if (!m_LocationTracker->SetPath(path))
+        {
+            m_LocationTracker.reset();
+            NORVES_LOG_WARNING_F("PostProcess", "POSTPROCESS_LOCATION load_failed=1 path=%s 場所の表のパスが不正です", path);
+        }
+    }
+
+    bool PostProcessLayers::PollLocationTable(double deltaSeconds)
+    {
+        if (!m_LocationTracker)
+        {
+            return false;
+        }
+        using Core::Asset::TextAssetPollResult;
+        Core::Asset::AssetBlob blob;
+        const auto result = m_LocationTracker->Poll(deltaSeconds, blob);
+        if (result == TextAssetPollResult::ReadFailed)
+        {
+            if (!m_bLocationReadFailed)
+            {
+                NORVES_LOG_WARNING_F("PostProcess", "POSTPROCESS_LOCATION load_failed=1 path=%s 場所の表を読めないため以前の表を保持します",
+                    m_LocationTracker->GetPath().c_str());
+                m_bLocationReadFailed = true;
+            }
+            return false;
+        }
+        if (result == TextAssetPollResult::Unchanged || result == TextAssetPollResult::Changed)
+        {
+            m_bLocationReadFailed = false;
+        }
+        if (result != TextAssetPollResult::Changed)
+        {
+            return false;
+        }
+        Core::Container::String error;
+        if (!ParsePostProcessLocationTableJson(blob.GetSpan(), m_LocationTable, error))
+        {
+            NORVES_LOG_WARNING_F("PostProcess", "POSTPROCESS_LOCATION invalid=1 path=%s 場所の表が不正なため以前の表を保持します。%s",
+                m_LocationTracker->GetPath().c_str(), error.c_str());
+            return false;
+        }
+        return true;
+    }
+
+    void PostProcessLayers::EnterLocation(Core::GameMode::GameModeId mode)
+    {
+        PollLocationTable(0.0);
+        m_LocationModes.push_back(mode);
+        ReapplyLocation(true);
+    }
+
+    void PostProcessLayers::LeaveLocation(Core::GameMode::GameModeId mode)
+    {
+        PollLocationTable(0.0);
+        for (auto it = m_LocationModes.end(); it != m_LocationModes.begin();)
+        {
+            if (*--it == mode)
+            {
+                m_LocationModes.erase(it);
+                ReapplyLocation(false);
+                return;
+            }
+        }
+    }
+
+    void PostProcessLayers::ResumeLocation(Core::GameMode::GameModeId mode)
+    {
+        PollLocationTable(0.0);
+        if (std::find(m_LocationModes.begin(), m_LocationModes.end(), mode) == m_LocationModes.end())
+        {
+            m_LocationModes.push_back(mode);
+        }
+        ReapplyLocation(true);
+    }
+
+    void PostProcessLayers::ReapplyLocation(bool bExplicit)
+    {
+        // 表にないモードは、その下の場所の基盤を引き継ぐ。
+        for (auto it = m_LocationModes.rbegin(); it != m_LocationModes.rend(); ++it)
+        {
+            const auto* entry = FindPostProcessLocation(m_LocationTable, *it);
+            if (!entry)
+            {
+                continue;
+            }
+            if (!bExplicit && m_LocationProfile == entry->Profile)
+            {
+                m_LocationBlendSeconds = entry->BlendSeconds;
+                return;
+            }
+            if (SetBaseProfile(entry->Profile, entry->BlendSeconds))
+            {
+                m_LocationProfile = entry->Profile;
+                m_LocationBlendSeconds = entry->BlendSeconds;
+            }
+            else
+            {
+                NORVES_LOG_WARNING_F("PostProcess", "POSTPROCESS_LOCATION apply_failed=1 mode=%s profile=%s 場所の基盤を適用できません",
+                    entry->Mode.c_str(), entry->Profile.c_str());
+            }
+            return;
+        }
+        if (!m_LocationProfile.empty())
+        {
+            ClearBaseProfile(m_LocationBlendSeconds);
+            m_LocationProfile.clear();
+            m_LocationBlendSeconds = 0.0f;
+        }
     }
 
     bool PostProcessLayers::SetWeatherProfile(AnsiStringView name, float weight, float seconds)
@@ -350,6 +468,10 @@ namespace NorvesLib::Modules::Cinematic
     void PostProcessLayers::Advance(float unscaledDt)
     {
         const float dt = unscaledDt > 0.0f ? unscaledDt : 0.0f;
+        if (PollLocationTable(dt))
+        {
+            ReapplyLocation(false);
+        }
         const auto* polledWeather = UpdateWeatherFromMap(dt);
         const NamedSource* polledLayer = nullptr;
         for (const auto layer : {Layer::Base, Layer::Weather})
@@ -398,6 +520,11 @@ namespace NorvesLib::Modules::Cinematic
 
     void PostProcessLayers::Reset()
     {
+        ResetLocationTracker();
+        m_LocationTable = {};
+        m_LocationModes.clear();
+        m_LocationProfile.clear();
+        m_LocationBlendSeconds = 0.0f;
         ResetWeatherMapSource();
         m_WeatherInputState = WeatherInputState::Unset;
         m_WeatherInputs = {};
