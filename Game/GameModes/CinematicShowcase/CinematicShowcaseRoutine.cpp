@@ -2,8 +2,11 @@
 #include "GameModes/CinematicShowcase/CinematicShowcaseMode.h"
 
 #include "Cinematic/ICinematicModule.h"
+#include "Core/Public/Container/PointerTypes.h"
 #include "Core/Public/Engine/Engine.h"
+#include "Core/Public/GameMode/GameModeScope.h"
 #include "Core/Public/GameMode/IGameModeController.h"
+#include "Core/Public/GameMode/ISubRoutine.h"
 #include "Core/Public/Text/IdentityPool.h"
 #include "Cutscene/GameCutsceneBridge.h"
 #include "GameModes/CinematicShowcase/CinematicShowcaseMarker.h"
@@ -19,6 +22,43 @@ namespace Game::GameModes
 
     namespace
     {
+        void ApplySceneEnvironment(GameModeContext& ctx, CinematicShowcaseData& data)
+        {
+            if (data.m_bReady && data.m_pScene->ApplyEnvironment)
+            {
+                CinematicShowcaseSceneContext sceneContext{ctx, data, *data.m_pBridge};
+                data.m_pScene->ApplyEnvironment(sceneContext);
+            }
+        }
+
+        // 再生中は元のモードの Tick が止まるので、環境だけを CutsceneMode と並行して更新する。
+        class ShowcaseEnvironmentRoutine final : public ISubRoutine
+        {
+        public:
+            ShowcaseEnvironmentRoutine(GameModeScope& scope, CinematicShowcaseData& data)
+                : m_Binding(Container::MakeShared<Binding>(&data))
+            {
+                // 遷移要求の処理前に場面が破棄された場合も、借りていたデータを参照しない。
+                scope.AddCleanup(GameModeCleanupPhase::BeforeEntities,
+                    [binding = m_Binding] { binding->Data = nullptr; });
+            }
+
+            void Tick(GameModeContext& ctx, float) override
+            {
+                if (auto* data = m_Binding->Data; data && !data->m_bFailed)
+                {
+                    ApplySceneEnvironment(ctx, *data);
+                }
+            }
+
+        private:
+            struct Binding
+            {
+                CinematicShowcaseData* Data;
+            };
+            Container::TSharedPtr<Binding> m_Binding;
+        };
+
         const char* GetEndReasonValues(CutsceneEndReason reason)
         {
             switch (reason)
@@ -93,6 +133,7 @@ namespace Game::GameModes
 
     void CinematicShowcaseRoutine::Tick(GameModeContext& ctx, CinematicShowcaseData& data, float deltaTime)
     {
+        ApplySceneEnvironment(ctx, data);
         data.m_ElapsedSeconds += deltaTime;
         auto* cinematic = FindCinematicModule(Module::GetModuleRegistry());
         if (cinematic == nullptr)
@@ -109,6 +150,11 @@ namespace Game::GameModes
             params.CutsceneId = Identity(scene.CutsceneName);
             data.m_bPushRequested = true;
             ctx.ControllerRef.RequestPush(CutsceneMode, params);
+            if (scene.ApplyEnvironment)
+            {
+                ctx.ControllerRef.RequestPushSubRoutine(
+                    Container::MakeUnique<ShowcaseEnvironmentRoutine>(ctx.ScopeRef, data));
+            }
             Container::AnsiString values("cutscene=");
             values += scene.CutsceneName;
             LogCinematicShowcaseMarker(scene.Name, "cutscene_push", values.c_str());
