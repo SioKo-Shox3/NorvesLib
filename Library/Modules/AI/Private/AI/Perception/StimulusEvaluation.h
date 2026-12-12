@@ -68,14 +68,16 @@ namespace NorvesLib::Modules::AI::Perception
     /// 聴覚・嗅覚の上界を絞れないか、この半径（m）以上を探すときの戻り値。距離で候補を絞らず全件を走査する。
     inline constexpr float kMaxStimulusSearchRadiusMeters = 2000.0f;
 
-    /// 聴覚の採用下限に届く水平距離の上界（m）を返す。音の大きさ・感度・風の係数の最大値がすべて正の有限値なら 0 を返さない。
+    /// 聴覚の採用下限に届く水平距離の上界（m）を返す。音の大きさと感度が正の有限値なら 0 を返さない。
     /// 採用下限が無効（0）のときや、丸めの余裕を引いた下限より感度が低いときは kMaxStimulusSearchRadiusMeters を返す。
-    /// 上界が有限にならない場合や全件走査の基準以上の場合も同じ値を返す。
+    /// 風の係数の最大値が正の有限値でないときや、上界が有限にならないとき、全件走査の基準以上になるときも同じ値を返す。
     double ComputeHearingSearchRadius(const HearingTuning& hearing, const StimulusTuning& stimulus, double loudnessMeters,
                                       double referenceDistanceMeters, double sensitivity);
 
-    /// 源の強さと感度を別々に受け、濃さと強さが単精度への丸めで採用下限に届く分も含めて水平距離の上界を返す。
-    /// 丸めの余裕を引いた濃さの下限が正にならない場合も kMaxStimulusSearchRadiusMeters を返し、全件走査を使わせる。
+    /// 嗅覚の採用下限に届く水平距離の上界（m）を返す。源の強さと感度が正の有限値なら 0 を返さない。
+    /// 濃さと強さを単精度に丸めたときに採用下限に届く分も含める。丸めの余裕を引いた濃さの下限が正にならないときや、
+    /// 嗅覚の調整値が使えないときは kMaxStimulusSearchRadiusMeters を返す。匂いが弱く、距離 0 でも採用下限に届かず
+    /// 上界が 0 になるときや、上界が有限にならないとき、全件走査の基準以上になるときも同じ値を返す。
     double ComputeSmellSearchRadius(const SmellTuning& smell, const StimulusTuning& stimulus, double sourceStrength, double sensitivity);
 
     /// 動きの可聴半径（m）= min(MaxLoudnessMeters, MetersPerSpeed × 速さ × 係数 × 10^(表面の dB / 20))。

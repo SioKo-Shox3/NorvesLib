@@ -197,11 +197,11 @@ namespace NorvesLib::Modules::AI::Perception
     double ComputeHearingSearchRadius(const HearingTuning& hearing, const StimulusTuning& stimulus, double loudnessMeters,
                                       double referenceDistanceMeters, double sensitivity)
     {
-        if (!IsPositiveFinite(loudnessMeters) || !IsPositiveFinite(sensitivity) || !IsPositiveFinite(hearing.WindFactorMax))
+        if (!IsPositiveFinite(loudnessMeters) || !IsPositiveFinite(sensitivity))
         {
             return 0.0;
         }
-        if (!IsPositiveFinite(stimulus.MinHearingStrength))
+        if (!IsPositiveFinite(hearing.WindFactorMax) || !IsPositiveFinite(stimulus.MinHearingStrength))
         {
             return kMaxStimulusSearchRadiusMeters;
         }
@@ -273,10 +273,14 @@ namespace NorvesLib::Modules::AI::Perception
 
     double ComputeSmellSearchRadius(const SmellTuning& smell, const StimulusTuning& stimulus, double sourceStrength, double sensitivity)
     {
-        if (!IsPositiveFinite(sourceStrength) || !IsPositiveFinite(sensitivity) || !IsValidSmellTuning(smell) ||
-            !IsPositiveFinite(stimulus.SmellDetectionConcentration) || !IsPositiveFinite(stimulus.MinSmellStrength))
+        if (!IsPositiveFinite(sourceStrength) || !IsPositiveFinite(sensitivity))
         {
             return 0.0;
+        }
+        if (!IsValidSmellTuning(smell) || !IsPositiveFinite(stimulus.SmellDetectionConcentration) ||
+            !IsPositiveFinite(stimulus.MinSmellStrength))
+        {
+            return kMaxStimulusSearchRadiusMeters;
         }
 
         // 強さと濃さを単精度に丸めるときの相対誤差と、非正規化数の領域での絶対誤差を覆う。
@@ -311,7 +315,9 @@ namespace NorvesLib::Modules::AI::Perception
         // log の誤差と、格子の二乗距離と嗅覚モデルの hypot の丸めの差を覆う。
         const double radius = std::max({smell.CalmLengthMeters * logK, upwindRadius, smell.DownwindLengthMeters * logK, crossRadius})
             * (1.0 + 0x1p-40);
-        if (!std::isfinite(radius) || radius >= kMaxStimulusSearchRadiusMeters)
+        // 距離 0 でも採用下限に届かず、上界が 0 になることがある。源の強さと感度が正の有限値なら、
+        // この場合も候補を空にせず、全件を走査して個別に採否を決める。
+        if (!(radius > 0.0) || !std::isfinite(radius) || radius >= kMaxStimulusSearchRadiusMeters)
         {
             return kMaxStimulusSearchRadiusMeters;
         }

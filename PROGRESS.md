@@ -15529,3 +15529,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 前回と同じく `--ai-perception-smoke`。撮影・計測・起動の確かめは回さない決まりなので、起動の確かめは G13-GR22-AI-SMOKE-CHECK と人が受け持つ。
 - Next: ランナーの評価者の反証。
 - Notes: 要起票: 使い回した作業ツリーのビルドの置き場に同じ名前の古いオブジェクトファイルが残っていると、MSBuild がそのソースを作り直さずにリンクし、定義のある関数が LNK2019 で落ちる（この項目で単位の作業ツリーと実行枠の 2 回起きた。再現: 11 月 29 日の `AIPerceptionSmokeRoutine.obj` が残る置き場で上のビルド。`.harness/runs/20261212-205001/recheck-G13-GR24-PERCEPTION-SERVICE-1-1.txt` の 689〜692 行。そのオブジェクトファイルを消すと通る）。
+- U30 源の強さと感度が有限で正なら、嗅覚・聴覚の探索半径 0 を返さない: 着地(直し 0 回)
