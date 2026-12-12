@@ -67,6 +67,7 @@
 | `InteractableComponent` | なし（群に登録しない） | 毎フレームの処理なし。InteractionService が Module Late で候補を読む | World | 非ポーズ時のsimulation | `Library/Modules/Gameplay/Private/Gameplay/GameplayModule.cpp:88` |
 | `AudioComponent` | Tick なし（群に登録しない） | World3D のものは音声モジュールの Tick が持ち主の位置を読み、再生中のインスタンスに渡す | —（論理サウンド層の Update が実時間で進める） | Bridge の停止中も進む（通常 Module Tick は gate 外） | `Library/Modules/Audio/Private/Audio/AudioServiceModule.cpp`（Tick・RegisterReflectedTypes） |
 | `AudioListenerComponent` | Tick なし（群に登録しない） | Initialize / Finalize で音声モジュールに登録・解除し、音声モジュールの Tick がリスナーを解決するときに読む | —（音声モジュールの Tick の実時間） | Bridge の停止中も進む（通常 Module Tick は gate 外） | `Library/Modules/Audio/Private/Audio/AudioServiceModule.cpp`（Tick・RegisterReflectedTypes） |
+| `AudioZoneComponent` | Tick なし（群に登録しない） | Initialize / Finalize で音声モジュールに登録・解除する。音声モジュールの Tick がリスナーの位置を含むゾーンを一つ選び、環境音のミキサーへ渡す | —（音声モジュールの Tick の実時間） | Bridge の停止中も進む（通常 Module Tick は gate 外） | `Library/Modules/Audio/Private/Audio/AudioServiceModule.cpp`（Tick・RegisterReflectedTypes） |
 | `FollowCameraComponent` | Input（主群）・Camera | Input で視線入力、Camera で追従・衝突処理 | Unscaled | 非ポーズ時のsimulation | `Game/Gameplay/Camera/FollowCameraComponent.cpp:109` |
 | `QuadrupedLocomotionComponent` | Input（主群）・PoseFinalize・PostPhysics | 入力収集、ルート移動の取得、物理後の移動終了と見た目の更新 | Unscaled | 非ポーズ時のsimulation | `Game/Gameplay/Locomotion/QuadrupedLocomotionComponent.cpp:212` |
 

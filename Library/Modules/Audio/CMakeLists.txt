@@ -5,6 +5,7 @@ if(NOT TARGET NorvesThirdParty_StbVorbis)
 endif()
 
 set(AUDIO_PUBLIC_HEADERS
+    Public/Audio/AmbienceMixer.h
     Public/Audio/AudioClipResource.h
     Public/Audio/AudioStreamResource.h
     Public/Audio/AudioComponent.h
@@ -17,6 +18,7 @@ set(AUDIO_PUBLIC_HEADERS
     Public/Audio/AudioReverb.h
     Public/Audio/AudioSpatial.h
     Public/Audio/AudioTypes.h
+    Public/Audio/AudioZoneComponent.h
     Public/Audio/FootstepSystem.h
     Public/Audio/IAudioModule.h
     Public/Audio/IAudioOcclusion.h
@@ -40,6 +42,10 @@ target_compile_features(NorvesAudioDecode PRIVATE cxx_std_23)
 
 add_library(NorvesAudioDomain STATIC
     ${AUDIO_PUBLIC_HEADERS}
+    Private/Audio/AmbienceDefinition.h
+    Private/Audio/AmbienceDefinition.cpp
+    Private/Audio/AmbienceMixerImpl.h
+    Private/Audio/AmbienceMixerImpl.cpp
     Private/Audio/AudioBackend.h
     Private/Audio/NullAudioBackend.h
     Private/Audio/NullAudioBackend.cpp
@@ -71,6 +77,9 @@ add_library(NorvesAudioDomain STATIC
     Private/Audio/AudioOcclusionUpdater.cpp
     Private/Audio/AudioSpatialHost.h
     Private/Audio/AudioSpatial.cpp
+    Private/Audio/AudioZoneComponent.cpp
+    Private/Audio/AudioZoneResolver.h
+    Private/Audio/AudioZoneResolver.cpp
     Private/Audio/FootfallPhaseAccumulator.cpp
     Private/Audio/FootstepDefinition.h
     Private/Audio/FootstepDefinition.cpp
@@ -118,6 +127,10 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES
     Public/Audio/AudioDecoder.h
     Private/Audio/Decode/VorbisDecoder.cpp
     ${AUDIO_PUBLIC_HEADERS}
+    Private/Audio/AmbienceDefinition.h
+    Private/Audio/AmbienceDefinition.cpp
+    Private/Audio/AmbienceMixerImpl.h
+    Private/Audio/AmbienceMixerImpl.cpp
     Private/Audio/AudioBackend.h
     Private/Audio/NullAudioBackend.h
     Private/Audio/NullAudioBackend.cpp
@@ -151,6 +164,9 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES
     Private/Audio/AudioOcclusionUpdater.cpp
     Private/Audio/AudioSpatialHost.h
     Private/Audio/AudioSpatial.cpp
+    Private/Audio/AudioZoneComponent.cpp
+    Private/Audio/AudioZoneResolver.h
+    Private/Audio/AudioZoneResolver.cpp
     Private/Audio/FootfallPhaseAccumulator.cpp
     Private/Audio/FootstepDefinition.h
     Private/Audio/FootstepDefinition.cpp
