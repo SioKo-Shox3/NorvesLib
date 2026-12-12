@@ -71,6 +71,10 @@ namespace NorvesLib::Modules::Cinematic
         void Resume(Core::GameMode::GameModeContext& ctx) override;
     };
 
+    /// カットシーンの生成関数を作る。必須のデリゲートが未束縛ならエラーを記録して空の生成関数を返す。
+    [[nodiscard]] Core::GameMode::GameModeRegistry::Creator MakeCutsceneGameModeCreator(
+        Core::GameMode::GameModeId id, const CutsceneGameModeConfig& config);
+
     /// id に CutsceneGameMode を登録する。必須のデリゲートが未束縛ならエラーを記録して false を返す。
     bool RegisterCutsceneGameMode(Core::GameMode::GameModeRegistry& registry, Core::GameMode::GameModeId id,
                                   const CutsceneGameModeConfig& config);

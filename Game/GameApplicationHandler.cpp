@@ -3,7 +3,6 @@
 #include "Core/Public/Animation/SkeletalAssetResource.h"
 #include "Core/Public/Animation/SkeletonResource.h"
 #include "Core/Public/Application/IWindow.h"
-#include "Core/Public/Asset/AssetFileReader.h"
 #include "Core/Public/Asset/AssetSystem.h"
 #include "Core/Public/Asset/CookedAudioFormat.h"
 #include "Core/Public/Asset/CookedSkeletalFormat.h"
@@ -6144,10 +6143,6 @@ namespace Game
 
         auto stateMachine = MakeUnique<GameModeStateMachine>();
         namespace Cinematic = NorvesLib::Modules::Cinematic;
-        Cinematic::PostProcessLocationTable locations;
-        auto* cinematic = Cinematic::FindCinematicModule(Module::GetModuleRegistry());
-        Cinematic::LoadPostProcessLocationTable(cinematic ? cinematic->GetPostProcessLayers().GetAssetRoot()
-                                                         : Asset::AssetFileReader::GetCompiledDefaultAssetRoot(), locations);
 
         NorvesLib::Modules::Cinematic::CutsceneGameModeConfig cutsceneConfig;
         cutsceneConfig.CreateHost.Bind([bridge = &m_CutsceneBridge](GameModeContext& ctx)
@@ -6164,13 +6159,22 @@ namespace Game
         {
             return bridge->ShouldSkip(elapsed);
         });
-        // Push で下のモードの環境設定に触れないよう、レジストリに直接登録する。
-        if (!NorvesLib::Modules::Cinematic::RegisterCutsceneGameMode(stateMachine->Registry(), CutsceneMode, cutsceneConfig))
+        // 下のモードの環境設定を保つため、環境の包みは通さず、場所の基盤だけを共通の包みで置く。
+        auto cutsceneCreator = Cinematic::MakeCutsceneGameModeCreator(CutsceneMode, cutsceneConfig);
+        if (!cutsceneCreator)
         {
             LOG_ERROR("カットシーンのモードを登録できませんでした");
         }
+        else
+        {
+            if (!s_bPostProcessProfileArgument)
+            {
+                cutsceneCreator = Cinematic::WrapGameModeCreatorWithPostProcessLocation(CutsceneMode, std::move(cutsceneCreator));
+            }
+            stateMachine->Registry().Register(CutsceneMode, std::move(cutsceneCreator));
+        }
 
-        const auto registerMode = [&stateMachine, &locations](GameModeId id, GameModeRegistry::Creator creator)
+        const auto registerMode = [&stateMachine](GameModeId id, GameModeRegistry::Creator creator)
         {
             if (HasEnvironmentArguments())
             {
@@ -6187,7 +6191,7 @@ namespace Game
             // 撮影用の起動引数で基盤を指定したときはモードを包まない。
             if (!s_bPostProcessProfileArgument)
             {
-                creator = Cinematic::WrapGameModeCreatorWithPostProcessLocation(id, std::move(creator), locations);
+                creator = Cinematic::WrapGameModeCreatorWithPostProcessLocation(id, std::move(creator));
             }
             stateMachine->Registry().Register(id, std::move(creator));
         };

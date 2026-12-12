@@ -1,9 +1,7 @@
-﻿// 場所の表を読み込み、登録されたゲームモードの入退場に合わせて基盤プロファイルを適用する。
+﻿// 場所の表を解析し、ゲームモードの入退場と再開を PostProcessLayers に伝える。
 #include "Cinematic/PostProcessLocationGameMode.h"
 
-#include "Asset/TextAssetReloadTracker.h"
 #include "Cinematic/ICinematicModule.h"
-#include "Logging/LogMacros.h"
 #include "Text/JsonDocument.h"
 #include <algorithm>
 #include <cmath>
@@ -14,7 +12,6 @@
 
 namespace NorvesLib::Modules::Cinematic
 {
-    using Core::Container::AnsiString;
     using Core::Container::String;
     using namespace Core::GameMode;
 
@@ -145,40 +142,9 @@ namespace NorvesLib::Modules::Cinematic
         return nullptr;
     }
 
-    bool LoadPostProcessLocationTable(const AnsiString& assetRoot, PostProcessLocationTable& outTable)
+    PostProcessLocationGameMode::PostProcessLocationGameMode(Core::Container::TUniquePtr<IGameMode> mode, GameModeId id)
+        : m_Mode(std::move(mode)), m_Id(id)
     {
-        constexpr char path[] = "PostProcess/locations.pplocations.json";
-        Core::Asset::TextAssetReloadTracker tracker(assetRoot);
-        Core::Asset::AssetBlob blob;
-        String error;
-        if (!tracker.SetPath(path) || tracker.Poll(0.0, blob) != Core::Asset::TextAssetPollResult::Changed)
-        {
-            error = TEXT("場所の表を読み込めません");
-        }
-        else if (ParsePostProcessLocationTableJson(blob.GetSpan(), outTable, error))
-        {
-            return true;
-        }
-        outTable = {};
-        NORVES_LOG_WARNING_F("PostProcess", "POSTPROCESS_LOCATION load_failed=1 path=%s %s", path, error.c_str());
-        return false;
-    }
-
-    PostProcessLocationGameMode::PostProcessLocationGameMode(Core::Container::TUniquePtr<IGameMode> mode,
-        const PostProcessLocationEntry& location)
-        : m_Mode(std::move(mode)), m_Location(location)
-    {
-    }
-
-    void PostProcessLocationGameMode::ApplyBaseProfile()
-    {
-        auto* cinematic = FindCinematicModule(Core::Module::GetModuleRegistry());
-        m_bApplied = cinematic && cinematic->GetPostProcessLayers().SetBaseProfile(m_Location.Profile, m_Location.BlendSeconds);
-        if (!m_bApplied)
-        {
-            NORVES_LOG_WARNING_F("PostProcess", "POSTPROCESS_LOCATION apply_failed=1 mode=%s profile=%s 場所の基盤を適用できません",
-                m_Location.Mode.c_str(), m_Location.Profile.c_str());
-        }
     }
 
     GameModeEnterResult PostProcessLocationGameMode::Enter(GameModeContext& ctx)
@@ -186,7 +152,11 @@ namespace NorvesLib::Modules::Cinematic
         const auto result = m_Mode->Enter(ctx);
         if (result == GameModeEnterResult::Succeeded)
         {
-            ApplyBaseProfile();
+            if (auto* cinematic = FindCinematicModule(Core::Module::GetModuleRegistry()))
+            {
+                cinematic->GetPostProcessLayers().EnterLocation(m_Id);
+                m_bEnteredLocation = true;
+            }
         }
         return result;
     }
@@ -199,13 +169,13 @@ namespace NorvesLib::Modules::Cinematic
     void PostProcessLocationGameMode::Leave(GameModeContext& ctx, GameModeExitReason reason)
     {
         m_Mode->Leave(ctx, reason);
-        if (m_bApplied)
+        if (m_bEnteredLocation)
         {
             if (auto* cinematic = FindCinematicModule(Core::Module::GetModuleRegistry()))
             {
-                cinematic->GetPostProcessLayers().ClearBaseProfile(m_Location.BlendSeconds);
+                cinematic->GetPostProcessLayers().LeaveLocation(m_Id);
             }
-            m_bApplied = false;
+            m_bEnteredLocation = false;
         }
     }
 
@@ -217,7 +187,13 @@ namespace NorvesLib::Modules::Cinematic
     void PostProcessLocationGameMode::Resume(GameModeContext& ctx)
     {
         m_Mode->Resume(ctx);
-        ApplyBaseProfile();
+        if (m_bEnteredLocation)
+        {
+            if (auto* cinematic = FindCinematicModule(Core::Module::GetModuleRegistry()))
+            {
+                cinematic->GetPostProcessLayers().ResumeLocation(m_Id);
+            }
+        }
     }
 
     const char* PostProcessLocationGameMode::GetDebugName() const
@@ -226,14 +202,13 @@ namespace NorvesLib::Modules::Cinematic
     }
 
     GameModeRegistry::Creator WrapGameModeCreatorWithPostProcessLocation(GameModeId id,
-        GameModeRegistry::Creator creator, const PostProcessLocationTable& table)
+        GameModeRegistry::Creator creator)
     {
-        const auto* entry = FindPostProcessLocation(table, id);
-        if (!entry)
+        if (!creator)
         {
-            return creator;
+            return {};
         }
-        return [location = *entry, creator = std::move(creator)](const GameModeParams& params)
+        return [id, creator = std::move(creator)](const GameModeParams& params)
             -> Core::Container::TUniquePtr<IGameMode>
         {
             auto mode = creator(params);
@@ -241,7 +216,7 @@ namespace NorvesLib::Modules::Cinematic
             {
                 return {};
             }
-            return Core::Container::MakeUnique<PostProcessLocationGameMode>(std::move(mode), location);
+            return Core::Container::MakeUnique<PostProcessLocationGameMode>(std::move(mode), id);
         };
     }
 }
