@@ -31,6 +31,14 @@ namespace Game::Debug
     private:
         void ResetCachedState();
         void RequestRenderGraphDump(double now);
+#if NORVES_ENABLE_STATS
+        // 「デバッグ表示」の欄: 名前つきテクスチャを選んで全画面に重ねる（名前・形・範囲）
+        void DrawDebugOverlaySection();
+
+        // 欄が開いている間に RenderThread から写した名前の一覧（名前の順に並べ替えて持つ）
+        NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String> m_DebugOverlayTextureNames;
+        uint64_t m_DebugOverlayTextureNamesFrame = 0;
+#endif
 
         // Engine/RenderWorld が所有する借用ポインタ。delete しない。
         NorvesLib::Core::Rendering::RenderingCoordinator* m_pRenderingCoordinator = nullptr;

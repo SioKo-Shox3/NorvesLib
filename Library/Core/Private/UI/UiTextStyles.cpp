@@ -1,16 +1,17 @@
-﻿// 起動時に文字スタイルの atlas を焼き、スタイルごとの寸法と組版キャッシュを提供する。
+﻿// 文字スタイルの atlas を焼き、描画用のテクスチャと組版キャッシュをスタイルごとに管理する。
 #include "UI/UiTextStyles.h"
 
 #include "Asset/AssetFileReader.h"
 #include "Container/UnorderedSet.h"
 #include "Logging/LogMacros.h"
-#include "Resource/FontAtlas.h"
+#include "Rendering/RenderResources.h"
 #include "Resource/FontFaceCache.h"
 #include "Text/JsonDocument.h"
 #include "Text/StringTable.h"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <utility>
 
 namespace NorvesLib::Core::UI
 {
@@ -136,6 +137,11 @@ namespace NorvesLib::Core::UI
             LOG_WARNING("文字スタイルを再構築する前に Shutdown を呼んでください");
             return false;
         }
+        if (!CanBindTextures(textures))
+        {
+            LOG_WARNING("文字スタイルには別のテクスチャ登録先が設定されています。登録先を変えるには先に Shutdown を呼んでください");
+            return false;
+        }
         if (!std::isfinite(uiScale))
         {
             LOG_WARNING("文字スタイルの UI 倍率には有限値が必要です。uiScale=%g", uiScale);
@@ -149,47 +155,165 @@ namespace NorvesLib::Core::UI
             return false;
         }
 
-        // Bind は行寸法を保存するため、フォントデータの共有はこの構築中だけでよい。
-        FontFaceCache faceCache;
-        m_BakedStyles.reserve(m_Definitions.size());
+        Container::VariableArray<UiFontBakeInput> inputs;
+        if (!CollectBakeInputs(strings, uiScale, true, inputs))
+        {
+            return false;
+        }
+        Container::VariableArray<UiFontBakeResult> results;
+        BakeCpu(inputs, reader, results);
+        m_Textures = &textures;
+        const uint64_t textureClearSerial = textures.GetTextureClearSerial();
+        bool bAnyUploaded = false;
+        for (size_t i = 0; i < results.size(); ++i)
+        {
+            auto& result = results[i];
+            if (!result.bSucceeded)
+            {
+                continue;
+            }
+            if (!result.Atlas->Upload(textures))
+            {
+                LOG_WARNING("文字スタイルを構築できません。style=%s px=%u", result.Style.c_str(), result.EffectivePx);
+                continue;
+            }
+            bAnyUploaded = true;
+            LOG_INFO("文字スタイルを構築しました。style=%s px=%u atlas=%ux%u glyphs=%zu",
+                     result.Style.c_str(), result.EffectivePx, result.Atlas->GetWidth(), result.Atlas->GetHeight(),
+                     CountBakedGlyphs(*result.Atlas, inputs[i].Desc));
+        }
+        if (!bAnyUploaded)
+        {
+            return false;
+        }
+        Container::VariableArray<UiRetiredFont> retired;
+        ReplaceBakedStyles(std::move(results), uiScale, textureClearSerial, retired);
+        return true;
+#endif
+    }
+
+    bool UiTextStyles::CanBindTextures(const Rendering::TextureResources& textures) const
+    {
+        return !m_Textures || m_Textures == &textures;
+    }
+
+    bool UiTextStyles::BindTextures(const Rendering::TextureResources& textures)
+    {
+        if (!CanBindTextures(textures))
+        {
+            return false;
+        }
+        if (!m_Textures)
+        {
+            m_Textures = &textures;
+        }
+        return true;
+    }
+
+    bool UiTextStyles::CollectBakeInputs(const StringTable& strings, float uiScale, bool bAllStyles,
+                                         Container::VariableArray<UiFontBakeInput>& out) const
+    {
+        out.clear();
+        if (!std::isfinite(uiScale))
+        {
+            return false;
+        }
+        out.reserve(m_Definitions.size());
         for (const auto& definition : m_Definitions)
         {
-            FontAtlasDesc desc;
-            desc.Faces = definition.Faces;
-            desc.PixelHeight = ComputeEffectivePx(definition.BasePx, uiScale);
-            desc.AtlasWidth = 0;
+            const uint32_t px = ComputeEffectivePx(definition.BasePx, uiScale);
+            if (!bAllStyles && GetEffectivePx(definition.Name) == px)
+            {
+                continue;
+            }
+            auto& input = out.emplace_back();
+            input.Style = definition.Name;
+            input.Desc.Faces = definition.Faces;
+            input.Desc.PixelHeight = px;
+            input.Desc.AtlasWidth = 0;
             Container::VariableArray<uint32_t> collected;
             for (const auto& prefix : definition.CharsetPrefixes)
             {
                 strings.CollectCodepoints(collected, prefix);
                 // 接頭辞間で重複した文字の整列・一意化は FontAtlas に任せる。
-                desc.Codepoints.insert(desc.Codepoints.end(), collected.begin(), collected.end());
+                auto& codepoints = input.Desc.Codepoints;
+                codepoints.insert(codepoints.end(), collected.begin(), collected.end());
             }
+        }
+        return true;
+    }
 
-            auto style = Container::MakeUnique<BakedStyle>();
-            style->Name = definition.Name;
-            style->EffectivePx = desc.PixelHeight;
-            style->Atlas = Container::MakeShared<FontAtlas>();
-            if (!style->Atlas->BuildCpu(desc, reader, &faceCache) || !style->Atlas->Upload(textures) ||
-                !style->Metrics.Bind(style->Atlas, desc, reader, &faceCache))
+    void UiTextStyles::BakeCpu(const Container::VariableArray<UiFontBakeInput>& inputs, const Asset::AssetFileReader& reader,
+                               Container::VariableArray<UiFontBakeResult>& out)
+    {
+        out.clear();
+        out.reserve(inputs.size());
+        FontFaceCache faceCache;
+        for (const auto& input : inputs)
+        {
+            auto& result = out.emplace_back();
+            result.Style = input.Style;
+            result.EffectivePx = input.Desc.PixelHeight;
+            result.Atlas = Container::MakeShared<FontAtlas>();
+            result.Metrics = Container::MakeUnique<FontAtlasTextMetrics>();
+            result.bSucceeded = result.Atlas->BuildCpu(input.Desc, reader, &faceCache) &&
+                                result.Metrics->Bind(result.Atlas, input.Desc, reader, &faceCache);
+            if (!result.bSucceeded)
             {
-                style->Atlas->Shutdown(textures);
-                LOG_WARNING("文字スタイルを構築できません。style=%s px=%u", style->Name.c_str(), style->EffectivePx);
+                LOG_WARNING("文字スタイルを構築できません。style=%s px=%u", result.Style.c_str(), result.EffectivePx);
+            }
+        }
+    }
+
+    Rendering::TextureCreateInfo UiTextStyles::MakeAtlasTextureCreateInfo(const FontAtlas& atlas)
+    {
+        Rendering::TextureCreateInfo info;
+        info.Width = atlas.GetWidth();
+        info.Height = atlas.GetHeight();
+        info.PixelFormat = Rendering::TextureCreateInfo::Format::RGBA8_UNORM;
+        info.DebugName = "CoreText.FontAtlas";
+        return info;
+    }
+
+    void UiTextStyles::ReplaceBakedStyles(Container::VariableArray<UiFontBakeResult>&& results, float uiScale,
+                                          uint64_t textureClearSerial, Container::VariableArray<UiRetiredFont>& outRetired)
+    {
+        // 焼き直しを省いたスタイルも、同じ実効画素数なら新しい倍率で等倍表示する。
+        for (const auto& definition : m_Definitions)
+        {
+            auto* style = FindBakedStyle(definition.Name);
+            if (style && style->EffectivePx == ComputeEffectivePx(definition.BasePx, uiScale) &&
+                std::none_of(results.begin(), results.end(), [&](const UiFontBakeResult& result) { return result.Style == definition.Name; }))
+            {
+                style->BakedUiScale = uiScale;
+            }
+        }
+        for (auto& result : results)
+        {
+            if (!result.bSucceeded || !result.Atlas || !result.Atlas->IsValid())
+            {
                 continue;
             }
-            LOG_INFO("文字スタイルを構築しました。style=%s px=%u atlas=%ux%u glyphs=%zu",
-                     style->Name.c_str(), style->EffectivePx, style->Atlas->GetWidth(), style->Atlas->GetHeight(),
-                     CountBakedGlyphs(*style->Atlas, desc));
-            m_BakedStyles.push_back(std::move(style));
-        }
-        m_Definitions.clear();
-        if (m_BakedStyles.empty())
-        {
-            return false;
+            auto* style = FindBakedStyle(result.Style);
+            if (style)
+            {
+                outRetired.push_back({std::move(style->Atlas)});
+                style->Cache.Clear();
+                style->Metrics->Unbind();
+            }
+            else
+            {
+                auto& added = m_BakedStyles.emplace_back(Container::MakeUnique<BakedStyle>());
+                added->Name = std::move(result.Style);
+                style = added.get();
+            }
+            style->EffectivePx = result.EffectivePx;
+            style->Atlas = std::move(result.Atlas);
+            style->TextureClearSerial = textureClearSerial;
+            style->Metrics = std::move(result.Metrics);
+            style->BakedUiScale = uiScale;
         }
         m_BakedUiScale = uiScale;
-        return true;
-#endif
     }
 
     void UiTextStyles::Shutdown(Rendering::TextureResources& textures)
@@ -197,10 +321,11 @@ namespace NorvesLib::Core::UI
         for (auto& style : m_BakedStyles)
         {
             style->Cache.Clear();
-            style->Metrics.Unbind();
+            style->Metrics->Unbind();
             style->Atlas->Shutdown(textures);
         }
         m_BakedStyles.clear();
+        m_Textures = nullptr;
         m_Definitions.clear();
         m_BakedUiScale = 0.0f;
     }
@@ -222,16 +347,54 @@ namespace NorvesLib::Core::UI
         return FindBakedStyle(style) != nullptr;
     }
 
+    bool UiTextStyles::IsTextureCurrent(const BakedStyle& style) const
+    {
+        return !m_Textures || m_Textures->GetTextureClearSerial() == style.TextureClearSerial;
+    }
+
     const FontAtlas* UiTextStyles::GetAtlas(Container::AnsiStringView style) const
     {
         const auto* baked = FindBakedStyle(style);
-        return baked ? baked->Atlas.get() : nullptr;
+        return baked && IsTextureCurrent(*baked) ? baked->Atlas.get() : nullptr;
+    }
+
+    Rendering::TextureHandle UiTextStyles::GetTextureHandle(Container::AnsiStringView style) const
+    {
+        const auto* atlas = GetAtlas(style);
+        return atlas ? atlas->GetTextureHandle() : Rendering::TextureHandle::Invalid();
+    }
+
+    bool UiTextStyles::TryGetTextureClearSerial(Container::AnsiStringView style, uint64_t& outSerial) const
+    {
+        const auto* baked = FindBakedStyle(style);
+        if (!baked)
+        {
+            return false;
+        }
+        outSerial = baked->TextureClearSerial;
+        return true;
+    }
+
+    bool UiTextStyles::TryGetCurrentTextureClearSerial(uint64_t& outSerial) const
+    {
+        if (!m_Textures)
+        {
+            return false;
+        }
+        outSerial = m_Textures->GetTextureClearSerial();
+        return true;
     }
 
     const ITextMetrics* UiTextStyles::GetMetrics(Container::AnsiStringView style) const
     {
         const auto* baked = FindBakedStyle(style);
-        return baked ? &baked->Metrics : nullptr;
+        return baked ? baked->Metrics.get() : nullptr;
+    }
+
+    float UiTextStyles::GetBakedUiScale(Container::AnsiStringView style) const
+    {
+        const auto* baked = FindBakedStyle(style);
+        return baked ? baked->BakedUiScale : 0.0f;
     }
 
     uint32_t UiTextStyles::GetEffectivePx(Container::AnsiStringView style) const
@@ -244,6 +407,6 @@ namespace NorvesLib::Core::UI
                                                  const TextLayoutSettings& settings)
     {
         auto* baked = FindBakedStyle(style);
-        return baked ? &baked->Cache.GetOrLayout(utf8, baked->Metrics, settings) : nullptr;
+        return baked ? &baked->Cache.GetOrLayout(utf8, *baked->Metrics, settings) : nullptr;
     }
 }

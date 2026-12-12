@@ -1,6 +1,6 @@
 ﻿#include "Debug/Stats.h"
+#include "Platform/PlatformFile.h"
 #include <algorithm>
-#include <filesystem>
 #include <sstream>
 
 #ifdef _WIN32
@@ -36,7 +36,7 @@ namespace NorvesLib::Debug
                 std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count());
         }
 
-        void WriteCsvString(std::ofstream &stream, const String &value)
+        void WriteCsvString(std::ostream& stream, const String& value)
         {
             stream << '"';
             for (size_t i = 0; i < value.size(); ++i)
@@ -150,23 +150,32 @@ namespace NorvesLib::Debug
 #if NORVES_ENABLE_STATS
         NorvesLib::Thread::ScopedLock lock(m_Mutex);
 
-        if (m_TraceFile.is_open())
+        if (m_TraceFile != nullptr)
         {
-            m_TraceFile.flush();
-            m_TraceFile.close();
+            std::fflush(m_TraceFile);
+            std::fclose(m_TraceFile);
+            m_TraceFile = nullptr;
         }
 
         m_TraceOutputPath = outputPath.empty() ? String("NorvesLib.trace.csv") : outputPath;
 
         try
         {
-            std::filesystem::path tracePath(m_TraceOutputPath.c_str());
-            if (tracePath.has_parent_path())
+            const StringView tracePath(m_TraceOutputPath.data(), m_TraceOutputPath.size());
+            const size_t lastSeparator = tracePath.find_last_of("/\\");
+            if (lastSeparator != StringView::npos && lastSeparator != 0)
             {
-                std::filesystem::create_directories(tracePath.parent_path());
+                // ドライブの根を相対パスに変えないよう、末尾の区切りも含める。
+                const String parent = m_TraceOutputPath.Substring(0, lastSeparator + 1);
+                if (!Core::Platform::CreateDirectories(parent).bSuccess)
+                {
+                    m_bTraceActive.Store(false, std::memory_order_release);
+                    return false;
+                }
             }
 
-            m_TraceFile.open(tracePath, std::ios::out | std::ios::trunc);
+            // Windows のテキストモードで従来どおり LF を CRLF に変換する。
+            m_TraceFile = Core::Platform::OpenFileUtf8(m_TraceOutputPath, "w");
         }
         catch (...)
         {
@@ -174,7 +183,7 @@ namespace NorvesLib::Debug
             return false;
         }
 
-        if (!m_TraceFile.is_open())
+        if (m_TraceFile == nullptr)
         {
             m_bTraceActive.Store(false, std::memory_order_release);
             return false;
@@ -197,10 +206,11 @@ namespace NorvesLib::Debug
         NorvesLib::Thread::ScopedLock lock(m_Mutex);
         m_bTraceActive.Store(false, std::memory_order_release);
 
-        if (m_TraceFile.is_open())
+        if (m_TraceFile != nullptr)
         {
-            m_TraceFile.flush();
-            m_TraceFile.close();
+            std::fflush(m_TraceFile);
+            std::fclose(m_TraceFile);
+            m_TraceFile = nullptr;
         }
 #endif
     }
@@ -493,13 +503,16 @@ namespace NorvesLib::Debug
     void StatsManager::WriteTraceHeader()
     {
 #if NORVES_ENABLE_STATS
-        if (m_TraceFile.is_open())
+        if (m_TraceFile != nullptr)
         {
-            m_TraceFile << "Type,Frame,TimestampUs,ThreadId,Category,Name,DurationMs,"
-                           "GameThreadMs,RenderPrepareMs,RenderThreadMs,RenderFrameMs,"
-                           "CPUFrameMs,GPUFrameMs,TotalFrameMs,DrawCalls,Triangles,VisibleObjects,Batches,"
-                           "RenderGraphBarriers,RenderGraphTransientAcquires,InstancedDrawCalls,"
-                           "SavedDrawCalls,CullingTimeMs,BatchingTimeMs,SkinningComputeDroppedInstances\n";
+            std::ostringstream line;
+            line << "Type,Frame,TimestampUs,ThreadId,Category,Name,DurationMs,"
+                    "GameThreadMs,RenderPrepareMs,RenderThreadMs,RenderFrameMs,"
+                    "CPUFrameMs,GPUFrameMs,TotalFrameMs,DrawCalls,Triangles,VisibleObjects,Batches,"
+                    "RenderGraphBarriers,RenderGraphTransientAcquires,InstancedDrawCalls,"
+                    "SavedDrawCalls,CullingTimeMs,BatchingTimeMs,SkinningComputeDroppedInstances\n";
+            const auto text = line.str();
+            std::fwrite(text.data(), 1, text.size(), m_TraceFile);
         }
 #endif
     }
@@ -507,82 +520,91 @@ namespace NorvesLib::Debug
     void StatsManager::WriteFrameTraceLine()
     {
 #if NORVES_ENABLE_STATS
-        if (!m_TraceFile.is_open())
+        if (m_TraceFile == nullptr)
         {
             return;
         }
 
-        m_TraceFile << "Frame,"
-                    << m_FrameProfile.FrameNumber << ','
-                    << GetTraceTimestampUs() << ','
-                    << GetCurrentProfileThreadId() << ',';
-        WriteCsvString(m_TraceFile, String("Frame"));
-        m_TraceFile << ',';
-        WriteCsvString(m_TraceFile, String("Frame"));
-        m_TraceFile << ",,"
-                    << m_FrameProfile.GameThreadTimeMs << ','
-                    << m_FrameProfile.RenderPrepareTimeMs << ','
-                    << m_FrameProfile.RenderThreadTimeMs << ','
-                    << m_FrameProfile.RenderFrameTimeMs << ','
-                    << m_FrameProfile.CPUFrameTimeMs << ','
-                    << m_FrameProfile.GPUFrameTimeMs << ','
-                    << m_FrameProfile.TotalFrameTimeMs << ','
-                    << m_FrameProfile.DrawCalls << ','
-                    << m_FrameProfile.TrianglesRendered << ','
-                    << m_FrameProfile.VisibleObjects << ','
-                    << m_FrameProfile.BatchCount << ','
-                    << m_RenderingStats.RenderGraphBarrierCount << ','
-                    << m_RenderingStats.RenderGraphTransientAcquireCount << ','
-                    << m_FrameProfile.InstancedDrawCalls << ','
-                    << m_FrameProfile.SavedDrawCalls << ','
-                    << m_FrameProfile.CullingTimeMs << ','
-                    << m_FrameProfile.BatchingTimeMs << ','
-                    << m_RenderingStats.SkinningComputeDroppedInstances << '\n';
-        m_TraceFile.flush();
+        std::ostringstream line;
+        line << "Frame,"
+             << m_FrameProfile.FrameNumber << ','
+             << GetTraceTimestampUs() << ','
+             << GetCurrentProfileThreadId() << ',';
+        WriteCsvString(line, String("Frame"));
+        line << ',';
+        WriteCsvString(line, String("Frame"));
+        line << ",,"
+             << m_FrameProfile.GameThreadTimeMs << ','
+             << m_FrameProfile.RenderPrepareTimeMs << ','
+             << m_FrameProfile.RenderThreadTimeMs << ','
+             << m_FrameProfile.RenderFrameTimeMs << ','
+             << m_FrameProfile.CPUFrameTimeMs << ','
+             << m_FrameProfile.GPUFrameTimeMs << ','
+             << m_FrameProfile.TotalFrameTimeMs << ','
+             << m_FrameProfile.DrawCalls << ','
+             << m_FrameProfile.TrianglesRendered << ','
+             << m_FrameProfile.VisibleObjects << ','
+             << m_FrameProfile.BatchCount << ','
+             << m_RenderingStats.RenderGraphBarrierCount << ','
+             << m_RenderingStats.RenderGraphTransientAcquireCount << ','
+             << m_FrameProfile.InstancedDrawCalls << ','
+             << m_FrameProfile.SavedDrawCalls << ','
+             << m_FrameProfile.CullingTimeMs << ','
+             << m_FrameProfile.BatchingTimeMs << ','
+             << m_RenderingStats.SkinningComputeDroppedInstances << '\n';
+        const auto text = line.str();
+        std::fwrite(text.data(), 1, text.size(), m_TraceFile);
+        std::fflush(m_TraceFile);
 #endif
     }
 
     void StatsManager::WriteScopeTraceLine(const ProfileEvent& event)
     {
 #if NORVES_ENABLE_STATS
-        if (!m_TraceFile.is_open())
+        if (m_TraceFile == nullptr)
         {
             return;
         }
 
-        m_TraceFile << "Scope,"
-                    << m_FrameProfile.FrameNumber << ','
-                    << GetTraceTimestampUs() << ','
-                    << event.ThreadId << ',';
-        WriteCsvString(m_TraceFile, event.Category);
-        m_TraceFile << ',';
-        WriteCsvString(m_TraceFile, event.Name);
-        m_TraceFile << ','
-                    << event.DurationMs
-                    << ",,,,,,,,,,,,,\n";
+        std::ostringstream line;
+        line << "Scope,"
+             << m_FrameProfile.FrameNumber << ','
+             << GetTraceTimestampUs() << ','
+             << event.ThreadId << ',';
+        WriteCsvString(line, event.Category);
+        line << ',';
+        WriteCsvString(line, event.Name);
+        line << ','
+             << event.DurationMs
+             << ",,,,,,,,,,,,,\n";
+        const auto text = line.str();
+        std::fwrite(text.data(), 1, text.size(), m_TraceFile);
 #endif
     }
 
     void StatsManager::WriteGPUScopeTraceLine(uint64_t frameNumber, const String& name, float durationMs)
     {
 #if NORVES_ENABLE_STATS
-        if (!m_TraceFile.is_open())
+        if (m_TraceFile == nullptr)
         {
             return;
         }
 
         // Type=GPU の行。Frame は区間を記録したフレームの番号、ThreadId は書いたスレッド（RenderThread）。
         // DurationMs より後ろの列はヘッダーの列の数に合わせて空で埋める。
-        m_TraceFile << "GPU,"
-                    << frameNumber << ','
-                    << GetTraceTimestampUs() << ','
-                    << GetCurrentProfileThreadId() << ',';
-        WriteCsvString(m_TraceFile, String("GPU"));
-        m_TraceFile << ',';
-        WriteCsvString(m_TraceFile, name);
-        m_TraceFile << ','
-                    << durationMs
-                    << ",,,,,,,,,,,,,,,,,,\n";
+        std::ostringstream line;
+        line << "GPU,"
+             << frameNumber << ','
+             << GetTraceTimestampUs() << ','
+             << GetCurrentProfileThreadId() << ',';
+        WriteCsvString(line, String("GPU"));
+        line << ',';
+        WriteCsvString(line, name);
+        line << ','
+             << durationMs
+             << ",,,,,,,,,,,,,,,,,,\n";
+        const auto text = line.str();
+        std::fwrite(text.data(), 1, text.size(), m_TraceFile);
 #else
         (void)frameNumber;
         (void)name;

@@ -7,7 +7,8 @@
 // スキン済みの体を殻ごとに描き、セル内の毛の被覆を GBuffer に書く。
 // set 0 の binding 3〜6 は長さ・流れ・密度と束・領域として読み替える。
 // P0 は画素の濡れ度（インスタンスの濡れ度 × 領域の濡れやすさ）、P1 は流れの角度。
-// 雨など環境の濡れは適用せず、暗化・彩度・粗さ・長さ・太さ・束の応答に材質の値を使う。
+// 粗さは領域の表の一つ目のローブの指数から求める。
+// 雨など環境の濡れは適用せず、暗化・彩度・粗さ低下・長さ・太さ・束の応答に材質の値を使う。
 
 layout(location = 0) in vec3 fragWorldPos;
 layout(location = 1) in vec3 fragNormal;
@@ -196,7 +197,8 @@ void main()
     albedo = mix(albedo * brightness, mvp.fur.undercoat.rgb, mvp.fur.undercoat.a * (1.0 - height));
     // 暗化・彩度低下・粗さ低下の係数には W が掛け済みなので、濡れ度の引数に s を使う。
     // kDark = 1 − WetDarken、kDesat = WetDesaturate、kWetRough = 粗さ × (1 − WetRoughness)。
-    float roughness = mvp.furShellParams.w;
+    // kWetRough の基準となる粗さは領域の一つ目のローブの指数から求める。
+    float roughness = FurStrandRoughnessFromExponent(region.lobes.z);
     albedo = SurfaceWetnessAlbedo(albedo, wetSusceptibility, 1.0 - mvp.fur.wetShading.x, mvp.fur.wetShading.y);
     roughness = SurfaceWetnessRoughness(roughness, wetSusceptibility, roughness * (1.0 - mvp.fur.wetShading.z));
     float ao = mix(mvp.fur.occlusion.x, 1.0, pow(height, mvp.fur.occlusion.y));
