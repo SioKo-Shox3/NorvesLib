@@ -8341,7 +8341,7 @@
 - notes: 選定課題 G13-S4（草による遮蔽の正本と踏み倒し・枯れ度。ロードマップ 4560 行）は推奨 (A) を採る（G5 の `G5-GR42-GRASS-FIELD-CORE`・`G5-GR44-TRAMPLE` の notes が既に (A) に合わせて決めている）: GR24 が `GrassField::QueryOcclusion` を呼び、強さの調整値は GR42 の種別の表（不透明度）と GR24 の倍率に分ける。踏み倒し（GR44）は GPU の場だけで CPU から読めないので知覚へは反映しない（`G5-GR44-TRAMPLE` の notes と同じ）。枯れ度（GR45）は反映する: G12 が描画で密度と高さを種別ごとの倍率で変える（`G12-GR45-GRASS-DRYNESS`）ので、知覚も同じ関数と倍率を通して見た目と知覚を一致させる。理由: 描画と知覚が同じ草の場を読み、見えない所は見られないが一致し、企画の回答（高い草で視界が遮られることと遠くの枯れ草が見えることの両立）を待たずに値だけで調整できる。UNCERTAIN: 枯れ度を `GrassField::QueryOcclusion` の中に入れるか GR24 の側で同じ式を掛けるかは、G12-GR45 の実装を読んで決める（二重に掛けない）。`GrassField.h` は G5 のファイルなので差分を小さくする。風: G7-S1 の推奨（GR46 の `WindParameters` と `Common/Wind.glsl`）に合わせ、G16 の GR75 が書く `WindField::SampleWind`（ロードマップ 4405 行）の名前は使わない。GR08 のフィルタ・除外・バッチは既にあるので、要件の暫定策（原点の送り出し、最近接の当たりと対象の比べ）は採らない（固体の遮蔽は G13-GR24-PERCEPTION-SERVICE）。雨音で聞こえにくくなる効果は評価器の騒音床で入る（GR116）。匂いは雨の影響を受けない（GR23 の決定事項）。閾値・係数は全部要件の仮の値で根拠は無い。試験を足す理由: 反証する契約は「草・地形・風・距離で決まった式どおりに感じ、閾値の付近で暴れない」こと。外れると敵が少し早く・遅く気づくだけで、遊んでも撮っても原因が分からず、黙って起きる。
 
 ## G13-GR24-PERCEPTION-SERVICE: 知覚者と刺激の Component・予算つきの知覚の処理・固体の遮蔽・記憶・プレイヤー向けのヒントを作り、知覚のスモークの場面を作る
-- status: blocked
+- status: todo
 - after: G13-GR24-SENSE-MODELS, G13-GR22-STEERING-MOTOR, G13-GR21-NAV-OBSTACLES, G13-GR115-GROUND-CONTACT, G12-GR09-BROADPHASE-S0S1, G12-GR09-STATIC-TREE, G12-GR09-DETACHED-COLLIDERS
 - gr: GR24
 - needs-gr: GR08, GR09
@@ -8511,7 +8511,7 @@
 - notes: ロードマップ 2880 行（共通の完了条件: 起動画面の 3 視点と metrics.json が変更前と一致し PNG を開いて見る）と 2876 行（シャッター角の筋）、絶対規則 7。トーンマップ（GR61）・前のカメラ・DOF・後処理の並び（GR62）は全シーンの描画の経路を通るので、ランチャーの全シーンを撮る。シーンの id は G5-GR30-TAA-SCENES-CHECK と同じ並び。`-GameArgs` は先頭の `--` を除いたカンマ区切り（G7-GR49-ENV-INTERFACES の notes。CaptureStartupScene.ps1:108-109）。`-OrbitRenderedFrames` は描画フレーム数の並び（CaptureStartupScene.ps1:129）。golden（RenderingGolden*）の数値の確かめは実装の項目の verify が受け持ち、ここは目で見る確かめ。性能は測らない。
 
 ## G14-GR61-LAYERS: プロファイルの重ね合わせを毎フレームのカメラの確定に入れ、場所・天候・ショットのレイヤーを結線する
-- status: blocked
+- status: todo
 - after: G14-GR61-GRADE-PASS, G14-GR62-DIRECTOR, G7-GR49-ENV-PARAMS, G7-GR49-ENV-SYSTEM, G7-GR49-ENV-INTERFACES
 - gr: GR61
 - needs-gr: GR49
@@ -8862,7 +8862,7 @@
 - notes: ロードマップ 2862 行（連番の録画は `--render-cutscene=<id>`、R8SequenceRenderer の手順を Game 側へ）と 2894 行（連番の driver の Game 側への移しは GR66 で 1 回だけ行い、GR127 はそこへラスタの蓄積を足す）、要件 `#### GR66` の設計案の 9。`needs-gr: GR02` は固定の刻みの時計（段階をまたぐ注意 4455 行の直す点。G4-GR02-FIXED-FRAME-CLOCK）が前提のため。パストレーサーの TLAS は Mesh だけでスキンの四足は写らない（要件 `#### GR127` の根拠、RenderingCoordinator.cpp の BuildFrameSnapshot）。四足の出るカットの書き出しは G14-GR127-VIDEO-EXPORT のラスタの蓄積が受け持つ。Game の撮影の既存の部品（`Game/Debug/SequenceFrameCapture.h` の PNG の連番、`FrameCaptureHdrWriter.h` の SceneColor の書き出し）は重ねて作らず使える所は使う。Test 側の float の画像への変換（`DecodeCapturedRgbaFloat`）は Library に無いので、必要なら Library へ薄い変換を足す。`R8ExrSequenceValidator` は意図したカットをポッピングとして検出する（要件のリスク）ので境界の一覧を渡す。実際の書き出しと 2 回の byte 一致・240 フレームの確かめは G14-GR66-PLAYBACK-CHECK。試験を足す理由: フレームの tick の丸めの誤差は長い連番で 1 フレームのずれになって黙って溜まる。危険地帯（撮影の要求・RenderThread との受け渡し）。評価者を通す。
 
 ## G15-GR119-WINDOW-EVENTS: 窓のフォーカス・最小化・閉じる要求をポーズの理由と終了の確認へつなぎ、音を止める
-- status: blocked
+- status: todo
 - after: G15-GR119-PAUSE-GATE, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT
 - gr: GR119
 - needs-gr: GR72
@@ -8875,7 +8875,7 @@
   - 保留中で、前の保留から上限(`CloseRequestForceExitSeconds`。既定 10 秒は根拠の無い仮の値)の内なら、確認を待たずに `RequestExit(0)`
   - そうでなければ handler に聞き、AllowExit なら `RequestExit(0)`、Defer なら保留の時刻を記録してループを続ける
   上限の内かどうかは、そのフレームの時刻と、保留を記録したフレームの時刻の差で決める(要求ごとの受信の間隔は測らず、保証もしない)。上限が 0 以下なら、保留中の次の要求は時間に関わらず `RequestExit(0)` する。
-  閉じる要求の経路(窓の記録・窓をまたぐ合計・配送)ではメモリを確保せず、確保の失敗の分岐(try/catch)を持たない。受信時刻の列・窓ごとの先頭の枠・配送の列は残さない。偽の閉じる要求は、実の要求を配り終えた後に、同じ時刻・同じ関数で配る。`--exit-after-frames` などの自動の終了は今のまま。
+  閉じる要求の経路(窓の記録・窓をまたぐ合計・配送)ではメモリを確保せず、確保の失敗の分岐(try/catch)を持たない。ログの出力も配送の中に置かない(偽の要求の通知を含む)。出すなら、そのフレームの実と偽の要求を配り終えた後に、応答ごとの回数のような固定長の値から 1 回だけ出す。受信時刻の列・窓ごとの先頭の枠・配送の列は残さない。偽の閉じる要求は、実の要求を配り終えた後に、同じ時刻・同じ関数で配る。`--exit-after-frames` などの自動の終了は今のまま。
   (3) フォーカスの喪失では、設定 `bPauseOnFocusLoss`(既定 true。BootConfig)に従って FocusLost を積み、復帰で外す。入力の解除は `InputSystem::ReleaseAll` のまま。最小化で Minimized を積み、復元で外す。Menu の理由は自動で外さない。
   (4) Audio のモジュールが `OnPauseStateChanged` を受ける。FocusLost か Minimized のときは全体を一時停止する。Menu だけのときは、SoundSystem の世界の音の区分だけを止めて UI の音は鳴らす。
   (5) 開発用の引数 `--simulate-focus-loss-at-frame=<n>`・`--simulate-minimize-at-frame=<n>`・`--simulate-close-request-at-frame=<n>` が、同じ経路へ偽の出来事を入れる。偽のフォーカスの喪失の間は、OS の入力を窓の入口で止める。
