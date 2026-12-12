@@ -56,6 +56,8 @@ namespace NorvesLib::Core::UI
         /// 一つでも焼ければ成功。構築後に再び呼ぶには先に登録元を渡して Shutdown する。
         bool Build(const Asset::AssetFileReader& reader, Rendering::TextureResources& textures,
                    const StringTable& strings, float uiScale, Container::AnsiStringView jsonPath = kDefaultJsonPath);
+        /// 文字のテクスチャの登録先を設定する。別の登録先が設定済みなら変更せず false を返す。
+        bool BindTextures(const Rendering::TextureResources& textures);
         /// GameThread で入力を集める。bAllStyles が false なら実効画素数が変わらないスタイルを省く。
         bool CollectBakeInputs(const StringTable& strings, float uiScale, bool bAllStyles,
                                Container::VariableArray<UiFontBakeInput>& out) const;
@@ -77,6 +79,10 @@ namespace NorvesLib::Core::UI
         const FontAtlas* GetAtlas(Container::AnsiStringView style) const;
         /// 資源の消去で登録が消えた atlas は、焼き直して差し替えるまで無効なハンドルを返す。
         Rendering::TextureHandle GetTextureHandle(Container::AnsiStringView style) const;
+        /// スタイルの atlas を登録した時の資源の消去番号を取得する。
+        bool TryGetTextureClearSerial(Container::AnsiStringView style, uint64_t& outSerial) const;
+        /// 登録先の現在の消去番号を取得する。登録先がなければ false を返す。
+        bool TryGetCurrentTextureClearSerial(uint64_t& outSerial) const;
         const ITextMetrics* GetMetrics(Container::AnsiStringView style) const;
         uint32_t GetEffectivePx(Container::AnsiStringView style) const;
         /// 結果は同じスタイルへの次の Layout、差し替え、または Shutdown まで有効。未構築なら nullptr。

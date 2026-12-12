@@ -43,10 +43,12 @@ namespace NorvesLib::Core::UI
         UiFontService(const UiFontService&) = delete;
         UiFontService& operator=(const UiFontService&) = delete;
 
-        /// 描画先に結び、登録先と描画済みフレーム数の取得元をそろえる。描画先がなければ焼き直しを行わない。
+        /// 描画先に結び、登録先と描画済みフレーム数の取得元をそろえる。
+        /// 結び付け済みの場合、描画先がない場合、スタイルの登録先が異なる場合は false を返す。
+        /// 結び直すには先に Shutdown を呼ぶ。
         /// 文字列表があれば言語変更を購読し、現在の atlas を焼いた倍率として bakedUiScale を記録する。
         /// スタイル定義が空なら焼き直しを行わない。
-        void Bind(const UiFontServiceDesc& desc, UiTextStyles& styles, float bakedUiScale);
+        bool Bind(const UiFontServiceDesc& desc, UiTextStyles& styles, float bakedUiScale);
         /// 言語変更の購読を解除し、実行中の CPU 焼きを待って、到着済みで未反映のテクスチャと解放待ちの旧 atlas をすぐに手放す。
         /// Bind で結んだ登録先を使い、終了後に届いたハンドルは呼び戻し側で手放す。複数回呼び出せる。
         void Shutdown();

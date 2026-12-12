@@ -172,6 +172,10 @@ namespace NorvesLib::Core::UI
         const float originY = boxPx.Y + (boxPx.Height - layout->SizePx.y * ratio) * params.VerticalAlign;
         const bool nativeSize = ratio == 1.0f;
         UiQuad quad;
+        if (!ctx.TextStyles->TryGetTextureClearSerial(params.Style, quad.TextureClearSerial))
+        {
+            return {};
+        }
         quad.Texture = texture;
         quad.Category = UiDrawCategory::Text;
         quad.Sampler = nativeSize ? Rendering::BoardSampler::Point : Rendering::BoardSampler::LinearClamp;

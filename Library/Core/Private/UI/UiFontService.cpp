@@ -24,6 +24,7 @@ namespace NorvesLib::Core::UI
             float UiScale;
             Container::VariableArray<UiFontBakeInput> Inputs;
             Container::VariableArray<UiFontBakeResult> Results;
+            uint64_t StartTextureClearSerial = 0;
             uint64_t TextureCancelSerial = 0;
             uint64_t TextureClearSerial = 0;
             // 受付が閉じていて拒否された要求があれば、再開後に全スタイルを焼き直す。
@@ -106,15 +107,24 @@ namespace NorvesLib::Core::UI
         Shutdown();
     }
 
-    void UiFontService::Bind(const UiFontServiceDesc& desc, UiTextStyles& styles, float bakedUiScale)
+    bool UiFontService::Bind(const UiFontServiceDesc& desc, UiTextStyles& styles, float bakedUiScale)
     {
-        Shutdown();
+        if (m_State)
+        {
+            LOG_WARNING("文字の焼き直しはすでに描画先に結び付けられています。結び直す前に Shutdown を呼んでください");
+            return false;
+        }
         if (!desc.RenderWorld)
         {
             LOG_WARNING("文字の焼き直しに使う描画先がないため、起動時の atlas のまま焼き直しません");
-            return;
+            return false;
         }
         auto* textures = &desc.RenderWorld->GetRenderResources().Textures();
+        if (!styles.BindTextures(*textures))
+        {
+            LOG_WARNING("文字スタイルのテクスチャの登録先が描画先と異なるため、文字の焼き直しを開始できません");
+            return false;
+        }
         auto lifetime = Container::MakeShared<UploadLifetime>(this, textures);
         m_State = Container::MakeUnique<State>(desc, styles, textures, std::move(lifetime), bakedUiScale,
                                                textures->GetTextureClearSerial());
@@ -123,6 +133,7 @@ namespace NorvesLib::Core::UI
         {
             desc.Strings->OnLanguageChanged.Add(this, &UiFontService::HandleLanguageChanged);
         }
+        return true;
     }
 
     void UiFontService::SetDebounceSeconds(float seconds)
@@ -207,7 +218,15 @@ namespace NorvesLib::Core::UI
             if (state.BakeTask->IsCompleted() || state.BakeTask->IsCanceled())
             {
                 state.BakeTask.reset();
-                QueueTextures();
+                if (state.Bake->StartTextureClearSerial != state.Textures->GetTextureClearSerial())
+                {
+                    state.DiscardTextureRequests();
+                    state.RequestRebuild(true);
+                }
+                else
+                {
+                    QueueTextures();
+                }
             }
         }
         else if (state.Bake && state.PendingTextures > 0 &&
@@ -266,6 +285,7 @@ namespace NorvesLib::Core::UI
         }
 
         state.Bake = Container::MakeShared<FontBake>(state.Desc.Reader, state.TargetUiScale, std::move(inputs));
+        state.Bake->StartTextureClearSerial = state.Textures->GetTextureClearSerial();
         auto task = Thread::Task::Create([bake = state.Bake]
         {
             UiTextStyles::BakeCpu(bake->Inputs, bake->Reader, bake->Results);

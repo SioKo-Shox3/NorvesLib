@@ -170,7 +170,15 @@ namespace NorvesLib::Core::UI
     {
         if (m_bInitialized)
         {
-            m_DrawList.AppendTo(outProxies);
+            uint64_t serial;
+            if (m_TextStyles.TryGetCurrentTextureClearSerial(serial))
+            {
+                m_DrawList.AppendTo(outProxies, serial);
+            }
+            else
+            {
+                m_DrawList.AppendTo(outProxies);
+            }
             if (m_Fade.IsVisible())
             {
                 // ゲームが積んだクリップやグループの不透明度を全画面フェードに適用しない。

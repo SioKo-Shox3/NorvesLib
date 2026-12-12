@@ -187,6 +187,15 @@ namespace NorvesLib::Core::UI
 #endif
     }
 
+    bool UiTextStyles::BindTextures(const Rendering::TextureResources& textures)
+    {
+        if (!m_Textures)
+        {
+            m_Textures = &textures;
+        }
+        return m_Textures == &textures;
+    }
+
     bool UiTextStyles::CollectBakeInputs(const StringTable& strings, float uiScale, bool bAllStyles,
                                          Container::VariableArray<UiFontBakeInput>& out) const
     {
@@ -339,6 +348,27 @@ namespace NorvesLib::Core::UI
     {
         const auto* atlas = GetAtlas(style);
         return atlas ? atlas->GetTextureHandle() : Rendering::TextureHandle::Invalid();
+    }
+
+    bool UiTextStyles::TryGetTextureClearSerial(Container::AnsiStringView style, uint64_t& outSerial) const
+    {
+        const auto* baked = FindBakedStyle(style);
+        if (!baked)
+        {
+            return false;
+        }
+        outSerial = baked->TextureClearSerial;
+        return true;
+    }
+
+    bool UiTextStyles::TryGetCurrentTextureClearSerial(uint64_t& outSerial) const
+    {
+        if (!m_Textures)
+        {
+            return false;
+        }
+        outSerial = m_Textures->GetTextureClearSerial();
+        return true;
     }
 
     const ITextMetrics* UiTextStyles::GetMetrics(Container::AnsiStringView style) const
