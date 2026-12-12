@@ -191,6 +191,10 @@ namespace NorvesLib::Modules::Cinematic
         if (m_SequenceFrame != 0)
         {
             unscaledDeltaSeconds = bRepeatSequenceFrame ? 0.0f : m_SequenceFrameDurationSeconds;
+            if (m_Shots.empty() && !m_bGameCameraSubmitted && m_bHasGameCamera)
+            {
+                m_bGameCameraSubmitted = true;
+            }
         }
         m_LastCommittedSequenceFrame = m_SequenceFrame;
 
@@ -221,7 +225,8 @@ namespace NorvesLib::Modules::Cinematic
 
         const bool hasTarget = !m_Shots.empty() || m_bGameCameraSubmitted;
         m_bGameCameraSubmitted = false;
-        if (!hasTarget && !IsBlending())
+        const bool bCanReuseLastOutput = m_SequenceFrame != 0 && !m_bHasGameCamera && m_bHasOutput;
+        if (!hasTarget && !IsBlending() && !bCanReuseLastOutput)
         {
 #if NORVES_BUILD_DEVELOPMENT
             m_bWrotePreviousCommit = false;

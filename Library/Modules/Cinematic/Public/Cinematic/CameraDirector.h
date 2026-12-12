@@ -51,11 +51,13 @@ namespace NorvesLib::Modules::Cinematic
         void SetFocusContext(const FocusContext& context) { m_FocusContext = context; }
         /// パストレーサーの連番(CameraProxy::SequenceFrame)。同じ値の間は描画側が同じフレームとして累積する。
         /// 番号が変わった Commit でだけ frameDurationSeconds 秒進める。0 を指定すると通常の時間に戻る。
+        /// 連番中にショットもゲームカメラの提出もないときは、保持しているゲームカメラを確定する。
+        /// ゲームカメラを一度も受け取っていなければ、前の出力があるときに限り、その出力を使う。
         void SetSequenceFrame(uint64_t frame, float frameDurationSeconds);
         /// 現在の連番を返す。連番を使わないときは 0。
         [[nodiscard]] uint64_t GetSequenceFrame() const { return m_SequenceFrame; }
 
-        /// フレームの最後に一度呼ぶ。入力も遷移もないフレームでは描画側のカメラを保つ。
+        /// フレームの最後に一度呼ぶ。通常再生で入力も遷移もないフレームでは描画側のカメラを保つ。
         /// 同じフレームに SubmitGameCamera を複数回呼んだ場合は最後の提出だけを取り込み、上書きされた提出は数えない。
         /// SubmitGameCameraImmediate で即時に書いた入力はその時点で取り込み、同じ入力を Commit で二度数えない。
         /// ゲームカメラの提出前にショットだけで初出力するときは、0 にそれまでの Cut() とショットのカットの回数を足して始める。

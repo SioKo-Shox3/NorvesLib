@@ -15597,3 +15597,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: G14-GR66-PLAYBACK-CHECK で、`Scripts/RenderCutscene.ps1 -Scene outdoor -Cutscene showcase_outdoor` を回し、manifest のカットの境界の行がフレーム 48 を指すこと、フレーム 47→48 で前のフレームの残像が出ないこと、72〜77 のブレンドが連続に動くことを見る。
 - Next: G14-GR66-PLAYBACK-CHECK（実際の書き出しと 2 回の byte 一致・240 フレームの確かめ）。
 - U14 連番の driver の撮影条件・刻みの照合・単一スレッドの要求・失敗時の終了を直す(評価の差し戻し): 着地(直し 0 回)
+- U15 連番の再生中、ショットの無いフレームでもカメラを確定して SequenceFrame と CutSerial を描画へ届ける(評価の差し戻し): 着地(直し 0 回)
