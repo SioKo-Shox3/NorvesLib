@@ -13231,3 +13231,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、窓の × で終わる（既定の handler は AllowExit）。`--simulate-close-request-at-frame=<n>` で起動すると n フレームで閉じる要求が入り、同じく終わる。
 - Next: ランナーの評価者の反証（IWindow・IApplication の Public API が変わったので危険地帯）。
 - Notes: 既知の限界: 閉じる要求の時刻は要求ごとには測らず、メッセージを回した後にフレームごとに 1 回測った値でまとめて扱う。WM_CLOSE はスレッドがメッセージを回して DefWindowProc が SC_CLOSE を処理したときにしか届かないので、1 回の回しの中の要求どうしの差は ms の単位で、上限（既定 10 秒）よりずっと短い。そのため同じフレームに 2 件届いて 1 件目が Defer なら、2 件目は上限の内として確認を待たずに終える。回数は `WM_CLOSE` を受けた窓の後片付け（`WM_NCDESTROY`）で 0 に戻すので、登録を外す前に破棄した窓の取り出していない要求は捨てる。
+- U12 Game の起動シーンの判定で未定義の option を使うログ 2 行を直し、Debug の Game のビルドを通す: 着地(直し 0 回)

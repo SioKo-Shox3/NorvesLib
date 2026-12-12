@@ -5336,12 +5336,12 @@ namespace Game
         {
             if (!m_StartupSceneId.empty() || !m_StartupSceneView.empty())
             {
-                LOG_ERROR("--scene・--scene-view は %s と併用できません", option);
+                LOG_ERROR("--scene・--scene-view は %s と併用できません", "--ai-nav-smoke");
                 return false;
             }
             if (m_SceneCycle.IsEnabled())
             {
-                LOG_ERROR("--scene-cycle-smoke は %s と併用できません", option);
+                LOG_ERROR("--scene-cycle-smoke は %s と併用できません", "--ai-nav-smoke");
                 return false;
             }
             return true;
