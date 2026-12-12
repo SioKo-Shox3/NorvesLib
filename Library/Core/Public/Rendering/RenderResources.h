@@ -112,6 +112,25 @@ namespace NorvesLib::Core::Rendering
         uint32_t LoadTextureAsync(const Container::String &path,
                                   NorvesLib::Core::Delegate<void, TextureHandle> callback = {},
                                   TextureColorEncoding colorEncoding = TextureColorEncoding::Default);
+        /// CPU の画素からテクスチャを作る要求を積む。GameThread がアセットの GPU の窓の外で作成するのを防ぐ。
+        /// 非圧縮の色形式の 2D（TextureType::Texture2D）で、レンダーターゲットや深度ステンシルには使わない。
+        /// 部分常駐を使わず、ミップ 0 の画素だけを渡す。幅・高さは 1 以上、深さと配列の要素数は 1 とする。
+        /// ミップ数は 1 以上、幅と高さの大きい方から作れる段数（floor(log2(max(Width, Height))) + 1）以下とする。
+        /// 行と画像 1 枚のバイト数は uint32_t に収まり、画素列の長さは幅 × 高さ × 1 画素のバイト数に等しいこと。
+        /// FlushCompletedTextureLoads が窓の中で作成し、onReady を 1 回呼ぶ。作成に失敗したときは無効なハンドルを渡す。
+        /// 作成した匿名テクスチャは所有者が ReleaseTexture で手放す。保留中の要求は GetPendingAsyncLoadCount に数える。
+        /// 受け付けなければ 0 を返す。受付拒否、シャットダウン、資源の消去で取り消した要求の onReady は呼ばない。
+        uint32_t CreateTextureAsyncFromPixels(const TextureCreateInfo &createInfo,
+                                              Container::VariableArray<uint8_t> pixels,
+                                              NorvesLib::Core::Delegate<void, TextureHandle> onReady);
+        /// 受付が閉じている間に呼び出し側が重い前処理を始めずに済むよう、現在の受付状態を返す。
+        [[nodiscard]] bool IsAcceptingAsyncTextureRequests() const;
+        /// 保留の要求を onReady なしで破棄しうる閉鎖（シャットダウン・資源の消去）のたびに増える。
+        /// 要求を出した後に値が変わったら、まだ届いていない onReady は来ないものとして扱ってよい。
+        [[nodiscard]] uint64_t GetAsyncTextureCancelSerial() const;
+        /// ClearAllResources のたびに増える。登録時と今の値が違えば、そのテクスチャの登録は消えている。
+        /// ハンドルの番号は使い回さないので、登録の消えたハンドルの ReleaseTexture は何もしない。
+        [[nodiscard]] uint64_t GetTextureClearSerial() const;
         uint32_t FlushCompletedTextureLoads();
         uint32_t GetPendingAsyncLoadCount() const;
 
@@ -498,7 +517,6 @@ namespace NorvesLib::Core::Rendering
             const Container::String& assetRoot,
             Container::TSharedPtr<const Asset::AssetSystem> candidate);
 
-        void ClearAllResources();
         void CleanupUnusedResources();
         ResourceStats GetResourceStats() const;
 
@@ -535,6 +553,9 @@ namespace NorvesLib::Core::Rendering
         friend struct TextureAssetRuntimeShutdownTestAccess;
 
         struct Impl;
+
+        // 描画中に資源を消さないよう、RenderThread を停止した後の Shutdown だけが呼ぶ。
+        void ClearAllResources();
 
         TextureAssetRuntime* GetTextureAssetRuntimeForTesting();
         ModelAssetRuntime* GetModelAssetRuntimeForTesting();
