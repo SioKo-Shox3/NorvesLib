@@ -54,6 +54,7 @@ namespace NorvesLib::Core::UI
         /// スタイル定義だけを読む。構築済みのスタイルがあれば false を返す。
         bool ParseJson(const Container::String& jsonText);
         /// 一つでも焼ければ成功。構築後に再び呼ぶには先に登録元を渡して Shutdown する。
+        /// 別のテクスチャ登録先が設定済みなら false を返す。
         bool Build(const Asset::AssetFileReader& reader, Rendering::TextureResources& textures,
                    const StringTable& strings, float uiScale, Container::AnsiStringView jsonPath = kDefaultJsonPath);
         /// 文字のテクスチャの登録先を設定する。別の登録先が設定済みなら変更せず false を返す。
@@ -111,6 +112,8 @@ namespace NorvesLib::Core::UI
 
         bool ReadStyles(const JsonValue& root);
         BakedStyle* FindBakedStyle(Container::AnsiStringView name) const;
+        /// テクスチャの登録先が未設定か、指定した登録先と同じなら true を返す。
+        bool CanBindTextures(const Rendering::TextureResources& textures) const;
         bool IsTextureCurrent(const BakedStyle& style) const;
         const Rendering::TextureResources* m_Textures = nullptr;
         Container::VariableArray<StyleDefinition> m_Definitions;

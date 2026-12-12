@@ -517,7 +517,6 @@ namespace NorvesLib::Core::Rendering
             const Container::String& assetRoot,
             Container::TSharedPtr<const Asset::AssetSystem> candidate);
 
-        void ClearAllResources();
         void CleanupUnusedResources();
         ResourceStats GetResourceStats() const;
 
@@ -554,6 +553,9 @@ namespace NorvesLib::Core::Rendering
         friend struct TextureAssetRuntimeShutdownTestAccess;
 
         struct Impl;
+
+        // 描画中に資源を消さないよう、RenderThread を停止した後の Shutdown だけが呼ぶ。
+        void ClearAllResources();
 
         TextureAssetRuntime* GetTextureAssetRuntimeForTesting();
         ModelAssetRuntime* GetModelAssetRuntimeForTesting();

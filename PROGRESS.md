@@ -15529,3 +15529,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 未実施: done-when の試験は、試験を作らない決まりにより作っていない。撮影・起動の確かめは回さない決まり。
 - 人が見るときの見どころ: 前の記録と同じ（Label を描く画面で言語や UiScale を替え、切り替えの間も白い四角が出ないこと）。加えて、描画資源の消去（`ClearAllResources`）の直後のフレームで、文字が白い四角にならずに消え、焼き直しの後に戻ること。
 - Next: ランナーの評価者の反証（危険地帯: アセットの読み込みと Resource の寿命）。評価の差分の起点は 5a1e36be2。
+- U12 資源の一括消去を private にし、文字スタイルの Build でも登録先を照合する(人の判断で閉じる範囲): 着地(直し 0 回)

@@ -137,6 +137,11 @@ namespace NorvesLib::Core::UI
             LOG_WARNING("文字スタイルを再構築する前に Shutdown を呼んでください");
             return false;
         }
+        if (!CanBindTextures(textures))
+        {
+            LOG_WARNING("文字スタイルには別のテクスチャ登録先が設定されています。登録先を変えるには先に Shutdown を呼んでください");
+            return false;
+        }
         if (!std::isfinite(uiScale))
         {
             LOG_WARNING("文字スタイルの UI 倍率には有限値が必要です。uiScale=%g", uiScale);
@@ -187,13 +192,22 @@ namespace NorvesLib::Core::UI
 #endif
     }
 
+    bool UiTextStyles::CanBindTextures(const Rendering::TextureResources& textures) const
+    {
+        return !m_Textures || m_Textures == &textures;
+    }
+
     bool UiTextStyles::BindTextures(const Rendering::TextureResources& textures)
     {
+        if (!CanBindTextures(textures))
+        {
+            return false;
+        }
         if (!m_Textures)
         {
             m_Textures = &textures;
         }
-        return m_Textures == &textures;
+        return true;
     }
 
     bool UiTextStyles::CollectBakeInputs(const StringTable& strings, float uiScale, bool bAllStyles,
