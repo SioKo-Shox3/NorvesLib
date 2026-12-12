@@ -15586,3 +15586,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U9 プレイヤー・CutsceneMode・CameraDirector に外から時刻を決める口と SequenceFrame の刻印を足す: 着地(直し 0 回)
 - U10 Game に連番の書き出しの部品(SceneColor の float 化・manifest・フレームの記録)を足す: 着地(直し 0 回)
 - U11 CinematicShowcase に屋外の場面 outdoor と毎フレームの env の口を足す(U4 の切り直し): 着地(直し 0 回)
+- U13 Cinematic に連番の計画 CutsceneSequencePlan を足す(U8 の切り直し): 着地(直し 0 回)
