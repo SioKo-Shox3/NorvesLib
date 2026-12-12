@@ -31,6 +31,10 @@ namespace NorvesLib::Core::UI
 
         bool bPausesSimulation = false;
         bool bBlocksInput = false;
+        /// ポインタで操作する画面はこの印を立てる。立てない画面の部品は方向キー・パッド・Tab で操作する。
+        /// 非モーダルでどの画面もこの印を立てていないときは、OS のカーソルが見えていても、
+        /// その位置で hover・フォーカスの移動・入力の取り込みをしない。
+        /// モーダル（bBlocksInput）中はこの印にかかわらず入力を取り込む。
         bool bShowsCursor = false;
     };
 } // namespace NorvesLib::Core::UI
