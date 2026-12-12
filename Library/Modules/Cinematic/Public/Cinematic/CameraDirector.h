@@ -26,8 +26,8 @@ namespace NorvesLib::Modules::Cinematic
     };
 
     /// GameThread 専用。最後に押されたショットを評価し、フレームのカメラを確定する。
-    /// ゲームカメラをそのまま出力するときも、CutSerial だけは入力とのビット一致の例外で、Director の通し番号を書く。
-    /// Cut()、時間 0 の PushShot / ReleaseShot によるショットの切り替え、取り込んだ入力の CutSerial が前回と異なる場合に、それぞれ 1 増える。
+    /// ゲームカメラをそのまま出力するときも、CutSerial と SequenceFrame には Director の値を書く。
+    /// CutSerial は Cut()、時間 0 の PushShot / ReleaseShot によるショットの切り替え、取り込んだ入力の CutSerial が前回と異なる場合に、それぞれ 1 増える。
     /// 描画側が見るのは前フレームからの変化だけなので、出力の番号は入力の値と一致しなくてもよい。
     class CameraDirector
     {
@@ -49,6 +49,11 @@ namespace NorvesLib::Modules::Cinematic
         /// 例えば初回に 7 を提出し、同じフレームで Cut() を 1 回呼んで Commit すると 8 を出力する。
         void Cut();
         void SetFocusContext(const FocusContext& context) { m_FocusContext = context; }
+        /// パストレーサーの連番(CameraProxy::SequenceFrame)。同じ値の間は描画側が同じフレームとして累積する。
+        /// 番号が変わった Commit でだけ frameDurationSeconds 秒進める。0 を指定すると通常の時間に戻る。
+        void SetSequenceFrame(uint64_t frame, float frameDurationSeconds);
+        /// 現在の連番を返す。連番を使わないときは 0。
+        [[nodiscard]] uint64_t GetSequenceFrame() const { return m_SequenceFrame; }
 
         /// フレームの最後に一度呼ぶ。入力も遷移もないフレームでは描画側のカメラを保つ。
         /// 同じフレームに SubmitGameCamera を複数回呼んだ場合は最後の提出だけを取り込み、上書きされた提出は数えない。
@@ -70,6 +75,7 @@ namespace NorvesLib::Modules::Cinematic
             CameraShotState State;
             FocusController Focus;
             double TimeSeconds = 0.0;
+            double HandheldSampleSeconds = 0.0;
         };
 
         struct Transition
@@ -83,7 +89,7 @@ namespace NorvesLib::Modules::Cinematic
 
         void ConsumeInputCutSerial(uint32_t input);
         void BeginTransition(const BlendSpec& spec, bool bFromPassThrough = false);
-        Core::Rendering::CameraProxy EvaluateShot(Shot& shot, float dt);
+        Core::Rendering::CameraProxy EvaluateShot(Shot& shot, float dt, bool bRepeatSequenceFrame);
 
         Core::Rendering::CameraProxy m_GameCamera;
         bool m_bGameCameraSubmitted = false;
@@ -93,6 +99,9 @@ namespace NorvesLib::Modules::Cinematic
         Transition m_Transition;
         Core::Rendering::CameraProxy m_LastOutput;
         bool m_bHasOutput = false;
+        uint64_t m_SequenceFrame = 0;
+        uint64_t m_LastCommittedSequenceFrame = 0;
+        float m_SequenceFrameDurationSeconds = 0.0f;
         uint32_t m_CutSerial = 0;
         uint32_t m_PendingCutCount = 0;
         uint32_t m_LastInputCutSerial = 0;
