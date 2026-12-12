@@ -14129,3 +14129,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 非正規化数（|x| < 1.2e-38）の座標とセルの大きさは正確な floor を求めずセル 0 とする。GPU は非正規化数を 0 に切り捨てることがあり、切り捨てた座標は ±0 でセル 0 に入るので、正確な floor にすると負の非正規化数で CPU が -1・GPU が 0 と食い違う。今の規定なら CPU と GLSL がどの入力のビット列でも同じセルを返す。done-when の (5) の試験（`RandomStreamTest`・`RandomHashTest`・`RandomHashVulkanTest`）は、試験を作らない・回さない決まりにより外した。
 - U5 BootConfig に起動の前の確かめの口を足し、AppLauncher で初期化の前に呼ぶ(U1 の切り直し): 着地(直し 0 回)
 - U6 Store の中身(NorvesStoreDomain)と実績の対応表、何もしないバックエンド(U2 の切り直し): 着地(直し 0 回)
+- U3 Store のモジュール(NorvesModule_Store)・起動の前の確かめの方針・オーバーレイのポーズ: 着地(直し 1 回)

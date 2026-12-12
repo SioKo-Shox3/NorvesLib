@@ -3,11 +3,13 @@ set(STORE_PUBLIC_HEADERS
     Public/Store/StoreTypes.h
     Public/Store/IStoreService.h
     Public/Store/StoreAchievementTable.h
+    Public/Store/StorePreflight.h
 )
 
 add_library(NorvesStoreDomain STATIC
     ${STORE_PUBLIC_HEADERS}
     Private/Store/StoreAchievementTable.cpp
+    Private/Store/StorePreflight.cpp
     Private/Store/StoreBackend.h
     Private/Store/NullStoreBackend.h
     Private/Store/NullStoreBackend.cpp
@@ -23,6 +25,23 @@ target_compile_features(NorvesStoreDomain PRIVATE cxx_std_23)
 
 get_target_property(store_domain_sources NorvesStoreDomain SOURCES)
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${store_domain_sources})
+
+# ストアサービスをエンジンのモジュールとして登録する。
+add_library(NorvesModule_Store STATIC
+    Public/Store/IStoreModule.h
+    Private/Store/StoreModule.cpp
+    Private/Store/StoreOverlayPauseLink.h
+    Private/Store/StoreOverlayPauseLink.cpp
+)
+target_link_libraries(NorvesModule_Store PUBLIC NorvesStoreDomain)
+target_include_directories(NorvesModule_Store
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/Public
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Private
+)
+target_compile_features(NorvesModule_Store PRIVATE cxx_std_23)
+
+get_target_property(store_module_sources NorvesModule_Store SOURCES)
+source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${store_module_sources})
 
 # 共通処理からストアの SDK や個別の実装への依存を検出する。
 get_target_property(store_domain_links NorvesStoreDomain LINK_LIBRARIES)
