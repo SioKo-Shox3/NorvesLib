@@ -15655,3 +15655,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証（危険地帯: アセットの読み込みと Resource の寿命）。評価の差分の起点は 5a1e36be2。
 - U18 台本の manifest 照合に frame_duration・ticks_per_frame と、重なる範囲のカットの有無の一致を足す(人の判断で再開): 着地(直し 0 回)
 - U19 連番の書き出し中はスキップと一時停止の入力・外部のスキップを止め、Advance の時間切れと再生の予定外の終わりで失敗させる(人の判断で再開): 着地(直し 1 回)
+## G14-GR66-SEQUENCE 人の判断で再開した分の仕上げ（2026-12-13、run 20261213-045405 の反復 2、完了）
+- Done: 判断役の指示の順に直した。台本の manifest の照合に `frame_duration`（`1/<fps>`）と `ticks_per_frame`（`48000/<fps>`）を足し、範囲が重なる manifest どうしで重なったフレームのカットの有無が食い違えば `check_exit=1` にする（ebc190143）。連番の書き出し中はスキップと一時停止の入力・外部からのスキップを CutsceneGameMode へ結ばず、Advance の段も描画回数の上限で時間切れにし、カットシーンの再生が予定外に終わったら（finished・skipped・aborted）driver が `playback_ended` の失敗で終了コード 1 で Game を終える（71464f8fd）。done-when (3) の照合は (a)〜(d) のとおり。
+- 確かめ: `units.mjs verify` で verify の 3 本を回し、すべて終了コード 0。`cmake --build build --config Debug --target Game -- /m:1` は `build\Game\Debug\Game.exe` までリンク（`.harness/relay/G14-GR66-SEQUENCE.verify/verify-1.txt`）。台本の構文の検査と fixture の JSON の読み込みは出力なし（同 `verify-2.txt`・`verify-3.txt`）。
+- 未実施: done-when が作らないと決めた試験と検査の受け渡しは作っていない。撮影・起動の確かめは回さない決まり。
+- 既知の限界: manifest の照合は done-when (3) の (a)〜(d) に限る。手で書き換えた・壊した manifest や、出力先に置いた別用途のファイルへの頑健さは含めていない。
+- 人が見るときの見どころ: G14-GR66-PLAYBACK-CHECK で `Scripts/RenderCutscene.ps1 -Scene outdoor` を回し、要約の `cut_mismatch_frames=0`・`uncovered_frames=0`・`check_exit=0` と、ログに `CUTSCENE_SEQUENCE stage=done` が出て終了コード 0 で終わることを見る。書き出し中にスキップのキーを長押ししても再生が飛ばないこと。
+- Next: ランナーの評価者の反証（危険地帯: 撮影の要求と RenderThread との受け渡し）。その後 G14-GR66-PLAYBACK-CHECK。
