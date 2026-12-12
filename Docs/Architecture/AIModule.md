@@ -341,7 +341,7 @@ intensity = 1 - exp(-amount)
 ```
 
 `WindFactor` は音源から聞き手へ向かう水平風の成分で増減し、設定の上下限に収める。雨音によるマスキングは、音響評価器の騒音床と受音レベルから求める。音クラスがマスキング免除（`bExemptFromMasking`）なら `MaskingFactor = 1` とし、騒音床は結果の `NoiseFloorDb` に記録する。
-`amount >= 1` で可聴とし、量が大きいほど音源方向の誤差の上限は小さくなる。
+`HearingModel` は `amount >= 1` のとき `bAudible` を真とし、聴覚量が大きいほど音源方向の誤差の上限を小さくする。知覚者とプレイヤー向けのヒントは、`intensity` に聞き手の聴覚感度を掛けた強さが `stimulus.minHearingStrength` 以上なら、`bAudible` にかかわらず音を刺激として採る。
 
 **嗅覚（`SmellModel`）。** 源の強さを `S`、水平距離を `d` とする。平滑化した水平風速の `smoothstep` を重みに、無風の濃さ `S * exp(-d / Lcalm)` と次の風の分布を補間する。風下方向の符号付き距離を `a`、風の軸からの横距離を `c` とする。匂いの濃さは雨の影響を受けない。
 
@@ -376,12 +376,20 @@ a = clamp(a + (Gain * I * Sensitivity - Decay * (1 - I)) * dt, 0, 1)
 
 ### 固定ステップと予算
 
-1. `AIModule::PreFixedTick` は動的障害物の更新、操舵の `BeginStep`、経路探索の `RunBudget`、操舵の `Compute` の順に進み、最後に `PerceptionService::Step(dt)` を呼ぶ。サービスは刺激源の位置・姿勢・匂い・接地面と、聞き手の目の位置・向き・感度を集める。刺激源の XZ 座標で `UniformGridHash` を作り、視覚の最大距離、聴覚の最大探索半径、聞き手の感度から求めた嗅覚の探索半径のうち、最も大きい半径で近傍の刺激源を引く。
+1. `AIModule::PreFixedTick` は動的障害物の更新、操舵の `BeginStep`、経路探索の `RunBudget`、操舵の `Compute` の順に進み、最後に `PerceptionService::Step(dt)` を呼ぶ。サービスは刺激源の位置・姿勢・匂い・接地面と、聞き手の目の位置・向き・感度を集める。刺激源の XZ 座標で `UniformGridHash` を作り、視覚の最大距離、聞き手の聴覚の感度と `noise.maxLoudnessMeters` から求めた聴覚の探索半径、聞き手の感度から求めた嗅覚の探索半径のうち、最も大きい半径で近傍の刺激源を引く。
 2. 動きの騒音は、前の固定歩からの移動距離を `dt` で割った速さから求める。接地面の主・副の `NoiseLevelDb` を混合し、接地情報が無ければ 0 dB とする。速さが下限以上なら、開けた場所での可聴半径は `min(maxLoudnessMeters, metersPerSpeed × 速さ × MovementNoiseCoefficient × 10^(NoiseLevelDb / 20))`。半径が正ならその源の騒音と寿命を更新する。外部の騒音は `INoiseSink::Submit` が有限の位置、正の有限な半径と寿命（`NoiseEvent::Lifetime`、秒）を受け取る。動きの騒音も外部の騒音も、その歩の知覚とヒントの処理後に残り寿命から `dt` を引き、期限切れを取り除く。足音の再生と騒音の列は音声側の担当で、列から知覚へ騒音を渡す窓口が `INoiseSink` である。
 3. `PerceptionScheduler` は知覚者の希望周波数を既定で 5～10 Hz に収め、所有 Entity の `ObjectId` で最初の期限をずらす。プレイヤーのヒントも番号 0 の参加者として `MaxUpdateHz` で同じ列に入る。同じ歩で期限を迎えた参加者は番号順に列の末尾へ加わる。各更新の開始時に対象と感覚の組を確定し、対象、感覚、同種の騒音の発生順で並べる。
 4. 配り役は 1 回の番で、固定歩の残り予算に収まる組を最大 `PairsPerTurn` 組（既定 8、仮）まで配る。未完の参加者は続きの位置を保って末尾へ戻り、同じ歩で再び番を得ることもある。次の組が残り予算に収まらなければ、その歩を終える。1 組だけで歩の全予算を超える場合は、まだ何も配っていない歩で単独に取り、その参加者について初回に警告する。
 5. レイ予算には物理と地形の両方を数える。聴覚 1 組の見積もりは、音響評価器の区間数を n（最大 24）として、静的形状に 1 本、地形に往復 2n 本、草に n 標本。視覚は最大距離未満の可視点ごとに地形と固体へ各 1 本を見込む。草の標本数は草場の積分と同じく、各点までの単精度の距離を刻みで割って切り上げる。有限で正の距離では 1～2^20 標本とし、刻みが 0 以下なら 0.5 m を使うので、草を照会した点の見積もりは実際の標本数と一致する。視野・視野の端の幅・減衰の開始距離・最大距離・刻み・地形の余裕のいずれかが非有限、端の幅が 0 以下、または減衰の開始距離が最大距離以上なら、草は 0 標本と見込む。1 組の予算上限には、最大距離未満の点で生じる単精度の丸めを覆うため、距離の上界に 2^-20 の相対的な余裕を持たせる。嗅覚はどちらも 0。調整値の読み込みは、最大費用の 1 組を 1 歩で扱えない設定を拒否する。コードから直接渡された予算が足りない場合は、サービスが必要な値まで引き上げて警告する。
-6. 視覚は草・地形・視野・距離から点ごとの可視度を求め、正の点をすべて固体の照会に回す。聴覚は音響経路と風から強さと方向の不確かさを求める。嗅覚は平滑化した風と源の強さから濃さを求め、感度を反映した強さが `stimulus.minSmellStrength`（既定 0.05、仮）未満なら捨てる。嗅覚の探索半径は、最大の源の強さと聞き手の感度を使い、無風・風上・風下・横風の各項の上界が採用下限に届く距離から求める。採用の判定で濃さと強さが単精度に丸められて下限に届く分の余裕も含める。源の強さと感度がともに 1 なら、既定の探索半径は約 212 m。嗅覚と聴覚の探索半径は倍精度で求める。丸めの余裕を引いた濃さの下限が正にならない場合、嗅覚の上界を有限に絞れない場合、半径が 2000 m 以上になる場合、または各感覚を合わせた半径に有限の float で表せる上界がない場合は、知覚者もプレイヤー向けのヒントも近傍の格子を使わず、水平位置が有限な登録済みの刺激源を全件走査する。各感覚の強さは 0～1 とし、視線を一括で解決してから、全組を処理し終えた知覚者の記憶を確定する。[PerceptionService.cpp](../../Library/Modules/AI/Private/AI/Perception/PerceptionService.cpp)・[PerceptionScheduler.cpp](../../Library/Modules/AI/Private/AI/Perception/PerceptionScheduler.cpp)・[StimulusEvaluation.cpp](../../Library/Modules/AI/Private/AI/Perception/StimulusEvaluation.cpp)
+6. 視覚は草・地形・視野・距離から点ごとの可視度を求め、正の点をすべて固体の照会に回す。聴覚は音響経路と風から強さと方向の不確かさを求める。`EvaluateHearingStimulus` は感度を掛けた強さが `stimulus.minHearingStrength`（既定 0.05、仮）未満なら強さを 0 にする。
+
+   `ComputeHearingSearchRadius` は遮蔽もマスキングもなく、風の係数が最大のときに強さが採用下限に届く水平距離の上界を求める。可聴半径を `R`、基準距離を `m`、水平距離を `d`、距離による振幅利得を `g` とする。`g(max(R, m))` が利得の下限 `1e-6` を上回るとき、聴覚量の上界は `(max(g(d), 1e-6) / g(max(R, m)))² × windFactorMax`。採用下限と感度から必要な聴覚量を逆算し、この上界から距離を求める。強さ・聴覚量・利得・距離の単精度の丸めで候補を落とさないように余裕を取る。丸めの余裕を引いた下限より感度が低いと、距離 0 でも届かないので探索半径は 0 になる。
+
+   知覚者もプレイヤー向けのヒントも、近傍の格子を引くときは `R` に `noise.maxLoudnessMeters`、`m` に足音の基準距離を使う。感度 1、下限 0.05、`windFactorMax = 1.6`、`m = 1` m、`R = 80` m なら、探索半径は約 447 m（`R` の約 5.6 倍）。動きの騒音と外部の騒音はそれぞれの可聴半径と音の種類ごとの基準距離から同じ方法で探索半径を求め、個別に水平距離を判定する。
+
+   嗅覚は平滑化した風と源の強さから濃さを求め、感度を反映した強さが `stimulus.minSmellStrength`（既定 0.05、仮）未満なら捨てる。嗅覚の探索半径は、最大の源の強さと聞き手の感度を使い、無風・風上・風下・横風の各項の上界が採用下限に届く距離から求める。採用の判定で濃さと強さが単精度に丸められて下限に届く分の余裕も含める。源の強さと感度がともに 1 なら、既定の探索半径は約 212 m。
+
+   嗅覚と聴覚の探索半径は倍精度で求める。丸めの余裕を引いた濃さの下限が正にならない場合、嗅覚か聴覚の上界を有限に絞れない場合、またはどちらかの半径が 2000 m 以上になる場合は、全件走査の印 `kMaxStimulusSearchRadiusMeters` を返す。聴覚では `g(max(R, m))` が利得の下限（−120 dB）以下のときや、利得が下限でも刺激を採りうるときもこの印を返す。個別の騒音にこの印が返れば、水平距離で候補を絞らない。格子用の探索半径にこの印がある場合、または各感覚を合わせた半径に有限の float で表せる上界がない場合は、知覚者もプレイヤー向けのヒントも近傍の格子を使わず、水平位置が有限な登録済みの刺激源を全件走査する。各感覚の強さは 0～1 とし、視線を一括で解決してから、全組を処理し終えた知覚者の記憶を確定する。[PerceptionService.cpp](../../Library/Modules/AI/Private/AI/Perception/PerceptionService.cpp)・[PerceptionScheduler.cpp](../../Library/Modules/AI/Private/AI/Perception/PerceptionScheduler.cpp)・[StimulusEvaluation.cpp](../../Library/Modules/AI/Private/AI/Perception/StimulusEvaluation.cpp)
 
 ### 固体の遮蔽
 
@@ -400,7 +408,7 @@ a = clamp(a + (Gain * I * Sensitivity - Decay * (1 - I)) * dt, 0, 1)
 
 ゲームが `PlayerHintSink` を所有し、`SetPlayerHintSink` でサービスに貸す。毎フレーム `SetListener` で四足の耳の位置・識別子・聴覚と嗅覚の感度を、`SetCameraBasis` でカメラの前方と右方向を渡す。破棄前に `SetPlayerHintSink(nullptr)` で外す。刺激の評価は動物が四足を感じるときと同じ `EvaluateHearingStimulus`・`EvaluateSmellStimulus` を使い、四足自身を除く。番号 0 の番で聞き手・風・刺激を控え、知覚者と共通の予算で配られた組を評価する。全組が完了した時点で公開する。開始時に聞き手が無効なら追跡と風の平滑を消し、貸し先があれば空の結果を渡す。聞き手を登録・解除したとき、または `ObjectId` か `Collider` が異なる聞き手に交代したときは、世代を進めて公開中のヒントを消し、耳の位置・感度だけの更新では世代を保つ。サービスは各 `Step` で配り役を進める前に、貸し先の差し替えと聞き手の世代の変化を照合する。変化があれば今の貸し先が公開中のヒントを消す。貸し先を替えたときや元に戻したときは、以前の貸し先と世代番号が同じでも消す。また、旧更新の候補・追跡状態・風の平滑化状態を消し、番号 0 の古い仕事を待ち行列から外す。番号 0 はその歩の期限判定で末尾に並び、番が来ればその歩から新しい聞き手の更新を始められる。
 
-音と匂いは種類と対象（`ObjectId` とコライダー）で突き合わせ、それぞれ最も強い候補を取り、強さと水平方向を同じ時定数で平滑化する。強い順に最大 3 件を選び、下限未満と、強さを上限で飽和させて等間隔に切り捨てた結果が 0 のものを除く。方位はカメラの前を 0、右回りを正として最も近い区画に丸める。カメラが回れば次の刺激評価を待たず方位を更新する。公開する `SourceId` は持ち主の `ObjectId` を使う。Entity の無い源では最上位ビットを立て、続く 31 ビットにコライダーの `Index`、下位 32 ビットに `Generation` を格納する。公開範囲は `GetSamples()` で読む `HintSample`（種類・方位・強さ・源の番号）までで、画面表示は含まない。[PlayerHintTracker.cpp](../../Library/Modules/AI/Private/AI/Perception/PlayerHintTracker.cpp)・[PlayerHintSink.cpp](../../Library/Modules/AI/Private/AI/Perception/PlayerHintSink.cpp)
+音と匂いは種類と対象（`ObjectId` とコライダー）で突き合わせ、それぞれ最も強い候補を取る。強さは指数平滑化し、水平方向は前回の方位角から今回の方位角までの最短の差を強さと同じ時定数で補間する。ちょうど反対なら X 軸から Z 軸へ回る向きを選ぶ。強い順に最大 3 件を選び、下限未満と、強さを上限で飽和させて等間隔に切り捨てた結果が 0 のものを除く。方位はカメラの前を 0、右回りを正として最も近い区画に丸める。カメラが回れば次の刺激評価を待たず方位を更新する。公開する `SourceId` は持ち主の `ObjectId` を使う。Entity の無い源では最上位ビットを立て、続く 31 ビットにコライダーの `Index`、下位 32 ビットに `Generation` を格納する。公開範囲は `GetSamples()` で読む `HintSample`（種類・方位・強さ・源の番号）までで、画面表示は含まない。[PlayerHintTracker.cpp](../../Library/Modules/AI/Private/AI/Perception/PlayerHintTracker.cpp)・[PlayerHintSink.cpp](../../Library/Modules/AI/Private/AI/Perception/PlayerHintSink.cpp)
 
 ### 知覚処理の調整値
 
@@ -410,7 +418,7 @@ a = clamp(a + (Gain * I * Sensitivity - Decay * (1 - I)) * dt, 0, 1)
 |---|---|
 | `service` | 固定歩のレイ予算 `raysPerStep = 64` 本、草の標本予算 `grassSamplesPerStep = 4096`。更新周波数は `minUpdateHz = 5` Hz～`maxUpdateHz = 10` Hz。 |
 | `noise` | 係数 1・表面 0 dB・速さ 1 m/s での可聴半径は `metersPerSpeed = 4` m。発生の下限 `minSpeed = 0.2` m/s、動きの騒音の寿命 `movementLifetimeSeconds = 0.25` 秒、半径の上限 `maxLoudnessMeters = 80` m。 |
-| `stimulus` | 嗅覚感度 1 で強さ 1 に達する濃さ `smellDetectionConcentration = 0.1`、嗅覚の強さの採用下限 `minSmellStrength = 0.05`、固体レイを可視点の手前で止める距離 `solidRayClearanceMeters = 0.02` m。 |
+| `stimulus` | 嗅覚感度 1 で強さ 1 に達する濃さ `smellDetectionConcentration = 0.1`、嗅覚の強さの採用下限 `minSmellStrength = 0.05`、聴覚の強さの採用下限 `minHearingStrength = 0.05`（仮）、固体レイを可視点の手前で止める距離 `solidRayClearanceMeters = 0.02` m。 |
 | `hint` | 方位を `bearingSectors = 16` 分割し、強さは上限 `strengthMax = 1` を `strengthLevels = 8` 等分した刻みに切り捨てる。平滑化の時定数 `smoothingSeconds = 0.3` 秒、丸める前の強さの下限 `minStrength = 0.05`。 |
 
 ### 開発ビルドの一覧と描画
@@ -419,11 +427,11 @@ Debug と RelWithDebInfo では、どのシーンでも F9 を押すと `IAIModu
 
 各 Entity について、自分と子孫、および親をたどった祖先の Entity が直接持つ `ColliderComponent`（祖先のほかの子は含めない）の有効なハンドルを集める。描画境界球との重なりをトリガーと高さ場を除いて照会し、集めたハンドルのどれかに当たればそのメッシュは一覧から外す。親にコライダー、子にメッシュを置く配置でも、子の描画境界球が親の固体形状に重なれば一覧から外れる。Entity の無いコライダーや他の物体だけに当たったメッシュ、所有する有効なハンドルが無いメッシュは候補に残る。照会できない場合と、所有形状を見つける前に当たりの上限（256 件）に達した場合は未確認として載せる。件数は Entity ごとに数え、先頭 64 件までの詳細をログに出す。Entity を持たない草や岩のインスタンス描画は一覧の対象外である。[VisibleWithoutCollisionAudit.cpp](../../Library/Modules/AI/Private/AI/Perception/VisibleWithoutCollisionAudit.cpp)
 
-`IAIModule::SetPerceptionDebugDrawEnabled(true)` で知覚の描画を有効にする。既定は無効。`PreFixedTick` で視線を 0.25 秒保持し、`LateTick` で始点がカメラから XZ 半径 60 m 以内のものを描く。赤は固体による遮蔽、黄は物理が判定できず見える扱い、緑は視線が通り強さが正、灰は通っても強さが 0 の視線。音源が同じ半径内にあれば可聴半径を水色の円で、目が半径内にあれば視野の両端を白線、平滑化した風向を青線で示す。[PerceptionDebugDraw.cpp](../../Library/Modules/AI/Private/AI/Perception/PerceptionDebugDraw.cpp)
+`IAIModule::SetPerceptionDebugDrawEnabled(true)` で知覚の描画を有効にする。既定は無効。`--ai-perception-smoke` では入場時に知覚の描画を有効にし、退場時に無効に戻す。`PreFixedTick` で視線を 0.25 秒保持し、`LateTick` で始点がカメラから XZ 半径 60 m 以内のものを描く。赤は固体による遮蔽、黄は物理が判定できず見える扱い、緑は視線が通り強さが正、灰は通っても強さが 0 の視線。音源が同じ半径内にあれば可聴半径を水色の円で、目が半径内にあれば視野の両端を白線、平滑化した風向を青線で示す。[PerceptionDebugDraw.cpp](../../Library/Modules/AI/Private/AI/Perception/PerceptionDebugDraw.cpp)
 
 ### 知覚のスモーク場面
 
-`--ai-perception-smoke` は高さ 1.2 m の合成の草場と、+X 方向に 3 m/s の一定の風を使う。判定は知覚者の記憶にある対象の段階で行う。視覚の場面では 8 m 先の四足が伏せている 4 秒間は `Unaware` を保ち、立ってから 6 秒以内に `Suspicious` 以上に達することを求める。嗅覚の場面では同じ匂いの源から 20 m 離れた風下の個体が準備完了から 8 秒以内に `Suspicious` 以上に達し、風上 20 m の個体は観測終了まで `Unaware` を保つことを求める。結果行は `AI_SMOKE mode=perception result=pass` に観測値、または `AI_SMOKE mode=perception result=fail` に失敗理由が続く。[AIPerceptionSmokeRoutine.cpp](../../Game/GameModes/AISmoke/AIPerceptionSmokeRoutine.cpp)
+`--ai-perception-smoke` では入場時に `SetPerceptionDebugDrawEnabled(true)` を呼び、退場時に `SetPerceptionDebugDrawEnabled(false)` を呼ぶ。場面には高さ 1.2 m の合成の草場と、+X 方向に 3 m/s の一定の風を使う。判定は知覚者の記憶にある対象の段階で行う。視覚の場面では 8 m 先の対象が伏せている 4 秒間は `Unaware` を保ち、立ってから 6 秒以内に `Suspicious` 以上に達することを求める。嗅覚の場面では同じ匂いの源から 20 m 離れた風下の個体が準備完了から 8 秒以内に `Suspicious` 以上に達し、風上 20 m の個体は観測終了まで `Unaware` を保つことを求める。結果行は `AI_SMOKE mode=perception result=pass` に観測値、または `AI_SMOKE mode=perception result=fail` に失敗理由が続く。[AIPerceptionSmokeRoutine.cpp](../../Game/GameModes/AISmoke/AIPerceptionSmokeRoutine.cpp)
 
 ## 匂いの痕跡
 
