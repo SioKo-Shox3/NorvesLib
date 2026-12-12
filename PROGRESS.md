@@ -15600,3 +15600,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U15 連番の再生中、ショットの無いフレームでもカメラを確定して SequenceFrame と CutSerial を描画へ届ける(評価の差し戻し): 着地(直し 0 回)
 - U16 確認用の場面 basic にも毎フレームの環境設定の関数を登録する(評価の差し戻し): 着地(直し 0 回)
 - U17 台本 RenderCutscene.ps1 の検査を直し、タスクの verify を回す(評価の差し戻し): 着地(直し 0 回)
+## G14-GR66-SEQUENCE 評価の差し戻しの直し（2026-12-13、run 20261212-233251・反復 3、完了）
+- Done: 連番の書き出しに `--render-thread=st` を必須にした（複数スレッドの描画では撮影の要求が累積の途中のパケットに載らず、目標の試料数を飛び越えるため。旧 R8 も単一スレッド）。試料数が目標を超えたら再要求せずに失敗で止める。`--fixed-frame-dt` と `--path-tracing-frame-duration` がタイムラインの 1/fps と違えば、書き出しの前に拒否する。manifest に `samples_per_frame`・`shutter`・`aperture`・`focus_distance` を足した（シャッターの指定が無ければ描画側の既定値、絞りとピント距離の指定が無ければ `camera`）。場面の組み立てやカットシーンの開始に失敗したら driver の `Abort` で終了コード 1 で終わる。CameraDirector は連番の間、ショットも提出も無いフレームでも保持しているゲームカメラ（無ければ前の出力）を確定し、`SequenceFrame` と `CutSerial` を描画へ届ける（通常の再生は変えていない）。`basic` の空と霧を `ApplyCinematicShowcaseBasicEnvironment` に切り出して毎フレーム書く（値は同じ）。台本は一時ファイルの削除をやめ、`--render-thread=st` を渡し、出力先の manifest の撮影条件がすべて一致しなければ描く前に止める（1 つの出力先 = 1 つの撮影条件）。描いた後は manifest の名前と範囲の一致・カットの位置が範囲内にあること・全フレームがどれかの manifest で覆われることを検査し、要約に `shutter`・`aperture`・`focus_distance`・`uncovered_frames` を残す。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` をリンク（`.harness/relay/G14-GR66-SEQUENCE.verify/verify-1.txt`）。台本の構文の検査と fixture の JSON の読み込みはどちらも終了コード 0・出力なし（同 `verify-2.txt`・`verify-3.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- Notes(G14-GR66-SEQUENCE): Game の起動と実際の書き出しはしていない（撮影・起動の確かめは回さない決まり）。前回より短い `-Frames` で同じ出力先を検査すると、既存の manifest が範囲外として失敗扱いになる。
+- 人が見るときの見どころ: G14-GR66-PLAYBACK-CHECK で `Scripts/RenderCutscene.ps1 -Scene outdoor` を回し、ログに `CUTSCENE_SEQUENCE stage=plan` の `cut_frames=48` が出ること、カットの位置の警告（`カットの位置が計画と異なります`）が出ないこと、ショットの途切れる区間でも各フレームの累積がちょうど指定の試料数で記録されること（`outdoor_frames.txt`）を見る。
+- Next: G14-GR66-PLAYBACK-CHECK（実際の書き出しと 2 回の byte 一致・240 フレームの確かめ）。
