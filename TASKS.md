@@ -8354,6 +8354,7 @@
   Debug の Game のビルドが通る。試験と起動の台本は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Modules/AI, Assets/AI/PerceptionTuning.json, Game/GameModes/AISmoke, Game/GameApplicationHandler.cpp, Game/GameApplicationHandler.h, Docs/Architecture/AIModule.md, Docs/Architecture/TickStages.md, TASKS.md, PROGRESS.md
+- weight: heavy
 - notes: 設計は要件 `#### GR24` の P2・P3・P4、ロードマップ 2814・2825 行。依存の向きは GR22 → GR24 の一方向（GR24 は行動を知らない）。足音の再生と騒音の列（GR75 の AudioNoiseQueue、G16）は後の段階なので、ここは `NoiseEvent` と `INoiseSink` まで（ロードマップ 2819 行）。G16 は GR75 の騒音をアダプタでこの口へ流す（段階をまたぐ注意 4477 行）。ヒントの表示（GR68、G15）は作らず `HintSample` まで。物理の問い合わせは前ステップのスナップショット（1 ステップの差は許す）。予算 64 本・4096 標本・5〜10 Hz は要件の仮の値で未計測。新しい Component は `Docs/Architecture/TickStages.md` の割当表に載せる。危険地帯（新しい Public API）なので評価者を通す。試験を足す理由: 反証する契約は「予算の内で全組を公平に、順に依らず決定的に評価し、自分や対象で遮らない」こと。外れると一部の動物だけ気づかない形で出て、撮影・ログでは気づけず黙って起きる。
 
 ## G13-GR22-BEHAVIOR-AFFINITY: 動物の行動（ブラックボード・階層状態機械・JSON の遷移）と好感の状態から距離・視線・体の向き・尾耳への写しを作り、追従のスモークの場面を作る
@@ -8510,7 +8511,7 @@
 - notes: ロードマップ 2880 行（共通の完了条件: 起動画面の 3 視点と metrics.json が変更前と一致し PNG を開いて見る）と 2876 行（シャッター角の筋）、絶対規則 7。トーンマップ（GR61）・前のカメラ・DOF・後処理の並び（GR62）は全シーンの描画の経路を通るので、ランチャーの全シーンを撮る。シーンの id は G5-GR30-TAA-SCENES-CHECK と同じ並び。`-GameArgs` は先頭の `--` を除いたカンマ区切り（G7-GR49-ENV-INTERFACES の notes。CaptureStartupScene.ps1:108-109）。`-OrbitRenderedFrames` は描画フレーム数の並び（CaptureStartupScene.ps1:129）。golden（RenderingGolden*）の数値の確かめは実装の項目の verify が受け持ち、ここは目で見る確かめ。性能は測らない。
 
 ## G14-GR61-LAYERS: プロファイルの重ね合わせを毎フレームのカメラの確定に入れ、場所・天候・ショットのレイヤーを結線する
-- status: todo
+- status: blocked
 - after: G14-GR61-GRADE-PASS, G14-GR62-DIRECTOR, G7-GR49-ENV-PARAMS, G7-GR49-ENV-SYSTEM, G7-GR49-ENV-INTERFACES
 - gr: GR61
 - needs-gr: GR49
