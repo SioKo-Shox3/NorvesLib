@@ -58,6 +58,8 @@ namespace NorvesLib::Core::UI
         void SetFocus(UiWidgetId id, bool bFromPointer = false);
         UiWidgetId GetFocus() const;
         bool IsFocusFromPointer() const;
+        /// フォーカスのある項目が見えるように自動でスクロールするかを返す。
+        bool IsFocusFollowEnabled() const;
         void Activate(UiWidgetId id);
         void AddValueSteps(UiWidgetId id, int32_t steps);
         /// イベントの位置を含む最前面の受け先にホイールの量を加える。
@@ -98,6 +100,7 @@ namespace NorvesLib::Core::UI
         UiWidgetId m_Focus = kInvalidUiWidgetId;
         bool m_bPointerDown = false;
         bool m_bFocusFromPointer = false;
+        bool m_bFocusFollowPaused = false;
 #ifdef _DEBUG
         bool m_bWarnedDuplicate = false;
 #endif

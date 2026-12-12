@@ -193,6 +193,10 @@ namespace NorvesLib::Core::UI
     {
         m_Focus = id;
         m_bFocusFromPointer = bFromPointer;
+        if (!bFromPointer)
+        {
+            m_bFocusFollowPaused = false;
+        }
     }
 
     UiWidgetId UiInteraction::GetFocus() const
@@ -203,6 +207,11 @@ namespace NorvesLib::Core::UI
     bool UiInteraction::IsFocusFromPointer() const
     {
         return m_bFocusFromPointer;
+    }
+
+    bool UiInteraction::IsFocusFollowEnabled() const
+    {
+        return !m_bFocusFromPointer && !m_bFocusFollowPaused;
     }
 
     void UiInteraction::Activate(UiWidgetId id)
@@ -245,6 +254,7 @@ namespace NorvesLib::Core::UI
                 m_Scroll = 0.0f;
             }
             m_Scroll += delta;
+            m_bFocusFollowPaused = true;
             return;
         }
     }

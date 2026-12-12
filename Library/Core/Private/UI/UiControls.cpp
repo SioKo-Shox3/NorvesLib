@@ -196,7 +196,7 @@ namespace NorvesLib::Core::UI
         const float previousOffset = m_State.OffsetPx;
         float offset = previousOffset - m_Interaction.ConsumeScroll(m_Desc.Id) * m_Desc.WheelStepPx;
         const UiWidgetId focus = m_Interaction.GetFocus();
-        if (focus != kInvalidUiWidgetId && !m_Interaction.IsFocusFromPointer())
+        if (focus != kInvalidUiWidgetId && m_Interaction.IsFocusFollowEnabled())
         {
             const auto items = m_Interaction.GetCurrentFocusables().subspan(m_FirstItem);
             const auto item = std::ranges::find(items, focus, &UiFocusable::Id);
