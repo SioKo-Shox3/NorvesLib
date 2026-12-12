@@ -31,13 +31,14 @@ namespace Game::GameModes
 
     // 場面を追加する行から、組み立て関数の宣言と対応表を作る。
 #define CINEMATIC_SHOWCASE_SCENES(X) \
-    X("basic", "showcase_basic", BuildCinematicShowcaseBasicScene, nullptr) \
+    X("basic", "showcase_basic", BuildCinematicShowcaseBasicScene, ApplyCinematicShowcaseBasicEnvironment) \
     X("outdoor", "showcase_outdoor", BuildCinematicShowcaseOutdoorScene, ApplyCinematicShowcaseOutdoorEnvironment)
 
 #define CINEMATIC_SHOWCASE_DECLARE(name, cutscene, build, env) bool build(CinematicShowcaseSceneContext&);
     CINEMATIC_SHOWCASE_SCENES(CINEMATIC_SHOWCASE_DECLARE)
 #undef CINEMATIC_SHOWCASE_DECLARE
 
+    void ApplyCinematicShowcaseBasicEnvironment(CinematicShowcaseSceneContext& ctx);
     void ApplyCinematicShowcaseOutdoorEnvironment(CinematicShowcaseSceneContext& ctx);
 
     /// 大文字小文字を区別して検索し、未知の名前と nullptr には nullptr を返す。
