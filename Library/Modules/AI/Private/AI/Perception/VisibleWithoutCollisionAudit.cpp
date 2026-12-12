@@ -2,6 +2,7 @@
 #include "AI/Perception/VisibleWithoutCollisionAudit.h"
 
 #if NORVES_ENABLE_DEBUG_OUTPUT
+#include "Component/MegaGeometryComponent.h"
 #include "Component/MeshComponent.h"
 #include "Component/SkinnedMeshComponent.h"
 #include "Container/VariableArray.h"
@@ -23,12 +24,27 @@ namespace NorvesLib::Modules::AI::Perception
         using namespace Core::Scene;
         using Core::Container::VariableArray;
 
+        Core::Rendering::BoundingSphere GetDrawBounds(Core::Component::MegaGeometryComponent& mesh)
+        {
+            mesh.RefreshRenderTransformCache();
+            Core::Rendering::MegaGeometryProxy proxy;
+            if (!mesh.BuildMegaGeometryProxy(proxy))
+            {
+                return {};
+            }
+            return proxy.WorldBounds;
+        }
+
         Core::Rendering::BoundingSphere GetDrawBounds(Core::Component::MeshComponent& mesh,
                                                       const Core::Rendering::MeshResources* meshes)
         {
             mesh.RefreshRenderTransformCache();
             Core::Rendering::MeshProxy proxy;
-            return mesh.BuildMeshProxy(proxy, nullptr, meshes) ? proxy.WorldBounds : mesh.GetWorldBounds();
+            if (!mesh.BuildMeshProxy(proxy, nullptr, meshes))
+            {
+                return {};
+            }
+            return proxy.WorldBounds;
         }
 
         Core::Rendering::BoundingSphere GetDrawBounds(Core::Component::SkinnedMeshComponent& mesh)
@@ -138,32 +154,45 @@ namespace NorvesLib::Modules::AI::Perception
         {
             const auto* entity = pending.back();
             pending.pop_back();
+            if (entity->IsPendingDestroy() || !entity->IsActiveInHierarchy())
+            {
+                continue;
+            }
             const auto children = entity->GetChildEntities();
             pending.insert(pending.end(), children.begin(), children.end());
 
             handles.clear();
             bool bCollected = false;
-            bool bListed = false;
             for (auto* component : entity->GetComponents())
             {
-                Core::Rendering::BoundingSphere bounds;
-                if (auto* mesh = Core::CastTo<Core::Component::MeshComponent>(component))
+                if (component->GetOwner() != entity)
                 {
-                    ++meshCount;
-                    if (bListed || !mesh->IsVisible())
-                    {
-                        continue;
-                    }
-                    bounds = GetDrawBounds(*mesh, meshes);
+                    continue;
                 }
-                else if (auto* skinned = Core::CastTo<Core::Component::SkinnedMeshComponent>(component))
+                Core::Rendering::BoundingSphere bounds;
+                if (auto* skinned = Core::CastTo<Core::Component::SkinnedMeshComponent>(component))
                 {
-                    ++meshCount;
-                    if (bListed || !skinned->IsVisible())
+                    if (!skinned->IsVisible())
                     {
                         continue;
                     }
                     bounds = GetDrawBounds(*skinned);
+                }
+                else if (auto* mega = Core::CastTo<Core::Component::MegaGeometryComponent>(component))
+                {
+                    if (!mega->IsVisible())
+                    {
+                        continue;
+                    }
+                    bounds = GetDrawBounds(*mega);
+                }
+                else if (auto* mesh = Core::CastTo<Core::Component::MeshComponent>(component))
+                {
+                    if (!mesh->IsVisible())
+                    {
+                        continue;
+                    }
+                    bounds = GetDrawBounds(*mesh, meshes);
                 }
                 else
                 {
@@ -178,6 +207,7 @@ namespace NorvesLib::Modules::AI::Perception
                     CollectRelatedColliders(*entity, handles);
                     bCollected = true;
                 }
+                ++meshCount;
                 const auto overlap = CheckSolidOverlap(query, bounds, handles, hits);
                 if (overlap == SolidOverlap::Found)
                 {
@@ -190,18 +220,18 @@ namespace NorvesLib::Modules::AI::Perception
                     ++unconfirmedCount;
                     status = overlap == SolidOverlap::QueryFailed ? "物理を照会できず未確認" : "当たりが多く未確認";
                 }
-                bListed = true;
                 ++entityCount;
                 if (entityCount <= maxDetailLines)
                 {
                     NORVES_LOG_WARNING("AI", "可視メッシュ：%s。ObjectId=%llu 中心=(%.2f, %.2f, %.2f) 半径=%.2f m",
                                        status, entity->GetObjectId(), bounds.CenterX, bounds.CenterY, bounds.CenterZ, bounds.Radius);
                 }
+                break;
             }
         }
 
         const uint32_t omitted = entityCount > maxDetailLines ? entityCount - maxDetailLines : 0;
-        NORVES_LOG_INFO("AI", "視線を遮る衝突形状の確認：調べたメッシュ=%u 件、一覧=%u 件、未確認=%u 件、詳細省略=%u 件、下限半径=%.2f m",
+        NORVES_LOG_INFO("AI", "視線を遮る衝突形状の確認：重なりを調べたメッシュ=%u 件、一覧=%u 件、未確認=%u 件、詳細省略=%u 件、下限半径=%.2f m",
                         meshCount, entityCount, unconfirmedCount, omitted, minBoundingRadiusMeters);
         return entityCount;
     }
