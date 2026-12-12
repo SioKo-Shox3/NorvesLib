@@ -12,11 +12,14 @@
 #include "Core/Public/Object/World.h"
 #include "Core/Public/Platform/PlatformFile.h"
 #include "Core/Public/Platform/RuntimePaths.h"
+#include "Core/Public/Rendering/PathTracingCamera.h"
 #include "Core/Public/Rendering/PathTracingExrOutput.h"
 #include "Core/Public/Rendering/RenderWorld.h"
 #include "GameModes/CinematicShowcase/CinematicShowcaseScenes.h"
 #include <charconv>
 #include <cmath>
+#include <limits>
+#include <numeric>
 #endif
 
 namespace Game::Cutscene
@@ -48,15 +51,32 @@ namespace Game::Cutscene
             return parsed.ec == std::errc{} && parsed.ptr == end;
         }
 
-        // パストレーサーは秒数に正の小数または分数を受け付ける。分子・分母にも小数を使える。
-        bool IsPositiveDuration(const String& value)
+        // 描画側と同じ順で小数を読み、刻みの照合には float に丸める前の分子と分母を使う。
+        bool TryParsePathTracingValue(const String& value, bool bAllowZero,
+                                      double* outNumerator = nullptr, double* outDenominator = nullptr)
         {
             const auto parsePart = [](const char* begin, const char* end, double& part)
             {
                 if (begin == end || *begin < '0' || *begin > '9')
                     return false;
-                const auto parsed = std::from_chars(begin, end, part, std::chars_format::fixed);
-                return parsed.ec == std::errc{} && parsed.ptr == end && part > 0.0;
+                part = 0.0;
+                bool decimal = false;
+                double scale = 1.0;
+                for (auto p = begin; p != end; ++p)
+                {
+                    if (*p == '.' && !decimal)
+                        decimal = true;
+                    else if (*p < '0' || *p > '9')
+                        return false;
+                    else if (decimal)
+                    {
+                        scale *= 0.1;
+                        part += scale * (*p - '0');
+                    }
+                    else
+                        part = part * 10.0 + (*p - '0');
+                }
+                return true;
             };
             const auto slash = value.find('/');
             const char* begin = value.c_str();
@@ -64,10 +84,17 @@ namespace Game::Cutscene
             double numerator = 0.0;
             double denominator = 1.0;
             if (!parsePart(begin, slash == String::npos ? end : begin + slash, numerator) ||
-                (slash != String::npos && !parsePart(begin + slash + 1, end, denominator)))
+                (slash != String::npos && !parsePart(begin + slash + 1, end, denominator)) || denominator <= 0.0)
                 return false;
-            const float seconds = static_cast<float>(numerator / denominator);
-            return std::isfinite(seconds) && seconds > 0.0f;
+            const double ratio = numerator / denominator;
+            if (!std::isfinite(ratio) || ratio > (std::numeric_limits<float>::max)() ||
+                (!bAllowZero && static_cast<float>(ratio) <= 0.0f))
+                return false;
+            if (outNumerator)
+                *outNumerator = numerator;
+            if (outDenominator)
+                *outDenominator = denominator;
+            return true;
         }
 
         const GameModes::CinematicShowcaseSceneEntry* ResolveScene(const String& id, String& error)
@@ -121,7 +148,7 @@ namespace Game::Cutscene
             return Result::Invalid;
         };
         CutsceneSequenceOptions options;
-        String id, frames, spp, seed, samples, renderer, fixedDelta, duration;
+        String id, frames, spp, seed, samples, renderer, renderThread, fixedDelta, duration;
         struct Argument
         {
             const char* Name;
@@ -135,8 +162,12 @@ namespace Game::Cutscene
             {"--path-tracing-sample-batch", seed},
             {"--path-tracing-samples-per-frame", samples},
             {"--renderer", renderer},
+            {"--render-thread", renderThread},
             {"--fixed-frame-dt", fixedDelta},
             {"--path-tracing-frame-duration", duration},
+            {"--path-tracing-shutter", options.Shutter},
+            {"--path-tracing-aperture", options.Aperture},
+            {"--path-tracing-focus-distance", options.FocusDistance},
         };
         for (const auto& arg : args)
         {
@@ -183,19 +214,38 @@ namespace Game::Cutscene
         // 描画側が無効な値を無視して既定値を使うと、記録した条件と実際の累積が異なる。
         if (!seed.empty() && (seed.size() > 3 || !ParseUnsigned(seed, options.Seed) || options.Seed > 255))
             return invalid("--path-tracing-sample-batch には 0〜255 の整数を 3 桁以内で指定してください。");
-        uint32_t samplesPerFrame = 1;
-        if (!samples.empty() && (samples.size() > 4 || !ParseUnsigned(samples, samplesPerFrame) ||
-                                 samplesPerFrame == 0 || samplesPerFrame > 1024))
+        if (!samples.empty() && (samples.size() > 4 || !ParseUnsigned(samples, options.SamplesPerFrame) ||
+                                 options.SamplesPerFrame == 0 || options.SamplesPerFrame > 1024))
             return invalid("--path-tracing-samples-per-frame には 1〜1024 の整数を 4 桁以内で指定してください。");
-        if (options.SamplesPerPixel % samplesPerFrame != 0)
+        if (options.SamplesPerPixel % options.SamplesPerFrame != 0)
             return invalid("--render-cutscene-spp は --path-tracing-samples-per-frame の倍数にしてください。");
         if (renderer != "path-tracing")
             return invalid("パストレーサーで書き出すには --renderer=path-tracing が必要です。");
-        int64_t numerator = 0, denominator = 0;
-        if (!NorvesLib::Core::Engine::TryParseFixedFrameDelta(fixedDelta.c_str(), fixedDelta.size(), numerator, denominator))
+        if (renderThread != "st")
+            return invalid("連番の書き出しには --render-thread=st が必要です。複数スレッドで描画すると、"
+                           "指定した試料数に達したフレームを撮影できないことがあります。");
+        auto& timing = options.Timing;
+        if (!NorvesLib::Core::Engine::TryParseFixedFrameDelta(fixedDelta.c_str(), fixedDelta.size(),
+                timing.FixedDeltaNumeratorNanoseconds, timing.FixedDeltaDenominator))
             return invalid("--fixed-frame-dt で時計の刻みを正の秒数で指定してください。");
-        if (!IsPositiveDuration(duration))
+        if (!TryParsePathTracingValue(duration, false, &timing.FrameDurationNumerator, &timing.FrameDurationDenominator))
             return invalid("フレームごとに累積を区切るには --path-tracing-frame-duration に正の秒数が必要です。");
+        if (options.Shutter.empty())
+        {
+            NorvesLib::Core::Container::StringBuilder shutter;
+            shutter.AppendFormat("%.9g", Rendering::PathTracingSequenceFrameSettings{}.ShutterDuration);
+            options.Shutter = shutter.ToString();
+        }
+        else if (!TryParsePathTracingValue(options.Shutter, true))
+            return invalid("--path-tracing-shutter には 0 以上の秒数を指定してください。");
+        if (options.Aperture.empty())
+            options.Aperture = "camera";
+        else if (!TryParsePathTracingValue(options.Aperture, false))
+            return invalid("--path-tracing-aperture には正の絞り値を指定してください。");
+        if (options.FocusDistance.empty())
+            options.FocusDistance = "camera";
+        else if (!TryParsePathTracingValue(options.FocusDistance, true))
+            return invalid("--path-tracing-focus-distance には 0 以上の距離をメートルで指定してください。");
 
         outOptions = options;
         return Result::Requested;
@@ -222,6 +272,11 @@ namespace Game::Cutscene
         m_Manifest.CutsceneId = options.CutsceneId;
         m_Manifest.OutputDirectory = options.OutputDirectory;
         m_Manifest.SamplesPerPixel = options.SamplesPerPixel;
+        m_Manifest.SamplesPerFrame = options.SamplesPerFrame;
+        m_Manifest.Shutter = options.Shutter;
+        m_Manifest.Aperture = options.Aperture;
+        m_Manifest.FocusDistance = options.FocusDistance;
+        m_Timing = options.Timing;
         m_Manifest.Seed = options.Seed;
         m_bHasFrameRange = options.bHasFrameRange;
         m_Manifest.FirstFrame = options.FirstFrame;
@@ -231,6 +286,13 @@ namespace Game::Cutscene
 
     bool CutsceneSequenceDriver::IsEnabled() const { return m_Phase != Phase::Disabled; }
     bool CutsceneSequenceDriver::HasFailed() const { return m_Phase == Phase::Failed; }
+
+    void CutsceneSequenceDriver::Abort(const char* reason, const char* message)
+    {
+        if (m_Phase == Phase::Disabled || m_Phase == Phase::Done || m_Phase == Phase::Failed)
+            return;
+        Fail(reason, message);
+    }
 
     void CutsceneSequenceDriver::Fail(const char* reason, const char* message)
     {
@@ -257,6 +319,27 @@ namespace Game::Cutscene
         if (range.Last > UINT32_MAX)
             return Fail("frame_overflow", "フレーム番号が EXR に書き出せる上限を超えています。");
 
+        const uint32_t fps = m_Plan.GetFrameRate();
+        const auto failMismatch = [this, fps](const char* option)
+        {
+            NorvesLib::Core::Container::StringBuilder message;
+            message.AppendFormat("%s の値がタイムラインの %u fps と合いません。%s=1/%u を指定してください。",
+                                 option, fps, option, fps);
+            Fail("frame_duration_mismatch", message.ToString().c_str());
+        };
+        // 時計の刻みはナノ秒単位。両方の分数を約分し、掛け算であふれないように比べる。
+        constexpr int64_t nanosecondsPerSecond = 1'000'000'000;
+        const auto numerator = m_Timing.FixedDeltaNumeratorNanoseconds;
+        const auto denominator = m_Timing.FixedDeltaDenominator;
+        const auto clockDivisor = std::gcd(numerator, denominator);
+        const auto frameDivisor = std::gcd(nanosecondsPerSecond, fps);
+        if (numerator / clockDivisor != nanosecondsPerSecond / frameDivisor ||
+            denominator / clockDivisor != fps / frameDivisor)
+            return failMismatch("--fixed-frame-dt");
+        const double duration = m_Timing.FrameDurationNumerator / m_Timing.FrameDurationDenominator;
+        if (std::abs(duration * fps - 1.0) > 1.0e-9)
+            return failMismatch("--path-tracing-frame-duration");
+
         auto& directory = m_Manifest.OutputDirectory;
         if (!Platform::IsAbsolutePath(directory))
             directory = NorvesLib::Core::GEngine.GetRuntimePaths().ResolveContentPath(directory);
@@ -266,7 +349,7 @@ namespace Game::Cutscene
 
         m_Manifest.FirstFrame = range.First;
         m_Manifest.LastFrame = range.Last;
-        m_Manifest.FrameRate = m_Plan.GetFrameRate();
+        m_Manifest.FrameRate = fps;
         m_Manifest.TicksPerFrame = m_Plan.GetTicksPerFrame();
         m_Plan.CollectCutFrames(range, m_Manifest.CutFrames);
         m_Frame = m_Plan.GetPrerollFrame(range);
@@ -432,8 +515,13 @@ namespace Game::Cutscene
         m_RequestId = 0;
         if (!captured.IsSuccess())
             return Fail("capture_failed", "SceneColor の読み戻しに失敗しました。");
-        if (m_Phase == Phase::Capturing && captured.PathTracingSampleCount != m_Manifest.SamplesPerPixel)
-            return RequestCapture(renderWorld, m_Manifest.SamplesPerPixel);
+        if (m_Phase == Phase::Capturing)
+        {
+            if (captured.PathTracingSampleCount > m_Manifest.SamplesPerPixel)
+                return Fail("sample_overshoot", "撮影したフレームの累積試料数が指定した試料数を超えました。");
+            if (captured.PathTracingSampleCount < m_Manifest.SamplesPerPixel)
+                return RequestCapture(renderWorld, m_Manifest.SamplesPerPixel);
+        }
 
         const auto* director = FindDirector();
         if (!director)
@@ -469,6 +557,7 @@ namespace Game::Cutscene
     }
 #else
     void CutsceneSequenceDriver::Configure(const CutsceneSequenceOptions&) {}
+    void CutsceneSequenceDriver::Abort(const char*, const char*) {}
     bool CutsceneSequenceDriver::IsEnabled() const { return false; }
     bool CutsceneSequenceDriver::HasFailed() const { return false; }
     void CutsceneSequenceDriver::DrivePlayer(Cinematic::CutscenePlayer&, float) {}

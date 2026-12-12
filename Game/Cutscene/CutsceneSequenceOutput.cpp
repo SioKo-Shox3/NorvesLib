@@ -108,8 +108,11 @@ namespace Game::Cutscene
         StringBuilder text;
         text.AppendFormat("scene=%s\ncutscene=%s\n", manifest.SceneName.c_str(), manifest.CutsceneId.c_str());
         text.AppendFormat("width=%u\nheight=%u\nspp=%u\n", manifest.Width, manifest.Height, manifest.SamplesPerPixel);
+        text.AppendFormat("samples_per_frame=%u\n", manifest.SamplesPerFrame);
         text.AppendFormat("first_frame=%lld\nframe_count=%llu\nseed=%u\n", manifest.FirstFrame, frameCount, manifest.Seed);
         text.AppendFormat("frame_rate=%u\nframe_duration=1/%u\n", manifest.FrameRate, manifest.FrameRate);
+        text.AppendFormat("shutter=%s\naperture=%s\nfocus_distance=%s\n",
+                          manifest.Shutter.c_str(), manifest.Aperture.c_str(), manifest.FocusDistance.c_str());
         text.AppendFormat("ticks_per_frame=%lld\ncut_frames=", manifest.TicksPerFrame);
         for (size_t i = 0; i < manifest.CutFrames.size(); ++i)
         {

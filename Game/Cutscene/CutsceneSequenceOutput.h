@@ -28,8 +28,12 @@ namespace Game::Cutscene
         uint32_t Width = 0;
         uint32_t Height = 0;
         uint32_t SamplesPerPixel = 0;
+        uint32_t SamplesPerFrame = 1;
         uint32_t Seed = 0;
         uint32_t FrameRate = 0;
+        NorvesLib::Core::Container::String Shutter;
+        NorvesLib::Core::Container::String Aperture;
+        NorvesLib::Core::Container::String FocusDistance;
         int64_t TicksPerFrame = 0;
         int64_t FirstFrame = 0;
         int64_t LastFrame = -1;

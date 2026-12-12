@@ -70,10 +70,17 @@ namespace Game::GameModes
             return "reason=unknown";
         }
 
-        GameModeEnterResult FailEnter(CinematicShowcaseData& data, const char* scene, const char* reason)
+        GameModeEnterResult FailEnter(CinematicShowcaseData& data, const char* scene, const char* reason,
+                                      [[maybe_unused]] const char* message)
         {
             data.m_bFailed = true;
             LogCinematicShowcaseMarker(scene, "failed", reason);
+#if NORVES_BUILD_DEVELOPMENT
+            if (data.m_pBridge)
+            {
+                data.m_pBridge->GetSequenceDriver().Abort("showcase_failed", message);
+            }
+#endif
             return GameModeEnterResult::Failed;
         }
     } // namespace
@@ -83,17 +90,18 @@ namespace Game::GameModes
         const Container::AnsiString name(data.m_SceneName.c_str());
         if (data.m_pBridge == nullptr)
         {
-            return FailEnter(data, name.c_str(), "reason=missing_bridge");
+            return FailEnter(data, name.c_str(), "reason=missing_bridge", "カットシーンの接続先がありません。");
         }
         data.m_pScene = FindCinematicShowcaseScene(name.c_str());
         if (data.m_pScene == nullptr)
         {
-            return FailEnter(data, name.c_str(), "reason=unknown_scene");
+            return FailEnter(data, name.c_str(), "reason=unknown_scene", "指定した場面が見つかりません。");
         }
         auto* cinematic = FindCinematicModule(Module::GetModuleRegistry());
         if (cinematic == nullptr)
         {
-            return FailEnter(data, data.m_pScene->Name, "reason=missing_cinematic_module");
+            return FailEnter(data, data.m_pScene->Name, "reason=missing_cinematic_module",
+                             "カットシーンの再生モジュールを取得できません。");
         }
 
         auto& bridge = *data.m_pBridge;
@@ -102,7 +110,7 @@ namespace Game::GameModes
         {
             // Enter に失敗すると Leave が呼ばれないため、途中まで登録したアクターを外す。
             bridge.ClearActors();
-            return FailEnter(data, data.m_pScene->Name, "reason=assembly_failed");
+            return FailEnter(data, data.m_pScene->Name, "reason=assembly_failed", "場面の組み立てに失敗しました。");
         }
 
         bridge.SetEventHandler([scene = data.m_pScene->Name](const TimelineEvent& event,
@@ -183,6 +191,12 @@ namespace Game::GameModes
         {
             data.m_bFailed = true;
             LogCinematicShowcaseMarker(data.m_pScene->Name, "failed", "reason=cutscene_enter_failed");
+#if NORVES_BUILD_DEVELOPMENT
+            if (data.m_pBridge)
+            {
+                data.m_pBridge->GetSequenceDriver().Abort("showcase_failed", "カットシーンを開始できませんでした。");
+            }
+#endif
         }
 
         if (auto* cinematic = FindCinematicModule(Module::GetModuleRegistry()))

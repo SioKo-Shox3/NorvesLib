@@ -15596,3 +15596,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G14-GR66-SEQUENCE): done-when のとおり、`R8ExrSequenceValidator` へのカットの境界の受け渡しと試験は作っていない。パストレーサーの TLAS は Mesh だけなので、スキンのアクターは EXR に写らない（四足の出るカットは G14-GR127-VIDEO-EXPORT のラスタの蓄積が受け持つ）。Game の起動と実際の書き出しはしていない（撮影・計測の確かめは回さない決まり）。
 - 人が見るときの見どころ: G14-GR66-PLAYBACK-CHECK で、`Scripts/RenderCutscene.ps1 -Scene outdoor -Cutscene showcase_outdoor` を回し、manifest のカットの境界の行がフレーム 48 を指すこと、フレーム 47→48 で前のフレームの残像が出ないこと、72〜77 のブレンドが連続に動くことを見る。
 - Next: G14-GR66-PLAYBACK-CHECK（実際の書き出しと 2 回の byte 一致・240 フレームの確かめ）。
+- U14 連番の driver の撮影条件・刻みの照合・単一スレッドの要求・失敗時の終了を直す(評価の差し戻し): 着地(直し 0 回)

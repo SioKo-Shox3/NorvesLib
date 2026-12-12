@@ -25,6 +25,14 @@ namespace NorvesLib::Core::Rendering
 
 namespace Game::Cutscene
 {
+    struct CutsceneSequenceTiming
+    {
+        int64_t FixedDeltaNumeratorNanoseconds = 0;
+        int64_t FixedDeltaDenominator = 1;
+        double FrameDurationNumerator = 0.0;
+        double FrameDurationDenominator = 1.0;
+    };
+
     struct CutsceneSequenceOptions
     {
         NorvesLib::Core::Container::String SceneName;
@@ -34,7 +42,12 @@ namespace Game::Cutscene
         int64_t FirstFrame = 0;
         int64_t LastFrame = 0;
         uint32_t SamplesPerPixel = 64;
+        uint32_t SamplesPerFrame = 1;
         uint32_t Seed = 0;
+        NorvesLib::Core::Container::String Shutter;
+        NorvesLib::Core::Container::String Aperture;
+        NorvesLib::Core::Container::String FocusDistance;
+        CutsceneSequenceTiming Timing;
     };
 
     enum class CutsceneSequenceArgumentResult : uint8_t { NotRequested, Requested, Invalid };
@@ -49,6 +62,8 @@ namespace Game::Cutscene
     {
     public:
         void Configure(const CutsceneSequenceOptions& options);
+        /// 場面やカットシーンの準備に失敗したら、進行中の書き出しを中止する。
+        void Abort(const char* reason, const char* message);
         [[nodiscard]] bool IsEnabled() const;
         [[nodiscard]] bool HasFailed() const;
 
@@ -71,6 +86,7 @@ namespace Game::Cutscene
         Phase m_Phase = Phase::Disabled;
         NorvesLib::Modules::Cinematic::CutsceneSequencePlan m_Plan;
         CutsceneSequenceManifest m_Manifest;
+        CutsceneSequenceTiming m_Timing;
         Debug::CaptureSettle m_Settle;
         bool m_bHasFrameRange = false;
         bool m_bSettled = false;
