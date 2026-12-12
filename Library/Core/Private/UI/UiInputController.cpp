@@ -293,9 +293,10 @@ namespace NorvesLib::Core::UI
         return m_bPointerActive;
     }
 
-    void UiInputController::SetInteractiveRects(Container::Span<const UiRect> rectsPx)
+    void UiInputController::SetInteractiveRects(Container::Span<const UiRect> widgetRectsPx, Container::Span<const UiRect> scrollViewRectsPx)
     {
-        m_InteractiveRects.assign(rectsPx.begin(), rectsPx.end());
+        m_WidgetHitRects.assign(widgetRectsPx.begin(), widgetRectsPx.end());
+        m_ScrollViewRects.assign(scrollViewRectsPx.begin(), scrollViewRectsPx.end());
     }
 
     UiInputBindings& UiInputController::GetBindings()
@@ -323,11 +324,15 @@ namespace NorvesLib::Core::UI
         return m_LastDevice;
     }
 
-    bool UiInputController::IsOverInteractiveRect(float x, float y) const
+    bool UiInputController::IsPointerOverAnyRect(Container::Span<const UiRect> rectsPx) const
     {
-        for (const UiRect& rect : m_InteractiveRects)
+        if (!m_bPointerActive)
         {
-            if (rect.Contains(x, y))
+            return false;
+        }
+        for (const UiRect& rect : rectsPx)
+        {
+            if (rect.Contains(m_PointerX, m_PointerY))
             {
                 return true;
             }
@@ -335,14 +340,14 @@ namespace NorvesLib::Core::UI
         return false;
     }
 
-    bool UiInputController::IsPointerCapturing() const
+    bool UiInputController::IsPointerOverWidget() const
     {
-        return m_bPointerActive && IsOverInteractiveRect(m_PointerX, m_PointerY);
+        return IsPointerOverAnyRect(m_WidgetHitRects);
     }
 
     bool UiInputController::IsCapturingPointerInput() const
     {
-        return m_bModalOpen || IsPointerCapturing();
+        return m_bModalOpen || IsPointerOverWidget() || IsPointerOverAnyRect(m_ScrollViewRects);
     }
 
     bool UiInputController::ShouldConsumeMouseMove() const
@@ -415,7 +420,7 @@ namespace NorvesLib::Core::UI
         {
         case InputAction::Pressed:
             action = m_Bindings.FindKeyAction(event.Code, modifiers);
-            held = consume = m_bModalOpen || (action != UiAction::None && IsPointerCapturing());
+            held = consume = m_bModalOpen || (action != UiAction::None && IsPointerOverWidget());
             m_KeyPressActions[index] = consume ? action : UiAction::None;
             if (consume)
             {
@@ -564,7 +569,7 @@ namespace NorvesLib::Core::UI
             else
             {
                 const UiAction action = m_Bindings.FindGamepadAction(event.Slot, event.Button, m_LeftModifiers | m_RightModifiers);
-                consume = m_bModalOpen || (action != UiAction::None && IsPointerCapturing());
+                consume = m_bModalOpen || (action != UiAction::None && IsPointerOverWidget());
                 pressAction = consume ? action : UiAction::None;
                 held &= ~button;
                 suppressed &= ~button;
@@ -740,7 +745,7 @@ namespace NorvesLib::Core::UI
                 out.push_back(ActionEvent(DirectionAction(timer.GetDirection()), InputAction::Repeat, UiInputDevice::Gamepad));
             }
         };
-        const bool captureDpad = IsCapturingPointerInput();
+        const bool captureDpad = m_bModalOpen || IsPointerOverWidget();
         for (uint8_t slot = 0; slot < Input::GamepadSlotCount; ++slot)
         {
             appendRepeat(m_DpadRepeat[slot], captureDpad);

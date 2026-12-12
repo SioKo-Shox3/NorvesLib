@@ -99,7 +99,8 @@ namespace NorvesLib::Core::UI
         UiInputController m_InputController;
         UiFocusNavSettings m_NavSettings;
         Container::VariableArray<UiInputEvent> m_InputEvents;
-        Container::VariableArray<UiRect> m_InteractiveRects;
+        Container::VariableArray<UiRect> m_WidgetHitRects;
+        Container::VariableArray<UiRect> m_ScrollViewRects;
         bool m_bInitialized = false;
     };
 }

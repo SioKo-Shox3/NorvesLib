@@ -68,7 +68,8 @@ namespace NorvesLib::Core::UI
 
     /// GameThread 専用。配送を止めるかは、直前に描き終えたフレームの状態
     /// （SetModalOpen・SetPointerActive・SetInteractiveRects）を使って配送時に決める。
-    /// ポインタ位置で配送を止めるのはマウスのボタン・ホイールと UI 操作に束縛されたキー・パッドのボタンだけ。
+    /// 非モーダルでポインタが有効なとき、UI 操作に束縛したキーとパッドのボタンは有効な部品の当たり矩形の上だけで取り込む。
+    /// マウスのボタンとホイールは、部品の当たり矩形の上でもスクロールの表示領域の上でも取り込む。
     /// マウスの移動はモーダル中と、UI が押下を取り込んだボタンを押している間だけ取り込む。
     /// 文字とスティックはモーダル中だけ取り込み、解放は押下時の配送先に従う。
     class UiInputController final : public Input::IInputController
@@ -89,7 +90,7 @@ namespace NorvesLib::Core::UI
         /// false の間は、ポインタの位置で配送を止めない。
         void SetPointerActive(bool bActive);
         bool IsPointerActive() const;
-        void SetInteractiveRects(Container::Span<const UiRect> rectsPx);
+        void SetInteractiveRects(Container::Span<const UiRect> widgetRectsPx, Container::Span<const UiRect> scrollViewRectsPx);
 
         UiInputBindings& GetBindings();
         const UiInputBindings& GetBindings() const;
@@ -114,8 +115,8 @@ namespace NorvesLib::Core::UI
         const char* DebugName() const override { return "UiInputController"; }
 
     private:
-        bool IsOverInteractiveRect(float x, float y) const;
-        bool IsPointerCapturing() const;
+        bool IsPointerOverAnyRect(Container::Span<const UiRect> rectsPx) const;
+        bool IsPointerOverWidget() const;
         bool IsCapturingPointerInput() const;
         bool ShouldConsumeMouseMove() const;
         Input::InputModifierMask UpdateModifiers(const Input::KeyEvent& event);
@@ -125,7 +126,8 @@ namespace NorvesLib::Core::UI
         int32_t m_Priority = Input::InputRouter::PriorityUI;
         bool m_bModalOpen = false;
         bool m_bPointerActive = false;
-        Container::VariableArray<UiRect> m_InteractiveRects;
+        Container::VariableArray<UiRect> m_WidgetHitRects;
+        Container::VariableArray<UiRect> m_ScrollViewRects;
         UiInputBindings m_Bindings;
         UiNavRepeatSettings m_RepeatSettings;
         UiInputDevice m_LastDevice = UiInputDevice::KeyboardMouse;

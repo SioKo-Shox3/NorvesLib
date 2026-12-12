@@ -256,6 +256,11 @@ namespace NorvesLib::Core::UI
                 m_Interaction.Activate(hit);
             }
             m_Interaction.SetPointerDown(false, kInvalidUiWidgetId);
+            m_Interaction.SetHovered(hit);
+            if (hit != kInvalidUiWidgetId && hit != m_Interaction.GetFocus())
+            {
+                m_Interaction.SetFocus(hit, true);
+            }
             break;
         default:
             break;
@@ -325,7 +330,8 @@ namespace NorvesLib::Core::UI
         m_Interaction.EndFrame();
         const auto items = m_Interaction.GetCompletedFocusables();
         const auto floor = m_Interaction.GetInputScopeFloor();
-        m_InteractiveRects.clear();
+        m_WidgetHitRects.clear();
+        m_ScrollViewRects.clear();
         for (const auto& item : items)
         {
             if (item.bEnabled && item.Scope >= floor)
@@ -333,7 +339,7 @@ namespace NorvesLib::Core::UI
                 const UiRect rect = item.GetHitRect();
                 if (!rect.IsEmpty())
                 {
-                    m_InteractiveRects.push_back(rect);
+                    m_WidgetHitRects.push_back(rect);
                 }
             }
         }
@@ -341,10 +347,10 @@ namespace NorvesLib::Core::UI
         {
             if (target.Scope >= floor && !target.ViewRectPx.IsEmpty())
             {
-                m_InteractiveRects.push_back(target.ViewRectPx);
+                m_ScrollViewRects.push_back(target.ViewRectPx);
             }
         }
-        m_InputController.SetInteractiveRects(m_InteractiveRects);
+        m_InputController.SetInteractiveRects(m_WidgetHitRects, m_ScrollViewRects);
         const bool modalOpen = m_Screens.IsModalOpen();
         m_InputController.SetModalOpen(modalOpen);
         m_InputController.SetPointerActive(m_Screens.IsCursorRequested());
