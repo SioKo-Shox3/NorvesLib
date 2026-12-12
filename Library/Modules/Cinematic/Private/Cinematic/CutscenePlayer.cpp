@@ -90,6 +90,23 @@ namespace NorvesLib::Modules::Cinematic
             Advance(ticks);
     }
 
+    bool CutscenePlayer::AdvanceTo(TimelineTick tick)
+    {
+        if (RejectReentry("AdvanceTo") || m_State != CutscenePlayerState::Playing || tick < m_Tick || tick > m_Timeline.Duration)
+            return false;
+        if (tick == m_Tick)
+            return true;
+
+        PlaybackOperation operation(m_bBusy);
+        m_Actors.ValidateLiveness(*m_Host);
+        if (!ApplyPendingAbort())
+        {
+            m_TickRemainder = 0.0;
+            Advance(tick - m_Tick);
+        }
+        return true;
+    }
+
     void CutscenePlayer::TickPreparing()
     {
         const auto loadState = m_Host->GetAssetLoadState();
