@@ -56,6 +56,8 @@ namespace NorvesLib::Modules::Audio::Private
          * ボイスの送り先には outputBus を使い、バンクの bus とクリップのカテゴリより優先する。
          * 休眠からの復帰時も同じ送り先でボイスを作り直す。outputBus が Master か範囲外なら InvalidState を返す。
          * 仮想の再生位置は 0 から進み、SetInstanceAudible(handle, true) の後の Update でその位置から復帰する。
+         * Update ごとに求めた音量（音源のフェードイン・停止のフェード・3D での背後減衰を含む）が物理ボイスに最後に適用した値と
+         * 少しでも違えば、差が kAudioSpatialParameterEpsilon 以下でも送り、送れなければ次の Update で送り直す。
          * 定義・音量・フェード・同時発音の受付の検査は PlayGlobal と同じ。GameThread 専用。
          */
         AudioResult PlayGlobalDormant(SoundId id, AudioBusId outputBus, const SoundPlayParams& params, SoundInstanceHandle& outHandle);
@@ -63,6 +65,8 @@ namespace NorvesLib::Modules::Audio::Private
          * PlayAt の休眠で始める版。3D の音源設定の検査とステレオの拒否は PlayAt と同じ。GameThread 専用。
          * ボイスの送り先には outputBus を使い、バンクの bus とクリップのカテゴリより優先する。
          * 休眠からの復帰時も同じ送り先でボイスを作り直す。outputBus が Master か範囲外なら InvalidState を返す。
+         * Update ごとに求めた音量（音源のフェードイン・停止のフェード・3D での背後減衰を含む）が物理ボイスに最後に適用した値と
+         * 少しでも違えば、差が kAudioSpatialParameterEpsilon 以下でも送り、送れなければ次の Update で送り直す。
          */
         AudioResult PlayAtDormant(SoundId id, const Math::Vector3& position, AudioBusId outputBus,
                                   const SoundPlayParams& params, SoundInstanceHandle& outHandle);
@@ -117,6 +121,7 @@ namespace NorvesLib::Modules::Audio::Private
             bool bVirtual = false; ///< 物理ボイスを手放して休眠している。
             bool bVirtualByDistance = false; ///< 距離による休眠条件が成立している。
             bool bVirtualRequested = false; ///< 呼び出し側が休眠を求めている。
+            bool bExactVolume = false; ///< 休眠を指定して始めた再生では、Update でも音量が LastVoiceVolume と少しでも違えば送る。
             bool bGlobal = true;
             bool bLoop = false;
             VoiceHandle Voice;

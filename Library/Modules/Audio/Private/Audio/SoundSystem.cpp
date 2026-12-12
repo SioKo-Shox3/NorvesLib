@@ -555,6 +555,8 @@ namespace NorvesLib::Modules::Audio::Private
             instance.ComputeSpatial(m_Listener);
         }
         instance.bVirtualRequested = bStartDormant;
+        // 休眠を指定して始める再生は呼び出し側が音量を細かく決めるので、Update でも ε 以下の差を省かない。
+        instance.bExactVolume = bStartDormant;
         instance.bVirtual = instance.bVirtualByDistance || instance.bVirtualRequested;
         // 物理ボイスでの開始を求める要求は、休眠で始まるなら受付前に断る。
         if (bRequirePhysicalVoice && instance.bVirtual)
@@ -1128,7 +1130,7 @@ namespace NorvesLib::Modules::Audio::Private
                     instance.Gain = instance.FadeStartGain + (1.0f - instance.FadeStartGain) * t;
                 }
             }
-            ApplyVolume(instance);
+            ApplyVolume(instance, instance.bExactVolume);
             if (!instance.bStopRequested)
             {
                 const bool bWantsVirtual = instance.bVirtualByDistance || instance.bVirtualRequested;
