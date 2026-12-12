@@ -14130,3 +14130,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 BootConfig に起動の前の確かめの口を足し、AppLauncher で初期化の前に呼ぶ(U1 の切り直し): 着地(直し 0 回)
 - U6 Store の中身(NorvesStoreDomain)と実績の対応表、何もしないバックエンド(U2 の切り直し): 着地(直し 0 回)
 - U3 Store のモジュール(NorvesModule_Store)・起動の前の確かめの方針・オーバーレイのポーズ: 着地(直し 1 回)
+- U4 Game へ Store のモジュールと起動の前の確かめを組み込み、タスクのビルドを通す: 着地(直し 0 回)

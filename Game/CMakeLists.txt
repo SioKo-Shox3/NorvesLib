@@ -30,6 +30,7 @@ target_link_libraries(NorvesGameSources
     INTERFACE
         Core
         NorvesModule_Audio
+        NorvesModule_Store
         NorvesModule_Cinematic
         # モジュールシステム第1段1C-ii: 描画ダミーモジュール lib。--dummy-overlay 時に
         # GameApplicationHandler が RegisterDummyRenderModule を明示参照するため、
@@ -47,6 +48,7 @@ target_link_libraries(NorvesGameSources
         # RHI # TODO: RHIモジュールはリファクタリング中のため一時的に無効化
 )
 target_compile_definitions(NorvesGameSources INTERFACE NORVES_GAME_AUDIO)
+target_compile_definitions(NorvesGameSources INTERFACE NORVES_GAME_STORE)
 
 # 既定のテクスチャの asset root。CookAssets 対象が build/CookedAssets/ へクック済みを焼く。
 # 無い間は従来どおり Assets/ のばらの元画像を読む。--texture-asset-root で上書きできる。
