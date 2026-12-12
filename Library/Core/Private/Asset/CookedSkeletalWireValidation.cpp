@@ -20,6 +20,14 @@ namespace NorvesLib::Core::Asset
         {
             return section.Offset >= headerSize && section.Offset % 16 == 0 && section.Offset <= fileSize && section.Size <= fileSize - section.Offset;
         }
+        bool ValidExtraVertexSection(const CookedSkeletalWireSection& section, uint64_t stringEnd,
+                                     uint64_t vertexCount, uint64_t fileSize)
+        {
+            return vertexCount != 0 && vertexCount <= UINT64_MAX / SkeletalVertexExtraWire::RecordSize &&
+                   stringEnd <= UINT64_MAX - 15 && section.Offset == ((stringEnd + 15) & ~uint64_t{15}) &&
+                   section.Offset <= fileSize && section.Size == fileSize - section.Offset &&
+                   section.Size == vertexCount * SkeletalVertexExtraWire::RecordSize;
+        }
     }
 
     CookedSkeletalWireStatus ReadCookedSkeletalV02Submesh(Container::Span<const uint8_t> record,
@@ -123,8 +131,9 @@ namespace NorvesLib::Core::Asset
             return status;
         }
         const uint64_t headerSize = minor == 2 ? CookedSkeletalFormatV02::HeaderSize : CookedSkeletalFormatV0::HeaderSize;
-        const size_t sectionCount = minor == 2 ? 9 : 7;
-        if (!sections.data() || sections.size() != sectionCount)
+        const size_t sectionCount = minor == 2 ? 9 : 7; // string までの節数
+        const bool bHasExtraVertex = minor == 2 && sections.size() == sectionCount + 1;
+        if (!sections.data() || (!bHasExtraVertex && sections.size() != sectionCount))
         {
             return CookedSkeletalWireStatus::InvalidInput;
         }
@@ -147,7 +156,8 @@ namespace NorvesLib::Core::Asset
             const uint64_t end = section.Offset + section.Size; // ValidSectionでfileSize内と確認済み。
             if (index + 1 == sectionCount)
             {
-                if (end != fileSize)
+                if (bHasExtraVertex ? !ValidExtraVertexSection(sections[sectionCount], end, counts.Vertices, fileSize)
+                                    : end != fileSize)
                 {
                     return CookedSkeletalWireStatus::InvalidSectionRange;
                 }
@@ -164,23 +174,54 @@ namespace NorvesLib::Core::Asset
         return CookedSkeletalWireStatus::Success;
     }
 
-    CookedSkeletalWireStatus ReadCookedSkeletalV02Extension(Container::Span<const uint8_t> extension,
-        uint64_t fileSize, CookedSkeletalV02Extension& outExtension) noexcept
+    CookedSkeletalWireStatus ReadCookedSkeletalV02Extension(Container::Span<const uint8_t> blob,
+        CookedSkeletalV02Extension& outExtension) noexcept
     {
-        if (!extension.data() || extension.size() != CookedSkeletalFormatV02::ExtensionSize)
+        if (!blob.data() || blob.size() < CookedSkeletalFormatV02::HeaderSize)
         {
             return CookedSkeletalWireStatus::InvalidInput;
         }
-        const auto* bytes = extension.data();
+        const uint64_t fileSize = blob.size();
+        const auto* bytes = blob.data() + CookedSkeletalFormatV0::HeaderSize;
         if (ReadU32(bytes) != CookedSkeletalFormatV02::SubmeshRecordSize || ReadU32(bytes + 4) != CookedSkeletalFormatV02::MaterialSlotRecordSize)
         {
             return CookedSkeletalWireStatus::InvalidRecordSize;
         }
-        if (ReadU64(bytes + 48) != 0 || ReadU32(bytes + 56) != 0 || ReadU32(bytes + 60) != 0)
-        {
-            return CookedSkeletalWireStatus::UnsupportedExtraVertex;
-        }
         CookedSkeletalV02Extension result;
+        namespace Offset = CookedSkeletalFormatV02::HeaderOffset;
+        const uint64_t extraOffset = ReadU64(blob.data() + Offset::ExtraVertexOffset);
+        const uint32_t recordSize = ReadU32(blob.data() + Offset::ExtraVertexRecordSize);
+        const uint32_t flags = ReadU32(blob.data() + Offset::ExtraVertexFlags);
+        if (extraOffset != 0 || recordSize != 0 || flags != 0)
+        {
+            if (extraOffset == 0 || recordSize != SkeletalVertexExtraWire::RecordSize ||
+                flags == 0 || (flags & ~SkeletalVertexExtraWire::KnownFlags) != 0)
+            {
+                return CookedSkeletalWireStatus::UnsupportedExtraVertex;
+            }
+            namespace BaseOffset = CookedSkeletalFormatV0::HeaderOffset;
+            const uint32_t vertexCount = ReadU32(blob.data() + BaseOffset::VertexCount);
+            const CookedSkeletalWireSection strings{ReadU64(blob.data() + BaseOffset::StringOffset),
+                                                    ReadU64(blob.data() + BaseOffset::StringSize)};
+            if (!ValidSection(strings, fileSize, CookedSkeletalFormatV02::HeaderSize) || extraOffset > fileSize)
+            {
+                return CookedSkeletalWireStatus::InvalidSectionRange;
+            }
+            const uint64_t stringEnd = strings.Offset + strings.Size;
+            result.ExtraVertex = {extraOffset, fileSize - extraOffset};
+            if (!ValidExtraVertexSection(result.ExtraVertex, stringEnd, vertexCount, fileSize))
+            {
+                return CookedSkeletalWireStatus::InvalidSectionRange;
+            }
+            for (uint64_t i = stringEnd; i < extraOffset; ++i)
+            {
+                if (blob[i] != 0)
+                {
+                    return CookedSkeletalWireStatus::InvalidSectionRange;
+                }
+            }
+            result.ExtraVertexFlags = flags;
+        }
         result.Submeshes = {ReadU64(bytes + 8), ReadU64(bytes + 16)};
         result.MaterialSlots = {ReadU64(bytes + 24), ReadU64(bytes + 32)};
         result.SubmeshCount = ReadU32(bytes + 40);

@@ -15632,3 +15632,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証（危険地帯: アセットの読み込みと Resource の寿命）。評価の差分の起点は 5a1e36be2。
 - U1 拡張の頂点の欄・旗・16B の記録の読み書きと検査を足す: 着地(直し 0 回)
 - U2 スキンの glTF の読みが 3 属性を任意で読み、拡張を組み立てる: 着地(直し 0 回)
+- U3 NVSKEL 0.2 の読みが拡張の節を受け、SkinnedMeshResource が拡張を持つ: 着地(直し 0 回)

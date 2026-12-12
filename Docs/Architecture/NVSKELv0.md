@@ -48,22 +48,44 @@ transformの保存順は従来のまま（平行移動成分は12/13/14）。こ
 | 264 / 272 | u64 / u64 | SubmeshOffset / Size |
 | 280 / 288 | u64 / u64 | MaterialSlotOffset / Size |
 | 296 / 300 | u32 / u32 | SubmeshCount / MaterialSlotCount |
-| 304 | u64 | ExtraVertexOffset=0 |
-| 312 / 316 | u32 / u32 | ExtraVertexRecordSize=0 / ExtraVertexFlags=0 |
+| 304 | u64 | ExtraVertexOffset |
+| 312 / 316 | u32 / u32 | ExtraVertexRecordSize / ExtraVertexFlags |
 
-ExtraVertexは現profileで未対応。非0を黙って無視せず拒否する。将来の拡張時は明示した版/profileの移行が必要。
 clip/channel/sampleのoffset/countは先頭256Bに既にあるため、複数clip専用の別headerを設けない。
+
+### 0.2 の頂点拡張
+
+`ExtraVertexOffset`、`ExtraVertexRecordSize`、`ExtraVertexFlags` がすべて 0 なら、頂点拡張の節はない。
+拡張がある場合は `ExtraVertexOffset` を 0 以外、`ExtraVertexRecordSize` を 16 とする。
+`ExtraVertexFlags` は頂点配列全体で共有し、次のビットを少なくとも 1 つ立てる。ほかのビットはすべて 0 とする。
+
+| ビット | 属性 | ビットを立てる条件 |
+|---|---|---|
+| 0 | Tangent | いずれかの primitive に `TANGENT` があるか、接線を生成した |
+| 1 | Color0 | いずれかの primitive に `COLOR_0` がある |
+| 2 | TexCoord1 | いずれかの primitive に `TEXCOORD_1` がある |
+
+頂点と同じ順に 1 頂点につき 1 件を格納し、節の大きさは `VertexCount × 16` バイトとする。
+記録の配置と値の規則は [NVMESHv0.md](NVMESHv0.md) の「minor 1（拡張の頂点）」と同じで、
+先頭から接線（half4）、色（リニアの RGBA8 UNORM）、UV1（half2）を並べる。
+属性が欠けている primitive では接線の全成分を 0（w = 0）、色を白（255, 255, 255, 255）、
+UV1 を UV0 と同じ値（half に丸める）として、欠けた属性だけを補う。
+
+頂点拡張の有無にかかわらず版は 0.2 のままとし、minor は上げない。
+頂点拡張に対応する前のエンジンは、拡張を含む 0.2 を `UnsupportedExtraVertex` で拒否する。
+3 属性ともなく、材質に `normalTexture` がない場合は拡張を省く。拡張のない出力は従来の 0.2 とバイト単位で一致する。
 
 ## 節の配置
 
 0.0/0.1: header → vertex → index → joint → clip → channel → sample → string
 
-0.2: header → vertex → index → joint → clip → channel → sample → submesh → slot → string
+0.2: header → vertex → index → joint → clip → channel → sample → submesh → slot → string → extra vertex（拡張があるときだけ）
 
 - 各節の開始は16B整列。前節末尾を16Bへ切り上げた場所へ次節を置き、任意の穴や重なりを認めない
 - record節のSizeはCount×RecordSizeに一致。indexはCount×4
-- 最後のstring末尾はFileSizeに一致。stringは空でもよい
-- 整列paddingは0で、hashへ含める。string参照のrange/版別の文字列制約とrecordの予約領域も別途検証する
+- string は空でもよい。拡張がなければ string の末尾が FileSize に一致する
+- 拡張があれば string の末尾を 16 バイト境界に切り上げた位置を ExtraVertexOffset とし、extra vertex の末尾を FileSize に合わせる
+- 整列の詰め物は 0 とし、頂点拡張の節とともに payload の hash に含める。string 参照の範囲、版ごとの文字列の制約、各記録の予約領域も別途検証する
 - index総数は非0・3の倍数、すべてのrecord countはu32内。各clip/channelが非空なのでClips<=Channels<=Samples
 - 節の乗算/加算/整列はoverflowを先に検査する。外部fileの宣言値を先にポインタへ変換しない
 
