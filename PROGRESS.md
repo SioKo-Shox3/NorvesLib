@@ -15644,3 +15644,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target AssetCook Game -- /m:1` exit 0（エラー 0 件。`.harness/relay/G17-GR33-SKINNED-IMPORT.verify/verify-1.txt`）、文書の `VEXT` の検査 exit 0。試験は作らず回していない。
 - 人が見るときの見どころ: 見た目はまだ変わらない（拡張を描画で使うのは G17-GR33-RASTER-STREAM）。接線・頂点カラー・第 2 UV を持つスキンの glTF を `--rig-split` で cook し、ログに `split_vertex_extras_mismatch` が出ず cook が通ること。
 - Next: G17-GR33-RASTER-STREAM が拡張を第 2 の頂点ストリームで読む。危険地帯（アセットの形式・ロード）なのでランナーの評価者の反証を通す。
+- U7 NVSKEL 0.2 の頂点拡張の大きさ違いを UnsupportedExtraVertex で返す: 着地(直し 0 回)

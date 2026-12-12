@@ -73,6 +73,9 @@ UV1 を UV0 と同じ値（half に丸める）として、欠けた属性だけ
 
 頂点拡張の有無にかかわらず版は 0.2 のままとし、minor は上げない。
 頂点拡張に対応する前のエンジンは、拡張を含む 0.2 を `UnsupportedExtraVertex` で拒否する。
+対応後のエンジンも、頂点拡張を含む 0.2 で `ExtraVertexRecordSize` が 16 でない場合、`ExtraVertexFlags` が 0 か未知のビットを含む場合、
+または拡張の節の大きさが `VertexCount × 16` バイトと異なる場合は `UnsupportedExtraVertex` で拒否する。
+拡張の開始位置や詰め物の違反は、ほかの節と同じく範囲の違反として扱い、`InvalidSectionRange` を返す。
 3 属性ともなく、材質に `normalTexture` がない場合は拡張を省く。拡張のない出力は従来の 0.2 とバイト単位で一致する。
 
 ## 節の配置

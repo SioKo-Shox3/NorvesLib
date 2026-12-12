@@ -20,12 +20,14 @@ namespace NorvesLib::Core::Asset
         {
             return section.Offset >= headerSize && section.Offset % 16 == 0 && section.Offset <= fileSize && section.Size <= fileSize - section.Offset;
         }
-        bool ValidExtraVertexSection(const CookedSkeletalWireSection& section, uint64_t stringEnd,
-                                     uint64_t vertexCount, uint64_t fileSize)
+        bool ValidExtraVertexPlacement(const CookedSkeletalWireSection& section, uint64_t stringEnd, uint64_t fileSize)
+        {
+            return stringEnd <= UINT64_MAX - 15 && section.Offset == ((stringEnd + 15) & ~uint64_t{15}) &&
+                   section.Offset <= fileSize && section.Size == fileSize - section.Offset;
+        }
+        bool ValidExtraVertexSize(const CookedSkeletalWireSection& section, uint64_t vertexCount)
         {
             return vertexCount != 0 && vertexCount <= UINT64_MAX / SkeletalVertexExtraWire::RecordSize &&
-                   stringEnd <= UINT64_MAX - 15 && section.Offset == ((stringEnd + 15) & ~uint64_t{15}) &&
-                   section.Offset <= fileSize && section.Size == fileSize - section.Offset &&
                    section.Size == vertexCount * SkeletalVertexExtraWire::RecordSize;
         }
     }
@@ -156,8 +158,19 @@ namespace NorvesLib::Core::Asset
             const uint64_t end = section.Offset + section.Size; // ValidSectionでfileSize内と確認済み。
             if (index + 1 == sectionCount)
             {
-                if (bHasExtraVertex ? !ValidExtraVertexSection(sections[sectionCount], end, counts.Vertices, fileSize)
-                                    : end != fileSize)
+                if (bHasExtraVertex)
+                {
+                    const auto& extra = sections[sectionCount];
+                    if (!ValidExtraVertexPlacement(extra, end, fileSize))
+                    {
+                        return CookedSkeletalWireStatus::InvalidSectionRange;
+                    }
+                    if (!ValidExtraVertexSize(extra, counts.Vertices))
+                    {
+                        return CookedSkeletalWireStatus::UnsupportedExtraVertex;
+                    }
+                }
+                else if (end != fileSize)
                 {
                     return CookedSkeletalWireStatus::InvalidSectionRange;
                 }
@@ -209,7 +222,7 @@ namespace NorvesLib::Core::Asset
             }
             const uint64_t stringEnd = strings.Offset + strings.Size;
             result.ExtraVertex = {extraOffset, fileSize - extraOffset};
-            if (!ValidExtraVertexSection(result.ExtraVertex, stringEnd, vertexCount, fileSize))
+            if (!ValidExtraVertexPlacement(result.ExtraVertex, stringEnd, fileSize))
             {
                 return CookedSkeletalWireStatus::InvalidSectionRange;
             }
@@ -219,6 +232,10 @@ namespace NorvesLib::Core::Asset
                 {
                     return CookedSkeletalWireStatus::InvalidSectionRange;
                 }
+            }
+            if (!ValidExtraVertexSize(result.ExtraVertex, vertexCount))
+            {
+                return CookedSkeletalWireStatus::UnsupportedExtraVertex;
             }
             result.ExtraVertexFlags = flags;
         }
