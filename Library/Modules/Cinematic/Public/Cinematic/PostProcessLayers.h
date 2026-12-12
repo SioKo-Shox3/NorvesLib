@@ -97,6 +97,7 @@ namespace NorvesLib::Modules::Cinematic
         bool m_bLocationReadFailed = false; // 読み込み失敗が続く間は最初の 1 回だけ警告する。
         Core::Container::VariableArray<Core::GameMode::GameModeId> m_LocationModes; // 入場順。末尾が最上段。
         Core::Container::AnsiString m_LocationProfile; // 空なら場所が設定した基盤はない。
+        Core::GameMode::GameModeId m_LocationOwner{}; // 基盤を置いたモード。m_LocationProfile が空でないときだけ有効。
         float m_LocationBlendSeconds = 0.0f; // 場所の基盤を外すときの遷移時間。
 
         PostProcessWeatherMapSource m_WeatherMapSource;

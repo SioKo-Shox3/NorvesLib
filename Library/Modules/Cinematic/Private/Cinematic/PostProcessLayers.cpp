@@ -283,25 +283,39 @@ namespace NorvesLib::Modules::Cinematic
             }
             if (!bExplicit && m_LocationProfile == entry->Profile)
             {
+                m_LocationOwner = *it;
                 m_LocationBlendSeconds = entry->BlendSeconds;
                 return;
             }
             if (SetBaseProfile(entry->Profile, entry->BlendSeconds))
             {
                 m_LocationProfile = entry->Profile;
+                m_LocationOwner = *it;
                 m_LocationBlendSeconds = entry->BlendSeconds;
+                return;
             }
-            else
+
+            NORVES_LOG_WARNING_F("PostProcess", "POSTPROCESS_LOCATION apply_failed=1 mode=%s profile=%s 場所の基盤を適用できません",
+                entry->Mode.c_str(), entry->Profile.c_str());
+            if (m_LocationProfile.empty())
             {
-                NORVES_LOG_WARNING_F("PostProcess", "POSTPROCESS_LOCATION apply_failed=1 mode=%s profile=%s 場所の基盤を適用できません",
-                    entry->Mode.c_str(), entry->Profile.c_str());
+                return;
             }
-            return;
+            // 基盤を置いたモードが積みと表の両方に残っていれば、最後に読めた値を保つ。
+            if (std::find(m_LocationModes.begin(), m_LocationModes.end(), m_LocationOwner) != m_LocationModes.end() &&
+                FindPostProcessLocation(m_LocationTable, m_LocationOwner))
+            {
+                return;
+            }
+            NORVES_LOG_WARNING_F("PostProcess", "POSTPROCESS_LOCATION cleared_on_failure=1 mode=%s profile=%s 切り替えに失敗したため、場所の基盤を解除します",
+                m_LocationOwner.ToString().c_str(), m_LocationProfile.c_str());
+            break;
         }
         if (!m_LocationProfile.empty())
         {
             ClearBaseProfile(m_LocationBlendSeconds);
             m_LocationProfile.clear();
+            m_LocationOwner = {};
             m_LocationBlendSeconds = 0.0f;
         }
     }
@@ -524,6 +538,7 @@ namespace NorvesLib::Modules::Cinematic
         m_LocationTable = {};
         m_LocationModes.clear();
         m_LocationProfile.clear();
+        m_LocationOwner = {};
         m_LocationBlendSeconds = 0.0f;
         ResetWeatherMapSource();
         m_WeatherInputState = WeatherInputState::Unset;
