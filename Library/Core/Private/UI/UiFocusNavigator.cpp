@@ -134,7 +134,6 @@ namespace NorvesLib::Core::UI
 
         UiWidgetId best = kInvalidUiWidgetId;
         float bestScore = 0.0f;
-        bool bBestInCone = false;
         for (const UiFocusable& item : items)
         {
             if (!IsInScope(item, minScope) || !item.bEnabled || item.Id == current)
@@ -144,19 +143,17 @@ namespace NorvesLib::Core::UI
             const float dx = (item.RectPx.X + item.RectPx.Width * 0.5f) - centerX;
             const float dy = (item.RectPx.Y + item.RectPx.Height * 0.5f) - centerY;
             const float primary = sign * (bHorizontal ? dx : dy);
-            if (primary <= 0.5f)
+            const float orth = std::abs(bHorizontal ? dy : dx);
+            if (!(primary > 0.0f && orth <= primary * coneSlope))
             {
                 continue;
             }
 
-            const float orth = std::abs(bHorizontal ? dy : dx);
-            const bool bInCone = orth <= primary * coneSlope;
             const float score = std::sqrt(dx * dx + dy * dy) + settings.OrthogonalWeight * orth;
-            if (best == kInvalidUiWidgetId || (bInCone && !bBestInCone) || (bInCone == bBestInCone && score < bestScore))
+            if (best == kInvalidUiWidgetId || score < bestScore)
             {
                 best = item.Id;
                 bestScore = score;
-                bBestInCone = bInCone;
             }
         }
         return best == kInvalidUiWidgetId ? current : best;

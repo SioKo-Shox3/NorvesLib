@@ -17,7 +17,8 @@ namespace NorvesLib::Core::UI
     {
     public:
         /// 同方向の明示リンクを辿り、最初の有効な部品へ移る。リンク切れや無効な部品の循環時は矩形の中心で選ぶ。
-        /// 方向コーン内を優先し、空なら前方の半平面から選ぶ。距離と直交ずれの重み付き和が同じなら登録順を優先する。
+        /// 明示リンクで移動先が決まらなければ、指定方向への距離が正で、コーン内（境界を含む）にある候補だけを対象とする。
+        /// 中心間の距離と直交ずれの重み付き和が最小の候補を選び、同点なら登録順を優先する。
         /// 現在位置が見つからなければ最初の有効な部品を選び、現在位置から移動先が見つからなければその場に留まる。
         static UiWidgetId FindInDirection(Container::Span<const UiFocusable> items, UiWidgetId current,
                                           UiNavDirection direction, uint32_t minScope, const UiFocusNavSettings& settings = {});
