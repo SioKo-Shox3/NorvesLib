@@ -57,7 +57,7 @@
   "stimulus": {
     "smellDetectionConcentration": 0.1,
     "minSmellStrength": 0.05,
-    "minHearingStrength": 0.05,
+    "minHearingStrength": 0,
     "solidRayClearanceMeters": 0.02
   },
   "hint": {

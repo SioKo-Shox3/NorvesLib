@@ -168,9 +168,9 @@ namespace NorvesLib::Modules::AI::Perception
                                            const StimulusTuning& stimulus)
     {
         const HearingResult result = EvaluateHearing(evaluator, query, tuning);
-        float strength = IsPositiveFinite(sensitivity) && IsPositiveFinite(stimulus.MinHearingStrength)
+        float strength = IsPositiveFinite(sensitivity)
             ? ClampStrength(static_cast<double>(result.Intensity) * sensitivity) : 0.0f;
-        if (strength < stimulus.MinHearingStrength)
+        if (IsPositiveFinite(stimulus.MinHearingStrength) && strength < stimulus.MinHearingStrength)
         {
             strength = 0.0f;
         }
@@ -197,10 +197,13 @@ namespace NorvesLib::Modules::AI::Perception
     double ComputeHearingSearchRadius(const HearingTuning& hearing, const StimulusTuning& stimulus, double loudnessMeters,
                                       double referenceDistanceMeters, double sensitivity)
     {
-        if (!IsPositiveFinite(loudnessMeters) || !IsPositiveFinite(sensitivity) ||
-            !IsPositiveFinite(hearing.WindFactorMax) || !IsPositiveFinite(stimulus.MinHearingStrength))
+        if (!IsPositiveFinite(loudnessMeters) || !IsPositiveFinite(sensitivity) || !IsPositiveFinite(hearing.WindFactorMax))
         {
             return 0.0;
+        }
+        if (!IsPositiveFinite(stimulus.MinHearingStrength))
+        {
+            return kMaxStimulusSearchRadiusMeters;
         }
 
         // 強さを単精度に丸めるときの相対誤差と、非正規化数の領域での絶対誤差を覆う。
@@ -209,10 +212,10 @@ namespace NorvesLib::Modules::AI::Perception
         {
             return kMaxStimulusSearchRadiusMeters;
         }
-        // Intensity は最大でも 1 なので、距離 0 でも下限に届かない。
+        // 距離 0 でも下限に届かないが、正の有限値を受けたときは候補を空にせず、全件を走査して個別に採否を決める。
         if (sensitivity < minStrength)
         {
-            return 0.0;
+            return kMaxStimulusSearchRadiusMeters;
         }
 
         // Intensity = 1 − exp(−A) を逆算する。単精度の expm1 と丸めに 2^-20、

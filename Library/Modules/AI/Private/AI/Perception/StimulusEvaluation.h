@@ -42,14 +42,14 @@ namespace NorvesLib::Modules::AI::Perception
 
     struct HearingStimulus
     {
-        float Strength = 0.0f; ///< clamp(Intensity × 感度, 0, 1)。MinHearingStrength 未満なら 0。
+        float Strength = 0.0f; ///< clamp(Intensity × 感度, 0, 1)。MinHearingStrength が正ならそれ未満は 0。0 なら下限をかけない。
         Math::Vector3 PerceivedDirection; ///< 聞き手から感じた音源への水平単位ベクトル。
         float DirUncertainty = 0.0f; ///< 方向の不確かさ（rad）。
         Core::Scene::EPhysicsSceneQueryResult QueryResult = Core::Scene::EPhysicsSceneQueryResult::InvalidArgument;
     };
 
     /// EvaluateHearing の方向・不確かさ・照会結果を保ち、強さを感度で換算する。
-    /// 感度・採用の下限が正の有限値でない場合や、換算した強さが下限未満の場合は強さを 0 とする。
+    /// 感度が正の有限値でなければ強さは 0。採用下限が正の有限値のときだけ、換算した強さが下限未満なら 0 にする。
     HearingStimulus EvaluateHearingStimulus(const Core::Scene::AcousticTransmissionEvaluator& evaluator,
                                            const HearingQuery& query, float sensitivity, const HearingTuning& tuning,
                                            const StimulusTuning& stimulus);
@@ -68,8 +68,9 @@ namespace NorvesLib::Modules::AI::Perception
     /// 聴覚・嗅覚の上界を絞れないか、この半径（m）以上を探すときの戻り値。距離で候補を絞らず全件を走査する。
     inline constexpr float kMaxStimulusSearchRadiusMeters = 2000.0f;
 
-    /// すべての入力について、聴覚の採用下限に届く水平距離の上界（m）を返す。
-    /// 上界が有限にならないか、全件走査の基準以上なら kMaxStimulusSearchRadiusMeters を返す。
+    /// 聴覚の採用下限に届く水平距離の上界（m）を返す。音の大きさ・感度・風の係数の最大値がすべて正の有限値なら 0 を返さない。
+    /// 採用下限が無効（0）のときや、丸めの余裕を引いた下限より感度が低いときは kMaxStimulusSearchRadiusMeters を返す。
+    /// 上界が有限にならない場合や全件走査の基準以上の場合も同じ値を返す。
     double ComputeHearingSearchRadius(const HearingTuning& hearing, const StimulusTuning& stimulus, double loudnessMeters,
                                       double referenceDistanceMeters, double sensitivity);
 
