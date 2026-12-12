@@ -359,7 +359,8 @@ GR119・GR121はこの入口と設定を拡張する。別名の解除/焦点/po
 - `UiInputController` は `IInputController` として `InputRouter::PriorityUI`（500）に登録する。優先度は `PriorityGame` より高く、デバッグ用の `PriorityDebugOverlayMask` より低い。
 - `Engine` のコンストラクタは `UiSystem::AttachServices(m_InputRouter, m_SimulationPauseState)` で入力とポーズを結ぶ。`m_UiSystem` は両者より後に破棄されるため、デストラクタ本体で `UiSystem::DetachServices()` を呼ぶ。
 - `UiSystem` は毎フレーム、モーダルの有無（`bBlocksInput` の画面が 1 つ以上）を `SetModalOpen` に、`UiScreenStack::IsCursorRequested` の結果を `UiInputController::SetPointerActive` に渡す。ポインタが有効になるのは、`UiScreen::bShowsCursor` が `true` の画面が 1 つ以上積まれている間だけ。
-  - ポインタで操作する画面は `bShowsCursor` を立てる。HUD など、この印を立てない画面の部品は方向キー・パッド・`Tab` で操作する。非モーダルでポインタが無効なときは、OS のカーソルが見えていても、その位置で hover・フォーカスの移動・入力の取り込みをしない。
+  - ポインタで操作する画面は `bShowsCursor` を立てる。方向キー・パッド・`Tab` で部品を操作する画面はモーダル（`bBlocksInput`）にする。カーソルを出さないモーダルの画面は、これらの入力で操作する。
+  - カーソルを出さない非モーダルの画面（HUD など）は表示だけに使う。キー・パッドのボタン・左スティックの操作や OS のカーソルの位置に応じて部品を hover 状態にしたり、フォーカスを移したりしない。UI は入力を取り込まず、ゲームへ通す。プレイ中に HUD が移動操作や十字キー・`Enter` の入力を奪わないようにするためだ。
   - `Game/Input/CursorPolicy.cpp` では、パッドの使用中やゲームの操作中にカーソルを隠したり固定したりする。その位置にある部品が hover 状態になり、ゲームに届くはずの決定入力（`Enter` など）を UI が取り込むのを防ぐため、ポインタを有効にする条件を設けている。
 - `UiSystem::AppendBoardProxies` は入力スコープの下限以上にある有効な部品の当たり矩形と、同じ範囲にあるスクロール対象の表示領域を `UiInputController::SetInteractiveRects(widgetRectsPx, scrollViewRectsPx)` に別々に登録する。`UiInputController` は直前に描き終えたフレームの登録と現在のポインタ位置から、入力を消費するか（ゲームへの配送を止めるか）を決める。
   - モーダル中はカーソルの有無にかかわらず、キー・マウスボタン・パッドボタンの新しい押下（`Pressed`）とホイールを消費する。文字入力とパッドの左スティックを含むサンプルを消費するのはモーダル中だけ。
