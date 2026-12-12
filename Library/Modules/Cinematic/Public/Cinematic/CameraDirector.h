@@ -33,7 +33,9 @@ namespace NorvesLib::Modules::Cinematic
 
     /// GameThread 専用。最後に押されたショットを評価し、フレームのカメラを確定する。
     /// 描画へ渡すカメラには有効な重ね合わせだけを書き、どのレイヤーも空なら入力の PostProcess を保つ。
-    /// 最後のレイヤーが外れたとき、主カメラが Director の書いた値のままなら、上書き前の入力の PostProcess に戻す。
+    /// SourceCameraId が同じで PostProcess が Director の最後に書いた値と等しければ、主カメラは据え置きとみなす。
+    /// SourceCameraId が替わったら、新しい主カメラの入力を控え直す。
+    /// 最後のレイヤーが外れたとき、主カメラが据え置きなら、上書き前の入力の PostProcess に戻す。
     /// 既定のカメラは bValid=false に、固有の設定を持つカメラはその設定に戻る。
     /// ゲームカメラをそのまま出力するときも、CutSerial には Director の通し番号を書く。
     /// Cut()、時間 0 の PushShot / ReleaseShot によるショットの切り替え、取り込んだ入力の CutSerial が前回と異なる場合に、それぞれ 1 増える。
@@ -95,6 +97,7 @@ namespace NorvesLib::Modules::Cinematic
 
         void SyncShotOverride(const BlendSpec& spec, bool bExplicitSwitch);
         void WriteCamera(Core::Rendering::CameraProxy camera, Core::Rendering::RenderWorld& renderWorld);
+        void RememberPostSource(const Core::Rendering::CameraProxy& mainCamera);
         void ApplyLayersToMainCamera(Core::Rendering::RenderWorld& renderWorld);
         void ConsumeInputCutSerial(uint32_t input);
         void BeginTransition(const BlendSpec& spec, bool bFromPassThrough = false);
@@ -104,6 +107,9 @@ namespace NorvesLib::Modules::Cinematic
         /// Director が上書きする前の入力の PostProcess。
         Core::Rendering::PostProcessSettings m_InputPost;
         Core::Rendering::PostProcessSettings m_AppliedPost;
+        /// m_InputPost と m_AppliedPost が属する主カメラの、描画側が解決した SourceCameraId。
+        uint64_t m_PostSourceCameraId = 0;
+        bool m_bHasPostSource = false;
         Core::Rendering::CameraProxy m_GameCamera;
         bool m_bGameCameraSubmitted = false;
         bool m_bHasGameCamera = false;

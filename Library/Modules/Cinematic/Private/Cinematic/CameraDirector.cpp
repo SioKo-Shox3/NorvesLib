@@ -86,6 +86,13 @@ namespace NorvesLib::Modules::Cinematic
             }
         }
         renderWorld.SetMainCamera(camera);
+        RememberPostSource(renderWorld.GetRenderingCoordinator().GetMainCamera());
+    }
+
+    void CameraDirector::RememberPostSource(const CameraProxy& mainCamera)
+    {
+        m_PostSourceCameraId = mainCamera.SourceCameraId;
+        m_bHasPostSource = true;
     }
 
     void CameraDirector::ApplyLayersToMainCamera(Core::Rendering::RenderWorld& renderWorld)
@@ -95,15 +102,17 @@ namespace NorvesLib::Modules::Cinematic
             return;
         }
         const auto& current = renderWorld.GetRenderingCoordinator().GetMainCamera();
-        if (current.CameraId == 0)
+        const bool bSameSource = m_bHasPostSource && current.SourceCameraId == m_PostSourceCameraId;
+        if (current.CameraId == 0 && current.SourceCameraId == 0 && !bSameSource)
         {
             return;
         }
 
-        const bool bHasAppliedPost = m_AppliedPost.bValid && current.PostProcess == m_AppliedPost;
+        const bool bHasAppliedPost = bSameSource && m_AppliedPost.bValid && current.PostProcess == m_AppliedPost;
         if (!bHasAppliedPost)
         {
             m_InputPost = current.PostProcess;
+            RememberPostSource(current);
         }
 
         const auto& post = m_PostProcessLayers->GetOutput();
@@ -393,11 +402,15 @@ namespace NorvesLib::Modules::Cinematic
         auto* layers = m_PostProcessLayers;
         const auto inputPost = m_InputPost;
         const auto appliedPost = m_AppliedPost;
+        const auto postSourceCameraId = m_PostSourceCameraId;
+        const bool bHasPostSource = m_bHasPostSource;
         *this = CameraDirector{};
         m_NextShotId = nextId;
         m_PostProcessLayers = layers;
         m_InputPost = inputPost;
         m_AppliedPost = appliedPost;
+        m_PostSourceCameraId = postSourceCameraId;
+        m_bHasPostSource = bHasPostSource;
         if (layers)
         {
             layers->ClearShotOverride(0.0f, Core::Rendering::PostProcessBlendCurve::Linear);
