@@ -8571,7 +8571,7 @@
 - notes: 設計は要件 `#### GR68` の設計 1〜4・8 と制約 e、ロードマップ 2904 行。Module（`IModule::Tick`）にしない理由: `ModuleRegistry::TickAll` は一時の板の収集の後（段 PostUpdate、`ApplicationProcessor.cpp:2938`）なので板が 1 フレーム遅れる。テストの置き場: ロードマップは `Test/Core/UI` の新設と `add_subdirectory(UI)` を書くが、「段階をまたぐ注意」の「全体 / テストの実行ファイル」（4489 行）と `Docs/Testing.md` に従い、ソースだけを `Test/Core/UI` に置いて既存の `CanvasViewRenderTest` の束へ入れる（他のディレクトリのソースを MEMBER にする前例は `Test/Core/Logging/CMakeLists.txt:10-49`）。`TickStages.md` の表に UiSystem を「ポーズ中も更新する」として足す。倍率の範囲 0.5〜2.5 は要件の仮の値（ImGui の流儀に合わせた、の根拠だけで、企画の決定ではない）。試験を足す理由: 反証する契約は「解像度ごとのアンカーの位置と倍率」「クリップの寸法」「1 層のバッチの数の上限（Canvas はバッチごとに DescriptorSet を作る。`CanvasView.cpp:497`）」。ずれは解像度を替えたときだけ出て撮影 1 枚では見えず、黙って起きる。危険地帯: Engine の構成とフレームの順序なので評価者を通す。やらないこと: 操作の部品・フォーカス・入力・画面の積み（G15-GR68-UI-INTERACT）、Game の画面（G15-GR119-GAME-FLOW・G15-GR68-GAME-SCREENS）。
 
 ## G15-GR68-UI-INTERACT: UI の操作の部品・方向キーとパッドのフォーカスの移動・UI の入力の取り込み・画面の積みとポーズの要求を作る
-- status: blocked
+- status: todo
 - after: G15-GR68-UI-CORE, G15-GR119-PAUSE-GATE
 - gr: GR68
 - done-when: (1) 部品: Button・Slider・Toggle・ScrollList(CPU のクリップを使う)。Slider は同じ Tick の中で押して離してもクリックの位置を値に反映し、重なった ScrollList のホイールは前面の画面から先に受ける。`UiFocusNavigator`: 明示のリンク(NavUp/Down/Left/Right の ID)を優先する。リンクが無ければ、方向の成分が正でコーンの中にある候補だけを「中心の間の距離 + 直交のずれの重み」で比べて最小へ移り、候補が無ければフォーカスを保つ(コーンの外へ移らない。コーンの中の近い候補を固定のしきい値で落とさない)。Tab/Shift+Tab は並びの順、マウスは hover = focus・クリック = 決定、無効の部品は飛ばす。クリックの決定は、押した部品と離した部品が同じときだけ行う。ポインタを離した位置に有効な部品があれば、離した後の hover とフォーカスはその部品にそろえる(A で押して B で離した後の Enter は B を決定する)。キーのリピートは OS の `InputAction::Repeat`、パッドは自前のタイマ(初回と以後の間隔は設定の値。既定は根拠なしの仮)。パッドの保持の状態はスロットごとに持ち、別のスロットの中立・解放・切断で解除しない。
