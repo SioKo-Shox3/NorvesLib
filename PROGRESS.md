@@ -15637,3 +15637,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 タイムラインのパネル(トラックの木・ルーラー・レーン・再生ヘッドのスクラブ・ズームとパン): 着地(直し 0 回)
 - U6 インスペクタと event・診断の一覧、アニメのクリップの編集: 着地(直し 0 回)
 - U4 起動引数 --cutscene-edit と CinematicShowcase からの積み込み: 着地(直し 0 回)
+- U12 タイムラインのキー(ひし形・選択・ドラッグの移動・Delete): 着地(直し 0 回)

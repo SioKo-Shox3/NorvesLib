@@ -69,6 +69,20 @@ namespace Game::Cutscene
         constexpr ImGuiTreeNodeFlags NodeFlags = ImGuiTreeNodeFlags_NoTreePushOnOpen |
             ImGuiTreeNodeFlags_FramePadding | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_DefaultOpen;
 
+        void DeselectLockedKeys(CutsceneEditorState& state)
+        {
+            const auto& selection = state.Model.GetSelection();
+            // 選択を外すたびに後続の添字が詰まるので、末尾から調べる。
+            for (size_t i = selection.size(); i > 0; --i)
+            {
+                const auto key = selection[i - 1];
+                if (state.TrackFlags[key.Channel.TrackIndex].bLocked)
+                {
+                    state.Model.DeselectKey(key);
+                }
+            }
+        }
+
         bool DrawTrack(CutsceneEditorState& state, int32_t index, const char* label, bool bHasChildren)
         {
             ImGui::PushID(index);
@@ -362,14 +376,139 @@ namespace Game::Cutscene
         draw->PopClipRect();
     }
 
-    void CutsceneEditorTimelinePanel::DrawChannelKeys(CutsceneEditorState&, const Row&, const LaneRect&)
+    void CutsceneEditorTimelinePanel::DrawChannelKeys(CutsceneEditorState& state, const Row& row, const LaneRect& rect)
     {
+        constexpr float radius = 5.0f;
+        const float y = (rect.Top + rect.Bottom) * 0.5f;
+        const bool bLocked = state.TrackFlags[row.Channel.TrackIndex].bLocked;
+        auto& model = state.Model;
+        model.CollectKeyTicks(row.Channel, m_KeyTicks);
+
+        // 左ボタンだけを行で受け取り、ひし形が重なる場合は中心が最も近いキーを選ぶ。
+        ImGui::PushID(ImGui::TableGetRowIndex());
+        ImGui::InvisibleButton("##keys", {rect.Right - rect.Left, rect.Bottom - rect.Top}, ImGuiButtonFlags_MouseButtonLeft);
+        ImGui::PopID();
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
+        {
+            const auto& io = ImGui::GetIO();
+            float nearest = radius - std::abs(io.MousePos.y - y);
+            TimelineKeyRef hit;
+            for (const auto tick : m_KeyTicks)
+            {
+                const float x = TickToX(tick, rect.Left);
+                const float distance = std::abs(io.MousePos.x - x);
+                if (x >= rect.Left && x < rect.Right && distance <= nearest)
+                {
+                    hit = {row.Channel, tick};
+                    nearest = distance;
+                }
+            }
+
+            if (hit.Channel.TrackIndex >= 0)
+            {
+                if (!bLocked)
+                {
+                    PressKey(state, hit);
+                }
+            }
+            else if (!io.KeyCtrl)
+            {
+                model.ClearSelection();
+            }
+        }
+
+        auto* draw = ImGui::GetWindowDrawList();
+        for (const auto tick : m_KeyTicks)
+        {
+            const bool bSelected = !bLocked && model.IsKeySelected({row.Channel, tick});
+            const bool bPreview = bSelected && m_KeyDrag.bDragging;
+            const auto position = bPreview && m_KeyDrag.Delta != 0 ? model.SnapTick(tick + m_KeyDrag.Delta) : tick;
+            const float x = TickToX(position, rect.Left);
+            if (x < rect.Left || x >= rect.Right)
+            {
+                continue;
+            }
+            const int alpha = bPreview ? 145 : 255;
+            const ImU32 fill = bSelected ? IM_COL32(255, 182, 52, alpha) : IM_COL32(168, 198, 225, alpha);
+            const ImU32 edge = bSelected ? IM_COL32(255, 246, 200, alpha) : IM_COL32(19, 27, 39, alpha);
+            const ImVec2 top{x, y - radius}, right{x + radius, y}, bottom{x, y + radius}, left{x - radius, y};
+            draw->AddQuadFilled(top, right, bottom, left, fill);
+            draw->AddQuad(top, right, bottom, left, edge);
+        }
+    }
+
+    void CutsceneEditorTimelinePanel::PressKey(CutsceneEditorState& state, const TimelineKeyRef& key)
+    {
+        auto& model = state.Model;
+        const bool bSelected = model.IsKeySelected(key);
+        if (ImGui::GetIO().KeyCtrl)
+        {
+            if (bSelected)
+            {
+                model.DeselectKey(key);
+                return;
+            }
+            model.SelectKey(key, true);
+        }
+        else
+        {
+            state.SelectedTrack = key.Channel.TrackIndex;
+            // 複数選択をまとめて動かせるよう、単独選択への切り替えはクリックと分かってから行う。
+            if (bSelected && model.GetSelection().size() > 1)
+            {
+                m_KeyDrag.bSelectOnRelease = true;
+            }
+            else
+            {
+                model.ClearSelection();
+                model.SelectKey(key, false);
+            }
+        }
+        m_KeyDrag.Key = key;
+    }
+
+    void CutsceneEditorTimelinePanel::UpdateKeyDrag(CutsceneEditorState& state)
+    {
+        if (m_KeyDrag.Key.Channel.TrackIndex < 0)
+        {
+            return;
+        }
+        auto& model = state.Model;
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || !model.IsKeySelected(m_KeyDrag.Key) ||
+            state.TrackFlags[m_KeyDrag.Key.Channel.TrackIndex].bLocked || ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        {
+            m_KeyDrag = {};
+            return;
+        }
+
+        // ImGui の閾値を超えてから、離したフレームも含めて押した位置からの差を使う。
+        const auto delta = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left);
+        if (m_KeyDrag.bDragging || ImGui::IsMouseDragging(ImGuiMouseButton_Left) || delta.x != 0.0f || delta.y != 0.0f)
+        {
+            m_KeyDrag.bDragging = true;
+            m_KeyDrag.Delta = model.SnapTick(TimelineSecondsToTicks(static_cast<double>(delta.x) / m_PixelsPerSecond));
+        }
+        if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+        {
+            if (m_KeyDrag.Delta != 0)
+            {
+                DeselectLockedKeys(state);
+                model.MoveKeys(m_KeyDrag.Delta);
+            }
+            else if (!m_KeyDrag.bDragging && m_KeyDrag.bSelectOnRelease)
+            {
+                model.ClearSelection();
+                model.SelectKey(m_KeyDrag.Key, false);
+            }
+            m_KeyDrag = {};
+        }
     }
 
     void CutsceneEditorTimelinePanel::Draw(CutsceneEditorState& state)
     {
         if (!state.bDocumentLoaded)
         {
+            m_KeyDrag = {};
             return;
         }
 
@@ -378,6 +517,7 @@ namespace Game::Cutscene
         {
             state.TrackFlags.resize(tracks.size());
         }
+        UpdateKeyDrag(state);
         BuildRows(state.Model);
 
         // 上下の余白をなくし、隣り合うセルの再生ヘッドをつなぐ。
@@ -452,9 +592,24 @@ namespace Game::Cutscene
                     DrawLane(state, row, {pos.x, pos.y, pos.x + width, pos.y + height});
                 }
             }
+            // トラックやショットの帯、最終行の下の空白も選択解除の対象にする。
+            const auto& io = ImGui::GetIO();
+            if (!io.KeyCtrl && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::IsWindowHovered() &&
+                ImGui::TableGetHoveredColumn() == 1 && io.MousePos.y >= origin.y + height && !ImGui::IsAnyItemActive())
+            {
+                state.Model.ClearSelection();
+            }
             ImGui::EndTable();
         }
         ImGui::PopStyleVar();
+
+        if (!ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Delete, false) &&
+            (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) || ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)))
+        {
+            m_KeyDrag = {};
+            DeselectLockedKeys(state);
+            state.Model.DeleteKeys();
+        }
     }
 } // namespace Game::Cutscene
 
