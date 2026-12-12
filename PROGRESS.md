@@ -15514,3 +15514,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証（2 周目）。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
 - Notes: 聴覚の下限 0.05 は嗅覚・ヒントの下限にそろえた仮の値。前の候補の絞り込み（可聴半径 × 1.6）より聴覚の組が遠くまで増えるので、多数の音源がある場面では予算の内で知覚者の更新の間隔が延びうる（未計測）。
 - U29 聴覚の採用下限を既定で無効にし、有限で正の入力から聴覚の探索半径 0 を返さない: 着地(直し 0 回)
+## G13-GR24-PERCEPTION-SERVICE 評価の差し戻しへの対応（2026-12-12、run 20261212-205001 の反復 1、完了）
+- Done: 聴覚の採用下限 `stimulus.minHearingStrength` の既定を 0 にし、0 を「無効」と定めた（JSON の読み込みは 0 以上 1 以下）。`EvaluateHearingStimulus` は下限が無効なら clamp(Intensity × 感度) をそのまま強さにし、下限を正にしたときだけ下限未満を 0 にする。
+- Done: `ComputeHearingSearchRadius` は音の大きさ・感度・風の係数がどれも有限で正なら 0 を返さない。下限が無効のとき、または丸めの余裕を引いた下限より感度が小さいときは全件走査の印（2000 m）を返し、採るかどうかは個別の評価で決める。下限が有効で上界が求まるときだけ、前の式で探索を絞る。知覚者とヒントの両経路（`AddHearingPair`・`QueryNearbySources`）がこの関数を通ることを読んで確かめた。嗅覚の探索半径と採用下限は変えていない。`StimulusEvaluation.h` の説明と AIModule.md の聴覚の記述を合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）を PowerShell から回し、終了コード 0、`error C`・`error LNK` 0 件、`Game.vcxproj -> ...\Game\Debug\Game.exe` までリンク（`.harness/runs/20261212-205001/verify-Game-Debug-U29.txt`）。触った 6 ファイルの `git diff --numstat` と `--ignore-cr-at-eol` は一致。試験・Game の起動・撮影は回していない（決まり）。
+- 人が見るときの見どころ: 前回と同じく `--ai-perception-smoke`。聴覚の候補探索は既定で全件走査になったので、騒音や動物が多い場面で知覚の更新が遅れないかを見る（未計測）。重ければ `Assets/AI/PerceptionTuning.json` の `stimulus.minHearingStrength` を正にすると探索が絞られる。
+- Next: ランナーの評価者の反証。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
+- Notes: 単位の作業ツリーでの初回のビルドは、古い `AIPerceptionSmokeRoutine.obj` が残っていて `Enter`・`Tick`・`Leave` の LNK2019 で落ちた。ソースには定義があり、そのファイルを作り直した後のビルドは通った（ソースの不具合ではない）。
+- Notes: 要起票: 動きの騒音は発生した時の位置を寿命のあいだ持ち続けるが、近傍の格子は刺激源の今の位置で引くので、騒音の位置と格子の位置がずれる（`PerceptionService.cpp` の `QueryNearbySources` と `MovementNoise`。今の既定の下限 0.2 m/s・寿命 0.25 s ではずれは 0.05 m 以下だが、調整値を大きくすると探索の余裕を超えうる）。
+- Notes: 要起票: 視線の判定 `LineOfSightQuery` が自分と対象から除くのは所有 Entity の先頭の `ColliderComponent` だけなので、子の Entity に体の形状を置く構成では自分や対象の形状で視線が遮られる。
