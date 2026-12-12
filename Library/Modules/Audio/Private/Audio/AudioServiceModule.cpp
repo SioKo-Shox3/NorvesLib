@@ -7,6 +7,7 @@
 #include "Audio/AudioListenerResolver.h"
 #include "Audio/AudioMixerDomain.h"
 #include "Audio/AudioOcclusionUpdater.h"
+#include "Audio/AudioScriptBindings.h"
 #include "Audio/AudioSpatialHost.h"
 #include "Audio/AudioZoneComponent.h"
 #include "Audio/AudioZoneResolver.h"
@@ -134,6 +135,12 @@ namespace NorvesLib::Modules::Audio::Private
                 Core::ClassRegistry::Get().RegisterClass(AudioZoneComponent::StaticClass());
             }
 
+            void RegisterScriptBindings(Core::IScriptBindingRegistry& registry) override
+            {
+                m_ScriptBindingState.SoundSystem = m_bShutdown ? nullptr : m_SoundSystem.get();
+                Private::RegisterAudioScriptBindings(registry, m_ScriptBindingState);
+            }
+
             bool Initialize() override
             {
                 if (!m_Service || m_bInitialized || m_bShutdown)
@@ -258,6 +265,7 @@ namespace NorvesLib::Modules::Audio::Private
             void Shutdown() override
             {
                 m_bShutdown = true;
+                m_ScriptBindingState.SoundSystem = nullptr;
                 m_NoiseQueue.Clear();
                 m_Listeners.clear();
                 m_Zones.clear();
@@ -394,6 +402,7 @@ namespace NorvesLib::Modules::Audio::Private
             Core::Container::TUniquePtr<AudioMixerDomain> m_Mixer;
             AudioNoiseQueue m_NoiseQueue;
             Core::Container::TUniquePtr<SoundSystem> m_SoundSystem;
+            Private::AudioScriptBindingState m_ScriptBindingState;
             Core::Container::TUniquePtr<FootstepSystemImpl> m_FootstepSystem;
             Core::Container::TUniquePtr<AmbienceMixerImpl> m_AmbienceMixer;
             Core::Container::TUniquePtr<AudioEventBindingImpl> m_EventBinding;

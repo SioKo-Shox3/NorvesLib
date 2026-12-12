@@ -65,9 +65,14 @@ namespace NorvesLib::Core::Component
         bool IsLooping() const;
         void SetPlaybackRate(float playbackRate);
         float GetPlaybackRate() const;
+        // 全 slot の共通材質を設定し、現在の世代の slot 0 の上書きも外す。
         void SetMaterial(Rendering::MaterialHandle material);
+        // slot 0 の別名。描画 lease があれば GetMaterial(0) と同じ値を返し、無ければ共通材質を返す。
         Rendering::MaterialHandle GetMaterial() const;
-        // 旧APIはslot0の別名。未指定slotはslot0へ落ち、無効handleでoverrideを解除する。
+        // SetMaterial(slot, …) は SetSlotMaterial の別名。上書きは描画 lease の handle（mesh の ID と描画世代）に結び付く。
+        // 未指定の slot は同じ世代の slot 0 の上書き、それも無ければ共通材質を使う。
+        // 世代が変わると共通材質を使う。無効 handle を渡すと指定した slot の上書きが外れる。
+        // MaterialTexture で共通材質が変わると、現在の世代の slot 0 の上書きも外れる。
         [[nodiscard]] bool SetMaterial(uint32_t slot, Rendering::MaterialHandle material);
         Rendering::MaterialHandle GetMaterial(uint32_t slot) const;
         /**
@@ -105,6 +110,14 @@ namespace NorvesLib::Core::Component
         [[nodiscard]] bool TryGetSlotMaterial(uint32_t slot, Rendering::MaterialHandle& out) const;
         void SetCastShadow(bool bCastShadow);
         bool CastsShadow() const;
+
+        // 選べる最も細かい LOD を設定する。
+        void SetMinLod(uint32_t lod);
+        uint32_t GetMinLod() const;
+        // アンカー間の描画やゴーストでは 0 を指定して LOD0 に固定する。負の値で固定を解除する。
+        void SetForcedLod(int32_t lod);
+        int32_t GetForcedLod() const;
+
         void SetVisible(bool bVisible);
         bool IsVisible() const;
 
@@ -169,6 +182,8 @@ namespace NorvesLib::Core::Component
         void ApplySkeletalAsset(const Container::TSharedPtr<SkeletalAssetResource>& asset);
         void ApplyAnimationClipName();
         void PollAssetBindings();
+        // 今の描画 lease の世代の slot 0 の上書きを外す。lease が無ければ何もしない。
+        void ClearSlotZeroOverride();
         void ReleaseOwnedMaterial();
         Rendering::SkinnedMeshHandle LoadMeshHandle() const;
         void StoreMeshHandle(Rendering::SkinnedMeshHandle handle);
@@ -211,6 +226,8 @@ namespace NorvesLib::Core::Component
         Rendering::MaterialHandle m_OwnedMaterial;
         float m_ShadingParams[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
         float m_Opacity = 1.0f;
+        uint32_t m_MinLod = 0;
+        int32_t m_ForcedLod = -1;
         Skeletal::SkeletalMaterialBindings m_SlotMaterials;
         bool m_bExternalAnimationDriven = false;
         bool m_bPoseDirty = true;

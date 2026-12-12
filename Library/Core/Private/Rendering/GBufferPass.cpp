@@ -86,13 +86,17 @@ namespace NorvesLib::Core::Rendering
         {
             return command.Draw.PayloadKind == DrawPayloadKind::Skinned ? command.Skinned.Opacity : 1.0f;
         }
-        // 重ね描きに回す描画: ファーの殻・段の遷移・重ね描きの材質。
         bool IsGBufferOverlayDraw(const DrawCommand& command, const MaterialResourceData* material)
         {
-            return IsFurShellDraw(command) || command.Draw.bLodCrossfade ||
-                   RequiresGBufferOverlayDraw(material, ResolveGBufferDrawOpacity(command));
+            return IsGBufferOverlayDrawCommand(command, material);
         }
     } // namespace
+
+    bool IsGBufferOverlayDrawCommand(const DrawCommand& command, const MaterialResourceData* material)
+    {
+        return IsFurShellDraw(command) || command.Draw.bLodCrossfade ||
+               RequiresGBufferOverlayDraw(material, ResolveGBufferDrawOpacity(command));
+    }
 
     GBufferPass::GBufferPass(const GBufferPassSettings& settings)
         : m_Settings(settings)
@@ -970,6 +974,9 @@ namespace NorvesLib::Core::Rendering
             cameraConstants.CopyCameraPosition(cameraPos);
         }
 
+        const SkinnedLodView skinnedLodView = activeCamera
+            ? MakeSkinnedLodView(cameraConstants, context.GetActiveRenderHeight())
+            : SkinnedLodView{};
         SkinnedViewFrustum skinnedViewFrustum;
         if (activeCamera && context.SnapshotScene && context.SnapshotScene->bSkinnedViewCulling)
         {
@@ -1445,6 +1452,7 @@ namespace NorvesLib::Core::Rendering
 
         // 同じ種類の並びを保ち、標準の後に重ね描きの材質と段の遷移の描画を積む。
         bool bAllocationFailed = false;
+        Container::VariableArray<uint8_t> skinnedPartVisible;
         for (uint32_t overlayPass = 0; overlayPass < 2 && !bAllocationFailed; ++overlayPass)
         {
             if ((selection == DrawSelection::StandardOnly && overlayPass == 1) ||
@@ -1470,25 +1478,7 @@ namespace NorvesLib::Core::Rendering
                 const bool bSkinned = cmd.Draw.PayloadKind == DrawPayloadKind::Skinned;
                 if (bSkinned)
                 {
-                    // ファーは世界の境界を毛の最大長だけ広げ、体の面が視錐台外でも殻が見えれば残す。
-                    Vector3 furCenter = cmd.Draw.WorldMatrix.GetTranslationRow();
-                    if (IsFurShellDraw(cmd) && cmd.Skinned.bHasLocalBounds)
-                    {
-                        AABB worldBounds;
-                        if (ComputeSkinnedWorldBounds(cmd.Skinned.LocalBounds, cmd.Draw.WorldMatrix, worldBounds))
-                        {
-                            furCenter = worldBounds.Center();
-                            const float length = ComputeFurMaxShellLengthMeters(*cmd.Skinned.Fur);
-                            const Vector3 expansion(length, length, length);
-                            worldBounds.Min -= expansion;
-                            worldBounds.Max += expansion;
-                            if (!IsSkinnedBoundsInView(worldBounds, Matrix4x4::Identity, skinnedViewFrustum))
-                            {
-                                continue;
-                            }
-                        }
-                    }
-                    else if (!IsSkinnedDrawInView(cmd, skinnedViewFrustum))
+                    if (!IsGBufferSkinnedDrawInView(cmd, skinnedViewFrustum, context.bVertexAnimationTestDisplacement))
                     {
                         continue;
                     }
@@ -1496,10 +1486,38 @@ namespace NorvesLib::Core::Rendering
                     {
                         continue;
                     }
+                    const auto& frameLease = drawCommand.Skinned.FrameLease;
+                    SkinnedPartDrawOptions partDrawOptions{.PartVisible = {}, .bFrontToBack = true};
+                    if (skinnedViewFrustum.bValid && frameLease && frameLease->IsValid() &&
+                        frameLease->AssetLease->HasLodTables())
+                    {
+                        const float furLength = drawCommand.Skinned.Fur
+                            ? ComputeFurMaxShellLengthMeters(*drawCommand.Skinned.Fur) : 0.0f;
+                        const Math::Vector3 furExpansion(furLength, furLength, furLength);
+                        BuildSkinnedPartVisibility(frameLease->AssetLease->GetLodTables(), drawCommand.Draw.SubMeshIndex,
+                            drawCommand,
+                            [&](Math::AABB partWorldBounds)
+                            {
+                                partWorldBounds.Min -= furExpansion;
+                                partWorldBounds.Max += furExpansion;
+                                ExpandBoundsForVertexAnimationTest(partWorldBounds, context.bVertexAnimationTestDisplacement,
+                                                                   drawCommand.Draw.ShadingParams[2]);
+                                return IsSkinnedBoundsInView(partWorldBounds, Math::Matrix4x4::Identity, skinnedViewFrustum);
+                            },
+                            skinnedPartVisible);
+                        partDrawOptions.PartVisible = skinnedPartVisible;
+                    }
+                    if (context.SkinnedMeshes->ResolvePartDraws(frameLease, drawCommand, skinnedLodView, 0.0f,
+                                                               drawCommand.Skinned.PartDraws, nullptr, partDrawOptions) &&
+                        drawCommand.Skinned.PartDraws.empty())
+                    {
+                        continue;
+                    }
                     if (IsFurShellDraw(drawCommand))
                     {
-                        const float distance = (furCenter - Vector3(cameraPos[0], cameraPos[1], cameraPos[2])).Length();
-                        const FurShellSelection shells = SelectFurShells(drawCommand.Skinned.Fur->Params, distance);
+                        const FurShellSelection shells = SelectFurShellsForDraw(drawCommand.Skinned.Fur->Params,
+                            cmd.Draw.WorldMatrix, cmd.Skinned.bHasLocalBounds, cmd.Skinned.LocalBounds,
+                            Vector3(cameraPos[0], cameraPos[1], cameraPos[2]));
                         drawCommand.Skinned.ShellCount = shells.ShellCount;
                         drawCommand.Skinned.LastShellFraction = shells.LastShellFraction;
                     }

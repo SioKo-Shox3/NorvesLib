@@ -59,4 +59,10 @@ namespace Game::GameModes
     /// 取り込んだ資産を論理パスで並べてクリップを再生する確認用シーン（開発ビルドだけランチャーに出る）
     inline constexpr NorvesLib::Core::GameMode::GameModeId AssetPreview = "AssetPreview"_id;
 
+    /// 全画面のカットシーンを再生するモード。Push で積む。
+    inline constexpr NorvesLib::Core::GameMode::GameModeId CutsceneMode = "CutsceneMode"_id;
+
+    /// カットシーンの再生とゲームカメラへの復帰を確かめるモード。開発ビルド専用で、ランチャーには載せない。
+    inline constexpr NorvesLib::Core::GameMode::GameModeId CinematicShowcase = "CinematicShowcase"_id;
+
 } // namespace Game::GameModes

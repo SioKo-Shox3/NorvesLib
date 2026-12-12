@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include "Container/FixedArray.h"
+
 #include "Rendering/FrameReadback.h"
 #include "Rendering/FrameUploadArena.h"
 #include "Rendering/FrameUseRing.h"
@@ -92,6 +94,7 @@ namespace NorvesLib::Core::Rendering
         uint64_t SceneResyncCount = 0; // インスタンスを全部作り直した回数（全量の再同期で進む）
         uint64_t CameraId = 0;
         uint64_t SourceCameraId = 0;  // GameThread のカメラの識別（替わったらカメラの切れ目）
+        uint32_t CutSerial = 0;      // カメラのカットの数え（CameraProxy::CutSerial。替わったらカメラの切れ目）
         uint32_t ViewId = UINT32_MAX;
         uint32_t ViewportId = UINT32_MAX;
     };
@@ -108,7 +111,7 @@ namespace NorvesLib::Core::Rendering
         PacketGap,  // ゲームのフレームが飛んだ・戻った（パケットの破棄・描画の見送りを挟んだ）
         Generation, // シーンの世代が替わった
         Resync,     // インスタンスを全部作り直した（全量の再同期）
-        CameraCut,  // カメラが替わった
+        CameraCut,  // カメラが替わった・カットした
     };
 
     /** @brief ログの理由の文字列（MEGA_PREV_HIZ の reason=） */
@@ -172,7 +175,8 @@ namespace NorvesLib::Core::Rendering
         {
             return MegaPrevHiZStatus::Resync;
         }
-        if (previous.CameraId != current.CameraId || previous.SourceCameraId != current.SourceCameraId)
+        if (previous.CameraId != current.CameraId || previous.SourceCameraId != current.SourceCameraId ||
+            previous.CutSerial != current.CutSerial)
         {
             return MegaPrevHiZStatus::CameraCut;
         }
@@ -612,6 +616,28 @@ namespace NorvesLib::Core::Rendering
          */
         bool TakeVisibilityDrawPlan(VisibilityDrawPlan &outPlan);
 
+#if NORVES_ENABLE_STATS
+        /** @brief 開発ビルドで撮影用 AOV を出すビューの間接描画の記録を有効にする。 */
+        void SetObjectIdRedrawRecordEnabled(bool bEnabled) { m_bObjectIdRedrawRecordEnabled = bEnabled; }
+
+        /**
+         * @brief 同じフレーム・ビュー・ビューポートに GBuffer の間接描画の記録があるかを返す。
+         * 撮影の物の ID（ObjectIdExportPass）だけが使う。描画の結果は変えない。
+         */
+        bool HasObjectIdRedrawRecord(const ViewRenderContext& context) const;
+
+        /**
+         * @brief GBuffer へ発行済みの間接描画を、同じ順とカリングで撮影用 ID の色添付へ描き直す。
+         * @param context GBuffer の間接描画がコマンドリストへ記録済みのビュー
+         * @param renderPass RGBA32F の色添付 1 枚と読み取り専用の GBuffer 深度を持つパス
+         * @param framebuffer 撮影用 ID と GBuffer 深度を持つフレームバッファ
+         * @param lookupSet set 1 binding 0 に撮影用 ID の連番表を持つ記述子
+         * @return 描き直しを記録したとき true。記録が無効か、必要な資源を用意できなければ false。
+         */
+        bool RecordObjectIdRedraw(ViewRenderContext& context, const RHI::RenderPassPtr& renderPass,
+                                  const RHI::FramebufferPtr& framebuffer, const RHI::DescriptorSetPtr& lookupSet);
+#endif
+
         /**
          * @brief 残してあった IndirectDraw・カウンタ・描画情報のバッファを、次のフレーム用の状態（Common）へ戻す
          *
@@ -703,6 +729,26 @@ namespace NorvesLib::Core::Rendering
         /** @brief 前のフレームの HZB の契約が合い、構築済みかを判定する */
         static bool CanUsePreviousHiZ(MegaPrevHiZStatus status, bool bPreviousHiZBuilt);
 
+#if NORVES_ENABLE_STATS
+        /** @brief GPU の描画順の行ごとに元のオブジェクト ID を集める。空行は有効フラグを 0 にする。 */
+        void CollectSceneRowObjectIds(Container::VariableArray<uint64_t>& outObjectIds,
+                                      Container::VariableArray<uint8_t>& outValid) const
+        {
+            const size_t rowCount = m_SceneTables.Drawables.size();
+            outObjectIds.assign(rowCount, 0u);
+            outValid.assign(rowCount, 0u);
+            for (size_t row = 0; row < rowCount; ++row)
+            {
+                const size_t index = m_SceneTables.Drawables[row].InstanceIndex;
+                if (index != UINT32_MAX && index < m_Instances.size())
+                {
+                    outObjectIds[row] = m_Instances[index].ObjectId;
+                    outValid[row] = 1u;
+                }
+            }
+        }
+#endif
+
     private:
         /** @brief カリング用ユニフォームデータ（Common/MegaGeometryCull.glsl の CullUniforms と一致。VSM の投影物のカリングと同じ構造を使う） */
         using CullUniformData = MegaGeometry::CullUniformData;
@@ -793,6 +839,12 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief 描画のディスクリプタセットの形（megageometry.vert/frag の binding 0〜23）。パイプラインとセットが同じ形を使う */
         RHI::DescriptorSetDesc BuildDrawDescriptorSetDesc() const;
+
+#if NORVES_ENABLE_STATS
+        /** @brief 撮影の物の ID（ObjectIdExportPass）だけが使うパイプラインを用意する。描画の結果は変えない。 */
+        bool PrepareObjectIdRedrawPipeline(const ViewRenderContext& context, const RHI::RenderPassPtr& renderPass,
+                                           RHI::CullMode cull);
+#endif
 
         /**
          * @brief GBuffer互換のグラフィックスパイプラインを作成
@@ -1650,6 +1702,55 @@ namespace NorvesLib::Core::Rendering
         RHI::BufferPtr m_HeldIndirectDrawBuffer;
         RHI::BufferPtr m_HeldDrawCountBuffer;
         RHI::BufferPtr m_HeldDrawInfoBuffer;
+
+#if NORVES_ENABLE_STATS
+        /**
+         * @brief 撮影の物の ID（ObjectIdExportPass）だけが使う、そのビューの GBuffer 間接描画の写し。
+         * 既存のバッファと記述子を参照する。描画の結果は変えない。
+         */
+        struct ObjectIdRedrawRecord
+        {
+            struct Section
+            {
+                RHI::BufferPtr VertexBuffer;
+                RHI::BufferPtr IndexBuffer;
+                RHI::DescriptorSetPtr DescriptorSet;
+                uint32_t PassIndex;
+                uint32_t SectionIndex;
+                uint32_t Capacity;
+                uint32_t CommandBase;
+                RHI::CullMode Cull;
+            };
+
+            void Clear()
+            {
+                Sections.clear();
+                IndirectBuffer.reset();
+                CountBuffer.reset();
+                DrawInfoBuffer.reset();
+            }
+
+            Container::VariableArray<Section> Sections;
+            RHI::BufferPtr IndirectBuffer;
+            RHI::BufferPtr CountBuffer;
+            RHI::BufferPtr DrawInfoBuffer;
+            RHI::Viewport Viewport;
+            RHI::ScissorRect Scissor;
+            uint64_t FrameSerial = 0;
+            uint32_t ViewId = UINT32_MAX;
+            uint32_t ViewportId = UINT32_MAX;
+            uint32_t CommandsPerPass = 0;
+            uint32_t SectionCount = 0;
+            bool bDrawIndirectCount = false;
+            bool bMultiDrawIndirect = false;
+        };
+        bool m_bObjectIdRedrawRecordEnabled = false;
+        ObjectIdRedrawRecord m_ObjectIdRedrawRecord;
+
+        /** @brief 撮影用 ID の再描画に使う、カリングごとのパイプラインと深度形式。 */
+        Container::FixedArray<RHI::PipelinePtr, 3> m_ObjectIdRedrawPipelines;
+        RHI::Format m_ObjectIdRedrawDepthFormat = RHI::Format::UNKNOWN;
+#endif
 
         // 現在のGBufferサイズ
         uint32_t m_CurrentWidth = 0;

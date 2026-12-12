@@ -1,5 +1,8 @@
-﻿// 距離に応じたファーの殻数と殻の境界の上限を求める。
+﻿// スキンの境界または世界位置からファーの殻数を選び、殻の境界の上限を求める。
 #include "Rendering/FurShellLod.h"
+#include "Rendering/DrawCommand.h"
+#include "Rendering/SkinnedLodSelection.h"
+#include "Rendering/VertexAnimation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -73,6 +76,16 @@ namespace NorvesLib::Core::Rendering
         return selection;
     }
 
+    FurShellSelection SelectFurShellsForDraw(const FurParams& params, const Math::Matrix4x4& worldMatrix,
+                                            bool bHasLocalBounds, const Math::AABB& localBounds,
+                                            const Math::Vector3& cameraPosition)
+    {
+        Math::AABB worldBounds;
+        const Math::Vector3 center = bHasLocalBounds && ComputeSkinnedWorldBounds(localBounds, worldMatrix, worldBounds)
+            ? worldBounds.Center() : worldMatrix.GetTranslationRow();
+        return SelectFurShells(params, (center - cameraPosition).Length());
+    }
+
     float ComputeFurMaxShellLengthMeters(const FurMaterialData& fur)
     {
         float maxRegionScale = 1.0f;
@@ -82,5 +95,31 @@ namespace NorvesLib::Core::Rendering
             maxRegionScale = std::max(maxRegionScale, fur.Regions[index].LengthScale);
         }
         return fur.Params.MaxLengthMeters * fur.Params.LengthScale * maxRegionScale;
+    }
+
+    bool IsGBufferSkinnedDrawInView(const DrawCommand& command, const SkinnedViewFrustum& frustum,
+        bool bVertexAnimationTestDisplacement)
+    {
+        if (command.Draw.PayloadKind == DrawPayloadKind::Skinned && command.Skinned.Fur &&
+            command.Skinned.bHasLocalBounds)
+        {
+            Math::AABB worldBounds;
+            if (!ComputeSkinnedWorldBounds(command.Skinned.LocalBounds, command.Draw.WorldMatrix, worldBounds))
+            {
+                return true;
+            }
+
+            const float length = ComputeFurMaxShellLengthMeters(*command.Skinned.Fur);
+            const Math::Vector3 expansion(length, length, length);
+            worldBounds.Min -= expansion;
+            worldBounds.Max += expansion;
+            if (ShouldExpandSkinnedDrawForVertexAnimationTest(command, bVertexAnimationTestDisplacement))
+            {
+                ExpandBoundsForVertexAnimationTest(worldBounds, true, command.Draw.ShadingParams[2]);
+            }
+            return IsSkinnedBoundsInView(worldBounds, Math::Matrix4x4::Identity, frustum);
+        }
+
+        return IsSkinnedDrawInView(command, frustum, bVertexAnimationTestDisplacement);
     }
 } // namespace NorvesLib::Core::Rendering

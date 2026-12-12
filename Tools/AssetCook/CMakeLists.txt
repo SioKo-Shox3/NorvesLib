@@ -44,6 +44,8 @@ set_target_properties(AssetCookTextureCooker PROPERTIES FOLDER "Tools")
 
 # CLIと直接リンクする試験で同じcooker実装を共有する。
 add_library(AssetCookLib STATIC
+    CollisionFitter.cpp
+    CollisionFitter.h
     CookStateFile.cpp
     CookStateFile.h
     CookStateFileTestAccess.h
@@ -214,6 +216,8 @@ target_include_directories(AssetCookLib
 
 add_executable(AssetCook Main.cpp)
 target_link_libraries(AssetCook PRIVATE AssetCookLib)
+# プロセスの文字コードを UTF-8 にする manifest を埋め込む(argv が UTF-8 で届く。関数は根の CMakeLists.txt)。
+norves_apply_app_manifest(AssetCook)
 target_include_directories(AssetCook PRIVATE
     ${CMAKE_SOURCE_DIR}/Library/Core/Private
     ${CMAKE_SOURCE_DIR}/Library/ThirdParty/stb

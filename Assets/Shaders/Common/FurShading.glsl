@@ -77,6 +77,14 @@ float FurStrandExponentFromRoughness(float roughness)
     return clamp(2.0 / alphaSquared - 2.0, 1.0, 2048.0);
 }
 
+// 毛の指数を、FurStrandExponentFromRoughness で同じ指数に戻る GBuffer の粗さへ変換する（e = 2/r⁴ − 2 の逆）。
+// 指数は照明と同じ 1〜2048 に収める。
+float FurStrandRoughnessFromExponent(float exponent)
+{
+    float e = clamp(exponent, 1.0, 2048.0);
+    return pow(2.0 / (e + 2.0), 0.25);
+}
+
 // Albedo.a から復号した濡れのつや g で、2 つのローブの指数と強さに 1 + g を掛ける。g = 0 なら恒等。
 void FurApplyWetLobes(float wetGloss, inout float primaryExponent, inout float secondaryExponent,
                       inout float primaryStrength, inout float secondaryStrength)

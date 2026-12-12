@@ -14,7 +14,7 @@ namespace Game::GameModes
     struct AIScentSmokeData
     {
         NorvesLib::Modules::AI::ScentTrailId TrailId = NorvesLib::Modules::AI::kInvalidScentTrailId;
-        uint64_t DogId = 0;
+        uint64_t TrackerId = 0;
         NorvesLib::Core::Container::String CapturePath;
         float FogDensity = 0.0f;
         NorvesLib::Core::Rendering::VolumetricFogParameters PreviousFog{};

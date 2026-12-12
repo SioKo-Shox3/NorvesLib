@@ -1,10 +1,14 @@
 ﻿// 距離に応じたファーの殻数と描画定数を定義する。
 #pragma once
 
+#include "Math/GeometryTypes.h"
 #include "Rendering/FurTypes.h"
 
 namespace NorvesLib::Core::Rendering
 {
+    struct DrawCommand;
+    struct SkinnedViewFrustum;
+
     /** @brief GBuffer の殻描画プログラムを登録簿で識別する名前。 */
     inline constexpr const char* FurShellGBufferProgramName = "fur_shell";
 
@@ -45,12 +49,25 @@ namespace NorvesLib::Core::Rendering
      */
     FurShellSelection SelectFurShells(const FurParams& params, float distanceMeters);
 
+    /** @brief スキンの世界境界の中心からカメラまでの距離で殻数を選ぶ。境界が無効なら世界行列の平行移動を使う。 */
+    FurShellSelection SelectFurShellsForDraw(const FurParams& params, const Math::Matrix4x4& worldMatrix,
+                                            bool bHasLocalBounds, const Math::AABB& localBounds,
+                                            const Math::Vector3& cameraPosition);
+
     /**
      * @brief 一番外の殻が体の面から離れる距離の保守的な上限を返す。
      * @param fur IsValidFurMaterialData で検査済みの材質。
      * @return 最大長と全体および使用中の領域の倍率から求めた距離（m）。
      */
     float ComputeFurMaxShellLengthMeters(const FurMaterialData& fur);
+
+    /**
+     * @brief GBuffer がスキンと毛の描画に使う視錐台判定。毛は世界の境界を最大殻長だけ広げる。
+     * @param bVertexAnimationTestDisplacement 真のとき、部位の表を持つ変位対象の描画は試験の頂点変位を境界に含める。
+     * @return 視錐台に入る場合は true。視錐台が無効な場合や境界が無い場合も true。
+     */
+    bool IsGBufferSkinnedDrawInView(const DrawCommand& command, const SkinnedViewFrustum& frustum,
+        bool bVertexAnimationTestDisplacement = false);
 
     /**
      * @brief per-object UBO の FurMaterialGpuParams の後ろに置く、描画ごとの std140 定数。

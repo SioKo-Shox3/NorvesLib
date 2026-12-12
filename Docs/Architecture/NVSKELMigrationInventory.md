@@ -21,7 +21,7 @@
 - ARM/emissiveの既定、S5/S6、BVH/FBXは引き続き未選定
 
 以下は棚卸し時点の旧版依存を示す。0.2の段階的な接続状態は本書末尾を参照し、v1は引き続き未実装。
-オオカミ/敵の作り分けや共通土台の張り直しは未定であり、移行の前提にしない。
+体型ごとの作り分けや共通土台の張り直しは未定であり、移行の前提にしない。
 
 ## GR32 / GR82 Stage Aの変更箇所
 
@@ -170,8 +170,8 @@ SkinnedMeshComponentのGetMaterialSlotCount/FindMaterialSlot/SetSlotMaterial/Try
 旧空表は1slot・名前Defaultとして扱う。空/重複名は保持されるが、名前が一意に引けない場合は-1/falseで設定しない。
 index指定は重複名のslotにも使用できる。不正index/資産なしの取得失敗は出力を保持する。
 
-従来SetMaterial/GetMaterialはslot0の別名。SetMaterial(slot,handle)/GetMaterial(slot)も用意する。未指定slotはslot0へ落ち、slot1以降へ無効handle（id=0）を指定するとoverrideを解除する。
-slot1以降のoverrideはmesh id/generation/slot数へ束縛し、世代が変わった場合はslot0へ戻す。別SkeletalAssetへ設定し直す場合も消去する。slot0は旧APIと同じcomponent材質として保持する。
+従来SetMaterial/GetMaterialはslot0の別名。SetMaterial(material)は全slotの共通材質を設定し、同じ世代のslot0の上書きを外す。GetMaterial()は同じ世代のslot0の値を返し、描画leaseが無ければ共通材質を返す。
+SetMaterial(slot,handle)/GetMaterial(slot)も用意する。未指定slotは同じ世代のslot0の上書き、それも無ければ共通材質へ落ちる。無効handle（id=0）の指定でそのslotの上書きを外す。slot0を含む各slotの上書きはmesh id/generation/slot数へ束縛し、世代が変わった場合や別SkeletalAssetへ設定し直した場合は、slot0も含めて共通材質（SetMaterialの値）へ落ちる。
 同じassetの再設定でmesh世代が変わっていなければ保持する。異なる表へ古いindex指定を無言で移植しない。
 
 SkinnedMeshProxyは解決済みMaterials[8]/MaterialCountを値コピーし、旧単一draw用Materialにはslot0を入れる。

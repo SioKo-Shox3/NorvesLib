@@ -189,6 +189,7 @@ namespace NorvesLib::Core::Component
         m_Velocity = {};
         m_LastFrame = UINT64_MAX;
         BindEvents();
+        OnAttached.Broadcast({m_Target, m_Socket, m_Slot});
         return true;
     }
     void SocketAttachmentComponent::Detach()
@@ -198,6 +199,7 @@ namespace NorvesLib::Core::Component
             UnbindEvents();
             return;
         }
+        const SocketAttachmentEvent event{m_Target, m_Socket, m_Slot};
         m_ReleaseVelocity = m_Velocity;
         UnbindEvents();
         auto* world = m_BoundWorld;
@@ -213,6 +215,7 @@ namespace NorvesLib::Core::Component
         m_Socket = {};
         m_bHaveSample = false;
         m_bLastSuccess = false;
+        OnDetached.Broadcast(event);
     }
     bool SocketAttachmentComponent::SetProfiles(Container::Span<const Animation::AttachProfile> profiles)
     {
