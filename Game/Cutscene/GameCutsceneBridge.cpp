@@ -56,6 +56,16 @@ namespace Game::Cutscene
         return true;
     }
 
+    void GameCutsceneBridge::CollectActorNames(NorvesLib::Core::Container::VariableArray<String>& outNames) const
+    {
+        outNames.clear();
+        outNames.reserve(m_Actors.size());
+        for (const auto& actor : m_Actors)
+        {
+            outNames.push_back(actor.LogicalName);
+        }
+    }
+
     void GameCutsceneBridge::SetEventHandler(EventHandler handler)
     {
         m_EventHandler = std::move(handler);
