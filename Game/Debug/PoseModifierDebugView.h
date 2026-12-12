@@ -69,7 +69,6 @@ namespace Game::Debug
         NorvesLib::Core::Animation::Procedural::PoseModifierConfigReport m_Report;
         RecordingGroundQuery m_Ground;
         bool m_bEnabled = false;
-        bool m_bDraw = true;
     };
 } // namespace Game::Debug
 #endif

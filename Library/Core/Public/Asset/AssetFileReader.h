@@ -8,6 +8,7 @@ namespace NorvesLib::Core::Asset
     class AssetFileReader
     {
     public:
+        /** @brief 実行時の資産のルート(GEngine.GetRuntimePaths().GetAssetRoot())を既定のルートにする */
         AssetFileReader();
         explicit AssetFileReader(const Container::AnsiString &defaultAssetRoot);
 
@@ -22,6 +23,7 @@ namespace NorvesLib::Core::Asset
          */
         [[nodiscard]] AssetReadResult ReadRange(const AssetReadRequest &request, uint64_t offset, size_t size) const;
 
+        /** @brief 開発の構成のコンパイル時の資産のルート。配布の構成では空 */
         [[nodiscard]] static Container::AnsiString GetCompiledDefaultAssetRoot();
 
     private:

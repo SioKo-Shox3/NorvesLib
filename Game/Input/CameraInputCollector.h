@@ -24,6 +24,9 @@ namespace Game::Input
         /// ゲームパッドのスティック・トリガーの値を保持する（自由飛行カメラ用。消費しない）
         bool OnGamepadSample(const NorvesLib::Core::Input::GamepadSampleEvent& event) override;
 
+        /// マウスボタンの押下中は true を返し、両軸が有限のときだけ移動量を加算する
+        bool AddMouseDelta(float deltaX, float deltaY);
+
         NorvesLib::Core::Input::InputState BuildFrameInputState() const;
         /// P キー（ゲームパッドは Y）が押されていたら true を返し、要求を下ろす。押しっぱなしの繰り返しは数えない
         bool ConsumePathToggleRequest();

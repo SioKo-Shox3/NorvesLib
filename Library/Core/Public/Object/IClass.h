@@ -663,6 +663,7 @@ namespace NorvesLib::Core
      * 予備の値にある。どの時点でも値は 1 か所で、移すのは MoveValueToColumn / MoveValueToFallback。
      *
      * - 書き込みは ApplyValue / CopyValueFrom / ApplyDefaultValue（と EcsPropertyRef の代入）だけで、列へ書くときは版を付ける。
+     *   SetChangeObserver で観測を登録すると、これらの書き込みの成功後に前後の値を渡して呼ぶ。行の付け外しに伴う値の移送（MoveValueToColumn / MoveValueToFallback）では呼ばない。
      * - 可変の GetValuePtr は nullptr を返す（列は構造変更で動くので、書き込み用の生ポインタは出さない）。
      *   const の GetValuePtr は「同じ処理の中ですぐ写す」ための読み口で、構造変更をまたいで持たない。
      * - 触ってよいのは GameThread かつ並列の外だけ。T は trivially copyable（ObjectRef / ResourceRef は置かない）。
@@ -678,6 +679,7 @@ namespace NorvesLib::Core
         using ColumnTypeGetter = TypeId (*)();
         using MutableFallback = T &(*)(IUnknown *);
         using ConstFallback = const T &(*)(const IUnknown *);
+        using ChangeObserver = void (*)(IUnknown* instance, const T& previous, const T& current);
 
         TEcsColumnProperty(const Identity &name, const IClass *type, size_t size, uint32_t flags,
                            ColumnTypeGetter columnType, uint32_t fieldOffset, RowGetter rowGetter,
@@ -691,6 +693,12 @@ namespace NorvesLib::Core
         void SetDefaultValue(const T &defaultValue)
         {
             m_DefaultValue = defaultValue;
+        }
+
+        /// 意味のある書き込みが成功した後の通知先を登録する。値の比較は通知先で行う。
+        void SetChangeObserver(ChangeObserver observer) const
+        {
+            m_ChangeObserver = observer;
         }
 
         StorageKind GetStorageKind() const override { return StorageKind::EcsColumn; }
@@ -718,13 +726,18 @@ namespace NorvesLib::Core
             {
                 return false;
             }
-            const Ecs::EcsRowRef row = m_RowGetter(instance);
-            const TypeId column = m_ColumnType();
-            if (Ecs::EcsRowHasColumn(row, column))
+            const ChangeObserver observer = m_ChangeObserver;
+            if (!observer)
             {
-                return Ecs::EcsWriteColumnPart(row, column, m_FieldOffset, static_cast<uint32_t>(sizeof(T)), &value);
+                return WriteWithoutObserver(instance, value);
             }
-            m_MutableFallback(instance) = value;
+
+            const T previous = Read(instance);
+            if (!WriteWithoutObserver(instance, value))
+            {
+                return false;
+            }
+            observer(instance, previous, value);
             return true;
         }
 
@@ -735,7 +748,7 @@ namespace NorvesLib::Core
                 return false;
             }
             T &fallback = m_MutableFallback(instance);
-            if (!Write(instance, fallback))
+            if (!Ecs::Detail::EcsCheckSerialAccess() || !WriteWithoutObserver(instance, fallback))
             {
                 return false;
             }
@@ -829,12 +842,26 @@ namespace NorvesLib::Core
         }
 
     private:
+        /// 呼び出し元は instance が有効で並列の外にいることを確かめる。
+        bool WriteWithoutObserver(IUnknown* instance, const T& value) const
+        {
+            const Ecs::EcsRowRef row = m_RowGetter(instance);
+            const TypeId column = m_ColumnType();
+            if (Ecs::EcsRowHasColumn(row, column))
+            {
+                return Ecs::EcsWriteColumnPart(row, column, m_FieldOffset, static_cast<uint32_t>(sizeof(T)), &value);
+            }
+            m_MutableFallback(instance) = value;
+            return true;
+        }
+
         T m_DefaultValue; // プロパティのデフォルト値
         ColumnTypeGetter m_ColumnType;
         uint32_t m_FieldOffset;
         RowGetter m_RowGetter;
         MutableFallback m_MutableFallback;
         ConstFallback m_ConstFallback;
+        mutable ChangeObserver m_ChangeObserver = nullptr;
     };
 
     /**

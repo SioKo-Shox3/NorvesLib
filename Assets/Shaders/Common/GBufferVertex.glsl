@@ -54,6 +54,9 @@ layout(location = 6) out vec4 fragCurrentClip;
 layout(location = 7) out vec4 fragPreviousClip;
 layout(location = 8) flat out vec4 fragInstanceShadingParams;
 layout(location = 11) flat out float fragLodCrossfade;
+#ifdef OBJECT_ID_PASS
+layout(location = 12) flat out uint fragObjectInstanceIndex;
+#endif
 #ifdef GBUFFER_DISSOLVE
 #include "Common/Dissolve.glsl"
 layout(location = 9) out vec3 fragRestPosition;
@@ -62,6 +65,9 @@ layout(location = 10) out float fragDissolveProtect;
 
 void main()
 {
+#ifdef OBJECT_ID_PASS
+    fragObjectInstanceIndex = uint(gl_InstanceIndex);
+#endif
     fragLodCrossfade = instances[gl_InstanceIndex].normalRows[0].w;
 #ifdef GBUFFER_DISSOLVE
     fragRestPosition = inPosition;

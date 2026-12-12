@@ -232,6 +232,18 @@ namespace NorvesLib::Tools::AssetCook::Detail::ManagedStoreNative
                                  return true;
                              });
     }
+    // leaf と実長名か short alias が fold 一致する項目だけを残す読み流しの列挙。
+    // ほかの項目はためないので、上限は残した項目にだけ掛かり、親の項目数では失敗しない。
+    inline bool EnumerateMatching(const Identity& directory, const std::filesystem::path& leaf, Entries& out,
+                                  Budget& budget, Text& error)
+    {
+        return EnumerateKept(directory, out, budget, error,
+                             [&](const WIN32_FIND_DATAW& data)
+                             {
+                                 return Fold(data.cFileName, leaf) ||
+                                        (data.cAlternateFileName[0] && Fold(data.cAlternateFileName, leaf));
+                             });
+    }
     // fold一致する実長名を全件確認。aliasやcase違いを第2の管理領域にしない。
     inline bool Fixed(const Entries& entries, const wchar_t* name, bool bRequired, const Entry*& found, Text& error)
     {
