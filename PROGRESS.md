@@ -15510,3 +15510,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: 判断役の判断どおりコードの振る舞いは変えず、`Scheduled`・`History` の段の位置の契約を `GhostPoseComponent.h` の冒頭の目的のコメントと `GhostPoseMode` の doc コメント、`Docs/Architecture/TickStages.md` の `GhostPoseComponent` の行に書いた。固定ステップと PostPhysics の優先度 100 未満の処理による持ち主の移動には追従する（`SocketAttachmentComponent`・`HoldSlotComponent` と同じ PostPhysics の規約）。PostPhysics で残像より後に走る処理・Camera と PreRender の群・`World::LateTick` の後（Module の LateTick・Handler の OnLateUpdate）で持ち主を動かした分は契約の外で、そのフレームは残像も一緒に動き、そのフレームに積む履歴の位置も動く前の値になる。
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）が終了コード 0、`Game.vcxproj -> ...\Game\Debug\Game.exe` までリンク。触った 2 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致（ヘッダは CRLF・BOM、TickStages.md は元の LF のまま）。試験は作らない・回さない決まり。撮影・計測の確かめは回さない決まり。
 - U13 方向のコーンの外の候補へ移らず、ごく近い前方の候補を落とさない: 着地(直し 1 回)
+- U14 UI の入力の受け手の配送先を押下から解放まで保ち、押しっぱなしを新しい操作にしない: 着地(直し 1 回)

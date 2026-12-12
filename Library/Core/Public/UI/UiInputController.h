@@ -64,7 +64,9 @@ namespace NorvesLib::Core::UI
     };
 
     /// GameThread 専用。配送を止めるかは、直前に描き終えたフレームの状態
-    /// （SetModalOpen・SetInteractiveRects）を使って配送時に決める。
+    /// （SetModalOpen・SetPointerActive・SetInteractiveRects）を使って配送時に決める。
+    /// ポインタ位置で配送を止めるのはマウス入力と UI 操作に束縛されたキー・パッドのボタンだけ。
+    /// 文字とスティックはモーダル中だけ取り込み、解放と非モーダル時のドラッグは押下時の配送先に従う。
     class UiInputController final : public Input::IInputController
     {
     public:
@@ -79,6 +81,10 @@ namespace NorvesLib::Core::UI
 
         void SetModalOpen(bool bModalOpen);
         bool IsModalOpen() const;
+        /// ポインタが画面の上で使われている（UI の画面がカーソルを出している）か。
+        /// false の間は、ポインタの位置で配送を止めない。
+        void SetPointerActive(bool bActive);
+        bool IsPointerActive() const;
         void SetInteractiveRects(Container::Span<const UiRect> rectsPx);
 
         UiInputBindings& GetBindings();
@@ -105,12 +111,16 @@ namespace NorvesLib::Core::UI
 
     private:
         bool IsOverInteractiveRect(float x, float y) const;
+        bool IsPointerCapturing() const;
+        bool IsCapturingPointerInput() const;
+        bool ShouldConsumeMouseMove() const;
         Input::InputModifierMask UpdateModifiers(const Input::KeyEvent& event);
         void QueueEvent(const UiInputEvent& event) noexcept;
 
         Input::InputRouter* m_Router = nullptr;
         int32_t m_Priority = Input::InputRouter::PriorityUI;
         bool m_bModalOpen = false;
+        bool m_bPointerActive = false;
         Container::VariableArray<UiRect> m_InteractiveRects;
         UiInputBindings m_Bindings;
         UiNavRepeatSettings m_RepeatSettings;
@@ -120,12 +130,17 @@ namespace NorvesLib::Core::UI
         uint32_t m_DroppedEvents = 0;
         bool m_ConsumedKeys[static_cast<size_t>(Input::KeyCode::Count)]{};
         bool m_ConsumedMouseButtons[static_cast<size_t>(Input::MouseButton::Count)]{};
+        bool m_ForwardedMouseButtons[static_cast<size_t>(Input::MouseButton::Count)]{};
         uint16_t m_ConsumedPadButtons[Input::GamepadSlotCount]{};
+        uint16_t m_PhysicalPadButtons[Input::GamepadSlotCount]{};
+        uint16_t m_SuppressedPadButtons[Input::GamepadSlotCount]{};
         Input::InputModifierMask m_LeftModifiers = 0;
         Input::InputModifierMask m_RightModifiers = 0;
         float m_PointerX = 0.0f;
         float m_PointerY = 0.0f;
-        UiNavRepeatTimer m_DpadRepeat;
-        UiNavRepeatTimer m_StickRepeat; ///< 保持中の方向が現在のスティックの方向を兼ねる。
+        UiNavRepeatTimer m_DpadRepeat[Input::GamepadSlotCount];
+        UiNavRepeatTimer m_StickRepeat[Input::GamepadSlotCount];
+        UiAction m_StickDirection[Input::GamepadSlotCount]{}; ///< 方向がないときは UiAction::None。
+        bool m_bWaitForStickNeutral[Input::GamepadSlotCount]{};
     };
 } // namespace NorvesLib::Core::UI
