@@ -60,7 +60,6 @@
 | `NavObstacleComponent` | 群なし（AI モジュールに登録） | `AIModule::PreFixedTick` の先頭、操舵の `BeginStep` より前で足跡を動的オーバーレイへ押す。変換の版が変わり、間隔と移動量の条件を満たすと押し直す。速すぎる間は押印を外す | 固定刻み（Physics）。間隔は固定歩の `dt` を積算して測る | 非ポーズ時のsimulation | `Library/Modules/AI/Private/AI/Navigation/NavObstacleComponent.cpp` の `Initialize` |
 | `SteeringAgentComponent` | 群なし（AI モジュールに登録） | `AIModule::PreFixedTick` で操舵し、固定駆動では `Physics.CharacterFixed` の `BeforeSimulation` で運動を要求。`PostLateTick.ModuleLateTick` で Animator へ公開し、有効時は操舵を描画 | 固定刻み（Physics）。可変駆動の運動は Body の World。公開・描画は delta を使わない | 非ポーズ時のsimulation | `Library/Modules/AI/Private/AI/Steering/SteeringAgentComponent.cpp` の `Initialize` |
 | `EnemyComponent` | Default（主群） | 状態の遷移、攻撃の窓の開閉、アニメの要求。同じフレームの Animation 群に効く | World | 非ポーズ時のsimulation | `Library/Modules/Gameplay/Private/Gameplay/Enemy/EnemyComponent.cpp` |
-| `EnemyComponent` | Default（主群） | EnemyComponent と同じ本体を、型の完全一致のため自身の型で登録 | World | 非ポーズ時のsimulation | `Game/Gameplay/Enemy/EnemyComponent.cpp` の `Initialize` |
 | `HitboxComponent` | 群なし（Module Late で評価） | 攻撃判定の窓と命中を評価し、OnHit を通知 | World | 非ポーズ時のsimulation | `Library/Modules/Gameplay/Private/Gameplay/GameplayModule.cpp` の `LateTick` |
 | `HurtboxSetComponent` | 群なし（Module Late で評価） | 部位ごとの被弾を評価し、OnHurt を通知 | World | 非ポーズ時のsimulation | `Library/Modules/Gameplay/Private/Gameplay/GameplayModule.cpp` の `LateTick` |
 | `ZoneSensorComponent` | なし（群に登録しない） | 毎フレームの処理なし。位置は EncounterService と InteractionService が Module Late で読む | World | 非ポーズ時のsimulation | `Library/Modules/Gameplay/Private/Gameplay/GameplayModule.cpp:86` |

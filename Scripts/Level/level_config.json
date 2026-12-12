@@ -1,5 +1,5 @@
 {
-  "owner_tag": "enemy",
+  "owner_tag": "territory_owner",
   "traversal": {"max_slope_deg": 35},
   "water": {"mode": "none"},
   "territory": {

@@ -175,4 +175,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/CaptureScene.ps1 `
 - 3 資産の split は未対応で、単一パスの骨格資産は旧経路の既定の材質で表示する。
 - クリップで動いた分は配置の空きに含めないため、再生中に隣の資産と重なることがある。
 
-実際の起動による確認は `確認用の場面`・`G2-GR82-REAL-RIG-CHECK` で扱う。ホットリロード・UI の操作・比較の表示は GR101（確認ビューア）の範囲である。
+実際の起動による確認は `G2-GR82-REAL-RIG-CHECK` で扱う。ホットリロード・UI の操作・比較の表示は GR101（確認ビューア）の範囲である。
