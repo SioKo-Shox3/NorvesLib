@@ -34,6 +34,8 @@ namespace NorvesLib::Modules::Cinematic
     /// GameThread 専用。最後に押されたショットを評価し、フレームのカメラを確定する。
     /// 描画へ渡すカメラには有効な重ね合わせだけを書き、どのレイヤーも空なら入力の PostProcess を保つ。
     /// SourceCameraId が同じで PostProcess が Director の最後に書いた値と等しければ、主カメラは据え置きとみなす。
+    /// ゲームカメラの通常・即時の提出、ショット、直接書き込まれた主カメラへの重ね合わせで同じ判定を使う。
+    /// 据え置きの提出では控えを上書きせず、再提出と最後のレイヤーの解除が同じフレームでも控えた入力に戻す。
     /// SourceCameraId が替わったら、新しい主カメラの入力を控え直す。
     /// 最後のレイヤーが外れたとき、主カメラが据え置きなら、上書き前の入力の PostProcess に戻す。
     /// 既定のカメラは bValid=false に、固有の設定を持つカメラはその設定に戻る。
@@ -96,8 +98,10 @@ namespace NorvesLib::Modules::Cinematic
         };
 
         void SyncShotOverride(const BlendSpec& spec, bool bExplicitSwitch);
-        void WriteCamera(Core::Rendering::CameraProxy camera, Core::Rendering::RenderWorld& renderWorld);
-        void RememberPostSource(const Core::Rendering::CameraProxy& mainCamera);
+        /// 据え置きなら true を返し、それ以外は解決済みの入力元 ID と PostProcess を控え直す。
+        bool CaptureInputPost(uint64_t resolvedSourceId, const Core::Rendering::PostProcessSettings& post);
+        /// 主カメラに書き込み、提出された PostProcess が据え置きだったかを返す。
+        bool WriteCamera(Core::Rendering::CameraProxy camera, Core::Rendering::RenderWorld& renderWorld);
         void ApplyLayersToMainCamera(Core::Rendering::RenderWorld& renderWorld);
         void ConsumeInputCutSerial(uint32_t input);
         void BeginTransition(const BlendSpec& spec, bool bFromPassThrough = false);

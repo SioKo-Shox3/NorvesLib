@@ -34,6 +34,12 @@ namespace NorvesLib::Modules::Cinematic
 
     namespace
     {
+        // RenderingCoordinator::SetMainCamera と同じ規則で、書き込む前に入力元を特定する。
+        uint64_t ResolveSourceCameraId(const CameraProxy& camera)
+        {
+            return camera.SourceCameraId != 0 ? camera.SourceCameraId : camera.CameraId;
+        }
+
         Core::Rendering::PostProcessBlendCurve ToPostProcessCurve(BlendCurve curve)
         {
             using Core::Rendering::PostProcessBlendCurve;
@@ -71,28 +77,38 @@ namespace NorvesLib::Modules::Cinematic
         }
     }
 
-    void CameraDirector::WriteCamera(CameraProxy camera, Core::Rendering::RenderWorld& renderWorld)
+    bool CameraDirector::CaptureInputPost(uint64_t resolvedSourceId, const Core::Rendering::PostProcessSettings& post)
     {
-        m_InputPost = camera.PostProcess;
-        m_AppliedPost.bValid = false;
-        camera.CutSerial = m_CutSerial;
-        if (m_PostProcessLayers)
+        if (m_bHasPostSource && resolvedSourceId == m_PostSourceCameraId && m_AppliedPost.bValid && post == m_AppliedPost)
         {
-            const auto& post = m_PostProcessLayers->GetOutput();
-            if (post.bValid)
+            return true;
+        }
+        m_InputPost = post;
+        m_PostSourceCameraId = resolvedSourceId;
+        m_bHasPostSource = true;
+        return false;
+    }
+
+    bool CameraDirector::WriteCamera(CameraProxy camera, Core::Rendering::RenderWorld& renderWorld)
+    {
+        const bool bHeld = CaptureInputPost(ResolveSourceCameraId(camera), camera.PostProcess);
+        camera.CutSerial = m_CutSerial;
+        const auto* post = m_PostProcessLayers ? &m_PostProcessLayers->GetOutput() : nullptr;
+        if (post && post->bValid)
+        {
+            camera.PostProcess = *post;
+            m_AppliedPost = *post;
+        }
+        else
+        {
+            m_AppliedPost.bValid = false;
+            if (bHeld)
             {
-                camera.PostProcess = post;
-                m_AppliedPost = post;
+                camera.PostProcess = m_InputPost;
             }
         }
         renderWorld.SetMainCamera(camera);
-        RememberPostSource(renderWorld.GetRenderingCoordinator().GetMainCamera());
-    }
-
-    void CameraDirector::RememberPostSource(const CameraProxy& mainCamera)
-    {
-        m_PostSourceCameraId = mainCamera.SourceCameraId;
-        m_bHasPostSource = true;
+        return bHeld;
     }
 
     void CameraDirector::ApplyLayersToMainCamera(Core::Rendering::RenderWorld& renderWorld)
@@ -108,13 +124,7 @@ namespace NorvesLib::Modules::Cinematic
             return;
         }
 
-        const bool bHasAppliedPost = bSameSource && m_AppliedPost.bValid && current.PostProcess == m_AppliedPost;
-        if (!bHasAppliedPost)
-        {
-            m_InputPost = current.PostProcess;
-            RememberPostSource(current);
-        }
-
+        const bool bHeld = CaptureInputPost(current.SourceCameraId, current.PostProcess);
         const auto& post = m_PostProcessLayers->GetOutput();
         if (post.bValid)
         {
@@ -127,7 +137,7 @@ namespace NorvesLib::Modules::Cinematic
         else
         {
             m_AppliedPost.bValid = false;
-            if (!bHasAppliedPost)
+            if (!bHeld)
             {
                 return;
             }
@@ -171,7 +181,12 @@ namespace NorvesLib::Modules::Cinematic
 #if NORVES_BUILD_DEVELOPMENT
         CheckExternalWrite(renderWorld, "before_immediate");
 #endif
-        WriteCamera(proxy, renderWorld);
+        const bool bHeld = WriteCamera(proxy, renderWorld);
+        if (bHeld)
+        {
+            // 同じ提出を使う Commit でも、即時書き込み前の合成結果を新しい入力として扱わない。
+            m_GameCamera.PostProcess = m_InputPost;
+        }
 #if NORVES_BUILD_DEVELOPMENT
         RememberWriteCount(renderWorld);
 #endif
