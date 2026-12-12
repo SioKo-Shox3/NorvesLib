@@ -9906,17 +9906,18 @@
 - notes: ロードマップ 3287 行（段階 B の B1〜B4）と完了条件 3411 行。選定課題 G18-S1（add-on の入れ方）は、同じ 2.38.0 の公式の zip から要る分だけを写す案を採る（自作の文字列・配列は保守が重く、契約の SHA-256 も既に UPSTREAM.json にある）。zip を落とせない環境なら、このタスクを blocked にして理由を書く（別の取得元・別の版にしない）。グローバルの operator new は全置換（MemoryOverrides.cpp）なので add-on の確保もエンジンの Memory を通る。選定課題 G18-S3（Entity の参照）は、名前と既存のメソッドを保ったままハンドルの表へ一般化する案を採る（既存の .as を壊さない）。名前・ObjectId の検索の索引は G12 の GR41 に任せ、ここでは木の線形の探索でよい。環境（GR49）・アニメ（GR10）・音（GR72）・カメラ・イベントは `G18-GR98-API-GAMEPLAY`。G7 の `G7-GR49-ENV-INTERFACES` が環境の数値の関数を ScriptRuntime に先に足していたら、この登録の口へ移す（名前は変えない）。物理の結果の Normal は面の外向き（G1 の GR08 の約束）で、スクリプトにもそのまま出す。危険地帯（Public API・Object の寿命・vendor の契約）なので評価者を通す。試験を足す理由: 宣言の登録の失敗は起動時のログに埋もれ、公開面の変化は .as が増えてから壊れて見つかる。
 
 ## G19-GR109-TIMELINE-TRACE: 開発ビルドの CPU の区間をスレッドごとのロックの無いリングへ積み、直近のフレームを Chrome trace（Perfetto で開ける JSON）で書き出す
-- status: blocked
+- status: todo
 - gr: GR109
 - done-when: (1) `Library/Core/Public/Debug/FrameTimeline.h`・`Private/Debug/FrameTimeline.cpp` を置く。
   - スレッドごとのリング(16384 件、書き手 1・読み手 1、ロック無し、確保はスレッドの登録の時だけ)へ、{名前(48 バイトへ写す。確保しない)・カテゴリ・開始と終了の QPC・フレーム番号} を書く。
   - フレームの境目は GameThread が `ApplicationProcessor::Tick` の入口で付け、各スレッドは今のフレーム番号(atomic)で印を付ける。
   - 直近 240 フレームを切り出せる。スレッドの終了でリングを回収する。溢れたら古いものから捨て、捨てた数を数える。
   - 捨てた数は、書き出す範囲(直近 240 フレーム、または秒数の範囲)の中の区間について合う。溢れ・写しの間の上書き・回収したリングの使い回し・回収の列の上限での解放で範囲の中の区間を捨てたら、捨てた数に足す。範囲の外で消えた区間は数えなくてよい。
-  - 捨てた数が合うことを求めるのは、読み手と書き手の操作が重ならない順序のときだけとする。重なる競合では次の 3 つの誤差を許し、ヘッダーの説明と `PROGRESS.md` に限界として書く。
+  - 捨てた数が合うことを求めるのは、読み手と書き手の操作が重ならない順序のときだけとし、そのときも (c) の誤差は許す。重なる競合では (a)・(b)・(d) の誤差も許す。4 つの誤差はヘッダーの説明と `PROGRESS.md` に限界として書く。これより正確に数えるために、リングごとの記憶(目印の表)を増やさない。
     (a) 読み取りの間に目印の表が書き換わり、範囲の境を決められないリングは、範囲の外で捨てた区間も数える(多く数える側)。
     (b) 書き出しの時刻とフレーム番号を取った後に公開された区間は、それより前に終わっていても入れず、捨てた数にも数えない。
-    (c) 秒数の範囲の始まりを含む 4 ms の刻みの中で捨てた区間は、範囲の外でも数えてよい(多く数える側)。
+    (c) 秒数の範囲の始まりを含む 4 ms の刻みの中で捨てた区間は、読み書きが重なるかに関わらず、範囲の外でも数えてよい(多く数える側。多いのはその刻みで捨てた区間の数まで)。
+    (d) 書き出しの時刻とフレーム番号を取った後に、リングが一周するほど書かれたときは、その時刻を含む 4 ms の刻みで捨てた区間のうち 2 件目以降を数えなくてよい(少なく数える側)。
   - 上限での解放でリングの記憶を手放すとき、まだ残っていて失う区間の数も、統計の窓の捨てた区間の総数へ 1 回だけ足す。
   - `--perf-timeline=off` で書き込みを止められる。
   - `Thread::SetName` が `SetThreadDescription` も呼び、タイムラインがスレッドの名前(GameThread・RenderThread・JobSystem Worker n)を引ける。
@@ -9940,7 +9941,7 @@
 - verify: `python -m py_compile Scripts/ConvertTraceToChrome.py`
 - verify: `python Scripts/ConvertTraceToChrome.py --help`
 - verify: `powershell -NoProfile -Command "foreach ($p in 'Library/Core/Public/Debug/FrameTimeline.h','Library/Core/Private/Debug/FrameTimeline.cpp','Library/Core/Public/Debug/ChromeTraceWriter.h','Library/Core/Private/Debug/ChromeTraceWriter.cpp') { if (-not (Test-Path $p)) { Write-Output ('MISSING ' + $p); exit 1 } }; if (-not (Select-String -Quiet -Path Library/Core/Public/Debug/Stats.h,Library/Core/Private/Debug/Stats.cpp -Pattern 'FrameTimeline')) { Write-Output 'STATS_NOT_WIRED'; exit 1 }; if (-not (Select-String -Quiet -Path Library/Core/Private/Boot/AppLauncher.cpp,Library/Core/Private/Engine/ApplicationProcessor.cpp -Pattern 'perf-trace')) { Write-Output 'NO_PERF_TRACE_ARG'; exit 1 }"`
-- paths: Library/Core/Public/Debug/FrameTimeline.h, Library/Core/Private/Debug/FrameTimeline.cpp, Library/Core/Public/Debug/ChromeTraceWriter.h, Library/Core/Private/Debug/ChromeTraceWriter.cpp, Library/Core/Public/Debug/Stats.h, Library/Core/Private/Debug/Stats.cpp, Library/Core/Private/Engine/ApplicationProcessor.cpp, Library/Core/Private/Boot/AppLauncher.cpp, Library/Core/Private/Thread/Thread.cpp, Library/Core/CMakeLists.txt, Game/Debug/EngineStatsImGuiView.h, Game/Debug/EngineStatsImGuiView.cpp, Scripts/ConvertTraceToChrome.py, TASKS.md, PROGRESS.md
+- paths: Library/Core/Public/Debug/FrameTimeline.h, Library/Core/Private/Debug/FrameTimeline.cpp, Library/Core/Public/Debug/ChromeTraceWriter.h, Library/Core/Private/Debug/ChromeTraceWriter.cpp, Library/Core/Public/Debug/Stats.h, Library/Core/Private/Debug/Stats.cpp, Library/Core/Private/Engine/ApplicationProcessor.cpp, Library/Core/Private/Boot/AppLauncher.cpp, Library/Core/Private/Thread/Thread.cpp, Library/Core/Private/Rendering/RenderThread.cpp, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Library/Core/CMakeLists.txt, Game/Debug/EngineStatsImGuiView.h, Game/Debug/EngineStatsImGuiView.cpp, Scripts/ConvertTraceToChrome.py, TASKS.md, PROGRESS.md
 - notes: 設計はロードマップ 3604〜3608 行（P0〜P2）とリスク 4145〜4154 行、要件 `#### GR109`（11229 行〜）。AGENTS.md の絶対規則 8（ログ・統計・GPU 計測・プロファイリングは Debug と RelWithDebInfo だけ）に従い、すべて `NORVES_ENABLE_STATS` の中に置く。ロードマップの `NORVES_ENABLE_PERF`（Release でも既定 ON）と Release の Stats のマクロの差し替えは作らない（規則 8 と食い違う。人の判断待ち）。そのため新しいマクロ `NORVES_PERF_SCOPE` は足さず、既存のマクロをタイムラインへつなぐ。Tracy は採らない（第三者のライブラリが増える。マクロの層があるので後で替えられる。ロードマップ 3608 行）。CSV と二重に記録するのは移行の最小の形（ロードマップ 4152 行）。危険地帯（Public API の `Stats.h`。全スレッドから呼ばれる）なので評価者を通す。試験を足す理由: 反証する契約は「多スレッドで書いても壊れた区間が出ない」「出力が Chrome trace として読め、時刻が単調」。破れると trace が黙って欠ける・ずれるだけで、気づくのは人が開いたとき。やらないこと: GPU の計測の常時化・履歴・ヒッチ（G19-GR109-GPU-HISTORY）、予算と統計の窓の表（G19-GR109-BUDGET-VIEW）。
 
 ## G19-GR109-GPU-HISTORY: GPU のパスごとの時間を `--trace` が無くても購読者がいれば取り、直近 300 フレームの履歴と分位、ヒッチの検出と書き出しを作る
