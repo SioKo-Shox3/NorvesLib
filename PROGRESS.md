@@ -15674,4 +15674,13 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 既知の限界: `UiSystem::Initialize` は `UiFontService::Bind` の戻り値を見ない（失敗すると警告のログが出て、実行中の焼き直しが無効になる）。
 - 人が見るときの見どころ: Label（`DrawLabel`）を描く画面で、実行中に言語を替えるか、ウィンドウの大きさを変えて UiScale を替える。0.25 秒後に文字が新しい atlas へ切り替わる間も白い四角が出ず、文字が新しい倍率の大きさで出ること。前の記録の「描画資源の消去の直後のフレーム」は、消去の口を外から呼べなくしたので、もう見る場面が無い。
 - Next: ランナーの評価者の反証（危険地帯: アセットの読み込みと Resource の寿命）。評価の差分の起点は 5a1e36be2。
+
+## G15-GR68-UI-INTERACT 判断役の判断による仕上げ（2026-12-13、run 20261213-031800・反復 1、完了）
+- Done: 判断役の判断に従い、コードの動きは変えずに注釈と文書を直した。カーソルを出さない非モーダルの画面（HUD など）は表示だけで、キー・パッドのボタン・左スティック・OS のカーソルの位置のどれでも UI の入力を取り込まず、ゲームへ通す。方向キー・パッド・`Tab` で部品を操作する画面はモーダル（`bBlocksInput`）にする。この規則を `UiScreen.h` の `bShowsCursor`、`UiInputController.h` のクラスの注釈、`Docs/Architecture/InputFoundation.md` の GR68 の節に書き、「印を立てない画面の部品は方向キー・パッド・`Tab` で操作する」という前の記述を取り下げた。
+- Done: 統合ブランチ feature/scene-launcher を取り込んだ（5544f4d2f）。`UiSystem.h`・`UiSystem.cpp`・`PROGRESS.md` の競合は両方の変更を残して解いた。`UiSystem::Tick` では、文字の焼き直し（`UiFontService::Tick`）を入力と画面の更新より先に呼ぶ。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が exit=0、`error C`/`error LNK`/`error MSB` 0 件、`build\Game\Debug\Game.exe` までリンク（`.harness/relay/G15-GR68-UI-INTERACT.verify/verify-1.txt`）。触った 3 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未実施: 試験は作らない・回さない決まりにより、done-when の試験は作っておらず、ctest も回していない。アプリの起動・撮影はしていない。
+- 人がゲームで確かめるときの見どころ: Game 側の画面と `GameUiHost` は G15-GR119-GAME-FLOW が作るので、今は新しい UI の入力の取り込みが起きる場面は無い。画面ができたら、HUD だけを出している間に方向キー・十字キー・`Enter` がゲームへ届くこと、メニュー（モーダル）を開くと方向キー・パッド・`Tab` でフォーカスが移り、ゲームの操作が止まることを見る。
+- Next: ランナーの評価者の反証（危険地帯: 入力の配送の Public API）。G15-GR119-GAME-FLOW が `GameUiHost`（`IUiHost` の Game 側の実装）と画面を作る。
+- Notes: 遊びながら HUD の上の項目をキーで選ぶ画面が後で要るようになったら、そのときに専用の印を足す（判断役の判断）。
 - U21 カーソルを出さない非モーダルの画面は入力を取り込まない規則に注釈と文書をそろえ、仕上げの Game のビルドを回す: 着地(直し 0 回)
