@@ -9754,12 +9754,40 @@
 - notes: ロードマップ 3332・3334 行（(1) シェーダーの世代と依存、(2) の安定待ち）と完了条件 3429〜3430 行。ロードマップは FileChangeWatcher を GR98 が抽出するとするが、GR98・GR99・GR101 の 3 つが使うので最初にここで作る（`G18-GR98-COROUTINES` が `ScriptSourceTracker` をこの部品へ寄せ、`G18-GR99-TUNING` が調整値の JSON の再読込に使う）。今のコードの事実: `ReloadAll`・`ReloadShader` の呼び出し元は無い（grep。ShaderManager.cpp:358・404 の定義だけ）。`ScriptSourceTracker`（`Library/Core/Private/Scripting/ScriptSourceTracker.h`）も 0.25 秒のポーリング。監視は開発ビルド（`NORVES_ENABLE_STATS`。Library/Core/CMakeLists.txt:918 で Debug と RelWithDebInfo）だけで有効にする。試験を足す理由: 書き込み途中の通知は壊れた入力の cook・コンパイルになり、依存の取りこぼしは「直したのに変わらない」として黙って起きる。
 
 ## G19-GR106-SHADER-BUNDLE: シェーダーを内容のキーで開発用のディスクに貯め、AssetCook で配布用の 1 ファイルのバンドル（NVSPV）へ焼き、ShaderManager がバンドル → ディスク → 実行時の変換の順に引く
-- status: blocked
+- status: todo
 - gr: GR106
-- done-when: (1) `ShaderManager.cpp` の無名名前空間の `ReadShaderText`・`ParseShaderInclude`・`ExpandShaderIncludes`（今 12〜180 行）を `Library/Core/Private/Rendering/ShaderSourceExpander.{h,cpp}` へ出し、ランタイムと AssetCook が同じ展開を使う（展開の結果は変えない）。(2) `ShaderCacheKey`（128 bit。FNV-1a64 を初期値違いで 2 回）: 入力は展開後のソースの全バイト・stage・entry・target env（Vulkan 1.2）・最適化の段・コンパイラの指紋（`shaderc_get_spv_version` + `VK_HEADER_VERSION` + 手で上げる `ShaderCompileOptionsRevision`）・defines（今は空の枠）。メモリのキャッシュのキー（今はファイル名だけ。`ShaderManager.cpp:305`）を (filename, stage, entry) にする。(3) 開発用のディスクのキャッシュ `<exeDir>/ShaderCache/<キー>.spv`（一時ファイルへ書いて置き換え。読むときに SPIR-V のマジック 0x07230203・4 の倍数の大きさ・FNV を検査し、壊れていれば捨てて変換し直す）。(4) NVSPV v0（`Library/Core/Public/Asset/ShaderBundleFormat.h`。同じディレクトリの `CookedTextureFormat.h` と同じ書き方。ヘッダ（マジック・版・コンパイラの指紋・件数・索引の位置）+ 索引（filename|stage|entry → キー・offset・size・FNV）+ 4 バイト整列の SPIR-V）と読み手。`LoadShader` は バンドル（ソースを読まない）→ ディスクのキャッシュ → 実行時の変換 の順に引く。バンドルは `<シェーダーのディレクトリ>/shaders.nvspv`。バンドルに無いものは変換へ落とし、`--shader-bundle-required` のときは失敗にする。(5) 開発ビルドのログ: `LoadShader` が `SHADER_LOAD stage=shader_compile|shader_cache_hit|shader_bundle_hit file=... ms=... bytes=...` を 1 行出す。`--record-shader-manifest=<path>` で、その起動で読んだ (file, stage, entry) を JSON に書く。(6) `AssetCook --bake-shaders --manifest Assets/Shaders/shaders.manifest.json --shader-dir Assets/Shaders --out <path>/shaders.nvspv`: 一覧（{file, stage, entry} の配列。RT・PT のステージは拡張子から決まらないので一覧が正）から決定的に（同じ入力から同じバイト）焼き、横に Vulkan SDK の版（環境変数 `VULKAN_SDK`）と指紋の `shaders.nvspv.json` を出す（ランタイムは指紋の不一致を警告）。`.slang` は Slang SDK の無い環境ではとばして警告する。`--check-coverage` は `Assets/Shaders` の下の全シェーダー（include だけの `.glsl` と除外の一覧を除く）が一覧に 1 回以上あることを、`--check-recorded <dir>` は `--record-shader-manifest` の記録が全部一覧にあることを確かめ、欠けがあれば 0 以外で終わる。(7) 試験: `ShaderBinaryCacheTest`（`RHIRayTracingApiContractTest` の束へ MEMBER。CPU）: キーがソース・include のファイル・stage・entry・`ShaderCompileOptionsRevision` のそれぞれの変更で必ず変わり、同じ入力では同じ。ディスクのキャッシュの往復で同じバイト。マジック不正・大きさの不整合・FNV の不一致を拒否。バンドルの索引の引きと、無いときの挙動（開発 = 変換へ落ちる、必須 = 失敗）。一時ディレクトリの include を 1 行変えると古い SPIR-V を使わず変換し直す。`ShaderBakeSmoke`（`Tools/AssetCook/CMakeLists.txt` の `AssetCookMeshSmoke` と同じ cmake の台本の形）: 一覧を焼き、全エントリが新たに変換した shaderc の出力とバイトで一致、2 回焼いて同じバイト、一覧に無いシェーダーを足した一時のコピーで `--check-coverage` が失敗。既存の `RHIRayTracingShaderStageCompileTest` が通る。
-- verify: `cmake --build build --config Debug --target RHIRayTracingApiContractTest AssetCook Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(ShaderBinaryCacheTest|ShaderBakeSmoke|RHIRayTracingShaderStageCompileTest|RHIRayTracingApiContractTest|AssetCookMeshSmoke)$" --no-tests=error --output-on-failure --timeout 600`
-- paths: Library/Core/Private/Rendering/ShaderManager.cpp, Library/Core/Public/Rendering/ShaderManager.h, Library/Core/Private/Rendering/ShaderSourceExpander.h, Library/Core/Private/Rendering/ShaderSourceExpander.cpp, Library/Core/Private/Rendering/ShaderBinaryCache.h, Library/Core/Private/Rendering/ShaderBinaryCache.cpp, Library/Core/Public/Asset/ShaderBundleFormat.h, Library/Core/Private/RHI/Vulkan/VulkanShaderCompiler.h, Library/Core/Private/RHI/Vulkan/VulkanShaderCompiler.cpp, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Library/Core/Public/Rendering/RenderingCoordinator.h, Library/Core/Private/Engine/ApplicationProcessor.cpp, Library/Core/CMakeLists.txt, Tools/AssetCook, Assets/Shaders/shaders.manifest.json, Test/Core/Rendering/CMakeLists.txt, Test/Core/Rendering/ShaderBinaryCacheTest.cpp, TASKS.md, PROGRESS.md
+- done-when: (1) `ShaderManager.cpp` の無名名前空間にある `ReadShaderText`・`ParseShaderInclude`・`ExpandShaderIncludes` を `Library/Core/Private/Rendering/ShaderSourceExpander.{h,cpp}` へ出し、ランタイムと AssetCook が同じ展開を使う(展開の結果は変えない)。G18-GR101-CHANGE-DETECT の `ShaderReloadSet` が先に入っていれば、include の解析と BOM を外す読み込みはそれと 1 つの実装を共有し、写しを作らない。
+  (2) `ShaderCacheKey`(128 bit。FNV-1a64 を初期値違いで 2 回)を作る。
+  - 入力: 展開後のソースの全バイト・stage・entry・target env(Vulkan 1.2)・最適化の段・コンパイラの指紋・defines(今は空の枠)。
+  - コンパイラの指紋は `shaderc_get_spv_version` + `VK_HEADER_VERSION` + 手で上げる `ShaderCompileOptionsRevision`。Rendering 層は `IShaderCompiler` の既定の実装つきの仮想関数から得て、RHI/Vulkan を include しない。
+  - メモリのキャッシュのキーを、ファイル名だけから (filename, stage, entry) にする。
+  (3) 開発用のディスクのキャッシュ `<exeDir>/ShaderCache/<キー>.spv` を作る。
+  - exeDir は `RuntimePaths::GetExecutableDirectory()`。
+  - 一時ファイルへ書いてから置き換える。
+  - 読むときに SPIR-V のマジック 0x07230203・4 の倍数の大きさ・FNV を検査し、壊れていれば捨てて変換し直す。
+  (4) NVSPV v0 の形式(`Library/Core/Public/Asset/ShaderBundleFormat.h`)と読み手を作る。
+  - 書き方は `CookedTextureFormat.h` と同じにする。
+  - 中身はヘッダ(マジック・版・コンパイラの指紋・件数・索引の位置)+ 索引(filename|stage|entry → キー・offset・size・FNV)+ 4 バイト整列の SPIR-V。
+  - `LoadShader` は、バンドル(ソースを読まない)→ ディスクのキャッシュ → 実行時の変換 の順に引く。
+  - バンドルは `RuntimePaths::GetShaderRoot()` の下の `shaders.nvspv`。
+  - バンドルに無いものは変換へ落とす。`--shader-bundle-required` のときは失敗にする。
+  - `LoadShader` の戻り値と失敗のログは変えない。`RenderingCoordinator.cpp`・`ApplicationProcessor.cpp` は、引数を受け渡すだけの小さな差分にする。
+  (5) 開発ビルドのログ:
+  - `LoadShader` が `SHADER_LOAD stage=shader_compile|shader_cache_hit|shader_bundle_hit file=... ms=... bytes=...` を 1 行出す。
+  - `--record-shader-manifest=<path>` を付けると、その起動で読んだ (file, stage, entry) を JSON に書く。
+  (6) `AssetCook --bake-shaders --manifest Assets/Shaders/shaders.manifest.json --shader-dir Assets/Shaders --out <path>/shaders.nvspv` を作る。
+  - 一覧({file, stage, entry} の配列。RT・PT のステージは拡張子から決まらないので一覧を正とする)から決定的に焼く(同じ入力から同じバイト)。
+  - 横に `shaders.nvspv.json`(環境変数 `VULKAN_SDK` の版と指紋)を出す。ランタイムは指紋の不一致を警告する。
+  - `.slang` は、Slang SDK の無い環境では飛ばして警告する。
+  - `--check-coverage` は、`Assets/Shaders` の下の全シェーダー(include だけの `.glsl` と除外の一覧は除く)が一覧に 1 回以上あることを確かめる。
+  - `--check-recorded <dir>` は、`--record-shader-manifest` の記録が全部一覧にあることを確かめる。
+  - どちらも、欠けがあれば 0 以外で終わる。
+  (7) Debug で AssetCook と Game がビルドできる。
+  - 実装の反復で、ビルドした AssetCook で一覧を焼き、`--check-coverage` が 0 で終わること・2 回焼いて同じバイトになることを 1 回確かめる。
+  - 使ったコマンドと結果を PROGRESS.md に書く(CPU だけ。Game は起動しない)。
+  - 試験は作らない・回さない(`ShaderBinaryCacheTest`・`ShaderBakeSmoke` は作らない)。
+- verify: `cmake --build build --config Debug --target AssetCook Game -- /m:1`
+- paths: Library/Core/Private/Rendering/ShaderManager.cpp, Library/Core/Public/Rendering/ShaderManager.h, Library/Core/Private/Rendering/ShaderSourceExpander.h, Library/Core/Private/Rendering/ShaderSourceExpander.cpp, Library/Core/Private/Rendering/ShaderBinaryCache.h, Library/Core/Private/Rendering/ShaderBinaryCache.cpp, Library/Core/Public/Asset/ShaderBundleFormat.h, Library/Core/Public/RHI/IShaderCompiler.h, Library/Core/Private/RHI/Vulkan/VulkanShaderCompiler.h, Library/Core/Private/RHI/Vulkan/VulkanShaderCompiler.cpp, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Library/Core/Public/Rendering/RenderingCoordinator.h, Library/Core/Private/Engine/ApplicationProcessor.cpp, Library/Core/CMakeLists.txt, Tools/AssetCook, Assets/Shaders/shaders.manifest.json, TASKS.md, PROGRESS.md
 - notes: 設計はロードマップ 3511〜3549 行（■設計 1〜4・7）と要件 `#### GR106`（10918 行〜）の受け入れ確認。決めたこと（G19 の選定課題は一覧に無い（ロードマップ 4597 行）ので、要件の設計の分かれ目を推奨で決めた）: (a) オフラインの道具は新しい `Tools/ShaderBake` でなく AssetCook のモード `--bake-shaders` にする。理由: AssetCook は既に Core にリンクし `Library/Core/Private` を include する（`Tools/AssetCook/CMakeLists.txt:147-163`）ので `VulkanShaderCompiler` をそのまま呼べ、`Tools/CMakeLists.txt` の add_subdirectory と実行ファイルが増えず、配布の組み立て（G19-GR110-DIST-PACKAGE）が呼ぶ CLI が 1 本で済む。(b) ディスクのキャッシュは実行ファイルの横（開発では build の下）。配布物はバンドルだけで GLSL を同梱しないので使わない。(c) バンドルの場所は今のシェーダーのディレクトリ（`RenderingCoordinator.cpp:2559` の `NORVES_SHADER_DIR`）の下。配布の置き場（`<exe>/Shaders`）への切り替えは G19-GR110-RUNTIME-PATHS。(d) `AssetKind` は足さない: バンドルは資産のマニフェストを通さず ShaderManager がファイルとして直接読む（番号が要ることになったら、G19 前半に割り振られた 12 を使う）。今の事実: 変換を呼ぶのは `CompileShaderFile`（`ShaderManager.cpp:182-237`）だけ。`Assets/Shaders` は約 115 本と下位の `Common`・`DDGI`・`PathTracing`・`RTGI`・`RayTracing`（ロードマップの 77 本より増えた。VFX の分を含む）。`neural_material_decode.slang` は今の環境で変換できない（ロードマップ 3524 行）。共有の入口なので `LoadShader` の戻り値と失敗のログは変えず、`RenderingCoordinator.cpp`・`ApplicationProcessor.cpp` は引数の受け渡しだけの小さな差分にする。試験を足す理由: 反証する契約は「ソースや include を変えたら古い SPIR-V を使わない」「バンドルの中身が変換の結果と同じで、全シェーダーを持つ」。破れると古いシェーダーのまま描かれる・配布でだけ欠けるが、撮影の差でしか気づけず黙って起きる。やらないこと: VkPipelineCache とウォームアップ（G19-GR106-PIPELINE-CACHE）、配布の置き場（G19-GR110-RUNTIME-PATHS）、実機の計測（G19-GR106-CHECK）。
 
 ## G19-GR124-DEVICE-SELECTION: 離散 GPU に限る判定をやめて候補に点を付けて選び、選んだ GPU をログに残し、適合する GPU が無いときは窓で知らせ、対応の段の文書を作る
