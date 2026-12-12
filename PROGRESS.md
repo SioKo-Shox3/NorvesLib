@@ -15514,3 +15514,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U15 Slider の押下と位置を部品の更新まで保ち、ホイールを最前面のリストへ渡し、OnTick の中の画面の取り外しで更新を飛ばさない: 着地(直し 1 回)
 - U11 マウスとパッドの束縛を引き当て、ポインタの有効を UiSystem から入れる: 着地(直し 2 回)
 - U12 入力の規約の文書を直しの内容にそろえ、仕上げのビルドを回す: 着地(直し 0 回)
+## G15-GR68-UI-INTERACT 差し戻しの直し（2026-12-12、run 20261212-162611 の反復 2、完了）
+- Done: フォーカスの移動は、明示のリンクが無いとき方向の距離が正でコーンの中（境界を含む）の候補だけを「中心の距離 + 直交のずれ × 重み」で比べ、無ければその場に留まる（前方の半平面への代わりと近い候補の足切りを消した）。UI の入力の取り込みは「モーダル、またはポインタが有効（`UiScreenStack::IsCursorRequested` を `UiSystem` が毎フレーム `SetPointerActive` へ入れる）で前フレームの操作できる矩形の上」で決め、ポインタの条件はマウスのボタン・ホイールと UI の操作に束縛されたキー・パッドのボタンの押下だけに効く（非モーダルで hover した部品を Enter で決定でき、束縛の無いキーはゲームへ通る）。Repeat・Released・ドラッグは押下の配送先に従い、修飾が途中で変わっても押下時の操作を使う。パッドは切断で印を消さず、`ReleaseAll`・Background の後に押したままのボタンの Pressed を UI の操作にしない。倒れたままのスティックは中立に戻るまで方向にせず、十字とスティックのリピートはスロットごとに持つ。束縛は `FindMouseAction`・`FindGamepadAction(slot, button, modifiers)` でマウスとパッドも引き当て、パッドはスロットの一致、修飾は全種類で照合する（既定のパッドの束縛は全スロット。左ボタンの Confirm はクリックの決定と二重にしない）。Slider は押した部品の ID と最後の操作の位置を次の入力のフレームまで保って値を決め、ホイールは入力のスコープの下限以上で最前面の ScrollList（ID で登録）だけが受ける。`UiSystem::Tick` は画面の写しを取ってから `OnTick` を回す。規約は `Docs/Architecture/InputFoundation.md` の「製品の UI の入力（GR68）」に合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（error C・error LNK・error MSB 0 件、`Game.exe` までリンク。`.harness/runs/20261212-162611/verify-G15-GR68-UI-INTERACT-U12.txt`）。試験は作らない・回さない決まりなので、done-when (4) の試験は作っていない。
+- 人が見るときの見どころ: Game の `IUiHost` の実装と画面はまだ無い（G15-GR119-GAME-FLOW）ので、ゲームの見た目と操作は変わらない。カーソルを出す画面もモーダルの画面も無い間は UI の入力の受け手が何も止めないので、既存のポーズのメニュー（Esc）の開閉とカメラの操作が今までどおり動くこと。
+- Next: G15-GR119-GAME-FLOW。
+- Notes: パッドのリピートの値（初回 0.4 秒・以後 0.1 秒・スティック 0.5）とフォーカスのコーン（半角 45 度・直交の重み 2）は根拠のない仮の値のまま。
