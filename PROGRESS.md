@@ -15587,3 +15587,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U10 Game に連番の書き出しの部品(SceneColor の float 化・manifest・フレームの記録)を足す: 着地(直し 0 回)
 - U11 CinematicShowcase に屋外の場面 outdoor と毎フレームの env の口を足す(U4 の切り直し): 着地(直し 0 回)
 - U13 Cinematic に連番の計画 CutsceneSequencePlan を足す(U8 の切り直し): 着地(直し 0 回)
+- U12 連番を欠番だけチャンクで描き直す台本 Scripts/RenderCutscene.ps1 を足す(U6 の切り直し): 着地(直し 0 回)
