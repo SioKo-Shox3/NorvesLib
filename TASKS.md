@@ -8345,13 +8345,10 @@
 - after: G13-GR24-SENSE-MODELS, G13-GR22-STEERING-MOTOR, G13-GR21-NAV-OBSTACLES, G13-GR115-GROUND-CONTACT, G12-GR09-BROADPHASE-S0S1, G12-GR09-STATIC-TREE, G12-GR09-DETACHED-COLLIDERS
 - gr: GR24
 - needs-gr: GR08, GR09
-- done-when: (1) `PerceiverComponent`（PROPERTY: 目の高さ（アーキタイプの寸法から。骨に依らない）・FOV・視聴嗅の感度・更新の周期）と `StimulusEmitterComponent`（PROPERTY: 可視点の高さの並び（立つ／伏せの組）・匂いの強さ・動きの騒音の係数）。動きの騒音は速さと `GroundContactState`（GR115）の表面の `noiseLevelDb` から `NoiseEvent` を出す。ゲーム側が投げる口 `INoiseSink::Submit(NoiseEvent{Position, Loudness[m], Kind, SourceCollider, Lifetime})`。
-  (2) `PerceptionService`（AIModule が所有）: AIModule の PreFixedTick で、知覚者ごとに 5〜10 Hz へ個体番号でずらして間引き、ステップごとの予算（レイ 64・草の標本 4096、仮）をラウンドロビンで公平に配る。近傍は `UniformGridHash`。固体の遮蔽 `LineOfSightQuery` は `SceneQuery::ExecuteBatch` の `RaycastClosest` を、自分と対象のコライダーを `IgnoreColliders` に入れて撃ち、当たりがあれば T_solid=0。物理が NotReady の間は「見える」扱いでログに出す。結果は知覚者ごとの `PerceptionMemory`（PerceivedStimulus{Target, Sense, Strength, LastKnownPos, SinceSeconds, DirUncertainty}）に書き、Entity へ直接書かない。
-  (3) `PlayerHintSink`（借用）: 同じ関数で四足を聞き手・嗅ぎ手として他の動物の騒音・匂いに当て、上位 3 つの `HintSample{Kind, BearingRad（カメラ相対）, Strength, SourceId}` を平滑にして返す（方位は 8〜16 に量子化、強さの上限・量子化は調整値）。
-  (4) 開発ビルドで、一定の大きさ以上の描画物で衝突の形を持たない物をログに列挙するコマンドと、視線・可聴の範囲・風向の `DebugDrawQueue` の描画。
-  (5) `Game/GameModes/AISmoke/` の `--ai-perception-smoke`（合成の草場: 密度 1.0・高さ 1.2 m の矩形。伏せた四足の代役が 8 m で未検知・立つと検知、風下 20 m で嗅覚の検知・風上で未検知を `AI_SMOKE mode=perception result=pass` で判定）がビルドできる（起動しない。起動の確かめは G13-GR22-AI-SMOKE-CHECK）。
-  (6) 評価者の残り 2 件を直す: (a) 聞き手の登録・解除・交代と `SetPlayerHintSink` の差し替えを `m_Scheduler.Step` の前に見つけ、旧世代のヒントの組を配り役の待ち行列から外して予算を割り当てず、新しい聞き手の更新を同じ歩から始められる。(b) 匂い・聴覚の探索半径に渡す強さ × 感度を double で求め、有限の上界が得られないときは全件走査へ回し、有限で正の入力から半径 0・候補の空を出さない。あわせて `VisibleWithoutCollisionAudit.h` の説明を、祖先の Entity の形状を含む今の判定に直す。
-  Debug の Game のビルドが通る。試験と起動の台本は作らない・回さない。
+- done-when: 次の 3 つだけを満たす。
+  (1) `LineOfSightQuery` の固体の遮蔽で、自分の体に当たり続けても壁を見落とさない。自分と対象のコライダーが除外枠 4 個に収まるときは `RaycastClosest` 1 本、収まらないときは `RaycastAll` 1 本(`MaxHits` = 除外枠からあふれた自分と対象のコライダーの数 + 1)で撃つ。自分と対象以外の最初の固体に当たれば `Blocked`、当たらなければ `Clear` を返す。撃ち直しと、`kMaxSelfHitRetries` の打ち切りで `Clear` を返す処理は消す(例: 知覚者の子 Entity に目を囲む固体カプセルが 5 個あり、正面の対象との間に壁があれば `Blocked`)。
+  (2) 物理へ撃つ固体の照会を、視線を調べる可視点 1 つにつき常に 1 本にし、`StimulusEvaluation` の見積もり(1 点 2 本)と一致させる。これで 1 ステップに撃つレイの本数は、`PerceptionScheduler` が配る予算(64 本)を超えない。ただし、1 つの組だけで予算を超える場合に警告つきで単独で評価する既存の例外は除く。`GetLastRayCount` は実際に撃った本数を返す。
+  (3) Debug の Game のビルドが通る。試験と起動の台本は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Modules/AI, Assets/AI/PerceptionTuning.json, Game/GameModes/AISmoke, Game/GameApplicationHandler.cpp, Game/GameApplicationHandler.h, Docs/Architecture/AIModule.md, Docs/Architecture/TickStages.md, TASKS.md, PROGRESS.md
 - weight: heavy
@@ -8515,14 +8512,11 @@
 - after: G14-GR61-GRADE-PASS, G14-GR62-DIRECTOR, G7-GR49-ENV-PARAMS, G7-GR49-ENV-SYSTEM, G7-GR49-ENV-INTERFACES
 - gr: GR61
 - needs-gr: GR49
-- done-when: (1) Cinematic のサービス(G14-GR62-DIRECTOR の `ICinematicModule`)が `PostProcessProfileMixer` を 1 つ持つ。`CameraDirector::Commit`(Game の `OnLateUpdate`)で、ショットの上書き(`CameraShotState` の post の欄)を最上段にした畳み込みの結果を、最終のカメラの proxy の `PostProcess` として書く。ショットもゲームカメラの提出もない、直接書き・据え置きの主カメラにも同じ結果を重ねる。どのレイヤーも空なら書かず、入力の PostProcess のままにする(既定のカメラは bValid=false で、今の見た目)。最後のレイヤーが外れたとき、主カメラが Director の書いた値のまま据え置かれていれば、上書きする前の入力の PostProcess へ戻す(固有の設定を持つカメラはその設定、既定のカメラは bValid=false)。「据え置かれている」とは、主カメラの SourceCameraId(RenderingCoordinator が解決した値)が Director の控えたときと同じで、かつ PostProcess が Director の最後に書いた値と等しいことをいう。控えた入力の PostProcess は SourceCameraId と組で持つ。主カメラが別の SourceCameraId へ替わったら控えを捨て、新しいカメラの値を入力として取り直し、前のカメラの値を別のカメラへ書き戻さない。同じ SourceCameraId の再提出で値が Director の書いた値と等しいものは据え置きとみなす(書き込みの世代は持たない)。この据え置きの判定は、ゲームカメラの提出(通常・即時)・ショット・直接書きの主カメラへの重ねのどの書き込みの経路でも同じに行い、据え置きとみなした提出では控えた入力の PostProcess を上書きしない。再提出とレイヤーの解除が同じフレームに重なったときも控えた入力へ戻す。`PostProcessSettings{}` は書かない。Mixer の遷移は Commit と同じ Unscaled の dt で進める。
-  (2) 場所: GameMode が `SetBaseProfile(name, seconds)` で基盤のレイヤーを置く。場所の表 `Assets/PostProcess/locations.pplocations.json` に載ったモードへ入ると置き、離れると外す。基盤を置いたモードを控え、そのモードが積みから外れたときは、下のモードの基盤のプロファイルが読めず切り替えに失敗しても、離れたモードの基盤を外す(場所の基盤なしにして警告を出す)。基盤を置いたモードが積みに残っていて、そのプロファイルが壊れただけなら前の値を保つ。天候: GR49 の `EnvironmentState`(雨量・雲量・霧・時刻)から天候のレイヤーの重みを決める表 `Assets/PostProcess/weather.ppmap.json`(値は仮)を読み、`EnvironmentSystem` の解決の後に `BlendTo` する。霧・空との色合わせは `SetWeatherTint` の口までで、空の評価はしない。プロファイルと表は `TextAssetReloadTracker` でホットリロードする。
-  失敗からの復帰: 一度読めなかった名前でも、`SetBaseProfile`・`SetWeatherProfile` の明示の再指定と天候の表による再選択では、その時点のファイルを読み直し、読めれば適用する。天候の表が今と違う候補へ切り替えるのは、候補のファイルの最新の読み込みと解析が成功しているときだけにする。未配置・壊れている間は、以前に読めたことがあっても、今の天候のプロファイルと重みを保つ。候補は追い続け、読めたフレームで切り替える。適用中のプロファイル・表が壊れたときは前の値を保つ。
-  (3) 開発ビルドの起動引数 `--postprocess-profile=<name>`。指定したときだけ基盤のレイヤーを置く。
-  (4) Game が Debug でビルドできる。試験は作らない・回さない。
+- done-when: 次の 2 つだけを満たす。(1) `CameraDirector::PushShot` と `UpdateShot` が、受け取った `CameraShotState::Camera` を保存する前に `SubmitGameCamera` と同じ据え置きの判定(`IsHeldPost(ResolveSourceCameraId(camera), camera.PostProcess)`)を行い、据え置きなら `PostProcess` を控えた入力 `m_InputPost` に戻す。判定と戻しは 1 つの関数にまとめ、`SubmitGameCamera`(即時の提出を含む)・`PushShot`・`UpdateShot` の 3 つの関数がすべてそれを通る。止まった記録の手順で、最後に主カメラの PostProcess が元の −2 EV に戻ることをコードで追って確かめる。手順は次のとおり: SourceCameraId=11・bValid=true・−2 EV の主カメラに +2 EV のショットを即時適用し、ほかのレイヤーは空にする。主カメラを写したカメラで `UpdateShot` と `Commit` を呼ぶ。1 秒の線形の `ReleaseShot` のあと、主カメラを再提出しながら 0.5 秒ずつ 2 回進める。(2) Game が Debug でビルドできる。試験は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Modules/Cinematic, Library/Core/Public/Rendering/PostProcessProfile.h, Library/Core/Private/Rendering/PostProcessProfile.cpp, Library/Core/Private/Rendering/PostProcessProfileJson.cpp, Game/GameApplicationHandler.cpp, Assets/PostProcess, TASKS.md, PROGRESS.md
 - weight: heavy
+- effort: xhigh
 - notes: 要件 `#### GR61` の設計案の 3（天候 GR49 がベース・天候のレイヤーを、カットシーン GR66 がショットのレイヤーを積む）と 6（霧との色合わせは値を運ぶだけ）。重ね合わせの結果を最終の proxy に書く場所を Director の Commit にしたのは、ショットの上書きと最終のカメラが同じ所で決まり、確定点を 1 つに保てるため（G14-GR62-DIRECTOR の notes、TickStages.md:117-118）。`needs-gr: GR49` は EnvironmentState と EnvironmentSystem（G7-GR49-ENV-SYSTEM が `Library/Core/Public/Environment` に足す）を読むため。G7 の名前・欄が違えば実物に合わせる。起動画面の metrics.json に輝度・彩度の統計を出す確かめ（要件の受け入れ確認の最後の行）は GR100（G18）の指標が前提なので、ここでは行わない。起動画面は基盤のレイヤーを置かないので変わらない。試験を足す理由: レイヤーが空のときに bValid=true の中立の値が書かれると、全シーンのトーンマップの経路が黙って替わる（中立でも ACES 2.0 LUT の演算子でグレーディングの有無が変わる）。危険地帯（カメラの確定の順）。評価者を通す。
 
 ## G14-GR66-TIMELINE-CORE: カットシーンのタイムラインのデータ型・補間の曲線・JSON の読み書きと検査・時刻の純関数の評価器を足す
@@ -8945,7 +8939,7 @@
 - after: G14-GR67-EDIT-MODEL, G14-GR66-GAMEMODE, G8-GR76-SAVE-STORAGE, G8-GR76-STATE-AUTOSAVE, G8-GR76-SETTINGS, G8-GR76-RESET-LIFETIME
 - gr: GR67
 - needs-gr: GR76
-- done-when: (1) `Game/Cutscene/CutsceneEditorSubRoutine.{h,cpp}` と `CutsceneEditorView` を足す。`Game/GameModes/Rendering3DTest/DirectionalLightEditSubRoutine.cpp` と同じ `NORVES_ENABLE_IMGUI` のガードと `/utf-8` を付け、OFF では空の TU にする。開発ビルドの起動引数 `--cutscene-edit=<path>`(`--imgui` と併用)で、CinematicShowcase の場面に `RequestPushSubRoutine` する。(2) v1 の UI を作る。ツールバー(再生・一時停止・±1 フレーム・ループの範囲・時刻の入力(フレーム・秒・tick)・スナップ・保存・再読込・「カメラ越しに見る」)。左のトラックの木(有効・ロック・ソロ)。中央のルーラー・レーン・ひし形のキーを `ImDrawList` で自作する(クリック・Ctrl クリックで選択、ドラッグで移動、Delete、再生ヘッドのドラッグでスクラブ、Ctrl+ホイールでズーム、中ボタンでパン)。右のインスペクタ(DragFloat3・補間・イージング・Bezier のハンドルの数値)。下の event と lint の一覧。アニメのトラックのクリップの長さの表示と、clipStart・clipEnd・rate の編集。(3) スクラブ: OnImGui は再生ヘッドの tick と状態を共有のモデルへ書くだけにする。SubRoutine の Tick が `CutscenePlayer::Seek`(event を出さない)で Evaluate し、再生と同じ経路で世界へ反映する(1 フレーム遅れは許す)。(4) 「キー: 現在のカメラ」: Director のショットを一時止めて自由な視点で動かし、その proxy から位置・姿勢・焦点距離・絞り・ピント・EV100 を、再生ヘッドの tick のキーとして書く。「カメラ越しに見る」で Director のショットと自由なカメラを入れ替える。アクターのキーは、選んだアクターの `GetWorldTransform` から書く。アクターは host の論理名の一覧から選ぶ。(5) 保存は `WriteFileAtomic`(`.bak` を 1 世代)で、canonical の JSON にする。外部の編集を `TextAssetReloadTracker` で検知し、未保存なら上書きしない。道具を閉じたら全アクターを開始前に戻す(ActorBinding の Abort と同じ経路)。ImGui がマウス・キーを取っている間は、ゲームの入力(カメラの操作)を止める(`WantCaptureMouse`・`WantCaptureKeyboard`)。(6) 人がプレイで使う手動の確かめの表 `Docs/Cinematic/CutsceneEditorChecklist.md` を書く(スクラブの追従・取り込んだカメラのキーを再生して同じ絵・外部の編集で未保存を上書きしない・閉じた後にアクターが戻る・日本語のラベルが化けない・ゲームの入力が二重に反応しない)。起動して確かめる台本と試験は作らない。(7) Debug の Game と、`NORVES_ENABLE_IMGUI=OFF` の構成の Game がビルドできる。
+- done-when: 次の 5 件を直し、ビルドが通る。(1) インスペクタの値やハンドルのドラッグ中、またはタイムラインのキーのドラッグ中は、確定も取り消しもしていない編集があるものとして共有の状態に記録する。その間は外部更新の取り込み(`ReconcileDocument` → `ReloadFrom`)を保留し、確定か取り消しの後にディスクの内容と照合し直す。ドラッグ中に別のエディタで保存されても、ドラッグ中の変更と選択が失われない。(2) ベジェのハンドルの「入り」は直前のキーの補間がベジェのとき、「出」は選んだキーの補間がベジェのときに出して編集できる。区間の評価(`TimelineCurves.cpp`。左のキーの TangentOut と右のキーの TangentIn)と同じ組を書き換える。(3) カメラのトラックを明示して選んでいないとき、「キー: 現在のカメラ」は `TimelineEvaluator::EvaluateCamera` と同じ順で探す。プレビューで有効なカメラのトラック(無効にしたものやソロで外れたものは除く)のうち、再生ヘッドの tick にショットを持つ最初のトラックへ書く。書き込み先の番号は、プレビューの番号でなく文書のトラックの番号に直す。(4) アニメのクリップの終端は、レーンの帯でもインスペクタの「終端」「配置の長さ」でも `clip.End` をそのまま使う(省略された終端は読み込みのときに補完済み)。明示した `end` の 0 は 0 tick の配置として出す。(5) トラックの数が変わっても `TrackFlags`(有効・ロック・ソロ)を全部初期化せず、残るトラックの設定を保つ。末尾のトラックの追加とその取り消しでは、配列の長さだけを変える。(6) verify の 4 本が通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - verify: `cmake -S . -B build-noimgui -DNORVES_ENABLE_IMGUI=OFF`
 - verify: `cmake --build build-noimgui --config Debug --target Game -- /m:1`
@@ -9722,7 +9716,7 @@
 - notes: G18 の選定課題はロードマップに一覧が無い（4597 行「着手時に洗い出す」）ので、計画で番号を振って決めた。G18-S15（乱数の算法）は PCG32 と PCG hash を採る。理由: 状態が 128bit で trivially copyable なので保存・復元が memcpy で済み、ハッシュは 32bit の演算だけなので shaderInt64 の無い機でも CPU と GPU で同じ値になり、GR98 の `Random`（PCG32）とも揃う。G18-S16（保証の水準）は Level 0 を採る（別マシンを含めると過大。要件 `#### GR126` のリスク）。今のコードの事実: `Random.cpp:9-14` は thread_local の生成器を high_resolution_clock で種付けし、本流の利用は `Test/Core/Rendering/RenderingValidation/RenderingValidationScene.cpp` だけ（grep）。`JobSystem.cpp:43` の random_device は窃取の選び方だけで結果に効かない。ロードマップ 3383・3403 行の SSAOPass の srand/rand は今の `SSAOPass.cpp` に無い（grep）ので置き換えは要らない。 `ParticleSystem.cpp:255` の `NextUnitFloat` と `ToneMappingPass.cpp:208` の `MakeFilmGrainFrameSeed` は golden を動かさないため変えない。既存の `Random::Generator` は残す。GLSL の名前に `Nv` を付けるのは、`RTGI/DiffuseIndirect.comp:274` に局所の `Hash32(uvec2)` があり、include で衝突させないため。G5 の草（`G5-GR43-GRASS-GENERATE` のハッシュと CPU の写し `GrassGenerateReference`）が先に入っていたら、その出力は変えず Determinism.md に利用者として書く。GR126 は依存が無く、GR128・GR116・GR127 と G3・G4・G9・G13・G14 の決定論の試験が待っている（ロードマップ 4432 行）ので needs-gr を持たせず早く回す。試験を足す理由: 系列の変化・ストリームの干渉は絵にもログにも出ず、黙ってリプレイとセーブの再現を壊す。ApplicationProcessor.cpp は共有のファイルなので差分は引数の解釈と 1 行のログに絞る。出典: ロードマップ 3374〜3406 行・3447〜3449 行、要件 `#### GR126`。
 
 ## G18-GR126-FIXED-STEP-POLICY: 固定ステップの取りこぼしをログと統計に出し、フレーム時間を記録の列から再生できる口と、World の状態のハッシュで決定論を確かめる試験の土台を足す
-- status: todo
+- status: done
 - after: G18-GR126-RANDOM-STREAMS
 - gr: GR126
 - done-when: (1) 取りこぼしをログと統計に出す。
@@ -10504,10 +10498,10 @@
 - needs-gr: GR27
 - done-when: (1) DDGI・RTGI・RT の影の rayQuery で、切り抜きの材質をアルファで抜く。Masked の物は別の instance mask(`Assets/Shaders/Common/RayTracingInstanceMask.glsl`)に分ける。光線の mask が Masked を含むときだけ `gl_RayFlagsOpaqueEXT` を外し、候補のループにする。ループでは UV を引き、LOD0 のアルファを GR27 と同じ関数(`Common/AlphaClip.glsl`)とカットオフで判定し、通れば `rayQueryConfirmIntersectionEXT` する。不透明だけの光線と、場面に切り抜きが無いフレームは、今の速い経路と従来の構成のままにする。
   (2) パストレーサーと RT の影のパイプラインの hit group に any-hit を足す。パストレーサーのインスタンスの表に、カットオフとアルベドのテクスチャの番号を持たせる。
-  (3) 2 つの表を、`DescriptorBinding::bUpdateAfterBind` の印付きの binding に載せる。1 つは RT の影・RTGI・DDGI が共有する切り抜きのテクスチャの表(`RayTracingAlphaClipTable.h`)、もう 1 つはパストレーサーの材質のテクスチャの表。容量は 16384 に広げ、`DeviceCapabilities::DescriptorUpdateAfterBind` の上限で頭を打たせる。シェーダーの配列の宣言も同じ容量にする。表には使う要素だけを書き、毎フレーム全部の要素を書き直さない。フレームごとの記述子はフレームの持ち主から借りる。
-  (4) `DescriptorUpdateAfterBind.bSupported` が偽の装置や、印付きの作成に失敗したときは、今の容量(切り抜き 1024・パストレーサー 256)の印の無い構成へ戻る。これを既知の限界として PROGRESS.md に書く。
+  (3) 2 つの表を、`DescriptorBinding::bUpdateAfterBind` の印付きの binding に載せる。1 つは RT の影・RTGI・DDGI が共有する切り抜きのテクスチャの表(`RayTracingAlphaClipTable.h`)、もう 1 つはパストレーサーの材質のテクスチャの表。容量は 16384 に広げ、シェーダーの配列の宣言も同じ容量にする。16384 枠と同じレイアウトのほかの記述子が `DeviceCapabilities::DescriptorUpdateAfterBind` の上限に収まらない装置では、16384 より小さい容量へ縮めずに (4) の印の無い構成を使う。表には使う要素だけを書き、毎フレーム全部の要素を書き直さない。フレームごとの記述子はフレームの持ち主から借りる。
+  (4) `DescriptorUpdateAfterBind.bSupported` が偽の装置、上限に収まらない装置、印付きのレイアウト・プール・セットのどれかを用意できないときは、今の容量(切り抜き 1024・パストレーサー 256)の印の無いセットと、それに合うパイプライン・テクスチャの番号で、同じフレームから描く。RT の影・RTGI・DDGI・パストレーサーのどれも、このときに描画や切り抜きを省かない。これらを既知の限界として PROGRESS.md に書く。
   (5) 開発ビルドの見張り `FrameResourceWriteTracker` が、印付きのセットへの束縛後の同じフレームの書き込みと、書き込み 0 件の `Update()` を誤って報告しない。印の無いセットの見張りは変えない。
-  (6) Masked の材質の無い場面の RT の結果と、印の無い記述子の作り方は変えない。
+  (6) Masked の材質の無い場面の RT の結果と、印の無い記述子の作り方は変えない。ただし、DDGI のインスタンスの表の C++(112 バイト)とシェーダー(128 バイト)の並びの食い違いを 144 バイトに揃えた直しによる DDGI の変化は除く。この直しを PROGRESS.md に書く。
   (7) 変えた光線のシェーダーを、通常と sparse の 2 構成で glslc にかけて失敗が 0 件になる。対象は RT の影とパストレーサーの rgen・rchit・rmiss・rahit、RTGI・DDGI の従来と切り抜きの入口の comp。結果は PROGRESS.md に書く。
   (8) Debug の Game のビルドが通る。試験は作らない・回さない。GPU での確かめ・撮影・golden は `G18-GR104-CHECK` に回す。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
@@ -11111,3 +11105,21 @@ TASK にした理由（判断の根拠）:
   - 影響: ランチャーに載った mega-bananas・night-village・室内のシーンの資産が、全体のクックし直しと新しい枠で焼けない。
   - verify の分担: 接線の直しは sofa(室内)と crate(夜の集落)で、ページの直しは banana で確かめる。AssetCook を直接呼ぶ形にしたのは、人待ちの SCN-MEGA-RT-SELECT-P1(`-OnlyLogicalPath` の拒否)を通らずに確かめるため。
 
+## G8-GR17-ENEMY-COMPONENT-P2: 描画のワールド行列の回転の向きを四元数の回転(R(q))にそろえ、共役で辻褄を合わせていた箇所と各シーンの回転の値を同じ変更で移し替える
+- status: todo
+- done-when: `Math::MatrixUtils::CreateWorldRowVector` と `Math::Transform::ToMatrix` が作る行ベクトルの行列で、行 i が s_i·(R(q)·e_i) になり、`p*M` が `rotation * (scale∘p) + translation`(`Quaternion::operator*(Vector3)` と同じ向き)と一致する。たとえば、Y 軸 90° の親の子の局所位置 (1,0,0) は、`EcsComposeTransform`・`Transform::TransformPoint` でも、親のメッシュの同じ局所点の描画でも、どちらも (0,0,-1) になる。描画の向きに合わせるために共役や転置で吸収していた箇所は新しい規約に合わせて直し、二重に打ち消さないようにする(CombatJointBinding の `MakeCombatTransformFromRowVectorBasis`・`SocketAttachmentComponent`・`FootIKModifier`・Cinematic の `CameraBlend`・手続きのモディファイア群・バナナの山の配置の検算)。Rendering3DTest とランチャーに載っている各シーン(Wasteland・Grassland・MegaStress・InteriorLight・AnimationDebug・CinematicShowcase など)で Entity や散布に置いている回転の値は、同じ変更で移し替えて見た目を保つ(絶対規則 7)。移し替えた箇所と値の一覧を PROGRESS.md に書く。Debug の Game のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Math/MatrixUtils.h, Library/Core/Public/Math/Transform.h, Library/Core/Private/Component, Library/Core/Private/Animation, Library/Core/Public/Animation, Library/Modules/Gameplay/Private/Gameplay, Library/Modules/Cinematic, Game/GameModes, Game/Gameplay, Game/Scenes
+- weight: heavy
+- effort: max
+- from: G8-GR17-ENEMY-COMPONENT
+
+## G14-GR67-EDITOR-CHECK-P1: ImGui へ修飾キーの状態（ImGuiMod_Ctrl・ImGuiMod_Shift・ImGuiMod_Alt）を送り、Ctrl・Shift・Alt を使う操作を効くようにする
+- status: todo
+- done-when: `Library/Modules/ImGui/Private/ImGuiModule/ImGuiModule.cpp` の `OnKey` が、左右の Ctrl・Shift・Alt の押下と解放のたびに、左右のどちらかが押されているかを `io.AddKeyEvent(ImGuiMod_Ctrl / ImGuiMod_Shift / ImGuiMod_Alt, down)` で送る（片方を離しても、もう片方が押されていれば押されたままにする）。`OnInputReset` と `OnInputFocusChanged(false)` では、この押下の状態を消す。`ToImGuiKey` の説明（159 行）と `OnKey` のコメント（668〜669 行）にある「修飾キーの集約は ImGui が内部で行う」という誤った記述を直す。Debug の Game がビルドできる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/ImGui/Private/ImGuiModule/ImGuiModule.cpp
+- effort: high
+- from: G14-GR67-EDITOR-CHECK
+
+（確かめたこと: 今の `OnKey`（651〜675 行）は `ImGuiKey_LeftCtrl` などの左右のキーしか送っていません。同梱の ImGui 1.92.8 では、`AddKeyAnalogEvent`（imgui.cpp 1884〜1922 行）は左右のキーを修飾キーへまとめません。`UpdateKeyboardInputs`（10789〜10797 行）は `ImGuiMod_Ctrl` などのキーの状態からしか `io.KeyMods` と `io.KeyCtrl`・`io.KeyShift`・`io.KeyAlt` を作りません。リポジトリの中に `ImGuiMod_*` を送る所はほかにありません。このため Ctrl・Shift・Alt は常に押されていない扱いになり、ImGui を使うどの画面でも、Ctrl + ホイール・Ctrl + クリック・入力欄のコピーや貼り付け・`Shortcut()` の組み合わせが効きません。）

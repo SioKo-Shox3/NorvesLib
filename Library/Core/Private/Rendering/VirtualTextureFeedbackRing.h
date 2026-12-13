@@ -75,7 +75,12 @@ namespace NorvesLib::Core::Rendering
             uint64_t OverflowTotal = 0;
         };
 
-        explicit VirtualTextureFeedbackRing(Container::TSharedPtr<RHI::IDevice> device, const Config &config = Config())
+        explicit VirtualTextureFeedbackRing(Container::TSharedPtr<RHI::IDevice> device)
+            : VirtualTextureFeedbackRing(std::move(device), Config())
+        {
+        }
+
+        VirtualTextureFeedbackRing(Container::TSharedPtr<RHI::IDevice> device, const Config &config)
             : m_Device(std::move(device)), m_Config(config)
         {
         }

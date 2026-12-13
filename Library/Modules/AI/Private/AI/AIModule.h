@@ -73,7 +73,7 @@ namespace NorvesLib::Modules::AI
 
         const Thread::Thread::ThreadId m_OwnerThreadId = Thread::Thread::GetCurrentThreadId();
         Core::Engine::Engine* m_Engine = nullptr;
-        EngineNavTerrainSource m_EngineTerrain;
+        EngineFlightTerrainSource m_EngineTerrain;
         const INavTerrainSource* m_FlightTerrain = nullptr;
         NavigationService m_Navigation;
         NavTilePayloadHandler m_NavTilePayloads{m_Navigation};

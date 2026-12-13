@@ -7,12 +7,12 @@
 
 namespace NorvesLib::Modules::AI
 {
-    void EngineNavTerrainSource::Bind(Core::Engine::Engine* engine)
+    void EngineFlightTerrainSource::Bind(Core::Engine::Engine* engine)
     {
         m_Engine = engine;
     }
 
-    float EngineNavTerrainSource::SampleHeight(float x, float z) const
+    float EngineFlightTerrainSource::SampleHeight(float x, float z) const
     {
         if (!m_Engine || !std::isfinite(x) || !std::isfinite(z))
         {
