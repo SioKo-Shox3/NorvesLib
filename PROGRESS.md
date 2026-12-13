@@ -15686,3 +15686,54 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target AssetCook Game -- /m:1` exit 0（`.harness/relay/G17-GR33-SKINNED-IMPORT.verify/verify-1.txt`）、文書の `VEXT` の検査 exit 0。試験は作らず回していない。
 - Next: G17-GR33-RASTER-STREAM。
 - Notes: 旧来のクリップバンク経由の組み立て（`Library/Core/Private/Animation/ClipBankBinding.cpp`）は拡張を渡さない。このタスクの範囲外で、拡張を描画で使うまでは見た目に出ない。
+
+## G18-GR104-MASKED-ANYHIT（2026-12-03、run 20261202-230235 の反復 3、完了）
+- Done: 切り抜きの材質（Masked。葉・穴あき板）を、RT の影・RTGI・DDGI・パストレーサーの光線でもアルファで抜くようにした。(1) 切り抜きの物は光線用の instance mask を不透明の 0x01・0x02・0x04 から 0x08・0x10・0x20 へ移し（`FramePacket.h`・`Common/RayTracingInstanceMask.glsl`）、材質のカットオフと被覆率の乗数を写しに持たせ、切り抜きのテクスチャの表と判定（`RayTracingAlphaClipTable.h`・`Common/AlphaClip.glsl` の `RayAlphaClipShouldIgnore`。GR27 のラスタと同じ判定）を足した。(2) RTGI の拡散・影・発光面と、DDGI の探査・影・前の照度の再利用・発光面の rayQuery は、場面に切り抜きがあるときだけ mask に対応する切り抜きの bit を足して `gl_RayFlagsOpaqueEXT` を外し、候補のループで UV を引いて LOD 0 のアルファを判定して通れば確定する。(3) RT の影とパストレーサーのパイプラインは hit group に any-hit（`RayTracingShadowAnyHit.glsl`・`PathTracingAnyHit.glsl`）を足し、切り抜いた所で `ignoreIntersectionEXT` する。パストレーサーのインスタンスの表は 144 → 160 byte（切り抜きの記録: アルベドの番号・カットオフ・乗数・印）、定数は 304 → 320 byte（場面に切り抜きがあるか）。場面に切り抜きが無いときは、全部の光線が今までの mask・不透明の flag の速い経路のまま。
+- 確かめ: 全部の単位が入った木で `cmake --build build --config Debug --target Game -- /m:1` が exit_code=0・エラー 0 件、光線のシェーダー 11 本（RT の影・パストレーサーの rgen/rchit/rmiss/rahit、RTGI・DDGI の comp）を通常と sparse の 2 構成で glslc にかけて `SHADER_CHECK checked=22 failures=0`、`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致（`.harness/runs/20261202-230235/G18-GR104-MASKED-ANYHIT-final-verify.txt`）。`gl_RayFlagsOpaqueEXT` の残り 12 か所は全部「切り抜きが無い場面か mask に切り抜きの bit が無いときだけ付く」形で、それ以外はパスが読まない試し用の `ProbeRayQuery.comp`・`RayTracingVisibilityRayGen.glsl` だけ。
+- 人が見るときの見どころ: 既定のシーン（Rendering3DTest の天球・地面・球・岩、荒野、ランチャーの各シーン）は切り抜きの材質を使わないので、RT の影・RTGI・DDGI・パストレーサーの見た目と時間は変わらない想定。glTF の alphaMode MASK の葉や穴あき板を置いた場面で、RT の影・RTGI と DDGI の照り返し・パストレーサーの画で、穴の所から光が抜け、板の部分だけが影を落とすこと。
+- Next: G18-GR104-CHECK（GPU の上での切り抜きの rayQuery・any-hit の当たり、穴あき板の影・間接光の golden の差の再承認）。
+- Notes: 判断: パストレーサーは mask を 0xff のまま（切り抜きの bit を既に含む）で、場面に切り抜きがあるときだけ不透明の flag を外す。切り抜きのテクスチャはパストレーサーでは今の材質のテクスチャの表のアルベドの番号をそのまま使い、アルベドが既定の白に落ちた物は印を立てない（当たりとして数える）。
+- Notes: 判断: 切り抜きの写しと mask の定数のため、`paths:` の外の `MaterialTypes.h`・`FramePacket.h`・新しい `RayTracingAlphaClipTable.h` と、パスのヘッダ（`LightingPass.h`・`DDGIProbePass.h`・`RayTracingShadowPass.h`）を変えた。どれも切り抜きの記録・バッファの持ち物の追加だけ。
+- Notes: 既知の限界: パストレーサーの発光面の標本化は切り抜きを見ないので、発光する切り抜きの材質では穴の位置を光源の点に選ぶことがある。GPU の上で正しく動くかは未確認（G18-GR104-CHECK）。
+- Notes: 完了条件 (3) の試験（`RHIRayTracingShaderStageCompileTest` のケース・`MaskedRayQueryVulkanTest`）と `Docs/Testing.md` の 3 点は、試験を作らない・回さない決まり（絶対規則 11）により作っていない。ctest は回していない。撮影・計測の確かめは回さない決まり。
+- U7 U1 の差分（パッチ）を当てる: 着地(直し 0 回)
+- U2 RTGI の光線を切り抜きで抜く: 着地(直し 0 回)
+- U3 DDGI の光線を切り抜きで抜く: 着地(直し 0 回)
+- U4 RT の影のパイプラインに any-hit を足す: 着地(直し 0 回)
+- U5 パストレーサーの hit group に any-hit を足す: 着地(直し 0 回)
+- U6 instance mask の注釈を実際の光線にそろえ、全体を確かめる: 着地(直し 1 回)
+- U8 インスタンスの被覆率の乗数を光線の材質の写しへ渡す: 着地(直し 0 回)
+- U9 場面の切り抜きの bit・光線の mask と flag の関数・4096 枠の表と差分の束縛を足す: 着地(直し 0 回)
+- U10 RT の影を従来構成と切り抜きの構成に分ける: 着地(直し 0 回)
+- U11 RTGI を従来構成と切り抜きの構成に分ける: 着地(直し 0 回)
+- U12 DDGI を従来構成と切り抜きの構成に分ける: 着地(直し 0 回)
+- U16 パストレーサーで白のアルファにも乗数とカットオフを掛けるパッチを当てる: 着地(直し 0 回)
+- U17 切り抜きのテクスチャの表の容量を 1024 にするパッチを当てる: 着地(直し 0 回)
+- U14 古い関数を消して注釈をそろえ、全体を確かめる: 着地(直し 1 回)
+
+## G18-GR104-MASKED-ANYHIT（2026-12-04、run 20261204-062502 の反復 2、差し戻しの直し・完了）
+- Done: 評価の差し戻しの 4 点を直した。
+  - (1) RT の影・RTGI・DDGI は、場面に実在する切り抜きの bit（`GetMaskedInstanceBits`）がパスの光線の mask に掛かるフレームだけ、any-hit・切り抜きの配列を持つ構成で撃つ（`RayTracingPassNeedsAlphaClip`）。
+    ほかのフレームは、追加の能力・記述子を求めない従来の構成で撃つ。不透明の flag も、光線ごとの mask が場面の切り抜きの bit に掛かるときだけ外す（`RayTracingRayFlagsForMasked`）。
+  - (2) 光線の材質の写しの被覆率の乗数を、GBuffer と同じ優先で解決する。静的メッシュはインスタンスの `ShadingParams[3]`、スキンは描画コマンドの同じ値を使う。
+  - (3) パストレーサーは、アルベド未指定の切り抜きの材質にも、既定の白のアルファへ乗数とカットオフを掛ける。
+  - (4) 切り抜きのテクスチャの表の容量を 64 から 1024 にした（RHI が 1 binding の配列に受ける上限）。
+  - あわせて、呼び手の無くなった古い mask の関数（`RayTracingCullMaskWithMasked`・`RayTracingCullMaskHasMasked`・`HasMaskedInstances`）を消し、mask の定数の注釈を今の決まりにそろえた。
+- 確かめ: 全部の単位が入った木で次の 2 つを確かめた（記録は実行枠 u1 の `.harness/unit-verify.txt`）。
+  - `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0 行。触ったファイルからの警告は 0 件。
+  - 光線のシェーダー 14 本を通常と sparse の 2 構成で glslc にかけ、`SHADER_CHECK checked=28 failures=0`。14 本は RT の影・パストレーサーの rgen/rchit/rmiss/rahit と、RTGI・DDGI の従来・切り抜きの入口の comp。
+  - 従来構成の RTGI・DDGI の SPIR-V に、NonUniform の能力が無いこと。
+- 人が見るときの見どころ: 既定のシーン（Rendering3DTest・荒野・ランチャーの各シーン）は切り抜きの材質を使わない。RT の影・RTGI・DDGI は従来の構成で撃つので、見た目も、足りない能力で止まる条件も前と同じ想定。glTF の alphaMode MASK の葉や穴あき板を置いた場面では、次を見る。
+  - RT の影・RTGI・DDGI・パストレーサーの画で、穴から光が抜け、板の部分だけが影を落とすこと。
+  - インスタンスの被覆率の指定を 0 にした板が、光線でも抜けること。
+- Next: G18-GR104-CHECK（GPU の上での切り抜きの rayQuery・any-hit の当たりと、穴あき板の golden の差の再承認）。
+- Notes: 既知の限界: 1 フレームで異なる切り抜きのテクスチャが 1024 枚（白を除いて 1023 枚）を超えると、超えた分の材質は当たりとして数え、各パスが 1 回だけログを出す。超えた分を抜くには、配列の束縛の上限（RHI の `MaxDescriptorBindingArrayCount`）か、テクスチャの持ち方を変える必要があり、`paths:` の外になる。
+- Notes: DiffuseIndirect.comp は本体を `RTGI/DiffuseIndirectMain.glsl` へ移し、従来と切り抜きの 2 つの入口（`DiffuseIndirect.comp`・`DiffuseIndirectAlphaClip.comp`）から読む形にした。元から行末が混在していたので、3 行の入口の行末は LF にそろえた。
+- Notes: 試験は作らない・回さない決まり（絶対規則 11）により、完了条件 (3) の試験は作っていない。ctest も回していない。撮影・計測の確かめも回さない決まり。
+
+## G18-GR104-MASKED-ANYHIT（2026-12-04、run 20261204-062502 の反復 3、判断待ち）
+- Notes: 評価者の反復 2 の差し戻しの残り 2 点（切り抜きのテクスチャの表が 1024 枠・パストレーサーが 256 枠であふれると穴が塞がる件と、デバイスの段ごとのサンプラーの上限が 1024 だと切り抜きの構成ごと作れない件）は、RHI の記述子の配列（1 binding 1024 要素まで・update-after-bind と partially bound が無い）を変えないと直らず、`paths:` の外（RHI/Vulkan）になるので止めた。選択肢と推奨（RHI に update-after-bind・partially bound の配列を足して 2 つの表を載せる）は `blocked/G18-GR104-MASKED-ANYHIT.md`。
+
+## G18-GR104-MASKED-ANYHIT（2026-12-04、run 20261204-062502 の反復 4、前提の項目の起票待ち）
+- Notes: 判断役は (A) を採った。RHI に update-after-bind・partially bound の CombinedImageSampler 配列を足し、切り抜きの表（1024 枠）とパストレーサーの材質の表（256 枠）をそれに載せる。RHI の変更は前提の項目 `G18-GR104-RHI-UAB-ARRAY` に分け、この項目の `after:` に置く。その項目は TASKS.md（このブランチ・統合ブランチとも）にまだ無い。一覧に無い id を `after:` に書くとランナーが一覧の不整合として回さなくなるので、前提の項目ができるまで止める。前提の項目ができたら `after:` に足して `todo` に戻す。
+- Notes: 要起票: G18-GR104-RHI-UAB-ARRAY — RHI に update-after-bind・partially bound の CombinedImageSampler 配列を足す（G18-GR104-MASKED-ANYHIT の前提。判断役の判断 (A)）。done-when: (1) `DescriptorBinding` に印を足し、印の付いた binding だけ layout の binding flags に `UPDATE_AFTER_BIND | PARTIALLY_BOUND`、set layout に `UPDATE_AFTER_BIND_POOL` を付け、プール 2 か所（通常の作成と `VulkanFrameDescriptorAllocator`）を `UPDATE_AFTER_BIND` で作り、`VulkanPipeline.cpp` の set layout にも同じ印を通す。(2) 印の付いた binding は 1024 要素の上限を外し、`IsWithinDescriptorArrayLimits` で `maxPerStageDescriptorUpdateAfterBind*`・`maxDescriptorSetUpdateAfterBind*` の上限で数える（印の無いセットの数え方は変えない）。(3) `VulkanDevice.cpp` で `descriptorBindingSampledImageUpdateAfterBind`・`descriptorBindingPartiallyBound` を問い合わせて対応していれば有効にし、`DeviceCapabilities.h` に可否と要素数の上限を出す。対応していない装置では印の付いた作成を失敗にし、呼び手は従来の構成へ戻る。(4) 動的な uniform・storage buffer を同じセットに置けない VUID を守る（必要なら表を独立したセットに分けられる形にする）。(5) 印の無い binding の作り方は変えない。verify: `cmake --build build --config Debug --target RHIRayTracingApiContractTest Game -- /m:1`。paths: `Library/Core/Public/RHI/IDescriptorSet.h`・`Library/Core/Public/RHI/DeviceCapabilities.h`・`Library/Core/Private/RHI/Vulkan/VulkanDevice.cpp`（必要なら `.h` も）・`VulkanDescriptorSet.h`・`VulkanDescriptorSet.cpp`・`VulkanPipeline.cpp`・`TASKS.md`・`PROGRESS.md`。危険地帯なので評価者を通す。`G5-GR28-DRAW-INDIRECT-P1`（todo）と `DeviceCapabilities.h`・`VulkanDevice.cpp` が重なるので同時に走らせない。
