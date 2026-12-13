@@ -164,6 +164,8 @@ namespace NorvesLib::Debug
         uint64_t FrameNumber = 0;
         float DeltaTime = 0.0f;
         float FPS = 0.0f;
+        // 固定ステップの取りこぼしの累計。ゲームスレッドが毎フレーム書き込む。
+        uint64_t FixedStepDroppedStepsTotal = 0;
 
         // 描画統計
         uint32_t DrawCalls = 0;
@@ -193,6 +195,7 @@ namespace NorvesLib::Debug
             FrameNumber = 0;
             DeltaTime = 0.0f;
             FPS = 0.0f;
+            FixedStepDroppedStepsTotal = 0;
             DrawCalls = 0;
             TrianglesRendered = 0;
             VisibleObjects = 0;

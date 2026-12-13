@@ -122,6 +122,7 @@ namespace NorvesLib::Core::Engine
         // handlerは呼出元が全フレーム中保持する借用参照。描画/OS処理を含まない。
         FixedStepAdvanceResult TickSimulation(int64_t rawDeltaNanoseconds, float deltaTime,
             bool bAdvanceSimulation, Application::IApplicationHandler* handler);
+        void ReportFixedStepDrops(const FixedStepAdvanceResult& result, int64_t rawDeltaNanoseconds);
         bool BeginInputFrame(int64_t timeNanoseconds);
         bool UpdateInputFrame(int64_t timeNanoseconds, int64_t rawDeltaNanoseconds);
         bool UpdateHapticsFrame(int64_t rawDeltaNanoseconds);
@@ -204,6 +205,9 @@ namespace NorvesLib::Core::Engine
         bool m_HapticsFailureWarned = false;
         uint64_t m_InputFocusConnectionSerial = 0;
         Container::TUniquePtr<FixedStepScheduler> m_FixedStepScheduler;
+        uint64_t m_FixedStepDroppedTotal = 0;
+        int64_t m_FixedStepDropNanosecondsSinceLog = 0;
+        bool m_bFixedStepDropLogged = false;
         // フレームの段（handler・GameMode・粒子・モジュール・スクリプトの前後処理）。World の段とは別のスケジューラに置く。
         // handler の OnUpdate の中のシーンの切り替えなどが World のスケジューラへ系を登録するので、
         // それを World の段の最中（登録を拒む）に呼ばないため。行は持たない

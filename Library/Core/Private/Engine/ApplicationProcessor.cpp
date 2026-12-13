@@ -4,6 +4,7 @@
 #include "Engine/Engine.h"
 #include "Engine/NorvesEngine.h"
 #include "Engine/ApplicationExitFramePolicy.h"
+#include "Engine/FixedStepPolicy.h"
 #include "Asset/AssetFileReader.h"
 #include "Boot/BootConfig.h"
 #include "Application/IApplicationHandler.h"
@@ -3051,13 +3052,42 @@ namespace NorvesLib::Core::Engine
         const bool bWorldAdvance = bBridgeAdvance && !GEngine->GetSimulationPauseState().IsWorldPaused();
         // シミュレーションが振動の再生を要求する前に、ワールドの停止状態を振動出力に反映する。
         (void)GEngine->SetHapticsPaused(!bWorldAdvance);
-        TickSimulation(rawDeltaNanoseconds, deltaTime, bBridgeAdvance, handler);
+        const FixedStepAdvanceResult result = TickSimulation(rawDeltaNanoseconds, deltaTime, bBridgeAdvance, handler);
+        ReportFixedStepDrops(result, rawDeltaNanoseconds);
         const bool hapticsHealthy = UpdateHapticsFrame(rawDeltaNanoseconds);
         if (!hapticsHealthy && !m_HapticsFailureWarned)
         {
             LOG_WARNING("振動出力が未回復のerrorを報告しています");
         }
         m_HapticsFailureWarned = !hapticsHealthy;
+    }
+
+    void ApplicationProcessor::ReportFixedStepDrops(const FixedStepAdvanceResult& result, int64_t rawDeltaNanoseconds)
+    {
+#if NORVES_ENABLE_LOGGING || NORVES_ENABLE_STATS
+        Detail::FixedStepDropReportState state{
+            m_FixedStepDroppedTotal, m_FixedStepDropNanosecondsSinceLog, m_bFixedStepDropLogged};
+        const auto report = Detail::ObserveFixedStepAdvance(state, result, rawDeltaNanoseconds);
+        m_FixedStepDroppedTotal = state.TotalDroppedSteps;
+        m_FixedStepDropNanosecondsSinceLog = state.NanosecondsSinceLog;
+        m_bFixedStepDropLogged = state.bLogged;
+
+#if NORVES_ENABLE_LOGGING
+        if (report.bLog)
+        {
+            LOG_WARNING("FIXED_STEP_DROPPED dropped=%llu total=%llu frame=%llu",
+                        static_cast<unsigned long long>(report.DroppedSteps),
+                        static_cast<unsigned long long>(report.TotalDroppedSteps),
+                        static_cast<unsigned long long>(GEngine->GetFrameCount()));
+        }
+#endif
+#if NORVES_ENABLE_STATS
+        NorvesLib::Debug::StatsManager::Get().GetRenderingStats().FixedStepDroppedStepsTotal = report.TotalDroppedSteps;
+#endif
+#else
+        (void)result;
+        (void)rawDeltaNanoseconds;
+#endif
     }
 
     bool ApplicationProcessor::UpdateHapticsFrame(int64_t rawDeltaNanoseconds)
