@@ -44,6 +44,7 @@ namespace NorvesLib::Core::Rendering
         RHI::PipelinePtr CreatePipeline(RHI::IDevice& device, const RHI::ShaderPtr& anyHitShader,
                                         bool bUpdateAfterBind = false) const;
         bool TryCreateUpdateAfterBindPipeline(ViewRenderContext& context);
+        bool SwitchAlphaClipToFallback(ViewRenderContext& context);
         RHI::DescriptorSetPtr BorrowAlphaClipDescriptorSet(ViewRenderContext& context);
         bool EnsureAlphaClipResources(ViewRenderContext& context, FrameResources& frameResources);
         bool DisableAlphaClip(const char* reason);
@@ -65,7 +66,6 @@ namespace NorvesLib::Core::Rendering
         bool m_bPipelineAttempted = false;
         bool m_bPipelineUnavailable = false;
         bool m_bAlphaClipUnavailable = false;
-        bool m_bAlphaClipBorrowFailureReported = false;
         bool m_bFailureReported = false;
         bool m_bAlphaTextureOverflowReported = false;
     };

@@ -293,30 +293,53 @@ namespace NorvesLib::Core::Rendering
         }
     }
 
+    bool RayTracingShadowPass::SwitchAlphaClipToFallback(ViewRenderContext& context)
+    {
+        try
+        {
+            if (!context.ShaderMgr || !context.Device)
+            {
+                return DisableAlphaClip("シェーダーマネージャーまたはデバイスがありません");
+            }
+            const RHI::ShaderPtr anyHitShader = context.ShaderMgr->LoadShader(
+                "RayTracing/RayTracingShadowAnyHit.glsl", RHI::ShaderStage::AnyHit);
+            if (!anyHitShader)
+            {
+                return DisableAlphaClip("any-hit シェーダーを読み込めません");
+            }
+
+            auto pipeline = CreatePipeline(*context.Device, anyHitShader);
+            if (!pipeline)
+            {
+                return DisableAlphaClip("パイプラインを作成できません");
+            }
+
+            m_AlphaClipPipeline = std::move(pipeline);
+            if (m_AlphaClipDescriptorSetLayout)
+            {
+                m_AlphaClipDescriptorSetLayout.reset();
+                NORVES_LOG_WARNING("RayTracingShadowPass",
+                                   "RT影の切り抜きに印付きの記述子セットを借りられないため、1024枠の構成に切り替えます");
+            }
+            return true;
+        }
+        catch (...)
+        {
+            return DisableAlphaClip("印なしの切り抜き用パイプラインを作成できません");
+        }
+    }
+
     RHI::DescriptorSetPtr RayTracingShadowPass::BorrowAlphaClipDescriptorSet(ViewRenderContext& context)
     {
-        if (context.FrameResources)
+        try
         {
-            try
-            {
-                auto set = context.FrameResources->AllocateDescriptorSet(m_AlphaClipDescriptorSetLayout).Set;
-                if (set)
-                {
-                    return set;
-                }
-            }
-            catch (const std::exception&)
-            {
-                // 確保中の例外も、このフレームだけ切り抜きを省いて扱う。
-            }
+            return context.FrameResources->AllocateDescriptorSet(m_AlphaClipDescriptorSetLayout).Set;
         }
-        if (!m_bAlphaClipBorrowFailureReported)
+        catch (...)
         {
-            NORVES_LOG_WARNING("RayTracingShadowPass",
-                               "RT影の記述子セットを借りられないため、このフレームは切り抜きを省きます");
-            m_bAlphaClipBorrowFailureReported = true;
+            // 確保中の例外も借用失敗として扱い、呼び出し側で印なしの構成に切り替える。
+            return {};
         }
-        return {};
     }
 
     bool RayTracingShadowPass::EnsureAlphaClipResources(ViewRenderContext& context, FrameResources& frameResources)
@@ -347,20 +370,9 @@ namespace NorvesLib::Core::Rendering
                     NORVES_LOG_WARNING("RayTracingShadowPass",
                                        "印付きの記述子でRT影の切り抜きの構成を作れないため、1024枠の構成を使います");
                 }
-                if (!m_AlphaClipPipeline)
+                if (!m_AlphaClipPipeline && !SwitchAlphaClipToFallback(context))
                 {
-                    const RHI::ShaderPtr anyHitShader = context.ShaderMgr->LoadShader(
-                        "RayTracing/RayTracingShadowAnyHit.glsl", RHI::ShaderStage::AnyHit);
-                    if (!anyHitShader)
-                    {
-                        return DisableAlphaClip("any-hit シェーダーを読み込めません");
-                    }
-
-                    m_AlphaClipPipeline = CreatePipeline(*context.Device, anyHitShader);
-                    if (!m_AlphaClipPipeline)
-                    {
-                        return DisableAlphaClip("パイプラインを作成できません");
-                    }
+                    return false;
                 }
 
                 RHI::SamplerDesc materialSamplerDesc;
@@ -544,6 +556,11 @@ namespace NorvesLib::Core::Rendering
             if (m_AlphaClipDescriptorSetLayout)
             {
                 alphaClipSet = BorrowAlphaClipDescriptorSet(context);
+                if (!alphaClipSet && SwitchAlphaClipToFallback(context) &&
+                    EnsureAlphaClipResources(context, *frameResources))
+                {
+                    alphaClipSet = frameResources->AlphaClip->DescriptorSet;
+                }
             }
             else
             {
@@ -674,7 +691,6 @@ namespace NorvesLib::Core::Rendering
         m_bPipelineAttempted = false;
         m_bPipelineUnavailable = false;
         m_bAlphaClipUnavailable = false;
-        m_bAlphaClipBorrowFailureReported = false;
         m_bFailureReported = false;
         m_bAlphaTextureOverflowReported = false;
     }
