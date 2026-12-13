@@ -446,10 +446,25 @@ namespace NorvesLib::Core::Scripting
         for (const auto handle : handles)
         {
             if (!IsRunning(handle) || m_Records[handle.Index].StartRound >= round ||
-                m_Records[handle.Index].Executing != nullptr ||
-                !IsReady(handle, bFixed, deltaSeconds, realDeltaSeconds))
+                m_Records[handle.Index].Executing != nullptr)
             {
                 continue;
+            }
+            if (m_Host != nullptr && !m_Host->CanResumeCoroutineOwner(owner))
+            {
+                break;
+            }
+            if (!IsReady(handle, bFixed, deltaSeconds, realDeltaSeconds))
+            {
+                continue;
+            }
+
+            // 述語の実行中に持ち主が無効になった場合、解放済みの述語を再評価せず次のフレームを待つ。
+            if (m_Records[handle.Index].Wait == WaitKind::Predicate &&
+                m_Host != nullptr && !m_Host->CanResumeCoroutineOwner(owner))
+            {
+                m_Records[handle.Index].Wait = WaitKind::Ready;
+                break;
             }
 
             const bool prepare = m_Records[handle.Index].Wait == WaitKind::Pending;
@@ -473,6 +488,7 @@ namespace NorvesLib::Core::Scripting
         switch (record.Wait)
         {
         case WaitKind::Pending:
+        case WaitKind::Ready:
             return true;
         case WaitKind::Seconds:
         case WaitKind::RealSeconds:

@@ -290,12 +290,17 @@ namespace NorvesLib::Core
         bool CanDispatchFixedTick(uint32_t slotIndex, const BindingSlot& slot, const World& world,
                                   uint32_t generationLimit) const
         {
-            const Component::ScriptComponent* component = slot.Component;
-            if (component == nullptr || slot.Object == nullptr || slot.bFaulted || slot.Generation > generationLimit ||
+            if (slot.Component == nullptr || slot.Object == nullptr || slot.bFaulted || slot.Generation > generationLimit ||
                 (slot.FixedTick == nullptr && !m_Coroutines.HasFixedWaiters({slotIndex, slot.Generation})))
             {
                 return false;
             }
+            return IsSlotOwnerTickable(slot, &world);
+        }
+
+        static bool IsSlotOwnerTickable(const BindingSlot& slot, const World* world)
+        {
+            const Component::ScriptComponent* component = slot.Component;
             if (!component->bBegunPlay || !component->IsActive() || !component->IsTickEnabled() ||
                 component->IsPendingDestroy())
             {
@@ -303,7 +308,7 @@ namespace NorvesLib::Core
             }
 
             const Entity* owner = component->GetOwner();
-            return owner != nullptr && owner->GetWorld() == &world && owner->IsTickEnabled() &&
+            return owner != nullptr && owner->GetWorld() == world && owner->IsTickEnabled() &&
                    !owner->IsPendingDestroy() && owner->IsActiveInHierarchy();
         }
 
@@ -513,6 +518,20 @@ namespace NorvesLib::Core
             }
             BindingSlot& slot = m_BindingStorage->Slots[slotIndex];
             return slot.Generation == generation && slot.Component != nullptr ? &slot : nullptr;
+        }
+
+        bool CanResumeCoroutineOwner(const ScriptBindingHandle& owner) const noexcept override
+        {
+            try
+            {
+                const BindingSlot* slot = FindSlotAfterCall(owner.SlotIndex, owner.Generation);
+                return slot != nullptr && slot->Object != nullptr && !slot->bFaulted &&
+                       IsSlotOwnerTickable(*slot, m_BindingContext.GetWorld());
+            }
+            catch (...)
+            {
+                return false;
+            }
         }
 
         bool DescribeCoroutineOwner(const ScriptBindingHandle& owner, Container::String& outPath,

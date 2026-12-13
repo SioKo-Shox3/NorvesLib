@@ -31,6 +31,8 @@ namespace NorvesLib::Core::Scripting
     {
     public:
         virtual ~IScriptCoroutineHost() = default;
+        /// 持ち主の束縛が生きていて、Component と Entity が Tick される状態（破棄予約なし・階層で有効・Tick 可）なら true。
+        virtual bool CanResumeCoroutineOwner(const ScriptBindingHandle& owner) const noexcept = 0;
         /// 束縛が生きていればログに使うパスとクラス名を返す。
         virtual bool DescribeCoroutineOwner(const ScriptBindingHandle& owner, Container::String& outPath,
                                             Container::String& outClassName) const = 0;
@@ -78,6 +80,7 @@ namespace NorvesLib::Core::Scripting
         enum class WaitKind
         {
             Pending,
+            Ready,
             Seconds,
             RealSeconds,
             Frames,

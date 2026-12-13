@@ -15753,3 +15753,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: AngelScript を使うシーンで、スクリプトの数値のメンバを書き換えて保存すると値を保ったまま新しい版に切り替わり、コルーチンの待ちが BeginPlay からやり直されること。同じスクリプトを多数の Entity に付けたときに読み込みが 1 回のビルドで済むこと（ログの `SCRIPT_RELOAD_STATE` の行も見る）。
 - Next: `G18-GR98-CHECK` で実行中の Game の確かめをする。
 - Notes: done-when (4) の試験と (5) の `Scripts/Test-M6AngelScriptHotReload.ps1` の `-CoroutineProbe` は、試験を作らない決まりにより作っていない（台本のファイル自体がこの作業ツリーに無い）。モジュールの共有により、同じスクリプトの束縛どうしでスクリプトの大域変数が共有になる（Scripting.md に記載）。
+- U12 持ち主が再開できない状態ならコルーチンを進めない（差し戻し 1）: 着地(直し 0 回)
