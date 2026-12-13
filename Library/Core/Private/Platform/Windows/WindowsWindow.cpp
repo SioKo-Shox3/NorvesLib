@@ -25,36 +25,27 @@ namespace NorvesLib
                         return false;
                     }
 
-                    // 修飾キーの第30ビットは左右共通なので、反対側だけが押されていれば今回の側は初回押下。
-                    uint32_t other;
-                    switch (wParam)
+                    // 修飾キーの第30ビットは左右共通なので、今回の側の押下記録を調べる。
+                    // フォーカスを得る前から押していたキーもリピートとして扱う。
+                    if (wParam == VK_CONTROL || wParam == VK_SHIFT || wParam == VK_MENU)
                     {
-                    case VK_CONTROL:
-                        other = vk == VK_LCONTROL ? VK_RCONTROL : VK_LCONTROL;
-                        break;
-                    case VK_SHIFT:
-                        other = vk == VK_LSHIFT ? VK_RSHIFT : VK_LSHIFT;
-                        break;
-                    case VK_MENU:
-                        other = vk == VK_LMENU ? VK_RMENU : VK_LMENU;
-                        break;
-                    default:
-                        return true;
+                        return gate.CanTranslate(vk, true) || gate.IsHeldBeforeFocus(vk);
                     }
-                    return gate.CanTranslate(vk, true) || !gate.CanTranslate(other, true);
+                    return true;
                 }
 
                 void ReleaseWindowsKey(uint32_t vk, WindowsKeyRepeatGate &gate, Input::InputSystem &input)
                 {
                     const auto code = TranslateWindowsKeyCode(vk);
                     // 解放を補った Shift に後からキーアップが届いても、二重に通知しない。
-                    if ((vk == VK_LSHIFT || vk == VK_RSHIFT) &&
-                        !gate.CanTranslate(vk, true) && !input.GetState().IsKeyDown(code))
+                    const bool skipReleaseEvent = (vk == VK_LSHIFT || vk == VK_RSHIFT) &&
+                        !gate.CanTranslate(vk, true) && !input.GetState().IsKeyDown(code);
+                    gate.Release(vk);
+                    if (skipReleaseEvent)
                     {
                         return;
                     }
 
-                    gate.Release(vk);
                     if (code != Input::KeyCode::None)
                     {
                         input.InjectKeyEvent(code, Input::InputAction::Released);
@@ -523,6 +514,17 @@ namespace NorvesLib
                 if(m_InputFocused==focused) return;
                 m_InputFocused=focused;
                 m_KeyRepeatGate.Clear();
+                if (focused)
+                {
+                    constexpr int modifiers[] = {VK_LCONTROL, VK_RCONTROL, VK_LSHIFT, VK_RSHIFT, VK_LMENU, VK_RMENU};
+                    for (int vk : modifiers)
+                    {
+                        if ((GetKeyState(vk) & 0x8000) != 0)
+                        {
+                            m_KeyRepeatGate.MarkHeldBeforeFocus(vk);
+                        }
+                    }
+                }
                 m_RawMouseTracker.Clear();
                 (void)ApplyCursorMode();
                 try { NotifyInputFocusChanged(focused); }
