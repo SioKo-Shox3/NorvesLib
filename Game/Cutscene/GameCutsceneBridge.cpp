@@ -111,4 +111,16 @@ namespace Game::Cutscene
         return std::isfinite(m_SkipAtSeconds) && m_SkipAtSeconds >= 0.0 &&
                std::isfinite(elapsedSeconds) && elapsedSeconds >= m_SkipAtSeconds;
     }
+
+#if NORVES_BUILD_DEVELOPMENT
+    CutsceneSequenceDriver& GameCutsceneBridge::GetSequenceDriver()
+    {
+        return m_SequenceDriver;
+    }
+
+    const CutsceneSequenceDriver& GameCutsceneBridge::GetSequenceDriver() const
+    {
+        return m_SequenceDriver;
+    }
+#endif
 } // namespace Game::Cutscene

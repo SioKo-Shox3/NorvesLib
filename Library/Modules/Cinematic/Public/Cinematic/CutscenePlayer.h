@@ -43,6 +43,9 @@ namespace NorvesLib::Modules::Cinematic
         bool Play(Timeline timeline, ICutsceneHost& host);
         /// ゲームの時間倍率を掛ける前の経過秒数で、準備または再生を進める。
         void Tick(float unscaledDeltaSeconds);
+        /// 連番の書き出しなど、決めた tick ちょうどへ進めるときに使う。再生中に限り、区間内のイベントも送る。
+        /// ジャンプがあれば、飛び先から残りの tick 数だけ進める。
+        bool AdvanceTo(TimelineTick tick);
         /// 再生中なら現在の時刻で一時停止する。
         /// 状態が変わったときだけホストへ通知する。
         bool Pause();

@@ -1352,6 +1352,51 @@ namespace Game
             return false;
         }
 
+#if NORVES_BUILD_DEVELOPMENT
+        Game::Cutscene::CutsceneSequenceOptions sequenceOptions;
+        String sequenceError;
+        const auto sequenceResult = Game::Cutscene::ParseCutsceneSequenceArguments(args, sequenceOptions, sequenceError);
+        if (sequenceResult == Game::Cutscene::CutsceneSequenceArgumentResult::Invalid)
+        {
+            LOG_ERROR("%s", sequenceError.c_str());
+            return false;
+        }
+        if (sequenceResult == Game::Cutscene::CutsceneSequenceArgumentResult::Requested)
+        {
+            constexpr const TCHAR* incompatibleOptions[] = {
+                TEXT("--cinematic-showcase"), TEXT("--cinematic-showcase-skip-at"), TEXT("--capture-session"),
+                TEXT("--capture-deterministic"), TEXT("--map-capture"), TEXT("--m9-world-compare"),
+                TEXT("--capture-png"), TEXT("--capture-views"), TEXT("--capture-sequence"), TEXT("--camera-script"),
+                TEXT("--camera-path-capture-time"), TEXT("--capture-hdr"), TEXT("--capture-aov"),
+            };
+            for (const auto& argument : args)
+            {
+                String suffix;
+                for (const TCHAR* option : incompatibleOptions)
+                {
+                    if (TryStripPrefix(argument, option, suffix) && (suffix.empty() || suffix[0] == TEXT('=')))
+                    {
+                        LOG_ERROR("--render-cutscene は %s と併用できません", option);
+                        return false;
+                    }
+                }
+            }
+            m_CutsceneBridge.GetSequenceDriver().Configure(sequenceOptions);
+            m_CinematicShowcaseScene = sequenceOptions.SceneName;
+        }
+#else
+        for (const auto& argument : args)
+        {
+            String suffix;
+            if (TryStripPrefix(argument, TEXT("--render-cutscene"), suffix) &&
+                (suffix.empty() || suffix[0] == TEXT('=') || suffix[0] == TEXT('-')))
+            {
+                std::fputs("--render-cutscene は開発ビルドだけで使えます。無視します\n", stderr);
+                break;
+            }
+        }
+#endif
+
         // コマンドライン引数の処理
         for (size_t i = 0; i < args.size(); ++i)
         {
@@ -4318,6 +4363,9 @@ namespace Game
 #endif
         bool bImGui = m_bAnimationDebugRequested;
         bool bAutomatedRun = !captureSequencePrefix.empty();
+#if NORVES_BUILD_DEVELOPMENT
+        bAutomatedRun = bAutomatedRun || m_CutsceneBridge.GetSequenceDriver().IsEnabled();
+#endif
         bool bOpenPauseMenu = false;
         bool bOpenSceneInfo = false;
         for (size_t i = 0; i < args.size(); ++i)
@@ -5499,6 +5547,10 @@ namespace Game
 #if NORVES_BUILD_DEVELOPMENT
         // フリーカメラの上書きは、撮影の部品が主カメラを置く処理より前に書く（撮影の置いたカメラを上書きしない）
         m_DebugCameraOverride.OnPreRender();
+        if (auto& driver = m_CutsceneBridge.GetSequenceDriver(); driver.IsEnabled() && NorvesLib::Core::Engine::GEngine)
+        {
+            driver.OnPreRender(NorvesLib::Core::Engine::GEngine->GetRenderWorld());
+        }
 #endif
         if (m_SequenceFrameCapture.IsEnabled() && NorvesLib::Core::Engine::GEngine)
         {
@@ -5565,6 +5617,10 @@ namespace Game
                 m_CameraPathCapture.bFinished = true;
                 NorvesLib::Core::Engine::GEngine->RequestExit(1);
             }
+        }
+        if (auto& driver = m_CutsceneBridge.GetSequenceDriver(); driver.IsEnabled() && NorvesLib::Core::Engine::GEngine)
+        {
+            driver.OnPostRender(NorvesLib::Core::Engine::GEngine->GetRenderWorld());
         }
 #endif
         if (m_SequenceFrameCapture.IsEnabled() && NorvesLib::Core::Engine::GEngine)
@@ -6150,14 +6206,29 @@ namespace Game
         });
         cutsceneConfig.LoadTimeline.Bind(&Game::Cutscene::LoadGameCutsceneTimeline);
         cutsceneConfig.InputContext = Game::InputActions::CutsceneContext;
-        cutsceneConfig.SkipAction = Game::InputActions::CutsceneSkip;
-        cutsceneConfig.PauseAction = Game::InputActions::CutscenePause;
         // スキップでも通常の終わりと同じブレンドでゲームカメラへ戻す。
         cutsceneConfig.PlayerSettings.SkipBlendOut = cutsceneConfig.PlayerSettings.EndBlendOut;
-        cutsceneConfig.ExternalSkip.Bind([bridge = &m_CutsceneBridge](double elapsed)
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_CutsceneBridge.GetSequenceDriver().IsEnabled())
         {
-            return bridge->ShouldSkip(elapsed);
-        });
+            // 連番の書き出し中はスキップ・一時停止の入力と外部スキップを結ばない。一時停止すると決めた時間刻みで描画できないため。
+            // --cinematic-showcase-skip-at との併用は起動引数の確認時に拒否する。
+            cutsceneConfig.DrivePlayer.Bind(
+                [bridge = &m_CutsceneBridge](NorvesLib::Modules::Cinematic::CutscenePlayer& player, float deltaTime)
+                {
+                    bridge->GetSequenceDriver().DrivePlayer(player, deltaTime);
+                });
+        }
+        else
+#endif
+        {
+            cutsceneConfig.SkipAction = Game::InputActions::CutsceneSkip;
+            cutsceneConfig.PauseAction = Game::InputActions::CutscenePause;
+            cutsceneConfig.ExternalSkip.Bind([bridge = &m_CutsceneBridge](double elapsed)
+            {
+                return bridge->ShouldSkip(elapsed);
+            });
+        }
         // Push で下のモードの環境設定に触れないよう、レジストリに直接登録する。
         if (!NorvesLib::Modules::Cinematic::RegisterCutsceneGameMode(stateMachine->Registry(), CutsceneMode, cutsceneConfig))
         {
