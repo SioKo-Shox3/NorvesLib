@@ -11113,3 +11113,13 @@ TASK にした理由（判断の根拠）:
 - weight: heavy
 - effort: max
 - from: G8-GR17-ENEMY-COMPONENT
+
+## G14-GR67-EDITOR-CHECK-P1: ImGui へ修飾キーの状態（ImGuiMod_Ctrl・ImGuiMod_Shift・ImGuiMod_Alt）を送り、Ctrl・Shift・Alt を使う操作を効くようにする
+- status: todo
+- done-when: `Library/Modules/ImGui/Private/ImGuiModule/ImGuiModule.cpp` の `OnKey` が、左右の Ctrl・Shift・Alt の押下と解放のたびに、左右のどちらかが押されているかを `io.AddKeyEvent(ImGuiMod_Ctrl / ImGuiMod_Shift / ImGuiMod_Alt, down)` で送る（片方を離しても、もう片方が押されていれば押されたままにする）。`OnInputReset` と `OnInputFocusChanged(false)` では、この押下の状態を消す。`ToImGuiKey` の説明（159 行）と `OnKey` のコメント（668〜669 行）にある「修飾キーの集約は ImGui が内部で行う」という誤った記述を直す。Debug の Game がビルドできる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/ImGui/Private/ImGuiModule/ImGuiModule.cpp
+- effort: high
+- from: G14-GR67-EDITOR-CHECK
+
+（確かめたこと: 今の `OnKey`（651〜675 行）は `ImGuiKey_LeftCtrl` などの左右のキーしか送っていません。同梱の ImGui 1.92.8 では、`AddKeyAnalogEvent`（imgui.cpp 1884〜1922 行）は左右のキーを修飾キーへまとめません。`UpdateKeyboardInputs`（10789〜10797 行）は `ImGuiMod_Ctrl` などのキーの状態からしか `io.KeyMods` と `io.KeyCtrl`・`io.KeyShift`・`io.KeyAlt` を作りません。リポジトリの中に `ImGuiMod_*` を送る所はほかにありません。このため Ctrl・Shift・Alt は常に押されていない扱いになり、ImGui を使うどの画面でも、Ctrl + ホイール・Ctrl + クリック・入力欄のコピーや貼り付け・`Shortcut()` の組み合わせが効きません。）
