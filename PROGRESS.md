@@ -15712,3 +15712,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い。`--fixed-frame-dt=` で起動して再生の口を使ったとき、描画の時間で動くもの（雲・粒子など）が再生中も止まらずに動き続け、再生の後に巻き戻らない。
 - Next: 前の反復の Next のとおり（`G18-GR99-INPUT-REPLAY` が記録と再生の UI を持つ。正当な取りこぼしとの区別は G19 の GR118）。
 - Notes: 統計の競合を直すため `Library/Core/Private/Debug/Stats.cpp`（paths の外）を 2 か所だけ変えた（`SetFixedStepDroppedStepsTotal` の定義と、`UpdateRenderingStats` の累計の退避と復元）。実測（Live）の間の再生では、描画の時刻は今までどおり壁時計のまま（シミュレーションだけが列に従う）。
+## G19-GR122-STORE-MODULE 差し戻しの直しと仕上げ（2026-12-13、run 20261213-101458 の反復 1）
+- Done: 評価の差し戻し（反復 5: 同じディレクトリのヘッダーを経由した SDK の include を見逃す）を直した。`norves_store_check_domain_dependencies` の include のたどり方を done-when (1) の探し方にそろえ、引用符の include は読み込み元のファイルのディレクトリ → `Public` → `Private` の順、山括弧の include は `Public` → `Private` の順に探し、最初に見つかったヘッダーだけを検査の列に積む（同じヘッダーは二度読まない）。統合ブランチ `feature/scene-launcher` を取り込んだ。
+- 確かめ: 単位の作業ツリーで、`Private/Store/StoreDomain.cpp` から同じディレクトリの一時ヘッダーをディレクトリ名なしの引用符で include し、その中に `#include <EOS/eos_sdk.h>` を置くと構成が `message(FATAL_ERROR)` で止まり、戻すと構成が通った。統合ブランチを取り込んだ後のタスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`NorvesStoreDomain.lib`・`NorvesModule_Store.lib`・`Game.exe` を出力。エラーの行 0。`.harness/relay/G19-GR122-STORE-MODULE.verify/verify-1.txt`）。試験は作らない・回さない決まりなので ctest は回していない。
+- 人が見るときの見どころ: 画面に出る変更は無い。前の反復の記録のとおり、Game を起動するとログに `STORE_PREFLIGHT backend=null result=continue` と `STORE_MODULE init=ok backend=null achievements=0` が出て、起動の流れ（ランチャー → 各シーン）は変わらない。
+- Next: 前の反復の Next のとおり（頒布先が決まったら `IStoreService` の背後に `NorvesStoreDomain` の外のライブラリでバックエンドを 1 つ足し、`RunStorePreflight` に再起動の要求と初期化の結果をつなぐ）。
+- Notes: 検査の範囲は done-when (1) の (a)〜(d) に限る。Store の外のヘッダー、コンパイルオプション（`/I`・`/FI` など）、全体のフラグ、ジェネレータ式による迂回は見ない。
