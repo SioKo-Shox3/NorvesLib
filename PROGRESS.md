@@ -15720,3 +15720,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U19 保全した U13・U14・U15 の差分を当て直す（差し戻し 1・2・3・6）: 着地(直し 0 回)
 - U16 撮影の台本の -CaptureFrames をカンマ区切りの文字列で受ける（差し戻し 4）: 着地(直し 0 回)
 - U17 再走行の比較で再生したフレーム数と対象の見つかりを確かめる（差し戻し 5）: 着地(直し 0 回)
+- U18 文書を直しに合わせ、Game をビルドで確かめる: 着地(直し 0 回)

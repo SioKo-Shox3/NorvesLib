@@ -90,14 +90,23 @@ CSV の見出しは `frame,entity,found,px,py,pz,qx,qy,qz,qw` で、1 フレー�
 記録、再生、CSV は同じフレーム番号を使う。通常は `ApplicationProcessor::Run` の最初のフレームを 0 番とする。
 `--wait-for-asset-settle` は `--exit-after-rendered-frames=` と併せたときだけ有効で、
 この場合はアセットの読み込みが落ち着いた後の最初のフレームを 0 番とする。
-開始時にマウスの絶対位置の基準を外し、`ReleaseAll` で入力を中立に戻す。記録には `0 release_all` が残る。
+記録や再生を始めるときは、マウスの絶対位置の基準を外す。
+記録時は `ReleaseAll` で入力を中立に戻し、先頭に `0 release_all` を記録する。
+再生時は最初の入力が `0 release_all` なら、その行で入力を中立に戻す。取消が二重に届かないよう、開始時に別途 `ReleaseAll` は呼ばない。
+先頭に `0 release_all` がなければ、再生開始時に `ReleaseAll` を 1 回呼ぶ。
 
 フレームの先頭から次のフレームの先頭までに注入した入力は、`Tick` 中のものも含めてそのフレームに記録する。
 再生時は `ApplicationProcessor::Run` で `BeginInputFrame` を呼んだ直後、プラットフォームのメッセージを処理する前に、そのフレームの入力をすべて注入する。
 再生中はスクリプトのホットリロードを止め、ソースの変更を調べない。
 
+再生中はウィンドウにフォーカスがなくても、`ApplicationProcessor` は入力のフォーカスがあるものとして扱う。
+この状態を `InputMapper`、`InputSystem`、`Router` のコントローラー、アプリのハンドラーに伝えるため、`--window-background` で起動してもアクションを評価する。
+ウィンドウにフォーカスがないまま再生を始めると、入力のフォーカスが切り替わるため、0 番の入力を処理する前に `InputMapper` の取消が 1 回増える。
+再生中にウィンドウのフォーカスが移っても、それによる取消は起きない。
+
 記録したフレーム数に達したとき、実際に Esc キーを押したとき、またはアプリの終了時に再生を終える。
 `ReleaseAll` で押したままの入力を解除し、機器からの入力を再び受け付ける。
+再生を終えると、入力のフォーカスをウィンドウの実際の状態に戻す。ウィンドウにフォーカスがなければ、通常のフォーカス喪失時と同じように入力を取り消す。
 
 ### 再生時の時間と乱数
 
@@ -131,8 +140,12 @@ UTF-8 で 1 行に 1 件を書く。`#` で始まる行はコメントとする�
 <frame> dt <ナノ秒>
 ```
 
-`dt` は可変刻みのときだけ、各フレームに 1 行ずつ書く。ファイルの最後に `end <フレーム数>` を書く。
+`dt` は可変刻みのときだけ、各フレームに 1 行ずつ書く。
+ファイルの末尾に `end <フレーム数>` を書く。フレーム数は `Tick` を終えたフレームの数である。
+記録を終える時点で最後のフレームの `Tick` が済んでいれば、そのフレームの入力も記録し、可変刻みなら `dt` も書く。
+
 版が違う場合、必須ヘッダが欠けている場合、未知の行や範囲外の値がある場合は読み込みを拒否する。
+固定刻みの `fixed_dt` は `FixedFrameClock::SetStep` で設定できる値に限る。分子と分母が正の整数で、刻みが 1 秒以下、分母が 10 億以下という条件を満たさなければ読み込みを拒否する。
 フレーム番号が逆行する場合、`dt` に欠落や重複がある場合、途中で切れて `end` がない場合も拒否する。
 
 ### 記録と再生を扱うクラスとログ
@@ -159,7 +172,7 @@ RenderThread は非同期で動き、描画フレームを飛ばすことがあ�
 
 - 記録時と再生時ではフレーム内で入力を注入する時点が変わるため、記録時の状態との一致は保証しない。たとえばゲームの更新中にポーズメニューを開いて公開の `ReleaseAll` を呼ぶと、記録時にはその場で解除し、再生時にはそのフレームの先頭で `release_all` を処理する。
 - 0 番より前のフレームの進み方はアセットの読み込み速度によって変わり得る。
-- 記録中や再生中にウィンドウのフォーカスが移ると、`InputMapper` の停止と入力の取消が再生とは別に起きるため、一致を保証しない。
+- 記録中にウィンドウのフォーカスが移ると、記録時の状態との一致は保証しない。フォーカスを失うと `InputMapper` がアクションの評価を止め、入力が取り消される。再生時にはこのフォーカスの変化を再現しない。
 - 押し続けた時間がちょうど閾値に当たるときは、開始時刻の違いによる浮動小数点の丸めで判定が変わり得る。
 
 `--camera-script=`（`Game/Input/CameraScript.h`）はカメラ専用の台本として、入力の記録と再生とは別に使う。
@@ -179,5 +192,7 @@ RenderThread は非同期で動き、描画フレームを飛ばすことがあ�
 - 起動時に MasterSeed を指定するには 10 進の `uint64` を `--seed=<n>` で渡す。未指定または不正値の場合は時刻から種を作る。ログが有効な構成では、実際に使った値と由来が `RANDOM_MASTER_SEED seed=<n> source=arg|clock` の形式でログに 1 行出る。
 - 同じビルドとマシンで、ログの `RANDOM_MASTER_SEED seed=<n>` の値を `--seed=<n>` で渡す。同じ初期状態、入力、フレーム時間の列をそろえる。固定のフレーム時間で再現する場合は、両方の起動で `--fixed-frame-dt=` に同じ値を指定する。秒の小数または分数を受け付ける（例 `--fixed-frame-dt=1/60`）。引数の定義は `Library/Core/Private/Engine/ApplicationProcessor.cpp:777` にある。
 - `Scripts/InputReplays/sandbox-walk.nvinput` は、sandbox で前進と旋回をする 600 フレームの入力を手で書いた見本である。
-- `Scripts/Test-InputReplay.ps1` は `--scene=sandbox --fixed-frame-dt=1/60 --input-replay=Scripts/InputReplays/sandbox-walk.nvinput --state-trace=<csv> --state-trace-entities=@active-camera --wait-for-asset-settle --exit-after-rendered-frames=660` を指定して Game を 2 回起動する。主カメラの 600 フレーム分の CSV が完全に一致すると `INPUT_REPLAY_TEST result=pass` を出力する。
-- `Scripts/CaptureScene.ps1 -InputReplay <file> -CaptureFrames <n,...>` は入力を再生しながら `--capture-sequence` で指定した描画フレームを撮影する。`metrics.json` の `input_replay` に再生ファイルの SHA-256 と撮影したフレーム番号を記録する。画像の一致は保証しない。
+- `Scripts/Test-InputReplay.ps1` は既定で `--scene=sandbox --fixed-frame-dt=1/60 --input-replay=Scripts/InputReplays/sandbox-walk.nvinput --state-trace=<csv> --state-trace-entities=@active-camera --wait-for-asset-settle --exit-after-rendered-frames=660 --window-background` を指定して Game を 2 回起動する。
+  主カメラの状態を記録した CSV を先頭から `-Frames` で指定したフレーム数（既定は 600）だけ比べる。
+  2 回とも `INPUT_REPLAY_END` の `played` が比較するフレーム数以上で、比較対象の全行で `found` が `1` になり、両方の CSV が比較範囲で完全に一致したときだけ `INPUT_REPLAY_TEST result=pass` を出力する。
+- `Scripts/CaptureScene.ps1 -InputReplay <file> -CaptureFrames <n,...>` は入力を再生しながら `--capture-sequence` で指定した描画フレームを撮影する。`powershell -File` で呼び出すときも `-CaptureFrames 120,300` のようにフレーム番号をカンマで区切って 1 つの引数で渡せる。`metrics.json` の `input_replay` に再生ファイルの SHA-256 と撮影したフレーム番号を記録する。画像の一致は保証しない。
