@@ -208,13 +208,13 @@ GameThread は `RenderWorld::RegisterGBufferProgram(GBufferProgramDesc)` に名�
 
 ### GBuffer のパイプラインと接線空間
 
-`GBufferPipelineKey::bVertexExtra` は標準プログラムで拡張を持つ描画だけで真になる。このとき、頂点シェーダー（VS）は通常のメッシュなら `gbuffer_ext.vert`、スキンなら `skinned_gbuffer_ext.vert` を使う。断片シェーダー（FS）は切り抜きなら `gbuffer_alphaclip_ext.frag`、切り抜きのない LOD 遷移なら `gbuffer_crossfade_ext.frag`、それ以外なら `gbuffer_ext.frag` を使う。切り抜き用の FS も LOD 遷移を判定する。
+描画に第 2 頂点ストリームがあれば、プログラムの種類にかかわらず `GBufferPipelineKey::bVertexExtra` は真になる。このとき、標準プログラムの頂点シェーダー（VS）は通常のメッシュなら `gbuffer_ext.vert`、スキンなら `skinned_gbuffer_ext.vert` を使う。断片シェーダー（FS）は切り抜きなら `gbuffer_alphaclip_ext.frag`、切り抜きのない LOD 遷移なら `gbuffer_crossfade_ext.frag`、それ以外なら `gbuffer_ext.frag` を使う。切り抜き用の FS も LOD 遷移を判定する。第 2 頂点ストリームを読む独自プログラムは、通常のメッシュなら `GBufferProgramDesc::ExtraVertexShader`、スキンなら `GBufferProgramDesc::SkinnedExtraVertexShader` に拡張用の VS を宣言する。対応する宣言があるときだけ、その VS と binding 1 の入力を使う。宣言がなければ拡張のない描画と同じ VS を使い、binding 1 を読まない。組み込みの `Dissolve` と `fur_shell` はどちらも拡張用の VS を宣言しない。
 
-`GBufferPass::GetGBufferPipeline` はパイプラインを作れないとき、独自プログラムなら標準に戻す。次に `bVertexExtra`、`bAlphaClip`、`bLodCrossfade` の順で有効なフラグを一つずつ外す。各段階で作成を再試行し、最初に成功したものを使う。並列記録中は同じ順で表を検索する。独自プログラムや毛の殻の指定では初めから `bVertexExtra` が偽で、標準に戻しても偽のままである。
+`GBufferPass::GetGBufferPipeline` は独自プログラムのパイプラインを作れないとき、`bVertexExtra` を保ったまま標準プログラムに戻す。標準でも作れなければ、拡張（`bVertexExtra`）、切り抜き（`bAlphaClip`）、LOD 遷移（`bLodCrossfade`）の順で有効なフラグを一つずつ外す。各段階で作成を再試行し、最初に成功したものを使う。並列記録中は同じ順で表を検索する。
 
-拡張版の VS は接線の xyz をワールド空間に変換し、w を保つ。スキンでは先にボーンの位置行列から平行移動を除いて接線を変換し、重み付きで合成する。色はリニアのまま、UV1 もそのまま FS に渡す。
+標準の拡張版 VS は `TransformVertexTangent` で接線の xyz をワールド空間に変換してから正規化し、w はそのまま FS に渡す。入力に有効な接線がない場合や、変換後の接線を正規化できない場合（長さが 0 の場合など）は 4 成分すべてを 0 にする。スキンではワールド変換の前に、各ボーンの位置行列から平行移動を除いて接線を変換し、重み付き平均を求める。頂点色はリニアのまま、UV1 もそのまま FS に渡す。
 
-`Common/GBufferFragment.glsl` は画面微分を使うため、分岐の前に元の UV0 とワールド位置、法線から `CalculateCotangentFrame` で余接フレームを 1 回求める。拡張がない場合や、接線 `t` の w が 0 の場合、補間で方向を失った場合はこの基底を使う。`HasVertexTangent(t)` が真なら、正規化した法線 N と `T = normalize(t.xyz)`、`B = cross(N, T) * t.w` で基底を置き換え、裏面では 3 軸とも反転する。視差遮蔽マッピング（POM）と法線マップは同じ TBN を使い、POM で UV をずらした後に作り直さない。
+`Common/GBufferFragment.glsl` は接線の有無で分岐する前に、`QueryCotangentDerivatives` で基底に使うワールド位置と元の UV0 の画面微分を 1 回だけ取る。拡張があり、補間した接線 `t` が `HasVertexTangent(t)` を満たせば `BuildVertexTangentFrame` で頂点の接線から基底を組む。それ以外は `BuildCotangentFrame` で微分から余接フレームを組む。視差遮蔽マッピング（POM）と法線マップはこのどちらか一方の基底（TBN）を共用する。頂点の接線を使う場合は、表側の法線を正規化した `N` と `T = normalize(t.xyz)` から `B = -cross(N, T) * sign(t.w)` を求める。glTF・NVMESH の規約で保存した w を使うと、`cross(N, T) * w` は v が減る向きを指す（[NVMESHv0.md](NVMESHv0.md)）。エンジンの接線空間では、余接フレーム、POM、可視バッファの解決と同じく `T = +∂P/∂u`、`B = +∂P/∂v` の向きにそろえるため、B の符号を反転する。裏面では余接フレームと同じく N だけを反転する。可視バッファの解決では現在、微分から余接フレームを組む。この処理を含め、ほかの経路で頂点の接線を読む場合も同じ規約に従う。
 
 ### ファイルごとの varying の location
 
@@ -273,7 +273,7 @@ GameThread は `RenderWorld::RegisterGBufferProgram(GBufferProgramDesc)` に名�
 
 切り抜きの経路、点光源の影、描画拡張が提出する影の描き手（`ShadowCaster`）、MegaGeometry、インポスターは対象外である。登録済みの `Dissolve` と `fur_shell` はどちらも `bDisplacesVertices` が既定の `false` のままである。
 
-影の拡張版 VS は第 2 ストリームから接線を読み、xyz をワールド空間に変換する。スキンでは先にパレット内の各骨の位置行列の線形部分で接線を回し、重み付き平均を求める。w はそのまま保ち、接線がない場合（w が 0 の場合など）は 4 成分すべてを 0 にする。変換後の接線は変位処理の範囲で参照できるが、現在は第 2 ストリームの値を頂点位置の計算には使わない。
+影の拡張版 VS も GBuffer と同じ `TransformVertexTangent` で第 2 ストリームの接線の xyz をワールド空間に変換してから正規化する。w はそのまま保ち、有効な接線がない場合や変換後に正規化できない場合は 4 成分すべてを 0 にする。スキンでは先にパレット内の各ボーンの位置行列の線形部分で接線を変換し、重み付き平均を求める。通常のメッシュでは頂点を変位させるときだけ接線を変換する。どちらも現在は第 2 ストリームの値を頂点位置の計算には使わない。
 
 RT の BLAS は通常のメッシュでは第 1 ストリームの `sizeof(Mesh3DVertex)`、スキンでは変形後の `sizeof(SkinnedOutputVertex)` を stride に使う（ともに 32 バイト）。パストレーサーの `PathTracingClosestHit.glsl` は三角形の辺と UV0 の差分から余接フレームを求める。どちらも第 2 ストリームを読まない。
 
