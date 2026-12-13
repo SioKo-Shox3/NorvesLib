@@ -15721,3 +15721,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U12 独自プログラムでも拡張の頂点を鍵に保ち、拡張用の VS を選べるようにする: 着地(直し 0 回)
 - Notes（評価の差し戻しへの直し）: 頂点の接線の従法線は B = −cross(N, T)·sign(w) とした。保存の w は glTF・NVMESH の約束（cross(N, T)·w が v の減る向き）、エンジンの接空間は余接フレーム・POM・可視バッファの解決と同じ B = +∂P/∂v なので、取り込みの約束と既存の見た目を変えずにシェーダーで符号を合わせた。完了条件 (3) の式 B = cross(N, T)·t.w とは符号が逆だが、(4) の「接線あり・なしで法線が一致」を優先した。裏面は余接フレームと同じく N だけを反転する。可視バッファの解決（G17-GR33-VISBUFFER-MEGA）も同じ約束に従う。
 - U13 文書の拡張の節を直しに合わせ、全体をビルドで確かめる: 着地(直し 0 回)
+
+## G17-GR33-RASTER-STREAM（2026-12-13、run 20261213-184004 の反復 2: 差し戻しの修正）
+- Done: 評価者の差し戻し 5 件を直した。(1) 独自プログラムでも `GBufferPipelineKey::bVertexExtra` を保ち、`GBufferProgramDesc::ExtraVertexShader`・`SkinnedExtraVertexShader` を宣言したプログラムだけ、その VS と binding 1 の入力で作る（宣言が無ければ今の VS で binding 1 を読まない）。独自から標準へ戻るときも拡張を保つ。(2) GBuffer と影の ext の VS は、ワールド空間へ回した接線を正規化してから渡す（正規化できなければ 4 成分とも 0）。小さな縮尺でも接線が消えない。(3) 断片シェーダーは `QueryCotangentDerivatives` で画面微分を分岐の前に 1 回だけ取り、接線があれば `BuildVertexTangentFrame`、無ければ `BuildCotangentFrame` のどちらか一方だけを組む。(4) 裏面は余接フレームと同じく N だけを反転する。(5) 頂点の接線の従法線は B = −cross(N, T)·sign(w) とし、余接フレーム・POM・可視バッファの解決と同じ B = +∂P/∂v にそろえた。`Docs/Architecture/RenderingFlow.md` の GBuffer と影の節を実装に合わせた。
+- 確かめ: タスクの verify のビルドを試験のターゲットを外した形 `cmake --build build --config Debug --target Game -- /m:1` で回し、終了コード 0（Game.exe までリンク。`.harness/relay/G17-GR33-RASTER-STREAM.verify/verify-1.txt`）。ctest の 2 行は試験を回さない決まりで回していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: 前の反復と同じ。接線を持つ glTF を cook して `--visibility-buffer=off` で、両面の材質の裏面と表面の両方で法線マップの凹凸と POM のずれの向きが、拡張の無い資産（余接フレーム）と同じであること。
+- Next: G17-GR33-VISBUFFER-MEGA、G17-GR33-GPU-CHECK。危険地帯なのでランナーの評価者の反証を通す。
+- Notes: 完了条件 (3) の式 B = cross(N, T)·t.w とは符号が逆（前の反復の Notes のとおり、取り込みの w の約束と既存の余接フレームの向きを両方保つため）。
