@@ -15689,3 +15689,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 シェーダーの読み込み・include の展開・深度の定義を ShaderSourceExpander へ出す: 着地(直し 0 回)
 - U2 シェーダーコンパイラの指紋(IShaderCompiler::GetFingerprint と VulkanShaderCompiler の実装): 着地(直し 0 回)
 - U3 シェーダーの一覧 Assets/Shaders/shaders.manifest.json: 着地(直し 0 回)
+- U4 NVSPV v0 の形式の定数 ShaderBundleFormat.h: 着地(直し 0 回)
