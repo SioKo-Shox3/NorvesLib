@@ -53,6 +53,7 @@ namespace NorvesLib::Modules::Cinematic
         bool Seek(TimelineTick tick);
         /// 再生中か一時停止中に、アクターの一覧と requires が同じタイムラインへ差し替え、今の時刻を新しい長さで丸めて
         /// event を出さずに反映する（Seek と同じ経路）。編集の道具が借用を保ったまま編集の結果を見せるために使う。
+        /// 外したトラックの効果を残さないように、反映の前に借りているアクターの位置・回転・表示を借用前の値へ戻す。
         /// アクターの一覧（名前・出どころ・資産・終わりの扱い）か requires が違う、状態が合わない、ホストの処理中からの再入なら、
         /// 差し替えずに false を返す。そのときは呼び出し側が Abort してから Play し直す。
         bool ReplaceTimeline(Timeline timeline);

@@ -221,6 +221,7 @@ namespace NorvesLib::Modules::Cinematic
         m_Actors.ValidateLiveness(*m_Host);
         if (!ApplyPendingAbort())
         {
+            m_Actors.RestoreBorrowed(*m_Host);
             WriteFrame(true);
             ApplyPendingAbort();
         }

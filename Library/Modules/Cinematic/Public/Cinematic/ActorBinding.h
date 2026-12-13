@@ -20,6 +20,8 @@ namespace NorvesLib::Modules::Cinematic
         void BorrowAll(ICutsceneHost& host);
         /// Tick の先頭で借用中のアクターの生存を確認し、失ったアクターを以後の操作から外す。
         void ValidateLiveness(ICutsceneHost& host);
+        /// 借用を続けたまま、借用中のアクターの位置・回転・表示を借用前の値へ戻す。物理ボディの種類は戻さない。
+        void RestoreBorrowed(ICutsceneHost& host);
         /// 終了理由に応じてアクターを返す。返却後に再度呼んでも何もしない。
         void ReturnAll(ICutsceneHost& host, CutsceneEndReason reason);
         /// 指定の添字で借用中のハンドルを返す。使用できない場合は無効なハンドルを返す。
