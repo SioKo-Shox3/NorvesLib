@@ -15762,3 +15762,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`WindowsWindow.cpp` を再コンパイルして `Game.exe` のリンクまで通った（`.harness/relay/G14-GR67-EDITOR-CHECK-P1-P1-P1.verify/verify-1.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、BOM と CRLF を保持。試験は作らず回していない。
 - 人が見るときの見どころ: 任意のシーンで、右 Ctrl（または右 Shift・右 Alt）を押したまま別のウィンドウからフォーカスを戻し、左側を押すと左の押下が入力として届くこと。押したままの右側の自動リピートは入力にならないこと。撮影・計測の確かめは回さない決まり。
 - Next: なし。
+- 再確認（run 20261213-192201 の反復 1）: 状態が doing に戻っていたため、取り込み済みの U1 の差分を読み直し、verify を回し直した。終了コード 0 で `Game.exe` のリンクまで通った。Notes: 追加の変更なし。
