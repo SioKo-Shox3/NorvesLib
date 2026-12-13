@@ -13962,3 +13962,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし(この項目は完了)。後ろの `G18-GR101-SHADER-PASSES`・`G18-GR98-COROUTINES`・`G18-GR99-TUNING` がこの部品を使う。
 - U4 差し戻しの直し: 同じ大きさ・更新時刻での rename の置き換えと、書き込み中の読み取りを FileChangeWatcher で見逃さない: 着地(直し 0 回)
 - U5 差し戻しの直し: 依存の収集に失敗したシェーダーを、関係のない変更で再コンパイルの対象に入れない: 着地(直し 0 回)
+- Done(run 20261213-111843・反復 3): 評価の差し戻しの 3 件と英語のコメントを直した。`FileChangeWatcher` の観測にファイル ID(ボリュームのシリアル番号とファイル番号)と変更時刻(ChangeTime)を足して篩いでも比べ、同じ大きさ・更新時刻のファイルへの rename の置き換えでも内容を読み直す(通知するかどうかは今までどおり内容で決める)。ハッシュは書き込みの共有を許さずに開き、ほかのプロセスが書き込みで開いている間(共有違反)は通知を保留する。ハッシュに使った大きさ・ID はそのハンドルから取り、読んだ後のパスの観測と一致したときだけ採る。`ShaderManager` のキャッシュに前回正常に集めた依存を持たせ(読み込みと再コンパイルの試みで収集に成功したら更新)、`ShaderReloadSet::Build` は今回判明した依存と前回の依存のどちらかが変更ファイルに当たるシェーダーだけを対象にする。依存の収集の失敗は `GetDependencyErrors` に記録するだけで、それだけでは対象に入れない。
+- 証拠(run 20261213-111843・反復 3): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク。`FileChangeWatcher.cpp`・`ShaderManager.cpp`・`ShaderReloadSet.cpp` がコンパイルされ、エラーなし、触ったファイルに警告なし(`.harness/relay/G18-GR101-CHANGE-DETECT.verify/verify-1.txt`)。
+- Notes: 既知の限界。ほかのプロセスが書き込みのアクセスで開いたままにしているファイルは、閉じるまで通知されない。ハッシュを読む短い間は、そのファイルを書き込みで開こうとしたエディタが共有違反になりうる。ファイル番号は 64 ビットの `nFileIndex` なので、ReFS のように 64 ビットで一意にならない環境では ID の比較が効かないことがある(大きさ・更新時刻・変更時刻の比較は効く)。試験は作らない決まりにより、これらの振る舞いはビルドとコードを読むことで確かめた。
+- Next: なし(この項目は完了)。後ろの `G18-GR101-SHADER-PASSES`・`G18-GR98-COROUTINES`・`G18-GR99-TUNING` がこの部品を使う。
