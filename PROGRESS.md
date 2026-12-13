@@ -15746,3 +15746,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U7 モジュールの共有を ScriptRuntime につなぐ（束縛・リロード・解放）: 着地(直し 0 回)
 - U8 リロードで数値の状態を新しい object へ引き継ぐ: 着地(直し 0 回)
 - U9 Scripting.md に新しい仕組みを書き、タスクの仕上げのビルドを確かめる: 着地(直し 1 回)
+## G18-GR98-COROUTINES（2026-12-13、run 20261213-184005 の反復 1）
+- Done: `ScriptCoroutine.{h,cpp}` に自作の `ScriptCoroutineScheduler` を足し、`funcdef void CoroutineFn()`・`StartCoroutine`・`wait`・`waitReal`・`waitFrames`・`waitFixed`・`yield`・`waitUntil`・`join`・`Stop` をスクリプトへ公開した（コルーチンの外から待つと例外、コンテキストの上限 256、例外はコルーチンごとに止めて行番号と関数名をログに出す）。再開は ScriptComponent の Tick の直後、`waitFixed` は固定ステップの中。EndPlay・Unbind・リロードでは object の解放の前にそのコルーチンを Abort する（解放の順 EndPlay → Abort → object → context → module は保った）。リロードでは名前と型が一致する float・int・bool・string・Vector3・Quaternion のメンバを BeginPlay の前に新しい object へ写す（`ScriptReloadState`）。`ScriptModuleCache` で（論理パス, 内容のハッシュ）ごとにモジュールを共有し、リロードはソースごとに 1 回のビルドにした。`ScriptSourceTracker` の読み出し・ハッシュ・ポーリングを `FileChangeWatcher` へ寄せた（0.25 秒の周期は同じ）。実行時間の見張りは `ScriptExecutionWatch.{h,cpp}` へ移した。`Docs/Architecture/Scripting.md` に仕組みを書いた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（新しい Scripting の 6 ファイルを含めてコンパイルし Game.exe のリンクまで。エラーの行 0。`.harness/relay/G18-GR98-COROUTINES.verify/verify-1.txt`）。試験は作らず回していない。
+- 計測: Stats の区間 `ScriptCoroutine::ResumeFrame`・`ScriptCoroutine::ResumeFixed`・`ScriptRuntime::BuildModule` を足した。1000 個のコルーチンの Tick の費用と 200 体のビルドの時間の前後の値は、起動・計測をしない決まりにより取っていない。
+- 人が見るときの見どころ: AngelScript を使うシーンで、スクリプトの数値のメンバを書き換えて保存すると値を保ったまま新しい版に切り替わり、コルーチンの待ちが BeginPlay からやり直されること。同じスクリプトを多数の Entity に付けたときに読み込みが 1 回のビルドで済むこと（ログの `SCRIPT_RELOAD_STATE` の行も見る）。
+- Next: `G18-GR98-CHECK` で実行中の Game の確かめをする。
+- Notes: done-when (4) の試験と (5) の `Scripts/Test-M6AngelScriptHotReload.ps1` の `-CoroutineProbe` は、試験を作らない決まりにより作っていない（台本のファイル自体がこの作業ツリーに無い）。モジュールの共有により、同じスクリプトの束縛どうしでスクリプトの大域変数が共有になる（Scripting.md に記載）。
