@@ -15723,3 +15723,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし(この項目は完了)。後ろの `G18-GR101-SHADER-PASSES`・`G18-GR98-COROUTINES`・`G18-GR99-TUNING` がこの部品を使う。
 - Notes: 画面に出る変化は無い(`FileChangeWatcher`・`ReloadShaders` の呼び出し元はまだ無い)。撮影・計測の確かめは回さない決まり。
 - U6 差し戻しの直し: .slang の include の依存と、ASCII 以外の大文字小文字の違いを再コンパイルの対象の照合で取りこぼさない: 着地(直し 0 回)
+- Done(run 20261213-101502・反復 2): 評価の差し戻しの 2 件を直した。`CollectShaderDependencies` は `.slang` でも GLSL と同じ規則で `#include` を再帰でたどる(Slang の `import` は扱わない。今の規則で読めない `#include` は依存のエラーとして記録するだけ)。再コンパイルの対象の照合に使うパスのキーは、Windows では UTF-8 を UTF-16 に変えてから絶対パス化・正規化し、`CharUpperBuffW` で大文字にそろえる(`FileChangeWatcher` と同じ方法。ASCII 以外の大文字小文字の違いも同じファイルとして扱い、日本語などを含むパスもコードページの変換を通さない)。UTF-8 として不正なパスだけは従来の ASCII の折り畳みに戻す。
+- 証拠(run 20261213-101502・反復 2): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク。`ShaderReloadSet.cpp` がコンパイルされ、エラーの行 0(`.harness/relay/G18-GR101-CHANGE-DETECT.verify/verify-1.txt`)。`ShaderReloadSet.cpp` の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(44 行追加・8 行削除)、BOM は保持。
+- Next: なし(この項目は完了)。後ろの `G18-GR101-SHADER-PASSES`・`G18-GR98-COROUTINES`・`G18-GR99-TUNING` がこの部品を使う。
+- Notes: `.slang` の `#include` は依存の収集では `shaderDirectory` からの相対パスとしてたどるが、コンパイルは今までどおり Slang に本体だけを渡すので、Slang 側の include の解決とは一致しない場合がある(今ある `.slang` は `neural_material_decode.slang` だけで、`#include` を含まない)。試験は作らない決まりにより、照合の振る舞いはビルドとコードを読むことで確かめた。
