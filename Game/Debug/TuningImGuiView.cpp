@@ -5,10 +5,8 @@
 #if NORVES_BUILD_DEVELOPMENT
 
 #include "Core/Public/Debug/TuningRegistry.h"
-#include <algorithm>
 #include <cfloat>
 #include <climits>
-#include <cmath>
 
 #include "imgui.h"
 
@@ -40,9 +38,9 @@ namespace Game::Debug
             return format;
         }
 
-        bool DrawFloatSlider(const TuningItem& item, float* values, int count)
+        bool DrawFloatSlider(const TuningGroup& group, const TuningItem& item, float* values, int count)
         {
-            constexpr auto flags = ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoRoundToFormat;
+            constexpr auto flags = ImGuiSliderFlags_NoRoundToFormat;
             const String format = SliderFormat("%.6g", item.Unit);
             // ImGui のスライダーは型の上下限の半分までしか扱えない。超える範囲は倍精度で編集する。
             if (item.Min < -FLT_MAX / 2 || item.Max > FLT_MAX / 2)
@@ -59,21 +57,27 @@ namespace Game::Debug
                 }
                 for (int i = 0; i < count; ++i)
                 {
-                    values[i] = static_cast<float>(wide[i]);
+                    values[i] = static_cast<float>(group.ClampInput(item, wide[i]));
                 }
                 return true;
             }
 
             const float min = static_cast<float>(item.Min);
             const float max = static_cast<float>(item.Max);
-            if (count == 1)
+            const bool bChanged = count == 1
+                ? ImGui::SliderFloat("##value", values, min, max, format.c_str(), flags)
+                : ImGui::SliderFloat3("##value", values, min, max, format.c_str(), flags);
+            if (bChanged)
             {
-                return ImGui::SliderFloat("##value", values, min, max, format.c_str(), flags);
+                for (int i = 0; i < count; ++i)
+                {
+                    values[i] = static_cast<float>(group.ClampInput(item, values[i]));
+                }
             }
-            return ImGui::SliderFloat3("##value", values, min, max, format.c_str(), flags);
+            return bChanged;
         }
 
-        void DrawIntSlider(const TuningItem& item)
+        void DrawIntSlider(const TuningGroup& group, const TuningItem& item)
         {
             const int min = static_cast<int>(item.Min);
             const int max = static_cast<int>(item.Max);
@@ -83,49 +87,72 @@ namespace Game::Debug
                 const ImS64 wideMax = max;
                 ImS64 value = *item.Int.Value;
                 if (ImGui::SliderScalar("##value", ImGuiDataType_S64, &value, &wideMin, &wideMax,
-                                        SliderFormat("%lld", item.Unit).c_str(), ImGuiSliderFlags_AlwaysClamp))
+                                        SliderFormat("%lld", item.Unit).c_str()))
                 {
-                    *item.Int.Value = static_cast<int32_t>(value);
+                    *item.Int.Value = static_cast<int32_t>(group.ClampInput(item, static_cast<double>(value)));
                 }
                 return;
             }
-            ImGui::SliderInt("##value", item.Int.Value, min, max, SliderFormat("%d", item.Unit).c_str(),
-                             ImGuiSliderFlags_AlwaysClamp);
+            int value = *item.Int.Value;
+            if (ImGui::SliderInt("##value", &value, min, max, SliderFormat("%d", item.Unit).c_str()))
+            {
+                *item.Int.Value = static_cast<int32_t>(group.ClampInput(item, value));
+            }
         }
 
-        void DrawItem(const TuningItem& item)
+        void DrawItem(const TuningGroup& group, const TuningItem& item)
         {
             bool bModified = false;
             switch (item.Type)
             {
             case TuningType::Float:
-                DrawFloatSlider(item, item.Float.Value, 1);
+            {
+                float value = *item.Float.Value;
+                if (DrawFloatSlider(group, item, &value, 1))
+                {
+                    *item.Float.Value = value;
+                }
                 bModified = *item.Float.Value != item.Float.DefaultValue;
                 break;
+            }
             case TuningType::Int:
-                DrawIntSlider(item);
+                DrawIntSlider(group, item);
                 bModified = *item.Int.Value != item.Int.DefaultValue;
                 break;
             case TuningType::Bool:
-                ImGui::Checkbox("##value", item.Bool.Value);
+            {
+                bool bValue = *item.Bool.Value;
+                if (ImGui::Checkbox("##value", &bValue))
+                {
+                    *item.Bool.Value = bValue;
+                }
                 bModified = *item.Bool.Value != item.Bool.DefaultValue;
                 break;
+            }
             case TuningType::Vector3:
             case TuningType::Color:
             {
                 auto& value = *item.Vector.Value;
                 float components[] = {value.x, value.y, value.z};
-                const bool bChanged = item.Type == TuningType::Color
-                    ? ImGui::ColorEdit3("##value", components, ImGuiColorEditFlags_Float)
-                    : DrawFloatSlider(item, components, 3);
+                bool bChanged;
+                if (item.Type == TuningType::Color)
+                {
+                    // HDR を有効にするとドラッグの上限がなくなり、1 を超えている間は毎フレーム警告が出る。
+                    bChanged = ImGui::ColorEdit3("##value", components, ImGuiColorEditFlags_Float);
+                    if (bChanged)
+                    {
+                        for (float& component : components)
+                        {
+                            component = static_cast<float>(group.ClampInput(item, component));
+                        }
+                    }
+                }
+                else
+                {
+                    bChanged = DrawFloatSlider(group, item, components, 3);
+                }
                 if (bChanged)
                 {
-                    const float min = static_cast<float>(item.Min);
-                    const float max = static_cast<float>(item.Max);
-                    for (float& component : components)
-                    {
-                        component = std::isnan(component) ? min : std::clamp(component, min, max);
-                    }
                     value = {components[0], components[1], components[2]};
                 }
                 bModified = value != item.Vector.DefaultValue;
@@ -164,7 +191,7 @@ namespace Game::Debug
             {
                 const auto& item = group.GetItem(i);
                 ImGui::PushID(item.Name.c_str());
-                DrawItem(item);
+                DrawItem(group, item);
                 ImGui::PopID();
             }
         }

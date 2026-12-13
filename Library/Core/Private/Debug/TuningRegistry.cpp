@@ -38,14 +38,9 @@ namespace NorvesLib::Debug
             });
         }
 
-        double ClampToRange(const TuningItem& item, double value)
-        {
-            return std::isnan(value) ? item.Min : std::clamp(value, item.Min, item.Max);
-        }
-
         double Clamp(const String& group, const TuningItem& item, double value)
         {
-            const double result = ClampToRange(item, value);
+            const double result = std::isnan(value) ? item.Min : std::clamp(value, item.Min, item.Max);
             if (value != result)
             {
                 NORVES_LOG_WARNING("Tuning", "%s.%s の値 %.17g を範囲内の %.17g に丸めました。",
@@ -190,12 +185,12 @@ namespace NorvesLib::Debug
 #endif
 
         // 借用先は変更せず、保存時に一つでも値を丸めたら true を返す。
-        bool WriteItem(JsonWriter& writer, const TuningItem& item)
+        bool WriteItem(JsonWriter& writer, const String& group, const TuningItem& item)
         {
             bool bClamped = false;
             const auto clamp = [&](double value)
             {
-                const double result = ClampToRange(item, value);
+                const double result = Clamp(group, item, value);
                 bClamped |= result != value;
                 return result;
             };
@@ -375,6 +370,11 @@ namespace NorvesLib::Debug
         m_LastResult = "一部の値を読み込めませんでした。";
     }
 
+    double TuningGroup::ClampInput(const TuningItem& item, double value) const
+    {
+        return Clamp(m_Name, item, value);
+    }
+
     void TuningGroup::ResetToDefaults()
     {
         for (const auto& item : m_Items)
@@ -408,7 +408,14 @@ namespace NorvesLib::Debug
 
     bool TuningGroup::Reload()
     {
-        return Load(false, false);
+        const uint64_t previousHash = m_ContentHash;
+        const bool bLoaded = Load(false, false);
+        // values の形式が不正でも、文書とハッシュを更新したら監視の基準を合わせる。
+        if (bLoaded || m_ContentHash != previousHash)
+        {
+            m_pRegistry->RefreshWatchBaseline();
+        }
+        return bLoaded;
     }
 
     bool TuningGroup::ParseDocument(Span<const uint8_t> text, JsonDocument& document)
@@ -501,12 +508,7 @@ namespace NorvesLib::Debug
         writer.BeginObject("values");
         for (const auto& item : m_Items)
         {
-            if (WriteItem(writer, item))
-            {
-                bClamped = true;
-                NORVES_LOG_WARNING("Tuning", "%s.%s の保存値を範囲 [%.17g, %.17g] 内に丸めました。",
-                                   m_Name.c_str(), item.Name.c_str(), item.Min, item.Max);
-            }
+            bClamped |= WriteItem(writer, m_Name, item);
             if (writer.HasError())
             {
                 return Fail("調整値を JSON に書き込めませんでした。");

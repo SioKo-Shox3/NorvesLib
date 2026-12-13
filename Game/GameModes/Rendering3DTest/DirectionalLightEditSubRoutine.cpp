@@ -104,8 +104,8 @@ namespace Game::GameModes
                 m_pSunGroup->SetLabel("太陽");
                 // 仰角の上限は LightController のピッチの制限（±89 度）に合わせる。
                 m_pSunGroup->Float("altitude", &m_SunTuning.AltitudeDegrees,
-                                   NorvesLib::Core::Rendering::SkySunMinAltitudeDegrees, 89.0f, "deg", "仰角");
-                m_pSunGroup->Float("azimuth", &m_SunTuning.AzimuthDegrees, -180.0f, 180.0f, "deg", "方位");
+                                   NorvesLib::Core::Rendering::SkySunMinAltitudeDegrees, 89.0f, "度", "仰角");
+                m_pSunGroup->Float("azimuth", &m_SunTuning.AzimuthDegrees, -180.0f, 180.0f, "度", "方位");
                 if (m_pSunGroup->GetLastResult().empty())
                 {
                     // ファイルがなければ、登録時の丸めで起動指定の仰角（最大 90 度）を変えない。

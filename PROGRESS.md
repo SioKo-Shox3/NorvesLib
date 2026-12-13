@@ -15761,3 +15761,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: Debug で `--imgui` 付きで Rendering3DTest に入り、調整値の画面の「太陽」「露出」で値を変えて保存する。次に `--imgui` なしで `--scene=rendering3dtest` で起動し、保存した太陽の角度と露出が効いていることを見る。`Assets/Tuning/` に JSON が無いときの起動画面は今までと同じ。
 - Notes: 上の反復 3 の Notes のうち「ImGui を使って起動したときだけ働く」「Release では JSON の値も読まれない」「90 を保存しても 89 として扱われる」は、この反復で直した。
 - Notes: 差し戻しの 1 番目を直すため、paths の外の `Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp` を、SubRoutine を積む箇所とその include の数行だけ書き換えた。
+- U8 退避した U7 の差分を当て直してビルドする: 着地(直し 0 回)

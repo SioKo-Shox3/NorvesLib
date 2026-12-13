@@ -76,6 +76,8 @@ namespace NorvesLib::Debug
         const TuningItem& GetItem(size_t index) const { return m_Items[index]; }
         const String& GetLastResult() const { return m_LastResult; }
 
+        // 画面などからの入力を登録簿と同じ規則で丸め、範囲外の値をログに残す。
+        double ClampInput(const TuningItem& item, double value) const;
         void ResetToDefaults();
         bool Save();
         bool Reload();
