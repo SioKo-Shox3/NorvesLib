@@ -12,7 +12,7 @@
 #if defined(NORVES_ENABLE_IMGUI)
 
 #include "DirectionalLightEditSubRoutine.h"
-#include "SkySunControl.h"
+#include "Core/Public/Engine/Engine.h"
 #include "Core/Public/Rendering/SkyAtmosphere.h"
 
 #include "imgui.h"
@@ -99,13 +99,82 @@ namespace Game::GameModes
 
     void DirectionalLightEditSubRoutine::Enter(NorvesLib::Core::GameMode::GameModeContext& ctx)
     {
-        (void)ctx;
+        auto& registry = ctx.EngineRef.GetTuningRegistry();
+        if (m_pController != nullptr)
+        {
+            ConvertLightControllerAnglesToSkySun(m_pController->GetYaw(), m_pController->GetPitch(),
+                                                 m_SunTuning.AltitudeDegrees, m_SunTuning.AzimuthDegrees);
+            m_PreviousSunTuning = m_SunTuning;
+
+            m_pSunGroup = registry.RegisterGroup("sun");
+            if (m_pSunGroup != nullptr)
+            {
+                m_pSunGroup->Float("altitude", &m_SunTuning.AltitudeDegrees,
+                                   NorvesLib::Core::Rendering::SkySunMinAltitudeDegrees, 90.0f, "deg");
+                m_pSunGroup->Float("azimuth", &m_SunTuning.AzimuthDegrees, -180.0f, 180.0f, "deg");
+                SyncSunTuning();
+            }
+        }
+
+        if (m_pExposureEV100 != nullptr || m_pAutoExposure != nullptr)
+        {
+            m_pExposureGroup = registry.RegisterGroup("exposure");
+            if (m_pExposureGroup != nullptr)
+            {
+                if (m_pExposureEV100 != nullptr)
+                {
+                    const float startupEV100 = *m_pExposureEV100;
+                    m_pExposureGroup->Float("ev100", m_pExposureEV100, 6.0f, 17.0f, "EV");
+                    // ファイルがないときは読み込み結果が空。登録時に範囲外の起動指定が丸められるので戻す。
+                    if (m_pExposureGroup->GetLastResult().empty())
+                    {
+                        *m_pExposureEV100 = startupEV100;
+                    }
+                }
+                if (m_pAutoExposure != nullptr)
+                {
+                    m_pExposureGroup->Bool("auto", m_pAutoExposure);
+                }
+            }
+        }
+
         NorvesLib::Modules::Gui::RegisterImGuiView(&m_View);
+    }
+
+    void DirectionalLightEditSubRoutine::Tick(NorvesLib::Core::GameMode::GameModeContext&, float)
+    {
+        if (m_pSunGroup != nullptr)
+        {
+            SyncSunTuning();
+        }
+    }
+
+    void DirectionalLightEditSubRoutine::SyncSunTuning()
+    {
+        // 登録簿から変更が届いたときだけ向きを設定し、矢印キーや既存のスライダーの操作を残す。
+        if (m_SunTuning.AltitudeDegrees != m_PreviousSunTuning.AltitudeDegrees ||
+            m_SunTuning.AzimuthDegrees != m_PreviousSunTuning.AzimuthDegrees)
+        {
+            float yaw = 0.0f;
+            float pitch = 0.0f;
+            ConvertSkySunToLightControllerAngles(m_SunTuning.AltitudeDegrees, m_SunTuning.AzimuthDegrees, yaw, pitch);
+            m_pController->SetDirection(yaw, pitch);
+        }
+        else
+        {
+            ConvertLightControllerAnglesToSkySun(m_pController->GetYaw(), m_pController->GetPitch(),
+                                                 m_SunTuning.AltitudeDegrees, m_SunTuning.AzimuthDegrees);
+        }
+        m_PreviousSunTuning = m_SunTuning;
     }
 
     void DirectionalLightEditSubRoutine::Leave(NorvesLib::Core::GameMode::GameModeContext& ctx)
     {
-        (void)ctx;
+        auto& registry = ctx.EngineRef.GetTuningRegistry();
+        registry.UnregisterGroup(m_pExposureGroup);
+        m_pExposureGroup = nullptr;
+        registry.UnregisterGroup(m_pSunGroup);
+        m_pSunGroup = nullptr;
         NorvesLib::Modules::Gui::UnregisterImGuiView(&m_View);
     }
 

@@ -15739,3 +15739,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 退避した U1 の差分(調整値の登録簿)を当て直してビルドする: 着地(直し 0 回)
 - U2 登録簿からグループごとの操作欄を自動で作る ImGui のビューを足す: 着地(直し 0 回)
 - G18-GR99-TUNING Notes: 調整値の画面の持ち主として `Game/GameApplicationHandler.h` に include とメンバの 3 行を足した(タスクの paths の外。DebugVisImGuiView と同じ開発ビルドの囲い)。
+- U3 Rendering3DTest の太陽と露出を登録簿へ登録する: 着地(直し 0 回)

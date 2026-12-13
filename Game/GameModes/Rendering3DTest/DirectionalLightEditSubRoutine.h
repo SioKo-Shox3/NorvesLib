@@ -19,10 +19,16 @@
 
 #if defined(NORVES_ENABLE_IMGUI)
 
+#include "SkySunControl.h"
 #include "ImGuiModule/IImGuiView.h"
 #include "Core/Public/GameMode/ISubRoutine.h"
 #include "Core/Public/Input/LightController.h"
 #include "Core/Public/Rendering/AutoExposure.h"
+
+namespace NorvesLib::Debug
+{
+    class TuningGroup;
+}
 
 namespace Game::GameModes
 {
@@ -116,17 +122,23 @@ namespace Game::GameModes
                                                 bool* lensEffects,
                                                 bool* lookLut)
             : m_View(controller, exposureEV100, autoExposure, autoExposureMeasurement, temporalAA, lensEffects,
-                     lookLut)
+                     lookLut),
+              m_pController(controller), m_pExposureEV100(exposureEV100), m_pAutoExposure(autoExposure)
         {
         }
 
         /**
-         * @brief 段に積まれたとき: view を ImGui モジュールへ登録する
+         * @brief 太陽と露出の調整値と ImGui ビューを登録する
          */
         void Enter(NorvesLib::Core::GameMode::GameModeContext& ctx) override;
 
         /**
-         * @brief 段から取り除かれるとき: view の登録を解除する
+         * @brief 太陽の調整値とライトの向きを同期する
+         */
+        void Tick(NorvesLib::Core::GameMode::GameModeContext& ctx, float deltaTime) override;
+
+        /**
+         * @brief 調整値の登録を解除してから ImGui ビューを外す
          */
         void Leave(NorvesLib::Core::GameMode::GameModeContext& ctx) override;
 
@@ -139,8 +151,20 @@ namespace Game::GameModes
         }
 
     private:
+        void SyncSunTuning();
+
         // 併走 view。SubRoutine が値で保持し寿命を束ねる(登録は借用ポインタ)。
         DirectionalLightEditView m_View;
+
+        // ビューと同じ操作と露出の値を Rendering3DTest から借りる。
+        NorvesLib::Core::Input::LightController* m_pController;
+        float* m_pExposureEV100;
+        bool* m_pAutoExposure;
+
+        SkySunTuning m_SunTuning;
+        SkySunTuning m_PreviousSunTuning;
+        NorvesLib::Debug::TuningGroup* m_pSunGroup = nullptr;
+        NorvesLib::Debug::TuningGroup* m_pExposureGroup = nullptr;
     };
 
 } // namespace Game::GameModes
