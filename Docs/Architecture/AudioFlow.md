@@ -374,7 +374,7 @@ Game が接地と地表を調べる方法は[「GR75 の実の入力」](#gr75-�
 | 層 | `group` | 空でない文字列。同名の層を等パワーで混ぜる | グループなし |
 | 層 | `bus` | `"se"`、`"ambient"`、`"music"`、`"ui"` のいずれか。初回の再生と休眠からの復帰で層の音を出すバス。音の定義の `bus` とクリップのカテゴリより優先する。`SnapTo` のフェードもこのバスの単位で進む | `"ambient"` |
 
-曲線は `[[x, y], …]` の形で、有限の数値の組を 1 点以上並べる。x は `float` の範囲で狭義単調増加とする。点と点の間は線形補間し、範囲外は近い端点の y を使う。入力名は小文字で完全一致する。`wind_speed` は風速（m/s、下限 0）、`time_of_day_hours` は時刻（[0, 24) に折り返す）。`rain`、`wind_gust`、`fog`、`indoor`、`canopy_density`、`grass_density`、`wetness` は [0, 1] に収める。供給のない欄と非有限の入力値は 0 とする。
+曲線は `[[x, y], …]` の形で、有限の数値の組を 1 点以上並べる。x は `float` の範囲で狭義単調増加とする。点と点の間は線形補間し、範囲外は近い端点の y を使う。入力名は小文字で完全一致する。`wind_speed` は風速（m/s、下限 0）、`time_of_day_hours` は時刻（[0, 24) に折り返す）。`rain`、`wind_gust`、`fog`、`indoor`、`canopy_density`、`grass_density`、`wetness`、`cloud_cover`（雲量）は [0, 1] に収める。供給のない欄と非有限の入力値は 0 とする。
 
 `Reload(bytes, report)` は定義全体を検査する。通れば `Success` と層数を返し、次の `Update` の先頭で適用する。拒否時は `Rejected` と理由・箇所・説明を返し、有効な定義と、それまで保留していた定義を両方保つ。
 
@@ -494,7 +494,7 @@ Game は気象と足元の草の密度を環境音のミキサーに渡す。足
 
 | 置き場 | 役割 |
 |---|---|
-| `Game/Gameplay/Audio/AmbienceEnvironmentSource.h` / `.cpp` | 気象、メインカメラの位置、草の密度から環境音の入力を作る。 |
+| `Game/Gameplay/Audio/AmbienceEnvironmentSource.h` / `.cpp` | 気象、音声モジュールが解決したリスナーの位置（取得できなければメインカメラの位置）、草の密度から環境音の入力を作る。 |
 | `Game/Gameplay/Audio/TerrainSurfaceQuery.h` / `.cpp` | 接地位置の地表名、濡れ具合、水たまりの深さを返す。 |
 | `Game/Gameplay/Audio/QuadrupedFootstepComponent.h` / `.cpp` | アニメーションの接地の印か移動距離から、脚ごとの接地を通知する。 |
 | `Game/Gameplay/Audio/GameAudioInputs.h` / `.cpp` | 定義を読み込み、環境音の入力元と地表の照会先を音声モジュールに登録する。終了時に登録を解除する。 |
@@ -513,12 +513,12 @@ Game は気象と足元の草の密度を環境音のミキサーに渡す。足
 
 ### 環境音の入力
 
-気象（`EnvironmentSystem`）が無効なら `AmbienceEnvironmentSource` は全欄が 0 の `AudioEnvironmentSample` を返す。有効なときは次の値を渡す。雲量は標本に欄がないため渡さない。
+気象（`EnvironmentSystem`）が無効なら `AmbienceEnvironmentSource` は全欄が 0 の `AudioEnvironmentSample` を返す。有効なときは次の値を渡す。
 
 | 欄 | 値の求め方 |
 |---|---|
 | `Rain` | 気象の雨量 `RainIntensity`。 |
-| `WindSpeed` | メインカメラの位置で `EvaluateWind` が返す風速ベクトルの水平成分の長さ（m/s）。 |
+| `WindSpeed` | リスナーの位置で `EvaluateWind` が返す風速ベクトルの水平成分の長さ（m/s）。 |
 | `WindGust` | 同じ位置と時刻で求めた `WindGustNoise` に `GustStrength` を掛け、0〜1 に収める。 |
 | `Fog` | 基準距離を仮に 100 m として `1 − exp(−FogDensityAtBaseHeight × 100)` を求め、0〜1 に収める。 |
 | `TimeOfDayHours` | 気象の時刻 `TimeOfDayHours`（時）。 |
@@ -526,16 +526,24 @@ Game は気象と足元の草の密度を環境音のミキサーに渡す。足
 | `CanopyDensity` | 樹冠の密度は 0。 |
 | `GrassDensity` | 標本を取る Entity の足元（X、Z）で `GrassField` から草の密度を読む。対象や有効な標本がなければ 0。 |
 | `Wetness` | 気象の濡れ具合 `Wetness`。 |
+| `CloudCover` | 気象の雲量 `CloudCover`（0〜1）。曲線の入力名は `cloud_cover`。 |
 
-風が無効なら風速と突風はともに 0 とする。カメラの位置を取得できないときは原点で風を求める。
+風速と突風は `IAudioModule::TryGetResolvedListener` で取得したリスナーの位置で求める。位置を取得できなければメインカメラの位置を使い、カメラも無効なら原点を使う。リスナーの位置を取得できないのは、音声モジュールがないとき、初回の `Tick` より前、リスナーを解決できず原点に退避している間である。風が無効なら風速と突風はともに 0 とする。
+
 通常は描画と同じく `World` の経過秒を使い、`Install` からの累計を `WindClockSeconds` に渡す。一時停止中の加算は 0 秒で、`Tick` と標本の取得が同じフレームに重なっても 1 回だけ加算する。
 
 ### 足元の地表と音
 
 `TerrainSurfaceQuery` は接地位置の X、Z で草の密度を調べる。有効な値が 0.35 以上なら地表名は `grass` とする。
-それ以外は地形の `SurfaceId` から層名を引き、`GetProvisionalSurfaceName` の仮の表で表面名に変換して英字を小文字にする。
+それ以外は `SampleGround` で地面と `SurfaceId` が有効かを確かめる。どちらかが無効なら地表名は空になり、足音の処理が `default` を使う。
+
+地面と `SurfaceId` が有効なら `TerrainSurfaceProvider::SampleSurface` を呼ぶ。この関数は周囲の 4 頂点から各層の重みを双線形補間し、最も重い層の表面を主の表面（`Primary`）として返す。
+`TerrainComponent` の `LayerTablePath` で指定した層の表を高さ場に結んでいる場合は、表の `surface` に指定した表面名を使う。結んでいない場合は層名から作った仮の材質記述の表面名を使う。
+`TerrainSurfaceQuery` は `SurfaceRegistry::GetName` で主の表面の登録名を取得し、英字を小文字にして地表名とする。登録簿にない表面名は `default` になる。
+
+`SampleSurface` が表面を返さないときだけ、`SampleGround` の `SurfaceId` から最寄りの頂点の層名を引く。`GetProvisionalSurfaceName` の仮の対応表で層名を表面名に変換し、英字を小文字にする。
 例えば `meadow` は `soil`、`wet_mud` は `mud`、`rock_face` は `rock` になる。表にない層名は `soil` になる。
-地形や該当する層を取得できなければ地表名は空になり、足音の処理が `default` を使う。
+層名を取得できなければ地表名は空になり、足音の処理が `default` を使う。
 
 `Footsteps.json` の 9 項目は全歩様に共通で、キーは `footstep.default.<地表名>` である。
 
@@ -551,8 +559,9 @@ Game は気象と足元の草の密度を環境音のミキサーに渡す。足
 
 ### 四足の接地
 
-四足を生成する側は `Install` を済ませた `GameAudioInputs` のインスタンスで `audioInputs.AttachQuadruped(world, animatorEntity)` を呼ぶ。`GameAudioInputs::AttachQuadruped` には登録時と同じ `World` と、そこに属する `AnimatorComponent` 付きの Entity を渡す。
-この関数はその Entity に `QuadrupedFootstepComponent` を付け、すでにあれば再利用する。環境音用の草の密度は、最後に取り付けに成功した Entity の足元で調べる。
+四足を生成する GameMode は `registerMode` に渡す生成関数で `GameApplicationHandler::GetAudioInputs()` の戻り値を `audioInputs` として受け取る。音声を組み込まないビルドでは `nullptr` が返るので、足音を付ける処理を省く。
+四足を作った後、`Install` を済ませた `GameAudioInputs` で `audioInputs->AttachQuadruped(world, animatorEntity)` を呼ぶ。登録時と同じ `World` と、そこに属する `AnimatorComponent` 付きの Entity を渡す。
+この関数はその Entity に `QuadrupedFootstepComponent` を付け、すでにあれば再利用する。環境音用の草の密度は最後に取り付けに成功した Entity の足元で調べる。
 
 足音の部品は同じ Entity の `AnimatorComponent::OnEvent` を購読する。中断されていない `Point`（時点）と `Begin`（区間の開始）だけを接地の印として受け取る。
 接地位置には `SkinnedMeshComponent` から取得した足先のソケットのワールド位置を使う。取得できなければ Entity のワールド位置を使う。
@@ -565,7 +574,13 @@ Game は気象と足元の草の密度を環境音のミキサーに渡す。足
 | 3 | 右後ろ | `Foot.RH.Down` | `Toe.RH` |
 
 歩様はアニメーションの整数パラメーター `GaitId` を 0〜255 に収めて渡す。読めないときは 0 とする。
-歩幅と最高速度は `QuadrupedLocomotionParams` の既定値を使い、番号が 4 以上ならこの二つの値だけ番号 0 の行から取る。
+番号が 4 以上なら歩幅と最高速度だけは番号 0 の行から取り、足音には元の番号を渡す。
+
+足音の部品は持ち主の Entity から親を順にたどり、最も近い有効な `QuadrupedLocomotionComponent` を探す。
+見つかれば `GetParams().Gaits` から歩様に応じた歩幅（`StrideLength`）と最高速度（`SpeedMax`）を読む。接地中は `GetOutput().Speed` が示す足場に対する速さを使い、接地していない間は 0 とする。
+
+見つからなければ `PostPhysics` で持ち主の前回と今回のワールド位置から水平移動距離を求める。この距離を経過秒数で割った値が速さになる。接地の印はこの更新より先に届くので、印を受け取ったときは直近の更新で求めた速さを使う。
+この場合は次の表に示す `QuadrupedLocomotionParams` の既定値を使う。歩幅は `SetStrideLengths` に歩様番号順で 4 つの正の有限値を渡して変更できる。
 
 | `GaitId` | `gait_names` | 四脚が一巡する歩幅（m） | 最高速度（m/s） |
 |---:|---|---:|---:|
@@ -574,8 +589,14 @@ Game は気象と足元の草の密度を環境音のミキサーに渡す。足
 | 2 | `canter` | 2.0 | 7 |
 | 3 | `gallop` | 2.8 | 12 |
 
-`PostPhysics` の更新で Entity の水平移動距離から速さを求める。接地の強さは `0.35 + 0.65 × 速さ / 最高速度` を 0〜1 に収めた値である。
-接地の印はこの更新より先に届くので、直近の更新で求めた速さで `SubmitFootfall` に接地を送る。印を受け取ると位相をリセットし、そのフレームの移動距離は数えない。
+接地の強さは `0.35 + 0.65 × 速さ / 最高速度` を 0〜1 に収めた値である。最高速度が正の有限値でなければ 0.35 とする。
 
-既定では印が 1.0 秒以上届かないと、移動距離から次の接地までの進み具合（位相）を求める。`FootfallPhaseAccumulator` は速さが 0.2 m/s 以上のときだけ水平移動距離を積算する。
+アニメーションのグラフで最も重みの大きいクリップの節を選び、接地の印（`Foot.*.Down`）の有無を調べる。同じ重みなら先に並ぶ節を選ぶ。
+クリップの `Events` を調べ、`bMarkerEvents` が有効な節では `Markers` も調べる。
+
+印がなければ最初の移動から距離を積算し、次の接地までの進み具合（位相）を求める。
+印があればその到着を待つ。ただし、`MinSpeed`（既定 0.2 m/s）以上で移動を続けている間に `MarkerTimeoutSeconds`（既定 1.0 秒）以上印が届かなければ、位相に切り替える。
+
+印を受け取ると `SubmitFootfall` に接地を送り、位相をリセットする。そのフレームの移動距離は数えない。
+位相の計算には `FootfallPhaseAccumulator` を使い、速さが `MinSpeed` 以上の間だけ移動距離を積算する。
 歩幅の 1/4 を進むたびに左後ろ → 左前 → 右後ろ → 右前（2 → 0 → 3 → 1）の順で接地を送り、端数を次の更新に持ち越す。
