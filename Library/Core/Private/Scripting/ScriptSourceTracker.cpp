@@ -238,7 +238,7 @@ namespace NorvesLib::Core::Scripting
             return InvalidPathIndex;
         }
 
-        // 監視側と同じく、重複の判定だけで大文字小文字をそろえ、通知の照合には最初の表記を使う。
+        // 監視側と同じく、重複の判定だけで大文字小文字をそろえ、監視の登録と問い合わせには最初の表記を使う。
         Container::WideString key(physicalPath.native().c_str());
         std::replace(key.begin(), key.end(), L'\\', L'/');
 #ifdef _WIN32
@@ -270,28 +270,8 @@ namespace NorvesLib::Core::Scripting
             m_WatchedFiles.push_back(std::move(file));
         }
         // FileChangeWatcher は個別に解除できないため、古い監視先も残す。
-        // 参照がなくなれば SourceIndexThisPoll が付かず、読み比べの結果に影響しない。
-        m_WatchedFiles[fileIndex].bNeedsInitialRead = true;
+        // 参照する束縛がなければ、古い監視先は読み比べの判定に使われない。
         return fileIndex;
-    }
-
-    void ScriptSourceTracker::PollWatchedFiles(double elapsedSeconds)
-    {
-        Container::VariableArray<Asset::FileChangeEvent> events;
-        m_Watcher.Poll(elapsedSeconds, events);
-        for (WatchedFile& file : m_WatchedFiles)
-        {
-            file.SourceIndexThisPoll = ~uint32_t{0};
-            file.bAllMatched = true;
-            for (const Asset::FileChangeEvent& event : events)
-            {
-                if (event.Path == file.PhysicalPath)
-                {
-                    file.bChanged = true;
-                    break;
-                }
-            }
-        }
     }
 
     EScriptSourcePollResult ScriptSourceTracker::Poll(
@@ -316,13 +296,14 @@ namespace NorvesLib::Core::Scripting
         if (bWatching)
         {
             ++m_PollSerial;
-            // 初回の読み比べより先に監視の基準を取る。登録で表が伸びるので番号だけ保持する。
+            // 束縛の判定より先に新しい監視先の基準を取る。登録で表が伸びるので番号だけ保持する。
             pathIndices.reserve(bindings.size());
             for (const ScriptSourceBindingView& binding : bindings)
             {
                 pathIndices.push_back(FindOrWatchPath(binding.ScriptPath));
             }
-            PollWatchedFiles(elapsedSeconds);
+            Container::VariableArray<Asset::FileChangeEvent> events;
+            m_Watcher.Poll(elapsedSeconds, events);
         }
 
         Asset::ContentHasher fingerprint;
@@ -351,17 +332,24 @@ namespace NorvesLib::Core::Scripting
             const bool bBindingChanged = record == nullptr ||
                 approvedPropertyPath != binding.ScriptPath ||
                 approvedClassName != binding.ScriptClassName;
-            WatchedFile* file = nullptr;
-            if (bWatching && pathIndices[index] != InvalidPathIndex)
+            if (bWatching && !bBindingChanged && pathIndices[index] != InvalidPathIndex)
             {
                 const ResolvedPath& path = m_ResolvedPaths[pathIndices[index]];
-                file = &m_WatchedFiles[path.FileIndex];
-                // 別のパスから戻った束縛は、最後に一致した内容と承認時の内容が違えば再確認する。
-                if (!bBindingChanged && !file->bChanged && !file->bNeedsInitialRead &&
-                    record->Approved.ApprovedLogicalPath == path.LogicalPath &&
-                    record->Approved.ApprovedContentHash == file->LastMatchedHash)
+                if (record->Approved.ApprovedLogicalPath == path.LogicalPath)
                 {
-                    continue;
+                    const Asset::SettledFileContent settled =
+                        m_Watcher.QuerySettledContent(m_WatchedFiles[path.FileIndex].PhysicalPath);
+                    // 書き込みが落ち着くまでは読まずに待つ。
+                    if (settled.State == Asset::FileSettleState::Waiting)
+                    {
+                        continue;
+                    }
+                    // 確定した内容が承認時と同じときだけ読み比べを省く。
+                    if (settled.State == Asset::FileSettleState::Settled && settled.bExists &&
+                        settled.Hash == record->Approved.ApprovedContentHash)
+                    {
+                        continue;
+                    }
                 }
             }
 
@@ -388,11 +376,6 @@ namespace NorvesLib::Core::Scripting
             const bool bContentMatches = record != nullptr &&
                 source.Result == EScriptSourceReadResult::Success &&
                 record->Approved.ApprovedContentHash == source.ContentHash;
-            if (file != nullptr)
-            {
-                file->SourceIndexThisPoll = sourceIndex;
-                file->bAllMatched &= bContentMatches;
-            }
             if (!bBindingChanged && bContentMatches && record->Approved.ApprovedLogicalPath == source.LogicalPath)
             {
                 continue;
@@ -414,26 +397,6 @@ namespace NorvesLib::Core::Scripting
             HashString(fingerprint, source.LogicalPath);
             HashLittleEndian(fingerprint, static_cast<uint64_t>(source.Bytes.size()));
             fingerprint.Update(source.Bytes.data(), source.Bytes.size());
-        }
-
-        if (bWatching)
-        {
-            // 共有する全束縛の比較が済むまで印を変えない。拒否後も一致するまで読み直す。
-            for (WatchedFile& file : m_WatchedFiles)
-            {
-                if (file.SourceIndexThisPoll == ~uint32_t{0})
-                {
-                    continue;
-                }
-                if (!file.bAllMatched)
-                {
-                    file.bChanged = true;
-                    continue;
-                }
-                file.LastMatchedHash = outBatch.Sources[file.SourceIndexThisPoll].ContentHash;
-                file.bChanged = false;
-                file.bNeedsInitialRead = false;
-            }
         }
 
         if (outBatch.Changes.empty())

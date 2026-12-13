@@ -73,10 +73,11 @@ namespace NorvesLib::Core::Scripting
     };
 
     /**
-     * 開発用の Windows ビルドでは、同じ内容を 2 回続けて観測すると保存から 0.25〜0.5 秒で変更を検出する。
-     * 監視が有効でも周期ごとにパスを解決し直し、リンク先が変わったら新しい実体を読み比べる。
-     * 初回と変更通知時のほか、束縛の記録がないときやパス・クラス名が承認時と異なるときも読み比べる。
-     * 読み出し失敗や内容の不一致が残る間は毎周期読み直す。監視が無効なら毎周期すべての束縛を調べる。
+     * 開発用の Windows ビルドでは、毎周期パスを解決し直し、リンク先が変わったら新しい実体を監視に加える。
+     * 監視側は初回の観測を基準とし、以後は同じ内容を 2 回続けて観測すると変更を確定する。
+     * 束縛のパス、クラス名、論理パスが承認時と同じなら、変更が落ち着くまで読まずに待つ。
+     * このとき、ファイルの存在が確定し、ハッシュも承認時と一致すれば読み比べを省く。
+     * 束縛の記録がない場合を含め、それ以外は直接読み比べる。監視が無効なら毎周期すべての束縛を読み比べる。
      */
     class ScriptSourceTracker final
     {
@@ -109,11 +110,6 @@ namespace NorvesLib::Core::Scripting
         {
             Container::String PhysicalPath;
             Container::WideString Key;
-            ScriptContentHash LastMatchedHash = 0;
-            bool bChanged = false;
-            bool bNeedsInitialRead = true;
-            uint32_t SourceIndexThisPoll = ~uint32_t{0};
-            bool bAllMatched = true;
         };
 
         static constexpr size_t InvalidPathIndex = ~size_t{0};
@@ -128,7 +124,6 @@ namespace NorvesLib::Core::Scripting
 
         size_t FindOrWatchPath(Container::StringView requestedPath);
         size_t ResolveWatchedFile(ResolvedPath& path);
-        void PollWatchedFiles(double elapsedSeconds);
 
         Asset::FileChangeWatcher m_Watcher;
         Container::VariableArray<WatchedFile> m_WatchedFiles;

@@ -396,6 +396,27 @@ namespace NorvesLib::Core::Asset
         }), m_Files.end());
         return outEvents.size() - before;
     }
+
+    SettledFileContent FileChangeWatcher::QuerySettledContent(Container::AnsiStringView path) const
+    {
+        const auto wide = ToWide(path);
+        const auto key = PathKey(wide.c_str());
+        if (wide.empty() || key.empty())
+        {
+            return {};
+        }
+        const auto pos = std::lower_bound(m_Files.begin(), m_Files.end(), key,
+            [](const File& file, const auto& value) { return file.Key < value; });
+        if (pos == m_Files.end() || pos->Key != key || pos->bNeedsBaseline)
+        {
+            return {};
+        }
+        if (pos->bWaiting)
+        {
+            return {FileSettleState::Waiting};
+        }
+        return {FileSettleState::Settled, pos->Confirmed.bExists, pos->Confirmed.Hash};
+    }
 #else
     bool FileChangeWatcher::IsEnabled() noexcept
     {
@@ -418,6 +439,11 @@ namespace NorvesLib::Core::Asset
     size_t FileChangeWatcher::Poll(double, Container::VariableArray<FileChangeEvent>&)
     {
         return 0;
+    }
+
+    SettledFileContent FileChangeWatcher::QuerySettledContent(Container::AnsiStringView) const
+    {
+        return {};
     }
 #endif
 } // 名前空間 NorvesLib::Core::Asset
