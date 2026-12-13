@@ -15762,3 +15762,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 上の反復 3 の Notes のうち「ImGui を使って起動したときだけ働く」「Release では JSON の値も読まれない」「90 を保存しても 89 として扱われる」は、この反復で直した。
 - Notes: 差し戻しの 1 番目を直すため、paths の外の `Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp` を、SubRoutine を積む箇所とその include の数行だけ書き換えた。
 - U8 退避した U7 の差分を当て直してビルドする: 着地(直し 0 回)
+
+## G18-GR99-TUNING 評価の差し戻しの直し（2026-12-13、run 20261213-234009 の反復 1、完了）
+- Done: `TuningGroup::Reload()` で読み込みに成功したら（`values` の形が不正でも文書を読み替えたら）`FileChangeWatcher` の比較の基準を取り直す。再読込の直後に手でファイルを元へ戻しても 0.5 秒以内に反映される。読む・書く経路（登録・監視・再読込・保存・解除・既定へ戻す）を並べ、同じ形の取り逃がしがほかに無いことを確かめた。
+- Done: 登録簿の丸めの関数を `TuningGroup::ClampInput` で公開し、調整値の画面の全部の入力（Float・Int・Vector3・Color。広い範囲の倍精度・64 ビットの欄を含む）を一時変数で受けてから、この関数で丸めてログに出して借用先へ書く。スライダーから `ImGuiSliderFlags_AlwaysClamp` を外し、画面側の黙った丸めを消した。保存時の丸めも同じ関数を通す。
+- Done: 太陽の仰角・方位の単位を「度」で出す。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで、エラー 0 件）。試験は作らない・回さない決まりにより回していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: Debug で `--imgui` 付きで Rendering3DTest に入り、調整値の画面の「太陽」の仰角を Ctrl+クリックで 100 と入力すると 89 に丸まり、ログに「sun.altitude の値 100 を範囲内の 89 に丸めました」が出る。`sun.tuning.json` を書き換えて「再読込」を押した直後に元へ戻すと、0.5 秒以内に元の値へ戻る。
+- Notes: 色の欄は HDR の入力欄にしていない。`Color` の範囲は常に 0〜1 で ImGui のドラッグの範囲と同じであり、同梱の ImGui 1.92.8 は `ClampOnInput` の印が無ければ Ctrl+クリックの数値入力を丸めないので、範囲の外の数値入力は登録簿の丸めの関数に届く。
+- Notes: 数値を入力している途中でも、打った文字の時点で範囲の外になれば警告が出る（打鍵ごとに値が反映されるため）。
