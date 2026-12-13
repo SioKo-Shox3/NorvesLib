@@ -10018,7 +10018,7 @@
 - notes: ロードマップ 3289 行（段階 C）・3291 行（段階 D）・3285 行の A5、完了条件 3410・3412・3414 行。手触りの数値は GR99 の TuningRegistry に置いてスクリプトから毎回読む方が再コンパイルも保存も要らない（ロードマップ 3291 行）ので、v2-lite の引き継ぎは演出・AI の状態のため。A5 はロードマップでは「計測してから採否」だが、作者の決定（必要な機能は全部やる）で作り、前後の計測を記録する。カットシーン（G14 の GR66）はこのコルーチンと `G18-GR98-API-GAMEPLAY` の束縛で待ち・分岐を書く。危険地帯（Object の寿命・コンテキストの解放の順）なので評価者を通す。試験を足す理由: Abort の順の誤りは dangling で後から落ち、待ちの数え違いは演出の時間のずれとして黙って起きる。
 
 ## G18-GR99-TUNING: 実行中に ImGui で調整した値を、グループごとの JSON に保存・再読込できる調整値の登録簿を足し、最初の利用者として太陽と露出をつなぐ
-- status: doing
+- status: done
 - after: G18-GR101-CHANGE-DETECT
 - gr: GR99
 - done-when: (1) `Library/Core/Public/Debug/TuningRegistry.h`（実装は `Private/Debug/`）: 各システムが起動時に `group.Float(名前, &設定の構造体のメンバ, 最小, 最大, 単位)`・`Int`・`Bool`・`Vector3`・`Color` で登録する（値は借用のポインタ。登録した側が寿命の間に解除する）。範囲の外の値は丸めてログに出す。(2) 保存は `Assets/Tuning/<group>.tuning.json`（`{"version": 1, "values": {...}}`。`Library/Core/Public/Text` の JsonWriter・JsonDocument）。登録したときに在ればそれを読み、ImGui の保存で一時ファイル → 置き換えで書く（`PathTracingExrOutput.cpp` と同じ手順）。知らないキーは消さずに残し、version が違えば警告して読める値だけ読む。手で書き換えたファイルは `FileChangeWatcher` で 0.5 秒以内に反映する（開発ビルドだけ）。シーンの保存（SceneSerializer の PROPERTY）には載せない。(3) `Game/Debug/TuningImGuiView`（`NORVES_ENABLE_IMGUI` で囲む）: 登録からグループごとにスライダー・チェックを自動で作り、既定へ戻す・保存・再読込のボタンを持つ。(4) 最初の利用者: Rendering3DTest の太陽（`SkySunControl`・`DirectionalLightEditSubRoutine` が今は起動のたびに初期値へ戻す値）と露出を group `sun`・`exposure` で登録する。`Assets/Tuning/` に JSON を置かないかぎり起動画面の値は変わらない。(5) 試験（足す前に `Docs/Testing.md` の 3 点を PROGRESS.md に書く）: `LoggerSinkTest` の束へ MEMBER `TuningRegistryTest`（登録 → JSON の読み込み → 範囲の丸め → 保存 → 読み直しで値が一致、知らないキーが残る、version の違いで警告、ファイルの書き換えが反映される、登録の解除の後は書き込まない）。

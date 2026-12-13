@@ -15752,3 +15752,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: `--exposure-ev100` に 6〜17 の外を指定して起動したときは、JSON が無ければ指定の値を保つが、調整値の画面の「既定へ戻す」は範囲に丸めた値へ戻す。`LightController` は仰角 90 度を 89 度に丸めるので、90 を保存しても次のフレームから 89 として扱われる。
 - U5 登録簿の保存・監視を直し、表示名と保存時の範囲の丸めを足す: 着地(直し 0 回)
 - U6 太陽と露出の登録を ImGui の有無に関係なくシーンの間ずっと有効にする: 着地(直し 0 回)
+
+## G18-GR99-TUNING 評価の差し戻しの直し（2026-12-13、run 20261213-134032 の反復 4、完了）
+- Done: 保存の直前にディスク上の JSON を読み、知らないキーはそこから写す（ファイルが在るのに読めない・解析できないときは保存を中止する）。保存に成功したらその場で `FileChangeWatcher` の比較の基準を取り直し、保存の直後にファイルを元へ戻しても反映されるようにした。
+- Done: 保存するときは Float・Int・Vector3・Color を登録の範囲に丸めて書き、丸めたら警告を出す（今の値は変えない）。ImGui の色の直接入力も範囲に収める。グループと項目に日本語の表示名を付けられるようにし（`SetLabel`・各登録関数の末尾の `label`）、画面には表示名を出す。JSON のキーは英語のまま。
+- Done: `DirectionalLightEditSubRoutine` を ImGui の有無と起動指定に関係なく Rendering3DTest に積み、`sun`・`exposure` の登録・同期・解除を常に行う。「空の太陽」ウィンドウの登録だけを `NORVES_ENABLE_IMGUI` とデバッグ用 ImGui の起動指定の内側に残した。仰角の登録の上限を `LightController` と同じ 89 度にし、表示名を「太陽」「露出」「仰角」「方位」「手動露出 EV100」「自動露出」にした。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで）。試験は作らない・回さない決まりにより回していない。ImGui の無いビルド（Release）はここでは回していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: Debug で `--imgui` 付きで Rendering3DTest に入り、調整値の画面の「太陽」「露出」で値を変えて保存する。次に `--imgui` なしで `--scene=rendering3dtest` で起動し、保存した太陽の角度と露出が効いていることを見る。`Assets/Tuning/` に JSON が無いときの起動画面は今までと同じ。
+- Notes: 上の反復 3 の Notes のうち「ImGui を使って起動したときだけ働く」「Release では JSON の値も読まれない」「90 を保存しても 89 として扱われる」は、この反復で直した。
+- Notes: 差し戻しの 1 番目を直すため、paths の外の `Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp` を、SubRoutine を積む箇所とその include の数行だけ書き換えた。
