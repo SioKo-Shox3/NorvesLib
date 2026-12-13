@@ -15714,3 +15714,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G16-GR75-AMBIENCE-CHECK（人が聴く確かめ）。GR115 の表面の照会への差し替えは G16-GR73-ACOUSTICS-AI-WIRE（`ISurfaceQuery` の型は変えていない）。
 - Notes: 試験は作らない・回さない決まりにより、done-when (3) の `AudioGameDriverTest` は作らず、`Docs/Testing.md` も変えていない。done-when の名前 `DogFootstepDriver` は、特定の動物の名を持ち込まないため `QuadrupedFootstepComponent` にした。歩幅と接地の強さに使う最高速度は `QuadrupedLocomotionParams` の既定の表から取り、移動側の設定の差し替えには追従しない（`SetStrideLengths` で個別に指定できる）。地表名は層名から仮の表で決め、地形の層の表（`LayerTablePath`）の表面名は使わない。水たまり（GR59）と樹冠（GR56）は無いので 0。風の時刻は Install からの World の経過秒の積算で、描画の累積と始点がずれることがある。新しい WAV と JSON は既定のバンクと同じく cook に未登録（同じ論理パスで読む）。
 - U6 環境音の入力に雲量を足し、解決したリスナーの位置で風を引く: 着地(直し 0 回)
+- U7 地表の名前を地形の材質の表の表面名から引く: 着地(直し 0 回)

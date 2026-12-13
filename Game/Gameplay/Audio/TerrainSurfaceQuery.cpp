@@ -1,4 +1,4 @@
-﻿// 足音の位置で草を優先して地表名を選び、環境と地形と草から濡れ具合を求める。
+﻿// 足音では草を優先し、それ以外の地表名は地形の材質表を参照する提供元から取得する。
 #include "TerrainSurfaceQuery.h"
 
 #include "Engine/Engine.h"
@@ -18,16 +18,16 @@ namespace Game::Gameplay::Audio
 
     namespace
     {
-        Core::Container::String FootstepSurfaceName(Core::Container::AnsiStringView layerName)
+        Core::Container::String FootstepSurfaceName(Core::Container::AnsiStringView surfaceName)
         {
             Core::Container::String name;
-            for (const char c : Terrain::GetProvisionalSurfaceName(layerName))
+            for (const char c : surfaceName)
             {
                 name.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c);
             }
             return name;
         }
-    } // namespace
+    } // 無名名前空間
 
     TerrainSurfaceQuery::TerrainSurfaceQuery(const Core::Engine::Engine& engine, TerrainSurfaceQuerySettings settings)
         : m_Engine(engine), m_Settings(settings)
@@ -61,11 +61,23 @@ namespace Game::Gameplay::Audio
         {
             return result;
         }
+
+        Core::Scene::SurfaceQuery query;
+        query.Position = position;
+        Core::Scene::SurfaceContribution contribution;
+        const auto status = m_Engine.GetTerrainSurfaceProvider().SampleSurface(query, contribution);
+        if (status == Core::Scene::EPhysicsSceneQueryResult::Success && contribution.bHasSurface)
+        {
+            result.SurfaceName = FootstepSurfaceName(m_Engine.GetSurfaceRegistry().GetName(contribution.Primary));
+            return result;
+        }
+
         const auto field = terrain.FindTerrain(x, z);
         if (field && ground.SurfaceId < field->GetSplatLayerCount())
         {
-            result.SurfaceName = FootstepSurfaceName(field->GetSplatLayerName(ground.SurfaceId));
+            const auto layerName = field->GetSplatLayerName(ground.SurfaceId);
+            result.SurfaceName = FootstepSurfaceName(Terrain::GetProvisionalSurfaceName(layerName));
         }
         return result;
     }
-} // namespace Game::Gameplay::Audio
+} // 名前空間 Game::Gameplay::Audio
