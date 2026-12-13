@@ -11102,7 +11102,7 @@ TASK にした理由（判断の根拠）:
 （確かめたこと: 今の `OnKey`（651〜675 行）は `ImGuiKey_LeftCtrl` などの左右のキーしか送っていません。同梱の ImGui 1.92.8 では、`AddKeyAnalogEvent`（imgui.cpp 1884〜1922 行）は左右のキーを修飾キーへまとめません。`UpdateKeyboardInputs`（10789〜10797 行）は `ImGuiMod_Ctrl` などのキーの状態からしか `io.KeyMods` と `io.KeyCtrl`・`io.KeyShift`・`io.KeyAlt` を作りません。リポジトリの中に `ImGuiMod_*` を送る所はほかにありません。このため Ctrl・Shift・Alt は常に押されていない扱いになり、ImGui を使うどの画面でも、Ctrl + ホイール・Ctrl + クリック・入力欄のコピーや貼り付け・`Shortcut()` の組み合わせが効きません。）
 
 ## G14-GR67-EDITOR-CHECK-P1-P1: Windows のキー入力で左右の Ctrl・Shift・Alt を見分け、片方を離してももう片方が押されたままになるようにする
-- status: todo
+- status: done
 - done-when: `WindowsKeyMap.h` に、`WPARAM` と `LPARAM` から左右の仮想キーを決める関数を足す。`VK_CONTROL` と `VK_MENU` は `lParam` の拡張キーのビット(24 ビット目)で `VK_LCONTROL`/`VK_RCONTROL`・`VK_LMENU`/`VK_RMENU` に分ける。`VK_SHIFT` はスキャンコードを `MapVirtualKeyW(..., MAPVK_VSC_TO_VK_EX)` に通して `VK_LSHIFT`/`VK_RSHIFT` に分ける。`WindowsWindow.cpp` の `WM_KEYDOWN`/`WM_SYSKEYDOWN`(160 行付近)・`WM_KEYUP`/`WM_SYSKEYUP`(177 行付近)・`ShouldTranslateKeyMessage`(445〜452 行)は、この関数で決めた左右の仮想キーを `TranslateWindowsKeyCode` と `m_KeyRepeatGate` の両方に渡す。これで右側のキーは `KeyCode::RightCtrl`・`RightShift`・`RightAlt` として届き、左右は別々に押下と解放を記録する。左右の Shift を同時に押して片方を離すと、Windows は先に離した側の `WM_KEYUP` を送らないことがある。このため Shift の解放を受けたときに `GetKeyState(VK_LSHIFT)` と `GetKeyState(VK_RSHIFT)` を見て、離されている側も解放として送る。両方を離した後に左右どちらの Shift も押されたまま残らないようにする。`WindowsKeyMap.h` 60 行の「左右区別なし→Left」のコメントは新しい扱いに合わせて日本語で直す。Debug の Game がビルドできる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Private/Platform/Windows/WindowsKeyMap.h, Library/Core/Private/Platform/Windows/WindowsWindow.cpp, Library/Core/Private/Platform/Windows/WindowsWindow.h
