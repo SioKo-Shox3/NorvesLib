@@ -15757,3 +15757,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U8 MegaBananas の個体の回転と配置の計算・検算を移し替える: 着地(直し 0 回)
 - U9 MegaStress の個体のヨーを移し替える: 着地(直し 0 回)
 - U10 Wasteland の配置・夜の灯り・崖錐・崖の塊・書き出しの回転を移し替える: 着地(直し 1 回)
+- U12 関節に束縛しない当たり判定の姿勢を Entity の回転そのままにする(U5 の入れ直し): 着地(直し 0 回)
