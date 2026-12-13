@@ -1,25 +1,16 @@
-﻿// DirectionalLightEditSubRoutine 実装。
-//
-// 本ファイル全体を NORVES_ENABLE_IMGUI で囲む。Game は GLOB_RECURSE で本ファイルを無条件
-// 収集するため、OFF 時は空 TU 化して素ビルドを byte-for-byte 不変に保つ。imgui.h は OFF 時
-// include パスに無いのでガード内 include 必須。
-//
-// 文字コード: 日本語ラベルは BOM+UTF-8 ソースに narrow リテラル直書きとし、Game の
-// NORVES_ENABLE_IMGUI 有効ブロックで付与する /utf-8(MSVC)で実行文字コードも UTF-8 に
-// 揃える。これにより ImGuiModule(同様に /utf-8)と同じ方式で ImGui の const char* へ
-// UTF-8 をそのまま渡す(u8"" は C++23 で const char8_t* となり const char* に不適合なので使わない)。
-
-#if defined(NORVES_ENABLE_IMGUI)
+﻿// 太陽と露出の調整値をシーンと同期する。ImGui を使うときだけ編集ビューを登録する。
 
 #include "DirectionalLightEditSubRoutine.h"
 #include "Core/Public/Engine/Engine.h"
 #include "Core/Public/Rendering/SkyAtmosphere.h"
 
+#if defined(NORVES_ENABLE_IMGUI)
 #include "imgui.h"
+#endif
 
 namespace Game::GameModes
 {
-
+#if defined(NORVES_ENABLE_IMGUI)
     void DirectionalLightEditView::OnImGui()
     {
         // 初期サイズ/位置(初回のみ)。フォントサイズ(解像度連動の DPI スケールが乗って
@@ -96,6 +87,7 @@ namespace Game::GameModes
 
         ImGui::End();
     }
+#endif
 
     void DirectionalLightEditSubRoutine::Enter(NorvesLib::Core::GameMode::GameModeContext& ctx)
     {
@@ -109,10 +101,20 @@ namespace Game::GameModes
             m_pSunGroup = registry.RegisterGroup("sun");
             if (m_pSunGroup != nullptr)
             {
+                m_pSunGroup->SetLabel("太陽");
+                // 仰角の上限は LightController のピッチの制限（±89 度）に合わせる。
                 m_pSunGroup->Float("altitude", &m_SunTuning.AltitudeDegrees,
-                                   NorvesLib::Core::Rendering::SkySunMinAltitudeDegrees, 90.0f, "deg");
-                m_pSunGroup->Float("azimuth", &m_SunTuning.AzimuthDegrees, -180.0f, 180.0f, "deg");
-                SyncSunTuning();
+                                   NorvesLib::Core::Rendering::SkySunMinAltitudeDegrees, 89.0f, "deg", "仰角");
+                m_pSunGroup->Float("azimuth", &m_SunTuning.AzimuthDegrees, -180.0f, 180.0f, "deg", "方位");
+                if (m_pSunGroup->GetLastResult().empty())
+                {
+                    // ファイルがなければ、登録時の丸めで起動指定の仰角（最大 90 度）を変えない。
+                    m_SunTuning = m_PreviousSunTuning;
+                }
+                else
+                {
+                    SyncSunTuning();
+                }
             }
         }
 
@@ -121,10 +123,11 @@ namespace Game::GameModes
             m_pExposureGroup = registry.RegisterGroup("exposure");
             if (m_pExposureGroup != nullptr)
             {
+                m_pExposureGroup->SetLabel("露出");
                 if (m_pExposureEV100 != nullptr)
                 {
                     const float startupEV100 = *m_pExposureEV100;
-                    m_pExposureGroup->Float("ev100", m_pExposureEV100, 6.0f, 17.0f, "EV");
+                    m_pExposureGroup->Float("ev100", m_pExposureEV100, 6.0f, 17.0f, "EV", "手動露出 EV100");
                     // ファイルがないときは読み込み結果が空。登録時に範囲外の起動指定が丸められるので戻す。
                     if (m_pExposureGroup->GetLastResult().empty())
                     {
@@ -133,12 +136,17 @@ namespace Game::GameModes
                 }
                 if (m_pAutoExposure != nullptr)
                 {
-                    m_pExposureGroup->Bool("auto", m_pAutoExposure);
+                    m_pExposureGroup->Bool("auto", m_pAutoExposure, "自動露出");
                 }
             }
         }
 
-        NorvesLib::Modules::Gui::RegisterImGuiView(&m_View);
+#if defined(NORVES_ENABLE_IMGUI)
+        if (m_bShowView)
+        {
+            NorvesLib::Modules::Gui::RegisterImGuiView(&m_View);
+        }
+#endif
     }
 
     void DirectionalLightEditSubRoutine::Tick(NorvesLib::Core::GameMode::GameModeContext&, float)
@@ -175,9 +183,12 @@ namespace Game::GameModes
         m_pExposureGroup = nullptr;
         registry.UnregisterGroup(m_pSunGroup);
         m_pSunGroup = nullptr;
-        NorvesLib::Modules::Gui::UnregisterImGuiView(&m_View);
+#if defined(NORVES_ENABLE_IMGUI)
+        if (m_bShowView)
+        {
+            NorvesLib::Modules::Gui::UnregisterImGuiView(&m_View);
+        }
+#endif
     }
 
 } // namespace Game::GameModes
-
-#endif // NORVES_ENABLE_IMGUI

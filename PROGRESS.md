@@ -15751,3 +15751,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 太陽と露出の登録は ImGui 有効のビルドで ImGui を使って起動したときだけ働く（この SubRoutine を積む条件が `Rendering3DTestRoutine.cpp` にあり、範囲の外なので変えていない）。Release では JSON の値も読まれない。
 - Notes: `--exposure-ev100` に 6〜17 の外を指定して起動したときは、JSON が無ければ指定の値を保つが、調整値の画面の「既定へ戻す」は範囲に丸めた値へ戻す。`LightController` は仰角 90 度を 89 度に丸めるので、90 を保存しても次のフレームから 89 として扱われる。
 - U5 登録簿の保存・監視を直し、表示名と保存時の範囲の丸めを足す: 着地(直し 0 回)
+- U6 太陽と露出の登録を ImGui の有無に関係なくシーンの間ずっと有効にする: 着地(直し 0 回)
