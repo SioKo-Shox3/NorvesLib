@@ -15738,3 +15738,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G14-GR67-EDITOR-CHECK-P1 要起票: Windows で左右の Ctrl を同時に押して片方だけ離すと、もう片方も解放扱いになる可能性がある。`WindowsWindow.cpp:160,177` が左右を判別せず、`WindowsKeyMap.h:59–64` が `VK_CONTROL`・`VK_SHIFT`・`VK_MENU` をすべて左側へ変換する既存の問題がある。
 - U10 実行の見張りの部品を共有ヘッダへ移し、後続の新規ファイルを空の形で登録する（U1 の差分を当て直す）: 着地(直し 0 回)
 - U11 ScriptSourceTracker の読み出し・ハッシュ・ポーリングを FileChangeWatcher へ寄せる（U5 の差分を当て直す）: 着地(直し 0 回)
+- G18-GR98-COROUTINES Notes: 前の実行枠（NorvesLib-4）で作った U1・U5 の差分は、実行枠の移動で道具から特定できなくなったため、読み済みの差分を U10・U11 として当て直して着地した（中身は同じ）。ソースの監視が有効なビルド（Debug・RelWithDebInfo の Windows）では、FileChangeWatcher が同じ内容を 2 回続けて観測してから通知するので、保存から検出まで 0.25〜0.5 秒かかる。done-when (5) の「0.5 秒以内にログの値が変わる」は、G18-GR98-CHECK で台本を回すときにこの遅れを見込んで判定する。
