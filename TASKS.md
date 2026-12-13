@@ -11128,3 +11128,54 @@ TASK にした理由（判断の根拠）:
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Private/Rendering/GrassPass.cpp
 - from: G19-GR106-SHADER-BUNDLE
+
+## G19-GR106-SHADER-BUNDLE-P2: シェーダーの置き場の中を絶対パスで指して読んだシェーダーも、置き場からの相対の名前でバンドルを引き、記録する
+- status: todo
+- after: G19-GR106-SHADER-BUNDLE
+- effort: high
+- done-when: 次を満たす。行番号は task/G19-GR106-SHADER-BUNDLE のもの。
+  - 今の状態: `ShaderManager.h:88–89` は、`LoadShader` に絶対パスを渡してよいと書いている。ところが `LoadShader`(`ShaderManager.cpp:347–364`)は、渡された文字列の `\` を `/` に替えるだけで、次の 3 つを作る。
+    - バンドルの項目名
+    - メモリのキャッシュの鍵
+    - `--record-shader-manifest` の記録
+  - このため、`<シェーダーの置き場>/fullscreen.vert` を絶対パスで読むと、次のことが起きる。
+    - バンドルは相対の名前で焼くので当たらない。`--shader-bundle-required` を付けていると読み込みに失敗する。
+    - 記録に絶対パスが残る。`AssetCook --check-recorded` は、`IsRelativeFile` の判定(`ShaderBakeCli.cpp:145–153,197–206`)でその項目を不正として拒否する。
+  - 直し方: `LoadShader` の入口で、絶対パスが `m_ShaderDirectory` の中を指していれば、置き場からの相対の名前に直す。区切りは `/` にそろえて先頭を比べ、ドライブ文字と英字の大文字・小文字の違いは同じとみなす。直した名前を、バンドルの項目名・メモリのキャッシュの鍵・記録に使う。
+  - 直した後は、`fullscreen.vert` と `<置き場>/fullscreen.vert` が同じバンドルの項目を引き、同じキャッシュの項目を返す。記録には `fullscreen.vert` が 1 件だけ残る。
+  - 変えないもの: 置き場の外を指す絶対パスの扱い(今のまま、バンドルに無いものとして扱う)、相対パスの経路、`LoadShader` の戻り値、失敗のログの文言。
+  - Debug で AssetCook と Game がビルドできる。
+- verify: `cmake --build build --config Debug --target AssetCook Game -- /m:1`
+- paths: Library/Core/Private/Rendering/ShaderManager.cpp, Library/Core/Private/Rendering/ShaderBinaryCache.h, Library/Core/Private/Rendering/ShaderBinaryCache.cpp
+- from: G19-GR106-SHADER-BUNDLE
+
+## G14-GR61-LAYERS-P1: 入力元の ID が 0 のカメラでも、Director が書いた主カメラをそのまま出し直したときに、ショットの露出を持ち越さない
+- status: todo
+- after: G14-GR61-LAYERS
+- effort: high
+- done-when: 次を満たす。行番号は task/G14-GR61-LAYERS のもの。
+  - 今の状態: `CameraDirector` は、提出されたカメラがどの入力元から来たかを `ResolveSourceCameraId`(`CameraDirector.cpp:38–41`。`SourceCameraId` が 0 なら `CameraId` を使う)で決め、主カメラを書いたときの値を `m_PostSourceCameraId` に控える。
+  - `SourceCameraId` と `CameraId` がともに 0 のカメラでは、控えは 0 になる。一方、`RenderingCoordinator::SetMainCamera`(`RenderingCoordinator.cpp:7403–7425`)は、主カメラに登録の ID を `CameraId` として付ける。そのため、`GetMainCamera()` をそのまま出し直すと入力元は登録の ID と判定され、控えの 0 と一致しない。
+  - 起きること: −2 EV のカメラに +2 EV のショットを即時に当てて `Commit` する。続けて即時に `ReleaseShot` し、`GetMainCamera()` を `SubmitGameCamera` してから `Commit` する。このとき +2 EV は Director が書いた値(据え置き)と判定されず、主カメラに残る。
+  - 直し方: `SetMainCamera` が付けた ID で出し直されたカメラも、同じ入力元と判定できるようにする(例: 書いた後の `GetMainCamera()` を `ResolveSourceCameraId` で解いた値も控える)。判定は今の `IsHeldPost` の 1 か所に置いたままにし、`SubmitGameCamera`(即時の提出を含む)・`PushShot`・`UpdateShot`・`ApplyLayersToMainCamera` はすべてそこを通す。
+  - 上の手順をコードで追い、最後に主カメラの PostProcess が −2 EV に戻ることを確かめる。
+  - 変えないもの: G14-GR61-LAYERS の done-when (1) の手順(SourceCameraId=11)の結果。入力元の違うカメラを据え置きと判定しないこと。
+  - Debug で Game がビルドできる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/Cinematic/Private/Cinematic/CameraDirector.cpp, Library/Modules/Cinematic/Public/Cinematic/CameraDirector.h
+- from: G14-GR61-LAYERS
+
+## G17-GR33-RASTER-STREAM-P1: `MeshResource::CreateFromInfo` が 16 ビットのインデックスを 32 ビットとして読み、入力の配列の末尾を越えて読むのを直す
+- status: todo
+- effort: medium
+- done-when: 次を満たす。
+  - 今の状態: `MeshResource::CreateFromInfo`(`Library/Core/Private/Resource/MeshResource.cpp:1264–1269`)は、`IndexType` と `IndexDataSize` を見ずに `IndexCount * sizeof(uint32_t)` バイトを写す。`IndexType = UInt16`・`IndexCount = 3`・`IndexDataSize = 6` を渡すと 12 バイトを読み、配列の末尾を 6 バイト越える。インデックスの値も、16 ビットの 2 つをつないだ誤った値になる。
+  - 直し方:
+    - `IndexType` が `UInt16` なら、1 要素を 2 バイトとして読み、`uint32_t` へ広げて格納する。
+    - `UInt32` なら、今のとおり 1 要素 4 バイトで写す。
+    - `IndexDataSize` が `IndexCount` × 1 要素の大きさより小さいときは、読まずに作成を拒否して `nullptr` を返し、`Logging/LogMacros.h` でエラーログを出す。
+  - 変えないもの: 頂点の写し方と、ほかの欄の扱い。
+  - Debug で Game がビルドできる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Resource/MeshResource.cpp
+- from: G17-GR33-RASTER-STREAM
