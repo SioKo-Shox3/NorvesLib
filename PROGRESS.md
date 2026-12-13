@@ -15755,3 +15755,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし（この項目は完了）。
 
 - G14-GR67-EDITOR-CHECK-P1-P1 要起票: 右 Ctrl を押したままウィンドウにフォーカスを戻し、左 Ctrl を押す。左の初回入力が `WM_KEYDOWN(VK_CONTROL, 0x401D0001)` で届くと、左右とも押下記録がないため左 Ctrl の押下が破棄される。
+- U1 フォーカス前から押していた修飾キーの側を記録し、リピート判定に使う: 着地(直し 0 回)
