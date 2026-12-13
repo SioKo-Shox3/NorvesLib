@@ -118,16 +118,27 @@ namespace NorvesLib::Core::Scripting
         return m_Entries[index].Module;
     }
 
-    bool ScriptModuleCache::Publish(const ScriptModuleLease& lease)
+    bool ScriptModuleCache::Publish(ScriptModuleLease& lease)
     {
         if (GetModule(lease) == nullptr)
         {
             return false;
         }
         Entry& entry = m_Entries[lease.EntryIndex];
-        if (FindPublished(entry.LogicalPath, entry.ContentHash).IsValid())
+        const ScriptModuleLease published = FindPublished(entry.LogicalPath, entry.ContentHash);
+        if (published.IsValid() && (published.EntryIndex != lease.EntryIndex || published.Generation != lease.Generation))
         {
-            return false;
+            ScriptModuleLease adopted;
+            if (!AddRef(published, adopted))
+            {
+                return false;
+            }
+
+            // 破棄に失敗しても元の参照は無効になる。エラーは Discard が記録する。
+            Release(lease);
+            lease = adopted;
+            ++m_ShareHitCount;
+            return true;
         }
         entry.bPublished = true;
         return true;

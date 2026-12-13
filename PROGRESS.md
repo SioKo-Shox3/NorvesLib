@@ -15754,3 +15754,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: `G18-GR98-CHECK` で実行中の Game の確かめをする。
 - Notes: done-when (4) の試験と (5) の `Scripts/Test-M6AngelScriptHotReload.ps1` の `-CoroutineProbe` は、試験を作らない決まりにより作っていない（台本のファイル自体がこの作業ツリーに無い）。モジュールの共有により、同じスクリプトの束縛どうしでスクリプトの大域変数が共有になる（Scripting.md に記載）。
 - U12 持ち主が再開できない状態ならコルーチンを進めない（差し戻し 1）: 着地(直し 0 回)
+- U13 入れ子の束縛が同じ鍵を先に公開したら、そのモジュールへ乗り換える（差し戻し 2）: 着地(直し 0 回)

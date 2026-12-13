@@ -36,8 +36,10 @@ namespace NorvesLib::Core::Scripting
         bool TryAcquire(Container::StringView logicalPath, ScriptContentHash contentHash, ScriptModuleLease& outLease);
         /// 未公開のモジュールを作る。呼び手がビルドし、失敗時も Release で参照を返す。
         asIScriptModule* Create(Container::StringView logicalPath, ScriptContentHash contentHash, ScriptModuleLease& outLease);
-        /// ビルド済みのモジュールを公開する。同じ鍵が公開済みなら参照を保ったまま false を返す。
-        bool Publish(const ScriptModuleLease& lease);
+        /// ビルド済みのモジュールを公開する。ビルド中に入れ子の束縛が同じ鍵を先に公開していたら、
+        /// 公開済みのモジュールの参照を取得し、元の参照を返して lease を差し替える。
+        /// 参照が無効か取得に失敗した場合は false を返し、呼び手が巻き戻しで返せるよう lease を変更しない。
+        bool Publish(ScriptModuleLease& lease);
         bool AddRef(const ScriptModuleLease& lease, ScriptModuleLease& outLease);
         /// 参照を無効にし、最後の参照なら公開前でもモジュールを破棄する。
         bool Release(ScriptModuleLease& lease);
