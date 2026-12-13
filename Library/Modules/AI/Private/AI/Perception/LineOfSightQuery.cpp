@@ -9,12 +9,11 @@
 
 namespace NorvesLib::Modules::AI::Perception
 {
+    using Core::Scene::EPhysicsQueryKind;
     using Core::Scene::EPhysicsSceneQueryResult;
 
     namespace
     {
-        constexpr uint32_t kMaxSelfHitRetries = 4;
-
         bool IsFinitePoint(const Math::Vector3& point)
         {
             return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z);
@@ -46,7 +45,6 @@ namespace NorvesLib::Modules::AI::Perception
         outResults.resize(requests.size());
         m_Rays.clear();
         m_RequestIndices.clear();
-        m_LastRayCount = 0;
         m_LastAssumedVisibleCount = 0;
 
         for (size_t i = 0; i < requests.size(); ++i)
@@ -69,14 +67,12 @@ namespace NorvesLib::Modules::AI::Perception
             }
 
             auto& desc = m_Rays.emplace_back();
-            desc.Kind = Core::Scene::EPhysicsQueryKind::RaycastClosest;
             desc.Ray.Origin = request.From;
             if (length > 0.0)
             {
                 desc.Ray.Direction = {static_cast<float>(dx / length), static_cast<float>(dy / length), static_cast<float>(dz / length)};
             }
             desc.MaxDistance = static_cast<float>(length - settings.ClearanceMeters);
-            desc.MaxHits = 1;
             desc.Filter.LayerMask = settings.LayerMask;
             desc.Filter.TriggerPolicy = Core::Scene::EPhysicsQueryTriggerPolicy::Exclude;
             desc.Filter.bExcludeHeightFields = true;
@@ -85,31 +81,31 @@ namespace NorvesLib::Modules::AI::Perception
             const size_t targetCount = std::min(std::size(ignored) - selfCount, request.TargetColliders.size());
             std::copy_n(request.SelfColliders.begin(), selfCount, ignored);
             std::copy_n(request.TargetColliders.begin(), targetCount, ignored + selfCount);
+
+            // 除外枠に入らなかったコライダーがすべて手前にあっても、その先の固体を 1 つ検出できるようにする。
+            const size_t overflowCount = (request.SelfColliders.size() - selfCount) + (request.TargetColliders.size() - targetCount);
+            desc.Kind = overflowCount == 0 ? EPhysicsQueryKind::RaycastClosest : EPhysicsQueryKind::RaycastAll;
+            desc.MaxHits = overflowCount >= UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(overflowCount + 1);
             m_RequestIndices.push_back(i);
         }
 
+        m_LastRayCount = static_cast<uint32_t>(m_Rays.size());
         if (m_Rays.empty())
         {
             return;
         }
 
-        auto failure = EPhysicsSceneQueryResult::Success;
-        for (uint32_t retry = 0; !m_Rays.empty(); ++retry)
+        auto failure = query.ExecuteBatch(m_Rays, m_Hits, m_BatchResults);
+        if (failure != EPhysicsSceneQueryResult::Success)
         {
-            m_LastRayCount += static_cast<uint32_t>(m_Rays.size());
-            const auto batchResult = query.ExecuteBatch(m_Rays, m_Hits, m_BatchResults);
-            if (batchResult != EPhysicsSceneQueryResult::Success)
+            for (const size_t index : m_RequestIndices)
             {
-                for (const size_t index : m_RequestIndices)
-                {
-                    outResults[index] = ELineOfSightResult::AssumedVisible;
-                }
-                m_LastAssumedVisibleCount += static_cast<uint32_t>(m_RequestIndices.size());
-                failure = batchResult;
-                break;
+                outResults[index] = ELineOfSightResult::AssumedVisible;
             }
-
-            size_t retryCount = 0;
+            m_LastAssumedVisibleCount = m_LastRayCount;
+        }
+        else
+        {
             for (size_t i = 0; i < m_BatchResults.size(); ++i)
             {
                 const auto& item = m_BatchResults[i];
@@ -133,33 +129,17 @@ namespace NorvesLib::Modules::AI::Perception
                 }
 
                 const auto& request = requests[index];
-                const auto collider = m_Hits[item.FirstHit].Collider;
-                if (std::ranges::contains(request.TargetColliders, collider))
+                result = ELineOfSightResult::Clear;
+                for (size_t j = 0; j < item.HitCount; ++j)
                 {
-                    result = ELineOfSightResult::Clear;
-                }
-                else if (!std::ranges::contains(request.SelfColliders, collider))
-                {
-                    result = ELineOfSightResult::Blocked;
-                }
-                else if (retry == kMaxSelfHitRetries)
-                {
-                    // 上限まで自分に当たり続けても、自分の体では視線を遮らない。
-                    result = ELineOfSightResult::Clear;
-                }
-                else
-                {
-                    // 直近の当たりを先頭に足し、過去の当たりを残したまま次の一括照会を詰める。
-                    auto& ignored = m_Rays[i].Filter.IgnoreColliders;
-                    std::shift_right(std::begin(ignored), std::end(ignored), 1);
-                    ignored[0] = collider;
-                    m_Rays[retryCount] = m_Rays[i];
-                    m_RequestIndices[retryCount] = index;
-                    ++retryCount;
+                    const auto collider = m_Hits[item.FirstHit + j].Collider;
+                    if (!std::ranges::contains(request.SelfColliders, collider) && !std::ranges::contains(request.TargetColliders, collider))
+                    {
+                        result = ELineOfSightResult::Blocked;
+                        break;
+                    }
                 }
             }
-            m_Rays.resize(retryCount);
-            m_RequestIndices.resize(retryCount);
         }
 
         if (failure == m_LastFailure)

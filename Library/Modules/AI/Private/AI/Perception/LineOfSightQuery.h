@@ -46,14 +46,15 @@ namespace NorvesLib::Modules::AI::Perception
     class LineOfSightQuery
     {
     public:
-        /// 自分に当たった視線だけを最大 4 回まとめて撃ち直し、要求順に結果を書く。
+        /// 物理判定が必要な要求 1 件につきレイを 1 本だけ撃ち、要求順に結果を書く。
+        /// 自分と対象のコライダーが除外枠に収まらない要求には RaycastAll を使う。
         void ExecuteBatch(const Core::Scene::SceneQuery& query, Core::Container::Span<const LineOfSightRequest> requests,
                           const LineOfSightSettings& settings, Core::Container::VariableArray<ELineOfSightResult>& outResults);
 
         /// 直近の呼び出しで、判定できず見える扱いにした件数。
         uint32_t GetLastAssumedVisibleCount() const { return m_LastAssumedVisibleCount; }
 
-        /// 直近の呼び出しで物理へ渡したレイの総数。撃ち直しも含む。
+        /// 直近の呼び出しで物理へ渡したレイの本数（要求 1 件につき最大 1 本）。
         uint32_t GetLastRayCount() const { return m_LastRayCount; }
 
     private:
