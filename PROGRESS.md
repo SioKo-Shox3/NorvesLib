@@ -15727,3 +15727,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠(run 20261213-101502・反復 2): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク。`ShaderReloadSet.cpp` がコンパイルされ、エラーの行 0(`.harness/relay/G18-GR101-CHANGE-DETECT.verify/verify-1.txt`)。`ShaderReloadSet.cpp` の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(44 行追加・8 行削除)、BOM は保持。
 - Next: なし(この項目は完了)。後ろの `G18-GR101-SHADER-PASSES`・`G18-GR98-COROUTINES`・`G18-GR99-TUNING` がこの部品を使う。
 - Notes: `.slang` の `#include` は依存の収集では `shaderDirectory` からの相対パスとしてたどるが、コンパイルは今までどおり Slang に本体だけを渡すので、Slang 側の include の解決とは一致しない場合がある(今ある `.slang` は `neural_material_decode.slang` だけで、`#include` を含まない)。試験は作らない決まりにより、照合の振る舞いはビルドとコードを読むことで確かめた。
+
+- U1 修飾キー（Ctrl・Shift・Alt）の状態を ImGuiMod_* で ImGui へ送る: 着地(直し 0 回)
+## G14-GR67-EDITOR-CHECK-P1（2026-12-13、run 20261213-104752 の反復 1）
+- Done: `ImGuiModule.cpp` の `OnKey` が、左右の Ctrl・Shift・Alt の押下と解放のたびに、左右のどちらかが押されているかを `io.AddKeyEvent(ImGuiMod_Ctrl / ImGuiMod_Shift / ImGuiMod_Alt, down)` で ImGui へ送るようにした（左右の押下状態はモジュールのメンバ `m_Modifiers` に持ち、片方を離してももう片方が押されていれば押されたまま）。`OnInputReset` と `OnInputFocusChanged(false)` でこの状態を消す。`ToImGuiKey` の説明と `OnKey` のコメントの「修飾キーの集約は ImGui が行う」という誤った記述を直した。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`ImGuiModule.cpp` を再コンパイルし Game.exe のリンクまで。エラーの行 0。`.harness/relay/G14-GR67-EDITOR-CHECK-P1.verify/verify-1.txt`）。試験は作らず回していない。
+- 人が見るときの見どころ: ImGui を使う画面（ランチャーやデバッグの窓）で、入力欄の Ctrl+C・Ctrl+V・Ctrl+A、Shift+矢印での範囲選択、Ctrl+クリックでの数値の直接入力が効くようになる。片方の Ctrl を押したままもう片方を離しても押されたままになること、ウィンドウのフォーカスを外して戻したときに修飾キーが押されたまま残らないことを見る。
+- Notes: 実際のキー操作は起動しない決まりにより未確認。
+
+- G14-GR67-EDITOR-CHECK-P1 要起票: Windows で左右の Ctrl を同時に押して片方だけ離すと、もう片方も解放扱いになる可能性がある。`WindowsWindow.cpp:160,177` が左右を判別せず、`WindowsKeyMap.h:59–64` が `VK_CONTROL`・`VK_SHIFT`・`VK_MENU` をすべて左側へ変換する既存の問題がある。
