@@ -15742,3 +15742,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 リロードで名前と型が一致する数値のメンバを写す ScriptReloadState: 着地(直し 0 回)
 - U3 同じスクリプトの内容のモジュールを共有する ScriptModuleCache: 着地(直し 0 回)
 - U2 コルーチンの予定表 ScriptCoroutineScheduler とスクリプトの API: 着地(直し 0 回)
+- U6 コルーチンを ScriptRuntime につなぐ（Tick の直後の再開・固定ステップの再開・解放の前の Abort）: 着地(直し 0 回)
