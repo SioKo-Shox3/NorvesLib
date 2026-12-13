@@ -8699,7 +8699,7 @@
 - notes: ゾーンの判定の仕方を決めた: ロードマップ 2962・3008 行はトリガーの OverlapBegin/End(実の PhysicsModule)を案に挙げるが、既定のリスナー(MainCamera)はコライダーを持たず、`NorvesAudioDomain` は Physics にリンクしない(`Library/Modules/Audio/CMakeLists.txt:16`)ので、リスナーの位置がゾーンの形に入っているかをドメインが判定する形にした。物理のトリガーの結線は作らない。曲線・時定数・休眠の閾値は聴感の値なので仮。実の入力は G16-GR75-REAL-INPUTS。`AudioZoneComponent` を `TickStages.md` の Component の割当の表に登録する。試験を足す前に `Docs/Testing.md` の 3 点を書く。ロードマップ 2962・3008 行、要件 `#### GR75` の A。危険地帯: Public API なので評価者を通す。
 
 ## G16-GR75-REAL-INPUTS: 環境音と足音の入力を実物(気象の状態・風・濡れ・地形の地表・草の密度・アニメーションの接地・移動の歩様)へつなぎ、既定のデータと仮の音を置く
-- status: todo
+- status: blocked
 - after: G16-GR75-AMBIENCE, G16-GR75-FOOTSTEPS, G16-GR75-EVENTS, G4-GR05-COMPONENT-CASES, G3-GR11-FOOT-CONTACT-SOURCE, G5-GR38-HEIGHTFIELD-QUERY, G5-GR38-PHYSICS-HEIGHTFIELD, G5-GR42-GRASS-FIELD-CORE, G5-GR42-GRASS-FIELD-ASSET, G5-GR46-WIND-FIELD, G5-GR46-VERTEX-ANIM, G7-GR49-ENV-PARAMS, G7-GR49-ENV-SYSTEM, G7-GR49-ENV-INTERFACES, G7-GR53-WET-MODEL, G7-GR53-WET-WRITERS
 - gr: GR75
 - needs-gr: GR05, GR11, GR38, GR42, GR46, GR49, GR53
