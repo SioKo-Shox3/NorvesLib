@@ -20,6 +20,7 @@
 
 namespace NorvesLib::Core::Rendering
 {
+    class ShaderManager;
     class SkinningComputePass;
     class VisibilityResolvePass;
     struct CameraProxy;
@@ -134,6 +135,8 @@ namespace NorvesLib::Core::Rendering
         ~VisibilityRasterPass() override;
 
         const char* GetName() const override { return "VisibilityRasterPass"; }
+        bool SupportsShaderReload() const override { return true; }
+        void OnShadersReloaded(const ShaderReloadSet& shaders) override;
 
         bool Initialize(ViewRenderContext& context) override;
         void Shutdown() override;
@@ -437,8 +440,10 @@ namespace NorvesLib::Core::Rendering
         /** @brief GPU が読み終えた組から、置き換え前のバッファを結んだセットを手放す */
         void ReleaseStaleFrameSlotDescriptors(FrameSlot& slot, const MegaGeometryPass::VisibilityDrawPlan* plan);
 
+        bool InitializePipelines();
+        void ReleaseShadersAndPipelines();
         bool CreateRenderPass();
-        bool CreatePipelines(ViewRenderContext& context);
+        bool CreatePipelines();
 
         /**
          * @brief
@@ -526,6 +531,7 @@ namespace NorvesLib::Core::Rendering
                                   Container::VariableArray<ChunkDraw> &draws);
 
         RHI::IDevice* m_Device = nullptr;
+        ShaderManager* m_ShaderManager = nullptr; // RenderingCoordinator から借りる
         MegaGeometryPass* m_MegaGeometryPass = nullptr;
         const SkinningComputePass* m_SkinningComputePass = nullptr;
         const VisibilityResolvePass* m_ResolvePass = nullptr;

@@ -15742,3 +15742,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 RenderingCoordinator がリロードの要求を FramePacket で受け、フレームの境界でアイドルを待って再コンパイルとパスへの通知とログを行う: 着地(直し 0 回)
 - U6 GBufferPass のシェーダーのリロード: 着地(直し 0 回)
 - U5 RenderingCoordinator がシェーダーのディレクトリを FileChangeWatcher で監視する: 着地(直し 0 回)
+- U7 VisibilityRasterPass のシェーダーのリロード: 着地(直し 0 回)
