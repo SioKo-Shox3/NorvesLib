@@ -8,6 +8,7 @@
 #include "Rendering/RenderGraph/RenderGraphResources.h"
 #include "Rendering/SharedResourceRegistry.h"
 #include "Rendering/ShaderManager.h"
+#include "ShaderReloadSet.h"
 #include "RHI/IDevice.h"
 #include "RHI/ICommandList.h"
 #include "RHI/IDescriptorSet.h"
@@ -369,12 +370,76 @@ namespace NorvesLib::Core::Rendering
         m_bRenderPassUsesRenderGraphInitialState = false;
         m_FramebufferOutputTexture = nullptr;
 
+        m_bShaderReloadPending = false;
         m_bInitialized = false;
         NORVES_LOG_INFO("BloomPass", "BloomPass shutdown");
     }
 
+    void BloomPass::OnShadersReloaded(const ShaderReloadSet &shaders)
+    {
+        if (!m_bInitialized)
+        {
+            return;
+        }
+
+        if (shaders.Contains("fullscreen.vert"))
+        {
+            m_BloomVertexShader.reset();
+            m_BloomPipeline.reset();
+            m_DownsamplePipeline.reset();
+            m_UpsamplePipeline.reset();
+            m_bShaderReloadPending = true;
+        }
+        if (shaders.Contains("bloom.frag"))
+        {
+            m_BloomFragmentShader.reset();
+            m_BloomPipeline.reset();
+            m_bShaderReloadPending = true;
+        }
+        if (shaders.Contains("bloom_downsample.frag"))
+        {
+            m_DownsampleFragmentShader.reset();
+            m_DownsamplePipeline.reset();
+            m_bShaderReloadPending = true;
+        }
+        if (shaders.Contains("bloom_upsample.frag"))
+        {
+            m_UpsampleFragmentShader.reset();
+            m_UpsamplePipeline.reset();
+            m_bShaderReloadPending = true;
+        }
+    }
+
+    void BloomPass::ReloadPendingShaders(const ViewRenderContext &context)
+    {
+        if (!m_bShaderReloadPending || !context.ShaderMgr)
+        {
+            return;
+        }
+
+        // 取得に失敗しても、次の差し替え通知までは毎フレーム読み直さない。
+        m_bShaderReloadPending = false;
+        if (!m_BloomVertexShader)
+        {
+            m_BloomVertexShader = context.ShaderMgr->LoadShader("fullscreen.vert", RHI::ShaderStage::Vertex);
+        }
+        if (!m_BloomFragmentShader)
+        {
+            m_BloomFragmentShader = context.ShaderMgr->LoadShader("bloom.frag", RHI::ShaderStage::Pixel);
+        }
+        if (!m_DownsampleFragmentShader)
+        {
+            m_DownsampleFragmentShader = context.ShaderMgr->LoadShader("bloom_downsample.frag", RHI::ShaderStage::Pixel);
+        }
+        if (!m_UpsampleFragmentShader)
+        {
+            m_UpsampleFragmentShader = context.ShaderMgr->LoadShader("bloom_upsample.frag", RHI::ShaderStage::Pixel);
+        }
+    }
+
     void BloomPass::Setup(ViewRenderContext &context)
     {
+        ReloadPendingShaders(context);
         uint32_t width = context.GetActiveRenderWidth();
         uint32_t height = context.GetActiveRenderHeight();
 
@@ -407,6 +472,8 @@ namespace NorvesLib::Core::Rendering
             !m_BloomRenderPass ||
             !m_BloomFramebuffer ||
             !m_BloomPipeline ||
+            !m_DownsamplePipeline ||
+            !m_UpsamplePipeline ||
             m_FramebufferOutputTexture != m_OutputTexture.get() ||
             m_bRenderPassUsesRenderGraphInitialState;
 
@@ -527,7 +594,9 @@ namespace NorvesLib::Core::Rendering
 
     void BloomPass::Execute(ViewRenderContext &context)
     {
-        if (!context.CommandList)
+        if (!context.CommandList ||
+            (m_bInitialized && (!m_BloomVertexShader || !m_BloomFragmentShader ||
+                                !m_DownsampleFragmentShader || !m_UpsampleFragmentShader)))
         {
             return;
         }
@@ -558,6 +627,10 @@ namespace NorvesLib::Core::Rendering
     {
         m_bLegacyInputFallbackActive = false;
         const ViewRenderContext *context = builder.GetContext();
+        if (context)
+        {
+            ReloadPendingShaders(*context);
+        }
         const uint32_t width = context ? context->GetActiveRenderWidth() : 1u;
         const uint32_t height = context ? context->GetActiveRenderHeight() : 1u;
 
@@ -655,7 +728,8 @@ namespace NorvesLib::Core::Rendering
                                      const RHI::TexturePtr& sceneColorPtr,
                                      bool bRegisterLegacyBridge)
     {
-        if (!m_BloomRenderPass || !m_BloomFramebuffer || !m_BloomPipeline || m_MipLevels.empty())
+        if (!m_BloomRenderPass || !m_BloomFramebuffer || !m_BloomPipeline ||
+            !m_DownsamplePipeline || !m_UpsamplePipeline || m_MipLevels.empty())
         {
             NORVES_LOG_WARNING("BloomPass", "Bloom resources not ready, skipping");
             return;
@@ -745,6 +819,32 @@ namespace NorvesLib::Core::Rendering
         }
     }
 
+    bool BloomPass::EnsureMipPipelines()
+    {
+        if (m_DownsamplePipeline && m_UpsamplePipeline)
+        {
+            return true;
+        }
+
+        if (!m_Device || !m_MipRenderPass || !m_BloomVertexShader ||
+            !m_DownsampleFragmentShader || !m_UpsampleFragmentShader)
+        {
+            return false;
+        }
+
+        if (!m_DownsamplePipeline)
+        {
+            m_DownsamplePipeline = CreateFullscreenPipeline(
+                m_Device, m_BloomVertexShader, m_DownsampleFragmentShader, m_MipRenderPass, MakeSamplerParamsLayout(1));
+        }
+        if (!m_UpsamplePipeline)
+        {
+            m_UpsamplePipeline = CreateFullscreenPipeline(
+                m_Device, m_BloomVertexShader, m_UpsampleFragmentShader, m_MipRenderPass, MakeSamplerParamsLayout(2));
+        }
+        return m_DownsamplePipeline && m_UpsamplePipeline;
+    }
+
     bool BloomPass::EnsureMipChain(uint32_t width, uint32_t height)
     {
         const uint32_t requestedCount =
@@ -757,7 +857,8 @@ namespace NorvesLib::Core::Rendering
             m_MipChainHeight == height &&
             m_MipChainRequestedCount == requestedCount)
         {
-            return true;
+            // シェーダーの差し替えでは各段のテクスチャとフレームバッファを再利用する。
+            return EnsureMipPipelines();
         }
 
         ReleaseMipChain();
@@ -812,14 +913,7 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        const RHI::DescriptorSetDesc downLayout = MakeSamplerParamsLayout(1);
-        const RHI::DescriptorSetDesc upLayout = MakeSamplerParamsLayout(2);
-
-        m_DownsamplePipeline = CreateFullscreenPipeline(
-            m_Device, m_BloomVertexShader, m_DownsampleFragmentShader, m_MipRenderPass, downLayout);
-        m_UpsamplePipeline = CreateFullscreenPipeline(
-            m_Device, m_BloomVertexShader, m_UpsampleFragmentShader, m_MipRenderPass, upLayout);
-        if (!m_DownsamplePipeline || !m_UpsamplePipeline)
+        if (!EnsureMipPipelines())
         {
             NORVES_LOG_ERROR("BloomPass", "Failed to create bloom mip pipelines");
             ReleaseMipChain();

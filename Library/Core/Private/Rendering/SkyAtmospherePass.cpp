@@ -7,6 +7,7 @@
 #include "Rendering/SkyKeyframeWindow.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
 #include "Rendering/ShaderManager.h"
+#include "ShaderReloadSet.h"
 #include "Rendering/SkyAtmosphere.h"
 #include "Rendering/ViewRenderContext.h"
 #include "RHI/ICommandList.h"
@@ -259,14 +260,46 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
+        InitializeCloudBlend(context);
+        m_bInitialized = true;
+        return true;
+    }
+
+    void SkyAtmospherePass::InitializeCloudBlend(const ViewRenderContext& context)
+    {
         m_CloudBlend = Container::MakeUnique<SkyCloudBlendRecorder>();
         if (!m_CloudBlend->Initialize(m_Device, context.ShaderMgr))
         {
             // 記録器が失敗を一度警告する。パス自体は晴天入力で使い続ける。
             m_CloudBlend.reset();
         }
-        m_bInitialized = true;
-        return true;
+    }
+
+    void SkyAtmospherePass::OnShadersReloaded(const ShaderReloadSet& shaders)
+    {
+        if (!m_bInitialized)
+        {
+            return;
+        }
+
+        if (shaders.Contains("sky_atmosphere.frag"))
+        {
+            m_FragmentShader.reset();
+            m_bFragmentShaderReloadPending = true;
+            m_bCloudBlendDirty = true;
+        }
+        if (shaders.Contains("Sky/SkyCloudBlend.comp"))
+        {
+            if (m_CloudBlend)
+            {
+                m_CloudBlend->Shutdown();
+                m_CloudBlend.reset();
+            }
+            m_CloudBlendLane = nullptr;
+            m_bUseCloudBlend = false;
+            m_bCloudBlendReloadPending = true;
+            m_bCloudBlendDirty = true;
+        }
     }
 
     void SkyAtmospherePass::Shutdown()
@@ -325,6 +358,8 @@ namespace NorvesLib::Core::Rendering
         }
         m_Sampler.reset();
         m_FragmentShader.reset();
+        m_bFragmentShaderReloadPending = false;
+        m_bCloudBlendReloadPending = false;
         m_TransmittanceHandle = {};
         m_RadianceHandle = {};
         m_SunDiskHandle = {};
@@ -1053,6 +1088,22 @@ namespace NorvesLib::Core::Rendering
             return;
         }
         AdvanceRetireQueue(*context);
+
+        // 差し替えごとに一度だけ読み直す。合成器を作れないときは晴天入力を使う。
+        if (m_bFragmentShaderReloadPending && context->ShaderMgr)
+        {
+            m_FragmentShader = context->ShaderMgr->LoadShader("sky_atmosphere.frag", RHI::ShaderStage::Pixel);
+            m_bFragmentShaderReloadPending = false;
+        }
+        if (m_bCloudBlendReloadPending && context->ShaderMgr)
+        {
+            InitializeCloudBlend(*context);
+            m_bCloudBlendReloadPending = false;
+        }
+        if (m_bInitialized && !m_FragmentShader)
+        {
+            return;
+        }
 
         m_LastParameters = SanitizeSkyAtmosphereParameters(ResolveSnapshot(*context));
         if (m_LastParameters.SunAltitudeDegrees < 0.0f)
