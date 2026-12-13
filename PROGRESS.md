@@ -15686,3 +15686,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target AssetCook Game -- /m:1` exit 0（`.harness/relay/G17-GR33-SKINNED-IMPORT.verify/verify-1.txt`）、文書の `VEXT` の検査 exit 0。試験は作らず回していない。
 - Next: G17-GR33-RASTER-STREAM。
 - Notes: 旧来のクリップバンク経由の組み立て（`Library/Core/Private/Animation/ClipBankBinding.cpp`）は拡張を渡さない。このタスクの範囲外で、拡張を描画で使うまでは見た目に出ない。
+- U8 Store の SDK の include の検査を、パス全体の各段を見る形に直す(評価の差し戻し): 着地(直し 0 回)

@@ -73,22 +73,54 @@ function(norves_store_check_domain_dependencies)
         endforeach()
     endforeach()
 
-    # BOM 直後の先頭行も含め、SDK の include とソースからの直接リンクを検出する。
+    # SOURCES にないヘッダー経由の SDK 依存も、同じファイルを二度読まずに調べる。
     get_target_property(sources NorvesStoreDomain SOURCES)
     string(ASCII 239 187 191 store_utf8_bom)
-    foreach(source IN LISTS sources)
-        if(NOT IS_ABSOLUTE "${source}")
-            set(source "${source_dir}/${source}")
+    set(visited "")
+    while(sources)
+        list(POP_FRONT sources source)
+        get_filename_component(source "${source}" REALPATH BASE_DIR "${source_dir}")
+        string(TOLOWER "${source}" source_key)
+        if(source_key IN_LIST visited)
+            continue()
         endif()
+        list(APPEND visited "${source_key}")
+
         file(READ "${source}" store_source_text)
         string(TOLOWER "${store_source_text}" store_source_lower)
-        if(store_source_lower MATCHES "(^|^${store_utf8_bom}|\n)[ \t]*#[ \t]*include[ \t]*[<\"](steam/|steam_api|isteam|eos_|galaxy/)")
-            string(APPEND violations "\n  SOURCES=${source} (ストア SDK の include)")
-        endif()
+        string(REGEX REPLACE "^${store_utf8_bom}" "" store_source_lower "${store_source_lower}")
+        string(REGEX MATCHALL
+            "\n[ \t]*#[ \t]*include(_next)?[ \t]*(\"[^\"\r\n]*\"|<[^>\r\n]*>|[a-z_][a-z0-9_]*)?"
+            directives "\n${store_source_lower}")
+        foreach(directive IN LISTS directives)
+            # マクロでは取り込むファイルを構成時に特定できない。
+            if(NOT directive MATCHES "[\"<](.+)[\">]$")
+                string(STRIP "${directive}" directive)
+                string(APPEND violations "\n  SOURCES=${source} (取り込み先が不明な include: ${directive})")
+                continue()
+            endif()
+
+            # SDK 名は途中のディレクトリ名とヘッダー名のどちらでも検出する。
+            string(REPLACE "\\" "/" include_path "${CMAKE_MATCH_1}")
+            string(REPLACE "/" ";" parts "${include_path}")
+            foreach(part IN LISTS parts)
+                if(part MATCHES "steam|^eos($|_|sdk)|galaxy")
+                    string(APPEND violations "\n  SOURCES=${source} (ストア SDK の include: ${include_path})")
+                    break()
+                endif()
+            endforeach()
+
+            foreach(root IN ITEMS Public Private)
+                set(header "${source_dir}/${root}/${include_path}")
+                if(EXISTS "${header}" AND NOT IS_DIRECTORY "${header}")
+                    list(APPEND sources "${header}")
+                endif()
+            endforeach()
+        endforeach()
         if(store_source_lower MATCHES "#[ \t]*pragma[ \t]+comment[ \t]*[(][ \t]*lib")
             string(APPEND violations "\n  SOURCES=${source} (#pragma comment(lib))")
         endif()
-    endforeach()
+    endwhile()
 
     if(NOT violations STREQUAL "")
         message(FATAL_ERROR
