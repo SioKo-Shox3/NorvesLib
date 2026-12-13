@@ -35,6 +35,36 @@ namespace NorvesLib::Core::Rendering
             return {reinterpret_cast<const uint8_t *>(text.data()), text.size()};
         }
 
+        void EnsureTrailingSeparator(String &directory)
+        {
+            if (!directory.empty() && directory.back() != '/' && directory.back() != '\\')
+            {
+                directory += '/';
+            }
+        }
+
+        bool HasJsonExtension(const String &path)
+        {
+            constexpr char lower[] = ".json";
+            constexpr char upper[] = ".JSON";
+            constexpr size_t length = sizeof(lower) - 1;
+            if (path.size() < length)
+            {
+                return false;
+            }
+
+            const size_t start = path.size() - length;
+            for (size_t i = 0; i < length; ++i)
+            {
+                const char c = path[start + i];
+                if (c != lower[i] && c != upper[i])
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
 #ifdef _WIN32
         String WideToString(const wchar_t *text)
         {
@@ -51,6 +81,12 @@ namespace NorvesLib::Core::Rendering
     void ShaderManager::SetLoadOptions(const ShaderLoadOptions &options)
     {
         m_LoadOptions = options;
+        String &path = m_LoadOptions.RecordManifestPath;
+        if (!path.empty() && !HasJsonExtension(path))
+        {
+            NORVES_LOG_WARNING_F("ShaderManager", "RecordManifestPath の拡張子が .json ではないため、この指定を無視します: %s", path.c_str());
+            path.clear();
+        }
     }
 
     ShaderLoadOptions ShaderManager::ReadLoadOptionsFromProcessCommandLine()
@@ -81,6 +117,12 @@ namespace NorvesLib::Core::Rendering
                 if (path.empty())
                 {
                     NORVES_LOG_WARNING("ShaderManager", "--record-shader-manifest の記録先が空のため、この指定を無視します");
+                }
+                else if (!HasJsonExtension(path))
+                {
+                    NORVES_LOG_WARNING_F("ShaderManager",
+                                         "--record-shader-manifest の記録先の拡張子が .json ではないため、この指定を無視します: %s",
+                                         path.c_str());
                 }
                 else
                 {
@@ -118,15 +160,7 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        // 末尾にスラッシュがなければ追加
-        if (!m_ShaderDirectory.empty())
-        {
-            char lastChar = m_ShaderDirectory.back();
-            if (lastChar != '/' && lastChar != '\\')
-            {
-                m_ShaderDirectory += '/';
-            }
-        }
+        EnsureTrailingSeparator(m_ShaderDirectory);
 
         const auto fingerprint = m_Compiler->GetFingerprint();
         m_Toolchain = fingerprint.Toolchain;
@@ -136,14 +170,27 @@ namespace NorvesLib::Core::Rendering
 
         InitializeDiskCache();
         LoadBundle();
-        if (m_LoadOptions.bBundleRequired && !m_Bundle)
-        {
-            NORVES_LOG_ERROR("ShaderManager", "必須のシェーダーバンドルを使用できません");
-        }
 
         m_bInitialized = true;
         NORVES_LOG_INFO("ShaderManager", "シェーダーのディレクトリを設定して初期化しました: %s", m_ShaderDirectory.c_str());
         return true;
+    }
+
+    void ShaderManager::SetShaderDirectory(const String &directory)
+    {
+        m_ShaderDirectory = directory;
+        EnsureTrailingSeparator(m_ShaderDirectory);
+        if (!m_bInitialized)
+        {
+            return;
+        }
+
+        ClearCache();
+        if (m_LoadOptions.BundlePath.empty())
+        {
+            m_Bundle.reset();
+            LoadBundle();
+        }
     }
 
     void ShaderManager::InitializeDiskCache()
@@ -169,6 +216,15 @@ namespace NorvesLib::Core::Rendering
     }
 
     void ShaderManager::LoadBundle()
+    {
+        TryLoadBundle();
+        if (m_LoadOptions.bBundleRequired && !m_Bundle)
+        {
+            NORVES_LOG_ERROR("ShaderManager", "必須のシェーダーバンドルを使用できません");
+        }
+    }
+
+    void ShaderManager::TryLoadBundle()
     {
         const String path = m_LoadOptions.BundlePath.empty() ? m_ShaderDirectory + "shaders.nvspv" : m_LoadOptions.BundlePath;
         if (!Platform::FileExists(path))

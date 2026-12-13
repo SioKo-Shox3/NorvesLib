@@ -15728,3 +15728,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 見た目は変わらない見込み。焼いたバンドルを `GetShaderRoot()` の下に置き、`fragmentStoresAndAtomics` のある GPU で起動しても、ランチャーと Rendering3DTest のログが `SHADER_LOAD stage=shader_bundle_hit` になること。`--shader-bundle-required` でも初期化に失敗しないこと。
 - Next: G19-GR106-PIPELINE-CACHE。
 - Notes: バンドルは 8 通りを持つので約 9.4 MB になった（定義の無い 1 通りだけのときは約 4.1 MB）。`neural_material_decode.slang` は Slang SDK の無い環境なので今も飛ばしている（Slang での変換は未確認）。`GrassPass.cpp` の自前の ShaderManager 2 つは `SetLoadOptions` を呼ばないので、記録と `--shader-bundle-required` が効かない（バンドルとディスクのキャッシュは既定で使う）。変体の選び方と記録先のディレクトリの作成は、Game を起動して確かめてはいない。
+- U13 SetShaderDirectory でバンドルとメモリのキャッシュを替え、記録先は拡張子 .json だけを受ける: 着地(直し 0 回)

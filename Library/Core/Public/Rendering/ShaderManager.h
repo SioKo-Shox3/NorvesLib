@@ -28,7 +28,7 @@ namespace NorvesLib::Core::Rendering
     {
         /** @brief バンドルにないシェーダーの読み込みを失敗にする。 */
         bool bBundleRequired = false;
-        /** @brief 開発ビルドで要求されたシェーダーの一覧を書き出すパス。空なら記録しない。 */
+        /** @brief 開発ビルドで要求されたシェーダーの一覧を書き出す .json ファイルのパス。空なら記録しない。 */
         String RecordManifestPath;
         /** @brief 空ならシェーダーディレクトリの shaders.nvspv を使う。 */
         String BundlePath;
@@ -120,9 +120,12 @@ namespace NorvesLib::Core::Rendering
         const String &GetShaderDirectory() const { return m_ShaderDirectory; }
 
         /**
-         * @brief シェーダーベースディレクトリを変更
+         * @brief シェーダーの読み込み先を変更し、空でないパスの末尾に区切りがなければ / を補う。
+         *
+         * 初期化前はパスだけを設定する。初期化後はメモリ上のキャッシュを消し、
+         * 新しいディレクトリで shaders.nvspv を探し直す。BundlePath で指定したバンドルは保持する。
          */
-        void SetShaderDirectory(const String &directory) { m_ShaderDirectory = directory; }
+        void SetShaderDirectory(const String &directory);
 
     private:
         /** @brief キャッシュエントリ */
@@ -144,6 +147,7 @@ namespace NorvesLib::Core::Rendering
 
         void InitializeDiskCache();
         void LoadBundle();
+        void TryLoadBundle();
         LoadResult LoadFromSource(const String &filename, RHI::ShaderDesc &desc, bool bReload) const;
         bool ReloadCachedShader(CachedShader &cached);
 
