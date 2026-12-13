@@ -13951,3 +13951,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done(run 20261130-155224): 盤面の再開(評価者の枠切れで作業中に戻った)を受け、作業単位 U1〜U8 が全部着地済みで、書き換えた done-when の box の規則(2 本の固有値が近い組は断面を 0〜89° の 1° 刻みで回して投影面積が最小の向き、3 本とも近いときは固有軸の箱と軸平行の箱の体積の小さい方、同じなら軸平行)と寸法の下限(0 への退化のときだけ)が `Tools/AssetCook/CollisionFitter.cpp` の `RefinePcaBoxAxes`・`FitBox`・`FitOrientedBox` にあることを確かめた。コードの変更はない。
 - 証拠(run 20261130-155224): 最後の単位の確かめ `iter1-G17-GR81-FIT-CORE-U8-verify.txt`(run 20261130-120254)で `cmake --build build --config Debug --target AssetCook -- /m:1` が終了コード 0、`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。verify の ctest の行は試験を作らない決まりにより回していない。
 - Next: なし(この項目は完了)。
+- U3 書き込みの落ち着きを待つファイル変更の監視 FileChangeWatcher と、TextAssetReloadTracker との判定の共有(U1 の切り直し): 着地(直し 0 回)
