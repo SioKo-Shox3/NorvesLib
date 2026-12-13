@@ -1068,35 +1068,92 @@ namespace NorvesLib::Core::Component
 
     bool SkinnedMeshComponent::TryGetJointWorldTransform(uint32_t index, Math::Transform& outTransform) const
     {
-        Math::Matrix4x4 matrix;
-        if (!TryGetJointWorldMatrix(index, matrix)) return false;
-        // EngineのCreateWorldRowVectorは列ごとのscale。Sampler局所行列の行scaleと区別する。
-        Math::Matrix4x4 rotation = Math::Matrix4x4::Identity;
-        float scales[3]{};
-        for (size_t column = 0; column < 3; ++column)
+        const Entity* owner = GetOwner();
+        Math::Matrix4x4 model;
+        if (!owner || !TryGetJointModelMatrix(index, model))
         {
-            const double x = matrix.m[0][column], y = matrix.m[1][column], z = matrix.m[2][column];
-            scales[column] = static_cast<float>(std::sqrt(x*x + y*y + z*z));
-            if (!std::isfinite(scales[column]) || scales[column] <= Math::Constants::EPSILON) return false;
-            for (size_t row = 0; row < 3; ++row) rotation.m[row][column] = matrix.m[row][column] / scales[column];
+            return false;
         }
-        const float determinant = rotation.m00 * (rotation.m11*rotation.m22 - rotation.m12*rotation.m21) -
-            rotation.m01 * (rotation.m10*rotation.m22 - rotation.m12*rotation.m20) +
-            rotation.m02 * (rotation.m10*rotation.m21 - rotation.m11*rotation.m20);
-        if (std::fabs(determinant - 1.0f) > 1e-4f) return false;
-        Math::Quaternion quaternion = Math::QuaternionUtils::FromRotationMatrix(rotation);
-        const float length = std::sqrt(quaternion.x*quaternion.x + quaternion.y*quaternion.y +
-            quaternion.z*quaternion.z + quaternion.w*quaternion.w);
-        if (!std::isfinite(length) || length <= Math::Constants::EPSILON) return false;
-        quaternion = Math::Quaternion(quaternion.x/length, quaternion.y/length, quaternion.z/length, quaternion.w/length);
-        const Math::Transform result(matrix.GetTranslationRow(), quaternion,
-            Math::Vector3(scales[0], scales[1], scales[2]));
-        const auto reconstructed = Math::MatrixUtils::CreateWorldRowVector(result.position, result.rotation, result.scale);
-        for (size_t row = 0; row < 4; ++row)
-            for (size_t column = 0; column < 4; ++column)
-                if (std::fabs(reconstructed.m[row][column] - matrix.m[row][column]) >
-                    1e-5f * std::fmax(1.0f, std::fabs(matrix.m[row][column]))) return false;
-        outTransform = result;
+
+        // モデル行列の各行から拡縮を除くと回転行列の転置が残る。四元数の共役で関節の向きに戻す。
+        const auto rowLength = [&model](size_t row)
+        {
+            const double x = model.m[row][0], y = model.m[row][1], z = model.m[row][2];
+            return static_cast<float>(std::sqrt(x * x + y * y + z * z));
+        };
+        const auto validScale = [](const Math::Vector3& scale)
+        {
+            return std::isfinite(scale.x) && scale.x > Math::Constants::EPSILON &&
+                   std::isfinite(scale.y) && scale.y > Math::Constants::EPSILON &&
+                   std::isfinite(scale.z) && scale.z > Math::Constants::EPSILON;
+        };
+        const Math::Vector3 jointScale(rowLength(0), rowLength(1), rowLength(2));
+        if (!validScale(jointScale))
+        {
+            return false;
+        }
+        const auto rotation = Math::MatrixUtils::ExtractRotationRowVector(model, jointScale);
+        if (std::fabs(Math::MatrixUtils::Determinant(rotation) - 1.0f) > 1e-4f)
+        {
+            return false;
+        }
+
+        const auto rotationLength = [](const Math::Quaternion& q)
+        {
+            return std::sqrt(double(q.x) * q.x + double(q.y) * q.y + double(q.z) * q.z + double(q.w) * q.w);
+        };
+        const auto tryNormalize = [&rotationLength](Math::Quaternion& q)
+        {
+            const double length = rotationLength(q);
+            if (!std::isfinite(length) || length == 0.0)
+            {
+                return false;
+            }
+            q = {float(q.x / length), float(q.y / length), float(q.z / length), float(q.w / length)};
+            return true;
+        };
+        Math::Quaternion jointRotation =
+            Math::QuaternionUtils::Conjugate(Math::QuaternionUtils::FromRotationMatrix(rotation));
+        if (!tryNormalize(jointRotation))
+        {
+            return false;
+        }
+
+        // 関節のモデル行列自体にせん断がある場合は、位置・回転・拡縮から元の行列を再構成できない。
+        const auto reconstructed =
+            Math::MatrixUtils::CreateWorldRowVector(model.GetTranslationRow(), jointRotation, jointScale);
+        for (size_t i = 0; i < 16; ++i)
+        {
+            const float value = model.values[i];
+            const float error = std::fabs(reconstructed.values[i] - value);
+            if (!std::isfinite(error) || error > 1e-5f * std::fmax(1.0f, std::fabs(value)))
+            {
+                return false;
+            }
+        }
+
+        // 所有者の非一様な拡縮と関節の回転でワールド行列にせん断が生じることがある。
+        // 位置はその行列から取り、回転と拡縮は Entity の親子と同じ規則で合成する。
+        const Math::Transform ownerWorld = owner->GetWorldTransform();
+        const double ownerRotationLength = rotationLength(ownerWorld.rotation);
+        if (!validScale(ownerWorld.scale) || !std::isfinite(ownerRotationLength) || ownerRotationLength == 0.0)
+        {
+            return false;
+        }
+        Math::Matrix4x4 world;
+        if (!TryGetJointWorldMatrix(index, world))
+        {
+            return false;
+        }
+        Math::Quaternion worldRotation = ownerWorld.rotation * jointRotation;
+        const Math::Vector3 worldScale(ownerWorld.scale.x * jointScale.x, ownerWorld.scale.y * jointScale.y,
+                                       ownerWorld.scale.z * jointScale.z);
+        if (!tryNormalize(worldRotation) || !std::isfinite(worldScale.x) ||
+            !std::isfinite(worldScale.y) || !std::isfinite(worldScale.z))
+        {
+            return false;
+        }
+        outTransform = Math::Transform(world.GetTranslationRow(), worldRotation, worldScale);
         return true;
     }
 
