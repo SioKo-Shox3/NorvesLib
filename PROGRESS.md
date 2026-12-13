@@ -15703,3 +15703,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
 - U34 自分と対象の体のコライダーを子 Entity の分まで集め、視線の遮りと騒音の持ち主の判定から外す: 着地(直し 0 回)
 - U35 アーキタイプの目の高さを知覚者の初期値に反映し、文書を合わせて仕上げのビルドを通す: 着地(直し 0 回)
+- Done: G13-GR24-PERCEPTION-SERVICE（評価者の残り 2 件）。(1) 知覚者と刺激源の体のコライダーを所有 Entity と子孫の Entity から集め（別の知覚者・刺激源を持つ子孫は別の体）、視線のレイは自分の体を無視し、対象の体に当たれば見える扱いにした。騒音の `SourceCollider` は体のどのコライダーでも持ち主を引け、自分の体から出た音は聞かない。上の「要起票: 視線の判定が先頭のコライダーだけ」はこれで解消。(2) アーキタイプの JSON に任意の `perception.eyeHeight` を足し、`PerceiverComponent::ArchetypePath` を指定すると、記憶を作る最初の固定歩とパスが変わった歩に `EyeHeight` へ反映する。無ければ既定の 0.7 m。仕上げの `cmake --build build --config Debug --target Game -- /m:1` は exit 0（`.harness/relay/G13-GR24-PERCEPTION-SERVICE.verify/verify-1.txt`）。試験と起動は決まりどおり回していない。
+- Notes: 採った判断と限界。知覚者の `ArchetypePath` は操舵の Component とは別に指定する（知覚の側から操舵を読まない）。既存の `Assets/AI/Archetypes` のデータには目の高さを足していない（paths の外）。自分の体のコライダーが 4 個を超えると一部は撃ち直しで外し、撃ち直しは 4 回まで（それでも自分に当たれば見える扱い）。撃ち直しのレイは歩の予算の見積もりに入らない。人が見るときの見どころ: `--ai-perception-smoke` で、伏せ 8 m は未検知・立つと検知、風下 20 m は嗅覚で検知・風上は未検知（起動の確かめは G13-GR22-AI-SMOKE-CHECK）。
+- Next: ランナーの評価者の反証。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
