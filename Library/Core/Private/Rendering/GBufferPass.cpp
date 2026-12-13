@@ -5,6 +5,7 @@
 #include "Rendering/PuddleSurfaceParams.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/VertexAnimation.h"
+#include "Rendering/VertexLayout.h"
 #include "Rendering/ViewClearance.h"
 #include "Rendering/SharedResourceRegistry.h"
 #include "Rendering/SceneView.h"
@@ -82,6 +83,25 @@ namespace NorvesLib::Core::Rendering
                                            : kStandardGBufferProgramId;
         }
 
+        bool HasGBufferVertexExtras(const ViewRenderContext& context, const DrawCommand& command)
+        {
+            if (command.Draw.PayloadKind == DrawPayloadKind::Skinned)
+            {
+                // 事前準備では Prepared がまだないため、同じフレームの資産を参照する。
+                const auto* leases = context.SnapshotSkinnedMeshFrameLeases;
+                if (!leases || command.Skinned.FrameLeaseIndex >= leases->size())
+                {
+                    return false;
+                }
+                const auto& lease = (*leases)[command.Skinned.FrameLeaseIndex];
+                return lease && lease->AssetLease && lease->AssetLease->HasVertexExtras();
+            }
+            const auto* meshes = context.Resources.Meshes;
+            const auto* gpuData = meshes && command.Draw.PayloadKind == DrawPayloadKind::Mesh
+                                      ? meshes->GetGPUData(command.Draw.MeshHandle) : nullptr;
+            return gpuData && gpuData->ExtraVertexBuffer;
+        }
+
         float ResolveGBufferDrawOpacity(const DrawCommand& command)
         {
             return command.Draw.PayloadKind == DrawPayloadKind::Skinned ? command.Skinned.Opacity : 1.0f;
@@ -91,6 +111,44 @@ namespace NorvesLib::Core::Rendering
             return IsGBufferOverlayDrawCommand(command, material);
         }
     } // namespace
+
+    bool AppendMeshVertexExtraInput(RHI::GraphicsPipelineDesc& desc)
+    {
+        const VertexLayout layout = VertexLayout::CreateMeshVertexExtraStream();
+        Container::FixedArray<RHI::VertexAttributeDesc, 3> attributes;
+        if (layout.ElementCount != attributes.size())
+        {
+            return false;
+        }
+        for (uint32_t i = 0; i < layout.ElementCount; ++i)
+        {
+            const VertexElement& element = layout.Elements[i];
+            auto& attribute = attributes[i];
+            attribute.location = 3 + i;
+            attribute.binding = element.BufferSlot;
+            attribute.offset = element.Offset;
+            switch (element.Format)
+            {
+            case VertexFormat::Half4:
+                attribute.format = RHI::Format::R16G16B16A16_FLOAT;
+                break;
+            case VertexFormat::UByte4N:
+                attribute.format = RHI::Format::R8G8B8A8_UNORM;
+                break;
+            case VertexFormat::Half2:
+                attribute.format = RHI::Format::R16G16_FLOAT;
+                break;
+            default:
+                return false;
+            }
+        }
+        desc.vertexBindings.push_back({layout.Elements[0].BufferSlot, layout.Stride, RHI::VertexInputRate::Vertex});
+        for (const auto& attribute : attributes)
+        {
+            desc.vertexAttributes.push_back(attribute);
+        }
+        return true;
+    }
 
     bool IsGBufferOverlayDrawCommand(const DrawCommand& command, const MaterialResourceData* material)
     {
@@ -166,6 +224,13 @@ namespace NorvesLib::Core::Rendering
         {
             NORVES_LOG_WARNING("GBufferPass", "段の遷移のシェーダーを読み込めないため、遷移のディザなしで描画します");
         }
+
+        // 拡張用の読み込みに失敗しても、標準のパイプラインは利用できる。
+        m_GBufferExtraVertexShader = context.ShaderMgr->LoadShader("gbuffer_ext.vert", RHI::ShaderStage::Vertex);
+        m_SkinnedGBufferExtraVertexShader = context.ShaderMgr->LoadShader("skinned_gbuffer_ext.vert", RHI::ShaderStage::Vertex);
+        m_GBufferExtraFragmentShader = context.ShaderMgr->LoadShader("gbuffer_ext.frag", RHI::ShaderStage::Pixel);
+        m_GBufferAlphaClipExtraFragmentShader = context.ShaderMgr->LoadShader("gbuffer_alphaclip_ext.frag", RHI::ShaderStage::Pixel);
+        m_GBufferCrossfadeExtraFragmentShader = context.ShaderMgr->LoadShader("gbuffer_crossfade_ext.frag", RHI::ShaderStage::Pixel);
 
         m_bInitialized = true;
 
@@ -420,6 +485,11 @@ namespace NorvesLib::Core::Rendering
         m_GBufferFragmentShader.reset();
         m_GBufferAlphaClipFragmentShader.reset();
         m_GBufferCrossfadeFragmentShader.reset();
+        m_GBufferExtraVertexShader.reset();
+        m_SkinnedGBufferExtraVertexShader.reset();
+        m_GBufferExtraFragmentShader.reset();
+        m_GBufferAlphaClipExtraFragmentShader.reset();
+        m_GBufferCrossfadeExtraFragmentShader.reset();
         m_DefaultWhiteTexture.reset();
         m_DefaultFlatNormalTexture.reset();
         m_DefaultBlackTexture.reset();
@@ -761,7 +831,7 @@ namespace NorvesLib::Core::Rendering
                         : nullptr;
                 GetGBufferPipeline(context, materialData, command.Draw.PayloadKind == DrawPayloadKind::Skinned,
                                    ResolveGBufferDrawOpacity(command), command.Draw.bLodCrossfade,
-                                   ResolveGBufferProgramOverride(command));
+                                   HasGBufferVertexExtras(context, command), ResolveGBufferProgramOverride(command));
             }
             PrepareConstantMaterialTextures(context);
             m_bConstantTexturesPrepared = true;
@@ -917,7 +987,7 @@ namespace NorvesLib::Core::Rendering
             {
                 GetGBufferPipeline(context, material, command.Draw.PayloadKind == DrawPayloadKind::Skinned,
                                    ResolveGBufferDrawOpacity(command), command.Draw.bLodCrossfade,
-                                   ResolveGBufferProgramOverride(command));
+                                   HasGBufferVertexExtras(context, command), ResolveGBufferProgramOverride(command));
             }
         }
         PrepareConstantMaterialTextures(context, true);
@@ -1528,7 +1598,8 @@ namespace NorvesLib::Core::Rendering
                     {
                         continue;
                     }
-                    drawCommand.Pipeline = GetGBufferPipeline(context, materialData, false, 1.0f, cmd.Draw.bLodCrossfade);
+                    drawCommand.Pipeline = GetGBufferPipeline(context, materialData, false, 1.0f, cmd.Draw.bLodCrossfade,
+                                                              HasGBufferVertexExtras(context, cmd));
                 }
                 if (!drawCommand.Pipeline)
                 {
@@ -2160,7 +2231,7 @@ namespace NorvesLib::Core::Rendering
 
     RHI::PipelinePtr GBufferPass::GetGBufferPipeline(const ViewRenderContext& context,
                                                      const MaterialResourceData* material,
-                                                     bool bSkinned, float opacity, bool bLodCrossfade,
+                                                     bool bSkinned, float opacity, bool bLodCrossfade, bool bVertexExtra,
                                                      GBufferProgramId programOverride, bool* outUsingProgramOverride)
     {
         if (outUsingProgramOverride)
@@ -2178,10 +2249,11 @@ namespace NorvesLib::Core::Rendering
 #endif
         GBufferPipelineKey key = MakeGBufferPipelineKey(
             m_SceneView || programOverride != kStandardGBufferProgramId ? material : nullptr,
-            bSkinned, bWireframe, opacity);
+            bSkinned, bWireframe, opacity, bVertexExtra);
         if (programOverride != kStandardGBufferProgramId)
         {
             key.Program = programOverride;
+            key.bVertexExtra = false;
         }
         if (bLodCrossfade && key.Program == kStandardGBufferProgramId && !key.bAlphaClip)
         {
@@ -2193,6 +2265,11 @@ namespace NorvesLib::Core::Rendering
             if (!pipeline && key.Program != kStandardGBufferProgramId)
             {
                 key.Program = kStandardGBufferProgramId;
+                pipeline = m_Pipelines.Find(key);
+            }
+            if (!pipeline && key.bVertexExtra)
+            {
+                key.bVertexExtra = false;
                 pipeline = m_Pipelines.Find(key);
             }
             if (!pipeline && key.bAlphaClip)
@@ -2231,9 +2308,10 @@ namespace NorvesLib::Core::Rendering
                 const char* cull = pipelineKey.Cull == RHI::CullMode::Back
                                        ? "back"
                                        : (pipelineKey.Cull == RHI::CullMode::Front ? "front" : "none");
-                NORVES_LOG_INFO("GBufferPass", "GBufferPipelineCreated program=%s skinned=%u polygon=%s cull=%s alphaClip=%u total=%u",
+                NORVES_LOG_INFO("GBufferPass", "GBufferPipelineCreated program=%s skinned=%u polygon=%s cull=%s alphaClip=%u ext=%u total=%u",
                                 programName, static_cast<uint32_t>(pipelineKey.bSkinned), polygon, cull,
-                                static_cast<uint32_t>(pipelineKey.bAlphaClip), m_Pipelines.GetCreatedCount());
+                                static_cast<uint32_t>(pipelineKey.bAlphaClip), static_cast<uint32_t>(pipelineKey.bVertexExtra),
+                                m_Pipelines.GetCreatedCount());
             }
             return pipeline;
         };
@@ -2241,6 +2319,11 @@ namespace NorvesLib::Core::Rendering
         if (!pipeline && key.Program != kStandardGBufferProgramId)
         {
             key.Program = kStandardGBufferProgramId;
+            pipeline = getOrCreate(key);
+        }
+        if (!pipeline && key.bVertexExtra)
+        {
+            key.bVertexExtra = false;
             pipeline = getOrCreate(key);
         }
         if (!pipeline && key.bAlphaClip)
@@ -2282,14 +2365,27 @@ namespace NorvesLib::Core::Rendering
         // GBuffer用パイプライン作成（初回のみ、またはレンダーパス変更時）
         // ========================================
         RHI::GraphicsPipelineDesc pipelineDesc;
-        pipelineDesc.vertexShader = shaders ? (key.bSkinned ? shaders->SkinnedVertex : shaders->Vertex)
-                                           : (key.bSkinned ? m_SkinnedGBufferVertexShader : m_GBufferVertexShader);
-        // プログラム材質の切り抜きはプログラムの責任。標準材質は切り抜き、段の遷移の順で変種を選ぶ。
-        pipelineDesc.pixelShader = shaders ? shaders->Fragment
-                                          : (key.bAlphaClip ? m_GBufferAlphaClipFragmentShader
-                                                            : (key.bLodCrossfade ? m_GBufferCrossfadeFragmentShader
-                                                                                 : m_GBufferFragmentShader));
-        if (!pipelineDesc.pixelShader)
+        if (shaders)
+        {
+            // 独自プログラムの切り抜きはプログラム側で行う。
+            pipelineDesc.vertexShader = key.bSkinned ? shaders->SkinnedVertex : shaders->Vertex;
+            pipelineDesc.pixelShader = shaders->Fragment;
+        }
+        else if (key.bVertexExtra)
+        {
+            pipelineDesc.vertexShader = key.bSkinned ? m_SkinnedGBufferExtraVertexShader : m_GBufferExtraVertexShader;
+            pipelineDesc.pixelShader = key.bAlphaClip ? m_GBufferAlphaClipExtraFragmentShader
+                                       : key.bLodCrossfade ? m_GBufferCrossfadeExtraFragmentShader
+                                                           : m_GBufferExtraFragmentShader;
+        }
+        else
+        {
+            pipelineDesc.vertexShader = key.bSkinned ? m_SkinnedGBufferVertexShader : m_GBufferVertexShader;
+            pipelineDesc.pixelShader = key.bAlphaClip ? m_GBufferAlphaClipFragmentShader
+                                       : key.bLodCrossfade ? m_GBufferCrossfadeFragmentShader
+                                                           : m_GBufferFragmentShader;
+        }
+        if (!pipelineDesc.vertexShader || !pipelineDesc.pixelShader)
         {
             return nullptr;
         }
@@ -2325,6 +2421,11 @@ namespace NorvesLib::Core::Rendering
         texCoordAttr.format = RHI::Format::R32G32_FLOAT;
         texCoordAttr.offset = sizeof(float) * 6;
         pipelineDesc.vertexAttributes.push_back(texCoordAttr);
+
+        if (key.bVertexExtra && !AppendMeshVertexExtraInput(pipelineDesc))
+        {
+            return nullptr;
+        }
 
         // ラスタライザ
         pipelineDesc.rasterState.polygonMode = key.Polygon;
@@ -2460,6 +2561,7 @@ namespace NorvesLib::Core::Rendering
                 : nullptr;
         bool bUsingFurProgram = false;
         outCommand.Pipeline = GetGBufferPipeline(context, material, true, source.Skinned.Opacity, false,
+                                                 prepared.ExtraVertexBuffer != nullptr,
                                                  ResolveGBufferProgramOverride(source), &bUsingFurProgram);
         // 殻数は GBuffer の写しだけに設定する。標準へ落ちたときは体の面の UBO と束縛へ戻す。
         outCommand.Skinned.ShellCount = 1u;

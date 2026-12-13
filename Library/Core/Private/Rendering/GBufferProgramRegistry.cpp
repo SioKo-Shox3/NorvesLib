@@ -32,7 +32,8 @@ namespace NorvesLib::Core::Rendering
         return id == kStandardGBufferProgramId ? 1u : id;
     }
 
-    GBufferPipelineKey MakeGBufferPipelineKey(const MaterialResourceData* material, bool bSkinned, bool bWireframe, float opacity)
+    GBufferPipelineKey MakeGBufferPipelineKey(const MaterialResourceData* material, bool bSkinned, bool bWireframe,
+                                             float opacity, bool bVertexExtra)
     {
         GBufferPipelineKey key;
         key.Program = material ? material->ProgramId : kStandardGBufferProgramId;
@@ -42,6 +43,7 @@ namespace NorvesLib::Core::Rendering
                          IsSkinnedGhostOpacity(opacity);
         key.Polygon = bWireframe ? RHI::PolygonMode::Line : RHI::PolygonMode::Fill;
         key.bSkinned = bSkinned;
+        key.bVertexExtra = bVertexExtra && key.Program == kStandardGBufferProgramId;
         return key;
     }
 

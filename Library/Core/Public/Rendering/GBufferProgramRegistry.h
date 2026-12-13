@@ -42,6 +42,7 @@ namespace NorvesLib::Core::Rendering
         RHI::PolygonMode Polygon = RHI::PolygonMode::Fill;
         bool bSkinned = false;
         bool bLodCrossfade = false; ///< 段の遷移のディザの変種（gbuffer_crossfade.frag）。
+        bool bVertexExtra = false; ///< 標準プログラムで第 2 頂点ストリームを読む。
 
         bool operator==(const GBufferPipelineKey& other) const = default;
 
@@ -56,7 +57,9 @@ namespace NorvesLib::Core::Rendering
                 hash = (hash ^ static_cast<uint32_t>(key.bAlphaClip)) * prime;
                 hash = (hash ^ static_cast<uint32_t>(key.Polygon)) * prime;
                 hash = (hash ^ static_cast<uint32_t>(key.bSkinned)) * prime;
-                hash = (hash ^ static_cast<uint32_t>(key.bLodCrossfade)) * prime;
+                const uint32_t flags = static_cast<uint32_t>(key.bLodCrossfade) |
+                                       (static_cast<uint32_t>(key.bVertexExtra) << 1);
+                hash = (hash ^ flags) * prime;
                 return static_cast<size_t>(hash);
             }
         };
@@ -92,7 +95,8 @@ namespace NorvesLib::Core::Rendering
     bool RequiresGBufferOverlay(const MaterialResourceData* material, float opacity = 1.0f);
 
     /** @brief 材質と描画の種類から鍵を作る。不透明度が 1 未満なら残像として Hash で切り抜くパイプラインを選ぶ。 */
-    GBufferPipelineKey MakeGBufferPipelineKey(const MaterialResourceData* material, bool bSkinned, bool bWireframe, float opacity = 1.0f);
+    GBufferPipelineKey MakeGBufferPipelineKey(const MaterialResourceData* material, bool bSkinned, bool bWireframe,
+                                             float opacity = 1.0f, bool bVertexExtra = false);
 
     /** @brief 描画スレッド専用のパイプライン表。失敗も Clear まで記憶し、ロックは行わない。 */
     template <typename Pipeline>

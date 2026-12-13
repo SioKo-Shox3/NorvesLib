@@ -15705,3 +15705,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 通常のメッシュの拡張の頂点のデータと GPU のバッファ: 着地(直し 0 回)
 - U2 スキンの拡張の頂点を描画の資産と GPU のバッファへ渡す: 着地(直し 0 回)
 - U3 拡張の頂点を読む GBuffer の頂点・断片シェーダー: 着地(直し 0 回)
+- U8 GBuffer の鍵・頂点入力・slot 1 の束縛をつなぐ（U4 の差分を当て直す）: 着地(直し 0 回)
