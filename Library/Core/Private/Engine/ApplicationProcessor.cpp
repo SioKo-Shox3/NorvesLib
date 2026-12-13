@@ -1747,6 +1747,7 @@ namespace NorvesLib::Core::Engine
             {
                 GEngine->GetDeterministicCapture().Enable();
                 m_FixedFrameClock.SetStepNanoseconds(DeterministicCapture::FixedDeltaNanoseconds);
+                m_FrameClock->ResetFixedTimeline();
                 if (bFixedFrameDelta)
                 {
                     LOG_WARNING("ApplicationProcessor runtime option --fixed-frame-dt は --capture-deterministic の 1/60 秒を優先するため無視する");
@@ -1764,6 +1765,7 @@ namespace NorvesLib::Core::Engine
         if (!bCaptureDeterministic && bFixedFrameDelta)
         {
             m_FixedFrameClock.SetStep(fixedFrameNumeratorNanoseconds, fixedFrameDenominator);
+            m_FrameClock->ResetFixedTimeline();
         }
 
         // 撮影はアセットの読み込みが落ち着いた後の画面を取る。描画フレーム数の指定が無ければ既定値を使う。
@@ -2154,6 +2156,7 @@ namespace NorvesLib::Core::Engine
         m_LastFrameTimeNanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
         m_FixedFrameClock.Reset();
+        m_FrameClock->ResetFixedTimeline();
         if (GEngine)
         {
             GEngine->GetInputMapper().CancelAll();
@@ -2489,6 +2492,7 @@ namespace NorvesLib::Core::Engine
              m_FixedFrameClock.GetStepDenominator() != 1))
         {
             m_FixedFrameClock.SetStepNanoseconds(DeterministicCapture::FixedDeltaNanoseconds);
+            m_FrameClock->ResetFixedTimeline();
         }
         const int64_t rawDeltaNanoseconds = AcquireFrameDeltaNanoseconds();
         const float deltaTime = ClampVariableDeltaTime(rawDeltaNanoseconds);
@@ -2625,7 +2629,8 @@ namespace NorvesLib::Core::Engine
                         if (m_FixedFrameClock.IsEnabled() && !bDeterministicCapture)
                         {
                             renderWorld.SetFixedFrameTime(
-                                m_FixedFrameClock.GetDeltaSeconds(), m_FixedFrameClock.GetTotalSeconds());
+                                m_FrameClock->GetFixedTimelineDeltaSeconds(m_FixedFrameClock),
+                                m_FrameClock->GetFixedTimelineTotalSeconds(m_FixedFrameClock));
                         }
                         renderWorld.BeginFrame();
                     }
@@ -3103,7 +3108,7 @@ namespace NorvesLib::Core::Engine
         }
 #endif
 #if NORVES_ENABLE_STATS
-        NorvesLib::Debug::StatsManager::Get().GetRenderingStats().FixedStepDroppedStepsTotal = report.TotalDroppedSteps;
+        NorvesLib::Debug::StatsManager::Get().SetFixedStepDroppedStepsTotal(report.TotalDroppedSteps);
 #endif
 #else
         (void)result;

@@ -3,6 +3,7 @@
 #include "Container/PointerTypes.h"
 #include "Container/String.h"
 #include "Container/VariableArray.h"
+#include "Debug/DebugConfig.h"
 #include "RHI/RHITypes.h"
 #include "Delegate/Delegate.h"
 #include "Engine/DeterministicCapture.h"
@@ -221,9 +222,11 @@ namespace NorvesLib::Core::Engine
         bool m_HapticsFailureWarned = false;
         uint64_t m_InputFocusConnectionSerial = 0;
         Container::TUniquePtr<FixedStepScheduler> m_FixedStepScheduler;
+#if NORVES_ENABLE_LOGGING || NORVES_ENABLE_STATS
         uint64_t m_FixedStepDroppedTotal = 0;
         int64_t m_FixedStepDropNanosecondsSinceLog = 0;
         bool m_bFixedStepDropLogged = false;
+#endif
         // フレームの段（handler・GameMode・粒子・モジュール・スクリプトの前後処理）。World の段とは別のスケジューラに置く。
         // handler の OnUpdate の中のシーンの切り替えなどが World のスケジューラへ系を登録するので、
         // それを World の段の最中（登録を拒む）に呼ばないため。行は持たない

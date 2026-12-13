@@ -14135,3 +14135,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い。重い場面でフレームが 60 Hz の 8 歩分（約 133 ms）を超えると、ログに `FIXED_STEP_DROPPED` が初回に 1 行、以後は取りこぼしが続く間 5 秒ごとに 1 行出る。ポーズ中は出ない。
 - Next: 録画のファイルと UI は `G18-GR99-INPUT-REPLAY` が `GetLastRawFrameDeltaNanoseconds` で記録し、`BeginFrameDeltaReplay` で再生する。フォーカス復帰・最小化・ロード直後の正当な取りこぼしと性能による取りこぼしの区別は G19 の GR118 で行う。
 - Notes: 試験は作らない・回さない決まりにより、元の done-when (3) の試験（FixedStepPolicyTest・FrameClockReplayTest・DeterminismSmokeTest）と World の状態のハッシュの土台（DeterminismHarness）は作っていない。警告の間引きと、再生の列の終わり・途中の切り替えで固定ステップの余りが保たれることは、ビルドとコードを読んで確かめた。物理の接触の解決が内部のコンテナの順序に依らないか（決定論）は未確認のまま。
+- U4 評価者の差し戻し 3 件を直す（統計の上書きと競合・固定刻みと再生の描画時刻・Release の除外）: 着地(直し 0 回)

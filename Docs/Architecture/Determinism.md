@@ -46,6 +46,13 @@ raw delta は上限で丸める前のフレーム経過時間を指す。
 再生中も毎フレーム計測し、Live に戻ったときに再生中の時間が加わるのを防ぐ。
 時間源を切り替えても、固定ステップの累積の余りと固定刻みの端数は保つ。
 
+固定刻み（`--fixed-frame-dt=`）で再生するときは、再生したフレームの経過時間を描画に渡す。
+固定刻みが有効な間に再生した経過時間を合計し、固定時計の累積に足して描画の累積時刻を求める。
+再生中は固定時計を進めずに端数を保つ。描画の時刻は再生中も進み、固定刻みに戻っても巻き戻らない。
+
+実測（Live）で再生するときはシミュレーションだけが列に従い、描画には壁時計の時刻を使う。
+決定的な撮影（`--capture-deterministic`）では再生中も描画の時刻を 1/60 秒ずつ進める。
+
 記録時は毎フレーム `GetLastRawFrameDeltaNanoseconds` で raw delta をナノ秒単位で読む。
 初期状態、固定更新の周波数、時間倍率、ポーズの条件が同じなら、
 同じ raw delta の列から各フレームの固定ステップの歩数を再現できる。
@@ -53,6 +60,9 @@ raw delta は上限で丸める前のフレーム経過時間を指す。
 
 1 フレームで実行する固定ステップは 60 Hz で 8 歩、120 Hz で 16 歩までとし、超過分は捨てる。
 ポーズ中は取りこぼしを数えない。累計は統計の `RenderingStats::FixedStepDroppedStepsTotal` に記録する。
+ゲームスレッドは `StatsManager::SetFixedStepDroppedStepsTotal` でロックを取って累計を書き込む。
+`UpdateRenderingStats` で描画側の統計を反映するときも、この累計を保つ。
+
 初めて取りこぼしたときに `FIXED_STEP_DROPPED dropped=<n> total=<累計> frame=<n>` を警告ログに出す。
 以後は前回の警告から raw delta の合計が 5 秒以上になり、取りこぼしがあったときに再び警告する。
 警告の間隔は `Library/Core/Private/Engine/FixedStepPolicy.h` で判定する。Release では警告も統計も出さない。

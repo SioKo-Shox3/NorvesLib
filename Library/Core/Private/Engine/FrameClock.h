@@ -21,6 +21,7 @@ namespace NorvesLib::Core::Engine
      *
      * 時間源を切り替えても FixedStepScheduler の累積の余りと FixedFrameClock の端数は保つ。
      * 再生中は固定時計を進めず、切り替え時にどちらもリセットしない。
+     * 固定刻みでの描画には、固定時計の累積に固定刻みが有効な間の再生時間を足した時刻を渡す。
      */
     class FrameClock
     {
@@ -79,6 +80,11 @@ namespace NorvesLib::Core::Engine
                 {
                     m_LastSource = EFrameClockSource::Replay;
                     m_LastDeltaNanoseconds = m_ReplayDeltas[m_ReplayCursor++];
+                    if (fixedClock.IsEnabled())
+                    {
+                        const int64_t remaining = INT64_MAX - m_ReplayedWhileFixedNanoseconds;
+                        m_ReplayedWhileFixedNanoseconds += m_LastDeltaNanoseconds > remaining ? remaining : m_LastDeltaNanoseconds;
+                    }
                     return m_LastDeltaNanoseconds;
                 }
                 EndReplay();
@@ -97,6 +103,31 @@ namespace NorvesLib::Core::Engine
             return m_LastDeltaNanoseconds;
         }
 
+        /// 固定時計のリセット時や刻みの設定時に、描画用に累積した再生時間をゼロに戻す。
+        void ResetFixedTimeline()
+        {
+            m_ReplayedWhileFixedNanoseconds = 0;
+        }
+
+        /// 固定刻みでの描画に使う経過秒数を返す。再生中は直前に再生した値を使う。
+        [[nodiscard]] float GetFixedTimelineDeltaSeconds(const FixedFrameClock& fixedClock) const
+        {
+            if (m_LastSource == EFrameClockSource::Replay)
+            {
+                return static_cast<float>(static_cast<double>(m_LastDeltaNanoseconds) * 1e-9);
+            }
+            return fixedClock.GetDeltaSeconds();
+        }
+
+        /// 固定時計の累積に再生時間を加えた描画時刻を秒単位で返す。
+        [[nodiscard]] double GetFixedTimelineTotalSeconds(const FixedFrameClock& fixedClock) const
+        {
+            // どちらも非負なので、合計が INT64_MAX を超えても符号なし整数に収まる。
+            const uint64_t total = static_cast<uint64_t>(fixedClock.GetTotalNanoseconds()) +
+                                   static_cast<uint64_t>(m_ReplayedWhileFixedNanoseconds);
+            return static_cast<double>(total) * 1e-9;
+        }
+
         [[nodiscard]] EFrameClockSource GetLastSource() const
         {
             return m_LastSource;
@@ -112,5 +143,6 @@ namespace NorvesLib::Core::Engine
         size_t m_ReplayCursor = 0;
         EFrameClockSource m_LastSource = EFrameClockSource::Live;
         int64_t m_LastDeltaNanoseconds = 0;
+        int64_t m_ReplayedWhileFixedNanoseconds = 0;
     };
 } // namespace NorvesLib::Core::Engine
