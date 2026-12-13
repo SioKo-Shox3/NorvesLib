@@ -142,7 +142,7 @@ namespace NorvesLib::Core::Rendering
         }
 
         m_bInitialized = true;
-        NORVES_LOG_INFO("ShaderManager", "Initialized with shader directory: %s", m_ShaderDirectory.c_str());
+        NORVES_LOG_INFO("ShaderManager", "シェーダーのディレクトリを設定して初期化しました: %s", m_ShaderDirectory.c_str());
         return true;
     }
 
@@ -183,11 +183,11 @@ namespace NorvesLib::Core::Rendering
             NORVES_LOG_WARNING_F("ShaderManager", "シェーダーバンドルを読み込めません: %s (%s)", path.c_str(), error.c_str());
             return;
         }
-        if (bundle->GetVariantFingerprint() != m_VariantHash)
+        if (!bundle->HasVariant(m_VariantHash))
         {
             NORVES_LOG_WARNING_F("ShaderManager",
-                                 "シェーダーの変体が異なるためバンドルを使用しません: %s (バンドル=%016llx 実行時=%016llx)",
-                                 path.c_str(), bundle->GetVariantFingerprint(), m_VariantHash);
+                                 "シェーダーの変体が異なるためバンドルを使用しません: %s (バンドルの変体の数=%u 実行時=%016llx)",
+                                 path.c_str(), bundle->GetVariantCount(), m_VariantHash);
             return;
         }
         if (bundle->GetToolchainFingerprint() != m_ToolchainHash)
@@ -197,7 +197,8 @@ namespace NorvesLib::Core::Rendering
                                  path.c_str(), bundle->GetToolchainFingerprint(), m_ToolchainHash);
         }
 
-        NORVES_LOG_INFO_F("ShaderManager", "SHADER_BUNDLE path=%s entries=%u", path.c_str(), bundle->GetEntryCount());
+        NORVES_LOG_INFO_F("ShaderManager", "SHADER_BUNDLE path=%s entries=%u variants=%u",
+                          path.c_str(), bundle->GetEntryCount(), bundle->GetVariantCount());
         m_Bundle = std::move(bundle);
     }
 
@@ -221,7 +222,7 @@ namespace NorvesLib::Core::Rendering
         m_Compiler.reset();
         m_Device = nullptr;
         m_bInitialized = false;
-        NORVES_LOG_INFO("ShaderManager", "Shutdown");
+        NORVES_LOG_INFO("ShaderManager", "終了しました");
     }
 
 #if NORVES_ENABLE_LOGGING
@@ -256,7 +257,10 @@ namespace NorvesLib::Core::Rendering
         writer.EndObject();
 
         const String &path = m_LoadOptions.RecordManifestPath;
-        if (!writer.IsComplete() || !Platform::WriteFileAtomic(path, AsBytes(writer.ToString()), false).bSuccess)
+        const String parent = Platform::GetParentPath(path);
+        if (!writer.IsComplete() ||
+            (!parent.empty() && !Platform::DirectoryExists(parent) && !Platform::CreateDirectories(parent).bSuccess) ||
+            !Platform::WriteFileAtomic(path, AsBytes(writer.ToString()), false).bSuccess)
         {
             NORVES_LOG_WARNING_F("ShaderManager", "シェーダーの一覧を書き込めません: %s", path.c_str());
             return;
@@ -301,7 +305,7 @@ namespace NorvesLib::Core::Rendering
         if (m_Bundle)
         {
             Container::Span<const uint8_t> spirv;
-            const auto lookup = m_Bundle->Find(name, spirv);
+            const auto lookup = m_Bundle->Find(m_VariantHash, name, spirv);
             if (lookup == ShaderBundleLookup::Found)
             {
                 desc.byteCode.assign(spirv.begin(), spirv.end());
@@ -417,7 +421,7 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
         cached.Shader = std::move(shader);
-        NORVES_LOG_INFO("ShaderManager", "Reloaded shader: %s", cached.Filename.c_str());
+        NORVES_LOG_INFO("ShaderManager", "シェーダーを読み込み直しました: %s", cached.Filename.c_str());
         return true;
     }
 
@@ -437,7 +441,7 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
-        NORVES_LOG_INFO("ShaderManager", "Shader reload completed");
+        NORVES_LOG_INFO("ShaderManager", "シェーダーの読み込み直しが終わりました");
         return successCount;
     }
 
@@ -459,7 +463,7 @@ namespace NorvesLib::Core::Rendering
         }
         if (!found)
         {
-            NORVES_LOG_WARNING("ShaderManager", "Shader not in cache, loading fresh: %s", filename.c_str());
+            NORVES_LOG_WARNING("ShaderManager", "キャッシュにシェーダーがありません: %s", filename.c_str());
             return false;
         }
         return success;
@@ -485,7 +489,7 @@ namespace NorvesLib::Core::Rendering
         m_SlangCompiler = slangCompiler;
         if (m_SlangCompiler)
         {
-            NORVES_LOG_INFO("ShaderManager", "Slang compiler set - .slang shader compilation enabled");
+            NORVES_LOG_INFO("ShaderManager", "Slang のコンパイラを設定し、.slang のシェーダーを変換できるようにしました");
         }
     }
 

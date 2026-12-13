@@ -1,5 +1,6 @@
 ﻿// シェーダーの内容から鍵を作り、ディスクキャッシュと配布用バンドルの読み書きと検査を行う。
 #include "Rendering/ShaderBinaryCache.h"
+#include "Container/Map.h"
 #include "Logging/LogMacros.h"
 #include "Platform/PlatformFile.h"
 
@@ -78,8 +79,12 @@ namespace NorvesLib::Core::Rendering
         }
 
         // 書き出し、読み込み、検索のいずれでも終端文字に頼らず、同じ順で比較する。
-        int CompareNames(ByteView left, ByteView right) noexcept
+        int CompareEntries(uint64_t leftVariant, ByteView left, uint64_t rightVariant, ByteView right) noexcept
         {
+            if (leftVariant != rightVariant)
+            {
+                return leftVariant < rightVariant ? -1 : 1;
+            }
             const size_t common = (std::min)(left.size(), right.size());
             const int order = common == 0 ? 0 : std::memcmp(left.data(), right.data(), common);
             if (order != 0)
@@ -302,6 +307,26 @@ namespace NorvesLib::Core::Rendering
 
     namespace
     {
+        // 大きさとハッシュ値が同じ候補だけをバイト単位で比較し、衝突した本体を区別する。
+        struct SpirvKey
+        {
+            ByteView Bytes;
+            uint64_t Fnv;
+
+            bool operator<(const SpirvKey& other) const noexcept
+            {
+                if (Bytes.size() != other.Bytes.size())
+                {
+                    return Bytes.size() < other.Bytes.size();
+                }
+                if (Fnv != other.Fnv)
+                {
+                    return Fnv < other.Fnv;
+                }
+                return std::memcmp(Bytes.data(), other.Bytes.data(), Bytes.size()) < 0;
+            }
+        };
+
         uint64_t PaddingSize(uint64_t end) noexcept
         {
             return (Bundle::SpirvAlignment - end % Bundle::SpirvAlignment) % Bundle::SpirvAlignment;
@@ -309,7 +334,7 @@ namespace NorvesLib::Core::Rendering
     } // namespace
 
     bool BuildShaderBundle(VariableArray<ShaderBundleBuildEntry>& entries, uint64_t toolchainFingerprint,
-                           uint64_t variantFingerprint, VariableArray<uint8_t>& outBytes, String& outError)
+                           VariableArray<uint8_t>& outBytes, String& outError)
     {
         outBytes.clear();
         outError.clear();
@@ -320,12 +345,12 @@ namespace NorvesLib::Core::Rendering
         }
         std::sort(entries.begin(), entries.end(), [](const ShaderBundleBuildEntry& left, const ShaderBundleBuildEntry& right)
         {
-            return CompareNames(AsBytes(left.Name), AsBytes(right.Name)) < 0;
+            return CompareEntries(left.VariantFingerprint, AsBytes(left.Name), right.VariantFingerprint, AsBytes(right.Name)) < 0;
         });
 
         uint64_t tableSize = 0;
-        uint64_t payloadSize = 0;
-        ByteView previous;
+        uint32_t variantCount = 0;
+        const ShaderBundleBuildEntry* previous = nullptr;
         for (const auto& entry : entries)
         {
             const ByteView name = AsBytes(entry.Name);
@@ -334,9 +359,13 @@ namespace NorvesLib::Core::Rendering
                 outError = "シェーダーの項目名が空です。";
                 return false;
             }
-            if (CompareNames(previous, name) == 0)
+            if (!previous || previous->VariantFingerprint != entry.VariantFingerprint)
             {
-                outError = "シェーダーの項目名が重複しています。" + entry.Name;
+                ++variantCount;
+            }
+            else if (CompareEntries(previous->VariantFingerprint, AsBytes(previous->Name), entry.VariantFingerprint, name) == 0)
+            {
+                outError = "同じ変体でシェーダーの項目名が重複しています。" + entry.Name;
                 return false;
             }
             if (!IsPlausibleSpirv(entry.Spirv))
@@ -350,28 +379,22 @@ namespace NorvesLib::Core::Rendering
                 outError = "項目名の位置または長さが索引の上限を超えています。";
                 return false;
             }
-            if (entry.Spirv.size() > outBytes.max_size() - payloadSize)
-            {
-                outError = "SPIR-V の合計サイズが上限を超えています。";
-                return false;
-            }
-            previous = name;
+            previous = &entry;
             tableSize += name.size();
-            payloadSize += entry.Spirv.size();
         }
 
         // 件数と各名前の位置・長さを制限したので、本体までの位置は 64 ビットに収まる。
         const uint64_t tableOffset = Bundle::HeaderSize + uint64_t(entries.size()) * Bundle::IndexRecordSize;
         const uint64_t tableEnd = tableOffset + tableSize;
         const uint64_t payloadOffset = tableEnd + PaddingSize(tableEnd);
-        if (payloadOffset > outBytes.max_size() - payloadSize)
+        if (payloadOffset > outBytes.max_size())
         {
             outError = "シェーダーバンドルの大きさが上限を超えています。";
             return false;
         }
 
         // 予約欄と名前の表の後ろの埋めは 0 のままにする。
-        outBytes.resize(static_cast<size_t>(payloadOffset + payloadSize), 0);
+        outBytes.resize(static_cast<size_t>(payloadOffset), 0);
         uint8_t* header = outBytes.data();
         std::memcpy(header + Header::Magic, Bundle::Magic, Bundle::MagicSize);
         WriteLe<uint32_t>(header + Header::HeaderSize, Bundle::HeaderSize);
@@ -379,43 +402,55 @@ namespace NorvesLib::Core::Rendering
         WriteLe(header + Header::VersionMinor, Bundle::VersionMinor);
         WriteLe(header + Header::EndianMarker, Bundle::EndianMarker);
         WriteLe<uint32_t>(header + Header::IndexRecordSize, Bundle::IndexRecordSize);
-        WriteLe<uint64_t>(header + Header::FileSize, outBytes.size());
         WriteLe<uint32_t>(header + Header::EntryCount, static_cast<uint32_t>(entries.size()));
+        WriteLe(header + Header::VariantCount, variantCount);
         WriteLe<uint64_t>(header + Header::IndexOffset, Bundle::HeaderSize);
         WriteLe(header + Header::StringTableOffset, tableOffset);
         WriteLe(header + Header::StringTableSize, tableSize);
         WriteLe(header + Header::ToolchainFingerprint, toolchainFingerprint);
-        WriteLe(header + Header::VariantFingerprint, variantFingerprint);
         WriteLe(header + Header::PayloadOffset, payloadOffset);
 
-        uint8_t* record = header + Bundle::HeaderSize;
+        Container::Map<SpirvKey, uint64_t> offsets;
+        size_t recordOffset = Bundle::HeaderSize;
         uint64_t nameOffset = 0;
-        uint64_t spirvOffset = payloadOffset;
         for (const auto& entry : entries)
         {
+            const SpirvKey key{entry.Spirv, ComputeFnv1a64(entry.Spirv)};
+            const auto [it, inserted] = offsets.try_emplace(key, outBytes.size());
+            if (inserted)
+            {
+                if (entry.Spirv.size() > outBytes.max_size() - outBytes.size())
+                {
+                    outBytes.clear();
+                    outError = "シェーダーバンドルの大きさが上限を超えています。";
+                    return false;
+                }
+                // 各本体の大きさは 4 の倍数なので、追加しても次の本体は境界から始まる。
+                outBytes.insert(outBytes.end(), entry.Spirv.begin(), entry.Spirv.end());
+            }
+
+            // 本体の追加で再確保される場合があるため、書き込み先は追加後に求める。
+            uint8_t* record = outBytes.data() + recordOffset;
             WriteLe(record + Record::NameOffset, static_cast<uint32_t>(nameOffset));
             WriteLe(record + Record::NameSize, static_cast<uint32_t>(entry.Name.size()));
             WriteLe(record + Record::KeyHi, entry.Key.Hi);
             WriteLe(record + Record::KeyLo, entry.Key.Lo);
-            WriteLe(record + Record::SpirvOffset, spirvOffset);
+            WriteLe(record + Record::SpirvOffset, it->second);
             WriteLe<uint64_t>(record + Record::SpirvSize, entry.Spirv.size());
-            WriteLe(record + Record::SpirvFnv, ComputeFnv1a64(entry.Spirv));
-            std::memcpy(header + tableOffset + nameOffset, entry.Name.data(), entry.Name.size());
-            std::memcpy(header + spirvOffset, entry.Spirv.data(), entry.Spirv.size());
-
-            record += Bundle::IndexRecordSize;
+            WriteLe(record + Record::SpirvFnv, key.Fnv);
+            WriteLe(record + Record::VariantFingerprint, entry.VariantFingerprint);
+            std::memcpy(outBytes.data() + tableOffset + nameOffset, entry.Name.data(), entry.Name.size());
+            recordOffset += Bundle::IndexRecordSize;
             nameOffset += entry.Name.size();
-            // 検査済みの SPIR-V は 4 バイトの倍数なので、次の本体も境界から始まる。
-            spirvOffset += entry.Spirv.size();
         }
+        WriteLe<uint64_t>(outBytes.data() + Header::FileSize, outBytes.size());
         return true;
     }
 
     namespace
     {
         // 索引と名前の表は連続し、本体は名前の表の直後の 4 バイト境界から始まる。
-        // 位置が直前の領域の終端と一致することを確かめてから、残りの長さと比べる。
-        const char* ValidateBundle(ByteView bytes) noexcept
+        const char* ValidateBundle(ByteView bytes, VariableArray<uint64_t>& variants)
         {
             const uint8_t* header = bytes.data();
             if (bytes.size() < Bundle::HeaderSize || std::memcmp(header + Header::Magic, Bundle::Magic, Bundle::MagicSize) != 0)
@@ -423,6 +458,7 @@ namespace NorvesLib::Core::Rendering
                 return "シェーダーバンドルのヘッダが短いか、識別子が不正です。";
             }
             if (ReadLe<uint16_t>(header + Header::VersionMajor) != Bundle::VersionMajor ||
+                ReadLe<uint16_t>(header + Header::VersionMinor) != Bundle::VersionMinor ||
                 ReadLe<uint32_t>(header + Header::EndianMarker) != Bundle::EndianMarker ||
                 ReadLe<uint32_t>(header + Header::HeaderSize) != Bundle::HeaderSize ||
                 ReadLe<uint32_t>(header + Header::IndexRecordSize) != Bundle::IndexRecordSize)
@@ -433,7 +469,7 @@ namespace NorvesLib::Core::Rendering
             {
                 return "シェーダーバンドルのファイルサイズが記録と一致しません。";
             }
-            if (ReadLe<uint32_t>(header + Header::Reserved0) != 0 || ReadLe<uint64_t>(header + Header::Reserved1) != 0)
+            if (ReadLe<uint64_t>(header + Header::Reserved0) != 0 || ReadLe<uint64_t>(header + Header::Reserved1) != 0)
             {
                 return "シェーダーバンドルのヘッダの予約欄が不正です。";
             }
@@ -477,24 +513,42 @@ namespace NorvesLib::Core::Rendering
                     return "シェーダーの項目名の範囲が不正です。";
                 }
                 const ByteView name(header + tableOffset + nameOffset, nameSize);
-                if (CompareNames(previous, name) >= 0)
+                const uint64_t variant = ReadLe<uint64_t>(record + Record::VariantFingerprint);
+                if (!variants.empty() && CompareEntries(variants.back(), previous, variant, name) >= 0)
                 {
-                    return "シェーダーの項目名が重複しているか、昇順に並んでいません。";
+                    return "シェーダーの変体と項目名の組が重複しているか、昇順に並んでいません。";
+                }
+                if (variants.empty() || variants.back() != variant)
+                {
+                    variants.push_back(variant);
                 }
                 previous = name;
                 nextName += nameSize;
 
                 const uint64_t spirvOffset = ReadLe<uint64_t>(record + Record::SpirvOffset);
                 const uint64_t spirvSize = ReadLe<uint64_t>(record + Record::SpirvSize);
-                if (spirvOffset != nextSpirv || spirvSize % Bundle::SpirvAlignment != 0 || spirvSize > bytes.size() - nextSpirv)
+                if (spirvOffset < payloadOffset || spirvOffset > nextSpirv ||
+                    spirvOffset % Bundle::SpirvAlignment != 0 || spirvSize % Bundle::SpirvAlignment != 0 ||
+                    spirvSize > bytes.size() - spirvOffset)
                 {
                     return "シェーダーバンドルの SPIR-V の範囲または大きさが不正です。";
                 }
-                if (ReadLe<uint64_t>(record + Record::Reserved) != 0 || ReadLe<uint64_t>(record + Record::Reserved + sizeof(uint64_t)) != 0)
+                if (spirvOffset == nextSpirv)
+                {
+                    nextSpirv += spirvSize;
+                }
+                else if (spirvSize > nextSpirv - spirvOffset)
+                {
+                    return "共有する SPIR-V が既に読み込んだ本体の範囲を超えています。";
+                }
+                if (ReadLe<uint64_t>(record + Record::Reserved) != 0)
                 {
                     return "シェーダーバンドルの索引の予約欄が不正です。";
                 }
-                nextSpirv += spirvSize;
+            }
+            if (variants.size() != ReadLe<uint32_t>(header + Header::VariantCount))
+            {
+                return "シェーダーバンドルの変体の数が索引と一致しません。";
             }
             if (nextName != tableSize || nextSpirv != bytes.size())
             {
@@ -511,6 +565,7 @@ namespace NorvesLib::Core::Rendering
         if (!result.bSuccess)
         {
             m_Bytes.clear();
+            m_VariantFingerprints.clear();
             outError = "シェーダーバンドルを読み込めません。「" + path + "」" + result.Message;
             return false;
         }
@@ -519,13 +574,16 @@ namespace NorvesLib::Core::Rendering
 
     bool ShaderBundle::LoadFromBytes(VariableArray<uint8_t>&& bytes, String& outError)
     {
-        if (const char* error = ValidateBundle(bytes))
+        VariableArray<uint64_t> variants;
+        if (const char* error = ValidateBundle(bytes, variants))
         {
             m_Bytes.clear();
+            m_VariantFingerprints.clear();
             outError = error;
             return false;
         }
         m_Bytes = std::move(bytes);
+        m_VariantFingerprints = std::move(variants);
         outError.clear();
         return true;
     }
@@ -545,12 +603,22 @@ namespace NorvesLib::Core::Rendering
         return IsLoaded() ? ReadLe<uint64_t>(m_Bytes.data() + Header::ToolchainFingerprint) : 0;
     }
 
-    uint64_t ShaderBundle::GetVariantFingerprint() const noexcept
+    uint32_t ShaderBundle::GetVariantCount() const noexcept
     {
-        return IsLoaded() ? ReadLe<uint64_t>(m_Bytes.data() + Header::VariantFingerprint) : 0;
+        return static_cast<uint32_t>(m_VariantFingerprints.size());
     }
 
-    ShaderBundleLookup ShaderBundle::Find(const String& name, ByteView& outSpirv, ShaderCacheKey* outKey) const
+    bool ShaderBundle::HasVariant(uint64_t variantFingerprint) const noexcept
+    {
+        return std::binary_search(m_VariantFingerprints.begin(), m_VariantFingerprints.end(), variantFingerprint);
+    }
+
+    Container::Span<const uint64_t> ShaderBundle::GetVariantFingerprints() const noexcept
+    {
+        return m_VariantFingerprints;
+    }
+
+    ShaderBundleLookup ShaderBundle::Find(uint64_t variantFingerprint, const String& name, ByteView& outSpirv, ShaderCacheKey* outKey) const
     {
         outSpirv = {};
         if (outKey)
@@ -573,7 +641,7 @@ namespace NorvesLib::Core::Rendering
             const uint32_t middle = first + (last - first) / 2;
             const uint8_t* record = index + middle * Bundle::IndexRecordSize;
             const ByteView candidate(table + ReadLe<uint32_t>(record + Record::NameOffset), ReadLe<uint32_t>(record + Record::NameSize));
-            const int order = CompareNames(candidate, target);
+            const int order = CompareEntries(ReadLe<uint64_t>(record + Record::VariantFingerprint), candidate, variantFingerprint, target);
             if (order < 0)
             {
                 first = middle + 1;

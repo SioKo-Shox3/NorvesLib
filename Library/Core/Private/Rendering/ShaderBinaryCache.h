@@ -78,11 +78,12 @@ namespace NorvesLib::Core::Rendering
         String Name;
         ShaderCacheKey Key;
         Container::VariableArray<uint8_t> Spirv;
+        uint64_t VariantFingerprint = 0;
     };
 
-    /** @brief entries を名前のバイト列の昇順に並べ替え、NVSPV v0 形式で出力する。 */
+    /** @brief entries を変体の指紋、項目名の順で昇順に並べ替え、同一の本体を共有して出力する。 */
     bool BuildShaderBundle(Container::VariableArray<ShaderBundleBuildEntry>& entries, uint64_t toolchainFingerprint,
-                           uint64_t variantFingerprint, Container::VariableArray<uint8_t>& outBytes, String& outError);
+                           Container::VariableArray<uint8_t>& outBytes, String& outError);
 
     enum class ShaderBundleLookup : uint8_t
     {
@@ -99,15 +100,20 @@ namespace NorvesLib::Core::Rendering
         bool IsLoaded() const noexcept;
         uint32_t GetEntryCount() const noexcept;
         uint64_t GetToolchainFingerprint() const noexcept;
-        uint64_t GetVariantFingerprint() const noexcept;
+        uint32_t GetVariantCount() const noexcept;
+        bool HasVariant(uint64_t variantFingerprint) const noexcept;
+        /** @brief バンドルが所有する変体の指紋を昇順で返す。有効期間は Find の outSpirv と同じ。 */
+        Container::Span<const uint64_t> GetVariantFingerprints() const noexcept;
 
         /**
          * @brief Found のとき、outSpirv はこのバンドルが所有するバイト列を参照する。
          * 再読み込み（失敗を含む）、代入、移動、破棄の前まで有効。
          */
-        ShaderBundleLookup Find(const String& name, Container::Span<const uint8_t>& outSpirv, ShaderCacheKey* outKey = nullptr) const;
+        ShaderBundleLookup Find(uint64_t variantFingerprint, const String& name, Container::Span<const uint8_t>& outSpirv,
+                                ShaderCacheKey* outKey = nullptr) const;
 
     private:
         Container::VariableArray<uint8_t> m_Bytes;
+        Container::VariableArray<uint64_t> m_VariantFingerprints;
     };
 } // namespace NorvesLib::Core::Rendering

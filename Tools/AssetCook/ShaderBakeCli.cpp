@@ -13,11 +13,13 @@
 #include "Text/JsonDocument.h"
 #include "Text/JsonWriter.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
 #include <filesystem>
+#include <iterator>
 #include <utility>
 
 namespace NorvesLib::Tools::AssetCook
@@ -35,9 +37,18 @@ namespace NorvesLib::Tools::AssetCook
         using Rendering::DepthConventionMode;
         using ByteView = Core::Container::Span<const uint8_t>;
 
-        constexpr char SparseShading[] = "NORVES_SPARSE_RESIDENCY_SHADING";
-        constexpr char TextureFeedback[] = "NORVES_VT_FEEDBACK";
-        constexpr char VsmStats[] = "NORVES_VSM_STATS";
+        // 配列の順にマスクの下位ビットを割り当てる。
+        constexpr const char* DefineNames[] = {"NORVES_SPARSE_RESIDENCY_SHADING", "NORVES_VT_FEEDBACK", "NORVES_VSM_STATS"};
+        constexpr size_t VariantCount = 1u << std::size(DefineNames);
+
+        struct Variant
+        {
+            RHI::Vulkan::VulkanShaderCompiler Compiler;
+            String Fingerprint;
+            uint64_t Hash = 0;
+        };
+
+        using Variants = Variant[VariantCount];
 
         struct Options
         {
@@ -46,7 +57,6 @@ namespace NorvesLib::Tools::AssetCook
             String Output;
             String RecordedDir;
             DepthConventionMode Depth = DepthConventionMode::Reversed;
-            Set<String> Defines;
             bool CheckCoverage = false;
         };
 
@@ -72,7 +82,7 @@ namespace NorvesLib::Tools::AssetCook
                     continue;
                 }
                 if (!isFlag("--manifest") && !isFlag("--shader-dir") && !isFlag("--out") &&
-                    !isFlag("--check-recorded") && !isFlag("--depth-convention") && !isFlag("--shader-define"))
+                    !isFlag("--check-recorded") && !isFlag("--depth-convention"))
                 {
                     std::fprintf(stderr, "不明な引数です: %s\n", argv[i]);
                     return false;
@@ -102,16 +112,6 @@ namespace NorvesLib::Tools::AssetCook
                         std::fprintf(stderr, "深度の規約が不正です: %s\n", value);
                         return false;
                     }
-                }
-                else
-                {
-                    const String define = value;
-                    if (define != SparseShading && define != TextureFeedback && define != VsmStats)
-                    {
-                        std::fprintf(stderr, "未対応のシェーダー定義です: %s\n", value);
-                        return false;
-                    }
-                    options.Defines.insert(define);
                 }
             }
             if (options.Manifest.empty() || options.ShaderDir.empty())
@@ -415,24 +415,84 @@ namespace NorvesLib::Tools::AssetCook
             return result.bSuccess;
         }
 
-        bool WriteMetadata(const Options& options, const RHI::ShaderCompilerFingerprint& fingerprint,
-                           const Rendering::ShaderBundle& bundle, const Set<String>& skipped)
+        bool InitializeVariants(DepthConventionMode depth, Variants& variants, String& toolchain)
         {
+            for (size_t mask = 0; mask < VariantCount; ++mask)
+            {
+                auto& variant = variants[mask];
+                variant.Compiler.SetSparseResidencyShadingEnabled((mask & 1u) != 0);
+                variant.Compiler.SetVirtualTextureFeedbackEnabled((mask & 2u) != 0);
+                variant.Compiler.SetVsmLightingStatsEnabled((mask & 4u) != 0);
+                const auto fingerprint = variant.Compiler.GetFingerprint();
+                if (mask == 0)
+                    toolchain = fingerprint.Toolchain;
+                else if (toolchain != fingerprint.Toolchain)
+                {
+                    std::fputs("変体によってコンパイラの版が異なります。\n", stderr);
+                    return false;
+                }
+                variant.Fingerprint = Rendering::MakeShaderVariantFingerprint(fingerprint.Variant, depth);
+                variant.Hash = Rendering::ComputeFnv1a64(AsBytes(variant.Fingerprint));
+            }
+            return true;
+        }
+
+        size_t ReferencedDefines(const String& source)
+        {
+            // トークンの連結で定義名が組み立てられる場合は、すべての組み合わせを変換する。
+            if (source.find("##") != String::npos)
+                return VariantCount - 1;
+
+            size_t referenced = 0;
+            for (size_t bit = 0; bit < std::size(DefineNames); ++bit)
+            {
+                if (source.find(DefineNames[bit]) != String::npos)
+                    referenced |= 1u << bit;
+            }
+            return referenced;
+        }
+
+        bool WriteMetadata(const Options& options, const String& toolchain, const Variants& variants,
+                           const Rendering::ShaderBundle& bundle, size_t shaderCount, const Set<String>& skipped)
+        {
+            uint64_t expected[VariantCount];
+            for (size_t mask = 0; mask < VariantCount; ++mask)
+                expected[mask] = variants[mask].Hash;
+            std::sort(std::begin(expected), std::end(expected));
+            const auto actual = bundle.GetVariantFingerprints();
+            if (actual.size() != VariantCount || !std::equal(std::begin(expected), std::end(expected), actual.begin()))
+            {
+                std::fputs("シェーダーバンドルの変体の指紋が変換時の値と一致しません。\n", stderr);
+                return false;
+            }
+
             Core::JsonWriter writer(true);
             writer.BeginObject();
             writer.WriteUInt64("version", 0);
             writer.WriteString("format", "NVSPV");
             writer.WriteUInt64("format_version", Core::Asset::ShaderBundleFormatV0::VersionMajor);
+            writer.WriteUInt64("format_version_minor", Core::Asset::ShaderBundleFormatV0::VersionMinor);
             writer.WriteString("vulkan_sdk", GetSdkVersion());
-            writer.WriteString("toolchain", fingerprint.Toolchain);
+            writer.WriteString("toolchain", toolchain);
             writer.WriteString("toolchain_fnv", Hex64(bundle.GetToolchainFingerprint()));
-            writer.WriteString("variant", fingerprint.Variant);
-            writer.WriteString("variant_fnv", Hex64(bundle.GetVariantFingerprint()));
             writer.WriteString("depth_convention", options.Depth == DepthConventionMode::Reversed ? "reversed" : "standard");
-            writer.BeginArray("defines");
-            for (const auto& define : options.Defines)
-                writer.WriteStringElement(define);
+            writer.BeginArray("variants");
+            for (size_t mask = 0; mask < VariantCount; ++mask)
+            {
+                writer.BeginObject();
+                writer.WriteString("variant", variants[mask].Fingerprint);
+                writer.WriteString("variant_fnv", Hex64(variants[mask].Hash));
+                writer.BeginArray("defines");
+                for (size_t bit = 0; bit < std::size(DefineNames); ++bit)
+                {
+                    if (mask & (1u << bit))
+                        writer.WriteStringElement(DefineNames[bit]);
+                }
+                writer.EndArray();
+                writer.EndObject();
+            }
             writer.EndArray();
+            writer.WriteUInt64("shader_count", shaderCount);
             writer.WriteUInt64("entry_count", bundle.GetEntryCount());
             writer.BeginArray("skipped");
             for (const auto& name : skipped)
@@ -450,12 +510,10 @@ namespace NorvesLib::Tools::AssetCook
 
         bool BakeShaders(const Options& options, const Manifest& manifest, bool checksPassed)
         {
-            RHI::Vulkan::VulkanShaderCompiler compiler;
-            compiler.SetSparseResidencyShadingEnabled(options.Defines.contains(SparseShading));
-            compiler.SetVirtualTextureFeedbackEnabled(options.Defines.contains(TextureFeedback));
-            compiler.SetVsmLightingStatsEnabled(options.Defines.contains(VsmStats));
-            auto fingerprint = compiler.GetFingerprint();
-            fingerprint.Variant = Rendering::MakeShaderVariantFingerprint(fingerprint.Variant, options.Depth);
+            Variants variants;
+            String toolchain;
+            if (!InitializeVariants(options.Depth, variants, toolchain))
+                return false;
 
             RHI::Vulkan::VulkanSlangCompiler slang;
             String directory = Rendering::NormalizeShaderFileName(options.ShaderDir);
@@ -464,43 +522,71 @@ namespace NorvesLib::Tools::AssetCook
 
             VariableArray<Rendering::ShaderBundleBuildEntry> entries;
             Set<String> skipped;
+            size_t shaderCount = 0;
+            size_t compiles = 0;
             bool success = true;
             for (const auto& [name, shader] : manifest.Shaders)
             {
                 const String fullPath = Platform::JoinPath(directory, shader.File);
                 const bool isSlang = EndsWith(shader.File.c_str(), ".slang");
+                if (isSlang && !slang.IsAvailable())
+                {
+                    std::fprintf(stderr, "警告: Slang SDK が無いので飛ばす: %s\n", name.c_str());
+                    skipped.insert(name);
+                    continue;
+                }
+
                 String source;
                 String error;
-                RHI::ShaderCompileResult result;
-                if (isSlang)
+                const bool loaded = isSlang ? Expander::ReadShaderText(fullPath, source)
+                                            : Expander::BuildShaderCompileSource(fullPath, directory, options.Depth, source, error);
+                if (!loaded)
                 {
-                    if (!slang.IsAvailable())
-                    {
-                        std::fprintf(stderr, "警告: Slang SDK が無いので飛ばす: %s\n", name.c_str());
-                        skipped.insert(name);
-                        continue;
-                    }
-                    if (!Expander::ReadShaderText(fullPath, source))
+                    if (isSlang)
                         error = "Slang のソースを読み込めません: " + fullPath;
-                    else
-                        result = slang.CompileFromFile(fullPath, shader.Stage, shader.Entry);
-                }
-                else if (Expander::BuildShaderCompileSource(fullPath, directory, options.Depth, source, error))
-                {
-                    result = compiler.CompileFromSource(source, shader.Stage, Expander::GetShaderSourceName(shader.File),
-                                                        shader.Entry);
-                }
-                if (!result.bSuccess || !Rendering::IsPlausibleSpirv(result.ByteCode))
-                {
-                    if (error.empty())
-                        error = result.bSuccess ? String("SPIR-V の形式が不正です。") : result.ErrorMessage;
-                    std::fprintf(stderr, "%s の変換に失敗しました: %s\n", name.c_str(), error.c_str());
+                    std::fprintf(stderr, "%s の変換に失敗しました (全変体): %s\n", name.c_str(), error.c_str());
                     success = false;
                     continue;
                 }
-                const auto key = Rendering::ComputeShaderCacheKey(source, shader.Stage, shader.Entry,
-                    isSlang ? String("slang") : fingerprint.Toolchain, fingerprint.Variant, String());
-                entries.push_back({name, key, std::move(result.ByteCode)});
+
+                // コンパイラが追加する定義はマクロだけなので、展開後のソースに名前が現れなければ
+                // プリプロセスの結果も SPIR-V も変わらない。Slang にはこれらの定義を渡さない。
+                const size_t referenced = isSlang ? 0 : ReferencedDefines(source);
+                const String sourceName = Expander::GetShaderSourceName(shader.File);
+                RHI::ShaderCompileResult results[VariantCount];
+                bool compiled = true;
+                for (size_t mask = 0; mask < VariantCount; ++mask)
+                {
+                    if ((mask & referenced) != mask)
+                        continue;
+                    auto& result = results[mask];
+                    result = isSlang ? slang.CompileFromFile(fullPath, shader.Stage, shader.Entry)
+                                     : variants[mask].Compiler.CompileFromSource(source, shader.Stage, sourceName, shader.Entry);
+                    ++compiles;
+                    if (!result.bSuccess || !Rendering::IsPlausibleSpirv(result.ByteCode))
+                    {
+                        std::fprintf(stderr, "%s の変換に失敗しました (変体 %s): %s\n", name.c_str(),
+                                     isSlang ? "Slang 共通" : variants[mask].Fingerprint.c_str(),
+                                     result.bSuccess ? "SPIR-V の形式が不正です。" : result.ErrorMessage.c_str());
+                        compiled = false;
+                    }
+                }
+                if (!compiled)
+                {
+                    success = false;
+                    continue;
+                }
+
+                // 本体を共有しても鍵には実行時と同じ変体の指紋を使う。
+                const String keyToolchain = isSlang ? String("slang") : toolchain;
+                for (size_t mask = 0; mask < VariantCount; ++mask)
+                {
+                    const auto& variant = variants[mask];
+                    const auto key = Rendering::ComputeShaderCacheKey(source, shader.Stage, shader.Entry,
+                                                                      keyToolchain, variant.Fingerprint, String());
+                    entries.push_back({name, key, results[mask & referenced].ByteCode, variant.Hash});
+                }
+                ++shaderCount;
             }
 
             // 照合に失敗しても変換エラーはすべて報告し、不完全な出力で既存のバンドルを置き換えない。
@@ -509,8 +595,12 @@ namespace NorvesLib::Tools::AssetCook
 
             VariableArray<uint8_t> bytes;
             String error;
-            if (!Rendering::BuildShaderBundle(entries, Rendering::ComputeFnv1a64(AsBytes(fingerprint.Toolchain)),
-                    Rendering::ComputeFnv1a64(AsBytes(fingerprint.Variant)), bytes, error))
+            if (entries.empty())
+            {
+                std::fputs("バンドルに収録できるシェーダーがありません。\n", stderr);
+                return false;
+            }
+            if (!Rendering::BuildShaderBundle(entries, Rendering::ComputeFnv1a64(AsBytes(toolchain)), bytes, error))
             {
                 std::fprintf(stderr, "シェーダーバンドルを作成できません: %s\n", error.c_str());
                 return false;
@@ -524,17 +614,17 @@ namespace NorvesLib::Tools::AssetCook
             if (!WriteOutput(options.Output, bytes))
                 return false;
 
-            // WriteFileAtomic がディスクから読み戻した内容を照合する。ここではバンドルの構造と各項目を検査する。
             Rendering::ShaderBundle bundle;
-            if (!bundle.LoadFromBytes(VariableArray<uint8_t>(bytes), error))
+            if (!bundle.LoadFromFile(options.Output, error))
             {
                 std::fprintf(stderr, "シェーダーバンドルの検査に失敗しました: %s\n", error.c_str());
                 return false;
             }
-            if (!WriteMetadata(options, fingerprint, bundle, skipped))
+            if (!WriteMetadata(options, toolchain, variants, bundle, shaderCount, skipped))
                 return false;
-            std::printf("SHADER_BAKE entries=%zu skipped=%zu bytes=%zu out=%s\n",
-                        entries.size(), skipped.size(), bytes.size(), options.Output.c_str());
+            std::printf("SHADER_BAKE shaders=%zu variants=%zu entries=%zu compiles=%zu skipped=%zu bytes=%zu out=%s\n",
+                        shaderCount, bundle.GetVariantFingerprints().size(), entries.size(), compiles, skipped.size(),
+                        bytes.size(), options.Output.c_str());
             return true;
         }
     } // namespace
@@ -552,7 +642,6 @@ namespace NorvesLib::Tools::AssetCook
             {
                 std::fputs("使い方: AssetCook --bake-shaders --manifest <一覧.json> --shader-dir <ディレクトリ>\n"
                            "  [--out <出力.nvspv>] [--depth-convention reversed|standard]\n"
-                           "  [--shader-define NORVES_SPARSE_RESIDENCY_SHADING|NORVES_VT_FEEDBACK|NORVES_VSM_STATS]...\n"
                            "  [--check-coverage] [--check-recorded <記録ディレクトリ>]\n", stderr);
                 return true;
             }
