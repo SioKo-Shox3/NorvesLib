@@ -533,6 +533,35 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
+    bool DDGIProbePass::SwitchAlphaClipToFallback(ViewRenderContext& context)
+    {
+        if (!context.ShaderMgr)
+        {
+            DisableAlphaClip("シェーダー管理機能がないため、切り抜き用の 1024 枠の構成を作成できません");
+            return false;
+        }
+
+        try
+        {
+            PipelineVariant fallbackVariant;
+            if (const char* failure = CreatePipelineVariant(context, true, fallbackVariant, false))
+            {
+                DisableAlphaClip(failure);
+                return false;
+            }
+            m_AlphaClipVariant = std::move(fallbackVariant);
+        }
+        catch (...)
+        {
+            DisableAlphaClip("切り抜き用の 1024 枠の構成を作成中に例外が発生しました");
+            return false;
+        }
+
+        NORVES_LOG_WARNING("DDGIProbePass",
+                           "DDGI の切り抜きに印付きの記述子セットを用意できないため、1024 枠の構成に切り替えました");
+        return true;
+    }
+
     DDGIProbePass::ViewResources* DDGIProbePass::FindViewResources(uint32_t viewId, uint32_t viewportId)
     {
         for (ViewResources& resources : m_ViewResources)
@@ -820,6 +849,31 @@ namespace NorvesLib::Core::Rendering
 
             if (bUseAlphaClip)
             {
+                // 切り替え後の容量でテクスチャ番号を振るため、先に 3 つのセットをそろえる。
+                const auto tryAllocateAlphaClipSets = [&]()
+                {
+                    try
+                    {
+                        return allocateDescriptorSets(m_AlphaClipVariant);
+                    }
+                    catch (...)
+                    {
+                        return false;
+                    }
+                };
+                bUseAlphaClip = tryAllocateAlphaClipSets();
+                if (!bUseAlphaClip && m_AlphaClipVariant.bUpdateAfterBind)
+                {
+                    bUseAlphaClip = SwitchAlphaClipToFallback(context) && tryAllocateAlphaClipSets();
+                }
+                if (!bUseAlphaClip && !m_bAlphaClipUnavailable)
+                {
+                    DisableAlphaClip("切り抜き用の記述子セットを用意できません");
+                }
+            }
+
+            if (bUseAlphaClip)
+            {
                 const uint32_t capacity = m_AlphaClipVariant.AlphaTextureCapacity;
                 const bool bPartiallyBound = m_AlphaClipVariant.bUpdateAfterBind;
                 RayTracingAlphaTextureTable alphaTextureTable;
@@ -836,7 +890,7 @@ namespace NorvesLib::Core::Rendering
                     RayTracingAlphaTextureBindings rayQueryBindings;
                     RayTracingAlphaTextureBindings bounceBindings;
                     RayTracingAlphaTextureBindings updateBindings;
-                    bUseAlphaClip = allocateDescriptorSets(m_AlphaClipVariant) &&
+                    bUseAlphaClip =
                         rayQueryBindings.Bind(rayQueryDescriptorSet, DDGIProbeRadianceAlphaTextureBinding,
                                               alphaTextureTable, m_AlphaTextureSampler, capacity, bPartiallyBound) &&
                         bounceBindings.Bind(bounceDescriptorSet, DDGIProbeIrradianceAlphaTextureBinding,
@@ -860,7 +914,7 @@ namespace NorvesLib::Core::Rendering
                 }
                 else
                 {
-                    DisableAlphaClip("切り抜き用の記述子セットを借りるか、テクスチャを束縛することができません");
+                    DisableAlphaClip("切り抜き用のテクスチャを記述子セットに束縛できません");
                 }
             }
             if (!bUseAlphaClip &&

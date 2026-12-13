@@ -134,6 +134,7 @@ namespace NorvesLib::Core::Rendering
 
         bool EnsurePipeline(ViewRenderContext& context);
         bool EnsureAlphaClipPipeline(ViewRenderContext& context);
+        bool SwitchAlphaClipToFallback(ViewRenderContext& context);
         static const char* CreatePipelineVariant(ViewRenderContext& context,
                                                  bool bAlphaClip,
                                                  PipelineVariant& outVariant,
