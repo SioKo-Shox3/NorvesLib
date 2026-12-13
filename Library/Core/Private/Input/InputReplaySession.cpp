@@ -42,6 +42,28 @@ namespace NorvesLib::Core::Input
             return true;
         }
 
+        // 途中で例外が出ても後続の処理を済ませてから呼び出し元に伝える。
+        void RunCleanupSteps(auto step, auto... remaining)
+        {
+            if constexpr (sizeof...(remaining) == 0)
+            {
+                step();
+            }
+            else
+            {
+                try
+                {
+                    step();
+                }
+                catch (...)
+                {
+                    RunCleanupSteps(remaining...);
+                    throw;
+                }
+                RunCleanupSteps(remaining...);
+            }
+        }
+
         void BeginReplayTiming(const InputReplayData& data, Engine::ApplicationProcessor& processor)
         {
             if (data.FrameCount == 0)
@@ -181,6 +203,7 @@ namespace NorvesLib::Core::Input
             if (m_Player.IsLoaded())
             {
                 // 0 番の押下を受け取れるように、再生を始める前に入力のフォーカスを有効にする。
+                m_bReplayTimingActive = true;
                 processor.SetInputReplayFocusOverride(true);
                 // このフレームの先頭で返した入力時刻から、固定・可変のどちらでも経過時間を加算する。
                 m_Player.Start(input);
@@ -220,12 +243,22 @@ namespace NorvesLib::Core::Input
 
     void InputReplaySession::EndReplayTiming(Engine::ApplicationProcessor& processor)
     {
-        processor.SetInputReplayFocusOverride(false);
-        if (processor.IsFrameDeltaReplayActive())
+        if (!m_bReplayTimingActive)
         {
-            processor.EndFrameDeltaReplay();
+            return;
         }
+        m_bReplayTimingActive = false;
         m_bAdjustLiveTime = true;
+        // 時計の復元とフォーカスの変更通知は、一方が失敗しても両方を試みる。
+        RunCleanupSteps(
+            [&]
+            {
+                if (processor.IsFrameDeltaReplayActive())
+                {
+                    processor.EndFrameDeltaReplay();
+                }
+            },
+            [&] { processor.SetInputReplayFocusOverride(false); });
     }
 
     void InputReplaySession::OnSimulationAdvanced(World& world)
@@ -248,11 +281,6 @@ namespace NorvesLib::Core::Input
             return;
         }
         m_Phase = EPhase::Finished;
-        if (m_Player.IsActive())
-        {
-            m_Player.Stop(input, "shutdown");
-            EndReplayTiming(processor);
-        }
         // 書き込みに失敗して記録が停止した場合も、登録した観測者を外す。
         if (input.GetInjectionObserver() == &m_Recorder)
         {
@@ -260,15 +288,18 @@ namespace NorvesLib::Core::Input
         }
         // 最後の Tick が完了していればそのフレームも数え、途中で終了した場合は End で捨てる。
         const uint32_t frameCount = m_Frame + (m_bFrameSimulated ? 1u : 0u);
-        if (m_Recorder.IsRecording())
-        {
-            if (m_bFrameSimulated && !m_bFixedStep)
+        RunCleanupSteps(
+            [&] { m_Player.Stop(input, "shutdown"); },
+            [&] { EndReplayTiming(processor); },
+            [&]
             {
-                m_Recorder.RecordFrameDelta(m_Frame, processor.GetLastRawFrameDeltaNanoseconds());
-            }
-            m_Recorder.End(frameCount);
-        }
-        m_Trace.Close();
+                if (m_Recorder.IsRecording() && m_bFrameSimulated && !m_bFixedStep)
+                {
+                    m_Recorder.RecordFrameDelta(m_Frame, processor.GetLastRawFrameDeltaNanoseconds());
+                }
+            },
+            [&] { m_Recorder.End(frameCount); },
+            [&] { m_Trace.Close(); });
         LOG_INFO("INPUT_SESSION_END frames=%u", frameCount);
     }
 

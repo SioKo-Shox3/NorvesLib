@@ -165,6 +165,7 @@ namespace NorvesLib::Core::Engine
         FixedStepAdvanceResult TickSimulation(int64_t rawDeltaNanoseconds, float deltaTime,
             bool bAdvanceSimulation, Application::IApplicationHandler* handler);
         void ReportFixedStepDrops(const FixedStepAdvanceResult& result, int64_t rawDeltaNanoseconds);
+        void FinishInputReplaySession() noexcept;
         bool BeginInputFrame(int64_t timeNanoseconds);
         bool UpdateInputFrame(int64_t timeNanoseconds, int64_t rawDeltaNanoseconds);
         bool UpdateHapticsFrame(int64_t rawDeltaNanoseconds);

@@ -1470,6 +1470,7 @@ namespace NorvesLib::Core::Engine
 #endif
         m_FixedFrameClock.Disable();
         bool bFixedFrameDelta = false;
+        bool bFixedFrameDeltaFromReplay = false;
         int64_t fixedFrameNumeratorNanoseconds = 0;
         int64_t fixedFrameDenominator = 1;
         bool bCaptureUi = false;
@@ -2060,6 +2061,7 @@ namespace NorvesLib::Core::Engine
                         }
                     }
                     bFixedFrameDelta = true;
+                    bFixedFrameDeltaFromReplay = true;
                     fixedFrameNumeratorNanoseconds = header->FixedStepNumeratorNanoseconds;
                     fixedFrameDenominator = header->FixedStepDenominator;
                 }
@@ -2092,7 +2094,7 @@ namespace NorvesLib::Core::Engine
                 GEngine->GetDeterministicCapture().Enable();
                 m_FixedFrameClock.SetStepNanoseconds(DeterministicCapture::FixedDeltaNanoseconds);
                 m_FrameClock->ResetFixedTimeline();
-                if (bFixedFrameDelta)
+                if (bFixedFrameDelta && !bFixedFrameDeltaFromReplay)
                 {
                     LOG_WARNING("ApplicationProcessor runtime option --fixed-frame-dt は --capture-deterministic の 1/60 秒を優先するため無視する");
                 }
@@ -2641,14 +2643,41 @@ namespace NorvesLib::Core::Engine
 #endif
     }
 
+    void ApplicationProcessor::FinishInputReplaySession() noexcept
+    {
+        if (!m_InputReplaySession || !GEngine)
+        {
+            return;
+        }
+        try
+        {
+            m_InputReplaySession->Finish(GEngine->GetInputSystem(), *this);
+        }
+        catch (...)
+        {
+            // 記録の書き出しが途中で止まった場合も、残ったファイルを閉じる。
+            m_InputReplaySession.reset();
+            try
+            {
+                LOG_ERROR("入力の再生または記録の終了処理で例外が発生しました");
+            }
+            catch (...)
+            {
+                // ログを出せなくても入力機器の停止を続ける。
+            }
+        }
+    }
+
     int ApplicationProcessor::Run()
     {
         struct RunCleanup
         {
+            ApplicationProcessor& Processor;
             FixedStepScheduler& Scheduler;
             ~RunCleanup()
             {
-                // PumpMessages/OnUpdate例外でもheld/fixedPressを残さない。
+                // 機器の停止時に押下を解除できるよう、例外で抜けた場合も先に遮断を解く。
+                Processor.FinishInputReplaySession();
                 if (GEngine)
                 {
                     (void)GEngine->ShutdownInputDevices();
@@ -2659,7 +2688,7 @@ namespace NorvesLib::Core::Engine
                 }
                 Scheduler.EndRun();
             }
-        } cleanup{*m_FixedStepScheduler};
+        } cleanup{*this, *m_FixedStepScheduler};
         LOG_INFO("ApplicationProcessor::Run() - Starting main loop");
 
         m_LastFrameTimeNanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -2732,11 +2761,7 @@ namespace NorvesLib::Core::Engine
             (void)SynchronizeInputCursorMode();
         }
 
-        // 入力デバイスの終了前に記録を閉じ、再生を解除する。
-        if (m_InputReplaySession && GEngine)
-        {
-            m_InputReplaySession->Finish(GEngine->GetInputSystem(), *this);
-        }
+        FinishInputReplaySession();
 
         LOG_INFO("ApplicationProcessor::Run() - Main loop ended");
 

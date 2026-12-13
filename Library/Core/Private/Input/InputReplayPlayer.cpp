@@ -115,9 +115,20 @@ namespace NorvesLib::Core::Input
         {
             return;
         }
-        ReleaseReplayInput(input);
-        input.SetLiveInputBlocked(false);
-        m_bActive = false;
+        {
+            // 取消の通知先が例外を出しても、入力機器からの受付を再開する。
+            struct RestoreLiveInput
+            {
+                InputSystem& Input;
+                bool& Active;
+                ~RestoreLiveInput()
+                {
+                    Input.SetLiveInputBlocked(false);
+                    Active = false;
+                }
+            } restore{input, m_bActive};
+            ReleaseReplayInput(input);
+        }
         LOG_INFO("INPUT_REPLAY_END played=%u frames=%u reason=%s", m_PlayedFrames, m_Data.FrameCount, reason);
     }
 } // namespace NorvesLib::Core::Input

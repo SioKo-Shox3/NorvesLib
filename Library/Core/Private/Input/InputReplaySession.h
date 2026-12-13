@@ -75,6 +75,8 @@ namespace NorvesLib::Core::Input
         uint32_t m_Frame = 0;
         bool m_bFrameSimulated = false;
         bool m_bFixedStep = false;
+        // 再生の開始や停止の通知で例外が出ると、プレイヤーが停止中でも復元が必要になる。
+        bool m_bReplayTimingActive = false;
         bool m_bAdjustLiveTime = false;
         int64_t m_LastInputNanoseconds = 0;
         int64_t m_LiveOffsetNanoseconds = 0;
