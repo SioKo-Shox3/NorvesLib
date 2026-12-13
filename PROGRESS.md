@@ -15706,3 +15706,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 四足の足音を駆動する QuadrupedFootstepComponent: 着地(直し 0 回)
 - U1 仮の合成音を足し、既定のバンク・環境音・足音・音のイベントの定義を置く: 着地(直し 0 回)
 - U4 入力の持ち主 GameAudioInputs と、Game の起動・終了への結線: 着地(直し 0 回)
+- U5 実の入力の構成と聴くときの見どころを文書に書く: 着地(直し 0 回)

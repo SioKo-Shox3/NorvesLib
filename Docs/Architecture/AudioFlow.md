@@ -57,9 +57,19 @@ AUDIO_SMOKE stage=shutdown voices=0 callbacks=0 shutdown_complete=1
 `Audio/Banks/default.soundbank.json` で読み、結果を `AUDIO_BANK ...` に記録する。
 読み込みは同期で行い、不正な定義については診断を返す。
 
-既定バンクの `Ambience.RainLoop` と `Foley.Footstep` が参照する WAV は、
-`Scripts/GenerateProvisionalAudio.py` で生成した `Assets/Audio/Provisional/` の仮の合成音である。
-各定義の `source_ref` に「仮・合成」と記録されている。
+既定のバンクには 17 件の音の定義がある。
+
+| 用途 | 件数 | 音の名前 |
+|---|---:|---|
+| `--audio-smoke` の雨と足音 | 2 | `Ambience.RainLoop`、`Foley.Footstep` |
+| 環境音 | 4 | `Ambience.Wind`、`Ambience.RainLight`、`Ambience.RainHeavy`、`Ambience.GrassRustle` |
+| 足音 | 9 | 草・土・岩・その他の 4 種類に乾いた音と濡れた音が各 1 件。水しぶきは `Footstep.Splash` |
+| 打音 | 2 | `Impact.Light`、`Impact.Heavy` |
+
+WAV はすべて `Scripts/GenerateProvisionalAudio.py` で生成した `Assets/Audio/Provisional/` の仮の合成音である。
+各定義の `source_ref` に「仮・合成」と生成スクリプトのパスを記録している。
+既定のバンクと同じく、これらの WAV と足音・環境音・イベントの JSON は配布用の自動変換（cook）に登録していない。
+cook の有無にかかわらず、`AssetSystem` には `Assets/` を除いた同じ論理パスを渡す。
 音を差し替えるときは、バンクの `clips` と出所を表す `source_ref` を設定する。
 
 ## バスとミキサー
@@ -322,7 +332,7 @@ XAudio2 は遮断周波数 `f` を `2·sin(π·f/fs)` でフィルタ係数に�
 6. `no_repeat` が true なら層ごとの袋の読み位置にある候補を取り出し、false なら毎回独立に一様に選ぶ。選んだクリップを `SoundSystem::PlayAtClip` で指定し、`World3D` で接地時の足のワールド位置に鳴らす。`Volume` は音量 × 層の利得、`PitchSemitones` は曲線で求めた値とする。
 7. 袋の読み位置は取り出した時点で保ち、再生に成功したときだけ直前の候補を更新して一つ進める。クールダウン、重複の抑止、発音数の上限などで失敗した層は `PlayFailedCount` に数え、その接地では別の候補を試さずに見送る。聞こえる距離の外で休眠から始まるために `PlayAtClip` が `Rejected` で断った層も同様に扱う。同じ読み位置で失敗が `kRefusalLimit`（3）回続くと、読み位置を保ったまま候補を入れ替える。交換先からは直前に鳴った候補を除き、同じ読み位置でまだ試していない候補を優先する。まずその巡の残りを探し、なければ読み位置より前を探す。直前以外の候補を全部試したら、今拒否された候補の印だけを残し、同じ順でもう一巡する。再生に成功したときと候補を作り直したときは、すべての印を消す。交換先がなければ同じ候補を次の接地で試す。候補が二つ以上なら、袋を混ぜ直すときも先頭を直前に鳴った候補と異なるものにする。
 
-歩様の識別子は `locomotion.v1` の歩様の番号（現在は名前のない 0..3）である。`locomotion.v1` の形式を保ち、音のキーに使う名前は足音の JSON の `gait_names[GaitId]` から引く。範囲外の番号は `default` とする。地表には表面の登録簿（`Scene/SurfaceRegistry.h` の `SurfaceRegistry`）の名前を使い、ASCII の大文字小文字を区別しない。この照会に `SurfaceTagComponent` の新設や物理の公開型への欄の追加は要らない。
+歩様の識別子は `locomotion.v1` の歩様の番号（0〜3）である。音のキーに使う名前は足音の JSON の `gait_names[GaitId]` から引く。範囲外の番号は `default` とする。地表名は `ISurfaceQuery` から受け取り、ASCII の大文字と小文字を区別せずに照合する。
 
 ### 再読込と 1 フレームの更新
 
@@ -332,7 +342,7 @@ XAudio2 は遮断周波数 `f` を `2·sin(π·f/fs)` でフィルタ係数に�
 
 各層は直前に再生に成功したクリップの PCM・形式・フレーム数の写しを持ち、候補を作り直すときにその中身を候補のクリップと比べる。元のクリップが `Unload` された後に同じ中身のクリップが登録し直されても、直前に鳴ったものとみなす。足音の定義を切り替えるときは、同じキーの項目の `dry` と `wet` がそれぞれの写しを引き継ぎ、水しぶきの写しは共通の `splash` が引き継ぐ。`no_repeat` が true で異なる候補が二つ以上あれば、候補や袋を作り直した後の最初の再生でも、そのクリップが続かない。音声モジュールの `Shutdown` は `FootstepSystemImpl::Shutdown` を呼び、`SoundSystem` と地表の照会を外し、各層の候補と直前のクリップの写しを手放す。足音の定義と診断は保つ。`Initialize` の中で `SoundSystem` を作り直すときは `SetSoundSystem` で結び直し、各層の直前のクリップの写しを引き継ぐ。
 
-既定の足音データと、気象の濡れ・地形の地表・アニメーションの接地・移動の歩様への接続は `G16-GR75-REAL-INPUTS`、定義ファイルの監視は G18 の GR99 が扱う。定義の例と受入れ条件は [GR75 足音の受入れ記録](../AudioValidation/GR75Acceptance.md)を参照。
+Game が接地と地表を調べる方法は[「GR75 の実の入力」](#gr75-の実の入力)、定義の例と受入れ条件は [GR75 足音の受入れ記録](../AudioValidation/GR75Acceptance.md)を参照。
 
 ## GR75 の環境音
 
@@ -405,11 +415,11 @@ XAudio2 は遮断周波数 `f` を `2·sin(π·f/fs)` でフィルタ係数に�
 
 屋内度は選んだゾーンの時定数（既定 0.8 秒、仮）で一次平滑し、外へ出たら最後のゾーンの時定数で標本の屋内度に戻す。リバーブの目標は `{屋内度の目標, 樹冠の密度}`。ゾーンがプリセットを指定した場合は Outdoor で `{0, 0}`、Forest で `{0, 1}`、Indoor で `{1, 0}` を目標とする。リバーブの両成分は屋内度と同じ係数で寄せる。環境の初回の更新だけ目標をそのまま使う。`SnapTo` はこの平滑化に影響しない。接続後の初回送信に成功すると、以後はどちらかの成分が前回成功値から 1e−5 以上変わったときだけ `IAudioMixer::SetReverbEnvironment` に渡す。
 
-天気・時刻・地形の草などの実入力への接続は `G16-GR75-REAL-INPUTS`、ファイルの監視による再読込は G18 の GR99 が扱う。定義の例と作者が聴くときの見どころは [GR75 の環境音の受入れ記録](../AudioValidation/GR75Acceptance.md#環境音)を参照。
+気象と草の密度を音声に渡す方法は[「GR75 の実の入力」](#gr75-の実の入力)、定義の例と聴き方は[環境音の受入れ記録](../AudioValidation/GR75Acceptance.md#環境音)を参照。
 
 ## GR75 の音のイベント
 
-剣戟・噛みつき・崩壊・身震い（GR16・GR17・GR60・GR66・GR36）の発生はゲーム側が判定し、イベント名を送る。音声側は定義と名前から再生設定を引く対応表を持つ。`IAudioModule::GetEventBinding()` が返す `IAudioEventBinding` は GameThread で使う。以下の音声側のパスは `Library/Modules/Audio` からの相対パスである。
+ゲーム側がイベント名を送ると、音声側は対応表から再生設定を調べる。`IAudioModule::GetEventBinding()` が返す `IAudioEventBinding` は GameThread で使う。以下の音声側のパスは `Library/Modules/Audio` からの相対パスである。
 
 | 置き場 | 役割 |
 |---|---|
@@ -477,3 +487,95 @@ XAudio2 は遮断周波数 `f` を `2·sin(π·f/fs)` でフィルタ係数に�
 **AI の更新順による遅れは最大 1 フレームである。** AI が毎フレーム列を読む場合、再生要求の後に更新されれば同じフレームで読める。要求より先に更新されていれば、保持されている出来事が見えるのは次のフレームの読みである。
 
 AI は Audio にリンクせず、Game 側のアダプタが列を読み、G13 の `INoiseSink` に渡す設計である（`G16-GR73-ACOUSTICS-AI-WIRE`）。再生要求の時点で記録することで、プレイヤーの音量設定や出力機器、空いている voice の数が変わっても、AI の聴覚に渡す入力を一定に保つ。
+
+## GR75 の実の入力
+
+Game は気象と足元の草の密度を環境音のミキサーに渡す。足音は四足の接地ごとに、その脚の位置で地表と濡れ具合を調べて鳴らす。
+
+| 置き場 | 役割 |
+|---|---|
+| `Game/Gameplay/Audio/AmbienceEnvironmentSource.h` / `.cpp` | 気象、メインカメラの位置、草の密度から環境音の入力を作る。 |
+| `Game/Gameplay/Audio/TerrainSurfaceQuery.h` / `.cpp` | 接地位置の地表名、濡れ具合、水たまりの深さを返す。 |
+| `Game/Gameplay/Audio/QuadrupedFootstepComponent.h` / `.cpp` | アニメーションの接地の印か移動距離から、脚ごとの接地を通知する。 |
+| `Game/Gameplay/Audio/GameAudioInputs.h` / `.cpp` | 定義を読み込み、環境音の入力元と地表の照会先を音声モジュールに登録する。終了時に登録を解除する。 |
+| `Assets/Audio/Footsteps.json` | 歩様の名前、地表ごとの音、濡れ具合や接地の強さに応じた音の変化を定める。 |
+| `Assets/Audio/Ambience/Default.ambience.json` | 弱い雨、強い雨、風、草擦れの各層の音量と、突風による風の音の高さを定める。 |
+| `Assets/Audio/Events.json` | 5 つのイベント名を 2 種類の打音に対応付ける。 |
+
+### 起動から終了まで
+
+1. `GameApplicationHandler::OnInitialize` で、シーンを作る前に `QuadrupedFootstepComponent::RegisterTick` を呼び、物理更新後の `PostPhysics` 群に足音の処理を登録する。
+2. `OnPostInitialize` で既定のバンクの読み込みが成功し、診断が空なら `GameAudioInputs::Install` を呼ぶ。`--audio-smoke`、`--m9-world-smoke`、`--m9-world-compare` では呼ばない。
+3. `Install` はバンクと同じ `AssetSystem` で足音、環境音、イベントの順に JSON を読み、各定義を `Reload` に渡す。対応する機能がなければその定義を飛ばす。成功時は `AUDIO_DATA load=ok` に種類（`kind`）、論理パス（`path`）、件数（`count`）を記録する。失敗時は `AUDIO_DATA load=failed` に理由を記録し、残りの読み込みを続ける。
+4. 読み込みの成否にかかわらず、利用できる機能に `SetSurfaceQuery` と `SetEnvironmentSource` で入力を登録する。受理された定義は音声モジュールの次の更新で有効になる。
+5. 毎フレーム、シミュレーション後の `OnLateUpdate` の末尾で `GameAudioInputs::Tick` が風の時刻を進める。
+6. `OnPreShutdown` の冒頭で `GameAudioInputs::Uninstall` が登録時と同じ相手から入力を外し、入力元と照会先を破棄する。
+
+### 環境音の入力
+
+気象（`EnvironmentSystem`）が無効なら `AmbienceEnvironmentSource` は全欄が 0 の `AudioEnvironmentSample` を返す。有効なときは次の値を渡す。雲量は標本に欄がないため渡さない。
+
+| 欄 | 値の求め方 |
+|---|---|
+| `Rain` | 気象の雨量 `RainIntensity`。 |
+| `WindSpeed` | メインカメラの位置で `EvaluateWind` が返す風速ベクトルの水平成分の長さ（m/s）。 |
+| `WindGust` | 同じ位置と時刻で求めた `WindGustNoise` に `GustStrength` を掛け、0〜1 に収める。 |
+| `Fog` | 基準距離を仮に 100 m として `1 − exp(−FogDensityAtBaseHeight × 100)` を求め、0〜1 に収める。 |
+| `TimeOfDayHours` | 気象の時刻 `TimeOfDayHours`（時）。 |
+| `Indoor` | 0。リスナーが屋内ゾーンに入るとミキサーがゾーンの屋内度を使う。 |
+| `CanopyDensity` | 樹冠の密度は 0。 |
+| `GrassDensity` | 標本を取る Entity の足元（X、Z）で `GrassField` から草の密度を読む。対象や有効な標本がなければ 0。 |
+| `Wetness` | 気象の濡れ具合 `Wetness`。 |
+
+風が無効なら風速と突風はともに 0 とする。カメラの位置を取得できないときは原点で風を求める。
+通常は描画と同じく `World` の経過秒を使い、`Install` からの累計を `WindClockSeconds` に渡す。一時停止中の加算は 0 秒で、`Tick` と標本の取得が同じフレームに重なっても 1 回だけ加算する。
+
+### 足元の地表と音
+
+`TerrainSurfaceQuery` は接地位置の X、Z で草の密度を調べる。有効な値が 0.35 以上なら地表名は `grass` とする。
+それ以外は地形の `SurfaceId` から層名を引き、`GetProvisionalSurfaceName` の仮の表で表面名に変換して英字を小文字にする。
+例えば `meadow` は `soil`、`wet_mud` は `mud`、`rock_face` は `rock` になる。表にない層名は `soil` になる。
+地形や該当する層を取得できなければ地表名は空になり、足音の処理が `default` を使う。
+
+`Footsteps.json` の 9 項目は全歩様に共通で、キーは `footstep.default.<地表名>` である。
+
+| 地表名 | 乾いた音 | 濡れた音 |
+|---|---|---|
+| `grass`、`moss` | `Footstep.Grass.Dry` | `Footstep.Grass.Wet` |
+| `dirt`、`soil`、`gravel`、`mud`、`sand` | `Footstep.Dirt.Dry` | `Footstep.Dirt.Wet` |
+| `rock` | `Footstep.Rock.Dry` | `Footstep.Rock.Wet` |
+| `default`（`water` など項目のない地表も含む） | `Footstep.Default.Dry` | `Footstep.Default.Wet` |
+
+濡れ具合は接地位置で `ComputeGroundWetness01` を呼んで 0〜1 に収める。0.2 以下なら乾いた音だけ、0.8 以上なら濡れた音だけを使い、その間では両方を混ぜる。
+水たまりの深さは 0 m 固定なので、深さが 0.005 m を超えると加わる `Footstep.Splash` は鳴らない。
+
+### 四足の接地
+
+四足を生成する側は `Install` を済ませた `GameAudioInputs` のインスタンスで `audioInputs.AttachQuadruped(world, animatorEntity)` を呼ぶ。`GameAudioInputs::AttachQuadruped` には登録時と同じ `World` と、そこに属する `AnimatorComponent` 付きの Entity を渡す。
+この関数はその Entity に `QuadrupedFootstepComponent` を付け、すでにあれば再利用する。環境音用の草の密度は、最後に取り付けに成功した Entity の足元で調べる。
+
+足音の部品は同じ Entity の `AnimatorComponent::OnEvent` を購読する。中断されていない `Point`（時点）と `Begin`（区間の開始）だけを接地の印として受け取る。
+接地位置には `SkinnedMeshComponent` から取得した足先のソケットのワールド位置を使う。取得できなければ Entity のワールド位置を使う。
+
+| 脚の番号 | 脚 | 接地の印 | ソケット |
+|---:|---|---|---|
+| 0 | 左前 | `Foot.LF.Down` | `Toe.LF` |
+| 1 | 右前 | `Foot.RF.Down` | `Toe.RF` |
+| 2 | 左後ろ | `Foot.LH.Down` | `Toe.LH` |
+| 3 | 右後ろ | `Foot.RH.Down` | `Toe.RH` |
+
+歩様はアニメーションの整数パラメーター `GaitId` を 0〜255 に収めて渡す。読めないときは 0 とする。
+歩幅と最高速度は `QuadrupedLocomotionParams` の既定値を使い、番号が 4 以上ならこの二つの値だけ番号 0 の行から取る。
+
+| `GaitId` | `gait_names` | 四脚が一巡する歩幅（m） | 最高速度（m/s） |
+|---:|---|---:|---:|
+| 0 | `walk` | 0.8 | 2 |
+| 1 | `trot` | 1.4 | 4 |
+| 2 | `canter` | 2.0 | 7 |
+| 3 | `gallop` | 2.8 | 12 |
+
+`PostPhysics` の更新で Entity の水平移動距離から速さを求める。接地の強さは `0.35 + 0.65 × 速さ / 最高速度` を 0〜1 に収めた値である。
+接地の印はこの更新より先に届くので、直近の更新で求めた速さで `SubmitFootfall` に接地を送る。印を受け取ると位相をリセットし、そのフレームの移動距離は数えない。
+
+既定では印が 1.0 秒以上届かないと、移動距離から次の接地までの進み具合（位相）を求める。`FootfallPhaseAccumulator` は速さが 0.2 m/s 以上のときだけ水平移動距離を積算する。
+歩幅の 1/4 を進むたびに左後ろ → 左前 → 右後ろ → 右前（2 → 0 → 3 → 1）の順で接地を送り、端数を次の更新に持ち越す。
