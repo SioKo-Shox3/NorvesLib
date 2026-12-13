@@ -15736,6 +15736,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 実際のキー操作は起動しない決まりにより未確認。
 
 - G14-GR67-EDITOR-CHECK-P1 要起票: Windows で左右の Ctrl を同時に押して片方だけ離すと、もう片方も解放扱いになる可能性がある。`WindowsWindow.cpp:160,177` が左右を判別せず、`WindowsKeyMap.h:59–64` が `VK_CONTROL`・`VK_SHIFT`・`VK_MENU` をすべて左側へ変換する既存の問題がある。
+
 - U1 Windows のキーメッセージで左右の Ctrl・Shift・Alt を見分け、Shift の取りこぼした解放を補う: 着地(直し 0 回)
 
 ## G14-GR67-EDITOR-CHECK-P1-P1（2026-12-13、run 20261213-134643 の反復 1）
@@ -15752,3 +15753,5 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 反復 1 と同じ。加えて、左 Ctrl を押したまま右 Ctrl を押し、左だけ離しても Ctrl が押されたままになること。
 - Notes: フォーカスを得る前から片方の修飾キーを押していて、得た後に反対側を押した場合は、反対側の初回押下もリピート扱いで弾かれる（前から押していたキーと区別できないため）。反復 1 の Notes にある取りこぼしの限界はこの反復で解消した。実機の挙動は起動しない決まりで確かめていない。
 - Next: なし（この項目は完了）。
+
+- G14-GR67-EDITOR-CHECK-P1-P1 要起票: 右 Ctrl を押したままウィンドウにフォーカスを戻し、左 Ctrl を押す。左の初回入力が `WM_KEYDOWN(VK_CONTROL, 0x401D0001)` で届くと、左右とも押下記録がないため左 Ctrl の押下が破棄される。
