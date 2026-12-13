@@ -22,6 +22,7 @@ namespace NorvesLib::Core::Rendering
 
     class ShaderBundle;
     class ShaderDiskCache;
+    class ShaderReloadSet;
 
     /** @brief シェーダーの読み込み先と開発用の記録先。 */
     struct ShaderLoadOptions
@@ -41,6 +42,8 @@ namespace NorvesLib::Core::Rendering
      *
      * ファイル、ステージ、エントリーポイントごとに RHI シェーダーを保持する。
      * 再読み込み時はバンドルを使わず、ソースの内容に応じてコンパイルする。
+     * BuildReloadSet() で include の依存から対象を求め、ReloadShaders() で再コンパイルできる。
+     * 1 回のリロードで 1 件以上を差し替えると、GetGeneration() の値が 1 増える。
      */
     class ShaderManager
     {
@@ -109,6 +112,15 @@ namespace NorvesLib::Core::Rendering
          */
         bool ReloadShader(const String &filename);
 
+        /** @brief 変更されたファイルに依存するキャッシュ内のシェーダーを集める。 */
+        void BuildReloadSet(Span<const String> changedFiles, ShaderReloadSet &outSet) const;
+
+        /** @brief 指定したシェーダーだけを再コンパイルし、差し替えた件数を返す。 */
+        uint32_t ReloadShaders(const ShaderReloadSet &set);
+
+        /** @brief 1 件以上のシェーダーを差し替えたリロードの回数を返す。 */
+        uint64_t GetGeneration() const { return m_Generation; }
+
         /**
          * @brief シェーダーキャッシュをクリア
          */
@@ -135,6 +147,7 @@ namespace NorvesLib::Core::Rendering
             RHI::ShaderStage Stage;
             String EntryPoint;
             String Filename;
+            VariableArray<String> Dependencies; // 前回すべて収集できた本体と include 先のパス
         };
 
         enum class LoadResult
@@ -149,6 +162,8 @@ namespace NorvesLib::Core::Rendering
         void LoadBundle();
         void TryLoadBundle();
         LoadResult LoadFromSource(const String &filename, RHI::ShaderDesc &desc, bool bReload) const;
+        /** @brief set が空ポインタなら全件を対象にする。 */
+        uint32_t ReloadCachedShaders(const ShaderReloadSet *set);
         bool ReloadCachedShader(CachedShader &cached);
 
 #if NORVES_ENABLE_LOGGING
@@ -186,6 +201,7 @@ namespace NorvesLib::Core::Rendering
         TUniquePtr<ShaderBundle> m_Bundle; // 読み込みと変体の照合に成功した場合だけ保持する。
         TUniquePtr<ShaderDiskCache> m_DiskCache;
         UnorderedMap<Identity, CachedShader, Identity::Hasher> m_Cache;
+        uint64_t m_Generation = 0;
         bool m_bInitialized = false;
     };
 

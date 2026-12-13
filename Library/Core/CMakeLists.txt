@@ -51,6 +51,7 @@ set(PRIVATE_SOURCES
     Private/Asset/CookedCollisionLoader.cpp
     Private/Asset/AssetFileReader.cpp
     Private/Asset/TextAssetReloadTracker.cpp
+    Private/Asset/FileChangeWatcher.cpp
     Private/Asset/AssetManifest.cpp
     Private/Asset/AssetPath.cpp
     Private/Asset/AssetSystem.cpp
@@ -456,6 +457,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/ShaderManager.cpp
     Private/Rendering/ShaderSourceExpander.cpp
     Private/Rendering/ShaderBinaryCache.cpp
+    Private/Rendering/ShaderReloadSet.h
+    Private/Rendering/ShaderReloadSet.cpp
     Private/Rendering/NeuralMaterialResource.cpp
     Private/Rendering/NeuralMaterialDecoder.cpp
     Private/Rendering/NeuralMaterialDecodePass.cpp
@@ -693,6 +696,7 @@ set(PUBLIC_HEADERS
     Public/Asset/CookedCollisionFormat.h
     Public/Asset/AssetFileReader.h
     Public/Asset/TextAssetReloadTracker.h
+    Public/Asset/FileChangeWatcher.h
     Public/Asset/AssetManifest.h
     Public/Asset/AssetPackageFormat.h
     Public/Asset/AssetReadRequest.h

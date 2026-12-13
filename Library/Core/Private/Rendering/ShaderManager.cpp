@@ -9,6 +9,7 @@
 #include "RHI/IShader.h"
 #include "RHI/IShaderCompiler.h"
 #include "Logging/LogMacros.h"
+#include "ShaderReloadSet.h"
 
 #if NORVES_ENABLE_LOGGING
 #include "Rendering/SequentialStatScope.h"
@@ -63,6 +64,18 @@ namespace NorvesLib::Core::Rendering
                 }
             }
             return true;
+        }
+
+        void UpdateShaderDependencies(const String &fullPath, const String &shaderDirectory,
+                                      VariableArray<String> &cachedDependencies)
+        {
+            // 途中で読み込みに失敗した場合は、前回の依存を残す。
+            VariableArray<String> dependencies;
+            String error;
+            if (CollectShaderDependencies(fullPath, shaderDirectory, dependencies, error))
+            {
+                cachedDependencies = std::move(dependencies);
+            }
         }
 
 #ifdef _WIN32
@@ -397,7 +410,17 @@ namespace NorvesLib::Core::Rendering
         // 名前のないステージは共通の空の鍵で別のシェーダーを引かないようにする。
         if (!name.empty())
         {
-            m_Cache.emplace(cacheKey, CachedShader{shader, stage, entryPoint, normalizedFile});
+            CachedShader cached;
+            cached.Shader = shader;
+            cached.Stage = stage;
+            cached.EntryPoint = entryPoint;
+            cached.Filename = normalizedFile;
+            // バンドルから読んだシェーダーはソースを読まない。依存は再読み込みの対象を求めるときに集める。
+            if (result != LoadResult::BundleHit)
+            {
+                UpdateShaderDependencies(BuildFullPath(filename), m_ShaderDirectory, cached.Dependencies);
+            }
+            m_Cache.emplace(cacheKey, std::move(cached));
         }
 
 #if NORVES_ENABLE_LOGGING
@@ -416,7 +439,7 @@ namespace NorvesLib::Core::Rendering
         auto *compiler = GetCompilerForFile(filename);
         if (!compiler)
         {
-            NORVES_LOG_ERROR("ShaderManager", bReload ? "No suitable compiler for: %s" : "No suitable compiler for shader: %s",
+            NORVES_LOG_ERROR("ShaderManager", bReload ? "シェーダーに対応するコンパイラがありません: %s" : "No suitable compiler for shader: %s",
                              filename.c_str());
             return LoadResult::Failed;
         }
@@ -452,7 +475,7 @@ namespace NorvesLib::Core::Rendering
 
         if (!result.bSuccess)
         {
-            NORVES_LOG_ERROR("ShaderManager", bReload ? "Failed to reload shader [%s]: %s" : "Failed to compile shader [%s]: %s",
+            NORVES_LOG_ERROR("ShaderManager", bReload ? "シェーダーの再コンパイルに失敗しました [%s]: %s" : "Failed to compile shader [%s]: %s",
                              filename.c_str(), result.ErrorMessage.c_str());
             return LoadResult::Failed;
         }
@@ -462,6 +485,8 @@ namespace NorvesLib::Core::Rendering
 
     bool ShaderManager::ReloadCachedShader(CachedShader &cached)
     {
+        UpdateShaderDependencies(BuildFullPath(cached.Filename), m_ShaderDirectory, cached.Dependencies);
+
         RHI::ShaderDesc desc;
         desc.stage = cached.Stage;
         desc.entryPoint = cached.EntryPoint;
@@ -473,15 +498,39 @@ namespace NorvesLib::Core::Rendering
         auto shader = m_Device->CreateShader(desc);
         if (!shader)
         {
-            NORVES_LOG_ERROR("ShaderManager", "Failed to create RHI shader on reload: %s", cached.Filename.c_str());
+            NORVES_LOG_ERROR("ShaderManager", "リロード時に RHI シェーダーを作成できません: %s", cached.Filename.c_str());
             return false;
         }
         cached.Shader = std::move(shader);
-        NORVES_LOG_INFO("ShaderManager", "シェーダーを読み込み直しました: %s", cached.Filename.c_str());
+        NORVES_LOG_INFO("ShaderManager", "シェーダーを差し替えました: %s", cached.Filename.c_str());
         return true;
     }
 
+    void ShaderManager::BuildReloadSet(Span<const String> changedFiles, ShaderReloadSet &outSet) const
+    {
+        VariableArray<String> filenames;
+        VariableArray<Span<const String>> knownDependencies;
+        filenames.reserve(m_Cache.size());
+        knownDependencies.reserve(m_Cache.size());
+        for (const auto &[key, cached] : m_Cache)
+        {
+            filenames.push_back(cached.Filename);
+            knownDependencies.emplace_back(cached.Dependencies);
+        }
+        outSet = ShaderReloadSet::Build(changedFiles, filenames, knownDependencies, m_ShaderDirectory);
+    }
+
     uint32_t ShaderManager::ReloadAll()
+    {
+        return ReloadCachedShaders(nullptr);
+    }
+
+    uint32_t ShaderManager::ReloadShaders(const ShaderReloadSet &set)
+    {
+        return ReloadCachedShaders(&set);
+    }
+
+    uint32_t ShaderManager::ReloadCachedShaders(const ShaderReloadSet *set)
     {
         if (!m_bInitialized || !m_Device)
         {
@@ -491,27 +540,40 @@ namespace NorvesLib::Core::Rendering
         uint32_t successCount = 0;
         for (auto &[key, cached] : m_Cache)
         {
-            if (ReloadCachedShader(cached))
+            if ((!set || set->Contains(cached.Filename)) && ReloadCachedShader(cached))
             {
                 ++successCount;
             }
         }
-
-        NORVES_LOG_INFO("ShaderManager", "シェーダーの読み込み直しが終わりました");
+        if (successCount > 0)
+        {
+            ++m_Generation;
+        }
         return successCount;
     }
 
     bool ShaderManager::ReloadShader(const String &filename)
     {
+        if (!m_bInitialized || !m_Device)
+        {
+            return false;
+        }
+
+        // ステージとエントリーポイントの違う同じファイルのシェーダーをすべて読み込み直す。
         const String normalizedFile = NormalizeShaderFileName(filename);
         bool found = false;
         bool success = true;
+        bool replaced = false;
         for (auto &[key, cached] : m_Cache)
         {
             if (cached.Filename == normalizedFile)
             {
                 found = true;
-                if (!ReloadCachedShader(cached))
+                if (ReloadCachedShader(cached))
+                {
+                    replaced = true;
+                }
+                else
                 {
                     success = false;
                 }
@@ -521,6 +583,10 @@ namespace NorvesLib::Core::Rendering
         {
             NORVES_LOG_WARNING("ShaderManager", "キャッシュにシェーダーがありません: %s", filename.c_str());
             return false;
+        }
+        if (replaced)
+        {
+            ++m_Generation;
         }
         return success;
     }
@@ -532,12 +598,7 @@ namespace NorvesLib::Core::Rendering
 
     String ShaderManager::BuildFullPath(const String &filename) const
     {
-        if (!filename.empty() &&
-            (filename[0] == '/' || filename[0] == '\\' || (filename.size() >= 2 && filename[1] == ':')))
-        {
-            return filename;
-        }
-        return m_ShaderDirectory + filename;
+        return ResolveShaderPath(filename, m_ShaderDirectory);
     }
 
     void ShaderManager::SetSlangCompiler(const RHI::ShaderCompilerPtr &slangCompiler)
@@ -551,13 +612,7 @@ namespace NorvesLib::Core::Rendering
 
     bool ShaderManager::IsSlangFile(const String &filename) const
     {
-        // .slang 拡張子を判定
-        const String slangExt = ".slang";
-        if (filename.size() >= slangExt.size())
-        {
-            return filename.substr(filename.size() - slangExt.size()) == slangExt;
-        }
-        return false;
+        return IsSlangShaderFile(filename);
     }
 
     RHI::IShaderCompiler *ShaderManager::GetCompilerForFile(const String &filename) const
