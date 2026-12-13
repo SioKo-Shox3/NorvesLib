@@ -15736,32 +15736,151 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 実際のキー操作は起動しない決まりにより未確認。
 
 - G14-GR67-EDITOR-CHECK-P1 要起票: Windows で左右の Ctrl を同時に押して片方だけ離すと、もう片方も解放扱いになる可能性がある。`WindowsWindow.cpp:160,177` が左右を判別せず、`WindowsKeyMap.h:59–64` が `VK_CONTROL`・`VK_SHIFT`・`VK_MENU` をすべて左側へ変換する既存の問題がある。
-- U16 U2 の差分を当て直す: 着地(直し 0 回)
-- U15 U1 の差分を当て直し、キャッシュの排他をリロードと集合作りに広げる: 着地(直し 0 回)
-- U3 View と PostProcessStack がパスの初期化をシェーダーの持ち主の範囲で包む: 着地(直し 0 回)
-- U4 RenderingCoordinator がリロードの要求を FramePacket で受け、フレームの境界でアイドルを待って再コンパイルとパスへの通知とログを行う: 着地(直し 0 回)
-- U6 GBufferPass のシェーダーのリロード: 着地(直し 0 回)
-- U5 RenderingCoordinator がシェーダーのディレクトリを FileChangeWatcher で監視する: 着地(直し 0 回)
-- U7 VisibilityRasterPass のシェーダーのリロード: 着地(直し 0 回)
-- U8 VisibilityResolvePass のシェーダーのリロード: 着地(直し 0 回)
-- U17 U9・U10・U11 の差分を当て直す: 着地(直し 0 回)
-- U12 Game の入力 ReloadShaders(F9)と、開発ビルドでのシェーダーの監視の有効化: 着地(直し 0 回)
-- U13 EngineStatsImGuiView にシェーダーの再読み込みのボタンと結果の表示を足す: 着地(直し 0 回)
-- U14 RenderingFlow.md にシェーダーのリロードの決まりを書き、タスクの確かめを回す: 着地(直し 0 回)
 
-## G18-GR101-SHADER-PASSES（2026-12-13、run 20261213-184005 の反復 1）
-- Done: 実行中にシェーダーを直すと、主な描画のパスが新しいシェーダーで描くようにした。`ShaderManager` は再コンパイルの結果（差し替え・変化なし・失敗とエラー文）を返し、失敗したシェーダーは前のものを残す。SPIR-V が前と同じなら差し替えない。`IViewPass` に `SupportsShaderReload()`・`OnShadersReloaded(const ShaderReloadSet&)` を足し、`GBufferPass`・`VisibilityRasterPass`・`VisibilityResolvePass`・`LightingPass`・`SkyAtmospherePass`・`VolumetricsPass`・`ToneMappingPass`・`BloomPass` が該当するシェーダーとパイプラインを手放し、`LoadShader` から取り直して作り直す。`RenderingCoordinator` は要求を `FramePacket` で受け、RenderThread のフレームの境界で `WaitIdle` の後に再コンパイルとパスへの通知を行い、`SHADER_RELOAD generation=<n> changed=<k> rebuilt=<m> failed=<f>`・`SHADER_RELOAD_FAILED`・`SHADER_RELOAD_RESTART_REQUIRED pass=<名前>` をログに出す。きっかけは Debug の文脈のアクション `ReloadShaders`（F9）、ImGui の「Engine Statistics」の「シェーダー」の欄のボタン、シェーダーのディレクトリの監視（開発ビルドだけ）。新しいパスが守る決まりを `Docs/Architecture/RenderingFlow.md` の「シェーダーの再読み込み」に書いた。
-- 確かめ: タスクの verify から試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク（`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。ctest の行と `ShaderHotReloadVulkanTest`・`Docs/Testing.md` の 3 点は、試験を作らない・回さない決まりにより作っていない・回していない。
-- 人が見るときの見どころ: 開発ビルドの Game で、どのシーンでもよい（Rendering3DTest が分かりやすい）。`tonemapping.frag` や `lighting.frag` の定数を書き換えて保存するか F9 を押すと、再起動せずに画面が変わる。わざと壊して保存すると、画面は前のまま描き続け、「Engine Statistics」の「シェーダー」の欄にファイル名とエラー文が出る。リロードしないかぎり見た目は今と同じ。撮影・計測の確かめは回さない決まり。
-- Next: なし（この項目は完了）。
-- Notes: 対応していないパス（`DDGIProbePass` の `DDGI/*.comp`、`AtmosphereProbePass`、`volumetrics_probe.frag` を読むフォグのプローブなど）のシェーダーが差し替わると、`SHADER_RELOAD_RESTART_REQUIRED` を出して再起動まで前のシェーダーで描く。`sky_atmosphere.frag` は空のパスが読むがパイプラインには使っていない。U9〜U11 は前の実行枠の作業ツリーを道具が取り込めなかったため、読み終えた差分を U17 でそのまま当て直した。`Game/GameApplicationHandler.h:186` のコメントは道具を 3 つと書いたまま（範囲外のため触っていない）。
-- U18 可視バッファの 2 パスの作り直しを、通知の中からフレームの組み立て(Compile の前)へ遅らせる: 着地(直し 0 回)
-- U19 シェーダーの持ち主の名前の記録の漏れと、英語のエラー文を直す: 着地(直し 0 回)
-- U20 RenderingFlow.md のシェーダーの再読み込みの節を今のコードに合わせ、タスクの確かめを回す: 着地(直し 0 回)
+- U1 Windows のキーメッセージで左右の Ctrl・Shift・Alt を見分け、Shift の取りこぼした解放を補う: 着地(直し 0 回)
 
-## G18-GR101-SHADER-PASSES 差し戻しの修正（2026-12-13、run 20261213-234008 の反復 1）
-- Done: 評価の差し戻し 3 点を直した。(1) `VisibilityRasterPass`・`VisibilityResolvePass` は通知の中ではシェーダーとパイプラインを手放して印を立てるだけにし、`IViewPass` に足した既定で何もしない `PrepareReloadedShaders(ViewRenderContext&)` で、`View` が開発ビルドで有効なパスにだけグラフの Compile の前に取り直して作り直す（無効なパスでは作り直さない）。(2) シェーダーの持ち主の名前の漏れを直した: `LightingPass` が並列の記録の準備で呼ぶ `DDGIProbePass` の読み込み、ImGui のオーバーレイのパスと描画の拡張の `Initialize` を、それぞれの名前の範囲で包む。これで `DDGI/*.comp` や `mesh2d.frag` が差し替わると `SHADER_RELOAD_RESTART_REQUIRED pass=DDGIProbePass` などの正しい名前が出る。(3) 触ったブロックの英語のエラー文を日本語にした。`Docs/Architecture/RenderingFlow.md` の「シェーダーの再読み込み」の節を今の動きに合わせた。
-- 確かめ: 試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク（`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。ctest の行は試験を回さない決まりにより回していない。
-- 人が見るときの見どころ: 前の節と同じ。加えて、開発ビルドの Game で `visbuffer.frag` か `visbuffer_resolve.comp` を書き換えて保存すると、次のフレームから可視バッファの経路の絵が変わる。`DDGI/ProbeRadiance.comp` を書き換えるとログに `SHADER_RELOAD_RESTART_REQUIRED pass=DDGIProbePass` が出て、「Engine Statistics」の「シェーダー」の欄に未対応のパスとして出る。撮影・計測の確かめは回さない決まり。
+## G14-GR67-EDITOR-CHECK-P1-P1（2026-12-13、run 20261213-134643 の反復 1）
+- Done: `WindowsKeyMap.h` に `ResolveWindowsSidedVirtualKey` を足した。`VK_CONTROL`・`VK_MENU` は `lParam` の拡張キーのビット（24 ビット目）で左右に分け、`VK_SHIFT` はスキャンコードを `MapVirtualKeyW(..., MAPVK_VSC_TO_VK_EX)` に通して `VK_LSHIFT`/`VK_RSHIFT` に分ける。`WindowsWindow.cpp` の `WM_KEYDOWN`/`WM_SYSKEYDOWN`・`WM_KEYUP`/`WM_SYSKEYUP`・`ShouldTranslateKeyMessage` は、左右を決めた仮想キーを `TranslateWindowsKeyCode` と `m_KeyRepeatGate` の両方に渡す。右側のキーは `RightCtrl`・`RightShift`・`RightAlt` として届き、左右は別々に押下と解放を記録する。Shift の解放を受けたときは、もう片方の Shift を `GetKeyState` で見て、離されていて押下扱いのまま残っていれば解放として送る（押下扱いでなければ送らないので解放は二重にならない）。「左右区別なし→Left」のコメントは日本語で直した。
+- 証拠: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`WindowsWindow.cpp` を再コンパイルして `Game.exe` のリンクまで通り、エラーと警告の行は 0（`.harness/relay/G14-GR67-EDITOR-CHECK-P1-P1.verify/verify-1.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らず回していない。
+- 人が見るときの見どころ: ランチャーや ImGui のデバッグの窓で、右の Ctrl・Shift・Alt でも Ctrl+C・Shift+矢印などが効くこと。左右の Ctrl（または Shift）を同時に押して片方だけ離しても押されたままになり、両方を離すとどちらも残らないこと。
+- Notes: 既知の限界。AltGr が送る偽の左 Ctrl は区別していない。左右の Shift を同時に押して先に片方を離したとき、Windows がその `WM_KEYUP` を送らなければ、もう片方を離すまでその側は押下扱いのまま残る（両方を離した時点で両方解放する）。片方の修飾キーを押したままもう片方を押したときに、Windows がその初回の `WM_KEYDOWN` に前の状態のビット（30 ビット目）を立てて送ると、繰り返し扱いになって押下を取りこぼす。これが実機で起きるかは確かめていない（起動しない決まり）。
 - Next: なし（この項目は完了）。
-- Notes: `DDGIProbePass` のシェーダーは自動では作り直さず、再起動を促す（段階の導入）。
+- U2 左右の修飾キーの 2 つ目の押下を取りこぼさず、Shift の解放は左右とも GetKeyState で決める: 着地(直し 0 回)
+
+## G14-GR67-EDITOR-CHECK-P1-P1（2026-12-13、run 20261213-134643 の反復 2）
+- Done: 評価の差し戻し 2 件を直した。`WindowsWindow.cpp` に修飾キーのリピート判定の補助関数を足し、`VK_CONTROL`・`VK_SHIFT`・`VK_MENU` の押下で今回の側が未押下かつ反対側だけが押下中なら、`lParam` の 30 ビット目が立っていても初回押下として扱う。`WM_KEYDOWN`/`WM_SYSKEYDOWN` と `ShouldTranslateKeyMessage` の両方で使うので、片方を押したまま反対側を押しても取りこぼさない。Shift の解放は、通知の前に `GetKeyState(VK_LSHIFT)` と `GetKeyState(VK_RSHIFT)` を両方読み、離れている側だけを解放する（両方とも押下と読めたときだけスキャンコードで決めた側を解放する）。
+- 証拠: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`WindowsWindow.cpp` を再コンパイルして `Game.exe` のリンクまで通った（`.harness/relay/G14-GR67-EDITOR-CHECK-P1-P1.verify/verify-1.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らず回していない。
+- 人が見るときの見どころ: 反復 1 と同じ。加えて、左 Ctrl を押したまま右 Ctrl を押し、左だけ離しても Ctrl が押されたままになること。
+- Notes: フォーカスを得る前から片方の修飾キーを押していて、得た後に反対側を押した場合は、反対側の初回押下もリピート扱いで弾かれる（前から押していたキーと区別できないため）。反復 1 の Notes にある取りこぼしの限界はこの反復で解消した。実機の挙動は起動しない決まりで確かめていない。
+- Next: なし（この項目は完了）。
+
+- G14-GR67-EDITOR-CHECK-P1-P1 要起票: 右 Ctrl を押したままウィンドウにフォーカスを戻し、左 Ctrl を押す。左の初回入力が `WM_KEYDOWN(VK_CONTROL, 0x401D0001)` で届くと、左右とも押下記録がないため左 Ctrl の押下が破棄される。
+
+## G13-GR24-PERCEPTION-SERVICE 知覚の処理・ヒント・知覚のスモーク（2026-12-12、run 20261212-162549 の反復 1、完了）
+- Done: `PerceiverComponent`（目の高さ・FOV・視聴嗅の感度・更新の周期）と `StimulusEmitterComponent`（可視点の高さの並び・匂いの強さ・動きの騒音の係数）を足し、動きの騒音は速さと `GroundContactState` の表面の `noiseLevelDb` から `NoiseEvent` にして `INoiseSink::Submit` へ出す。`PerceptionService`（AIModule が所有）は PreFixedTick で知覚者を個体番号でずらした 5〜10 Hz に間引き、レイ・草の標本の予算を `PerceptionScheduler` のラウンドロビンで配る。近傍は `UniformGridHash`、固体の遮蔽は `LineOfSightQuery` が `SceneQuery::ExecuteBatch` の `RaycastClosest` を自分と対象のコライダーを除いて撃ち、物理が NotReady の間は見える扱いでログに出す。結果は知覚者ごとの `PerceptionMemory` に書く。`PlayerHintSink` は同じ評価の関数で上位 3 つの `HintSample` を平滑・量子化して返す。開発ビルドに「見えるのに衝突の形が無い」物の一覧（祖先の Entity の形状を含めて判定）と、視線・可聴の範囲・風向の `DebugDrawQueue` の描画を足し、`Game/GameModes/AISmoke/` に `--ai-perception-smoke` を足した。評価者の残り 2 件（聞き手の交代を配り役の歩の前に見つけて旧世代の組を外す・探索半径を倍精度で求めて上界が有限でなければ全件走査する）も直した。調整値は `Assets/AI/PerceptionTuning.json`、文書は `Docs/Architecture/AIModule.md` と `TickStages.md` の割当表。
+- 確かめ: 統合ブランチ（3942a55c4）を取り込み、AI・Game・文書に衝突の印が無いことを `git grep` で確かめた。`cmake --build build --config Debug --target Game -- /m:1`（verify の行）が終了コード 0、`Game.vcxproj -> ...\build\Game\Debug\Game.exe` までリンク（警告は既存の LNK4099 だけ）。試験は作らない・回さない決まり。撮影・計測・起動の確かめは回さない決まり（スモークの起動の確かめは G13-GR22-AI-SMOKE-CHECK）。
+- 人が見るときの見どころ: `--ai-perception-smoke` の合成の草場（伏せた四足の代役が 8 m で未検知・立つと検知、風下 20 m で嗅覚の検知・風上で未検知、ログの `AI_SMOKE mode=perception result=pass`）。開発ビルドで F9 を押すと、見えるのに衝突の形が無い描画物の数と名前がログに出る。
+- Next: ランナーの評価者の反証（新しい Public API）。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
+- Notes: 要起票: ヒントの聞き手を替えた直後の 1 回だけ、平滑に渡す経過時間に替える前の聞き手の時間が入る（`Library/Modules/AI/Private/AI/Perception/PerceptionScheduler.cpp:201` の `perceiver.bHasCompleted ? perceiver.ElapsedSeconds : perceiver.PeriodSeconds`。評価者の軽微な所見）。
+- U26 ヒントの方位を最短の角度差で補間し、配り役の待ち行列の削除を確かめてから行う: 着地(直し 0 回)
+- U27 知覚のスモークの名前から題材を外し、入場で知覚の描画を有効にする: 着地(直し 0 回)
+- U25 聴覚の採用下限を設け、聴覚の探索半径を感度込みの倍精度の上界にする: 着地(直し 1 回)
+- U28 知覚の文書を聴覚の採用下限・ヒントの方位の補間・スモークの描画に合わせ、仕上げのビルドを通す: 着地(直し 0 回)
+## G13-GR24-PERCEPTION-SERVICE 評価の差し戻しへの対応（2026-12-12、run 20261212-162549 の反復 2、完了）
+- Done: 聴覚に採用の下限 `stimulus.minHearingStrength`（既定 0.05、仮）を足し、`EvaluateHearingStimulus` は感度を掛けた強さが下限未満なら 0 にする。`ComputeHearingSearchRadius` は、聞き手の聴覚の感度と下限から、遮蔽・マスキング無し・風の係数が最大の聴覚量の上界が下限に届く水平距離を、距離の利得 `g(d)` を逆に解いて倍精度で求める（単精度の丸めの余裕つき。上界が有限にならないか 2000 m 以上なら全件走査）。知覚者とヒントの両方で、外部の騒音・動きの騒音の個別の判定と近傍の格子の半径にこれを使う。既定の調整値・感度 1 の格子の半径は約 447 m（可聴半径 80 m の約 5.6 倍。前は 128 m）。
+- Done: プレイヤー向けのヒントの水平方向を、線形補間から方位角の最短の差の補間に替えた（ちょうど反対なら X 軸から Z 軸へ回る）。180 度反転で前の方位に固まらない。`PerceptionScheduler::RemoveQueuedWork` は見つかったときだけ消す。
+- Done: `--ai-perception-smoke` の識別子から題材の動物の名前を外し（`VisibleSubjectId`・`ScentSubjectId`・`SpawnSubject`）、入場で `SetPerceptionDebugDrawEnabled(true)`、退場で `false` に戻す。AIModule.md を合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）を全単位を含む先頭（bfd7a5c）から回し、終了コード 0、`error C`・`error LNK` 0 件、`Game.vcxproj -> ...\Game\Debug\Game.exe` までリンク（`.harness/runs/20261212-162549/verify-Game-Debug-iter2.txt`）。触ったファイルの `git diff --numstat` と `--ignore-cr-at-eol` は一致。試験・Game の起動・撮影は回していない（決まり）。
+- 人が見るときの見どころ: `--ai-perception-smoke` に入ると知覚の描画が出る（視線の赤=固体で遮蔽・黄=物理が判定できず見える扱い・緑=見える、視野の両端の白線、風向の青線）。原点の観測者から +X 8 m の伏せた対象への視線と、x=180〜220 m の嗅覚の組の風向を見る。
+- Next: ランナーの評価者の反証（2 周目）。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
+- Notes: 聴覚の下限 0.05 は嗅覚・ヒントの下限にそろえた仮の値。前の候補の絞り込み（可聴半径 × 1.6）より聴覚の組が遠くまで増えるので、多数の音源がある場面では予算の内で知覚者の更新の間隔が延びうる（未計測）。
+- U29 聴覚の採用下限を既定で無効にし、有限で正の入力から聴覚の探索半径 0 を返さない: 着地(直し 0 回)
+## G13-GR24-PERCEPTION-SERVICE 評価の差し戻しへの対応（2026-12-12、run 20261212-205001 の反復 1、完了）
+- Done: 聴覚の採用下限 `stimulus.minHearingStrength` の既定を 0 にし、0 を「無効」と定めた（JSON の読み込みは 0 以上 1 以下）。`EvaluateHearingStimulus` は下限が無効なら clamp(Intensity × 感度) をそのまま強さにし、下限を正にしたときだけ下限未満を 0 にする。
+- Done: `ComputeHearingSearchRadius` は音の大きさ・感度・風の係数がどれも有限で正なら 0 を返さない。下限が無効のとき、または丸めの余裕を引いた下限より感度が小さいときは全件走査の印（2000 m）を返し、採るかどうかは個別の評価で決める。下限が有効で上界が求まるときだけ、前の式で探索を絞る。知覚者とヒントの両経路（`AddHearingPair`・`QueryNearbySources`）がこの関数を通ることを読んで確かめた。嗅覚の探索半径と採用下限は変えていない。`StimulusEvaluation.h` の説明と AIModule.md の聴覚の記述を合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）を PowerShell から回し、終了コード 0、`error C`・`error LNK` 0 件、`Game.vcxproj -> ...\Game\Debug\Game.exe` までリンク（`.harness/runs/20261212-205001/verify-Game-Debug-U29.txt`）。触った 6 ファイルの `git diff --numstat` と `--ignore-cr-at-eol` は一致。試験・Game の起動・撮影は回していない（決まり）。
+- 人が見るときの見どころ: 前回と同じく `--ai-perception-smoke`。聴覚の候補探索は既定で全件走査になったので、騒音や動物が多い場面で知覚の更新が遅れないかを見る（未計測）。重ければ `Assets/AI/PerceptionTuning.json` の `stimulus.minHearingStrength` を正にすると探索が絞られる。
+- Next: ランナーの評価者の反証。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
+- Notes: 単位の作業ツリーでの初回のビルドは、古い `AIPerceptionSmokeRoutine.obj` が残っていて `Enter`・`Tick`・`Leave` の LNK2019 で落ちた。ソースには定義があり、そのファイルを作り直した後のビルドは通った（ソースの不具合ではない）。
+- Notes: 要起票: 動きの騒音は発生した時の位置を寿命のあいだ持ち続けるが、近傍の格子は刺激源の今の位置で引くので、騒音の位置と格子の位置がずれる（`PerceptionService.cpp` の `QueryNearbySources` と `MovementNoise`。今の既定の下限 0.2 m/s・寿命 0.25 s ではずれは 0.05 m 以下だが、調整値を大きくすると探索の余裕を超えうる）。
+- Notes: 要起票: 視線の判定 `LineOfSightQuery` が自分と対象から除くのは所有 Entity の先頭の `ColliderComponent` だけなので、子の Entity に体の形状を置く構成では自分や対象の形状で視線が遮られる。
+## G13-GR24-PERCEPTION-SERVICE 再検証のビルドの失敗への対応（2026-12-12、run 20261212-205001 の反復 2、完了）
+- Done: ランナーの再検証（`cmake --build build --config Debug --target Game -- /m:1`）が `AIPerceptionSmokeRoutine` の `Enter`・`Tick`・`Leave` の LNK2019 で落ちた件を調べた。原因は、実行枠のビルドの置き場に残っていた 11 月 29 日の古い `build/Game/Game.dir/Debug/AIPerceptionSmokeRoutine.obj`（今の `AIPerceptionSmokeData` を含まない）。再検証のビルドは Game のほかのソースを作り直したのに、このファイルだけ作り直さずに古いものをリンクしていた。ソースには定義があり、変えていない。古いオブジェクトファイルを消して同じコマンドを回し、`AIPerceptionSmokeRoutine.cpp` のコンパイル・`Game.exe` の生成・終了コード 0 を確かめた（`.harness/runs/20261212-205001/verify-Game-Debug-iter2.txt` の 26・263・264 行。error は 0 件）。
+- 人が見るときの見どころ: 前回と同じく `--ai-perception-smoke`。撮影・計測・起動の確かめは回さない決まりなので、起動の確かめは G13-GR22-AI-SMOKE-CHECK と人が受け持つ。
+- Next: ランナーの評価者の反証。
+- Notes: 要起票: 使い回した作業ツリーのビルドの置き場に同じ名前の古いオブジェクトファイルが残っていると、MSBuild がそのソースを作り直さずにリンクし、定義のある関数が LNK2019 で落ちる（この項目で単位の作業ツリーと実行枠の 2 回起きた。再現: 11 月 29 日の `AIPerceptionSmokeRoutine.obj` が残る置き場で上のビルド。`.harness/runs/20261212-205001/recheck-G13-GR24-PERCEPTION-SERVICE-1-1.txt` の 689〜692 行。そのオブジェクトファイルを消すと通る）。
+- U30 源の強さと感度が有限で正なら、嗅覚・聴覚の探索半径 0 を返さない: 着地(直し 0 回)
+## G13-GR24-PERCEPTION-SERVICE 評価の差し戻しへの対応（2026-12-12、run 20261212-205001 の反復 3、完了）
+- Done: 嗅覚の探索半径 `ComputeSmellSearchRadius` が 0 を返すのを、源の強さか感度が正の有限値でないときだけにした。匂いが弱くて距離 0 でも採用下限に届かないとき（上界の半径が 0。例: 匂いの強さ 0.001・感度 1・既定の調整値）は全件走査の印（2000 m）を返し、採るかどうかは `EvaluateSmellStimulus` の個別の評価で決める。嗅覚の調整値・検知濃度・採用下限が使えないときも印を返す（このとき個別の評価の強さは 0）。嗅覚の採用下限と採否は変えていない。
+- Done: 聴覚の `ComputeHearingSearchRadius` も同じ決まりにそろえた。0 を返すのは音の大きさか感度が正の有限値でないときだけで、風の係数の最大値が使えないときは全件走査の印を返す（このとき聴覚モデルの強さは 0）。`StimulusEvaluation.h` の説明と AIModule.md の知覚の手順 6 番を合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）が終了コード 0、`StimulusEvaluation.cpp`・`PerceptionService.cpp` のコンパイル、`Game.vcxproj -> ...\Game\Debug\Game.exe` までリンク、`error C`・`error LNK` 0 件（`.harness/runs/20261212-205001/verify-Game-Debug-iter3.txt`。警告は既存の LNK4006 だけ）。触った 3 ファイルの `git diff --numstat` と `--ignore-cr-at-eol` は一致。試験・Game の起動・撮影は回していない（決まり）。
+- 人が見るときの見どころ: 前回と同じく `--ai-perception-smoke`。匂いの弱い刺激源しか無い場面では嗅覚の候補探索が全件走査になるので、刺激源が多い場面で知覚の更新が遅れないかを見る（未計測）。
+- Next: ランナーの評価者の反証。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
+- U1 知覚の公開の型と、予算・騒音・ヒントの調整値: 着地(直し 0 回)
+- U3 予算つきの知覚者の更新の配り役（ずらし・ラウンドロビン）: 着地(直し 0 回)
+- U2 固体の遮蔽の視線の問い合わせ（バッチ）: 着地(直し 1 回)
+- U4 刺激の強さの共通関数（知覚とヒントで共用）: 着地(直し 0 回)
+- U5 知覚者・刺激の Component と知覚のサービスの骨組み: 着地(直し 0 回)
+- U12 「見えるのに隠れられない」の一覧（開発ビルドの関数）: 着地(直し 0 回)
+- U6 固定ステップの知覚の処理（聴覚・嗅覚・記憶・気づき）: 着地(直し 0 回)
+- U7 視覚の組（草・地形・固体の遮蔽）とデバッグ用の読み出し: 着地(直し 0 回)
+- U10 知覚のスモークの場面 `--ai-perception-smoke`: 着地(直し 0 回)
+- U8 プレイヤー向けのヒント: 着地(直し 0 回)
+- U9 知覚のデバッグ描画: 着地(直し 0 回)
+- U11 知覚の文書と仕上げのビルド: 着地(直し 0 回)
+## G13-GR24-PERCEPTION-SERVICE 知覚の処理の仕上げ（2026-11-29、run 20261129-095221・反復 4）
+- Done: 知覚者と刺激の Component（`PerceiverComponent`: 目の高さ・視野・視聴嗅の感度・更新の周波数、`StimulusEmitterComponent`: 立つ／伏せの可視点の高さ・匂いの強さ・動きの騒音の係数）、`INoiseSink::Submit(NoiseEvent)` と速さと接地面の `NoiseLevelDb` から出す動きの騒音、`AIModule` が所有して `IAIModule::GetPerception()` で貸す `PerceptionService`（`PreFixedTick` の最後に `Step`。`UniformGridHash` の近傍、5〜10 Hz を個体番号でずらし、レイ 64・草の標本 4096 の予算で先入れ先出しに配る）、`LineOfSightQuery`（`SceneQuery::ExecuteBatch` の `RaycastClosest` に自分と対象のコライダーを `IgnoreColliders` で渡し、当たれば透過 0、物理が判定できない間は見える扱いで変わり目にログ）、知覚者ごとの `PerceptionMemory`（Entity へは書かない）、`PlayerHintSink`（四足を聞き手・嗅ぎ手に同じ評価関数を当て、上位 3 つを平滑・方位 16 分割・強さ 8 段で `HintSample` に）、開発ビルドだけの `IAIModule::LogVisibleWithoutCollision` と `SetPerceptionDebugDrawEnabled`、`--ai-perception-smoke`、`Docs/Architecture/AIModule.md` の「知覚の処理」と `TickStages.md` の割り当て表の 2 行。
+- 証拠: `.harness/runs/20261129-095221/verify-G13-GR24-PERCEPTION-SERVICE-U11.txt`（`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、`error C`・`error LNK` 0 件、`Game.exe` を生成）。
+- 試験: 試験は作らず回していない（人の決まり）。done-when (6) の `PerceptionSolidOcclusionTest`・`PerceptionBudgetTest`・`PerceptionHintTest` と `Scripts/Test-AIPerception.ps1`（ゲームを起動する確かめ）は作っていない。`Test/Modules/Physics/CMakeLists.txt`・`Docs/Testing.md` は触っていない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: `Game.exe --ai-perception-smoke` のログの `AI_SMOKE mode=perception result=pass|fail` の行（伏せた四足の代役が 8 m 先で 4 秒間 `Unaware`、立ってから 6 秒以内に `Suspicious` 以上、風下 20 m は 8 秒以内に嗅覚で気づき風上 20 m は `Unaware` のまま）。入場時に「見えるのに隠れられない」の一覧がログに出る。`IAIModule::SetPerceptionDebugDrawEnabled(true)` で視線（赤=固体で遮蔽・黄=物理が判定できず見える扱い・緑=見える・灰=通るが強さ 0）、可聴の範囲の水色の円、視野の端の白線、風向の青線をカメラから 60 m 以内に描く。ヒントの画面表示はまだ無い（`HintSample` まで）。
+- Next: ランナーの評価者の反証（新しい Public API の危険地帯）。`--ai-perception-smoke` の起動の確かめは G13-GR22-AI-SMOKE-CHECK。
+- Notes: 採った判断: `--ai-perception-smoke` の引数の印は `Game/GameApplicationHandler.h` に 1 行足した（paths の外、`m_bAINavSmoke` と同じ形）。モードの ID は AISmoke のヘッダに置いた。「開発ビルドのコマンド」はコンソールの仕組みが無いので `IAIModule::LogVisibleWithoutCollision(float)`（`NORVES_ENABLE_DEBUG_OUTPUT` の外では何もしない）にし、スモークの入場で 1 回呼ぶ。単発版の固体の照会は作っていない（バッチ版との一致の試験のためだけのもの）。ヒントは聞き手 1 人なので知覚者の予算の外で `MaxUpdateHz` ごとに評価する（可聴の範囲の騒音 N 件で音響の評価は最大 10N 回/秒、1 回で静的形状のレイ最大 1・地形のレイ最大 48）。ヒントの方位は座標系の手の向きに依らないよう、カメラの前方と右の両方を受け取って求める。予算・周期・騒音・ヒントの値はすべて仮で未計測。
+- U13 知覚者の更新を順番に回す（未完の知覚者を列の末尾へ戻す）: 着地(直し 0 回)
+- U14 「見えるのに隠れられない」の判定を自分の固体形状で行い、全シーンから呼べる入口を足す: 着地(直し 0 回)
+- U15 組の費用を実際の照会数で見積もり、1 組が予算を超えないことを保証し、嗅覚の探索半径を分ける: 着地(直し 0 回)
+- U16 視覚の可視点ごとに固体の遮蔽を判定し、最大を強さにする: 着地(直し 0 回)
+- U18 U17 の差分を当て直し、ヒントの更新の開始の死んだ分岐を消す: 着地(直し 0 回)
+## G13-GR24-PERCEPTION-SERVICE 差し戻しの直し（2026-11-29、run 20261129-145218・反復 1）
+- Done: 知覚者の更新を 1 回の番で最大 `PairsPerTurn`（既定 8、仮）組まで残りの予算の内で配り、未完の知覚者を評価位置を保って列の末尾へ戻す。組の費用を実際の照会数で見積もる（聴覚 = 静的形状 1 本 + 地形の往復 2n 本・草 n 標本、n は音響評価器の区間数で最大 24。視覚 = 距離内の可視点ごとに地形と固体の 2 本・草は各点の見積もりの和。嗅覚 0）。読み込みで 1 組が 1 歩の予算を超える調整値を拒否し、コードから直接渡された調整値はサービスが予算を引き上げて警告する。視覚は可視度が正の可視点すべてへ固体のレイを撃ち、可視度 × 透過率 × 感度の最大を強さ、その点を最後に見た位置にする。嗅覚は `stimulus.minSmellStrength`（既定 0.05、仮）と嗅覚モデルの上界から探索半径を求め（強さと感度が 1 で約 212 m、上限 2000 m）、近傍を視覚・聴覚・嗅覚の最大の半径で引く。プレイヤー向けのヒントは配り役の番号 0 の参加者として知覚者と同じ予算と周期（`MaxUpdateHz`）で評価し、更新の完了で公開する（途中で貸し先が変わった更新は打ち切る）。ヒントの追跡は（種類, `PerceptionTargetId`）で突き合わせ、公開の `SourceId` は Entity の無い源で最上位ビットを立てて Entity の `ObjectId` と分ける。「見えるのに隠れられない」の一覧は自分と子孫の `ColliderComponent` の有効なハンドルが描画の境界球の重なりの照会に現れるかで判定し、開発ビルドではどのシーンでも F9 で現在のワールドを調べて `VISIBLE_WITHOUT_COLLISION count=<件数>` をログに出す。`Docs/Architecture/AIModule.md` の知覚の処理の節を今の仕組みに直した。
+- 証拠: `.harness/relay/G13-GR24-PERCEPTION-SERVICE-U18-verify.txt`（`cmake --build build --config Debug --target Game -- /m:1` は 1 回目がコンパイラのヒープ不足 `C1060` で落ち、`_CL_=/MP1` で同じコマンドを回し直して終了コード 0、`error C`・`error LNK` 0 件、`Game.exe` を生成。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致）。
+- 試験: 試験は作らず回していない（人の決まり）。done-when (6) の 3 本と `Scripts/Test-AIPerception.ps1` は作っていない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: どのシーンでも開発ビルドで F9 を押し、ログの `VISIBLE_WITHOUT_COLLISION count=` と一覧（形を持たない大きな描画物）を見る。`Game.exe --ai-perception-smoke` の `AI_SMOKE mode=perception result=pass|fail` の行は前の反復と同じ見どころ。腰の高さの箱の陰に立つ対象は、上の可視点が見えていれば気づかれる。
+- Next: ランナーの評価者の反証（新しい Public API の危険地帯）。`--ai-perception-smoke` の起動の確かめは G13-GR22-AI-SMOKE-CHECK。
+- Notes: 上の反復 4 の Notes の「ヒントは知覚者の予算の外で評価する」は、この反復で予算の内へ移したので古い。ヒントの公開は更新の完了ごと（最大 10 Hz）になり、貸し先を変えた直後の 1 更新は公開しない。コライダー由来の源（ObjectId 0）は乱数の種の値が変わる（知覚者とヒントで同じ種になることは保つ）。予算・周期・`PairsPerTurn`・`minSmellStrength` はすべて仮で未計測。
+- U19 視覚の草の標本数の見積もりを草場の積分と同じ単精度の計算にし、1 組の上限を実際の数の上界にする: 着地(直し 0 回)
+- U20 匂いの探索半径が上限に達したら登録済みの刺激源を全件走査し、ヒントの聞き手の解除・交代で評価途中の更新を捨てる: 着地(直し 0 回)
+- U21 「見えるのに隠れられない」の判定に祖先の Entity が直接持つコライダーを含める: 着地(直し 0 回)
+- U22 知覚の文書を草の標本数・匂いの全件走査・聞き手の世代に合わせ、仕上げのビルドを通す: 着地(直し 0 回)
+## G13-GR24-PERCEPTION-SERVICE 差し戻しの直しの仕上げ（2026-11-29、run 20261129-145218・反復 3）
+- 証拠: `.harness/relay/G13-GR24-PERCEPTION-SERVICE-U22-verify.txt`（`cmake --build build --config Debug --target Game -- /m:1` が 1 回目で終了コード 0、`error C`・`error LNK` 0 件、`Game.exe` を生成。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致）。ctest の行は回していない（試験を回さない決まり）。
+- 試験: 試験は作らず回していない（人の決まり）。done-when (6) の 3 本と `Scripts/Test-AIPerception.ps1` は作っていない。撮影・計測の確かめは回さない決まり。
+- Next: ランナーの評価者の反証（新しい Public API の危険地帯）。`--ai-perception-smoke` の起動の確かめは G13-GR22-AI-SMOKE-CHECK。
+- Notes: 匂いの全件走査は、源の強さか感度が大きく探索半径が 2000 m に届く設定でだけ起き、そのときの費用は登録済みの刺激源の数に比例する（嗅覚の組はレイ・草の予算を使わない）。予算・周期・`PairsPerTurn`・`minSmellStrength` はすべて仮で未計測。
+- U23 ヒントの聞き手の交代を配り役の歩の前に見つけて旧世代の組を外し、探索半径を倍精度で求めて上界が有限でなければ全件走査する: 着地(直し 0 回)
+## G13-GR24-PERCEPTION-SERVICE 評価者の残り 2 件の直し（2026-11-29、run 20261129-195220・反復 1）
+- Done: サービスは `Step` で配り役を進める前に、借りている `PlayerHintSink` の差し替えと聞き手の世代の変化（登録・解除・交代）を照合し、変化があれば旧世代の更新の候補・追跡・風の平滑化を捨て、配り役の `RestartPerceiverUpdate` で番号 0 の仕事を待ち行列から外す。旧世代の組には予算を割り当てず、番号 0 はその歩の期限の判定で末尾に並ぶので、新しい聞き手の更新を同じ歩の配りから始められる。取り消しで更新の開始時刻を動かさず、新しい聞き手の初回の更新から風を取り込む。匂いの探索半径は強さ × 感度を乗算の前から倍精度で求め（`ComputeSmellSearchRadius` の入出力を double に）、聴覚の半径も倍精度で求める。嗅覚の半径が 2000 m 以上、視覚・聴覚の半径が非有限、または合わせた半径が float で表せないときは全件走査へ回し、格子へ渡す半径は float への丸めで小さくならないよう 1 つ上げる。`VisibleWithoutCollisionAudit.h` の説明を祖先の Entity が直接持つ形状を含む今の判定に直し、`Docs/Architecture/AIModule.md` の嗅覚の探索とヒントの聞き手の段落を今の仕組みに合わせた。
+- 証拠: `.harness/relay/G13-GR24-PERCEPTION-SERVICE-U23-verify.txt`（`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、`error C`・`error LNK` 0 件、`PerceptionScheduler.cpp`・`PerceptionService.cpp`・`StimulusEvaluation.cpp`・`VisibleWithoutCollisionAudit.cpp`・`AIModule.cpp` をコンパイルして `Game.exe` を生成。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致）。ctest の行は回していない（試験を回さない決まり）。
+- 試験: 試験は作らず回していない（人の決まり）。撮影・計測・Game の起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 四足を操作して聞き手を切り替える場面（`Game.exe --ai-perception-smoke` など）で、切り替えの直後から近くの足音・匂いのヒントが出ること。強さ・感度を大きくした匂いの源が遠くからでも候補に入ること。`AI_SMOKE mode=perception result=pass|fail` と F9 の `VISIBLE_WITHOUT_COLLISION count=` は前の反復と同じ見どころ。
+- Next: ランナーの評価者の反証（新しい Public API の危険地帯）。`--ai-perception-smoke` の起動の確かめは G13-GR22-AI-SMOKE-CHECK。
+- Notes: 聞き手の世代が変わると、ヒントの更新はその歩で即座に始め直す（世代が変わらない耳の位置・感度の更新では始め直さない）。sink の差し替えでは、新しい sink の公開中のヒントも照合の歩で消す。合わせた半径が負になる調整値の欠けは格子の半径 0 のまま（読み込みの検査で弾かれる値）。予算・周期・`PairsPerTurn`・`minSmellStrength` はすべて仮で未計測。
+- U24 貸し先が変わったら今の貸し先のヒントを必ず消し、匂いの探索半径に単精度の丸めの余裕を含める: 着地(直し 0 回)
+## G13-GR24-PERCEPTION-SERVICE 評価者の残り 2 件の直し（2026-11-29、run 20261129-195220・反復 2）
+- Done: ヒントの貸し先の照合で、貸し先か聞き手の世代が変わったら今の貸し先があれば必ず公開中のヒントを消す（A→B→A と戻した場合や、世代の番号が以前と同じ別の貸し先でも、以前に公開した期限切れの音が残らない）。古い貸し先は借用なので触らない。匂いの探索半径 `ComputeSmellSearchRadius` は源の強さと感度を別々に受け、採用の判定で濃さと強さが単精度へ丸められて下限に届く分（正規化数の相対 2^-23・非正規化数の絶対 2^-149・倍精度の乗除と `exp`・`hypot`・`lerp` の誤差）を引いた濃さの下限から求め、下限が正にならなければ全件走査へ回す。半径には `1 + 2^-40` の余裕を掛ける。源の強さ・感度・検知の濃さ・採用下限が各 1、風下長 1e10 の設定では半径が約 2384 m となり全件走査に入るので、風下 200 m（濃さ 0.99999998 が単精度で 1 になり採用される）の源も候補に入る。既定値（源の強さ・感度 1）の嗅覚の半径は 211.9327 m のまま。`Docs/Architecture/AIModule.md` の嗅覚の探索半径とヒントの貸し先の照合の説明を合わせた。
+- 証拠: `.harness/relay/G13-GR24-PERCEPTION-SERVICE-U24-verify.txt`（`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、`error C`・`error LNK` 0 件、`PerceptionService.cpp`・`PerceptionTuning.cpp`・`StimulusEvaluation.cpp` をコンパイルして `Game.exe` を生成。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致）。ctest の行は回していない（試験を回さない決まり）。
+- 試験: 試験は作らず回していない（人の決まり）。撮影・計測・Game の起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 四足を操作してヒントの貸し先や聞き手を切り替える場面（`Game.exe --ai-perception-smoke` など）で、切り替えて戻した直後に消えたはずの足音・匂いのヒントが再び出ないこと。`AI_SMOKE mode=perception result=pass|fail` と F9 の `VISIBLE_WITHOUT_COLLISION count=` は前の反復と同じ見どころ。
+- Next: ランナーの評価者の反証（新しい Public API の危険地帯）。`--ai-perception-smoke` の起動の確かめは G13-GR22-AI-SMOKE-CHECK。
+- Notes: 非正規化数の領域の検知の濃さ・採用下限（余裕を引いた濃さの下限が正にならない設定）では、嗅覚は常に全件走査になる（費用は登録済みの刺激源の数に比例）。配り役の再開で `ElapsedSeconds` を戻さないため、聞き手を替えた直後の最初の更新の平滑化の時間に旧聞き手の経過が含まれる（追跡は消しているので、0 から立ち上がる速さだけに効く）。
+## G13-GR24-PERCEPTION-SERVICE 仕上げの確かめ（2026-12-13、run 20261213-003017 の反復 1、完了）
+- Done: 作業単位 U1〜U30 はすべて着地済みで、残りの直しは無い。聴覚の採用下限の既定は無効（0）、有限で正の入力から聴覚・嗅覚の探索半径 0 を返さない形になっていることを、`PerceptionTuning.h`・`PerceptionTuning.cpp`・`Assets/AI/PerceptionTuning.json`・`StimulusEvaluation.cpp` で読んで確かめた。この反復でコードは変えていない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）が終了コード 0。`PerceptionService.cpp`・`StimulusEvaluation.cpp` をコンパイルし、`NorvesModule_AI.lib` と `Game.vcxproj -> ...\Game\Debug\Game.exe` までリンク、`error C`・`error LNK`・`fatal error` は 0 件（`.harness/relay/G13-GR24-PERCEPTION-SERVICE.verify/verify-1.txt`）。
+- 試験: 試験は作らず回していない（人の決まり）。撮影・計測・Game の起動の確かめは回さない決まり。
+- 人が見るときの見どころ: `Game.exe --ai-perception-smoke` の `AI_SMOKE mode=perception result=pass|fail`（起動の確かめは G13-GR22-AI-SMOKE-CHECK と人が受け持つ）。聴覚の候補探索は既定で全件走査なので、騒音や動物が多い場面で知覚の更新が遅れないかを見る（未計測）。重ければ `Assets/AI/PerceptionTuning.json` の `stimulus.minHearingStrength` を正にすると探索が絞られる。
+- Next: ランナーの評価者の反証。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
+- U31 知覚者の記憶を ObjectId が決まった固定歩で作り、動きの騒音を発生位置で探す: 着地(直し 0 回)
+- U32 「衝突の形が無い描画物」の一覧から、描画されない物を外す: 着地(直し 0 回)
+- U33 知覚の文書を、記憶の作成の時期・動きの騒音の探し方・一覧の対象に合わせ、仕上げのビルドを通す: 着地(直し 0 回)
+## G13-GR24-PERCEPTION-SERVICE 差し戻し 3 件の直しと仕上げ（2026-12-13、run 20261213-013030 の反復 1〜2、完了）
+- Done: (U31) プレハブから作った知覚者でも落ちないよう、記憶と更新順の登録を `ObjectId` が決まった最初の固定歩へ遅らせた。動きの騒音は格子を使わず、全刺激源の寿命の残った騒音を発生位置で絞る（知覚者とヒントの両方）。(U32) 衝突の形が無い描画物の一覧から、無効・破棄待ちの部分木と描画用のデータを作れないメッシュを外し、`MegaGeometryComponent` は専用の描画データで判定する。(U33) `Docs/Architecture/AIModule.md` を上の振る舞いに合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）が終了コード 0、`Game.vcxproj -> ...\Game\Debug\Game.exe` までリンク（`.harness/relay/G13-GR24-PERCEPTION-SERVICE.verify/verify-1.txt`）。
+- 試験: 試験は作らず回していない（人の決まり）。撮影・計測・Game の起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 知覚者を持つプレハブを置いた場面で最初の固定歩に落ちないこと。走って離れた動物の足音が、寿命のあいだ発生した場所で聞こえること。F9 の `VISIBLE_WITHOUT_COLLISION` の一覧に、無効にした親の下のメッシュが出ないこと。
+- Notes: 動きの騒音の候補探しは刺激源の全件走査なので、刺激源が多い場面での負荷は未計測。
+- Notes: 要起票: 視線の判定（`LineOfSightQuery`）が自分と対象から除くのは各 Entity の先頭のコライダーだけなので、体の形状を子の Entity に置く構成では、自分か対象の体でレイが遮られて「見えない」になる（`PerceptionService.cpp` 28 行付近が `owner.GetComponent<Physics::ColliderComponent>()` で 1 つだけ取る）。
+- Next: ランナーの評価者の反証。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
+- U34 自分と対象の体のコライダーを子 Entity の分まで集め、視線の遮りと騒音の持ち主の判定から外す: 着地(直し 0 回)
+- U35 アーキタイプの目の高さを知覚者の初期値に反映し、文書を合わせて仕上げのビルドを通す: 着地(直し 0 回)
+- Done: G13-GR24-PERCEPTION-SERVICE（評価者の残り 2 件）。(1) 知覚者と刺激源の体のコライダーを所有 Entity と子孫の Entity から集め（別の知覚者・刺激源を持つ子孫は別の体）、視線のレイは自分の体を無視し、対象の体に当たれば見える扱いにした。騒音の `SourceCollider` は体のどのコライダーでも持ち主を引け、自分の体から出た音は聞かない。上の「要起票: 視線の判定が先頭のコライダーだけ」はこれで解消。(2) アーキタイプの JSON に任意の `perception.eyeHeight` を足し、`PerceiverComponent::ArchetypePath` を指定すると、記憶を作る最初の固定歩とパスが変わった歩に `EyeHeight` へ反映する。無ければ既定の 0.7 m。仕上げの `cmake --build build --config Debug --target Game -- /m:1` は exit 0（`.harness/relay/G13-GR24-PERCEPTION-SERVICE.verify/verify-1.txt`）。試験と起動は決まりどおり回していない。
+- Notes: 採った判断と限界。知覚者の `ArchetypePath` は操舵の Component とは別に指定する（知覚の側から操舵を読まない）。既存の `Assets/AI/Archetypes` のデータには目の高さを足していない（paths の外）。自分の体のコライダーが 4 個を超えると一部は撃ち直しで外し、撃ち直しは 4 回まで（それでも自分に当たれば見える扱い）。撃ち直しのレイは歩の予算の見積もりに入らない。人が見るときの見どころ: `--ai-perception-smoke` で、伏せ 8 m は未検知・立つと検知、風下 20 m は嗅覚で検知・風上は未検知（起動の確かめは G13-GR22-AI-SMOKE-CHECK）。
+- Next: ランナーの評価者の反証。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
+
+
+
+
+- U36 固体の遮蔽を可視点 1 つにつき 1 本の照会にし、撃ち直しをやめて文書を合わせ、仕上げのビルドを通す: 着地(直し 0 回)
+## G13-GR24-PERCEPTION-SERVICE（2026-12-13、run 20261213-184024 の反復 1: 差し戻しの修正）
+- Done: 固体の遮蔽（`LineOfSightQuery`）を可視点 1 つにつき物理の照会 1 本にした。自分と対象のコライダーが除外枠 4 個に収まるときは `RaycastClosest` 1 本、収まらないときは `RaycastAll` 1 本（`MaxHits` = 除外枠からあふれた数 + 1）で撃つ。返った当たりの中に自分と対象以外の固体が 1 つでもあれば `Blocked`、無ければ `Clear`。撃ち直しと、`kMaxSelfHitRetries` の打ち切りで `Clear` を返す処理は消した。これで、目を囲む自分のコライダーが 5 個以上あっても壁を見落とさず、1 ステップに撃つレイは見積もり（1 点につき地形 1 本 + 固体 1 本）と一致して配り役の予算（64 本）に収まる。`GetLastRayCount` は実際に物理へ渡した本数を返す。`Docs/Architecture/AIModule.md` の「固体の遮蔽」を合わせた。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`LineOfSightQuery.cpp` を再コンパイルし Game.exe まで。エラーの行 0。`.harness/relay/G13-GR24-PERCEPTION-SERVICE.verify/verify-1.txt`）。試験は作らず回していない。Game も起動していない（決まり）。
+- 人が見るときの見どころ: 知覚のスモークの場面（`--ai-perception-smoke`）で知覚の描画を出し、知覚者と対象の間に壁があるとき視線の線が「遮られた」色になること。体のコライダーを子 Entity に 5 個以上持つ知覚者でも同じになること。
+- Notes: 対象の体が除外枠に入らず壁より手前にある場合も、壁がレイの届く範囲（可視点の少し手前まで）にあれば `Blocked` になる（前は対象に先に当たれば `Clear`）。1 つの組だけで予算を超える場合に警告つきで単独で評価する既存の例外はそのまま。
