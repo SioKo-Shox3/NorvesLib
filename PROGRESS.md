@@ -15929,3 +15929,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし。
 - 再確認（run 20261213-192201 の反復 1）: 状態が doing に戻っていたため、取り込み済みの U1 の差分を読み直し、verify を回し直した。終了コード 0 で `Game.exe` のリンクまで通った。Notes: 追加の変更なし。
 - 再確認（run 20261213-234028 の反復 1）: 状態が doing に戻っていたため、取り込み済みの U1 の実装が HEAD にあることを確かめ、verify を回し直した。終了コード 0 で `WindowsWindow.cpp` を再コンパイルし `Game.exe` のリンクまで通った（`.harness/relay/G14-GR67-EDITOR-CHECK-P1-P1-P1.verify/verify-1.txt`）。追加の変更なし。
+
+## G17-GR33-RASTER-STREAM（2026-12-13、run 20261213-235015 の反復 1: 再確認）
+- Done: 前の反復（run 20261213-192458）で完了し評価者 2 者とも合格だったが、統合の前に状態が doing に戻っていたため、統合ブランチ `feature/scene-launcher` の新しい 13 件（Windows のキー入力 2 ファイルと帳簿）を取り込み直した。衝突は `PROGRESS.md` の追記だけで、両側を残した。実装の差分は前の反復から変えていない（従法線は B = −cross(N, T)·sign(t.w) のまま）。
+- 確かめ: 取り込み後の HEAD（5cbbeb85f）でタスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。出力で `Linking CXX static library Library/Core/Debug/Core.lib` と `Linking CXX executable Game/Debug/Game.exe` を確認し、エラーの行は 0。
+- 人が見るときの見どころ: 前の節の (a)(b) と同じ（既存のシーンの見た目が変わらないこと。接線と法線マップを持つスキンの glTF を `--visibility-buffer=off` で見て、凹凸と POM のずれが拡張の無い資産と同じ向きに出ること）。
+- Next: G17-GR33-VISBUFFER-MEGA、G17-GR33-GPU-CHECK、G17-GR33-RASTER-STREAM-P1（16 ビットのインデックスの読み越し）。
