@@ -1,4 +1,4 @@
-﻿// 四足の嗅ぐ操作と、経路の匂いを追う鼻の視線を管理する。
+﻿// 嗅ぐ操作と、経路の匂いを追う鼻の視線を管理する。
 #pragma once
 
 #include "AI/Scent/ScentSniffState.h"

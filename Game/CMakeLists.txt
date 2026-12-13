@@ -15,6 +15,8 @@ target_sources(NorvesGameSources INTERFACE ${SOURCE_FILES})
 # Windows アプリケーションの入口は Game だけに含める。
 add_executable(${MODULE_NAME} WIN32 Boot/GameBoot.cpp Boot/GameBoot.h)
 target_link_libraries(${MODULE_NAME} PRIVATE NorvesGameSources NorvesModule_Physics NorvesModule_AI)
+# プロセスの文字コードを UTF-8 にする manifest を埋め込む(関数は根の CMakeLists.txt)。
+norves_apply_app_manifest(${MODULE_NAME})
 
 # インクルードパスの設定
 target_include_directories(NorvesGameSources
@@ -48,14 +50,7 @@ target_link_libraries(NorvesGameSources
 )
 target_compile_definitions(NorvesGameSources INTERFACE NORVES_GAME_AUDIO)
 
-# 既定のテクスチャの asset root。CookAssets 対象が build/CookedAssets/ へクック済みを焼く。
-# 無い間は従来どおり Assets/ のばらの元画像を読む。--texture-asset-root で上書きできる。
-string(REPLACE "\\" "/" NORVES_COOKED_ASSET_DIR "${CMAKE_BINARY_DIR}/CookedAssets")
-string(REPLACE "\\" "/" NORVES_SOURCE_ASSET_DIR "${CMAKE_SOURCE_DIR}/Assets")
-target_compile_definitions(NorvesGameSources INTERFACE
-    NORVES_COOKED_ASSET_DIR="${NORVES_COOKED_ASSET_DIR}"
-    NORVES_SOURCE_ASSET_DIR="${NORVES_SOURCE_ASSET_DIR}"
-)
+# 資産・cook の出力の場所は GEngine の RuntimePaths から実行時に決め、Game にはソースツリーのパスを焼かない。
 
 # Bridge SDK は NORVES_BRIDGE_SDK_DIR が指定された構成だけで組み込む。
 #
@@ -82,9 +77,4 @@ if(NORVES_ENABLE_IMGUI)
     # Game へは透過しない=ここで明示直リンクが必要。
     target_link_libraries(NorvesGameSources INTERFACE NorvesThirdParty_ImGui)
     target_compile_definitions(NorvesGameSources INTERFACE NORVES_ENABLE_IMGUI)
-endif()
-
-# Game のソースと実行時の文字コードを Core と同じ UTF-8 にそろえる。
-if(MSVC)
-    target_compile_options(NorvesGameSources INTERFACE $<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>)
 endif()

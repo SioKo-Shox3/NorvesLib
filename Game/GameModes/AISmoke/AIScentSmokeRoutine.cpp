@@ -40,7 +40,7 @@ namespace Game::GameModes
         };
         constexpr float StartDistance = 9.0f;
         constexpr float WalkSpeed = 1.5f;
-        constexpr float DogHeight = .7f;
+        constexpr float TrackerHeight = .7f;
         constexpr double SniffAt = 1.0;
         constexpr double Timeout = 20.0;
         constexpr float CaptureHoldSeconds = 2.0f;
@@ -71,10 +71,10 @@ namespace Game::GameModes
             return entity;
         }
 
-        void PlaceDog(Entity& dog, const M::PolylinePath& path, float distance)
+        void PlaceTracker(Entity& tracker, const M::PolylinePath& path, float distance)
         {
-            dog.SetPosition(path.Evaluate(distance) + M::Vector3(0, DogHeight * .5f, 0));
-            dog.SetRotation(M::QuaternionUtils::LookRotation(path.GetTangent(distance), M::Vector3::UnitY));
+            tracker.SetPosition(path.Evaluate(distance) + M::Vector3(0, TrackerHeight * .5f, 0));
+            tracker.SetRotation(M::QuaternionUtils::LookRotation(path.GetTangent(distance), M::Vector3::UnitY));
         }
 
         bool CreateCourse(GameModeContext& ctx, const M::PolylinePath& path, AIScentSmokeData& data)
@@ -85,12 +85,12 @@ namespace Game::GameModes
                 return false;
             ctx.ScopeRef.TrackMesh(BoxMesh);
             auto* ground = SpawnBox(ctx, {58, 1, 44}, {.32f, .36f, .30f});
-            auto* dog = SpawnBox(ctx, {.55f, DogHeight, 1.15f}, {.86f, .42f, .12f});
-            if (!ground || !dog || !ctx.WorldRef.CreateComponent<ScentSniffComponent>(dog))
+            auto* tracker = SpawnBox(ctx, {.55f, TrackerHeight, 1.15f}, {.86f, .42f, .12f});
+            if (!ground || !tracker || !ctx.WorldRef.CreateComponent<ScentSniffComponent>(tracker))
                 return false;
             ground->SetPosition({0, -.5f, 0});
-            PlaceDog(*dog, path, StartDistance);
-            data.DogId = dog->GetObjectId();
+            PlaceTracker(*tracker, path, StartDistance);
+            data.TrackerId = tracker->GetObjectId();
             return true;
         }
 
@@ -262,14 +262,14 @@ namespace Game::GameModes
                 return {true, "timeout"};
             auto* ai = AI::FindAIModule(Module::GetModuleRegistry());
             const auto* trail = ai ? ai->GetScentTrails().FindTrail(data.TrailId) : nullptr;
-            auto* dog = ctx.WorldRef.FindEntityByObjectId(data.DogId);
-            auto* sniff = dog ? dog->GetComponent<ScentSniffComponent>() : nullptr;
+            auto* tracker = ctx.WorldRef.FindEntityByObjectId(data.TrackerId);
+            auto* sniff = tracker ? tracker->GetComponent<ScentSniffComponent>() : nullptr;
             if (!trail || !sniff)
             {
                 return {true, "setup"};
             }
-            const float dogDistance = StartDistance + WalkSpeed * static_cast<float>(data.Elapsed);
-            PlaceDog(*dog, trail->Path, dogDistance);
+            const float trackerDistance = StartDistance + WalkSpeed * static_cast<float>(data.Elapsed);
+            PlaceTracker(*tracker, trail->Path, trackerDistance);
             if (data.SniffStartTime < 0)
             {
                 if (data.Elapsed < SniffAt)
@@ -317,7 +317,7 @@ namespace Game::GameModes
                 }
                 if (sMax - sMin < 3.0f)
                     return {true, "capture_window"};
-                data.CaptureTargetS = std::clamp(dogDistance + 3.0f, sMin + 1.5f, sMax - 1.5f);
+                data.CaptureTargetS = std::clamp(trackerDistance + 3.0f, sMin + 1.5f, sMax - 1.5f);
                 data.CaptureDisplay = display;
                 FrameCaptureRequest request;
                 request.SourceKind = FrameCaptureSourceKind::BackBuffer;

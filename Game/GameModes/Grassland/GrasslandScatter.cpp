@@ -8,6 +8,7 @@
 #include "Core/Public/GameMode/GameModeContext.h"
 #include "Core/Public/GameMode/GameModeScope.h"
 #include "Core/Public/Logging/LogMacros.h"
+#include "Core/Public/Rendering/LayerImpostorAsset.h"
 #include "Core/Public/Rendering/MegaGeometry/CookedMeshMegaMeshAdapter.h"
 #include "Core/Public/Rendering/MegaGeometry/CookedMeshPageSource.h"
 #include "Core/Public/Rendering/RenderResources.h"
@@ -28,6 +29,93 @@ namespace Game::GameModes
     {
         constexpr const char* kScatterPath = "Assets/Terrain/Grassland/GrasslandScatter.nvsct";
         constexpr const char* kForestPath = "Assets/Terrain/Grassland/GrasslandForest.nvsct";
+
+        struct ImpostorTuning
+        {
+            float SwitchScreenSize;
+            float ShadowDistance;
+        };
+
+        // 切り替えの画面の大きさと影の距離は仮の値。人が草原で見て調整する。
+        constexpr ImpostorTuning kForestTreeImpostor{0.05f, 600.0f};
+        constexpr ImpostorTuning kForestRockImpostor{0.03f, 300.0f};
+        constexpr ImpostorTuning kScatterRockImpostor{0.03f, 200.0f};
+        constexpr ImpostorTuning kScatterOtherImpostor{0.04f, 200.0f};
+
+        struct ImpostorLoadResult
+        {
+            LayerImpostorAssetStatus Status;
+            AnsiString MetadataPath;
+            // Mega のメッシュを読めず、アトラスの読み込みに進まなかった種。
+            bool bMeshFailed = false;
+            // 前の種のメッシュを読めず、森の読み込みが途中で終わったため処理しなかった種。
+            bool bSkipped = false;
+        };
+
+        struct ImpostorRegistration
+        {
+            uint32_t SpeciesIndex;
+            AnsiString SpeciesName;
+            ImpostorLoadResult Asset;
+        };
+
+        ImpostorLoadResult BindImpostor(GameMode::GameModeContext& ctx, const Asset::AssetSystem& assetSystem,
+                                       const Asset::CookedScatterSpecies& species, const ImpostorTuning& tuning,
+                                       Scatter::ScatterSpeciesBinding& binding)
+        {
+            auto metadataPath = MakeLayerImpostorMetadataPath(species.LodPaths[0]);
+            const LayerImpostorAssetParams params{tuning.SwitchScreenSize, tuning.ShadowDistance, binding.bCastShadow};
+            LayerImpostorAsset asset;
+            const auto status = LoadLayerImpostorAsset(assetSystem, metadataPath, params,
+                                                       ctx.RenderResourcesRef.Textures(), asset);
+            if (status == LayerImpostorAssetStatus::Loaded)
+            {
+                binding.Impostor = asset.Desc;
+                binding.ImpostorResources = asset.Resources;
+            }
+            return {status, std::move(metadataPath)};
+        }
+
+        // Mega のメッシュを読めなかった種の結果。アトラスは読まず、予定していたパスだけを残す。
+        ImpostorLoadResult MakeMeshFailedResult(const Asset::CookedScatterSpecies& species)
+        {
+            return {LayerImpostorAssetStatus::Failed, MakeLayerImpostorMetadataPath(species.LodPaths[0]), true};
+        }
+
+        ImpostorLoadResult MakeSkippedResult(const Asset::CookedScatterSpecies& species)
+        {
+            return {LayerImpostorAssetStatus::Failed, MakeLayerImpostorMetadataPath(species.LodPaths[0]), false, true};
+        }
+
+        [[maybe_unused]] const char* GetImpostorStatusName(LayerImpostorAssetStatus status)
+        {
+            switch (status)
+            {
+            case LayerImpostorAssetStatus::Loaded: return "loaded";
+            case LayerImpostorAssetStatus::Failed: return "failed";
+            case LayerImpostorAssetStatus::NotFound: return "not_found";
+            }
+            return "failed";
+        }
+
+        void LogImpostorRegistrations([[maybe_unused]] const Scatter::ScatterSystem& system,
+                                      [[maybe_unused]] Scatter::ScatterHandle handle,
+                                      [[maybe_unused]] const char* scatterName,
+                                      const VariableArray<ImpostorRegistration>& registrations)
+        {
+            for ([[maybe_unused]] const auto& registration : registrations)
+            {
+                LOG_INFO_F("GRASSLAND_IMPOSTOR scatter=%s species=%s atlas=%s status=%s registered=%d "
+                           "焼いたインポスターのアトラスの登録結果",
+                           scatterName, registration.SpeciesName.c_str(), registration.Asset.MetadataPath.c_str(),
+                           registration.Asset.bMeshFailed ? "mesh_failed" :
+                           registration.Asset.bSkipped ? "skipped" :
+                                                         GetImpostorStatusName(registration.Asset.Status),
+                           registration.Asset.Status == LayerImpostorAssetStatus::Loaded &&
+                               handle != Scatter::kInvalidScatterHandle &&
+                               system.IsMegaImpostorRegistered(handle, registration.SpeciesIndex) ? 1 : 0);
+            }
+        }
 
         // 株の形と色は仮の値。草原の撮影で見え方を確かめて調整する。
         TSharedPtr<const FoliageMeshData> MakePlantMesh(float height, float halfWidth)
@@ -298,8 +386,10 @@ namespace Game::GameModes
         (void)stressCount;
 #endif
         VariableArray<Scatter::ScatterSpeciesBinding> bindings;
-        for (const auto& species : parsed.Scatter.Species)
+        VariableArray<ImpostorRegistration> impostors;
+        for (uint32_t speciesIndex = 0; speciesIndex < parsed.Scatter.Species.size(); ++speciesIndex)
         {
+            const auto& species = parsed.Scatter.Species[speciesIndex];
             Scatter::ScatterSpeciesBinding binding;
             binding.Name = species.Name;
             if (species.RenderPath == Asset::ScatterRenderPath::Mega)
@@ -308,10 +398,15 @@ namespace Game::GameModes
                 if (!binding.MegaMesh.IsValid())
                 {
                     // 未結合の種は ScatterSystem::Load が一度だけ警告する。
+                    impostors.push_back({speciesIndex, species.Name, MakeMeshFailedResult(species)});
                     continue;
                 }
                 binding.bCastShadow = true;
-                binding.ResidencyDistance = species.Name == "rock" ? 192.0f : 128.0f;
+                const bool bRock = species.Name == "rock";
+                binding.ResidencyDistance = bRock ? 192.0f : 128.0f;
+                auto impostor = BindImpostor(ctx, *assetSystem, species,
+                                             bRock ? kScatterRockImpostor : kScatterOtherImpostor, binding);
+                impostors.push_back({speciesIndex, species.Name, std::move(impostor)});
             }
             else if (species.RenderPath == Asset::ScatterRenderPath::Foliage &&
                      (species.Name == "shrub" || species.Name == "forb_clump"))
@@ -328,11 +423,13 @@ namespace Game::GameModes
             bindings.push_back(std::move(binding));
         }
         auto scatter = MakeShared<Asset::CookedScatterData>(std::move(parsed.Scatter));
-        const auto handle = ctx.EngineRef.GetScatterSystem().Load(ctx.WorldRef, scatter, {bindings.data(), bindings.size()});
+        auto& system = ctx.EngineRef.GetScatterSystem();
+        const auto handle = system.Load(ctx.WorldRef, scatter, {bindings.data(), bindings.size()});
         if (handle == Scatter::kInvalidScatterHandle)
         {
             LOG_WARNING("GRASSLAND_SCATTER 散布を登録できませんでした");
         }
+        LogImpostorRegistrations(system, handle, "scatter", impostors);
         return handle;
     }
 
@@ -359,9 +456,12 @@ namespace Game::GameModes
             return Scatter::kInvalidScatterHandle;
         }
 
+        auto& system = ctx.EngineRef.GetScatterSystem();
         VariableArray<Scatter::ScatterSpeciesBinding> bindings;
-        for (const auto& species : parsed.Scatter.Species)
+        VariableArray<ImpostorRegistration> impostors;
+        for (uint32_t speciesIndex = 0; speciesIndex < parsed.Scatter.Species.size(); ++speciesIndex)
         {
+            const auto& species = parsed.Scatter.Species[speciesIndex];
             if (species.RenderPath != Asset::ScatterRenderPath::Mega)
             {
                 continue;
@@ -373,29 +473,44 @@ namespace Game::GameModes
             {
                 LOG_WARNING_F("GRASSLAND_FOREST path=%s species=%s メッシュを読めません",
                               kForestPath, species.Name.c_str());
+                impostors.push_back({speciesIndex, species.Name, MakeMeshFailedResult(species)});
+                for (uint32_t remainingIndex = speciesIndex + 1; remainingIndex < parsed.Scatter.Species.size(); ++remainingIndex)
+                {
+                    const auto& remainingSpecies = parsed.Scatter.Species[remainingIndex];
+                    if (remainingSpecies.RenderPath == Asset::ScatterRenderPath::Mega)
+                    {
+                        impostors.push_back({remainingIndex, remainingSpecies.Name, MakeSkippedResult(remainingSpecies)});
+                    }
+                }
+                LogImpostorRegistrations(system, Scatter::kInvalidScatterHandle, "forest", impostors);
                 return Scatter::kInvalidScatterHandle;
             }
             const bool bRock = species.Name == "forest_rock";
             binding.bCastShadow = true;
             binding.ResidencyDistance = bRock ? 256.0f : 384.0f;
             binding.Priority = bRock ? 2u : 1u;
+            auto impostor = BindImpostor(ctx, *assetSystem, species,
+                                         bRock ? kForestRockImpostor : kForestTreeImpostor, binding);
+            impostors.push_back({speciesIndex, species.Name, std::move(impostor)});
             bindings.push_back(std::move(binding));
         }
 
         auto scatter = MakeShared<Asset::CookedScatterData>(std::move(parsed.Scatter));
-        auto& system = ctx.EngineRef.GetScatterSystem();
         const auto handle = system.Load(ctx.WorldRef, scatter, {bindings.data(), bindings.size()});
         if (handle == Scatter::kInvalidScatterHandle)
         {
             LOG_WARNING_F("GRASSLAND_FOREST path=%s 森の配置を登録できませんでした", kForestPath);
+            LogImpostorRegistrations(system, Scatter::kInvalidScatterHandle, "forest", impostors);
             return Scatter::kInvalidScatterHandle;
         }
         if (!system.SetScatterName(handle, "grassland_forest"))
         {
             system.Unload(handle);
             LOG_WARNING_F("GRASSLAND_FOREST path=%s 森の配置に名前を付けられませんでした", kForestPath);
+            LogImpostorRegistrations(system, Scatter::kInvalidScatterHandle, "forest", impostors);
             return Scatter::kInvalidScatterHandle;
         }
+        LogImpostorRegistrations(system, handle, "forest", impostors);
         LOG_INFO_F("GRASSLAND_FOREST handle=%u species=%u 森の配置を置きました", handle,
                    static_cast<uint32_t>(scatter->Species.size()));
         return handle;

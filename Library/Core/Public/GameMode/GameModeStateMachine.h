@@ -67,6 +67,14 @@ namespace NorvesLib::Core::GameMode
          */
         void Start(GameModeId initialMode, GameModeParams params = {});
 
+        /**
+         * @brief 保留の遷移要求がキューに残っているかを返す
+         *
+         * Request* や Start で積まれ、次の Update 先頭でまとめて適用される要求が
+         * 1 件でも残っていれば true。Update 先頭のドレインでキューが空になった後は false。
+         */
+        bool HasPendingTransitions() const { return !m_PendingQueue.empty(); }
+
         // ========== IStateMachine ==========
         void Update(float deltaTime) override;
         void Shutdown() override;

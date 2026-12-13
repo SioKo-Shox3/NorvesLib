@@ -52,6 +52,25 @@ namespace NorvesLib::Modules::Audio::Private
         AudioResult PlayGlobal(SoundId id, const SoundPlayParams& params, SoundInstanceHandle& outHandle) override;
         AudioResult PlayAt(SoundId id, const Math::Vector3& position, const SoundPlayParams& params, SoundInstanceHandle& outHandle) override;
         /**
+         * SetInstanceAudible(handle, false) と同じ休眠要求を立て、物理ボイスを作らずに 2D 再生を始める。
+         * ボイスの送り先には outputBus を使い、バンクの bus とクリップのカテゴリより優先する。
+         * 休眠からの復帰時も同じ送り先でボイスを作り直す。outputBus が Master か範囲外なら InvalidState を返す。
+         * 仮想の再生位置は 0 から進み、SetInstanceAudible(handle, true) の後の Update でその位置から復帰する。
+         * Update ごとに求めた音量（音源のフェードイン・停止のフェード・3D での背後減衰を含む）が物理ボイスに最後に適用した値と
+         * 少しでも違えば、差が kAudioSpatialParameterEpsilon 以下でも送り、送れなければ次の Update で送り直す。
+         * 定義・音量・フェード・同時発音の受付の検査は PlayGlobal と同じ。GameThread 専用。
+         */
+        AudioResult PlayGlobalDormant(SoundId id, AudioBusId outputBus, const SoundPlayParams& params, SoundInstanceHandle& outHandle);
+        /**
+         * PlayAt の休眠で始める版。3D の音源設定の検査とステレオの拒否は PlayAt と同じ。GameThread 専用。
+         * ボイスの送り先には outputBus を使い、バンクの bus とクリップのカテゴリより優先する。
+         * 休眠からの復帰時も同じ送り先でボイスを作り直す。outputBus が Master か範囲外なら InvalidState を返す。
+         * Update ごとに求めた音量（音源のフェードイン・停止のフェード・3D での背後減衰を含む）が物理ボイスに最後に適用した値と
+         * 少しでも違えば、差が kAudioSpatialParameterEpsilon 以下でも送り、送れなければ次の Update で送り直す。
+         */
+        AudioResult PlayAtDormant(SoundId id, const Math::Vector3& position, AudioBusId outputBus,
+                                  const SoundPlayParams& params, SoundInstanceHandle& outHandle);
+        /**
          * 定義の clipIndex 番目のクリップを指定して位置で鳴らす。足音の袋など、呼び出し側が実クリップを選ぶときに使う。
          * 3D でリスナーからの距離が MaxDistance × 1.05 を超え、開始時点で休眠になる場合は、インスタンスを作らず Rejected を返す。
          * この場合、乱数の状態と、クールダウン・重複抑止・クリップ選択の記録は変わらない。
@@ -64,8 +83,25 @@ namespace NorvesLib::Modules::Audio::Private
         AudioResult ReleaseOwner(uint64_t ownerKey, const SoundFade& fade) override;
         AudioResult SetVolume(SoundInstanceHandle handle, float volume) override;
         AudioResult SetPitch(SoundInstanceHandle handle, float semitones) override;
+        /**
+         * 環境音のミキサーが決めた音量を再生に正確に反映する。検査と戻り値は SetVolume と同じ。GameThread 専用。
+         * 3D でも物理ボイスに最後に適用した音量と少しでも違えば送り、kAudioSpatialParameterEpsilon 以下の差も省かない。
+         * 休眠中は値だけを保存し、ボイスを作り直すときに使う。
+         */
+        AudioResult SetVolumeExact(SoundInstanceHandle handle, float volume);
+        /**
+         * ピッチを設定する。検査と戻り値は SetPitch と同じ。GameThread 専用。
+         * 3D でも物理ボイスに最後に適用した周波数比と少しでも違えば送る。
+         */
+        AudioResult SetPitchExact(SoundInstanceHandle handle, float semitones);
         AudioResult SetEmitterPosition(SoundInstanceHandle handle, const Math::Vector3& position) override;
         AudioResult SetInstanceAudible(SoundInstanceHandle handle, bool bAudible) override;
+        /**
+         * 休眠中のループの仮想再生位置を、ループ区間の始め + phase01 × 区間長に置き直す。GameThread 専用。
+         * 負の位相は区間の始めに、1 以上の位相は終端の直前に丸める。
+         * @return 古いハンドルは StaleHandle。停止要求後・非ループ・休眠中以外・空の区間・非有限の位相は InvalidState。設定できれば Success。
+         */
+        AudioResult SetInstanceResumePhase(SoundInstanceHandle handle, float phase01);
         [[nodiscard]] bool IsPlaying(SoundInstanceHandle handle) const override;
         [[nodiscard]] bool IsAudible(SoundInstanceHandle handle) const override;
         void SetMasterVolume(float volume) override;
@@ -85,6 +121,7 @@ namespace NorvesLib::Modules::Audio::Private
             bool bVirtual = false; ///< 物理ボイスを手放して休眠している。
             bool bVirtualByDistance = false; ///< 距離による休眠条件が成立している。
             bool bVirtualRequested = false; ///< 呼び出し側が休眠を求めている。
+            bool bExactVolume = false; ///< 休眠を指定して始めた再生では、Update でも音量が LastVoiceVolume と少しでも違えば送る。
             bool bGlobal = true;
             bool bLoop = false;
             VoiceHandle Voice;
@@ -156,7 +193,7 @@ namespace NorvesLib::Modules::Audio::Private
                                      const SoundBankClipResolver& resolveClip, SoundBankLoadReport& outReport);
         AudioResult Play(SoundId id, const Math::Vector3& position, bool bGlobal,
                          const SoundPlayParams& params, SoundInstanceHandle& outHandle, uint32_t forcedClipIndex = UINT32_MAX,
-                         bool bRequirePhysicalVoice = false);
+                         bool bRequirePhysicalVoice = false, bool bStartDormant = false, const AudioBusId* outputBusOverride = nullptr);
         void PushNoiseEvent(const SoundDefinition& definition, const Math::Vector3& position, bool bGlobal,
                             const SoundPlayParams& params);
         /**
@@ -185,7 +222,10 @@ namespace NorvesLib::Modules::Audio::Private
         float ResolveFadeSeconds(const SoundFade& fade, uint32_t defaultMs, bool bStopping);
         void BeginStop(Instance& instance, const SoundFade& fade);
         [[nodiscard]] float GetVoiceVolume(const Instance& instance) const;
-        AudioResult ApplyVolume(Instance& instance);
+        AudioResult SetVolumeImpl(SoundInstanceHandle handle, float volume, bool bExact);
+        AudioResult SetPitchImpl(SoundInstanceHandle handle, float semitones, bool bExact);
+        /** bExact が真なら 3D でも ε で更新を省かず、LastVoiceVolume と違えば送る。 */
+        AudioResult ApplyVolume(Instance& instance, bool bExact = false);
         /** 音源の移動を反映し、左右の利得と周波数比の変化をボイスに送る。 */
         void UpdateSpatial(Instance& instance, float deltaSeconds);
 
