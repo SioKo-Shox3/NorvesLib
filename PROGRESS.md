@@ -15703,3 +15703,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 前の反復の Next のとおり（`G18-GR99-INPUT-REPLAY` が記録と再生の UI を持つ。正当な取りこぼしとの区別は G19 の GR118）。
 - Notes: 統計の競合を直すため `Library/Core/Private/Debug/Stats.cpp`（paths の外）を 2 か所だけ変えた（`SetFixedStepDroppedStepsTotal` の定義と、`UpdateRenderingStats` の累計の退避と復元）。実測（Live）の間の再生では、描画の時刻は今までどおり壁時計のまま（シミュレーションだけが列に従う）。
 - U1 修飾キー（Ctrl・Shift・Alt）の状態を ImGuiMod_* で ImGui へ送る: 着地(直し 0 回)
+## G14-GR67-EDITOR-CHECK-P1（2026-12-13、run 20261213-104752 の反復 1）
+- Done: `ImGuiModule.cpp` の `OnKey` が、左右の Ctrl・Shift・Alt の押下と解放のたびに、左右のどちらかが押されているかを `io.AddKeyEvent(ImGuiMod_Ctrl / ImGuiMod_Shift / ImGuiMod_Alt, down)` で ImGui へ送るようにした（左右の押下状態はモジュールのメンバ `m_Modifiers` に持ち、片方を離してももう片方が押されていれば押されたまま）。`OnInputReset` と `OnInputFocusChanged(false)` でこの状態を消す。`ToImGuiKey` の説明と `OnKey` のコメントの「修飾キーの集約は ImGui が行う」という誤った記述を直した。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`ImGuiModule.cpp` を再コンパイルし Game.exe のリンクまで。エラーの行 0。`.harness/relay/G14-GR67-EDITOR-CHECK-P1.verify/verify-1.txt`）。試験は作らず回していない。
+- 人が見るときの見どころ: ImGui を使う画面（ランチャーやデバッグの窓）で、入力欄の Ctrl+C・Ctrl+V・Ctrl+A、Shift+矢印での範囲選択、Ctrl+クリックでの数値の直接入力が効くようになる。片方の Ctrl を押したままもう片方を離しても押されたままになること、ウィンドウのフォーカスを外して戻したときに修飾キーが押されたまま残らないことを見る。
+- Notes: 実際のキー操作は起動しない決まりにより未確認。

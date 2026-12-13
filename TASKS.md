@@ -11095,7 +11095,7 @@ TASK にした理由（判断の根拠）:
 - from: G8-GR17-ENEMY-COMPONENT
 
 ## G14-GR67-EDITOR-CHECK-P1: ImGui へ修飾キーの状態（ImGuiMod_Ctrl・ImGuiMod_Shift・ImGuiMod_Alt）を送り、Ctrl・Shift・Alt を使う操作を効くようにする
-- status: todo
+- status: done
 - done-when: `Library/Modules/ImGui/Private/ImGuiModule/ImGuiModule.cpp` の `OnKey` が、左右の Ctrl・Shift・Alt の押下と解放のたびに、左右のどちらかが押されているかを `io.AddKeyEvent(ImGuiMod_Ctrl / ImGuiMod_Shift / ImGuiMod_Alt, down)` で送る（片方を離しても、もう片方が押されていれば押されたままにする）。`OnInputReset` と `OnInputFocusChanged(false)` では、この押下の状態を消す。`ToImGuiKey` の説明（159 行）と `OnKey` のコメント（668〜669 行）にある「修飾キーの集約は ImGui が内部で行う」という誤った記述を直す。Debug の Game がビルドできる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Modules/ImGui/Private/ImGuiModule/ImGuiModule.cpp
