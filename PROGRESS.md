@@ -15656,3 +15656,19 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U17 Ctrl の判定を左右のキーで行い、ロックしたらそのトラックの選択を外す: 着地(直し 0 回)
 - U18 インスペクタのロックとクリップの長さと補間の名前を直す: 着地(直し 0 回)
 - U19 手動の確かめの表を直し、ON の Game のビルドを確かめる: 着地(直し 0 回)
+## G14-GR67-EDITOR-UI 評価の指摘の直し（2026-12-13、run 20261213-035448 の反復 3、完了）
+- Done: 評価者の指摘 8 件と軽微 2 件を直した（df54b837a〜30cbd1546）。
+- Done: 有効・ソロを外したトラックや、最後のキーを消したチャンネルの効果が残らないよう、`CutscenePlayer::ReplaceTimeline` が反映の前に、借りているアクターの位置・回転・表示を借用前の値へ戻す（`ActorBinding::RestoreBorrowed`）。
+- Done: Ctrl + クリック・Ctrl + ホイール・Ctrl + Z / Y は道具の側で左右の Ctrl を見る（`Game/Cutscene/CutsceneEditorImGuiInput.h`）。Ctrl + ホイールの間はホイールの持ち主を取り、表を縦にスクロールさせない。
+- Done: ロックを入れたらそのトラックのキーの選択を外し、インスペクタの値・補間・削除・クリップの欄と、カメラ・アクターの取り込みも止める。
+- Done: カメラの取り込みは、書く時刻を先にスナップで決め、再生と同じ閉区間でショットを選ぶ（終端の 192000 tick でも書ける）。注視先かピントの追跡があるショットでは確認の小窓を出し、「追跡を外して書く」は追跡の解除とキーを 1 回の編集にする（`TimelineEditModel::AddShotKeysReleasingTracking`）。
+- Done: 保存は、文書が基にしているファイルの中身を覚え、保存の直前に読み直して違えば（読めなくても）止める。保存の後は監視を今の中身にそろえる。64 KiB を超えるファイルは自前の読み直しで同じ照合をする。
+- Done: カットシーンが生成するアクター（`source: spawn`）は「カメラとアクター」で「 (生成)」と出し、置き直しもキーの取り込みもさせない。インスペクタのクリップの長さはレーンと同じ終端（`clip.End`）から出し、素材の再生時間は別の行にした。補間の名前を日本語にした。
+- Done: 手動の確かめの表の 21 を確かめられる内容に替え、22〜26（ロック・ショットの終端・追跡の確認・保存の止まり方・Ctrl）と既知の制限 2 行を足した。
+- 確かめ: `units.mjs verify` で verify 4 本がすべて exit=0（`.harness/relay/G14-GR67-EDITOR-UI.verify/verify-1〜4.txt`）。ImGui を有効にした Debug の `build\Game\Debug\Game.exe` と、`NORVES_ENABLE_IMGUI=OFF` の `build-noimgui\Game\Debug\Game.exe` までリンクし、どちらも ` error ` の行 0 件。180868bfd からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、変更はすべて paths の内側。
+- 未実施: 起動しての確かめ（チェック表の実施）は回さない決まりで、G14-GR67-EDITOR-CHECK に残る。試験は作っていない。
+- 既知の限界: 確認の小窓を開いている間に再生ヘッドが別のショットへ動くと、書かずに「書き込み先が変わりました」と出る。
+- 既知の限界: トラックを足すと、道具の中だけの有効・ロック・ソロの状態が全トラックで初期値に戻る（`BuildPreview` がトラックの数の違いで作り直す）。
+- 人が見るときの見どころ: `Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json` で、チェック表の 7（0 tick で `hero_visible` の「有効」を外すと表示が戻る）、8・9・26（Ctrl）、22〜25。
+- Next: ランナーの評価者の反証（危険地帯: アクターの借用と返却）。評価の差分の起点は 180868bfd。
+- Notes: 要起票: ImGui のモジュール（`Library/Modules/ImGui/Private/ImGuiModule/ImGuiModule.cpp` のキーの受け口）が左右の修飾キーしか送らず `ImGuiMod_Ctrl`・`ImGuiMod_Shift`・`ImGuiMod_Alt` を送らないので、同梱の ImGui 1.92.8 では `io.KeyCtrl`・`io.KeyShift`・`io.KeyAlt` が常に false になる（`imgui.cpp` の 10764〜10795 行）。ImGui を使うほかの画面でも Ctrl のショートカットや Ctrl + ホイールが効かない。
