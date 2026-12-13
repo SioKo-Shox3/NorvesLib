@@ -15706,3 +15706,121 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: G13-GR24-PERCEPTION-SERVICE（評価者の残り 2 件）。(1) 知覚者と刺激源の体のコライダーを所有 Entity と子孫の Entity から集め（別の知覚者・刺激源を持つ子孫は別の体）、視線のレイは自分の体を無視し、対象の体に当たれば見える扱いにした。騒音の `SourceCollider` は体のどのコライダーでも持ち主を引け、自分の体から出た音は聞かない。上の「要起票: 視線の判定が先頭のコライダーだけ」はこれで解消。(2) アーキタイプの JSON に任意の `perception.eyeHeight` を足し、`PerceiverComponent::ArchetypePath` を指定すると、記憶を作る最初の固定歩とパスが変わった歩に `EyeHeight` へ反映する。無ければ既定の 0.7 m。仕上げの `cmake --build build --config Debug --target Game -- /m:1` は exit 0（`.harness/relay/G13-GR24-PERCEPTION-SERVICE.verify/verify-1.txt`）。試験と起動は決まりどおり回していない。
 - Notes: 採った判断と限界。知覚者の `ArchetypePath` は操舵の Component とは別に指定する（知覚の側から操舵を読まない）。既存の `Assets/AI/Archetypes` のデータには目の高さを足していない（paths の外）。自分の体のコライダーが 4 個を超えると一部は撃ち直しで外し、撃ち直しは 4 回まで（それでも自分に当たれば見える扱い）。撃ち直しのレイは歩の予算の見積もりに入らない。人が見るときの見どころ: `--ai-perception-smoke` で、伏せ 8 m は未検知・立つと検知、風下 20 m は嗅覚で検知・風上は未検知（起動の確かめは G13-GR22-AI-SMOKE-CHECK）。
 - Next: ランナーの評価者の反証。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
+- U1 CPU の画素から作る非同期のテクスチャの要求を TextureAssetRuntime と TextureResources に足す: 着地(直し 0 回)
+- U2 UiTextStyles の焼きを「入力の収集・CPU の焼き・差し替え」に分け、テクスチャのハンドルをスタイルが持つ: 着地(直し 0 回)
+- U3 UiFontService（デバウンス・JobSystem の焼き・非同期の差し替え・遅らせての解放）を作り、UiSystem へ配線する: 着地(直し 1 回)
+## G15-GR69-ASYNC-ATLAS 言語・UI の倍率の変更で文字の atlas を非同期に焼き直して差し替える（2026-11-29、run 20261129-145223 の反復 1〜2、完了）
+- Done: (1) `TextureResources::CreateTextureAsyncFromPixels(createInfo, pixels, onReady)`（`TextureAssetRuntime` の保留の列）。要求は `GetPendingAsyncLoadCount` に数え、`FlushCompletedTextureLoads`（アセットの GPU の窓）の中でだけ `CreateTexture` して onReady を 1 回呼ぶ。拒否は 0 を返して呼ばず、Unbind・ClearRuntimeResources・CloseAndWait・CloseForResourceClear の取り消しでも呼ばない。(2) `UiTextStyles` を入力の収集（`CollectBakeInputs`）・CPU の焼き（static `BakeCpu`）・差し替え（`ReplaceBakedStyles`。旧 atlas とハンドルを返す）に分け、atlas のテクスチャはスタイルが持つ。起動の最初の atlas は同じ部品で同期に焼いて `CreateTexture` で作る。(3) `UiFontService`（`UiSystem` が値で持つ）: `StringTable::OnLanguageChanged` と UiScale の変化を 0.25 秒（仮の値・根拠なし。`UiSystemInitDesc::FontRebuildDebounceSeconds`・`SetDebounceSeconds` で替えられる）のデバウンスで 1 回にまとめ、JobSystem の 1 タスクで `BakeCpu` を回し（`Task::Then` を使わず `IsCompleted` をポーリング）、スタイルごとに `CreateTextureAsyncFromPixels` を出し、全部届いた次の Tick で差し替え、旧 atlas のテクスチャは `FRAME_PACKET_BUFFER_COUNT + 2` 回の Tick の後に 1 回だけ Release する。差し替えまでは旧 atlas を焼いた倍率との比で拡縮して描く。焼き・作成の失敗は旧 atlas のまま警告。焼きの最中に来た変化は差し替えの後にもう一度焼く。Shutdown の後や古い世代に届いた onReady は、寿命の印からハンドルを自分で手放す。
+- 証拠: `.harness/runs/20261129-145223/G15-GR69-ASYNC-ATLAS-U3-verify.txt`（`cmake --build build --config Debug --target Game -- /m:1` が `cmake exit code = 0`、Game.exe まで生成。新規の 2 ファイルは BOM + 全行 CRLF、既存ファイルの numstat は 2 通りで一致）。
+- 試験: done-when (3) の `TextureAsyncFromPixelsTest`・`UiFontServiceTest` と (4) の GPU の試験 `TextRenderVulkanTest` は、試験を作らない決まりと GPU の試験を足さない決まりにより作っていない。ctest の verify の行は回していない。
+- 人が見るときの見どころ: 今は Game のどのシーンも UI の Label（`DrawLabel`）を描かず、実行時に言語を替える入口も無いので、目で見られるのは Label を出す画面が入ってから（G15-GR69-TEXT-CHECK など）。そのときは文字を出した画面でウィンドウの大きさを変え（UiScale はビューポートの高さから決まる）、約 0.25 秒後に文字が新しい atlas へ切り替わり、その間も文字が白い四角にならないことを見る。ログに「文字の atlas を差し替えました。styles=… uiScale=…」が出る。
+- Next: ランナーの評価者の反証（危険地帯: アセットの読み込みと Resource の寿命）。
+- Notes: 採った判断: 旧 atlas の解放の遅れは GameThread の `UiSystem::Tick` の回数で数える（描画を飛ばしたフレームも 1 回に数え、RenderThread の完了とは照合しない）。onReady は窓の中の GameThread で呼ばれるので、差し替えは呼び戻しの中でせず次の Tick で行う。JobSystem は `UiSystemInitDesc::Jobs` が null なら既存の `Thread::JobSystem::Get()` を使う。
+- U4 画素の要求の受付で長さと形式を検証し、転送の失敗を無効なハンドルで返し、受付の可否と取り消しの番号を公開する: 着地(直し 0 回)
+- U5 作成したハンドルを FontAtlas に引き渡して所有を一か所にし、焼いた倍率をスタイルごとに持つ: 着地(直し 0 回)
+- U7 旧 atlas の解放を描画済みのフレームに結び、取り消し・ジョブの拒否・言語の読み込みの失敗から立ち直る（U6 の切り直し。受付が閉じていたときだけ出し直す）: 着地(直し 0 回)
+## G15-GR69-ASYNC-ATLAS 差し戻しの直しの仕上げ（2026-11-29、run 20261129-195221、完了）
+- Done: 差し戻しの 7 点を直した。(1) 旧 atlas は、差し替えからの `UiSystem::Tick` の回数が `FRAME_PACKET_BUFFER_COUNT + 2` に達し、かつ `RenderWorld::GetRenderedFrameCount()`（RenderThread が描き終えたパケットの数）が差し替えの時の値から同じ数だけ進むまで手放さない（`UiSystemInitDesc::RenderWorld`。省略時は `Engine::GEngine->GetRenderWorld()`）。描画を飛ばすフレームが続く間は保持し続ける。(2) `CreateTextureAsyncFromPixels` は受付の時に形式（非圧縮の色）・寸法・深さ 1・配列 1・sparse でない・全ミップ同梱でないことと、`pixels.size()` がミップ 0 の 1 枚のバイト数と一致することを桁あふれなしに確かめ、受付の後の作成・転送の失敗は登録を手放して onReady に無効なハンドルを渡す。(3) `IsAcceptingAsyncTextureRequests()` と、閉鎖のたびに増える `GetAsyncTextureCancelSerial()` を足し、UI 側は待ちの間に番号が変わったら待ちを閉じて全スタイルを焼き直す。焼き始めは受付が開いているときだけ。受付が閉じていて拒否されたときだけ出し直し、形の検証で拒否されたスタイルは旧 atlas のまま出し直さない。(4) 焼いた UI の倍率をスタイルごとに持ち、`DrawLabel` は描くスタイルの倍率で拡縮する。(5) ジョブが無い・提出を拒否されたときは GameThread で焼かず、警告して旧 atlas のまま待ち時間の後に出し直す。(6) 起動の既定の言語の読み込みに失敗しても、呼び出し元の `desc.Strings` を購読する（最初の同期の焼きは基本文字）。(7) 窓の中で作ったハンドルを `FontAtlas::AdoptTexture` で atlas に引き渡し、`GetAtlas(style)->IsValid()`・`GetTextureHandle()` が正しく返る。
+- 確かめ: タスクの verify のビルドの行 `cmake --build build --config Debug --target Game -- /m:1` が `exit_code=0`、エラー 0 件で `UiFontService.cpp`・`UiSystem.cpp` を作り直して `Core.lib`・`Game.exe` まで（`.harness/runs/20261129-195221/G15-GR69-ASYNC-ATLAS-U7-verify.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、触った 4 ファイルは BOM + 全行 CRLF。ctest の verify の行は試験を回さない決まりにより回していない。done-when (3)・(4) の試験は試験を作らない決まりにより作っていない。
+- 人が見るときの見どころ: 前の記録と同じく、Label を描く画面と実行時に言語を替える入口が入ってから（G15-GR69-TEXT-CHECK など）。そのとき、言語か UI の倍率を替えた直後に別のアセットの読み込みが続いて描画が飛ぶ間も、文字が白い四角にならないこと。倍率を 1.0 → 1.25 に替えた直後（差し替えの前）も文字の大きさが新しい倍率で出ること。
+- Next: ランナーの評価者の反証（危険地帯: アセットの読み込みと Resource の寿命）。
+- Notes: 採った判断: 前の記録の「旧 atlas の解放の遅れは Tick の回数で数える」を、Tick の回数と描画済みのフレーム数の両方で数える形に置き換えた（描画済みのフレーム数は描き終えたパケットだけを数え、捨てたパケットは数えないので、遅れる側にだけずれる）。資源の消去（`ClearAllResources`）は今は `RenderResources::Shutdown` からだけ呼ばれるので、取り消しの後の焼き直しは受付が開き直す構成のための備え。既知の限界: 描画が長く止まる間に言語・倍率を何度も替えると、旧 atlas がその分たまり、描画が戻ってから手放す。`UiFontService::Shutdown` は旧 atlas をすぐ手放す（前と同じ）。
+- U9 画素の要求を 2D・作れるミップ数に限り、資源の消去の番号を公開し、文字の焼き直しを描画先と一体で結んで、消去の後は消えた atlas を描かずに焼き直す（U8 の切り直しを含む）: 着地(直し 1 回)
+- U10 feature/scene-launcher を取り込んだ後の Game のビルドを通す(paths の中のコンパイルエラーだけ直す): 捨てた(変更なし。ビルドの確かめだけ)
+## G15-GR69-ASYNC-ATLAS 統合ブランチの取り込みと Game のビルドの確かめ（2026-12-12、run 20261212-162604 の反復 2、完了）
+- Done: 判断役の判断どおり `feature/scene-launcher` をこの項目のブランチへ取り込んだ（取り込みのコミット 6c76f7caa。衝突は `PROGRESS.md` だけで、両方の行を残して解いた。`RenderResources.h/.cpp`・`TextureAssetRuntime.cpp`・`Library/Core/CMakeLists.txt` は自動で混ざった）。分岐元の `Game/GameApplicationHandler.cpp` の `option` の未定義は統合ブランチの版に置き換わった。この項目のファイルに取り込み先の API の変化による直しは要らなかった。
+- 確かめ: 取り込みの後のツリー（6c76f7caa、変更なし）で `cmake --build build --config Debug --target Game -- /m:1`（verify のビルドの行）が exit code = 0、`error` を含む行 0 件。`UiFontService.cpp`・`UiTextStyles.cpp`・`UiSystem.cpp`・`UiWidgets.cpp`・`TextureAssetRuntime.cpp`・`RenderResources.cpp`・`FontAtlas.cpp` と `GameApplicationHandler.cpp` を取り込み先の上でコンパイルし直し、`Game.vcxproj -> ...\Game\Debug\Game.exe` までリンク（`.harness/runs/20261212-162604/G15-GR69-ASYNC-ATLAS-U10-verify.txt`）。取り込みのコミットの統合ブランチとの差は 15 ファイルで、`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。
+- 未実施: done-when (3) の `TextureAsyncFromPixelsTest`・`UiFontServiceTest` と (4) の GPU の試験 `TextRenderVulkanTest` は、試験を作らない決まりにより作っていない。verify の ctest の行は回していない。撮影・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 前の記録と同じ。Label（`DrawLabel`）を描く画面で、実行中に言語を替えるか、ウィンドウの大きさを変えて UiScale を替える。0.25 秒後に文字が新しい atlas へ切り替わる間も、白い四角が出ず、文字の大きさが新しい倍率で出ること。
+- Next: ランナーの評価者の反証（危険地帯: アセットの読み込みと Resource の寿命）。評価の差分の起点は取り込みの後の merge-base（取り込んだ時点の `feature/scene-launcher` の先端 5a1e36be2）。
+- U11 反復 2 の差し戻し 4 件を直す(消去前に積んだ文字の板を外す・Bind で登録先を結び再 Bind を拒否・消去前に始めた焼きの結果を捨てる): 着地(直し 0 回)
+## G15-GR69-ASYNC-ATLAS 差し戻し 4 件の直し（2026-12-12、run 20261212-162604 の反復 3、完了）
+- Done: 反復 2 の評価の指摘 4 件を直した（172551493）。(1) 資源の消去の前に描画リストへ積んだ文字の板を、Canvas へ渡す前に外す（`UiQuad::TextureClearSerial` を板ごとに `UiDrawList` が持ち、`UiSystem::AppendBoardProxies` が今の消去番号と違う文字の板を除く）。(2) `UiTextStyles::BindTextures` でスタイルの登録先を描画先に結び、別の登録先なら `UiFontService::Bind` を拒否する。(3) `Bind` は結び付け済み・描画先なしを今の状態に触れずに拒否する（冒頭の `Shutdown` を外し、戻り値を `bool` にした）。(4) 焼き始めの消去番号を `FontBake` に持ち、CPU 焼きの完了を検出した時に番号が変わっていれば、画素の要求を出さずに結果を捨てて全スタイルを焼き直す。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify）が exit_code=0、`error` を含む行 0 件。変えた 5 つの cpp（`UiDrawList`・`UiFontService`・`UiSystem`・`UiTextStyles`・`UiWidgets`）をコンパイルし直し、`Core.lib`・`Game.exe` までリンク（`.harness/runs/20261212-162604/G15-GR69-ASYNC-ATLAS-U11-verify.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 8 ファイルで一致。
+- 未実施: done-when の試験は、試験を作らない決まりにより作っていない。撮影・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 前の記録と同じ（Label を描く画面で言語や UiScale を替え、切り替えの間も白い四角が出ないこと）。加えて、描画資源の消去（`ClearAllResources`）の直後のフレームで、文字が白い四角にならずに消え、焼き直しの後に戻ること。
+- Next: ランナーの評価者の反証（危険地帯: アセットの読み込みと Resource の寿命）。評価の差分の起点は 5a1e36be2。
+- U12 資源の一括消去を private にし、文字スタイルの Build でも登録先を照合する(人の判断で閉じる範囲): 着地(直し 0 回)
+## G15-GR69-ASYNC-ATLAS 人の判断で閉じた範囲の仕上げ（2026-12-13、run 20261213-013038 の反復 1、完了）
+- Done: 判断役の判断どおり、評価の残り 2 件を経路ごと塞いだ（87e7776ff）。(1) `RenderResources::ClearAllResources` の宣言を private へ移した。呼ぶのは RenderThread を止めて WaitIdle した後の `RenderResources::Shutdown` だけで、描画の途中で資源が消える経路は無くなった（`git grep -n ClearAllResources` の呼び出しは `RenderResources.cpp` の `Shutdown` の 1 か所）。(2) `UiTextStyles::Build` の冒頭（JSON の読み込み・定義の読み取り・同期のアップロードより前）で、`BindTextures` と同じ照合（private の `CanBindTextures`）を行い、別の登録先に結ばれていれば警告して false を返す。`CanvasView`・`BoardProxy` は変えていない。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が exit=0、`: error`・`error C`・`error LNK`・`fatal error` を含む行 0 件、`Core.lib` と `build\Game\Debug\Game.exe` までリンク（`.harness/relay/G15-GR69-ASYNC-ATLAS.verify/verify-1.txt`）。触った 3 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未実施: done-when の試験は、試験を作らない決まりにより作っていない。verify の ctest の行は回していない。撮影・起動の確かめは回さない決まり。
+- 既知の限界: Canvas へ渡した後の文字の板は資源の消去番号を照合しない（消去は描画を止めた後の Shutdown だけなので今は起きない。動作中に資源をまとめて消す機能を足すときは、Canvas の描画の側で文字の板を除く処理が要る）。
+- 既知の限界: 画像の atlas（`UiAtlas`）の板は資源の消去番号を照合しない。
+- 既知の限界: JobSystem が焼きのタスクを取り消したとき（`IsCanceled`）は、焼き直しを出し直さない（JobSystem を止めるときだけ起きる）。
+- 既知の限界: 描画が長く止まる間に言語や倍率を何度も替えると、旧 atlas がその分たまり、描画が戻ってから手放す。
+- 既知の限界: `UiSystem::Initialize` は `UiFontService::Bind` の戻り値を見ない（失敗すると警告のログが出て、実行中の焼き直しが無効になる）。
+- 人が見るときの見どころ: Label（`DrawLabel`）を描く画面で、実行中に言語を替えるか、ウィンドウの大きさを変えて UiScale を替える。0.25 秒後に文字が新しい atlas へ切り替わる間も白い四角が出ず、文字が新しい倍率の大きさで出ること。前の記録の「描画資源の消去の直後のフレーム」は、消去の口を外から呼べなくしたので、もう見る場面が無い。
+- Next: ランナーの評価者の反証（危険地帯: アセットの読み込みと Resource の寿命）。評価の差分の起点は 5a1e36be2。
+
+- U9 プレイヤー・CutsceneMode・CameraDirector に外から時刻を決める口と SequenceFrame の刻印を足す: 着地(直し 0 回)
+- U10 Game に連番の書き出しの部品(SceneColor の float 化・manifest・フレームの記録)を足す: 着地(直し 0 回)
+- U11 CinematicShowcase に屋外の場面 outdoor と毎フレームの env の口を足す(U4 の切り直し): 着地(直し 0 回)
+- U13 Cinematic に連番の計画 CutsceneSequencePlan を足す(U8 の切り直し): 着地(直し 0 回)
+- U12 連番を欠番だけチャンクで描き直す台本 Scripts/RenderCutscene.ps1 を足す(U6 の切り直し): 着地(直し 0 回)
+- U5 Game に連番の driver CutsceneSequenceDriver と起動引数の解釈を足す: 着地(直し 0 回)
+- U7 Game の起動引数・撮影の口・CutsceneMode の登録へ driver を結線し、タスクの verify を回す: 着地(直し 0 回)
+## G14-GR66-SEQUENCE カットシーンの EXR 連番の書き出し（2026-12-13、run 20261212-233251・反復 2、完了）
+- Done: Cinematic の Domain に `CutsceneSequencePlan` を足した（フレーム i の tick を整数の掛け算で決め、範囲の最初の 1 つ前を先に描くフレーム・範囲 a-b の切り出し・連続再生でのカットの境界の一覧を持つ）。Game に `Game/Cutscene/CutsceneSequenceDriver.{h,cpp}` と書き出しの部品 `CutsceneSequenceOutput.{h,cpp}` を足し、開発ビルドの起動引数 `--render-cutscene=<場面> --render-cutscene-frames=<a-b> --render-cutscene-spp=<n> --render-cutscene-out=<dir>` を `--renderer=path-tracing` と組で受ける。driver は固定の刻みの時計を 1/fps で使い、プレイヤーを連続に進め、物体→カメラの順に適用し、`CameraProxy::SequenceFrame` を進め、試料数がちょうどの取得だけを `WritePathTracingExrFrame` へ渡す。カットのフレームでは CutSerial で前のカメラと前の変換を捨て、描画の補間は driver で切る。manifest は R8 の書式にカットの境界の行を足した。`--capture-session`・`--capture-deterministic`・`--map-capture`・`--m9-world-compare` などとの併用は起動時に断る。`Scripts/RenderCutscene.ps1`（欠番と空のファイルだけをチャンクで描き直し、BelowNormal で走らせ、manifest の食い違いを検査し、カットの境界・時間・容量を `.harness/runs/` に残す）と、CinematicShowcase の屋外の場面 `outdoor`（`Assets/Cutscenes/showcase_outdoor.cutscene.json`。24 fps・4 秒、フレーム 48 の即時カットとフレーム 72 からのブレンド。空と霧を毎フレーム書く）を足した。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` をリンク、`error C`/`error LNK`/`error MSB` 0 件（`.harness/relay/G14-GR66-SEQUENCE.verify/verify-1.txt`）。台本の構文の検査と fixture の JSON の読み込みはどちらも終了コード 0・出力なし（同 `verify-2.txt`・`verify-3.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- Notes(G14-GR66-SEQUENCE): done-when のとおり、`R8ExrSequenceValidator` へのカットの境界の受け渡しと試験は作っていない。パストレーサーの TLAS は Mesh だけなので、スキンのアクターは EXR に写らない（四足の出るカットは G14-GR127-VIDEO-EXPORT のラスタの蓄積が受け持つ）。Game の起動と実際の書き出しはしていない（撮影・計測の確かめは回さない決まり）。
+- 人が見るときの見どころ: G14-GR66-PLAYBACK-CHECK で、`Scripts/RenderCutscene.ps1 -Scene outdoor -Cutscene showcase_outdoor` を回し、manifest のカットの境界の行がフレーム 48 を指すこと、フレーム 47→48 で前のフレームの残像が出ないこと、72〜77 のブレンドが連続に動くことを見る。
+- Next: G14-GR66-PLAYBACK-CHECK（実際の書き出しと 2 回の byte 一致・240 フレームの確かめ）。
+- U14 連番の driver の撮影条件・刻みの照合・単一スレッドの要求・失敗時の終了を直す(評価の差し戻し): 着地(直し 0 回)
+- U15 連番の再生中、ショットの無いフレームでもカメラを確定して SequenceFrame と CutSerial を描画へ届ける(評価の差し戻し): 着地(直し 0 回)
+- U16 確認用の場面 basic にも毎フレームの環境設定の関数を登録する(評価の差し戻し): 着地(直し 0 回)
+- U17 台本 RenderCutscene.ps1 の検査を直し、タスクの verify を回す(評価の差し戻し): 着地(直し 0 回)
+## G14-GR66-SEQUENCE 評価の差し戻しの直し（2026-12-13、run 20261212-233251・反復 3、完了）
+- Done: 連番の書き出しに `--render-thread=st` を必須にした（複数スレッドの描画では撮影の要求が累積の途中のパケットに載らず、目標の試料数を飛び越えるため。旧 R8 も単一スレッド）。試料数が目標を超えたら再要求せずに失敗で止める。`--fixed-frame-dt` と `--path-tracing-frame-duration` がタイムラインの 1/fps と違えば、書き出しの前に拒否する。manifest に `samples_per_frame`・`shutter`・`aperture`・`focus_distance` を足した（シャッターの指定が無ければ描画側の既定値、絞りとピント距離の指定が無ければ `camera`）。場面の組み立てやカットシーンの開始に失敗したら driver の `Abort` で終了コード 1 で終わる。CameraDirector は連番の間、ショットも提出も無いフレームでも保持しているゲームカメラ（無ければ前の出力）を確定し、`SequenceFrame` と `CutSerial` を描画へ届ける（通常の再生は変えていない）。`basic` の空と霧を `ApplyCinematicShowcaseBasicEnvironment` に切り出して毎フレーム書く（値は同じ）。台本は一時ファイルの削除をやめ、`--render-thread=st` を渡し、出力先の manifest の撮影条件がすべて一致しなければ描く前に止める（1 つの出力先 = 1 つの撮影条件）。描いた後は manifest の名前と範囲の一致・カットの位置が範囲内にあること・全フレームがどれかの manifest で覆われることを検査し、要約に `shutter`・`aperture`・`focus_distance`・`uncovered_frames` を残す。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` をリンク（`.harness/relay/G14-GR66-SEQUENCE.verify/verify-1.txt`）。台本の構文の検査と fixture の JSON の読み込みはどちらも終了コード 0・出力なし（同 `verify-2.txt`・`verify-3.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- Notes(G14-GR66-SEQUENCE): Game の起動と実際の書き出しはしていない（撮影・起動の確かめは回さない決まり）。前回より短い `-Frames` で同じ出力先を検査すると、既存の manifest が範囲外として失敗扱いになる。
+- 人が見るときの見どころ: G14-GR66-PLAYBACK-CHECK で `Scripts/RenderCutscene.ps1 -Scene outdoor` を回し、ログに `CUTSCENE_SEQUENCE stage=plan` の `cut_frames=48` が出ること、カットの位置の警告（`カットの位置が計画と異なります`）が出ないこと、ショットの途切れる区間でも各フレームの累積がちょうど指定の試料数で記録されること（`outdoor_frames.txt`）を見る。
+- Next: G14-GR66-PLAYBACK-CHECK（実際の書き出しと 2 回の byte 一致・240 フレームの確かめ）。
+- U18 台本の manifest 照合に frame_duration・ticks_per_frame と、重なる範囲のカットの有無の一致を足す(人の判断で再開): 着地(直し 0 回)
+- U19 連番の書き出し中はスキップと一時停止の入力・外部のスキップを止め、Advance の時間切れと再生の予定外の終わりで失敗させる(人の判断で再開): 着地(直し 1 回)
+## G14-GR66-SEQUENCE 人の判断で再開した分の仕上げ（2026-12-13、run 20261213-045405 の反復 2、完了）
+- Done: 判断役の指示の順に直した。台本の manifest の照合に `frame_duration`（`1/<fps>`）と `ticks_per_frame`（`48000/<fps>`）を足し、範囲が重なる manifest どうしで重なったフレームのカットの有無が食い違えば `check_exit=1` にする（ebc190143）。連番の書き出し中はスキップと一時停止の入力・外部からのスキップを CutsceneGameMode へ結ばず、Advance の段も描画回数の上限で時間切れにし、カットシーンの再生が予定外に終わったら（finished・skipped・aborted）driver が `playback_ended` の失敗で終了コード 1 で Game を終える（71464f8fd）。done-when (3) の照合は (a)〜(d) のとおり。
+- 確かめ: `units.mjs verify` で verify の 3 本を回し、すべて終了コード 0。`cmake --build build --config Debug --target Game -- /m:1` は `build\Game\Debug\Game.exe` までリンク（`.harness/relay/G14-GR66-SEQUENCE.verify/verify-1.txt`）。台本の構文の検査と fixture の JSON の読み込みは出力なし（同 `verify-2.txt`・`verify-3.txt`）。
+- 未実施: done-when が作らないと決めた試験と検査の受け渡しは作っていない。撮影・起動の確かめは回さない決まり。
+- 既知の限界: manifest の照合は done-when (3) の (a)〜(d) に限る。手で書き換えた・壊した manifest や、出力先に置いた別用途のファイルへの頑健さは含めていない。
+- 人が見るときの見どころ: G14-GR66-PLAYBACK-CHECK で `Scripts/RenderCutscene.ps1 -Scene outdoor` を回し、要約の `cut_mismatch_frames=0`・`uncovered_frames=0`・`check_exit=0` と、ログに `CUTSCENE_SEQUENCE stage=done` が出て終了コード 0 で終わることを見る。書き出し中にスキップのキーを長押ししても再生が飛ばないこと。
+- Next: ランナーの評価者の反証（危険地帯: 撮影の要求と RenderThread との受け渡し）。その後 G14-GR66-PLAYBACK-CHECK。
+
+- U1 拡張の頂点の欄・旗・16B の記録の読み書きと検査を足す: 着地(直し 0 回)
+- U2 スキンの glTF の読みが 3 属性を任意で読み、拡張を組み立てる: 着地(直し 0 回)
+- U3 NVSKEL 0.2 の読みが拡張の節を受け、SkinnedMeshResource が拡張を持つ: 着地(直し 0 回)
+- U4 NVSKEL 0.2 の書きが拡張の節を書き、skeletal の cook の版を上げる: 着地(直し 0 回)
+- U5 rig-split の SkinnedMesh に任意の節 VEXT を足す: 着地(直し 0 回)
+
+## G17-GR33-SKINNED-IMPORT スキンメッシュの取り込みと cook が接線・頂点カラー・第 2 UV を読み、NVSKEL の拡張の頂点の節で運ぶ（2026-12-13、run 20261213-041804）
+- Done: スキンの glTF の読み（`SkeletalGltfDecode.cpp`）が TANGENT・COLOR_0・TEXCOORD_1 を静的メッシュと同じ型・拒否の規則で任意に読み、`SkeletalGltfData::VertexExtras`（頂点と同数の 16B の `MeshVertexExtra`）と旗を作る。属性を持たない primitive は既定値（接線なし・白・UV1 = UV0）で埋める。TANGENT が無く材質に法線マップがあれば、静的メッシュと同じ接線の生成を使う。
+- Done: rig-split の SkinnedMesh（role2）に任意の節 `VEXT`（記録 0 = 旗と頂点数、記録 1〜N = 頂点ごとの拡張）を足した。NVSKEL 0.2 の予約の欄（ExtraVertexOffset・RecordSize = 16・Flags）を書き・受けるようにした。範囲外の旗・大きさの食い違い・詰め物の非 0 はどちらの形式も拒否する。拡張が無い入力では `VEXT` も予約の欄も書かず、出力は従来とバイト単位で一致する。`CookerRevisions` は Skeletal 4・Model 6 に上げた。
+- Done: 読んだ拡張は `SkinnedMeshResource::GetVertexExtras()`・`GetVertexExtraFlags()` で取れる（rig-split・NVSKEL 0.2・glTF の直読みのどれでも）。GPU へはまだ載せない。
+- 文書: `Docs/Architecture/RigSplitV1Wire.md` に `VEXT` の書式・検査・古いローダが読み飛ばすことを、`Docs/Architecture/NVSKELv0.md` に予約の欄の受け入れの条件を書いた。
+- 確かめ: `cmake --build build --config Debug --target AssetCook Game -- /m:1` exit 0（エラー 0 件。`.harness/relay/G17-GR33-SKINNED-IMPORT.verify/verify-1.txt`）、文書の `VEXT` の検査 exit 0。試験は作らず回していない。
+- 人が見るときの見どころ: 見た目はまだ変わらない（拡張を描画で使うのは G17-GR33-RASTER-STREAM）。接線・頂点カラー・第 2 UV を持つスキンの glTF を `--rig-split` で cook し、ログに `split_vertex_extras_mismatch` が出ず cook が通ること。
+- Next: G17-GR33-RASTER-STREAM が拡張を第 2 の頂点ストリームで読む。危険地帯（アセットの形式・ロード）なのでランナーの評価者の反証を通す。
+- U7 NVSKEL 0.2 の頂点拡張の大きさ違いを UnsupportedExtraVertex で返す: 着地(直し 0 回)
+
+## G17-GR33-SKINNED-IMPORT 反復 3: 差し戻しの直し（2026-12-13、run 20261213-041804）
+- Done: NVSKEL 0.2 の頂点拡張の節の大きさが頂点数 × 16 と違うとき、`ReadCookedSkeletalV02Extension`・`ValidateCookedSkeletalWireSections` が `InvalidSectionRange` ではなく `UnsupportedExtraVertex` を返すようにした（ローダは他の `UnsupportedExtraVertex` と同じく `InvalidHeader` で失敗する）。拡張の開始位置・詰め物の違反は今どおり範囲の違反。`Docs/Architecture/NVSKELv0.md` に拒否の条件を足した。
+- Done: 上の Done の行の既定値の記述を、実装と文書どおり「UV1 = UV0」に訂正した。
+- 確かめ: `cmake --build build --config Debug --target AssetCook Game -- /m:1` exit 0（`.harness/relay/G17-GR33-SKINNED-IMPORT.verify/verify-1.txt`）、文書の `VEXT` の検査 exit 0。試験は作らず回していない。
+- Next: G17-GR33-RASTER-STREAM。
+- Notes: 旧来のクリップバンク経由の組み立て（`Library/Core/Private/Animation/ClipBankBinding.cpp`）は拡張を渡さない。このタスクの範囲外で、拡張を描画で使うまでは見た目に出ない。
+
+- U3 固定ステップの取りこぼしをログと統計へ出す（U1 の切り直し）: 着地(直し 0 回)
+- U2 フレーム時間の源（Live・Fixed・Replay）と再生の口、契約の文書: 着地(直し 0 回)
+## G18-GR126-FIXED-STEP-POLICY（2026-12-13、run 20261213-104322 の反復 2）
+- Done: 固定ステップの取りこぼしをログと統計に出し、フレーム時間を記録の列から再生する口を足した。`Engine/FixedStepPolicy.h` の純関数 `Detail::ObserveFixedStepAdvance` が累計を足し、警告を出すフレームを決める（初回と、前回の警告から raw delta の合計が 5 秒以上たったフレーム。`Advanced` 以外の状態（ポーズ中など）と DroppedSteps=0 のフレームは数えない）。`ApplicationProcessor::TickSimulationAndHaptics` が `TickSimulation` の結果を `ReportFixedStepDrops` に渡し、警告 `FIXED_STEP_DROPPED dropped=<n> total=<累計> frame=<n>` と `RenderingStats::FixedStepDroppedStepsTotal` を書く（`NORVES_ENABLE_LOGGING`・`NORVES_ENABLE_STATS` の内側だけ。Release には入らない）。`Engine/FrameClock.h` が時間源を Replay > Fixed > Live の順で選び、`AcquireFrameDeltaNanoseconds` はその経由になった（再生していないときは前と同じ値）。公開の口 `BeginFrameDeltaReplay`・`EndFrameDeltaReplay`・`IsFrameDeltaReplayActive`・`GetLastRawFrameDeltaNanoseconds` を足し、`Docs/Architecture/Determinism.md` に時間源の契約の節を足した。上限の 8 回（120 Hz で 16 回）、`FixedStepScheduler`、`FixedStepFrameTiming`・`FixedStepAdvanceResult` の形、`--capture-deterministic`・`--fixed-frame-dt=` は変えていない。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで。エラーの行 0、変えたファイルからの警告 0。`.harness/relay/G18-GR126-FIXED-STEP-POLICY.verify/verify-1.txt`）。
+- 人が見るときの見どころ: 画面に出る変更は無い。重い場面でフレームが 60 Hz の 8 歩分（約 133 ms）を超えると、ログに `FIXED_STEP_DROPPED` が初回に 1 行、以後は取りこぼしが続く間 5 秒ごとに 1 行出る。ポーズ中は出ない。
+- Next: 録画のファイルと UI は `G18-GR99-INPUT-REPLAY` が `GetLastRawFrameDeltaNanoseconds` で記録し、`BeginFrameDeltaReplay` で再生する。フォーカス復帰・最小化・ロード直後の正当な取りこぼしと性能による取りこぼしの区別は G19 の GR118 で行う。
+- Notes: 試験は作らない・回さない決まりにより、元の done-when (3) の試験（FixedStepPolicyTest・FrameClockReplayTest・DeterminismSmokeTest）と World の状態のハッシュの土台（DeterminismHarness）は作っていない。警告の間引きと、再生の列の終わり・途中の切り替えで固定ステップの余りが保たれることは、ビルドとコードを読んで確かめた。物理の接触の解決が内部のコンテナの順序に依らないか（決定論）は未確認のまま。
+- U4 評価者の差し戻し 3 件を直す（統計の上書きと競合・固定刻みと再生の描画時刻・Release の除外）: 着地(直し 0 回)
+## G18-GR126-FIXED-STEP-POLICY（2026-12-13、run 20261213-104322 の反復 3: 差し戻しの修正）
+- Done: 評価者の差し戻し 3 件を直した。(1) 取りこぼしの累計は `StatsManager::SetFixedStepDroppedStepsTotal`（`m_Mutex` の中で書く）で書き、`UpdateRenderingStats` の構造体まるごとの代入では累計を退避して戻すので、描画のたびに 0 に戻らず、描画スレッドとの競合も無くなった。(2) 固定刻み（`--fixed-frame-dt=`）の間に再生すると、描画へ再生の経過時間と「固定時計の累積＋固定刻みの間に再生した合計」（`FrameClock::GetFixedTimelineDeltaSeconds`・`GetFixedTimelineTotalSeconds`）を渡すので、描画の時刻は再生中も進み、再生を抜けても戻らない。固定時計の端数には触れない。固定時計を `Reset`・`SetStep` する 4 か所で `ResetFixedTimeline` も呼ぶ。(3) `RenderingStats::FixedStepDroppedStepsTotal` を `NORVES_ENABLE_STATS`、`ApplicationProcessor` の集計用メンバを `NORVES_ENABLE_LOGGING || NORVES_ENABLE_STATS` で囲み、Release に残らないようにした。`Docs/Architecture/Determinism.md` に描画時刻の扱いと累計の書き方を足した。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`Stats.cpp`・`ApplicationProcessor.cpp` を再コンパイルし Game.exe まで。エラーの行 0。`.harness/relay/G18-GR126-FIXED-STEP-POLICY.verify/verify-1.txt`）。Release のビルドは回していない（囲った欄を読み書きする所がすべて同じ条件の内側にあることはコードを読んで確かめた）。
+- 人が見るときの見どころ: 画面に出る変更は無い。`--fixed-frame-dt=` で起動して再生の口を使ったとき、描画の時間で動くもの（雲・粒子など）が再生中も止まらずに動き続け、再生の後に巻き戻らない。
+- Next: 前の反復の Next のとおり（`G18-GR99-INPUT-REPLAY` が記録と再生の UI を持つ。正当な取りこぼしとの区別は G19 の GR118）。
+- Notes: 統計の競合を直すため `Library/Core/Private/Debug/Stats.cpp`（paths の外）を 2 か所だけ変えた（`SetFixedStepDroppedStepsTotal` の定義と、`UpdateRenderingStats` の累計の退避と復元）。実測（Live）の間の再生では、描画の時刻は今までどおり壁時計のまま（シミュレーションだけが列に従う）。
