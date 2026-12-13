@@ -175,6 +175,7 @@ namespace NorvesLib::Core::Scripting
         m_ResolvedPaths.clear();
         m_Bindings.clear();
         m_AccumulatedSeconds = 0.0f;
+        m_PollSerial = 0;
         m_LastRejectedFingerprint = 0;
         m_bHasRejectedFingerprint = false;
     }
@@ -206,21 +207,36 @@ namespace NorvesLib::Core::Scripting
 
     size_t ScriptSourceTracker::FindOrWatchPath(Container::StringView requestedPath)
     {
-        for (size_t index = 0; index < m_ResolvedPaths.size(); ++index)
+        size_t pathIndex = 0;
+        while (pathIndex < m_ResolvedPaths.size() &&
+            !SameRequestedPath(m_ResolvedPaths[pathIndex].RequestedPath, requestedPath))
         {
-            if (SameRequestedPath(m_ResolvedPaths[index].RequestedPath, requestedPath))
-            {
-                return index;
-            }
+            ++pathIndex;
+        }
+        if (pathIndex == m_ResolvedPaths.size())
+        {
+            ResolvedPath path;
+            path.RequestedPath.append(requestedPath.data(), requestedPath.size());
+            m_ResolvedPaths.push_back(std::move(path));
         }
 
-        ResolvedPath path;
+        ResolvedPath& path = m_ResolvedPaths[pathIndex];
+        if (path.LastPollSerial != m_PollSerial)
+        {
+            path.FileIndex = ResolveWatchedFile(path);
+            path.LastPollSerial = m_PollSerial;
+        }
+        // 解決や監視の登録に失敗した周期は、同じ要求パスの全束縛を直接読み比べる。
+        return path.FileIndex == InvalidPathIndex ? InvalidPathIndex : pathIndex;
+    }
+
+    size_t ScriptSourceTracker::ResolveWatchedFile(ResolvedPath& path)
+    {
         std::filesystem::path physicalPath;
-        if (!ResolveScriptPath(requestedPath, path.LogicalPath, physicalPath))
+        if (!ResolveScriptPath(path.RequestedPath, path.LogicalPath, physicalPath))
         {
             return InvalidPathIndex;
         }
-        path.RequestedPath.append(requestedPath.data(), requestedPath.size());
 
         // 監視側と同じく、重複の判定だけで大文字小文字をそろえ、通知の照合には最初の表記を使う。
         Container::WideString key(physicalPath.native().c_str());
@@ -228,11 +244,17 @@ namespace NorvesLib::Core::Scripting
 #ifdef _WIN32
         CharUpperBuffW(key.begin(), static_cast<DWORD>(key.size()));
 #endif
-        while (path.FileIndex < m_WatchedFiles.size() && m_WatchedFiles[path.FileIndex].Key != key)
+        if (path.FileIndex != InvalidPathIndex && m_WatchedFiles[path.FileIndex].Key == key)
         {
-            ++path.FileIndex;
+            return path.FileIndex;
         }
-        if (path.FileIndex == m_WatchedFiles.size())
+
+        size_t fileIndex = 0;
+        while (fileIndex < m_WatchedFiles.size() && m_WatchedFiles[fileIndex].Key != key)
+        {
+            ++fileIndex;
+        }
+        if (fileIndex == m_WatchedFiles.size())
         {
             WatchedFile file;
             file.Key = std::move(key);
@@ -247,9 +269,10 @@ namespace NorvesLib::Core::Scripting
             }
             m_WatchedFiles.push_back(std::move(file));
         }
-        m_WatchedFiles[path.FileIndex].bNeedsInitialRead = true;
-        m_ResolvedPaths.push_back(std::move(path));
-        return m_ResolvedPaths.size() - 1;
+        // FileChangeWatcher は個別に解除できないため、古い監視先も残す。
+        // 参照がなくなれば SourceIndexThisPoll が付かず、読み比べの結果に影響しない。
+        m_WatchedFiles[fileIndex].bNeedsInitialRead = true;
+        return fileIndex;
     }
 
     void ScriptSourceTracker::PollWatchedFiles(double elapsedSeconds)
@@ -292,6 +315,7 @@ namespace NorvesLib::Core::Scripting
         Container::VariableArray<size_t> pathIndices;
         if (bWatching)
         {
+            ++m_PollSerial;
             // 初回の読み比べより先に監視の基準を取る。登録で表が伸びるので番号だけ保持する。
             pathIndices.reserve(bindings.size());
             for (const ScriptSourceBindingView& binding : bindings)
