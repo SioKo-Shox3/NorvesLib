@@ -8,12 +8,12 @@
 #include "Scripting/AngelScriptBindingRegistry.h"
 #include "Scripting/AngelScriptEngineOwner.h"
 #include "Scripting/Bindings/ScriptBindingContext.h"
+#include "Scripting/ScriptExecutionWatch.h"
 #include "Scripting/ScriptSourceTracker.h"
 #include "Thread/Thread.h"
 
 #include <angelscript.h>
 
-#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <new>
@@ -72,97 +72,6 @@ namespace NorvesLib::Core
             methods.EndPlay = type->GetMethodByDecl("void EndPlay(EntityRef)");
             methods.FixedTick = type->GetMethodByDecl("void FixedTick(EntityRef, float)");
             return methods;
-        }
-
-        /// 1 回の呼び出しの見張り。直接の実行中、またはエンジンがコンテキストを借りている間に使う
-        struct ScriptExecutionWatch
-        {
-            std::chrono::steady_clock::time_point Start;
-            std::chrono::steady_clock::time_point Deadline;
-            float TimeBudgetMilliseconds = 0.0f;
-            uint32_t LinesUntilClockCheck = 0;
-            bool bHasDeadline = false;
-            bool bTimedOut = false;
-        };
-
-        /// 見張りを置くユーザーデータの種類の番号（AngelScript のアドオンの番号と重ならない値）
-        constexpr asPWORD kExecutionWatchUserDataType = 0x4E4C5357u;
-        /// 時計を読む間隔（行の数）。期限を越えてから止めるまでに進むのは最大でこの行数
-        constexpr uint32_t kLinesPerClockCheck = 8;
-        /// 上限の時間の換算で溢れないよう、これより長い上限は 1 日に丸める
-        constexpr double kMaxTimeBudgetMilliseconds = 86400000.0;
-
-        void StartExecutionWatch(ScriptExecutionWatch& watch, float timeBudgetMilliseconds)
-        {
-            watch.Start = std::chrono::steady_clock::now();
-            watch.TimeBudgetMilliseconds = timeBudgetMilliseconds;
-            watch.LinesUntilClockCheck = 0;
-            watch.bTimedOut = false;
-            watch.bHasDeadline = timeBudgetMilliseconds > 0.0f;
-            if (watch.bHasDeadline)
-            {
-                const double budget = static_cast<double>(timeBudgetMilliseconds) < kMaxTimeBudgetMilliseconds
-                    ? static_cast<double>(timeBudgetMilliseconds)
-                    : kMaxTimeBudgetMilliseconds;
-                watch.Deadline = watch.Start + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                                                   std::chrono::duration<double, std::milli>(budget));
-            }
-        }
-
-        double FinishExecutionWatch(ScriptExecutionWatch& watch)
-        {
-            const auto now = std::chrono::steady_clock::now();
-            watch.bTimedOut = watch.bTimedOut || (watch.bHasDeadline && now >= watch.Deadline);
-            return std::chrono::duration<double, std::milli>(now - watch.Start).count();
-        }
-
-        /// 行のコールバック。期限を過ぎたら印を立てて止める（無限ループで Game を固めない）
-        void ScriptLineCallback(asIScriptContext* context, void*)
-        {
-            if (context == nullptr)
-            {
-                return;
-            }
-
-            auto* watch = static_cast<ScriptExecutionWatch*>(context->GetUserData(kExecutionWatchUserDataType));
-            if (watch == nullptr || !watch->bHasDeadline)
-            {
-                return;
-            }
-            // 同じコンテキストで基底クラスのデストラクタに進んでも、期限切れなら止める
-            if (watch->bTimedOut)
-            {
-                context->Abort();
-                return;
-            }
-            if (watch->LinesUntilClockCheck > 0)
-            {
-                --watch->LinesUntilClockCheck;
-                return;
-            }
-
-            watch->LinesUntilClockCheck = kLinesPerClockCheck - 1;
-            if (std::chrono::steady_clock::now() >= watch->Deadline)
-            {
-                watch->bTimedOut = true;
-                context->Abort();
-            }
-        }
-
-        /// 行のコールバックを付けたコンテキストを作る（束縛ごとの使い回しと、入れ子の一時の呼び出しで使う）
-        asIScriptContext* CreateWatchedContext(asIScriptEngine& engine)
-        {
-            asIScriptContext* context = engine.CreateContext();
-            if (context == nullptr)
-            {
-                return nullptr;
-            }
-            if (context->SetLineCallback(asFUNCTION(ScriptLineCallback), nullptr, asCALL_CDECL) < 0)
-            {
-                context->Release();
-                return nullptr;
-            }
-            return context;
         }
     }
 
@@ -437,11 +346,11 @@ namespace NorvesLib::Core
             auto& runtime = *static_cast<Impl*>(param);
             if (runtime.m_EngineWatchDepth < kMaxEngineWatchDepth)
             {
-                if (asIScriptContext* context = CreateWatchedContext(*engine))
+                if (asIScriptContext* context = Scripting::CreateWatchedContext(*engine))
                 {
                     auto& watch = runtime.m_EngineWatches[runtime.m_EngineWatchDepth++];
-                    StartExecutionWatch(watch, runtime.m_ExecutionLimits.TimeBudgetMilliseconds);
-                    context->SetUserData(&watch, kExecutionWatchUserDataType);
+                    Scripting::StartExecutionWatch(watch, runtime.m_ExecutionLimits.TimeBudgetMilliseconds);
+                    context->SetUserData(&watch, Scripting::kExecutionWatchUserDataType);
                     return context;
                 }
             }
@@ -453,8 +362,9 @@ namespace NorvesLib::Core
         static void ReturnEngineContext(asIScriptEngine*, asIScriptContext* context, void* param)
         {
             auto& runtime = *static_cast<Impl*>(param);
-            auto& watch = *static_cast<ScriptExecutionWatch*>(context->GetUserData(kExecutionWatchUserDataType));
-            const double elapsedMilliseconds = FinishExecutionWatch(watch);
+            auto& watch = *static_cast<Scripting::ScriptExecutionWatch*>(
+                context->GetUserData(Scripting::kExecutionWatchUserDataType));
+            const double elapsedMilliseconds = Scripting::FinishExecutionWatch(watch);
             if (watch.bTimedOut)
             {
                 runtime.m_EngineExecution.bTimedOut = true;
@@ -462,8 +372,9 @@ namespace NorvesLib::Core
                 {
                     const asIScriptFunction* function = context->GetFunction();
                     const char* name = function != nullptr ? function->GetName() : nullptr;
-                    LogTimeout(runtime.m_EngineExecution.Path, runtime.m_EngineExecution.ClassName,
-                               name != nullptr && *name ? name : "EngineContext", watch, elapsedMilliseconds);
+                    Scripting::LogScriptTimeout(
+                        runtime.m_EngineExecution.Path, runtime.m_EngineExecution.ClassName,
+                        name != nullptr && *name ? name : "EngineContext", watch, elapsedMilliseconds);
                 }
                 catch (...)
                 {
@@ -471,7 +382,7 @@ namespace NorvesLib::Core
                 }
             }
 
-            context->SetUserData(nullptr, kExecutionWatchUserDataType);
+            context->SetUserData(nullptr, Scripting::kExecutionWatchUserDataType);
             context->Release();
             // 解放中に別のコンテキストが要求される場合も、この段の見張りを使わせない
             --runtime.m_EngineWatchDepth;
@@ -536,7 +447,7 @@ namespace NorvesLib::Core
                 const asEContextState state = slot.Context->GetState();
                 if (state == asEXECUTION_ACTIVE || state == asEXECUTION_SUSPENDED)
                 {
-                    return CreateWatchedContext(*engine);
+                    return Scripting::CreateWatchedContext(*engine);
                 }
                 if (slot.ContextLimitsGeneration == m_ExecutionLimitsGeneration)
                 {
@@ -545,7 +456,7 @@ namespace NorvesLib::Core
                 }
             }
 
-            asIScriptContext* context = CreateWatchedContext(*engine);
+            asIScriptContext* context = Scripting::CreateWatchedContext(*engine);
             if (context == nullptr)
             {
                 return nullptr;
@@ -566,15 +477,6 @@ namespace NorvesLib::Core
             }
             BindingSlot& slot = m_BindingStorage->Slots[slotIndex];
             return slot.Generation == generation && slot.Component != nullptr ? &slot : nullptr;
-        }
-
-        static void LogTimeout(const char* path, const char* className, const char* functionName,
-                               const ScriptExecutionWatch& watch, double elapsedMilliseconds)
-        {
-            NORVES_LOG_WARNING("Scripting",
-                               "SCRIPT_TIMEOUT path=%s class=%s function=%s budget_ms=%.3f elapsed_ms=%.3f",
-                               path, className, functionName,
-                               static_cast<double>(watch.TimeBudgetMilliseconds), elapsedMilliseconds);
         }
 
         void LogException(const BindingSlot* slot, const char* functionName, int line, const char* text) const
@@ -631,7 +533,7 @@ namespace NorvesLib::Core
                 return EScriptRuntimeResult::ExecutionFailed;
             }
 
-            ScriptExecutionWatch watch;
+            Scripting::ScriptExecutionWatch watch;
             Scripting::ScriptEntityRef ownerReference{};
             int executionResult = asEXECUTION_ERROR;
             int exceptionLine = 0;
@@ -654,15 +556,15 @@ namespace NorvesLib::Core
                 }
                 if (bReady)
                 {
-                    StartExecutionWatch(watch, m_ExecutionLimits.TimeBudgetMilliseconds);
-                    context->SetUserData(&watch, kExecutionWatchUserDataType);
+                    Scripting::StartExecutionWatch(watch, m_ExecutionLimits.TimeBudgetMilliseconds);
+                    context->SetUserData(&watch, Scripting::kExecutionWatchUserDataType);
                     {
                         Scripting::ScriptBindingContext::CurrentBindingScope binding(
                             m_BindingContext, *context, {slotIndex, generation});
                         executionResult = context->Execute();
                     }
-                    elapsedMilliseconds = FinishExecutionWatch(watch);
-                    context->SetUserData(nullptr, kExecutionWatchUserDataType);
+                    elapsedMilliseconds = Scripting::FinishExecutionWatch(watch);
+                    context->SetUserData(nullptr, Scripting::kExecutionWatchUserDataType);
                 }
                 if (executionResult != asEXECUTION_FINISHED || watch.bTimedOut)
                 {
@@ -685,7 +587,7 @@ namespace NorvesLib::Core
             // 関数とオブジェクトの参照を離す（再読込で古いモジュールを捨てられるように）
             try
             {
-                context->SetUserData(nullptr, kExecutionWatchUserDataType);
+                context->SetUserData(nullptr, Scripting::kExecutionWatchUserDataType);
                 if (context->GetState() == asEXECUTION_SUSPENDED)
                 {
                     // 中断した呼び出しを終了し、この呼び出しだけが持つ引数への参照も離す。
@@ -711,7 +613,8 @@ namespace NorvesLib::Core
                         failedSlot != nullptr ? failedSlot->Component->ScriptPath.Get() : Container::String();
                     const Container::String className =
                         failedSlot != nullptr ? failedSlot->Component->ScriptClassName.Get() : Container::String();
-                    LogTimeout(path.c_str(), className.c_str(), functionName.c_str(), watch, elapsedMilliseconds);
+                    Scripting::LogScriptTimeout(path.c_str(), className.c_str(), functionName.c_str(), watch,
+                                                elapsedMilliseconds);
                 }
                 else if (executionResult == asEXECUTION_EXCEPTION)
                 {
@@ -1232,7 +1135,7 @@ namespace NorvesLib::Core
         uint32_t m_ExecutionLimitsGeneration = 0;
         /// エンジンが入れ子で借りるコンテキストの見張り。借りた順の逆に返る
         static constexpr uint32_t kMaxEngineWatchDepth = 32;
-        ScriptExecutionWatch m_EngineWatches[kMaxEngineWatchDepth];
+        Scripting::ScriptExecutionWatch m_EngineWatches[kMaxEngineWatchDepth];
         uint32_t m_EngineWatchDepth = 0;
         EngineExecutionState m_EngineExecution;
         uint32_t m_LastIssuedBindingGeneration = 0;
