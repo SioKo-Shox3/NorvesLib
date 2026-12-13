@@ -41,6 +41,10 @@
 #include "Thread/Mutex.h"
 #include "Debug/Stats.h"
 #include <cstdint>
+#if NORVES_BUILD_DEVELOPMENT
+#include "Asset/FileChangeWatcher.h"
+#include <chrono>
+#endif
 
 // 前方宣言
 namespace NorvesLib::RHI
@@ -332,6 +336,9 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief 開発ビルドで変更ファイルのフルパスを指定し、依存するシェーダーの再読み込みを要求する（GameThread）。 */
         void RequestShaderReloadForFiles(Container::Span<const Container::String> changedFiles);
+
+        /** @brief 開発ビルドでシェーダーのファイル監視と変更時の自動再読み込みを切り替える（GameThread）。既定は無効。 */
+        void SetShaderFileWatchEnabled(bool bEnabled);
 
         /** @brief 直近の結果を写す（GameThread）。結果がない場合と Release では false を返す。 */
         bool GetLastShaderReloadReport(ShaderReloadReport& outReport) const;
@@ -975,6 +982,13 @@ namespace NorvesLib::Core::Rendering
         ShaderManager m_ShaderManager;
 
 #if NORVES_BUILD_DEVELOPMENT
+        // 監視と経過時間の計測は GameThread だけで行う。
+        Asset::FileChangeWatcher m_ShaderFileWatcher;
+        std::chrono::steady_clock::time_point m_LastShaderFilePoll{};
+        bool m_bShaderFileWatchEnabled = false;
+        bool m_bShaderFileWatchUnavailableLogged = false;
+        void PollShaderFileChanges();
+
         // GameThread は結果が届くまで要求を保持し、番号は保留を消した後も進める。
         uint64_t m_ShaderReloadRequestSerial = 0;
         ShaderReloadRequest m_PendingShaderReload;

@@ -4828,6 +4828,9 @@ namespace NorvesLib::Core::Rendering
 
         LOG_INFO("RenderingCoordinator::Shutdown() - Starting shutdown");
 
+#if NORVES_BUILD_DEVELOPMENT
+        SetShaderFileWatchEnabled(false);
+#endif
         ReleaseInitializedResources();
 
         m_bInitialized = false;
@@ -5944,6 +5947,13 @@ namespace NorvesLib::Core::Rendering
             finishedCamera = m_CurrentPacket->Scene.MainCamera;
             finishedFrameNumber = m_CurrentPacket->FrameNumber;
         }
+#if NORVES_BUILD_DEVELOPMENT
+        // パケットがないフレームでも変更を拾い、次に送れるまで要求を保留する。
+        if (m_bShaderFileWatchEnabled)
+        {
+            PollShaderFileChanges();
+        }
+#endif
         if (m_CurrentPacket)
         {
             m_CurrentPacket->Stats.GameThreadStats = m_GameThreadStats;
@@ -6150,6 +6160,47 @@ namespace NorvesLib::Core::Rendering
 #endif
     }
 
+    void RenderingCoordinator::SetShaderFileWatchEnabled(bool bEnabled)
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        if (bEnabled == m_bShaderFileWatchEnabled)
+        {
+            return;
+        }
+        if (!bEnabled)
+        {
+            m_ShaderFileWatcher.Clear();
+            m_bShaderFileWatchEnabled = false;
+            return;
+        }
+        if (!Asset::FileChangeWatcher::IsEnabled())
+        {
+            if (!m_bShaderFileWatchUnavailableLogged)
+            {
+                NORVES_LOG_INFO("RenderingCoordinator", "この環境ではシェーダーファイルを監視できません");
+                m_bShaderFileWatchUnavailableLogged = true;
+            }
+            return;
+        }
+
+        constexpr Container::AnsiStringView extensions[] = {".vert", ".frag", ".comp", ".glsl", ".slang"};
+        const auto& directory = m_ShaderManager.GetShaderDirectory();
+        m_ShaderFileWatcher.Clear();
+        if (!m_ShaderFileWatcher.AddDirectory(directory, extensions, true))
+        {
+            NORVES_LOG_WARNING("RenderingCoordinator", "シェーダーの監視先を登録できません directory=%s",
+                               directory.c_str());
+            return;
+        }
+
+        m_LastShaderFilePoll = std::chrono::steady_clock::now();
+        m_bShaderFileWatchEnabled = true;
+        NORVES_LOG_INFO("RenderingCoordinator", "SHADER_FILE_WATCH directory=%s", directory.c_str());
+#else
+        (void)bEnabled;
+#endif
+    }
+
     bool RenderingCoordinator::GetLastShaderReloadReport(ShaderReloadReport& outReport) const
     {
 #if NORVES_BUILD_DEVELOPMENT
@@ -6167,6 +6218,29 @@ namespace NorvesLib::Core::Rendering
     }
 
 #if NORVES_BUILD_DEVELOPMENT
+    void RenderingCoordinator::PollShaderFileChanges()
+    {
+        const auto now = std::chrono::steady_clock::now();
+        const double elapsedSeconds = std::chrono::duration<double>(now - m_LastShaderFilePoll).count();
+        m_LastShaderFilePoll = now;
+
+        Container::VariableArray<Asset::FileChangeEvent> events;
+        if (m_ShaderFileWatcher.Poll(elapsedSeconds, events) == 0)
+        {
+            return;
+        }
+
+        Container::VariableArray<Container::String> changedFiles;
+        changedFiles.reserve(events.size());
+        for (const auto& event : events)
+        {
+            changedFiles.push_back(event.Path);
+        }
+        RequestShaderReloadForFiles(changedFiles);
+        NORVES_LOG_INFO("RenderingCoordinator", "SHADER_FILE_WATCH changed=%zu first=%s",
+                        changedFiles.size(), changedFiles.front().c_str());
+    }
+
     void RenderingCoordinator::ClearCompletedShaderReload()
     {
         if (m_PendingShaderReload.Serial == 0)
