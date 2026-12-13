@@ -15917,3 +15917,5 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: (a) 今のシーン（Rendering3DTest の天球・地面・球・岩、荒野の模型、起動画面のスキャンの岩）の見た目は変わらないこと。読み込んだ静的モデルは MegaGeometry へ載り、拡張の頂点を GPU へ写すのは G17-GR33-VISBUFFER-MEGA なので、この項目ではまだ頂点の接線を使わない。(b) 接線と法線マップを持つスキンの glTF を `--rig-split` で cook して置き、`--visibility-buffer=off` で見ると、法線マップの凹凸と POM のずれの向きが、拡張の無い資産（余接フレーム）と同じ向きに出ること。両面の材質の裏面も同じ。ログに `GBufferPipelineCreated ... ext=1` が出ること。
 - Next: G17-GR33-VISBUFFER-MEGA（可視バッファの解決と MegaGeometry が拡張の頂点を読む。従法線は同じ B = −cross(N, T)·sign(t.w) に従う）、G17-GR33-GPU-CHECK。
 - Notes: 試験は作らない・回さない決まりにより、元の完了条件の試験（VertexExtraStreamTest・MeshVertexAttributeVulkanTest）は作っていない。撮影・GPU の計測・Game の起動による確かめは回さない決まりなので、見た目の確かめは上の見どころで人が行う。
+
+- G17-GR33-RASTER-STREAM 要起票: `Library/Core/Private/Resource/MeshResource.cpp:1279` で、`MeshResource::CreateFromInfo` に `IndexType = UInt16`、`IndexCount = 3`、`IndexDataSize = 6` のインデックス配列を渡すと、12 バイトをコピーするため配列の末尾を 6 バイト越えて読み取ります。基準版にもある不具合です。
