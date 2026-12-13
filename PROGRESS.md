@@ -15754,3 +15754,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 点検して変えないと決めたもの: `Game/Gameplay/Locomotion/QuadrupedLocomotionComponent.cpp` の見た目用の子の傾き(`Z(Bank) × X(−Pitch) × 元の回転`)。BodyLean が関節へ掛ける式(前方まわり +bank、右まわり −pitch)と同じで、新しい向きではその式どおりに描かれる。この傾きを使うシーンは今は無い(`SetVisualRoots` の呼び出しが無い)。
 - Next: 次の反復で U5〜U10 を渡す(道具が同時に渡すのは 3 単位まで。U5〜U7、その次に U8〜U10、最後に U11)。U5〜U10 の指示書は、この反復で実コードと式を突き合わせて確かめてある(直す所は無かった)。
 - Notes: U8 を入れると、ログ `MEGA_BANANAS_ORIENTATION` の `thickness_axis_y` は 1.000 から −1.000 に変わる見込み(検算の式を実際の配置の回転にそろえるため。このログを読む道具は無い)。範囲の外で直しが要る候補に 1 件追加: `Library/Core/Public/Component/SkinnedMeshComponent.h` の `TryGetJointWorldTransform` の説明(「CreateWorldRowVector で再構成できる TRS だけを返す。shear は false」)。所有者の拡縮が非一様で関節が回っているときも、親子の合成の規則で値を返すようになったので、説明が実装と合わない。
+- U8 MegaBananas の個体の回転と配置の計算・検算を移し替える: 着地(直し 0 回)
