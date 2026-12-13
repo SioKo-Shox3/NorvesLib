@@ -18,6 +18,32 @@ namespace NorvesLib
 
             namespace
             {
+                bool IsWindowsKeyRepeat(WPARAM wParam, uint32_t vk, LPARAM lParam, const WindowsKeyRepeatGate &gate)
+                {
+                    if ((lParam & 0x40000000) == 0)
+                    {
+                        return false;
+                    }
+
+                    // 修飾キーの第30ビットは左右共通なので、反対側だけが押されていれば今回の側は初回押下。
+                    uint32_t other;
+                    switch (wParam)
+                    {
+                    case VK_CONTROL:
+                        other = vk == VK_LCONTROL ? VK_RCONTROL : VK_LCONTROL;
+                        break;
+                    case VK_SHIFT:
+                        other = vk == VK_LSHIFT ? VK_RSHIFT : VK_LSHIFT;
+                        break;
+                    case VK_MENU:
+                        other = vk == VK_LMENU ? VK_RMENU : VK_LMENU;
+                        break;
+                    default:
+                        return true;
+                    }
+                    return gate.CanTranslate(vk, true) || !gate.CanTranslate(other, true);
+                }
+
                 void ReleaseWindowsKey(uint32_t vk, WindowsKeyRepeatGate &gate, Input::InputSystem &input)
                 {
                     const auto code = TranslateWindowsKeyCode(vk);
@@ -177,7 +203,7 @@ namespace NorvesLib
                     {
                         if (wParam >= 256) break;
                         const auto vk = static_cast<uint32_t>(ResolveWindowsSidedVirtualKey(wParam, lParam));
-                        const bool bRepeat = (lParam & 0x40000000) != 0;
+                        const bool bRepeat = IsWindowsKeyRepeat(wParam, vk, lParam, pThis->m_KeyRepeatGate);
                         if (!pThis->m_KeyRepeatGate.AcceptPress(vk, bRepeat)) break;
                         const auto keyCode = TranslateWindowsKeyCode(vk);
                         if (keyCode != Input::KeyCode::None)
@@ -197,16 +223,27 @@ namespace NorvesLib
                     {
                         if (wParam >= 256) break;
                         const auto vk = static_cast<uint32_t>(ResolveWindowsSidedVirtualKey(wParam, lParam));
-                        ReleaseWindowsKey(vk, pThis->m_KeyRepeatGate, *inputSystem);
-
-                        // 左右の Shift を同時に押すと、先に離した側のキーアップが届かないことがある。
-                        if (wParam == VK_SHIFT)
+                        if (wParam != VK_SHIFT)
                         {
-                            const int otherShift = vk == VK_LSHIFT ? VK_RSHIFT : VK_LSHIFT;
-                            if ((GetKeyState(otherShift) & 0x8000) == 0)
-                            {
-                                ReleaseWindowsKey(otherShift, pThis->m_KeyRepeatGate, *inputSystem);
-                            }
+                            ReleaseWindowsKey(vk, pThis->m_KeyRepeatGate, *inputSystem);
+                            break;
+                        }
+
+                        // 左右の Shift を同時に押すと片側の解放通知が届かないことがあるので、通知前に両方の状態を読む。
+                        const bool leftDown = (GetKeyState(VK_LSHIFT) & 0x8000) != 0;
+                        const bool rightDown = (GetKeyState(VK_RSHIFT) & 0x8000) != 0;
+                        if (!leftDown)
+                        {
+                            ReleaseWindowsKey(VK_LSHIFT, pThis->m_KeyRepeatGate, *inputSystem);
+                        }
+                        if (!rightDown)
+                        {
+                            ReleaseWindowsKey(VK_RSHIFT, pThis->m_KeyRepeatGate, *inputSystem);
+                        }
+                        if (leftDown && rightDown)
+                        {
+                            // 両方が押下中と報告された場合だけ、スキャンコードで解放する側を決める。
+                            ReleaseWindowsKey(vk, pThis->m_KeyRepeatGate, *inputSystem);
                         }
                     }
                     break;
@@ -475,7 +512,7 @@ namespace NorvesLib
             {
                 if(!m_InputFocused || key>=256 || !Engine::GEngine || Engine::GEngine->GetMainWindow()!=this) return false;
                 const auto vk = static_cast<uint32_t>(ResolveWindowsSidedVirtualKey(key, flags));
-                const bool repeat = (flags & 0x40000000) != 0;
+                const bool repeat = IsWindowsKeyRepeat(key, vk, flags, m_KeyRepeatGate);
                 if (!m_KeyRepeatGate.CanTranslate(vk, repeat)) return false;
                 const auto code = TranslateWindowsKeyCode(vk);
                 return !repeat || code==Input::KeyCode::None || Engine::GEngine->GetInputSystem().GetState().IsKeyDown(code);
