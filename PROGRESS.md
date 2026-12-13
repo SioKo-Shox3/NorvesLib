@@ -15884,3 +15884,5 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`LineOfSightQuery.cpp` を再コンパイルし Game.exe まで。エラーの行 0。`.harness/relay/G13-GR24-PERCEPTION-SERVICE.verify/verify-1.txt`）。試験は作らず回していない。Game も起動していない（決まり）。
 - 人が見るときの見どころ: 知覚のスモークの場面（`--ai-perception-smoke`）で知覚の描画を出し、知覚者と対象の間に壁があるとき視線の線が「遮られた」色になること。体のコライダーを子 Entity に 5 個以上持つ知覚者でも同じになること。
 - Notes: 対象の体が除外枠に入らず壁より手前にある場合も、壁がレイの届く範囲（可視点の少し手前まで）にあれば `Blocked` になる（前は対象に先に当たれば `Clear`）。1 つの組だけで予算を超える場合に警告つきで単独で評価する既存の例外はそのまま。
+
+- G14-GR61-LAYERS 要起票: `SourceCameraId` と `CameraId` がともに 0 の −2 EV のカメラで +2 EV のショットを即時適用し、`Commit` 後に即時解除して `GetMainCamera()` をそのまま再提出し、`Commit` すると +2 EV が残ります。`RenderingCoordinator.cpp:7425` で付いた登録 ID を `CameraDirector.cpp:40` が入力元とみなし、元の 0 と一致しないためです。
