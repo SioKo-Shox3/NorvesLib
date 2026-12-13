@@ -1,41 +1,97 @@
 ﻿#include "Rendering/ShaderManager.h"
 #include "Rendering/DepthConvention.h"
+#include "Rendering/ShaderBinaryCache.h"
 #include "Rendering/ShaderSourceExpander.h"
+#include "Engine/NorvesEngine.h"
+#include "Platform/PlatformFile.h"
+#include "Platform/RuntimePaths.h"
 #include "RHI/IDevice.h"
 #include "RHI/IShader.h"
 #include "RHI/IShaderCompiler.h"
 #include "Logging/LogMacros.h"
 
+#if NORVES_ENABLE_LOGGING
+#include "Rendering/SequentialStatScope.h"
+#include "Text/JsonWriter.h"
+#endif
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+#include <shellapi.h>
+#include <cwchar>
+#include "Platform/PlatformString.h"
+#pragma comment(lib, "Shell32.lib")
+#endif
+
 namespace NorvesLib::Core::Rendering
 {
     namespace
     {
-        RHI::ShaderCompileResult CompileShaderFile(
-            RHI::IShaderCompiler *compiler,
-            const String &fullPath,
-            const String &filename,
-            const String &shaderDirectory,
-            RHI::ShaderStage stage,
-            const String &entryPoint,
-            bool bExpandIncludes)
+        Container::Span<const uint8_t> AsBytes(const String &text)
         {
-            if (!bExpandIncludes)
-            {
-                return compiler->CompileFromFile(fullPath, stage, entryPoint);
-            }
-
-            RHI::ShaderCompileResult result;
-            String source;
-            if (!ShaderSourceExpander::BuildShaderCompileSource(
-                    fullPath, shaderDirectory, DepthConvention::GetMode(), source, result.ErrorMessage))
-            {
-                result.bSuccess = false;
-                return result;
-            }
-
-            return compiler->CompileFromSource(
-                source, stage, ShaderSourceExpander::GetShaderSourceName(filename), entryPoint);
+            return {reinterpret_cast<const uint8_t *>(text.data()), text.size()};
         }
+
+#ifdef _WIN32
+        String WideToString(const wchar_t *text)
+        {
+            String result;
+            Platform::WideToUtf8(text, std::wcslen(text), result);
+            return result;
+        }
+#endif
+    }
+
+    ShaderManager::ShaderManager() = default;
+    ShaderManager::~ShaderManager() = default;
+
+    void ShaderManager::SetLoadOptions(const ShaderLoadOptions &options)
+    {
+        m_LoadOptions = options;
+    }
+
+    ShaderLoadOptions ShaderManager::ReadLoadOptionsFromProcessCommandLine()
+    {
+        ShaderLoadOptions options;
+#ifdef _WIN32
+        int argc = 0;
+        LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+        if (!argv)
+        {
+            return options;
+        }
+
+#if NORVES_ENABLE_LOGGING
+        constexpr char recordPrefix[] = "--record-shader-manifest=";
+#endif
+        for (int i = 1; i < argc; ++i)
+        {
+            const String argument = WideToString(argv[i]);
+            if (argument == "--shader-bundle-required")
+            {
+                options.bBundleRequired = true;
+            }
+#if NORVES_ENABLE_LOGGING
+            else if (argument.find(recordPrefix) == 0)
+            {
+                const String path = argument.substr(sizeof(recordPrefix) - 1);
+                if (path.empty())
+                {
+                    NORVES_LOG_WARNING("ShaderManager", "--record-shader-manifest の記録先が空のため、この指定を無視します");
+                }
+                else
+                {
+                    options.RecordManifestPath = path;
+                }
+            }
+#endif
+        }
+        LocalFree(argv);
+#endif
+        return options;
     }
 
     bool ShaderManager::Initialize(RHI::IDevice *device, const String &shaderDirectory)
@@ -72,9 +128,77 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
+        const auto fingerprint = m_Compiler->GetFingerprint();
+        m_Toolchain = fingerprint.Toolchain;
+        m_VariantFingerprint = MakeShaderVariantFingerprint(fingerprint.Variant, DepthConvention::GetMode());
+        m_ToolchainHash = ComputeFnv1a64(AsBytes(m_Toolchain));
+        m_VariantHash = ComputeFnv1a64(AsBytes(m_VariantFingerprint));
+
+        InitializeDiskCache();
+        LoadBundle();
+        if (m_LoadOptions.bBundleRequired && !m_Bundle)
+        {
+            NORVES_LOG_ERROR("ShaderManager", "必須のシェーダーバンドルを使用できません");
+        }
+
         m_bInitialized = true;
-        NORVES_LOG_INFO("ShaderManager", ("Initialized with shader directory: " + m_ShaderDirectory).c_str());
+        NORVES_LOG_INFO("ShaderManager", "Initialized with shader directory: %s", m_ShaderDirectory.c_str());
         return true;
+    }
+
+    void ShaderManager::InitializeDiskCache()
+    {
+        String directory = m_LoadOptions.DiskCacheDirectory;
+        if (directory.empty())
+        {
+            const String &executableDirectory = GEngine.GetRuntimePaths().GetExecutableDirectory();
+            if (executableDirectory.empty())
+            {
+                return;
+            }
+            directory = Platform::JoinPath(executableDirectory, "ShaderCache");
+        }
+
+        auto cache = MakeUnique<ShaderDiskCache>();
+        if (!cache->Initialize(directory))
+        {
+            NORVES_LOG_WARNING_F("ShaderManager", "シェーダーキャッシュを初期化できません: %s", directory.c_str());
+            return;
+        }
+        m_DiskCache = std::move(cache);
+    }
+
+    void ShaderManager::LoadBundle()
+    {
+        const String path = m_LoadOptions.BundlePath.empty() ? m_ShaderDirectory + "shaders.nvspv" : m_LoadOptions.BundlePath;
+        if (!Platform::FileExists(path))
+        {
+            return;
+        }
+
+        auto bundle = MakeUnique<ShaderBundle>();
+        String error;
+        if (!bundle->LoadFromFile(path, error))
+        {
+            NORVES_LOG_WARNING_F("ShaderManager", "シェーダーバンドルを読み込めません: %s (%s)", path.c_str(), error.c_str());
+            return;
+        }
+        if (bundle->GetVariantFingerprint() != m_VariantHash)
+        {
+            NORVES_LOG_WARNING_F("ShaderManager",
+                                 "シェーダーの変体が異なるためバンドルを使用しません: %s (バンドル=%016llx 実行時=%016llx)",
+                                 path.c_str(), bundle->GetVariantFingerprint(), m_VariantHash);
+            return;
+        }
+        if (bundle->GetToolchainFingerprint() != m_ToolchainHash)
+        {
+            NORVES_LOG_WARNING_F("ShaderManager",
+                                 "コンパイラの版が異なりますがバンドルを使用します: %s (バンドル=%016llx 実行時=%016llx)",
+                                 path.c_str(), bundle->GetToolchainFingerprint(), m_ToolchainHash);
+        }
+
+        NORVES_LOG_INFO_F("ShaderManager", "SHADER_BUNDLE path=%s entries=%u", path.c_str(), bundle->GetEntryCount());
+        m_Bundle = std::move(bundle);
     }
 
     void ShaderManager::Shutdown()
@@ -84,12 +208,62 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
+#if NORVES_ENABLE_LOGGING
+        if (!m_LoadOptions.RecordManifestPath.empty())
+        {
+            WriteRecordedManifest();
+            m_RecordedShaders.clear();
+        }
+#endif
         ClearCache();
+        m_Bundle.reset();
+        m_DiskCache.reset();
         m_Compiler.reset();
         m_Device = nullptr;
         m_bInitialized = false;
         NORVES_LOG_INFO("ShaderManager", "Shutdown");
     }
+
+#if NORVES_ENABLE_LOGGING
+    bool ShaderManager::RecordedShader::operator<(const RecordedShader &other) const
+    {
+        if (Filename != other.Filename)
+        {
+            return Filename < other.Filename;
+        }
+        if (Stage != other.Stage)
+        {
+            return Stage < other.Stage;
+        }
+        return EntryPoint < other.EntryPoint;
+    }
+
+    void ShaderManager::WriteRecordedManifest() const
+    {
+        JsonWriter writer;
+        writer.BeginObject();
+        writer.WriteUInt64("version", 0);
+        writer.BeginArray("shaders");
+        for (const auto &item : m_RecordedShaders)
+        {
+            writer.BeginObject();
+            writer.WriteString("file", item.Filename);
+            writer.WriteString("stage", item.Stage);
+            writer.WriteString("entry", item.EntryPoint);
+            writer.EndObject();
+        }
+        writer.EndArray();
+        writer.EndObject();
+
+        const String &path = m_LoadOptions.RecordManifestPath;
+        if (!writer.IsComplete() || !Platform::WriteFileAtomic(path, AsBytes(writer.ToString()), false).bSuccess)
+        {
+            NORVES_LOG_WARNING_F("ShaderManager", "シェーダーの一覧を書き込めません: %s", path.c_str());
+            return;
+        }
+        NORVES_LOG_INFO_F("ShaderManager", "SHADER_MANIFEST_RECORDED path=%s count=%zu", path.c_str(), m_RecordedShaders.size());
+    }
+#endif
 
     TSharedPtr<RHI::IShader> ShaderManager::LoadShader(
         const String &filename,
@@ -102,58 +276,149 @@ namespace NorvesLib::Core::Rendering
             return nullptr;
         }
 
-        // キャッシュ確認
-        Identity cacheKey(filename.c_str());
+        const String name = MakeShaderBundleEntryName(filename, stage, entryPoint);
+        const Identity cacheKey(name);
         auto it = m_Cache.find(cacheKey);
         if (it != m_Cache.end())
         {
             return it->second.Shader;
         }
 
-        // フルパスを構築してコンパイル
-        String fullPath = BuildFullPath(filename);
+        const String normalizedFile = NormalizeShaderFileName(filename);
+#if NORVES_ENABLE_LOGGING
+        if (!m_LoadOptions.RecordManifestPath.empty() && !name.empty())
+        {
+            m_RecordedShaders.insert({normalizedFile, GetShaderStageManifestName(stage), entryPoint});
+        }
+        float elapsedMs = 0.0f;
+        AccumulatingStatTimer timer(elapsedMs, true);
+#endif
+
+        RHI::ShaderDesc desc;
+        desc.stage = stage;
+        desc.entryPoint = entryPoint;
+        LoadResult result = LoadResult::Failed;
+        if (m_Bundle)
+        {
+            Container::Span<const uint8_t> spirv;
+            const auto lookup = m_Bundle->Find(name, spirv);
+            if (lookup == ShaderBundleLookup::Found)
+            {
+                desc.byteCode.assign(spirv.begin(), spirv.end());
+                result = LoadResult::BundleHit;
+            }
+            else if (lookup == ShaderBundleLookup::Corrupt)
+            {
+                NORVES_LOG_WARNING_F("ShaderManager", "シェーダーバンドルの項目が破損しています: %s", name.c_str());
+            }
+        }
+
+        if (result != LoadResult::BundleHit)
+        {
+            if (m_LoadOptions.bBundleRequired)
+            {
+                NORVES_LOG_ERROR("ShaderManager", "シェーダーがバンドルにありません: %s", name.c_str());
+                return nullptr;
+            }
+            result = LoadFromSource(filename, desc, false);
+            if (result == LoadResult::Failed)
+            {
+                return nullptr;
+            }
+        }
+
+        auto shader = m_Device->CreateShader(desc);
+        if (!shader)
+        {
+            NORVES_LOG_ERROR("ShaderManager", "Failed to create RHI shader for: %s", filename.c_str());
+            return nullptr;
+        }
+
+        // 名前のないステージは共通の空の鍵で別のシェーダーを引かないようにする。
+        if (!name.empty())
+        {
+            m_Cache.emplace(cacheKey, CachedShader{shader, stage, entryPoint, normalizedFile});
+        }
+
+#if NORVES_ENABLE_LOGGING
+        timer.Stop();
+        const char *method = result == LoadResult::BundleHit ? "shader_bundle_hit"
+                           : result == LoadResult::CacheHit ? "shader_cache_hit" : "shader_compile";
+        NORVES_LOG_INFO_F("ShaderManager", "SHADER_LOAD stage=%s file=%s ms=%.3f bytes=%llu",
+                          method, normalizedFile.c_str(), elapsedMs, static_cast<unsigned long long>(desc.byteCode.size()));
+#endif
+        return shader;
+    }
+
+    ShaderManager::LoadResult ShaderManager::LoadFromSource(
+        const String &filename, RHI::ShaderDesc &desc, [[maybe_unused]] bool bReload) const
+    {
         auto *compiler = GetCompilerForFile(filename);
         if (!compiler)
         {
-            String errorLog = "No suitable compiler for shader: " + filename;
-            NORVES_LOG_ERROR("ShaderManager", errorLog.c_str());
-            return nullptr;
+            NORVES_LOG_ERROR("ShaderManager", bReload ? "No suitable compiler for: %s" : "No suitable compiler for shader: %s",
+                             filename.c_str());
+            return LoadResult::Failed;
         }
 
-        RHI::ShaderCompileResult compileResult = CompileShaderFile(
-            compiler, fullPath, filename, m_ShaderDirectory, stage, entryPoint,
-            !IsSlangFile(filename));
-
-        if (!compileResult.bSuccess)
+        const String fullPath = BuildFullPath(filename);
+        RHI::ShaderCompileResult result;
+        if (IsSlangFile(filename))
         {
-            String errorLog = "Failed to compile shader [" + filename + "]: " + compileResult.ErrorMessage;
-            NORVES_LOG_ERROR("ShaderManager", errorLog.c_str());
-            return nullptr;
+            // Slang の include はコンパイラが解決するため、展開後のソースを使うキャッシュの対象外。
+            result = compiler->CompileFromFile(fullPath, desc.stage, desc.entryPoint);
+        }
+        else
+        {
+            String source;
+            if (ShaderSourceExpander::BuildShaderCompileSource(
+                    fullPath, m_ShaderDirectory, DepthConvention::GetMode(), source, result.ErrorMessage))
+            {
+                const auto key = ComputeShaderCacheKey(source, desc.stage, desc.entryPoint, m_Toolchain, m_VariantFingerprint, String());
+                const bool useDisk = m_DiskCache && key != ShaderCacheKey{};
+                if (useDisk && m_DiskCache->TryRead(key, desc.byteCode))
+                {
+                    return LoadResult::CacheHit;
+                }
+
+                result = compiler->CompileFromSource(
+                    source, desc.stage, ShaderSourceExpander::GetShaderSourceName(filename), desc.entryPoint);
+                if (result.bSuccess && useDisk && !m_DiskCache->Write(key, result.ByteCode))
+                {
+                    NORVES_LOG_WARNING_F("ShaderManager", "シェーダーキャッシュに書き込めません: %s", filename.c_str());
+                }
+            }
         }
 
-        // RHIシェーダーオブジェクトを作成
-        RHI::ShaderDesc shaderDesc;
-        shaderDesc.stage = stage;
-        shaderDesc.entryPoint = entryPoint;
-        shaderDesc.byteCode = std::move(compileResult.ByteCode);
+        if (!result.bSuccess)
+        {
+            NORVES_LOG_ERROR("ShaderManager", bReload ? "Failed to reload shader [%s]: %s" : "Failed to compile shader [%s]: %s",
+                             filename.c_str(), result.ErrorMessage.c_str());
+            return LoadResult::Failed;
+        }
+        desc.byteCode = std::move(result.ByteCode);
+        return LoadResult::Compiled;
+    }
 
-        auto shader = m_Device->CreateShader(shaderDesc);
+    bool ShaderManager::ReloadCachedShader(CachedShader &cached)
+    {
+        RHI::ShaderDesc desc;
+        desc.stage = cached.Stage;
+        desc.entryPoint = cached.EntryPoint;
+        if (LoadFromSource(cached.Filename, desc, true) == LoadResult::Failed)
+        {
+            return false;
+        }
+
+        auto shader = m_Device->CreateShader(desc);
         if (!shader)
         {
-            NORVES_LOG_ERROR("ShaderManager", ("Failed to create RHI shader for: " + filename).c_str());
-            return nullptr;
+            NORVES_LOG_ERROR("ShaderManager", "Failed to create RHI shader on reload: %s", cached.Filename.c_str());
+            return false;
         }
-
-        // キャッシュに登録
-        CachedShader cached;
-        cached.Shader = shader;
-        cached.Stage = stage;
-        cached.EntryPoint = entryPoint;
-        cached.Filename = filename;
-        m_Cache[cacheKey] = std::move(cached);
-
-        NORVES_LOG_INFO("ShaderManager", ("Loaded and compiled shader: " + filename).c_str());
-        return shader;
+        cached.Shader = std::move(shader);
+        NORVES_LOG_INFO("ShaderManager", "Reloaded shader: %s", cached.Filename.c_str());
+        return true;
     }
 
     uint32_t ShaderManager::ReloadAll()
@@ -164,37 +429,11 @@ namespace NorvesLib::Core::Rendering
         }
 
         uint32_t successCount = 0;
-
-        // キャッシュ内の全シェーダーを再コンパイル
         for (auto &[key, cached] : m_Cache)
         {
-            String fullPath = BuildFullPath(cached.Filename);
-            RHI::ShaderCompileResult compileResult = CompileShaderFile(
-                m_Compiler.get(), fullPath, cached.Filename, m_ShaderDirectory,
-                cached.Stage, cached.EntryPoint, !IsSlangFile(cached.Filename));
-
-            if (!compileResult.bSuccess)
+            if (ReloadCachedShader(cached))
             {
-                String errorLog = "Failed to reload shader [" + cached.Filename + "]: " + compileResult.ErrorMessage;
-                NORVES_LOG_ERROR("ShaderManager", errorLog.c_str());
-                continue;
-            }
-
-            RHI::ShaderDesc shaderDesc;
-            shaderDesc.stage = cached.Stage;
-            shaderDesc.entryPoint = cached.EntryPoint;
-            shaderDesc.byteCode = std::move(compileResult.ByteCode);
-
-            auto newShader = m_Device->CreateShader(shaderDesc);
-            if (newShader)
-            {
-                cached.Shader = newShader;
-                successCount++;
-                NORVES_LOG_INFO("ShaderManager", ("Reloaded shader: " + cached.Filename).c_str());
-            }
-            else
-            {
-                NORVES_LOG_ERROR("ShaderManager", ("Failed to create RHI shader on reload: " + cached.Filename).c_str());
+                ++successCount;
             }
         }
 
@@ -204,49 +443,26 @@ namespace NorvesLib::Core::Rendering
 
     bool ShaderManager::ReloadShader(const String &filename)
     {
-        Identity cacheKey(filename.c_str());
-        auto it = m_Cache.find(cacheKey);
-        if (it == m_Cache.end())
+        const String normalizedFile = NormalizeShaderFileName(filename);
+        bool found = false;
+        bool success = true;
+        for (auto &[key, cached] : m_Cache)
         {
-            NORVES_LOG_WARNING("ShaderManager", ("Shader not in cache, loading fresh: " + filename).c_str());
+            if (cached.Filename == normalizedFile)
+            {
+                found = true;
+                if (!ReloadCachedShader(cached))
+                {
+                    success = false;
+                }
+            }
+        }
+        if (!found)
+        {
+            NORVES_LOG_WARNING("ShaderManager", "Shader not in cache, loading fresh: %s", filename.c_str());
             return false;
         }
-
-        auto &cached = it->second;
-        String fullPath = BuildFullPath(cached.Filename);
-        auto *compiler = GetCompilerForFile(cached.Filename);
-        if (!compiler)
-        {
-            NORVES_LOG_ERROR("ShaderManager", ("No suitable compiler for: " + cached.Filename).c_str());
-            return false;
-        }
-
-        RHI::ShaderCompileResult compileResult = CompileShaderFile(
-            compiler, fullPath, cached.Filename, m_ShaderDirectory,
-            cached.Stage, cached.EntryPoint, !IsSlangFile(cached.Filename));
-
-        if (!compileResult.bSuccess)
-        {
-            String errorLog = "Failed to reload shader [" + cached.Filename + "]: " + compileResult.ErrorMessage;
-            NORVES_LOG_ERROR("ShaderManager", errorLog.c_str());
-            return false;
-        }
-
-        RHI::ShaderDesc shaderDesc;
-        shaderDesc.stage = cached.Stage;
-        shaderDesc.entryPoint = cached.EntryPoint;
-        shaderDesc.byteCode = std::move(compileResult.ByteCode);
-
-        auto newShader = m_Device->CreateShader(shaderDesc);
-        if (!newShader)
-        {
-            NORVES_LOG_ERROR("ShaderManager", ("Failed to create RHI shader on reload: " + cached.Filename).c_str());
-            return false;
-        }
-
-        cached.Shader = newShader;
-        NORVES_LOG_INFO("ShaderManager", ("Reloaded shader: " + cached.Filename).c_str());
-        return true;
+        return success;
     }
 
     void ShaderManager::ClearCache()
