@@ -15742,3 +15742,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U21 RTGI の切り抜きの表を印付きの binding に載せる: 着地(直し 0 回)
 - U22 DDGI の切り抜きの表を印付きの binding に載せる: 着地(直し 0 回)
 - U20 RT の影の切り抜きの表を印付きの binding に載せる: 着地(直し 1 回)
+- U23 パストレーサーの材質のテクスチャの表を印付きの binding に載せる: 着地(直し 0 回)

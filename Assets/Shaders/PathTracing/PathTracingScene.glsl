@@ -1,6 +1,15 @@
 ﻿// FramePacketから値コピーしたinstanceの表と頂点・索引の読み取り。レイ生成・最近接命中・any-hitの各段が共有する。
 // 取り込む側でGL_EXT_buffer_reference2とGL_EXT_shader_explicit_arithmetic_types_int64を有効にする。
 
+// レイ生成段に未使用の定数を加えないよう、配列の宣言でだけ展開する。
+// PathTracingPass.h の PathTracingMaterialTextureUpdateAfterBindCapacity と
+// PathTracingMaterialTextureFallbackCapacity にそれぞれ合わせる。
+#ifdef NORVES_PATH_MATERIAL_TEXTURE_UPDATE_AFTER_BIND
+#define PATH_MATERIAL_TEXTURE_CAPACITY 16384u
+#else
+#define PATH_MATERIAL_TEXTURE_CAPACITY 256u
+#endif
+
 struct PathInstance
 {
     uint64_t vertexAddress;

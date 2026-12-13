@@ -6,6 +6,7 @@
 #include "Rendering/PathTracingTransportScope.h"
 #include "Rendering/RenderGraph/IRenderGraphPass.h"
 #include "RHI/DeviceCapabilities.h"
+#include "RHI/IDescriptorSet.h"
 #include "RHI/RHITypes.h"
 #include "Container/Containers.h"
 
@@ -13,8 +14,9 @@
 
 namespace NorvesLib::Core::Rendering
 {
-    /** @brief パストレーサーが1フレームで束ねる材質textureの上限（重複を除いた数） */
-    inline constexpr uint32_t PathTracingMaterialTextureCapacity = 256u;
+    // 材質テクスチャ表の容量。PathTracingScene.glsl の PATH_MATERIAL_TEXTURE_CAPACITY と一致させる。
+    inline constexpr uint32_t PathTracingMaterialTextureFallbackCapacity = 256u;
+    inline constexpr uint32_t PathTracingMaterialTextureUpdateAfterBindCapacity = 16384u;
 
     /** @brief 空が無効なときの環境光の種類。環境光はBSDF標本だけで評価する。 */
     enum class PathTracingEnvironmentMode : uint32_t
@@ -250,6 +252,7 @@ namespace NorvesLib::Core::Rendering
             }
         };
 
+        bool TryCreatePipeline(ViewRenderContext& context, bool bUpdateAfterBind);
         History* FindOrCreateHistory(const ViewRenderContext& context, uint32_t width, uint32_t height);
         FrameResources* FindOrCreateFrameResources(const ViewRenderContext& context,
                                                   History& history);
@@ -260,6 +263,9 @@ namespace NorvesLib::Core::Rendering
 
         Container::VariableArray<History> m_Histories;
         RHI::PipelinePtr m_Pipeline;
+        // 印付きのパイプラインを作れたときだけ保持する。
+        RHI::DescriptorSetLayoutPtr m_UpdateAfterBindLayout;
+        bool m_bDescriptorBorrowFailureReported = false;
         RHI::ShaderPtr m_RayGenerationShader;
         RHI::ShaderPtr m_MissShader;
         RHI::ShaderPtr m_ClosestHitShader;
