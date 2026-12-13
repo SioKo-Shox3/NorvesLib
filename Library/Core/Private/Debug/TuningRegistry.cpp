@@ -38,9 +38,14 @@ namespace NorvesLib::Debug
             });
         }
 
+        double ClampToRange(const TuningItem& item, double value)
+        {
+            return std::isnan(value) ? item.Min : std::clamp(value, item.Min, item.Max);
+        }
+
         double Clamp(const String& group, const TuningItem& item, double value)
         {
-            const double result = std::isnan(value) ? item.Min : std::clamp(value, item.Min, item.Max);
+            const double result = ClampToRange(item, value);
             if (value != result)
             {
                 NORVES_LOG_WARNING("Tuning", "%s.%s の値 %.17g を範囲内の %.17g に丸めました。",
@@ -184,20 +189,25 @@ namespace NorvesLib::Debug
         }
 #endif
 
-        void WriteItem(JsonWriter& writer, const String& group, const TuningItem& item)
+        // 借用先は変更せず、保存時に一つでも値を丸めたら true を返す。
+        bool WriteItem(JsonWriter& writer, const TuningItem& item)
         {
+            bool bClamped = false;
+            const auto clamp = [&](double value)
+            {
+                const double result = ClampToRange(item, value);
+                bClamped |= result != value;
+                return result;
+            };
+
             const char* key = item.Name.c_str();
             switch (item.Type)
             {
             case TuningType::Float:
-                writer.WriteNumber(key, *item.Float.Value);
-                if (writer.HasError())
-                {
-                    NORVES_LOG_WARNING("Tuning", "%s.%s の値 %g が有限ではありません。", group.c_str(), key, *item.Float.Value);
-                }
+                writer.WriteNumber(key, clamp(*item.Float.Value));
                 break;
             case TuningType::Int:
-                writer.WriteInt64(key, *item.Int.Value);
+                writer.WriteInt64(key, static_cast<int64_t>(clamp(*item.Int.Value)));
                 break;
             case TuningType::Bool:
                 writer.WriteBool(key, *item.Bool.Value);
@@ -207,23 +217,19 @@ namespace NorvesLib::Debug
             {
                 const auto& v = *item.Vector.Value;
                 writer.BeginArray(key);
-                writer.WriteNumberElement(v.x);
-                writer.WriteNumberElement(v.y);
-                writer.WriteNumberElement(v.z);
+                writer.WriteNumberElement(clamp(v.x));
+                writer.WriteNumberElement(clamp(v.y));
+                writer.WriteNumberElement(clamp(v.z));
                 writer.EndArray();
-                if (writer.HasError())
-                {
-                    NORVES_LOG_WARNING("Tuning", "%s.%s の値 [%g, %g, %g] に有限でない成分があります。",
-                                       group.c_str(), key, v.x, v.y, v.z);
-                }
                 break;
             }
             }
+            return bClamped;
         }
     } // 無名名前空間
 
-    TuningGroup::TuningGroup(const String& name, const String& directory)
-        : m_Name(name), m_Directory(directory), m_Path(directory + name + ".tuning.json")
+    TuningGroup::TuningGroup(TuningRegistry* pRegistry, const String& name, const String& directory)
+        : m_pRegistry(pRegistry), m_Name(name), m_Directory(directory), m_Path(directory + name + ".tuning.json")
     {
     }
 
@@ -241,30 +247,35 @@ namespace NorvesLib::Debug
         return nullptr;
     }
 
-    TuningGroup& TuningGroup::Float(const String& name, float* value, float min, float max, const String& unit)
+    TuningGroup& TuningGroup::Float(const String& name, float* value, float min, float max,
+                                    const String& unit, const String& label)
     {
-        return Add({.Name = name, .Type = TuningType::Float, .Min = min, .Max = max, .Unit = unit, .Float = {value}});
+        return Add({.Name = name, .Label = label, .Type = TuningType::Float, .Min = min, .Max = max,
+                    .Unit = unit, .Float = {value}});
     }
 
-    TuningGroup& TuningGroup::Int(const String& name, int32_t* value, int32_t min, int32_t max, const String& unit)
+    TuningGroup& TuningGroup::Int(const String& name, int32_t* value, int32_t min, int32_t max,
+                                  const String& unit, const String& label)
     {
-        return Add({.Name = name, .Type = TuningType::Int, .Min = static_cast<double>(min),
+        return Add({.Name = name, .Label = label, .Type = TuningType::Int, .Min = static_cast<double>(min),
                     .Max = static_cast<double>(max), .Unit = unit, .Int = {value}});
     }
 
-    TuningGroup& TuningGroup::Bool(const String& name, bool* value)
+    TuningGroup& TuningGroup::Bool(const String& name, bool* value, const String& label)
     {
-        return Add({.Name = name, .Type = TuningType::Bool, .Min = 0, .Max = 1, .Bool = {value}});
+        return Add({.Name = name, .Label = label, .Type = TuningType::Bool, .Min = 0, .Max = 1, .Bool = {value}});
     }
 
-    TuningGroup& TuningGroup::Vector3(const String& name, Math::Vector3* value, float min, float max, const String& unit)
+    TuningGroup& TuningGroup::Vector3(const String& name, Math::Vector3* value, float min, float max,
+                                      const String& unit, const String& label)
     {
-        return Add({.Name = name, .Type = TuningType::Vector3, .Min = min, .Max = max, .Unit = unit, .Vector = {value}});
+        return Add({.Name = name, .Label = label, .Type = TuningType::Vector3, .Min = min, .Max = max,
+                    .Unit = unit, .Vector = {value}});
     }
 
-    TuningGroup& TuningGroup::Color(const String& name, Math::Vector3* value)
+    TuningGroup& TuningGroup::Color(const String& name, Math::Vector3* value, const String& label)
     {
-        return Add({.Name = name, .Type = TuningType::Color, .Min = 0, .Max = 1, .Vector = {value}});
+        return Add({.Name = name, .Label = label, .Type = TuningType::Color, .Min = 0, .Max = 1, .Vector = {value}});
     }
 
     TuningGroup& TuningGroup::Add(TuningItem item)
@@ -400,6 +411,25 @@ namespace NorvesLib::Debug
         return Load(false, false);
     }
 
+    bool TuningGroup::ParseDocument(Span<const uint8_t> text, JsonDocument& document)
+    {
+        if (text.size() >= 3 && text[0] == 0xef && text[1] == 0xbb && text[2] == 0xbf)
+        {
+            text = text.subspan(3);
+        }
+        String error;
+        if (!JsonDocument::TryParseUtf8(text, document, &error))
+        {
+            NORVES_LOG_WARNING("Tuning", "%s の JSON 解析エラー %s", m_Name.c_str(), error.c_str());
+            return Fail("JSON を解析できませんでした。");
+        }
+        if (!document.GetRoot().IsObject())
+        {
+            return Fail("JSON のルートがオブジェクトではありません。");
+        }
+        return true;
+    }
+
     bool TuningGroup::Load(bool bOnlyIfChanged, bool bAllowMissing)
     {
         VariableArray<uint8_t> bytes;
@@ -418,23 +448,12 @@ namespace NorvesLib::Debug
             return true;
         }
 
-        Span<const uint8_t> text(bytes);
-        if (text.size() >= 3 && text[0] == 0xef && text[1] == 0xbb && text[2] == 0xbf)
-        {
-            text = text.subspan(3);
-        }
         auto document = MakeUnique<JsonDocument>();
-        String error;
-        if (!JsonDocument::TryParseUtf8(text, *document, &error))
+        if (!ParseDocument(bytes, *document))
         {
-            NORVES_LOG_WARNING("Tuning", "%s の JSON 解析エラー %s", m_Name.c_str(), error.c_str());
-            return Fail("JSON を解析できませんでした。");
+            return false;
         }
         const auto root = document->GetRoot();
-        if (!root.IsObject())
-        {
-            return Fail("JSON のルートがオブジェクトではありません。");
-        }
         const auto version = root.FindMember("version");
         if (!version.IsNumber() || version.AsNumber() != 1)
         {
@@ -458,14 +477,36 @@ namespace NorvesLib::Debug
 
     bool TuningGroup::Save()
     {
+        // 監視の通知前に編集されたキーも残す。登録値には反映せず、未登録の値だけを写す。
+        JsonDocument current;
+        VariableArray<uint8_t> currentBytes;
+        const auto read = Platform::ReadFileBytes(m_Path, currentBytes);
+        if (read.bSuccess)
+        {
+            if (!ParseDocument(currentBytes, current))
+            {
+                return false;
+            }
+        }
+        else if (read.Kind != Platform::FileErrorKind::NotFound)
+        {
+            return Fail("既存のファイルを読み込めないため、保存を中止しました。");
+        }
+
+        const auto root = current.GetRoot();
+        bool bClamped = false;
         JsonWriter writer(true);
-        const auto root = Core::Container::IsValid(m_Document) ? m_Document->GetRoot() : JsonValue{};
         writer.BeginObject();
         writer.WriteInt64("version", 1);
         writer.BeginObject("values");
         for (const auto& item : m_Items)
         {
-            WriteItem(writer, m_Name, item);
+            if (WriteItem(writer, item))
+            {
+                bClamped = true;
+                NORVES_LOG_WARNING("Tuning", "%s.%s の保存値を範囲 [%.17g, %.17g] 内に丸めました。",
+                                   m_Name.c_str(), item.Name.c_str(), item.Min, item.Max);
+            }
             if (writer.HasError())
             {
                 return Fail("調整値を JSON に書き込めませんでした。");
@@ -521,7 +562,8 @@ namespace NorvesLib::Debug
         }
         m_Document = std::move(document);
         m_ContentHash = Asset::ComputeContentHash(bytes);
-        m_LastResult = "保存しました。";
+        m_LastResult = bClamped ? "範囲外の値を丸めて保存しました。現在の値は変わりません。" : "保存しました。";
+        m_pRegistry->RefreshWatchBaseline();
         return true;
     }
 
@@ -568,7 +610,7 @@ namespace NorvesLib::Debug
             }
         }
 
-        auto group = TUniquePtr<TuningGroup>(new TuningGroup(name, m_Directory));
+        auto group = TUniquePtr<TuningGroup>(new TuningGroup(this, name, m_Directory));
         Watch(*group);
         // 初回の観測は通知されないので、読み込み後の編集が比較の基準にならないよう先に観測する。
         Poll(PollInterval);
@@ -586,19 +628,25 @@ namespace NorvesLib::Debug
             return;
         }
         m_Groups.erase(it);
-        m_Watcher->Clear();
-        for (const auto& remaining : m_Groups)
+        RefreshWatchBaseline();
+    }
+
+    void TuningRegistry::RefreshWatchBaseline()
+    {
+        if (!m_Watcher->IsEnabled())
         {
-            Watch(*remaining);
+            return;
         }
-        if (m_Watcher->IsEnabled())
+        m_Watcher->Clear();
+        for (const auto& group : m_Groups)
         {
-            Poll(0);
-            // Clear で通知待ちだった変更も消えるので、残ったファイルは比較の基準を作った直後に照合する。
-            for (const auto& remaining : m_Groups)
-            {
-                remaining->Load(true, true);
-            }
+            Watch(*group);
+        }
+        Poll(0);
+        // Clear で通知待ちの変更も消えるので、基準を作った直後に全ファイルを照合する。
+        for (const auto& group : m_Groups)
+        {
+            group->Load(true, true);
         }
     }
 

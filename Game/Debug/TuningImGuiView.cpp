@@ -5,8 +5,10 @@
 #if NORVES_BUILD_DEVELOPMENT
 
 #include "Core/Public/Debug/TuningRegistry.h"
+#include <algorithm>
 #include <cfloat>
 #include <climits>
+#include <cmath>
 
 #include "imgui.h"
 
@@ -118,6 +120,12 @@ namespace Game::Debug
                     : DrawFloatSlider(item, components, 3);
                 if (bChanged)
                 {
+                    const float min = static_cast<float>(item.Min);
+                    const float max = static_cast<float>(item.Max);
+                    for (float& component : components)
+                    {
+                        component = std::isnan(component) ? min : std::clamp(component, min, max);
+                    }
                     value = {components[0], components[1], components[2]};
                 }
                 bModified = value != item.Vector.DefaultValue;
@@ -127,7 +135,8 @@ namespace Game::Debug
 
             // 編集中に印が変わっても操作欄の ID は変えない。
             ImGui::SameLine();
-            ImGui::Text("%s%s", bModified ? "* " : "", item.Name.c_str());
+            const String& label = item.Label.empty() ? item.Name : item.Label;
+            ImGui::Text("%s%s", bModified ? "* " : "", label.c_str());
         }
 
         void DrawGroup(TuningGroup& group)
@@ -153,8 +162,9 @@ namespace Game::Debug
 
             for (size_t i = 0; i < group.GetItemCount(); ++i)
             {
-                ImGui::PushID(static_cast<int>(i));
-                DrawItem(group.GetItem(i));
+                const auto& item = group.GetItem(i);
+                ImGui::PushID(item.Name.c_str());
+                DrawItem(item);
                 ImGui::PopID();
             }
         }
@@ -177,7 +187,9 @@ namespace Game::Debug
             {
                 TuningGroup& group = *m_pRegistry->GetGroup(i);
                 ImGui::PushID(group.GetName().c_str());
-                if (ImGui::CollapsingHeader(group.GetName().c_str()))
+                const String& label = group.GetLabel().empty() ? group.GetName() : group.GetLabel();
+                // 見出しの表示名が変わっても、グループごとの開閉状態を保つ。
+                if (ImGui::CollapsingHeader((label + "###group").c_str()))
                 {
                     DrawGroup(group);
                 }
