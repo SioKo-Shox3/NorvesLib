@@ -20,6 +20,7 @@
 # どちらで撮ったかは metrics.json の capture_mode（multi_view・per_view）と、視点ごとの capture_run（起動の名前）に入る。
 # -InputReplay <file> で入力を再生する。-CaptureFrames 120,300 を併せると、視点ごとに Game を起動し、
 # 読み込みが落ち着いてから 120、300 枚目の描画を <視点>-f120.png、<視点>-f300.png に保存する。
+# powershell -File で呼ぶときも -CaptureFrames 120,300 と指定できる。
 # -Width と -Height は両方を与えると --window-size=<幅>x<高さ> で窓とバックバッファの大きさを替える。
 # -GameArgs は Game へ足す引数を、先頭の -- を除いてカンマ区切りで与える（例: -GameArgs night,sun-elevation=10）。
 #   値にカンマを含む引数（startup-camera=0,5,2.5）は、カンマの次が英字で始まらない限り分けない。
@@ -149,9 +150,7 @@ param(
     [string[]]$Wind = @(),
     [ValidateNotNullOrEmpty()]
     [string]$InputReplay,
-    [ValidateNotNullOrEmpty()]
-    [ValidateRange(1, 2147483647)]
-    [int[]]$CaptureFrames = @()
+    [string[]]$CaptureFrames = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -332,7 +331,20 @@ if ($rainList.Count -gt 0 -or $wetnessList.Count -gt 0 -or $cloudCoverList.Count
     exit 0
 }
 
-if ($CaptureFrames.Count -gt 0 -and -not $InputReplay)
+$captureFrameParts = @($CaptureFrames | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+[int[]]$captureFrameList = @()
+foreach ($frameText in $captureFrameParts)
+{
+    $frameNumber = 0
+    if ($frameText -notmatch '^[0-9]+$' -or -not [int]::TryParse($frameText, [ref]$frameNumber) -or $frameNumber -lt 1)
+    {
+        Write-Output "CAPTURE_SCENE result=fail reason=invalid_capture_frames（-CaptureFrames は 1 以上の整数をカンマで区切って指定してください。$frameText）"
+        exit 1
+    }
+    $captureFrameList += $frameNumber
+}
+
+if ($captureFrameList.Count -gt 0 -and -not $InputReplay)
 {
     Write-Output 'CAPTURE_SCENE result=fail reason=replay_required（-CaptureFrames には -InputReplay が必要です）'
     exit 1
@@ -437,7 +449,7 @@ $shots = New-Object System.Collections.ArrayList
 # -Views を省いたときは、撮った後の報告（views=・capture_views=）で残りの視点を足す
 $expandViews = ($viewNames.Count -eq 0)
 # 決定的な撮影で、-Views を省いたとき・2 つ以上の視点を与えたときは、1 回の起動で撮る（--capture-views）
-$useMultiView = ($GpuTimingFrames -eq 0) -and ($expandViews -or $viewNames.Count -ge 2) -and -not $LaunchPerView -and $CaptureFrames.Count -eq 0
+$useMultiView = ($GpuTimingFrames -eq 0) -and ($expandViews -or $viewNames.Count -ge 2) -and -not $LaunchPerView -and $captureFrameList.Count -eq 0
 if ($expandViews)
 {
     [void]$shots.Add([pscustomobject]@{ Name = 'default'; SceneView = ''; DefaultViewName = '' })
@@ -573,7 +585,7 @@ foreach ($argument in $extraArguments)
     }
 }
 
-if ($CaptureFrames.Count -gt 0)
+if ($captureFrameList.Count -gt 0)
 {
     if ($useMultiView -or $hasPathCaptureTime -or $Hdr -or $Aov)
     {
@@ -581,7 +593,7 @@ if ($CaptureFrames.Count -gt 0)
         exit 1
     }
     # Game は重複を除いて昇順に撮る。最後の要求の結果待ち（最大 120 フレーム）を過ぎてから終了用の 1 枚を撮る。
-    $sequenceFrames = @($CaptureFrames | Sort-Object -Unique)
+    $sequenceFrames = @($captureFrameList | Sort-Object -Unique)
     $sequenceExit = [long]$sequenceFrames[-1] + 121
 }
 
@@ -1242,7 +1254,7 @@ for ($runIndex = 0; $runIndex -lt $runs.Count; ++$runIndex)
     # 1 回の起動で撮るときの --capture-png は先頭の視点の PNG（Game はそのフォルダへ全視点を <視点>.png で書く）
     $firstShotName = if ($bMultiRun) { if ($expandViews) { 'default' } else { $run.Shots[0].Name } } else { $run.Shots[0].Name }
     $pngPath = Join-Path $outRoot "$firstShotName.png"
-    if ($CaptureFrames.Count -gt 0)
+    if ($captureFrameList.Count -gt 0)
     {
         # --capture-deterministic に必要な --capture-png は一時ファイルへ向け、指定した画像だけを集計する。
         $pngPath = Join-Path $outRoot "$([guid]::NewGuid()).png"
@@ -1273,10 +1285,10 @@ for ($runIndex = 0; $runIndex -lt $runs.Count; ++$runIndex)
     # 検証の起動は窓を前面に出さない（使っている人の作業を遮らない）
     $arguments += '--window-background'
     if ($InputReplay) { $arguments += "--input-replay=`"$replayPath`"" }
-    if ($CaptureFrames.Count -gt 0)
+    if ($captureFrameList.Count -gt 0)
     {
         $arguments += "--capture-sequence=`"$sequencePrefix`""
-        $arguments += "--capture-sequence-rendered-frames=$($CaptureFrames -join ',')"
+        $arguments += "--capture-sequence-rendered-frames=$($captureFrameList -join ',')"
         if ($GpuTimingFrames -eq 0) { $arguments += "--exit-after-rendered-frames=$sequenceExit" }
     }
     if ($GpuTimingFrames -gt 0)
@@ -1289,7 +1301,7 @@ for ($runIndex = 0; $runIndex -lt $runs.Count; ++$runIndex)
         {
             $exitRenderedFrames += $pathCaptureFrames + 120
         }
-        if ($CaptureFrames.Count -gt 0) { $exitRenderedFrames = [Math]::Max([long]$exitRenderedFrames, $sequenceExit) }
+        if ($captureFrameList.Count -gt 0) { $exitRenderedFrames = [Math]::Max([long]$exitRenderedFrames, $sequenceExit) }
         $arguments += "--exit-after-rendered-frames=$exitRenderedFrames"
     }
     else
@@ -1369,7 +1381,7 @@ for ($runIndex = 0; $runIndex -lt $runs.Count; ++$runIndex)
         $failures += "$($run.Label): timeout（$runTimeoutSeconds 秒で終わらなかった）"
     }
     $runStopwatch.Stop()
-    if ($CaptureFrames.Count -gt 0) { [IO.File]::Delete($pngPath) }
+    if ($captureFrameList.Count -gt 0) { [IO.File]::Delete($pngPath) }
     Write-Output ("CAPTURE_SCENE run label={0} mode={1} seconds={2:0.0} exit_code={3}" -f $run.Label, $(if ($bMultiRun) { 'multi_view' } else { 'per_view' }), $runStopwatch.Elapsed.TotalSeconds, $exitCode)
 
     if (Test-Path -LiteralPath $gameLogPath)
@@ -1648,7 +1660,7 @@ for ($runIndex = 0; $runIndex -lt $runs.Count; ++$runIndex)
         $shotPngPath = Join-Path $outRoot "$($shot.Name).png"
         # 視点ごとのシーンの報告: 1 回の起動で撮った視点には、その起動の報告を写す（出力の形を視点ごとの起動と揃える）
         $shotReportPath = Join-Path $outRoot "$($shot.Name).SceneReport.txt"
-        if (($bMultiRun -or $CaptureFrames.Count -gt 0) -and (Test-Path -LiteralPath $viewReportPath))
+        if (($bMultiRun -or $captureFrameList.Count -gt 0) -and (Test-Path -LiteralPath $viewReportPath))
         {
             Copy-Item -LiteralPath $viewReportPath -Destination $shotReportPath -Force
         }
@@ -1934,7 +1946,7 @@ $metrics = [ordered]@{
 }
 if ($InputReplay)
 {
-    $metrics['input_replay'] = [ordered]@{ path = $InputReplay; sha256 = $replayHash; frames = $CaptureFrames }
+    $metrics['input_replay'] = [ordered]@{ path = $InputReplay; sha256 = $replayHash; frames = $captureFrameList }
 }
 $metricsPath = Join-Path $outRoot 'metrics.json'
 $metricsJson = $metrics | ConvertTo-Json -Depth 8
