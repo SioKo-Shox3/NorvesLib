@@ -15727,3 +15727,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 前の反復と同じく `Scripts/Test-InputReplay.ps1` で sandbox を 2 回再生し result=pass になるか。加えて、背景のウィンドウで再生しても前進と旋回が効くこと、`--input-record=<file> --exit-after-frames=600` で書いたファイルの末尾が `end 600` になること。起動と撮影の確かめは回さない決まりなので回していない（起動しての実行は G18-GR99-CHECK）。
 - Next: G18-GR99-CHECK（台本を起動して CSV の一致を確かめる）。
 - Notes: 前の反復の Notes の「固定の刻みが 1 秒を超える手書きのファイルは刻みを固定しないまま再生する」は (6) で読み込みの拒否に変わった。ウィンドウにフォーカスが無いまま再生を始めると、0 番の入力より前に `InputMapper` の取消が 1 回増える（両回とも背景で走る比較では同じ）。終了時に上書きを外したときの `OnFocusLost` は、メッセージ処理を抜けた後なのでアプリに届かない。前の実行枠（NorvesLib-4）で走った U13〜U15 は差分を保全して U19 で当て直した。`.ps1` の 2 本は pwsh の無い環境で直したので、構文は目で確かめただけ。
+- U24 保全した U20・U21・U22 の差分を当て直す（差し戻し 1・2・3・完了条件 5(a)(b)(c)）: 着地(直し 0 回)

@@ -623,6 +623,8 @@ namespace NorvesLib::Core::Engine
         bool InitializeInputDevices();
         bool PollInputDevices(double unscaledTimeSeconds);
         bool SetInputDevicesFocused(bool focused) noexcept;
+        /// 入力機器と振動には devicesFocused、入力の評価には inputFocused を適用する。
+        bool SetInputDevicesFocused(bool devicesFocused, bool inputFocused) noexcept;
         bool CanUpdateInputDeviceFocus() const noexcept
         {
             return !m_bInputDevicesBusy && !m_HapticsService.IsBusy();

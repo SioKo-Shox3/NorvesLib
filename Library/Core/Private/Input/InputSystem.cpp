@@ -51,6 +51,10 @@ namespace NorvesLib::Core::Input
 
     void InputSystem::SetLiveInputBlocked(bool blocked) noexcept
     {
+        if (m_bLiveInputBlocked && !blocked)
+        {
+            m_GamepadRebaselineMask = static_cast<uint8_t>((1u << GamepadSlotCount) - 1u);
+        }
         m_bLiveInputBlocked = blocked;
         m_bLiveEscapePressed = false;
     }
@@ -250,7 +254,8 @@ namespace NorvesLib::Core::Input
     {
         if (ShouldBlockLiveInput())
         {
-            return false;
+            // 遮断で捨てた注入は配送の失敗ではない。
+            return true;
         }
         if (auto* observer = ObserverForInjection())
         {
@@ -269,7 +274,8 @@ namespace NorvesLib::Core::Input
     {
         if (ShouldBlockLiveInput())
         {
-            return false;
+            // 遮断で捨てた注入は配送の失敗ではない。
+            return true;
         }
         if (auto* observer = ObserverForInjection())
         {
@@ -288,7 +294,20 @@ namespace NorvesLib::Core::Input
     {
         if (ShouldBlockLiveInput())
         {
-            return false;
+            // 遮断で捨てた注入は配送の失敗ではない。
+            return true;
+        }
+        // 再生中は XInput が送る基準値も捨てるため、遮断を解いた後の最初の値で基準を取り直す。
+        // これにより、押し続けていたボタンを新しい押下として扱わない。
+        if (m_InjectionDepth == 0 && m_ReplayInjectionDepth == 0 && slot < GamepadSlotCount)
+        {
+            const auto slotBit = static_cast<uint8_t>(1u << slot);
+            if ((m_GamepadRebaselineMask & slotBit) != 0 &&
+                (mode == EGamepadSampleMode::Live || mode == EGamepadSampleMode::Baseline))
+            {
+                mode = EGamepadSampleMode::Baseline;
+                m_GamepadRebaselineMask &= static_cast<uint8_t>(~slotBit);
+            }
         }
         if (auto* observer = ObserverForInjection())
         {

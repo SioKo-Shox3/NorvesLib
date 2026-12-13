@@ -342,19 +342,23 @@ namespace NorvesLib::Core::Engine
     }
     bool Engine::SetInputDevicesFocused(bool focused) noexcept
     {
+        return SetInputDevicesFocused(focused, focused);
+    }
+    bool Engine::SetInputDevicesFocused(bool devicesFocused, bool inputFocused) noexcept
+    {
         if (m_bInputDevicesBusy || m_HapticsService.IsBusy())
         {
             return false;
         }
         InputDeviceCallGuard guard(m_bInputDevicesBusy);
-        m_bInputDevicesFocused = focused;
-        m_InputSystem.SetInputFocused(focused);
-        (void)m_HapticsService.SetFocused(focused);
-        const bool stopped = focused || FlushHapticsInternal();
+        m_bInputDevicesFocused = devicesFocused;
+        m_InputSystem.SetInputFocused(inputFocused);
+        (void)m_HapticsService.SetFocused(devicesFocused);
+        const bool stopped = devicesFocused || FlushHapticsInternal();
         for (auto& entry : m_InputDevices)
         {
-            // service送信に失敗してもbackend自身の独立zeroを必ず試みる。
-            entry.Device->SetFocused(focused);
+            // 振動の停止信号を送れなくても、各機器で個別に停止を試みる。
+            entry.Device->SetFocused(devicesFocused);
         }
         return stopped;
     }

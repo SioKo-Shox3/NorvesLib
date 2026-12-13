@@ -143,6 +143,9 @@ namespace NorvesLib::Core::Input
         IInputInjectionObserver* GetInjectionObserver() const noexcept;
 
         // 遮断中はウィンドウと XInput の注入、公開の ReleaseAll と DeferReleaseAll を捨てる。
+        // 遮断で捨てた注入は配送の失敗ではないので、bool を返す注入は true を返す。
+        // 遮断を解いた後は、機器から各スロットに最初に届く Live の値を Baseline として扱う。
+        // 先に Baseline が届いたスロットでは、その値で基準を取り直す。
         // 再生を止められるよう、Esc のキーイベントだけは全アクションを通す。
         // 遮断の開始時と解除時に、未取得の Esc 押下を消す。
         void SetLiveInputBlocked(bool blocked) noexcept;
@@ -193,12 +196,12 @@ namespace NorvesLib::Core::Input
          * @param delta スクロール量（正:上、負:下）
          */
         void InjectMouseScroll(float delta);
-        // 検証失敗時は状態を変えず、Delegate と Router にも通知しない。成功時は正本→Delegate→Routerの順。
+        // 検証失敗時は状態を変えず、Delegate と Router にも通知しない。配送時は正本→Delegate→Router の順。
         bool InjectMouseScrollAxes(float vertical, float horizontal);
         bool InjectRawMouseDelta(float x, float y);
-        // 成功時は同値でも最後にsampleイベントを配送する。ReleaseAllはsampleを合成しない。
-        // 非Liveはconnection/物理sampleだけを通知し、通常button eventは配送しない。
-        // focus喪失時のMapper停止/ReleaseAllは、この同期modeとは別に先行させる。
+        // 配送時は値が同じでも最後にサンプルを通知する。ReleaseAll はサンプルを生成しない。
+        // Live 以外では接続の変化と機器の値だけを通知し、ボタンイベントは配送しない。
+        // フォーカスを失ったときは、同期モードにかかわらず Mapper の停止と ReleaseAll を先に行う。
         bool InjectGamepadState(uint8_t slot, const GamepadState& state, EGamepadSampleMode mode = EGamepadSampleMode::Live);
         // 通常Releasedを合成せず、全controllerへ取消通知を届ける。
         // OS callback内でも呼ばれる。購読Delegate/Router observerはwindow表示/activation、
@@ -266,6 +269,7 @@ namespace NorvesLib::Core::Input
 
         IInputInjectionObserver* m_InjectionObserver = nullptr;
         bool m_bLiveInputBlocked = false;
+        uint8_t m_GamepadRebaselineMask = 0;
         uint32_t m_ReplayInjectionDepth = 0;
         uint32_t m_InjectionDepth = 0;
         bool m_bLiveEscapePressed = false;

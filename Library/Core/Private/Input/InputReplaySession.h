@@ -65,7 +65,7 @@ namespace NorvesLib::Core::Input
             Finished
         };
 
-        // 入力のフォーカスをウィンドウに合わせ、フレームの刻みと入力時刻を実測に戻す。
+        // 入力のフォーカスをウィンドウに合わせ、経過時間の再生を終えて入力時刻を実測に戻す。
         void EndReplayTiming(Engine::ApplicationProcessor& processor);
 
         InputReplayPlayer m_Player;

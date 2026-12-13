@@ -110,7 +110,8 @@ namespace NorvesLib::Core::Engine
         /// このフレームで使った経過時間を上限で丸める前のナノ秒で返す。記録時は毎フレーム読む。
         int64_t GetLastRawFrameDeltaNanoseconds() const;
 
-        /// 入力の再生中はウィンドウのフォーカスにかかわらず、入力にフォーカスがあるものとして扱う。
+        /// 再生中は入力の評価（InputSystem・InputMapper・Router・アプリへの通知）だけをフォーカスありとして扱う。
+        /// 振動の停止とゲームパッドの基準の取り直しに使うため、機器には実際のウィンドウのフォーカスを渡す。
         /// GameThread でメッセージ処理の外から呼ぶ。
         void SetInputReplayFocusOverride(bool active);
 
@@ -141,8 +142,8 @@ namespace NorvesLib::Core::Engine
         void DisconnectInputWindow();
         bool IsInputWindowConnected() const;
         void OnWindowInputFocusChanged(bool focused);
-        void ApplyEffectiveInputFocus();
-        void QueueInputDeviceFocus(bool focused, bool resetOperations, bool notifyRouter = false);
+        void ApplyEffectiveInputFocus(bool bWindowFocusChanged);
+        void QueueInputDeviceFocus(bool deviceFocused, bool resetOperations, bool notifyRouter = false, bool routerFocused = false);
         bool ApplyPendingInputDeviceFocus();
         void DispatchInputFocusEvents();
         bool SynchronizeInputCursorMode();
@@ -244,7 +245,7 @@ namespace NorvesLib::Core::Engine
         bool m_bInputReplayFocusOverride = false;
         bool m_HasWindowInputFocus = false;
         bool m_WindowInputFocused = false;
-        // 入力の受け手に最後に伝えたフォーカス。
+        // 入力の評価に最後に適用したフォーカス。
         bool m_HasInputFocus = false;
         bool m_InputFocused = false;
         bool m_DispatchingInputFocus = false;

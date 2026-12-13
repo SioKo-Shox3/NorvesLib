@@ -1,6 +1,7 @@
 ﻿// 起動引数に従って入力の記録・再生と状態の記録を開始し、フレーム番号と入力時刻をそろえる。
 #include "Input/InputReplaySession.h"
 #include "Engine/ApplicationProcessor.h"
+#include "Engine/DeterministicCapture.h"
 #include "Logging/LogMacros.h"
 #include "Platform/PlatformFile.h"
 #include "Platform/PlatformProcess.h"
@@ -39,6 +40,38 @@ namespace NorvesLib::Core::Input
             // MS STL の file_clock は FILETIME と同じく 1601 年起点の 100 ナノ秒単位。
             writeTime = static_cast<uint64_t>(modified.time_since_epoch().count());
             return true;
+        }
+
+        void BeginReplayTiming(const InputReplayData& data, Engine::ApplicationProcessor& processor)
+        {
+            if (data.FrameCount == 0)
+            {
+                return;
+            }
+
+            Container::VariableArray<int64_t> fixedDeltas;
+            if (data.Header.bFixedStep)
+            {
+                // 撮影が固定時計を 1/60 秒に設定しても、記録の刻みで固定ステップを進める。
+                Engine::FixedFrameClock clock;
+                if (!clock.SetStep(data.Header.FixedStepNumeratorNanoseconds, data.Header.FixedStepDenominator))
+                {
+                    LOG_WARNING("記録の固定刻みが不正なため、経過時間を再生できません");
+                    return;
+                }
+
+                fixedDeltas.reserve(data.FrameCount);
+                for (uint32_t frame = 0; frame < data.FrameCount; ++frame)
+                {
+                    fixedDeltas.push_back(clock.NextDeltaNanoseconds());
+                }
+            }
+
+            const auto& deltas = data.Header.bFixedStep ? fixedDeltas : data.FrameDeltaNanoseconds;
+            if (!processor.BeginFrameDeltaReplay(deltas))
+            {
+                LOG_WARNING("記録したフレームの経過時間が空か不正なため、経過時間を再生できません");
+            }
         }
     } // namespace
 
@@ -151,11 +184,7 @@ namespace NorvesLib::Core::Input
                 processor.SetInputReplayFocusOverride(true);
                 // このフレームの先頭で返した入力時刻から、固定・可変のどちらでも経過時間を加算する。
                 m_Player.Start(input);
-                const auto& data = m_Player.GetData();
-                if (!data.Header.bFixedStep && !processor.BeginFrameDeltaReplay(data.FrameDeltaNanoseconds))
-                {
-                    LOG_WARNING("記録したフレームの経過時間が空か不正なため、経過時間を再生できません");
-                }
+                BeginReplayTiming(m_Player.GetData(), processor);
             }
             else if (m_Recorder.IsRecording())
             {
@@ -182,7 +211,7 @@ namespace NorvesLib::Core::Input
             }
         }
 
-        // 0 フレームの記録も、末尾や Esc による停止と同じ手順で実測に戻す。
+        // 0 フレームの記録も、末尾や Esc による停止と同じ手順で再生を終える。
         if (m_Player.IsActive() && !m_Player.InjectFrame(input, m_Frame))
         {
             EndReplayTiming(processor);

@@ -3449,9 +3449,10 @@ namespace NorvesLib::Core::Engine
     void ApplicationProcessor::OnWindowInputFocusChanged(bool focused)
     {
         if (!IsInputWindowConnected()) return;
+        const bool bWindowFocusChanged = !m_HasWindowInputFocus || m_WindowInputFocused != focused;
         m_HasWindowInputFocus = true;
         m_WindowInputFocused = focused;
-        ApplyEffectiveInputFocus();
+        ApplyEffectiveInputFocus(bWindowFocusChanged);
     }
 
     void ApplicationProcessor::SetInputReplayFocusOverride(bool active)
@@ -3460,28 +3461,38 @@ namespace NorvesLib::Core::Engine
         m_bInputReplayFocusOverride = active;
         if (m_HasWindowInputFocus && IsInputWindowConnected())
         {
-            ApplyEffectiveInputFocus();
+            ApplyEffectiveInputFocus(false);
         }
     }
 
-    void ApplicationProcessor::ApplyEffectiveInputFocus()
+    void ApplicationProcessor::ApplyEffectiveInputFocus(bool bWindowFocusChanged)
     {
         const bool focused = m_bInputReplayFocusOverride || m_WindowInputFocused;
-        if(m_HasInputFocus && m_InputFocused==focused) return;
-        m_HasInputFocus=true;m_InputFocused=focused;
+        const bool evalChanged = !(m_HasInputFocus && m_InputFocused == focused);
+        if (!evalChanged)
+        {
+            if (bWindowFocusChanged)
+            {
+                QueueInputDeviceFocus(m_WindowInputFocused, false);
+            }
+            return;
+        }
+
+        m_HasInputFocus = true;
+        m_InputFocused = focused;
         GEngine->GetInputMapper().SetFocused(focused);
         GEngine->GetInputSystem().SetInputFocused(focused);
         if (!focused)
         {
-            // rawは即時中立化し、observerへの通知はfocus適用batchで一度だけ行う。
+            // 入力値はすぐに中立に戻し、監視先への通知は機器のフォーカス適用時に一度だけ行う。
             GEngine->GetInputSystem().DeferReleaseAll();
         }
-        // 通知callbackが次のfocusを生む場合も、要求の発生順を先に記録する。
+        // 通知中に次の変更が起きても順序を保てるように、先に記録する。
         m_PendingInputFocus.push_back(focused);
-        QueueInputDeviceFocus(focused, !focused, true);
+        QueueInputDeviceFocus(m_WindowInputFocused, !focused, true, focused);
     }
 
-    void ApplicationProcessor::QueueInputDeviceFocus(bool focused, bool resetOperations, bool notifyRouter)
+    void ApplicationProcessor::QueueInputDeviceFocus(bool deviceFocused, bool resetOperations, bool notifyRouter, bool routerFocused)
     {
         if (!GEngine)
         {
@@ -3501,11 +3512,11 @@ namespace NorvesLib::Core::Engine
         m_PendingInputDeviceFocusSerial = m_InputFocusConnectionSerial;
         if (notifyRouter)
         {
-            m_PendingRouterInputFocus.push_back(focused);
+            m_PendingRouterInputFocus.push_back(routerFocused);
         }
         m_HasPendingInputDeviceFocus = true;
-        m_PendingInputDeviceFocus = focused;
-        m_PendingInputDeviceFocusLoss = m_PendingInputDeviceFocusLoss || !focused;
+        m_PendingInputDeviceFocus = deviceFocused;
+        m_PendingInputDeviceFocusLoss = m_PendingInputDeviceFocusLoss || !deviceFocused;
         m_PendingInputDeviceFocusReset = m_PendingInputDeviceFocusReset || resetOperations;
         (void)ApplyPendingInputDeviceFocus();
     }
@@ -3550,14 +3561,19 @@ namespace NorvesLib::Core::Engine
         m_PendingInputDeviceFocusEngine = nullptr;
         m_PendingInputDeviceFocusLoss = false;
         m_PendingInputDeviceFocusReset = false;
-        // 同一poll中の喪失→復帰でも、一度は取消/zero/復帰baselineを通す。
+        const auto applyFocus = [this, engine](bool devicesFocused)
+        {
+            const bool inputFocused = m_bInputReplayFocusOverride && m_HasInputFocus ? m_InputFocused : devicesFocused;
+            (void)engine->SetInputDevicesFocused(devicesFocused, inputFocused);
+        };
+        // 同じポーリング中に復帰しても、振動を止めてから機器の基準を取り直す。
         if (lostFocus)
         {
-            (void)engine->SetInputDevicesFocused(false);
+            applyFocus(false);
         }
         if (targetFocus || !lostFocus)
         {
-            (void)engine->SetInputDevicesFocused(targetFocus);
+            applyFocus(targetFocus);
         }
         if (reset)
         {
