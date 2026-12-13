@@ -2,13 +2,29 @@
 #ifndef NORVES_VERTEX_EXTRA_GLSL
 #define NORVES_VERTEX_EXTRA_GLSL
 
-#ifdef NORVES_VERTEX_EXTRA_FRAGMENT
-#define NORVES_EXTRA_VARYING in
-#else
+#ifndef NORVES_VERTEX_EXTRA_FRAGMENT
 // MeshVertexExtra（binding 1、16 バイト）。色はリニアのまま受け取る。
 layout(location = 3) in vec4 inTangent;  // half4、オフセット 0
 layout(location = 4) in vec4 inColor0;   // RGBA8 UNORM、オフセット 8
 layout(location = 5) in vec2 inTexCoord1; // half2、オフセット 12
+#endif
+
+#ifdef NORVES_VERTEX_EXTRA_INPUT_ONLY
+struct VertexExtra
+{
+    vec4 tangent;
+    vec4 color0;
+    vec2 texCoord1;
+};
+
+VertexExtra ReadVertexExtra()
+{
+    return VertexExtra(inTangent, inColor0, inTexCoord1);
+}
+#else
+#ifdef NORVES_VERTEX_EXTRA_FRAGMENT
+#define NORVES_EXTRA_VARYING in
+#else
 #define NORVES_EXTRA_VARYING out
 #endif
 
@@ -32,4 +48,5 @@ void WriteVertexExtra(mat3 world, vec3 localTangent)
 }
 #endif
 
+#endif
 #endif

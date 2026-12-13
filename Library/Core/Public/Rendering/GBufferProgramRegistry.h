@@ -32,6 +32,13 @@ namespace NorvesLib::Core::Rendering
         Container::String VertexShader;
         Container::String FragmentShader;
         Container::String SkinnedVertexShader;
+
+        /**
+         * @brief 頂点シェーダーが頂点を動かす場合に真にする。
+         * 方向光の影では、拡張頂点を持つ不透明なメッシュに拡張入力付きの頂点シェーダーを使う。
+         * 切り抜き描画、点光源の影、拡張の影の描き手、MegaGeometry、インポスターは対象外。
+         */
+        bool bDisplacesVertices = false;
     };
 
     struct GBufferPipelineKey

@@ -15707,3 +15707,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 拡張の頂点を読む GBuffer の頂点・断片シェーダー: 着地(直し 0 回)
 - U8 GBuffer の鍵・頂点入力・slot 1 の束縛をつなぐ（U4 の差分を当て直す）: 着地(直し 0 回)
 - U9 計算スキニングが拡張を持つスキンの接線・色・UV1 を別の出力へ書く（U5 の差分を当て直す）: 着地(直し 0 回)
+- U6 頂点を動かすと宣言したプログラムの影だけが拡張の頂点を読む口: 着地(直し 0 回)
