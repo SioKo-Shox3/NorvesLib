@@ -15757,3 +15757,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U13 入れ子の束縛が同じ鍵を先に公開したら、そのモジュールへ乗り換える（差し戻し 2）: 着地(直し 0 回)
 - U14 ソースの監視でパスを毎周期解決し直し、リンク先の変更に追従する（差し戻し 3）: 着地(直し 0 回)
 - U15 文書を今の振る舞いに合わせ、タスクの仕上げのビルドを確かめる: 着地(直し 0 回)
+## G18-GR98-COROUTINES（2026-12-13、run 20261213-184005 の反復 2）
+- Done: 差し戻しの 3 点を直した。(1) コルーチンを 1 つずつ再開する前と `waitUntil` の条件を調べた後に、ScriptComponent と持ち主の Entity の状態（破棄予約なし・階層で有効・Tick 可、束縛が fault でない）を確かめ、進められなければその回の再開をやめて待ちの残りも減らさない。条件が成立した後に止めたコルーチンは、次に進められるフレームで条件を調べ直さずに再開する（固定ステップの `waitFixed` も同じ確かめをする）。(2) 大域変数の初期化中に同じスクリプトを束縛して内側が先にモジュールを公開した場合、外側はビルドの後に公開済みのモジュールへ参照を移して自分のモジュールを捨てる（同じ論理パスと内容のモジュールは常に 1 つ）。(3) ソースの監視が有効なビルドでも、スクリプトのパスを 0.25 秒の周期ごとに解決し直し、リンク先が変わったら新しい実体を監視に足して読み比べる（解決に失敗した周期は直接読む）。`Docs/Architecture/Scripting.md` を合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が HEAD 1c53b5d で終了コード 0（ScriptModuleCache・ScriptCoroutine・ScriptRuntime・ScriptSourceTracker を組み直し Game.exe のリンクまで。エラーの行 0。`.harness/relay/G18-GR98-COROUTINES.verify/verify-1.txt`）。試験は作らず回していない。
+- 計測（差し戻し 4）: 1000 個のコルーチンの Tick の費用と 200 体のビルドの時間の共有の前後の値は、撮影・計測の確かめは回さない決まり（アプリを起動しない）により取っていない。人が測るときは Debug か RelWithDebInfo の Game で、Stats の `Scripting` カテゴリの `ScriptCoroutine::ResumeFrame`（毎フレームの再開）・`ScriptCoroutine::ResumeFixed`（固定ステップの再開）・`ScriptRuntime::BuildModule`（モジュールのビルド）を見る。共有の効き目は `ScriptRuntime` の `GetModuleBuildCount()`・`GetModuleShareHitCount()`・`GetSharedModuleCount()` でも分かる。値のまとめは `G18-GR98-CHECK` の done-when に入っている。
+- 人が見るときの見どころ: AngelScript を使うシーンで、`yield()` で待つコルーチンを持つスクリプトの `Tick` から自分の Entity を破棄または無効にすると、その後にコルーチンの続き（ログなど）が出ないこと。資産フォルダ内のリンクを経由して束縛したスクリプトで、リンク先を内容の違うファイルに替えると 0.5 秒前後で再読込が走ること。
+- Next: `G18-GR98-CHECK` で実行中の Game の確かめと計測の値のまとめをする（起動しない決まりで今は止まっている）。
+- Notes: 入れ子の束縛での乗り換えでは、外側のモジュールの大域変数の初期化も 1 回走ってから捨てられる（同じ鍵のモジュールを 1 つにすることを優先し、入れ子の束縛は失敗にしなかった）。FileChangeWatcher には監視を外す口が無いので、リンク先を替えた後の古い監視先は残る（読み比べには影響しない）。
