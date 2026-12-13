@@ -4881,6 +4881,9 @@ namespace Game
             // 世界の位置のデバッグの文字は --imgui の起動の間だけ受け付ける（撮影の起動では文字のキューの抑止が止める）
             NorvesLib::Core::GEngine.GetDebugDraw().GetLabels().SetAccepting(true);
             LOG_INFO("デバッグ表示の ImGui 画面を登録しました");
+            m_TuningImGuiView.SetRegistry(&engine->GetTuningRegistry());
+            NorvesLib::Modules::Gui::RegisterImGuiView(&m_TuningImGuiView);
+            m_bTuningImGuiViewRegistered = true;
 #endif
             m_LevelEditView.SetGameModeController(m_pGameModeStateMachine);
             NorvesLib::Modules::Gui::RegisterImGuiView(&m_LevelEditView);
@@ -5758,6 +5761,12 @@ namespace Game
             NorvesLib::Core::GEngine.GetDebugDraw().GetLabels().SetAccepting(false);
         }
         m_DebugVisImGuiView.SetCameraOverride(nullptr);
+        if (m_bTuningImGuiViewRegistered)
+        {
+            NorvesLib::Modules::Gui::UnregisterImGuiView(&m_TuningImGuiView);
+            m_bTuningImGuiViewRegistered = false;
+        }
+        m_TuningImGuiView.SetRegistry(nullptr);
 #endif
         if (m_bLevelEditViewRegistered)
         {
