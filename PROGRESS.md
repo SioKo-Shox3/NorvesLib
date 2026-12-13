@@ -15737,3 +15737,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G14-GR67-EDITOR-CHECK-P1 要起票: Windows で左右の Ctrl を同時に押して片方だけ離すと、もう片方も解放扱いになる可能性がある。`WindowsWindow.cpp:160,177` が左右を判別せず、`WindowsKeyMap.h:59–64` が `VK_CONTROL`・`VK_SHIFT`・`VK_MENU` をすべて左側へ変換する既存の問題がある。
 - U16 U2 の差分を当て直す: 着地(直し 0 回)
+- U15 U1 の差分を当て直し、キャッシュの排他をリロードと集合作りに広げる: 着地(直し 0 回)
