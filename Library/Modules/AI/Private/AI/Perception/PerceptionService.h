@@ -11,6 +11,7 @@
 #include "AI/Spatial/UniformGridHash.h"
 #include "Container/Map.h"
 #include "Container/Span.h"
+#include "Container/String.h"
 #include "Container/VariableArray.h"
 #include "Debug/DebugConfig.h"
 
@@ -27,6 +28,7 @@ namespace NorvesLib::Core
 namespace NorvesLib::Modules::AI
 {
     class PerceiverComponent;
+    class SteeringArchetypeCache;
     class StimulusEmitterComponent;
 }
 
@@ -67,6 +69,8 @@ namespace NorvesLib::Modules::AI::Perception
     class PerceptionService final : public IPerceptionService, private IPerceptionWorkSource
     {
     public:
+        explicit PerceptionService(SteeringArchetypeCache& archetypes) : m_Archetypes(archetypes) {}
+
         void Initialize(Core::Engine::Engine& engine, const PerceptionTuning& tuning);
         void Reset();
         /// AIModule の PreFixedTick で呼ぶ固定ステップの知覚の処理。
@@ -163,6 +167,7 @@ namespace NorvesLib::Modules::AI::Perception
         struct MemoryRecord
         {
             PerceptionMemory Memory;
+            Core::Container::String LastArchetypePath;
             ListenerSnapshot Current{}, Listener{};
             VisionTuning Vision;
             bool bResolved = false, bUpdateResolved = false;
@@ -206,6 +211,7 @@ namespace NorvesLib::Modules::AI::Perception
         void ResolveSightLines();
         void CompleteUpdate(MemoryRecord& record, float dt);
 
+        SteeringArchetypeCache& m_Archetypes;
         Core::Engine::Engine* m_Engine = nullptr;
         PerceptionTuning m_Tuning;
         EngineGrassFieldSource m_EngineGrass;

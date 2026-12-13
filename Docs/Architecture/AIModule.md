@@ -297,7 +297,7 @@ AI は固定歩ごとに飛行用の probe を Engine の `SceneQuery` に結ぶ
 
 **群れの範囲。** 既定では分離だけが効く（分離 1、整列 0、結合 0）。地上と空は同じ XZ 格子から自分を除き、同じ `Dimension` の個体だけを選ぶ。`FlockSettings::Radius` は水平半径で、既定の 0 なら地上は `max(1 m, 2 × profile.Radius)`、空は 3 m。空ではさらに高さの差の絶対値が `HeightBand`（既定 2 m）以下の相手に絞る。飛行時は `FlightCommand::FlockVelocity` に群れの合成速度を渡す。止まり木へ向かう間は群れの速度を加えない。それ以外の巡航では、要求に応じた希望速度（徘徊・高度維持では上下速度も）を決めた後に群れの速度を 3 次元で加え、`MaxSpeed` に収めてから地形に応じた高度補正を行う。離陸中は水平成分だけを加えて速さを制限し、上昇の希望速度は離陸設定から決める。分離の強さは空でも水平距離で決まる。整列には近傍の速度の平均を使い、飛行状態を初期化した個体は掃引球の中心の速度、地上の個体と飛行状態が未初期化の個体は前回の操舵速度を使う。[FlockSettings.h](../../Library/Modules/AI/Private/AI/Steering/FlockSettings.h)・[SteeringBehaviors.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringBehaviors.cpp)
 
-**アーキタイプの JSON。** ルートはオブジェクトで、必須の `schema` は文字列 `ai.steering-archetype.v1`。`flight`、`flock`、`perches` は省略できる。`flight` があれば省略した欄に `FlightParams` の既定値を使う。節ごと省略すれば、速度・加速度・旋回率には Component の設定を使う。`bodyRadius` は球のコライダーを取得できない個体の等倍での半径で、所有者のスケールを掛けて使い、物理に登録した剛体の所有者に球のコライダーがあればその球の中心と半径で掃引する。`perches` の各位置は止まったときの掃引球の中心を表す。
+**アーキタイプの JSON。** ルートはオブジェクトで、必須の `schema` は文字列 `ai.steering-archetype.v1`。`flight`、`flock`、`perches`、`perception` は省略できる。`flight` があれば省略した欄に `FlightParams` の既定値を使う。節ごと省略すれば、速度・加速度・旋回率には Component の設定を使う。`bodyRadius` は球のコライダーを取得できない個体の等倍での半径で、所有者のスケールを掛けて使い、物理に登録した剛体の所有者に球のコライダーがあればその球の中心と半径で掃引する。`perches` の各位置は止まったときの掃引球の中心を表す。
 
 | 節 | 受け付けるキーと値 |
 |---|---|
@@ -305,6 +305,7 @@ AI は固定歩ごとに飛行用の probe を Engine の `SceneQuery` に結ぶ
 | `flight` の回避・離着陸・徘徊 | `bodyRadius`、`avoidLookAheadTime`、`avoidSkin`、`altitudeLookAhead`、`takeoffClimbSpeed`、`landingApproachHeight`、`landingStartRadius`、`landingDescentSpeed`、`perchArriveRadius`、`wanderAltitudeRate` |
 | `flock` | 分離・整列・結合の重み `separation`、`alignment`、`cohesion` と、近傍の `radius`、`heightBand` |
 | `perches` | ワールド座標 `[x, y, z]` の配列。各要素は数値 3 個で、負の座標も使える。 |
+| `perception` | `eyeHeight`（任意）は所有 Entity の原点から目までの高さ（m）。0 以上の有限値を指定する。 |
 
 読み込み側は UTF-8 JSON の構文、入れ子の深さ（最大 16）、キーの重複・未知のキー、各値の型と配列長を検査する。数値は float の範囲に収まる有限値で、座標以外は非負とする。省略欄を既定値で補った上で `minAltitude < maxAltitude`、`minAltitude ≤ cruiseAltitude ≤ maxAltitude`、`0 < maxBankAngle < π/2`、正の `maxSpeed`・`bodyRadius`・`perchArriveRadius` を求める。違反が一つでもあれば設定全体を退ける。配布するカラスの高度帯 4～40 m、巡航高度 12 m、群れの重み 1.5・0.6・0.4 を含む値は仮の調整値である。[SteeringArchetype.cpp](../../Library/Modules/AI/Private/AI/Archetype/SteeringArchetype.cpp)・[Crow.json](../../Assets/AI/Archetypes/Crow.json)
 
@@ -373,8 +374,16 @@ a = clamp(a + (Gain * I * Sensitivity - Decay * (1 - I)) * dt, 0, 1)
 
 | Component | 欄と既定値 |
 |---|---|
-| `PerceiverComponent` | `EyeHeight` は原点から目まで 0.7 m、`FieldOfViewDegrees` は視野の全角 120°。`VisionSensitivity`・`HearingSensitivity`・`SmellSensitivity` は各 1、希望更新周波数 `UpdateHz` は 8 Hz。 |
+| `PerceiverComponent` | アーキタイプの論理パス `ArchetypePath` は空文字列。目の高さ `EyeHeight` は `perception.eyeHeight` で指定でき、既定は 0.7 m。`FieldOfViewDegrees` は視野の全角 120°。`VisionSensitivity`・`HearingSensitivity`・`SmellSensitivity` は各 1、希望更新周波数 `UpdateHz` は 8 Hz。 |
 | `StimulusEmitterComponent` | 原点から測った 3 可視点の高さは、立位の `StandingPointHeights` が (0.3, 0.6, 0.9) m、伏せの `PronePointHeights` が (0.1, 0.2, 0.3) m。既定は立位で、`SetProne` で切り替える。匂いの強さ `ScentStrength` と動きの騒音係数 `MovementNoiseCoefficient` は各 1。 |
+
+`GatherListeners` は知覚者の記憶を作る固定歩と、`PerceiverComponent` の `ArchetypePath` が変わった固定歩にだけ、指定のアーキタイプを調べる。`perception.eyeHeight` があれば、その値を `EyeHeight` に書き込む。パスが空のとき、アーキタイプを読み込めないとき、目の高さを省略したときは現在の値を保つ。パスを変えない限り、後から書き換えた値をそのまま使う。目の位置は所有 Entity のワールド座標の Y 成分に `EyeHeight` を足して求める。骨の位置は使わない。
+
+### 体に属するコライダー
+
+固定歩ごとに知覚者と刺激源の体を調べる。所有 Entity とその子孫からコライダーの有効なハンドルを重複なく集め、最初のコライダーをその体の代表とする。破棄待ちの Entity とその子孫は除く。子孫に別の `PerceiverComponent` か `StimulusEmitterComponent` があれば、その Entity 以下を別の体として扱う。
+
+外部から騒音を渡すときは、刺激源の体に属するどのコライダーを `NoiseEvent::SourceCollider` に指定しても、視覚・嗅覚と同じ持ち主を特定できる。聞き手と発生源の `ObjectId` が同じで 0 以外なら、その音を候補から除く。聞き手の体に属するコライダーから出た音も除く。
 
 ### 固定ステップと予算
 
@@ -395,7 +404,11 @@ a = clamp(a + (Gain * I * Sensitivity - Decay * (1 - I)) * dt, 0, 1)
 
 ### 固体の遮蔽
 
-`LineOfSightQuery` は目から可視点の少し手前までの `RaycastClosest` を `SceneQuery::ExecuteBatch` に渡し、前の物理ステップのスナップショットを読む。`IgnoreColliders` に自分と対象の代表コライダーを入れ、トリガーと高さ場を除く。固体に当たった視線の透過率は 0、通れば 1。可視度が正の各点について「可視度 × 透過率 × 視覚感度」を求め、その最大を対象の強さとする。最大が正なら、その点を最後に見た位置として記憶する。同じ強さでは可視点の添字が小さい方を選ぶ。物理が未準備・利用不能、または照会に失敗した視線は `AssumedVisible` として透過率 1 を使う。照会の失敗理由が変わったときと、判定が再開したときにログを出す。[LineOfSightQuery.cpp](../../Library/Modules/AI/Private/AI/Perception/LineOfSightQuery.cpp)
+`LineOfSightQuery` は目から可視点の少し手前までの `RaycastClosest` を `SceneQuery::ExecuteBatch` に渡し、前の物理ステップのスナップショットを読む。トリガーと高さ場は除く。`IgnoreColliders` には自分の体のコライダーを先に入れ、残りに対象の体のコライダーを入れる。合わせて最大 4 個を除外できる。
+
+レイが固体に当たらない場合も、対象の体に当たった場合も、視線は通る。自分と対象以外の固体に当たれば視線は遮られる。自分の体のコライダーが 4 個を超えると、一部が除外リストに入らない。そのいずれかに当たった視線だけをまとめて撃ち直す。撃ち直すたびに、直前に当たったコライダーを除外リストの先頭に入れ、末尾を外す。撃ち直しは最大 4 回で、最後も自分に当たれば視線は通る。撃ち直しの本数は固定歩のレイ予算の見積もりに含めない。
+
+視線が遮られたときの透過率は 0、通ったときは 1。物理が未準備・利用不能、または照会に失敗した視線は `AssumedVisible` として透過率 1 を使う。照会の失敗理由が変わったときと、判定が再開したときにログを出す。可視度が正の各点について「可視度 × 透過率 × 視覚感度」を求め、その最大を対象の強さとする。最大が正なら、その点を最後に見た位置として記憶する。同じ強さでは可視点の添字が小さい方を選ぶ。[LineOfSightQuery.cpp](../../Library/Modules/AI/Private/AI/Perception/LineOfSightQuery.cpp)
 
 ### 知覚の記憶
 
@@ -408,7 +421,11 @@ a = clamp(a + (Gain * I * Sensitivity - Decay * (1 - I)) * dt, 0, 1)
 
 ### プレイヤー向けのヒント
 
-ゲームが `PlayerHintSink` を所有し、`SetPlayerHintSink` でサービスに貸す。毎フレーム `SetListener` で四足の耳の位置・識別子・聴覚と嗅覚の感度を、`SetCameraBasis` でカメラの前方と右方向を渡す。破棄前に `SetPlayerHintSink(nullptr)` で外す。刺激の評価は動物が四足を感じるときと同じ `EvaluateHearingStimulus`・`EvaluateSmellStimulus` を使い、四足自身を除く。番号 0 の番で聞き手・風・刺激を控え、知覚者と共通の予算で配られた組を評価する。全組が完了した時点で公開する。開始時に聞き手が無効なら追跡と風の平滑を消し、貸し先があれば空の結果を渡す。聞き手を登録・解除したとき、または `ObjectId` か `Collider` が異なる聞き手に交代したときは、世代を進めて公開中のヒントを消し、耳の位置・感度だけの更新では世代を保つ。サービスは各 `Step` で配り役を進める前に、貸し先の差し替えと聞き手の世代の変化を照合する。変化があれば今の貸し先が公開中のヒントを消す。貸し先を替えたときや元に戻したときは、以前の貸し先と世代番号が同じでも消す。また、旧更新の候補・追跡状態・風の平滑化状態を消し、番号 0 の古い仕事を待ち行列から外す。番号 0 はその歩の期限判定で末尾に並び、番が来ればその歩から新しい聞き手の更新を始められる。
+ゲームが `PlayerHintSink` を所有し、`SetPlayerHintSink` でサービスに貸す。毎フレーム `SetListener` で聞き手の耳の位置・識別子・聴覚と嗅覚の感度を、`SetCameraBasis` でカメラの前方と右方向を渡す。破棄前に `SetPlayerHintSink(nullptr)` で外す。刺激の評価には知覚者と同じ `EvaluateHearingStimulus`・`EvaluateSmellStimulus` を使い、聞き手自身の音と匂いを除く。
+
+聞き手の体にはその固定歩に刺激源か知覚者として集めたコライダーを使う。該当する体がなければ、持ち主の Entity を探し、その Entity と子孫から同じ規則で集める。`ObjectId` が 0 以外なら `World::FindEntityByObjectId` で検索し、コライダーだけを指定した場合はワールドの木をたどる。破棄待ちの Entity とその子孫は検索から除く。持ち主が見つからなければ、渡された有効なコライダーだけを聞き手の体として扱う。[PerceptionService.cpp](../../Library/Modules/AI/Private/AI/Perception/PerceptionService.cpp)
+
+番号 0 の番で聞き手・風・刺激を控え、知覚者と共通の予算で配られた組を評価する。全組が完了した時点で公開する。開始時に聞き手が無効なら追跡と風の平滑を消し、貸し先があれば空の結果を渡す。聞き手を登録・解除したとき、または `ObjectId` か `Collider` が異なる聞き手に交代したときは、世代を進めて公開中のヒントを消し、耳の位置・感度だけの更新では世代を保つ。サービスは各 `Step` で配り役を進める前に、貸し先の差し替えと聞き手の世代の変化を照合する。変化があれば今の貸し先が公開中のヒントを消す。貸し先を替えたときや元に戻したときは、以前の貸し先と世代番号が同じでも消す。また、旧更新の候補・追跡状態・風の平滑化状態を消し、番号 0 の古い仕事を待ち行列から外す。番号 0 はその歩の期限判定で末尾に並び、番が来ればその歩から新しい聞き手の更新を始められる。
 
 音と匂いは種類と対象（`ObjectId` とコライダー）で突き合わせ、それぞれ最も強い候補を取る。強さは指数平滑化し、水平方向は前回の方位角から今回の方位角までの最短の差を強さと同じ時定数で補間する。ちょうど反対なら X 軸から Z 軸へ回る向きを選ぶ。強い順に最大 3 件を選び、下限未満と、強さを上限で飽和させて等間隔に切り捨てた結果が 0 のものを除く。方位はカメラの前を 0、右回りを正として最も近い区画に丸める。カメラが回れば次の刺激評価を待たず方位を更新する。公開する `SourceId` は持ち主の `ObjectId` を使う。Entity の無い源では最上位ビットを立て、続く 31 ビットにコライダーの `Index`、下位 32 ビットに `Generation` を格納する。公開範囲は `GetSamples()` で読む `HintSample`（種類・方位・強さ・源の番号）までで、画面表示は含まない。[PlayerHintTracker.cpp](../../Library/Modules/AI/Private/AI/Perception/PlayerHintTracker.cpp)・[PlayerHintSink.cpp](../../Library/Modules/AI/Private/AI/Perception/PlayerHintSink.cpp)
 

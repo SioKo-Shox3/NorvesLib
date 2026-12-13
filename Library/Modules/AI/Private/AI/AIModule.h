@@ -105,7 +105,7 @@ namespace NorvesLib::Modules::AI
         SteeringArchetypeCache m_Archetypes;
         Flight::SceneQueryFlightProbe m_FlightProbe;
         SteeringSystem m_Steering{m_Archetypes};
-        Perception::PerceptionService m_Perception;
+        Perception::PerceptionService m_Perception{m_Archetypes};
         bool m_bInitialized = false;
 #if NORVES_ENABLE_DEBUG_OUTPUT
         // 経路探索の可視化の印は Debug::VisFlag::Nav が正本（DebugDrawQueue が持つ）

@@ -1,6 +1,7 @@
 ﻿// 固定ステップで刺激を収集し、知覚者の更新が完了した時点の記憶を公開する。
 #include "AI/Perception/PerceptionService.h"
 
+#include "AI/Archetype/SteeringArchetype.h"
 #include "AI/Perception/PerceiverComponent.h"
 #include "AI/Perception/StimulusEmitterComponent.h"
 #include "AI/Perception/StimulusEvaluation.h"
@@ -400,7 +401,7 @@ namespace NorvesLib::Modules::AI::Perception
         }
         for (size_t i = 0; i < m_Perceivers.size(); ++i)
         {
-            const auto* perceiver = ResolvePerceiver(i, world);
+            auto* perceiver = ResolvePerceiver(i, world);
             if (!perceiver)
             {
                 continue;
@@ -425,6 +426,17 @@ namespace NorvesLib::Modules::AI::Perception
                 m_Scheduler.SetPerceiverUpdateHz(id, hz);
                 record.UpdateHz = hz;
             }
+            // 登録後にパスを指定できるよう、初回の収集時とパスの変更時だけ目の高さを設定する。
+            const auto& path = perceiver->ArchetypePath.Get();
+            if (inserted || record.LastArchetypePath != path)
+            {
+                record.LastArchetypePath = path;
+                if (const auto* archetype = m_Archetypes.Find(path); archetype && archetype->bHasEyeHeight)
+                {
+                    perceiver->EyeHeight = archetype->EyeHeight;
+                }
+            }
+
             const auto transform = owner.GetWorldTransform();
             const auto* source = FindSource(id);
             const BodySnapshot body = source ? static_cast<const BodySnapshot&>(*source) : CollectBody(owner);
@@ -798,7 +810,12 @@ namespace NorvesLib::Modules::AI::Perception
 
     const Core::Entity* PerceptionService::FindHintOwner(const PlayerHintListener& listener)
     {
-        // 知覚に未登録の聞き手は、毎回子の一覧を確保せずにワールドの木から探す。
+        if (listener.ObjectId != 0)
+        {
+            return m_Engine->GetWorld().FindEntityByObjectId(listener.ObjectId);
+        }
+
+        // コライダーだけで指定された聞き手の持ち主をワールドの木から探す。
         const auto queueChildren = [this](const Core::IUnknown& parent)
         {
             for (const auto* inner : parent.GetInners())
@@ -814,12 +831,11 @@ namespace NorvesLib::Modules::AI::Perception
         {
             const auto* entity = m_PendingEntities.back();
             m_PendingEntities.pop_back();
-            const bool bMatches = listener.ObjectId != 0 ? entity->GetObjectId() == listener.ObjectId :
-                std::ranges::any_of(entity->GetInners(), [&listener](const Core::IUnknown* inner)
-                {
-                    const auto* collider = Core::CastTo<Physics::ColliderComponent>(inner);
-                    return collider && collider->GetColliderHandle() == listener.Collider;
-                });
+            const bool bMatches = std::ranges::any_of(entity->GetInners(), [&listener](const Core::IUnknown* inner)
+            {
+                const auto* collider = Core::CastTo<Physics::ColliderComponent>(inner);
+                return collider && collider->GetColliderHandle() == listener.Collider;
+            });
             if (bMatches)
             {
                 m_PendingEntities.clear();

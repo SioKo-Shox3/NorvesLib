@@ -18,6 +18,7 @@ namespace NorvesLib::Modules::AI
 
     PerceiverComponent::PerceiverComponent()
     {
+        ArchetypePath = "";
         EyeHeight = 0.7f;
         FieldOfViewDegrees = 120.0f;
         VisionSensitivity = 1.0f;

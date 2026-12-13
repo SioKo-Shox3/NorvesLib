@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Component/Component.h"
+#include "Container/String.h"
 
 namespace NorvesLib::Modules::AI
 {
@@ -22,7 +23,11 @@ namespace NorvesLib::Modules::AI
         PerceiverComponent(const PerceiverComponent&) = delete;
         PerceiverComponent& operator=(const PerceiverComponent&) = delete;
 
-        PROPERTY(float, EyeHeight) // 所有 Entity の原点からの目の高さ（m）。アーキタイプの寸法で決める。
+        /// アーキタイプの論理パス。空でなければ perception.eyeHeight を EyeHeight の初期値に使う。
+        PROPERTY(Core::Container::String, ArchetypePath)
+        /// 所有 Entity の原点からの目の高さ（m）。アーキタイプに指定があればその値、なければ既定の 0.7 m。
+        /// パスが変わるまでは、後から書き換えた値をそのまま使う。
+        PROPERTY(float, EyeHeight)
         PROPERTY(float, FieldOfViewDegrees) // 視野の全角（度）。
         PROPERTY(float, VisionSensitivity) // 視覚の感度。
         PROPERTY(float, HearingSensitivity) // 聴覚の感度。
