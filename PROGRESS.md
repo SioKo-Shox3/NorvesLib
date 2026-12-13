@@ -14140,3 +14140,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 頒布先が決まって人がストアの SDK を入れたら、`IStoreService` の背後にバックエンドを 1 つ足し、`RunStorePreflight` に再起動の要求と初期化の結果をつなぐ。実績の中身は企画で決めて `achievements.json` に書く。
 - Notes: Null のバックエンドが副作用なしで成功すること、起動の前の確かめが Fail のとき初期化へ進まないことは、試験ではなくビルドとコードを読むことで確かめた。初期化の時点で既にオーバーレイが開いていても開いた通知は出さない（Null では起きない。実際のストアをつなぐときに見る）。Fail の経路は窓を出した後に `ShutdownPlatform` する。
 - U7 Store の SDK 依存の検査を「Core 以外は全部拒否」の形に直す(評価の差し戻し): 着地(直し 0 回)
+
+## G19-GR122-STORE-MODULE 差し戻しの直し（2026-12-13、run 20261213-045545 の反復 3）
+- Done: 評価の差し戻し（ストアの SDK への依存の検査がリンク先の名前を「拒否する名前の列」の正規表現で見ていて、列に無い名前、例えば `EOSSDK-Win64-Shipping` がすり抜ける）を直した。`Library/Modules/Store/CMakeLists.txt` の検査を関数 `norves_store_check_domain_dependencies` にまとめ、`cmake_language(DEFER DIRECTORY ${CMAKE_SOURCE_DIR} ...)` で構成の最後に回す（別のディレクトリから後で足したリンクも拾う）。`NorvesStoreDomain` の `LINK_LIBRARIES`・`INTERFACE_LINK_LIBRARIES` は各要素が `Core` と完全に一致しなければ止める。`LINK_OPTIONS`・`LINK_DIRECTORIES`（と `INTERFACE_` の側）は空でなければ止め、include ディレクトリは自分の `Public`・`Private` 以外を止める。ソースは SDK の include の正規表現に加えて `#pragma comment(lib` も止める。違反は全部並べて 1 回の `FATAL_ERROR` で出す。
+- 確かめ: 単位の作業ツリーで `Library/CMakeLists.txt` に一時的に `target_link_libraries(NorvesStoreDomain PRIVATE EOSSDK-Win64-Shipping)` と偽の include ディレクトリを足すと、構成が終了コード 1 で止まり、`LINK_LIBRARIES=EOSSDK-Win64-Shipping`・`INTERFACE_LINK_LIBRARIES=$<LINK_ONLY:EOSSDK-Win64-Shipping>`・`INCLUDE_DIRECTORIES=C:/FakeStoreSdk/include` が並んだ（戻した後は差分なし）。仕上げの `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（構成が新しい検査ごと回り直り、`NorvesStoreDomain.lib`・`NorvesModule_Store.lib`・`Game.exe` を出力。`.harness/relay/G19-GR122-STORE-MODULE.verify/verify-1.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まりなので ctest は回していない。
+- 人が見るときの見どころ: 画面とログの変化は無い（前の反復のとおり）。
+- Next: 前の反復と同じ。頒布先が決まって人がストアの SDK を入れたら、`IStoreService` の背後にバックエンドを 1 つ足し、`RunStorePreflight` に再起動の要求と初期化の結果をつなぐ。
+- Notes: 別のディレクトリから `NorvesStoreDomain` へ `target_link_libraries` すると、CMake が付ける目印（`::@(...)`・`::@`）も違反として並ぶ。別のディレクトリからのリンクそのものを止めたいので、そのままにした。
