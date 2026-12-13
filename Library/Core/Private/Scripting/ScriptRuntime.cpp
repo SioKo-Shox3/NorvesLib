@@ -12,6 +12,7 @@
 #include "Scripting/ScriptCoroutine.h"
 #include "Scripting/ScriptExecutionWatch.h"
 #include "Scripting/ScriptModuleCache.h"
+#include "Scripting/ScriptReloadState.h"
 #include "Scripting/ScriptSourceTracker.h"
 #include "Thread/Thread.h"
 
@@ -1568,6 +1569,26 @@ namespace NorvesLib::Core
                 {
                     m_Impl->m_Coroutines.AbortOwnedBy({candidate->SlotIndex, candidate->PreviousGeneration});
                 }
+            }
+
+            // 旧オブジェクトを解放する前に、故障した束縛も含めて新しいオブジェクトに値を引き継ぐ。
+            for (const Container::TUniquePtr<Impl::CompiledBindingCandidate>& candidate : candidates)
+            {
+                const Impl::BindingSlot* slot =
+                    m_Impl->FindSlotAfterCall(candidate->SlotIndex, candidate->PreviousGeneration);
+                if (slot == nullptr || slot->Object == nullptr || candidate->Object == nullptr)
+                {
+                    continue;
+                }
+
+#if NORVES_ENABLE_LOGGING
+                const Container::String path = slot->Component->ScriptPath.Get();
+                const Container::String className = slot->Component->ScriptClassName.Get();
+#endif
+                [[maybe_unused]] const Scripting::ScriptReloadStateResult state =
+                    Scripting::CopyMatchingScriptState(*slot->Object, *candidate->Object);
+                NORVES_LOG_INFO("Scripting", "SCRIPT_RELOAD_STATE path=%s class=%s copied=%u type_mismatch=%u",
+                                path.c_str(), className.c_str(), state.CopiedCount, state.TypeMismatchCount);
             }
 
             bool bRetireFailed = false;
