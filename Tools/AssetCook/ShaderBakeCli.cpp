@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <iterator>
 #include <utility>
+#include <vulkan/vulkan_core.h>
 
 namespace NorvesLib::Tools::AssetCook
 {
@@ -226,8 +227,11 @@ namespace NorvesLib::Tools::AssetCook
             return valid;
         }
 
+        enum class ExtensionCase { Sensitive, Insensitive };
+
         template<typename Iterator>
-        bool CollectFiles(const String& directory, const Set<String>& extensions, Set<String>& files)
+        bool CollectFiles(const String& directory, const Set<String>& extensions, Set<String>& files,
+                          ExtensionCase extensionCase = ExtensionCase::Sensitive)
         {
             Core::Container::WideString wideDirectory;
             if (!Platform::DirectoryExists(directory) || !Platform::Utf8ToWide(directory, wideDirectory))
@@ -253,7 +257,20 @@ namespace NorvesLib::Tools::AssetCook
                     return false;
                 }
                 const size_t dot = file.FindLast('.');
-                if (dot != String::npos && extensions.contains(file.substr(dot)))
+                if (dot == String::npos)
+                    continue;
+
+                // 読み込みと照合結果には元のファイル名を使うため、比較用の拡張子だけを小文字にする。
+                String extension = file.substr(dot);
+                if (extensionCase == ExtensionCase::Insensitive)
+                {
+                    for (char& ch : extension)
+                    {
+                        if (ch >= 'A' && ch <= 'Z')
+                            ch = static_cast<char>(ch - 'A' + 'a');
+                    }
+                }
+                if (extensions.contains(extension))
                 {
                     files.insert(Rendering::NormalizeShaderFileName(file));
                 }
@@ -356,7 +373,8 @@ namespace NorvesLib::Tools::AssetCook
         bool CheckRecorded(const String& directory, const Manifest& manifest)
         {
             Set<String> files;
-            bool valid = CollectFiles<std::filesystem::directory_iterator>(directory, {".json"}, files);
+            bool valid = CollectFiles<std::filesystem::directory_iterator>(
+                directory, {".json"}, files, ExtensionCase::Insensitive);
             if (valid && files.empty())
             {
                 std::fprintf(stderr, "%s に記録の JSON がありません。\n", directory.c_str());
@@ -389,7 +407,7 @@ namespace NorvesLib::Tools::AssetCook
             return {reinterpret_cast<const uint8_t*>(text.data()), text.size()};
         }
 
-        String GetSdkVersion()
+        String GetSdkDirectoryName()
         {
             const wchar_t* wideSdk = _wgetenv(L"VULKAN_SDK");
             String sdk;
@@ -398,6 +416,20 @@ namespace NorvesLib::Tools::AssetCook
             while (!sdk.empty() && (sdk.back() == '/' || sdk.back() == '\\'))
                 sdk.pop_back();
             return Expander::GetShaderSourceName(sdk);
+        }
+
+        String GetSdkVersion()
+        {
+            const String name = GetSdkDirectoryName();
+            if (!name.empty() && AnsiStringView(name).find_first_not_of("0123456789.") == AnsiStringView::npos)
+                return name;
+
+            // SDK のディレクトリ名から版を得られない場合は、ビルドに使ったヘッダの版を記録する。
+            constexpr uint32_t version = VK_HEADER_VERSION_COMPLETE;
+            char text[32];
+            std::snprintf(text, sizeof(text), "%u.%u.%u", VK_API_VERSION_MAJOR(version),
+                          VK_API_VERSION_MINOR(version), VK_API_VERSION_PATCH(version));
+            return text;
         }
 
         String Hex64(uint64_t value)
