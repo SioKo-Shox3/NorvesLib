@@ -8341,17 +8341,14 @@
 - notes: 選定課題 G13-S4（草による遮蔽の正本と踏み倒し・枯れ度。ロードマップ 4560 行）は推奨 (A) を採る（G5 の `G5-GR42-GRASS-FIELD-CORE`・`G5-GR44-TRAMPLE` の notes が既に (A) に合わせて決めている）: GR24 が `GrassField::QueryOcclusion` を呼び、強さの調整値は GR42 の種別の表（不透明度）と GR24 の倍率に分ける。踏み倒し（GR44）は GPU の場だけで CPU から読めないので知覚へは反映しない（`G5-GR44-TRAMPLE` の notes と同じ）。枯れ度（GR45）は反映する: G12 が描画で密度と高さを種別ごとの倍率で変える（`G12-GR45-GRASS-DRYNESS`）ので、知覚も同じ関数と倍率を通して見た目と知覚を一致させる。理由: 描画と知覚が同じ草の場を読み、見えない所は見られないが一致し、企画の回答（高い草で視界が遮られることと遠くの枯れ草が見えることの両立）を待たずに値だけで調整できる。UNCERTAIN: 枯れ度を `GrassField::QueryOcclusion` の中に入れるか GR24 の側で同じ式を掛けるかは、G12-GR45 の実装を読んで決める（二重に掛けない）。`GrassField.h` は G5 のファイルなので差分を小さくする。風: G7-S1 の推奨（GR46 の `WindParameters` と `Common/Wind.glsl`）に合わせ、G16 の GR75 が書く `WindField::SampleWind`（ロードマップ 4405 行）の名前は使わない。GR08 のフィルタ・除外・バッチは既にあるので、要件の暫定策（原点の送り出し、最近接の当たりと対象の比べ）は採らない（固体の遮蔽は G13-GR24-PERCEPTION-SERVICE）。雨音で聞こえにくくなる効果は評価器の騒音床で入る（GR116）。匂いは雨の影響を受けない（GR23 の決定事項）。閾値・係数は全部要件の仮の値で根拠は無い。試験を足す理由: 反証する契約は「草・地形・風・距離で決まった式どおりに感じ、閾値の付近で暴れない」こと。外れると敵が少し早く・遅く気づくだけで、遊んでも撮っても原因が分からず、黙って起きる。
 
 ## G13-GR24-PERCEPTION-SERVICE: 知覚者と刺激の Component・予算つきの知覚の処理・固体の遮蔽・記憶・プレイヤー向けのヒントを作り、知覚のスモークの場面を作る
-- status: blocked
+- status: todo
 - after: G13-GR24-SENSE-MODELS, G13-GR22-STEERING-MOTOR, G13-GR21-NAV-OBSTACLES, G13-GR115-GROUND-CONTACT, G12-GR09-BROADPHASE-S0S1, G12-GR09-STATIC-TREE, G12-GR09-DETACHED-COLLIDERS
 - gr: GR24
 - needs-gr: GR08, GR09
-- done-when: (1) `PerceiverComponent`（PROPERTY: 目の高さ（アーキタイプの寸法から。骨に依らない）・FOV・視聴嗅の感度・更新の周期）と `StimulusEmitterComponent`（PROPERTY: 可視点の高さの並び（立つ／伏せの組）・匂いの強さ・動きの騒音の係数）。動きの騒音は速さと `GroundContactState`（GR115）の表面の `noiseLevelDb` から `NoiseEvent` を出す。ゲーム側が投げる口 `INoiseSink::Submit(NoiseEvent{Position, Loudness[m], Kind, SourceCollider, Lifetime})`。
-  (2) `PerceptionService`（AIModule が所有）: AIModule の PreFixedTick で、知覚者ごとに 5〜10 Hz へ個体番号でずらして間引き、ステップごとの予算（レイ 64・草の標本 4096、仮）をラウンドロビンで公平に配る。近傍は `UniformGridHash`。固体の遮蔽 `LineOfSightQuery` は `SceneQuery::ExecuteBatch` の `RaycastClosest` を、自分と対象のコライダーを `IgnoreColliders` に入れて撃ち、当たりがあれば T_solid=0。物理が NotReady の間は「見える」扱いでログに出す。結果は知覚者ごとの `PerceptionMemory`（PerceivedStimulus{Target, Sense, Strength, LastKnownPos, SinceSeconds, DirUncertainty}）に書き、Entity へ直接書かない。
-  (3) `PlayerHintSink`（借用）: 同じ関数で四足を聞き手・嗅ぎ手として他の動物の騒音・匂いに当て、上位 3 つの `HintSample{Kind, BearingRad（カメラ相対）, Strength, SourceId}` を平滑にして返す（方位は 8〜16 に量子化、強さの上限・量子化は調整値）。
-  (4) 開発ビルドで、一定の大きさ以上の描画物で衝突の形を持たない物をログに列挙するコマンドと、視線・可聴の範囲・風向の `DebugDrawQueue` の描画。
-  (5) `Game/GameModes/AISmoke/` の `--ai-perception-smoke`（合成の草場: 密度 1.0・高さ 1.2 m の矩形。伏せた四足の代役が 8 m で未検知・立つと検知、風下 20 m で嗅覚の検知・風上で未検知を `AI_SMOKE mode=perception result=pass` で判定）がビルドできる（起動しない。起動の確かめは G13-GR22-AI-SMOKE-CHECK）。
-  (6) 評価者の残り 2 件を直す: (a) 聞き手の登録・解除・交代と `SetPlayerHintSink` の差し替えを `m_Scheduler.Step` の前に見つけ、旧世代のヒントの組を配り役の待ち行列から外して予算を割り当てず、新しい聞き手の更新を同じ歩から始められる。(b) 匂い・聴覚の探索半径に渡す強さ × 感度を double で求め、有限の上界が得られないときは全件走査へ回し、有限で正の入力から半径 0・候補の空を出さない。あわせて `VisibleWithoutCollisionAudit.h` の説明を、祖先の Entity の形状を含む今の判定に直す。
-  Debug の Game のビルドが通る。試験と起動の台本は作らない・回さない。
+- done-when: 次の 3 つだけを満たす。
+  (1) `LineOfSightQuery` の固体の遮蔽で、自分の体に当たり続けても壁を見落とさない。自分と対象のコライダーが除外枠 4 個に収まるときは `RaycastClosest` 1 本、収まらないときは `RaycastAll` 1 本(`MaxHits` = 除外枠からあふれた自分と対象のコライダーの数 + 1)で撃つ。自分と対象以外の最初の固体に当たれば `Blocked`、当たらなければ `Clear` を返す。撃ち直しと、`kMaxSelfHitRetries` の打ち切りで `Clear` を返す処理は消す(例: 知覚者の子 Entity に目を囲む固体カプセルが 5 個あり、正面の対象との間に壁があれば `Blocked`)。
+  (2) 物理へ撃つ固体の照会を、視線を調べる可視点 1 つにつき常に 1 本にし、`StimulusEvaluation` の見積もり(1 点 2 本)と一致させる。これで 1 ステップに撃つレイの本数は、`PerceptionScheduler` が配る予算(64 本)を超えない。ただし、1 つの組だけで予算を超える場合に警告つきで単独で評価する既存の例外は除く。`GetLastRayCount` は実際に撃った本数を返す。
+  (3) Debug の Game のビルドが通る。試験と起動の台本は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Modules/AI, Assets/AI/PerceptionTuning.json, Game/GameModes/AISmoke, Game/GameApplicationHandler.cpp, Game/GameApplicationHandler.h, Docs/Architecture/AIModule.md, Docs/Architecture/TickStages.md, TASKS.md, PROGRESS.md
 - weight: heavy
