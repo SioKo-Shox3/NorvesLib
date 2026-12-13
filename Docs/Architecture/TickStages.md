@@ -59,6 +59,8 @@
 | `CharacterBodyComponent` | Movement（主群）・PoseFinalize | 設定に応じ一方の群で可変更新の移動を要求 | World | 非ポーズ時のsimulation | `Library/Modules/Physics/Private/Physics/PhysicsModule.cpp:103` |
 | `NavObstacleComponent` | 群なし（AI モジュールに登録） | `AIModule::PreFixedTick` の先頭、操舵の `BeginStep` より前で足跡を動的オーバーレイへ押す。変換の版が変わり、間隔と移動量の条件を満たすと押し直す。速すぎる間は押印を外す | 固定刻み（Physics）。間隔は固定歩の `dt` を積算して測る | 非ポーズ時のsimulation | `Library/Modules/AI/Private/AI/Navigation/NavObstacleComponent.cpp` の `Initialize` |
 | `SteeringAgentComponent` | 群なし（AI モジュールに登録） | `AIModule::PreFixedTick` で操舵し、固定駆動では `Physics.CharacterFixed` の `BeforeSimulation` で運動を要求。`PostLateTick.ModuleLateTick` で Animator へ公開し、有効時は操舵を描画 | 固定刻み（Physics）。可変駆動の運動は Body の World。公開・描画は delta を使わない | 非ポーズ時のsimulation | `Library/Modules/AI/Private/AI/Steering/SteeringAgentComponent.cpp` の `Initialize` |
+| `PerceiverComponent` | 群なし（AI モジュールに登録） | `AIModule::PreFixedTick` の `PerceptionService::Step` が目の位置・視野・感度・更新周波数を読み、知覚者の記憶を更新する | 固定刻み（Physics） | 非ポーズ時のsimulation | `Library/Modules/AI/Private/AI/Perception/PerceiverComponent.cpp` の `Initialize` |
+| `StimulusEmitterComponent` | 群なし（AI モジュールに登録） | `AIModule::PreFixedTick` の `PerceptionService::Step` が姿勢に応じた可視点の高さ・匂いの強さ・動きの騒音係数を読む | 固定刻み（Physics） | 非ポーズ時のsimulation | `Library/Modules/AI/Private/AI/Perception/StimulusEmitterComponent.cpp` の `Initialize` |
 | `EnemyComponent` | Default（主群） | 状態の遷移、攻撃の窓の開閉、アニメの要求。同じフレームの Animation 群に効く | World | 非ポーズ時のsimulation | `Library/Modules/Gameplay/Private/Gameplay/Enemy/EnemyComponent.cpp` |
 | `HitboxComponent` | 群なし（Module Late で評価） | 攻撃判定の窓と命中を評価し、OnHit を通知 | World | 非ポーズ時のsimulation | `Library/Modules/Gameplay/Private/Gameplay/GameplayModule.cpp` の `LateTick` |
 | `HurtboxSetComponent` | 群なし（Module Late で評価） | 部位ごとの被弾を評価し、OnHurt を通知 | World | 非ポーズ時のsimulation | `Library/Modules/Gameplay/Private/Gameplay/GameplayModule.cpp` の `LateTick` |
@@ -67,6 +69,7 @@
 | `InteractableComponent` | なし（群に登録しない） | 毎フレームの処理なし。InteractionService が Module Late で候補を読む | World | 非ポーズ時のsimulation | `Library/Modules/Gameplay/Private/Gameplay/GameplayModule.cpp:88` |
 | `AudioComponent` | Tick なし（群に登録しない） | World3D のものは音声モジュールの Tick が持ち主の位置を読み、再生中のインスタンスに渡す | —（論理サウンド層の Update が実時間で進める） | Bridge の停止中も進む（通常 Module Tick は gate 外） | `Library/Modules/Audio/Private/Audio/AudioServiceModule.cpp`（Tick・RegisterReflectedTypes） |
 | `AudioListenerComponent` | Tick なし（群に登録しない） | Initialize / Finalize で音声モジュールに登録・解除し、音声モジュールの Tick がリスナーを解決するときに読む | —（音声モジュールの Tick の実時間） | Bridge の停止中も進む（通常 Module Tick は gate 外） | `Library/Modules/Audio/Private/Audio/AudioServiceModule.cpp`（Tick・RegisterReflectedTypes） |
+| `AudioZoneComponent` | Tick なし（群に登録しない） | Initialize / Finalize で音声モジュールに登録・解除する。音声モジュールの Tick がリスナーの位置を含むゾーンを一つ選び、環境音のミキサーへ渡す | —（音声モジュールの Tick の実時間） | Bridge の停止中も進む（通常 Module Tick は gate 外） | `Library/Modules/Audio/Private/Audio/AudioServiceModule.cpp`（Tick・RegisterReflectedTypes） |
 | `FollowCameraComponent` | Input（主群）・Camera | Input で視線入力、Camera で追従・衝突処理 | Unscaled | 非ポーズ時のsimulation | `Game/Gameplay/Camera/FollowCameraComponent.cpp:109` |
 | `QuadrupedLocomotionComponent` | Input（主群）・PoseFinalize・PostPhysics | 入力収集、ルート移動の取得、物理後の移動終了と見た目の更新 | Unscaled | 非ポーズ時のsimulation | `Game/Gameplay/Locomotion/QuadrupedLocomotionComponent.cpp:212` |
 

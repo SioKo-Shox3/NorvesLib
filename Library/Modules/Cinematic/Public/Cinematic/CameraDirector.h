@@ -39,8 +39,8 @@ namespace NorvesLib::Modules::Cinematic
     /// SourceCameraId が替わったら、新しい主カメラの入力を控え直す。
     /// 最後のレイヤーが外れたとき、主カメラが据え置きなら、上書き前の入力の PostProcess に戻す。
     /// 既定のカメラは bValid=false に、固有の設定を持つカメラはその設定に戻る。
-    /// ゲームカメラをそのまま出力するときも、CutSerial には Director の通し番号を書く。
-    /// Cut()、時間 0 の PushShot / ReleaseShot によるショットの切り替え、取り込んだ入力の CutSerial が前回と異なる場合に、それぞれ 1 増える。
+    /// ゲームカメラをそのまま出力するときも、CutSerial と SequenceFrame には Director の値を書く。
+    /// CutSerial は Cut()、時間 0 の PushShot / ReleaseShot によるショットの切り替え、取り込んだ入力の CutSerial が前回と異なる場合に、それぞれ 1 増える。
     /// 描画側が見るのは前フレームからの変化だけなので、出力の番号は入力の値と一致しなくてもよい。
     class CameraDirector
     {
@@ -68,8 +68,16 @@ namespace NorvesLib::Modules::Cinematic
         /// 例えば初回に 7 を提出し、同じフレームで Cut() を 1 回呼んで Commit すると 8 を出力する。
         void Cut();
         void SetFocusContext(const FocusContext& context) { m_FocusContext = context; }
+        /// パストレーサーの連番(CameraProxy::SequenceFrame)。同じ値の間は描画側が同じフレームとして累積する。
+        /// 番号が変わった Commit でだけ frameDurationSeconds 秒進める。0 を指定すると通常の時間に戻る。
+        /// 連番中にショットもゲームカメラの提出もないときは、保持しているゲームカメラを確定する。
+        /// ゲームカメラを一度も受け取っていなければ、前の出力があるときに限り、その出力を使う。
+        void SetSequenceFrame(uint64_t frame, float frameDurationSeconds);
+        /// 現在の連番を返す。連番を使わないときは 0。
+        [[nodiscard]] uint64_t GetSequenceFrame() const { return m_SequenceFrame; }
 
-        /// フレームの最後に一度呼ぶ。入力も遷移もないフレームでは、描画側の主カメラにレイヤーの適用・解除だけを反映する。
+        /// フレームの最後に一度呼ぶ。通常再生で入力も遷移もないフレームでは、描画側の主カメラにレイヤーの適用・解除だけを反映する。
+        /// 連番中はレイヤーの遷移もカメラと同じ時間で進め、同じ番号の間は進めない。
         /// 同じフレームに SubmitGameCamera を複数回呼んだ場合は最後の提出だけを取り込み、上書きされた提出は数えない。
         /// SubmitGameCameraImmediate で即時に書いた入力はその時点で取り込み、同じ入力を Commit で二度数えない。
         /// ゲームカメラの提出前にショットだけで初出力するときは、0 にそれまでの Cut() とショットのカットの回数を足して始める。
@@ -90,6 +98,7 @@ namespace NorvesLib::Modules::Cinematic
             CameraShotState State;
             FocusController Focus;
             double TimeSeconds = 0.0;
+            double HandheldSampleSeconds = 0.0;
         };
 
         struct Transition
@@ -114,7 +123,7 @@ namespace NorvesLib::Modules::Cinematic
         void ApplyLayersToMainCamera(Core::Rendering::RenderWorld& renderWorld);
         void ConsumeInputCutSerial(uint32_t input);
         void BeginTransition(const BlendSpec& spec, bool bFromPassThrough = false);
-        Core::Rendering::CameraProxy EvaluateShot(Shot& shot, float dt);
+        Core::Rendering::CameraProxy EvaluateShot(Shot& shot, float dt, bool bRepeatSequenceFrame);
 
         PostProcessLayers* m_PostProcessLayers = nullptr;
         /// Director が上書きする前の入力の PostProcess。
@@ -131,6 +140,9 @@ namespace NorvesLib::Modules::Cinematic
         Transition m_Transition;
         Core::Rendering::CameraProxy m_LastOutput;
         bool m_bHasOutput = false;
+        uint64_t m_SequenceFrame = 0;
+        uint64_t m_LastCommittedSequenceFrame = 0;
+        float m_SequenceFrameDurationSeconds = 0.0f;
         uint32_t m_CutSerial = 0;
         uint32_t m_PendingCutCount = 0;
         uint32_t m_LastInputCutSerial = 0;

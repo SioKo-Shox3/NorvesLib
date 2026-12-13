@@ -30,6 +30,7 @@
 #include "Cutscene/GameCutsceneHost.h"
 #include "Cutscene/GameCutsceneLibrary.h"
 #include "GameModes/AISmoke/AINavSmokeMode.h"
+#include "GameModes/AISmoke/AIPerceptionSmokeMode.h"
 #include "GameModes/AISmoke/AIScentSmokeMode.h"
 #if NORVES_BUILD_DEVELOPMENT
 #include "Core/Public/Rendering/GpuParticle/GpuParticleFrame.h"
@@ -1190,6 +1191,7 @@ namespace Game
         m_bAnimationDebugRequested = false;
         m_bPoseModifiersOffRequested = false;
         m_bAINavSmoke = false;
+        m_bAIPerceptionSmoke = false;
         m_bAIScentSmoke = false;
         m_AIScentCapturePath.clear();
         m_AIScentFogDensity = 0.0f;
@@ -1359,6 +1361,51 @@ namespace Game
             LOG_ERROR_F("ASSET_PREVIEW_ARGS_INVALID %s", assetPreviewError.c_str());
             return false;
         }
+
+#if NORVES_BUILD_DEVELOPMENT
+        Game::Cutscene::CutsceneSequenceOptions sequenceOptions;
+        String sequenceError;
+        const auto sequenceResult = Game::Cutscene::ParseCutsceneSequenceArguments(args, sequenceOptions, sequenceError);
+        if (sequenceResult == Game::Cutscene::CutsceneSequenceArgumentResult::Invalid)
+        {
+            LOG_ERROR("%s", sequenceError.c_str());
+            return false;
+        }
+        if (sequenceResult == Game::Cutscene::CutsceneSequenceArgumentResult::Requested)
+        {
+            constexpr const TCHAR* incompatibleOptions[] = {
+                TEXT("--cinematic-showcase"), TEXT("--cinematic-showcase-skip-at"), TEXT("--capture-session"),
+                TEXT("--capture-deterministic"), TEXT("--map-capture"), TEXT("--m9-world-compare"),
+                TEXT("--capture-png"), TEXT("--capture-views"), TEXT("--capture-sequence"), TEXT("--camera-script"),
+                TEXT("--camera-path-capture-time"), TEXT("--capture-hdr"), TEXT("--capture-aov"),
+            };
+            for (const auto& argument : args)
+            {
+                String suffix;
+                for (const TCHAR* option : incompatibleOptions)
+                {
+                    if (TryStripPrefix(argument, option, suffix) && (suffix.empty() || suffix[0] == TEXT('=')))
+                    {
+                        LOG_ERROR("--render-cutscene は %s と併用できません", option);
+                        return false;
+                    }
+                }
+            }
+            m_CutsceneBridge.GetSequenceDriver().Configure(sequenceOptions);
+            m_CinematicShowcaseScene = sequenceOptions.SceneName;
+        }
+#else
+        for (const auto& argument : args)
+        {
+            String suffix;
+            if (TryStripPrefix(argument, TEXT("--render-cutscene"), suffix) &&
+                (suffix.empty() || suffix[0] == TEXT('=') || suffix[0] == TEXT('-')))
+            {
+                std::fputs("--render-cutscene は開発ビルドだけで使えます。無視します\n", stderr);
+                break;
+            }
+        }
+#endif
 
         // コマンドライン引数の処理
         for (size_t i = 0; i < args.size(); ++i)
@@ -1862,6 +1909,16 @@ namespace Game
                     return false;
                 }
                 m_bAINavSmoke = true;
+                continue;
+            }
+            if (args[i] == TEXT("--ai-perception-smoke"))
+            {
+                if (m_bAIPerceptionSmoke)
+                {
+                    LOG_ERROR("--ai-perception-smoke が重複しています");
+                    return false;
+                }
+                m_bAIPerceptionSmoke = true;
                 continue;
             }
             if (args[i] == TEXT("--ai-scent-smoke"))
@@ -4284,10 +4341,20 @@ namespace Game
             LOG_ERROR("--ai-nav-smoke と --ai-scent-smoke は併用できません");
             return false;
         }
-        if ((m_bAINavSmoke || m_bAIScentSmoke) && m_bAnimationDebugRequested)
+        if (m_bAINavSmoke && m_bAIPerceptionSmoke)
+        {
+            LOG_ERROR("--ai-nav-smoke は --ai-perception-smoke と併用できません");
+            return false;
+        }
+        if (m_bAIPerceptionSmoke && m_bAIScentSmoke)
+        {
+            LOG_ERROR("--ai-perception-smoke と --ai-scent-smoke は併用できません");
+            return false;
+        }
+        if ((m_bAINavSmoke || m_bAIScentSmoke || m_bAIPerceptionSmoke) && m_bAnimationDebugRequested)
         {
             LOG_ERROR("%s は --animation-debug と併用できません",
-                      m_bAIScentSmoke ? "--ai-scent-smoke" : "--ai-nav-smoke");
+                      m_bAIScentSmoke ? "--ai-scent-smoke" : m_bAIPerceptionSmoke ? "--ai-perception-smoke" : "--ai-nav-smoke");
             return false;
         }
 #if NORVES_BUILD_DEVELOPMENT
@@ -4311,6 +4378,9 @@ namespace Game
 #endif
         bool bImGui = m_bAnimationDebugRequested;
         bool bAutomatedRun = !captureSequencePrefix.empty();
+#if NORVES_BUILD_DEVELOPMENT
+        bAutomatedRun = bAutomatedRun || m_CutsceneBridge.GetSequenceDriver().IsEnabled();
+#endif
         bool bOpenPauseMenu = false;
         bool bOpenSceneInfo = false;
         for (size_t i = 0; i < args.size(); ++i)
@@ -4653,6 +4723,18 @@ namespace Game
         return true;
     }
 
+#if NORVES_BUILD_DEVELOPMENT
+    bool GameApplicationHandler::CollisionAuditInput::OnKey(const NorvesLib::Core::Input::KeyEvent& event)
+    {
+        using namespace NorvesLib::Core::Input;
+        if (event.Code == KeyCode::F9 && event.Action == InputAction::Pressed)
+        {
+            bRequested = true;
+        }
+        return false;
+    }
+#endif
+
     void GameApplicationHandler::OnPostInitialize()
     {
         LOG_INFO("GameApplicationHandler::OnPostInitialize()");
@@ -4890,6 +4972,14 @@ namespace Game
             m_PauseMenu.SetEnabled(true);
             m_bPauseMenuRegistered = true;
             LOG_INFO("ポーズメニューを登録しました");
+        }
+#endif
+#if NORVES_BUILD_DEVELOPMENT
+        if (auto* engine = NorvesLib::Core::Engine::GEngine)
+        {
+            // メニューがキーボード入力を受け取る間も、F9 の押下を先に観測する。
+            engine->GetInputRouter().RegisterController(&m_CollisionAuditInput,
+                NorvesLib::Core::Input::InputRouter::PriorityOverlay + 1);
         }
 #endif
     }
@@ -5343,6 +5433,19 @@ namespace Game
         UpdatePauseMenu();
         ApplyPendingEnvironment();
 #if NORVES_BUILD_DEVELOPMENT
+        if (m_CollisionAuditInput.bRequested)
+        {
+            m_CollisionAuditInput.bRequested = false;
+            if (auto* ai = NorvesLib::Modules::AI::FindAIModule(Module::GetModuleRegistry()))
+            {
+                const auto count = ai->LogVisibleWithoutCollision();
+                LOG_INFO("VISIBLE_WITHOUT_COLLISION count=%u", count);
+            }
+            else
+            {
+                LOG_WARNING("AI モジュールが見つからず、可視メッシュの衝突形状を調べられませんでした");
+            }
+        }
         if (s_bCloudCoverSweepActive)
         {
             auto* engine = NorvesLib::Core::Engine::GEngine;
@@ -5498,6 +5601,10 @@ namespace Game
 #if NORVES_BUILD_DEVELOPMENT
         // フリーカメラの上書きは、撮影の部品が主カメラを置く処理より前に書く（撮影の置いたカメラを上書きしない）
         m_DebugCameraOverride.OnPreRender();
+        if (auto& driver = m_CutsceneBridge.GetSequenceDriver(); driver.IsEnabled() && NorvesLib::Core::Engine::GEngine)
+        {
+            driver.OnPreRender(NorvesLib::Core::Engine::GEngine->GetRenderWorld());
+        }
 #endif
         if (m_SequenceFrameCapture.IsEnabled() && NorvesLib::Core::Engine::GEngine)
         {
@@ -5564,6 +5671,10 @@ namespace Game
                 m_CameraPathCapture.bFinished = true;
                 NorvesLib::Core::Engine::GEngine->RequestExit(1);
             }
+        }
+        if (auto& driver = m_CutsceneBridge.GetSequenceDriver(); driver.IsEnabled() && NorvesLib::Core::Engine::GEngine)
+        {
+            driver.OnPostRender(NorvesLib::Core::Engine::GEngine->GetRenderWorld());
         }
 #endif
         if (m_SequenceFrameCapture.IsEnabled() && NorvesLib::Core::Engine::GEngine)
@@ -5729,6 +5840,14 @@ namespace Game
         m_DebugToolInput.Unregister();
 #endif
 
+#if NORVES_BUILD_DEVELOPMENT
+        if (auto* engine = NorvesLib::Core::Engine::GEngine)
+        {
+            engine->GetInputRouter().UnregisterController(&m_CollisionAuditInput);
+        }
+        m_CollisionAuditInput.bRequested = false;
+#endif
+
 #if defined(NORVES_ENABLE_IMGUI)
         if (m_bEngineStatsImGuiViewRegistered)
         {
@@ -5853,6 +5972,7 @@ namespace Game
     bool GameApplicationHandler::ResolveStartupScene()
     {
         const char* smokeOption = m_bAIScentSmoke ? "--ai-scent-smoke" :
+                                  m_bAIPerceptionSmoke ? "--ai-perception-smoke" :
                                   m_bAINavSmoke ? "--ai-nav-smoke" : nullptr;
 #if NORVES_BUILD_DEVELOPMENT
         if (!m_CinematicShowcaseScene.empty())
@@ -6151,14 +6271,29 @@ namespace Game
         });
         cutsceneConfig.LoadTimeline.Bind(&Game::Cutscene::LoadGameCutsceneTimeline);
         cutsceneConfig.InputContext = Game::InputActions::CutsceneContext;
-        cutsceneConfig.SkipAction = Game::InputActions::CutsceneSkip;
-        cutsceneConfig.PauseAction = Game::InputActions::CutscenePause;
         // スキップでも通常の終わりと同じブレンドでゲームカメラへ戻す。
         cutsceneConfig.PlayerSettings.SkipBlendOut = cutsceneConfig.PlayerSettings.EndBlendOut;
-        cutsceneConfig.ExternalSkip.Bind([bridge = &m_CutsceneBridge](double elapsed)
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_CutsceneBridge.GetSequenceDriver().IsEnabled())
         {
-            return bridge->ShouldSkip(elapsed);
-        });
+            // 連番の書き出し中はスキップ・一時停止の入力と外部スキップを結ばない。一時停止すると決めた時間刻みで描画できないため。
+            // --cinematic-showcase-skip-at との併用は起動引数の確認時に拒否する。
+            cutsceneConfig.DrivePlayer.Bind(
+                [bridge = &m_CutsceneBridge](NorvesLib::Modules::Cinematic::CutscenePlayer& player, float deltaTime)
+                {
+                    bridge->GetSequenceDriver().DrivePlayer(player, deltaTime);
+                });
+        }
+        else
+#endif
+        {
+            cutsceneConfig.SkipAction = Game::InputActions::CutsceneSkip;
+            cutsceneConfig.PauseAction = Game::InputActions::CutscenePause;
+            cutsceneConfig.ExternalSkip.Bind([bridge = &m_CutsceneBridge](double elapsed)
+            {
+                return bridge->ShouldSkip(elapsed);
+            });
+        }
         // 下のモードの環境設定を保つため、環境の包みは通さず、場所の基盤だけを共通の包みで置く。
         auto cutsceneCreator = Cinematic::MakeCutsceneGameModeCreator(CutsceneMode, cutsceneConfig);
         if (!cutsceneCreator)
@@ -6202,6 +6337,10 @@ namespace Game
         const Container::TWeakPtr<CameraLateUpdateSlot> lateCameraSlot = m_CameraLateUpdateSlot;
         registerMode(AINavSmoke, [](const GameModeParams&) -> Container::TUniquePtr<IGameMode> {
             return MakeUnique<AINavSmokeMode>();
+        });
+        registerMode(AIPerceptionSmoke, [](const GameModeParams&) -> Container::TUniquePtr<IGameMode>
+        {
+            return MakeUnique<AIPerceptionSmokeMode>();
         });
         registerMode(AIScentSmoke,
             [capturePath = m_AIScentCapturePath, fogDensity = m_AIScentFogDensity](const GameModeParams&) -> Container::TUniquePtr<IGameMode> {
@@ -6587,6 +6726,10 @@ namespace Game
         {
             startMode = AINavSmoke;
         }
+        else if (m_bAIPerceptionSmoke)
+        {
+            startMode = AIPerceptionSmoke;
+        }
         else if (m_bAIScentSmoke)
         {
             startMode = AIScentSmoke;
@@ -6617,6 +6760,10 @@ namespace Game
         if (m_bAINavSmoke)
         {
             LOG_INFO("AI のナビゲーション場面を開始します");
+        }
+        else if (m_bAIPerceptionSmoke)
+        {
+            LOG_INFO("AI の知覚の場面を開始します");
         }
         else if (m_bAIScentSmoke)
         {

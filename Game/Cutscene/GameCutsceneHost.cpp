@@ -500,6 +500,14 @@ namespace Game::Cutscene
 
     void GameCutsceneHost::OnCutsceneEnded(CutsceneEndReason reason)
     {
+#if NORVES_BUILD_DEVELOPMENT
+        const char* message = "連番の書き出しが完了する前にカットシーンの再生が終了しました（finished）。";
+        if (reason == CutsceneEndReason::Skipped)
+            message = "連番の書き出し中にカットシーンがスキップされました（skipped）。";
+        else if (reason == CutsceneEndReason::Aborted)
+            message = "連番の書き出し中にカットシーンの再生が中断されました（aborted）。";
+        m_Bridge.GetSequenceDriver().Abort("playback_ended", message);
+#endif
         m_Bridge.NotifyEnded(reason);
     }
 

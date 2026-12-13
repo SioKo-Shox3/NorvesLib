@@ -172,7 +172,14 @@ namespace NorvesLib::Modules::Cinematic
         if (data.Player->IsActive())
         {
             const bool bPreparing = data.Player->GetState() == CutscenePlayerState::Preparing;
-            data.Player->Tick(deltaTime);
+            if (config.DrivePlayer.IsBound())
+            {
+                config.DrivePlayer(*data.Player, deltaTime);
+            }
+            else
+            {
+                data.Player->Tick(deltaTime);
+            }
             if (bPreparing)
             {
                 // 準備中に受けた一時停止は、再生に入った時点で適用する。

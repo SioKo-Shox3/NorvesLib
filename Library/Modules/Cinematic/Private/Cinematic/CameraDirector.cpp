@@ -195,10 +195,12 @@ namespace NorvesLib::Modules::Cinematic
             return;
         }
         ConsumeInputCutSerial(proxy.CutSerial);
+        CameraProxy camera = proxy;
+        camera.SequenceFrame = m_SequenceFrame;
 #if NORVES_BUILD_DEVELOPMENT
         CheckExternalWrite(renderWorld, "before_immediate");
 #endif
-        WriteCamera(proxy, renderWorld);
+        WriteCamera(camera, renderWorld);
 #if NORVES_BUILD_DEVELOPMENT
         RememberWriteCount(renderWorld);
 #endif
@@ -287,13 +289,24 @@ namespace NorvesLib::Modules::Cinematic
         }
     }
 
-    CameraProxy CameraDirector::EvaluateShot(Shot& shot, float dt)
+    void CameraDirector::SetSequenceFrame(uint64_t frame, float frameDurationSeconds)
+    {
+        m_SequenceFrame = frame;
+        m_SequenceFrameDurationSeconds = frameDurationSeconds;
+    }
+
+    CameraProxy CameraDirector::EvaluateShot(Shot& shot, float dt, bool bRepeatSequenceFrame)
     {
         const auto& state = shot.State;
         CameraProxy camera = state.Camera;
+        // 手ぶれを評価した後に時刻を進めるため、累積中は初回の評価時刻を使い続ける。
+        if (!bRepeatSequenceFrame)
+        {
+            shot.HandheldSampleSeconds = shot.TimeSeconds;
+        }
         if (IsHandheldEnabled(state.Handheld))
         {
-            ApplyHandheldOffset(camera, EvaluateHandheldNoise(state.Handheld, shot.TimeSeconds));
+            ApplyHandheldOffset(camera, EvaluateHandheldNoise(state.Handheld, shot.HandheldSampleSeconds));
         }
         if (state.bDriveFocus)
         {
@@ -321,6 +334,18 @@ namespace NorvesLib::Modules::Cinematic
 
     void CameraDirector::Commit(float unscaledDeltaSeconds, Core::Rendering::RenderWorld& renderWorld)
     {
+        const bool bRepeatSequenceFrame = m_SequenceFrame != 0 && m_SequenceFrame == m_LastCommittedSequenceFrame;
+        if (m_SequenceFrame != 0)
+        {
+            unscaledDeltaSeconds = bRepeatSequenceFrame ? 0.0f : m_SequenceFrameDurationSeconds;
+            if (m_Shots.empty() && !m_bGameCameraSubmitted && m_bHasGameCamera)
+            {
+                m_bGameCameraSubmitted = true;
+            }
+        }
+        m_LastCommittedSequenceFrame = m_SequenceFrame;
+
+        // 連番中はレイヤーの遷移もカメラと同じ時間で進める。同じ番号の間は進めない。
         const float dt = std::isfinite(unscaledDeltaSeconds) && unscaledDeltaSeconds > 0.0f ? unscaledDeltaSeconds : 0.0f;
         if (m_PostProcessLayers)
         {
@@ -353,7 +378,8 @@ namespace NorvesLib::Modules::Cinematic
 
         const bool hasTarget = !m_Shots.empty() || m_bGameCameraSubmitted;
         m_bGameCameraSubmitted = false;
-        if (!hasTarget && !IsBlending())
+        const bool bCanReuseLastOutput = m_SequenceFrame != 0 && !m_bHasGameCamera && m_bHasOutput;
+        if (!hasTarget && !IsBlending() && !bCanReuseLastOutput)
         {
 #if NORVES_BUILD_DEVELOPMENT
             m_bWrotePreviousCommit = false;
@@ -388,7 +414,7 @@ namespace NorvesLib::Modules::Cinematic
         }
         if (hasTarget)
         {
-            CameraProxy camera = m_Shots.empty() ? m_GameCamera : EvaluateShot(m_Shots.back(), dt);
+            CameraProxy camera = m_Shots.empty() ? m_GameCamera : EvaluateShot(m_Shots.back(), dt, bRepeatSequenceFrame);
             const auto sourceId = m_bHasGameCamera ? m_GameCamera.SourceCameraId : camera.SourceCameraId;
             if (IsBlending())
             {
@@ -415,6 +441,7 @@ namespace NorvesLib::Modules::Cinematic
             m_bCutSerialInitialized = true;
         }
         m_LastOutput.CutSerial = m_CutSerial;
+        m_LastOutput.SequenceFrame = m_SequenceFrame;
 #if NORVES_BUILD_DEVELOPMENT
         CheckExternalWrite(renderWorld, "before_commit");
 #endif
