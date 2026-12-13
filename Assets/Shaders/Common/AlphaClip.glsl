@@ -41,8 +41,13 @@ bool AlphaClipShouldDiscard(float coverage, float cutoff, uint mode, vec2 fragCo
 const uint RAY_ALPHA_CLIP_FLAG_ENABLED = 1u;
 const uint RAY_ALPHA_TEXTURE_SPARSE_BIT = 0x40000000u;
 const uint RAY_ALPHA_TEXTURE_INDEX_MASK = 0x3FFFFFFFu;
-// C++ の RayTracingAlphaTextureCapacity と一致させる。
+// 印付きの入口では include の前に NORVES_RAY_ALPHA_TEXTURE_UPDATE_AFTER_BIND を定義する。
+// C++ の RayTracingAlphaTextureUpdateAfterBindCapacity と RayTracingAlphaTextureFallbackCapacity にそれぞれ一致させる。
+#ifdef NORVES_RAY_ALPHA_TEXTURE_UPDATE_AFTER_BIND
+const uint RAY_ALPHA_TEXTURE_CAPACITY = 16384u;
+#else
 const uint RAY_ALPHA_TEXTURE_CAPACITY = 1024u;
+#endif
 const uint RAY_ALPHA_VERTEX_MIN_STRIDE_BYTES = 32u; // 位置3・法線3・UV2
 const uint RAY_ALPHA_VERTEX_UV_FLOAT_OFFSET = 6u;   // UV の float の位置
 
