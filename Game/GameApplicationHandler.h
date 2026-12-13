@@ -53,6 +53,11 @@ namespace NorvesLib::Core::GameMode
     class GameModeStateMachine;
 } // namespace NorvesLib::Core::GameMode
 
+namespace Game::Gameplay::Audio
+{
+    class GameAudioInputs;
+} // 名前空間 Game::Gameplay::Audio
+
 namespace Game
 {
 
@@ -159,6 +164,27 @@ namespace Game
         bool HasPendingAssetConsumers() const override;
         Game::Input::GameInputSettings& GetInputSettings() { return m_InputSettings; }
         const Game::Input::GameInputSettings& GetInputSettings() const { return m_InputSettings; }
+
+        /// 起動時に音声モジュールへ登録した足音と環境音の入力を返す。音声を組み込まないビルドでは nullptr。
+        /// 四足を出す GameMode は、registerMode の生成関数でこのポインタを受け取り、四足を作った後に AttachQuadruped を呼ぶ。GameThread 専用。
+        Game::Gameplay::Audio::GameAudioInputs* GetAudioInputs()
+        {
+#if defined(NORVES_GAME_AUDIO)
+            return &m_AudioInputs;
+#else
+            return nullptr;
+#endif
+        }
+
+        const Game::Gameplay::Audio::GameAudioInputs* GetAudioInputs() const
+        {
+#if defined(NORVES_GAME_AUDIO)
+            return &m_AudioInputs;
+#else
+            return nullptr;
+#endif
+        }
+
         const NorvesLib::Core::Scene::PhysicsLayerTable& GetPhysicsLayers() const { return m_PhysicsLayers; }
 
         /**

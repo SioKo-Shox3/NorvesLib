@@ -53,7 +53,7 @@ namespace Game::Gameplay::Audio
 #endif
             return false;
         }
-    }
+    } // 無名名前空間
 
     struct GameAudioInputs::Inputs
     {
@@ -151,4 +151,4 @@ namespace Game::Gameplay::Audio
         }
         return component;
     }
-} // namespace Game::Gameplay::Audio
+} // 名前空間 Game::Gameplay::Audio

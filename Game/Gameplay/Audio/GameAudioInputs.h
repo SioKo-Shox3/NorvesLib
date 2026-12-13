@@ -23,7 +23,8 @@ namespace Game::Gameplay::Audio
 {
     namespace AudioModule = NorvesLib::Modules::Audio;
 
-    /// GameThread 専用。Engine が生きている間に登録し、破棄前に解除する。
+    /// GameApplicationHandler が 1 つ持ち、起動時に音声モジュールへ登録し、Engine の破棄前に解除する。
+    /// GameThread 専用。
     class GameAudioInputs final
     {
     public:
@@ -39,7 +40,9 @@ namespace Game::Gameplay::Audio
         /// 最初のフレームから毎回、シミュレーション後に風の時刻を進める。
         void Tick();
 
-        /// 四足を生成する側が登録後に呼ぶ。現在は呼び出すシーンがない。
+        /// GameMode の生成関数で GameApplicationHandler::GetAudioInputs() の戻り値を受け取り、四足の生成後に呼ぶ。
+        /// Install 前や Uninstall 後、指定した World が登録時と異なる場合は nullptr を返す。
+        /// Entity が指定した World に属していない場合や Animator がない場合も nullptr を返す。
         /// Animator と同じ Entity に足音を付け、最後に付けた Entity の足元で草の密度を調べる。
         QuadrupedFootstepComponent* AttachQuadruped(NorvesLib::Core::World& world, NorvesLib::Core::Entity& animatorEntity);
 
@@ -47,4 +50,4 @@ namespace Game::Gameplay::Audio
         struct Inputs;
         NorvesLib::Core::Container::TUniquePtr<Inputs> m_Inputs;
     };
-} // namespace Game::Gameplay::Audio
+} // 名前空間 Game::Gameplay::Audio
