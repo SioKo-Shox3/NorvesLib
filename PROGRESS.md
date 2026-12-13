@@ -15884,6 +15884,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`LineOfSightQuery.cpp` を再コンパイルし Game.exe まで。エラーの行 0。`.harness/relay/G13-GR24-PERCEPTION-SERVICE.verify/verify-1.txt`）。試験は作らず回していない。Game も起動していない（決まり）。
 - 人が見るときの見どころ: 知覚のスモークの場面（`--ai-perception-smoke`）で知覚の描画を出し、知覚者と対象の間に壁があるとき視線の線が「遮られた」色になること。体のコライダーを子 Entity に 5 個以上持つ知覚者でも同じになること。
 - Notes: 対象の体が除外枠に入らず壁より手前にある場合も、壁がレイの届く範囲（可視点の少し手前まで）にあれば `Blocked` になる（前は対象に先に当たれば `Clear`）。1 つの組だけで予算を超える場合に警告つきで単独で評価する既存の例外はそのまま。
+
 - U15 ShaderSourceExpander の読み込み・include の解析・展開を ShaderReloadSet の実装と共有し、写しを消す: 着地(直し 0 回)
 
 - G19-GR106-SHADER-BUNDLE 要起票: ソースだけを置き、`--shader-bundle-required` を指定して `GrassGenerateGpu::Initialize(device)` または `GrassDrawGpu::Initialize(device)` を直接呼ぶと、専用の ShaderManager に必須指定が届かず、ソースから変換します。通常の描画経路では設定済みの ShaderManager を使います（`GrassPass.cpp:33–41,119–132,331–344,562–563`）。
@@ -15937,3 +15938,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 見た目は変わらない見込み。Game の Debug 起動のログで、ランチャーと Rendering3DTest に入ったときの `SHADER_LOAD stage=...` が、1 回目は `shader_compile`、2 回目以降は `shader_cache_hit` になること。焼いたバンドルを `GetShaderRoot()` の下に置いた起動では `shader_bundle_hit` になること。
 - Next: G19-GR106-PIPELINE-CACHE。草の GPU 補助を単独で初期化したときの必須指定の件は G19-GR106-SHADER-BUNDLE-P1 で直す。
 - Notes: 下の要起票のうち、シェーダーのルートの中のファイルを絶対パスで `LoadShader` に渡したときの記録の件は、まだ一覧のどのタスクにも無い。
+- G19-GR106-SHADER-BUNDLE 要起票: シェーダーのソースだけを置き、`--shader-bundle-required` を指定して `GrassGenerateGpu::Initialize(device)` または `GrassDrawGpu::Initialize(device)` を直接呼ぶと、専用の ShaderManager に必須指定が届かず、ソースからの変換に進みます（`GrassPass.cpp:33–41,119–132,331–344`）。通常の描画経路では設定済みの ShaderManager を渡しています（同562–563行）。
+
+- G19-GR106-SHADER-BUNDLE 要起票: シェーダールート内の `fullscreen.vert` を絶対パスで `LoadShader` に渡して記録すると、`ShaderManager.cpp:352–364` が絶対パスを保持し、`ShaderBakeCli.cpp:145–153,197–206` の相対パス検査で `--check-recorded` が拒否する。
+- G19-GR106-SHADER-BUNDLE 要起票: シェーダーのルート内のファイルを絶対パスで `ShaderManager::LoadShader` に渡し `--record-shader-manifest` で JSON へ記録したあと `AssetCook --bake-shaders --check-recorded` を実行すると、`ShaderBakeCli.cpp` の `ReadManifest`（`IsRelativeFile`）が絶対パスを不正として失敗する（`ShaderManager.h:91`・`ShaderManager.cpp:360-365`・`ShaderBakeCli.cpp:145-154,200`）。
