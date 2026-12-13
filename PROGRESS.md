@@ -15747,3 +15747,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 関節のワールド変換(TRS)の取り出しを新しい規約に合わせる: 着地(直し 0 回)
 - U3 ソケットと装着物の姿勢の合成を新しい規約に合わせる: 着地(直し 0 回)
 - U4 姿勢のモディファイアと FootIK の、所有者のワールド行列から回転を取り出す所を新しい規約に合わせる: 着地(直し 0 回)
+
+## G8-GR17-ENEMY-COMPONENT-P2 反復 2: 関節・ソケット・BodyLean の回転の取り出しを新しい向きに合わせた(2026-12-13、run 20261213-134032 の反復 2、続きあり)
+- Done: U2〜U4 を取り込んだ。`SkinnedMeshComponent::TryGetJointWorldTransform` は、関節のモデル行列を行ごとに分解し(行の長さ = 拡縮、回転 = `FromRotationMatrix` の共役)、所有者のワールド変換と Entity の親子と同じ規則(回転は四元数の積、拡縮は成分ごとの積、位置は行列の積)で合成して返す。`BuildSocketWorldTransform` の回転は 所有者 × 関節 × offset、`ComposeSocketAttachment` の回転は socket × profile × 共役(grip) の四元数の積にした(位置は行列の積のまま)。`BodyLeanModifier` は所有者のワールド行列も行の長さで割る(列で割る分岐を消した)。FootIK・LookAt・AngleDistribution・SpineWave・FollowThrough・SpringBone・`SocketAttachmentComponent` は、所有者の行列を点の変換と逆行列に使うだけか、関節どうしの差分の回転なので変えていない。
+- 確かめ: U2〜U4 それぞれ `cmake --build build --config Debug --target Game -- /m:1` が exit=0(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2-U<n>-verify.txt`)。試験は作らず回していない。
+- 点検して変えないと決めたもの: `Game/Gameplay/Locomotion/QuadrupedLocomotionComponent.cpp` の見た目用の子の傾き(`Z(Bank) × X(−Pitch) × 元の回転`)。BodyLean が関節へ掛ける式(前方まわり +bank、右まわり −pitch)と同じで、新しい向きではその式どおりに描かれる。この傾きを使うシーンは今は無い(`SetVisualRoots` の呼び出しが無い)。
+- Next: 次の反復で U5〜U10 を渡す(道具が同時に渡すのは 3 単位まで。U5〜U7、その次に U8〜U10、最後に U11)。U5〜U10 の指示書は、この反復で実コードと式を突き合わせて確かめてある(直す所は無かった)。
+- Notes: U8 を入れると、ログ `MEGA_BANANAS_ORIENTATION` の `thickness_axis_y` は 1.000 から −1.000 に変わる見込み(検算の式を実際の配置の回転にそろえるため。このログを読む道具は無い)。範囲の外で直しが要る候補に 1 件追加: `Library/Core/Public/Component/SkinnedMeshComponent.h` の `TryGetJointWorldTransform` の説明(「CreateWorldRowVector で再構成できる TRS だけを返す。shear は false」)。所有者の拡縮が非一様で関節が回っているときも、親子の合成の規則で値を返すようになったので、説明が実装と合わない。
