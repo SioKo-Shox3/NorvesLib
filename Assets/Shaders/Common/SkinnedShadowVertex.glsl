@@ -16,7 +16,10 @@ layout(set = 0, binding = 0) uniform ShadowMVP
 void main()
 {
 #ifdef SHADOW_VERTEX_EXTRA
-    const VertexExtra extra = ReadVertexExtra();
+    VertexExtra extra = ReadVertexExtra();
+    extra.tangent = HasVertexTangent(extra.tangent)
+        ? vec4(mat3(skinning.world) * ShadowSkinTangent(extra.tangent.xyz), extra.tangent.w)
+        : vec4(0.0);
 #endif
     vec4 worldPosition = skinning.world * vec4(ShadowSkinPosition(inPosition), 1.0);
     gl_Position = shadowMVP.lightProjection * shadowMVP.lightView * worldPosition;

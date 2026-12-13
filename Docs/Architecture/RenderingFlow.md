@@ -271,7 +271,9 @@ GameThread は `RenderWorld::RegisterGBufferProgram(GBufferProgramDesc)` に名�
 
 頂点を動かすプログラムは `GBufferProgramDesc::bDisplacesVertices` を真にして宣言する。`ShadowMapPass` は方向光のカスケード（CSM）で、そのプログラムを指定した材質と拡張頂点バッファがそろう不透明描画だけに拡張版を使う。通常のメッシュなら `shadow_ext.vert`、スキンなら `skinned_shadow_ext.vert` のパイプラインを使う。対応するパイプラインがなければ通常の影を描く。
 
-切り抜きの経路、点光源の影、描画拡張が提出する影の描き手（`ShadowCaster`）、MegaGeometry、インポスターは対象外である。登録済みの `Dissolve` と `fur_shell` はどちらも `bDisplacesVertices` が既定の `false` のままである。現在の影の拡張版 VS は第 2 ストリームを入力に持つが、その値を頂点位置の計算には使わない。
+切り抜きの経路、点光源の影、描画拡張が提出する影の描き手（`ShadowCaster`）、MegaGeometry、インポスターは対象外である。登録済みの `Dissolve` と `fur_shell` はどちらも `bDisplacesVertices` が既定の `false` のままである。
+
+影の拡張版 VS は第 2 ストリームから接線を読み、xyz をワールド空間に変換する。スキンでは先にパレット内の各骨の位置行列の線形部分で接線を回し、重み付き平均を求める。w はそのまま保ち、接線がない場合（w が 0 の場合など）は 4 成分すべてを 0 にする。変換後の接線は変位処理の範囲で参照できるが、現在は第 2 ストリームの値を頂点位置の計算には使わない。
 
 RT の BLAS は通常のメッシュでは第 1 ストリームの `sizeof(Mesh3DVertex)`、スキンでは変形後の `sizeof(SkinnedOutputVertex)` を stride に使う（ともに 32 バイト）。パストレーサーの `PathTracingClosestHit.glsl` は三角形の辺と UV0 の差分から余接フレームを求める。どちらも第 2 ストリームを読まない。
 
