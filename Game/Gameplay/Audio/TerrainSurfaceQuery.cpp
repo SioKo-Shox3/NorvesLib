@@ -62,17 +62,14 @@ namespace Game::Gameplay::Audio
             return result;
         }
 
-        Core::Scene::SurfaceQuery query;
-        query.Position = position;
-        Core::Scene::SurfaceContribution contribution;
-        const auto status = m_Engine.GetTerrainSurfaceProvider().SampleSurface(query, contribution);
-        if (status == Core::Scene::EPhysicsSceneQueryResult::Success && contribution.bHasSurface)
+        const auto field = terrain.FindTerrain(x, z);
+        Core::Scene::SurfaceId id;
+        if (m_Engine.GetTerrainSurfaceProvider().TryGetLayerSurface(field, ground.SurfaceId, id))
         {
-            result.SurfaceName = FootstepSurfaceName(m_Engine.GetSurfaceRegistry().GetName(contribution.Primary));
+            result.SurfaceName = FootstepSurfaceName(m_Engine.GetSurfaceRegistry().GetName(id));
             return result;
         }
 
-        const auto field = terrain.FindTerrain(x, z);
         if (field && ground.SurfaceId < field->GetSplatLayerCount())
         {
             const auto layerName = field->GetSplatLayerName(ground.SurfaceId);
