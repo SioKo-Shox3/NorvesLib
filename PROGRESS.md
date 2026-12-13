@@ -15740,3 +15740,13 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 登録簿からグループごとの操作欄を自動で作る ImGui のビューを足す: 着地(直し 0 回)
 - G18-GR99-TUNING Notes: 調整値の画面の持ち主として `Game/GameApplicationHandler.h` に include とメンバの 3 行を足した(タスクの paths の外。DebugVisImGuiView と同じ開発ビルドの囲い)。
 - U3 Rendering3DTest の太陽と露出を登録簿へ登録する: 着地(直し 0 回)
+
+## G18-GR99-TUNING 調整値の登録簿と、太陽・露出の登録（2026-12-13、run 20261213-134032 の反復 3、完了）
+- Done: `NorvesLib::Debug::TuningRegistry`（`Library/Core/Public/Debug/TuningRegistry.h`・`Private/Debug/TuningRegistry.cpp`）を足し、`Engine` のメンバに置いた。`group.Float`・`Int`・`Bool`・`Vector3`・`Color` で借用のポインタを登録し、範囲の外の値は丸めてログに出す。登録したときに `Assets/Tuning/<group>.tuning.json` があれば読み、保存は一時ファイルから置き換える。知らないキーは残し、version が違えば警告して読める値だけ読む。開発ビルドでは `FileChangeWatcher` で手書きの変更を反映する。シーンの保存には載せない。
+- Done: `Game/Debug/TuningImGuiView`（`NORVES_ENABLE_IMGUI` で囲む）が登録簿のグループごとに操作欄を自動で作り、既定へ戻す・保存・再読込のボタンを持つ。
+- Done: Rendering3DTest の `DirectionalLightEditSubRoutine` が group `sun`（`altitude`・`azimuth`）と `exposure`（`ev100`・`auto`）を登録する。調整の画面かファイルの再読込で値が変わったときだけ太陽の向きへ写し、矢印キーと既存のスライダーの操作は残す。`Assets/Tuning/` に JSON が無いので起動画面の値は変わらない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで）。試験（`TuningRegistryTest`）は作らない・回さない決まりにより足していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: Debug で起動 → ランチャーから Rendering3DTest（天球・地面・球・岩）に入り、ImGui の調整値の画面で `sun` の仰角・方位と `exposure` の EV100・自動露出を動かす。保存で `Assets/Tuning/sun.tuning.json`・`exposure.tuning.json` ができ、次の起動で同じ値に戻ること、手で JSON を書き換えると 0.5 秒以内に反映されること、矢印キーで動かした太陽の角度が調整値の画面にも出ることを見る。
+- Next: 歩様・草・天候などほかの調整値の登録と、移動とカメラの JSON を登録簿へ寄せるかは `G18-GR99-TUNING-GROUPS` で決める。
+- Notes: 太陽と露出の登録は ImGui 有効のビルドで ImGui を使って起動したときだけ働く（この SubRoutine を積む条件が `Rendering3DTestRoutine.cpp` にあり、範囲の外なので変えていない）。Release では JSON の値も読まれない。
+- Notes: `--exposure-ev100` に 6〜17 の外を指定して起動したときは、JSON が無ければ指定の値を保つが、調整値の画面の「既定へ戻す」は範囲に丸めた値へ戻す。`LightController` は仰角 90 度を 89 度に丸めるので、90 を保存しても次のフレームから 89 として扱われる。
