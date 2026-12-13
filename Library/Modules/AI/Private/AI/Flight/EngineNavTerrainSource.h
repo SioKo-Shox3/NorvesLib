@@ -10,7 +10,7 @@ namespace NorvesLib::Core::Engine
 namespace NorvesLib::Modules::AI
 {
     /// エンジンに登録された地形から飛行用の地面の高さを取得する。
-    class EngineNavTerrainSource final : public INavTerrainSource
+    class EngineFlightTerrainSource final : public INavTerrainSource
     {
     public:
         void Bind(Core::Engine::Engine* engine);
