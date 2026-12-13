@@ -15564,3 +15564,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
 - Notes: 前の記録の場所の表の欄名を、実際の解析処理の `mode`・`profile`・`blendSeconds` に直した。既知の限界は前の記録のまま(開発用の `DebugCameraOverride`・`MultiViewCapture`、場所の表・天候の表の値は仮)。done-when (4) の試験は絶対規則 11 に従って作っていない。撮影・計測の確かめは回さない決まり。
 - U18 ゲームカメラの据え置きの再提出は、カメラの補間の前に控えた入力の PostProcess へ戻す: 着地(直し 0 回)
+## G14-GR61-LAYERS の差し戻しの直し(2026-12-13、run 20261213-090546 の反復 1)
+- Done: 人の判断に従い、評価の指摘 1 件だけを直した。ショットの終わりのブレンド中に、ゲームが主カメラを読んでそのまま出し直すと、カメラの補間が PostProcess を Director の書いた値との間で混ぜ、その途中の値を新しい入力と見て、戻す先の露出などが上書きされていた。`SubmitGameCamera` で提出を受けた時点で据え置きか(描画側と同じ規則で解決した SourceCameraId が控えと同じで、PostProcess が Director の最後に書いた有効な値と等しいか)を確かめ、据え置きなら控えた入力の PostProcess に置き換えてから補間に使う。判定は `CaptureInputPost` と同じ式を状態を変えない関数 `IsHeldPost` に切り出して共有した。補間の目標・遷移の起点・次の起点(`m_LastOutput`)に Director の書いた値が入らない。即時の提出も同じ入口を通るので、ブレンド中・ショット中の即時の提出も同じく直る。前の評価で確かめた `WriteCamera`・`ApplyLayersToMainCamera`・即時の提出の後処理は変えていない。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` は単位の作業ツリーと仕上げの両方で終了コード 0。`CameraDirector.cpp` を作り直し、`NorvesModule_Cinematic.lib` と `build\Game\Debug\Game.exe` まで生成し、エラー 0 件、変えたファイルの警告なし(`.harness/relay/G14-GR61-LAYERS-U18-verify.txt`・`.harness/relay/G14-GR61-LAYERS.verify/verify-1.txt`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作っていない・回していない。
+- 人が見るときの見どころ: 露出などの固有の設定を持つカメラにショットの上書きを掛け、ショットを時間をかけて外す間もゲームが主カメラを読んで出し直すシーンで、ブレンドが終わると元のカメラの設定に戻ること。
+- Next: カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 撮影・計測の確かめは回さない決まり。既知の限界は前の記録のまま(開発用の `DebugCameraOverride`・`MultiViewCapture`、場所の表・天候の表の値は仮)。
