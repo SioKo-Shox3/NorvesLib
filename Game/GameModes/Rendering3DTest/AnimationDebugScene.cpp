@@ -474,7 +474,7 @@ namespace Game::GameModes
             return false;
         if (!attachment->ApplySettingsJson(
                 C::String(
-                    R"({"attachProfiles":[{"name":"Along"},{"name":"Side","rotation":[0,0,0.7071067811865475,0.7071067811865475]}],"grip":{"position":[0,0.05,0]}})"),
+                    R"({"attachProfiles":[{"name":"Along"},{"name":"Side","rotation":[0,0,-0.7071067811865475,0.7071067811865475]}],"grip":{"position":[0,0.05,0]}})"),
                 socketReport))
             return false;
         attachment->BindProfileParameter(Identity("Profile"));
