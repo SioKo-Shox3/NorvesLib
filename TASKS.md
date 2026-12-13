@@ -9737,7 +9737,7 @@
 - notes: ロードマップ 3332・3334 行（(1) シェーダーの世代と依存、(2) の安定待ち）と完了条件 3429〜3430 行。ロードマップは FileChangeWatcher を GR98 が抽出するとするが、GR98・GR99・GR101 の 3 つが使うので最初にここで作る（`G18-GR98-COROUTINES` が `ScriptSourceTracker` をこの部品へ寄せ、`G18-GR99-TUNING` が調整値の JSON の再読込に使う）。今のコードの事実: `ReloadAll`・`ReloadShader` の呼び出し元は無い（grep。ShaderManager.cpp:358・404 の定義だけ）。`ScriptSourceTracker`（`Library/Core/Private/Scripting/ScriptSourceTracker.h`）も 0.25 秒のポーリング。監視は開発ビルド（`NORVES_ENABLE_STATS`。Library/Core/CMakeLists.txt:918 で Debug と RelWithDebInfo）だけで有効にする。試験を足す理由: 書き込み途中の通知は壊れた入力の cook・コンパイルになり、依存の取りこぼしは「直したのに変わらない」として黙って起きる。
 
 ## G19-GR106-SHADER-BUNDLE: シェーダーを内容のキーで開発用のディスクに貯め、AssetCook で配布用の 1 ファイルのバンドル（NVSPV）へ焼き、ShaderManager がバンドル → ディスク → 実行時の変換の順に引く
-- status: blocked
+- status: todo
 - gr: GR106
 - done-when: (1) `ShaderManager.cpp` の無名名前空間にある `ReadShaderText`・`ParseShaderInclude`・`ExpandShaderIncludes` を `Library/Core/Private/Rendering/ShaderSourceExpander.{h,cpp}` へ出し、ランタイムと AssetCook が同じ展開を使う(展開の結果は変えない)。G18-GR101-CHANGE-DETECT の `ShaderReloadSet` が先に入っていれば、include の解析と BOM を外す読み込みはそれと 1 つの実装を共有し、写しを作らない。
   (2) `ShaderCacheKey`(128 bit。FNV-1a64 を初期値違いで 2 回)を作る。
@@ -9754,19 +9754,20 @@
   - `LoadShader` は、バンドル(ソースを読まない)→ ディスクのキャッシュ → 実行時の変換 の順に引く。
   - バンドルは `RuntimePaths::GetShaderRoot()` の下の `shaders.nvspv`。
   - バンドルに無いものは変換へ落とす。`--shader-bundle-required` のときは失敗にする。
-  - `LoadShader` の戻り値と失敗のログは変えない。`RenderingCoordinator.cpp`・`ApplicationProcessor.cpp` は、引数を受け渡すだけの小さな差分にする。
+  - `SetShaderDirectory` でディレクトリを替えたら、末尾の区切りを `Initialize` と同じ規則でそろえる。初期化済みなら、メモリのキャッシュを消す。`BundlePath` を明示していなければ、前のバンドルを手放して新しいディレクトリの `shaders.nvspv` を探し直す(必須の指定で見つからないときは、初期化時と同じエラーログを出す)。前のディレクトリのバンドルの SPIR-V を返さない。
+  - `LoadShader` の戻り値と失敗のログは変えない。英語の失敗ログは変更前の文言のまま残し、訳さない。`RenderingCoordinator.cpp`・`ApplicationProcessor.cpp` は、引数を受け渡すだけの小さな差分にする。
   (5) 開発ビルドのログ:
   - `LoadShader` が `SHADER_LOAD stage=shader_compile|shader_cache_hit|shader_bundle_hit file=... ms=... bytes=...` を 1 行出す。
-  - `--record-shader-manifest=<path>` を付けると、その起動で読んだ (file, stage, entry) を JSON に書く。
+  - `--record-shader-manifest=<path>` を付けると、その起動で読んだ (file, stage, entry) を JSON に書く。受け付ける path は拡張子が `.json` のもの(大文字と小文字は区別しない)だけで、それ以外は警告して指定を無視する。
   (6) `AssetCook --bake-shaders --manifest Assets/Shaders/shaders.manifest.json --shader-dir Assets/Shaders --out <path>/shaders.nvspv` を作る。
   - 一覧({file, stage, entry} の配列。RT・PT のステージは拡張子から決まらないので一覧を正とする)から決定的に焼く(同じ入力から同じバイト)。
-  - 横に `shaders.nvspv.json`(環境変数 `VULKAN_SDK` の版と指紋)を出す。ランタイムは指紋の不一致を警告する。
+  - 横に `shaders.nvspv.json` を出し、Vulkan SDK の版の番号と指紋を書く。`vulkan_sdk` は、環境変数 `VULKAN_SDK` の末尾のディレクトリ名が数字とドットだけならその値、そうでなければビルド時の Vulkan ヘッダの版(`VK_HEADER_VERSION_COMPLETE` の `major.minor.patch`)にする。ランタイムは指紋の不一致を警告する。
   - `.slang` は、Slang SDK の無い環境では飛ばして警告する。
   - `--check-coverage` は、`Assets/Shaders` の下の全シェーダー(include だけの `.glsl` と除外の一覧は除く)が一覧に 1 回以上あることを確かめる。
-  - `--check-recorded <dir>` は、`--record-shader-manifest` の記録が全部一覧にあることを確かめる。
+  - `--check-recorded <dir>` は、`<dir>` 直下の拡張子が `.json` のファイル(大文字と小文字は区別しない)をすべて読み、`--record-shader-manifest` の記録が全部一覧にあることを確かめる。
   - どちらも、欠けがあれば 0 以外で終わる。
   (7) Debug で AssetCook と Game がビルドできる。
-  - 実装の反復で、ビルドした AssetCook で一覧を焼き、`--check-coverage` が 0 で終わること・2 回焼いて同じバイトになることを 1 回確かめる。
+  - 実装の反復で、ビルドした AssetCook を使って次を 1 回ずつ確かめる: 一覧を焼くこと、`--check-coverage` が 0 で終わること、2 回焼いて同じバイトになること、`shaders.nvspv.json` の `vulkan_sdk` が版の番号であること、build の下の一時ディレクトリで一覧に無い項目を持つ `rt.JSON` に対して `--check-recorded` が 0 以外で終わること。
   - 使ったコマンドと結果を PROGRESS.md に書く(CPU だけ。Game は起動しない)。
   - 試験は作らない・回さない(`ShaderBinaryCacheTest`・`ShaderBakeSmoke` は作らない)。
 - verify: `cmake --build build --config Debug --target AssetCook Game -- /m:1`
