@@ -12,6 +12,7 @@
 #include "Logging/LogMacros.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <utility>
 
 namespace Game::Cutscene
@@ -25,6 +26,20 @@ namespace Game::Cutscene
 
     namespace
     {
+        String DiskBytes(const Asset::AssetBlob& blob)
+        {
+            String bytes(blob.GetSize(), '\0');
+            if (!blob.IsEmpty())
+                std::memcpy(&bytes[0], blob.GetData(), blob.GetSize());
+            return bytes;
+        }
+
+        bool MatchesDiskBytes(const Asset::AssetBlob& blob, const String& bytes)
+        {
+            return blob.GetSize() == bytes.size() &&
+                   (blob.IsEmpty() || std::memcmp(blob.GetData(), bytes.data(), bytes.size()) == 0);
+        }
+
         String DocumentText(const Asset::AssetBlob& blob)
         {
             auto bytes = blob.GetSpan();
@@ -106,6 +121,8 @@ namespace Game::Cutscene
             return;
         }
 
+        m_DiskBytes = DiskBytes(file.Blob);
+        m_LargeFileElapsed = 0.0;
         m_State.ResolvedPath = file.Path.GetResolvedPath();
         m_State.bDocumentLoaded = true;
         m_State.LoadDiagnostics.Clear();
@@ -132,12 +149,45 @@ namespace Game::Cutscene
 
     void CutsceneEditorSubRoutine::PollDocument(float deltaTime)
     {
+        if (m_ReloadTracker.GetLastReadStatus() == Asset::AssetReadStatus::SizeTooLarge)
+        {
+            constexpr double interval = 0.25;
+            if (std::isfinite(deltaTime) && deltaTime > 0.0f)
+                m_LargeFileElapsed += deltaTime;
+            if (m_LargeFileElapsed < interval)
+                return;
+            m_LargeFileElapsed = std::fmod(m_LargeFileElapsed, interval);
+            // 上限を超える前と同じ内容に戻った場合も、次の読み込みで照合する。
+            m_ReloadTracker.Reset();
+        }
+
         Asset::AssetBlob blob;
         const auto result = m_ReloadTracker.Poll(deltaTime, blob);
-        if (result == Asset::TextAssetPollResult::ReadFailed)
-            m_State.StatusMessage = ReadError(m_ReloadTracker.GetLastReadStatus());
-        if (result != Asset::TextAssetPollResult::Changed)
+        if (result == Asset::TextAssetPollResult::ReadFailed &&
+            m_ReloadTracker.GetLastReadStatus() == Asset::AssetReadStatus::SizeTooLarge)
+        {
+            const auto file = Asset::AssetFileReader().Read(m_State.FilePath);
+            if (file.Succeeded())
+                ReconcileDocument(file.Blob);
+            else
+                m_State.StatusMessage = ReadError(file.Status);
             return;
+        }
+
+        m_LargeFileElapsed = 0.0;
+        if (result == Asset::TextAssetPollResult::Changed)
+            ReconcileDocument(blob);
+        else if (result == Asset::TextAssetPollResult::ReadFailed)
+            m_State.StatusMessage = ReadError(m_ReloadTracker.GetLastReadStatus());
+    }
+
+    void CutsceneEditorSubRoutine::ReconcileDocument(const Asset::AssetBlob& blob)
+    {
+        if (MatchesDiskBytes(blob, m_DiskBytes))
+        {
+            m_State.bExternalChangePending = false;
+            return;
+        }
 
         Cinematic::TimelineDiagnostics diagnostics;
         switch (m_State.Model.ReloadFrom(DocumentText(blob), diagnostics))
@@ -146,6 +196,7 @@ namespace Game::Cutscene
             m_State.StatusMessage = "外部の変更を読み込みました";
             [[fallthrough]];
         case Cinematic::TimelineReloadResult::Unchanged:
+            m_DiskBytes = DiskBytes(blob);
             m_State.LoadDiagnostics.Clear();
             m_State.bExternalChangePending = false;
             break;
@@ -159,7 +210,7 @@ namespace Game::Cutscene
         }
     }
 
-    bool CutsceneEditorSubRoutine::Save()
+    bool CutsceneEditorSubRoutine::Save(bool bOverwriteConfirmed)
     {
         if (!m_State.bDocumentLoaded)
             return false;
@@ -170,6 +221,29 @@ namespace Game::Cutscene
             m_State.StatusMessage = "保存できませんでした: 文書を JSON に変換できませんでした";
             return false;
         }
+
+        if (!bOverwriteConfirmed)
+        {
+            const auto file = Asset::AssetFileReader().Read(m_State.FilePath);
+            if (!file.Succeeded() || !MatchesDiskBytes(file.Blob, m_DiskBytes))
+            {
+                m_State.bExternalChangePending = true;
+                // 次の監視までに元の内容に戻っても、保留を解除できるようにする。
+                if (m_ReloadTracker.GetLastReadStatus() != Asset::AssetReadStatus::SizeTooLarge)
+                    m_ReloadTracker.Reset();
+                if (!file.Succeeded())
+                {
+                    m_State.StatusMessage = "ファイルを確認できなかったため保存を止めました。";
+                    m_State.StatusMessage += ReadError(file.Status);
+                }
+                else
+                {
+                    m_State.StatusMessage = "外部でファイルが変わったため保存を止めました。もう一度保存すると上書きの確認が出ます";
+                }
+                return false;
+            }
+        }
+
         const NorvesLib::Core::Container::Span<const uint8_t> bytes(
             reinterpret_cast<const uint8_t*>(text.data()), text.size());
         const auto result = NorvesLib::Core::Platform::WriteFileAtomic(m_State.ResolvedPath, bytes, true);
@@ -181,6 +255,11 @@ namespace Game::Cutscene
         }
 
         m_State.Model.MarkSaved();
+        m_DiskBytes = std::move(text);
+        m_LargeFileElapsed = 0.0;
+        m_ReloadTracker.Reset();
+        Asset::AssetBlob synced;
+        (void)m_ReloadTracker.Poll(0.0, synced);
         m_State.bExternalChangePending = false;
         m_State.StatusMessage = "保存しました";
         NORVES_LOG_INFO_F("Cutscene", "CUTSCENE_EDITOR saved path=%s", m_State.ResolvedPath.c_str());
@@ -312,8 +391,8 @@ namespace Game::Cutscene
         if (m_State.bRequestSave)
         {
             m_State.bRequestSave = false;
-            // 依頼後に初めて外部の変更を検知した場合は、画面での上書き確認を待つ。
-            bSaveFailed = (!bWasPending && m_State.bExternalChangePending) || !Save();
+            // 保存の依頼時に外部の変更が保留中なら、画面で上書きを確認済み。
+            bSaveFailed = (!bWasPending && m_State.bExternalChangePending) || !Save(bWasPending);
         }
         if (m_State.bRequestReloadDiscard)
         {

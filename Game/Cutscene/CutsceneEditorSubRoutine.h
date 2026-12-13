@@ -33,7 +33,8 @@ namespace Game::Cutscene
     private:
         void LoadDocument();
         void PollDocument(float deltaTime);
-        [[nodiscard]] bool Save();
+        void ReconcileDocument(const NorvesLib::Core::Asset::AssetBlob& blob);
+        [[nodiscard]] bool Save(bool bOverwriteConfirmed);
         [[nodiscard]] NorvesLib::Modules::Cinematic::Timeline BuildPreview();
         void RestartPlayer();
         void AdvancePlayhead(float deltaTime);
@@ -58,6 +59,9 @@ namespace Game::Cutscene
         ViewRegistration m_Registration;
         NorvesLib::Modules::Cinematic::CutscenePlayer m_Player;
         NorvesLib::Core::Asset::TextAssetReloadTracker m_ReloadTracker;
+        // 文書の基になったファイルを BOM も含めて保持する。
+        NorvesLib::Core::Container::String m_DiskBytes;
+        double m_LargeFileElapsed = 0.0;
         uint64_t m_AppliedRevision = 0;
         uint32_t m_AppliedTrackFlagsSerial = 0;
         NorvesLib::Modules::Cinematic::TimelineTick m_AppliedPlayhead = -1;
