@@ -15702,3 +15702,28 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い。`--fixed-frame-dt=` で起動して再生の口を使ったとき、描画の時間で動くもの（雲・粒子など）が再生中も止まらずに動き続け、再生の後に巻き戻らない。
 - Next: 前の反復の Next のとおり（`G18-GR99-INPUT-REPLAY` が記録と再生の UI を持つ。正当な取りこぼしとの区別は G19 の GR118）。
 - Notes: 統計の競合を直すため `Library/Core/Private/Debug/Stats.cpp`（paths の外）を 2 か所だけ変えた（`SetFixedStepDroppedStepsTotal` の定義と、`UpdateRenderingStats` の累計の退避と復元）。実測（Live）の間の再生では、描画の時刻は今までどおり壁時計のまま（シミュレーションだけが列に従う）。
+
+## G18-GR101-CHANGE-DETECT(書き込みの落ち着きを待つファイル変更の監視と、シェーダーの include の依存から再コンパイルの対象を求める部品)
+
+- U3 書き込みの落ち着きを待つファイル変更の監視 FileChangeWatcher と、TextAssetReloadTracker との判定の共有(U1 の切り直し): 着地(直し 0 回)
+- U2 シェーダーの include の依存から再コンパイルの対象を求める ShaderReloadSet と、ShaderManager の世代番号・ReloadAll のコンパイラの選び方: 着地(直し 0 回)
+- Done(run 20261213-111843): `FileChangeWatcher`(`Library/Core/Public/Asset/FileChangeWatcher.h`・`Private/Asset/FileChangeWatcher.cpp`)を足した。ファイル、またはディレクトリと拡張子の絞り込みを 0.25 秒ごとに見て、大きさと内容のハッシュが連続 2 回のポーリングで変わらないときだけ 1 回通知する。普段は大きさ・更新時刻で篩い、変わったときと落ち着きを待つ間だけハッシュを取る。同じ内容の touch は通知しない。監視は `NORVES_ENABLE_STATS` のビルドだけ有効。内容のハッシュとポーリングの間隔の判定は共有の部品にし、`TextAssetReloadTracker` は公開の API と振る舞いを変えずにそれを使う。
+- Done(run 20261213-111843): include 1 行の解析と BOM を外す読み込みを `ShaderManager.cpp` から `Library/Core/Private/Rendering/ShaderReloadSet.{h,cpp}` へ同じ規則のまま移して両方で使う。GPU の要らない依存の収集(`CollectShaderDependencies`)と、変更されたファイルの集合から再コンパイルの対象を求める `ShaderReloadSet` を作った。`ShaderManager` に世代番号(`GetGeneration`)・`BuildReloadSet`・`ReloadShaders(const ShaderReloadSet&)` を足し、`ReloadAll` を `ReloadShader` と同じ `GetCompilerForFile` に直した。パイプラインの作り直しはしていない(`G18-GR101-SHADER-PASSES` で行う)。
+- 証拠(run 20261213-111843): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク。エラーなし、触ったファイルに警告なし(`.harness/relay/G18-GR101-CHANGE-DETECT.verify/verify-1.txt`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。新しいファイル 4 本は UTF-8 BOM + CRLF。
+- Notes: 試験は作らない決まりにより、書き込みの途中で通知しないこと・rename の検出と同じ内容の touch の無視・`Common/*.glsl` の依存の取りこぼしが無いことは、機械では確かめていない(ビルドとコードを読むことで確かめた)。`ReloadAll`・`ReloadShaders` と `FileChangeWatcher` の呼び出し元はまだ無く、画面に出る変化は無い。
+- Next: なし(この項目は完了)。後ろの `G18-GR101-SHADER-PASSES`・`G18-GR98-COROUTINES`・`G18-GR99-TUNING` がこの部品を使う。
+- U4 差し戻しの直し: 同じ大きさ・更新時刻での rename の置き換えと、書き込み中の読み取りを FileChangeWatcher で見逃さない: 着地(直し 0 回)
+- U5 差し戻しの直し: 依存の収集に失敗したシェーダーを、関係のない変更で再コンパイルの対象に入れない: 着地(直し 0 回)
+- Done(run 20261213-111843・反復 3): 評価の差し戻しの 3 件と英語のコメントを直した。`FileChangeWatcher` の観測にファイル ID(ボリュームのシリアル番号とファイル番号)と変更時刻(ChangeTime)を足して篩いでも比べ、同じ大きさ・更新時刻のファイルへの rename の置き換えでも内容を読み直す(通知するかどうかは今までどおり内容で決める)。ハッシュは書き込みの共有を許さずに開き、ほかのプロセスが書き込みで開いている間(共有違反)は通知を保留する。ハッシュに使った大きさ・ID はそのハンドルから取り、読んだ後のパスの観測と一致したときだけ採る。`ShaderManager` のキャッシュに前回正常に集めた依存を持たせ(読み込みと再コンパイルの試みで収集に成功したら更新)、`ShaderReloadSet::Build` は今回判明した依存と前回の依存のどちらかが変更ファイルに当たるシェーダーだけを対象にする。依存の収集の失敗は `GetDependencyErrors` に記録するだけで、それだけでは対象に入れない。
+- 証拠(run 20261213-111843・反復 3): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク。`FileChangeWatcher.cpp`・`ShaderManager.cpp`・`ShaderReloadSet.cpp` がコンパイルされ、エラーなし、触ったファイルに警告なし(`.harness/relay/G18-GR101-CHANGE-DETECT.verify/verify-1.txt`)。
+- Notes: 既知の限界。ほかのプロセスが書き込みのアクセスで開いたままにしているファイルは、閉じるまで通知されない。ハッシュを読む短い間は、そのファイルを書き込みで開こうとしたエディタが共有違反になりうる。ファイル番号は 64 ビットの `nFileIndex` なので、ReFS のように 64 ビットで一意にならない環境では ID の比較が効かないことがある(大きさ・更新時刻・変更時刻の比較は効く)。試験は作らない決まりにより、これらの振る舞いはビルドとコードを読むことで確かめた。
+- Next: なし(この項目は完了)。後ろの `G18-GR101-SHADER-PASSES`・`G18-GR98-COROUTINES`・`G18-GR99-TUNING` がこの部品を使う。
+- Done(run 20261213-101502): 作業単位はすべて着地済み。統合ブランチ `feature/scene-launcher`(clang-cl でビルドするための修正を含む)を取り込んだ上で、仕上げの確かめを回し直した。
+- 証拠(run 20261213-101502): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク(clang-cl 22・Ninja)。`TextAssetReloadTracker.cpp`・`FileChangeWatcher.cpp`・`ShaderReloadSet.cpp`・`ShaderManager.cpp` がコンパイルされ、エラーの行 0(`.harness/relay/G18-GR101-CHANGE-DETECT.verify/verify-1.txt`)。触ったファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- Next: なし(この項目は完了)。後ろの `G18-GR101-SHADER-PASSES`・`G18-GR98-COROUTINES`・`G18-GR99-TUNING` がこの部品を使う。
+- Notes: 画面に出る変化は無い(`FileChangeWatcher`・`ReloadShaders` の呼び出し元はまだ無い)。撮影・計測の確かめは回さない決まり。
+- U6 差し戻しの直し: .slang の include の依存と、ASCII 以外の大文字小文字の違いを再コンパイルの対象の照合で取りこぼさない: 着地(直し 0 回)
+- Done(run 20261213-101502・反復 2): 評価の差し戻しの 2 件を直した。`CollectShaderDependencies` は `.slang` でも GLSL と同じ規則で `#include` を再帰でたどる(Slang の `import` は扱わない。今の規則で読めない `#include` は依存のエラーとして記録するだけ)。再コンパイルの対象の照合に使うパスのキーは、Windows では UTF-8 を UTF-16 に変えてから絶対パス化・正規化し、`CharUpperBuffW` で大文字にそろえる(`FileChangeWatcher` と同じ方法。ASCII 以外の大文字小文字の違いも同じファイルとして扱い、日本語などを含むパスもコードページの変換を通さない)。UTF-8 として不正なパスだけは従来の ASCII の折り畳みに戻す。
+- 証拠(run 20261213-101502・反復 2): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク。`ShaderReloadSet.cpp` がコンパイルされ、エラーの行 0(`.harness/relay/G18-GR101-CHANGE-DETECT.verify/verify-1.txt`)。`ShaderReloadSet.cpp` の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(44 行追加・8 行削除)、BOM は保持。
+- Next: なし(この項目は完了)。後ろの `G18-GR101-SHADER-PASSES`・`G18-GR98-COROUTINES`・`G18-GR99-TUNING` がこの部品を使う。
+- Notes: `.slang` の `#include` は依存の収集では `shaderDirectory` からの相対パスとしてたどるが、コンパイルは今までどおり Slang に本体だけを渡すので、Slang 側の include の解決とは一致しない場合がある(今ある `.slang` は `neural_material_decode.slang` だけで、`#include` を含まない)。試験は作らない決まりにより、照合の振る舞いはビルドとコードを読むことで確かめた。

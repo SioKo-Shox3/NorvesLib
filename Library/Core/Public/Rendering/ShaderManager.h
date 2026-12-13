@@ -18,6 +18,8 @@ namespace NorvesLib::RHI
 namespace NorvesLib::Core::Rendering
 {
 
+    class ShaderReloadSet;
+
     /**
      * @brief シェーダーマネージャー
      *
@@ -32,6 +34,8 @@ namespace NorvesLib::Core::Rendering
      * シェーダーキャッシュ:
      * - 同一のシェーダーファイルは初回コンパイル後キャッシュされます
      * - ReloadAll() で全シェーダーを強制再コンパイルできます
+     * - BuildReloadSet() で include の依存から対象を求め、ReloadShaders() で再コンパイルできます
+     * - 1 回のリロードで 1 件以上を差し替えると、GetGeneration() の値が 1 増えます
      *
      * 使用例:
      * ```cpp
@@ -101,6 +105,15 @@ namespace NorvesLib::Core::Rendering
          */
         bool ReloadShader(const String &filename);
 
+        /** @brief 変更されたファイルに依存するキャッシュ内のシェーダーを集める。 */
+        void BuildReloadSet(Span<const String> changedFiles, ShaderReloadSet &outSet) const;
+
+        /** @brief 指定したシェーダーだけを再コンパイルし、差し替えた件数を返す。 */
+        uint32_t ReloadShaders(const ShaderReloadSet &set);
+
+        /** @brief 1 件以上のシェーダーを差し替えたリロードの回数を返す。 */
+        uint64_t GetGeneration() const { return m_Generation; }
+
         /**
          * @brief シェーダーキャッシュをクリア
          */
@@ -124,7 +137,12 @@ namespace NorvesLib::Core::Rendering
             RHI::ShaderStage Stage;
             String EntryPoint;
             String Filename;
+            VariableArray<String> Dependencies; // 前回すべて収集できた本体と include 先のパス
         };
+
+        /** @brief set が空ポインタなら全件を対象にする。 */
+        uint32_t ReloadCachedShaders(const ShaderReloadSet *set);
+        bool ReloadCachedShader(CachedShader &cached);
 
         /** @brief フルパスを構築 */
         String BuildFullPath(const String &filename) const;
@@ -140,6 +158,7 @@ namespace NorvesLib::Core::Rendering
         RHI::ShaderCompilerPtr m_Compiler;      // GLSL用（shaderc）
         RHI::ShaderCompilerPtr m_SlangCompiler; // Slang用（Neural Shaders）
         UnorderedMap<Identity, CachedShader, Identity::Hasher> m_Cache;
+        uint64_t m_Generation = 0;
         bool m_bInitialized = false;
     };
 
