@@ -4439,6 +4439,7 @@ namespace Game
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
             engine->GetEnvironment().SetPresetLocation(ResolveEnvironmentPresetRoot());
+            engine->GetTuningRegistry().SetDirectory(NorvesLib::Core::GEngine.GetRuntimePaths().ResolveAssetPath("Assets/Tuning"));
             // RenderWorld の設定はシーン切り替えを通して保持される。
             if (s_bSkyOcclusion)
             {
@@ -5339,6 +5340,7 @@ namespace Game
         // ゲームの更新前に主カメラを控え、外部からの書き込みを検知する。
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
+            engine->GetTuningRegistry().Poll(deltaTime);
             if (auto* cinematic = NorvesLib::Modules::Cinematic::FindCinematicModule(NorvesLib::Core::Module::GetModuleRegistry()))
                 cinematic->GetCameraDirector().BeginFrame(engine->GetRenderWorld());
         }
