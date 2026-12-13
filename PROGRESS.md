@@ -13951,5 +13951,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done(run 20261130-155224): 盤面の再開(評価者の枠切れで作業中に戻った)を受け、作業単位 U1〜U8 が全部着地済みで、書き換えた done-when の box の規則(2 本の固有値が近い組は断面を 0〜89° の 1° 刻みで回して投影面積が最小の向き、3 本とも近いときは固有軸の箱と軸平行の箱の体積の小さい方、同じなら軸平行)と寸法の下限(0 への退化のときだけ)が `Tools/AssetCook/CollisionFitter.cpp` の `RefinePcaBoxAxes`・`FitBox`・`FitOrientedBox` にあることを確かめた。コードの変更はない。
 - 証拠(run 20261130-155224): 最後の単位の確かめ `iter1-G17-GR81-FIT-CORE-U8-verify.txt`(run 20261130-120254)で `cmake --build build --config Debug --target AssetCook -- /m:1` が終了コード 0、`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。verify の ctest の行は試験を作らない決まりにより回していない。
 - Next: なし(この項目は完了)。
+## G18-GR101-CHANGE-DETECT(書き込みの落ち着きを待つファイル変更の監視と、シェーダーの include の依存から再コンパイルの対象を求める部品)
+
 - U3 書き込みの落ち着きを待つファイル変更の監視 FileChangeWatcher と、TextAssetReloadTracker との判定の共有(U1 の切り直し): 着地(直し 0 回)
 - U2 シェーダーの include の依存から再コンパイルの対象を求める ShaderReloadSet と、ShaderManager の世代番号・ReloadAll のコンパイラの選び方: 着地(直し 0 回)
+- Done(run 20261213-111843): `FileChangeWatcher`(`Library/Core/Public/Asset/FileChangeWatcher.h`・`Private/Asset/FileChangeWatcher.cpp`)を足した。ファイル、またはディレクトリと拡張子の絞り込みを 0.25 秒ごとに見て、大きさと内容のハッシュが連続 2 回のポーリングで変わらないときだけ 1 回通知する。普段は大きさ・更新時刻で篩い、変わったときと落ち着きを待つ間だけハッシュを取る。同じ内容の touch は通知しない。監視は `NORVES_ENABLE_STATS` のビルドだけ有効。内容のハッシュとポーリングの間隔の判定は共有の部品にし、`TextAssetReloadTracker` は公開の API と振る舞いを変えずにそれを使う。
+- Done(run 20261213-111843): include 1 行の解析と BOM を外す読み込みを `ShaderManager.cpp` から `Library/Core/Private/Rendering/ShaderReloadSet.{h,cpp}` へ同じ規則のまま移して両方で使う。GPU の要らない依存の収集(`CollectShaderDependencies`)と、変更されたファイルの集合から再コンパイルの対象を求める `ShaderReloadSet` を作った。`ShaderManager` に世代番号(`GetGeneration`)・`BuildReloadSet`・`ReloadShaders(const ShaderReloadSet&)` を足し、`ReloadAll` を `ReloadShader` と同じ `GetCompilerForFile` に直した。パイプラインの作り直しはしていない(`G18-GR101-SHADER-PASSES` で行う)。
+- 証拠(run 20261213-111843): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク。エラーなし、触ったファイルに警告なし(`.harness/relay/G18-GR101-CHANGE-DETECT.verify/verify-1.txt`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。新しいファイル 4 本は UTF-8 BOM + CRLF。
+- Notes: 試験は作らない決まりにより、書き込みの途中で通知しないこと・rename の検出と同じ内容の touch の無視・`Common/*.glsl` の依存の取りこぼしが無いことは、機械では確かめていない(ビルドとコードを読むことで確かめた)。`ReloadAll`・`ReloadShaders` と `FileChangeWatcher` の呼び出し元はまだ無く、画面に出る変化は無い。
+- Next: なし(この項目は完了)。後ろの `G18-GR101-SHADER-PASSES`・`G18-GR98-COROUTINES`・`G18-GR99-TUNING` がこの部品を使う。
