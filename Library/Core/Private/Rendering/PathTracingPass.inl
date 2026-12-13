@@ -516,7 +516,7 @@ namespace NorvesLib::Core::Rendering
                capabilities.bSampledImageArrayNonUniformIndexing;
     }
 
-    bool PathTracingPass::TryCreatePipeline(ViewRenderContext& context, bool bUpdateAfterBind)
+    bool PathTracingPass::TryCreatePipeline(const ViewRenderContext& context, bool bUpdateAfterBind)
     {
         const auto closestHitShader = context.ShaderMgr->LoadShader(
             bUpdateAfterBind ? "PathTracing/PathTracingClosestHitUpdateAfterBind.glsl"
@@ -571,6 +571,33 @@ namespace NorvesLib::Core::Rendering
         m_ClosestHitShader = closestHitShader;
         m_AnyHitShader = anyHitShader;
         m_UpdateAfterBindLayout = std::move(layout);
+        return true;
+    }
+
+    bool PathTracingPass::SwitchMaterialTableToFallback(const ViewRenderContext& context)
+    {
+        try
+        {
+            if (!context.Device || !context.ShaderMgr || !TryCreatePipeline(context, false))
+            {
+                return false;
+            }
+        }
+        catch (...)
+        {
+            return false;
+        }
+
+        // どの履歴の枠にも、印なしのパイプラインと互換性のないセットを残さない。
+        for (History& history : m_Histories)
+        {
+            for (FrameResources& slot : history.FrameSlots)
+            {
+                slot.DescriptorSet.reset();
+            }
+        }
+        NORVES_LOG_WARNING("PathTracingPass",
+                           "パストレーサーの材質テクスチャ表に印付きの記述子セットを用意できないため、256 枠の構成に切り替えます");
         return true;
     }
 
@@ -744,7 +771,6 @@ namespace NorvesLib::Core::Rendering
         m_Histories.clear();
         m_Pipeline.reset();
         m_UpdateAfterBindLayout.reset();
-        m_bDescriptorBorrowFailureReported = false;
         m_RayGenerationShader.reset();
         m_MissShader.reset();
         m_ClosestHitShader.reset();
@@ -835,11 +861,24 @@ namespace NorvesLib::Core::Rendering
         return history;
     }
 
+    RHI::DescriptorSetPtr PathTracingPass::TryCreateFrameDescriptorSet(const ViewRenderContext& context) const
+    {
+        RHI::FrameResourceProtectedCreationScope protectedCreation;
+        try
+        {
+            return m_UpdateAfterBindLayout
+                ? context.Device->CreateDescriptorSet(m_UpdateAfterBindLayout->GetDesc())
+                : context.Device->CreateDescriptorSet(CreatePathTracingDescriptorSetDesc());
+        }
+        catch (...)
+        {
+            return {};
+        }
+    }
+
     PathTracingPass::FrameResources* PathTracingPass::FindOrCreateFrameResources(
         const ViewRenderContext& context, History& history)
     {
-        // 飛行中のフレームの番号で引く枠の資源なので、守られていない上書きの見張りへ「守られている」と登録する
-        RHI::FrameResourceProtectedCreationScope protectedCreation;
         FrameResources* frameResources = nullptr;
         for (FrameResources& entry : history.FrameSlots)
         {
@@ -858,6 +897,7 @@ namespace NorvesLib::Core::Rendering
         }
         if (!frameResources->ParametersBuffer)
         {
+            RHI::FrameResourceProtectedCreationScope protectedCreation;
             RHI::BufferDesc desc(sizeof(PathTracingParameters),
                                  RHI::ResourceUsage::ConstantBuffer, true,
                                  "PathTracing.Parameters");
@@ -866,9 +906,12 @@ namespace NorvesLib::Core::Rendering
         const bool bBorrowSet = m_UpdateAfterBindLayout && context.FrameResources;
         if (!bBorrowSet && !frameResources->DescriptorSet)
         {
-            frameResources->DescriptorSet = m_UpdateAfterBindLayout
-                ? context.Device->CreateDescriptorSet(m_UpdateAfterBindLayout->GetDesc())
-                : context.Device->CreateDescriptorSet(CreatePathTracingDescriptorSetDesc());
+            frameResources->DescriptorSet = TryCreateFrameDescriptorSet(context);
+            if (!frameResources->DescriptorSet && m_UpdateAfterBindLayout &&
+                SwitchMaterialTableToFallback(context))
+            {
+                frameResources->DescriptorSet = TryCreateFrameDescriptorSet(context);
+            }
         }
         return frameResources->ParametersBuffer && (bBorrowSet || frameResources->DescriptorSet)
                    ? frameResources
@@ -1386,6 +1429,46 @@ namespace NorvesLib::Core::Rendering
             history.TextureStates[0] = RHI::ResourceState::ShaderResource;
             history.TextureStates[1] = RHI::ResourceState::ShaderResource;
         };
+        RHI::DescriptorSetPtr descriptorSet = frameResources.DescriptorSet;
+        if (m_UpdateAfterBindLayout && context.FrameResources)
+        {
+            try
+            {
+                descriptorSet = context.FrameResources->AllocateDescriptorSet(m_UpdateAfterBindLayout).Set;
+            }
+            catch (...)
+            {
+                descriptorSet.reset();
+            }
+            if (!descriptorSet)
+            {
+                if (!SwitchMaterialTableToFallback(context))
+                {
+                    restoreTextureStates();
+                    return;
+                }
+                frameResources.DescriptorSet = TryCreateFrameDescriptorSet(context);
+                descriptorSet = frameResources.DescriptorSet;
+                // 宣言時の番号を 256 枠で振り直し、カメラ標本を選ぶ前に累積を判定する。
+                if (!descriptorSet || !PrepareInstances(context, frameResources))
+                {
+                    restoreTextureStates();
+                    return;
+                }
+                m_BoundMaterialTextureCount = static_cast<uint32_t>(frameResources.MaterialTextures.size());
+                if (history.SampleCount > 0u &&
+                    history.MaterialTextureSignature != m_DeclaredMaterialTextureSignature)
+                {
+                    history.ResetAccumulation();
+                }
+            }
+        }
+        if (!descriptorSet)
+        {
+            restoreTextureStates();
+            return;
+        }
+
         // 空の有効性が変わった累積は捨てる。カメラ標本の添字を決める前に判定する。
         const SkyAtmosphereParameters sky = SanitizeSkyAtmosphereParameters(
             context.SnapshotScene ? context.SnapshotScene->SkyAtmosphere :
@@ -1495,29 +1578,6 @@ namespace NorvesLib::Core::Rendering
         parameters.SampleState[3] = static_cast<uint32_t>(m_TransportScope);
         frameResources.ParametersBuffer->Update(&parameters, sizeof(parameters));
 
-        RHI::DescriptorSetPtr descriptorSet = frameResources.DescriptorSet;
-        if (m_UpdateAfterBindLayout && context.FrameResources)
-        {
-            try
-            {
-                descriptorSet = context.FrameResources->AllocateDescriptorSet(m_UpdateAfterBindLayout).Set;
-            }
-            catch (...)
-            {
-                descriptorSet.reset();
-            }
-            if (!descriptorSet && !m_bDescriptorBorrowFailureReported)
-            {
-                NORVES_LOG_WARNING("PathTracingPass",
-                                   "記述子セットを借りられないため、このフレームのパストレーシングを省きます");
-                m_bDescriptorBorrowFailureReported = true;
-            }
-        }
-        if (!descriptorSet)
-        {
-            restoreTextureStates();
-            return;
-        }
         RHI::AccelerationStructurePtr topLevel =
             context.SnapshotRayTracingScene->TopLevel;
         if (cameraSample.ShutterTime < 1.0f)

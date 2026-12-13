@@ -252,7 +252,9 @@ namespace NorvesLib::Core::Rendering
             }
         };
 
-        bool TryCreatePipeline(ViewRenderContext& context, bool bUpdateAfterBind);
+        bool TryCreatePipeline(const ViewRenderContext& context, bool bUpdateAfterBind);
+        bool SwitchMaterialTableToFallback(const ViewRenderContext& context);
+        RHI::DescriptorSetPtr TryCreateFrameDescriptorSet(const ViewRenderContext& context) const;
         History* FindOrCreateHistory(const ViewRenderContext& context, uint32_t width, uint32_t height);
         FrameResources* FindOrCreateFrameResources(const ViewRenderContext& context,
                                                   History& history);
@@ -265,7 +267,6 @@ namespace NorvesLib::Core::Rendering
         RHI::PipelinePtr m_Pipeline;
         // 印付きのパイプラインを作れたときだけ保持する。
         RHI::DescriptorSetLayoutPtr m_UpdateAfterBindLayout;
-        bool m_bDescriptorBorrowFailureReported = false;
         RHI::ShaderPtr m_RayGenerationShader;
         RHI::ShaderPtr m_MissShader;
         RHI::ShaderPtr m_ClosestHitShader;
