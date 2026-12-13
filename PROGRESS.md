@@ -15262,7 +15262,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 既知の限界: 前の節の「印付きのセットでは同じテクスチャを束縛し直しても記述子を書き直さない」は解消した。比べるのは `Update()` のときで、`Update()` は束縛の呼び出しがあったときだけ走るので、束縛し直さずに画像のレイアウトだけが後から変わった場合は書き直さない。テクスチャが内部で image view を作り直して同じハンドルの値が返った場合は、値の比較では拾えない。範囲外として残したもの: 印付きのセットの単独作成の pool の `count * 10` の桁あふれ、印付きで `count==1` の binding の要素ごとの書き込み、GPU での動作の確かめ。
 - 人が見るときの見どころ: この項目だけでは見た目は変わらない。使い手の G18-GR104-MASKED-ANYHIT ができたら、切り抜きの材質(葉・草)の光線の当たりで、アルファの抜けが効いていること。
 - Next: G18-GR104-MASKED-ANYHIT に `after: G18-GR104-RHI-UAB-ARRAY` を足して todo に戻す(判断役の決定 `blocked/resolved/G18-GR104-MASKED-ANYHIT.md` のとおり)。
-- Notes: 要起票: `FrameResourceWriteTracker::OnDescriptorWrite`(`FrameResourceWriteTracker.h`)が、update-after-bind の印付きのセットへの束縛後の書き込み(と書き込み 0 件の `Update()`)を `DescriptorBoundSameFrame`・`PreviousFrame` と誤って報告する(`NORVES_FRAME_RESOURCE_WRITE_TRACKING` が有効なビルドで、セットを束縛した同じフレームに `Update()` すると `ReportLocked` の警告が出る。コードを読んでたどったもの)。G18-GR104-MASKED-ANYHIT で使い始める前に、印付き binding への書き込みを見張りから外す。
+- Notes: 済み（G18-GR104-MASKED-ANYHIT で対応）: `FrameResourceWriteTracker::OnDescriptorWrite`(`FrameResourceWriteTracker.h`)が、update-after-bind の印付きのセットへの束縛後の書き込み(と書き込み 0 件の `Update()`)を `DescriptorBoundSameFrame`・`PreviousFrame` と誤って報告する(`NORVES_FRAME_RESOURCE_WRITE_TRACKING` が有効なビルドで、セットを束縛した同じフレームに `Update()` すると `ReportLocked` の警告が出る。コードを読んでたどったもの)。G18-GR104-MASKED-ANYHIT で使い始める前に、印付き binding への書き込みを見張りから外す。
 - U6 印付きのセットは前の Update の後に設定したスロットだけを、スロットごとの最後に書けた値と比べる: 着地(直し 0 回)
 
 ## G18-GR104-RHI-UAB-ARRAY の差し戻しの直し 3(2026-12-05、run 20261205-171955 の反復 2、完了)
@@ -15736,7 +15736,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 ## G18-GR104-MASKED-ANYHIT（2026-12-04、run 20261204-062502 の反復 4、前提の項目の起票待ち）
 - Notes: 判断役は (A) を採った。RHI に update-after-bind・partially bound の CombinedImageSampler 配列を足し、切り抜きの表（1024 枠）とパストレーサーの材質の表（256 枠）をそれに載せる。RHI の変更は前提の項目 `G18-GR104-RHI-UAB-ARRAY` に分け、この項目の `after:` に置く。その項目は TASKS.md（このブランチ・統合ブランチとも）にまだ無い。一覧に無い id を `after:` に書くとランナーが一覧の不整合として回さなくなるので、前提の項目ができるまで止める。前提の項目ができたら `after:` に足して `todo` に戻す。
-- Notes: 要起票: G18-GR104-RHI-UAB-ARRAY — RHI に update-after-bind・partially bound の CombinedImageSampler 配列を足す（G18-GR104-MASKED-ANYHIT の前提。判断役の判断 (A)）。done-when: (1) `DescriptorBinding` に印を足し、印の付いた binding だけ layout の binding flags に `UPDATE_AFTER_BIND | PARTIALLY_BOUND`、set layout に `UPDATE_AFTER_BIND_POOL` を付け、プール 2 か所（通常の作成と `VulkanFrameDescriptorAllocator`）を `UPDATE_AFTER_BIND` で作り、`VulkanPipeline.cpp` の set layout にも同じ印を通す。(2) 印の付いた binding は 1024 要素の上限を外し、`IsWithinDescriptorArrayLimits` で `maxPerStageDescriptorUpdateAfterBind*`・`maxDescriptorSetUpdateAfterBind*` の上限で数える（印の無いセットの数え方は変えない）。(3) `VulkanDevice.cpp` で `descriptorBindingSampledImageUpdateAfterBind`・`descriptorBindingPartiallyBound` を問い合わせて対応していれば有効にし、`DeviceCapabilities.h` に可否と要素数の上限を出す。対応していない装置では印の付いた作成を失敗にし、呼び手は従来の構成へ戻る。(4) 動的な uniform・storage buffer を同じセットに置けない VUID を守る（必要なら表を独立したセットに分けられる形にする）。(5) 印の無い binding の作り方は変えない。verify: `cmake --build build --config Debug --target RHIRayTracingApiContractTest Game -- /m:1`。paths: `Library/Core/Public/RHI/IDescriptorSet.h`・`Library/Core/Public/RHI/DeviceCapabilities.h`・`Library/Core/Private/RHI/Vulkan/VulkanDevice.cpp`（必要なら `.h` も）・`VulkanDescriptorSet.h`・`VulkanDescriptorSet.cpp`・`VulkanPipeline.cpp`・`TASKS.md`・`PROGRESS.md`。危険地帯なので評価者を通す。`G5-GR28-DRAW-INDIRECT-P1`（todo）と `DeviceCapabilities.h`・`VulkanDevice.cpp` が重なるので同時に走らせない。
+- Notes: 済み（起票され、2026-12-05 に完了）: G18-GR104-RHI-UAB-ARRAY — RHI に update-after-bind・partially bound の CombinedImageSampler 配列を足す（G18-GR104-MASKED-ANYHIT の前提。判断役の判断 (A)）。done-when: (1) `DescriptorBinding` に印を足し、印の付いた binding だけ layout の binding flags に `UPDATE_AFTER_BIND | PARTIALLY_BOUND`、set layout に `UPDATE_AFTER_BIND_POOL` を付け、プール 2 か所（通常の作成と `VulkanFrameDescriptorAllocator`）を `UPDATE_AFTER_BIND` で作り、`VulkanPipeline.cpp` の set layout にも同じ印を通す。(2) 印の付いた binding は 1024 要素の上限を外し、`IsWithinDescriptorArrayLimits` で `maxPerStageDescriptorUpdateAfterBind*`・`maxDescriptorSetUpdateAfterBind*` の上限で数える（印の無いセットの数え方は変えない）。(3) `VulkanDevice.cpp` で `descriptorBindingSampledImageUpdateAfterBind`・`descriptorBindingPartiallyBound` を問い合わせて対応していれば有効にし、`DeviceCapabilities.h` に可否と要素数の上限を出す。対応していない装置では印の付いた作成を失敗にし、呼び手は従来の構成へ戻る。(4) 動的な uniform・storage buffer を同じセットに置けない VUID を守る（必要なら表を独立したセットに分けられる形にする）。(5) 印の無い binding の作り方は変えない。verify: `cmake --build build --config Debug --target RHIRayTracingApiContractTest Game -- /m:1`。paths: `Library/Core/Public/RHI/IDescriptorSet.h`・`Library/Core/Public/RHI/DeviceCapabilities.h`・`Library/Core/Private/RHI/Vulkan/VulkanDevice.cpp`（必要なら `.h` も）・`VulkanDescriptorSet.h`・`VulkanDescriptorSet.cpp`・`VulkanPipeline.cpp`・`TASKS.md`・`PROGRESS.md`。危険地帯なので評価者を通す。`G5-GR28-DRAW-INDIRECT-P1`（todo）と `DeviceCapabilities.h`・`VulkanDevice.cpp` が重なるので同時に走らせない。
 - U18 切り抜きの表に印付きの容量・部分の束縛・能力の判定を足す: 着地(直し 0 回)
 - U19 見張りが印付きのセットの束縛後の書き込みと書き込み 0 件の Update を報告しないようにする: 着地(直し 0 回)
 - U21 RTGI の切り抜きの表を印付きの binding に載せる: 着地(直し 0 回)
@@ -15744,3 +15744,23 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U20 RT の影の切り抜きの表を印付きの binding に載せる: 着地(直し 1 回)
 - U23 パストレーサーの材質のテクスチャの表を印付きの binding に載せる: 着地(直し 0 回)
 - U24 移行用の古い名前を消し、全体を確かめる: 着地(直し 0 回)
+
+## G18-GR104-MASKED-ANYHIT（2026-12-13、run 20261213-112441、判断で再開・完了）
+- Done: 判断役の判断 (A) の続きとして、2 つのテクスチャの表を `DescriptorBinding::bUpdateAfterBind` の印付きの binding に載せた。
+  - RT の影・RTGI・DDGI が共有する切り抜きの表（`RayTracingAlphaClipTable.h`）は、容量を印付き 16384・印なし 1024 の 2 つにした。どちらを使うかは、同じレイアウトのほかの記述子も含めて装置の update-after-bind の上限（`DeviceCapabilities::DescriptorUpdateAfterBind`）に収まるか（`CanUseUpdateAfterBindTextureArray`）で決める。
+  - シェーダーは本体を共通にし、従来（1024）と印付き（16384）の 2 つの入口を持たせた。RT の影は `RayTracingShadowAnyHitUpdateAfterBind.glsl`、RTGI は `DiffuseIndirectAlphaClipUpdateAfterBind.comp`、DDGI は `ProbeRadianceAlphaClipUpdateAfterBind.comp`・`ProbeIrradianceUpdateAlphaClipUpdateAfterBind.comp`。
+  - パストレーサーの材質のテクスチャの表は、印付き 16384・印なし 256 にした。closest-hit・any-hit の本体を `*Main.glsl` へ移し、従来と印付きの入口から読む。表の重複の検索は連想配列にした。
+  - 印付きの構成では、記述子セットを毎フレーム、フレームの持ち主から借り、表にある要素だけを書く（部分束縛。毎フレーム全部の要素は書き直さない）。印なしの構成は、従来どおり表の外を 0 番の白で埋める。
+  - 開発ビルドの見張り `FrameResourceWriteTracker` は、印付きのセットの `Update()` を書いた後に知らせ、書いた数が 0 件なら知らせない。書いた記述子が全部印付きの binding なら、同じフレームの束縛後の書き込みとして報告しない。印なしのセットの見張りの呼び方と順番は変えていない。
+  - 移行のために残した古い名前（`RayTracingAlphaTextureCapacity`・4 引数の `RayTracingAlphaTextureBindings::Bind`）を消した。呼び手は 0 件。
+- 確かめ:
+  - `cmake --build build --config Debug --target Game -- /m:1` が exit 0・エラー 0 件で、`Game.exe` までリンクした（`.harness/relay/G18-GR104-MASKED-ANYHIT.verify/verify-1.txt`）。
+  - 光線のシェーダー 20 本を通常と sparse の 2 構成で glslc にかけ、`SHADER_CHECK checked=40 failures=0`。20 本は RT の影の rgen・rchit・rmiss・rahit（従来・印付き）、パストレーサーの rgen・rmiss・rchit（従来・印付き）・rahit（従来・印付き）、RTGI の comp 3 本（従来・切り抜き・印付きの切り抜き）、DDGI の comp 6 本（探査と照度の更新の、それぞれ従来・切り抜き・印付きの切り抜き）。
+  - spirv-dis で配列の長さを見た（30 通り合格）。印付きの入口 6 本は 16384、印なしの切り抜きは 1024、パストレーサーは 256。従来の構成の `DiffuseIndirect.comp`・`ProbeRadiance.comp`・`ProbeIrradianceUpdate.comp` には NonUniform の能力が無い。
+  - 各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。
+- 人が見るときの見どころ: 既定のシーン（Rendering3DTest・荒野・ランチャーの各シーン）は切り抜きの材質を使わないので、RT の影・RTGI・DDGI は従来の構成で撃ち、見た目は変わらない想定。glTF の alphaMode MASK の葉や穴あき板を置いた場面で、RT の影・RTGI・DDGI・パストレーサーの画で穴から光が抜けること。update-after-bind に対応する装置では、異なる切り抜きのテクスチャが 1024 枚を超える場面でも穴が塞がらないこと。
+- Next: G18-GR104-CHECK（GPU の上での切り抜きの当たりと、穴あき板の影・間接光の golden の差の再承認）。
+- Notes: 既知の限界: `DescriptorUpdateAfterBind.bSupported` が偽の装置、上限に収まらない装置、印付きの構成の作成に失敗したときは、印の無い従来の構成（切り抜き 1024 枠・パストレーサー 256 枠）へ戻る。そのときは、1 フレームで異なる切り抜きのテクスチャが 1024 枚（白を除いて 1023 枚）を、パストレーサーの材質のテクスチャが 256 枠を超えると、超えた分の材質は当たりとして数える（穴が塞がる）。印付きの構成でも、16384 枠を超えた分は同じ扱い。
+- Notes: パストレーサーは、初期化の後に印付きのセットを借りられなかったフレームでは、1 回だけ警告してそのフレームの描画を省き、次のフレームでまた借りる。
+- Notes: DDGI のインスタンスの行は、基準では C++ が 112 byte、シェーダーが 128 byte で食い違っていた（2 本目以降のインスタンスを読み違える、前からの不具合）。この項目で 144 byte にそろえたので、切り抜きの無い場面でも DDGI の結果は変わる。G18-GR104-CHECK で見るときの前提。
+- Notes: 試験は作らない・回さない決まり（絶対規則 11）により、試験は作らず ctest も回していない。撮影・GPU の計測の確かめも回さない決まりなので、G18-GR104-CHECK に回す。
