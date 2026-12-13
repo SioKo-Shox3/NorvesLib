@@ -1,0 +1,255 @@
+﻿// 起動引数に従って入力の記録・再生と状態の記録を開始し、フレーム番号と入力時刻をそろえる。
+#include "Input/InputReplaySession.h"
+#include "Engine/ApplicationProcessor.h"
+#include "Logging/LogMacros.h"
+#include "Platform/PlatformFile.h"
+#include "Platform/PlatformProcess.h"
+#include <algorithm>
+#include <filesystem>
+#include <system_error>
+
+namespace NorvesLib::Core::Input
+{
+    namespace
+    {
+        // 実行ファイルの大きさと更新時刻が両方取れたときだけ、ビルドの識別に使う。
+        bool ReadBuildId(uint64_t& fileSize, uint64_t& writeTime)
+        {
+            const auto executable = Platform::GetExecutablePath();
+            Container::WideString nativePath;
+            if (executable.empty() || Platform::ToNativePath(executable, nativePath) != 0)
+            {
+                return false;
+            }
+
+            const std::filesystem::path path(nativePath.c_str());
+            std::error_code error;
+            const auto size = std::filesystem::file_size(path, error);
+            if (error)
+            {
+                return false;
+            }
+            const auto modified = std::filesystem::last_write_time(path, error);
+            if (error)
+            {
+                return false;
+            }
+
+            fileSize = size;
+            // MS STL の file_clock は FILETIME と同じく 1601 年起点の 100 ナノ秒単位。
+            writeTime = static_cast<uint64_t>(modified.time_since_epoch().count());
+            return true;
+        }
+    } // namespace
+
+    bool InputReplayLaunchOptions::HasAny() const
+    {
+        return !RecordPath.empty() || !ReplayPath.empty() || !StateTracePath.empty() || !StateTraceEntities.empty();
+    }
+
+    bool TryParseInputReplayLaunchOption(const Container::String& argument, InputReplayLaunchOptions& options)
+    {
+        const auto parse = [&](Container::StringView prefix, Container::String& value)
+        {
+            if (Container::StringView(argument).compare(0, prefix.size(), prefix) != 0)
+            {
+                return false;
+            }
+            if (argument.size() == prefix.size())
+            {
+                LOG_WARNING("起動引数 %s の値が空なので無視します", argument.c_str());
+            }
+            else
+            {
+                value = argument.substr(prefix.size());
+            }
+            return true;
+        };
+        return parse("--input-record=", options.RecordPath) ||
+               parse("--input-replay=", options.ReplayPath) ||
+               parse("--state-trace=", options.StateTracePath) ||
+               parse("--state-trace-entities=", options.StateTraceEntities);
+    }
+
+    InputReplaySession::InputReplaySession() = default;
+    InputReplaySession::~InputReplaySession() = default;
+
+    bool InputReplaySession::LoadReplay(const Container::String& path, Container::String& outError)
+    {
+        return m_Player.Load(path, outError);
+    }
+
+    const InputReplayHeader* InputReplaySession::GetReplayHeader() const
+    {
+        return m_Player.IsLoaded() ? &m_Player.GetData().Header : nullptr;
+    }
+
+    void InputReplaySession::Configure(const InputReplayLaunchOptions& options,
+                                       const Container::VariableArray<Container::String>& arguments,
+                                       uint64_t masterSeed, bool bFixedStep, int64_t fixedStepNumeratorNanoseconds,
+                                       int64_t fixedStepDenominator)
+    {
+        m_bFixedStep = bFixedStep;
+        Container::String error;
+        // 読み込みに成功した再生を優先する。ビルドが異なっても再生は続ける。
+        if (const auto* replay = GetReplayHeader())
+        {
+            if (!options.RecordPath.empty())
+            {
+                LOG_WARNING("入力の再生を優先し、--input-record の指定を無視します");
+            }
+            uint64_t size = 0;
+            uint64_t writeTime = 0;
+            if (replay->bHasBuildId && ReadBuildId(size, writeTime) &&
+                (size != replay->BuildFileSize || writeTime != replay->BuildWriteTime))
+            {
+                LOG_WARNING("INPUT_REPLAY_BUILD_MISMATCH 記録時と実行ファイルのサイズまたは更新時刻が異なります");
+            }
+        }
+        else if (!options.RecordPath.empty())
+        {
+            InputReplayHeader header;
+            header.Version = kInputReplayFormatVersion;
+            header.bFixedStep = bFixedStep;
+            header.FixedStepNumeratorNanoseconds = fixedStepNumeratorNanoseconds;
+            header.FixedStepDenominator = fixedStepDenominator;
+            header.MasterSeed = masterSeed;
+            header.Arguments = arguments;
+            header.bHasBuildId = ReadBuildId(header.BuildFileSize, header.BuildWriteTime);
+            if (!m_Recorder.Begin(options.RecordPath, header, error))
+            {
+                LOG_ERROR("入力の記録を開始できません。%s", error.c_str());
+            }
+        }
+
+        // 状態の記録は入力の記録・再生とは独立に開く。対象が空の場合も Open が理由を返す。
+        if (!options.StateTracePath.empty() &&
+            !m_Trace.Open(options.StateTracePath, SplitStateTraceSelectors(options.StateTraceEntities), error))
+        {
+            LOG_WARNING("状態の記録を開始できません。%s", error.c_str());
+        }
+    }
+
+    void InputReplaySession::OnInputFrameBegun(InputSystem& input, Engine::ApplicationProcessor& processor, bool bStartReady)
+    {
+        if (m_Phase == EPhase::Finished)
+        {
+            return;
+        }
+        if (m_Phase == EPhase::Waiting)
+        {
+            if (!bStartReady)
+            {
+                return;
+            }
+            m_Phase = EPhase::Running;
+            input.ResetAbsoluteMouseTracking();
+            if (m_Player.IsLoaded())
+            {
+                // このフレームの先頭で返した入力時刻から、固定・可変のどちらでも経過時間を加算する。
+                m_Player.Start(input);
+                const auto& data = m_Player.GetData();
+                if (!data.Header.bFixedStep && !processor.BeginFrameDeltaReplay(data.FrameDeltaNanoseconds))
+                {
+                    LOG_WARNING("記録したフレームの経過時間が空か不正なため、経過時間を再生できません");
+                }
+            }
+            else if (m_Recorder.IsRecording())
+            {
+                // 入力を中立に戻す操作も 0 番の先頭に記録する。
+                input.SetInjectionObserver(&m_Recorder);
+                m_Recorder.BeginFrame(0);
+                input.ReleaseAll();
+            }
+            LOG_INFO("INPUT_SESSION_START replay=%d record=%d trace=%d",
+                     m_Player.IsActive(), m_Recorder.IsRecording(), m_Trace.IsOpen());
+        }
+        else
+        {
+            // 次のフレームに入った時点で、前の Tick の経過時間と入力が確定する。
+            if (m_Recorder.IsRecording() && !m_bFixedStep)
+            {
+                m_Recorder.RecordFrameDelta(m_Frame, processor.GetLastRawFrameDeltaNanoseconds());
+            }
+            ++m_Frame;
+            if (m_Recorder.IsRecording())
+            {
+                m_Recorder.BeginFrame(m_Frame);
+            }
+        }
+
+        // 0 フレームの記録も、末尾や Esc による停止と同じ手順で実測に戻す。
+        if (m_Player.IsActive() && !m_Player.InjectFrame(input, m_Frame))
+        {
+            EndReplayTiming(processor);
+        }
+    }
+
+    void InputReplaySession::EndReplayTiming(Engine::ApplicationProcessor& processor)
+    {
+        if (processor.IsFrameDeltaReplayActive())
+        {
+            processor.EndFrameDeltaReplay();
+        }
+        m_bAdjustLiveTime = true;
+    }
+
+    void InputReplaySession::OnSimulationAdvanced(World& world)
+    {
+        if (m_Phase == EPhase::Running && m_Trace.IsOpen())
+        {
+            m_Trace.WriteFrame(world, m_Frame);
+        }
+    }
+
+    void InputReplaySession::Finish(InputSystem& input, Engine::ApplicationProcessor& processor)
+    {
+        if (m_Phase == EPhase::Finished)
+        {
+            return;
+        }
+        m_Phase = EPhase::Finished;
+        if (m_Player.IsActive())
+        {
+            m_Player.Stop(input, "shutdown");
+            EndReplayTiming(processor);
+        }
+        // 書き込みに失敗して記録が停止した場合も、登録した観測者を外す。
+        if (input.GetInjectionObserver() == &m_Recorder)
+        {
+            input.SetInjectionObserver(nullptr);
+        }
+        if (m_Recorder.IsRecording())
+        {
+            // 最後に開始したフレームは Tick の完了が分からない。End でその行を捨てる。
+            m_Recorder.End(m_Frame);
+        }
+        m_Trace.Close();
+        LOG_INFO("INPUT_SESSION_END frames=%u", m_Frame);
+    }
+
+    int64_t InputReplaySession::MapInputTimeNanoseconds(int64_t steadyNanoseconds, int64_t pendingFrameDeltaNanoseconds)
+    {
+        // 再生終了後の最初の実測値で差を決め、以後は同じ差を保つ。
+        if (m_bAdjustLiveTime)
+        {
+            m_LiveOffsetNanoseconds = steadyNanoseconds < m_LastInputNanoseconds - INT64_MAX
+                ? INT64_MAX
+                : std::max<int64_t>(0, m_LastInputNanoseconds - steadyNanoseconds);
+            m_bAdjustLiveTime = false;
+        }
+
+        // 再生中は入力評価時だけ進める。大きな経過時間でも加算で時刻が逆転しないようにする。
+        const bool bReplay = m_Player.IsActive();
+        const int64_t base = bReplay ? m_LastInputNanoseconds : steadyNanoseconds;
+        const int64_t delta = bReplay ? std::max<int64_t>(0, pendingFrameDeltaNanoseconds) : m_LiveOffsetNanoseconds;
+        const int64_t time = base > INT64_MAX - delta ? INT64_MAX : base + delta;
+        m_LastInputNanoseconds = std::max(time, m_LastInputNanoseconds);
+        return m_LastInputNanoseconds;
+    }
+
+    bool InputReplaySession::IsReplayActive() const
+    {
+        return m_Player.IsActive();
+    }
+} // namespace NorvesLib::Core::Input
