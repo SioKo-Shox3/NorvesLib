@@ -399,7 +399,9 @@ namespace NorvesLib::Math
         // クォータニオンから回転行列を作成
         static MatrixType CreateFromQuaternion(const Quaternion &rotation)
         {
-            Quaternion q = VectorUtils::Normalize(rotation);
+            const float length = std::sqrt(rotation.x * rotation.x + rotation.y * rotation.y + rotation.z * rotation.z + rotation.w * rotation.w);
+            const float invLength = length > Constants::EPSILON ? 1.0f / length : 1.0f;
+            const Quaternion q(rotation.x * invLength, rotation.y * invLength, rotation.z * invLength, rotation.w * invLength);
             float xx = q.x * q.x;
             float yy = q.y * q.y;
             float zz = q.z * q.z;

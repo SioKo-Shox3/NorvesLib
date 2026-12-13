@@ -69,7 +69,12 @@ namespace NorvesLib::Core::Rendering
             uint32_t PeakRequests = 0;
         };
 
-        explicit GeometryPageRequestRing(Container::TSharedPtr<RHI::IDevice> device, const Config &config = Config())
+        explicit GeometryPageRequestRing(Container::TSharedPtr<RHI::IDevice> device)
+            : GeometryPageRequestRing(std::move(device), Config())
+        {
+        }
+
+        GeometryPageRequestRing(Container::TSharedPtr<RHI::IDevice> device, const Config &config)
             : m_Device(std::move(device)), m_Config(config)
         {
         }
