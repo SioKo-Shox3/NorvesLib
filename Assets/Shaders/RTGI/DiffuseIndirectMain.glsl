@@ -49,7 +49,7 @@ struct RTGIInstanceData
     uint64_t indexAddress;
     vec4 baseColor;
     vec4 emissiveChromaticityAndLuminance;
-    uvec4 geometry; // x=stride、y=vertex count、z=index count、w=custom index
+    uvec4 geometry; // x=頂点の間隔（バイト）、y=頂点数、z=添字数、w=インスタンスの番号（customIndex）
     vec4 transform0;
     vec4 transform1;
     vec4 transform2;
