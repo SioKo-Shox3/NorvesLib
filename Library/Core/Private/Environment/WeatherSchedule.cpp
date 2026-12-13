@@ -499,6 +499,12 @@ namespace NorvesLib::Core::Environment
     bool LoadWeatherPresets(const Container::String& rootDirectory, const WeatherScheduleSettings& settings,
                             Container::VariableArray<EnvironmentTarget>& outPresets, Container::String* pOutError)
     {
+        return LoadWeatherPresetsFrom(EnvironmentDataLocation(rootDirectory), settings, outPresets, pOutError);
+    }
+
+    bool LoadWeatherPresetsFrom(const EnvironmentDataLocation& location, const WeatherScheduleSettings& settings,
+                                Container::VariableArray<EnvironmentTarget>& outPresets, Container::String* pOutError)
+    {
         if (pOutError)
         {
             pOutError->clear();
@@ -507,7 +513,7 @@ namespace NorvesLib::Core::Environment
         for (const Container::String& name : settings.PresetNames)
         {
             EnvironmentTarget target;
-            if (!LoadEnvironmentPreset(rootDirectory, name, target, pOutError))
+            if (!LoadEnvironmentPresetFrom(location, name, target, pOutError))
             {
                 return false;
             }
@@ -668,8 +674,14 @@ namespace NorvesLib::Core::Environment
     bool LoadWeatherSchedule(const Container::String& rootDirectory, WeatherScheduleSettings& inOutSettings,
                              Container::String* pOutError)
     {
+        return LoadWeatherScheduleFrom(EnvironmentDataLocation(rootDirectory), inOutSettings, pOutError);
+    }
+
+    bool LoadWeatherScheduleFrom(const EnvironmentDataLocation& location, WeatherScheduleSettings& inOutSettings,
+                                 Container::String* pOutError)
+    {
         Container::VariableArray<uint8_t> bytes;
-        return ReadEnvironmentDataFile(rootDirectory, WeatherScheduleRelativePath, bytes, pOutError) &&
+        return ReadEnvironmentDataFile(location, WeatherScheduleRelativePath, bytes, pOutError) &&
                WeatherScheduleFromJsonUtf8({bytes.data(), bytes.size()}, inOutSettings, pOutError);
     }
 } // 名前空間 NorvesLib::Core::Environment

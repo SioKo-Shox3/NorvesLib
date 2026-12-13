@@ -45,6 +45,8 @@ namespace NorvesLib::RHI
         uint32_t maxInstanceCount = 0;
         bool allowUpdate = false;
         bool allowCompaction = false;
+        // 追跡より構築の速さを優先する。毎フレーム作り直す BLAS に使う。
+        bool preferFastBuild = false;
     };
 
     /**

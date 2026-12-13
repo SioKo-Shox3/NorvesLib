@@ -1,5 +1,6 @@
 ﻿#include "Rendering/GrassTileSelector.h"
 
+#include "Rendering/Terrain/TerrainHeightField.h"
 #include "Thread/JobSystem.h"
 
 #include <algorithm>
@@ -46,19 +47,37 @@ namespace NorvesLib::Core::Rendering
         void SelectTileRows(const GrassFieldRenderData& field, const GrassGenerateSettings& settings,
             const GrassTileSelectionInput& input, const Container::VariableArray<uint8_t>& chunkMaxDensities,
             float tileSize, uint32_t tilesPerChunk, int32_t minTileX, int32_t maxTileX,
-            float halfTile, float centerY, float radius, int64_t firstTileZ, int64_t endTileZ,
-            Container::VariableArray<GrassTileInfo>& outTiles)
+            float halfTile, float centerY, float radius, const Terrain::TerrainHeightField* heightField,
+            float maxHeight, int64_t firstTileZ, int64_t endTileZ, Container::VariableArray<GrassTileInfo>& outTiles)
         {
             // ループ変数だけ広げ、int32_t の最大座標でも終端の加算を安全に行う。
             for (int64_t tileZ = firstTileZ; tileZ < endTileZ; ++tileZ)
             {
                 for (int64_t tileX = minTileX; tileX <= maxTileX; ++tileX)
                 {
+                    const int32_t cx = GrassFloorDiv(static_cast<int32_t>(tileX), tilesPerChunk);
+                    const int32_t cz = GrassFloorDiv(static_cast<int32_t>(tileZ), tilesPerChunk);
+                    const size_t chunkIndex = FindChunkIndex(field, cx, cz);
+                    if (chunkIndex == field.Chunks.size() || chunkMaxDensities[chunkIndex] == 0)
+                    {
+                        continue;
+                    }
+
                     const float originX = static_cast<float>(tileX) * tileSize;
                     const float originZ = static_cast<float>(tileZ) * tileSize;
+                    GrassTileHeightWindow window;
+                    if (heightField && !ComputeGrassTileHeightWindow(*heightField, originX, originZ, tileSize, window))
+                    {
+                        continue;
+                    }
+
                     const float dx = DistanceToInterval(input.CameraPosition.x, originX, originX + tileSize);
                     const float dz = DistanceToInterval(input.CameraPosition.z, originZ, originZ + tileSize);
-                    const float distance = std::sqrt(dx * dx + dz * dz);
+                    const float minY = window.MinHeight;
+                    const float topY = window.MaxHeight + maxHeight;
+                    const float dy = heightField ? DistanceToInterval(input.CameraPosition.y, minY, topY) : 0.0f;
+                    const float distance = heightField ? std::sqrt(dx * dx + dy * dy + dz * dz)
+                                                       : std::sqrt(dx * dx + dz * dz);
                     uint32_t band = 0;
                     while (band < kGrassLodCount && distance > settings.BandMaxDistanceMeters[band])
                     {
@@ -69,12 +88,13 @@ namespace NorvesLib::Core::Rendering
                         continue;
                     }
 
-                    const int32_t cx = GrassFloorDiv(static_cast<int32_t>(tileX), tilesPerChunk);
-                    const int32_t cz = GrassFloorDiv(static_cast<int32_t>(tileZ), tilesPerChunk);
-                    const size_t chunkIndex = FindChunkIndex(field, cx, cz);
-                    if (chunkIndex == field.Chunks.size() || chunkMaxDensities[chunkIndex] == 0)
+                    float tileCenterY = centerY;
+                    float tileRadius = radius;
+                    if (heightField)
                     {
-                        continue;
+                        tileCenterY = (minY + topY) * 0.5f;
+                        const float halfRange = (topY - minY) * 0.5f;
+                        tileRadius = std::sqrt(2.0f * halfTile * halfTile + halfRange * halfRange) + maxHeight;
                     }
 
                     const float centerX = originX + halfTile;
@@ -82,7 +102,7 @@ namespace NorvesLib::Core::Rendering
                     bool bOutside = false;
                     for (const auto& plane : input.FrustumPlanes)
                     {
-                        if (plane[0] * centerX + plane[1] * centerY + plane[2] * centerZ + plane[3] < -radius)
+                        if (plane[0] * centerX + plane[1] * tileCenterY + plane[2] * centerZ + plane[3] < -tileRadius)
                         {
                             bOutside = true;
                             break;
@@ -99,9 +119,15 @@ namespace NorvesLib::Core::Rendering
                     tile.GroundY = settings.GroundHeightMeters;
                     tile.Band = band;
                     tile.LayerIndex = GrassWindowLayerIndex(cx, cz, input.WindowSize);
-                    tile.Flags = 0;
                     tile.TileX = static_cast<int32_t>(tileX);
                     tile.TileZ = static_cast<int32_t>(tileZ);
+                    if (heightField)
+                    {
+                        tile.Flags = kGrassTileFlagHeightField;
+                        tile.HeightFirstColumn = window.FirstColumn;
+                        tile.HeightFirstRow = window.FirstRow;
+                        tile.HeightSize = window.Columns | (window.Rows << 16u);
+                    }
                     outTiles.push_back(tile);
                 }
             }
@@ -159,6 +185,7 @@ namespace NorvesLib::Core::Rendering
         }
         UpdateDensityCache(field);
 
+        const Terrain::TerrainHeightField* heightField = GetGrassGroundHeightField(field.GroundHeightField.get(), settings);
         const float tileSize = settings.TileSizeMeters;
         const uint32_t tilesPerChunk = static_cast<uint32_t>(std::round(field.ChunkSizeMeters / tileSize));
         assert(tilesPerChunk > 0 && tilesPerChunk <= 0x7fffffffu);
@@ -197,7 +224,7 @@ namespace NorvesLib::Core::Rendering
             candidateCount < m_ParallelSettings.MinCandidateTileCount || chunkCount <= 1)
         {
             SelectTileRows(field, settings, input, m_ChunkMaxDensities, tileSize, tilesPerChunk,
-                minTileX, maxTileX, halfTile, centerY, radius, minTileZ, endTileZ, outTiles);
+                minTileX, maxTileX, halfTile, centerY, radius, heightField, maxHeight, minTileZ, endTileZ, outTiles);
         }
         else
         {
@@ -213,7 +240,8 @@ namespace NorvesLib::Core::Rendering
                     static_cast<int64_t>(chunk) * rowsPerChunk;
                 const int64_t endChunkTileZ = std::min(firstChunkTileZ + rowsPerChunk, endTileZ);
                 SelectTileRows(field, settings, input, m_ChunkMaxDensities, tileSize, tilesPerChunk,
-                    minTileX, maxTileX, halfTile, centerY, radius, firstChunkTileZ, endChunkTileZ, chunkTiles);
+                    minTileX, maxTileX, halfTile, centerY, radius, heightField, maxHeight,
+                    firstChunkTileZ, endChunkTileZ, chunkTiles);
             });
 
             size_t selectedCount = 0;

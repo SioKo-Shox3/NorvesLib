@@ -1,16 +1,17 @@
 ﻿#include "Resource/SkeletalAssetLoader.h"
 #include "Resource/SkeletalAssetLoaderTestAccess.h"
 #include "Resource/SkeletalGltfDecode.h"
+#include "Resource/GltfNativePath.h"
 #include "Resource/SkeletalSubmeshBounds.h"
 #include "Resource/SkeletalSubmeshLayout.h"
 #include "Resource/SkeletalLimits.h"
 #include "Asset/AssetSystem.h"
 #include "Asset/CookedSkeletalNameCodec.h"
+#include "Asset/CookedSkeletalWireFormat.h"
 #include "Object/ResourceRegistry.h"
 #include "Debug/Stats.h"
 #include "Logging/LogMacros.h"
 #include <exception>
-#include <filesystem>
 #include <type_traits>
 #include <utility>
 
@@ -88,7 +89,9 @@ namespace NorvesLib::Core::ResourceIO
             if (data.Vertices.empty() || data.Vertices.size() > UINT32_MAX || data.Indices.empty() ||
                 data.Indices.size() > UINT32_MAX || data.Joints.empty() ||
                 data.Joints.size() > Skeletal::LegacyMaximumJointCount || data.Clips.empty() ||
-                data.Clips.size() > UINT32_MAX)
+                data.Clips.size() > UINT32_MAX ||
+                !Asset::IsValidSkeletalVertexExtras({data.VertexExtras.data(), data.VertexExtras.size()},
+                                                     data.VertexExtraFlags, data.Vertices.size()))
             {
                 return false;
             }
@@ -243,19 +246,8 @@ namespace NorvesLib::Core::ResourceIO
                 if (resolved.LoosePath.HasResolvedPath())
                 {
                     const auto& sourcePath = resolved.LoosePath.GetResolvedPath();
-                    const auto decode = [&](const auto& path)
-                    {
-                        return Skeletal::DecodeRigGltfNativePath(
-                            resolved.Blob.GetSpan(), std::filesystem::path(path.begin(), path.end()));
-                    };
-#if defined(UNICODE)
-                    // AssetFileReaderと同様にUTF-8を優先し、失敗時はローカルコードページを使う。
-                    C::String widePath;
-                    auto decoded = ResourcePath(sourcePath, widePath) ? decode(widePath) : decode(sourcePath);
-#else
-                    // narrow版のAssetFileReaderは、読み取りに使ったbytesをそのまま渡す。
-                    auto decoded = decode(sourcePath);
-#endif
+                    const auto nativePath = Gltf::MakeNativeSourcePath(sourcePath);
+                    auto decoded = Skeletal::DecodeRigGltfNativePath(resolved.Blob.GetSpan(), nativePath);
                     if (decoded.Succeeded() && PrepareLooseSkeletal(decoded.Data))
                     {
                         parsed.Status = Asset::CookedSkeletalParseStatus::Success;
@@ -355,6 +347,7 @@ namespace NorvesLib::Core::ResourceIO
                 return finish(report.Status);
             }
             mesh->SetVertices(std::move(data.Vertices));
+            mesh->SetVertexExtras(std::move(data.VertexExtras), data.VertexExtraFlags);
             mesh->SetIndices(std::move(data.Indices));
             mesh->SetSubmeshTables(std::move(data.SubMeshes), std::move(data.MaterialSlots));
             mesh->SetMeshNodeGlobalTransform(data.MeshNodeGlobalTransform);

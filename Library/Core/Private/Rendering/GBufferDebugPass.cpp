@@ -2,7 +2,10 @@
 
 #if NORVES_ENABLE_STATS
 
+#include "ObjectIdExportPass.h"
+
 #include "Logging/LogMacros.h"
+#include "Math/MatrixUtils.h"
 #include "Rendering/CameraViewConstants.h"
 #include "Rendering/RenderGraph/RenderGraphBuilder.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
@@ -23,12 +26,87 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
+#include <utility>
 
 namespace NorvesLib::Core::Rendering
 {
     namespace
     {
         constexpr uint32_t DebugParamsBytes = 16; // 表示の引数（vec4）
+
+        // シェーダーの列順を行順として読むと転置になる。転置の逆は逆の転置なので、そのまま逆にして列順で返せる。
+        bool InvertShaderMatrix4x4Double(const float* in, float* out)
+        {
+            double augmented[4][8] = {};
+            for (size_t row = 0; row < 4; ++row)
+            {
+                for (size_t col = 0; col < 4; ++col)
+                {
+                    augmented[row][col] = in[row * 4 + col];
+                }
+                augmented[row][row + 4] = 1.0;
+            }
+
+            for (size_t col = 0; col < 4; ++col)
+            {
+                size_t pivotRow = col;
+                for (size_t row = col + 1; row < 4; ++row)
+                {
+                    if (std::abs(augmented[row][col]) > std::abs(augmented[pivotRow][col]))
+                    {
+                        pivotRow = row;
+                    }
+                }
+                const double pivot = augmented[pivotRow][col];
+                if (pivot == 0.0 || !std::isfinite(pivot))
+                {
+                    return false;
+                }
+                if (pivotRow != col)
+                {
+                    std::swap(augmented[col], augmented[pivotRow]);
+                }
+                for (double& value : augmented[col])
+                {
+                    value /= pivot;
+                }
+                for (size_t row = 0; row < 4; ++row)
+                {
+                    if (row == col)
+                    {
+                        continue;
+                    }
+                    const double factor = augmented[row][col];
+                    for (size_t index = 0; index < 8; ++index)
+                    {
+                        augmented[row][index] -= factor * augmented[col][index];
+                    }
+                }
+            }
+
+            float inverse[16];
+            for (size_t row = 0; row < 4; ++row)
+            {
+                for (size_t col = 0; col < 4; ++col)
+                {
+                    const double value = augmented[row][col + 4];
+                    if (!std::isfinite(value) || std::abs(value) > std::numeric_limits<float>::max())
+                    {
+                        return false;
+                    }
+                    inverse[row * 4 + col] = static_cast<float>(value);
+                }
+            }
+            std::memcpy(out, inverse, sizeof(inverse));
+            return true;
+        }
+
+        // MatrixUtils::Inverse が単位行列を返す判定と同じ式・定数を使う。
+        bool NeedsAovInverseFallback(const Math::Matrix4x4& matrix)
+        {
+            return std::abs(Math::MatrixUtils::Determinant(matrix)) < Math::Constants::EPSILON;
+        }
 
         void AddBinding(RHI::DescriptorSetDesc& desc,
                         uint32_t binding,
@@ -62,8 +140,8 @@ namespace NorvesLib::Core::Rendering
         // 書く枚数（表面・幾何・照明・印）
         constexpr uint32_t AovTargetCount = 4;
 
-        // gbuffer_aov.frag の binding 0〜7（アルベド・法線・材質・深度・パラメータ・照明の鏡面の反射率・
-        // RTGI の時間の蓄積の後・空間のフィルタの後）
+        // gbuffer_aov.frag の binding 0〜9（アルベド・法線・材質・深度・パラメータ・照明の鏡面の反射率・
+        // RTGI の時間の蓄積の後・空間のフィルタの後・幾何の法線・物の ID）
         RHI::DescriptorSetDesc MakeGBufferAovDescriptorSetDesc()
         {
             RHI::DescriptorSetDesc desc;
@@ -76,6 +154,7 @@ namespace NorvesLib::Core::Rendering
             AddBinding(desc, 6, RHI::ResourceBindType::CombinedImageSampler, RHI::ShaderStage::Pixel);
             AddBinding(desc, 7, RHI::ResourceBindType::CombinedImageSampler, RHI::ShaderStage::Pixel);
             AddBinding(desc, 8, RHI::ResourceBindType::CombinedImageSampler, RHI::ShaderStage::Pixel);
+            AddBinding(desc, 9, RHI::ResourceBindType::CombinedImageSampler, RHI::ShaderStage::Pixel);
             return desc;
         }
     } // namespace
@@ -465,6 +544,7 @@ namespace NorvesLib::Core::Rendering
         m_ReflectanceHandle = {};
         m_RTGITemporalHandle = {};
         m_GeometricNormalHandle = {};
+        m_ObjectIdHandle = {};
         m_AlbedoHandle = {};
         m_NormalHandle = {};
         m_MaterialHandle = {};
@@ -492,6 +572,7 @@ namespace NorvesLib::Core::Rendering
         m_ReflectanceHandle = {};
         m_RTGITemporalHandle = {};
         m_GeometricNormalHandle = {};
+        m_ObjectIdHandle = {};
         m_AlbedoHandle = {};
         m_NormalHandle = {};
         m_MaterialHandle = {};
@@ -553,6 +634,14 @@ namespace NorvesLib::Core::Rendering
         {
             geometricNormal = {};
         }
+        // 撮影用の物の ID は、グラフにあるときだけ読む。
+        RGTextureHandle objectId;
+        if (builder.TryGetTexture(RenderGraphResourceNames::CaptureObjectId, objectId) &&
+            !builder.TryReadTexture(RenderGraphResourceNames::CaptureObjectId, objectId,
+                                    RHI::ResourceState::ShaderResource))
+        {
+            objectId = {};
+        }
         const Identity targetNames[AovTargetCount] = {RenderGraphResourceNames::CaptureAovSurface,
                                                       RenderGraphResourceNames::CaptureAovGeometry,
                                                       RenderGraphResourceNames::CaptureAovLighting,
@@ -587,6 +676,7 @@ namespace NorvesLib::Core::Rendering
         m_ReflectanceHandle = reflectance;
         m_RTGITemporalHandle = rtgiTemporal;
         m_GeometricNormalHandle = geometricNormal;
+        m_ObjectIdHandle = objectId;
         m_AlbedoHandle = albedo;
         m_NormalHandle = normal;
         m_MaterialHandle = material;
@@ -704,6 +794,12 @@ namespace NorvesLib::Core::Rendering
         const RHI::TexturePtr geometricNormalTexture =
             m_GeometricNormalHandle.IsValid() ? resources.GetTexture(m_GeometricNormalHandle) : RHI::TexturePtr{};
         params[26] = geometricNormalTexture ? VisibilityResolvePass::GetGeometricNormalTag(context.FrameNumber) : 0.0f;
+        // w が 1 なら binding 9 に対応する物の ID の表が同じフレームにある。
+        const RHI::TexturePtr objectIdTexture =
+            m_ObjectIdHandle.IsValid() ? resources.GetTexture(m_ObjectIdHandle) : RHI::TexturePtr{};
+        const bool bObjectIdAvailable = objectIdTexture && m_ObjectIdExportPass &&
+                                        m_ObjectIdExportPass->GetTableFrameNumber() == context.FrameNumber;
+        params[27] = bObjectIdAvailable ? 1.0f : 0.0f;
         use.ParamsUniform->Update(params, sizeof(params));
         RHI::DescriptorSetPtr& descriptorSet = use.DescriptorSet;
         const RHI::TexturePtr sources[4] = {albedoTexture, normalTexture, materialTexture, depthTexture};
@@ -723,6 +819,8 @@ namespace NorvesLib::Core::Rendering
         descriptorSet->BindSampler(7, m_Sampler);
         descriptorSet->BindTexture(8, geometricNormalTexture ? geometricNormalTexture : albedoTexture);
         descriptorSet->BindSampler(8, m_Sampler);
+        descriptorSet->BindTexture(9, objectIdTexture ? objectIdTexture : albedoTexture);
+        descriptorSet->BindSampler(9, m_Sampler);
         descriptorSet->Update();
 
         RHI::ICommandList* commandList = context.CommandList;
@@ -734,6 +832,15 @@ namespace NorvesLib::Core::Rendering
         commandList->Draw(3, 0);
         commandList->EndRenderPass();
 
+        if (params[27] == 1.0f)
+        {
+            m_LastCamera.ObjectIds = m_ObjectIdExportPass->GetTable().GetObjectIds();
+        }
+        else
+        {
+            // 現在のフレームに物の ID がない場合は、前のフレームの表を消す。
+            m_LastCamera.ObjectIds.clear();
+        }
         m_LastCamera.bValid = true;
         m_LastCamera.Position[0] = camera->PositionX;
         m_LastCamera.Position[1] = camera->PositionY;
@@ -753,6 +860,22 @@ namespace NorvesLib::Core::Rendering
         m_LastCamera.NearPlane = camera->NearPlane;
         m_LastCamera.FarPlane = camera->FarPlane;
         m_LastCamera.bOrthographic = camera->Projection != ProjectionType::Perspective;
+        // AOV の書き出しで Ids.a のデバイス深度を戻すため、カメラ相対の逆ビュー射影行列を記録する。
+        // BuildForDevice と同じ、デバイス補正済みの射影とビューの回転の積を使う。
+        const Math::Matrix4x4 cameraRelativeViewProjection =
+            cameraConstants.ProjectionMatrix * CameraViewConstants::BuildViewRotationMatrix(*camera);
+        if (NeedsAovInverseFallback(cameraRelativeViewProjection))
+        {
+            float shaderViewProjection[16];
+            Math::MatrixUtils::TransposeToShaderData(cameraRelativeViewProjection, shaderViewProjection);
+            m_LastCamera.bHasCameraRelativeInverseViewProjection =
+                InvertShaderMatrix4x4Double(shaderViewProjection, m_LastCamera.CameraRelativeInverseViewProjection);
+        }
+        else
+        {
+            cameraConstants.CopyShaderCameraRelativeInverseViewProjection(m_LastCamera.CameraRelativeInverseViewProjection);
+            m_LastCamera.bHasCameraRelativeInverseViewProjection = true;
+        }
     }
 
 } // namespace NorvesLib::Core::Rendering

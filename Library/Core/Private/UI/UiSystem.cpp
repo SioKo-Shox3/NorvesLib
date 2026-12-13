@@ -1,8 +1,12 @@
 ﻿// UI の資源を初期化し、実時間で更新した UI を Canvas の一時の板へ渡す。
 #include "UI/UiSystem.h"
 
+#include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
+#include "Rendering/RenderResources.h"
+#include "Rendering/RenderWorld.h"
 #include "Text/StringTable.h"
+#include "Thread/JobSystem.h"
 #if NORVES_ENABLE_LOGGING
 #include "Asset/AssetFileReader.h"
 #include "Container/UnorderedSet.h"
@@ -104,6 +108,25 @@ namespace NorvesLib::Core::UI
             LOG_WARNING("UI の文字スタイルを構築できませんでした。styles=0");
         }
 
+        auto* renderWorld = desc.RenderWorld;
+        if (!renderWorld && Engine::GEngine)
+        {
+            renderWorld = &Engine::GEngine->GetRenderWorld();
+        }
+        if (renderWorld && &renderWorld->GetRenderResources().Textures() != desc.Textures)
+        {
+            LOG_WARNING("UI のテクスチャの登録先が描画先と違うため、文字の焼き直しを無効にします");
+            renderWorld = nullptr;
+        }
+        const UiFontServiceDesc fontServiceDesc{
+            .Reader = *desc.Reader,
+            .RenderWorld = renderWorld,
+            .Strings = desc.Strings,
+            .Jobs = desc.Jobs ? desc.Jobs : &Thread::JobSystem::Get(),
+            .DebounceSeconds = desc.FontRebuildDebounceSeconds};
+        const float bakedUiScale = m_TextStyles.GetBakedUiScale();
+        m_FontService.Bind(fontServiceDesc, m_TextStyles, bakedUiScale > 0.0f ? bakedUiScale : uiScale);
+
         if (m_HudChannels.LoadPolicy(*desc.Reader))
         {
             LOG_INFO("HUD の表示方針を初期化しました");
@@ -122,6 +145,7 @@ namespace NorvesLib::Core::UI
         m_DrawList.Reset();
         m_Fade = UiFade{};
         m_HudChannels.Clear();
+        m_FontService.Shutdown();
         m_TextStyles.Shutdown(textures);
         m_Atlas.Shutdown(textures);
         m_bInitialized = false;
@@ -134,6 +158,10 @@ namespace NorvesLib::Core::UI
             m_ScaleModel.SetViewport(viewportWidth, viewportHeight);
         }
         m_DrawList.SetViewportHeight(static_cast<float>(m_ScaleModel.GetViewportHeight()));
+        if (m_bInitialized)
+        {
+            m_FontService.Tick(realDeltaSeconds, m_ScaleModel.GetUiScale());
+        }
         m_Fade.Tick(realDeltaSeconds);
         m_HudChannels.Tick(realDeltaSeconds);
     }
@@ -142,7 +170,15 @@ namespace NorvesLib::Core::UI
     {
         if (m_bInitialized)
         {
-            m_DrawList.AppendTo(outProxies);
+            uint64_t serial;
+            if (m_TextStyles.TryGetCurrentTextureClearSerial(serial))
+            {
+                m_DrawList.AppendTo(outProxies, serial);
+            }
+            else
+            {
+                m_DrawList.AppendTo(outProxies);
+            }
             if (m_Fade.IsVisible())
             {
                 // ゲームが積んだクリップやグループの不透明度を全画面フェードに適用しない。
