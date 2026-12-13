@@ -15825,3 +15825,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 前の反復の Next のとおり（`G18-GR99-INPUT-REPLAY` が記録と再生の UI を持つ。正当な取りこぼしとの区別は G19 の GR118）。
 - Notes: 統計の競合を直すため `Library/Core/Private/Debug/Stats.cpp`（paths の外）を 2 か所だけ変えた（`SetFixedStepDroppedStepsTotal` の定義と、`UpdateRenderingStats` の累計の退避と復元）。実測（Live）の間の再生では、描画の時刻は今までどおり壁時計のまま（シミュレーションだけが列に従う）。
 - U36 固体の遮蔽を可視点 1 つにつき 1 本の照会にし、撃ち直しをやめて文書を合わせ、仕上げのビルドを通す: 着地(直し 0 回)
+## G13-GR24-PERCEPTION-SERVICE（2026-12-13、run 20261213-184024 の反復 1: 差し戻しの修正）
+- Done: 固体の遮蔽（`LineOfSightQuery`）を可視点 1 つにつき物理の照会 1 本にした。自分と対象のコライダーが除外枠 4 個に収まるときは `RaycastClosest` 1 本、収まらないときは `RaycastAll` 1 本（`MaxHits` = 除外枠からあふれた数 + 1）で撃つ。返った当たりの中に自分と対象以外の固体が 1 つでもあれば `Blocked`、無ければ `Clear`。撃ち直しと、`kMaxSelfHitRetries` の打ち切りで `Clear` を返す処理は消した。これで、目を囲む自分のコライダーが 5 個以上あっても壁を見落とさず、1 ステップに撃つレイは見積もり（1 点につき地形 1 本 + 固体 1 本）と一致して配り役の予算（64 本）に収まる。`GetLastRayCount` は実際に物理へ渡した本数を返す。`Docs/Architecture/AIModule.md` の「固体の遮蔽」を合わせた。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`LineOfSightQuery.cpp` を再コンパイルし Game.exe まで。エラーの行 0。`.harness/relay/G13-GR24-PERCEPTION-SERVICE.verify/verify-1.txt`）。試験は作らず回していない。Game も起動していない（決まり）。
+- 人が見るときの見どころ: 知覚のスモークの場面（`--ai-perception-smoke`）で知覚の描画を出し、知覚者と対象の間に壁があるとき視線の線が「遮られた」色になること。体のコライダーを子 Entity に 5 個以上持つ知覚者でも同じになること。
+- Notes: 対象の体が除外枠に入らず壁より手前にある場合も、壁がレイの届く範囲（可視点の少し手前まで）にあれば `Blocked` になる（前は対象に先に当たれば `Clear`）。1 つの組だけで予算を超える場合に警告つきで単独で評価する既存の例外はそのまま。
