@@ -1243,6 +1243,17 @@ namespace NorvesLib::Core
     Container::TSharedPtr<MeshResource> MeshResource::CreateFromInfo(
         const Rendering::MeshCreateInfo &createInfo)
     {
+        const bool isUInt16 = createInfo.IndexType == Rendering::IndexFormat::UInt16;
+        const size_t indexSize = isUInt16 ? sizeof(uint16_t) : sizeof(uint32_t);
+        const size_t indexCount = createInfo.IndexCount;
+        // 必要なバイト数の乗算であふれないよう、読み取れる要素数と比較する。
+        if (indexCount > createInfo.IndexDataSize / indexSize)
+        {
+            NORVES_LOG_ERROR("MeshResource", "index_data_too_small count=%zu type_size=%zu data_size=%zu",
+                             indexCount, indexSize, createInfo.IndexDataSize);
+            return nullptr;
+        }
+
         auto mesh = Container::MakeShared<MeshResource>();
         if (!mesh)
         {
@@ -1261,10 +1272,24 @@ namespace NorvesLib::Core
         }
 
         // インデックスデータをコピー
-        if (createInfo.IndexData && createInfo.IndexCount > 0)
+        if (createInfo.IndexData && indexCount > 0)
         {
-            Container::VariableArray<uint32_t> indexData(createInfo.IndexCount);
-            std::memcpy(indexData.data(), createInfo.IndexData, createInfo.IndexCount * sizeof(uint32_t));
+            Container::VariableArray<uint32_t> indexData(indexCount);
+            if (isUInt16)
+            {
+                // 入力のアラインメントに依存せず、16ビット値を32ビットに広げる。
+                const auto *bytes = static_cast<const uint8_t *>(createInfo.IndexData);
+                for (size_t i = 0; i < indexCount; ++i)
+                {
+                    uint16_t index;
+                    std::memcpy(&index, bytes + i * indexSize, sizeof(index));
+                    indexData[i] = index;
+                }
+            }
+            else
+            {
+                std::memcpy(indexData.data(), createInfo.IndexData, indexCount * indexSize);
+            }
             mesh->SetIndexData(std::move(indexData));
         }
 
