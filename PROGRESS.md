@@ -14139,3 +14139,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い。Game を起動するとログに `STORE_PREFLIGHT backend=null result=continue`（`--no-store` を付けると Debug・RelWithDebInfo では `STORE_PREFLIGHT skipped=1 source=no-store`）と `STORE_MODULE register=ok`・`STORE_MODULE init=ok backend=null achievements=0` が出る。起動の流れ（ランチャー → 各シーン）は変わらない。
 - Next: 頒布先が決まって人がストアの SDK を入れたら、`IStoreService` の背後にバックエンドを 1 つ足し、`RunStorePreflight` に再起動の要求と初期化の結果をつなぐ。実績の中身は企画で決めて `achievements.json` に書く。
 - Notes: Null のバックエンドが副作用なしで成功すること、起動の前の確かめが Fail のとき初期化へ進まないことは、試験ではなくビルドとコードを読むことで確かめた。初期化の時点で既にオーバーレイが開いていても開いた通知は出さない（Null では起きない。実際のストアをつなぐときに見る）。Fail の経路は窓を出した後に `ShutdownPlatform` する。
+- U7 Store の SDK 依存の検査を「Core 以外は全部拒否」の形に直す(評価の差し戻し): 着地(直し 0 回)
