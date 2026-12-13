@@ -137,6 +137,7 @@ namespace NorvesLib::Core::Rendering
         const char* GetName() const override { return "VisibilityRasterPass"; }
         bool SupportsShaderReload() const override { return true; }
         void OnShadersReloaded(const ShaderReloadSet& shaders) override;
+        void PrepareReloadedShaders(ViewRenderContext& context) override;
 
         bool Initialize(ViewRenderContext& context) override;
         void Shutdown() override;
@@ -545,6 +546,10 @@ namespace NorvesLib::Core::Rendering
         RHI::ITexture* m_FramebufferId = nullptr;
         RHI::ITexture* m_FramebufferDepth = nullptr;
         FrameWork m_Work;
+
+        bool m_bRasterReloadPending = false;
+        bool m_bMergeReloadPending = false;
+        bool m_bSwRasterReloadPending = false;
 
         RHI::ShaderPtr m_MegaVertexShader;
         RHI::ShaderPtr m_MeshVertexShader;

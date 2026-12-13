@@ -15755,3 +15755,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 開発ビルドの Game で、どのシーンでもよい（Rendering3DTest が分かりやすい）。`tonemapping.frag` や `lighting.frag` の定数を書き換えて保存するか F9 を押すと、再起動せずに画面が変わる。わざと壊して保存すると、画面は前のまま描き続け、「Engine Statistics」の「シェーダー」の欄にファイル名とエラー文が出る。リロードしないかぎり見た目は今と同じ。撮影・計測の確かめは回さない決まり。
 - Next: なし（この項目は完了）。
 - Notes: 対応していないパス（`DDGIProbePass` の `DDGI/*.comp`、`AtmosphereProbePass`、`volumetrics_probe.frag` を読むフォグのプローブなど）のシェーダーが差し替わると、`SHADER_RELOAD_RESTART_REQUIRED` を出して再起動まで前のシェーダーで描く。`sky_atmosphere.frag` は空のパスが読むがパイプラインには使っていない。U9〜U11 は前の実行枠の作業ツリーを道具が取り込めなかったため、読み終えた差分を U17 でそのまま当て直した。`Game/GameApplicationHandler.h:186` のコメントは道具を 3 つと書いたまま（範囲外のため触っていない）。
+- U18 可視バッファの 2 パスの作り直しを、通知の中からフレームの組み立て(Compile の前)へ遅らせる: 着地(直し 0 回)

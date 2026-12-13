@@ -133,10 +133,22 @@ namespace NorvesLib::Core::Rendering
          * 通知時には、このパスが読み込んだシェーダーのうち、ファイル名が一致したものの
          * ShaderPtr と、それを使うパイプラインだけを手放します。
          * パスの Shutdown は呼びません。RHI 資源を破棄する時期はエンジンが決めます。
-         * 次に ViewRenderContext を受け取ったときに LoadShader でシェーダーを取り直し、
-         * Declare と並列記録の準備の両方に先立ってパイプラインを作り直します。
+         * 通知の中ではシェーダーを取り直したり、パイプラインを作ったりしません。
+         * 次の Declare、既存の遅延作成処理、または PrepareReloadedShaders で
+         * LoadShader を呼んでシェーダーを取り直し、パイプラインを作り直します。
          */
         virtual void OnShadersReloaded(const ShaderReloadSet & /*shaders*/) {}
+
+        /**
+         * @brief ほかのパスが準備状況を調べる前に、シェーダーとパイプラインを作り直します。
+         *
+         * 開発ビルドでのみ、View が毎フレーム、RenderGraph の Compile（全パスの Declare）より前に
+         * 有効な IRenderGraphPass だけに対して呼び出します。
+         * 自分の Declare より先にほかのパスが準備状況を調べる場合は、
+         * OnShadersReloaded で手放したシェーダーを取り直し、パイプラインを作り直します。
+         * 毎フレームの負荷を抑えるため、作り直し待ちがなければすぐに戻ります。
+         */
+        virtual void PrepareReloadedShaders(ViewRenderContext & /*context*/) {}
 
         // ========================================
         // 状態管理

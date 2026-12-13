@@ -595,13 +595,39 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
-        // GBufferPass がこのパスの Declare より先に IsDrawReady を参照する。
         if (shaders.Contains("visbuffer_mega.vert") || shaders.Contains("visbuffer_mesh.vert") ||
             shaders.Contains("visbuffer_skinned.vert") || shaders.Contains("visbuffer.frag") ||
             shaders.Contains("visbuffer_crossfade.frag") || shaders.Contains("visbuffer_records.comp") ||
             shaders.Contains("visbuffer_records_args.comp"))
         {
             ReleaseShadersAndPipelines();
+            m_bRasterReloadPending = true;
+        }
+
+        const bool bReloadMerge = shaders.Contains("fullscreen.vert") || shaders.Contains("visbuffer_merge.frag");
+        const bool bReloadSwRaster = shaders.Contains("visbuffer_sw_raster.comp");
+        if ((!bReloadMerge && !bReloadSwRaster) || !m_bSwRasterEnabled || !m_SecondRenderPass ||
+            !VisibilitySwRaster::IsSupported(m_Device->GetCapabilities()))
+        {
+            return;
+        }
+
+        // 合流を手放すときは、合流に結果を渡すソフトウェアラスタも止める。
+        m_SwRaster.Shutdown();
+        m_bSwRasterReloadPending = true;
+        if (bReloadMerge)
+        {
+            m_Merge.Shutdown();
+            m_bMergeReloadPending = true;
+        }
+    }
+
+    void VisibilityRasterPass::PrepareReloadedShaders(ViewRenderContext& /*context*/)
+    {
+        // GBufferPass が IsDrawReady を調べる前に作り直す。失敗したら次の通知まで待つ。
+        if (m_bRasterReloadPending)
+        {
+            m_bRasterReloadPending = false;
             try
             {
                 InitializePipelines();
@@ -613,15 +639,14 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
-        const bool bReloadMerge = shaders.Contains("fullscreen.vert") || shaders.Contains("visbuffer_merge.frag");
-        const bool bReloadSwRaster = shaders.Contains("visbuffer_sw_raster.comp");
-        if ((!bReloadMerge && !bReloadSwRaster) || !m_bSwRasterEnabled || !m_SecondRenderPass ||
-            !VisibilitySwRaster::IsSupported(m_Device->GetCapabilities()))
+        if (!m_bSwRasterReloadPending)
         {
             return;
         }
 
-        // どちらの Initialize も最初に Shutdown を呼ぶ。合流が復旧したら計算も再開する。
+        m_bSwRasterReloadPending = false;
+        const bool bReloadMerge = m_bMergeReloadPending;
+        m_bMergeReloadPending = false;
         try
         {
             if (bReloadMerge)
@@ -632,7 +657,7 @@ namespace NorvesLib::Core::Rendering
             {
                 m_SwRaster.Shutdown();
             }
-            else if (bReloadSwRaster || !m_SwRaster.IsReady())
+            else
             {
                 m_SwRaster.Initialize(m_Device, m_ShaderManager);
             }
@@ -666,6 +691,9 @@ namespace NorvesLib::Core::Rendering
 
     void VisibilityRasterPass::Shutdown()
     {
+        m_bRasterReloadPending = false;
+        m_bMergeReloadPending = false;
+        m_bSwRasterReloadPending = false;
         m_LastMaterialOwners.clear();
         m_LastMaterialEntries.clear();
         m_LastMaterialTerrain.clear();

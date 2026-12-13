@@ -385,8 +385,10 @@ namespace NorvesLib::Core::Rendering
          *               作れなければ false（画面全体の直接 dispatch の分も使えない）
          */
         bool Initialize(RHI::IDevice* device, ShaderManager* shaderManager, bool bDump = false, bool bTiles = false);
-        /** @brief 差し替わった計算シェーダーとパイプラインを更新し、準備済みの材質と定数を保つ。 */
-        void ReloadShaders(RHI::IDevice* device, ShaderManager* shaderManager, bool bTiles, const ShaderReloadSet& shaders);
+        /** @brief 差し替わった計算シェーダーとパイプラインを手放し、準備済みの材質と定数を保つ。 */
+        void ReleaseReloadedShaders(const ShaderReloadSet& shaders, bool bTiles);
+        /** @brief 差し替えがあったときだけ、足りないパイプラインを作り直す。 */
+        void PrepareReloadedShaders(RHI::IDevice* device, ShaderManager* shaderManager, bool bTiles);
         void Shutdown();
         bool IsReady() const
         {
@@ -495,6 +497,7 @@ namespace NorvesLib::Core::Rendering
         bool m_bTextureCreationAllowed = true;
         bool m_bLoggedTextureCreationBlocked = false;
         bool m_bDump = false;
+        bool m_bReloadPending = false;
         // 材質ごとの形のシェーダーが VT の要求のバッファの binding を持つか（デバイスが VT のフィードバックに対応するとき）
         bool m_bFeedback = false;
         FrameUseRing<Use> m_Uses;
@@ -534,6 +537,7 @@ namespace NorvesLib::Core::Rendering
         void Shutdown() override;
         bool SupportsShaderReload() const override { return true; }
         void OnShadersReloaded(const ShaderReloadSet& shaders) override;
+        void PrepareReloadedShaders(ViewRenderContext& context) override;
         void Setup(ViewRenderContext& context) override;
         void Execute(ViewRenderContext& context) override;
 
@@ -640,7 +644,7 @@ namespace NorvesLib::Core::Rendering
         const VisibilityRasterPass* m_RasterPass = nullptr;
         const SkinningComputePass* m_SkinningComputePass = nullptr;
         const MaterialTileClassifyPass* m_ClassifyPass = nullptr;
-        // リロード通知の時点では描画の文脈がないので、初期化時に借りておく。
+        // 初期化に失敗した場合も、再読み込み時に同じデバイスとシェーダーマネージャーで作り直す。
         RHI::IDevice* m_Device = nullptr;
         ShaderManager* m_ShaderManager = nullptr;
         VisibilityResolve m_Resolve;

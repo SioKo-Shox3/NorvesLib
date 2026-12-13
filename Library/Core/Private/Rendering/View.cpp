@@ -231,6 +231,12 @@ namespace NorvesLib::Core::Rendering
                         }
                     }
 
+#if NORVES_BUILD_DEVELOPMENT
+                    {
+                        ShaderLoadOwnerScope ownerScope(pass->GetName());
+                        pass->PrepareReloadedShaders(context);
+                    }
+#endif
                     context.Graph->AddPass(graphPass);
                     continue;
                 }
@@ -289,6 +295,12 @@ namespace NorvesLib::Core::Rendering
                                     return;
                                 }
                             }
+#if NORVES_BUILD_DEVELOPMENT
+                            {
+                                ShaderLoadOwnerScope ownerScope(postPass->GetName());
+                                postPass->PrepareReloadedShaders(context);
+                            }
+#endif
                             context.Graph->AddPass(graphPass);
                             continue;
                         }

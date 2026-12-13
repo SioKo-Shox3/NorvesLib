@@ -549,18 +549,30 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
-    void VisibilityResolve::ReloadShaders(RHI::IDevice* device, ShaderManager* shaderManager, bool bTiles,
-                                          const ShaderReloadSet& shaders)
+    void VisibilityResolve::ReleaseReloadedShaders(const ShaderReloadSet& shaders, bool bTiles)
     {
-        if (!device || !shaderManager)
+        if (shaders.Contains(ResolveShaderName(m_bDump)))
+        {
+            m_Pipeline.reset();
+            m_Shader.reset();
+            m_bReloadPending = true;
+        }
+        if (bTiles && shaders.Contains(TileShaderName(m_bDump)))
+        {
+            m_TilePipeline.reset();
+            m_TileShader.reset();
+            m_bReloadPending = true;
+        }
+    }
+
+    void VisibilityResolve::PrepareReloadedShaders(RHI::IDevice* device, ShaderManager* shaderManager, bool bTiles)
+    {
+        if (!m_bReloadPending)
         {
             return;
         }
-        const char* directName = ResolveShaderName(m_bDump);
-        const char* tileName = TileShaderName(m_bDump);
-        const bool bReloadDirect = shaders.Contains(directName);
-        const bool bReloadTiles = bTiles && shaders.Contains(tileName);
-        if (!bReloadDirect && !bReloadTiles)
+        m_bReloadPending = false;
+        if (!device || !shaderManager)
         {
             return;
         }
@@ -573,24 +585,21 @@ namespace NorvesLib::Core::Rendering
         }
 
         // 前に作れなかった形も、関連するシェーダーが更新されたときに限って作り直す。
-        if (bReloadDirect || !m_Pipeline)
+        if (!m_Pipeline)
         {
-            m_Pipeline.reset();
-            m_Shader.reset();
-            m_Shader = shaderManager->LoadShader(directName, RHI::ShaderStage::Compute);
+            m_Shader = shaderManager->LoadShader(ResolveShaderName(m_bDump), RHI::ShaderStage::Compute);
             m_Pipeline = CreateResolvePipeline(m_Device, m_Shader, m_bDump, false, false);
         }
-        if (bReloadTiles || (bTiles && !m_TilePipeline))
+        if (bTiles && !m_TilePipeline)
         {
-            m_TilePipeline.reset();
-            m_TileShader.reset();
-            m_TileShader = shaderManager->LoadShader(tileName, RHI::ShaderStage::Compute);
+            m_TileShader = shaderManager->LoadShader(TileShaderName(m_bDump), RHI::ShaderStage::Compute);
             m_TilePipeline = CreateResolvePipeline(m_Device, m_TileShader, m_bDump, true, m_bFeedback);
         }
     }
 
     void VisibilityResolve::Shutdown()
     {
+        m_bReloadPending = false;
         m_TileUseScratch.clear();
         m_Uses.Clear();
         m_TilePipeline.reset();
@@ -1264,8 +1273,16 @@ namespace NorvesLib::Core::Rendering
 
     void VisibilityResolvePass::OnShadersReloaded(const ShaderReloadSet& shaders)
     {
+        if (m_Device && m_ShaderManager)
+        {
+            m_Resolve.ReleaseReloadedShaders(shaders, m_ClassifyPass != nullptr);
+        }
+    }
+
+    void VisibilityResolvePass::PrepareReloadedShaders(ViewRenderContext& /*context*/)
+    {
         // 先に宣言する GBufferPass が CanResolve を読むまでに、解決の可否を確定する。
-        m_Resolve.ReloadShaders(m_Device, m_ShaderManager, m_ClassifyPass != nullptr, shaders);
+        m_Resolve.PrepareReloadedShaders(m_Device, m_ShaderManager, m_ClassifyPass != nullptr);
     }
 
     void VisibilityResolvePass::Shutdown()
