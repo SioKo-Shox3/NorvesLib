@@ -15910,3 +15910,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`LineOfSightQuery.cpp` を再コンパイルし Game.exe まで。エラーの行 0。`.harness/relay/G13-GR24-PERCEPTION-SERVICE.verify/verify-1.txt`）。試験は作らず回していない。Game も起動していない（決まり）。
 - 人が見るときの見どころ: 知覚のスモークの場面（`--ai-perception-smoke`）で知覚の描画を出し、知覚者と対象の間に壁があるとき視線の線が「遮られた」色になること。体のコライダーを子 Entity に 5 個以上持つ知覚者でも同じになること。
 - Notes: 対象の体が除外枠に入らず壁より手前にある場合も、壁がレイの届く範囲（可視点の少し手前まで）にあれば `Blocked` になる（前は対象に先に当たれば `Clear`）。1 つの組だけで予算を超える場合に警告つきで単独で評価する既存の例外はそのまま。
+
+## G17-GR33-RASTER-STREAM（2026-12-13、run 20261213-192458 の反復 1: 判断役の判断で再開）
+- Done: 判断役の判断に従い、従法線は B = −cross(N, T)·sign(t.w)（= +∂P/∂v。余接フレーム・POM・可視バッファの解決と同じ向き）のまま変えず、完了条件 (3) をこの式に直した版で閉じた。`MeshVertexExtra.h`・`NVMESHv0.md` の cross(N, T)·w は保存の約束なので触っていない。統合ブランチ `feature/scene-launcher` を取り込み（衝突は `PROGRESS.md` の追記だけで、両側を残した）、全単位（U1〜U3・U6〜U13）は前の反復までに取り込み済み。
+- 確かめ: 取り込み後の HEAD（0f8c0a7c5）でタスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。出力で `Linking CXX static library Library/Core/Debug/Core.lib` と `Linking CXX executable Game/Debug/Game.exe` を確認し、エラーの行は 0。
+- 人が見るときの見どころ: (a) 今のシーン（Rendering3DTest の天球・地面・球・岩、荒野の模型、起動画面のスキャンの岩）の見た目は変わらないこと。読み込んだ静的モデルは MegaGeometry へ載り、拡張の頂点を GPU へ写すのは G17-GR33-VISBUFFER-MEGA なので、この項目ではまだ頂点の接線を使わない。(b) 接線と法線マップを持つスキンの glTF を `--rig-split` で cook して置き、`--visibility-buffer=off` で見ると、法線マップの凹凸と POM のずれの向きが、拡張の無い資産（余接フレーム）と同じ向きに出ること。両面の材質の裏面も同じ。ログに `GBufferPipelineCreated ... ext=1` が出ること。
+- Next: G17-GR33-VISBUFFER-MEGA（可視バッファの解決と MegaGeometry が拡張の頂点を読む。従法線は同じ B = −cross(N, T)·sign(t.w) に従う）、G17-GR33-GPU-CHECK。
+- Notes: 試験は作らない・回さない決まりにより、元の完了条件の試験（VertexExtraStreamTest・MeshVertexAttributeVulkanTest）は作っていない。撮影・GPU の計測・Game の起動による確かめは回さない決まりなので、見た目の確かめは上の見どころで人が行う。
