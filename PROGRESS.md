@@ -15704,3 +15704,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 統計の競合を直すため `Library/Core/Private/Debug/Stats.cpp`（paths の外）を 2 か所だけ変えた（`SetFixedStepDroppedStepsTotal` の定義と、`UpdateRenderingStats` の累計の退避と復元）。実測（Live）の間の再生では、描画の時刻は今までどおり壁時計のまま（シミュレーションだけが列に従う）。
 - U2 環境音の入力の供給元 AmbienceEnvironmentSource と、地形の地表の照会 TerrainSurfaceQuery: 着地(直し 0 回)
 - U3 四足の足音を駆動する QuadrupedFootstepComponent: 着地(直し 0 回)
+- U1 仮の合成音を足し、既定のバンク・環境音・足音・音のイベントの定義を置く: 着地(直し 0 回)
