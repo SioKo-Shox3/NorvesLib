@@ -15756,3 +15756,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G14-GR67-EDITOR-CHECK-P1-P1 要起票: 右 Ctrl を押したままウィンドウにフォーカスを戻し、左 Ctrl を押す。左の初回入力が `WM_KEYDOWN(VK_CONTROL, 0x401D0001)` で届くと、左右とも押下記録がないため左 Ctrl の押下が破棄される。
 - U1 フォーカス前から押していた修飾キーの側を記録し、リピート判定に使う: 着地(直し 0 回)
+
+## G14-GR67-EDITOR-CHECK-P1-P1-P1（2026-12-13、run 20261213-144039 の反復 1）
+- Done: フォーカスを得たときに押されていた左右の Ctrl・Shift・Alt を「フォーカス前から押していた側」として `WindowsKeyRepeatGate` に記録し、その側の解放とフォーカス喪失で消すようにした。修飾キーで 30 ビット目が立つ押下は、その側に押下記録かフォーカス前の記録があるときだけリピートとし、どちらも無ければ初回の押下として `Pressed` を届ける。`ShouldTranslateKeyMessage` も同じ `IsWindowsKeyRepeat` を使う。フォーカス前から押していた側の自動リピートは今までどおり捨てる。
+- 証拠: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`WindowsWindow.cpp` を再コンパイルして `Game.exe` のリンクまで通った（`.harness/relay/G14-GR67-EDITOR-CHECK-P1-P1-P1.verify/verify-1.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、BOM と CRLF を保持。試験は作らず回していない。
+- 人が見るときの見どころ: 任意のシーンで、右 Ctrl（または右 Shift・右 Alt）を押したまま別のウィンドウからフォーカスを戻し、左側を押すと左の押下が入力として届くこと。押したままの右側の自動リピートは入力にならないこと。撮影・計測の確かめは回さない決まり。
+- Next: なし。
