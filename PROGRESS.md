@@ -15719,3 +15719,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: 単位はすべて着地済み（U1〜U7。U8 は確かめだけで変更なし）。統合ブランチ feature/scene-launcher を取り込んだ後の先頭 5d2706ab2 で、タスクの verify を回し直した。
 - 確かめ: `cmake --build build --config Debug --target AssetCook Game -- /m:1` exit 0（clang-cl で構成からやり直し、AssetCook.exe・Game.exe までリンク。エラー 0・警告 0。`ShaderSourceExpander.cpp`・`ShaderBinaryCache.cpp`・`ShaderManager.cpp`・`ShaderBakeCli.cpp` のコンパイルを含む。`.harness/relay/G19-GR106-SHADER-BUNDLE.verify/verify-1.txt`）。一覧の焼き・網羅・2 回焼いての一致は、上の 1f80f8668 での結果のまま（この環境では回し直していない）。Game は起動していない。試験は作らず回していない。
 - Next: G19-GR106-PIPELINE-CACHE。
+- U10 AssetCook の ShaderBakeCli.cpp の std::set・std::map・std::string_view を独自型にする: 着地(直し 0 回)

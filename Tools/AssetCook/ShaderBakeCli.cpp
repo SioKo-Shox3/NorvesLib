@@ -1,6 +1,9 @@
 ﻿// 配布用のシェーダーをまとめ、一覧をソースファイルや読み込み記録と照合する。
 #include "ShaderBakeCli.h"
 
+#include "Container/Map.h"
+#include "Container/Set.h"
+#include "Container/StringView.h"
 #include "Platform/PlatformFile.h"
 #include "Platform/PlatformString.h"
 #include "Rendering/ShaderBinaryCache.h"
@@ -15,9 +18,6 @@
 #include <cstring>
 #include <cwchar>
 #include <filesystem>
-#include <map>
-#include <set>
-#include <string_view>
 #include <utility>
 
 namespace NorvesLib::Tools::AssetCook
@@ -27,6 +27,9 @@ namespace NorvesLib::Tools::AssetCook
         namespace Platform = Core::Platform;
         namespace Rendering = Core::Rendering;
         namespace Expander = Rendering::ShaderSourceExpander;
+        using Core::Container::AnsiStringView;
+        using Core::Container::Map;
+        using Core::Container::Set;
         using Core::Container::String;
         using Core::Container::VariableArray;
         using Rendering::DepthConventionMode;
@@ -43,41 +46,52 @@ namespace NorvesLib::Tools::AssetCook
             String Output;
             String RecordedDir;
             DepthConventionMode Depth = DepthConventionMode::Reversed;
-            std::set<String> Defines;
+            Set<String> Defines;
             bool CheckCoverage = false;
         };
+
+        bool StartsWith(AnsiStringView text, AnsiStringView prefix)
+        {
+            return text.size() >= prefix.size() && text.substr(0, prefix.size()) == prefix;
+        }
+
+        bool EndsWith(AnsiStringView text, AnsiStringView suffix)
+        {
+            return text.size() >= suffix.size() && text.substr(text.size() - suffix.size()) == suffix;
+        }
 
         bool ParseOptions(int argc, char** argv, Options& options)
         {
             for (int i = 2; i < argc; ++i)
             {
-                const std::string_view flag = argv[i];
-                if (flag == "--check-coverage")
+                const AnsiStringView flag = argv[i];
+                const auto isFlag = [flag](AnsiStringView name) { return flag == name; };
+                if (isFlag("--check-coverage"))
                 {
                     options.CheckCoverage = true;
                     continue;
                 }
-                if (flag != "--manifest" && flag != "--shader-dir" && flag != "--out" &&
-                    flag != "--check-recorded" && flag != "--depth-convention" && flag != "--shader-define")
+                if (!isFlag("--manifest") && !isFlag("--shader-dir") && !isFlag("--out") &&
+                    !isFlag("--check-recorded") && !isFlag("--depth-convention") && !isFlag("--shader-define"))
                 {
                     std::fprintf(stderr, "不明な引数です: %s\n", argv[i]);
                     return false;
                 }
-                if (i + 1 >= argc || !argv[i + 1][0] || std::string_view(argv[i + 1]).starts_with("--"))
+                if (i + 1 >= argc || !argv[i + 1][0] || StartsWith(argv[i + 1], "--"))
                 {
                     std::fprintf(stderr, "%s の値を指定してください。\n", argv[i]);
                     return false;
                 }
                 const char* value = argv[++i];
-                if (flag == "--manifest")
+                if (isFlag("--manifest"))
                     options.Manifest = value;
-                else if (flag == "--shader-dir")
+                else if (isFlag("--shader-dir"))
                     options.ShaderDir = value;
-                else if (flag == "--out")
+                else if (isFlag("--out"))
                     options.Output = value;
-                else if (flag == "--check-recorded")
+                else if (isFlag("--check-recorded"))
                     options.RecordedDir = value;
-                else if (flag == "--depth-convention")
+                else if (isFlag("--depth-convention"))
                 {
                     if (std::strcmp(value, "standard") == 0)
                         options.Depth = DepthConventionMode::Standard;
@@ -123,8 +137,8 @@ namespace NorvesLib::Tools::AssetCook
         struct Manifest
         {
             // バンドルの項目名で重複を検出し、読み込み記録にも同じ名前を使う。
-            std::map<String, Shader> Shaders;
-            std::set<String> Excluded;
+            Map<String, Shader> Shaders;
+            Set<String> Excluded;
         };
 
         bool IsRelativeFile(const String& file)
@@ -213,7 +227,7 @@ namespace NorvesLib::Tools::AssetCook
         }
 
         template<typename Iterator>
-        bool CollectFiles(const String& directory, const std::set<String>& extensions, std::set<String>& files)
+        bool CollectFiles(const String& directory, const Set<String>& extensions, Set<String>& files)
         {
             Core::Container::WideString wideDirectory;
             if (!Platform::DirectoryExists(directory) || !Platform::Utf8ToWide(directory, wideDirectory))
@@ -252,7 +266,7 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        bool CollectIncludes(const String& directory, const String& file, std::set<String>& included)
+        bool CollectIncludes(const String& directory, const String& file, Set<String>& included)
         {
             String source;
             if (!Expander::ReadShaderText(Platform::JoinPath(directory, file), source))
@@ -292,15 +306,15 @@ namespace NorvesLib::Tools::AssetCook
 
         bool CheckCoverage(const String& directory, const Manifest& manifest)
         {
-            std::set<String> files;
+            Set<String> files;
             bool valid = CollectFiles<std::filesystem::recursive_directory_iterator>(
                 directory, {".vert", ".frag", ".comp", ".geom", ".tesc", ".tese", ".glsl", ".slang",
                             ".rgen", ".rmiss", ".rchit", ".rahit", ".rint", ".rcall"}, files);
-            std::set<String> listed;
+            Set<String> listed;
             for (const auto& [name, shader] : manifest.Shaders)
                 listed.insert(shader.File);
 
-            std::set<String> included;
+            Set<String> included;
             for (const auto& file : files)
             {
                 if (!CollectIncludes(directory, file, included))
@@ -313,7 +327,7 @@ namespace NorvesLib::Tools::AssetCook
             {
                 if (listed.contains(file) || manifest.Excluded.contains(file))
                     continue;
-                if (std::string_view(file.c_str()).ends_with(".glsl") && included.contains(file))
+                if (EndsWith(file.c_str(), ".glsl") && included.contains(file))
                 {
                     ++includeOnly;
                     continue;
@@ -341,7 +355,7 @@ namespace NorvesLib::Tools::AssetCook
 
         bool CheckRecorded(const String& directory, const Manifest& manifest)
         {
-            std::set<String> files;
+            Set<String> files;
             bool valid = CollectFiles<std::filesystem::directory_iterator>(directory, {".json"}, files);
             if (valid && files.empty())
             {
@@ -402,7 +416,7 @@ namespace NorvesLib::Tools::AssetCook
         }
 
         bool WriteMetadata(const Options& options, const RHI::ShaderCompilerFingerprint& fingerprint,
-                           const Rendering::ShaderBundle& bundle, const std::set<String>& skipped)
+                           const Rendering::ShaderBundle& bundle, const Set<String>& skipped)
         {
             Core::JsonWriter writer(true);
             writer.BeginObject();
@@ -449,12 +463,12 @@ namespace NorvesLib::Tools::AssetCook
                 directory += '/';
 
             VariableArray<Rendering::ShaderBundleBuildEntry> entries;
-            std::set<String> skipped;
+            Set<String> skipped;
             bool success = true;
             for (const auto& [name, shader] : manifest.Shaders)
             {
                 const String fullPath = Platform::JoinPath(directory, shader.File);
-                const bool isSlang = std::string_view(shader.File.c_str()).ends_with(".slang");
+                const bool isSlang = EndsWith(shader.File.c_str(), ".slang");
                 String source;
                 String error;
                 RHI::ShaderCompileResult result;
