@@ -26,6 +26,7 @@ namespace NorvesLib::Core::UI
         m_ClipStack.clear();
         m_GroupAlphaStack.clear();
         m_Proxies.clear();
+        m_TextureClearSerials.clear();
         m_Layer = UiLayer::Hud;
     }
 
@@ -110,6 +111,7 @@ namespace NorvesLib::Core::UI
         }
 
         Rendering::BoardProxy& proxy = m_Proxies.emplace_back();
+        m_TextureClearSerials.push_back(quad.TextureClearSerial);
         const uint32_t sequence = static_cast<uint32_t>(m_Proxies.size());
         proxy.ObjectId = kUiBoardIdPrefix | sequence;
         proxy.ComponentId = proxy.ObjectId;
@@ -155,6 +157,19 @@ namespace NorvesLib::Core::UI
     void UiDrawList::AppendTo(Container::VariableArray<Rendering::BoardProxy>& outProxies) const
     {
         outProxies.insert(outProxies.end(), m_Proxies.begin(), m_Proxies.end());
+    }
+
+    void UiDrawList::AppendTo(Container::VariableArray<Rendering::BoardProxy>& outProxies, uint64_t currentTextureClearSerial) const
+    {
+        outProxies.reserve(outProxies.size() + m_Proxies.size());
+        for (size_t i = 0; i < m_Proxies.size(); ++i)
+        {
+            const uint64_t serial = m_TextureClearSerials[i];
+            if (serial == kUiUntrackedTextureClearSerial || serial == currentTextureClearSerial)
+            {
+                outProxies.push_back(m_Proxies[i]);
+            }
+        }
     }
 
     size_t UiDrawList::GetCount() const

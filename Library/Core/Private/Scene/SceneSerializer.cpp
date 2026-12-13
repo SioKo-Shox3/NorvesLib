@@ -1716,17 +1716,16 @@ namespace NorvesLib::Core::Scene
             return true;
         }
         // ========================================
-        // 保存側: pending-destroyフィルタ＋シリアライズ不能プロパティ計上
-        // BuildEntitySubtreeSnapshotNode（SchemaProjection.cpp）と同じ走査条件
-        // （null/GetClass() nullをskip）でライブ列とスナップショット列を
-        // ロックステップ対応させる。SchemaProjection自体は変更しない
-        // （PrefabRoundTripTestが無条件walkを前提にしているため）。
+        // 保存時に破棄待ちと一時のオブジェクトを除外し、直列化できないプロパティを数える。
+        // スナップショット生成と同じ順で実体を走査し、実体とクラスが有効な要素ごとに添字を進める。
         // ========================================
 
         struct SceneCaptureStats
         {
             size_t PrunedEntities = 0;
             size_t PrunedComponents = 0;
+            size_t TransientEntities = 0;
+            size_t TransientComponents = 0;
             size_t UnserializedProperties = 0;
         };
 
@@ -1775,11 +1774,11 @@ namespace NorvesLib::Core::Scene
             {
                 if (!component || !component->GetClass())
                 {
-                    continue; // projector側もskipするため添字を進めない
+                    continue; // スナップショット生成時も読み飛ばすため添字を進めない
                 }
                 if (componentIndex >= node.Components.size())
                 {
-                    break; // 走査中にWorldが変わった場合の保険（GameThread前提で通常到達しない）
+                    break; // 走査中にワールドが変わった場合に備える（通常はゲームスレッドで実行する）
                 }
 
                 ComponentSubtreeSnapshot& componentSnapshot = node.Components[componentIndex];
@@ -1788,6 +1787,11 @@ namespace NorvesLib::Core::Scene
                 if (component->IsPendingDestroy())
                 {
                     ++stats.PrunedComponents;
+                    continue;
+                }
+                if (component->HasFlag(OF_Transient))
+                {
+                    ++stats.TransientComponents;
                     continue;
                 }
 
@@ -1817,6 +1821,11 @@ namespace NorvesLib::Core::Scene
                 if (child->IsPendingDestroy())
                 {
                     stats.PrunedEntities += CountSnapshotEntities(childNode);
+                    continue;
+                }
+                if (child->HasFlag(OF_Transient))
+                {
+                    stats.TransientEntities += CountSnapshotEntities(childNode);
                     continue;
                 }
 
@@ -2722,6 +2731,11 @@ namespace NorvesLib::Core::Scene
                 ++stats.PrunedEntities;
                 continue;
             }
+            if (root->HasFlag(OF_Transient))
+            {
+                ++stats.TransientEntities;
+                continue;
+            }
 
             EntitySubtreeSnapshot snapshot = RuntimeSchemaProjector::BuildEntitySubtreeSnapshot(*root);
             PruneSnapshotNode(*root, snapshot.Root, stats);
@@ -2733,6 +2747,12 @@ namespace NorvesLib::Core::Scene
             NORVES_LOG_INFO("Scene", "CaptureWorld: 破棄待ちの Entity %llu 個と Component %llu 個を除外しました",
                             static_cast<unsigned long long>(stats.PrunedEntities),
                             static_cast<unsigned long long>(stats.PrunedComponents));
+        }
+        if (stats.TransientEntities > 0 || stats.TransientComponents > 0)
+        {
+            NORVES_LOG_INFO("Scene", "CaptureWorld: 一時の Entity %llu 個と Component %llu 個を保存から除外しました",
+                            static_cast<unsigned long long>(stats.TransientEntities),
+                            static_cast<unsigned long long>(stats.TransientComponents));
         }
         if (stats.UnserializedProperties > 0)
         {

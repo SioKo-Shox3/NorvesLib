@@ -1,6 +1,6 @@
 ﻿#include "../Public/Logging/Logger.h"
+#include "Platform/PlatformFile.h"
 #include <thread>
-#include <filesystem>
 #include <format>
 #include <algorithm>
 #include <cassert>
@@ -63,6 +63,15 @@ namespace NorvesLib::Core::Logging
         } // ファイル出力の初期化
         if (m_config.outputType == LogOutput::File || m_config.outputType == LogOutput::Both)
         {
+            if (!m_config.logFilePath.empty())
+            {
+                String absolutePath;
+                if (Platform::GetAbsolutePath(m_config.logFilePath, absolutePath) == 0)
+                {
+                    m_config.logFilePath = absolutePath;
+                }
+            }
+
             // まずWriteモードでファイルを開いて古いデータをクリア
             m_logFileStream = NorvesLib::FileStream::FileStream::Create(
                 m_config.logFilePath,
@@ -199,7 +208,13 @@ namespace NorvesLib::Core::Logging
     void Logger::UpdateConfig(const LogConfig &config)
     {
         NorvesLib::Thread::ScopedLock lock(m_mutex);
+        const String logFilePath = m_config.logFilePath;
         m_config = config;
+        if (m_logFileStream)
+        {
+            // ファイルは開き直さないので、開いているログのパスを保つ
+            m_config.logFilePath = logFilePath;
+        }
     }
 
     void Logger::SetFormatter(LogFormatterPtr formatter)
@@ -286,28 +301,37 @@ namespace NorvesLib::Core::Logging
             String oldFile = GenerateBackupFileName(i - 1);
             String newFile = GenerateBackupFileName(i);
 
-            if (std::filesystem::exists(oldFile.c_str()))
+            if (Platform::FileExists(oldFile))
             {
-                if (std::filesystem::exists(newFile.c_str()))
+                if (Platform::FileExists(newFile))
                 {
-                    std::filesystem::remove(newFile.c_str());
+                    (void)Platform::DeleteFileIfExists(newFile);
                 }
-                std::filesystem::rename(oldFile.c_str(), newFile.c_str());
+                (void)Platform::RenameFileNoReplace(oldFile, newFile);
             }
         }
 
-        // 現在のファイルを .1 にリネーム
-        if (std::filesystem::exists(m_config.logFilePath.c_str()))
+        auto fileMode = NorvesLib::FileStream::FileMode::Write;
+
+        // 現在のファイルを第1世代のバックアップに移す
+        if (Platform::FileExists(m_config.logFilePath))
         {
-            std::filesystem::rename(m_config.logFilePath.c_str(), GenerateBackupFileName(0).c_str());
+            const Platform::FileOperationResult result =
+                Platform::MoveFileReplace(m_config.logFilePath, GenerateBackupFileName(0));
+            if (!result.bSuccess)
+            {
+                fileMode = NorvesLib::FileStream::FileMode::Append;
+                std::cerr << "ログのローテーションで移動に失敗したため、元のログを追記モードで開き直します（パス "
+                          << m_config.logFilePath.c_str() << "、エラー " << result.NativeError << "）" << std::endl;
+            }
         }
 
-        // 新しいファイルを開く
         m_logFileStream = NorvesLib::FileStream::FileStream::Create(
             m_config.logFilePath,
-            NorvesLib::FileStream::FileMode::Write,
+            fileMode,
             NorvesLib::FileStream::FileAccess::Write);
 
+        // 移動に失敗した場合も、次に書いた分からサイズを数える
         m_currentFileSize.Store(0);
     }
 
@@ -429,10 +453,31 @@ namespace NorvesLib::Core::Logging
 
     String Logger::GenerateBackupFileName(uint32_t index) const
     {
-        std::filesystem::path logPath(m_config.logFilePath.c_str());
-        String stem = String(logPath.stem().string());
-        String extension = String(logPath.extension().string());
+        const StringView logPath(m_config.logFilePath.c_str());
+        const size_t lastSeparator = logPath.find_last_of("/\\");
+        size_t filenameStart = 0;
+        if (lastSeparator != StringView::npos)
+        {
+            const bool bUncRoot = lastSeparator == 1 && (logPath[0] == '/' || logPath[0] == '\\');
+            filenameStart = bUncRoot ? logPath.size() : lastSeparator + 1;
+        }
+        else if (logPath.size() >= 2 && logPath[1] == ':' &&
+                 ((logPath[0] >= 'A' && logPath[0] <= 'Z') || (logPath[0] >= 'a' && logPath[0] <= 'z')))
+        {
+            filenameStart = 2;
+        }
 
-        return stem + "." + String(std::to_string(index + 1)) + extension;
+        StringView filename = logPath.substr(filenameStart);
+        filename = filename.substr(0, filename.find(':'));
+        size_t extensionStart = filename.find_last_of('.');
+        if (extensionStart == StringView::npos || extensionStart == 0 || filename == StringView(".."))
+        {
+            extensionStart = filename.size();
+        }
+        const String stem(filename.substr(0, extensionStart));
+        const String extension(filename.substr(extensionStart));
+
+        const String directory(logPath.substr(0, filenameStart));
+        return directory + stem + "." + String(std::to_string(index + 1)) + extension;
     }
 } // namespace NorvesLib::Core::Logging

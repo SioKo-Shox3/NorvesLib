@@ -14,6 +14,11 @@ namespace NorvesLib::RHI::Vulkan
 
     namespace
     {
+        uint64_t MakeDescriptorSlotKey(uint32_t binding, uint32_t arrayElement = 0)
+        {
+            return (static_cast<uint64_t>(binding) << 32u) | arrayElement;
+        }
+
         /** @brief 記述子の型をフレームごとの pool が数える型へ写す（数えない型は Count） */
         FrameDescriptorPoolType ToFrameDescriptorPoolType(DescriptorType type)
         {
@@ -125,8 +130,9 @@ namespace NorvesLib::RHI::Vulkan
 
     VulkanDescriptorSetLayout::VulkanDescriptorSetLayout(
         TSharedPtr<VulkanDevice> device,
-        const NorvesLib::Core::Container::VariableArray<DescriptorBindingDesc> &bindings)
-        : m_device(device), m_bindings(bindings)
+        const VariableArray<DescriptorBindingDesc> &bindings,
+        const VariableArray<uint32_t> &updateAfterBindBindings)
+        : m_device(device), m_bindings(bindings), m_updateAfterBindBindings(updateAfterBindBindings)
     {
         m_vkBindings.reserve(bindings.size());
 
@@ -146,12 +152,55 @@ namespace NorvesLib::RHI::Vulkan
         layoutInfo.bindingCount = static_cast<uint32_t>(m_vkBindings.size());
         layoutInfo.pBindings = m_vkBindings.data();
 
+        VariableArray<vk::DescriptorBindingFlags> bindingFlags;
+        vk::DescriptorSetLayoutBindingFlagsCreateInfo bindingFlagsInfo;
+        if (IsUpdateAfterBind())
+        {
+            for (const auto &vkBinding : m_vkBindings)
+            {
+                if (vkBinding.descriptorType == vk::DescriptorType::eUniformBufferDynamic ||
+                    vkBinding.descriptorType == vk::DescriptorType::eStorageBufferDynamic)
+                {
+                    throw std::runtime_error("update-after-bind のレイアウトに動的バッファを含めることはできません");
+                }
+            }
+
+            bindingFlags.resize(m_vkBindings.size());
+            for (uint32_t binding : m_updateAfterBindBindings)
+            {
+                const auto bindingIt = std::find_if(m_vkBindings.begin(), m_vkBindings.end(),
+                                                    [binding](const vk::DescriptorSetLayoutBinding &vkBinding)
+                                                    {
+                                                        return vkBinding.binding == binding;
+                                                    });
+                if (bindingIt == m_vkBindings.end() ||
+                    bindingIt->descriptorType != vk::DescriptorType::eCombinedImageSampler)
+                {
+                    throw std::runtime_error("update-after-bind にはレイアウト内の CombinedImageSampler の binding を指定してください");
+                }
+
+                const auto bindingIndex = static_cast<size_t>(bindingIt - m_vkBindings.begin());
+                bindingFlags[bindingIndex] = vk::DescriptorBindingFlagBits::eUpdateAfterBind |
+                                             vk::DescriptorBindingFlagBits::ePartiallyBound;
+            }
+            bindingFlagsInfo.bindingCount = layoutInfo.bindingCount;
+            bindingFlagsInfo.pBindingFlags = bindingFlags.data();
+            layoutInfo.pNext = &bindingFlagsInfo;
+            layoutInfo.flags = vk::DescriptorSetLayoutCreateFlagBits::eUpdateAfterBindPool;
+        }
+
         auto result = m_device->GetVkDevice().createDescriptorSetLayout(layoutInfo);
         if (result.result != vk::Result::eSuccess)
         {
             throw std::runtime_error("ディスクリプタセットレイアウトの作成に失敗しました");
         }
         m_layout = result.value;
+    }
+
+    bool VulkanDescriptorSetLayout::IsUpdateAfterBindBinding(uint32_t binding) const
+    {
+        return std::find(m_updateAfterBindBindings.begin(), m_updateAfterBindBindings.end(), binding) !=
+               m_updateAfterBindBindings.end();
     }
 
     VulkanDescriptorSetLayout::~VulkanDescriptorSetLayout()
@@ -294,21 +343,23 @@ namespace NorvesLib::RHI::Vulkan
     VulkanDescriptorPool::VulkanDescriptorPool(TSharedPtr<VulkanDevice> device, uint32_t maxSets)
         : m_device(device)
     {
-        CreatePool(maxSets, nullptr);
+        CreatePool(maxSets, nullptr, false);
     }
 
     VulkanDescriptorPool::VulkanDescriptorPool(
         TSharedPtr<VulkanDevice> device,
         uint32_t maxSets,
-        const VariableArray<DescriptorBindingDesc> &bindings)
+        const VariableArray<DescriptorBindingDesc> &bindings,
+        bool bUpdateAfterBind)
         : m_device(device)
     {
-        CreatePool(maxSets, &bindings);
+        CreatePool(maxSets, &bindings, bUpdateAfterBind);
     }
 
     void VulkanDescriptorPool::CreatePool(
         uint32_t maxSets,
-        const VariableArray<DescriptorBindingDesc> *bindings)
+        const VariableArray<DescriptorBindingDesc> *bindings,
+        bool bUpdateAfterBind)
     {
         Core::Container::FixedArray<vk::DescriptorPoolSize, 7> poolSizes = {{{vk::DescriptorType::eUniformBuffer, maxSets * 4},
                                                                              {vk::DescriptorType::eSampledImage, maxSets * 8},
@@ -369,6 +420,10 @@ namespace NorvesLib::RHI::Vulkan
         poolInfo.pPoolSizes = poolSizes.data();
         poolInfo.maxSets = maxSets;
         poolInfo.flags = vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet;
+        if (bUpdateAfterBind)
+        {
+            poolInfo.flags |= vk::DescriptorPoolCreateFlagBits::eUpdateAfterBind;
+        }
 
         auto result = m_device->GetVkDevice().createDescriptorPool(poolInfo);
         if (result.result != vk::Result::eSuccess)
@@ -484,6 +539,28 @@ namespace NorvesLib::RHI::Vulkan
         }
     }
 
+    void VulkanDescriptorSet::BindingInfo::AssignInputs(const BindingInfo& info)
+    {
+        type = info.type;
+        buffer = info.buffer;
+        texture = info.texture;
+        sampler = info.sampler;
+        accelerationStructure = info.accelerationStructure;
+        offset = info.offset;
+        range = info.range;
+        mipLevel = info.mipLevel;
+    }
+
+    void VulkanDescriptorSet::AssignBindingInputs(BindingInfo& binding, const BindingInfo& info, uint64_t slotKey)
+    {
+        if (m_layout->IsUpdateAfterBind())
+        {
+            m_descriptorSlots[slotKey].bPendingWrite = true;
+        }
+        binding.AssignInputs(info);
+        m_bNeedsUpdate = true;
+    }
+
     void VulkanDescriptorSet::BindConstantBuffer(uint32_t binding, BufferPtr buffer, uint32_t offset, uint32_t size)
     {
         BindingInfo info;
@@ -492,8 +569,7 @@ namespace NorvesLib::RHI::Vulkan
         info.offset = offset;
         info.range = size;
 
-        m_bindings[binding] = info;
-        m_bNeedsUpdate = true;
+        AssignBindingInputs(m_bindings[binding], info, MakeDescriptorSlotKey(binding));
     }
 
     void VulkanDescriptorSet::BindStorageBuffer(uint32_t binding, BufferPtr buffer, uint32_t offset, uint32_t size)
@@ -504,8 +580,7 @@ namespace NorvesLib::RHI::Vulkan
         info.offset = offset;
         info.range = size;
 
-        m_bindings[binding] = info;
-        m_bNeedsUpdate = true;
+        AssignBindingInputs(m_bindings[binding], info, MakeDescriptorSlotKey(binding));
     }
 
     bool VulkanDescriptorSet::BindAccelerationStructure(
@@ -536,28 +611,18 @@ namespace NorvesLib::RHI::Vulkan
         info.type = BindingInfo::ResourceType::AccelerationStructure;
         info.accelerationStructure = accelerationStructure;
 
-        m_bindings[binding] = info;
-        m_bNeedsUpdate = true;
+        AssignBindingInputs(m_bindings[binding], info, MakeDescriptorSlotKey(binding));
         return true;
     }
 
     void VulkanDescriptorSet::BindTexture(uint32_t binding, TexturePtr texture)
     {
         // CombinedImageSamplerの場合、既存のサンプラーを保持してマージする
-        auto it = m_bindings.find(binding);
-        if (it != m_bindings.end() && it->second.sampler)
-        {
-            it->second.type = BindingInfo::ResourceType::Texture;
-            it->second.texture = texture;
-        }
-        else
-        {
-            BindingInfo info;
-            info.type = BindingInfo::ResourceType::Texture;
-            info.texture = texture;
-            m_bindings[binding] = info;
-        }
-        m_bNeedsUpdate = true;
+        BindingInfo &current = m_bindings[binding];
+        BindingInfo info = current.sampler ? current : BindingInfo{};
+        info.type = BindingInfo::ResourceType::Texture;
+        info.texture = texture;
+        AssignBindingInputs(current, info, MakeDescriptorSlotKey(binding));
     }
 
     bool VulkanDescriptorSet::BindTextureArrayElement(uint32_t binding,
@@ -578,8 +643,8 @@ namespace NorvesLib::RHI::Vulkan
         info.type = BindingInfo::ResourceType::Texture;
         info.texture = texture;
         info.sampler = sampler;
-        m_arrayElementBindings[(static_cast<uint64_t>(binding) << 32u) | arrayElement] = info;
-        m_bNeedsUpdate = true;
+        const uint64_t key = MakeDescriptorSlotKey(binding, arrayElement);
+        AssignBindingInputs(m_arrayElementBindings[key], info, key);
         return true;
     }
 
@@ -589,8 +654,7 @@ namespace NorvesLib::RHI::Vulkan
         info.type = BindingInfo::ResourceType::Texture;
         info.texture = texture;
 
-        m_bindings[binding] = info;
-        m_bNeedsUpdate = true;
+        AssignBindingInputs(m_bindings[binding], info, MakeDescriptorSlotKey(binding));
     }
 
     void VulkanDescriptorSet::BindStorageTexture(uint32_t binding, TexturePtr texture, uint32_t mipLevel)
@@ -600,26 +664,21 @@ namespace NorvesLib::RHI::Vulkan
         info.texture = texture;
         info.mipLevel = static_cast<int32_t>(mipLevel);
 
-        m_bindings[binding] = info;
-        m_bNeedsUpdate = true;
+        AssignBindingInputs(m_bindings[binding], info, MakeDescriptorSlotKey(binding));
     }
 
     void VulkanDescriptorSet::BindSampler(uint32_t binding, SamplerPtr sampler)
     {
         // CombinedImageSamplerの場合、既存のテクスチャを保持してマージする
-        auto it = m_bindings.find(binding);
-        if (it != m_bindings.end() && it->second.texture)
+        BindingInfo &current = m_bindings[binding];
+        BindingInfo info;
+        info.type = BindingInfo::ResourceType::Sampler;
+        if (current.texture)
         {
-            it->second.sampler = sampler;
+            info = current;
         }
-        else
-        {
-            BindingInfo info;
-            info.type = BindingInfo::ResourceType::Sampler;
-            info.sampler = sampler;
-            m_bindings[binding] = info;
-        }
-        m_bNeedsUpdate = true;
+        info.sampler = sampler;
+        AssignBindingInputs(current, info, MakeDescriptorSlotKey(binding));
     }
 
     void VulkanDescriptorSet::Update()
@@ -683,90 +742,132 @@ namespace NorvesLib::RHI::Vulkan
 
     uint32_t VulkanDescriptorSet::WriteBindings()
     {
-        NorvesLib::Core::Container::VariableArray<vk::WriteDescriptorSet> descriptorWrites;
-        NorvesLib::Core::Container::VariableArray<vk::DescriptorBufferInfo> bufferInfos;
-        NorvesLib::Core::Container::VariableArray<vk::DescriptorImageInfo> imageInfos;
-        NorvesLib::Core::Container::VariableArray<vk::WriteDescriptorSetAccelerationStructureKHR>
-            accelerationStructureInfos;
-        NorvesLib::Core::Container::VariableArray<vk::AccelerationStructureKHR> accelerationStructureHandles;
+        VariableArray<vk::WriteDescriptorSet> descriptorWrites;
+        VariableArray<vk::DescriptorBufferInfo> bufferInfos;
+        VariableArray<vk::DescriptorImageInfo> imageInfos;
+        VariableArray<vk::WriteDescriptorSetAccelerationStructureKHR> accelerationStructureInfos;
+        VariableArray<vk::AccelerationStructureKHR> accelerationStructureHandles;
+        struct WrittenSlot
+        {
+            DescriptorSlot* slot;
+            const BindingInfo* input;
+        };
+        VariableArray<WrittenSlot> writtenSlots;
 
-        // pImageInfo等は要素アドレスを保持するため、配列要素分も含めて先に容量を確保する。
+        // 記述子の書き込みに渡す要素のアドレスが変わらないよう、追加前に容量を確保する。
         bufferInfos.reserve(m_bindings.size());
         imageInfos.reserve(m_bindings.size() + m_arrayElementBindings.size());
         accelerationStructureInfos.reserve(m_bindings.size());
         accelerationStructureHandles.reserve(m_bindings.size());
+
+        const bool bCompareWritten = m_layout->IsUpdateAfterBind();
+        const auto requireBuffer = [](const BindingInfo& info)
+        {
+            auto vkBuffer = DynamicPointerCast<VulkanBuffer>(info.buffer);
+            if (!vkBuffer)
+            {
+                throw std::runtime_error("無効なバッファです");
+            }
+            return vkBuffer;
+        };
 #if NORVES_FRAME_RESOURCE_WRITE_TRACKING
         m_trackedBufferReferences.clear();
+        const auto trackBuffer = [&](VulkanBuffer* buffer, const BindingInfo& info)
+        {
+            m_trackedBufferReferences.push_back(TrackedBufferReference{
+                buffer, info.offset, info.range == 0 || info.range == VK_WHOLE_SIZE ? ~0ull : info.range});
+        };
+        if (bCompareWritten)
+        {
+            // 書き込み候補かどうかにかかわらず、すべてのバッファ束縛を参照一覧に含める。
+            for (const auto& entry : m_bindings)
+            {
+                const BindingInfo& info = entry.second;
+                if (info.type == BindingInfo::ResourceType::Buffer)
+                {
+                    trackBuffer(requireBuffer(info).get(), info);
+                }
+            }
+        }
 #endif
 
-        for (const auto &[binding, info] : m_bindings)
+        const auto appendWrite = [&](uint64_t key, const BindingInfo& info, bool bArrayElement, DescriptorSlot* slot)
         {
-            vk::WriteDescriptorSet writeDesc;
-            writeDesc.dstSet = m_descriptorSet;
-            writeDesc.dstBinding = binding;
-            writeDesc.dstArrayElement = 0;
-            writeDesc.descriptorCount = 1;
-            writeDesc.descriptorType = GetVkDescriptorType(binding);
-
-            if (info.type == BindingInfo::ResourceType::Buffer)
+            TSharedPtr<VulkanBuffer> vkBuffer;
+            TSharedPtr<VulkanTexture> vkTexture;
+            TSharedPtr<VulkanSampler> vkSampler;
+            if (bArrayElement)
             {
-                auto vkBuffer = DynamicPointerCast<VulkanBuffer>(info.buffer);
-                if (!vkBuffer)
+                vkTexture = DynamicPointerCast<VulkanTexture>(info.texture);
+                vkSampler = DynamicPointerCast<VulkanSampler>(info.sampler);
+                if (!vkTexture || !vkSampler)
                 {
-                    throw std::runtime_error("無効なバッファです");
+                    throw std::runtime_error("無効な配列テクスチャ要素です");
                 }
+            }
+            else if (info.type == BindingInfo::ResourceType::Buffer)
+            {
+                vkBuffer = requireBuffer(info);
+#if NORVES_FRAME_RESOURCE_WRITE_TRACKING
+                if (!bCompareWritten)
+                {
+                    trackBuffer(vkBuffer.get(), info);
+                }
+#endif
+            }
 
+            const WrittenDescriptor* written = nullptr;
+            if (slot && slot->written.bWritten && slot->written.type == info.type)
+            {
+                written = &slot->written;
+            }
+
+            vk::WriteDescriptorSet writeDesc{};
+            writeDesc.dstSet = m_descriptorSet;
+            writeDesc.dstBinding = static_cast<uint32_t>(key >> 32u);
+            writeDesc.dstArrayElement = static_cast<uint32_t>(key);
+            writeDesc.descriptorCount = 1;
+            writeDesc.descriptorType = GetVkDescriptorType(writeDesc.dstBinding);
+
+            if (vkBuffer)
+            {
                 vk::DescriptorBufferInfo bufferInfo;
                 bufferInfo.buffer = vkBuffer->GetVkBuffer();
                 bufferInfo.offset = info.offset;
                 bufferInfo.range = info.range == 0 ? VK_WHOLE_SIZE : info.range;
+                if (written && written->bufferInfo == bufferInfo)
+                {
+                    return;
+                }
 
                 bufferInfos.push_back(bufferInfo);
                 writeDesc.pBufferInfo = &bufferInfos.back();
-#if NORVES_FRAME_RESOURCE_WRITE_TRACKING
-                m_trackedBufferReferences.push_back(TrackedBufferReference{
-                    vkBuffer.get(), info.offset, info.range == 0 || info.range == VK_WHOLE_SIZE ? ~0ull : info.range});
-#endif
             }
             else if (info.type == BindingInfo::ResourceType::Texture)
             {
-                auto vkTexture = DynamicPointerCast<VulkanTexture>(info.texture);
-                if (!vkTexture)
+                if (!bArrayElement)
                 {
-                    throw std::runtime_error("無効なテクスチャです");
+                    vkTexture = DynamicPointerCast<VulkanTexture>(info.texture);
+                    if (!vkTexture)
+                    {
+                        throw std::runtime_error("無効なテクスチャです");
+                    }
+
+                    // CombinedImageSampler では同じ束縛に設定されたサンプラーを使う。
+                    vkSampler = DynamicPointerCast<VulkanSampler>(info.sampler);
                 }
 
                 vk::DescriptorImageInfo imageInfo;
                 imageInfo.imageLayout = ResolveDescriptorImageLayout(
                     writeDesc.descriptorType,
                     vkTexture->GetVkImageLayout());
-
-                // per-mip ImageView指定がある場合はそちらを使用
-                if (info.mipLevel >= 0)
+                imageInfo.imageView = !bArrayElement && info.mipLevel >= 0
+                                          ? vkTexture->GetMipImageView(static_cast<uint32_t>(info.mipLevel))
+                                          : vkTexture->GetVkImageView();
+                imageInfo.sampler = vkSampler ? vkSampler->GetVkSampler() : vk::Sampler{};
+                if (written && written->imageInfo == imageInfo)
                 {
-                    imageInfo.imageView = vkTexture->GetMipImageView(static_cast<uint32_t>(info.mipLevel));
-                }
-                else
-                {
-                    imageInfo.imageView = vkTexture->GetVkImageView();
-                }
-
-                // CombinedImageSampler: テクスチャと同じバインドにサンプラーがある場合
-                if (info.sampler)
-                {
-                    auto vkSampler = DynamicPointerCast<VulkanSampler>(info.sampler);
-                    if (vkSampler)
-                    {
-                        imageInfo.sampler = vkSampler->GetVkSampler();
-                    }
-                    else
-                    {
-                        imageInfo.sampler = nullptr;
-                    }
-                }
-                else
-                {
-                    imageInfo.sampler = nullptr;
+                    return;
                 }
 
                 imageInfos.push_back(imageInfo);
@@ -774,7 +875,7 @@ namespace NorvesLib::RHI::Vulkan
             }
             else if (info.type == BindingInfo::ResourceType::Sampler)
             {
-                auto vkSampler = DynamicPointerCast<VulkanSampler>(info.sampler);
+                vkSampler = DynamicPointerCast<VulkanSampler>(info.sampler);
                 if (!vkSampler)
                 {
                     throw std::runtime_error("無効なサンプラーです");
@@ -784,6 +885,10 @@ namespace NorvesLib::RHI::Vulkan
                 imageInfo.imageLayout = vk::ImageLayout::eUndefined;
                 imageInfo.imageView = nullptr;
                 imageInfo.sampler = vkSampler->GetVkSampler();
+                if (written && written->imageInfo == imageInfo)
+                {
+                    return;
+                }
 
                 imageInfos.push_back(imageInfo);
                 writeDesc.pImageInfo = &imageInfos.back();
@@ -797,8 +902,13 @@ namespace NorvesLib::RHI::Vulkan
                     throw std::runtime_error("無効な加速構造です");
                 }
 
-                accelerationStructureHandles.push_back(
-                    vkAccelerationStructure->GetVkAccelerationStructure());
+                const auto handle = vkAccelerationStructure->GetVkAccelerationStructure();
+                if (written && written->accelerationStructureHandle == handle)
+                {
+                    return;
+                }
+
+                accelerationStructureHandles.push_back(handle);
                 vk::WriteDescriptorSetAccelerationStructureKHR accelerationStructureInfo{};
                 accelerationStructureInfo.accelerationStructureCount = 1;
                 accelerationStructureInfo.pAccelerationStructures = &accelerationStructureHandles.back();
@@ -807,35 +917,44 @@ namespace NorvesLib::RHI::Vulkan
             }
 
             descriptorWrites.push_back(writeDesc);
-        }
-
-        for (const auto &[key, info] : m_arrayElementBindings)
-        {
-            const uint32_t binding = static_cast<uint32_t>(key >> 32u);
-            const uint32_t arrayElement = static_cast<uint32_t>(key & 0xFFFFFFFFu);
-            auto vkTexture = DynamicPointerCast<VulkanTexture>(info.texture);
-            auto vkSampler = DynamicPointerCast<VulkanSampler>(info.sampler);
-            if (!vkTexture || !vkSampler)
+            if (slot)
             {
-                throw std::runtime_error("無効な配列テクスチャ要素です");
+                writtenSlots.push_back(WrittenSlot{slot, &info});
             }
+        };
 
-            vk::WriteDescriptorSet writeDesc;
-            writeDesc.dstSet = m_descriptorSet;
-            writeDesc.dstBinding = binding;
-            writeDesc.dstArrayElement = arrayElement;
-            writeDesc.descriptorCount = 1;
-            writeDesc.descriptorType = GetVkDescriptorType(binding);
+        if (bCompareWritten)
+        {
+            for (auto& [key, slot] : m_descriptorSlots)
+            {
+                if (!slot.bPendingWrite)
+                {
+                    continue;
+                }
 
-            vk::DescriptorImageInfo imageInfo;
-            imageInfo.imageLayout = ResolveDescriptorImageLayout(
-                writeDesc.descriptorType,
-                vkTexture->GetVkImageLayout());
-            imageInfo.imageView = vkTexture->GetVkImageView();
-            imageInfo.sampler = vkSampler->GetVkSampler();
-            imageInfos.push_back(imageInfo);
-            writeDesc.pImageInfo = &imageInfos.back();
-            descriptorWrites.push_back(writeDesc);
+                // 単独の束縛と配列要素 0 が重なる場合は、配列側の入力を採る。
+                const auto arrayInput = m_arrayElementBindings.find(key);
+                if (arrayInput != m_arrayElementBindings.end())
+                {
+                    appendWrite(key, arrayInput->second, true, &slot);
+                }
+                else
+                {
+                    const uint32_t binding = static_cast<uint32_t>(key >> 32u);
+                    appendWrite(key, m_bindings.at(binding), false, &slot);
+                }
+            }
+        }
+        else
+        {
+            for (const auto& [binding, info] : m_bindings)
+            {
+                appendWrite(MakeDescriptorSlotKey(binding), info, false, nullptr);
+            }
+            for (const auto& [key, info] : m_arrayElementBindings)
+            {
+                appendWrite(key, info, true, nullptr);
+            }
         }
 
         if (!descriptorWrites.empty())
@@ -845,6 +964,31 @@ namespace NorvesLib::RHI::Vulkan
                 descriptorWrites.data(),
                 0,
                 nullptr);
+        }
+
+        // 準備中に例外が出た場合は保存値と設定の印が残り、次の Update で再び比較できる。
+        for (size_t index = 0; index < writtenSlots.size(); ++index)
+        {
+            const auto& [slot, input] = writtenSlots[index];
+            const vk::WriteDescriptorSet& writeDesc = descriptorWrites[index];
+            const auto* accelerationInfo =
+                static_cast<const vk::WriteDescriptorSetAccelerationStructureKHR*>(writeDesc.pNext);
+            slot->written = WrittenDescriptor{
+                .bWritten = true,
+                .type = input->type,
+                .bufferInfo = writeDesc.pBufferInfo ? *writeDesc.pBufferInfo : vk::DescriptorBufferInfo{},
+                .imageInfo = writeDesc.pImageInfo ? *writeDesc.pImageInfo : vk::DescriptorImageInfo{},
+                .accelerationStructureHandle = accelerationInfo
+                                                   ? *accelerationInfo->pAccelerationStructures
+                                                   : vk::AccelerationStructureKHR{},
+                .buffer = input->buffer,
+                .texture = input->texture,
+                .sampler = input->sampler,
+                .accelerationStructure = input->accelerationStructure};
+        }
+        for (auto& entry : m_descriptorSlots)
+        {
+            entry.second.bPendingWrite = false;
         }
 
         return static_cast<uint32_t>(descriptorWrites.size());
@@ -936,7 +1080,8 @@ namespace NorvesLib::RHI::Vulkan
         return true;
     }
 
-    bool VulkanFrameDescriptorAllocator::AddPoolLocked(const VulkanSharedDescriptorSetLayout &layout)
+    bool VulkanFrameDescriptorAllocator::AddPoolLocked(
+        const VulkanSharedDescriptorSetLayout &layout, PoolList &poolList, bool bUpdateAfterBind)
     {
         const bool bAccelerationStructure = m_device->GetCapabilities().RayTracing.bAccelerationStructure;
         PoolEntry entry;
@@ -971,6 +1116,10 @@ namespace NorvesLib::RHI::Vulkan
         poolInfo.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
         poolInfo.pPoolSizes = poolSizes.data();
         // セットを 1 つずつ解放しない（回収で pool ごと戻す）ので eFreeDescriptorSet は付けない
+        if (bUpdateAfterBind)
+        {
+            poolInfo.flags = vk::DescriptorPoolCreateFlagBits::eUpdateAfterBind;
+        }
         auto result = m_device->GetVkDevice().createDescriptorPool(poolInfo);
         if (result.result != vk::Result::eSuccess)
         {
@@ -981,7 +1130,7 @@ namespace NorvesLib::RHI::Vulkan
             return false;
         }
         entry.Pool = result.value;
-        m_pools.push_back(entry);
+        poolList.Pools.push_back(entry);
         ++m_totalPoolsAdded;
         ++m_state->Stats.PoolsAdded;
         return true;
@@ -1002,20 +1151,25 @@ namespace NorvesLib::RHI::Vulkan
             return nullptr;
         }
 
+        const bool bUpdateAfterBind = sharedLayout->IsUpdateAfterBind();
+        PoolList &poolList = bUpdateAfterBind ? m_updateAfterBindPools : m_regularPools;
+        auto &pools = poolList.Pools;
+        size_t &currentPool = poolList.CurrentPool;
+
         // 今の pool から前へ進み、入る pool を探す。どれにも入らなければ pool を足す
-        while (m_currentPool < m_pools.size() && !Fits(m_pools[m_currentPool], *sharedLayout))
+        while (currentPool < pools.size() && !Fits(pools[currentPool], *sharedLayout))
         {
-            ++m_currentPool;
+            ++currentPool;
         }
-        if (m_currentPool >= m_pools.size())
+        if (currentPool >= pools.size())
         {
-            if (!AddPoolLocked(*sharedLayout))
+            if (!AddPoolLocked(*sharedLayout, poolList, bUpdateAfterBind))
             {
                 ++m_state->Stats.Failures;
                 return nullptr;
             }
-            m_currentPool = m_pools.size() - 1;
-            if (!Fits(m_pools[m_currentPool], *sharedLayout))
+            currentPool = pools.size() - 1;
+            if (!Fits(pools[currentPool], *sharedLayout))
             {
                 // デバイスに無い型（加速構造など）を求めるレイアウトは、足した pool にも入らない
                 ++m_state->Stats.Failures;
@@ -1024,7 +1178,7 @@ namespace NorvesLib::RHI::Vulkan
             }
         }
 
-        PoolEntry &pool = m_pools[m_currentPool];
+        PoolEntry &pool = pools[currentPool];
         vk::DescriptorSetLayout layoutHandle = sharedLayout->GetLayout()->GetVkDescriptorSetLayout();
         vk::DescriptorSetAllocateInfo allocInfo;
         allocInfo.descriptorPool = pool.Pool;
@@ -1040,7 +1194,7 @@ namespace NorvesLib::RHI::Vulkan
             NORVES_LOG_ERROR("FrameResource",
                              "FRAME_RESOURCE_DESCRIPTOR_ALLOCATE_FAILED result=%d pool=%llu",
                              static_cast<int32_t>(result),
-                             static_cast<unsigned long long>(m_currentPool));
+                             static_cast<unsigned long long>(currentPool));
             return nullptr;
         }
         --pool.RemainingSets;
@@ -1063,29 +1217,37 @@ namespace NorvesLib::RHI::Vulkan
         Thread::ScopedLock lock(m_state->Mutex);
         // 前に借りたセットを使えなくしてから、pool をまとめて戻す
         m_state->Epoch.FetchAdd(1);
-        for (PoolEntry &pool : m_pools)
+        PoolList *poolLists[] = {&m_regularPools, &m_updateAfterBindPools};
+        for (PoolList *poolList : poolLists)
         {
-            m_device->GetVkDevice().resetDescriptorPool(pool.Pool, {});
-            pool.RemainingSets = pool.MaxSets;
-            for (uint32_t typeIndex = 0; typeIndex < FrameDescriptorPoolTypeCount; ++typeIndex)
+            for (PoolEntry &pool : poolList->Pools)
             {
-                pool.Remaining[typeIndex] = pool.Capacity[typeIndex];
+                m_device->GetVkDevice().resetDescriptorPool(pool.Pool, {});
+                pool.RemainingSets = pool.MaxSets;
+                for (uint32_t typeIndex = 0; typeIndex < FrameDescriptorPoolTypeCount; ++typeIndex)
+                {
+                    pool.Remaining[typeIndex] = pool.Capacity[typeIndex];
+                }
             }
+            poolList->CurrentPool = 0;
         }
-        m_currentPool = 0;
         m_state->Stats = {};
     }
 
     void VulkanFrameDescriptorAllocator::ReleasePoolsLocked()
     {
         m_state->Epoch.FetchAdd(1);
-        for (PoolEntry &pool : m_pools)
+        PoolList *poolLists[] = {&m_regularPools, &m_updateAfterBindPools};
+        for (PoolList *poolList : poolLists)
         {
-            // 前の提出が使っているかもしれないので、提出の完了まで破棄を遅らせる（確保したセットも一緒に戻る）
-            m_device->DeferDestroy(pool.Pool);
+            for (const PoolEntry &pool : poolList->Pools)
+            {
+                // 前の提出が使っているかもしれないので、提出の完了まで破棄を遅らせる（確保したセットも一緒に戻る）
+                m_device->DeferDestroy(pool.Pool);
+            }
+            poolList->Pools.clear();
+            poolList->CurrentPool = 0;
         }
-        m_pools.clear();
-        m_currentPool = 0;
         m_state->Stats = {};
     }
 
@@ -1108,7 +1270,7 @@ namespace NorvesLib::RHI::Vulkan
     uint32_t VulkanFrameDescriptorAllocator::GetPoolCount() const
     {
         Thread::ScopedLock lock(m_state->Mutex);
-        return static_cast<uint32_t>(m_pools.size());
+        return static_cast<uint32_t>(m_regularPools.Pools.size() + m_updateAfterBindPools.Pools.size());
     }
 
     uint64_t VulkanFrameDescriptorAllocator::GetTotalPoolsAdded() const

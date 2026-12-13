@@ -111,6 +111,9 @@ namespace NorvesLib::Modules::Cinematic
         [[nodiscard]] virtual CutsceneActorHandle ResolveActor(const TimelineActor& actor) = 0;
         /// アクターがホストの World に所属し、破棄を予約されていなければ true を返す。
         [[nodiscard]] virtual bool IsActorAlive(CutsceneActorHandle actor) const = 0;
+        /// アクターの親子階層での深さを返す。親がなければ 0 を返す。
+        /// 浅いアクターから先に書くため、子のワールド座標は親の最終姿勢を基準に決まる。
+        [[nodiscard]] virtual uint32_t GetActorDepth(CutsceneActorHandle actor) const { (void)actor; return 0; }
         /// アクターを借りる直前の状態を outState に保存できれば true を返す。
         virtual bool CaptureActorState(CutsceneActorHandle actor, CutsceneActorState& outState) = 0;
         /// 物理ボディを持つアクターのボディ種別を切り替える。
@@ -176,6 +179,9 @@ namespace NorvesLib::Modules::Cinematic
             (void)action;
             (void)context;
         }
+        /// プレイヤーの状態が変わったときに、一時停止（true）または再開（false）を通知する。
+        /// 演出が所有する再生中の音などの停止・再開に使う。終了（Finished・Skipped・Aborted）は OnCutsceneEnded で通知する。
+        virtual void OnPlaybackPauseChanged(bool bPaused) { (void)bPaused; }
         /// カットシーンの終了理由をゲーム側へ通知する。
         virtual void OnCutsceneEnded(CutsceneEndReason reason)
         {

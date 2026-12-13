@@ -71,6 +71,11 @@ namespace NorvesLib::Core
          * 前提条件を満たさない場合は false を返す。テクスチャの登録に失敗すると CPU の状態も消す。
          */
         bool Upload(Rendering::TextureResources& textures);
+        /**
+         * @brief 呼び出し側が GetPixels から作ったテクスチャの所有をこの atlas へ移す。以後は Shutdown が手放す。
+         * CPU 生成済みで未登録の atlas と有効なテクスチャが必要。前提を満たさず false を返したときは所有は移らない。
+         */
+        bool AdoptTexture(Rendering::TextureHandle texture);
         /** @brief 一時キャッシュを使い、BuildCpu の後に Upload を同期的に行う。 */
         bool Build(const FontAtlasDesc& desc,
                    const Asset::AssetFileReader& reader,
