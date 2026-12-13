@@ -15745,3 +15745,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 既知の限界。AltGr が送る偽の左 Ctrl は区別していない。左右の Shift を同時に押して先に片方を離したとき、Windows がその `WM_KEYUP` を送らなければ、もう片方を離すまでその側は押下扱いのまま残る（両方を離した時点で両方解放する）。片方の修飾キーを押したままもう片方を押したときに、Windows がその初回の `WM_KEYDOWN` に前の状態のビット（30 ビット目）を立てて送ると、繰り返し扱いになって押下を取りこぼす。これが実機で起きるかは確かめていない（起動しない決まり）。
 - Next: なし（この項目は完了）。
 - U2 左右の修飾キーの 2 つ目の押下を取りこぼさず、Shift の解放は左右とも GetKeyState で決める: 着地(直し 0 回)
+
+## G14-GR67-EDITOR-CHECK-P1-P1（2026-12-13、run 20261213-134643 の反復 2）
+- Done: 評価の差し戻し 2 件を直した。`WindowsWindow.cpp` に修飾キーのリピート判定の補助関数を足し、`VK_CONTROL`・`VK_SHIFT`・`VK_MENU` の押下で今回の側が未押下かつ反対側だけが押下中なら、`lParam` の 30 ビット目が立っていても初回押下として扱う。`WM_KEYDOWN`/`WM_SYSKEYDOWN` と `ShouldTranslateKeyMessage` の両方で使うので、片方を押したまま反対側を押しても取りこぼさない。Shift の解放は、通知の前に `GetKeyState(VK_LSHIFT)` と `GetKeyState(VK_RSHIFT)` を両方読み、離れている側だけを解放する（両方とも押下と読めたときだけスキャンコードで決めた側を解放する）。
+- 証拠: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`WindowsWindow.cpp` を再コンパイルして `Game.exe` のリンクまで通った（`.harness/relay/G14-GR67-EDITOR-CHECK-P1-P1.verify/verify-1.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らず回していない。
+- 人が見るときの見どころ: 反復 1 と同じ。加えて、左 Ctrl を押したまま右 Ctrl を押し、左だけ離しても Ctrl が押されたままになること。
+- Notes: フォーカスを得る前から片方の修飾キーを押していて、得た後に反対側を押した場合は、反対側の初回押下もリピート扱いで弾かれる（前から押していたキーと区別できないため）。反復 1 の Notes にある取りこぼしの限界はこの反復で解消した。実機の挙動は起動しない決まりで確かめていない。
+- Next: なし（この項目は完了）。
