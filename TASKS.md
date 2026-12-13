@@ -9716,7 +9716,7 @@
 - notes: ロードマップ 3399〜3401 行（固定ステップの (a)(b) と並列化後の検証）と 3450〜3453 行。ロードマップの「時間源は steady_clock を直に読む 1 か所」は古い: G4 の `G4-GR02-FIXED-FRAME-CLOCK` が `FixedFrameClock`（`Library/Core/Public/Engine/DeterministicCapture.h`）と `--fixed-frame-dt=` を入れ、口は `AcquireFrameDeltaNanoseconds` の 1 つになった。ここは再生の源を足すだけで、新しい `--fixed-frame-time` を作らない。録画のファイルと UI は `G18-GR99-INPUT-REPLAY` が持ち、ここは口と契約だけ。フォーカス復帰・最小化・ロード直後の正当な取りこぼしと性能による取りこぼしの区別は G19 の GR118（ResetFrameClock）で行う。`QuadrupedLocomotionComponent.cpp:408` が `timing.Advance.DroppedSteps` を読んでいるので `FixedStepFrameTiming` の形は変えない。物理の接触の解決が内部のコンテナの順序に依存していないかは未確認（ハッシュの比較で露見させる。一致しなければ原因を PROGRESS.md に書き、直すのに 1 反復を超えるなら直す項目を足して止まる）。ApplicationProcessor.cpp・試験の束の CMakeLists は共有のファイルなので差分を小さくする。試験を足す理由: 取りこぼしは黙って起き（ログも統計も無い）、決定論の崩れは絵で気づけない。
 
 ## G18-GR101-CHANGE-DETECT: 書き込みの落ち着きを待つファイル変更の監視と、シェーダーの include の依存から再コンパイルの対象を求める部品を足し、ReloadAll のコンパイラの選び方を直す
-- status: todo
+- status: done
 - gr: GR101
 - done-when: (1) `Library/Core/Public/Asset/FileChangeWatcher.h`(実装は `Library/Core/Private/Asset/FileChangeWatcher.cpp`)を足す。
   - GameThread で複数のパス(ファイル、またはディレクトリと拡張子の絞り込み)を 0.25 秒ごと(仮)に見る。大きさと内容のハッシュが連続 2 回のポーリングで変わらないときだけ、1 回通知する。書き込みの途中では通知しない。
@@ -10476,16 +10476,13 @@
 - after: G18-GR104-SKINNED-BLAS, G5-GR27-MASKED-GBUFFER, G5-GR27-MASKED-SHADOW, G18-GR104-RHI-UAB-ARRAY
 - gr: GR104
 - needs-gr: GR27
-- done-when: (1) DDGI・RTGI・RT の影の rayQuery で、切り抜きの材質をアルファで抜く。Masked の物は別の instance mask(`Assets/Shaders/Common/RayTracingInstanceMask.glsl`)に分ける。光線の mask が Masked を含むときだけ `gl_RayFlagsOpaqueEXT` を外し、候補のループにする。ループでは UV を引き、LOD0 のアルファを GR27 と同じ関数(`Common/AlphaClip.glsl`)とカットオフで判定し、通れば `rayQueryConfirmIntersectionEXT` する。不透明だけの光線と、場面に切り抜きが無いフレームは、今の速い経路と従来の構成のままにする。
-  (2) パストレーサーと RT の影のパイプラインの hit group に any-hit を足す。パストレーサーのインスタンスの表に、カットオフとアルベドのテクスチャの番号を持たせる。
-  (3) 2 つの表を、`DescriptorBinding::bUpdateAfterBind` の印付きの binding に載せる。1 つは RT の影・RTGI・DDGI が共有する切り抜きのテクスチャの表(`RayTracingAlphaClipTable.h`)、もう 1 つはパストレーサーの材質のテクスチャの表。容量は 16384 に広げ、シェーダーの配列の宣言も同じ容量にする。16384 枠と同じレイアウトのほかの記述子が `DeviceCapabilities::DescriptorUpdateAfterBind` の上限に収まらない装置では、16384 より小さい容量へ縮めずに (4) の印の無い構成を使う。表には使う要素だけを書き、毎フレーム全部の要素を書き直さない。フレームごとの記述子はフレームの持ち主から借りる。
-  (4) `DescriptorUpdateAfterBind.bSupported` が偽の装置、上限に収まらない装置、印付きのレイアウト・プール・セットのどれかを用意できないときは、今の容量(切り抜き 1024・パストレーサー 256)の印の無いセットと、それに合うパイプライン・テクスチャの番号で、同じフレームから描く。RT の影・RTGI・DDGI・パストレーサーのどれも、このときに描画や切り抜きを省かない。これらを既知の限界として PROGRESS.md に書く。
-  (5) 開発ビルドの見張り `FrameResourceWriteTracker` が、印付きのセットへの束縛後の同じフレームの書き込みと、書き込み 0 件の `Update()` を誤って報告しない。印の無いセットの見張りは変えない。
-  (6) Masked の材質の無い場面の RT の結果と、印の無い記述子の作り方は変えない。ただし、DDGI のインスタンスの表の C++(112 バイト)とシェーダー(128 バイト)の並びの食い違いを 144 バイトに揃えた直しによる DDGI の変化は除く。この直しを PROGRESS.md に書く。
-  (7) 変えた光線のシェーダーを、通常と sparse の 2 構成で glslc にかけて失敗が 0 件になる。対象は RT の影とパストレーサーの rgen・rchit・rmiss・rahit、RTGI・DDGI の従来と切り抜きの入口の comp。結果は PROGRESS.md に書く。
-  (8) Debug の Game のビルドが通る。試験は作らない・回さない。GPU での確かめ・撮影・golden は `G18-GR104-CHECK` に回す。
+- done-when: (1) `RayTracingAlphaClipTable.h` で、印付きの構成が装置の update-after-bind の上限に収まるかを判定する処理を変える。各パスが作る印付きのパイプラインレイアウトの記述子の記述から、`VulkanDevice.cpp` の `IsWithinDescriptorArrayLimits` と同じ規則(種類ごと・段ごとと、レイアウト全体)で数える。RT の影・RTGI・DDGI・パストレーサーの 4 か所がこの判定を使う。表の容量(16384)と印なしの容量(切り抜き 1024・パストレーサー 256)は変えない。
+  (2) RT の影のパスが、フレームの持ち主の無い文脈(`ViewRenderContext::FrameResources == nullptr`)でも、統合ブランチと同じく不透明な物の影を `TraceRays` まで撃つ。持ち主が無いときだけ、定数・インスタンスの表・記述子セットをパスが専用に作り、パスを手放すまで持つ。持ち主がいるときは今のとおり借りる。
+  (3) PROGRESS.md に次の 2 つを書く。1 つ目は、パストレーサーの材質の表を 16384 枠にしたため、切り抜きの無い場面でも、既定の 4 枠のほかに 252 枚を超える材質のテクスチャを、既定のテクスチャでなく本来のテクスチャで描くようになったこと(以前の完了条件 (6) の例外)。2 つ目は、印付きの 16384 枠も印なしの 1024 枠も装置の上限に収まらない装置では、RT の影・RTGI・DDGI の切り抜きが働かないこと(既知の限界)。
+  (4) Debug の Game のビルドが通る。試験は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Assets/Shaders/RayTracing, Assets/Shaders/PathTracing, Assets/Shaders/RTGI, Assets/Shaders/DDGI, Assets/Shaders/Common/RayTracingInstanceMask.glsl, Assets/Shaders/Common/AlphaClip.glsl, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Library/Core/Public/Rendering/RayTracingSceneSubsystem.h, Library/Core/Private/Rendering/PathTracingPass.inl, Library/Core/Public/Rendering/PathTracingPass.h, Library/Core/Private/Rendering/RayTracingShadowPass.cpp, Library/Core/Public/Rendering/RayTracingShadowPass.h, Library/Core/Private/Rendering/LightingPass.cpp, Library/Core/Public/Rendering/LightingPass.h, Library/Core/Private/Rendering/DDGIProbePass.cpp, Library/Core/Public/Rendering/DDGIProbePass.h, Library/Core/Private/Rendering/RayTracingAlphaClipTable.h, Library/Core/Public/Rendering/FramePacket.h, Library/Core/Public/Rendering/MaterialTypes.h, Library/Core/Public/RHI/FrameResourceWriteTracker.h, Library/Core/Private/RHI/Vulkan/VulkanDescriptorSet.h, Library/Core/Private/RHI/Vulkan/VulkanDescriptorSet.cpp, TASKS.md, PROGRESS.md
+- effort: xhigh
 - notes: ロードマップ 3368 行（段階 3）と完了条件 3446 行、リスク 3493 行（不透明だけの速い経路の性能を mask で分けて守る）。GR27 の材質のカットオフ（`G5-GR27-MASKED-GBUFFER` の `AlphaCutoff` と `Common/AlphaClip.glsl`）を needs-gr で待ち、判定は同じ関数を使う。G5 の GR27 の notes は「RT・DDGI・RTGI・パストレーサーには切り抜きを反映しない（GR104）」としているので、ここがその残り。ロードマップの `PathTracingPass.inl:480`・`RayTracingShadowPass.cpp:137` は調査のメモの位置で未確認なので読み直す。穴あきの板の影・間接光の golden の差は、再承認の手順（`Scripts/UpdateRenderingGoldenBaselines.ps1`）で `G18-GR104-CHECK` に記録する。危険地帯（RT のシェーダー・RenderThread）なので評価者を通す。
 
 ## G18-GR104-FOLIAGE-FUR-PT: パストレーサーの連番の撮影で、基準のカメラの周りの草を板の三角形にして加速構造へ入れ、ファーの体は平均の色と高い粗さの材質で近似する
