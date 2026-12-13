@@ -513,20 +513,23 @@ Game は気象と足元の草の密度を環境音のミキサーに渡す。足
 
 ### 環境音の入力
 
-気象（`EnvironmentSystem`）が無効なら `AmbienceEnvironmentSource` は全欄が 0 の `AudioEnvironmentSample` を返す。有効なときは次の値を渡す。
+`AmbienceEnvironmentSource` は気象（`EnvironmentSystem`）が有効なときだけ、雨量・濡れ具合・雲量・霧・時刻を `AudioEnvironmentSample` に渡す。気象が無効ならこの 5 欄は 0 になる。
+
+風速と突風には、気象が有効なら気象が決めた風（`Resolve().Wind`）を使う。無効なら GameMode が `SetWindParameters` で設定した場面の風を `RenderingCoordinator::GetWindParameters()` で取得する。
+草の密度は気象の有無にかかわらず足元で調べる。
 
 | 欄 | 値の求め方 |
 |---|---|
-| `Rain` | 気象の雨量 `RainIntensity`。 |
-| `WindSpeed` | リスナーの位置で `EvaluateWind` が返す風速ベクトルの水平成分の長さ（m/s）。 |
-| `WindGust` | 同じ位置と時刻で求めた `WindGustNoise` に `GustStrength` を掛け、0〜1 に収める。 |
-| `Fog` | 基準距離を仮に 100 m として `1 − exp(−FogDensityAtBaseHeight × 100)` を求め、0〜1 に収める。 |
-| `TimeOfDayHours` | 気象の時刻 `TimeOfDayHours`（時）。 |
+| `Rain` | 気象が有効なときだけ雨量 `RainIntensity` を渡す。 |
+| `WindSpeed` | 気象または場面の風を使い、リスナーの位置で `EvaluateWind` が返す風速ベクトルの水平成分の長さ（m/s）を求める。 |
+| `WindGust` | `WindSpeed` と同じ風、位置、時刻で求めた `WindGustNoise` に `GustStrength` を掛け、0〜1 に収める。 |
+| `Fog` | 気象が有効なときだけ、基準距離を仮に 100 m として `1 − exp(−FogDensityAtBaseHeight × 100)` を求め、0〜1 に収める。 |
+| `TimeOfDayHours` | 気象が有効なときだけ時刻 `TimeOfDayHours`（時）を渡す。 |
 | `Indoor` | 0。リスナーが屋内ゾーンに入るとミキサーがゾーンの屋内度を使う。 |
 | `CanopyDensity` | 樹冠の密度は 0。 |
-| `GrassDensity` | 標本を取る Entity の足元（X、Z）で `GrassField` から草の密度を読む。対象や有効な標本がなければ 0。 |
-| `Wetness` | 気象の濡れ具合 `Wetness`。 |
-| `CloudCover` | 気象の雲量 `CloudCover`（0〜1）。曲線の入力名は `cloud_cover`。 |
+| `GrassDensity` | 気象の有無にかかわらず、標本を取る Entity の足元（X、Z）で `GrassField` から草の密度を読む。対象や有効な標本がなければ 0。 |
+| `Wetness` | 気象が有効なときだけ濡れ具合 `Wetness` を渡す。 |
+| `CloudCover` | 気象が有効なときだけ雲量 `CloudCover`（0〜1）を渡す。曲線の入力名は `cloud_cover`。 |
 
 風速と突風は `IAudioModule::TryGetResolvedListener` で取得したリスナーの位置で求める。位置を取得できなければメインカメラの位置を使い、カメラも無効なら原点を使う。リスナーの位置を取得できないのは、音声モジュールがないとき、初回の `Tick` より前、リスナーを解決できず原点に退避している間である。風が無効なら風速と突風はともに 0 とする。
 
@@ -537,11 +540,12 @@ Game は気象と足元の草の密度を環境音のミキサーに渡す。足
 `TerrainSurfaceQuery` は接地位置の X、Z で草の密度を調べる。有効な値が 0.35 以上なら地表名は `grass` とする。
 それ以外は `SampleGround` で地面と `SurfaceId` が有効かを確かめる。どちらかが無効なら地表名は空になり、足音の処理が `default` を使う。
 
-地面と `SurfaceId` が有効なら `TerrainSurfaceProvider::SampleSurface` を呼ぶ。この関数は周囲の 4 頂点から各層の重みを双線形補間し、最も重い層の表面を主の表面（`Primary`）として返す。
-`TerrainComponent` の `LayerTablePath` で指定した層の表を高さ場に結んでいる場合は、表の `surface` に指定した表面名を使う。結んでいない場合は層名から作った仮の材質記述の表面名を使う。
-`TerrainSurfaceQuery` は `SurfaceRegistry::GetName` で主の表面の登録名を取得し、英字を小文字にして地表名とする。登録簿にない表面名は `default` になる。
+`SampleGround` が返す `SurfaceId` は、接地位置に最も近い頂点で重みが最大の層の番号である。`TerrainSurfaceQuery` は `FindTerrain(x, z)` で取得した高さ場とこの番号を `TerrainSurfaceProvider::TryGetLayerSurface` に渡す。
+高さ場に `TerrainComponent` の `LayerTablePath` で指定した表を結んでいれば、その層の `surface` を登録簿で引く。表を結んでいなければ、層名から作った仮の材質記述の表面名を登録簿で引く。
+`TerrainSurfaceQuery` は `SurfaceRegistry::GetName` で登録名を取得し、英字を小文字にして地表名とする。登録簿にない表面名は `default` になる。
 
-`SampleSurface` が表面を返さないときだけ、`SampleGround` の `SurfaceId` から最寄りの頂点の層名を引く。`GetProvisionalSurfaceName` の仮の対応表で層名を表面名に変換し、英字を小文字にする。
+層の番号が高さ場の層数以上、上限の 8 以上、または高さ場に結んだ表の層数以上なら、`TryGetLayerSurface` は `false` を返す。
+このとき高さ場から層名を取得できれば、`GetProvisionalSurfaceName` の仮の対応表で層名を表面名に変換し、英字を小文字にする。
 例えば `meadow` は `soil`、`wet_mud` は `mud`、`rock_face` は `rock` になる。表にない層名は `soil` になる。
 層名を取得できなければ地表名は空になり、足音の処理が `default` を使う。
 
@@ -591,12 +595,13 @@ Game は気象と足元の草の密度を環境音のミキサーに渡す。足
 
 接地の強さは `0.35 + 0.65 × 速さ / 最高速度` を 0〜1 に収めた値である。最高速度が正の有限値でなければ 0.35 とする。
 
-アニメーションのグラフで最も重みの大きいクリップの節を選び、接地の印（`Foot.*.Down`）の有無を調べる。同じ重みなら先に並ぶ節を選ぶ。
-クリップの `Events` を調べ、`bMarkerEvents` が有効な節では `Markers` も調べる。
+足音の部品はアニメーションのグラフで、クリップの節ごとに接地の印（`Foot.*.Down`）を送れる最低重みを記録する。
+`Events` の印には各イベントの `MinWeight` を使う。`bMarkerEvents` が有効な節では `Markers` の印も対象にし、その最低重みを 0.3 とする。印が複数あれば、その中で最小の値を節の最低重みとする。
+グラフを差し替えると全節の最低重みを計算し直す。クリップのメタデータの版（`GetMetadataRevision()`）が変わると、そのクリップを使う節の最低重みを計算し直す。
 
-印がなければ最初の移動から距離を積算し、次の接地までの進み具合（位相）を求める。
-印があればその到着を待つ。ただし、`MinSpeed`（既定 0.2 m/s）以上で移動を続けている間に `MarkerTimeoutSeconds`（既定 1.0 秒）以上印が届かなければ、位相に切り替える。
+Animator が示す節の重みが正で、その節の最低重み以上なら、その節は印を送れる。こうした節が 1 つでもある間は、印を受け取ったときだけ `SubmitFootfall` に接地を送る。
+次の接地までの進み具合を位相と呼ぶ。印を送れる節がある間は位相をリセットし、移動距離を積算しない。印を受け取ったフレームでは、その後に重みやメタデータが変わっても移動距離を数えない。
 
-印を受け取ると `SubmitFootfall` に接地を送り、位相をリセットする。そのフレームの移動距離は数えない。
-位相の計算には `FootfallPhaseAccumulator` を使い、速さが `MinSpeed` 以上の間だけ移動距離を積算する。
+印を送れる節が 1 つもない間だけ、`FootfallPhaseAccumulator` で最初の移動から位相を進める。速さが `MinSpeed`（既定 0.2 m/s）以上の間だけ移動距離を積算する。
 歩幅の 1/4 を進むたびに左後ろ → 左前 → 右後ろ → 右前（2 → 0 → 3 → 1）の順で接地を送り、端数を次の更新に持ち越す。
+印から位相に戻るときや、歩様・歩幅・`MinSpeed` の変更で位相を計算し直すときは、最後に接地を送った脚の次の脚から始める。
