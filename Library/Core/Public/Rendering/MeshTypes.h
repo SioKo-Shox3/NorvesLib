@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "MeshVertexExtra.h"
 #include "RenderTypes.h"
 #include "VertexLayout.h"
 #include "Container/Containers.h"
@@ -105,6 +106,9 @@ namespace NorvesLib::Core::Rendering
         // オプション
         bool bKeepCPUData = false;   // CPU側にデータを保持するか
         Container::String DebugName; // デバッグ用名前
+
+        /** @brief 第 2 ストリームの頂点データ。空か VertexCount と同じ数。違えば作成を拒否する。 */
+        Container::VariableArray<MeshVertexExtra> ExtraVertexData;
     };
 
     // ========================================
