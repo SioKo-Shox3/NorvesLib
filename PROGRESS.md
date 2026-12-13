@@ -15759,3 +15759,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U10 Wasteland の配置・夜の灯り・崖錐・崖の塊・書き出しの回転を移し替える: 着地(直し 1 回)
 - U12 関節に束縛しない当たり判定の姿勢を Entity の回転そのままにする(U5 の入れ直し): 着地(直し 0 回)
 - U13 表面への取り付けで Entity へ戻す回転を新しい規約に合わせる(U6 の入れ直し): 着地(直し 0 回)
+- U14 Rendering3DTest の岩・散布・自転する球の回転の値を移し替える(U7 の入れ直し): 着地(直し 0 回)
