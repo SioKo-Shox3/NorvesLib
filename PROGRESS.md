@@ -15702,3 +15702,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い。`--fixed-frame-dt=` で起動して再生の口を使ったとき、描画の時間で動くもの（雲・粒子など）が再生中も止まらずに動き続け、再生の後に巻き戻らない。
 - Next: 前の反復の Next のとおり（`G18-GR99-INPUT-REPLAY` が記録と再生の UI を持つ。正当な取りこぼしとの区別は G19 の GR118）。
 - Notes: 統計の競合を直すため `Library/Core/Private/Debug/Stats.cpp`（paths の外）を 2 か所だけ変えた（`SetFixedStepDroppedStepsTotal` の定義と、`UpdateRenderingStats` の累計の退避と復元）。実測（Live）の間の再生では、描画の時刻は今までどおり壁時計のまま（シミュレーションだけが列に従う）。
+- U2 環境音の入力の供給元 AmbienceEnvironmentSource と、地形の地表の照会 TerrainSurfaceQuery: 着地(直し 0 回)

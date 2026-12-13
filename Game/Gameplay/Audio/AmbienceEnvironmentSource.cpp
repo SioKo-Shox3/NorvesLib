@@ -1,0 +1,154 @@
+﻿// 気象と足元の草の密度を読み、描画と同じ計算で求めた風とともに環境音に渡す。
+#include "AmbienceEnvironmentSource.h"
+
+#include "Engine/Engine.h"
+#include "Environment/EnvironmentSystem.h"
+#include "Object/Entity.h"
+#include "Object/World.h"
+#include "Rendering/RenderingCoordinator.h"
+#include "Rendering/SceneProxy.h"
+#include "Vegetation/GrassField.h"
+#include "Vegetation/Vegetation.h"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+
+namespace Game::Gameplay::Audio
+{
+    namespace Core = NorvesLib::Core;
+    namespace Rendering = NorvesLib::Core::Rendering;
+
+    namespace
+    {
+        constexpr float FogReferenceDistanceMeters = 100.0f; // 霧による減衰を求める仮の基準距離。
+
+        AudioModule::AudioEnvironmentSample BuildSample(const AmbienceEnvironmentInputs& inputs,
+                                                        const Rendering::WindParameters& wind)
+        {
+            const auto& state = inputs.Environment->GetState();
+            AudioModule::AudioEnvironmentSample sample{};
+            sample.Rain = state.RainIntensity;
+            sample.Wetness = state.Wetness;
+            sample.TimeOfDayHours = state.TimeOfDayHours;
+            sample.Fog = std::clamp(1.0f - std::exp(-state.FogDensityAtBaseHeight * FogReferenceDistanceMeters), 0.0f, 1.0f);
+
+            if (wind.bEnabled && std::isfinite(inputs.GameTimeSeconds))
+            {
+                const auto& listener = inputs.ListenerPosition;
+                const bool bValid = inputs.bHasListener && std::isfinite(listener.x) && std::isfinite(listener.z);
+                const auto position = bValid ? listener : NorvesLib::Math::Vector3{};
+                const float time = Rendering::WindClockSeconds(inputs.GameTimeSeconds);
+                const auto velocity = Rendering::EvaluateWind(wind, position, time);
+                sample.WindSpeed = std::hypot(velocity.x, velocity.z);
+
+                float dirX = 0.0f;
+                float dirZ = 0.0f;
+                Rendering::WindDirectionXZ(wind, dirX, dirZ);
+                const float gust = Rendering::WindGustNoise(wind, dirX, dirZ, position.x, position.z, time);
+                sample.WindGust = std::clamp(wind.GustStrength * gust, 0.0f, 1.0f);
+            }
+
+            if (inputs.GrassField && inputs.bHasGrassProbe)
+            {
+                const auto& position = inputs.GrassProbePosition;
+                const auto grass = inputs.GrassField->Sample(position.x, position.z);
+                if (grass.bValid)
+                {
+                    sample.GrassDensity = grass.Density;
+                }
+            }
+            return sample;
+        }
+    } // namespace
+
+    AudioModule::AudioEnvironmentSample BuildAmbienceEnvironmentSample(const AmbienceEnvironmentInputs& inputs)
+    {
+        if (!inputs.Environment || !inputs.Environment->IsEnabled())
+        {
+            return {};
+        }
+        const auto wind = Rendering::SanitizeWindParameters(inputs.Environment->Resolve().Wind);
+        return BuildSample(inputs, wind);
+    }
+
+    AmbienceEnvironmentSource::AmbienceEnvironmentSource(Core::Engine::Engine& engine)
+        : m_Engine(engine)
+    {
+    }
+
+    void AmbienceEnvironmentSource::SetGrassProbe(Core::EntityHandle entity)
+    {
+        m_GrassProbe = entity;
+    }
+
+    void AmbienceEnvironmentSource::ClearGrassProbe()
+    {
+        m_GrassProbe = Core::EntityHandle::Invalid();
+    }
+
+    void AmbienceEnvironmentSource::UpdateGameTime() const
+    {
+        // 描画の累積値は非公開。AdvanceGameTime と同じ World の経過秒を、ポーズ中は 0 として一度だけ積む。
+        const auto serial = m_Engine.GetFixedStepFrameTiming().Serial;
+        if (serial == m_LastSimulationSerial)
+        {
+            return;
+        }
+        m_LastSimulationSerial = serial;
+        const auto& capture = m_Engine.GetDeterministicCapture();
+        if (capture.IsEnabled())
+        {
+            // 描画は起点を戻した最初のフレームにも固定刻みを加える。
+            const auto frames = capture.IsEpochActive() ? capture.GetEpochFrames() : m_Engine.GetFrameCount();
+            m_GameTimeSeconds = (static_cast<double>(frames) + 1.0) * Core::Engine::DeterministicCapture::FixedDeltaSeconds;
+            return;
+        }
+        m_GameTimeSeconds += static_cast<double>(m_Engine.GetTimeSystem().GetFrameTimes().World);
+    }
+
+    AudioModule::AudioEnvironmentSample AmbienceEnvironmentSource::SampleEnvironment() const
+    {
+        UpdateGameTime();
+        const auto& engine = m_Engine;
+        const auto& environment = engine.GetEnvironment();
+        if (!environment.IsEnabled())
+        {
+            return {};
+        }
+
+        const auto& state = environment.GetState();
+        const auto& sceneWind = environment.GetSceneBase().Wind;
+        const WindInputs windInputs{
+            {std::bit_cast<uint32_t>(state.WindDirectionYawDegrees), std::bit_cast<uint32_t>(state.WindBaseSpeed),
+             std::bit_cast<uint32_t>(state.WindGustStrength)},
+            {std::bit_cast<uint32_t>(sceneWind.GustFrequencyHz), std::bit_cast<uint32_t>(sceneWind.GustScaleMeters),
+             std::bit_cast<uint32_t>(sceneWind.Turbulence)},
+            sceneWind.bEnabled
+        };
+        if (!m_bHasCachedWind || windInputs != m_CachedInputs)
+        {
+            m_CachedWind = Rendering::SanitizeWindParameters(environment.Resolve().Wind);
+            m_CachedInputs = windInputs;
+            m_bHasCachedWind = true;
+        }
+
+        AmbienceEnvironmentInputs inputs;
+        inputs.Environment = &environment;
+        inputs.GameTimeSeconds = m_GameTimeSeconds;
+        const auto& camera = m_Engine.GetRenderWorld().GetRenderingCoordinator().GetMainCamera();
+        if (camera.IsValid())
+        {
+            inputs.ListenerPosition = {camera.PositionX, camera.PositionY, camera.PositionZ};
+            inputs.bHasListener = true;
+        }
+
+        inputs.GrassField = engine.GetVegetation().GetGrassField();
+        if (const auto* entity = engine.GetWorld().ResolveEntityHandle(m_GrassProbe))
+        {
+            inputs.GrassProbePosition = entity->GetWorldTransform().position;
+            inputs.bHasGrassProbe = true;
+        }
+        return BuildSample(inputs, m_CachedWind);
+    }
+} // namespace Game::Gameplay::Audio
