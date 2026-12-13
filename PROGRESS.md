@@ -15745,3 +15745,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 コルーチンを ScriptRuntime につなぐ（Tick の直後の再開・固定ステップの再開・解放の前の Abort）: 着地(直し 0 回)
 - U7 モジュールの共有を ScriptRuntime につなぐ（束縛・リロード・解放）: 着地(直し 0 回)
 - U8 リロードで数値の状態を新しい object へ引き継ぐ: 着地(直し 0 回)
+- U9 Scripting.md に新しい仕組みを書き、タスクの仕上げのビルドを確かめる: 着地(直し 1 回)
