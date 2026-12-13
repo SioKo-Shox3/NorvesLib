@@ -9,6 +9,7 @@
 #include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
 #include "Object/Entity.h"
+#include "Object/World.h"
 
 #include <algorithm>
 #include <cmath>
@@ -22,12 +23,6 @@ namespace NorvesLib::Modules::AI::Perception
         constexpr size_t kMaxActiveNoises = 1024;
         constexpr auto kMovementSoundClass = Core::Scene::ESoundClass::Footstep;
         constexpr uint64_t kPlayerHintWorkId = 0; // World が所有 Entity に振る番号は 1 から。
-
-        Core::Scene::ColliderHandle GetCollider(const Core::Entity& owner)
-        {
-            const auto* collider = owner.GetComponent<Physics::ColliderComponent>();
-            return collider ? collider->GetColliderHandle() : Core::Scene::ColliderHandle{};
-        }
 
         float GetSurfaceDb(const Core::Entity& owner, const Core::Scene::SurfaceRegistry& surfaces)
         {
@@ -105,6 +100,8 @@ namespace NorvesLib::Modules::AI::Perception
         m_Sources.clear();
         m_PreviousSources.clear();
         m_MaxScentStrength = 0.0f;
+        m_BodyColliders.clear();
+        m_PendingEntities.clear();
         m_ColliderTargets.clear();
         m_Xs.clear();
         m_Zs.clear();
@@ -284,6 +281,58 @@ namespace NorvesLib::Modules::AI::Perception
     }
 #endif
 
+    Core::Container::Span<const Core::Scene::ColliderHandle> PerceptionService::GetBodyColliders(const BodySnapshot& body) const
+    {
+        const Core::Container::Span<const Core::Scene::ColliderHandle> colliders = m_BodyColliders;
+        return colliders.subspan(body.ColliderBegin, body.ColliderCount);
+    }
+
+    PerceptionService::BodySnapshot PerceptionService::CollectBody(const Core::Entity& owner)
+    {
+        BodySnapshot body{{owner.GetObjectId(), {}}, m_BodyColliders.size()};
+        m_PendingEntities.push_back(&owner);
+        while (!m_PendingEntities.empty())
+        {
+            const auto* entity = m_PendingEntities.back();
+            m_PendingEntities.pop_back();
+            if (entity->IsPendingDestroy() || (entity != &owner &&
+                (entity->GetComponent<PerceiverComponent>() || entity->GetComponent<StimulusEmitterComponent>())))
+            {
+                continue;
+            }
+
+            // 親の分をすべて集めてから、子を積んだ順の逆にたどる。
+            for (const auto* inner : entity->GetInners())
+            {
+                if (const auto* child = Core::CastTo<Core::Entity>(inner))
+                {
+                    m_PendingEntities.push_back(child);
+                }
+                else if (const auto* collider = Core::CastTo<Physics::ColliderComponent>(inner))
+                {
+                    const auto handle = collider->GetColliderHandle();
+                    if (handle.IsValid() && !std::ranges::contains(GetBodyColliders(body), handle))
+                    {
+                        m_BodyColliders.push_back(handle);
+                        ++body.ColliderCount;
+                    }
+                }
+            }
+        }
+        if (body.ColliderCount > 0)
+        {
+            body.Target.Collider = m_BodyColliders[body.ColliderBegin];
+        }
+        return body;
+    }
+
+    const PerceptionService::EmitterSnapshot* PerceptionService::FindSource(uint64_t objectId) const
+    {
+        const auto source = std::lower_bound(m_Sources.begin(), m_Sources.end(), objectId,
+            [](const auto& entry, uint64_t id) { return entry.Target.ObjectId < id; });
+        return source != m_Sources.end() && source->Target.ObjectId == objectId ? &*source : nullptr;
+    }
+
     void PerceptionService::GatherEmitters(const Core::World& world, float dt)
     {
         m_MaxScentStrength = 0.0f;
@@ -300,7 +349,7 @@ namespace NorvesLib::Modules::AI::Perception
                 continue;
             }
             const auto& owner = *emitter->GetOwner();
-            m_Sources.push_back({{owner.GetObjectId(), GetCollider(owner)}, owner.GetWorldTransform().position,
+            m_Sources.push_back({CollectBody(owner), owner.GetWorldTransform().position,
                 emitter->IsProne() ? emitter->PronePointHeights.Get() : emitter->StandingPointHeights.Get(),
                 emitter->ScentStrength, emitter->MovementNoiseCoefficient, GetSurfaceDb(owner, m_Engine->GetSurfaceRegistry())});
         }
@@ -330,15 +379,15 @@ namespace NorvesLib::Modules::AI::Perception
             }
             m_Xs.push_back(source.Position.x);
             m_Zs.push_back(source.Position.z);
-            if (source.Target.Collider.IsValid())
+            for (const auto collider : GetBodyColliders(source))
             {
-                m_ColliderTargets.push_back(source.Target);
+                m_ColliderTargets.push_back({collider, source.Target});
             }
         }
         m_Grid.Build(m_Xs, m_Zs);
         std::sort(m_ColliderTargets.begin(), m_ColliderTargets.end(), [](const auto& a, const auto& b)
         {
-            return a.Collider == b.Collider ? a.ObjectId < b.ObjectId : a.Collider < b.Collider;
+            return a.Collider == b.Collider ? a.Target.ObjectId < b.Target.ObjectId : a.Collider < b.Collider;
         });
     }
 
@@ -377,7 +426,9 @@ namespace NorvesLib::Modules::AI::Perception
                 record.UpdateHz = hz;
             }
             const auto transform = owner.GetWorldTransform();
-            record.Current = {{id, GetCollider(owner)}, transform.position, transform.rotation * Math::Vector3::UnitZ,
+            const auto* source = FindSource(id);
+            const BodySnapshot body = source ? static_cast<const BodySnapshot&>(*source) : CollectBody(owner);
+            record.Current = {body, transform.position, transform.rotation * Math::Vector3::UnitZ,
                 transform.position + Math::Vector3{0.0f, perceiver->EyeHeight, 0.0f}, perceiver->VisionSensitivity,
                 perceiver->HearingSensitivity, perceiver->SmellSensitivity, perceiver->FieldOfViewDegrees};
             record.bResolved = true;
@@ -445,7 +496,7 @@ namespace NorvesLib::Modules::AI::Perception
             {
                 return target.Collider < handle;
             });
-        return source != m_ColliderTargets.end() && source->Collider == collider ? *source : PerceptionTargetId{0, collider};
+        return source != m_ColliderTargets.end() && source->Collider == collider ? source->Target : PerceptionTargetId{0, collider};
     }
 
     void PerceptionService::QueryNearbySources(const Math::Vector3& position, float smellSensitivity)
@@ -476,7 +527,7 @@ namespace NorvesLib::Modules::AI::Perception
         m_Grid.QueryRadius(position.x, position.z, gridRadius, m_Neighbors);
     }
 
-    void PerceptionService::GatherHearingPairs(Core::Container::VariableArray<Pair>& pairs, const PerceptionTargetId& listener,
+    void PerceptionService::GatherHearingPairs(Core::Container::VariableArray<Pair>& pairs, const BodySnapshot& listener,
                                               const Math::Vector3& ear, float hearingSensitivity) const
     {
         for (const auto& noise : m_ActiveNoises)
@@ -494,12 +545,12 @@ namespace NorvesLib::Modules::AI::Perception
     }
 
     void PerceptionService::AddHearingPair(Core::Container::VariableArray<Pair>& pairs, const ActiveNoise& noise,
-                                          const PerceptionTargetId& target, const PerceptionTargetId& listener,
+                                          const PerceptionTargetId& target, const BodySnapshot& listener,
                                           const Math::Vector3& ear, float hearingSensitivity) const
     {
         const auto& event = noise.Event;
-        if ((listener.ObjectId != 0 && target.ObjectId == listener.ObjectId) ||
-            (event.SourceCollider.IsValid() && event.SourceCollider == listener.Collider))
+        if ((listener.Target.ObjectId != 0 && target.ObjectId == listener.Target.ObjectId) ||
+            (event.SourceCollider.IsValid() && std::ranges::contains(GetBodyColliders(listener), event.SourceCollider)))
         {
             return;
         }
@@ -540,7 +591,7 @@ namespace NorvesLib::Modules::AI::Perception
         record.Listener = record.Current;
         const auto& listener = record.Listener;
         record.Vision = MakePerceiverVisionTuning(m_Tuning.Vision, listener.FieldOfViewDegrees);
-        GatherHearingPairs(record.Pairs, listener.Target, listener.Eye, listener.HearingSensitivity);
+        GatherHearingPairs(record.Pairs, listener, listener.Eye, listener.HearingSensitivity);
         QueryNearbySources(listener.Eye, listener.SmellSensitivity);
         const bool hasVision = std::isfinite(listener.VisionSensitivity) && listener.VisionSensitivity > 0.0f;
         for (const auto index : m_Neighbors)
@@ -593,6 +644,11 @@ namespace NorvesLib::Modules::AI::Perception
         {
         case EPerceptionSense::Vision:
         {
+            // 更新が複数の固定ステップにまたがるので、範囲は必ずこの歩の収集結果から取る。
+            const auto selfColliders = GetBodyColliders(record.Current);
+            const auto* source = FindSource(pair.Target.ObjectId);
+            const auto targetColliders = source ? GetBodyColliders(*source) :
+                Core::Container::Span<const Core::Scene::ColliderHandle>{&pair.Target.Collider, pair.Target.Collider.IsValid() ? 1u : 0u};
             const size_t pairBegin = m_SightRequests.size();
             const auto& grass = GetGrassFieldSource();
             const auto& terrain = m_Engine->GetTerrainSystem();
@@ -602,7 +658,7 @@ namespace NorvesLib::Modules::AI::Perception
                 const auto vision = EvaluateVisionPoint(listener.Eye, listener.Forward, point, &grass, &terrain, record.Vision);
                 if (vision.Visibility > 0.0f)
                 {
-                    m_SightRequests.push_back({listener.Eye, point, {listener.Target.Collider, pair.Target.Collider}});
+                    m_SightRequests.push_back({listener.Eye, point, selfColliders, targetColliders});
                     m_PendingSights.push_back({listener.Target.ObjectId, pair.Target, vision.Visibility, pointIndex, pairBegin});
                 }
             }
@@ -740,6 +796,85 @@ namespace NorvesLib::Modules::AI::Perception
         ++memory.UpdateCount;
     }
 
+    const Core::Entity* PerceptionService::FindHintOwner(const PlayerHintListener& listener)
+    {
+        // 知覚に未登録の聞き手は、毎回子の一覧を確保せずにワールドの木から探す。
+        const auto queueChildren = [this](const Core::IUnknown& parent)
+        {
+            for (const auto* inner : parent.GetInners())
+            {
+                if (const auto* child = Core::CastTo<Core::Entity>(inner); child && !child->IsPendingDestroy())
+                {
+                    m_PendingEntities.push_back(child);
+                }
+            }
+        };
+        queueChildren(m_Engine->GetWorld());
+        while (!m_PendingEntities.empty())
+        {
+            const auto* entity = m_PendingEntities.back();
+            m_PendingEntities.pop_back();
+            const bool bMatches = listener.ObjectId != 0 ? entity->GetObjectId() == listener.ObjectId :
+                std::ranges::any_of(entity->GetInners(), [&listener](const Core::IUnknown* inner)
+                {
+                    const auto* collider = Core::CastTo<Physics::ColliderComponent>(inner);
+                    return collider && collider->GetColliderHandle() == listener.Collider;
+                });
+            if (bMatches)
+            {
+                m_PendingEntities.clear();
+                return entity;
+            }
+            queueChildren(*entity);
+        }
+        return nullptr;
+    }
+
+    PerceptionService::BodySnapshot PerceptionService::CollectHintBody(const PlayerHintListener& listener)
+    {
+        if (listener.ObjectId == 0 && !listener.Collider.IsValid())
+        {
+            return {};
+        }
+        // コライダーだけで指定された聞き手も、刺激源の子に付いたものなら持ち主を引ける。
+        const auto id = listener.ObjectId != 0 ? listener.ObjectId : ResolveNoiseTarget(listener.Collider).ObjectId;
+        if (id != 0)
+        {
+            if (const auto* source = FindSource(id))
+            {
+                return *source;
+            }
+            const auto record = m_Memories.find(id);
+            if (record != m_Memories.end() && record->second.bResolved)
+            {
+                return record->second.Current;
+            }
+        }
+        else
+        {
+            for (const auto& [perceiverId, record] : m_Memories)
+            {
+                if (record.bResolved && std::ranges::contains(GetBodyColliders(record.Current), listener.Collider))
+                {
+                    return record.Current;
+                }
+            }
+        }
+        if (const auto* owner = FindHintOwner(listener))
+        {
+            return CollectBody(*owner);
+        }
+
+        // Entity に結び付かない聞き手も、明示されたコライダーの音を除く。
+        BodySnapshot body{{listener.ObjectId, listener.Collider}, m_BodyColliders.size()};
+        if (listener.Collider.IsValid())
+        {
+            m_BodyColliders.push_back(listener.Collider);
+            body.ColliderCount = 1;
+        }
+        return body;
+    }
+
     uint32_t PerceptionService::BeginHintUpdate()
     {
         m_HintPairs.clear();
@@ -759,7 +894,7 @@ namespace NorvesLib::Modules::AI::Perception
         m_HintState = EHintUpdateState::Ready;
         m_HintListener = *listener;
         m_HintListenerGeneration = m_HintSink->GetListenerGeneration();
-        const PerceptionTargetId self{m_HintListener.ObjectId, m_HintListener.Collider};
+        const auto self = CollectHintBody(m_HintListener);
         const auto& ear = m_HintListener.EarPosition;
         m_HintWind = GetWindSource().SampleWind(ear, m_ElapsedSeconds);
         m_HintWindFilter.Update(m_HintWind, dt, m_Tuning.Smell.WindFilterSeconds);
@@ -769,8 +904,8 @@ namespace NorvesLib::Modules::AI::Perception
         for (const auto index : m_Neighbors)
         {
             const auto& source = m_Sources[index];
-            if (source.ScentStrength > 0.0f && source.Target.ObjectId != self.ObjectId &&
-                !(self.Collider.IsValid() && self.Collider == source.Target.Collider))
+            if (source.ScentStrength > 0.0f && source.Target.ObjectId != self.Target.ObjectId &&
+                !std::ranges::contains(GetBodyColliders(self), source.Target.Collider))
             {
                 m_HintPairs.push_back({source.Target, EPerceptionSense::Smell, source.Position, source.ScentStrength, GetSmellPairCost()});
             }
@@ -848,6 +983,7 @@ namespace NorvesLib::Modules::AI::Perception
 #endif
         m_ElapsedSeconds += dt;
         const auto& world = m_Engine->GetWorld();
+        m_BodyColliders.clear();
         GatherEmitters(world, dt);
         GatherListeners(world, dt);
         SyncHintListener();

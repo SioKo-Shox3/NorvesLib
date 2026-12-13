@@ -16,6 +16,7 @@
 
 namespace NorvesLib::Core
 {
+    class Entity;
     class World;
     namespace Engine
     {
@@ -99,18 +100,30 @@ namespace NorvesLib::Modules::AI::Perception
 #endif
 
     private:
-        struct EmitterSnapshot
+        /// 体の代表は先頭のコライダー。配列の範囲は収集した固定ステップでだけ使う。
+        struct BodySnapshot
         {
             PerceptionTargetId Target;
+            size_t ColliderBegin = 0, ColliderCount = 0;
+        };
+
+        /// 子のコライダーで発生した騒音も、視覚・嗅覚と同じ対象に結び付ける。
+        struct ColliderTarget
+        {
+            Core::Scene::ColliderHandle Collider;
+            PerceptionTargetId Target;
+        };
+
+        struct EmitterSnapshot : BodySnapshot
+        {
             Math::Vector3 Position, PointHeights;
             float ScentStrength, NoiseCoefficient, SurfaceDb;
             float Speed = 0.0f;
             ActiveNoise MovementNoise;
         };
 
-        struct ListenerSnapshot
+        struct ListenerSnapshot : BodySnapshot
         {
-            PerceptionTargetId Target;
             Math::Vector3 Position, Forward, Eye;
             float VisionSensitivity, HearingSensitivity, SmellSensitivity, FieldOfViewDegrees;
         };
@@ -166,6 +179,11 @@ namespace NorvesLib::Modules::AI::Perception
 
         uint32_t BeginPerceiverUpdate(uint64_t id) override;
         PerceptionWorkCost GetPairCost(uint64_t id, uint32_t index) const override;
+        BodySnapshot CollectBody(const Core::Entity& owner);
+        BodySnapshot CollectHintBody(const PlayerHintListener& listener);
+        const Core::Entity* FindHintOwner(const PlayerHintListener& listener);
+        Core::Container::Span<const Core::Scene::ColliderHandle> GetBodyColliders(const BodySnapshot& body) const;
+        const EmitterSnapshot* FindSource(uint64_t objectId) const;
         void GatherEmitters(const Core::World& world, float dt);
         void GatherListeners(const Core::World& world, float dt);
         bool HasPerceiver(uint64_t id) const;
@@ -173,10 +191,10 @@ namespace NorvesLib::Modules::AI::Perception
         void EvaluatePair(MemoryRecord& record, const Pair& pair);
         PerceptionTargetId ResolveNoiseTarget(Core::Scene::ColliderHandle collider) const;
         void QueryNearbySources(const Math::Vector3& position, float smellSensitivity);
-        void GatherHearingPairs(Core::Container::VariableArray<Pair>& pairs, const PerceptionTargetId& listener,
+        void GatherHearingPairs(Core::Container::VariableArray<Pair>& pairs, const BodySnapshot& listener,
                                 const Math::Vector3& ear, float hearingSensitivity) const;
         void AddHearingPair(Core::Container::VariableArray<Pair>& pairs, const ActiveNoise& noise, const PerceptionTargetId& target,
-                            const PerceptionTargetId& listener, const Math::Vector3& ear, float hearingSensitivity) const;
+                            const BodySnapshot& listener, const Math::Vector3& ear, float hearingSensitivity) const;
         static void SortPairs(Core::Container::VariableArray<Pair>& pairs);
         /// 聞き手と刺激を開始時に控え、知覚者と共通の固定歩予算でヒントを評価する。
         uint32_t BeginHintUpdate();
@@ -218,7 +236,10 @@ namespace NorvesLib::Modules::AI::Perception
         Spatial::UniformGridHash m_Grid;
         Core::Container::VariableArray<EmitterSnapshot> m_Sources, m_PreviousSources;
         float m_MaxScentStrength = 0.0f;
-        Core::Container::VariableArray<PerceptionTargetId> m_ColliderTargets;
+        // 視線要求に範囲を貸す前に、全員の体を集め終える。
+        Core::Container::VariableArray<Core::Scene::ColliderHandle> m_BodyColliders;
+        Core::Container::VariableArray<const Core::Entity*> m_PendingEntities;
+        Core::Container::VariableArray<ColliderTarget> m_ColliderTargets;
         Core::Container::VariableArray<float> m_Xs, m_Zs;
         Core::Container::VariableArray<uint32_t> m_Neighbors;
         Core::Container::VariableArray<PerceptionWorkItem> m_Items;

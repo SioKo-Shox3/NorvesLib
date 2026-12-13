@@ -14,14 +14,13 @@ namespace NorvesLib::Core::Scene
 
 namespace NorvesLib::Modules::AI::Perception
 {
-    inline constexpr uint32_t kLineOfSightMaxIgnoredColliders = 4;
-
     struct LineOfSightRequest
     {
         Math::Vector3 From; ///< 目の位置（m）。
         Math::Vector3 To;   ///< 対象の可視点（m）。
-        /// 自分と対象のコライダー。未使用の枠は無効なハンドルのままにする。
-        Core::Scene::ColliderHandle IgnoreColliders[kLineOfSightMaxIgnoredColliders]{};
+        /// 自分と対象の体に属するコライダー。ExecuteBatch が戻るまで借りる。
+        Core::Container::Span<const Core::Scene::ColliderHandle> SelfColliders;
+        Core::Container::Span<const Core::Scene::ColliderHandle> TargetColliders;
     };
 
     enum class ELineOfSightResult : uint8_t
@@ -47,21 +46,22 @@ namespace NorvesLib::Modules::AI::Perception
     class LineOfSightQuery
     {
     public:
-        /// 要求ごとの結果を、要求と同じ順序で outResults に書く。
+        /// 自分に当たった視線だけを最大 4 回まとめて撃ち直し、要求順に結果を書く。
         void ExecuteBatch(const Core::Scene::SceneQuery& query, Core::Container::Span<const LineOfSightRequest> requests,
                           const LineOfSightSettings& settings, Core::Container::VariableArray<ELineOfSightResult>& outResults);
 
         /// 直近の呼び出しで、判定できず見える扱いにした件数。
         uint32_t GetLastAssumedVisibleCount() const { return m_LastAssumedVisibleCount; }
 
-        /// 直近の呼び出しで物理へ渡したレイの本数。
-        uint32_t GetLastRayCount() const { return static_cast<uint32_t>(m_Rays.size()); }
+        /// 直近の呼び出しで物理へ渡したレイの総数。撃ち直しも含む。
+        uint32_t GetLastRayCount() const { return m_LastRayCount; }
 
     private:
         Core::Container::VariableArray<Core::Scene::PhysicsQueryDesc> m_Rays;
         Core::Container::VariableArray<Core::Scene::PhysicsQueryHit> m_Hits;
         Core::Container::VariableArray<Core::Scene::PhysicsQueryBatchResult> m_BatchResults;
         Core::Container::VariableArray<size_t> m_RequestIndices;
+        uint32_t m_LastRayCount = 0;
         uint32_t m_LastAssumedVisibleCount = 0;
         Core::Scene::EPhysicsSceneQueryResult m_LastFailure = Core::Scene::EPhysicsSceneQueryResult::Success;
     };
