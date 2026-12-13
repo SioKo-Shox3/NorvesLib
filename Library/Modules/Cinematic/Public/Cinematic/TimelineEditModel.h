@@ -179,6 +179,11 @@ namespace NorvesLib::Modules::Cinematic
         /// 各チャンネルに AddKey と同じ規則で同じ時刻のキーを追加し、まとめて 1 回の編集として確定する。
         /// 空の一覧、チャンネルの重複、不正な入力、全ての値が変更なしの場合は何も変えず false を返す。
         bool AddKeys(TimelineTick tick, const Container::VariableArray<TimelineKeyEdit>& keys);
+        /// AddKeys と同じ規則でキーを書き、同じ編集で指定ショットの LookAt を既定値に戻す。
+        /// ピントが Actor か Point なら Actor・Offset・Point を初期化し、距離キーがあれば Keys、なければ None にする。
+        /// ショットが存在しない場合や入力が不正な場合は何も変えず false を返す。追跡だけを外した場合も true を返す。
+        bool AddShotKeysReleasingTracking(int32_t trackIndex, int32_t shotIndex, TimelineTick tick,
+                                          const Container::VariableArray<TimelineKeyEdit>& keys);
         /// 選択キーを移動し、各移動先をスナップする。未選択キーや移動先同士の衝突は全体を拒み、成功時は選択も移す。
         bool MoveKeys(TimelineTick deltaTicks);
         /// 選択キーを削除し、選択を空にする。
@@ -230,6 +235,9 @@ namespace NorvesLib::Modules::Cinematic
             TimelineBezierHandle TangentOut = TimelineDefaultTangentOut;
         };
 
+        /// releaseTrack が負なら追跡を保ち、それ以外は検査済みのショットの追跡を外す。
+        bool AddKeysImpl(TimelineTick tick, const Container::VariableArray<TimelineKeyEdit>& keys,
+                         int32_t releaseTrack, int32_t releaseShot);
         /// 保存した JSON を読み戻せるよう、編集後だけに lint エラーがある場合は確定せず false を返す。
         /// 確定時は編集前の版を上限まで履歴に残し、Redo を空にして新しい版を発行し true を返す。
         [[nodiscard]] bool CommitEdit(Timeline edited);

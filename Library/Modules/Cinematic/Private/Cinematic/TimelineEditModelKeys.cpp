@@ -87,6 +87,22 @@ namespace NorvesLib::Modules::Cinematic
 
     bool TimelineEditModel::AddKeys(TimelineTick tick, const Container::VariableArray<TimelineKeyEdit>& keys)
     {
+        return AddKeysImpl(tick, keys, -1, -1);
+    }
+
+    bool TimelineEditModel::AddShotKeysReleasingTracking(int32_t trackIndex, int32_t shotIndex, TimelineTick tick,
+                                                         const Container::VariableArray<TimelineKeyEdit>& keys)
+    {
+        if (!HasChannel({trackIndex, shotIndex, TimelineChannelId::CameraRotation}))
+        {
+            return false;
+        }
+        return AddKeysImpl(tick, keys, trackIndex, shotIndex);
+    }
+
+    bool TimelineEditModel::AddKeysImpl(TimelineTick tick, const Container::VariableArray<TimelineKeyEdit>& keys,
+                                        int32_t releaseTrack, int32_t releaseShot)
+    {
         if (keys.empty() || !IsTimelineTickInRange(tick))
         {
             return false;
@@ -122,6 +138,27 @@ namespace NorvesLib::Modules::Cinematic
                     bChanged = true;
                 }
             });
+        }
+
+        if (releaseTrack >= 0)
+        {
+            auto& shot = edited.Tracks[releaseTrack].Camera.Shots[releaseShot];
+            if (shot.LookAt.bEnabled || !shot.LookAt.Actor.empty() ||
+                !TimelineEditInternal::AreKeyValuesEqual(shot.LookAt.Offset, Math::Vector3{}))
+            {
+                shot.LookAt = TimelineShotLookAt{};
+                bChanged = true;
+            }
+
+            auto& focus = shot.Focus;
+            if (focus.Mode == TimelineFocusMode::Actor || focus.Mode == TimelineFocusMode::Point)
+            {
+                focus.Actor.clear();
+                focus.Offset = Math::Vector3{};
+                focus.Point = Math::Vector3{};
+                focus.Mode = focus.Distance.IsEmpty() ? TimelineFocusMode::None : TimelineFocusMode::Keys;
+                bChanged = true;
+            }
         }
         return bChanged && CommitEdit(std::move(edited));
     }
