@@ -15919,3 +15919,13 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 試験は作らない・回さない決まりにより、元の完了条件の試験（VertexExtraStreamTest・MeshVertexAttributeVulkanTest）は作っていない。撮影・GPU の計測・Game の起動による確かめは回さない決まりなので、見た目の確かめは上の見どころで人が行う。
 
 - G17-GR33-RASTER-STREAM 要起票: `Library/Core/Private/Resource/MeshResource.cpp:1279` で、`MeshResource::CreateFromInfo` に `IndexType = UInt16`、`IndexCount = 3`、`IndexDataSize = 6` のインデックス配列を渡すと、12 バイトをコピーするため配列の末尾を 6 バイト越えて読み取ります。基準版にもある不具合です。
+
+- U1 フォーカス前から押していた修飾キーの側を記録し、リピート判定に使う: 着地(直し 0 回)
+
+## G14-GR67-EDITOR-CHECK-P1-P1-P1（2026-12-13、run 20261213-144039 の反復 1）
+- Done: フォーカスを得たときに押されていた左右の Ctrl・Shift・Alt を「フォーカス前から押していた側」として `WindowsKeyRepeatGate` に記録し、その側の解放とフォーカス喪失で消すようにした。修飾キーで 30 ビット目が立つ押下は、その側に押下記録かフォーカス前の記録があるときだけリピートとし、どちらも無ければ初回の押下として `Pressed` を届ける。`ShouldTranslateKeyMessage` も同じ `IsWindowsKeyRepeat` を使う。フォーカス前から押していた側の自動リピートは今までどおり捨てる。
+- 証拠: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`WindowsWindow.cpp` を再コンパイルして `Game.exe` のリンクまで通った（`.harness/relay/G14-GR67-EDITOR-CHECK-P1-P1-P1.verify/verify-1.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、BOM と CRLF を保持。試験は作らず回していない。
+- 人が見るときの見どころ: 任意のシーンで、右 Ctrl（または右 Shift・右 Alt）を押したまま別のウィンドウからフォーカスを戻し、左側を押すと左の押下が入力として届くこと。押したままの右側の自動リピートは入力にならないこと。撮影・計測の確かめは回さない決まり。
+- Next: なし。
+- 再確認（run 20261213-192201 の反復 1）: 状態が doing に戻っていたため、取り込み済みの U1 の差分を読み直し、verify を回し直した。終了コード 0 で `Game.exe` のリンクまで通った。Notes: 追加の変更なし。
+- 再確認（run 20261213-234028 の反復 1）: 状態が doing に戻っていたため、取り込み済みの U1 の実装が HEAD にあることを確かめ、verify を回し直した。終了コード 0 で `WindowsWindow.cpp` を再コンパイルし `Game.exe` のリンクまで通った（`.harness/relay/G14-GR67-EDITOR-CHECK-P1-P1-P1.verify/verify-1.txt`）。追加の変更なし。
