@@ -15,8 +15,6 @@ namespace NorvesLib::Core::Rendering
     // AlphaClip.glsl の RAY_ALPHA_TEXTURE_CAPACITY と一致させる。印なしの容量は RHI の MaxDescriptorBindingArrayCount と同じ。
     inline constexpr uint32_t RayTracingAlphaTextureFallbackCapacity = 1024u;
     inline constexpr uint32_t RayTracingAlphaTextureUpdateAfterBindCapacity = 16384u;
-    // 呼び手を移し終えたら消す。
-    inline constexpr uint32_t RayTracingAlphaTextureCapacity = RayTracingAlphaTextureFallbackCapacity;
     inline constexpr uint32_t RayTracingAlphaTextureSparseBit = 0x40000000u; // bit30 は sparse テクスチャの印。
     inline constexpr uint32_t RayTracingAlphaTextureIndexMask = 0x3FFFFFFFu;
     inline constexpr uint32_t RayTracingAlphaClipFlagEnabled = 1u;
@@ -127,12 +125,6 @@ namespace NorvesLib::Core::Rendering
     class RayTracingAlphaTextureBindings
     {
     public:
-        bool Bind(const RHI::DescriptorSetPtr& descriptorSet, uint32_t binding,
-                  const RayTracingAlphaTextureTable& table, const RHI::SamplerPtr& sampler)
-        {
-            return Bind(descriptorSet, binding, table, sampler, RayTracingAlphaTextureFallbackCapacity, false);
-        }
-
         bool Bind(const RHI::DescriptorSetPtr& descriptorSet, uint32_t binding,
                   const RayTracingAlphaTextureTable& table, const RHI::SamplerPtr& sampler,
                   uint32_t capacity, bool bPartiallyBound)
