@@ -15710,3 +15710,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U10 指定の Entity の位置・回転を CSV に書く StateTraceWriter を足す（U3 の差分を当て直す）: 着地(直し 0 回)
 - U12 入力の基盤と決定論の文書に記録と再生を書く（U9 の差分を当て直し、関数名を直す）: 着地(直し 0 回)
 - U6 記録・再生・状態の記録をまとめる InputReplaySession を足す: 着地(直し 0 回)
+- U7 ApplicationProcessor に起動引数と 3 か所のフックをつなぐ: 着地(直し 0 回)

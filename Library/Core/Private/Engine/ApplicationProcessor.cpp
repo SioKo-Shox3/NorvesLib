@@ -25,6 +25,7 @@
 #include "Module/ModuleRegistry.h"
 #include "RHI/RHIDeviceFactory.h"
 #include "RHI/RHIErrors.h"
+#include "Input/InputReplaySession.h"
 #include "Platform/PlatformInputDevices.h"
 #include "Debug/DebugConfig.h"
 #include "Debug/Stats.h"
@@ -43,6 +44,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <exception>
+#include <numeric>
 #include <limits>
 
 #ifdef _WIN32
@@ -1366,6 +1368,8 @@ namespace NorvesLib::Core::Engine
             NORVES_LOG_ERROR("SkeletalAssets", "実行中の骨格sessionがあるため再初期化を拒否します");
             return false;
         }
+        // 再初期化時に前回の記録・再生を引き継がない。
+        m_InputReplaySession.reset();
         uint32_t fixedRate = config.FixedUpdateRateHz;
         for (const auto& argument : config.Arguments)
         {
@@ -1546,6 +1550,7 @@ namespace NorvesLib::Core::Engine
         {
             LOG_INFO("ApplicationProcessor boot option enable_canvas_view=true");
         }
+        Input::InputReplayLaunchOptions replayOptions;
         uint64_t masterSeed = 0u;
         bool bSeedFromArgument = false;
         // 使う GPU の番号。-1 は自動（最後に現れた --gpu= が効く）。
@@ -1555,6 +1560,11 @@ namespace NorvesLib::Core::Engine
 #endif
         for (size_t i = 0; i < args.size(); ++i)
         {
+            if (Input::TryParseInputReplayLaunchOption(args[i], replayOptions))
+            {
+                continue;
+            }
+
             bool bMatchedSeed = false;
             const bool bParsedSeed = TryParseSeedOption(args[i], masterSeed, bMatchedSeed);
             if (bMatchedSeed)
@@ -2016,6 +2026,46 @@ namespace NorvesLib::Core::Engine
         }
 #endif
 
+        // 乱数と時計の初期化には、再生ファイルに記録された値を優先する。
+        if (replayOptions.HasAny())
+        {
+            m_InputReplaySession = Container::MakeUnique<Input::InputReplaySession>();
+            String error;
+            if (!replayOptions.ReplayPath.empty() && !m_InputReplaySession->LoadReplay(replayOptions.ReplayPath, error))
+            {
+                LOG_ERROR("入力の再生のファイルを読めないため再生しない: %s", error.c_str());
+            }
+
+            if (const auto* header = m_InputReplaySession->GetReplayHeader())
+            {
+                if (bSeedFromArgument && masterSeed != header->MasterSeed)
+                {
+                    LOG_WARNING("--seed の指定と記録が異なるため、再生ファイルのヘッダのシードを使います");
+                }
+                masterSeed = header->MasterSeed;
+                bSeedFromArgument = true;
+                LOG_INFO("INPUT_REPLAY_SEED seed=%llu", static_cast<unsigned long long>(masterSeed));
+
+                if (header->bFixedStep)
+                {
+                    if (bFixedFrameDelta)
+                    {
+                        // 交差積の桁あふれを避け、約分後の分子と分母を比べる。
+                        const auto argGcd = std::gcd(fixedFrameNumeratorNanoseconds, fixedFrameDenominator);
+                        const auto replayGcd = std::gcd(header->FixedStepNumeratorNanoseconds, header->FixedStepDenominator);
+                        if (fixedFrameNumeratorNanoseconds / argGcd != header->FixedStepNumeratorNanoseconds / replayGcd ||
+                            fixedFrameDenominator / argGcd != header->FixedStepDenominator / replayGcd)
+                        {
+                            LOG_WARNING("--fixed-frame-dt の指定と記録が異なるため、再生ファイルのヘッダの刻みを使います");
+                        }
+                    }
+                    bFixedFrameDelta = true;
+                    fixedFrameNumeratorNanoseconds = header->FixedStepNumeratorNanoseconds;
+                    fixedFrameDenominator = header->FixedStepDenominator;
+                }
+            }
+        }
+
         const auto seedSource = bSeedFromArgument
                                     ? NorvesLib::Random::ERandomSeedSource::Argument
                                     : NorvesLib::Random::ERandomSeedSource::Clock;
@@ -2060,6 +2110,13 @@ namespace NorvesLib::Core::Engine
         {
             m_FixedFrameClock.SetStep(fixedFrameNumeratorNanoseconds, fixedFrameDenominator);
             m_FrameClock->ResetFixedTimeline();
+        }
+
+        // 撮影の設定も反映した実際の刻みを記録する。
+        if (m_InputReplaySession)
+        {
+            m_InputReplaySession->Configure(replayOptions, args, masterSeed, m_FixedFrameClock.IsEnabled(),
+                                            m_FixedFrameClock.GetStepNumeratorNanoseconds(), m_FixedFrameClock.GetStepDenominator());
         }
 
         // 撮影はアセットの読み込みが落ち着いた後の画面を取る。描画フレーム数の指定が無ければ既定値を使う。
@@ -2628,12 +2685,24 @@ namespace NorvesLib::Core::Engine
             // 入力システムのフレーム開始（前フレーム状態保存、累積値リセット）
             // ※ProcessPlatformMessagesの前に呼ぶこと。
             //   メッセージ処理中にInjectされた入力をOnUpdateで参照するため。
-            const int64_t inputFrameTime = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            int64_t inputFrameTime = std::chrono::duration_cast<std::chrono::nanoseconds>(
                 std::chrono::steady_clock::now().time_since_epoch()).count();
+            // 再生中はフレームの先頭で入力時刻を進めない。
+            if (m_InputReplaySession)
+            {
+                inputFrameTime = m_InputReplaySession->MapInputTimeNanoseconds(inputFrameTime, 0);
+            }
             if (!BeginInputFrame(inputFrameTime))
             {
                 GEngine->GetInputMapper().CancelAll();
                 LOG_WARNING("入力frameの開始時刻が不正なため操作を取り消しました");
+            }
+
+            // アセットの準備が整ったフレームから、メッセージ処理の前に入力を記録・再生する。
+            if (m_InputReplaySession)
+            {
+                m_InputReplaySession->OnInputFrameBegun(GEngine->GetInputSystem(), *this,
+                                                        !m_bWaitForAssetSettle || m_bAssetSettleBaselineLatched);
             }
 
             (void)SynchronizeInputCursorMode();
@@ -2656,6 +2725,12 @@ namespace NorvesLib::Core::Engine
             // 1フレームの処理
             Tick();
             (void)SynchronizeInputCursorMode();
+        }
+
+        // 入力デバイスの終了前に記録を閉じ、再生を解除する。
+        if (m_InputReplaySession && GEngine)
+        {
+            m_InputReplaySession->Finish(GEngine->GetInputSystem(), *this);
         }
 
         LOG_INFO("ApplicationProcessor::Run() - Main loop ended");
@@ -2948,7 +3023,11 @@ namespace NorvesLib::Core::Engine
         {
             // ゲームスレッドの内訳の区間（Ecs の区間の外）
             NorvesLib::Debug::ScopedStat inputScope("GameThread.Input", "GameThread");
-            if (!UpdateInputFrame(m_LastFrameTimeNanoseconds, rawDeltaNanoseconds))
+            // 入力の評価時だけ再生中の時刻を進め、実測時刻は残す。
+            const int64_t inputTime = m_InputReplaySession
+                ? m_InputReplaySession->MapInputTimeNanoseconds(m_LastFrameTimeNanoseconds, rawDeltaNanoseconds)
+                : m_LastFrameTimeNanoseconds;
+            if (!UpdateInputFrame(inputTime, rawDeltaNanoseconds))
             {
                 GEngine->GetInputMapper().CancelAll();
                 LOG_WARNING("入力actionの評価に失敗したため操作を取り消しました");
@@ -2986,6 +3065,12 @@ namespace NorvesLib::Core::Engine
         {
             NorvesLib::Debug::ScopedStat simulationScope("GameThread.Simulation", "GameThread");
             TickSimulationAndHaptics(rawDeltaNanoseconds, deltaTime, handler);
+        }
+
+        // シミュレーション直後の状態を記録する。
+        if (m_InputReplaySession)
+        {
+            m_InputReplaySession->OnSimulationAdvanced(GEngine->GetWorld());
         }
 
         // ワールドからSceneViewへProxy同期

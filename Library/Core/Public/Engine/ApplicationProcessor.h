@@ -30,6 +30,11 @@ namespace NorvesLib::Core::Ecs
     class SystemScheduler;
 }
 
+namespace NorvesLib::Core::Input
+{
+    class InputReplaySession;
+}
+
 namespace NorvesLib::Core::Engine
 {
     class FixedStepScheduler;
@@ -224,6 +229,8 @@ namespace NorvesLib::Core::Engine
         bool m_bHasFatalErrorSnapshot = false;
         // 喪失が例外として報告されるのを次のフレームまで待つ。
         bool m_bDeviceLostAwaitingReport = false;
+        // 入力の記録・再生と状態の記録。対応する起動引数があるときだけ作る。
+        Container::TUniquePtr<Input::InputReplaySession> m_InputReplaySession;
         Container::TSharedPtr<NorvesLib::IWindow> m_InputWindow;
         Delegate<void,bool> m_InputFocusSubscription;
         Engine* m_InputEngine = nullptr; // GEngineとの一致確認用。非所有。
