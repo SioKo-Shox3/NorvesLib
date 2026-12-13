@@ -137,6 +137,7 @@ namespace NorvesLib::Core::Rendering
             RHI::ShaderStage Stage;
             String EntryPoint;
             String Filename;
+            VariableArray<String> Dependencies; // 前回すべて収集できた本体と include 先のパス
         };
 
         /** @brief set が空ポインタなら全件を対象にする。 */

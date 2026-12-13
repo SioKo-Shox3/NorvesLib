@@ -240,7 +240,7 @@ namespace NorvesLib::Core::Rendering
             return true;
         }
 
-    } // namespace
+    } // 無名の名前空間
 
     bool ExpandShaderIncludes(const String &source, const String &shaderDirectory,
                               VariableArray<String> &activeFiles, String &expandedSource, String &error)
@@ -273,6 +273,7 @@ namespace NorvesLib::Core::Rendering
     }
 
     ShaderReloadSet ShaderReloadSet::Build(Span<const String> changedFiles, Span<const String> shaderFilenames,
+                                           Span<const Span<const String>> knownDependencies,
                                            const String &shaderDirectory)
     {
         ShaderReloadSet result;
@@ -283,25 +284,28 @@ namespace NorvesLib::Core::Rendering
             changedPaths.insert(NormalizeShaderPath(path));
         }
 
+        const auto isChanged = [&changedPaths](const String &path)
+        {
+            return changedPaths.contains(NormalizeShaderPath(path));
+        };
+        const bool bHasKnownDependencies = knownDependencies.size() == shaderFilenames.size();
+        Container::Set<String> selectedFilenames;
         VariableArray<String> dependencies;
         String error;
-        for (const String &filename : shaderFilenames)
+        for (size_t i = 0; i < shaderFilenames.size(); ++i)
         {
+            const String &filename = shaderFilenames[i];
             const String fullPath = ResolveShaderPath(filename, shaderDirectory);
             if (!CollectShaderDependencies(fullPath, shaderDirectory, dependencies, error))
             {
                 result.m_DependencyErrors.push_back(filename + ": " + error);
-                result.m_ShaderFilenames.push_back(filename);
-                continue;
             }
 
-            for (const String &path : dependencies)
+            const bool bAffected = std::any_of(dependencies.begin(), dependencies.end(), isChanged) ||
+                (bHasKnownDependencies && std::any_of(knownDependencies[i].begin(), knownDependencies[i].end(), isChanged));
+            if (bAffected && selectedFilenames.insert(filename).second)
             {
-                if (changedPaths.contains(NormalizeShaderPath(path)))
-                {
-                    result.m_ShaderFilenames.push_back(filename);
-                    break;
-                }
+                result.m_ShaderFilenames.push_back(filename);
             }
         }
         return result;
@@ -311,4 +315,4 @@ namespace NorvesLib::Core::Rendering
     {
         return std::find(m_ShaderFilenames.begin(), m_ShaderFilenames.end(), shaderFilename) != m_ShaderFilenames.end();
     }
-} // namespace NorvesLib::Core::Rendering
+} // 名前空間 NorvesLib::Core::Rendering

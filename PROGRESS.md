@@ -13961,3 +13961,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 試験は作らない決まりにより、書き込みの途中で通知しないこと・rename の検出と同じ内容の touch の無視・`Common/*.glsl` の依存の取りこぼしが無いことは、機械では確かめていない(ビルドとコードを読むことで確かめた)。`ReloadAll`・`ReloadShaders` と `FileChangeWatcher` の呼び出し元はまだ無く、画面に出る変化は無い。
 - Next: なし(この項目は完了)。後ろの `G18-GR101-SHADER-PASSES`・`G18-GR98-COROUTINES`・`G18-GR99-TUNING` がこの部品を使う。
 - U4 差し戻しの直し: 同じ大きさ・更新時刻での rename の置き換えと、書き込み中の読み取りを FileChangeWatcher で見逃さない: 着地(直し 0 回)
+- U5 差し戻しの直し: 依存の収集に失敗したシェーダーを、関係のない変更で再コンパイルの対象に入れない: 着地(直し 0 回)

@@ -63,6 +63,18 @@ namespace NorvesLib::Core::Rendering
             source = definition + source;
         }
 
+        void UpdateShaderDependencies(const String &fullPath, const String &shaderDirectory,
+                                      VariableArray<String> &cachedDependencies)
+        {
+            // 途中で読み込みに失敗した場合は、前回の依存を残す。
+            VariableArray<String> dependencies;
+            String error;
+            if (CollectShaderDependencies(fullPath, shaderDirectory, dependencies, error))
+            {
+                cachedDependencies = std::move(dependencies);
+            }
+        }
+
         RHI::ShaderCompileResult CompileShaderFile(
             RHI::IShaderCompiler *compiler,
             const String &fullPath,
@@ -235,6 +247,7 @@ namespace NorvesLib::Core::Rendering
         cached.Stage = stage;
         cached.EntryPoint = entryPoint;
         cached.Filename = filename;
+        UpdateShaderDependencies(fullPath, m_ShaderDirectory, cached.Dependencies);
         m_Cache[cacheKey] = std::move(cached);
 
         NORVES_LOG_INFO("ShaderManager", ("Loaded and compiled shader: " + filename).c_str());
@@ -244,12 +257,15 @@ namespace NorvesLib::Core::Rendering
     void ShaderManager::BuildReloadSet(Span<const String> changedFiles, ShaderReloadSet &outSet) const
     {
         VariableArray<String> filenames;
+        VariableArray<Span<const String>> knownDependencies;
         filenames.reserve(m_Cache.size());
+        knownDependencies.reserve(m_Cache.size());
         for (const auto &[key, cached] : m_Cache)
         {
             filenames.push_back(cached.Filename);
+            knownDependencies.emplace_back(cached.Dependencies);
         }
-        outSet = ShaderReloadSet::Build(changedFiles, filenames, m_ShaderDirectory);
+        outSet = ShaderReloadSet::Build(changedFiles, filenames, knownDependencies, m_ShaderDirectory);
     }
 
     uint32_t ShaderManager::ReloadAll()
@@ -317,6 +333,7 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
+        UpdateShaderDependencies(fullPath, m_ShaderDirectory, cached.Dependencies);
         RHI::ShaderCompileResult compileResult = CompileShaderFile(
             compiler, fullPath, cached.Filename, m_ShaderDirectory,
             cached.Stage, cached.EntryPoint, !IsSlangFile(cached.Filename));
