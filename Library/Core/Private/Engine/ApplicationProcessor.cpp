@@ -1,5 +1,6 @@
 ﻿#include "Engine/ApplicationProcessor.h"
 #include "Engine/FixedStepScheduler.h"
+#include "Engine/FrameClock.h"
 #include "Ecs/EcsScheduler.h"
 #include "Engine/Engine.h"
 #include "Engine/NorvesEngine.h"
@@ -1206,7 +1207,8 @@ namespace NorvesLib::Core::Engine
     static ApplicationProcessor *s_Instance = nullptr;
 
     ApplicationProcessor::ApplicationProcessor()
-        : m_FixedStepScheduler(Container::MakeUnique<FixedStepScheduler>())
+        : m_FixedStepScheduler(Container::MakeUnique<FixedStepScheduler>()),
+          m_FrameClock(Container::MakeUnique<FrameClock>())
     {
     }
 
@@ -2108,6 +2110,26 @@ namespace NorvesLib::Core::Engine
         return m_FixedStepScheduler->GetRate();
     }
 
+    bool ApplicationProcessor::BeginFrameDeltaReplay(const Container::VariableArray<int64_t>& rawDeltaNanoseconds)
+    {
+        return m_FrameClock->BeginReplay(rawDeltaNanoseconds);
+    }
+
+    void ApplicationProcessor::EndFrameDeltaReplay()
+    {
+        m_FrameClock->EndReplay();
+    }
+
+    bool ApplicationProcessor::IsFrameDeltaReplayActive() const
+    {
+        return m_FrameClock->IsReplaying();
+    }
+
+    int64_t ApplicationProcessor::GetLastRawFrameDeltaNanoseconds() const
+    {
+        return m_FrameClock->GetLastDeltaNanoseconds();
+    }
+
     int ApplicationProcessor::Run()
     {
         struct RunCleanup
@@ -2458,7 +2480,6 @@ namespace NorvesLib::Core::Engine
         }
 #endif
 
-        // 壁時計の時刻を更新しながら、固定刻みが有効ならその時計でフレームを進める。
         DeterministicCapture &deterministicCapture = GEngine->GetDeterministicCapture();
         const bool bDeterministicCapture = deterministicCapture.IsEnabled();
         // 起動引数を通らずに決定的な撮影が有効になった場合も 1/60 秒で進める。
@@ -3199,9 +3220,7 @@ namespace NorvesLib::Core::Engine
     int64_t ApplicationProcessor::AcquireFrameDeltaNanoseconds()
     {
         const int64_t measuredDeltaNanoseconds = CalculateRawDeltaTimeNanoseconds();
-        return m_FixedFrameClock.IsEnabled()
-            ? m_FixedFrameClock.NextDeltaNanoseconds()
-            : measuredDeltaNanoseconds;
+        return m_FrameClock->Next(measuredDeltaNanoseconds, m_FixedFrameClock);
     }
 
     int64_t ApplicationProcessor::CalculateRawDeltaTimeNanoseconds()

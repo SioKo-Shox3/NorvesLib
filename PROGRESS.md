@@ -14128,3 +14128,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: GPU と CPU のハッシュの一致と起動のシードのログを実機で確かめる作業は `G18-GR126-CHECK` に残っている。ゲームプレイ・AI の乱数は `GEngine->GetRandomStreams().GetStream(ERandomStreamId::Gameplay)` などから引く。
 - Notes: 非正規化数（|x| < 1.2e-38）の座標とセルの大きさは正確な floor を求めずセル 0 とする。GPU は非正規化数を 0 に切り捨てることがあり、切り捨てた座標は ±0 でセル 0 に入るので、正確な floor にすると負の非正規化数で CPU が -1・GPU が 0 と食い違う。今の規定なら CPU と GLSL がどの入力のビット列でも同じセルを返す。done-when の (5) の試験（`RandomStreamTest`・`RandomHashTest`・`RandomHashVulkanTest`）は、試験を作らない・回さない決まりにより外した。
 - U3 固定ステップの取りこぼしをログと統計へ出す（U1 の切り直し）: 着地(直し 0 回)
+- U2 フレーム時間の源（Live・Fixed・Replay）と再生の口、契約の文書: 着地(直し 0 回)

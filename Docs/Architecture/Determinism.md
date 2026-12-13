@@ -32,6 +32,31 @@
 - `NvHashPosition` は `NvFloorToCell` を使い、座標とセルの大きさのビット列から実数の商を 32 ビット整数演算だけで切り下げてセルを決める。浮動小数点の除算を使わないため、入力のビット列が同じなら CPU と GPU で同じセルになる。無限大や int32 の範囲外は端の値に飽和する。座標が ±0・非正規化数・NaN の場合や、`cellSize` が正の正規化数でない場合はセル 0 になる。GPU で座標を計算したときに丸めで入力のビット列が変わる場合は、保証の対象外。
 - GLSL の共通ハッシュ関数には `Nv` を付ける。`RTGI/DiffuseIndirect.comp` 内の `Hash32(uvec2)` との名前の衝突を防ぎ、同じシェーダーに共通ファイルをインクルードできるようにする。
 
+## フレーム時間と固定ステップ（GR126）
+
+raw delta は上限で丸める前のフレーム経過時間を指す。
+`ApplicationProcessor::AcquireFrameDeltaNanoseconds` でのみ値を決める。
+時間源の優先順位は Replay > Fixed > Live とする。
+
+- Replay は `BeginFrameDeltaReplay` に渡した列を次のフレームから順に使う。
+- Fixed は `--fixed-frame-dt=` または `--capture-deterministic` で設定した `FixedFrameClock` の値を使う。
+- Live は `steady_clock` で計測した値を使う。
+
+列の最後の値を使った次のフレームで再生を終え、そのフレームから Fixed か Live に戻る。
+再生中も毎フレーム計測し、Live に戻ったときに再生中の時間が加わるのを防ぐ。
+時間源を切り替えても、固定ステップの累積の余りと固定刻みの端数は保つ。
+
+記録時は毎フレーム `GetLastRawFrameDeltaNanoseconds` で raw delta をナノ秒単位で読む。
+初期状態、固定更新の周波数、時間倍率、ポーズの条件が同じなら、
+同じ raw delta の列から各フレームの固定ステップの歩数を再現できる。
+録画のファイルと UI は入力の再生（GR99）で扱う。
+
+1 フレームで実行する固定ステップは 60 Hz で 8 歩、120 Hz で 16 歩までとし、超過分は捨てる。
+ポーズ中は取りこぼしを数えない。累計は統計の `RenderingStats::FixedStepDroppedStepsTotal` に記録する。
+初めて取りこぼしたときに `FIXED_STEP_DROPPED dropped=<n> total=<累計> frame=<n>` を警告ログに出す。
+以後は前回の警告から raw delta の合計が 5 秒以上になり、取りこぼしがあったときに再び警告する。
+警告の間隔は `Library/Core/Private/Engine/FixedStepPolicy.h` で判定する。Release では警告も統計も出さない。
+
 ## 既存の利用者（今は変えないもの）
 
 - 草の生成は GPU の式と CPU 側の写しで同じ `GrassHash` を使う。出力を維持する（`Library/Core/Public/Rendering/GrassGenerateReference.h:292`、`Assets/Shaders/Grass/GrassCommon.glsl:103`）。
@@ -45,4 +70,4 @@
 ## 再現の手順
 
 - 起動時に MasterSeed を指定するには 10 進の `uint64` を `--seed=<n>` で渡す。未指定または不正値の場合は時刻から種を作る。ログが有効な構成では、実際に使った値と由来が `RANDOM_MASTER_SEED seed=<n> source=arg|clock` の形式でログに 1 行出る。
-- 同じビルドとマシンで、ログの `RANDOM_MASTER_SEED seed=<n>` の値を `--seed=<n>` で渡す。同じ初期状態、入力、フレーム時間の列をそろえる。固定のフレーム時間で再現する場合は、両方の起動で `--fixed-frame-dt=` に同じ値を指定する。秒の小数または分数を受け付ける（例 `--fixed-frame-dt=1/60`）。引数の定義は `Library/Core/Private/Engine/ApplicationProcessor.cpp:776` にある。
+- 同じビルドとマシンで、ログの `RANDOM_MASTER_SEED seed=<n>` の値を `--seed=<n>` で渡す。同じ初期状態、入力、フレーム時間の列をそろえる。固定のフレーム時間で再現する場合は、両方の起動で `--fixed-frame-dt=` に同じ値を指定する。秒の小数または分数を受け付ける（例 `--fixed-frame-dt=1/60`）。引数の定義は `Library/Core/Private/Engine/ApplicationProcessor.cpp:777` にある。
