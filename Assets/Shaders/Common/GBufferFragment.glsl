@@ -23,6 +23,11 @@ layout(location = 5) in vec3 fragViewDir;
 layout(location = 6) in vec4 fragCurrentClip;
 layout(location = 7) in vec4 fragPreviousClip;
 layout(location = 8) flat in vec4 fragInstanceShadingParams;
+#ifdef GBUFFER_VERTEX_EXTRA
+#define NORVES_VERTEX_EXTRA_FRAGMENT
+#include "Common/VertexExtra.glsl"
+#undef NORVES_VERTEX_EXTRA_FRAGMENT
+#endif
 #if defined(GBUFFER_ALPHA_CLIP) || defined(GBUFFER_LOD_CROSSFADE)
 layout(location = 11) flat in float fragLodCrossfade;
 #include "Common/LodCrossfade.glsl"
@@ -125,6 +130,17 @@ void main()
 
     // 余接フレームは元のUVから一度だけ作り、POMと法線マップの両方に使う。
     mat3 TBN = CalculateCotangentFrame(geometricNormal, fragWorldPos, fragTexCoord);
+#ifdef GBUFFER_VERTEX_EXTRA
+    // 画面微分を使う余接フレームは分岐の前で求め、接線があるときだけ置き換える。
+    if (HasVertexTangent(fragWorldTangent))
+    {
+        vec3 Nf = normalize(fragNormal);
+        vec3 Tv = normalize(fragWorldTangent.xyz);
+        vec3 Bv = cross(Nf, Tv) * fragWorldTangent.w;
+        // 裏面では余接フレームと同じく 3 軸をすべて反転する。
+        TBN = gl_FrontFacing ? mat3(Tv, Bv, Nf) : mat3(-Tv, -Bv, -Nf);
+    }
+#endif
 
     // POM適用: ハイトマップがある場合のみUVオフセット
     vec2 texCoord = fragTexCoord;
