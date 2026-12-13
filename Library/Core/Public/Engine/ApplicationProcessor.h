@@ -110,6 +110,10 @@ namespace NorvesLib::Core::Engine
         /// このフレームで使った経過時間を上限で丸める前のナノ秒で返す。記録時は毎フレーム読む。
         int64_t GetLastRawFrameDeltaNanoseconds() const;
 
+        /// 入力の再生中はウィンドウのフォーカスにかかわらず、入力にフォーカスがあるものとして扱う。
+        /// GameThread でメッセージ処理の外から呼ぶ。
+        void SetInputReplayFocusOverride(bool active);
+
         /**
          * @brief アプリケーションを終了
          */
@@ -135,7 +139,9 @@ namespace NorvesLib::Core::Engine
         friend struct ApplicationHapticsTestAccess;
         void ConnectInputWindow(Container::TSharedPtr<NorvesLib::IWindow> window);
         void DisconnectInputWindow();
+        bool IsInputWindowConnected() const;
         void OnWindowInputFocusChanged(bool focused);
+        void ApplyEffectiveInputFocus();
         void QueueInputDeviceFocus(bool focused, bool resetOperations, bool notifyRouter = false);
         bool ApplyPendingInputDeviceFocus();
         void DispatchInputFocusEvents();
@@ -235,6 +241,10 @@ namespace NorvesLib::Core::Engine
         Delegate<void,bool> m_InputFocusSubscription;
         Engine* m_InputEngine = nullptr; // GEngineとの一致確認用。非所有。
         Container::VariableArray<bool> m_PendingInputFocus;
+        bool m_bInputReplayFocusOverride = false;
+        bool m_HasWindowInputFocus = false;
+        bool m_WindowInputFocused = false;
+        // 入力の受け手に最後に伝えたフォーカス。
         bool m_HasInputFocus = false;
         bool m_InputFocused = false;
         bool m_DispatchingInputFocus = false;

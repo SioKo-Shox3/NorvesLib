@@ -22,7 +22,8 @@ namespace NorvesLib::Core::Input
         // 先頭から再生済みのフレーム数を返す。停止後も次の読み込みか再生開始まで保持する。
         uint32_t GetPlayedFrames() const { return m_PlayedFrames; }
 
-        // ライブ入力を遮断し、入力状態をリセットして先頭から再生する。
+        // ライブ入力を遮断して先頭から再生する。先頭が 0 release_all の場合だけ、
+        // 入力状態のリセットはフレーム 0 の注入時に行う。
         void Start(InputSystem& input);
         // 入力の配送中には呼ばない。frame までの未注入の行を順に処理する。
         // ライブの Esc 押下か記録の末尾で再生を止め、停止中は false を返す。

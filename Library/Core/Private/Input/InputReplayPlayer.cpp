@@ -69,7 +69,13 @@ namespace NorvesLib::Core::Input
         m_bActive = true;
         input.SetLiveInputBlocked(true);
         input.ResetAbsoluteMouseTracking();
-        ReleaseReplayInput(input);
+        // 先頭の 0 release_all は直後の InjectFrame で処理するため、ここで二重に取り消さない。
+        const bool bStartsWithReleaseAll = !m_Data.Events.empty() && m_Data.Events.front().Frame == 0 &&
+                                           m_Data.Events.front().Kind == EInputReplayEventKind::ReleaseAll;
+        if (!bStartsWithReleaseAll)
+        {
+            ReleaseReplayInput(input);
+        }
         LOG_INFO("INPUT_REPLAY_START frames=%u events=%u", m_Data.FrameCount, static_cast<uint32_t>(m_Data.Events.size()));
     }
 

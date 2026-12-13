@@ -2108,7 +2108,12 @@ namespace NorvesLib::Core::Engine
 
         if (!bCaptureDeterministic && bFixedFrameDelta)
         {
-            m_FixedFrameClock.SetStep(fixedFrameNumeratorNanoseconds, fixedFrameDenominator);
+            if (!m_FixedFrameClock.SetStep(fixedFrameNumeratorNanoseconds, fixedFrameDenominator))
+            {
+                LOG_ERROR("フレームの刻みを固定できません。fixed_frame_dt_ns=%lld/%lld",
+                          static_cast<long long>(fixedFrameNumeratorNanoseconds),
+                          static_cast<long long>(fixedFrameDenominator));
+            }
             m_FrameClock->ResetFixedTimeline();
         }
 
@@ -3431,13 +3436,37 @@ namespace NorvesLib::Core::Engine
         }
         m_InputFocusSubscription.Clear();
         m_InputWindow.reset();m_InputEngine=nullptr;m_PendingInputFocus.clear();m_HasInputFocus=false;
+        m_HasWindowInputFocus = false;
         ++m_InputFocusConnectionSerial;
+    }
+
+    bool ApplicationProcessor::IsInputWindowConnected() const
+    {
+        return GEngine && GEngine == m_InputEngine && m_InputWindow &&
+               GEngine->GetMainWindow() == m_InputWindow.get();
     }
 
     void ApplicationProcessor::OnWindowInputFocusChanged(bool focused)
     {
-        if(!GEngine || GEngine!=m_InputEngine || !m_InputWindow ||
-            GEngine->GetMainWindow()!=m_InputWindow.get()) return;
+        if (!IsInputWindowConnected()) return;
+        m_HasWindowInputFocus = true;
+        m_WindowInputFocused = focused;
+        ApplyEffectiveInputFocus();
+    }
+
+    void ApplicationProcessor::SetInputReplayFocusOverride(bool active)
+    {
+        if (m_bInputReplayFocusOverride == active) return;
+        m_bInputReplayFocusOverride = active;
+        if (m_HasWindowInputFocus && IsInputWindowConnected())
+        {
+            ApplyEffectiveInputFocus();
+        }
+    }
+
+    void ApplicationProcessor::ApplyEffectiveInputFocus()
+    {
+        const bool focused = m_bInputReplayFocusOverride || m_WindowInputFocused;
         if(m_HasInputFocus && m_InputFocused==focused) return;
         m_HasInputFocus=true;m_InputFocused=focused;
         GEngine->GetInputMapper().SetFocused(focused);

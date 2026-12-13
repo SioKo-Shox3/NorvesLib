@@ -143,9 +143,12 @@ namespace NorvesLib::Core::Input
                 return;
             }
             m_Phase = EPhase::Running;
+            m_bFrameSimulated = false;
             input.ResetAbsoluteMouseTracking();
             if (m_Player.IsLoaded())
             {
+                // 0 番の押下を受け取れるように、再生を始める前に入力のフォーカスを有効にする。
+                processor.SetInputReplayFocusOverride(true);
                 // このフレームの先頭で返した入力時刻から、固定・可変のどちらでも経過時間を加算する。
                 m_Player.Start(input);
                 const auto& data = m_Player.GetData();
@@ -172,6 +175,7 @@ namespace NorvesLib::Core::Input
                 m_Recorder.RecordFrameDelta(m_Frame, processor.GetLastRawFrameDeltaNanoseconds());
             }
             ++m_Frame;
+            m_bFrameSimulated = false;
             if (m_Recorder.IsRecording())
             {
                 m_Recorder.BeginFrame(m_Frame);
@@ -187,6 +191,7 @@ namespace NorvesLib::Core::Input
 
     void InputReplaySession::EndReplayTiming(Engine::ApplicationProcessor& processor)
     {
+        processor.SetInputReplayFocusOverride(false);
         if (processor.IsFrameDeltaReplayActive())
         {
             processor.EndFrameDeltaReplay();
@@ -196,7 +201,12 @@ namespace NorvesLib::Core::Input
 
     void InputReplaySession::OnSimulationAdvanced(World& world)
     {
-        if (m_Phase == EPhase::Running && m_Trace.IsOpen())
+        if (m_Phase != EPhase::Running)
+        {
+            return;
+        }
+        m_bFrameSimulated = true;
+        if (m_Trace.IsOpen())
         {
             m_Trace.WriteFrame(world, m_Frame);
         }
@@ -219,13 +229,18 @@ namespace NorvesLib::Core::Input
         {
             input.SetInjectionObserver(nullptr);
         }
+        // 最後の Tick が完了していればそのフレームも数え、途中で終了した場合は End で捨てる。
+        const uint32_t frameCount = m_Frame + (m_bFrameSimulated ? 1u : 0u);
         if (m_Recorder.IsRecording())
         {
-            // 最後に開始したフレームは Tick の完了が分からない。End でその行を捨てる。
-            m_Recorder.End(m_Frame);
+            if (m_bFrameSimulated && !m_bFixedStep)
+            {
+                m_Recorder.RecordFrameDelta(m_Frame, processor.GetLastRawFrameDeltaNanoseconds());
+            }
+            m_Recorder.End(frameCount);
         }
         m_Trace.Close();
-        LOG_INFO("INPUT_SESSION_END frames=%u", m_Frame);
+        LOG_INFO("INPUT_SESSION_END frames=%u", frameCount);
     }
 
     int64_t InputReplaySession::MapInputTimeNanoseconds(int64_t steadyNanoseconds, int64_t pendingFrameDeltaNanoseconds)

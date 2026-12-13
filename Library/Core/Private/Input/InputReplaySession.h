@@ -65,7 +65,7 @@ namespace NorvesLib::Core::Input
             Finished
         };
 
-        // 再生の終了理由にかかわらず、フレームの刻みと入力時刻を実測に戻す。
+        // 入力のフォーカスをウィンドウに合わせ、フレームの刻みと入力時刻を実測に戻す。
         void EndReplayTiming(Engine::ApplicationProcessor& processor);
 
         InputReplayPlayer m_Player;
@@ -73,6 +73,7 @@ namespace NorvesLib::Core::Input
         StateTraceWriter m_Trace;
         EPhase m_Phase = EPhase::Waiting;
         uint32_t m_Frame = 0;
+        bool m_bFrameSimulated = false;
         bool m_bFixedStep = false;
         bool m_bAdjustLiveTime = false;
         int64_t m_LastInputNanoseconds = 0;

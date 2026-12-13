@@ -1,5 +1,6 @@
 ﻿// .nvinput の行と入力データを相互に変換し、記録用ファイルへの追記を扱う。
 #include "Input/InputReplayFile.h"
+#include "Engine/DeterministicCapture.h"
 #include "Input/InputBindingNames.h"
 #include "Text/Utf8.h"
 #include <charconv>
@@ -477,12 +478,20 @@ namespace NorvesLib::Core::Input
                     bHasFixedDtHeader = true;
                     const auto numerator = TakeWord(line);
                     header.bFixedStep = numerator.compare("none") != 0;
-                    if (header.bFixedStep &&
-                        (!ParseNumber(numerator, header.FixedStepNumeratorNanoseconds) ||
-                         !ParseNumber(TakeWord(line), header.FixedStepDenominator) ||
-                         header.FixedStepNumeratorNanoseconds <= 0 || header.FixedStepDenominator <= 0))
+                    if (!header.bFixedStep)
+                    {
+                        return nullptr;
+                    }
+                    if (!ParseNumber(numerator, header.FixedStepNumeratorNanoseconds) ||
+                        !ParseNumber(TakeWord(line), header.FixedStepDenominator) ||
+                        header.FixedStepNumeratorNanoseconds <= 0 || header.FixedStepDenominator <= 0)
                     {
                         return "fixed_dt の分子と分母は正の整数で指定してください";
+                    }
+                    Engine::FixedFrameClock probe;
+                    if (!probe.SetStep(header.FixedStepNumeratorNanoseconds, header.FixedStepDenominator))
+                    {
+                        return "fixed_dt の刻みは 1 秒以下、分母は 1000000000 以下にしてください";
                     }
                 }
                 else if (first.compare("seed") == 0)
