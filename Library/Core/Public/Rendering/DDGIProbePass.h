@@ -128,13 +128,16 @@ namespace NorvesLib::Core::Rendering
         {
             ComputeConfiguration RayQuery;
             ComputeConfiguration IrradianceUpdate;
+            uint32_t AlphaTextureCapacity = 0u;
+            bool bUpdateAfterBind = false;
         };
 
         bool EnsurePipeline(ViewRenderContext& context);
         bool EnsureAlphaClipPipeline(ViewRenderContext& context);
         static const char* CreatePipelineVariant(ViewRenderContext& context,
                                                  bool bAlphaClip,
-                                                 PipelineVariant& outVariant);
+                                                 PipelineVariant& outVariant,
+                                                 bool bUpdateAfterBind = false);
         ViewResources* FindViewResources(uint32_t viewId, uint32_t viewportId);
         const ViewResources* FindViewResources(uint32_t viewId, uint32_t viewportId) const;
         ViewResources* FindOrCreateViewResources(ViewRenderContext& context, uint32_t resultCount);

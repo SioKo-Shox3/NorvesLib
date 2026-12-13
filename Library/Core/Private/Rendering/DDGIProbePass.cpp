@@ -213,7 +213,8 @@ namespace NorvesLib::Core::Rendering
             return true;
         }
 
-        RHI::DescriptorSetDesc CreateDDGIProbeRayQueryDescriptorSetDesc(bool bAlphaClip)
+        RHI::DescriptorSetDesc CreateDDGIProbeRayQueryDescriptorSetDesc(
+            bool bAlphaClip, bool bUpdateAfterBind = false)
         {
             RHI::DescriptorSetDesc descriptorSetDesc;
             const RHI::ResourceBindType types[] = {
@@ -233,16 +234,14 @@ namespace NorvesLib::Core::Rendering
             }
             if (bAlphaClip)
             {
-                descriptorSetDesc.bindings.push_back({
-                    DDGIProbeRadianceAlphaTextureBinding,
-                    RHI::ResourceBindType::CombinedImageSampler,
-                    RHI::ShaderStage::Compute,
-                    RayTracingAlphaTextureCapacity});
+                descriptorSetDesc.bindings.push_back(MakeRayTracingAlphaTextureBinding(
+                    DDGIProbeRadianceAlphaTextureBinding, RHI::ShaderStage::Compute, bUpdateAfterBind));
             }
             return descriptorSetDesc;
         }
 
-        RHI::DescriptorSetDesc CreateDDGIProbeIrradianceUpdateDescriptorSetDesc(bool bAlphaClip)
+        RHI::DescriptorSetDesc CreateDDGIProbeIrradianceUpdateDescriptorSetDesc(
+            bool bAlphaClip, bool bUpdateAfterBind = false)
         {
             RHI::DescriptorSetDesc descriptorSetDesc;
             const RHI::ResourceBindType types[] = {
@@ -264,11 +263,8 @@ namespace NorvesLib::Core::Rendering
             }
             if (bAlphaClip)
             {
-                descriptorSetDesc.bindings.push_back({
-                    DDGIProbeIrradianceAlphaTextureBinding,
-                    RHI::ResourceBindType::CombinedImageSampler,
-                    RHI::ShaderStage::Compute,
-                    RayTracingAlphaTextureCapacity});
+                descriptorSetDesc.bindings.push_back(MakeRayTracingAlphaTextureBinding(
+                    DDGIProbeIrradianceAlphaTextureBinding, RHI::ShaderStage::Compute, bUpdateAfterBind));
             }
             return descriptorSetDesc;
         }
@@ -292,9 +288,23 @@ namespace NorvesLib::Core::Rendering
 
     const char* DDGIProbePass::CreatePipelineVariant(ViewRenderContext& context,
                                                       bool bAlphaClip,
-                                                      PipelineVariant& outVariant)
+                                                      PipelineVariant& outVariant,
+                                                      bool bUpdateAfterBind)
     {
         PipelineVariant variant;
+        const char* radianceShader = "DDGI/ProbeRadiance.comp";
+        const char* irradianceShader = "DDGI/ProbeIrradianceUpdate.comp";
+        if (bAlphaClip)
+        {
+            variant.bUpdateAfterBind = bUpdateAfterBind;
+            variant.AlphaTextureCapacity = bUpdateAfterBind ? RayTracingAlphaTextureUpdateAfterBindCapacity
+                                                             : RayTracingAlphaTextureFallbackCapacity;
+            radianceShader = bUpdateAfterBind ? "DDGI/ProbeRadianceAlphaClipUpdateAfterBind.comp"
+                                              : "DDGI/ProbeRadianceAlphaClip.comp";
+            irradianceShader = bUpdateAfterBind ? "DDGI/ProbeIrradianceUpdateAlphaClipUpdateAfterBind.comp"
+                                                : "DDGI/ProbeIrradianceUpdateAlphaClip.comp";
+        }
+
         const auto createCompute = [&](const char* shaderPath,
                                        RHI::DescriptorSetDesc descriptorSetDesc,
                                        ComputeConfiguration& configuration)
@@ -319,15 +329,14 @@ namespace NorvesLib::Core::Rendering
             return !!configuration.Pipeline;
         };
 
-        if (!createCompute(bAlphaClip ? "DDGI/ProbeRadianceAlphaClip.comp" : "DDGI/ProbeRadiance.comp",
-                           CreateDDGIProbeRayQueryDescriptorSetDesc(bAlphaClip),
+        if (!createCompute(radianceShader,
+                           CreateDDGIProbeRayQueryDescriptorSetDesc(bAlphaClip, bUpdateAfterBind),
                            variant.RayQuery))
         {
             return "プローブの放射輝度を計算するシェーダー、レイアウト、パイプラインの準備に失敗しました";
         }
-        if (!createCompute(bAlphaClip ? "DDGI/ProbeIrradianceUpdateAlphaClip.comp"
-                                      : "DDGI/ProbeIrradianceUpdate.comp",
-                           CreateDDGIProbeIrradianceUpdateDescriptorSetDesc(bAlphaClip),
+        if (!createCompute(irradianceShader,
+                           CreateDDGIProbeIrradianceUpdateDescriptorSetDesc(bAlphaClip, bUpdateAfterBind),
                            variant.IrradianceUpdate))
         {
             return "放射照度を更新するシェーダー、レイアウト、パイプラインの準備に失敗しました";
@@ -456,10 +465,35 @@ namespace NorvesLib::Core::Rendering
         try
         {
             PipelineVariant variant;
-            if (const char* failure = CreatePipelineVariant(context, true, variant))
+            // どちらも 0 番から配列の直前まで、各番号に記述子が 1 個ずつある。
+            constexpr uint32_t otherDescriptorCount = std::max(
+                DDGIProbeRadianceAlphaTextureBinding, DDGIProbeIrradianceAlphaTextureBinding);
+            if (CanUseUpdateAfterBindTextureArray(capabilities, RayTracingAlphaTextureUpdateAfterBindCapacity,
+                                                  otherDescriptorCount))
             {
-                DisableAlphaClip(failure);
-                return false;
+                const char* failure = nullptr;
+                try
+                {
+                    failure = CreatePipelineVariant(context, true, variant, true);
+                }
+                catch (...)
+                {
+                    failure = "構成の作成中に例外が発生しました";
+                }
+                if (failure)
+                {
+                    NORVES_LOG_WARNING("DDGIProbePass",
+                                       "印付きの記述子で DDGI の切り抜きの構成を作れないため、1024 枠の構成を使います。%s",
+                                       failure);
+                }
+            }
+            if (!variant.bUpdateAfterBind)
+            {
+                if (const char* failure = CreatePipelineVariant(context, true, variant))
+                {
+                    DisableAlphaClip(failure);
+                    return false;
+                }
             }
 
             RHI::SamplerDesc alphaSamplerDesc;
@@ -786,8 +820,10 @@ namespace NorvesLib::Core::Rendering
 
             if (bUseAlphaClip)
             {
+                const uint32_t capacity = m_AlphaClipVariant.AlphaTextureCapacity;
+                const bool bPartiallyBound = m_AlphaClipVariant.bUpdateAfterBind;
                 RayTracingAlphaTextureTable alphaTextureTable;
-                alphaTextureTable.Reset(m_DefaultWhiteTexture);
+                alphaTextureTable.Reset(m_DefaultWhiteTexture, capacity);
                 if (!TryBuildDDGIProbeInstanceData(rayTracingScene, context.Resources.Textures,
                                                    &alphaTextureTable, instanceData, geometryBuffers))
                 {
@@ -802,11 +838,11 @@ namespace NorvesLib::Core::Rendering
                     RayTracingAlphaTextureBindings updateBindings;
                     bUseAlphaClip = allocateDescriptorSets(m_AlphaClipVariant) &&
                         rayQueryBindings.Bind(rayQueryDescriptorSet, DDGIProbeRadianceAlphaTextureBinding,
-                                              alphaTextureTable, m_AlphaTextureSampler) &&
+                                              alphaTextureTable, m_AlphaTextureSampler, capacity, bPartiallyBound) &&
                         bounceBindings.Bind(bounceDescriptorSet, DDGIProbeIrradianceAlphaTextureBinding,
-                                            alphaTextureTable, m_AlphaTextureSampler) &&
+                                            alphaTextureTable, m_AlphaTextureSampler, capacity, bPartiallyBound) &&
                         updateBindings.Bind(updateDescriptorSet, DDGIProbeIrradianceAlphaTextureBinding,
-                                            alphaTextureTable, m_AlphaTextureSampler);
+                                            alphaTextureTable, m_AlphaTextureSampler, capacity, bPartiallyBound);
                 }
                 catch (...)
                 {

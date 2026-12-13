@@ -15740,3 +15740,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U18 切り抜きの表に印付きの容量・部分の束縛・能力の判定を足す: 着地(直し 0 回)
 - U19 見張りが印付きのセットの束縛後の書き込みと書き込み 0 件の Update を報告しないようにする: 着地(直し 0 回)
 - U21 RTGI の切り抜きの表を印付きの binding に載せる: 着地(直し 0 回)
+- U22 DDGI の切り抜きの表を印付きの binding に載せる: 着地(直し 0 回)
