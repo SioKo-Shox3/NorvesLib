@@ -10489,16 +10489,16 @@
 - notes: ロードマップ 3364 行（段階 1 スキン）と完了条件 3441〜3444 行。選定課題 G18-S13（スキンの BLAS）: 毎フレームの作り直しから始めて計測し、脚の大きな動きでの劣化を見てリフィットへ移る（推奨）。変形はロードマップの新しい `skin_vertices_rt.comp`（モデル空間）を作らず、10-02 の後に入った計算のスキニング（`SkinningComputePass`、`Assets/Shaders/skinning_compute.comp`。出力 32 バイトはパストレーサーのヒットが読む位置・法線・UV と同じ並び）を使う。理由: 変形の式を 2 つにしない（`FIX-NORMAL-MATRIX-SCALE-CHECK-P1` で法線の行列の規則を揃えたばかり）。パレットはフレームの中で共有済み（`Docs/Architecture/SkinnedPaletteSharing.md`）なので、ロードマップ 3491 行のパレットの確保の重複は今は起きない。巨大な敵（GR63）を AI の高密度のメッシュのまま入れると毎フレームの作り直しが破綻するので、張り直した低ポリ（GR103）だけを入れる前提を Docs に書く。GR12 の実装は入っていて残りは起動の確かめだけなので needs-gr に書かない。ラスタの通常の影（CSM・VSM）は既にスキンを含むので変えない。UNCERTAIN: `SkinningComputePass` の本体を RenderGraph の外（`BuildAccelerationStructures` の中）から呼ぶときの descriptor と UBO の輪（FrameUseRing）の枠の使い方は、パスの中の呼び方と食い違わないかを読んで確かめる。危険地帯（RenderThread・RHI・RT・スキン）なので評価者を通す。スキンの無い場面の描画の結果と時間を変えない。
 
 ## G18-GR104-MASKED-ANYHIT: 切り抜きの材質（葉・穴あき板）を、RT の影・RTGI・DDGI・パストレーサーの光線でもアルファで抜く
-- status: blocked
+- status: todo
 - after: G18-GR104-SKINNED-BLAS, G5-GR27-MASKED-GBUFFER, G5-GR27-MASKED-SHADOW, G18-GR104-RHI-UAB-ARRAY
 - gr: GR104
 - needs-gr: GR27
 - done-when: (1) DDGI・RTGI・RT の影の rayQuery で、切り抜きの材質をアルファで抜く。Masked の物は別の instance mask(`Assets/Shaders/Common/RayTracingInstanceMask.glsl`)に分ける。光線の mask が Masked を含むときだけ `gl_RayFlagsOpaqueEXT` を外し、候補のループにする。ループでは UV を引き、LOD0 のアルファを GR27 と同じ関数(`Common/AlphaClip.glsl`)とカットオフで判定し、通れば `rayQueryConfirmIntersectionEXT` する。不透明だけの光線と、場面に切り抜きが無いフレームは、今の速い経路と従来の構成のままにする。
   (2) パストレーサーと RT の影のパイプラインの hit group に any-hit を足す。パストレーサーのインスタンスの表に、カットオフとアルベドのテクスチャの番号を持たせる。
-  (3) 2 つの表を、`DescriptorBinding::bUpdateAfterBind` の印付きの binding に載せる。1 つは RT の影・RTGI・DDGI が共有する切り抜きのテクスチャの表(`RayTracingAlphaClipTable.h`)、もう 1 つはパストレーサーの材質のテクスチャの表。容量は 16384 に広げ、`DeviceCapabilities::DescriptorUpdateAfterBind` の上限で頭を打たせる。シェーダーの配列の宣言も同じ容量にする。表には使う要素だけを書き、毎フレーム全部の要素を書き直さない。フレームごとの記述子はフレームの持ち主から借りる。
-  (4) `DescriptorUpdateAfterBind.bSupported` が偽の装置や、印付きの作成に失敗したときは、今の容量(切り抜き 1024・パストレーサー 256)の印の無い構成へ戻る。これを既知の限界として PROGRESS.md に書く。
+  (3) 2 つの表を、`DescriptorBinding::bUpdateAfterBind` の印付きの binding に載せる。1 つは RT の影・RTGI・DDGI が共有する切り抜きのテクスチャの表(`RayTracingAlphaClipTable.h`)、もう 1 つはパストレーサーの材質のテクスチャの表。容量は 16384 に広げ、シェーダーの配列の宣言も同じ容量にする。16384 枠と同じレイアウトのほかの記述子が `DeviceCapabilities::DescriptorUpdateAfterBind` の上限に収まらない装置では、16384 より小さい容量へ縮めずに (4) の印の無い構成を使う。表には使う要素だけを書き、毎フレーム全部の要素を書き直さない。フレームごとの記述子はフレームの持ち主から借りる。
+  (4) `DescriptorUpdateAfterBind.bSupported` が偽の装置、上限に収まらない装置、印付きのレイアウト・プール・セットのどれかを用意できないときは、今の容量(切り抜き 1024・パストレーサー 256)の印の無いセットと、それに合うパイプライン・テクスチャの番号で、同じフレームから描く。RT の影・RTGI・DDGI・パストレーサーのどれも、このときに描画や切り抜きを省かない。これらを既知の限界として PROGRESS.md に書く。
   (5) 開発ビルドの見張り `FrameResourceWriteTracker` が、印付きのセットへの束縛後の同じフレームの書き込みと、書き込み 0 件の `Update()` を誤って報告しない。印の無いセットの見張りは変えない。
-  (6) Masked の材質の無い場面の RT の結果と、印の無い記述子の作り方は変えない。
+  (6) Masked の材質の無い場面の RT の結果と、印の無い記述子の作り方は変えない。ただし、DDGI のインスタンスの表の C++(112 バイト)とシェーダー(128 バイト)の並びの食い違いを 144 バイトに揃えた直しによる DDGI の変化は除く。この直しを PROGRESS.md に書く。
   (7) 変えた光線のシェーダーを、通常と sparse の 2 構成で glslc にかけて失敗が 0 件になる。対象は RT の影とパストレーサーの rgen・rchit・rmiss・rahit、RTGI・DDGI の従来と切り抜きの入口の comp。結果は PROGRESS.md に書く。
   (8) Debug の Game のビルドが通る。試験は作らない・回さない。GPU での確かめ・撮影・golden は `G18-GR104-CHECK` に回す。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
