@@ -14131,3 +14131,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 Store の中身(NorvesStoreDomain)と実績の対応表、何もしないバックエンド(U2 の切り直し): 着地(直し 0 回)
 - U3 Store のモジュール(NorvesModule_Store)・起動の前の確かめの方針・オーバーレイのポーズ: 着地(直し 1 回)
 - U4 Game へ Store のモジュールと起動の前の確かめを組み込み、タスクのビルドを通す: 着地(直し 0 回)
+
+## G19-GR122-STORE-MODULE 仕上げ（2026-12-13、run 20261213-045545 の反復 2）
+
+- Done: 頒布先に依らないストアの抽象を `Library/Modules/Store` に置いた。`IStoreService`（実績の解除・統計・統計の保存・オーバーレイの状態と開閉の通知・言語）、`StoreDomain`（同じ実績の 2 回目の解除を後ろへ渡さない・同じ Tick の `StoreStats` を 1 回にまとめる・未初期化は InvalidState）、何もしない `NullStoreBackend`、静的ライブラリ `NorvesStoreDomain`（Core にだけリンク）と `NorvesModule_Store`。`NorvesStoreDomain` がストアの SDK にリンク・include したら構成の時点で `message(FATAL_ERROR)` で止まる。実績の対応表 `Assets/Data/Store/achievements.json`（最初は空）を読み、重複の ID・空の名前を拒否してログに出す。`BootConfig::PreflightCheck` を足し、`AppLauncher::RunApplication` が `InitializePlatform` の後・`processor.Initialize` の前に呼ぶ（Fail は致命的エラーの窓を出して終了コード 1、ExitSuccess は 0、どちらも初期化へ進まない）。方針は純関数 `Store::DecidePreflight`。Game は `GameBoot.cpp` で確かめを結線し、`GameApplicationHandler.cpp` で Store のモジュールを登録する（`NORVES_GAME_STORE`）。オーバーレイが開いている間は `SimulationPauseState` に Dialog の理由を積み、閉じたら外す。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が成功（`.harness/relay/G19-GR122-STORE-MODULE.verify/verify-1.txt`。`NorvesStoreDomain.lib`・`NorvesModule_Store.lib`・`Game.exe` を出力、エラー 0）。試験は作らない・回さない決まりなので ctest は回していない。
+- 人が見るときの見どころ: 画面に出る変更は無い。Game を起動するとログに `STORE_PREFLIGHT backend=null result=continue`（`--no-store` を付けると Debug・RelWithDebInfo では `STORE_PREFLIGHT skipped=1 source=no-store`）と `STORE_MODULE register=ok`・`STORE_MODULE init=ok backend=null achievements=0` が出る。起動の流れ（ランチャー → 各シーン）は変わらない。
+- Next: 頒布先が決まって人がストアの SDK を入れたら、`IStoreService` の背後にバックエンドを 1 つ足し、`RunStorePreflight` に再起動の要求と初期化の結果をつなぐ。実績の中身は企画で決めて `achievements.json` に書く。
+- Notes: Null のバックエンドが副作用なしで成功すること、起動の前の確かめが Fail のとき初期化へ進まないことは、試験ではなくビルドとコードを読むことで確かめた。初期化の時点で既にオーバーレイが開いていても開いた通知は出さない（Null では起きない。実際のストアをつなぐときに見る）。Fail の経路は窓を出した後に `ShutdownPlatform` する。
