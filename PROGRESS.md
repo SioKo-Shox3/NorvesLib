@@ -15884,3 +15884,33 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`LineOfSightQuery.cpp` を再コンパイルし Game.exe まで。エラーの行 0。`.harness/relay/G13-GR24-PERCEPTION-SERVICE.verify/verify-1.txt`）。試験は作らず回していない。Game も起動していない（決まり）。
 - 人が見るときの見どころ: 知覚のスモークの場面（`--ai-perception-smoke`）で知覚の描画を出し、知覚者と対象の間に壁があるとき視線の線が「遮られた」色になること。体のコライダーを子 Entity に 5 個以上持つ知覚者でも同じになること。
 - Notes: 対象の体が除外枠に入らず壁より手前にある場合も、壁がレイの届く範囲（可視点の少し手前まで）にあれば `Blocked` になる（前は対象に先に当たれば `Clear`）。1 つの組だけで予算を超える場合に警告つきで単独で評価する既存の例外はそのまま。
+
+- U16 U2 の差分を当て直す: 着地(直し 0 回)
+- U15 U1 の差分を当て直し、キャッシュの排他をリロードと集合作りに広げる: 着地(直し 0 回)
+- U3 View と PostProcessStack がパスの初期化をシェーダーの持ち主の範囲で包む: 着地(直し 0 回)
+- U4 RenderingCoordinator がリロードの要求を FramePacket で受け、フレームの境界でアイドルを待って再コンパイルとパスへの通知とログを行う: 着地(直し 0 回)
+- U6 GBufferPass のシェーダーのリロード: 着地(直し 0 回)
+- U5 RenderingCoordinator がシェーダーのディレクトリを FileChangeWatcher で監視する: 着地(直し 0 回)
+- U7 VisibilityRasterPass のシェーダーのリロード: 着地(直し 0 回)
+- U8 VisibilityResolvePass のシェーダーのリロード: 着地(直し 0 回)
+- U17 U9・U10・U11 の差分を当て直す: 着地(直し 0 回)
+- U12 Game の入力 ReloadShaders(F9)と、開発ビルドでのシェーダーの監視の有効化: 着地(直し 0 回)
+- U13 EngineStatsImGuiView にシェーダーの再読み込みのボタンと結果の表示を足す: 着地(直し 0 回)
+- U14 RenderingFlow.md にシェーダーのリロードの決まりを書き、タスクの確かめを回す: 着地(直し 0 回)
+
+## G18-GR101-SHADER-PASSES（2026-12-13、run 20261213-184005 の反復 1）
+- Done: 実行中にシェーダーを直すと、主な描画のパスが新しいシェーダーで描くようにした。`ShaderManager` は再コンパイルの結果（差し替え・変化なし・失敗とエラー文）を返し、失敗したシェーダーは前のものを残す。SPIR-V が前と同じなら差し替えない。`IViewPass` に `SupportsShaderReload()`・`OnShadersReloaded(const ShaderReloadSet&)` を足し、`GBufferPass`・`VisibilityRasterPass`・`VisibilityResolvePass`・`LightingPass`・`SkyAtmospherePass`・`VolumetricsPass`・`ToneMappingPass`・`BloomPass` が該当するシェーダーとパイプラインを手放し、`LoadShader` から取り直して作り直す。`RenderingCoordinator` は要求を `FramePacket` で受け、RenderThread のフレームの境界で `WaitIdle` の後に再コンパイルとパスへの通知を行い、`SHADER_RELOAD generation=<n> changed=<k> rebuilt=<m> failed=<f>`・`SHADER_RELOAD_FAILED`・`SHADER_RELOAD_RESTART_REQUIRED pass=<名前>` をログに出す。きっかけは Debug の文脈のアクション `ReloadShaders`（F9）、ImGui の「Engine Statistics」の「シェーダー」の欄のボタン、シェーダーのディレクトリの監視（開発ビルドだけ）。新しいパスが守る決まりを `Docs/Architecture/RenderingFlow.md` の「シェーダーの再読み込み」に書いた。
+- 確かめ: タスクの verify から試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク（`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。ctest の行と `ShaderHotReloadVulkanTest`・`Docs/Testing.md` の 3 点は、試験を作らない・回さない決まりにより作っていない・回していない。
+- 人が見るときの見どころ: 開発ビルドの Game で、どのシーンでもよい（Rendering3DTest が分かりやすい）。`tonemapping.frag` や `lighting.frag` の定数を書き換えて保存するか F9 を押すと、再起動せずに画面が変わる。わざと壊して保存すると、画面は前のまま描き続け、「Engine Statistics」の「シェーダー」の欄にファイル名とエラー文が出る。リロードしないかぎり見た目は今と同じ。撮影・計測の確かめは回さない決まり。
+- Next: なし（この項目は完了）。
+- Notes: 対応していないパス（`DDGIProbePass` の `DDGI/*.comp`、`AtmosphereProbePass`、`volumetrics_probe.frag` を読むフォグのプローブなど）のシェーダーが差し替わると、`SHADER_RELOAD_RESTART_REQUIRED` を出して再起動まで前のシェーダーで描く。`sky_atmosphere.frag` は空のパスが読むがパイプラインには使っていない。U9〜U11 は前の実行枠の作業ツリーを道具が取り込めなかったため、読み終えた差分を U17 でそのまま当て直した。`Game/GameApplicationHandler.h:186` のコメントは道具を 3 つと書いたまま（範囲外のため触っていない）。
+- U18 可視バッファの 2 パスの作り直しを、通知の中からフレームの組み立て(Compile の前)へ遅らせる: 着地(直し 0 回)
+- U19 シェーダーの持ち主の名前の記録の漏れと、英語のエラー文を直す: 着地(直し 0 回)
+- U20 RenderingFlow.md のシェーダーの再読み込みの節を今のコードに合わせ、タスクの確かめを回す: 着地(直し 0 回)
+
+## G18-GR101-SHADER-PASSES 差し戻しの修正（2026-12-13、run 20261213-234008 の反復 1）
+- Done: 評価の差し戻し 3 点を直した。(1) `VisibilityRasterPass`・`VisibilityResolvePass` は通知の中ではシェーダーとパイプラインを手放して印を立てるだけにし、`IViewPass` に足した既定で何もしない `PrepareReloadedShaders(ViewRenderContext&)` で、`View` が開発ビルドで有効なパスにだけグラフの Compile の前に取り直して作り直す（無効なパスでは作り直さない）。(2) シェーダーの持ち主の名前の漏れを直した: `LightingPass` が並列の記録の準備で呼ぶ `DDGIProbePass` の読み込み、ImGui のオーバーレイのパスと描画の拡張の `Initialize` を、それぞれの名前の範囲で包む。これで `DDGI/*.comp` や `mesh2d.frag` が差し替わると `SHADER_RELOAD_RESTART_REQUIRED pass=DDGIProbePass` などの正しい名前が出る。(3) 触ったブロックの英語のエラー文を日本語にした。`Docs/Architecture/RenderingFlow.md` の「シェーダーの再読み込み」の節を今の動きに合わせた。
+- 確かめ: 試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク（`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。ctest の行は試験を回さない決まりにより回していない。
+- 人が見るときの見どころ: 前の節と同じ。加えて、開発ビルドの Game で `visbuffer.frag` か `visbuffer_resolve.comp` を書き換えて保存すると、次のフレームから可視バッファの経路の絵が変わる。`DDGI/ProbeRadiance.comp` を書き換えるとログに `SHADER_RELOAD_RESTART_REQUIRED pass=DDGIProbePass` が出て、「Engine Statistics」の「シェーダー」の欄に未対応のパスとして出る。撮影・計測の確かめは回さない決まり。
+- Next: なし（この項目は完了）。
+- Notes: `DDGIProbePass` のシェーダーは自動では作り直さず、再起動を促す（段階の導入）。
