@@ -1,4 +1,4 @@
-﻿// 足音と環境音の入力を所有し、音声モジュールへの登録と解除を行う。
+﻿// 起動時に音声定義を読み、四足への足音の取り付けから GameMode の後始末まで地表と環境の入力を管理する。
 #pragma once
 
 #include "QuadrupedFootstepComponent.h"
@@ -14,6 +14,11 @@ namespace NorvesLib::Core::Engine
     class Engine;
 }
 
+namespace NorvesLib::Core::GameMode
+{
+    class GameModeScope;
+}
+
 namespace NorvesLib::Modules::Audio
 {
     class IAudioModule;
@@ -23,8 +28,10 @@ namespace Game::Gameplay::Audio
 {
     namespace AudioModule = NorvesLib::Modules::Audio;
 
-    /// GameApplicationHandler が 1 つ持ち、起動時に音声モジュールへ登録し、Engine の破棄前に解除する。
-    /// GameThread 専用。
+    class AmbienceWindClock;
+
+    /// GameThread 専用。起動時に定義を読み、四足に足音を取り付けるときに入力を作る。
+    /// 入力を共有する GameMode が残り一つになると、その GameMode の後始末で入力を外す。
     class GameAudioInputs final
     {
     public:
@@ -33,21 +40,31 @@ namespace Game::Gameplay::Audio
         GameAudioInputs(const GameAudioInputs&) = delete;
         GameAudioInputs& operator=(const GameAudioInputs&) = delete;
 
-        /// 読み込みを試みた定義がすべて受理されれば true。失敗しても入力は登録する。
+        /// 音声定義を読み、風の時計を用意する。地表と環境の入力は作らない。
+        /// 読み込みを試みた定義がすべて受理されれば true。
         bool Install(AudioModule::IAudioModule& audio, NorvesLib::Core::Engine::Engine& engine,
                      const NorvesLib::Core::Asset::AssetSystem& assets);
         void Uninstall();
         /// 最初のフレームから毎回、シミュレーション後に風の時刻を進める。
         void Tick();
 
-        /// GameMode の生成関数で GameApplicationHandler::GetAudioInputs() の戻り値を受け取り、四足の生成後に呼ぶ。
-        /// Install 前や Uninstall 後、指定した World が登録時と異なる場合は nullptr を返す。
-        /// Entity が指定した World に属していない場合や Animator がない場合も nullptr を返す。
-        /// Animator と同じ Entity に足音を付け、最後に付けた Entity の足元で草の密度を調べる。
-        QuadrupedFootstepComponent* AttachQuadruped(NorvesLib::Core::World& world, NorvesLib::Core::Entity& animatorEntity);
+        /// GameMode の Enter などで ctx.WorldRef、ctx.ScopeRef、四足の Animator を持つ Entity を渡す。
+        /// 初回に入力を作って登録し、各 scope の BeforeEntities でその scope を外す。最後の scope で登録を解除する。
+        /// 草の密度は、残っている scope の中で最後に足音を取り付けた Entity の足元で調べる。
+        /// Install 前や Uninstall 後、Engine または Entity の World が指定と異なる場合は nullptr を返す。
+        /// Animator がない場合や足音のコンポーネントを作れない場合も nullptr を返す。
+        QuadrupedFootstepComponent* AttachQuadruped(NorvesLib::Core::World& world,
+                                                     NorvesLib::Core::GameMode::GameModeScope& scope,
+                                                     NorvesLib::Core::Entity& animatorEntity);
 
     private:
         struct Inputs;
+        void CreateInputs();
+        void DetachScope(const NorvesLib::Core::GameMode::GameModeScope* scope);
+        void ReleaseInputs();
+
+        NorvesLib::Core::Engine::Engine* m_Engine = nullptr;
+        NorvesLib::Core::Container::TUniquePtr<AmbienceWindClock> m_Clock;
         NorvesLib::Core::Container::TUniquePtr<Inputs> m_Inputs;
     };
 } // 名前空間 Game::Gameplay::Audio

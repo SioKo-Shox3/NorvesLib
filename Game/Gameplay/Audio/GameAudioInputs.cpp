@@ -1,4 +1,4 @@
-﻿// 既定の音声定義を読み込み、地表と環境の入力を音声モジュールに貸し出す。
+﻿// 起動時に音声定義を読み、四足に足音を取り付けた GameMode がある間だけ地表と環境の入力を登録する。
 #include "GameAudioInputs.h"
 
 #include "AmbienceEnvironmentSource.h"
@@ -6,6 +6,8 @@
 #include "Asset/AssetSystem.h"
 #include "Audio/IAudioModule.h"
 #include "Component/AnimatorComponent.h"
+#include "Container/VariableArray.h"
+#include "Core/Public/GameMode/GameModeScope.h"
 #include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
 #include "Module/ModuleRegistry.h"
@@ -57,12 +59,38 @@ namespace Game::Gameplay::Audio
 
     struct GameAudioInputs::Inputs
     {
-        explicit Inputs(Core::Engine::Engine& engine)
-            : World(engine.GetWorld()), Source(engine), Query(engine) {}
+        struct Binding
+        {
+            GameAudioInputs* Owner;
+        };
 
-        Core::World& World;
+        struct ScopeEntry
+        {
+            const Core::GameMode::GameModeScope* Scope;
+            Core::EntityHandle GrassProbe;
+        };
+
+        Inputs(GameAudioInputs& owner, Core::Engine::Engine& engine, AmbienceWindClock& clock)
+            : Source(engine, clock), Query(engine), CleanupBinding(Core::Container::MakeShared<Binding>(&owner)) {}
+
+        bool RemoveScope(const Core::GameMode::GameModeScope* scope)
+        {
+            for (auto it = Scopes.begin(); it != Scopes.end(); ++it)
+            {
+                if (it->Scope == scope)
+                {
+                    Scopes.erase(it);
+                    return true;
+                }
+            }
+            return false;
+        }
+
         AmbienceEnvironmentSource Source;
         TerrainSurfaceQuery Query;
+        Core::Container::TSharedPtr<Binding> CleanupBinding;
+        Core::Container::VariableArray<ScopeEntry> Scopes;
+
         // 解除時に同じ貸し出し先かを照合するためだけに記録する。
         AudioModule::IFootstepSystem* Footsteps = nullptr;
         AudioModule::IAmbienceMixer* Ambience = nullptr;
@@ -78,7 +106,10 @@ namespace Game::Gameplay::Audio
     bool GameAudioInputs::Install(AudioModule::IAudioModule& audio, Core::Engine::Engine& engine,
                                   const Core::Asset::AssetSystem& assets)
     {
-        Uninstall();
+        if (m_Engine && m_Engine != &engine)
+        {
+            Uninstall();
+        }
 
         auto* footsteps = audio.GetFootstepSystem();
         auto* ambience = audio.GetAmbienceMixer();
@@ -89,21 +120,104 @@ namespace Game::Gameplay::Audio
         const bool eventsLoaded = ReloadDefinition(assets, audio.GetEventBinding(), "events", "Audio/Events.json",
                                                    &AudioModule::AudioEventReloadReport::EventCount);
 
-        m_Inputs = Core::Container::MakeUnique<Inputs>(engine);
-        if (footsteps)
+        m_Engine = &engine;
+        if (!m_Clock)
         {
-            footsteps->SetSurfaceQuery(&m_Inputs->Query);
-            m_Inputs->Footsteps = footsteps;
-        }
-        if (ambience)
-        {
-            ambience->SetEnvironmentSource(&m_Inputs->Source);
-            m_Inputs->Ambience = ambience;
+            m_Clock = Core::Container::MakeUnique<AmbienceWindClock>(engine);
         }
         return footstepsLoaded && ambienceLoaded && eventsLoaded;
     }
 
     void GameAudioInputs::Uninstall()
+    {
+        ReleaseInputs();
+        m_Clock.reset();
+        m_Engine = nullptr;
+    }
+
+    void GameAudioInputs::Tick()
+    {
+        if (m_Clock)
+        {
+            m_Clock->Update();
+        }
+    }
+
+    QuadrupedFootstepComponent* GameAudioInputs::AttachQuadruped(Core::World& world, Core::GameMode::GameModeScope& scope,
+                                                               Core::Entity& animatorEntity)
+    {
+        if (!m_Engine || !m_Clock || &world != &m_Engine->GetWorld() || animatorEntity.GetWorld() != &world ||
+            !animatorEntity.GetComponent<Core::Component::AnimatorComponent>())
+        {
+            return nullptr;
+        }
+
+        auto* component = animatorEntity.GetComponent<QuadrupedFootstepComponent>();
+        if (!component)
+        {
+            component = world.CreateComponent<QuadrupedFootstepComponent>(&animatorEntity);
+            if (!component)
+            {
+                return nullptr;
+            }
+        }
+
+        if (!m_Inputs)
+        {
+            CreateInputs();
+        }
+
+        // 同じ scope での再取り付けは記録だけを末尾へ移し、後始末は初回のものを使う。
+        if (!m_Inputs->RemoveScope(&scope))
+        {
+            scope.AddCleanup(Core::GameMode::GameModeCleanupPhase::BeforeEntities,
+                [binding = m_Inputs->CleanupBinding, scopePtr = &scope]
+                {
+                    if (binding->Owner)
+                    {
+                        binding->Owner->DetachScope(scopePtr);
+                    }
+                });
+        }
+        const auto probe = animatorEntity.GetEntityHandle();
+        m_Inputs->Scopes.push_back({&scope, probe});
+        m_Inputs->Source.SetGrassProbe(probe);
+        return component;
+    }
+
+    void GameAudioInputs::CreateInputs()
+    {
+        m_Inputs = Core::Container::MakeUnique<Inputs>(*this, *m_Engine, *m_Clock);
+        if (auto* audio = AudioModule::FindAudioModule(Core::Module::GetModuleRegistry()))
+        {
+            if (auto* footsteps = audio->GetFootstepSystem())
+            {
+                footsteps->SetSurfaceQuery(&m_Inputs->Query);
+                m_Inputs->Footsteps = footsteps;
+            }
+            if (auto* ambience = audio->GetAmbienceMixer())
+            {
+                ambience->SetEnvironmentSource(&m_Inputs->Source);
+                m_Inputs->Ambience = ambience;
+            }
+        }
+    }
+
+    void GameAudioInputs::DetachScope(const Core::GameMode::GameModeScope* scope)
+    {
+        if (!m_Inputs || !m_Inputs->RemoveScope(scope))
+        {
+            return;
+        }
+        if (m_Inputs->Scopes.empty())
+        {
+            ReleaseInputs();
+            return;
+        }
+        m_Inputs->Source.SetGrassProbe(m_Inputs->Scopes.back().GrassProbe);
+    }
+
+    void GameAudioInputs::ReleaseInputs()
     {
         if (!m_Inputs)
         {
@@ -121,34 +235,8 @@ namespace Game::Gameplay::Audio
                 ambience->SetEnvironmentSource(nullptr);
             }
         }
+        // Uninstall の後で実行される後始末から、持ち主や新しい入力に触れさせない。
+        m_Inputs->CleanupBinding->Owner = nullptr;
         m_Inputs.reset();
-    }
-
-    void GameAudioInputs::Tick()
-    {
-        if (m_Inputs)
-        {
-            m_Inputs->Source.UpdateGameTime();
-        }
-    }
-
-    QuadrupedFootstepComponent* GameAudioInputs::AttachQuadruped(Core::World& world, Core::Entity& animatorEntity)
-    {
-        if (!m_Inputs || &world != &m_Inputs->World || animatorEntity.GetWorld() != &world ||
-            !animatorEntity.GetComponent<Core::Component::AnimatorComponent>())
-        {
-            return nullptr;
-        }
-
-        auto* component = animatorEntity.GetComponent<QuadrupedFootstepComponent>();
-        if (!component)
-        {
-            component = world.CreateComponent<QuadrupedFootstepComponent>(&animatorEntity);
-        }
-        if (component)
-        {
-            m_Inputs->Source.SetGrassProbe(animatorEntity.GetEntityHandle());
-        }
-        return component;
     }
 } // 名前空間 Game::Gameplay::Audio

@@ -165,8 +165,8 @@ namespace Game
         Game::Input::GameInputSettings& GetInputSettings() { return m_InputSettings; }
         const Game::Input::GameInputSettings& GetInputSettings() const { return m_InputSettings; }
 
-        /// 起動時に音声モジュールへ登録した足音と環境音の入力を返す。音声を組み込まないビルドでは nullptr。
-        /// 四足を出す GameMode は、registerMode の生成関数でこのポインタを受け取り、四足を作った後に AttachQuadruped を呼ぶ。GameThread 専用。
+        /// 起動時に定義を読み込んだ足音と環境音の入力の持ち主を返す。音声を組み込まないビルドでは nullptr。
+        /// 四足を出す GameMode は registerMode の生成関数でこのポインタを受け取り、四足を作った後に AttachQuadruped(World, GameModeScope, Entity) を呼ぶ。入力元と照会先はそのときに作られ、その GameMode の後始末で外れる。GameThread 専用。
         Game::Gameplay::Audio::GameAudioInputs* GetAudioInputs()
         {
 #if defined(NORVES_GAME_AUDIO)

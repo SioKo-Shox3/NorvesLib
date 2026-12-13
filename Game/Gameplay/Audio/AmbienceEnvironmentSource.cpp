@@ -1,4 +1,4 @@
-﻿// 気象と足元の草の密度を環境音に渡し、気象が無効なときは場面の風を使う。
+﻿// 風の時刻を描画とそろえ、気象、風、足元の草の密度を環境音に渡す。
 #include "AmbienceEnvironmentSource.h"
 
 #include "Audio/IAudioModule.h"
@@ -79,22 +79,12 @@ namespace Game::Gameplay::Audio
         return BuildSample(inputs, nullptr);
     }
 
-    AmbienceEnvironmentSource::AmbienceEnvironmentSource(Core::Engine::Engine& engine)
+    AmbienceWindClock::AmbienceWindClock(Core::Engine::Engine& engine)
         : m_Engine(engine)
     {
     }
 
-    void AmbienceEnvironmentSource::SetGrassProbe(Core::EntityHandle entity)
-    {
-        m_GrassProbe = entity;
-    }
-
-    void AmbienceEnvironmentSource::ClearGrassProbe()
-    {
-        m_GrassProbe = Core::EntityHandle::Invalid();
-    }
-
-    void AmbienceEnvironmentSource::UpdateGameTime() const
+    void AmbienceWindClock::Update()
     {
         // 描画の累積値は非公開。AdvanceGameTime と同じ World の経過秒を、ポーズ中は 0 として一度だけ積む。
         const auto serial = m_Engine.GetFixedStepFrameTiming().Serial;
@@ -114,14 +104,29 @@ namespace Game::Gameplay::Audio
         m_GameTimeSeconds += static_cast<double>(m_Engine.GetTimeSystem().GetFrameTimes().World);
     }
 
+    AmbienceEnvironmentSource::AmbienceEnvironmentSource(Core::Engine::Engine& engine, AmbienceWindClock& clock)
+        : m_Engine(engine), m_Clock(clock)
+    {
+    }
+
+    void AmbienceEnvironmentSource::SetGrassProbe(Core::EntityHandle entity)
+    {
+        m_GrassProbe = entity;
+    }
+
+    void AmbienceEnvironmentSource::ClearGrassProbe()
+    {
+        m_GrassProbe = Core::EntityHandle::Invalid();
+    }
+
     AudioModule::AudioEnvironmentSample AmbienceEnvironmentSource::SampleEnvironment() const
     {
-        UpdateGameTime();
+        m_Clock.Update();
         const auto& engine = m_Engine;
         const auto& environment = engine.GetEnvironment();
         AmbienceEnvironmentInputs inputs;
         inputs.Environment = &environment;
-        inputs.GameTimeSeconds = m_GameTimeSeconds;
+        inputs.GameTimeSeconds = m_Clock.GetSeconds();
         const auto* audio = AudioModule::FindAudioModule(Core::Module::GetModuleRegistry());
         AudioModule::AudioListenerState listener;
         if (audio && audio->TryGetResolvedListener(listener))

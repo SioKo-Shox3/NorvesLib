@@ -1,4 +1,4 @@
-﻿// 気象、場面の風、リスナー位置、足元の草から環境音の入力を作るための型と供給元を定義する。
+﻿// 風の時刻を管理し、気象、風、リスナー位置、足元の草から環境音の標本を作る。
 #pragma once
 
 #include "Audio/AmbienceMixer.h"
@@ -45,17 +45,30 @@ namespace Game::Gameplay::Audio
     /// 樹冠の密度は未実装で、屋内度はゾーンが上書きするため、どちらも 0 を返す。
     [[nodiscard]] AudioModule::AudioEnvironmentSample BuildAmbienceEnvironmentSample(const AmbienceEnvironmentInputs& inputs);
 
-    /// GameThread 専用。持ち主は供給元を破棄するまで Engine の寿命を保証する。
+    /// GameThread 専用。環境音の入力元がない間も風の時刻を進める。
+    class AmbienceWindClock final
+    {
+    public:
+        explicit AmbienceWindClock(NorvesLib::Core::Engine::Engine& engine);
+
+        /// 描画と起点をそろえるには、最初のフレームから毎回、シミュレーション後に呼ぶ。
+        /// SampleEnvironment からも呼ぶが、同じシミュレーションの通し番号では一度だけ進める。
+        void Update();
+        [[nodiscard]] double GetSeconds() const { return m_GameTimeSeconds; }
+
+    private:
+        NorvesLib::Core::Engine::Engine& m_Engine;
+        uint64_t m_LastSimulationSerial = 0;
+        double m_GameTimeSeconds = 0.0;
+    };
+
+    /// GameThread 専用。持ち主は Engine と風の時計を入力元より長く生かす。
     class AmbienceEnvironmentSource final : public AudioModule::IAudioEnvironmentSource
     {
     public:
-        explicit AmbienceEnvironmentSource(NorvesLib::Core::Engine::Engine& engine);
+        AmbienceEnvironmentSource(NorvesLib::Core::Engine::Engine& engine, AmbienceWindClock& clock);
         void SetGrassProbe(NorvesLib::Core::EntityHandle entity);
         void ClearGrassProbe();
-
-        /// 描画と起点をそろえるには、最初のフレームから毎回、シミュレーション後に呼ぶ。
-        /// SampleEnvironment も同じ更新を行う。ミキサーが入力を固定している間も呼べる。
-        void UpdateGameTime() const;
 
         /// 気象が無効なら場面の風（RenderingCoordinator::GetWindParameters()）を使う。
         /// 風速と突風は音声モジュールが解決したリスナーの位置で求める。
@@ -73,9 +86,8 @@ namespace Game::Gameplay::Audio
         };
 
         NorvesLib::Core::Engine::Engine& m_Engine;
+        AmbienceWindClock& m_Clock;
         NorvesLib::Core::EntityHandle m_GrassProbe;
-        mutable uint64_t m_LastSimulationSerial = 0;
-        mutable double m_GameTimeSeconds = 0.0;
         mutable WindInputs m_CachedInputs{};
         mutable NorvesLib::Core::Rendering::WindParameters m_CachedWind;
         mutable bool m_bHasCachedWind = false;
