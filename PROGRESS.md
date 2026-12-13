@@ -15719,3 +15719,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 試験は作らない・回さない決まりにより、done-when (5) の `InputReplayRoundTripTest` と、試験を足す前に書く `Docs/Testing.md` の 3 点は作っていない。ビルドの識別は実行ファイルの大きさと最終更新時刻の仮のもので、違っても警告（`INPUT_REPLAY_BUILD_MISMATCH`）を出すだけで再生する。手で書いたファイルの固定の刻みが 1 秒を超えるか分母が 10 億を超えると `FixedFrameClock` が受け付けず、刻みを固定しないまま再生する（記録係が書いたファイルでは起きない）。可変の刻みの記録を `--fixed-frame-dt=` 付きで再生したときにどちらを優先するかは決めていない。`Test-InputReplay.ps1` と `CaptureScene.ps1` は pwsh の無い環境で書いたので、構文は目で確かめただけ。Release を選ぶと sandbox と再生の開始のログが無いため比べられない。
 - U19 保全した U13・U14・U15 の差分を当て直す（差し戻し 1・2・3・6）: 着地(直し 0 回)
 - U16 撮影の台本の -CaptureFrames をカンマ区切りの文字列で受ける（差し戻し 4）: 着地(直し 0 回)
+- U17 再走行の比較で再生したフレーム数と対象の見つかりを確かめる（差し戻し 5）: 着地(直し 0 回)

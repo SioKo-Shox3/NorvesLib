@@ -1,4 +1,5 @@
 ﻿# sandbox で同じ入力を 2 回再生し、先頭から -Frames フレーム分の位置と回転を CSV の行ごとに比べる。
+# 合格には、2 回とも比較範囲の最後まで再生し、範囲内の全行で対象の Entity が見つかることが必要。
 # -Entities にはカンマ区切りで名前を指定する。@active-camera は現在の主カメラを指す。
 # 各回の CSV と Game.log は -OutDir に保存する。sandbox と再生開始ログを使える開発ビルドで実行する。
 # リポジトリのルートからの実行例
@@ -57,6 +58,19 @@ function Invoke-ReplayRun([int]$Run)
     {
         throw "missing_replay_start run=$Run（今回の Game.log に INPUT_REPLAY_START がありません）"
     }
+    $endPattern = '\bINPUT_REPLAY_END played=(?<played>[0-9]+) frames=[0-9]+ reason=(?<reason>\S+)'
+    $replayEnd = Select-String -LiteralPath $logPath -Pattern $endPattern -CaseSensitive -Encoding UTF8 |
+        Select-Object -Last 1
+    if ($null -eq $replayEnd)
+    {
+        throw "missing_replay_end run=$Run（今回の Game.log に INPUT_REPLAY_END がありません）"
+    }
+    $played = [long]$replayEnd.Matches[0].Groups['played'].Value
+    if ($played -lt $Frames)
+    {
+        $reason = $replayEnd.Matches[0].Groups['reason'].Value
+        throw "replay_short run=$Run played=$played expected=$Frames reason=$reason（再生したフレーム数が比べるフレーム数に足りません）"
+    }
     if (-not [IO.File]::Exists($csvPath)) { throw "missing_csv run=$Run（$csvPath がありません）" }
     return $csvPath
 }
@@ -72,6 +86,11 @@ function Read-ReplayTrace([string]$Path, [int]$Run)
         if ($line -cnotmatch '^([0-9]+),') { throw "invalid_frame run=$Run（フレーム番号を読めません。$line）" }
         $frame = [long]$Matches[1]
         if ($frame -ge $Frames) { continue }
+        $columns = $line.Split(',')
+        if ($columns[2] -cne '1')
+        {
+            throw "entity_missing run=$Run frame=$frame entity=$($columns[1])（対象の Entity の状態を取れませんでした）"
+        }
         ++$counts[$frame]
         $rows.Add($line)
     }
