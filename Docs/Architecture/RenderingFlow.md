@@ -189,6 +189,18 @@ GameThread は `RenderWorld::RegisterGBufferProgram(GBufferProgramDesc)` に名�
 
 可視バッファ on ではプログラム指定の物は ID のラスタに含めず、`VisibilityResolvePass` の後・`DecalPass` の前の `GBufferProgramOverlayPass` が GBuffer と深度へ重ねる。標準材質だけのフレームでは重ねる資源を宣言しない。fallback（`--visibility-buffer=off`）では `GBufferPass` が標準材質の後にプログラム材質を描く。重ねる物は ID のラスタの深度に載らないため、2 パスの遮蔽に使う HZB の遮蔽物にならない。
 
+## シェーダーの再読み込み
+
+新しい描画パスは作成時から `IViewPass::SupportsShaderReload()` で `true` を返し、`OnShadersReloaded(const ShaderReloadSet&)` を実装する。`View` と `PostProcessStack` は `ShaderLoadOwnerScope` の中で各パスの `Initialize` を呼ぶ。そこで `LoadShader` を呼ぶと、`ShaderManager` がシェーダーの持ち主としてパス名を記録する。未対応のパスが使うシェーダーが差し替わると、ログに `SHADER_RELOAD_RESTART_REQUIRED pass=<名前> files=<ファイル名,...>` が出る。そのパスは再起動まで前のシェーダーで描く。
+
+開発ビルド（Debug と RelWithDebInfo）では、入力コンテキスト `Debug` のアクション `ReloadShaders`（既定は F9、`Assets/Config/DefaultInputBindings.json`）か、ImGui の「Engine Statistics」の「シェーダー」欄にある「シェーダーを再読み込み (F9)」ボタンで全件を読み直す。Windows では Game が `RenderingCoordinator::SetShaderFileWatchEnabled(true)` でシェーダーディレクトリの監視も有効にする。GameThread は手動操作やファイルの変更による要求を `FramePacket` に載せて RenderThread に渡す。Release では再読み込みは動作しない。
+
+- RenderThread はフレームの境界で `WaitIdle` を呼ぶ。デバイスがアイドルになった後、フレームの記録を始める前に、初期化済みの各パスに差し替えを通知する。`ShaderReloadSet` には差し替わったファイルだけが入り、コンパイルに失敗したものや SPIR-V が前と同じものは入らない。
+- `OnShadersReloaded` では `LoadShader` に渡したのと同じファイル名を `shaders.Contains(filename)` で照合する。一致したシェーダーの `ShaderPtr` と、それを使うすべてのパイプラインを手放す。パスの `Shutdown()` は呼ばない。
+- 次の `Declare` や既存の `Ensure*`・`PrepareResources` で必要になったときに、`LoadShader` で `ShaderPtr` を取り直してからパイプラインを作る。古い `ShaderPtr` を渡すと、デバイスのキャッシュから古いパイプラインが返ることがある。
+- 自分の `Declare` より先にほかのパスが準備状況を調べる場合は、`OnShadersReloaded` の中で作り直す。例えば `GBufferPass` は `CanResolve` を通じて、`VisibilityRasterPass` と `VisibilityResolvePass` の準備状況を両パスの `Declare` より先に調べる。
+- コンパイルに失敗したシェーダーは前のものを使い続ける。ログに `SHADER_RELOAD_FAILED file=<名前>` とエラー文を出し、ImGui の「シェーダー」欄にもファイル名とエラー文を表示する。再読み込みごとに `SHADER_RELOAD generation=<n> changed=<k> rebuilt=<m> failed=<f>` をログに 1 行出す。
+
 ## Legacy fallback 境界
 
 `SharedResourceRegistry` は主経路ではなく legacy/fallback bridge である。
