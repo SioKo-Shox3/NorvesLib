@@ -4,182 +4,12 @@
 #include "RHI/IShader.h"
 #include "RHI/IShaderCompiler.h"
 #include "Logging/LogMacros.h"
-#include "FileStream/FileStream.h"
+#include "ShaderReloadSet.h"
 
 namespace NorvesLib::Core::Rendering
 {
     namespace
     {
-        bool ReadShaderText(const String &path, String &source)
-        {
-            auto file = NorvesLib::FileStream::FileStream::CreateUnique(
-                path,
-                NorvesLib::FileStream::FileMode::Read,
-                NorvesLib::FileStream::FileAccess::Read);
-            if (!file)
-            {
-                return false;
-            }
-
-            source = file->ReadString();
-            if (source.size() >= 3 &&
-                static_cast<unsigned char>(source[0]) == 0xEF &&
-                static_cast<unsigned char>(source[1]) == 0xBB &&
-                static_cast<unsigned char>(source[2]) == 0xBF)
-            {
-                source = source.substr(3);
-            }
-            return true;
-        }
-
-        bool ParseShaderInclude(const String &line,
-                                bool &bIsInclude,
-                                String &includePath,
-                                String &error)
-        {
-            bIsInclude = false;
-            size_t cursor = 0;
-            while (cursor < line.size() && (line[cursor] == ' ' || line[cursor] == '\t'))
-            {
-                ++cursor;
-            }
-
-            static constexpr char IncludeToken[] = "#include";
-            if (line.find(IncludeToken, cursor, sizeof(IncludeToken) - 1) != cursor)
-            {
-                return true;
-            }
-            const size_t tokenEnd = cursor + sizeof(IncludeToken) - 1;
-            if (tokenEnd < line.size() && line[tokenEnd] != ' ' && line[tokenEnd] != '\t')
-            {
-                return true;
-            }
-
-            bIsInclude = true;
-            cursor = tokenEnd;
-            while (cursor < line.size() && (line[cursor] == ' ' || line[cursor] == '\t'))
-            {
-                ++cursor;
-            }
-            if (cursor >= line.size() || line[cursor] != '"')
-            {
-                error = "シェーダーincludeは引用符付きの相対パスで指定してください";
-                return false;
-            }
-
-            const size_t pathStart = ++cursor;
-            const size_t pathEnd = line.find('"', pathStart);
-            if (pathEnd == String::npos || pathEnd == pathStart)
-            {
-                error = "シェーダーincludeのパスが不正です";
-                return false;
-            }
-
-            includePath = line.substr(pathStart, pathEnd - pathStart);
-            cursor = pathEnd + 1;
-            while (cursor < line.size() && (line[cursor] == ' ' || line[cursor] == '\t'))
-            {
-                ++cursor;
-            }
-            if (cursor < line.size() && line.find("//", cursor, 2) != cursor)
-            {
-                error = "シェーダーincludeの後ろに不正な文字があります";
-                return false;
-            }
-
-            if (includePath[0] == '/' || includePath[0] == '\\' ||
-                includePath.find("..") != String::npos ||
-                includePath.find(':') != String::npos ||
-                includePath.find('\\') != String::npos)
-            {
-                error = "シェーダーincludeはshaderDirectory内の相対パスに限定されます";
-                return false;
-            }
-            return true;
-        }
-
-        bool ExpandShaderIncludes(const String &source,
-                                  const String &shaderDirectory,
-                                  VariableArray<String> &activeFiles,
-                                  String &expandedSource,
-                                  String &error)
-        {
-            size_t lineStart = 0;
-            while (lineStart < source.size())
-            {
-                const size_t lineEnd = source.find('\n', lineStart);
-                const size_t contentEnd = lineEnd == String::npos ? source.size() : lineEnd;
-                String line = source.substr(lineStart, contentEnd - lineStart);
-                if (!line.empty() && line.back() == '\r')
-                {
-                    line = line.substr(0, line.size() - 1);
-                }
-
-                bool bIsInclude = false;
-                String includePath;
-                if (!ParseShaderInclude(line, bIsInclude, includePath, error))
-                {
-                    return false;
-                }
-
-                if (bIsInclude)
-                {
-                    if (activeFiles.size() >= 16)
-                    {
-                        error = "シェーダーincludeの深さが上限を超えました";
-                        return false;
-                    }
-
-                    const String fullIncludePath = shaderDirectory + includePath;
-                    for (const String &activePath : activeFiles)
-                    {
-                        if (activePath == fullIncludePath)
-                        {
-                            error = "シェーダーincludeに循環参照があります: " + fullIncludePath;
-                            return false;
-                        }
-                    }
-
-                    String includeSource;
-                    if (!ReadShaderText(fullIncludePath, includeSource))
-                    {
-                        error = "シェーダーincludeを読み込めません: " + fullIncludePath;
-                        return false;
-                    }
-
-                    activeFiles.push_back(fullIncludePath);
-                    const bool bExpanded = ExpandShaderIncludes(
-                        includeSource, shaderDirectory, activeFiles, expandedSource, error);
-                    activeFiles.pop_back();
-                    if (!bExpanded)
-                    {
-                        return false;
-                    }
-
-                    if (lineEnd != String::npos &&
-                        (expandedSource.empty() || expandedSource.back() != '\n'))
-                    {
-                        expandedSource += "\n";
-                    }
-                }
-                else
-                {
-                    expandedSource += line;
-                    if (lineEnd != String::npos)
-                    {
-                        expandedSource += "\n";
-                    }
-                }
-
-                if (lineEnd == String::npos)
-                {
-                    break;
-                }
-                lineStart = lineEnd + 1;
-            }
-            return true;
-        }
-
         // Common/DepthConvention.glsl と同じ定義名を使う。
         constexpr char DepthStandardMacroName[] = "NORVES_DEPTH_STANDARD";
 
@@ -411,7 +241,28 @@ namespace NorvesLib::Core::Rendering
         return shader;
     }
 
+    void ShaderManager::BuildReloadSet(Span<const String> changedFiles, ShaderReloadSet &outSet) const
+    {
+        VariableArray<String> filenames;
+        filenames.reserve(m_Cache.size());
+        for (const auto &[key, cached] : m_Cache)
+        {
+            filenames.push_back(cached.Filename);
+        }
+        outSet = ShaderReloadSet::Build(changedFiles, filenames, m_ShaderDirectory);
+    }
+
     uint32_t ShaderManager::ReloadAll()
+    {
+        return ReloadCachedShaders(nullptr);
+    }
+
+    uint32_t ShaderManager::ReloadShaders(const ShaderReloadSet &set)
+    {
+        return ReloadCachedShaders(&set);
+    }
+
+    uint32_t ShaderManager::ReloadCachedShaders(const ShaderReloadSet *set)
     {
         if (!m_bInitialized || !m_Device)
         {
@@ -419,60 +270,50 @@ namespace NorvesLib::Core::Rendering
         }
 
         uint32_t successCount = 0;
-
-        // キャッシュ内の全シェーダーを再コンパイル
         for (auto &[key, cached] : m_Cache)
         {
-            String fullPath = BuildFullPath(cached.Filename);
-            RHI::ShaderCompileResult compileResult = CompileShaderFile(
-                m_Compiler.get(), fullPath, cached.Filename, m_ShaderDirectory,
-                cached.Stage, cached.EntryPoint, !IsSlangFile(cached.Filename));
-
-            if (!compileResult.bSuccess)
+            if ((!set || set->Contains(cached.Filename)) && ReloadCachedShader(cached))
             {
-                String errorLog = "Failed to reload shader [" + cached.Filename + "]: " + compileResult.ErrorMessage;
-                NORVES_LOG_ERROR("ShaderManager", errorLog.c_str());
-                continue;
-            }
-
-            RHI::ShaderDesc shaderDesc;
-            shaderDesc.stage = cached.Stage;
-            shaderDesc.entryPoint = cached.EntryPoint;
-            shaderDesc.byteCode = std::move(compileResult.ByteCode);
-
-            auto newShader = m_Device->CreateShader(shaderDesc);
-            if (newShader)
-            {
-                cached.Shader = newShader;
-                successCount++;
-                NORVES_LOG_INFO("ShaderManager", ("Reloaded shader: " + cached.Filename).c_str());
-            }
-            else
-            {
-                NORVES_LOG_ERROR("ShaderManager", ("Failed to create RHI shader on reload: " + cached.Filename).c_str());
+                ++successCount;
             }
         }
-
-        NORVES_LOG_INFO("ShaderManager", "Shader reload completed");
+        if (successCount > 0)
+        {
+            ++m_Generation;
+        }
         return successCount;
     }
 
     bool ShaderManager::ReloadShader(const String &filename)
     {
+        if (!m_bInitialized || !m_Device)
+        {
+            return false;
+        }
+
         Identity cacheKey(filename.c_str());
         auto it = m_Cache.find(cacheKey);
         if (it == m_Cache.end())
         {
-            NORVES_LOG_WARNING("ShaderManager", ("Shader not in cache, loading fresh: " + filename).c_str());
+            NORVES_LOG_WARNING("ShaderManager", ("キャッシュにシェーダーがありません: " + filename).c_str());
             return false;
         }
 
-        auto &cached = it->second;
+        if (!ReloadCachedShader(it->second))
+        {
+            return false;
+        }
+        ++m_Generation;
+        return true;
+    }
+
+    bool ShaderManager::ReloadCachedShader(CachedShader &cached)
+    {
         String fullPath = BuildFullPath(cached.Filename);
         auto *compiler = GetCompilerForFile(cached.Filename);
         if (!compiler)
         {
-            NORVES_LOG_ERROR("ShaderManager", ("No suitable compiler for: " + cached.Filename).c_str());
+            NORVES_LOG_ERROR("ShaderManager", ("シェーダーに対応するコンパイラがありません: " + cached.Filename).c_str());
             return false;
         }
 
@@ -482,7 +323,7 @@ namespace NorvesLib::Core::Rendering
 
         if (!compileResult.bSuccess)
         {
-            String errorLog = "Failed to reload shader [" + cached.Filename + "]: " + compileResult.ErrorMessage;
+            String errorLog = "シェーダーの再コンパイルに失敗しました [" + cached.Filename + "]: " + compileResult.ErrorMessage;
             NORVES_LOG_ERROR("ShaderManager", errorLog.c_str());
             return false;
         }
@@ -495,12 +336,12 @@ namespace NorvesLib::Core::Rendering
         auto newShader = m_Device->CreateShader(shaderDesc);
         if (!newShader)
         {
-            NORVES_LOG_ERROR("ShaderManager", ("Failed to create RHI shader on reload: " + cached.Filename).c_str());
+            NORVES_LOG_ERROR("ShaderManager", ("リロード時に RHI シェーダーを作成できません: " + cached.Filename).c_str());
             return false;
         }
 
         cached.Shader = newShader;
-        NORVES_LOG_INFO("ShaderManager", ("Reloaded shader: " + cached.Filename).c_str());
+        NORVES_LOG_INFO("ShaderManager", ("シェーダーを差し替えました: " + cached.Filename).c_str());
         return true;
     }
 
@@ -511,12 +352,7 @@ namespace NorvesLib::Core::Rendering
 
     String ShaderManager::BuildFullPath(const String &filename) const
     {
-        if (!filename.empty() &&
-            (filename[0] == '/' || filename[0] == '\\' || (filename.size() >= 2 && filename[1] == ':')))
-        {
-            return filename;
-        }
-        return m_ShaderDirectory + filename;
+        return ResolveShaderPath(filename, m_ShaderDirectory);
     }
 
     void ShaderManager::SetSlangCompiler(const RHI::ShaderCompilerPtr &slangCompiler)
@@ -530,13 +366,7 @@ namespace NorvesLib::Core::Rendering
 
     bool ShaderManager::IsSlangFile(const String &filename) const
     {
-        // .slang 拡張子を判定
-        const String slangExt = ".slang";
-        if (filename.size() >= slangExt.size())
-        {
-            return filename.substr(filename.size() - slangExt.size()) == slangExt;
-        }
-        return false;
+        return IsSlangShaderFile(filename);
     }
 
     RHI::IShaderCompiler *ShaderManager::GetCompilerForFile(const String &filename) const

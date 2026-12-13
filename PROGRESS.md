@@ -13952,3 +13952,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠(run 20261130-155224): 最後の単位の確かめ `iter1-G17-GR81-FIT-CORE-U8-verify.txt`(run 20261130-120254)で `cmake --build build --config Debug --target AssetCook -- /m:1` が終了コード 0、`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。verify の ctest の行は試験を作らない決まりにより回していない。
 - Next: なし(この項目は完了)。
 - U3 書き込みの落ち着きを待つファイル変更の監視 FileChangeWatcher と、TextAssetReloadTracker との判定の共有(U1 の切り直し): 着地(直し 0 回)
+- U2 シェーダーの include の依存から再コンパイルの対象を求める ShaderReloadSet と、ShaderManager の世代番号・ReloadAll のコンパイラの選び方: 着地(直し 0 回)

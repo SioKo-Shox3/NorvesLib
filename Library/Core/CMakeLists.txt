@@ -429,6 +429,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/ForwardPass.cpp
     Private/Rendering/RibbonTrailRenderer.cpp
     Private/Rendering/ShaderManager.cpp
+    Private/Rendering/ShaderReloadSet.h
+    Private/Rendering/ShaderReloadSet.cpp
     Private/Rendering/NeuralMaterialResource.cpp
     Private/Rendering/NeuralMaterialDecoder.cpp
     Private/Rendering/NeuralMaterialDecodePass.cpp
