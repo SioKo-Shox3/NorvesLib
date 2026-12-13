@@ -15706,3 +15706,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 .nvinput の行の形式の読み書きと、追記だけのテキストファイルを足す: 着地(直し 0 回)
 - U11 再生の間はスクリプトの再読込を止める（U5 の差分を当て直す）: 着地(直し 0 回)
 - U4 注入の記録係と再生係を足す: 着地(直し 0 回)
+- U8 見本の記録と、再走行の比較・撮影の台本を書く: 着地(直し 0 回)
