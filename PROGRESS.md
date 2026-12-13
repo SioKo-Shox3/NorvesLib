@@ -15737,3 +15737,5 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 見た目は変わらない見込み。`SetShaderDirectory` を呼ぶ箇所は今のエンジンに無いので、起動の流れは変わらない。
 - Next: G19-GR106-PIPELINE-CACHE。
 - Notes: `vulkan_sdk` の値は、SDK の導入先のディレクトリ名が版の番号でない環境ではヘッダの版（patch まで）になり、SDK の 4 つ目の番号は入らない。
+
+- G19-GR106-SHADER-BUNDLE 要起票: シェーダーのソースだけを置き、`--shader-bundle-required` を指定して `GrassGenerateGpu::Initialize(device)` または `GrassDrawGpu::Initialize(device)` を直接呼ぶと、専用の ShaderManager に必須指定が届かず、ソースからの変換に進みます（`GrassPass.cpp:33–41,119–132,331–344`）。通常の描画経路では設定済みの ShaderManager を渡しています（同562–563行）。
