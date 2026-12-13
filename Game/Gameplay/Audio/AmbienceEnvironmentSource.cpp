@@ -1,8 +1,10 @@
 ﻿// 気象と足元の草の密度を読み、描画と同じ計算で求めた風とともに環境音に渡す。
 #include "AmbienceEnvironmentSource.h"
 
+#include "Audio/IAudioModule.h"
 #include "Engine/Engine.h"
 #include "Environment/EnvironmentSystem.h"
+#include "Module/ModuleRegistry.h"
 #include "Object/Entity.h"
 #include "Object/World.h"
 #include "Rendering/RenderingCoordinator.h"
@@ -30,6 +32,7 @@ namespace Game::Gameplay::Audio
             AudioModule::AudioEnvironmentSample sample{};
             sample.Rain = state.RainIntensity;
             sample.Wetness = state.Wetness;
+            sample.CloudCover = state.CloudCover;
             sample.TimeOfDayHours = state.TimeOfDayHours;
             sample.Fog = std::clamp(1.0f - std::exp(-state.FogDensityAtBaseHeight * FogReferenceDistanceMeters), 0.0f, 1.0f);
 
@@ -60,7 +63,7 @@ namespace Game::Gameplay::Audio
             }
             return sample;
         }
-    } // namespace
+    } // 無名名前空間
 
     AudioModule::AudioEnvironmentSample BuildAmbienceEnvironmentSample(const AmbienceEnvironmentInputs& inputs)
     {
@@ -136,11 +139,21 @@ namespace Game::Gameplay::Audio
         AmbienceEnvironmentInputs inputs;
         inputs.Environment = &environment;
         inputs.GameTimeSeconds = m_GameTimeSeconds;
-        const auto& camera = m_Engine.GetRenderWorld().GetRenderingCoordinator().GetMainCamera();
-        if (camera.IsValid())
+        const auto* audio = AudioModule::FindAudioModule(Core::Module::GetModuleRegistry());
+        AudioModule::AudioListenerState listener;
+        if (audio && audio->TryGetResolvedListener(listener))
         {
-            inputs.ListenerPosition = {camera.PositionX, camera.PositionY, camera.PositionZ};
+            inputs.ListenerPosition = listener.Position;
             inputs.bHasListener = true;
+        }
+        else
+        {
+            const auto& camera = m_Engine.GetRenderWorld().GetRenderingCoordinator().GetMainCamera();
+            if (camera.IsValid())
+            {
+                inputs.ListenerPosition = {camera.PositionX, camera.PositionY, camera.PositionZ};
+                inputs.bHasListener = true;
+            }
         }
 
         inputs.GrassField = engine.GetVegetation().GetGrassField();
@@ -151,4 +164,4 @@ namespace Game::Gameplay::Audio
         }
         return BuildSample(inputs, m_CachedWind);
     }
-} // namespace Game::Gameplay::Audio
+} // 名前空間 Game::Gameplay::Audio

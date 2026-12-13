@@ -39,7 +39,7 @@ namespace Game::Gameplay::Audio
         double GameTimeSeconds = 0.0;
     };
 
-    /// 環境が無いか無効なら全欄を 0 にする。雲量は AudioEnvironmentSample に欄がないため渡さない。
+    /// 環境が無いか無効なら全欄を 0 にする。
     /// 樹冠の密度は未実装で、屋内度はゾーンが上書きするため、どちらも 0 を返す。
     [[nodiscard]] AudioModule::AudioEnvironmentSample BuildAmbienceEnvironmentSample(const AmbienceEnvironmentInputs& inputs);
 
@@ -54,6 +54,9 @@ namespace Game::Gameplay::Audio
         /// 描画と起点をそろえるには、最初のフレームから毎回、シミュレーション後に呼ぶ。
         /// SampleEnvironment も同じ更新を行う。ミキサーが入力を固定している間も呼べる。
         void UpdateGameTime() const;
+
+        /// 風速と突風は音声モジュールが解決したリスナーの位置で求める。
+        /// 位置を取得できないときはメインカメラの位置を使い、カメラも無効なら原点を使う。
         [[nodiscard]] AudioModule::AudioEnvironmentSample SampleEnvironment() const override;
 
     private:
@@ -74,4 +77,4 @@ namespace Game::Gameplay::Audio
         mutable NorvesLib::Core::Rendering::WindParameters m_CachedWind;
         mutable bool m_bHasCachedWind = false;
     };
-} // namespace Game::Gameplay::Audio
+} // 名前空間 Game::Gameplay::Audio

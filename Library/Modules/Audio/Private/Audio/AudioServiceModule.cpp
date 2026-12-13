@@ -206,10 +206,12 @@ namespace NorvesLib::Modules::Audio::Private
                     m_Service->Tick();
                     const AudioListenerState listener = m_ListenerResolver.Resolve(m_CameraListenerSource,
                         Core::Container::Span<AudioListenerComponent* const>(m_Listeners), deltaSeconds);
+                    m_ResolvedListener = listener;
+                    m_bHasResolvedListener = !m_ListenerResolver.IsUsingFallback();
                     // GR73 の解決位置を次の更新に渡し、退避中は外す。呼び手が明示した位置があれば、そちらを優先する。
                     if (auto* occlusion = GetAudioServiceOcclusion(*m_Service))
                     {
-                        if (m_ListenerResolver.IsUsingFallback())
+                        if (!m_bHasResolvedListener)
                         {
                             occlusion->ClearResolvedListenerPosition();
                         }
@@ -225,7 +227,7 @@ namespace NorvesLib::Modules::Audio::Private
                     }
 
                     AmbienceZoneOverride zone;
-                    if (!m_ListenerResolver.IsUsingFallback())
+                    if (m_bHasResolvedListener)
                     {
                         const auto* selected = SelectAudioZone(
                             Core::Container::Span<AudioZoneComponent* const>(m_Zones), listener.Position);
@@ -271,6 +273,7 @@ namespace NorvesLib::Modules::Audio::Private
                 m_Zones.clear();
                 m_SpatialEmitters.clear();
                 m_ListenerResolver.Reset();
+                m_bHasResolvedListener = false;
                 m_FootstepSystem->Shutdown();
                 m_AmbienceMixer->Shutdown();
                 m_EventBinding->Shutdown();
@@ -294,6 +297,7 @@ namespace NorvesLib::Modules::Audio::Private
                     }
                     m_Engine = nullptr;
                     m_CameraListenerSource.SetEngine(nullptr);
+                    m_bHasResolvedListener = false;
                 }
             }
 
@@ -372,6 +376,16 @@ namespace NorvesLib::Modules::Audio::Private
                 return m_BackendStatus;
             }
 
+            [[nodiscard]] bool TryGetResolvedListener(AudioListenerState& outState) const override
+            {
+                if (!m_bHasResolvedListener)
+                {
+                    return false;
+                }
+                outState = m_ResolvedListener;
+                return true;
+            }
+
         private:
             AudioResult InitializeServiceAndBuses(bool& bServiceInitialized)
             {
@@ -417,6 +431,8 @@ namespace NorvesLib::Modules::Audio::Private
             const char* m_FallbackReason = "";
             bool m_bInitialized = false;
             bool m_bShutdown = false;
+            AudioListenerState m_ResolvedListener{};
+            bool m_bHasResolvedListener = false;
         };
     } // namespace
 

@@ -31,6 +31,7 @@ namespace NorvesLib::Modules::Audio
             {"canopy_density", &AudioEnvironmentSample::CanopyDensity},
             {"grass_density", &AudioEnvironmentSample::GrassDensity},
             {"wetness", &AudioEnvironmentSample::Wetness},
+            {"cloud_cover", &AudioEnvironmentSample::CloudCover},
         };
         static_assert(sizeof(InputFields) / sizeof(InputFields[0]) == kAudioEnvironmentInputCount);
 
@@ -104,6 +105,7 @@ namespace NorvesLib::Modules::Audio
             .CanopyDensity = ClampFinite(sample.CanopyDensity, 0.0f, 1.0f),
             .GrassDensity = ClampFinite(sample.GrassDensity, 0.0f, 1.0f),
             .Wetness = ClampFinite(sample.Wetness, 0.0f, 1.0f),
+            .CloudCover = ClampFinite(sample.CloudCover, 0.0f, 1.0f),
         };
     }
 } // 名前空間 NorvesLib::Modules::Audio
