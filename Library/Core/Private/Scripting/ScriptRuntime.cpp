@@ -413,10 +413,49 @@ namespace NorvesLib::Core
             return result < 0 ? EScriptRuntimeResult::CompileFailed : EScriptRuntimeResult::Success;
         }
 
+        struct BuildingModuleKey
+        {
+            Container::String LogicalPath;
+            Scripting::ScriptContentHash ContentHash = 0;
+        };
+
+        class ModuleBuildScope final
+        {
+        public:
+            ModuleBuildScope(
+                Container::VariableArray<BuildingModuleKey>& modules, const Scripting::ScriptSourceSnapshot& source)
+                : m_Modules(modules)
+            {
+                m_Modules.push_back({source.LogicalPath, source.ContentHash});
+            }
+
+            ~ModuleBuildScope()
+            {
+                m_Modules.pop_back();
+            }
+
+            ModuleBuildScope(const ModuleBuildScope&) = delete;
+            ModuleBuildScope& operator=(const ModuleBuildScope&) = delete;
+
+        private:
+            Container::VariableArray<BuildingModuleKey>& m_Modules;
+        };
+
         /// 作成直後から参照を呼び手の巻き戻し対象に含め、ビルドに成功したものだけを共有する。
         EScriptRuntimeResult AcquireBindingModule(
             const Scripting::ScriptSourceSnapshot& source, const char* className, Scripting::ScriptModuleLease& outLease)
         {
+            for (const BuildingModuleKey& key : m_BuildingModules)
+            {
+                if (key.ContentHash == source.ContentHash && key.LogicalPath == source.LogicalPath)
+                {
+                    NORVES_LOG_WARNING("Scripting",
+                        "スクリプト「%s」（クラス %s）を束縛できません。大域変数の初期化中に同じスクリプトの束縛が再び要求されました。",
+                        source.LogicalPath.c_str(), className);
+                    return EScriptRuntimeResult::BindFailed;
+                }
+            }
+
             if (m_ModuleCache.TryAcquire(source.LogicalPath, source.ContentHash, outLease))
             {
                 return EScriptRuntimeResult::Success;
@@ -436,14 +475,19 @@ namespace NorvesLib::Core
                     : EScriptRuntimeResult::CompileFailed;
             }
 
-            const EScriptRuntimeResult result = BuildBindingModule(*module, source.LogicalPath.c_str(), className);
-            if (result == EScriptRuntimeResult::Success)
             {
-                // 初期化中に別の束縛が同じ論理パスとハッシュのモジュールを先に公開していれば、Publish がそのモジュールに参照を移す。
-                // 参照が無効な場合は、呼び出し側で GetModule が nullptr を返す。
-                m_ModuleCache.Publish(outLease);
+                ModuleBuildScope scope(m_BuildingModules, source);
+                const EScriptRuntimeResult result = BuildBindingModule(*module, source.LogicalPath.c_str(), className);
+                if (result != EScriptRuntimeResult::Success)
+                {
+                    return result;
+                }
             }
-            return result;
+
+            // 同じ鍵の再ビルドは冒頭で防いでいる。ここで同じ鍵が既に公開されていれば Publish は失敗する。
+            return m_ModuleCache.Publish(outLease)
+                ? EScriptRuntimeResult::Success
+                : EScriptRuntimeResult::ExecutionFailed;
         }
 
         bool CreateBindingObject(
@@ -1115,13 +1159,14 @@ namespace NorvesLib::Core
                 m_bSlotReserved = true;
             }
 
-            asIScriptModule* AcquireModule(const Scripting::ScriptSourceSnapshot& source, const char* className)
+            EScriptRuntimeResult AcquireModule(
+                const Scripting::ScriptSourceSnapshot& source, const char* className, asIScriptModule*& outModule)
             {
-                if (m_Runtime.AcquireBindingModule(source, className, m_ModuleLease) != EScriptRuntimeResult::Success)
-                {
-                    return nullptr;
-                }
-                return m_Runtime.m_ModuleCache.GetModule(m_ModuleLease);
+                const EScriptRuntimeResult result = m_Runtime.AcquireBindingModule(source, className, m_ModuleLease);
+                outModule = result == EScriptRuntimeResult::Success
+                    ? m_Runtime.m_ModuleCache.GetModule(m_ModuleLease)
+                    : nullptr;
+                return result;
             }
 
             void SetObject(asIScriptObject* object)
@@ -1200,6 +1245,8 @@ namespace NorvesLib::Core
         Scripting::ScriptBindingContext m_BindingContext;
         Scripting::AngelScriptEngineOwner m_EngineOwner;
         Scripting::ScriptModuleCache m_ModuleCache;
+        /// 大域変数の初期化中に同じモジュールを再びビルドしないよう、ビルド中の鍵を保持する。
+        Container::VariableArray<BuildingModuleKey> m_BuildingModules;
         Container::TUniquePtr<BindingStorage> m_BindingStorage;
         Scripting::ScriptSourceTracker m_SourceTracker;
         Scripting::ScriptSourcePollBatch m_PollBatch;
@@ -1898,7 +1945,13 @@ namespace NorvesLib::Core
             candidate.ReserveSlot(slotIndex);
             asIScriptEngine* engine = m_Impl->m_EngineOwner.GetEngine();
             const Container::String className = component.ScriptClassName.Get();
-            asIScriptModule* module = candidate.AcquireModule(sourceSnapshot, className.c_str());
+            asIScriptModule* module = nullptr;
+            const EScriptRuntimeResult acquireResult = candidate.AcquireModule(sourceSnapshot, className.c_str(), module);
+            if (acquireResult == EScriptRuntimeResult::BindFailed)
+            {
+                m_Impl->SetResult(EScriptRuntimeResult::BindFailed);
+                return EScriptRuntimeResult::BindFailed;
+            }
             if (engine == nullptr || module == nullptr)
             {
                 m_Impl->SetResult(EScriptRuntimeResult::CompileFailed);

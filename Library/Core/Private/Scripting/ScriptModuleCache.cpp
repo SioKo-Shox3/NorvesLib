@@ -118,7 +118,7 @@ namespace NorvesLib::Core::Scripting
         return m_Entries[index].Module;
     }
 
-    bool ScriptModuleCache::Publish(ScriptModuleLease& lease)
+    bool ScriptModuleCache::Publish(const ScriptModuleLease& lease)
     {
         if (GetModule(lease) == nullptr)
         {
@@ -128,17 +128,8 @@ namespace NorvesLib::Core::Scripting
         const ScriptModuleLease published = FindPublished(entry.LogicalPath, entry.ContentHash);
         if (published.IsValid() && (published.EntryIndex != lease.EntryIndex || published.Generation != lease.Generation))
         {
-            ScriptModuleLease adopted;
-            if (!AddRef(published, adopted))
-            {
-                return false;
-            }
-
-            // 破棄に失敗しても元の参照は無効になる。エラーは Discard が記録する。
-            Release(lease);
-            lease = adopted;
-            ++m_ShareHitCount;
-            return true;
+            NORVES_LOG_ERROR("Scripting", "同じ論理パスと内容のモジュールが既に公開されています（%s）", entry.LogicalPath.c_str());
+            return false;
         }
         entry.bPublished = true;
         return true;
