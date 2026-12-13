@@ -54,21 +54,10 @@ target_compile_features(${MODULE_NAME} PUBLIC cxx_std_23)
 # 明示しておく(VulkanImGuiRenderer/impl_vulkan と同じゲート名で揃える)。
 target_compile_definitions(${MODULE_NAME} PRIVATE NORVES_ENABLE_IMGUI)
 
-# フォント(TTF/OTF)を実行時ロードするためのアセットルート。Core と同値で揃える
-# (Core 側 CMakeLists で PRIVATE 定義のため本 lib には届かず、ここで明示注入する)。
-set(NORVES_ASSET_DIR_IMGUI "${CMAKE_SOURCE_DIR}/Assets")
-string(REPLACE "\\" "/" NORVES_ASSET_DIR_IMGUI "${NORVES_ASSET_DIR_IMGUI}")
-target_compile_definitions(${MODULE_NAME} PRIVATE NORVES_ASSET_DIR="${NORVES_ASSET_DIR_IMGUI}")
+# フォント(TTF/OTF)の場所は GEngine の RuntimePaths から実行時に決める(ソースツリーのパスは焼かない)。
 
 if(WIN32)
     target_compile_definitions(${MODULE_NAME} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-endif()
-
-# 日本語/アイコンの narrow 文字列リテラルを実行時 UTF-8 にするため /utf-8 を付与する
-# (MSVC 既定の実行文字コードは CP932 で ImGui が要求する UTF-8 と食い違うため)。
-# ソースは BOM+UTF-8、/utf-8 で実行文字コードも UTF-8 に揃え ImGui へ素直に渡す。
-if(MSVC)
-    target_compile_options(${MODULE_NAME} PRIVATE /utf-8)
 endif()
 
 # IDE 整理(Visual Studio 等)

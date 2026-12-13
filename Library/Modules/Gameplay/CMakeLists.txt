@@ -10,7 +10,12 @@ set(GAMEPLAY_PUBLIC_HEADERS
     Public/Gameplay/Level/GameplayComponentClasses.h
     Public/Gameplay/Level/LevelMarkerValidation.h
     Public/Gameplay/Level/LevelMarkerSnap.h
+    Public/Gameplay/Level/LevelEditOperations.h
+    Public/Gameplay/Level/LevelPaintMask.h
     Public/Gameplay/Grip/GripTuning.h
+    Public/Gameplay/Grip/SurfaceAttachComponent.h
+    Public/Gameplay/Grip/SurfaceAnchorLockOnTarget.h
+    Public/Gameplay/Grip/SurfaceAnchorEvents.h
     Public/Gameplay/IGameplayModule.h
     Public/Gameplay/Combat/DamageTypes.h
     Public/Gameplay/Combat/HealthComponent.h
@@ -46,9 +51,17 @@ set(GAMEPLAY_PRIVATE_SOURCES
     Private/Gameplay/Level/GameplayComponentClasses.cpp
     Private/Gameplay/Level/LevelMarkerValidation.cpp
     Private/Gameplay/Level/LevelMarkerSnap.cpp
+    Private/Gameplay/Level/LevelEditOperations.cpp
+    Private/Gameplay/Level/LevelPaintMask.cpp
     Private/Gameplay/Grip/GripTuningLoader.cpp
     Private/Gameplay/Grip/GripSolver.h
     Private/Gameplay/Grip/GripSolver.cpp
+    Private/Gameplay/Grip/SurfaceAttachComponent.cpp
+    Private/Gameplay/Grip/SurfaceAnchorLockOnTarget.cpp
+    Private/Gameplay/Grip/SurfaceAnchorRuntime.h
+    Private/Gameplay/Grip/SurfaceAnchorRuntime.cpp
+    Private/Gameplay/Grip/SurfaceStab.h
+    Private/Gameplay/Grip/SurfaceStab.cpp
     Private/Gameplay/Combat/HealthComponent.cpp
     Private/Gameplay/Combat/HitboxComponent.cpp
     Private/Gameplay/Combat/HurtboxSetComponent.cpp
@@ -91,6 +104,7 @@ target_include_directories(${MODULE_NAME}
         ${CMAKE_CURRENT_SOURCE_DIR}/Public
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/Private
+        ${CMAKE_SOURCE_DIR}/Library/ThirdParty/stb
         ${CMAKE_SOURCE_DIR}
 )
 

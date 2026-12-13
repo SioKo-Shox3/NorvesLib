@@ -31,6 +31,16 @@ namespace NorvesLib::RHI
         ShaderStage stages = ShaderStage::All;
         /** @brief 配列要素数。1は非配列binding。2以上はCombinedImageSamplerだけが対応する。 */
         uint32_t count = 1;
+
+        /**
+         * @brief CombinedImageSampler を update-after-bind・partially bound の記述子として作る。
+         *
+         * CombinedImageSampler だけが対応する。要素数には 1024 の上限を適用せず、
+         * デバイスの update-after-bind の上限で検査する。シェーダーが読まない要素は書かずに残せる。
+         * DeviceCapabilities::DescriptorUpdateAfterBind.bSupported が false のデバイスでは作成に失敗する。
+         * その場合、呼び出し側は印のない構成に戻す。この印を含むセットのレイアウトには動的バッファを置けない。
+         */
+        bool bUpdateAfterBind = false;
     };
 
     /**
@@ -99,7 +109,8 @@ namespace NorvesLib::RHI
         /**
          * @brief 配列CombinedImageSamplerの1要素へテクスチャとサンプラーをバインドする
          *
-         * 配列要素は動的添字で参照されうるため、呼び出し側はUpdate前に全要素を埋める。
+         * 配列要素は動的添字で参照されうるため、呼び出し側は Update 前に全要素を埋める。
+         * bUpdateAfterBind が true の binding ではシェーダーが読まない要素を埋める必要はない。
          * @param binding バインディングポイント（count>=2のCombinedImageSampler）
          * @param arrayElement 配列内の要素番号
          * @param texture バインドするテクスチャ
@@ -151,8 +162,9 @@ namespace NorvesLib::RHI
     /**
      * @brief 共有のディスクリプタセットレイアウト
      *
-     * IDevice::GetOrCreateDescriptorSetLayout が返す。同じ束縛の形（binding・型・ステージ・要素数の並び）には
-     * デバイスの中で 1 つだけ作り、デバイスが生きている間は使い回す。フレームごとの pool から借りるときに渡す。
+     * IDevice::GetOrCreateDescriptorSetLayout が返す。束縛の形には binding・型・ステージ・要素数・
+     * update-after-bind の印の並びが含まれる。同じ形のレイアウトはデバイスの中で 1 つだけ作り、
+     * デバイスが生きている間は使い回す。フレームごとの pool から借りるときに渡す。
      */
     class IDescriptorSetLayout
     {

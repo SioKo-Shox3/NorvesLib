@@ -6,6 +6,8 @@
 #include <vulkan/vulkan.hpp>
 #include "Container/Containers.h"
 #include "Container/PointerTypes.h"
+// 記録の未確定の BLAS の構築が、幾何の形（VulkanAccelerationStructure::BuiltGeometryShape）を持つ
+#include "VulkanAccelerationStructure.h"
 
 namespace NorvesLib::RHI::Vulkan
 {
@@ -645,20 +647,93 @@ namespace NorvesLib::RHI::Vulkan
         struct PendingAccelerationStructureBuild
         {
             TSharedPtr<VulkanAccelerationStructure> destination;
-            uint32_t instanceCount = 0;
+            uint32_t instanceCount = 0; // TLAS のときのインスタンスの数
+            // BLAS のときの幾何ごとの形（枠の完了で destination の直近の形として確定する）
+            VariableArray<VulkanAccelerationStructure::BuiltGeometryShape> geometryShapes;
+        };
+
+        /**
+         * @brief 加速構造の記録が使う、枠ごとの切り出しの輪（一時作業領域・インスタンスの表）
+         *
+         * 記録のたびにバッファを作らず、枠の中では先頭から順に切り出し、枠の Reset（その枠の GPU の完了の後）で先頭へ戻す。
+         * 足りなければ倍の容量で作り直し、古いバッファは枠の完了まで temporaryResources で保つ。
+         */
+        struct AccelerationStructureBufferRing
+        {
+            TSharedPtr<VulkanBuffer> buffer;
+            uint64_t usedBytes = 0;
+            uint32_t idleResets = 0; // 使わないまま Reset を迎えた回数
+        };
+
+        /** @brief 輪から切り出した範囲 */
+        struct AccelerationStructureBufferSlice
+        {
+            VulkanBuffer* buffer = nullptr;
+            uint64_t offset = 0;
+            uint64_t size = 0;
+            uint64_t deviceAddress = 0; // buffer の先頭のアドレス + offset
         };
 
         struct FrameResourceLease
         {
             VariableArray<TSharedPtr<void>> temporaryResources;
             VariableArray<PendingAccelerationStructureBuild> pendingAccelerationStructureBuilds;
+            AccelerationStructureBufferRing accelerationStructureScratchRing;
+            AccelerationStructureBufferRing accelerationStructureInstanceRing;
         };
 
         bool RecordTopLevelAccelerationStructureBuild(
             const AccelerationStructureBuildDesc& desc,
             AccelerationStructureBuildMode mode);
+
+        /**
+         * @brief BLAS の Build・Update を記録する
+         *
+         * Update は source の直近の構築と幾何の形が同じときだけ記録する。source に構築の履歴が無ければ destination の Build に置き換える。
+         * 一時作業領域は枠の輪から取り、入力の頂点・インデックスと destination・source は枠の完了まで保つ。
+         */
+        bool RecordBottomLevelAccelerationStructureBuild(
+            const AccelerationStructureBuildDesc& desc,
+            AccelerationStructureBuildMode mode);
+
+        /**
+         * @brief 加速構造の構築の一時作業領域（GPU 専用）を今の枠の輪から切り出す
+         * @param size 要る大きさ（バイト）
+         * @param outSlice 切り出した範囲。デバイスアドレスは GetAccelerationStructureScratchAlignment() の倍数
+         * @return 作れない・アドレスが 0・大きさのあふれのとき false
+         */
+        bool AllocateAccelerationStructureScratch(uint64_t size, AccelerationStructureBufferSlice& outSlice);
+
+        /**
+         * @brief TLAS のインスタンスの表（CPU から書ける）を今の枠の輪から切り出し、data を書く
+         * @param data 書く中身
+         * @param size 書く大きさ（バイト）
+         * @param outSlice 切り出した範囲。デバイスアドレスは 16 バイト整列（Vulkan のインスタンスの配列の要件）
+         * @return 作れない・アドレスが 0・大きさのあふれのとき false
+         */
+        bool AllocateAccelerationStructureInstances(const void* data,
+                                                    uint64_t size,
+                                                    AccelerationStructureBufferSlice& outSlice);
+
+        /** @brief 一時作業領域のアドレスの整列（minAccelerationStructureScratchOffsetAlignment。最初の 1 回だけ引いて覚える） */
+        uint64_t GetAccelerationStructureScratchAlignment();
+
+        /** @brief 輪から整列した範囲を切り出す（足りなければ倍の容量で作り直す）。2 つの Allocate の共通の処理 */
+        bool AllocateFromAccelerationStructureRing(AccelerationStructureBufferRing& ring,
+                                                   uint64_t size,
+                                                   uint64_t alignment,
+                                                   uint64_t minimumCapacity,
+                                                   bool bCPUAccessible,
+                                                   const char* debugName,
+                                                   AccelerationStructureBufferSlice& outSlice);
+
+        /** @brief 枠の Reset で輪の使用量を先頭へ戻し、長く使わない輪のバッファを手放す */
+        static void RecycleAccelerationStructureRing(AccelerationStructureBufferRing& ring);
         vk::PipelineStageFlags ResolvePipelineStageFlags(ResourceState state) const;
         uint32_t GetLatestBuiltInstanceCount(const VulkanAccelerationStructure& resource) const;
+        /** @brief BLAS の直近の構築の形（今の枠の未確定の記録を新しい順に見て、無ければ資源の確定値）。空なら履歴なし */
+        const VariableArray<VulkanAccelerationStructure::BuiltGeometryShape>& GetLatestBuiltGeometryShapes(
+            const VulkanAccelerationStructure& resource) const;
         void CommitPendingAccelerationStructureBuilds(uint32_t frameSlotIndex);
 
         TSharedPtr<VulkanDevice> m_device;
@@ -718,6 +793,8 @@ namespace NorvesLib::RHI::Vulkan
 
         // フレームスロットのGPU処理が完了するまで一時リソースを保持する
         FixedArray<FrameResourceLease, MAX_COMMAND_BUFFERS> m_frameResourceLeases = {};
+        // 加速構造の一時作業領域の整列（0 は未取得）
+        uint64_t m_accelerationStructureScratchAlignment = 0;
 
         // ディスクリプタセット管理
         struct DescriptorSetInfo

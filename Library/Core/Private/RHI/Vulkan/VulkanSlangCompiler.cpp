@@ -1,8 +1,9 @@
 ﻿#include "VulkanSlangCompiler.h"
 #include "Logging/LogMacros.h"
+#include "Platform/PlatformFile.h"
 
-#include <fstream>
-#include <sstream>
+#include <cstring>
+#include <string>
 
 // Slang SDK が利用可能な場合のみインクルード
 #ifdef NORVES_HAS_SLANG
@@ -226,20 +227,16 @@ namespace NorvesLib::RHI::Vulkan
         ShaderCompileResult result;
 
         // ファイル読み込み
-        std::ifstream file(filePath.c_str(), std::ios::in);
-        if (!file.is_open())
+        VariableArray<uint8_t> bytes;
+        if (!Core::Platform::ReadFileBytes(filePath, bytes).bSuccess)
         {
             result.bSuccess = false;
-            result.ErrorMessage = "Failed to open Slang shader file: " + filePath;
+            result.ErrorMessage = "Slangシェーダーファイルを開けません: " + filePath;
             NORVES_LOG_ERROR("SlangCompiler", result.ErrorMessage.c_str());
             return result;
         }
 
-        std::stringstream ss;
-        ss << file.rdbuf();
-        file.close();
-
-        std::string rawSource = ss.str();
+        std::string rawSource(bytes.empty() ? "" : reinterpret_cast<const char*>(bytes.data()), bytes.size());
 
         // UTF-8 BOM をスキップ
         if (rawSource.size() >= 3 &&

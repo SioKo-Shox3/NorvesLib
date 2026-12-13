@@ -3,11 +3,14 @@
 #include "RHI/RHITypes.h"
 #include "RHI/DeviceCapabilities.h"
 #include "DrawCommand.h"
+#include "Rendering/ImpostorBatch.h"
+#include "Rendering/LayerImpostor.h"
 #include "Rendering/DebugDrawQueue.h"
 #include "Rendering/EnvironmentGpuParams.h"
 #include "Rendering/RenderResourceContexts.h"
 #include "Rendering/RenderGraph/RenderGraphDump.h"
 #include "Rendering/RTGIContract.h"
+#include "Rendering/CloudShadow.h"
 #include "Rendering/SkyOcclusion.h"
 #include "Rendering/WorldFieldTypes.h"
 #include "Rendering/VirtualShadowMapClipmap.h"
@@ -48,6 +51,11 @@ namespace NorvesLib::Core::Rendering
     struct PointShadowSnapshot;
     struct RayTracingSceneSnapshot;
     struct GrassFieldRenderData;
+#if NORVES_ENABLE_STATS
+    struct DebugOverlaySelection;
+    class DebugOverlayTextureNameBoard;
+    class DebugOverlayProblemLog;
+#endif
 
     struct RenderGraphDebugCapture
     {
@@ -591,6 +599,50 @@ namespace NorvesLib::Core::Rendering
         }
     };
 
+    /** @brief 雲の影のマスク（CloudShadowMaskPass が書く）を霧と照明へ渡す資源。無効・作れないフレームは bValid が偽。 */
+    struct CloudShadowRenderResources
+    {
+        CloudShadowParameters Parameters; // Sanitize 済み
+        RHI::TexturePtr MaskTexture; // R32_SFLOAT 256²。texel の列が雲の底の平面の X、行が Z
+        RHI::SamplerPtr Sampler; // 線形・端で止める
+        float CenterX = 0.0f;
+        float CenterZ = 0.0f;
+        float ExtentMeters = 0.0f;
+        Math::Vector3 SunDirection = Math::Vector3::Zero; // 太陽へ向かう向き（正規化済み）
+        float BottomAltitudeMeters = 0.0f;
+        bool bValid = false;
+
+        void Reset()
+        {
+            Parameters = CloudShadowParameters{};
+            MaskTexture.reset();
+            Sampler.reset();
+            CenterX = 0.0f;
+            CenterZ = 0.0f;
+            ExtentMeters = 0.0f;
+            SunDirection = Math::Vector3::Zero;
+            BottomAltitudeMeters = 0.0f;
+            bValid = false;
+        }
+
+        void Publish(const CloudShadowParameters& parameters,
+                     const RHI::TexturePtr& maskTexture,
+                     const RHI::SamplerPtr& sampler,
+                     float centerX, float centerZ, float extentMeters,
+                     const Math::Vector3& sunDirection, float bottomAltitudeMeters)
+        {
+            Parameters = parameters;
+            MaskTexture = maskTexture;
+            Sampler = sampler;
+            CenterX = centerX;
+            CenterZ = centerZ;
+            ExtentMeters = extentMeters;
+            SunDirection = sunDirection;
+            BottomAltitudeMeters = bottomAltitudeMeters;
+            bValid = true;
+        }
+    };
+
     /**
      * @brief 真上からの雨の遮蔽の深度マップを後続のパスへ渡す資源。
      *
@@ -678,6 +730,7 @@ namespace NorvesLib::Core::Rendering
         PhysicalLightingResources PhysicalLighting;
         SkyAtmosphereRenderResources SkyAtmosphere;
         SkyOcclusionRenderResources SkyOcclusion;
+        CloudShadowRenderResources CloudShadow;
         OverheadHeightMapResources OverheadHeightMap;
 
         // ========================================
@@ -793,6 +846,20 @@ namespace NorvesLib::Core::Rendering
         /** @brief デバッグライン頂点スナップショット（FramePacket::DebugLineVerticesを指す） */
         const Container::VariableArray<DebugLineVertex> *SnapshotDebugLineVertices = nullptr;
 
+#if NORVES_ENABLE_STATS
+        /** @brief このフレームの名前つきテクスチャのデバッグ表示の選択（FramePacket::DebugOverlay を指す。RenderThread 読み取り専用） */
+        const DebugOverlaySelection *DebugOverlay = nullptr;
+
+        /** @brief 描画のグラフの名前つきテクスチャの一覧を書く板（一覧を求められたフレームだけ非 null） */
+        DebugOverlayTextureNameBoard *DebugOverlayTextureNames = nullptr;
+
+        /** @brief 各ビューのデバッグ表示の報告を足す先（RenderingCoordinator のメンバを指す。null なら報告しない） */
+        DebugOverlayProblemLog *DebugOverlayResults = nullptr;
+#endif
+
+        /** @brief 深度を無視して重ねるデバッグの線の頂点のスナップショット（FramePacket::DebugOverlayLineVertices を指す） */
+        const Container::VariableArray<DebugLineVertex> *SnapshotDebugOverlayLineVertices = nullptr;
+
         /** @brief 草・低木の株の束と風のスナップショット（FramePacket::Scene.Foliage を指す） */
         const FoliageScene *SnapshotFoliage = nullptr;
 
@@ -838,8 +905,23 @@ namespace NorvesLib::Core::Rendering
 
         const Container::VariableArray<MeshProxy>* SnapshotMeshProxies = nullptr;
 
-        /** @brief FramePacket::InstanceData（InstanceDataBuffer へ上げた値の CPU 側。DrawCommand のインスタンスの範囲が指す） */
+        /** @brief FramePacket::InstanceData（DrawCommand とインポスターの束が参照する CPU 側の値） */
         const Container::VariableArray<GPUSceneInstanceData>* SnapshotInstanceData = nullptr;
+
+#if NORVES_ENABLE_STATS
+        /** @brief 開発ビルドの撮影用 AOV が使う ObjectId 配列。添字は SnapshotInstanceData と同じ FirstInstance + i。 */
+        const Container::VariableArray<uint64_t>* SnapshotInstanceObjectIds = nullptr;
+#endif
+
+        /** @brief FramePacket が所有するインポスターの束 */
+        const Container::VariableArray<ImpostorBatch>* SnapshotImpostorBatches = nullptr;
+
+        /// FramePacket が所有する太陽の影の投影物とアトラス。
+        const Container::VariableArray<ImpostorShadowCaster>* SnapshotImpostorShadowCasters = nullptr;
+        const Container::VariableArray<ImpostorShadowAtlas>* SnapshotImpostorShadowAtlases = nullptr;
+
+        /** @brief 互換経路で使う主ビューのインポスターの束の範囲 */
+        CommandRange SnapshotImpostorBatchRange;
 
         /** @brief FramePacket::Scene.SkinnedMeshProxies のanimated boundsスナップショット */
         const Container::VariableArray<SkinnedMeshProxy>* SnapshotSkinnedMeshProxies = nullptr;
@@ -917,8 +999,11 @@ namespace NorvesLib::Core::Rendering
         const CameraProxy *GetPreviousCamera() const
         {
             const CameraProxy *activeCamera = GetActiveCamera();
+            // カメラの切り替えやカットをまたいで前のカメラを返さない（Docs/Architecture/CameraDiscontinuity.md）。
             return activeCamera && PreviousMainCamera &&
-                           activeCamera->CameraId == PreviousMainCamera->CameraId
+                           activeCamera->CameraId == PreviousMainCamera->CameraId &&
+                           activeCamera->SourceCameraId == PreviousMainCamera->SourceCameraId &&
+                           activeCamera->CutSerial == PreviousMainCamera->CutSerial
                        ? PreviousMainCamera
                        : nullptr;
         }
@@ -936,6 +1021,25 @@ namespace NorvesLib::Core::Rendering
         DrawCommandView GetActiveTransparentCommands() const
         {
             return CurrentViewport ? CurrentTransparentCommands : SnapshotTransparentCommands;
+        }
+
+        /** @brief 現在のビューに属するインポスターの束を取得する */
+        Container::Span<const ImpostorBatch> GetActiveImpostorBatches() const
+        {
+            if (!SnapshotImpostorBatches)
+            {
+                return {};
+            }
+
+            const CommandRange &range = CurrentViewport ? CurrentViewport->ImpostorBatchRange
+                                                        : SnapshotImpostorBatchRange;
+            const auto &batches = *SnapshotImpostorBatches;
+            if (range.Count == 0 || range.First > batches.size() ||
+                range.Count > batches.size() - range.First)
+            {
+                return {};
+            }
+            return {batches.data() + range.First, range.Count};
         }
 
         DebugViewMode GetActiveDebugMode() const

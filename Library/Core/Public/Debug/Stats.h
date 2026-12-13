@@ -5,7 +5,7 @@
 #include "Thread/Atomic.h"
 #include "Thread/Mutex.h"
 #include <chrono>
-#include <fstream>
+#include <cstdio>
 
 /**
  * @file Stats.h
@@ -164,6 +164,10 @@ namespace NorvesLib::Debug
         uint64_t FrameNumber = 0;
         float DeltaTime = 0.0f;
         float FPS = 0.0f;
+#if NORVES_ENABLE_STATS
+        // 固定ステップの取りこぼしの累計。SetFixedStepDroppedStepsTotal で書き、UpdateRenderingStats では値を保つ。
+        uint64_t FixedStepDroppedStepsTotal = 0;
+#endif
 
         // 描画統計
         uint32_t DrawCalls = 0;
@@ -193,6 +197,9 @@ namespace NorvesLib::Debug
             FrameNumber = 0;
             DeltaTime = 0.0f;
             FPS = 0.0f;
+#if NORVES_ENABLE_STATS
+            FixedStepDroppedStepsTotal = 0;
+#endif
             DrawCalls = 0;
             TrianglesRendered = 0;
             VisibleObjects = 0;
@@ -251,7 +258,13 @@ namespace NorvesLib::Debug
     {
     public:
         StatsManager() = default;
-        ~StatsManager() = default;
+        ~StatsManager()
+        {
+            if (m_TraceFile != nullptr)
+            {
+                std::fclose(m_TraceFile);
+            }
+        }
 
         // コピー禁止
         StatsManager(const StatsManager&) = delete;
@@ -311,6 +324,8 @@ namespace NorvesLib::Debug
          */
         void RecordGPUScope(uint64_t frameNumber, const char* name, float durationMs);
         void SetGameThreadTimeMs(float timeMs);
+        /// 固定ステップの取りこぼしの累計を書き込む。ゲームスレッドから呼ぶ。
+        void SetFixedStepDroppedStepsTotal(uint64_t total);
         void SetRenderPrepareTimeMs(float timeMs);
         void SetRenderThreadTimeMs(float timeMs);
         void SetRenderFrameTimeMs(float timeMs);
@@ -342,7 +357,7 @@ namespace NorvesLib::Debug
         RenderingStats m_RenderingStats;
         MemoryStats m_MemoryStats;
         String m_TraceOutputPath = String("NorvesLib.trace.csv");
-        std::ofstream m_TraceFile;
+        std::FILE* m_TraceFile = nullptr;
     };
 
 } // namespace NorvesLib::Debug

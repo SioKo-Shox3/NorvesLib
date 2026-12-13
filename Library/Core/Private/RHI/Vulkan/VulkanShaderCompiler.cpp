@@ -1,9 +1,11 @@
 ﻿#include "VulkanShaderCompiler.h"
 #include "Logging/LogMacros.h"
+#include "Platform/PlatformFile.h"
 
 #include <shaderc/shaderc.hpp>
-#include <fstream>
-#include <sstream>
+
+#include <cstring>
+#include <string>
 
 namespace NorvesLib::RHI::Vulkan
 {
@@ -142,20 +144,16 @@ namespace NorvesLib::RHI::Vulkan
         ShaderCompileResult result;
 
         // ファイル読み込み
-        std::ifstream file(filePath.c_str(), std::ios::in);
-        if (!file.is_open())
+        VariableArray<uint8_t> bytes;
+        if (!Core::Platform::ReadFileBytes(filePath, bytes).bSuccess)
         {
             result.bSuccess = false;
-            result.ErrorMessage = "Failed to open shader file: " + filePath;
-            NORVES_LOG_ERROR("ShaderCompiler", ("Failed to open shader file: " + filePath).c_str());
+            result.ErrorMessage = "シェーダーファイルを開けません: " + filePath;
+            NORVES_LOG_ERROR("ShaderCompiler", result.ErrorMessage.c_str());
             return result;
         }
 
-        std::stringstream ss;
-        ss << file.rdbuf();
-        file.close();
-
-        std::string rawSource = ss.str();
+        std::string rawSource(bytes.empty() ? "" : reinterpret_cast<const char*>(bytes.data()), bytes.size());
 
         // UTF-8 BOM (0xEF 0xBB 0xBF) をスキップ
         if (rawSource.size() >= 3 &&

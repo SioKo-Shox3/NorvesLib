@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "Container/String.h"
+#include "Text/IdentityPool.h"
 
 namespace NorvesLib::Core::GameMode
 {
@@ -14,6 +15,9 @@ namespace NorvesLib::Core::GameMode
     struct GameModeParams
     {
         Container::String ModelPath;
+
+        /// CutsceneMode で再生するカットシーンの ID。実行時に名前の文字列から作ること（読み込みで名前を引くため）。
+        NorvesLib::Core::Identity CutsceneId;
     };
 
 } // namespace NorvesLib::Core::GameMode

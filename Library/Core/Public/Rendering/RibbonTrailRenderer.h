@@ -2,6 +2,7 @@
 
 #include "Rendering/HeightFogGpuParams.h"
 #include "Rendering/RibbonTrailTypes.h"
+#include "Rendering/VolumetricFog.h"
 #include "RHI/IDescriptorSet.h"
 #include "RHI/RHITypes.h"
 
@@ -16,12 +17,13 @@ namespace NorvesLib::Core::Rendering
     class FrameResourceLane;
     class ShaderManager;
 
-    /** @brief 帯に掛ける高さフォグ。値は BuildHeightFogGpuParams、空の放射輝度 LUT は体積の霧と同じもの。 */
+    /** @brief 帯に掛ける高さフォグと局所霧。空の放射輝度 LUT は体積の霧と同じもの。 */
     struct RibbonTrailHeightFog
     {
         GPUHeightFogParams Params{};        // 全部 0 なら霧を掛けない
         RHI::TexturePtr SkyRadiance;        // 空の放射輝度 LUT（無ければ黒の 1×1 を結ぶ）
         RHI::SamplerPtr SkyRadianceSampler; // LUT の標本化器（無ければ自前のものを使う）
+        GPULocalFogParams LocalFog{};      // 局所霧（全部 0 なら掛けない）
     };
 
     /** @brief フレームの頂点を借りて、ワールド座標の帯を三角形ストリップとして描く。 */
@@ -45,7 +47,7 @@ namespace NorvesLib::Core::Rendering
          * @brief 開始済みのレンダーパスへ帯を記録する。ビューポートとシザーは呼び出し側で設定する。
          * @param view CopyShaderView が出力する 16 要素の行列。
          * @param projection CopyShaderProjection が出力する 16 要素の行列。
-         * @param heightFog 高さフォグの定数と空の放射輝度 LUT。無ければ霧を掛けない。
+         * @param heightFog 高さフォグと局所霧の定数、空の放射輝度 LUT。無ければ霧を掛けない。
          * 空の帯は確保も束縛も行わず成功する。頂点・定数・記述子は frameResources から借りる。
          */
         bool Record(RHI::ICommandList* commandList, FrameResourceLane* frameResources,

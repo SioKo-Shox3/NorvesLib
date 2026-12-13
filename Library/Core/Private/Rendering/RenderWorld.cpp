@@ -1,5 +1,6 @@
 ﻿#include "Rendering/RenderWorld.h"
 #include "RenderWorldAssetFlushPolicy.h"
+#include "Rendering/AovExport.h"
 #include "Rendering/RenderResourceContexts.h"
 #include "Rendering/SceneView.h"
 #include "Rendering/Viewport.h"
@@ -166,6 +167,9 @@ namespace NorvesLib::Core::Rendering
 
         // RenderingCoordinatorの終了（RHIリソース解放を含む）
         m_RenderingCoordinator.Shutdown();
+#if NORVES_ENABLE_STATS
+        m_AovObjectNamesByFrame.clear();
+#endif
 
         // デバイス参照の解放（Engine層がRHI終了を管理）
         m_Device.reset();
@@ -312,6 +316,9 @@ namespace NorvesLib::Core::Rendering
 
     void RenderWorld::SetMainCamera(const CameraProxy &camera)
     {
+#if NORVES_BUILD_DEVELOPMENT
+        ++m_MainCameraWriteCount;
+#endif
         m_RenderingCoordinator.SetMainCamera(camera);
     }
 
@@ -375,6 +382,21 @@ namespace NorvesLib::Core::Rendering
         m_RenderingCoordinator.UnregisterSkyOccluder(handle);
     }
 
+    LocalFogVolumeHandle RenderWorld::RegisterLocalFogVolume(const LocalFogVolumeProxy& proxy)
+    {
+        return m_RenderingCoordinator.RegisterLocalFogVolume(proxy);
+    }
+
+    void RenderWorld::UpdateLocalFogVolume(LocalFogVolumeHandle handle, const LocalFogVolumeProxy& proxy)
+    {
+        m_RenderingCoordinator.UpdateLocalFogVolume(handle, proxy);
+    }
+
+    void RenderWorld::UnregisterLocalFogVolume(LocalFogVolumeHandle handle)
+    {
+        m_RenderingCoordinator.UnregisterLocalFogVolume(handle);
+    }
+
     void RenderWorld::SetStaticEnvironmentIntensityScale(float scale)
     {
         m_RenderingCoordinator.SetStaticEnvironmentIntensityScale(scale);
@@ -413,6 +435,11 @@ namespace NorvesLib::Core::Rendering
     void RenderWorld::SetCloudLayer(const CloudLayerParameters& parameters)
     {
         m_RenderingCoordinator.SetCloudLayer(parameters);
+    }
+
+    void RenderWorld::SetCloudShadow(const CloudShadowParameters& parameters)
+    {
+        m_RenderingCoordinator.SetCloudShadow(parameters);
     }
 
     void RenderWorld::SetFoliageSource(FoliageSourceSlot slot, const FoliageScene& foliage)
@@ -498,6 +525,20 @@ namespace NorvesLib::Core::Rendering
 
         // パケットを確定（Writing→Ready）して返す
         FramePacket *packet = m_RenderingCoordinator.EndFrame();
+
+#if NORVES_ENABLE_STATS
+        // 同じ要求が複数のパケットに載るため、確定したパケットごとに名前を写す。
+        if (packet && packet->CaptureRequest.IsValid() && packet->CaptureRequest.bIncludeAov)
+        {
+            constexpr size_t MaxAovObjectNameFrames = 8;
+            if (m_AovObjectNamesByFrame.size() >= MaxAovObjectNameFrames)
+            {
+                m_AovObjectNamesByFrame.erase(m_AovObjectNamesByFrame.begin());
+            }
+            m_AovObjectNamesByFrame.push_back({
+                packet->CaptureRequest.RequestId, packet->FrameNumber, BuildAovObjectNameSnapshot()});
+        }
+#endif
 
         if (m_bMultiThreadedRendering && m_RenderThread.IsRunning())
         {
@@ -598,7 +639,27 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        return m_RenderingCoordinator.TryConsumeCapturedFrame(outFrame);
+        if (!m_RenderingCoordinator.TryConsumeCapturedFrame(outFrame))
+        {
+            return false;
+        }
+
+#if NORVES_ENABLE_STATS
+        // 要求 ID は受付順に増えるため、受け取った要求以前の記録は表の先頭に並ぶ。
+        const auto first = m_AovObjectNamesByFrame.begin();
+        const auto end = m_AovObjectNamesByFrame.end();
+        auto firstNewer = first;
+        for (; firstNewer != end && firstNewer->RequestId <= outFrame.RequestId; ++firstNewer)
+        {
+            if (outFrame.Aov.bValid && firstNewer->RequestId == outFrame.RequestId &&
+                firstNewer->FrameNumber == outFrame.FrameNumber)
+            {
+                ApplyAovObjectNameSnapshot(*firstNewer->Snapshot, outFrame.Aov.Camera);
+            }
+        }
+        m_AovObjectNamesByFrame.erase(first, firstNewer);
+#endif
+        return true;
     }
 
     bool RenderWorld::TryConsumeCompletedGPUTimings(

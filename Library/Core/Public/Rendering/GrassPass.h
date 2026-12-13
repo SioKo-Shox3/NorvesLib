@@ -49,6 +49,9 @@ namespace NorvesLib::Core::Rendering
         // 両方を指定したときだけ使い、どちらかが null なら両方とも中立画像に置き換える。
         RHI::TexturePtr DrynessNear;
         RHI::TexturePtr DrynessFar;
+        // タイルごとの高さ（float）。空なら束縛 10 に Tiles を結ぶ。
+        // 高さ場の印があるタイルを渡す場合だけ、高さの配列が必要。
+        GrassGenerateBufferRange TileHeights;
     };
 
     /** @brief ブレードの生成と、LOD ごとの間接引数を記録する GPU の補助。 */
@@ -190,6 +193,7 @@ namespace NorvesLib::Core::Rendering
         GrassTileSelector m_TileSelector;
         GrassGenerateSettings m_Settings;
         Container::VariableArray<GrassTileInfo> m_SelectedTiles;
+        Container::VariableArray<float> m_TileHeights;
         RHI::TexturePtr m_DummyHiZ;
         RHI::SamplerPtr m_Sampler;
         const MegaGeometryPass* m_MegaGeometryPass = nullptr;
@@ -203,7 +207,15 @@ namespace NorvesLib::Core::Rendering
         WorldFieldDrynessSampleConstants m_DrynessConstants;
         bool m_bHasGrass = false;
 #if NORVES_BUILD_DEVELOPMENT
+        enum class GroundMode
+        {
+            Unknown,
+            Flat,
+            Terrain,
+        };
+
         uint32_t m_LastLoggedTileCount = UINT32_MAX;
+        GroundMode m_LastLoggedGroundMode = GroundMode::Unknown;
 #endif
     };
 } // namespace NorvesLib::Core::Rendering

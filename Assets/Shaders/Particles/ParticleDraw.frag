@@ -2,13 +2,16 @@
 #extension GL_GOOGLE_include_directive : require
 #include "Particles/ParticleDraw.glsl"
 
-// GPU の粒に手続きの形・深度フェード・環境光・高さ霧を適用して色または被覆率を出力する。
+// GPU の粒に手続きの形・深度フェード・環境光・高さ霧・局所霧を適用して色または被覆率を出力する。
 layout(location = 0) in vec2 vQuadUV;
 layout(location = 1) in vec4 vColor;
 layout(location = 2) in vec3 vWorldPos;
 layout(location = 3) flat in uint vEmitterIndex;
 layout(location = 4) flat in uint vOrientation;
 layout(location = 5) in float vStreakAspect;
+layout(location = 6) flat in float vFlipbookPhase;
+layout(location = 7) flat in float vFlipbookSeed;
+layout(location = 8) flat in uint vParticleSerial;
 layout(location = 0) out vec4 outColor;
 
 // 前向き描画の拡散 IBL と同じ経緯度写像を使う。
@@ -25,7 +28,35 @@ void main()
     GpuEmitterParams e = drawEmitters.emitters[vEmitterIndex];
 
     float shape;
-    if (vOrientation == 1u)
+    if (e.plateSides >= 3u && e.plateSides <= 8u)
+    {
+        float distanceToEdge = GpuParticlePlateDistance(e, vParticleSerial, vQuadUV);
+        // 四角形の境界からはみ出さないよう、輪郭の内側の約１画素だけを滑らかにする。
+        float edgeWidth = max(fwidth(distanceToEdge), 1.0e-6);
+        shape = 1.0 - smoothstep(-edgeWidth, 0.0, distanceToEdge);
+        if (shape <= 0.0)
+        {
+            discard;
+        }
+    }
+    else if (vFlipbookPhase >= 0.0)
+    {
+        float r = length(vQuadUV);
+        if (r > 1.0)
+        {
+            discard;
+        }
+        float a = r > 0.0 ? atan(vQuadUV.y, vQuadUV.x) : 0.0;
+        float f = vFlipbookPhase;
+        // 広がる王冠の輪と初期の水の塊を重ねる。半径・幅・突起・減衰の値は仮。
+        float radius = mix(0.2, 0.85, sqrt(f));
+        float width = mix(0.30, 0.06, f);
+        radius *= 1.0 + 0.18 * (1.0 - f) * (0.5 + 0.5 * cos(a * 8.0 + vFlipbookSeed * 6.28));
+        float ring = 1.0 - smoothstep(0.0, width, abs(r - radius));
+        float core = (1.0 - f) * (1.0 - f) * (1.0 - smoothstep(0.0, 0.3, r));
+        shape = max(ring, core) * (1.0 - 0.7 * f);
+    }
+    else if (vOrientation == 1u)
     {
         // 筋は幅を半径とするカプセルにし、中心線からの距離で薄くする。
         float s = vQuadUV.y * vStreakAspect;
@@ -71,7 +102,22 @@ void main()
     float nearFade = e.boxHalfExtentsNearFadeDistance.w;
     float nearWeight = nearFade > 0.0 ?
         clamp((partLin - drawConstants.nearFarParams.x) / nearFade, 0.0, 1.0) : 1.0;
-    float alpha = vColor.a * shape * soft * nearWeight;
+    float edgeWeight = 1.0;
+    uint flags = e.poolCapacitySeedFlags.w;
+    if ((flags & kGpuEmitterFlagShape) != 0u &&
+        ((flags >> kGpuEmitterShapeShift) & kGpuEmitterShapeMask) == 4u &&
+        (flags & kGpuEmitterFlagWrapInCameraBox) != 0u)
+    {
+        // 箱の半径の 15% の帯で縁へ向けて薄める。巻き戻りで筋が縁に急に現れ・消えるのを隠す。値は仮。
+        const float kCameraBoxEdgeFadeFraction = 0.15;
+        vec3 halfSize = e.boxHalfExtentsNearFadeDistance.xyz;
+        vec3 cameraPosition = drawConstants.cameraPositionPreExposure.xyz;
+        vec3 distanceToEdge = halfSize - abs(vWorldPos - cameraPosition);
+        vec3 band = max(halfSize * kCameraBoxEdgeFadeFraction, vec3(1e-4));
+        vec3 w = clamp(distanceToEdge / band, 0.0, 1.0);
+        edgeWeight = min(min(w.x, w.y), w.z);
+    }
+    float alpha = vColor.a * shape * soft * nearWeight * edgeWeight;
     if (alpha <= 1.0 / 1024.0)
     {
         discard;
@@ -107,16 +153,20 @@ void main()
     rgb *= drawConstants.cameraPositionPreExposure.w;
 
     HeightFogForwardResult fog = EvaluateHeightFogForward(drawConstants.heightFog, heightFogSkyTexture, vWorldPos);
+    LocalFogForwardResult localFog = EvaluateLocalFogForward(
+        drawConstants.localFog, drawConstants.heightFog, heightFogSkyTexture, vWorldPos);
     float k = clamp(e.fogInfluence, 0.0, 1.0);
     fog.Transmittance = mix(1.0, fog.Transmittance, k);
     fog.Radiance *= k;
+    localFog.Transmittance = mix(1.0, localFog.Transmittance, k);
+    localFog.Radiance *= k;
 
     if (GpuParticleBlend(e) == 0u)
     {
-        outColor = ApplyHeightFogPremultiplied(vec4(rgb * alpha, alpha), fog);
+        outColor = ApplyLocalFogPremultiplied(ApplyHeightFogPremultiplied(vec4(rgb * alpha, alpha), fog), localFog);
     }
     else
     {
-        outColor = ApplyHeightFogAdditive(vec4(rgb * alpha, 0.0), fog);
+        outColor = ApplyLocalFogAdditive(ApplyHeightFogAdditive(vec4(rgb * alpha, 0.0), fog), localFog);
     }
 }

@@ -2,10 +2,10 @@
 
 #include "Container/Containers.h"
 #include "Logging/LogMacros.h"
+#include "Platform/PlatformFile.h"
 #include <cstdint>
 #include <cstring>
 #include <cmath>
-#include <fstream>
 
 namespace NorvesLib::Core::Rendering
 {
@@ -52,46 +52,45 @@ namespace NorvesLib::Core::Rendering
          */
         bool LoadFromFile(const Container::String &filePath)
         {
-            std::ifstream file(filePath.c_str(), std::ios::binary | std::ios::ate);
-            if (!file.is_open())
+            Container::VariableArray<uint8_t> bytes;
+            if (!Platform::ReadFileBytes(filePath, bytes).bSuccess)
             {
-                NORVES_LOG_ERROR("NeuralBRDFData", "Failed to open file: %s", filePath.c_str());
+                NORVES_LOG_ERROR("NeuralBRDFData", "ファイルを開けません: %s", filePath.c_str());
                 return false;
             }
 
-            size_t fileSize = static_cast<size_t>(file.tellg());
-            file.seekg(0, std::ios::beg);
+            const size_t fileSize = bytes.size();
 
             if (fileSize < 32)
             {
-                NORVES_LOG_ERROR("NeuralBRDFData", "File too small: %zu bytes", fileSize);
+                NORVES_LOG_ERROR("NeuralBRDFData", "ファイルが短すぎます: %zu バイト", fileSize);
                 return false;
             }
 
             // ========================================
             // ヘッダー読み込み
             // ========================================
-            uint32_t magic = 0;
-            file.read(reinterpret_cast<char *>(&magic), 4);
+            size_t readOffset = 0;
+            const auto readHeaderField = [&bytes, &readOffset]()
+            {
+                uint32_t value = 0;
+                std::memcpy(&value, bytes.data() + readOffset, sizeof(value));
+                readOffset += sizeof(value);
+                return value;
+            };
+            const uint32_t magic = readHeaderField();
             if (magic != 0xA1C0DE01)
             {
-                NORVES_LOG_ERROR("NeuralBRDFData", "Invalid magic number: 0x%08X", magic);
+                NORVES_LOG_ERROR("NeuralBRDFData", "マジックナンバーが無効です: 0x%08X", magic);
                 return false;
             }
 
-            uint32_t numHiddenLayers = 0;
-            uint32_t inputNeurons = 0;
-            uint32_t hiddenNeurons = 0;
-            uint32_t outputNeurons = 0;
-            uint32_t weightPrecision = 0;
-            uint32_t biasPrecision = 0;
-
-            file.read(reinterpret_cast<char *>(&numHiddenLayers), 4);
-            file.read(reinterpret_cast<char *>(&inputNeurons), 4);
-            file.read(reinterpret_cast<char *>(&hiddenNeurons), 4);
-            file.read(reinterpret_cast<char *>(&outputNeurons), 4);
-            file.read(reinterpret_cast<char *>(&weightPrecision), 4);
-            file.read(reinterpret_cast<char *>(&biasPrecision), 4);
+            const uint32_t numHiddenLayers = readHeaderField();
+            const uint32_t inputNeurons = readHeaderField();
+            const uint32_t hiddenNeurons = readHeaderField();
+            const uint32_t outputNeurons = readHeaderField();
+            const uint32_t weightPrecision = readHeaderField();
+            [[maybe_unused]] const uint32_t biasPrecision = readHeaderField();
 
             m_NumInputFeatures = 5; // Disney BRDF: NdotL, NdotV, NdotH, LdotH, roughness
             m_NumFrequencies = inputNeurons / (m_NumInputFeatures * 2);
@@ -102,7 +101,7 @@ namespace NorvesLib::Core::Rendering
             m_NumTotalLayers = numHiddenLayers + 1;
 
             NORVES_LOG_INFO("NeuralBRDFData",
-                            "Architecture: %u hidden layers, %u→%u→%u neurons, FP%s weights",
+                            "ネットワーク構成: 隠れ層 %u 層、ニューロン数 %u→%u→%u、重み FP%s",
                             numHiddenLayers, inputNeurons, hiddenNeurons, outputNeurons,
                             (weightPrecision == 0) ? "16" : "32");
 
@@ -136,21 +135,16 @@ namespace NorvesLib::Core::Rendering
             // ========================================
             if (fileSize < expectedDataSize)
             {
-                NORVES_LOG_ERROR("NeuralBRDFData", "File too small for weight data: need %zu, have %zu",
+                NORVES_LOG_ERROR("NeuralBRDFData", "重みデータが不足しています: 必要 %zu バイト、ファイル %zu バイト",
                                  expectedDataSize, fileSize);
                 return false;
             }
 
-            size_t dataOffset = fileSize - expectedDataSize;
-            file.seekg(static_cast<std::streampos>(dataOffset), std::ios::beg);
-
             Container::VariableArray<uint16_t> fp16Data(fp16ElementCount);
-            file.read(reinterpret_cast<char *>(fp16Data.data()), expectedDataSize);
-
-            if (!file.good())
+            if (expectedDataSize != 0)
             {
-                NORVES_LOG_ERROR("NeuralBRDFData", "Failed to read weight data");
-                return false;
+                const size_t dataOffset = fileSize - expectedDataSize;
+                std::memcpy(fp16Data.data(), bytes.data() + dataOffset, expectedDataSize);
             }
 
             // ========================================
@@ -165,7 +159,7 @@ namespace NorvesLib::Core::Rendering
             m_bLoaded = true;
 
             NORVES_LOG_INFO("NeuralBRDFData",
-                            "Loaded: %zu parameters (%zu bytes FP32), %u layers",
+                            "読み込み完了: パラメータ %zu 個（FP32 で %zu バイト）、%u 層",
                             fp16ElementCount, m_WeightsFP32.size() * sizeof(float),
                             m_NumTotalLayers);
 

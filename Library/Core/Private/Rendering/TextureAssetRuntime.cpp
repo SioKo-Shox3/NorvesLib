@@ -1,6 +1,7 @@
 ﻿#include "Rendering/TextureAssetRuntime.h"
 
 #include "Asset/AssetSystem.h"
+#include "Engine/Engine.h"
 #include "Rendering/CookedTextureUpload.h"
 #include "Rendering/GpuResourceStore.h"
 #include "Rendering/TextureAsyncLoadQueue.h"
@@ -13,6 +14,7 @@
 #include "RHI/IDevice.h"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <utility>
 
@@ -30,6 +32,31 @@ namespace NorvesLib::Core::Rendering
         double LoadProfileElapsedMs(LoadProfileClock::time_point startTime)
         {
             return std::chrono::duration<double, std::milli>(LoadProfileClock::now() - startTime).count();
+        }
+
+        uint32_t GetPixelTextureBytesPerPixel(TextureCreateInfo::Format format)
+        {
+            using Format = TextureCreateInfo::Format;
+            switch (format)
+            {
+            case Format::R8_UNORM:
+                return 1;
+            case Format::RG8_UNORM:
+            case Format::R16_UNORM:
+                return 2;
+            case Format::RGBA8_UNORM:
+            case Format::RGBA8_SRGB:
+            case Format::R10G10B10A2_UNORM:
+            case Format::R11G11B10_FLOAT:
+            case Format::R16G16_UNORM:
+                return 4;
+            case Format::RGBA16_FLOAT:
+                return 8;
+            case Format::RGBA32_FLOAT:
+                return 16;
+            default:
+                return 0;
+            }
         }
 
         const char *NormalizeProfileRole(const char *role, const char *fallback)
@@ -239,6 +266,7 @@ namespace NorvesLib::Core::Rendering
         bool bSuccess = handle.IsValid() &&
                         uploadResult.bTextureFound &&
                         uploadResult.bUploadAttempted &&
+                        uploadResult.bUploadSucceeded &&
                         uploadResult.bMipgenSuccess;
         NORVES_LOG_INFO("AssetLoadProfile",
                         "stage=texture_create_upload role=%s debug_name=\"%s\" data_size=%zu mip_levels=%u texture_create_ms=%.3f upload_ms=%.3f mipgen_ms=%.3f success=%d",
@@ -250,6 +278,13 @@ namespace NorvesLib::Core::Rendering
                         uploadResult.UploadMs,
                         uploadResult.MipgenMs,
                         bSuccess ? 1 : 0);
+
+        // 全ミップの転送に失敗したテクスチャは描画に使わせない。
+        if (uploadResult.bUploadAttempted && !uploadResult.bUploadSucceeded)
+        {
+            return TextureHandle::Invalid();
+        }
+
         registration.bReturned = true;
         return handle;
     }
@@ -430,6 +465,10 @@ namespace NorvesLib::Core::Rendering
 
         auto payload = prepared.Payload;
         auto uploadStartTime = LoadProfileNow();
+        if (Engine::GEngine)
+        {
+            Engine::GEngine->NoteGpuUploadAsset(prepared.RequestPath.c_str());
+        }
         CookedTextureUploadResult uploadResult = CreateAndUploadCookedTexture(
             m_pDevice,
             payload->Texture,
@@ -572,6 +611,10 @@ namespace NorvesLib::Core::Rendering
         auto uploadCpuTexture = [this, &cacheTextureIfCurrent](const TextureAssetLoadPlan &loadPlan,
                                                                TextureAssetCpuLoadResult &loadResult)
         {
+            if (Engine::GEngine)
+            {
+                Engine::GEngine->NoteGpuUploadAsset(loadPlan.RequestPath.c_str());
+            }
             TextureHandle handle = CreateTexture(
                 loadResult.CreateInfo,
                 loadResult.GetPixelData(),
@@ -597,6 +640,10 @@ namespace NorvesLib::Core::Rendering
         }
 
         auto uploadStartTime = LoadProfileNow();
+        if (Engine::GEngine)
+        {
+            Engine::GEngine->NoteGpuUploadAsset(plan.RequestPath.c_str());
+        }
         CookedTextureUploadResult uploadResult = CreateAndUploadCookedTexture(
             m_pDevice,
             loadResult.CookedTexture->Texture,
@@ -738,6 +785,186 @@ namespace NorvesLib::Core::Rendering
         return requestId;
     }
 
+    uint32_t TextureAssetRuntime::CreateTextureAsyncFromPixels(
+        const TextureCreateInfo &createInfo,
+        Container::VariableArray<uint8_t> pixels,
+        NorvesLib::Core::Delegate<void, TextureHandle> onReady)
+    {
+        const auto reject = [&](const char *reason) -> uint32_t
+        {
+            NORVES_LOG_WARNING("TextureResources", "画素要求を拒否しました（%s）: %s", createInfo.DebugName.c_str(), reason);
+            return 0;
+        };
+
+        if (createInfo.Width == 0 || createInfo.Height == 0 || createInfo.Depth != 1 || createInfo.ArraySize != 1)
+        {
+            return reject("幅・高さは正の値、深さと配列の要素数は 1 が必要です");
+        }
+        if (createInfo.Type != TextureType::Texture2D)
+        {
+            return reject("2D のテクスチャだけに対応しています");
+        }
+        if (createInfo.bRenderTarget || createInfo.bDepthStencil)
+        {
+            return reject("レンダーターゲットと深度ステンシルには対応していません");
+        }
+        if (createInfo.bSparse || createInfo.MipLevels == 0 || createInfo.bInitialDataHasAllMips)
+        {
+            return reject("部分常駐と全ミップ同梱には対応していません。ミップ数は 1 以上が必要です");
+        }
+        if (createInfo.MipLevels > static_cast<uint32_t>(std::bit_width(std::max(createInfo.Width, createInfo.Height))))
+        {
+            return reject("ミップ数が画像の寸法から作れる段数を超えています");
+        }
+
+        const uint32_t bytesPerPixel = GetPixelTextureBytesPerPixel(createInfo.PixelFormat);
+        if (bytesPerPixel == 0)
+        {
+            return reject("非圧縮の色形式が必要です");
+        }
+        const uint64_t rowPitch = static_cast<uint64_t>(createInfo.Width) * bytesPerPixel;
+        if (rowPitch > UINT32_MAX)
+        {
+            return reject("1 行のバイト数が uint32_t の上限を超えています");
+        }
+        const uint64_t slicePitch = rowPitch * createInfo.Height;
+        if (slicePitch > UINT32_MAX)
+        {
+            return reject("画像 1 枚のバイト数が uint32_t の上限を超えています");
+        }
+        if (pixels.size() != slicePitch)
+        {
+            return reject("画素列の長さがミップ 0 の画像 1 枚のバイト数と一致しません");
+        }
+
+        Thread::ScopedLock assetLock(m_TextureAssetMutex);
+        if (!IsAcceptingAsyncTextureRequestsLocked())
+        {
+            return reject("非同期テクスチャ要求の受付が閉じています");
+        }
+
+        Thread::ScopedLock pixelLock(m_PixelTextureMutex);
+        const uint32_t requestId = m_NextPixelTextureRequestId;
+        m_PendingPixelTextures.emplace_back(requestId, createInfo, std::move(pixels), std::move(onReady));
+        if (++m_NextPixelTextureRequestId == 0)
+        {
+            m_NextPixelTextureRequestId = 1;
+        }
+        return requestId;
+    }
+
+    bool TextureAssetRuntime::IsAcceptingAsyncTextureRequests() const
+    {
+        Thread::ScopedLock assetLock(m_TextureAssetMutex);
+        return IsAcceptingAsyncTextureRequestsLocked();
+    }
+
+    bool TextureAssetRuntime::IsAcceptingAsyncTextureRequestsLocked() const
+    {
+        return IsBound() && m_bAcceptingAsyncLoads && !m_bTerminallyQuiesced;
+    }
+
+    uint64_t TextureAssetRuntime::GetAsyncTextureCancelSerial() const
+    {
+        return m_AsyncTextureCancelSerial.Load(std::memory_order_acquire);
+    }
+
+    uint32_t TextureAssetRuntime::FlushPendingPixelTextures()
+    {
+        // 資源消去は、切り離した要求の呼び戻しとその破棄が済むまで待つ。
+        struct PixelTextureBatch
+        {
+            TextureAssetRuntime &Runtime;
+            Container::VariableArray<PendingPixelTexture> Requests;
+
+            ~PixelTextureBatch()
+            {
+                if (Requests.empty())
+                {
+                    return;
+                }
+
+                Requests.clear();
+                Thread::ScopedLock pixelLock(Runtime.m_PixelTextureMutex);
+                if (--Runtime.m_ActivePixelTextureFlushes == 0)
+                {
+                    Runtime.m_PixelTextureFlushFinished.NotifyAll();
+                }
+            }
+        } batch{*this, {}};
+
+        {
+            Thread::ScopedLock pixelLock(m_PixelTextureMutex);
+            if (m_PendingPixelTextures.empty())
+            {
+                return 0;
+            }
+
+            batch.Requests.swap(m_PendingPixelTextures);
+            ++m_ActivePixelTextureFlushes;
+        }
+
+        for (auto &request : batch.Requests)
+        {
+            TextureHandle handle = TextureHandle::Invalid();
+            const char *failureReason = nullptr;
+            try
+            {
+                if (IsBound())
+                {
+                    handle = m_pGpuResources->CreateTexture(request.CreateInfo);
+                }
+                if (handle.IsValid())
+                {
+                    const auto result = m_pGpuResources->UploadTextureData(
+                        handle, request.CreateInfo, request.Pixels.data(), request.Pixels.size());
+                    if (!(result.bTextureFound && result.bUploadAttempted && result.bUploadSucceeded && result.bMipgenSuccess))
+                    {
+                        failureReason = "画素の転送またはミップ生成に失敗しました";
+                    }
+                }
+                else
+                {
+                    failureReason = "テクスチャを作成できませんでした";
+                }
+            }
+            catch (...)
+            {
+                failureReason = "テクスチャの作成または転送中に例外が発生しました";
+            }
+
+            if (failureReason)
+            {
+                if (handle.IsValid())
+                {
+                    ReleaseTexture(handle);
+                    handle = TextureHandle::Invalid();
+                }
+                NORVES_LOG_ERROR("TextureResources", "画素要求 %u（%s）: %s",
+                                 request.RequestId, request.CreateInfo.DebugName.c_str(), failureReason);
+            }
+
+            if (request.OnReady.IsBound())
+            {
+                try
+                {
+                    TextureAsyncLoadQueue::CallbackContextGuard callbackContext;
+                    request.OnReady.Invoke(handle);
+                }
+                catch (...)
+                {
+                    NORVES_LOG_ERROR("TextureResources", "テクスチャの呼び戻し中に例外が発生しました（要求 %u）", request.RequestId);
+                }
+            }
+            else if (handle.IsValid())
+            {
+                ReleaseTexture(handle);
+            }
+        }
+
+        return static_cast<uint32_t>(batch.Requests.size());
+    }
+
     uint32_t TextureAssetRuntime::FlushCompletedTextureLoads()
     {
         if (!IsBound())
@@ -760,6 +987,7 @@ namespace NorvesLib::Core::Rendering
             }
             detachMs = LoadProfileElapsedMs(detachStartTime);
         }
+        const uint32_t processedPixelCount = FlushPendingPixelTextures();
         auto &completedRequests = completedBatch.Requests;
 
         auto isGenerationCurrent = [this](uint64_t generation)
@@ -798,6 +1026,10 @@ namespace NorvesLib::Core::Rendering
             }
 
             ScopedTextureCreateUploadProfileRole profileRole("main_render");
+            if (Engine::GEngine)
+            {
+                Engine::GEngine->NoteGpuUploadAsset(result.Path.c_str());
+            }
             return CreateTexture(decoded.CreateInfo, decoded.PixelData.data(), decoded.PixelData.size());
         };
 
@@ -855,6 +1087,10 @@ namespace NorvesLib::Core::Rendering
                 if (result.Source == TextureLoadSource::CookedNvtex && result.CookedTexture)
                 {
                     auto uploadStartTime = LoadProfileNow();
+                    if (Engine::GEngine)
+                    {
+                        Engine::GEngine->NoteGpuUploadAsset(result.Path.c_str());
+                    }
                     CookedTextureUploadResult uploadResult = CreateAndUploadCookedTexture(
                         m_pDevice,
                         result.CookedTexture->Texture,
@@ -890,6 +1126,10 @@ namespace NorvesLib::Core::Rendering
                 else
                 {
                     ScopedTextureCreateUploadProfileRole profileRole("main_render");
+                    if (Engine::GEngine)
+                    {
+                        Engine::GEngine->NoteGpuUploadAsset(result.Path.c_str());
+                    }
                     handle = CreateTexture(
                         result.CreateInfo,
                         result.PixelData.data(),
@@ -960,7 +1200,7 @@ namespace NorvesLib::Core::Rendering
                             LoadProfileElapsedMs(flushStartTime));
         }
 
-        return processedCount;
+        return processedCount + processedPixelCount;
     }
 
     uint32_t TextureAssetRuntime::GetPendingAsyncLoadCount() const
@@ -970,42 +1210,67 @@ namespace NorvesLib::Core::Rendering
             return 0;
         }
 
-        return m_TextureAsyncLoads ? m_TextureAsyncLoads->GetPendingCount() : 0;
+        const uint32_t loadCount = m_TextureAsyncLoads ? m_TextureAsyncLoads->GetPendingCount() : 0;
+        Thread::ScopedLock pixelLock(m_PixelTextureMutex);
+        return loadCount + static_cast<uint32_t>(m_PendingPixelTextures.size());
+    }
+
+    void TextureAssetRuntime::TakePendingPixelTextures(Container::VariableArray<PendingPixelTexture> &requests)
+    {
+        Thread::ScopedLock pixelLock(m_PixelTextureMutex);
+        requests.swap(m_PendingPixelTextures);
+    }
+
+    void TextureAssetRuntime::WaitForPixelTextureFlushes()
+    {
+        Thread::ScopedLock pixelLock(m_PixelTextureMutex);
+        m_PixelTextureFlushFinished.Wait(m_PixelTextureMutex, [this] { return m_ActivePixelTextureFlushes == 0; });
     }
 
     void TextureAssetRuntime::CloseAndWait()
     {
+        Container::VariableArray<PendingPixelTexture> canceled;
         Delegate<void> closeHook;
         TextureAsyncLoadQueue* pQueue = nullptr;
         {
             Thread::ScopedLock assetLock(m_TextureAssetMutex);
             m_bTerminallyQuiesced = true;
             m_bAcceptingAsyncLoads = false;
+            TakePendingPixelTextures(canceled);
+            m_AsyncTextureCancelSerial.FetchAdd(1, std::memory_order_release);
             closeHook = std::move(m_AdmissionCloseHookForTesting);
             m_AdmissionCloseHookForTesting.Clear();
             pQueue = m_TextureAsyncLoads.get();
         }
 
+        canceled.clear();
         closeHook.InvokeIfBound();
         if (pQueue)
         {
             pQueue->CloseCancelAllAndWait();
         }
+        WaitForPixelTextureFlushes();
     }
 
     void TextureAssetRuntime::CloseForResourceClear()
     {
+        Container::VariableArray<PendingPixelTexture> canceled;
         TextureAsyncLoadQueue* pQueue = nullptr;
         {
             Thread::ScopedLock assetLock(m_TextureAssetMutex);
             m_bAcceptingAsyncLoads = false;
+            TakePendingPixelTextures(canceled);
+            m_AsyncTextureCancelSerial.FetchAdd(1, std::memory_order_release);
             pQueue = m_TextureAsyncLoads.get();
         }
+
+        canceled.clear();
 
         if (pQueue)
         {
             pQueue->CloseCancelAllAndWait();
         }
+        WaitForPixelTextureFlushes();
     }
 
     void TextureAssetRuntime::ReopenAfterClose()

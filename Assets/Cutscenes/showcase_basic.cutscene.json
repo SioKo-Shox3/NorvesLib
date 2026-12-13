@@ -1,0 +1,276 @@
+{
+  "formatVersion": 1,
+  "id": "showcase_basic",
+  "ticksPerSecond": 48000,
+  "frameRate": 30,
+  "duration": 192000,
+  "seed": 1,
+  "requires": {
+    "models": [],
+    "clips": [],
+    "audio": []
+  },
+  "actors": [
+    {
+      "name": "hero"
+    },
+    {
+      "name": "crate"
+    }
+  ],
+  "tracks": [
+    {
+      "kind": "camera",
+      "name": "main_camera",
+      "shots": [
+        {
+          "start": 0,
+          "end": 96000,
+          "position": [
+            {
+              "t": 0,
+              "v": [
+                -1,
+                1.5,
+                -6
+              ]
+            },
+            {
+              "t": 48000,
+              "v": [
+                -0.5,
+                1.5,
+                -5
+              ],
+              "interp": "ease"
+            },
+            {
+              "t": 96000,
+              "v": [
+                0,
+                1.5,
+                -4
+              ]
+            }
+          ],
+          "rotation": [
+            {
+              "t": 0,
+              "v": [
+                0,
+                0,
+                0,
+                1
+              ]
+            },
+            {
+              "t": 96000,
+              "v": [
+                0,
+                0,
+                0,
+                1
+              ]
+            }
+          ],
+          "focalLengthMm": [
+            {
+              "t": 0,
+              "v": 35
+            }
+          ]
+        },
+        {
+          "start": 96000,
+          "end": 192000,
+          "blendIn": {
+            "mode": "blend",
+            "duration": 24000
+          },
+          "position": [
+            {
+              "t": 96000,
+              "v": [
+                1,
+                1.5,
+                -4
+              ],
+              "interp": "bezier",
+              "tout": [
+                0.25,
+                0
+              ]
+            },
+            {
+              "t": 144000,
+              "v": [
+                3,
+                2,
+                -3
+              ],
+              "interp": "catmull",
+              "tin": [
+                0.75,
+                1
+              ]
+            },
+            {
+              "t": 192000,
+              "v": [
+                4,
+                2,
+                -1
+              ]
+            }
+          ],
+          "lookAt": {
+            "actor": "hero",
+            "offset": [
+              0,
+              1.5,
+              0
+            ]
+          },
+          "focalLengthMm": [
+            {
+              "t": 96000,
+              "v": 35
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "transform",
+      "name": "hero_move",
+      "actor": "hero",
+      "position": [
+        {
+          "t": 0,
+          "v": [
+            -1,
+            0,
+            0
+          ]
+        },
+        {
+          "t": 64000,
+          "v": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "t": 192000,
+          "v": [
+            2,
+            0,
+            1
+          ]
+        }
+      ],
+      "rotation": [
+        {
+          "t": 0,
+          "v": [
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "t": 192000,
+          "v": [
+            0,
+            1,
+            0,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "visibility",
+      "name": "hero_visible",
+      "actor": "hero",
+      "keys": [
+        {
+          "t": 0,
+          "v": false,
+          "interp": "step"
+        },
+        {
+          "t": 24000,
+          "v": true,
+          "interp": "step"
+        }
+      ]
+    },
+    {
+      "kind": "event",
+      "name": "story_events",
+      "events": [
+        {
+          "t": 48000,
+          "name": "story.flag",
+          "args": {
+            "key": "showcase_seen",
+            "value": true
+          },
+          "onSkip": "run"
+        },
+        {
+          "t": 144000,
+          "name": "fx.sparkle",
+          "onSkip": "drop"
+        }
+      ]
+    },
+    {
+      "kind": "transform",
+      "name": "crate_move",
+      "actor": "crate",
+      "position": [
+        {
+          "t": 0,
+          "v": [
+            2,
+            0,
+            2
+          ]
+        },
+        {
+          "t": 192000,
+          "v": [
+            0.5,
+            0,
+            2.5
+          ]
+        }
+      ],
+      "rotation": [
+        {
+          "t": 0,
+          "v": [
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "t": 192000,
+          "v": [
+            0,
+            0.258819,
+            0,
+            0.965926
+          ]
+        }
+      ]
+    }
+  ],
+  "labels": {}
+}

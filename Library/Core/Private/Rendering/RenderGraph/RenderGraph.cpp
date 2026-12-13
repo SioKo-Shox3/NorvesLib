@@ -656,6 +656,9 @@ namespace NorvesLib::Core::Rendering
             IRenderGraphPass* pass = m_Passes[passIndex];
             if (!pass)
             {
+#if NORVES_ENABLE_STATS
+                m_DeclaringPassIndex = RGInvalidPassIndex;
+#endif
                 NORVES_LOG_ERROR("RenderGraph", "Null pass at index %u", passIndex);
                 ClearCompiledProducts();
                 return false;
@@ -664,8 +667,14 @@ namespace NorvesLib::Core::Rendering
             RenderGraphBuilder builder(this, passIndex, context);
             // 守られていない上書きの見張りが、書き込みを起こしたパスの名前を引く区間
             RHI::FrameResourceWriteScope writeScope(pass->GetName());
+#if NORVES_ENABLE_STATS
+            m_DeclaringPassIndex = passIndex;
+#endif
             pass->Declare(builder);
         }
+#if NORVES_ENABLE_STATS
+        m_DeclaringPassIndex = RGInvalidPassIndex;
+#endif
 
         if (m_bHasGraphError)
         {
@@ -1043,6 +1052,9 @@ namespace NorvesLib::Core::Rendering
         resource.Kind = RGResourceKind::Texture;
         resource.CurrentHead = handle;
         resource.Version = 0;
+#if NORVES_ENABLE_STATS
+        resource.PublishedPassIndex = m_DeclaringPassIndex;
+#endif
         m_NamedResources[name] = resource;
         return true;
     }
@@ -1075,6 +1087,9 @@ namespace NorvesLib::Core::Rendering
         resource.Kind = RGResourceKind::Buffer;
         resource.CurrentHead = handle.ToResourceHandle();
         resource.Version = 0;
+#if NORVES_ENABLE_STATS
+        resource.PublishedPassIndex = m_DeclaringPassIndex;
+#endif
         m_NamedResources[name] = resource;
         return true;
     }
@@ -1290,6 +1305,11 @@ namespace NorvesLib::Core::Rendering
         resource.Kind = RGResourceKind::Texture;
         resource.CurrentHead = handle.ToResourceHandle();
         resource.Version = version;
+#if NORVES_ENABLE_STATS
+        resource.PublishedPassIndex = existing != m_NamedResources.end()
+                                          ? existing->second.PublishedPassIndex
+                                          : passIndex;
+#endif
         m_NamedResources[name] = resource;
 
         AddAccess(passIndex, handle.ToResourceHandle(), RGAccessMode::Write, state, finalState, name);
@@ -1340,6 +1360,11 @@ namespace NorvesLib::Core::Rendering
         resource.Kind = RGResourceKind::Texture;
         resource.CurrentHead = handle.ToResourceHandle();
         resource.Version = version;
+#if NORVES_ENABLE_STATS
+        resource.PublishedPassIndex = existing != m_NamedResources.end()
+                                          ? existing->second.PublishedPassIndex
+                                          : passIndex;
+#endif
         m_NamedResources[name] = resource;
 
         AddAttachmentAccess(passIndex,
@@ -1397,6 +1422,11 @@ namespace NorvesLib::Core::Rendering
         resource.Kind = RGResourceKind::Buffer;
         resource.CurrentHead = handle.ToResourceHandle();
         resource.Version = version;
+#if NORVES_ENABLE_STATS
+        resource.PublishedPassIndex = existing != m_NamedResources.end()
+                                          ? existing->second.PublishedPassIndex
+                                          : passIndex;
+#endif
         m_NamedResources[name] = resource;
 
         const uint32_t accessCountBefore = passIndex < m_PassDeclarations.size()
@@ -3197,6 +3227,9 @@ namespace NorvesLib::Core::Rendering
         m_PassDeclarations.clear();
         ClearCompiledProducts();
         m_NamedResources.clear();
+#if NORVES_ENABLE_STATS
+        m_DeclaringPassIndex = RGInvalidPassIndex;
+#endif
         m_TextureExports.clear();
         m_LastExecutionResult = RenderGraphExecutionResult{};
         m_LastExecutedPassCount = 0;

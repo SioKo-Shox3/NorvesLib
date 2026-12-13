@@ -257,7 +257,7 @@ namespace NorvesLib::Modules::Gameplay::Combat
             bool ReadAttack(JsonValue root, const CombatFactionTable& factions, CombatAttackDefinition& definition)
             {
                 const char* const keys[] = {"id", "damage", "stagger", "hitStopSeconds", "rehit",
-                    "rehitIntervalSeconds", "perVictim", "hitFactions", "hitboxes"};
+                    "rehitIntervalSeconds", "perVictim", "hitFactions", "hitboxes", "stab"};
                 AttackProfile common;
                 String rehit;
                 String perVictim;
@@ -298,7 +298,8 @@ namespace NorvesLib::Modules::Gameplay::Combat
                 const bool bInterval = common.RehitPolicy == ERehitPolicy::Interval;
                 if (!ReadFloat(root, "rehitIntervalSeconds", "", common.RehitIntervalSeconds,
                                bInterval, bInterval ? NumberRange::Positive : NumberRange::NonNegative) ||
-                    !ReadHitFactions(root.FindMember("hitFactions"), factions, common.HitMask))
+                    !ReadHitFactions(root.FindMember("hitFactions"), factions, common.HitMask) ||
+                    !ReadStab(root.FindMember("stab"), common))
                 {
                     return false;
                 }
@@ -367,7 +368,8 @@ namespace NorvesLib::Modules::Gameplay::Combat
                 {
                     const JsonValue value = parts.GetArrayElement(i);
                     const String path = IndexPath("parts", i);
-                    const char* const partKeys[] = {"partId", "joint", "surface", "faction", "damageScale", "priority", "flags", "shape"};
+                    const char* const partKeys[] = {"partId", "joint", "surface", "faction", "damageScale",
+                        "priority", "flags", "shape", "anchorJoints"};
                     HurtboxPart part;
                     String joint;
                     String surface;
@@ -394,6 +396,10 @@ namespace NorvesLib::Modules::Gameplay::Combat
                         {
                             return Fail(ChildPath(path, "partId"), "部位 ID が重複しています");
                         }
+                    }
+                    if (!ReadAnchorJoints(value.FindMember("anchorJoints"), ChildPath(path, "anchorJoints"), part))
+                    {
+                        return false;
                     }
                     part.JointName = Core::Identity(joint);
                     part.SurfaceName = Core::Identity(surface);
@@ -490,6 +496,43 @@ namespace NorvesLib::Modules::Gameplay::Combat
                     return !required || Fail(fieldPath, "必須のキーがありません");
                 }
                 return ReadFloatValue(value, fieldPath, out, range);
+            }
+
+            bool ReadStabFloat(JsonValue stab, const char* key, double maximum, float& out)
+            {
+                const JsonValue value = stab.FindMember(key);
+                if (!value.IsValid())
+                {
+                    return true;
+                }
+                const String path = ChildPath("stab", key);
+                if (!ReadFloatValue(value, path, out, NumberRange::NonNegative))
+                {
+                    return false;
+                }
+                if (value.AsNumber() > maximum)
+                {
+                    return Fail(path, "上限を超えています");
+                }
+                return true;
+            }
+
+            bool ReadStab(JsonValue stab, AttackProfile& profile)
+            {
+                if (!stab.IsValid())
+                {
+                    return true;
+                }
+                const char* const keys[] = {"depth", "insertSeconds", "pullSeconds"};
+                if (!CheckMembers(stab, "stab", keys) ||
+                    !ReadStabFloat(stab, "depth", 1.0, profile.StabDepthMeters) ||
+                    !ReadStabFloat(stab, "insertSeconds", 5.0, profile.StabInsertSeconds) ||
+                    !ReadStabFloat(stab, "pullSeconds", 5.0, profile.StabPullSeconds))
+                {
+                    return false;
+                }
+                profile.bStab = true;
+                return true;
             }
 
             bool ReadUnsignedValue(JsonValue value, const String& path, uint32_t& out)
@@ -670,6 +713,51 @@ namespace NorvesLib::Modules::Gameplay::Combat
                     flags |= flag;
                 }
                 out = static_cast<EHurtboxFlags>(flags);
+                return true;
+            }
+
+            bool ReadAnchorJoints(JsonValue values, const String& path, HurtboxPart& part)
+            {
+                if (!values.IsValid())
+                {
+                    return true;
+                }
+                if (!CheckArray(values, path, false, false))
+                {
+                    return false;
+                }
+                const size_t count = values.GetArraySize();
+                if (count == 0)
+                {
+                    return Fail(path, "空の配列は書けません。省略すると部位の関節を使います");
+                }
+                if ((static_cast<uint32_t>(part.Flags) & static_cast<uint32_t>(EHurtboxFlags::Anchorable)) == 0)
+                {
+                    return Fail(path, "flags に anchorable が必要です");
+                }
+                if (count > kMaxHurtboxAnchorJoints)
+                {
+                    return Fail(path, "候補の関節は 8 件までです");
+                }
+                for (size_t i = 0; i < count; ++i)
+                {
+                    const JsonValue item = values.GetArrayElement(i);
+                    const String& name = item.AsString();
+                    const String itemPath = IndexPath(path, i);
+                    if (!item.IsString() || name.empty() || name.find('\0') != String::npos)
+                    {
+                        return Fail(itemPath, "空でない関節名の文字列が必要です");
+                    }
+                    for (size_t j = 0; j < i; ++j)
+                    {
+                        if (values.GetArrayElement(j).AsString() == name)
+                        {
+                            return Fail(itemPath, "関節名が重複しています");
+                        }
+                    }
+                    part.AnchorJoints[i] = Core::Identity(name);
+                }
+                part.AnchorJointCount = static_cast<uint32_t>(count);
                 return true;
             }
 

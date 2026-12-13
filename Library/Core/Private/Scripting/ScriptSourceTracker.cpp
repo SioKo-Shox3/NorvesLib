@@ -1,13 +1,16 @@
 ﻿#include "Scripting/ScriptSourceTracker.h"
 
 #include "Asset/AssetPath.h"
+#include "Engine/NorvesEngine.h"
 #include "Logging/LogMacros.h"
+#include "Platform/PlatformFile.h"
+#include "Platform/PlatformString.h"
+#include "Platform/RuntimePaths.h"
 
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 
 namespace NorvesLib::Core::Scripting
 {
@@ -63,25 +66,40 @@ namespace NorvesLib::Core::Scripting
                 return false;
             }
 
+            // スクリプトは実行時の資産のルートの下だけから読む。ルートが決まらなければ読まない。
+            const Container::String& assetRoot = GEngine.GetRuntimePaths().GetAssetRoot();
+            if (assetRoot.empty())
+            {
+                return false;
+            }
+
             Container::String requestedPathText;
             requestedPathText.append(requestedPath.data(), requestedPath.size());
             const Asset::AssetPath normalized = Asset::AssetPath::Normalize(
-                requestedPathText.c_str(), NORVES_ASSET_DIR);
+                requestedPathText.c_str(), assetRoot.c_str());
             if (!normalized.IsValid() || normalized.IsAbsolute() || !normalized.HasLogicalPath())
+            {
+                return false;
+            }
+
+            Container::WideString wideRoot;
+            Container::WideString wideLogicalPath;
+            if (!Platform::Utf8ToWide(assetRoot, wideRoot) ||
+                !Platform::Utf8ToWide(normalized.GetLogicalPath(), wideLogicalPath))
             {
                 return false;
             }
 
             std::error_code error;
             const std::filesystem::path canonicalRoot = std::filesystem::weakly_canonical(
-                std::filesystem::path(NORVES_ASSET_DIR), error);
+                std::filesystem::path(wideRoot.c_str()), error);
             if (error)
             {
                 return false;
             }
 
             const std::filesystem::path canonicalCandidate = std::filesystem::weakly_canonical(
-                canonicalRoot / normalized.GetLogicalPath().c_str(), error);
+                canonicalRoot / wideLogicalPath.c_str(), error);
             if (error)
             {
                 return false;
@@ -107,41 +125,25 @@ namespace NorvesLib::Core::Scripting
         bool ReadBinaryFile(const std::filesystem::path& path, Container::AnsiString& outBytes)
         {
             outBytes.clear();
-            std::error_code error;
-            if (!std::filesystem::is_regular_file(path, error) || error)
+            Container::String utf8Path;
+            if (!Platform::WideToUtf8(path.native().c_str(), path.native().size(), utf8Path))
             {
                 return false;
             }
 
-            const uintmax_t fileSize = std::filesystem::file_size(path, error);
-            if (error || fileSize > static_cast<uintmax_t>(SIZE_MAX))
+            Container::VariableArray<uint8_t> bytes;
+            if (!Platform::ReadFileBytes(utf8Path, bytes).bSuccess)
             {
                 return false;
             }
 
-            std::ifstream stream(path, std::ios::binary);
-            if (!stream)
+            if (!bytes.empty())
             {
-                return false;
+                // 途中の NUL も含め、読み込んだバイト列をそのまま保存する。
+                outBytes.append(bytes.size(), '\0');
+                std::memcpy(&outBytes[0], bytes.data(), bytes.size());
             }
-
-            uintmax_t remainingBytes = fileSize;
-            char buffer[4096];
-            while (remainingBytes > 0)
-            {
-                const size_t chunkSize = remainingBytes < sizeof(buffer)
-                    ? static_cast<size_t>(remainingBytes)
-                    : sizeof(buffer);
-                stream.read(buffer, static_cast<std::streamsize>(chunkSize));
-                if (stream.gcount() != static_cast<std::streamsize>(chunkSize))
-                {
-                    outBytes.clear();
-                    return false;
-                }
-                outBytes.append(buffer, chunkSize);
-                remainingBytes -= chunkSize;
-            }
-            return stream.good() || stream.eof();
+            return true;
         }
     }
 

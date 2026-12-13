@@ -1,4 +1,5 @@
 ﻿#include "FileStream/FileStream.h"
+#include "Platform/PlatformFile.h"
 #include <iostream>
 #include <sstream>
 
@@ -72,8 +73,15 @@ namespace NorvesLib::FileStream
         m_mode = mode;
         m_access = access;
 
+        Core::Container::WideString nativePath;
+        if (Core::Platform::ToNativePath(filePath, nativePath) != 0)
+        {
+            m_bIsOpen = false;
+            return false;
+        }
+
         auto openMode = ConvertToStdMode(mode, access);
-        m_stream.open(filePath.c_str(), openMode);
+        m_stream.open(nativePath.c_str(), openMode);
 
         m_bIsOpen = m_stream.is_open();
         return m_bIsOpen;

@@ -1,5 +1,6 @@
 ﻿#include "Environment/EnvironmentState.h"
 
+#include "EnvironmentDataFile.h"
 #include "Logging/LogMacros.h"
 #include "Text/JsonDocument.h"
 #include "Text/JsonWriter.h"
@@ -407,11 +408,17 @@ namespace NorvesLib::Core::Environment
 
     bool LoadEnvironmentPreset(const Container::String& name, EnvironmentTarget& outTarget, Container::String* pOutError)
     {
-        return LoadEnvironmentPreset(Container::String{}, name, outTarget, pOutError);
+        return LoadEnvironmentPresetFrom(EnvironmentDataLocation{}, name, outTarget, pOutError);
     }
 
     bool LoadEnvironmentPreset(const Container::String& rootDirectory, const Container::String& name,
                                EnvironmentTarget& outTarget, Container::String* pOutError)
+    {
+        return LoadEnvironmentPresetFrom(EnvironmentDataLocation(rootDirectory), name, outTarget, pOutError);
+    }
+
+    bool LoadEnvironmentPresetFrom(const EnvironmentDataLocation& location, const Container::String& name,
+                                   EnvironmentTarget& outTarget, Container::String* pOutError)
     {
         if (pOutError)
         {
@@ -424,8 +431,7 @@ namespace NorvesLib::Core::Environment
         }
         try
         {
-            const std::filesystem::path filePath = rootDirectory.empty() ? std::filesystem::path(path.c_str()) :
-                std::filesystem::path(rootDirectory.c_str()) / std::filesystem::path(path.c_str());
+            const std::filesystem::path filePath = MakeEnvironmentFilePath(location, path);
             std::error_code error;
             if (!std::filesystem::is_regular_file(filePath, error) || error)
             {

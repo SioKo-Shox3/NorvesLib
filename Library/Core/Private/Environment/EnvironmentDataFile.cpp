@@ -1,5 +1,6 @@
 ﻿// 環境データのファイルサイズと完全読み込みを確認し、UTF-8 BOM を取り除く。
 #include "EnvironmentDataFile.h"
+#include "Platform/PlatformString.h"
 
 #include <filesystem>
 #include <fstream>
@@ -18,7 +19,51 @@ namespace NorvesLib::Core::Environment
         }
     } // 無名名前空間
 
-    bool ReadEnvironmentDataFile(const Container::String& rootDirectory, const Container::String& relativePath,
+    EnvironmentDataLocation::EnvironmentDataLocation(const Container::String& rootDirectory)
+        : m_RootDirectory(rootDirectory)
+    {
+    }
+
+    EnvironmentDataLocation EnvironmentDataLocation::FromRuntimePaths(const Platform::RuntimePaths& paths)
+    {
+        EnvironmentDataLocation location;
+        location.m_RuntimePaths = paths;
+        location.m_bUseRuntimePaths = true;
+        return location;
+    }
+
+    Container::String EnvironmentDataLocation::Resolve(const Container::String& relativePath) const
+    {
+        if (m_bUseRuntimePaths)
+        {
+            // "Assets" で始まるパスは選んだ資産のルートの下へ置く(資産のルートが決まらなければ作業ディレクトリのまま)。
+            return m_RuntimePaths.ResolveContentPath(relativePath);
+        }
+        if (m_RootDirectory.empty())
+        {
+            return relativePath;
+        }
+        // std::filesystem::path(根) / 相対パス と同じく、根が区切りで終わるときは区切りを重ねない。
+        const char last = m_RootDirectory.back();
+        return (last == '/' || last == '\\') ? m_RootDirectory + relativePath : m_RootDirectory + "/" + relativePath;
+    }
+
+    const Container::String& EnvironmentDataLocation::GetRootDirectory() const
+    {
+        return m_RootDirectory;
+    }
+
+    std::filesystem::path MakeEnvironmentFilePath(const EnvironmentDataLocation& location, const Container::String& relativePath)
+    {
+        Container::WideString widePath;
+        if (!Platform::Utf8ToWide(location.Resolve(relativePath), widePath))
+        {
+            return {};
+        }
+        return std::filesystem::path(widePath.c_str());
+    }
+
+    bool ReadEnvironmentDataFile(const EnvironmentDataLocation& location, const Container::String& relativePath,
                                  Container::VariableArray<uint8_t>& outBytes, Container::String* pOutError)
     {
         if (pOutError)
@@ -27,8 +72,7 @@ namespace NorvesLib::Core::Environment
         }
         try
         {
-            const std::filesystem::path filePath = rootDirectory.empty() ? std::filesystem::path(relativePath.c_str()) :
-                std::filesystem::path(rootDirectory.c_str()) / std::filesystem::path(relativePath.c_str());
+            const std::filesystem::path filePath = MakeEnvironmentFilePath(location, relativePath);
             std::error_code error;
             if (!std::filesystem::is_regular_file(filePath, error) || error)
             {

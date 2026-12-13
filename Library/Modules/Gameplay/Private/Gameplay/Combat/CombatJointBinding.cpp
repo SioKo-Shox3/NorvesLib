@@ -58,6 +58,20 @@ namespace NorvesLib::Modules::Gameplay::Combat
         }
     }
 
+    bool MakeCombatTransformFromRowVectorBasis(const Math::Vector3& translation,
+                                              const Math::Quaternion& rowVectorBasis,
+                                              Math::Transform& out)
+    {
+        const auto quaternion = Math::QuaternionUtils::Conjugate(rowVectorBasis);
+        const float length = Math::QuaternionUtils::Length(quaternion);
+        if (!std::isfinite(length) || length <= Math::Constants::EPSILON)
+        {
+            return false;
+        }
+        out = Math::Transform(translation, Math::QuaternionUtils::Normalize(quaternion));
+        return true;
+    }
+
     bool ResolveJointPose(Core::Entity& binding, Core::Identity jointName,
                           Core::Container::TSharedPtr<CombatJointBindingState>& state,
                           const CombatJointInfluenceThreshold& threshold,
@@ -103,15 +117,7 @@ namespace NorvesLib::Modules::Gameplay::Combat
             return false;
         }
         const auto rotation = Math::MatrixUtils::ExtractRotationRowVector(matrix, scale);
-        // CombatPose は四元数で点を回すため、行ベクトルの基底を転置してから変換する。
-        const auto quaternion = Math::QuaternionUtils::Conjugate(
-            Math::QuaternionUtils::FromRotationMatrix(rotation));
-        const float length = Math::QuaternionUtils::Length(quaternion);
-        if (!std::isfinite(length) || length <= Math::Constants::EPSILON)
-        {
-            return false;
-        }
-        out = Math::Transform(matrix.GetTranslationRow(), Math::QuaternionUtils::Normalize(quaternion));
-        return true;
+        const auto basis = Math::QuaternionUtils::FromRotationMatrix(rotation);
+        return MakeCombatTransformFromRowVectorBasis(matrix.GetTranslationRow(), basis, out);
     }
 } // namespace NorvesLib::Modules::Gameplay::Combat

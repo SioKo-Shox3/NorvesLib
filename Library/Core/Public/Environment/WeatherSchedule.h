@@ -59,6 +59,9 @@ namespace NorvesLib::Core::Environment
     /// 設定の名前順にプリセットを読む。失敗時は出力を変えない。
     bool LoadWeatherPresets(const Container::String& rootDirectory, const WeatherScheduleSettings& settings,
                             Container::VariableArray<EnvironmentTarget>& outPresets, Container::String* pOutError = nullptr);
+    /// 設定の名前順に置き場からプリセットを読む。失敗時は出力を変えない。
+    bool LoadWeatherPresetsFrom(const EnvironmentDataLocation& location, const WeatherScheduleSettings& settings,
+                                Container::VariableArray<EnvironmentTarget>& outPresets, Container::String* pOutError = nullptr);
 
     /// 濡れを除く欄を混ぜ、即時に適用できる遷移先を作る。
     void BlendWeatherPresets(const EnvironmentTarget& from, const EnvironmentTarget& to, float blend,
@@ -92,4 +95,7 @@ namespace NorvesLib::Core::Environment
     /// 根が空なら作業ディレクトリから読み込む。失敗時は設定を変更しない。
     bool LoadWeatherSchedule(const Container::String& rootDirectory, WeatherScheduleSettings& inOutSettings,
                              Container::String* pOutError = nullptr);
+    /// 置き場から読み込む。失敗時は設定を変更しない。
+    bool LoadWeatherScheduleFrom(const EnvironmentDataLocation& location, WeatherScheduleSettings& inOutSettings,
+                                 Container::String* pOutError = nullptr);
 } // 名前空間 NorvesLib::Core::Environment

@@ -3,6 +3,7 @@
 #include "Asset/RigSplitWire.h"
 #include "Asset/RigSplitAllocationTestAccess.h"
 #include "Asset/CookedSkeletalNameCodec.h"
+#include "Asset/CookedSkeletalWireFormat.h"
 #include "Asset/CookedSkeletalWireValidation.h"
 #include "Resource/SkeletalSubmeshLayout.h"
 #include "Resource/SkeletalLimits.h"
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <iterator>
 namespace NorvesLib::Core::Skeletal
 {
     namespace C = Container;
@@ -51,8 +53,16 @@ namespace NorvesLib::Core::Skeletal
                                       W::Four('I', 'N', 'D', 'X'), W::Four('I', 'B', 'M', 'S'),
                                       W::Four('M', 'N', 'G', 'T'), W::Four('S', 'U', 'B', 'M'),
                                       W::Four('M', 'S', 'L', 'T'), W::Four('M', 'A', 'T', 'S'),
-                                      W::Four('L', 'O', 'D', 'S'), W::Four('P', 'A', 'R', 'T')};
-        constexpr uint32_t Records[] = {1, 24, 64, 64, 4, 64, 64, 64, 32, 128, 16, 528};
+                                      W::Four('L', 'O', 'D', 'S'), W::Four('P', 'A', 'R', 'T'),
+                                      W::Four('S', 'U', 'R', 'F'), W::Four('V', 'E', 'X', 'T')};
+        constexpr uint32_t Records[] = {1, 24, 64, 64, 4, 64, 64, 64, 32, 128, 16, 528, SurfaceSampleRecordBytes,
+                                        Asset::SkeletalVertexExtraWire::RecordSize};
+        static_assert(std::size(Codes) == std::size(Records));
+
+        constexpr uint64_t VertexExtraTableBytes(size_t count)
+        {
+            return count ? (uint64_t(count) + 1) * Asset::SkeletalVertexExtraWire::RecordSize : 0;
+        }
         bool MatrixValid(const C::FixedArray<float, 16>& v)
         {
             // glTF affineのみ。GPU用column列を行ベクトルとして読む既存規約と同じ。
@@ -205,6 +215,19 @@ namespace NorvesLib::Core::Skeletal
             {
                 return RigV1Status::InvalidInput;
             }
+            if (!Asset::IsValidSkeletalVertexExtras(d.VertexExtras, d.VertexExtraFlags, d.Vertices.size()))
+            {
+                return RigV1Status::InvalidInput;
+            }
+            if (!d.SurfaceSamples.empty())
+            {
+                const auto surfaceStatus = W::ValidateSurfaceSampleTable(
+                    {d.SurfaceSamples.data(), d.SurfaceSamples.size()}, uint32_t(d.Vertices.size()));
+                if (surfaceStatus != RigV1Status::Success)
+                {
+                    return surfaceStatus;
+                }
+            }
             if (d.LodTables.IsEmpty())
             {
                 if (!d.LodIndices.empty())
@@ -231,29 +254,52 @@ namespace NorvesLib::Core::Skeletal
                 return status;
             }
             const bool bHasTables = !d.LodTables.IsEmpty();
-            const size_t sectionCount = bHasTables ? 12 : 10;
+            const bool bHasSurface = !d.SurfaceSamples.empty();
+            const bool bHasExtras = !d.VertexExtras.empty();
+            size_t sectionIndices[std::size(Codes)];
+            size_t sectionCount = 0;
+            for (size_t i = 0; i < 10; ++i)
+            {
+                sectionIndices[sectionCount++] = i;
+            }
+            if (bHasTables)
+            {
+                sectionIndices[sectionCount++] = 10;
+                sectionIndices[sectionCount++] = 11;
+            }
+            const size_t surfaceIndex = sectionCount;
+            if (bHasSurface)
+            {
+                sectionIndices[sectionCount++] = 12;
+            }
+            if (bHasExtras)
+            {
+                sectionIndices[sectionCount++] = 13;
+            }
             const uint64_t sizes[] = {
                 stringBytes, d.Topology.Joints.size() * 24, 64, d.Vertices.size() * 64,
                 (d.Indices.size() + d.LodIndices.size()) * 4, d.InverseBindMatrices.size() * 64, 64,
                 d.SubMeshes.size() * 64, d.Slots.size() * 32, d.Materials.size() * 128,
-                d.LodTables.Lods.size() * 16, d.LodTables.Parts.size() * 528};
-            // 表が無い場合は従来の 10 節のディレクトリと見積もりを保つ。
-            uint64_t total = bHasTables ? 640 : 576;
+                d.LodTables.Lods.size() * 16, d.LodTables.Parts.size() * 528,
+                d.SurfaceSamples.size() * SurfaceSampleRecordBytes, VertexExtraTableBytes(d.VertexExtras.size())};
+            static_assert(std::size(sizes) == std::size(Codes));
+            uint64_t total = 256 + 32 * sectionCount;
             for (size_t i = 0; i < sectionCount; ++i)
             {
-                total = ((total + 15) & ~uint64_t{15}) + sizes[i];
+                total = ((total + 15) & ~uint64_t{15}) + sizes[sectionIndices[i]];
             }
             if (total > limits.MaxWireBytes)
             {
                 return RigV1Status::LimitExceeded;
             }
-            W::OutputSection sections[12];
+            W::OutputSection sections[std::size(Codes)];
             for (size_t i = 0; i < sectionCount; ++i)
             {
-                sections[i].Code = Codes[i];
-                sections[i].Record = Records[i];
-                sections[i].Required = i < 10;
-                sections[i].Data.reserve(size_t(sizes[i]));
+                const size_t index = sectionIndices[i];
+                sections[i].Code = Codes[index];
+                sections[i].Record = Records[index];
+                sections[i].Required = index < 10;
+                sections[i].Data.reserve(size_t(sizes[index]));
             }
             W::WriteTopology(d.Topology, sections[0].Data, sections[1].Data);
             auto& ref = sections[2].Data;
@@ -359,6 +405,24 @@ namespace NorvesLib::Core::Skeletal
                     return tableStatus;
                 }
             }
+            if (bHasSurface)
+            {
+                const auto surfaceStatus = W::WriteSurfaceSampleTable(
+                    {d.SurfaceSamples.data(), d.SurfaceSamples.size()}, sections[surfaceIndex].Data);
+                if (surfaceStatus != RigV1Status::Success)
+                {
+                    return surfaceStatus;
+                }
+            }
+            if (bHasExtras)
+            {
+                const auto extraStatus = W::WriteVertexExtraTable(d.VertexExtras, d.VertexExtraFlags,
+                                                                  sections[sectionCount - 1].Data);
+                if (extraStatus != RigV1Status::Success)
+                {
+                    return extraStatus;
+                }
+            }
             return W::WriteEnvelope(2, d.Topology.SkeletonId, {sections, sectionCount}, out, limits, d.Profile);
         }
     } // namespace
@@ -395,7 +459,8 @@ namespace NorvesLib::Core::Skeletal
                 report.Status = RigV1Status::LimitExceeded;
                 return false;
             }
-            if (materials.size() != slotCount || !materials.data())
+            if ((!g.VertexExtras.empty() && g.VertexExtras.size() != g.Vertices.size()) ||
+                materials.size() != slotCount || !materials.data())
             {
                 return false;
             }
@@ -447,10 +512,14 @@ namespace NorvesLib::Core::Skeletal
                                                std::max<size_t>(g.SubMeshes.size(), 1) * 64,
                                                slotCount * 32,
                                                slotCount * 128};
-            uint64_t worstWire = 576;
+            uint64_t worstWire = 256 + 32 * (g.VertexExtras.empty() ? 10 : 11);
             for (auto bytes : preflightSizes)
             {
                 worstWire = ((worstWire + 15) & ~uint64_t{15}) + bytes;
+            }
+            if (!g.VertexExtras.empty())
+            {
+                worstWire = ((worstWire + 15) & ~uint64_t{15}) + VertexExtraTableBytes(g.VertexExtras.size());
             }
             if (nameBytes > limits.MaxStringBytes || worstWire > limits.MaxWireBytes)
             {
@@ -485,6 +554,8 @@ namespace NorvesLib::Core::Skeletal
             data.SkeletonRestHash = sk->CurrentRest.RestHash;
             data.SkeletonRootHash = sk->RootHash;
             data.Vertices = g.Vertices;
+            data.VertexExtras = g.VertexExtras;
+            data.VertexExtraFlags = g.VertexExtraFlags;
             data.Indices = g.Indices;
             data.MeshTransform = g.MeshNodeGlobalTransform;
             data.SubMeshes = g.SubMeshes;
@@ -587,6 +658,40 @@ namespace NorvesLib::Core::Skeletal
             return false;
         }
     }
+    bool AttachSkinMeshSurfaceSamplesV1(const SkinMeshV1& source, C::VariableArray<SurfaceSampleRecord> samples,
+                                        SkinMeshV1& out, RigV1Report& report, const RigV1Limits& limits,
+                                        RigImportProfile profile)
+    {
+        report = {};
+        try
+        {
+            const auto* original = source.GetData();
+            if (!original || original->Profile != profile)
+            {
+                return false;
+            }
+            report.Status = W::ValidateSurfaceSampleTable({samples.data(), samples.size()},
+                                                          uint32_t(original->Vertices.size()));
+            if (report.Status != RigV1Status::Success)
+            {
+                return false;
+            }
+            SkinMeshV1Data data = *original;
+            data.SurfaceSamples = std::move(samples);
+            W::Bytes bytes;
+            report.Status = Encode(data, bytes, limits);
+            if (report.Status != RigV1Status::Success)
+            {
+                return false;
+            }
+            return ParseSkinMeshV1(W::ViewOf(bytes), out, report, limits, profile);
+        }
+        catch (...)
+        {
+            report.Status = RigV1Status::Exception;
+            return false;
+        }
+    }
     bool WriteSkinMeshV1(const SkinMeshV1& mesh, W::Bytes& out, RigV1Report& report, const RigV1Limits& limits,
                          RigImportProfile profile)
     {
@@ -643,14 +748,14 @@ namespace NorvesLib::Core::Skeletal
                 report.Status = status;
                 return false;
             };
-            W::Section s[12];
-            for (size_t i = 0; i < 12; ++i)
+            W::Section s[std::size(Codes)];
+            for (size_t i = 0; i < std::size(s); ++i)
             {
                 s[i].Code = Codes[i];
                 s[i].Record = Records[i];
                 s[i].Required = i < 10;
             }
-            report.Status = W::ReadEnvelope(bytes, 2, {s, 12}, limits, profile);
+            report.Status = W::ReadEnvelope(bytes, 2, {s, std::size(s)}, limits, profile);
             if (report.Status != RigV1Status::Success)
             {
                 return false;
@@ -742,6 +847,16 @@ namespace NorvesLib::Core::Skeletal
                 }
             }
             report.Status = W::ReadSkinLodTables(bytes, s[10], s[11], d->LodTables);
+            if (report.Status != RigV1Status::Success)
+            {
+                return false;
+            }
+            report.Status = W::ReadSurfaceSampleTable(bytes, s[12], s[3].Count, d->SurfaceSamples);
+            if (report.Status != RigV1Status::Success)
+            {
+                return false;
+            }
+            report.Status = W::ReadVertexExtraTable(bytes, s[13], s[3].Count, d->VertexExtraFlags, d->VertexExtras);
             if (report.Status != RigV1Status::Success)
             {
                 return false;

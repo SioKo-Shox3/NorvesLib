@@ -2,6 +2,7 @@
 #include "Rendering/LightingPassGpuTypes.h"
 #include "Rendering/LightingPassLightPacking.h"
 #include "Rendering/DirectionalShadowLightSelection.h"
+#include "Rendering/SkySunLight.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/RenderGraph/PassOwnedTextureBarrier.h"
 #include "Rendering/GBufferPass.h"
@@ -33,6 +34,8 @@
 #include "RHI/TransientResourcePool.h"
 #include "Math/MatrixUtils.h"
 #include "Logging/LogMacros.h"
+#include "Engine/NorvesEngine.h"
+#include "Platform/RuntimePaths.h"
 
 // HDR環境マップロード用
 #include "stb_image.h"
@@ -122,6 +125,7 @@ namespace NorvesLib::Core::Rendering
     static constexpr uint32_t LIGHTING_PARAMS_SIZE = sizeof(GPULightingParams);
     static constexpr uint32_t LIGHTING_PUDDLE_SURFACE_BINDING = 31u;
     static constexpr uint32_t LIGHTING_OVERHEAD_HEIGHT_MAP_BINDING = 32u;
+    static constexpr uint32_t LIGHTING_CLOUD_SHADOW_MASK_BINDING = 33u;
     // SSRPassへ渡す、SceneColorへ足した環境光の鏡面反射（露出後）と、その反射率（0〜1）の形式
     static constexpr RHI::Format LIGHTING_INDIRECT_SPECULAR_FORMAT = RHI::Format::R16G16B16A16_FLOAT;
     static constexpr RHI::Format LIGHTING_SPECULAR_REFLECTANCE_FORMAT = RHI::Format::R8G8B8A8_UNORM;
@@ -1326,6 +1330,13 @@ namespace NorvesLib::Core::Rendering
             dsDesc.bindings.push_back(skyOcclusionBinding);
         }
 
+        // 地面の太陽の直達に掛ける雲の影。使わないフレームも既定の2D画像を束縛する。
+        RHI::DescriptorBinding cloudShadowBinding;
+        cloudShadowBinding.binding = LIGHTING_CLOUD_SHADOW_MASK_BINDING;
+        cloudShadowBinding.type = RHI::ResourceBindType::CombinedImageSampler;
+        cloudShadowBinding.stages = RHI::ShaderStage::Pixel;
+        dsDesc.bindings.push_back(cloudShadowBinding);
+
         RHI::DescriptorBinding puddleSurfaceBinding;
         puddleSurfaceBinding.binding = LIGHTING_PUDDLE_SURFACE_BINDING;
         puddleSurfaceBinding.type = RHI::ResourceBindType::ConstantBuffer;
@@ -1749,14 +1760,8 @@ namespace NorvesLib::Core::Rendering
         // ========================================
         if (!m_Settings.NeuralBRDFWeightPath.empty())
         {
-            Container::String resolvedPath = m_Settings.NeuralBRDFWeightPath;
-#ifdef NORVES_ASSET_DIR
-            if (resolvedPath.size() > 0 && resolvedPath[0] != '/' && resolvedPath[0] != '\\' &&
-                (resolvedPath.size() < 2 || resolvedPath[1] != ':'))
-            {
-                resolvedPath = Container::String(NORVES_ASSET_DIR) + "/" + resolvedPath;
-            }
-#endif
+            const Container::String resolvedPath =
+                GEngine.GetRuntimePaths().ResolveAssetPath(m_Settings.NeuralBRDFWeightPath);
 
             if (m_NeuralBRDFData.LoadFromFile(resolvedPath))
             {
@@ -2190,6 +2195,11 @@ namespace NorvesLib::Core::Rendering
                                skyOcclusionHandle, RHI::ResourceState::ShaderResource);
         builder.TryReadTexture(RenderGraphResourceNames::SkyOcclusionAux,
                                skyOcclusionHandle, RHI::ResourceState::ShaderResource);
+
+        // 名前を公開したマスクのパスが Execute で bValid を立てるため、ここでは依存だけを宣言する。
+        RGTextureHandle cloudShadowHandle;
+        (void)builder.TryReadTexture(RenderGraphResourceNames::CloudShadowMask,
+                                     cloudShadowHandle, RHI::ResourceState::ShaderResource);
 
         RGTextureHandle ssaoHandle;
         if (builder.TryReadTexture(RenderGraphResourceNames::SSAOBlurred,
@@ -4183,6 +4193,29 @@ namespace NorvesLib::Core::Rendering
             ddgiParameters.info[2] = IsRTGILegacySpecularRequested() ? 1u : 0u;
         }
         lightingParams.ddgi = ddgiParameters;
+        const CloudShadowRenderResources& cloud = context.CloudShadow;
+        const LightProxy* shadowedLight = SelectShadowedDirectionalLight(context.SnapshotLightProxies);
+        const bool bUseCloudShadow = cloud.bValid && cloud.MaskTexture && cloud.Sampler &&
+            cloud.Parameters.bApplyToGroundDirect && context.SnapshotScene && shadowedLight &&
+            IsSkySunLight(*shadowedLight) &&
+            context.PhysicalLighting.CascadedShadow.LightId == SkySunLightId;
+        if (bUseCloudShadow)
+        {
+            // 霧と同じ空のスナップショットから、一様の直達の係数とその逆数を求める。
+            const SkyAtmosphereParameters sky =
+                SanitizeSkyAtmosphereParameters(context.SnapshotScene->SkyAtmosphere);
+            const float directFactor = ComputeCloudDirectFactor(sky);
+            lightingParams.CloudShadowCenterAndExtent[0] = cloud.CenterX;
+            lightingParams.CloudShadowCenterAndExtent[1] = cloud.CenterZ;
+            lightingParams.CloudShadowCenterAndExtent[2] = cloud.ExtentMeters;
+            lightingParams.CloudShadowCenterAndExtent[3] = 1.0f;
+            lightingParams.CloudShadowSunAndBottom[0] = cloud.SunDirection.x;
+            lightingParams.CloudShadowSunAndBottom[1] = cloud.SunDirection.y;
+            lightingParams.CloudShadowSunAndBottom[2] = cloud.SunDirection.z;
+            lightingParams.CloudShadowSunAndBottom[3] = cloud.BottomAltitudeMeters;
+            lightingParams.CloudShadowOutside[0] = directFactor;
+            lightingParams.CloudShadowOutside[1] = 1.0f / directFactor;
+        }
         const ExecuteUpload lightingParamsUpload = BorrowUpload(context,
                                                                 &lightingParams,
                                                                 LIGHTING_PARAMS_SIZE,
@@ -4548,6 +4581,11 @@ namespace NorvesLib::Core::Rendering
         lightingDescriptorSet->BindSampler(29, skyOcclusionSampler);
         lightingDescriptorSet->BindSampler(30, skyOcclusionSampler);
 
+        lightingDescriptorSet->BindTexture(LIGHTING_CLOUD_SHADOW_MASK_BINDING,
+            bUseCloudShadow ? cloud.MaskTexture : m_DefaultBlackTexture);
+        lightingDescriptorSet->BindSampler(LIGHTING_CLOUD_SHADOW_MASK_BINDING,
+            bUseCloudShadow ? cloud.Sampler : m_GBufferSampler);
+
         // 借りた定数と雨の遮蔽マップは Execute ごとに束ね、前のフレームの切れ端を残さない。
         lightingDescriptorSet->BindConstantBuffer(LIGHTING_PUDDLE_SURFACE_BINDING,
                                                   puddleSurfaceUpload.Buffer,
@@ -4729,12 +4767,16 @@ namespace NorvesLib::Core::Rendering
         GPULightingParams params = {};
         InitializeSafeCascadedShadowParams(params);
 
-        // 係数は非有限値を既定値へ戻し、負値と割合の範囲を補正して転送する。
+        // 係数は非有限値を既定値へ戻し、強さの負値とずらし・指数・割合の範囲を補正して転送する。
         const ShadingModelLightingConstants& constants = m_Settings.ShadingModelConstants;
         const ShadingModelLightingConstants defaults{};
         const auto sanitizeNonNegative = [](float value, float fallback)
         {
             return std::isfinite(value) ? std::max(value, 0.0f) : fallback;
+        };
+        const auto sanitizeClamped = [](float value, float fallback, float minimum, float maximum)
+        {
+            return std::isfinite(value) ? std::clamp(value, minimum, maximum) : fallback;
         };
         params.shadingModelParams[0][0] = sanitizeNonNegative(constants.FurWrap, defaults.FurWrap);
         params.shadingModelParams[0][1] =
@@ -4742,10 +4784,22 @@ namespace NorvesLib::Core::Rendering
         params.shadingModelParams[0][2] =
             sanitizeNonNegative(constants.EyeSpecularBoostPerP0, defaults.EyeSpecularBoostPerP0);
         params.shadingModelParams[0][3] = 0.0f;
-        params.shadingModelParams[1][0] = 0.0f;
-        params.shadingModelParams[1][1] = 0.0f;
-        params.shadingModelParams[1][2] = 0.0f;
-        params.shadingModelParams[1][3] = 0.0f;
+        params.shadingModelParams[1][0] =
+            sanitizeClamped(constants.FurPrimaryShift, defaults.FurPrimaryShift, -1.0f, 1.0f);
+        params.shadingModelParams[1][1] =
+            sanitizeClamped(constants.FurSecondaryShift, defaults.FurSecondaryShift, -1.0f, 1.0f);
+        params.shadingModelParams[1][2] =
+            sanitizeNonNegative(constants.FurPrimarySpecularStrength, defaults.FurPrimarySpecularStrength);
+        params.shadingModelParams[1][3] =
+            sanitizeNonNegative(constants.FurSecondarySpecularStrength, defaults.FurSecondarySpecularStrength);
+        params.furShadingParams[0] =
+            sanitizeClamped(constants.FurSecondaryExponentScale, defaults.FurSecondaryExponentScale, 0.01f, 16.0f);
+        params.furShadingParams[1] =
+            sanitizeClamped(constants.FurTransmissionPower, defaults.FurTransmissionPower, 1.0f, 256.0f);
+        params.furShadingParams[2] =
+            sanitizeNonNegative(constants.FurTransmissionStrength, defaults.FurTransmissionStrength);
+        params.furShadingParams[3] =
+            sanitizeClamped(constants.FurSsaoWeight, defaults.FurSsaoWeight, 0.0f, 1.0f);
 
         using namespace NorvesLib::Math;
 

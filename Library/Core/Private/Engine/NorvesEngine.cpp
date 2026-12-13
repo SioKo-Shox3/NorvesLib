@@ -201,4 +201,14 @@ namespace NorvesLib::Core
         return m_ScriptRuntime;
     }
 
+    const Platform::RuntimePaths& NorvesEngine::GetRuntimePaths() const
+    {
+        return m_RuntimePaths;
+    }
+
+    void NorvesEngine::SetRuntimePaths(const Platform::RuntimePaths& paths)
+    {
+        m_RuntimePaths = paths;
+    }
+
 } // namespace NorvesLib::Core

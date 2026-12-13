@@ -7,6 +7,7 @@
 #include "Thread/Atomic.h"
 #include "Object/ResourceRegistry.h"
 #include "Engine/AssetRegistry.h"
+#include "Platform/RuntimePaths.h"
 #include "Scripting/ScriptRuntime.h"
 #include "Save/GameStateStore.h"
 #include "Save/SaveService.h"
@@ -197,7 +198,14 @@ namespace NorvesLib::Core
         ScriptRuntime& GetScriptRuntime();
         const ScriptRuntime& GetScriptRuntime() const;
 
+        /** @brief 資産・シェーダー・cook の出力・ユーザーデータの場所を取得する(起動前は開発の既定) */
+        const Platform::RuntimePaths& GetRuntimePaths() const;
+        /** @brief 起動時に描画・資産の初期化より前に 1 回だけ呼び、その後は読むだけにする */
+        void SetRuntimePaths(const Platform::RuntimePaths& paths);
+
     private:
+        // ほかのサブシステムの構築中に読まれても構築済みであるよう先頭に置く。
+        Platform::RuntimePaths m_RuntimePaths = Platform::RuntimePaths::CreateDevelopmentDefaults(); ///< 実行時の場所
         Rendering::DepthConventionMode m_DepthConventionMode = Rendering::DepthConventionMode::Reversed;
         Thread::Atomic<bool> m_isRunning;             ///< エンジンが実行中かどうか
         NorvesLib::Core::Container::String m_version; ///< エンジンのバージョン

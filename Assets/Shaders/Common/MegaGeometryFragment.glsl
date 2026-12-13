@@ -12,6 +12,10 @@ layout(location = 5) in vec3 fragViewDir;
 layout(location = 6) flat in uint fragDebugPayload;
 layout(location = 7) in vec4 fragCurrentClip;
 layout(location = 8) in vec4 fragPreviousClip;
+#if defined(MEGAGEOMETRY_VIEW_CLEARANCE) || defined(MEGAGEOMETRY_LOD_CROSSFADE)
+layout(location = 9) flat in float fragLodCrossfade;
+#include "Common/LodCrossfade.glsl"
+#endif
 
 #include "Common/ViewClearance.glsl"
 
@@ -82,7 +86,7 @@ layout(set = 0, binding = 28) uniform sampler2D puddleField;
 #include "Common/SpecularAntiAliasing.glsl"
 #include "Common/SparseResidencySampling.glsl"
 #define VT_FEEDBACK_BINDING 7
-#ifdef MEGAGEOMETRY_VIEW_CLEARANCE
+#if defined(MEGAGEOMETRY_VIEW_CLEARANCE) || defined(MEGAGEOMETRY_LOD_CROSSFADE)
 #define NORVES_VT_FEEDBACK_LATE_DEPTH_TESTS 1
 #endif
 #include "Common/VirtualTextureFeedback.glsl"
@@ -277,6 +281,12 @@ void main()
         discard;
     }
 #endif
+#if defined(MEGAGEOMETRY_VIEW_CLEARANCE) || defined(MEGAGEOMETRY_LOD_CROSSFADE)
+    if (LodCrossfadeShouldDiscard(fragLodCrossfade, floor(gl_FragCoord.xy)))
+    {
+        discard;
+    }
+#endif
     const uint receiverFlags = (bTerrain || bTerrainSplat) ? GBUFFER_RECEIVER_FLAG_TERRAIN : 0u;
     vec4 params = ResolveShadingParams(vec4(-1.0), mvp.shadingParams);
     uint id = uint(mvp.vtFeedbackParams.w + 0.5);
@@ -289,7 +299,8 @@ void main()
         albedo, material.y, material.x, normal, normalize(geometricNormal), u_Environment.params,
         ResolveWetSurfaceResponse(-1.0, mvp.shadingParams.x, id == GBUFFER_SHADING_MODEL_DEFAULT_LIT),
         rainExposure, puddleCavity, fragWorldPos.xz);
-    outAlbedo = vec4(albedo, mvp.shadingParams.z > 0.5 ? 1.0 : textureSamples.Albedo.a);
+    outAlbedo = vec4(albedo, GBufferAlbedoAlphaForShadingModel(
+        mvp.shadingParams.z > 0.5 ? 1.0 : textureSamples.Albedo.a, id));
     outNormal = GBufferEncodeNormal(normal, id, receiverFlags);
 
     // 視差補正済みの UV で標本した材質値をシェーディングモデルに応じて P0 と書く。

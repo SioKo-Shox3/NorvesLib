@@ -8,7 +8,7 @@
 # Slang SDK 未設定の neural_material_decode.slang のコンパイル失敗だけは既知として除外する。
 # -Configuration Release はログが無効で Game.log を書かないため、ログの検査（シェーダーの失敗・間接光の出どころ）を飛ばす。
 #
-# -SunElevations を与えると、各視点を太陽の仰角（度）ごとに撮り、<視点>-sun<仰角>.png として保存する
+# -SunElevations を与えると、各視点を太陽の仰角（-20〜90 度）ごとに撮り、<視点>-sun<仰角>.png として保存する
 # （例: -SunElevations 10,45,3 で朝・昼・夕）。方位は -SunAzimuth（省略時は起動画面の既定）。
 # -Rains・-Wetnesses・-CloudCovers は 0〜1 の値を並べ、各視点と太陽の条件に直積で組み合わせて撮る。
 # -Wind は方位（0〜360 度）、速さ（0〜100 m/s）、突風（0〜1）を順に与える。
@@ -31,6 +31,7 @@
 # 輝度の2つ）。RTGI などの時間方向の雑音の確認用で、-OrbitDegreesPerSecond とは併用しない。
 # 領域は視点ごとに複数（手前・中ほど・地平線寄りの地面の帯）で、標準偏差が表示の1/255を超える画素の割合も書く。
 # -Rtgi Off で起動画面の RTGI を切り（環境変数 NORVES_STARTUP_RTGI=0）、環境光（IBL）だけで撮る。
+# -ForceNoRt で RT の無い経路、-VramBudgetMiB <N> で VRAM を絞った経路を撮る。どちらも開発ビルド専用で、Release では使えない。
 # -CompareNoiseWith に別の撮影（例: -Rtgi Off）の出力先を与えると、視点・領域ごとに表示の標準偏差の比
 # （今回/比べる側）を求め、どれかが -NoiseRatioLimit（既定2）を超えたら失敗にする。
 # -GpuTimingFrames を与えると、Game を --trace-file 付きで起動し、落ち着いてからその描画フレーム数の後に撮る。
@@ -279,7 +280,12 @@ param(
     [string[]]$Rains = @(),
     [string[]]$Wetnesses = @(),
     [string[]]$CloudCovers = @(),
-    [string[]]$Wind = @()
+    [string[]]$Wind = @(),
+    # RT（加速構造・ray query・RT パイプライン）の拡張を有効にしない GPU として起動する（Game の --force-no-rt）。開発ビルドだけで効く。
+    [switch]$ForceNoRt,
+    # DeviceLocal のヒープの見かけの上限（MiB。Game の --vram-budget-mib=N）。0 は絞らない。開発ビルドだけで効く。
+    [ValidateRange(0, 1048576)]
+    [int]$VramBudgetMiB = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -508,7 +514,7 @@ if ($viewNameList.Count -gt 0)
     $views = @($views | Where-Object { $_.Name -in $viewNameList })
 }
 
-$sunElevationList = ConvertTo-NumberList $SunElevations 0.0 90.0 'sun_elevation'
+$sunElevationList = ConvertTo-NumberList $SunElevations -20.0 90.0 'sun_elevation'
 $exposureList = ConvertTo-NumberList $ExposureEV100s -6.0 24.0 'exposure_ev100'
 $rainList = ConvertTo-NumberList $Rains 0.0 1.0 'rain'
 $wetnessList = ConvertTo-NumberList $Wetnesses 0.0 1.0 'wetness'
@@ -547,6 +553,11 @@ if ($GpuTimingFrames -gt 0 -and $GpuTimingFrames -lt 100)
 if ($GpuTimingFrames -gt 0 -and $Configuration -eq 'Release')
 {
     Write-Output "CAPTURE_STARTUP_SCENE result=fail reason=gpu_timing_without_stats（Release は統計が無効で GPU のタイムスタンプを取れない。-Configuration RelWithDebInfo で測る）"
+    exit 1
+}
+if ($Configuration -eq 'Release' -and ($PSBoundParameters.ContainsKey('ForceNoRt') -or $PSBoundParameters.ContainsKey('VramBudgetMiB')))
+{
+    Write-Output "CAPTURE_STARTUP_SCENE result=fail reason=capability_override_in_release（Release の Game は --force-no-rt・--vram-budget-mib を読まない。-Configuration RelWithDebInfo で撮る）"
     exit 1
 }
 if ($ShadowProbe -and $Configuration -eq 'Release')
@@ -1478,6 +1489,14 @@ foreach ($view in $shots)
     if ($StressGeometry)
     {
         $arguments += "--stress-geometry=$StressGeometryCount"
+    }
+    if ($ForceNoRt)
+    {
+        $arguments += '--force-no-rt'
+    }
+    if ($VramBudgetMiB -gt 0)
+    {
+        $arguments += "--vram-budget-mib=$VramBudgetMiB"
     }
     if ($VramBudgetMb -gt 0)
     {

@@ -375,9 +375,21 @@ namespace NorvesLib::Modules::Physics
             {
                 c->m_InheritedVelocity = {};
             }
-            else if (c->m_State.bGrounded)
+            else
             {
-                c->m_InheritedVelocity = c->m_State.PlatformVelocity;
+                if (c->m_State.bGrounded)
+                    c->m_InheritedVelocity = c->m_State.PlatformVelocity;
+                // 空中で当たった壁へ向かう継承速度を消し、壁に沿う水平速度を残す。
+                for (uint32_t pass = 0; pass < 2; ++pass)
+                {
+                    for (uint32_t i = 0; i < moved.WallNormalCount; ++i)
+                    {
+                        const auto& normal = moved.WallNormals[i];
+                        const float inward = Math::VectorUtils::Dot(c->m_InheritedVelocity, normal);
+                        if (inward < 0)
+                            c->m_InheritedVelocity -= normal * inward;
+                    }
+                }
                 c->m_InheritedVelocity.y = 0;
             }
             body.Owner->SetWorldTransform(target);

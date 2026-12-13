@@ -77,7 +77,12 @@ namespace NorvesLib::Core::Rendering
             uint32_t FrameCopyCount = 0;
         };
 
-        explicit TileUploader(Container::TSharedPtr<RHI::IDevice> device, const Config &config = Config())
+        explicit TileUploader(Container::TSharedPtr<RHI::IDevice> device)
+            : TileUploader(std::move(device), Config())
+        {
+        }
+
+        TileUploader(Container::TSharedPtr<RHI::IDevice> device, const Config &config)
             : m_Device(std::move(device)), m_Config(config)
         {
             m_Config.RingBytes = AlignDown(m_Config.RingBytes, RingAlignment);

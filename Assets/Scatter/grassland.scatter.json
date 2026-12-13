@@ -29,9 +29,9 @@
     {
       "name": "fallen_log",
       "render_path": "mega",
-      "lods": ["Assets/Models/Grassland/FallenLog/FallenLog.gltf"],
-      "mesh_radius_m": 1.4,
-      "min_spacing_m": 3.0,
+      "lods": ["Assets/Models/PolyHaven/dead_tree_trunk_02/dead_tree_trunk_02_4k.gltf"],
+      "mesh_radius_m": 2.15,
+      "min_spacing_m": 5.6,
       "density": { "source": "constant", "value": 1.0 },
       "base_density_per_m2": 0.008,
       "height_band_m": [20, 45],

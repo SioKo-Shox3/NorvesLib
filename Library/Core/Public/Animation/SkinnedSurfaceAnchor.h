@@ -50,7 +50,9 @@ namespace NorvesLib::Core::Animation
                                                            const SurfaceAnchorPoseView& pose) noexcept;
 
     // 三角形を最大重みの関節へ一度だけ割り当てた CSR 表。
-    // リビジョンだけを照合するため、構築元と同じメッシュに使い、インデックス変更時は再構築する。
+    // 構築元の GetPoseRevision を照合する。値はプロセス内でメッシュ間で重ならず、
+    // 頂点・インデックス・split・メッシュノード変換の差し替えや Unload で変わる。不一致なら再構築する。
+    // 不一致時は IsBuiltFor が false、FindSurfacePoint が InvalidInput、EvaluateSurfaceAnchor が無効なフレームを返す。
     class JointTriangleBuckets
     {
     public:

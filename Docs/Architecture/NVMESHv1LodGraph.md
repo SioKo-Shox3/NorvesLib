@@ -64,7 +64,7 @@ v0 との違いは、(1) クラスタのレコードが 128B、(2) グループ�
 | 196 | `uint32` | `ClusterAlgorithmVersion` | 0 |
 | 200 / 204 | `uint32` | `ClusterMaxTriangles` / `ClusterMaxVertices` | 128 / 128 |
 | 208 | `uint32` | `ClusterSettingsFlags` | 0 |
-| 212 | `uint32` | `Flags` | 0 |
+| 212 | `uint32` | `Flags` | v1.0 は 0。v1.1 は bit0 = グループの BVH、bit1 = 拡張の頂点。他は 0 |
 | 216 | `uint32` | `GroupRecordSize` | 48 |
 | 220 | `uint32` | `GroupCount` | `ClusterCount` 以下（0 可） |
 | 224 / 232 | `uint64` | `GroupTableOffset` / `GroupTableSize` | `GroupCount * 48` |
@@ -279,9 +279,9 @@ glTF を読まずに、起動画面の大きな球をクッカーが作って v1
 
 ページのストリーミング（段5）のための形式。`VersionMinor = 1`（magic は `NVMESHv1` のまま）。クッカーは
 `nvmesh.v1.mesh3d.pnt.u32.lodgraph` を **v1.1 で書く**。`ParseCookedMesh` は v1.0・v1.1 の両方を読み、v1.1 も
-v1.0 と同じ形の全体の配列（`Vertices`・`Indices`・`Clusters`・`Groups`）へ組み直して返すので、`CookedMeshData` の
-利用側（`BuildMegaMeshCreateInfoFromCookedMesh` など）は変わらない。違いは `FormatMinor`・`Pages` と、クラスタの
-`PageId`（入っているページの番号）が入ること、クラスタの並びがページの順になること。
+v1.0 と同じ形の全体の配列（`Vertices`・`Indices`・`Clusters`・`Groups`）へ組み直して返す。`FormatMinor`・`Pages` と、
+クラスタの `PageId`（入っているページの番号）が入り、クラスタはページの順に並ぶ。ヘッダの `Flags` の bit1 が立つ場合、
+全ページの拡張の頂点も `Vertices` と同じ順で `CookedMeshData::VertexExtras` に入る。
 
 ### ファイルの並び
 
@@ -301,6 +301,11 @@ header -> submesh -> material -> page table -> group -> string -> page region
 `VertexCount`・`IndexCount`・`ClusterCount`・`FallbackIndexOffset`・`FallbackIndexCount` は全ページの合計で、v1.0 と同じ
 意味（`IndexCount` = クラスタのインデックスの総数 + フォールバックのインデックス）。サブメッシュのレコードも v1.0 と同じ。
 `PayloadHash` は最初の節から末尾までの FNV-1a64。
+
+ヘッダの `Flags` の bit0 はグループの BVH、bit1 は全ページが拡張の頂点の節を持つことを示す。どちらも v1.1 だけで有効で、
+v1.0 で立っていれば `ReservedFieldNonZero` で拒否する。拡張の頂点に対応する前のローダーは、ファイルを読むときは
+bit1 が立ったヘッダを旗の検査で、ページを単独で読むときは 40 バイト目から始まる領域の非 0 を予約領域の検査で
+`ReservedFieldNonZero` として拒否する。
 
 ### ページの表のレコード（48B）
 
@@ -327,7 +332,8 @@ header -> submesh -> material -> page table -> group -> string -> page region
 ### ページ（自己完結した範囲）
 
 ページはファイルの範囲読みで 1 つずつ読め、ほかのページや表を見ずに検査・使用できる。先頭の 64B の後に、
-クラスタの記録・頂点・クラスタのインデックス・フォールバックのインデックスが並び、末尾を 8 バイトに揃える（詰め物は 0）。
+クラスタの記録・頂点・クラスタのインデックス・フォールバックのインデックスが並ぶ。その末尾を 8 バイトに揃え
+（詰め物は 0）、ヘッダの bit1 が立つときはそこから拡張の頂点の節が続く。
 
 | オフセット | 型 | 項目 | 規則 |
 | ---: | --- | --- | --- |
@@ -341,11 +347,16 @@ header -> submesh -> material -> page table -> group -> string -> page region
 | 28 | `uint32` | `FallbackIndexOffset` | `IndexOffset + IndexCount * 4` |
 | 32 | `uint32` | `PageId` | ページの番号 |
 | 36 | `uint32` | `Flags` | 根のページは 1、それ以外は 0 |
-| 40 | `uint64[3]` | `Reserved0..2` | 0 |
+| 40 | `uint32` | `ExtraVertexOffset` | ヘッダの bit1 が立つときは、フォールバックのインデックスの末尾を 8 バイトに揃えた、ページの先頭からの位置。bit1 が 0 のときは 0 |
+| 44 | `uint32` | `Reserved0` | 0 |
+| 48 / 56 | `uint64` | `Reserved1` / `Reserved2` | 0 |
 
 - クラスタの記録（128B）は v1.0 と同じ並びで、`IndexOffset`・`VertexOffset` は**ページの中**の要素の位置、
   `PageId` は自分のページの番号（v1.0 は 0 固定）。インデックスは、そのクラスタの頂点の範囲の先頭からの相対（v1.0 と同じ）。
 - クラスタごとに自分の頂点の範囲とインデックスの範囲を、ページの中で並びの順に隙間なく持つ。
+- 拡張の頂点の節は `VertexCount * 16` バイト。根のページのフォールバック専用の頂点を含め、ページの頂点と同じ順で
+  1 件ずつ並ぶ。レコードの並び・値・取り込みの規則は [NVMESHv0.md の「minor 1（拡張の頂点）」](NVMESHv0.md#minor-1拡張の頂点)
+  を参照。
 - 根のページのフォールバックのインデックスは、**そのページの頂点**への添字（0 〜 `VertexCount - 1`）。フォールバックが
   使う頂点はクラスタの頂点の後ろにページごとに専用に持つ（複数の根のページが使う頂点は、ページごとに重複する）。
   フォールバックの三角形は元の順のまま、根のページの順に連続して分かれる。**根のページ群だけで粗い形が閉じて描ける**
@@ -357,13 +368,13 @@ header -> submesh -> material -> page table -> group -> string -> page region
 `SerializeCookedMeshV1Paged`（`CookedMeshLoader.cpp`）が、`BakeMeshLodDag` の出力（平らなクラスタの表）を詰める。
 
 1. **根のページ（0 番から連続した常駐のページ）**: 最も粗い段（根のクラスタ）は必ず入る。その下の段は、足したクラスタの
-   記録・頂点・インデックスの合計が目安（`RootClusterBudgetBytes`、既定 512 KiB）以内に収まる間だけ、段ごとまとめて入る
+   記録・頂点・インデックス・拡張の頂点の合計が目安（`RootClusterBudgetBytes`、既定 512 KiB）以内に収まる間だけ、段ごとまとめて入る
    （段の途中では切らない）。グループは、1 つのグループが 1 つのページに収まるように、順にページへ詰める。続けて、フォールバックの
    三角形を（その三角形が使う頂点つきで）最後の根のページの空きへ順に入れ、入りきらなければ、クラスタを持たない根のページを
    足して続ける。どの根のページも 128 KiB 以下で、全部が常駐する（常駐する大きさは根のページの合計）。
 2. **ほかのページ**: 残りの段を、粗い段から順に、1 つの段のグループだけを 1 つのページへ詰める（次のページへ移るのは、
    段が変わるか、次のグループが入りきらないとき）。**1 つのグループは必ず 1 つのページに収まり、ページをまたがない。**
-   1 ページの大きさは 128 KiB 以下（8 バイトに揃えた後）。
+   128 KiB の上限には拡張の頂点と、その手前の 8 バイト境界までの詰め物も含める。拡張の頂点が空なら従来どおりに詰める。
 3. 1 つのグループ（根のクラスタを含む）が 1 ページに収まらないときは書き出しに失敗する（`GroupExceedsPage`。クックは、そのグループの
    番号とバイト数を載せたエラーで止まる）。
 4. **クラスタの並び**はページの順（根のページ群 → 粗い段のページ → 細かい段のページ）に並べ替えて書く。グループの表は
@@ -380,7 +391,7 @@ header -> submesh -> material -> page table -> group -> string -> page region
 ### 読み込みの検査（v1.1）
 
 v1.0 の検査（ヘッダ・版・節・hash・浮動小数・文字列・クラスタの階層・グループの表・フォールバック）に加えて、
-`ParseCookedMesh` が次を拒否する。`ParseCookedMeshPage` は、ページ 1 つ分の検査（下の `InvalidPageData` 以下）を単独で行う。
+`ParseCookedMesh` が次を拒否する。`ParseCookedMeshPage` は、位置・大きさ・値などページ 1 つで判定できる項目を検査する。
 
 - `InvalidCounts`: ページの表の大きさが 0 か 48 の倍数でない、インデックスの節に大きさがある、ページの合計がヘッダの件数と合わない、
   ヘッダの頂点数・クラスタ数・インデックス数・ページ数がページの領域の大きさに収まらない（壊れた件数のまま配列を確保しない。
@@ -390,8 +401,14 @@ v1.0 の検査（ヘッダ・版・節・hash・浮動小数・文字列・ク�
   ページ（根のページも）が 128 KiB 超、根でないページのクラスタ数が 0・表と中身の件数が合わない、`FirstClusterIndex` が
   連続しない、ページの領域に余り、根のクラスタが根のページに無い。
 - `PageHashMismatch`: 表の `PageHash` とページのバイト列が合わない。
-- `InvalidPageData`: ページの先頭の番号・印・オフセットの並び・ページの大きさ（8 バイトに揃えた長さ）が合わない、
-  クラスタの `PageId` が自分のページの番号でない。
+- `InvalidPageData` は、ページの先頭の番号・印・オフセット・ページの大きさが合わないとき、クラスタの `PageId` が
+  自分のページの番号と違うとき、拡張の頂点の節の有無がヘッダの bit1 と一致しないときに返す。拡張の頂点の節を持つ場合は
+  頂点数が 1 以上で、節がフォールバックのインデックスの末尾を 8 バイトに揃えた位置から始まり、ページ全体の大きさが
+  `ExtraVertexOffset + VertexCount * 16` と一致して 32 ビットに収まることを検査する。節が無ければ、フォールバックの
+  インデックスの末尾を 8 バイトに揃えた位置までがページの大きさになる。
+- `PaddingByteNonZero` は、8 バイト境界までの詰め物に 0 以外のバイトがあるときに返す。
+- `InvalidFloatOrBounds` は、拡張の頂点が [NVMESHv0.md の「minor 1（拡張の頂点）」](NVMESHv0.md#minor-1拡張の頂点)
+  の値の規則に違反したときに返す。
 - `InvalidClusterRange`・`InvalidIndexRange`・`InvalidFallbackRange`: ページの中のクラスタの頂点・インデックスの範囲、
   フォールバックのインデックスがページの頂点数以上、フォールバックが根以外のページにある・根のページを合わせても無い。
 - `InvalidGroupTable`: 1 つのグループのメンバが複数のページにまたがる。

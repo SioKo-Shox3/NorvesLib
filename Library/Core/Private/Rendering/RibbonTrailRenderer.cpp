@@ -21,12 +21,14 @@ namespace NorvesLib::Core::Rendering
             // x: シーンの事前露出、y: 加算なら 1（RGB に不透明度を掛ける）。
             float sceneColorParams[4];
             GPUHeightFogParams heightFog; // 高さフォグ（Common/HeightFog.glsl の HeightFogParams）
+            GPULocalFogParams localFog;   // 局所霧（Common/HeightFog.glsl の LocalFogParams）
         };
 
         static_assert(offsetof(RibbonTrailUBO, projection) == 64);
         static_assert(offsetof(RibbonTrailUBO, sceneColorParams) == 128);
         static_assert(offsetof(RibbonTrailUBO, heightFog) == 144);
-        static_assert(sizeof(RibbonTrailUBO) == 240);
+        static_assert(offsetof(RibbonTrailUBO, localFog) == 240);
+        static_assert(sizeof(RibbonTrailUBO) == 928);
 
         RHI::DescriptorSetDesc CreateDescriptorSetDesc()
         {
@@ -217,6 +219,7 @@ namespace NorvesLib::Core::Rendering
         std::memcpy(ubo.projection, projection, sizeof(projection));
         ubo.sceneColorParams[0] = preExposure;
         ubo.heightFog = heightFog ? heightFog->Params : GPUHeightFogParams{};
+        ubo.localFog = heightFog ? heightFog->LocalFog : GPULocalFogParams{};
         const RHI::TexturePtr& skyRadiance =
             heightFog && heightFog->SkyRadiance ? heightFog->SkyRadiance : m_FallbackSkyRadiance;
         const RHI::SamplerPtr& skyRadianceSampler =

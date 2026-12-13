@@ -262,10 +262,19 @@ namespace NorvesLib::Core::Asset
         }
 
         CookedSkeletalV02Extension extension;
-        if (profile.bHasSubmeshTables && ReadCookedSkeletalV02Extension(
-                {data + 256, 64}, declaredFileSize, extension) != CookedSkeletalWireStatus::Success)
+        if (profile.bHasSubmeshTables)
         {
-            return Fail(CookedSkeletalParseStatus::InvalidHeader);
+            const auto status = ReadCookedSkeletalV02Extension({data, declaredFileSize}, extension);
+            if (status != CookedSkeletalWireStatus::Success)
+            {
+                // 頂点拡張のない 0.2 では、従来どおり表の範囲違反もヘッダ不正として返す。
+                if (status == CookedSkeletalWireStatus::InvalidSectionRange &&
+                    ReadLe32(data, CookedSkeletalFormatV02::HeaderOffset::ExtraVertexFlags) != 0)
+                {
+                    return Fail(CookedSkeletalParseStatus::SectionOutOfRange);
+                }
+                return Fail(CookedSkeletalParseStatus::InvalidHeader);
+            }
         }
         const Section submeshSection{static_cast<size_t>(extension.Submeshes.Offset), static_cast<size_t>(extension.Submeshes.Size)};
         const Section slotSection{static_cast<size_t>(extension.MaterialSlots.Offset), static_cast<size_t>(extension.MaterialSlots.Size)};
@@ -310,7 +319,7 @@ namespace NorvesLib::Core::Asset
             !CheckedAdd(stringSection.Offset, stringSection.Size, stringEnd) ||
             indexSection.Offset < vertexEnd || jointSection.Offset < indexEnd || clipSection.Offset < jointEnd ||
             channelSection.Offset < clipEnd || sampleSection.Offset < channelEnd ||
-            stringSection.Offset < sampleEnd || stringEnd != declaredFileSize)
+            stringSection.Offset < sampleEnd || (extension.ExtraVertexFlags == 0 && stringEnd != declaredFileSize))
         {
             return Fail(CookedSkeletalParseStatus::SectionOutOfRange);
         }
@@ -454,6 +463,21 @@ namespace NorvesLib::Core::Asset
             if (!std::isfinite(weightSum) || std::fabs(weightSum - 1.0f) > 0.001f)
             {
                 return Fail(CookedSkeletalParseStatus::InvalidRecord);
+            }
+        }
+
+        if (extension.ExtraVertexFlags != 0)
+        {
+            skeletal.VertexExtras.resize(vertexCount);
+            skeletal.VertexExtraFlags = extension.ExtraVertexFlags;
+            const auto* extras = data + extension.ExtraVertex.Offset;
+            for (size_t index = 0; index < vertexCount; ++index)
+            {
+                if (!TryReadSkeletalVertexExtraRecord(extras + index * SkeletalVertexExtraWire::RecordSize,
+                                                      skeletal.VertexExtras[index]))
+                {
+                    return Fail(CookedSkeletalParseStatus::InvalidRecord);
+                }
             }
         }
 

@@ -3,11 +3,14 @@
 
 #include "Rendering/GpuParticle/GpuParticleDraw.h"
 #include "Rendering/GpuParticle/GpuParticleDrawPass.h"
+#include "Rendering/GpuParticle/GpuSkinEmitter.h"
 #include "Rendering/CameraViewConstants.h"
 #include "Rendering/FrameResourceOwner.h"
+#include "Rendering/PuddleSurfaceParams.h"
 #include "Rendering/RenderExtension/RenderExtension.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
 #include "Rendering/SceneProxy.h"
+#include "Rendering/RenderResources.h"
 #include "Rendering/ShaderManager.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/Wind.h"
@@ -15,11 +18,15 @@
 #include "RHI/ICommandList.h"
 #include "RHI/IDevice.h"
 #include "RHI/ITexture.h"
+#include "Container/UnorderedMap.h"
+#include "Math/MatrixUtils.h"
 #include "Logging/LogMacros.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <exception>
+#include <limits>
 #include <utility>
 
 namespace NorvesLib::Core::Rendering
@@ -33,11 +40,13 @@ namespace NorvesLib::Core::Rendering
         constexpr uint32_t MaxSubsteps = 8u;
         constexpr uint32_t PoolBytes = kGpuParticlePoolCapacity * sizeof(GpuParticle);
         constexpr uint32_t HeadBytes = kGpuParticleMaxEmitters * sizeof(uint32_t);
+        constexpr uint32_t DrawListBytes = kGpuParticleDrawListCapacity * sizeof(uint32_t);
+        constexpr uint32_t DrawArgsBytes = sizeof(GpuParticleDrawArgs);
 
         RHI::DescriptorSetDesc MakeDescriptorSetDesc()
         {
             RHI::DescriptorSetDesc desc;
-            for (uint32_t index = 0; index < 10; ++index)
+            for (uint32_t index = 0; index < 14; ++index)
             {
                 RHI::DescriptorBinding binding;
                 binding.binding = index;
@@ -46,11 +55,11 @@ namespace NorvesLib::Core::Rendering
                 {
                     binding.type = RHI::ResourceBindType::ConstantBuffer;
                 }
-                else if (index == 1 || index == 6)
+                else if (index == 1 || index == 6 || index == 10 || index == 11)
                 {
                     binding.type = RHI::ResourceBindType::RWBuffer;
                 }
-                else if (index < 7)
+                else if (index < 7 || index >= 12)
                 {
                     binding.type = RHI::ResourceBindType::StructuredBuffer;
                 }
@@ -61,6 +70,134 @@ namespace NorvesLib::Core::Rendering
                 desc.bindings.push_back(binding);
             }
             return desc;
+        }
+
+        // 不透明の描画が保持する lease から、部品ごとのパレットと表面の源を借りる。
+        uint32_t AppendSkinSource(const ViewRenderContext& context, uint64_t componentId, bool requireSurface,
+                                  Container::VariableArray<float>& palette,
+                                  Container::VariableArray<GpuSkinSource>& sources)
+        {
+            if (!context.SnapshotSkinnedMeshFrameLeases)
+            {
+                return kGpuSkinSourceNone;
+            }
+            const DrawCommand* firstDraw = nullptr;
+            GpuSkinSource source{};
+            for (const DrawCommand& command : context.GetActiveOpaqueCommands())
+            {
+                if (command.Draw.SourceMeshComponentId != componentId ||
+                    command.Draw.PayloadKind != DrawPayloadKind::Skinned ||
+                    command.Skinned.FrameLeaseIndex >= context.SnapshotSkinnedMeshFrameLeases->size())
+                {
+                    continue;
+                }
+                const auto& lease = (*context.SnapshotSkinnedMeshFrameLeases)[command.Skinned.FrameLeaseIndex];
+                if (!lease || !lease->IsValid() ||
+                    (lease->ComponentId != 0 && lease->ComponentId != command.Draw.SourceMeshComponentId))
+                {
+                    continue;
+                }
+                if (!firstDraw)
+                {
+                    firstDraw = &command;
+                    SkinnedSurfaceGpuSource surface;
+                    if (context.SkinnedMeshes &&
+                        context.SkinnedMeshes->TryGetSurfaceSource(lease->AssetLease->GetHandle(), surface))
+                    {
+                        const uint64_t vertexAddress = surface.VertexBuffer ? surface.VertexBuffer->GetDeviceAddress() : 0;
+                        const uint64_t sampleAddress = surface.SurfaceSampleBuffer ?
+                            surface.SurfaceSampleBuffer->GetDeviceAddress() : 0;
+                        if (vertexAddress != 0)
+                        {
+                            source.VertexAddress[0] = static_cast<uint32_t>(vertexAddress);
+                            source.VertexAddress[1] = static_cast<uint32_t>(vertexAddress >> 32u);
+                            source.VertexCount = surface.VertexCount;
+                            if (sampleAddress != 0 && surface.SurfaceSampleCount != 0)
+                            {
+                                source.SampleAddress[0] = static_cast<uint32_t>(sampleAddress);
+                                source.SampleAddress[1] = static_cast<uint32_t>(sampleAddress >> 32u);
+                                source.SampleCount = surface.SurfaceSampleCount;
+                            }
+                        }
+                    }
+                }
+                // 姿勢を取った描画の材質によらず、最初のディゾルブの描画を採る。
+                if (source.DissolveEnabled == 0 && context.Resources.Materials)
+                {
+                    const MaterialResourceData* material = context.Resources.Materials->GetData(command.Draw.MaterialHandle);
+                    if (IsDissolveMaterial(material))
+                    {
+                        source.DissolveEnabled = 1;
+                        source.DissolveThreshold = ResolveDissolveThreshold(command.Draw.ShadingParams[ShadingParamP0], material);
+                        const DissolveMaterialData& dissolve = material->Dissolve;
+                        source.DissolveNoiseScale = dissolve.NoiseScale;
+                        source.DissolveEdgeWidth = dissolve.EdgeWidth;
+                        source.DissolveDirectionBias = dissolve.DirectionBias;
+                        for (uint32_t index = 0; index < 3; ++index)
+                        {
+                            source.DissolveDirection[index] = dissolve.Direction[index];
+                        }
+                        for (uint32_t index = 0; index < 4; ++index)
+                        {
+                            source.DissolveProtectBones[index] = dissolve.ProtectBoneGroup[index];
+                        }
+                    }
+                }
+            }
+            // 表がなくても頂点から放出できるため、頂点がある源を受け入れる。
+            if (!firstDraw || (requireSurface && source.VertexCount == 0))
+            {
+                return kGpuSkinSourceNone;
+            }
+
+            const SkinnedDrawParams& skinned = firstDraw->Skinned;
+            source.BoneCount = static_cast<uint32_t>(std::min(skinned.BonePalette.size(), static_cast<size_t>(kGpuSkinMaxBones)));
+            const uint64_t currentMatrixCount = 2u + 2u * source.BoneCount;
+            const uint64_t matrixCount = currentMatrixCount + 1u + source.BoneCount;
+            const uint64_t paletteMatrixCount = palette.size() / 16u;
+            // 添字だけでなく、記述子へ渡すバイト範囲も 32 bit に収まる行だけを作る。
+            constexpr uint64_t maxUploadBytes = std::numeric_limits<uint32_t>::max();
+            if (paletteMatrixCount + matrixCount > maxUploadBytes / (16u * sizeof(float)) ||
+                sources.size() >= maxUploadBytes / sizeof(GpuSkinSource))
+            {
+                return kGpuSkinSourceNone;
+            }
+            source.PaletteOffset = static_cast<uint32_t>(paletteMatrixCount);
+            source.PreviousPaletteOffset = static_cast<uint32_t>(paletteMatrixCount + currentMatrixCount);
+            palette.resize(static_cast<size_t>((paletteMatrixCount + matrixCount) * 16u));
+            float* current = palette.data() + static_cast<size_t>(source.PaletteOffset) * 16u;
+            Math::MatrixUtils::CopyToShaderData(firstDraw->Draw.WorldMatrix, current);
+            Math::MatrixUtils::CopyToShaderData(Math::MatrixUtils::CreateNormalMatrix(firstDraw->Draw.WorldMatrix), current + 16u);
+            for (uint32_t bone = 0; bone < source.BoneCount; ++bone)
+            {
+                const Math::Matrix4x4& matrix = skinned.BonePalette[bone];
+                Math::MatrixUtils::CopyToShaderData(matrix, current + (2u + 2u * bone) * 16u);
+                Math::MatrixUtils::CopyToShaderData(Math::MatrixUtils::CreateNormalMatrix(matrix), current + (3u + 2u * bone) * 16u);
+            }
+            const bool hasPrevious = skinned.bHasPrevious && skinned.PreviousBonePalette.size() == skinned.BonePalette.size();
+            const auto& previousBones = hasPrevious ? skinned.PreviousBonePalette : skinned.BonePalette;
+            float* previous = palette.data() + static_cast<size_t>(source.PreviousPaletteOffset) * 16u;
+            Math::MatrixUtils::CopyToShaderData(hasPrevious ? skinned.PreviousWorldMatrix : firstDraw->Draw.WorldMatrix, previous);
+            for (uint32_t bone = 0; bone < source.BoneCount; ++bone)
+            {
+                Math::MatrixUtils::CopyToShaderData(previousBones[bone], previous + (1u + bone) * 16u);
+            }
+            double delta = context.ExtensionFrame.GameTotalTime - context.ExtensionFrame.PreviousRenderedTotalTime;
+            if (!std::isfinite(delta) || delta <= 0.0)
+            {
+                delta = context.ExtensionFrame.GameDeltaTime;
+            }
+            source.FrameDeltaSeconds = std::isfinite(delta) && delta > 0.0 ? static_cast<float>(delta) : 0.0f;
+            const uint32_t index = static_cast<uint32_t>(sources.size());
+            sources.push_back(source);
+            return index;
+        }
+
+        void ClearBuffer(RHI::ICommandList& commands, const RHI::BufferPtr& buffer, uint32_t size)
+        {
+            commands.BufferBarrier(buffer, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::CopyDest);
+            commands.FillBuffer(buffer, 0, size, 0);
+            commands.BufferBarrier(buffer, RHI::ResourceState::CopyDest, RHI::ResourceState::UnorderedAccess);
         }
 
         void SynchronizeBuffers(RHI::ICommandList& commands,
@@ -133,6 +270,24 @@ namespace NorvesLib::Core::Rendering
         {
             return false;
         }
+        try
+        {
+            m_CompactShader = context.ShaderMgr->LoadShader("Particles/ParticleCompact.comp", RHI::ShaderStage::Compute);
+            if (m_CompactShader)
+            {
+                pipelineDesc.computeShader = m_CompactShader;
+                m_CompactPipeline = m_Device->CreateComputePipeline(pipelineDesc);
+            }
+        }
+        catch (const std::exception&)
+        {
+            m_CompactShader.reset();
+            m_CompactPipeline.reset();
+        }
+        if (!m_CompactPipeline)
+        {
+            NORVES_LOG_WARNING("GpuParticleSimulationPass", "粒の詰めのパイプラインを作れなかったため、詰めを無効にします");
+        }
         const float zero = 0.0f;
         m_EmptyTexture->Update(&zero, sizeof(zero), sizeof(zero));
         m_EmptyHeightTexture->Update(&zero, sizeof(zero), sizeof(zero));
@@ -149,12 +304,17 @@ namespace NorvesLib::Core::Rendering
         m_DescriptorSetLayout.reset();
         m_UpdatePipeline.reset();
         m_SpawnPipeline.reset();
+        m_CompactPipeline.reset();
         m_UpdateShader.reset();
         m_SpawnShader.reset();
+        m_CompactShader.reset();
         m_DepthHandle = {};
         m_NormalHandle = {};
+        m_OverheadHeightMapHandle = {};
         m_PoolHandle = {};
         m_HeadsHandle = {};
+        m_DrawListHandle = {};
+        m_DrawArgsHandle = {};
         m_Device = nullptr;
         m_bReportedClampedTime = false;
         m_bInitialized = false;
@@ -194,7 +354,10 @@ namespace NorvesLib::Core::Rendering
         const RHI::ResourceUsage usage = RHI::ResourceUsage::StorageBuffer | RHI::ResourceUsage::TransferDst;
         view.Pool = m_Device->CreateBuffer(RHI::BufferDesc(PoolBytes, usage, false, "GpuParticleSimulation.Pool"));
         view.Heads = m_Device->CreateBuffer(RHI::BufferDesc(HeadBytes, usage, false, "GpuParticleSimulation.Heads"));
-        if (!view.Pool || !view.Heads)
+        view.DrawList = m_Device->CreateBuffer(RHI::BufferDesc(DrawListBytes, usage, false, "GpuParticleSimulation.DrawList"));
+        view.DrawArgs = m_Device->CreateBuffer(RHI::BufferDesc(DrawArgsBytes, usage | RHI::ResourceUsage::IndirectBuffer,
+            false, "GpuParticleSimulation.DrawArgs"));
+        if (!view.Pool || !view.Heads || !view.DrawList || !view.DrawArgs)
         {
             return nullptr;
         }
@@ -223,8 +386,11 @@ namespace NorvesLib::Core::Rendering
         }
         m_DepthHandle = {};
         m_NormalHandle = {};
+        m_OverheadHeightMapHandle = {};
         m_PoolHandle = {};
         m_HeadsHandle = {};
+        m_DrawListHandle = {};
+        m_DrawArgsHandle = {};
         if (!m_bInitialized || !context || !context->SnapshotScene ||
             context->SnapshotScene->GpuParticles.IsEmpty())
         {
@@ -238,6 +404,8 @@ namespace NorvesLib::Core::Rendering
 
         builder.TryReadTexture(RenderGraphResourceNames::GBufferDepth, m_DepthHandle, RHI::ResourceState::ShaderResource);
         builder.TryReadTexture(RenderGraphResourceNames::GBufferNormal, m_NormalHandle, RHI::ResourceState::ShaderResource);
+        builder.TryReadTexture(RenderGraphResourceNames::OverheadHeightMap, m_OverheadHeightMapHandle,
+            RHI::ResourceState::ShaderResource);
         m_PoolHandle = builder.ImportBuffer(view->Pool, RHI::ResourceState::UnorderedAccess, "GpuParticleSimulation.Pool");
         m_HeadsHandle = builder.ImportBuffer(view->Heads, RHI::ResourceState::UnorderedAccess, "GpuParticleSimulation.Heads");
         if (m_PoolHandle.IsValid() && m_HeadsHandle.IsValid())
@@ -245,12 +413,32 @@ namespace NorvesLib::Core::Rendering
             builder.Write(m_PoolHandle, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::UnorderedAccess);
             builder.PublishBuffer(kGpuParticlePoolResourceName, m_PoolHandle);
             builder.Write(m_HeadsHandle, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::UnorderedAccess);
+            if (m_CompactPipeline)
+            {
+                m_DrawListHandle = builder.ImportBuffer(view->DrawList, RHI::ResourceState::UnorderedAccess,
+                    "GpuParticleSimulation.DrawList");
+                m_DrawArgsHandle = builder.ImportBuffer(view->DrawArgs, RHI::ResourceState::UnorderedAccess,
+                    "GpuParticleSimulation.DrawArgs");
+                if (m_DrawListHandle.IsValid() && m_DrawArgsHandle.IsValid())
+                {
+                    builder.Write(m_DrawListHandle, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::UnorderedAccess);
+                    builder.Write(m_DrawArgsHandle, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::UnorderedAccess);
+                    builder.PublishBuffer(kGpuParticleDrawListResourceName, m_DrawListHandle);
+                    builder.PublishBuffer(kGpuParticleDrawArgsResourceName, m_DrawArgsHandle);
+                }
+            }
             builder.PreserveInsertionOrder();
         }
     }
 
     void GpuParticleSimulationPass::Execute(RenderGraphResources& resources, ViewRenderContext& context)
     {
+        const RHI::BufferPtr drawArgs = m_DrawArgsHandle.IsValid() ? resources.GetBuffer(m_DrawArgsHandle) : nullptr;
+        if (drawArgs && context.CommandList)
+        {
+            // 後の確保や資源の確認に失敗しても、公開した引数に前のフレームの値を残さない。
+            ClearBuffer(*context.CommandList, drawArgs, DrawArgsBytes);
+        }
         if (!m_bInitialized || !context.SnapshotScene || context.SnapshotScene->GpuParticles.IsEmpty() ||
             !context.CommandList || !context.FrameResources || !m_PoolHandle.IsValid() || !m_HeadsHandle.IsValid())
         {
@@ -263,16 +451,50 @@ namespace NorvesLib::Core::Rendering
         {
             return;
         }
+        const RHI::BufferPtr drawList = m_DrawListHandle.IsValid() ? resources.GetBuffer(m_DrawListHandle) : nullptr;
+        const bool bCompactResourcesValid = m_CompactPipeline && drawList && drawArgs &&
+            drawList == view->DrawList && drawArgs == view->DrawArgs;
 
         const GpuParticleScene& scene = context.SnapshotScene->GpuParticles;
         Container::VariableArray<GpuEmitterParams> emitters;
         Container::VariableArray<GpuEmitterFrameExtra> extras;
         emitters.reserve(scene.Emitters.size());
         extras.reserve(scene.Emitters.size());
+        Container::VariableArray<float> skinPalette;
+        Container::VariableArray<GpuSkinSource> skinSources;
+        Container::UnorderedMap<uint64_t, uint32_t> skinSourceIndices;
         uint32_t updateCount = 0;
         for (const GpuParticleEmitterFrame& emitter : scene.Emitters)
         {
             GpuEmitterParams params = emitter.Params;
+            const uint32_t shape = (params.Flags >> kGpuEmitterShapeShift) & kGpuEmitterShapeMask;
+            if ((params.Flags & kGpuEmitterFlagShape) != 0 &&
+                (shape == kGpuEmitterShapeSkinSurface || shape == kGpuEmitterShapeBone))
+            {
+                params.SkinSourceIndex = kGpuSkinSourceNone;
+                if (emitter.SkinComponentId != 0)
+                {
+                    const auto found = skinSourceIndices.find(emitter.SkinComponentId);
+                    if (found != skinSourceIndices.end())
+                    {
+                        params.SkinSourceIndex = found->second;
+                    }
+                    else
+                    {
+                        params.SkinSourceIndex = AppendSkinSource(context, emitter.SkinComponentId,
+                            shape == kGpuEmitterShapeSkinSurface, skinPalette, skinSources);
+                        if (params.SkinSourceIndex != kGpuSkinSourceNone)
+                        {
+                            skinSourceIndices.emplace(emitter.SkinComponentId, params.SkinSourceIndex);
+                        }
+                    }
+                    if (params.SkinSourceIndex != kGpuSkinSourceNone && shape == kGpuEmitterShapeSkinSurface &&
+                        skinSources[params.SkinSourceIndex].VertexCount == 0)
+                    {
+                        params.SkinSourceIndex = kGpuSkinSourceNone;
+                    }
+                }
+            }
             GpuEmitterFrameExtra extra{};
             extra.PoolSlot = emitter.PoolSlot;
             extra.UpdateOffset = updateCount;
@@ -318,6 +540,10 @@ namespace NorvesLib::Core::Rendering
 
         RHI::TexturePtr depth = m_DepthHandle.IsValid() ? resources.GetTexture(m_DepthHandle) : nullptr;
         RHI::TexturePtr normal = m_NormalHandle.IsValid() ? resources.GetTexture(m_NormalHandle) : nullptr;
+        const RHI::TexturePtr overhead = m_OverheadHeightMapHandle.IsValid() ?
+            resources.GetTexture(m_OverheadHeightMapHandle) : nullptr;
+        const bool bOverheadUsable = overhead && IsOverheadHeightMapUsable(context) &&
+            overhead == context.OverheadHeightMap.Texture;
         const CameraProxy* camera = context.GetActiveCamera();
         const bool bDepthCollision = depth && normal && camera && depth->GetWidth() != 0 && depth->GetHeight() != 0 &&
             depth->GetWidth() == normal->GetWidth() && depth->GetHeight() == normal->GetHeight();
@@ -340,6 +566,19 @@ namespace NorvesLib::Core::Rendering
         constants.BurstCount = static_cast<uint32_t>(scene.Bursts.Bursts.size());
         constants.TotalSpawnCount = scene.TotalSpawnCount;
         constants.DepthCollisionEnabled = bDepthCollision ? 1u : 0u;
+        if (bOverheadUsable)
+        {
+            const OverheadHeightMapResources& heightMap = context.OverheadHeightMap;
+            constants.HeightFieldBound = 1u;
+            constants.HeightFieldWindow[0] = heightMap.OriginX;
+            constants.HeightFieldWindow[1] = heightMap.OriginZ;
+            constants.HeightFieldWindow[2] = heightMap.CoverageMeters;
+            constants.HeightFieldWindow[3] = heightMap.TexelMeters;
+            constants.HeightFieldDepth[0] = heightMap.TopY;
+            constants.HeightFieldDepth[1] = heightMap.RangeMeters;
+            constants.HeightFieldDepth[2] = static_cast<float>(heightMap.Resolution);
+            constants.HeightFieldDepth[3] = 1.0f;
+        }
         if (depth && depth->GetWidth() != 0 && depth->GetHeight() != 0)
         {
             constants.ScreenSize[0] = static_cast<float>(depth->GetWidth());
@@ -365,26 +604,35 @@ namespace NorvesLib::Core::Rendering
         {
             return lane.AllocateUploadData(size ? data : &zero, size ? size : sizeof(zero), FrameUploadUsage::Storage);
         };
+        if (skinPalette.empty())
+        {
+            skinPalette.resize(16u, 0.0f);
+        }
+        if (skinSources.empty())
+        {
+            skinSources.push_back(GpuSkinSource{});
+        }
+        const FrameUploadAllocation skinPaletteData = upload(skinPalette.data(), skinPalette.size() * sizeof(float));
+        const FrameUploadAllocation skinSourceData = upload(skinSources.data(), skinSources.size() * sizeof(GpuSkinSource));
         const FrameUploadAllocation emitterData = upload(emitters.data(), emitters.size() * sizeof(GpuEmitterParams));
         const FrameUploadAllocation extraData = upload(extras.data(), extras.size() * sizeof(GpuEmitterFrameExtra));
         const FrameUploadAllocation jobData = upload(scene.SpawnJobs.data(), scene.SpawnJobs.size() * sizeof(GpuSpawnJob));
         const FrameUploadAllocation burstData = upload(scene.Bursts.Bursts.data(), scene.Bursts.Bursts.size() * sizeof(GpuParticleBurst));
-        if (!emitterData.IsValid() || !extraData.IsValid() || !jobData.IsValid() || !burstData.IsValid())
+        if (!emitterData.IsValid() || !extraData.IsValid() || !jobData.IsValid() || !burstData.IsValid() ||
+            !skinPaletteData.IsValid() || !skinSourceData.IsValid())
         {
             return;
         }
 
-        RHI::DescriptorSetPtr sets[MaxSubsteps];
-        for (uint32_t step = 0; step < substeps; ++step)
+        const auto allocateSet = [&](const GpuParticleSimulationConstants& setConstants) -> RHI::DescriptorSetPtr
         {
-            constants.SubstepIndex = step;
-            const FrameUploadAllocation uniform = lane.AllocateConstants(constants);
-            sets[step] = lane.AllocateDescriptorSet(m_DescriptorSetLayout).Set;
-            if (!uniform.IsValid() || !sets[step])
+            const FrameUploadAllocation uniform = lane.AllocateConstants(setConstants);
+            const RHI::DescriptorSetPtr descriptor = lane.AllocateDescriptorSet(m_DescriptorSetLayout).Set;
+            if (!uniform.IsValid() || !descriptor)
             {
-                return;
+                return nullptr;
             }
-            RHI::IDescriptorSet& set = *sets[step];
+            RHI::IDescriptorSet& set = *descriptor;
             set.BindConstantBuffer(0, uniform.Buffer, uniform.GetOffset32(), uniform.GetSize32());
             set.BindStorageBuffer(1, pool, 0, PoolBytes);
             set.BindStorageBuffer(2, emitterData.Buffer, emitterData.GetOffset32(), emitterData.GetSize32());
@@ -394,22 +642,57 @@ namespace NorvesLib::Core::Rendering
             set.BindStorageBuffer(6, heads, 0, HeadBytes);
             set.BindTexture(7, bDepthCollision ? depth : m_EmptyTexture);
             set.BindTexture(8, bDepthCollision ? normal : m_EmptyTexture);
-            set.BindTexture(9, m_EmptyHeightTexture);
+            set.BindTexture(9, bOverheadUsable ? context.OverheadHeightMap.Texture : m_EmptyHeightTexture);
             set.BindSampler(7, m_Sampler);
             set.BindSampler(8, m_Sampler);
             set.BindSampler(9, m_Sampler);
+            set.BindStorageBuffer(10, view->DrawList, 0, DrawListBytes);
+            set.BindStorageBuffer(11, view->DrawArgs, 0, DrawArgsBytes);
+            set.BindStorageBuffer(12, skinPaletteData.Buffer, skinPaletteData.GetOffset32(), skinPaletteData.GetSize32());
+            set.BindStorageBuffer(13, skinSourceData.Buffer, skinSourceData.GetOffset32(), skinSourceData.GetSize32());
             set.Update();
+            return descriptor;
+        };
+
+        RHI::DescriptorSetPtr sets[MaxSubsteps];
+        for (uint32_t step = 0; step < substeps; ++step)
+        {
+            constants.SubstepIndex = step;
+            sets[step] = allocateSet(constants);
+            if (!sets[step])
+            {
+                return;
+            }
         }
+        RHI::DescriptorSetPtr compactSet;
+        RHI::DescriptorSetPtr finalizeSet;
+        if (bCompactResourcesValid)
+        {
+            constants.CompactPhase = 0;
+            if (updateCount != 0)
+            {
+                compactSet = allocateSet(constants);
+            }
+            constants.CompactPhase = 1;
+            finalizeSet = allocateSet(constants);
+        }
+        const bool bCanCompact = bCompactResourcesValid && finalizeSet && (updateCount == 0 || compactSet);
 
         RHI::ICommandList& commands = *context.CommandList;
         if (view->bNeedsClear)
         {
             commands.BufferBarrier(pool, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::CopyDest);
             commands.BufferBarrier(heads, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::CopyDest);
+            commands.BufferBarrier(view->DrawList, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::CopyDest);
+            commands.BufferBarrier(view->DrawArgs, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::CopyDest);
             commands.FillBuffer(pool, 0, PoolBytes, 0);
             commands.FillBuffer(heads, 0, HeadBytes, 0);
+            commands.FillBuffer(view->DrawList, 0, DrawListBytes, 0);
+            commands.FillBuffer(view->DrawArgs, 0, DrawArgsBytes, 0);
             commands.BufferBarrier(pool, RHI::ResourceState::CopyDest, RHI::ResourceState::UnorderedAccess);
             commands.BufferBarrier(heads, RHI::ResourceState::CopyDest, RHI::ResourceState::UnorderedAccess);
+            commands.BufferBarrier(view->DrawList, RHI::ResourceState::CopyDest, RHI::ResourceState::UnorderedAccess);
+            commands.BufferBarrier(view->DrawArgs, RHI::ResourceState::CopyDest, RHI::ResourceState::UnorderedAccess);
             view->bNeedsClear = false;
         }
         else
@@ -441,6 +724,22 @@ namespace NorvesLib::Core::Rendering
             commands.SetDescriptorSet(sets[substeps - 1u]);
             commands.Dispatch(std::min(spawnGroups, MaxWorkgroupCountX), 1, 1);
             SynchronizeBuffers(commands, pool, heads);
+        }
+
+        if (bCanCompact)
+        {
+            ClearBuffer(commands, drawArgs, DrawArgsBytes);
+            commands.SetPipeline(m_CompactPipeline);
+            if (updateCount != 0)
+            {
+                commands.SetDescriptorSet(compactSet);
+                commands.Dispatch(updateGroups, 1, 1);
+            }
+            commands.BufferBarrier(drawList, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::UnorderedAccess);
+            commands.BufferBarrier(drawArgs, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::UnorderedAccess);
+            commands.SetDescriptorSet(finalizeSet);
+            commands.Dispatch(1, 1, 1);
+            commands.BufferBarrier(drawArgs, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::UnorderedAccess);
         }
 
         for (size_t index = 0; index < scene.Emitters.size(); ++index)

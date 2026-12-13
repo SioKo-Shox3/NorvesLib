@@ -322,6 +322,7 @@ namespace NorvesLib::RHI::Vulkan
         {
             // DescriptorBindingをDescriptorBindingDescに変換
             VariableArray<DescriptorBindingDesc> bindingDescs;
+            VariableArray<uint32_t> updateAfterBindBindings;
             for (const auto &binding : dsDesc.bindings)
             {
                 DescriptorBindingDesc bindingDesc;
@@ -336,9 +337,15 @@ namespace NorvesLib::RHI::Vulkan
                 bindingDesc.type = VulkanDevice::ConvertResourceBindType(binding.type);
 
                 bindingDescs.push_back(bindingDesc);
+                if (binding.bUpdateAfterBind)
+                {
+                    updateAfterBindBindings.push_back(binding.binding);
+                }
             }
 
-            auto layout = MakeShared<VulkanDescriptorSetLayout>(m_device, bindingDescs);
+            auto layout = updateAfterBindBindings.empty()
+                              ? MakeShared<VulkanDescriptorSetLayout>(m_device, bindingDescs)
+                              : MakeShared<VulkanDescriptorSetLayout>(m_device, bindingDescs, updateAfterBindBindings);
             descriptorSetLayouts.push_back(layout);
         }
         m_descriptorSetLayouts = descriptorSetLayouts;
@@ -422,6 +429,7 @@ namespace NorvesLib::RHI::Vulkan
         for (const auto &dsDesc : m_desc.descriptorSetLayouts)
         {
             VariableArray<DescriptorBindingDesc> bindingDescs;
+            VariableArray<uint32_t> updateAfterBindBindings;
             bindingDescs.reserve(dsDesc.bindings.size());
 
             for (const auto &binding : dsDesc.bindings)
@@ -436,9 +444,15 @@ namespace NorvesLib::RHI::Vulkan
                 }
                 bindingDesc.count = binding.count;
                 bindingDescs.push_back(bindingDesc);
+                if (binding.bUpdateAfterBind)
+                {
+                    updateAfterBindBindings.push_back(binding.binding);
+                }
             }
 
-            auto layout = MakeShared<VulkanDescriptorSetLayout>(m_device, bindingDescs);
+            auto layout = updateAfterBindBindings.empty()
+                              ? MakeShared<VulkanDescriptorSetLayout>(m_device, bindingDescs)
+                              : MakeShared<VulkanDescriptorSetLayout>(m_device, bindingDescs, updateAfterBindBindings);
             descriptorSetLayouts.push_back(layout);
         }
 
@@ -510,6 +524,7 @@ namespace NorvesLib::RHI::Vulkan
         for (const DescriptorSetDesc& setDesc : m_desc.descriptorSetLayouts)
         {
             VariableArray<DescriptorBindingDesc> bindingDescs;
+            VariableArray<uint32_t> updateAfterBindBindings;
             for (const DescriptorBinding& binding : setDesc.bindings)
             {
                 DescriptorBindingDesc bindingDesc;
@@ -522,9 +537,16 @@ namespace NorvesLib::RHI::Vulkan
                 }
                 bindingDesc.count = binding.count;
                 bindingDescs.push_back(bindingDesc);
+                if (binding.bUpdateAfterBind)
+                {
+                    updateAfterBindBindings.push_back(binding.binding);
+                }
             }
 
-            descriptorSetLayouts.push_back(MakeShared<VulkanDescriptorSetLayout>(m_device, bindingDescs));
+            auto layout = updateAfterBindBindings.empty()
+                              ? MakeShared<VulkanDescriptorSetLayout>(m_device, bindingDescs)
+                              : MakeShared<VulkanDescriptorSetLayout>(m_device, bindingDescs, updateAfterBindBindings);
+            descriptorSetLayouts.push_back(layout);
         }
         m_descriptorSetLayouts = descriptorSetLayouts;
         m_pipelineLayout = MakeShared<VulkanPipelineLayout>(m_device, descriptorSetLayouts);

@@ -3,7 +3,10 @@
 #include "Container/PointerTypes.h"
 #include "Debug/EngineChecks.h"
 #include "Engine/DeterministicCapture.h"
+#include "Engine/FatalErrorInfo.h"
 #include "Engine/TimeSystem.h"
+#include "Random/RandomStreamRegistry.h"
+#include "Engine/SimulationPauseState.h"
 #include "Engine/FixedStepFrameTiming.h"
 #include "GameMode/IStateMachine.h"
 #include "Application/IApplication.h"
@@ -14,6 +17,10 @@
 #include "Scatter/ScatterSystem.h"
 #include "Object/World.h"
 #include "Scene/SceneQuery.h"
+#include "Scene/SurfaceRegistry.h"
+#include "Scene/AcousticTransmission.h"
+#include "Scene/TerrainSurfaceProvider.h"
+#include "Text/StringTable.h"
 #include "Input/InputSystem.h"
 #include "Input/IInputDevice.h"
 #include "Input/HapticsService.h"
@@ -23,10 +30,13 @@
 #include "Input/InputRebindCaptureManager.h"
 #include "Input/InputDebugOverlayController.h"
 #include "Particle/ParticleSystem.h"
+#include "UI/UiSystem.h"
 #include "Environment/EnvironmentSystem.h"
 #include "Streaming/StreamingSystem.h"
 #include "Vegetation/Vegetation.h"
 #include "Thread/Atomic.h"
+#include "Thread/Mutex.h"
+#include <exception>
 
 namespace NorvesLib::Core::Application
 {
@@ -313,6 +323,16 @@ namespace NorvesLib::Core::Engine
             return DecodeExitRequested(exitState);
         }
 
+        /// @brief 最初の致命的エラーを記録し、終了コード 1 で終了を要求する。
+        /// @return GameThread または RenderThread からの報告で、最初の 1 件を記録したときだけ true。
+        bool ReportFatalError(const std::exception* exception, const char* fallbackMessage) noexcept;
+
+        /// @brief 最初の致命的エラーの記録があれば outInfo に写し、true を返す。
+        bool TryGetFatalErrorInfo(FatalErrorInfo& outInfo) const;
+
+        /// @brief GPU へのアップロード直前に段の名前を固定長の領域へ写す。
+        void NoteGpuUploadAsset(const char* name);
+
         // ========== レンダリングシステム ==========
 
         /**
@@ -403,6 +423,16 @@ namespace NorvesLib::Core::Engine
             return m_ParticleSystem;
         }
 
+        UI::UiSystem& GetUiSystem()
+        {
+            return m_UiSystem;
+        }
+
+        const UI::UiSystem& GetUiSystem() const
+        {
+            return m_UiSystem;
+        }
+
         // GameThread の気象の正本を取得する。
         Environment::EnvironmentSystem& GetEnvironment()
         {
@@ -453,6 +483,70 @@ namespace NorvesLib::Core::Engine
             return m_SceneQuery;
         }
 
+        /**
+         * @brief 表面の語彙の登録簿を取得
+         */
+        Scene::SurfaceRegistry &GetSurfaceRegistry()
+        {
+            return m_SurfaceRegistry;
+        }
+
+        /**
+         * @brief 表面の語彙の登録簿を取得（const版）
+         */
+        const Scene::SurfaceRegistry &GetSurfaceRegistry() const
+        {
+            return m_SurfaceRegistry;
+        }
+
+        /**
+         * @brief 地形の表面の provider を取得
+         */
+        Scene::TerrainSurfaceProvider &GetTerrainSurfaceProvider()
+        {
+            return m_TerrainSurfaceProvider;
+        }
+
+        /**
+         * @brief 地形の表面の provider を取得（const版）
+         */
+        const Scene::TerrainSurfaceProvider &GetTerrainSurfaceProvider() const
+        {
+            return m_TerrainSurfaceProvider;
+        }
+
+        /**
+         * @brief 音の通りにくさの評価器を取得（GameThread 専用）
+         */
+        Scene::AcousticTransmissionEvaluator &GetAcoustics()
+        {
+            return m_Acoustics;
+        }
+
+        /**
+         * @brief 音の通りにくさの評価器を取得（const版、GameThread 専用）
+         */
+        const Scene::AcousticTransmissionEvaluator &GetAcoustics() const
+        {
+            return m_Acoustics;
+        }
+
+        /**
+         * @brief 言語ごとの文字列表を取得
+         */
+        StringTable &GetStringTable()
+        {
+            return m_StringTable;
+        }
+
+        /**
+         * @brief 言語ごとの文字列表を取得（const版）
+         */
+        const StringTable &GetStringTable() const
+        {
+            return m_StringTable;
+        }
+
         // ========== 入力システム ==========
 
         /**
@@ -497,6 +591,23 @@ namespace NorvesLib::Core::Engine
         const TimeSystem& GetTimeSystem() const
         {
             return m_TimeSystem;
+        }
+        // 用途別の乱数ストリーム。GameThread 専用。
+        NorvesLib::Random::RandomStreamRegistry& GetRandomStreams()
+        {
+            return m_RandomStreams;
+        }
+        const NorvesLib::Random::RandomStreamRegistry& GetRandomStreams() const
+        {
+            return m_RandomStreams;
+        }
+        SimulationPauseState& GetSimulationPauseState()
+        {
+            return m_SimulationPauseState;
+        }
+        const SimulationPauseState& GetSimulationPauseState() const
+        {
+            return m_SimulationPauseState;
         }
         Input::InputMapper& GetInputMapper() { return m_InputMapper; }
         const Input::InputMapper& GetInputMapper() const { return m_InputMapper; }
@@ -565,6 +676,12 @@ namespace NorvesLib::Core::Engine
         Container::TUniquePtr<GameMode::IStateMachine> m_GameModeStateMachine;
         Container::TSharedPtr<NorvesLib::IWindow> m_MainWindow;
 
+        // RenderThread の停止まで致命的エラーとアップロードの記録を保持する。
+        mutable Thread::Mutex m_FatalErrorMutex;
+        bool m_bHasFatalErrorInfo = false;
+        FatalErrorInfo m_FatalErrorInfo;
+        char m_LastGpuUploadAsset[128]{};
+
         // レンダリングシステム（GEngine配下で実体保持）
         Rendering::RenderWorld m_RenderWorld;
         Container::TSharedPtr<FontAtlas> m_DefaultFontAtlas;
@@ -579,14 +696,28 @@ namespace NorvesLib::Core::Engine
         World m_World;
 
         Particle::ParticleSystem m_ParticleSystem;
+        /// GameThread で更新し、Canvas に板を渡す UI。
+        UI::UiSystem m_UiSystem;
         // GameThread の気象の正本。
         Environment::EnvironmentSystem m_EnvironmentSystem;
         Streaming::StreamingSystem m_StreamingSystem;
         Vegetation::Vegetation m_Vegetation;
         TimeSystem m_TimeSystem;
+        NorvesLib::Random::RandomStreamRegistry m_RandomStreams;
+        SimulationPauseState m_SimulationPauseState;
 
         // シーン空間検索（GEngine配下で実体保持）
         Scene::SceneQuery m_SceneQuery;
+        // 表面の語彙の登録簿（GEngine 配下で実体保持）
+        Scene::SurfaceRegistry m_SurfaceRegistry;
+        // 地形の層と草の密度から表面を返す provider（SceneQuery が借りる）。参照する系より後に宣言する。
+        Scene::TerrainSurfaceProvider m_TerrainSurfaceProvider;
+        Scene::VegetationSurfaceProvider m_VegetationSurfaceProvider;
+        // 音の通りにくさの評価器（GEngine 配下で実体保持。GameThread 専用）。
+        // SceneQuery・表面の登録簿・草・地形・気象を借りるので、それらより後に宣言して先に破棄する。
+        Scene::AcousticTransmissionEvaluator m_Acoustics;
+        // 言語ごとの文字列表
+        StringTable m_StringTable;
 
         // 入力システム（GEngine配下で実体保持）
         Input::InputSystem m_InputSystem;

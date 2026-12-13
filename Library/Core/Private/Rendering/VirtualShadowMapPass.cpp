@@ -11,6 +11,7 @@
 #include "Rendering/RenderResources.h"
 #include "Rendering/RenderExtension/RenderExtension.h"
 #include "Rendering/ShaderManager.h"
+#include "Rendering/SkinnedLodSelection.h"
 #include "Rendering/SkinningComputePass.h"
 #include "Rendering/SparseResidencyShading.h"
 #include "Rendering/ViewRenderContext.h"
@@ -18,6 +19,7 @@
 #include "Rendering/VisibilityRasterPass.h"
 #include "Rendering/VirtualShadowMapCasters.h"
 #include "Rendering/VirtualShadowMapFoliageCasters.h"
+#include "Rendering/VirtualShadowMapImpostorCasters.h"
 #include "Rendering/VirtualShadowMapPages.h"
 #include "Rendering/VirtualShadowMapRaster.h"
 #include "Rendering/VirtualShadowMapSample.h"
@@ -166,13 +168,17 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<ChunkVertexAnimation> ChunkVertexAnim;
         Container::VariableArray<GPUVsmDissolveEntry> Dissolve;
         Container::VariableArray<VirtualShadowMapMaskedDraw> MaskedDraws;
-        /** @brief 表を渡せなかった後は、復帰したときにキャッシュを描き直す */
+        /** @brief 切り抜きの描画に必要な資源を渡せなかった後は、復帰時にキャッシュを描き直す */
         bool bDissolveFallback = false;
 #if NORVES_ENABLE_LOGGING
         uint32_t MaskedChunkCount = 0;
         uint32_t MaskedDroppedDrawCount = 0;
         uint32_t LoggedMaskedCounts[5] = {};
         uint32_t LoggedExtensionCounts[6] = {};
+        /** @brief インポスターの選択数・塊数・予算外・距離外・描画上限で落とした数 */
+        uint32_t ImpostorCounts[5] = {};
+        uint32_t LoggedImpostorCounts[5] = {};
+        bool bImpostorLogged = false;
         bool bExtensionLogged = false;
 #endif
         VirtualShadowMap::CasterStats Stats;
@@ -180,6 +186,7 @@ namespace NorvesLib::Core::Rendering
         VirtualShadowMap::ProceduralPlanScratch PlanScratch;
         Container::VariableArray<VirtualShadowMap::ProceduralChunkPlan> Plan;
         Container::VariableArray<MeshIndexChunk> SkinnedChunks;
+        Container::FixedArray<VirtualShadowMap::SliceMasks, Skeletal::MaximumSkinLodCount> SkinnedShadowLodMasks;
         /** @brief 最後に出した内訳（変わったときだけ出す）と、出してからの回数 */
         VirtualShadowMap::CasterStats LoggedStats;
         bool bLogged = false;
@@ -219,6 +226,7 @@ namespace NorvesLib::Core::Rendering
          */
         Container::VariableArray<int32_t> FoliageBatchMesh;
         Container::VariableArray<VirtualShadowMap::FoliageShadowCandidate> FoliageCandidates;
+        Container::VariableArray<VirtualShadowMap::ImpostorShadowCandidate> ImpostorCandidates;
         uint64_t FoliageCollectCount = 0;
         /** @brief 株を置く風。FoliageWind は向き・時計・共通の風の突風周波数、FoliageWindParams は速さ・大きさ・突風・乱流の強さ */
         float FoliageWind[4] = {1.0f, 0.0f, 0.0f, 0.0f};
@@ -391,6 +399,115 @@ namespace NorvesLib::Core::Rendering
             return true;
         }
 
+        // 太陽の段に届く個体を近い順に選び、被覆のアトラスごとにまとめる。
+        void CollectImpostorCasters(ViewRenderContext& context, VirtualShadowMapCasterState& state,
+                                    const CameraProxy& camera, const VirtualShadowMapClipmap& clipmap)
+        {
+            const auto& casters = *context.SnapshotImpostorShadowCasters;
+            const auto& atlases = *context.SnapshotImpostorShadowAtlases;
+            const float cameraPosition[3] = {camera.PositionX, camera.PositionY, camera.PositionZ};
+            // 太陽の最も外の段の幅の半分を、カメラから届く距離とする。
+            const uint32_t levelCount = std::min(clipmap.LevelCount, std::min(VirtualShadowMap::LEVEL_COUNT, VirtualShadowMapMaxLevels));
+            const float maxDistance = clipmap.Levels[levelCount - 1u].WidthMeters * 0.5f;
+#if NORVES_ENABLE_LOGGING
+            uint32_t outOfRange = 0u;
+            VirtualShadowMap::CollectImpostorShadowCandidates(casters, atlases, cameraPosition, maxDistance,
+                                                             state.ImpostorCandidates, &outOfRange);
+            state.ImpostorCounts[3] = outOfRange;
+#else
+            VirtualShadowMap::CollectImpostorShadowCandidates(casters, atlases, cameraPosition, maxDistance, state.ImpostorCandidates);
+#endif
+            const size_t remaining = VirtualShadowMap::MAX_CASTER_CHUNKS -
+                                     std::min<size_t>(state.Chunks.size(), VirtualShadowMap::MAX_CASTER_CHUNKS);
+            const size_t selected = std::min(state.ImpostorCandidates.size(),
+                                             std::min<size_t>(remaining, VirtualShadowMap::IMPOSTOR_SHADOW_CHUNK_BUDGET));
+#if NORVES_ENABLE_LOGGING
+            state.ImpostorCounts[0] = static_cast<uint32_t>(selected);
+            state.ImpostorCounts[2] = static_cast<uint32_t>(state.ImpostorCandidates.size() - selected);
+#endif
+            state.ImpostorCandidates.resize(selected);
+            std::sort(state.ImpostorCandidates.begin(), state.ImpostorCandidates.end(),
+                      [](const VirtualShadowMap::ImpostorShadowCandidate& a, const VirtualShadowMap::ImpostorShadowCandidate& b)
+            {
+                return a.Atlas != b.Atlas ? a.Atlas < b.Atlas : a.Caster < b.Caster;
+            });
+
+            size_t first = 0u;
+            while (first < state.ImpostorCandidates.size())
+            {
+                const uint32_t atlasIndex = state.ImpostorCandidates[first].Atlas;
+                size_t end = first + 1u;
+                while (end < state.ImpostorCandidates.size() && state.ImpostorCandidates[end].Atlas == atlasIndex)
+                {
+                    ++end;
+                }
+                const ImpostorShadowAtlas& atlas = atlases[atlasIndex];
+                MaskedCasterMaterial material;
+                material.Albedo = context.Resources.Textures ? context.Resources.Textures->GetRHITexturePtr(atlas.AlbedoAtlas) : nullptr;
+                if (!material.Albedo)
+                {
+                    first = end;
+                    continue;
+                }
+                material.AlbedoId = atlas.AlbedoAtlas.Id;
+                material.Cutoff = 0.5f;
+                material.Coverage = 1.0f;
+                material.bSparse = AnySparseTexture(material.Albedo);
+                const size_t firstChunk = state.Chunks.size();
+                const size_t firstMotion = state.Motion.size();
+                for (size_t index = first; index < end; ++index)
+                {
+                    const ImpostorShadowCaster& caster = casters[state.ImpostorCandidates[index].Caster];
+                    VirtualShadowMap::CasterBounds bounds;
+                    bool bHasBounds = false;
+                    const uint32_t added = VirtualShadowMap::AppendImpostorShadowInstance(
+                        caster, atlas, clipmap, state.Chunks, state.Stats, bounds, bHasBounds);
+                    if (added == 0u)
+                    {
+                        continue;
+                    }
+                    VirtualShadowMap::CasterMotionEntry motion;
+                    motion.Key = VirtualShadowMap::CasterHashCombine(0x494D5053ull, caster.Key);
+                    uint64_t signature = VirtualShadowMap::CasterHashFloats(1469598103934665603ull, caster.Center, 3u);
+                    signature = VirtualShadowMap::CasterHashFloats(signature, &caster.HalfSize, 1u);
+                    signature = VirtualShadowMap::CasterHashFloats(signature, caster.AxisX, 3u);
+                    signature = VirtualShadowMap::CasterHashFloats(signature, caster.AxisY, 3u);
+                    signature = VirtualShadowMap::CasterHashFloats(signature, caster.AxisZ, 3u);
+                    signature = VirtualShadowMap::CasterHashCombine(signature, material.AlbedoId);
+                    signature = VirtualShadowMap::CasterHashCombine(signature, reinterpret_cast<uintptr_t>(material.Albedo.get()));
+                    signature = VirtualShadowMap::CasterHashCombine(signature, material.bSparse ? 1u : 0u);
+                    signature = VirtualShadowMap::CasterHashCombine(signature, atlas.AxisCellCountX);
+                    signature = VirtualShadowMap::CasterHashCombine(signature, atlas.AxisCellCountY);
+                    signature = VirtualShadowMap::CasterHashCombine(signature, atlas.AtlasWidth);
+                    signature = VirtualShadowMap::CasterHashCombine(signature, atlas.AtlasHeight);
+                    motion.Signature = VirtualShadowMap::CasterHashCombine(signature, static_cast<uint32_t>(atlas.Layout));
+                    motion.bHasBounds = bHasBounds;
+                    motion.Bounds = bounds;
+                    motion.bAlwaysChanged = false;
+                    state.Motion.push_back(motion);
+                }
+                if (firstChunk != state.Chunks.size())
+                {
+                    if (AppendMaskedCasterDraw(state, material, static_cast<uint32_t>(firstChunk)))
+                    {
+                        AppendChunkVertexAnimation(state, firstChunk);
+#if NORVES_ENABLE_LOGGING
+                        state.ImpostorCounts[1] += static_cast<uint32_t>(state.Chunks.size() - firstChunk);
+#endif
+                    }
+                    else
+                    {
+#if NORVES_ENABLE_LOGGING
+                        state.ImpostorCounts[4] += static_cast<uint32_t>(state.Motion.size() - firstMotion);
+#endif
+                        state.Chunks.resize(firstChunk);
+                        state.Motion.resize(firstMotion);
+                    }
+                }
+                first = end;
+            }
+        }
+
         // 株のメッシュの VSM 用のバッファとブロックの境界を返す（無ければ作る）。作れなければ -1
         int32_t AcquireFoliageShadowMesh(RHI::IDevice* device,
                                          VirtualShadowMapCasterState& state,
@@ -441,7 +558,8 @@ namespace NorvesLib::Core::Rendering
                                    const FoliageScene& scene,
                                    const WindParameters& wind,
                                    const CameraProxy& camera,
-                                   double totalTime,
+                                   double gameTotalTime,
+                                   double wallTotalTime,
                                    const VirtualShadowMapClipmap& clipmap,
                                    const VirtualShadowMap::CasterSliceTable* slices,
                                    const WorldFieldState& fieldState,
@@ -453,11 +571,11 @@ namespace NorvesLib::Core::Rendering
             state.FoliagePriority0Farthest = 0.0f;
             state.FoliagePriority0OverBudget = 0;
             std::fill(std::begin(state.FoliageLodPlants), std::end(state.FoliageLodPlants), 0u);
-            // GBuffer の描画（FoliagePass）と同じ風の向きと時計
+            // GBuffer の描画（FoliagePass）と同じ風向を使う。共通の風はゲームの時間、従来の風は壁時計で進める。
             if (wind.bEnabled)
             {
                 WindDirectionXZ(wind, state.FoliageWind[0], state.FoliageWind[1]);
-                state.FoliageWind[2] = WindClockSeconds(totalTime);
+                state.FoliageWind[2] = WindClockSeconds(gameTotalTime);
                 state.FoliageWind[3] = wind.GustFrequencyHz;
                 state.FoliageWindParams[0] = wind.BaseSpeed;
                 state.FoliageWindParams[1] = wind.GustScaleMeters;
@@ -467,7 +585,7 @@ namespace NorvesLib::Core::Rendering
             else
             {
                 FoliageWindDirection(scene.Wind, state.FoliageWind[0], state.FoliageWind[1]);
-                state.FoliageWind[2] = FoliageWindClock(totalTime, scene.Wind);
+                state.FoliageWind[2] = FoliageWindClock(wallTotalTime, scene.Wind);
                 state.FoliageWind[3] = 0.0f;
                 state.FoliageWindParams[0] = scene.Wind.GustSpeed;
                 state.FoliageWindParams[1] = scene.Wind.GustScale;
@@ -639,6 +757,137 @@ namespace NorvesLib::Core::Rendering
             outBounds.Max[0] = center.x + half.x;
             outBounds.Max[1] = center.y + half.y;
             outBounds.Max[2] = center.z + half.z;
+            return true;
+        }
+
+        // 全体の描画には登録時に分けた塊を使い、無ければインデックスの全体を分ける。
+        bool BuildSkinnedCasterIndexChunks(const SkinnedMeshResources* meshes, const SkinningComputeInstance& instance,
+                                           uint32_t firstIndex, uint32_t indexCount,
+                                           Container::VariableArray<MeshIndexChunk>& chunks)
+        {
+            const SkinnedMeshIndexChunkResult result = BuildSkinnedMeshIndexChunks(
+                instance.IndexCount, firstIndex, indexCount, chunks);
+            if (result == SkinnedMeshIndexChunkResult::WholeMesh)
+            {
+                return (meshes && meshes->TryGetChunks(instance.MeshHandle, chunks) && !chunks.empty()) ||
+                       BuildMeshIndexChunks(instance.IndexCount, nullptr, 0, chunks);
+            }
+            return result == SkinnedMeshIndexChunkResult::Built;
+        }
+
+        // 部位の境界で送り先の段・面を絞り、同じ LOD を選んだスライスへ部位の塊を送る。
+        bool AppendSkinnedSliceLodChunks(VirtualShadowMapCasterState& state, const ViewRenderContext& context,
+                                         const SkinningComputePass& skinningPass, const SkinningComputeInstance& instance,
+                                         const SkinnedMeshProxy& proxy, uint64_t indexAddress, const VirtualShadowMap::CasterBounds& bounds,
+                                         const VirtualShadowMapClipmap& clipmap, const VirtualShadowMap::CasterSliceTable* slices,
+                                         VirtualShadowMap::CasterBounds& outMotionBounds)
+        {
+            outMotionBounds = bounds;
+            if (!context.SnapshotSkinnedMeshFrameLeases ||
+                instance.FrameLeaseIndex >= context.SnapshotSkinnedMeshFrameLeases->size())
+            {
+                return false;
+            }
+            const auto& lease = (*context.SnapshotSkinnedMeshFrameLeases)[instance.FrameLeaseIndex];
+            if (!lease || !lease->IsValid() || !lease->AssetLease->HasLodTables() ||
+                lease->AssetLease->GetHandle() != instance.MeshHandle)
+            {
+                return false;
+            }
+            const auto& tables = lease->AssetLease->GetLodTables();
+            const uint32_t lodCount = static_cast<uint32_t>(
+                std::min<size_t>(tables.Lods.size(), Skeletal::MaximumSkinLodCount));
+            if (lodCount == 0u)
+            {
+                return true;
+            }
+
+            const Container::Span<const Skeletal::SkinLodV1> lods(tables.Lods.data(), lodCount);
+            const auto gbufferLods = skinningPass.GetShadowPartLods(instance);
+            auto& lodMasks = state.SkinnedShadowLodMasks;
+            auto& chunks = state.SkinnedChunks;
+            uint32_t pushed = 0u;
+            for (size_t partIndex = 0; partIndex < tables.Parts.size(); ++partIndex)
+            {
+                const auto& part = tables.Parts[partIndex];
+                if (part.SubMeshIndex != instance.SubMeshIndex)
+                {
+                    continue;
+                }
+
+                Math::AABB localBounds;
+                Math::AABB worldBounds;
+                if (!SelectSkinnedPartLocalBounds(proxy.PartBounds, tables.Parts.size(), partIndex,
+                                                  proxy.AnimatedBounds, proxy.bHasAnimatedBounds, localBounds) ||
+                    !ComputeSkinnedWorldBounds(localBounds, proxy.WorldTransform, worldBounds))
+                {
+                    worldBounds = Math::AABB(Math::Vector3(bounds.Min[0], bounds.Min[1], bounds.Min[2]),
+                                             Math::Vector3(bounds.Max[0], bounds.Max[1], bounds.Max[2]));
+                }
+                // スライスの外にある部位も含める。頂点の揺れ幅は無効化の境界全体に後で足す。
+                outMotionBounds.Min[0] = std::min(outMotionBounds.Min[0], worldBounds.Min.x);
+                outMotionBounds.Min[1] = std::min(outMotionBounds.Min[1], worldBounds.Min.y);
+                outMotionBounds.Min[2] = std::min(outMotionBounds.Min[2], worldBounds.Min.z);
+                outMotionBounds.Max[0] = std::max(outMotionBounds.Max[0], worldBounds.Max.x);
+                outMotionBounds.Max[1] = std::max(outMotionBounds.Max[1], worldBounds.Max.y);
+                outMotionBounds.Max[2] = std::max(outMotionBounds.Max[2], worldBounds.Max.z);
+
+                ExpandBoundsForVertexAnimationTest(worldBounds, context.bVertexAnimationTestDisplacement,
+                                                   instance.ShadingParams[2]);
+                const VirtualShadowMap::CasterBounds partBounds = {
+                    {worldBounds.Min.x, worldBounds.Min.y, worldBounds.Min.z},
+                    {worldBounds.Max.x, worldBounds.Max.y, worldBounds.Max.z}};
+
+                const VirtualShadowMap::SliceMasks masks = VirtualShadowMap::MasksForBounds(clipmap, slices, partBounds);
+                if (!masks.IsAny())
+                {
+                    ++state.Stats.CulledChunks;
+                    continue;
+                }
+
+                const uint32_t requestedLod = partIndex < gbufferLods.size() ? gbufferLods[partIndex] : 0u;
+                const uint32_t gbufferLod = std::min(requestedLod, lodCount - 1u);
+                lodMasks.fill({});
+                for (uint32_t sliceGroup = 0; sliceGroup < masks.GroupCount; ++sliceGroup)
+                {
+                    uint32_t remaining = masks.Masks[sliceGroup];
+                    while (remaining != 0u)
+                    {
+                        const uint32_t bitIndex = std::countr_zero(remaining);
+                        const uint32_t bit = 1u << bitIndex;
+                        remaining &= ~bit;
+                        const uint32_t sliceIndex = sliceGroup * VirtualShadowMap::SLICES_PER_GROUP + bitIndex;
+                        const float texelMeters = slices ?
+                            VirtualShadowMap::SliceTexelMetersForBounds(slices->Slices[sliceIndex], partBounds) :
+                            (sliceIndex < clipmap.LevelCount ? clipmap.Levels[sliceIndex].TexelMeters : 0.0f);
+                        uint32_t lod = gbufferLod;
+                        if (texelMeters > 0.0f)
+                        {
+                            const uint32_t shadowLod = SelectSkinnedShadowLod(gbufferLod, lods, instance.MaxWorldScale, texelMeters);
+                            lod = ApplySkinnedLodLimits(shadowLod, lodCount, instance.MinLod, instance.ForcedLod);
+                        }
+
+                        auto& mask = lodMasks[lod];
+                        mask.GroupCount = sliceGroup + 1u;
+                        mask.Masks[sliceGroup] |= bit;
+                    }
+                }
+
+                for (uint32_t lod = 0; lod < lodCount; ++lod)
+                {
+                    const auto& range = part.LodRanges[lod];
+                    const auto& mask = lodMasks[lod];
+                    if (!mask.IsAny() || range.IndexCount == 0u ||
+                        !BuildSkinnedCasterIndexChunks(context.SkinnedMeshes, instance, range.FirstIndex, range.IndexCount, chunks))
+                    {
+                        continue;
+                    }
+                    pushed += VirtualShadowMap::AppendSkinnedChunks(
+                        instance.CurrentVertexAddress, indexAddress, partBounds, chunks, mask, state.Chunks, state.Stats,
+                        instance.ShadingParams);
+                }
+            }
+            state.Stats.SkinnedDraws += pushed != 0u ? 1u : 0u;
             return true;
         }
 
@@ -1171,6 +1420,7 @@ namespace NorvesLib::Core::Rendering
 #if NORVES_ENABLE_LOGGING
         state.MaskedChunkCount = 0;
         state.MaskedDroppedDrawCount = 0;
+        std::fill(std::begin(state.ImpostorCounts), std::end(state.ImpostorCounts), 0u);
 #endif
         state.Motion.clear();
         state.Stats = {};
@@ -1319,7 +1569,7 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
-        // ----- スキニング: SkinningComputePass が変形した頂点（ワールド空間）。境界は描画の境界 -----
+        // ----- スキニング: SkinningComputePass が変形した頂点（ワールド空間） -----
         if (m_SkinningPass && context.SnapshotSkinnedMeshProxies)
         {
             const Container::VariableArray<SkinningComputeInstance>& instances = m_SkinningPass->GetInstances();
@@ -1342,32 +1592,32 @@ namespace NorvesLib::Core::Rendering
                     ++state.Stats.SkippedDraws;
                     continue;
                 }
-                // 元の描画のインデックスの範囲を、全体か部分の塊として扱う
-                Container::VariableArray<MeshIndexChunk>& chunks = state.SkinnedChunks;
-                const SkinnedMeshIndexChunkResult chunkResult = BuildSkinnedMeshIndexChunks(
-                    instance.IndexCount, instance.SourceFirstIndex, instance.SourceIndexCount, chunks);
-                if (chunkResult == SkinnedMeshIndexChunkResult::Failure)
+                const uint32_t firstChunk = static_cast<uint32_t>(state.Chunks.size());
+                VirtualShadowMap::CasterBounds motionBounds = bounds;
+                if (instance.bShadowLodPerSlice)
                 {
-                    ++state.Stats.SkippedDraws;
-                    continue;
-                }
-                if (chunkResult == SkinnedMeshIndexChunkResult::WholeMesh)
-                {
-                    // 登録時に分けた塊を使い、無ければインデックスの全体を分ける
-                    if (!context.SkinnedMeshes || !context.SkinnedMeshes->TryGetChunks(instance.MeshHandle, chunks) || chunks.empty())
+                    if (!AppendSkinnedSliceLodChunks(state, context, *m_SkinningPass, instance, *proxy,
+                                                     indexAddress, bounds, clipmap, slices, motionBounds))
                     {
-                        if (!BuildMeshIndexChunks(instance.IndexCount, nullptr, 0, chunks))
-                        {
-                            ++state.Stats.SkippedDraws;
-                            continue;
-                        }
+                        ++state.Stats.SkippedDraws;
+                        continue;
                     }
                 }
+                else
+                {
+                    // 元の描画のインデックスの範囲を、全体か部分の塊として扱う。
+                    auto& chunks = state.SkinnedChunks;
+                    if (!BuildSkinnedCasterIndexChunks(context.SkinnedMeshes, instance, instance.SourceFirstIndex,
+                                                       instance.SourceIndexCount, chunks))
+                    {
+                        ++state.Stats.SkippedDraws;
+                        continue;
+                    }
+                    VirtualShadowMap::AppendSkinnedInstance(
+                        instance.CurrentVertexAddress, indexAddress, bounds, chunks, clipmap, state.Chunks, state.Stats,
+                        slices, instance.ShadingParams);
+                }
                 const MaskedCasterMaterial material = ResolveMaskedCasterMaterial(context, instance.Material, instance.ShadingParams, m_DefaultWhiteTexture);
-                const uint32_t firstChunk = static_cast<uint32_t>(state.Chunks.size());
-                VirtualShadowMap::AppendSkinnedInstance(
-                    instance.CurrentVertexAddress, indexAddress, bounds, chunks, clipmap, state.Chunks, state.Stats,
-                    slices, instance.ShadingParams);
                 AppendChunkVertexAnimation(state, firstChunk);
                 const bool bMasked = AppendMaskedCasterDraw(state, material, firstChunk);
                 if (bMasked && material.bDissolve && instance.SourceVertexAddress != 0u)
@@ -1381,7 +1631,7 @@ namespace NorvesLib::Core::Rendering
                                                                  instance.SourceFirstIndex);
                 motion.bAlwaysChanged = true;
                 motion.bHasBounds = true;
-                motion.Bounds = bounds;
+                motion.Bounds = motionBounds;
                 if (context.bVertexAnimationTestDisplacement && instance.ShadingParams[2] >= 0.5f)
                 {
                     motion.Bounds.Min[0] -= VertexAnimationTestSineAmplitudeMeters;
@@ -1493,8 +1743,16 @@ namespace NorvesLib::Core::Rendering
         if (context.SnapshotFoliage && !context.SnapshotFoliage->IsEmpty() && camera)
         {
             CollectFoliageCasters(m_Device, state, *context.SnapshotFoliage, context.Wind, *camera,
-                                   context.ExtensionFrame.GameTotalTime, clipmap, slices,
+                                   context.ExtensionFrame.GameTotalTime, context.TotalTime, clipmap, slices,
                                    context.PhysicalLighting.WorldField.Current, fieldConstants, bFieldRecentlyActive);
+        }
+
+        // ----- インポスター: 太陽のクリップマップの範囲内を近い順に選び、アトラスごとに描く -----
+        if (clipmap.bEnabled && clipmap.LevelCount != 0u && camera &&
+            context.SnapshotImpostorShadowCasters && !context.SnapshotImpostorShadowCasters->empty() &&
+            context.SnapshotImpostorShadowAtlases && !context.SnapshotImpostorShadowAtlases->empty())
+        {
+            CollectImpostorCasters(context, state, *camera, clipmap);
         }
 
         // MegaGeometry の動きは前フレームと全部を比べず、MegaGeometryPass が変わった席・メッシュの変化から積んだ箱を
@@ -1554,6 +1812,20 @@ namespace NorvesLib::Core::Rendering
     void VirtualShadowMapPass::ReportCasters()
     {
         VirtualShadowMapCasterState& state = *m_Casters;
+#if NORVES_ENABLE_LOGGING
+        const bool bAnyImpostor = std::any_of(std::begin(state.ImpostorCounts), std::end(state.ImpostorCounts),
+                                              [](uint32_t count) { return count != 0u; });
+        if ((bAnyImpostor || state.bImpostorLogged) &&
+            (!state.bImpostorLogged || !std::equal(std::begin(state.ImpostorCounts), std::end(state.ImpostorCounts),
+                                                   std::begin(state.LoggedImpostorCounts))))
+        {
+            std::copy(std::begin(state.ImpostorCounts), std::end(state.ImpostorCounts), std::begin(state.LoggedImpostorCounts));
+            state.bImpostorLogged = true;
+            NORVES_LOG_INFO("VirtualShadowMapPass", "VSM_IMPOSTOR_CASTERS casters=%u chunks=%u over_budget=%u out_of_range=%u dropped=%u",
+                            state.ImpostorCounts[0], state.ImpostorCounts[1], state.ImpostorCounts[2],
+                            state.ImpostorCounts[3], state.ImpostorCounts[4]);
+        }
+#endif
         const VirtualShadowMap::CasterStats& stats = state.Stats;
         // 何も集めていない間は出さない（投影物の無い構成を毎回ログで埋めない）。一度出したら、0 に戻ったときも出す
         const bool bAnything = stats.ProceduralChunks != 0u || stats.SkinnedChunks != 0u || stats.CulledChunks != 0u ||
@@ -1728,6 +2000,16 @@ namespace NorvesLib::Core::Rendering
             rasterDispatch.MegaCapacity = VirtualShadowMap::MEGA_CULL_LIST_CAPACITY;
         }
         const bool bRecorded = m_Raster->Record(commandList, rasterDispatch);
+        // 板は切り抜きが使えないと描かれないため、描画資源の復帰後にキャッシュを描き直す。
+        if (bRecorded && m_Raster->GetLastMaskedFallbackCount() != 0u &&
+            context.SnapshotImpostorShadowCasters && !context.SnapshotImpostorShadowCasters->empty())
+        {
+            const bool bHasImpostor = std::any_of(state.Chunks.begin(), state.Chunks.end(), [](const VsmShadowChunk& chunk)
+            {
+                return chunk.Record.Kind == static_cast<uint32_t>(VisibilityBuffer::RecordKind::ImpostorCard);
+            });
+            state.bDissolveFallback = state.bDissolveFallback || bHasImpostor;
+        }
 #if NORVES_ENABLE_LOGGING
         const uint32_t maskedCounts[5] = {state.MaskedChunkCount, static_cast<uint32_t>(state.MaskedDraws.size()),
                                            state.MaskedDroppedDrawCount, m_Raster->GetLastMaskedDrawCount(),

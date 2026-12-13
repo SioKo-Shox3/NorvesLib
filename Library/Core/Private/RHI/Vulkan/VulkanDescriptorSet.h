@@ -24,16 +24,22 @@ namespace NorvesLib::RHI::Vulkan
     class VulkanSampler;
     class VulkanAccelerationStructure;
 
-    /** @brief 1 bindingあたりの配列要素数の上限。device limitより十分小さく保つ。 */
+    /** @brief update-after-bind の印が無い binding だけに適用する配列要素数の上限。 */
     constexpr uint32_t MaxDescriptorBindingArrayCount = 1024u;
 
     /**
-     * @brief RHIのbinding配列数を受理できるか判定する
+     * @brief RHI の binding の要素数を受理できるか判定する
      *
-     * 配列（count>=2）はCombinedImageSamplerだけを対象にし、他の型は従来どおり1要素に限る。
+     * 印が無い binding は、1 要素か、上限内の CombinedImageSampler の配列を受理する。
+     * update-after-bind の印がある binding は 1 要素以上の CombinedImageSampler に限り、
+     * 上限は IsWithinDescriptorArrayLimits でデバイスの能力に照らして検査する。
      */
     inline bool IsSupportedDescriptorBindingCount(const DescriptorBinding &binding)
     {
+        if (binding.bUpdateAfterBind)
+        {
+            return binding.type == ResourceBindType::CombinedImageSampler && binding.count >= 1u;
+        }
         if (binding.count == 1u)
         {
             return true;
@@ -53,10 +59,12 @@ namespace NorvesLib::RHI::Vulkan
          * @brief コンストラクタ
          * @param device Vulkanデバイス
          * @param bindings バインディング記述子のリスト
+         * @param updateAfterBindBindings update-after-bind と partially bound を有効にする binding 番号
          */
         VulkanDescriptorSetLayout(
             TSharedPtr<VulkanDevice> device,
-            const VariableArray<DescriptorBindingDesc> &bindings);
+            const VariableArray<DescriptorBindingDesc> &bindings,
+            const VariableArray<uint32_t> &updateAfterBindBindings = {});
 
         /**
          * @brief デストラクタ
@@ -67,6 +75,12 @@ namespace NorvesLib::RHI::Vulkan
         const VariableArray<DescriptorBindingDesc> &GetBindings() const { return m_bindings; }
         const VariableArray<vk::DescriptorSetLayoutBinding> &GetVkBindings() const { return m_vkBindings; }
         vk::DescriptorType ToVkDescriptorType(DescriptorType type) const;
+
+        /** @brief update-after-bind を有効にした binding があるか */
+        bool IsUpdateAfterBind() const { return !m_updateAfterBindBindings.empty(); }
+
+        /** @brief 指定した binding で update-after-bind が有効か */
+        bool IsUpdateAfterBindBinding(uint32_t binding) const;
 
         /**
          * @brief レイアウトのハンドルを今すぐ破棄の列へ渡す（デバイスの終了の前。この後のデストラクタは何もしない）
@@ -82,6 +96,7 @@ namespace NorvesLib::RHI::Vulkan
     private:
         TSharedPtr<VulkanDevice> m_device;
         VariableArray<DescriptorBindingDesc> m_bindings;
+        VariableArray<uint32_t> m_updateAfterBindBindings;
         VariableArray<vk::DescriptorSetLayoutBinding> m_vkBindings;
         vk::DescriptorSetLayout m_layout;
 
@@ -109,10 +124,12 @@ namespace NorvesLib::RHI::Vulkan
          * @param device Vulkanデバイス
          * @param maxSets 最大セット数
          * @param bindings このプールから割り当てるレイアウトのbinding
+         * @param bUpdateAfterBind update-after-bind のレイアウトを割り当てるか
          */
         VulkanDescriptorPool(TSharedPtr<VulkanDevice> device,
                              uint32_t maxSets,
-                             const VariableArray<DescriptorBindingDesc> &bindings);
+                             const VariableArray<DescriptorBindingDesc> &bindings,
+                             bool bUpdateAfterBind = false);
 
         /**
          * @brief デストラクタ
@@ -124,7 +141,8 @@ namespace NorvesLib::RHI::Vulkan
 
     private:
         void CreatePool(uint32_t maxSets,
-                        const VariableArray<DescriptorBindingDesc> *bindings);
+                        const VariableArray<DescriptorBindingDesc> *bindings,
+                        bool bUpdateAfterBind);
 
         TSharedPtr<VulkanDevice> m_device;
         vk::DescriptorPool m_pool;
@@ -161,6 +179,9 @@ namespace NorvesLib::RHI::Vulkan
         const DescriptorSetDesc &GetDesc() const override { return m_desc; }
         const TSharedPtr<VulkanDescriptorSetLayout> &GetLayout() const { return m_layout; }
         const VariableArray<uint32_t> &GetSignature() const { return m_signature; }
+
+        /** @brief update-after-bind 対応の pool から確保するレイアウトか */
+        bool IsUpdateAfterBind() const { return m_layout && m_layout->IsUpdateAfterBind(); }
 
         /** @brief このレイアウトのセット 1 つが pool から取る、型ごとの記述子の数 */
         uint32_t GetRequiredCount(FrameDescriptorPoolType type) const
@@ -296,7 +317,7 @@ namespace NorvesLib::RHI::Vulkan
                 AccelerationStructure
             };
 
-            ResourceType type;
+            ResourceType type = ResourceType::Buffer;
             BufferPtr buffer;
             TexturePtr texture;
             SamplerPtr sampler;
@@ -304,6 +325,31 @@ namespace NorvesLib::RHI::Vulkan
             uint64_t offset = 0;
             uint64_t range = VK_WHOLE_SIZE;
             int32_t mipLevel = -1; // -1 = 全ミップ（デフォルト）、0+ = 特定ミップ
+
+            void AssignInputs(const BindingInfo& info);
+        };
+
+        // 印付きのセットで最後に Vulkan へ書き込んだ解決後の値。
+        // Update() では今の解決後の値と比較し、差分を書き込む。
+        struct WrittenDescriptor
+        {
+            bool bWritten = false;
+            BindingInfo::ResourceType type = BindingInfo::ResourceType::Buffer;
+            vk::DescriptorBufferInfo bufferInfo{};
+            vk::DescriptorImageInfo imageInfo{};
+            vk::AccelerationStructureKHR accelerationStructureHandle{};
+
+            // 保存したハンドルが別の資源に再利用されないよう、書き込んだ資源を保持する。
+            BufferPtr buffer;
+            TexturePtr texture;
+            SamplerPtr sampler;
+            AccelerationStructurePtr accelerationStructure;
+        };
+
+        struct DescriptorSlot
+        {
+            WrittenDescriptor written;
+            bool bPendingWrite = false;
         };
 
         UnorderedMap<uint32_t, BindingInfo> m_bindings;
@@ -311,6 +357,10 @@ namespace NorvesLib::RHI::Vulkan
         /** @brief 配列bindingの要素。キーは (binding << 32) | 要素番号。 */
         UnorderedMap<uint64_t, BindingInfo> m_arrayElementBindings;
 
+        // 印付きのセットだけ、配列束縛と同じキーで設定の印と書き込み結果を持つ。
+        UnorderedMap<uint64_t, DescriptorSlot> m_descriptorSlots;
+
+        void AssignBindingInputs(BindingInfo& binding, const BindingInfo& info, uint64_t slotKey);
         void CreatePipelineLayout();
         vk::DescriptorType GetVkDescriptorType(uint32_t binding) const;
         uint32_t GetDescriptorCount(uint32_t binding) const;
@@ -324,6 +374,7 @@ namespace NorvesLib::RHI::Vulkan
      * 型ごとの容量を持つ pool の列から前へ進みながら確保し、残りの容量が足りなければ次の pool、
      * 無ければ pool を足す（残りは自分で数えるので、確保の失敗に頼らない）。Reset で全部の pool を
      * vkResetDescriptorPool で戻し、先頭から使い回す。
+     * update-after-bind を有効にしたレイアウトは、専用の pool の列とカーソルを使って確保する。
      */
     class VulkanFrameDescriptorAllocator : public IFrameDescriptorAllocator
     {
@@ -348,15 +399,21 @@ namespace NorvesLib::RHI::Vulkan
             uint32_t RemainingSets = 0;
         };
 
+        struct PoolList
+        {
+            VariableArray<PoolEntry> Pools;
+            size_t CurrentPool = 0;
+        };
+
         static bool Fits(const PoolEntry &pool, const VulkanSharedDescriptorSetLayout &layout);
-        bool AddPoolLocked(const VulkanSharedDescriptorSetLayout &layout);
+        bool AddPoolLocked(const VulkanSharedDescriptorSetLayout &layout, PoolList &poolList, bool bUpdateAfterBind);
         void ReleasePoolsLocked();
 
         TSharedPtr<VulkanDevice> m_device;
         FrameDescriptorPoolCapacity m_capacity;
         TSharedPtr<VulkanFrameDescriptorPoolState> m_state;
-        VariableArray<PoolEntry> m_pools;
-        size_t m_currentPool = 0;
+        PoolList m_regularPools;
+        PoolList m_updateAfterBindPools;
         uint64_t m_totalPoolsAdded = 0;
     };
 

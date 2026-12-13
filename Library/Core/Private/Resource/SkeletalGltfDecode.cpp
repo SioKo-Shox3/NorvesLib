@@ -11,6 +11,7 @@
 #include "Resource/SkeletalImportPolicy.h"
 #include "Resource/SkeletalCubicBake.h"
 #include "Resource/SkeletalSubmeshLayout.h"
+#include "Resource/VertexTangentGeneration.h"
 
 #include "Resource/GltfBufferFile.h"
 #include "Resource/GltfBufferJson.h"
@@ -21,6 +22,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <filesystem>
 #include <limits>
@@ -53,6 +55,7 @@ namespace NorvesLib::Core::Skeletal
             size_t ByteOffset = 0;
             size_t ByteLength = 0;
             size_t ByteStride = 0;
+            bool bHasByteStride = false;
         };
 
         struct AccessorLayout
@@ -67,10 +70,14 @@ namespace NorvesLib::Core::Skeletal
             uint32_t Position = InvalidIndex;
             uint32_t Normal = InvalidIndex;
             uint32_t TexCoord = InvalidIndex;
+            uint32_t Tangent = InvalidIndex;
+            uint32_t Color0 = InvalidIndex;
+            uint32_t TexCoord1 = InvalidIndex;
             uint32_t Joints = InvalidIndex;
             uint32_t Weights = InvalidIndex;
             uint32_t Indices = InvalidIndex;
             Container::VariableArray<SkeletalInfluenceSet> InfluenceSets;
+            uint32_t Material = InvalidIndex;
             uint32_t MaterialSlot = 0;
             uint32_t VertexCount = 0;
         };
@@ -625,7 +632,7 @@ namespace NorvesLib::Core::Skeletal
             return 0.0f;
         }
 
-        bool ParseAccessors(const JsonValue& root,
+        bool ParseAccessors(const JsonValue& root, Container::Span<const PrimitiveInfo> primitives,
                             Container::VariableArray<AccessorInfo>& outAccessors,
                             SkeletalGltfDecodeStatus& outStatus)
         {
@@ -648,6 +655,14 @@ namespace NorvesLib::Core::Skeletal
                 if (value.HasMember("sparse"))
                 {
                     outStatus = SkeletalGltfDecodeStatus::UnsupportedSparseAccessor;
+                    for (const auto& primitive : primitives)
+                    {
+                        if (index == primitive.Tangent || index == primitive.Color0 || index == primitive.TexCoord1)
+                        {
+                            outStatus = SkeletalGltfDecodeStatus::InvalidAccessor;
+                            break;
+                        }
+                    }
                     return false;
                 }
 
@@ -696,6 +711,7 @@ namespace NorvesLib::Core::Skeletal
                 }
 
                 BufferViewInfo bufferView;
+                bufferView.bHasByteStride = value.HasMember("byteStride");
                 if (!TryReadRequiredUInt32(value, "buffer", bufferView.Buffer) ||
                     !TryReadOptionalSize(value, "byteOffset", 0, bufferView.ByteOffset) ||
                     !TryReadRequiredSize(value, "byteLength", bufferView.ByteLength) ||
@@ -844,12 +860,20 @@ namespace NorvesLib::Core::Skeletal
                 outStatus = SkeletalGltfDecodeStatus::InvalidAccessor;
                 return false;
             }
+            const auto readOptionalAttribute = [&](const char* name, uint32_t& index)
+            {
+                const auto value = attributes.FindMember(name);
+                return !value.IsValid() || (TryReadUInt32(value, index) && index != InvalidIndex);
+            };
             if (!TryReadRequiredUInt32(attributes, "POSITION", outPrimitive.Position) ||
                 !TryReadRequiredUInt32(attributes, "NORMAL", outPrimitive.Normal) ||
                 !TryReadRequiredUInt32(attributes, "TEXCOORD_0", outPrimitive.TexCoord) ||
                 !TryReadRequiredUInt32(attributes, "JOINTS_0", outPrimitive.Joints) ||
                 !TryReadRequiredUInt32(attributes, "WEIGHTS_0", outPrimitive.Weights) ||
-                !TryReadRequiredUInt32(primitive, "indices", outPrimitive.Indices))
+                !TryReadRequiredUInt32(primitive, "indices", outPrimitive.Indices) ||
+                !readOptionalAttribute("TANGENT", outPrimitive.Tangent) ||
+                !readOptionalAttribute("COLOR_0", outPrimitive.Color0) ||
+                !readOptionalAttribute("TEXCOORD_1", outPrimitive.TexCoord1))
             {
                 outStatus = SkeletalGltfDecodeStatus::InvalidAccessor;
                 return false;
@@ -915,6 +939,7 @@ namespace NorvesLib::Core::Skeletal
                         return false;
                     }
                     source = material;
+                    descriptions[index].Material = material;
                 }
                 size_t slot = 0;
                 for (; slot < sources.size(); ++slot)
@@ -1285,7 +1310,145 @@ namespace NorvesLib::Core::Skeletal
             return true;
         }
 
-        bool ExtractMesh(const PrimitiveInfo& primitive,
+        enum class OptionalVertexAttribute
+        {
+            Tangent,
+            Color0,
+            TexCoord1
+        };
+
+        bool ReadOptionalVertexAttribute(const Container::VariableArray<AccessorInfo>& accessors,
+                                         const Container::VariableArray<BufferViewInfo>& bufferViews,
+                                         const Gltf::BufferSet& buffers, uint32_t index,
+                                         OptionalVertexAttribute attribute, size_t vertexCount,
+                                         Container::VariableArray<float>& outValues)
+        {
+            if (index == InvalidIndex)
+            {
+                return true;
+            }
+            if (index >= accessors.size())
+            {
+                return false;
+            }
+            const auto& accessor = accessors[index];
+            const size_t components = GetComponentCount(accessor.Type);
+            const size_t outputComponents = attribute == OptionalVertexAttribute::TexCoord1 ? 2 : 4;
+            const bool fillAlpha = attribute == OptionalVertexAttribute::Color0 && components == 3;
+            const bool isFloat = accessor.ComponentType == FloatComponent && !accessor.bNormalized;
+            const bool isUnorm = attribute != OptionalVertexAttribute::Tangent && accessor.bNormalized &&
+                (accessor.ComponentType == ByteComponent || accessor.ComponentType == UnsignedShortComponent);
+            AccessorLayout layout;
+            if ((components != outputComponents && !fillAlpha) || (!isFloat && !isUnorm) ||
+                accessor.Count != vertexCount || accessor.ByteOffset > UINT32_MAX || accessor.ByteOffset % 4 != 0 ||
+                !BuildAccessorLayout(accessor, bufferViews, buffers, layout))
+            {
+                return false;
+            }
+            const auto& view = bufferViews[accessor.BufferView];
+            if (view.ByteOffset > UINT32_MAX || view.ByteLength > UINT32_MAX ||
+                (view.bHasByteStride && view.ByteStride == 0))
+            {
+                return false;
+            }
+
+            const size_t componentSize = GetComponentSize(accessor.ComponentType);
+            const float divisor = accessor.ComponentType == ByteComponent ? 255.0f : 65535.0f;
+            outValues.resize(vertexCount * outputComponents);
+            for (size_t vertex = 0; vertex < vertexCount; ++vertex)
+            {
+                const auto* element = layout.Data + vertex * layout.Stride;
+                float* values = outValues.data() + vertex * outputComponents;
+                for (size_t component = 0; component < components; ++component)
+                {
+                    const auto* value = element + component * componentSize;
+                    values[component] = isFloat ? ReadFloat(value) :
+                        static_cast<float>(ReadUnsignedComponent(value, accessor.ComponentType)) / divisor;
+                }
+                if (fillAlpha)
+                {
+                    values[3] = 1.0f;
+                }
+            }
+            return true;
+        }
+
+        bool AppendPrimitiveVertexExtras(const PrimitiveInfo& primitive, bool hasNormalTexture,
+                                         const Container::VariableArray<AccessorInfo>& accessors,
+                                         const Container::VariableArray<BufferViewInfo>& bufferViews,
+                                         const Gltf::BufferSet& buffers, size_t baseVertex, size_t baseIndex,
+                                         SkeletalGltfData& data)
+        {
+            Container::VariableArray<float> tangents, colors, texCoords1;
+            if (!ReadOptionalVertexAttribute(accessors, bufferViews, buffers, primitive.Tangent,
+                                             OptionalVertexAttribute::Tangent, primitive.VertexCount, tangents) ||
+                !ReadOptionalVertexAttribute(accessors, bufferViews, buffers, primitive.Color0,
+                                             OptionalVertexAttribute::Color0, primitive.VertexCount, colors) ||
+                !ReadOptionalVertexAttribute(accessors, bufferViews, buffers, primitive.TexCoord1,
+                                             OptionalVertexAttribute::TexCoord1, primitive.VertexCount, texCoords1))
+            {
+                return false;
+            }
+
+            constexpr AssetImport::ImportVertexLayout layout{
+                sizeof(SkeletalVertex), offsetof(SkeletalVertex, Position),
+                offsetof(SkeletalVertex, Normal), offsetof(SkeletalVertex, TexCoord)};
+            static_assert(layout.Stride == 64 && layout.PositionOffset == 0 &&
+                          layout.NormalOffset == 12 && layout.TexCoordOffset == 24);
+            AssetImport::VertexExtraInput input;
+            input.VertexCount = primitive.VertexCount;
+            input.Tangents = tangents;
+            input.Colors = colors;
+            input.TexCoords1 = texCoords1;
+            input.VertexBytes = {reinterpret_cast<const uint8_t*>(data.Vertices.data() + baseVertex),
+                                 input.VertexCount * layout.Stride};
+            input.Layout = layout;
+            input.Indices = {data.Indices.data() + baseIndex, data.Indices.size() - baseIndex};
+            input.bMaterialHasNormalTexture = hasNormalTexture;
+            // 取り込みでは位置だけを一様に拡縮し、ノードの変換は実行時に適用する。
+            input.Import = nullptr;
+            input.NodeMatrix = {};
+
+            Container::VariableArray<Rendering::MeshVertexExtra> extras;
+            Container::AnsiString error;
+            if (!AssetImport::BuildMeshVertexExtras(input, extras, error))
+            {
+                return false;
+            }
+            if (extras.empty() && data.VertexExtras.empty())
+            {
+                return true;
+            }
+
+            // 最初の拡張が現れた時点で先行する頂点を補い、以降は拡張のない区間も埋める。
+            const size_t defaultEnd = extras.empty() ? data.Vertices.size() : baseVertex;
+            for (size_t index = data.VertexExtras.size(); index < defaultEnd; ++index)
+            {
+                const auto& uv = data.Vertices[index].TexCoord;
+                if (std::abs(uv.U) > Math::HalfMax || std::abs(uv.V) > Math::HalfMax)
+                {
+                    return false;
+                }
+                constexpr float tangent[4] = {};
+                constexpr float white[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+                const float texCoord[2] = {uv.U, uv.V};
+                data.VertexExtras.push_back(Rendering::EncodeMeshVertexExtra(tangent, white, texCoord));
+            }
+            if (baseVertex == 0)
+            {
+                data.VertexExtras.swap(extras);
+            }
+            else
+            {
+                data.VertexExtras.insert(data.VertexExtras.end(), extras.begin(), extras.end());
+            }
+            if (!tangents.empty() || hasNormalTexture) data.VertexExtraFlags |= SkeletalVertexExtraFlags::Tangent;
+            if (!colors.empty()) data.VertexExtraFlags |= SkeletalVertexExtraFlags::Color0;
+            if (!texCoords1.empty()) data.VertexExtraFlags |= SkeletalVertexExtraFlags::TexCoord1;
+            return true;
+        }
+
+        bool ExtractMesh(const PrimitiveInfo& primitive, bool hasNormalTexture,
                          const Container::VariableArray<AccessorInfo>& accessors,
                          const Container::VariableArray<BufferViewInfo>& bufferViews,
                          const Gltf::BufferSet& buffers,
@@ -1439,10 +1602,20 @@ namespace NorvesLib::Core::Skeletal
                 {
                     return false;
                 }
-                outData.Indices[baseIndex + index] = static_cast<uint32_t>(baseVertex + localIndex);
+                outData.Indices[baseIndex + index] = localIndex;
+            }
+            // 接線の生成にはこの primitive 内の索引を渡し、連結用の頂点番号には後で直す。
+            if (!AppendPrimitiveVertexExtras(primitive, hasNormalTexture, accessors, bufferViews, buffers,
+                                             baseVertex, baseIndex, outData))
+            {
+                status = SkeletalGltfDecodeStatus::InvalidAccessor;
+                return false;
             }
             for (size_t index = baseIndex; index < outData.Indices.size(); index += 3)
             {
+                outData.Indices[index] += static_cast<uint32_t>(baseVertex);
+                outData.Indices[index + 1] += static_cast<uint32_t>(baseVertex);
+                outData.Indices[index + 2] += static_cast<uint32_t>(baseVertex);
                 std::swap(outData.Indices[index + 1], outData.Indices[index + 2]);
             }
             return indexComponentSize != 0;
@@ -2829,7 +3002,7 @@ namespace NorvesLib::Core::Skeletal
                 fileContext.MaxReadBytes = rigLimits->MaxBufferBytes - reservedBufferBytes;
             }
             status = SkeletalGltfDecodeStatus::InvalidAccessor;
-            if (!ParseAccessors(root, accessors, status))
+            if (!ParseAccessors(root, primitives, accessors, status))
             {
                 return Fail(status);
             }
@@ -2895,10 +3068,13 @@ namespace NorvesLib::Core::Skeletal
                 report.TotalVertexCount = totalVertices;
             }
             status = SkeletalGltfDecodeStatus::InvalidAccessor;
+            const auto materials = root.FindMember("materials");
             for (const auto& primitive : primitives)
             {
                 const size_t baseIndex = data.Indices.size();
-                if (!ExtractMesh(primitive, accessors, bufferViews, buffers, data,
+                const bool hasNormalTexture = primitive.Material != InvalidIndex &&
+                    materials.GetArrayElement(primitive.Material).FindMember("normalTexture").IsObject();
+                if (!ExtractMesh(primitive, hasNormalTexture, accessors, bufferViews, buffers, data,
                     static_cast<uint32_t>(skinJointCount), options, report, status))
                 {
                     auto failure = Fail(status);
@@ -3146,9 +3322,7 @@ namespace NorvesLib::Core::Skeletal
                                                 const AssetImport::LoadedImportSettings* importSettings,
                                                 const SkeletalGltfDecodeOptions* decodeOptions)
     {
-        return DecodeGltfBytes(sourceBytes,
-                               (sourcePath.empty() ? std::filesystem::path{}
-                                                   : std::filesystem::path(sourcePath.begin(), sourcePath.end())),
+        return DecodeGltfBytes(sourceBytes, Gltf::MakeNativeSourcePath(sourcePath),
                                outSourceBuffers, importSettings, decodeOptions, false);
     }
 
@@ -3157,9 +3331,7 @@ namespace NorvesLib::Core::Skeletal
                                            const AssetImport::LoadedImportSettings* importSettings,
                                            const SkeletalGltfDecodeOptions* decodeOptions)
     {
-        return DecodeGltfBytes(sourceBytes,
-                               (sourcePath.empty() ? std::filesystem::path{}
-                                                   : std::filesystem::path(sourcePath.begin(), sourcePath.end())),
+        return DecodeGltfBytes(sourceBytes, Gltf::MakeNativeSourcePath(sourcePath),
                                outSourceBuffers, importSettings, decodeOptions, true);
     }
 
@@ -3253,9 +3425,7 @@ namespace NorvesLib::Core::Skeletal
         }
         Gltf::BufferSet buffers;
         auto result = DecodeResolvedDocument(
-            document.GetRoot(), {},
-            (sourcePath.empty() ? std::filesystem::path{}
-                                : std::filesystem::path(sourcePath.begin(), sourcePath.end())),
+            document.GetRoot(), {}, Gltf::MakeNativeSourcePath(sourcePath),
             outSourceBuffers != nullptr ? &buffers : nullptr, importSettings, decodeOptions, false);
         if (result.Succeeded() && outSourceBuffers != nullptr)
         {

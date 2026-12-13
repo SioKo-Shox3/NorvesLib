@@ -2,6 +2,10 @@
 #include "Environment/EnvironmentSystem.h"
 
 #include "Logging/LogMacros.h"
+#include "Particle/VfxEffectSerialization.h"
+#include "Particle/VfxSchema.h"
+#include "Platform/PlatformFile.h"
+#include "Rendering/GrassFieldRenderData.h"
 #include "Rendering/RenderWorld.h"
 
 #include <cmath>
@@ -12,6 +16,108 @@ namespace NorvesLib::Core::Environment
     namespace
     {
         constexpr uint64_t NanosecondsPerSecond = 1'000'000'000;
+        constexpr double HoursPerDay = 24.0;
+        constexpr double SecondsPerHour = 3600.0;
+        constexpr EnvironmentFieldMask ClockSunAndTimeMask = EnvironmentFieldBit(EEnvironmentField::SunAltitude) |
+            EnvironmentFieldBit(EEnvironmentField::SunAzimuth) | EnvironmentFieldBit(EEnvironmentField::TimeOfDayHours);
+        constexpr EnvironmentFieldMask ClockWeatherExcludedMask = ClockSunAndTimeMask |
+            EnvironmentFieldBit(EEnvironmentField::Wetness);
+        constexpr const char* RainNearEffectPath = "Assets/Data/Vfx/Rain_Near.vfx.json";
+        constexpr uint32_t RainNearSeed = 0x5241494Eu;
+
+        bool FindRainNearModule(const Particle::VfxEmitterAsset& emitter, Particle::VfxModuleType type,
+            uint32_t& outIndex, Container::String& error)
+        {
+            const Particle::VfxObjectSchema* schema = Particle::FindVfxModuleSchema(type);
+            if (schema == nullptr)
+            {
+                error = "必要なモジュールのスキーマがありません";
+                return false;
+            }
+            bool bFound = false;
+            for (uint32_t index = 0; index < emitter.Modules.size(); ++index)
+            {
+                if (emitter.Modules[index].Type != type)
+                {
+                    continue;
+                }
+                if (bFound)
+                {
+                    error = "必要なモジュールが複数あります: ";
+                    error += schema->Name;
+                    return false;
+                }
+                outIndex = index;
+                bFound = true;
+            }
+            if (!bFound)
+            {
+                error = "必要なモジュールがありません: ";
+                error += schema->Name;
+            }
+            return bFound;
+        }
+
+        const Particle::VfxValue* FindRainNearValue(const Particle::VfxModule& module, const char* name)
+        {
+            const Particle::VfxObjectSchema* schema = Particle::FindVfxModuleSchema(module.Type);
+            if (schema == nullptr)
+            {
+                return nullptr;
+            }
+            const int32_t index = Particle::FindVfxParameterIndex(*schema, name);
+            return index >= 0 && static_cast<uint32_t>(index) < module.Values.size()
+                ? &module.Values[static_cast<uint32_t>(index)] : nullptr;
+        }
+
+        float SampleRainNearGrassDensity(const Rendering::GrassFieldRenderData& field, float x, float z)
+        {
+            if (!std::isfinite(x) || !std::isfinite(z) || !std::isfinite(field.ChunkSizeMeters) ||
+                field.ChunkSizeMeters <= 0.0f || field.LayerAResolution == 0)
+            {
+                return 0.0f;
+            }
+            const double chunkX = std::floor(static_cast<double>(x) / field.ChunkSizeMeters);
+            const double chunkZ = std::floor(static_cast<double>(z) / field.ChunkSizeMeters);
+            if (chunkX < INT32_MIN || chunkX > INT32_MAX || chunkZ < INT32_MIN || chunkZ > INT32_MAX)
+            {
+                return 0.0f;
+            }
+            const float pixelWidth = field.ChunkSizeMeters / static_cast<float>(field.LayerAResolution);
+            if (pixelWidth <= 0.0f)
+            {
+                return 0.0f;
+            }
+            for (const Rendering::GrassFieldChunkRenderData& chunk : field.Chunks)
+            {
+                if (chunk.ChunkX != static_cast<int32_t>(chunkX) || chunk.ChunkZ != static_cast<int32_t>(chunkZ))
+                {
+                    continue;
+                }
+                // GrassField::Sample と同じく、局所座標の差は倍精度で取る。
+                const float localX = static_cast<float>(static_cast<double>(x) - chunkX * field.ChunkSizeMeters);
+                const float localZ = static_cast<float>(static_cast<double>(z) - chunkZ * field.ChunkSizeMeters);
+                const auto pixelCoordinate = [pixelWidth, &field](float local)
+                {
+                    const double pixel = std::floor(local / pixelWidth);
+                    return pixel <= 0.0 ? 0u : pixel >= field.LayerAResolution - 1u ?
+                        field.LayerAResolution - 1u : static_cast<uint32_t>(pixel);
+                };
+                const uint32_t pixelX = pixelCoordinate(localX);
+                const uint32_t pixelZ = pixelCoordinate(localZ);
+                const uint64_t pixelIndex = static_cast<uint64_t>(pixelZ) * field.LayerAResolution + pixelX;
+                const uint64_t byteCount = field.LayerAPixels.size();
+                // RGBA の全体が入ることを先に確かめ、バイト位置の乗算も範囲内に収める。
+                if (chunk.LayerAByteOffset > byteCount ||
+                    pixelIndex >= (byteCount - chunk.LayerAByteOffset) / 4u)
+                {
+                    return 0.0f;
+                }
+                const uint64_t offset = chunk.LayerAByteOffset + pixelIndex * 4u;
+                return static_cast<float>(field.LayerAPixels[offset]) / 255.0f;
+            }
+            return 0.0f;
+        }
 
         uint64_t StepsForNanoseconds(uint64_t nanoseconds)
         {
@@ -42,14 +148,19 @@ namespace NorvesLib::Core::Environment
             (void)command;
         }
 
-        double ClockHoursForGameTime(double seconds)
+        double WrapClockHours(double hours)
         {
-            double hours = std::fmod(seconds / 3600.0, 24.0);
+            hours = std::fmod(hours, HoursPerDay);
             if (hours < 0.0)
             {
-                hours += 24.0;
+                hours += HoursPerDay;
             }
-            return std::isfinite(hours) && hours < 24.0 ? hours : 0.0;
+            return std::isfinite(hours) && hours < HoursPerDay ? hours : 0.0;
+        }
+
+        double ClockHoursForGameTime(double seconds)
+        {
+            return WrapClockHours(seconds / SecondsPerHour);
         }
 
         void WarnClockDataLoadFailure(const char* fileName, const Container::String& error)
@@ -81,6 +192,15 @@ namespace NorvesLib::Core::Environment
     void EnvironmentSystem::Enable(const EnvironmentState& initial, const EnvironmentSceneBase& base)
     {
         m_RainTuning = Rendering::LoadRainTuningFile(Rendering::DefaultRainTuningPath);
+        m_RainSplashBudget = LoadRainSplashBudgetFile(DefaultRainSplashBudgetPath);
+        m_bRainNearRecreatePending = true;
+        Container::String rainError;
+        m_bRainNearAssetReady = LoadRainNearEffect(rainError);
+        if (!m_bRainNearAssetReady)
+        {
+            NORVES_LOG_WARNING("General", "EnvironmentSystem の近距離の雨を読み込めません: %s: %s",
+                RainNearEffectPath, rainError.c_str());
+        }
         m_bRainTuningPublishPending = true;
         m_SceneBase = base;
         m_BaseState = SanitizeEnvironmentState(initial);
@@ -113,6 +233,7 @@ namespace NorvesLib::Core::Environment
             return;
         }
         m_bEnabled = false;
+        // 効果の所有者には触れず、次の UpdateRainNear でインスタンスを破棄する。
         m_bRestorePending = true;
         ClearTransitions();
         m_Overrides.clear();
@@ -133,6 +254,66 @@ namespace NorvesLib::Core::Environment
     double EnvironmentSystem::GetClockHours() const
     {
         return ClockHoursForGameTime(m_BaseState.GameTimeSeconds);
+    }
+
+    float EnvironmentSystem::ToPublicClockHours(double wrappedHours)
+    {
+        const float hours = static_cast<float>(wrappedHours);
+        return hours < 24.0f ? hours : 0.0f;
+    }
+
+    bool EnvironmentSystem::TransitionClockToHours(double hours, double seconds)
+    {
+        if (!m_bEnabled)
+        {
+            WarnDisabledCommand("TransitionClockToHours");
+            return false;
+        }
+        if (!IsClockActive() || !std::isfinite(hours) || !std::isfinite(seconds) || seconds < 0.0)
+        {
+            return false;
+        }
+
+        const double targetHours = WrapClockHours(hours);
+        const double currentHours = GetClockHours();
+        if (ToPublicClockHours(targetHours) == ToPublicClockHours(currentHours))
+        {
+            m_ClockTransition = {};
+            return true;
+        }
+
+        const double forwardHours = WrapClockHours(targetHours - currentHours);
+        const double forwardSeconds = forwardHours * SecondsPerHour;
+        if (forwardSeconds == 0.0)
+        {
+            return true;
+        }
+        if (seconds == 0.0)
+        {
+            SkipTo(m_BaseState.GameTimeSeconds + forwardSeconds);
+            return true;
+        }
+
+        m_ClockTransition = {};
+        m_ClockTransition.TotalNanoseconds = NanosecondsForGameTime(forwardSeconds);
+        m_ClockTransition.DurationSeconds = seconds;
+        Notify(EEnvironmentChange::TargetSet);
+        return true;
+    }
+
+    EnvironmentFieldMask EnvironmentSystem::GetClockDrivenFields() const
+    {
+        if (!IsClockActive())
+        {
+            return 0;
+        }
+
+        EnvironmentTarget target;
+        if (EvaluateClockWeather(m_BaseState.GameTimeSeconds, target))
+        {
+            return ClockSunAndTimeMask | (target.Mask & ~ClockWeatherExcludedMask);
+        }
+        return ClockSunAndTimeMask;
     }
 
     void EnvironmentSystem::SetManualSunOverride(float altitudeDegrees, float azimuthDegrees)
@@ -202,12 +383,22 @@ namespace NorvesLib::Core::Environment
 
     void EnvironmentSystem::SetPresetRoot(const Container::String& rootDirectory)
     {
-        m_PresetRoot = rootDirectory;
+        m_PresetLocation = EnvironmentDataLocation(rootDirectory);
     }
 
     const Container::String& EnvironmentSystem::GetPresetRoot() const
     {
-        return m_PresetRoot;
+        return m_PresetLocation.GetRootDirectory();
+    }
+
+    void EnvironmentSystem::SetPresetLocation(const EnvironmentDataLocation& location)
+    {
+        m_PresetLocation = location;
+    }
+
+    const EnvironmentDataLocation& EnvironmentSystem::GetPresetLocation() const
+    {
+        return m_PresetLocation;
     }
 
     bool EnvironmentSystem::ApplyPreset(const Container::String& name)
@@ -219,7 +410,7 @@ namespace NorvesLib::Core::Environment
         }
         EnvironmentTarget target;
         Container::String error;
-        if (!LoadEnvironmentPreset(m_PresetRoot, name, target, &error))
+        if (!LoadEnvironmentPresetFrom(m_PresetLocation, name, target, &error))
         {
 #ifdef UNICODE
             LOG_WARNING("EnvironmentSystem のプリセットを読み込めません: %ls", error.c_str());
@@ -240,6 +431,7 @@ namespace NorvesLib::Core::Environment
             return;
         }
 
+        m_ClockTransition = {};
         const EnvironmentState values = SanitizeEnvironmentState(target.Values);
         for (uint32_t index = 0; index < EnvironmentFieldCount; ++index)
         {
@@ -313,6 +505,7 @@ namespace NorvesLib::Core::Environment
 
     void EnvironmentSystem::SkipTime(double seconds)
     {
+        m_ClockTransition = {};
         SkipBy(seconds);
     }
 
@@ -323,6 +516,7 @@ namespace NorvesLib::Core::Environment
             WarnDisabledCommand("SkipTo");
             return;
         }
+        m_ClockTransition = {};
         if (!std::isfinite(gameTimeSeconds) || gameTimeSeconds <= m_BaseState.GameTimeSeconds)
         {
             return;
@@ -352,17 +546,7 @@ namespace NorvesLib::Core::Environment
         const uint64_t nanoseconds = static_cast<uint64_t>(std::llround(seconds * static_cast<double>(NanosecondsPerSecond)));
         if (IsClockActive())
         {
-            const uint64_t maximum = std::numeric_limits<uint64_t>::max();
-            m_TotalNanoseconds = nanoseconds > maximum - m_TotalNanoseconds
-                ? maximum : m_TotalNanoseconds + nanoseconds;
-            m_StepCount = StepsForNanoseconds(m_TotalNanoseconds);
-            RefreshFields();
-            m_BaseState.GameTimeSeconds = static_cast<double>(m_TotalNanoseconds) * 1e-9;
-            ApplyClock();
-            const double windowStartSeconds = m_BaseState.GameTimeSeconds - WetnessRestoreWindowSeconds;
-            m_BaseState.Wetness = RestoreClockWetness(oldTimeSeconds > windowStartSeconds
-                                                          ? oldTimeSeconds : windowStartSeconds,
-                                                      m_BaseState.GameTimeSeconds, m_BaseState.Wetness);
+            AdvanceClockWithoutSteps(nanoseconds);
         }
         else
         {
@@ -382,17 +566,23 @@ namespace NorvesLib::Core::Environment
             return;
         }
 
-        double delta = static_cast<double>(worldDeltaSeconds) < MaxTickDeltaSeconds
-            ? static_cast<double>(worldDeltaSeconds) : MaxTickDeltaSeconds;
-        if (IsClockActive())
+        const bool bClockActive = IsClockActive();
+        if (bClockActive && m_ClockTransition.DurationSeconds > 0.0)
         {
-            delta *= m_BaseState.ClockTimeScale;
+            AdvanceClockTransition(worldDeltaSeconds);
         }
-        if (delta <= 0.0)
+        else
         {
-            return;
+            const double clampedDelta = worldDeltaSeconds < MaxTickDeltaSeconds
+                ? static_cast<double>(worldDeltaSeconds) : MaxTickDeltaSeconds;
+            const double delta = bClockActive ? clampedDelta * m_BaseState.ClockTimeScale : clampedDelta;
+            if (delta <= 0.0)
+            {
+                return;
+            }
+            AdvanceNanoseconds(NanosecondsForGameTime(delta));
         }
-        AdvanceNanoseconds(static_cast<uint64_t>(std::llround(delta * static_cast<double>(NanosecondsPerSecond))));
+        RebuildEffective();
     }
 
     const EnvironmentState& EnvironmentSystem::GetState() const
@@ -432,6 +622,18 @@ namespace NorvesLib::Core::Environment
         }
         resolved.Environment.SunRevisionQuantizationDegrees = IsClockActive() && !bSunOverridden
             ? ClockSunRevisionQuantizationDegrees : 0.0f;
+        const NightLightState night = EvaluateNightLight(m_NightLight, resolved.Sky.SunAltitudeDegrees,
+                                                         resolved.Sky.SunAzimuthDegrees);
+        if (night.Weight > 0.0f)
+        {
+            resolved.Sky.MoonIlluminanceLux = night.MoonIlluminanceLux;
+            resolved.Sky.MoonAltitudeDegrees = night.MoonAltitudeDegrees;
+            resolved.Sky.MoonAzimuthDegrees = night.MoonAzimuthDegrees;
+            resolved.Sky.MoonColor = Math::Vector3(night.MoonColor[0], night.MoonColor[1], night.MoonColor[2]);
+            resolved.Sky.bMoonCastShadows = night.bMoonCastShadows;
+            resolved.Sky.bOverrideAutoExposureMinEV100 = night.bOverrideMinEV100;
+            resolved.Sky.AutoExposureMinEV100 = night.MinEV100;
+        }
         return resolved;
     }
 
@@ -485,6 +687,12 @@ namespace NorvesLib::Core::Environment
 
     void EnvironmentSystem::PublishTo(Rendering::RenderWorld& renderWorld)
     {
+        const auto& coordinator = renderWorld.GetRenderingCoordinator();
+        const auto& camera = coordinator.GetMainCamera();
+        const auto& grassField = coordinator.GetGrassField();
+        m_RainNearGrassDensity = grassField ?
+            SampleRainNearGrassDensity(*grassField, camera.PositionX, camera.PositionZ) : 0.0f;
+
         if (m_bEnabled)
         {
             if (m_bRainTuningPublishPending)
@@ -507,6 +715,267 @@ namespace NorvesLib::Core::Environment
         }
     }
 
+    bool EnvironmentSystem::LoadRainNearEffect(Container::String& error)
+    {
+        Container::VariableArray<uint8_t> bytes;
+        const Platform::FileOperationResult result = Platform::ReadFileBytes(RainNearEffectPath, bytes);
+        if (!result.bSuccess)
+        {
+            error = "ファイルを読めません: ";
+            error += result.Message;
+            return false;
+        }
+        size_t offset = 0;
+        if (bytes.size() >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf)
+        {
+            offset = 3;
+        }
+        Container::String text;
+        if (bytes.size() > offset)
+        {
+            text.append(reinterpret_cast<const char*>(bytes.data() + offset), bytes.size() - offset);
+        }
+        Particle::VfxEffectAsset asset;
+        if (!Particle::LoadVfxEffectFromJson(text, asset, error))
+        {
+            return false;
+        }
+        if (asset.Emitters.empty() || !(asset.Emitters[0].Name == "RainNear"))
+        {
+            error = "先頭のエミッタが RainNear ではありません";
+            return false;
+        }
+        const Particle::VfxEmitterAsset& emitter = asset.Emitters[0];
+        const Particle::VfxEmitterAsset* splash = nullptr;
+        const Particle::VfxEmitterAsset* droplet = nullptr;
+        for (const Particle::VfxEmitterAsset& candidate : asset.Emitters)
+        {
+            if (candidate.Name == "Splash")
+            {
+                splash = &candidate;
+            }
+            else if (candidate.Name == "Droplet")
+            {
+                droplet = &candidate;
+            }
+        }
+        if (splash == nullptr || droplet == nullptr)
+        {
+            error = "Splash または Droplet のエミッタがありません";
+            return false;
+        }
+        const Particle::VfxObjectSchema& emitterSchema = Particle::GetVfxEmitterSchema();
+        const int32_t executorIndex = Particle::FindVfxParameterIndex(emitterSchema, "Executor");
+        const Particle::VfxEmitterAsset* requiredEmitters[] = {&emitter, splash, droplet};
+        for (const Particle::VfxEmitterAsset* required : requiredEmitters)
+        {
+            if (executorIndex < 0 || static_cast<uint32_t>(executorIndex) >= required->Properties.size() ||
+                required->Properties[static_cast<uint32_t>(executorIndex)].UInt != static_cast<uint32_t>(Particle::VfxExecutor::Gpu))
+            {
+                error = "エミッタの実行先が GPU ではありません: ";
+                error += required->Name;
+                return false;
+            }
+        }
+        const int32_t capacityIndex = Particle::FindVfxParameterIndex(emitterSchema, "Capacity");
+        const int32_t maxParticlesIndex = Particle::FindVfxParameterIndex(emitterSchema, "MaxParticles");
+        if (capacityIndex < 0 || maxParticlesIndex < 0 ||
+            static_cast<uint32_t>(capacityIndex) >= emitter.Properties.size() ||
+            static_cast<uint32_t>(maxParticlesIndex) >= emitter.Properties.size())
+        {
+            error = "近距離の雨の粒の数がありません";
+            return false;
+        }
+        uint32_t lifetimeIndex = 0;
+        if (!FindRainNearModule(*splash, Particle::VfxModuleType::InitLifetime, lifetimeIndex, error))
+        {
+            return false;
+        }
+        const Particle::VfxValue* lifetime = FindRainNearValue(splash->Modules[lifetimeIndex], "Lifetime");
+        if (lifetime == nullptr || !std::isfinite(lifetime->Vector.x) || lifetime->Vector.x <= 0.0f)
+        {
+            error = "Splash の寿命がないか正の有限値ではありません";
+            return false;
+        }
+
+        RainNearModules modules;
+        if (!FindRainNearModule(emitter, Particle::VfxModuleType::InitShape, modules.Box, error) ||
+            !FindRainNearModule(emitter, Particle::VfxModuleType::InitVelocityBox, modules.Velocity, error) ||
+            !FindRainNearModule(emitter, Particle::VfxModuleType::InitColor, modules.Color, error) ||
+            !FindRainNearModule(emitter, Particle::VfxModuleType::InitSize, modules.Size, error) ||
+            !FindRainNearModule(emitter, Particle::VfxModuleType::Acceleration, modules.Acceleration, error) ||
+            !FindRainNearModule(emitter, Particle::VfxModuleType::WindInfluence, modules.Wind, error) ||
+            !FindRainNearModule(emitter, Particle::VfxModuleType::ActivationFraction, modules.Activation, error) ||
+            !FindRainNearModule(emitter, Particle::VfxModuleType::GpuSpriteRenderer, modules.Renderer, error) ||
+            !FindRainNearModule(emitter, Particle::VfxModuleType::CollisionHeightField, modules.HeightField, error) ||
+            !FindRainNearModule(emitter, Particle::VfxModuleType::CollisionDepth, modules.Depth, error))
+        {
+            return false;
+        }
+        const Particle::VfxModule& box = emitter.Modules[modules.Box];
+        const Particle::VfxModule& velocity = emitter.Modules[modules.Velocity];
+        const Particle::VfxModule& wind = emitter.Modules[modules.Wind];
+        const Particle::VfxValue* coupling = FindRainNearValue(wind, "Coupling");
+        const Particle::VfxValue* scale = FindRainNearValue(wind, "Scale");
+        if (FindRainNearValue(box, "CameraBoxHalfWidth") == nullptr ||
+            FindRainNearValue(box, "CameraBoxHeight") == nullptr ||
+            FindRainNearValue(velocity, "Min") == nullptr || FindRainNearValue(velocity, "Max") == nullptr ||
+            coupling == nullptr || scale == nullptr)
+        {
+            error = "必要なモジュールの引数がありません";
+            return false;
+        }
+        const uint32_t capacity = emitter.Properties[static_cast<uint32_t>(capacityIndex)].UInt;
+        m_RainNearParticleCount = capacity != 0 ? capacity : emitter.Properties[static_cast<uint32_t>(maxParticlesIndex)].UInt;
+        m_RainSplashLifetimeSeconds = lifetime->Vector.x;
+        m_RainNearWindCoupling = coupling->Vector.x;
+        m_RainNearWindScale = scale->Vector.x;
+        m_RainNearModules = modules;
+        m_RainNearAsset = asset;
+        return true;
+    }
+
+    void EnvironmentSystem::SetRainNearParameter(Particle::VfxEffectSystem& effects, RainNearParameter parameter,
+        uint32_t moduleIndex, const char* name, const Particle::VfxValue& value)
+    {
+        RainNearParameterState& previous = m_RainNearParameters[static_cast<uint32_t>(parameter)];
+        if (previous.bSent && previous.Value == value)
+        {
+            return;
+        }
+        Container::String error;
+        if (effects.SetModuleParameter(m_RainNearHandle, 0, moduleIndex, name, value, &error))
+        {
+            previous.Value = value;
+            previous.bSent = true;
+        }
+        else if (!m_bRainNearParameterWarning)
+        {
+            NORVES_LOG_WARNING("General", "EnvironmentSystem の近距離の雨の引数を更新できません: %s: %s: %s",
+                RainNearEffectPath, name, error.c_str());
+            m_bRainNearParameterWarning = true;
+        }
+    }
+
+    void EnvironmentSystem::UpdateRainNear(Particle::VfxEffectSystem& effects)
+    {
+        const float intensity = m_EffectiveState.RainIntensity;
+        const bool bWant = m_bEnabled && m_bRainNearAssetReady && std::isfinite(intensity) && intensity > 0.0f;
+        if (!bWant || m_bRainNearRecreatePending)
+        {
+            if (effects.IsLiveInstance(m_RainNearHandle))
+            {
+                effects.DestroyInstance(m_RainNearHandle);
+            }
+            m_RainNearHandle = {};
+            m_bRainNearRecreatePending = false;
+            if (!bWant)
+            {
+                return;
+            }
+        }
+        if (!effects.IsLiveInstance(m_RainNearHandle))
+        {
+            Particle::VfxInstanceDesc desc;
+            desc.Position = Math::Vector3(0.0f, 0.0f, 0.0f);
+            desc.Seed = RainNearSeed;
+            Container::String error;
+            m_RainNearHandle = effects.CreateInstance(m_RainNearAsset, desc, &error);
+            if (!effects.IsLiveInstance(m_RainNearHandle))
+            {
+                if (!m_bRainNearCreateWarning)
+                {
+                    NORVES_LOG_WARNING("General", "EnvironmentSystem の近距離の雨を作成できません: %s: %s",
+                        RainNearEffectPath, error.c_str());
+                    m_bRainNearCreateWarning = true;
+                }
+                return;
+            }
+            for (RainNearParameterState& state : m_RainNearParameters)
+            {
+                state = {};
+            }
+            const Particle::VfxModule& velocity = m_RainNearAsset.Emitters[0].Modules[m_RainNearModules.Velocity];
+            m_RainNearParameters[static_cast<uint32_t>(RainNearParameter::VelocityMin)].Value = *FindRainNearValue(velocity, "Min");
+            m_RainNearParameters[static_cast<uint32_t>(RainNearParameter::VelocityMax)].Value = *FindRainNearValue(velocity, "Max");
+        }
+
+        const Rendering::WindParameters wind = Resolve().Wind;
+        const Rendering::RainNearEvaluation rain = Rendering::EvaluateRainNear(intensity, wind, m_RainTuning);
+        float windX = 0.0f;
+        float windZ = 0.0f;
+        if (wind.bEnabled)
+        {
+            Rendering::WindDirectionXZ(wind, windX, windZ);
+            windX *= wind.BaseSpeed * m_RainNearWindScale;
+            windZ *= wind.BaseSpeed * m_RainNearWindScale;
+        }
+        const float fall = rain.FallSpeedMetersPerSecond;
+        const float variation = m_RainTuning.NearFallSpeedVariation;
+        const Math::Vector3 velocityMin(windX, -fall * (1.0f + variation), windZ);
+        const Math::Vector3 velocityMax(windX, -fall * (1.0f - variation), windZ);
+
+        SetRainNearParameter(effects, RainNearParameter::BoxHalfWidth, m_RainNearModules.Box,
+            "CameraBoxHalfWidth", Particle::VfxValue::MakeFloat(m_RainTuning.NearBoxHalfWidthMeters));
+        SetRainNearParameter(effects, RainNearParameter::BoxHeight, m_RainNearModules.Box,
+            "CameraBoxHeight", Particle::VfxValue::MakeFloat(m_RainTuning.NearBoxHeightMeters));
+
+        // 下限と上限は個別に検証されるため、一度範囲を広げてから目的の値へ縮める。
+        const Math::Vector4 oldMin = m_RainNearParameters[static_cast<uint32_t>(RainNearParameter::VelocityMin)].Value.Vector;
+        const Math::Vector4 oldMax = m_RainNearParameters[static_cast<uint32_t>(RainNearParameter::VelocityMax)].Value.Vector;
+        const Math::Vector3 expandedMin(oldMin.x < velocityMin.x ? oldMin.x : velocityMin.x,
+            oldMin.y < velocityMin.y ? oldMin.y : velocityMin.y, oldMin.z < velocityMin.z ? oldMin.z : velocityMin.z);
+        const Math::Vector3 expandedMax(oldMax.x > velocityMax.x ? oldMax.x : velocityMax.x,
+            oldMax.y > velocityMax.y ? oldMax.y : velocityMax.y, oldMax.z > velocityMax.z ? oldMax.z : velocityMax.z);
+        const Particle::VfxValue expandedMinValue = Particle::VfxValue::MakeVector3(expandedMin);
+        const Particle::VfxValue expandedMaxValue = Particle::VfxValue::MakeVector3(expandedMax);
+        if (!(m_RainNearParameters[static_cast<uint32_t>(RainNearParameter::VelocityMin)].Value == expandedMinValue))
+        {
+            SetRainNearParameter(effects, RainNearParameter::VelocityMin, m_RainNearModules.Velocity, "Min", expandedMinValue);
+        }
+        if (!(m_RainNearParameters[static_cast<uint32_t>(RainNearParameter::VelocityMax)].Value == expandedMaxValue))
+        {
+            SetRainNearParameter(effects, RainNearParameter::VelocityMax, m_RainNearModules.Velocity, "Max", expandedMaxValue);
+        }
+        SetRainNearParameter(effects, RainNearParameter::VelocityMin, m_RainNearModules.Velocity,
+            "Min", Particle::VfxValue::MakeVector3(velocityMin));
+        SetRainNearParameter(effects, RainNearParameter::VelocityMax, m_RainNearModules.Velocity,
+            "Max", Particle::VfxValue::MakeVector3(velocityMax));
+        SetRainNearParameter(effects, RainNearParameter::Color, m_RainNearModules.Color, "Color",
+            Particle::VfxValue::MakeColor(Math::Vector4(m_RainTuning.NearColorScale[0], m_RainTuning.NearColorScale[1],
+                m_RainTuning.NearColorScale[2], rain.Opacity)));
+        SetRainNearParameter(effects, RainNearParameter::Size, m_RainNearModules.Size, "Size",
+            Particle::VfxValue::MakeVector2(Math::Vector2(rain.ThicknessMeters, rain.ThicknessMeters)));
+        // WindInfluence は Y 速度も 0 へ寄せるため、落下速度に Coupling を掛けた加速度で補う。
+        // これにより定常速度は（風、-fall）となり、雨筋の傾きは風速と落下速度で決まる。
+        SetRainNearParameter(effects, RainNearParameter::Acceleration, m_RainNearModules.Acceleration, "Acceleration",
+            Particle::VfxValue::MakeVector3(Math::Vector3(0.0f, -fall * m_RainNearWindCoupling, 0.0f)));
+        SetRainNearParameter(effects, RainNearParameter::Fraction, m_RainNearModules.Activation, "Fraction",
+            Particle::VfxValue::MakeFloat(rain.ActiveFraction));
+        SetRainNearParameter(effects, RainNearParameter::Shutter, m_RainNearModules.Renderer, "StreakShutterSeconds",
+            Particle::VfxValue::MakeFloat(m_RainTuning.StreakShutterSeconds));
+        SetRainNearParameter(effects, RainNearParameter::FadeDistance, m_RainNearModules.Renderer, "NearFadeDistance",
+            Particle::VfxValue::MakeFloat(m_RainTuning.NearFadeFullMeters));
+
+        const RainSplashBudgetInput splashInput{
+            intensity,
+            static_cast<float>(m_RainNearParticleCount) * rain.ActiveFraction,
+            rain.FallSpeedMetersPerSecond,
+            m_RainTuning.NearBoxHeightMeters,
+            m_RainSplashLifetimeSeconds,
+            m_RainNearGrassDensity
+        };
+        const RainSplashBudgetResult splashBudget = ComputeRainSplashBudget(splashInput, m_RainSplashBudget);
+        SetRainNearParameter(effects, RainNearParameter::HeightFieldChildProbability, m_RainNearModules.HeightField,
+            "ChildProbability", Particle::VfxValue::MakeFloat(splashBudget.ChildProbability));
+        SetRainNearParameter(effects, RainNearParameter::DepthChildProbability, m_RainNearModules.Depth,
+            "ChildProbability", Particle::VfxValue::MakeFloat(splashBudget.ChildProbability));
+        SetRainNearParameter(effects, RainNearParameter::ShelterChildProbability, m_RainNearModules.HeightField,
+            "ShelterChildProbability", Particle::VfxValue::MakeFloat(splashBudget.DripProbability));
+        SetRainNearParameter(effects, RainNearParameter::ShelterMinClearance, m_RainNearModules.HeightField,
+            "ShelterMinClearance", Particle::VfxValue::MakeFloat(m_RainSplashBudget.CanopyMinClearanceMeters));
+    }
+
     MulticastDelegate<EEnvironmentChange, const EnvironmentState&>& EnvironmentSystem::OnChanged()
     {
         return m_OnChanged;
@@ -521,18 +990,23 @@ namespace NorvesLib::Core::Environment
     {
         Container::String error;
         m_SunPath = SunPathSettings{};
-        if (!LoadSunPath(m_PresetRoot, m_SunPath, &error))
+        if (!LoadSunPathFrom(m_PresetLocation, m_SunPath, &error))
         {
             WarnClockDataLoadFailure("SunPath.json", error);
         }
+        m_NightLight = NightLightSettings{};
+        if (!LoadNightLightFrom(m_PresetLocation, m_NightLight, &error))
+        {
+            WarnClockDataLoadFailure("NightLight.json", error);
+        }
         m_WeatherSchedule = MakeDefaultWeatherScheduleSettings();
-        if (!LoadWeatherSchedule(m_PresetRoot, m_WeatherSchedule, &error))
+        if (!LoadWeatherScheduleFrom(m_PresetLocation, m_WeatherSchedule, &error))
         {
             WarnClockDataLoadFailure("WeatherSchedule.json", error);
         }
         m_bWeatherReady = false;
         m_WeatherPresets.clear();
-        if (!LoadWeatherPresets(m_PresetRoot, m_WeatherSchedule, m_WeatherPresets, &error))
+        if (!LoadWeatherPresetsFrom(m_PresetLocation, m_WeatherSchedule, m_WeatherPresets, &error))
         {
             WarnClockDataLoadFailure("*.env.json", error);
             LOG_WARNING("EnvironmentSystem の時計は天候の資料が揃わないため太陽だけを動かします");
@@ -604,8 +1078,7 @@ namespace NorvesLib::Core::Environment
         {
             return;
         }
-        const float hours = static_cast<float>(GetClockHours());
-        m_BaseState.TimeOfDayHours = hours < 24.0f ? hours : 0.0f;
+        m_BaseState.TimeOfDayHours = ToPublicClockHours(GetClockHours());
         const SunAltAz sun = ComputeSunAltAz(m_BaseState.TimeOfDayHours, m_SunPath);
         m_BaseState.SunAltitudeDegrees = sun.AltitudeDegrees;
         m_BaseState.SunAzimuthDegrees = sun.AzimuthDegrees;
@@ -615,10 +1088,7 @@ namespace NorvesLib::Core::Environment
         {
             return;
         }
-        constexpr EnvironmentFieldMask excludedMask = EnvironmentFieldBit(EEnvironmentField::SunAltitude) |
-            EnvironmentFieldBit(EEnvironmentField::SunAzimuth) | EnvironmentFieldBit(EEnvironmentField::TimeOfDayHours) |
-            EnvironmentFieldBit(EEnvironmentField::Wetness);
-        const EnvironmentFieldMask mask = target.Mask & ~excludedMask;
+        const EnvironmentFieldMask mask = target.Mask & ~ClockWeatherExcludedMask;
         for (uint32_t index = 0; index < EnvironmentFieldCount; ++index)
         {
             const auto field = static_cast<EEnvironmentField>(index);
@@ -632,6 +1102,7 @@ namespace NorvesLib::Core::Environment
 
     void EnvironmentSystem::ClearTransitions()
     {
+        m_ClockTransition = {};
         for (FieldTransition& transition : m_Transitions)
         {
             transition = {};
@@ -754,7 +1225,48 @@ namespace NorvesLib::Core::Environment
         RefreshFields();
         m_BaseState.GameTimeSeconds = static_cast<double>(m_TotalNanoseconds) * 1e-9;
         ApplyClock();
-        RebuildEffective();
+    }
+
+    void EnvironmentSystem::AdvanceClockWithoutSteps(uint64_t nanoseconds)
+    {
+        const double oldTimeSeconds = m_BaseState.GameTimeSeconds;
+        const uint64_t maximum = std::numeric_limits<uint64_t>::max();
+        m_TotalNanoseconds = nanoseconds > maximum - m_TotalNanoseconds
+            ? maximum : m_TotalNanoseconds + nanoseconds;
+        m_StepCount = StepsForNanoseconds(m_TotalNanoseconds);
+        RefreshFields();
+        m_BaseState.GameTimeSeconds = static_cast<double>(m_TotalNanoseconds) * 1e-9;
+        ApplyClock();
+
+        const double windowStartSeconds = m_BaseState.GameTimeSeconds - WetnessRestoreWindowSeconds;
+        m_BaseState.Wetness = RestoreClockWetness(oldTimeSeconds > windowStartSeconds
+                                                      ? oldTimeSeconds : windowStartSeconds,
+                                                  m_BaseState.GameTimeSeconds, m_BaseState.Wetness);
+    }
+
+    void EnvironmentSystem::AdvanceClockTransition(double worldDeltaSeconds)
+    {
+        ClockTransition& transition = m_ClockTransition;
+        transition.ElapsedSeconds += worldDeltaSeconds;
+        const bool bFinished = transition.ElapsedSeconds >= transition.DurationSeconds;
+        uint64_t targetNanoseconds = transition.TotalNanoseconds;
+        if (!bFinished)
+        {
+            const double progress = transition.ElapsedSeconds / transition.DurationSeconds;
+            // 累積の前進量をナノ秒単位で求めるため、SmoothStep も倍精度で計算する。
+            const double eased = progress * progress * (3.0 - 2.0 * progress);
+            targetNanoseconds = static_cast<uint64_t>(
+                std::llround(static_cast<double>(transition.TotalNanoseconds) * eased));
+        }
+        if (targetNanoseconds > transition.AppliedNanoseconds)
+        {
+            AdvanceClockWithoutSteps(targetNanoseconds - transition.AppliedNanoseconds);
+            transition.AppliedNanoseconds = targetNanoseconds;
+        }
+        if (bFinished)
+        {
+            transition = {};
+        }
     }
 
     void EnvironmentSystem::Notify(EEnvironmentChange change)

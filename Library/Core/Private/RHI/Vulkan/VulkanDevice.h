@@ -1,7 +1,9 @@
 ﻿#pragma once
 
 #include "RHI/IDevice.h"
+#include "RHI/RHIErrors.h"
 #include "RHI/FrameResourceWriteTracker.h"
+#include "RHI/DeviceSelectionPolicy.h"
 
 // Windowsプラットフォーム用Vulkan拡張
 #ifdef _WIN32
@@ -47,13 +49,85 @@ namespace NorvesLib::RHI::Vulkan
     class VulkanSharedDescriptorSetLayout;
     class VulkanGPUResourceAllocator;
 
+    namespace Detail
+    {
+        inline bool TryClassifyDeviceLost(vk::Result result, RHI::DeviceLostKind& outKind)
+        {
+            switch (result)
+            {
+            case vk::Result::eErrorDeviceLost:
+                outKind = RHI::DeviceLostKind::DeviceLost;
+                return true;
+            case vk::Result::eErrorSurfaceLostKHR:
+                outKind = RHI::DeviceLostKind::SurfaceLost;
+                return true;
+            case vk::Result::eErrorOutOfDeviceMemory:
+                outKind = RHI::DeviceLostKind::OutOfDeviceMemory;
+                return true;
+            default:
+                return false;
+            }
+        }
+    } // namespace Detail
+
+    enum class ForcedDeviceLostPoint : uint8_t
+    {
+        None,
+        Submit,
+        Acquire,
+    };
+
     /**
      * @brief Vulkan初期化パラメータ
      */
     struct VulkanInitParams
     {
         bool bEnableValidation = true;
-        bool bPreferIntegratedGPU = false;
+
+        /** @brief 使う GPU の番号（物理デバイスの列挙の順）。負なら自動で選ぶ。範囲の外や不適合なら警告して自動へ戻す */
+        int32_t PreferredDevice = -1;
+
+        /** @brief 統合 GPU・APU も候補にするか。true でも離散 GPU があれば離散を選ぶ */
+        bool bAllowIntegrated = true;
+
+        /** @brief 選んだ GPU に適用する能力の上書き */
+        RHI::CapabilityOverrides Overrides;
+    };
+
+    /**
+     * @brief 物理デバイス 1 つのキューの族の索引
+     *
+     * 候補ごとに作って持ち、選んだ候補の値だけを VulkanDevice のメンバへ写す（候補の間で値が残らないようにする）。
+     */
+    struct VulkanQueueFamilyIndices
+    {
+        uint32_t Graphics = UINT32_MAX;
+        uint32_t Compute = UINT32_MAX;
+        uint32_t Transfer = UINT32_MAX;
+        uint32_t Present = UINT32_MAX;
+        uint32_t Sparse = UINT32_MAX;
+    };
+
+    /**
+     * @brief 必須の条件を満たす GPU が無いことを伝える（Vulkan に対応したドライバーや GPU が無い場合を含む）
+     *
+     * 呼ぶ側が利用者への窓に出せるよう、検出した GPU の名前（列挙の順）を持つ。
+     */
+    class NoSuitableDeviceError : public std::runtime_error
+    {
+    public:
+        NoSuitableDeviceError(const char* message, VariableArray<::NorvesLib::Core::Container::String> detectedDeviceNames)
+            : std::runtime_error(message), m_detectedDeviceNames(std::move(detectedDeviceNames))
+        {
+        }
+
+        const VariableArray<::NorvesLib::Core::Container::String>& GetDetectedDeviceNames() const noexcept
+        {
+            return m_detectedDeviceNames;
+        }
+
+    private:
+        VariableArray<::NorvesLib::Core::Container::String> m_detectedDeviceNames;
     };
 
     /**
@@ -65,12 +139,14 @@ namespace NorvesLib::RHI::Vulkan
         static DescriptorType ConvertResourceBindType(ResourceBindType type);
 
         /**
-         * @brief 配列bindingを含むset群がデバイスのdescriptor上限に収まるか検査する
+         * @brief 配列または update-after-bind の印を含むセット群がデバイスの記述子上限に収まるか検査する
          *
-         * 全bindingがcount=1のset群は従来どおり検査せずtrueを返す。配列を含む場合は、
-         * stageごとの合計（sampler・sampled image・maxPerStageResources対象資源）とset群全体の合計を
-         * 物理デバイスのlimitと比べる。maxPerStageResourcesは単独samplerと加速構造を数えず、
-         * fragment段ではcolor attachment数を加える。
+         * 通常の上限は印を含まないセットだけに適用し、その中に配列がある場合に検査する。
+         * 印を含む場合はデバイスが対応し、印の付いた binding がすべて CombinedImageSampler であることを確認して、
+         * 全セットを update-after-bind の上限で検査する。
+         * どちらの上限でもステージごとにサンプラー・サンプリング対象画像・資源を数え、
+         * セット群全体でもサンプラーとサンプリング対象画像を数える。
+         * 資源数からは単独サンプラーと加速構造を除き、フラグメント段ではカラーアタッチメント数を加える。
          * @param sets pipeline layoutまたは単一descriptor setを構成するset群
          * @param fragmentColorAttachmentCount graphics pipelineのcolor attachment数（他は0）
          */
@@ -86,9 +162,9 @@ namespace NorvesLib::RHI::Vulkan
 
         /**
          * @brief VulkanDeviceのコンストラクタ
-         * @param bEnableValidation バリデーションレイヤー有効化フラグ
+         * @param params 初期化パラメータ（バリデーションレイヤーと GPU の選定の条件）
          */
-        explicit VulkanDevice(bool bEnableValidation = true);
+        explicit VulkanDevice(const VulkanInitParams &params = {});
 
         /**
          * @brief デストラクタ
@@ -130,6 +206,14 @@ namespace NorvesLib::RHI::Vulkan
         bool BindSparse(const SparseBindRequest &request) override;
         // 同一デバイスのコマンド送信・コマンドプール操作と呼出側で直列化する。
         void WaitIdle() override;
+        bool IsDeviceLost() const override;
+        bool TryGetFatalResultKind(RHI::DeviceLostKind& outKind) const override;
+        void MarkDeviceLost(RHI::DeviceLostKind kind) noexcept;
+        bool ConsumeForcedDeviceLost(ForcedDeviceLostPoint point) noexcept;
+#if NORVES_BUILD_DEVELOPMENT
+        [[noreturn]] void ThrowForcedDeviceLost(const char* message);
+#endif
+        void ThrowIfFatalResult(vk::Result result, const char* message);
         API GetAPI() const override { return API::Vulkan; }
         bool IsFormatSupported(Format format, FormatUsage usage) const override;
         const DeviceCapabilities &GetCapabilities() const override { return m_Capabilities; }
@@ -313,6 +397,12 @@ namespace NorvesLib::RHI::Vulkan
             nullptr,
             VK_FALSE,
             VK_FALSE};
+        static constexpr uint8_t NoFatalResultKind = UINT8_MAX;
+        Thread::Atomic<uint8_t> m_firstFatalResultKind{NoFatalResultKind};
+        Thread::Atomic<bool> m_bDeviceLost{false};
+#if NORVES_BUILD_DEVELOPMENT
+        Thread::Atomic<ForcedDeviceLostPoint> m_forcedDeviceLostPoint{ForcedDeviceLostPoint::None};
+#endif
         Thread::Atomic<bool> m_bDeviceFaultReported{false};
 
 #if defined(VK_EXT_device_address_binding_report)
@@ -470,6 +560,17 @@ namespace NorvesLib::RHI::Vulkan
 #endif
         bool m_bValidationEnabled = false;
 
+        // GPU の選定の条件（初期化の引数から）と、選んだ候補の番号（列挙の順。選ぶ前は -1）
+        int32_t m_preferredPhysicalDeviceIndex = -1;
+        bool m_bAllowIntegratedPhysicalDevice = true;
+        int32_t m_selectedPhysicalDeviceIndex = -1;
+
+        /** @brief 初期化の引数で指定された能力の上書き */
+        CapabilityOverrides m_capabilityOverrides;
+
+        /** @brief 論理デバイスの作成と能力の報告が共有する、上書き後の照会結果 */
+        OptionalFeatureAvailability m_optionalFeatureAvailability;
+
         // フォーマット変換テーブル
         UnorderedMap<Format, vk::Format> m_formatMap;
         UnorderedMap<vk::Format, Format> m_reverseFormatMap;
@@ -490,11 +591,17 @@ namespace NorvesLib::RHI::Vulkan
         bool FindSparseMemoryType(uint32_t &outMemoryTypeIndex);
 
         // ヘルパー
-        bool IsDeviceSuitable(vk::PhysicalDevice device);
         VariableArray<const char *> GetRequiredExtensions();
         VariableArray<const char *> GetDeviceExtensions();
-        void FindQueueFamilies(vk::PhysicalDevice device);
-        void ReportDeviceFaultOnce();
+
+        // 物理デバイスのキューの族の索引を求める（メンバに書かない）
+        static VulkanQueueFamilyIndices FindQueueFamilies(vk::PhysicalDevice device);
+
+        // 物理デバイスから選定の候補を作る（メンバに触らない）
+        static RHI::PhysicalDeviceCandidate DescribePhysicalDeviceCandidate(vk::PhysicalDevice device,
+                                                                            const VulkanQueueFamilyIndices &queues);
+        void RecordFatalResultKind(RHI::DeviceLostKind kind) noexcept;
+        void ReportDeviceFaultOnce() noexcept;
         VkResult WaitIdleInternal() noexcept;
 
 #if defined(VK_EXT_device_address_binding_report)
