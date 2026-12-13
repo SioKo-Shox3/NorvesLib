@@ -15725,3 +15725,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G16-GR75-AMBIENCE-CHECK（人が聴く確かめ）。GR115 の表面の照会への差し替えは G16-GR73-ACOUSTICS-AI-WIRE（`ISurfaceQuery` の型は変えていない）。
 - Notes: 差し戻しを直すため paths の外を追加だけで変えた: `Library/Modules/Audio/Public/Audio/AmbienceMixer.h`（`CloudCover` を末尾に）・`Library/Modules/Audio/Private/Audio/AmbienceDefinition.cpp`（入力名）・`Library/Modules/Audio/Public/Audio/IAudioModule.h` と `Library/Modules/Audio/Private/Audio/AudioServiceModule.cpp`（`TryGetResolvedListener`。Public API）・`Game/Gameplay/Locomotion/QuadrupedLocomotionComponent.h`（`GetParams()`）・`Game/GameApplicationHandler.h`（`GetAudioInputs()`）。樹冠（GR56）と水たまり（GR59）は無いので 0 のまま。試験は作らない決まりにより `AudioGameDriverTest` は作っていない。
 - U11 地表の名前を SampleGround の層の番号から直接引く: 着地(直し 0 回)
+- U12 気象が無効でも場面の風と草の密度を環境音に渡す: 着地(直し 0 回)

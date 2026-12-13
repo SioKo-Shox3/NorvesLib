@@ -1,4 +1,4 @@
-﻿// 気象、リスナー位置、足元の草から環境音の入力を作るための型と供給元を定義する。
+﻿// 気象、場面の風、リスナー位置、足元の草から環境音の入力を作るための型と供給元を定義する。
 #pragma once
 
 #include "Audio/AmbienceMixer.h"
@@ -27,7 +27,7 @@ namespace Game::Gameplay::Audio
 {
     namespace AudioModule = NorvesLib::Modules::Audio;
 
-    /// 位置はワールド座標。環境と草の場は標本を作る間だけ借りる。
+    /// 位置はワールド座標。気象、場面の風、草の場は標本を作る間だけ借りる。
     struct AmbienceEnvironmentInputs
     {
         const NorvesLib::Core::Environment::EnvironmentSystem* Environment = nullptr;
@@ -37,9 +37,11 @@ namespace Game::Gameplay::Audio
         NorvesLib::Math::Vector3 GrassProbePosition{};
         bool bHasGrassProbe = false;
         double GameTimeSeconds = 0.0;
+        const NorvesLib::Core::Rendering::WindParameters* SceneWind = nullptr; ///< 気象が無効なときに使う場面の風。null なら風なし。
     };
 
-    /// 環境が無いか無効なら全欄を 0 にする。
+    /// 気象が無いか無効なら、雨量・濡れ・雲量・霧・時刻は 0 とし、風には場面の風 SceneWind を使う。
+    /// 草の密度は気象の有無にかかわらず足元で求める。
     /// 樹冠の密度は未実装で、屋内度はゾーンが上書きするため、どちらも 0 を返す。
     [[nodiscard]] AudioModule::AudioEnvironmentSample BuildAmbienceEnvironmentSample(const AmbienceEnvironmentInputs& inputs);
 
@@ -55,6 +57,7 @@ namespace Game::Gameplay::Audio
         /// SampleEnvironment も同じ更新を行う。ミキサーが入力を固定している間も呼べる。
         void UpdateGameTime() const;
 
+        /// 気象が無効なら場面の風（RenderingCoordinator::GetWindParameters()）を使う。
         /// 風速と突風は音声モジュールが解決したリスナーの位置で求める。
         /// 位置を取得できないときはメインカメラの位置を使い、カメラも無効なら原点を使う。
         [[nodiscard]] AudioModule::AudioEnvironmentSample SampleEnvironment() const override;

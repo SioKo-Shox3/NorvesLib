@@ -1,4 +1,4 @@
-﻿// 気象と足元の草の密度を読み、描画と同じ計算で求めた風とともに環境音に渡す。
+﻿// 気象と足元の草の密度を環境音に渡し、気象が無効なときは場面の風を使う。
 #include "AmbienceEnvironmentSource.h"
 
 #include "Audio/IAudioModule.h"
@@ -26,15 +26,24 @@ namespace Game::Gameplay::Audio
         constexpr float FogReferenceDistanceMeters = 100.0f; // 霧による減衰を求める仮の基準距離。
 
         AudioModule::AudioEnvironmentSample BuildSample(const AmbienceEnvironmentInputs& inputs,
-                                                        const Rendering::WindParameters& wind)
+                                                        const Rendering::WindParameters* cachedWind)
         {
-            const auto& state = inputs.Environment->GetState();
             AudioModule::AudioEnvironmentSample sample{};
-            sample.Rain = state.RainIntensity;
-            sample.Wetness = state.Wetness;
-            sample.CloudCover = state.CloudCover;
-            sample.TimeOfDayHours = state.TimeOfDayHours;
-            sample.Fog = std::clamp(1.0f - std::exp(-state.FogDensityAtBaseHeight * FogReferenceDistanceMeters), 0.0f, 1.0f);
+            Rendering::WindParameters wind{};
+            if (inputs.Environment && inputs.Environment->IsEnabled())
+            {
+                const auto& state = inputs.Environment->GetState();
+                sample.Rain = state.RainIntensity;
+                sample.Wetness = state.Wetness;
+                sample.CloudCover = state.CloudCover;
+                sample.TimeOfDayHours = state.TimeOfDayHours;
+                sample.Fog = std::clamp(1.0f - std::exp(-state.FogDensityAtBaseHeight * FogReferenceDistanceMeters), 0.0f, 1.0f);
+                wind = cachedWind ? *cachedWind : Rendering::SanitizeWindParameters(inputs.Environment->Resolve().Wind);
+            }
+            else if (inputs.SceneWind)
+            {
+                wind = Rendering::SanitizeWindParameters(*inputs.SceneWind);
+            }
 
             if (wind.bEnabled && std::isfinite(inputs.GameTimeSeconds))
             {
@@ -67,12 +76,7 @@ namespace Game::Gameplay::Audio
 
     AudioModule::AudioEnvironmentSample BuildAmbienceEnvironmentSample(const AmbienceEnvironmentInputs& inputs)
     {
-        if (!inputs.Environment || !inputs.Environment->IsEnabled())
-        {
-            return {};
-        }
-        const auto wind = Rendering::SanitizeWindParameters(inputs.Environment->Resolve().Wind);
-        return BuildSample(inputs, wind);
+        return BuildSample(inputs, nullptr);
     }
 
     AmbienceEnvironmentSource::AmbienceEnvironmentSource(Core::Engine::Engine& engine)
@@ -115,27 +119,6 @@ namespace Game::Gameplay::Audio
         UpdateGameTime();
         const auto& engine = m_Engine;
         const auto& environment = engine.GetEnvironment();
-        if (!environment.IsEnabled())
-        {
-            return {};
-        }
-
-        const auto& state = environment.GetState();
-        const auto& sceneWind = environment.GetSceneBase().Wind;
-        const WindInputs windInputs{
-            {std::bit_cast<uint32_t>(state.WindDirectionYawDegrees), std::bit_cast<uint32_t>(state.WindBaseSpeed),
-             std::bit_cast<uint32_t>(state.WindGustStrength)},
-            {std::bit_cast<uint32_t>(sceneWind.GustFrequencyHz), std::bit_cast<uint32_t>(sceneWind.GustScaleMeters),
-             std::bit_cast<uint32_t>(sceneWind.Turbulence)},
-            sceneWind.bEnabled
-        };
-        if (!m_bHasCachedWind || windInputs != m_CachedInputs)
-        {
-            m_CachedWind = Rendering::SanitizeWindParameters(environment.Resolve().Wind);
-            m_CachedInputs = windInputs;
-            m_bHasCachedWind = true;
-        }
-
         AmbienceEnvironmentInputs inputs;
         inputs.Environment = &environment;
         inputs.GameTimeSeconds = m_GameTimeSeconds;
@@ -162,6 +145,28 @@ namespace Game::Gameplay::Audio
             inputs.GrassProbePosition = entity->GetWorldTransform().position;
             inputs.bHasGrassProbe = true;
         }
-        return BuildSample(inputs, m_CachedWind);
+
+        if (!environment.IsEnabled())
+        {
+            inputs.SceneWind = &m_Engine.GetRenderWorld().GetRenderingCoordinator().GetWindParameters();
+            return BuildAmbienceEnvironmentSample(inputs);
+        }
+
+        const auto& state = environment.GetState();
+        const auto& sceneWind = environment.GetSceneBase().Wind;
+        const WindInputs windInputs{
+            {std::bit_cast<uint32_t>(state.WindDirectionYawDegrees), std::bit_cast<uint32_t>(state.WindBaseSpeed),
+             std::bit_cast<uint32_t>(state.WindGustStrength)},
+            {std::bit_cast<uint32_t>(sceneWind.GustFrequencyHz), std::bit_cast<uint32_t>(sceneWind.GustScaleMeters),
+             std::bit_cast<uint32_t>(sceneWind.Turbulence)},
+            sceneWind.bEnabled
+        };
+        if (!m_bHasCachedWind || windInputs != m_CachedInputs)
+        {
+            m_CachedWind = Rendering::SanitizeWindParameters(environment.Resolve().Wind);
+            m_CachedInputs = windInputs;
+            m_bHasCachedWind = true;
+        }
+        return BuildSample(inputs, &m_CachedWind);
     }
 } // 名前空間 Game::Gameplay::Audio
