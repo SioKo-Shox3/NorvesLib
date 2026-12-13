@@ -2,20 +2,11 @@
 #pragma once
 
 #include "Audio/FootstepSystem.h"
-#include "Component/Component.h"
+#include "Component/AnimatorComponent.h"
 #include "Container/FixedArray.h"
 #include "Container/PointerTypes.h"
 #include "Container/Span.h"
-
-namespace NorvesLib::Core::Animation
-{
-    struct AnimEventInfo;
-} // NorvesLib::Core::Animation
-
-namespace NorvesLib::Core::Component
-{
-    class AnimatorComponent;
-} // NorvesLib::Core::Component
+#include "Container/VariableArray.h"
 
 namespace Game::Gameplay::Audio
 {
@@ -42,7 +33,8 @@ namespace Game::Gameplay::Audio
         void Finalize() override;
         static void RegisterTick(NorvesLib::Core::World& world);
 
-        /// 歩様番号順に、四脚が一巡する距離（m）を指定する。正の有限値が 4 個そろわなければ変更しない。
+        /// 自身から親をたどっても有効な移動コンポーネントがない場合の歩幅を指定する。
+        /// 四脚が一巡する距離（m）を歩様番号順に渡す。正の有限値が 4 個そろわなければ変更しない。
         [[nodiscard]] bool SetStrideLengths(NorvesLib::Core::Container::Span<const float> lengths);
         [[nodiscard]] const QuadrupedFootstepDiagnostics& GetDiagnostics() const { return m_Diagnostics; }
 
@@ -52,6 +44,7 @@ namespace Game::Gameplay::Audio
 
     private:
         struct Subscription;
+        struct Movement;
 
         void SetDefaults();
         NorvesLib::Core::Component::AnimatorComponent* BindEvents();
@@ -59,18 +52,24 @@ namespace Game::Gameplay::Audio
         void OnEcsRowDetaching() override { UnbindEvents(); }
         void OnRemovingFromOwnerOutsideWorld() override { UnbindEvents(); }
         void OnAnimationEvent(const NorvesLib::Core::Animation::AnimEventInfo& event);
+        Movement ReadMovement(const NorvesLib::Core::Component::AnimatorComponent* animator) const;
+        bool DominantClipHasMarkers(const NorvesLib::Core::Component::AnimatorComponent* animator);
         void Tick(float dt);
-        void SubmitFootfall(uint8_t footIndex, uint8_t gaitId, uint64_t& submittedCount);
+        void SubmitFootfall(uint8_t footIndex, const Movement& movement, uint64_t& submittedCount);
 
         NorvesLib::Core::Container::TSharedPtr<Subscription> m_Subscription;
+        NorvesLib::Core::Container::TWeakPtr<const NorvesLib::Core::Animation::AnimGraphData> m_MarkerGraph;
+        NorvesLib::Core::Container::VariableArray<uint8_t> m_ClipHasMarkers;
+        NorvesLib::Core::Component::AnimatorDebugSnapshot m_Snapshot;
         NorvesLib::Core::Container::FixedArray<float, 4> m_StrideLengths;
         NorvesLib::Modules::Audio::FootfallPhaseAccumulator m_Phase;
         NorvesLib::Math::Vector3 m_PreviousPosition;
-        float m_Speed = 0.0f;
+        float m_WorldSpeed = 0.0f;
         float m_SecondsSinceMarker = 0.0f;
         uint8_t m_PhaseGait = 0;
         bool m_bHasPreviousPosition = false;
         bool m_bReceivedMarker = false;
+        bool m_bUsingMarkers = false;
         QuadrupedFootstepDiagnostics m_Diagnostics;
     };
 } // Game::Gameplay::Audio
