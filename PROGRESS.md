@@ -15746,3 +15746,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: この時点のブランチは、呼び出し側とシーンの値が古い規約のままなので、回した物の見た目が逆向きになる(U2〜U11 がそろってから完了にする)。範囲の外で直しが要る候補(最後の反復で起票の印を付ける。この項目が統合された後に入れること): `Library/Core/Private/Particle/VfxEffectSystem.cpp` の `AlignToVelocity` の軸(今の (vy, −vx, 0) を (−vy, vx, 0) に。使っている資産は今は無い)、`Assets/Shaders/impostor_gbuffer.vert` の回転の取り出し(行ではなく列の正規化に。効くのは非一様の拡縮と回転を併せた個体だけ)、`Assets/Cutscenes/showcase_basic.cutscene.json`・`showcase_outdoor.cutscene.json` のメッシュの回転のキー 3 件(hero の終点 (0,1,0,0) → (0,−1,0,0)、crate (0,0.258819,0,0.965926) → y を負に、beacon (0,0.382683,0,0.92388) → y を負に)、`Docs/Architecture` の規約の説明。試験の期待値は古い規約のまま(試験は直さない決まり)。
 - U2 関節のワールド変換(TRS)の取り出しを新しい規約に合わせる: 着地(直し 0 回)
 - U3 ソケットと装着物の姿勢の合成を新しい規約に合わせる: 着地(直し 0 回)
+- U4 姿勢のモディファイアと FootIK の、所有者のワールド行列から回転を取り出す所を新しい規約に合わせる: 着地(直し 0 回)
