@@ -9318,7 +9318,7 @@
 - notes: G17-S1・G17-S2 は G17-GR33-STATIC-IMPORT の notes。ロードマップ 3053 行は「NVSKEL は GR32 の 0.2 ヘッダが予約した ExtraVertex 領域を使う」とだけ書くが、今の骨格つきの主な経路は G2 の `--rig-split`（NVSKEL v1 の 3 資産）なので、両方に入れる。`MeshVertexExtra.h` と接線の生成の関数を共有するため G17-GR33-STATIC-IMPORT の後にした。G2 の `G2-GR82-SKELETON-HINT-LEGACY` などが同じ `SkeletalGltfDecode.cpp` を触るので needs-gr でつなぐ。危険地帯（アセットの形式・アセットロード）なので評価者を通す。試験を足す理由: 複数 primitive の連結や影響の縮約で拡張が 1 頂点ずれても、接線がわずかにずれるだけで撮影では見分けにくく黙って起きる。ロードマップ 3051・3053 行、要件 `#### GR33`。
 
 ## G17-GR33-RASTER-STREAM: 通常のメッシュとスキンのラスタの描画が拡張の頂点を第 2 の頂点ストリームで読み、頂点の接線で法線マップの TBN を作る
-- status: done
+- status: doing
 - after: G17-GR33-STATIC-IMPORT, G17-GR33-SKINNED-IMPORT, G5-GR26-GBUFFER-CONTRACT, G5-GR26-MATERIAL-PARAMS, G5-GR26-LIGHTING-MODELS, G5-GR26-GBUFFER-PROGRAMS
 - gr: GR33
 - needs-gr: GR26
