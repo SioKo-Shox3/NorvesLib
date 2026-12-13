@@ -15718,3 +15718,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠(run 20261213-111843・反復 3): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク。`FileChangeWatcher.cpp`・`ShaderManager.cpp`・`ShaderReloadSet.cpp` がコンパイルされ、エラーなし、触ったファイルに警告なし(`.harness/relay/G18-GR101-CHANGE-DETECT.verify/verify-1.txt`)。
 - Notes: 既知の限界。ほかのプロセスが書き込みのアクセスで開いたままにしているファイルは、閉じるまで通知されない。ハッシュを読む短い間は、そのファイルを書き込みで開こうとしたエディタが共有違反になりうる。ファイル番号は 64 ビットの `nFileIndex` なので、ReFS のように 64 ビットで一意にならない環境では ID の比較が効かないことがある(大きさ・更新時刻・変更時刻の比較は効く)。試験は作らない決まりにより、これらの振る舞いはビルドとコードを読むことで確かめた。
 - Next: なし(この項目は完了)。後ろの `G18-GR101-SHADER-PASSES`・`G18-GR98-COROUTINES`・`G18-GR99-TUNING` がこの部品を使う。
+- Done(run 20261213-101502): 作業単位はすべて着地済み。統合ブランチ `feature/scene-launcher`(clang-cl でビルドするための修正を含む)を取り込んだ上で、仕上げの確かめを回し直した。
+- 証拠(run 20261213-101502): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク(clang-cl 22・Ninja)。`TextAssetReloadTracker.cpp`・`FileChangeWatcher.cpp`・`ShaderReloadSet.cpp`・`ShaderManager.cpp` がコンパイルされ、エラーの行 0(`.harness/relay/G18-GR101-CHANGE-DETECT.verify/verify-1.txt`)。触ったファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- Next: なし(この項目は完了)。後ろの `G18-GR101-SHADER-PASSES`・`G18-GR98-COROUTINES`・`G18-GR99-TUNING` がこの部品を使う。
+- Notes: 画面に出る変化は無い(`FileChangeWatcher`・`ReloadShaders` の呼び出し元はまだ無い)。撮影・計測の確かめは回さない決まり。

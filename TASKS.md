@@ -9736,7 +9736,7 @@
 - notes: ロードマップ 3399〜3401 行（固定ステップの (a)(b) と並列化後の検証）と 3450〜3453 行。ロードマップの「時間源は steady_clock を直に読む 1 か所」は古い: G4 の `G4-GR02-FIXED-FRAME-CLOCK` が `FixedFrameClock`（`Library/Core/Public/Engine/DeterministicCapture.h`）と `--fixed-frame-dt=` を入れ、口は `AcquireFrameDeltaNanoseconds` の 1 つになった。ここは再生の源を足すだけで、新しい `--fixed-frame-time` を作らない。録画のファイルと UI は `G18-GR99-INPUT-REPLAY` が持ち、ここは口と契約だけ。フォーカス復帰・最小化・ロード直後の正当な取りこぼしと性能による取りこぼしの区別は G19 の GR118（ResetFrameClock）で行う。`QuadrupedLocomotionComponent.cpp:408` が `timing.Advance.DroppedSteps` を読んでいるので `FixedStepFrameTiming` の形は変えない。物理の接触の解決が内部のコンテナの順序に依存していないかは未確認（ハッシュの比較で露見させる。一致しなければ原因を PROGRESS.md に書き、直すのに 1 反復を超えるなら直す項目を足して止まる）。ApplicationProcessor.cpp・試験の束の CMakeLists は共有のファイルなので差分を小さくする。試験を足す理由: 取りこぼしは黙って起き（ログも統計も無い）、決定論の崩れは絵で気づけない。
 
 ## G18-GR101-CHANGE-DETECT: 書き込みの落ち着きを待つファイル変更の監視と、シェーダーの include の依存から再コンパイルの対象を求める部品を足し、ReloadAll のコンパイラの選び方を直す
-- status: doing
+- status: done
 - gr: GR101
 - done-when: (1) `Library/Core/Public/Asset/FileChangeWatcher.h`(実装は `Library/Core/Private/Asset/FileChangeWatcher.cpp`)を足す。
   - GameThread で複数のパス(ファイル、またはディレクトリと拡張子の絞り込み)を 0.25 秒ごと(仮)に見る。大きさと内容のハッシュが連続 2 回のポーリングで変わらないときだけ、1 回通知する。書き込みの途中では通知しない。
