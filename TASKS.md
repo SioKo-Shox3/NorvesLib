@@ -9564,7 +9564,7 @@
 - notes: 受け入れ確認はロードマップ 4091 行（RenderingSwapChainRuntimeChangeVulkanTest）・4093 行（デバイスロストの注入）・4095 行（手での受入れ）と要件 `#### GR118`。窓を動かす試験と Game の起動は利用者の画面に出るので、実装の項目と分けた（BRIEF の起動の規則）。(2) の台本の出力（終了コードとログの行）を PROGRESS.md に貼る。性能の計測ではないので `gpu: exclusive` は付けない（(3) は参照の段の重い GPU の試験で時間がかかる）。この項目ではコードを直さない。失敗したら原因を PROGRESS.md に書き、直す項目を TASKS.md に足す。
 
 ## G19-GR122-STORE-MODULE: 頒布先に依らないストアの抽象（実績・統計・オーバーレイ・言語）と何もしない実装、起動の前の確かめの口を作り、Game へ組み込む
-- status: done
+- status: doing
 - after: G19-GR118-FATAL-ERROR, G15-GR119-PAUSE-GATE
 - gr: GR122
 - done-when: (1) `Library/Modules/Store`(新規。`Library/Modules/Audio/CMakeLists.txt` の構成に倣う)に、次を置く。
