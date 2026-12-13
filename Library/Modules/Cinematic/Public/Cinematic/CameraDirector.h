@@ -49,6 +49,7 @@ namespace NorvesLib::Modules::Cinematic
         /// 値にかかわらず外からの書き込みを検知し、競合したフレームごとに 1 回警告する。Release では何もしない。
         void BeginFrame(Core::Rendering::RenderWorld& renderWorld);
         /// このフレームに使うゲームカメラを渡す。複数回呼んだ場合は最後の値を使う。
+        /// 据え置きの提出は受け取った時点で控えた入力の PostProcess に戻し、Director が書いた値をカメラの補間に使わない。
         void SubmitGameCamera(const Core::Rendering::CameraProxy& proxy);
         /// GameMode の Enter で確定前に主カメラが必要なときに使う。ゲームカメラを提出し、
         /// ショットもブレンドもなければ Director の書き込みとして描画側へすぐ渡す。
@@ -98,6 +99,8 @@ namespace NorvesLib::Modules::Cinematic
         };
 
         void SyncShotOverride(const BlendSpec& spec, bool bExplicitSwitch);
+        /// 同じ入力元で Director が最後に書いた有効な PostProcess が据え置かれているかを返す。
+        bool IsHeldPost(uint64_t resolvedSourceId, const Core::Rendering::PostProcessSettings& post) const;
         /// 据え置きなら true を返し、それ以外は解決済みの入力元 ID と PostProcess を控え直す。
         bool CaptureInputPost(uint64_t resolvedSourceId, const Core::Rendering::PostProcessSettings& post);
         /// 主カメラに書き込み、提出された PostProcess が据え置きだったかを返す。

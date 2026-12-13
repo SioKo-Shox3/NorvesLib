@@ -77,9 +77,14 @@ namespace NorvesLib::Modules::Cinematic
         }
     }
 
+    bool CameraDirector::IsHeldPost(uint64_t resolvedSourceId, const Core::Rendering::PostProcessSettings& post) const
+    {
+        return m_bHasPostSource && resolvedSourceId == m_PostSourceCameraId && m_AppliedPost.bValid && post == m_AppliedPost;
+    }
+
     bool CameraDirector::CaptureInputPost(uint64_t resolvedSourceId, const Core::Rendering::PostProcessSettings& post)
     {
-        if (m_bHasPostSource && resolvedSourceId == m_PostSourceCameraId && m_AppliedPost.bValid && post == m_AppliedPost)
+        if (IsHeldPost(resolvedSourceId, post))
         {
             return true;
         }
@@ -166,6 +171,12 @@ namespace NorvesLib::Modules::Cinematic
     void CameraDirector::SubmitGameCamera(const CameraProxy& proxy)
     {
         m_GameCamera = proxy;
+        // 据え置きの再提出は、受け取った時点で控えた入力に戻す。
+        // 補間の目標、遷移の起点、次の起点となる m_LastOutput に Director が書いた値を持ち込まない。
+        if (IsHeldPost(ResolveSourceCameraId(proxy), proxy.PostProcess))
+        {
+            m_GameCamera.PostProcess = m_InputPost;
+        }
         m_bGameCameraSubmitted = true;
         m_bHasGameCamera = true;
     }
