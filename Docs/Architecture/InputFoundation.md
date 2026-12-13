@@ -352,3 +352,28 @@ sinkが拒否した接続/初回baselineは受理済みへ進めず、次frame�
 | 表示切替の閾値 | InputDeviceActivitySettingsをConfigureDeviceActivity/GetDeviceActivitySettingsで扱う。既定は最短切替0.3秒、mouse移動2、左/右stick deadzone 0.24/0.27、trigger 0.12、analog変位0.02。操作軸のdeadzoneとは別の表示判定 |
 
 GR119・GR121はこの入口と設定を拡張する。別名の解除/焦点/poll/入力方式stateや異なる既定値を新設しない。前節の段階別「未接続」は実装時点の記録であり、現在の接続状況は各後続節と本表を参照する。純数理の成立だけではWindows/実機入力の動作を保証しない。
+
+## 入力の記録と再生時の遮断
+
+`InputSystem`（`Library/Core/Public/Input/InputSystem.h`）の `SetInjectionObserver` で、
+入力の注入を監視する `IInputInjectionObserver` を 1 つだけ登録する。
+`InputSystem` は観測者を借用し、所有権は登録した側に残る。この仕組みは GameThread だけで使う。
+
+`InjectKeyEvent`、`InjectMouseButton`、`InjectMouseMove`、`InjectMouseScrollAxes`、
+`InjectRawMouseDelta`、`InjectGamepadState`、`InjectCharEvent` と公開の `ReleaseAll` は、
+処理の先頭で値を検証する前に、受け取った引数をそのまま観測者に渡す。
+`InjectMouseScroll` は `InjectMouseScrollAxes` に処理を任せるので、通知は 1 回だけになる。
+入力を受理した後は、正本の `InputState` を更新し、`Delegate`、`Router` の順に配送する。
+
+再生中は `SetLiveInputBlocked(true)` で機器からの入力を遮断し、記録した入力を `ScopedReplayInjection` の区間内で注入する。
+区間外ではウィンドウや XInput 機器からの注入に加え、公開の `ReleaseAll` と `DeferReleaseAll` も捨てる。
+機器からの入力のうち、Esc のキーイベント（`InjectKeyEvent`）だけは通す。
+Esc の `Pressed` を受けると `ConsumeLiveEscapePressed` が 1 回だけ `true` を返す。
+これを合図に再生を止める。
+
+次の 2 種類の操作は観測者に通知せず、記録も遮断もしない。
+
+- 別の入力を配送している間に起きる入れ子の注入。たとえば `Router` のコントローラーが呼ぶ `ReleaseAll` は、外側の入力を再生すると再び起きる。
+- リバインドのために入力を捕捉するときや、ImGui の操作中にゲームへの入力を遮るときに、コントローラーが内部で行う取消。これには `ReleaseAllFromController` を使う。
+
+ファイル形式と使い方は「決定論の方針」の[入力の記録と再生および状態の記録](Determinism.md#入力の記録と再生および状態の記録)を参照する。

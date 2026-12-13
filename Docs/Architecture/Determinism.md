@@ -56,7 +56,7 @@ raw delta は上限で丸める前のフレーム経過時間を指す。
 記録時は毎フレーム `GetLastRawFrameDeltaNanoseconds` で raw delta をナノ秒単位で読む。
 初期状態、固定更新の周波数、時間倍率、ポーズの条件が同じなら、
 同じ raw delta の列から各フレームの固定ステップの歩数を再現できる。
-録画のファイルと UI は入力の再生（GR99）で扱う。
+入力とフレーム時間を保存する形式は[入力の記録と再生および状態の記録](#入力の記録と再生および状態の記録)を参照する。
 
 1 フレームで実行する固定ステップは 60 Hz で 8 歩、120 Hz で 16 歩までとし、超過分は捨てる。
 ポーズ中は取りこぼしを数えない。累計は統計の `RenderingStats::FixedStepDroppedStepsTotal` に記録する。
@@ -66,6 +66,103 @@ raw delta は上限で丸める前のフレーム経過時間を指す。
 初めて取りこぼしたときに `FIXED_STEP_DROPPED dropped=<n> total=<累計> frame=<n>` を警告ログに出す。
 以後は前回の警告から raw delta の合計が 5 秒以上になり、取りこぼしがあったときに再び警告する。
 警告の間隔は `Library/Core/Private/Engine/FixedStepPolicy.h` で判定する。Release では警告も統計も出さない。
+
+## 入力の記録と再生および状態の記録
+
+`InputSystem` に注入した入力をフレーム番号とともに記録し、再生時に同じ番号のフレームで注入する。
+同じファイルを繰り返し再生し、指定した Entity の位置と回転をフレームごとに CSV で比べる。
+
+### 起動引数と状態の CSV
+
+- `--input-record=<file>` で入力を `.nvinput` ファイルに記録する。
+- `--input-replay=<file>` で入力を再生する。両方を指定すると再生を優先し、記録はしない。
+- `--state-trace=<csv>` と `--state-trace-entities=<名前,...>` を併せて指定すると、毎フレーム、固定ステップの処理後に各 Entity のワールド座標での位置と回転を CSV に書く。Release でも出力する。
+
+名前ごとにルートを順にたどり、深さ優先で `Name` が完全に一致する最初の Entity を選ぶ。
+`@active-camera` は有効な主カメラの Entity を選ぶ。自由飛行カメラのように名前がない場合にも使える。
+
+CSV の見出しは `frame,entity,found,px,py,pz,qx,qy,qz,qw` で、1 フレームにつき指定した名前や `@active-camera` ごとに 1 行を書く。
+位置と回転の各成分は `%.9g` で出力し、`float` に読み戻したときに元の値を保つ。
+該当する Entity が見つからない場合も行を残し、`found=0` として位置と回転の欄を空にする。
+
+### フレームの開始と入力の順序
+
+記録、再生、CSV は同じフレーム番号を使う。通常は `ApplicationProcessor::Run` の最初のフレームを 0 番とする。
+`--wait-for-asset-settle` は `--exit-after-rendered-frames=` と併せたときだけ有効で、
+この場合はアセットの読み込みが落ち着いた後の最初のフレームを 0 番とする。
+開始時にマウスの絶対位置の基準を外し、`ReleaseAll` で入力を中立に戻す。記録には `0 release_all` が残る。
+
+フレームの先頭から次のフレームの先頭までに注入した入力は、`Tick` 中のものも含めてそのフレームに記録する。
+再生時は `ApplicationProcessor::Run` で `BeginInputFrame` を呼んだ直後、プラットフォームのメッセージを処理する前に、そのフレームの入力をすべて注入する。
+再生中はスクリプトのホットリロードを止め、ソースの変更を調べない。
+
+記録したフレーム数に達したとき、実際に Esc キーを押したとき、またはアプリの終了時に再生を終える。
+`ReleaseAll` で押したままの入力を解除し、機器からの入力を再び受け付ける。
+
+### 再生時の時間と乱数
+
+- 固定刻みならヘッダの値を `FixedFrameClock` に設定する。`--fixed-frame-dt=` と異なる場合は警告してヘッダの値を使う。ただし `--capture-deterministic` の 1/60 秒を最優先する。
+- 可変刻みなら開始フレームで `dt` の列を `BeginFrameDeltaReplay` に渡し、「フレーム時間と固定ステップ」の Replay を時間源にする。
+- `RandomStreamRegistry` の MasterSeed には `--seed=` よりヘッダの `seed` を優先する。
+
+押し続けた時間の判定を再走行でそろえるため、再生中は開始時刻に再生した各フレームの経過時間を足した時刻を `InputMapper` に渡す。
+再生終了時に、入力に使った時刻と壁時計の差を求める。以後もその差を壁時計の時刻に足し、入力の時刻が戻らないようにする。
+
+### `.nvinput` の形式（版 1）
+
+UTF-8 で 1 行に 1 件を書く。`#` で始まる行はコメントとする。
+ヘッダの先頭は `NVINPUT 1` とし、固定刻みでは `fixed_dt <分子ナノ秒> <分母>`、可変刻みでは `fixed_dt none` を書く。
+続く `seed <10進>` までが必須で、次の 2 項目は省略できる。
+
+- `build <実行ファイルのバイト数> <最終更新時刻(FILETIME)>` はビルドを識別する暫定の情報で、再生時に異なっても警告だけを出す。
+- `arg <起動引数>` は記録時の起動引数を表す。
+
+本体の各行はフレーム番号で始める。キー名は `InputBindingNames.h` の表に従い、名前のないコードは `#<10進>` と書く。
+
+```text
+<frame> key <名前> <pressed|released|repeat>
+<frame> mouse_button <名前> <pressed|released> <x> <y>
+<frame> mouse_move <x> <y> <0|1>
+<frame> scroll <縦> <横>
+<frame> raw_mouse <x> <y>
+<frame> gamepad <slot> <live|baseline|background> <接続> <ボタンの 16 進> <左x> <左y> <右x> <右y> <左トリガー> <右トリガー> <packet>
+<frame> char <コードポイント>
+<frame> release_all
+<frame> dt <ナノ秒>
+```
+
+`dt` は可変刻みのときだけ、各フレームに 1 行ずつ書く。ファイルの最後に `end <フレーム数>` を書く。
+版が違う場合、必須ヘッダが欠けている場合、未知の行や範囲外の値がある場合は読み込みを拒否する。
+フレーム番号が逆行する場合、`dt` に欠落や重複がある場合、途中で切れて `end` がない場合も拒否する。
+
+### 記録と再生を扱うクラスとログ
+
+`Library/Core/Private/Input/` の `InputReplaySession` が記録、再生、CSV 出力をまとめる。
+`ApplicationProcessor` は起動引数を解釈し、3 か所で `InputReplaySession` を呼び出す。
+
+- `InputReplayFile` は `.nvinput` の形式とテキスト出力用の `TextFileWriter` を定める。
+- `InputRecorder` は [`InputSystem` の観測者](InputFoundation.md#入力の記録と再生時の遮断)として入力を記録し、`InputReplayPlayer` が再生する。
+- `StateTraceWriter` は Entity の状態を CSV に書く。
+
+ログが有効な構成では、セッションの開始と終了を `INPUT_SESSION_START` と `INPUT_SESSION_END` で確認できる。
+記録時は `INPUT_RECORD_START` と `INPUT_RECORD_END` が出る。再生時はフレーム数や終了理由も出る。
+
+```text
+INPUT_REPLAY_START frames=.. events=..
+INPUT_REPLAY_END played=.. frames=.. reason=end|escape|shutdown
+```
+
+### 再走行で一致を保証する範囲
+
+Level 0 の条件で同じファイルを繰り返し再生したとき、GameThread の World の状態が一致することを保証する。
+RenderThread は非同期で動き、描画フレームを飛ばすことがあるため、画像の一致は保証しない。
+
+- 記録時と再生時ではフレーム内で入力を注入する時点が変わるため、記録時の状態との一致は保証しない。たとえばゲームの更新中にポーズメニューを開いて公開の `ReleaseAll` を呼ぶと、記録時にはその場で解除し、再生時にはそのフレームの先頭で `release_all` を処理する。
+- 0 番より前のフレームの進み方はアセットの読み込み速度によって変わり得る。
+- 記録中や再生中にウィンドウのフォーカスが移ると、`InputMapper` の停止と入力の取消が再生とは別に起きるため、一致を保証しない。
+- 押し続けた時間がちょうど閾値に当たるときは、開始時刻の違いによる浮動小数点の丸めで判定が変わり得る。
+
+`--camera-script=`（`Game/Input/CameraScript.h`）はカメラ専用の台本として、入力の記録と再生とは別に使う。
 
 ## 既存の利用者（今は変えないもの）
 
@@ -81,3 +178,6 @@ raw delta は上限で丸める前のフレーム経過時間を指す。
 
 - 起動時に MasterSeed を指定するには 10 進の `uint64` を `--seed=<n>` で渡す。未指定または不正値の場合は時刻から種を作る。ログが有効な構成では、実際に使った値と由来が `RANDOM_MASTER_SEED seed=<n> source=arg|clock` の形式でログに 1 行出る。
 - 同じビルドとマシンで、ログの `RANDOM_MASTER_SEED seed=<n>` の値を `--seed=<n>` で渡す。同じ初期状態、入力、フレーム時間の列をそろえる。固定のフレーム時間で再現する場合は、両方の起動で `--fixed-frame-dt=` に同じ値を指定する。秒の小数または分数を受け付ける（例 `--fixed-frame-dt=1/60`）。引数の定義は `Library/Core/Private/Engine/ApplicationProcessor.cpp:777` にある。
+- `Scripts/InputReplays/sandbox-walk.nvinput` は、sandbox で前進と旋回をする 600 フレームの入力を手で書いた見本である。
+- `Scripts/Test-InputReplay.ps1` は `--scene=sandbox --fixed-frame-dt=1/60 --input-replay=Scripts/InputReplays/sandbox-walk.nvinput --state-trace=<csv> --state-trace-entities=@active-camera --wait-for-asset-settle --exit-after-rendered-frames=660` を指定して Game を 2 回起動する。主カメラの 600 フレーム分の CSV が完全に一致すると `INPUT_REPLAY_TEST result=pass` を出力する。
+- `Scripts/CaptureScene.ps1 -InputReplay <file> -CaptureFrames <n,...>` は入力を再生しながら `--capture-sequence` で指定した描画フレームを撮影する。`metrics.json` の `input_replay` に再生ファイルの SHA-256 と撮影したフレーム番号を記録する。画像の一致は保証しない。
