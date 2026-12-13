@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "Animation/ClipMetadata.h"
+#include "Rendering/MeshVertexExtra.h"
 #include "Resource/SkeletalSubMesh.h"
 
 #include "Resource/SkeletalImportOptions.h"
@@ -11,6 +12,14 @@
 
 namespace NorvesLib::Core::Skeletal
 {
+    namespace SkeletalVertexExtraFlags
+    {
+        inline constexpr uint32_t Tangent = 1u;
+        inline constexpr uint32_t Color0 = 2u;
+        inline constexpr uint32_t TexCoord1 = 4u;
+        inline constexpr uint32_t Known = 7u;
+    } // namespace SkeletalVertexExtraFlags
+
     struct SkeletalPosition
     {
         float X = 0.0f;
@@ -114,6 +123,9 @@ namespace NorvesLib::Core::Skeletal
         // 両表空は旧データの全index/slot0を表す。片側だけ空は不正。
         Container::VariableArray<SkeletalSubMesh> SubMeshes;
         Container::VariableArray<SkeletalMaterialSlot> MaterialSlots;
+        // 空か Vertices と同数・同じ順。空なら旗は 0、あれば 0 でない既知の旗。
+        Container::VariableArray<Rendering::MeshVertexExtra> VertexExtras;
+        uint32_t VertexExtraFlags = 0;
     };
 
     enum class SkeletalGltfDecodeStatus : uint8_t

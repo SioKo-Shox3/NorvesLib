@@ -80,13 +80,7 @@ namespace NorvesLib::Tools::AssetCook::Detail::ManagedTransaction
     {
         N::Budget budget;
         return RecheckDirectory(parent, error) &&
-               (bKeepMatching ? N::EnumerateKept(parent, entries, budget, error,
-                                                 [&](const WIN32_FIND_DATAW& data)
-                                                 {
-                                                     return N::Fold(data.cFileName, leaf) ||
-                                                            (data.cAlternateFileName[0] &&
-                                                             N::Fold(data.cAlternateFileName, leaf));
-                                                 })
+               (bKeepMatching ? N::EnumerateMatching(parent, leaf, entries, budget, error)
                               : N::Enumerate(parent, entries, budget, error)) &&
                N::Fixed(entries, leaf.c_str(), false, found, error);
     }

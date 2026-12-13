@@ -97,7 +97,7 @@ namespace NorvesLib::Modules::Cinematic
         TimelineActorOnEnd OnEnd = TimelineActorOnEnd::Restore;
     };
 
-    /// アセットは Models/Dog/dog のような論理 ID で指定する。
+    /// アセットは Models/Character/character のような論理 ID で指定する。
     /// 絶対パス、ドライブ名、逆斜線（\）、親ディレクトリ（..）を含むパスの直書きは禁止。
     struct TimelineRequires
     {

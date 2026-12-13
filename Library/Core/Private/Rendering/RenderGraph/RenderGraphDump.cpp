@@ -2,9 +2,10 @@
 #include "Debug/DebugConfig.h"
 
 #if NORVES_ENABLE_RENDERGRAPH_DUMP
+#include "Platform/PlatformFile.h"
+
 #include <algorithm>
-#include <filesystem>
-#include <fstream>
+#include <cstdio>
 #endif
 
 namespace NorvesLib::Core::Rendering
@@ -824,10 +825,13 @@ namespace NorvesLib::Core::Rendering
 
         try
         {
-            std::filesystem::path directory = m_DebugDumpOptions.OutputDirectory.empty()
-                                                ? std::filesystem::path(".")
-                                                : std::filesystem::path(m_DebugDumpOptions.OutputDirectory.c_str());
-            std::filesystem::create_directories(directory);
+            const Container::String directory = m_DebugDumpOptions.OutputDirectory.empty()
+                                                    ? Container::String(".")
+                                                    : m_DebugDumpOptions.OutputDirectory;
+            if (!Platform::CreateDirectories(directory).bSuccess)
+            {
+                return false;
+            }
 
             const Container::String prefix = m_DebugDumpOptions.FilePrefix.empty()
                                                ? Container::String("RenderGraph")
@@ -844,15 +848,16 @@ namespace NorvesLib::Core::Rendering
                                       prefix.c_str(),
                                       static_cast<unsigned long long>(m_FrameIndex),
                                       extension);
-                std::filesystem::path filePath = directory / filename.ToString().c_str();
-                std::ofstream stream(filePath, std::ios::out | std::ios::trunc | std::ios::binary);
-                if (!stream.is_open())
+                const Container::String filePath = directory + "/" + filename.ToString();
+                std::FILE* file = Platform::OpenFileUtf8(filePath, "wb");
+                if (!file)
                 {
                     return false;
                 }
 
-                stream << content.c_str();
-                return stream.good();
+                const size_t written = std::fwrite(content.c_str(), 1, content.size(), file);
+                const int closeResult = std::fclose(file);
+                return written == content.size() && closeResult == 0;
             };
 
             if (!writeFile("txt", strings.Text) ||

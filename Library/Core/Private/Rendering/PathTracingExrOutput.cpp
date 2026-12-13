@@ -1,22 +1,17 @@
-﻿// 有限なRGBA32F読戻しをTinyEXR v3のZIP scanlineへ書き込み、完成後に公開する。
+﻿// 有限なRGBA32F読戻しを、PT の連番の名前の規約で EXR の書き出し器へ渡して保存する。
 #include "Rendering/PathTracingExrOutput.h"
 
 #include "Logging/LogMacros.h"
+#include "Rendering/ExrImageWriter.h"
 
 #include <cmath>
 #include <cstdio>
-#include <cstring>
 #include <limits>
-#include <Windows.h>
-
-#include "exr.h"
 
 namespace NorvesLib::Core::Rendering
 {
     namespace
     {
-        constexpr uint32_t ScanlinesPerBlock = 16u;
-
         bool IsSafeSceneName(const char* name)
         {
             if (!name || !name[0])
@@ -74,95 +69,19 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
-        char finalPath[MAX_PATH] = {};
-        const int pathLength = std::snprintf(
-            finalPath, sizeof(finalPath), "%s/%s_seed%08x_spp%06u_frame%06u.exr",
-            outputDirectory, sceneName, seed, samplesPerPixel, frameIndex);
-        if (pathLength < 0 || pathLength >= static_cast<int>(sizeof(finalPath)))
-        {
-            NORVES_LOG_ERROR("PathTracingExrOutput", "EXRの出力パスが長すぎます");
-            return false;
-        }
+        // 出力先と完成パスは UTF-8 で扱う。
+        char finalSuffix[64];
+        std::snprintf(finalSuffix, sizeof(finalSuffix), "_seed%08x_spp%06u_frame%06u.exr",
+                      seed, samplesPerPixel, frameIndex);
+        const Container::String finalPath = Container::String(outputDirectory) + "/" + sceneName + finalSuffix;
 
-        exr_channel channels[3] = {};
-        std::memcpy(channels[0].name, "B", 2u);
-        std::memcpy(channels[1].name, "G", 2u);
-        std::memcpy(channels[2].name, "R", 2u);
-        for (exr_channel& channel : channels)
+        // B・G・R の float32 を RGBA の並びから取り出して書く（チャンネル名は既に名前の順）。
+        const ExrImageChannel channels[3] = {
+            {"B", ExrPixelType::Float32, linearRgbaPixels + 2, 4u},
+            {"G", ExrPixelType::Float32, linearRgbaPixels + 1, 4u},
+            {"R", ExrPixelType::Float32, linearRgbaPixels, 4u}};
+        if (!WriteExrImage(finalPath, width, height, channels, 3u))
         {
-            channel.pixel_type = EXR_PIXEL_FLOAT;
-            channel.x_sampling = 1;
-            channel.y_sampling = 1;
-        }
-        exr_header header = {};
-        header.part_type = EXR_PART_SCANLINE;
-        header.compression = EXR_COMPRESSION_ZIP;
-        header.line_order = EXR_LINEORDER_INCREASING_Y;
-        header.data_window = {0, 0, static_cast<int32_t>(width - 1u),
-                              static_cast<int32_t>(height - 1u)};
-        header.display_window = header.data_window;
-        header.pixel_aspect_ratio = 1.0f;
-        header.screen_window_width = 1.0f;
-        header.num_channels = 3;
-        header.channels = channels;
-
-        exr_writer* writer = nullptr;
-        if (exr_writer_create(nullptr, &writer) != EXR_SUCCESS)
-        {
-            NORVES_LOG_ERROR("PathTracingExrOutput", "TinyEXR writerを作成できません");
-            return false;
-        }
-        char temporaryPath[MAX_PATH] = {};
-        bool bSuccess = exr_writer_add_part(writer, &header, nullptr) == EXR_SUCCESS &&
-            GetTempFileNameA(outputDirectory, "pt", 0u, temporaryPath) != 0u &&
-            exr_writer_begin_stream_file(writer, temporaryPath,
-                                         EXR_COMPRESSION_ZIP) == EXR_SUCCESS;
-        if (bSuccess)
-        {
-            const size_t blockPixels = static_cast<size_t>(width) * ScanlinesPerBlock;
-            Container::VariableArray<float> blue(blockPixels);
-            Container::VariableArray<float> green(blockPixels);
-            Container::VariableArray<float> red(blockPixels);
-            for (uint32_t y = 0u; y < height && bSuccess; y += ScanlinesPerBlock)
-            {
-                const uint32_t rows = height - y < ScanlinesPerBlock
-                                          ? height - y : ScanlinesPerBlock;
-                for (uint32_t row = 0u; row < rows; ++row)
-                {
-                    for (uint32_t x = 0u; x < width; ++x)
-                    {
-                        const size_t source =
-                            (static_cast<size_t>(y + row) * width + x) * 4u;
-                        const size_t destination =
-                            static_cast<size_t>(row) * width + x;
-                        blue[destination] = linearRgbaPixels[source + 2u];
-                        green[destination] = linearRgbaPixels[source + 1u];
-                        red[destination] = linearRgbaPixels[source];
-                    }
-                }
-                const void* channelRows[3] = {
-                    blue.data(), green.data(), red.data()};
-                bSuccess = exr_writer_write_scanline_block(
-                    writer, 0, static_cast<int32_t>(y), channelRows) == EXR_SUCCESS;
-            }
-            if (bSuccess)
-            {
-                bSuccess = exr_writer_end_stream(writer) == EXR_SUCCESS;
-            }
-        }
-        exr_writer_destroy(writer);
-        if (bSuccess)
-        {
-            bSuccess = MoveFileExA(temporaryPath, finalPath,
-                                   MOVEFILE_REPLACE_EXISTING |
-                                       MOVEFILE_WRITE_THROUGH) != 0;
-        }
-        if (!bSuccess)
-        {
-            if (temporaryPath[0])
-            {
-                DeleteFileA(temporaryPath);
-            }
             NORVES_LOG_ERROR("PathTracingExrOutput", "EXRの保存に失敗しました");
             return false;
         }

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstdio>
+#include <cstring>
 namespace NorvesLib::Tools::AssetCook
 {
     namespace C = Core::Container;
@@ -992,6 +993,17 @@ namespace NorvesLib::Tools::AssetCook
             }
             auto& mm = candidate.Mesh.Reference.RigSplitMetadata;
             const auto& md = *mesh.GetData();
+            // メッシュの構築や任意節の追加で読み直した頂点拡張を、取り込み時の配列と照合する。
+            const auto& geometry = rig.GetData()->Geometry;
+            if (md.VertexExtraFlags != geometry.VertexExtraFlags ||
+                md.VertexExtras.size() != geometry.VertexExtras.size() ||
+                (!md.VertexExtras.empty() &&
+                 std::memcmp(md.VertexExtras.data(), geometry.VertexExtras.data(),
+                             md.VertexExtras.size() * Core::Rendering::MeshVertexExtraSize) != 0))
+            {
+                report.Status = S::RigV1Status::BadWire;
+                return fail("split_vertex_extras_mismatch");
+            }
             mm.VertexCount = uint32_t(md.Vertices.size());
             mm.IndexCount = uint32_t(md.Indices.size());
             mm.SubmeshCount = uint32_t(md.SubMeshes.size());

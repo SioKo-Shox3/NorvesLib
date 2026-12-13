@@ -2,6 +2,7 @@
 #include "Application/IApplication.h"
 #include "Application/IWindow.h"
 #include "Application/IApplicationHandler.h"
+#include "Component/GhostPoseComponent.h"
 #include "Component/GroundContactComponent.h"
 #include "Logging/LogMacros.h"
 #include "Module/ModuleRegistry.h"
@@ -56,7 +57,11 @@ namespace NorvesLib::Core::Engine
         (void)Component::WorldFieldInteractorComponent::StaticClass();
         // 静的ライブラリから型が落ちず、シーンの読み込みで名前から作れるように登録する。
         (void)Component::GroundContactComponent::StaticClass();
+        (void)Component::GhostPoseComponent::StaticClass();
         m_ScatterSystem.SetRenderWorld(&m_RenderWorld);
+        // 物理モジュールの有無にかかわらず地形の高さを照会できるよう、生成時に結ぶ。
+        // m_TerrainSystem は m_SceneQuery より先に宣言され、後で破棄される。
+        m_SceneQuery.SetTerrainSystem(&m_TerrainSystem);
         // 地形は照会ごとに TerrainSystem::FindTerrain で探し、地形の外では種別を返さない。
         // TerrainComponent の登録・解除をまたいで provider を結んでおける。
         const auto terrainResult = m_SceneQuery.BindSurfaceProvider(m_TerrainSurfaceProvider, Scene::kTerrainSurfaceProviderPriority);

@@ -1,10 +1,16 @@
 ﻿#pragma once
 
 #include "Container/Containers.h"
+#include "Container/PointerTypes.h"
 #include <cstdint>
 
 namespace NorvesLib::Core::Rendering
 {
+    namespace Terrain
+    {
+        class TerrainHeightField;
+    }
+
     /** @brief 種別の GPU 向けデータ（16 バイト境界の並びで std430 の配列に使用） */
     struct GrassSpeciesGpuData
     {
@@ -84,5 +90,8 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<uint8_t> LayerBPixels;
         /** @brief 種別の一覧（添字が種別 ID） */
         Container::VariableArray<GrassSpeciesGpuData> Species;
+        /** @brief 草の根元を置く地形の高さ場。null なら生成設定の GroundHeightMeters の平面に置く。
+         * 共有した高さ場は書き換えず、複数のスレッドから参照できる。 */
+        Container::TSharedPtr<const Terrain::TerrainHeightField> GroundHeightField;
     };
 } // namespace NorvesLib::Core::Rendering

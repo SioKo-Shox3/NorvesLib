@@ -2883,6 +2883,27 @@ namespace NorvesLib::Tools::AssetCook
                     error = extraError;
                     return false;
                 }
+
+                size_t zeroLengthTangentCount = 0;
+                for (size_t i = 0; i < tangents.size(); i += 4)
+                {
+                    const double x = tangents[i];
+                    const double y = tangents[i + 1];
+                    const double z = tangents[i + 2];
+                    if (std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && std::isfinite(tangents[i + 3]) &&
+                        std::sqrt(x * x + y * y + z * z) <= 1e-6)
+                    {
+                        ++zeroLengthTangentCount;
+                    }
+                }
+                if (zeroLengthTangentCount > 0)
+                {
+                    const int assetLength = static_cast<int>(std::min<size_t>(logicalPath.size(), 4096));
+                    std::fprintf(stderr,
+                                 "AssetCook warning: asset=%.*s TANGENT の xyz の長さが 1e-6 以下の頂点 %zu 個を "
+                                 "UV から生成した接線に置き換えました\n",
+                                 assetLength, logicalPath.data(), zeroLengthTangentCount);
+                }
             }
 
             MeshCookResult result;
@@ -4195,6 +4216,13 @@ namespace NorvesLib::Tools::AssetCook
                               MeshByteArray& outBytes,
                               AnsiString& error, uint64_t maxBytes = UINT64_MAX)
         {
+            if (!Core::Asset::IsValidSkeletalVertexExtras(
+                    {skeletal.VertexExtras.data(), skeletal.VertexExtras.size()},
+                    skeletal.VertexExtraFlags, skeletal.Vertices.size()))
+            {
+                error = "NVSKELの頂点拡張の件数、属性フラグ、接線またはUV1の値が不正です";
+                return false;
+            }
             for (const auto& clip : skeletal.Clips)
             {
                 if (!clip.RootMotion.empty())
@@ -4346,6 +4374,20 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
 
+            constexpr size_t extraVertexRecordSize = Core::Asset::SkeletalVertexExtraWire::RecordSize;
+            size_t extraVertexOffset = 0;
+            if (!skeletal.VertexExtras.empty())
+            {
+                size_t extraVertexSize = 0;
+                if (!CheckedMultiply(skeletal.VertexExtras.size(), extraVertexRecordSize, extraVertexSize) ||
+                    !AlignUp(fileSize, SkeletalFormat::SectionAlignment, extraVertexOffset) ||
+                    !CheckedAdd(extraVertexOffset, extraVertexSize, fileSize))
+                {
+                    error = "NVSKELの頂点拡張のサイズまたは位置が上限を超えました";
+                    return false;
+                }
+            }
+
             if (fileSize > maxBytes)
             {
                 error = "BVH cookのNVSKEL出力byte予算を超えました";
@@ -4396,6 +4438,12 @@ namespace NorvesLib::Tools::AssetCook
             WriteLe64(outBytes, V02::HeaderOffset::MaterialSlotSize, slotSize);
             WriteLe32(outBytes, V02::HeaderOffset::SubmeshCount, static_cast<uint32_t>(submeshes.size()));
             WriteLe32(outBytes, V02::HeaderOffset::MaterialSlotCount, static_cast<uint32_t>(slots.size()));
+            if (!skeletal.VertexExtras.empty())
+            {
+                WriteLe64(outBytes, V02::HeaderOffset::ExtraVertexOffset, extraVertexOffset);
+                WriteLe32(outBytes, V02::HeaderOffset::ExtraVertexRecordSize, static_cast<uint32_t>(extraVertexRecordSize));
+                WriteLe32(outBytes, V02::HeaderOffset::ExtraVertexFlags, skeletal.VertexExtraFlags);
+            }
             for (size_t element = 0; element < 16; ++element)
             {
                 WriteFloat32(outBytes,
@@ -4510,6 +4558,11 @@ namespace NorvesLib::Tools::AssetCook
                 const size_t record = slotOffset + index * V02::MaterialSlotRecordSize;
                 WriteLe64(outBytes, record, slotNames[index].Offset);
                 WriteLe32(outBytes, record + 8, slotNames[index].Length);
+            }
+            for (size_t index = 0; index < skeletal.VertexExtras.size(); ++index)
+            {
+                Core::Asset::WriteSkeletalVertexExtraRecord(
+                    outBytes.data() + extraVertexOffset + index * extraVertexRecordSize, skeletal.VertexExtras[index]);
             }
             const uint64_t payloadHash = NorvesLib::Core::Asset::ComputeCookedSkeletalV02Hash(
                 outBytes.data() + SkeletalHeader::MeshNodeGlobalTransform,
@@ -4650,11 +4703,17 @@ namespace NorvesLib::Tools::AssetCook
             // 新しい表とUTF名を再parse後に照合し、形式が妥当でも情報が消えた出力を拒否する。
             const auto& roundtrip = parsed.Data.Skeletal;
             if (parsed.Data.VersionMinor != Core::Asset::CookedSkeletalFormatV02::VersionMinor ||
+                roundtrip.VertexExtras.size() != decoded.Data.VertexExtras.size() ||
                 roundtrip.SubMeshes.size() != decoded.Data.SubMeshes.size() ||
                 roundtrip.MaterialSlots.size() != decoded.Data.MaterialSlots.size() ||
                 roundtrip.Clips.size() != decoded.Data.Clips.size() || roundtrip.Joints.size() != decoded.Data.Joints.size())
             {
                 error = "NVSKEL0.2の表数量が再読込後に一致しません";
+                return false;
+            }
+            if (roundtrip.VertexExtraFlags != decoded.Data.VertexExtraFlags)
+            {
+                error = "NVSKEL0.2の頂点拡張の属性フラグが再読込後に一致しません";
                 return false;
             }
             for (size_t index = 0; index < decoded.Data.SubMeshes.size(); ++index)
