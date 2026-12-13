@@ -9757,7 +9757,7 @@
 - notes: ロードマップ 3332・3334 行（(1) シェーダーの世代と依存、(2) の安定待ち）と完了条件 3429〜3430 行。ロードマップは FileChangeWatcher を GR98 が抽出するとするが、GR98・GR99・GR101 の 3 つが使うので最初にここで作る（`G18-GR98-COROUTINES` が `ScriptSourceTracker` をこの部品へ寄せ、`G18-GR99-TUNING` が調整値の JSON の再読込に使う）。今のコードの事実: `ReloadAll`・`ReloadShader` の呼び出し元は無い（grep。ShaderManager.cpp:358・404 の定義だけ）。`ScriptSourceTracker`（`Library/Core/Private/Scripting/ScriptSourceTracker.h`）も 0.25 秒のポーリング。監視は開発ビルド（`NORVES_ENABLE_STATS`。Library/Core/CMakeLists.txt:918 で Debug と RelWithDebInfo）だけで有効にする。試験を足す理由: 書き込み途中の通知は壊れた入力の cook・コンパイルになり、依存の取りこぼしは「直したのに変わらない」として黙って起きる。
 
 ## G19-GR106-SHADER-BUNDLE: シェーダーを内容のキーで開発用のディスクに貯め、AssetCook で配布用の 1 ファイルのバンドル（NVSPV）へ焼き、ShaderManager がバンドル → ディスク → 実行時の変換の順に引く
-- status: done
+- status: blocked
 - gr: GR106
 - done-when: (1) `ShaderManager.cpp` の無名名前空間にある `ReadShaderText`・`ParseShaderInclude`・`ExpandShaderIncludes` を `Library/Core/Private/Rendering/ShaderSourceExpander.{h,cpp}` へ出し、ランタイムと AssetCook が同じ展開を使う(展開の結果は変えない)。G18-GR101-CHANGE-DETECT の `ShaderReloadSet` が先に入っていれば、include の解析と BOM を外す読み込みはそれと 1 つの実装を共有し、写しを作らない。
   (2) `ShaderCacheKey`(128 bit。FNV-1a64 を初期値違いで 2 回)を作る。
