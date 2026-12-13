@@ -15743,3 +15743,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 GBufferPass のシェーダーのリロード: 着地(直し 0 回)
 - U5 RenderingCoordinator がシェーダーのディレクトリを FileChangeWatcher で監視する: 着地(直し 0 回)
 - U7 VisibilityRasterPass のシェーダーのリロード: 着地(直し 0 回)
+- U8 VisibilityResolvePass のシェーダーのリロード: 着地(直し 0 回)

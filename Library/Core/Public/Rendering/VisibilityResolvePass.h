@@ -385,6 +385,8 @@ namespace NorvesLib::Core::Rendering
          *               作れなければ false（画面全体の直接 dispatch の分も使えない）
          */
         bool Initialize(RHI::IDevice* device, ShaderManager* shaderManager, bool bDump = false, bool bTiles = false);
+        /** @brief 差し替わった計算シェーダーとパイプラインを更新し、準備済みの材質と定数を保つ。 */
+        void ReloadShaders(RHI::IDevice* device, ShaderManager* shaderManager, bool bTiles, const ShaderReloadSet& shaders);
         void Shutdown();
         bool IsReady() const
         {
@@ -530,6 +532,8 @@ namespace NorvesLib::Core::Rendering
 
         bool Initialize(ViewRenderContext& context) override;
         void Shutdown() override;
+        bool SupportsShaderReload() const override { return true; }
+        void OnShadersReloaded(const ShaderReloadSet& shaders) override;
         void Setup(ViewRenderContext& context) override;
         void Execute(ViewRenderContext& context) override;
 
@@ -636,6 +640,9 @@ namespace NorvesLib::Core::Rendering
         const VisibilityRasterPass* m_RasterPass = nullptr;
         const SkinningComputePass* m_SkinningComputePass = nullptr;
         const MaterialTileClassifyPass* m_ClassifyPass = nullptr;
+        // リロード通知の時点では描画の文脈がないので、初期化時に借りておく。
+        RHI::IDevice* m_Device = nullptr;
+        ShaderManager* m_ShaderManager = nullptr;
         VisibilityResolve m_Resolve;
         RGTextureHandle m_IdHandle;
         // 任意の入力。公開されないフレームも解決を続ける。

@@ -30,6 +30,7 @@
 #include "Rendering/VisibilityRasterPass.h"
 #include "Rendering/VisibilityResolveMaterialBuild.h"
 #include "PuddleSurfaceParams.h"
+#include "ShaderReloadSet.h"
 
 #include <cstring>
 #include <limits>
@@ -210,6 +211,54 @@ namespace NorvesLib::Core::Rendering
                 desc.bindings.push_back(binding);
             }
             return desc;
+        }
+
+        const char* ResolveShaderName(bool bDump)
+        {
+            return bDump ? "visbuffer_resolve_dump.comp" : "visbuffer_resolve.comp";
+        }
+
+        const char* TileShaderName(bool bDump)
+        {
+            return bDump ? "visbuffer_resolve_tiles_dump.comp" : "visbuffer_resolve_tiles.comp";
+        }
+
+        RHI::PipelinePtr CreateResolvePipeline(RHI::IDevice* device, const RHI::ShaderPtr& shader,
+                                               bool bDump, bool bTiles, bool bFeedback)
+        {
+            if (!shader)
+            {
+                return nullptr;
+            }
+            RHI::ComputePipelineDesc desc;
+            desc.computeShader = shader;
+            desc.descriptorSetLayouts.push_back(MakeDescriptorSetDesc(bDump, bTiles, bFeedback));
+            return device->CreateComputePipeline(desc);
+        }
+
+        void InitializeResolve(VisibilityResolve& resolve, RHI::IDevice* device, ShaderManager* shaderManager, bool bTiles)
+        {
+            // 計算パイプラインを作れなくても描画全体は止めない（Execute が何もしない）。
+            // 分類のパスがあれば材質ごとの形のパイプラインも作る。それが作れないときは、画面全体の直接 dispatch の形だけで動かす
+            bool bReady = false;
+            if (bTiles)
+            {
+                bReady = resolve.Initialize(device, shaderManager, false, true);
+                if (!bReady)
+                {
+                    NORVES_LOG_WARNING("VisibilityResolvePass",
+                                       "VISBUFFER_RESOLVE_TILES used=0 reason=tile_pipeline_unavailable "
+                                       "材質ごとの解決を使えないので、画面全体の解決へ戻します");
+                }
+            }
+            if (!bReady)
+            {
+                bReady = resolve.Initialize(device, shaderManager);
+            }
+            if (!bReady)
+            {
+                NORVES_LOG_WARNING("VisibilityResolvePass", "ビジビリティバッファの幾何の解決を使えないので、このパスは何もしない");
+            }
         }
 
         uint32_t ClampBindSize(uint64_t size)
@@ -425,8 +474,7 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        m_Shader = shaderManager->LoadShader(bDump ? "visbuffer_resolve_dump.comp" : "visbuffer_resolve.comp",
-                                             RHI::ShaderStage::Compute);
+        m_Shader = shaderManager->LoadShader(ResolveShaderName(bDump), RHI::ShaderStage::Compute);
         if (!m_Shader)
         {
             NORVES_LOG_WARNING("VisibilityResolve", "ビジビリティバッファの幾何の解決の計算シェーダーの読み込みに失敗");
@@ -449,10 +497,7 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        RHI::ComputePipelineDesc pipelineDesc;
-        pipelineDesc.computeShader = m_Shader;
-        pipelineDesc.descriptorSetLayouts.push_back(MakeDescriptorSetDesc(bDump, false, false));
-        m_Pipeline = device->CreateComputePipeline(pipelineDesc);
+        m_Pipeline = CreateResolvePipeline(device, m_Shader, bDump, false, false);
         if (!m_Pipeline)
         {
             NORVES_LOG_WARNING("VisibilityResolve", "ビジビリティバッファの幾何の解決の計算パイプラインの作成に失敗");
@@ -462,16 +507,9 @@ namespace NorvesLib::Core::Rendering
 
         if (bTiles)
         {
-            m_TileShader = shaderManager->LoadShader(
-                bDump ? "visbuffer_resolve_tiles_dump.comp" : "visbuffer_resolve_tiles.comp", RHI::ShaderStage::Compute);
-            if (m_TileShader)
-            {
-                RHI::ComputePipelineDesc tilePipelineDesc;
-                tilePipelineDesc.computeShader = m_TileShader;
-                tilePipelineDesc.descriptorSetLayouts.push_back(
-                    MakeDescriptorSetDesc(bDump, true, UsesVirtualTextureFeedbackBinding(device)));
-                m_TilePipeline = device->CreateComputePipeline(tilePipelineDesc);
-            }
+            m_TileShader = shaderManager->LoadShader(TileShaderName(bDump), RHI::ShaderStage::Compute);
+            m_TilePipeline = CreateResolvePipeline(device, m_TileShader, bDump, true,
+                                                   UsesVirtualTextureFeedbackBinding(device));
             if (!m_TilePipeline)
             {
                 NORVES_LOG_WARNING("VisibilityResolve", "ビジビリティバッファの幾何の解決（材質ごとのタイル）"
@@ -509,6 +547,46 @@ namespace NorvesLib::Core::Rendering
         m_bDump = bDump;
         m_bFeedback = UsesVirtualTextureFeedbackBinding(device);
         return true;
+    }
+
+    void VisibilityResolve::ReloadShaders(RHI::IDevice* device, ShaderManager* shaderManager, bool bTiles,
+                                          const ShaderReloadSet& shaders)
+    {
+        if (!device || !shaderManager)
+        {
+            return;
+        }
+        const char* directName = ResolveShaderName(m_bDump);
+        const char* tileName = TileShaderName(m_bDump);
+        const bool bReloadDirect = shaders.Contains(directName);
+        const bool bReloadTiles = bTiles && shaders.Contains(tileName);
+        if (!bReloadDirect && !bReloadTiles)
+        {
+            return;
+        }
+
+        // 初回の初期化に失敗していた場合だけ、サンプラーや既定の定数も用意し直す。
+        if (!m_Device)
+        {
+            InitializeResolve(*this, device, shaderManager, bTiles);
+            return;
+        }
+
+        // 前に作れなかった形も、関連するシェーダーが更新されたときに限って作り直す。
+        if (bReloadDirect || !m_Pipeline)
+        {
+            m_Pipeline.reset();
+            m_Shader.reset();
+            m_Shader = shaderManager->LoadShader(directName, RHI::ShaderStage::Compute);
+            m_Pipeline = CreateResolvePipeline(m_Device, m_Shader, m_bDump, false, false);
+        }
+        if (bReloadTiles || (bTiles && !m_TilePipeline))
+        {
+            m_TilePipeline.reset();
+            m_TileShader.reset();
+            m_TileShader = shaderManager->LoadShader(tileName, RHI::ShaderStage::Compute);
+            m_TilePipeline = CreateResolvePipeline(m_Device, m_TileShader, m_bDump, true, m_bFeedback);
+        }
     }
 
     void VisibilityResolve::Shutdown()
@@ -1177,34 +1255,24 @@ namespace NorvesLib::Core::Rendering
 
     bool VisibilityResolvePass::Initialize(ViewRenderContext& context)
     {
-        // 計算パイプラインを作れなくても描画全体は止めない（Execute が何もしない）。
-        // 分類のパスがあれば材質ごとの形のパイプラインも作る。それが作れないときは、画面全体の直接 dispatch の形だけで動かす
-        bool bReady = false;
-        if (m_ClassifyPass)
-        {
-            bReady = m_Resolve.Initialize(context.Device, context.ShaderMgr, false, true);
-            if (!bReady)
-            {
-                NORVES_LOG_WARNING("VisibilityResolvePass",
-                                   "VISBUFFER_RESOLVE_TILES used=0 reason=tile_pipeline_unavailable "
-                                   "材質ごとの解決を使えないので、画面全体の解決へ戻します");
-            }
-        }
-        if (!bReady)
-        {
-            bReady = m_Resolve.Initialize(context.Device, context.ShaderMgr);
-        }
-        if (!bReady)
-        {
-            NORVES_LOG_WARNING("VisibilityResolvePass", "ビジビリティバッファの幾何の解決を使えないので、このパスは何もしない");
-        }
+        m_Device = context.Device;
+        m_ShaderManager = context.ShaderMgr;
+        InitializeResolve(m_Resolve, m_Device, m_ShaderManager, m_ClassifyPass != nullptr);
         m_bInitialized = true;
         return true;
+    }
+
+    void VisibilityResolvePass::OnShadersReloaded(const ShaderReloadSet& shaders)
+    {
+        // 先に宣言する GBufferPass が CanResolve を読むまでに、解決の可否を確定する。
+        m_Resolve.ReloadShaders(m_Device, m_ShaderManager, m_ClassifyPass != nullptr, shaders);
     }
 
     void VisibilityResolvePass::Shutdown()
     {
         m_Resolve.Shutdown();
+        m_Device = nullptr;
+        m_ShaderManager = nullptr;
         m_IdHandle = {};
         m_OverheadHeightMapHandle = {};
         m_PuddleFieldHandle = {};
