@@ -8,6 +8,8 @@
 #include "Container/Span.h"
 #include "Container/VariableArray.h"
 
+#include <limits>
+
 namespace Game::Gameplay::Audio
 {
     struct QuadrupedFootstepDiagnostics
@@ -39,12 +41,16 @@ namespace Game::Gameplay::Audio
         [[nodiscard]] const QuadrupedFootstepDiagnostics& GetDiagnostics() const { return m_Diagnostics; }
 
         PROPERTY(bool, Enabled)
-        PROPERTY(float, MarkerTimeoutSeconds)
         PROPERTY(float, MinSpeed)
 
     private:
         struct Subscription;
         struct Movement;
+        struct MarkerThreshold
+        {
+            uint64_t MetadataRevision = 0;
+            float MinWeight = std::numeric_limits<float>::infinity(); ///< 接地の印を送れない節は無限大。
+        };
 
         void SetDefaults();
         NorvesLib::Core::Component::AnimatorComponent* BindEvents();
@@ -53,19 +59,21 @@ namespace Game::Gameplay::Audio
         void OnRemovingFromOwnerOutsideWorld() override { UnbindEvents(); }
         void OnAnimationEvent(const NorvesLib::Core::Animation::AnimEventInfo& event);
         Movement ReadMovement(const NorvesLib::Core::Component::AnimatorComponent* animator) const;
-        bool DominantClipHasMarkers(const NorvesLib::Core::Component::AnimatorComponent* animator);
+        void ResetFootfalls();
+        bool CanSendFootDownEvent(const NorvesLib::Core::Component::AnimatorComponent* animator);
         void Tick(float dt);
         void SubmitFootfall(uint8_t footIndex, const Movement& movement, uint64_t& submittedCount);
 
         NorvesLib::Core::Container::TSharedPtr<Subscription> m_Subscription;
         NorvesLib::Core::Container::TWeakPtr<const NorvesLib::Core::Animation::AnimGraphData> m_MarkerGraph;
-        NorvesLib::Core::Container::VariableArray<uint8_t> m_ClipHasMarkers;
+        NorvesLib::Core::Container::VariableArray<MarkerThreshold> m_MarkerThresholds;
         NorvesLib::Core::Component::AnimatorDebugSnapshot m_Snapshot;
         NorvesLib::Core::Container::FixedArray<float, 4> m_StrideLengths;
         NorvesLib::Modules::Audio::FootfallPhaseAccumulator m_Phase;
         NorvesLib::Math::Vector3 m_PreviousPosition;
         float m_WorldSpeed = 0.0f;
-        float m_SecondsSinceMarker = 0.0f;
+        uint8_t m_LastFoot = UINT8_MAX;
+        uint8_t m_PhaseOffset = 0;
         uint8_t m_PhaseGait = 0;
         bool m_bHasPreviousPosition = false;
         bool m_bReceivedMarker = false;

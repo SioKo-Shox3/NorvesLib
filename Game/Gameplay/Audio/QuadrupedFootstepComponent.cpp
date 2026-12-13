@@ -1,4 +1,4 @@
-﻿// 四足の接地の印を足音に変換し、印がないときや途切れたときは移動距離から接地を求める。
+﻿// 四足の接地の印を足音に変換し、印を送れるクリップがないときだけ移動距離から接地を求める。
 #include "QuadrupedFootstepComponent.h"
 
 #include "Animation/AnimationEvents.h"
@@ -36,21 +36,38 @@ namespace Game::Gameplay::Audio
         const Core::Container::FixedArray<uint8_t, 4> PhaseOrder = {2, 0, 3, 1}; // LH → LF → RH → RF
         constexpr Core::Locomotion::QuadrupedLocomotionParams DefaultParams{};
 
-        bool HasFootDownEvent(const Core::Animation::AnimGraphData& graph, const Core::Animation::AnimGraphNode& node)
+        float FootDownMinWeight(const Core::Animation::ClipMetadata& metadata, bool bMarkerEvents)
         {
-            if (node.Kind != Core::Animation::AnimNodeKind::Clip || node.Clip >= graph.Clips.size() ||
-                !graph.Clips[node.Clip])
-            {
-                return false;
-            }
-            const auto& metadata = graph.Clips[node.Clip]->GetClipMetadata();
             const auto isFootDown = [](const auto& entry)
             {
                 return std::any_of(Feet.begin(), Feet.end(),
                                    [&](const Foot& foot) { return entry.Name == foot.DownEvent; });
             };
-            return std::any_of(metadata.Events.begin(), metadata.Events.end(), isFootDown) ||
-                   (node.bMarkerEvents && std::any_of(metadata.Markers.begin(), metadata.Markers.end(), isFootDown));
+            float minWeight = std::numeric_limits<float>::infinity();
+            for (const auto& event : metadata.Events)
+            {
+                if (isFootDown(event))
+                {
+                    minWeight = std::min(minWeight, event.MinWeight);
+                }
+            }
+            if (bMarkerEvents && std::any_of(metadata.Markers.begin(), metadata.Markers.end(), isFootDown))
+            {
+                minWeight = std::min(minWeight, Core::Animation::AnimEvent{}.MinWeight);
+            }
+            return minWeight;
+        }
+
+        uint8_t NextPhaseOffset(uint8_t lastFoot)
+        {
+            for (size_t i = 0; i < PhaseOrder.size(); ++i)
+            {
+                if (PhaseOrder[i] == lastFoot)
+                {
+                    return static_cast<uint8_t>((i + 1) % PhaseOrder.size());
+                }
+            }
+            return 0;
         }
 
         uint8_t ReadGaitId(const AnimatorComponent* animator)
@@ -111,7 +128,6 @@ namespace Game::Gameplay::Audio
     void QuadrupedFootstepComponent::SetDefaults()
     {
         getEnabled() = true;
-        getMarkerTimeoutSeconds() = 1.0f;
         getMinSpeed() = 0.2f;
         for (size_t i = 0; i < m_StrideLengths.size(); ++i)
         {
@@ -165,11 +181,17 @@ namespace Game::Gameplay::Audio
             m_PreviousPosition = owner->EvaluateWorldTransform().position;
         }
         m_WorldSpeed = 0.0f;
-        m_bUsingMarkers = false;
-        m_SecondsSinceMarker = 0.0f;
-        m_bReceivedMarker = false;
-        m_Phase.Reset();
+        ResetFootfalls();
         BindEvents();
+    }
+
+    void QuadrupedFootstepComponent::ResetFootfalls()
+    {
+        m_bUsingMarkers = false;
+        m_bReceivedMarker = false;
+        m_LastFoot = UINT8_MAX;
+        m_PhaseOffset = 0;
+        m_Phase.Reset();
     }
 
     void QuadrupedFootstepComponent::EndPlay()
@@ -253,7 +275,7 @@ namespace Game::Gameplay::Audio
                 {
                     return;
                 }
-                m_SecondsSinceMarker = 0.0f;
+                m_LastFoot = i;
                 m_bReceivedMarker = true;
                 m_Phase.Reset();
                 SubmitFootfall(i, ReadMovement(animator), m_Diagnostics.MarkerSubmittedCount);
@@ -281,7 +303,7 @@ namespace Game::Gameplay::Audio
         return {gaitId, m_WorldSpeed, m_StrideLengths[index], DefaultParams.Gaits[index].SpeedMax};
     }
 
-    bool QuadrupedFootstepComponent::DominantClipHasMarkers(const AnimatorComponent* animator)
+    bool QuadrupedFootstepComponent::CanSendFootDownEvent(const AnimatorComponent* animator)
     {
         if (!animator || !animator->GetGraph())
         {
@@ -292,34 +314,47 @@ namespace Game::Gameplay::Audio
         {
             return false;
         }
-        if (m_MarkerGraph.lock() != graph)
+        const bool bGraphChanged = m_MarkerGraph.lock() != graph;
+        if (bGraphChanged)
         {
-            m_ClipHasMarkers.resize(graph->Nodes.size());
-            for (size_t i = 0; i < graph->Nodes.size(); ++i)
-            {
-                m_ClipHasMarkers[i] = HasFootDownEvent(*graph, graph->Nodes[i]);
-            }
+            m_MarkerThresholds.clear();
+            m_MarkerThresholds.resize(graph->Nodes.size());
             m_MarkerGraph = graph;
         }
 
+        // 同じクリップを使う節でも、マーカーをイベントとして送る設定は節ごとに異なる。
+        for (size_t i = 0; i < graph->Nodes.size(); ++i)
+        {
+            const auto& node = graph->Nodes[i];
+            if (node.Kind != Core::Animation::AnimNodeKind::Clip || node.Clip >= graph->Clips.size() ||
+                !graph->Clips[node.Clip])
+            {
+                continue;
+            }
+            const auto& clip = *graph->Clips[node.Clip];
+            const auto revision = clip.GetMetadataRevision();
+            auto& threshold = m_MarkerThresholds[i];
+            if (bGraphChanged || threshold.MetadataRevision != revision)
+            {
+                threshold.MetadataRevision = revision;
+                threshold.MinWeight = FootDownMinWeight(clip.GetClipMetadata(), node.bMarkerEvents);
+            }
+        }
+
         animator->BuildDebugSnapshot(m_Snapshot);
-        if (!m_Snapshot.bReady || m_Snapshot.Nodes.size() != m_ClipHasMarkers.size())
+        if (!m_Snapshot.bReady || m_Snapshot.Nodes.size() != m_MarkerThresholds.size())
         {
             return false;
         }
-        // 重みには親からの寄与も含まれる。同じ重みなら先に並ぶクリップを選ぶ。
-        float maxWeight = 0.0f;
-        bool bHasMarkers = false;
         for (size_t i = 0; i < m_Snapshot.Nodes.size(); ++i)
         {
             const float weight = m_Snapshot.Nodes[i].Weight;
-            if (weight > maxWeight && graph->Nodes[i].Kind == Core::Animation::AnimNodeKind::Clip)
+            if (weight > 0.0f && weight >= m_MarkerThresholds[i].MinWeight)
             {
-                maxWeight = weight;
-                bHasMarkers = m_ClipHasMarkers[i] != 0;
+                return true;
             }
         }
-        return bHasMarkers;
+        return false;
     }
 
     void QuadrupedFootstepComponent::Tick(float dt)
@@ -345,19 +380,16 @@ namespace Game::Gameplay::Audio
 
         if (!Enabled)
         {
-            m_bReceivedMarker = false;
-            m_bUsingMarkers = false;
-            m_SecondsSinceMarker = 0.0f;
-            m_Phase.Reset();
+            ResetFootfalls();
             return;
         }
 
-        const bool bHasMarkers = DominantClipHasMarkers(animator);
-        // 印の届いたフレームの移動は二重に数えない。
-        if (m_bReceivedMarker)
+        // 印の配送後に重みやメタデータが変わっても、同じフレームの移動を二重に数えない。
+        if (CanSendFootDownEvent(animator) || m_bReceivedMarker)
         {
             m_bReceivedMarker = false;
-            m_bUsingMarkers = bHasMarkers;
+            m_bUsingMarkers = true;
+            m_Phase.Reset();
             return;
         }
         if (!bValidDelta)
@@ -366,42 +398,30 @@ namespace Game::Gameplay::Audio
         }
 
         const auto movement = ReadMovement(animator);
-        // 印があるクリップで移動を続けている間だけ、印の途切れを監視する。
-        if (bHasMarkers && movement.Speed >= MinSpeed)
-        {
-            m_SecondsSinceMarker += dt;
-        }
-        else
-        {
-            m_SecondsSinceMarker = 0.0f;
-        }
-        if (bHasMarkers && m_SecondsSinceMarker < MarkerTimeoutSeconds)
-        {
-            m_bUsingMarkers = true;
-            return;
-        }
-        if (m_bUsingMarkers)
-        {
-            m_Phase.Reset();
-            m_bUsingMarkers = false;
-        }
-
         const uint8_t gaitId = movement.GaitId;
         // 歩様の歩幅は四脚が一巡する距離。位相には隣り合う接地の間隔を渡す。
         const float interval = movement.StrideLength / 4.0f;
         const auto& settings = m_Phase.GetSettings();
-        if (m_PhaseGait != gaitId || settings.FootCount != 4 ||
-            settings.StrideLength != interval || settings.MinSpeed != MinSpeed)
+        const bool bRebuildPhase = m_PhaseGait != gaitId || settings.FootCount != 4 ||
+                                   settings.StrideLength != interval || settings.MinSpeed != MinSpeed;
+        if (bRebuildPhase)
         {
             m_Phase = AudioModule::FootfallPhaseAccumulator({interval, MinSpeed, 4});
             m_PhaseGait = gaitId;
+        }
+        if (m_bUsingMarkers || bRebuildPhase)
+        {
+            // 位相の出力は 0 に戻るので、最後に送った脚の次から再開する。
+            m_PhaseOffset = NextPhaseOffset(m_LastFoot);
+            m_bUsingMarkers = false;
         }
 
         Core::Container::FixedArray<uint8_t, 64> steps;
         const auto count = m_Phase.Advance(Math::Vector3(movement.Speed, 0.0f, 0.0f), dt, steps);
         for (uint32_t i = 0; i < count; ++i)
         {
-            SubmitFootfall(PhaseOrder[steps[i]], movement, m_Diagnostics.PhaseSubmittedCount);
+            m_LastFoot = PhaseOrder[(steps[i] + m_PhaseOffset) % PhaseOrder.size()];
+            SubmitFootfall(m_LastFoot, movement, m_Diagnostics.PhaseSubmittedCount);
         }
     }
 
