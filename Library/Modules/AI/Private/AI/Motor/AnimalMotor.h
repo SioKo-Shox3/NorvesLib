@@ -1,7 +1,7 @@
 ﻿#pragma once
 
 #include "Delegate/Delegate.h"
-#include "ECS/EcsTypes.h"
+#include "Ecs/EcsTypes.h"
 #include "Locomotion/QuadrupedLocomotionModel.h"
 #include "Object/EntityHandle.h"
 

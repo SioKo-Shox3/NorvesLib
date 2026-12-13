@@ -2,6 +2,7 @@
 #include "Animation/RigRootFrame.h"
 #include "Asset/RigSplitAllocationTestAccess.h"
 #include "Asset/CookedSkeletalNameCodec.h"
+#include "Asset/CookedSkeletalWireFormat.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -150,7 +151,7 @@ namespace NorvesLib::Core::Skeletal::SplitWire
                                           Four('M', 'N', 'G', 'T'), Four('S', 'U', 'B', 'M'), Four('M', 'S', 'L', 'T'),
                                           Four('M', 'A', 'T', 'S'), Four('C', 'L', 'I', 'P'), Four('C', 'H', 'A', 'N'),
                                           Four('S', 'A', 'M', 'P'), Four('S', 'O', 'C', 'K'), Four('L', 'O', 'D', 'S'),
-                                          Four('P', 'A', 'R', 'T'), Four('S', 'U', 'R', 'F')};
+                                          Four('P', 'A', 'R', 'T'), Four('S', 'U', 'R', 'F'), Four('V', 'E', 'X', 'T')};
             return (IsStaticRootFrameProfile(profile) && code == Four('A', 'F', 'R', 'M')) ||
                    std::find(std::begin(codes), std::end(codes), code) != std::end(codes);
         }
@@ -404,6 +405,65 @@ namespace NorvesLib::Core::Skeletal::SplitWire
             }
         }
         out = std::move(candidate);
+        return RigV1Status::Success;
+    }
+
+    RigV1Status ReadVertexExtraTable(View bytes, const Section& section, uint32_t vertexCount, uint32_t& outFlags,
+                                     C::VariableArray<Rendering::MeshVertexExtra>& out)
+    {
+        if (!section.Offset && !section.Size && !section.Count)
+        {
+            out = C::VariableArray<Rendering::MeshVertexExtra>{};
+            outFlags = 0;
+            return RigV1Status::Success;
+        }
+        constexpr size_t stride = Asset::SkeletalVertexExtraWire::RecordSize;
+        if (!bytes.data() || !section.Offset || section.Record != stride || !vertexCount ||
+            section.Count != uint64_t(vertexCount) + 1 || section.Size != uint64_t(section.Count) * stride ||
+            section.Offset > bytes.size() || section.Size > bytes.size() - section.Offset)
+        {
+            return RigV1Status::BadWire;
+        }
+        const size_t header = size_t(section.Offset);
+        const uint32_t flags = U32(bytes, header);
+        if (!flags || (flags & ~Asset::SkeletalVertexExtraWire::KnownFlags) != 0 ||
+            U32(bytes, header + 4) != vertexCount || !Zero(bytes, header + 8, header + stride))
+        {
+            return RigV1Status::BadWire;
+        }
+        C::VariableArray<Rendering::MeshVertexExtra> candidate(vertexCount);
+        for (size_t i = 0; i < candidate.size(); ++i)
+        {
+            const size_t offset = header + (i + 1) * stride;
+            if (!Asset::TryReadSkeletalVertexExtraRecord(bytes.data() + offset, candidate[i]))
+            {
+                return RigV1Status::BadWire;
+            }
+        }
+        out = std::move(candidate);
+        outFlags = flags;
+        return RigV1Status::Success;
+    }
+
+    RigV1Status WriteVertexExtraTable(C::Span<const Rendering::MeshVertexExtra> extras, uint32_t flags, Bytes& out)
+    {
+        constexpr size_t stride = Asset::SkeletalVertexExtraWire::RecordSize;
+        if (extras.empty() || extras.size() >= UINT32_MAX || extras.size() >= SIZE_MAX / stride)
+        {
+            return RigV1Status::LimitExceeded;
+        }
+        if (!extras.data() || !Asset::IsValidSkeletalVertexExtras(extras, flags, extras.size()))
+        {
+            return RigV1Status::InvalidInput;
+        }
+        out.resize((extras.size() + 1) * stride);
+        W32(out, 0, flags);
+        W32(out, 4, uint32_t(extras.size()));
+        W64(out, 8, 0);
+        for (size_t i = 0; i < extras.size(); ++i)
+        {
+            Asset::WriteSkeletalVertexExtraRecord(out.data() + (i + 1) * stride, extras[i]);
+        }
         return RigV1Status::Success;
     }
 

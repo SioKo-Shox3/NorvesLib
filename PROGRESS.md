@@ -15684,3 +15684,74 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証（危険地帯: 入力の配送の Public API）。G15-GR119-GAME-FLOW が `GameUiHost`（`IUiHost` の Game 側の実装）と画面を作る。
 - Notes: 遊びながら HUD の上の項目をキーで選ぶ画面が後で要るようになったら、そのときに専用の印を足す（判断役の判断）。
 - U21 カーソルを出さない非モーダルの画面は入力を取り込まない規則に注釈と文書をそろえ、仕上げの Game のビルドを回す: 着地(直し 0 回)
+- U9 プレイヤー・CutsceneMode・CameraDirector に外から時刻を決める口と SequenceFrame の刻印を足す: 着地(直し 0 回)
+- U10 Game に連番の書き出しの部品(SceneColor の float 化・manifest・フレームの記録)を足す: 着地(直し 0 回)
+- U11 CinematicShowcase に屋外の場面 outdoor と毎フレームの env の口を足す(U4 の切り直し): 着地(直し 0 回)
+- U13 Cinematic に連番の計画 CutsceneSequencePlan を足す(U8 の切り直し): 着地(直し 0 回)
+- U12 連番を欠番だけチャンクで描き直す台本 Scripts/RenderCutscene.ps1 を足す(U6 の切り直し): 着地(直し 0 回)
+- U5 Game に連番の driver CutsceneSequenceDriver と起動引数の解釈を足す: 着地(直し 0 回)
+- U7 Game の起動引数・撮影の口・CutsceneMode の登録へ driver を結線し、タスクの verify を回す: 着地(直し 0 回)
+## G14-GR66-SEQUENCE カットシーンの EXR 連番の書き出し（2026-12-13、run 20261212-233251・反復 2、完了）
+- Done: Cinematic の Domain に `CutsceneSequencePlan` を足した（フレーム i の tick を整数の掛け算で決め、範囲の最初の 1 つ前を先に描くフレーム・範囲 a-b の切り出し・連続再生でのカットの境界の一覧を持つ）。Game に `Game/Cutscene/CutsceneSequenceDriver.{h,cpp}` と書き出しの部品 `CutsceneSequenceOutput.{h,cpp}` を足し、開発ビルドの起動引数 `--render-cutscene=<場面> --render-cutscene-frames=<a-b> --render-cutscene-spp=<n> --render-cutscene-out=<dir>` を `--renderer=path-tracing` と組で受ける。driver は固定の刻みの時計を 1/fps で使い、プレイヤーを連続に進め、物体→カメラの順に適用し、`CameraProxy::SequenceFrame` を進め、試料数がちょうどの取得だけを `WritePathTracingExrFrame` へ渡す。カットのフレームでは CutSerial で前のカメラと前の変換を捨て、描画の補間は driver で切る。manifest は R8 の書式にカットの境界の行を足した。`--capture-session`・`--capture-deterministic`・`--map-capture`・`--m9-world-compare` などとの併用は起動時に断る。`Scripts/RenderCutscene.ps1`（欠番と空のファイルだけをチャンクで描き直し、BelowNormal で走らせ、manifest の食い違いを検査し、カットの境界・時間・容量を `.harness/runs/` に残す）と、CinematicShowcase の屋外の場面 `outdoor`（`Assets/Cutscenes/showcase_outdoor.cutscene.json`。24 fps・4 秒、フレーム 48 の即時カットとフレーム 72 からのブレンド。空と霧を毎フレーム書く）を足した。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` をリンク、`error C`/`error LNK`/`error MSB` 0 件（`.harness/relay/G14-GR66-SEQUENCE.verify/verify-1.txt`）。台本の構文の検査と fixture の JSON の読み込みはどちらも終了コード 0・出力なし（同 `verify-2.txt`・`verify-3.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- Notes(G14-GR66-SEQUENCE): done-when のとおり、`R8ExrSequenceValidator` へのカットの境界の受け渡しと試験は作っていない。パストレーサーの TLAS は Mesh だけなので、スキンのアクターは EXR に写らない（四足の出るカットは G14-GR127-VIDEO-EXPORT のラスタの蓄積が受け持つ）。Game の起動と実際の書き出しはしていない（撮影・計測の確かめは回さない決まり）。
+- 人が見るときの見どころ: G14-GR66-PLAYBACK-CHECK で、`Scripts/RenderCutscene.ps1 -Scene outdoor -Cutscene showcase_outdoor` を回し、manifest のカットの境界の行がフレーム 48 を指すこと、フレーム 47→48 で前のフレームの残像が出ないこと、72〜77 のブレンドが連続に動くことを見る。
+- Next: G14-GR66-PLAYBACK-CHECK（実際の書き出しと 2 回の byte 一致・240 フレームの確かめ）。
+- U14 連番の driver の撮影条件・刻みの照合・単一スレッドの要求・失敗時の終了を直す(評価の差し戻し): 着地(直し 0 回)
+- U15 連番の再生中、ショットの無いフレームでもカメラを確定して SequenceFrame と CutSerial を描画へ届ける(評価の差し戻し): 着地(直し 0 回)
+- U16 確認用の場面 basic にも毎フレームの環境設定の関数を登録する(評価の差し戻し): 着地(直し 0 回)
+- U17 台本 RenderCutscene.ps1 の検査を直し、タスクの verify を回す(評価の差し戻し): 着地(直し 0 回)
+## G14-GR66-SEQUENCE 評価の差し戻しの直し（2026-12-13、run 20261212-233251・反復 3、完了）
+- Done: 連番の書き出しに `--render-thread=st` を必須にした（複数スレッドの描画では撮影の要求が累積の途中のパケットに載らず、目標の試料数を飛び越えるため。旧 R8 も単一スレッド）。試料数が目標を超えたら再要求せずに失敗で止める。`--fixed-frame-dt` と `--path-tracing-frame-duration` がタイムラインの 1/fps と違えば、書き出しの前に拒否する。manifest に `samples_per_frame`・`shutter`・`aperture`・`focus_distance` を足した（シャッターの指定が無ければ描画側の既定値、絞りとピント距離の指定が無ければ `camera`）。場面の組み立てやカットシーンの開始に失敗したら driver の `Abort` で終了コード 1 で終わる。CameraDirector は連番の間、ショットも提出も無いフレームでも保持しているゲームカメラ（無ければ前の出力）を確定し、`SequenceFrame` と `CutSerial` を描画へ届ける（通常の再生は変えていない）。`basic` の空と霧を `ApplyCinematicShowcaseBasicEnvironment` に切り出して毎フレーム書く（値は同じ）。台本は一時ファイルの削除をやめ、`--render-thread=st` を渡し、出力先の manifest の撮影条件がすべて一致しなければ描く前に止める（1 つの出力先 = 1 つの撮影条件）。描いた後は manifest の名前と範囲の一致・カットの位置が範囲内にあること・全フレームがどれかの manifest で覆われることを検査し、要約に `shutter`・`aperture`・`focus_distance`・`uncovered_frames` を残す。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` をリンク（`.harness/relay/G14-GR66-SEQUENCE.verify/verify-1.txt`）。台本の構文の検査と fixture の JSON の読み込みはどちらも終了コード 0・出力なし（同 `verify-2.txt`・`verify-3.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- Notes(G14-GR66-SEQUENCE): Game の起動と実際の書き出しはしていない（撮影・起動の確かめは回さない決まり）。前回より短い `-Frames` で同じ出力先を検査すると、既存の manifest が範囲外として失敗扱いになる。
+- 人が見るときの見どころ: G14-GR66-PLAYBACK-CHECK で `Scripts/RenderCutscene.ps1 -Scene outdoor` を回し、ログに `CUTSCENE_SEQUENCE stage=plan` の `cut_frames=48` が出ること、カットの位置の警告（`カットの位置が計画と異なります`）が出ないこと、ショットの途切れる区間でも各フレームの累積がちょうど指定の試料数で記録されること（`outdoor_frames.txt`）を見る。
+- Next: G14-GR66-PLAYBACK-CHECK（実際の書き出しと 2 回の byte 一致・240 フレームの確かめ）。
+- U18 台本の manifest 照合に frame_duration・ticks_per_frame と、重なる範囲のカットの有無の一致を足す(人の判断で再開): 着地(直し 0 回)
+- U19 連番の書き出し中はスキップと一時停止の入力・外部のスキップを止め、Advance の時間切れと再生の予定外の終わりで失敗させる(人の判断で再開): 着地(直し 1 回)
+## G14-GR66-SEQUENCE 人の判断で再開した分の仕上げ（2026-12-13、run 20261213-045405 の反復 2、完了）
+- Done: 判断役の指示の順に直した。台本の manifest の照合に `frame_duration`（`1/<fps>`）と `ticks_per_frame`（`48000/<fps>`）を足し、範囲が重なる manifest どうしで重なったフレームのカットの有無が食い違えば `check_exit=1` にする（ebc190143）。連番の書き出し中はスキップと一時停止の入力・外部からのスキップを CutsceneGameMode へ結ばず、Advance の段も描画回数の上限で時間切れにし、カットシーンの再生が予定外に終わったら（finished・skipped・aborted）driver が `playback_ended` の失敗で終了コード 1 で Game を終える（71464f8fd）。done-when (3) の照合は (a)〜(d) のとおり。
+- 確かめ: `units.mjs verify` で verify の 3 本を回し、すべて終了コード 0。`cmake --build build --config Debug --target Game -- /m:1` は `build\Game\Debug\Game.exe` までリンク（`.harness/relay/G14-GR66-SEQUENCE.verify/verify-1.txt`）。台本の構文の検査と fixture の JSON の読み込みは出力なし（同 `verify-2.txt`・`verify-3.txt`）。
+- 未実施: done-when が作らないと決めた試験と検査の受け渡しは作っていない。撮影・起動の確かめは回さない決まり。
+- 既知の限界: manifest の照合は done-when (3) の (a)〜(d) に限る。手で書き換えた・壊した manifest や、出力先に置いた別用途のファイルへの頑健さは含めていない。
+- 人が見るときの見どころ: G14-GR66-PLAYBACK-CHECK で `Scripts/RenderCutscene.ps1 -Scene outdoor` を回し、要約の `cut_mismatch_frames=0`・`uncovered_frames=0`・`check_exit=0` と、ログに `CUTSCENE_SEQUENCE stage=done` が出て終了コード 0 で終わることを見る。書き出し中にスキップのキーを長押ししても再生が飛ばないこと。
+- Next: ランナーの評価者の反証（危険地帯: 撮影の要求と RenderThread との受け渡し）。その後 G14-GR66-PLAYBACK-CHECK。
+
+- U1 拡張の頂点の欄・旗・16B の記録の読み書きと検査を足す: 着地(直し 0 回)
+- U2 スキンの glTF の読みが 3 属性を任意で読み、拡張を組み立てる: 着地(直し 0 回)
+- U3 NVSKEL 0.2 の読みが拡張の節を受け、SkinnedMeshResource が拡張を持つ: 着地(直し 0 回)
+- U4 NVSKEL 0.2 の書きが拡張の節を書き、skeletal の cook の版を上げる: 着地(直し 0 回)
+- U5 rig-split の SkinnedMesh に任意の節 VEXT を足す: 着地(直し 0 回)
+
+## G17-GR33-SKINNED-IMPORT スキンメッシュの取り込みと cook が接線・頂点カラー・第 2 UV を読み、NVSKEL の拡張の頂点の節で運ぶ（2026-12-13、run 20261213-041804）
+- Done: スキンの glTF の読み（`SkeletalGltfDecode.cpp`）が TANGENT・COLOR_0・TEXCOORD_1 を静的メッシュと同じ型・拒否の規則で任意に読み、`SkeletalGltfData::VertexExtras`（頂点と同数の 16B の `MeshVertexExtra`）と旗を作る。属性を持たない primitive は既定値（接線なし・白・UV1 = UV0）で埋める。TANGENT が無く材質に法線マップがあれば、静的メッシュと同じ接線の生成を使う。
+- Done: rig-split の SkinnedMesh（role2）に任意の節 `VEXT`（記録 0 = 旗と頂点数、記録 1〜N = 頂点ごとの拡張）を足した。NVSKEL 0.2 の予約の欄（ExtraVertexOffset・RecordSize = 16・Flags）を書き・受けるようにした。範囲外の旗・大きさの食い違い・詰め物の非 0 はどちらの形式も拒否する。拡張が無い入力では `VEXT` も予約の欄も書かず、出力は従来とバイト単位で一致する。`CookerRevisions` は Skeletal 4・Model 6 に上げた。
+- Done: 読んだ拡張は `SkinnedMeshResource::GetVertexExtras()`・`GetVertexExtraFlags()` で取れる（rig-split・NVSKEL 0.2・glTF の直読みのどれでも）。GPU へはまだ載せない。
+- 文書: `Docs/Architecture/RigSplitV1Wire.md` に `VEXT` の書式・検査・古いローダが読み飛ばすことを、`Docs/Architecture/NVSKELv0.md` に予約の欄の受け入れの条件を書いた。
+- 確かめ: `cmake --build build --config Debug --target AssetCook Game -- /m:1` exit 0（エラー 0 件。`.harness/relay/G17-GR33-SKINNED-IMPORT.verify/verify-1.txt`）、文書の `VEXT` の検査 exit 0。試験は作らず回していない。
+- 人が見るときの見どころ: 見た目はまだ変わらない（拡張を描画で使うのは G17-GR33-RASTER-STREAM）。接線・頂点カラー・第 2 UV を持つスキンの glTF を `--rig-split` で cook し、ログに `split_vertex_extras_mismatch` が出ず cook が通ること。
+- Next: G17-GR33-RASTER-STREAM が拡張を第 2 の頂点ストリームで読む。危険地帯（アセットの形式・ロード）なのでランナーの評価者の反証を通す。
+- U7 NVSKEL 0.2 の頂点拡張の大きさ違いを UnsupportedExtraVertex で返す: 着地(直し 0 回)
+
+## G17-GR33-SKINNED-IMPORT 反復 3: 差し戻しの直し（2026-12-13、run 20261213-041804）
+- Done: NVSKEL 0.2 の頂点拡張の節の大きさが頂点数 × 16 と違うとき、`ReadCookedSkeletalV02Extension`・`ValidateCookedSkeletalWireSections` が `InvalidSectionRange` ではなく `UnsupportedExtraVertex` を返すようにした（ローダは他の `UnsupportedExtraVertex` と同じく `InvalidHeader` で失敗する）。拡張の開始位置・詰め物の違反は今どおり範囲の違反。`Docs/Architecture/NVSKELv0.md` に拒否の条件を足した。
+- Done: 上の Done の行の既定値の記述を、実装と文書どおり「UV1 = UV0」に訂正した。
+- 確かめ: `cmake --build build --config Debug --target AssetCook Game -- /m:1` exit 0（`.harness/relay/G17-GR33-SKINNED-IMPORT.verify/verify-1.txt`）、文書の `VEXT` の検査 exit 0。試験は作らず回していない。
+- Next: G17-GR33-RASTER-STREAM。
+- Notes: 旧来のクリップバンク経由の組み立て（`Library/Core/Private/Animation/ClipBankBinding.cpp`）は拡張を渡さない。このタスクの範囲外で、拡張を描画で使うまでは見た目に出ない。
+
+- U3 固定ステップの取りこぼしをログと統計へ出す（U1 の切り直し）: 着地(直し 0 回)
+- U2 フレーム時間の源（Live・Fixed・Replay）と再生の口、契約の文書: 着地(直し 0 回)
+## G18-GR126-FIXED-STEP-POLICY（2026-12-13、run 20261213-104322 の反復 2）
+- Done: 固定ステップの取りこぼしをログと統計に出し、フレーム時間を記録の列から再生する口を足した。`Engine/FixedStepPolicy.h` の純関数 `Detail::ObserveFixedStepAdvance` が累計を足し、警告を出すフレームを決める（初回と、前回の警告から raw delta の合計が 5 秒以上たったフレーム。`Advanced` 以外の状態（ポーズ中など）と DroppedSteps=0 のフレームは数えない）。`ApplicationProcessor::TickSimulationAndHaptics` が `TickSimulation` の結果を `ReportFixedStepDrops` に渡し、警告 `FIXED_STEP_DROPPED dropped=<n> total=<累計> frame=<n>` と `RenderingStats::FixedStepDroppedStepsTotal` を書く（`NORVES_ENABLE_LOGGING`・`NORVES_ENABLE_STATS` の内側だけ。Release には入らない）。`Engine/FrameClock.h` が時間源を Replay > Fixed > Live の順で選び、`AcquireFrameDeltaNanoseconds` はその経由になった（再生していないときは前と同じ値）。公開の口 `BeginFrameDeltaReplay`・`EndFrameDeltaReplay`・`IsFrameDeltaReplayActive`・`GetLastRawFrameDeltaNanoseconds` を足し、`Docs/Architecture/Determinism.md` に時間源の契約の節を足した。上限の 8 回（120 Hz で 16 回）、`FixedStepScheduler`、`FixedStepFrameTiming`・`FixedStepAdvanceResult` の形、`--capture-deterministic`・`--fixed-frame-dt=` は変えていない。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで。エラーの行 0、変えたファイルからの警告 0。`.harness/relay/G18-GR126-FIXED-STEP-POLICY.verify/verify-1.txt`）。
+- 人が見るときの見どころ: 画面に出る変更は無い。重い場面でフレームが 60 Hz の 8 歩分（約 133 ms）を超えると、ログに `FIXED_STEP_DROPPED` が初回に 1 行、以後は取りこぼしが続く間 5 秒ごとに 1 行出る。ポーズ中は出ない。
+- Next: 録画のファイルと UI は `G18-GR99-INPUT-REPLAY` が `GetLastRawFrameDeltaNanoseconds` で記録し、`BeginFrameDeltaReplay` で再生する。フォーカス復帰・最小化・ロード直後の正当な取りこぼしと性能による取りこぼしの区別は G19 の GR118 で行う。
+- Notes: 試験は作らない・回さない決まりにより、元の done-when (3) の試験（FixedStepPolicyTest・FrameClockReplayTest・DeterminismSmokeTest）と World の状態のハッシュの土台（DeterminismHarness）は作っていない。警告の間引きと、再生の列の終わり・途中の切り替えで固定ステップの余りが保たれることは、ビルドとコードを読んで確かめた。物理の接触の解決が内部のコンテナの順序に依らないか（決定論）は未確認のまま。
+- U4 評価者の差し戻し 3 件を直す（統計の上書きと競合・固定刻みと再生の描画時刻・Release の除外）: 着地(直し 0 回)
+## G18-GR126-FIXED-STEP-POLICY（2026-12-13、run 20261213-104322 の反復 3: 差し戻しの修正）
+- Done: 評価者の差し戻し 3 件を直した。(1) 取りこぼしの累計は `StatsManager::SetFixedStepDroppedStepsTotal`（`m_Mutex` の中で書く）で書き、`UpdateRenderingStats` の構造体まるごとの代入では累計を退避して戻すので、描画のたびに 0 に戻らず、描画スレッドとの競合も無くなった。(2) 固定刻み（`--fixed-frame-dt=`）の間に再生すると、描画へ再生の経過時間と「固定時計の累積＋固定刻みの間に再生した合計」（`FrameClock::GetFixedTimelineDeltaSeconds`・`GetFixedTimelineTotalSeconds`）を渡すので、描画の時刻は再生中も進み、再生を抜けても戻らない。固定時計の端数には触れない。固定時計を `Reset`・`SetStep` する 4 か所で `ResetFixedTimeline` も呼ぶ。(3) `RenderingStats::FixedStepDroppedStepsTotal` を `NORVES_ENABLE_STATS`、`ApplicationProcessor` の集計用メンバを `NORVES_ENABLE_LOGGING || NORVES_ENABLE_STATS` で囲み、Release に残らないようにした。`Docs/Architecture/Determinism.md` に描画時刻の扱いと累計の書き方を足した。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`Stats.cpp`・`ApplicationProcessor.cpp` を再コンパイルし Game.exe まで。エラーの行 0。`.harness/relay/G18-GR126-FIXED-STEP-POLICY.verify/verify-1.txt`）。Release のビルドは回していない（囲った欄を読み書きする所がすべて同じ条件の内側にあることはコードを読んで確かめた）。
+- 人が見るときの見どころ: 画面に出る変更は無い。`--fixed-frame-dt=` で起動して再生の口を使ったとき、描画の時間で動くもの（雲・粒子など）が再生中も止まらずに動き続け、再生の後に巻き戻らない。
+- Next: 前の反復の Next のとおり（`G18-GR99-INPUT-REPLAY` が記録と再生の UI を持つ。正当な取りこぼしとの区別は G19 の GR118）。
+- Notes: 統計の競合を直すため `Library/Core/Private/Debug/Stats.cpp`（paths の外）を 2 か所だけ変えた（`SetFixedStepDroppedStepsTotal` の定義と、`UpdateRenderingStats` の累計の退避と復元）。実測（Live）の間の再生では、描画の時刻は今までどおり壁時計のまま（シミュレーションだけが列に従う）。

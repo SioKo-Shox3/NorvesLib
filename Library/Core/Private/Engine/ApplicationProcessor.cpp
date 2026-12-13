@@ -1,9 +1,11 @@
 ﻿#include "Engine/ApplicationProcessor.h"
 #include "Engine/FixedStepScheduler.h"
+#include "Engine/FrameClock.h"
 #include "Ecs/EcsScheduler.h"
 #include "Engine/Engine.h"
 #include "Engine/NorvesEngine.h"
 #include "Engine/ApplicationExitFramePolicy.h"
+#include "Engine/FixedStepPolicy.h"
 #include "Asset/AssetFileReader.h"
 #include "Boot/BootConfig.h"
 #include "Application/IApplicationHandler.h"
@@ -1332,7 +1334,8 @@ namespace NorvesLib::Core::Engine
     static ApplicationProcessor *s_Instance = nullptr;
 
     ApplicationProcessor::ApplicationProcessor()
-        : m_FixedStepScheduler(Container::MakeUnique<FixedStepScheduler>())
+        : m_FixedStepScheduler(Container::MakeUnique<FixedStepScheduler>()),
+          m_FrameClock(Container::MakeUnique<FrameClock>())
     {
     }
 
@@ -2038,6 +2041,7 @@ namespace NorvesLib::Core::Engine
             {
                 GEngine->GetDeterministicCapture().Enable();
                 m_FixedFrameClock.SetStepNanoseconds(DeterministicCapture::FixedDeltaNanoseconds);
+                m_FrameClock->ResetFixedTimeline();
                 if (bFixedFrameDelta)
                 {
                     LOG_WARNING("ApplicationProcessor runtime option --fixed-frame-dt は --capture-deterministic の 1/60 秒を優先するため無視する");
@@ -2055,6 +2059,7 @@ namespace NorvesLib::Core::Engine
         if (!bCaptureDeterministic && bFixedFrameDelta)
         {
             m_FixedFrameClock.SetStep(fixedFrameNumeratorNanoseconds, fixedFrameDenominator);
+            m_FrameClock->ResetFixedTimeline();
         }
 
         // 撮影はアセットの読み込みが落ち着いた後の画面を取る。描画フレーム数の指定が無ければ既定値を使う。
@@ -2496,6 +2501,26 @@ namespace NorvesLib::Core::Engine
         return m_FixedStepScheduler->GetRate();
     }
 
+    bool ApplicationProcessor::BeginFrameDeltaReplay(const Container::VariableArray<int64_t>& rawDeltaNanoseconds)
+    {
+        return m_FrameClock->BeginReplay(rawDeltaNanoseconds);
+    }
+
+    void ApplicationProcessor::EndFrameDeltaReplay()
+    {
+        m_FrameClock->EndReplay();
+    }
+
+    bool ApplicationProcessor::IsFrameDeltaReplayActive() const
+    {
+        return m_FrameClock->IsReplaying();
+    }
+
+    int64_t ApplicationProcessor::GetLastRawFrameDeltaNanoseconds() const
+    {
+        return m_FrameClock->GetLastDeltaNanoseconds();
+    }
+
     void ApplicationProcessor::SetSimulationStepPaused(bool bPaused)
     {
 #if NORVES_BUILD_DEVELOPMENT
@@ -2578,6 +2603,7 @@ namespace NorvesLib::Core::Engine
         m_LastFrameTimeNanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
         m_FixedFrameClock.Reset();
+        m_FrameClock->ResetFixedTimeline();
         if (GEngine)
         {
             GEngine->GetInputMapper().CancelAll();
@@ -2904,7 +2930,6 @@ namespace NorvesLib::Core::Engine
         }
 #endif
 
-        // 壁時計の時刻を更新しながら、固定刻みが有効ならその時計でフレームを進める。
         DeterministicCapture &deterministicCapture = GEngine->GetDeterministicCapture();
         const bool bDeterministicCapture = deterministicCapture.IsEnabled();
         // 起動引数を通らずに決定的な撮影が有効になった場合も 1/60 秒で進める。
@@ -2914,6 +2939,7 @@ namespace NorvesLib::Core::Engine
              m_FixedFrameClock.GetStepDenominator() != 1))
         {
             m_FixedFrameClock.SetStepNanoseconds(DeterministicCapture::FixedDeltaNanoseconds);
+            m_FrameClock->ResetFixedTimeline();
         }
         const int64_t rawDeltaNanoseconds = AcquireFrameDeltaNanoseconds();
         const float deltaTime = ClampVariableDeltaTime(rawDeltaNanoseconds);
@@ -3074,7 +3100,8 @@ namespace NorvesLib::Core::Engine
                         if (m_FixedFrameClock.IsEnabled() && !bDeterministicCapture)
                         {
                             renderWorld.SetFixedFrameTime(
-                                m_FixedFrameClock.GetDeltaSeconds(), m_FixedFrameClock.GetTotalSeconds());
+                                m_FrameClock->GetFixedTimelineDeltaSeconds(m_FixedFrameClock),
+                                m_FrameClock->GetFixedTimelineTotalSeconds(m_FixedFrameClock));
                         }
                         renderWorld.BeginFrame();
                     }
@@ -3522,13 +3549,42 @@ namespace NorvesLib::Core::Engine
         const bool bWorldAdvance = ShouldAdvanceWorld(bBridgeAdvance);
         // シミュレーションが振動の再生を要求する前に、ワールドの停止状態を振動出力に反映する。
         (void)GEngine->SetHapticsPaused(!bWorldAdvance);
-        TickSimulation(rawDeltaNanoseconds, deltaTime, bBridgeAdvance, handler);
+        const FixedStepAdvanceResult result = TickSimulation(rawDeltaNanoseconds, deltaTime, bBridgeAdvance, handler);
+        ReportFixedStepDrops(result, rawDeltaNanoseconds);
         const bool hapticsHealthy = UpdateHapticsFrame(rawDeltaNanoseconds);
         if (!hapticsHealthy && !m_HapticsFailureWarned)
         {
             LOG_WARNING("振動出力が未回復のerrorを報告しています");
         }
         m_HapticsFailureWarned = !hapticsHealthy;
+    }
+
+    void ApplicationProcessor::ReportFixedStepDrops(const FixedStepAdvanceResult& result, int64_t rawDeltaNanoseconds)
+    {
+#if NORVES_ENABLE_LOGGING || NORVES_ENABLE_STATS
+        Detail::FixedStepDropReportState state{
+            m_FixedStepDroppedTotal, m_FixedStepDropNanosecondsSinceLog, m_bFixedStepDropLogged};
+        const auto report = Detail::ObserveFixedStepAdvance(state, result, rawDeltaNanoseconds);
+        m_FixedStepDroppedTotal = state.TotalDroppedSteps;
+        m_FixedStepDropNanosecondsSinceLog = state.NanosecondsSinceLog;
+        m_bFixedStepDropLogged = state.bLogged;
+
+#if NORVES_ENABLE_LOGGING
+        if (report.bLog)
+        {
+            LOG_WARNING("FIXED_STEP_DROPPED dropped=%llu total=%llu frame=%llu",
+                        static_cast<unsigned long long>(report.DroppedSteps),
+                        static_cast<unsigned long long>(report.TotalDroppedSteps),
+                        static_cast<unsigned long long>(GEngine->GetFrameCount()));
+        }
+#endif
+#if NORVES_ENABLE_STATS
+        NorvesLib::Debug::StatsManager::Get().SetFixedStepDroppedStepsTotal(report.TotalDroppedSteps);
+#endif
+#else
+        (void)result;
+        (void)rawDeltaNanoseconds;
+#endif
     }
 
     bool ApplicationProcessor::UpdateHapticsFrame(int64_t rawDeltaNanoseconds)
@@ -3676,9 +3732,7 @@ namespace NorvesLib::Core::Engine
     int64_t ApplicationProcessor::AcquireFrameDeltaNanoseconds()
     {
         const int64_t measuredDeltaNanoseconds = CalculateRawDeltaTimeNanoseconds();
-        return m_FixedFrameClock.IsEnabled()
-            ? m_FixedFrameClock.NextDeltaNanoseconds()
-            : measuredDeltaNanoseconds;
+        return m_FrameClock->Next(measuredDeltaNanoseconds, m_FixedFrameClock);
     }
 
     int64_t ApplicationProcessor::CalculateRawDeltaTimeNanoseconds()

@@ -15,6 +15,8 @@ namespace NorvesLib::Modules::Cinematic
     using CutsceneTimelineLoader = Core::Delegate<bool, const Core::Identity&, Timeline&>;
     /// CutsceneMode の Enter からの経過秒（倍率を掛ける前）を受け、true でスキップを要求する。
     using CutsceneExternalSkip = Core::Delegate<bool, double>;
+    /// 活動中のプレイヤーとゲームの時間倍率を掛ける前の経過秒数を受け取る。
+    using CutscenePlayerDriver = Core::Delegate<void, CutscenePlayer&, float>;
 
     struct CutsceneGameModeConfig
     {
@@ -25,6 +27,8 @@ namespace NorvesLib::Modules::Cinematic
         Core::Identity SkipAction;           // 長押しが成立したフレームでスキップ
         Core::Identity PauseAction;          // 押したフレームで一時停止と再開を切り替える
         CutsceneExternalSkip ExternalSkip;   // 任意
+        /// 設定すると Tick の代わりに呼ばれる。準備中（Preparing）もこの関数からプレイヤーの Tick を呼んで進める。
+        CutscenePlayerDriver DrivePlayer;
     };
 
     class CutsceneInputController;
