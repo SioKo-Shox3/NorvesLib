@@ -16,6 +16,26 @@ namespace NorvesLib
         namespace Platform
         {
 
+            namespace
+            {
+                void ReleaseWindowsKey(uint32_t vk, WindowsKeyRepeatGate &gate, Input::InputSystem &input)
+                {
+                    const auto code = TranslateWindowsKeyCode(vk);
+                    // 解放を補った Shift に後からキーアップが届いても、二重に通知しない。
+                    if ((vk == VK_LSHIFT || vk == VK_RSHIFT) &&
+                        !gate.CanTranslate(vk, true) && !input.GetState().IsKeyDown(code))
+                    {
+                        return;
+                    }
+
+                    gate.Release(vk);
+                    if (code != Input::KeyCode::None)
+                    {
+                        input.InjectKeyEvent(code, Input::InputAction::Released);
+                    }
+                }
+            }
+
             // 静的変数の初期化
             bool WindowsWindow::s_classRegistered = false;
 
@@ -155,9 +175,11 @@ namespace NorvesLib
                 case WM_SYSKEYDOWN:
                     if (inputSystem && pThis && pThis->m_InputFocused)
                     {
+                        if (wParam >= 256) break;
+                        const auto vk = static_cast<uint32_t>(ResolveWindowsSidedVirtualKey(wParam, lParam));
                         const bool bRepeat = (lParam & 0x40000000) != 0;
-                        if(wParam>=256 || !pThis->m_KeyRepeatGate.AcceptPress(static_cast<uint32_t>(wParam),bRepeat)) break;
-                        auto keyCode = TranslateWindowsKeyCode(wParam);
+                        if (!pThis->m_KeyRepeatGate.AcceptPress(vk, bRepeat)) break;
+                        const auto keyCode = TranslateWindowsKeyCode(vk);
                         if (keyCode != Input::KeyCode::None)
                         {
                             // focus復帰後、押し続けた旧キーのrepeatだけで操作を再開しない。
@@ -173,11 +195,18 @@ namespace NorvesLib
                 case WM_SYSKEYUP:
                     if (inputSystem && pThis && pThis->m_InputFocused)
                     {
-                        if(wParam<256) pThis->m_KeyRepeatGate.Release(static_cast<uint32_t>(wParam));
-                        auto keyCode = TranslateWindowsKeyCode(wParam);
-                        if (keyCode != Input::KeyCode::None)
+                        if (wParam >= 256) break;
+                        const auto vk = static_cast<uint32_t>(ResolveWindowsSidedVirtualKey(wParam, lParam));
+                        ReleaseWindowsKey(vk, pThis->m_KeyRepeatGate, *inputSystem);
+
+                        // 左右の Shift を同時に押すと、先に離した側のキーアップが届かないことがある。
+                        if (wParam == VK_SHIFT)
                         {
-                            inputSystem->InjectKeyEvent(keyCode, Input::InputAction::Released);
+                            const int otherShift = vk == VK_LSHIFT ? VK_RSHIFT : VK_LSHIFT;
+                            if ((GetKeyState(otherShift) & 0x8000) == 0)
+                            {
+                                ReleaseWindowsKey(otherShift, pThis->m_KeyRepeatGate, *inputSystem);
+                            }
                         }
                     }
                     break;
@@ -445,9 +474,10 @@ namespace NorvesLib
             bool WindowsWindow::ShouldTranslateKeyMessage(WPARAM key,LPARAM flags) const
             {
                 if(!m_InputFocused || key>=256 || !Engine::GEngine || Engine::GEngine->GetMainWindow()!=this) return false;
-                const bool repeat=(flags & 0x40000000)!=0;
-                if(!m_KeyRepeatGate.CanTranslate(static_cast<uint32_t>(key),repeat)) return false;
-                const auto code=TranslateWindowsKeyCode(key);
+                const auto vk = static_cast<uint32_t>(ResolveWindowsSidedVirtualKey(key, flags));
+                const bool repeat = (flags & 0x40000000) != 0;
+                if (!m_KeyRepeatGate.CanTranslate(vk, repeat)) return false;
+                const auto code = TranslateWindowsKeyCode(vk);
                 return !repeat || code==Input::KeyCode::None || Engine::GEngine->GetInputSystem().GetState().IsKeyDown(code);
             }
 
