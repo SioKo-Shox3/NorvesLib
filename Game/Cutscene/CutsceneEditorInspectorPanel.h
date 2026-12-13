@@ -26,8 +26,8 @@ namespace Game::Cutscene
             float Rate;
         };
 
-        void DrawKeys(NorvesLib::Modules::Cinematic::TimelineEditModel& model);
-        void DrawClips(NorvesLib::Modules::Cinematic::TimelineEditModel& model, int32_t trackIndex);
+        void DrawKeys(CutsceneEditorState& state);
+        void DrawClips(CutsceneEditorState& state);
 
         // ドラッグ中は文書を書き換えず、編集を終えたときだけモデルに渡す。
         uint64_t m_EditRevision = 0;

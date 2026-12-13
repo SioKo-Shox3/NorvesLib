@@ -46,9 +46,15 @@ namespace Game::Cutscene
             ImGui::TextWrapped("%s %lld フレーム (%.6f 秒)", label, tick / step, TimelineTicksToSeconds(tick));
         }
 
-        void DrawInterpolation(TimelineEditModel& model, const TimelineKeyInfo& first)
+        bool IsTrackLocked(const CutsceneEditorState& state, int32_t trackIndex)
         {
-            constexpr const char* Interps[] = {"段", "直線", "Bezier", "CatmullRom", "イージング"};
+            return trackIndex >= 0 && static_cast<size_t>(trackIndex) < state.TrackFlags.size() &&
+                   state.TrackFlags[trackIndex].bLocked;
+        }
+
+        void DrawInterpolation(TimelineEditModel& model, const TimelineKeyInfo& first, bool bLocked)
+        {
+            constexpr const char* Interps[] = {"段", "直線", "ベジェ曲線", "キャットマル-ロム曲線", "イージング"};
             constexpr const char* Eases[] = {
                 "直線", "2次の加速", "2次の減速", "2次の加速と減速",
                 "3次の加速", "3次の減速", "3次の加速と減速",
@@ -73,7 +79,8 @@ namespace Game::Cutscene
                     }
                 }
             }
-            if (ImGui::Combo(interp < 0 ? "補間(混在)###interp" : "補間###interp", &interp, Interps, IM_ARRAYSIZE(Interps)))
+            if (ImGui::Combo(interp < 0 ? "補間(混在)###interp" : "補間###interp", &interp, Interps, IM_ARRAYSIZE(Interps)) &&
+                !bLocked)
             {
                 model.SetInterp(static_cast<TimelineInterp>(interp), first.Ease);
             }
@@ -81,7 +88,7 @@ namespace Game::Cutscene
             {
                 const char* label = ease < 0 ? "イージング(混在)###ease" : "イージング###ease";
                 ImGui::SetNextItemWidth(-ImGui::CalcTextSize(label, nullptr, true).x - ImGui::GetStyle().ItemInnerSpacing.x);
-                if (ImGui::Combo(label, &ease, Eases, IM_ARRAYSIZE(Eases)))
+                if (ImGui::Combo(label, &ease, Eases, IM_ARRAYSIZE(Eases)) && !bLocked)
                 {
                     model.SetInterp(TimelineInterp::Ease, static_cast<TimelineEase>(ease));
                 }
@@ -137,12 +144,12 @@ namespace Game::Cutscene
 
         void DrawClipTime(const TimelineAnimationClip& clip, TimelineTick duration, TimelineTick step)
         {
-            const TimelineTick end = DeriveTimelineAnimationClipEnd(clip, duration);
+            const TimelineTick end = clip.End != 0 ? clip.End : DeriveTimelineAnimationClipEnd(clip, duration);
             ImGui::TextWrapped("%s", clip.Clip.c_str());
             DrawTime("開始", clip.Start, step);
             DrawTime("終端", end, step);
             const TimelineTick length = end - clip.Start;
-            ImGui::TextWrapped("長さ %.6f 秒 (%.3f フレーム)", TimelineTicksToSeconds(length),
+            ImGui::TextWrapped("配置の長さ %.6f 秒 (%.3f フレーム)", TimelineTicksToSeconds(length),
                                static_cast<double>(length) / static_cast<double>(step));
             if (clip.ClipEndSeconds == 0.0f)
             {
@@ -227,8 +234,9 @@ namespace Game::Cutscene
         }
     } // namespace
 
-    void CutsceneEditorInspectorPanel::DrawKeys(TimelineEditModel& model)
+    void CutsceneEditorInspectorPanel::DrawKeys(CutsceneEditorState& state)
     {
+        auto& model = state.Model;
         const auto& selection = model.GetSelection();
         TimelineKeyInfo info;
         if (selection.empty() || !model.TryGetKeyInfo(selection.front(), info))
@@ -237,20 +245,30 @@ namespace Game::Cutscene
             ImGui::TextWrapped("キーを選ぶと、ここで値を編集できます");
             return;
         }
+        const bool bLocked = std::any_of(selection.begin(), selection.end(), [&state](const TimelineKeyRef& key)
+        {
+            return IsTrackLocked(state, key.Channel.TrackIndex);
+        });
+        if (bLocked)
+        {
+            ImGui::TextDisabled("ロック中のトラックのキーは編集できません");
+        }
         if (selection.size() > 1)
         {
             m_Key = {};
             ImGui::Text("選択中のキー %zu 件", selection.size());
-            DrawInterpolation(model, info);
-            if (ImGui::Button("削除##deleteKeys"))
+            ImGui::BeginDisabled(bLocked);
+            DrawInterpolation(model, info, bLocked);
+            if (ImGui::Button("削除##deleteKeys") && !bLocked)
             {
                 model.DeleteKeys();
             }
+            ImGui::EndDisabled();
             return;
         }
 
         const TimelineKeyRef key = selection.front();
-        if (key != m_Key)
+        if (bLocked || key != m_Key)
         {
             m_Key = key;
             const auto& value = info.Value;
@@ -272,28 +290,32 @@ namespace Game::Cutscene
                       static_cast<int>(key.Channel.Channel), key.Tick);
         ImGui::PushID(keyId);
         DrawTime(ChannelName(key.Channel.Channel), key.Tick, model.GetTicksPerFrame());
-        if (DrawValue(info.Value, m_Value, m_bBool))
+        ImGui::BeginDisabled(bLocked);
+        if (DrawValue(info.Value, m_Value, m_bBool) && !bLocked)
         {
             model.SetValue(key, info.Value);
             m_Key = {};
         }
-        DrawInterpolation(model, info);
+        DrawInterpolation(model, info, bLocked);
         if (info.Interp == TimelineInterp::Bezier)
         {
             ImGui::TextUnformatted("ハンドル (時間の割合, 値の割合)");
             const bool bIn = DrawHandle("入り##in", m_TangentIn);
             const bool bOut = DrawHandle("出##out", m_TangentOut);
-            if (bIn || bOut)
+            if ((bIn || bOut) && !bLocked)
             {
                 model.SetBezierHandles(key, {m_TangentIn[0], m_TangentIn[1]}, {m_TangentOut[0], m_TangentOut[1]});
                 m_Key = {};
             }
         }
+        ImGui::EndDisabled();
         ImGui::PopID();
     }
 
-    void CutsceneEditorInspectorPanel::DrawClips(TimelineEditModel& model, int32_t trackIndex)
+    void CutsceneEditorInspectorPanel::DrawClips(CutsceneEditorState& state)
     {
+        auto& model = state.Model;
+        const int32_t trackIndex = state.SelectedTrack;
         const auto& timeline = model.GetTimeline();
         if (trackIndex < 0 || static_cast<size_t>(trackIndex) >= timeline.Tracks.size() ||
             timeline.Tracks[trackIndex].Kind != TimelineTrackKind::Animation)
@@ -301,8 +323,9 @@ namespace Game::Cutscene
             m_ClipTrack = -1;
             return;
         }
+        const bool bLocked = IsTrackLocked(state, trackIndex);
         const auto& clips = timeline.Tracks[trackIndex].Animation.Clips;
-        if (m_ClipTrack != trackIndex || m_ClipRanges.size() != clips.size())
+        if (bLocked || m_ClipTrack != trackIndex || m_ClipRanges.size() != clips.size())
         {
             m_ClipTrack = trackIndex;
             m_ClipRanges.clear();
@@ -313,6 +336,10 @@ namespace Game::Cutscene
         }
 
         ImGui::SeparatorText("アニメのクリップ");
+        if (bLocked)
+        {
+            ImGui::TextDisabled("ロック中のトラックのクリップは編集できません");
+        }
         ImGui::PushID(trackIndex);
         int32_t edited = -1;
         for (size_t i = 0; i < clips.size(); ++i)
@@ -324,6 +351,7 @@ namespace Game::Cutscene
             ImGui::PushID(static_cast<int>(i));
             DrawClipTime(clips[i], timeline.Duration, model.GetTicksPerFrame());
             auto& range = m_ClipRanges[i];
+            ImGui::BeginDisabled(bLocked);
             ImGui::DragFloat("開始(秒)##clipStart", &range.Start, 0.01f);
             const bool bStart = ImGui::IsItemDeactivatedAfterEdit();
             ImGui::DragFloat("終端(秒)##clipEnd", &range.End, 0.01f);
@@ -333,12 +361,13 @@ namespace Game::Cutscene
             {
                 edited = static_cast<int32_t>(i);
             }
+            ImGui::EndDisabled();
             ImGui::PopID();
         }
         ImGui::PopID();
 
         // 確定すると文書が入れ替わるので、一覧を描き終えてから反映する。
-        if (edited >= 0)
+        if (edited >= 0 && !bLocked)
         {
             auto& range = m_ClipRanges[edited];
             if (!model.SetClipRange(trackIndex, edited, range.Start, range.End, range.Rate))
@@ -362,8 +391,8 @@ namespace Game::Cutscene
             m_ClipTrack = -1;
         }
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.58f);
-        DrawKeys(state.Model);
-        DrawClips(state.Model, state.SelectedTrack);
+        DrawKeys(state);
+        DrawClips(state);
         ImGui::PopItemWidth();
     }
 
