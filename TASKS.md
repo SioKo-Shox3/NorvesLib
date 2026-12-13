@@ -9716,7 +9716,7 @@
 - notes: G18 の選定課題はロードマップに一覧が無い（4597 行「着手時に洗い出す」）ので、計画で番号を振って決めた。G18-S15（乱数の算法）は PCG32 と PCG hash を採る。理由: 状態が 128bit で trivially copyable なので保存・復元が memcpy で済み、ハッシュは 32bit の演算だけなので shaderInt64 の無い機でも CPU と GPU で同じ値になり、GR98 の `Random`（PCG32）とも揃う。G18-S16（保証の水準）は Level 0 を採る（別マシンを含めると過大。要件 `#### GR126` のリスク）。今のコードの事実: `Random.cpp:9-14` は thread_local の生成器を high_resolution_clock で種付けし、本流の利用は `Test/Core/Rendering/RenderingValidation/RenderingValidationScene.cpp` だけ（grep）。`JobSystem.cpp:43` の random_device は窃取の選び方だけで結果に効かない。ロードマップ 3383・3403 行の SSAOPass の srand/rand は今の `SSAOPass.cpp` に無い（grep）ので置き換えは要らない。 `ParticleSystem.cpp:255` の `NextUnitFloat` と `ToneMappingPass.cpp:208` の `MakeFilmGrainFrameSeed` は golden を動かさないため変えない。既存の `Random::Generator` は残す。GLSL の名前に `Nv` を付けるのは、`RTGI/DiffuseIndirect.comp:274` に局所の `Hash32(uvec2)` があり、include で衝突させないため。G5 の草（`G5-GR43-GRASS-GENERATE` のハッシュと CPU の写し `GrassGenerateReference`）が先に入っていたら、その出力は変えず Determinism.md に利用者として書く。GR126 は依存が無く、GR128・GR116・GR127 と G3・G4・G9・G13・G14 の決定論の試験が待っている（ロードマップ 4432 行）ので needs-gr を持たせず早く回す。試験を足す理由: 系列の変化・ストリームの干渉は絵にもログにも出ず、黙ってリプレイとセーブの再現を壊す。ApplicationProcessor.cpp は共有のファイルなので差分は引数の解釈と 1 行のログに絞る。出典: ロードマップ 3374〜3406 行・3447〜3449 行、要件 `#### GR126`。
 
 ## G18-GR126-FIXED-STEP-POLICY: 固定ステップの取りこぼしをログと統計に出し、フレーム時間を記録の列から再生できる口と、World の状態のハッシュで決定論を確かめる試験の土台を足す
-- status: doing
+- status: done
 - after: G18-GR126-RANDOM-STREAMS
 - gr: GR126
 - done-when: (1) 取りこぼしをログと統計に出す。
