@@ -439,7 +439,8 @@ namespace NorvesLib::Core
             const EScriptRuntimeResult result = BuildBindingModule(*module, source.LogicalPath.c_str(), className);
             if (result == EScriptRuntimeResult::Success)
             {
-                // 初期化中の入れ子の束縛が先に公開していても、今回の参照はそのまま使える。
+                // 初期化中に別の束縛が同じ論理パスとハッシュのモジュールを先に公開していれば、Publish がそのモジュールに参照を移す。
+                // 参照が無効な場合は、呼び出し側で GetModule が nullptr を返す。
                 m_ModuleCache.Publish(outLease);
             }
             return result;
