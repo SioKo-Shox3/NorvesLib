@@ -99,6 +99,16 @@
               "code": "F8"
             }
           ]
+        },
+        {
+          "id": "ReloadShaders",
+          "type": "button",
+          "bindings": [
+            {
+              "source": "key",
+              "code": "F9"
+            }
+          ]
         }
       ]
     },

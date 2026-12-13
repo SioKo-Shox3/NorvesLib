@@ -22,4 +22,6 @@ namespace Game::Debug::DebugToolActions
     inline constexpr auto DebugStep = "DebugStep"_id;
     /// デバッグのフリーカメラの切り替え
     inline constexpr auto DebugFreeCamera = "DebugFreeCamera"_id;
+    /// すべてのシェーダーを再読み込みする
+    inline constexpr auto ReloadShaders = "ReloadShaders"_id;
 } // namespace Game::Debug::DebugToolActions

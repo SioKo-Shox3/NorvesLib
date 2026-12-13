@@ -15745,3 +15745,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U7 VisibilityRasterPass のシェーダーのリロード: 着地(直し 0 回)
 - U8 VisibilityResolvePass のシェーダーのリロード: 着地(直し 0 回)
 - U17 U9・U10・U11 の差分を当て直す: 着地(直し 0 回)
+- U12 Game の入力 ReloadShaders(F9)と、開発ビルドでのシェーダーの監視の有効化: 着地(直し 0 回)
