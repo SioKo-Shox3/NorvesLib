@@ -3,6 +3,7 @@
 #if NORVES_CUTSCENE_EDITOR
 
 #include "Cutscene/CutsceneEditorView.h"
+#include "Cutscene/CutsceneEditorImGuiInput.h"
 #include "Cutscene/CutsceneEditorState.h"
 #include "Cutscene/CutsceneEditorViewport.h"
 #include "imgui.h"
@@ -157,7 +158,7 @@ namespace Game::Cutscene
             model.SetSnapToFrame(bSnap);
 
         const auto& io = ImGui::GetIO();
-        const bool bShortcut = io.KeyCtrl && !io.WantTextInput &&
+        const bool bShortcut = IsCutsceneEditorCtrlDown() && !io.WantTextInput &&
                                ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows | ImGuiFocusedFlags_NoPopupHierarchy);
         if (ToolbarButton("元に戻す##undo", model.CanUndo()) ||
             (bShortcut && model.CanUndo() && ImGui::IsKeyPressed(ImGuiKey_Z)))

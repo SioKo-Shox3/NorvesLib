@@ -3,11 +3,13 @@
 #if NORVES_CUTSCENE_EDITOR
 
 #include "Cutscene/CutsceneEditorTimelinePanel.h"
+#include "Cutscene/CutsceneEditorImGuiInput.h"
 #include "Cutscene/CutsceneEditorState.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include "imgui.h"
+#include "imgui_internal.h"
 
 namespace Game::Cutscene
 {
@@ -118,7 +120,10 @@ namespace Game::Cutscene
                 ++state.TrackFlagsSerial;
             }
             ImGui::SameLine(0.0f, gap);
-            TrackCheckbox("##locked", "ロック", flags.bLocked);
+            if (TrackCheckbox("##locked", "ロック", flags.bLocked) && flags.bLocked)
+            {
+                DeselectLockedKeys(state);
+            }
             ImGui::SameLine(0.0f, gap);
             if (TrackCheckbox("##solo", "ソロ", flags.bSolo))
             {
@@ -208,12 +213,16 @@ namespace Game::Cutscene
     {
         const auto& io = ImGui::GetIO();
         const bool bOverLane = ImGui::TableGetHoveredColumn() == 1 && ImGui::IsWindowHovered();
-        // ImGui は Ctrl を押している間、ホイールで表を縦にスクロールしない。
-        if (bOverLane && io.KeyCtrl && io.MouseWheel != 0.0f)
+        if (bOverLane && IsCutsceneEditorCtrlDown())
         {
-            const TimelineTick anchor = XToTick(io.MousePos.x, rect.Left);
-            m_PixelsPerSecond = std::clamp(m_PixelsPerSecond * std::pow(1.2f, io.MouseWheel), 10.0f, 4000.0f);
-            m_ViewStartTick += anchor - XToTick(io.MousePos.x, rect.Left);
+            // 次のフレームで表が縦にスクロールしないよう、ホイールを回していない間も毎フレーム所有権を取る。
+            ImGui::SetKeyOwner(ImGuiKey_MouseWheelY, ImGui::GetID("##timelineZoomWheel"));
+            if (io.MouseWheel != 0.0f)
+            {
+                const TimelineTick anchor = XToTick(io.MousePos.x, rect.Left);
+                m_PixelsPerSecond = std::clamp(m_PixelsPerSecond * std::pow(1.2f, io.MouseWheel), 10.0f, 4000.0f);
+                m_ViewStartTick += anchor - XToTick(io.MousePos.x, rect.Left);
+            }
         }
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle))
         {
@@ -411,7 +420,7 @@ namespace Game::Cutscene
                     PressKey(state, hit);
                 }
             }
-            else if (!io.KeyCtrl)
+            else if (!IsCutsceneEditorCtrlDown())
             {
                 model.ClearSelection();
             }
@@ -441,7 +450,7 @@ namespace Game::Cutscene
     {
         auto& model = state.Model;
         const bool bSelected = model.IsKeySelected(key);
-        if (ImGui::GetIO().KeyCtrl)
+        if (IsCutsceneEditorCtrlDown())
         {
             if (bSelected)
             {
@@ -594,7 +603,7 @@ namespace Game::Cutscene
             }
             // トラックやショットの帯、最終行の下の空白も選択解除の対象にする。
             const auto& io = ImGui::GetIO();
-            if (!io.KeyCtrl && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::IsWindowHovered() &&
+            if (!IsCutsceneEditorCtrlDown() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::IsWindowHovered() &&
                 ImGui::TableGetHoveredColumn() == 1 && io.MousePos.y >= origin.y + height && !ImGui::IsAnyItemActive())
             {
                 state.Model.ClearSelection();
