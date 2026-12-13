@@ -15703,3 +15703,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 前の反復の Next のとおり（`G18-GR99-INPUT-REPLAY` が記録と再生の UI を持つ。正当な取りこぼしとの区別は G19 の GR118）。
 - Notes: 統計の競合を直すため `Library/Core/Private/Debug/Stats.cpp`（paths の外）を 2 か所だけ変えた（`SetFixedStepDroppedStepsTotal` の定義と、`UpdateRenderingStats` の累計の退避と復元）。実測（Live）の間の再生では、描画の時刻は今までどおり壁時計のまま（シミュレーションだけが列に従う）。
 - U1 通常のメッシュの拡張の頂点のデータと GPU のバッファ: 着地(直し 0 回)
+- U2 スキンの拡張の頂点を描画の資産と GPU のバッファへ渡す: 着地(直し 0 回)
