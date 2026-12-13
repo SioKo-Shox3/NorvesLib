@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Container/Containers.h"
+#include "RHI/IDescriptorSet.h"
 #include "RHI/RHITypes.h"
 
 #include <cstdint>
@@ -40,7 +41,10 @@ namespace NorvesLib::Core::Rendering
         };
 
         bool EnsurePipeline(ViewRenderContext& context);
-        RHI::PipelinePtr CreatePipeline(RHI::IDevice& device, const RHI::ShaderPtr& anyHitShader) const;
+        RHI::PipelinePtr CreatePipeline(RHI::IDevice& device, const RHI::ShaderPtr& anyHitShader,
+                                        bool bUpdateAfterBind = false) const;
+        bool TryCreateUpdateAfterBindPipeline(ViewRenderContext& context);
+        RHI::DescriptorSetPtr BorrowAlphaClipDescriptorSet(ViewRenderContext& context);
         bool EnsureAlphaClipResources(ViewRenderContext& context, FrameResources& frameResources);
         bool DisableAlphaClip(const char* reason);
         FrameResources* FindOrCreateFrameResources(ViewRenderContext& context,
@@ -49,6 +53,8 @@ namespace NorvesLib::Core::Rendering
 
         RHI::PipelinePtr m_Pipeline;
         RHI::PipelinePtr m_AlphaClipPipeline;
+        // 印付きのパイプラインを作れたときだけ、フレームごとに借りるセットのレイアウトを持つ。
+        RHI::DescriptorSetLayoutPtr m_AlphaClipDescriptorSetLayout;
         RHI::ShaderPtr m_RayGenerationShader;
         RHI::ShaderPtr m_MissShader;
         RHI::ShaderPtr m_ClosestHitShader;
@@ -59,6 +65,7 @@ namespace NorvesLib::Core::Rendering
         bool m_bPipelineAttempted = false;
         bool m_bPipelineUnavailable = false;
         bool m_bAlphaClipUnavailable = false;
+        bool m_bAlphaClipBorrowFailureReported = false;
         bool m_bFailureReported = false;
         bool m_bAlphaTextureOverflowReported = false;
     };
