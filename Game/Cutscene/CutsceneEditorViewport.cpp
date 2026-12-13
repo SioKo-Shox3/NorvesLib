@@ -71,11 +71,13 @@ namespace Game::Cutscene
             camera.RightZ = pose.RightZ;
         }
 
-        void ReportKey(CutsceneEditorState& state, const char* subject, bool written)
+        void ReportKey(CutsceneEditorState& state, const char* subject, TimelineTick tick, bool written, bool released = false)
         {
             char message[128];
-            const auto frame = state.Model.SnapTick(state.Playhead) / state.Model.GetTicksPerFrame();
-            if (written)
+            const auto frame = tick / state.Model.GetTicksPerFrame();
+            if (written && released)
+                std::snprintf(message, sizeof(message), "%sのキーを書き、追跡を外しました(フレーム %lld)", subject, static_cast<long long>(frame));
+            else if (written)
                 std::snprintf(message, sizeof(message), "%sのキーを書きました(フレーム %lld)", subject, static_cast<long long>(frame));
             else
                 std::snprintf(message, sizeof(message), "%sのキーを書けませんでした", subject);
@@ -102,41 +104,25 @@ namespace Game::Cutscene
             {
                 const auto& shot = camera.Shots[i];
                 // 開始時刻が同じなら、後から見つかったショットを優先する。
-                if (shot.Start <= tick && tick < shot.End && (best < 0 || shot.Start >= camera.Shots[best].Start))
+                if (shot.Start <= tick && tick <= shot.End && (best < 0 || shot.Start >= camera.Shots[best].Start))
                     best = static_cast<int32_t>(i);
             }
             return best;
         }
 
-        void WriteCameraKey(CutsceneEditorState& state, const CameraProxy& camera)
+        bool IsTrackLocked(const CutsceneEditorState& state, size_t index)
         {
-            const auto& timeline = state.Model.GetTimeline();
-            const auto track = FindCameraTrack(timeline, state.SelectedTrack);
-            const auto shot = track < 0 ? -1 : FindShot(timeline.Tracks[track].Camera, state.Playhead);
-            if (shot < 0)
-            {
-                state.StatusMessage = "再生ヘッドの位置にショットがありません";
-                return;
-            }
+            return index < state.TrackFlags.size() && state.TrackFlags[index].bLocked;
+        }
 
-            const Math::Vector3 position{camera.PositionX, camera.PositionY, camera.PositionZ};
-            const Math::Vector3 forward{camera.ForwardX, camera.ForwardY, camera.ForwardZ};
-            const Math::Vector3 up{camera.UpX, camera.UpY, camera.UpZ};
-            const auto rotation = Math::QuaternionUtils::LookRotation(forward, up);
-            using enum TimelineChannelId;
-            const bool written = state.Model.AddKeys(state.Playhead, {
-                {{track, shot, CameraPosition}, TimelineKeyValue::FromVector3(position)},
-                {{track, shot, CameraRotation}, TimelineKeyValue::FromQuaternion(rotation)},
-                {{track, shot, CameraFocalLengthMm}, TimelineKeyValue::FromFloat(camera.Cinematic.Lens.FocalLengthMm)},
-                {{track, shot, CameraAperture}, TimelineKeyValue::FromFloat(camera.Aperture)},
-                {{track, shot, CameraFocusDistance}, TimelineKeyValue::FromFloat(camera.FocusDistance)},
-                {{track, shot, CameraExposureEV100}, TimelineKeyValue::FromFloat(camera.EV100)}
-            });
-            ReportKey(state, "カメラ", written);
+        bool TracksFocus(const TimelineCameraShot& shot)
+        {
+            return shot.Focus.Mode == TimelineFocusMode::Actor || shot.Focus.Mode == TimelineFocusMode::Point;
         }
 
         void WriteActorKey(CutsceneEditorState& state, const String& name, const Math::Transform& world)
         {
+            const TimelineTick tick = state.Model.SnapTick(state.Playhead);
             const auto& tracks = state.Model.GetTimeline().Tracks;
             size_t index = 0;
             for (; index < tracks.size(); ++index)
@@ -144,6 +130,11 @@ namespace Game::Cutscene
                 const auto& track = tracks[index];
                 if (track.Kind != TimelineTrackKind::Transform || track.Transform.Actor != name)
                     continue;
+                if (IsTrackLocked(state, index))
+                {
+                    state.StatusMessage = "ロック中のトラックには書けません";
+                    return;
+                }
                 if (track.Transform.Space == TimelineSpace::Parent)
                 {
                     state.StatusMessage = "親の空間のトラックには書けません";
@@ -153,18 +144,69 @@ namespace Game::Cutscene
             }
             if (index == tracks.size() && !state.Model.AddTrack(TimelineTrackKind::Transform, name, name))
             {
-                ReportKey(state, "アクター", false);
+                ReportKey(state, "アクター", tick, false);
                 return;
             }
 
             const auto track = static_cast<int32_t>(index);
-            const bool written = state.Model.AddKeys(state.Playhead, {
+            const bool written = state.Model.AddKeys(tick, {
                 {{track, -1, TimelineChannelId::TransformPosition}, TimelineKeyValue::FromVector3(world.position)},
                 {{track, -1, TimelineChannelId::TransformRotation}, TimelineKeyValue::FromQuaternion(world.rotation)}
             });
-            ReportKey(state, "アクター", written);
+            ReportKey(state, "アクター", tick, written);
         }
     } // namespace
+
+    CutsceneEditorViewport::CameraKeyTarget CutsceneEditorViewport::FindCameraKeyTarget(const CutsceneEditorState& state, TimelineTick tick)
+    {
+        const auto& timeline = state.Model.GetTimeline();
+        const auto track = FindCameraTrack(timeline, state.SelectedTrack);
+        const auto shot = track < 0 ? -1 : FindShot(timeline.Tracks[track].Camera, tick);
+        return {track, shot, state.Model.GetRevision()};
+    }
+
+    void CutsceneEditorViewport::WriteCameraKey(CutsceneEditorState& state)
+    {
+        const TimelineTick tick = state.Model.SnapTick(state.Playhead);
+        const auto target = FindCameraKeyTarget(state, tick);
+        const auto track = target.Track;
+        const auto shot = target.Shot;
+        if (track >= 0 && IsTrackLocked(state, track))
+        {
+            state.StatusMessage = "ロック中のトラックには書けません";
+            return;
+        }
+        if (shot < 0)
+        {
+            state.StatusMessage = "再生ヘッドの位置にショットがありません";
+            return;
+        }
+        // 依頼後に再生が進んだり文書が変わったりしても、別のショットに確認結果を適用しない。
+        if (target != m_CameraKeyTarget)
+        {
+            state.StatusMessage = "書き込み先が変わりました。もう一度キーを取り込んでください";
+            return;
+        }
+
+        const auto& camera = m_Camera;
+        const Math::Vector3 position{camera.PositionX, camera.PositionY, camera.PositionZ};
+        const Math::Vector3 forward{camera.ForwardX, camera.ForwardY, camera.ForwardZ};
+        const Math::Vector3 up{camera.UpX, camera.UpY, camera.UpZ};
+        const auto rotation = Math::QuaternionUtils::LookRotation(forward, up);
+        using enum TimelineChannelId;
+        const NorvesLib::Core::Container::VariableArray<TimelineKeyEdit> keys{
+            {{track, shot, CameraPosition}, TimelineKeyValue::FromVector3(position)},
+            {{track, shot, CameraRotation}, TimelineKeyValue::FromQuaternion(rotation)},
+            {{track, shot, CameraFocalLengthMm}, TimelineKeyValue::FromFloat(camera.Cinematic.Lens.FocalLengthMm)},
+            {{track, shot, CameraAperture}, TimelineKeyValue::FromFloat(camera.Aperture)},
+            {{track, shot, CameraFocusDistance}, TimelineKeyValue::FromFloat(camera.FocusDistance)},
+            {{track, shot, CameraExposureEV100}, TimelineKeyValue::FromFloat(camera.EV100)}
+        };
+        const bool written = m_bReleaseTracking
+            ? state.Model.AddShotKeysReleasingTracking(track, shot, tick, keys)
+            : state.Model.AddKeys(tick, keys);
+        ReportKey(state, "カメラ", tick, written, m_bReleaseTracking);
+    }
 
     void CutsceneEditorViewport::Enter(GameModeContext& ctx, GameCutsceneBridge& bridge)
     {
@@ -221,7 +263,7 @@ namespace Game::Cutscene
             m_Collector.ResetAll();
             m_Shot = {};
             if (m_bRequestCameraKey)
-                ReportKey(state, "カメラ", false);
+                ReportKey(state, "カメラ", state.Model.SnapTick(state.Playhead), false);
             return;
         }
 
@@ -256,7 +298,7 @@ namespace Game::Cutscene
             m_Shot = director->PushShot(shot, BlendSpec{});
 
         if (m_bRequestCameraKey && IsReady(state))
-            WriteCameraKey(state, m_Camera);
+            WriteCameraKey(state);
     }
 
     void CutsceneEditorViewport::TickActor(GameModeContext& ctx, CutsceneEditorState& state, bool bSeekedThisFrame)
@@ -268,11 +310,20 @@ namespace Game::Cutscene
         }
 
         const auto& name = m_ActorNames[m_SelectedActor];
-        if (state.Model.GetTimeline().FindActorIndex(name) < 0)
+        const auto& timeline = state.Model.GetTimeline();
+        const auto actorIndex = timeline.FindActorIndex(name);
+        if (actorIndex < 0)
         {
             m_DisplayedActorId = 0;
             if (m_bRequestActorKey)
                 state.StatusMessage = "このアクターはカットシーンに登録されていません";
+            return;
+        }
+        if (timeline.Actors[actorIndex].Source == TimelineActorSource::Spawn)
+        {
+            m_DisplayedActorId = 0;
+            if (m_bRequestActorKey || m_bSetPosition || m_bSetRotation)
+                state.StatusMessage = "カットシーンが生成するアクターはここでは編集できません";
             return;
         }
 
@@ -329,6 +380,7 @@ namespace Game::Cutscene
         TickCamera(state, bSeekedThisFrame, deltaTime);
         TickActor(ctx, state, bSeekedThisFrame);
         m_bRequestCameraKey = m_bRequestActorKey = false;
+        m_bReleaseTracking = false;
         m_bSetPosition = m_bSetRotation = false;
     }
 
@@ -344,7 +396,63 @@ namespace Game::Cutscene
         m_ActorNames.clear();
         m_DisplayedActorId = 0;
         m_bRequestCameraKey = m_bRequestActorKey = false;
+        m_bReleaseTracking = false;
         m_bSetPosition = m_bSetRotation = false;
+    }
+
+    void CutsceneEditorViewport::DrawCameraKeyButton(const CutsceneEditorState& state)
+    {
+        constexpr const char* popup = "カメラの追跡###cameraTracking";
+        const bool enabled = IsReady(state) && !state.bLookThroughCamera && m_Shot.IsValid();
+        ImGui::BeginDisabled(!enabled);
+        const bool pressed = ImGui::Button("キー: 現在のカメラ##keyCamera");
+        ImGui::EndDisabled();
+        if (!pressed && !ImGui::IsPopupOpen(popup))
+            return;
+
+        const auto target = FindCameraKeyTarget(state, state.Model.SnapTick(state.Playhead));
+        const auto* shot = target.Shot < 0 ? nullptr : &state.Model.GetTimeline().Tracks[target.Track].Camera.Shots[target.Shot];
+        if (pressed)
+        {
+            m_CameraKeyTarget = target;
+            if (!shot || IsTrackLocked(state, target.Track) || (!shot->LookAt.bEnabled && !TracksFocus(*shot)))
+            {
+                m_bRequestCameraKey = true;
+                return;
+            }
+            ImGui::OpenPopup(popup);
+        }
+        if (!ImGui::BeginPopupModal(popup, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+            return;
+
+        if (!enabled || !shot || target != m_CameraKeyTarget)
+        {
+            ImGui::TextUnformatted("書き込み先が変わりました。もう一度キーを取り込んでください");
+        }
+        else
+        {
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
+            if (shot->LookAt.bEnabled)
+            {
+                ImGui::Text("このショットは注視先(%s)を追いかけています。", shot->LookAt.Actor.c_str());
+                ImGui::TextUnformatted("追跡を残すと、取り込んだ向きは再生で使われません。");
+            }
+            if (TracksFocus(*shot))
+                ImGui::TextUnformatted("ピントの追跡を残すと、取り込んだピントの距離は再生で使われません。");
+            ImGui::PopTextWrapPos();
+            if (ImGui::Button("追跡を外して書く"))
+            {
+                m_bReleaseTracking = true;
+                m_bRequestCameraKey = true;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("追跡を残して書く"))
+                m_bRequestCameraKey = true;
+            ImGui::SameLine();
+        }
+        if (ImGui::Button("やめる") || m_bRequestCameraKey)
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
     }
 
     void CutsceneEditorViewport::DrawImGui(CutsceneEditorState& state)
@@ -366,11 +474,8 @@ namespace Game::Cutscene
             if (ImGui::DragFloat("EV100##exposure", &m_Camera.EV100, 0.05f) && !std::isfinite(m_Camera.EV100))
                 m_Camera.EV100 = previousEV100;
         }
-        ImGui::BeginDisabled(!ready);
-        if (ImGui::Button("キー: 現在のカメラ##keyCamera"))
-            m_bRequestCameraKey = true;
         ImGui::EndDisabled();
-        ImGui::EndDisabled();
+        DrawCameraKeyButton(state);
         if (state.bLookThroughCamera)
             ImGui::TextDisabled("カメラ越しに見るを外すと使えます");
 
@@ -387,8 +492,11 @@ namespace Game::Cutscene
                 ImGui::PushID(static_cast<int>(i));
                 const bool selected = i == m_SelectedActor;
                 String label = name;
-                if (timeline.FindActorIndex(name) < 0)
+                const auto actorIndex = timeline.FindActorIndex(name);
+                if (actorIndex < 0)
                     label += " (未登録)";
+                else if (timeline.Actors[actorIndex].Source == TimelineActorSource::Spawn)
+                    label += " (生成)";
                 label += "###actorName";
                 if (ImGui::Selectable(label.c_str(), selected) && !selected)
                 {

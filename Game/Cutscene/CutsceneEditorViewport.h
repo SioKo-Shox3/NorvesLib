@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Cinematic/CameraDirector.h"
+#include "Cinematic/Timeline.h"
 #include "Core/Public/Container/String.h"
 #include "Core/Public/Container/VariableArray.h"
 #include "Core/Public/Input/FreeFlyCameraController.h"
@@ -32,6 +33,18 @@ namespace Game::Cutscene
         void DrawImGui(CutsceneEditorState& state);
 
     private:
+        struct CameraKeyTarget
+        {
+            int32_t Track = -1;
+            int32_t Shot = -1;
+            uint64_t Revision = 0;
+
+            bool operator==(const CameraKeyTarget&) const = default;
+        };
+
+        static CameraKeyTarget FindCameraKeyTarget(const CutsceneEditorState& state, NorvesLib::Modules::Cinematic::TimelineTick tick);
+        void DrawCameraKeyButton(const CutsceneEditorState& state);
+        void WriteCameraKey(CutsceneEditorState& state);
         void InitializeCamera(const NorvesLib::Modules::Cinematic::CameraDirector& director);
         void ReleaseCamera();
         void TickCamera(CutsceneEditorState& state, bool bSeekedThisFrame, float deltaTime);
@@ -43,7 +56,9 @@ namespace Game::Cutscene
         NorvesLib::Core::Input::FreeFlyCameraController m_Controller;
         NorvesLib::Modules::Cinematic::ShotHandle m_Shot;
         NorvesLib::Core::Rendering::CameraProxy m_Camera;
+        CameraKeyTarget m_CameraKeyTarget;
         bool m_bRequestCameraKey = false;
+        bool m_bReleaseTracking = false;
 
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String> m_ActorNames;
         size_t m_SelectedActor = 0;
