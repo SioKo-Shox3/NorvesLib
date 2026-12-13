@@ -11105,3 +11105,11 @@ TASK にした理由（判断の根拠）:
   - 影響: ランチャーに載った mega-bananas・night-village・室内のシーンの資産が、全体のクックし直しと新しい枠で焼けない。
   - verify の分担: 接線の直しは sofa(室内)と crate(夜の集落)で、ページの直しは banana で確かめる。AssetCook を直接呼ぶ形にしたのは、人待ちの SCN-MEGA-RT-SELECT-P1(`-OnlyLogicalPath` の拒否)を通らずに確かめるため。
 
+## G8-GR17-ENEMY-COMPONENT-P2: 描画のワールド行列の回転の向きを四元数の回転(R(q))にそろえ、共役で辻褄を合わせていた箇所と各シーンの回転の値を同じ変更で移し替える
+- status: todo
+- done-when: `Math::MatrixUtils::CreateWorldRowVector` と `Math::Transform::ToMatrix` が作る行ベクトルの行列で、行 i が s_i·(R(q)·e_i) になり、`p*M` が `rotation * (scale∘p) + translation`(`Quaternion::operator*(Vector3)` と同じ向き)と一致する。たとえば、Y 軸 90° の親の子の局所位置 (1,0,0) は、`EcsComposeTransform`・`Transform::TransformPoint` でも、親のメッシュの同じ局所点の描画でも、どちらも (0,0,-1) になる。描画の向きに合わせるために共役や転置で吸収していた箇所は新しい規約に合わせて直し、二重に打ち消さないようにする(CombatJointBinding の `MakeCombatTransformFromRowVectorBasis`・`SocketAttachmentComponent`・`FootIKModifier`・Cinematic の `CameraBlend`・手続きのモディファイア群・バナナの山の配置の検算)。Rendering3DTest とランチャーに載っている各シーン(Wasteland・Grassland・MegaStress・InteriorLight・AnimationDebug・CinematicShowcase など)で Entity や散布に置いている回転の値は、同じ変更で移し替えて見た目を保つ(絶対規則 7)。移し替えた箇所と値の一覧を PROGRESS.md に書く。Debug の Game のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Math/MatrixUtils.h, Library/Core/Public/Math/Transform.h, Library/Core/Private/Component, Library/Core/Private/Animation, Library/Core/Public/Animation, Library/Modules/Gameplay/Private/Gameplay, Library/Modules/Cinematic, Game/GameModes, Game/Gameplay, Game/Scenes
+- weight: heavy
+- effort: max
+- from: G8-GR17-ENEMY-COMPONENT
