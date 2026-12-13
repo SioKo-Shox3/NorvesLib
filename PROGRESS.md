@@ -15761,3 +15761,55 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U13 表面への取り付けで Entity へ戻す回転を新しい規約に合わせる(U6 の入れ直し): 着地(直し 0 回)
 - U14 Rendering3DTest の岩・散布・自転する球の回転の値を移し替える(U7 の入れ直し): 着地(直し 0 回)
 - U11 AnimationDebug の装着プロファイルの回転を移し替え、範囲内の残りを点検して全体をビルドする: 着地(直し 0 回)
+
+## G8-GR17-ENEMY-COMPONENT-P2 完了: 各シーンの回転の値を移し替えて全体のビルドを確かめた(2026-12-13、run 20261213-234010 の反復 1)
+- Done: 残っていた作業単位(当たり判定、表面への取り付け、Rendering3DTest、MegaBananas、MegaStress、Wasteland、AnimationDebug)は前の実行で取り込んである。この反復では取り込んだ差分を完了条件と突き合わせ、仕上げのビルドを通した。反復 1 と反復 2 に書いた変更(ワールド行列、関節、ソケット、BodyLean)のほかに、次を変えた。
+  - 当たり判定: `MakeCombatTransformFromRowVectorBasis` を、共役(同じ軸で逆に回す四元数)を取らない `MakeCombatTransform` に変えた。共役を取るのは、関節の行列から回転を取り出す側(`CombatJointBinding.cpp`)だけにした。関節に束縛しない当たり判定(`CombatRuntime.cpp` の 2 か所)は Entity のワールド回転をそのまま渡す。
+  - 表面への取り付け: `SurfaceAttachComponent.cpp` が「相対回転 × 表面の基底」の行列から Entity の回転を作る所を、`FromRotationMatrix` の共役にした。
+  - 各シーンの回転の値: 下の一覧のとおりに移し替えた。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で、`Game.exe` のリンクまで進んだ(エラーの行 0。`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2.verify/verify-1.txt`)。試験は作らず回していない。撮影と計測は回さない決まりなので、見た目は確かめていない。
+- 移し替えた箇所と値: 左が変更前、右が変更後。Y(a) は Y 軸まわりに角度 a だけ回す四元数、× は四元数の積を指す。どれも変更前と同じ絵になるように、置く回転を共役にした。
+  - Rendering3DTest(`Rendering3DTestRoutine.cpp`)
+    - 起動時に置くスキャン岩 3 つの Y 軸の角度(596 行の `kStartupScanProps`): `coast_land_rocks_03` は 25° → −25°、`coast_rocks_05` は −30° → 30°、`sand_rocks_small_01` は 70° → −70°
+    - 散布した個体(1020 行)と並べた個体(1072 行)のヨー: Y(yaw) → Y(−yaw)。乱数の列は変えていない
+    - 自転する球の角度(4254 行): 秒 × 速度 → −(秒 × 速度)
+  - AnimationDebug(`AnimationDebugScene.cpp` 477 行)
+    - 装着プロファイル `Side` の回転: (0, 0, 0.7071067811865475, 0.7071067811865475) → (0, 0, −0.7071067811865475, 0.7071067811865475)。Z 軸の 90° が −90° になる
+  - MegaStress(`MegaStressRoutine.cpp`)
+    - 動かない Entity(747 行)、動く個体(781〜782 行)、散布の個体(1011 行)の回転: Y(yaw) → Y(−yaw)。保存している yaw、乱数の列、`FacingYaw` の式は変えていない
+  - MegaBananas(`BananaLayout.cpp`、`BananaLayout.h`、`MegaBananasRoutine.cpp`)
+    - 個体の回転 `MakeBananaRotation`: Z(π/2) × Y(yaw) → Y(−yaw) × Z(−π/2)
+    - 配置の計算 `OrientBasis`: 回転の共役を軸に掛ける → 回転をそのまま掛ける(結果の値は同じ)
+    - 向きの検算: Y(0.7) × Z(π/2) → `MakeBananaRotation(0.7)`(配置と同じ式)
+  - Wasteland
+    - 建物などの小物(`WastelandRoutine.cpp` 1917 行)と夜の灯りの発光メッシュ(`WastelandNightLights.cpp` 286 行): Y(Yaw) → Y(−Yaw)。配置表の Yaw は変えていない
+    - 崖錐の岩(`WastelandTalus.cpp` 430 行): 接地の計算に使った回転の共役 → その回転そのもの
+    - 崖の塊(`WastelandCliffScan.cpp` 204 行): 配置表の四元数をそのまま持つ → 読み込むときに共役にして持つ(配置表のファイルは変えていない)。接地の検算(`WastelandRoutine.cpp` 1817 行)は、共役を標本に掛ける → 持っている回転をそのまま掛ける
+    - 書き出し(`WastelandPlacementExport.cpp` の物の行、`WastelandPropExport.cpp` の CSV): 持っている回転をそのまま書く → 書くときに共役にする。ファイルに出る数値は変更前と同じ。ログ `WASTELAND_CLIFF_SCAN_PLACEMENT` の四元数も配置表の値のまま出す
+- 点検して値を変えなかった所
+  - InteriorLight の家具: 回転は Y 軸の 0° と 180° だけで、180° は逆に回しても同じ向きになる
+  - 各シーンのカメラとライト: カメラは所有者の四元数から前・上・右を直接作り、ライトは別に持つ方向の値を使う。どちらも描画のワールド行列を通らない
+  - AnimationDebug の斜面: 当たり判定の箱の Entity と、頂点へ直接回転を掛けた床のメッシュが同じ値を使う
+  - AnimationDebug の関節の標本、CinematicShowcase のカメラ、CinematicShowcase で箱の頂点へ直接掛けている回転
+  - Wasteland の草と小石: シェーダーが Yaw を直接使い、ワールド行列を通らない
+  - Cinematic の `CameraBlend`: カメラの方向どうしの差分の回転で、描画の行列と関係しない
+  - `SocketAttachmentComponent`: 自分で共役を取るのは前回との差分(角速度)の計算だけで、姿勢には直した `SocketTypes.cpp` の結果を使う
+  - FootIK、LookAt、AngleDistribution、SpineWave、FollowThrough、SpringBone: 所有者の行列を点の変換と逆行列に使うだけ
+- 見た目が変わる所: 進む向きや地形から計算で作っている回転は値を変えていない。変更前は逆回りに描かれていたので、次の所は描かれる向きが変わる。
+  - AnimationDebug の四足: 曲がる区間で、進む向き(経路の接線)を向く
+  - Grassland の主人公の箱: カメラの前方を向く
+  - Grassland の散布の岩と木(メッシュの個体): 当たり判定とナビに使うのと同じ回転で描かれ、岩は斜面に沿って傾く。変更前と比べると個体ごとのヨーが逆回りになり、岩の傾きも逆になる。この回転を作るのは範囲の外の `Library/Core/Private/Scatter/ScatterSystem.cpp`(105〜118 行)
+  - AISmoke の体の箱(`AINavSmokeRoutine.cpp`)と追跡の箱(`AIScentSmokeRoutine.cpp`): 進む向きを向く
+- 人が見るときの見どころ
+  - Rendering3DTest: 岩 3 つの向きと、球の模様が回る向きが変更前と同じか
+  - Wasteland: 建物、小物、夜の灯り、崖錐の岩、崖の塊の向きと接地が変更前と同じか
+  - MegaStress と MegaBananas: 個体の向きが変更前と同じか。バナナが床に食い込まずに横たわっているか
+  - AnimationDebug: 四足が曲がる区間で進む向きを向くか。装着物の `Side` の向きが変更前と同じか。足が斜面に付くか
+  - Grassland: 主人公視点の箱がカメラの前方を向くか。岩が斜面に沿って傾くか
+  - CinematicShowcase: 箱の回る向き。下の要起票の 1 件目が入るまで、crate の最後の向き(Y 軸の 30°)と hero の回る向きが変更前と逆回りに描かれる
+- Next: なし(この項目は完了)。
+- Notes: ログ `MEGA_BANANAS_ORIENTATION` の `thickness_axis_y` は、計算では 1.000 から −1.000 に変わる(検算を実際の配置の回転にそろえたため。このログを読む道具は無い)。15113 行の要起票(`ExtractScale` は行の長さを拡縮とみなすのに、`CreateWorldRowVector` は列に拡縮を掛けていた食い違い)は、行に拡縮が掛かるようになって解消した。Grassland の散布を変更前の絵に戻すなら、`ScatterSystem.cpp` 387 行で描画へ渡す回転だけを共役にすることになる。そうすると当たり判定やナビと再び食い違うので、今のままにすることを勧める。
+- 要起票: CinematicShowcase のメッシュの回転のキー 3 件を新しい向きへ移し替える(資産はこのタスクの範囲の外)。`Assets/Cutscenes/showcase_basic.cutscene.json` の hero の終点 (0, 1, 0, 0) を (0, −1, 0, 0) に、crate の (0, 0.258819, 0, 0.965926) を (0, −0.258819, 0, 0.965926) に、`Assets/Cutscenes/showcase_outdoor.cutscene.json` の beacon の (0, 0.382683, 0, 0.92388) を (0, −0.382683, 0, 0.92388) にする。カメラのキーは変えない。直すまで、crate の最後の向きと hero の回る向きが変更前と逆回りに描かれる。
+- 要起票: メッシュの粒子を速度の向きへ合わせる回転が逆になった。`Library/Core/Private/Particle/VfxEffectSystem.cpp` 1465 行の回転軸 (vy, −vx, 0) を (−vy, vx, 0) に直す。今のままだと、粒の局所 +Z の水平の成分が速度と逆を向く(`AlignToVelocity` を使う資産は今は無い)。
+- 要起票: `Assets/Shaders/impostor_gbuffer.vert` の `ExtractWorldToObjectRotation`(44 行)は、ワールド行列の行に拡縮が掛かる前提(36 行の説明)のまま。新しい行列は GLSL では列に拡縮が掛かるので、列を正規化してから転置する形に直す。ずれるのは、非一様の拡縮と回転を併せ持つインポスターの個体のセルの選択と法線。
+- 要起票: 回転の向きの説明を見直す。実装と合わなくなった説明は、`Library/Core/Public/Component/SkinnedMeshComponent.h` 159 行の `TryGetJointWorldTransform` の説明(所有者の拡縮が非一様で関節が回っているときも、親子の合成の規則で値を返すようになった)と、`Scripts/VerifyBananaPile.py` 101 行の説明(描画は回転の共役を点に掛けるという記述)。見直しの候補は、`Docs/Architecture/AnimationRuntime.md`(MeshToWorld、ソケットの合成、表面のアンカーで共役を取る境界の記述)と `Docs/Architecture/TickStages.md`。
