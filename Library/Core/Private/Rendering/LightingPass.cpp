@@ -941,7 +941,8 @@ namespace NorvesLib::Core::Rendering
         parameters.terrainHeight[2] = terrain.DirtHeightBiasDegrees * DegreesToRadians;
     }
 
-    static RHI::DescriptorSetDesc CreateRTGIComputeDescriptorSetDesc(bool bWithAlphaClip)
+    static RHI::DescriptorSetDesc CreateRTGIComputeDescriptorSetDesc(bool bWithAlphaClip,
+                                                                        bool bUpdateAfterBind = false)
     {
         RHI::DescriptorSetDesc descriptorSetDesc;
         const RHI::ResourceBindType types[] = {
@@ -995,12 +996,8 @@ namespace NorvesLib::Core::Rendering
 
         if (bWithAlphaClip)
         {
-            RHI::DescriptorBinding alphaTextureBinding;
-            alphaTextureBinding.binding = RTGI_ALPHA_TEXTURE_BINDING;
-            alphaTextureBinding.type = RHI::ResourceBindType::CombinedImageSampler;
-            alphaTextureBinding.stages = RHI::ShaderStage::Compute;
-            alphaTextureBinding.count = RayTracingAlphaTextureCapacity;
-            descriptorSetDesc.bindings.push_back(alphaTextureBinding);
+            descriptorSetDesc.bindings.push_back(MakeRayTracingAlphaTextureBinding(
+                RTGI_ALPHA_TEXTURE_BINDING, RHI::ShaderStage::Compute, bUpdateAfterBind));
         }
         return descriptorSetDesc;
     }
@@ -3067,27 +3064,60 @@ namespace NorvesLib::Core::Rendering
         {
             return {};
         }
-        const auto fail = [this](const char* reason) -> RHI::DescriptorSetPtr
+        const auto& capabilities = context.Device->GetCapabilities();
+        if (!capabilities.bSampledImageArrayNonUniformIndexing)
         {
-            DisableRTGIAlphaClip(reason);
+            DisableRTGIAlphaClip("サンプル画像の配列を非一様に参照できません");
             return {};
-        };
-        if (!context.Device->GetCapabilities().bSampledImageArrayNonUniformIndexing)
-        {
-            return fail("サンプル画像の配列を非一様に参照できません");
         }
 
-        const RHI::DescriptorSetDesc descriptorSetDesc = CreateRTGIComputeDescriptorSetDesc(true);
-        if (!m_RTGIAlphaComputePipeline)
+        // 初回だけ配列以外の記述子も含めて上限を調べ、以降は選んだ構成を使う。
+        const bool bTryUpdateAfterBind = m_RTGIAlphaComputePipeline
+            ? m_bRTGIAlphaUpdateAfterBind
+            : CanUseUpdateAfterBindTextureArray(
+                  capabilities, RayTracingAlphaTextureUpdateAfterBindCapacity,
+                  static_cast<uint32_t>(CreateRTGIComputeDescriptorSetDesc(false).bindings.size()));
+        if (bTryUpdateAfterBind)
         {
+            if (auto set = TryBorrowRTGIAlphaClipDescriptorSet(context, true))
+            {
+                return set;
+            }
+            NORVES_LOG_WARNING("LightingPass", "RTGI の切り抜きに印付きの記述子を用意できないため、1024 枠の構成を使います");
+        }
+        return TryBorrowRTGIAlphaClipDescriptorSet(context, false);
+    }
+    catch (...)
+    {
+        DisableRTGIAlphaClip("切り抜きの資源を用意できません");
+        return {};
+    }
+
+    RHI::DescriptorSetPtr LightingPass::TryBorrowRTGIAlphaClipDescriptorSet(ViewRenderContext& context,
+                                                                           bool bUpdateAfterBind)
+    try
+    {
+        const auto fail = [this, bUpdateAfterBind](const char* reason) -> RHI::DescriptorSetPtr
+        {
+            if (!bUpdateAfterBind)
+            {
+                DisableRTGIAlphaClip(reason);
+            }
+            return {};
+        };
+        if (!m_RTGIAlphaComputePipeline || m_bRTGIAlphaUpdateAfterBind != bUpdateAfterBind)
+        {
+            RHI::DescriptorSetDesc descriptorSetDesc = CreateRTGIComputeDescriptorSetDesc(true, bUpdateAfterBind);
             RHI::DescriptorSetLayoutPtr layout =
                 context.Device->GetOrCreateDescriptorSetLayout(descriptorSetDesc);
             if (!layout)
             {
                 return fail("配列を含む記述子セットのレイアウトを作成できません");
             }
-            RHI::ShaderPtr shader = context.ShaderMgr->LoadShader(
-                "RTGI/DiffuseIndirectAlphaClip.comp", RHI::ShaderStage::Compute);
+            const char* shaderPath = bUpdateAfterBind
+                ? "RTGI/DiffuseIndirectAlphaClipUpdateAfterBind.comp"
+                : "RTGI/DiffuseIndirectAlphaClip.comp";
+            RHI::ShaderPtr shader = context.ShaderMgr->LoadShader(shaderPath, RHI::ShaderStage::Compute);
             if (!shader)
             {
                 return fail("切り抜きのシェーダーを読み込めません");
@@ -3131,13 +3161,15 @@ namespace NorvesLib::Core::Rendering
             m_RTGIAlphaComputeShader = std::move(shader);
             m_RTGIAlphaComputePipeline = std::move(pipeline);
             m_RTGIAlphaComputeDescriptorSetLayout = std::move(layout);
+            m_RTGIAlphaComputeDescriptorSetDesc = std::move(descriptorSetDesc);
+            m_bRTGIAlphaUpdateAfterBind = bUpdateAfterBind;
             m_RTGIAlphaMaterialSampler = std::move(sampler);
             m_RTGIAlphaWhiteTexture = std::move(whiteTexture);
         }
 
         // レイアウトは使い回し、セットは提出の完了までフレームの持ち主から借りる。
         RHI::DescriptorSetPtr descriptorSet =
-            BorrowDescriptorSet(context, m_RTGIAlphaComputeDescriptorSetLayout, descriptorSetDesc);
+            BorrowDescriptorSet(context, m_RTGIAlphaComputeDescriptorSetLayout, m_RTGIAlphaComputeDescriptorSetDesc);
         if (!descriptorSet)
         {
             return fail("切り抜きの記述子セットを借りられません");
@@ -3146,7 +3178,10 @@ namespace NorvesLib::Core::Rendering
     }
     catch (...)
     {
-        DisableRTGIAlphaClip("切り抜きの資源を用意できません");
+        if (!bUpdateAfterBind)
+        {
+            DisableRTGIAlphaClip("切り抜きの資源を用意できません");
+        }
         return {};
     }
 
@@ -3628,8 +3663,11 @@ namespace NorvesLib::Core::Rendering
         };
         if (bUseAlphaClip)
         {
+            const uint32_t capacity = m_bRTGIAlphaUpdateAfterBind
+                ? RayTracingAlphaTextureUpdateAfterBindCapacity
+                : RayTracingAlphaTextureFallbackCapacity;
             RayTracingAlphaTextureTable alphaTextures;
-            alphaTextures.Reset(m_RTGIAlphaWhiteTexture);
+            alphaTextures.Reset(m_RTGIAlphaWhiteTexture, capacity);
             if (!buildInstances(&alphaTextures))
             {
                 return fail();
@@ -3638,7 +3676,7 @@ namespace NorvesLib::Core::Rendering
             // セットごとに束縛を持ち、行の番号に対応する今のテクスチャを使う。
             RayTracingAlphaTextureBindings alphaBindings;
             if (!alphaBindings.Bind(computeDescriptorSet, RTGI_ALPHA_TEXTURE_BINDING, alphaTextures,
-                                    m_RTGIAlphaMaterialSampler))
+                                    m_RTGIAlphaMaterialSampler, capacity, m_bRTGIAlphaUpdateAfterBind))
             {
                 DisableRTGIAlphaClip("切り抜きテクスチャの配列を束縛できません");
                 computeDescriptorSet.reset();

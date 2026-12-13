@@ -10,6 +10,7 @@
 #include "Rendering/RTGIContract.h"
 #include "Rendering/SkyAtmosphere.h"
 #include "Rendering/VirtualShadowMapSample.h"
+#include "RHI/IDescriptorSet.h"
 #include "RHI/RHITypes.h"
 #include "Container/Containers.h"
 #include "Container/PointerTypes.h"
@@ -391,6 +392,7 @@ namespace NorvesLib::Core::Rendering
                                bool bRegisterLegacyOutputs);
         bool EnsureRTGIComputePipeline(ViewRenderContext& context);
         RHI::DescriptorSetPtr BorrowRTGIAlphaClipDescriptorSet(ViewRenderContext& context);
+        RHI::DescriptorSetPtr TryBorrowRTGIAlphaClipDescriptorSet(ViewRenderContext& context, bool bUpdateAfterBind);
         void DisableRTGIAlphaClip(const char* reason);
         bool EnsureRTGIDenoiserResources(ViewRenderContext& context,
                                           uint32_t width,
@@ -485,6 +487,8 @@ namespace NorvesLib::Core::Rendering
         RHI::ShaderPtr m_RTGIAlphaComputeShader;
         RHI::PipelinePtr m_RTGIAlphaComputePipeline;
         RHI::DescriptorSetLayoutPtr m_RTGIAlphaComputeDescriptorSetLayout;
+        RHI::DescriptorSetDesc m_RTGIAlphaComputeDescriptorSetDesc;
+        bool m_bRTGIAlphaUpdateAfterBind = false;
         bool m_bRTGIAlphaClipUnavailable = false;
         RHI::TexturePtr m_RTGIAlphaWhiteTexture;
         RHI::SamplerPtr m_RTGIAlphaMaterialSampler;
