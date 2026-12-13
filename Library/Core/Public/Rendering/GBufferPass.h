@@ -356,6 +356,8 @@ namespace NorvesLib::Core::Rendering
             RHI::ShaderPtr Vertex;
             RHI::ShaderPtr Fragment;
             RHI::ShaderPtr SkinnedVertex;
+            RHI::ShaderPtr ExtraVertex;
+            RHI::ShaderPtr SkinnedExtraVertex;
             bool bValid = false;
         };
         GBufferPipelineTable m_Pipelines;

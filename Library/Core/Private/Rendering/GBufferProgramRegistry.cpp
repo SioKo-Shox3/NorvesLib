@@ -43,7 +43,7 @@ namespace NorvesLib::Core::Rendering
                          IsSkinnedGhostOpacity(opacity);
         key.Polygon = bWireframe ? RHI::PolygonMode::Line : RHI::PolygonMode::Fill;
         key.bSkinned = bSkinned;
-        key.bVertexExtra = bVertexExtra && key.Program == kStandardGBufferProgramId;
+        key.bVertexExtra = bVertexExtra;
         return key;
     }
 
