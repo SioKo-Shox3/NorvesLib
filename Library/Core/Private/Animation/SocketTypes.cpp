@@ -300,13 +300,10 @@ namespace NorvesLib::Core::Animation
         if (!Detail::TryInverseMatrix(matrix(grip), inverse))
             return false;
         const auto world = inverse * matrix(profile) * matrix(socket);
-        auto rotation = world;
-        const float scale[] = {socket.scale.x, socket.scale.y, socket.scale.z};
-        for (size_t c = 0; c < 3; ++c)
-            for (size_t r = 0; r < 3; ++r)
-                rotation.m[r][c] /= scale[c];
-        rotation.m30 = rotation.m31 = rotation.m32 = 0;
-        auto q = Math::QuaternionUtils::Normalize(Math::QuaternionUtils::FromRotationMatrix(rotation));
+        // ソケットの非一様な拡縮と装着物の回転を合成すると、行列にせん断が入ることがある。
+        // 位置は行列積から取り、向きはグリップの逆回転を含めて四元数の積で求める。
+        const auto q = Math::QuaternionUtils::Normalize(
+            socket.rotation * profile.rotation * Math::QuaternionUtils::Conjugate(grip.rotation));
         const Math::Transform result(world.GetTranslationRow(), q, socket.scale);
         if (!Finite(result))
             return false;
@@ -364,13 +361,10 @@ namespace NorvesLib::Core::Animation
         const auto local =
             Math::MatrixUtils::CreateWorldRowVector(offset.position, offset.rotation, Math::Vector3::One) * joint;
         const auto world = local * Math::MatrixUtils::CreateWorldRowVector(owner.position, owner.rotation, owner.scale);
-        auto rotation = world;
-        const float scales[] = {owner.scale.x, owner.scale.y, owner.scale.z};
-        for (size_t c = 0; c < 3; ++c)
-            for (size_t r = 0; r < 3; ++r)
-                rotation.m[r][c] /= scales[c];
-        rotation.m30 = rotation.m31 = rotation.m32 = 0;
-        const auto q = Math::QuaternionUtils::FromRotationMatrix(rotation);
+        // 所有者の非一様な拡縮で行列積にせん断が入ることがあるため、回転は四元数で合成する。
+        // 関節の行ベクトル用行列の左上 3×3 は回転行列の転置なので、取り出した四元数の共役を使う。
+        const auto jointRotation = Math::QuaternionUtils::Conjugate(Math::QuaternionUtils::FromRotationMatrix(joint));
+        const auto q = owner.rotation * jointRotation * offset.rotation;
         const double length = std::hypot(std::hypot(double(q.x), q.y), std::hypot(double(q.z), q.w));
         if (!std::isfinite(length) || length < 1e-12)
             return false;
