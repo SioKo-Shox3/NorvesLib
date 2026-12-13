@@ -171,6 +171,12 @@ namespace NorvesLib::Core
         EScriptRuntimeResult SetMaxCoroutines(uint32_t count);
         bool IsInitialized() const;
         const ScriptRuntimeDiagnostics& GetDiagnostics() const;
+        /// 共有キャッシュが保持するモジュール数を返す。未初期化なら 0。
+        uint32_t GetSharedModuleCount() const;
+        /// 初期化以降にモジュールの作成を試みた回数を返す。ビルド失敗も含む。未初期化なら 0。
+        uint64_t GetModuleBuildCount() const;
+        /// 初期化以降に公開済みのモジュールを取得できた回数を返す。未初期化なら 0。
+        uint64_t GetModuleShareHitCount() const;
         /// 最後に記録したコンパイル・登録の診断の通し番号（0 は未記録）。増えたかで新しい診断を知る
         uint64_t GetLatestDiagnosticSerial() const;
         /// 輪に残っている診断の件数（最大 64）
