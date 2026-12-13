@@ -15885,3 +15885,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 知覚のスモークの場面（`--ai-perception-smoke`）で知覚の描画を出し、知覚者と対象の間に壁があるとき視線の線が「遮られた」色になること。体のコライダーを子 Entity に 5 個以上持つ知覚者でも同じになること。
 - Notes: 対象の体が除外枠に入らず壁より手前にある場合も、壁がレイの届く範囲（可視点の少し手前まで）にあれば `Blocked` になる（前は対象に先に当たれば `Clear`）。1 つの組だけで予算を超える場合に警告つきで単独で評価する既存の例外はそのまま。
 - U15 ShaderSourceExpander の読み込み・include の解析・展開を ShaderReloadSet の実装と共有し、写しを消す: 着地(直し 0 回)
+
+- G19-GR106-SHADER-BUNDLE 要起票: ソースだけを置き、`--shader-bundle-required` を指定して `GrassGenerateGpu::Initialize(device)` または `GrassDrawGpu::Initialize(device)` を直接呼ぶと、専用の ShaderManager に必須指定が届かず、ソースから変換します。通常の描画経路では設定済みの ShaderManager を使います（`GrassPass.cpp:33–41,119–132,331–344,562–563`）。
+- G19-GR106-SHADER-BUNDLE 要起票: シェーダーのルート内の `fullscreen.vert` を絶対パスで `LoadShader` に渡して記録すると、`--check-recorded` がその絶対パスを不正として拒否します（`ShaderManager.h:88–89`、`ShaderManager.cpp:347–351`、`ShaderBakeCli.cpp:145–153,197–206`）。
+- G19-GR106-SHADER-BUNDLE 要起票: シェーダーのソースのみを配置し `--shader-bundle-required` を指定した状態で `GrassGenerateGpu::Initialize(device)` または `GrassDrawGpu::Initialize(device)`（`Library/Core/Private/Rendering/GrassPass.cpp:33-42,119-133,331-345`）を直接呼び出すと、ローカルに生成した `ShaderManager` に `SetLoadOptions` が渡されず必須指定やマニフェスト記録が効かずにソースからのコンパイルへ進む（通常の `GrassPass::Initialize` 経路では設定済みの `context.ShaderMgr` を使用）。
