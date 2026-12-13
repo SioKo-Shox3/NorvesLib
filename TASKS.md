@@ -8703,11 +8703,10 @@
 - after: G16-GR75-AMBIENCE, G16-GR75-FOOTSTEPS, G16-GR75-EVENTS, G4-GR05-COMPONENT-CASES, G3-GR11-FOOT-CONTACT-SOURCE, G5-GR38-HEIGHTFIELD-QUERY, G5-GR38-PHYSICS-HEIGHTFIELD, G5-GR42-GRASS-FIELD-CORE, G5-GR42-GRASS-FIELD-ASSET, G5-GR46-WIND-FIELD, G5-GR46-VERTEX-ANIM, G7-GR49-ENV-PARAMS, G7-GR49-ENV-SYSTEM, G7-GR49-ENV-INTERFACES, G7-GR53-WET-MODEL, G7-GR53-WET-WRITERS
 - gr: GR75
 - needs-gr: GR05, GR11, GR38, GR42, GR46, GR49, GR53
-- done-when: (1) Game の側(`Game/Gameplay/Audio/`): `AmbienceEnvironmentSource`(G7 の `EnvironmentState` の雨量・濡れ・雲量・霧・時刻と、GR46 の `EvaluateWind` をリスナーの位置で引いた風、草の密度は GR42 の草の場の `Sample(x,z)` を四足の足元で引く。樹冠の密度(GR56)と水たまり(GR59)は無いので 0 と無しのまま)、`TerrainSurfaceQuery`(`ISurfaceQuery` の実装。GR38 の `TerrainSystem::SampleGround(x,z)` の SurfaceId を地表の名前へ写し、濡れは `EnvironmentState` から)、`DogFootstepDriver`(四足の `AnimatorComponent::OnEvent` の `Foot.<脚>.Down`(GR11)を `FootfallEvent` にする。接地の印の無いクリップは移動の速さと歩様の歩幅(GR05 の `StrideLength`)で `FootfallPhaseAccumulator`。GaitId は Animator のパラメータ `GaitId`)。四足のいる GameMode でだけ作る。(2) 既定のデータ: `Assets/Audio/Ambience/Default.ambience.json`(雨の弱・強・風・草擦れの層)、`Assets/Audio/Footsteps.json`(grass・dirt・rock・default × 乾き・濡れ、水しぶき)、`Assets/Audio/Events.json`(衝突と戦闘のイベントの名前の枠)。仮の音は G8 の `Scripts/GenerateProvisionalAudio.py` に足して作り(風のループ・雨の強弱・地表ごとの足音・水しぶき・衝突の打音。合成・mono・小さく)、`Assets/Audio/Provisional/` に置いてバンクの source_ref に「仮・合成」と書く。cook の経路は G8 の既定のバンクと同じ。(3) 試験 `AudioGameDriverTest`(`PhysicsDynamicsTest` の束の MEMBER。Game の新しいソースを束の SOURCES に足す): 実の入力の型へ差し替えても `AudioAmbienceTest`・`AudioFootstepTest` は無変更で通る、`Foot.*.Down` の印のあるクリップを再生したときの発火数と、同じ長さの位相の累積の発火数の差が ±1 以内、`EnvironmentState` の雨量を変えると次の Update の Rain の入力が変わる。既存の試験(`PhysicsFixedStepPipelineTest` を含む)と M9 の契約が通る。
-- verify: `cmake --build build --config Debug --target Game AudioBackendLifetimeTest PhysicsDynamicsTest -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(AudioGameDriverTest|AudioAmbienceTest|AudioFootstepTest|AudioEventBindingTest|AudioImpactBindingTest|AudioPlaybackTest|AudioBackendLifetimeTest|AudioModuleRegistryTest|PhysicsDynamicsTest|PhysicsFixedStepPipelineTest)$" --no-tests=error --output-on-failure --timeout 300`
-- verify: `powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/Test-M9World.ps1 -ContractOnly`
-- paths: Game/Gameplay/Audio, Game/GameApplicationHandler.cpp, Assets/Audio, Scripts/GenerateProvisionalAudio.py, Test/Modules/Physics/AudioGameDriverTest.cpp, Test/Modules/Physics/CMakeLists.txt, Docs/Architecture/AudioFlow.md, Docs/AudioValidation/GR75Acceptance.md, Docs/Testing.md, TASKS.md, PROGRESS.md
+- done-when: (1) Game の側(`Game/Gameplay/Audio/`)に次の 3 つを置き、四足のいる GameMode でだけ作る。`AmbienceEnvironmentSource` は、気象が有効なときだけ G7 の `EnvironmentState` の雨量・濡れ・雲量・霧・時刻を渡す。風は GR46 の `EvaluateWind` をリスナーの位置で評価する。気象が有効なら解決した風を、無効なら `RenderingCoordinator::GetWindParameters()` の場面の風を使う。草の密度は GR42 の草の場の `Sample(x,z)` を四足の足元で引き、気象の有無に依らず渡す。樹冠の密度(GR56)は 0、水たまり(GR59)は無しのまま。`TerrainSurfaceQuery`(`ISurfaceQuery` の実装)は、草の密度が閾値以上なら grass を返す。それ以外は GR38 の `TerrainSystem::SampleGround(x,z)` の `SurfaceId` の層を、TerrainComponent の層の表で結んだ表面名へ写す。結んでいない高さ場では仮の対応表を使う。濡れは `EnvironmentState` から取る。`QuadrupedFootstepComponent` は、`AnimatorComponent::OnEvent` の `Foot.<脚>.Down`(GR11)を `FootfallEvent` にする。接地の印で接地を送れるクリップ(印を持ち、重みが印の最低重み以上)が 1 本も無い間だけ、移動の速さと歩様の歩幅(GR05 の `StrideLength`)で `FootfallPhaseAccumulator` を進め、同じ脚を二重に送らない。印の有無は、グラフの差し替えとクリップのメタデータの版の変化で判定し直す。GaitId は Animator のパラメータ `GaitId` から取る。(2) 既定のデータとして `Assets/Audio/Ambience/Default.ambience.json`(雨の弱・強・風・草擦れの層)、`Assets/Audio/Footsteps.json`(grass・dirt・rock・default × 乾き・濡れ、水しぶき)、`Assets/Audio/Events.json`(衝突と戦闘のイベントの名前の枠)を置く。仮の音は `Scripts/GenerateProvisionalAudio.py` で作る(合成・モノラル・小さいファイル)。置き場は `Assets/Audio/Provisional/` で、バンクの source_ref に「仮・合成」と書く。cook の経路は G8 の既定のバンクと同じにする。Debug の Game のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Game/Gameplay/Audio, Game/GameApplicationHandler.cpp, Game/GameApplicationHandler.h, Game/Gameplay/Locomotion/QuadrupedLocomotionComponent.h, Library/Core/Public/Scene/TerrainSurfaceProvider.h, Library/Core/Private/Scene/TerrainSurfaceProvider.cpp, Library/Modules/Audio/Public/Audio/AmbienceMixer.h, Library/Modules/Audio/Public/Audio/IAudioModule.h, Library/Modules/Audio/Private/Audio/AmbienceDefinition.cpp, Library/Modules/Audio/Private/Audio/AudioServiceModule.cpp, Assets/Audio, Scripts/GenerateProvisionalAudio.py, Docs/Architecture/AudioFlow.md, Docs/AudioValidation/GR75Acceptance.md, TASKS.md, PROGRESS.md
+- effort: xhigh
 - notes: 段階をまたぐ注意 4405・4486 行のとおり、風は G7-S1 で決めた GR46 の CPU の評価関数(G5-GR46-WIND-FIELD の `Library/Core/Public/Rendering/Wind.h` の `EvaluateWind`)を呼び、`WindField::SampleWind` は使わない。気象の正本は G7-GR49-ENV-SYSTEM の `Library/Core/Public/Environment/EnvironmentState.h`、濡れは G7 の GR53。地表は G5-GR38-HEIGHTFIELD-QUERY の `TerrainSystem::SampleGround` の `GroundSample.SurfaceId`(層 → 表面の名前の表は地形の材質の記述)、草は G5-GR42-GRASS-FIELD-CORE の `Sample(x,z)` の `GrassSample.Density`、接地は G3-GR11-FOOT-CONTACT-SOURCE の `Foot.<LF|RF|LH|RH>.Down`、Animator の出来事は `AnimatorComponent::OnEvent`(`AnimatorComponent.h:61`)。G13 の GR115(表面の照会 `SceneQuery::QuerySurface`。`G13-GR115-*`)は多くの前提を待つので、ここでは `ISurfaceQuery` に GR38 だけを包ませ、GR115 の照会への差し替えは G16-GR73-ACOUSTICS-AI-WIRE で行う(seam の型は変えない)。特定の場面には付けず、Component とデータの受け口だけを作る。`Game/GameApplicationHandler.cpp` は共有のファイルなので差分を小さくし、起動の流れと各シーンの見た目を変えない(音だけ)。試験を足す前に `Docs/Testing.md` の 3 点を書く。起動しての確かめは G16-GR75-AMBIENCE-CHECK。
 
 ## G16-AUDIO-SMOKE-MODES: 音の起動の確かめに使う Game の `--audio-smoke` のモード(定位・ストリーム・環境音)と台本のモードを足す(この項目では起動しない)
@@ -9561,29 +9560,9 @@
 - status: todo
 - after: G19-GR118-FATAL-ERROR, G15-GR119-PAUSE-GATE
 - gr: GR122
-- done-when: (1) `Library/Modules/Store`(新規。`Library/Modules/Audio/CMakeLists.txt` の構成に倣う)に、次を置く。
-  - `Public/Store/IStoreService.h`: Initialize・Shutdown・Tick・`UnlockAchievement(internalId)`・`SetStat(id, value)`・`StoreStats()`・`IsOverlayActive()`・`GetLanguage()`・オーバーレイの開閉の MulticastDelegate。
-  - `Private/Store/StoreDomain`: 同じ実績を二度解除しない。`StoreStats` の要求を Tick で 1 回にまとめる。初期化前の呼び出しは InvalidState を返す。
-  - `NullStoreBackend`: 副作用なしで成功を返す。
-  - 静的ライブラリ 2 つ: `NorvesStoreDomain`(Core にだけリンク)と `NorvesModule_Store`。`Library/CMakeLists.txt` に add_subdirectory する。
-  - `NorvesStoreDomain` がストアの SDK にリンク・include しないことを、`Library/Modules/Store/CMakeLists.txt` の構成時の検査で止める(違反は `message(FATAL_ERROR)`。試験としては作らない)。検査するのは次の 4 つに限る。
-    (a) `LINK_LIBRARIES`・`INTERFACE_LINK_LIBRARIES` に `Core` 以外がある。
-    (b) `LINK_OPTIONS`・`LINK_DIRECTORIES`(`INTERFACE_` 付きを含む)に値がある。
-    (c) `INCLUDE_DIRECTORIES`(`INTERFACE_` 付きを含む)に Store の `Public`・`Private` 以外がある。
-    (d) `SOURCES` と、そこから include でたどれる Store の `Public`・`Private` の下のヘッダーに、次のどれかがある: パスのどこかの段の名前が steam・eos・galaxy に当たる include、マクロで書いた include、`#pragma comment(lib)`。
-    include の探し方: 引用符の include は、読み込み元のファイルのディレクトリ → `Public` → `Private` の順に探す。山括弧の include は `Public` → `Private` の順に探す。
-    範囲外とするもの: Store の外のヘッダー(Core が伝える検索先から届くもの)、コンパイルオプション(`/I`・`/FI` など)、全体のフラグ、ジェネレータ式による迂回。この検査は依存をうっかり足すのを止めるためのもので、わざと迂回されるのは防がない。
-  (2) 実績の対応表 `Assets/Data/Store/achievements.json`(内部の ID → ストアの API の名前。最初は空の列)を読み、重複の ID・空の名前を拒否してログに出す。
-  (3) 起動の前の確かめ:
-  - `BootConfig`(`Library/Core/Public/Boot/BootConfig.h`)に `PreflightCheck`(関数のポインタ。戻り値は Continue・ExitSuccess・Fail(理由の文))を足す。
-  - `AppLauncher::RunApplication` の `InitializePlatform` の後・`processor.Initialize` の前で呼ぶ。Fail なら `Platform::ShowFatalErrorDialog` を出して終了コード 1、ExitSuccess なら終了コード 0 で終わる。どちらも初期化へ進まない。
-  - 純関数 `Store::DecidePreflight(bRestartRequested, bInitSucceeded, bSkipRequested, bDevelopmentBuild)` を置く。開発用の引数 `--no-store`(Debug と RelWithDebInfo だけで効く)で確かめを飛ばす。Null の確かめは常に Continue。
-  - `Game/Boot/GameBoot.cpp` で `config.PreflightCheck` に結線する。
-  (4) Game に組み込む:
-  - Audio と同じ明示の登録で Store のモジュールを入れる(`Game/GameApplicationHandler.cpp`。終了は `ShutdownModulesPreDeviceTeardown` の中で、登録の逆順に行う)。
-  - オーバーレイが開いている間は `SimulationPauseState` に Dialog の理由を積み、閉じたら外す。
-  - `Game/CMakeLists.txt` の `NorvesGameSources` に `NorvesModule_Store` をリンクし、`NORVES_GAME_STORE` を付ける(`NORVES_GAME_AUDIO` と同じ形)。
-  (5) Game が Debug でビルドできる。試験は作らない・回さない。
+- done-when: 次の 2 つだけを満たす。
+  1. `Library/Modules/Store/CMakeLists.txt` の `NorvesStoreDomain` の依存の検査（元の完了条件 (1)(d)）で、include のパスの取り出し・ヘッダーの探索・検査済みのパスの照合を、元の大文字と小文字のまま行う。小文字にした写しは、SDK の名前（steam・eos・galaxy）の判定と `#pragma comment(lib)` の判定にだけ使う。これで、大文字と小文字を区別するファイルシステムでも、SOURCES に無い大文字を含むヘッダー（例: `Private/Store/StoreOverlayPauseLink.h`）へ include でたどり、中の include を検査できる。マクロで書いた include の検出は、大文字の識別子でも働く。
+  2. `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で通る。試験は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Modules/Store, Library/CMakeLists.txt, Library/Core/Public/Boot/BootConfig.h, Library/Core/Private/Boot/AppLauncher.cpp, Game/CMakeLists.txt, Game/Boot/GameBoot.cpp, Game/GameApplicationHandler.cpp, Game/GameApplicationHandler.h, Assets/Data/Store/achievements.json, TASKS.md, PROGRESS.md
 - notes: 設計はロードマップ 3899〜3927 行（頒布先に依らないもの 1〜3 と、Steam を選んだときだけのもの 4〜9）、受け入れ確認 4096〜4098 行。今のコードで確かめた事実: `Library/Modules/` は Audio・Dummy・Gameplay・ImGui・Physics で、Steam の SDK・コード・依存は無い（ロードマップ 3899 行）。境界（人の判断の範囲。作らない）: Steamworks の SDK の入手（外部のダウンロードとパートナーのアカウント）、App ID と `steam_appid.txt`、Steam の実装（`NorvesStoreBackend_Steam`・`NORVES_ENABLE_STEAM`・`NORVES_STEAMWORKS_SDK_DIR`・`SteamAPI_RestartAppIfNecessary`/`Init`/`RunCallbacks`・Steam Input・オーバーレイの実機の共存）、Steam Auto-Cloud の設定（Steamworks の側の設定）、ストアへの提出と申告。頒布先が決まって人が SDK を入れたら、この項目の `IStoreService` の背後に実装を 1 つ足し、`PreflightCheck` に再起動と初期化をつなぐだけで済む形にしておく。クラウドのセーブは G8-S11 の保存先（`%LOCALAPPDATA%/NorvesLib/<appName>/`、G8-GR76-SAVE-STORAGE）を 1 つの根にし、版の番号つき・原子的な置き換えの形（G8 が作る）なので、ファイル単位の後勝ちで壊れない（ロードマップ 3921 行）。選定課題 G15-S13（Steam Input を使わず XInput で受ける。G15-GR121-GLYPHS-PROMPT の notes）に合わせ、入力はこの項目で扱わない。決定: オーバーレイのポーズは G15 の Menu でなく Dialog の理由に積む。理由: Menu は UI の画面の積みが集約して 1 回だけ積む約束（G15-GR68-UI-INTERACT）で、別の持ち主が積むと数え方が崩れる。`--no-steam` の代わりに頒布先に依らない名前 `--no-store` にした。試験を足す理由: 反証する契約は「Null は副作用なしで成功する」「起動の前の確かめの失敗で初期化に進まない」。破れるとストア無しのビルドで実績の呼び出しが落ちる・失敗したまま起動するが、Steam の無い開発では出ず黙って起きる。危険地帯: BootConfig・AppLauncher（起動の流れ）と新しいモジュールの Public API なので評価者を通す。共有のファイル（`GameApplicationHandler.cpp`・`Test/Core/Engine/CMakeLists.txt`）は差分を小さくする。
@@ -9736,7 +9715,7 @@
 - notes: ロードマップ 3399〜3401 行（固定ステップの (a)(b) と並列化後の検証）と 3450〜3453 行。ロードマップの「時間源は steady_clock を直に読む 1 か所」は古い: G4 の `G4-GR02-FIXED-FRAME-CLOCK` が `FixedFrameClock`（`Library/Core/Public/Engine/DeterministicCapture.h`）と `--fixed-frame-dt=` を入れ、口は `AcquireFrameDeltaNanoseconds` の 1 つになった。ここは再生の源を足すだけで、新しい `--fixed-frame-time` を作らない。録画のファイルと UI は `G18-GR99-INPUT-REPLAY` が持ち、ここは口と契約だけ。フォーカス復帰・最小化・ロード直後の正当な取りこぼしと性能による取りこぼしの区別は G19 の GR118（ResetFrameClock）で行う。`QuadrupedLocomotionComponent.cpp:408` が `timing.Advance.DroppedSteps` を読んでいるので `FixedStepFrameTiming` の形は変えない。物理の接触の解決が内部のコンテナの順序に依存していないかは未確認（ハッシュの比較で露見させる。一致しなければ原因を PROGRESS.md に書き、直すのに 1 反復を超えるなら直す項目を足して止まる）。ApplicationProcessor.cpp・試験の束の CMakeLists は共有のファイルなので差分を小さくする。試験を足す理由: 取りこぼしは黙って起き（ログも統計も無い）、決定論の崩れは絵で気づけない。
 
 ## G18-GR101-CHANGE-DETECT: 書き込みの落ち着きを待つファイル変更の監視と、シェーダーの include の依存から再コンパイルの対象を求める部品を足し、ReloadAll のコンパイラの選び方を直す
-- status: todo
+- status: done
 - gr: GR101
 - done-when: (1) `Library/Core/Public/Asset/FileChangeWatcher.h`(実装は `Library/Core/Private/Asset/FileChangeWatcher.cpp`)を足す。
   - GameThread で複数のパス(ファイル、またはディレクトリと拡張子の絞り込み)を 0.25 秒ごと(仮)に見る。大きさと内容のハッシュが連続 2 回のポーリングで変わらないときだけ、1 回通知する。書き込みの途中では通知しない。
@@ -9774,19 +9753,20 @@
   - `LoadShader` は、バンドル(ソースを読まない)→ ディスクのキャッシュ → 実行時の変換 の順に引く。
   - バンドルは `RuntimePaths::GetShaderRoot()` の下の `shaders.nvspv`。
   - バンドルに無いものは変換へ落とす。`--shader-bundle-required` のときは失敗にする。
-  - `LoadShader` の戻り値と失敗のログは変えない。`RenderingCoordinator.cpp`・`ApplicationProcessor.cpp` は、引数を受け渡すだけの小さな差分にする。
+  - `SetShaderDirectory` でディレクトリを替えたら、末尾の区切りを `Initialize` と同じ規則でそろえる。初期化済みなら、メモリのキャッシュを消す。`BundlePath` を明示していなければ、前のバンドルを手放して新しいディレクトリの `shaders.nvspv` を探し直す(必須の指定で見つからないときは、初期化時と同じエラーログを出す)。前のディレクトリのバンドルの SPIR-V を返さない。
+  - `LoadShader` の戻り値と失敗のログは変えない。英語の失敗ログは変更前の文言のまま残し、訳さない。`RenderingCoordinator.cpp`・`ApplicationProcessor.cpp` は、引数を受け渡すだけの小さな差分にする。
   (5) 開発ビルドのログ:
   - `LoadShader` が `SHADER_LOAD stage=shader_compile|shader_cache_hit|shader_bundle_hit file=... ms=... bytes=...` を 1 行出す。
-  - `--record-shader-manifest=<path>` を付けると、その起動で読んだ (file, stage, entry) を JSON に書く。
+  - `--record-shader-manifest=<path>` を付けると、その起動で読んだ (file, stage, entry) を JSON に書く。受け付ける path は拡張子が `.json` のもの(大文字と小文字は区別しない)だけで、それ以外は警告して指定を無視する。
   (6) `AssetCook --bake-shaders --manifest Assets/Shaders/shaders.manifest.json --shader-dir Assets/Shaders --out <path>/shaders.nvspv` を作る。
   - 一覧({file, stage, entry} の配列。RT・PT のステージは拡張子から決まらないので一覧を正とする)から決定的に焼く(同じ入力から同じバイト)。
-  - 横に `shaders.nvspv.json`(環境変数 `VULKAN_SDK` の版と指紋)を出す。ランタイムは指紋の不一致を警告する。
+  - 横に `shaders.nvspv.json` を出し、Vulkan SDK の版の番号と指紋を書く。`vulkan_sdk` は、環境変数 `VULKAN_SDK` の末尾のディレクトリ名が数字とドットだけならその値、そうでなければビルド時の Vulkan ヘッダの版(`VK_HEADER_VERSION_COMPLETE` の `major.minor.patch`)にする。ランタイムは指紋の不一致を警告する。
   - `.slang` は、Slang SDK の無い環境では飛ばして警告する。
   - `--check-coverage` は、`Assets/Shaders` の下の全シェーダー(include だけの `.glsl` と除外の一覧は除く)が一覧に 1 回以上あることを確かめる。
-  - `--check-recorded <dir>` は、`--record-shader-manifest` の記録が全部一覧にあることを確かめる。
+  - `--check-recorded <dir>` は、`<dir>` 直下の拡張子が `.json` のファイル(大文字と小文字は区別しない)をすべて読み、`--record-shader-manifest` の記録が全部一覧にあることを確かめる。
   - どちらも、欠けがあれば 0 以外で終わる。
   (7) Debug で AssetCook と Game がビルドできる。
-  - 実装の反復で、ビルドした AssetCook で一覧を焼き、`--check-coverage` が 0 で終わること・2 回焼いて同じバイトになることを 1 回確かめる。
+  - 実装の反復で、ビルドした AssetCook を使って次を 1 回ずつ確かめる: 一覧を焼くこと、`--check-coverage` が 0 で終わること、2 回焼いて同じバイトになること、`shaders.nvspv.json` の `vulkan_sdk` が版の番号であること、build の下の一時ディレクトリで一覧に無い項目を持つ `rt.JSON` に対して `--check-recorded` が 0 以外で終わること。
   - 使ったコマンドと結果を PROGRESS.md に書く(CPU だけ。Game は起動しない)。
   - 試験は作らない・回さない(`ShaderBinaryCacheTest`・`ShaderBakeSmoke` は作らない)。
 - verify: `cmake --build build --config Debug --target AssetCook Game -- /m:1`
@@ -10041,10 +10021,10 @@
 - status: todo
 - after: G18-GR101-CHANGE-DETECT
 - gr: GR99
-- done-when: (1) `Library/Core/Public/Debug/TuningRegistry.h`（実装は `Private/Debug/`）: 各システムが起動時に `group.Float(名前, &設定の構造体のメンバ, 最小, 最大, 単位)`・`Int`・`Bool`・`Vector3`・`Color` で登録する（値は借用のポインタ。登録した側が寿命の間に解除する）。範囲の外の値は丸めてログに出す。(2) 保存は `Assets/Tuning/<group>.tuning.json`（`{"version": 1, "values": {...}}`。`Library/Core/Public/Text` の JsonWriter・JsonDocument）。登録したときに在ればそれを読み、ImGui の保存で一時ファイル → 置き換えで書く（`PathTracingExrOutput.cpp` と同じ手順）。知らないキーは消さずに残し、version が違えば警告して読める値だけ読む。手で書き換えたファイルは `FileChangeWatcher` で 0.5 秒以内に反映する（開発ビルドだけ）。シーンの保存（SceneSerializer の PROPERTY）には載せない。(3) `Game/Debug/TuningImGuiView`（`NORVES_ENABLE_IMGUI` で囲む）: 登録からグループごとにスライダー・チェックを自動で作り、既定へ戻す・保存・再読込のボタンを持つ。(4) 最初の利用者: Rendering3DTest の太陽（`SkySunControl`・`DirectionalLightEditSubRoutine` が今は起動のたびに初期値へ戻す値）と露出を group `sun`・`exposure` で登録する。`Assets/Tuning/` に JSON を置かないかぎり起動画面の値は変わらない。(5) 試験（足す前に `Docs/Testing.md` の 3 点を PROGRESS.md に書く）: `LoggerSinkTest` の束へ MEMBER `TuningRegistryTest`（登録 → JSON の読み込み → 範囲の丸め → 保存 → 読み直しで値が一致、知らないキーが残る、version の違いで警告、ファイルの書き換えが反映される、登録の解除の後は書き込まない）。
-- verify: `cmake --build build --config Debug --target LoggerSinkTest Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(TuningRegistryTest|FileChangeWatcherTest|LocomotionProfileReloadTest|JsonUnicodeInputTest)$" --no-tests=error --output-on-failure --timeout 300`
-- paths: Library/Core/Public/Debug/TuningRegistry.h, Library/Core/Private/Debug/TuningRegistry.cpp, Library/Core/CMakeLists.txt, Game/Debug/TuningImGuiView.h, Game/Debug/TuningImGuiView.cpp, Game/GameModes/Rendering3DTest/DirectionalLightEditSubRoutine.cpp, Game/GameModes/Rendering3DTest/DirectionalLightEditSubRoutine.h, Game/GameModes/Rendering3DTest/SkySunControl.h, Game/GameApplicationHandler.cpp, Test/Core/Debug/TuningRegistryTest.cpp, Test/Core/Logging/CMakeLists.txt, Docs/Testing.md, TASKS.md, PROGRESS.md
+- done-when: (1) `Library/Core/Public/Debug/TuningRegistry.h`（実装は `Private/Debug/`）: 各システムが起動時に `group.Float(名前, &設定の構造体のメンバ, 最小, 最大, 単位)`・`Int`・`Bool`・`Vector3`・`Color` で登録する（値は借用のポインタ。登録した側が寿命の間に解除する）。範囲の外の値は、JSON の読み込み・保存・ImGui の直接入力（Ctrl+クリックの数値入力と色の数値入力を含む）のどの経路でも、登録簿の 1 つの丸めの関数で丸めてログに出す（ImGui に先に黙って丸めさせない）。(2) 保存は `Assets/Tuning/<group>.tuning.json`（`{"version": 1, "values": {...}}`。`Library/Core/Public/Text` の JsonWriter・JsonDocument）。登録したときにファイルが在ればそれを読み、ImGui の保存で一時ファイル → 置き換えの手順で書く（`PathTracingExrOutput.cpp` と同じ手順）。知らないキーは消さずに残し、version が違えば警告して読める値だけ読む。手で書き換えたファイルは `FileChangeWatcher` で 0.5 秒以内に反映する（開発ビルドだけ）。ImGui の保存・再読込のどちらの直後でも監視の比較の基準を更新し、直後に手で元へ戻したファイルも 0.5 秒以内に反映する。シーンの保存（SceneSerializer の PROPERTY）には載せない。(3) `Game/Debug/TuningImGuiView`（`NORVES_ENABLE_IMGUI` で囲む）: 登録からグループごとにスライダー・チェックを自動で作り、既定へ戻す・保存・再読込のボタンを持つ。角度の単位は既存の画面と同じ「度」で出す。(4) 最初の利用者: Rendering3DTest の太陽（`SkySunControl`・`DirectionalLightEditSubRoutine` が今は起動のたびに初期値へ戻す値）と露出を group `sun`・`exposure` で登録する。`Assets/Tuning/` に JSON を置かないかぎり起動画面の値は変わらない。(5) Debug の Game のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Debug/TuningRegistry.h, Library/Core/Private/Debug/TuningRegistry.cpp, Library/Core/CMakeLists.txt, Library/Core/Public/Engine/Engine.h, Game/Debug/TuningImGuiView.h, Game/Debug/TuningImGuiView.cpp, Game/GameModes/Rendering3DTest/DirectionalLightEditSubRoutine.cpp, Game/GameModes/Rendering3DTest/DirectionalLightEditSubRoutine.h, Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp, Game/GameModes/Rendering3DTest/SkySunControl.h, Game/GameApplicationHandler.cpp, Game/GameApplicationHandler.h, TASKS.md, PROGRESS.md
+- effort: xhigh
 - notes: ロードマップ 3300 行（1 TuningRegistry）と完了条件 3419 行。選定課題 G18-S4（調整値の置き場）は、Entity の状態でなくゲーム全体の設定として `Assets/Tuning/<group>.tuning.json` に置き、シーンの保存に載せない案を採る（推奨）。出荷では既存の `AssetKind::Raw`（`Library/Core/Public/Asset/AssetManifest.h:21`。AssetCook の raw）で包めるので、新しい AssetKind は使わない（盤面で割り振られた G18 の番号 11 は使わない）。G4 の移動と追従のカメラの JSON（`QuadrupedLocomotionComponent`・`FollowCameraComponent` が `TextAssetReloadTracker` で再読込する）は今の仕組みのまま残し、二重の正本にしない（登録簿へ寄せるかは `G18-GR99-TUNING-GROUPS` で決める）。Component の読み取りのインスペクタ（`RuntimeSchemaProjector::BuildObjectSnapshot`）は任意の第 2 段としてここでは作らない。GR137 の資産の編集（`Game/Bridge/BridgeAssetPropertyEditor`）は資産のプロパティで、この調整値とは別。Release には ImGui が無いので、出荷では JSON のデータとして値を出す。起動画面の見た目を変えない（絶対規則 7）。GameApplicationHandler.cpp は共有のファイルなので差分を小さくする。試験を足す理由: 保存・読み直しの欠けと知らないキーの消失は、次に起動したときに値が戻っていて初めて気づく。
 
 ## G18-GR99-TUNING-GROUPS: 歩様・足 IK・草・天候と時刻・ファーと濡れ・雨・霧の調整値を登録簿へつなぎ、移動の設定・ソケット・姿勢の補正のサイドカーへ書き戻せるようにする
@@ -10496,16 +10476,13 @@
 - after: G18-GR104-SKINNED-BLAS, G5-GR27-MASKED-GBUFFER, G5-GR27-MASKED-SHADOW, G18-GR104-RHI-UAB-ARRAY
 - gr: GR104
 - needs-gr: GR27
-- done-when: (1) DDGI・RTGI・RT の影の rayQuery で、切り抜きの材質をアルファで抜く。Masked の物は別の instance mask(`Assets/Shaders/Common/RayTracingInstanceMask.glsl`)に分ける。光線の mask が Masked を含むときだけ `gl_RayFlagsOpaqueEXT` を外し、候補のループにする。ループでは UV を引き、LOD0 のアルファを GR27 と同じ関数(`Common/AlphaClip.glsl`)とカットオフで判定し、通れば `rayQueryConfirmIntersectionEXT` する。不透明だけの光線と、場面に切り抜きが無いフレームは、今の速い経路と従来の構成のままにする。
-  (2) パストレーサーと RT の影のパイプラインの hit group に any-hit を足す。パストレーサーのインスタンスの表に、カットオフとアルベドのテクスチャの番号を持たせる。
-  (3) 2 つの表を、`DescriptorBinding::bUpdateAfterBind` の印付きの binding に載せる。1 つは RT の影・RTGI・DDGI が共有する切り抜きのテクスチャの表(`RayTracingAlphaClipTable.h`)、もう 1 つはパストレーサーの材質のテクスチャの表。容量は 16384 に広げ、シェーダーの配列の宣言も同じ容量にする。16384 枠と同じレイアウトのほかの記述子が `DeviceCapabilities::DescriptorUpdateAfterBind` の上限に収まらない装置では、16384 より小さい容量へ縮めずに (4) の印の無い構成を使う。表には使う要素だけを書き、毎フレーム全部の要素を書き直さない。フレームごとの記述子はフレームの持ち主から借りる。
-  (4) `DescriptorUpdateAfterBind.bSupported` が偽の装置、上限に収まらない装置、印付きのレイアウト・プール・セットのどれかを用意できないときは、今の容量(切り抜き 1024・パストレーサー 256)の印の無いセットと、それに合うパイプライン・テクスチャの番号で、同じフレームから描く。RT の影・RTGI・DDGI・パストレーサーのどれも、このときに描画や切り抜きを省かない。これらを既知の限界として PROGRESS.md に書く。
-  (5) 開発ビルドの見張り `FrameResourceWriteTracker` が、印付きのセットへの束縛後の同じフレームの書き込みと、書き込み 0 件の `Update()` を誤って報告しない。印の無いセットの見張りは変えない。
-  (6) Masked の材質の無い場面の RT の結果と、印の無い記述子の作り方は変えない。ただし、DDGI のインスタンスの表の C++(112 バイト)とシェーダー(128 バイト)の並びの食い違いを 144 バイトに揃えた直しによる DDGI の変化は除く。この直しを PROGRESS.md に書く。
-  (7) 変えた光線のシェーダーを、通常と sparse の 2 構成で glslc にかけて失敗が 0 件になる。対象は RT の影とパストレーサーの rgen・rchit・rmiss・rahit、RTGI・DDGI の従来と切り抜きの入口の comp。結果は PROGRESS.md に書く。
-  (8) Debug の Game のビルドが通る。試験は作らない・回さない。GPU での確かめ・撮影・golden は `G18-GR104-CHECK` に回す。
+- done-when: (1) `RayTracingAlphaClipTable.h` で、印付きの構成が装置の update-after-bind の上限に収まるかを判定する処理を変える。各パスが作る印付きのパイプラインレイアウトの記述子の記述から、`VulkanDevice.cpp` の `IsWithinDescriptorArrayLimits` と同じ規則(種類ごと・段ごとと、レイアウト全体)で数える。RT の影・RTGI・DDGI・パストレーサーの 4 か所がこの判定を使う。表の容量(16384)と印なしの容量(切り抜き 1024・パストレーサー 256)は変えない。
+  (2) RT の影のパスが、フレームの持ち主の無い文脈(`ViewRenderContext::FrameResources == nullptr`)でも、統合ブランチと同じく不透明な物の影を `TraceRays` まで撃つ。持ち主が無いときだけ、定数・インスタンスの表・記述子セットをパスが専用に作り、パスを手放すまで持つ。持ち主がいるときは今のとおり借りる。
+  (3) PROGRESS.md に次の 2 つを書く。1 つ目は、パストレーサーの材質の表を 16384 枠にしたため、切り抜きの無い場面でも、既定の 4 枠のほかに 252 枚を超える材質のテクスチャを、既定のテクスチャでなく本来のテクスチャで描くようになったこと(以前の完了条件 (6) の例外)。2 つ目は、印付きの 16384 枠も印なしの 1024 枠も装置の上限に収まらない装置では、RT の影・RTGI・DDGI の切り抜きが働かないこと(既知の限界)。
+  (4) Debug の Game のビルドが通る。試験は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Assets/Shaders/RayTracing, Assets/Shaders/PathTracing, Assets/Shaders/RTGI, Assets/Shaders/DDGI, Assets/Shaders/Common/RayTracingInstanceMask.glsl, Assets/Shaders/Common/AlphaClip.glsl, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Library/Core/Public/Rendering/RayTracingSceneSubsystem.h, Library/Core/Private/Rendering/PathTracingPass.inl, Library/Core/Public/Rendering/PathTracingPass.h, Library/Core/Private/Rendering/RayTracingShadowPass.cpp, Library/Core/Public/Rendering/RayTracingShadowPass.h, Library/Core/Private/Rendering/LightingPass.cpp, Library/Core/Public/Rendering/LightingPass.h, Library/Core/Private/Rendering/DDGIProbePass.cpp, Library/Core/Public/Rendering/DDGIProbePass.h, Library/Core/Private/Rendering/RayTracingAlphaClipTable.h, Library/Core/Public/Rendering/FramePacket.h, Library/Core/Public/Rendering/MaterialTypes.h, Library/Core/Public/RHI/FrameResourceWriteTracker.h, Library/Core/Private/RHI/Vulkan/VulkanDescriptorSet.h, Library/Core/Private/RHI/Vulkan/VulkanDescriptorSet.cpp, TASKS.md, PROGRESS.md
+- effort: xhigh
 - notes: ロードマップ 3368 行（段階 3）と完了条件 3446 行、リスク 3493 行（不透明だけの速い経路の性能を mask で分けて守る）。GR27 の材質のカットオフ（`G5-GR27-MASKED-GBUFFER` の `AlphaCutoff` と `Common/AlphaClip.glsl`）を needs-gr で待ち、判定は同じ関数を使う。G5 の GR27 の notes は「RT・DDGI・RTGI・パストレーサーには切り抜きを反映しない（GR104）」としているので、ここがその残り。ロードマップの `PathTracingPass.inl:480`・`RayTracingShadowPass.cpp:137` は調査のメモの位置で未確認なので読み直す。穴あきの板の影・間接光の golden の差は、再承認の手順（`Scripts/UpdateRenderingGoldenBaselines.ps1`）で `G18-GR104-CHECK` に記録する。危険地帯（RT のシェーダー・RenderThread）なので評価者を通す。
 
 ## G18-GR104-FOLIAGE-FUR-PT: パストレーサーの連番の撮影で、基準のカメラの周りの草を板の三角形にして加速構造へ入れ、ファーの体は平均の色と高い粗さの材質で近似する
@@ -11115,7 +11092,7 @@ TASK にした理由（判断の根拠）:
 - from: G8-GR17-ENEMY-COMPONENT
 
 ## G14-GR67-EDITOR-CHECK-P1: ImGui へ修飾キーの状態（ImGuiMod_Ctrl・ImGuiMod_Shift・ImGuiMod_Alt）を送り、Ctrl・Shift・Alt を使う操作を効くようにする
-- status: todo
+- status: done
 - done-when: `Library/Modules/ImGui/Private/ImGuiModule/ImGuiModule.cpp` の `OnKey` が、左右の Ctrl・Shift・Alt の押下と解放のたびに、左右のどちらかが押されているかを `io.AddKeyEvent(ImGuiMod_Ctrl / ImGuiMod_Shift / ImGuiMod_Alt, down)` で送る（片方を離しても、もう片方が押されていれば押されたままにする）。`OnInputReset` と `OnInputFocusChanged(false)` では、この押下の状態を消す。`ToImGuiKey` の説明（159 行）と `OnKey` のコメント（668〜669 行）にある「修飾キーの集約は ImGui が内部で行う」という誤った記述を直す。Debug の Game がビルドできる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Modules/ImGui/Private/ImGuiModule/ImGuiModule.cpp
@@ -11123,3 +11100,35 @@ TASK にした理由（判断の根拠）:
 - from: G14-GR67-EDITOR-CHECK
 
 （確かめたこと: 今の `OnKey`（651〜675 行）は `ImGuiKey_LeftCtrl` などの左右のキーしか送っていません。同梱の ImGui 1.92.8 では、`AddKeyAnalogEvent`（imgui.cpp 1884〜1922 行）は左右のキーを修飾キーへまとめません。`UpdateKeyboardInputs`（10789〜10797 行）は `ImGuiMod_Ctrl` などのキーの状態からしか `io.KeyMods` と `io.KeyCtrl`・`io.KeyShift`・`io.KeyAlt` を作りません。リポジトリの中に `ImGuiMod_*` を送る所はほかにありません。このため Ctrl・Shift・Alt は常に押されていない扱いになり、ImGui を使うどの画面でも、Ctrl + ホイール・Ctrl + クリック・入力欄のコピーや貼り付け・`Shortcut()` の組み合わせが効きません。）
+
+## G14-GR67-EDITOR-CHECK-P1-P1: Windows のキー入力で左右の Ctrl・Shift・Alt を見分け、片方を離してももう片方が押されたままになるようにする
+- status: done
+- done-when: `WindowsKeyMap.h` に、`WPARAM` と `LPARAM` から左右の仮想キーを決める関数を足す。`VK_CONTROL` と `VK_MENU` は `lParam` の拡張キーのビット(24 ビット目)で `VK_LCONTROL`/`VK_RCONTROL`・`VK_LMENU`/`VK_RMENU` に分ける。`VK_SHIFT` はスキャンコードを `MapVirtualKeyW(..., MAPVK_VSC_TO_VK_EX)` に通して `VK_LSHIFT`/`VK_RSHIFT` に分ける。`WindowsWindow.cpp` の `WM_KEYDOWN`/`WM_SYSKEYDOWN`(160 行付近)・`WM_KEYUP`/`WM_SYSKEYUP`(177 行付近)・`ShouldTranslateKeyMessage`(445〜452 行)は、この関数で決めた左右の仮想キーを `TranslateWindowsKeyCode` と `m_KeyRepeatGate` の両方に渡す。これで右側のキーは `KeyCode::RightCtrl`・`RightShift`・`RightAlt` として届き、左右は別々に押下と解放を記録する。左右の Shift を同時に押して片方を離すと、Windows は先に離した側の `WM_KEYUP` を送らないことがある。このため Shift の解放を受けたときに `GetKeyState(VK_LSHIFT)` と `GetKeyState(VK_RSHIFT)` を見て、離されている側も解放として送る。両方を離した後に左右どちらの Shift も押されたまま残らないようにする。`WindowsKeyMap.h` 60 行の「左右区別なし→Left」のコメントは新しい扱いに合わせて日本語で直す。Debug の Game がビルドできる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Platform/Windows/WindowsKeyMap.h, Library/Core/Private/Platform/Windows/WindowsWindow.cpp, Library/Core/Private/Platform/Windows/WindowsWindow.h
+- effort: high
+- from: G14-GR67-EDITOR-CHECK-P1
+
+（確かめたこと: Windows の `WM_KEYDOWN`/`WM_KEYUP` では、Ctrl・Shift・Alt の `wParam` が左右を区別しない `VK_CONTROL`・`VK_SHIFT`・`VK_MENU` で届きます。今の `TranslateWindowsKeyCode` は、この 3 つを `WindowsKeyMap.h` の 59〜64 行ですべて `LeftCtrl`・`LeftShift`・`LeftAlt` に変えています。`VK_LCONTROL` などを扱う 47〜58 行には、ウィンドウメッセージからは来ません。そのため右側の修飾キーはエンジンに一度も届かず、左右を同時に押して片方を離すと `LeftCtrl` などの解放が送られて、もう片方を押したままでも離した扱いになります。`WindowsKeyRepeatGate` も `wParam` の `VK_CONTROL` 1 つで押下を数えているので、左右を別々に追えません。影響は ImGui だけではありません。`InputState::IsCtrlDown` などの判定、`InputBindingNames.h` の `RightCtrl`・`RightShift`・`RightAlt` の割り当て、直前のタスクで入れた `ImGuiModule.cpp` 677〜710 行の左右の集約も同じ理由で正しく動きません。）
+
+## G14-GR67-EDITOR-CHECK-P1-P1-P1: 反対側の修飾キーを押したままフォーカスを戻しても、新しく押した側の Ctrl・Shift・Alt の押下を捨てない
+- status: todo
+- done-when: 今の `WindowsWindow.cpp` の `IsWindowsKeyRepeat`(21〜45 行)は、修飾キーで `lParam` の 30 ビット目が立っていると `gate.CanTranslate(vk, true) || !gate.CanTranslate(other, true)` を返す。フォーカスを得たときは `SetInputFocused` が `m_KeyRepeatGate.Clear()` で左右の押下の記録を両方消す。このため、右 Ctrl を押したままフォーカスを戻してから左 Ctrl を押すと、最初の `WM_KEYDOWN(VK_CONTROL, 0x401D0001)` がリピートと判定される。続く `AcceptPress(VK_LCONTROL, true)` が失敗し、左 Ctrl の押下は捨てられる。これを次のように直す。(1) フォーカスを得たとき(`SetInputFocused(true)`)に、その時点で押されている左右の修飾キー(`VK_LCONTROL`・`VK_RCONTROL`・`VK_LSHIFT`・`VK_RSHIFT`・`VK_LMENU`・`VK_RMENU`)を、フォーカスの前から押していた側として記録する。記録は、その側の解放(`WM_KEYUP`/`WM_SYSKEYUP` と Shift の解放の補い)とフォーカスの喪失で消す。(2) 修飾キーの 30 ビット目が立っているとき、その側に `m_KeyRepeatGate` の押下記録がある場合と、フォーカスの前から押していた側である場合だけをリピートにする。どちらでもなければ初回の押下として扱う。(3) `ShouldTranslateKeyMessage` も同じ判定を使う。直した後は、右 Ctrl を押したままフォーカスを戻して左 Ctrl を押すと `KeyCode::LeftCtrl` の Pressed が届く。フォーカスの前から押していた側の自動リピートは今までどおり捨てる。Shift と Alt も同じように振る舞う。Debug の Game がビルドできる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Platform/Windows/WindowsWindow.cpp, Library/Core/Private/Platform/Windows/WindowsWindow.h, Library/Core/Private/Platform/Windows/WindowsKeyRepeatGate.h
+- effort: high
+- from: G14-GR67-EDITOR-CHECK-P1-P1
+
+## G19-GR106-SHADER-BUNDLE-P1: 草の GPU 補助を単独で初期化したときも、`--shader-bundle-required` を守ってバンドルに無いシェーダーを変換しない
+- status: todo
+- after: G19-GR106-SHADER-BUNDLE
+- effort: medium
+- done-when: `Library/Core/Private/Rendering/GrassPass.cpp` の `InitializeGrassShaderManager` を直す。
+  - 今の状態: この関数は、`GrassGenerateGpu::Initialize(device)` と `GrassDrawGpu::Initialize(device)` の中で作る専用の `ShaderManager` を初期化する。読み込みの設定を渡さないので、`--shader-bundle-required` を付けて起動しても、バンドルに無いシェーダーをソースから変換してしまう(task/G19-GR106-SHADER-BUNDLE の `GrassPass.cpp:33–41,119–132,331–344`)。通常の描画では、設定済みの `ShaderManager` を `GrassPass::Initialize` が渡すので起きない(同 562–563 行)。
+  - 直し方: `shaderManager.Initialize` を呼ぶ前に `ShaderLoadOptions` を作る。`bBundleRequired` だけを `ShaderManager::ReadLoadOptionsFromProcessCommandLine()` の値から写し、`SetLoadOptions` で渡す。
+  - `RecordManifestPath` は空のままにする。専用の `ShaderManager` は `Shutdown` のときに記録を書き出すので、写すと、本体の `ShaderManager` と同じ JSON を上書きしてしまう。
+  - 2 つの `Initialize` の戻り値と、通常の経路(`ShaderManager*` を受け取る方)の動きは変えない。
+  - Debug で Game がビルドできる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Rendering/GrassPass.cpp
+- from: G19-GR106-SHADER-BUNDLE
