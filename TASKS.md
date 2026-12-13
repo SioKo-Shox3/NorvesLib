@@ -9561,23 +9561,29 @@
 - notes: 受け入れ確認はロードマップ 4091 行（RenderingSwapChainRuntimeChangeVulkanTest）・4093 行（デバイスロストの注入）・4095 行（手での受入れ）と要件 `#### GR118`。窓を動かす試験と Game の起動は利用者の画面に出るので、実装の項目と分けた（BRIEF の起動の規則）。(2) の台本の出力（終了コードとログの行）を PROGRESS.md に貼る。性能の計測ではないので `gpu: exclusive` は付けない（(3) は参照の段の重い GPU の試験で時間がかかる）。この項目ではコードを直さない。失敗したら原因を PROGRESS.md に書き、直す項目を TASKS.md に足す。
 
 ## G19-GR122-STORE-MODULE: 頒布先に依らないストアの抽象（実績・統計・オーバーレイ・言語）と何もしない実装、起動の前の確かめの口を作り、Game へ組み込む
-- status: blocked
+- status: todo
 - after: G19-GR118-FATAL-ERROR, G15-GR119-PAUSE-GATE
 - gr: GR122
 - done-when: (1) `Library/Modules/Store`(新規。`Library/Modules/Audio/CMakeLists.txt` の構成に倣う)に、次を置く。
   - `Public/Store/IStoreService.h`: Initialize・Shutdown・Tick・`UnlockAchievement(internalId)`・`SetStat(id, value)`・`StoreStats()`・`IsOverlayActive()`・`GetLanguage()`・オーバーレイの開閉の MulticastDelegate。
-  - `Private/Store/StoreDomain`: 実績の重複の解除を抑える。`StoreStats` の要求を Tick で 1 回にまとめる。未初期化の呼び出しは InvalidState を返す。
+  - `Private/Store/StoreDomain`: 同じ実績を二度解除しない。`StoreStats` の要求を Tick で 1 回にまとめる。初期化前の呼び出しは InvalidState を返す。
   - `NullStoreBackend`: 副作用なしで成功を返す。
   - 静的ライブラリ 2 つ: `NorvesStoreDomain`(Core にだけリンク)と `NorvesModule_Store`。`Library/CMakeLists.txt` に add_subdirectory する。
-  - `NorvesStoreDomain` がストアの SDK にリンク・include しないことを、`Library/Modules/Store/CMakeLists.txt` の構成時の検査(`get_target_property(... LINK_LIBRARIES)` とソースの `file(READ)` の正規表現 → `message(FATAL_ERROR)`)で止める。試験としては作らない。
+  - `NorvesStoreDomain` がストアの SDK にリンク・include しないことを、`Library/Modules/Store/CMakeLists.txt` の構成時の検査で止める(違反は `message(FATAL_ERROR)`。試験としては作らない)。検査するのは次の 4 つに限る。
+    (a) `LINK_LIBRARIES`・`INTERFACE_LINK_LIBRARIES` に `Core` 以外がある。
+    (b) `LINK_OPTIONS`・`LINK_DIRECTORIES`(`INTERFACE_` 付きを含む)に値がある。
+    (c) `INCLUDE_DIRECTORIES`(`INTERFACE_` 付きを含む)に Store の `Public`・`Private` 以外がある。
+    (d) `SOURCES` と、そこから include でたどれる Store の `Public`・`Private` の下のヘッダーに、次のどれかがある: パスのどこかの段の名前が steam・eos・galaxy に当たる include、マクロで書いた include、`#pragma comment(lib)`。
+    include の探し方: 引用符の include は、読み込み元のファイルのディレクトリ → `Public` → `Private` の順に探す。山括弧の include は `Public` → `Private` の順に探す。
+    範囲外とするもの: Store の外のヘッダー(Core が伝える検索先から届くもの)、コンパイルオプション(`/I`・`/FI` など)、全体のフラグ、ジェネレータ式による迂回。この検査は依存をうっかり足すのを止めるためのもので、わざと迂回されるのは防がない。
   (2) 実績の対応表 `Assets/Data/Store/achievements.json`(内部の ID → ストアの API の名前。最初は空の列)を読み、重複の ID・空の名前を拒否してログに出す。
   (3) 起動の前の確かめ:
   - `BootConfig`(`Library/Core/Public/Boot/BootConfig.h`)に `PreflightCheck`(関数のポインタ。戻り値は Continue・ExitSuccess・Fail(理由の文))を足す。
-  - `AppLauncher::RunApplication` の `InitializePlatform` の後・`processor.Initialize` の前で呼ぶ。Fail は `Platform::ShowFatalErrorDialog` を出して終了コード 1、ExitSuccess は 0。どちらも初期化へ進まない。
-  - 純関数 `Store::DecidePreflight(bRestartRequested, bInitSucceeded, bSkipRequested, bDevelopmentBuild)` を置く。開発の引数 `--no-store`(Debug と RelWithDebInfo だけ効く)で確かめを飛ばす。Null の確かめは常に Continue。
+  - `AppLauncher::RunApplication` の `InitializePlatform` の後・`processor.Initialize` の前で呼ぶ。Fail なら `Platform::ShowFatalErrorDialog` を出して終了コード 1、ExitSuccess なら終了コード 0 で終わる。どちらも初期化へ進まない。
+  - 純関数 `Store::DecidePreflight(bRestartRequested, bInitSucceeded, bSkipRequested, bDevelopmentBuild)` を置く。開発用の引数 `--no-store`(Debug と RelWithDebInfo だけで効く)で確かめを飛ばす。Null の確かめは常に Continue。
   - `Game/Boot/GameBoot.cpp` で `config.PreflightCheck` に結線する。
   (4) Game に組み込む:
-  - Audio と同じ明示の登録で Store のモジュールを入れる(`Game/GameApplicationHandler.cpp`。終了は `ShutdownModulesPreDeviceTeardown` の逆順の中)。
+  - Audio と同じ明示の登録で Store のモジュールを入れる(`Game/GameApplicationHandler.cpp`。終了は `ShutdownModulesPreDeviceTeardown` の中で、登録の逆順に行う)。
   - オーバーレイが開いている間は `SimulationPauseState` に Dialog の理由を積み、閉じたら外す。
   - `Game/CMakeLists.txt` の `NorvesGameSources` に `NorvesModule_Store` をリンクし、`NORVES_GAME_STORE` を付ける(`NORVES_GAME_AUDIO` と同じ形)。
   (5) Game が Debug でビルドできる。試験は作らない・回さない。
