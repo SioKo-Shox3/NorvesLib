@@ -15640,3 +15640,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U12 タイムラインのキー(ひし形・選択・ドラッグの移動・Delete): 着地(直し 0 回)
 - U7 自由なカメラと「カメラ越しに見る」、カメラとアクターのキーの取り込み、入力の止め: 着地(直し 1 回)
 - U8 手動の確かめの表と、タスクの verify(ImGui の ON と OFF の構成の Game のビルド): 着地(直し 1 回)
+## G14-GR67-EDITOR-UI カットシーンの編集の道具（2026-12-13、run 20261213-035448 の反復 2、完了）
+- Done: ImGui のカットシーンの編集の道具を足した（cb80b15b1〜74cb92a73）。`Game/Cutscene/CutsceneEditor*.{h,cpp}`（Config・State・View・SubRoutine・TimelinePanel・InspectorPanel・Viewport）は `NORVES_CUTSCENE_EDITOR`（`NORVES_ENABLE_IMGUI` かつ開発ビルド）で囲み、OFF では空の TU。`--cutscene-edit=<path>`（`--imgui` と併用）で CinematicShowcase の場面に編集のサブルーチンを `RequestPushSubRoutine` する。ツールバー（再生・一時停止・±1 フレーム・ループの範囲・フレーム／秒／tick の入力・スナップ・保存・再読込・カメラ越しに見る）、トラックの木（有効・ロック・ソロ）、`ImDrawList` のルーラー・レーン・ひし形のキー（選択・ドラッグの移動・Delete・スクラブ・Ctrl+ホイールのズーム・中ボタンのパン）、インスペクタ（値・補間・イージング・Bezier のハンドル・クリップの clipStart／clipEnd／rate）、event と診断の一覧。スクラブは OnImGui が共有の State に書き、SubRoutine の Tick が `CutscenePlayer::Seek` で反映する。カメラのキーは Director の一番上に積んだ自由な視点から位置・姿勢・焦点距離・絞り・ピント・EV100 を、アクターのキーは `GetWorldTransform` から書く。保存は `WriteFileAtomic`（`.bak` 1 世代）で canonical の JSON、外部の編集は `TextAssetReloadTracker` で検知し未保存なら取り込まない。閉じたら Abort でアクターを開始前に戻す。ImGui が入力を取っている間はカメラの操作を止める。Library 側は `CutscenePlayer::ReplaceTimeline` と `TimelineEditModel` の読み出し・一括のキーの追加を足した。手動の確かめの表は `Docs/Cinematic/CutsceneEditorChecklist.md`。
+- 確かめ: `units.mjs verify` で verify 4 本がすべて exit=0（`.harness/relay/G14-GR67-EDITOR-UI.verify/verify-1〜4.txt`）。Debug の Game は `build\Game\Debug\Game.exe`、`NORVES_ENABLE_IMGUI=OFF` の構成（`build-noimgui`）の Game は `build-noimgui\Game\Debug\Game.exe` までリンクし、どちらも `error` の行 0 件。merge-base（a50e2be47）からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未実施: 起動しての確かめ（チェック表の実施）は回さない決まりで、G14-GR67-EDITOR-CHECK に残る。試験は作っていない。
+- 既知の限界: アクターの選択はピッキングでなく、ホストの論理名の一覧から選ぶ（`PickingController` に選択を読み出す口が無い）。
+- 既知の限界: トラックの有効・ロック・ソロは道具の中だけの状態で、保存しない。スクラブの反映は 1 フレーム遅れる。
+- 既知の限界: 編集でアクターの一覧か requires が変わると、差し替えではなく Abort → Play で借り直す（その瞬間アクターが一度開始前の姿勢へ戻る）。
+- 人が見るときの見どころ: `Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json`（CinematicShowcase の basic）。始める前に元の JSON を控える。表の順に、スクラブでアクターとカメラが追従するか、取り込んだカメラのキーを再生して同じ絵になるか、外部の編集で未保存の内容が上書きされないか、閉じた後にアクターが戻るか、日本語のラベルが化けないか、ImGui の操作中にカメラが動かないかを見る。
+- Next: ランナーの評価者の反証（危険地帯: アクターの借用と返却・入力の二重の反応）。評価の差分の起点は a50e2be47。
