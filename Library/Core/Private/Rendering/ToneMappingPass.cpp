@@ -280,7 +280,7 @@ namespace NorvesLib::Core::Rendering
 
         if (!context.Device)
         {
-            NORVES_LOG_ERROR("ToneMappingPass", "Device is null");
+            NORVES_LOG_ERROR("ToneMappingPass", "デバイスがありません");
             return false;
         }
 
@@ -291,7 +291,7 @@ namespace NorvesLib::Core::Rendering
         // ========================================
         if (!context.ShaderMgr)
         {
-            NORVES_LOG_ERROR("ToneMappingPass", "ShaderManager is null");
+            NORVES_LOG_ERROR("ToneMappingPass", "ShaderManager がありません");
             return false;
         }
 

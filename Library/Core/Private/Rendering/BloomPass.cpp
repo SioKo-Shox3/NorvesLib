@@ -246,7 +246,7 @@ namespace NorvesLib::Core::Rendering
 
         if (!context.Device)
         {
-            NORVES_LOG_ERROR("BloomPass", "Device is null");
+            NORVES_LOG_ERROR("BloomPass", "デバイスがありません");
             return false;
         }
 
@@ -257,7 +257,7 @@ namespace NorvesLib::Core::Rendering
         // ========================================
         if (!context.ShaderMgr)
         {
-            NORVES_LOG_ERROR("BloomPass", "ShaderManager is null");
+            NORVES_LOG_ERROR("BloomPass", "ShaderManager がありません");
             return false;
         }
 

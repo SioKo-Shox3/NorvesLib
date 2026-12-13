@@ -212,7 +212,7 @@ namespace NorvesLib::Core::Rendering
 
         if (!context.Device || !context.ShaderMgr)
         {
-            NORVES_LOG_ERROR("SkyAtmospherePass", "Device and ShaderManager are required");
+            NORVES_LOG_ERROR("SkyAtmospherePass", "デバイスと ShaderManager が必要です");
             return false;
         }
 

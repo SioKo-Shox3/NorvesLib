@@ -3000,7 +3000,7 @@ namespace NorvesLib::Core::Rendering
         m_Device = settings.Device;
         if (!m_Device)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "RHI Device is null");
+            NORVES_LOG_ERROR("RenderingCoordinator", "RHI デバイスがありません");
             return false;
         }
 
@@ -3047,7 +3047,7 @@ namespace NorvesLib::Core::Rendering
         auto swapChain = m_Screen.GetSwapChain();
         if (!swapChain)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Screen SwapChain is null");
+            NORVES_LOG_ERROR("RenderingCoordinator", "画面のスワップチェーンがありません");
             return false;
         }
 
@@ -7152,6 +7152,9 @@ namespace NorvesLib::Core::Rendering
 
                     if (!overlayPass->IsInitialized())
                     {
+#if NORVES_BUILD_DEVELOPMENT
+                        ShaderLoadOwnerScope ownerScope(overlayPass->GetName());
+#endif
                         if (!overlayPass->Initialize(viewContext))
                         {
                             overlayPass->SetEnabled(false);

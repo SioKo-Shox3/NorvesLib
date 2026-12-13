@@ -138,7 +138,7 @@ namespace NorvesLib::Core::Rendering
         {
             if (!m_bInitialized)
             {
-                NORVES_LOG_ERROR("GBufferPass", "ShaderManager is null");
+                NORVES_LOG_ERROR("GBufferPass", "ShaderManager がありません");
             }
             return false;
         }
@@ -231,7 +231,7 @@ namespace NorvesLib::Core::Rendering
 
         if (!context.Device)
         {
-            NORVES_LOG_ERROR("GBufferPass", "Device is null");
+            NORVES_LOG_ERROR("GBufferPass", "デバイスがありません");
             return false;
         }
 

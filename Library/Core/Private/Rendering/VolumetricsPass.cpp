@@ -452,7 +452,7 @@ namespace NorvesLib::Core::Rendering
         }
         if (!context.Device || !context.ShaderMgr)
         {
-            NORVES_LOG_ERROR("VolumetricsPass", "Device or ShaderManager is null");
+            NORVES_LOG_ERROR("VolumetricsPass", "デバイスまたは ShaderManager がありません");
             return false;
         }
 

@@ -1487,7 +1487,7 @@ namespace NorvesLib::Core::Rendering
 
         if (!context.Device)
         {
-            NORVES_LOG_ERROR("LightingPass", "Device is null");
+            NORVES_LOG_ERROR("LightingPass", "デバイスがありません");
             return false;
         }
 
@@ -1506,7 +1506,7 @@ namespace NorvesLib::Core::Rendering
         // ========================================
         if (!context.ShaderMgr)
         {
-            NORVES_LOG_ERROR("LightingPass", "ShaderManager is null");
+            NORVES_LOG_ERROR("LightingPass", "ShaderManager がありません");
             return false;
         }
 
@@ -4173,7 +4173,13 @@ namespace NorvesLib::Core::Rendering
             NORVES_LOG_ERROR("LightingPass", "照明の光源の配列を用意できないため、照明を描きません");
             return;
         }
-        const bool bDDGIProbeUpdateSucceeded = m_DDGIProbePass.Execute(context);
+        bool bDDGIProbeUpdateSucceeded;
+        {
+#if NORVES_BUILD_DEVELOPMENT
+            ShaderLoadOwnerScope ownerScope("DDGIProbePass");
+#endif
+            bDDGIProbeUpdateSucceeded = m_DDGIProbePass.Execute(context);
+        }
         RHI::TexturePtr ddgiIrradianceAtlas = m_DDGIProbePass.GetIrradianceAtlas(
             context.PhysicalLighting.ViewId,
             context.PhysicalLighting.ViewportId);
@@ -5437,7 +5443,12 @@ namespace NorvesLib::Core::Rendering
         {
             NORVES_LOG_ERROR("LightingPass", "Failed to create lazy raw252 validation snapshots");
         }
-        m_DDGIProbePass.PrepareRecord(context);
+        {
+#if NORVES_BUILD_DEVELOPMENT
+            ShaderLoadOwnerScope ownerScope("DDGIProbePass");
+#endif
+            m_DDGIProbePass.PrepareRecord(context);
+        }
     }
 
     void LightingPass::FinishParallelRecord(const ViewRenderContext& recordedContext, ViewRenderContext& context)
