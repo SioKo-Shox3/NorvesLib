@@ -8341,17 +8341,14 @@
 - notes: 選定課題 G13-S4（草による遮蔽の正本と踏み倒し・枯れ度。ロードマップ 4560 行）は推奨 (A) を採る（G5 の `G5-GR42-GRASS-FIELD-CORE`・`G5-GR44-TRAMPLE` の notes が既に (A) に合わせて決めている）: GR24 が `GrassField::QueryOcclusion` を呼び、強さの調整値は GR42 の種別の表（不透明度）と GR24 の倍率に分ける。踏み倒し（GR44）は GPU の場だけで CPU から読めないので知覚へは反映しない（`G5-GR44-TRAMPLE` の notes と同じ）。枯れ度（GR45）は反映する: G12 が描画で密度と高さを種別ごとの倍率で変える（`G12-GR45-GRASS-DRYNESS`）ので、知覚も同じ関数と倍率を通して見た目と知覚を一致させる。理由: 描画と知覚が同じ草の場を読み、見えない所は見られないが一致し、企画の回答（高い草で視界が遮られることと遠くの枯れ草が見えることの両立）を待たずに値だけで調整できる。UNCERTAIN: 枯れ度を `GrassField::QueryOcclusion` の中に入れるか GR24 の側で同じ式を掛けるかは、G12-GR45 の実装を読んで決める（二重に掛けない）。`GrassField.h` は G5 のファイルなので差分を小さくする。風: G7-S1 の推奨（GR46 の `WindParameters` と `Common/Wind.glsl`）に合わせ、G16 の GR75 が書く `WindField::SampleWind`（ロードマップ 4405 行）の名前は使わない。GR08 のフィルタ・除外・バッチは既にあるので、要件の暫定策（原点の送り出し、最近接の当たりと対象の比べ）は採らない（固体の遮蔽は G13-GR24-PERCEPTION-SERVICE）。雨音で聞こえにくくなる効果は評価器の騒音床で入る（GR116）。匂いは雨の影響を受けない（GR23 の決定事項）。閾値・係数は全部要件の仮の値で根拠は無い。試験を足す理由: 反証する契約は「草・地形・風・距離で決まった式どおりに感じ、閾値の付近で暴れない」こと。外れると敵が少し早く・遅く気づくだけで、遊んでも撮っても原因が分からず、黙って起きる。
 
 ## G13-GR24-PERCEPTION-SERVICE: 知覚者と刺激の Component・予算つきの知覚の処理・固体の遮蔽・記憶・プレイヤー向けのヒントを作り、知覚のスモークの場面を作る
-- status: blocked
+- status: todo
 - after: G13-GR24-SENSE-MODELS, G13-GR22-STEERING-MOTOR, G13-GR21-NAV-OBSTACLES, G13-GR115-GROUND-CONTACT, G12-GR09-BROADPHASE-S0S1, G12-GR09-STATIC-TREE, G12-GR09-DETACHED-COLLIDERS
 - gr: GR24
 - needs-gr: GR08, GR09
-- done-when: (1) `PerceiverComponent`（PROPERTY: 目の高さ（アーキタイプの寸法から。骨に依らない）・FOV・視聴嗅の感度・更新の周期）と `StimulusEmitterComponent`（PROPERTY: 可視点の高さの並び（立つ／伏せの組）・匂いの強さ・動きの騒音の係数）。動きの騒音は速さと `GroundContactState`（GR115）の表面の `noiseLevelDb` から `NoiseEvent` を出す。ゲーム側が投げる口 `INoiseSink::Submit(NoiseEvent{Position, Loudness[m], Kind, SourceCollider, Lifetime})`。
-  (2) `PerceptionService`（AIModule が所有）: AIModule の PreFixedTick で、知覚者ごとに 5〜10 Hz へ個体番号でずらして間引き、ステップごとの予算（レイ 64・草の標本 4096、仮）をラウンドロビンで公平に配る。近傍は `UniformGridHash`。固体の遮蔽 `LineOfSightQuery` は `SceneQuery::ExecuteBatch` の `RaycastClosest` を、自分と対象のコライダーを `IgnoreColliders` に入れて撃ち、当たりがあれば T_solid=0。物理が NotReady の間は「見える」扱いでログに出す。結果は知覚者ごとの `PerceptionMemory`（PerceivedStimulus{Target, Sense, Strength, LastKnownPos, SinceSeconds, DirUncertainty}）に書き、Entity へ直接書かない。
-  (3) `PlayerHintSink`（借用）: 同じ関数で四足を聞き手・嗅ぎ手として他の動物の騒音・匂いに当て、上位 3 つの `HintSample{Kind, BearingRad（カメラ相対）, Strength, SourceId}` を平滑にして返す（方位は 8〜16 に量子化、強さの上限・量子化は調整値）。
-  (4) 開発ビルドで、一定の大きさ以上の描画物で衝突の形を持たない物をログに列挙するコマンドと、視線・可聴の範囲・風向の `DebugDrawQueue` の描画。
-  (5) `Game/GameModes/AISmoke/` の `--ai-perception-smoke`（合成の草場: 密度 1.0・高さ 1.2 m の矩形。伏せた四足の代役が 8 m で未検知・立つと検知、風下 20 m で嗅覚の検知・風上で未検知を `AI_SMOKE mode=perception result=pass` で判定）がビルドできる（起動しない。起動の確かめは G13-GR22-AI-SMOKE-CHECK）。
-  (6) 評価者の残り 2 件を直す: (a) 聞き手の登録・解除・交代と `SetPlayerHintSink` の差し替えを `m_Scheduler.Step` の前に見つけ、旧世代のヒントの組を配り役の待ち行列から外して予算を割り当てず、新しい聞き手の更新を同じ歩から始められる。(b) 匂い・聴覚の探索半径に渡す強さ × 感度を double で求め、有限の上界が得られないときは全件走査へ回し、有限で正の入力から半径 0・候補の空を出さない。あわせて `VisibleWithoutCollisionAudit.h` の説明を、祖先の Entity の形状を含む今の判定に直す。
-  Debug の Game のビルドが通る。試験と起動の台本は作らない・回さない。
+- done-when: 次の 3 つだけを満たす。
+  (1) `LineOfSightQuery` の固体の遮蔽で、自分の体に当たり続けても壁を見落とさない。自分と対象のコライダーが除外枠 4 個に収まるときは `RaycastClosest` 1 本、収まらないときは `RaycastAll` 1 本(`MaxHits` = 除外枠からあふれた自分と対象のコライダーの数 + 1)で撃つ。自分と対象以外の最初の固体に当たれば `Blocked`、当たらなければ `Clear` を返す。撃ち直しと、`kMaxSelfHitRetries` の打ち切りで `Clear` を返す処理は消す(例: 知覚者の子 Entity に目を囲む固体カプセルが 5 個あり、正面の対象との間に壁があれば `Blocked`)。
+  (2) 物理へ撃つ固体の照会を、視線を調べる可視点 1 つにつき常に 1 本にし、`StimulusEvaluation` の見積もり(1 点 2 本)と一致させる。これで 1 ステップに撃つレイの本数は、`PerceptionScheduler` が配る予算(64 本)を超えない。ただし、1 つの組だけで予算を超える場合に警告つきで単独で評価する既存の例外は除く。`GetLastRayCount` は実際に撃った本数を返す。
+  (3) Debug の Game のビルドが通る。試験と起動の台本は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Modules/AI, Assets/AI/PerceptionTuning.json, Game/GameModes/AISmoke, Game/GameApplicationHandler.cpp, Game/GameApplicationHandler.h, Docs/Architecture/AIModule.md, Docs/Architecture/TickStages.md, TASKS.md, PROGRESS.md
 - weight: heavy
@@ -9561,23 +9558,29 @@
 - notes: 受け入れ確認はロードマップ 4091 行（RenderingSwapChainRuntimeChangeVulkanTest）・4093 行（デバイスロストの注入）・4095 行（手での受入れ）と要件 `#### GR118`。窓を動かす試験と Game の起動は利用者の画面に出るので、実装の項目と分けた（BRIEF の起動の規則）。(2) の台本の出力（終了コードとログの行）を PROGRESS.md に貼る。性能の計測ではないので `gpu: exclusive` は付けない（(3) は参照の段の重い GPU の試験で時間がかかる）。この項目ではコードを直さない。失敗したら原因を PROGRESS.md に書き、直す項目を TASKS.md に足す。
 
 ## G19-GR122-STORE-MODULE: 頒布先に依らないストアの抽象（実績・統計・オーバーレイ・言語）と何もしない実装、起動の前の確かめの口を作り、Game へ組み込む
-- status: blocked
+- status: todo
 - after: G19-GR118-FATAL-ERROR, G15-GR119-PAUSE-GATE
 - gr: GR122
 - done-when: (1) `Library/Modules/Store`(新規。`Library/Modules/Audio/CMakeLists.txt` の構成に倣う)に、次を置く。
   - `Public/Store/IStoreService.h`: Initialize・Shutdown・Tick・`UnlockAchievement(internalId)`・`SetStat(id, value)`・`StoreStats()`・`IsOverlayActive()`・`GetLanguage()`・オーバーレイの開閉の MulticastDelegate。
-  - `Private/Store/StoreDomain`: 実績の重複の解除を抑える。`StoreStats` の要求を Tick で 1 回にまとめる。未初期化の呼び出しは InvalidState を返す。
+  - `Private/Store/StoreDomain`: 同じ実績を二度解除しない。`StoreStats` の要求を Tick で 1 回にまとめる。初期化前の呼び出しは InvalidState を返す。
   - `NullStoreBackend`: 副作用なしで成功を返す。
   - 静的ライブラリ 2 つ: `NorvesStoreDomain`(Core にだけリンク)と `NorvesModule_Store`。`Library/CMakeLists.txt` に add_subdirectory する。
-  - `NorvesStoreDomain` がストアの SDK にリンク・include しないことを、`Library/Modules/Store/CMakeLists.txt` の構成時の検査(`get_target_property(... LINK_LIBRARIES)` とソースの `file(READ)` の正規表現 → `message(FATAL_ERROR)`)で止める。試験としては作らない。
+  - `NorvesStoreDomain` がストアの SDK にリンク・include しないことを、`Library/Modules/Store/CMakeLists.txt` の構成時の検査で止める(違反は `message(FATAL_ERROR)`。試験としては作らない)。検査するのは次の 4 つに限る。
+    (a) `LINK_LIBRARIES`・`INTERFACE_LINK_LIBRARIES` に `Core` 以外がある。
+    (b) `LINK_OPTIONS`・`LINK_DIRECTORIES`(`INTERFACE_` 付きを含む)に値がある。
+    (c) `INCLUDE_DIRECTORIES`(`INTERFACE_` 付きを含む)に Store の `Public`・`Private` 以外がある。
+    (d) `SOURCES` と、そこから include でたどれる Store の `Public`・`Private` の下のヘッダーに、次のどれかがある: パスのどこかの段の名前が steam・eos・galaxy に当たる include、マクロで書いた include、`#pragma comment(lib)`。
+    include の探し方: 引用符の include は、読み込み元のファイルのディレクトリ → `Public` → `Private` の順に探す。山括弧の include は `Public` → `Private` の順に探す。
+    範囲外とするもの: Store の外のヘッダー(Core が伝える検索先から届くもの)、コンパイルオプション(`/I`・`/FI` など)、全体のフラグ、ジェネレータ式による迂回。この検査は依存をうっかり足すのを止めるためのもので、わざと迂回されるのは防がない。
   (2) 実績の対応表 `Assets/Data/Store/achievements.json`(内部の ID → ストアの API の名前。最初は空の列)を読み、重複の ID・空の名前を拒否してログに出す。
   (3) 起動の前の確かめ:
   - `BootConfig`(`Library/Core/Public/Boot/BootConfig.h`)に `PreflightCheck`(関数のポインタ。戻り値は Continue・ExitSuccess・Fail(理由の文))を足す。
-  - `AppLauncher::RunApplication` の `InitializePlatform` の後・`processor.Initialize` の前で呼ぶ。Fail は `Platform::ShowFatalErrorDialog` を出して終了コード 1、ExitSuccess は 0。どちらも初期化へ進まない。
-  - 純関数 `Store::DecidePreflight(bRestartRequested, bInitSucceeded, bSkipRequested, bDevelopmentBuild)` を置く。開発の引数 `--no-store`(Debug と RelWithDebInfo だけ効く)で確かめを飛ばす。Null の確かめは常に Continue。
+  - `AppLauncher::RunApplication` の `InitializePlatform` の後・`processor.Initialize` の前で呼ぶ。Fail なら `Platform::ShowFatalErrorDialog` を出して終了コード 1、ExitSuccess なら終了コード 0 で終わる。どちらも初期化へ進まない。
+  - 純関数 `Store::DecidePreflight(bRestartRequested, bInitSucceeded, bSkipRequested, bDevelopmentBuild)` を置く。開発用の引数 `--no-store`(Debug と RelWithDebInfo だけで効く)で確かめを飛ばす。Null の確かめは常に Continue。
   - `Game/Boot/GameBoot.cpp` で `config.PreflightCheck` に結線する。
   (4) Game に組み込む:
-  - Audio と同じ明示の登録で Store のモジュールを入れる(`Game/GameApplicationHandler.cpp`。終了は `ShutdownModulesPreDeviceTeardown` の逆順の中)。
+  - Audio と同じ明示の登録で Store のモジュールを入れる(`Game/GameApplicationHandler.cpp`。終了は `ShutdownModulesPreDeviceTeardown` の中で、登録の逆順に行う)。
   - オーバーレイが開いている間は `SimulationPauseState` に Dialog の理由を積み、閉じたら外す。
   - `Game/CMakeLists.txt` の `NorvesGameSources` に `NorvesModule_Store` をリンクし、`NORVES_GAME_STORE` を付ける(`NORVES_GAME_AUDIO` と同じ形)。
   (5) Game が Debug でビルドできる。試験は作らない・回さない。
@@ -9713,7 +9716,7 @@
 - notes: G18 の選定課題はロードマップに一覧が無い（4597 行「着手時に洗い出す」）ので、計画で番号を振って決めた。G18-S15（乱数の算法）は PCG32 と PCG hash を採る。理由: 状態が 128bit で trivially copyable なので保存・復元が memcpy で済み、ハッシュは 32bit の演算だけなので shaderInt64 の無い機でも CPU と GPU で同じ値になり、GR98 の `Random`（PCG32）とも揃う。G18-S16（保証の水準）は Level 0 を採る（別マシンを含めると過大。要件 `#### GR126` のリスク）。今のコードの事実: `Random.cpp:9-14` は thread_local の生成器を high_resolution_clock で種付けし、本流の利用は `Test/Core/Rendering/RenderingValidation/RenderingValidationScene.cpp` だけ（grep）。`JobSystem.cpp:43` の random_device は窃取の選び方だけで結果に効かない。ロードマップ 3383・3403 行の SSAOPass の srand/rand は今の `SSAOPass.cpp` に無い（grep）ので置き換えは要らない。 `ParticleSystem.cpp:255` の `NextUnitFloat` と `ToneMappingPass.cpp:208` の `MakeFilmGrainFrameSeed` は golden を動かさないため変えない。既存の `Random::Generator` は残す。GLSL の名前に `Nv` を付けるのは、`RTGI/DiffuseIndirect.comp:274` に局所の `Hash32(uvec2)` があり、include で衝突させないため。G5 の草（`G5-GR43-GRASS-GENERATE` のハッシュと CPU の写し `GrassGenerateReference`）が先に入っていたら、その出力は変えず Determinism.md に利用者として書く。GR126 は依存が無く、GR128・GR116・GR127 と G3・G4・G9・G13・G14 の決定論の試験が待っている（ロードマップ 4432 行）ので needs-gr を持たせず早く回す。試験を足す理由: 系列の変化・ストリームの干渉は絵にもログにも出ず、黙ってリプレイとセーブの再現を壊す。ApplicationProcessor.cpp は共有のファイルなので差分は引数の解釈と 1 行のログに絞る。出典: ロードマップ 3374〜3406 行・3447〜3449 行、要件 `#### GR126`。
 
 ## G18-GR126-FIXED-STEP-POLICY: 固定ステップの取りこぼしをログと統計に出し、フレーム時間を記録の列から再生できる口と、World の状態のハッシュで決定論を確かめる試験の土台を足す
-- status: todo
+- status: done
 - after: G18-GR126-RANDOM-STREAMS
 - gr: GR126
 - done-when: (1) 取りこぼしをログと統計に出す。
