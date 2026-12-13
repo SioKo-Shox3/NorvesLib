@@ -15722,3 +15722,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠(run 20261213-101502): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク(clang-cl 22・Ninja)。`TextAssetReloadTracker.cpp`・`FileChangeWatcher.cpp`・`ShaderReloadSet.cpp`・`ShaderManager.cpp` がコンパイルされ、エラーの行 0(`.harness/relay/G18-GR101-CHANGE-DETECT.verify/verify-1.txt`)。触ったファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
 - Next: なし(この項目は完了)。後ろの `G18-GR101-SHADER-PASSES`・`G18-GR98-COROUTINES`・`G18-GR99-TUNING` がこの部品を使う。
 - Notes: 画面に出る変化は無い(`FileChangeWatcher`・`ReloadShaders` の呼び出し元はまだ無い)。撮影・計測の確かめは回さない決まり。
+- U6 差し戻しの直し: .slang の include の依存と、ASCII 以外の大文字小文字の違いを再コンパイルの対象の照合で取りこぼさない: 着地(直し 0 回)

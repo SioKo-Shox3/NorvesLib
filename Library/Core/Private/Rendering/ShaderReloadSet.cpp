@@ -5,6 +5,11 @@
 
 #include <algorithm>
 #include <filesystem>
+#ifdef _WIN32
+#include "Platform/PlatformString.h"
+#include <exception>
+#include <Windows.h>
+#endif
 
 namespace NorvesLib::Core::Rendering
 {
@@ -120,12 +125,44 @@ namespace NorvesLib::Core::Rendering
     namespace
     {
         // 削除されたファイルも比較できるように、実在を確認せずに正規化する。
-        String NormalizeShaderPath(const String &path)
+        std::filesystem::path NormalizePath(const std::filesystem::path &path)
         {
             std::error_code error;
-            const auto absolute = std::filesystem::absolute(path.c_str(), error);
-            String key((error ? std::filesystem::path(path.c_str()) : absolute).lexically_normal().generic_string().c_str());
+            const auto absolute = std::filesystem::absolute(path, error);
+            return (error ? path : absolute).lexically_normal();
+        }
+
+        String NormalizeShaderPath(const String &path)
+        {
 #ifdef _WIN32
+            String key;
+            Container::WideString wide;
+            if (Platform::Utf8ToWide(path, wide))
+            {
+                const auto normalized = NormalizePath(std::filesystem::path(wide.c_str()));
+                Container::WideString wideKey(normalized.native().c_str());
+                if (!wideKey.empty())
+                {
+                    std::replace(wideKey.begin(), wideKey.end(), L'\\', L'/');
+                    CharUpperBuffW(wideKey.begin(), static_cast<DWORD>(wideKey.size()));
+                }
+                if (Platform::WideToUtf8(wideKey, key))
+                {
+                    return key;
+                }
+            }
+
+            // UTF 変換に失敗した場合は従来の方法で照合する。
+            try
+            {
+                key = NormalizePath(std::filesystem::path(path.c_str())).generic_string().c_str();
+            }
+            catch (const std::exception &)
+            {
+                // コードページでも変換できない場合は元のバイト列を使う。
+                key = path;
+                std::replace(key.begin(), key.end(), '\\', '/');
+            }
             for (char &ch : key)
             {
                 if (ch >= 'A' && ch <= 'Z')
@@ -133,8 +170,10 @@ namespace NorvesLib::Core::Rendering
                     ch = static_cast<char>(ch - 'A' + 'a');
                 }
             }
-#endif
             return key;
+#else
+            return String(NormalizePath(std::filesystem::path(path.c_str())).generic_string().c_str());
+#endif
         }
 
         struct DependencyList
@@ -255,11 +294,8 @@ namespace NorvesLib::Core::Rendering
         error.clear();
         DependencyList dependencies{outFiles, {}};
         dependencies.Add(shaderFullPath);
-        if (IsSlangShaderFile(shaderFullPath))
-        {
-            return true;
-        }
 
+        // 依存を集めるときは .slang も GLSL と同じ規則で #include をたどる。
         String source;
         if (!ReadShaderText(shaderFullPath, source))
         {
