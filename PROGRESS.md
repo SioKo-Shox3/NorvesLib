@@ -15739,3 +15739,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: `vulkan_sdk` の値は、SDK の導入先のディレクトリ名が版の番号でない環境ではヘッダの版（patch まで）になり、SDK の 4 つ目の番号は入らない。
 
 - G19-GR106-SHADER-BUNDLE 要起票: シェーダーのソースだけを置き、`--shader-bundle-required` を指定して `GrassGenerateGpu::Initialize(device)` または `GrassDrawGpu::Initialize(device)` を直接呼ぶと、専用の ShaderManager に必須指定が届かず、ソースからの変換に進みます（`GrassPass.cpp:33–41,119–132,331–344`）。通常の描画経路では設定済みの ShaderManager を渡しています（同562–563行）。
+
+## G19-GR106-SHADER-BUNDLE（2026-12-13、run 20261213-185741 の反復 1: 利用枠で止まった後の仕上げ）
+- Done: 前回の反復（run 20261213-141640）は評価者 2 者とも合格の後、利用枠の上限で統合ブランチの取り込みの前に止まり、`status` が `doing` に戻っていた。作業単位はすべて着地か取り下げ済みで、コードは変えていない。仕上げの確かめを回し直して `status` を `done` に戻した。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target AssetCook Game -- /m:1` が 9d24ce1fd で exit 0（Game.exe・AssetCook.exe までリンク、エラー 0。`.harness/relay/G19-GR106-SHADER-BUNDLE.verify/verify-1.txt`）。AssetCook の焼き・網羅・2 回焼いての一致・`vulkan_sdk`・`--check-recorded` は上の run 20261213-141640 の結果のまま（コードに変更が無いので回し直していない）。Game は起動していない。試験は作らず回していない。
+- Next: G19-GR106-PIPELINE-CACHE。
