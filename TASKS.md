@@ -11118,3 +11118,17 @@ TASK にした理由（判断の根拠）:
 - paths: Library/Core/Private/Platform/Windows/WindowsWindow.cpp, Library/Core/Private/Platform/Windows/WindowsWindow.h, Library/Core/Private/Platform/Windows/WindowsKeyRepeatGate.h
 - effort: high
 - from: G14-GR67-EDITOR-CHECK-P1-P1
+
+## G19-GR106-SHADER-BUNDLE-P1: 草の GPU 補助を単独で初期化したときも、`--shader-bundle-required` を守ってバンドルに無いシェーダーを変換しない
+- status: todo
+- after: G19-GR106-SHADER-BUNDLE
+- effort: medium
+- done-when: `Library/Core/Private/Rendering/GrassPass.cpp` の `InitializeGrassShaderManager` を直す。
+  - 今の状態: この関数は、`GrassGenerateGpu::Initialize(device)` と `GrassDrawGpu::Initialize(device)` の中で作る専用の `ShaderManager` を初期化する。読み込みの設定を渡さないので、`--shader-bundle-required` を付けて起動しても、バンドルに無いシェーダーをソースから変換してしまう(task/G19-GR106-SHADER-BUNDLE の `GrassPass.cpp:33–41,119–132,331–344`)。通常の描画では、設定済みの `ShaderManager` を `GrassPass::Initialize` が渡すので起きない(同 562–563 行)。
+  - 直し方: `shaderManager.Initialize` を呼ぶ前に `ShaderLoadOptions` を作る。`bBundleRequired` だけを `ShaderManager::ReadLoadOptionsFromProcessCommandLine()` の値から写し、`SetLoadOptions` で渡す。
+  - `RecordManifestPath` は空のままにする。専用の `ShaderManager` は `Shutdown` のときに記録を書き出すので、写すと、本体の `ShaderManager` と同じ JSON を上書きしてしまう。
+  - 2 つの `Initialize` の戻り値と、通常の経路(`ShaderManager*` を受け取る方)の動きは変えない。
+  - Debug で Game がビルドできる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Rendering/GrassPass.cpp
+- from: G19-GR106-SHADER-BUNDLE
