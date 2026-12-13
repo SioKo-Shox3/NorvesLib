@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Asset/FileChangeWatcher.h"
 #include "Container/Span.h"
 #include "Container/String.h"
 #include "Container/StringView.h"
@@ -71,6 +72,11 @@ namespace NorvesLib::Core::Scripting
         ScriptContentHash ApprovedContentHash = 0;
     };
 
+    /**
+     * 開発用の Windows ビルドでは、同じ内容を 2 回続けて観測すると保存から 0.25〜0.5 秒で変更を検出する。
+     * 初回と変更通知時のほか、束縛の記録がないときやパス・クラス名が承認時と異なるときも読み比べる。
+     * 読み出し失敗や内容の不一致が残る間は毎周期読み直す。監視が無効なら毎周期すべての束縛を調べる。
+     */
     class ScriptSourceTracker final
     {
     public:
@@ -98,9 +104,34 @@ namespace NorvesLib::Core::Scripting
             ScriptSourceApproval Approved;
         };
 
+        struct WatchedFile
+        {
+            Container::String PhysicalPath;
+            Container::WideString Key;
+            ScriptContentHash LastMatchedHash = 0;
+            bool bChanged = false;
+            bool bNeedsInitialRead = true;
+            uint32_t SourceIndexThisPoll = ~uint32_t{0};
+            bool bAllMatched = true;
+        };
+
+        struct ResolvedPath
+        {
+            Container::String RequestedPath;
+            Container::String LogicalPath;
+            size_t FileIndex = 0;
+        };
+
+        static constexpr size_t InvalidPathIndex = ~size_t{0};
+        size_t FindOrWatchPath(Container::StringView requestedPath);
+        void PollWatchedFiles(double elapsedSeconds);
+
+        Asset::FileChangeWatcher m_Watcher;
+        Container::VariableArray<WatchedFile> m_WatchedFiles;
+        Container::VariableArray<ResolvedPath> m_ResolvedPaths;
         Container::VariableArray<BindingRecord> m_Bindings;
         float m_AccumulatedSeconds = 0.0f;
         uint64_t m_LastRejectedFingerprint = 0;
         bool m_bHasRejectedFingerprint = false;
     };
-} // namespace NorvesLib::Core::Scripting
+} // 名前空間 NorvesLib::Core::Scripting
