@@ -13960,3 +13960,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠(run 20261213-111843): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク。エラーなし、触ったファイルに警告なし(`.harness/relay/G18-GR101-CHANGE-DETECT.verify/verify-1.txt`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。新しいファイル 4 本は UTF-8 BOM + CRLF。
 - Notes: 試験は作らない決まりにより、書き込みの途中で通知しないこと・rename の検出と同じ内容の touch の無視・`Common/*.glsl` の依存の取りこぼしが無いことは、機械では確かめていない(ビルドとコードを読むことで確かめた)。`ReloadAll`・`ReloadShaders` と `FileChangeWatcher` の呼び出し元はまだ無く、画面に出る変化は無い。
 - Next: なし(この項目は完了)。後ろの `G18-GR101-SHADER-PASSES`・`G18-GR98-COROUTINES`・`G18-GR99-TUNING` がこの部品を使う。
+- U4 差し戻しの直し: 同じ大きさ・更新時刻での rename の置き換えと、書き込み中の読み取りを FileChangeWatcher で見逃さない: 着地(直し 0 回)

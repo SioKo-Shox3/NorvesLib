@@ -83,9 +83,13 @@ namespace NorvesLib::Core::Asset
         {
             uint64_t Size = 0;
             uint64_t WriteTime = 0;
+            uint64_t ChangeTime = 0;
+            uint64_t FileIndex = 0;
             uint64_t Hash = 0;
+            uint32_t VolumeSerialNumber = 0;
             bool bExists = false;
 
+            bool SameMetadata(const Observation& other) const noexcept;
             bool SameContent(const Observation& other) const noexcept;
         };
 
@@ -101,7 +105,9 @@ namespace NorvesLib::Core::Asset
             bool bExplicit = false;
         };
 
+        static bool ReadHandleMetadata(void* handle, Observation& out);
         static bool ReadMetadata(const wchar_t* path, Observation& out);
+        static bool ReadHash(const wchar_t* path, Observation& out);
         static void Observe(File& file, Container::VariableArray<FileChangeEvent>& outEvents);
         void DiscoverFiles();
 
@@ -111,4 +117,4 @@ namespace NorvesLib::Core::Asset
         double m_Interval = DefaultPollIntervalSeconds;
 #endif
     };
-} // namespace NorvesLib::Core::Asset
+} // 名前空間 NorvesLib::Core::Asset

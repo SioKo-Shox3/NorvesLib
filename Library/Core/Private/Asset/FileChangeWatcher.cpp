@@ -114,16 +114,8 @@ namespace NorvesLib::Core::Asset
             return false;
         }
 
-        bool ReadHash(const wchar_t* path, uint64_t size, uint64_t& outHash)
+        bool HashContents(HANDLE handle, uint64_t size, uint64_t& outHash)
         {
-            const HANDLE handle = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                              nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-            if (handle == INVALID_HANDLE_VALUE)
-            {
-                return false;
-            }
-
-            // 追記が続いても読み続けない。途中で短くなった場合も次の観測へ持ち越す。
             ContentHasher hasher;
             uint8_t buffer[64 * 1024];
             uint64_t remaining = size;
@@ -133,16 +125,15 @@ namespace NorvesLib::Core::Asset
                 DWORD read = 0;
                 if (!ReadFile(handle, buffer, count, &read, nullptr) || read == 0)
                 {
-                    break;
+                    return false;
                 }
                 hasher.Update(buffer, read);
                 remaining -= read;
             }
-            CloseHandle(handle);
             outHash = hasher.GetValue();
-            return remaining == 0;
+            return true;
         }
-    } // namespace
+    } // 無名の名前空間
 
     bool FileChangeWatcher::IsEnabled() noexcept
     {
@@ -261,23 +252,77 @@ namespace NorvesLib::Core::Asset
             [](const File& a, const File& b) { return a.Key == b.Key; }), m_Files.end());
     }
 
+    bool FileChangeWatcher::ReadHandleMetadata(void* handle, Observation& out)
+    {
+        BY_HANDLE_FILE_INFORMATION data{};
+        if (!GetFileInformationByHandle(handle, &data))
+        {
+            return false;
+        }
+        if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+        {
+            out = {};
+            return true;
+        }
+        FILE_BASIC_INFO basic{};
+        if (!GetFileInformationByHandleEx(handle, FileBasicInfo, &basic, sizeof(basic)))
+        {
+            return false;
+        }
+        out.bExists = true;
+        out.Size = (static_cast<uint64_t>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
+        out.WriteTime = static_cast<uint64_t>(basic.LastWriteTime.QuadPart);
+        out.ChangeTime = static_cast<uint64_t>(basic.ChangeTime.QuadPart);
+        out.VolumeSerialNumber = data.dwVolumeSerialNumber;
+        out.FileIndex = (static_cast<uint64_t>(data.nFileIndexHigh) << 32) | data.nFileIndexLow;
+        return true;
+    }
+
     bool FileChangeWatcher::ReadMetadata(const wchar_t* path, Observation& out)
     {
-        WIN32_FILE_ATTRIBUTE_DATA data{};
-        if (!GetFileAttributesExW(path, GetFileExInfoStandard, &data))
+        const HANDLE handle = CreateFileW(path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                          nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+        if (handle == INVALID_HANDLE_VALUE)
         {
             // アクセス拒否や共有違反を削除として数えない。
             const DWORD error = GetLastError();
+            out = {};
             return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
         }
-        if (!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+        const bool bSuccess = ReadHandleMetadata(handle, out);
+        CloseHandle(handle);
+        return bSuccess;
+    }
+
+    bool FileChangeWatcher::ReadHash(const wchar_t* path, Observation& out)
+    {
+        // 書き込みの共有を許さない間はエディタの保存が失敗しうるため、読み終えたらすぐ閉じる。
+        const HANDLE handle = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                                          nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+        if (handle == INVALID_HANDLE_VALUE)
         {
-            out.bExists = true;
-            out.Size = (static_cast<uint64_t>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
-            out.WriteTime = (static_cast<uint64_t>(data.ftLastWriteTime.dwHighDateTime) << 32) |
-                            data.ftLastWriteTime.dwLowDateTime;
+            return false;
         }
+        Observation snapshot;
+        const bool bSuccess = ReadHandleMetadata(handle, snapshot) && snapshot.bExists &&
+                              HashContents(handle, snapshot.Size, snapshot.Hash);
+        CloseHandle(handle);
+
+        // 読み取り中に同じパスのファイルが置き換わっていないか確かめる。
+        Observation after;
+        if (!bSuccess || !ReadMetadata(path, after) || !snapshot.SameMetadata(after))
+        {
+            return false;
+        }
+        out = snapshot;
         return true;
+    }
+
+    bool FileChangeWatcher::Observation::SameMetadata(const Observation& other) const noexcept
+    {
+        return bExists == other.bExists && Size == other.Size && WriteTime == other.WriteTime &&
+               ChangeTime == other.ChangeTime && VolumeSerialNumber == other.VolumeSerialNumber &&
+               FileIndex == other.FileIndex;
     }
 
     bool FileChangeWatcher::Observation::SameContent(const Observation& other) const noexcept
@@ -296,23 +341,17 @@ namespace NorvesLib::Core::Asset
             file.Consecutive = 0;
             return;
         }
-        if (!file.bNeedsBaseline && !file.bWaiting && current.bExists == confirmed.bExists &&
-            current.Size == confirmed.Size && current.WriteTime == confirmed.WriteTime)
+        if (!file.bNeedsBaseline && !file.bWaiting && current.SameMetadata(confirmed))
         {
             return;
         }
 
-        if (current.bExists)
+        if (current.bExists && !ReadHash(path.c_str(), current))
         {
-            // 読み取り中の変更を見つけたら連続回数を切り、次回も必ず内容を読む。
-            Observation after;
-            if (!ReadHash(path.c_str(), current.Size, current.Hash) || !ReadMetadata(path.c_str(), after) ||
-                !after.bExists || after.Size != current.Size || after.WriteTime != current.WriteTime)
-            {
-                file.bWaiting = true;
-                file.Consecutive = 0;
-                return;
-            }
+            // 書き込み中や読み取り中の置き換えは連続回数に含めず、次回も内容を読む。
+            file.bWaiting = true;
+            file.Consecutive = 0;
+            return;
         }
         if (!file.bNeedsBaseline)
         {
@@ -330,7 +369,7 @@ namespace NorvesLib::Core::Asset
                 outEvents.push_back({file.Path, kind});
             }
         }
-        // 内容が同じ書き直しでも更新時刻は進める。
+        // 同じ内容への書き直しや置き換えでも、時刻とファイル ID は更新する。
         file.Confirmed = current;
         file.bNeedsBaseline = false;
         file.bWaiting = false;
@@ -381,4 +420,4 @@ namespace NorvesLib::Core::Asset
         return 0;
     }
 #endif
-} // namespace NorvesLib::Core::Asset
+} // 名前空間 NorvesLib::Core::Asset
