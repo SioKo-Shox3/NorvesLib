@@ -128,19 +128,19 @@ void main()
         heightLod = textureQueryLOD(heightTexture, fragTexCoord).y;
     }
 
-    // 余接フレームは元のUVから一度だけ作り、POMと法線マップの両方に使う。
-    mat3 TBN = CalculateCotangentFrame(geometricNormal, fragWorldPos, fragTexCoord);
+    // 画素ごとに分岐する前に元の UV と位置の微分を取り、POM と法線マップで共用する基底を一度だけ作る。
+    CotangentDerivatives derivatives = QueryCotangentDerivatives(fragWorldPos, fragTexCoord);
+    mat3 TBN;
 #ifdef GBUFFER_VERTEX_EXTRA
-    // 画面微分を使う余接フレームは分岐の前で求め、接線があるときだけ置き換える。
     if (HasVertexTangent(fragWorldTangent))
     {
-        vec3 Nf = normalize(fragNormal);
-        vec3 Tv = normalize(fragWorldTangent.xyz);
-        vec3 Bv = cross(Nf, Tv) * fragWorldTangent.w;
-        // 裏面では余接フレームと同じく 3 軸をすべて反転する。
-        TBN = gl_FrontFacing ? mat3(Tv, Bv, Nf) : mat3(-Tv, -Bv, -Nf);
+        TBN = BuildVertexTangentFrame(fragNormal, fragWorldTangent, gl_FrontFacing);
     }
+    else
 #endif
+    {
+        TBN = BuildCotangentFrame(geometricNormal, derivatives);
+    }
 
     // POM適用: ハイトマップがある場合のみUVオフセット
     vec2 texCoord = fragTexCoord;
@@ -180,7 +180,7 @@ void main()
     // インスタンスの指定を材質より優先し、未指定の成分には既定値を使う。
     vec4 params = ResolveShadingParams(fragInstanceShadingParams, mvp.shadingParams);
 
-    // ノーマルマップ適用（POM補正済みUVで標本し、元のUVの余接フレームで変換する）
+    // POM 補正後の UV で標本した法線を、POM と同じ基底で変換する。
     vec3 tangentNormal = textureSamples.TangentNormal;
     if ((materialTextureFlags & 2u) != 0u)
     {

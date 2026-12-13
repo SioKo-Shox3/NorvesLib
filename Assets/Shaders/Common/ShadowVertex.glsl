@@ -49,9 +49,7 @@ void main()
         vec4 worldPos = world * vec4(inPosition, 1.0);
 #ifdef SHADOW_VERTEX_EXTRA
         VertexExtra extra = ReadVertexExtra();
-        extra.tangent = HasVertexTangent(extra.tangent)
-            ? vec4(mat3(world) * extra.tangent.xyz, extra.tangent.w)
-            : vec4(0.0);
+        extra.tangent = TransformVertexTangent(mat3(world), extra.tangent.xyz, extra.tangent);
 #endif
         worldPos.xyz = ApplyVertexAnimation(worldPos.xyz, inPosition, animParams, material, wind, origin, shadowMVP.vertexAnimTime.x);
         gl_Position = shadowMVP.lightProjection * shadowMVP.lightView * worldPos;

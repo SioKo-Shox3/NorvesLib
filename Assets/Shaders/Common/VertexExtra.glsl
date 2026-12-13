@@ -40,13 +40,42 @@ bool HasVertexTangent(vec4 tangent)
     return abs(tangent.w) > 0.5 && dot(tangent.xyz, tangent.xyz) > 1e-8;
 }
 
-#if !defined(NORVES_VERTEX_EXTRA_INPUT_ONLY) && !defined(NORVES_VERTEX_EXTRA_FRAGMENT)
+#ifdef NORVES_VERTEX_EXTRA_FRAGMENT
+mat3 BuildVertexTangentFrame(vec3 frontNormal, vec4 worldTangent, bool bFrontFacing)
+{
+    vec3 Nf = normalize(frontNormal);
+    vec3 Tv = normalize(worldTangent.xyz);
+    // 保存時の cross(N, T) * w は v が減る向き。エンジンの B は +∂P/∂v なので符号を反転する。
+    vec3 Bv = -cross(Nf, Tv) * (worldTangent.w < 0.0 ? -1.0 : 1.0);
+    // 裏面では余接フレームと同じく N だけを反転する。
+    return mat3(Tv, Bv, bFrontFacing ? Nf : -Nf);
+}
+#else
+vec4 TransformVertexTangent(mat3 world, vec3 localTangent, vec4 inputTangent)
+{
+    if (!HasVertexTangent(inputTangent))
+    {
+        return vec4(0.0);
+    }
+
+    // 小さな縮尺でも接線を保つため、変換後は正規化できる長さかどうかだけを判定する。
+    vec3 worldTangent = world * localTangent;
+    float lengthSquared = dot(worldTangent, worldTangent);
+    if (!(lengthSquared > 1e-30) || isinf(lengthSquared))
+    {
+        return vec4(0.0);
+    }
+    return vec4(normalize(worldTangent), inputTangent.w);
+}
+
+#ifndef NORVES_VERTEX_EXTRA_INPUT_ONLY
 void WriteVertexExtra(mat3 world, vec3 localTangent)
 {
-    fragWorldTangent = HasVertexTangent(inTangent) ? vec4(world * localTangent, inTangent.w) : vec4(0.0);
+    fragWorldTangent = TransformVertexTangent(world, localTangent, inTangent);
     fragColor0 = inColor0;
     fragTexCoord1 = inTexCoord1;
 }
+#endif
 #endif
 
 #endif

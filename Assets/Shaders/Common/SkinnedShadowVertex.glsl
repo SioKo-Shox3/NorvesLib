@@ -17,9 +17,7 @@ void main()
 {
 #ifdef SHADOW_VERTEX_EXTRA
     VertexExtra extra = ReadVertexExtra();
-    extra.tangent = HasVertexTangent(extra.tangent)
-        ? vec4(mat3(skinning.world) * ShadowSkinTangent(extra.tangent.xyz), extra.tangent.w)
-        : vec4(0.0);
+    extra.tangent = TransformVertexTangent(mat3(skinning.world), ShadowSkinTangent(extra.tangent.xyz), extra.tangent);
 #endif
     vec4 worldPosition = skinning.world * vec4(ShadowSkinPosition(inPosition), 1.0);
     gl_Position = shadowMVP.lightProjection * shadowMVP.lightView * worldPosition;
