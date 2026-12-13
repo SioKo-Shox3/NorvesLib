@@ -15705,3 +15705,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 InputSystem に注入の観測者とライブの入力を止める口を足す: 着地(直し 0 回)
 - U2 .nvinput の行の形式の読み書きと、追記だけのテキストファイルを足す: 着地(直し 0 回)
 - U11 再生の間はスクリプトの再読込を止める（U5 の差分を当て直す）: 着地(直し 0 回)
+- U4 注入の記録係と再生係を足す: 着地(直し 0 回)
