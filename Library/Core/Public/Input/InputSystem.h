@@ -16,6 +16,25 @@ namespace NorvesLib::Core::Input
     class InputDebugOverlayController;
 
     /**
+     * @brief 遮断されなかった入力の引数を、値の検証や状態の更新より前に受け取る。
+     * GameThread 専用。通知中は InputSystem に再入せず、例外を送出しないこと。
+     * 配送中の入れ子の注入は、外側の注入を再生すれば再び起きるため通知しない。
+     */
+    class IInputInjectionObserver
+    {
+    public:
+        virtual ~IInputInjectionObserver() = default;
+        virtual void OnKeyInjected(KeyCode code, InputAction action) = 0;
+        virtual void OnMouseButtonInjected(MouseButton button, InputAction action, float x, float y) = 0;
+        virtual void OnMouseMoveInjected(float x, float y, bool accumulateDelta) = 0;
+        virtual void OnMouseScrollInjected(float vertical, float horizontal) = 0;
+        virtual void OnRawMouseDeltaInjected(float x, float y) = 0;
+        virtual void OnGamepadStateInjected(uint8_t slot, const GamepadState& state, EGamepadSampleMode mode) = 0;
+        virtual void OnCharInjected(uint32_t codepoint) = 0;
+        virtual void OnReleaseAllInjected() = 0;
+    };
+
+    /**
      * @brief 入力システム
      *
      * GEngine配下のサブシステムとして、プラットフォーム非依存な入力管理を提供します。
@@ -119,6 +138,31 @@ namespace NorvesLib::Core::Input
         // 入力注入API（プラットフォーム層から呼ばれる）
         // ========================================
 
+        // 観測者は GameThread で 1 つだけ借用する。破棄する前に nullptr で外すこと。
+        void SetInjectionObserver(IInputInjectionObserver* observer) noexcept;
+        IInputInjectionObserver* GetInjectionObserver() const noexcept;
+
+        // 遮断中はウィンドウと XInput の注入、公開の ReleaseAll と DeferReleaseAll を捨てる。
+        // 再生を止められるよう、Esc のキーイベントだけは全アクションを通す。
+        // 遮断の開始時と解除時に、未取得の Esc 押下を消す。
+        void SetLiveInputBlocked(bool blocked) noexcept;
+        bool IsLiveInputBlocked() const noexcept;
+        // 遮断中にライブの Esc が押されていれば、一度だけ true を返す。
+        bool ConsumeLiveEscapePressed() noexcept;
+
+        // 再生する入力の注入中だけ遮断を解除する。区間を入れ子にしてもよい。
+        class ScopedReplayInjection
+        {
+        public:
+            explicit ScopedReplayInjection(InputSystem& system) noexcept;
+            ~ScopedReplayInjection() noexcept;
+            ScopedReplayInjection(const ScopedReplayInjection&) = delete;
+            ScopedReplayInjection& operator=(const ScopedReplayInjection&) = delete;
+
+        private:
+            InputSystem& m_System;
+        };
+
         /**
          * @brief キーイベントを注入
          * @param code キーコード
@@ -149,7 +193,7 @@ namespace NorvesLib::Core::Input
          * @param delta スクロール量（正:上、負:下）
          */
         void InjectMouseScroll(float delta);
-        // 検証失敗時は正本/通知とも非変更。成功時は正本→Delegate→Routerの順。
+        // 検証失敗時は状態を変えず、Delegate と Router にも通知しない。成功時は正本→Delegate→Routerの順。
         bool InjectMouseScrollAxes(float vertical, float horizontal);
         bool InjectRawMouseDelta(float x, float y);
         // 成功時は同値でも最後にsampleイベントを配送する。ReleaseAllはsampleを合成しない。
@@ -166,6 +210,11 @@ namespace NorvesLib::Core::Input
         // 次の安全なBeginFrame/AttachでReleaseAll通知を回収。GameThread・配送外専用。
         void DeferReleaseAll() noexcept
         {
+            // 再生中にフォーカスを失っても再生側の入力状態を保つ。
+            if (ShouldBlockLiveInput())
+            {
+                return;
+            }
             m_State.ReleaseAll();
             m_bDeferredInputReset = true;
         }
@@ -201,6 +250,26 @@ namespace NorvesLib::Core::Input
     private:
         friend class InputRebindCaptureManager;
         friend class InputDebugOverlayController;
+
+        // 配送中に派生した入力と、再生側が明示的に注入した入力は遮断しない。
+        bool ShouldBlockLiveInput() const noexcept
+        {
+            return m_InjectionDepth == 0 && m_bLiveInputBlocked && m_ReplayInjectionDepth == 0;
+        }
+        // 外側の注入だけを記録し、再生時の二重配送を防ぐ。
+        IInputInjectionObserver* ObserverForInjection() const noexcept
+        {
+            return m_InjectionDepth == 0 ? m_InjectionObserver : nullptr;
+        }
+        // コントローラーが操作を取り消すときは、遮断も観測者への通知もしない。
+        void ReleaseAllFromController();
+
+        IInputInjectionObserver* m_InjectionObserver = nullptr;
+        bool m_bLiveInputBlocked = false;
+        uint32_t m_ReplayInjectionDepth = 0;
+        uint32_t m_InjectionDepth = 0;
+        bool m_bLiveEscapePressed = false;
+
         // 入力状態
         InputState m_State;
         ActiveDeviceKindState m_ActiveDevice;
