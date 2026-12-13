@@ -1,5 +1,6 @@
 ﻿#include "Rendering/PostProcessStack.h"
 #include "Rendering/SceneRenderer.h"
+#include "Rendering/ShaderManager.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Logging/LogMacros.h"
 #include <cstring>
@@ -43,6 +44,7 @@ namespace NorvesLib::Core::Rendering
         {
             if (pass && !pass->IsInitialized())
             {
+                ShaderLoadOwnerScope ownerScope(pass->GetName());
                 if (!pass->Initialize(context))
                 {
                     NORVES_LOG_ERROR("PostProcessStack", "パス '%s' の初期化に失敗しました", pass->GetName());

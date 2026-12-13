@@ -9,6 +9,7 @@
 #include "Rendering/RenderGraph/RenderGraph.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
 #include "Rendering/SceneRenderer.h"
+#include "Rendering/ShaderManager.h"
 #include "Rendering/ToneMappingPass.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/VignettePass.h"
@@ -220,6 +221,7 @@ namespace NorvesLib::Core::Rendering
                 {
                     if (!pass->IsInitialized())
                     {
+                        ShaderLoadOwnerScope ownerScope(pass->GetName());
                         if (!pass->Initialize(context))
                         {
                             NORVES_LOG_ERROR("View",
@@ -278,6 +280,7 @@ namespace NorvesLib::Core::Rendering
                             // スタックの初期化後に追加したネイティブのパスも初期化する。
                             if (!postPass->IsInitialized())
                             {
+                                ShaderLoadOwnerScope ownerScope(postPass->GetName());
                                 if (!postPass->Initialize(context))
                                 {
                                     NORVES_LOG_ERROR("View",
