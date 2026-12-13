@@ -155,8 +155,8 @@ namespace NorvesLib::Modules::Gui
         /**
          * @brief Core::Input::KeyCode を ImGuiKey へ写像する
          *
-         * 未対応キーは ImGuiKey_None を返す(呼び出し側でスキップ)。修飾キーは個別キー
-         * (LeftShift 等)を返し、ImGui 側の Mods 集約は io.AddKeyEvent が内部処理する。
+         * 未対応キーは ImGuiKey_None を返す。修飾キーは左右を区別して返す。
+         * ImGui は左右の状態をまとめないため、OnKey が ImGuiMod_* を別に送る。
          */
         ImGuiKey ToImGuiKey(Core::Input::KeyCode code)
         {
@@ -665,11 +665,53 @@ namespace NorvesLib::Modules::Gui
                 ImGuiKey imguiKey = ToImGuiKey(event.Code);
                 if (imguiKey != ImGuiKey_None)
                 {
-                    // 押下は Pressed/Repeat を down、Released を up とする。修飾キー(Ctrl/Shift/Alt)
-                    // の集約は個別の L/R 修飾キーイベントから ImGui が内部で行うため明示投入は不要。
                     const bool bDown = event.Action == Core::Input::InputAction::Pressed ||
                                        event.Action == Core::Input::InputAction::Repeat;
                     io.AddKeyEvent(imguiKey, bDown);
+
+                    // 個別キーに続けて、左右のどちらかが押されているかを ImGuiMod_* で送る。
+                    using KC = Core::Input::KeyCode;
+                    switch (event.Code)
+                    {
+                    case KC::LeftCtrl:
+                    case KC::RightCtrl:
+                        if (event.Code == KC::LeftCtrl)
+                        {
+                            m_Modifiers.bLeftCtrlDown = bDown;
+                        }
+                        else
+                        {
+                            m_Modifiers.bRightCtrlDown = bDown;
+                        }
+                        io.AddKeyEvent(ImGuiMod_Ctrl, m_Modifiers.bLeftCtrlDown || m_Modifiers.bRightCtrlDown);
+                        break;
+                    case KC::LeftShift:
+                    case KC::RightShift:
+                        if (event.Code == KC::LeftShift)
+                        {
+                            m_Modifiers.bLeftShiftDown = bDown;
+                        }
+                        else
+                        {
+                            m_Modifiers.bRightShiftDown = bDown;
+                        }
+                        io.AddKeyEvent(ImGuiMod_Shift, m_Modifiers.bLeftShiftDown || m_Modifiers.bRightShiftDown);
+                        break;
+                    case KC::LeftAlt:
+                    case KC::RightAlt:
+                        if (event.Code == KC::LeftAlt)
+                        {
+                            m_Modifiers.bLeftAltDown = bDown;
+                        }
+                        else
+                        {
+                            m_Modifiers.bRightAltDown = bDown;
+                        }
+                        io.AddKeyEvent(ImGuiMod_Alt, m_Modifiers.bLeftAltDown || m_Modifiers.bRightAltDown);
+                        break;
+                    default:
+                        break;
+                    }
                 }
                 return io.WantCaptureKeyboard;
             }
@@ -691,6 +733,10 @@ namespace NorvesLib::Modules::Gui
 
             void OnInputFocusChanged(bool focused) override
             {
+                if (!focused)
+                {
+                    m_Modifiers = {};
+                }
                 if (m_Context == nullptr) return;
                 ::ImGui::SetCurrentContext(m_Context);
                 ::ImGui::GetIO().AddFocusEvent(focused);
@@ -698,6 +744,7 @@ namespace NorvesLib::Modules::Gui
 
             void OnInputReset() override
             {
+                m_Modifiers = {};
                 if (m_Context == nullptr) return;
                 ::ImGui::SetCurrentContext(m_Context);
                 ImGuiIO& io = ::ImGui::GetIO();
@@ -1017,6 +1064,17 @@ namespace NorvesLib::Modules::Gui
 
             // ImGui コンテキスト(GameThread 所有)。Initialize で生成・Shutdown で破棄。
             ::ImGuiContext *m_Context = nullptr;
+
+            struct ModifierState
+            {
+                bool bLeftCtrlDown = false;
+                bool bRightCtrlDown = false;
+                bool bLeftShiftDown = false;
+                bool bRightShiftDown = false;
+                bool bLeftAltDown = false;
+                bool bRightAltDown = false;
+            };
+            ModifierState m_Modifiers;
 
             // overlay パス(モジュール所有・寿命一致)。GetOverlayPass で借用返し。
             ImGuiOverlayPass m_OverlayPass;
