@@ -15704,3 +15704,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 統計の競合を直すため `Library/Core/Private/Debug/Stats.cpp`（paths の外）を 2 か所だけ変えた（`SetFixedStepDroppedStepsTotal` の定義と、`UpdateRenderingStats` の累計の退避と復元）。実測（Live）の間の再生では、描画の時刻は今までどおり壁時計のまま（シミュレーションだけが列に従う）。
 - U1 InputSystem に注入の観測者とライブの入力を止める口を足す: 着地(直し 0 回)
 - U2 .nvinput の行の形式の読み書きと、追記だけのテキストファイルを足す: 着地(直し 0 回)
+- U11 再生の間はスクリプトの再読込を止める（U5 の差分を当て直す）: 着地(直し 0 回)
