@@ -15721,3 +15721,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR106-PIPELINE-CACHE。
 - U10 AssetCook の ShaderBakeCli.cpp の std::set・std::map・std::string_view を独自型にする: 着地(直し 0 回)
 - U11 1 つのバンドルに定義の 8 通りの変体を入れ、実行時の変体で引く。版の下位の番号も照合する: 着地(直し 0 回)
+
+## G19-GR106-SHADER-BUNDLE（2026-12-13、run 20261213-134025 の反復 1: 差し戻しの修正の後の仕上げ）
+- Done: 評価者の差し戻し 4 件と英語の情報ログを直した（U10・U11）。(1) バンドルの索引の各項目が変体（`NORVES_SPARSE_RESIDENCY_SHADING`・`NORVES_VT_FEEDBACK`・`NORVES_VSM_STATS` の 8 通り）の指紋を持ち、(変体, 名前) の順に並ぶ。同じ SPIR-V の本体は共有する。`ShaderManager` は実行時の変体の指紋で項目を引くので、デバイスの機能で定義が足されても同じバンドルを使える。AssetCook は既定で 8 通りを全部焼く（深度の規約はバンドルに 1 つのまま）。(2) `--record-shader-manifest=<path>` は書く前に親のディレクトリを作る。(3) 形式の版を v0.1 にし、読み手は上位・下位の両方を照合する。(4) `ShaderBakeCli.cpp` の `std::set`・`std::map`・`std::string_view` を独自型（`Container::Set`・`Map`・`AnsiStringView`）にした。失敗のログ以外の `ShaderManager` の情報ログを日本語にした（失敗のログの文は変えていない）。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target AssetCook Game -- /m:1` が 31f3c6ad8（作業ツリーはきれい）で exit 0（`.harness/relay/G19-GR106-SHADER-BUNDLE.verify/verify-1.txt`。AssetCook.exe・Game.exe は最新）。U11 の作業ツリーで、ビルドした AssetCook（RelWithDebInfo、wine）で `--check-coverage` → `SHADER_COVERAGE files=279 listed=177 excluded=17 include_only=85 missing=0` exit 0。`--out build/ShaderBundle/u11a/shaders.nvspv` と `--out build/ShaderBundle/u11b/shaders.nvspv` の 2 回 → どちらも `SHADER_BAKE shaders=176 variants=8 entries=1408 compiles=221 skipped=1 bytes=9358412` exit 0、`cmp` で `shaders.nvspv`・`shaders.nvspv.json` とも一致。CPU だけで、Game は起動していない。試験は作らず回していない。
+- 人が見るときの見どころ: 見た目は変わらない見込み。焼いたバンドルを `GetShaderRoot()` の下に置き、`fragmentStoresAndAtomics` のある GPU で起動しても、ランチャーと Rendering3DTest のログが `SHADER_LOAD stage=shader_bundle_hit` になること。`--shader-bundle-required` でも初期化に失敗しないこと。
+- Next: G19-GR106-PIPELINE-CACHE。
+- Notes: バンドルは 8 通りを持つので約 9.4 MB になった（定義の無い 1 通りだけのときは約 4.1 MB）。`neural_material_decode.slang` は Slang SDK の無い環境なので今も飛ばしている（Slang での変換は未確認）。`GrassPass.cpp` の自前の ShaderManager 2 つは `SetLoadOptions` を呼ばないので、記録と `--shader-bundle-required` が効かない（バンドルとディスクのキャッシュは既定で使う）。変体の選び方と記録先のディレクトリの作成は、Game を起動して確かめてはいない。
