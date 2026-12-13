@@ -46,6 +46,12 @@ namespace Game::Gameplay::Audio
     private:
         struct Subscription;
         struct Movement;
+        struct MarkerRecord
+        {
+            uint64_t Batch = 0;
+            double OffsetSeconds = 0.0;
+            bool bValid = false;
+        };
         struct MarkerThreshold
         {
             uint64_t MetadataRevision = 0;
@@ -59,12 +65,15 @@ namespace Game::Gameplay::Audio
         void OnRemovingFromOwnerOutsideWorld() override { UnbindEvents(); }
         void OnAnimationEvent(const NorvesLib::Core::Animation::AnimEventInfo& event);
         Movement ReadMovement(const NorvesLib::Core::Component::AnimatorComponent* animator) const;
+        void ClearMarkerRecords();
         void ResetFootfalls();
         bool CanSendFootDownEvent(const NorvesLib::Core::Component::AnimatorComponent* animator);
         void Tick(float dt);
         void SubmitFootfall(uint8_t footIndex, const Movement& movement, uint64_t& submittedCount);
 
         NorvesLib::Core::Container::TSharedPtr<Subscription> m_Subscription;
+        NorvesLib::Core::Container::FixedArray<MarkerRecord, 4> m_LastMarkers;
+        uint64_t m_LastMarkerBatch = 0;
         NorvesLib::Core::Container::TWeakPtr<const NorvesLib::Core::Animation::AnimGraphData> m_MarkerGraph;
         NorvesLib::Core::Container::VariableArray<MarkerThreshold> m_MarkerThresholds;
         NorvesLib::Core::Component::AnimatorDebugSnapshot m_Snapshot;

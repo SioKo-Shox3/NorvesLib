@@ -35,6 +35,8 @@ namespace Game::Gameplay::Audio
             {"Foot.RH.Down"_id, "Toe.RH"_id}};
         const Core::Container::FixedArray<uint8_t, 4> PhaseOrder = {2, 0, 3, 1}; // LH → LF → RH → RF
         constexpr Core::Locomotion::QuadrupedLocomotionParams DefaultParams{};
+        // 同期グループの重複を除く AnimationEventQueue::Enqueue と同じ幅。
+        constexpr double SameFootDownSeconds = 1e-4;
 
         float FootDownMinWeight(const Core::Animation::ClipMetadata& metadata, bool bMarkerEvents)
         {
@@ -185,8 +187,15 @@ namespace Game::Gameplay::Audio
         BindEvents();
     }
 
+    void QuadrupedFootstepComponent::ClearMarkerRecords()
+    {
+        m_LastMarkers.fill(MarkerRecord{});
+        m_LastMarkerBatch = 0;
+    }
+
     void QuadrupedFootstepComponent::ResetFootfalls()
     {
+        ClearMarkerRecords();
         m_bUsingMarkers = false;
         m_bReceivedMarker = false;
         m_LastFoot = UINT8_MAX;
@@ -220,6 +229,7 @@ namespace Game::Gameplay::Audio
             return animator;
         }
         UnbindEvents();
+        ClearMarkerRecords();
         m_Subscription = Core::Container::MakeShared<Subscription>();
         m_Subscription->AnimatorId = animator->GetComponentId();
         // Animator は配送前に購読者を複製する。解除済みの複製からはこの Component に触れない。
@@ -254,6 +264,7 @@ namespace Game::Gameplay::Audio
             }
         }
         m_Subscription.reset();
+        ClearMarkerRecords();
     }
 
     void QuadrupedFootstepComponent::OnAnimationEvent(const Core::Animation::AnimEventInfo& event)
@@ -275,6 +286,21 @@ namespace Game::Gameplay::Audio
                 {
                     return;
                 }
+
+                // Animator がイベント列を作り直すと、更新番号が先頭に戻る。
+                if (event.Batch < m_LastMarkerBatch)
+                {
+                    ClearMarkerRecords();
+                }
+                m_LastMarkerBatch = event.Batch;
+
+                auto& record = m_LastMarkers[i];
+                if (record.bValid && record.Batch == event.Batch &&
+                    std::fabs(record.OffsetSeconds - event.OffsetSeconds) <= SameFootDownSeconds)
+                {
+                    return;
+                }
+                record = {event.Batch, event.OffsetSeconds, true};
                 m_LastFoot = i;
                 m_bReceivedMarker = true;
                 m_Phase.Reset();
