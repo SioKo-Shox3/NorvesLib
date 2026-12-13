@@ -637,6 +637,7 @@ set(PRIVATE_SOURCES
     Private/Input/InputReplayFile.cpp
     Private/Input/InputRecorder.cpp
     Private/Input/InputReplayPlayer.cpp
+    Private/Input/StateTraceWriter.cpp
     Private/Input/WorkingDirectoryInputBindingStore.cpp
     Private/Input/SettingsInputBindingStore.cpp
     Private/Input/InputMapper.cpp
