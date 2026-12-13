@@ -15767,3 +15767,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U16 同じ鍵のモジュールをビルド中なら入れ子の束縛を失敗にし、公開時の乗り換えを消す（判断役の指示 a）: 着地(直し 0 回)
 - U17 監視側の確定の内容と照らし合わせて、読み比べを省くかを決める（判断役の指示 b・c）: 着地(直し 0 回)
 - U18 文書を今の振る舞いに合わせ、タスクの仕上げのビルドを確かめる（判断役の指示 d）: 着地(直し 0 回)
+## G18-GR98-COROUTINES（2026-12-13、run 20261213-234009 の反復 2）
+- Done: 判断役の指示どおり 2 点を直し、文書を合わせた。(1) 大域変数の初期化中に、ビルド中のモジュールと論理パス・内容のハッシュが同じスクリプトを束縛しようとすると、2 回目のビルドも大域変数の初期化もせずにその束縛を `BindFailed` にし、理由を警告のログに出す（外側のビルドと束縛は続く。別のスクリプトや内容が違う場合の入れ子の束縛は今までどおり）。`ScriptModuleCache::Publish` で公開済みのモジュールへ参照を移す処理は消し、同じ組がもう公開されていればエラーのログを出して失敗にする。(2) `FileChangeWatcher::QuerySettledContent` を足し、`ScriptSourceTracker` は束縛と論理パスが変わっておらず、監視側が内容を確定済みでファイルが存在し、確定した内容のハッシュが使用中のソースのハッシュと等しいときだけ読み比べを省く。落ち着き待ちの間は読まずに待ち、それ以外は通知の有無に関わらず直接読み比べる。再束縛の直後にファイルを元の内容へ戻した場合も、確定した内容と使用中の内容が違うので検出する。(3) `Docs/Architecture/Scripting.md` の「ソースの監視」と「モジュールの共有」を今の振る舞いに合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が HEAD 3a96d77 で終了コード 0（Core を組み直して Game.exe のリンクまで。エラーの行 0。`.harness/relay/G18-GR98-COROUTINES.verify/verify-1.txt`）。試験は作らず回していない。
+- 計測: コルーチンの再開（`ScriptCoroutine::ResumeFrame`・`ScriptCoroutine::ResumeFixed`）とモジュールのビルド（`ScriptRuntime::BuildModule`）の Stats の区間と、`GetModuleBuildCount()`・`GetModuleShareHitCount()`・`GetSharedModuleCount()` の口は置いた。値の測定と記録は起動を伴うので、判断役の判断で `G18-GR98-CHECK` に回した。
+- 人が見るときの見どころ: AngelScript を使うシーンで、スクリプトを保存して変更が 0.25〜0.5 秒で反映されること、保存した直後に元の内容へ戻しても元の版に戻ること。大域変数の初期化から同じスクリプトを持つ Entity を作ると、その束縛だけが失敗し警告のログが出ること。
+- Next: `G18-GR98-CHECK` で実行中の Game の確かめと、コルーチンの Tick の費用・200 体のビルドの時間の測定と記録をする（起動しない決まりで今は止まっている）。
+- Notes: 反復 2 の Notes にある「入れ子の束縛での乗り換え」は今回の変更で無くなった。`G18-GR98-CHECK` の done-when は「`G18-GR98-COROUTINES` が記録した値をまとめる」となっているが、値は記録していないので「測って記録する」に読み替える必要がある。同じ項目の verify が指す `Scripts/Test-M6AngelScriptHotReload.ps1` は今のリポジトリに無い。
