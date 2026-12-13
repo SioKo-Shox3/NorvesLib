@@ -15570,3 +15570,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 露出などの固有の設定を持つカメラにショットの上書きを掛け、ショットを時間をかけて外す間もゲームが主カメラを読んで出し直すシーンで、ブレンドが終わると元のカメラの設定に戻ること。
 - Next: カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
 - Notes: 撮影・計測の確かめは回さない決まり。既知の限界は前の記録のまま(開発用の `DebugCameraOverride`・`MultiViewCapture`、場所の表・天候の表の値は仮)。
+- U19 ショットの PushShot・UpdateShot でも、受け取ったカメラを保存する前に据え置きの判定を通し、判定と戻しを 1 つの関数にまとめる: 着地(直し 0 回)

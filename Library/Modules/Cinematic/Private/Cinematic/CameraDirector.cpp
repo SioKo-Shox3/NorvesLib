@@ -82,6 +82,14 @@ namespace NorvesLib::Modules::Cinematic
         return m_bHasPostSource && resolvedSourceId == m_PostSourceCameraId && m_AppliedPost.bValid && post == m_AppliedPost;
     }
 
+    void CameraDirector::RestoreHeldInputPost(CameraProxy& camera) const
+    {
+        if (IsHeldPost(ResolveSourceCameraId(camera), camera.PostProcess))
+        {
+            camera.PostProcess = m_InputPost;
+        }
+    }
+
     bool CameraDirector::CaptureInputPost(uint64_t resolvedSourceId, const Core::Rendering::PostProcessSettings& post)
     {
         if (IsHeldPost(resolvedSourceId, post))
@@ -170,13 +178,11 @@ namespace NorvesLib::Modules::Cinematic
 
     void CameraDirector::SubmitGameCamera(const CameraProxy& proxy)
     {
-        m_GameCamera = proxy;
+        CameraProxy camera = proxy;
         // 据え置きの再提出は、受け取った時点で控えた入力に戻す。
         // 補間の目標、遷移の起点、次の起点となる m_LastOutput に Director が書いた値を持ち込まない。
-        if (IsHeldPost(ResolveSourceCameraId(proxy), proxy.PostProcess))
-        {
-            m_GameCamera.PostProcess = m_InputPost;
-        }
+        RestoreHeldInputPost(camera);
+        m_GameCamera = camera;
         m_bGameCameraSubmitted = true;
         m_bHasGameCamera = true;
     }
@@ -192,12 +198,7 @@ namespace NorvesLib::Modules::Cinematic
 #if NORVES_BUILD_DEVELOPMENT
         CheckExternalWrite(renderWorld, "before_immediate");
 #endif
-        const bool bHeld = WriteCamera(proxy, renderWorld);
-        if (bHeld)
-        {
-            // 同じ提出を使う Commit でも、即時書き込み前の合成結果を新しい入力として扱わない。
-            m_GameCamera.PostProcess = m_InputPost;
-        }
+        WriteCamera(proxy, renderWorld);
 #if NORVES_BUILD_DEVELOPMENT
         RememberWriteCount(renderWorld);
 #endif
@@ -211,9 +212,11 @@ namespace NorvesLib::Modules::Cinematic
             ++m_NextShotId;
         }
         const bool bFromPassThrough = m_Shots.empty() && !IsBlending();
+        CameraShotState shotState = state;
+        RestoreHeldInputPost(shotState.Camera);
         Shot& shot = m_Shots.emplace_back();
         shot.Handle.Id = m_NextShotId++;
-        shot.State = state;
+        shot.State = shotState;
         shot.Focus.Reset();
         BeginTransition(blendIn, bFromPassThrough);
         SyncShotOverride(blendIn, true);
@@ -228,7 +231,9 @@ namespace NorvesLib::Modules::Cinematic
             return false;
         }
         const bool hadOverride = shot->State.bOverridePost;
-        shot->State = state;
+        CameraShotState shotState = state;
+        RestoreHeldInputPost(shotState.Camera);
+        shot->State = shotState;
         // 上書きなしのままなら、ショット切り替えで始めた解除を続ける。
         if (shot->Handle == m_Shots.back().Handle && (hadOverride || state.bOverridePost))
         {

@@ -57,8 +57,11 @@ namespace NorvesLib::Modules::Cinematic
         void SubmitGameCameraImmediate(const Core::Rendering::CameraProxy& proxy, Core::Rendering::RenderWorld& renderWorld);
         /// 重ね合わせに使う束を借りる。nullptr なら入力の PostProcess をそのまま渡す。
         void SetPostProcessLayers(PostProcessLayers* layers);
+        /// ショットを追加する。カメラの PostProcess が据え置きなら、保存前に控えた入力に戻し、
+        /// Director が書いた値をカメラの補間に使わない。
         ShotHandle PushShot(const CameraShotState& state, const BlendSpec& blendIn);
         /// ショットの時刻とピントの履歴を保ったまま設定を差し替える。
+        /// カメラの PostProcess が据え置きなら、保存前に控えた入力に戻し、Director が書いた値をカメラの補間に使わない。
         bool UpdateShot(ShotHandle handle, const CameraShotState& state);
         bool ReleaseShot(ShotHandle handle, const BlendSpec& blendOut);
         /// Director の初出力にゲームカメラの入力があれば、最初の入力の CutSerial にそれまでの Cut() とショットのカットの回数を足して始める。
@@ -101,6 +104,9 @@ namespace NorvesLib::Modules::Cinematic
         void SyncShotOverride(const BlendSpec& spec, bool bExplicitSwitch);
         /// 同じ入力元で Director が最後に書いた有効な PostProcess が据え置かれているかを返す。
         bool IsHeldPost(uint64_t resolvedSourceId, const Core::Rendering::PostProcessSettings& post) const;
+        /// 受け取ったカメラの PostProcess が据え置きなら、控えた入力に戻す。
+        /// SubmitGameCamera・PushShot・UpdateShot はカメラを保存する前に必ずこの関数を呼ぶ。
+        void RestoreHeldInputPost(Core::Rendering::CameraProxy& camera) const;
         /// 据え置きなら true を返し、それ以外は解決済みの入力元 ID と PostProcess を控え直す。
         bool CaptureInputPost(uint64_t resolvedSourceId, const Core::Rendering::PostProcessSettings& post);
         /// 主カメラに書き込み、提出された PostProcess が据え置きだったかを返す。
