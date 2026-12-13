@@ -1,11 +1,122 @@
 ﻿#pragma once
 
 #include "Asset/AssetPackageFormat.h"
+#include "Container/Span.h"
+#include "Rendering/MeshVertexExtra.h"
 #include <cstddef>
 #include <cstdint>
 
 namespace NorvesLib::Core::Asset
 {
+    // NVSKEL 0.2 と分離メッシュの VEXT で共通の頂点拡張。
+    namespace SkeletalVertexExtraWire
+    {
+        inline constexpr size_t RecordSize = 16;
+        inline constexpr uint32_t KnownFlags = 7u;
+    } // namespace SkeletalVertexExtraWire
+
+    static_assert(SkeletalVertexExtraWire::RecordSize == Rendering::MeshVertexExtraSize);
+
+    inline void WriteSkeletalVertexExtraRecord(uint8_t* out, const Rendering::MeshVertexExtra& value) noexcept
+    {
+        namespace Offset = Rendering::MeshVertexExtraOffset;
+        const auto writeLe16 = [out](size_t offset, uint16_t bits) noexcept
+        {
+            out[offset] = static_cast<uint8_t>(bits);
+            out[offset + 1] = static_cast<uint8_t>(bits >> 8);
+        };
+
+        for (size_t i = 0; i < 4; ++i)
+        {
+            writeLe16(Offset::Tangent + i * sizeof(uint16_t), value.Tangent[i]);
+            out[Offset::Color0 + i] = value.Color0[i];
+        }
+        for (size_t i = 0; i < 2; ++i)
+        {
+            writeLe16(Offset::TexCoord1 + i * sizeof(uint16_t), value.TexCoord1[i]);
+        }
+    }
+
+    // NVMESH と同じく、接線なしは全成分が正の 0。接線があれば w は ±1 で、xyz はゼロベクトルを除く。
+    [[nodiscard]] inline bool IsValidSkeletalVertexExtraRecord(const Rendering::MeshVertexExtra& value) noexcept
+    {
+        constexpr uint16_t halfExponentMask = 0x7C00u;
+        for (const uint16_t component : value.Tangent)
+        {
+            if ((component & halfExponentMask) == halfExponentMask)
+            {
+                return false;
+            }
+        }
+        for (const uint16_t component : value.TexCoord1)
+        {
+            if ((component & halfExponentMask) == halfExponentMask)
+            {
+                return false;
+            }
+        }
+
+        const auto& tangent = value.Tangent;
+        const uint16_t handedness = tangent[3];
+        if (handedness == 0)
+        {
+            return tangent[0] == 0 && tangent[1] == 0 && tangent[2] == 0;
+        }
+
+        constexpr uint16_t halfMagnitudeMask = 0x7FFFu;
+        const bool bNonzeroTangent = (tangent[0] & halfMagnitudeMask) != 0 ||
+                                     (tangent[1] & halfMagnitudeMask) != 0 ||
+                                     (tangent[2] & halfMagnitudeMask) != 0;
+        return (handedness == 0x3C00u || handedness == 0xBC00u) && bNonzeroTangent;
+    }
+
+    [[nodiscard]] inline bool TryReadSkeletalVertexExtraRecord(const uint8_t* in, Rendering::MeshVertexExtra& out) noexcept
+    {
+        namespace Offset = Rendering::MeshVertexExtraOffset;
+        const auto readLe16 = [in](size_t offset) noexcept
+        {
+            return static_cast<uint16_t>(in[offset] | (in[offset + 1] << 8));
+        };
+
+        Rendering::MeshVertexExtra value;
+        for (size_t i = 0; i < 4; ++i)
+        {
+            value.Tangent[i] = readLe16(Offset::Tangent + i * sizeof(uint16_t));
+            value.Color0[i] = in[Offset::Color0 + i];
+        }
+        for (size_t i = 0; i < 2; ++i)
+        {
+            value.TexCoord1[i] = readLe16(Offset::TexCoord1 + i * sizeof(uint16_t));
+        }
+        if (!IsValidSkeletalVertexExtraRecord(value))
+        {
+            return false;
+        }
+        out = value;
+        return true;
+    }
+
+    [[nodiscard]] inline bool IsValidSkeletalVertexExtras(Container::Span<const Rendering::MeshVertexExtra> extras,
+                                                         uint32_t flags, size_t vertexCount) noexcept
+    {
+        if (extras.empty())
+        {
+            return flags == 0;
+        }
+        if (extras.size() != vertexCount || flags == 0 || (flags & ~SkeletalVertexExtraWire::KnownFlags) != 0)
+        {
+            return false;
+        }
+        for (const auto& extra : extras)
+        {
+            if (!IsValidSkeletalVertexExtraRecord(extra))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     namespace CookedSkeletalFormatV0
     {
         inline constexpr uint8_t Magic[8] = {'N', 'V', 'S', 'K', 'E', 'L', 'v', '0'};

@@ -382,6 +382,20 @@ namespace NorvesLib::Core::Rendering
         float DeltaTime = 0.0f;   // 前フレームからの経過時間
         double TotalTime = 0.0;   // アプリケーション開始からの経過時間
 
+        /**
+         * @brief シミュレーションを進めるフレームの World チャンネルの時間を積算したゲームの時間（秒）。
+         * ポーズ中やシミュレーションが進まない間は止まる。
+         * AdvanceGameTime を呼ばない入口では TotalTime を使う。
+         * 決定的な撮影では TotalTime と同じ 1/60 秒刻みで、エポックの 0 番のフレームから数え直す。
+         */
+        double GameTime = 0.0;
+
+        /**
+         * @brief このフレームのシミュレーションで GameTime が進んだ秒。進まないフレームは 0。
+         * 決定的な撮影と AdvanceGameTime を呼ばない入口では DeltaTime を使う。
+         */
+        float GameDeltaTime = 0.0f;
+
         /** @brief 決定的な撮影（--capture-deterministic）のフレームか。経過時間は 1/60 秒の固定刻み。 */
         bool bDeterministicCapture = false;
 
@@ -507,6 +521,11 @@ namespace NorvesLib::Core::Rendering
         /** @brief DrawCommand とインポスターの束が参照する GPU シーンインスタンスデータ */
         Container::VariableArray<GPUSceneInstanceData> InstanceData;
 
+#if NORVES_ENABLE_STATS
+        /** @brief 開発ビルドの撮影用 AOV が使う、InstanceData と同じ添字の ObjectId。分からない物は 0。 */
+        Container::VariableArray<uint64_t> InstanceObjectIds;
+#endif
+
         /** @brief 各ビューのインポスターの束を連結したスナップショット */
         Container::VariableArray<ImpostorBatch> ImpostorBatches;
 
@@ -580,6 +599,8 @@ namespace NorvesLib::Core::Rendering
             FrameNumber = 0;
             DeltaTime = 0.0f;
             TotalTime = 0.0;
+            GameTime = 0.0;
+            GameDeltaTime = 0.0f;
             bDeterministicCapture = false;
             bVertexAnimationTestDisplacement = false;
             bTemporalEpochStart = false;
@@ -612,6 +633,9 @@ namespace NorvesLib::Core::Rendering
             WorldFieldPuddleSources.clear();
             TransparentCommandRange = CommandRange{};
             InstanceData.clear();
+#if NORVES_ENABLE_STATS
+            InstanceObjectIds.clear();
+#endif
             ImpostorBatches.clear();
             ImpostorShadowCasters.clear();
             ImpostorShadowAtlases.clear();
@@ -736,14 +760,15 @@ namespace NorvesLib::Core::Rendering
      * meshProxies は照合に使う MeshProxy の配列（差分の同期では GameThread の SceneView の配列。パケットは全量を持たない）。
      */
     inline void ResolveInstancedDrawObjectIds(const Container::VariableArray<MeshProxy>& meshProxies,
-                                              const FramePacket& packet, const DrawParams& draw,
+                                              const Container::VariableArray<GPUSceneInstanceData>& instanceData,
+                                              const DrawParams& draw,
                                               Container::VariableArray<uint64_t>& outObjectIds)
     {
         outObjectIds.clear();
         const uint32_t instanceCount = draw.bInstanced ? draw.InstanceCount : 1u;
         outObjectIds.resize(instanceCount, 0u);
         if (!draw.bInstanced ||
-            static_cast<uint64_t>(draw.InstanceDataOffset) + instanceCount > packet.InstanceData.size())
+            static_cast<uint64_t>(draw.InstanceDataOffset) + instanceCount > instanceData.size())
         {
             return;
         }
@@ -768,7 +793,7 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<uint8_t> used(candidates.size(), 0u);
         for (uint32_t instanceIndex = 0; instanceIndex < instanceCount; ++instanceIndex)
         {
-            const GPUSceneInstanceData& data = packet.InstanceData[draw.InstanceDataOffset + instanceIndex];
+            const GPUSceneInstanceData& data = instanceData[draw.InstanceDataOffset + instanceIndex];
             // 並びが変わっていなければ同じ位置の候補がまず一致する。
             for (size_t step = 0; step < candidates.size(); ++step)
             {
@@ -788,6 +813,14 @@ namespace NorvesLib::Core::Rendering
                 break;
             }
         }
+    }
+
+    /** @brief パケットのインスタンスデータで、指定の MeshProxy 配列と照合する。 */
+    inline void ResolveInstancedDrawObjectIds(const Container::VariableArray<MeshProxy>& meshProxies,
+                                              const FramePacket& packet, const DrawParams& draw,
+                                              Container::VariableArray<uint64_t>& outObjectIds)
+    {
+        ResolveInstancedDrawObjectIds(meshProxies, packet.InstanceData, draw, outObjectIds);
     }
 
     /** @brief パケットの Scene.MeshProxies（手で組んだパケット・基準のパケット）で照合する */

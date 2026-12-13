@@ -292,33 +292,30 @@ namespace NorvesLib::Modules::Audio::Private
 
     AudioResult SoundSystem::PlayGlobal(SoundId id, const SoundPlayParams& params, SoundInstanceHandle& outHandle)
     {
-        if (!IsOwnerThread() || m_bShutdown)
-        {
-            outHandle = {};
-            return AudioResult::InvalidState;
-        }
         return Play(id, Math::Vector3{}, true, params, outHandle);
     }
 
     AudioResult SoundSystem::PlayAt(SoundId id, const Math::Vector3& position,
                                     const SoundPlayParams& params, SoundInstanceHandle& outHandle)
     {
-        if (!IsOwnerThread() || m_bShutdown)
-        {
-            outHandle = {};
-            return AudioResult::InvalidState;
-        }
         return Play(id, position, false, params, outHandle);
+    }
+
+    AudioResult SoundSystem::PlayGlobalDormant(SoundId id, AudioBusId outputBus,
+                                               const SoundPlayParams& params, SoundInstanceHandle& outHandle)
+    {
+        return Play(id, Math::Vector3{}, true, params, outHandle, UINT32_MAX, false, true, &outputBus);
+    }
+
+    AudioResult SoundSystem::PlayAtDormant(SoundId id, const Math::Vector3& position, AudioBusId outputBus,
+                                           const SoundPlayParams& params, SoundInstanceHandle& outHandle)
+    {
+        return Play(id, position, false, params, outHandle, UINT32_MAX, false, true, &outputBus);
     }
 
     AudioResult SoundSystem::PlayAtClip(SoundId id, uint32_t clipIndex, const Math::Vector3& position,
                                         const SoundPlayParams& params, SoundInstanceHandle& outHandle)
     {
-        if (!IsOwnerThread() || m_bShutdown)
-        {
-            outHandle = {};
-            return AudioResult::InvalidState;
-        }
         return Play(id, position, false, params, outHandle, clipIndex, true);
     }
 
@@ -511,13 +508,17 @@ namespace NorvesLib::Modules::Audio::Private
 
     AudioResult SoundSystem::Play(SoundId id, const Math::Vector3& position, bool bGlobal,
                                   const SoundPlayParams& params, SoundInstanceHandle& outHandle, uint32_t forcedClipIndex,
-                                  bool bRequirePhysicalVoice)
+                                  bool bRequirePhysicalVoice, bool bStartDormant, const AudioBusId* outputBusOverride)
     {
         outHandle = {};
+        if (!IsOwnerThread() || m_bShutdown)
+        {
+            return AudioResult::InvalidState;
+        }
         const auto found = m_Definitions.find(id);
         if (found == m_Definitions.end() || !IsValidVolume(params.Volume) ||
-            !std::isfinite(params.PitchSemitones) || !IsValidFade(params.FadeIn) ||
-            !IsFiniteVector(position))
+            !std::isfinite(params.PitchSemitones) || !IsValidFade(params.FadeIn) || !IsFiniteVector(position) ||
+            (outputBusOverride != nullptr && (*outputBusOverride == AudioBusId::Master || static_cast<uint32_t>(*outputBusOverride) >= kAudioBusCount)))
         {
             return AudioResult::InvalidState;
         }
@@ -552,12 +553,15 @@ namespace NorvesLib::Modules::Audio::Private
         if (instance.bSpatial)
         {
             instance.ComputeSpatial(m_Listener);
-            instance.bVirtual = instance.bVirtualByDistance;
-            // 物理ボイスでの開始を求める要求は、休眠で始まるなら受付前に断る。
-            if (bRequirePhysicalVoice && instance.bVirtual)
-            {
-                return AudioResult::Rejected;
-            }
+        }
+        instance.bVirtualRequested = bStartDormant;
+        // 休眠を指定して始める再生は呼び出し側が音量を細かく決めるので、Update でも ε 以下の差を省かない。
+        instance.bExactVolume = bStartDormant;
+        instance.bVirtual = instance.bVirtualByDistance || instance.bVirtualRequested;
+        // 物理ボイスでの開始を求める要求は、休眠で始まるなら受付前に断る。
+        if (bRequirePhysicalVoice && instance.bVirtual)
+        {
+            return AudioResult::Rejected;
         }
         uint32_t stealIndex;
         const AudioResult admission = CheckPlayAdmission(definition, instance, stealIndex);
@@ -577,14 +581,17 @@ namespace NorvesLib::Modules::Audio::Private
         if (instance.bSpatial)
         {
             instance.MaxFrequencyRatio = std::exp2(instance.VoiceDesc.MaxPitchSemitones / 12.0f);
-            // 再生できない 3D 音源のために既存のボイスを奪わない。
+        }
+        if (instance.bSpatial || bStartDormant)
+        {
+            // 3D 音源は奪取の前に、休眠で始める音源は物理ボイスの作成を待たずに検査する。
             instance.Clip = SelectClip(definition, forcedClipIndex);
             if (!instance.Clip || !instance.Clip->IsValid() ||
                 !IsPlayableVoiceDesc(instance.Clip->GetFrameCount(), instance.Clip->GetPcmBlob().GetSize(), instance.VoiceDesc))
             {
                 return AudioResult::InvalidState;
             }
-            if (instance.Clip->GetFormat().ChannelCount == 2)
+            if (instance.bSpatial && instance.Clip->GetFormat().ChannelCount == 2)
             {
                 return AudioResult::Rejected;
             }
@@ -606,13 +613,13 @@ namespace NorvesLib::Modules::Audio::Private
             }
         }
 
-        if (!instance.bSpatial)
+        if (!instance.Clip)
         {
             instance.Clip = SelectClip(definition, forcedClipIndex);
         }
         if (instance.Clip)
         {
-            instance.VoiceDesc.OutputBus = ResolveOutputBus(definition, *instance.Clip);
+            instance.VoiceDesc.OutputBus = outputBusOverride != nullptr ? *outputBusOverride : ResolveOutputBus(definition, *instance.Clip);
             instance.PcmBlob = instance.Clip->GetPcmBlob();
             instance.Format = instance.Clip->GetFormat();
             instance.FrameCount = instance.Clip->GetFrameCount();
@@ -923,15 +930,16 @@ namespace NorvesLib::Modules::Audio::Private
         return volume * instance.SpatialVolumeScale;
     }
 
-    AudioResult SoundSystem::ApplyVolume(Instance& instance)
+    AudioResult SoundSystem::ApplyVolume(Instance& instance, bool bExact)
     {
         const float volume = GetVoiceVolume(instance);
         if (!IsValidVolume(volume))
         {
             return AudioResult::InvalidState;
         }
+        // 環境音のミキサーが送った音量は、減衰後の差が ε 以下でも反映する。
         if (instance.bVirtual || volume == instance.LastVoiceVolume ||
-            (instance.bSpatial && volume != 0.0f &&
+            (!bExact && instance.bSpatial && volume != 0.0f &&
              std::fabs(volume - instance.LastVoiceVolume) <= kAudioSpatialParameterEpsilon))
         {
             return AudioResult::Success;
@@ -1122,7 +1130,7 @@ namespace NorvesLib::Modules::Audio::Private
                     instance.Gain = instance.FadeStartGain + (1.0f - instance.FadeStartGain) * t;
                 }
             }
-            ApplyVolume(instance);
+            ApplyVolume(instance, instance.bExactVolume);
             if (!instance.bStopRequested)
             {
                 const bool bWantsVirtual = instance.bVirtualByDistance || instance.bVirtualRequested;
@@ -1166,6 +1174,16 @@ namespace NorvesLib::Modules::Audio::Private
 
     AudioResult SoundSystem::SetVolume(SoundInstanceHandle handle, float volume)
     {
+        return SetVolumeImpl(handle, volume, false);
+    }
+
+    AudioResult SoundSystem::SetVolumeExact(SoundInstanceHandle handle, float volume)
+    {
+        return SetVolumeImpl(handle, volume, true);
+    }
+
+    AudioResult SoundSystem::SetVolumeImpl(SoundInstanceHandle handle, float volume, bool bExact)
+    {
         if (!IsOwnerThread() || m_bShutdown)
         {
             return AudioResult::InvalidState;
@@ -1181,7 +1199,7 @@ namespace NorvesLib::Modules::Audio::Private
         }
         const float previous = instance->Params.Volume;
         instance->Params.Volume = volume;
-        const AudioResult result = ApplyVolume(*instance);
+        const AudioResult result = ApplyVolume(*instance, bExact);
         if (result != AudioResult::Success)
         {
             instance->Params.Volume = previous;
@@ -1190,6 +1208,16 @@ namespace NorvesLib::Modules::Audio::Private
     }
 
     AudioResult SoundSystem::SetPitch(SoundInstanceHandle handle, float semitones)
+    {
+        return SetPitchImpl(handle, semitones, false);
+    }
+
+    AudioResult SoundSystem::SetPitchExact(SoundInstanceHandle handle, float semitones)
+    {
+        return SetPitchImpl(handle, semitones, true);
+    }
+
+    AudioResult SoundSystem::SetPitchImpl(SoundInstanceHandle handle, float semitones, bool bExact)
     {
         if (!IsOwnerThread() || m_bShutdown)
         {
@@ -1212,7 +1240,10 @@ namespace NorvesLib::Modules::Audio::Private
         if (instance->bSpatial)
         {
             const float ratio = GetSpatialFrequencyRatio(semitones, instance->DopplerRatio, instance->MaxFrequencyRatio);
-            if (std::fabs(ratio - instance->LastFrequencyRatio) <= kAudioSpatialParameterEpsilon)
+            // 環境音のミキサーが送ったピッチは、周波数比が完全に一致するときだけ更新を省く。
+            const bool bUnchanged = bExact ? ratio == instance->LastFrequencyRatio
+                                           : std::fabs(ratio - instance->LastFrequencyRatio) <= kAudioSpatialParameterEpsilon;
+            if (bUnchanged)
             {
                 instance->Params.PitchSemitones = semitones;
                 return AudioResult::Success;
@@ -1274,6 +1305,33 @@ namespace NorvesLib::Modules::Audio::Private
             return AudioResult::AlreadyInState;
         }
         instance->bVirtualRequested = bRequestVirtual;
+        return AudioResult::Success;
+    }
+
+    AudioResult SoundSystem::SetInstanceResumePhase(SoundInstanceHandle handle, float phase01)
+    {
+        if (!IsOwnerThread() || m_bShutdown)
+        {
+            return AudioResult::InvalidState;
+        }
+        Instance* instance = Resolve(handle);
+        if (instance == nullptr)
+        {
+            return AudioResult::StaleHandle;
+        }
+        if (instance->bStopRequested || instance->bStopVoiceIssued || !instance->bLoop ||
+            !instance->bVirtual || !std::isfinite(phase01))
+        {
+            return AudioResult::InvalidState;
+        }
+        const double beginFrame = instance->VoiceDesc.LoopBeginFrame;
+        const double endFrame = static_cast<double>(instance->GetPlaybackEndFrame());
+        if (endFrame <= beginFrame)
+        {
+            return AudioResult::InvalidState;
+        }
+        const double phase = std::clamp(static_cast<double>(phase01), 0.0, 1.0);
+        instance->PlayFrame = std::min(beginFrame + phase * (endFrame - beginFrame), std::nextafter(endFrame, beginFrame));
         return AudioResult::Success;
     }
 

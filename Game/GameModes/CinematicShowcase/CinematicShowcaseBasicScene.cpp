@@ -183,6 +183,15 @@ namespace Game::GameModes
             return camera->BuildCameraProxy(proxy);
         }
 
+        SkyAtmosphereParameters MakeBasicSkyParameters()
+        {
+            auto sky = MakeDefaultSkyAtmosphereParameters();
+            sky.bEnabled = true;
+            sky.SunAltitudeDegrees = 40.0f;
+            sky.SunAzimuthDegrees = 30.0f;
+            return sky;
+        }
+
         bool BuildSun(GameModeContext& ctx)
         {
             auto* entity = ctx.ScopeRef.SpawnObject<Entity>();
@@ -196,10 +205,7 @@ namespace Game::GameModes
                 return false;
             }
 
-            auto sky = MakeDefaultSkyAtmosphereParameters();
-            sky.bEnabled = true;
-            sky.SunAltitudeDegrees = 40.0f;
-            sky.SunAzimuthDegrees = 30.0f;
+            const auto sky = MakeBasicSkyParameters();
             const auto direction = MakeSunDirectionFromAltitudeAzimuth(sky.SunAltitudeDegrees, sky.SunAzimuthDegrees);
             light->SetLightDirection(-direction.x, -direction.y, -direction.z);
             // 空の太陽が落とす影を使い、同じ方向から光を少し足す。
@@ -215,11 +221,16 @@ namespace Game::GameModes
                     renderWorld.SetSkyAtmosphere(previousSky);
                     renderWorld.SetVolumetricFogParameters(previousFog);
                 });
-            renderWorld.SetSkyAtmosphere(sky);
-            renderWorld.SetVolumetricFogParameters(MakeDefaultVolumetricFogParameters());
             return true;
         }
     } // namespace
+
+    void ApplyCinematicShowcaseBasicEnvironment(CinematicShowcaseSceneContext& ctx)
+    {
+        auto& renderWorld = ctx.Mode.EngineRef.GetRenderWorld();
+        renderWorld.SetSkyAtmosphere(MakeBasicSkyParameters());
+        renderWorld.SetVolumetricFogParameters(MakeDefaultVolumetricFogParameters());
+    }
 
     bool BuildCinematicShowcaseBasicScene(CinematicShowcaseSceneContext& ctx)
     {
@@ -241,10 +252,15 @@ namespace Game::GameModes
         constexpr uint8_t kOrange[] = {220, 70, 20, 255};
         constexpr uint8_t kBlue[] = {20, 90, 220, 255};
         const auto ground = CreateMaterial(mode, "CinematicShowcaseGround", kGray);
-        return SpawnMesh(mode, kGroundMesh, ground, Math::Vector3::Zero, false) != nullptr &&
-               SpawnActor(ctx, "hero", "CinematicShowcaseHero", kOrange, {-1.0f, 0.0f, 0.0f}) &&
-               SpawnActor(ctx, "crate", "CinematicShowcaseCrate", kBlue, {2.0f, 0.0f, 2.0f}) &&
-               BuildCamera(mode, ctx.Data.m_GameCamera) &&
-               BuildSun(mode);
+        if (SpawnMesh(mode, kGroundMesh, ground, Math::Vector3::Zero, false) == nullptr ||
+            !SpawnActor(ctx, "hero", "CinematicShowcaseHero", kOrange, {-1.0f, 0.0f, 0.0f}) ||
+            !SpawnActor(ctx, "crate", "CinematicShowcaseCrate", kBlue, {2.0f, 0.0f, 2.0f}) ||
+            !BuildCamera(mode, ctx.Data.m_GameCamera) ||
+            !BuildSun(mode))
+        {
+            return false;
+        }
+        ApplyCinematicShowcaseBasicEnvironment(ctx);
+        return true;
     }
 } // namespace Game::GameModes

@@ -34,10 +34,12 @@
 # 古ければ AssetCook のビルドし直しを求めて止める（飛ばし・移行・-CheckStamps には適用しない）。
 # 元画像が無い項目は飛ばし、"COOK_ASSETS missing=<path>" を出す（クックの失敗にはしない）。
 #
-# 対象を絞る: -OnlyLogicalPath（ワイルドカード可。論理パスと -like で照合）に合う項目だけを焼き（印が同じなら飛ばす。
-# -Force で印が同じでも焼き直す）、合わない項目は焼かず、既存の manifest.json の項目をそのまま引き継ぐ（パッケージにも状態にも触れない）。
-# AssetCook の実行ファイルが変わって全項目の印が変わっていても、対象外は焼き直されない。既存のマニフェストに無い項目があれば失敗する
-# （先に全体をクックする）。
+# 対象を絞る: -OnlyLogicalPath（ワイルドカード可。論理パスと -like で照合）に合う項目を焼く（印が同じなら飛ばす。-Force で焼き直す）。
+# 状態ファイルの前回の項目と出力パッケージ・論理パス・種類・変種を照合し、違いがあれば印が同じでも焼き直す。
+# 対象外の項目が既存の manifest.json にあればそのまま引き継ぐ（パッケージにも状態にも触れない）。
+# 既存のマニフェストに無い対象外の項目は COOK_ASSETS cooked_missing_untargeted=<論理パス> を出し、対象と同じ手順で処理して加える。
+# 未登録の対象外項目を焼けなければ COOK_ASSETS failed_missing_untargeted=<論理パス> を出し、missing_entries に数えて、マニフェストに載せずに続ける。
+# manifest.json 自体が無ければ失敗する（先に全体をクックする）。
 #
 # 印だけ照らす: -CheckStamps は焼かず、-OnlyLogicalPath に合う項目ごとに今の入力から印を求めて状態の印と比べ、
 # "COOK_STAMP logical=<論理パス> package=<パッケージ> status=<match|stale|state_missing|state_invalid|package_missing>" を出す
@@ -479,6 +481,47 @@ function Test-OnlyTarget {
     return $false
 }
 
+# 文字列の一致はエンジンの照合に合わせて序数比較で判定する。
+function Test-OrdinalEqual {
+    param([object]$A, [object]$B)
+
+    if (($A -isnot [string]) -or ($B -isnot [string])) {
+        return $false
+    }
+    return [string]::Equals($A, $B, [System.StringComparison]::Ordinal)
+}
+
+function Test-CookStateAssetMatch {
+    param(
+        [object]$State,
+        [string]$CookedPackage,
+        [string]$LogicalPath,
+        [string]$Kind,
+        [string]$Variant
+    )
+
+    if (-not (Test-PropertyExists -Object $State -Name "asset")) {
+        return $false
+    }
+    $asset = $State.asset
+    if ($null -eq $asset) {
+        return $false
+    }
+
+    # 保存された鍵の欄が欠けている場合も、焼き直しの対象にする。
+    foreach ($name in @("cooked_package", "logical_path", "kind", "variant")) {
+        $property = $asset.PSObject.Properties[$name]
+        if (($null -eq $property) -or ($property.Value -isnot [string])) {
+            return $false
+        }
+    }
+
+    return ($asset.cooked_package -eq $CookedPackage) -and
+        (Test-OrdinalEqual $asset.logical_path $LogicalPath) -and
+        (Test-OrdinalEqual $asset.kind $Kind) -and
+        (Test-OrdinalEqual $asset.variant $Variant)
+}
+
 function Invoke-CookEntry {
     param(
         [string]$SetName,
@@ -497,16 +540,32 @@ function Invoke-CookEntry {
         [bool]$IsNvtrnTerrain = $false
     )
 
-    # 対象を絞っているとき、対象外は焼かず、既存のマニフェストの項目（埋め込みの画像を含む）を引き継ぐ
+    $script:LastCookEntryMissingUntargeted = $false
+    # 同じパッケージで、論理パス・種類・変種がエンジンと同じ序数比較で一致する親項目があれば、埋め込みの画像も含めて引き継ぐ
     if (($script:OnlyPatterns.Count -gt 0) -and (-not (Test-OnlyTarget -LogicalPath $LogicalPath))) {
         $carried = @($script:PreviousAssets | Where-Object {
                 ($_.cooked_package -eq $CookedPackage) -or $_.cooked_package.StartsWith("$CookedPackage.")
             })
-        if (($carried.Count -lt 1) -or ($carried[0].cooked_package -ne $CookedPackage)) {
-            throw "対象外の項目が既存のマニフェストにありません（先に全体をクックしてください）: $LogicalPath"
+        $carriedParent = $carried | Where-Object {
+            ($_.cooked_package -eq $CookedPackage) -and
+                (Test-OrdinalEqual $_.logical_path $LogicalPath) -and
+                (Test-OrdinalEqual $_.kind $Kind) -and
+                (Test-OrdinalEqual $_.variant $Variant)
+        } | Select-Object -First 1
+        if ($null -ne $carriedParent) {
+            $script:untouchedCount++
+            return $carried
         }
-        $script:untouchedCount++
-        return $carried
+        if ($script:CheckStampsOnly) {
+            return @()
+        }
+        $script:LastCookEntryMissingUntargeted = $true
+        Write-Host "COOK_ASSETS cooked_missing_untargeted=$LogicalPath"
+    }
+
+    if ($IsNvtrnTerrain) {
+        Initialize-NvtrnTerrainStampSources
+        $StampTexts += $script:NvtrnTerrainStampSourcePaths
     }
 
     $missing = @($SourceTexts | Where-Object { -not (Test-Path -LiteralPath (Resolve-RepoPath $_) -PathType Leaf) })
@@ -552,7 +611,9 @@ function Invoke-CookEntry {
         else {
             try {
                 $state = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
-                $stampMatches = if ($IsTerrain -and (Test-PropertyExists -Object $state -Name "terrain_stamp")) {
+                $stampMatches = if (-not (Test-CookStateAssetMatch -State $state -CookedPackage $CookedPackage -LogicalPath $LogicalPath -Kind $Kind -Variant $Variant)) {
+                    $false
+                } elseif ($IsTerrain -and (Test-PropertyExists -Object $state -Name "terrain_stamp")) {
                     $state.terrain_stamp -eq $terrainStamp
                 } else {
                     $state.stamp -eq $stamp
@@ -580,7 +641,7 @@ function Invoke-CookEntry {
         catch {
             # 状態ファイルが壊れていれば焼き直す
         }
-        if ((Test-PropertyExists -Object $state -Name "asset") -and ($null -ne $state.asset)) {
+        if (Test-CookStateAssetMatch -State $state -CookedPackage $CookedPackage -LogicalPath $LogicalPath -Kind $Kind -Variant $Variant) {
             $hasTerrainStamp = Test-PropertyExists -Object $state -Name "terrain_stamp"
             $stampMatches = if ($IsTerrain -and $hasTerrainStamp) {
                 $state.terrain_stamp -eq $terrainStamp
@@ -623,6 +684,12 @@ function Invoke-CookEntry {
     # AssetCook の標準出力が関数の戻り値（項目）に混ざらないよう、ホストへ流す
     & $script:AssetCookPath @arguments | Out-Host
     if ($LASTEXITCODE -ne 0) {
+        if ($script:LastCookEntryMissingUntargeted) {
+            Write-Host "COOK_ASSETS failed_missing_untargeted=$LogicalPath exit=$LASTEXITCODE"
+            $script:missingEntryCount++
+            Remove-Item -LiteralPath $script:TemporaryManifestPath -ErrorAction SilentlyContinue
+            return $null
+        }
         throw "AssetCook が失敗しました（exit code $LASTEXITCODE）: $LogicalPath"
     }
 
@@ -904,13 +971,8 @@ foreach ($specFile in $specFiles) {
             $cookArguments += @("--generate", $generate)
             $isTerrain = $generate -match '^terrain-tile:'
             $isNvtrnTerrain = $generate -match '^terrain-tile:nvtrn:(outer:)?\d+,\d+$'
-            if ($isNvtrnTerrain -and (($OnlyPatterns.Count -eq 0) -or (Test-OnlyTarget -LogicalPath $logicalPath))) {
-                Initialize-NvtrnTerrainStampSources
-                $stampTexts += $NvtrnTerrainStampSourcePaths
-            }
-            $isPlacementTerrain = ($generate -match '^terrain-tile:dem:\d+,\d+$') -and `
-                ($logicalPath -match '^Models/WastelandTerrain/WastelandDem_\d+_\d+\.generated$') -and `
-                (($OnlyPatterns.Count -eq 0) -or (Test-OnlyTarget -LogicalPath $logicalPath))
+            $isPlacementTerrain = ($generate -match '^terrain-tile:dem:\d+,\d+$') -and
+                ($logicalPath -match '^Models/WastelandTerrain/WastelandDem_\d+_\d+\.generated$')
         }
         $asset = Invoke-CookEntry -SetName $setName -PackageRootName $packageRoot -Variant $variant -Kind "model" `
             -LogicalPath $logicalPath -CookedPackage $cookedPackage -EntryName $entryName -Item $model `
@@ -918,7 +980,8 @@ foreach ($specFile in $specFiles) {
             -IsTerrain $isTerrain -IsNvtrnTerrain $isNvtrnTerrain
         if ($null -ne $asset) {
             $aggregateAssets += $asset
-            if ($isPlacementTerrain) {
+            if ($isPlacementTerrain -and
+                (($OnlyPatterns.Count -eq 0) -or (Test-OnlyTarget -LogicalPath $logicalPath) -or $script:LastCookEntryMissingUntargeted)) {
                 $placementGroundSelected = $true
             }
         }
@@ -1145,12 +1208,12 @@ $existingJson = $null
 if (Test-Path -LiteralPath $AggregateManifestPath -PathType Leaf) {
     $existingJson = [System.IO.File]::ReadAllText($AggregateManifestPath)
 }
-if ($existingJson -ne $aggregateJson) {
+if (-not (Test-OrdinalEqual $existingJson $aggregateJson)) {
     Write-TextUtf8 -Path $AggregateManifestPath -Text $aggregateJson
 }
 
-# DEM の区画が今回の対象に含まれるときだけ、集約済みの参照から接地用の格子を更新する。
-# 地形以外だけの絞り込み・印だけの確認・元の DEM が欠けた実行・-SkipPlacementGround を付けた実行では呼ばない。
+# 対象の DEM 区画か、未登録の対象外から処理した DEM 区画がマニフェストに載るとき、接地用の格子を更新する。
+# 引き継いだ区画だけでは更新しない。印だけの確認と -SkipPlacementGround を付けた実行では書き出さない。
 if ($placementGroundSelected -and -not $SkipPlacementGround) {
     $placementGroundPath = Join-Path $ResolvedRuntimeRoot "Terrain/WastelandPlacementGround.bin"
     $placementArguments = @(

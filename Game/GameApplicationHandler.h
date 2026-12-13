@@ -19,6 +19,9 @@
 #include "Debug/GeometrySettleTrace.h"
 #include "Debug/MapCapture.h"
 #include "Debug/MultiViewCapture.h"
+#if NORVES_BUILD_DEVELOPMENT
+#include "Core/Public/Rendering/CaptureSession.h"
+#endif
 #include "Debug/SequenceFrameCapture.h"
 #include "GameModes/AssetPreview/AssetPreviewLayout.h"
 #include "GameModes/Rendering3DTest/M9WorldAcceptance.h"
@@ -253,6 +256,10 @@ namespace Game
         Game::Debug::SequenceFrameCapture m_SequenceFrameCapture;
         // --capture-views で、1回の起動の中でシーンの複数の名前付き視点を順に撮る。
         Game::Debug::MultiViewCapture m_MultiViewCapture;
+#if NORVES_BUILD_DEVELOPMENT
+        /// --capture-session の JSON を読み込んだ撮影計画。
+        NorvesLib::Core::Rendering::CaptureSessionPlan m_CaptureSessionPlan;
+#endif
         // --map-capture でシーンを真上からタイルごとに撮る。
         Game::Debug::MapCapture m_MapCapture;
 #if NORVES_BUILD_DEVELOPMENT

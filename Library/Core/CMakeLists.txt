@@ -96,6 +96,7 @@ set(PRIVATE_SOURCES
     Private/UI/UiDrawList.cpp
     Private/UI/UiAtlas.cpp
     Private/UI/UiTextStyles.cpp
+    Private/UI/UiFontService.cpp
     Private/UI/UiFade.cpp
     Private/UI/UiHudChannel.cpp
     Private/UI/UiWidgets.cpp
@@ -267,10 +268,20 @@ set(PRIVATE_SOURCES
     Public/Engine/SimulationPauseState.h
     Public/Engine/FixedStepFrameTiming.h
     Public/Engine/TimeChannels.h
+    Private/Scripting/AngelScriptBindingRegistry.h
+    Private/Scripting/AngelScriptBindingRegistry.cpp
     Private/Scripting/AngelScriptEngineOwner.cpp
     Private/Scripting/ScriptSourceTracker.h
     Private/Scripting/ScriptSourceTracker.cpp
     Private/Scripting/ScriptRuntime.cpp
+    Private/Scripting/Bindings/ScriptMathTypes.h
+    Private/Scripting/Bindings/ScriptBindingContext.h
+    Private/Scripting/Bindings/ScriptBindingContext.cpp
+    Private/Scripting/Bindings/ScriptBindingsMath.cpp
+    Private/Scripting/Bindings/ScriptBindingsCore.cpp
+    Private/Scripting/Bindings/ScriptBindingsEntity.cpp
+    Private/Scripting/Bindings/ScriptBindingsInput.cpp
+    Private/Scripting/Bindings/ScriptBindingsQuery.cpp
     Private/Component/ScriptComponent.cpp
     Private/Engine/ApplicationProcessor.cpp
     # Scene
@@ -330,6 +341,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/FrameCaptureReadbackHelper.cpp
     Private/Rendering/FrameCaptureHdrWriter.cpp
     Private/Rendering/AovExport.cpp
+    Private/Rendering/CaptureSession.cpp
     Private/Rendering/FrameCaptureThumbnailEncoder.cpp
     Private/Rendering/RenderGraph/RenderGraph.cpp
     Private/Rendering/RenderGraph/RenderGraphBuilder.cpp
@@ -346,6 +358,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/SharedResourceRegistry.cpp
     Private/Rendering/RenderResources.cpp
     Private/Rendering/ImpostorBake.cpp
+    Private/Rendering/LayerImpostorAsset.cpp
     Private/Rendering/ImpostorMath.cpp
     Private/Rendering/TextureAssetRuntime.cpp
     Private/Rendering/SkinnedMeshGpuStore.cpp
@@ -471,6 +484,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/VirtualShadowMapSample.cpp
     Private/Rendering/VisibilityRasterPass.cpp
     Private/Rendering/VisibilitySwRaster.cpp
+    Private/Rendering/ObjectIdExportPass.h
+    Private/Rendering/ObjectIdExportPass.cpp
     Private/Rendering/GBufferDebugPass.h
     Private/Rendering/GBufferDebugPass.cpp
     Private/Rendering/DebugOverlayPass.h
@@ -556,6 +571,7 @@ set(PRIVATE_SOURCES
     Private/Component/BoardComponent.cpp
     Private/Component/SpringArmComponent.cpp
     Private/Component/ViewClearanceComponent.cpp
+    Private/Component/GhostPoseComponent.cpp
     Private/Component/SkyOccluderComponent.cpp
     Private/Component/LocalFogVolumeComponent.cpp
     Private/Component/TextComponent.cpp
@@ -774,6 +790,7 @@ set(PUBLIC_HEADERS
     Public/UI/UiDrawList.h
     Public/UI/UiAtlas.h
     Public/UI/UiTextStyles.h
+    Public/UI/UiFontService.h
     Public/UI/UiFade.h
     Public/UI/UiHudChannel.h
     Public/UI/UiWidgets.h
@@ -782,6 +799,7 @@ set(PUBLIC_HEADERS
     Public/Engine/FixedStepSettings.h
     # Animation
     Public/Animation/AnimationClipResource.h
+    Public/Animation/GhostPoseSet.h
     Public/Animation/SkeletalAnimationSampler.h
     Public/Animation/SkeletalAssetResource.h
     Public/Animation/SkeletalAssetRuntime.h
@@ -896,12 +914,14 @@ set(PUBLIC_HEADERS
     Public/Rendering/FrameCaptureTypes.h
     Public/Rendering/FrameCaptureHdrWriter.h
     Public/Rendering/AovExport.h
+    Public/Rendering/CaptureSession.h
     Public/Rendering/FrameCaptureThumbnailEncoder.h
     Public/Rendering/RenderResourcesFwd.h
     Public/Rendering/RenderResourceContexts.h
     Public/Rendering/RenderResources.h
     Public/Rendering/ImpostorBake.h
     Public/Rendering/ImpostorMath.h
+    Public/Rendering/LayerImpostorAsset.h
     Public/Rendering/RenderThread.h
     Public/Rendering/RenderWorld.h
     Public/Rendering/Screen.h
@@ -1034,12 +1054,14 @@ set(PUBLIC_HEADERS
     Public/Object/World.h
     Public/Component/SpringArmComponent.h
     Public/Component/ViewClearanceComponent.h
+    Public/Component/GhostPoseComponent.h
     Public/Component/SkyOccluderComponent.h
     Public/Component/LocalFogVolumeComponent.h
     Public/Component/SpringArmTypes.h
     # Engine
     Public/Engine/NorvesEngine.h
     Public/Engine/SkeletalAssetSession.h
+    Public/Scripting/ScriptBindingRegistry.h
     Public/Scripting/ScriptRuntime.h
     Public/Component/ScriptComponent.h
     Public/Engine/IEngine.h
@@ -1311,8 +1333,8 @@ endif()
 target_link_libraries(${MODULE_NAME}
     PUBLIC
         Vulkan::Vulkan
-    PRIVATE
         NorvesThirdParty_AngelScript
+    PRIVATE
         NorvesThirdParty_TinyEXR
         $<$<CONFIG:Debug>:${SHADERC_LIB_DEBUG}>
         $<$<NOT:$<CONFIG:Debug>>:${SHADERC_LIB_RELEASE}>

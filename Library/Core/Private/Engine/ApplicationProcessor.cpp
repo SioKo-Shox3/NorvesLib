@@ -29,6 +29,7 @@
 #if NORVES_BUILD_DEVELOPMENT
 #include "Debug/DebugVisDraw.h"
 #include "Debug/DebugVisFlags.h"
+#include "Rendering/CaptureSession.h"
 #include "Rendering/DebugDrawQueue.h"
 #endif
 #include "Logging/LogMacros.h"
@@ -1454,6 +1455,12 @@ namespace NorvesLib::Core::Engine
         Detail::ExitFrameOptionsAccumulator exitFrameOptions{};
         bool bEnableMultiThreadedRendering = config.bEnableMultiThreadedRendering;
         bool bCaptureDeterministic = false;
+        bool bCaptureSessionEnabled = false;
+#if NORVES_BUILD_DEVELOPMENT
+        const String captureSessionPrefix = TEXT("--capture-session=");
+        String captureSessionPath;
+        bool bWindowSizeSpecified = false;
+#endif
         m_FixedFrameClock.Disable();
         bool bFixedFrameDelta = false;
         int64_t fixedFrameNumeratorNanoseconds = 0;
@@ -1928,6 +1935,19 @@ namespace NorvesLib::Core::Engine
             {
                 bAovExportArgumentSeen = true;
             }
+            if (args[i].size() >= captureSessionPrefix.size() &&
+                args[i].substr(0, captureSessionPrefix.size()) == captureSessionPrefix)
+            {
+                const String path = args[i].substr(captureSessionPrefix.size());
+                if (path.empty())
+                {
+                    LOG_WARNING("ApplicationProcessor runtime option --capture-session は空のパスを指定されたため無視する");
+                }
+                else
+                {
+                    captureSessionPath = path;
+                }
+            }
 #endif
 
             if (IsWindowBackgroundOption(args[i]))
@@ -1939,6 +1959,9 @@ namespace NorvesLib::Core::Engine
             bool bMatchedWindowSize = false;
             if (TryParseWindowSizeOption(args[i], windowWidth, windowHeight, bMatchedWindowSize))
             {
+#if NORVES_BUILD_DEVELOPMENT
+                bWindowSizeSpecified = true;
+#endif
                 LOG_INFO("ApplicationProcessor runtime option window_size=%dx%d", windowWidth, windowHeight);
             }
             else if (bMatchedWindowSize)
@@ -1946,6 +1969,41 @@ namespace NorvesLib::Core::Engine
                 LOG_WARNING("ApplicationProcessor runtime option --window-size ignored: <幅>x<高さ>（幅は 64 から 7680、高さは 64 から 4320）で指定する");
             }
         }
+
+#if NORVES_BUILD_DEVELOPMENT
+        if (!captureSessionPath.empty() && !m_CapturePngPath.empty())
+        {
+            LOG_WARNING("ApplicationProcessor runtime option --capture-session と --capture-png は併用できない");
+        }
+        else if (!captureSessionPath.empty())
+        {
+            bCaptureSessionEnabled = true;
+            bCaptureAovPass = true;
+            bCaptureDeterministic = true;
+
+            Rendering::CaptureSessionPlan plan;
+            String error;
+            if (!Rendering::LoadCaptureSessionFile(captureSessionPath, plan, error))
+            {
+                LOG_ERROR("ApplicationProcessor 撮影セッションを読み込めなかった path=%s reason=%s",
+                          captureSessionPath.c_str(), error.c_str());
+            }
+            else
+            {
+                const int sessionWidth = static_cast<int>(plan.Width);
+                const int sessionHeight = static_cast<int>(plan.Height);
+                if (bWindowSizeSpecified && (windowWidth != sessionWidth || windowHeight != sessionHeight))
+                {
+                    LOG_WARNING("CAPTURE_SESSION --window-size=%dx%d を無視し、撮影セッションの解像度 %dx%d を使う",
+                                windowWidth, windowHeight, sessionWidth, sessionHeight);
+                }
+                windowWidth = sessionWidth;
+                windowHeight = sessionHeight;
+            }
+            LOG_INFO("ApplicationProcessor runtime option capture_session=1 path=%s window=%dx%d",
+                     captureSessionPath.c_str(), windowWidth, windowHeight);
+        }
+#endif
 
 #if NORVES_BUILD_DEVELOPMENT
         if (IsRayTracingDisabledByEnvironment())
@@ -1970,7 +2028,7 @@ namespace NorvesLib::Core::Engine
         // フレームを飛ばしたり遅れたりして、撮る瞬間の履歴が変わらないようにする）。
         if (bCaptureDeterministic)
         {
-            if (m_CapturePngPath.empty())
+            if (m_CapturePngPath.empty() && !bCaptureSessionEnabled)
             {
                 LOG_WARNING("ApplicationProcessor runtime option --capture-deterministic "
                             "は --capture-png が無いので無視する");
@@ -2205,6 +2263,18 @@ namespace NorvesLib::Core::Engine
 
             auto &coordinator = GEngine->GetRenderWorld().GetRenderingCoordinator();
             coordinator.SetBoardInstanceBatchingEnabled(bBoardInstanceBatchingEnabled);
+#if NORVES_BUILD_DEVELOPMENT
+            if (bCaptureSessionEnabled)
+            {
+                if (auto mainSceneView = coordinator.GetMainSceneView();
+                    mainSceneView && mainSceneView->IsTemporalAAForced())
+                {
+                    // 最初の描画パケットを渡す前に解除する。撮影の成功時も失敗時もプロセスが終了するため、復元は不要。
+                    mainSceneView->SetTemporalAAForced(false);
+                    LOG_WARNING("CAPTURE_SESSION NORVES_TEMPORAL_AA=1 を撮影セッションの間は無視し、FXAA で撮る");
+                }
+            }
+#endif
 #if NORVES_ENABLE_STATS
             if (bDebugOverlayRequested)
             {
@@ -2296,11 +2366,19 @@ namespace NorvesLib::Core::Engine
             LOG_INFO("World initialized successfully");
         }
 
+        const ScriptRuntimeServices scriptServices{
+            .Environment = &GEngine->GetEnvironment(),
+            .RandomStreams = &GEngine->GetRandomStreams(),
+            .InputSystem = &GEngine->GetInputSystem(),
+            .InputMapper = &GEngine->GetInputMapper(),
+            .SceneQuery = &GEngine->GetSceneQuery(),
+            .TimeSystem = &GEngine->GetTimeSystem(),
+        };
+        ScriptRuntime& scriptRuntime = NorvesLib::Core::GEngine.GetScriptRuntime();
         GApplicationLifecycleState.bScriptRuntime = true;
-        if (NorvesLib::Core::GEngine.GetScriptRuntime().Initialize(GEngine->GetWorld(), &GEngine->GetEnvironment()) !=
-            EScriptRuntimeResult::Success)
+        if (scriptRuntime.Initialize(GEngine->GetWorld(), scriptServices) != EScriptRuntimeResult::Success)
         {
-            LOG_ERROR("Failed to initialize ScriptRuntime");
+            LOG_ERROR("ScriptRuntime を初期化できませんでした");
             return false;
         }
 
@@ -2342,6 +2420,27 @@ namespace NorvesLib::Core::Engine
                 return false;
             }
             GApplicationLifecycleState.bModules = true;
+            if (scriptRuntime.IsInitialized())
+            {
+                const auto& modules = Module::GetModuleRegistry().m_Modules;
+                const size_t moduleCount = modules.size();
+                for (size_t index = 0; index < moduleCount; ++index)
+                {
+                    Module::IModule& module = *modules[index];
+                    if (scriptRuntime.RegisterModuleBindings(module) != EScriptRuntimeResult::Success)
+                    {
+                        try
+                        {
+                            const char* name = module.GetName();
+                            LOG_ERROR("モジュール「%s」のスクリプト束縛を登録できませんでした", name != nullptr ? name : "");
+                        }
+                        catch (...)
+                        {
+                            LOG_ERROR("スクリプト束縛を登録できなかったモジュールの名前を取得できませんでした");
+                        }
+                    }
+                }
+            }
 
             if (auto* registry = GEngine->GetRenderWorld().GetRenderExtensionRegistry())
             {
@@ -3469,6 +3568,9 @@ namespace NorvesLib::Core::Engine
             return {EFixedStepAdvanceStatus::InvalidDelta, 0, 0, m_FixedStepScheduler->GetRemainderScaledUnits()};
         }
         const auto times = timeSystem.GetFrameTimes();
+        // 拡張パスのゲームの時間は、気象と同じ World チャンネルの時間を World が進むフレームだけ積む。
+        // ポーズ中はゲームの時間も止まる。
+        GEngine->GetRenderWorld().GetRenderingCoordinator().AdvanceGameTime(times.World, bWorldAdvance);
         auto& timing = GEngine->m_FixedStepFrameTiming;
         if (timing.Serial == std::numeric_limits<uint64_t>::max())
         {

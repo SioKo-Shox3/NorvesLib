@@ -911,8 +911,12 @@ namespace NorvesLib::Core::Rendering
             return plan;
         }
 
-        uint32_t AppendInstanceDataToPacket(FramePacket *packet,
-                                            const Container::VariableArray<GPUSceneInstanceData> &instanceData)
+        uint32_t AppendInstanceDataToPacket(FramePacket* packet,
+                                            const Container::VariableArray<GPUSceneInstanceData>& instanceData
+#if NORVES_ENABLE_STATS
+                                            , const Container::VariableArray<uint64_t>* instanceObjectIds = nullptr
+#endif
+                                            )
         {
             if (!packet)
             {
@@ -925,6 +929,21 @@ namespace NorvesLib::Core::Rendering
                 packet->InstanceData.insert(packet->InstanceData.end(),
                                             instanceData.begin(),
                                             instanceData.end());
+#if NORVES_ENABLE_STATS
+                // 開発ビルドで撮影用 AOV の ID が届いた時点で、先行する区間を 0 で埋める。
+                if (instanceObjectIds && !instanceObjectIds->empty())
+                {
+                    packet->InstanceObjectIds.resize(baseInstance, 0);
+                    const auto objectIdCount = std::min(instanceData.size(), instanceObjectIds->size());
+                    packet->InstanceObjectIds.insert(packet->InstanceObjectIds.end(),
+                                                     instanceObjectIds->begin(),
+                                                     instanceObjectIds->begin() + objectIdCount);
+                }
+                if (!packet->InstanceObjectIds.empty())
+                {
+                    packet->InstanceObjectIds.resize(packet->InstanceData.size(), 0);
+                }
+#endif
             }
             return baseInstance;
         }
@@ -5097,6 +5116,20 @@ namespace NorvesLib::Core::Rendering
         m_bFixedFrameTimePending = true;
     }
 
+    void RenderingCoordinator::AdvanceGameTime(float worldDeltaSeconds, bool bAdvanceSimulation)
+    {
+        m_bGameTimeDriven = true;
+        if (bAdvanceSimulation && std::isfinite(worldDeltaSeconds) && worldDeltaSeconds > 0.0f)
+        {
+            m_GameTime += static_cast<double>(worldDeltaSeconds);
+            m_PendingGameDeltaTime = worldDeltaSeconds;
+        }
+        else
+        {
+            m_PendingGameDeltaTime = 0.0f;
+        }
+    }
+
     void RenderingCoordinator::BeginFrame()
     {
         if (!m_bInitialized)
@@ -5144,6 +5177,15 @@ namespace NorvesLib::Core::Rendering
         }
         m_bFixedFrameTimePending = false;
 
+        float gameDeltaTime = m_PendingGameDeltaTime;
+        // NorvesEngine::Update など、AdvanceGameTime を呼ばない入口では従来どおり TotalTime をゲームの時間にする。
+        if (m_bDeterministicCapture || !m_bGameTimeDriven)
+        {
+            m_GameTime = m_TotalTime;
+            gameDeltaTime = deltaTime;
+        }
+        m_PendingGameDeltaTime = 0.0f;
+
         // ST経路ではReadyパケットがRTに消費されないため、フレーム開始時に再利用する。
         // MT経路ではReady→QueuedのハンドオフをRT側が行うため、ここでは触らない。
         if (!m_bMultiThreadedRendering)
@@ -5163,6 +5205,8 @@ namespace NorvesLib::Core::Rendering
             m_CurrentPacket->FrameNumber = m_GameThreadStats.FrameNumber;
             m_CurrentPacket->DeltaTime = deltaTime;
             m_CurrentPacket->TotalTime = m_TotalTime;
+            m_CurrentPacket->GameTime = m_GameTime;
+            m_CurrentPacket->GameDeltaTime = gameDeltaTime;
             m_CurrentPacket->bDeterministicCapture = m_bDeterministicCapture;
             m_CurrentPacket->bTemporalEpochStart = bTemporalEpochStart;
             m_CurrentPacket->EpochFrameIndex = m_bDeterministicEpochActive ? m_DeterministicEpochFrames : 0u;
@@ -5602,6 +5646,9 @@ namespace NorvesLib::Core::Rendering
             m_CurrentPacket->SkinnedMeshFrameLeases.clear();
             m_CurrentPacket->TransparentCommandRange = CommandRange{};
             m_CurrentPacket->InstanceData.clear();
+#if NORVES_ENABLE_STATS
+            m_CurrentPacket->InstanceObjectIds.clear();
+#endif
             m_CurrentPacket->ImpostorBatches.clear();
             m_CurrentPacket->ImpostorShadowCasters.clear();
             m_CurrentPacket->ImpostorShadowAtlases.clear();
@@ -5660,7 +5707,11 @@ namespace NorvesLib::Core::Rendering
                 sceneView->PrepareDrawCommands();
 
                 const uint32_t instanceBase =
-                    AppendInstanceDataToPacket(m_CurrentPacket, sceneView->GetInstanceData());
+                    AppendInstanceDataToPacket(m_CurrentPacket, sceneView->GetInstanceData()
+#if NORVES_ENABLE_STATS
+                                               , sceneView->IsCaptureAovEnabled() ? &sceneView->GetInstanceObjectIds() : nullptr
+#endif
+                                               );
 
                 CommandRange opaqueCommandRange;
                 CommandRange transparentCommandRange;
@@ -5730,7 +5781,11 @@ namespace NorvesLib::Core::Rendering
                     sceneView->PrepareDrawCommandsForViewport(viewportPlan);
 
                     const uint32_t instanceBase =
-                        AppendInstanceDataToPacket(m_CurrentPacket, sceneView->GetInstanceData());
+                        AppendInstanceDataToPacket(m_CurrentPacket, sceneView->GetInstanceData()
+#if NORVES_ENABLE_STATS
+                                                   , sceneView->IsCaptureAovEnabled() ? &sceneView->GetInstanceObjectIds() : nullptr
+#endif
+                                                   );
                     if (m_CurrentPacket)
                     {
                         viewportPlan.OpaqueCommandRange =
@@ -6611,7 +6666,10 @@ namespace NorvesLib::Core::Rendering
                                              ? &packet->PreviousMainCamera
                                              : nullptr;
         viewContext.SnapshotScene = &packet->Scene;
-        viewContext.ExtensionFrame = RenderExtensionFrameInfo{packet->FrameNumber, packet->TotalTime, packet->DeltaTime, renderedObjectHistory.PreviousRenderedTotalTime};
+        viewContext.ExtensionFrame = RenderExtensionFrameInfo{
+            packet->FrameNumber, packet->GameTime, packet->GameDeltaTime,
+            renderedObjectHistory.PreviousRenderedTotalTime,
+            renderedObjectHistory.PreviousRenderedPacketTotalTime};
         viewContext.bVertexAnimationTestDisplacement = packet->bVertexAnimationTestDisplacement;
         viewContext.Wind = packet->Scene.Wind;
         viewContext.SnapshotRayTracingScene = &packet->RayTracingScene;
@@ -6652,6 +6710,12 @@ namespace NorvesLib::Core::Rendering
         viewContext.SnapshotMeshProxies =
             packet->MeshDelta.bActive ? &m_MeshMirror.GetProxies() : &packet->Scene.MeshProxies;
         viewContext.SnapshotInstanceData = &packet->InstanceData;
+#if NORVES_ENABLE_STATS
+        if (!packet->InstanceObjectIds.empty())
+        {
+            viewContext.SnapshotInstanceObjectIds = &packet->InstanceObjectIds;
+        }
+#endif
         viewContext.SnapshotImpostorBatches = &packet->ImpostorBatches;
         viewContext.SnapshotImpostorShadowCasters = &packet->ImpostorShadowCasters;
         viewContext.SnapshotImpostorShadowAtlases = &packet->ImpostorShadowAtlases;

@@ -61,6 +61,30 @@ namespace NorvesLib::RHI
     };
 
     /**
+     * @brief 論理デバイスで利用できる update-after-bind の機能と上限
+     */
+    struct DescriptorUpdateAfterBindCapabilities
+    {
+        /** @brief descriptorBindingSampledImageUpdateAfterBind と descriptorBindingPartiallyBound がともに論理デバイスで有効か */
+        bool bSupported = false;
+
+        /** @brief ステージごとのサンプラー数の上限（maxPerStageDescriptorUpdateAfterBindSamplers） */
+        uint32_t MaxPerStageSamplers = 0;
+
+        /** @brief ステージごとのサンプリング対象画像数の上限（maxPerStageDescriptorUpdateAfterBindSampledImages） */
+        uint32_t MaxPerStageSampledImages = 0;
+
+        /** @brief ステージごとの資源数の上限（maxPerStageUpdateAfterBindResources） */
+        uint32_t MaxPerStageResources = 0;
+
+        /** @brief パイプラインレイアウト全体のサンプラー数の上限（maxDescriptorSetUpdateAfterBindSamplers） */
+        uint32_t MaxSetSamplers = 0;
+
+        /** @brief パイプラインレイアウト全体のサンプリング対象画像数の上限（maxDescriptorSetUpdateAfterBindSampledImages） */
+        uint32_t MaxSetSampledImages = 0;
+    };
+
+    /**
      * @brief DeviceLocal ヒープの予算と使用量（全 DeviceLocal ヒープの合計）
      *
      * VK_EXT_memory_budget のような取得手段が無いバックエンドでは bValid が false のまま返る。
@@ -349,6 +373,13 @@ namespace NorvesLib::RHI
         /** @brief multiDrawIndirect（Vulkan コア機能。drawCount > 1 の間接描画）が論理デバイスで有効か */
         bool bMultiDrawIndirect = false;
 
+        /**
+         * @brief 1 回の間接描画で描ける件数の上限（物理デバイスの maxDrawIndirectCount）。
+         * drawCount、および件数付き間接描画の maxDrawCount と GPU が書く件数に適用される。
+         * 論理デバイスの作成時に設定する。既定値の 1 は Vulkan が全装置に保証する最小値。
+         */
+        uint32_t MaxDrawIndirectCount = 1;
+
         /** @brief バッファのdevice address機能が論理デバイスで有効か */
         bool bBufferDeviceAddress = false;
 
@@ -363,6 +394,9 @@ namespace NorvesLib::RHI
 
         /** @brief 配列sampled imageを呼び出しごとに異なる添字で参照できるか（Vulkan 1.2 descriptor indexing） */
         bool bSampledImageArrayNonUniformIndexing = false;
+
+        /** @brief update-after-bind・partially bound の記述子が利用できるかと、その上限 */
+        DescriptorUpdateAfterBindCapabilities DescriptorUpdateAfterBind;
 
         /** @brief BC1/BC4/BC5/BC7 のブロック圧縮テクスチャ（textureCompressionBC）が論理デバイスで有効か */
         bool bTextureCompressionBC = false;

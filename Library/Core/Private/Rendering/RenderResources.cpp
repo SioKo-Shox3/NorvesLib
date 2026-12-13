@@ -7,6 +7,7 @@
 #include "RHI/IShader.h"
 #include "RHI/ITexture.h"
 #include "Rendering/CookedVirtualTexture.h"
+#include "Rendering/DrawCommand.h"
 #include "Rendering/GeometryPageRequestRing.h"
 #include "Rendering/GeometryPageStreamer.h"
 #include "Rendering/GeometryPool.h"
@@ -122,6 +123,8 @@ namespace NorvesLib::Core::Rendering
         }
 
         Thread::Atomic<uint64_t> NextHandleId{1};
+        // 資源の消去で登録済みのテクスチャがすべて消えるたびに増える。
+        Thread::Atomic<uint64_t> TextureClearSerial{0};
         Container::TSharedPtr<RHI::IDevice> Device;
         // GpuResources より先に宣言する（各ストアが破棄された後に最後まで残る）。
         GpuRetireQueue RetireQueue;
@@ -412,6 +415,35 @@ namespace NorvesLib::Core::Rendering
         return impl && impl->TextureAssets
                    ? impl->TextureAssets->LoadTextureAsync(path, std::move(callback), colorEncoding)
                    : 0;
+    }
+
+    uint32_t TextureResources::CreateTextureAsyncFromPixels(
+        const TextureCreateInfo &createInfo,
+        Container::VariableArray<uint8_t> pixels,
+        NorvesLib::Core::Delegate<void, TextureHandle> onReady)
+    {
+        auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        return impl && impl->TextureAssets
+                   ? impl->TextureAssets->CreateTextureAsyncFromPixels(createInfo, std::move(pixels), std::move(onReady))
+                   : 0;
+    }
+
+    bool TextureResources::IsAcceptingAsyncTextureRequests() const
+    {
+        auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        return impl && impl->TextureAssets && impl->TextureAssets->IsAcceptingAsyncTextureRequests();
+    }
+
+    uint64_t TextureResources::GetAsyncTextureCancelSerial() const
+    {
+        auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        return impl && impl->TextureAssets ? impl->TextureAssets->GetAsyncTextureCancelSerial() : 0;
+    }
+
+    uint64_t TextureResources::GetTextureClearSerial() const
+    {
+        auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        return impl ? impl->TextureClearSerial.Load(std::memory_order_acquire) : 0;
     }
 
     uint32_t TextureResources::FlushCompletedTextureLoads()
@@ -1075,6 +1107,29 @@ namespace NorvesLib::Core::Rendering
                    ? impl->SkinnedMeshes->PrepareDraw(frameLease, bonePalette, worldTransform, outPrepared,
                                                       previousBonePalette, previousWorldTransform)
                    : false;
+    }
+
+    bool SkinnedMeshResources::ResolvePartDraws(
+        const Container::TSharedPtr<const SkinnedMeshFrameLease>& frameLease,
+        const DrawCommand& command,
+        const SkinnedLodView& mainView,
+        float shadowTexelWorldMeters,
+        Container::VariableArray<SkinnedPartDraw>& outPartDraws,
+        Container::VariableArray<uint8_t>* outPartLods,
+        const SkinnedPartDrawOptions& options)
+    {
+        auto* impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        if (!impl || !impl->SkinnedMeshes)
+        {
+            outPartDraws.clear();
+            if (outPartLods)
+            {
+                outPartLods->clear();
+            }
+            return false;
+        }
+        return impl->SkinnedMeshes->ResolvePartDraws(frameLease, command, mainView, shadowTexelWorldMeters,
+                                                    outPartDraws, outPartLods, options);
     }
 
     bool SkinnedMeshResources::MarkLastUse(
@@ -2187,6 +2242,8 @@ namespace NorvesLib::Core::Rendering
 
     void RenderResources::ClearAllResources()
     {
+        m_Impl->TextureClearSerial.FetchAdd(1, std::memory_order_release);
+
         if (m_Impl->ModelAssets)
         {
             if (m_Impl->bShuttingDown)

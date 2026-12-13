@@ -2,7 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #include "Particles/ParticleDraw.glsl"
 
-// GPU の粒に手続きの形・深度フェード・環境光・高さ霧を適用して色または被覆率を出力する。
+// GPU の粒に手続きの形・深度フェード・環境光・高さ霧・局所霧を適用して色または被覆率を出力する。
 layout(location = 0) in vec2 vQuadUV;
 layout(location = 1) in vec4 vColor;
 layout(location = 2) in vec3 vWorldPos;
@@ -153,16 +153,20 @@ void main()
     rgb *= drawConstants.cameraPositionPreExposure.w;
 
     HeightFogForwardResult fog = EvaluateHeightFogForward(drawConstants.heightFog, heightFogSkyTexture, vWorldPos);
+    LocalFogForwardResult localFog = EvaluateLocalFogForward(
+        drawConstants.localFog, drawConstants.heightFog, heightFogSkyTexture, vWorldPos);
     float k = clamp(e.fogInfluence, 0.0, 1.0);
     fog.Transmittance = mix(1.0, fog.Transmittance, k);
     fog.Radiance *= k;
+    localFog.Transmittance = mix(1.0, localFog.Transmittance, k);
+    localFog.Radiance *= k;
 
     if (GpuParticleBlend(e) == 0u)
     {
-        outColor = ApplyHeightFogPremultiplied(vec4(rgb * alpha, alpha), fog);
+        outColor = ApplyLocalFogPremultiplied(ApplyHeightFogPremultiplied(vec4(rgb * alpha, alpha), fog), localFog);
     }
     else
     {
-        outColor = ApplyHeightFogAdditive(vec4(rgb * alpha, 0.0), fog);
+        outColor = ApplyLocalFogAdditive(ApplyHeightFogAdditive(vec4(rgb * alpha, 0.0), fog), localFog);
     }
 }
