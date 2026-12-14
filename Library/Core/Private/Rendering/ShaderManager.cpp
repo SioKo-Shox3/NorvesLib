@@ -349,7 +349,8 @@ namespace NorvesLib::Core::Rendering
             return nullptr;
         }
 
-        const String name = MakeShaderBundleEntryName(filename, stage, entryPoint);
+        const String normalizedFile = MakeShaderFileNameRelativeToDirectory(filename, m_ShaderDirectory);
+        const String name = MakeShaderBundleEntryName(normalizedFile, stage, entryPoint);
         const Identity cacheKey(name);
         auto it = m_Cache.find(cacheKey);
         if (it != m_Cache.end())
@@ -357,7 +358,6 @@ namespace NorvesLib::Core::Rendering
             return it->second.Shader;
         }
 
-        const String normalizedFile = NormalizeShaderFileName(filename);
 #if NORVES_ENABLE_LOGGING
         if (!m_LoadOptions.RecordManifestPath.empty() && !name.empty())
         {
@@ -393,7 +393,7 @@ namespace NorvesLib::Core::Rendering
                 NORVES_LOG_ERROR("ShaderManager", "シェーダーがバンドルにありません: %s", name.c_str());
                 return nullptr;
             }
-            result = LoadFromSource(filename, desc, false);
+            result = LoadFromSource(normalizedFile, desc, false);
             if (result == LoadResult::Failed)
             {
                 return nullptr;
@@ -418,7 +418,7 @@ namespace NorvesLib::Core::Rendering
             // バンドルから読んだシェーダーはソースを読まない。依存は再読み込みの対象を求めるときに集める。
             if (result != LoadResult::BundleHit)
             {
-                UpdateShaderDependencies(BuildFullPath(filename), m_ShaderDirectory, cached.Dependencies);
+                UpdateShaderDependencies(BuildFullPath(normalizedFile), m_ShaderDirectory, cached.Dependencies);
             }
             m_Cache.emplace(cacheKey, std::move(cached));
         }
@@ -560,7 +560,7 @@ namespace NorvesLib::Core::Rendering
         }
 
         // ステージとエントリーポイントの違う同じファイルのシェーダーをすべて読み込み直す。
-        const String normalizedFile = NormalizeShaderFileName(filename);
+        const String normalizedFile = MakeShaderFileNameRelativeToDirectory(filename, m_ShaderDirectory);
         bool found = false;
         bool success = true;
         bool replaced = false;

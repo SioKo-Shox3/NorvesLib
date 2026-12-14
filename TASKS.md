@@ -8508,7 +8508,7 @@
 - notes: ロードマップ 2880 行（共通の完了条件: 起動画面の 3 視点と metrics.json が変更前と一致し PNG を開いて見る）と 2876 行（シャッター角の筋）、絶対規則 7。トーンマップ（GR61）・前のカメラ・DOF・後処理の並び（GR62）は全シーンの描画の経路を通るので、ランチャーの全シーンを撮る。シーンの id は G5-GR30-TAA-SCENES-CHECK と同じ並び。`-GameArgs` は先頭の `--` を除いたカンマ区切り（G7-GR49-ENV-INTERFACES の notes。CaptureStartupScene.ps1:108-109）。`-OrbitRenderedFrames` は描画フレーム数の並び（CaptureStartupScene.ps1:129）。golden（RenderingGolden*）の数値の確かめは実装の項目の verify が受け持ち、ここは目で見る確かめ。性能は測らない。
 
 ## G14-GR61-LAYERS: プロファイルの重ね合わせを毎フレームのカメラの確定に入れ、場所・天候・ショットのレイヤーを結線する
-- status: todo
+- status: done
 - after: G14-GR61-GRADE-PASS, G14-GR62-DIRECTOR, G7-GR49-ENV-PARAMS, G7-GR49-ENV-SYSTEM, G7-GR49-ENV-INTERFACES
 - gr: GR61
 - needs-gr: GR49
@@ -8565,7 +8565,7 @@
 - notes: 設計は要件 `#### GR68` の設計 1〜4・8 と制約 e、ロードマップ 2904 行。Module（`IModule::Tick`）にしない理由: `ModuleRegistry::TickAll` は一時の板の収集の後（段 PostUpdate、`ApplicationProcessor.cpp:2938`）なので板が 1 フレーム遅れる。テストの置き場: ロードマップは `Test/Core/UI` の新設と `add_subdirectory(UI)` を書くが、「段階をまたぐ注意」の「全体 / テストの実行ファイル」（4489 行）と `Docs/Testing.md` に従い、ソースだけを `Test/Core/UI` に置いて既存の `CanvasViewRenderTest` の束へ入れる（他のディレクトリのソースを MEMBER にする前例は `Test/Core/Logging/CMakeLists.txt:10-49`）。`TickStages.md` の表に UiSystem を「ポーズ中も更新する」として足す。倍率の範囲 0.5〜2.5 は要件の仮の値（ImGui の流儀に合わせた、の根拠だけで、企画の決定ではない）。試験を足す理由: 反証する契約は「解像度ごとのアンカーの位置と倍率」「クリップの寸法」「1 層のバッチの数の上限（Canvas はバッチごとに DescriptorSet を作る。`CanvasView.cpp:497`）」。ずれは解像度を替えたときだけ出て撮影 1 枚では見えず、黙って起きる。危険地帯: Engine の構成とフレームの順序なので評価者を通す。やらないこと: 操作の部品・フォーカス・入力・画面の積み（G15-GR68-UI-INTERACT）、Game の画面（G15-GR119-GAME-FLOW・G15-GR68-GAME-SCREENS）。
 
 ## G15-GR68-UI-INTERACT: UI の操作の部品・方向キーとパッドのフォーカスの移動・UI の入力の取り込み・画面の積みとポーズの要求を作る
-- status: todo
+- status: done
 - after: G15-GR68-UI-CORE, G15-GR119-PAUSE-GATE
 - gr: GR68
 - done-when: (1) 部品: Button・Slider・Toggle・ScrollList(CPU のクリップを使う)。Slider は同じ Tick の中で押して離してもクリックの位置を値に反映し、重なった ScrollList のホイールは前面の画面から先に受ける。`UiFocusNavigator`: 明示のリンク(NavUp/Down/Left/Right の ID)を優先する。リンクが無ければ、方向の成分が正でコーンの中にある候補だけを「中心の間の距離 + 直交のずれの重み」で比べて最小へ移り、候補が無ければフォーカスを保つ(コーンの外へ移らない。コーンの中の近い候補を固定のしきい値で落とさない)。Tab/Shift+Tab は並びの順、マウスは hover = focus・クリック = 決定、無効の部品は飛ばす。クリックの決定は、押した部品と離した部品が同じときだけ行う。ポインタを離した位置に有効な部品があれば、離した後の hover とフォーカスはその部品にそろえる(A で押して B で離した後の Enter は B を決定する)。キーのリピートは OS の `InputAction::Repeat`、パッドは自前のタイマ(初回と以後の間隔は設定の値。既定は根拠なしの仮)。パッドの保持の状態はスロットごとに持ち、別のスロットの中立・解放・切断で解除しない。
@@ -10007,7 +10007,7 @@
 - notes: ロードマップ 3287 行の B4 の後半（Camera・Env・Anim・Audio）と B5（イベント）。GR49（`G7-GR49-ENV-SYSTEM`・`G7-GR49-ENV-INTERFACES`）と GR72（`G8-GR72-SOUND-SYSTEM` ほか）を needs-gr で待つ。GR10・GR11・GR13 の実装は入っていて（G3 の notes: GR98 の名前渡しは当面は添字渡し）、残りは起動の確かめだけなので needs-gr に書かない。UNCERTAIN: `Library/Core/Public/Environment` は今は無く、G7 が作る（paths はその前提）。音の口の置き場（Core の `IAudioService` か Modules/Audio か）は G8 の実装を読んで合わせる。カメラの getter が無い値（ロードマップ 3287 行「getter は未確認」）は作らずに Docs に書く。物理の通知の遅延の時点は、G8 の判定（`GameplayModule::LateTick`。G8-S2）と食い違わないよう、G8 の notes を読んで合わせる。ScriptPhysicsEventTest は Physics を使うので Core の束でなく `PhysicsDynamicsTest` の束に入れる。危険地帯（Public API・Object の寿命・モジュールの境界）なので評価者を通す。試験を足す理由: コールバックの中での増減の破損と購読の解除漏れは、後で落ちるまで黙って起きる。
 
 ## G18-GR98-COROUTINES: AngelScript で wait・yield を使う逐次の処理（コルーチン）を書けるようにし、リロードで数値の状態を引き継ぎ、同じスクリプトのモジュールを共有する
-- status: todo
+- status: done
 - after: G18-GR98-API-CORE, G18-GR101-CHANGE-DETECT
 - gr: GR98
 - done-when: (1) `Library/Core/Private/Scripting/ScriptCoroutine.{h,cpp}` の `ScriptCoroutineScheduler`（自作。contextmgr の add-on は使わない）: レコード {コンテキスト, 関数（delegate も可）, 束縛の slot, 世代, 待ちの種類（秒・実時間・フレーム・固定ステップ・述語・join）, 残り}。`funcdef void CoroutineFn()`、`StartCoroutine(CoroutineFn@)` → ハンドル、`wait(float)`・`waitReal(float)`・`waitFrames(int)`・`waitFixed(int)`・`yield()`・`waitUntil(Predicate@)`・`join(h)`・`Stop(h)`。待ちは `asGetActiveContext()` の UserData で自分のレコードを引いて条件を書き、Suspend する（コルーチンの外から呼んだら例外）。再開は `ScriptComponent` の Tick の直後に行う。所有の Entity の有効・破棄に従い、Entity の深さ優先の順で決定的に再開する。`waitFixed` は FixedTick の中で再開する。EndPlay・Unbind・リロードの解放では、object の解放の前にそのコルーチンを Abort して解放する（object → module の解放の順を崩さない）。例外はコルーチンごとに fault にし、行番号と関数名をログに出す（束縛は止めない）。コンテキストの数に上限を置く（256。仮）。(2) リロードの状態の引き継ぎ（v2-lite）: 旧の object の float・int・bool・string・Vector3・Quaternion のメンバのうち、名前と型が一致するものだけを、BeginPlay の前に新しい object へ写す。コルーチンは引き継がずに破棄し、BeginPlay からやり直す。`ScriptSourceTracker` の読み出し・ハッシュ・ポーリングは `FileChangeWatcher` へ寄せる（0.25 秒の周期は変えない）。監視が有効なとき、束縛の直接の読み比べを省いてよいのは、監視側がそのファイルを確定済み（基準がある・落ち着き待ちでない・存在する）で、確定のハッシュがその束縛の承認したハッシュと等しいときだけにする。確定のハッシュが承認と違えば、通知の有無に関わらず直接読み比べる。再束縛の直後に、監視側の確定と同じ内容へファイルを戻した場合も、それ以降の周期で検出して戻す。落ち着き待ちの間は読まずに待つ。(3) `ScriptModuleCache`: モジュールを（論理パス, 内容のハッシュ）で共有し、リロードはパスごとに 1 回のビルドと、該当する束縛の object の作り直しにする。ビルド中（大域変数の初期化中）のモジュールと同じ（論理パス, ハッシュ）の束縛を求められたら、2 回目のビルドも大域変数の初期化もせず、その束縛を失敗にして理由をログに出す。外側のビルドと束縛は続ける。別の鍵の入れ子の束縛は今のまま。共有の前後の比較に使う Stats の区間（コルーチンの再開・モジュールのビルド）と、ビルド数・共有の数を取る口を置く。値の測定と PROGRESS.md への記録は起動を伴うので、このタスクには含めない（G18-GR98-CHECK で行う）。(4) `Docs/Architecture/Scripting.md` に、コルーチン・引き継ぎ・モジュールの共有・入れ子の束縛の制限・監視との照らし合わせを書く。Debug の Game のビルドが通る。
@@ -11131,7 +11131,7 @@ TASK にした理由（判断の根拠）:
 - from: G19-GR106-SHADER-BUNDLE
 
 ## G19-GR106-SHADER-BUNDLE-P2: シェーダーの置き場の中を絶対パスで指して読んだシェーダーも、置き場からの相対の名前でバンドルを引き、記録する
-- status: todo
+- status: done
 - after: G19-GR106-SHADER-BUNDLE
 - effort: high
 - done-when: 次を満たす。行番号は task/G19-GR106-SHADER-BUNDLE のもの。
