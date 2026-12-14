@@ -19,7 +19,6 @@ namespace NorvesLib::Core::Rendering
         m_Width = settings.Width;
         m_Height = settings.Height;
         m_bVSyncEnabled = settings.bVSync;
-        m_bFullscreen = settings.bFullscreen;
 
         // SwapChain作成
         if (m_Device && settings.WindowHandle.IsValid())
@@ -177,12 +176,6 @@ namespace NorvesLib::Core::Rendering
     void Screen::SetVSync(bool bEnabled)
     {
         m_bVSyncEnabled = bEnabled;
-        // TODO: SwapChainに反映
-    }
-
-    void Screen::SetFullscreen(bool bEnabled)
-    {
-        m_bFullscreen = bEnabled;
         // TODO: SwapChainに反映
     }
 

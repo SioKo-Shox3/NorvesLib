@@ -61,7 +61,6 @@ namespace NorvesLib::Core::Rendering
         // フレームバッファ設定
         uint32_t BackBufferCount = 2;
         bool bVSync = true;
-        bool bFullscreen = false;
 
         // レンダリング設定
         bool bEnableMultiThreadedRendering = true;
@@ -602,12 +601,6 @@ namespace NorvesLib::Core::Rendering
         void SetVSync(bool bEnabled);
         bool IsVSyncEnabled() const { return m_bVSyncEnabled; }
 
-        /**
-         * @brief フルスクリーン設定
-         */
-        void SetFullscreen(bool bEnabled);
-        bool IsFullscreen() const { return m_bFullscreen; }
-
         // ========================================
         // 統計
         // ========================================
@@ -705,7 +698,6 @@ namespace NorvesLib::Core::Rendering
 
         // 設定
         bool m_bVSyncEnabled = true;
-        bool m_bFullscreen = false;
         float m_RenderScale = 1.0f;
         bool m_bMultiThreadedRendering = true;
 
