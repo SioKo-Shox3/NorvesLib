@@ -16168,3 +16168,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G14-GR61-LAYERS 要起票: `SourceCameraId` と `CameraId` がともに 0 の −2 EV のカメラに +2 EV のショットを即時適用し、`Commit` 後に即時解除して `GetMainCamera()` を再提出すると、描画側が付けた登録 ID により据え置き判定が外れ、+2 EV が残ります（`CameraDirector.cpp:40`、`RenderingCoordinator.cpp:7425`）。
 - U1 タイムラインと評価器に環境の時刻・雨・雲量のチャンネルと状態の set の名前を足し、評価したクリップに名前を持たせる: 着地(直し 0 回)
 - U7 PostProcessLayers に名前でプロファイルを引く口を足し、Game の post の適用器でショットのレイヤーへ露出補正とプロファイルを載せる: 着地(直し 0 回)
+- U8 Game の音の適用器（cue を論理のサウンドの層で鳴らし、スキップ・中断でフェードで止め、長い音声を警告する）: 着地(直し 0 回)
