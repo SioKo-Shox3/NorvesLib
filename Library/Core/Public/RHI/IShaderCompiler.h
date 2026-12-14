@@ -25,6 +25,22 @@ namespace NorvesLib::RHI
         String ErrorMessage;
     };
 
+    /** @brief シェーダーのソース以外でコンパイル結果を決める情報 */
+    struct ShaderCompilerFingerprint
+    {
+        /**
+         * @brief コンパイラの版と手動で上げる改訂番号。
+         * 版や改訂番号が違っても SPIR-V はデバイスで使えるため、バンドルとの不一致は警告にとどめる。
+         */
+        String Toolchain;
+
+        /**
+         * @brief 出力を変える設定（対象環境、最適化の段階、コンパイラが追加する定義）。
+         * 設定が異なる SPIR-V はデバイスで使えないことがある。
+         */
+        String Variant;
+    };
+
     /**
      * @brief シェーダーコンパイラインターフェース
      *
@@ -46,6 +62,15 @@ namespace NorvesLib::RHI
     {
     public:
         virtual ~IShaderCompiler() = default;
+
+        /**
+         * @brief コンパイラの指紋を返す。
+         * 空は指紋を持たないコンパイラを示す。その場合は空の文字列でキャッシュの鍵を作る。
+         */
+        virtual ShaderCompilerFingerprint GetFingerprint() const
+        {
+            return {};
+        }
 
         /**
          * @brief ソースコードからシェーダーをコンパイル
