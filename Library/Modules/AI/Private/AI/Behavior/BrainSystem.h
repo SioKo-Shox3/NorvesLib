@@ -1,0 +1,48 @@
+﻿// 個体の脳を登録し、アーキタイプの読み込みと固定ステップの処理を管理する。
+#pragma once
+
+#include "AI/Behavior/AnimalBrainState.h"
+
+namespace NorvesLib::Core
+{
+    class World;
+}
+
+namespace NorvesLib::Modules::AI
+{
+    class IPerceptionService;
+
+    /// ゲームスレッド専用。キャッシュと行動の登録表は BrainSystem より長く保持する。
+    class BrainSystem
+    {
+    public:
+        BrainSystem(AnimalArchetypeCache& archetypes, const BehaviorFactoryRegistry& behaviors);
+        BrainSystem(const BrainSystem&) = delete;
+        BrainSystem& operator=(const BrainSystem&) = delete;
+
+        /// 登録時には読み込まない。状態と所有者を破棄する前に Unregister で外す。
+        void Register(AnimalBrainState& state, Core::Entity& owner);
+        void Unregister(AnimalBrainState& state);
+        void Reset();
+        uint32_t GetCount() const { return static_cast<uint32_t>(m_States.size()); }
+        /// 登録一覧が変わるまで有効。
+        Core::Container::Span<AnimalBrainState* const> GetStates() const { return m_States; }
+
+        bool Load(AnimalBrainState& state);
+        void ApplyArchetypeToSiblings(AnimalBrainState& state);
+        /// 名前の変更時に初期状態から読み直す。
+        bool Reload(AnimalBrainState& state);
+        /// 今の状態名と好感を引き継ぎ、読み込みや行動の構築に失敗したファイル数を返す。
+        uint32_t ReloadAll();
+
+        void Step(float dt, const Core::World& world, const IPerceptionService& perception);
+
+    private:
+        void ApplyArchetype(AnimalBrainState& state,
+                            const Core::Container::TSharedPtr<const AnimalArchetype>& archetype);
+
+        AnimalArchetypeCache& m_Archetypes;
+        const BehaviorFactoryRegistry& m_Behaviors;
+        Core::Container::VariableArray<AnimalBrainState*> m_States;
+    };
+} // namespace NorvesLib::Modules::AI

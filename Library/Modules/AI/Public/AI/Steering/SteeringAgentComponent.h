@@ -113,6 +113,7 @@ namespace NorvesLib::Modules::AI
     private:
         friend class AIModule;
         friend class SteeringSystem;
+        friend class BrainSystem;
         friend class AnimalMotor;
         bool AcceptRequest(SteeringRequest request);
         void DetachMotorAndUnregister();

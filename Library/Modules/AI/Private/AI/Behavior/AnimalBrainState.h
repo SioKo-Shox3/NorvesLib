@@ -1,0 +1,73 @@
+﻿// ゲームスレッドで個体ごとに保持する判断の状態と対象の情報を定義する。
+#pragma once
+
+#include "AI/Behavior/AnimalArchetype.h"
+#include "AI/Behavior/BehaviorMachine.h"
+#include "AI/Behavior/ExpressionDriver.h"
+
+namespace NorvesLib::Core
+{
+    class Entity;
+}
+
+namespace NorvesLib::Modules::AI
+{
+    inline constexpr uint32_t kMaxBrainTargets = 4;
+
+    struct BrainTargetSlot
+    {
+        Core::Identity Slot;
+        Core::EntityHandle Entity;
+
+        // スロットを割り当てるときに黒板のキーを一度だけ作る。
+        Core::Identity KeyVisible, KeyStrength, KeyAwareness, KeyLastKnownPos, KeyHasLastKnownPos, KeySinceSeconds;
+        Core::Identity KeyDistance, KeySpeed, KeyApproachSpeed, KeyStillSeconds, KeyEntity;
+
+        // 前回の判断時の位置と距離から、対象の速さと接近速度を求める。
+        Math::Vector3 PreviousPosition;
+        bool bHasPreviousPosition = false;
+        float PreviousDistance = -1.0f;
+        BrainTargetView View;
+    };
+
+    BrainTargetSlot MakeBrainTargetSlot(Core::Identity slot, Core::EntityHandle entity);
+
+    /// 部品が所有し、登録中だけ BrainSystem に貸し出す。登録中は所有者とこの状態を破棄しない。
+    struct AnimalBrainState
+    {
+        Core::Entity* Owner = nullptr;
+        uint64_t OwnerObjectId = 0;
+        Core::Container::String ArchetypeName;
+        Core::Container::TSharedPtr<const AnimalArchetype> Archetype;
+        uint32_t ArchetypeGeneration = 0;
+        bool bRegistered = false;
+        bool bLoaded = false;
+        bool bLoadFailed = false;
+
+        Blackboard Board;
+        Core::Container::VariableArray<BrainTargetSlot> Targets;
+        AffinityState Affinity;
+        AffinityValues BaselineOverride;
+        bool bHasBaselineOverride = false;
+        AffinityMapOutput Mapped;
+        BehaviorMachine Machine;
+        BehaviorOutput LastOutput;
+        ExpressionDriver Expression;
+        AnimalExpressionState ExpressionOut;
+        Core::Identity RequestedStanceClip;
+        NorvesLib::Random::RandomStream Rng;
+        double NextDecisionTime = 0.0;
+        double LastDecisionTime = -1.0;
+        bool bDecisionScheduled = false; ///< 判断の時刻を決めたか。読み込み直すと false に戻る。
+
+        // 操舵への要求は前回受理された内容と変わったときだけ出し直す。
+        bool bHasAppliedRequest = false;
+        EBehaviorGoalKind AppliedKind = EBehaviorGoalKind::Idle;
+        Core::EntityHandle AppliedEntity;
+        Math::Vector3 AppliedGoal;
+        float AppliedMin = 0.0f;
+        float AppliedMax = 0.0f;
+        float AppliedStopRadius = 0.0f;
+        float BaseMaxSpeed = 0.0f; ///< 行動による倍率を掛ける前の最高速度（m/s）。
+    };
+} // namespace NorvesLib::Modules::AI
