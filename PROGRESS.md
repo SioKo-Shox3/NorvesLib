@@ -15952,3 +15952,49 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G19-GR106-SHADER-BUNDLE 要起票: シェーダールート内の `fullscreen.vert` を絶対パスで `LoadShader` に渡して記録すると、`ShaderManager.cpp:352–364` が絶対パスを保持し、`ShaderBakeCli.cpp:145–153,197–206` の相対パス検査で `--check-recorded` が拒否する。
 - G19-GR106-SHADER-BUNDLE 要起票: シェーダーのルート内のファイルを絶対パスで `ShaderManager::LoadShader` に渡し `--record-shader-manifest` で JSON へ記録したあと `AssetCook --bake-shaders --check-recorded` を実行すると、`ShaderBakeCli.cpp` の `ReadManifest`（`IsRelativeFile`）が絶対パスを不正として失敗する（`ShaderManager.h:91`・`ShaderManager.cpp:360-365`・`ShaderBakeCli.cpp:145-154,200`）。
+
+- U10 実行の見張りの部品を共有ヘッダへ移し、後続の新規ファイルを空の形で登録する（U1 の差分を当て直す）: 着地(直し 0 回)
+- U11 ScriptSourceTracker の読み出し・ハッシュ・ポーリングを FileChangeWatcher へ寄せる（U5 の差分を当て直す）: 着地(直し 0 回)
+- G18-GR98-COROUTINES Notes: 前の実行枠（NorvesLib-4）で作った U1・U5 の差分は、実行枠の移動で道具から特定できなくなったため、読み済みの差分を U10・U11 として当て直して着地した（中身は同じ）。ソースの監視が有効なビルド（Debug・RelWithDebInfo の Windows）では、FileChangeWatcher が同じ内容を 2 回続けて観測してから通知するので、保存から検出まで 0.25〜0.5 秒かかる。done-when (5) の「0.5 秒以内にログの値が変わる」は、G18-GR98-CHECK で台本を回すときにこの遅れを見込んで判定する。
+- U4 リロードで名前と型が一致する数値のメンバを写す ScriptReloadState: 着地(直し 0 回)
+- U3 同じスクリプトの内容のモジュールを共有する ScriptModuleCache: 着地(直し 0 回)
+- U2 コルーチンの予定表 ScriptCoroutineScheduler とスクリプトの API: 着地(直し 0 回)
+- U6 コルーチンを ScriptRuntime につなぐ（Tick の直後の再開・固定ステップの再開・解放の前の Abort）: 着地(直し 0 回)
+- U7 モジュールの共有を ScriptRuntime につなぐ（束縛・リロード・解放）: 着地(直し 0 回)
+- U8 リロードで数値の状態を新しい object へ引き継ぐ: 着地(直し 0 回)
+- U9 Scripting.md に新しい仕組みを書き、タスクの仕上げのビルドを確かめる: 着地(直し 1 回)
+## G18-GR98-COROUTINES（2026-12-13、run 20261213-184005 の反復 1）
+- Done: `ScriptCoroutine.{h,cpp}` に自作の `ScriptCoroutineScheduler` を足し、`funcdef void CoroutineFn()`・`StartCoroutine`・`wait`・`waitReal`・`waitFrames`・`waitFixed`・`yield`・`waitUntil`・`join`・`Stop` をスクリプトへ公開した（コルーチンの外から待つと例外、コンテキストの上限 256、例外はコルーチンごとに止めて行番号と関数名をログに出す）。再開は ScriptComponent の Tick の直後、`waitFixed` は固定ステップの中。EndPlay・Unbind・リロードでは object の解放の前にそのコルーチンを Abort する（解放の順 EndPlay → Abort → object → context → module は保った）。リロードでは名前と型が一致する float・int・bool・string・Vector3・Quaternion のメンバを BeginPlay の前に新しい object へ写す（`ScriptReloadState`）。`ScriptModuleCache` で（論理パス, 内容のハッシュ）ごとにモジュールを共有し、リロードはソースごとに 1 回のビルドにした。`ScriptSourceTracker` の読み出し・ハッシュ・ポーリングを `FileChangeWatcher` へ寄せた（0.25 秒の周期は同じ）。実行時間の見張りは `ScriptExecutionWatch.{h,cpp}` へ移した。`Docs/Architecture/Scripting.md` に仕組みを書いた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（新しい Scripting の 6 ファイルを含めてコンパイルし Game.exe のリンクまで。エラーの行 0。`.harness/relay/G18-GR98-COROUTINES.verify/verify-1.txt`）。試験は作らず回していない。
+- 計測: Stats の区間 `ScriptCoroutine::ResumeFrame`・`ScriptCoroutine::ResumeFixed`・`ScriptRuntime::BuildModule` を足した。1000 個のコルーチンの Tick の費用と 200 体のビルドの時間の前後の値は、起動・計測をしない決まりにより取っていない。
+- 人が見るときの見どころ: AngelScript を使うシーンで、スクリプトの数値のメンバを書き換えて保存すると値を保ったまま新しい版に切り替わり、コルーチンの待ちが BeginPlay からやり直されること。同じスクリプトを多数の Entity に付けたときに読み込みが 1 回のビルドで済むこと（ログの `SCRIPT_RELOAD_STATE` の行も見る）。
+- Next: `G18-GR98-CHECK` で実行中の Game の確かめをする。
+- Notes: done-when (4) の試験と (5) の `Scripts/Test-M6AngelScriptHotReload.ps1` の `-CoroutineProbe` は、試験を作らない決まりにより作っていない（台本のファイル自体がこの作業ツリーに無い）。モジュールの共有により、同じスクリプトの束縛どうしでスクリプトの大域変数が共有になる（Scripting.md に記載）。
+- U12 持ち主が再開できない状態ならコルーチンを進めない（差し戻し 1）: 着地(直し 0 回)
+- U13 入れ子の束縛が同じ鍵を先に公開したら、そのモジュールへ乗り換える（差し戻し 2）: 着地(直し 0 回)
+- U14 ソースの監視でパスを毎周期解決し直し、リンク先の変更に追従する（差し戻し 3）: 着地(直し 0 回)
+- U15 文書を今の振る舞いに合わせ、タスクの仕上げのビルドを確かめる: 着地(直し 0 回)
+## G18-GR98-COROUTINES（2026-12-13、run 20261213-184005 の反復 2）
+- Done: 差し戻しの 3 点を直した。(1) コルーチンを 1 つずつ再開する前と `waitUntil` の条件を調べた後に、ScriptComponent と持ち主の Entity の状態（破棄予約なし・階層で有効・Tick 可、束縛が fault でない）を確かめ、進められなければその回の再開をやめて待ちの残りも減らさない。条件が成立した後に止めたコルーチンは、次に進められるフレームで条件を調べ直さずに再開する（固定ステップの `waitFixed` も同じ確かめをする）。(2) 大域変数の初期化中に同じスクリプトを束縛して内側が先にモジュールを公開した場合、外側はビルドの後に公開済みのモジュールへ参照を移して自分のモジュールを捨てる（同じ論理パスと内容のモジュールは常に 1 つ）。(3) ソースの監視が有効なビルドでも、スクリプトのパスを 0.25 秒の周期ごとに解決し直し、リンク先が変わったら新しい実体を監視に足して読み比べる（解決に失敗した周期は直接読む）。`Docs/Architecture/Scripting.md` を合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が HEAD 1c53b5d で終了コード 0（ScriptModuleCache・ScriptCoroutine・ScriptRuntime・ScriptSourceTracker を組み直し Game.exe のリンクまで。エラーの行 0。`.harness/relay/G18-GR98-COROUTINES.verify/verify-1.txt`）。試験は作らず回していない。
+- 計測（差し戻し 4）: 1000 個のコルーチンの Tick の費用と 200 体のビルドの時間の共有の前後の値は、撮影・計測の確かめは回さない決まり（アプリを起動しない）により取っていない。人が測るときは Debug か RelWithDebInfo の Game で、Stats の `Scripting` カテゴリの `ScriptCoroutine::ResumeFrame`（毎フレームの再開）・`ScriptCoroutine::ResumeFixed`（固定ステップの再開）・`ScriptRuntime::BuildModule`（モジュールのビルド）を見る。共有の効き目は `ScriptRuntime` の `GetModuleBuildCount()`・`GetModuleShareHitCount()`・`GetSharedModuleCount()` でも分かる。値のまとめは `G18-GR98-CHECK` の done-when に入っている。
+- 人が見るときの見どころ: AngelScript を使うシーンで、`yield()` で待つコルーチンを持つスクリプトの `Tick` から自分の Entity を破棄または無効にすると、その後にコルーチンの続き（ログなど）が出ないこと。資産フォルダ内のリンクを経由して束縛したスクリプトで、リンク先を内容の違うファイルに替えると 0.5 秒前後で再読込が走ること。
+- Next: `G18-GR98-CHECK` で実行中の Game の確かめと計測の値のまとめをする（起動しない決まりで今は止まっている）。
+- Notes: 入れ子の束縛での乗り換えでは、外側のモジュールの大域変数の初期化も 1 回走ってから捨てられる（同じ鍵のモジュールを 1 つにすることを優先し、入れ子の束縛は失敗にしなかった）。FileChangeWatcher には監視を外す口が無いので、リンク先を替えた後の古い監視先は残る（読み比べには影響しない）。
+- U16 同じ鍵のモジュールをビルド中なら入れ子の束縛を失敗にし、公開時の乗り換えを消す（判断役の指示 a）: 着地(直し 0 回)
+- U17 監視側の確定の内容と照らし合わせて、読み比べを省くかを決める（判断役の指示 b・c）: 着地(直し 0 回)
+- U18 文書を今の振る舞いに合わせ、タスクの仕上げのビルドを確かめる（判断役の指示 d）: 着地(直し 0 回)
+## G18-GR98-COROUTINES（2026-12-13、run 20261213-234009 の反復 2）
+- Done: 判断役の指示どおり 2 点を直し、文書を合わせた。(1) 大域変数の初期化中に、ビルド中のモジュールと論理パス・内容のハッシュが同じスクリプトを束縛しようとすると、2 回目のビルドも大域変数の初期化もせずにその束縛を `BindFailed` にし、理由を警告のログに出す（外側のビルドと束縛は続く。別のスクリプトや内容が違う場合の入れ子の束縛は今までどおり）。`ScriptModuleCache::Publish` で公開済みのモジュールへ参照を移す処理は消し、同じ組がもう公開されていればエラーのログを出して失敗にする。(2) `FileChangeWatcher::QuerySettledContent` を足し、`ScriptSourceTracker` は束縛と論理パスが変わっておらず、監視側が内容を確定済みでファイルが存在し、確定した内容のハッシュが使用中のソースのハッシュと等しいときだけ読み比べを省く。落ち着き待ちの間は読まずに待ち、それ以外は通知の有無に関わらず直接読み比べる。再束縛の直後にファイルを元の内容へ戻した場合も、確定した内容と使用中の内容が違うので検出する。(3) `Docs/Architecture/Scripting.md` の「ソースの監視」と「モジュールの共有」を今の振る舞いに合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が HEAD 3a96d77 で終了コード 0（Core を組み直して Game.exe のリンクまで。エラーの行 0。`.harness/relay/G18-GR98-COROUTINES.verify/verify-1.txt`）。試験は作らず回していない。
+- 計測: コルーチンの再開（`ScriptCoroutine::ResumeFrame`・`ScriptCoroutine::ResumeFixed`）とモジュールのビルド（`ScriptRuntime::BuildModule`）の Stats の区間と、`GetModuleBuildCount()`・`GetModuleShareHitCount()`・`GetSharedModuleCount()` の口は置いた。値の測定と記録は起動を伴うので、判断役の判断で `G18-GR98-CHECK` に回した。
+- 人が見るときの見どころ: AngelScript を使うシーンで、スクリプトを保存して変更が 0.25〜0.5 秒で反映されること、保存した直後に元の内容へ戻しても元の版に戻ること。大域変数の初期化から同じスクリプトを持つ Entity を作ると、その束縛だけが失敗し警告のログが出ること。
+- Next: `G18-GR98-CHECK` で実行中の Game の確かめと、コルーチンの Tick の費用・200 体のビルドの時間の測定と記録をする（起動しない決まりで今は止まっている）。
+- Notes: 反復 2 の Notes にある「入れ子の束縛での乗り換え」は今回の変更で無くなった。`G18-GR98-CHECK` の done-when は「`G18-GR98-COROUTINES` が記録した値をまとめる」となっているが、値は記録していないので「測って記録する」に読み替える必要がある。同じ項目の verify が指す `Scripts/Test-M6AngelScriptHotReload.ps1` は今のリポジトリに無い。
+- U19 落ち着き待ちの確認を束縛の変更より先に行い、基準を取る前の読み取り失敗も落ち着き待ちにする（反復 2 の差し戻し 1・2）: 着地(直し 0 回)
+## G18-GR98-COROUTINES（2026-12-14、run 20261214-000720 の反復 1）
+- Done: 差し戻しの 2 点を直した。(1) `ScriptSourceTracker` は監視先を解決できた束縛について、最初に `FileChangeWatcher` へ書き込みが落ち着いたかを問い、落ち着き待ちなら束縛・パス・クラス名が変わっていても読まずに待つ。束縛と論理パスの一致は、読み比べを省く条件（確定済み・存在する・確定した内容のハッシュが使用中のソースと等しい）にだけ使う。(2) `FileChangeWatcher::QuerySettledContent` は基準の有無より先に落ち着き待ちを見て、登録後の最初の観測でファイルを読めなかった場合も落ち着き待ちを返す（まだ一度も観測していないときだけ不明）。`Docs/Architecture/Scripting.md` の「ソースの監視」を合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が HEAD 44bf2c3 で終了コード 0（新しく構成して FileChangeWatcher・ScriptSourceTracker・ScriptCoroutine・ScriptModuleCache・ScriptRuntime・ScriptReloadState を含めてコンパイルし、Core.lib と Game.exe のリンクまで。エラーの行 0。`.harness/relay/G18-GR98-COROUTINES.verify/verify-1.txt`）。試験は作らず回していない。
+- 人が見るときの見どころ: AngelScript を使うシーンで、スクリプトにクラスを足して保存し、すぐに ScriptComponent のクラス名をそのクラスへ替えたとき、書きかけの内容で読み込まずに保存が落ち着いてから切り替わること。
+- Next: `G18-GR98-CHECK` で実行中の Game の確かめと、コルーチンの Tick の費用・200 体のビルドの時間の測定と記録をする（起動しない決まりで今は止まっている）。
+- Notes: ファイルのロックや書き込みが続いて内容が確定しない間は、ソースの読み直しも再束縛も待ち続ける（待ちに期限は置いていない）。この実行枠では FreeType のサブモジュールが未取得だったので、本体のリポジトリにある同じ版のコミットから取得してから構成した（追跡しているファイルは変えていない）。
