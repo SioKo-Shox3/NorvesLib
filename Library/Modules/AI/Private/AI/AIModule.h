@@ -8,6 +8,7 @@
 #include "AI/Navigation/NavObstacleSystem.h"
 #include "AI/Navigation/NavTilePayloadHandler.h"
 #include "AI/Navigation/NavigationService.h"
+#include "AI/Perception/PerceptionService.h"
 #include "AI/Scent/ScentTrailDisplay.h"
 #include "AI/Steering/SteeringSystem.h"
 #include "Container/Span.h"
@@ -15,6 +16,10 @@
 #include "Module/IRenderModule.h"
 #include "Rendering/ScentTrailPass.h"
 #include "Thread/Thread.h"
+
+#if NORVES_ENABLE_DEBUG_OUTPUT
+#include "AI/Perception/PerceptionDebugDraw.h"
+#endif
 
 namespace NorvesLib::Modules::AI
 {
@@ -39,6 +44,9 @@ namespace NorvesLib::Modules::AI
 
         INavigationService& GetNavigation() override { return m_Navigation; }
         const INavigationService& GetNavigation() const override { return m_Navigation; }
+        IPerceptionService& GetPerception() override { return m_Perception; }
+        const IPerceptionService& GetPerception() const override { return m_Perception; }
+        uint32_t LogVisibleWithoutCollision(float minBoundingRadiusMeters) override;
         void SetFlightTerrainSource(const INavTerrainSource* source) override;
         const INavTerrainSource& GetFlightTerrainSource() const override;
         ScentTrailService& GetScentTrails() override { return m_ScentTrails; }
@@ -55,12 +63,19 @@ namespace NorvesLib::Modules::AI
         bool IsNavDebugDrawEnabled() const override;
         void SetSteeringDebugDrawEnabled(bool bEnabled) override;
         bool IsSteeringDebugDrawEnabled() const override;
+        void SetPerceptionDebugDrawEnabled(bool bEnabled) override;
+        bool IsPerceptionDebugDrawEnabled() const override;
 
         const Core::World* GetEngineWorld() const;
         void RegisterObstacle(NavObstacleComponent& obstacle);
         void UnregisterObstacle(NavObstacleComponent& obstacle);
         void RegisterAgent(SteeringAgentComponent& agent);
         void UnregisterAgent(SteeringAgentComponent& agent);
+        void RegisterPerceiver(PerceiverComponent& perceiver);
+        void UnregisterPerceiver(PerceiverComponent& perceiver);
+        void RegisterEmitter(StimulusEmitterComponent& emitter);
+        void UnregisterEmitter(StimulusEmitterComponent& emitter);
+        Perception::PerceptionService& GetPerceptionService() { return m_Perception; }
         uint32_t GetAgentCount() const;
         Core::Locomotion::QuadrupedLocomotionParams GetLocomotionProfile(Core::Container::AnsiStringView path);
         const Spatial::UniformGridHash& GetNeighborHash() const { return m_Steering.GetNeighborHash(); }
@@ -90,10 +105,14 @@ namespace NorvesLib::Modules::AI
         SteeringArchetypeCache m_Archetypes;
         Flight::SceneQueryFlightProbe m_FlightProbe;
         SteeringSystem m_Steering{m_Archetypes};
+        Perception::PerceptionService m_Perception{m_Archetypes};
         bool m_bInitialized = false;
 #if NORVES_ENABLE_DEBUG_OUTPUT
         // 経路探索の可視化の印は Debug::VisFlag::Nav が正本（DebugDrawQueue が持つ）
         bool m_bSteeringDebugDrawEnabled = false;
+        bool m_bPerceptionDebugDrawEnabled = false;
+        PerceptionSightLineHistory m_PerceptionSightLineHistory;
+        PerceptionDebugDrawSettings m_PerceptionDebugDrawSettings;
 #endif
     };
 } // namespace NorvesLib::Modules::AI

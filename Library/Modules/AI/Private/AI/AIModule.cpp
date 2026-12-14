@@ -2,6 +2,8 @@
 
 #include "AI/Flight/FlightPerchComponent.h"
 #include "AI/Navigation/NavObstacleComponent.h"
+#include "AI/Perception/PerceiverComponent.h"
+#include "AI/Perception/StimulusEmitterComponent.h"
 #include "AI/Steering/SteeringAgentComponent.h"
 #include "Asset/AssetFileReader.h"
 #include "Engine/Engine.h"
@@ -13,6 +15,7 @@
 
 #if NORVES_ENABLE_DEBUG_OUTPUT
 #include "AI/Navigation/NavDebugDraw.h"
+#include "AI/Perception/VisibleWithoutCollisionAudit.h"
 #include "AI/Steering/SteeringDebugDraw.h"
 #include "Debug/DebugVisFlags.h"
 #include "Engine/NorvesEngine.h"
@@ -102,6 +105,8 @@ namespace NorvesLib::Modules::AI
         Core::ClassRegistry::Get().RegisterClass(SteeringAgentComponent::StaticClass());
         Core::ClassRegistry::Get().RegisterClass(FlightPerchComponent::StaticClass());
         Core::ClassRegistry::Get().RegisterClass(NavObstacleComponent::StaticClass());
+        Core::ClassRegistry::Get().RegisterClass(PerceiverComponent::StaticClass());
+        Core::ClassRegistry::Get().RegisterClass(StimulusEmitterComponent::StaticClass());
     }
 
     const Core::World* AIModule::GetEngineWorld() const
@@ -188,6 +193,52 @@ namespace NorvesLib::Modules::AI
         }
     }
 
+    void AIModule::RegisterPerceiver(PerceiverComponent& perceiver)
+    {
+        if (IsOwnerThread())
+        {
+            m_Perception.RegisterPerceiver(perceiver);
+        }
+    }
+
+    void AIModule::UnregisterPerceiver(PerceiverComponent& perceiver)
+    {
+        if (IsOwnerThread())
+        {
+            m_Perception.UnregisterPerceiver(perceiver);
+        }
+    }
+
+    void AIModule::RegisterEmitter(StimulusEmitterComponent& emitter)
+    {
+        if (IsOwnerThread())
+        {
+            m_Perception.RegisterEmitter(emitter);
+        }
+    }
+
+    void AIModule::UnregisterEmitter(StimulusEmitterComponent& emitter)
+    {
+        if (IsOwnerThread())
+        {
+            m_Perception.UnregisterEmitter(emitter);
+        }
+    }
+
+    uint32_t AIModule::LogVisibleWithoutCollision(float minBoundingRadiusMeters)
+    {
+#if NORVES_ENABLE_DEBUG_OUTPUT
+        if (!IsOwnerThread() || !m_bInitialized)
+        {
+            return 0;
+        }
+        return Perception::AuditVisibleWithoutCollision(m_Engine->GetWorld(), m_Engine->GetSceneQuery(), minBoundingRadiusMeters);
+#else
+        (void)minBoundingRadiusMeters;
+        return 0;
+#endif
+    }
+
     uint32_t AIModule::GetAgentCount() const
     {
         return IsOwnerThread() ? m_Steering.GetAgentCount() : 0u;
@@ -238,6 +289,13 @@ namespace NorvesLib::Modules::AI
             NORVES_LOG_WARNING("AI", "AI/NavProfiles.json を読み込めないため、組み込みのナビプロファイルを使います。");
         }
         m_Navigation.SetProfiles(std::move(profiles));
+        Perception::PerceptionTuning tuning;
+        const auto loaded = Perception::LoadPerceptionTuningFromAssetFile(tuning);
+        if (!loaded.Succeeded())
+        {
+            NORVES_LOG_WARNING("AI", "AI/PerceptionTuning.json を読み込めないため、知覚の既定の調整値を使います（%s）。", loaded.Detail.c_str());
+        }
+        m_Perception.Initialize(*m_Engine, tuning);
         m_Navigation.SetAsyncWorld(&m_Engine->GetWorld());
         m_bInitialized = true;
         return true;
@@ -253,6 +311,13 @@ namespace NorvesLib::Modules::AI
             m_Navigation.RunBudget();
             m_FlightProbe.Bind(&m_Engine->GetSceneQuery());
             m_Steering.Compute(dt, m_Navigation, stepAgents, GetFlightTerrainSource(), m_FlightProbe);
+            m_Perception.Step(dt);
+#if NORVES_ENABLE_DEBUG_OUTPUT
+            if (m_bPerceptionDebugDrawEnabled)
+            {
+                m_PerceptionSightLineHistory.Capture(m_Perception.GetDebugSightLines(), dt, m_PerceptionDebugDrawSettings.HoldSeconds);
+            }
+#endif
         }
     }
 
@@ -313,6 +378,31 @@ namespace NorvesLib::Modules::AI
 #endif
     }
 
+    void AIModule::SetPerceptionDebugDrawEnabled(bool bEnabled)
+    {
+#if NORVES_ENABLE_DEBUG_OUTPUT
+        if (IsOwnerThread())
+        {
+            m_bPerceptionDebugDrawEnabled = bEnabled;
+            if (!bEnabled)
+            {
+                m_PerceptionSightLineHistory.Clear();
+            }
+        }
+#else
+        (void)bEnabled;
+#endif
+    }
+
+    bool AIModule::IsPerceptionDebugDrawEnabled() const
+    {
+#if NORVES_ENABLE_DEBUG_OUTPUT
+        return IsOwnerThread() && m_bPerceptionDebugDrawEnabled;
+#else
+        return false;
+#endif
+    }
+
     void AIModule::LateTick(float)
     {
         if (!IsOwnerThread() || !m_bInitialized)
@@ -334,7 +424,7 @@ namespace NorvesLib::Modules::AI
         // 経路探索と匂いの可視化は Debug::VisFlag が有効なときだけ描く（撮影の起動では IsVisEnabled が偽）
         const bool bNavDebugDraw = queue.IsVisEnabled(::NorvesLib::Debug::VisFlag::Nav);
         const bool bScentDebugDraw = queue.IsVisEnabled(::NorvesLib::Debug::VisFlag::Scent);
-        if (bNavDebugDraw || bScentDebugDraw || m_bSteeringDebugDrawEnabled)
+        if (bNavDebugDraw || bScentDebugDraw || m_bSteeringDebugDrawEnabled || m_bPerceptionDebugDrawEnabled)
         {
             const auto& camera = m_Engine->GetRenderWorld().GetRenderingCoordinator().GetMainCamera();
             const Math::Vector3 center(camera.PositionX, camera.PositionY, camera.PositionZ);
@@ -362,6 +452,10 @@ namespace NorvesLib::Modules::AI
             {
                 SubmitSteeringDebug(m_Steering, world, center, {}, queue);
             }
+            if (m_bPerceptionDebugDrawEnabled)
+            {
+                SubmitPerceptionDebug(m_Perception, m_PerceptionSightLineHistory, center, m_PerceptionDebugDrawSettings, queue);
+            }
         }
 #endif
         if (m_bScentExtensionRegistered)
@@ -374,6 +468,10 @@ namespace NorvesLib::Modules::AI
     {
         if (IsOwnerThread())
         {
+#if NORVES_ENABLE_DEBUG_OUTPUT
+            m_PerceptionSightLineHistory.Clear();
+#endif
+            m_Perception.Reset();
             m_Steering.Reset(m_Navigation, GetEngineWorld());
             m_FlightProbe.Bind(nullptr);
             m_Archetypes.Clear();
@@ -406,7 +504,8 @@ namespace NorvesLib::Modules::AI
         {
             return;
         }
-        if (m_bInitialized || m_bScentExtensionRegistered || m_Steering.GetAgentCount() != 0 || m_Obstacles.HasRegisteredObstacles())
+        if (m_bInitialized || m_bScentExtensionRegistered || m_Steering.GetAgentCount() != 0 || m_Obstacles.HasRegisteredObstacles() ||
+            m_Perception.GetPerceiverCount() != 0 || m_Perception.GetEmitterCount() != 0)
         {
             Shutdown();
         }
