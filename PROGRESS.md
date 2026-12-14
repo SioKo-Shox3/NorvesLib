@@ -15996,3 +15996,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G17-GR33-VISBUFFER-MEGA、G17-GR33-GPU-CHECK、G17-GR33-RASTER-STREAM-P1（16 ビットのインデックスの読み越し）。
 
 - G17-GR33-RASTER-STREAM 要起票: `MeshResource.cpp:1279` の `CreateFromInfo` に `UInt16` のインデックスを3個（6バイト）渡すと、12バイトをコピーして末尾を6バイト越えて読みます。基準版にもあり、`G17-GR33-RASTER-STREAM-P1` で起票済みです。
+
+- G17-GR33-RASTER-STREAM-P1: 統合ブランチ feature/scene-launcher を取り込み、MeshResource::CreateFromInfo の衝突を解いた(拡張頂点数の検査とインデックスの大きさの検査を両方残した)。Debug の Game のビルドは exit=0。
+- U1 CreateFromInfo のインデックスの写しを IndexType と IndexDataSize に従わせる: 着地(直し 0 回)
+## G17-GR33-RASTER-STREAM-P1（2026-12-14、run 20261213-235441 の反復 1）
+- Done: `MeshResource::CreateFromInfo` のインデックスの写しを `IndexType` に従わせた（UInt16 は 2 バイトずつ読んで uint32_t へ広げる。UInt32 は従来どおり）。`IndexDataSize` が `IndexCount` × 要素の大きさに満たないときは読まずに `NORVES_LOG_ERROR` を出して nullptr を返す。頂点の写し方とほかの欄は変えていない。
+- 証拠: verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（既定の構成。FreeType のサブモジュールを取得して構成し直した上で）。
+- Notes: `CreateFromInfo` の呼び出し元は今のところ無いので、起動して見た目を確かめる箇所は無い。
+- U1 CreateFromInfo のインデックスの写しを IndexType と IndexDataSize に従わせる: 着地(直し 0 回)
+## G17-GR33-RASTER-STREAM-P1（2026-12-14、run 20261213-235441 の反復 1）
+- Done: `MeshResource::CreateFromInfo` のインデックスの写しを `IndexType` に従わせた（UInt16 は 2 バイトずつ読んで uint32_t へ広げる。UInt32 は従来どおり）。`IndexDataSize` が `IndexCount` × 要素の大きさに満たないときは読まずに `NORVES_LOG_ERROR` を出して nullptr を返す。頂点の写し方とほかの欄は変えていない。
+- 証拠: verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（既定の構成。FreeType のサブモジュールを取得して構成し直した上で）。
+- Notes: `CreateFromInfo` の呼び出し元は今のところ無いので、起動して見た目を確かめる箇所は無い。
