@@ -13,8 +13,16 @@
 
 using namespace NorvesLib::Core::Container;
 
+namespace NorvesLib::RHI
+{
+    struct GraphicsPipelineDesc;
+}
+
 namespace NorvesLib::Core::Rendering
 {
+    /** @brief 第 2 頂点ストリームの入力を追加する。対応しない形式があれば false を返す。 */
+    [[nodiscard]] bool AppendMeshVertexExtraInput(RHI::GraphicsPipelineDesc& desc);
+
     struct SkinnedRenderPathContractTestAccess;
     // 前方宣言
     class SceneView;
@@ -239,7 +247,7 @@ namespace NorvesLib::Core::Rendering
                                    const MaterialResourceData* material);
         RHI::PipelinePtr GetGBufferPipeline(const ViewRenderContext& context,
                                             const MaterialResourceData* material,
-                                            bool bSkinned, float opacity = 1.0f, bool bLodCrossfade = false,
+                                            bool bSkinned, float opacity, bool bLodCrossfade, bool bVertexExtra,
                                             GBufferProgramId programOverride = kStandardGBufferProgramId,
                                             bool* outUsingProgramOverride = nullptr);
         RHI::PipelinePtr CreateGBufferPipeline(const GBufferPipelineKey& key);
@@ -354,6 +362,8 @@ namespace NorvesLib::Core::Rendering
             RHI::ShaderPtr Vertex;
             RHI::ShaderPtr Fragment;
             RHI::ShaderPtr SkinnedVertex;
+            RHI::ShaderPtr ExtraVertex;
+            RHI::ShaderPtr SkinnedExtraVertex;
             bool bValid = false;
         };
         GBufferPipelineTable m_Pipelines;
@@ -366,6 +376,11 @@ namespace NorvesLib::Core::Rendering
         RHI::ShaderPtr m_GBufferFragmentShader;
         RHI::ShaderPtr m_GBufferAlphaClipFragmentShader;
         RHI::ShaderPtr m_GBufferCrossfadeFragmentShader;
+        RHI::ShaderPtr m_GBufferExtraVertexShader;
+        RHI::ShaderPtr m_SkinnedGBufferExtraVertexShader;
+        RHI::ShaderPtr m_GBufferExtraFragmentShader;
+        RHI::ShaderPtr m_GBufferAlphaClipExtraFragmentShader;
+        RHI::ShaderPtr m_GBufferCrossfadeExtraFragmentShader;
         // 初期化時に読み込めなかった任意のシェーダーと、差し替え待ちのものを区別する。
         uint32_t m_PendingShaderMask = 0;
         bool m_bPipelinesPrepared = false;
