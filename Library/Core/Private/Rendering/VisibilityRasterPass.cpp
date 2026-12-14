@@ -587,8 +587,10 @@ namespace NorvesLib::Core::Rendering
         m_Merge.Shutdown();
         m_FrameSlots.Clear();
         m_RecordTable.reset();
+        m_ExtraVertexAddressTable.reset();
         m_RecordCapacity = 0;
         m_RecordState = RHI::ResourceState::Common;
+        m_ExtraVertexAddressState = RHI::ResourceState::Common;
         m_ProceduralChunkScratch = Container::VariableArray<MeshIndexChunk>{};
         m_SkinnedChunkScratch = Container::VariableArray<MeshIndexChunk>{};
         m_SkinnedVertexAnimParamsScratch = Container::VariableArray<SkinnedVertexAnimParams>{};
@@ -624,6 +626,8 @@ namespace NorvesLib::Core::Rendering
         m_SkinnedVerticesHandle = {};
         m_LastRecordTable.reset();
         m_LastRecordTableBytes = 0;
+        m_LastExtraVertexAddressTable.reset();
+        m_LastExtraVertexAddressTableBytes = 0;
         m_LastSkinnedVertexAnimParamsTable.reset();
         m_LastSkinnedVertexAnimParamsTableBytes = 0;
         m_Stats = VisibilityRasterFrameStats{};
@@ -874,8 +878,8 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        // 記録の表はパスに 1 つ。前のフレーム（まだ GPU が読んでいるかもしれない）の表は、参照を落とすと RHI の遅延破棄が
-        // 今の記録の提出の完了まで残すので、ここで置き換えてよい。新しい表の最初の書き込みは Common からのバリアで始まる
+        // 記録と拡張頂点のアドレスの表はパスに 1 組。参照を落とした後も RHI の遅延破棄が前の表を
+        // 今の提出の完了まで残す。両方の確保に成功したらまとめて置き換え、Common から使い始める。
         if (!m_RecordTable || m_RecordCapacity < recordCapacity)
         {
             // 詰めた経路は最初に必要数で作り、次の拡張で可視列と CPU の記録を収める天井まで広げる。
@@ -892,18 +896,33 @@ namespace NorvesLib::Core::Rendering
             {
                 return false;
             }
+            RHI::BufferDesc extraDesc(static_cast<uint64_t>(capacity) * VisibilityBuffer::EXTRA_VERTEX_ADDRESS_BYTES,
+                                      RHI::ResourceUsage::StorageBuffer | RHI::ResourceUsage::TransferDst,
+                                      false,
+                                      "VisBuffer_ExtraVertexAddresses");
+            RHI::BufferPtr extraBuffer = m_Device->CreateBuffer(extraDesc);
+            if (!extraBuffer)
+            {
+                return false;
+            }
 #if NORVES_BUILD_DEVELOPMENT
             if (m_MegaGeometryPass)
             {
                 m_MegaGeometryPass->NoteGpuSceneBuffer(buffer, desc, false);
+                m_MegaGeometryPass->NoteGpuSceneBuffer(extraBuffer, extraDesc, false);
             }
 #endif
             m_RecordTable = buffer;
+            m_ExtraVertexAddressTable = extraBuffer;
             m_RecordCapacity = capacity;
             m_RecordState = RHI::ResourceState::Common;
+            m_ExtraVertexAddressState = RHI::ResourceState::Common;
             NORVES_LOG_INFO("VisibilityRasterPass",
                             "VRAM_LEDGER visbuffer_records mb=%.2f",
                             static_cast<double>(desc.Size) / BytesPerMegabyte);
+            NORVES_LOG_INFO("VisibilityRasterPass",
+                            "VRAM_LEDGER visbuffer_extra_addresses mb=%.2f",
+                            static_cast<double>(extraDesc.Size) / BytesPerMegabyte);
         }
 
         if (cpuRecordCount > 0 && (!slot.RecordUpload || slot.RecordUploadCapacity < cpuRecordCount))
@@ -918,7 +937,17 @@ namespace NorvesLib::Core::Rendering
             {
                 return false;
             }
+            RHI::BufferDesc extraDesc(static_cast<uint64_t>(capacity) * VisibilityBuffer::EXTRA_VERTEX_ADDRESS_BYTES,
+                                      RHI::ResourceUsage::TransferSrc,
+                                      true,
+                                      "VisBuffer_ExtraVertexAddressUpload");
+            RHI::BufferPtr extraBuffer = m_Device->CreateBuffer(extraDesc);
+            if (!extraBuffer)
+            {
+                return false;
+            }
             slot.RecordUpload = buffer;
+            slot.ExtraVertexAddressUpload = extraBuffer;
             slot.RecordUploadCapacity = capacity;
         }
 
@@ -1117,6 +1146,7 @@ namespace NorvesLib::Core::Rendering
                                                        uint32_t recordBase,
                                                        VisibilityBuffer::MaterialTable& materials,
                                                        VariableArray<VisibilityBuffer::DrawRecord>& records,
+                                                       VariableArray<uint64_t>& extraVertexAddresses,
                                                        VariableArray<ChunkDraw>& draws)
     {
         MeshResources* meshes = context.Resources.Meshes;
@@ -1167,6 +1197,9 @@ namespace NorvesLib::Core::Rendering
                 continue;
             }
             const uint64_t vertexAddress = gpuData->VertexBuffer->GetDeviceAddress();
+            // 拡張も頂点と同じ並びなので、VertexBase はアドレスに足さない。
+            const uint64_t extraVertexAddress =
+                gpuData->ExtraVertexBuffer ? gpuData->ExtraVertexBuffer->GetDeviceAddress() : 0;
             const uint64_t indexAddress = gpuData->IndexBuffer->GetDeviceAddress();
             for (uint32_t instanceOffset = 0; instanceOffset < instanceCount; ++instanceOffset)
             {
@@ -1196,6 +1229,7 @@ namespace NorvesLib::Core::Rendering
                         continue;
                     }
                     records.push_back(record);
+                    extraVertexAddresses.push_back(extraVertexAddress);
 
                     ChunkDraw draw;
                     draw.VertexBuffer = gpuData->VertexBuffer;
@@ -1215,6 +1249,7 @@ namespace NorvesLib::Core::Rendering
                                                     uint32_t recordBase,
                                                     VisibilityBuffer::MaterialTable& materials,
                                                     VariableArray<VisibilityBuffer::DrawRecord>& records,
+                                                    VariableArray<uint64_t>& extraVertexAddresses,
                                                     VariableArray<ChunkDraw>& draws)
     {
         if (!m_SkinningComputePass)
@@ -1266,6 +1301,8 @@ namespace NorvesLib::Core::Rendering
             }
 
             const uint64_t indexAddress = instance.IndexBuffer->GetDeviceAddress();
+            const uint64_t extraVertexAddress =
+                instance.bHasVertexExtra && instance.ExtraVertexAddress != 0 ? instance.ExtraVertexAddress : 0;
             const uint32_t materialIndex = materials.Add(VisibilityBuffer::MakeMaterialEntry(materialData, instance.ShadingParams));
             uint32_t paramsIndex = std::numeric_limits<uint32_t>::max();
             const auto firstRecord = records.size();
@@ -1303,6 +1340,7 @@ namespace NorvesLib::Core::Rendering
                 }
                 record.Reserved = paramsIndex;
                 records.push_back(record);
+                extraVertexAddresses.push_back(extraVertexAddress);
 
                 ChunkDraw draw;
                 draw.IndexBuffer = instance.IndexBuffer;
@@ -1372,6 +1410,7 @@ namespace NorvesLib::Core::Rendering
         const uint32_t megaSlots = bHasPlan ? plan->RecordSlots : 0u;
         const uint32_t recordBase = 1u + megaSlots;
         VariableArray<VisibilityBuffer::DrawRecord>& cpuRecords = m_Work.CpuRecords;
+        VariableArray<uint64_t>& cpuExtraVertexAddresses = m_Work.CpuExtraVertexAddresses;
         VariableArray<ChunkDraw>& meshDraws = m_Work.MeshDraws;
         VariableArray<ChunkDraw>& skinnedDraws = m_Work.SkinnedDraws;
 
@@ -1406,8 +1445,8 @@ namespace NorvesLib::Core::Rendering
         }
         if (camera)
         {
-            CollectProceduralChunks(context, recordBase, m_MaterialTable, cpuRecords, meshDraws);
-            CollectSkinnedChunks(context, recordBase, m_MaterialTable, cpuRecords, skinnedDraws);
+            CollectProceduralChunks(context, recordBase, m_MaterialTable, cpuRecords, cpuExtraVertexAddresses, meshDraws);
+            CollectSkinnedChunks(context, recordBase, m_MaterialTable, cpuRecords, cpuExtraVertexAddresses, skinnedDraws);
         }
         m_Work.bHasMegaDraw = bHasPlan && camera && megaSlots > 0 && VisibilityBuffer::IsValidRecordNumber(megaSlots) &&
                               plan->InstanceBuffer && plan->DrawInfoBuffer && plan->IndirectBuffer &&
@@ -1463,16 +1502,14 @@ namespace NorvesLib::Core::Rendering
             slot.FrameUniform->Update(&frameData, sizeof(frameData));
         }
 
-        // ホストが書く記録（手続き・スキニング）。MegaGeometry の範囲の後ろに置く。ホスト可視の置き場へ書き、
-        // 記録の表（GPU 専用）へは GPU がコピーする（RecordCpuRecordUpload）
-        m_Work.UploadBytes = 0;
-        m_Work.UploadDstOffset = 0;
+        // 手続き・スキニングの記録と拡張頂点のアドレスは、どちらも MegaGeometry の直後から転送する。
+        m_Work.UploadRecordBase = recordBase;
         if (!cpuRecords.empty())
         {
-            const uint64_t uploadBytes = static_cast<uint64_t>(cpuRecords.size()) * RecordBytes;
-            slot.RecordUpload->Update(cpuRecords.data(), uploadBytes, 0);
-            m_Work.UploadBytes = uploadBytes;
-            m_Work.UploadDstOffset = static_cast<uint64_t>(recordBase) * RecordBytes;
+            const uint64_t count = cpuRecords.size();
+            slot.RecordUpload->Update(cpuRecords.data(), count * RecordBytes, 0);
+            slot.ExtraVertexAddressUpload->Update(cpuExtraVertexAddresses.data(),
+                                                  count * VisibilityBuffer::EXTRA_VERTEX_ADDRESS_BYTES, 0);
         }
         const uint64_t tableBytes = static_cast<uint64_t>(totalSlots) * RecordBytes;
         m_Work.TableBytes = tableBytes;
@@ -1592,17 +1629,33 @@ namespace NorvesLib::Core::Rendering
 
     bool VisibilityRasterPass::RecordCpuRecordUpload()
     {
-        if (m_Work.UploadBytes == 0)
+        RHI::ICommandList* commandList = m_Work.CommandList;
+        const uint64_t count = m_Work.CpuRecords.size();
+        if (count == 0)
         {
+            // MegaGeometry だけのフレームでも、新しく確保した表を読める状態で公開する。
+            if (m_ExtraVertexAddressState != RHI::ResourceState::GenericRead)
+            {
+                commandList->BufferBarrier(m_ExtraVertexAddressTable, m_ExtraVertexAddressState,
+                                           RHI::ResourceState::GenericRead);
+                m_ExtraVertexAddressState = RHI::ResourceState::GenericRead;
+            }
             return false;
         }
 
-        RHI::ICommandList* commandList = m_Work.CommandList;
         FrameSlot& slot = *m_Work.Slot;
+        const uint64_t base = m_Work.UploadRecordBase;
+        constexpr uint32_t addressBytes = VisibilityBuffer::EXTRA_VERTEX_ADDRESS_BYTES;
         commandList->BufferBarrier(m_RecordTable, m_RecordState, RHI::ResourceState::CopyDest);
-        commandList->CopyBuffer(slot.RecordUpload, m_RecordTable, m_Work.UploadBytes, 0, m_Work.UploadDstOffset);
+        commandList->BufferBarrier(m_ExtraVertexAddressTable, m_ExtraVertexAddressState, RHI::ResourceState::CopyDest);
+        commandList->CopyBuffer(slot.RecordUpload, m_RecordTable, count * RecordBytes, 0, base * RecordBytes);
+        commandList->CopyBuffer(slot.ExtraVertexAddressUpload, m_ExtraVertexAddressTable,
+                                count * addressBytes, 0, base * addressBytes);
         commandList->BufferBarrier(m_RecordTable, RHI::ResourceState::CopyDest, RHI::ResourceState::GenericRead);
+        commandList->BufferBarrier(m_ExtraVertexAddressTable, RHI::ResourceState::CopyDest,
+                                   RHI::ResourceState::GenericRead);
         m_RecordState = RHI::ResourceState::GenericRead;
+        m_ExtraVertexAddressState = RHI::ResourceState::GenericRead;
         return true;
     }
 
@@ -1994,6 +2047,9 @@ namespace NorvesLib::Core::Rendering
         m_Stats.KeyBufferBytes = m_Work.bMerge ? m_Merge.GetKeyBufferBytes() : 0u;
         m_LastRecordTable = m_RecordTable;
         m_LastRecordTableBytes = m_Work.TableBytes;
+        m_LastExtraVertexAddressTable = m_ExtraVertexAddressTable;
+        m_LastExtraVertexAddressTableBytes =
+            static_cast<uint64_t>(m_Stats.TotalSlots) * VisibilityBuffer::EXTRA_VERTEX_ADDRESS_BYTES;
         if (!m_SkinnedVertexAnimParamsScratch.empty())
         {
             m_LastSkinnedVertexAnimParamsTable = slot.SkinnedVertexAnimParamsTable;
@@ -2062,6 +2118,8 @@ namespace NorvesLib::Core::Rendering
         m_Stats = VisibilityRasterFrameStats{};
         m_LastRecordTable.reset();
         m_LastRecordTableBytes = 0;
+        m_LastExtraVertexAddressTable.reset();
+        m_LastExtraVertexAddressTableBytes = 0;
         m_LastSkinnedVertexAnimParamsTable.reset();
         m_LastSkinnedVertexAnimParamsTableBytes = 0;
         m_LastMaterialTable.reset();
