@@ -67,7 +67,8 @@ namespace NorvesLib::Core::UI
         void AddValueSteps(UiWidgetId id, int32_t steps);
         /// イベントの位置を含む最前面の受け先にホイールの量を加える。
         /// 受け先の ID かスコープが変わったら、加える前にそれまでの量を 0 に戻す。
-        void AddScroll(float delta, float x, float y);
+        /// 受け先に量を加えたら true、受け先がなければ false を返す。
+        bool AddScroll(float delta, float x, float y);
         void SetInputScopeFloor(uint32_t floor);
         uint32_t GetInputScopeFloor() const;
         /// 直前に描き終えたフレームの登録。入力の解釈と配送を止める判定に使う。

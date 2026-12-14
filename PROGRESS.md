@@ -16417,3 +16417,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 前の反復と同じ。頒布先が決まって人がストアの SDK を入れたら、`IStoreService` の背後にバックエンドを 1 つ足し、`RunStorePreflight` に再起動の要求と初期化の結果をつなぐ。
 - Notes: 別のディレクトリから `NorvesStoreDomain` へ `target_link_libraries` すると、CMake が付ける目印（`::@(...)`・`::@`）も違反として並ぶ。別のディレクトリからのリンクそのものを止めたいので、そのままにした。
 - U1 ホイールの量を受け先に選んだ画面のスコープでだけ受け取らせる: 着地(直し 0 回)
+- U2 ホイールを受け付けたフレームの登録後にポインタの下で hover とフォーカスを引き直す: 着地(直し 1 回)

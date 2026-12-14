@@ -246,7 +246,7 @@ namespace NorvesLib::Core::UI
                                                                 std::numeric_limits<int32_t>::max()));
     }
 
-    void UiInteraction::AddScroll(float delta, float x, float y)
+    bool UiInteraction::AddScroll(float delta, float x, float y)
     {
         for (auto it = m_CompletedScrollTargets.rbegin(); it != m_CompletedScrollTargets.rend(); ++it)
         {
@@ -262,8 +262,9 @@ namespace NorvesLib::Core::UI
             }
             m_Scroll += delta;
             m_bFocusFollowPaused = true;
-            return;
+            return true;
         }
+        return false;
     }
 
     void UiInteraction::SetInputScopeFloor(uint32_t floor)

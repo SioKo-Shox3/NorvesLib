@@ -111,6 +111,7 @@ namespace NorvesLib::Core::UI
         Container::VariableArray<UiInputEvent> m_InputEvents;
         Container::VariableArray<UiRect> m_WidgetHitRects;
         Container::VariableArray<UiRect> m_ScrollViewRects;
+        uint8_t m_RehoverFramesAfterScroll = 0;
         bool m_bInitialized = false;
     };
 }
