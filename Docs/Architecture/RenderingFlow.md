@@ -277,6 +277,20 @@ GameThread は `RenderWorld::RegisterGBufferProgram(GBufferProgramDesc)` に名�
 
 RT の BLAS は通常のメッシュでは第 1 ストリームの `sizeof(Mesh3DVertex)`、スキンでは変形後の `sizeof(SkinnedOutputVertex)` を stride に使う（ともに 32 バイト）。パストレーサーの `PathTracingClosestHit.glsl` は三角形の辺と UV0 の差分から余接フレームを求める。どちらも第 2 ストリームを読まない。
 
+## シェーダーの再読み込み
+
+新しい描画パスは作成時から `IViewPass::SupportsShaderReload()` で `true` を返し、`OnShadersReloaded(const ShaderReloadSet&)` を実装する。未対応のパスが使うシェーダーが差し替わると、ログに `SHADER_RELOAD_RESTART_REQUIRED pass=<名前> files=<ファイル名,...>` が出る。そのパスは再起動まで前のシェーダーで描く。
+
+開発ビルドでは、`View` と `PostProcessStack` がパス名を指定した `ShaderLoadOwnerScope` の中で各パスの `Initialize` を呼ぶ。`RenderingCoordinator` も同じ方法でオーバーレイのパスを初期化する。そこで `LoadShader` を呼ぶと、`ShaderManager` がパス名をシェーダーの持ち主として記録する。Release では持ち主を記録しない。部品が自分で読むシェーダーを親のパスが `OnShadersReloaded` で扱わない場合は、部品名を指定した `ShaderLoadOwnerScope` でその呼び出しを包む（親の名前で記録すると再起動を促すログが出ない）。
+
+開発ビルド（Debug と RelWithDebInfo）では、入力コンテキスト `Debug` のアクション `ReloadShaders`（既定は F11、`Assets/Config/DefaultInputBindings.json`）か、ImGui の「Engine Statistics」の「シェーダー」欄にある「シェーダーを再読み込み (F11)」ボタンで全件を読み直す。Windows では Game が `RenderingCoordinator::SetShaderFileWatchEnabled(true)` でシェーダーディレクトリの監視も有効にする。GameThread は手動操作やファイルの変更による要求を `FramePacket` に載せて RenderThread に渡す。Release では再読み込みは動作しない。
+
+- RenderThread は再読み込みの要求を受けると、フレームの境界で `WaitIdle` を呼ぶ。差し替えがあれば、フレームの記録を始める前に `View` と `PostProcessStack` の初期化済みのパスに通知する。無効なパスも通知を受ける。`ShaderReloadSet` には差し替わったファイルだけが入り、コンパイルに失敗したものや SPIR-V が前と同じものは入らない。
+- `OnShadersReloaded` では `LoadShader` に渡したファイル名を `shaders.Contains(filename)` で照合する。通知には `NormalizeShaderFileName` で `\` を `/` に置き換えたファイル名を使うため、材質の登録時などに外部から受け取ったファイル名も同じ形に直してから照合する。通知時は一致したシェーダーの `ShaderPtr` とそれを使うすべてのパイプラインを手放すだけで、`LoadShader` を呼んだりパイプラインを作ったりしない。パスの `Shutdown()` は呼ばない。
+- 通常は次の `Declare` や既存の `Ensure*`・`PrepareResources` で必要になったときに、`LoadShader` で `ShaderPtr` を取り直してからパイプラインを作る。古い `ShaderPtr` を渡すと、デバイスのキャッシュから古いパイプラインが返ることがある。
+- 自分の `Declare` より先にほかのパスが準備状況を調べる場合は、`IViewPass::PrepareReloadedShaders` でシェーダーを取り直し、パイプラインを作り直す。例えば `GBufferPass` は `CanResolve` を通じて `VisibilityRasterPass` と `VisibilityResolvePass` の準備状況を調べる。開発ビルドでは、`View` が毎フレームの組み立て時に、有効な `IRenderGraphPass` に対してだけ `PrepareReloadedShaders` を呼ぶ。その後に `RenderGraph::Compile` で全パスの `Declare` を呼ぶ。無効なパスは手放したままにし、次に有効になったときに作り直す。
+- コンパイルに失敗したシェーダーは前のものを使い続ける。ログに `SHADER_RELOAD_FAILED file=<名前>` とエラー文を出し、ImGui の「シェーダー」欄にもファイル名とエラー文を表示する。再読み込みごとに `SHADER_RELOAD generation=<n> changed=<k> rebuilt=<m> failed=<f>` をログに 1 行出す。
+
 ## Legacy fallback 境界
 
 `SharedResourceRegistry` は主経路ではなく legacy/fallback bridge である。

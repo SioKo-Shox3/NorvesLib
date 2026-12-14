@@ -112,6 +112,12 @@ namespace NorvesLib::Core::Boot
         // 物理/キャラクターの固定更新。描画FPSとは独立、比較用に60/120を選ぶ。
         uint32_t FixedUpdateRateHz = Engine::DefaultFixedUpdateRateHz;
 
+        // 窓が入力フォーカスを失ったらゲームをポーズする。表示設定（GR118）が入るまでここで指定する。
+        bool bPauseOnFocusLoss = true;
+
+        // ゲームが終了を保留した後、この秒数内の再要求で強制終了する。確認を出せない場合の逃げ道で、10 秒は根拠のない仮値。
+        float CloseRequestForceExitSeconds = 10.0f;
+
         /**
          * @brief デバッグコンソール有効（Windowsのみ）
          */

@@ -16242,42 +16242,137 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G15-GR68-UI-INTERACT 要起票: 背面の表示専用 HUD と前面の画面に同じ非ゼロ ID の `ScrollList` を置き、前面でホイールを下に回すと、先に更新する HUD がスクロール量を使い切り、前面が動きません（`UiControls.cpp:197`、`UiInteraction.cpp:128–136`）。
 - G15-GR68-UI-INTERACT 要起票: 非モーダル画面の `ScrollList` で全項目を毎フレーム登録し、A にカーソルを合わせます。マウスを動かさずホイールで B が同じ位置に来るまで送り、表示更新後に `Enter` を押すと、A にフォーカスが残って A が決定されます（`UiSystem.cpp:206–210,236–258,368–398`）。
 
-- U8 Store の SDK の include の検査を、パス全体の各段を見る形に直す(評価の差し戻し): 着地(直し 0 回)
-## G19-GR122-STORE-MODULE 差し戻しの直し（2026-12-13、run 20261213-045545 の反復 5）
-- Done: 頒布先に依らないストアの抽象を `Library/Modules/Store` に置いた（反復 2〜3 で着地。統合ブランチの取り込みで進捗の記録が落ちたので、ここにまとめ直す）。`IStoreService`（実績の解除・統計・統計の保存・オーバーレイの状態と開閉の通知・言語）、`StoreDomain`（同じ実績の 2 回目の解除を後ろへ渡さない・同じ Tick の `StoreStats` を 1 回にまとめる・未初期化は InvalidState）、何もしない `NullStoreBackend`、静的ライブラリ `NorvesStoreDomain`（Core にだけリンク）と `NorvesModule_Store`。実績の対応表 `Assets/Data/Store/achievements.json`（最初は空）を読み、重複の ID・空の名前を拒否してログに出す。`BootConfig::PreflightCheck` を足し、`AppLauncher::RunApplication` が `InitializePlatform` の後・`processor.Initialize` の前に呼ぶ（Fail は致命的エラーの窓を出して終了コード 1、ExitSuccess は 0、どちらも初期化へ進まない）。方針は純関数 `Store::DecidePreflight`（`--no-store` は Debug・RelWithDebInfo だけ効く）。Game は `GameBoot.cpp` で確かめを結線し、`GameApplicationHandler.cpp` で Store のモジュールを登録する（`NORVES_GAME_STORE`）。オーバーレイが開いている間は `SimulationPauseState` に Dialog の理由を積み、閉じたら外す。
-- Done: `NorvesStoreDomain` がストアの SDK に依存したら構成の時点で `message(FATAL_ERROR)` で止める検査（`Library/Modules/Store/CMakeLists.txt` の `norves_store_check_domain_dependencies`。`cmake_language(DEFER ...)` で構成の最後に回す）。リンク先は `Core` だけを許し、リンクのオプション・ディレクトリと、自分の `Public`・`Private` 以外の include ディレクトリを止める（反復 3）。この反復で、ソースの include の検査を、すべての include 行からパス全体を取り出し、`\` を `/` にそろえて段に分け、途中のディレクトリ名と末尾のヘッダー名のどれかに `steam`・`galaxy` を含むか、`eos`・`eos_`・`eossdk` で始まる段があれば止める形に直した（評価の差し戻し: `#include "ThirdParty/Steamworks/public/steam/steam_api.h"` のように前にディレクトリ名を付けるとすり抜けていた）。マクロでの include（`#include STORE_SDK_HEADER`）も止め、自分の `Public`・`Private` にあるヘッダーへの include はたどって同じく検査する（`SOURCES` に載っていないヘッダー経由の抜け道を塞ぐ）。`#pragma comment(lib` の検査はたどったヘッダーにも当てる。
-- 確かめ: 単位の作業ツリーで `StoreDomain.cpp` の末尾に一時的に `#include "ThirdParty/Steamworks/public/steam/steam_api.h"`・`#include "ThirdParty\Steamworks\sdk\public\Steam\isteamuser.h"`・`#include "Store/StoreTempProbe.h"`・`#include STORE_SDK_HEADER` を足し、`SOURCES` に載せない `Private/Store/StoreTempProbe.h`（中身 `#include <EOS/eos_sdk.h>`）を置くと、`cmake -S . -B build` が終了コード 1 で止まり、4 件（`thirdparty/steamworks/public/steam/steam_api.h`・`thirdparty/steamworks/sdk/public/steam/isteamuser.h`・`#include store_sdk_header`・`StoreTempProbe.h` の `eos/eos_sdk.h`）が並んだ。戻した後は差分なしで構成が終了コード 0。仕上げの `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（構成が新しい検査ごと回り直り、`NorvesStoreDomain.lib`・`NorvesModule_Store.lib`・`Game.exe` を出力。`.harness/relay/G19-GR122-STORE-MODULE.verify/verify-1.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、`CMakeLists.txt` の BOM と CRLF は保った。試験は作らない・回さない決まりなので ctest は回していない。
-- 人が見るときの見どころ: 画面に出る変更は無い。Game を起動するとログに `STORE_PREFLIGHT backend=null result=continue`（`--no-store` を付けると Debug・RelWithDebInfo では `STORE_PREFLIGHT skipped=1 source=no-store`）と `STORE_MODULE register=ok`・`STORE_MODULE init=ok backend=null achievements=0` が出る。起動の流れ（ランチャー → 各シーン）は変わらない。
-- Next: 頒布先が決まって人がストアの SDK を入れたら、`IStoreService` の背後にバックエンドを 1 つ足し、`RunStorePreflight` に再起動の要求と初期化の結果をつなぐ。そのバックエンドは `NorvesStoreDomain` の外の別のライブラリに置く（ドメインの検査は SDK の名前を含む include を止める）。実績の中身は企画で決めて `achievements.json` に書く。
-- Notes: Null のバックエンドが副作用なしで成功すること、起動の前の確かめが Fail のとき初期化へ進まないことは、試験ではなくビルドとコードを読むことで確かめた（done-when の (5) の試験は、試験を作らない決まりにより外した）。初期化の時点で既にオーバーレイが開いていても開いた通知は出さない（Null では起きない。実際のストアをつなぐときに見る）。include の検査は行の頭の `#include` を見るので、ブロックコメントの中の include 行も違反として並ぶ。別のディレクトリから `NorvesStoreDomain` へ `target_link_libraries` すると、CMake が付ける目印（`::@(...)`・`::@`）も違反として並ぶ。
-- U9 include のたどり方を done-when (1) の探し方にそろえる(評価の差し戻し): 着地(直し 0 回)
+- U1 IWindow と WindowsWindow に最小化の状態・通知と閉じる要求を足す: 着地(直し 0 回)
+- U2 IApplicationHandler に閉じる要求の問い合わせ OnCloseRequested を足す: 着地(直し 0 回)
+- U3 音のモジュールがポーズの理由を受けて、全体か世界の音だけを一時停止する: 着地(直し 1 回)
+- U4 ApplicationProcessor で窓の出来事をポーズの理由と終了へつなぎ、偽の出来事の起動引数を足す: 着地(直し 0 回)
+## G15-GR119-WINDOW-EVENTS 仕上げ（2026-11-29、run 20261129-060456・反復 2。上の U1〜U4 はこの項目の単位）
+- Done: (1) `IWindow` に `IsMinimized()`・`OnMinimizedChanged()`・`ConsumeCloseRequest()`。`WindowsWindow` は WM_SIZE の SIZE_MINIMIZED/SIZE_RESTORED/SIZE_MAXIMIZED で最小化の変化を通知し、WM_CLOSE では `DestroyWindow` せずに要求を立てて 0 を返す（WM_QUERYENDSESSION は既定の処理のまま）。(2) `IApplicationHandler::OnCloseRequested()`（`ECloseRequestResponse { AllowExit, Defer }`、既定 AllowExit。`ApplicationHandlerBase` にも既定）。`ApplicationProcessor::ProcessPlatformMessages` が要求を読んで handler に聞き、AllowExit なら `RequestExit(0)`、Defer なら続け、最初の Defer から `BootConfig::CloseRequestForceExitSeconds`（既定 10 秒、根拠のない仮）の内の 2 回目の要求で確認を待たずに終える。WM_QUIT と `--exit-after-frames` などの自動の終了は今のまま。(3) フォーカスの喪失で FocusLost（`BootConfig::bPauseOnFocusLoss`、既定 true）、最小化で Minimized を 1 回だけ積み、復帰・復元で外す。Menu の理由は触らない。入力の解除は G1 の経路のまま。(4) 音のモジュールが `OnPauseStateChanged` を受け、FocusLost か Minimized なら全ボイスを一時停止、それ以外の理由だけなら SE・環境のバスの音だけを止めて UI と音楽は鳴らす。(5) 開発ビルドだけ `--simulate-focus-loss-at-frame=<n>`・`--simulate-minimize-at-frame=<n>`・`--simulate-close-request-at-frame=<n>`（本物と同じ経路へ入れる。喪失と最小化は n+60 フレームで戻す）。ログのキーは `WINDOW_PAUSE`・`WINDOW_CLOSE_REQUEST`・`WINDOW_EVENT`。（この節の `ConsumeCloseRequest()` の名前と、最初の Defer からの時間の数え方は、後の「閉じる要求の経路の作り直し」の節で作り直した。）
+- 証拠: `.harness/runs/20261129-060456/verify-G15-GR119-WINDOW-EVENTS-U4.txt`（`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0・コンパイラの警告 0 で `Core.lib`・`Game.exe` まで生成。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致）。
+- 試験: 試験は作らず回していない（人の決まり）。done-when (6) の `WindowPausePipelineTest`・`AudioPauseRoutingTest` は作っていない。（その後の完了条件の書き換えで、試験の (6) は完了条件から外れた。）
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、Alt+Tab で別の窓へ移るとゲームの時間が止まって音が消え、戻ると動き出す。最小化と復元でも同じ。× ボタン・Alt+F4 では今までどおりすぐ終わる（Game の handler は既定の AllowExit）。ログに `WINDOW_PAUSE reason=FocusLost op=push` などが出る。
+- Next: ランナーの評価者の反証（IWindow・IApplicationHandler は Public API）。Defer を返す終了の確認の画面と、偽の出来事を使う確かめは G15-GR119-FLOW-CHECK など後続の項目。
+- Notes: 採った判断: 接続の後に一度もフォーカスを得ていない窓の喪失（`--window-background` での起動）ではポーズしない。閉じる要求の上限が 0 のときは時間に関係なく 2 回目で終え、上限を過ぎた後の要求は新しい最初の要求として handler に聞き直す。偽のフォーカスの喪失は、今フォーカスが無ければ先に獲得を入れてから喪失を入れる。窓の接続の切り替え・終了では、その接続が積んだ FocusLost・Minimized だけを外す。既知の限界: 偽の出来事の復帰までの 60 フレームは仮の値。偽のフォーカスの獲得は本物の窓の状態と食い違ってよい（開発用）。
+- U7 停止中に要求された音を、停止の理由が外れるまでバックエンドで開始しない（保存した差分を当てる）: 着地(直し 0 回)
+- U8 閉じる要求を受信時刻つきで全ての登録窓から順に消費し、偽の窓の出来事を実際の状態と分けて持つ（保存した差分を当てる）: 着地(直し 0 回)
 
-## G19-GR122-STORE-MODULE 差し戻しの直しと仕上げ（2026-12-13、run 20261213-101458 の反復 1）
-- Done: 評価の差し戻し（反復 5: 同じディレクトリのヘッダーを経由した SDK の include を見逃す）を直した。`norves_store_check_domain_dependencies` の include のたどり方を done-when (1) の探し方にそろえ、引用符の include は読み込み元のファイルのディレクトリ → `Public` → `Private` の順、山括弧の include は `Public` → `Private` の順に探し、最初に見つかったヘッダーだけを検査の列に積む（同じヘッダーは二度読まない）。統合ブランチ `feature/scene-launcher` を取り込んだ。
-- 確かめ: 単位の作業ツリーで、`Private/Store/StoreDomain.cpp` から同じディレクトリの一時ヘッダーをディレクトリ名なしの引用符で include し、その中に `#include <EOS/eos_sdk.h>` を置くと構成が `message(FATAL_ERROR)` で止まり、戻すと構成が通った。統合ブランチを取り込んだ後のタスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`NorvesStoreDomain.lib`・`NorvesModule_Store.lib`・`Game.exe` を出力。エラーの行 0。`.harness/relay/G19-GR122-STORE-MODULE.verify/verify-1.txt`）。試験は作らない・回さない決まりなので ctest は回していない。
-- 人が見るときの見どころ: 画面に出る変更は無い。前の反復の記録のとおり、Game を起動するとログに `STORE_PREFLIGHT backend=null result=continue` と `STORE_MODULE init=ok backend=null achievements=0` が出て、起動の流れ（ランチャー → 各シーン）は変わらない。
-- Next: 前の反復の Next のとおり（頒布先が決まったら `IStoreService` の背後に `NorvesStoreDomain` の外のライブラリでバックエンドを 1 つ足し、`RunStorePreflight` に再起動の要求と初期化の結果をつなぐ）。
-- Notes: 検査の範囲は done-when (1) の (a)〜(d) に限る。Store の外のヘッダー、コンパイルオプション（`/I`・`/FI` など）、全体のフラグ、ジェネレータ式による迂回は見ない。
-- U10 include のパスを元の大文字と小文字のまま取り出し・探し・照合する(評価の差し戻し): 着地(直し 0 回)
-## G19-GR122-STORE-MODULE 差し戻しの直しと仕上げ（2026-12-14、run 20261214-094132 の反復 1）
-- Done: 評価の差し戻し（反復 1: 大文字と小文字を区別するファイルシステムで、ヘッダー経由の SDK の include を見逃す）を直した。`norves_store_check_domain_dependencies` は include のパスの取り出し・ヘッダーの探索・検査済みのパスの照合を元の大文字と小文字のまま行い、小文字にした写しは SDK の名前（steam・eos・galaxy）の判定と `#pragma comment(lib)` の判定にだけ使う。マクロで書いた include は大文字の識別子でも検出する。タスクの status を done にした。
-- 確かめ: 単位の作業ツリー（Linux）で、大文字を含む一時ヘッダー経由の `#include <EOS/eos_sdk.h>`・`#pragma comment(lib)`・大文字のマクロの include の 3 件で構成が `message(FATAL_ERROR)` で止まり、戻すと構成が通った。仕上げの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`NorvesStoreDomain.lib`・`NorvesModule_Store.lib`・`Game.exe` を出力。`.harness/relay/G19-GR122-STORE-MODULE.verify/verify-1.txt`）。試験は作らない・回さない決まりなので ctest は回していない。
-- 人が見るときの見どころ: 画面に出る変更は無い。Game を起動するとログに `STORE_PREFLIGHT backend=null result=continue` と `STORE_MODULE init=ok backend=null achievements=0` が出て、起動の流れ（ランチャー → 各シーン）は変わらない。撮影・計測の確かめは回さない決まり。
-- Next: 頒布先が決まって人が SDK を入れたら、`IStoreService` の背後に `NorvesStoreDomain` の外のライブラリでバックエンドを 1 つ足し、`RunStorePreflight` に再起動の要求と初期化の結果をつなぐ。
-- Notes: 検査の範囲は done-when (1) に限る（Store の外のヘッダー、コンパイルオプション、全体のフラグ、ジェネレータ式による迂回は見ない）。
-- U5 BootConfig に起動の前の確かめの口を足し、AppLauncher で初期化の前に呼ぶ(U1 の切り直し): 着地(直し 0 回)
-- U6 Store の中身(NorvesStoreDomain)と実績の対応表、何もしないバックエンド(U2 の切り直し): 着地(直し 0 回)
-- U3 Store のモジュール(NorvesModule_Store)・起動の前の確かめの方針・オーバーレイのポーズ: 着地(直し 1 回)
-- U4 Game へ Store のモジュールと起動の前の確かめを組み込み、タスクのビルドを通す: 着地(直し 0 回)
-## G19-GR122-STORE-MODULE 仕上げ（2026-12-13、run 20261213-045545 の反復 2）
-- Done: 頒布先に依らないストアの抽象を `Library/Modules/Store` に置いた。`IStoreService`（実績の解除・統計・統計の保存・オーバーレイの状態と開閉の通知・言語）、`StoreDomain`（同じ実績の 2 回目の解除を後ろへ渡さない・同じ Tick の `StoreStats` を 1 回にまとめる・未初期化は InvalidState）、何もしない `NullStoreBackend`、静的ライブラリ `NorvesStoreDomain`（Core にだけリンク）と `NorvesModule_Store`。`NorvesStoreDomain` がストアの SDK にリンク・include したら構成の時点で `message(FATAL_ERROR)` で止まる。実績の対応表 `Assets/Data/Store/achievements.json`（最初は空）を読み、重複の ID・空の名前を拒否してログに出す。`BootConfig::PreflightCheck` を足し、`AppLauncher::RunApplication` が `InitializePlatform` の後・`processor.Initialize` の前に呼ぶ（Fail は致命的エラーの窓を出して終了コード 1、ExitSuccess は 0、どちらも初期化へ進まない）。方針は純関数 `Store::DecidePreflight`。Game は `GameBoot.cpp` で確かめを結線し、`GameApplicationHandler.cpp` で Store のモジュールを登録する（`NORVES_GAME_STORE`）。オーバーレイが開いている間は `SimulationPauseState` に Dialog の理由を積み、閉じたら外す。
-- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が成功（`.harness/relay/G19-GR122-STORE-MODULE.verify/verify-1.txt`。`NorvesStoreDomain.lib`・`NorvesModule_Store.lib`・`Game.exe` を出力、エラー 0）。試験は作らない・回さない決まりなので ctest は回していない。
-- Next: 頒布先が決まって人がストアの SDK を入れたら、`IStoreService` の背後にバックエンドを 1 つ足し、`RunStorePreflight` に再起動の要求と初期化の結果をつなぐ。実績の中身は企画で決めて `achievements.json` に書く。
-- Notes: Null のバックエンドが副作用なしで成功すること、起動の前の確かめが Fail のとき初期化へ進まないことは、試験ではなくビルドとコードを読むことで確かめた。初期化の時点で既にオーバーレイが開いていても開いた通知は出さない（Null では起きない。実際のストアをつなぐときに見る）。Fail の経路は窓を出した後に `ShutdownPlatform` する。
-- U7 Store の SDK 依存の検査を「Core 以外は全部拒否」の形に直す(評価の差し戻し): 着地(直し 0 回)
-## G19-GR122-STORE-MODULE 差し戻しの直し（2026-12-13、run 20261213-045545 の反復 3）
-- Done: 評価の差し戻し（ストアの SDK への依存の検査がリンク先の名前を「拒否する名前の列」の正規表現で見ていて、列に無い名前、例えば `EOSSDK-Win64-Shipping` がすり抜ける）を直した。`Library/Modules/Store/CMakeLists.txt` の検査を関数 `norves_store_check_domain_dependencies` にまとめ、`cmake_language(DEFER DIRECTORY ${CMAKE_SOURCE_DIR} ...)` で構成の最後に回す（別のディレクトリから後で足したリンクも拾う）。`NorvesStoreDomain` の `LINK_LIBRARIES`・`INTERFACE_LINK_LIBRARIES` は各要素が `Core` と完全に一致しなければ止める。`LINK_OPTIONS`・`LINK_DIRECTORIES`（と `INTERFACE_` の側）は空でなければ止め、include ディレクトリは自分の `Public`・`Private` 以外を止める。ソースは SDK の include の正規表現に加えて `#pragma comment(lib` も止める。違反は全部並べて 1 回の `FATAL_ERROR` で出す。
-- 確かめ: 単位の作業ツリーで `Library/CMakeLists.txt` に一時的に `target_link_libraries(NorvesStoreDomain PRIVATE EOSSDK-Win64-Shipping)` と偽の include ディレクトリを足すと、構成が終了コード 1 で止まり、`LINK_LIBRARIES=EOSSDK-Win64-Shipping`・`INTERFACE_LINK_LIBRARIES=$<LINK_ONLY:EOSSDK-Win64-Shipping>`・`INCLUDE_DIRECTORIES=C:/FakeStoreSdk/include` が並んだ（戻した後は差分なし）。仕上げの `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（構成が新しい検査ごと回り直り、`NorvesStoreDomain.lib`・`NorvesModule_Store.lib`・`Game.exe` を出力。`.harness/relay/G19-GR122-STORE-MODULE.verify/verify-1.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まりなので ctest は回していない。
-- 人が見るときの見どころ: 画面とログの変化は無い（前の反復のとおり）。
-- Next: 前の反復と同じ。頒布先が決まって人がストアの SDK を入れたら、`IStoreService` の背後にバックエンドを 1 つ足し、`RunStorePreflight` に再起動の要求と初期化の結果をつなぐ。
-- Notes: 別のディレクトリから `NorvesStoreDomain` へ `target_link_libraries` すると、CMake が付ける目印（`::@(...)`・`::@`）も違反として並ぶ。別のディレクトリからのリンクそのものを止めたいので、そのままにした。
+## G15-GR119-WINDOW-EVENTS 差し戻しの直し（2026-11-29、run 20261129-111533・反復 1。上の U7・U8 はこの項目の単位）
+- Done: 評価の差し戻し 4 点を直した。(1) 1 回のメッセージ処理で `WM_CLOSE` が 2 件届いても 2 件目を失わない: 窓が要求を受信時刻（steady_clock のナノ秒）つきで列に積み、`IApplication::ConsumeCloseRequest` が全ての登録窓から受信の早い順に返し、`ProcessPlatformMessages` が同じフレームの要求を全部順に判定する。上限の起点は保留にした要求の受信時刻。(2) メイン以外の登録窓の × も同じ経路でハンドラに届く。(3) 偽のフォーカスの喪失・最小化を実際の状態と別に持ち、偽の期間の終わりは実際の状態に戻す（偽の最小化の間に実際にも最小化していれば `Minimized` は残る）。(4) 全体停止中・世界の音の停止中に要求された音は、停止の理由がすべて外れるまでバックエンドで開始しない（Null バックエンドの単発の SE が復帰前に回収されない）。UI の音と音楽はその場で始まる。（(1)・(2) の受信時刻の列と `ConsumeCloseRequest` は、後の「閉じる要求の経路の作り直し」の節で、窓ごとの回数とフレームごとの時刻に作り直した。）
+- 証拠: `.harness/runs/20261129-111533/verify-G15-GR119-WINDOW-EVENTS-U8.txt`（U7 を入れた先頭 659e9ad の上で `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0。`ApplicationProcessor.cpp`・`WindowsWindow.cpp`・`WindowsApplication.cpp` をコンパイルして `Game.exe` を生成）。2 通りの numstat は 11 ファイルすべてで一致。verify の ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、鳴っている音があるときに Alt+Tab で離れて戻ると音が止まってから鳴り直し、離れている間に要求された単発の音は戻ったときに鳴る。× を続けて 2 回押しても 1 回目で終わる（Game の handler は AllowExit）。
+- Next: ランナーの評価者の反証（前回の指摘への対応差分 659e9ad・615e1ad）。
+- Notes: `Library/Core/Public/Application/IApplication.h`（paths の外。Application の同じ公開の型の並び）に、全ての登録窓の閉じる要求を集める純粋仮想の `ConsumeCloseRequest` を足した（実装は WindowsApplication だけ）。既知の限界: 背面で起動した直後、最初の配送の前に未フォーカスと最初のフォーカスの獲得が続けて届くと、配送の中で `FocusLost` が一度積まれてすぐ外れる（配送の後の状態は正しい）。前の反復の単位の作業ツリーが別のタスクに使い回されたので、レビュー済みの差分を当て直した（適用後の中身のハッシュが元と一致）。（`ConsumeCloseRequest` は後の節で `ConsumeCloseRequests` に作り直した。）
+- U9 偽のフォーカスの喪失で獲得を挟まず、閉じる要求を公開の口で全ての窓から失わずに集める: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 差し戻しの直し（2026-11-29、run 20261129-145219・反復 1。上の U9 はこの項目の単位）
+- Done: 評価の差し戻し 3 点を直した。(1) 実際にフォーカスを失っている間に `--simulate-focus-loss-at-frame` の偽の喪失が来ても、獲得の通知を挟まず実効の状態（実際のフォーカス && !偽の喪失）だけを送るので、`FocusLost` の理由が一度も外れず、止めている音が開始されない。偽の復帰・最小化・復元も同じ実効の状態の形にそろえた（前回の既知の限界「背面での起動時に偽の喪失が先に獲得を入れる」もこれで無くなった）。(2) `WindowsApplication::ConsumeCloseRequest` は具象型で絞らず、登録された全ての `IWindow` から公開の `ConsumeCloseRequest` で要求を出し切ってアプリ側の受信時刻の昇順の列へ移し、先頭から返す（独自の `IWindow` の × もハンドラに届く。列を伸ばせないときも取り出した要求を失わない）。(3) `WindowsWindow` の閉じる要求の列を 8 件固定から伸びる列（構築時に 8 件分を予約）にし、1 回のメッセージ処理で 9 件以上届いても期限内の再要求を捨てない（伸ばせないときは最後の要素を最新の受信時刻で上書きする）。（(2)・(3) の受信時刻の列と確保の失敗の扱いは、後の「閉じる要求の経路の作り直し」の節で作り直した。）
+- 証拠: `.harness/runs/20261129-145219/verify-G15-GR119-WINDOW-EVENTS-U9.txt`（`cmake --build build --config Debug --target Game -- /m:1`。1 回目は実行枠の古いビルドの GLOB が今の木に無い `AIPerceptionSmokeRoutine.cpp` を指して EXIT=1、CMake の再生成の後の 2 回目が EXIT=0・エラー 0 で `Core.lib`・`Game.exe` まで生成。`ApplicationProcessor.cpp`・`WindowsWindow.cpp`・`WindowsApplication.cpp` は 1 回目でエラーなくコンパイル済み）。2 通りの numstat は 5 ファイルすべてで一致。verify の ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、Alt+Tab で離れている間は音が止まったままで、戻ると鳴り直す。× を続けて 2 回押しても 1 回目で終わる（Game の handler は AllowExit）。
+- Next: ランナーの評価者の反証（前回の指摘への対応差分 f8a4e8d）。
+- Notes: 1 回目のビルドの失敗は実行枠のビルドのフォルダに残っていた古いプロジェクトの参照で、この項目の変更とは関係ない（再生成で消えた）。
+
+## G15-GR119-WINDOW-EVENTS 再検証の失敗の確かめ（2026-11-29、run 20261129-145219・反復 2）
+- Done: 反復 1 の後のランナーの再検証（`cmake --build build --config Debug --target Game -- /m:1`）は、`Core` の並列コンパイル中に `error C1060`（コンパイラのヒープ切れ）で EXIT=1 だった。落ちた翻訳単位は `World.cpp`（この項目で触っていない。再ビルドで再コンパイルされたのはこの 1 本だけで、`ApplicationProcessor.cpp`・`WindowsWindow.cpp`・`WindowsApplication.cpp` の .obj は再検証の中でエラーなく生成済み）。ほかの実行枠のコンパイルと重なった空きメモリの不足で、コードの変更は要らない。
+- 証拠: `.harness/runs/20261129-145219/aux-G15-GR119-WINDOW-EVENTS-rebuild-after-C1060.txt`（同じ実行枠で同じコマンドを回し直し EXIT=0・エラー 0・コンパイラの警告 0。`Core.lib`・`NorvesAudioDomain.lib`・`NorvesModule_Audio.lib`・`Game.exe` まで生成）。verify の ctest の行は試験を回さない決まりで回していない（Test のフォルダは既に無く、`IApplication`・`IWindow` を継承する試験の偽物も無い）。
+- Next: ランナーの評価者の反証（前回の指摘への対応差分 f8a4e8d）。
+- Notes: なし。
+- U10 偽のフォーカスの喪失中は窓の入口で OS の入力を止め、閉じる要求の時刻を確保の失敗でも期限判定に要る分だけ残す: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 差し戻しの直し（2026-11-29、run 20261129-145219・反復 3。上の U10 はこの項目の単位）
+- Done: 評価の差し戻し 2 点を直した。(1) `--simulate-focus-loss-at-frame` の偽の喪失の間は、実際の窓にフォーカスがあっても OS の入力（キー・文字・マウスのボタン・移動・ホイール・raw mouse）を窓の入口で入力系へ渡さない: `IWindow::SetInputSuppressed()`（既定は何もしない）を足し、`WindowsWindow` は抑止中の入力の分岐と WM_CHAR を作る前の判定（`ShouldTranslateKeyMessage`）を止める。抑止の切り替えではキーの repeat と raw mouse の履歴を消し、抑止の前から押し続けたキーの repeat だけで操作を再開させない。`ApplicationProcessor` は偽の喪失の開始・終了と窓の接続を切るときに切り替える。(2) 閉じる要求の期限判定がメモリの確保の失敗で誤らない: `WindowsWindow` は WM_CLOSE の列を伸ばせないとき、先頭（前の保留との間隔に使う）・新しい時刻・最も短い隣の間隔の両端を残して途中の 1 件を外し、空いた枠へ入れる（期限の判定は隣どうしの間隔のどれかが上限の内かで決まるので、判定は変わらない）。`WindowsApplication` は集約の列をやめ、登録時に窓ごとの先頭 1 件の枠を用意して、回収では確保せずに各窓の先頭の最小（同じ時刻なら登録の早い窓）を返す。
+- 証拠: `.harness/runs/20261129-145219/verify-G15-GR119-WINDOW-EVENTS-U10.txt`（`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0・コンパイラの警告 0 で、`ApplicationProcessor.cpp`・`WindowsWindow.cpp`・`WindowsApplication.cpp` をコンパイルして `Game.exe` を生成）。2 通りの numstat は 6 ファイルすべてで一致。verify の ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、`--simulate-focus-loss-at-frame=<n>` で起動すると、n フレームから 60 フレームの間はキー・マウスを押してもカメラや操作が動かず、戻った後は押し直すと動く。× を続けて押したときの動きは前のまま（Game の handler は AllowExit なので 1 回目で終わる）。
+- Next: ランナーの評価者の反証（前回の指摘への対応差分 d299fcf）。
+- Notes: 既知の限界: 窓のカーソルの適用（固定・非表示）の判定は実際のフォーカスのままで、抑止では変えていない。（閉じる要求の時刻の扱いは下の節で作り直した。）
+- U11 閉じる要求を窓ごとの回数だけにし、時刻はメッセージを回したフレームで 1 回だけ測る: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 閉じる要求の経路の作り直し（2026-11-29、run 20261129-204505・反復 1。上の U11 はこの項目の単位）
+- Done: 閉じる要求の経路を、メモリを確保しない形に作り直した。`IWindow`・`IApplication` の口を `uint32_t ConsumeCloseRequests() noexcept`（前回の取り出しから届いた回数を返して 0 に戻す。`IWindow` の既定は 0）にした。`WindowsWindow` は `WM_CLOSE` で `DestroyWindow` せずに回数を 1 足して（`UINT32_MAX` で飽和）0 を返し、`WM_NCDESTROY` の後片付けで 0 に戻す。`WindowsApplication` は登録された窓の回数を足し合わせるだけにした（窓ごとの先頭の枠と、登録時のその巻き戻しを消した）。`ApplicationProcessor::ProcessPlatformMessages` は `PumpMessages` の後に回数を 1 回取り、steady_clock の時刻を 1 回だけ測って、回数の分だけ同じ時刻で `HandleCloseRequest` を呼ぶ。判定は前のまま（保留中で前の保留から `CloseRequestForceExitSeconds` の内なら確認を待たずに `RequestExit(0)`、それ以外は handler に聞き、AllowExit なら `RequestExit(0)`、Defer なら保留の時刻を記録してループを続ける）。偽の閉じる要求は、実の要求を配り終えた後に同じ時刻で配る。受信時刻の列・間引き・配送の列・確保の失敗の分岐（try/catch）は無くなった。(1) の最小化と (3)〜(5) は変えていない。
+- 証拠: `.harness/runs/20261129-204505/verify-G15-GR119-WINDOW-EVENTS-U11.txt`（`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0 で `Core.lib` と `Game.exe` まで生成。警告は変えていないファイルの既存のものと shaderc の LNK4099 だけ。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 7 ファイルで一致。旧い `ConsumeCloseRequest`・`CloseRequestHead`・`m_CloseRequestTimes`・`RecordCloseRequest`・`hasUnbufferedRequest` の残りは 0 件）。ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、窓の × で終わる（既定の handler は AllowExit）。`--simulate-close-request-at-frame=<n>` で起動すると n フレームで閉じる要求が入り、同じく終わる。
+- Next: ランナーの評価者の反証（IWindow・IApplication の Public API が変わったので危険地帯）。
+- Notes: 既知の限界: 閉じる要求の時刻は要求ごとには測らず、メッセージを回した後にフレームごとに 1 回測った値でまとめて扱う。WM_CLOSE はスレッドがメッセージを回して DefWindowProc が SC_CLOSE を処理したときにしか届かないので、1 回の回しの中の要求どうしの差は ms の単位で、上限（既定 10 秒）よりずっと短い。そのため同じフレームに 2 件届いて 1 件目が Defer なら、2 件目は上限の内として確認を待たずに終える。回数は `WM_CLOSE` を受けた窓の後片付け（`WM_NCDESTROY`）で 0 に戻すので、登録を外す前に破棄した窓の取り出していない要求は捨てる。
+- U12 Game の起動シーンの判定で未定義の option を使うログ 2 行を直し、Debug の Game のビルドを通す: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 完了条件の写しと仕上げ（2026-12-13、run 20261213-020957・反復 1。上の U12 はこの項目の単位）
+- Done: 作業ブランチの `TASKS.md` の本項目の done-when・verify・paths を、統合ブランチの文面（判断役の書き換えの後）にそろえた。今のコードを新しい (1)〜(5) と照らし合わせ、ずれが無いことを確かめた（`ConsumeCloseRequests()` は引数なしで回数を返して 0 に戻す。時刻は `PumpMessages` の後にフレームで 1 回だけ取り、上限の内かどうかはそのフレームの時刻と保留を記録したフレームの時刻の差で決める。上限 0 以下は 0 に丸めて、保留中の次の要求で時間に関わらず `RequestExit(0)`。閉じる要求の経路にメモリの確保と try/catch は無い）。前の節の古い記述（`ConsumeCloseRequest`・受信時刻の列・確保の失敗の扱い・試験 (6)）には、後の節で作り直したことを書き添えた。仕上げのビルドで、分岐元（df615a0d4）から `GameApplicationHandler::ResolveStartupScene` の `--ai-nav-smoke` の分岐のログ 2 行が未定義の `option` を参照し、Debug の Game が C2065 で落ちていたので、引数を `"--ai-nav-smoke"` に直した（統合ブランチでは後の変更でこの分岐が書き直されて直っている）。
+- 証拠: `.harness/relay/G15-GR119-WINDOW-EVENTS.verify/verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0・エラー 0 で `Core.lib`・`NorvesModule_Audio.lib`・`Game.exe` まで生成。警告は shaderc の LNK4099 と変えていないファイルの既存のものだけ）。U12 を当てる前の同じコマンドは `GameApplicationHandler.cpp` の C2065 が 2 件で落ちた。2 通りの numstat は `TASKS.md`・`PROGRESS.md`・`GameApplicationHandler.cpp` で一致。verify の ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、Alt+Tab・最小化でゲームの時間と音が止まり、戻ると動き出す。× ボタンではすぐ終わる（Game の handler は既定の AllowExit）。
+- Next: ランナーの評価者の反証（IWindow・IApplication・IApplicationHandler の Public API）。統合ブランチの取り込み直しはタスクボードに任せる（`ApplicationProcessor.cpp`・`IApplicationHandler.h`・`AudioDomain.cpp`・`PROGRESS.md` に加えて `GameApplicationHandler.cpp` の 2 行も衝突する。後者は統合ブランチ側の書き直しを採ればよい）。
+- Notes: 既知の限界は前の節のとおり（閉じる要求の時刻はフレームごとに 1 回測った値でまとめて扱い、要求ごとの受信の間隔は測らず保証もしない）。上限 0 以下のときは、保留中の次の要求で時間に関わらず確認を待たずに終える。
+- U13 閉じる要求の配送からログを外し、配り終えた後に応答ごとの回数を 1 行だけ出す: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 閉じる要求のログの移しと仕上げ（2026-12-14、run 20261214-044746・反復 1。上の U13 はこの項目の単位）
+- Done: 閉じる要求のログは、配り終えた後に 1 フレーム 1 行で出す。`HandleCloseRequest` からログを外し、応答の種類（`ECloseRequestOutcome` の Forced・Allowed・Deferred・Ignored）を返す形にした。`ProcessPlatformMessages` は実と偽の要求の応答をローカルの整数で数え、最後の return の直前に、回数が 1 以上のときだけ `WINDOW_CLOSE_REQUEST forced=… allowed=… deferred=… ignored=… simulated=…` を 1 行出す。偽の閉じる要求では `ConsumeSimulatedWindowEvent` の `WINDOW_EVENT` のログを出さない（フォーカスの喪失・復帰・最小化・復元の偽の出来事のログは今のまま）。閉じる要求の経路（`WM_CLOSE` での加算・`ConsumeCloseRequests`・配送のループ・`HandleCloseRequest`・偽の要求）に `LOG_`・`String`・コンテナの操作が無いことを grep で確かめた。あわせて統合ブランチ `feature/scene-launcher` を取り込んだ（この PC の clang-cl のビルドに要る `MatrixUtils.h` などの直しが統合ブランチにしか無く、作業ブランチのままでは触っていない Math のヘッダで落ちるため）。衝突は双方の追加を両方残して解き、`WindowsWindow::ShouldTranslateKeyMessage` は統合ブランチの左右の修飾キーの判定に、偽のフォーカスの喪失の抑止（`AcceptsInput()`）を合わせた。`Game/GameApplicationHandler.cpp` は統合ブランチの版をそのまま採った（U12 の 2 行の直しは統合ブランチ側で別の形で済んでいる）。
+- 証拠: `.harness/relay/G15-GR119-WINDOW-EVENTS.verify/verify-1.txt`（取り込みの後の先頭で `cmake --build build --config Debug --target Game -- /m:1` が exit=0・エラー 0 で、`ApplicationProcessor.cpp`・`WindowsWindow.cpp`・`AudioDomain.cpp`・`SoundSystem.cpp`・`AudioServiceModule.cpp` をコンパイルし `Game.exe` までリンク）。取り込みの後の差分は、統合ブランチと比べてこの項目の 18 ファイルだけで、`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 試験: 試験は作らず回していない（人の決まり）。撮影・計測・アプリの起動の確かめは回さない決まり。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、窓の × で終わり、ログに `WINDOW_CLOSE_REQUEST` が 1 行だけ出る。`--simulate-close-request-at-frame=<n>` では n フレームで同じ 1 行（`simulated=1`）が出る。Alt+Tab・最小化でゲームの時間と音が止まり、戻ると動き出す。
+- Next: ランナーの評価者の反証（IWindow・IApplication・IApplicationHandler の Public API）。×・Alt+Tab・最小化の振る舞いは G15-GR119-FLOW-CHECK で人が触って確かめる。
+- Notes: 窓を閉じようとしたときのログは、要求 1 件ごとの行から、そのフレームの要求を配り終えた後の 1 行に変わった。既知の限界は前の節のとおり（閉じる要求の時刻はフレームごとに 1 回測った値でまとめて扱い、要求ごとの受信の間隔は測らず保証もしない。上限 0 以下では保留中の次の要求で時間に関わらず終える）。この実行枠では FreeType のサブモジュールが未取得だったので、共有の控えから取得してからビルドした。
+
+- U16 U2 の差分を当て直す: 着地(直し 0 回)
+- U15 U1 の差分を当て直し、キャッシュの排他をリロードと集合作りに広げる: 着地(直し 0 回)
+- U3 View と PostProcessStack がパスの初期化をシェーダーの持ち主の範囲で包む: 着地(直し 0 回)
+- U4 RenderingCoordinator がリロードの要求を FramePacket で受け、フレームの境界でアイドルを待って再コンパイルとパスへの通知とログを行う: 着地(直し 0 回)
+- U6 GBufferPass のシェーダーのリロード: 着地(直し 0 回)
+- U5 RenderingCoordinator がシェーダーのディレクトリを FileChangeWatcher で監視する: 着地(直し 0 回)
+- U7 VisibilityRasterPass のシェーダーのリロード: 着地(直し 0 回)
+- U8 VisibilityResolvePass のシェーダーのリロード: 着地(直し 0 回)
+- U17 U9・U10・U11 の差分を当て直す: 着地(直し 0 回)
+- U12 Game の入力 ReloadShaders(F9)と、開発ビルドでのシェーダーの監視の有効化: 着地(直し 0 回)
+- U13 EngineStatsImGuiView にシェーダーの再読み込みのボタンと結果の表示を足す: 着地(直し 0 回)
+- U14 RenderingFlow.md にシェーダーのリロードの決まりを書き、タスクの確かめを回す: 着地(直し 0 回)
+## G18-GR101-SHADER-PASSES（2026-12-13、run 20261213-184005 の反復 1）
+- Done: 実行中にシェーダーを直すと、主な描画のパスが新しいシェーダーで描くようにした。`ShaderManager` は再コンパイルの結果（差し替え・変化なし・失敗とエラー文）を返し、失敗したシェーダーは前のものを残す。SPIR-V が前と同じなら差し替えない。`IViewPass` に `SupportsShaderReload()`・`OnShadersReloaded(const ShaderReloadSet&)` を足し、`GBufferPass`・`VisibilityRasterPass`・`VisibilityResolvePass`・`LightingPass`・`SkyAtmospherePass`・`VolumetricsPass`・`ToneMappingPass`・`BloomPass` が該当するシェーダーとパイプラインを手放し、`LoadShader` から取り直して作り直す。`RenderingCoordinator` は要求を `FramePacket` で受け、RenderThread のフレームの境界で `WaitIdle` の後に再コンパイルとパスへの通知を行い、`SHADER_RELOAD generation=<n> changed=<k> rebuilt=<m> failed=<f>`・`SHADER_RELOAD_FAILED`・`SHADER_RELOAD_RESTART_REQUIRED pass=<名前>` をログに出す。きっかけは Debug の文脈のアクション `ReloadShaders`（F9）、ImGui の「Engine Statistics」の「シェーダー」の欄のボタン、シェーダーのディレクトリの監視（開発ビルドだけ）。新しいパスが守る決まりを `Docs/Architecture/RenderingFlow.md` の「シェーダーの再読み込み」に書いた。
+- 確かめ: タスクの verify から試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク（`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。ctest の行と `ShaderHotReloadVulkanTest`・`Docs/Testing.md` の 3 点は、試験を作らない・回さない決まりにより作っていない・回していない。
+- 人が見るときの見どころ: 開発ビルドの Game で、どのシーンでもよい（Rendering3DTest が分かりやすい）。`tonemapping.frag` や `lighting.frag` の定数を書き換えて保存するか F9 を押すと、再起動せずに画面が変わる。わざと壊して保存すると、画面は前のまま描き続け、「Engine Statistics」の「シェーダー」の欄にファイル名とエラー文が出る。リロードしないかぎり見た目は今と同じ。撮影・計測の確かめは回さない決まり。
+- Notes: 対応していないパス（`DDGIProbePass` の `DDGI/*.comp`、`AtmosphereProbePass`、`volumetrics_probe.frag` を読むフォグのプローブなど）のシェーダーが差し替わると、`SHADER_RELOAD_RESTART_REQUIRED` を出して再起動まで前のシェーダーで描く。`sky_atmosphere.frag` は空のパスが読むがパイプラインには使っていない。U9〜U11 は前の実行枠の作業ツリーを道具が取り込めなかったため、読み終えた差分を U17 でそのまま当て直した。`Game/GameApplicationHandler.h:186` のコメントは道具を 3 つと書いたまま（範囲外のため触っていない）。
+- U18 可視バッファの 2 パスの作り直しを、通知の中からフレームの組み立て(Compile の前)へ遅らせる: 着地(直し 0 回)
+- U19 シェーダーの持ち主の名前の記録の漏れと、英語のエラー文を直す: 着地(直し 0 回)
+- U20 RenderingFlow.md のシェーダーの再読み込みの節を今のコードに合わせ、タスクの確かめを回す: 着地(直し 0 回)
+## G18-GR101-SHADER-PASSES 差し戻しの修正（2026-12-13、run 20261213-234008 の反復 1）
+- Done: 評価の差し戻し 3 点を直した。(1) `VisibilityRasterPass`・`VisibilityResolvePass` は通知の中ではシェーダーとパイプラインを手放して印を立てるだけにし、`IViewPass` に足した既定で何もしない `PrepareReloadedShaders(ViewRenderContext&)` で、`View` が開発ビルドで有効なパスにだけグラフの Compile の前に取り直して作り直す（無効なパスでは作り直さない）。(2) シェーダーの持ち主の名前の漏れを直した: `LightingPass` が並列の記録の準備で呼ぶ `DDGIProbePass` の読み込み、ImGui のオーバーレイのパスと描画の拡張の `Initialize` を、それぞれの名前の範囲で包む。これで `DDGI/*.comp` や `mesh2d.frag` が差し替わると `SHADER_RELOAD_RESTART_REQUIRED pass=DDGIProbePass` などの正しい名前が出る。(3) 触ったブロックの英語のエラー文を日本語にした。`Docs/Architecture/RenderingFlow.md` の「シェーダーの再読み込み」の節を今の動きに合わせた。
+- 確かめ: 試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク（`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。ctest の行は試験を回さない決まりにより回していない。
+- 人が見るときの見どころ: 前の節と同じ。加えて、開発ビルドの Game で `visbuffer.frag` か `visbuffer_resolve.comp` を書き換えて保存すると、次のフレームから可視バッファの経路の絵が変わる。`DDGI/ProbeRadiance.comp` を書き換えるとログに `SHADER_RELOAD_RESTART_REQUIRED pass=DDGIProbePass` が出て、「Engine Statistics」の「シェーダー」の欄に未対応のパスとして出る。撮影・計測の確かめは回さない決まり。
+- Notes: `DDGIProbePass` のシェーダーは自動では作り直さず、再起動を促す（段階の導入）。
+- U16 U2 の差分を当て直す: 着地(直し 0 回)
+- U15 U1 の差分を当て直し、キャッシュの排他をリロードと集合作りに広げる: 着地(直し 0 回)
+- U3 View と PostProcessStack がパスの初期化をシェーダーの持ち主の範囲で包む: 着地(直し 0 回)
+- U4 RenderingCoordinator がリロードの要求を FramePacket で受け、フレームの境界でアイドルを待って再コンパイルとパスへの通知とログを行う: 着地(直し 0 回)
+- U6 GBufferPass のシェーダーのリロード: 着地(直し 0 回)
+- U5 RenderingCoordinator がシェーダーのディレクトリを FileChangeWatcher で監視する: 着地(直し 0 回)
+- U7 VisibilityRasterPass のシェーダーのリロード: 着地(直し 0 回)
+- U8 VisibilityResolvePass のシェーダーのリロード: 着地(直し 0 回)
+- U17 U9・U10・U11 の差分を当て直す: 着地(直し 0 回)
+- U12 Game の入力 ReloadShaders(F9)と、開発ビルドでのシェーダーの監視の有効化: 着地(直し 0 回)
+- U13 EngineStatsImGuiView にシェーダーの再読み込みのボタンと結果の表示を足す: 着地(直し 0 回)
+- U14 RenderingFlow.md にシェーダーのリロードの決まりを書き、タスクの確かめを回す: 着地(直し 0 回)
+## G18-GR101-SHADER-PASSES（2026-12-13、run 20261213-184005 の反復 1）
+- Done: 実行中にシェーダーを直すと、主な描画のパスが新しいシェーダーで描くようにした。`ShaderManager` は再コンパイルの結果（差し替え・変化なし・失敗とエラー文）を返し、失敗したシェーダーは前のものを残す。SPIR-V が前と同じなら差し替えない。`IViewPass` に `SupportsShaderReload()`・`OnShadersReloaded(const ShaderReloadSet&)` を足し、`GBufferPass`・`VisibilityRasterPass`・`VisibilityResolvePass`・`LightingPass`・`SkyAtmospherePass`・`VolumetricsPass`・`ToneMappingPass`・`BloomPass` が該当するシェーダーとパイプラインを手放し、`LoadShader` から取り直して作り直す。`RenderingCoordinator` は要求を `FramePacket` で受け、RenderThread のフレームの境界で `WaitIdle` の後に再コンパイルとパスへの通知を行い、`SHADER_RELOAD generation=<n> changed=<k> rebuilt=<m> failed=<f>`・`SHADER_RELOAD_FAILED`・`SHADER_RELOAD_RESTART_REQUIRED pass=<名前>` をログに出す。きっかけは Debug の文脈のアクション `ReloadShaders`（F9）、ImGui の「Engine Statistics」の「シェーダー」の欄のボタン、シェーダーのディレクトリの監視（開発ビルドだけ）。新しいパスが守る決まりを `Docs/Architecture/RenderingFlow.md` の「シェーダーの再読み込み」に書いた。
+- 確かめ: タスクの verify から試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク（`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。ctest の行と `ShaderHotReloadVulkanTest`・`Docs/Testing.md` の 3 点は、試験を作らない・回さない決まりにより作っていない・回していない。
+- 人が見るときの見どころ: 開発ビルドの Game で、どのシーンでもよい（Rendering3DTest が分かりやすい）。`tonemapping.frag` や `lighting.frag` の定数を書き換えて保存するか F9 を押すと、再起動せずに画面が変わる。わざと壊して保存すると、画面は前のまま描き続け、「Engine Statistics」の「シェーダー」の欄にファイル名とエラー文が出る。リロードしないかぎり見た目は今と同じ。撮影・計測の確かめは回さない決まり。
+- Notes: 対応していないパス（`DDGIProbePass` の `DDGI/*.comp`、`AtmosphereProbePass`、`volumetrics_probe.frag` を読むフォグのプローブなど）のシェーダーが差し替わると、`SHADER_RELOAD_RESTART_REQUIRED` を出して再起動まで前のシェーダーで描く。`sky_atmosphere.frag` は空のパスが読むがパイプラインには使っていない。U9〜U11 は前の実行枠の作業ツリーを道具が取り込めなかったため、読み終えた差分を U17 でそのまま当て直した。`Game/GameApplicationHandler.h:186` のコメントは道具を 3 つと書いたまま（範囲外のため触っていない）。
+- U18 可視バッファの 2 パスの作り直しを、通知の中からフレームの組み立て(Compile の前)へ遅らせる: 着地(直し 0 回)
+- U19 シェーダーの持ち主の名前の記録の漏れと、英語のエラー文を直す: 着地(直し 0 回)
+- U20 RenderingFlow.md のシェーダーの再読み込みの節を今のコードに合わせ、タスクの確かめを回す: 着地(直し 0 回)
+## G18-GR101-SHADER-PASSES 差し戻しの修正（2026-12-13、run 20261213-234008 の反復 1）
+- Done: 評価の差し戻し 3 点を直した。(1) `VisibilityRasterPass`・`VisibilityResolvePass` は通知の中ではシェーダーとパイプラインを手放して印を立てるだけにし、`IViewPass` に足した既定で何もしない `PrepareReloadedShaders(ViewRenderContext&)` で、`View` が開発ビルドで有効なパスにだけグラフの Compile の前に取り直して作り直す（無効なパスでは作り直さない）。(2) シェーダーの持ち主の名前の漏れを直した: `LightingPass` が並列の記録の準備で呼ぶ `DDGIProbePass` の読み込み、ImGui のオーバーレイのパスと描画の拡張の `Initialize` を、それぞれの名前の範囲で包む。これで `DDGI/*.comp` や `mesh2d.frag` が差し替わると `SHADER_RELOAD_RESTART_REQUIRED pass=DDGIProbePass` などの正しい名前が出る。(3) 触ったブロックの英語のエラー文を日本語にした。`Docs/Architecture/RenderingFlow.md` の「シェーダーの再読み込み」の節を今の動きに合わせた。
+- 確かめ: 試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク（`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。ctest の行は試験を回さない決まりにより回していない。
+- 人が見るときの見どころ: 前の節と同じ。加えて、開発ビルドの Game で `visbuffer.frag` か `visbuffer_resolve.comp` を書き換えて保存すると、次のフレームから可視バッファの経路の絵が変わる。`DDGI/ProbeRadiance.comp` を書き換えるとログに `SHADER_RELOAD_RESTART_REQUIRED pass=DDGIProbePass` が出て、「Engine Statistics」の「シェーダー」の欄に未対応のパスとして出る。撮影・計測の確かめは回さない決まり。
+- Notes: `DDGIProbePass` のシェーダーは自動では作り直さず、再起動を促す（段階の導入）。
+## G18-GR101-SHADER-PASSES（2026-12-14、run 20261213-235851 の反復 1: 統合ブランチの取り込み）
+- Done: 統合ブランチ `feature/scene-launcher`（シェーダーのディスクキャッシュとバンドル読み込み）を取り込み、`ShaderManager.{h,cpp}` の衝突を解いた。キャッシュの鍵は統合側の「ファイル名・ステージ・エントリーポイント」を採り、こちらのロック（`m_CacheMutex`）・読み込んだパスの記録・中身が同じかの判定・失敗時のエラー文を、統合側の `LoadFromSource` の上に載せ直した（`LoadFromSource` にエラー文の受け取り口を足した）。`BuildReloadSetForShaders`・`GetShaderOwners` はファイル名で全項目を照合し、`ReloadShadersDetailed` の一覧と件数は同じファイルを 1 件に数える。開発用の読み込みの記録（`m_RecordedShaders`）も同じロックで守る。
+- 確かめ: `cmake --build build --config Debug --target Game -- -m:1` が exit=0（Game.exe までリンク、エラー・警告なし。`.harness/runs/20261213-235851/merge-build-game.txt`）。試験は回さない決まり。
+- 人が見るときの見どころ: 見た目は変わらない見込み。Game の Debug 起動中に F9 か ImGui のボタンでリロードすると、ログに `SHADER_RELOAD generation=... changed=... rebuilt=... failed=...` が 1 行出ること。
+- U21 GBufferPass が独自材質のシェーダー名を正規化してからリロードの対象と照合する: 着地(直し 0 回)
+- U22 リロードの失敗を同じファイルで 1 件にまとめるとき、異なるエラー文を連結して残す: 着地(直し 0 回)
+- U23 シェーダーの再読み込みの既定キーを F9 から F11 に移す: 着地(直し 0 回)
+- U25 U24 の差分を当て直し、タスクの確かめを回す: 着地(直し 0 回)
+## G18-GR101-SHADER-PASSES（2026-12-14、run 20261214-044010 の反復 1: 評価の差し戻し 4 件の修正と仕上げ）
+- Done: 評価者の差し戻し 4 件を直した。(1) `GBufferPass` は独自材質の 3 つのシェーダー名を `NormalizeShaderFileName` に通してからリロードの対象と照合する（`Custom\surface.frag` の形で登録しても作り直す）。(2) 同じファイルを別のステージで読み込んで再コンパイルがそれぞれ失敗したとき、失敗の件数はファイル単位のまま、異なるエラー文を改行で連結して ImGui まで届ける。(3) `ReloadShaders` の既定キーを衝突形状の確認と重なる F9 から F11 に移し、ImGui のボタンの表示と `RenderingFlow.md` を合わせた。(4) シェーダーの持ち主の記録（`t_ShaderLoadOwner`・`RecordShaderOwner`・`CachedShader::Owners`・`GetShaderOwners`）と `ShaderLoadOwnerScope` の働きを `NORVES_BUILD_DEVELOPMENT` の中だけにし、`View.cpp` の 2 か所・`PostProcessStack.cpp`・`GBufferPass::PrepareProgramOverlay` の呼び所を開発ビルドの塊で包んだ。Release の `ShaderLoadOwnerScope` は何もしない。
+- 確かめ: タスクの verify のビルドの行（試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1`）が 9ac238e63 で exit=0（Game.exe までリンク、エラー 0。`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。(4) の作業ツリーで、Release の `ShaderManager.cpp`・`View.cpp`・`PostProcessStack.cpp`・`GBufferPass.cpp` のオブジェクトのコンパイルが exit=0。ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: リロードしないかぎり見た目は変わらない見込み。Game の Debug 起動中に F11 か ImGui の「Engine Statistics」の「シェーダー」欄のボタンでリロードすると、ログに `SHADER_RELOAD generation=... changed=... rebuilt=... failed=...` が 1 行出ること。F9 は衝突形状の確認だけが動くこと。
+- Next: なし（この項目は完了）。`ShaderHotReloadVulkanTest` は試験を作らない決まりで作っていない。
+- Notes: U24 は前の作業枠（NorvesLib-4-u1）で返り、道具が取り込めなかったので、読み終えた差分をそのまま U25 で当て直した。
+
+- G18-GR101-SHADER-PASSES 要起票: `Game/Debug/EngineStatsImGuiView.cpp:234–244` で、ファイル変更による再読み込みの処理中に ImGui のボタンを押し、先の要求の結果だけが届いた時点で表示を更新すると、ボタンからの要求が完了する前に「再読み込みを待っています」が消えます。
