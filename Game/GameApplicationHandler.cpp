@@ -96,6 +96,9 @@
 #include "Cinematic/CameraDirector.h"
 #include "Cinematic/CutsceneGameMode.h"
 #include "Cinematic/ICinematicModule.h"
+#include "Cinematic/PostProcessLayers.h"
+#include "Cinematic/PostProcessLocationGameMode.h"
+#include "Cinematic/PostProcessWeatherMap.h"
 
 // モジュールシステム第2段 B-i: --imgui ゲートで ImGui モジュールを登録する。
 // 別 static lib(NorvesModule_ImGui)の自由関数を明示参照し、Core 在駐の ModuleRegistry
@@ -181,6 +184,7 @@ namespace Game
         uint32_t s_Rendering3DTestInstancedMeshCount = 0;
         bool s_bRendering3DTestLayerCompositeSmoke = false;
         bool s_bRendering3DTestPhysicsSmoke = false;
+        bool s_bPostProcessProfileArgument = false;
         bool s_bSkyOcclusion = false;
 #if NORVES_BUILD_DEVELOPMENT
         float s_SunShadowAutoDisableLux = -1.0f;
@@ -479,6 +483,10 @@ namespace Game
         constexpr const TCHAR* kCloudCoverOption = TEXT("--cloud-cover=");
         constexpr const TCHAR* kWindOption = TEXT("--wind=");
         constexpr const TCHAR* kEnvironmentPresetOption = TEXT("--environment-preset=");
+#if NORVES_BUILD_DEVELOPMENT
+        // 撮影用。指定時だけ基盤のレイヤーに Assets/PostProcess/<name>.ppprofile.json を置く。
+        constexpr const TCHAR* kPostProcessProfileOption = TEXT("--postprocess-profile=");
+#endif
         bool s_bHasRain = false;
         bool s_bHasWetness = false;
         bool s_bHasCloudCover = false;
@@ -1270,6 +1278,7 @@ namespace Game
         s_Rendering3DTestInstancedMeshCount = 0;
         s_bRendering3DTestLayerCompositeSmoke = false;
         s_bRendering3DTestPhysicsSmoke = false;
+        s_bPostProcessProfileArgument = false;
         s_bSkyOcclusion = false;
 #if NORVES_BUILD_DEVELOPMENT
         s_SunShadowAutoDisableLux = -1.0f;
@@ -3827,14 +3836,38 @@ namespace Game
         }
 #endif
 
-        if (NorvesLib::Modules::Cinematic::RegisterCinematicModule(
-                NorvesLib::Core::Module::GetModuleRegistry()) == nullptr)
+        auto* cinematic = NorvesLib::Modules::Cinematic::RegisterCinematicModule(
+            NorvesLib::Core::Module::GetModuleRegistry());
+        if (cinematic == nullptr)
         {
             LOG_WARNING("CINEMATIC_MODULE register=failed");
         }
         else
         {
             LOG_INFO("CINEMATIC_MODULE register=ok");
+#if NORVES_BUILD_DEVELOPMENT
+            for (const auto& argument : args)
+            {
+                String value;
+                if (!TryStripPrefix(argument, kPostProcessProfileOption, value) && argument != TEXT("--postprocess-profile"))
+                {
+                    continue;
+                }
+                if (value.empty())
+                {
+                    LOG_ERROR("--postprocess-profile には = に続けてプロファイル名を指定してください");
+                    return false;
+                }
+                const AnsiString name(value.c_str());
+                if (!cinematic->GetPostProcessLayers().SetBaseProfile(name, 0.0f))
+                {
+                    LOG_ERROR("--postprocess-profile のプロファイル %s を読み込めません", name.c_str());
+                    return false;
+                }
+                s_bPostProcessProfileArgument = true;
+                LOG_INFO("POSTPROCESS_PROFILE base=%s", name.c_str());
+            }
+#endif
         }
 
         // 第2段 B-i: --imgui 不変条件ゲート。値を取らない bare フラグの厳密一致を走査し、
@@ -5554,6 +5587,18 @@ namespace Game
         {
             auto& director = cinematic->GetCameraDirector();
             director.SetFocusContext({&engine->GetWorld(), &engine->GetSceneQuery()});
+            // 環境の解決後、確定前に天候の入力を渡す。天候表の評価と遷移は Commit 内で同じ Unscaled の dt で進む。
+            auto& layers = cinematic->GetPostProcessLayers();
+            const auto& environment = engine->GetEnvironment();
+            if (environment.IsEnabled())
+            {
+                const auto inputs = NorvesLib::Modules::Cinematic::MakePostProcessWeatherInputs(environment.GetState());
+                layers.SetWeatherInputs(&inputs);
+            }
+            else
+            {
+                layers.SetWeatherInputs(nullptr);
+            }
             director.Commit(engine->GetTimeSystem().GetFrameTimes().Unscaled, engine->GetRenderWorld());
         }
     }
@@ -6224,6 +6269,8 @@ namespace Game
         using namespace Game::GameModes;
 
         auto stateMachine = MakeUnique<GameModeStateMachine>();
+        namespace Cinematic = NorvesLib::Modules::Cinematic;
+
         NorvesLib::Modules::Cinematic::CutsceneGameModeConfig cutsceneConfig;
         cutsceneConfig.CreateHost.Bind([bridge = &m_CutsceneBridge](GameModeContext& ctx)
         {
@@ -6254,10 +6301,19 @@ namespace Game
                 return bridge->ShouldSkip(elapsed);
             });
         }
-        // Push で下のモードの環境設定に触れないよう、レジストリに直接登録する。
-        if (!NorvesLib::Modules::Cinematic::RegisterCutsceneGameMode(stateMachine->Registry(), CutsceneMode, cutsceneConfig))
+        // 下のモードの環境設定を保つため、環境の包みは通さず、場所の基盤だけを共通の包みで置く。
+        auto cutsceneCreator = Cinematic::MakeCutsceneGameModeCreator(CutsceneMode, cutsceneConfig);
+        if (!cutsceneCreator)
         {
             LOG_ERROR("カットシーンのモードを登録できませんでした");
+        }
+        else
+        {
+            if (!s_bPostProcessProfileArgument)
+            {
+                cutsceneCreator = Cinematic::WrapGameModeCreatorWithPostProcessLocation(CutsceneMode, std::move(cutsceneCreator));
+            }
+            stateMachine->Registry().Register(CutsceneMode, std::move(cutsceneCreator));
         }
 
         const auto registerMode = [&stateMachine](GameModeId id, GameModeRegistry::Creator creator)
@@ -6273,6 +6329,12 @@ namespace Game
 #if defined(NORVES_GAME_AUDIO)
             creator = NorvesLib::Modules::Audio::WrapGameModeCreatorWithAudioOwner(id, std::move(creator));
 #endif
+            // 場所の基盤はモードに入るときに置き、離れるときに外す。
+            // 撮影用の起動引数で基盤を指定したときはモードを包まない。
+            if (!s_bPostProcessProfileArgument)
+            {
+                creator = Cinematic::WrapGameModeCreatorWithPostProcessLocation(id, std::move(creator));
+            }
             stateMachine->Registry().Register(id, std::move(creator));
         };
         const bool bUseCookedModel = m_bRendering3DTestUseCookedModel;

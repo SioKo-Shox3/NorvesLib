@@ -174,6 +174,44 @@ namespace NorvesLib::Core::Rendering
         return normalized;
     }
 
+    String MakeShaderFileNameRelativeToDirectory(const String& filename, const String& shaderDirectory)
+    {
+        if (shaderDirectory.empty() || !Platform::IsAbsolutePath(filename))
+        {
+            return NormalizeShaderFileName(filename);
+        }
+
+        // 比較用のパスだけを整理し、置き場の外なら元の経路を保つ。
+        String absoluteDirectory;
+        const bool bResolved = !Platform::IsAbsolutePath(shaderDirectory) &&
+            Platform::GetAbsolutePath(shaderDirectory, absoluteDirectory) == 0 && !absoluteDirectory.empty();
+        String directory = Platform::NormalizePathLexically(bResolved ? absoluteDirectory : shaderDirectory, '/');
+        if (directory.back() != '/')
+        {
+            directory += '/';
+        }
+
+        const String normalized = Platform::NormalizePathLexically(filename, '/');
+        if (normalized.size() <= directory.size() || normalized[directory.size()] == '/')
+        {
+            return NormalizeShaderFileName(filename);
+        }
+
+        // 置き場の比較では ASCII の大文字と小文字を区別しない。相対名は元の表記を保つ。
+        const auto lowerAscii = [](char c)
+        {
+            return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
+        };
+        for (size_t i = 0; i < directory.size(); ++i)
+        {
+            if (lowerAscii(normalized[i]) != lowerAscii(directory[i]))
+            {
+                return NormalizeShaderFileName(filename);
+            }
+        }
+        return normalized.substr(directory.size());
+    }
+
     String MakeShaderBundleEntryName(const String& filename, RHI::ShaderStage stage, const String& entryPoint)
     {
         const char* stageName = GetShaderStageManifestName(stage);

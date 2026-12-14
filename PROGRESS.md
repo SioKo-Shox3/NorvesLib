@@ -16062,69 +16062,250 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: `G18-GR98-CHECK` で実行中の Game の確かめと、コルーチンの Tick の費用・200 体のビルドの時間の測定と記録をする（起動しない決まりで今は止まっている）。
 - Notes: ファイルのロックや書き込みが続いて内容が確定しない間は、ソースの読み直しも再束縛も待ち続ける（待ちに期限は置いていない）。この実行枠では FreeType のサブモジュールが未取得だったので、本体のリポジトリにある同じ版のコミットから取得してから構成した（追跡しているファイルは変えていない）。
 
-- U16 U2 の差分を当て直す: 着地(直し 0 回)
-- U15 U1 の差分を当て直し、キャッシュの排他をリロードと集合作りに広げる: 着地(直し 0 回)
-- U3 View と PostProcessStack がパスの初期化をシェーダーの持ち主の範囲で包む: 着地(直し 0 回)
-- U4 RenderingCoordinator がリロードの要求を FramePacket で受け、フレームの境界でアイドルを待って再コンパイルとパスへの通知とログを行う: 着地(直し 0 回)
-- U6 GBufferPass のシェーダーのリロード: 着地(直し 0 回)
-- U5 RenderingCoordinator がシェーダーのディレクトリを FileChangeWatcher で監視する: 着地(直し 0 回)
-- U7 VisibilityRasterPass のシェーダーのリロード: 着地(直し 0 回)
-- U8 VisibilityResolvePass のシェーダーのリロード: 着地(直し 0 回)
-- U17 U9・U10・U11 の差分を当て直す: 着地(直し 0 回)
-- U12 Game の入力 ReloadShaders(F9)と、開発ビルドでのシェーダーの監視の有効化: 着地(直し 0 回)
-- U13 EngineStatsImGuiView にシェーダーの再読み込みのボタンと結果の表示を足す: 着地(直し 0 回)
-- U14 RenderingFlow.md にシェーダーのリロードの決まりを書き、タスクの確かめを回す: 着地(直し 0 回)
-## G18-GR101-SHADER-PASSES（2026-12-13、run 20261213-184005 の反復 1）
-- Done: 実行中にシェーダーを直すと、主な描画のパスが新しいシェーダーで描くようにした。`ShaderManager` は再コンパイルの結果（差し替え・変化なし・失敗とエラー文）を返し、失敗したシェーダーは前のものを残す。SPIR-V が前と同じなら差し替えない。`IViewPass` に `SupportsShaderReload()`・`OnShadersReloaded(const ShaderReloadSet&)` を足し、`GBufferPass`・`VisibilityRasterPass`・`VisibilityResolvePass`・`LightingPass`・`SkyAtmospherePass`・`VolumetricsPass`・`ToneMappingPass`・`BloomPass` が該当するシェーダーとパイプラインを手放し、`LoadShader` から取り直して作り直す。`RenderingCoordinator` は要求を `FramePacket` で受け、RenderThread のフレームの境界で `WaitIdle` の後に再コンパイルとパスへの通知を行い、`SHADER_RELOAD generation=<n> changed=<k> rebuilt=<m> failed=<f>`・`SHADER_RELOAD_FAILED`・`SHADER_RELOAD_RESTART_REQUIRED pass=<名前>` をログに出す。きっかけは Debug の文脈のアクション `ReloadShaders`（F9）、ImGui の「Engine Statistics」の「シェーダー」の欄のボタン、シェーダーのディレクトリの監視（開発ビルドだけ）。新しいパスが守る決まりを `Docs/Architecture/RenderingFlow.md` の「シェーダーの再読み込み」に書いた。
-- 確かめ: タスクの verify から試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク（`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。ctest の行と `ShaderHotReloadVulkanTest`・`Docs/Testing.md` の 3 点は、試験を作らない・回さない決まりにより作っていない・回していない。
-- 人が見るときの見どころ: 開発ビルドの Game で、どのシーンでもよい（Rendering3DTest が分かりやすい）。`tonemapping.frag` や `lighting.frag` の定数を書き換えて保存するか F9 を押すと、再起動せずに画面が変わる。わざと壊して保存すると、画面は前のまま描き続け、「Engine Statistics」の「シェーダー」の欄にファイル名とエラー文が出る。リロードしないかぎり見た目は今と同じ。撮影・計測の確かめは回さない決まり。
-- Notes: 対応していないパス（`DDGIProbePass` の `DDGI/*.comp`、`AtmosphereProbePass`、`volumetrics_probe.frag` を読むフォグのプローブなど）のシェーダーが差し替わると、`SHADER_RELOAD_RESTART_REQUIRED` を出して再起動まで前のシェーダーで描く。`sky_atmosphere.frag` は空のパスが読むがパイプラインには使っていない。U9〜U11 は前の実行枠の作業ツリーを道具が取り込めなかったため、読み終えた差分を U17 でそのまま当て直した。`Game/GameApplicationHandler.h:186` のコメントは道具を 3 つと書いたまま（範囲外のため触っていない）。
-- U18 可視バッファの 2 パスの作り直しを、通知の中からフレームの組み立て(Compile の前)へ遅らせる: 着地(直し 0 回)
-- U19 シェーダーの持ち主の名前の記録の漏れと、英語のエラー文を直す: 着地(直し 0 回)
-- U20 RenderingFlow.md のシェーダーの再読み込みの節を今のコードに合わせ、タスクの確かめを回す: 着地(直し 0 回)
-## G18-GR101-SHADER-PASSES 差し戻しの修正（2026-12-13、run 20261213-234008 の反復 1）
-- Done: 評価の差し戻し 3 点を直した。(1) `VisibilityRasterPass`・`VisibilityResolvePass` は通知の中ではシェーダーとパイプラインを手放して印を立てるだけにし、`IViewPass` に足した既定で何もしない `PrepareReloadedShaders(ViewRenderContext&)` で、`View` が開発ビルドで有効なパスにだけグラフの Compile の前に取り直して作り直す（無効なパスでは作り直さない）。(2) シェーダーの持ち主の名前の漏れを直した: `LightingPass` が並列の記録の準備で呼ぶ `DDGIProbePass` の読み込み、ImGui のオーバーレイのパスと描画の拡張の `Initialize` を、それぞれの名前の範囲で包む。これで `DDGI/*.comp` や `mesh2d.frag` が差し替わると `SHADER_RELOAD_RESTART_REQUIRED pass=DDGIProbePass` などの正しい名前が出る。(3) 触ったブロックの英語のエラー文を日本語にした。`Docs/Architecture/RenderingFlow.md` の「シェーダーの再読み込み」の節を今の動きに合わせた。
-- 確かめ: 試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク（`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。ctest の行は試験を回さない決まりにより回していない。
-- 人が見るときの見どころ: 前の節と同じ。加えて、開発ビルドの Game で `visbuffer.frag` か `visbuffer_resolve.comp` を書き換えて保存すると、次のフレームから可視バッファの経路の絵が変わる。`DDGI/ProbeRadiance.comp` を書き換えるとログに `SHADER_RELOAD_RESTART_REQUIRED pass=DDGIProbePass` が出て、「Engine Statistics」の「シェーダー」の欄に未対応のパスとして出る。撮影・計測の確かめは回さない決まり。
-- Notes: `DDGIProbePass` のシェーダーは自動では作り直さず、再起動を促す（段階の導入）。
-- U16 U2 の差分を当て直す: 着地(直し 0 回)
-- U15 U1 の差分を当て直し、キャッシュの排他をリロードと集合作りに広げる: 着地(直し 0 回)
-- U3 View と PostProcessStack がパスの初期化をシェーダーの持ち主の範囲で包む: 着地(直し 0 回)
-- U4 RenderingCoordinator がリロードの要求を FramePacket で受け、フレームの境界でアイドルを待って再コンパイルとパスへの通知とログを行う: 着地(直し 0 回)
-- U6 GBufferPass のシェーダーのリロード: 着地(直し 0 回)
-- U5 RenderingCoordinator がシェーダーのディレクトリを FileChangeWatcher で監視する: 着地(直し 0 回)
-- U7 VisibilityRasterPass のシェーダーのリロード: 着地(直し 0 回)
-- U8 VisibilityResolvePass のシェーダーのリロード: 着地(直し 0 回)
-- U17 U9・U10・U11 の差分を当て直す: 着地(直し 0 回)
-- U12 Game の入力 ReloadShaders(F9)と、開発ビルドでのシェーダーの監視の有効化: 着地(直し 0 回)
-- U13 EngineStatsImGuiView にシェーダーの再読み込みのボタンと結果の表示を足す: 着地(直し 0 回)
-- U14 RenderingFlow.md にシェーダーのリロードの決まりを書き、タスクの確かめを回す: 着地(直し 0 回)
-## G18-GR101-SHADER-PASSES（2026-12-13、run 20261213-184005 の反復 1）
-- Done: 実行中にシェーダーを直すと、主な描画のパスが新しいシェーダーで描くようにした。`ShaderManager` は再コンパイルの結果（差し替え・変化なし・失敗とエラー文）を返し、失敗したシェーダーは前のものを残す。SPIR-V が前と同じなら差し替えない。`IViewPass` に `SupportsShaderReload()`・`OnShadersReloaded(const ShaderReloadSet&)` を足し、`GBufferPass`・`VisibilityRasterPass`・`VisibilityResolvePass`・`LightingPass`・`SkyAtmospherePass`・`VolumetricsPass`・`ToneMappingPass`・`BloomPass` が該当するシェーダーとパイプラインを手放し、`LoadShader` から取り直して作り直す。`RenderingCoordinator` は要求を `FramePacket` で受け、RenderThread のフレームの境界で `WaitIdle` の後に再コンパイルとパスへの通知を行い、`SHADER_RELOAD generation=<n> changed=<k> rebuilt=<m> failed=<f>`・`SHADER_RELOAD_FAILED`・`SHADER_RELOAD_RESTART_REQUIRED pass=<名前>` をログに出す。きっかけは Debug の文脈のアクション `ReloadShaders`（F9）、ImGui の「Engine Statistics」の「シェーダー」の欄のボタン、シェーダーのディレクトリの監視（開発ビルドだけ）。新しいパスが守る決まりを `Docs/Architecture/RenderingFlow.md` の「シェーダーの再読み込み」に書いた。
-- 確かめ: タスクの verify から試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク（`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。ctest の行と `ShaderHotReloadVulkanTest`・`Docs/Testing.md` の 3 点は、試験を作らない・回さない決まりにより作っていない・回していない。
-- 人が見るときの見どころ: 開発ビルドの Game で、どのシーンでもよい（Rendering3DTest が分かりやすい）。`tonemapping.frag` や `lighting.frag` の定数を書き換えて保存するか F9 を押すと、再起動せずに画面が変わる。わざと壊して保存すると、画面は前のまま描き続け、「Engine Statistics」の「シェーダー」の欄にファイル名とエラー文が出る。リロードしないかぎり見た目は今と同じ。撮影・計測の確かめは回さない決まり。
-- Notes: 対応していないパス（`DDGIProbePass` の `DDGI/*.comp`、`AtmosphereProbePass`、`volumetrics_probe.frag` を読むフォグのプローブなど）のシェーダーが差し替わると、`SHADER_RELOAD_RESTART_REQUIRED` を出して再起動まで前のシェーダーで描く。`sky_atmosphere.frag` は空のパスが読むがパイプラインには使っていない。U9〜U11 は前の実行枠の作業ツリーを道具が取り込めなかったため、読み終えた差分を U17 でそのまま当て直した。`Game/GameApplicationHandler.h:186` のコメントは道具を 3 つと書いたまま（範囲外のため触っていない）。
-- U18 可視バッファの 2 パスの作り直しを、通知の中からフレームの組み立て(Compile の前)へ遅らせる: 着地(直し 0 回)
-- U19 シェーダーの持ち主の名前の記録の漏れと、英語のエラー文を直す: 着地(直し 0 回)
-- U20 RenderingFlow.md のシェーダーの再読み込みの節を今のコードに合わせ、タスクの確かめを回す: 着地(直し 0 回)
-## G18-GR101-SHADER-PASSES 差し戻しの修正（2026-12-13、run 20261213-234008 の反復 1）
-- Done: 評価の差し戻し 3 点を直した。(1) `VisibilityRasterPass`・`VisibilityResolvePass` は通知の中ではシェーダーとパイプラインを手放して印を立てるだけにし、`IViewPass` に足した既定で何もしない `PrepareReloadedShaders(ViewRenderContext&)` で、`View` が開発ビルドで有効なパスにだけグラフの Compile の前に取り直して作り直す（無効なパスでは作り直さない）。(2) シェーダーの持ち主の名前の漏れを直した: `LightingPass` が並列の記録の準備で呼ぶ `DDGIProbePass` の読み込み、ImGui のオーバーレイのパスと描画の拡張の `Initialize` を、それぞれの名前の範囲で包む。これで `DDGI/*.comp` や `mesh2d.frag` が差し替わると `SHADER_RELOAD_RESTART_REQUIRED pass=DDGIProbePass` などの正しい名前が出る。(3) 触ったブロックの英語のエラー文を日本語にした。`Docs/Architecture/RenderingFlow.md` の「シェーダーの再読み込み」の節を今の動きに合わせた。
-- 確かめ: 試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク（`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。ctest の行は試験を回さない決まりにより回していない。
-- 人が見るときの見どころ: 前の節と同じ。加えて、開発ビルドの Game で `visbuffer.frag` か `visbuffer_resolve.comp` を書き換えて保存すると、次のフレームから可視バッファの経路の絵が変わる。`DDGI/ProbeRadiance.comp` を書き換えるとログに `SHADER_RELOAD_RESTART_REQUIRED pass=DDGIProbePass` が出て、「Engine Statistics」の「シェーダー」の欄に未対応のパスとして出る。撮影・計測の確かめは回さない決まり。
-- Notes: `DDGIProbePass` のシェーダーは自動では作り直さず、再起動を促す（段階の導入）。
-## G18-GR101-SHADER-PASSES（2026-12-14、run 20261213-235851 の反復 1: 統合ブランチの取り込み）
-- Done: 統合ブランチ `feature/scene-launcher`（シェーダーのディスクキャッシュとバンドル読み込み）を取り込み、`ShaderManager.{h,cpp}` の衝突を解いた。キャッシュの鍵は統合側の「ファイル名・ステージ・エントリーポイント」を採り、こちらのロック（`m_CacheMutex`）・読み込んだパスの記録・中身が同じかの判定・失敗時のエラー文を、統合側の `LoadFromSource` の上に載せ直した（`LoadFromSource` にエラー文の受け取り口を足した）。`BuildReloadSetForShaders`・`GetShaderOwners` はファイル名で全項目を照合し、`ReloadShadersDetailed` の一覧と件数は同じファイルを 1 件に数える。開発用の読み込みの記録（`m_RecordedShaders`）も同じロックで守る。
-- 確かめ: `cmake --build build --config Debug --target Game -- -m:1` が exit=0（Game.exe までリンク、エラー・警告なし。`.harness/runs/20261213-235851/merge-build-game.txt`）。試験は回さない決まり。
-- 人が見るときの見どころ: 見た目は変わらない見込み。Game の Debug 起動中に F9 か ImGui のボタンでリロードすると、ログに `SHADER_RELOAD generation=... changed=... rebuilt=... failed=...` が 1 行出ること。
-- U21 GBufferPass が独自材質のシェーダー名を正規化してからリロードの対象と照合する: 着地(直し 0 回)
-- U22 リロードの失敗を同じファイルで 1 件にまとめるとき、異なるエラー文を連結して残す: 着地(直し 0 回)
-- U23 シェーダーの再読み込みの既定キーを F9 から F11 に移す: 着地(直し 0 回)
-- U25 U24 の差分を当て直し、タスクの確かめを回す: 着地(直し 0 回)
-## G18-GR101-SHADER-PASSES（2026-12-14、run 20261214-044010 の反復 1: 評価の差し戻し 4 件の修正と仕上げ）
-- Done: 評価者の差し戻し 4 件を直した。(1) `GBufferPass` は独自材質の 3 つのシェーダー名を `NormalizeShaderFileName` に通してからリロードの対象と照合する（`Custom\surface.frag` の形で登録しても作り直す）。(2) 同じファイルを別のステージで読み込んで再コンパイルがそれぞれ失敗したとき、失敗の件数はファイル単位のまま、異なるエラー文を改行で連結して ImGui まで届ける。(3) `ReloadShaders` の既定キーを衝突形状の確認と重なる F9 から F11 に移し、ImGui のボタンの表示と `RenderingFlow.md` を合わせた。(4) シェーダーの持ち主の記録（`t_ShaderLoadOwner`・`RecordShaderOwner`・`CachedShader::Owners`・`GetShaderOwners`）と `ShaderLoadOwnerScope` の働きを `NORVES_BUILD_DEVELOPMENT` の中だけにし、`View.cpp` の 2 か所・`PostProcessStack.cpp`・`GBufferPass::PrepareProgramOverlay` の呼び所を開発ビルドの塊で包んだ。Release の `ShaderLoadOwnerScope` は何もしない。
-- 確かめ: タスクの verify のビルドの行（試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1`）が 9ac238e63 で exit=0（Game.exe までリンク、エラー 0。`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。(4) の作業ツリーで、Release の `ShaderManager.cpp`・`View.cpp`・`PostProcessStack.cpp`・`GBufferPass.cpp` のオブジェクトのコンパイルが exit=0。ctest の行は試験を回さない決まりで回していない。
-- 人が見るときの見どころ: リロードしないかぎり見た目は変わらない見込み。Game の Debug 起動中に F11 か ImGui の「Engine Statistics」の「シェーダー」欄のボタンでリロードすると、ログに `SHADER_RELOAD generation=... changed=... rebuilt=... failed=...` が 1 行出ること。F9 は衝突形状の確認だけが動くこと。
-- Next: なし（この項目は完了）。`ShaderHotReloadVulkanTest` は試験を作らない決まりで作っていない。
-- Notes: U24 は前の作業枠（NorvesLib-4-u1）で返り、道具が取り込めなかったので、読み終えた差分をそのまま U25 で当て直した。
+- G14-GR61-LAYERS 要起票: `SourceCameraId` と `CameraId` がともに 0 の −2 EV のカメラで +2 EV のショットを即時適用し、`Commit` 後に即時解除して `GetMainCamera()` をそのまま再提出し、`Commit` すると +2 EV が残ります。`RenderingCoordinator.cpp:7425` で付いた登録 ID を `CameraDirector.cpp:40` が入力元とみなし、元の 0 と一致しないためです。
+## G14-GR61-LAYERS 統合ブランチの取り込み後の読み直しと仕上げ(2026-12-14、run 20261214-001218 の反復 1、完了)
+- Done: この反復ではコードを変えていない。前の実行(run 20261213-184025)は、反復 1 で `PushShot`・`UpdateShot` を直してタスクのブランチに入れた。反復 2 では統合ブランチ `feature/scene-launcher` を取り込み、`Game/GameApplicationHandler.cpp`・`CameraDirector.cpp`・`CameraDirector.h` の衝突を解いてビルドを通したが、記録を書く前に利用枠が切れて止まった。この反復では取り込んだ後のコードを読み、完了条件を満たしていることを確かめて、仕上げのビルドを通した。
+- 取り込んだ後のコードの状態: 統合ブランチから入ったのは、パストレーサーの連番の書き出し(`CameraDirector::SetSequenceFrame`)と、書き出し中にカットシーンの再生を外から進める設定(`CutsceneGameModeConfig::DrivePlayer`)。このタスクの変更は残っている。主カメラが Director の最後に書いた値のまま出し直されたかの判定(据え置きの判定)と、控えた入力へ戻す処理は、private の `CameraDirector::RestoreHeldInputPost` の 1 つにまとまっている。`SubmitGameCamera`・`PushShot`・`UpdateShot` は、受け取ったカメラを保存する前にこの関数を呼ぶ。即時の提出 `SubmitGameCameraImmediate` は `SubmitGameCamera` を呼ぶ。カットシーンのモードは `MakeCutsceneGameModeCreator` で作り、場所の基盤のレイヤーを置く `WrapGameModeCreatorWithPostProcessLocation` を通して登録する。
+- 完了条件 (1) の手順を、取り込んだ後の `CameraDirector.cpp` でたどった結果(値は露出補正。主カメラは `SourceCameraId=11`・`bValid=true`・−2 EV、ショットの上書きは +2 EV、ほかのレイヤーは空。連番を使わない再生では `m_SequenceFrame` が 0 なので、取り込みで入った連番の分岐は通らない):
+  - 時間 0 の `PushShot` と `Commit`: Director はまだ何も書いていないので据え置きとは判定されず、ショットのカメラは −2 のまま保存される。`m_LastOutput` は −2 になる。`WriteCamera` は `m_InputPost` に −2 を控え、主カメラに +2 を書く(`m_AppliedPost` は +2)。
+  - 主カメラ(+2)を写したカメラで `UpdateShot` と `Commit`: 入力元が同じ 11 で値が `m_AppliedPost` と等しいので、据え置きと判定して保存の前に −2 へ戻す。`m_LastOutput` は −2 のまま、主カメラは +2。
+  - 1 秒の線形の `ReleaseShot`: カメラの補間の起点 `m_Transition.From` は `m_LastOutput` の −2。ショットのレイヤーは 1 秒かけて外れ始める。
+  - 主カメラ(+2)を `SubmitGameCamera` で出し直して `Commit(0.5)`: 提出は据え置きなので −2 に戻る。起点も目標も −2 なので補間の結果は −2 で、`m_InputPost` も −2 のまま。レイヤーの結果は線形の半分の +1 で、これを主カメラに書く(`m_AppliedPost` も +1)。
+  - 主カメラ(+1)を出し直して `Commit(0.5)`: 提出は据え置きなので −2 に戻る。カメラの補間もショットのレイヤーの解除も経過 1.0 秒で終わり、レイヤーの結果は無効になる。`WriteCamera` は `m_AppliedPost` を無効にして、−2 のカメラをそのまま主カメラに書く。最後の主カメラの `PostProcess` は元の −2 EV。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`.harness/relay/G14-GR61-LAYERS.verify/verify-1.txt`)。`CameraDirector.cpp`・`PostProcessLayers.cpp`・`GameApplicationHandler.cpp` をコンパイルし、`NorvesModule_Cinematic.lib` と `Game/Debug/Game.exe` までリンクした。エラーの行は 0 件。試験は作らず回していない。Game も起動していない(どちらも決まり)。
+- 人が見るときの見どころ: 露出などの固有の設定を持つカメラにショットの上書きを掛け、カットシーンが主カメラを読んでショットのカメラとして渡し続ける場面で、ショットを時間をかけて外した後に元のカメラの設定へ戻ること。引数なしの起動(ランチャーから各シーン)と Rendering3DTest の見た目は前と変わらない(どのレイヤーも空なら Director の書いた値が無く、据え置きと判定されないので、カメラは受け取ったまま保存される)。
+- Next: ランナーが回す評価(危険地帯: カメラの確定の順)。カットシーンのショットの post は GR66。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 取り込みの衝突で `PROGRESS.md` は統合ブランチ側を採ったので、このタスクの前の記録(2026-11-29 から 2026-12-13 までの仕上げと差し戻しの直し)はこのファイルから外れている。内容は `git show 071f169ae:PROGRESS.md` で読める。既知の限界は 4 つ。`SourceCameraId` と `CameraId` がともに 0 のカメラは、描画側が `CameraId` に付けた登録 ID が入力元とみなされて控えと一致せず、据え置きと判定されない(上の `要起票` の行)。同じ `SourceCameraId` のカメラを、Director が最後に書いた値とまったく同じ `PostProcess` で出すと据え置きとみなす。開発用の `DebugCameraOverride`・`MultiViewCapture` は Director が書いた後の値を新しい入力として控える。場所の表・天候の表の値は仮。
+- U5 U1 で書いてレビュー済みのレイヤーの束を、この実行枠へ写して着地できる形にする: 着地(直し 0 回)
+- U6 U2 で書いてレビュー済みの天候の表の部品と仮のデータを、この実行枠へ写して着地できる形にする: 着地(直し 0 回)
+- U3 天候の表をレイヤーの束へつなぎ、Cinematic のモジュールに持たせ、Director の確定で最終のカメラへ書く: 着地(直し 0 回)
+- U4 Game で環境の状態を毎フレームの確定の前に渡し、開発ビルドの起動引数 --postprocess-profile を足す: 着地(直し 0 回)
+## G14-GR61-LAYERS の仕上げ(2026-11-29、run 20261129-145221)
+- Done: ポストプロセスの重ね合わせを毎フレームのカメラの確定に入れた。Cinematic のモジュールが `PostProcessLayers`(中に `PostProcessProfileMixer` を 1 つ)を持ち、`ICinematicModule::GetPostProcessLayers()` で返す。`CameraDirector::Commit` は先頭で Unscaled の dt(有限で正のときだけ。ほかは 0)で束を進め(目標も遷移も無い早期 return のフレームでも進む)、`Commit` と `SubmitGameCameraImmediate` が描画へ渡す proxy にだけ、束の出力が bValid のときに `PostProcess` を書く。どのレイヤーも空なら入力の `PostProcess` のまま(既定は bValid=false で今の見た目)。次のブレンドの起点(`m_LastOutput`)には重ね合わせを掛けない。ショット: `CameraShotState` に `bOverridePost`・`Post` を足し、最上段が替わる `PushShot`(blendIn の時間と曲線)・最上段の `ReleaseShot`(blendOut)・最上段の `UpdateShot`(時間 0)でショットのレイヤー(最上段)を合わせる。場所: `SetBaseProfile(name, seconds)`(`Assets/PostProcess/<name>.ppprofile.json`)。天候: `Assets/PostProcess/weather.ppmap.json`(postprocess-weather.v1。雨量・雲量・霧の区間ごとのプロファイル名と重み。値は仮。仮のプロファイル `weather_rain`・`weather_overcast`)を、Game の `OnLateUpdate` が `EnvironmentSystem` の解決の後・`Commit` の前に渡す `SetWeatherInputs(MakePostProcessWeatherInputs(GetState()))`(環境が無効なら nullptr)で評価し、`Advance` の中で `SetWeatherProfile`/`ClearWeather` する。霧・空との色合わせは `SetWeatherTint` の口まで(空の評価はしない)。プロファイルと表は `TextAssetReloadTracker` でホットリロードし、壊れた表は前の値を保つ。開発ビルドの起動引数 `--postprocess-profile=<name>`(指定時だけ基盤のレイヤーを時間 0 で置く。名前が空・読めないときは起動引数の誤りとして起動を止める)。
+- 確かめ: タスクの verify のビルドの行(試験のターゲットを外した形)`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、変えたファイルの警告・エラー 0 件(出力は `.harness/runs/20261129-145221/verify-G14-GR61-LAYERS-U4-game-build.txt`)。`NorvesModule_Cinematic` の単独のビルドも終了コード 0。ctest の行は回していない(試験は作らない・回さない決まり)。
+- 人が見るときの見どころ: 引数なしの起動(ランチャー → 各シーン)と Rendering3DTest の見た目が前と変わらないこと(どのレイヤーも空なので書かない)。`--postprocess-profile=weather_rain` のように `Assets/PostProcess` のプロファイル名を付けて起動すると、そのグレーディングが基盤のレイヤーとして全体に掛かる。`--rain=1` など環境を有効にする起動引数で入ると、表の `weather_rain` が表の `BlendSeconds` かけて効いてくる。起動中に `weather.ppmap.json` かプロファイルを書き換えると、次の確定から替わる。
+- Next: GameMode ごとの場所のプロファイル(各 GameMode の Enter で `SetBaseProfile`)と、カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: done-when (4) の `PostProcessLayerWiringTest` は絶対規則 11 に従って作っていない(既存の試験・ctest も回していない)。採った判断: `SetWeatherInputs` が一度も呼ばれていない間は天候のレイヤーを触らない(手で置いた `SetWeatherProfile` を保つ)。Game は毎フレーム呼ぶので、環境が無効なら天候のレイヤーは外れる。読めなかった天候のプロファイルの名前は、表を読み替えるか表の選ぶ名前が変わるまで読み直さない(毎フレームのファイルの読み込みと警告を避ける)。そのため、表が名指ししたプロファイルのファイルを起動中に後から置いても、表を書き換えるまで効かない。`UpdateShot` は上書きの有無か中身が変わったときだけ時間 0 で合わせ(同じ中身なら遷移を切らない)、`ClearShotOverride` の時間 0 はフェードアウトの途中でも即時に外す(カット・`Reset`)。Release では `--postprocess-profile` を読まない。
+- U7 天候の表が読めない名前を指しても今の天候を保って追い続け、明示のカットでショットのレイヤーを即時に確定する: 着地(直し 0 回)
+- U9 GameMode の場所の指定で基盤のレイヤーを置き、その場所を離れたら外す: 着地(直し 0 回)
+- U8 直接書き・据え置きの主カメラにもレイヤーを重ね、最後の解除を描画側へ届ける: 着地(直し 0 回)
+## G14-GR61-LAYERS の差し戻しの直し(2026-11-29、run 20261129-145221)
+- Done: 評価の差し戻し 4 件を直した。(1) 直接書き・据え置きの主カメラ: `CameraDirector::Commit` の素通し(ショットもカメラの提出も遷移も無いフレーム)でも、その時点の主カメラ(ランチャー・`FreeCameraRig`・Grassland などが `RenderWorld::SetMainCamera` に直接書いた値、誰も書かなければ据え置きの値 = 合成前の proxy)を `GetRenderingCoordinator().GetMainCamera()` で読み、束の出力が有効なら `PostProcess` に載せて書き戻す(同じ値なら書かない)。書き戻すときは `CameraId` を 0 にして `SourceCameraId`・`CutSerial` を読んだ値のまま保ち、TAA の履歴を切らない。出力が空になったら、Director が最後に載せた値(`m_AppliedPost`。`WriteCamera` と素通しの書き戻しが覚え、`Reset` でも引き継ぐ)がまだ載っているときだけ既定(bValid=false)に戻す。直接書きが別の値で上書きしていれば触らない。どのレイヤーも空で前に載せていなければ一切書かない(`SetMainCamera` の回数も今のまま)。(2) 場所: モード名 → 場所のプロファイル名・秒数(既定 2 秒)の表 `Assets/PostProcess/locations.pplocations.json`(postprocess-locations.v1。同梱の表は空)と、`IGameMode` の包み `PostProcessLocationGameMode`(内側の Enter が成功してから `SetBaseProfile`、Suspend では保ち Resume で置き直し、内側の Leave の後に、置けていた基盤を同じ秒数で `ClearBaseProfile`)を足し、Game の `registerMode` で表に載ったモードだけを包む。開発ビルドで `--postprocess-profile` を指定したときは包まない(引数が勝ち、モードを離れても引数の基盤は残る)。(3) 天候の表が読めないプロファイルを指したとき: 読めなかった候補も `TextAssetReloadTracker` で追い続け、読めない間は今の天候のレイヤーと重みを保ち、同じ名前のファイルが置かれて読めた周期から表の `BlendSeconds` で切り替える(前の記録の「表を書き換えるまで読み直さない」はやめた)。(4) ショットの明示のカット: `PushShot`・`ReleaseShot` では目標が同じプロファイルでもショットのレイヤーの残りの補間を即時に確定する(同値の省略は毎フレームの `UpdateShot` だけ)。
+- 確かめ: タスクの verify のビルドの行(試験のターゲットを外した形)`cmake --build build --config Debug --target Game -- /m:1` が `Exit code: 0`。`CameraDirector.cpp`・`PostProcessLocationGameMode.cpp`・`CinematicModule.cpp`・`GameApplicationHandler.cpp` を作り直して `NorvesModule_Cinematic.lib`・`Game.exe` まで、変えたファイルの警告・エラー 0 件(ビルドした単位の作業ツリーのソースは項目の先頭と同じ)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。ctest の行は回していない(試験は作らない・回さない決まり)。Game の起動・撮影はしていない(決まり)。
+- Next: カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 採った判断: 素通しの書き戻しで外すときは、元の値でなく既定(bValid=false)に戻す(Game・モジュールに主カメラの `PostProcess` を自分で書くシーンが無いため)。場所の表は起動時に一度だけ読む(ホットリロードしない。表が名指しするプロファイルは束がホットリロードする)。既知の限界: Director を通さずに主カメラを書くシーンでは、レイヤーの重ね合わせが直接書きの後の同じフレームの `Commit` で 1 回余分に `SetMainCamera` する(レイヤーが有効な間だけ)。前の記録の既知の限界のうち「読めなかった天候のプロファイルは表を書き換えるまで効かない」は無くなった。done-when (4) の `PostProcessLayerWiringTest` は絶対規則 11 に従って作っていない。
+- U10 プロファイルの読み込み元に、即時に読み直す口と最新の読み込み・解析が成功しているかを返す口を足す: 着地(直し 0 回)
+- U12 据え置きの主カメラから最後のレイヤーが外れたら、上書きする前の入力の PostProcess へ戻す: 着地(直し 0 回)
+- U11 一度読めなかった・壊れた名前のプロファイルを、明示の再指定と天候の表の再選択で読み直し、読めたときだけ切り替える: 着地(直し 0 回)
+## G14-GR61-LAYERS の再開の直し(2026-11-29、run 20261129-203842)
+- Done: 評価の差し戻し(反復 4)の 3 件を直した。(1) 据え置きの主カメラ: `CameraDirector` が上書きする前の入力の `PostProcess` を `m_InputPost` に控え(`WriteCamera` と、呼び手が書き直した主カメラを読む `ApplyLayersToMainCamera`)、最後のレイヤーが外れたときに主カメラが Director の書いた値のままなら控えた入力を書き戻す。`PostProcessSettings{}` は書かない(既定のカメラは bValid=false、固有の設定を持つカメラはその設定へ戻る)。`Reset` でも引き継ぐ。(2) 一度読めなかった名前: `PostProcessProfileSource` に `Reload()`(追跡器を Reset して即時に読み直す)と `IsCurrentValid()`(最新の読み込みと解析が成功しているときだけ true。解析の失敗は同じ内容の間保つ)を足した。`SetBaseProfile`・`SetWeatherProfile` の明示の再指定は、既存の読み込み元が不正か、どのレイヤーにも割り当てられていない(Poll されず古い)なら読み直してから判定し、読めたときだけ適用する。(3) 天候の表の再選択: 今と違う候補へ移り始めた最初のフレームだけ読み直し、以後は毎フレームの Poll で追い、最新が正常なフレームで切り替える。未配置・壊れている間は、以前に読めたことがあっても今の天候のプロファイルと重みを保つ。`Advance` は割り当て中の目標の `Original` と読み込み元の最後の正常値を比べて取り込むので、別の経路の読み直しで変更を取りこぼさない。同じ読み込み元を 1 フレームに 2 回 Poll しない。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が `exit_code=0`、`build\Game\Debug\Game.exe` を生成。`CameraDirector.cpp`・`PostProcessLayers.cpp` に警告・エラー 0 件(範囲外の `MSB8065` 1 件と `LNK4099` は前から)。`Core` と `NorvesModule_Cinematic` の単体のビルドも終了コード 0(1 回目は同時に走ったビルドのヒープ不足 C1060 で落ち、`_CL_=/MP1` で再実行して通った)。試験は作らず・回さず、Game は起動していない。
+- 人が見るときの見どころ(分岐はコードで追った):
+  - 基盤・初回の失敗のあと再指定: 場所の表に載った名前のファイルが無い状態で入場し、ファイルを置いて入り直すと適用される(`SetNamedProfile` の読み直しの分岐)。`--postprocess-profile` も同じ道。
+  - 基盤・以前は読めたファイルが壊れたあと再指定: 壊れている間は今の基盤を保ち、直した後の次の入場で適用される。
+  - 基盤・壊れたファイルを直す(ホットリロード): 壊れている間は前の値、直した後は 0.25 秒以内の次の `Advance` から新しい値へ(遷移中なら残り時間で)。
+  - 天候・初回の失敗のあと再選択: 表が選んだ候補を覚えて毎フレーム追い、ファイルを置いたフレームで候補とその行の重みへ切り替わる。いったん離れて再選択すれば即時に読み直す。
+  - 天候・以前は読めたファイルが壊れたあと再選択(B→A→B): B が壊れている間は A とその重みのまま。B を直すと B とその行の重みへ移る。
+  - 天候・壊れたファイルを直す: 基盤と同じく前の値を保ち、直した後の `Advance` から反映。表が今と同じ名前を選ぶ間は重みだけを更新する。
+  - ショット・上の 3 つのファイルの分岐: ショットの post は `CameraShotState` の値で渡り、ファイルを読まないので当てはまらない。
+  - 固有の設定を持つカメラに重ね、外す(基盤・天候・ショット共通。Director の書き込みの口は同じ): `bValid=true` の固有の設定の主カメラを 1 回だけ直接書いて据え置き、レイヤーを重ねてから外すと元の設定に戻る。既定の主カメラは bValid=false に戻る。毎フレーム直接書く呼び手(ランチャー)では、外した後は呼び手の値のままで Director は書き足さない。ゲームカメラの提出が途切れて素通しに移ったフレームで外れても、最後に提出された入力の値へ戻る。
+  - 引数なしの起動(ランチャー → 各シーン)と Rendering3DTest の見た目は前と変わらない(どのレイヤーも空なので主カメラへ書かない)。
+- Next: カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 前の記録の「外すときは既定(bValid=false)に戻す」は、上書き前の入力へ戻す形に替えた。採った判断: 天候の候補のファイルが壊れている間は、候補が前に読めた値を使わず今の天候を保つ。明示の再指定で、ほかのレイヤーに割り当て中で正常な読み込み元は読み直さない(毎フレームの Poll で新しい)。既知の限界: 呼び手が Director の直前の書き込みとまったく同じ `PostProcess` を直接書くと Director の書いた値と見分けられず、外したときに前に控えた入力へ戻る。done-when (4) の試験は外した欄に従って作っていない。場所の表と天候の表の値は仮のまま。
+- U13 控えた入力と書いた値を主カメラの SourceCameraId と組で持ち、別のカメラへ前の値を書き戻さない。据え置きの判定を毎フレーム続ける: 着地(直し 1 回)
+## G14-GR61-LAYERS の仕上げ(2026-12-12、run 20261212-162556)
+- Done: 評価の差し戻し(2026-11-29 の反復 1)と、判断役が書き足した done-when (1) の「据え置き」の決まりを入れた。`CameraDirector` は控えた入力(`m_InputPost`)と書いた値(`m_AppliedPost`)を、描画側が解決した主カメラの `SourceCameraId` と組で持つ(`WriteCamera` の書き込みの後と、`ApplyLayersToMainCamera` が入力を取り直すときに記録し、`Reset` でも引き継ぐ)。据え置きは「記録と同じ `SourceCameraId` で、`PostProcess` が Director の最後に書いた値と等しいこと」と判定し、別の `SourceCameraId` へ替わったら控えを捨てて新しいカメラの値を入力として取り直す。前のカメラの値を別のカメラへ書き戻さない。あわせて、Director が `CameraId=0` で書き戻した据え置きのカメラに 2 フレーム目から遷移も解除も届かなかった先頭の早期終了を、主カメラが一度も設定されていない(両方の ID が 0 で記録とも一致しない)ときだけに直した。書き込みの世代は持たず、`RenderingCoordinator` は変えていない。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が `EXIT=0`、`CameraDirector.cpp` を作り直して `NorvesModule_Cinematic.lib`・`Game.exe` まで、エラー 0 件(警告は範囲外の `LNK4099` など前からのもの)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。試験は作らず・回さず、Game は起動していない(決まり)。
+- 人が見るときの見どころ(分岐はコードで追った):
+  - 別のカメラへの切り替え: 既定のカメラ A にレイヤーを重ねたあと、同じ値を固有の設定に持つカメラ B を直接書いてからレイヤーを外すと、B は自分の設定のまま(A の控えを書き戻さない)。
+  - 据え置きのカメラ: 一度だけ書いて据え置いたカメラにレイヤーを重ねると、遷移の続きが毎フレーム届き、外すと元の値(既定なら bValid=false、固有の設定ならその設定)へ戻る。
+  - 引数なしの起動(ランチャー → 各シーン)と Rendering3DTest の見た目は前と変わらない(どのレイヤーも空なので主カメラへ書かない)。
+- Next: カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 既知の限界: 同じ `SourceCameraId` のカメラを、呼び手がたまたま Director の最後に書いた値とまったく同じ `PostProcess` で出し直すと据え置きとみなし、外したときに控えた入力へ戻る(done-when (1) の決まりどおり)。done-when (4) の試験は絶対規則 11 に従って作っていない。場所の表と天候の表の値は仮のまま。撮影・計測の確かめは回さない決まり。
+- U14 場所の表をレイヤーの束に持たせてホットリロードし、入場中のモードの対応を取り直す。同名の再指定で失敗中の読み込み元を読み直す: 着地(直し 0 回)
+- U15 場所の包みを入退場の通知だけにして全モード(カットシーンを含む)を包み、起動時の一度きりの表の読み込みをやめる: 着地(直し 0 回)
+## G14-GR61-LAYERS の差し戻しの直し(2026-12-12、run 20261212-162556 の反復 3)
+- Done: 評価の差し戻し(反復 1)の 3 件を直した。(1) 場所の表のホットリロード: 場所の表 `Assets/PostProcess/locations.pplocations.json` は `PostProcessLayers` が `TextAssetReloadTracker` で追い、`Advance` と入退場の通知のたびに読み直す。正常な新しい表を採ったら、入場中のモードの並びを上から調べて最上段の「表に載ったモード」の行で基盤を置き直し(行が無くなれば、場所が置いた基盤だけを記録した秒数で外す)、壊れた・消えた表は前の表を保つ。包み `PostProcessLocationGameMode` は行の写しを持たず、モードの ID で `EnterLocation`(内側の Enter が成功したとき)・`LeaveLocation`(内側の Leave の後)・`ResumeLocation`(内側の Resume の後)を伝えるだけにし、表に載っているかに関係なく全モードを包む(起動後に行を足したモードにも効く)。起動時の一度きりの読み込み `LoadPostProcessLocationTable` は消した。表に無いモードを上に積んだときは、その下の場所の基盤を引き継ぐ。(2) 同名の明示の再指定: `SetBaseProfile`・`SetWeatherProfile` の同名の早期終了を、その読み込み元の最新の読み込みと解析が正常なときだけにし、失敗中なら即時に読み直して、読めれば適用する。(3) カットシーン: `MakeCutsceneGameModeCreator` を足し、Game は `CutsceneMode` を環境・音の包みを通さず、場所の包みだけを通して登録する(`RegisterCutsceneGameMode` は同じ生成関数を使い、振る舞いは同じ)。開発ビルドで `--postprocess-profile` を指定したときは、カットシーンを含む全モードを場所の包みで包まない(引数が勝つ)。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が `exit_code=0`。`CutsceneGameMode.cpp`・`PostProcessLocationGameMode.cpp`・`GameApplicationHandler.cpp` を作り直して `NorvesModule_Cinematic.lib`・`build\Game\Debug\Game.exe` まで、エラー 0 件(警告は前からの `LNK4099` だけ)。`rg -n "LoadPostProcessLocationTable|PostProcessLocationTable locations" Game Library` は該当なし。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。試験は作らず・回さず、Game は起動していない(決まり)。
+- 人が見るときの見どころ(分岐はコードで追った):
+  - カットシーン: 表に `CutsceneMode` の行を足してカットシーンを Push すると、その基盤が掛かり、終わって下のモードへ戻ると下のモードの行(無ければ基盤なし)へ戻る。下のモードの環境設定は前と同じく触らない。
+  - 同名の再指定: 場所の基盤のファイルを壊してから直し、同じ場所へ入り直すと、0.25 秒の周期を待たずに直した値が掛かる。
+  - 引数なしの起動(ランチャー → 各シーン)と Rendering3DTest の見た目は前と変わらない(同梱の場所の表は空で、どのレイヤーも空なので主カメラへ書かない)。
+- Next: カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 前の記録の「場所の表は起動時に一度だけ読む」と「表に載ったモードだけを包む」は、この直しで束のホットリロードと全モードの包みに替えた。前の記録(2026-12-12 の仕上げ)の「Director が `CameraId=0` で書き戻した据え置きのカメラに 2 フレーム目から遷移も解除も届かなかった」は理由の説明が誤り(描画側が主カメラの `CameraId` を自分の登録した ID で上書きする)で、直した後のコードの振る舞いは done-when (1) の決まりどおり。既知の限界: 開発用の `DebugCameraOverride`・`MultiViewCapture` は Director が書いた後の主カメラを値ごと写して自分の `SourceCameraId` で書くので、一度だけ書いて据え置いたシーンのカメラでこれらを入れて切ると、Director の書いた値が新しい入力として控えられ、後でレイヤーを外しても元の値へ戻らない。場所の表と天候の表の値は仮のまま。done-when (4) の試験は絶対規則 11 に従って作っていない。撮影・計測の確かめは回さない決まり。
+- U16 据え置きの判定をゲームカメラの提出(通常・即時)・ショット・直接書きへの重ねの全経路で共通にし、据え置きの提出では控えた入力を上書きしない: 着地(直し 0 回)
+- U17 場所の基盤を置いたモードを控え、そのモードが積みから外れたら下のモードの基盤が読めなくても外す: 着地(直し 0 回)
+  - 場所の表のホットリロード: Rendering3DTest などに入った状態で `locations.pplocations.json` にそのモードの行(`mode`・`profile`・`blendSeconds`)を足すと、0.25 秒以内の次の確定から行の秒数で基盤が掛かる。行を消すと同じ秒数で外れ、別のプロファイル名へ書き換えると切り替わる。表を壊すと前の表のまま。
+## G14-GR61-LAYERS の差し戻しの直し(2026-12-13、run 20261212-225651 の反復 1)
+- Done: 評価の差し戻し(反復 3)の 2 件を直した。(1) 据え置きの判定: 主カメラが Director の書いた値のまま据え置かれているか(描画側と同じ規則で解決した SourceCameraId が控えと同じで、PostProcess が Director の最後に書いた値と等しい)の判定を 1 つの関数にまとめ、ゲームカメラの通常・即時の提出、ショット、直接書きの主カメラへの重ねのどの経路も同じ判定を通す。据え置きの提出では控えた入力の PostProcess を上書きせず、再提出と最後のレイヤーの解除が同じフレームに重なっても控えた入力へ戻す。即時提出が据え置きだったときは、同じフレームの Commit が Director の書いた値を入力と取り違えないよう、提出の控えの PostProcess を控えた入力に置き換える。(2) 場所の基盤: 基盤を置いたモードを控え、そのモードが積みから外れた(または表から行が消えた)ときは、下のモードのプロファイルが読めなくても、控えた秒数で基盤を外して警告(`POSTPROCESS_LOCATION cleared_on_failure=1`)を出す。基盤を置いたモードが積みと表に残っていて、切り替え先が読めないだけなら前の値を保つ。同じ名前を下のモードが引き継ぐときは、基盤を置き直さず控えのモードだけを移す。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が U16・U17 のそれぞれの作業ツリーで `exit_code=0`、`build\Game\Debug\Game.exe` まで生成し、変えたファイルのエラー・警告は 0 件(`.harness/relay/G14-GR61-LAYERS-U16-verify.txt`・`G14-GR61-LAYERS-U17-verify.txt`)。U17 の初回は、使い回しのビルドフォルダに残った古いプロジェクトが今は無い `Game/GameModes/AISmoke/AIPerceptionSmokeRoutine.cpp` を参照して `exit_code=1` になり、CMake が作り直した後の同じコマンドで通った。2 つの変更は触るファイルが重ならず、互いの関数も使わない。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作っていない・回していない。
+- 人が見るときの見どころ(分岐はコードで追った):
+  - 据え置きの再提出: レイヤーが掛かった状態で、主カメラを読んで同じまま提出し直すシーンでも、最後のレイヤーを外すと元の見た目(既定のカメラなら bValid=false、固有の設定を持つカメラはその設定)へ戻る。
+  - 場所の基盤の外し: 場所の表で下のモードに置いていないプロファイル、上のモードに読めるプロファイルを指定し、上のモードを Push してから Pop すると、Pop の時点で上のモードの基盤が外れ、警告が出る。
+- Next: カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 前の記録の場所の表の欄名を、実際の解析処理の `mode`・`profile`・`blendSeconds` に直した。既知の限界は前の記録のまま(開発用の `DebugCameraOverride`・`MultiViewCapture`、場所の表・天候の表の値は仮)。done-when (4) の試験は絶対規則 11 に従って作っていない。撮影・計測の確かめは回さない決まり。
+- U18 ゲームカメラの据え置きの再提出は、カメラの補間の前に控えた入力の PostProcess へ戻す: 着地(直し 0 回)
+## G14-GR61-LAYERS の差し戻しの直し(2026-12-13、run 20261213-090546 の反復 1)
+- Done: 人の判断に従い、評価の指摘 1 件だけを直した。ショットの終わりのブレンド中に、ゲームが主カメラを読んでそのまま出し直すと、カメラの補間が PostProcess を Director の書いた値との間で混ぜ、その途中の値を新しい入力と見て、戻す先の露出などが上書きされていた。`SubmitGameCamera` で提出を受けた時点で据え置きか(描画側と同じ規則で解決した SourceCameraId が控えと同じで、PostProcess が Director の最後に書いた有効な値と等しいか)を確かめ、据え置きなら控えた入力の PostProcess に置き換えてから補間に使う。判定は `CaptureInputPost` と同じ式を状態を変えない関数 `IsHeldPost` に切り出して共有した。補間の目標・遷移の起点・次の起点(`m_LastOutput`)に Director の書いた値が入らない。即時の提出も同じ入口を通るので、ブレンド中・ショット中の即時の提出も同じく直る。前の評価で確かめた `WriteCamera`・`ApplyLayersToMainCamera`・即時の提出の後処理は変えていない。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` は単位の作業ツリーと仕上げの両方で終了コード 0。`CameraDirector.cpp` を作り直し、`NorvesModule_Cinematic.lib` と `build\Game\Debug\Game.exe` まで生成し、エラー 0 件、変えたファイルの警告なし(`.harness/relay/G14-GR61-LAYERS-U18-verify.txt`・`.harness/relay/G14-GR61-LAYERS.verify/verify-1.txt`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作っていない・回していない。
+- 人が見るときの見どころ: 露出などの固有の設定を持つカメラにショットの上書きを掛け、ショットを時間をかけて外す間もゲームが主カメラを読んで出し直すシーンで、ブレンドが終わると元のカメラの設定に戻ること。
+- Next: カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 撮影・計測の確かめは回さない決まり。既知の限界は前の記録のまま(開発用の `DebugCameraOverride`・`MultiViewCapture`、場所の表・天候の表の値は仮)。
+- U19 ショットの PushShot・UpdateShot でも、受け取ったカメラを保存する前に据え置きの判定を通し、判定と戻しを 1 つの関数にまとめる: 着地(直し 0 回)
+## G14-GR61-LAYERS の差し戻しの直し(2026-12-13、run 20261213-184025 の反復 1)
+- Done: 評価の指摘 1 件を直した。カットシーンなどが主カメラを読んで、そのままショットのカメラとして渡すと、渡された `PostProcess` は Director 自身が書いた重ね合わせの結果になっている。`PushShot` と `UpdateShot` はこれをそのまま保存していたので、その値が次のカメラの補間の起点(`m_LastOutput`)に残り、ショットを時間をかけて外す途中の値が「戻す先の入力」(`m_InputPost`)を上書きして、最後に元の設定へ戻らなかった。直した後は、`PushShot` と `UpdateShot` が受け取ったカメラを保存する前に、`SubmitGameCamera` と同じ判定(`IsHeldPost(ResolveSourceCameraId(camera), camera.PostProcess)`)を行い、Director の書いた値のままなら `PostProcess` を `m_InputPost` に戻す。判定と戻しは private の `CameraDirector::RestoreHeldInputPost` の 1 つにまとめ、`SubmitGameCamera`(即時の提出 `SubmitGameCameraImmediate` はこれを呼ぶ)・`PushShot`・`UpdateShot` の 3 つが、受け取った値の写しをこの関数に通してから保存する。即時の提出の後にあった同じ結果になる重複した戻しは消した。変えたのは `CameraDirector.h` と `CameraDirector.cpp` だけ。
+- 止まった記録の手順をコードでたどった結果(露出補正の値。カメラは `SourceCameraId=11`・`bValid=true`・−2 EV、ショットの上書きは +2 EV、ほかのレイヤーは空):
+  - 時間 0 の `PushShot` と `Commit`: まだ Director は何も書いていないので据え置きではなく、ショットのカメラは −2 のまま保存される。`m_LastOutput` は −2、`WriteCamera` が `m_InputPost` に −2 を控え、主カメラに +2 を書く(`m_AppliedPost` は +2)。
+  - 主カメラ(+2)を写したカメラで `UpdateShot` と `Commit`: 入力元が 11 で値が `m_AppliedPost` と同じなので据え置きと判定し、保存の前に −2 へ戻す。`m_LastOutput` は −2 のまま、`m_InputPost` は −2、主カメラは +2。直す前はここで `m_LastOutput` に +2 が入っていた。
+  - 1 秒の線形の `ReleaseShot`: 補間の起点 `m_Transition.From` は `m_LastOutput` の −2。ショットのレイヤーは 1 秒かけて外れ始める。
+  - 主カメラ(+2)を `SubmitGameCamera` で出し直して `Commit(0.5)`: 提出は据え置きなので −2 に戻る。起点 −2 と目標 −2 の補間は −2(同じ値どうしの補間は `BlendLinear` などが元の値をそのまま返す)。`m_InputPost` は −2 のまま。レイヤーの結果は +2 と中立の 0 の中間の +1 で、主カメラに +1 を書く(`m_AppliedPost` は +1)。
+  - 主カメラ(+1)を出し直して `Commit(0.5)`: 提出は据え置きなので −2 に戻る。カメラの補間は経過 1.0 秒で終わり、ミキサーの遷移も終わってレイヤーの結果は無効になる。`WriteCamera` は `m_AppliedPost` を無効にし、主カメラに −2 を書く。最後の主カメラの `PostProcess` は元の −2 EV。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` は、単位の作業ツリー(`.harness/relay/G14-GR61-LAYERS-U19-verify.txt`)と仕上げ(`.harness/relay/G14-GR61-LAYERS.verify/verify-1.txt`)の両方で終了コード 0。どちらも `CameraDirector.cpp` を作り直し、`NorvesModule_Cinematic.lib` と `Game/Debug/Game.exe` まで生成した。エラーは 0 件で、警告は FreeType の CMake の互換の 1 件だけ。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、2 つのファイルは BOM 付きの CRLF のまま。
+- 人が見るときの見どころ: 露出などの固有の設定を持つカメラにショットの上書きを掛け、カットシーンが主カメラを読んでショットのカメラとして渡し続ける場面で、ショットを時間をかけて外した後に元のカメラの設定へ戻ること。引数なしの起動(ランチャー → 各シーン)と Rendering3DTest の見た目は前と変わらない(どのレイヤーも空なら Director の書いた値が無く、据え置きと判定されないので、カメラは受け取ったまま保存される)。
+- Next: カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。採った判断: 判定と戻しの関数は、受け取った値の写しに掛けてから保存する形にそろえた(保存の前に判定する、という条件に文字どおり合わせるため)。即時の提出は今までどおり受け取ったままのカメラを `WriteCamera` に渡す(書き込みの側の判定 `CaptureInputPost` が同じ述語を見るので、結果は変わらない)。既知の限界は前の記録のまま: ショットのカメラが主カメラと別の `PostProcess` を持つ場合は、ショットの間はそのカメラの値が入力として控えられる(レイヤーが無いときに主カメラへ出る値と同じ)。同じ `SourceCameraId` のカメラを、たまたま Director の最後に書いた値とまったく同じ `PostProcess` で出すと据え置きとみなす。開発用の `DebugCameraOverride`・`MultiViewCapture` は Director が書いた後の値を新しい入力として控える。
 
-- G18-GR101-SHADER-PASSES 要起票: `Game/Debug/EngineStatsImGuiView.cpp:234–244` で、ファイル変更による再読み込みの処理中に ImGui のボタンを押し、先の要求の結果だけが届いた時点で表示を更新すると、ボタンからの要求が完了する前に「再読み込みを待っています」が消えます。
+- G14-GR61-LAYERS 要起票: `SourceCameraId` と `CameraId` がともに 0 の −2 EV のカメラに +2 EV のショットを即時適用し、`Commit` 後に即時解除して `GetMainCamera()` を再提出すると、描画側が付けた登録 ID により据え置き判定が外れ、+2 EV が残ります（`CameraDirector.cpp:40`、`RenderingCoordinator.cpp:7425`）。
+
+- U1 置き場の中を指す絶対パスを置き場からの相対の名前に直して LoadShader と ReloadShader で使う: 着地(直し 0 回)
+
+### G19-GR106-SHADER-BUNDLE-P2(2026-12-14)
+- Done: `LoadShader` と `ReloadShader` の入口で、シェーダーの置き場の中を指す絶対パスを置き場からの相対の名前に直す(区切りを `/` にそろえ、英字の大文字・小文字とドライブ文字の違いは同じとみなす)。直した名前をバンドルの項目名・メモリのキャッシュの鍵・`--record-shader-manifest` の記録・ソースの読み込みに使う。置き場の外の絶対パスと相対パスの扱いは変えていない。Debug で AssetCook と Game のビルドが通った(exit=0)。
+- Next: なし。
+- Notes: 上の要起票 2 件(置き場の中の絶対パスが記録に残り `--check-recorded` が拒否する)はこの項目で直した。撮影・計測の確かめは回さない決まり。
+- U2 置き場の比較の前にパスを字面で整理し、相対の置き場を絶対化する: 着地(直し 0 回)
+- 差し戻し 1 回目の対応: 比べる前に絶対パスと置き場の両方を字面で整理し(重なった区切り・`.`・`..` を除く)、相対で設定された置き場は作業ディレクトリから絶対化してから比べる。`C:/Shaders//fullscreen.vert` も、置き場 `Assets/Shaders` に対する `<作業ディレクトリ>/Assets/Shaders/fullscreen.vert` も `fullscreen.vert` になる。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target AssetCook Game -- /m:1` が exit 0(Game.exe・AssetCook.exe までリンク。`.harness/relay/G19-GR106-SHADER-BUNDLE-P2.verify/verify-1.txt`)。試験は作らず回していない。
+
+- U1 新しい UI の入力・画面・部品のヘッダの宣言と CMake の列挙: 着地(直し 0 回)
+- U2 フォーカスの移動(方向のコーン・明示のリンク・並びの順・当たり判定): 着地(直し 0 回)
+- U3 画面と画面の積み・ポーズの集約・ホストへの通知: 着地(直し 0 回)
+- U4 部品の操作の状態と Button・Slider・Toggle・ScrollList: 着地(直し 0 回)
+- U5 UI の入力の取り込み(consume・押しっぱなし・束縛の表・パッドのリピート): 着地(直し 1 回)
+- U6 UiSystem への組み込みと Engine での結線: 着地(直し 0 回)
+- U7 入力の規約と UI の更新の順の文書・仕上げの確かめ: 着地(直し 1 回)
+## G15-GR68-UI-INTERACT UI の操作の部品・フォーカスの移動・UI の入力の取り込み・画面の積みとポーズの要求（2026-11-29、run 20261129-195222・反復 2、完了）
+- Done: `Library/Core/Public/UI/` に操作の部品（`UiControls`: Button・Slider・Toggle・CPU のクリップの ScrollList）と操作の状態（`UiInteraction`）、フォーカスの移動（`UiFocusNavigator`: 方向のコーンの中で中心の距離 + 直交のずれ × 重みが最小、明示のリンクを優先、Tab/Shift+Tab は登録順、無効の部品は飛ばす）、UI の入力の取り込み（`UiInputController`: `InputRouter::PriorityUI` に登録し、consume は前のフレームのモーダルと操作できる矩形で決め、UI が受けた Pressed の Released だけを止める。パッドの方向は自前のリピート。Menu の文脈から写す口は `UiInputBindings::LoadFromContext`）、画面の積み（`UiScreen`・`UiScreenStack`・`IUiHost`。ポーズする画面が 1 つ以上ある間だけ `SimulationPauseState` の Menu を 1 回積む）を置いた。`UiSystem::Tick` が入力の反映 → 積みの反映 → 各画面の `OnTick` を回し、`AppendBoardProxies` が部品の登録を確定して consume の状態を更新する。Engine の構築と破棄で Router とポーズの状態を結び、外す。規約は `Docs/Architecture/InputFoundation.md` の「製品の UI の入力（GR68）」と `Docs/Architecture/TickStages.md`。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`Game.exe` までリンク）。試験は作らない・回さない決まりなので、done-when (4) の `UiFocusNavigationTest`・`UiInputRoutingTest`・`UiPauseGateTest` は作っていない。
+- 人が見るときの見どころ: Game の `IUiHost` の実装と画面はまだ無い（G15-GR119-GAME-FLOW）ので、ゲームの見た目と操作は変わらない。モーダルの画面が無い間は UI の入力の受け手がキーもマウスも止めないので、既存のポーズのメニュー（Esc）の開閉とカメラの操作が今までどおり動くこと。
+- Next: G15-GR119-GAME-FLOW（Game が `IUiHost` を実装し、`OnInputContextChanged(true)` で `InputMapper::PushContext(MenuContext)` と `InputSystem::ReleaseAll` を呼び、`UiInputBindings::LoadFromContext` で Menu の文脈の Confirm・Cancel を写す）。
+- Notes: パッドのリピート（初回 0.4 秒・以後 0.1 秒・スティック 0.5）とフォーカスのコーン（半角 45 度・直交の重み 2）は根拠のない仮の値。`UiSystem::Tick` はシミュレーションの後に回るので、ポーズの画面を開いたフレームは進み、次のフレームから止まる。モーダルの間にフォーカスが操作できる部品に無ければ最初の有効な部品へ置く（キーとパッドで開いた直後から操作できる）。Engine の結線は `Library/Core/Private/Engine/Engine.cpp`（paths の外）に 4 行だけ足した。
+- U13 方向のコーンの外の候補へ移らず、ごく近い前方の候補を落とさない: 着地(直し 1 回)
+- U14 UI の入力の受け手の配送先を押下から解放まで保ち、押しっぱなしを新しい操作にしない: 着地(直し 1 回)
+- U15 Slider の押下と位置を部品の更新まで保ち、ホイールを最前面のリストへ渡し、OnTick の中の画面の取り外しで更新を飛ばさない: 着地(直し 1 回)
+- U11 マウスとパッドの束縛を引き当て、ポインタの有効を UiSystem から入れる: 着地(直し 2 回)
+- U12 入力の規約の文書を直しの内容にそろえ、仕上げのビルドを回す: 着地(直し 0 回)
+## G15-GR68-UI-INTERACT 差し戻しの直し（2026-12-12、run 20261212-162611 の反復 2、完了）
+- Done: フォーカスの移動は、明示のリンクが無いとき方向の距離が正でコーンの中（境界を含む）の候補だけを「中心の距離 + 直交のずれ × 重み」で比べ、無ければその場に留まる（前方の半平面への代わりと近い候補の足切りを消した）。UI の入力の取り込みは「モーダル、またはポインタが有効（`UiScreenStack::IsCursorRequested` を `UiSystem` が毎フレーム `SetPointerActive` へ入れる）で前フレームの操作できる矩形の上」で決め、ポインタの条件はマウスのボタン・ホイールと UI の操作に束縛されたキー・パッドのボタンの押下だけに効く（非モーダルで hover した部品を Enter で決定でき、束縛の無いキーはゲームへ通る）。Repeat・Released・ドラッグは押下の配送先に従い、修飾が途中で変わっても押下時の操作を使う。パッドは切断で印を消さず、`ReleaseAll`・Background の後に押したままのボタンの Pressed を UI の操作にしない。倒れたままのスティックは中立に戻るまで方向にせず、十字とスティックのリピートはスロットごとに持つ。束縛は `FindMouseAction`・`FindGamepadAction(slot, button, modifiers)` でマウスとパッドも引き当て、パッドはスロットの一致、修飾は全種類で照合する（既定のパッドの束縛は全スロット。左ボタンの Confirm はクリックの決定と二重にしない）。Slider は押した部品の ID と最後の操作の位置を次の入力のフレームまで保って値を決め、ホイールは入力のスコープの下限以上で最前面の ScrollList（ID で登録）だけが受ける。`UiSystem::Tick` は画面の写しを取ってから `OnTick` を回す。規約は `Docs/Architecture/InputFoundation.md` の「製品の UI の入力（GR68）」に合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（error C・error LNK・error MSB 0 件、`Game.exe` までリンク。`.harness/runs/20261212-162611/verify-G15-GR68-UI-INTERACT-U12.txt`）。試験は作らない・回さない決まりなので、done-when (4) の試験は作っていない。
+- 人が見るときの見どころ: Game の `IUiHost` の実装と画面はまだ無い（G15-GR119-GAME-FLOW）ので、ゲームの見た目と操作は変わらない。カーソルを出す画面もモーダルの画面も無い間は UI の入力の受け手が何も止めないので、既存のポーズのメニュー（Esc）の開閉とカメラの操作が今までどおり動くこと。
+- Next: G15-GR119-GAME-FLOW。
+- Notes: パッドのリピートの値（初回 0.4 秒・以後 0.1 秒・スティック 0.5）とフォーカスのコーン（半角 45 度・直交の重み 2）は根拠のない仮の値のまま。
+- U17 ホイールでスクロールした後はフォーカスへの追従を止める: 着地(直し 0 回)
+- U16 パッドの押し直しの配送先・左ボタンの束縛の押下時の判定・非モーダルのポインタの条件: 着地(直し 0 回)
+- U18 入力の規約の文書を直しにそろえ、仕上げの Game のビルドを回す: 着地(直し 0 回)
+## G15-GR68-UI-INTERACT 差し戻しの直し（2026-12-12、run 20261212-162611 の反復 3、完了）
+- Done: パッドは `ReleaseAll`・`Background` の後も押したままのボタンの配送先を残し、押し直しの `Pressed` で配送先を変えず UI の操作も始めない（モーダルの間は `Pressed` だけ取り込む）。モーダルを開く前からゲームで押していたボタンの `Released` はゲームへ届き、`Released` が届かずに離れたボタンの印はサンプルで消す。左ボタンの束縛の操作はポインタの押下に載せ、有効な部品の上なら部品の操作だけ、部品の外なら束縛の操作だけを送る（部品の外の `Confirm` は画面の `OnAction` へだけ渡す）。hover とフォーカスの移動はモーダルかポインタが有効な間だけにし、非モーダルのマウスの移動は UI が押下を取ったボタンを押している間だけ取り込む。ホイールが ScrollList に届いたらフォーカスへの追従を止め、ポインタ以外でフォーカスを置くと再開する。`InputFoundation.md` の製品の UI の入力の節を合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（error C・error LNK・error MSB 0 件、`Game.exe` までリンク。`.harness/runs/20261212-162611/verify-G15-GR68-UI-INTERACT-U18.txt`）。試験は作らない・回さない決まりなので作っていない。
+- 人が見るときの見どころ: Game の `IUiHost` の実装と製品の UI の画面はまだ無い（G15-GR119-GAME-FLOW）ので、ゲームの見た目と操作は変わらない。既存のポーズのメニュー（Esc）の開閉と、パッド・マウスでのカメラの操作が今までどおり動くこと。
+- Next: G15-GR119-GAME-FLOW。
+- Notes: 部品の外の左クリックに束縛した `Confirm` は、フォーカスの部品を決定せず画面へだけ渡す形を採った。ホイールで止めた追従は、方向キーで移る先が無くてもフォーカスを置き直すので再開する。
+## G15-GR68-UI-INTERACT 人の判断による再開（2026-12-13、run 20261212-234305・反復 1、完了）
+- Done: 判断役の判断に従い、統合ブランチ feature/scene-launcher を取り込んだうえで 2 点を直した。(1) 部品 A の上で左ボタンを押し、部品 B の上で離した後の `Enter` で A が決定されていた。`UiSystem::ApplyInputEvent` の `PointerUp` で、同じ部品の上で押して離したときだけ決定する判定の後、押下を解いて、離した位置の有効な部品へ hover とフォーカス（ポインタ由来）をそろえる。部品の無い位置で離したときはフォーカスを動かさない。(2) 非モーダルでポインタが有効なとき、部品の無いスクロールの表示領域の上でも決定などのキーとパッドのボタンを UI が取り込んでいた。`UiSystem::AppendBoardProxies` が部品の当たり矩形とスクロールの表示領域を別々に `UiInputController::SetInteractiveRects` へ渡し、束縛したキー・パッドのボタンの `Pressed` と十字キーのリピートは部品の当たり矩形の上だけで取り込む。マウスのボタンとホイールは両方の上で取り込む（従来どおり）。
+- 確定した規則: マウスのポインタで UI の部品を操作できるのは、カーソルを出す画面（`UiScreen::bShowsCursor`）が積まれている間か、モーダル（`bBlocksInput`）の画面が開いている間だけ。ポインタで操作する画面は `bShowsCursor` を立てる。立てない画面（HUD など）の部品は方向キー・パッド・`Tab` で操作し、OS のカーソルが見えていても hover・フォーカスの移動・取り込みをしない（`Game/Input/CursorPolicy.cpp` がパッドの操作中やゲームの操作中にカーソルを隠す・固定するため）。`UiScreen.h` のコメントと `Docs/Architecture/InputFoundation.md` の GR68 の節に書いた。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が exit=0 で `Game.exe` をリンク、`error C`/`error LNK`/`error MSB` 0 件（`.harness/relay/G15-GR68-UI-INTERACT.verify/verify-1.txt`）。試験は決まりにより作らない・回さない。
+- 合否に含めない端の場合（done-when の (5)）: より優先度の高い入力の受け手（リバインドの取り込み・デバッグ表示）がパッドのサンプルやボタンを先に消したときに `m_PhysicalPadButtons` が古いまま残ること。ScrollList の表示の外の部品の登録を呼び出し側が省いたときに、モーダル中のフォーカスの置き直しでスクロールの追従が再開しうること。パッドの状態が Live から Background へ移ったときに UI が取り込んだ印が残ること（次の Pressed で上書きされる）。
+- 人がゲームで確かめるときの見どころ: カーソルを出す画面で部品 A の上で押して部品 B の上で離し、そのまま `Enter` を押すと B が決定される。カーソルを出さない画面の部品にカーソルを重ねてから `Enter` を押すと、UI は取り込まずゲームへ届く。いまは製品の UI の画面がゲームに無いので、タイトルとポーズの流れを作る G15-GR119-GAME-FLOW が入ってから確かめる。
+- Next: G15-GR119-GAME-FLOW が `GameUiHost`（`IUiHost` の Game 側の実装）と画面を作る。
+- U19 離した位置の部品へ hover とフォーカスをそろえ、取り込みの矩形を部品と表示領域に分ける: 着地(直し 0 回)
+- U20 ポインタの有効の規則を UiScreen.h と入力の文書に書き、仕上げの Game のビルドを回す: 着地(直し 0 回)
+## G15-GR68-UI-INTERACT 判断役の判断による仕上げ（2026-12-13、run 20261213-031800・反復 1、完了）
+- Done: 判断役の判断に従い、コードの動きは変えずに注釈と文書を直した。カーソルを出さない非モーダルの画面（HUD など）は表示だけで、キー・パッドのボタン・左スティック・OS のカーソルの位置のどれでも UI の入力を取り込まず、ゲームへ通す。方向キー・パッド・`Tab` で部品を操作する画面はモーダル（`bBlocksInput`）にする。この規則を `UiScreen.h` の `bShowsCursor`、`UiInputController.h` のクラスの注釈、`Docs/Architecture/InputFoundation.md` の GR68 の節に書き、「印を立てない画面の部品は方向キー・パッド・`Tab` で操作する」という前の記述を取り下げた。
+- Done: 統合ブランチ feature/scene-launcher を取り込んだ（5544f4d2f）。`UiSystem.h`・`UiSystem.cpp`・`PROGRESS.md` の競合は両方の変更を残して解いた。`UiSystem::Tick` では、文字の焼き直し（`UiFontService::Tick`）を入力と画面の更新より先に呼ぶ。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が exit=0、`error C`/`error LNK`/`error MSB` 0 件、`build\Game\Debug\Game.exe` までリンク（`.harness/relay/G15-GR68-UI-INTERACT.verify/verify-1.txt`）。触った 3 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未実施: 試験は作らない・回さない決まりにより、done-when の試験は作っておらず、ctest も回していない。アプリの起動・撮影はしていない。
+- 人がゲームで確かめるときの見どころ: Game 側の画面と `GameUiHost` は G15-GR119-GAME-FLOW が作るので、今は新しい UI の入力の取り込みが起きる場面は無い。画面ができたら、HUD だけを出している間に方向キー・十字キー・`Enter` がゲームへ届くこと、メニュー（モーダル）を開くと方向キー・パッド・`Tab` でフォーカスが移り、ゲームの操作が止まることを見る。
+- Next: ランナーの評価者の反証（危険地帯: 入力の配送の Public API）。G15-GR119-GAME-FLOW が `GameUiHost`（`IUiHost` の Game 側の実装）と画面を作る。
+- Notes: 遊びながら HUD の上の項目をキーで選ぶ画面が後で要るようになったら、そのときに専用の印を足す（判断役の判断）。
+- U21 カーソルを出さない非モーダルの画面は入力を取り込まない規則に注釈と文書をそろえ、仕上げの Game のビルドを回す: 着地(直し 0 回)
+
+
+- U22 表示だけの画面の部品をフォーカスの候補・当たり判定・ホイールの受け先・OnAction から外す: 着地(直し 0 回)
+## G15-GR68-UI-INTERACT 差し戻しの直し（2026-12-14、run 20261214-044011・反復 1、完了）
+- Done: 表示だけの画面（`bBlocksInput` も `bShowsCursor` も立てない非モーダルの画面。HUD など）の部品を、ほかの画面がカーソルを出していても入力の対象から外した。入力を受けるかは画面ごとに積んだ時点の `bBlocksInput || bShowsCursor` で決める（`UiScreenStack::AcceptsInputAt`）。表示だけの画面の `OnTick` の中では `UiInteraction::SetScopeAcceptsInput(false)` の間に登録するので、部品はフォーカスの候補・当たり矩形・ホイールの受け先に載らない（描画は続く）。`UiScreenStack::DispatchAction` も表示だけの画面の `OnAction` を飛ばす。画面の外（スコープ 0）で登録する部品の扱いは変えていない。`UiScreen.h` の `bShowsCursor` の注釈と `Docs/Architecture/InputFoundation.md` の GR68 の節に同じ規則を 1 文ずつ足した。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（`UiInteraction.cpp`・`UiScreenStack.cpp`・`UiSystem.cpp` を再コンパイルし、`Game/Debug/Game.exe` までリンク。`.harness/relay/G15-GR68-UI-INTERACT.verify/verify-1.txt`、HEAD fb6d2fc5c）。触った 7 本のソースは BOM 付き・CRLF のままで、`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未実施: 試験は作らない・回さない決まりにより、done-when の試験は作っておらず、ctest も回していない。アプリの起動・撮影はしていない。
+- 人がゲームで確かめるときの見どころ: Game 側の画面は G15-GR119-GAME-FLOW が作るので、今は起きる場面が無い。画面ができたら、HUD を出したままカーソルを出す別の画面を開き、HUD の部品の上にカーソルを置いても HUD の部品が hover せず、`Enter` がゲームへ届くことを見る。
+- Next: ランナーの評価者の反証（危険地帯: 入力の配送の Public API）。G15-GR119-GAME-FLOW が `GameUiHost` と画面を作る。
+- Notes: 表示だけの画面の判定は積んだ時点の印で固定する（積んでいる間に `bBlocksInput`・`bShowsCursor` を替えても数え直さない既存の決まりに合わせた）。
+
+- G15-GR68-UI-INTERACT 要起票: 背面の表示専用 HUD と前面の画面に同じ非ゼロ ID の `ScrollList` を置き、前面でホイールを下に回すと、先に更新する HUD がスクロール量を使い切り、前面が動きません（`UiControls.cpp:197`、`UiInteraction.cpp:128–136`）。
+- G15-GR68-UI-INTERACT 要起票: 非モーダル画面の `ScrollList` で全項目を毎フレーム登録し、A にカーソルを合わせます。マウスを動かさずホイールで B が同じ位置に来るまで送り、表示更新後に `Enter` を押すと、A にフォーカスが残って A が決定されます（`UiSystem.cpp:206–210,236–258,368–398`）。
+
+- U1 IWindow と WindowsWindow に最小化の状態・通知と閉じる要求を足す: 着地(直し 0 回)
+- U2 IApplicationHandler に閉じる要求の問い合わせ OnCloseRequested を足す: 着地(直し 0 回)
+- U3 音のモジュールがポーズの理由を受けて、全体か世界の音だけを一時停止する: 着地(直し 1 回)
+- U4 ApplicationProcessor で窓の出来事をポーズの理由と終了へつなぎ、偽の出来事の起動引数を足す: 着地(直し 0 回)
+## G15-GR119-WINDOW-EVENTS 仕上げ（2026-11-29、run 20261129-060456・反復 2。上の U1〜U4 はこの項目の単位）
+- Done: (1) `IWindow` に `IsMinimized()`・`OnMinimizedChanged()`・`ConsumeCloseRequest()`。`WindowsWindow` は WM_SIZE の SIZE_MINIMIZED/SIZE_RESTORED/SIZE_MAXIMIZED で最小化の変化を通知し、WM_CLOSE では `DestroyWindow` せずに要求を立てて 0 を返す（WM_QUERYENDSESSION は既定の処理のまま）。(2) `IApplicationHandler::OnCloseRequested()`（`ECloseRequestResponse { AllowExit, Defer }`、既定 AllowExit。`ApplicationHandlerBase` にも既定）。`ApplicationProcessor::ProcessPlatformMessages` が要求を読んで handler に聞き、AllowExit なら `RequestExit(0)`、Defer なら続け、最初の Defer から `BootConfig::CloseRequestForceExitSeconds`（既定 10 秒、根拠のない仮）の内の 2 回目の要求で確認を待たずに終える。WM_QUIT と `--exit-after-frames` などの自動の終了は今のまま。(3) フォーカスの喪失で FocusLost（`BootConfig::bPauseOnFocusLoss`、既定 true）、最小化で Minimized を 1 回だけ積み、復帰・復元で外す。Menu の理由は触らない。入力の解除は G1 の経路のまま。(4) 音のモジュールが `OnPauseStateChanged` を受け、FocusLost か Minimized なら全ボイスを一時停止、それ以外の理由だけなら SE・環境のバスの音だけを止めて UI と音楽は鳴らす。(5) 開発ビルドだけ `--simulate-focus-loss-at-frame=<n>`・`--simulate-minimize-at-frame=<n>`・`--simulate-close-request-at-frame=<n>`（本物と同じ経路へ入れる。喪失と最小化は n+60 フレームで戻す）。ログのキーは `WINDOW_PAUSE`・`WINDOW_CLOSE_REQUEST`・`WINDOW_EVENT`。（この節の `ConsumeCloseRequest()` の名前と、最初の Defer からの時間の数え方は、後の「閉じる要求の経路の作り直し」の節で作り直した。）
+- 証拠: `.harness/runs/20261129-060456/verify-G15-GR119-WINDOW-EVENTS-U4.txt`（`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0・コンパイラの警告 0 で `Core.lib`・`Game.exe` まで生成。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致）。
+- 試験: 試験は作らず回していない（人の決まり）。done-when (6) の `WindowPausePipelineTest`・`AudioPauseRoutingTest` は作っていない。（その後の完了条件の書き換えで、試験の (6) は完了条件から外れた。）
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、Alt+Tab で別の窓へ移るとゲームの時間が止まって音が消え、戻ると動き出す。最小化と復元でも同じ。× ボタン・Alt+F4 では今までどおりすぐ終わる（Game の handler は既定の AllowExit）。ログに `WINDOW_PAUSE reason=FocusLost op=push` などが出る。
+- Next: ランナーの評価者の反証（IWindow・IApplicationHandler は Public API）。Defer を返す終了の確認の画面と、偽の出来事を使う確かめは G15-GR119-FLOW-CHECK など後続の項目。
+- Notes: 採った判断: 接続の後に一度もフォーカスを得ていない窓の喪失（`--window-background` での起動）ではポーズしない。閉じる要求の上限が 0 のときは時間に関係なく 2 回目で終え、上限を過ぎた後の要求は新しい最初の要求として handler に聞き直す。偽のフォーカスの喪失は、今フォーカスが無ければ先に獲得を入れてから喪失を入れる。窓の接続の切り替え・終了では、その接続が積んだ FocusLost・Minimized だけを外す。既知の限界: 偽の出来事の復帰までの 60 フレームは仮の値。偽のフォーカスの獲得は本物の窓の状態と食い違ってよい（開発用）。
+- U7 停止中に要求された音を、停止の理由が外れるまでバックエンドで開始しない（保存した差分を当てる）: 着地(直し 0 回)
+- U8 閉じる要求を受信時刻つきで全ての登録窓から順に消費し、偽の窓の出来事を実際の状態と分けて持つ（保存した差分を当てる）: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 差し戻しの直し（2026-11-29、run 20261129-111533・反復 1。上の U7・U8 はこの項目の単位）
+- Done: 評価の差し戻し 4 点を直した。(1) 1 回のメッセージ処理で `WM_CLOSE` が 2 件届いても 2 件目を失わない: 窓が要求を受信時刻（steady_clock のナノ秒）つきで列に積み、`IApplication::ConsumeCloseRequest` が全ての登録窓から受信の早い順に返し、`ProcessPlatformMessages` が同じフレームの要求を全部順に判定する。上限の起点は保留にした要求の受信時刻。(2) メイン以外の登録窓の × も同じ経路でハンドラに届く。(3) 偽のフォーカスの喪失・最小化を実際の状態と別に持ち、偽の期間の終わりは実際の状態に戻す（偽の最小化の間に実際にも最小化していれば `Minimized` は残る）。(4) 全体停止中・世界の音の停止中に要求された音は、停止の理由がすべて外れるまでバックエンドで開始しない（Null バックエンドの単発の SE が復帰前に回収されない）。UI の音と音楽はその場で始まる。（(1)・(2) の受信時刻の列と `ConsumeCloseRequest` は、後の「閉じる要求の経路の作り直し」の節で、窓ごとの回数とフレームごとの時刻に作り直した。）
+- 証拠: `.harness/runs/20261129-111533/verify-G15-GR119-WINDOW-EVENTS-U8.txt`（U7 を入れた先頭 659e9ad の上で `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0。`ApplicationProcessor.cpp`・`WindowsWindow.cpp`・`WindowsApplication.cpp` をコンパイルして `Game.exe` を生成）。2 通りの numstat は 11 ファイルすべてで一致。verify の ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、鳴っている音があるときに Alt+Tab で離れて戻ると音が止まってから鳴り直し、離れている間に要求された単発の音は戻ったときに鳴る。× を続けて 2 回押しても 1 回目で終わる（Game の handler は AllowExit）。
+- Next: ランナーの評価者の反証（前回の指摘への対応差分 659e9ad・615e1ad）。
+- Notes: `Library/Core/Public/Application/IApplication.h`（paths の外。Application の同じ公開の型の並び）に、全ての登録窓の閉じる要求を集める純粋仮想の `ConsumeCloseRequest` を足した（実装は WindowsApplication だけ）。既知の限界: 背面で起動した直後、最初の配送の前に未フォーカスと最初のフォーカスの獲得が続けて届くと、配送の中で `FocusLost` が一度積まれてすぐ外れる（配送の後の状態は正しい）。前の反復の単位の作業ツリーが別のタスクに使い回されたので、レビュー済みの差分を当て直した（適用後の中身のハッシュが元と一致）。（`ConsumeCloseRequest` は後の節で `ConsumeCloseRequests` に作り直した。）
+- U9 偽のフォーカスの喪失で獲得を挟まず、閉じる要求を公開の口で全ての窓から失わずに集める: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 差し戻しの直し（2026-11-29、run 20261129-145219・反復 1。上の U9 はこの項目の単位）
+- Done: 評価の差し戻し 3 点を直した。(1) 実際にフォーカスを失っている間に `--simulate-focus-loss-at-frame` の偽の喪失が来ても、獲得の通知を挟まず実効の状態（実際のフォーカス && !偽の喪失）だけを送るので、`FocusLost` の理由が一度も外れず、止めている音が開始されない。偽の復帰・最小化・復元も同じ実効の状態の形にそろえた（前回の既知の限界「背面での起動時に偽の喪失が先に獲得を入れる」もこれで無くなった）。(2) `WindowsApplication::ConsumeCloseRequest` は具象型で絞らず、登録された全ての `IWindow` から公開の `ConsumeCloseRequest` で要求を出し切ってアプリ側の受信時刻の昇順の列へ移し、先頭から返す（独自の `IWindow` の × もハンドラに届く。列を伸ばせないときも取り出した要求を失わない）。(3) `WindowsWindow` の閉じる要求の列を 8 件固定から伸びる列（構築時に 8 件分を予約）にし、1 回のメッセージ処理で 9 件以上届いても期限内の再要求を捨てない（伸ばせないときは最後の要素を最新の受信時刻で上書きする）。（(2)・(3) の受信時刻の列と確保の失敗の扱いは、後の「閉じる要求の経路の作り直し」の節で作り直した。）
+- 証拠: `.harness/runs/20261129-145219/verify-G15-GR119-WINDOW-EVENTS-U9.txt`（`cmake --build build --config Debug --target Game -- /m:1`。1 回目は実行枠の古いビルドの GLOB が今の木に無い `AIPerceptionSmokeRoutine.cpp` を指して EXIT=1、CMake の再生成の後の 2 回目が EXIT=0・エラー 0 で `Core.lib`・`Game.exe` まで生成。`ApplicationProcessor.cpp`・`WindowsWindow.cpp`・`WindowsApplication.cpp` は 1 回目でエラーなくコンパイル済み）。2 通りの numstat は 5 ファイルすべてで一致。verify の ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、Alt+Tab で離れている間は音が止まったままで、戻ると鳴り直す。× を続けて 2 回押しても 1 回目で終わる（Game の handler は AllowExit）。
+- Next: ランナーの評価者の反証（前回の指摘への対応差分 f8a4e8d）。
+- Notes: 1 回目のビルドの失敗は実行枠のビルドのフォルダに残っていた古いプロジェクトの参照で、この項目の変更とは関係ない（再生成で消えた）。
+
+## G15-GR119-WINDOW-EVENTS 再検証の失敗の確かめ（2026-11-29、run 20261129-145219・反復 2）
+- Done: 反復 1 の後のランナーの再検証（`cmake --build build --config Debug --target Game -- /m:1`）は、`Core` の並列コンパイル中に `error C1060`（コンパイラのヒープ切れ）で EXIT=1 だった。落ちた翻訳単位は `World.cpp`（この項目で触っていない。再ビルドで再コンパイルされたのはこの 1 本だけで、`ApplicationProcessor.cpp`・`WindowsWindow.cpp`・`WindowsApplication.cpp` の .obj は再検証の中でエラーなく生成済み）。ほかの実行枠のコンパイルと重なった空きメモリの不足で、コードの変更は要らない。
+- 証拠: `.harness/runs/20261129-145219/aux-G15-GR119-WINDOW-EVENTS-rebuild-after-C1060.txt`（同じ実行枠で同じコマンドを回し直し EXIT=0・エラー 0・コンパイラの警告 0。`Core.lib`・`NorvesAudioDomain.lib`・`NorvesModule_Audio.lib`・`Game.exe` まで生成）。verify の ctest の行は試験を回さない決まりで回していない（Test のフォルダは既に無く、`IApplication`・`IWindow` を継承する試験の偽物も無い）。
+- Next: ランナーの評価者の反証（前回の指摘への対応差分 f8a4e8d）。
+- Notes: なし。
+- U10 偽のフォーカスの喪失中は窓の入口で OS の入力を止め、閉じる要求の時刻を確保の失敗でも期限判定に要る分だけ残す: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 差し戻しの直し（2026-11-29、run 20261129-145219・反復 3。上の U10 はこの項目の単位）
+- Done: 評価の差し戻し 2 点を直した。(1) `--simulate-focus-loss-at-frame` の偽の喪失の間は、実際の窓にフォーカスがあっても OS の入力（キー・文字・マウスのボタン・移動・ホイール・raw mouse）を窓の入口で入力系へ渡さない: `IWindow::SetInputSuppressed()`（既定は何もしない）を足し、`WindowsWindow` は抑止中の入力の分岐と WM_CHAR を作る前の判定（`ShouldTranslateKeyMessage`）を止める。抑止の切り替えではキーの repeat と raw mouse の履歴を消し、抑止の前から押し続けたキーの repeat だけで操作を再開させない。`ApplicationProcessor` は偽の喪失の開始・終了と窓の接続を切るときに切り替える。(2) 閉じる要求の期限判定がメモリの確保の失敗で誤らない: `WindowsWindow` は WM_CLOSE の列を伸ばせないとき、先頭（前の保留との間隔に使う）・新しい時刻・最も短い隣の間隔の両端を残して途中の 1 件を外し、空いた枠へ入れる（期限の判定は隣どうしの間隔のどれかが上限の内かで決まるので、判定は変わらない）。`WindowsApplication` は集約の列をやめ、登録時に窓ごとの先頭 1 件の枠を用意して、回収では確保せずに各窓の先頭の最小（同じ時刻なら登録の早い窓）を返す。
+- 証拠: `.harness/runs/20261129-145219/verify-G15-GR119-WINDOW-EVENTS-U10.txt`（`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0・コンパイラの警告 0 で、`ApplicationProcessor.cpp`・`WindowsWindow.cpp`・`WindowsApplication.cpp` をコンパイルして `Game.exe` を生成）。2 通りの numstat は 6 ファイルすべてで一致。verify の ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、`--simulate-focus-loss-at-frame=<n>` で起動すると、n フレームから 60 フレームの間はキー・マウスを押してもカメラや操作が動かず、戻った後は押し直すと動く。× を続けて押したときの動きは前のまま（Game の handler は AllowExit なので 1 回目で終わる）。
+- Next: ランナーの評価者の反証（前回の指摘への対応差分 d299fcf）。
+- Notes: 既知の限界: 窓のカーソルの適用（固定・非表示）の判定は実際のフォーカスのままで、抑止では変えていない。（閉じる要求の時刻の扱いは下の節で作り直した。）
+- U11 閉じる要求を窓ごとの回数だけにし、時刻はメッセージを回したフレームで 1 回だけ測る: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 閉じる要求の経路の作り直し（2026-11-29、run 20261129-204505・反復 1。上の U11 はこの項目の単位）
+- Done: 閉じる要求の経路を、メモリを確保しない形に作り直した。`IWindow`・`IApplication` の口を `uint32_t ConsumeCloseRequests() noexcept`（前回の取り出しから届いた回数を返して 0 に戻す。`IWindow` の既定は 0）にした。`WindowsWindow` は `WM_CLOSE` で `DestroyWindow` せずに回数を 1 足して（`UINT32_MAX` で飽和）0 を返し、`WM_NCDESTROY` の後片付けで 0 に戻す。`WindowsApplication` は登録された窓の回数を足し合わせるだけにした（窓ごとの先頭の枠と、登録時のその巻き戻しを消した）。`ApplicationProcessor::ProcessPlatformMessages` は `PumpMessages` の後に回数を 1 回取り、steady_clock の時刻を 1 回だけ測って、回数の分だけ同じ時刻で `HandleCloseRequest` を呼ぶ。判定は前のまま（保留中で前の保留から `CloseRequestForceExitSeconds` の内なら確認を待たずに `RequestExit(0)`、それ以外は handler に聞き、AllowExit なら `RequestExit(0)`、Defer なら保留の時刻を記録してループを続ける）。偽の閉じる要求は、実の要求を配り終えた後に同じ時刻で配る。受信時刻の列・間引き・配送の列・確保の失敗の分岐（try/catch）は無くなった。(1) の最小化と (3)〜(5) は変えていない。
+- 証拠: `.harness/runs/20261129-204505/verify-G15-GR119-WINDOW-EVENTS-U11.txt`（`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0 で `Core.lib` と `Game.exe` まで生成。警告は変えていないファイルの既存のものと shaderc の LNK4099 だけ。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 7 ファイルで一致。旧い `ConsumeCloseRequest`・`CloseRequestHead`・`m_CloseRequestTimes`・`RecordCloseRequest`・`hasUnbufferedRequest` の残りは 0 件）。ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、窓の × で終わる（既定の handler は AllowExit）。`--simulate-close-request-at-frame=<n>` で起動すると n フレームで閉じる要求が入り、同じく終わる。
+- Next: ランナーの評価者の反証（IWindow・IApplication の Public API が変わったので危険地帯）。
+- Notes: 既知の限界: 閉じる要求の時刻は要求ごとには測らず、メッセージを回した後にフレームごとに 1 回測った値でまとめて扱う。WM_CLOSE はスレッドがメッセージを回して DefWindowProc が SC_CLOSE を処理したときにしか届かないので、1 回の回しの中の要求どうしの差は ms の単位で、上限（既定 10 秒）よりずっと短い。そのため同じフレームに 2 件届いて 1 件目が Defer なら、2 件目は上限の内として確認を待たずに終える。回数は `WM_CLOSE` を受けた窓の後片付け（`WM_NCDESTROY`）で 0 に戻すので、登録を外す前に破棄した窓の取り出していない要求は捨てる。
+- U12 Game の起動シーンの判定で未定義の option を使うログ 2 行を直し、Debug の Game のビルドを通す: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 完了条件の写しと仕上げ（2026-12-13、run 20261213-020957・反復 1。上の U12 はこの項目の単位）
+- Done: 作業ブランチの `TASKS.md` の本項目の done-when・verify・paths を、統合ブランチの文面（判断役の書き換えの後）にそろえた。今のコードを新しい (1)〜(5) と照らし合わせ、ずれが無いことを確かめた（`ConsumeCloseRequests()` は引数なしで回数を返して 0 に戻す。時刻は `PumpMessages` の後にフレームで 1 回だけ取り、上限の内かどうかはそのフレームの時刻と保留を記録したフレームの時刻の差で決める。上限 0 以下は 0 に丸めて、保留中の次の要求で時間に関わらず `RequestExit(0)`。閉じる要求の経路にメモリの確保と try/catch は無い）。前の節の古い記述（`ConsumeCloseRequest`・受信時刻の列・確保の失敗の扱い・試験 (6)）には、後の節で作り直したことを書き添えた。仕上げのビルドで、分岐元（df615a0d4）から `GameApplicationHandler::ResolveStartupScene` の `--ai-nav-smoke` の分岐のログ 2 行が未定義の `option` を参照し、Debug の Game が C2065 で落ちていたので、引数を `"--ai-nav-smoke"` に直した（統合ブランチでは後の変更でこの分岐が書き直されて直っている）。
+- 証拠: `.harness/relay/G15-GR119-WINDOW-EVENTS.verify/verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0・エラー 0 で `Core.lib`・`NorvesModule_Audio.lib`・`Game.exe` まで生成。警告は shaderc の LNK4099 と変えていないファイルの既存のものだけ）。U12 を当てる前の同じコマンドは `GameApplicationHandler.cpp` の C2065 が 2 件で落ちた。2 通りの numstat は `TASKS.md`・`PROGRESS.md`・`GameApplicationHandler.cpp` で一致。verify の ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、Alt+Tab・最小化でゲームの時間と音が止まり、戻ると動き出す。× ボタンではすぐ終わる（Game の handler は既定の AllowExit）。
+- Next: ランナーの評価者の反証（IWindow・IApplication・IApplicationHandler の Public API）。統合ブランチの取り込み直しはタスクボードに任せる（`ApplicationProcessor.cpp`・`IApplicationHandler.h`・`AudioDomain.cpp`・`PROGRESS.md` に加えて `GameApplicationHandler.cpp` の 2 行も衝突する。後者は統合ブランチ側の書き直しを採ればよい）。
+- Notes: 既知の限界は前の節のとおり（閉じる要求の時刻はフレームごとに 1 回測った値でまとめて扱い、要求ごとの受信の間隔は測らず保証もしない）。上限 0 以下のときは、保留中の次の要求で時間に関わらず確認を待たずに終える。
+- U13 閉じる要求の配送からログを外し、配り終えた後に応答ごとの回数を 1 行だけ出す: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 閉じる要求のログの移しと仕上げ（2026-12-14、run 20261214-044746・反復 1。上の U13 はこの項目の単位）
+- Done: 閉じる要求のログは、配り終えた後に 1 フレーム 1 行で出す。`HandleCloseRequest` からログを外し、応答の種類（`ECloseRequestOutcome` の Forced・Allowed・Deferred・Ignored）を返す形にした。`ProcessPlatformMessages` は実と偽の要求の応答をローカルの整数で数え、最後の return の直前に、回数が 1 以上のときだけ `WINDOW_CLOSE_REQUEST forced=… allowed=… deferred=… ignored=… simulated=…` を 1 行出す。偽の閉じる要求では `ConsumeSimulatedWindowEvent` の `WINDOW_EVENT` のログを出さない（フォーカスの喪失・復帰・最小化・復元の偽の出来事のログは今のまま）。閉じる要求の経路（`WM_CLOSE` での加算・`ConsumeCloseRequests`・配送のループ・`HandleCloseRequest`・偽の要求）に `LOG_`・`String`・コンテナの操作が無いことを grep で確かめた。あわせて統合ブランチ `feature/scene-launcher` を取り込んだ（この PC の clang-cl のビルドに要る `MatrixUtils.h` などの直しが統合ブランチにしか無く、作業ブランチのままでは触っていない Math のヘッダで落ちるため）。衝突は双方の追加を両方残して解き、`WindowsWindow::ShouldTranslateKeyMessage` は統合ブランチの左右の修飾キーの判定に、偽のフォーカスの喪失の抑止（`AcceptsInput()`）を合わせた。`Game/GameApplicationHandler.cpp` は統合ブランチの版をそのまま採った（U12 の 2 行の直しは統合ブランチ側で別の形で済んでいる）。
+- 証拠: `.harness/relay/G15-GR119-WINDOW-EVENTS.verify/verify-1.txt`（取り込みの後の先頭で `cmake --build build --config Debug --target Game -- /m:1` が exit=0・エラー 0 で、`ApplicationProcessor.cpp`・`WindowsWindow.cpp`・`AudioDomain.cpp`・`SoundSystem.cpp`・`AudioServiceModule.cpp` をコンパイルし `Game.exe` までリンク）。取り込みの後の差分は、統合ブランチと比べてこの項目の 18 ファイルだけで、`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 試験: 試験は作らず回していない（人の決まり）。撮影・計測・アプリの起動の確かめは回さない決まり。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、窓の × で終わり、ログに `WINDOW_CLOSE_REQUEST` が 1 行だけ出る。`--simulate-close-request-at-frame=<n>` では n フレームで同じ 1 行（`simulated=1`）が出る。Alt+Tab・最小化でゲームの時間と音が止まり、戻ると動き出す。
+- Next: ランナーの評価者の反証（IWindow・IApplication・IApplicationHandler の Public API）。×・Alt+Tab・最小化の振る舞いは G15-GR119-FLOW-CHECK で人が触って確かめる。
+- Notes: 窓を閉じようとしたときのログは、要求 1 件ごとの行から、そのフレームの要求を配り終えた後の 1 行に変わった。既知の限界は前の節のとおり（閉じる要求の時刻はフレームごとに 1 回測った値でまとめて扱い、要求ごとの受信の間隔は測らず保証もしない。上限 0 以下では保留中の次の要求で時間に関わらず終える）。この実行枠では FreeType のサブモジュールが未取得だったので、共有の控えから取得してからビルドした。
