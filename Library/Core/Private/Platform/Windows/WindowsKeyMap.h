@@ -7,6 +7,32 @@ namespace NorvesLib::Core::Platform
 {
 
     /**
+     * @brief キーメッセージの拡張キービットとスキャンコードから修飾キーの左右を判別する。
+     * @param vkCode メッセージの wParam に含まれる仮想キーコード
+     * @param flags メッセージの lParam に含まれるキー情報
+     * @return 左右を区別した仮想キーコード。修飾キー以外は元の値を返す。
+     */
+    inline WPARAM ResolveWindowsSidedVirtualKey(WPARAM vkCode, LPARAM flags)
+    {
+        const bool extended = (flags & 0x01000000) != 0;
+        switch (vkCode)
+        {
+        case VK_CONTROL:
+            return extended ? VK_RCONTROL : VK_LCONTROL;
+        case VK_MENU:
+            return extended ? VK_RMENU : VK_LMENU;
+        case VK_SHIFT:
+        {
+            const UINT scanCode = static_cast<UINT>((flags >> 16) & 0xFF);
+            const UINT shift = MapVirtualKeyW(scanCode, MAPVK_VSC_TO_VK_EX);
+            return (shift == VK_LSHIFT || shift == VK_RSHIFT) ? shift : VK_LSHIFT;
+        }
+        default:
+            return vkCode;
+        }
+    }
+
+    /**
      * @brief Windowsの仮想キーコードをNorvesLib KeyCodeに変換
      * @param vkCode Windows仮想キーコード (VK_*)
      * @return 対応するKeyCode。対応なしの場合はKeyCode::None
@@ -56,8 +82,10 @@ namespace NorvesLib::Core::Platform
             return Input::KeyCode::LeftAlt;
         case VK_RMENU:
             return Input::KeyCode::RightAlt;
+        // ウィンドウメッセージでは先に左右を判別してから渡す。
+        // 左右を判別できずにここに来た修飾キーは左として扱う。
         case VK_SHIFT:
-            return Input::KeyCode::LeftShift; // 左右区別なし→Left
+            return Input::KeyCode::LeftShift;
         case VK_CONTROL:
             return Input::KeyCode::LeftCtrl;
         case VK_MENU:

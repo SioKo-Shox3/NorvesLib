@@ -36,6 +36,10 @@
 #include "Debug/DebugCameraOverride.h"
 #include "Debug/DebugToolInput.h"
 
+#if NORVES_BUILD_DEVELOPMENT
+#include "Core/Public/Input/IInputController.h"
+#endif
+
 #if defined(NORVES_ENABLE_IMGUI)
 #include "Debug/DebugVisImGuiView.h"
 #include "Debug/EngineStatsImGuiView.h"
@@ -333,6 +337,7 @@ namespace Game
         bool m_bAnimationDebugRequested = false;
         bool m_bPoseModifiersOffRequested = false;
         bool m_bAINavSmoke = false;
+        bool m_bAIPerceptionSmoke = false;
         bool m_bAIScentSmoke = false;
         NorvesLib::Core::Container::String m_AIScentCapturePath;
         float m_AIScentFogDensity = 0.0f;
@@ -420,6 +425,15 @@ namespace Game
         Game::Scenes::SceneCycleSmoke m_SceneCycle;
         /// ポーズメニュー（ランチャー以外のシーンで Esc・Start で開く。ランチャーは入場でこれを無効にする）
         Game::Pause::PauseMenu m_PauseMenu;
+#if NORVES_BUILD_DEVELOPMENT
+        struct CollisionAuditInput final : NorvesLib::Core::Input::IInputController
+        {
+            bool OnKey(const NorvesLib::Core::Input::KeyEvent& event) override;
+            const char* DebugName() const override { return "CollisionAuditInput"; }
+            bool bRequested = false;
+        };
+        CollisionAuditInput m_CollisionAuditInput;
+#endif
         /// ポーズメニューを使う起動か。ImGui が使え、撮影・自動実行（--capture-png・--exit-after-frames）でないとき。
         /// --open-pause-menu（開発ビルドだけ）の起動は撮影でも使う
         bool m_bPauseMenuWanted = false;
