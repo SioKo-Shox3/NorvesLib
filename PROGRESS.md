@@ -16309,3 +16309,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、窓の × で終わり、ログに `WINDOW_CLOSE_REQUEST` が 1 行だけ出る。`--simulate-close-request-at-frame=<n>` では n フレームで同じ 1 行（`simulated=1`）が出る。Alt+Tab・最小化でゲームの時間と音が止まり、戻ると動き出す。
 - Next: ランナーの評価者の反証（IWindow・IApplication・IApplicationHandler の Public API）。×・Alt+Tab・最小化の振る舞いは G15-GR119-FLOW-CHECK で人が触って確かめる。
 - Notes: 窓を閉じようとしたときのログは、要求 1 件ごとの行から、そのフレームの要求を配り終えた後の 1 行に変わった。既知の限界は前の節のとおり（閉じる要求の時刻はフレームごとに 1 回測った値でまとめて扱い、要求ごとの受信の間隔は測らず保証もしない。上限 0 以下では保留中の次の要求で時間に関わらず終える）。この実行枠では FreeType のサブモジュールが未取得だったので、共有の控えから取得してからビルドした。
+- U1 表示の設定の型・純関数と IWindow の口を足す: 着地(直し 0 回)

@@ -266,6 +266,7 @@ set(PRIVATE_SOURCES
     Private/Engine/FixedStepScheduler.cpp
     Private/Engine/TimeScaleMath.cpp
     Private/Engine/TimeScaleMath.h
+    Private/Engine/DisplaySettingsPolicy.h
     Private/Engine/TimeScaleFadeMath.cpp
     Private/Engine/TimeScaleFadeMath.h
     Private/Engine/TimeSystem.cpp
@@ -773,6 +774,7 @@ set(PUBLIC_HEADERS
     Public/Application/CursorMode.h
     Public/Application/ApplicationHandlerBase.h
     Public/Engine/Engine.h
+    Public/Engine/DisplaySettings.h
     Public/Engine/FatalErrorInfo.h
     Public/Particle/ParticleSystem.h
     Public/Streaming/StreamingTypes.h
