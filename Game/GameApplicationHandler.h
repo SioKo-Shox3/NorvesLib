@@ -310,6 +310,7 @@ namespace Game
         bool m_bPoseModifiersOffRequested = false;
         bool m_bAINavSmoke = false;
         bool m_bAIPerceptionSmoke = false;
+        bool m_bAIFollowSmoke = false;
         bool m_bAIScentSmoke = false;
         NorvesLib::Core::Container::String m_AIScentCapturePath;
         float m_AIScentFogDensity = 0.0f;

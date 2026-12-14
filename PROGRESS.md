@@ -15907,3 +15907,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U11 AnimalBrainComponent を作り、AIModule に結線する: 着地(直し 0 回)
 - U12 判断の 1 歩(知覚 → 黒板・好感・状態機械・操舵・表情)と間引きを作る: 着地(直し 0 回)
 - U14 追従のスモークの場面を作る: 着地(直し 1 回)
+- U15 起動引数 --ai-follow-smoke と Test-AIFollow.ps1 を足す: 着地(直し 0 回)
