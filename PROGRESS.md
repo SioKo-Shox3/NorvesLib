@@ -15817,3 +15817,33 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U16 装着物のグリップの位置を、描画と同じ拡縮の順序で求める: 着地(直し 0 回)
 - U19 関節のワールド変換を、合成後のワールド行列の分解で求める(U17 の入れ直し): 着地(直し 0 回)
 - U20 向きを計算で置いている Entity の描画の向きを変更前と同じに保つ(U18 の入れ直し): 着地(直し 0 回)
+
+## G8-GR17-ENEMY-COMPONENT-P2 差し戻しの 8 件のうち範囲内の 4 件を直し、範囲外の 4 件の扱いを判断役に回した(2026-12-14、run 20261214-044010 の反復 1、判断待ち)
+- Done: 評価者の指摘 8 件のうち、このタスクの範囲(`paths`)の中で直せる 4 件を直した。
+  - 指摘 6(長さが 1 でない四元数): `CreateWorldRowVector` の回転の対角項を `ww + xx − yy − zz` の形にした。長さが 1 でない四元数でも `p*M` が `rotation * (scale∘p) + translation` と同じ値になる。長さが 1 の四元数では値は変わらない(`MatrixUtils.h`。`Transform::ToMatrix` は同じ関数に委ねている)。
+  - 指摘 4(装着物のグリップ): `ComposeSocketAttachment` の位置を `socket.TransformPoint(profile.position) − q * (socket.scale ∘ grip.position)` で求める形にした。ソケットの拡縮が軸ごとに違っても、描かれる装着物のグリップの点がソケットの点に重なる(`SocketTypes.cpp`)。
+  - 指摘 5(関節のワールド変換): `SkinnedMeshComponent::TryGetJointWorldTransform` を、所有者のワールドを含む関節のワールド行列を行ごとに分解する形にした(行の長さが拡縮、回転は `FromRotationMatrix` の共役)。返す位置・回転・拡縮から `CreateWorldRowVector` で作り直した行列が元の行列と合わないとき(せん断・反転・退化)は false を返し、出力を変えない。`SkinnedMeshComponent.h` 159〜161 行の説明どおりの動きに戻った。反復 2 に書いた「Entity の親子と同じ規則で合成して返す」形はやめた。
+  - 指摘 2(計算で置く回転): 進む向き・カメラの前方・経路の接線から計算して置いている回転のうち、描画にしか使われないものを共役(同じ軸で逆に回す四元数)にして、変更前と同じ向きで描くようにした。移動・カメラ・AI・当たり判定の計算は変えていない。
+- 確かめ: 4 件それぞれで `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 になり、`Game.exe` のリンクまで進んだ(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2-U15-verify.txt`、`-U16-verify.txt`、`-U19-verify.txt`、`-U20-verify.txt`)。試験は作らず回していない。撮影と計測は回さない決まりなので、見た目は確かめていない。4 件を合わせた状態の仕上げのビルドは、判断が出た後の反復で回す。
+- 移し替えた箇所と値(15771〜15788 行の一覧への追加): 左が変更前、右が変更後。
+  - AnimationDebug の四足(`AnimationDebugScene.cpp` 693 行): Y(Yaw) → Y(−Yaw)。経路の位置・傾き・アニメーターへ渡す値は変えていない
+  - Grassland の主人公視点の箱(`GrasslandRoutine.cpp` 611 行): `LookRotation(前方, 上)` → その共役。前方・位置・カメラの腕のヨーは変えていない(カメラの腕は箱の位置だけを読む)
+  - AISmoke の追跡の箱(`AIScentSmokeRoutine.cpp` 78 行): `LookRotation(経路の接線, 上)` → その共役
+- 前の記録の訂正
+  - 15798〜15802 行の「見た目が変わる所」のうち、AnimationDebug の四足と Grassland の主人公の箱は、変更前と同じ向きで描くように戻した。15807・15808 行の見どころも、この 2 つは「変更前と同じ向きか」に読み替える。
+  - 15744 行の決めたこと (2)(計算で作っている回転は値を変えない)は、描画にしか使われない回転については取り消した。
+  - 15756 行と 15815 行にある、`SkinnedMeshComponent.h` の `TryGetJointWorldTransform` の説明が実装と合わないという記述は、指摘 5 を直して解消した(実装を説明に合わせた)。
+  - 15811 行の「Grassland の散布は今のままにすることを勧める」は取り下げる。評価者の指摘 1 に従い、描画へ渡す回転を共役にして変更前の絵に戻す(当たり判定とナビへ渡す回転は変えない)。直すファイルは範囲の外なので、下の判断待ちに入れた。
+- 変更前の絵を再現できない所
+  - AISmoke の体の箱(`AINavSmokeRoutine.cpp`)と追跡の箱(`AIScentSmokeRoutine.cpp`): 箱の拡縮が軸ごとに違う(体は (0.64, 0.9, 0.92)、追跡は (0.55, 0.7, 1.15))。変更前は回した後にワールドの軸で拡縮した形で描かれていて、位置・回転・拡縮の組では同じ形を作れない。追跡の箱は回る向きだけを変更前に合わせた。体の箱は剛体・カプセル・操舵が同じ回転を読むので値を変えておらず、進む向きに沿った箱で描かれる。AISmoke は起動引数 `--ai-nav-smoke`・`--ai-scent-smoke` で入る確かめ用のモードで、ランチャーには載っていない。
+  - `QuadrupedLocomotionComponent.cpp` の見た目用の子の傾き: 物理の親が回るので、子だけを共役にしても変更前の絵に戻らない。使っているシーンは無い。
+- 判断待ち(`blocked/G8-GR17-ENEMY-COMPONENT-P2.md`): 残りの指摘 4 件は範囲の外のファイルを書き換えないと直せない。範囲を広げてこのタスクで直すか、後続のタスクに任せるかを判断役に回した。推奨は範囲を広げてこのタスクで直す案。
+  - 指摘 1(Grassland の散布の向き): `Library/Core/Private/Scatter/ScatterSystem.cpp` 387 行。持ち主のタスクが無い
+  - 指摘 3(CinematicShowcase の回転のキー 3 件)と指摘 7(粒子の回転軸): 仕分け役が後続タスク G8-GR17-ENEMY-COMPONENT-P2-P1 にした
+  - 指摘 8(インポスターの頂点シェーダー): 仕分け役が後続タスク G8-GR17-ENEMY-COMPONENT-P2-P2 にした
+- 人が見るときの見どころ(15803〜15809 行への追加)
+  - AnimationDebug: 四足が曲がる区間で、変更前と同じ向きを向くか
+  - Grassland: 主人公視点の箱が変更前と同じ向きか
+- Next: 判断役が範囲を広げたら、広がったファイルごとに作業単位を足して直し、タスクの verify を回して完了にする。範囲を広げない判断なら、タスクの verify だけを回して完了にする。
+- Notes: 後続タスク G8-GR17-ENEMY-COMPONENT-P2-P3 の完了条件のうち、`SkinnedMeshComponent.h` の `TryGetJointWorldTransform` の説明と `Docs/Architecture/TickStages.md` 178 行を「合成して返す実装」に合わせて書き換える部分は、指摘 5 を直したことで前提が無くなった。そのまま実行すると、実装と合っている説明を古い実装の説明に書き換えてしまうので、外すよう判断役に頼んだ。この反復の初めに、前の実行で返っていた作業単位 2 つ(関節のワールド変換、計算で置く回転)が、実行枠の入れ替わりで取り込めなくなっていた。同じ差分を今の先頭へ入れ直してビルドし直した(差分は前回とバイト単位で同じ)。Grassland に散らした個体は、指摘 1 を直すと、描かれる向きと当たり判定の向きが変更前と同じく逆回りになる。この食い違いには指摘 1 を直した反復で起票の印を付ける。
+- 要起票: AnimationDebug の四足と Grassland の主人公視点の箱が、進む向き・カメラの前方を左右に鏡写しにした向き(X 成分だけ反転)で描かれる。変更前からの絵で、四足は開始時にヨー 270° で −X へ進みながら +X を向く。`AnimationDebugScene.cpp` 693 行と `GrasslandRoutine.cpp` 611 行で置いている共役を外すと進む向きを向く。見た目が変わるので、直すかどうかは人が決める。
