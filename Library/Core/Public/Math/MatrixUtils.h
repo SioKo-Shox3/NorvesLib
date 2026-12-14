@@ -839,7 +839,7 @@ namespace NorvesLib::Math
 
         // 行ベクトル用のワールド行列 M を作る。左上 3×3 の行 i は s_i・(R(q)・e_i) で、並進 t は行 3 に置く。
         // 点 p は局所軸に沿って拡縮してから回転し、p * M = R(q)・(s∘p) + t となる。
-        // 四元数 q は正規化しない。単位四元数のとき、結果は rotation * (scale∘p) + translation と一致する。
+        // q が単位四元数でない場合も Quaternion::operator*(Vector3) と同じく、q の長さの二乗が拡縮に掛かる。
         static MatrixType CreateWorldRowVector(const Vector3& translation, const Quaternion& rotation, const Vector3& scale)
         {
             static_assert(Layout == MatrixLayout::RowMajor,
@@ -858,16 +858,17 @@ namespace NorvesLib::Math
             const float yw = rotation.y * rotation.w;
             const float zz = rotation.z * rotation.z;
             const float zw = rotation.z * rotation.w;
+            const float ww = rotation.w * rotation.w;
 
-            const float r00 = 1.0f - 2.0f * (yy + zz);
+            const float r00 = ww + xx - yy - zz;
             const float r01 = 2.0f * (xy - zw);
             const float r02 = 2.0f * (xz + yw);
             const float r10 = 2.0f * (xy + zw);
-            const float r11 = 1.0f - 2.0f * (xx + zz);
+            const float r11 = ww - xx + yy - zz;
             const float r12 = 2.0f * (yz - xw);
             const float r20 = 2.0f * (xz - yw);
             const float r21 = 2.0f * (yz + xw);
-            const float r22 = 1.0f - 2.0f * (xx + yy);
+            const float r22 = ww - xx - yy + zz;
 
             return MatrixType(
                 sx * r00, sx * r10, sx * r20, 0.0f,
