@@ -97,16 +97,18 @@ namespace NorvesLib::Modules::Cinematic
         return !op.DefaultLabel.empty() && findLabel(op.DefaultLabel);
     }
 
-    bool CollectCutsceneSkipPath(const Timeline& timeline, TimelineTick position, const ICutsceneHost& host,
-                                 ICutsceneBranchResolver* resolver, Container::VariableArray<TimelineEventRef>& outItems)
+    bool WalkCutsceneSkipPath(const Timeline& timeline, TimelineTick position, ICutsceneHost& host,
+                              ICutsceneBranchResolver* resolver, Container::VariableArray<TimelineEventRef>& outLifecycleKeys)
     {
-        outItems.clear();
+        outLifecycleKeys.clear();
         const TimelineTick end = std::max(timeline.Duration, TimelineTick{0});
         position = std::clamp(position, TimelineTick{0}, end);
         const bool includeMaxTick = end == std::numeric_limits<TimelineTick>::max();
         const TimelineTick upper = includeMaxTick ? end : end + 1;
 
         TrackVisitMarks marks;
+        // イベントで分岐の値が変わっても、配送済みの印と再ジャンプの回数は引き継ぐ。
+        TrackVisitMarks controlsSinceEvent;
         Container::VariableArray<TimelineEventRef> refs;
         uint32_t repeatJumps = 0;
         bool jumped;
@@ -124,7 +126,7 @@ namespace NorvesLib::Modules::Cinematic
                 // 再訪した寿命のキーも、通し再生と同じ順で反映する。
                 if (ref.Kind == TimelineTrackKind::Lifecycle)
                 {
-                    outItems.push_back(ref);
+                    outLifecycleKeys.push_back(ref);
                     continue;
                 }
 
@@ -156,24 +158,33 @@ namespace NorvesLib::Modules::Cinematic
                     if (mark == Unseen)
                     {
                         mark = Processed;
-                        outItems.push_back(ref);
+                        if (ref.Kind == TimelineTrackKind::Event)
+                        {
+                            host.DispatchEvent(track.Event.Events[ref.ItemIndex], {ref.Tick, true});
+                            controlsSinceEvent.clear();
+                        }
+                        else
+                        {
+                            host.PlayAudioCue(track.Audio.Cues[ref.ItemIndex], {ref.Tick, true});
+                        }
                     }
                     continue;
                 }
 
+                auto& controlMark = resolver ? mark : GetVisitMark(controlsSinceEvent, timeline.Tracks.size(), ref, itemCount);
                 if (!resolver)
                 {
-                    if (mark == JumpTaken)
+                    if (controlMark == JumpTaken)
                     {
                         NORVES_LOG_WARNING("Cinematic", "CUTSCENE_SKIP loop=1 track=%u item=%u スキップの経路が輪になり終端に届きません。", ref.TrackIndex, ref.ItemIndex);
-                        outItems.clear();
+                        outLifecycleKeys.clear();
                         return false;
                     }
-                    if (mark == Processed)
+                    if (controlMark == Processed)
                     {
                         continue;
                     }
-                    mark = Processed;
+                    controlMark = Processed;
                 }
 
                 TimelineTick destination = 0;
@@ -182,9 +193,10 @@ namespace NorvesLib::Modules::Cinematic
                     if (RecordJumpAndCheckLimit(mark, repeatJumps))
                     {
                         NORVES_LOG_WARNING("Cinematic", "CUTSCENE_SKIP jump_limit=%u 同じ制御命令からの再ジャンプの回数が上限を超えたためスキップを中止しました。", CutsceneMaxJumpsPerAdvance);
-                        outItems.clear();
+                        outLifecycleKeys.clear();
                         return false;
                     }
+                    controlMark = JumpTaken;
                     position = std::clamp(destination, TimelineTick{0}, end);
                     jumped = true;
                     break;
