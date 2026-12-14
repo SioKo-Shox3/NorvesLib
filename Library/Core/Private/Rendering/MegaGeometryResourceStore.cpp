@@ -245,7 +245,7 @@ namespace NorvesLib::Core::Rendering
         canonicalMaterial.EmissiveColor[2] = canonicalEmissiveColor[2];
         canonicalMaterial.EmissiveLuminanceNits = canonicalEmissiveLuminanceNits;
 
-        // Build an optional LOD hierarchy before GPU upload.
+        // GPU へ転送する前に、必要なら LOD 階層を作る。
         const void *uploadVertexData = createInfo.VertexData;
         size_t uploadVertexDataSize = createInfo.VertexDataSize;
         const uint32_t *uploadIndexData = createInfo.IndexData;
@@ -253,6 +253,15 @@ namespace NorvesLib::Core::Rendering
         uint32_t uploadVertexCount = createInfo.VertexCount;
         const Container::VariableArray<MegaGeometry::MeshCluster> *uploadClusters = &createInfo.Clusters;
         BoundingSphere uploadTotalBounds = createInfo.TotalBounds;
+
+        const MeshVertexExtra *uploadExtraVertexData = createInfo.ExtraVertexData;
+        if (uploadExtraVertexData && createInfo.ExtraVertexCount != createInfo.VertexCount)
+        {
+            NORVES_LOG_WARNING("MegaGeometryResources",
+                               "頂点数と拡張頂点数が異なるため、拡張頂点を使いません: %s vertices=%u extra_vertices=%u",
+                               createInfo.DebugName.c_str(), createInfo.VertexCount, createInfo.ExtraVertexCount);
+            uploadExtraVertexData = nullptr;
+        }
 
         MegaGeometry::LODHierarchy lodHierarchy;
 
@@ -339,6 +348,13 @@ namespace NorvesLib::Core::Rendering
                 uploadVertexCount = lodHierarchy.TotalVertexCount;
                 uploadClusters = &lodHierarchy.AllClusters;
                 uploadTotalBounds = lodHierarchy.TotalBounds;
+                if (uploadExtraVertexData)
+                {
+                    NORVES_LOG_WARNING("MegaGeometryResources",
+                                       "LOD 階層の構築で頂点の対応が変わるため、拡張頂点を使いません: %s",
+                                       createInfo.DebugName.c_str());
+                    uploadExtraVertexData = nullptr;
+                }
 
                 NORVES_LOG_INFO("MegaGeometryResources",
                                 "LOD hierarchy build succeeded: %s (%u levels, %u clusters)",
@@ -349,7 +365,7 @@ namespace NorvesLib::Core::Rendering
         }
 
         // BVH を持たずに渡されたメッシュ（v1.0・手続き・実行時に作るメッシュ）に、葉 8 クラスタ以下のグループの BVH を作る。
-        // 葉は並べ替えの表の連続した範囲で、クラスタの記録は並べ替えない。区画の末尾へ節と並べ替えの表を書き、
+        // 葉は並べ替えの表の連続した範囲で、クラスタの記録は並べ替えない。インデックスの後ろに節と並べ替えの表を書き、
         // 描画は BVH の経路でたどる（葉のクラスタの判定が表でクラスタの番号を引く）
         MegaGeometry::BuiltClusterBVH builtBVH;
         bool bUploadBuiltBVH = false;
@@ -461,7 +477,7 @@ namespace NorvesLib::Core::Rendering
         const uint64_t clusterRegionOffset = 0;
         const uint64_t vertexRegionOffset = AlignUpBytes(clusterBytes, RegionAlignmentBytes);
         const uint64_t indexRegionOffset = AlignUpBytes(vertexRegionOffset + vertexBytes, RegionAlignmentBytes);
-        // グループの BVH は区画の末尾。実行時に作った BVH は、節の配列の直後にクラスタの並べ替えの表（uint32）を続ける
+        // グループの BVH はインデックスの後ろに置く。実行時に作った BVH は、節の配列の直後にクラスタの並べ替えの表（uint32）を続ける
         const uint32_t groupBVHNodeCount = bUploadBuiltBVH ? static_cast<uint32_t>(builtBVH.Nodes.size())
                                                            : static_cast<uint32_t>(createInfo.GroupBVH.size());
         const uint64_t groupBVHNodeBytes = static_cast<uint64_t>(groupBVHNodeCount) * sizeof(MegaGeometry::GPUGroupBVHNode);
@@ -469,7 +485,19 @@ namespace NorvesLib::Core::Rendering
             groupBVHNodeBytes + (bUploadBuiltBVH ? static_cast<uint64_t>(builtBVH.ClusterOrder.size()) * sizeof(uint32_t) : 0ull);
         const uint64_t groupBVHRegionOffset =
             groupBVHBytes > 0 ? AlignUpBytes(indexRegionOffset + indexBytes, RegionAlignmentBytes) : 0;
-        const uint64_t regionBytes = groupBVHBytes > 0 ? groupBVHRegionOffset + groupBVHBytes : indexRegionOffset + indexBytes;
+        uint64_t regionBytes = groupBVHBytes > 0 ? groupBVHRegionOffset + groupBVHBytes : indexRegionOffset + indexBytes;
+
+        // 常駐する頂点の分だけ、区画の末尾に 16 バイト整列で拡張頂点を置く。拡張がなければ余白も足さない。
+        uint64_t extraRegionOffset = 0;
+        uint64_t extraVertexBytes = 0;
+        int32_t extraVertexBias = MegaGeometry::MEGA_EXTRA_VERTEX_BIAS_NONE;
+        if (uploadExtraVertexData && uploadVertexCount > 0)
+        {
+            extraRegionOffset = AlignUpBytes(regionBytes, sizeof(MeshVertexExtra));
+            extraVertexBytes = static_cast<uint64_t>(uploadVertexCount) * sizeof(MeshVertexExtra);
+            regionBytes = extraRegionOffset + extraVertexBytes;
+            extraVertexBias = static_cast<int32_t>((extraRegionOffset - vertexRegionOffset) / sizeof(MeshVertexExtra));
+        }
 
         // ストリーミングするページの区画の合計と、メッシュと同じ塊に残しておくページの置き場の見込み
         uint64_t streamedPageBytes = 0;
@@ -518,6 +546,9 @@ namespace NorvesLib::Core::Rendering
             const auto &cluster = (*uploadClusters)[clusterIndex];
             MegaGeometry::GPUClusterData gpuCluster{};
             gpuCluster.ChildPageId = MegaGeometry::INVALID_PAGE_ID;
+            gpuCluster.ExtraVertexBias = bStreamPages && cluster.PageId >= rootExtent.PageCount
+                                             ? MegaGeometry::MEGA_EXTRA_VERTEX_BIAS_NONE
+                                             : extraVertexBias;
             gpuCluster.BoundsCenterX = cluster.Bounds.CenterX;
             gpuCluster.BoundsCenterY = cluster.Bounds.CenterY;
             gpuCluster.BoundsCenterZ = cluster.Bounds.CenterZ;
@@ -572,6 +603,11 @@ namespace NorvesLib::Core::Rendering
         const double clusterUploadMs = LoadProfileElapsedMs(clusterStageStartTime);
         auto vertexStageStartTime = LoadProfileNow();
         std::memcpy(stagedBytes.data() + vertexRegionOffset, uploadVertexData, static_cast<size_t>(vertexBytes));
+        if (extraVertexBytes > 0)
+        {
+            std::memcpy(stagedBytes.data() + extraRegionOffset, uploadExtraVertexData,
+                        static_cast<size_t>(extraVertexBytes));
+        }
         const double vertexUploadMs = LoadProfileElapsedMs(vertexStageStartTime) + allocateMs;
         auto indexStageStartTime = LoadProfileNow();
         std::memcpy(stagedBytes.data() + indexRegionOffset, uploadIndexData, static_cast<size_t>(indexBytes));
@@ -598,7 +634,7 @@ namespace NorvesLib::Core::Rendering
         }
         const double indexUploadMs = LoadProfileElapsedMs(indexStageStartTime);
 
-        // Allocate the handle and register GPU data.
+        // ハンドルを確保して GPU データを登録する。
         auto handle = AllocateHandle<MegaGeometry::MegaMeshHandle>();
 
         MegaGeometry::MegaMeshGPUData gpuData;
@@ -615,6 +651,11 @@ namespace NorvesLib::Core::Rendering
         gpuData.VertexBufferBytes = vertexBytes;
         gpuData.IndexBufferBytes = indexBytes;
         gpuData.ClusterBufferBytes = clusterBytes;
+        if (extraVertexBytes > 0)
+        {
+            gpuData.ExtraVertexBufferOffsetBytes = leaseRef.GetOffsetBytes() + extraRegionOffset;
+            gpuData.ExtraVertexBufferBytes = extraVertexBytes;
+        }
         if (groupBVHBytes > 0)
         {
             gpuData.GroupBVHBufferOffsetBytes = leaseRef.GetOffsetBytes() + groupBVHRegionOffset;
@@ -803,6 +844,7 @@ namespace NorvesLib::Core::Rendering
                 streamed->MeshBases.IndexBase =
                     static_cast<int64_t>(entry.Data.IndexBufferOffsetBytes / sizeof(uint32_t));
                 streamed->RootPageCount = rootExtent.PageCount;
+                streamed->bVertexExtra = uploadExtraVertexData != nullptr;
                 entry.Streamed = std::move(streamed);
                 entry.Data.bPagesStreamed = true;
             }

@@ -193,6 +193,7 @@ namespace NorvesLib::Core::Rendering
             // メッシュの区画の基点（描画がインスタンスの基点として足す値）
             MegaGeometry::GeometryPageLayout::RegionBases MeshBases;
             uint32_t RootPageCount = 0;
+            bool bVertexExtra = false; // 頂点と同じ順の拡張頂点を持つメッシュか
         };
 
         struct MegaMeshEntry
