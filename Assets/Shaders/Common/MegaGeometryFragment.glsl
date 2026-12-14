@@ -17,6 +17,12 @@ layout(location = 9) flat in float fragLodCrossfade;
 #include "Common/LodCrossfade.glsl"
 #endif
 
+#ifdef MEGAGEOMETRY_VERTEX_EXTRA
+#define NORVES_VERTEX_EXTRA_FRAGMENT
+#include "Common/VertexExtra.glsl"
+#undef NORVES_VERTEX_EXTRA_FRAGMENT
+#endif
+
 #include "Common/ViewClearance.glsl"
 
 // UBOからPOMパラメータを参照（材質の区間ごとの定数。頂点シェーダーの MVPData と先頭が一致する。
@@ -171,6 +177,12 @@ void main()
 
     // 余接フレームは元のUVから一度だけ作り、POMと法線マップの両方に使う。
     mat3 TBN = CalculateCotangentFrame(geometricNormal, fragWorldPos, fragTexCoord);
+#ifdef MEGAGEOMETRY_VERTEX_EXTRA
+    if (HasVertexTangent(fragWorldTangent))
+    {
+        TBN = BuildVertexTangentFrame(fragNormal, fragWorldTangent, gl_FrontFacing);
+    }
+#endif
 
     // POM適用: ハイトマップがある場合のみUVオフセット
     vec2 texCoord = fragTexCoord;

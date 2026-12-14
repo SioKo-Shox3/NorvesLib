@@ -839,7 +839,7 @@ namespace NorvesLib::Core::Rendering
          */
         bool CreateCullResources(RHI::IDevice *device);
 
-        /** @brief 描画のディスクリプタセットの形（megageometry.vert/frag の binding 0〜23）。パイプラインとセットが同じ形を使う */
+        /** @brief 描画のディスクリプタセットの形（GBuffer と撮影用の物の ID で共有する binding 0〜29）。パイプラインとセットが同じ形を使う */
         RHI::DescriptorSetDesc BuildDrawDescriptorSetDesc() const;
 
 #if NORVES_ENABLE_STATS
@@ -854,8 +854,10 @@ namespace NorvesLib::Core::Rendering
         bool CreateDrawPipeline(ViewRenderContext &context,
                                 bool bRequireDrawPipeline = true,
                                 bool bUseRenderGraphAttachmentStates = false);
+        void ResetDrawPipelines();
         bool CreateDrawPipelineVariant(RHI::PolygonMode polygonMode, RHI::CullMode cullMode,
-                                       RHI::PipelinePtr &outPipeline, const RHI::ShaderPtr &fragmentShader);
+                                       RHI::PipelinePtr &outPipeline, const RHI::ShaderPtr &fragmentShader,
+                                       const RHI::ShaderPtr &vertexShader = {});
         RHI::PipelinePtr SelectDrawPipeline(DebugViewMode mode) const;
 
         /**
@@ -951,6 +953,7 @@ namespace NorvesLib::Core::Rendering
             uint64_t ClusterTotal = 0;                                     // 区間のインスタンスのクラスタ数の合計
             uint32_t Capacity = 0;                                         // 1パスのコマンドの最大数（記録が決める）
             uint32_t CommandBase = 0;                                      // 1パス目の範囲での先頭（コマンドの位置。記録が決める）
+            bool bVertexExtra = false;                                     // 区間内の少なくとも 1 メッシュに拡張の頂点がある
         };
 
         /** @brief インスタンスの表の1行の出所（m_Instances の番号と、ロード済みのメッシュ） */
@@ -1032,6 +1035,7 @@ namespace NorvesLib::Core::Rendering
             GPUMegaMesh Row{};
             float TotalBounds[4] = {};
             bool bTraverseBvh = false;
+            bool bVertexExtra = false;
             uint32_t BvhLeafCount = 0;
             Container::VariableArray<uint32_t> BvhLevelNodeCounts;
         };
@@ -1365,14 +1369,24 @@ namespace NorvesLib::Core::Rendering
         RHI::PipelinePtr m_DrawClearanceTwoSidedPipeline;
         RHI::PipelinePtr m_DrawCrossfadePipeline;
         RHI::PipelinePtr m_DrawCrossfadeTwoSidedPipeline;
+        RHI::PipelinePtr m_DrawExtPipeline;
+        RHI::PipelinePtr m_DrawExtTwoSidedPipeline;
+        RHI::PipelinePtr m_DrawCrossfadeExtPipeline;
+        RHI::PipelinePtr m_DrawCrossfadeExtTwoSidedPipeline;
         RHI::PipelinePtr m_DrawWireframePipeline;
         bool m_bTwoSidedPipelineWarningLogged = false;
         bool m_bClearancePipelineWarningLogged = false;
         bool m_bCrossfadePipelineWarningLogged = false;
+#if NORVES_BUILD_DEVELOPMENT
+        bool m_bExtPipelineWarningLogged = false;
+#endif
         RHI::ShaderPtr m_DrawVertexShader;
         RHI::ShaderPtr m_DrawFragmentShader;
         RHI::ShaderPtr m_DrawClearanceFragmentShader;
         RHI::ShaderPtr m_DrawCrossfadeFragmentShader;
+        RHI::ShaderPtr m_DrawExtVertexShader;
+        RHI::ShaderPtr m_DrawExtFragmentShader;
+        RHI::ShaderPtr m_DrawCrossfadeExtFragmentShader;
 
         // GBuffer描画用レンダーパス・フレームバッファ（GBufferPassから共有）
         RHI::RenderPassPtr m_GBufferRenderPass;

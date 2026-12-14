@@ -16173,3 +16173,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U10 U5 の差分を当て直す（MegaGeometry の記録を書く計算が並列の表へ拡張のアドレスを書く）: 着地(直し 0 回)
 - U11 U6 の差分を当て直す（拡張の取り出しと接線の基底のシェーダーの共通関数）: 着地(直し 0 回)
 - U7 可視バッファの解決が拡張の接線で法線マップの基底を作る: 着地(直し 0 回)
+- U8 MegaGeometry の GBuffer のラスタに拡張を読む版を足し、区間の変種の鍵で選ぶ: 着地(直し 0 回)

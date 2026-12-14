@@ -87,6 +87,8 @@ namespace NorvesLib::Core::Rendering
         constexpr uint32_t PuddleSurfaceBindingIndex = 26;
         constexpr uint32_t OverheadHeightMapBindingIndex = 27;
         constexpr uint32_t PuddleFieldBindingIndex = 28;
+        // MegaGeometryVertex.glsl のコマンドごとの拡張位置
+        constexpr uint32_t DrawExtraBindingIndex = 29;
         // スプラットの配列 4 枚（18〜21）は TerrainBlendShading.h の TERRAIN_SPLAT_MEGA_*_BINDING を使う
         // スプラットの並びの UBO（23）は同じヘッダの TERRAIN_SPLAT_MEGA_PARAMS_BINDING を使う
 
@@ -688,26 +690,23 @@ namespace NorvesLib::Core::Rendering
                 "megageometry.vert", RHI::ShaderStage::Vertex);
             m_DrawFragmentShader = context.ShaderMgr->LoadShader(
                 "megageometry.frag", RHI::ShaderStage::Pixel);
-            try
+            const auto loadOptionalShader = [&context](const char *path, RHI::ShaderStage stage) -> RHI::ShaderPtr
             {
-                m_DrawClearanceFragmentShader = context.ShaderMgr->LoadShader(
-                    "megageometry_clearance.frag", RHI::ShaderStage::Pixel);
-            }
-            catch (...)
-            {
-                // シェーダー作成時の例外も通常の描画への代替として扱う。
-                m_DrawClearanceFragmentShader.reset();
-            }
-            try
-            {
-                m_DrawCrossfadeFragmentShader = context.ShaderMgr->LoadShader(
-                    "megageometry_crossfade.frag", RHI::ShaderStage::Pixel);
-            }
-            catch (...)
-            {
-                // 読み込めないときは通常の描画へ戻す。
-                m_DrawCrossfadeFragmentShader.reset();
-            }
+                try
+                {
+                    return context.ShaderMgr->LoadShader(path, stage);
+                }
+                catch (...)
+                {
+                    // 読めない変種だけ通常の描画へ戻す。
+                    return {};
+                }
+            };
+            m_DrawClearanceFragmentShader = loadOptionalShader("megageometry_clearance.frag", RHI::ShaderStage::Pixel);
+            m_DrawCrossfadeFragmentShader = loadOptionalShader("megageometry_crossfade.frag", RHI::ShaderStage::Pixel);
+            m_DrawExtVertexShader = loadOptionalShader("megageometry_ext.vert", RHI::ShaderStage::Vertex);
+            m_DrawExtFragmentShader = loadOptionalShader("megageometry_ext.frag", RHI::ShaderStage::Pixel);
+            m_DrawCrossfadeExtFragmentShader = loadOptionalShader("megageometry_crossfade_ext.frag", RHI::ShaderStage::Pixel);
         }
         if (!m_DrawVertexShader || !m_DrawFragmentShader)
         {
@@ -985,17 +984,14 @@ namespace NorvesLib::Core::Rendering
         m_PrevHiZReadyCount = 0;
         m_PrevHiZNotReadyCount = 0;
 
-        m_DrawPipeline.reset();
-        m_DrawTwoSidedPipeline.reset();
-        m_DrawClearancePipeline.reset();
-        m_DrawClearanceTwoSidedPipeline.reset();
-        m_DrawCrossfadePipeline.reset();
-        m_DrawCrossfadeTwoSidedPipeline.reset();
-        m_DrawWireframePipeline.reset();
+        ResetDrawPipelines();
         m_DrawVertexShader.reset();
         m_DrawFragmentShader.reset();
         m_DrawClearanceFragmentShader.reset();
         m_DrawCrossfadeFragmentShader.reset();
+        m_DrawExtVertexShader.reset();
+        m_DrawExtFragmentShader.reset();
+        m_DrawCrossfadeExtFragmentShader.reset();
 
         m_GBufferRenderPass.reset();
         m_GBufferFramebuffer.reset();
@@ -2126,11 +2122,13 @@ namespace NorvesLib::Core::Rendering
             float VertexAnimTime[4];
             float SpecularAAParams[4]; // x=鏡面の AA の強さ、y=NormalScale、z=材質のテクスチャの印（1=発光テクスチャ、2=NormalScale）、w=予約の 0
             ViewClearanceGpuData ViewClearance; // 印の付いた区間だけ値が入り、ほかは全 0
+            uint32_t ExtraParams[4]; // xy は塊の先頭アドレスの下位・上位。拡張の無い区間では全 0
         };
         static_assert(offsetof(SectionUniformData, VertexAnimTime) == 544u);
         static_assert(offsetof(SectionUniformData, SpecularAAParams) == 560u);
         static_assert(offsetof(SectionUniformData, ViewClearance) == 576u);
-        static_assert(sizeof(SectionUniformData) == 640u);
+        static_assert(offsetof(SectionUniformData, ExtraParams) == 640u);
+        static_assert(sizeof(SectionUniformData) == 656u);
         static_assert(sizeof(SectionUniformData) <= 768u);
 
         constexpr uint32_t SectionUniformBufferBytes = 768;
@@ -2393,6 +2391,8 @@ namespace NorvesLib::Core::Rendering
                 sections.push_back(section);
             }
             sections[sectionIndex].ClusterTotal += gpuData->ClusterCount;
+            const bool bVertexExtra = gpuData->ExtraVertexBufferBytes > 0;
+            sections[sectionIndex].bVertexExtra |= bVertexExtra;
 
             // メッシュの表の行（このフレームで初めて出たメッシュなら足す）
             const bool bTraverseBvh = CanTraverseSceneBvh(gpuData);
@@ -2426,6 +2426,7 @@ namespace NorvesLib::Core::Rendering
                     source.TotalBounds[2] = gpuData->TotalBounds.CenterZ;
                     source.TotalBounds[3] = gpuData->TotalBounds.Radius;
                     source.bTraverseBvh = bTraverseBvh;
+                    source.bVertexExtra = bVertexExtra;
                     source.BvhLeafCount = gpuData->GroupBVHLeafCount;
                     source.BvhLevelNodeCounts = gpuData->GroupBVHLevelNodeCounts;
                     m_SceneMeshSources.push_back(std::move(source));
@@ -2594,6 +2595,7 @@ namespace NorvesLib::Core::Rendering
             if (gpuData != source.GpuData || gpuData->ClusterCount == 0 || gpuData->VertexBuffer.get() != source.VertexBuffer ||
                 gpuData->IndexBuffer.get() != source.IndexBuffer || gpuData->ClusterBuffer.get() != source.ClusterBuffer ||
                 gpuData->RegionOwner.get() != source.RegionOwner || !IsSameSphere(source.TotalBounds, gpuData->TotalBounds) ||
+                (gpuData->ExtraVertexBufferBytes > 0) != source.bVertexExtra ||
                 gpuData->GroupBVHLeafCount != source.BvhLeafCount ||
                 gpuData->GroupBVHLevelNodeCounts.size() != source.BvhLevelNodeCounts.size() ||
                 !std::equal(source.BvhLevelNodeCounts.begin(), source.BvhLevelNodeCounts.end(),
@@ -3278,7 +3280,8 @@ namespace NorvesLib::Core::Rendering
                     now->IndexBuffer.get() == reference->IndexBuffer.get() && IsSameMaterial(now->Material, reference->Material))
                 {
                     sectionRows[row] = static_cast<uint32_t>(other);
-                    if (seenSections[other] != 0u || section.ClusterTotal != expected.Sections[other].ClusterTotal)
+                    if (seenSections[other] != 0u || section.ClusterTotal != expected.Sections[other].ClusterTotal ||
+                        section.bVertexExtra != expected.Sections[other].bVertexExtra)
                     {
                         note("Sections", row);
                     }
@@ -4339,6 +4342,12 @@ namespace NorvesLib::Core::Rendering
             SectionDraw &sectionDraw = frameSlot.Sections[sectionIndex];
 
             SectionUniformData uniform{};
+            if (sections[sectionIndex].bVertexExtra)
+            {
+                const uint64_t address = gpuData->VertexBuffer->GetDeviceAddress();
+                uniform.ExtraParams[0] = static_cast<uint32_t>(address & 0xFFFFFFFFull);
+                uniform.ExtraParams[1] = static_cast<uint32_t>(address >> 32);
+            }
             MakeSpecularAAConstants(uniform.SpecularAAParams);
             std::memcpy(uniform.VertexAnimTime, m_VertexAnimTime, sizeof(uniform.VertexAnimTime));
             cameraConstants.CopyShaderView(uniform.View);
@@ -4619,6 +4628,8 @@ namespace NorvesLib::Core::Rendering
                                              static_cast<uint32_t>(tables.Meshes.size() * sizeof(GPUMegaMesh)));
             descriptorSet->BindStorageBuffer(9, m_DrawInfoBuffer, 0,
                                              static_cast<uint32_t>(m_DrawInfoBuffer->GetSize()));
+            descriptorSet->BindStorageBuffer(DrawExtraBindingIndex, m_DrawExtraBuffer, 0,
+                                             static_cast<uint32_t>(m_DrawExtraBuffer->GetSize()));
 
             descriptorSet->Update();
             sectionDraw.BufferRevision = m_DescriptorBufferRevision;
@@ -5397,6 +5408,26 @@ namespace NorvesLib::Core::Rendering
                         pipeline = crossfadePipeline;
                     }
                 }
+                if (section.bVertexExtra && command.DebugMode == DebugViewMode::Normal)
+                {
+                    // 視界確保と、対応する拡張版を作れなかった場合は選択済みのものを使う。
+                    if (pipeline.get() == m_DrawPipeline.get() && m_DrawExtPipeline)
+                    {
+                        pipeline = m_DrawExtPipeline;
+                    }
+                    else if (pipeline.get() == m_DrawTwoSidedPipeline.get() && m_DrawExtTwoSidedPipeline)
+                    {
+                        pipeline = m_DrawExtTwoSidedPipeline;
+                    }
+                    else if (pipeline.get() == m_DrawCrossfadePipeline.get() && m_DrawCrossfadeExtPipeline)
+                    {
+                        pipeline = m_DrawCrossfadeExtPipeline;
+                    }
+                    else if (pipeline.get() == m_DrawCrossfadeTwoSidedPipeline.get() && m_DrawCrossfadeExtTwoSidedPipeline)
+                    {
+                        pipeline = m_DrawCrossfadeExtTwoSidedPipeline;
+                    }
+                }
                 if (currentPipeline.get() != pipeline.get())
                 {
                     cmdList->SetPipeline(pipeline);
@@ -5442,7 +5473,9 @@ namespace NorvesLib::Core::Rendering
                 {
                     const bool bCullNone = pipeline.get() == m_DrawTwoSidedPipeline.get() ||
                                            pipeline.get() == m_DrawClearanceTwoSidedPipeline.get() ||
-                                           pipeline.get() == m_DrawCrossfadeTwoSidedPipeline.get();
+                                           pipeline.get() == m_DrawCrossfadeTwoSidedPipeline.get() ||
+                                           pipeline.get() == m_DrawExtTwoSidedPipeline.get() ||
+                                           pipeline.get() == m_DrawCrossfadeExtTwoSidedPipeline.get();
                     m_ObjectIdRedrawRecord.Sections.push_back({
                         gpuData->VertexBuffer, gpuData->IndexBuffer, frameSlot.Sections[sectionIndex].DescriptorSet,
                         passIndex, sectionIndex, section.Capacity, section.CommandBase,
@@ -6531,7 +6564,7 @@ namespace NorvesLib::Core::Rendering
     RHI::DescriptorSetDesc MegaGeometryPass::BuildDrawDescriptorSetDesc() const
     {
         // GBufferPassと同じ（set=0, binding 0=UBO, 1-6=textures）に、頂点シェーダーが引く
-        // インスタンスの表（8）・描画情報（9）・メッシュの表（22）と地形の材質（10〜21・23）を足した形
+        // インスタンスの表（8）・描画情報（9）・メッシュの表（22）・拡張の位置（29）と地形の材質（10〜21・23）を足した形
         RHI::DescriptorSetDesc desc;
         RHI::DescriptorBinding uboBinding;
         uboBinding.binding = 0;
@@ -6608,7 +6641,7 @@ namespace NorvesLib::Core::Rendering
             AddVirtualTextureFeedbackBinding(desc, VirtualTextureFeedbackBindingIndex);
         }
 
-        for (uint32_t binding : {8u, 9u, MegaMeshTableBindingIndex})
+        for (uint32_t binding : {8u, 9u, MegaMeshTableBindingIndex, DrawExtraBindingIndex})
         {
             RHI::DescriptorBinding bufferBinding;
             bufferBinding.binding = binding;
@@ -7783,6 +7816,21 @@ namespace NorvesLib::Core::Rendering
     // GBuffer互換グラフィックスパイプライン作成
     // ========================================
 
+    void MegaGeometryPass::ResetDrawPipelines()
+    {
+        m_DrawPipeline.reset();
+        m_DrawTwoSidedPipeline.reset();
+        m_DrawClearancePipeline.reset();
+        m_DrawClearanceTwoSidedPipeline.reset();
+        m_DrawCrossfadePipeline.reset();
+        m_DrawCrossfadeTwoSidedPipeline.reset();
+        m_DrawExtPipeline.reset();
+        m_DrawExtTwoSidedPipeline.reset();
+        m_DrawCrossfadeExtPipeline.reset();
+        m_DrawCrossfadeExtTwoSidedPipeline.reset();
+        m_DrawWireframePipeline.reset();
+    }
+
     bool MegaGeometryPass::CreateDrawPipeline(ViewRenderContext &context,
                                               bool bRequireDrawPipeline,
                                               bool bUseRenderGraphAttachmentStates)
@@ -7925,37 +7973,16 @@ namespace NorvesLib::Core::Rendering
 
         m_bGBufferRenderPassUsesRenderGraphAttachmentStates = bUseRenderGraphAttachmentStates;
 
+        ResetDrawPipelines();
         if (!bRequireDrawPipeline)
         {
-            m_DrawPipeline.reset();
-            m_DrawTwoSidedPipeline.reset();
-            m_DrawClearancePipeline.reset();
-            m_DrawClearanceTwoSidedPipeline.reset();
-            m_DrawCrossfadePipeline.reset();
-            m_DrawCrossfadeTwoSidedPipeline.reset();
-            m_DrawWireframePipeline.reset();
             return true;
         }
 
         if (!m_DrawVertexShader || !m_DrawFragmentShader)
         {
-            m_DrawPipeline.reset();
-            m_DrawTwoSidedPipeline.reset();
-            m_DrawClearancePipeline.reset();
-            m_DrawClearanceTwoSidedPipeline.reset();
-            m_DrawCrossfadePipeline.reset();
-            m_DrawCrossfadeTwoSidedPipeline.reset();
-            m_DrawWireframePipeline.reset();
             return false;
         }
-
-        m_DrawPipeline.reset();
-        m_DrawTwoSidedPipeline.reset();
-        m_DrawClearancePipeline.reset();
-        m_DrawClearanceTwoSidedPipeline.reset();
-        m_DrawCrossfadePipeline.reset();
-        m_DrawCrossfadeTwoSidedPipeline.reset();
-        m_DrawWireframePipeline.reset();
 
         if (!CreateDrawPipelineVariant(RHI::PolygonMode::Fill, RHI::CullMode::Back, m_DrawPipeline, m_DrawFragmentShader))
         {
@@ -7986,51 +8013,51 @@ namespace NorvesLib::Core::Rendering
             m_bTwoSidedPipelineWarningLogged = true;
         }
 
-        // 視界確保の変種が使えない区間は、通常のパイプラインへ戻す。
-        const auto createClearancePipeline = [this](RHI::CullMode cullMode, RHI::PipelinePtr &pipeline)
+        // 変種ごとに作成し、失敗したものだけ選択時に元のパイプラインを使う。
+        const auto createOptionalPipeline = [this](RHI::CullMode cullMode, RHI::PipelinePtr &pipeline,
+                                                    const RHI::ShaderPtr &vertexShader, const RHI::ShaderPtr &fragmentShader)
         {
+            if (!vertexShader || !fragmentShader)
+            {
+                return;
+            }
             try
             {
-                if (m_DrawClearanceFragmentShader)
-                {
-                    CreateDrawPipelineVariant(RHI::PolygonMode::Fill, cullMode, pipeline, m_DrawClearanceFragmentShader);
-                }
+                CreateDrawPipelineVariant(RHI::PolygonMode::Fill, cullMode, pipeline, fragmentShader, vertexShader);
             }
             catch (...)
             {
                 pipeline.reset();
             }
         };
-        createClearancePipeline(RHI::CullMode::Back, m_DrawClearancePipeline);
-        createClearancePipeline(RHI::CullMode::None, m_DrawClearanceTwoSidedPipeline);
+        createOptionalPipeline(RHI::CullMode::Back, m_DrawClearancePipeline, m_DrawVertexShader, m_DrawClearanceFragmentShader);
+        createOptionalPipeline(RHI::CullMode::None, m_DrawClearanceTwoSidedPipeline, m_DrawVertexShader, m_DrawClearanceFragmentShader);
         if ((!m_DrawClearancePipeline || !m_DrawClearanceTwoSidedPipeline) && !m_bClearancePipelineWarningLogged)
         {
             NORVES_LOG_WARNING("MegaGeometryPass", "視界確保のパイプラインを作れないため、該当区間を通常のパイプラインで描きます");
             m_bClearancePipelineWarningLogged = true;
         }
 
-        // 段の遷移の変種が使えない区間は、通常のパイプラインへ戻す。
-        const auto createCrossfadePipeline = [this](RHI::CullMode cullMode, RHI::PipelinePtr &pipeline)
-        {
-            try
-            {
-                if (m_DrawCrossfadeFragmentShader)
-                {
-                    CreateDrawPipelineVariant(RHI::PolygonMode::Fill, cullMode, pipeline, m_DrawCrossfadeFragmentShader);
-                }
-            }
-            catch (...)
-            {
-                pipeline.reset();
-            }
-        };
-        createCrossfadePipeline(RHI::CullMode::Back, m_DrawCrossfadePipeline);
-        createCrossfadePipeline(RHI::CullMode::None, m_DrawCrossfadeTwoSidedPipeline);
+        createOptionalPipeline(RHI::CullMode::Back, m_DrawCrossfadePipeline, m_DrawVertexShader, m_DrawCrossfadeFragmentShader);
+        createOptionalPipeline(RHI::CullMode::None, m_DrawCrossfadeTwoSidedPipeline, m_DrawVertexShader, m_DrawCrossfadeFragmentShader);
         if ((!m_DrawCrossfadePipeline || !m_DrawCrossfadeTwoSidedPipeline) && !m_bCrossfadePipelineWarningLogged)
         {
             NORVES_LOG_WARNING("MegaGeometryPass", "段の遷移のパイプラインを作れないため、該当区間を通常のパイプラインで描きます");
             m_bCrossfadePipelineWarningLogged = true;
         }
+
+        createOptionalPipeline(RHI::CullMode::Back, m_DrawExtPipeline, m_DrawExtVertexShader, m_DrawExtFragmentShader);
+        createOptionalPipeline(RHI::CullMode::None, m_DrawExtTwoSidedPipeline, m_DrawExtVertexShader, m_DrawExtFragmentShader);
+        createOptionalPipeline(RHI::CullMode::Back, m_DrawCrossfadeExtPipeline, m_DrawExtVertexShader, m_DrawCrossfadeExtFragmentShader);
+        createOptionalPipeline(RHI::CullMode::None, m_DrawCrossfadeExtTwoSidedPipeline, m_DrawExtVertexShader, m_DrawCrossfadeExtFragmentShader);
+#if NORVES_BUILD_DEVELOPMENT
+        if ((!m_DrawExtPipeline || !m_DrawExtTwoSidedPipeline || !m_DrawCrossfadeExtPipeline ||
+             !m_DrawCrossfadeExtTwoSidedPipeline) && !m_bExtPipelineWarningLogged)
+        {
+            NORVES_LOG_WARNING("MegaGeometryPass", "頂点の拡張を読むパイプラインを作れない区間は、拡張なしで描きます");
+            m_bExtPipelineWarningLogged = true;
+        }
+#endif
 
         return true;
     }
@@ -8094,16 +8121,18 @@ namespace NorvesLib::Core::Rendering
 #endif
 
     bool MegaGeometryPass::CreateDrawPipelineVariant(RHI::PolygonMode polygonMode, RHI::CullMode cullMode,
-                                                      RHI::PipelinePtr &outPipeline, const RHI::ShaderPtr &fragmentShader)
+                                                      RHI::PipelinePtr &outPipeline, const RHI::ShaderPtr &fragmentShader,
+                                                      const RHI::ShaderPtr &vertexShader)
     {
-        if (!m_Device || !m_GBufferRenderPass || !m_DrawVertexShader || !fragmentShader)
+        const RHI::ShaderPtr &selectedVertexShader = vertexShader ? vertexShader : m_DrawVertexShader;
+        if (!m_Device || !m_GBufferRenderPass || !selectedVertexShader || !fragmentShader)
         {
             return false;
         }
 
         // グラフィックスパイプライン作成
         RHI::GraphicsPipelineDesc pipelineDesc;
-        pipelineDesc.vertexShader = m_DrawVertexShader;
+        pipelineDesc.vertexShader = selectedVertexShader;
         pipelineDesc.pixelShader = fragmentShader;
         pipelineDesc.primitiveTopology = RHI::PrimitiveTopology::TriangleList;
 
