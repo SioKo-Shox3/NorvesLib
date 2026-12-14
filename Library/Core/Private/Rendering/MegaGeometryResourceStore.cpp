@@ -506,7 +506,8 @@ namespace NorvesLib::Core::Rendering
             for (size_t pageId = rootExtent.PageCount; pageId < createInfo.Pages.size(); ++pageId)
             {
                 streamedPageBytes += MegaGeometry::GeometryPageLayout::ComputePageRegionLayout(
-                                         createInfo.Pages[pageId].VertexCount, createInfo.Pages[pageId].IndexCount)
+                                         createInfo.Pages[pageId].VertexCount, createInfo.Pages[pageId].IndexCount,
+                                         uploadExtraVertexData != nullptr)
                                          .RegionBytes;
             }
         }
@@ -1380,10 +1381,10 @@ namespace NorvesLib::Core::Rendering
         out.Level = streamed.PageLevels[pageId];
         out.PlacementGroup = streamed.BlockIndex;
         const MegaGeometry::GeometryPageLayout::PageRegionLayout layout =
-            MegaGeometry::GeometryPageLayout::ComputePageRegionLayout(page.VertexCount, page.IndexCount);
+            MegaGeometry::GeometryPageLayout::ComputePageRegionLayout(page.VertexCount, page.IndexCount, streamed.bVertexExtra);
         // 区画の大きさはプールの粒度へ切り上がる（目標との比較は、実際に借りる量で数える）
         out.RegionBytes = MegaGeometry::GeometryPageLayout::AlignUp(layout.RegionBytes, GeometryPoolAllocator::GranularityBytes);
-        out.DataBytes = layout.VertexBytes + layout.IndexBytes;
+        out.DataBytes = layout.VertexBytes + layout.IndexBytes + layout.ExtraBytes;
         // 読みの量の上限は、実際に読むファイルの範囲（ヘッダ・クラスタの記録を含む）で数える
         out.ReadBytes = streamed.Source ? std::max(streamed.Source->GetPageReadBytes(pageId), out.DataBytes) : out.DataBytes;
         out.CopyBytes = layout.RegionBytes +
@@ -1446,8 +1447,46 @@ namespace NorvesLib::Core::Rendering
         {
             results.clear();
             ref.Source->CollectCompleted(results);
+            if (results.empty())
+            {
+                continue;
+            }
+
+            // 読み込み中にメッシュが解放されることがあるので、結果を受け取ってからページの範囲を引き直す。
+            Thread::ScopedLock lock(m_Mutex);
+            const auto it = m_MegaMeshes.find(ref.MeshId);
+            if (it == m_MegaMeshes.end() || !it->second.Streamed)
+            {
+                continue;
+            }
+            const StreamedMesh &streamed = *it->second.Streamed;
             for (MegaGeometry::GeometryPageReadResult &result : results)
             {
+                if (result.bSucceeded && result.PageId < streamed.Pages.size())
+                {
+                    const MegaGeometry::MeshPageInfo &page = streamed.Pages[result.PageId];
+                    const uint64_t baseBytes = page.VertexCount * MegaGeometry::GeometryPageLayout::VertexStrideBytes +
+                                               static_cast<uint64_t>(page.IndexCount) * sizeof(uint32_t);
+                    const uint64_t extraBytes = static_cast<uint64_t>(page.VertexCount) * sizeof(MeshVertexExtra);
+                    if (streamed.bVertexExtra && result.Data.size() == baseBytes)
+                    {
+                        result.bSucceeded = false;
+                        result.Data.clear();
+#if NORVES_BUILD_DEVELOPMENT
+                        if (!m_bMissingPageExtraWarned)
+                        {
+                            m_bMissingPageExtraWarned = true;
+                            NORVES_LOG_WARNING("MegaGeometryResources",
+                                               "必要な拡張頂点がないため、ページを読み込めません mesh=%llu page=%u",
+                                               static_cast<unsigned long long>(ref.MeshId), result.PageId);
+                        }
+#endif
+                    }
+                    else if (!streamed.bVertexExtra && result.Data.size() == baseBytes + extraBytes)
+                    {
+                        result.Data.resize(static_cast<size_t>(baseBytes));
+                    }
+                }
                 GeometryPageReadCompletion completion;
                 completion.MeshId = ref.MeshId;
                 completion.PageId = result.PageId;
@@ -1481,8 +1520,8 @@ namespace NorvesLib::Core::Rendering
             return GeometryPageUploadStart::Rejected;
         }
         const MegaGeometry::GeometryPageLayout::PageRegionLayout layout =
-            MegaGeometry::GeometryPageLayout::ComputePageRegionLayout(page.VertexCount, page.IndexCount);
-        if (data.size() != layout.VertexBytes + layout.IndexBytes)
+            MegaGeometry::GeometryPageLayout::ComputePageRegionLayout(page.VertexCount, page.IndexCount, streamed.bVertexExtra);
+        if (data.size() != layout.VertexBytes + layout.IndexBytes + layout.ExtraBytes)
         {
             return GeometryPageUploadStart::Rejected;
         }
@@ -1504,18 +1543,24 @@ namespace NorvesLib::Core::Rendering
             return GeometryPageUploadStart::NoSpace;
         }
 
-        // 区画の中身（頂点、整列して続くインデックス）
+        // 区画ではインデックスと拡張頂点の先頭をそれぞれの境界にそろえる
         Container::VariableArray<uint8_t> regionBytes(static_cast<size_t>(layout.RegionBytes), 0);
         std::memcpy(regionBytes.data(), data.data(), static_cast<size_t>(layout.VertexBytes));
         std::memcpy(regionBytes.data() + layout.IndexOffsetBytes, data.data() + layout.VertexBytes,
                     static_cast<size_t>(layout.IndexBytes));
+        if (layout.ExtraBytes > 0)
+        {
+            std::memcpy(regionBytes.data() + layout.ExtraOffsetBytes, data.data() + layout.VertexBytes + layout.IndexBytes,
+                        static_cast<size_t>(layout.ExtraBytes));
+        }
 
-        // クラスタの記録の頂点・インデックスの位置を、ページの区画を指すように書き換える
+        // クラスタの記録の頂点・インデックス・拡張頂点の位置を、ページの区画を指すように書き換える
         const MegaGeometry::GeometryPageLayout::RegionBases pageBases =
             MegaGeometry::GeometryPageLayout::ComputePageRegionBases(lease.GetOffsetBytes(), layout);
         Container::VariableArray<MegaGeometry::GPUClusterData> patched(page.ClusterCount);
         MegaGeometry::GeometryPageLayout::PatchClusterRecords(streamed.Clusters.data() + page.FirstCluster, page,
-                                                              pageBases, streamed.MeshBases, patched.data());
+                                                              pageBases, streamed.MeshBases, streamed.bVertexExtra,
+                                                              patched.data());
 
         const RHI::BufferPtr &pageBuffer = lease.GetBufferHandle();
         if (!m_Uploader->EnqueueBufferCopy(pageBuffer, lease.GetOffsetBytes(), regionBytes.data(), layout.RegionBytes))

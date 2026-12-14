@@ -237,6 +237,9 @@ namespace NorvesLib::Core::Rendering
         TileUploader *m_Uploader = nullptr;
         // ページをストリーミングするか。メッシュの区画の大きさの合計（ページの区画は含まない）
         bool m_bPageStreamingEnabled = true;
+#if NORVES_BUILD_DEVELOPMENT
+        bool m_bMissingPageExtraWarned = false;
+#endif
         uint64_t m_MeshRegionBytes = 0;
         // 塊ごとの、置いたメッシュの区画とページの置き場の見込みの合計（m_Mutex で守る）
         Container::VariableArray<uint64_t> m_BlockCommittedBytes;

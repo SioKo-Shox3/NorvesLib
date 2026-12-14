@@ -17,7 +17,7 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
      * @brief クック済みメッシュのページを、ジョブシステムの範囲読みで読む窓口を作る
      *
      * ページごとに、ファイルの範囲（ページの表の FileOffset・Size）だけを読み、ハッシュと中身を検査して、
-     * 頂点（32 バイト × 頂点数）とクラスタのインデックスを並べたバイト列を返す（GeometryPageReadResult::Data）。
+     * 頂点、クラスタのインデックス、拡張頂点（ある場合）の順に並べて返す（GeometryPageReadResult::Data）。
      * ページの表・件数は cooked から写すので、cooked は作った後で手放してよい。
      *
      * @param cooked v1.1（Pages が空でない）のクック済みメッシュ
