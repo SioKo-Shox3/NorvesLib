@@ -15718,3 +15718,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い。前の反復の記録のとおり、Game を起動するとログに `STORE_PREFLIGHT backend=null result=continue` と `STORE_MODULE init=ok backend=null achievements=0` が出て、起動の流れ（ランチャー → 各シーン）は変わらない。
 - Next: 前の反復の Next のとおり（頒布先が決まったら `IStoreService` の背後に `NorvesStoreDomain` の外のライブラリでバックエンドを 1 つ足し、`RunStorePreflight` に再起動の要求と初期化の結果をつなぐ）。
 - Notes: 検査の範囲は done-when (1) の (a)〜(d) に限る。Store の外のヘッダー、コンパイルオプション（`/I`・`/FI` など）、全体のフラグ、ジェネレータ式による迂回は見ない。
+- U10 include のパスを元の大文字と小文字のまま取り出し・探し・照合する(評価の差し戻し): 着地(直し 0 回)

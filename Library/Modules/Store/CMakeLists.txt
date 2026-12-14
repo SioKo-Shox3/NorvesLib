@@ -80,19 +80,17 @@ function(norves_store_check_domain_dependencies)
     while(sources)
         list(POP_FRONT sources source)
         get_filename_component(source "${source}" REALPATH BASE_DIR "${source_dir}")
-        string(TOLOWER "${source}" source_key)
-        if(source_key IN_LIST visited)
+        if(source IN_LIST visited)
             continue()
         endif()
-        list(APPEND visited "${source_key}")
+        list(APPEND visited "${source}")
 
         get_filename_component(source_directory "${source}" DIRECTORY)
         file(READ "${source}" store_source_text)
-        string(TOLOWER "${store_source_text}" store_source_lower)
-        string(REGEX REPLACE "^${store_utf8_bom}" "" store_source_lower "${store_source_lower}")
+        string(REGEX REPLACE "^${store_utf8_bom}" "" store_source_text "${store_source_text}")
         string(REGEX MATCHALL
-            "\n[ \t]*#[ \t]*include(_next)?[ \t]*(\"[^\"\r\n]*\"|<[^>\r\n]*>|[a-z_][a-z0-9_]*)?"
-            directives "\n${store_source_lower}")
+            "\n[ \t]*#[ \t]*include(_next)?[ \t]*(\"[^\"\r\n]*\"|<[^>\r\n]*>|[A-Za-z_][A-Za-z0-9_]*)?"
+            directives "\n${store_source_text}")
         foreach(directive IN LISTS directives)
             # マクロでは取り込むファイルを構成時に特定できない。
             if(NOT directive MATCHES "([\"<])(.+)[\">]$")
@@ -104,8 +102,9 @@ function(norves_store_check_domain_dependencies)
             set(include_delimiter "${CMAKE_MATCH_1}")
             string(REPLACE "\\" "/" include_path "${CMAKE_MATCH_2}")
 
-            # SDK 名は途中のディレクトリ名とヘッダー名のどちらでも検出する。
-            string(REPLACE "/" ";" parts "${include_path}")
+            # パスの大文字と小文字を保ち、SDK 名の判定にだけ小文字の写しを使う。
+            string(TOLOWER "${include_path}" include_path_lower)
+            string(REPLACE "/" ";" parts "${include_path_lower}")
             foreach(part IN LISTS parts)
                 if(part MATCHES "steam|^eos($|_|sdk)|galaxy")
                     string(APPEND violations "\n  SOURCES=${source} (ストア SDK の include: ${include_path})")
@@ -126,6 +125,8 @@ function(norves_store_check_domain_dependencies)
                 endif()
             endforeach()
         endforeach()
+
+        string(TOLOWER "${store_source_text}" store_source_lower)
         if(store_source_lower MATCHES "#[ \t]*pragma[ \t]+comment[ \t]*[(][ \t]*lib")
             string(APPEND violations "\n  SOURCES=${source} (#pragma comment(lib))")
         endif()
