@@ -1461,8 +1461,8 @@ namespace NorvesLib::Core::Particle
                             const double horizontal = std::hypot(x, y);
                             if (horizontal > 0.0)
                             {
-                                // 行ベクトル規約では、速度から局所の +Z への回転を指定する。
-                                const Math::Vector3 axis(static_cast<float>(y / horizontal), static_cast<float>(-x / horizontal), 0.0f);
+                                // ワールド行列 M は p*M = R(q)・(s∘p) + t を満たすので、局所の +Z を速度の向きへ回す回転を指定する。
+                                const Math::Vector3 axis(static_cast<float>(-y / horizontal), static_cast<float>(x / horizontal), 0.0f);
                                 rotation = Math::QuaternionUtils::FromAxisAngle(axis, static_cast<float>(std::atan2(horizontal, z)));
                             }
                             else if (z < 0.0)
