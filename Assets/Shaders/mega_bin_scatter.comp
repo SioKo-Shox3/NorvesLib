@@ -8,6 +8,7 @@
 // このパスの判定が全体の列（binding 23）へ積んだ要素（接頭和が書いた BIN_PASS_BEGIN_WORD〜BIN_PASS_END_WORD）を 1 スレッド 1 要素で読み、
 // 詰めた並びの位置 P = 区画の先頭 + 区画の中の位置 を求めて書く。記録の番号は 1 + P で、ハードとソフトが同じ記録を引く。
 //   - 描画情報（binding 8）の P 番: 席と payload（頂点シェーダーが firstInstance = P で引く）
+//   - 拡張の位置（binding 27）の P 番に、描画情報と同じ並びで 1 語
 //   - 記録用のコマンド（binding 2 の BIN_RECORD_COMMAND_BASE_WORD + P 番）: 記録を書く計算（visbuffer_records.comp）が読む
 //   - ハードの区画の要素: 区間のコマンドの範囲の先頭 + 区画の中の位置 に、firstInstance = P のコマンド
 //     （区間の最大数を超えた分は書かない。間接描画の数は記録の枠に入ったハードの区画の数で、最大数で頭打ち）
@@ -64,6 +65,7 @@ void main()
     command.firstInstance = position;
 
     drawInfos[position] = uvec2(instanceIndex, ComputeDebugPayload(clusterIndex, cluster));
+    drawExtras[position] = ComputeDrawExtraWord(instance, cluster);
     drawCommands[binCounters[BIN_RECORD_COMMAND_BASE_WORD] + position] = command;
 
     if (bSoftware)

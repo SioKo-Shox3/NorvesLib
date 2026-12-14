@@ -877,9 +877,12 @@ namespace NorvesLib::Core::Rendering
         m_VisibleListPeak = 0;
         m_bBinCheckLoggedOnce = false;
         m_bBinMismatchLogged = false;
+        m_VisibilityPlan = VisibilityDrawPlan{};
+        ReleaseVisibilityDrawBuffers(nullptr);
         m_IndirectDrawBuffer.reset();
         m_DrawCountBuffer.reset();
         m_DrawInfoBuffer.reset();
+        m_DrawExtraBuffer.reset();
         m_SwRasterBuffer.reset();
         m_SwRasterBufferCapacity = 0;
         m_SwRasterCapacity = 0;
@@ -4730,6 +4733,7 @@ namespace NorvesLib::Core::Rendering
             cmdList->BufferBarrier(m_IndirectDrawBuffer, RHI::ResourceState::CopyDest, RHI::ResourceState::UnorderedAccess);
         }
         cmdList->BufferBarrier(m_DrawInfoBuffer, RHI::ResourceState::Common, RHI::ResourceState::UnorderedAccess);
+        cmdList->BufferBarrier(m_DrawExtraBuffer, RHI::ResourceState::Common, RHI::ResourceState::UnorderedAccess);
         if (bSwRasterBin)
         {
             // ソフトの一覧の頭（間接 dispatch の引数と積もうとした数）を 0 にする。一覧の中身は積んだ分だけが読まれるので消さない
@@ -4874,6 +4878,8 @@ namespace NorvesLib::Core::Rendering
                                                  static_cast<uint32_t>(sectionCount * passCount * 2u * sizeof(uint32_t)));
                 descriptorSet->BindStorageBuffer(CullDrawInfoBinding, m_DrawInfoBuffer, 0,
                                                  static_cast<uint32_t>(m_DrawInfoBuffer->GetSize()));
+                descriptorSet->BindStorageBuffer(CullDrawExtraBinding, m_DrawExtraBuffer, 0,
+                                                 static_cast<uint32_t>(m_DrawExtraBuffer->GetSize()));
                 // binding 9・10・14: BVH のたどりの列・カウンタ・2 パス目へ回す列（BVH を使わない経路は触らない。
                 // BVH のインスタンスがまだ現れず列を作っていなければ、代わりにカウンタを結ぶ）
                 const RHI::BufferPtr &bvhQueue = m_BvhQueueBuffer ? m_BvhQueueBuffer : m_BvhCounterBuffer;
@@ -4947,6 +4953,7 @@ namespace NorvesLib::Core::Rendering
                     cmdList->BufferBarrier(m_IndirectDrawBuffer, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::UnorderedAccess);
                     cmdList->BufferBarrier(m_DrawCountBuffer, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::UnorderedAccess);
                     cmdList->BufferBarrier(m_DrawInfoBuffer, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::UnorderedAccess);
+                    cmdList->BufferBarrier(m_DrawExtraBuffer, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::UnorderedAccess);
                     cmdList->BufferBarrier(m_BinCounterBuffer, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::UnorderedAccess);
                     if (m_VisibleListBuffer)
                     {
@@ -5154,6 +5161,7 @@ namespace NorvesLib::Core::Rendering
                     cmdList->BufferBarrier(m_DrawCountBuffer, RHI::ResourceState::IndirectArgument, RHI::ResourceState::UnorderedAccess);
                     cmdList->BufferBarrier(m_IndirectDrawBuffer, RHI::ResourceState::IndirectArgument, RHI::ResourceState::UnorderedAccess);
                     cmdList->BufferBarrier(m_DrawInfoBuffer, RHI::ResourceState::GenericRead, RHI::ResourceState::UnorderedAccess);
+                    cmdList->BufferBarrier(m_DrawExtraBuffer, RHI::ResourceState::GenericRead, RHI::ResourceState::UnorderedAccess);
                 }
                 cmdList->SetPipeline(m_BinPrefixPipeline);
                 cmdList->SetDescriptorSet(cullDescriptorSet, 0);
@@ -5195,6 +5203,7 @@ namespace NorvesLib::Core::Rendering
                     }
                     cmdList->BufferBarrier(m_IndirectDrawBuffer, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::UnorderedAccess);
                     cmdList->BufferBarrier(m_DrawInfoBuffer, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::UnorderedAccess);
+                    cmdList->BufferBarrier(m_DrawExtraBuffer, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::UnorderedAccess);
                     cmdList->BufferBarrier(statsBuffer, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::UnorderedAccess);
                     cmdList->BufferBarrier(m_BinCounterBuffer, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::IndirectArgument);
                     cmdList->SetPipeline(m_BinCheckPipeline);
@@ -5216,6 +5225,9 @@ namespace NorvesLib::Core::Rendering
                                    RHI::ResourceState::UnorderedAccess,
                                    RHI::ResourceState::IndirectArgument);
             cmdList->BufferBarrier(m_DrawInfoBuffer,
+                                   RHI::ResourceState::UnorderedAccess,
+                                   RHI::ResourceState::GenericRead);
+            cmdList->BufferBarrier(m_DrawExtraBuffer,
                                    RHI::ResourceState::UnorderedAccess,
                                    RHI::ResourceState::GenericRead);
             if (bSwRasterBin)
@@ -5291,6 +5303,7 @@ namespace NorvesLib::Core::Rendering
             plan.IndirectBuffer = m_IndirectDrawBuffer;
             plan.CountBuffer = m_DrawCountBuffer;
             plan.DrawInfoBuffer = m_DrawInfoBuffer;
+            plan.DrawExtraBuffer = m_DrawExtraBuffer;
             plan.InstanceBuffer = m_InstanceTableBuffer;
             plan.InstanceBufferBytes = static_cast<uint64_t>(instanceTable.size()) * sizeof(GPUMegaInstance);
             plan.MeshBuffer = m_MeshTableBuffer;
@@ -5524,6 +5537,12 @@ namespace NorvesLib::Core::Rendering
             }
 
             // 2パス目: 1パス目が回したものを HZB で判定し、見えるものを描く
+            // 区間ごとに積む経路は、ソフト描画を含む 1 パス目の後、カリングが拡張の位置を直接書く。
+            // 詰めた経路は接頭和の直前に書き込み状態へ戻す。
+            if (!bCompact)
+            {
+                cmdList->BufferBarrier(m_DrawExtraBuffer, RHI::ResourceState::GenericRead, RHI::ResourceState::UnorderedAccess);
+            }
             recordCull(CULL_PASS_SECOND, bHiZBuilt ? m_HiZ[m_HiZIndex].GetTexture() : RHI::TexturePtr{});
             if (bStaged)
             {
@@ -5626,6 +5645,7 @@ namespace NorvesLib::Core::Rendering
             m_HeldIndirectDrawBuffer = m_IndirectDrawBuffer;
             m_HeldDrawCountBuffer = m_DrawCountBuffer;
             m_HeldDrawInfoBuffer = m_DrawInfoBuffer;
+            m_HeldDrawExtraBuffer = m_DrawExtraBuffer;
         }
         else
         {
@@ -5637,6 +5657,9 @@ namespace NorvesLib::Core::Rendering
                                    RHI::ResourceState::IndirectArgument,
                                    RHI::ResourceState::Common);
             cmdList->BufferBarrier(m_DrawInfoBuffer,
+                                   RHI::ResourceState::GenericRead,
+                                   RHI::ResourceState::Common);
+            cmdList->BufferBarrier(m_DrawExtraBuffer,
                                    RHI::ResourceState::GenericRead,
                                    RHI::ResourceState::Common);
         }
@@ -5774,10 +5797,15 @@ namespace NorvesLib::Core::Rendering
             {
                 commandList->BufferBarrier(m_HeldDrawInfoBuffer, RHI::ResourceState::GenericRead, RHI::ResourceState::Common);
             }
+            if (m_HeldDrawExtraBuffer)
+            {
+                commandList->BufferBarrier(m_HeldDrawExtraBuffer, RHI::ResourceState::GenericRead, RHI::ResourceState::Common);
+            }
         }
         m_HeldIndirectDrawBuffer.reset();
         m_HeldDrawCountBuffer.reset();
         m_HeldDrawInfoBuffer.reset();
+        m_HeldDrawExtraBuffer.reset();
     }
 
     void MegaGeometryPass::LogUniformLODSelection(const MegaMeshInstance &instance,
@@ -6315,14 +6343,15 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        if (m_IndirectDrawBuffer && m_DrawCountBuffer && m_DrawInfoBuffer &&
+        const bool bHasCommandBuffers = m_IndirectDrawBuffer && m_DrawInfoBuffer && m_DrawExtraBuffer;
+        if (bHasCommandBuffers && m_DrawCountBuffer &&
             commandCapacity <= m_CommandCapacity && counterCapacity <= m_CounterCapacity)
         {
             return true;
         }
 
-        // 区間のカウンタだけが不足したとき、大きなコマンドと描画情報の列は作り直さない。
-        if (growthCeiling != 0 && m_IndirectDrawBuffer && m_DrawInfoBuffer && commandCapacity <= m_CommandCapacity)
+        // 区間のカウンタだけが不足したとき、大きなコマンド・描画情報・拡張の位置の列は作り直さない。
+        if (growthCeiling != 0 && bHasCommandBuffers && commandCapacity <= m_CommandCapacity)
         {
             const uint32_t newCounterCapacity = NextPowerOfTwo(std::max(counterCapacity, m_CounterCapacity));
             RHI::BufferDesc countDesc(static_cast<uint64_t>(newCounterCapacity) * sizeof(uint32_t),
@@ -6346,7 +6375,8 @@ namespace NorvesLib::Core::Rendering
             m_CounterCapacity = newCounterCapacity;
             NORVES_LOG_INFO("MegaGeometryPass",
                             "VRAM_LEDGER mega_batch mb=%.2f command_capacity=%u counter_capacity=%u",
-                            static_cast<double>(m_IndirectDrawBuffer->GetSize() + countDesc.Size + m_DrawInfoBuffer->GetSize()) / (1024.0 * 1024.0),
+                            static_cast<double>(m_IndirectDrawBuffer->GetSize() + countDesc.Size + m_DrawInfoBuffer->GetSize() +
+                                                m_DrawExtraBuffer->GetSize()) / (1024.0 * 1024.0),
                             m_CommandCapacity,
                             m_CounterCapacity);
             return true;
@@ -6393,17 +6423,28 @@ namespace NorvesLib::Core::Rendering
         NoteGpuSceneBuffer(drawInfoBuffer, drawInfoDesc, false);
 #endif
 
-        if (!indirectBuffer || !countBuffer || !drawInfoBuffer)
+        // 描画情報と同じ添字で、頂点の拡張の位置を 1 語ずつ書く。
+        RHI::BufferDesc drawExtraDesc(
+            static_cast<uint64_t>(newCommandCapacity) * sizeof(uint32_t),
+            RHI::ResourceUsage::StorageBuffer,
+            false,
+            "MegaGeometry_DrawExtra");
+        RHI::BufferPtr drawExtraBuffer = m_Device->CreateBuffer(drawExtraDesc);
+#if NORVES_BUILD_DEVELOPMENT
+        NoteGpuSceneBuffer(drawExtraBuffer, drawExtraDesc, false);
+#endif
+
+        if (!indirectBuffer || !countBuffer || !drawInfoBuffer || !drawExtraBuffer)
         {
             return false;
         }
 
         // 古いバッファは、直前のフレームのGPUがまだ使っているかもしれないので、しばらく保持してから破棄する
-        if (m_IndirectDrawBuffer || m_DrawCountBuffer || m_DrawInfoBuffer)
+        if (m_IndirectDrawBuffer || m_DrawCountBuffer || m_DrawInfoBuffer || m_DrawExtraBuffer)
         {
             ++m_DescriptorBufferRevision;
         }
-        for (RHI::BufferPtr *old : {&m_IndirectDrawBuffer, &m_DrawCountBuffer, &m_DrawInfoBuffer})
+        for (RHI::BufferPtr *old : {&m_IndirectDrawBuffer, &m_DrawCountBuffer, &m_DrawInfoBuffer, &m_DrawExtraBuffer})
         {
             if (*old)
             {
@@ -6413,11 +6454,12 @@ namespace NorvesLib::Core::Rendering
         m_IndirectDrawBuffer = indirectBuffer;
         m_DrawCountBuffer = countBuffer;
         m_DrawInfoBuffer = drawInfoBuffer;
+        m_DrawExtraBuffer = drawExtraBuffer;
         m_CommandCapacity = newCommandCapacity;
         m_CounterCapacity = newCounterCapacity;
         NORVES_LOG_INFO("MegaGeometryPass",
                         "VRAM_LEDGER mega_batch mb=%.2f command_capacity=%u counter_capacity=%u",
-                        static_cast<double>(indirectDesc.Size + countDesc.Size + drawInfoDesc.Size) / (1024.0 * 1024.0),
+                        static_cast<double>(indirectDesc.Size + countDesc.Size + drawInfoDesc.Size + drawExtraDesc.Size) / (1024.0 * 1024.0),
                         newCommandCapacity,
                         newCounterCapacity);
         return true;
@@ -6470,6 +6512,7 @@ namespace NorvesLib::Core::Rendering
         addBinding(CullStatsBinding, RHI::ResourceBindType::RWBuffer);                  // 統計
         addBinding(CullSectionBinding, RHI::ResourceBindType::StructuredBuffer);        // 区間の表
         addBinding(CullDrawInfoBinding, RHI::ResourceBindType::RWBuffer);               // 描画情報
+        addBinding(CullDrawExtraBinding, RHI::ResourceBindType::RWBuffer);              // 拡張の位置
         addBinding(BvhQueueBinding, RHI::ResourceBindType::RWBuffer);                   // BVH のたどりの列
         addBinding(BvhCounterBinding, RHI::ResourceBindType::RWBuffer);                 // BVH のたどりのカウンタ
         addBinding(CullPageTableBinding, RHI::ResourceBindType::RWBuffer);              // ページの表（常駐 + 要求の印）
@@ -8547,7 +8590,7 @@ namespace NorvesLib::Core::Rendering
             constexpr double BytesPerMiB = 1024.0 * 1024.0;
             NORVES_LOG_INFO("MegaGeometryPass",
                             "MEGA_CAPACITY draw_dropped=%u max_draw_count=%u command_capacity=%u "
-                            "visibility_bytes=%llu indirect_bytes=%llu draw_info_bytes=%llu "
+                            "visibility_bytes=%llu indirect_bytes=%llu draw_info_bytes=%llu draw_extra_bytes=%llu "
                             "bvh_queue_bytes=%llu bvh_pass2_bytes=%llu bvh_overflow=%u bvh_pass2_fallback=%u "
                             "bvh_node_peak=%u bvh_leaf_peak=%u "
                             "visible_list_capacity=%u visible_list_bytes=%llu visible_list_overflow=%u visible_list_peak=%u "
@@ -8567,6 +8610,7 @@ namespace NorvesLib::Core::Rendering
                             0ull,
                             bufferBytes(m_IndirectDrawBuffer),
                             bufferBytes(m_DrawInfoBuffer),
+                            bufferBytes(m_DrawExtraBuffer),
                             bufferBytes(m_BvhQueueBuffer),
                             bufferBytes(m_BvhPass2Buffer),
                             stats[12],

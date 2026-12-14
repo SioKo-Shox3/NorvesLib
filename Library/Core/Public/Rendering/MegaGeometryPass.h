@@ -240,7 +240,7 @@ namespace NorvesLib::Core::Rendering
          * 区間の確保は、その材質を使うインスタンスのクラスタ数の合計とこの値の小さい方。可視のクラスタが
          * これを超えた分は描かれない（開発ビルドは超えた数を MEGA_CAPACITY の draw_dropped に出す。0 が合格）。
          * 既定はバナナ 3 万本の見渡しの視点（可視のクラスタ 約 220 万）に余裕を持たせた値。メモリはコマンド 1 つあたり
-         * 間接描画 20 バイト × 2 パス + 描画情報 16 バイト（+ ビジビリティバッファの記録の枠）で、4194304 のとき約 235 MB。
+         * （間接描画 20 バイト + 描画情報 8 バイト + 拡張の位置 4 バイト）× 2 パスで、4194304 のとき約 268 MB（記録の枠は別）。
          * 確保は材質の全クラスタ数との小さい方なので小さなシーンでは増えない。
          * 環境変数 NORVES_MEGA_MAX_DRAW_COUNT（正の整数）で替えられる（本数を増やした測定用）。
          */
@@ -432,6 +432,7 @@ namespace NorvesLib::Core::Rendering
             RHI::BufferPtr IndirectBuffer; // DrawIndexedIndirectCommand[]（IndirectArgument の状態で渡す）
             RHI::BufferPtr CountBuffer;    // 区間ごとのカウンタ（添え字は パス × 区間の数 + 区間。IndirectArgument の状態で渡す）
             RHI::BufferPtr DrawInfoBuffer; // コマンドごとの描画情報（uvec2: インスタンスの番号・payload。GenericRead の状態で渡す）
+            RHI::BufferPtr DrawExtraBuffer; // コマンドごとの拡張の位置（uint。GenericRead の状態で渡す）
             RHI::BufferPtr InstanceBuffer; // インスタンスの表（GPUMegaInstance[]。ホストが書いたまま）
             uint64_t InstanceBufferBytes = 0;
             RHI::BufferPtr MeshBuffer;     // メッシュの表（GPUMegaMesh[]。ホストが書いたまま）
@@ -460,9 +461,10 @@ namespace NorvesLib::Core::Rendering
          * RecordFrameCommand が次の順で呼び出す（sink を渡したときだけ）:
          *   1パス目のカリング → RecordFirstPassDraws → RecordMergeBeforeHiZ → HZB の生成 → 2パス目のカリング → RecordSecondPassDraws
          * 描画の写し plan は両方の呼び出しで同じ内容（1パス目のカリングの前に作る）。バッファの状態は、1回目の呼び出しの時点で
-         * 1パス目の範囲が IndirectArgument（描画情報は GenericRead）、2回目の時点で2パス目の範囲まで書き終えている。
+         * 1パス目の範囲が IndirectArgument（描画情報・拡張の位置は GenericRead）、2回目の時点で2パス目の範囲まで書き終えている。
          * 呼び出しの間に sink が必要とする状態の遷移は sink が行い、RecordFrameCommand が戻った後の戻し
          * （ReleaseVisibilityDrawBuffers）も sink 側の責任になる。
+         * DrawExtraBuffer は GenericRead のまま返す。2 パス目の書き込み状態には MegaGeometryPass が戻す。
          *
          * ソフトウェアラスタの一覧（plan.SwRasterBuffer）は、sink が読むとき（間接 dispatch の引数と一覧の読み取り）だけ GenericRead にし、
          * 戻る時点では UnorderedAccess に戻す（次のカリングが続けて書き、最後に RecordFrameCommand が Common へ戻す）。
@@ -504,7 +506,7 @@ namespace NorvesLib::Core::Rendering
         /**
          * @brief ビジビリティバッファの描画の写しを作るか（既定は作らない）
          *
-         * 作るとき、RecordFrameCommand は IndirectDraw・カウンタ・描画情報のバッファを次のフレーム用に戻さず、
+         * 作るとき、RecordFrameCommand は IndirectDraw・カウンタ・描画情報・拡張の位置のバッファを次のフレーム用に戻さず、
          * ビジビリティバッファのラスタが読めるまま残す（ラスタが使い終わったら ReleaseVisibilityDrawBuffers で戻す）。
          */
         void SetVisibilityDrawPlanEnabled(bool bEnabled) { m_bVisibilityPlanEnabled = bEnabled; }
@@ -639,11 +641,11 @@ namespace NorvesLib::Core::Rendering
 #endif
 
         /**
-         * @brief 残してあった IndirectDraw・カウンタ・描画情報のバッファを、次のフレーム用の状態（Common）へ戻す
+         * @brief 残してあった IndirectDraw・カウンタ・描画情報・拡張の位置のバッファを、次のフレーム用の状態（Common）へ戻す
          *
          * ビジビリティバッファのラスタが使い終わった後に呼ぶ。次の RecordFrameCommand は、残っていれば自分で戻す。
          * @param indirectState IndirectDraw・カウンタの今の状態（渡されたまま触らなければ IndirectArgument）。
-         *        描画情報は GenericRead
+         *        描画情報・拡張の位置は GenericRead
          */
         void ReleaseVisibilityDrawBuffers(RHI::ICommandList *commandList,
                                           RHI::ResourceState indirectState = RHI::ResourceState::IndirectArgument);
@@ -1207,7 +1209,7 @@ namespace NorvesLib::Core::Rendering
         bool SyncPageTable(FrameSlot &slot, MegaGeometryResources &resources, uint64_t *outBytes = nullptr);
 
         /**
-         * @brief IndirectDraw コマンド・区間のカウンタ・描画情報のバッファを、必要な数に収まる大きさにする
+         * @brief IndirectDraw コマンド・区間のカウンタ・描画情報・拡張の位置のバッファを、必要な数に収まる大きさにする
          *
          * 足りなければ作り直し、古いバッファは、GPUが使い終わった後に破棄する。
          */
@@ -1339,7 +1341,8 @@ namespace NorvesLib::Core::Rendering
         RHI::BufferPtr m_IndirectDrawBuffer; // DrawIndexedIndirectCommand[]
         RHI::BufferPtr m_DrawCountBuffer;    // uint32_t[] 区間ごとの可視クラスタ数（詰めた経路は後ろに記録の区間の表）
         RHI::BufferPtr m_DrawInfoBuffer;     // uint32_t[2] × コマンド（インスタンスの番号・payload）
-        uint32_t m_CommandCapacity = 0;      // m_IndirectDrawBuffer・m_DrawInfoBuffer のコマンド数
+        RHI::BufferPtr m_DrawExtraBuffer;    // uint32_t × コマンド（拡張の位置）
+        uint32_t m_CommandCapacity = 0;      // 間接描画・描画情報・拡張の位置に共通のコマンド数
         uint32_t m_CounterCapacity = 0;      // m_DrawCountBuffer のカウンタ数
         RGResourceHandle m_IndirectDrawBufferHandle;
         RGResourceHandle m_DrawCountBufferHandle;
@@ -1697,11 +1700,12 @@ namespace NorvesLib::Core::Rendering
         // Declare の時点の表示（記録を ID のラスタへ移すかの判定に使う）
         DebugViewMode m_DeclaredDebugMode = DebugViewMode::Normal;
         VisibilityDrawPlan m_VisibilityPlan;
-        // 描画の写しを作ったフレームの IndirectDraw・カウンタ・描画情報のバッファが、Common へ戻されないまま残っているか
+        // 描画の写しを作ったフレームの IndirectDraw・カウンタ・描画情報・拡張の位置のバッファが、Common へ戻されないまま残っているか
         bool m_bVisibilityBuffersHeld = false;
         RHI::BufferPtr m_HeldIndirectDrawBuffer;
         RHI::BufferPtr m_HeldDrawCountBuffer;
         RHI::BufferPtr m_HeldDrawInfoBuffer;
+        RHI::BufferPtr m_HeldDrawExtraBuffer;
 
 #if NORVES_ENABLE_STATS
         /**

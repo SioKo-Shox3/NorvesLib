@@ -16167,3 +16167,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G14-GR61-LAYERS 要起票: `SourceCameraId` と `CameraId` がともに 0 の −2 EV のカメラに +2 EV のショットを即時適用し、`Commit` 後に即時解除して `GetMainCamera()` を再提出すると、描画側が付けた登録 ID により据え置き判定が外れ、+2 EV が残ります（`CameraDirector.cpp:40`、`RenderingCoordinator.cpp:7425`）。
 - U1 MegaMesh の拡張の頂点を常駐の区画へ置き、クラスタに拡張の位置の偏りを書く: 着地(直し 0 回)
+- U3 カリングと散らしがコマンドごとの拡張の偏りを並列のバッファへ書く: 着地(直し 0 回)
