@@ -127,7 +127,7 @@ namespace NorvesLib::Core::UI
 
     float UiInteraction::ConsumeScroll(UiWidgetId id)
     {
-        if (id != m_ScrollTargetId)
+        if (!m_bScopeAcceptsInput || m_Scope != m_ScrollTargetScope || id != m_ScrollTargetId)
         {
             return 0.0f;
         }
@@ -157,6 +157,7 @@ namespace NorvesLib::Core::UI
             m_PointerOpY = 0.0f;
         }
         m_ScrollTargetId = kInvalidUiWidgetId;
+        m_ScrollTargetScope = 0;
         m_Scroll = 0.0f;
     }
 
@@ -253,9 +254,10 @@ namespace NorvesLib::Core::UI
             {
                 continue;
             }
-            if (it->Id != m_ScrollTargetId)
+            if (it->Id != m_ScrollTargetId || it->Scope != m_ScrollTargetScope)
             {
                 m_ScrollTargetId = it->Id;
+                m_ScrollTargetScope = it->Scope;
                 m_Scroll = 0.0f;
             }
             m_Scroll += delta;
