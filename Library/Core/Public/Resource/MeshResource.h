@@ -96,6 +96,9 @@ namespace NorvesLib::Core
          */
         const Container::VariableArray<uint8_t> &GetVertexData() const { return m_VertexData; }
 
+        /** @brief 第 2 ストリームの頂点データを返します。拡張がない場合は空です。 */
+        const Container::VariableArray<Rendering::MeshVertexExtra>& GetExtraVertexData() const { return m_ExtraVertexData; }
+
         /**
          * @brief 頂点データを設定します
          * @param data 頂点データ
@@ -292,7 +295,7 @@ namespace NorvesLib::Core
         /**
          * @brief MeshCreateInfoからMeshResourceを作成します
          * @param createInfo 作成情報
-         * @return 作成されたメッシュリソース
+         * @return 作成したメッシュリソース。拡張の頂点数が一致しない場合や作成に失敗した場合は nullptr
          */
         static Container::TSharedPtr<MeshResource> CreateFromInfo(
             const Rendering::MeshCreateInfo &createInfo);
@@ -300,6 +303,7 @@ namespace NorvesLib::Core
     private:
         // ジオメトリデータ（CPU側）
         Container::VariableArray<uint8_t> m_VertexData; ///< 頂点データ
+        Container::VariableArray<Rendering::MeshVertexExtra> m_ExtraVertexData; ///< 第 2 ストリームの頂点データ
         Container::VariableArray<uint32_t> m_IndexData; ///< インデックスデータ
         uint32_t m_VertexCount = 0;                     ///< 頂点数
 

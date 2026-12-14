@@ -16,6 +16,7 @@ namespace NorvesLib::RHI
 
 namespace NorvesLib::Core::Rendering
 {
+    struct MeshVertexExtra;
     struct SubMesh;
 
     class ProceduralMeshGpuStore final
@@ -38,7 +39,9 @@ namespace NorvesLib::Core::Rendering
                           const uint32_t *indices,
                           uint32_t indexCount,
                           const SubMesh* subMeshes,
-                          uint32_t subMeshCount);
+                          uint32_t subMeshCount,
+                          const MeshVertexExtra* extras = nullptr,
+                          uint32_t extraCount = 0);
         const ProceduralMeshGPUData *GetMeshGPUData(MeshDataHandle handle) const;
         bool TryGetSubMeshRanges(MeshDataHandle handle,
                                  Container::FixedArray<SubMeshRange, MAX_MATERIAL_SLOTS>& out,
@@ -48,7 +51,7 @@ namespace NorvesLib::Core::Rendering
         void UnregisterMesh(MeshDataHandle handle);
         // 登録中のメッシュの数（観測用）
         size_t GetMeshCount() const;
-        // 登録中のメッシュが持つ頂点・インデックスのバッファの本数と合計の大きさ（観測用）
+        // 登録中のメッシュが持つ頂点・拡張頂点・インデックスのバッファの本数と合計の大きさ（観測用）
         void GetBufferUsage(uint32_t &outBufferCount, size_t &outBufferBytes) const;
         void Clear();
 
