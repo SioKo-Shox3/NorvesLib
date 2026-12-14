@@ -9318,7 +9318,7 @@
 - notes: G17-S1・G17-S2 は G17-GR33-STATIC-IMPORT の notes。ロードマップ 3053 行は「NVSKEL は GR32 の 0.2 ヘッダが予約した ExtraVertex 領域を使う」とだけ書くが、今の骨格つきの主な経路は G2 の `--rig-split`（NVSKEL v1 の 3 資産）なので、両方に入れる。`MeshVertexExtra.h` と接線の生成の関数を共有するため G17-GR33-STATIC-IMPORT の後にした。G2 の `G2-GR82-SKELETON-HINT-LEGACY` などが同じ `SkeletalGltfDecode.cpp` を触るので needs-gr でつなぐ。危険地帯（アセットの形式・アセットロード）なので評価者を通す。試験を足す理由: 複数 primitive の連結や影響の縮約で拡張が 1 頂点ずれても、接線がわずかにずれるだけで撮影では見分けにくく黙って起きる。ロードマップ 3051・3053 行、要件 `#### GR33`。
 
 ## G17-GR33-RASTER-STREAM: 通常のメッシュとスキンのラスタの描画が拡張の頂点を第 2 の頂点ストリームで読み、頂点の接線で法線マップの TBN を作る
-- status: todo
+- status: done
 - after: G17-GR33-STATIC-IMPORT, G17-GR33-SKINNED-IMPORT, G5-GR26-GBUFFER-CONTRACT, G5-GR26-MATERIAL-PARAMS, G5-GR26-LIGHTING-MODELS, G5-GR26-GBUFFER-PROGRAMS
 - gr: GR33
 - needs-gr: GR26
@@ -10037,7 +10037,7 @@
 - notes: ロードマップ 3300 行の「歩様 GR05/GR15・草 GR43/GR44・気象 GR49・ファー GR34/GR35・雨 GR58・霧 GR52 は登録の数行を各機能側の項目へ入れる」。各機能の項目は既に計画済みで登録を含まないので、ここでまとめて足す。G3 の GR13（ロードマップ 224 行「サイドカーへの書き戻しだけ G18 の GR99」）・G4 の GR05（280 行「JSON の再読込で代える」）・G9（1919 行「ImGui の値を手でサイドカーへ写して代える」）の代わりをここで外す。時刻の固定はロードマップ 3304 行では GR55（G11）待ちだが、GR49 の EnvironmentState が時刻を持つのでそれを止める形にし、寝床の時間の飛ばし（GR55）は扱わない。GR13 の実装は入っていて残りは起動の確かめだけなので needs-gr に書かない。各機能のファイルを広く触るので、登録の数行と保存先の指定より大きい変更をしない。paths は機能の置き場が未確定のものを含むので広めにしたが、触るのは登録の行だけにする。UNCERTAIN: G6・G11 の機能（GR34・GR35・GR52）は G18 の待つ段階に入っていないので、このタスクだけ遅れて回る。
 
 ## G18-GR99-INPUT-REPLAY: 入力を注入の層で記録して同じフレームに再生し、指定した Entity の状態を毎フレーム CSV に出して、同じ操作の再走行を数値で比べられるようにする
-- status: todo
+- status: blocked
 - after: G18-GR126-FIXED-STEP-POLICY, G18-GR126-RANDOM-STREAMS
 - gr: GR99
 - done-when: (1) `InputSystem`（`Library/Core/Public/Input/InputSystem.h`）に `IInputInjectionObserver`（各 `Inject*`（Key・MouseButton・MouseMove・MouseScroll・MouseScrollAxes・RawMouseDelta・GamepadState・Char）と `ReleaseAll` の先頭で呼ぶ）と、ライブの入力を止める口を足す。再生の間は、ウィンドウと XInput の機器から来る注入を捨てる（Esc だけは再生を止めるために通す）。今の正本 → Delegate → Router の順は変えない。(2) `Library/Core/Private/Input/InputRecorder`・`InputReplayPlayer`: 記録は observer、再生は `ApplicationProcessor::Run` の `BeginFrame` の直後にそのフレームの注入を行う。形式 `.nvinput`（版・固定のフレームの刻み・MasterSeed・起動の引数・ビルドの識別（実行ファイルの大きさと更新時刻。仮）のヘッダと、{frame, kind, 引数} の列と、固定の刻みでないときのフレームごとの raw delta）。再生では、固定の刻みの記録も可変の記録も `G18-GR126-FIXED-STEP-POLICY` の Replay の時間の源（`FrameClock` の再生の列）を使い、ヘッダの MasterSeed（`RandomStreamRegistry`）も使う。起動引数 `--input-record=<file>`・`--input-replay=<file>`、再生の間はスクリプトのホットリロードを止める。(3) `--state-trace=<csv>` と `--state-trace-entities=<名前,...>`: 指定の Entity の位置・回転を毎フレーム（固定ステップの後）CSV に出す（Release でもファイルへ書く）。(4) 台本と見本を書く（起動しての実行は `G18-GR99-CHECK`）: `.nvinput` は人が読める行の形式（1 行 1 件）にし、見本の記録 `Scripts/InputReplays/sandbox-walk.nvinput`（sandbox で前進と旋回をする 600 フレーム。手で書いてよい）を置く。`Scripts/Test-InputReplay.ps1`（`Test-M8MinimalPhysics.ps1` の型。`--fixed-frame-dt=1/60 --input-replay=<file> --state-trace=<csv>` で Game を 2 回走らせ、600 フレームの CSV が完全に一致すれば result=pass）と、`Scripts/CaptureScene.ps1` の `-InputReplay <file>`・`-CaptureFrames <n,...>`（`--capture-sequence` の描画フレームへ渡し、metrics.json に replay のファイルのハッシュとフレームを入れる）。(5) 再生を足しても、前からの入力の振る舞いを壊さない: (a) 再生中にウィンドウがフォーカスを失ったら、ゲームパッドの振動の停止と復帰時の機器の baseline の取り直しは、実際のウィンドウのフォーカスで行う。再生の入力の評価（InputSystem・InputMapper・Router のフォーカスと入力の状態）は、再生の上書きのまま保つ。再生が終わった後に、押し続けていたボタンが新しい押下として届かない。再生中にカーソルのモードやクリップが変わっても（フォーカスを失ったときを含む）、ウィンドウから来る絶対位置の基準の取り直し（`InputSystem::ResetAbsoluteMouseTracking`）は遮断中には捨て、再生したマウスの移動量を消さない。再生側が自分で行う取り直し（再生の開始・`ScopedReplayInjection` の中）だけを通し、遮断を解くときに 1 回取り直す。(b) 再生中に XInput から来て捨てた注入を配送の失敗として扱わない。未接続のスロットの 1 秒の問い合わせ間隔を保ち、`入力deviceが未回復のerror` の警告を出さない。振動の停止の再試行は続ける。(c) `--capture-deterministic`（`CaptureScene.ps1 -InputReplay`）と併用しても、固定の刻みの記録はヘッダの刻みで固定ステップが進み、フレームごとの固定ステップの数が通常の再生と同じになる。そのために、記録と再生を始めるフレーム（固定ステップの前）で `FixedStepScheduler` の累積の余りを 0 にし、読み込み待ちの間の刻みの違い（撮影の 1/60 秒と記録の刻み、壁時計）を再生 0 番へ持ち越さない。撮影の描画の時刻は今のまま。(d) 例外でメインループを抜けたときも、入力機器を止める前に再生と記録を閉じ（観測者と遮断を外し、再生の時計とフォーカスの上書きを戻す）、後始末の `DeferReleaseAll` が効く。試験は作らず、Game のビルドで確かめる。
@@ -11117,7 +11117,7 @@ TASK にした理由（判断の根拠）:
 - from: G14-GR67-EDITOR-CHECK-P1-P1
 
 ## G19-GR106-SHADER-BUNDLE-P1: 草の GPU 補助を単独で初期化したときも、`--shader-bundle-required` を守ってバンドルに無いシェーダーを変換しない
-- status: todo
+- status: done
 - after: G19-GR106-SHADER-BUNDLE
 - effort: medium
 - done-when: `Library/Core/Private/Rendering/GrassPass.cpp` の `InitializeGrassShaderManager` を直す。
@@ -11167,7 +11167,7 @@ TASK にした理由（判断の根拠）:
 - from: G14-GR61-LAYERS
 
 ## G17-GR33-RASTER-STREAM-P1: `MeshResource::CreateFromInfo` が 16 ビットのインデックスを 32 ビットとして読み、入力の配列の末尾を越えて読むのを直す
-- status: todo
+- status: done
 - effort: medium
 - done-when: 次を満たす。
   - 今の状態: `MeshResource::CreateFromInfo`(`Library/Core/Private/Resource/MeshResource.cpp:1264–1269`)は、`IndexType` と `IndexDataSize` を見ずに `IndexCount * sizeof(uint32_t)` バイトを写す。`IndexType = UInt16`・`IndexCount = 3`・`IndexDataSize = 6` を渡すと 12 バイトを読み、配列の末尾を 6 バイト越える。インデックスの値も、16 ビットの 2 つをつないだ誤った値になる。
@@ -11180,3 +11180,31 @@ TASK にした理由（判断の根拠）:
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Private/Resource/MeshResource.cpp
 - from: G17-GR33-RASTER-STREAM
+
+## G8-GR17-ENEMY-COMPONENT-P2-P1: 元のタスクの範囲の外に残ったメッシュの回転のキーと粒子の回転軸を、描画の新しい回転の向きに合わせる(CinematicShowcase のキー 3 件と、VFX の速度の向きへの回転)
+- status: todo
+- done-when: `Assets/Cutscenes/showcase_basic.cutscene.json` の `hero_move` の t=192000 の回転が (0, -1, 0, 0)、`crate_move` の t=192000 の回転が (0, -0.258819, 0, 0.965926) になる。`Assets/Cutscenes/showcase_outdoor.cutscene.json` の `beacon_turn` の t=192000 の回転が (0, -0.382683, 0, 0.92388) になる。これ以外のキー(位置、t=0 の単位回転、カメラ)は変えない。`Library/Core/Private/Particle/VfxEffectSystem.cpp` の `bAlignToVelocity` の分岐では、回転軸を (-vy, vx, 0) を水平の長さで割った値にする。回転 R(q) で局所 +Z を回したとき、水平の成分が速度の水平の成分と同じ向きになるようにする。その直前の説明の行も新しい向き(`p*M = R(q)·(s∘p) + t`)に合わせる。Debug の Game のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Assets/Cutscenes/showcase_basic.cutscene.json, Assets/Cutscenes/showcase_outdoor.cutscene.json, Library/Core/Private/Particle/VfxEffectSystem.cpp
+- weight: light
+- after: G8-GR17-ENEMY-COMPONENT-P2
+- from: G8-GR17-ENEMY-COMPONENT-P2
+
+## G8-GR17-ENEMY-COMPONENT-P2-P2: インポスターの頂点シェーダーが、ワールド行列からの回転の取り出しを、列に拡縮が掛かる新しい行列の形で行うようにする
+- status: todo
+- done-when: `Assets/Shaders/impostor_gbuffer.vert` の `ExtractWorldToObjectRotation` の処理を次の形にする。GLSL では世界行列が R·S になり、拡縮は列に掛かる。そこで、その列を正規化して R を求め、その転置をワールドから物体への回転として返す。拡縮が 0 の列が 1 本・2 本・3 本のときの補い方と、負の拡縮の符号の残し方は、今の「行」を対象にした規則を「列」に移して保つ。36 行から始まる説明(「各行に拡縮が掛かる」)を新しい行列の形に書き直す。一様な拡縮の個体では、返す回転を今と同じにする。`AssetCook --bake-shaders` が全シェーダーを変換し、終了コード 0 で終わる。Debug の Game と AssetCook のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game AssetCook -- /m:1`
+- verify: `build/Tools/AssetCook/Debug/AssetCook.exe --bake-shaders --manifest Assets/Shaders/shaders.manifest.json --shader-dir Assets/Shaders --out build/Game/Debug/ShaderBundleCheck/shaders.nvspv`
+- paths: Assets/Shaders/impostor_gbuffer.vert
+- effort: high
+- after: G8-GR17-ENEMY-COMPONENT-P2
+- from: G8-GR17-ENEMY-COMPONENT-P2
+
+## G8-GR17-ENEMY-COMPONENT-P2-P3: 回転の向きの変更で実装と合わなくなった、公開 API の説明と設計の文書を今の実装に合わせる
+- status: todo
+- done-when: `Library/Core/Public/Component/SkinnedMeshComponent.h` の `TryGetJointWorldTransform` の説明を今の実装に合わせる。今の実装は、関節のモデル行列を行ごとに分解し、所有者のワールド変換と Entity の親子と同じ規則(回転は四元数の積、拡縮は成分ごとの積、位置は行列の積)で合成する。説明に書く成功と失敗の条件を、実装の判定と一致させる。今の説明にある「CreateWorldRowVector で再構成できる TRS だけ」「shear は false」の記述は消す。`Docs/Architecture/TickStages.md` 178 行の同じ契約の記述も同じ内容に直す。`Docs/Architecture/AnimationRuntime.md` では、ソケットの合成の順(556 行付近)、MeshToWorld の説明(95 行付近)、共役の境界の説明(5 行付近)のうち、新しい向き(`p*M = R(q)·(s∘p) + t`)と合わない記述を直す。`Scripts/VerifyBananaPile.py` 101 行の「描画は回転の共役を点に掛ける」という説明を、今の配置の回転(`MakeBananaRotation`)との関係を書く形に直す。計算の値は変えない。Debug の Game のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Component/SkinnedMeshComponent.h, Scripts/VerifyBananaPile.py, Docs/Architecture/AnimationRuntime.md, Docs/Architecture/TickStages.md
+- weight: light
+- after: G8-GR17-ENEMY-COMPONENT-P2
+- from: G8-GR17-ENEMY-COMPONENT-P2

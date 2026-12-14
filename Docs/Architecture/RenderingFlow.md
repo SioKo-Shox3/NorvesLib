@@ -185,9 +185,97 @@ Debug と RelWithDebInfo に限って統計を集計し、値が変わったと�
 
 GameThread は `RenderWorld::RegisterGBufferProgram(GBufferProgramDesc)` に名前とシェーダーのファイル名を渡す。初期化の窓では即時に登録され、窓が閉じた後の登録・解除は保留されて RenderThread の `SceneView::Render` 冒頭で反映される。頂点シェーダーの名前が空なら標準を使う。材質は `MaterialCreateData::Program` で名前を指定し、空なら標準を使う。未登録、シェーダーを読めない、またはパイプラインを作れない場合は標準へ落ちる。
 
-`GBufferPass` は `{program, cull, alphaClip, polygon, skinned}` を鍵とする表を持ち、初めて必要になった鍵のパイプラインを同期して作り、同じ鍵の材質で再利用する。作成成功時には `GBufferPipelineCreated program=<名前|standard> skinned=<0|1> polygon=<fill|line> cull=<back|none|front> alphaClip=<0|1> total=<N>` を INFO で出す。並列のコマンド記録中は表の検索だけを行い、シェーダーやパイプラインは記録の準備段で作る。パイプライン作成時に永続キャッシュは使わないため、新しい鍵の初回描画ではヒッチが生じうる。
+`GBufferPass` は `{Program, Cull, bAlphaClip, Polygon, bSkinned, bLodCrossfade, bVertexExtra}` を鍵とする表を持ち、初めて必要になった鍵のパイプラインを同期して作り、同じ鍵の材質で再利用する。作成成功時には `GBufferPipelineCreated program=<名前|standard> skinned=<0|1> polygon=<fill|line> cull=<back|none|front> alphaClip=<0|1> ext=<0|1> total=<N>` を INFO で出す。並列のコマンド記録中は表の検索だけを行い、シェーダーやパイプラインは記録の準備段で作る。パイプライン作成時に永続キャッシュは使わないため、新しい鍵の初回描画ではヒッチが生じうる。
 
-可視バッファ on ではプログラム指定の物は ID のラスタに含めず、`VisibilityResolvePass` の後・`DecalPass` の前の `GBufferProgramOverlayPass` が GBuffer と深度へ重ねる。標準材質だけのフレームでは重ねる資源を宣言しない。fallback（`--visibility-buffer=off`）では `GBufferPass` が標準材質の後にプログラム材質を描く。重ねる物は ID のラスタの深度に載らないため、2 パスの遮蔽に使う HZB の遮蔽物にならない。
+可視バッファ on ではプログラム指定の物は ID のラスタに含めず、`VisibilityResolvePass` の後・`DecalPass` の前の `GBufferProgramOverlayPass` が GBuffer と深度へ重ねる。標準プログラムでも切り抜きや LOD 遷移などは重ね描きの対象になる。第 2 頂点ストリームの有無だけでは対象は変わらず、重ねる描画がなければこのパスは資源を宣言しない。fallback（`--visibility-buffer=off`）では `GBufferPass` が標準材質の後にプログラム材質を描く。重ねる物は ID のラスタの深度に載らないため、2 パスの遮蔽に使う HZB の遮蔽物にならない。
+
+## 第 2 頂点ストリームと GBuffer の varying
+
+通常のメッシュとスキンは、接線・頂点色・UV1 を任意の第 2 頂点ストリーム（binding 1）で受け取る。第 1 ストリーム（binding 0）の stride は通常の `Mesh3DVertex` が 32 バイト、スキンの `SkinnedMeshVertex` が 64 バイトのままである。第 2 ストリームには同じ頂点番号の `MeshVertexExtra` を 1 頂点 16 バイトで並べる。
+
+| 頂点入力の location | 属性 | 形式 | 先頭からのオフセット（バイト） |
+| --- | --- | --- | --- |
+| 3 | `Tangent`（xyz は接線、w は従法線の符号。0 は接線なし） | half4 | 0 |
+| 4 | `Color0`（頂点色） | RGBA8 UNORM（リニア） | 8 |
+| 5 | `TexCoord1`（UV1） | half2 | 12 |
+
+`VertexLayout::CreateMeshVertexExtraStream()` は slot 1 の stride と 3 属性の順序・形式・オフセットを定める。`AppendMeshVertexExtraInput` は各形式を RHI の形式に変換し、GBuffer と方向光の影のパイプライン記述に binding 1 と location 3〜5 を追加する。
+
+- 通常のメッシュでは `MeshCreateInfo::ExtraVertexData` を空にするか、要素数を `VertexCount` に合わせる。不一致なら `MeshResource::CreateFromInfo` は作成を拒否し、`MeshResources::Register` も登録を拒否する。登録時に `ProceduralMeshGpuStore::RegisterMesh` が空でない配列を `ProceduralMeshGPUData::ExtraVertexBuffer` に転送する。
+- スキンでは `SkinnedMeshResource::GetVertexExtras()` の配列を `SkinnedMeshAssetLease` が保持する。`SkinnedMeshGpuStore::FindOrUpload` が拡張のある資産にバッファを作り、`PrepareDraw` が `SkinnedMeshPreparedDraw::ExtraVertexBuffer` に渡す。
+
+`SceneRenderer` はどちらの描画でも `ExtraVertexBuffer` があるときだけ slot 1 に束縛する。束縛した属性を読むかどうかはパイプラインで決まる。
+
+### GBuffer のパイプラインと接線空間
+
+描画に第 2 頂点ストリームがあれば、プログラムの種類にかかわらず `GBufferPipelineKey::bVertexExtra` は真になる。このとき、標準プログラムの頂点シェーダー（VS）は通常のメッシュなら `gbuffer_ext.vert`、スキンなら `skinned_gbuffer_ext.vert` を使う。断片シェーダー（FS）は切り抜きなら `gbuffer_alphaclip_ext.frag`、切り抜きのない LOD 遷移なら `gbuffer_crossfade_ext.frag`、それ以外なら `gbuffer_ext.frag` を使う。切り抜き用の FS も LOD 遷移を判定する。第 2 頂点ストリームを読む独自プログラムは、通常のメッシュなら `GBufferProgramDesc::ExtraVertexShader`、スキンなら `GBufferProgramDesc::SkinnedExtraVertexShader` に拡張用の VS を宣言する。対応する宣言があるときだけ、その VS と binding 1 の入力を使う。宣言がなければ拡張のない描画と同じ VS を使い、binding 1 を読まない。組み込みの `Dissolve` と `fur_shell` はどちらも拡張用の VS を宣言しない。
+
+`GBufferPass::GetGBufferPipeline` は独自プログラムのパイプラインを作れないとき、`bVertexExtra` を保ったまま標準プログラムに戻す。標準でも作れなければ、拡張（`bVertexExtra`）、切り抜き（`bAlphaClip`）、LOD 遷移（`bLodCrossfade`）の順で有効なフラグを一つずつ外す。各段階で作成を再試行し、最初に成功したものを使う。並列記録中は同じ順で表を検索する。
+
+標準の拡張版 VS は `TransformVertexTangent` で接線の xyz をワールド空間に変換してから正規化し、w はそのまま FS に渡す。入力に有効な接線がない場合や、変換後の接線を正規化できない場合（長さが 0 の場合など）は 4 成分すべてを 0 にする。スキンではワールド変換の前に、各ボーンの位置行列から平行移動を除いて接線を変換し、重み付き平均を求める。頂点色はリニアのまま、UV1 もそのまま FS に渡す。
+
+`Common/GBufferFragment.glsl` は接線の有無で分岐する前に、`QueryCotangentDerivatives` で基底に使うワールド位置と元の UV0 の画面微分を 1 回だけ取る。拡張があり、補間した接線 `t` が `HasVertexTangent(t)` を満たせば `BuildVertexTangentFrame` で頂点の接線から基底を組む。それ以外は `BuildCotangentFrame` で微分から余接フレームを組む。視差遮蔽マッピング（POM）と法線マップはこのどちらか一方の基底（TBN）を共用する。頂点の接線を使う場合は、表側の法線を正規化した `N` と `T = normalize(t.xyz)` から `B = -cross(N, T) * sign(t.w)` を求める。glTF・NVMESH の規約で保存した w を使うと、`cross(N, T) * w` は v が減る向きを指す（[NVMESHv0.md](NVMESHv0.md)）。エンジンの接線空間では、余接フレーム、POM、可視バッファの解決と同じく `T = +∂P/∂u`、`B = +∂P/∂v` の向きにそろえるため、B の符号を反転する。裏面では余接フレームと同じく N だけを反転する。可視バッファの解決では現在、微分から余接フレームを組む。この処理を含め、ほかの経路で頂点の接線を読む場合も同じ規約に従う。
+
+### ファイルごとの varying の location
+
+表は `Assets/Shaders/` の各ファイルが宣言する varying（`.vert` の出力と `.frag` の入力）を示す。頂点入力や FS の描画先とは別の番号である。通常のメッシュとスキンでは 0〜8 が共通で、9〜12 は描画の種類によって用途が変わる。`Common/VertexExtra.glsl` の拡張属性は 13〜15 だけを使う。
+
+| 共通の location | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 意味 | ワールド位置 | ワールド法線 | オブジェクト色 | 発光色度と輝度（nit） | UV0 | カメラ方向 | 現在のクリップ座標 | 前回のクリップ座標 | インスタンスの材質パラメータ |
+
+| ファイル | 0〜8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `gbuffer.vert` | 共通 | — | — | LOD 遷移値 | — | — | — | — |
+| `skinned_gbuffer.vert` | 共通 | — | — | LOD 遷移値（0） | — | — | — | — |
+| `gbuffer.frag` | 共通 | — | — | — | — | — | — | — |
+| `gbuffer_alphaclip.frag` | 共通 | — | — | LOD 遷移値 | — | — | — | — |
+| `gbuffer_crossfade.frag` | 共通 | — | — | LOD 遷移値 | — | — | — | — |
+| `gbuffer_ext.vert` | 共通 | — | — | LOD 遷移値 | — | ワールド接線と符号 | 頂点色 | UV1 |
+| `skinned_gbuffer_ext.vert` | 共通 | — | — | LOD 遷移値（0） | — | ワールド接線と符号 | 頂点色 | UV1 |
+| `gbuffer_ext.frag` | 共通 | — | — | — | — | ワールド接線と符号 | 頂点色 | UV1 |
+| `gbuffer_alphaclip_ext.frag` | 共通 | — | — | LOD 遷移値 | — | ワールド接線と符号 | 頂点色 | UV1 |
+| `gbuffer_crossfade_ext.frag` | 共通 | — | — | LOD 遷移値 | — | ワールド接線と符号 | 頂点色 | UV1 |
+| `gbuffer_dissolve.vert` | 共通 | 変形前の位置 | 保護の重み（0） | LOD 遷移値 | — | — | — | — |
+| `skinned_gbuffer_dissolve.vert` | 共通 | バインド姿勢の位置 | 保護の重み | LOD 遷移値（0） | — | — | — | — |
+| `gbuffer_dissolve.frag` | 共通 | 変形前の位置 | 保護の重み | LOD 遷移値 | — | — | — | — |
+| `skinned_fur_gbuffer.vert` | 共通 | 殻の高さ | 殻の番号 | 殻の総数 | — | — | — | — |
+| `skinned_fur_gbuffer.frag` | 共通 | 殻の高さ | 殻の番号 | 殻の総数 | — | — | — | — |
+| `object_id.vert` | 共通 | — | — | LOD 遷移値 | インスタンス番号 | — | — | — |
+| `object_id.frag` | — | — | — | — | インスタンス番号 | — | — | — |
+| `object_id_skinned.vert` | 共通 | — | — | LOD 遷移値（0） | — | — | — | — |
+| `object_id_skinned_fur.vert` | 共通 | 殻の高さ | 殻の番号 | 殻の総数 | — | — | — | — |
+| `object_id_constant.frag` | — | — | — | — | — | — | — | — |
+
+表の「—」は宣言がない箇所を示す。撮影用 ID の再描画は GBuffer の VS 本体を共有する。通常のメッシュだけが location 12 で番号を渡し、スキンの `object_id_constant.frag` は定数から ID を読む。
+
+インポスターの描画と GBuffer を読む全画面パスには別の割り当てがある。どちらも 13〜15 は使わない。
+
+| ファイル | varying の location と意味 |
+| --- | --- |
+| `impostor_gbuffer.vert` | 0 ワールド位置、1 四角形の UV、2〜4 回転行列（mat3）、5 物体空間の視線方向、6 前回の原点との差、7 ワールド空間の寸法、8 アトラス情報、9 セル解像度、10 色、11 LOD 遷移値 |
+| `impostor_gbuffer.frag` | 0〜11 は `impostor_gbuffer.vert` の出力と同じ |
+| `fullscreen.vert` | 0 画面 UV |
+| `gbuffer_debug.frag` | 0 画面 UV |
+| `gbuffer_aov.frag` | 0 画面 UV |
+
+### 計算スキニングの拡張出力
+
+`SkinningComputePass` は拡張用のパイプラインが使え、処理対象に拡張を持つスキンがあるときだけ、RenderGraph に `Skinning.ExtraVertices`（`RenderGraphResourceNames::SkinningExtraVertices`）を宣言する。拡張のないフレームにはこの資源を追加しない。
+
+拡張の入出力がそろったスキンの dispatch だけが `skinning_compute_ext.comp` を使う。binding 6 の `SourceExtras` から読み、接線の xyz をスキニングしてワールド空間に変換し、w・色・UV1 を保って binding 7 の `ExtraVertices` に書く。w が 0 なら接線の 4 成分をすべて 0 にする。出力は現在のフレーム分だけで、入力の頂点 i を通常の出力と同じ `VertexBase + i` に置く。拡張のないスキンは同じフレームでも `skinning_compute.comp` を使い、拡張の出力には書き込まない。
+
+`SkinningComputeInstance::bHasVertexExtra` は出力の有無を示す。`ExtraVertexAddress` は出力バッファのデバイスアドレスに `VertexBase × 16` バイトを足した値で、出力またはデバイスアドレスがなければ 0 になる。可視バッファと RT は現在この拡張出力を読まない。ラスタの GBuffer は VS でスキニングする。
+
+### 方向光の影と RT
+
+頂点を動かすプログラムは `GBufferProgramDesc::bDisplacesVertices` を真にして宣言する。`ShadowMapPass` は方向光のカスケード（CSM）で、そのプログラムを指定した材質と拡張頂点バッファがそろう不透明描画だけに拡張版を使う。通常のメッシュなら `shadow_ext.vert`、スキンなら `skinned_shadow_ext.vert` のパイプラインを使う。対応するパイプラインがなければ通常の影を描く。
+
+切り抜きの経路、点光源の影、描画拡張が提出する影の描き手（`ShadowCaster`）、MegaGeometry、インポスターは対象外である。登録済みの `Dissolve` と `fur_shell` はどちらも `bDisplacesVertices` が既定の `false` のままである。
+
+影の拡張版 VS も GBuffer と同じ `TransformVertexTangent` で第 2 ストリームの接線の xyz をワールド空間に変換してから正規化する。w はそのまま保ち、有効な接線がない場合や変換後に正規化できない場合は 4 成分すべてを 0 にする。スキンでは先にパレット内の各ボーンの位置行列の線形部分で接線を変換し、重み付き平均を求める。通常のメッシュでは頂点を変位させるときだけ接線を変換する。どちらも現在は第 2 ストリームの値を頂点位置の計算には使わない。
+
+RT の BLAS は通常のメッシュでは第 1 ストリームの `sizeof(Mesh3DVertex)`、スキンでは変形後の `sizeof(SkinnedOutputVertex)` を stride に使う（ともに 32 バイト）。パストレーサーの `PathTracingClosestHit.glsl` は三角形の辺と UV0 の差分から余接フレームを求める。どちらも第 2 ストリームを読まない。
 
 ## Legacy fallback 境界
 

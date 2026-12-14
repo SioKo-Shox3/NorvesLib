@@ -15953,48 +15953,65 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G19-GR106-SHADER-BUNDLE 要起票: シェーダールート内の `fullscreen.vert` を絶対パスで `LoadShader` に渡して記録すると、`ShaderManager.cpp:352–364` が絶対パスを保持し、`ShaderBakeCli.cpp:145–153,197–206` の相対パス検査で `--check-recorded` が拒否する。
 - G19-GR106-SHADER-BUNDLE 要起票: シェーダーのルート内のファイルを絶対パスで `ShaderManager::LoadShader` に渡し `--record-shader-manifest` で JSON へ記録したあと `AssetCook --bake-shaders --check-recorded` を実行すると、`ShaderBakeCli.cpp` の `ReadManifest`（`IsRelativeFile`）が絶対パスを不正として失敗する（`ShaderManager.h:91`・`ShaderManager.cpp:360-365`・`ShaderBakeCli.cpp:145-154,200`）。
 
-- U10 実行の見張りの部品を共有ヘッダへ移し、後続の新規ファイルを空の形で登録する（U1 の差分を当て直す）: 着地(直し 0 回)
-- U11 ScriptSourceTracker の読み出し・ハッシュ・ポーリングを FileChangeWatcher へ寄せる（U5 の差分を当て直す）: 着地(直し 0 回)
-- G18-GR98-COROUTINES Notes: 前の実行枠（NorvesLib-4）で作った U1・U5 の差分は、実行枠の移動で道具から特定できなくなったため、読み済みの差分を U10・U11 として当て直して着地した（中身は同じ）。ソースの監視が有効なビルド（Debug・RelWithDebInfo の Windows）では、FileChangeWatcher が同じ内容を 2 回続けて観測してから通知するので、保存から検出まで 0.25〜0.5 秒かかる。done-when (5) の「0.5 秒以内にログの値が変わる」は、G18-GR98-CHECK で台本を回すときにこの遅れを見込んで判定する。
-- U4 リロードで名前と型が一致する数値のメンバを写す ScriptReloadState: 着地(直し 0 回)
-- U3 同じスクリプトの内容のモジュールを共有する ScriptModuleCache: 着地(直し 0 回)
-- U2 コルーチンの予定表 ScriptCoroutineScheduler とスクリプトの API: 着地(直し 0 回)
-- U6 コルーチンを ScriptRuntime につなぐ（Tick の直後の再開・固定ステップの再開・解放の前の Abort）: 着地(直し 0 回)
-- U7 モジュールの共有を ScriptRuntime につなぐ（束縛・リロード・解放）: 着地(直し 0 回)
-- U8 リロードで数値の状態を新しい object へ引き継ぐ: 着地(直し 0 回)
-- U9 Scripting.md に新しい仕組みを書き、タスクの仕上げのビルドを確かめる: 着地(直し 1 回)
-## G18-GR98-COROUTINES（2026-12-13、run 20261213-184005 の反復 1）
-- Done: `ScriptCoroutine.{h,cpp}` に自作の `ScriptCoroutineScheduler` を足し、`funcdef void CoroutineFn()`・`StartCoroutine`・`wait`・`waitReal`・`waitFrames`・`waitFixed`・`yield`・`waitUntil`・`join`・`Stop` をスクリプトへ公開した（コルーチンの外から待つと例外、コンテキストの上限 256、例外はコルーチンごとに止めて行番号と関数名をログに出す）。再開は ScriptComponent の Tick の直後、`waitFixed` は固定ステップの中。EndPlay・Unbind・リロードでは object の解放の前にそのコルーチンを Abort する（解放の順 EndPlay → Abort → object → context → module は保った）。リロードでは名前と型が一致する float・int・bool・string・Vector3・Quaternion のメンバを BeginPlay の前に新しい object へ写す（`ScriptReloadState`）。`ScriptModuleCache` で（論理パス, 内容のハッシュ）ごとにモジュールを共有し、リロードはソースごとに 1 回のビルドにした。`ScriptSourceTracker` の読み出し・ハッシュ・ポーリングを `FileChangeWatcher` へ寄せた（0.25 秒の周期は同じ）。実行時間の見張りは `ScriptExecutionWatch.{h,cpp}` へ移した。`Docs/Architecture/Scripting.md` に仕組みを書いた。
-- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（新しい Scripting の 6 ファイルを含めてコンパイルし Game.exe のリンクまで。エラーの行 0。`.harness/relay/G18-GR98-COROUTINES.verify/verify-1.txt`）。試験は作らず回していない。
-- 計測: Stats の区間 `ScriptCoroutine::ResumeFrame`・`ScriptCoroutine::ResumeFixed`・`ScriptRuntime::BuildModule` を足した。1000 個のコルーチンの Tick の費用と 200 体のビルドの時間の前後の値は、起動・計測をしない決まりにより取っていない。
-- 人が見るときの見どころ: AngelScript を使うシーンで、スクリプトの数値のメンバを書き換えて保存すると値を保ったまま新しい版に切り替わり、コルーチンの待ちが BeginPlay からやり直されること。同じスクリプトを多数の Entity に付けたときに読み込みが 1 回のビルドで済むこと（ログの `SCRIPT_RELOAD_STATE` の行も見る）。
-- Next: `G18-GR98-CHECK` で実行中の Game の確かめをする。
-- Notes: done-when (4) の試験と (5) の `Scripts/Test-M6AngelScriptHotReload.ps1` の `-CoroutineProbe` は、試験を作らない決まりにより作っていない（台本のファイル自体がこの作業ツリーに無い）。モジュールの共有により、同じスクリプトの束縛どうしでスクリプトの大域変数が共有になる（Scripting.md に記載）。
-- U12 持ち主が再開できない状態ならコルーチンを進めない（差し戻し 1）: 着地(直し 0 回)
-- U13 入れ子の束縛が同じ鍵を先に公開したら、そのモジュールへ乗り換える（差し戻し 2）: 着地(直し 0 回)
-- U14 ソースの監視でパスを毎周期解決し直し、リンク先の変更に追従する（差し戻し 3）: 着地(直し 0 回)
-- U15 文書を今の振る舞いに合わせ、タスクの仕上げのビルドを確かめる: 着地(直し 0 回)
-## G18-GR98-COROUTINES（2026-12-13、run 20261213-184005 の反復 2）
-- Done: 差し戻しの 3 点を直した。(1) コルーチンを 1 つずつ再開する前と `waitUntil` の条件を調べた後に、ScriptComponent と持ち主の Entity の状態（破棄予約なし・階層で有効・Tick 可、束縛が fault でない）を確かめ、進められなければその回の再開をやめて待ちの残りも減らさない。条件が成立した後に止めたコルーチンは、次に進められるフレームで条件を調べ直さずに再開する（固定ステップの `waitFixed` も同じ確かめをする）。(2) 大域変数の初期化中に同じスクリプトを束縛して内側が先にモジュールを公開した場合、外側はビルドの後に公開済みのモジュールへ参照を移して自分のモジュールを捨てる（同じ論理パスと内容のモジュールは常に 1 つ）。(3) ソースの監視が有効なビルドでも、スクリプトのパスを 0.25 秒の周期ごとに解決し直し、リンク先が変わったら新しい実体を監視に足して読み比べる（解決に失敗した周期は直接読む）。`Docs/Architecture/Scripting.md` を合わせた。
-- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が HEAD 1c53b5d で終了コード 0（ScriptModuleCache・ScriptCoroutine・ScriptRuntime・ScriptSourceTracker を組み直し Game.exe のリンクまで。エラーの行 0。`.harness/relay/G18-GR98-COROUTINES.verify/verify-1.txt`）。試験は作らず回していない。
-- 計測（差し戻し 4）: 1000 個のコルーチンの Tick の費用と 200 体のビルドの時間の共有の前後の値は、撮影・計測の確かめは回さない決まり（アプリを起動しない）により取っていない。人が測るときは Debug か RelWithDebInfo の Game で、Stats の `Scripting` カテゴリの `ScriptCoroutine::ResumeFrame`（毎フレームの再開）・`ScriptCoroutine::ResumeFixed`（固定ステップの再開）・`ScriptRuntime::BuildModule`（モジュールのビルド）を見る。共有の効き目は `ScriptRuntime` の `GetModuleBuildCount()`・`GetModuleShareHitCount()`・`GetSharedModuleCount()` でも分かる。値のまとめは `G18-GR98-CHECK` の done-when に入っている。
-- 人が見るときの見どころ: AngelScript を使うシーンで、`yield()` で待つコルーチンを持つスクリプトの `Tick` から自分の Entity を破棄または無効にすると、その後にコルーチンの続き（ログなど）が出ないこと。資産フォルダ内のリンクを経由して束縛したスクリプトで、リンク先を内容の違うファイルに替えると 0.5 秒前後で再読込が走ること。
-- Next: `G18-GR98-CHECK` で実行中の Game の確かめと計測の値のまとめをする（起動しない決まりで今は止まっている）。
-- Notes: 入れ子の束縛での乗り換えでは、外側のモジュールの大域変数の初期化も 1 回走ってから捨てられる（同じ鍵のモジュールを 1 つにすることを優先し、入れ子の束縛は失敗にしなかった）。FileChangeWatcher には監視を外す口が無いので、リンク先を替えた後の古い監視先は残る（読み比べには影響しない）。
-- U16 同じ鍵のモジュールをビルド中なら入れ子の束縛を失敗にし、公開時の乗り換えを消す（判断役の指示 a）: 着地(直し 0 回)
-- U17 監視側の確定の内容と照らし合わせて、読み比べを省くかを決める（判断役の指示 b・c）: 着地(直し 0 回)
-- U18 文書を今の振る舞いに合わせ、タスクの仕上げのビルドを確かめる（判断役の指示 d）: 着地(直し 0 回)
-## G18-GR98-COROUTINES（2026-12-13、run 20261213-234009 の反復 2）
-- Done: 判断役の指示どおり 2 点を直し、文書を合わせた。(1) 大域変数の初期化中に、ビルド中のモジュールと論理パス・内容のハッシュが同じスクリプトを束縛しようとすると、2 回目のビルドも大域変数の初期化もせずにその束縛を `BindFailed` にし、理由を警告のログに出す（外側のビルドと束縛は続く。別のスクリプトや内容が違う場合の入れ子の束縛は今までどおり）。`ScriptModuleCache::Publish` で公開済みのモジュールへ参照を移す処理は消し、同じ組がもう公開されていればエラーのログを出して失敗にする。(2) `FileChangeWatcher::QuerySettledContent` を足し、`ScriptSourceTracker` は束縛と論理パスが変わっておらず、監視側が内容を確定済みでファイルが存在し、確定した内容のハッシュが使用中のソースのハッシュと等しいときだけ読み比べを省く。落ち着き待ちの間は読まずに待ち、それ以外は通知の有無に関わらず直接読み比べる。再束縛の直後にファイルを元の内容へ戻した場合も、確定した内容と使用中の内容が違うので検出する。(3) `Docs/Architecture/Scripting.md` の「ソースの監視」と「モジュールの共有」を今の振る舞いに合わせた。
-- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が HEAD 3a96d77 で終了コード 0（Core を組み直して Game.exe のリンクまで。エラーの行 0。`.harness/relay/G18-GR98-COROUTINES.verify/verify-1.txt`）。試験は作らず回していない。
-- 計測: コルーチンの再開（`ScriptCoroutine::ResumeFrame`・`ScriptCoroutine::ResumeFixed`）とモジュールのビルド（`ScriptRuntime::BuildModule`）の Stats の区間と、`GetModuleBuildCount()`・`GetModuleShareHitCount()`・`GetSharedModuleCount()` の口は置いた。値の測定と記録は起動を伴うので、判断役の判断で `G18-GR98-CHECK` に回した。
-- 人が見るときの見どころ: AngelScript を使うシーンで、スクリプトを保存して変更が 0.25〜0.5 秒で反映されること、保存した直後に元の内容へ戻しても元の版に戻ること。大域変数の初期化から同じスクリプトを持つ Entity を作ると、その束縛だけが失敗し警告のログが出ること。
-- Next: `G18-GR98-CHECK` で実行中の Game の確かめと、コルーチンの Tick の費用・200 体のビルドの時間の測定と記録をする（起動しない決まりで今は止まっている）。
-- Notes: 反復 2 の Notes にある「入れ子の束縛での乗り換え」は今回の変更で無くなった。`G18-GR98-CHECK` の done-when は「`G18-GR98-COROUTINES` が記録した値をまとめる」となっているが、値は記録していないので「測って記録する」に読み替える必要がある。同じ項目の verify が指す `Scripts/Test-M6AngelScriptHotReload.ps1` は今のリポジトリに無い。
-- U19 落ち着き待ちの確認を束縛の変更より先に行い、基準を取る前の読み取り失敗も落ち着き待ちにする（反復 2 の差し戻し 1・2）: 着地(直し 0 回)
-## G18-GR98-COROUTINES（2026-12-14、run 20261214-000720 の反復 1）
-- Done: 差し戻しの 2 点を直した。(1) `ScriptSourceTracker` は監視先を解決できた束縛について、最初に `FileChangeWatcher` へ書き込みが落ち着いたかを問い、落ち着き待ちなら束縛・パス・クラス名が変わっていても読まずに待つ。束縛と論理パスの一致は、読み比べを省く条件（確定済み・存在する・確定した内容のハッシュが使用中のソースと等しい）にだけ使う。(2) `FileChangeWatcher::QuerySettledContent` は基準の有無より先に落ち着き待ちを見て、登録後の最初の観測でファイルを読めなかった場合も落ち着き待ちを返す（まだ一度も観測していないときだけ不明）。`Docs/Architecture/Scripting.md` の「ソースの監視」を合わせた。
-- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が HEAD 44bf2c3 で終了コード 0（新しく構成して FileChangeWatcher・ScriptSourceTracker・ScriptCoroutine・ScriptModuleCache・ScriptRuntime・ScriptReloadState を含めてコンパイルし、Core.lib と Game.exe のリンクまで。エラーの行 0。`.harness/relay/G18-GR98-COROUTINES.verify/verify-1.txt`）。試験は作らず回していない。
-- 人が見るときの見どころ: AngelScript を使うシーンで、スクリプトにクラスを足して保存し、すぐに ScriptComponent のクラス名をそのクラスへ替えたとき、書きかけの内容で読み込まずに保存が落ち着いてから切り替わること。
-- Next: `G18-GR98-CHECK` で実行中の Game の確かめと、コルーチンの Tick の費用・200 体のビルドの時間の測定と記録をする（起動しない決まりで今は止まっている）。
-- Notes: ファイルのロックや書き込みが続いて内容が確定しない間は、ソースの読み直しも再束縛も待ち続ける（待ちに期限は置いていない）。この実行枠では FreeType のサブモジュールが未取得だったので、本体のリポジトリにある同じ版のコミットから取得してから構成した（追跡しているファイルは変えていない）。
+## G17-GR33-RASTER-STREAM 通常のメッシュとスキンのラスタの描画が拡張の頂点を第 2 の頂点ストリームで読む（2026-12-13、run 20261213-134023 の反復 3）
+- Done: (1) `MeshCreateInfo::ExtraVertexData`（`MeshVertexExtra` の配列。空か頂点数と同じ。違えば `MeshResource::CreateFromInfo`・`MeshResources::Register(handle, info)` が拒否）を足し、`ProceduralMeshGPUData::ExtraVertexBuffer` を頂点と同じ寿命で持たせた。(2) スキンは `SkinnedMeshAssetLease` が拡張を持ち、`SkinnedMeshGpuStore::FindOrUpload` が `ExtraVertexBuffer` を作って `SkinnedMeshPreparedDraw` に渡す。`SceneRenderer` はバッファがある描画でだけ slot 1 を束縛する。(3) `GBufferPipelineKey::bVertexExtra`（標準のプログラムで拡張を持つ描画だけ真）で ext のシェーダー（`gbuffer_ext.vert`・`skinned_gbuffer_ext.vert`・`gbuffer_ext.frag`・`gbuffer_alphaclip_ext.frag`・`gbuffer_crossfade_ext.frag`。共有部は `Common/VertexExtra.glsl`）を選び、頂点入力は `VertexLayout::CreateMeshVertexExtraStream()`（binding 1・16B・location 3〜5）で書く。パイプラインを作れないときは拡張を外す段で後退する。断片シェーダーは接線があれば T = normalize(t.xyz)・B = cross(N, T)·t.w、w = 0 なら `CalculateCotangentFrame` で TBN を作り、POM と 1 回だけ作って共用する。(4) 計算スキニングは拡張を持つスキンの dispatch だけ `skinning_compute_ext.comp`（binding 6 が入力、7 が出力）で回した接線・色・UV1 を `Skinning.ExtraVertices` に書き、`SkinningComputeInstance::bHasVertexExtra`・`ExtraVertexAddress` に位置を持たせる（読むのは G17-GR33-VISBUFFER-MEGA）。拡張のないフレームは資源を宣言しない。(5) `GBufferProgramDesc::bDisplacesVertices` を宣言したプログラムの材質かつ拡張を持つ不透明の描画だけ、方向光の影で `shadow_ext.vert`・`skinned_shadow_ext.vert` を使う。影の ext の VS は接線をワールド空間へ回す（スキンはパレットで。w はそのまま）。登録済みのプログラムは宣言しないので今の影は変わらない。`Docs/Architecture/RenderingFlow.md` に第 2 頂点ストリームの節と、ファイルごとの varying の location の表（既存 0〜12、ext 13〜15）を足した。
+- 確かめ: タスクの verify のビルドを試験のターゲットを外した形 `cmake --build build --config Debug --target Game -- /m:1` で回し、終了コード 0（Core.lib・Game.exe までリンク。`.harness/relay/G17-GR33-RASTER-STREAM.verify/verify-1.txt`）。ctest の 2 行は試験を回さない決まりで回していない。GLSL のコンパイラが機械に無いので、シェーダーは include を展開した結果を読んで確かめた（ext でない入口の展開結果は変更前と同じ）。試験（`VertexExtraStreamTest`・`MeshVertexAttributeVulkanTest`）は作らない決まりで作っていない。
+- 人が見るときの見どころ: 今のシーンの資産は拡張を持たないので見た目は変わらない。接線・頂点色・UV1 を持つスキンの glTF を `--rig-split` で cook して置き、`--visibility-buffer=off` で、法線マップの凹凸の向きが拡張の無い資産（余接フレーム）と同じ向きであること、ログに `GBufferPipelineCreated ... ext=1` が出ること。
+- Next: G17-GR33-VISBUFFER-MEGA（可視バッファの解決と MegaGeometry が拡張を読む）、G17-GR33-GPU-CHECK。危険地帯（GBuffer・RHI・RenderThread・Public API）なのでランナーの評価者の反証を通す。
+- Notes: 読み込んだ静的モデルは `ModelStaging.cpp` から MegaGeometry（`CreateMegaMesh`）へ載り、`MeshCreateInfo` を通らない。`ModelStagingData::VertexExtras` を GPU へ写すのは G17-GR33-VISBUFFER-MEGA の範囲として残した（この項目の `MeshCreateInfo` の口はゲーム側が手で作るメッシュ用）。影の ext の VS は拡張の値を変位の処理の範囲に置くだけで、位置の計算にはまだ使わない（GR46 の風が使う口）。
+- U1 通常のメッシュの拡張の頂点のデータと GPU のバッファ: 着地(直し 0 回)
+- U2 スキンの拡張の頂点を描画の資産と GPU のバッファへ渡す: 着地(直し 0 回)
+- U3 拡張の頂点を読む GBuffer の頂点・断片シェーダー: 着地(直し 0 回)
+- U8 GBuffer の鍵・頂点入力・slot 1 の束縛をつなぐ（U4 の差分を当て直す）: 着地(直し 0 回)
+- U9 計算スキニングが拡張を持つスキンの接線・色・UV1 を別の出力へ書く（U5 の差分を当て直す）: 着地(直し 0 回)
+- U6 頂点を動かすと宣言したプログラムの影だけが拡張の頂点を読む口: 着地(直し 0 回)
+- U7 頂点の拡張のストリームと varying の表を文書に書き、全体をビルドで確かめる: 着地(直し 0 回)
+- U10 影の ext の VS が接線をワールド空間へ回す（スキンはパレットで）: 着地(直し 0 回)
+- U11 断片シェーダーの TBN を 1 回だけ作り、接線の向き・符号・長さを余接フレームにそろえる: 着地(直し 0 回)
+- U12 独自プログラムでも拡張の頂点を鍵に保ち、拡張用の VS を選べるようにする: 着地(直し 0 回)
+- Notes（評価の差し戻しへの直し）: 頂点の接線の従法線は B = −cross(N, T)·sign(w) とした。保存の w は glTF・NVMESH の約束（cross(N, T)·w が v の減る向き）、エンジンの接空間は余接フレーム・POM・可視バッファの解決と同じ B = +∂P/∂v なので、取り込みの約束と既存の見た目を変えずにシェーダーで符号を合わせた。完了条件 (3) の式 B = cross(N, T)·t.w とは符号が逆だが、(4) の「接線あり・なしで法線が一致」を優先した。裏面は余接フレームと同じく N だけを反転する。可視バッファの解決（G17-GR33-VISBUFFER-MEGA）も同じ約束に従う。
+- U13 文書の拡張の節を直しに合わせ、全体をビルドで確かめる: 着地(直し 0 回)
+## G17-GR33-RASTER-STREAM（2026-12-13、run 20261213-184004 の反復 2: 差し戻しの修正）
+- Done: 評価者の差し戻し 5 件を直した。(1) 独自プログラムでも `GBufferPipelineKey::bVertexExtra` を保ち、`GBufferProgramDesc::ExtraVertexShader`・`SkinnedExtraVertexShader` を宣言したプログラムだけ、その VS と binding 1 の入力で作る（宣言が無ければ今の VS で binding 1 を読まない）。独自から標準へ戻るときも拡張を保つ。(2) GBuffer と影の ext の VS は、ワールド空間へ回した接線を正規化してから渡す（正規化できなければ 4 成分とも 0）。小さな縮尺でも接線が消えない。(3) 断片シェーダーは `QueryCotangentDerivatives` で画面微分を分岐の前に 1 回だけ取り、接線があれば `BuildVertexTangentFrame`、無ければ `BuildCotangentFrame` のどちらか一方だけを組む。(4) 裏面は余接フレームと同じく N だけを反転する。(5) 頂点の接線の従法線は B = −cross(N, T)·sign(w) とし、余接フレーム・POM・可視バッファの解決と同じ B = +∂P/∂v にそろえた。`Docs/Architecture/RenderingFlow.md` の GBuffer と影の節を実装に合わせた。
+- 確かめ: タスクの verify のビルドを試験のターゲットを外した形 `cmake --build build --config Debug --target Game -- /m:1` で回し、終了コード 0（Game.exe までリンク。`.harness/relay/G17-GR33-RASTER-STREAM.verify/verify-1.txt`）。ctest の 2 行は試験を回さない決まりで回していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: 前の反復と同じ。接線を持つ glTF を cook して `--visibility-buffer=off` で、両面の材質の裏面と表面の両方で法線マップの凹凸と POM のずれの向きが、拡張の無い資産（余接フレーム）と同じであること。
+- Next: G17-GR33-VISBUFFER-MEGA、G17-GR33-GPU-CHECK。危険地帯なのでランナーの評価者の反証を通す。
+- Notes: 完了条件 (3) の式 B = cross(N, T)·t.w とは符号が逆（前の反復の Notes のとおり、取り込みの w の約束と既存の余接フレームの向きを両方保つため）。
+
+## G17-GR33-RASTER-STREAM（2026-12-13、run 20261213-192458 の反復 1: 判断役の判断で再開）
+- Done: 判断役の判断に従い、従法線は B = −cross(N, T)·sign(t.w)（= +∂P/∂v。余接フレーム・POM・可視バッファの解決と同じ向き）のまま変えず、完了条件 (3) をこの式に直した版で閉じた。`MeshVertexExtra.h`・`NVMESHv0.md` の cross(N, T)·w は保存の約束なので触っていない。統合ブランチ `feature/scene-launcher` を取り込み（衝突は `PROGRESS.md` の追記だけで、両側を残した）、全単位（U1〜U3・U6〜U13）は前の反復までに取り込み済み。
+- 確かめ: 取り込み後の HEAD（0f8c0a7c5）でタスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。出力で `Linking CXX static library Library/Core/Debug/Core.lib` と `Linking CXX executable Game/Debug/Game.exe` を確認し、エラーの行は 0。
+- 人が見るときの見どころ: (a) 今のシーン（Rendering3DTest の天球・地面・球・岩、荒野の模型、起動画面のスキャンの岩）の見た目は変わらないこと。読み込んだ静的モデルは MegaGeometry へ載り、拡張の頂点を GPU へ写すのは G17-GR33-VISBUFFER-MEGA なので、この項目ではまだ頂点の接線を使わない。(b) 接線と法線マップを持つスキンの glTF を `--rig-split` で cook して置き、`--visibility-buffer=off` で見ると、法線マップの凹凸と POM のずれの向きが、拡張の無い資産（余接フレーム）と同じ向きに出ること。両面の材質の裏面も同じ。ログに `GBufferPipelineCreated ... ext=1` が出ること。
+- Next: G17-GR33-VISBUFFER-MEGA（可視バッファの解決と MegaGeometry が拡張の頂点を読む。従法線は同じ B = −cross(N, T)·sign(t.w) に従う）、G17-GR33-GPU-CHECK。
+- Notes: 試験は作らない・回さない決まりにより、元の完了条件の試験（VertexExtraStreamTest・MeshVertexAttributeVulkanTest）は作っていない。撮影・GPU の計測・Game の起動による確かめは回さない決まりなので、見た目の確かめは上の見どころで人が行う。
+
+- G17-GR33-RASTER-STREAM 要起票: `Library/Core/Private/Resource/MeshResource.cpp:1279` で、`MeshResource::CreateFromInfo` に `IndexType = UInt16`、`IndexCount = 3`、`IndexDataSize = 6` のインデックス配列を渡すと、12 バイトをコピーするため配列の末尾を 6 バイト越えて読み取ります。基準版にもある不具合です。
+
+
+
+## G17-GR33-RASTER-STREAM（2026-12-13、run 20261213-235015 の反復 1: 再確認）
+- Done: 前の反復（run 20261213-192458）で完了し評価者 2 者とも合格だったが、統合の前に状態が doing に戻っていたため、統合ブランチ `feature/scene-launcher` の新しい 13 件（Windows のキー入力 2 ファイルと帳簿）を取り込み直した。衝突は `PROGRESS.md` の追記だけで、両側を残した。実装の差分は前の反復から変えていない（従法線は B = −cross(N, T)·sign(t.w) のまま）。
+- 確かめ: 取り込み後の HEAD（5cbbeb85f）でタスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。出力で `Linking CXX static library Library/Core/Debug/Core.lib` と `Linking CXX executable Game/Debug/Game.exe` を確認し、エラーの行は 0。
+- 人が見るときの見どころ: 前の節の (a)(b) と同じ（既存のシーンの見た目が変わらないこと。接線と法線マップを持つスキンの glTF を `--visibility-buffer=off` で見て、凹凸と POM のずれが拡張の無い資産と同じ向きに出ること）。
+- Next: G17-GR33-VISBUFFER-MEGA、G17-GR33-GPU-CHECK、G17-GR33-RASTER-STREAM-P1（16 ビットのインデックスの読み越し）。
+
+- G17-GR33-RASTER-STREAM 要起票: `MeshResource.cpp:1279` の `CreateFromInfo` に `UInt16` のインデックスを3個（6バイト）渡すと、12バイトをコピーして末尾を6バイト越えて読みます。基準版にもあり、`G17-GR33-RASTER-STREAM-P1` で起票済みです。
+
+- G17-GR33-RASTER-STREAM-P1: 統合ブランチ feature/scene-launcher を取り込み、MeshResource::CreateFromInfo の衝突を解いた(拡張頂点数の検査とインデックスの大きさの検査を両方残した)。Debug の Game のビルドは exit=0。
+- U1 CreateFromInfo のインデックスの写しを IndexType と IndexDataSize に従わせる: 着地(直し 0 回)
+## G17-GR33-RASTER-STREAM-P1（2026-12-14、run 20261213-235441 の反復 1）
+- Done: `MeshResource::CreateFromInfo` のインデックスの写しを `IndexType` に従わせた（UInt16 は 2 バイトずつ読んで uint32_t へ広げる。UInt32 は従来どおり）。`IndexDataSize` が `IndexCount` × 要素の大きさに満たないときは読まずに `NORVES_LOG_ERROR` を出して nullptr を返す。頂点の写し方とほかの欄は変えていない。
+- 証拠: verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（既定の構成。FreeType のサブモジュールを取得して構成し直した上で）。
+- Notes: `CreateFromInfo` の呼び出し元は今のところ無いので、起動して見た目を確かめる箇所は無い。
+- U1 CreateFromInfo のインデックスの写しを IndexType と IndexDataSize に従わせる: 着地(直し 0 回)
+## G17-GR33-RASTER-STREAM-P1（2026-12-14、run 20261213-235441 の反復 1）
+- Done: `MeshResource::CreateFromInfo` のインデックスの写しを `IndexType` に従わせた（UInt16 は 2 バイトずつ読んで uint32_t へ広げる。UInt32 は従来どおり）。`IndexDataSize` が `IndexCount` × 要素の大きさに満たないときは読まずに `NORVES_LOG_ERROR` を出して nullptr を返す。頂点の写し方とほかの欄は変えていない。
+- 証拠: verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（既定の構成。FreeType のサブモジュールを取得して構成し直した上で）。
+- Notes: `CreateFromInfo` の呼び出し元は今のところ無いので、起動して見た目を確かめる箇所は無い。
+
+- U1 草の専用 ShaderManager にバンドル必須の指定だけを渡す: 着地(直し 0 回)
+
+## G19-GR106-SHADER-BUNDLE-P1（2026-12-14）
+- Done: `GrassPass.cpp` の `InitializeGrassShaderManager` が、`--shader-bundle-required` の指定だけを起動引数から読んで専用の ShaderManager に渡すようにした。記録先（`RecordManifestPath`）は渡さないので、本体の記録 JSON は上書きされない。`ShaderManager*` を受け取る通常の経路は変えていない。Debug の Game のビルドが通った。
+- Next: G19-GR106-PIPELINE-CACHE。
+- Notes: バンドルに無い草のシェーダーで初期化が失敗する動きは、起動しての確かめを回さない決まりのため未確認。人が見るなら、`--shader-bundle-required` を付けて草のあるシーンを起動し、草が描かれることとログにソースからの変換が出ないことを見る。
