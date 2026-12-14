@@ -15849,3 +15849,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 要起票: AnimationDebug の四足と Grassland の主人公視点の箱が、進む向き・カメラの前方を左右に鏡写しにした向き(X 成分だけ反転)で描かれる。変更前からの絵で、四足は開始時にヨー 270° で −X へ進みながら +X を向く。`AnimationDebugScene.cpp` 693 行と `GrasslandRoutine.cpp` 611 行で置いている共役を外すと進む向きを向く。見た目が変わるので、直すかどうかは人が決める。
 - U22 CinematicShowcase のメッシュの回転のキー 3 件を移し替える: 着地(直し 0 回)
 - U23 メッシュの粒子を速度の向きへ合わせる回転を、新しい行列の向きに合わせる: 着地(直し 0 回)
+- U21 散布のメッシュの個体を、変更前と同じ向きで描く: 着地(直し 1 回)

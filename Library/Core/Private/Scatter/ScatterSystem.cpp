@@ -3,6 +3,7 @@
 
 #include "Component/MegaGeometryScatterComponent.h"
 #include "Logging/LogMacros.h"
+#include "Math/QuaternionUtils.h"
 #include "Object/World.h"
 #include "Rendering/RenderWorld.h"
 #include "Rendering/SceneView.h"
@@ -384,7 +385,9 @@ namespace NorvesLib::Core::Scatter
                     Component::MegaScatterInstance instance;
                     instance.Position = Math::Vector3(static_cast<float>(value.PositionX), static_cast<float>(value.PositionY),
                                                      static_cast<float>(value.PositionZ));
-                    instance.Rotation = InstanceRotation(value, source.SlopeFollow);
+                    // 従来の描画の向きを保つため、描画の個体には InstanceRotation の共役（同じ軸で逆に回す回転）を使う。
+                    // 当たり判定は InstanceRotation をそのまま使うので、描画とは逆回りになる。
+                    instance.Rotation = Math::QuaternionUtils::Conjugate(InstanceRotation(value, source.SlopeFollow));
                     instance.Scale = Math::Vector3(value.Scale, value.Scale, value.Scale);
                     instance.MeshIndex = 0;
                     instance.Tint = PackMegaTint(value.Tint);
