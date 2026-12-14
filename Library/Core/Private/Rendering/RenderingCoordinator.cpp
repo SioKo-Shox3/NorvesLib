@@ -3186,6 +3186,7 @@ namespace NorvesLib::Core::Rendering
                              "シェーダーのルートが決まりません。--shader-root か実行ファイルの隣の Shaders が要ります");
             return false;
         }
+        m_ShaderManager.SetLoadOptions(ShaderManager::ReadLoadOptionsFromProcessCommandLine());
         if (!m_ShaderManager.Initialize(m_Device.get(), shaderRoot))
         {
             NORVES_LOG_ERROR("RenderingCoordinator", "ShaderManager を初期化できません");

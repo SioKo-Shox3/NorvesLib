@@ -347,6 +347,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/RenderingCoordinator.cpp
     Private/Rendering/RenderingCoordinatorDiagnostics.cpp
     Private/Rendering/FrameCaptureReadbackHelper.h
+    Private/Rendering/ShaderSourceExpander.h
+    Private/Rendering/ShaderBinaryCache.h
     Private/Rendering/FrameCaptureReadbackHelper.cpp
     Private/Rendering/FrameCaptureHdrWriter.cpp
     Private/Rendering/AovExport.cpp
@@ -461,6 +463,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/ForwardPass.cpp
     Private/Rendering/RibbonTrailRenderer.cpp
     Private/Rendering/ShaderManager.cpp
+    Private/Rendering/ShaderSourceExpander.cpp
+    Private/Rendering/ShaderBinaryCache.cpp
     Private/Rendering/ShaderReloadSet.h
     Private/Rendering/ShaderReloadSet.cpp
     Private/Rendering/NeuralMaterialResource.cpp
@@ -693,6 +697,7 @@ set(PUBLIC_HEADERS
     Public/Asset/CookedMaterialFormat.h
     Public/Asset/CookedSkeletalWireFormat.h
     Public/Asset/CookedTextureFormat.h
+    Public/Asset/ShaderBundleFormat.h
     Public/Asset/CookedTerrainFormat.h
     Public/Asset/CookedGrassFieldFormat.h
     Public/Asset/CookedScatterFormat.h
