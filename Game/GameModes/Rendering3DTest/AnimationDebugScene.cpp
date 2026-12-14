@@ -689,7 +689,8 @@ namespace Game::GameModes
             m_QuadrupedBank = bank;
         }
         quadruped->SetPosition(sample.Position.x, m_QuadrupedHeight, sample.Position.z);
-        quadruped->SetRotation(M::Quaternion(M::Vector3::UnitY, sample.Yaw));
+        // 従来の描画の向きを保つため、局所 +Z を進行方向の鏡写し（X 成分だけ反転）にする。
+        quadruped->SetRotation(M::Quaternion(M::Vector3::UnitY, -sample.Yaw));
         if (auto* animator = quadruped->GetComponent<Component::AnimatorComponent>())
         {
             // 向心加速度と重力の比から旋回の傾きを求め、直線との境目を平滑化する。
