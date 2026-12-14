@@ -15894,6 +15894,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし。
 - 再確認（run 20261213-192201 の反復 1）: 状態が doing に戻っていたため、取り込み済みの U1 の差分を読み直し、verify を回し直した。終了コード 0 で `Game.exe` のリンクまで通った。Notes: 追加の変更なし。
 - 再確認（run 20261213-234028 の反復 1）: 状態が doing に戻っていたため、取り込み済みの U1 の実装が HEAD にあることを確かめ、verify を回し直した。終了コード 0 で `WindowsWindow.cpp` を再コンパイルし `Game.exe` のリンクまで通った（`.harness/relay/G14-GR67-EDITOR-CHECK-P1-P1-P1.verify/verify-1.txt`）。追加の変更なし。
+
+## G13-GR22-BEHAVIOR-AFFINITY 動物の行動と好感・追従のスモークの場面(2026-12-14、run 20261214-144019 の反復 1、完了)
 - U1 行動の共通の型と黒板を作る: 着地(直し 0 回)
 - U2 行動のデータの JSON を検査する補助を作る: 着地(直し 0 回)
 - U7 階層状態機械の定義を JSON から読む: 着地(直し 0 回)
@@ -15909,3 +15911,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U14 追従のスモークの場面を作る: 着地(直し 1 回)
 - U15 起動引数 --ai-follow-smoke と Test-AIFollow.ps1 を足す: 着地(直し 0 回)
 - U16 AI モジュールの文書に行動と好感を書き、仕上げのビルドをする: 着地(直し 0 回)
+- Done: AI モジュールに動物の行動の層を足した。黒板(`Blackboard`・`BBValue`)、`TStateMachine` を土台にした親と子の 2 段の状態機械(状態は C++、遷移は JSON の述語。未知のキーは偽、型の不一致は 1 回だけ警告して偽)、`BehaviorFactoryRegistry` と組み込みの 6 行動(Follow・KeepDistance・Flee・Wait・Wander・Investigate)、好感の状態(Trust・Fear・Curiosity・Familiarity。出来事で更新し半減期で基準値へ戻る)と写しの表(Trust の区分線形・Fear が閾値から上書き)、視線の保持とそらし(個体番号から決めた固定シードの乱数)・姿勢のクリップの縮退・Animator への受け渡し、`AnimalBrainComponent`(PROPERTY `ArchetypeName`)、アーキタイプと行動の JSON の読み込み・拒否・再読込(`IAIModule::ReloadAnimalArchetypes`。状態を名前で保ち、消えたら初期状態)。判断は個体ごとに 10 Hz で個体番号でずらし、1 固定ステップの上限は 32 体。データは `Assets/AI/Archetypes/Quadruped.json`・`Wolf.json`(歩幅の倍率などだけが違う仮の値)・`Assets/AI/Behaviors/Follower.json`・`Assets/AI/Locomotion/Quadruped.json`。追従のスモークの場面 `Game.exe --ai-follow-smoke`(`Game/GameModes/AISmoke/AIFollowSmoke*`)と `Scripts/Test-AIFollow.ps1`、文書 `Docs/Architecture/AIModule.md` の「動物の行動と好感」の節。
+- 確かめ: タスクの verify(試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1`)が終了コード 0 で、`AIFollowSmokeRoutine.cpp`・`GameApplicationHandler.cpp` を含めて作り直し、`NorvesModule_AI.lib`・`Game.exe` のリンクまで通った(`.harness/relay/G13-GR22-BEHAVIOR-AFFINITY.verify/verify-1.txt`)。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。試験(`AIBehaviorMachineTest`・`AIAffinityMapTest` と ctest の行)は作らず回していない(人の決まり)。そのため `Docs/Testing.md` は変えていない。撮影・計測・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: `Game.exe --ai-follow-smoke`(または `Scripts/Test-AIFollow.ps1`)で、四足の代役 2 体が直線・半円・障害物の間の折れ線を進む対象を追い、信頼の低い個体は 10〜16 m、高い個体は 2〜4 m を保ち、対象が止まると 3 秒以内に止まって `AI_SMOKE mode=follow result=pass` が出ること。見つめ続けず、ときどき視線を左右へそらすこと。判定の数値は要件の案の仮の値。
+- Next: ランナーの評価者の反証(新しい Public API の危険地帯)。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。
+- Notes: 採った判断と限界。行動からの遷移の要求は最後の 1 件だけを残し、次の判断の安全点で適用する。操舵への要求は種類・対象・目的地(0.5 m)・距離帯(0.1 m)が変わったときだけ出し直す。再読込では操舵の最高速度を基準へ戻してから倍率を掛け直す。オオカミのアーキタイプと好感の表の値はすべて仮で、実機で調整する。`body` の寸法は設定に持つだけで物理の形は変えない。
