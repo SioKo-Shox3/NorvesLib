@@ -16015,3 +16015,71 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: `GrassPass.cpp` の `InitializeGrassShaderManager` が、`--shader-bundle-required` の指定だけを起動引数から読んで専用の ShaderManager に渡すようにした。記録先（`RecordManifestPath`）は渡さないので、本体の記録 JSON は上書きされない。`ShaderManager*` を受け取る通常の経路は変えていない。Debug の Game のビルドが通った。
 - Next: G19-GR106-PIPELINE-CACHE。
 - Notes: バンドルに無い草のシェーダーで初期化が失敗する動きは、起動しての確かめを回さない決まりのため未確認。人が見るなら、`--shader-bundle-required` を付けて草のあるシーンを起動し、草が描かれることとログにソースからの変換が出ないことを見る。
+
+- U1 IWindow と WindowsWindow に最小化の状態・通知と閉じる要求を足す: 着地(直し 0 回)
+- U2 IApplicationHandler に閉じる要求の問い合わせ OnCloseRequested を足す: 着地(直し 0 回)
+- U3 音のモジュールがポーズの理由を受けて、全体か世界の音だけを一時停止する: 着地(直し 1 回)
+- U4 ApplicationProcessor で窓の出来事をポーズの理由と終了へつなぎ、偽の出来事の起動引数を足す: 着地(直し 0 回)
+## G15-GR119-WINDOW-EVENTS 仕上げ（2026-11-29、run 20261129-060456・反復 2。上の U1〜U4 はこの項目の単位）
+- Done: (1) `IWindow` に `IsMinimized()`・`OnMinimizedChanged()`・`ConsumeCloseRequest()`。`WindowsWindow` は WM_SIZE の SIZE_MINIMIZED/SIZE_RESTORED/SIZE_MAXIMIZED で最小化の変化を通知し、WM_CLOSE では `DestroyWindow` せずに要求を立てて 0 を返す（WM_QUERYENDSESSION は既定の処理のまま）。(2) `IApplicationHandler::OnCloseRequested()`（`ECloseRequestResponse { AllowExit, Defer }`、既定 AllowExit。`ApplicationHandlerBase` にも既定）。`ApplicationProcessor::ProcessPlatformMessages` が要求を読んで handler に聞き、AllowExit なら `RequestExit(0)`、Defer なら続け、最初の Defer から `BootConfig::CloseRequestForceExitSeconds`（既定 10 秒、根拠のない仮）の内の 2 回目の要求で確認を待たずに終える。WM_QUIT と `--exit-after-frames` などの自動の終了は今のまま。(3) フォーカスの喪失で FocusLost（`BootConfig::bPauseOnFocusLoss`、既定 true）、最小化で Minimized を 1 回だけ積み、復帰・復元で外す。Menu の理由は触らない。入力の解除は G1 の経路のまま。(4) 音のモジュールが `OnPauseStateChanged` を受け、FocusLost か Minimized なら全ボイスを一時停止、それ以外の理由だけなら SE・環境のバスの音だけを止めて UI と音楽は鳴らす。(5) 開発ビルドだけ `--simulate-focus-loss-at-frame=<n>`・`--simulate-minimize-at-frame=<n>`・`--simulate-close-request-at-frame=<n>`（本物と同じ経路へ入れる。喪失と最小化は n+60 フレームで戻す）。ログのキーは `WINDOW_PAUSE`・`WINDOW_CLOSE_REQUEST`・`WINDOW_EVENT`。（この節の `ConsumeCloseRequest()` の名前と、最初の Defer からの時間の数え方は、後の「閉じる要求の経路の作り直し」の節で作り直した。）
+- 証拠: `.harness/runs/20261129-060456/verify-G15-GR119-WINDOW-EVENTS-U4.txt`（`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0・コンパイラの警告 0 で `Core.lib`・`Game.exe` まで生成。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致）。
+- 試験: 試験は作らず回していない（人の決まり）。done-when (6) の `WindowPausePipelineTest`・`AudioPauseRoutingTest` は作っていない。（その後の完了条件の書き換えで、試験の (6) は完了条件から外れた。）
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、Alt+Tab で別の窓へ移るとゲームの時間が止まって音が消え、戻ると動き出す。最小化と復元でも同じ。× ボタン・Alt+F4 では今までどおりすぐ終わる（Game の handler は既定の AllowExit）。ログに `WINDOW_PAUSE reason=FocusLost op=push` などが出る。
+- Next: ランナーの評価者の反証（IWindow・IApplicationHandler は Public API）。Defer を返す終了の確認の画面と、偽の出来事を使う確かめは G15-GR119-FLOW-CHECK など後続の項目。
+- Notes: 採った判断: 接続の後に一度もフォーカスを得ていない窓の喪失（`--window-background` での起動）ではポーズしない。閉じる要求の上限が 0 のときは時間に関係なく 2 回目で終え、上限を過ぎた後の要求は新しい最初の要求として handler に聞き直す。偽のフォーカスの喪失は、今フォーカスが無ければ先に獲得を入れてから喪失を入れる。窓の接続の切り替え・終了では、その接続が積んだ FocusLost・Minimized だけを外す。既知の限界: 偽の出来事の復帰までの 60 フレームは仮の値。偽のフォーカスの獲得は本物の窓の状態と食い違ってよい（開発用）。
+- U7 停止中に要求された音を、停止の理由が外れるまでバックエンドで開始しない（保存した差分を当てる）: 着地(直し 0 回)
+- U8 閉じる要求を受信時刻つきで全ての登録窓から順に消費し、偽の窓の出来事を実際の状態と分けて持つ（保存した差分を当てる）: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 差し戻しの直し（2026-11-29、run 20261129-111533・反復 1。上の U7・U8 はこの項目の単位）
+- Done: 評価の差し戻し 4 点を直した。(1) 1 回のメッセージ処理で `WM_CLOSE` が 2 件届いても 2 件目を失わない: 窓が要求を受信時刻（steady_clock のナノ秒）つきで列に積み、`IApplication::ConsumeCloseRequest` が全ての登録窓から受信の早い順に返し、`ProcessPlatformMessages` が同じフレームの要求を全部順に判定する。上限の起点は保留にした要求の受信時刻。(2) メイン以外の登録窓の × も同じ経路でハンドラに届く。(3) 偽のフォーカスの喪失・最小化を実際の状態と別に持ち、偽の期間の終わりは実際の状態に戻す（偽の最小化の間に実際にも最小化していれば `Minimized` は残る）。(4) 全体停止中・世界の音の停止中に要求された音は、停止の理由がすべて外れるまでバックエンドで開始しない（Null バックエンドの単発の SE が復帰前に回収されない）。UI の音と音楽はその場で始まる。（(1)・(2) の受信時刻の列と `ConsumeCloseRequest` は、後の「閉じる要求の経路の作り直し」の節で、窓ごとの回数とフレームごとの時刻に作り直した。）
+- 証拠: `.harness/runs/20261129-111533/verify-G15-GR119-WINDOW-EVENTS-U8.txt`（U7 を入れた先頭 659e9ad の上で `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0。`ApplicationProcessor.cpp`・`WindowsWindow.cpp`・`WindowsApplication.cpp` をコンパイルして `Game.exe` を生成）。2 通りの numstat は 11 ファイルすべてで一致。verify の ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、鳴っている音があるときに Alt+Tab で離れて戻ると音が止まってから鳴り直し、離れている間に要求された単発の音は戻ったときに鳴る。× を続けて 2 回押しても 1 回目で終わる（Game の handler は AllowExit）。
+- Next: ランナーの評価者の反証（前回の指摘への対応差分 659e9ad・615e1ad）。
+- Notes: `Library/Core/Public/Application/IApplication.h`（paths の外。Application の同じ公開の型の並び）に、全ての登録窓の閉じる要求を集める純粋仮想の `ConsumeCloseRequest` を足した（実装は WindowsApplication だけ）。既知の限界: 背面で起動した直後、最初の配送の前に未フォーカスと最初のフォーカスの獲得が続けて届くと、配送の中で `FocusLost` が一度積まれてすぐ外れる（配送の後の状態は正しい）。前の反復の単位の作業ツリーが別のタスクに使い回されたので、レビュー済みの差分を当て直した（適用後の中身のハッシュが元と一致）。（`ConsumeCloseRequest` は後の節で `ConsumeCloseRequests` に作り直した。）
+- U9 偽のフォーカスの喪失で獲得を挟まず、閉じる要求を公開の口で全ての窓から失わずに集める: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 差し戻しの直し（2026-11-29、run 20261129-145219・反復 1。上の U9 はこの項目の単位）
+- Done: 評価の差し戻し 3 点を直した。(1) 実際にフォーカスを失っている間に `--simulate-focus-loss-at-frame` の偽の喪失が来ても、獲得の通知を挟まず実効の状態（実際のフォーカス && !偽の喪失）だけを送るので、`FocusLost` の理由が一度も外れず、止めている音が開始されない。偽の復帰・最小化・復元も同じ実効の状態の形にそろえた（前回の既知の限界「背面での起動時に偽の喪失が先に獲得を入れる」もこれで無くなった）。(2) `WindowsApplication::ConsumeCloseRequest` は具象型で絞らず、登録された全ての `IWindow` から公開の `ConsumeCloseRequest` で要求を出し切ってアプリ側の受信時刻の昇順の列へ移し、先頭から返す（独自の `IWindow` の × もハンドラに届く。列を伸ばせないときも取り出した要求を失わない）。(3) `WindowsWindow` の閉じる要求の列を 8 件固定から伸びる列（構築時に 8 件分を予約）にし、1 回のメッセージ処理で 9 件以上届いても期限内の再要求を捨てない（伸ばせないときは最後の要素を最新の受信時刻で上書きする）。（(2)・(3) の受信時刻の列と確保の失敗の扱いは、後の「閉じる要求の経路の作り直し」の節で作り直した。）
+- 証拠: `.harness/runs/20261129-145219/verify-G15-GR119-WINDOW-EVENTS-U9.txt`（`cmake --build build --config Debug --target Game -- /m:1`。1 回目は実行枠の古いビルドの GLOB が今の木に無い `AIPerceptionSmokeRoutine.cpp` を指して EXIT=1、CMake の再生成の後の 2 回目が EXIT=0・エラー 0 で `Core.lib`・`Game.exe` まで生成。`ApplicationProcessor.cpp`・`WindowsWindow.cpp`・`WindowsApplication.cpp` は 1 回目でエラーなくコンパイル済み）。2 通りの numstat は 5 ファイルすべてで一致。verify の ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、Alt+Tab で離れている間は音が止まったままで、戻ると鳴り直す。× を続けて 2 回押しても 1 回目で終わる（Game の handler は AllowExit）。
+- Next: ランナーの評価者の反証（前回の指摘への対応差分 f8a4e8d）。
+- Notes: 1 回目のビルドの失敗は実行枠のビルドのフォルダに残っていた古いプロジェクトの参照で、この項目の変更とは関係ない（再生成で消えた）。
+
+## G15-GR119-WINDOW-EVENTS 再検証の失敗の確かめ（2026-11-29、run 20261129-145219・反復 2）
+- Done: 反復 1 の後のランナーの再検証（`cmake --build build --config Debug --target Game -- /m:1`）は、`Core` の並列コンパイル中に `error C1060`（コンパイラのヒープ切れ）で EXIT=1 だった。落ちた翻訳単位は `World.cpp`（この項目で触っていない。再ビルドで再コンパイルされたのはこの 1 本だけで、`ApplicationProcessor.cpp`・`WindowsWindow.cpp`・`WindowsApplication.cpp` の .obj は再検証の中でエラーなく生成済み）。ほかの実行枠のコンパイルと重なった空きメモリの不足で、コードの変更は要らない。
+- 証拠: `.harness/runs/20261129-145219/aux-G15-GR119-WINDOW-EVENTS-rebuild-after-C1060.txt`（同じ実行枠で同じコマンドを回し直し EXIT=0・エラー 0・コンパイラの警告 0。`Core.lib`・`NorvesAudioDomain.lib`・`NorvesModule_Audio.lib`・`Game.exe` まで生成）。verify の ctest の行は試験を回さない決まりで回していない（Test のフォルダは既に無く、`IApplication`・`IWindow` を継承する試験の偽物も無い）。
+- Next: ランナーの評価者の反証（前回の指摘への対応差分 f8a4e8d）。
+- Notes: なし。
+- U10 偽のフォーカスの喪失中は窓の入口で OS の入力を止め、閉じる要求の時刻を確保の失敗でも期限判定に要る分だけ残す: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 差し戻しの直し（2026-11-29、run 20261129-145219・反復 3。上の U10 はこの項目の単位）
+- Done: 評価の差し戻し 2 点を直した。(1) `--simulate-focus-loss-at-frame` の偽の喪失の間は、実際の窓にフォーカスがあっても OS の入力（キー・文字・マウスのボタン・移動・ホイール・raw mouse）を窓の入口で入力系へ渡さない: `IWindow::SetInputSuppressed()`（既定は何もしない）を足し、`WindowsWindow` は抑止中の入力の分岐と WM_CHAR を作る前の判定（`ShouldTranslateKeyMessage`）を止める。抑止の切り替えではキーの repeat と raw mouse の履歴を消し、抑止の前から押し続けたキーの repeat だけで操作を再開させない。`ApplicationProcessor` は偽の喪失の開始・終了と窓の接続を切るときに切り替える。(2) 閉じる要求の期限判定がメモリの確保の失敗で誤らない: `WindowsWindow` は WM_CLOSE の列を伸ばせないとき、先頭（前の保留との間隔に使う）・新しい時刻・最も短い隣の間隔の両端を残して途中の 1 件を外し、空いた枠へ入れる（期限の判定は隣どうしの間隔のどれかが上限の内かで決まるので、判定は変わらない）。`WindowsApplication` は集約の列をやめ、登録時に窓ごとの先頭 1 件の枠を用意して、回収では確保せずに各窓の先頭の最小（同じ時刻なら登録の早い窓）を返す。
+- 証拠: `.harness/runs/20261129-145219/verify-G15-GR119-WINDOW-EVENTS-U10.txt`（`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0・コンパイラの警告 0 で、`ApplicationProcessor.cpp`・`WindowsWindow.cpp`・`WindowsApplication.cpp` をコンパイルして `Game.exe` を生成）。2 通りの numstat は 6 ファイルすべてで一致。verify の ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、`--simulate-focus-loss-at-frame=<n>` で起動すると、n フレームから 60 フレームの間はキー・マウスを押してもカメラや操作が動かず、戻った後は押し直すと動く。× を続けて押したときの動きは前のまま（Game の handler は AllowExit なので 1 回目で終わる）。
+- Next: ランナーの評価者の反証（前回の指摘への対応差分 d299fcf）。
+- Notes: 既知の限界: 窓のカーソルの適用（固定・非表示）の判定は実際のフォーカスのままで、抑止では変えていない。（閉じる要求の時刻の扱いは下の節で作り直した。）
+- U11 閉じる要求を窓ごとの回数だけにし、時刻はメッセージを回したフレームで 1 回だけ測る: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 閉じる要求の経路の作り直し（2026-11-29、run 20261129-204505・反復 1。上の U11 はこの項目の単位）
+- Done: 閉じる要求の経路を、メモリを確保しない形に作り直した。`IWindow`・`IApplication` の口を `uint32_t ConsumeCloseRequests() noexcept`（前回の取り出しから届いた回数を返して 0 に戻す。`IWindow` の既定は 0）にした。`WindowsWindow` は `WM_CLOSE` で `DestroyWindow` せずに回数を 1 足して（`UINT32_MAX` で飽和）0 を返し、`WM_NCDESTROY` の後片付けで 0 に戻す。`WindowsApplication` は登録された窓の回数を足し合わせるだけにした（窓ごとの先頭の枠と、登録時のその巻き戻しを消した）。`ApplicationProcessor::ProcessPlatformMessages` は `PumpMessages` の後に回数を 1 回取り、steady_clock の時刻を 1 回だけ測って、回数の分だけ同じ時刻で `HandleCloseRequest` を呼ぶ。判定は前のまま（保留中で前の保留から `CloseRequestForceExitSeconds` の内なら確認を待たずに `RequestExit(0)`、それ以外は handler に聞き、AllowExit なら `RequestExit(0)`、Defer なら保留の時刻を記録してループを続ける）。偽の閉じる要求は、実の要求を配り終えた後に同じ時刻で配る。受信時刻の列・間引き・配送の列・確保の失敗の分岐（try/catch）は無くなった。(1) の最小化と (3)〜(5) は変えていない。
+- 証拠: `.harness/runs/20261129-204505/verify-G15-GR119-WINDOW-EVENTS-U11.txt`（`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0 で `Core.lib` と `Game.exe` まで生成。警告は変えていないファイルの既存のものと shaderc の LNK4099 だけ。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 7 ファイルで一致。旧い `ConsumeCloseRequest`・`CloseRequestHead`・`m_CloseRequestTimes`・`RecordCloseRequest`・`hasUnbufferedRequest` の残りは 0 件）。ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、窓の × で終わる（既定の handler は AllowExit）。`--simulate-close-request-at-frame=<n>` で起動すると n フレームで閉じる要求が入り、同じく終わる。
+- Next: ランナーの評価者の反証（IWindow・IApplication の Public API が変わったので危険地帯）。
+- Notes: 既知の限界: 閉じる要求の時刻は要求ごとには測らず、メッセージを回した後にフレームごとに 1 回測った値でまとめて扱う。WM_CLOSE はスレッドがメッセージを回して DefWindowProc が SC_CLOSE を処理したときにしか届かないので、1 回の回しの中の要求どうしの差は ms の単位で、上限（既定 10 秒）よりずっと短い。そのため同じフレームに 2 件届いて 1 件目が Defer なら、2 件目は上限の内として確認を待たずに終える。回数は `WM_CLOSE` を受けた窓の後片付け（`WM_NCDESTROY`）で 0 に戻すので、登録を外す前に破棄した窓の取り出していない要求は捨てる。
+- U12 Game の起動シーンの判定で未定義の option を使うログ 2 行を直し、Debug の Game のビルドを通す: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 完了条件の写しと仕上げ（2026-12-13、run 20261213-020957・反復 1。上の U12 はこの項目の単位）
+- Done: 作業ブランチの `TASKS.md` の本項目の done-when・verify・paths を、統合ブランチの文面（判断役の書き換えの後）にそろえた。今のコードを新しい (1)〜(5) と照らし合わせ、ずれが無いことを確かめた（`ConsumeCloseRequests()` は引数なしで回数を返して 0 に戻す。時刻は `PumpMessages` の後にフレームで 1 回だけ取り、上限の内かどうかはそのフレームの時刻と保留を記録したフレームの時刻の差で決める。上限 0 以下は 0 に丸めて、保留中の次の要求で時間に関わらず `RequestExit(0)`。閉じる要求の経路にメモリの確保と try/catch は無い）。前の節の古い記述（`ConsumeCloseRequest`・受信時刻の列・確保の失敗の扱い・試験 (6)）には、後の節で作り直したことを書き添えた。仕上げのビルドで、分岐元（df615a0d4）から `GameApplicationHandler::ResolveStartupScene` の `--ai-nav-smoke` の分岐のログ 2 行が未定義の `option` を参照し、Debug の Game が C2065 で落ちていたので、引数を `"--ai-nav-smoke"` に直した（統合ブランチでは後の変更でこの分岐が書き直されて直っている）。
+- 証拠: `.harness/relay/G15-GR119-WINDOW-EVENTS.verify/verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0・エラー 0 で `Core.lib`・`NorvesModule_Audio.lib`・`Game.exe` まで生成。警告は shaderc の LNK4099 と変えていないファイルの既存のものだけ）。U12 を当てる前の同じコマンドは `GameApplicationHandler.cpp` の C2065 が 2 件で落ちた。2 通りの numstat は `TASKS.md`・`PROGRESS.md`・`GameApplicationHandler.cpp` で一致。verify の ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、Alt+Tab・最小化でゲームの時間と音が止まり、戻ると動き出す。× ボタンではすぐ終わる（Game の handler は既定の AllowExit）。
+- Next: ランナーの評価者の反証（IWindow・IApplication・IApplicationHandler の Public API）。統合ブランチの取り込み直しはタスクボードに任せる（`ApplicationProcessor.cpp`・`IApplicationHandler.h`・`AudioDomain.cpp`・`PROGRESS.md` に加えて `GameApplicationHandler.cpp` の 2 行も衝突する。後者は統合ブランチ側の書き直しを採ればよい）。
+- Notes: 既知の限界は前の節のとおり（閉じる要求の時刻はフレームごとに 1 回測った値でまとめて扱い、要求ごとの受信の間隔は測らず保証もしない）。上限 0 以下のときは、保留中の次の要求で時間に関わらず確認を待たずに終える。
+- U13 閉じる要求の配送からログを外し、配り終えた後に応答ごとの回数を 1 行だけ出す: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 閉じる要求のログの移しと仕上げ（2026-12-14、run 20261214-044746・反復 1。上の U13 はこの項目の単位）
+- Done: 閉じる要求のログは、配り終えた後に 1 フレーム 1 行で出す。`HandleCloseRequest` からログを外し、応答の種類（`ECloseRequestOutcome` の Forced・Allowed・Deferred・Ignored）を返す形にした。`ProcessPlatformMessages` は実と偽の要求の応答をローカルの整数で数え、最後の return の直前に、回数が 1 以上のときだけ `WINDOW_CLOSE_REQUEST forced=… allowed=… deferred=… ignored=… simulated=…` を 1 行出す。偽の閉じる要求では `ConsumeSimulatedWindowEvent` の `WINDOW_EVENT` のログを出さない（フォーカスの喪失・復帰・最小化・復元の偽の出来事のログは今のまま）。閉じる要求の経路（`WM_CLOSE` での加算・`ConsumeCloseRequests`・配送のループ・`HandleCloseRequest`・偽の要求）に `LOG_`・`String`・コンテナの操作が無いことを grep で確かめた。あわせて統合ブランチ `feature/scene-launcher` を取り込んだ（この PC の clang-cl のビルドに要る `MatrixUtils.h` などの直しが統合ブランチにしか無く、作業ブランチのままでは触っていない Math のヘッダで落ちるため）。衝突は双方の追加を両方残して解き、`WindowsWindow::ShouldTranslateKeyMessage` は統合ブランチの左右の修飾キーの判定に、偽のフォーカスの喪失の抑止（`AcceptsInput()`）を合わせた。`Game/GameApplicationHandler.cpp` は統合ブランチの版をそのまま採った（U12 の 2 行の直しは統合ブランチ側で別の形で済んでいる）。
+- 証拠: `.harness/relay/G15-GR119-WINDOW-EVENTS.verify/verify-1.txt`（取り込みの後の先頭で `cmake --build build --config Debug --target Game -- /m:1` が exit=0・エラー 0 で、`ApplicationProcessor.cpp`・`WindowsWindow.cpp`・`AudioDomain.cpp`・`SoundSystem.cpp`・`AudioServiceModule.cpp` をコンパイルし `Game.exe` までリンク）。取り込みの後の差分は、統合ブランチと比べてこの項目の 18 ファイルだけで、`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 試験: 試験は作らず回していない（人の決まり）。撮影・計測・アプリの起動の確かめは回さない決まり。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、窓の × で終わり、ログに `WINDOW_CLOSE_REQUEST` が 1 行だけ出る。`--simulate-close-request-at-frame=<n>` では n フレームで同じ 1 行（`simulated=1`）が出る。Alt+Tab・最小化でゲームの時間と音が止まり、戻ると動き出す。
+- Next: ランナーの評価者の反証（IWindow・IApplication・IApplicationHandler の Public API）。×・Alt+Tab・最小化の振る舞いは G15-GR119-FLOW-CHECK で人が触って確かめる。
+- Notes: 窓を閉じようとしたときのログは、要求 1 件ごとの行から、そのフレームの要求を配り終えた後の 1 行に変わった。既知の限界は前の節のとおり（閉じる要求の時刻はフレームごとに 1 回測った値でまとめて扱い、要求ごとの受信の間隔は測らず保証もしない。上限 0 以下では保留中の次の要求で時間に関わらず終える）。この実行枠では FreeType のサブモジュールが未取得だったので、共有の控えから取得してからビルドした。
