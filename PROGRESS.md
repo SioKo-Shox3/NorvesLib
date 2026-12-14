@@ -15749,3 +15749,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U21 インスペクタの編集中の印・ベジェのハンドルの出し分け・クリップの終端: 着地(直し 0 回)
 - U22 タイムラインのキーを押している間の印とクリップの帯の終端: 着地(直し 0 回)
 - U24 手動の確かめの表に今回の 5 件を足し、タスクの verify を回す: 着地(直し 0 回)
+
+## G14-GR67-EDITOR-UI 評価の指摘の直し 2 回目（2026-12-14、run 20261214-094007 の反復 1、完了）
+- Done: インスペクタの値・ベジェのハンドル・クリップの範囲をドラッグか直接入力している間と、タイムラインのキーを押してから離すまでの間は、共有の状態の `bEditInProgress` を立てる。その間はファイルの監視を止め、確定か取り消しの後の最初の Tick で監視を `Reset` して、間隔を待たずにディスクの内容と照合し直す。確定していれば未保存の編集として残って外部の変更の警告が出て、取り消していれば外部の内容を読み込む。
+- Done: ベジェのハンドルの「入り」は同じチャンネルの直前のキーの補間がベジェのとき、「出」は選んだキーの補間がベジェのときだけ出す（区間の評価と同じ組。左のキーの `TangentOut` と右のキーの `TangentIn`）。
+- Done: 「キー: 現在のカメラ」は、カメラのトラックを明示して選んでいないとき、文書のトラックを先頭からたどり、プレビューに含まれる（無効・ソロで外れたものを除く）カメラのトラックのうち再生ヘッドの tick にショットを持つ最初のものへ書く。番号は文書のトラックの番号。プレビューに含めるかの判定は `IsCutsceneEditorTrackPreviewed`（`CutsceneEditorState.h`）にまとめ、`BuildPreview` と共有する。
+- Done: アニメのクリップの帯とインスペクタの「終端」「配置の長さ」は `clip.End` をそのまま使う（明示した `end: 0` は 0 tick の配置）。
+- Done: トラックの数が変わっても `TrackFlags` を全部初期化せず、長さだけを合わせる（再読込でも保つ）。前の節の既知の限界「トラックを足すと有効・ロック・ソロが全トラックで初期値に戻る」は解消した。
+- Done: 手動の確かめの表に 27〜32（ドラッグ中・直接入力中の外部保存、ハンドルの出し分け、カメラのトラックが 2 本、ロックが残る、明示した end の 0）を足した。
+- 確かめ: `units.mjs verify` で verify 1〜3 が exit=0（`.harness/relay/G14-GR67-EDITOR-UI.verify/verify-1〜3.txt`）。ImGui を有効にした Debug の `build/Game/Debug/Game.exe` と、`NORVES_ENABLE_IMGUI=OFF` の `build-noimgui/Game/Debug/Game.exe` までリンクし、どちらも `error:` の行 0 件。verify 4（PowerShell のファイルの有無）はこの PC で回せず未確認で、同じ中身を `test -f` で確かめて exit=0。a987254fe からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、変更はすべて paths の内側。
+- 未実施: 起動しての確かめ（チェック表の実施）は回さない決まりで、G14-GR67-EDITOR-CHECK に残る。試験は作っていない。
+- 人が見るときの見どころ: `Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json` で、チェック表の 27〜31。32 はアニメのクリップを含む JSON で見る。
+- Next: ランナーの評価者の反証。評価の差分の起点は a987254fe。
+- Notes: この PC はディスクの空きが約 1 GB まで減っていたため、全単位の着地の後、このタスクの単位の作業ツリー（`.slots/NorvesLib-9-u1`〜`-u3`）のビルドの生成物（`build/`）を消して、ImGui を切った構成の全体のビルドの場所を空けた。`build-noimgui/` はリポジトリのローカルの除外設定（`.git/info/exclude`）に足した（コミットされない）。
