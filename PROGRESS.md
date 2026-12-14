@@ -15847,3 +15847,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 判断役が範囲を広げたら、広がったファイルごとに作業単位を足して直し、タスクの verify を回して完了にする。範囲を広げない判断なら、タスクの verify だけを回して完了にする。
 - Notes: 後続タスク G8-GR17-ENEMY-COMPONENT-P2-P3 の完了条件のうち、`SkinnedMeshComponent.h` の `TryGetJointWorldTransform` の説明と `Docs/Architecture/TickStages.md` 178 行を「合成して返す実装」に合わせて書き換える部分は、指摘 5 を直したことで前提が無くなった。そのまま実行すると、実装と合っている説明を古い実装の説明に書き換えてしまうので、外すよう判断役に頼んだ。この反復の初めに、前の実行で返っていた作業単位 2 つ(関節のワールド変換、計算で置く回転)が、実行枠の入れ替わりで取り込めなくなっていた。同じ差分を今の先頭へ入れ直してビルドし直した(差分は前回とバイト単位で同じ)。Grassland に散らした個体は、指摘 1 を直すと、描かれる向きと当たり判定の向きが変更前と同じく逆回りになる。この食い違いには指摘 1 を直した反復で起票の印を付ける。
 - 要起票: AnimationDebug の四足と Grassland の主人公視点の箱が、進む向き・カメラの前方を左右に鏡写しにした向き(X 成分だけ反転)で描かれる。変更前からの絵で、四足は開始時にヨー 270° で −X へ進みながら +X を向く。`AnimationDebugScene.cpp` 693 行と `GrasslandRoutine.cpp` 611 行で置いている共役を外すと進む向きを向く。見た目が変わるので、直すかどうかは人が決める。
+- U22 CinematicShowcase のメッシュの回転のキー 3 件を移し替える: 着地(直し 0 回)
