@@ -51,8 +51,8 @@ namespace NorvesLib::Core::Asset
 
     enum class FileSettleState : uint8_t
     {
-        Unknown, // 監視が無効、未登録、または基準がない。
-        Waiting, // 基準はあるが、変更が落ち着くのを待っている。
+        Unknown, // 監視が無効、未登録、またはまだ一度も観測していない。
+        Waiting, // 読み取りに失敗した（初回の観測を含む）か、変更が落ち着くのを待っている。
         Settled  // 最後の観測で内容が確定している。
     };
 

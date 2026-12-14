@@ -407,13 +407,17 @@ namespace NorvesLib::Core::Asset
         }
         const auto pos = std::lower_bound(m_Files.begin(), m_Files.end(), key,
             [](const File& file, const auto& value) { return file.Key < value; });
-        if (pos == m_Files.end() || pos->Key != key || pos->bNeedsBaseline)
+        if (pos == m_Files.end() || pos->Key != key)
         {
             return {};
         }
         if (pos->bWaiting)
         {
             return {FileSettleState::Waiting};
+        }
+        if (pos->bNeedsBaseline)
+        {
+            return {};
         }
         return {FileSettleState::Settled, pos->Confirmed.bExists, pos->Confirmed.Hash};
     }

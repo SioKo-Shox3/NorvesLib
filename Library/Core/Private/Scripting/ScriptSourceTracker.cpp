@@ -332,24 +332,22 @@ namespace NorvesLib::Core::Scripting
             const bool bBindingChanged = record == nullptr ||
                 approvedPropertyPath != binding.ScriptPath ||
                 approvedClassName != binding.ScriptClassName;
-            if (bWatching && !bBindingChanged && pathIndices[index] != InvalidPathIndex)
+            if (bWatching && pathIndices[index] != InvalidPathIndex)
             {
                 const ResolvedPath& path = m_ResolvedPaths[pathIndices[index]];
-                if (record->Approved.ApprovedLogicalPath == path.LogicalPath)
+                const Asset::SettledFileContent settled =
+                    m_Watcher.QuerySettledContent(m_WatchedFiles[path.FileIndex].PhysicalPath);
+                // 束縛や論理パスが変わっていても、書き込みが落ち着くまでは読まずに待つ。
+                if (settled.State == Asset::FileSettleState::Waiting)
                 {
-                    const Asset::SettledFileContent settled =
-                        m_Watcher.QuerySettledContent(m_WatchedFiles[path.FileIndex].PhysicalPath);
-                    // 書き込みが落ち着くまでは読まずに待つ。
-                    if (settled.State == Asset::FileSettleState::Waiting)
-                    {
-                        continue;
-                    }
-                    // 確定した内容が承認時と同じときだけ読み比べを省く。
-                    if (settled.State == Asset::FileSettleState::Settled && settled.bExists &&
-                        settled.Hash == record->Approved.ApprovedContentHash)
-                    {
-                        continue;
-                    }
+                    continue;
+                }
+                // 束縛と論理パスが変わらず、確定した内容が承認時と同じときだけ読み比べを省く。
+                if (!bBindingChanged && record->Approved.ApprovedLogicalPath == path.LogicalPath &&
+                    settled.State == Asset::FileSettleState::Settled && settled.bExists &&
+                    settled.Hash == record->Approved.ApprovedContentHash)
+                {
+                    continue;
                 }
             }
 
