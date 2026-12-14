@@ -15958,3 +15958,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target Game -- -m:1` が exit=0（Game.exe までリンク、エラー・警告なし。`.harness/runs/20261213-235851/merge-build-game.txt`）。試験は回さない決まり。
 - 人が見るときの見どころ: 見た目は変わらない見込み。Game の Debug 起動中に F9 か ImGui のボタンでリロードすると、ログに `SHADER_RELOAD generation=... changed=... rebuilt=... failed=...` が 1 行出ること。
 - Next: なし（この項目は完了）。
+- U21 GBufferPass が独自材質のシェーダー名を正規化してからリロードの対象と照合する: 着地(直し 0 回)

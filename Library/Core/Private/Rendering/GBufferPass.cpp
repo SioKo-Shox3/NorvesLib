@@ -17,6 +17,7 @@
 #include "Rendering/SkinnedLodSelection.h"
 #include "Rendering/FurShellLod.h"
 #include "Rendering/ShaderManager.h"
+#include "ShaderBinaryCache.h"
 #include "ShaderReloadSet.h"
 #include "Rendering/SparseResidencyShading.h"
 #include "Rendering/SpecularAntiAliasing.h"
@@ -200,8 +201,9 @@ namespace NorvesLib::Core::Rendering
             for (const auto& entry : m_ProgramShaders)
             {
                 const auto* desc = m_ProgramRegistry->Find(entry.first);
-                if (desc && (shaders.Contains(desc->VertexShader) || shaders.Contains(desc->FragmentShader) ||
-                             shaders.Contains(desc->SkinnedVertexShader)))
+                if (desc && (shaders.Contains(NormalizeShaderFileName(desc->VertexShader)) ||
+                             shaders.Contains(NormalizeShaderFileName(desc->FragmentShader)) ||
+                             shaders.Contains(NormalizeShaderFileName(desc->SkinnedVertexShader))))
                 {
                     programChanged = true;
                     break;
