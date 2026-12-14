@@ -16166,3 +16166,13 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。採った判断: 判定と戻しの関数は、受け取った値の写しに掛けてから保存する形にそろえた(保存の前に判定する、という条件に文字どおり合わせるため)。即時の提出は今までどおり受け取ったままのカメラを `WriteCamera` に渡す(書き込みの側の判定 `CaptureInputPost` が同じ述語を見るので、結果は変わらない)。既知の限界は前の記録のまま: ショットのカメラが主カメラと別の `PostProcess` を持つ場合は、ショットの間はそのカメラの値が入力として控えられる(レイヤーが無いときに主カメラへ出る値と同じ)。同じ `SourceCameraId` のカメラを、たまたま Director の最後に書いた値とまったく同じ `PostProcess` で出すと据え置きとみなす。開発用の `DebugCameraOverride`・`MultiViewCapture` は Director が書いた後の値を新しい入力として控える。
 
 - G14-GR61-LAYERS 要起票: `SourceCameraId` と `CameraId` がともに 0 の −2 EV のカメラに +2 EV のショットを即時適用し、`Commit` 後に即時解除して `GetMainCamera()` を再提出すると、描画側が付けた登録 ID により据え置き判定が外れ、+2 EV が残ります（`CameraDirector.cpp:40`、`RenderingCoordinator.cpp:7425`）。
+
+- U1 置き場の中を指す絶対パスを置き場からの相対の名前に直して LoadShader と ReloadShader で使う: 着地(直し 0 回)
+
+### G19-GR106-SHADER-BUNDLE-P2(2026-12-14)
+- Done: `LoadShader` と `ReloadShader` の入口で、シェーダーの置き場の中を指す絶対パスを置き場からの相対の名前に直す(区切りを `/` にそろえ、英字の大文字・小文字とドライブ文字の違いは同じとみなす)。直した名前をバンドルの項目名・メモリのキャッシュの鍵・`--record-shader-manifest` の記録・ソースの読み込みに使う。置き場の外の絶対パスと相対パスの扱いは変えていない。Debug で AssetCook と Game のビルドが通った(exit=0)。
+- Next: なし。
+- Notes: 上の要起票 2 件(置き場の中の絶対パスが記録に残り `--check-recorded` が拒否する)はこの項目で直した。撮影・計測の確かめは回さない決まり。
+- U2 置き場の比較の前にパスを字面で整理し、相対の置き場を絶対化する: 着地(直し 0 回)
+- 差し戻し 1 回目の対応: 比べる前に絶対パスと置き場の両方を字面で整理し(重なった区切り・`.`・`..` を除く)、相対で設定された置き場は作業ディレクトリから絶対化してから比べる。`C:/Shaders//fullscreen.vert` も、置き場 `Assets/Shaders` に対する `<作業ディレクトリ>/Assets/Shaders/fullscreen.vert` も `fullscreen.vert` になる。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target AssetCook Game -- /m:1` が exit 0(Game.exe・AssetCook.exe までリンク。`.harness/relay/G19-GR106-SHADER-BUNDLE-P2.verify/verify-1.txt`)。試験は作らず回していない。
