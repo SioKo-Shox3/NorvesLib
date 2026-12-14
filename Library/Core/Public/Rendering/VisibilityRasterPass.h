@@ -366,7 +366,9 @@ namespace NorvesLib::Core::Rendering
             Container::TWeakPtr<RHI::IBuffer> MegaDrawInfoBinding;
             Container::TWeakPtr<RHI::IBuffer> RecordIndirectBinding;
             Container::TWeakPtr<RHI::IBuffer> RecordDrawInfoBinding;
+            Container::TWeakPtr<RHI::IBuffer> RecordDrawExtraBinding;
             Container::TWeakPtr<RHI::IBuffer> RecordTableBinding;
+            Container::TWeakPtr<RHI::IBuffer> RecordExtraAddressBinding;
             Container::TWeakPtr<RHI::IBuffer> MeshRecordTableBinding;
             Container::TWeakPtr<RHI::IBuffer> SkinnedRecordTableBinding;
             RHI::BufferPtr RecordArgs;                   // 記録を書く計算の間接 dispatch の引数と、区間ごとのグループの先頭の番号
@@ -454,14 +456,15 @@ namespace NorvesLib::Core::Rendering
         /** @brief ID を空で消すだけの render
          * pass（描くものが無い・準備できなかったフレーム） */
         void RecordClearOnlyRenderPass();
+        /** @brief 記録の表と拡張頂点のアドレスの表を同じ状態へ遷移させる */
+        void TransitionRecordTables(RHI::ResourceState state);
         /**
          * @brief
          * ホストが書いた記録と拡張頂点のアドレスをそれぞれの表へコピーする（render pass の外で呼ぶ）
          * @return 両方の表をコピーして GenericRead にしたら true。コピーが無いときは false
          */
         bool RecordCpuRecordUpload();
-        /** @brief MegaGeometry のコマンド・カウンタを読める状態にし、記録を書く計算を
-         * dispatch する */
+        /** @brief MegaGeometry のコマンド・カウンタを読める状態にし、記録と拡張頂点のアドレスを書く計算を実行する */
         void RecordMegaRecords(const MegaGeometryPass::VisibilityDrawPlan &plan,
                                const char *timestampName = "VisRasterRecords");
         /** @brief MegaGeometry のクラスタを、パスの番号 firstPass から endPass

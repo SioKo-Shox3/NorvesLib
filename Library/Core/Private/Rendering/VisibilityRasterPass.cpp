@@ -122,7 +122,7 @@ namespace NorvesLib::Core::Rendering
             return desc;
         }
 
-        // 記録を書く計算のディスクリプタセット（visbuffer_records.comp の binding 0〜8。引数を作る計算
+        // 記録を書く計算のディスクリプタセット（visbuffer_records.comp の binding 0〜10。引数を作る計算
         // visbuffer_records_args.comp も同じ組を使う。binding 8 は引数を書く側が RW、記録を書く側が読み取り）
         RHI::DescriptorSetDesc MakeRecordDescriptorSetDesc()
         {
@@ -135,6 +135,8 @@ namespace NorvesLib::Core::Rendering
             AddBinding(desc, 6, RHI::ResourceBindType::RWBuffer, RHI::ShaderStage::Compute);
             AddBinding(desc, 7, RHI::ResourceBindType::StructuredBuffer, RHI::ShaderStage::Compute);
             AddBinding(desc, 8, RHI::ResourceBindType::RWBuffer, RHI::ShaderStage::Compute);
+            AddBinding(desc, 9, RHI::ResourceBindType::StructuredBuffer, RHI::ShaderStage::Compute);
+            AddBinding(desc, 10, RHI::ResourceBindType::RWBuffer, RHI::ShaderStage::Compute);
             return desc;
         }
 
@@ -1372,6 +1374,7 @@ namespace NorvesLib::Core::Rendering
         const RHI::BufferPtr& mesh = plan ? plan->MeshBuffer : empty;
         const RHI::BufferPtr& indirect = plan ? plan->IndirectBuffer : empty;
         const RHI::BufferPtr& drawInfo = plan ? plan->DrawInfoBuffer : empty;
+        const RHI::BufferPtr& drawExtra = plan ? plan->DrawExtraBuffer : empty;
         if (stale(slot.MegaInstanceBinding, instance) || stale(slot.MegaMeshBinding, mesh) ||
             stale(slot.MegaDrawInfoBinding, drawInfo))
         {
@@ -1381,12 +1384,15 @@ namespace NorvesLib::Core::Rendering
             slot.MegaDrawInfoBinding.reset();
         }
         if (stale(slot.RecordIndirectBinding, indirect) || stale(slot.RecordDrawInfoBinding, drawInfo) ||
-            stale(slot.RecordTableBinding, m_RecordTable))
+            stale(slot.RecordDrawExtraBinding, drawExtra) || stale(slot.RecordTableBinding, m_RecordTable) ||
+            stale(slot.RecordExtraAddressBinding, m_ExtraVertexAddressTable))
         {
             slot.RecordSet.reset();
             slot.RecordIndirectBinding.reset();
             slot.RecordDrawInfoBinding.reset();
+            slot.RecordDrawExtraBinding.reset();
             slot.RecordTableBinding.reset();
+            slot.RecordExtraAddressBinding.reset();
         }
         if (stale(slot.MeshRecordTableBinding, m_RecordTable))
         {
@@ -1449,8 +1455,8 @@ namespace NorvesLib::Core::Rendering
             CollectSkinnedChunks(context, recordBase, m_MaterialTable, cpuRecords, cpuExtraVertexAddresses, skinnedDraws);
         }
         m_Work.bHasMegaDraw = bHasPlan && camera && megaSlots > 0 && VisibilityBuffer::IsValidRecordNumber(megaSlots) &&
-                              plan->InstanceBuffer && plan->DrawInfoBuffer && plan->IndirectBuffer &&
-                              plan->CountBuffer && plan->SectionBuffer && plan->RecordSectionBuffer;
+                              plan->InstanceBuffer && plan->DrawInfoBuffer && plan->DrawExtraBuffer &&
+                              plan->IndirectBuffer && plan->CountBuffer && plan->SectionBuffer && plan->RecordSectionBuffer;
         const bool bHasMegaDraw = m_Work.bHasMegaDraw;
         m_FrameSlots.BeginFrame(context.FrameIndex, context.ResolveRenderFrameSerial());
         m_FrameSlots.ForEachIdleInActiveSlot([this, plan, bHasMegaDraw](FrameSlot& idle)
@@ -1565,10 +1571,15 @@ namespace NorvesLib::Core::Rendering
             slot.RecordSet->BindStorageBuffer(6, m_RecordTable, 0, ClampBindSize(tableBytes));
             slot.RecordSet->BindStorageBuffer(7, slot.SectionMaterials, 0, ClampBindSize(sectionMaterials.size() * sizeof(uint32_t)));
             slot.RecordSet->BindStorageBuffer(8, slot.RecordArgs, 0, ClampBindSize(slot.RecordArgs->GetSize()));
+            slot.RecordSet->BindStorageBuffer(9, plan->DrawExtraBuffer, 0, ClampBindSize(plan->DrawExtraBuffer->GetSize()));
+            const uint64_t extraTableBytes = static_cast<uint64_t>(totalSlots) * VisibilityBuffer::EXTRA_VERTEX_ADDRESS_BYTES;
+            slot.RecordSet->BindStorageBuffer(10, m_ExtraVertexAddressTable, 0, ClampBindSize(extraTableBytes));
             slot.RecordSet->Update();
             slot.RecordIndirectBinding = plan->IndirectBuffer;
             slot.RecordDrawInfoBinding = plan->DrawInfoBuffer;
+            slot.RecordDrawExtraBinding = plan->DrawExtraBuffer;
             slot.RecordTableBinding = m_RecordTable;
+            slot.RecordExtraAddressBinding = m_ExtraVertexAddressTable;
 
             m_Work.MegaInstanceBuffer = plan->InstanceBuffer;
             m_Work.MegaInstanceBytes = plan->InstanceBufferBytes;
@@ -1627,35 +1638,31 @@ namespace NorvesLib::Core::Rendering
         commandList->EndRenderPass();
     }
 
+    void VisibilityRasterPass::TransitionRecordTables(RHI::ResourceState state)
+    {
+        m_Work.CommandList->BufferBarrier(m_RecordTable, m_RecordState, state);
+        m_Work.CommandList->BufferBarrier(m_ExtraVertexAddressTable, m_ExtraVertexAddressState, state);
+        m_RecordState = state;
+        m_ExtraVertexAddressState = state;
+    }
+
     bool VisibilityRasterPass::RecordCpuRecordUpload()
     {
         RHI::ICommandList* commandList = m_Work.CommandList;
         const uint64_t count = m_Work.CpuRecords.size();
         if (count == 0)
         {
-            // MegaGeometry だけのフレームでも、新しく確保した表を読める状態で公開する。
-            if (m_ExtraVertexAddressState != RHI::ResourceState::GenericRead)
-            {
-                commandList->BufferBarrier(m_ExtraVertexAddressTable, m_ExtraVertexAddressState,
-                                           RHI::ResourceState::GenericRead);
-                m_ExtraVertexAddressState = RHI::ResourceState::GenericRead;
-            }
             return false;
         }
 
         FrameSlot& slot = *m_Work.Slot;
         const uint64_t base = m_Work.UploadRecordBase;
         constexpr uint32_t addressBytes = VisibilityBuffer::EXTRA_VERTEX_ADDRESS_BYTES;
-        commandList->BufferBarrier(m_RecordTable, m_RecordState, RHI::ResourceState::CopyDest);
-        commandList->BufferBarrier(m_ExtraVertexAddressTable, m_ExtraVertexAddressState, RHI::ResourceState::CopyDest);
+        TransitionRecordTables(RHI::ResourceState::CopyDest);
         commandList->CopyBuffer(slot.RecordUpload, m_RecordTable, count * RecordBytes, 0, base * RecordBytes);
         commandList->CopyBuffer(slot.ExtraVertexAddressUpload, m_ExtraVertexAddressTable,
                                 count * addressBytes, 0, base * addressBytes);
-        commandList->BufferBarrier(m_RecordTable, RHI::ResourceState::CopyDest, RHI::ResourceState::GenericRead);
-        commandList->BufferBarrier(m_ExtraVertexAddressTable, RHI::ResourceState::CopyDest,
-                                   RHI::ResourceState::GenericRead);
-        m_RecordState = RHI::ResourceState::GenericRead;
-        m_ExtraVertexAddressState = RHI::ResourceState::GenericRead;
+        TransitionRecordTables(RHI::ResourceState::GenericRead);
         return true;
     }
 
@@ -1665,7 +1672,7 @@ namespace NorvesLib::Core::Rendering
         FrameSlot& slot = *m_Work.Slot;
         ScopedGpuTimestamp gpuTimestamp(commandList, timestampName);
 
-        // コマンド・カウンタを計算が読めるようにする（描画情報は GenericRead で渡される）
+        // コマンド・カウンタを計算が読めるようにする（描画情報と拡張の位置は GenericRead で渡される）
         commandList->BufferBarrier(plan.IndirectBuffer, m_Work.IndirectState, RHI::ResourceState::GenericRead);
         commandList->BufferBarrier(plan.CountBuffer, m_Work.IndirectState, RHI::ResourceState::GenericRead);
         m_Work.IndirectState = RHI::ResourceState::GenericRead;
@@ -1679,7 +1686,7 @@ namespace NorvesLib::Core::Rendering
         slot.RecordArgsState = RHI::ResourceState::GenericRead;
 
         // 積まれたコマンドの数だけのワークグループで記録を書く
-        commandList->BufferBarrier(m_RecordTable, m_RecordState, RHI::ResourceState::UnorderedAccess);
+        TransitionRecordTables(RHI::ResourceState::UnorderedAccess);
         commandList->SetPipeline(m_RecordsPipeline);
         commandList->SetDescriptorSet(slot.RecordSet, 0);
         if (!commandList->DispatchIndirect(slot.RecordArgs, 0))
@@ -1715,8 +1722,7 @@ namespace NorvesLib::Core::Rendering
                                    static_cast<unsigned long long>(groupLimit));
             }
         }
-        commandList->BufferBarrier(m_RecordTable, RHI::ResourceState::UnorderedAccess, RHI::ResourceState::GenericRead);
-        m_RecordState = RHI::ResourceState::GenericRead;
+        TransitionRecordTables(RHI::ResourceState::GenericRead);
     }
 
     void VisibilityRasterPass::RecordMegaDraws(const MegaGeometryPass::VisibilityDrawPlan& plan,
@@ -1853,11 +1859,10 @@ namespace NorvesLib::Core::Rendering
         FrameSlot& slot = *m_Work.Slot;
 
         // ホストが書いた記録（手続き・スキニング）を表へコピーし、頂点シェーダーが読めるようにする。
-        // MegaGeometry の範囲は 2 パス目の後に計算が書く
+        // MegaGeometry の範囲は、1 パス目のソフトウェアラスタの前と 2 パス目のカリングの後に計算が書く。
         if (!RecordCpuRecordUpload())
         {
-            commandList->BufferBarrier(m_RecordTable, m_RecordState, RHI::ResourceState::GenericRead);
-            m_RecordState = RHI::ResourceState::GenericRead;
+            TransitionRecordTables(RHI::ResourceState::GenericRead);
         }
 
         // 64bit のバッファを空で埋める（ソフトウェアラスタが書く前。1 回目の合流が読む）
@@ -2256,9 +2261,8 @@ namespace NorvesLib::Core::Rendering
         }
         else if (!bUploaded)
         {
-            commandList->BufferBarrier(m_RecordTable, m_RecordState, RHI::ResourceState::GenericRead);
+            TransitionRecordTables(RHI::ResourceState::GenericRead);
         }
-        m_RecordState = RHI::ResourceState::GenericRead;
 
         // 64bit のバッファを空で埋める（ソフトウェアラスタが書く前。描画の後の合流が読む）
         RecordMergeClear();
