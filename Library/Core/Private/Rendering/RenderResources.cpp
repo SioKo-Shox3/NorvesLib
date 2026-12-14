@@ -14,6 +14,7 @@
 #include "Rendering/GpuResourceStore.h"
 #include "Rendering/GpuRetireQueue.h"
 #include "Rendering/MegaGeometryResourceStore.h"
+#include "Rendering/MeshTypes.h"
 #include "Rendering/ProceduralMeshGpuStore.h"
 #include "Rendering/RenderMaterialStore.h"
 #include "Rendering/SkinnedMeshGpuStore.h"
@@ -1016,6 +1017,40 @@ namespace NorvesLib::Core::Rendering
         if (bRegistered)
         {
             // 行が先に handle を持っていた場合、境界と部分メッシュの範囲がこの登録で決まる
+            m_pOwner->ChangeLog().Notify(RenderResourceKind::Mesh, handle.Id);
+        }
+        return bRegistered;
+    }
+
+    bool MeshResources::Register(MeshDataHandle handle, const MeshCreateInfo& info)
+    {
+        if (!info.ExtraVertexData.empty() && info.ExtraVertexData.size() != info.VertexCount)
+        {
+            NORVES_LOG_WARNING("MeshResources", "拡張の頂点数が一致しないためメッシュを登録できません。vertexCount=%u extraCount=%zu",
+                               info.VertexCount, info.ExtraVertexData.size());
+            return false;
+        }
+
+        // 登録先はインデックスを常に 32 ビット単位で読み取る。
+        if (info.IndexType != IndexFormat::UInt32 ||
+            (info.IndexDataSize != 0 && info.IndexDataSize < info.IndexCount * sizeof(uint32_t)))
+        {
+            return false;
+        }
+
+        auto* impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        if (!impl || !impl->bInitialized || !impl->Device || !impl->ProceduralMeshes)
+        {
+            return false;
+        }
+
+        const bool bRegistered = impl->ProceduralMeshes->RegisterMesh(
+            handle, info.VertexData, info.VertexDataSize,
+            static_cast<const uint32_t*>(info.IndexData), info.IndexCount,
+            info.SubMeshes.data(), static_cast<uint32_t>(info.SubMeshes.size()),
+            info.ExtraVertexData.data(), static_cast<uint32_t>(info.ExtraVertexData.size()));
+        if (bRegistered)
+        {
             m_pOwner->ChangeLog().Notify(RenderResourceKind::Mesh, handle.Id);
         }
         return bRegistered;
