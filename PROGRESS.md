@@ -15775,3 +15775,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: `G18-GR98-CHECK` で実行中の Game の確かめと、コルーチンの Tick の費用・200 体のビルドの時間の測定と記録をする（起動しない決まりで今は止まっている）。
 - Notes: 反復 2 の Notes にある「入れ子の束縛での乗り換え」は今回の変更で無くなった。`G18-GR98-CHECK` の done-when は「`G18-GR98-COROUTINES` が記録した値をまとめる」となっているが、値は記録していないので「測って記録する」に読み替える必要がある。同じ項目の verify が指す `Scripts/Test-M6AngelScriptHotReload.ps1` は今のリポジトリに無い。
 - U19 落ち着き待ちの確認を束縛の変更より先に行い、基準を取る前の読み取り失敗も落ち着き待ちにする（反復 2 の差し戻し 1・2）: 着地(直し 0 回)
+## G18-GR98-COROUTINES（2026-12-14、run 20261214-000720 の反復 1）
+- Done: 差し戻しの 2 点を直した。(1) `ScriptSourceTracker` は監視先を解決できた束縛について、最初に `FileChangeWatcher` へ書き込みが落ち着いたかを問い、落ち着き待ちなら束縛・パス・クラス名が変わっていても読まずに待つ。束縛と論理パスの一致は、読み比べを省く条件（確定済み・存在する・確定した内容のハッシュが使用中のソースと等しい）にだけ使う。(2) `FileChangeWatcher::QuerySettledContent` は基準の有無より先に落ち着き待ちを見て、登録後の最初の観測でファイルを読めなかった場合も落ち着き待ちを返す（まだ一度も観測していないときだけ不明）。`Docs/Architecture/Scripting.md` の「ソースの監視」を合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が HEAD 44bf2c3 で終了コード 0（新しく構成して FileChangeWatcher・ScriptSourceTracker・ScriptCoroutine・ScriptModuleCache・ScriptRuntime・ScriptReloadState を含めてコンパイルし、Core.lib と Game.exe のリンクまで。エラーの行 0。`.harness/relay/G18-GR98-COROUTINES.verify/verify-1.txt`）。試験は作らず回していない。
+- 人が見るときの見どころ: AngelScript を使うシーンで、スクリプトにクラスを足して保存し、すぐに ScriptComponent のクラス名をそのクラスへ替えたとき、書きかけの内容で読み込まずに保存が落ち着いてから切り替わること。
+- Next: `G18-GR98-CHECK` で実行中の Game の確かめと、コルーチンの Tick の費用・200 体のビルドの時間の測定と記録をする（起動しない決まりで今は止まっている）。
+- Notes: ファイルのロックや書き込みが続いて内容が確定しない間は、ソースの読み直しも再束縛も待ち続ける（待ちに期限は置いていない）。この実行枠では FreeType のサブモジュールが未取得だったので、本体のリポジトリにある同じ版のコミットから取得してから構成した（追跡しているファイルは変えていない）。
