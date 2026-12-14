@@ -3,6 +3,7 @@
 #include "Math/QuaternionUtils.h"
 #include "Text/Utf8.h"
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <type_traits>
@@ -65,6 +66,14 @@ namespace NorvesLib::Modules::Cinematic
                     return false;
             }
             return !id.empty();
+        }
+
+        bool IsInt64String(const String& text)
+        {
+            const char* end = text.data() + text.size();
+            int64_t value;
+            const auto [next, error] = std::from_chars(text.data(), end, value);
+            return error == std::errc{} && next == end;
         }
 
         bool SubtitleEndsAfter(const TimelineSubtitleCue& cue, TimelineTick limit)
@@ -340,6 +349,29 @@ namespace NorvesLib::Modules::Cinematic
                 });
             }
 
+            enum class EnvRange { Unrestricted, TimeOfDay, UnitInterval };
+
+            void CheckEnvChannel(const TimelineFloatChannel& channel, const String& path, bool affectsSky,
+                                 EnvRange range = EnvRange::Unrestricted) const
+            {
+                CheckChannel(channel, path);
+                for (size_t i = 0; i < channel.Keys.size(); ++i)
+                {
+                    const auto& key = channel.Keys[i];
+                    if (range == EnvRange::TimeOfDay && (key.Value < 0 || key.Value >= 24))
+                        Diagnostics.AddError(IndexedPath(path, i) + ".v", TEXT("時刻は 0 時以上 24 時未満で指定してください"));
+                    if (range == EnvRange::UnitInterval && (key.Value < 0 || key.Value > 1))
+                        Diagnostics.AddError(IndexedPath(path, i) + ".v", TEXT("値は 0 以上 1 以下で指定してください"));
+
+                    if (affectsSky && key.Interp != TimelineInterp::Step && i + 1 < channel.Keys.size() &&
+                        key.Value != channel.Keys[i + 1].Value)
+                    {
+                        Diagnostics.AddWarning(IndexedPath(path, i) + ".interp",
+                            TEXT("空の LUT を作り直すとフレームが引っかかります。カットや暗転に合わせて段階的に（step）変えてください"));
+                    }
+                }
+            }
+
             void CheckHandheld(const HandheldSettings& handheld, const String& path) const
             {
                 const auto amplitude = [&](float value, const String& field)
@@ -408,6 +440,7 @@ namespace NorvesLib::Modules::Cinematic
             {
                 if (event.Name.empty())
                     Diagnostics.AddError(path + ".name", TEXT("イベント名が空です"));
+                const bool isStateSet = event.Name == TimelineStateSetEventName;
                 Set<String> keys;
                 for (const auto& arg : event.Args)
                 {
@@ -418,6 +451,24 @@ namespace NorvesLib::Modules::Cinematic
                         Diagnostics.AddError(argPath, TEXT("引数名が重複しています"));
                     if (arg.Type == TimelineEventArgType::Number)
                         CheckFinite(arg.NumberValue, argPath);
+                    if (!isStateSet)
+                        continue;
+                    if (arg.Key == TimelineStateSetKeyArg &&
+                        (arg.Type != TimelineEventArgType::String || arg.StringValue.empty()))
+                        Diagnostics.AddError(argPath, TEXT("状態のキーには空でない文字列を指定してください"));
+                    if (arg.Key == TimelineStateSetValueArg &&
+                        arg.Type == TimelineEventArgType::String && !IsInt64String(arg.StringValue))
+                        Diagnostics.AddError(argPath, TEXT("状態の値には真偽値、数、または符号付き 64 ビット整数を表す文字列を指定してください"));
+                }
+                if (isStateSet)
+                {
+                    if (!keys.contains(TimelineStateSetKeyArg))
+                        Diagnostics.AddError(path + ".args." + TimelineStateSetKeyArg, TEXT("状態のキーが必要です"));
+                    if (!keys.contains(TimelineStateSetValueArg))
+                        Diagnostics.AddError(path + ".args." + TimelineStateSetValueArg, TEXT("状態の値が必要です"));
+                    if (event.OnSkip != TimelineOnSkip::Run)
+                        Diagnostics.AddWarning(path + ".onSkip",
+                            TEXT("スキップすると状態が更新されず、通常の再生と結果がずれます。run を指定してください"));
                 }
             }
 
@@ -478,9 +529,12 @@ namespace NorvesLib::Modules::Cinematic
                     });
                     break;
                 case TimelineTrackKind::Env:
-                    CheckChannel(track.Env.SunAltitudeDegrees, path + ".sunAltitude");
-                    CheckChannel(track.Env.SunAzimuthDegrees, path + ".sunAzimuth");
+                    CheckEnvChannel(track.Env.SunAltitudeDegrees, path + ".sunAltitude", true);
+                    CheckEnvChannel(track.Env.SunAzimuthDegrees, path + ".sunAzimuth", true);
                     CheckChannel(track.Env.Fog, path + ".fog");
+                    CheckEnvChannel(track.Env.TimeOfDayHours, path + ".timeOfDay", true, EnvRange::TimeOfDay);
+                    CheckEnvChannel(track.Env.RainIntensity, path + ".rain", false, EnvRange::UnitInterval);
+                    CheckEnvChannel(track.Env.CloudCover, path + ".cloudCover", true, EnvRange::UnitInterval);
                     break;
                 case TimelineTrackKind::Post:
                     if (!track.Post.Profile.empty())
