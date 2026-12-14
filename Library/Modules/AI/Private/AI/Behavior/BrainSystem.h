@@ -36,13 +36,22 @@ namespace NorvesLib::Modules::AI
         uint32_t ReloadAll();
 
         void Step(float dt, const Core::World& world, const IPerceptionService& perception);
+        void SetMaxDecisionsPerStep(uint32_t limit) { m_MaxDecisionsPerStep = limit == 0 ? 1 : limit; }
+        /// 上限で持ち越した判断の延べ件数。同じ個体が再び持ち越された場合も数える。
+        uint64_t GetDeferredDecisionCount() const { return m_DeferredDecisionCount; }
 
     private:
+        void Decide(AnimalBrainState& state, float dt, const Core::World& world, const IPerceptionService& perception);
         void ApplyArchetype(AnimalBrainState& state,
                             const Core::Container::TSharedPtr<const AnimalArchetype>& archetype);
 
         AnimalArchetypeCache& m_Archetypes;
         const BehaviorFactoryRegistry& m_Behaviors;
         Core::Container::VariableArray<AnimalBrainState*> m_States;
+        Core::Container::VariableArray<AnimalBrainState*> m_Due;
+        Core::Container::VariableArray<BrainTargetView> m_TargetViews;
+        double m_Time = 0.0;
+        uint32_t m_MaxDecisionsPerStep = 32;
+        uint64_t m_DeferredDecisionCount = 0;
     };
 } // namespace NorvesLib::Modules::AI

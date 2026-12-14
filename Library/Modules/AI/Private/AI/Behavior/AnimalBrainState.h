@@ -55,6 +55,8 @@ namespace NorvesLib::Modules::AI
         ExpressionDriver Expression;
         AnimalExpressionState ExpressionOut;
         Core::Identity RequestedStanceClip;
+        uint64_t AnimatorChildId = 0; ///< Animator を持つ子の ObjectId。
+        uint64_t AnimatorId = 0; ///< 姿勢を要求した Animator の部品番号。
         NorvesLib::Random::RandomStream Rng;
         double NextDecisionTime = 0.0;
         double LastDecisionTime = -1.0;
@@ -62,6 +64,8 @@ namespace NorvesLib::Modules::AI
 
         // 操舵への要求は前回受理された内容と変わったときだけ出し直す。
         bool bHasAppliedRequest = false;
+        bool bWarnedSteeringRejected = false;
+        uint64_t AppliedAgentId = 0; ///< 操舵要求を受理した部品の番号。
         EBehaviorGoalKind AppliedKind = EBehaviorGoalKind::Idle;
         Core::EntityHandle AppliedEntity;
         Math::Vector3 AppliedGoal;

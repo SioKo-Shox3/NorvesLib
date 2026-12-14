@@ -15905,3 +15905,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U19 脳の状態と系を置き、再読込で最高速度の倍率が重ならないようにする(捨てた U10 の切り直し): 着地(直し 0 回)
 - U20 四足とオオカミのアーキタイプ・追従の行動の JSON を置く(捨てた U13 の切り直し): 着地(直し 0 回)
 - U11 AnimalBrainComponent を作り、AIModule に結線する: 着地(直し 0 回)
+- U12 判断の 1 歩(知覚 → 黒板・好感・状態機械・操舵・表情)と間引きを作る: 着地(直し 0 回)
