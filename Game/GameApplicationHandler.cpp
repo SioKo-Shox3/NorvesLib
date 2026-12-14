@@ -93,6 +93,9 @@
 #include "Audio/AudioGameModeOwner.h"
 #include "Audio/IAudioModule.h"
 #endif
+#if defined(NORVES_GAME_STORE)
+#include "Store/IStoreModule.h"
+#endif
 #include "Cinematic/CameraDirector.h"
 #include "Cinematic/CutsceneGameMode.h"
 #include "Cinematic/ICinematicModule.h"
@@ -3832,6 +3835,23 @@ namespace Game
             else
             {
                 LOG_INFO("AUDIO_MODULE register=ok fallback_allowed=1");
+            }
+        }
+#endif
+#if defined(NORVES_GAME_STORE)
+        {
+            // 頒布先のストア(実績・統計・オーバーレイ・言語)。今は何もしない実装。
+            // 終了は他のモジュールと同じく RenderThread の停止の後に ModuleRegistry が逆順に行う。
+            NorvesLib::Modules::Store::StoreModuleOptions storeOptions;
+            storeOptions.bPauseWorldWhileOverlayActive = true;
+            if (NorvesLib::Modules::Store::RegisterStoreModule(
+                    NorvesLib::Core::Module::GetModuleRegistry(), storeOptions) == nullptr)
+            {
+                LOG_WARNING("STORE_MODULE register=failed");
+            }
+            else
+            {
+                LOG_INFO("STORE_MODULE register=ok");
             }
         }
 #endif
