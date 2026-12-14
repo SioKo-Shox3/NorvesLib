@@ -11167,7 +11167,7 @@ TASK にした理由（判断の根拠）:
 - from: G14-GR61-LAYERS
 
 ## G17-GR33-RASTER-STREAM-P1: `MeshResource::CreateFromInfo` が 16 ビットのインデックスを 32 ビットとして読み、入力の配列の末尾を越えて読むのを直す
-- status: doing
+- status: done
 - effort: medium
 - done-when: 次を満たす。
   - 今の状態: `MeshResource::CreateFromInfo`(`Library/Core/Private/Resource/MeshResource.cpp:1264–1269`)は、`IndexType` と `IndexDataSize` を見ずに `IndexCount * sizeof(uint32_t)` バイトを写す。`IndexType = UInt16`・`IndexCount = 3`・`IndexDataSize = 6` を渡すと 12 バイトを読み、配列の末尾を 6 バイト越える。インデックスの値も、16 ビットの 2 つをつないだ誤った値になる。

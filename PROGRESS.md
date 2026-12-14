@@ -15996,3 +15996,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G17-GR33-VISBUFFER-MEGA、G17-GR33-GPU-CHECK、G17-GR33-RASTER-STREAM-P1（16 ビットのインデックスの読み越し）。
 
 - G17-GR33-RASTER-STREAM 要起票: `MeshResource.cpp:1279` の `CreateFromInfo` に `UInt16` のインデックスを3個（6バイト）渡すと、12バイトをコピーして末尾を6バイト越えて読みます。基準版にもあり、`G17-GR33-RASTER-STREAM-P1` で起票済みです。
+- G17-GR33-RASTER-STREAM-P1: 統合ブランチ feature/scene-launcher を取り込み、MeshResource::CreateFromInfo の衝突を解いた(拡張頂点数の検査とインデックスの大きさの検査を両方残した)。Debug の Game のビルドは exit=0。
