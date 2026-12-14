@@ -15767,3 +15767,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G16-AUDIO-SMOKE-MODES（ambience モードは四足のいない場面で雨を 0→1→0 に回すので、そこで環境音の入力を作る口か手動の標本を使う）→ G16-GR75-AMBIENCE-CHECK（人が聴く確かめ）。GR115 の表面の照会への差し替えは G16-GR73-ACOUSTICS-AI-WIRE（`ISurfaceQuery` の型は変えていない）。
 - Notes: 入力元の作成を四足の取り付けへ移したので、風の時刻の積算を `AmbienceWindClock` として入力元から切り出し、`Install` から毎フレーム積む（描画と起点をそろえるため）。GameMode が積み重なって複数の scope が取り付けたときは、最後の scope の後始末で外し、それまでは草の標本を残った scope のうち最後に取り付けた Entity に戻す。同じ脚の印の記録は、Animator の出来事の列が作り直された後、最初に届いた印の `Batch` が前の記録とちょうど同じ番号になった場合だけ作り直しを見分けられない（さらに同じ脚・差 1e-4 秒以内が重なったときだけ 1 件落ちうる）。`Game/GameApplicationHandler.cpp` は変えていない。
 - U18 接地の重複判定の記録に Animator の世代を持たせ、世代が変わったら記録を消す: 着地(直し 0 回)
+- U19 アプリの終了では、足音を取り付けた GameMode の後始末まで入力を残し、最後の後始末で外して入力・風の時計の順に片付ける: 着地(直し 0 回)

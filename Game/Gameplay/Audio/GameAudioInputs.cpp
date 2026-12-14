@@ -100,7 +100,7 @@ namespace Game::Gameplay::Audio
 
     GameAudioInputs::~GameAudioInputs()
     {
-        Uninstall();
+        Teardown();
     }
 
     bool GameAudioInputs::Install(AudioModule::IAudioModule& audio, Core::Engine::Engine& engine,
@@ -108,7 +108,7 @@ namespace Game::Gameplay::Audio
     {
         if (m_Engine && m_Engine != &engine)
         {
-            Uninstall();
+            Teardown();
         }
 
         auto* footsteps = audio.GetFootstepSystem();
@@ -121,6 +121,7 @@ namespace Game::Gameplay::Audio
                                                    &AudioModule::AudioEventReloadReport::EventCount);
 
         m_Engine = &engine;
+        m_bUninstallPending = false;
         if (!m_Clock)
         {
             m_Clock = Core::Container::MakeUnique<AmbienceWindClock>(engine);
@@ -130,9 +131,20 @@ namespace Game::Gameplay::Audio
 
     void GameAudioInputs::Uninstall()
     {
+        if (m_Inputs && !m_Inputs->Scopes.empty())
+        {
+            m_bUninstallPending = true;
+            return;
+        }
+        Teardown();
+    }
+
+    void GameAudioInputs::Teardown()
+    {
         ReleaseInputs();
         m_Clock.reset();
         m_Engine = nullptr;
+        m_bUninstallPending = false;
     }
 
     void GameAudioInputs::Tick()
@@ -146,8 +158,8 @@ namespace Game::Gameplay::Audio
     QuadrupedFootstepComponent* GameAudioInputs::AttachQuadruped(Core::World& world, Core::GameMode::GameModeScope& scope,
                                                                Core::Entity& animatorEntity)
     {
-        if (!m_Engine || !m_Clock || &world != &m_Engine->GetWorld() || animatorEntity.GetWorld() != &world ||
-            !animatorEntity.GetComponent<Core::Component::AnimatorComponent>())
+        if (m_bUninstallPending || !m_Engine || !m_Clock || &world != &m_Engine->GetWorld() ||
+            animatorEntity.GetWorld() != &world || !animatorEntity.GetComponent<Core::Component::AnimatorComponent>())
         {
             return nullptr;
         }
@@ -211,7 +223,14 @@ namespace Game::Gameplay::Audio
         }
         if (m_Inputs->Scopes.empty())
         {
-            ReleaseInputs();
+            if (m_bUninstallPending)
+            {
+                Teardown();
+            }
+            else
+            {
+                ReleaseInputs();
+            }
             return;
         }
         m_Inputs->Source.SetGrassProbe(m_Inputs->Scopes.back().GrassProbe);
@@ -235,7 +254,7 @@ namespace Game::Gameplay::Audio
                 ambience->SetEnvironmentSource(nullptr);
             }
         }
-        // Uninstall の後で実行される後始末から、持ち主や新しい入力に触れさせない。
+        // 入力を破棄した後に残る後始末が、作り直した入力や破棄済みの持ち主に触れないようにする。
         m_Inputs->CleanupBinding->Owner = nullptr;
         m_Inputs.reset();
     }

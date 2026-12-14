@@ -5730,6 +5730,7 @@ namespace Game
     void GameApplicationHandler::OnPreShutdown()
     {
 #if defined(NORVES_GAME_AUDIO)
+        // 足音を取り付けた GameMode が残っていれば、この後の GameModeStateMachine::Shutdown でその GameMode の後始末が入力の登録を外して破棄する。
         m_AudioInputs.Uninstall();
         if (auto* settings = m_InputSettings.GetUserSettings())
         {
