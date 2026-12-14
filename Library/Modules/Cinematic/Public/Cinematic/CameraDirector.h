@@ -112,13 +112,15 @@ namespace NorvesLib::Modules::Cinematic
 
         void SyncShotOverride(const BlendSpec& spec, bool bExplicitSwitch);
         /// Director が最後に書いた有効な PostProcess が同じ入力元で据え置かれているかを返す。
-        /// 解決した ID が入力時の ID と書き込み後の主カメラの ID のどちらかに一致すれば、同じ入力元とみなす。
-        bool IsHeldPost(uint64_t resolvedSourceId, const Core::Rendering::PostProcessSettings& post) const;
+        /// 控えた入力元の ID と提出時の SourceCameraId がともに 0 のときだけ、
+        /// CameraId が主カメラの登録 ID と一致する再提出も同じ入力元とみなす。
+        bool IsHeldPost(uint64_t sourceCameraId, uint64_t cameraId, const Core::Rendering::PostProcessSettings& post) const;
         /// 受け取ったカメラの PostProcess が据え置きなら、控えた入力に戻す。
         /// SubmitGameCamera・PushShot・UpdateShot はカメラを保存する前に必ずこの関数を呼ぶ。
         void RestoreHeldInputPost(Core::Rendering::CameraProxy& camera) const;
-        /// 据え置きなら true を返し、それ以外は解決済みの入力元 ID と PostProcess を控え直す。
-        bool CaptureInputPost(uint64_t resolvedSourceId, const Core::Rendering::PostProcessSettings& post);
+        /// 据え置きなら true を返す。それ以外は 2 つの ID から入力元を決め、
+        /// 入力元の ID と PostProcess を控え直して、主カメラの登録 ID の控えを消す。
+        bool CaptureInputPost(uint64_t sourceCameraId, uint64_t cameraId, const Core::Rendering::PostProcessSettings& post);
         /// 主カメラに書き込み、提出された PostProcess が据え置きだったかを返す。
         bool WriteCamera(Core::Rendering::CameraProxy camera, Core::Rendering::RenderWorld& renderWorld);
         void ApplyLayersToMainCamera(Core::Rendering::RenderWorld& renderWorld);
@@ -132,8 +134,8 @@ namespace NorvesLib::Modules::Cinematic
         Core::Rendering::PostProcessSettings m_AppliedPost;
         /// m_InputPost と m_AppliedPost が属する主カメラの、描画側が解決した SourceCameraId。
         uint64_t m_PostSourceCameraId = 0;
-        /// Director が書き込んだ後の主カメラを ResolveSourceCameraId で解いた ID。
-        /// SetMainCamera が CameraId に登録 ID を付けるため、入力元の ID が 0 のときはこの値で再提出を判定する。
+        /// Director が書いた主カメラの登録 ID（GetMainCamera().CameraId）。
+        /// 入力を控え直してから主カメラに書き込むまでは 0。
         uint64_t m_PostMainCameraId = 0;
         bool m_bHasPostSource = false;
         Core::Rendering::CameraProxy m_GameCamera;

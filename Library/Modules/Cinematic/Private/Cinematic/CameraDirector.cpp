@@ -35,9 +35,9 @@ namespace NorvesLib::Modules::Cinematic
     namespace
     {
         // RenderingCoordinator::SetMainCamera と同じ規則で、書き込む前に入力元を特定する。
-        uint64_t ResolveSourceCameraId(const CameraProxy& camera)
+        uint64_t ResolveSourceCameraId(uint64_t sourceCameraId, uint64_t cameraId)
         {
-            return camera.SourceCameraId != 0 ? camera.SourceCameraId : camera.CameraId;
+            return sourceCameraId != 0 ? sourceCameraId : cameraId;
         }
 
         Core::Rendering::PostProcessBlendCurve ToPostProcessCurve(BlendCurve curve)
@@ -77,36 +77,38 @@ namespace NorvesLib::Modules::Cinematic
         }
     }
 
-    bool CameraDirector::IsHeldPost(uint64_t resolvedSourceId, const Core::Rendering::PostProcessSettings& post) const
+    bool CameraDirector::IsHeldPost(uint64_t sourceCameraId, uint64_t cameraId, const Core::Rendering::PostProcessSettings& post) const
     {
-        return m_bHasPostSource && (resolvedSourceId == m_PostSourceCameraId || resolvedSourceId == m_PostMainCameraId)
-            && m_AppliedPost.bValid && post == m_AppliedPost;
+        const uint64_t resolvedSourceId = ResolveSourceCameraId(sourceCameraId, cameraId);
+        const bool bSameSource = resolvedSourceId == m_PostSourceCameraId
+            || (m_PostSourceCameraId == 0 && sourceCameraId == 0 && m_PostMainCameraId != 0 && cameraId == m_PostMainCameraId);
+        return m_bHasPostSource && bSameSource && m_AppliedPost.bValid && post == m_AppliedPost;
     }
 
     void CameraDirector::RestoreHeldInputPost(CameraProxy& camera) const
     {
-        if (IsHeldPost(ResolveSourceCameraId(camera), camera.PostProcess))
+        if (IsHeldPost(camera.SourceCameraId, camera.CameraId, camera.PostProcess))
         {
             camera.PostProcess = m_InputPost;
         }
     }
 
-    bool CameraDirector::CaptureInputPost(uint64_t resolvedSourceId, const Core::Rendering::PostProcessSettings& post)
+    bool CameraDirector::CaptureInputPost(uint64_t sourceCameraId, uint64_t cameraId, const Core::Rendering::PostProcessSettings& post)
     {
-        if (IsHeldPost(resolvedSourceId, post))
+        if (IsHeldPost(sourceCameraId, cameraId, post))
         {
             return true;
         }
         m_InputPost = post;
-        m_PostSourceCameraId = resolvedSourceId;
-        m_PostMainCameraId = resolvedSourceId;
+        m_PostSourceCameraId = ResolveSourceCameraId(sourceCameraId, cameraId);
+        m_PostMainCameraId = 0;
         m_bHasPostSource = true;
         return false;
     }
 
     bool CameraDirector::WriteCamera(CameraProxy camera, Core::Rendering::RenderWorld& renderWorld)
     {
-        const bool bHeld = CaptureInputPost(ResolveSourceCameraId(camera), camera.PostProcess);
+        const bool bHeld = CaptureInputPost(camera.SourceCameraId, camera.CameraId, camera.PostProcess);
         camera.CutSerial = m_CutSerial;
         const auto* post = m_PostProcessLayers ? &m_PostProcessLayers->GetOutput() : nullptr;
         if (post && post->bValid)
@@ -123,7 +125,7 @@ namespace NorvesLib::Modules::Cinematic
             }
         }
         renderWorld.SetMainCamera(camera);
-        m_PostMainCameraId = ResolveSourceCameraId(renderWorld.GetRenderingCoordinator().GetMainCamera());
+        m_PostMainCameraId = renderWorld.GetRenderingCoordinator().GetMainCamera().CameraId;
         return bHeld;
     }
 
@@ -140,7 +142,8 @@ namespace NorvesLib::Modules::Cinematic
             return;
         }
 
-        const bool bHeld = CaptureInputPost(current.SourceCameraId, current.PostProcess);
+        // 主カメラの SourceCameraId は解決済みなので、0 でも登録 ID で補わない。
+        const bool bHeld = CaptureInputPost(current.SourceCameraId, 0, current.PostProcess);
         const auto& post = m_PostProcessLayers->GetOutput();
         if (post.bValid)
         {
@@ -164,7 +167,7 @@ namespace NorvesLib::Modules::Cinematic
         camera.CameraId = 0;
         camera.PostProcess = post.bValid ? post : m_InputPost;
         renderWorld.SetMainCamera(camera);
-        m_PostMainCameraId = ResolveSourceCameraId(renderWorld.GetRenderingCoordinator().GetMainCamera());
+        m_PostMainCameraId = renderWorld.GetRenderingCoordinator().GetMainCamera().CameraId;
     }
 
     void CameraDirector::BeginFrame([[maybe_unused]] Core::Rendering::RenderWorld& renderWorld)
