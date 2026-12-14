@@ -34,6 +34,10 @@ namespace NorvesLib::Modules::Audio::Private
     // 呼び手の PauseVoice による個別停止は、全体停止を解除しても保持する。
     AudioResult SetAudioServiceSuspended(IAudioService& service, bool bSuspended);
 
+    // 成否を問わずバックエンドの作り直しを試した回数を返す。
+    // モジュールはこの数の変化を見てミキサーの状態を戻し、SoundSystem に知らせる。
+    [[nodiscard]] uint64_t GetAudioServiceBackendResetCount(const IAudioService& service);
+
     class AudioServiceTestAccess
     {
     public:

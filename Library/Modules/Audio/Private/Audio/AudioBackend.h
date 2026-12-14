@@ -165,6 +165,14 @@ namespace NorvesLib::Modules::Audio::Private
                                          VoiceHandle handle,
                                          uint64_t shutdownEpoch,
                                          AudioBackendEventKind kind) noexcept = 0;
+
+        /**
+         * @brief 出力装置の喪失や既定の装置の変更を知らせる。shutdownEpoch は Initialize で受け取った値。
+         * XAudio2 の処理スレッドや MMDevice の通知スレッドから呼ばれるため、
+         * 実装はロックもメモリ確保もせず、atomic の印を立てるだけにする。
+         * QuiesceCallbacks または Shutdown が戻った後は呼ばれない。
+         */
+        virtual void OnBackendDeviceLost(uint64_t shutdownEpoch) noexcept = 0;
     };
 
     /**
@@ -200,6 +208,8 @@ namespace NorvesLib::Modules::Audio::Private
     {
     public:
         virtual ~IAudioBackend() = default;
+        /// 初期化に失敗しても、次の装置変更で再試行できるように通知の登録を残してよい。
+        /// 残した登録は Shutdown で外す。
         virtual AudioResult Initialize(IAudioBackendEventSink& eventSink, uint64_t shutdownEpoch) = 0;
         /** @brief 指定のバスへ送る。未作成なら Master へ、Master も未作成なら出力へ直接送る。 */
         virtual AudioResult CreateVoice(VoiceHandle handle,

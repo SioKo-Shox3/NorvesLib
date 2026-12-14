@@ -16416,3 +16416,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面とログの変化は無い（前の反復のとおり）。
 - Next: 前の反復と同じ。頒布先が決まって人がストアの SDK を入れたら、`IStoreService` の背後にバックエンドを 1 つ足し、`RunStorePreflight` に再起動の要求と初期化の結果をつなぐ。
 - Notes: 別のディレクトリから `NorvesStoreDomain` へ `target_link_libraries` すると、CMake が付ける目印（`::@(...)`・`::@`）も違反として並ぶ。別のディレクトリからのリンクそのものを止めたいので、そのままにした。
+- U1 通知の口と、サービスの作り直し・音なしでの継続: 着地(直し 0 回)
