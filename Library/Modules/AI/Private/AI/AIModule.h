@@ -1,7 +1,10 @@
-﻿#pragma once
+﻿// AI モジュールが所有する各サービスと部品の登録先を定義する。
+#pragma once
 
 #include "AI/IAIModule.h"
 #include "AI/Archetype/SteeringArchetype.h"
+#include "AI/Behavior/AnimalArchetype.h"
+#include "AI/Behavior/BrainSystem.h"
 #include "AI/Flight/EngineNavTerrainSource.h"
 #include "AI/Flight/SceneQueryFlightProbe.h"
 #include "AI/Motor/LocomotionProfileCache.h"
@@ -12,6 +15,7 @@
 #include "AI/Scent/ScentTrailDisplay.h"
 #include "AI/Steering/SteeringSystem.h"
 #include "Container/Span.h"
+#include "Container/VariableArray.h"
 #include "Debug/DebugConfig.h"
 #include "Module/IRenderModule.h"
 #include "Rendering/ScentTrailPass.h"
@@ -23,11 +27,13 @@
 
 namespace NorvesLib::Modules::AI
 {
+    class AnimalBrainComponent;
     class SteeringAgentComponent;
 
     class AIModule final : public IAIModule, public Core::Module::IRenderModule
     {
     public:
+        AIModule();
         Core::Identity GetModuleId() const override;
         const char* GetName() const override;
 
@@ -46,6 +52,8 @@ namespace NorvesLib::Modules::AI
         const INavigationService& GetNavigation() const override { return m_Navigation; }
         IPerceptionService& GetPerception() override { return m_Perception; }
         const IPerceptionService& GetPerception() const override { return m_Perception; }
+        BehaviorFactoryRegistry& GetBehaviorFactories() override { return m_BehaviorFactories; }
+        uint32_t ReloadAnimalArchetypes() override;
         uint32_t LogVisibleWithoutCollision(float minBoundingRadiusMeters) override;
         void SetFlightTerrainSource(const INavTerrainSource* source) override;
         const INavTerrainSource& GetFlightTerrainSource() const override;
@@ -71,6 +79,9 @@ namespace NorvesLib::Modules::AI
         void UnregisterObstacle(NavObstacleComponent& obstacle);
         void RegisterAgent(SteeringAgentComponent& agent);
         void UnregisterAgent(SteeringAgentComponent& agent);
+        void RegisterBrain(AnimalBrainComponent& brain);
+        void UnregisterBrain(AnimalBrainComponent& brain);
+        bool ReloadBrain(AnimalBrainComponent& brain);
         void RegisterPerceiver(PerceiverComponent& perceiver);
         void UnregisterPerceiver(PerceiverComponent& perceiver);
         void RegisterEmitter(StimulusEmitterComponent& emitter);
@@ -106,6 +117,10 @@ namespace NorvesLib::Modules::AI
         Flight::SceneQueryFlightProbe m_FlightProbe;
         SteeringSystem m_Steering{m_Archetypes};
         Perception::PerceptionService m_Perception{m_Archetypes};
+        BehaviorFactoryRegistry m_BehaviorFactories;
+        AnimalArchetypeCache m_AnimalArchetypes;
+        BrainSystem m_Brains{m_AnimalArchetypes, m_BehaviorFactories};
+        Core::Container::VariableArray<AnimalBrainComponent*> m_BrainComponents;
         bool m_bInitialized = false;
 #if NORVES_ENABLE_DEBUG_OUTPUT
         // 経路探索の可視化の印は Debug::VisFlag::Nav が正本（DebugDrawQueue が持つ）

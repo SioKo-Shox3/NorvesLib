@@ -1,0 +1,64 @@
+﻿// 動物の行動設定と対象を保持し、判断の結果をゲームに公開する。
+#pragma once
+
+#include "AI/Behavior/AnimalExpressionState.h"
+#include "AI/Behavior/Blackboard.h"
+#include "Component/Component.h"
+#include "Container/PointerTypes.h"
+#include "Container/String.h"
+
+namespace NorvesLib::Modules::AI
+{
+    struct AnimalBrainState;
+
+    /// GameThread 専用。個体の状態を所有し、固定ステップでの判断は AI モジュールに任せる。
+    class AnimalBrainComponent : public Core::Component::Component
+    {
+        REFLECTION_CLASS(AnimalBrainComponent, Core::Component::Component)
+
+    public:
+        AnimalBrainComponent();
+        ~AnimalBrainComponent() override;
+        AnimalBrainComponent(const AnimalBrainComponent&) = delete;
+        AnimalBrainComponent& operator=(const AnimalBrainComponent&) = delete;
+
+        /// AI/Archetypes/<名前>.json の名前。空にすると行動を終了する。
+        PROPERTY(Core::Container::String, ArchetypeName)
+
+    public:
+        void Initialize() override;
+        void EndPlay() override;
+        void Finalize() override;
+        void OnPropertyApplied(const Core::ClassProperty& property) override;
+
+        /// GameThread 専用。登録前から対象を割り当てられる。名前が不正な場合と新規の枠がない場合は false。
+        bool SetTarget(Core::Identity slot, Core::EntityHandle entity);
+        /// GameThread 専用。対象を外し、そのスロットの知覚と移動の記録を黒板から消す。
+        void ClearTarget(Core::Identity slot);
+        /// GameThread 専用。好感の基準値と現在値を 0〜1 に収めて設定し、次の読み込みにも使う。
+        void SetAffinityBaseline(const AffinityValues& values);
+
+        /// GameThread 専用。現在の好感を返す。
+        AffinityValues GetAffinity() const;
+        /// GameThread 専用。直近の表情と姿勢を参照する。
+        const AnimalExpressionState& GetExpression() const;
+        /// GameThread 専用。現在の状態名を返す。行動の開始前は空文字列。
+        Core::Container::String GetCurrentStateName() const;
+        /// GameThread 専用。行動の判断に使う黒板を参照する。
+        const Blackboard& GetBlackboard() const;
+        /// GameThread 専用。アーキタイプを読み込み、行動を構築できたかを返す。
+        bool IsArchetypeLoaded() const;
+        /// GameThread 専用。AI モジュールに登録されているかを返す。
+        bool IsRegisteredToModule() const;
+        /// GameThread 専用。登録中の個体を初期状態から作り直す。未登録、名前が空、読み込み失敗の場合は false。
+        bool ReloadArchetype();
+
+    private:
+        friend class AIModule;
+        AnimalBrainState& GetState() { return *m_State; }
+        bool SyncArchetypeName();
+        void Unregister();
+
+        Core::Container::TUniquePtr<AnimalBrainState> m_State;
+    };
+} // namespace NorvesLib::Modules::AI

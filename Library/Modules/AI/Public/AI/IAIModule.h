@@ -1,5 +1,7 @@
-﻿#pragma once
+﻿// ゲームから AI モジュールの各サービスを利用するための公開機能を定義する。
+#pragma once
 
+#include "AI/Behavior/BehaviorFactoryRegistry.h"
 #include "AI/Navigation/INavigationService.h"
 #include "AI/Navigation/NavObstacleSettings.h"
 #include "AI/Perception/IPerceptionService.h"
@@ -13,7 +15,7 @@
 
 namespace NorvesLib::Modules::AI
 {
-    /// ナビゲーション・操舵・知覚の処理の寿命を管理する AI モジュール。
+    /// 行動・ナビゲーション・操舵・知覚の処理の寿命を管理する AI モジュール。
     class IAIModule : public Core::Module::IModule
     {
     public:
@@ -26,6 +28,13 @@ namespace NorvesLib::Modules::AI
         /// モジュールが所有する知覚の処理を GameThread で借りる。
         virtual IPerceptionService& GetPerception() = 0;
         virtual const IPerceptionService& GetPerception() const = 0;
+
+        /// GameThread 専用。ゲーム独自の行動はアーキタイプの読み込み前に名前で登録する。
+        virtual BehaviorFactoryRegistry& GetBehaviorFactories() = 0;
+
+        /// アーキタイプと行動の JSON をすべて読み直し、現在の状態名を引き継いで行動を作り直す。
+        /// 失敗したファイル数を返す。未初期化または所有スレッド以外からの呼び出しでは何もせず 0 を返す。
+        virtual uint32_t ReloadAnimalArchetypes() = 0;
 
         /// 描画されても衝突形状がなく視線を遮らない Entity をワールドから列挙し、ログに出して件数を返す。
         /// 草や岩など、Entity を持たないインスタンス描画は対象外。GameThread 専用で、Release では何もせず 0 を返す。

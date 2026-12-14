@@ -1,5 +1,8 @@
-﻿#include "AI/AIModule.h"
+﻿// AI の各サービスを初期化し、固定ステップで行動の判断、操舵、知覚を順に実行する。
+#include "AI/AIModule.h"
 
+#include "AI/Behavior/AnimalBrainComponent.h"
+#include "AI/Behavior/BuiltinBehaviors.h"
 #include "AI/Flight/FlightPerchComponent.h"
 #include "AI/Navigation/NavObstacleComponent.h"
 #include "AI/Perception/PerceiverComponent.h"
@@ -23,6 +26,7 @@
 #include "Rendering/RenderingCoordinator.h"
 #endif
 
+#include <algorithm>
 #include <utility>
 
 namespace NorvesLib::Modules::AI
@@ -51,6 +55,11 @@ namespace NorvesLib::Modules::AI
         }
 #endif
     } // namespace
+
+    AIModule::AIModule()
+    {
+        RegisterBuiltinBehaviors(m_BehaviorFactories);
+    }
 
     Core::Identity AIModule::GetModuleId() const
     {
@@ -105,6 +114,7 @@ namespace NorvesLib::Modules::AI
         Core::ClassRegistry::Get().RegisterClass(SteeringAgentComponent::StaticClass());
         Core::ClassRegistry::Get().RegisterClass(FlightPerchComponent::StaticClass());
         Core::ClassRegistry::Get().RegisterClass(NavObstacleComponent::StaticClass());
+        Core::ClassRegistry::Get().RegisterClass(AnimalBrainComponent::StaticClass());
         Core::ClassRegistry::Get().RegisterClass(PerceiverComponent::StaticClass());
         Core::ClassRegistry::Get().RegisterClass(StimulusEmitterComponent::StaticClass());
     }
@@ -191,6 +201,43 @@ namespace NorvesLib::Modules::AI
         {
             m_Steering.UnregisterAgent(agent, m_Navigation);
         }
+    }
+
+    void AIModule::RegisterBrain(AnimalBrainComponent& brain)
+    {
+        if (!IsOwnerThread() || brain.IsRegisteredToModule())
+        {
+            return;
+        }
+        if (auto* owner = brain.GetOwner())
+        {
+            m_Brains.Register(brain.GetState(), *owner);
+            m_BrainComponents.push_back(&brain);
+        }
+    }
+
+    void AIModule::UnregisterBrain(AnimalBrainComponent& brain)
+    {
+        if (!IsOwnerThread() || !brain.IsRegisteredToModule())
+        {
+            return;
+        }
+        const auto it = std::find(m_BrainComponents.rbegin(), m_BrainComponents.rend(), &brain);
+        if (it != m_BrainComponents.rend())
+        {
+            m_BrainComponents.erase(it.base() - 1);
+            m_Brains.Unregister(brain.GetState());
+        }
+    }
+
+    bool AIModule::ReloadBrain(AnimalBrainComponent& brain)
+    {
+        return IsOwnerThread() && brain.IsRegisteredToModule() && m_Brains.Reload(brain.GetState());
+    }
+
+    uint32_t AIModule::ReloadAnimalArchetypes()
+    {
+        return IsOwnerThread() && m_bInitialized ? m_Brains.ReloadAll() : 0;
     }
 
     void AIModule::RegisterPerceiver(PerceiverComponent& perceiver)
@@ -305,6 +352,18 @@ namespace NorvesLib::Modules::AI
     {
         if (IsOwnerThread() && m_bInitialized)
         {
+            // プロパティへの直接代入も、判断の前に反映する。
+            for (auto* brain : m_BrainComponents)
+            {
+                if (brain->SyncArchetypeName() && brain->IsRegisteredToModule())
+                {
+                    m_Brains.Reload(brain->GetState());
+                }
+            }
+            // 前の固定ステップの知覚の記憶は次の知覚更新まで有効なので、判断で先に読む。
+            // ここで出した要求を同じ固定ステップの操舵で使う。
+            m_Brains.Step(dt, m_Engine->GetWorld(), m_Perception);
+
             m_NavTilePayloads.SetAssetSystem(m_Engine->GetTerrainSystem().GetAssetSystem());
             m_Obstacles.Step(dt, m_Navigation, m_Engine->GetWorld(), m_ObstacleSettings);
             const auto stepAgents = m_Steering.BeginStep(m_Navigation, m_Engine->GetWorld());
@@ -471,6 +530,9 @@ namespace NorvesLib::Modules::AI
 #if NORVES_ENABLE_DEBUG_OUTPUT
             m_PerceptionSightLineHistory.Clear();
 #endif
+            m_Brains.Reset();
+            m_BrainComponents.clear();
+            m_AnimalArchetypes.Clear();
             m_Perception.Reset();
             m_Steering.Reset(m_Navigation, GetEngineWorld());
             m_FlightProbe.Bind(nullptr);
@@ -505,7 +567,7 @@ namespace NorvesLib::Modules::AI
             return;
         }
         if (m_bInitialized || m_bScentExtensionRegistered || m_Steering.GetAgentCount() != 0 || m_Obstacles.HasRegisteredObstacles() ||
-            m_Perception.GetPerceiverCount() != 0 || m_Perception.GetEmitterCount() != 0)
+            m_Perception.GetPerceiverCount() != 0 || m_Perception.GetEmitterCount() != 0 || m_Brains.GetCount() != 0)
         {
             Shutdown();
         }

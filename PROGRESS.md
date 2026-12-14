@@ -15904,3 +15904,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U9 動物のアーキタイプの JSON を読み、キャッシュする: 着地(直し 0 回)
 - U19 脳の状態と系を置き、再読込で最高速度の倍率が重ならないようにする(捨てた U10 の切り直し): 着地(直し 0 回)
 - U20 四足とオオカミのアーキタイプ・追従の行動の JSON を置く(捨てた U13 の切り直し): 着地(直し 0 回)
+- U11 AnimalBrainComponent を作り、AIModule に結線する: 着地(直し 0 回)
