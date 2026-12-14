@@ -558,7 +558,8 @@ namespace
     }
 
     // 復帰までの 60 フレームは仮値。目標を消費してから通知し、同じ出来事を二重に送らない。
-    bool ConsumeSimulatedWindowEvent(uint64_t frame, uint64_t& target, const char* kind, uint64_t* recovery = nullptr)
+    bool ConsumeSimulatedWindowEvent(uint64_t frame, uint64_t& target, const char* kind,
+        uint64_t* recovery = nullptr, bool bLogEvent = true)
     {
         if (target == 0 || frame < target)
         {
@@ -570,7 +571,10 @@ namespace
             *recovery = target + recoveryDelay;
         }
         target = 0;
-        LOG_INFO("WINDOW_EVENT kind=%s source=simulated frame=%llu", kind, static_cast<unsigned long long>(frame));
+        if (bLogEvent)
+        {
+            LOG_INFO("WINDOW_EVENT kind=%s source=simulated frame=%llu", kind, static_cast<unsigned long long>(frame));
+        }
         return true;
     }
 
@@ -3034,31 +3038,32 @@ namespace NorvesLib::Core::Engine
         }
     }
 
-    void ApplicationProcessor::HandleCloseRequest(Engine* sourceEngine, int64_t requestedAtNanoseconds)
+    ApplicationProcessor::ECloseRequestOutcome ApplicationProcessor::HandleCloseRequest(
+        Engine* sourceEngine, int64_t requestedAtNanoseconds)
     {
         if (m_bCloseDeferred && (m_CloseRequestForceExitNanoseconds == 0 ||
             requestedAtNanoseconds - m_CloseDeferredAtNanoseconds <= m_CloseRequestForceExitNanoseconds))
         {
-            LOG_INFO("WINDOW_CLOSE_REQUEST response=forced 再要求を受けたため終了します");
             sourceEngine->RequestExit(0);
-            return;
+            return ECloseRequestOutcome::Forced;
         }
         m_bCloseDeferred = false;
         const auto serial = m_InputFocusConnectionSerial;
         const auto handler = sourceEngine->GetApplicationHandlerShared();
         const auto response = handler ? handler->OnCloseRequested() : Application::ECloseRequestResponse::AllowExit;
-        if (GEngine != sourceEngine) return;
+        if (GEngine != sourceEngine) return ECloseRequestOutcome::Ignored;
         if (response == Application::ECloseRequestResponse::AllowExit)
         {
-            LOG_INFO("WINDOW_CLOSE_REQUEST response=allow 終了要求を受理しました");
             sourceEngine->RequestExit(0);
+            return ECloseRequestOutcome::Allowed;
         }
         else if (serial == m_InputFocusConnectionSerial)
         {
             m_CloseDeferredAtNanoseconds = requestedAtNanoseconds;
             m_bCloseDeferred = true;
-            LOG_INFO("WINDOW_CLOSE_REQUEST response=defer ゲームが終了を保留しました");
+            return ECloseRequestOutcome::Deferred;
         }
+        return ECloseRequestOutcome::Ignored;
     }
 
     bool ApplicationProcessor::ProcessPlatformMessages()
@@ -3130,21 +3135,43 @@ namespace NorvesLib::Core::Engine
         }
         DispatchMinimizedEvents();
         if (GEngine != sourceEngine) return false;
+
+        uint32_t forced = 0;
+        uint32_t allowed = 0;
+        uint32_t deferred = 0;
+        uint32_t ignored = 0;
+        [[maybe_unused]] bool simulated = false;
+        const auto countOutcome = [&](ECloseRequestOutcome outcome) {
+            switch (outcome)
+            {
+            case ECloseRequestOutcome::Forced:   ++forced; break;
+            case ECloseRequestOutcome::Allowed:  ++allowed; break;
+            case ECloseRequestOutcome::Deferred: ++deferred; break;
+            case ECloseRequestOutcome::Ignored:  ++ignored; break;
+            }
+        };
+
         for (uint32_t i = 0; i < closeRequestCount; ++i)
         {
             if (GEngine != sourceEngine) return false;
             if (sourceEngine->IsExitRequested() || sourceSerial != m_InputFocusConnectionSerial) break;
-            HandleCloseRequest(sourceEngine, closeRequestedAt);
+            countOutcome(HandleCloseRequest(sourceEngine, closeRequestedAt));
         }
         if (GEngine != sourceEngine) return false;
 #if NORVES_BUILD_DEVELOPMENT
         if (!sourceEngine->IsExitRequested() && sourceSerial == m_InputFocusConnectionSerial &&
-            ConsumeSimulatedWindowEvent(frame, m_SimulateCloseRequestFrame, "close_request"))
+            ConsumeSimulatedWindowEvent(frame, m_SimulateCloseRequestFrame, "close_request", nullptr, false))
         {
-            HandleCloseRequest(sourceEngine, closeRequestedAt);
+            simulated = true;
+            countOutcome(HandleCloseRequest(sourceEngine, closeRequestedAt));
             if (GEngine != sourceEngine) return false;
         }
 #endif
+        if (forced || allowed || deferred || ignored)
+        {
+            LOG_INFO("WINDOW_CLOSE_REQUEST forced=%u allowed=%u deferred=%u ignored=%u simulated=%u このフレームの閉じる要求を配り終えました",
+                forced, allowed, deferred, ignored, static_cast<unsigned>(simulated));
+        }
         return !GEngine->IsExitRequested();
     }
 

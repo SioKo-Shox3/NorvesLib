@@ -13239,3 +13239,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、Alt+Tab・最小化でゲームの時間と音が止まり、戻ると動き出す。× ボタンではすぐ終わる（Game の handler は既定の AllowExit）。
 - Next: ランナーの評価者の反証（IWindow・IApplication・IApplicationHandler の Public API）。統合ブランチの取り込み直しはタスクボードに任せる（`ApplicationProcessor.cpp`・`IApplicationHandler.h`・`AudioDomain.cpp`・`PROGRESS.md` に加えて `GameApplicationHandler.cpp` の 2 行も衝突する。後者は統合ブランチ側の書き直しを採ればよい）。
 - Notes: 既知の限界は前の節のとおり（閉じる要求の時刻はフレームごとに 1 回測った値でまとめて扱い、要求ごとの受信の間隔は測らず保証もしない）。上限 0 以下のときは、保留中の次の要求で時間に関わらず確認を待たずに終える。
+- U13 閉じる要求の配送からログを外し、配り終えた後に応答ごとの回数を 1 行だけ出す: 着地(直し 0 回)

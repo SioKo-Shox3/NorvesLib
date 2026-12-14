@@ -104,7 +104,15 @@ namespace NorvesLib::Core::Engine
         void DispatchInputFocusEvents();
         void OnWindowMinimizedChanged(bool minimized) noexcept;
         void DispatchMinimizedEvents();
-        void HandleCloseRequest(Engine* sourceEngine, int64_t requestedAtNanoseconds);
+
+        enum class ECloseRequestOutcome : uint8_t
+        {
+            Forced,
+            Allowed,
+            Deferred,
+            Ignored
+        };
+        ECloseRequestOutcome HandleCloseRequest(Engine* sourceEngine, int64_t requestedAtNanoseconds);
         bool SynchronizeInputCursorMode();
 
         /**
