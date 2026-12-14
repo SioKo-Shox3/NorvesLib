@@ -16174,3 +16174,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U11 スキップの経路で Run の event と音を経路の順に配送し、後の branch が set の結果を読めるようにする: 着地(直し 0 回)
 - U2 環境の新しいチャンネルの JSON の読み書き・既定の段の補間と、lint の連続の変化の警告・state.set の検査: 着地(直し 0 回)
 - U3 編集モデルに環境の新しいチャンネルを足し、env のキーの既定の補間を段にする: 着地(直し 0 回)
+- U5 Game のアクターごとのアニメーションの適用器（Animator を止めて外から姿勢を渡し、返すときに戻す）: 着地(直し 0 回)
