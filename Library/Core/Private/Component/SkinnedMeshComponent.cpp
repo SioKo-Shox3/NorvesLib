@@ -1068,63 +1068,55 @@ namespace NorvesLib::Core::Component
 
     bool SkinnedMeshComponent::TryGetJointWorldTransform(uint32_t index, Math::Transform& outTransform) const
     {
-        const Entity* owner = GetOwner();
-        Math::Matrix4x4 model;
-        if (!owner || !TryGetJointModelMatrix(index, model))
+        Math::Matrix4x4 world;
+        if (!TryGetJointWorldMatrix(index, world))
         {
             return false;
         }
 
-        // モデル行列の各行から拡縮を除くと回転行列の転置が残る。四元数の共役で関節の向きに戻す。
-        const auto rowLength = [&model](size_t row)
+        // 所有者の非一様な拡縮は関節の向きによって各軸に異なる割合でかかる。
+        // 合成後の各行の長さを拡縮とし、長さで割った行を回転の基底とする。
+        Container::FixedArray<float, 3> rowLengths;
+        auto basis = Math::Matrix4x4::Identity;
+        for (size_t row = 0; row < 3; ++row)
         {
-            const double x = model.m[row][0], y = model.m[row][1], z = model.m[row][2];
-            return static_cast<float>(std::sqrt(x * x + y * y + z * z));
-        };
-        const auto validScale = [](const Math::Vector3& scale)
-        {
-            return std::isfinite(scale.x) && scale.x > Math::Constants::EPSILON &&
-                   std::isfinite(scale.y) && scale.y > Math::Constants::EPSILON &&
-                   std::isfinite(scale.z) && scale.z > Math::Constants::EPSILON;
-        };
-        const Math::Vector3 jointScale(rowLength(0), rowLength(1), rowLength(2));
-        if (!validScale(jointScale))
-        {
-            return false;
-        }
-        const auto rotation = Math::MatrixUtils::ExtractRotationRowVector(model, jointScale);
-        if (std::fabs(Math::MatrixUtils::Determinant(rotation) - 1.0f) > 1e-4f)
-        {
-            return false;
-        }
-
-        const auto rotationLength = [](const Math::Quaternion& q)
-        {
-            return std::sqrt(double(q.x) * q.x + double(q.y) * q.y + double(q.z) * q.z + double(q.w) * q.w);
-        };
-        const auto tryNormalize = [&rotationLength](Math::Quaternion& q)
-        {
-            const double length = rotationLength(q);
-            if (!std::isfinite(length) || length == 0.0)
+            const double x = world.m[row][0], y = world.m[row][1], z = world.m[row][2];
+            const double length = std::sqrt(x * x + y * y + z * z);
+            rowLengths[row] = static_cast<float>(length);
+            if (!std::isfinite(rowLengths[row]) || rowLengths[row] <= Math::Constants::EPSILON)
             {
                 return false;
             }
-            q = {float(q.x / length), float(q.y / length), float(q.z / length), float(q.w / length)};
-            return true;
-        };
-        Math::Quaternion jointRotation =
-            Math::QuaternionUtils::Conjugate(Math::QuaternionUtils::FromRotationMatrix(rotation));
-        if (!tryNormalize(jointRotation))
+            for (size_t column = 0; column < 3; ++column)
+            {
+                basis.m[row][column] = static_cast<float>(world.m[row][column] / length);
+            }
+        }
+        const float determinant = Math::MatrixUtils::Determinant(basis);
+        if (!std::isfinite(determinant) || std::fabs(determinant - 1.0f) > 1e-4f)
         {
             return false;
         }
 
-        // 関節のモデル行列自体にせん断がある場合は、位置・回転・拡縮から元の行列を再構成できない。
-        const auto reconstructed =
-            Math::MatrixUtils::CreateWorldRowVector(model.GetTranslationRow(), jointRotation, jointScale);
+        // 行ベクトル用の基底は回転行列の転置なので、四元数の共役を取って関節の向きに戻す。
+        const auto q = Math::QuaternionUtils::Conjugate(Math::QuaternionUtils::FromRotationMatrix(basis));
+        const double rotationLength =
+            std::sqrt(double(q.x) * q.x + double(q.y) * q.y + double(q.z) * q.z + double(q.w) * q.w);
+        if (!std::isfinite(rotationLength) || rotationLength <= Math::Constants::EPSILON)
+        {
+            return false;
+        }
+        const Math::Quaternion rotation(
+            float(q.x / rotationLength), float(q.y / rotationLength),
+            float(q.z / rotationLength), float(q.w / rotationLength));
+        const Math::Vector3 scale(rowLengths[0], rowLengths[1], rowLengths[2]);
+        const Math::Vector3 position = world.GetTranslationRow();
+
+        // 行列式だけでは判別できないせん断も、ワールド行列の全要素を再構成して検出する。
+        const auto reconstructed = Math::MatrixUtils::CreateWorldRowVector(position, rotation, scale);
         for (size_t i = 0; i < 16; ++i)
         {
-            const float value = model.values[i];
+            const float value = world.values[i];
             const float error = std::fabs(reconstructed.values[i] - value);
             if (!std::isfinite(error) || error > 1e-5f * std::fmax(1.0f, std::fabs(value)))
             {
@@ -1132,28 +1124,7 @@ namespace NorvesLib::Core::Component
             }
         }
 
-        // 所有者の非一様な拡縮と関節の回転でワールド行列にせん断が生じることがある。
-        // 位置はその行列から取り、回転と拡縮は Entity の親子と同じ規則で合成する。
-        const Math::Transform ownerWorld = owner->GetWorldTransform();
-        const double ownerRotationLength = rotationLength(ownerWorld.rotation);
-        if (!validScale(ownerWorld.scale) || !std::isfinite(ownerRotationLength) || ownerRotationLength == 0.0)
-        {
-            return false;
-        }
-        Math::Matrix4x4 world;
-        if (!TryGetJointWorldMatrix(index, world))
-        {
-            return false;
-        }
-        Math::Quaternion worldRotation = ownerWorld.rotation * jointRotation;
-        const Math::Vector3 worldScale(ownerWorld.scale.x * jointScale.x, ownerWorld.scale.y * jointScale.y,
-                                       ownerWorld.scale.z * jointScale.z);
-        if (!tryNormalize(worldRotation) || !std::isfinite(worldScale.x) ||
-            !std::isfinite(worldScale.y) || !std::isfinite(worldScale.z))
-        {
-            return false;
-        }
-        outTransform = Math::Transform(world.GetTranslationRow(), worldRotation, worldScale);
+        outTransform = Math::Transform(position, rotation, scale);
         return true;
     }
 
