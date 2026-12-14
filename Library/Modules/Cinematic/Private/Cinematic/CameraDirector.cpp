@@ -90,6 +90,10 @@ namespace NorvesLib::Modules::Cinematic
         if (IsHeldPost(camera.SourceCameraId, camera.CameraId, camera.PostProcess))
         {
             camera.PostProcess = m_InputPost;
+            if (m_PostSourceCameraId == 0)
+            {
+                camera.CameraId = 0;
+            }
         }
     }
 
@@ -202,7 +206,7 @@ namespace NorvesLib::Modules::Cinematic
             return;
         }
         ConsumeInputCutSerial(proxy.CutSerial);
-        CameraProxy camera = proxy;
+        CameraProxy camera = m_GameCamera;
         camera.SequenceFrame = m_SequenceFrame;
 #if NORVES_BUILD_DEVELOPMENT
         CheckExternalWrite(renderWorld, "before_immediate");

@@ -116,6 +116,8 @@ namespace NorvesLib::Modules::Cinematic
         /// CameraId が主カメラの登録 ID と一致する再提出も同じ入力元とみなす。
         bool IsHeldPost(uint64_t sourceCameraId, uint64_t cameraId, const Core::Rendering::PostProcessSettings& post) const;
         /// 受け取ったカメラの PostProcess が据え置きなら、控えた入力に戻す。
+        /// そのとき、控えた入力元の ID が 0 なら、主カメラの登録 ID を入力元として
+        /// 控え直さないように CameraId も 0 に戻す。
         /// SubmitGameCamera・PushShot・UpdateShot はカメラを保存する前に必ずこの関数を呼ぶ。
         void RestoreHeldInputPost(Core::Rendering::CameraProxy& camera) const;
         /// 据え置きなら true を返す。それ以外は 2 つの ID から入力元を決め、
