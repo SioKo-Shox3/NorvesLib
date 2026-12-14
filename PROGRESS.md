@@ -15771,3 +15771,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: Debug で `--imgui` 付きで Rendering3DTest に入り、調整値の画面の「太陽」の仰角を Ctrl+クリックで 100 と入力すると 89 に丸まり、ログに「sun.altitude の値 100 を範囲内の 89 に丸めました」が出る。`sun.tuning.json` を書き換えて「再読込」を押した直後に元へ戻すと、0.5 秒以内に元の値へ戻る。
 - Notes: 色の欄は HDR の入力欄にしていない。`Color` の範囲は常に 0〜1 で ImGui のドラッグの範囲と同じであり、同梱の ImGui 1.92.8 は `ClampOnInput` の印が無ければ Ctrl+クリックの数値入力を丸めないので、範囲の外の数値入力は登録簿の丸めの関数に届く。
 - Notes: 数値を入力している途中でも、打った文字の時点で範囲の外になれば警告が出る（打鍵ごとに値が反映されるため）。
+- U9 「空の太陽」画面のスライダーを登録簿の丸めに通し、色の欄を RGB の数値入力だけにする: 着地(直し 0 回)

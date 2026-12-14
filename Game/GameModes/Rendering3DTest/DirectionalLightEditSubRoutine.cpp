@@ -1,6 +1,7 @@
 ﻿// 太陽と露出の調整値をシーンと同期する。ImGui を使うときだけ編集ビューを登録する。
 
 #include "DirectionalLightEditSubRoutine.h"
+#include "Core/Public/Debug/TuningRegistry.h"
 #include "Core/Public/Engine/Engine.h"
 #include "Core/Public/Rendering/SkyAtmosphere.h"
 
@@ -10,6 +11,25 @@
 
 namespace Game::GameModes
 {
+    namespace
+    {
+        using NorvesLib::Core::Rendering::SkySunMinAltitudeDegrees;
+        // 仰角の上限は LightController のピッチの制限（±89 度）に合わせる。
+        constexpr float kMaxAltitudeDegrees = 89.0f;
+        constexpr float kMinAzimuthDegrees = -180.0f;
+        constexpr float kMaxAzimuthDegrees = 180.0f;
+        constexpr float kMinExposureEV100 = 6.0f;
+        constexpr float kMaxExposureEV100 = 17.0f;
+
+#if defined(NORVES_ENABLE_IMGUI)
+        float ClampSliderInput(const NorvesLib::Debug::TuningGroup* group, const char* name, float value)
+        {
+            const auto* item = group ? group->FindItem(name) : nullptr;
+            return item ? static_cast<float>(group->ClampInput(*item, value)) : value;
+        }
+#endif
+    } // 無名名前空間
+
 #if defined(NORVES_ENABLE_IMGUI)
     void DirectionalLightEditView::OnImGui()
     {
@@ -35,8 +55,18 @@ namespace Game::GameModes
             float azimuth = 0.0f;
             ConvertLightControllerAnglesToSkySun(m_pController->GetYaw(), m_pController->GetPitch(),
                                                  altitude, azimuth);
-            const bool bAltitudeChanged = ImGui::SliderFloat("仰角 (度)", &altitude, NorvesLib::Core::Rendering::SkySunMinAltitudeDegrees, 90.0f);
-            const bool bAzimuthChanged = ImGui::SliderFloat("方位 (度)", &azimuth, -180.0f, 180.0f);
+            const bool bAltitudeChanged = ImGui::SliderFloat("仰角 (度)", &altitude,
+                                                            SkySunMinAltitudeDegrees, kMaxAltitudeDegrees);
+            const bool bAzimuthChanged = ImGui::SliderFloat("方位 (度)", &azimuth,
+                                                           kMinAzimuthDegrees, kMaxAzimuthDegrees);
+            if (bAltitudeChanged)
+            {
+                altitude = ClampSliderInput(m_pSunGroup, "altitude", altitude);
+            }
+            if (bAzimuthChanged)
+            {
+                azimuth = ClampSliderInput(m_pSunGroup, "azimuth", azimuth);
+            }
             if (bAltitudeChanged || bAzimuthChanged)
             {
                 float yaw = 0.0f;
@@ -82,7 +112,11 @@ namespace Game::GameModes
         }
         if (m_pExposureEV100 != nullptr)
         {
-            ImGui::SliderFloat("手動露出 EV100", m_pExposureEV100, 6.0f, 17.0f, "%.1f");
+            float ev100 = *m_pExposureEV100;
+            if (ImGui::SliderFloat("手動露出 EV100", &ev100, kMinExposureEV100, kMaxExposureEV100, "%.1f"))
+            {
+                *m_pExposureEV100 = ClampSliderInput(m_pExposureGroup, "ev100", ev100);
+            }
         }
 
         ImGui::End();
@@ -102,10 +136,10 @@ namespace Game::GameModes
             if (m_pSunGroup != nullptr)
             {
                 m_pSunGroup->SetLabel("太陽");
-                // 仰角の上限は LightController のピッチの制限（±89 度）に合わせる。
                 m_pSunGroup->Float("altitude", &m_SunTuning.AltitudeDegrees,
-                                   NorvesLib::Core::Rendering::SkySunMinAltitudeDegrees, 89.0f, "度", "仰角");
-                m_pSunGroup->Float("azimuth", &m_SunTuning.AzimuthDegrees, -180.0f, 180.0f, "度", "方位");
+                                   SkySunMinAltitudeDegrees, kMaxAltitudeDegrees, "度", "仰角");
+                m_pSunGroup->Float("azimuth", &m_SunTuning.AzimuthDegrees,
+                                   kMinAzimuthDegrees, kMaxAzimuthDegrees, "度", "方位");
                 if (m_pSunGroup->GetLastResult().empty())
                 {
                     // ファイルがなければ、登録時の丸めで起動指定の仰角（最大 90 度）を変えない。
@@ -127,7 +161,8 @@ namespace Game::GameModes
                 if (m_pExposureEV100 != nullptr)
                 {
                     const float startupEV100 = *m_pExposureEV100;
-                    m_pExposureGroup->Float("ev100", m_pExposureEV100, 6.0f, 17.0f, "EV", "手動露出 EV100");
+                    m_pExposureGroup->Float("ev100", m_pExposureEV100, kMinExposureEV100, kMaxExposureEV100,
+                                            "EV", "手動露出 EV100");
                     // ファイルがないときは読み込み結果が空。登録時に範囲外の起動指定が丸められるので戻す。
                     if (m_pExposureGroup->GetLastResult().empty())
                     {
@@ -142,6 +177,7 @@ namespace Game::GameModes
         }
 
 #if defined(NORVES_ENABLE_IMGUI)
+        m_View.SetTuningGroups(m_pSunGroup, m_pExposureGroup);
         if (m_bShowView)
         {
             NorvesLib::Modules::Gui::RegisterImGuiView(&m_View);
@@ -179,6 +215,9 @@ namespace Game::GameModes
     void DirectionalLightEditSubRoutine::Leave(NorvesLib::Core::GameMode::GameModeContext& ctx)
     {
         auto& registry = ctx.EngineRef.GetTuningRegistry();
+#if defined(NORVES_ENABLE_IMGUI)
+        m_View.SetTuningGroups(nullptr, nullptr);
+#endif
         registry.UnregisterGroup(m_pExposureGroup);
         m_pExposureGroup = nullptr;
         registry.UnregisterGroup(m_pSunGroup);

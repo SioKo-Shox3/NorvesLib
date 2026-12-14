@@ -74,6 +74,8 @@ namespace NorvesLib::Debug
         size_t GetItemCount() const { return m_Items.size(); }
         // 項目の参照は次の項目登録またはグループの解除まで有効。
         const TuningItem& GetItem(size_t index) const { return m_Items[index]; }
+        // 名前で項目を探し、見つからなければ nullptr を返す。返したポインタの有効期間は GetItem の参照と同じ。
+        const TuningItem* FindItem(const String& name) const;
         const String& GetLastResult() const { return m_LastResult; }
 
         // 画面などからの入力を登録簿と同じ規則で丸め、範囲外の値をログに残す。
@@ -86,7 +88,6 @@ namespace NorvesLib::Debug
         friend class TuningRegistry;
         TuningGroup(TuningRegistry* pRegistry, const String& name, const String& directory);
 
-        const TuningItem* FindItem(const String& name) const;
         TuningGroup& Add(TuningItem item);
         void Apply(const TuningItem& item);
         bool ParseDocument(Core::Container::Span<const uint8_t> text, Core::JsonDocument& document);

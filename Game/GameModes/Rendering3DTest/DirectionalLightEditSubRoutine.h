@@ -53,6 +53,14 @@ namespace Game::GameModes
         {
         }
 
+        // 登録中だけ太陽と露出のグループを借りる。
+        void SetTuningGroups(const NorvesLib::Debug::TuningGroup* sunGroup,
+                             const NorvesLib::Debug::TuningGroup* exposureGroup)
+        {
+            m_pSunGroup = sunGroup;
+            m_pExposureGroup = exposureGroup;
+        }
+
         /**
          * @brief このフレームの ImGui UI を構築する(GameThread)
          */
@@ -81,6 +89,8 @@ namespace Game::GameModes
         bool* m_pLensEffects = nullptr;
         // 見た目の3D LUTの有無の置き場(借用・非所有)。Rendering3DTest の Tick がカメラの LUT へ写す。
         bool* m_pLookLut = nullptr;
+        const NorvesLib::Debug::TuningGroup* m_pSunGroup = nullptr;
+        const NorvesLib::Debug::TuningGroup* m_pExposureGroup = nullptr;
     };
 #endif
 
