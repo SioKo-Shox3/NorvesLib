@@ -8,6 +8,7 @@
 #include "Rendering/DebugDrawQueue.h"
 #include "ViewportSnapshot.h"
 #include "Rendering/FrameCaptureTypes.h"
+#include "Rendering/ShaderReloadReport.h"
 #include "Rendering/RTGIContract.h"
 #include "Rendering/MegaGeometry/MegaGeometryTypes.h"
 #include "Rendering/GrassFieldRenderData.h"
@@ -377,6 +378,9 @@ namespace NorvesLib::Core::Rendering
         /** @brief GameThread が非破壊 snapshot した capture request 値。 */
         FrameCaptureRequestSnapshot CaptureRequest;
 
+        /** @brief GameThread が結果を受け取るまで、同じ番号で送り直す要求。 */
+        ShaderReloadRequest ShaderReload;
+
         // ========================================
         // シーンデータ
         // ========================================
@@ -560,6 +564,7 @@ namespace NorvesLib::Core::Rendering
             SceneGeneration = 0;
             SendSerial = 0;
             CaptureRequest = FrameCaptureRequestSnapshot{};
+            ShaderReload = ShaderReloadRequest{};
             bHasMainCamera = false;
             bHasPreviousMainCamera = false;
             PreviousMainCamera = CameraProxy{};

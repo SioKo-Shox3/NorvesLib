@@ -4562,6 +4562,7 @@ namespace Game
             // デバッグの道具のキー（Debug の文脈の割り当て）を、どの文脈が上でも受け取る
             m_DebugToolInput.Register(*engine, &m_InputSettings.GetConfiguration().Current);
             m_DebugCameraOverride.SetPreservedToolInput(&m_DebugToolInput);
+            engine->GetRenderWorld().GetRenderingCoordinator().SetShaderFileWatchEnabled(true);
 #endif
             if (m_InputSettings.GetUserSettings())
             {
@@ -5384,6 +5385,7 @@ namespace Game
         const bool bPausePressed = m_DebugToolInput.ConsumePressed(ETool::Pause) && mapper.IsFocused();
         const bool bStepPressed = m_DebugToolInput.ConsumePressed(ETool::Step) && mapper.IsFocused();
         const bool bFreeCameraPressed = m_DebugToolInput.ConsumePressed(ETool::FreeCamera) && mapper.IsFocused();
+        const bool bReloadShadersPressed = m_DebugToolInput.ConsumePressed(ETool::ReloadShaders) && mapper.IsFocused();
 
         NorvesLib::Core::Engine::ApplicationProcessor& processor =
             NorvesLib::Core::Engine::ApplicationProcessor::GetInstance();
@@ -5399,6 +5401,11 @@ namespace Game
         if (bFreeCameraPressed)
         {
             m_DebugCameraOverride.Toggle();
+        }
+        if (bReloadShadersPressed)
+        {
+            engine->GetRenderWorld().GetRenderingCoordinator().RequestShaderReload();
+            LOG_INFO("すべてのシェーダーの再読み込みを要求しました");
         }
         m_DebugCameraOverride.Update(deltaTime);
     }

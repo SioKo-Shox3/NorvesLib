@@ -31,6 +31,12 @@ namespace Game::Debug
     private:
         void ResetCachedState();
         void RequestRenderGraphDump(double now);
+#if NORVES_BUILD_DEVELOPMENT
+        void DrawShaderReloadSection();
+
+        uint64_t m_ShaderReloadSerialAtRequest = 0;
+        bool m_bShaderReloadPending = false;
+#endif
 #if NORVES_ENABLE_STATS
         // 「デバッグ表示」の欄: 名前つきテクスチャを選んで全画面に重ねる（名前・形・範囲）
         void DrawDebugOverlaySection();
