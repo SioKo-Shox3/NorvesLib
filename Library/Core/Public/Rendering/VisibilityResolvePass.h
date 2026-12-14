@@ -284,6 +284,9 @@ namespace NorvesLib::Core::Rendering
         /** @brief 描画の記録の表（storage buffer）と、使っているバイト数 */
         RHI::BufferPtr RecordTable;
         uint64_t RecordTableBytes = 0;
+        /** @brief 描画の記録と同じ番号で引く拡張頂点のアドレス表と使用バイト数。表が無ければ全記録を拡張なしとして扱う */
+        RHI::BufferPtr ExtraVertexAddressTable;
+        uint64_t ExtraVertexAddressTableBytes = 0;
         /** @brief スキンの記録が指す生の ShadingParams の表。無ければ記録の表を代わりに束ねる */
         RHI::BufferPtr SkinnedVertexAnimParamsTable;
         uint64_t SkinnedVertexAnimParamsTableBytes = 0;
@@ -468,7 +471,7 @@ namespace NorvesLib::Core::Rendering
         RHI::ShaderPtr m_TileShader;
         RHI::PipelinePtr m_TilePipeline;
         RHI::SamplerPtr m_Sampler;
-        // 表を持たないフレームで束ねる、空の表（読まれない）
+        // 表を持たないフレームで束ねる、ゼロで埋めた表
         RHI::BufferPtr m_Placeholder;
         // フレームの環境定数を持たない文脈のための、書き換えない既定値（48 バイト）。
         RHI::BufferPtr m_DefaultEnvironmentUniform;

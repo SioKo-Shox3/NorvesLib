@@ -39,7 +39,7 @@ namespace NorvesLib::Core::Rendering
     namespace
     {
         constexpr uint32_t ParamsBytes = static_cast<uint32_t>(sizeof(VisibilityResolveGeometry::ResolveParams));
-        // 空の表（読まれない）の大きさ。MegaInstance（192 バイト）・InstanceData（224 バイト）より大きい
+        // ゼロで埋める代替の表の大きさ。MegaInstance（192 バイト）・InstanceData（224 バイト）より大きい
         constexpr uint64_t PlaceholderBytes = 256;
 
         // 材質ごとの形の 1 回の dispatch の定数（シェーダーの ResolveTileParams と同じ 384 バイト。
@@ -77,6 +77,8 @@ namespace NorvesLib::Core::Rendering
         constexpr uint32_t PuddleSurfaceBindingIndex = 39u;
         constexpr uint32_t OverheadHeightMapBindingIndex = 40u;
         constexpr uint32_t PuddleFieldBindingIndex = 41u;
+        // 描画の記録と同じ番号で引く拡張頂点のアドレス表（全版で共通）。
+        constexpr uint32_t ExtraVertexAddressTableBindingIndex = 42u;
 
         // bFeedback: 材質ごとの形の最後に VT の要求のバッファ（シェーダーの VT_FEEDBACK_BINDING）を足す（bTiles のときだけ）
         RHI::DescriptorSetDesc MakeDescriptorSetDesc(bool bDump, bool bTiles, bool bFeedback)
@@ -206,6 +208,13 @@ namespace NorvesLib::Core::Rendering
                 RHI::DescriptorBinding binding;
                 binding.binding = bindingIndex;
                 binding.type = RHI::ResourceBindType::CombinedImageSampler;
+                binding.stages = RHI::ShaderStage::Compute;
+                desc.bindings.push_back(binding);
+            }
+            {
+                RHI::DescriptorBinding binding;
+                binding.binding = ExtraVertexAddressTableBindingIndex;
+                binding.type = RHI::ResourceBindType::StructuredBuffer;
                 binding.stages = RHI::ShaderStage::Compute;
                 desc.bindings.push_back(binding);
             }
@@ -552,7 +561,7 @@ namespace NorvesLib::Core::Rendering
                 "VisibilityResolvePlaceholder"));
             if (m_Placeholder)
             {
-                // 読まれないが、未初期化の値を残さない
+                // 拡張頂点のアドレス表として読む場合は、0 が拡張なしを表す。
                 uint8_t zero[PlaceholderBytes] = {};
                 m_Placeholder->Update(zero, PlaceholderBytes);
             }
@@ -860,6 +869,10 @@ namespace NorvesLib::Core::Rendering
         set.BindTexture(PuddleFieldBindingIndex, dispatch.PuddleField ? dispatch.PuddleField : m_DefaultBlack);
         set.BindSampler(PuddleFieldBindingIndex, m_TerrainSplatSampler);
         set.BindStorageBuffer(1, dispatch.RecordTable, 0, BindBytes(dispatch.RecordTable, dispatch.RecordTableBytes));
+        const RHI::BufferPtr& extraAddresses = dispatch.ExtraVertexAddressTable ? dispatch.ExtraVertexAddressTable : m_Placeholder;
+        set.BindStorageBuffer(ExtraVertexAddressTableBindingIndex, extraAddresses, 0,
+                              dispatch.ExtraVertexAddressTable ? BindBytes(extraAddresses, dispatch.ExtraVertexAddressTableBytes)
+                                                               : ClampBindSize(PlaceholderBytes));
         // スキンの記録が無いフレームも、有効なバッファを結ぶ（記録の種類が違えば読まない）。
         const RHI::BufferPtr& vertexAnimParamsTable = dispatch.SkinnedVertexAnimParamsTable
                                                         ? dispatch.SkinnedVertexAnimParamsTable
@@ -1371,6 +1384,15 @@ namespace NorvesLib::Core::Rendering
                 builder.Read(previousVertices, RHI::ResourceState::GenericRead);
             }
         }
+        // スキニングが拡張頂点を書いたフレームだけ、接線の読み取りも宣言する。
+        if (builder.HasBuffer(RenderGraphResourceNames::SkinningExtraVertices))
+        {
+            RGBufferHandle extraVertices;
+            if (builder.TryGetBuffer(RenderGraphResourceNames::SkinningExtraVertices, extraVertices))
+            {
+                builder.Read(extraVertices.ToResourceHandle(), RHI::ResourceState::GenericRead);
+            }
+        }
 
         // 材質ごとの形: 分類の引数・一覧・統計を GenericRead で読む（分類のパスの最終のバリアの後に読まれる）。
         // 分類のパスが無効・何も宣言しなかったフレーム（パイプラインが無い）は、ハンドルが無効なので直接 dispatch の形になる
@@ -1466,6 +1488,8 @@ namespace NorvesLib::Core::Rendering
         }
         dispatch.RecordTable = recordTable;
         dispatch.RecordTableBytes = m_RasterPass->GetRecordTableBytes();
+        dispatch.ExtraVertexAddressTable = m_RasterPass->GetExtraVertexAddressTable();
+        dispatch.ExtraVertexAddressTableBytes = m_RasterPass->GetExtraVertexAddressTableBytes();
         dispatch.SkinnedVertexAnimParamsTable = m_RasterPass->GetSkinnedVertexAnimParamsTable();
         dispatch.SkinnedVertexAnimParamsTableBytes = m_RasterPass->GetSkinnedVertexAnimParamsTableBytes();
         dispatch.MaterialTable = materialTable;
