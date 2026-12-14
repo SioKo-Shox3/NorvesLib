@@ -15896,3 +15896,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 再確認（run 20261213-234028 の反復 1）: 状態が doing に戻っていたため、取り込み済みの U1 の実装が HEAD にあることを確かめ、verify を回し直した。終了コード 0 で `WindowsWindow.cpp` を再コンパイルし `Game.exe` のリンクまで通った（`.harness/relay/G14-GR67-EDITOR-CHECK-P1-P1-P1.verify/verify-1.txt`）。追加の変更なし。
 - U1 行動の共通の型と黒板を作る: 着地(直し 0 回)
 - U2 行動のデータの JSON を検査する補助を作る: 着地(直し 0 回)
+- U7 階層状態機械の定義を JSON から読む: 着地(直し 0 回)
