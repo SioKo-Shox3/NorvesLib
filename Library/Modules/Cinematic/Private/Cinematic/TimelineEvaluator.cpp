@@ -79,7 +79,7 @@ namespace NorvesLib::Modules::Cinematic
                                               RampWeight(TickDistance(tick, clip.End), clip.BlendOut));
                 if (weight > 0.0f)
                 {
-                    actor.Clips.push_back({trackIndex, static_cast<int32_t>(i), EvaluateClipTime(clip, elapsed), weight});
+                    actor.Clips.push_back({trackIndex, static_cast<int32_t>(i), EvaluateClipTime(clip, elapsed), weight, clip.Clip});
                 }
             }
         }
@@ -366,6 +366,9 @@ namespace NorvesLib::Modules::Cinematic
                 SampleIfKeyed(track.Env.SunAltitudeDegrees, tick, env.SunAltitudeDegrees, env.bHasSunAltitude);
                 SampleIfKeyed(track.Env.SunAzimuthDegrees, tick, env.SunAzimuthDegrees, env.bHasSunAzimuth);
                 SampleIfKeyed(track.Env.Fog, tick, env.Fog, env.bHasFog);
+                SampleIfKeyed(track.Env.TimeOfDayHours, tick, env.TimeOfDayHours, env.bHasTimeOfDay);
+                SampleIfKeyed(track.Env.RainIntensity, tick, env.RainIntensity, env.bHasRainIntensity);
+                SampleIfKeyed(track.Env.CloudCover, tick, env.CloudCover, env.bHasCloudCover);
                 break;
             }
             case TimelineTrackKind::Post:

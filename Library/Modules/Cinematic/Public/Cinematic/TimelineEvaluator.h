@@ -77,6 +77,8 @@ namespace NorvesLib::Modules::Cinematic
         int32_t ClipIndex = -1;
         float ClipTimeSeconds = 0.0f;
         float Weight = 0.0f;
+        /// TimelineAnimationClip::Clip から写したクリップの論理名。
+        Container::String Clip;
     };
 
     struct EvaluatedActor
@@ -101,6 +103,12 @@ namespace NorvesLib::Modules::Cinematic
         float SunAzimuthDegrees = 0.0f;
         bool bHasFog = false;
         float Fog = 1.0f;
+        bool bHasTimeOfDay = false;
+        float TimeOfDayHours = 12.0f;
+        bool bHasRainIntensity = false;
+        float RainIntensity = 0.0f;
+        bool bHasCloudCover = false;
+        float CloudCover = 0.0f;
     };
 
     struct EvaluatedPost
