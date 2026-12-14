@@ -1103,6 +1103,22 @@ namespace NorvesLib::Modules::Audio::Private
         }
     }
 
+    void SoundSystem::OnBackendDeviceLost()
+    {
+        if (!IsOwnerThread() || m_bShutdown)
+        {
+            return;
+        }
+        for (Instance& instance : m_Instances)
+        {
+            if (instance.bActive && !instance.bVirtual && instance.bLoop &&
+                !instance.bStopRequested && !instance.bStopVoiceIssued)
+            {
+                VirtualizeInstance(instance);
+            }
+        }
+    }
+
     void SoundSystem::Update(float deltaSeconds)
     {
         if (!IsOwnerThread() || m_bShutdown || !std::isfinite(deltaSeconds) || deltaSeconds < 0.0f)

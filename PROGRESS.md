@@ -16418,3 +16418,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 別のディレクトリから `NorvesStoreDomain` へ `target_link_libraries` すると、CMake が付ける目印（`::@(...)`・`::@`）も違反として並ぶ。別のディレクトリからのリンクそのものを止めたいので、そのままにした。
 - U1 通知の口と、サービスの作り直し・音なしでの継続: 着地(直し 0 回)
 - U2 XAudio2 の致命エラーと既定の装置の変更を通知する: 着地(直し 0 回)
+- U3 モジュールがミキサーを戻し、SoundSystem がループの再生を作り直す: 着地(直し 0 回)

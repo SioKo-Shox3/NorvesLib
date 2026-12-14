@@ -175,6 +175,7 @@ namespace NorvesLib::Modules::Audio::Private
                     m_Mixer->BindService(nullptr);
                     m_Service->Shutdown();
                     m_Service = CreateAudioServiceForBackend(Core::Container::MakeUnique<NullAudioBackend>());
+                    m_LastBackendResetCount = 0;
                     if (m_Engine)
                     {
                         SetAudioServiceAcousticsEvaluator(*m_Service, &m_Engine->GetAcoustics());
@@ -237,6 +238,21 @@ namespace NorvesLib::Modules::Audio::Private
                 if (m_Service)
                 {
                     m_Service->Tick();
+                    if (m_bInitialized && !m_bShutdown && m_SoundSystem)
+                    {
+                        const uint64_t resetCount = GetAudioServiceBackendResetCount(*m_Service);
+                        if (resetCount != m_LastBackendResetCount)
+                        {
+                            m_LastBackendResetCount = resetCount;
+                            const AudioResult mixerResult = m_Mixer->ReapplyBackendState();
+                            if (mixerResult != AudioResult::Success)
+                            {
+                                LOG_WARNING("AUDIO_DEVICE mixer_reapply=failed result=%d バスと音量を作り直しの後に戻せませんでした。",
+                                            static_cast<int>(mixerResult));
+                            }
+                            m_SoundSystem->OnBackendDeviceLost();
+                        }
+                    }
                     const AudioListenerState listener = m_ListenerResolver.Resolve(m_CameraListenerSource,
                         Core::Container::Span<AudioListenerComponent* const>(m_Listeners), deltaSeconds);
                     // GR73 の解決位置を次の更新に渡し、退避中は外す。呼び手が明示した位置があれば、そちらを優先する。
@@ -448,6 +464,7 @@ namespace NorvesLib::Modules::Audio::Private
             AudioModuleOptions m_Options;
             AudioBackendStatus m_BackendStatus;
             const char* m_FallbackReason = "";
+            uint64_t m_LastBackendResetCount = 0;
             uint32_t m_LastPauseReasons = 0;
             bool m_bInitialized = false;
             bool m_bShutdown = false;
