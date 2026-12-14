@@ -456,6 +456,186 @@ Debug と RelWithDebInfo では、どのシーンでも F9 を押すと `IAIModu
 
 `--ai-perception-smoke` では入場時に `SetPerceptionDebugDrawEnabled(true)` を呼び、退場時に `SetPerceptionDebugDrawEnabled(false)` を呼ぶ。場面には高さ 1.2 m の合成の草場と、+X 方向に 3 m/s の一定の風を使う。判定は知覚者の記憶にある対象の段階で行う。視覚の場面では 8 m 先の対象が伏せている 4 秒間は `Unaware` を保ち、立ってから 6 秒以内に `Suspicious` 以上に達することを求める。嗅覚の場面では同じ匂いの源から 20 m 離れた風下の個体が準備完了から 8 秒以内に `Suspicious` 以上に達し、風上 20 m の個体は観測終了まで `Unaware` を保つことを求める。結果行は `AI_SMOKE mode=perception result=pass` に観測値、または `AI_SMOKE mode=perception result=fail` に失敗理由が続く。[AIPerceptionSmokeRoutine.cpp](../../Game/GameModes/AISmoke/AIPerceptionSmokeRoutine.cpp)
 
+## 動物の行動と好感
+
+### 個体の登録と固定ステップ
+
+動物の Entity に [AnimalBrainComponent](../../Library/Modules/AI/Public/AI/Behavior/AnimalBrainComponent.h) を付け、`ArchetypeName` に体や行動の設定名を指定する。対象を割り当てる枠をスロットと呼ぶ。`SetTarget` で `Leader` などの名前を付けて最大 4 枠まで使える。部品は個体の状態（`AnimalBrainState`）を所有し、初期化時に AI モジュールへ登録する。終了時に登録を外す。判断の処理はモジュールに任せる。
+
+[AIModule](../../Library/Modules/AI/Private/AI/AIModule.h) が次の 3 つを所有する。公開する部品と型は [Public/AI/Behavior/](../../Library/Modules/AI/Public/AI/Behavior/)、読み込みと更新の実装は [Private/AI/Behavior/](../../Library/Modules/AI/Private/AI/Behavior/) に置く。登録と更新は GameThread で行う。
+
+| 型 | 役割 |
+|---|---|
+| [BehaviorFactoryRegistry](../../Library/Modules/AI/Public/AI/Behavior/BehaviorFactoryRegistry.h) | 行動名と生成関数を対応付ける。各個体の状態機械はこの表を使い、行動を実行する状態ごとに `IBehavior` を 1 つ生成する。 |
+| [AnimalArchetypeCache](../../Library/Modules/AI/Private/AI/Behavior/AnimalArchetype.cpp) | 設定（アーキタイプ）を名前で、行動の定義をファイルの論理パスで共有する。 |
+| [BrainSystem](../../Library/Modules/AI/Private/AI/Behavior/BrainSystem.cpp) | 登録された個体の状態を借り、同じ Entity の操舵と知覚の部品に設定を反映する。個体ごとに行動を決め、操舵の要求と表情を更新する。 |
+
+`AIModule::PreFixedTick` の順は判断 → 操舵 → 知覚。`BrainSystem::Step` が前の固定ステップまでに公開された知覚の記憶を読み、今回の固定ステップの操舵に要求を渡す。操舵速度が決まった後に知覚を更新する。[AIModule.cpp](../../Library/Modules/AI/Private/AI/AIModule.cpp)
+
+判断は個体ごとに 10 Hz で、初回の時刻を個体番号（`ObjectId`）に応じて 0.1 秒未満の範囲でずらす。予定時刻の早い順、同時なら個体番号の小さい順に処理する。1 固定ステップの上限（既定 32 体）を超えた個体は予定時刻を変えずに次の歩に持ち越す。判断に使う経過時間は初回が 0.1 秒、以後は前回からの秒数（上限 1 秒）。表情は判断の番を待つ個体も含め、読み込み済みの全個体で毎固定ステップ更新する。[BrainStep.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainStep.cpp)
+
+### 黒板に書く値
+
+[Blackboard](../../Library/Modules/AI/Public/AI/Behavior/Blackboard.h) は知覚や行動の値を名前で共有する個体ごとの表である。キーは `Core::Identity`、値は型を記録した共用体 `BBValue`。型は `None`（未設定）、`Float`、`Int`（32 ビット符号付き）、`Bool`、`Vector3`、`Entity`（`Core::EntityHandle`）。型別の読み取りは型が一致したときだけ成功する。数値比較用の `TryGetNumber` は `Float` と `Int` のどちらも `double` で返す。
+
+`BrainSystem` は判断のたびに次の値を書く。`<slot>` はスロット名で、例えば `Target.Leader.Distance` は `Leader` までの水平距離を表す。対象を入れ替えたときや `ClearTarget` で外したときは、その枠の `Perception` と `Target` のキーを消す。
+
+| キー | 型 | 意味 |
+|---|---|---|
+| `Perception.<slot>.Visible` | `Bool` | 視覚の刺激の強さが正で、刺激からの経過時間が 0 か。 |
+| `Perception.<slot>.Strength` | `Float` | その対象から受けた各感覚の刺激の強さの最大値（0～1）。 |
+| `Perception.<slot>.Awareness` | `Float` | 対象に気づいている度合い（0～1）。 |
+| `Perception.<slot>.LastKnownPos` | `Vector3` | 最後に分かったワールド位置（m）。位置が不明ならキーを消す。 |
+| `Perception.<slot>.HasLastKnownPos` | `Bool` | 最終既知位置を使えるか。 |
+| `Perception.<slot>.SinceSeconds` | `Float` | 最後に対象を感じてからの秒数。記憶に無ければ `1e6`。 |
+| `Target.<slot>.Distance` | `Float` | 最終既知位置までの水平距離（m）。不明なら −1。 |
+| `Target.<slot>.Speed` | `Float` | 最終既知位置の変化から求めた対象の水平の速さ（m/s）。 |
+| `Target.<slot>.ApproachSpeed` | `Float` | 水平距離が縮まる速さ（m/s）。近づく向きが正。 |
+| `Target.<slot>.StillSeconds` | `Float` | 同じ対象の速さが 0.2 m/s 未満で続いた秒数。 |
+| `Target.<slot>.Entity` | `Entity` | 割り当てた対象のハンドル。 |
+| `Noise.Heard` | `Bool` | 判断に使う経過時間内に強さが正の音を聞いたか。 |
+| `Noise.Strength` | `Float` | そのうち最も強い音の強さ（0～1）。聞こえなければ 0。 |
+| `Noise.Bearing` | `Float` | その音の方位（rad、−π より大きく π 以下）。正面が 0 で右回りが正。位置が不明なら 0。 |
+| `Noise.Position` | `Vector3` | その音の推定位置（m）。音が無いか位置が不明ならキーを消す。 |
+| `Affinity.Trust`、`Affinity.Fear`、`Affinity.Curiosity`、`Affinity.Familiarity` | `Float` | 更新後の信頼、恐れ、好奇心、慣れ（各 0～1）。 |
+| `Affinity.DistanceMin`、`Affinity.DistanceMax` | `Float` | 好感から求めた距離帯の下限と上限（m）。 |
+| `Self.TimeInState` | `Float` | 今の行動を始めてから前回の判断までの秒数。 |
+| `Self.Speed` | `Float` | 自分の操舵速度の水平成分の大きさ（m/s）。操舵の部品が無ければ 0。 |
+
+対象の速さと接近速度は、同じ対象が今回見えていて前回と今回の位置を比較できるときに求める。計算できないときはどちらも 0 になる。このため、対象の Entity が存在すれば、見失っている間も `StillSeconds` は増える。
+
+### 階層状態機械と遷移条件
+
+行動は「C++ の状態 + JSON の遷移」で記述する。遷移条件を再コンパイルせずに調整でき、[IBehavior](../../Library/Modules/AI/Public/AI/Behavior/BehaviorTypes.h) を実装すればビヘイビアツリーやスクリプトも行動として組み込める。
+
+[BehaviorMachine](../../Library/Modules/AI/Private/AI/Behavior/BehaviorMachine.cpp) は [TStateMachine](../../Library/Core/Public/GameMode/TStateMachine.h) を親と子の 2 段に使う。子を持たない状態を葉と呼び、葉だけが行動を実行する。例えば `Calm/Follow` では親が `Calm`、葉が `Follow` で、子を持たない `Afraid` は親自身が葉になる。
+
+1. 黒板を更新し、親の遷移を記述順に評価する。現在の状態から別の状態へ移る条件が最初に成立したところで遷移を要求する。親の要求が無いときだけ、現在の親の中で子の遷移を同じように調べる。
+2. 各段の更新の先頭（安全点）で、保留中の要求を受け付けた順に適用する。親を替えるときは子 → 親の順で終了（`Exit`）し、新しい親 → 初期の子の順で入る（`Enter`）。子だけを替えるときは親を保つ。初回は初期状態への要求から始める。
+3. 葉に入ると経過時間を 0 に戻す。今回の経過時間を加えて葉の `Update` を呼び、`BehaviorOutput` を受け取る。
+
+行動が `BrainContext::RequestState` で指定した遷移先は最後の 1 件だけを残す。`Update` が終わってからまず現在の親に属する子から、次に親の一覧から名前を探し、次の判断の安全点で適用する。どちらにも無い名前は警告して捨てる。
+
+遷移条件（述語）は `{"key":"Target.Leader.StillSeconds","op":">=","value":4}` のように書く。`key` は空でない文字列。`value` が有限の数値なら `<`、`<=`、`==`、`>=`、`>`、`!=`、真偽値なら `==`、`!=` を使える。`and`（すべて）か `or`（いずれか）だけをキーとするオブジェクトに、条件を 1 件以上並べた配列を渡せる。入れ子は合わせて 16 段まで。結果が決まれば残りを調べない。黒板に無いキーの比較は `!=` でも偽。型が合わない比較も偽で、同じ比較について最初の 1 回だけ警告する。[BehaviorPredicate.cpp](../../Library/Modules/AI/Private/AI/Behavior/BehaviorPredicate.cpp)
+
+### 組み込みの行動と操舵の要求
+
+[組み込みの 6 行動](../../Library/Modules/AI/Private/AI/Behavior/BuiltinBehaviors.cpp) は、指定したスロットが無ければすべて待機（`Idle`、姿勢は `Stand`）を返す。スロット名を省くと先頭の対象を使う。以下の距離帯は好感から求めた範囲を指す。
+
+| 行動 | 移動・姿勢・視線の出力 |
+|---|---|
+| `Follow` | 対象が見えるか最後に感じてから 5 秒未満なら、対象を見ながら `KeepDistance` で距離帯を保つ。速度は表の接近倍率を使う。ハンドルが無効でも最終既知位置があれば、距離帯の下限を停止半径として `MoveTo` で向かう。それ以外は待機する。 |
+| `KeepDistance` | `Alert` で対象を見て、距離帯の上限を新たな下限にする。幅は元の幅と 2 m の大きい方、接近倍率は最大 1。ハンドルが無効なら警戒したまま待機する。 |
+| `Flee` | 身をすくめ（`Cower`）、速度倍率 1 で対象から逃げる（`Flee`）。ハンドルが無効ならその姿勢で待機する。 |
+| `Wait` | その場で待機し、対象が見えていれば視線を向ける。待機を始めて 4 秒以上たつと座る（`Sit`）。 |
+| `Wander` | 速度倍率 0.5 で歩き回る（`Wander`）。 |
+| `Investigate` | 状態に入った時点の最終既知位置、無ければ聞こえた音の位置を目的地にする。`Alert` で目的地を見ながら倍率 0.7 の `MoveTo` で向かう。距離帯の下限と 0.5 m の大きい方を停止半径とし、半径内か目的地が無いときは待機する。 |
+
+`BrainSystem` は出力の `GoalKind` に応じて [SteeringAgentComponent](../../Library/Modules/AI/Private/AI/Steering/SteeringAgentComponent.cpp) の `RequestIdle`、`RequestMoveTo`、`RequestKeepDistance`、`RequestFlee`、`RequestWander` を呼ぶ。初回は必ず要求を出し、操舵の部品や要求の種類が変われば出し直す。どちらも同じなら、最後に受理された要求と比べて次の場合だけ出し直す。
+
+- `MoveTo` は目的地が 0.5 m 以上動いたとき、または停止半径が変わったとき。
+- `KeepDistance` は対象が替わったとき、または距離帯の下限か上限が 0.1 m 以上変わったとき。
+- `Flee` は対象が替わったとき。
+
+要求を拒否されたら待機を要求する。速度倍率（`SpeedScale`）は要求を出し直すかどうかにかかわらず、判断のたびに 0.1～2 に収めて基準の最高速度に掛ける。緊急度（`Urgency`）は操舵に渡さない。[BrainStep.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainStep.cpp)
+
+### 好感と距離・表情の関係
+
+各個体は好感を表す 4 つの値、信頼（`Trust`）、恐れ（`Fear`）、好奇心（`Curiosity`）、慣れ（`Familiarity`）を持つ。`SetAffinityBaseline` で個体の基準値と現在値をまとめて指定できる。数値のゲージは表示せず、対象との距離や動き、表情に反映する。
+
+判断のたびに `behavior.affinitySubject` で指定した対象との距離や、周囲の音に応じて値を変える。変化量には判断の経過秒数を掛ける。距離の判定には更新前の距離帯を使う。
+
+| 出来事 | 値の変化 |
+|---|---|
+| 見えている対象との距離が閾値を超える速さで縮まる | 閾値を超えた分に比例して恐れが増し、信頼が下がる。 |
+| 見えている対象が距離帯の中にいる | 信頼と慣れが増す。 |
+| 見えている対象が距離帯の下限より近い | 恐れが増す。 |
+| 音が聞こえる | 対象が見えるかどうかにかかわらず、最も強い音の強さに比例して恐れと好奇心が増す。 |
+
+出来事を反映した後、各値と基準値の差を半減期ごとに半分にし、結果を 0～1 に収める。[AffinityModel.cpp](../../Library/Modules/AI/Private/AI/Behavior/AffinityModel.cpp) の `AffinityBehaviorMap` は、信頼の値を挟む 2 行の間で各項目を線形補間する。恐れが `fear.threshold` 以下ならそのまま使い、閾値を超えると `fear.row` に近づける。閾値から `fear.full` までを 0～1 に換算した値を `t` とし、恐れの行の重みを `t²(3 − 2t)` とする。`full` 以上では恐れの行で完全に上書きする。
+
+例えば [Quadruped.json](../../Assets/AI/Archetypes/Quadruped.json) では、恐れが 0.55 以下のとき、信頼 0 で 10～16 m、信頼 1 で 2～4 m を好む。恐れが 0.85 以上なら信頼にかかわらず 14～22 m になる。同じ表から接近時の速度倍率、視線の重み、見つめる時間とそらす時間の範囲、対象に対する体の向き、尾と耳の姿勢、頭を下げる度合いも求める。
+
+### 表情と Animator への受け渡し
+
+[AnimalExpressionState](../../Library/Modules/AI/Public/AI/Behavior/AnimalExpressionState.h) は視線の向け先と重み、見つめているかどうか、頭・耳・尾の姿勢、体の傾きと向き、姿勢番号を持つ。`GetExpression` で直近の値を読める。
+
+[ExpressionDriver](../../Library/Modules/AI/Private/AI/Behavior/ExpressionDriver.cpp) は視線の向け先がある間、見つめる時間とそらす時間を交互に取る。個体番号から決めた固定シードの乱数で、表の範囲内から各時間を選ぶ。そらすときは対象の方向から左右どちらかに 35～70 度ずらした 5 m 先を見て、視線の重みの目標を半分にする。体の傾きの目標は `(Curiosity − Fear) / 2`。視線の重みと頭・耳・尾、体の傾きと向きは、目標との差が 0.2 秒で半分になるように変える。
+
+要求に応じて表の左から順に候補を調べ、クリップ名が設定されている最初の姿勢を使う。どれも無ければ要求された姿勢番号を保ち、クリップの切り替えを求めない。[StanceToClipTable.cpp](../../Library/Modules/AI/Private/AI/Behavior/StanceToClipTable.cpp)
+
+| 要求した姿勢 | 探す順 |
+|---|---|
+| `Stand` | `Stand` |
+| `Alert` | `Alert` → `Stand` |
+| `Sit` | `Sit` → `Lie` → `Stand` |
+| `Lie` | `Lie` → `Sit` → `Stand` |
+| `Cower` | `Cower` → `Lie` → `Sit` → `Alert` → `Stand` |
+
+[AnimatorComponent](../../Library/Core/Public/Component/AnimatorComponent.h) は個体の Entity から探し、見つからなければ直下の子も調べる。視線の向け先があり重みが 0.01 を超えると、`SetLookTarget` に対象の `ObjectId`（0 ならワールド位置）と `expression.lookPriority`（既定 10）を渡す。優先度は大きい方を使い、同じなら置き換える。向け先が無いか重みが 0.01 以下なら、その優先度の登録を消す。
+
+Animator に渡す浮動小数点のパラメータは `GazeWeight`、`HeadLowering`、`EarPose`、`TailPose`、`BodyLean`、`BodyFacing`（体の向き）、`StrideScale`（歩幅の倍率）。`StanceId` は整数で渡す。グラフに無いパラメータは飛ばす。姿勢の状態機械名が設定されていれば、前回受理されたクリップと異なるときに `RequestState` で切り替えを求める。
+
+### アーキタイプの JSON
+
+[Quadruped.json](../../Assets/AI/Archetypes/Quadruped.json) は `Assets/AI/Archetypes/<名前>.json` の例である。必須なのは `schema`（`ai.animal-archetype.v1`）、`name`（設定名）、`affinity`、`behavior`。同じディレクトリの操舵用の `ai.steering-archetype.v1` とは形式が異なる。ファイルを指す値は `Assets/` を除いた正規化済みの論理パスで書く。[AnimalArchetype.cpp](../../Library/Modules/AI/Private/AI/Behavior/AnimalArchetype.cpp)
+
+| 項目 | キーと範囲 |
+|---|---|
+| `body` | `radius`、`height` は 0 より大きく 10 m 以下。寸法は設定に保持し、物理形状は変更しない。 |
+| `motion` | `locomotion` は運動プロファイルのパス。`strideScale` は 0 より大きく 4 以下。 |
+| `steering` | `maxSpeed` は 0 より大きく 50 m/s 以下、`maxAcceleration` は 0 より大きく 200 m/s² 以下。`turnRateBySpeed` は 0 より大きく 50 以下の数 4 個の配列。`navProfile` はプロファイル名。 |
+| `senses` | `eyeHeight` は 0～10 m、`fieldOfViewDegrees` は 0 より大きく 360 度以下。`vision`、`hearing`、`smell` は各 0～10。`updateHz` は 0 より大きく 60 Hz 以下。 |
+| `behavior` | `machine` は行動の定義のパス（必須）。`affinitySubject` は好感の対象のスロット名。省略時は先頭の対象。 |
+| `expression` | `lookPriority` は 0～1000 の整数。`stances` を指定する場合は `clips` が必須。`machine`（姿勢の状態機械名、空文字列可）と `blendSeconds`（0～5 秒）は任意。 |
+| `expression.stances.clips` | `stand`、`alert`、`sit`、`lie`、`cower` に空でないクリップ名か `null` を指定する。省略と `null` は未設定。 |
+
+`affinity` のうち `map` と `fear` は必須。`baseline`、`halfLifeSeconds`、`events` とその中の各キーは省略できる。[AffinityModel.h](../../Library/Modules/AI/Private/AI/Behavior/AffinityModel.h)・[AffinityModel.cpp](../../Library/Modules/AI/Private/AI/Behavior/AffinityModel.cpp)
+
+| 項目 | キーと範囲 |
+|---|---|
+| `baseline`、`halfLifeSeconds` | どちらも `trust`、`fear`、`curiosity`、`familiarity` を持つ。基準値は各 0～1、半減期は各 0 秒より大きい値。 |
+| `events` | 接近の閾値 `approachSpeedThreshold`（m/s）、接近時の `approachFearGain`、`approachTrustLoss`、距離帯内の `dwellTrustGain`、`dwellFamiliarityGain`、近すぎるときの `closeFearGain`、騒音の `noiseFearGain`、`noiseCuriosityGain` はすべて 0 以上。 |
+| `map` | 2 行以上の配列。各行に `trust` と下記の全出力を指定する。`trust` は先頭を 0、末尾を 1 とし、前の行より大きくする。 |
+| `fear` | `threshold`、`full`、`row` が必須。`0 ≤ threshold < full ≤ 1`。`row` には下記の全出力だけを指定し、`trust` は含めない。 |
+
+| 各行の出力 | 範囲 |
+|---|---|
+| `distance` | 距離帯の `[下限, 上限]`（m）。下限は 0 以上で、上限より小さい。 |
+| `approachScale`、`gazeWeight` | 接近倍率は 0 より大きく 4 以下、視線の重みは 0～1。 |
+| `gazeHold`、`gazeAvert` | それぞれ `[最短, 最長]`（秒）。`0 < 最短 ≤ 最長 ≤ 30`。 |
+| `bodyAngle` | 0～π rad。0 で正対し、π/2 で横を向く。 |
+| `tail`、`ear`、`headLowering` | 尾と耳は各 −1～1、頭を下げる度合いは 0～1。 |
+
+### 行動の JSON と再読み込み
+
+[Follower.json](../../Assets/AI/Behaviors/Follower.json) は `Assets/AI/Behaviors/<名前>.json` の例である。各段の状態は 1～16 個で、同じ段の中で名前を重複させない。[BehaviorMachineDefinition.cpp](../../Library/Modules/AI/Private/AI/Behavior/BehaviorMachineDefinition.cpp)
+
+| 場所 | キーと指定方法 |
+|---|---|
+| ルート | `schema`（`ai.behavior-machine.v1`）、`initial`（初期の親の名前）、`states`（親の配列）が必須。`transitions`（親の遷移の配列）は任意。 |
+| 子を持つ親 | `name`、`initial`（初期の子の名前）、`children`（葉の配列）が必須。`transitions`（子の遷移の配列）は任意。`behavior` は併記できない。 |
+| 葉 | `name` と `behavior`（登録した行動名）が必須。`target` は対象のスロット名で、省略時は先頭を使う。 |
+| `transitions` の各要素 | `from`、`to`、`when`（遷移条件）が必須。遷移元と遷移先は同じ段にある別々の状態を指定する。`from` の `"*"` はその段の全状態に一致し、現在の状態へ戻る遷移は飛ばす。 |
+
+両形式とも、設定名、ナビのプロファイル名、状態名、行動名、スロット名は半角英数字とアンダースコアで 1～64 文字とする。UTF-8 の BOM はあってもよい。構文や文字コードの誤り、64 段を超える入れ子、未知または重複した項目、必須項目の欠落、型違い、非有限値、範囲外の値、参照先の状態が無い定義は拒否する。`lookPriority` に小数点や指数は使えない。黒板のキーの有無は判断時に調べる。[BehaviorJson.cpp](../../Library/Modules/AI/Private/AI/Behavior/BehaviorJson.cpp)
+
+読み込みに失敗すると、`論理パス: 項目のパス 理由` の形で知らせる。配列は 0 から数え、ファイル全体は `$` で示す。例えば `AI/Archetypes/Quadruped.json: affinity.map[1].trust は前の行より大きくしてください`。未登録の行動は個体の状態機械を作るときに検出し、`状態 <親>/<子> の行動 <名前> が登録されていません` と知らせる。
+
+[IAIModule::ReloadAnimalArchetypes](../../Library/Modules/AI/Public/AI/IAIModule.h) はキャッシュ内の行動の定義とアーキタイプを読み直し、失敗したファイル数を返す。新しい行動を生成できた個体は親と子を名前で引き直す。親が消えたら初期の親から、親が残って子だけが消えたらその親の初期の子から始める。好感の現在値は保ち、葉の経過時間は入り直したときに 0 に戻す。ファイルを読み込めない場合や行動を作り直せない場合、その個体は前の設定と行動を使い続ける。部品単体の `ReloadArchetype` はキャッシュを使って初期状態から作り直す。[BrainSystem.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainSystem.cpp)・[BehaviorMachine.cpp](../../Library/Modules/AI/Private/AI/Behavior/BehaviorMachine.cpp)
+
+### 追従のスモーク場面
+
+`Game.exe --ai-follow-smoke` では、信頼の基準値が 0 と 1 の 2 体が同じ対象を追う。対象は 2 m/s で直線 40 m、半径 12 m の半円、障害物 4 個を避ける折れ線の順に進み、各区間の終点で 6 秒止まる。次の判定値は要件案の仮の値であり、実測に基づく値ではない。[AIFollowSmokeRoutine.cpp](../../Game/GameModes/AISmoke/AIFollowSmokeRoutine.cpp)
+
+| 判定 | 合格の条件 |
+|---|---|
+| 準備と制限時間 | 必要な部品が登録され、2 秒以内に両方の設定を読み込める。場面の開始から 150 秒に達する前に全区間を終える。 |
+| 移動中の距離 | 各区間で移動開始から 5 秒以降の各 Tick に水平距離を測る。信頼が低い個体は 10～16 m、高い個体は 2～4 m を範囲とし、各個体が各区間の測定回数の 80% 以上で範囲内に入ること。 |
+| 停止 | 対象が止まった後、約 0.25 秒ごとの水平変位から速さを求める。両方とも 3 秒以内に 0.2 m/s 未満になること。最初に下回った測定区間の始点を停止時刻とし、3 秒以降の測定では 0.3 m/s を超えないこと。 |
+
+[Scripts/Test-AIFollow.ps1](../../Scripts/Test-AIFollow.ps1) は Debug（既定）か RelWithDebInfo の Game を起動する。起動前に古い `Game.log` を消し、制限時間（既定 200 秒）内の終了、終了コード 0、今回のログの `AI_SMOKE mode=follow result=pass` の 3 条件で合格とする。場面での失敗は `AI_SMOKE mode=follow result=fail` に最初の理由と区間名が続く。
+
 ## 匂いの痕跡
 
 AI モジュールが `ScentTrailService` と登録された `ScentTrail` を所有する。Game は GameThread で `IAIModule::GetScentTrails()` からサービスを借りる。痕跡・照会・嗅ぐ状態は気象の値を引数に取らず、気象のヘッダも include しない。
