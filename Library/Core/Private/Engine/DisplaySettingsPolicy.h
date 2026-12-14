@@ -95,7 +95,7 @@ namespace NorvesLib::Core::Engine::Detail
         const int64_t product = static_cast<int64_t>(value) * (toDpi == 0 ? 96 : toDpi);
         // MulDiv と同じく、端数がちょうど半分なら負の値も 0 から遠い方へ丸める。
         const int64_t rounded = (product + (product < 0 ? -divisor / 2 : divisor / 2)) / divisor;
-        return rounded < INT32_MIN || rounded > INT32_MAX ? -1 : static_cast<int32_t>(rounded);
+        return static_cast<int32_t>(std::clamp<int64_t>(rounded, INT32_MIN, INT32_MAX));
     }
 
     inline ClientSize FitClientSizeToWorkArea(ClientSize requested, const DisplayRect& work,

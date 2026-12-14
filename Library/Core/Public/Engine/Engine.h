@@ -3,6 +3,7 @@
 #include "Container/PointerTypes.h"
 #include "Debug/EngineChecks.h"
 #include "Engine/DeterministicCapture.h"
+#include "Engine/DisplaySettings.h"
 #include "Engine/FatalErrorInfo.h"
 #include "Engine/TimeSystem.h"
 #include "Random/RandomStreamRegistry.h"
@@ -184,6 +185,22 @@ namespace NorvesLib::Core::Engine
         {
             return m_MainWindow;
         }
+
+        /**
+         * @brief 表示設定を主窓に適用する。GameThread だけから呼ぶ。
+         *
+         * Sanitize で値を有効範囲に収め、表示方式、モニター、クライアント領域の大きさを主窓に即時反映する。
+         * ボーダレスではモニター全体を使い、指定した大きさはウィンドウ表示に戻すときのために保持する。
+         * VSync、通常時と背面時のフレームレート上限、RenderScale、フォーカス喪失時の消音は
+         * 値だけを保持する。描画や音声などへの反映は後の作業で行う。
+         * @return 窓の操作が一つでも失敗したら値を保持したまま false を返す。それ以外は true を返す。
+         *         主窓がないときも値だけを保持して true を返す。
+         */
+        bool ApplyDisplaySettings(const DisplaySettings& settings);
+
+        /// 最後に適用した表示設定を返す。起動時は起動設定の値を返す。
+        /// 利用者がドラッグで窓を移動したり、大きさを変えたりしても、この値には反映しない。
+        const DisplaySettings& GetDisplaySettings() const;
 
         // ========== 実行状態 ==========
 
@@ -639,6 +656,10 @@ namespace NorvesLib::Core::Engine
 
     private:
         friend class ApplicationProcessor;
+
+        /// 主窓の作成時に反映済みの起動設定を補正して保持する。窓は動かさない。
+        void SetStartupDisplaySettings(const DisplaySettings& settings);
+
         FixedStepFrameTiming m_FixedStepFrameTiming;
         class HapticsDeviceOutput;
         bool FlushHapticsInternal() noexcept;
@@ -675,6 +696,7 @@ namespace NorvesLib::Core::Engine
         Container::TSharedPtr<Application::IApplicationHandler> m_Handler;
         Container::TUniquePtr<GameMode::IStateMachine> m_GameModeStateMachine;
         Container::TSharedPtr<NorvesLib::IWindow> m_MainWindow;
+        DisplaySettings m_DisplaySettings;
 
         // RenderThread の停止まで致命的エラーとアップロードの記録を保持する。
         mutable Thread::Mutex m_FatalErrorMutex;

@@ -1,4 +1,5 @@
 ﻿#include "Engine/Engine.h"
+#include "Engine/DisplaySettingsPolicy.h"
 #include "Application/IApplication.h"
 #include "Application/IWindow.h"
 #include "Application/IApplicationHandler.h"
@@ -90,6 +91,67 @@ namespace NorvesLib::Core::Engine
         {
             Module::GetModuleRegistry().DispatchPauseStateChanged(reasons);
         });
+    }
+
+    namespace
+    {
+        DisplaySettings SanitizeForWindow(DisplaySettings settings, const NorvesLib::IWindow* window)
+        {
+            const auto monitors = window ? window->EnumerateMonitors() : Container::VariableArray<MonitorInfo>{};
+            Detail::SanitizeDisplaySettings(settings, monitors.data(), monitors.size());
+            return settings;
+        }
+    }
+
+    void Engine::SetStartupDisplaySettings(const DisplaySettings& settings)
+    {
+        m_DisplaySettings = SanitizeForWindow(settings, m_MainWindow.get());
+    }
+
+    const DisplaySettings& Engine::GetDisplaySettings() const
+    {
+        return m_DisplaySettings;
+    }
+
+    bool Engine::ApplyDisplaySettings(const DisplaySettings& settings)
+    {
+        auto* window = m_MainWindow.get();
+        const DisplaySettings next = SanitizeForWindow(settings, window);
+        bool bSuccess = true;
+        if (window && (next.Mode != m_DisplaySettings.Mode ||
+                       next.ClientWidth != m_DisplaySettings.ClientWidth ||
+                       next.ClientHeight != m_DisplaySettings.ClientHeight ||
+                       !Detail::IsSameMonitorDeviceName(next.MonitorDeviceName, m_DisplaySettings.MonitorDeviceName) ||
+                       window->GetWindowMode() != next.Mode))
+        {
+            const auto recordResult = [&bSuccess]([[maybe_unused]] const char* operation, bool bSucceeded)
+            {
+                if (!bSucceeded)
+                {
+                    bSuccess = false;
+                    LOG_WARNING("DISPLAY_SETTINGS_WINDOW_FAILED operation=%s 主窓の操作に失敗しました", operation);
+                }
+            };
+
+            if (next.Mode == WindowMode::Windowed)
+            {
+                recordResult("SetWindowMode", window->SetWindowMode(WindowMode::Windowed));
+                recordResult("MoveToMonitor", window->MoveToMonitor(next.MonitorDeviceName));
+                // 移動先で DPI が変わっても、指定した物理 px の大きさになるように最後に設定する。
+                recordResult("SetClientSize", window->SetClientSize(next.ClientWidth, next.ClientHeight));
+            }
+            else
+            {
+                recordResult("MoveToMonitor", window->MoveToMonitor(next.MonitorDeviceName));
+                recordResult("SetWindowMode", window->SetWindowMode(WindowMode::Borderless));
+            }
+        }
+
+        LOG_INFO("DISPLAY_SETTINGS_APPLIED mode=%s client=%dx%d monitor=%s window=%s",
+                 next.Mode == WindowMode::Borderless ? "borderless" : "windowed", next.ClientWidth, next.ClientHeight,
+                 next.HasMonitorDeviceName() ? next.MonitorDeviceName : "primary", bSuccess ? "ok" : "failed");
+        m_DisplaySettings = next;
+        return bSuccess;
     }
 
     bool Engine::ReportFatalError(const std::exception* exception, const char* fallbackMessage) noexcept

@@ -61,7 +61,7 @@ namespace NorvesLib::Core::Engine
         bool bPrimary = false;                             ///< 主モニターなら true
     };
 
-    /// 窓の表示とフォーカスを失ったときの動作の設定。値の変更だけでは窓に反映されない。
+    /// 窓の表示とフォーカスを失ったときの動作の設定。Engine::ApplyDisplaySettings で窓に反映する。
     struct DisplaySettings
     {
         /// 窓の表示方式。ボーダレスではモニター全体を使う。
@@ -78,7 +78,7 @@ namespace NorvesLib::Core::Engine
         uint32_t FrameRateLimit = 0;
         /// 出力に対する描画解像度の倍率（0.5～1.0）。現在は値の保持のみ。
         float RenderScale = 1.0f;
-        /// フォーカスを失ったときに一時停止するか。現在は起動設定の値を使う。
+        /// フォーカスを失ったときにゲームを一時停止するか。
         bool bPauseOnFocusLoss = true;
         /// フォーカスを失ったときに消音するか。現在は値の保持のみ。
         bool bMuteOnFocusLoss = false;

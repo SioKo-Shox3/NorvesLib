@@ -16312,3 +16312,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 表示の設定の型・純関数と IWindow の口を足す: 着地(直し 0 回)
 - U7 動かない SetFullscreen と関連の値を Screen と RenderWorld から消す: 着地(直し 0 回)
 - U2 WindowsWindow にモニターの列挙・移動、DPI 倍率、クライアントの大きさの変更を実装する: 着地(直し 0 回)
+- U4 Engine に表示の設定の適用口を足す: 着地(直し 0 回)
