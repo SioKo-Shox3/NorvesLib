@@ -490,14 +490,14 @@ AI は Audio にリンクせず、Game 側のアダプタが列を読み、G13 �
 
 ## GR75 の実の入力
 
-Game は気象と足元の草の密度を環境音のミキサーに渡す。足音は四足の接地ごとに、その脚の位置で地表と濡れ具合を調べて鳴らす。
+四足に足音を取り付けた GameMode がある間、Game は気象と足元の草の密度を環境音のミキサーに渡す。足音は四足の接地ごとに、その脚の位置で地表と濡れ具合を調べて鳴らす。
 
 | 置き場 | 役割 |
 |---|---|
-| `Game/Gameplay/Audio/AmbienceEnvironmentSource.h` / `.cpp` | 気象、音声モジュールが解決したリスナーの位置（取得できなければメインカメラの位置）、草の密度から環境音の入力を作る。 |
+| `Game/Gameplay/Audio/AmbienceEnvironmentSource.h` / `.cpp` | `AmbienceWindClock` が風の時刻を管理する。`AmbienceEnvironmentSource` はその時刻と気象、リスナーの位置（取得できなければメインカメラの位置）、草の密度から環境音の標本を作る。 |
 | `Game/Gameplay/Audio/TerrainSurfaceQuery.h` / `.cpp` | 接地位置の地表名、濡れ具合、水たまりの深さを返す。 |
 | `Game/Gameplay/Audio/QuadrupedFootstepComponent.h` / `.cpp` | アニメーションの接地の印か移動距離から、脚ごとの接地を通知する。 |
-| `Game/Gameplay/Audio/GameAudioInputs.h` / `.cpp` | 定義を読み込み、環境音の入力元と地表の照会先を音声モジュールに登録する。終了時に登録を解除する。 |
+| `Game/Gameplay/Audio/GameAudioInputs.h` / `.cpp` | 定義を読み込み、風の時計を進める。四足に初めて足音を取り付けるときに環境音の入力元と地表の照会先を作り、音声モジュールに登録する。入力を使う GameMode が残り 1 つになると、その GameMode の後始末で登録を外し、両方を破棄する。 |
 | `Assets/Audio/Footsteps.json` | 歩様の名前、地表ごとの音、濡れ具合や接地の強さに応じた音の変化を定める。 |
 | `Assets/Audio/Ambience/Default.ambience.json` | 弱い雨、強い雨、風、草擦れの各層の音量と、突風による風の音の高さを定める。 |
 | `Assets/Audio/Events.json` | 5 つのイベント名を 2 種類の打音に対応付ける。 |
@@ -506,10 +506,11 @@ Game は気象と足元の草の密度を環境音のミキサーに渡す。足
 
 1. `GameApplicationHandler::OnInitialize` で、シーンを作る前に `QuadrupedFootstepComponent::RegisterTick` を呼び、物理更新後の `PostPhysics` 群に足音の処理を登録する。
 2. `OnPostInitialize` で既定のバンクの読み込みが成功し、診断が空なら `GameAudioInputs::Install` を呼ぶ。`--audio-smoke`、`--m9-world-smoke`、`--m9-world-compare` では呼ばない。
-3. `Install` はバンクと同じ `AssetSystem` で足音、環境音、イベントの順に JSON を読み、各定義を `Reload` に渡す。対応する機能がなければその定義を飛ばす。成功時は `AUDIO_DATA load=ok` に種類（`kind`）、論理パス（`path`）、件数（`count`）を記録する。失敗時は `AUDIO_DATA load=failed` に理由を記録し、残りの読み込みを続ける。
-4. 読み込みの成否にかかわらず、利用できる機能に `SetSurfaceQuery` と `SetEnvironmentSource` で入力を登録する。受理された定義は音声モジュールの次の更新で有効になる。
-5. 毎フレーム、シミュレーション後の `OnLateUpdate` の末尾で `GameAudioInputs::Tick` が風の時刻を進める。
-6. `OnPreShutdown` の冒頭で `GameAudioInputs::Uninstall` が登録時と同じ相手から入力を外し、入力元と照会先を破棄する。
+3. `Install` はバンクと同じ `AssetSystem` で足音、環境音、イベントの順に JSON を読み、各定義を `Reload` に渡す。対応する機能がなければその定義を飛ばす。成功時は `AUDIO_DATA load=ok` に種類（`kind`）、論理パス（`path`）、件数（`count`）を記録する。失敗時は `AUDIO_DATA load=failed` に理由を記録し、残りの読み込みを続ける。受理された定義は音声モジュールの次の更新で有効になる。
+   `Install` は読み込みを終えると `Engine` への参照を保持し、風の時計（`AmbienceWindClock`）がなければ作る。環境音の入力元と地表の照会先はここでは作らず、登録もしない。
+4. `AttachQuadruped` で四足に初めて足音を取り付けるときに、入力元と照会先を作って登録する。詳しくは「四足の接地」を参照。
+5. 毎フレーム、シミュレーション後の `OnLateUpdate` の末尾で `GameAudioInputs::Tick` が風の時計を進める。
+6. `OnPreShutdown` の冒頭で `GameAudioInputs::Uninstall` を呼ぶ。GameMode の後始末で外しきれなかった入力があれば、登録を外して破棄する。最後に風の時計を破棄し、`Engine` への参照を外す。
 
 ### 環境音の入力
 
@@ -533,7 +534,8 @@ Game は気象と足元の草の密度を環境音のミキサーに渡す。足
 
 風速と突風は `IAudioModule::TryGetResolvedListener` で取得したリスナーの位置で求める。位置を取得できなければメインカメラの位置を使い、カメラも無効なら原点を使う。リスナーの位置を取得できないのは、音声モジュールがないとき、初回の `Tick` より前、リスナーを解決できず原点に退避している間である。風が無効なら風速と突風はともに 0 とする。
 
-通常は描画と同じく `World` の経過秒を使い、`Install` からの累計を `WindClockSeconds` に渡す。一時停止中の加算は 0 秒で、`Tick` と標本の取得が同じフレームに重なっても 1 回だけ加算する。
+風の時計は `Install` で作り、毎フレーム進める。環境音の入力元を作る前から経過秒を積算し、入力元を作り直しても同じ時計を使い続ける。
+通常は描画と同じく `World` の経過秒を使い、標本を取るときに積算値を `WindClockSeconds` に渡す。一時停止中の加算は 0 秒とする。`Tick` と `SampleEnvironment` の両方で時計を更新しても、シミュレーションの通し番号が同じなら 1 回しか加算しない。
 
 ### 足元の地表と音
 
@@ -564,10 +566,25 @@ Game は気象と足元の草の密度を環境音のミキサーに渡す。足
 ### 四足の接地
 
 四足を生成する GameMode は `registerMode` に渡す生成関数で `GameApplicationHandler::GetAudioInputs()` の戻り値を `audioInputs` として受け取る。音声を組み込まないビルドでは `nullptr` が返るので、足音を付ける処理を省く。
-四足を作った後、`Install` を済ませた `GameAudioInputs` で `audioInputs->AttachQuadruped(world, animatorEntity)` を呼ぶ。登録時と同じ `World` と、そこに属する `AnimatorComponent` 付きの Entity を渡す。
-この関数はその Entity に `QuadrupedFootstepComponent` を付け、すでにあれば再利用する。環境音用の草の密度は最後に取り付けに成功した Entity の足元で調べる。
+GameMode の `Enter` などで四足を作った後、`audioInputs->AttachQuadruped(world, scope, animatorEntity)` を呼ぶ。`world` と `scope` には `GameModeContext` の `WorldRef` と `ScopeRef` をそれぞれ渡す。`animatorEntity` は `AnimatorComponent` を持つ Entity である。
+
+`AttachQuadruped` はその Entity に `QuadrupedFootstepComponent` を取り付け、すでにあれば再利用する。`Install` 前や `Uninstall` 後などで `Engine` または風の時計がない場合は `nullptr` を返す。指定した `world` が `Engine` または Entity の `World` と異なる場合、Entity に `AnimatorComponent` がない場合、足音の部品を作れない場合も `nullptr` を返す。
+
+最初の取り付けに成功すると、環境音の入力元と地表の照会先を作る。音声モジュールで利用できる機能に応じて、環境音のミキサーに `SetEnvironmentSource` で入力元を、足音システムに `SetSurfaceQuery` で照会先を登録する。
+渡した `scope` ごとに、Entity を破棄する前（`BeforeEntities`）に実行する後始末を 1 回だけ登録する。同じ `scope` で再び取り付けると、その `scope` に今回の Entity を記録し、取り付け順の末尾に移す。
+
+複数の GameMode が重なると、足音を取り付けた各 `scope` が入力元と照会先を共有する。草の密度は最後に足音を取り付けた Entity の足元で調べる。GameMode の後始末でその `scope` の記録を外すと、草の密度を調べる対象を、残った `scope` の中で最後に足音を取り付けた Entity に戻す。
+最後の `scope` の後始末では、ミキサーと足音システムがそれぞれ登録時と同じかを確かめる。同じ相手には `nullptr` を渡して登録を外し、その後で入力元と照会先を破棄する。
+
+ランチャーなど、どの GameMode も `AttachQuadruped` を呼ばない間は入力元も照会先も作られない。ミキサーは手動の入力値（既定は 0）を使うため、既定のままでは環境音のどの層も鳴らない。
 
 足音の部品は同じ Entity の `AnimatorComponent::OnEvent` を購読する。中断されていない `Point`（時点）と `Begin`（区間の開始）だけを接地の印として受け取る。
+
+同期グループのない複数のクリップから、同じ脚の接地の印が重なって届くことがある。足音の部品は脚ごとに、最後に受け付けた印の更新番号（`AnimEventInfo::Batch`）と更新内の時刻（`OffsetSeconds`）を記録する。
+同じ Animator の 1 回の更新（同じ `Batch`）で同じ脚の印が複数届いたときは、記録した印と次の印の `OffsetSeconds` を比べる。差の絶対値が 1e-4 秒以下なら同じ接地とみなし、最初の 1 件だけを送る。
+
+全脚の記録は `BeginPlay` の開始時、購読の開始時と解除時、`Tick` で `Enabled` が無効だと分かったときに消す。Animator が出来事の列を作り直し、届いた印の `Batch` が前回より小さくなったときも、記録を消してからその印を受け付ける。
+
 接地位置には `SkinnedMeshComponent` から取得した足先のソケットのワールド位置を使う。取得できなければ Entity のワールド位置を使う。
 
 | 脚の番号 | 脚 | 接地の印 | ソケット |
