@@ -15957,5 +15957,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 ### G19-GR106-SHADER-BUNDLE-P2(2026-12-14)
 - Done: `LoadShader` と `ReloadShader` の入口で、シェーダーの置き場の中を指す絶対パスを置き場からの相対の名前に直す(区切りを `/` にそろえ、英字の大文字・小文字とドライブ文字の違いは同じとみなす)。直した名前をバンドルの項目名・メモリのキャッシュの鍵・`--record-shader-manifest` の記録・ソースの読み込みに使う。置き場の外の絶対パスと相対パスの扱いは変えていない。Debug で AssetCook と Game のビルドが通った(exit=0)。
 - Next: なし。
-- Notes: 上の要起票 2 件(置き場の中の絶対パスが記録に残り `--check-recorded` が拒否する)はこの項目で直した。置き場が相対パスで設定されている場合は絶対パスと一致しないので、今までどおりバンドルに無いものとして扱う。撮影・計測の確かめは回さない決まり。
+- Notes: 上の要起票 2 件(置き場の中の絶対パスが記録に残り `--check-recorded` が拒否する)はこの項目で直した。撮影・計測の確かめは回さない決まり。
 - U2 置き場の比較の前にパスを字面で整理し、相対の置き場を絶対化する: 着地(直し 0 回)
+- 差し戻し 1 回目の対応: 比べる前に絶対パスと置き場の両方を字面で整理し(重なった区切り・`.`・`..` を除く)、相対で設定された置き場は作業ディレクトリから絶対化してから比べる。`C:/Shaders//fullscreen.vert` も、置き場 `Assets/Shaders` に対する `<作業ディレクトリ>/Assets/Shaders/fullscreen.vert` も `fullscreen.vert` になる。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target AssetCook Game -- /m:1` が exit 0(Game.exe・AssetCook.exe までリンク。`.harness/relay/G19-GR106-SHADER-BUNDLE-P2.verify/verify-1.txt`)。試験は作らず回していない。
