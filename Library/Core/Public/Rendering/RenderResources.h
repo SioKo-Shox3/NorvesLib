@@ -40,6 +40,7 @@ namespace NorvesLib::Core::Asset
 
 namespace NorvesLib::Core::Rendering
 {
+    struct MeshCreateInfo;
     struct SubMesh;
     struct DrawCommand;
     struct SkinnedLodView;
@@ -258,6 +259,8 @@ namespace NorvesLib::Core::Rendering
                       uint32_t indexCount,
                       const SubMesh* subMeshes,
                       uint32_t subMeshCount);
+        /** @brief 32 ビットのインデックスと任意の第 2 頂点ストリームを含むメッシュを登録する。 */
+        bool Register(MeshDataHandle handle, const MeshCreateInfo& info);
         const MeshGPUData *GetGPUData(MeshDataHandle handle) const;
         bool TryGetSubMeshRanges(MeshDataHandle handle,
                                  Container::FixedArray<SubMeshRange, MAX_MATERIAL_SLOTS>& out,

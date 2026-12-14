@@ -8703,9 +8703,10 @@
 - after: G16-GR75-AMBIENCE, G16-GR75-FOOTSTEPS, G16-GR75-EVENTS, G4-GR05-COMPONENT-CASES, G3-GR11-FOOT-CONTACT-SOURCE, G5-GR38-HEIGHTFIELD-QUERY, G5-GR38-PHYSICS-HEIGHTFIELD, G5-GR42-GRASS-FIELD-CORE, G5-GR42-GRASS-FIELD-ASSET, G5-GR46-WIND-FIELD, G5-GR46-VERTEX-ANIM, G7-GR49-ENV-PARAMS, G7-GR49-ENV-SYSTEM, G7-GR49-ENV-INTERFACES, G7-GR53-WET-MODEL, G7-GR53-WET-WRITERS
 - gr: GR75
 - needs-gr: GR05, GR11, GR38, GR42, GR46, GR49, GR53
-- done-when: (1) Game の側(`Game/Gameplay/Audio/`)に次の 3 つを置く。`AmbienceEnvironmentSource` と `TerrainSurfaceQuery` は、四足のいる GameMode が `AttachQuadruped` を呼んだときに初めて作り、音のモジュールへ登録する(`SetEnvironmentSource`・`SetSurfaceQuery`)。その GameMode の `GameModeScope` の後始末(`BeforeEntities`)で登録を外して破棄する。ランチャーと、`AttachQuadruped` を呼ばない GameMode では作らない。3 つの JSON の定義は、既定のバンクの読み込みの後に読んでよい。`AmbienceEnvironmentSource` は、気象が有効なときだけ G7 の `EnvironmentState` の雨量・濡れ・雲量・霧・時刻を渡す。風は GR46 の `EvaluateWind` をリスナーの位置で評価する。気象が有効なら解決した風を、無効なら `RenderingCoordinator::GetWindParameters()` の場面の風を使う。草の密度は GR42 の草の場の `Sample(x,z)` を四足の足元で引き、気象の有無に依らず渡す。樹冠の密度(GR56)は 0、水たまり(GR59)は無しのまま。`TerrainSurfaceQuery`(`ISurfaceQuery` の実装)は、草の密度が閾値以上なら grass を返す。それ以外は GR38 の `TerrainSystem::SampleGround(x,z)` の `SurfaceId` の層を、TerrainComponent の層の表で結んだ表面名へ写す。結んでいない高さ場では仮の対応表を使う。濡れは `EnvironmentState` から取る。`QuadrupedFootstepComponent` は、`AnimatorComponent::OnEvent` の `Foot.<脚>.Down`(GR11)を `FootfallEvent` にする。同じ Animator の 1 回の更新(`AnimEventInfo::Batch` が同じ)の中で、同じ脚の `Foot.<脚>.Down` が `OffsetSeconds` の差 1e-4 秒以下で複数のクリップから届いたら、1 件だけ送る。接地の印で接地を送れるクリップ(印を持ち、重みが印の最低重み以上)が 1 本も無い間だけ、移動の速さと歩様の歩幅(GR05 の `StrideLength`)で `FootfallPhaseAccumulator` を進め、同じ脚を二重に送らない。印の有無は、グラフの差し替えとクリップのメタデータの版の変化で判定し直す。GaitId は Animator のパラメータ `GaitId` から取る。(2) 既定のデータとして `Assets/Audio/Ambience/Default.ambience.json`(雨の弱・強・風・草擦れの層)、`Assets/Audio/Footsteps.json`(grass・dirt・rock・default × 乾き・濡れ、水しぶき)、`Assets/Audio/Events.json`(衝突と戦闘のイベントの名前の枠)を置く。仮の音は `Scripts/GenerateProvisionalAudio.py` で作る(合成・モノラル・小さいファイル)。置き場は `Assets/Audio/Provisional/` で、バンクの source_ref に「仮・合成」と書く。cook の経路は G8 の既定のバンクと同じにする。Debug の Game のビルドが通る。
+- done-when: (1) `QuadrupedFootstepComponent` の接地の重複判定は、同じ Animator でグラフを差し替えたり Detach したりした後(`GetRootMotionFrame().SourceGeneration` が変わった後)に届く `Foot.<脚>.Down` を、前の記録と `Batch`・`OffsetSeconds` が同じでも重複として捨てず `FootfallEvent` にする。重複判定の記録に SourceGeneration を持たせ、世代が変わったら記録を消す。(2) `AttachQuadruped` を呼んだ GameMode から `RequestExitApplication` で終了するとき、`GameApplicationHandler::OnPreShutdown` では入力(`AmbienceEnvironmentSource`・`TerrainSurfaceQuery`)と後始末の `Owner` を破棄しない。その後の `GameModeStateMachine::Shutdown` で、最後の有効な `GameModeScope` の `BeforeEntities` が `SetEnvironmentSource(nullptr)`・`SetSurfaceQuery(nullptr)` で登録を外し、入力を破棄する。入力が参照する `AmbienceWindClock` は入力より後に片付ける。(3) Debug の Game のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Game/Gameplay/Audio, Game/GameApplicationHandler.cpp, Game/GameApplicationHandler.h, Game/Gameplay/Locomotion/QuadrupedLocomotionComponent.h, Library/Core/Public/Scene/TerrainSurfaceProvider.h, Library/Core/Private/Scene/TerrainSurfaceProvider.cpp, Library/Modules/Audio/Public/Audio/AmbienceMixer.h, Library/Modules/Audio/Public/Audio/IAudioModule.h, Library/Modules/Audio/Private/Audio/AmbienceDefinition.cpp, Library/Modules/Audio/Private/Audio/AudioServiceModule.cpp, Assets/Audio, Scripts/GenerateProvisionalAudio.py, Docs/Architecture/AudioFlow.md, Docs/AudioValidation/GR75Acceptance.md, TASKS.md, PROGRESS.md
+- weight: heavy
 - effort: max
 - notes: 段階をまたぐ注意 4405・4486 行のとおり、風は G7-S1 で決めた GR46 の CPU の評価関数(G5-GR46-WIND-FIELD の `Library/Core/Public/Rendering/Wind.h` の `EvaluateWind`)を呼び、`WindField::SampleWind` は使わない。気象の正本は G7-GR49-ENV-SYSTEM の `Library/Core/Public/Environment/EnvironmentState.h`、濡れは G7 の GR53。地表は G5-GR38-HEIGHTFIELD-QUERY の `TerrainSystem::SampleGround` の `GroundSample.SurfaceId`(層 → 表面の名前の表は地形の材質の記述)、草は G5-GR42-GRASS-FIELD-CORE の `Sample(x,z)` の `GrassSample.Density`、接地は G3-GR11-FOOT-CONTACT-SOURCE の `Foot.<LF|RF|LH|RH>.Down`、Animator の出来事は `AnimatorComponent::OnEvent`(`AnimatorComponent.h:61`)。G13 の GR115(表面の照会 `SceneQuery::QuerySurface`。`G13-GR115-*`)は多くの前提を待つので、ここでは `ISurfaceQuery` に GR38 だけを包ませ、GR115 の照会への差し替えは G16-GR73-ACOUSTICS-AI-WIRE で行う(seam の型は変えない)。特定の場面には付けず、Component とデータの受け口だけを作る。`Game/GameApplicationHandler.cpp` は共有のファイルなので差分を小さくし、起動の流れと各シーンの見た目を変えない(音だけ)。試験を足す前に `Docs/Testing.md` の 3 点を書く。起動しての確かめは G16-GR75-AMBIENCE-CHECK。
 
@@ -9317,7 +9318,7 @@
 - notes: G17-S1・G17-S2 は G17-GR33-STATIC-IMPORT の notes。ロードマップ 3053 行は「NVSKEL は GR32 の 0.2 ヘッダが予約した ExtraVertex 領域を使う」とだけ書くが、今の骨格つきの主な経路は G2 の `--rig-split`（NVSKEL v1 の 3 資産）なので、両方に入れる。`MeshVertexExtra.h` と接線の生成の関数を共有するため G17-GR33-STATIC-IMPORT の後にした。G2 の `G2-GR82-SKELETON-HINT-LEGACY` などが同じ `SkeletalGltfDecode.cpp` を触るので needs-gr でつなぐ。危険地帯（アセットの形式・アセットロード）なので評価者を通す。試験を足す理由: 複数 primitive の連結や影響の縮約で拡張が 1 頂点ずれても、接線がわずかにずれるだけで撮影では見分けにくく黙って起きる。ロードマップ 3051・3053 行、要件 `#### GR33`。
 
 ## G17-GR33-RASTER-STREAM: 通常のメッシュとスキンのラスタの描画が拡張の頂点を第 2 の頂点ストリームで読み、頂点の接線で法線マップの TBN を作る
-- status: todo
+- status: done
 - after: G17-GR33-STATIC-IMPORT, G17-GR33-SKINNED-IMPORT, G5-GR26-GBUFFER-CONTRACT, G5-GR26-MATERIAL-PARAMS, G5-GR26-LIGHTING-MODELS, G5-GR26-GBUFFER-PROGRAMS
 - gr: GR33
 - needs-gr: GR26
@@ -10006,7 +10007,7 @@
 - notes: ロードマップ 3287 行の B4 の後半（Camera・Env・Anim・Audio）と B5（イベント）。GR49（`G7-GR49-ENV-SYSTEM`・`G7-GR49-ENV-INTERFACES`）と GR72（`G8-GR72-SOUND-SYSTEM` ほか）を needs-gr で待つ。GR10・GR11・GR13 の実装は入っていて（G3 の notes: GR98 の名前渡しは当面は添字渡し）、残りは起動の確かめだけなので needs-gr に書かない。UNCERTAIN: `Library/Core/Public/Environment` は今は無く、G7 が作る（paths はその前提）。音の口の置き場（Core の `IAudioService` か Modules/Audio か）は G8 の実装を読んで合わせる。カメラの getter が無い値（ロードマップ 3287 行「getter は未確認」）は作らずに Docs に書く。物理の通知の遅延の時点は、G8 の判定（`GameplayModule::LateTick`。G8-S2）と食い違わないよう、G8 の notes を読んで合わせる。ScriptPhysicsEventTest は Physics を使うので Core の束でなく `PhysicsDynamicsTest` の束に入れる。危険地帯（Public API・Object の寿命・モジュールの境界）なので評価者を通す。試験を足す理由: コールバックの中での増減の破損と購読の解除漏れは、後で落ちるまで黙って起きる。
 
 ## G18-GR98-COROUTINES: AngelScript で wait・yield を使う逐次の処理（コルーチン）を書けるようにし、リロードで数値の状態を引き継ぎ、同じスクリプトのモジュールを共有する
-- status: blocked
+- status: todo
 - after: G18-GR98-API-CORE, G18-GR101-CHANGE-DETECT
 - gr: GR98
 - done-when: (1) `Library/Core/Private/Scripting/ScriptCoroutine.{h,cpp}` の `ScriptCoroutineScheduler`（自作。contextmgr の add-on は使わない）: レコード {コンテキスト, 関数（delegate も可）, 束縛の slot, 世代, 待ちの種類（秒・実時間・フレーム・固定ステップ・述語・join）, 残り}。`funcdef void CoroutineFn()`、`StartCoroutine(CoroutineFn@)` → ハンドル、`wait(float)`・`waitReal(float)`・`waitFrames(int)`・`waitFixed(int)`・`yield()`・`waitUntil(Predicate@)`・`join(h)`・`Stop(h)`。待ちは `asGetActiveContext()` の UserData で自分のレコードを引いて条件を書き、Suspend する（コルーチンの外から呼んだら例外）。再開は `ScriptComponent` の Tick の直後に行う。所有の Entity の有効・破棄に従い、Entity の深さ優先の順で決定的に再開する。`waitFixed` は FixedTick の中で再開する。EndPlay・Unbind・リロードの解放では、object の解放の前にそのコルーチンを Abort して解放する（object → module の解放の順を崩さない）。例外はコルーチンごとに fault にし、行番号と関数名をログに出す（束縛は止めない）。コンテキストの数に上限を置く（256。仮）。(2) リロードの状態の引き継ぎ（v2-lite）: 旧の object の float・int・bool・string・Vector3・Quaternion のメンバのうち、名前と型が一致するものだけを、BeginPlay の前に新しい object へ写す。コルーチンは引き継がずに破棄し、BeginPlay からやり直す。`ScriptSourceTracker` の読み出し・ハッシュ・ポーリングは `FileChangeWatcher` へ寄せる（0.25 秒の周期は変えない）。監視が有効なとき、束縛の直接の読み比べを省いてよいのは、監視側がそのファイルを確定済み（基準がある・落ち着き待ちでない・存在する）で、確定のハッシュがその束縛の承認したハッシュと等しいときだけにする。確定のハッシュが承認と違えば、通知の有無に関わらず直接読み比べる。再束縛の直後に、監視側の確定と同じ内容へファイルを戻した場合も、それ以降の周期で検出して戻す。落ち着き待ちの間は読まずに待つ。(3) `ScriptModuleCache`: モジュールを（論理パス, 内容のハッシュ）で共有し、リロードはパスごとに 1 回のビルドと、該当する束縛の object の作り直しにする。ビルド中（大域変数の初期化中）のモジュールと同じ（論理パス, ハッシュ）の束縛を求められたら、2 回目のビルドも大域変数の初期化もせず、その束縛を失敗にして理由をログに出す。外側のビルドと束縛は続ける。別の鍵の入れ子の束縛は今のまま。共有の前後の比較に使う Stats の区間（コルーチンの再開・モジュールのビルド）と、ビルド数・共有の数を取る口を置く。値の測定と PROGRESS.md への記録は起動を伴うので、このタスクには含めない（G18-GR98-CHECK で行う）。(4) `Docs/Architecture/Scripting.md` に、コルーチン・引き継ぎ・モジュールの共有・入れ子の束縛の制限・監視との照らし合わせを書く。Debug の Game のビルドが通る。
@@ -10018,7 +10019,7 @@
 - status: todo
 - after: G18-GR101-CHANGE-DETECT
 - gr: GR99
-- done-when: (1) `Library/Core/Public/Debug/TuningRegistry.h`（実装は `Private/Debug/`）: 各システムが起動時に `group.Float(名前, &設定の構造体のメンバ, 最小, 最大, 単位)`・`Int`・`Bool`・`Vector3`・`Color` で登録する（値は借用のポインタ。登録した側が寿命の間に解除する）。範囲の外の値は、JSON の読み込み・保存と、登録した値を書く ImGui の入力のすべてで、登録簿の 1 つの丸めの関数（`ClampInput`）で丸めてログに出す（ImGui に先に黙って丸めさせない）。対象の ImGui の入力は次で全部: 「調整値」画面の全項目（スライダーの Ctrl+クリックの数値入力と色の成分の数値入力を含む）と、既存の「空の太陽」画面のうち登録した値を書く仰角・方位・手動露出 EV100 のスライダー（一時変数で受けて `ClampInput` を通してから反映する。範囲は登録と同じで、仰角の上限は 89 度）。色の編集は RGB の数値入力とドラッグだけにし（`DisplayRGB`・`InputRGB`・`NoOptions`・`NoPicker` を明示）、HSV・Hex の入力とピッカーを出さない。ImGui の外の経路（矢印キーで動かすときの LightController のピッチの制限、JSON が無いときに保つ起動の引数の値）はこの丸めの対象にしない。(2) 保存は `Assets/Tuning/<group>.tuning.json`（`{"version": 1, "values": {...}}`。`Library/Core/Public/Text` の JsonWriter・JsonDocument）。登録したときにファイルが在ればそれを読み、ImGui の保存で一時ファイル → 置き換えの手順で書く（`PathTracingExrOutput.cpp` と同じ手順）。知らないキーは消さずに残し、version が違えば警告して読める値だけ読む。手で書き換えたファイルは `FileChangeWatcher` で 0.5 秒以内に反映する（開発ビルドだけ）。ImGui の保存・再読込のどちらの直後でも監視の比較の基準を更新し、直後に手で元へ戻したファイルも 0.5 秒以内に反映する。シーンの保存（SceneSerializer の PROPERTY）には載せない。(3) `Game/Debug/TuningImGuiView`（`NORVES_ENABLE_IMGUI` で囲む）: 登録からグループごとにスライダー・チェックを自動で作り、既定へ戻す・保存・再読込のボタンを持つ。角度の単位は既存の画面と同じ「度」で出す。(4) 最初の利用者: Rendering3DTest の太陽（`SkySunControl`・`DirectionalLightEditSubRoutine` が今は起動のたびに初期値へ戻す値）と露出を group `sun`・`exposure` で登録する。`Assets/Tuning/` に JSON を置かないかぎり起動画面の値は変わらない。(5) Debug の Game のビルドが通る。
+- done-when: (1) `Game/Debug/TuningImGuiView.cpp` の「調整値」画面の色(`TuningType::Color`)の `ImGui::ColorEdit3` のフラグに `ImGuiColorEditFlags_HDR` を足し、ドラッグでも Ctrl+クリックの数値入力でも、0〜1 の外へ出た成分を ImGui に先に丸めさせず、既存の `group.ClampInput` で丸めて警告してから登録した値へ反映する(`Float`・`DisplayRGB`・`InputRGB`・`NoOptions`・`NoPicker`・`NoDragDrop` は保つ)。HDR を避ける理由を書いた今のコメントは、HDR を付ける理由に書き直す。(2) Debug の Game のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Public/Debug/TuningRegistry.h, Library/Core/Private/Debug/TuningRegistry.cpp, Library/Core/CMakeLists.txt, Library/Core/Public/Engine/Engine.h, Game/Debug/TuningImGuiView.h, Game/Debug/TuningImGuiView.cpp, Game/GameModes/Rendering3DTest/DirectionalLightEditSubRoutine.cpp, Game/GameModes/Rendering3DTest/DirectionalLightEditSubRoutine.h, Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp, Game/GameModes/Rendering3DTest/SkySunControl.h, Game/GameApplicationHandler.cpp, Game/GameApplicationHandler.h, TASKS.md, PROGRESS.md
 - effort: xhigh
@@ -11179,3 +11180,31 @@ TASK にした理由（判断の根拠）:
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Private/Resource/MeshResource.cpp
 - from: G17-GR33-RASTER-STREAM
+
+## G8-GR17-ENEMY-COMPONENT-P2-P1: 元のタスクの範囲の外に残ったメッシュの回転のキーと粒子の回転軸を、描画の新しい回転の向きに合わせる(CinematicShowcase のキー 3 件と、VFX の速度の向きへの回転)
+- status: todo
+- done-when: `Assets/Cutscenes/showcase_basic.cutscene.json` の `hero_move` の t=192000 の回転が (0, -1, 0, 0)、`crate_move` の t=192000 の回転が (0, -0.258819, 0, 0.965926) になる。`Assets/Cutscenes/showcase_outdoor.cutscene.json` の `beacon_turn` の t=192000 の回転が (0, -0.382683, 0, 0.92388) になる。これ以外のキー(位置、t=0 の単位回転、カメラ)は変えない。`Library/Core/Private/Particle/VfxEffectSystem.cpp` の `bAlignToVelocity` の分岐では、回転軸を (-vy, vx, 0) を水平の長さで割った値にする。回転 R(q) で局所 +Z を回したとき、水平の成分が速度の水平の成分と同じ向きになるようにする。その直前の説明の行も新しい向き(`p*M = R(q)·(s∘p) + t`)に合わせる。Debug の Game のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Assets/Cutscenes/showcase_basic.cutscene.json, Assets/Cutscenes/showcase_outdoor.cutscene.json, Library/Core/Private/Particle/VfxEffectSystem.cpp
+- weight: light
+- after: G8-GR17-ENEMY-COMPONENT-P2
+- from: G8-GR17-ENEMY-COMPONENT-P2
+
+## G8-GR17-ENEMY-COMPONENT-P2-P2: インポスターの頂点シェーダーが、ワールド行列からの回転の取り出しを、列に拡縮が掛かる新しい行列の形で行うようにする
+- status: todo
+- done-when: `Assets/Shaders/impostor_gbuffer.vert` の `ExtractWorldToObjectRotation` の処理を次の形にする。GLSL では世界行列が R·S になり、拡縮は列に掛かる。そこで、その列を正規化して R を求め、その転置をワールドから物体への回転として返す。拡縮が 0 の列が 1 本・2 本・3 本のときの補い方と、負の拡縮の符号の残し方は、今の「行」を対象にした規則を「列」に移して保つ。36 行から始まる説明(「各行に拡縮が掛かる」)を新しい行列の形に書き直す。一様な拡縮の個体では、返す回転を今と同じにする。`AssetCook --bake-shaders` が全シェーダーを変換し、終了コード 0 で終わる。Debug の Game と AssetCook のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game AssetCook -- /m:1`
+- verify: `build/Tools/AssetCook/Debug/AssetCook.exe --bake-shaders --manifest Assets/Shaders/shaders.manifest.json --shader-dir Assets/Shaders --out build/Game/Debug/ShaderBundleCheck/shaders.nvspv`
+- paths: Assets/Shaders/impostor_gbuffer.vert
+- effort: high
+- after: G8-GR17-ENEMY-COMPONENT-P2
+- from: G8-GR17-ENEMY-COMPONENT-P2
+
+## G8-GR17-ENEMY-COMPONENT-P2-P3: 回転の向きの変更で実装と合わなくなった、公開 API の説明と設計の文書を今の実装に合わせる
+- status: todo
+- done-when: `Library/Core/Public/Component/SkinnedMeshComponent.h` の `TryGetJointWorldTransform` の説明を今の実装に合わせる。今の実装は、関節のモデル行列を行ごとに分解し、所有者のワールド変換と Entity の親子と同じ規則(回転は四元数の積、拡縮は成分ごとの積、位置は行列の積)で合成する。説明に書く成功と失敗の条件を、実装の判定と一致させる。今の説明にある「CreateWorldRowVector で再構成できる TRS だけ」「shear は false」の記述は消す。`Docs/Architecture/TickStages.md` 178 行の同じ契約の記述も同じ内容に直す。`Docs/Architecture/AnimationRuntime.md` では、ソケットの合成の順(556 行付近)、MeshToWorld の説明(95 行付近)、共役の境界の説明(5 行付近)のうち、新しい向き(`p*M = R(q)·(s∘p) + t`)と合わない記述を直す。`Scripts/VerifyBananaPile.py` 101 行の「描画は回転の共役を点に掛ける」という説明を、今の配置の回転(`MakeBananaRotation`)との関係を書く形に直す。計算の値は変えない。Debug の Game のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Component/SkinnedMeshComponent.h, Scripts/VerifyBananaPile.py, Docs/Architecture/AnimationRuntime.md, Docs/Architecture/TickStages.md
+- weight: light
+- after: G8-GR17-ENEMY-COMPONENT-P2
+- from: G8-GR17-ENEMY-COMPONENT-P2

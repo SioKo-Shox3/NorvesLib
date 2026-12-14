@@ -38,6 +38,7 @@ namespace NorvesLib::Core
             if (sourceMesh)
             {
                 m_VertexData = sourceMesh->m_VertexData;
+                m_ExtraVertexData = sourceMesh->m_ExtraVertexData;
                 m_IndexData = sourceMesh->m_IndexData;
                 m_VertexLayout = sourceMesh->m_VertexLayout;
                 m_VertexCount = sourceMesh->m_VertexCount;
@@ -87,6 +88,8 @@ namespace NorvesLib::Core
     {
         m_VertexData.clear();
         m_VertexData.shrink_to_fit();
+        m_ExtraVertexData.clear();
+        m_ExtraVertexData.shrink_to_fit();
         m_IndexData.clear();
         m_IndexData.shrink_to_fit();
         m_SubMeshes.clear();
@@ -99,6 +102,7 @@ namespace NorvesLib::Core
     {
         size_t size = 0;
         size += m_VertexData.size();
+        size += m_ExtraVertexData.size() * sizeof(Rendering::MeshVertexExtra);
         size += m_IndexData.size() * sizeof(uint32_t);
         size += m_SubMeshes.size() * sizeof(Rendering::SubMesh);
         size += m_MaterialSlots.size() * sizeof(Rendering::MaterialSlot);
@@ -1243,6 +1247,13 @@ namespace NorvesLib::Core
     Container::TSharedPtr<MeshResource> MeshResource::CreateFromInfo(
         const Rendering::MeshCreateInfo &createInfo)
     {
+        if (!createInfo.ExtraVertexData.empty() && createInfo.ExtraVertexData.size() != createInfo.VertexCount)
+        {
+            NORVES_LOG_WARNING("MeshResource", "拡張の頂点数が一致しないためメッシュを作成できません。vertexCount=%u extraCount=%zu",
+                               createInfo.VertexCount, createInfo.ExtraVertexData.size());
+            return nullptr;
+        }
+
         const bool isUInt16 = createInfo.IndexType == Rendering::IndexFormat::UInt16;
         const size_t indexSize = isUInt16 ? sizeof(uint16_t) : sizeof(uint32_t);
         const size_t indexCount = createInfo.IndexCount;
@@ -1270,6 +1281,7 @@ namespace NorvesLib::Core
             mesh->SetVertexData(std::move(vertexData));
             mesh->m_VertexCount = createInfo.VertexCount;
         }
+        mesh->m_ExtraVertexData = createInfo.ExtraVertexData;
 
         // インデックスデータをコピー
         if (createInfo.IndexData && indexCount > 0)
