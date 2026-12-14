@@ -16061,3 +16061,70 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: AngelScript を使うシーンで、スクリプトにクラスを足して保存し、すぐに ScriptComponent のクラス名をそのクラスへ替えたとき、書きかけの内容で読み込まずに保存が落ち着いてから切り替わること。
 - Next: `G18-GR98-CHECK` で実行中の Game の確かめと、コルーチンの Tick の費用・200 体のビルドの時間の測定と記録をする（起動しない決まりで今は止まっている）。
 - Notes: ファイルのロックや書き込みが続いて内容が確定しない間は、ソースの読み直しも再束縛も待ち続ける（待ちに期限は置いていない）。この実行枠では FreeType のサブモジュールが未取得だったので、本体のリポジトリにある同じ版のコミットから取得してから構成した（追跡しているファイルは変えていない）。
+
+- U16 U2 の差分を当て直す: 着地(直し 0 回)
+- U15 U1 の差分を当て直し、キャッシュの排他をリロードと集合作りに広げる: 着地(直し 0 回)
+- U3 View と PostProcessStack がパスの初期化をシェーダーの持ち主の範囲で包む: 着地(直し 0 回)
+- U4 RenderingCoordinator がリロードの要求を FramePacket で受け、フレームの境界でアイドルを待って再コンパイルとパスへの通知とログを行う: 着地(直し 0 回)
+- U6 GBufferPass のシェーダーのリロード: 着地(直し 0 回)
+- U5 RenderingCoordinator がシェーダーのディレクトリを FileChangeWatcher で監視する: 着地(直し 0 回)
+- U7 VisibilityRasterPass のシェーダーのリロード: 着地(直し 0 回)
+- U8 VisibilityResolvePass のシェーダーのリロード: 着地(直し 0 回)
+- U17 U9・U10・U11 の差分を当て直す: 着地(直し 0 回)
+- U12 Game の入力 ReloadShaders(F9)と、開発ビルドでのシェーダーの監視の有効化: 着地(直し 0 回)
+- U13 EngineStatsImGuiView にシェーダーの再読み込みのボタンと結果の表示を足す: 着地(直し 0 回)
+- U14 RenderingFlow.md にシェーダーのリロードの決まりを書き、タスクの確かめを回す: 着地(直し 0 回)
+## G18-GR101-SHADER-PASSES（2026-12-13、run 20261213-184005 の反復 1）
+- Done: 実行中にシェーダーを直すと、主な描画のパスが新しいシェーダーで描くようにした。`ShaderManager` は再コンパイルの結果（差し替え・変化なし・失敗とエラー文）を返し、失敗したシェーダーは前のものを残す。SPIR-V が前と同じなら差し替えない。`IViewPass` に `SupportsShaderReload()`・`OnShadersReloaded(const ShaderReloadSet&)` を足し、`GBufferPass`・`VisibilityRasterPass`・`VisibilityResolvePass`・`LightingPass`・`SkyAtmospherePass`・`VolumetricsPass`・`ToneMappingPass`・`BloomPass` が該当するシェーダーとパイプラインを手放し、`LoadShader` から取り直して作り直す。`RenderingCoordinator` は要求を `FramePacket` で受け、RenderThread のフレームの境界で `WaitIdle` の後に再コンパイルとパスへの通知を行い、`SHADER_RELOAD generation=<n> changed=<k> rebuilt=<m> failed=<f>`・`SHADER_RELOAD_FAILED`・`SHADER_RELOAD_RESTART_REQUIRED pass=<名前>` をログに出す。きっかけは Debug の文脈のアクション `ReloadShaders`（F9）、ImGui の「Engine Statistics」の「シェーダー」の欄のボタン、シェーダーのディレクトリの監視（開発ビルドだけ）。新しいパスが守る決まりを `Docs/Architecture/RenderingFlow.md` の「シェーダーの再読み込み」に書いた。
+- 確かめ: タスクの verify から試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク（`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。ctest の行と `ShaderHotReloadVulkanTest`・`Docs/Testing.md` の 3 点は、試験を作らない・回さない決まりにより作っていない・回していない。
+- 人が見るときの見どころ: 開発ビルドの Game で、どのシーンでもよい（Rendering3DTest が分かりやすい）。`tonemapping.frag` や `lighting.frag` の定数を書き換えて保存するか F9 を押すと、再起動せずに画面が変わる。わざと壊して保存すると、画面は前のまま描き続け、「Engine Statistics」の「シェーダー」の欄にファイル名とエラー文が出る。リロードしないかぎり見た目は今と同じ。撮影・計測の確かめは回さない決まり。
+- Notes: 対応していないパス（`DDGIProbePass` の `DDGI/*.comp`、`AtmosphereProbePass`、`volumetrics_probe.frag` を読むフォグのプローブなど）のシェーダーが差し替わると、`SHADER_RELOAD_RESTART_REQUIRED` を出して再起動まで前のシェーダーで描く。`sky_atmosphere.frag` は空のパスが読むがパイプラインには使っていない。U9〜U11 は前の実行枠の作業ツリーを道具が取り込めなかったため、読み終えた差分を U17 でそのまま当て直した。`Game/GameApplicationHandler.h:186` のコメントは道具を 3 つと書いたまま（範囲外のため触っていない）。
+- U18 可視バッファの 2 パスの作り直しを、通知の中からフレームの組み立て(Compile の前)へ遅らせる: 着地(直し 0 回)
+- U19 シェーダーの持ち主の名前の記録の漏れと、英語のエラー文を直す: 着地(直し 0 回)
+- U20 RenderingFlow.md のシェーダーの再読み込みの節を今のコードに合わせ、タスクの確かめを回す: 着地(直し 0 回)
+## G18-GR101-SHADER-PASSES 差し戻しの修正（2026-12-13、run 20261213-234008 の反復 1）
+- Done: 評価の差し戻し 3 点を直した。(1) `VisibilityRasterPass`・`VisibilityResolvePass` は通知の中ではシェーダーとパイプラインを手放して印を立てるだけにし、`IViewPass` に足した既定で何もしない `PrepareReloadedShaders(ViewRenderContext&)` で、`View` が開発ビルドで有効なパスにだけグラフの Compile の前に取り直して作り直す（無効なパスでは作り直さない）。(2) シェーダーの持ち主の名前の漏れを直した: `LightingPass` が並列の記録の準備で呼ぶ `DDGIProbePass` の読み込み、ImGui のオーバーレイのパスと描画の拡張の `Initialize` を、それぞれの名前の範囲で包む。これで `DDGI/*.comp` や `mesh2d.frag` が差し替わると `SHADER_RELOAD_RESTART_REQUIRED pass=DDGIProbePass` などの正しい名前が出る。(3) 触ったブロックの英語のエラー文を日本語にした。`Docs/Architecture/RenderingFlow.md` の「シェーダーの再読み込み」の節を今の動きに合わせた。
+- 確かめ: 試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク（`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。ctest の行は試験を回さない決まりにより回していない。
+- 人が見るときの見どころ: 前の節と同じ。加えて、開発ビルドの Game で `visbuffer.frag` か `visbuffer_resolve.comp` を書き換えて保存すると、次のフレームから可視バッファの経路の絵が変わる。`DDGI/ProbeRadiance.comp` を書き換えるとログに `SHADER_RELOAD_RESTART_REQUIRED pass=DDGIProbePass` が出て、「Engine Statistics」の「シェーダー」の欄に未対応のパスとして出る。撮影・計測の確かめは回さない決まり。
+- Notes: `DDGIProbePass` のシェーダーは自動では作り直さず、再起動を促す（段階の導入）。
+- U16 U2 の差分を当て直す: 着地(直し 0 回)
+- U15 U1 の差分を当て直し、キャッシュの排他をリロードと集合作りに広げる: 着地(直し 0 回)
+- U3 View と PostProcessStack がパスの初期化をシェーダーの持ち主の範囲で包む: 着地(直し 0 回)
+- U4 RenderingCoordinator がリロードの要求を FramePacket で受け、フレームの境界でアイドルを待って再コンパイルとパスへの通知とログを行う: 着地(直し 0 回)
+- U6 GBufferPass のシェーダーのリロード: 着地(直し 0 回)
+- U5 RenderingCoordinator がシェーダーのディレクトリを FileChangeWatcher で監視する: 着地(直し 0 回)
+- U7 VisibilityRasterPass のシェーダーのリロード: 着地(直し 0 回)
+- U8 VisibilityResolvePass のシェーダーのリロード: 着地(直し 0 回)
+- U17 U9・U10・U11 の差分を当て直す: 着地(直し 0 回)
+- U12 Game の入力 ReloadShaders(F9)と、開発ビルドでのシェーダーの監視の有効化: 着地(直し 0 回)
+- U13 EngineStatsImGuiView にシェーダーの再読み込みのボタンと結果の表示を足す: 着地(直し 0 回)
+- U14 RenderingFlow.md にシェーダーのリロードの決まりを書き、タスクの確かめを回す: 着地(直し 0 回)
+## G18-GR101-SHADER-PASSES（2026-12-13、run 20261213-184005 の反復 1）
+- Done: 実行中にシェーダーを直すと、主な描画のパスが新しいシェーダーで描くようにした。`ShaderManager` は再コンパイルの結果（差し替え・変化なし・失敗とエラー文）を返し、失敗したシェーダーは前のものを残す。SPIR-V が前と同じなら差し替えない。`IViewPass` に `SupportsShaderReload()`・`OnShadersReloaded(const ShaderReloadSet&)` を足し、`GBufferPass`・`VisibilityRasterPass`・`VisibilityResolvePass`・`LightingPass`・`SkyAtmospherePass`・`VolumetricsPass`・`ToneMappingPass`・`BloomPass` が該当するシェーダーとパイプラインを手放し、`LoadShader` から取り直して作り直す。`RenderingCoordinator` は要求を `FramePacket` で受け、RenderThread のフレームの境界で `WaitIdle` の後に再コンパイルとパスへの通知を行い、`SHADER_RELOAD generation=<n> changed=<k> rebuilt=<m> failed=<f>`・`SHADER_RELOAD_FAILED`・`SHADER_RELOAD_RESTART_REQUIRED pass=<名前>` をログに出す。きっかけは Debug の文脈のアクション `ReloadShaders`（F9）、ImGui の「Engine Statistics」の「シェーダー」の欄のボタン、シェーダーのディレクトリの監視（開発ビルドだけ）。新しいパスが守る決まりを `Docs/Architecture/RenderingFlow.md` の「シェーダーの再読み込み」に書いた。
+- 確かめ: タスクの verify から試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク（`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。ctest の行と `ShaderHotReloadVulkanTest`・`Docs/Testing.md` の 3 点は、試験を作らない・回さない決まりにより作っていない・回していない。
+- 人が見るときの見どころ: 開発ビルドの Game で、どのシーンでもよい（Rendering3DTest が分かりやすい）。`tonemapping.frag` や `lighting.frag` の定数を書き換えて保存するか F9 を押すと、再起動せずに画面が変わる。わざと壊して保存すると、画面は前のまま描き続け、「Engine Statistics」の「シェーダー」の欄にファイル名とエラー文が出る。リロードしないかぎり見た目は今と同じ。撮影・計測の確かめは回さない決まり。
+- Notes: 対応していないパス（`DDGIProbePass` の `DDGI/*.comp`、`AtmosphereProbePass`、`volumetrics_probe.frag` を読むフォグのプローブなど）のシェーダーが差し替わると、`SHADER_RELOAD_RESTART_REQUIRED` を出して再起動まで前のシェーダーで描く。`sky_atmosphere.frag` は空のパスが読むがパイプラインには使っていない。U9〜U11 は前の実行枠の作業ツリーを道具が取り込めなかったため、読み終えた差分を U17 でそのまま当て直した。`Game/GameApplicationHandler.h:186` のコメントは道具を 3 つと書いたまま（範囲外のため触っていない）。
+- U18 可視バッファの 2 パスの作り直しを、通知の中からフレームの組み立て(Compile の前)へ遅らせる: 着地(直し 0 回)
+- U19 シェーダーの持ち主の名前の記録の漏れと、英語のエラー文を直す: 着地(直し 0 回)
+- U20 RenderingFlow.md のシェーダーの再読み込みの節を今のコードに合わせ、タスクの確かめを回す: 着地(直し 0 回)
+## G18-GR101-SHADER-PASSES 差し戻しの修正（2026-12-13、run 20261213-234008 の反復 1）
+- Done: 評価の差し戻し 3 点を直した。(1) `VisibilityRasterPass`・`VisibilityResolvePass` は通知の中ではシェーダーとパイプラインを手放して印を立てるだけにし、`IViewPass` に足した既定で何もしない `PrepareReloadedShaders(ViewRenderContext&)` で、`View` が開発ビルドで有効なパスにだけグラフの Compile の前に取り直して作り直す（無効なパスでは作り直さない）。(2) シェーダーの持ち主の名前の漏れを直した: `LightingPass` が並列の記録の準備で呼ぶ `DDGIProbePass` の読み込み、ImGui のオーバーレイのパスと描画の拡張の `Initialize` を、それぞれの名前の範囲で包む。これで `DDGI/*.comp` や `mesh2d.frag` が差し替わると `SHADER_RELOAD_RESTART_REQUIRED pass=DDGIProbePass` などの正しい名前が出る。(3) 触ったブロックの英語のエラー文を日本語にした。`Docs/Architecture/RenderingFlow.md` の「シェーダーの再読み込み」の節を今の動きに合わせた。
+- 確かめ: 試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク（`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。ctest の行は試験を回さない決まりにより回していない。
+- 人が見るときの見どころ: 前の節と同じ。加えて、開発ビルドの Game で `visbuffer.frag` か `visbuffer_resolve.comp` を書き換えて保存すると、次のフレームから可視バッファの経路の絵が変わる。`DDGI/ProbeRadiance.comp` を書き換えるとログに `SHADER_RELOAD_RESTART_REQUIRED pass=DDGIProbePass` が出て、「Engine Statistics」の「シェーダー」の欄に未対応のパスとして出る。撮影・計測の確かめは回さない決まり。
+- Notes: `DDGIProbePass` のシェーダーは自動では作り直さず、再起動を促す（段階の導入）。
+## G18-GR101-SHADER-PASSES（2026-12-14、run 20261213-235851 の反復 1: 統合ブランチの取り込み）
+- Done: 統合ブランチ `feature/scene-launcher`（シェーダーのディスクキャッシュとバンドル読み込み）を取り込み、`ShaderManager.{h,cpp}` の衝突を解いた。キャッシュの鍵は統合側の「ファイル名・ステージ・エントリーポイント」を採り、こちらのロック（`m_CacheMutex`）・読み込んだパスの記録・中身が同じかの判定・失敗時のエラー文を、統合側の `LoadFromSource` の上に載せ直した（`LoadFromSource` にエラー文の受け取り口を足した）。`BuildReloadSetForShaders`・`GetShaderOwners` はファイル名で全項目を照合し、`ReloadShadersDetailed` の一覧と件数は同じファイルを 1 件に数える。開発用の読み込みの記録（`m_RecordedShaders`）も同じロックで守る。
+- 確かめ: `cmake --build build --config Debug --target Game -- -m:1` が exit=0（Game.exe までリンク、エラー・警告なし。`.harness/runs/20261213-235851/merge-build-game.txt`）。試験は回さない決まり。
+- 人が見るときの見どころ: 見た目は変わらない見込み。Game の Debug 起動中に F9 か ImGui のボタンでリロードすると、ログに `SHADER_RELOAD generation=... changed=... rebuilt=... failed=...` が 1 行出ること。
+- U21 GBufferPass が独自材質のシェーダー名を正規化してからリロードの対象と照合する: 着地(直し 0 回)
+- U22 リロードの失敗を同じファイルで 1 件にまとめるとき、異なるエラー文を連結して残す: 着地(直し 0 回)
+- U23 シェーダーの再読み込みの既定キーを F9 から F11 に移す: 着地(直し 0 回)
+- U25 U24 の差分を当て直し、タスクの確かめを回す: 着地(直し 0 回)
+## G18-GR101-SHADER-PASSES（2026-12-14、run 20261214-044010 の反復 1: 評価の差し戻し 4 件の修正と仕上げ）
+- Done: 評価者の差し戻し 4 件を直した。(1) `GBufferPass` は独自材質の 3 つのシェーダー名を `NormalizeShaderFileName` に通してからリロードの対象と照合する（`Custom\surface.frag` の形で登録しても作り直す）。(2) 同じファイルを別のステージで読み込んで再コンパイルがそれぞれ失敗したとき、失敗の件数はファイル単位のまま、異なるエラー文を改行で連結して ImGui まで届ける。(3) `ReloadShaders` の既定キーを衝突形状の確認と重なる F9 から F11 に移し、ImGui のボタンの表示と `RenderingFlow.md` を合わせた。(4) シェーダーの持ち主の記録（`t_ShaderLoadOwner`・`RecordShaderOwner`・`CachedShader::Owners`・`GetShaderOwners`）と `ShaderLoadOwnerScope` の働きを `NORVES_BUILD_DEVELOPMENT` の中だけにし、`View.cpp` の 2 か所・`PostProcessStack.cpp`・`GBufferPass::PrepareProgramOverlay` の呼び所を開発ビルドの塊で包んだ。Release の `ShaderLoadOwnerScope` は何もしない。
+- 確かめ: タスクの verify のビルドの行（試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1`）が 9ac238e63 で exit=0（Game.exe までリンク、エラー 0。`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。(4) の作業ツリーで、Release の `ShaderManager.cpp`・`View.cpp`・`PostProcessStack.cpp`・`GBufferPass.cpp` のオブジェクトのコンパイルが exit=0。ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: リロードしないかぎり見た目は変わらない見込み。Game の Debug 起動中に F11 か ImGui の「Engine Statistics」の「シェーダー」欄のボタンでリロードすると、ログに `SHADER_RELOAD generation=... changed=... rebuilt=... failed=...` が 1 行出ること。F9 は衝突形状の確認だけが動くこと。
+- Next: なし（この項目は完了）。`ShaderHotReloadVulkanTest` は試験を作らない決まりで作っていない。
+- Notes: U24 は前の作業枠（NorvesLib-4-u1）で返り、道具が取り込めなかったので、読み終えた差分をそのまま U25 で当て直した。
+
+- G18-GR101-SHADER-PASSES 要起票: `Game/Debug/EngineStatsImGuiView.cpp:234–244` で、ファイル変更による再読み込みの処理中に ImGui のボタンを押し、先の要求の結果だけが届いた時点で表示を更新すると、ボタンからの要求が完了する前に「再読み込みを待っています」が消えます。
