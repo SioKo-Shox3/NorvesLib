@@ -11151,16 +11151,18 @@ TASK にした理由（判断の根拠）:
 - from: G19-GR106-SHADER-BUNDLE
 
 ## G14-GR61-LAYERS-P1: 入力元の ID が 0 のカメラでも、Director が書いた主カメラをそのまま出し直したときに、ショットの露出を持ち越さない
-- status: blocked
+- status: todo
 - after: G14-GR61-LAYERS
-- effort: high
-- done-when: 次を満たす。行番号は task/G14-GR61-LAYERS のもの。
-  - 今の状態: `CameraDirector` は、提出されたカメラがどの入力元から来たかを `ResolveSourceCameraId`(`CameraDirector.cpp:38–41`。`SourceCameraId` が 0 なら `CameraId` を使う)で決め、主カメラを書いたときの値を `m_PostSourceCameraId` に控える。
-  - `SourceCameraId` と `CameraId` がともに 0 のカメラでは、控えは 0 になる。一方、`RenderingCoordinator::SetMainCamera`(`RenderingCoordinator.cpp:7403–7425`)は、主カメラに登録の ID を `CameraId` として付ける。そのため、`GetMainCamera()` をそのまま出し直すと入力元は登録の ID と判定され、控えの 0 と一致しない。
-  - 起きること: −2 EV のカメラに +2 EV のショットを即時に当てて `Commit` する。続けて即時に `ReleaseShot` し、`GetMainCamera()` を `SubmitGameCamera` してから `Commit` する。このとき +2 EV は Director が書いた値(据え置き)と判定されず、主カメラに残る。
-  - 直し方: `SetMainCamera` が付けた ID で出し直されたカメラも、同じ入力元と判定できるようにする(例: 書いた後の `GetMainCamera()` を `ResolveSourceCameraId` で解いた値も控える)。判定は今の `IsHeldPost` の 1 か所に置いたままにし、`SubmitGameCamera`(即時の提出を含む)・`PushShot`・`UpdateShot`・`ApplyLayersToMainCamera` はすべてそこを通す。
-  - 上の手順をコードで追い、最後に主カメラの PostProcess が −2 EV に戻ることを確かめる。
-  - 変えないもの: G14-GR61-LAYERS の done-when (1) の手順(SourceCameraId=11)の結果。入力元の違うカメラを据え置きと判定しないこと。
+- effort: xhigh
+- done-when: 次を満たす。行番号は task/G14-GR61-LAYERS-P1 のもの。
+  - 今の状態: `IsHeldPost`(`CameraDirector.cpp:80–86`)は、控えた入力元の ID と提出時の `SourceCameraId` がともに 0 で、`CameraId` が `m_PostMainCameraId` と一致するカメラも同じ入力元とみなす。`m_PostMainCameraId` は Director が書いた主カメラの登録の ID で、以下 R とする。この判定は変えない。
+  - 残る不具合: `RestoreHeldInputPost`(`88–94`)は、据え置きのとき PostProcess だけを控えた入力に戻し、`CameraId` に R を残す。`UpdateShot`・`PushShot`・`SubmitGameCamera` が保存したこのコピーを、次の `Commit` が `WriteCamera` に渡す。すると `CaptureInputPost`(`96–107`)が入力元を 0 から R に書き換えて控える。`SubmitGameCameraImmediate`(`197–214`)は戻す前の `proxy` を `WriteCamera` に渡すので、主カメラの `SourceCameraId` が R になる。
+  - 直し方: `RestoreHeldInputPost` で据え置きと判定し、控えた入力元の ID が 0 なら、コピーの `CameraId` も 0 にする。`SubmitGameCameraImmediate` は、`SubmitGameCamera` が戻した後のコピー(`m_GameCamera`)に `SequenceFrame` を付けて `WriteCamera` に渡す。据え置きの判定は `IsHeldPost` の 1 か所に置いたままにする。
+  - 次の手順をコードで追い、最後の主カメラの PostProcess を確かめる。どの手順も、両 ID が 0 の −2 EV のカメラに +2 EV のショットを即時に当てて `Commit` するところから始める。このときの主カメラの登録の ID を R とする。
+    - (A) 即時に `ReleaseShot` し、`GetMainCamera()` を `SubmitGameCamera` して `Commit` する → −2 EV に戻る。
+    - (B) G14-GR61-LAYERS の done-when (1) の手順(SourceCameraId=11)→ 今と同じ結果。
+    - (C) 即時に `ReleaseShot` し、PostProcess だけを主カメラから写した別のカメラ(`SourceCameraId=R`・`CameraId=R`)を `SubmitGameCamera` して `Commit` する → +2 EV のまま。
+    - (D) 上書きは +2 EV のまま `state.Camera = GetMainCamera()` で `UpdateShot` して `Commit` し、その後に (C) を行う → +2 EV のまま。
   - Debug で Game がビルドできる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Modules/Cinematic/Private/Cinematic/CameraDirector.cpp, Library/Modules/Cinematic/Public/Cinematic/CameraDirector.h
