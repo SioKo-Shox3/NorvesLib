@@ -15959,3 +15959,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 見た目は変わらない見込み。Game の Debug 起動中に F9 か ImGui のボタンでリロードすると、ログに `SHADER_RELOAD generation=... changed=... rebuilt=... failed=...` が 1 行出ること。
 - Next: なし（この項目は完了）。
 - U21 GBufferPass が独自材質のシェーダー名を正規化してからリロードの対象と照合する: 着地(直し 0 回)
+- U22 リロードの失敗を同じファイルで 1 件にまとめるとき、異なるエラー文を連結して残す: 着地(直し 0 回)

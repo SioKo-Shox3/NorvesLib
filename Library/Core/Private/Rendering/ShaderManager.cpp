@@ -713,12 +713,26 @@ namespace NorvesLib::Core::Rendering
                          {
                              return a.Filename < b.Filename;
                          });
-        outOutcome.Failed.erase(std::unique(outOutcome.Failed.begin(), outOutcome.Failed.end(),
-                                            [](const ShaderReloadFailure& a, const ShaderReloadFailure& b)
-                                            {
-                                                return a.Filename == b.Filename;
-                                            }),
-                                outOutcome.Failed.end());
+
+        // 複数行のエラー文も、連結前の全文が一致したときだけ重複とする。
+        VariableArray<ShaderReloadFailure> mergedFailures;
+        Set<String> seenMessages;
+        for (auto& failure : outOutcome.Failed)
+        {
+            if (mergedFailures.empty() || mergedFailures.back().Filename != failure.Filename)
+            {
+                seenMessages.clear();
+                seenMessages.insert(failure.ErrorMessage);
+                mergedFailures.push_back(std::move(failure));
+            }
+            else if (seenMessages.insert(failure.ErrorMessage).second)
+            {
+                String& message = mergedFailures.back().ErrorMessage;
+                message += '\n';
+                message += failure.ErrorMessage;
+            }
+        }
+        outOutcome.Failed = std::move(mergedFailures);
 
         Set<String> targetFiles;
         targetFiles.insert(outOutcome.Rebuilt.begin(), outOutcome.Rebuilt.end());
