@@ -15952,3 +15952,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G19-GR106-SHADER-BUNDLE 要起票: シェーダールート内の `fullscreen.vert` を絶対パスで `LoadShader` に渡して記録すると、`ShaderManager.cpp:352–364` が絶対パスを保持し、`ShaderBakeCli.cpp:145–153,197–206` の相対パス検査で `--check-recorded` が拒否する。
 - G19-GR106-SHADER-BUNDLE 要起票: シェーダーのルート内のファイルを絶対パスで `ShaderManager::LoadShader` に渡し `--record-shader-manifest` で JSON へ記録したあと `AssetCook --bake-shaders --check-recorded` を実行すると、`ShaderBakeCli.cpp` の `ReadManifest`（`IsRelativeFile`）が絶対パスを不正として失敗する（`ShaderManager.h:91`・`ShaderManager.cpp:360-365`・`ShaderBakeCli.cpp:145-154,200`）。
+
+## G18-GR101-SHADER-PASSES（2026-12-14、run 20261213-235851 の反復 1: 統合ブランチの取り込み）
+- Done: 統合ブランチ `feature/scene-launcher`（シェーダーのディスクキャッシュとバンドル読み込み）を取り込み、`ShaderManager.{h,cpp}` の衝突を解いた。キャッシュの鍵は統合側の「ファイル名・ステージ・エントリーポイント」を採り、こちらのロック（`m_CacheMutex`）・読み込んだパスの記録・中身が同じかの判定・失敗時のエラー文を、統合側の `LoadFromSource` の上に載せ直した（`LoadFromSource` にエラー文の受け取り口を足した）。`BuildReloadSetForShaders`・`GetShaderOwners` はファイル名で全項目を照合し、`ReloadShadersDetailed` の一覧と件数は同じファイルを 1 件に数える。開発用の読み込みの記録（`m_RecordedShaders`）も同じロックで守る。
+- 確かめ: `cmake --build build --config Debug --target Game -- -m:1` が exit=0（Game.exe までリンク、エラー・警告なし。`.harness/runs/20261213-235851/merge-build-game.txt`）。試験は回さない決まり。
+- 人が見るときの見どころ: 見た目は変わらない見込み。Game の Debug 起動中に F9 か ImGui のボタンでリロードすると、ログに `SHADER_RELOAD generation=... changed=... rebuilt=... failed=...` が 1 行出ること。
+- Next: なし（この項目は完了）。
