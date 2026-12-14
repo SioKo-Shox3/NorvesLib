@@ -11131,7 +11131,7 @@ TASK にした理由（判断の根拠）:
 - from: G19-GR106-SHADER-BUNDLE
 
 ## G19-GR106-SHADER-BUNDLE-P2: シェーダーの置き場の中を絶対パスで指して読んだシェーダーも、置き場からの相対の名前でバンドルを引き、記録する
-- status: todo
+- status: done
 - after: G19-GR106-SHADER-BUNDLE
 - effort: high
 - done-when: 次を満たす。行番号は task/G19-GR106-SHADER-BUNDLE のもの。
