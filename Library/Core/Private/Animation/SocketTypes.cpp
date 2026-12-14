@@ -1,5 +1,4 @@
 ﻿#include "Animation/SocketTypes.h"
-#include "Animation/SkeletalBindRowMath.h"
 #include "Animation/SkeletonResource.h"
 #include "Asset/CookedSkeletalNameCodec.h"
 #include "Math/MatrixUtils.h"
@@ -293,18 +292,11 @@ namespace NorvesLib::Core::Animation
     {
         if (!Finite(socket) || !Rigid(profile) || !Rigid(grip))
             return false;
-        const auto matrix = [](const Math::Transform& t) {
-            return Math::MatrixUtils::CreateWorldRowVector(t.position, t.rotation, t.scale);
-        };
-        Math::Matrix4x4 inverse;
-        if (!Detail::TryInverseMatrix(matrix(grip), inverse))
-            return false;
-        const auto world = inverse * matrix(profile) * matrix(socket);
-        // ソケットの非一様な拡縮と装着物の回転を合成すると、行列にせん断が入ることがある。
-        // 位置は行列積から取り、向きはグリップの逆回転を含めて四元数の積で求める。
         const auto q = Math::QuaternionUtils::Normalize(
             socket.rotation * profile.rotation * Math::QuaternionUtils::Conjugate(grip.rotation));
-        const Math::Transform result(world.GetTranslationRow(), q, socket.scale);
+        // 描画と同じ順でグリップの位置を拡縮してから回転し、ソケット上のプロファイル位置に重ねる。
+        Math::Transform result(socket.TransformPoint(profile.position), q, socket.scale);
+        result.position -= result.TransformVector(grip.position);
         if (!Finite(result))
             return false;
         out = result;

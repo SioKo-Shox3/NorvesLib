@@ -15814,3 +15814,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 要起票: `Assets/Shaders/impostor_gbuffer.vert` の `ExtractWorldToObjectRotation`(44 行)は、ワールド行列の行に拡縮が掛かる前提(36 行の説明)のまま。新しい行列は GLSL では列に拡縮が掛かるので、列を正規化してから転置する形に直す。ずれるのは、非一様の拡縮と回転を併せ持つインポスターの個体のセルの選択と法線。
 - 要起票: 回転の向きの説明を見直す。実装と合わなくなった説明は、`Library/Core/Public/Component/SkinnedMeshComponent.h` 159 行の `TryGetJointWorldTransform` の説明(所有者の拡縮が非一様で関節が回っているときも、親子の合成の規則で値を返すようになった)と、`Scripts/VerifyBananaPile.py` 101 行の説明(描画は回転の共役を点に掛けるという記述)。見直しの候補は、`Docs/Architecture/AnimationRuntime.md`(MeshToWorld、ソケットの合成、表面のアンカーで共役を取る境界の記述)と `Docs/Architecture/TickStages.md`。
 - U15 ワールド行列の回転の対角項を、単位長でない四元数でも四元数の積と同じ値にする: 着地(直し 0 回)
+- U16 装着物のグリップの位置を、描画と同じ拡縮の順序で求める: 着地(直し 0 回)
