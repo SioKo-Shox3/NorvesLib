@@ -1,6 +1,10 @@
 ﻿#pragma once
 
+#include "Audio/AmbienceMixer.h"
+#include "Audio/AudioEventBinding.h"
 #include "Audio/AudioMixer.h"
+#include "Audio/AudioNoiseEvents.h"
+#include "Audio/FootstepSystem.h"
 #include "Audio/IAudioOcclusion.h"
 #include "Audio/IAudioService.h"
 #include "Audio/ISoundSystem.h"
@@ -43,6 +47,14 @@ namespace NorvesLib::Modules::Audio
         [[nodiscard]] virtual const AudioBackendStatus& GetBackendStatus() const = 0;
         /** @brief 声ごとの遮蔽の更新器を返す。持たないモジュールは nullptr。 */
         [[nodiscard]] virtual IAudioOcclusion* GetAudioOcclusion() { return nullptr; }
+        /** @brief 足音の仕組みを返す。持たないモジュールは nullptr。 */
+        [[nodiscard]] virtual IFootstepSystem* GetFootstepSystem() { return nullptr; }
+        /** @brief 環境音のミキサーを返す。持たないモジュールは nullptr。 */
+        [[nodiscard]] virtual IAmbienceMixer* GetAmbienceMixer() { return nullptr; }
+        /** @brief 名前付きの音のイベントの対応表を返す。持たないモジュールは nullptr。GameThread 専用。 */
+        [[nodiscard]] virtual IAudioEventBinding* GetEventBinding() { return nullptr; }
+        /** @brief 音の出来事の列を読み取り専用で返す。持たないモジュールは nullptr。読み手は CreateCursor でカーソルを作り、Read で各出来事を 1 回だけ読む。GameThread 専用。 */
+        [[nodiscard]] virtual const AudioNoiseQueue* GetNoiseQueue() const { return nullptr; }
     };
 
     [[nodiscard]] Core::Container::TUniquePtr<IAudioModule> CreateAudioModule(const AudioModuleOptions& options = {});

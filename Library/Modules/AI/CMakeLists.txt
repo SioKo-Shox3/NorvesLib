@@ -16,6 +16,8 @@ target_include_directories(${MODULE_NAME}
         ${CMAKE_CURRENT_SOURCE_DIR}/Public
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/Private
+        # 物理と同じワールド衝突形状から足跡を作るため、BuildColliderWorldShape の宣言を参照する。
+        ${CMAKE_SOURCE_DIR}/Library/Modules/Physics/Private
         ${CMAKE_SOURCE_DIR}
 )
 

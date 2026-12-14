@@ -56,6 +56,26 @@ Kinematic の速度は物理の一歩の中で `(現在位置 − 歩の開始�
 4. 余白を含む遮蔽セルを種として、行・列の順に厳密なユークリッド二乗距離変換を行う。中心間距離をセル単位で求め、半セルを引いて `ClearanceQ` に量子化する。計算範囲に種が一つもなければ 255 を格納する。この余白により、タイル内の `ClearanceQ` が表せる上限まで、余白の外の遮蔽セルを見落として値を過大にすることはない。
 5. 余白を除いたタイルに属性を格納し、最後に 4 連結の `Region` を付ける。傾斜の量子化は地形分類時、クリアランスの量子化はタイルへの格納時に済む。[NavGridBaker.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavGridBaker.cpp)
 
+## タイルの出し入れ(nav-tile)
+
+- `AIModule::Install` は `kNavTilePayloadKind`（`nav-tile`）のハンドラをストリーミングシステムに登録する。`Uninstall` で登録と資産システムへの参照を解除する。
+  ハンドラは地形システムの `AssetSystem` を使う。`Install`、`Initialize`、初期化済みの各 `PreFixedTick` で参照を受け取り、地形側の差し替えに追従する。
+- 草原のマニフェストでは全 16 セルの `nav-tile` が同じ論理パス `Assets/Terrain/Grassland/Grassland.nvnav` を指す。
+  `StartGrasslandStreaming` は地形・散布・静的コライダーとともに `nav-tile` を既知の種類としてマニフェストを読む。[Grassland.cells.json](../../Assets/World/Grassland.cells.json)
+- ワーカーの `Prepare` は、論理パスの控えがないときに `AssetSystem::ResolveAsset(path, AssetKind::World)` で NVNAV 全体を読み、`ParseCookedNav` で検証する。地形から資産システムを受け取っていない場合は、ハンドラの個別ファイル用の資産システムを使う。
+  最初のセルのタイルは読み込んだ全体から復元する。範囲読みできる場合は、論理パスごとに見出し・タイル表・読み出し先（個別ファイルの絶対パス、またはパッケージの読み出し要求と基点）を控え、全体のバイト列を手放す。
+  `m_IndexBuildMutex` は控えの確認から初回の構築・公開までを直列化する。以後は錠を解いてから、セルに入るタイルだけを `ReadRange` で基点とタイル表の位置・長さに従って読み、`ReadNavTileFromCookedNav` で復元する。範囲読みの場所を特定できないエントリは控えを作らず、セルごとに全体を読み直す。
+  `SetAssetSystem` で資産システムの参照が変わったときと、`SetAssetRoot` で個別ファイル用の資産システムを作り直したときに、すべての控えを捨てる。[NavTilePayloadHandler.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavTilePayloadHandler.cpp)
+  各軸のタイル中心は `Origin + (TileCoord + 0.5) * TileCells * CellSize`。中心の X と Z がともにセル境界の半開区間 `[Min, Max)` に入るセルが受け持つ。
+- 草原の NVNAV が未ベイクで個別ファイルが見つからない場合（`LooseReadFailed` かつ `FileNotFound`）、論理パスごとに一度だけ警告し、タイル 0 枚で準備を終える。控えは作らず、次のセルでも同じ論理パスの解決から試す。セルの他のペイロードは読み込める。
+  それ以外の資産解決エラー、NVNAV の検証失敗、対象タイルの復元失敗は `Failed` になる。
+- GameThread の `CommitStep` は 1 歩に 1 タイルを `LoadTile` で登録し、座標・登録後の世代・バイト数を控える。0 枚ならその歩で完了する。
+  `SetDormant` はタイルを格子に残すため、休眠中のセルも経路が横切れる。
+- `UnloadStep` は 1 歩に登録記録を末尾から 1 件取り出し、格子の同じ座標が記録時の世代であればタイルを外す。後から置換されたタイルは残る。
+  タイルを外すと、そこを通る確定済み経路は世代の不一致で `IsPathStale` が真になる。待機中の予算探索は格子の版が変わると探し直し、非同期要求は配送時に版を照合する。
+- `GetResidentBytes` の CPU 常駐量は、準備済みまたは登録待ちの分と、登録済みで世代が今も一致する分の合計である。
+  各タイルでは `Height`（float）、`Flags`・`SlopeQ`・`ClearanceQ`・`GrassQ`（各 1 バイト）、`Region`（16 ビット）の要素のバイト数を足す。GPU 分は 0。[NavTilePayloadHandler.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavTilePayloadHandler.cpp)
+
 ## 整数コストの経路探索
 
 `NavPathfinder::Begin` は格子の版を控え、始点と目標を調べる。始点を通れない場合、または両端とも通れるのに格子全体の連結成分が違う場合は、展開数 0 で状態が `Failed` になる。通れる始点と目標が同じなら 1 点で成功する。目標が遮蔽されている場合や未読み込みの場合は探索を続ける。
@@ -90,6 +110,30 @@ step  = base + (base * extra) / 128
 **探索中の版管理。** `PreFixedTick` では最も古い要求から 1 本ずつ進める。1 本が終われば残った展開数を次の要求に渡し、予算を使い切れば次の歩に持ち越す。既定の **1500 展開は未計測の仮値**。処理中に格子の版が変わった場合、サービスは新しい版で `Begin` し直す。`NavPathfinder::Step` 自体は版の不一致で追加展開せず `Failed` になる。完成後の `IsPathStale` では格子全体の版より細かい、通過タイルごとの世代と動的な版を使う。
 
 **平滑化。** `SmoothNavPath` は地面高のセル中心を順に調べ、現在の点から最初に見通しが遮られる直前の中心までを 1 線分にする。成功時は各線分が探索と同じ半径で `NavRaycast` 相当の `NavGridQueries::Raycast` を通る。角や格子線では両側のセルも調べる。1 セルなら 1 点を返す。これは通行可能性の保証で、草や浅瀬のコストは平滑化では再評価しない。[NavPathSmoothing.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavPathSmoothing.cpp)
+
+### 経路が終点に届かなかった理由
+
+`GetPathReason(handle)` は `Partial` または `Failed` の理由を返す。要求時の始点補正と、探索後の `FinishNavPath` では判定の順序が異なる。[NavTypes.h](../../Library/Modules/AI/Public/AI/Navigation/NavTypes.h)・[NavigationService.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavigationService.cpp)
+
+| `ENavPathReason` | 決まり方 |
+|---|---|
+| `None` | `Succeeded`、`Pending`、`Cancelled`、または無効・解放済みのハンドル。 |
+| `StartTileNotLoaded` | 要求時に静的に通れる始点が 2 m 以内にもなく、元の始点タイルが未読込。探索が `Failed` で終点タイルがある場合も、探索始点のタイルがなければこの理由になる。 |
+| `StartBlocked` | 同じ始点判定でタイルはあるが、半径に対して静的に通れない。要求時は 2 m 以内の補正先も見つからなかった場合。 |
+| `GoalTileNotLoaded` | 探索が `Partial` または `Failed` で、終点タイルが未読込。探索結果から未到達の理由を選ぶときは終点タイルの有無を最初に調べる。 |
+| `GoalUnreachable` | 終点タイルはあるが部分到達に終わった場合、または探索が失敗し、上記の始点の理由にも該当しない場合。 |
+| `NoPath` | 成功・部分到達のセル列を平滑化できず経路を確定できない場合。予算探索は失敗時に押印の通し番号が変わっていれば先に探し直す。非同期ジョブの失敗や未確定の結果にもこの理由を使う。 |
+
+### RequestPath の実行方式
+
+- `NavPathRequestOptions::Execution` の既定は `ENavPathExecution::Budgeted`。オプションを省いた呼び出しも、固定歩ごとの展開予算を到着順に使う。`Async` は World のワーカーに投入する。`Owner` に Component を指定するとその Component が持ち主になり、`Owner == nullptr` はサービス所有となる。[NavTypes.h](../../Library/Modules/AI/Public/AI/Navigation/NavTypes.h)
+- 非同期要求は格子と動的オーバーレイの読み取り専用の写しを使う。格子の版・押印の通し番号・オーバーレイの世代がすべて同じ要求は写しを共有する。ジョブは始点・終点・探索条件を値で保持する。
+  `LoadTile`・`UnloadTile`・`SetGridDesc` が成功して格子の版が変わると、サービスは共有の写しを手放す。格子から外したタイルの本体は、実行中または配送待ちのジョブがその写しを持つ間だけ残る。[NavigationService.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavigationService.cpp)
+- ワーカーは専用の `NavPathfinder` で `Begin` し、`Step(4096)` を完了まで繰り返す。予算実行と同じ整数コスト・同順位の選択順で探索し、同じ `FinishNavPath` で平滑化・端点調整・理由の確定を行う。同じ格子・押印・入力が探索中も保たれれば、展開の区切りによらずセル列と経路点はビット単位で一致する。[NavAsyncPathJob.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavAsyncPathJob.cpp)
+- 完了通知は World の `Tick.DeliverFrameAsync` で GameThread に届く。サービスはハンドルの世代、`Pending`、実行方式、投入ごとの通し番号を照合する。格子の版が違えば、同じハンドル・持ち主のキー・優先度で最新の写しに出し直す。Component 所有の要求は回数に上限を設けず、非同期のまま出し直す。サービス所有の要求は初回とは別に最大 4 回出し直し、それでも版が違えば予算実行に移る。押印だけの変化では出し直さず、通過タイルの動的な版のずれは `IsPathStale` で分かる。
+- Component が破棄されると、World は持ち主のキーで配送を取り消す。破棄通知が `Cancelled` または `Stale` なら枠は `Cancelled` になる。`CancelPath` は待機中のジョブの通し番号を更新して World に取消を要求するため、遅れて届いた結果が枠を上書きすることはない。
+- 要求時に World が未設定なら、Component 所有の非同期要求は `Cancelled` のハンドルを返し、サービス所有の要求は予算実行に入る。受付拒否（`Rejected`）と World の終了通知（`Shutdown`）でも、Component 所有なら `Cancelled` になり、サービス所有なら `Pending` のまま予算実行に移る。`SetAsyncWorld` で World が変わると、旧 World の待機中の非同期要求を取り消し、同じ扱いを適用する。
+- モジュールは `Initialize` で `SetAsyncWorld` に Engine の World を渡し、`Shutdown` では `Reset` 後に World の参照を外す。`Reset` は待機中のジョブを取り消し、古い配送の受け口を切り離す。共有していた写しを手放し、要求列・枠・格子・押印を消去して使用中だったハンドルを世代で失効させる。[AIModule.cpp](../../Library/Modules/AI/Private/AI/AIModule.cpp)・[NavigationService.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavigationService.cpp)
 
 ## 動く障害物
 
@@ -170,8 +214,9 @@ step  = base + (base * extra) / 128
 | `NavProfileName` | `Medium` | 地上の経路・通行照会と分離半径に使うプロファイル |
 | `MotorProfilePath` | `AI/Locomotion/Wolf.json` | 四足運動の論理資産パス |
 | `WanderSeed` | 1 | 徘徊要求の開始時に使う種 |
+| `ArchetypePath` | 空文字列 | 飛行設定・群れの重み・止まり木候補を持つ JSON の論理資産パス |
 
-操舵系の登録簿は、個体の照合用に `SteeringAgentComponent` の非所有参照だけを保持する。登録時の重複判定と解除時の検索には、この参照を使う。`ComponentId` は公開プロパティで書き換えられるため、登録簿には保存しない。`Initialize` は個体を `AIModule` に登録し、運動プロファイルを取得して同じ Entity の CharacterBody への接続を試みる。`EndPlay`・`Finalize`・デストラクタはいずれもモーターの接続を外し、登録が残っていれば解除して経路枠を返す。[SteeringAgentComponent.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringAgentComponent.cpp)
+操舵系の登録簿は、個体の照合用に `SteeringAgentComponent` の非所有参照だけを保持する。登録時の重複判定と解除時の検索には、この参照を使う。`ComponentId` は公開プロパティで書き換えられるため、登録簿には保存しない。`Initialize` は個体を `AIModule` に登録し、運動プロファイルを取得する。`Ground` の個体では同じ Entity の CharacterBody への接続を試みる。`EndPlay`・`Finalize`・デストラクタはいずれもモーターの接続を外し、登録が残っていれば解除して経路枠を返す。[SteeringAgentComponent.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringAgentComponent.cpp)
 
 各固定歩の開始時に、各 Component の所有 Entity を調べ、Engine の World に属する個体だけを操舵する。World に入る前に `AddComponent` した個体も、入った後の最初の固定歩から操舵の対象になる。所有 Entity の `ObjectId` と `EntityHandle` は固定歩ごとの近傍収集で所有者から読む。同じ Entity に `SteeringAgentComponent` が複数ある場合、操舵、近傍の格子への追加、運動、Animator への公開、デバッグ描画は先頭のものだけを対象とする。運動の層は所有者の先頭、相手の速度を読む `ReadTarget` は相手の先頭の操舵 Component を使う。[SteeringSystem.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringSystem.cpp)
 
@@ -180,26 +225,28 @@ step  = base + (base * extra) / 128
 | 要求 API | 引数と動作 |
 |---|---|
 | `RequestIdle()` / `RequestWander()` | 主行動の希望速度を零にする、または個体のシードから徘徊を始める。 |
-| `RequestArrive(target, stopRadius)` / `RequestMoveTo(goal, stopRadius)` | ワールド位置へ直接到着する（既定 0.1 m）、またはナビ経路に沿って移動する（既定 0.3 m）。 |
+| `RequestArrive(target, stopRadius)` / `RequestMoveTo(goal, stopRadius)` | ワールド位置へ直接到着する（既定 0.1 m）、または地上のナビ経路に沿って移動する（既定 0.3 m）。飛行時はいずれも目標の高さを巡航の高度帯に収めて直接近づく。 |
 | `RequestPursue(target)` / `RequestFlee(threat)` | Entity ハンドルで相手を指定し、予測位置を追う、または現在位置から離れる。 |
 | `RequestKeepDistance(target, minDistance, maxDistance)` | 相手との水平距離を指定帯に保つ。距離は有限かつ非負で、下端は上端以下とする。 |
 | `RequestFollowTrail(leader, followDistance)` | 相手の軌跡を指定距離だけ後ろから追う（既定 2 m）。 |
+| `RequestPerch(perchPosition)` / `RequestPerchOn(perchEntity)` | 飛行専用。停止時の球の中心をワールド位置で指定するか、止まり木の Entity をハンドルで指定する。 |
+| `RequestPerchNearest()` / `RequestTakeOff()` | 飛行専用。アーキタイプの候補から最寄りの止まり木への着陸を求めるか、停止中の個体に離陸を求める。 |
 
-`GetRequest()` は現在の要求、`GetSteeringVelocity()` は直近の固定歩で確定した操舵速度を返す。`MoveTo` は成功・部分到達の折れ線を取り込み、経路が古ければ次の歩で再要求する。完走後、`Partial` は折れ線の終点へ `Arrive` する。`Succeeded` は終点と目的地の水平距離が 0.001 m 以下か、終点から目的地への `NavRaycast` が通れば目的地へ、それ以外は終点へ `Arrive` する。経路待ち・失敗・相手を解決できない場合は主行動の希望速度が零になる。どの要求にも近傍からの分離と速度変化の上限が適用される。[SteeringSystem.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringSystem.cpp)
+`GetRequest()` は現在の要求、`GetSteeringVelocity()` は直近の固定歩で確定した操舵速度を返す。`GetFlightMode()` と `GetFlightBankAngle()` は飛行モードとバンク角（rad）を返す。地上の `MoveTo` は成功・部分到達の折れ線を取り込み、経路が古ければ次の歩で再要求する。完走後、`Partial` は折れ線の終点へ `Arrive` する。`Succeeded` は終点と目的地の水平距離が 0.001 m 以下か、終点から目的地への `NavRaycast` が通れば目的地へ、それ以外は終点へ `Arrive` する。経路待ち・失敗・相手を解決できない場合は主行動の希望速度が零になる。地上ではどの要求にも群れの重みと速度変化の上限を適用する。[SteeringSystem.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringSystem.cpp)
 
 ## 近傍の格子と操舵の更新
 
-`SteeringSystem::Compute` は正の有限な固定刻みごとに、`SteeringSystem::CanSteer` を満たす個体の位置と前回の操舵速度を登録順に集める。所有 Entity は階層内で有効かつ Tick が有効で、操舵 Component は有効かつ Tick が有効で破棄予定でないことが条件となる。解決した個体がこの条件を外れたら、近傍の格子から除き、操舵速度を零に戻す。位置・速度は X、Y、Z ごとの配列（SoA）に保持し、位置の X、Z から `Spatial::UniformGridHash` を作り直す。セル幅の既定は 8 m。全個体を同じ入力から解き終えてから各 Component に結果を書き戻すため、先に解いた個体の新しい速度が後の個体に混ざらない。
+`SteeringSystem::Compute` は正の有限な固定刻みごとに、`Gather` で `SteeringSystem::CanSteer` を満たす個体の位置と速度を集める。地上の個体には所有 Entity の原点と前回の操舵速度を使う。飛行個体には歩の開始時の掃引球の中心と、直前の飛行の歩で記録した中心の速度を使う。飛行状態をまだ初期化していない個体の速度には、前回の操舵速度を使う。`StepInput::FlightDepth` は飛行個体の所有 Entity から親をたどった段数で、地上の個体は常に 0。深さの昇順、同じ深さでは登録順に並べるため、飛ぶ親子は親が先になり、地上と最上位の飛行個体は互いの登録順を保つ。近傍の添字と `GetNeighborEntities()` の順もこれに一致する。所有 Entity は階層内で有効かつ Tick が有効で、操舵 Component は有効かつ Tick が有効で破棄予定でないことが条件となる。解決した個体がこの条件を外れたら、近傍の格子から除き、操舵速度と記録した中心の速度を零に戻す。位置・速度は X、Y、Z ごとの配列（SoA）に保持し、位置の X、Z から `Spatial::UniformGridHash` を作り直す。セル幅の既定は 8 m。全個体を同じ入力から解き終えてから各 Component に結果を書き戻すため、先に解いた個体の新しい速度が後の個体に混ざらない。
 
-`QueryRadius(x, z, radius, out, excludeIndex)` は高さを無視し、倍精度で `dx² + dz² <= radius²` を満たす点の元の配列添字を昇順で返す。円周上の点も入り、自分の添字は指定して除ける。非有限の中心・半径や負の半径では結果は空。物理の AABB の木が衝突形状を扱うのに対し、この格子はエージェントだけを扱う。GR24 は `AIModule::GetNeighborHash()` で近傍を照会し、`AIModule::GetNeighborEntities()` の同じ添字から所有 Entity のハンドルを得る。`SteeringSystem` では、近傍の添字 `i` に対応する `GetNeighborEntities()[i]` と `GetNeighborObjectIds()[i]` は、その固定歩に所有 Entity から読んだ `EntityHandle` と `ObjectId` である。ECS の行がまだ無い個体も位置は格子に入り、ハンドルは無効になる。[UniformGridHash.h](../../Library/Modules/AI/Private/AI/Spatial/UniformGridHash.h)・[UniformGridHash.cpp](../../Library/Modules/AI/Private/AI/Spatial/UniformGridHash.cpp)
+`QueryRadius(x, z, radius, out, excludeIndex)` は高さを無視し、倍精度で `dx² + dz² <= radius²` を満たす点の元の配列添字を昇順で返す。円周上の点も入り、自分の添字は指定して除ける。非有限の中心・半径や負の半径では結果は空。物理の AABB の木が衝突形状を扱うのに対し、この格子はエージェントだけを扱う。操舵の近傍は `AIModule::GetNeighborHash()` で照会でき、`AIModule::GetNeighborEntities()` の同じ添字から所有 Entity のハンドルを得られる。知覚は刺激源の位置から別の格子を構築する。`SteeringSystem` では、近傍の添字 `i` に対応する `GetNeighborEntities()[i]` と `GetNeighborObjectIds()[i]` は、その固定歩に所有 Entity から読んだ `EntityHandle` と `ObjectId` である。ECS の行がまだ無い個体も位置は格子に入り、ハンドルは無効になる。[UniformGridHash.h](../../Library/Modules/AI/Private/AI/Spatial/UniformGridHash.h)・[UniformGridHash.cpp](../../Library/Modules/AI/Private/AI/Spatial/UniformGridHash.cpp)
 
-`Gather` は `Pursue`・`KeepDistance`・`Flee`・`FollowTrail` の相手をハンドルで解決し、位置と速度を読む。相手に `SteeringAgentComponent` があれば、`CanSteer` を満たすときは前回の操舵速度、満たさないときは零を読む。この判定で、相手を収集する順番にかかわらず同じ速度が得られる。相手に操舵 Component が無ければ、破棄予定でない `CharacterBodyComponent` の速度を使う。`Flee` と `FollowTrail` の計算が使うのは相手の位置だけである。[SteeringSystem.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringSystem.cpp)
+`Gather` は `Pursue`・`KeepDistance`・`Flee`・`FollowTrail` の相手をハンドルで解決し、位置と速度を読む。相手に `SteeringAgentComponent` があれば、`CanSteer` を満たすときは前回の操舵速度、満たさないときは零を読む。この判定で、相手を収集する順番にかかわらず同じ速度が得られる。飛行個体を相手にした場合も位置は所有 Entity の原点、前回の操舵速度は原点の変位 / dt であるため、掃引球の中心が原点からずれた相手を追跡するときはその原点を追う。相手に操舵 Component が無ければ、破棄予定でない `CharacterBodyComponent` の速度を使う。`Flee` と `FollowTrail` の計算が使うのは相手の位置だけである。[SteeringSystem.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringSystem.cpp)
 
-操舵系は要求の希望速度と半径 `max(1 m, 2 * profile.Radius)` の分離速度を等しい重みで足す。地上ではさらに 16 方向のナビ照会（先読み 2～6 m）と半径 1.5 m の近傍で危険を評価し、最後に速度・旋回の上限を適用する。足元が未読み込みまたは通行不能ならナビ由来の危険は加えず、近傍の危険だけを使う。行動の選択は現在の要求の種類で決まり、行動木などの上位の決定は GR24 の範囲である。`Flight` は操舵の次元を切り替えるが、飛行する動物の運動と群れの制御は G13-GR22-FLIGHT-FLOCK の範囲である。
+`Solve` は地上では要求の希望速度（重み 1）と、`FlockSettings` で重み付けした分離・整列・結合の速度を `CombineWeighted` で合成し、速さを上限に収める。飛行では群れの速度だけを `CombineWeighted` で合成し、要求の希望速度と分けて `StepFlight` に渡す。分離・整列・結合の既定の重みは順に 1、0、0。整列と結合はそれぞれ重みが正のときだけ計算する。飛行個体は近傍を所有 Entity の `ObjectId` の昇順で加算する。地上では合成した速度をコンテキスト操舵の興味に渡し、16 方向のナビ照会（先読み 2～6 m）と半径 1.5 m の近傍で危険を評価し、最後に速度・旋回の上限を適用する。足元が未読み込みまたは通行不能ならナビ由来の危険は加えず、近傍の危険だけを使う。行動の選択は現在の要求の種類で決まり、行動木などの上位の決定は GR24 の範囲である。飛行時の近傍の選び方と、その希望速度から位置・姿勢を求める手順は「[飛行と群れ](#飛行と群れ)」を参照。
 
 ## 四足動物の運動と Animator への公開
 
-`AnimalMotor` は同じ Entity の `CharacterBodyComponent::BeforeSimulation` を購読する。プレハブやシーンの読み込みでは `Initialize` が所有 Entity の `ObjectId` の採番に先行するため、ID が 0 の間は接続を保留する。所有 Entity のハンドルを取得できない場合や、体の ECS 行の作成が予約中の場合も、購読を保留する。操舵系は各固定歩の開始時に `CanSteer` を満たす個体の接続を確認し、所有者の `ObjectId`、操舵 Component の `ComponentId`、体の ECS 行（番号と世代）のいずれかが変われば結び直す。別の体が同じ `ComponentId` を引き継いでも、行ができた最初の固定歩で新しい体を購読する。
+`AnimalMotor` は同じ Entity の `CharacterBodyComponent::BeforeSimulation` を購読する。プレハブやシーンの読み込みでは `Initialize` が所有 Entity の `ObjectId` の採番に先行するため、ID が 0 の間は接続を保留する。所有 Entity のハンドルを取得できない場合や、体の ECS 行の作成が予約中の場合も、購読を保留する。操舵系は各固定歩の開始時に `CanSteer` を満たす地上個体の接続を確認し、所有者の `ObjectId`、操舵 Component の `ComponentId`、体の ECS 行（番号と世代）のいずれかが変われば結び直す。別の体が同じ `ComponentId` を引き継いでも、行ができた最初の固定歩で新しい体を購読する。
 
 モーターは接続ごとに一意の番号を静的な通し番号から割り当てる。コールバックは購読時の `ObjectId` で所有 Entity を引き、操舵 Component の `ComponentId`、体の ECS 行、破棄状態、`CanSteer` に加え、接続時の番号が現在のモーターの番号と一致することを確認する。配信用にコピーされた古い呼び出しは、体が替われば行の違いで、操舵 Component が交代して再接続すれば接続番号の違いで退ける。[AnimalMotor.cpp](../../Library/Modules/AI/Private/AI/Motor/AnimalMotor.cpp)
 
@@ -207,10 +254,62 @@ step  = base + (base * extra) / 128
 
 1. `MakeIntent` は操舵の水平速が 0.001 m/s 未満なら移動入力を零にする。それ以上では速歩の上限（`Gaits[1].SpeedMax`）を超えたときだけ `bSprint` を立てる。操舵の単位方向に `min(speed / speedMax, 1)` を掛けて `LocomotionIntent::Move` に渡す。分母は通常なら速歩、スプリントなら襲歩（`Gaits[3].SpeedMax`）の上限。モデルは同じ上限を入力強度に掛けるので、平地でその場旋回をしていなければ、平滑化前の目標速は襲歩の上限まで操舵の水平速に一致する。
 2. `QuadrupedLocomotionModel::Step` に Body の接地・地面法線・速度・足場速度・重力と、持ち主の向きを渡す。モデルが足場に対する観測速度、上下のしきい値、最短滞在時間から歩様を選ぶ。斜面、旋回、加減速、衝突の結果により実際の速さは目標と異なり得る。[QuadrupedLocomotionModel.cpp](../../Library/Core/Private/Locomotion/QuadrupedLocomotionModel.cpp)
-3. Body の準備ができていてモデルが成功したら、`SetDesiredVelocity(Zero)` で速度入力の二重適用を防ぎ、`MoveDelta(output.PlanarDisplacement, output.DeltaYaw)` で同じ要求に水平変位と回転を渡す。両方を Body が受理したときだけ状態と出力を保存する。衝突と移動は CharacterBody が担うため、AI 独自の Kinematic 移動は持たない。歩様表と出力も Core のモデルで共有し、AI 用の `GaitTable` や独自の `LocomotionOutput` を重ねない。
+3. Body の準備ができていてモデルが成功したら、`SetDesiredVelocity(Zero)` で速度入力の二重適用を防ぎ、`MoveDelta(output.PlanarDisplacement, output.DeltaYaw)` で同じ要求に水平変位と回転を渡す。両方を Body が受理したときだけ状態と出力を保存する。衝突と移動は CharacterBody が担うため、四足運動では AI 側で Kinematic の位置を更新しない。歩様表と出力も Core のモデルで共有し、AI 用の `GaitTable` や独自の `LocomotionOutput` を重ねない。
 4. `PostLateTick.ModuleLateTick` は持ち主、次に直下の子の Animator を探す。`SetDriveSignals` にモデルの `Speed`・`TurnRate`・`bGrounded` と Body の `Velocity`・`GroundNormal` を渡し、名前付きパラメータ `GaitId`、`GaitWeight0`～`GaitWeight3`、`PitchAngle`、`BankAngle` を設定する。歩様の混合と姿勢をアニメ側で使えるため、再生速度だけを渡すアダプタは設けない。このフレームの Animation 群はすでに終了している。
 
 `LocomotionProfileCache` は論理パスごとに初回だけ資産を読み、Core の `QuadrupedLocomotionParams` を共有する。空パスは既定値、読み込み・解析失敗時は既定値をそのパスに保持する。`MotorProfilePath` のプロパティ適用時はそのパスで引き直し、モジュールの終了時にキャッシュを消す。配布するオオカミのプロファイルは `locomotion.v1` で、4 歩様の速度上限 1.8、4.5、9、15 m/s を含む値は仮の調整値である。[LocomotionProfileCache.cpp](../../Library/Modules/AI/Private/AI/Motor/LocomotionProfileCache.cpp)・[Wolf.json](../../Assets/AI/Locomotion/Wolf.json)
+
+## 飛行と群れ
+
+飛行個体は所有 Entity の `SteeringAgentComponent` を `Dimension = Flight` にし、飛行設定を使う場合は `ArchetypePath` に論理パス（例 `AI/Archetypes/Crow.json`）を指定する。物理に参加させる個体には、組み立てる側が Kinematic の `RigidBodyComponent` と球のコライダーを付ける。`AdvanceFlight` は有効な剛体のハンドルが前回 Kinematic と確認したものと異なるときに種別を調べ、必要なら Kinematic に変更する。確認または変更に成功したハンドルを記録する。コライダーを自動で追加する処理はない。飛行中は四足の `AnimalMotor` を接続せず、地上から切り替えた際は既存の接続を外す。`CharacterBodyComponent` もある個体には、ログが有効な構成で位置更新が競合し得ることを 1 回警告する。[SteeringSystem.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringSystem.cpp)
+
+**固定歩での位置と速度。** 歩の開始位置を物理と操舵の両方が使う。
+
+1. World の `FixedBegin` で `Physics.FixedPre` が、物理で有効な Kinematic の剛体の開始位置を控える。
+2. `AIModule::PreFixedTick` の `BeginStep` は要求が変わっても飛行個体の `FlightState` を引き継ぐ。モード、速度、方位、バンク、徘徊高度とその乱数状態は新しい要求でも続く。
+3. `Compute` は `Gather` で各個体の開始時のワールド姿勢（`StartTransform`）を控え、飛行個体の掃引球を決める。全個体の `Solve` を終えてから飛行個体を `AdvanceFlight` で処理する。`RigidBodyComponent` があり、そのハンドルが有効なら、剛体やコライダーの有効状態・破棄待ち・形状にかかわらず、`HasStepStartPosition()` が偽の歩は待つ。待つ歩は所有 Entity に `StartTransform` を書き戻し、操舵速度と中心の速度を 0 にして現在の飛行モードとバンクを公開する。コライダーが無い、無効、形状が未設定、高さ場のいずれかである場合や、剛体が無効な場合は、物理が剛体を有効にできず、開始位置の控えがない歩が続く。ログが有効な構成では、初めて 3 歩連続で待ったときに個体ごとに 1 回だけ警告する。剛体の Component がない個体とハンドルが無効な未登録の個体は、毎歩 `StepFlight` に進む。
+
+   `StepFlight` は掃引球の中心を動かし、高さと障害物を考慮して終点を決める。`AdvanceFlight` は位置を 0、回転を歩の後の回転、スケールを開始時の値とした変換を `GetColliderWorldSphere` に渡し、所有者の原点から球の中心へのずれを得る。物理の球を使わない個体のずれは 0 とする。中心の終点からずれを引いた原点、新しい回転、開始時のスケールを所有 Entity に書く。これにより回転は球の中心まわりになり、球は掃引した経路だけを動く。
+
+   `SetSteeringVelocity` に渡す速度は `(終点の原点 − 開始時の原点) / dt` である。球の中心が原点からずれた個体では、中心が静止した歩でも向きやバンクの変化で原点が動けば、その変位が操舵速度に入る。最初の歩で配置時の回転が飛行の姿勢に変わる場合も同じである。操舵系は自分と群れの近傍に使う中心の速度を `(中心の終点 − 開始時の中心) / dt` として別に記録する。原点だけの変位はこの速度に含まれない。掃引の照会に失敗した歩と、物理の球から新しい回転でのずれを得られなかった歩は、飛行状態を歩の前に戻し、所有 Entity に回転を含む `StartTransform` を書き戻して操舵速度と中心の速度を 0 にする。[SteeringSystem.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringSystem.cpp)・[RigidBodyComponent.h](../../Library/Modules/Physics/Public/Physics/RigidBodyComponent.h)
+4. `Physics.FixedStep` は `ReconcileActiveStates` が無効な剛体の控えを破棄する前に、`UpdateKinematicVelocities` で使用中のすべての Kinematic の剛体の速度を更新する。その歩の開始位置の控えがあれば `(現在のワールド位置 − 開始位置) / dt`、なければ 0 とする。飛行中に球のコライダーを無効にした歩も、剛体の速度は操舵速度と一致し、以後の待機中はどちらも 0 になる。物理で有効な Kinematic の剛体は、`IntegrateDynamics` が積分時点のワールド位置で速度を求め直すため、その剛体より先に積分された Dynamic の親の移動も速度に含む。[AIModule.cpp](../../Library/Modules/AI/Private/AI/AIModule.cpp)・[PhysicsModule.cpp](../../Library/Modules/Physics/Private/Physics/PhysicsModule.cpp)
+
+**高度帯とバンク。** 巡航時の高度帯は `INavTerrainSource::SampleHeight(x, z)` に `MinAltitude`、`MaxAltitude` を足した範囲である。既定の `EngineNavTerrainSource` は Engine の `TerrainSystem::SampleGround` を使い、高さが得られなければ 0 m を返す。GameThread から `IAIModule::SetFlightTerrainSource(source)` で差し替えられる。呼び出し側が地形を外すまで保持し、`nullptr` で既定へ戻す。巡航は水平速度で先読みした地点の下限も使って上昇を促し、終点の XZ で高さを制限する。離着陸・停止中は最低高度を 0 m に緩め、地面から掃引球の中心まで、掃引と同じ半径分の高さを確保する。掃引半径が `MaxAltitude` を超える場合も半径はそのままとし、`ConstrainHeight` は中心の高さを帯の上限に収める。バンクの目標は水平速と旋回率から `atan(水平速 × 旋回率 / 9.81)` で求める。右旋回を正とし、角度は `±MaxBankAngle`、1 歩の変化量は `BankRate × dt` までとする。[IAIModule.h](../../Library/Modules/AI/Public/AI/IAIModule.h)・[EngineNavTerrainSource.cpp](../../Library/Modules/AI/Private/AI/Flight/EngineNavTerrainSource.cpp)・[FlightController.cpp](../../Library/Modules/AI/Private/AI/Flight/FlightController.cpp)
+
+**前方の掃引。** `Gather` は登録済みで破棄待ちでない剛体の `RigidBodyComponent::GetColliderWorldSphere` に `StartTransform` を渡し、物理の球のワールド中心と半径を使う。コライダーの有効状態は問わない。球を取得できない場合は所有者の原点を中心とし、飛行設定の `BodyRadius` に開始時のスケール成分の絶対値の最大を掛ける。スケールに非有限の成分があれば等倍の半径を使う。`Solve` での自分の位置、群れの近傍と高さの帯の判定、`FlightState::Position` には、この掃引球の中心を使う。飛行状態の初期化後は、自分と近傍の速度にも掃引球の中心の速度を使う。
+
+`AdvanceFlight` は掃引球の半径を `BodyRadius` として `StepFlight` に渡す。先読み、実際の移動、高度補正、止まり木への位置合わせは、いずれも歩の開始時の中心からこの球を掃引する。物理の球があれば、始点で触れた面から離れていくかどうかも、その球の接触法線で決まる。地面からの中心の最低の高さと、止まり木の手前で着陸を許す距離にも同じ半径を使う。自分の Entity、トリガー、静的でない物体、HeightField を除き、当たりを距離の近い順に調べる。`AvoidObstacles` が掃引を省くのは予定変位が厳密に 0 のときだけである。最初は予定変位に `速さ × AvoidLookAheadTime` を足して先読みし、当たる面の内向き速度を除いて法線側に避ける。次に実際の移動方向を `AvoidSkin` 分だけ長く掃引し、当たればその隙間を残す位置まで変位を縮める。開始時に食い込んでいる場合や隙間が取れない場合は、法線に沿って離れる成分だけを採る。回避後の高度補正では `SweepPath` が始点から補正先まで `AvoidSkin` の余裕を含めて掃引し、塞がれていれば回避の終点を保つ。止まり木への位置合わせでは `SweepToPerch` が歩の始点から止まり木までの全距離を掃引する。[SteeringSystem.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringSystem.cpp)・[RigidBodyComponent.h](../../Library/Modules/Physics/Public/Physics/RigidBodyComponent.h)
+
+物理照会の取得上限は初回 8 件（`kInitialSweepHits`）。`Success` の結果から、始点で接触していて（`bStartPenetrating` が真、または距離が `GeometrySweepSettings::DistanceTolerance` の 1e-4 m 以下）、かつ法線と進行方向の内積が正の当たりを飛ばす。残った最初の当たりの距離・法線・開始時の食い込みを写して `Hit` を返す。すべて飛ばした場合、取得件数が上限未満なら `NoHit` を返す。上限まで埋まっていれば、その先の障害物を見落とさないよう上限を倍にして同じ照会を繰り返す。上限は `UINT32_MAX` で打ち止めとし、その件数がすべて離れていく接触で埋まった場合は `Failed` を返す。
+
+物理照会が `NoHit` を返せば掃引の結果も `NoHit` とする。`Success` なら上記の規則で当たりを調べる。`m_SceneQuery` がない場合と、照会結果が `NoHit`・`Success` 以外の場合（`Unavailable`、`NotReady`、`IterationLimit` など）は `Failed` を返す。いずれかの掃引が `Failed` なら、`StepFlight` は飛行状態を歩の開始時に戻し、始点と速度 0 を返す。この歩は `bProbeFailed` が立ち、`bObstacleHit` は偽となる。[SceneQueryFlightProbe.cpp](../../Library/Modules/AI/Private/AI/Flight/SceneQueryFlightProbe.cpp)・[FlightController.cpp](../../Library/Modules/AI/Private/AI/Flight/FlightController.cpp)
+
+AI は固定歩ごとに飛行用の probe を Engine の `SceneQuery` に結ぶ。物理の照会先が未接続なら `SceneQuery::ExecuteQuery` は `Unavailable` を返すため、飛行個体は進路を確認できず、掃引する歩は始点に留まる。障害物の照会を省いて飛ばすには、`StepFlight` の `probe` に `nullptr` を渡す。[AIModule.cpp](../../Library/Modules/AI/Private/AI/AIModule.cpp)・[SceneQuery.cpp](../../Library/Core/Private/Scene/SceneQuery.cpp)・[FlightController.cpp](../../Library/Modules/AI/Private/AI/Flight/FlightController.cpp)
+
+**離陸と止まり木。** 止まり木の位置は止まったときの掃引球の中心を表す。飛行個体の `RequestArrive` と `RequestMoveTo` の目標も、掃引球の中心が目指す位置である。`RequestPerch` は指定したワールド位置を使う。`RequestPerchOn` は毎歩、指定 Entity の `FlightPerchComponent::LocalOffset` をワールド座標に変換する。印が無ければその Entity のワールド位置を使う。`RequestPerchNearest` は要求を取り込んだ時点の掃引球の中心（物理の球を取得できなければ所有者の原点）からアーキタイプの候補までの 3 次元距離を比べ、同距離なら配列の先頭側を選ぶ。候補が空か、指定 Entity を解決できないときは `Hold` を使う。[FlightPerchComponent.h](../../Library/Modules/AI/Public/AI/Flight/FlightPerchComponent.h)・[SteeringSystem.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringSystem.cpp)
+
+| モード | 移り方 |
+|---|---|
+| `Perched` | 初期の地上高が `MinAltitude / 2` 未満なら停止、それ以外は巡航から始める。離陸要求、群れの速度を含まない飛行希望速度が 0.001 m/s を超えた場合、または止まり木要求で始点と止まり木の双方の高さを補正した後の距離が `PerchArriveRadius` を超えた場合に `TakingOff` に入る。静止を続ける歩でも高さの補正が必要なら `AvoidSkin` の余裕を含めて補正先まで掃引し、届く場合だけ移動する。 |
+| `TakingOff` | `TakeoffClimbSpeed` と `MaxClimbRate` の小さい方を上昇の希望速度にする。巡航帯の下限に達すれば `Cruising` に入る。近い止まり木へは着陸開始の水平半径内で、進入高度に達するか、到着半径内の真上で止まり木以上の高さに達すれば直接 `Landing` に移れる。 |
+| `Cruising` | 止まり木を指定すると、その上方 `LandingApproachHeight` の進入点を巡航帯に収めて目指す。止まり木までの水平距離が `LandingStartRadius` 以下なら `Landing` に入る。 |
+| `Landing` | 水平距離が `PerchArriveRadius` に収まるまでは進入高度を保つよう補正し、下降速度を `LandingDescentSpeed` 以下にする。終点から止まり木までの 3 次元距離が `PerchArriveRadius` 以下になると、歩の始点から止まり木までの全距離を掃引する。当たりがなければ球の中心を止まり木に置いて `Perched` に移る。始点で食い込まず、止まり木までの残りが許容距離 `min(1 mm, BodyRadius, PerchArriveRadius)`（`BodyRadius` はこの歩の掃引半径）以内で当たれば、球の中心を始点から当たりの距離だけ進め、その接触位置で `Perched` に移る。許容距離より手前で当たるか、始点で食い込んでいれば、`Landing` のまま回避の終点を保つ。止まり木の位置で掃引球が静的な面にこの許容距離を超えて食い込むと着陸を完了できず、回避の隙間を保って待つ。水平な面に止まらせるには、止まり木を面から掃引半径だけ上に置く。着陸要求を取り消した場合や、新しい止まり木が着陸開始の水平半径外にある場合は、現在の高度に応じて巡航か離陸に戻る。 |
+
+**群れの範囲。** 既定では分離だけが効く（分離 1、整列 0、結合 0）。地上と空は同じ XZ 格子から自分を除き、同じ `Dimension` の個体だけを選ぶ。`FlockSettings::Radius` は水平半径で、既定の 0 なら地上は `max(1 m, 2 × profile.Radius)`、空は 3 m。空ではさらに高さの差の絶対値が `HeightBand`（既定 2 m）以下の相手に絞る。飛行時は `FlightCommand::FlockVelocity` に群れの合成速度を渡す。止まり木へ向かう間は群れの速度を加えない。それ以外の巡航では、要求に応じた希望速度（徘徊・高度維持では上下速度も）を決めた後に群れの速度を 3 次元で加え、`MaxSpeed` に収めてから地形に応じた高度補正を行う。離陸中は水平成分だけを加えて速さを制限し、上昇の希望速度は離陸設定から決める。分離の強さは空でも水平距離で決まる。整列には近傍の速度の平均を使い、飛行状態を初期化した個体は掃引球の中心の速度、地上の個体と飛行状態が未初期化の個体は前回の操舵速度を使う。[FlockSettings.h](../../Library/Modules/AI/Private/AI/Steering/FlockSettings.h)・[SteeringBehaviors.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringBehaviors.cpp)
+
+**アーキタイプの JSON。** ルートはオブジェクトで、必須の `schema` は文字列 `ai.steering-archetype.v1`。`flight`、`flock`、`perches`、`perception` は省略できる。`flight` があれば省略した欄に `FlightParams` の既定値を使う。節ごと省略すれば、速度・加速度・旋回率には Component の設定を使う。`bodyRadius` は球のコライダーを取得できない個体の等倍での半径で、所有者のスケールを掛けて使い、物理に登録した剛体の所有者に球のコライダーがあればその球の中心と半径で掃引する。`perches` の各位置は止まったときの掃引球の中心を表す。
+
+| 節 | 受け付けるキーと値 |
+|---|---|
+| `flight` の高度・速度・姿勢 | `minAltitude`、`maxAltitude`、`cruiseAltitude`、`maxSpeed`、`minAirSpeed`、`maxAcceleration`、`turnRateBySpeed`（数値 4 個）、`maxClimbRate`、`maxDescentRate`、`maxBankAngle`、`bankRate` |
+| `flight` の回避・離着陸・徘徊 | `bodyRadius`、`avoidLookAheadTime`、`avoidSkin`、`altitudeLookAhead`、`takeoffClimbSpeed`、`landingApproachHeight`、`landingStartRadius`、`landingDescentSpeed`、`perchArriveRadius`、`wanderAltitudeRate` |
+| `flock` | 分離・整列・結合の重み `separation`、`alignment`、`cohesion` と、近傍の `radius`、`heightBand` |
+| `perches` | ワールド座標 `[x, y, z]` の配列。各要素は数値 3 個で、負の座標も使える。 |
+| `perception` | `eyeHeight`（任意）は所有 Entity の原点から目までの高さ（m）。0 以上の有限値を指定する。 |
+
+読み込み側は UTF-8 JSON の構文、入れ子の深さ（最大 16）、キーの重複・未知のキー、各値の型と配列長を検査する。数値は float の範囲に収まる有限値で、座標以外は非負とする。省略欄を既定値で補った上で `minAltitude < maxAltitude`、`minAltitude ≤ cruiseAltitude ≤ maxAltitude`、`0 < maxBankAngle < π/2`、正の `maxSpeed`・`bodyRadius`・`perchArriveRadius` を求める。違反が一つでもあれば設定全体を退ける。配布するカラスの高度帯 4～40 m、巡航高度 12 m、群れの重み 1.5・0.6・0.4 を含む値は仮の調整値である。[SteeringArchetype.cpp](../../Library/Modules/AI/Private/AI/Archetype/SteeringArchetype.cpp)・[Crow.json](../../Assets/AI/Archetypes/Crow.json)
+
+飛行は地形高と局所の障害物照会で進める。3 次元の経路探索、多層ナビゲーション、翼のアニメーションは対象外である。飛行する親子を同じ固定歩で子、親の順に動かす場合も対象外である。子の操舵速度を確定した後で親の移動が子のワールド変位に加わり、子の操舵速度と物理が求める速度が一致しない。
 
 ## 知覚のモデル
 
@@ -243,7 +342,7 @@ intensity = 1 - exp(-amount)
 ```
 
 `WindFactor` は音源から聞き手へ向かう水平風の成分で増減し、設定の上下限に収める。雨音によるマスキングは、音響評価器の騒音床と受音レベルから求める。音クラスがマスキング免除（`bExemptFromMasking`）なら `MaskingFactor = 1` とし、騒音床は結果の `NoiseFloorDb` に記録する。
-`amount >= 1` で可聴とし、量が大きいほど音源方向の誤差の上限は小さくなる。
+`HearingModel` は `amount >= 1` のとき `bAudible` を真とし、聴覚量が大きいほど音源方向の誤差の上限を小さくする。知覚者とプレイヤー向けのヒントは、`intensity` に聞き手の聴覚感度を掛けた強さが正なら、`bAudible` にかかわらず音を刺激として採る。`stimulus.minHearingStrength` を正の値に設定したときだけ、その下限に満たない音を除く。
 
 **嗅覚（`SmellModel`）。** 源の強さを `S`、水平距離を `d` とする。平滑化した水平風速の `smoothstep` を重みに、無風の濃さ `S * exp(-d / Lcalm)` と次の風の分布を補間する。風下方向の符号付き距離を `a`、風の軸からの横距離を `c` とする。匂いの濃さは雨の影響を受けない。
 
@@ -261,7 +360,132 @@ a = clamp(a + (Gain * I * Sensitivity - Decay * (1 - I)) * dt, 0, 1)
 位置を伴う刺激が途絶えて `MemorySeconds` が経つと、最終既知位置を忘れる。
 
 調整値は `Assets/AI/PerceptionTuning.json` にあり、同梱値も組み込みの既定値も仮の値である。`LoadPerceptionTuningFromAssetFile` は指定の項目を既定値に重ね、検証に成功したときだけ `PerceptionTuning` を更新する。`vision.fieldOfViewEdgeDegrees` は有限の正の値だけを受け付ける。
-実行時にこのファイルを読み込んで各モデルを知覚処理につなぐことと、物理のレイによる固体の遮蔽判定は G13-GR24-PERCEPTION-SERVICE が担当する。[PerceptionTuning.json](../../Assets/AI/PerceptionTuning.json)
+`AIModule::Initialize` は論理パス `AI/PerceptionTuning.json` を読み、`PerceptionService` に調整値を渡す。読み込みや検証に失敗した場合は組み込み値で初期化する。[PerceptionTuning.json](../../Assets/AI/PerceptionTuning.json)
+
+## 知覚の処理
+
+`AIModule` が `PerceptionService` を所有し、ゲームは GameThread で `IAIModule::GetPerception()` から `IPerceptionService` を借りる。依存は行動から知覚へ向かう（GR22 → GR24）。知覚は感覚ごとの刺激と対象への気づきを記録し、それを読んだ側が行動を選ぶ。`AIModule::Shutdown` は登録・記憶・騒音を消去し、借用中のポートとヒントの出力先への参照を外す。[IPerceptionService.h](../../Library/Modules/AI/Public/AI/Perception/IPerceptionService.h)・[AIModule.cpp](../../Library/Modules/AI/Private/AI/AIModule.cpp)
+
+### 知覚者と刺激源の Component
+
+どちらも `Initialize` で AI モジュールに登録する。サービスは登録時に Component への非所有参照だけを保持し、固定歩ごとに Engine の World に属する Entity の各型の先頭 Component を読む。`EndPlay`・`Finalize`・デストラクタで登録を外す。
+
+知覚者を所有する Entity の `ObjectId` が 0 以外に決まった最初の固定歩で、`GatherListeners` がその番号に対応する記憶を作り、更新の順番を決める `PerceptionScheduler` に知覚者を登録する。登録中のどの知覚者にも対応しなくなった記憶は、その固定歩のうちに消し、該当する番号を `PerceptionScheduler` からも外す。番号 0 はプレイヤー向けのヒントの更新に使う。
+
+| Component | 欄と既定値 |
+|---|---|
+| `PerceiverComponent` | アーキタイプの論理パス `ArchetypePath` は空文字列。目の高さ `EyeHeight` は `perception.eyeHeight` で指定でき、既定は 0.7 m。`FieldOfViewDegrees` は視野の全角 120°。`VisionSensitivity`・`HearingSensitivity`・`SmellSensitivity` は各 1、希望更新周波数 `UpdateHz` は 8 Hz。 |
+| `StimulusEmitterComponent` | 原点から測った 3 可視点の高さは、立位の `StandingPointHeights` が (0.3, 0.6, 0.9) m、伏せの `PronePointHeights` が (0.1, 0.2, 0.3) m。既定は立位で、`SetProne` で切り替える。匂いの強さ `ScentStrength` と動きの騒音係数 `MovementNoiseCoefficient` は各 1。 |
+
+`GatherListeners` は知覚者の記憶を作る固定歩と、`PerceiverComponent` の `ArchetypePath` が変わった固定歩にだけ、指定のアーキタイプを調べる。`perception.eyeHeight` があれば、その値を `EyeHeight` に書き込む。パスが空のとき、アーキタイプを読み込めないとき、目の高さを省略したときは現在の値を保つ。パスを変えない限り、後から書き換えた値をそのまま使う。目の位置は所有 Entity のワールド座標の Y 成分に `EyeHeight` を足して求める。骨の位置は使わない。
+
+### 体に属するコライダー
+
+固定歩ごとに知覚者と刺激源の体を調べる。所有 Entity とその子孫からコライダーの有効なハンドルを重複なく集め、最初のコライダーをその体の代表とする。破棄待ちの Entity とその子孫は除く。子孫に別の `PerceiverComponent` か `StimulusEmitterComponent` があれば、その Entity 以下を別の体として扱う。
+
+外部から騒音を渡すときは、刺激源の体に属するどのコライダーを `NoiseEvent::SourceCollider` に指定しても、視覚・嗅覚と同じ持ち主を特定できる。聞き手と発生源の `ObjectId` が同じで 0 以外なら、その音を候補から除く。聞き手の体に属するコライダーから出た音も除く。
+
+### 固定ステップと予算
+
+1. `AIModule::PreFixedTick` は動的障害物の更新、操舵の `BeginStep`、経路探索の `RunBudget`、操舵の `Compute` の順に進み、最後に `PerceptionService::Step(dt)` を呼ぶ。サービスは刺激源の位置・姿勢・匂い・接地面と、聞き手の目の位置・向き・感度を集める。刺激源の現在の XZ 座標から格子（`UniformGridHash`）を作り、視覚と嗅覚の候補を探す。格子の探索半径には、視覚の最大距離と嗅覚の探索半径のうち大きい方を使う。
+2. 動きの騒音は、前の固定歩からの移動距離を `dt` で割った速さから求める。接地面の主・副の `NoiseLevelDb` を混合し、接地情報が無ければ 0 dB とする。速さが下限以上なら、開けた場所での可聴半径は `min(maxLoudnessMeters, metersPerSpeed × 速さ × MovementNoiseCoefficient × 10^(NoiseLevelDb / 20))`。半径が正ならその源の騒音と寿命を更新する。外部の騒音は `INoiseSink::Submit` が有限の位置、正の有限な半径と寿命（`NoiseEvent::Lifetime`、秒）を受け取る。動きの騒音も外部の騒音も、その歩の知覚とヒントの処理後に残り寿命から `dt` を引き、期限切れを取り除く。足音の再生と騒音の列は音声側の担当で、列から知覚へ騒音を渡す窓口が `INoiseSink` である。
+3. `PerceptionScheduler` は知覚者の希望周波数を既定で 5～10 Hz に収め、所有 Entity の `ObjectId` で最初の期限をずらす。プレイヤーのヒントも番号 0 の参加者として `MaxUpdateHz` で同じ列に入る。同じ歩で期限を迎えた参加者は番号順に列の末尾へ加わる。各更新の開始時に対象と感覚の組を確定し、対象、感覚、同種の騒音の発生順で並べる。
+4. 配り役は 1 回の番で、固定歩の残り予算に収まる組を最大 `PairsPerTurn` 組（既定 8、仮）まで配る。未完の参加者は続きの位置を保って末尾へ戻り、同じ歩で再び番を得ることもある。次の組が残り予算に収まらなければ、その歩を終える。1 組だけで歩の全予算を超える場合は、まだ何も配っていない歩で単独に取り、その参加者について初回に警告する。
+5. レイ予算には物理と地形の両方を数える。聴覚 1 組の見積もりは、音響評価器の区間数を n（最大 24）として、静的形状に 1 本、地形に往復 2n 本、草に n 標本。視覚は最大距離未満の可視点ごとに地形と固体へ各 1 本を見込む。草の標本数は草場の積分と同じく、各点までの単精度の距離を刻みで割って切り上げる。有限で正の距離では 1～2^20 標本とし、刻みが 0 以下なら 0.5 m を使うので、草を照会した点の見積もりは実際の標本数と一致する。視野・視野の端の幅・減衰の開始距離・最大距離・刻み・地形の余裕のいずれかが非有限、端の幅が 0 以下、または減衰の開始距離が最大距離以上なら、草は 0 標本と見込む。1 組の予算上限には、最大距離未満の点で生じる単精度の丸めを覆うため、距離の上界に 2^-20 の相対的な余裕を持たせる。嗅覚はどちらも 0。調整値の読み込みは、最大費用の 1 組を 1 歩で扱えない設定を拒否する。コードから直接渡された予算が足りない場合は、サービスが必要な値まで引き上げて警告する。
+6. 視覚は草・地形・視野・距離から点ごとの可視度を求め、正の点をすべて固体の照会に回す。聴覚は音響経路と風から強さと方向の不確かさを求める。`stimulus.minHearingStrength` の既定値は 0 で、聴覚の採用下限は無効。`EvaluateHearingStimulus` は下限に正の値を設定したときだけ、感度を掛けた後の強さが下限に満たなければ 0 にする。
+
+   採用下限が有効な場合、`ComputeHearingSearchRadius` は強さが下限に届く水平距離の上界を求める。計算では遮蔽もマスキングもないものとし、風の係数には最大値を使う。可聴半径を `R`、基準距離を `m`、水平距離を `d`、距離による振幅利得を `g` とする。`g(max(R, m))` が利得の下限 `1e-6` を上回るとき、聴覚量の上界は `(max(g(d), 1e-6) / g(max(R, m)))² × windFactorMax`。採用下限と感度から必要な聴覚量を逆算し、この上界から距離を求める。強さ・聴覚量・利得・距離の単精度の丸めで候補を落とさないように余裕を取る。音の大きさと感度が正の有限値なら、探索半径は 0 にならない。採用下限が無効のときや、丸めの余裕を引いた下限より感度が低いときは、全件走査を示す値を返し、音を刺激として採るかどうかは個別に評価する。
+
+   知覚者とプレイヤー向けのヒントのどちらでも、動きの騒音を探すときは格子を使わず、すべての刺激源について寿命の残った騒音を調べる。刺激源が移動しても、音の発生位置は変わらない。動きの騒音と外部の騒音は、音ごとの可聴半径 `R` と種類ごとの基準距離 `m` から探索半径を求める。全件走査の場合を除き、発生位置から耳までの水平距離が探索半径以内の音に候補を絞る。知覚者は目の位置を耳の位置として使う。既定では聴覚の採用下限が 0（無効）なので、探索半径は全件走査を示す 2000 m となり、それより遠い音も候補に含める。例えば下限を 0.05 に設定した場合、感度 1、`windFactorMax = 1.6`、`m = 1` m、`R = 80` m なら、探索半径は約 447 m（`R` の約 5.6 倍）。
+
+   嗅覚は平滑化した風と源の強さから濃さを求め、感度を反映した強さが `stimulus.minSmellStrength`（既定 0.05、仮）未満なら捨てる。嗅覚の探索半径は源の強さの最大値と聞き手の感度を使い、無風・風上・風下・横風の各項の上界が採用下限に届く距離から求める。採用の判定で濃さと強さが単精度に丸められて下限に届く分の余裕も含める。源の強さと感度が正の有限値なら、探索半径は 0 にならない。匂いが弱く、距離 0 でも採用下限に届かずに上界が 0 になることがある。この場合は全件走査を示す値を返し、匂いを刺激として採るかどうかは個別に評価する。源の強さと感度がともに 1 なら、既定の探索半径は約 212 m。
+
+   嗅覚と聴覚の探索半径は倍精度で求める。水平距離の上界を有限に絞れない場合や、上界が 2000 m 以上になる場合は、全件走査を示す `kMaxStimulusSearchRadiusMeters` を返す。嗅覚では丸めの余裕を引いた濃さの下限が正にならないときや、上界が 0 になるときもこの値を返す。嗅覚モデルの調整値が無効な場合や、検知濃度か採用下限が正の有限値でない場合も同じ扱いとする。聴覚では採用下限が無効のとき、風の係数の最大値が正の有限値でないとき、`g(max(R, m))` が利得の下限（−120 dB）以下のとき、または利得が下限でも刺激を採りうるときにもこの値を返す。個別の騒音にこの値が返れば、水平距離で候補を絞らない。嗅覚の探索半径がこの値以上の場合、視覚の最大距離が有限でない場合、または格子の探索半径が `float` の最大値を超える場合は、知覚者もプレイヤー向けのヒントも格子を使わず、水平位置が有限な登録済みの刺激源を全件走査する。各感覚の強さは 0～1 とし、視線を一括で解決してから、全組を処理し終えた知覚者の記憶を確定する。[PerceptionService.cpp](../../Library/Modules/AI/Private/AI/Perception/PerceptionService.cpp)・[PerceptionScheduler.cpp](../../Library/Modules/AI/Private/AI/Perception/PerceptionScheduler.cpp)・[StimulusEvaluation.cpp](../../Library/Modules/AI/Private/AI/Perception/StimulusEvaluation.cpp)
+
+### 固体の遮蔽
+
+`LineOfSightQuery` は目から可視点の少し手前までのレイを `SceneQuery::ExecuteBatch` にまとめて渡し、前の物理ステップのスナップショットを読む。トリガーと高さ場は除く。`IgnoreColliders` の除外枠には自分の体のコライダーを先に入れ、残りに対象の体のコライダーを入れる。合わせて最大 4 個を除外できる。
+
+自分と対象のコライダーがすべて除外枠に収まるときは `RaycastClosest` を 1 本、収まらないときは `RaycastAll` を 1 本使う。`RaycastAll` では、除外枠からあふれたコライダーがすべて手前にあっても、その先の固体を 1 つ検出できるように、`MaxHits` をあふれた数 + 1（上限 `UINT32_MAX`）にする。どちらの場合も、自分と対象以外の固体に 1 つでも当たれば視線は遮られ、当たらなければ視線は通る。
+
+固体の照会に使うレイは可視点 1 つにつき常に 1 本で、固定歩のレイ予算の見積もり（可視点 1 つにつき地形 1 本、固体 1 本）と一致する。
+
+視線が遮られたときの透過率は 0、通ったときは 1。物理が未準備・利用不能、または照会に失敗した視線は `AssumedVisible` として透過率 1 を使う。照会の失敗理由が変わったときと、判定が再開したときにログを出す。可視度が正の各点について「可視度 × 透過率 × 視覚感度」を求め、その最大を対象の強さとする。最大が正なら、その点を最後に見た位置として記憶する。同じ強さでは可視点の添字が小さい方を選ぶ。[LineOfSightQuery.cpp](../../Library/Modules/AI/Private/AI/Perception/LineOfSightQuery.cpp)
+
+### 知覚の記憶
+
+`PerceptionMemory` はサービスが知覚者ごとに保持し、Entity への書き戻しは行わない。`FindMemory(perceiverObjectId)` で借りた記憶は次の固定ステップまで有効で、未登録または初回更新の完了前は `nullptr`。対象の順は `ObjectId`、コライダーの `Index`、`Generation` の昇順とする。刺激源の Entity に結び付かない騒音は `ObjectId = 0` と発生源コライダーで識別する。[PerceptionTypes.h](../../Library/Modules/AI/Public/AI/Perception/PerceptionTypes.h)
+
+| 配列 | 並びと内容 |
+|---|---|
+| `Stimuli`（`PerceivedStimulus`） | 対象順、同じ対象では `Vision`・`Hearing`・`Smell` の順。同じ対象・感覚の最も強い刺激を残し、強さ・最終既知位置・最後に感じてからの秒数・方向の不確かさを持つ。同じ強さの騒音は先に発生したものを採る。 |
+| `Targets`（`PerceivedTarget`） | 対象順。各対象の最も強い感覚を気づきの積分に使い、気づきの値と段階、最終既知位置、その刺激からの経過秒数を持つ。 |
+
+### プレイヤー向けのヒント
+
+ゲームが `PlayerHintSink` を所有し、`SetPlayerHintSink` でサービスに貸す。毎フレーム `SetListener` で聞き手の耳の位置・識別子・聴覚と嗅覚の感度を、`SetCameraBasis` でカメラの前方と右方向を渡す。破棄前に `SetPlayerHintSink(nullptr)` で外す。刺激の評価には知覚者と同じ `EvaluateHearingStimulus`・`EvaluateSmellStimulus` を使い、聞き手自身の音と匂いを除く。
+
+聞き手の体にはその固定歩に刺激源か知覚者として集めたコライダーを使う。該当する体がなければ、持ち主の Entity を探し、その Entity と子孫から同じ規則で集める。`ObjectId` が 0 以外なら `World::FindEntityByObjectId` で検索し、コライダーだけを指定した場合はワールドの木をたどる。破棄待ちの Entity とその子孫は検索から除く。持ち主が見つからなければ、渡された有効なコライダーだけを聞き手の体として扱う。[PerceptionService.cpp](../../Library/Modules/AI/Private/AI/Perception/PerceptionService.cpp)
+
+番号 0 の番で聞き手・風・刺激を控え、知覚者と共通の予算で配られた組を評価する。全組が完了した時点で公開する。開始時に聞き手が無効なら追跡と風の平滑を消し、貸し先があれば空の結果を渡す。聞き手を登録・解除したとき、または `ObjectId` か `Collider` が異なる聞き手に交代したときは、世代を進めて公開中のヒントを消し、耳の位置・感度だけの更新では世代を保つ。サービスは各 `Step` で配り役を進める前に、貸し先の差し替えと聞き手の世代の変化を照合する。変化があれば今の貸し先が公開中のヒントを消す。貸し先を替えたときや元に戻したときは、以前の貸し先と世代番号が同じでも消す。また、旧更新の候補・追跡状態・風の平滑化状態を消し、番号 0 の古い仕事を待ち行列から外す。番号 0 はその歩の期限判定で末尾に並び、番が来ればその歩から新しい聞き手の更新を始められる。
+
+音と匂いは種類と対象（`ObjectId` とコライダー）で突き合わせ、それぞれ最も強い候補を取る。強さは指数平滑化し、水平方向は前回の方位角から今回の方位角までの最短の差を強さと同じ時定数で補間する。ちょうど反対なら X 軸から Z 軸へ回る向きを選ぶ。強い順に最大 3 件を選び、下限未満と、強さを上限で飽和させて等間隔に切り捨てた結果が 0 のものを除く。方位はカメラの前を 0、右回りを正として最も近い区画に丸める。カメラが回れば次の刺激評価を待たず方位を更新する。公開する `SourceId` は持ち主の `ObjectId` を使う。Entity の無い源では最上位ビットを立て、続く 31 ビットにコライダーの `Index`、下位 32 ビットに `Generation` を格納する。公開範囲は `GetSamples()` で読む `HintSample`（種類・方位・強さ・源の番号）までで、画面表示は含まない。[PlayerHintTracker.cpp](../../Library/Modules/AI/Private/AI/Perception/PlayerHintTracker.cpp)・[PlayerHintSink.cpp](../../Library/Modules/AI/Private/AI/Perception/PlayerHintSink.cpp)
+
+### 知覚処理の調整値
+
+以下は `AI/PerceptionTuning.json` の同梱値と組み込みの既定値で、いずれも未計測の仮の値である。
+
+| 節 | 項目と既定値 |
+|---|---|
+| `service` | 固定歩のレイ予算 `raysPerStep = 64` 本、草の標本予算 `grassSamplesPerStep = 4096`。更新周波数は `minUpdateHz = 5` Hz～`maxUpdateHz = 10` Hz。 |
+| `noise` | 係数 1・表面 0 dB・速さ 1 m/s での可聴半径は `metersPerSpeed = 4` m。発生の下限 `minSpeed = 0.2` m/s、動きの騒音の寿命 `movementLifetimeSeconds = 0.25` 秒、半径の上限 `maxLoudnessMeters = 80` m。 |
+| `stimulus` | 嗅覚感度 1 で強さ 1 に達する濃さ `smellDetectionConcentration = 0.1`、嗅覚の強さの採用下限 `minSmellStrength = 0.05`、聴覚の強さの採用下限 `minHearingStrength = 0`（0 で無効、仮）、固体レイを可視点の手前で止める距離 `solidRayClearanceMeters = 0.02` m。 |
+| `hint` | 方位を `bearingSectors = 16` 分割し、強さは上限 `strengthMax = 1` を `strengthLevels = 8` 等分した刻みに切り捨てる。平滑化の時定数 `smoothingSeconds = 0.3` 秒、丸める前の強さの下限 `minStrength = 0.05`。 |
+
+### 開発ビルドの一覧と描画
+
+Debug と RelWithDebInfo では、どのシーンでも F9 を押すと `IAIModule::LogVisibleWithoutCollision()` が現在のワールドを調べ、`VISIBLE_WITHOUT_COLLISION count=<件数>` をログに出す。階層内で無効な Entity や破棄待ちの Entity は、その子孫も含めて調べない。描画用のデータを作れないメッシュも対象外とする。
+
+対象は有効な描画境界球の半径が下限（既定 0.5 m）以上の可視メッシュ。`MeshComponent` は `BuildMeshProxy` が作った描画データの境界を使う。`MegaGeometryComponent` は専用の `BuildMegaGeometryProxy` で描画データを作り、その境界を使う。`SkinnedMeshComponent` は現在の姿勢から求めた境界を使う。
+
+各 Entity について、自分と子孫、および親をたどった祖先の Entity が直接持つ `ColliderComponent`（祖先のほかの子は含めない）の有効なハンドルを集める。描画境界球との重なりをトリガーと高さ場を除いて照会し、集めたハンドルのどれかに当たればそのメッシュは一覧から外す。親にコライダー、子にメッシュを置く配置でも、子の描画境界球が親の固体形状に重なれば一覧から外れる。Entity の無いコライダーや他の物体だけに当たったメッシュ、所有する有効なハンドルが無いメッシュは候補に残る。照会できない場合と、所有形状を見つける前に当たりの上限（256 件）に達した場合は未確認として載せる。件数は Entity ごとに数え、先頭 64 件までの詳細をログに出す。Entity を持たない草や岩のインスタンス描画は一覧の対象外である。[VisibleWithoutCollisionAudit.cpp](../../Library/Modules/AI/Private/AI/Perception/VisibleWithoutCollisionAudit.cpp)
+
+`IAIModule::SetPerceptionDebugDrawEnabled(true)` で知覚の描画を有効にする。既定は無効。`--ai-perception-smoke` では入場時に知覚の描画を有効にし、退場時に無効に戻す。`PreFixedTick` で視線を 0.25 秒保持し、`LateTick` で始点がカメラから XZ 半径 60 m 以内のものを描く。赤は固体による遮蔽、黄は物理が判定できず見える扱い、緑は視線が通り強さが正、灰は通っても強さが 0 の視線。音源が同じ半径内にあれば可聴半径を水色の円で、目が半径内にあれば視野の両端を白線、平滑化した風向を青線で示す。[PerceptionDebugDraw.cpp](../../Library/Modules/AI/Private/AI/Perception/PerceptionDebugDraw.cpp)
+
+### 知覚のスモーク場面
+
+`--ai-perception-smoke` では入場時に `SetPerceptionDebugDrawEnabled(true)` を呼び、退場時に `SetPerceptionDebugDrawEnabled(false)` を呼ぶ。場面には高さ 1.2 m の合成の草場と、+X 方向に 3 m/s の一定の風を使う。判定は知覚者の記憶にある対象の段階で行う。視覚の場面では 8 m 先の対象が伏せている 4 秒間は `Unaware` を保ち、立ってから 6 秒以内に `Suspicious` 以上に達することを求める。嗅覚の場面では同じ匂いの源から 20 m 離れた風下の個体が準備完了から 8 秒以内に `Suspicious` 以上に達し、風上 20 m の個体は観測終了まで `Unaware` を保つことを求める。結果行は `AI_SMOKE mode=perception result=pass` に観測値、または `AI_SMOKE mode=perception result=fail` に失敗理由が続く。[AIPerceptionSmokeRoutine.cpp](../../Game/GameModes/AISmoke/AIPerceptionSmokeRoutine.cpp)
+
+## 匂いの痕跡
+
+AI モジュールが `ScentTrailService` と登録された `ScentTrail` を所有する。Game は GameThread で `IAIModule::GetScentTrails()` からサービスを借りる。痕跡・照会・嗅ぐ状態は気象の値を引数に取らず、気象のヘッダも include しない。
+
+| `ScentTrail` の項目 | 意味 |
+|---|---|
+| `Id`、`Name`、`DestinationKey`、`SourceObjectId` | 登録 ID（0 は無効）、名前、目的地のキー、作成元の ObjectId（作成元がなければ 0）。 |
+| `Path`、`Strengths`、`Width` | 始点から目的地へ並ぶ折れ線、各点の強度、痕跡の幅。`S` は始点から `Path` に沿って測る 3D の弧長（m）。 |
+| `StrengthFalloff` | 照会時は隣接点の強度を線形補間し、`lerp(StartFactor, 1, (S / 経路長)^Exponent)` を掛ける。既定の `StartFactor` は 0.25、`Exponent` は 1。 |
+| `bActive`、`bSnapped` | 最寄り点の照会対象か、全点が地面に吸着済みか。 |
+
+**痕跡の作り方**
+
+- **配置マーカー。** シーンの `ScentTrailComponent`（`TargetKey`、`Width`）と、子の並び順に取った `ScentTrailPointComponent`（位置、`Intensity`）が正本で、`*.scenttrail.json` は使わない。XZ だけを求心 Catmull–Rom 曲線（α = 0.5）で結び、水平間隔が最大 0.5 m、弦の誤差が 0.05 m 以下になるよう細分する。Y と強度は元の区間で線形補間する。シーン読み込み後、マーカーの主群の Tick で作成元ごとに 1 回登録する。登録後にマーカーを動かした場合は、シーンを読み直すと反映される。
+- **Nav 経路。** 目的地が設定されていれば、嗅ぎ始めに経路を 1 回だけ要求する。成功または部分到達の点列を同じ XZ 曲線で平滑化し、各点の強度を 1 として痕跡に写す。
+
+どちらも `INavTerrainSource::IsHeightAvailable` で高さを取得できる点を調べ、地面に吸着する。未ロードの点は補間した Y を保ち、痕跡全体は `bSnapped = false` のままとなる。`ResnapUnsnapped` が後から吸着し直す。
+
+**照会と表示**
+
+- `Query` は照会位置の Y を使わず、XZ の最寄り点を探す。有限の `hintS` があれば、候補をその前後 5 m の弧長区間に限り、8 の字の交差で離れた枝へ飛ぶのを防ぐ。水平距離が同じならヒントに近い `S`、さらに同じなら先の線分を採る。ヒントなしでは全線分を調べ、同距離なら小さい `S` を採る。`Tangent` は目的地へ向かう接線で、水平距離が `maxLateral` を超えれば結果は無効になる。
+- `QueryNearestAny` はアクティブな全痕跡から同じ横距離上限で最寄りのものを選ぶ。痕跡間で同距離なら登録順が早いものを採る。`SetTrailActive` で登録を保ったまま照会対象を切り替えられる。
+- `ExtractDisplayWindow` は最寄りの `S` を基準に [−5, +40] m を経路の範囲内で切り出す。両端はその弧長で評価した `Path` 上の点に固定し、内側を Ramer–Douglas–Peucker（RDP）法で間引く。弦の許容誤差は 0.1 m から始め、64 線分を超える間は 1.5 倍ずつ広げる。AI が返すのは表示用の点列までで、帯の描画は別に扱う。
+
+**四足の嗅ぐ操作。** `ScentSniffComponent` は Input 群で `Sniff` の押下を受け、ワールド時間を 1/60 s の固定ステップで進める。`ScentSniffState` はフェードイン 0.4 s → 保持 6 s → フェードアウト 0.4 s → クールダウン 1 s の順に進み、作動中とクールダウン中の再入力を無視する。ポーズ中は進まず、表示強度は前後の固定歩を補間する。
+
+- `OnSniffStarted` はフェードイン開始時、`OnSniffEnded` はフェードアウト終了時に通知する。Game はそれぞれ `Foley.SniffStart`、`Foley.SniffEnd` を名前で鳴らす。バンクにその音がなければ鳴らない。
+- 嗅いでいる間は直前の `S` をヒントに追跡し、結果が無効なら `QueryNearestAny` で探す。四足の横距離上限は 20 m。`AnimatorComponent::SetLookTarget` で鼻の視線を最寄り点に向ける（優先度 10）。0.5 s ごとに消えたマーカーの痕跡を外し、未吸着の痕跡を吸着し直す。
+
+時間、表示窓の前後幅、ヒントからの最大移動量、横距離上限はいずれも実測の根拠がない仮値である。`AnimatorComponent` を持たない Entity や、バンクに嗅ぎ音がない場合は、鼻の視線と音は出ない。
 
 ## デバッグ描画と対象範囲
 
@@ -279,4 +503,4 @@ a = clamp(a + (Gain * I * Sensitivity - Decay * (1 - I)) * dt, 0, 1)
 
 `IAIModule::SetSteeringDebugDrawEnabled` はナビの描画とは独立したスイッチで、既定は無効。`LateTick` でカメラから XZ 半径 60 m 以内の有効な個体に、上限適用後の操舵速度を緑、適用前の希望速度を黄で描く。目標は水色の球と個体からの線、`KeepDistance` の上下限は目標を中心とする 2 本の円、`MoveTo` の準備済み経路は青い折れ線で示す。要求の版が変わった直後は古い目標・帯・経路を描かない。Release ではスイッチは無効で `IsSteeringDebugDrawEnabled()` は常に `false`。[SteeringDebugDraw.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringDebugDraw.cpp)
 
-静的な XZ 足跡は格子にベイクし、動く障害物の足跡はオーバーレイで更新する。実地形データと地形ポートの接続、ベイク済みナビ資産の生成・読み込みは対象外。HPA* による階層探索は実測で必要性が示された場合に限る。同じ XZ に複数の歩行面を持つ橋の上下や建物内部の階層は、この単層表現の対象外である。
+静的な XZ 足跡は格子にベイクし、動く障害物の足跡はオーバーレイで更新する。格子ベイク用の地形ポートと実地形データの接続、ベイク済みナビ資産の生成・読み込みは対象外。HPA* による階層探索は実測で必要性が示された場合に限る。同じ XZ に複数の歩行面を持つ橋の上下や建物内部の階層は、この単層表現の対象外である。

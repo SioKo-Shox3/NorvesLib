@@ -61,6 +61,30 @@ namespace NorvesLib::RHI
     };
 
     /**
+     * @brief 論理デバイスで利用できる update-after-bind の機能と上限
+     */
+    struct DescriptorUpdateAfterBindCapabilities
+    {
+        /** @brief descriptorBindingSampledImageUpdateAfterBind と descriptorBindingPartiallyBound がともに論理デバイスで有効か */
+        bool bSupported = false;
+
+        /** @brief ステージごとのサンプラー数の上限（maxPerStageDescriptorUpdateAfterBindSamplers） */
+        uint32_t MaxPerStageSamplers = 0;
+
+        /** @brief ステージごとのサンプリング対象画像数の上限（maxPerStageDescriptorUpdateAfterBindSampledImages） */
+        uint32_t MaxPerStageSampledImages = 0;
+
+        /** @brief ステージごとの資源数の上限（maxPerStageUpdateAfterBindResources） */
+        uint32_t MaxPerStageResources = 0;
+
+        /** @brief パイプラインレイアウト全体のサンプラー数の上限（maxDescriptorSetUpdateAfterBindSamplers） */
+        uint32_t MaxSetSamplers = 0;
+
+        /** @brief パイプラインレイアウト全体のサンプリング対象画像数の上限（maxDescriptorSetUpdateAfterBindSampledImages） */
+        uint32_t MaxSetSampledImages = 0;
+    };
+
+    /**
      * @brief DeviceLocal ヒープの予算と使用量（全 DeviceLocal ヒープの合計）
      *
      * VK_EXT_memory_budget のような取得手段が無いバックエンドでは bValid が false のまま返る。
@@ -218,6 +242,77 @@ namespace NorvesLib::RHI
         return capabilities;
     }
 
+    /** @brief 開発ビルドの起動引数で GPU の能力を絞る上書き。既定では何も絞らない */
+    struct CapabilityOverrides
+    {
+        /** @brief 加速構造・ray query・RT パイプラインの拡張と feature を有効にしない */
+        bool bDisableRayTracing = false;
+
+        /** @brief VK_NV_cooperative_vector を有効にしない */
+        bool bDisableCooperativeVector = false;
+
+        /** @brief VK_NV_cluster_acceleration_structure を利用不可として扱う */
+        bool bDisableMegaGeometry = false;
+
+        /** @brief DeviceLocal ヒープの見かけの上限（MiB）。0 は上書きなし */
+        uint32_t VramBudgetMiB = 0;
+
+        /** @brief 能力や予算の指定が一つでもあるか */
+        constexpr bool HasAny() const
+        {
+            return bDisableRayTracing || bDisableCooperativeVector || bDisableMegaGeometry || VramBudgetMiB != 0;
+        }
+    };
+
+    /** @brief 上書きの前後で使う任意の能力の有無。物理デバイスの拡張と機能の照会結果を元にする */
+    struct OptionalFeatureAvailability
+    {
+        /** @brief レイトレーシングの拡張と機能の有無 */
+        RayTracingFeatureAvailability RayTracing;
+
+        /** @brief VK_NV_cooperative_vector 拡張が利用可能か */
+        bool bCooperativeVectorExtension = false;
+
+        /** @brief VK_NV_cluster_acceleration_structure 拡張が利用可能か */
+        bool bClusterAccelerationStructureExtension = false;
+    };
+
+    /** @brief 指定された能力を利用不可にする。RT を無効にすると、加速構造が前提のクラスタ加速構造も無効になる */
+    constexpr OptionalFeatureAvailability ApplyCapabilityOverrides(
+        const OptionalFeatureAvailability& availability, const CapabilityOverrides& overrides)
+    {
+        OptionalFeatureAvailability result = availability;
+        if (overrides.bDisableRayTracing)
+        {
+            result.RayTracing = RayTracingFeatureAvailability{};
+        }
+        if (overrides.bDisableRayTracing || overrides.bDisableMegaGeometry)
+        {
+            result.bClusterAccelerationStructureExtension = false;
+        }
+        if (overrides.bDisableCooperativeVector)
+        {
+            result.bCooperativeVectorExtension = false;
+        }
+        return result;
+    }
+
+    /** @brief 予算と DeviceLocal ヒープの大きさを指定上限まで絞り、使用量と予算の有効性を保つ */
+    constexpr VideoMemoryBudget ApplyVideoMemoryBudgetOverride(
+        const VideoMemoryBudget& budget, const CapabilityOverrides& overrides)
+    {
+        if (overrides.VramBudgetMiB == 0)
+        {
+            return budget;
+        }
+
+        const uint64_t limitBytes = static_cast<uint64_t>(overrides.VramBudgetMiB) * 1024 * 1024;
+        VideoMemoryBudget result = budget;
+        result.BudgetBytes = budget.BudgetBytes < limitBytes ? budget.BudgetBytes : limitBytes;
+        result.DeviceLocalHeapBytes = budget.DeviceLocalHeapBytes < limitBytes ? budget.DeviceLocalHeapBytes : limitBytes;
+        return result;
+    }
+
     /**
      * @brief GPUデバイスの能力情報
      *
@@ -278,6 +373,13 @@ namespace NorvesLib::RHI
         /** @brief multiDrawIndirect（Vulkan コア機能。drawCount > 1 の間接描画）が論理デバイスで有効か */
         bool bMultiDrawIndirect = false;
 
+        /**
+         * @brief 1 回の間接描画で描ける件数の上限（物理デバイスの maxDrawIndirectCount）。
+         * drawCount、および件数付き間接描画の maxDrawCount と GPU が書く件数に適用される。
+         * 論理デバイスの作成時に設定する。既定値の 1 は Vulkan が全装置に保証する最小値。
+         */
+        uint32_t MaxDrawIndirectCount = 1;
+
         /** @brief バッファのdevice address機能が論理デバイスで有効か */
         bool bBufferDeviceAddress = false;
 
@@ -292,6 +394,9 @@ namespace NorvesLib::RHI
 
         /** @brief 配列sampled imageを呼び出しごとに異なる添字で参照できるか（Vulkan 1.2 descriptor indexing） */
         bool bSampledImageArrayNonUniformIndexing = false;
+
+        /** @brief update-after-bind・partially bound の記述子が利用できるかと、その上限 */
+        DescriptorUpdateAfterBindCapabilities DescriptorUpdateAfterBind;
 
         /** @brief BC1/BC4/BC5/BC7 のブロック圧縮テクスチャ（textureCompressionBC）が論理デバイスで有効か */
         bool bTextureCompressionBC = false;

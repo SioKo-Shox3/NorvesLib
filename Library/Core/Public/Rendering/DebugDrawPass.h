@@ -74,9 +74,13 @@ namespace NorvesLib::Core::Rendering
         RHI::IDevice* m_Device = nullptr;
         RHI::ShaderPtr m_LineVertexShader;
         RHI::ShaderPtr m_LineFragmentShader;
+        // 深度を無視して重ねる線のピクセルシェーダー（SceneDepth を読まない）
+        RHI::ShaderPtr m_LineOverlayFragmentShader;
         RHI::RenderPassPtr m_RenderPass;
         RHI::FramebufferPtr m_Framebuffer;
         RHI::PipelinePtr m_Pipeline;
+        // 重ね描きのパイプライン（ピクセルシェーダーだけが m_Pipeline と違う）
+        RHI::PipelinePtr m_OverlayPipeline;
         RHI::SamplerPtr m_PointSampler;
         RHI::TexturePtr m_PresentationColorTexture;
         // 共有の記述子セットのレイアウト（デバイスが同じ形に 1 つだけ作る。セットは毎フレーム借りる）

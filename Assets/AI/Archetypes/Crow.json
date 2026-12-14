@@ -1,0 +1,34 @@
+{
+  "schema": "ai.steering-archetype.v1",
+  "flight": {
+    "minAltitude": 4,
+    "maxAltitude": 40,
+    "cruiseAltitude": 12,
+    "maxSpeed": 11,
+    "minAirSpeed": 0,
+    "maxAcceleration": 9,
+    "turnRateBySpeed": [5, 3.5, 2.5, 1.8],
+    "maxClimbRate": 3.5,
+    "maxDescentRate": 6,
+    "maxBankAngle": 0.75,
+    "bankRate": 3,
+    "bodyRadius": 0.25,
+    "avoidLookAheadTime": 1.0,
+    "avoidSkin": 0.02,
+    "altitudeLookAhead": 1.0,
+    "takeoffClimbSpeed": 2.5,
+    "landingApproachHeight": 2,
+    "landingStartRadius": 1.5,
+    "landingDescentSpeed": 1.5,
+    "perchArriveRadius": 0.2,
+    "wanderAltitudeRate": 0.35
+  },
+  "flock": {
+    "separation": 1.5,
+    "alignment": 0.6,
+    "cohesion": 0.4,
+    "radius": 4,
+    "heightBand": 3
+  },
+  "perches": [[0, 0.25, 0], [6, 0.25, -4], [-5, 0.25, 7]]
+}

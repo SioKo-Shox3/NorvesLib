@@ -21,11 +21,14 @@ IAudioBackend → XAudio2Backend または NullAudioBackend
 |---|---|
 | `NorvesAudioDomain` | バックエンド非依存の静的ライブラリ。`Library/Modules/Audio/CMakeLists.txt` に構成がある。 |
 | `IAudioMixer` / `AudioMixerDomain` | 音声モジュールが所有するミキサーの公開窓口と実装。バスの構成・音量・ダッキングの状態を保持し、サービスに反映する。 |
-| `IAudioService` | voice の生成・再生・停止・破棄、世代付きハンドル、PCM の保持とイベントを管理する。 |
+| `IAmbienceMixer` / `AmbienceMixerImpl` | 環境入力からループ音の層を混ぜ、リバーブの環境を渡す。 |
+| `AudioZoneComponent` | リスナーの位置で屋内度とリバーブを上書きする領域を定める。 |
+| `IAudioService` | voice の生成・再生・停止・破棄、世代付きハンドル、PCM の保持とイベントを管理し、ストリームの voice の補充を行う。 |
 | `ISoundSystem` / `SoundSystem` | 音の定義とバンク、フェード、同時発音の制限と奪取、cooldown・dedupe、持ち主のキーを扱う。 |
 | `SoundBank` | JSON のバンクを解析し、音の定義とクリップの参照を検証する。 |
 | `AudioClipLoader` | 解決された cook 済みの nvaud を読み、cook 資産を使わない解決が成功した場合はばらの PCM16 WAV を読む。 |
-| `NullAudioBackend` | 音を出さずに voice を扱う。ワンショットの開始時とループの停止時に終端通知を発行する。 |
+| `AudioStreamResource` | NVAUD v1 の Vorbis ペイロードを圧縮のまま保持し、voice ごとに独立したデコーダを作る。 |
+| `NullAudioBackend` | 音を出さずに voice を扱う。PCM はワンショットの開始時とループの停止時に終端を通知する。ストリームは開始後、一時停止していない間だけ、`GetVoiceQueuedBufferCount` の問い合わせごとに提出済みのチャンクを 1 本消費する。自然終了の `Drained` は終端の印が付いたチャンクを消費したときだけ通知する。 |
 | `AudioComponent` | Entity に属する音の再生と持ち主の寿命を結び付ける。 |
 | `AudioGameModeOwner` | GameMode を包み、退場後にそのモードのキーに属する音を停止する。 |
 | `NorvesAudioBackend_XAudio2` | XAudio2 を使って voice を実出力するプラットフォーム側のアダプタ。 |
@@ -91,9 +94,25 @@ GR76 の設定は `SoundSystem::SetMasterVolume` から Master のスライダ�
 
 `SoundSystem::Shutdown` が呼ぶ `ResetActivity()` とミキサーの `Shutdown()` は、全規則の減衰を 0 dB、残りの保持時間を 0 ms、全バスのダッキングの線形利得を 1 に即座に戻す。
 
+### リバーブ
+
+屋外・森・屋内の 3 プリセットは、それぞれ I3DL2 の `PLAIN`・`FOREST`・`ROOM` を基にした 13 欄の値を持つ。`MakeDefaultAudioReverbPreset` が返す既定値と、同梱の `Assets/Audio/Mixer.json` の値は一致する。
+
+`IAudioMixer::SetReverbEnvironment` に `AudioReverbEnvironment{Enclosure, CanopyDensity}` を渡す。閉鎖度 `Enclosure` は屋外で 0、屋内で 1、樹冠密度 `CanopyDensity` は開けた場所で 0、密な森で 1 とする。初期値はどちらも 0。GR75 の環境とゾーンがこの入力を供給するまでは手動で与える。ミキサーは有限値を [0, 1] に収めて目標として保存する。どちらかが非有限なら両方の目標を保ち、`InvalidState` を返す。
+
+1. `UpdateReverb` はフレームごとに閉鎖度と樹冠密度を個別に平滑化する。各入力を `x += (目標 − x) × (1 − exp(−dt / τ))` で寄せる（dt は秒、τ = 0.25 秒）。更新後の目標との差が 1e-4 未満なら目標にそろえる。
+2. 平滑化した樹冠密度を c、閉鎖度を e とし、13 欄のそれぞれで `lerp(lerp(Outdoor, Forest, c), Indoor, e)` を求める。ここで `lerp(a, b, t) = a + (b − a) × t`。e = 1 なら樹冠密度にかかわらず屋内の値になる。
+3. 送信は前回の試行から 0.1 秒以上空ける。サービスに結び付けた後の初回と `ReapplyBackendState()` の後だけは、変化量を問わず現在値を送る。`ReapplyBackendState()` は待ち時間も満たした状態に戻す。送信成功後は、各欄の「前回成功値との差の絶対値 ÷ その欄の範囲幅」の最大値が 0.005 を超えたときだけ送る。`ApplyConfig` や `Mixer.json` の再読み込みでも前回成功値を保持し、同じ基準で比較する。両入力が目標に達しても、バックエンドの値には閾値以下の差が残ることがある。
+
+`IAudioService::SetReverbParameters` はサービスの状態と 13 欄の値を検査し、バックエンドの SPI `IAudioBackend::SetReverbParameters` に渡す。XAudio2 は Master バスの作成時に、エンジンと同じ DLL から `CreateAudioReverb` を動的に取得する。生成したリバーブ効果を専用の 2 ch・48 kHz の submix に載せ、その出力を Master バスに送る。更新時は mB の値を整数に丸め、I3DL2 の値をネイティブ形式に変換して効果に適用する。
+
+`SoundSystem` は voice の作成時に `AudioVoiceDesc::ReverbSendGain` を 3D では 1、2D では 0 に設定し、サービスがその値をバックエンドへ渡す。3D の声はドライ音を選択した出力バスに送り、2 本目の send でリバーブの submix に送る。ウェット側の行列は、距離利得とパンを含むドライ側の左右の係数に、`ReverbSendGain` と、声の出力バスから Master の手前までの各バスの音量の積を掛ける。経路上のバスの音量が変わると、XAudio2 はそのバスを経由する声のウェット側の行列を更新する。2D の声には 2 本目の send を作らない。
+
+Se・Ambient などのバスにミキサーが設定する音量には、ダッキングとポーズの倍率が含まれる。子バスの音量を下げるとリバーブへの送りも下がるが、すでに submix に入った音の残響は減衰し終わるまで残る。Master の音量は submix の出力が Master を通るときに掛かる。XAudio2 がリバーブの submix を作れなかった場合も、声はドライ音だけで鳴る。この場合、`SetReverbParameters` は `BackendFailure` を返す。ミキサーは未送信のまま、前回の試行から 0.1 秒経過した最初の更新でパラメータの送信を再試行する。
+
 ### Mixer.json の書式と読み込み
 
-最初の `SoundSystem::LoadBank` で、バンクと同じ AssetSystem から論理パス `Audio/Mixer.json`（実ファイル `Assets/Audio/Mixer.json`）を一度だけ読む。明示的に `IAudioMixer::LoadConfig` を試行済みなら自動読み込みは省く。UTF-8 の JSON オブジェクトで、`version` は数値の 1 が必須。`buses` と `ducking` は省略できる。リバーブの欄は `G16-GR73-REVERB-OCCLUSION` で追加する。
+最初の `SoundSystem::LoadBank` で、バンクと同じ AssetSystem から論理パス `Audio/Mixer.json`（実ファイル `Assets/Audio/Mixer.json`）を一度だけ読む。明示的に `IAudioMixer::LoadConfig` を試行済みなら自動読み込みは省く。UTF-8 の JSON オブジェクトで、`version` は数値の 1 が必須。`buses`、`ducking`、`reverb_presets` は省略できる。
 
 | 欄 | 値と省略時の扱い |
 |---|---|
@@ -104,7 +123,21 @@ GR76 の設定は `SoundSystem::SetMasterVolume` から Master のスライダ�
 | `target` / `duck_db` | 下げるバスの小文字名と、目標の減衰量（−96 ～ 0 dB）。両方必須 |
 | `attack_ms` / `hold_ms` / `release_ms` | 各 0 ～ 60000 の整数。省略時は順に 100、0、500 ms |
 
-ファイルが見つからない場合や、未知のキー・重複・値の範囲外など不正な項目が一つでもある場合は、設定全体に既定値を適用して再生を続ける。診断ごとに `AUDIO_MIXER config=default reason=... detail=...` を記録する。
+`reverb_presets` は `outdoor`、`forest`、`indoor` をキーとするオブジェクトで、各プリセットもオブジェクトである。プリセットと個々の欄は省略でき、省いた部分には該当するプリセットの既定値を使う。各欄は有限の数値で、下表の範囲には両端を含む。
+
+| キー | 内容 | 範囲 |
+|---|---|---|
+| `wet_dry_mix` | 効果の出力に占めるウェット音の割合 | 0 ～ 100 % |
+| `room` / `room_hf` | 室内の残響レベル / その高域の相対レベル | 各 −10000 ～ 0 mB |
+| `room_rolloff_factor` | 残響の距離減衰係数 | 0 ～ 10 |
+| `decay_time` | 残響の減衰時間 | 0.1 ～ 20 秒 |
+| `decay_hf_ratio` | 高域の減衰時間の比 | 0.1 ～ 2 |
+| `reflections` / `reflections_delay` | 初期反射のレベル / 遅延 | −10000 ～ 1000 mB / 0 ～ 0.3 秒 |
+| `reverb` / `reverb_delay` | 後期残響のレベル / 遅延 | −10000 ～ 2000 mB / 0 ～ 0.1 秒 |
+| `diffusion` / `density` | 残響の拡散度 / 密度 | 各 0 ～ 100 % |
+| `hf_reference` | 高域の基準周波数 | 20 ～ 20000 Hz |
+
+ファイルが見つからない場合や、未知のプリセット名・未知の欄・キーの重複・型違い・範囲外の値など不正な項目が一つでもある場合は、設定全体に既定値を適用して再生を続ける。診断ごとに `AUDIO_MIXER config=default reason=... detail=...` を記録する。
 
 `ReapplyBackendState()` は Master から順に全バスの作成を試み、続いて全バスの現在の音量を再送する。音声モジュールの初期化は、サービスの初期化後に全バスの作成と音量の反映が成功したときだけ完了する。バスの設定に失敗すると `AUDIO_MIXER bus_setup=failed result=<n>` を記録する。使用中のバックエンドが Null 以外で、切替が許可されていれば、`bus_setup_failed` を理由に Null バックエンドへ切り替え、全バスの作成と音量の反映をやり直す。切替できない場合や再試行にも失敗した場合は、初期化済みのサービスを停止し、モジュールの初期化は失敗を返す。
 
@@ -131,8 +164,8 @@ XAudio2 の callback は別スレッドから届きうるが、voice の状態�
 1. `ModuleRegistry::InstallAll` は、全モジュールに登録順で `Install` と `RegisterReflectedTypes` を行い、その後に登録順で `Initialize` する。音声は `AudioComponent` の型を登録し、サービスを初期化する。
 2. `ApplicationProcessor` は `OnPostInitialize` より前に `InstallAll` を呼ぶ。失敗した場合は到達した段階に応じて逆順にロールバックする。
 3. 毎フレームの `PostUpdate.ModuleTick` は `ModuleRegistry::TickAll` を呼ぶ。登録は `GameThreadOnly` で、描画用の World 同期とスクリプト後処理の後、`OnPreRender` と描画の前に実行する。
-4. この通常の Module Tick はシミュレーションの進行 gate の外にある。音声の `Tick` は `IAudioService::Tick()`、次いで `SoundSystem::Update(deltaSeconds)` を呼ぶ。
-5. サービスの `Tick` は callback が各 voice のメールボックスに入れた `Drained` / `VoiceError` を消費して状態を進め、古い世代や終了後の通知を扱う。
+4. この通常の Module Tick はシミュレーションの進行 gate の外にある。音声の `Tick` は列の `Advance(deltaSeconds)`、`IAudioService::Tick()`、リスナーの解決と音源位置の同期、足音の `Update`、イベントの `Update`、`SoundSystem::Update(deltaSeconds)` の順に進む。
+5. サービスの `Tick` は callback が各 voice のメールボックスに入れた `Drained` / `VoiceError` を消費して状態を進め、古い世代や終了後の通知を扱う。メールボックスを消費した後、遮蔽を更新する前に、ストリームの voice ごとにキューの不足分を補う。
 6. 続く `SoundSystem::Update` は `Drained` の voice を破棄して論理インスタンスを回収し、残った音のフェードと音量、停止を進める。休眠への移行と復帰もここで行う。時間には上限付きの可変フレーム delta を使う。
 7. 終了時は `ModuleRegistry::ShutdownAll` が登録の逆順で終了する。音声モジュールは `SoundSystem` を終了し、ミキサーとサービスの結合を外してからサービスを終了する。サービスは callback を静止させてから voice とバックエンドを破棄する。
 
@@ -173,7 +206,7 @@ XAudio2 の callback は別スレッドから届きうるが、voice の状態�
 1. `IAudioService::Tick()` が voice の終了・エラーの通知を取り込んだ後、遮蔽の更新器を回す。
 2. `AudioListenerResolver::Resolve` でリスナーを決め、`SoundSystem::SetListener` で渡す。
 3. 登録された `AudioComponent` のうち `Spatialization == World3D` のものは、`ISoundSystem::IsAudible` が真のインスタンスへ、持ち主の `Entity::GetWorldTransform()` の位置を `ISoundSystem::SetEmitterPosition` で渡す。有効なハンドルでは物理 voice に停止を発行するまで `IsAudible` が真なので、フェードアウト中も音源は持ち主に追従する。休眠中も `IsAudible` は真で、インスタンスは復帰の判定に使う位置を受け取り続ける。
-4. `SoundSystem::Update(dt)` が各 3D インスタンスの音源速度を位置の差分/dt で求める。`ComputeAudioSpatial` にリスナーと音源の状態を渡し、下表の値を反映する。左右の利得は両方とも前回の適用値との差が ε = 1e-4 以下なら更新を省く。3D の周波数比は再生開始時から丸めて送り、送信に成功した比を保存する。毎フレームの更新と `SetPitch` では丸めた比をこの保存値と同じ ε で比較する。3D の voice の音量にも同じ ε を使い、音量が非ゼロから厳密に 0 になるときは送る。2D の voice の音量は完全一致のときだけ更新を省く。
+4. `SoundSystem::Update(dt)` が各 3D インスタンスの音源速度を位置の差分/dt で求める。`ComputeAudioSpatial` にリスナーと音源の状態を渡し、下表の値を反映する。左右の利得は両方とも前回の適用値との差が ε = 1e-4 以下なら更新を省く。3D の周波数比は再生開始時から丸めて送り、送信に成功した比を保存する。毎フレームの更新と `SetPitch` では丸めた比をこの保存値と同じ ε で比較する。3D の voice の音量にも同じ ε を使い、音量が非ゼロから厳密に 0 になるときは送る。環境音のミキサーが使う `SetVolumeExact` と `SetPitchExact` はこの ε で更新を省かず、最後に適用した音量・周波数比と少しでも違えば送る。それ以外の検査と戻り値は `SetVolume`・`SetPitch` と同じである。環境音のミキサーが使う `PlayGlobalDormant`・`PlayAtDormant` で休眠状態から始めた再生では、`Update` ごとに求めた音量（音源のフェードイン・停止のフェード・背後の音量倍率を含む）が物理 voice に最後に適用した値と少しでも違えば、差が ε 以下でも送る。送れなければ次の `Update` で送り直す。この再生でも、`Update` で左右の利得と周波数比を比べるときは同じ ε を使う。2D の voice の音量は完全一致のときだけ更新を省く。
 
 | 係数 | 反映先 |
 |---|---|
@@ -185,6 +218,17 @@ XAudio2 の callback は別スレッドから届きうるが、voice の状態�
 真後ろでの音量減衰は 6 dB、高域の係数は 0.5。`MinDistance` の内側では、近距離の広がりと同じ係数 s = d/MinDistance で背後の効果も弱まる。式と受入れ条件は [GR73 3D 定位とリスナーの受入れ記録](../AudioValidation/GR73Acceptance.md)を参照。
 
 ### 遮蔽とローパス
+
+`ISoundSystem::GetSpatialVoices(outVoices)` は出力配列をクリアし、活動中の 3D インスタンスのうち、有効な物理 voice を持ち、休眠中でも停止発行済みでもないものを 1 声 1 件で格納する。列挙時点でサービスがその世代の物理 voice を `Playing` で保持している声だけを含む。`AbortVoice` の直後やサービスの `Shutdown` の直後には、次の `SoundSystem::Update` を待たずに対象から外れる。一時停止中の声は状態が `Playing` のままなので含む。フェードアウト中でも物理 voice への停止発行前なら含む。`OcclusionMode` の値で列挙対象を絞り込まない。所有スレッド以外からの呼び出しや終了後は出力配列が空になる。記録は論理サウンド層の `SoundSystem` が所有する。モジュールが `SoundSystem` をサービスに結び付けている間は、`IAudioService::GetSpatialVoices(outVoices)` からも同じ記録を列挙できる。結び付いていなければ出力配列は空になる。サービスの終了後も `IAudioService::GetSpatialVoices` は空の配列を返す。
+
+| `AudioSpatialVoiceRecord` の欄 | 内容 |
+|---|---|
+| `Instance` / `Voice` | 論理インスタンス / 物理 voice のハンドル |
+| `EmitterPosition` / `ListenerPosition` | 音源の反映済み位置 / 現在のリスナー位置。`SetEmitterPosition` で予約した位置は次の `Update` 後に現れる |
+| `OcclusionMode` / `RearHighFrequencyFactor` | 遮蔽モード / 背後の音の高域に掛ける係数（1 で減衰なし） |
+| `SoundClass` / `Priority` | 声の音響分類 / 優先度（大きいほど優先） |
+
+この記録を読み、遮蔽の適用口へ渡す処理は `G16-GR73-ACOUSTICS-AI-WIRE` の範囲とする。
 
 `SoundSystem` は 3D の定義から物理 voice を開始すると、`IAudioOcclusion::TrackVoiceAcoustics` に音源の位置、定義の `sound_class`（既定は `ambient`）、優先度を渡して追跡を始める。声の奪取・休眠で停止に失敗して声が鳴り続ける間は、遮蔽の追跡と平滑化中の値を保ち、声を実際に手放すときだけ追跡を外す。
 
@@ -203,6 +247,7 @@ XAudio2 は遮断周波数 `f` を `2·sin(π·f/fs)` でフィルタ係数に�
 ### 休眠(virtual voice)
 
 1 voice に渡せる PCM は 2 GiB（`kAudioMaxVoicePcmBytes`、XAudio2 の単一バッファの上限）までとする。上限を超えると `IsPlayableVoiceDesc` の検査により開始時の距離にかかわらず `InvalidState` を返し、休眠のハンドルも発行しない。
+開始時の距離が `MaxDistance` × 1.05 を超える 3D の要求は、足音が使う `PlayAtClip` ではインスタンスとハンドルを作らずに `Rejected` で断り、ほかの再生の口では距離による休眠からの開始を許す。
 休眠中も論理インスタンスと `SoundInstanceHandle` は有効である。`SoundSystem::Instance` は定義から写した値、選んだ clip（`TSharedPtr<AudioClipResource> Clip`）、音量・ピッチ・位置を保持する。物理の voice は手放し、`Voice` は無効の値になる。
 再生開始時に PCM の所有権を共有し、形式とフレーム数を控える。元の clip が `Unload()` された後も、この控えで再生位置を進め、復帰時には同じ PCM から clip を作り直す。
 
@@ -235,3 +280,200 @@ XAudio2 は遮断周波数 `f` を `2·sin(π·f/fs)` でフィルタ係数に�
 この 3 欄は `StolenVoiceCount` と同じく論理サウンド層が数え、ボイス層では 0 のままとする。`SoundSystemDiagnostics::ActiveInstanceCount` は休眠中を含む論理インスタンス数である。
 
 休眠・復帰の切替にフェードは掛けない。距離による切替点では距離利得が 0 であり、呼び出し側の指定では GR75 が −55 dB 未満で休眠させるため、切替の段差は聞こえない前提である。受入れの閾値は [GR73 3D 定位とリスナーの受入れ記録](../AudioValidation/GR73Acceptance.md#受入れの閾値)を参照。
+
+## GR74 のストリームの voice
+
+**作成。** `AudioStreamResource` は `AudioClipResource` とは独立した資源で、NVAUD v1 の `CookedAudioData` を圧縮のまま保持する。`Load` はコーデックが Vorbis であること、復号後の PCM16 の形式、総フレーム数、ループ指定時の範囲を検査する。さらにデコーダを一度開き、`SampleRate`・`ChannelCount`・`TotalFrames` が資産のヘッダと一致することを確かめる。`GetMemorySize()` は `sizeof(AudioStreamResource) + PayloadSize` を返す。
+
+`IAudioService::CreateStreamVoice(stream, desc, outHandle)` は PCM と同じ条件で再生指定を検査する。PCM サイズの上限はチャンク 1 本分に適用する。`CreateDecoder()` で voice 専用のデコーダを作り、`AudioStreamFeeder` が `desc.StartFrame` へシークする。共通のバックエンド作成経路に `bStreaming` と `bStreamLoop` を渡すので、XAudio2 の出力バス、リバーブへの送り、`XAUDIO2_VOICE_USEFILTER` は PCM と同じである。`Created` の間に 1 本最大 4096 フレームを復号し、12 本または音源の終端までキューを満たしてから `Submitted` に進む。
+
+**補充。** GameThread の `Tick` はメールボックスを消費した後、遮蔽の更新前に `PumpStreams` を呼ぶ。`GetVoiceQueuedBufferCount(handle, outCount)` で残数を読み、12 本に足りるまでチャンクを 1 本ずつ復号する。`SubmitVoiceChunk(handle, span, bEndOfStream)` を受けた XAudio2 は空きのある環状キューの次のスロットへ PCM を写して提出するので、フィーダーは同じ復号領域を再利用できる。補充の提出に失敗した voice は停止処理に移す。
+
+復号と補充を GameThread に置くのは、専用スレッドからのアクセスが XAudio2 バックエンドの `m_Voices` の再配置や `DestroyVoice` と競合するのを避けるためである。キューの深さは仮に 12 本とし、48 kHz・等速なら満杯で 1.024 秒分を保持する。
+
+**終わり。** ワンショットは最後の実データを含むチャンクに終端の印を付ける。復号やループのシークに失敗したら、そのチャンクで復号済みのフレームを終端とし、まだ 1 フレームもなければ無音 1 フレームを提出する。XAudio2 のストリームでは `OnBufferEnd` から通知を送らず、自然終了は `XAUDIO2_END_OF_STREAM` を付けた最終チャンクの `OnStreamEnd` だけで `Drained` とする。メールボックスは同じ voice の未処理通知を 1 件に合流するため、チャンクの消費まで送ると先の消費通知が最後の `Drained` を飲み込む。消費はキューの残数から読み、停止中（`Stopping`）も残数が 0 になれば `Drained` に進む。開始前（`Submitted`）の補充に失敗した voice は通知もキューの消費も起きないため、すぐに `Drained` にする。
+
+**アンダーラン。** 復号するデータが残り、一時停止していない `Playing` の voice のキューが空なら、`AudioDiagnostics.StreamUnderrunCount` を 1 増やす。空の間は無音で時間が進み、同じ途切れを重ねて数えない。補充が成功すると、飛ばさずに次のフレームから鳴り、次のアンダーランを数えられる。GameThread がキューの保持時間を超えて止まると、その間は音が途切れる。
+
+**ループ。** フィーダーは区間の終端を含めずに復号し、終端で `LoopBeginFrame` にシークして同じチャンクの残りを埋める。`LoopLengthFrames` が 0 なら音源の末尾を終端とする。区間長が 4096 の倍数でなくても、終端直前と先頭のフレームは隙間なく並ぶ。
+
+**休眠からの復帰。** 再開位置を `desc.StartFrame` に渡してストリームの voice を作り直すと、新しいデコーダはそのフレームから復号する。`SoundSystem` のバンク再生と復帰をこの経路につなぐ作業は `G16-GR74-SOUND-STREAM-WIRE`、実機での確認は `G16-GR74-STREAM-CHECK` が扱う。
+
+**寿命。** `ActiveVoiceRecord` は `DestroyVoice`・`AbortVoice`・`Shutdown` で voice を回収するまで、資源の参照、圧縮ペイロードを含む `AssetBlob` の写し、フィーダーを保持する。写しは圧縮バイト列を複製せずに所有権を共有するため、再生中に資源が `Unload` されてもデコーダはバイト列を読める。解放時にはフィーダーを先に、写しと資源の参照を後に手放す。常駐量の式と聴感の確認項目は [GR74 ストリームの voice の受入れ記録](../AudioValidation/GR74Acceptance.md)を参照。
+
+## GR75 の足音
+
+音声モジュールが足音の仕組みを所有し、`IAudioModule::GetFootstepSystem()` で `IFootstepSystem` を返す。定義の再読込、接地の通知、地表の照会、位相の累積、毎フレームの更新はすべて GameThread で行う。部品は `Library/Modules/Audio` の `NorvesAudioDomain` にある。
+
+| 置き場 | 役割 |
+|---|---|
+| `Public/Audio/FootstepSystem.h` | `IFootstepSystem` は接地と定義を受け取る。`FootfallEvent` は Entity、足の番号、足のワールド位置、速度、歩様の番号、強さを運ぶ。`ISurfaceQuery` は足の位置から地表名・濡れ・水深を返す。 |
+| `Public/Audio/FootstepSystem.h`、`Private/Audio/FootfallPhaseAccumulator.cpp` | `FootfallPhaseAccumulator` は接地の印がない動きで前の接地からの距離を `double` で持ち越し、速度の大きさ × 経過秒数を加える。累計が歩幅以上になるたびに接地し、足の番号を順に返す。 |
+| `Private/Audio/FootstepDefinition.h` / `.cpp` | `FootstepDefinition` は足音の JSON を解析・検査し、接地の強さを音量とピッチに写す曲線を評価する。 |
+| `Private/Audio/FootstepSystemImpl.h` / `.cpp` | `FootstepSystemImpl` は地表に合う項目を引き、層ごとに音を選んで鳴らす。有効な定義と次の更新で使う定義を持つ。 |
+
+### 1 回の接地から再生まで
+
+1. GR11 のアニメーションの接地の印 `Foot.<脚>.Down`、または `FootfallPhaseAccumulator` が返した足の番号をもとに、呼び出し側が `FootfallEvent` を組み立てる。`SubmitFootfall` は有効な定義を使い、その場で接地を解決する。
+2. `SetSurfaceQuery` で借りた `ISurfaceQuery` の `Query(event.Position)` で足元を調べる。供給がなければ地表名は `default`、`Wetness` と `PuddleDepth` は 0 とする。空の地表名も `default` とする。
+3. `footstep.<歩様>.<地表>` → `footstep.<歩様>.default` → `footstep.default.<地表>` → `footstep.default.default` の順に引き、重複を飛ばして最初に見つかった項目を使う。`silent: true` は明示の無音である。最後まで見つからなければ鳴らさず、最初のキーを `LastUnresolvedKey` に記録して `Rejected` を返す。登録と検索には同じ FNV-1a ハッシュ関数を使い、キーの長さに制限はない。
+4. 各項目の `dry` と `wet`、水しぶきの `splash` の層ごとに、有効なクリップを `(SoundId, クリップの添字)` の組で集める。定義を引けない音と、有効なステレオクリップを一つでも含む音は丸ごと外し、`FOOTSTEP_SOUND_EXCLUDED` で警告する。無効なクリップは飛ばす。同じ資源を指すクリップ、または形式・フレーム数・PCM の内容がすべて等しいクリップは一つの候補にまとめる。
+5. `Intensity` を [0, 1] に収め、曲線から音量と半音単位のピッチを求める。濡れに応じて乾いた層から濡れた層へ等パワーで移り、補間係数 t が 1 なら乾いた層、0 なら濡れた層の利得は 0 になる。濡れた層がなければ乾いた層の利得は 1 である。水しぶきは水深に応じて重ね、水深が `begin_depth` 以下なら利得は 0 である。音を指定した層で利得と音量がともに正なら再生の対象となる。候補が空なら、その層を鳴らさずに `PlayFailedCount` を増やす。
+6. `no_repeat` が true なら層ごとの袋の読み位置にある候補を取り出し、false なら毎回独立に一様に選ぶ。選んだクリップを `SoundSystem::PlayAtClip` で指定し、`World3D` で接地時の足のワールド位置に鳴らす。`Volume` は音量 × 層の利得、`PitchSemitones` は曲線で求めた値とする。
+7. 袋の読み位置は取り出した時点で保ち、再生に成功したときだけ直前の候補を更新して一つ進める。クールダウン、重複の抑止、発音数の上限などで失敗した層は `PlayFailedCount` に数え、その接地では別の候補を試さずに見送る。聞こえる距離の外で休眠から始まるために `PlayAtClip` が `Rejected` で断った層も同様に扱う。同じ読み位置で失敗が `kRefusalLimit`（3）回続くと、読み位置を保ったまま候補を入れ替える。交換先からは直前に鳴った候補を除き、同じ読み位置でまだ試していない候補を優先する。まずその巡の残りを探し、なければ読み位置より前を探す。直前以外の候補を全部試したら、今拒否された候補の印だけを残し、同じ順でもう一巡する。再生に成功したときと候補を作り直したときは、すべての印を消す。交換先がなければ同じ候補を次の接地で試す。候補が二つ以上なら、袋を混ぜ直すときも先頭を直前に鳴った候補と異なるものにする。
+
+歩様の識別子は `locomotion.v1` の歩様の番号（現在は名前のない 0..3）である。`locomotion.v1` の形式を保ち、音のキーに使う名前は足音の JSON の `gait_names[GaitId]` から引く。範囲外の番号は `default` とする。地表には表面の登録簿（`Scene/SurfaceRegistry.h` の `SurfaceRegistry`）の名前を使い、ASCII の大文字小文字を区別しない。この照会に `SurfaceTagComponent` の新設や物理の公開型への欄の追加は要らない。
+
+### 再読込と 1 フレームの更新
+
+`Reload(bytes)` は現在の `SoundSystem` の定義に照らして JSON と参照先の音を検査する。通れば定義を保留し、不正なら有効な定義と保留中の定義を保ち、診断を返す。音声モジュールの `Tick` はリスナーと音源の位置を同期した後、イベントの `Update` の直前に `FootstepSystemImpl::Update` を呼ぶ。ここで保留中の定義を有効にし、層ごとの候補と袋を作り直す。以降の接地から新しい定義を使う。
+
+`SoundSystem` は `RegisterDefinition` で登録したとき、`UnregisterDefinition` で登録を外したとき、`Shutdown` で定義を消去したときに、`GetDefinitionVersion` が返す版を増やす。`LoadBank`・`UnloadBank` による登録・解除もこの版に反映される。足音は `Update` と各接地の再生前に版を比べ、変わっていれば全層の候補と袋を作り直す。`SetSoundSystem` で結び直した後も、次の更新または再生前に作り直す。
+
+各層は直前に再生に成功したクリップの PCM・形式・フレーム数の写しを持ち、候補を作り直すときにその中身を候補のクリップと比べる。元のクリップが `Unload` された後に同じ中身のクリップが登録し直されても、直前に鳴ったものとみなす。足音の定義を切り替えるときは、同じキーの項目の `dry` と `wet` がそれぞれの写しを引き継ぎ、水しぶきの写しは共通の `splash` が引き継ぐ。`no_repeat` が true で異なる候補が二つ以上あれば、候補や袋を作り直した後の最初の再生でも、そのクリップが続かない。音声モジュールの `Shutdown` は `FootstepSystemImpl::Shutdown` を呼び、`SoundSystem` と地表の照会を外し、各層の候補と直前のクリップの写しを手放す。足音の定義と診断は保つ。`Initialize` の中で `SoundSystem` を作り直すときは `SetSoundSystem` で結び直し、各層の直前のクリップの写しを引き継ぐ。
+
+既定の足音データと、気象の濡れ・地形の地表・アニメーションの接地・移動の歩様への接続は `G16-GR75-REAL-INPUTS`、定義ファイルの監視は G18 の GR99 が扱う。定義の例と受入れ条件は [GR75 足音の受入れ記録](../AudioValidation/GR75Acceptance.md)を参照。
+
+## GR75 の環境音
+
+環境音のミキサーは GameThread で環境入力を読み、ループ音を層ごとに混ぜる。リスナーが音のゾーンに入ると、そのゾーンが屋内度とリバーブの目標を決める。
+
+| 置き場（`Library/Modules/Audio/` 以下） | 役割 |
+|---|---|
+| `Public/Audio/AmbienceMixer.h` | `IAmbienceMixer` の操作、環境入力の供給口と標本、層の状態、再読込の診断、時定数・休眠閾値・位相の既定値。 |
+| `Private/Audio/AmbienceDefinition.h` / `.cpp` | JSON と参照先の音を検査し、入力名を解決して各層のゲイン曲線とピッチ曲線を評価する。 |
+| `Private/Audio/AmbienceMixerImpl.h` / `.cpp` | 有効・保留中の定義を持ち、層の平滑化・混合、再生と休眠、リバーブへの環境の送信を行う。 |
+| `Public/Audio/AudioZoneComponent.h`、`Private/Audio/AudioZoneComponent.cpp` | ゾーンの形・屋内度・リバーブ・優先度・時定数を持ち、`Initialize` / `Finalize` で音声モジュールの `IAudioZoneHost` に登録・解除する。 |
+| `Private/Audio/AudioZoneResolver.h` / `.cpp` | 登録口 `IAudioZoneHost` を定め、リスナーの位置を含むゾーンから一つを選ぶ。 |
+
+### 環境音の JSON（版 1）
+
+`*.ambience.json` は UTF-8 のオブジェクトで、先頭の BOM は省略できる。
+
+| 場所 | キー | 型・条件 | 省略時 |
+|---|---|---|---|
+| ルート | `version` | 数値の 1 | 必須 |
+| ルート | `layers` | 層のオブジェクトの配列。空配列も可 | 必須 |
+| 層 | `id` | 層を識別する空でない文字列。定義内で一意 | 必須 |
+| 層 | `sound` | 登録済みのループ音の名前を表す空でない文字列 | 必須 |
+| 層 | `curves` | 入力名をキー、ゲイン曲線を値とするオブジェクト。各曲線の y は [0, 1]。`{}` は重み 1 | 必須 |
+| 層 | `tau_sec` | 層の重みを平滑化する時定数。有限の正の `float` に収まる数値（秒） | 1.0 秒（仮） |
+| 層 | `pitch_curve` | 入力名をキー、ピッチ曲線を値とするオブジェクト。各曲線の y は [−12, 12] 半音。和もこの範囲に収める | 空の曲線集合（0 半音） |
+| 層 | `spatial` | 文字列 `"2d"` または `"3d"`。3D の音は有効なステレオクリップを含められない | `"2d"` |
+| 層 | `offset` | 3D 専用。リスナーからのワールド座標系の変位を表す有限の数値 3 個の配列（m） | `[0, 0, 0]` |
+| 層 | `group` | 空でない文字列。同名の層を等パワーで混ぜる | グループなし |
+| 層 | `bus` | `"se"`、`"ambient"`、`"music"`、`"ui"` のいずれか。初回の再生と休眠からの復帰で層の音を出すバス。音の定義の `bus` とクリップのカテゴリより優先する。`SnapTo` のフェードもこのバスの単位で進む | `"ambient"` |
+
+曲線は `[[x, y], …]` の形で、有限の数値の組を 1 点以上並べる。x は `float` の範囲で狭義単調増加とする。点と点の間は線形補間し、範囲外は近い端点の y を使う。入力名は小文字で完全一致する。`wind_speed` は風速（m/s、下限 0）、`time_of_day_hours` は時刻（[0, 24) に折り返す）。`rain`、`wind_gust`、`fog`、`indoor`、`canopy_density`、`grass_density`、`wetness` は [0, 1] に収める。供給のない欄と非有限の入力値は 0 とする。
+
+`Reload(bytes, report)` は定義全体を検査する。通れば `Success` と層数を返し、次の `Update` の先頭で適用する。拒否時は `Rejected` と理由・箇所・説明を返し、有効な定義と、それまで保留していた定義を両方保つ。
+
+| `AmbienceRejectReason` | 拒否する条件 |
+|---|---|
+| `NoSoundSystem` | 音を照会する `SoundSystem` が接続されていない。 |
+| `ParseError` | 入力が空、または UTF-8 の JSON として解析できない。 |
+| `UnsupportedVersion` / `MissingField` | `version` が数値の 1 以外なら前者。版を含め、必須キーが欠けていれば後者。 |
+| `UnknownKey` / `UnknownInput` | ルートまたは層に未知のキーがあれば前者。曲線に未知の入力名があれば後者。 |
+| `InvalidValue` | 型・値域・点や変位の要素数が不正、曲線に点がない、名前が空、キーや曲線の入力名が重複、バス名や空間形式が無効、2D に `offset` がある場合など。 |
+| `DuplicateLayer` / `NonMonotonicCurve` | 層の `id` が重複する場合は前者。曲線の x が直前の x と等しいか小さい場合は後者。 |
+| `MissingSound` / `NonLoopingSound` / `SpatialStereoClip` | 音が未登録、ループ指定がない、3D 層の参照先に有効なステレオクリップが一つでもある場合の順。 |
+| `GroupZeroWeight` | 無音の閾値 `kAmbienceGroupSilenceWeight`（0）を使い、全層の最大の重みが 0（`float` の積が 0 に丸まる場合を含む）の group を拒否する。正の重みを持つ層が 1 つでもあれば受理する。例えば同じ group に雨量の曲線が `[[0, 6e-7]]` と `[[0, 9e-7]]` の 2 層がある場合は受理され、実行時は重みの比を保って正規化し、ゲイン `(0.5547002, 0.8320503)` で鳴る。層ごとに、各ゲイン曲線の最大値を入力の有効範囲（`rain` などは [0, 1]、`wind_speed` は [0, +∞)、`time_of_day_hours` は [0, 24)）内で求める。各入力は独立なので、これらの最大値を実行時の `EvaluateWeight` と同じ順序で `float` として掛け、[0, 1] に丸めた値がその層の最大の重みになる。`"rain": [[0, 0], [1, 0], [2, 1]]` は雨量の有効範囲で常に 0 になる。`"rain": [[0, 1e-25]], "fog": [[0, 1e-25]]` は両方の最大値が正でも `float` の積が 0 になる。どちらの例も、その層だけの group は拒否する。曲線の不正で別の診断が出た層は鳴りうる層として扱い、その group には二次的な `GroupZeroWeight` を出さない（定義はその層の診断で拒否される）。 |
+
+### 音声モジュールへの接続と Tick の順序
+
+`AudioServiceModule` がミキサーを所有し、`IAudioModule::GetAmbienceMixer()` は `IAmbienceMixer*` を返す（所有しないモジュールは `nullptr`）。モジュールの生成時に `SetReverbTarget` でモジュールの `AudioMixerDomain` を一度だけ結ぶ。`AudioMixerDomain` はバックエンドを作り直しても同じものを使うので、結び直さない。初期化時とバックエンドの再作成時は、`SoundSystem` を作るたびに `SetSoundSystem` で再生先を結び、`SoundSystem` の破棄前に外す。モジュールの終了時には `AmbienceMixerImpl::Shutdown` で層の再生を止めて借用先を外し、定義と累積診断を保つ。`RegisterReflectedTypes` には `AudioZoneComponent` を登録する。
+
+通常の Module Tick は次の順で進む。シミュレーションの進行 gate の外で動き、平滑化とフェードには実時間の `deltaSeconds` を使う。
+
+1. `IAudioService::Tick` → リスナーの解決 → 遮蔽へのリスナー位置の受け渡し → `SoundSystem::SetListener` → 音源位置の同期。
+2. リスナーが既定の姿勢へ退避している間はゾーンなしとする。それ以外は `SelectAudioZone(登録済みのゾーン, リスナーの位置)` で選ぶ。選ばれたゾーンは `AmbienceZoneOverride` の `bActive` を立て、`Indoor` と `TimeConstantSeconds` を移す。`ReverbOverride` が `None` 以外なら `bHasReverbPreset` を立て、対応するプリセットを移す。環境音のミキサーに `SetListenerPosition` と `SetZoneOverride` で渡す。
+3. `FootstepSystemImpl::Update` → `AudioEventBindingImpl::Update` → `AmbienceMixerImpl::Update` → `SoundSystem::Update`。
+
+### 環境音のミキサーの 1 フレーム
+
+1. 保留中の定義を適用する。`id`・`sound`・`spatial` が同じ層は重みの平滑化の履歴とゲインを引き継ぐ。`bus` も同じなら再生を続け、`bus` が変わった場合は新しいバスで再生し直す。引き継がない音は 0.5 秒でフェード停止する。再読込で名前と構成員が同じ group は、履歴と保持の状態、各層の保持の比を引き継ぐ。新しい group と構成員が変わった group は履歴を持たず、保持に入ると等配分になる。
+2. `SnapTo` のフェード中はミキサーが専用に保持した標本を使う。それ以外は `IAudioEnvironmentSource` があればその標本を読み、なければ最後に置いた手動の標本を使う。どちらの場合も、屋内度はゾーンの時定数で選択中のゾーンの `Indoor`、または標本の `Indoor` へ寄せ、その屋内度で曲線を評価する。
+3. 各層のゲイン曲線の値を掛けて目標の重みを求め、`現在値 += (目標 − 現在値) × (1 − exp(−deltaSeconds / tau_sec))` で平滑化する。`SnapTo` を受けた次の `Update` からフェードが終わる `Update` までは平滑化を飛ばし、目標の重みをそのまま使う。新しい層の初回は目標の重みから始める。ピッチは `pitch_curve` の値の和で決める。
+4. group の層の平滑化後の重みの最大が 0 を超えれば、各層の重みを二乗和の平方根（`double`）で割って等パワー（Σg² = 1）にする。小さい重みどうしの比も保つ。全層の平滑化後の重みが 0 に入った `Update` で一度だけ保持の比を決める。履歴があれば直前の `Update` で出した各層のゲイン、履歴がなければ等配分の `1 / √層数` を使う。保持に入った `Update` ではフェードの始点を各層の直前のゲインに置く。全層が 0 の間は保持の比を目標にし、`SnapTo` を重ねても比を決め直さない。正の重みに戻ると保持を解く。履歴のある group がフェードの途中で保持に入ると、始点と目標がともに直前のゲインになるのでその比で止まり、全層が 0 のままフェードが終われば終点もそのゲインになる。判定には定義の検査と共通の `ExceedsAmbienceGroupSilence` と `kAmbienceGroupSilenceWeight`（0、`Private/Audio/AmbienceDefinition.h`）を使う。group のない層は平滑化後の重みをそのまま使う。
+5. `SnapTo(sample, fadeSeconds)` は値域に丸めた標本をフェード用に保持し、最後に置いた手動の標本にも同じ値を置く。フェード中の `SetEnvironmentSample` は手動の標本だけを更新する。フェードの始点は各層の現在のゲイン、終点は手順 4 のゲインで、進み具合は同じバスの層で共有する。group のない層はゲインを線形補間する。group のある層は始点と終点のゲインを二乗して補間し、補間値の和が 1 になるよう group 内で正規化してから各層の値の平方根を取る。これでフェード中も Σg² = 1 を保つ。フェードが終わる `Update` で各層のゲインは目標（group 内は手順 4 のゲイン。全層 0 のときは保持の比）に浮動小数点の丸めの範囲で一致する。その次の `Update` から供給元の標本、供給元がなければ最後に置いた手動の標本を使う。`fadeSeconds`（既定 1.5 秒、仮）が 0 なら次の `Update` で目標に移り、その次の `Update` から通常の入力に戻る。負または非有限なら `InvalidState` で状態を保つ。
+6. ループの論理インスタンスは休眠状態で作る。フェード後のゲインが −55 dB 未満なら休眠し、−52 dB を超えると復帰する。両閾値の間と境界値では状態を保つ。復帰位相は固定シード `kAmbiencePhaseSeed` の乱数から 1 復帰に 1 回だけ引き、再試行にも同じ値を使う。物理 voice の解放が遅れて位相を設定できないときは、その声をそのまま起こす。
+7. 3D の層はリスナー位置に `offset` を足して音源位置を更新する。起きている層には、前回送った値との差が音量で 1e-4 以上、ピッチで 1e-3 半音以上のときに送る。値が前の `Update` から変わらないときと、`SnapTo` のフェードが終わる `Update` から送った値が層の値にそろうまでは、前回送った値と少しでも違えば送る。送れなければ次の `Update` で送り直す。送信には `SoundSystem::SetVolumeExact` と `SetPitchExact` を使うので、3D の層でも物理 voice に最後に適用した値と少しでも違えばその値が届く。各層は休眠を指定して再生を始めるため、`SoundSystem` が `Update` ごとに求める音量（バンクの `fade_in_ms` による音源のフェードインと背後の音量倍率を含む）も、物理 voice に最後に適用した値と少しでも違えば送る。音源のフェードインが終わる `Update` でも物理 voice の音量は目標に届く。送れなければ次の `Update` で送り直す。リスナーの向きや位置に応じて毎フレーム計算し直す左右の利得とドップラー（周波数比）は、ほかの 3D の音と同じく、前回の適用値との差が ε = 1e-4 以下なら送らない。休眠中の層には送らず、起きた `Update` から同じ規則で送る。最後に屋内度と樹冠の密度からリバーブの環境を更新する。
+
+### ゾーンの選択とリバーブ
+
+判定に物理やコライダーは使わない。箱は持ち主の位置と回転で置き、箱の軸ごとに半分の大きさと比較する。球は持ち主の位置からの距離と半径で判定する。寸法に持ち主の拡縮は掛けず、どちらも境界を含む。複数に入っているときは `Priority` が大きい方、同値なら持ち主の `ObjectId` が小さい方、それも同じなら登録リストで先にある方を選ぶ。
+
+屋内度は選んだゾーンの時定数（既定 0.8 秒、仮）で一次平滑し、外へ出たら最後のゾーンの時定数で標本の屋内度に戻す。リバーブの目標は `{屋内度の目標, 樹冠の密度}`。ゾーンがプリセットを指定した場合は Outdoor で `{0, 0}`、Forest で `{0, 1}`、Indoor で `{1, 0}` を目標とする。リバーブの両成分は屋内度と同じ係数で寄せる。環境の初回の更新だけ目標をそのまま使う。`SnapTo` はこの平滑化に影響しない。接続後の初回送信に成功すると、以後はどちらかの成分が前回成功値から 1e−5 以上変わったときだけ `IAudioMixer::SetReverbEnvironment` に渡す。
+
+天気・時刻・地形の草などの実入力への接続は `G16-GR75-REAL-INPUTS`、ファイルの監視による再読込は G18 の GR99 が扱う。定義の例と作者が聴くときの見どころは [GR75 の環境音の受入れ記録](../AudioValidation/GR75Acceptance.md#環境音)を参照。
+
+## GR75 の音のイベント
+
+剣戟・噛みつき・崩壊・身震い（GR16・GR17・GR60・GR66・GR36）の発生はゲーム側が判定し、イベント名を送る。音声側は定義と名前から再生設定を引く対応表を持つ。`IAudioModule::GetEventBinding()` が返す `IAudioEventBinding` は GameThread で使う。以下の音声側のパスは `Library/Modules/Audio` からの相対パスである。
+
+| 置き場 | 役割 |
+|---|---|
+| `Public/Audio/AudioEventBinding.h` | 定義を渡す `Reload`、名前を送る `Post`、検査結果と実行時の診断を公開する。 |
+| `Private/Audio/AudioEventDefinition.cpp` | 版 1 の JSON と参照先の音を検査し、イベント名で引ける表を作る。 |
+| `Private/Audio/AudioEventBindingImpl.cpp` | 保留中の表を有効にし、登録された名前を 1 回の再生要求に変換する。 |
+
+1. `Reload` に渡す JSON の最上位には `version`（数値の 1）と `events`（イベント名をキーとするオブジェクト）が必要である。名前は 1〜128 バイトで、使える文字は `a-z`、`0-9`、`.`、`_`、`-`。先頭と末尾に `.` は使えない。空の `events: {}` は 0 件の定義として受理する。
+2. 各イベントには登録済みの音を指す空でない文字列 `sound` が必要である。任意の `volume_db` は −96〜12 dB、`pitch` は −24〜24 半音の有限値で、どちらも既定は 0。`3d` は真偽値（既定は false）、`duck_tag` は文字列（既定は空）である。
+3. 検査を通れば `Reload` は新しい定義を保留し、`Success` を返す。次の音声モジュールの `Tick` で、足音の `Update` の直後、`SoundSystem::Update` の前にイベントの `Update` が定義を有効にする。検査に失敗すれば `Rejected` と診断を返し、有効な定義も保留中の定義も保つ。
+4. `Post(eventName, position, ownerKey)` に有効な定義がなければ、`DroppedNoDefinitionCount` を増やし `InvalidState` を返す。定義があっても名前が未登録なら無音とし、呼ぶたびに `UnknownEventCount` を増やして `Rejected` を返す。`AUDIO_EVENT_UNKNOWN` の警告は名前ごとに初回だけ出す。警告済みの名前は定義を適用し直しても保ち、同じ名前で再び警告しない。
+5. 登録済みなら `3d` が true のときは指定位置で `World3D` の `PlayAt`、false のときは `PlayGlobal` を 1 回だけ呼び、再生の結果を返す。`SoundPlayParams` の `Volume` に `10^(volume_db/20)`、`PitchSemitones` に `pitch`、`OwnerKey` に `ownerKey`、`DuckTag` にイベントの `duck_tag` を渡す。タグが空なら音の定義の `duck_tag` でダッキングの規則を引く。サウンドシステムが既に外れていれば再生せず、`InvalidState` を返す。
+
+検査で返す `AudioEventRejectReason` と該当条件は次のとおり。定義ファイルの置き場と監視は、この対応表の範囲外である。
+
+| 拒否理由 | 条件 |
+|---|---|
+| `ParseError` | JSON が空、解析できない、または最上位がオブジェクトでない。 |
+| `UnsupportedVersion` | 数値の `version` が 1 以外である。 |
+| `UnknownKey` | 最上位またはイベントの再生設定に未知のキーがある。 |
+| `MissingField` | `version`、`events`、各イベントの `sound` のいずれかが欠ける。 |
+| `InvalidValue` | 値の型または範囲が不正、音の名前が空、あるいはイベント数が上限を超える。 |
+| `InvalidName` | イベント名の長さ、文字、または両端の形式が不正である。 |
+| `DuplicateName` | イベント名が重複する。 |
+| `MissingSound` | `sound` が未登録の音を指す。 |
+| `SpatialStereoClip` | `3d` が true で、音の定義に有効なステレオクリップが含まれる。 |
+| `NoSoundSystem` | 参照先の音を検査するサウンドシステムがない。 |
+
+## GR75 の衝突の音
+
+| 置き場 | 役割 |
+|---|---|
+| `Public/Audio/ImpactSoundMap.h`、`Private/Audio/ImpactSoundMap.cpp` | `ImpactSoundMap` は法線方向の力積（N·s）を `float` で受け、線形音量とバリエーションを返す。 |
+| `Game/Gameplay/Audio/ImpactSoundBinding.h` / `.cpp` | `Game::Gameplay::Audio::ImpactSoundBinding` はコライダーの衝突通知を受け、選んだ音の再生を接触点で要求する。 |
+
+1. `Configure` で閾値 `ThresholdImpulse`、上限 `MaxImpulse`、音量の両端 `MinVolume` と `MaxVolume`、弱い順の `Variations` を設定する。不正な設定は受理せず、前の設定を保つ。
+2. `Bind` が `ColliderComponent::AddOnHit` に登録した受け手は、通知の `PhysicsContactEvent::NormalImpulse` を `ImpactSoundMap::Evaluate` に渡す。未設定、非有限、または閾値未満なら無音となる。
+3. 閾値ちょうどで音量は `MinVolume`、上限で `MaxVolume` となり、その間は線形に補間する。音量は単調非減少で、バリエーションは閾値から上限までを候補数で等分した区間ごとに弱い順に切り替わる。上限以上の有限な力積では最大音量と最後の候補に固定する。
+4. 音が選ばれた通知では、受け手がその音量と設定済みの `OwnerKey` を使い、`Contact.Point` で `World3D` の `PlayAt` を 1 回呼ぶ。同じ接触で相手側のコライダーにも結線があれば、それぞれが自分の通知に対して 1 回ずつ要求する。
+
+`NorvesAudioDomain` のリンク先は `Core` と `NorvesAudioDecode` で、力積の写像には Physics の型を使わない。`PhysicsContactEvent` を扱う結線は両方のモジュールを使える Game に置く。結線はコライダーとサウンドシステムを借用するため、呼び手はコライダーの登録解除と音声モジュールの破棄のどちらよりも先に `Unbind` する。`Bind` は呼ぶたびに新しい購読の状態を作る。付け替え時とデストラクタでも `Unbind` を呼び、購読を無効にしてからコライダーの登録を外す。Physics が配送前に写した通知も、その購読が無効なら結線に触れない。同じ配送中に付け替えても前のコライダーの接触で新しい結線が鳴ることはなく、破棄しても通知が破棄済みの結線に届くことはない。各シーンへの取り付けはこの範囲外である。
+
+## GR75 の音の出来事
+
+| 置き場 | 役割 |
+|---|---|
+| `Public/Audio/AudioNoiseEvents.h`、`Private/Audio/AudioNoiseQueue.cpp` | `AudioNoiseQueue` は `AudioNoiseEvent` を固定 256 件のリングに保持し、読み手ごとのカーソルで渡す。 |
+| `Private/Audio/SoundSystem.cpp` | 共通の再生入口 `SoundSystem::Play` が `PushNoiseEvent` を呼び、再生要求から出来事を作る。 |
+| `Private/Audio/AudioServiceModule.cpp` | 各音声モジュールが列をメンバとして所有する。`IAudioModule::GetNoiseQueue()` は GameThread の読み手に `const AudioNoiseQueue*` を貸す。 |
+
+1. ゲームの更新中に `PlayGlobal`、`PlayAt`、`PlayAtClip` が要求されると、`Play` が音の定義を引き、音量・ピッチの有限性・フェード・位置と、3D の場合は音源設定を検査する。ここを通過し、定義の `noise_radius > 0` なら、`PushNoiseEvent` がその場で出来事を 1 件渡す。振幅は倍精度で計算し、`Volume` が 0 なら 0、それ以外は `float` の最大有限値で頭打ちにして列に渡す。列は位置・半径・振幅が有限で、半径が正、振幅が 0 以上のものを受け取る。有効な再生引数なら振幅のあふれで出来事を落とさない。
+2. 物理 voice を必要とする `PlayAtClip` が休眠で始まる場合は、出来事を積んだ後で再生を拒否する。続く受付判定ではクールダウン・重複抑制・同時発音数を調べ、必要なら奪取の候補を決める。受付後にピッチの上限を調べ、3D ではクリップを選ぶ。選択の失敗、無効なクリップ、再生できない voice 設定、ステレオクリップはいずれもここで再生を断る。次に voice の音量を検査し、候補があれば奪取する。3D 以外はこの後でクリップを選び、休眠しない音は voice を作成して開始する。どの段階で再生に失敗しても、音が鳴らなくても、積んだ出来事は 1 件残る。デバイスの有無や `NullAudioBackend` の使用もこの件数を変えない。
+3. 音声モジュールの `Tick` は先頭の `Advance(deltaSeconds)` で列のフレーム番号を 1 増やし、経過秒数で列の時刻を進める。出来事は追加から 1 秒で失効する。満杯のリングでは最も古い出来事を上書きし、それが未失効のときだけ `GetDroppedNoiseEventCount()` の値を 1 増やす。`Shutdown` は列の全件を捨てる。
+4. 読み手は `CreateCursor()` の戻り値を自分で保持し、`Read` に渡す。作成後に積まれた未失効で上書きされていない出来事を、古い順に各 1 回だけ読む。出力に収まらなかった分は次の読みへ持ち越し、ほかの読み手のカーソルは進めない。
+
+| `AudioNoiseEvent` の欄 | 値 |
+|---|---|
+| `Position` | `PlayGlobal` では音声モジュールの `Tick` が `SetListener` で最後に渡したリスナーのワールド位置。`Tick` はゲームの更新後に走るため、そのフレームの `Tick` より前の要求には直前の `Tick` の位置を使う。`PlayAt`・`PlayAtClip` では指定したワールド位置。 |
+| `RadiusMeters` | 音の定義の `noise_radius`（m）。 |
+| `Loudness` | 音の定義の `10^(volume_db/20)` × 再生要求の `Volume` を倍精度で計算し、`float` の最大有限値で頭打ちにした振幅。音量の揺らぎ、バス、マスター、ユーザーの音量を含まない。 |
+| `Category` | 音の定義の `sound_class`。 |
+| `SourceObjectId` | 再生要求の `OwnerKey`。0 は持ち主なし。 |
+| `Frame` | 積んだ時点の列のフレーム番号。 |
+
+**AI の更新順による遅れは最大 1 フレームである。** AI が毎フレーム列を読む場合、再生要求の後に更新されれば同じフレームで読める。要求より先に更新されていれば、保持されている出来事が見えるのは次のフレームの読みである。
+
+AI は Audio にリンクせず、Game 側のアダプタが列を読み、G13 の `INoiseSink` に渡す設計である（`G16-GR73-ACOUSTICS-AI-WIRE`）。再生要求の時点で記録することで、プレイヤーの音量設定や出力機器、空いている voice の数が変わっても、AI の聴覚に渡す入力を一定に保つ。

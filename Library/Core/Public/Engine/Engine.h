@@ -3,7 +3,9 @@
 #include "Container/PointerTypes.h"
 #include "Debug/EngineChecks.h"
 #include "Engine/DeterministicCapture.h"
+#include "Engine/FatalErrorInfo.h"
 #include "Engine/TimeSystem.h"
+#include "Random/RandomStreamRegistry.h"
 #include "Engine/SimulationPauseState.h"
 #include "Engine/FixedStepFrameTiming.h"
 #include "GameMode/IStateMachine.h"
@@ -28,10 +30,13 @@
 #include "Input/InputRebindCaptureManager.h"
 #include "Input/InputDebugOverlayController.h"
 #include "Particle/ParticleSystem.h"
+#include "UI/UiSystem.h"
 #include "Environment/EnvironmentSystem.h"
 #include "Streaming/StreamingSystem.h"
 #include "Vegetation/Vegetation.h"
 #include "Thread/Atomic.h"
+#include "Thread/Mutex.h"
+#include <exception>
 
 namespace NorvesLib::Core::Application
 {
@@ -318,6 +323,16 @@ namespace NorvesLib::Core::Engine
             return DecodeExitRequested(exitState);
         }
 
+        /// @brief 最初の致命的エラーを記録し、終了コード 1 で終了を要求する。
+        /// @return GameThread または RenderThread からの報告で、最初の 1 件を記録したときだけ true。
+        bool ReportFatalError(const std::exception* exception, const char* fallbackMessage) noexcept;
+
+        /// @brief 最初の致命的エラーの記録があれば outInfo に写し、true を返す。
+        bool TryGetFatalErrorInfo(FatalErrorInfo& outInfo) const;
+
+        /// @brief GPU へのアップロード直前に段の名前を固定長の領域へ写す。
+        void NoteGpuUploadAsset(const char* name);
+
         // ========== レンダリングシステム ==========
 
         /**
@@ -406,6 +421,16 @@ namespace NorvesLib::Core::Engine
         const Particle::ParticleSystem& GetParticleSystem() const
         {
             return m_ParticleSystem;
+        }
+
+        UI::UiSystem& GetUiSystem()
+        {
+            return m_UiSystem;
+        }
+
+        const UI::UiSystem& GetUiSystem() const
+        {
+            return m_UiSystem;
         }
 
         // GameThread の気象の正本を取得する。
@@ -567,6 +592,15 @@ namespace NorvesLib::Core::Engine
         {
             return m_TimeSystem;
         }
+        // 用途別の乱数ストリーム。GameThread 専用。
+        NorvesLib::Random::RandomStreamRegistry& GetRandomStreams()
+        {
+            return m_RandomStreams;
+        }
+        const NorvesLib::Random::RandomStreamRegistry& GetRandomStreams() const
+        {
+            return m_RandomStreams;
+        }
         SimulationPauseState& GetSimulationPauseState()
         {
             return m_SimulationPauseState;
@@ -642,6 +676,12 @@ namespace NorvesLib::Core::Engine
         Container::TUniquePtr<GameMode::IStateMachine> m_GameModeStateMachine;
         Container::TSharedPtr<NorvesLib::IWindow> m_MainWindow;
 
+        // RenderThread の停止まで致命的エラーとアップロードの記録を保持する。
+        mutable Thread::Mutex m_FatalErrorMutex;
+        bool m_bHasFatalErrorInfo = false;
+        FatalErrorInfo m_FatalErrorInfo;
+        char m_LastGpuUploadAsset[128]{};
+
         // レンダリングシステム（GEngine配下で実体保持）
         Rendering::RenderWorld m_RenderWorld;
         Container::TSharedPtr<FontAtlas> m_DefaultFontAtlas;
@@ -656,11 +696,14 @@ namespace NorvesLib::Core::Engine
         World m_World;
 
         Particle::ParticleSystem m_ParticleSystem;
+        /// GameThread で更新し、Canvas に板を渡す UI。
+        UI::UiSystem m_UiSystem;
         // GameThread の気象の正本。
         Environment::EnvironmentSystem m_EnvironmentSystem;
         Streaming::StreamingSystem m_StreamingSystem;
         Vegetation::Vegetation m_Vegetation;
         TimeSystem m_TimeSystem;
+        NorvesLib::Random::RandomStreamRegistry m_RandomStreams;
         SimulationPauseState m_SimulationPauseState;
 
         // シーン空間検索（GEngine配下で実体保持）

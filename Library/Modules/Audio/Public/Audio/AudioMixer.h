@@ -1,6 +1,7 @@
-﻿// 音量設定、ポーズ、ダッキングをゲーム側から操作するミキサーの公開窓口。
+﻿// 音量設定、ポーズ、ダッキング、リバーブをゲーム側から操作するミキサーの公開窓口。
 #pragma once
 
+#include "Audio/AudioReverb.h"
 #include "Audio/AudioTypes.h"
 #include "Container/Span.h"
 #include "Container/String.h"
@@ -69,14 +70,15 @@ namespace NorvesLib::Modules::Audio
         bool bPauseAffected = true;
     };
 
-    /** バスごとの構成と、活動に応じたダッキングの規則。 */
+    /** バスごとの構成、活動に応じたダッキングの規則、環境ごとのリバーブのプリセット。 */
     struct AudioMixerConfig
     {
         AudioBusConfig Buses[kAudioBusCount];
         Core::Container::VariableArray<AudioDuckRule> DuckRules;
+        AudioReverbPreset ReverbPresets[kAudioReverbPresetCount]; ///< 添字は AudioReverbPresetId。
     };
 
-    /** 全バスを 0 dB、子の親を Master とし、Master と Ui をポーズ対象から外す。規則は空。 */
+    /** 全バスを 0 dB、子の親を Master とし、Master と Ui をポーズ対象から外す。規則は空。リバーブのプリセットは MakeDefaultAudioReverbPreset の値。 */
     [[nodiscard]] AudioMixerConfig MakeDefaultAudioMixerConfig();
 
     /** GameThread 専用。設定値と合成後の音量を保持し、音声サービスへ反映する。 */
@@ -118,5 +120,11 @@ namespace NorvesLib::Modules::Audio
         [[nodiscard]] virtual float GetEffectiveBusGain(AudioBusId bus) const = 0;
         /** 再初期化されたサービスへ全バスの構成と音量を再送し、最初の失敗を返す。 */
         virtual AudioResult ReapplyBackendState() = 0;
+        /** 環境の入力の目標を [0, 1] に丸めて保存する。非有限値があれば何も変えず InvalidState。現在値は Update で時定数 0.25 秒で寄せる。 */
+        virtual AudioResult SetReverbEnvironment(const AudioReverbEnvironment& environment) = 0;
+        /** 保存した環境の入力の目標を返す。 */
+        [[nodiscard]] virtual AudioReverbEnvironment GetReverbEnvironment() const = 0;
+        /** 寄せた環境の入力から補間した、現在のリバーブの値を返す（送信の成否と間引きに関係しない）。 */
+        [[nodiscard]] virtual AudioReverbPreset GetReverbParameters() const = 0;
     };
 }

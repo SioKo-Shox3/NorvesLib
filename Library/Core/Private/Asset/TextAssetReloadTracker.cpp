@@ -18,8 +18,7 @@ namespace NorvesLib::Core::Asset
     }
     void TextAssetReloadTracker::Reset()
     {
-        m_Elapsed = 0;
-        m_bFirst = true;
+        m_Timer.Reset();
         m_bObserved = false;
         m_LastHash = 0;
         m_LastSize = 0;
@@ -29,13 +28,10 @@ namespace NorvesLib::Core::Asset
     {
         if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0 || m_Path.empty())
             return TextAssetPollResult::InvalidArgument;
-        // 非常に大きいdtでも加算overflowを避け、余りだけ保持する。
-        constexpr double interval = .25;
-        const bool due = m_bFirst || elapsedSeconds >= interval || m_Elapsed + elapsedSeconds >= interval;
-        m_Elapsed = m_bFirst ? 0 : std::fmod(m_Elapsed + std::fmod(elapsedSeconds, interval), interval);
-        if (!due)
+        if (!m_Timer.IsDue(elapsedSeconds))
+        {
             return TextAssetPollResult::NotDue;
-        m_bFirst = false;
+        }
         AssetReadRequest request;
         request.InputPath = m_Path;
         request.bAllowAbsolutePath = false;
@@ -44,12 +40,7 @@ namespace NorvesLib::Core::Asset
         m_LastReadStatus = read.Status;
         if (!read.Succeeded())
             return TextAssetPollResult::ReadFailed;
-        uint64_t hash = 14695981039346656037ull;
-        for (uint8_t value : read.Blob.GetSpan())
-        {
-            hash ^= value;
-            hash *= 1099511628211ull;
-        }
+        const uint64_t hash = ComputeContentHash(read.Blob.GetSpan());
         if (m_bObserved && m_LastHash == hash && m_LastSize == read.Blob.GetSize())
             return TextAssetPollResult::Unchanged;
         m_LastHash = hash;

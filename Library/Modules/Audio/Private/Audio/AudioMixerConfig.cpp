@@ -1,10 +1,11 @@
-﻿// ミキサー設定の各項目を検証し、すべて有効な場合だけ音量とダッキングの上書きを確定する。
+﻿// ミキサー設定の各項目を検証し、すべて有効な場合だけ音量・ダッキング・リバーブの上書きを確定する。
 #include "Audio/AudioMixerConfig.h"
 
 #include "Text/JsonDocument.h"
 
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <utility>
 
 namespace NorvesLib::Modules::Audio::Private
@@ -100,6 +101,83 @@ namespace NorvesLib::Modules::Audio::Private
                         report.Diagnostics.push_back({Reason::InvalidValue, path + ".pause"});
                     }
                 }
+            }
+        }
+
+        void ReadReverbPreset(JsonValue object, const String& path, AudioReverbPreset& preset, AudioMixerLoadReport& report)
+        {
+            struct Field
+            {
+                const char* Key;
+                float AudioReverbPreset::*Member;
+                double Min;
+                double Max;
+            };
+            static constexpr Field fields[] = {
+                {"wet_dry_mix",         &AudioReverbPreset::WetDryMix,           0.0,   100.0},
+                {"room",                &AudioReverbPreset::Room,           -10000.0,     0.0},
+                {"room_hf",             &AudioReverbPreset::RoomHF,         -10000.0,     0.0},
+                {"room_rolloff_factor", &AudioReverbPreset::RoomRolloffFactor,   0.0,    10.0},
+                {"decay_time",          &AudioReverbPreset::DecayTime,           0.1,    20.0},
+                {"decay_hf_ratio",      &AudioReverbPreset::DecayHFRatio,        0.1,     2.0},
+                {"reflections",         &AudioReverbPreset::Reflections,    -10000.0,  1000.0},
+                {"reflections_delay",   &AudioReverbPreset::ReflectionsDelay,    0.0,     0.3},
+                {"reverb",              &AudioReverbPreset::Reverb,         -10000.0,  2000.0},
+                {"reverb_delay",        &AudioReverbPreset::ReverbDelay,         0.0,     0.1},
+                {"diffusion",           &AudioReverbPreset::Diffusion,           0.0,   100.0},
+                {"density",             &AudioReverbPreset::Density,             0.0,   100.0},
+                {"hf_reference",        &AudioReverbPreset::HFReference,        20.0, 20000.0},
+            };
+            const char* keys[std::size(fields)];
+            for (size_t index = 0; index < std::size(fields); ++index)
+            {
+                const auto& field = fields[index];
+                keys[index] = field.Key;
+                const auto value = object.FindMember(field.Key);
+                if (!value.IsValid())
+                {
+                    continue;
+                }
+                const double number = value.AsNumber();
+                if (!value.IsNumber() || !std::isfinite(number) || number < field.Min || number > field.Max)
+                {
+                    report.Diagnostics.push_back({Reason::InvalidValue, path + "." + field.Key});
+                    continue;
+                }
+                preset.*field.Member = static_cast<float>(number);
+            }
+            CheckKeys(object, path, keys, report);
+        }
+
+        void ReadReverbPresets(JsonValue presets, AudioMixerConfig& config, AudioMixerLoadReport& report)
+        {
+            if (!presets.IsObject())
+            {
+                report.Diagnostics.push_back({Reason::InvalidValue, "reverb_presets"});
+                return;
+            }
+            bool seen[kAudioReverbPresetCount] = {};
+            for (size_t index = 0; index < presets.GetObjectSize(); ++index)
+            {
+                const auto& name = presets.GetMemberName(index);
+                const String path = "reverb_presets." + name;
+                AudioReverbPresetId id;
+                if (!TryParseAudioReverbPresetName(name, id))
+                {
+                    report.Diagnostics.push_back({Reason::UnknownKey, path});
+                    continue;
+                }
+                const auto presetIndex = static_cast<size_t>(id);
+                const auto object = presets.GetMemberValue(index);
+                if (seen[presetIndex] || !object.IsObject())
+                {
+                    report.Diagnostics.push_back({Reason::InvalidValue, path});
+                }
+                else
+                {
+                    ReadReverbPreset(object, path, config.ReverbPresets[presetIndex], report);
+                }
+                seen[presetIndex] = true;
             }
         }
 
@@ -206,7 +284,7 @@ namespace NorvesLib::Modules::Audio::Private
             outReport.Diagnostics.push_back({Reason::InvalidValue, "$"});
             return false;
         }
-        constexpr const char* keys[] = {"version", "buses", "ducking"};
+        constexpr const char* keys[] = {"version", "buses", "ducking", "reverb_presets"};
         CheckKeys(root, "", keys, outReport);
         const auto version = root.FindMember("version");
         if (!version.IsNumber())
@@ -226,6 +304,10 @@ namespace NorvesLib::Modules::Audio::Private
         if (const auto ducking = root.FindMember("ducking"); ducking.IsValid())
         {
             ReadDucking(ducking, candidate, outReport);
+        }
+        if (const auto presets = root.FindMember("reverb_presets"); presets.IsValid())
+        {
+            ReadReverbPresets(presets, candidate, outReport);
         }
         if (!outReport.Diagnostics.empty())
         {

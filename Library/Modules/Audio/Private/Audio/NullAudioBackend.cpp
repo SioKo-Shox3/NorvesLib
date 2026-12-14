@@ -56,7 +56,8 @@ namespace NorvesLib::Modules::Audio::Private
             {
                 m_Voices.resize(static_cast<size_t>(handle.Index) + 1);
             }
-            m_Voices[handle.Index] = Voice{handle, &mailbox};
+            m_Voices[handle.Index] = Voice{.Handle = handle, .Mailbox = &mailbox,
+                                          .bStreaming = desc.bStreaming};
         }
         return AudioResult::Success;
     }
@@ -66,9 +67,54 @@ namespace NorvesLib::Modules::Audio::Private
     {
         if (Voice* voice = Resolve(handle))
         {
+            if (voice->bStreaming)
+            {
+                return AudioResult::BackendFailure;
+            }
             voice->bSubmitted = true;
             voice->bLoop = bufferDesc.bLoop;
         }
+        return AudioResult::Success;
+    }
+
+    AudioResult NullAudioBackend::SubmitVoiceChunk(VoiceHandle handle, Core::Container::Span<const uint8_t> pcmBytes,
+                                                   bool bEndOfStream)
+    {
+        Voice* voice = Resolve(handle);
+        if (voice == nullptr || !voice->bStreaming || pcmBytes.empty() || voice->QueuedChunks >= kAudioStreamQueueDepth)
+        {
+            return AudioResult::BackendFailure;
+        }
+        ++voice->QueuedChunks;
+        if (bEndOfStream)
+        {
+            voice->bEndOfStreamQueued = true;
+        }
+        voice->bSubmitted = true;
+        return AudioResult::Success;
+    }
+
+    AudioResult NullAudioBackend::GetVoiceQueuedBufferCount(VoiceHandle handle, uint32_t& outCount)
+    {
+        Voice* voice = Resolve(handle);
+        if (voice == nullptr)
+        {
+            outCount = 0;
+            return AudioResult::BackendFailure;
+        }
+        // 出力装置がないため、ドメインの Tick ごとの問い合わせで先頭の 1 本を再生し終えたとみなす。
+        // 補充も毎 Tick 行うので、再生が続く間はキューが空にならず、アンダーランを数えない。
+        if (voice->bStreaming && voice->bStarted && !voice->bPaused && voice->QueuedChunks > 0)
+        {
+            --voice->QueuedChunks;
+            // 終端の印が付いたチャンクは最後に提出されるので、キューが空になれば再生を終えている。
+            if (voice->QueuedChunks == 0 && voice->bEndOfStreamQueued)
+            {
+                voice->bEndOfStreamQueued = false;
+                PublishDrained(*voice);
+            }
+        }
+        outCount = voice->QueuedChunks;
         return AudioResult::Success;
     }
 
@@ -92,21 +138,36 @@ namespace NorvesLib::Modules::Audio::Private
         return AudioResult::Success;
     }
 
-    AudioResult NullAudioBackend::PauseVoice(VoiceHandle)
+    AudioResult NullAudioBackend::PauseVoice(VoiceHandle handle)
     {
+        if (Voice* voice = Resolve(handle))
+        {
+            voice->bPaused = true;
+        }
         return AudioResult::Success;
     }
 
-    AudioResult NullAudioBackend::ResumeVoice(VoiceHandle)
+    AudioResult NullAudioBackend::ResumeVoice(VoiceHandle handle)
     {
+        if (Voice* voice = Resolve(handle))
+        {
+            voice->bPaused = false;
+        }
         return AudioResult::Success;
     }
 
     AudioResult NullAudioBackend::StartVoice(VoiceHandle handle)
     {
-        if (Voice* voice = Resolve(handle); voice != nullptr && !voice->bLoop)
+        if (Voice* voice = Resolve(handle))
         {
-            PublishDrained(*voice);
+            if (voice->bStreaming)
+            {
+                voice->bStarted = true;
+            }
+            else if (!voice->bLoop)
+            {
+                PublishDrained(*voice);
+            }
         }
         return AudioResult::Success;
     }
@@ -116,6 +177,10 @@ namespace NorvesLib::Modules::Audio::Private
         if (Voice* voice = Resolve(handle))
         {
             // ループもここで終端にし、ドメインの Stopping 状態を回収可能にする。
+            voice->QueuedChunks = 0;
+            voice->bStarted = false;
+            voice->bPaused = false;
+            voice->bEndOfStreamQueued = false;
             PublishDrained(*voice);
         }
         return {AudioResult::Success, true, true};

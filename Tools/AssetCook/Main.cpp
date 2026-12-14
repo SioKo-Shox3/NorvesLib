@@ -2,6 +2,7 @@
 #include "AssetCookOutput.h"
 #include "CookedTerrainQuery.h"
 #include "GrassFieldCooker.h"
+#include "NavCooker.h"
 #include "MeshCooker.h"
 #include "RigRetargetCook.h"
 #include "RigSplitFileCook.h"
@@ -10,6 +11,7 @@
 #include "TextureAssetSetCook.h"
 #include "TextureCooker.h"
 #include "VfxEffectCookCli.h"
+#include "ShaderBakeCli.h"
 #include "TerrainCliffDetail.h"
 #include "Rendering/Terrain/TerrainHeightField.h"
 #include <charconv>
@@ -34,6 +36,19 @@ namespace
         ++index;
         outValue = argv[index];
         return true;
+    }
+
+    // 資産の論理パスは ASCII だけを使う規則なので、0x80 以上のバイト(UTF-8 の多バイト文字の一部)を含むかを調べる。
+    bool ContainsNonAsciiByte(std::string_view text)
+    {
+        for (const char character : text)
+        {
+            if (static_cast<unsigned char>(character) >= 0x80)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     bool ResolveTextureUsageOptions(CookOptions &options, NorvesLib::Tools::AssetCook::ErrorString &error)
@@ -238,6 +253,13 @@ namespace
             {
                 if (!readValue())
                 {
+                    return false;
+                }
+                if (ContainsNonAsciiByte(value))
+                {
+                    error = std::string(reinterpret_cast<const char*>(
+                                u8"--logical は ASCII だけを使えます(資産の論理パスは ASCII の規則): ")) +
+                            value;
                     return false;
                 }
                 outOptions.LogicalPath = value;
@@ -627,6 +649,8 @@ namespace
             << "       AssetCook --check-grass-field --package <pkg> --entry <名前> --source <配置.json>  (草の場を元の入力と照合)\n"
             << "       AssetCook --input <配置.json> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind world --entry <entry.nvgfld> --entry-type Gfd0 --format nvgfld.v0  (草の場を焼く)\n"
+            << "       AssetCook --input <nav.json> --out <package> --manifest <manifest.json> "
+            << "--logical <path> --kind world --entry <entry.nvnav> --entry-type Nav0 --format nvnav.v0 [--variant <name>]\n"
             << "       AssetCook --input <file> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind raw --entry <entry> --entry-type Raw "
             << "--format raw.v0 --variant default\n"
@@ -754,6 +778,11 @@ namespace
 
 int main(int argc, char **argv)
 {
+    int navExitCode = 0;
+    if (NorvesLib::Tools::AssetCook::RunNavCookCommand(argc, argv, navExitCode))
+    {
+        return navExitCode;
+    }
     int grassExitCode = 0;
     if (NorvesLib::Tools::AssetCook::RunGrassFieldCheckCommand(argc, argv, grassExitCode))
     {
@@ -763,6 +792,11 @@ int main(int argc, char **argv)
     if (NorvesLib::Tools::AssetCook::RunVfxEffectCookCommand(argc, argv, vfxExitCode))
     {
         return vfxExitCode;
+    }
+    int shaderExitCode = 0;
+    if (NorvesLib::Tools::AssetCook::RunShaderBakeCommand(argc, argv, shaderExitCode))
+    {
+        return shaderExitCode;
     }
     int rigExitCode = 0;
     if (NorvesLib::Tools::AssetCook::Detail::RunRigRetargetCommand(argc, argv, rigExitCode))

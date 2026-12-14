@@ -51,6 +51,11 @@ namespace NorvesLib::Core::Rendering
     struct PointShadowSnapshot;
     struct RayTracingSceneSnapshot;
     struct GrassFieldRenderData;
+#if NORVES_ENABLE_STATS
+    struct DebugOverlaySelection;
+    class DebugOverlayTextureNameBoard;
+    class DebugOverlayProblemLog;
+#endif
 
     struct RenderGraphDebugCapture
     {
@@ -841,6 +846,20 @@ namespace NorvesLib::Core::Rendering
         /** @brief デバッグライン頂点スナップショット（FramePacket::DebugLineVerticesを指す） */
         const Container::VariableArray<DebugLineVertex> *SnapshotDebugLineVertices = nullptr;
 
+#if NORVES_ENABLE_STATS
+        /** @brief このフレームの名前つきテクスチャのデバッグ表示の選択（FramePacket::DebugOverlay を指す。RenderThread 読み取り専用） */
+        const DebugOverlaySelection *DebugOverlay = nullptr;
+
+        /** @brief 描画のグラフの名前つきテクスチャの一覧を書く板（一覧を求められたフレームだけ非 null） */
+        DebugOverlayTextureNameBoard *DebugOverlayTextureNames = nullptr;
+
+        /** @brief 各ビューのデバッグ表示の報告を足す先（RenderingCoordinator のメンバを指す。null なら報告しない） */
+        DebugOverlayProblemLog *DebugOverlayResults = nullptr;
+#endif
+
+        /** @brief 深度を無視して重ねるデバッグの線の頂点のスナップショット（FramePacket::DebugOverlayLineVertices を指す） */
+        const Container::VariableArray<DebugLineVertex> *SnapshotDebugOverlayLineVertices = nullptr;
+
         /** @brief 草・低木の株の束と風のスナップショット（FramePacket::Scene.Foliage を指す） */
         const FoliageScene *SnapshotFoliage = nullptr;
 
@@ -888,6 +907,11 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief FramePacket::InstanceData（DrawCommand とインポスターの束が参照する CPU 側の値） */
         const Container::VariableArray<GPUSceneInstanceData>* SnapshotInstanceData = nullptr;
+
+#if NORVES_ENABLE_STATS
+        /** @brief 開発ビルドの撮影用 AOV が使う ObjectId 配列。添字は SnapshotInstanceData と同じ FirstInstance + i。 */
+        const Container::VariableArray<uint64_t>* SnapshotInstanceObjectIds = nullptr;
+#endif
 
         /** @brief FramePacket が所有するインポスターの束 */
         const Container::VariableArray<ImpostorBatch>* SnapshotImpostorBatches = nullptr;

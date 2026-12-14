@@ -7,12 +7,14 @@
 #include "FileStream/FileStream.h"
 #include "FileStream/Package.h"
 #include "Logging/LogMacros.h"
+#include "Platform/PlatformFile.h"
 
 #include "stb_image.h"
 
 #include <algorithm>
 #include <chrono>
 #include <climits>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <utility>
@@ -648,7 +650,13 @@ namespace NorvesLib::Core::Rendering
         int height = 0;
         int channels = 0;
         auto stbiStartTime = LoadProfileNow();
-        unsigned char *pixels = stbi_load(plan.ResolvedPath.c_str(), &width, &height, &channels, 4);
+        // 非 ASCII の資産のルートでも開けるよう、UTF-8 のパスで開いたファイルから読む。
+        unsigned char *pixels = nullptr;
+        if (std::FILE *file = Platform::OpenFileUtf8(plan.ResolvedPath, "rb"))
+        {
+            pixels = stbi_load_from_file(file, &width, &height, &channels, 4);
+            std::fclose(file);
+        }
         double stbiFileMs = LoadProfileElapsedMs(stbiStartTime);
         size_t pixelDataSize = pixels && width > 0 && height > 0
                                    ? static_cast<size_t>(width) * static_cast<size_t>(height) * 4u
@@ -666,7 +674,7 @@ namespace NorvesLib::Core::Rendering
                         pixels ? 1 : 0);
         if (!pixels)
         {
-            NORVES_LOG_ERROR("TextureResources", "Failed to load texture file: %s", plan.ResolvedPath.c_str());
+            NORVES_LOG_ERROR("TextureResources", "テクスチャのファイルを読めません: %s", plan.ResolvedPath.c_str());
             return result;
         }
 

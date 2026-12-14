@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "Application/CursorMode.h"
 #include "Container/PointerTypes.h"
 #include "Container/String.h"
 #include "Container/VariableArray.h"
@@ -118,6 +119,15 @@ namespace NorvesLib::Core::Application
         virtual ECloseRequestResponse OnCloseRequested()
         {
             return ECloseRequestResponse::AllowExit;
+        }
+
+        /**
+         * @brief 窓へ適用する直前にカーソルのモードを差し替える。
+         * GameThread から毎フレーム呼ばれる。既定では入力文脈が要求したモードを返す。
+         */
+        virtual ECursorMode ResolveCursorMode(ECursorMode requested) const
+        {
+            return requested;
         }
 
         /**

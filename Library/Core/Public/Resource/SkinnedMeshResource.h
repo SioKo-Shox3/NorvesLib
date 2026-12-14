@@ -32,6 +32,9 @@ namespace NorvesLib::Core
         explicit SkinnedMeshResource(const FieldInitializer* initializer);
         explicit SkinnedMeshResource(const IUnknown* sourceObject);
         ~SkinnedMeshResource() override;
+        // コピーするとリビジョンが重なるので、コピーと代入を禁止する。
+        SkinnedMeshResource(const SkinnedMeshResource&) = delete;
+        SkinnedMeshResource& operator=(const SkinnedMeshResource&) = delete;
 
         void Initialize() override;
         void Finalize() override;
@@ -39,8 +42,9 @@ namespace NorvesLib::Core
         void Unload() override;
         size_t GetMemorySize() const override;
 
-        // CPU専用split資産。完全MATSを保持し、未実装の描画leaseを発行しない。
-        // split設定後は旧setterを拒否し、Unloadでlegacy fallbackに戻らない。
+        // 3 資産の split の mesh。完全な MATS を CPU に保持する。
+        // Load で split の頂点・索引・submesh と MATS 順の slot 名から描画 lease を作る。
+        // split 設定後は旧 setter を拒み、Unload の後も旧経路へ戻らない。
         [[nodiscard]] bool SetSplitMesh(const Skeletal::SkinMeshV1& mesh);
         [[nodiscard]] bool IsSplitV1() const noexcept;
         [[nodiscard]] const Skeletal::SkinMeshV1Data* GetSplitMesh() const noexcept;
@@ -49,6 +53,8 @@ namespace NorvesLib::Core
         // 作った材質をこの世代に結び、値が変わったら離す。SetSplitMesh の成功時と Unload ごとに進む。
         uint64_t GetSplitMeshGeneration() const noexcept;
         void SetVertices(Container::VariableArray<Skeletal::SkeletalVertex>&& vertices);
+        // 頂点拡張は頂点と同数か空。GPU へは載せない（後の項目）。
+        void SetVertexExtras(Container::VariableArray<Rendering::MeshVertexExtra>&& extras, uint32_t flags);
         void SetIndices(Container::VariableArray<uint32_t>&& indices);
         // Load/Refresh時に両表とgeometryをまとめて検査する。既存leaseはrefreshまで不変。
         void SetSubmeshTables(Container::VariableArray<Skeletal::SkeletalSubMesh>&& submeshes,
@@ -60,16 +66,22 @@ namespace NorvesLib::Core
         Rendering::SkinnedMeshHandle GetRenderMeshHandle() const;
         const Container::TSharedPtr<Rendering::SkinnedMeshAssetLease>& GetRenderAssetLease() const;
         const Container::VariableArray<Skeletal::SkeletalVertex>& GetVertices() const;
+        const Container::VariableArray<Rendering::MeshVertexExtra>& GetVertexExtras() const;
+        uint32_t GetVertexExtraFlags() const;
         const Container::VariableArray<uint32_t>& GetIndices() const;
         const Container::FixedArray<float, 16>& GetMeshNodeGlobalTransform() const;
         void RefreshRenderAssetLease();
         void ReleaseRenderAssetLease();
 
         const Animation::MeshPoseBounds& GetPoseBounds() const noexcept { return m_PoseBounds; }
+        // 作成時と、頂点・インデックス・split・メッシュノード変換の差し替えおよび Unload のたびに、
+        // プロセス内のほかのインスタンスと重ならない新しい値を割り当てる。0 は使わない。
         uint64_t GetPoseRevision() const noexcept { return m_PoseRevision; }
 
     private:
-        uint64_t m_PoseRevision = 0;
+        static uint64_t AcquirePoseRevision() noexcept;
+
+        uint64_t m_PoseRevision = AcquirePoseRevision();
         Animation::MeshPoseBounds m_PoseBounds;
       Container::TSharedPtr<const Skeletal::SkinMeshV1Data> m_SplitMesh;
       uint64_t m_SplitMeshGeneration = 0;
@@ -77,6 +89,8 @@ namespace NorvesLib::Core
       Container::TSharedPtr<Rendering::SkinnedMeshAssetLease> m_RenderAssetLease;
         uint64_t m_RenderAssetGeneration = 0;
       Container::VariableArray<Skeletal::SkeletalVertex> m_Vertices;
+      Container::VariableArray<Rendering::MeshVertexExtra> m_VertexExtras;
+      uint32_t m_VertexExtraFlags = 0;
       Container::VariableArray<uint32_t> m_Indices;
       Container::VariableArray<Skeletal::SkeletalSubMesh> m_SubMeshes;
       Container::VariableArray<Skeletal::SkeletalMaterialSlot> m_MaterialSlots;
