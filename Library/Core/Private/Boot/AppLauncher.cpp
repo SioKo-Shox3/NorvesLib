@@ -278,6 +278,47 @@ namespace NorvesLib::Core::Boot
         // 資産・シェーダー・ユーザーデータの場所を、描画・資産の初期化より前に決める。
         ResolveRuntimePaths(effectiveConfig);
 
+        if (effectiveConfig.PreflightCheck)
+        {
+            const PreflightOutcome outcome = effectiveConfig.PreflightCheck(effectiveConfig);
+            switch (outcome.Result)
+            {
+            case PreflightResult::Continue:
+                NORVES_LOG_INFO("AppLauncher", "PREFLIGHT result=continue");
+                break;
+
+            case PreflightResult::ExitSuccess:
+                NORVES_LOG_INFO("AppLauncher", "PREFLIGHT result=exit_success");
+                ShutdownPlatform(config);
+                return 0;
+
+            case PreflightResult::Fail:
+            {
+                const bool suppressDialog = ShouldSuppressFatalErrorDialog(config);
+                NORVES_LOG_ERROR("AppLauncher", "PREFLIGHT result=fail reason=\"%s\" dialog=%s log=\"%s\"",
+                                 outcome.Reason.c_str(), suppressDialog ? "suppressed" : "shown", logFullPath.c_str());
+
+                if (!suppressDialog)
+                {
+                    Container::String message = outcome.Reason;
+                    if (message.empty())
+                    {
+                        message = reinterpret_cast<const char*>(u8"起動の前の確かめに失敗しました。");
+                    }
+                    if (!logFullPath.empty())
+                    {
+                        message += reinterpret_cast<const char*>(u8"\nログ: ");
+                        message += logFullPath;
+                    }
+                    Platform::ShowFatalErrorDialog(reinterpret_cast<const char*>(u8"エラー"), message.c_str());
+                }
+
+                ShutdownPlatform(config);
+                return 1;
+            }
+            }
+        }
+
         // ApplicationProcessor を使用
         auto& processor = Engine::ApplicationProcessor::GetInstance();
 

@@ -32,6 +32,8 @@ namespace Game::Debug
                 return DebugToolActions::DebugStep;
             case DebugToolInput::ETool::FreeCamera:
                 return DebugToolActions::DebugFreeCamera;
+            case DebugToolInput::ETool::ReloadShaders:
+                return DebugToolActions::ReloadShaders;
             default:
                 return NorvesLib::Core::Identity{};
             }

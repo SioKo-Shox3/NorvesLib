@@ -22,6 +22,7 @@ namespace NorvesLib::Modules::Audio
         virtual AudioResult Initialize() = 0;
         virtual AudioResult CreateVoice(const Core::Container::TSharedPtr<AudioClipResource>& clip,
                                         VoiceHandle& outHandle) = 0;
+        /** @brief Submitted のボイスを Playing にする。全体または個別の一時停止中は、両方の停止理由が外れるまで再生開始を待つ。 */
         virtual AudioResult StartVoice(VoiceHandle handle) = 0;
         virtual AudioResult StopVoice(VoiceHandle handle) = 0;
         virtual AudioResult DestroyVoice(VoiceHandle handle) = 0;
@@ -62,9 +63,9 @@ namespace NorvesLib::Modules::Audio
         virtual AudioResult SetVoicePitch(VoiceHandle handle, float semitones) = 0;
         /** @brief パンを -1 の左から 1 の右まで等パワーで設定する。 */
         virtual AudioResult SetVoicePan(VoiceHandle handle, float pan) = 0;
-        /** @brief 再生中のボイスをバッファを保持したまま一時停止する。 */
+        /** @brief バッファを保持したままボイスを一時停止する。Created・Submitted でも指定でき、その場合は再生開始を保留する。 */
         virtual AudioResult PauseVoice(VoiceHandle handle) = 0;
-        /** @brief 一時停止中のボイスの再生を再開する。 */
+        /** @brief 個別の一時停止を解除する。Playing かつ全体停止が解除されていれば、開始待ちのボイスを開始し、開始済みのボイスを再開する。 */
         virtual AudioResult ResumeVoice(VoiceHandle handle) = 0;
 
         /**

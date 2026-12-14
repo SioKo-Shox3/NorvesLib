@@ -6,6 +6,7 @@
 #include "Container/PointerTypes.h"
 #include "Debug/DebugConfig.h"
 #include "Text/IdentityPool.h"
+#include "Thread/Mutex.h"
 #include <cstdint>
 
 using namespace NorvesLib::Core::Container;
@@ -23,6 +24,44 @@ namespace NorvesLib::Core::Rendering
     class ShaderBundle;
     class ShaderDiskCache;
     class ShaderReloadSet;
+
+    struct ShaderReloadFailure
+    {
+        String Filename;
+        String ErrorMessage;
+    };
+
+    /**
+     * @brief 再コンパイルを試みたシェーダーの結果。各一覧はファイル名順で重複しない。
+     * ステージやエントリーポイントの違う同じファイルは 1 件に数える。
+     */
+    struct ShaderReloadOutcome
+    {
+        uint64_t Generation = 0;  // 処理後の世代番号
+        uint32_t TargetCount = 0; // 再コンパイルを試みたファイルの数
+        VariableArray<String> Rebuilt;
+        VariableArray<String> Unchanged;
+        VariableArray<ShaderReloadFailure> Failed;
+    };
+
+    /** @brief このスレッドでシェーダーを読むパスの名前を指定する。名前は区間の終わりまで有効な文字列を渡す。 */
+    class ShaderLoadOwnerScope
+    {
+    public:
+#if NORVES_BUILD_DEVELOPMENT
+        explicit ShaderLoadOwnerScope(const char* ownerName);
+        ~ShaderLoadOwnerScope();
+#else
+        explicit ShaderLoadOwnerScope(const char*) {}
+#endif
+        ShaderLoadOwnerScope(const ShaderLoadOwnerScope&) = delete;
+        ShaderLoadOwnerScope& operator=(const ShaderLoadOwnerScope&) = delete;
+
+#if NORVES_BUILD_DEVELOPMENT
+    private:
+        const char* m_PreviousOwner;
+#endif
+    };
 
     /** @brief シェーダーの読み込み先と開発用の記録先。 */
     struct ShaderLoadOptions
@@ -115,8 +154,22 @@ namespace NorvesLib::Core::Rendering
         /** @brief 変更されたファイルに依存するキャッシュ内のシェーダーを集める。 */
         void BuildReloadSet(Span<const String> changedFiles, ShaderReloadSet &outSet) const;
 
-        /** @brief 指定したシェーダーだけを再コンパイルし、差し替えた件数を返す。 */
+        /** @brief キャッシュ内の全シェーダーを対象にする。 */
+        void BuildFullReloadSet(ShaderReloadSet& outSet) const;
+
+        /** @brief 指定した名前のうち、キャッシュにあるシェーダーだけを集める。 */
+        void BuildReloadSetForShaders(Span<const String> shaderFilenames, ShaderReloadSet& outSet) const;
+
+        /** @brief 指定したシェーダーを再コンパイルし、中身が同じものも含めて成功件数を返す。 */
         uint32_t ReloadShaders(const ShaderReloadSet &set);
+
+        /** @brief フレーム境界で再コンパイルし、差し替えたもの、中身が同じもの、失敗したものを返す。 */
+        void ReloadShadersDetailed(const ShaderReloadSet& targets, ShaderReloadOutcome& outOutcome);
+
+#if NORVES_BUILD_DEVELOPMENT
+        /** @brief このファイルのシェーダーを読み込んだパスの名前を、ステージとエントリーポイントをまたいで重複なく返す。 */
+        void GetShaderOwners(const String& shaderFilename, VariableArray<String>& outOwners) const;
+#endif
 
         /** @brief 1 件以上のシェーダーを差し替えたリロードの回数を返す。 */
         uint64_t GetGeneration() const { return m_Generation; }
@@ -147,7 +200,19 @@ namespace NorvesLib::Core::Rendering
             RHI::ShaderStage Stage;
             String EntryPoint;
             String Filename;
+            size_t ByteCodeSize = 0;
+            uint64_t ByteCodeHash = 0;
+#if NORVES_BUILD_DEVELOPMENT
+            VariableArray<String> Owners;
+#endif
             VariableArray<String> Dependencies; // 前回すべて収集できた本体と include 先のパス
+        };
+
+        enum class ReloadResult
+        {
+            Rebuilt,
+            Unchanged,
+            Failed
         };
 
         enum class LoadResult
@@ -161,10 +226,12 @@ namespace NorvesLib::Core::Rendering
         void InitializeDiskCache();
         void LoadBundle();
         void TryLoadBundle();
-        LoadResult LoadFromSource(const String &filename, RHI::ShaderDesc &desc, bool bReload) const;
+        /** @brief 失敗したとき、outErrorMessage が空ポインタでなければエラー文を入れる。 */
+        LoadResult LoadFromSource(const String &filename, RHI::ShaderDesc &desc, bool bReload,
+                                  String *outErrorMessage = nullptr) const;
         /** @brief set が空ポインタなら全件を対象にする。 */
-        uint32_t ReloadCachedShaders(const ShaderReloadSet *set);
-        bool ReloadCachedShader(CachedShader &cached);
+        uint32_t ReloadCachedShaders(const ShaderReloadSet* set, ShaderReloadOutcome* outcome = nullptr);
+        ReloadResult ReloadCachedShader(CachedShader& cached, String& errorMessage);
 
 #if NORVES_ENABLE_LOGGING
         struct RecordedShader
@@ -193,6 +260,8 @@ namespace NorvesLib::Core::Rendering
         String m_ShaderDirectory;
         RHI::ShaderCompilerPtr m_Compiler;      // GLSL用（shaderc）
         RHI::ShaderCompilerPtr m_SlangCompiler; // Slang用（Neural Shaders）
+        // シェーダーキャッシュと読み込みの記録のすべての読み書きを保護する。
+        mutable Thread::Mutex m_CacheMutex;
         ShaderLoadOptions m_LoadOptions;
         String m_Toolchain;
         String m_VariantFingerprint;

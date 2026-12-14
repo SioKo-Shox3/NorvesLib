@@ -102,6 +102,11 @@ set(PRIVATE_SOURCES
     Private/UI/UiHudChannel.cpp
     Private/UI/UiWidgets.cpp
     Private/UI/UiSystem.cpp
+    Private/UI/UiFocusNavigator.cpp
+    Private/UI/UiScreenStack.cpp
+    Private/UI/UiInteraction.cpp
+    Private/UI/UiControls.cpp
+    Private/UI/UiInputController.cpp
     # Animation
     Private/Animation/AnimationClipResource.cpp
     Private/Animation/SkeletalJointIndex.h
@@ -812,6 +817,14 @@ set(PUBLIC_HEADERS
     Public/UI/UiHudChannel.h
     Public/UI/UiWidgets.h
     Public/UI/UiSystem.h
+    Public/UI/UiInputTypes.h
+    Public/UI/UiFocusNavigator.h
+    Public/UI/IUiHost.h
+    Public/UI/UiScreen.h
+    Public/UI/UiScreenStack.h
+    Public/UI/UiInteraction.h
+    Public/UI/UiControls.h
+    Public/UI/UiInputController.h
     Public/Engine/ApplicationProcessor.h
     Public/Engine/FixedStepSettings.h
     # Animation

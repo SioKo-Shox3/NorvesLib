@@ -36,6 +36,7 @@ namespace NorvesLib::Core::Rendering
     const char* GetShaderStageManifestName(RHI::ShaderStage stage) noexcept;
     bool TryParseShaderStageManifestName(const String& name, RHI::ShaderStage& outStage) noexcept;
     String NormalizeShaderFileName(const String& filename);
+    String MakeShaderFileNameRelativeToDirectory(const String& filename, const String& shaderDirectory);
     String MakeShaderBundleEntryName(const String& filename, RHI::ShaderStage stage, const String& entryPoint);
     String MakeShaderVariantFingerprint(const String& compilerVariant, DepthConventionMode depthMode);
     bool IsPlausibleSpirv(Container::Span<const uint8_t> bytes) noexcept;

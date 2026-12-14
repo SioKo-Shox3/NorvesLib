@@ -93,6 +93,9 @@
 #include "Audio/AudioGameModeOwner.h"
 #include "Audio/IAudioModule.h"
 #endif
+#if defined(NORVES_GAME_STORE)
+#include "Store/IStoreModule.h"
+#endif
 #include "Cinematic/CameraDirector.h"
 #include "Cinematic/CutsceneGameMode.h"
 #include "Cinematic/ICinematicModule.h"
@@ -3835,6 +3838,23 @@ namespace Game
             }
         }
 #endif
+#if defined(NORVES_GAME_STORE)
+        {
+            // 頒布先のストア(実績・統計・オーバーレイ・言語)。今は何もしない実装。
+            // 終了は他のモジュールと同じく RenderThread の停止の後に ModuleRegistry が逆順に行う。
+            NorvesLib::Modules::Store::StoreModuleOptions storeOptions;
+            storeOptions.bPauseWorldWhileOverlayActive = true;
+            if (NorvesLib::Modules::Store::RegisterStoreModule(
+                    NorvesLib::Core::Module::GetModuleRegistry(), storeOptions) == nullptr)
+            {
+                LOG_WARNING("STORE_MODULE register=failed");
+            }
+            else
+            {
+                LOG_INFO("STORE_MODULE register=ok");
+            }
+        }
+#endif
 
         auto* cinematic = NorvesLib::Modules::Cinematic::RegisterCinematicModule(
             NorvesLib::Core::Module::GetModuleRegistry());
@@ -4562,6 +4582,7 @@ namespace Game
             // デバッグの道具のキー（Debug の文脈の割り当て）を、どの文脈が上でも受け取る
             m_DebugToolInput.Register(*engine, &m_InputSettings.GetConfiguration().Current);
             m_DebugCameraOverride.SetPreservedToolInput(&m_DebugToolInput);
+            engine->GetRenderWorld().GetRenderingCoordinator().SetShaderFileWatchEnabled(true);
 #endif
             if (m_InputSettings.GetUserSettings())
             {
@@ -5384,6 +5405,7 @@ namespace Game
         const bool bPausePressed = m_DebugToolInput.ConsumePressed(ETool::Pause) && mapper.IsFocused();
         const bool bStepPressed = m_DebugToolInput.ConsumePressed(ETool::Step) && mapper.IsFocused();
         const bool bFreeCameraPressed = m_DebugToolInput.ConsumePressed(ETool::FreeCamera) && mapper.IsFocused();
+        const bool bReloadShadersPressed = m_DebugToolInput.ConsumePressed(ETool::ReloadShaders) && mapper.IsFocused();
 
         NorvesLib::Core::Engine::ApplicationProcessor& processor =
             NorvesLib::Core::Engine::ApplicationProcessor::GetInstance();
@@ -5399,6 +5421,11 @@ namespace Game
         if (bFreeCameraPressed)
         {
             m_DebugCameraOverride.Toggle();
+        }
+        if (bReloadShadersPressed)
+        {
+            engine->GetRenderWorld().GetRenderingCoordinator().RequestShaderReload();
+            LOG_INFO("すべてのシェーダーの再読み込みを要求しました");
         }
         m_DebugCameraOverride.Update(deltaTime);
     }

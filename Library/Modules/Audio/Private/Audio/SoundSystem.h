@@ -17,6 +17,13 @@ namespace NorvesLib::Modules::Audio::Private
 {
     class AudioMixerDomain;
 
+    enum class SoundPauseScope : uint8_t
+    {
+        None,
+        World,
+        All
+    };
+
     struct SoundSystemConfig
     {
         uint32_t MaxConcurrentVoices = 32;
@@ -31,6 +38,7 @@ namespace NorvesLib::Modules::Audio::Private
         SoundSystem(const SoundSystem&) = delete;
         SoundSystem& operator=(const SoundSystem&) = delete;
 
+        void SetPauseScope(SoundPauseScope scope);
         void BindMixer(AudioMixerDomain* mixer);
         void Update(float deltaSeconds);
         /** モジュールが Update の前に渡すリスナー状態。非有限の成分があれば前の状態を保つ。 */
@@ -117,6 +125,7 @@ namespace NorvesLib::Modules::Audio::Private
             uint32_t Generation = 1;
             bool bActive = false;
             bool bStopRequested = false;
+            bool bPausedByScope = false; ///< ポーズ範囲の変更で止めた物理ボイスだけを再開する。
             bool bStopVoiceIssued = false;
             bool bVirtual = false; ///< 物理ボイスを手放して休眠している。
             bool bVirtualByDistance = false; ///< 距離による休眠条件が成立している。
@@ -201,6 +210,7 @@ namespace NorvesLib::Modules::Audio::Private
          * ストリームのボイス（G16-GR74-STREAM-VOICE）では、この位置をデコーダの Seek に渡す。
          */
         AudioResult StartInstanceVoice(Instance& instance, uint32_t startFrame);
+        AudioResult ApplyWorldVoicePause(Instance& instance);
         void TrackVoiceIfSpatial(const Instance& instance);
         void UntrackVoice(const Instance& instance);
         void VirtualizeInstance(Instance& instance);
@@ -248,6 +258,7 @@ namespace NorvesLib::Modules::Audio::Private
         double m_TimeSeconds = 0.0;
         uint64_t m_Frame = 0;
         uint64_t m_PlaySequence = 0;
+        SoundPauseScope m_PauseScope = SoundPauseScope::None;
         bool m_bShutdown = false;
 #if NORVES_BUILD_DEBUG
         Thread::Thread::ThreadId m_OwnerThreadId;

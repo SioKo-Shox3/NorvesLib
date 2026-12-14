@@ -8565,7 +8565,7 @@
 - notes: 設計は要件 `#### GR68` の設計 1〜4・8 と制約 e、ロードマップ 2904 行。Module（`IModule::Tick`）にしない理由: `ModuleRegistry::TickAll` は一時の板の収集の後（段 PostUpdate、`ApplicationProcessor.cpp:2938`）なので板が 1 フレーム遅れる。テストの置き場: ロードマップは `Test/Core/UI` の新設と `add_subdirectory(UI)` を書くが、「段階をまたぐ注意」の「全体 / テストの実行ファイル」（4489 行）と `Docs/Testing.md` に従い、ソースだけを `Test/Core/UI` に置いて既存の `CanvasViewRenderTest` の束へ入れる（他のディレクトリのソースを MEMBER にする前例は `Test/Core/Logging/CMakeLists.txt:10-49`）。`TickStages.md` の表に UiSystem を「ポーズ中も更新する」として足す。倍率の範囲 0.5〜2.5 は要件の仮の値（ImGui の流儀に合わせた、の根拠だけで、企画の決定ではない）。試験を足す理由: 反証する契約は「解像度ごとのアンカーの位置と倍率」「クリップの寸法」「1 層のバッチの数の上限（Canvas はバッチごとに DescriptorSet を作る。`CanvasView.cpp:497`）」。ずれは解像度を替えたときだけ出て撮影 1 枚では見えず、黙って起きる。危険地帯: Engine の構成とフレームの順序なので評価者を通す。やらないこと: 操作の部品・フォーカス・入力・画面の積み（G15-GR68-UI-INTERACT）、Game の画面（G15-GR119-GAME-FLOW・G15-GR68-GAME-SCREENS）。
 
 ## G15-GR68-UI-INTERACT: UI の操作の部品・方向キーとパッドのフォーカスの移動・UI の入力の取り込み・画面の積みとポーズの要求を作る
-- status: todo
+- status: done
 - after: G15-GR68-UI-CORE, G15-GR119-PAUSE-GATE
 - gr: GR68
 - done-when: (1) 部品: Button・Slider・Toggle・ScrollList(CPU のクリップを使う)。Slider は同じ Tick の中で押して離してもクリックの位置を値に反映し、重なった ScrollList のホイールは前面の画面から先に受ける。`UiFocusNavigator`: 明示のリンク(NavUp/Down/Left/Right の ID)を優先する。リンクが無ければ、方向の成分が正でコーンの中にある候補だけを「中心の間の距離 + 直交のずれの重み」で比べて最小へ移り、候補が無ければフォーカスを保つ(コーンの外へ移らない。コーンの中の近い候補を固定のしきい値で落とさない)。Tab/Shift+Tab は並びの順、マウスは hover = focus・クリック = 決定、無効の部品は飛ばす。クリックの決定は、押した部品と離した部品が同じときだけ行う。ポインタを離した位置に有効な部品があれば、離した後の hover とフォーカスはその部品にそろえる(A で押して B で離した後の Enter は B を決定する)。キーのリピートは OS の `InputAction::Repeat`、パッドは自前のタイマ(初回と以後の間隔は設定の値。既定は根拠なしの仮)。パッドの保持の状態はスロットごとに持ち、別のスロットの中立・解放・切断で解除しない。
@@ -8856,7 +8856,7 @@
 - notes: ロードマップ 2862 行（連番の録画は `--render-cutscene=<id>`、R8SequenceRenderer の手順を Game 側へ）と 2894 行（連番の driver の Game 側への移しは GR66 で 1 回だけ行い、GR127 はそこへラスタの蓄積を足す）、要件 `#### GR66` の設計案の 9。`needs-gr: GR02` は固定の刻みの時計（段階をまたぐ注意 4455 行の直す点。G4-GR02-FIXED-FRAME-CLOCK）が前提のため。パストレーサーの TLAS は Mesh だけでスキンの四足は写らない（要件 `#### GR127` の根拠、RenderingCoordinator.cpp の BuildFrameSnapshot）。四足の出るカットの書き出しは G14-GR127-VIDEO-EXPORT のラスタの蓄積が受け持つ。Game の撮影の既存の部品（`Game/Debug/SequenceFrameCapture.h` の PNG の連番、`FrameCaptureHdrWriter.h` の SceneColor の書き出し）は重ねて作らず使える所は使う。Test 側の float の画像への変換（`DecodeCapturedRgbaFloat`）は Library に無いので、必要なら Library へ薄い変換を足す。`R8ExrSequenceValidator` は意図したカットをポッピングとして検出する（要件のリスク）ので境界の一覧を渡す。実際の書き出しと 2 回の byte 一致・240 フレームの確かめは G14-GR66-PLAYBACK-CHECK。試験を足す理由: フレームの tick の丸めの誤差は長い連番で 1 フレームのずれになって黙って溜まる。危険地帯（撮影の要求・RenderThread との受け渡し）。評価者を通す。
 
 ## G15-GR119-WINDOW-EVENTS: 窓のフォーカス・最小化・閉じる要求をポーズの理由と終了の確認へつなぎ、音を止める
-- status: todo
+- status: done
 - after: G15-GR119-PAUSE-GATE, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT
 - gr: GR119
 - needs-gr: GR72
@@ -9556,7 +9556,7 @@
 - notes: 受け入れ確認はロードマップ 4091 行（RenderingSwapChainRuntimeChangeVulkanTest）・4093 行（デバイスロストの注入）・4095 行（手での受入れ）と要件 `#### GR118`。窓を動かす試験と Game の起動は利用者の画面に出るので、実装の項目と分けた（BRIEF の起動の規則）。(2) の台本の出力（終了コードとログの行）を PROGRESS.md に貼る。性能の計測ではないので `gpu: exclusive` は付けない（(3) は参照の段の重い GPU の試験で時間がかかる）。この項目ではコードを直さない。失敗したら原因を PROGRESS.md に書き、直す項目を TASKS.md に足す。
 
 ## G19-GR122-STORE-MODULE: 頒布先に依らないストアの抽象（実績・統計・オーバーレイ・言語）と何もしない実装、起動の前の確かめの口を作り、Game へ組み込む
-- status: todo
+- status: done
 - after: G19-GR118-FATAL-ERROR, G15-GR119-PAUSE-GATE
 - gr: GR122
 - done-when: 次の 2 つだけを満たす。
@@ -9827,7 +9827,7 @@
 - notes: 要件 GR129 の受け入れ確認（ロードマップ 3224〜3230 行）のうち、Blender を回すものと Game を起動するもの。盤面の決まりで `blender` を含む確かめは起動の扱い。Cycles は CPU で回す（GPU を取り合わない）が CPU を長く使うので、利用者がほかのアプリを使っていない時に回す。四足の設定 `Scripts/Blender/configs/bake_dog_trellis2_60k.json` はこの項目で作る（git に入れてよいのは設定だけで、`Y:/AI` の資産と出力は入れない）。撮影の行の論理パスと manifest を渡す引数は、cook で付けた形と G2-GR83-ASSET-PREVIEW-SCENE の引数に合わせて直してよい。AI の材質の値は信用しない前提（粗さ・金属度は転写しない。3263 行）なので、金属的な光沢が出ないことも `close` で確かめる。
 
 ## G18-GR101-SHADER-PASSES: 実行中にシェーダーを直すと、主な描画のパスがパイプラインを作り直して新しいシェーダーで描き、コンパイルに失敗したら前のまま描き続ける
-- status: todo
+- status: done
 - after: G18-GR101-CHANGE-DETECT
 - gr: GR101
 - done-when: (1) `IViewPass`（`Library/Core/Public/Rendering/IViewPass.h`）に既定で何もしない `OnShadersReloaded(const ShaderReloadSet&)` を足し、`GBufferPass`・`VisibilityRasterPass`・`VisibilityResolvePass`・`LightingPass`・`SkyAtmospherePass`・`VolumetricsPass`・`ToneMappingPass`・`BloomPass` が、対象に入った自分のシェーダーのパイプラインを破棄して `ShaderManager` の新しいキャッシュから遅延で作り直す。実装していないパスが対象に入ったら `SHADER_RELOAD_RESTART_REQUIRED pass=<名前>` をログに出す。(2) 実行は RenderThread のフレームの境界で、デバイスがアイドルになってから行い、使用中のパイプラインを破棄しない。コンパイルに失敗したシェーダーは前のものを使い続け、`ShaderCompileResult.ErrorMessage` をログと ImGui（`EngineStatsImGuiView` か専用の小さな view）に出す。1 回のリロードごとに `SHADER_RELOAD generation=<n> changed=<k> rebuilt=<m> failed=<f>` を 1 行出す。(3) きっかけは 3 つ: 入力の Debug の文脈のアクション `ReloadShaders`（`Assets/Config/DefaultInputBindings.json`。既定のキーは仮で、Rendering3DTest の F1〜F5（`Rendering3DTestDebugInput.cpp:31-33`）と ImGui の F1 にぶつけない）、ImGui のボタン、`FileChangeWatcher` の `Assets/Shaders` の監視（開発ビルドだけ）。リロードしないかぎり描画の結果は今と同じ。 (4) GPU の試験 `ShaderHotReloadVulkanTest`（`RHITextureUpdateVulkanTest` の束へ MEMBER。足す前に `Docs/Testing.md` の 3 点を PROGRESS.md に書く）: 一時のディレクトリに写した fragment シェーダーの定数色を書き換えてリロードすると、同じパスで読み戻した画素が新しい色になり、壊したシェーダーでは前の画素のまま・エラー文が取れる。書いてビルドまで通し、実行は `G18-GR101-CHECK`。既存の CPU の試験とシェーダーのコンパイルの試験が通り、Game がビルドできる。
@@ -11131,7 +11131,7 @@ TASK にした理由（判断の根拠）:
 - from: G19-GR106-SHADER-BUNDLE
 
 ## G19-GR106-SHADER-BUNDLE-P2: シェーダーの置き場の中を絶対パスで指して読んだシェーダーも、置き場からの相対の名前でバンドルを引き、記録する
-- status: todo
+- status: done
 - after: G19-GR106-SHADER-BUNDLE
 - effort: high
 - done-when: 次を満たす。行番号は task/G19-GR106-SHADER-BUNDLE のもの。
@@ -11210,3 +11210,35 @@ TASK にした理由（判断の根拠）:
 - weight: light
 - after: G8-GR17-ENEMY-COMPONENT-P2
 - from: G8-GR17-ENEMY-COMPONENT-P2
+
+## G15-GR68-UI-INTERACT-P1: ホイールの量を、受け先に選んだ画面の ScrollList だけが受け取るようにし、ホイールで中身が動いた後の hover とフォーカスをポインタの下の部品にそろえる
+- status: todo
+- after: G15-GR68-UI-INTERACT
+- effort: high
+- done-when: 次を満たす。行番号は task/G15-GR68-UI-INTERACT のもの。
+  - 今の状態 1(P1): `UiInteraction::AddScroll`(`UiInteraction.cpp:248–265`)は、前のフレームのスクロールの受け先を前面から順に見て、ポインタの下にある受け先の ID を選ぶ。一方、`ConsumeScroll`(`UiInteraction.cpp:128–137`)は ID だけを比べ、どの画面から呼ばれたかを見ない。また `UiScrollListScope` のデストラクタ(`UiControls.cpp:197`)は、入力を受けない画面(`AcceptsInputAt` が偽)の中でも `ConsumeScroll` を呼ぶ。`UiSystem::Tick`(`UiSystem.cpp:326–336`)は画面を背面から順に更新する。
+  - 起きること 1: 背面のカーソルを出さない非モーダルの画面(HUD)と、前面のカーソルを出す画面に、同じ非ゼロの ID の `ScrollList` を置く。前面の表示領域の上でホイールを回すと、受け先には前面が選ばれる。ところが、先に更新される背面の HUD がその量を使い切るので、前面のリストが動かない。
+  - 直し方 1: `AddScroll` で受け先を選んだときに、その受け先の画面のスコープも控える。`ConsumeScroll` は ID に加えて、呼ばれた画面が入力を受けること(`m_bScopeAcceptsInput`)と、今のスコープ(`m_Scope`)が控えたスコープと同じことを確かめ、合わなければ 0 を返して量を残す。
+  - 今の状態 2(P2): ホイールのイベント(`UiSystem.cpp:235–240`)は、ポインタの位置と量を記録するだけで、hover もフォーカスも変えない。hover とフォーカスがポインタの下の部品へ移るのは `PointerMove`・`PointerUp` のとき(`UiSystem.cpp:253–259,277–287`)だけ。`Confirm`(`UiSystem.cpp:206–210`)は、今のフォーカスを決定する。束縛されたキーを UI が取り込むかどうかは、前のフレームの部品の当たり矩形(`UiSystem.cpp:368–391`)の上にポインタがあるかで決まる。
+  - 起きること 2: カーソルを出す非モーダルの画面の `ScrollList` で、全項目を毎フレーム登録する。部品 A にカーソルを合わせ、マウスを動かさずにホイールを回して、部品 B が同じ位置に来るまで送る。表示が更新された後に `Enter` を押すと、ポインタは B の上にあるので UI が取り込むが、hover とフォーカスは A のままなので A が決定される。A は表示領域の外へ出て見えなくなっていることもある。
+  - 直し方 2: ホイールでスクロールの量を受け付けたフレームでは、そのフレームの部品の登録が終わった後(`AppendBoardProxies` の `EndFrame` の後)に、今のポインタの位置で当たりを引き直す。hover とフォーカスは `PointerMove` と同じ規則で、その部品に合わせる。ただし、ポインタが有効なとき(モーダルの画面が開いているか `IsPointerActive`)に限り、ポインタを押している間は変えない。当たりに部品が無ければ hover だけを外す。こうして、上の手順で `Enter` を押すと B が決定されるようにする。
+  - 上の 2 つの手順をコードで追い、次の 2 点を確かめる。前面のリストのオフセットがホイールの量だけ動き、背面の HUD のオフセットは変わらない。`Enter` で決定されるのは B で、A は決定されない。
+  - 変えないもの:
+    - ID が違う重なった ScrollList で、ホイールを前面の画面から先に受けること。
+    - 方向キー・パッド・Tab で移したフォーカスに表示が追従すること。ホイールを回すと追従が止まる、今の扱いも含める。
+    - Slider を同じ Tick の中で押して離したときの値の反映。
+    - クリックの決定と、離した後に hover とフォーカスを離した位置の部品へそろえる扱い。
+    - consume の規則。
+    - カーソルを出さない非モーダルの画面が、hover・フォーカス・取り込みをしないこと。
+  - Debug で Game がビルドできる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/UI/UiInteraction.cpp, Library/Core/Public/UI/UiInteraction.h, Library/Core/Private/UI/UiControls.cpp, Library/Core/Private/UI/UiSystem.cpp, Library/Core/Public/UI/UiSystem.h
+- from: G15-GR68-UI-INTERACT
+
+## G18-GR101-SHADER-PASSES-P1: ImGui のボタンで出したシェーダーの再読み込みが終わるまで、「再読み込みを待っています」を出し続ける
+- status: todo
+- done-when: (1) `RenderingCoordinator::RequestShaderReload()` が、この呼び出しで決めた要求の番号(`m_PendingShaderReload.Serial`)を呼び出し側へ返す。戻り値の型は `uint64_t`。Release では 0 を返す。既存の呼び出し(`Game/GameApplicationHandler.cpp` の入力のアクション)は戻り値を使わないまま変えない。(2) `EngineStatsImGuiView::DrawShaderReloadSection` は、押した時点の直前の報告の `Serial` ではなく、(1) で受け取った番号を覚える。「再読み込みを待っています」を消すのは、`report.Serial` がその番号以上になったときだけにする。そのため、ファイルの変更で先に送られていた要求の結果が届いても表示は消えない。報告がまだ 1 件も無いときに押した場合も同じに動く。(3) Game が Debug でビルドできる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Rendering/RenderingCoordinator.h, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Game/Debug/EngineStatsImGuiView.cpp, Game/Debug/EngineStatsImGuiView.h
+- effort: medium
+- from: G18-GR101-SHADER-PASSES
