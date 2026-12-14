@@ -2565,6 +2565,11 @@ namespace NorvesLib::Core::Engine
         return m_FixedStepScheduler->GetRate();
     }
 
+    void ApplicationProcessor::ResetFixedStepRemainder()
+    {
+        m_FixedStepScheduler->ResetRemainder();
+    }
+
     bool ApplicationProcessor::BeginFrameDeltaReplay(const Container::VariableArray<int64_t>& rawDeltaNanoseconds)
     {
         return m_FrameClock->BeginReplay(rawDeltaNanoseconds);

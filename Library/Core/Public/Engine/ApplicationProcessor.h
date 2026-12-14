@@ -96,6 +96,13 @@ namespace NorvesLib::Core::Engine
         uint32_t GetPendingSimulationSteps() const;
 
         /**
+         * @brief 固定ステップの累積の余りを 0 にする。
+         * 入力の記録・再生を始めるフレームの Tick より前に GameThread から呼ぶ。
+         * 読み込み待ちの間の刻みの違いを記録・再生の 0 番に持ち越さないため。
+         */
+        void ResetFixedStepRemainder();
+
+        /**
          * @brief 記録したフレームの経過時間（ナノ秒）の列をコピーし、次のフレームから先頭順に再生する。
          * 再生中に呼ぶと列を差し替える。空の列や負の値を含む列は状態を変えずに false を返す。
          */

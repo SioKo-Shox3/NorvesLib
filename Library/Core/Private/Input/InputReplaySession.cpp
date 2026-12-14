@@ -200,6 +200,8 @@ namespace NorvesLib::Core::Input
             m_Phase = EPhase::Running;
             m_bFrameSimulated = false;
             input.ResetAbsoluteMouseTracking();
+            // 読み込み待ちの間は、撮影の 1/60 秒、記録の刻み、壁時計で進む時間が異なる。
+            // その差で残った固定ステップの余りを入力の記録・再生の 0 番に持ち越さない。
             if (m_Player.IsLoaded())
             {
                 // 0 番の押下を受け取れるように、再生を始める前に入力のフォーカスを有効にする。
@@ -208,9 +210,11 @@ namespace NorvesLib::Core::Input
                 // このフレームの先頭で返した入力時刻から、固定・可変のどちらでも経過時間を加算する。
                 m_Player.Start(input);
                 BeginReplayTiming(m_Player.GetData(), processor);
+                processor.ResetFixedStepRemainder();
             }
             else if (m_Recorder.IsRecording())
             {
+                processor.ResetFixedStepRemainder();
                 // 入力を中立に戻す操作も 0 番の先頭に記録する。
                 input.SetInjectionObserver(&m_Recorder);
                 m_Recorder.BeginFrame(0);
