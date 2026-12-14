@@ -93,6 +93,7 @@ namespace NorvesLib::Core::UI
         {
             UiScreen* Screen;
             uint32_t Scope;
+            bool bAcceptsInput;
         };
 
         UiScaleModel m_ScaleModel;

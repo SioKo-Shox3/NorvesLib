@@ -241,6 +241,10 @@ namespace NorvesLib::Core::UI
     {
         for (size_t i = m_Entries.size(); i > 0; --i)
         {
+            if (!AcceptsInputAt(i - 1))
+            {
+                continue;
+            }
             const Entry& entry = m_Entries[i - 1];
             if (entry.Screen->OnAction(action))
             {
@@ -296,6 +300,13 @@ namespace NorvesLib::Core::UI
     {
         assert(index < m_Entries.size());
         return m_Entries[index].Scope;
+    }
+
+    bool UiScreenStack::AcceptsInputAt(size_t index) const
+    {
+        assert(index < m_Entries.size());
+        const Entry& entry = m_Entries[index];
+        return entry.bBlocksInput || entry.bShowsCursor;
     }
 
     UiScreen* UiScreenStack::GetTop() const

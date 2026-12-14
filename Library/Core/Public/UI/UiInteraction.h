@@ -33,6 +33,8 @@ namespace NorvesLib::Core::UI
         // 部品の側
         UiWidgetState Register(const UiFocusable& item);
         void SetScope(uint32_t scope);
+        /// 偽の間に Register・RegisterScrollTarget した部品はフォーカスの候補・当たり判定・ホイールの受け先に載せない。EndFrame で真に戻る。
+        void SetScopeAcceptsInput(bool bAccepts);
         uint32_t GetScope() const;
         void PushHitClip(const UiRect& rectPx);
         void PopHitClip();
@@ -98,6 +100,7 @@ namespace NorvesLib::Core::UI
         UiWidgetId m_PressedId = kInvalidUiWidgetId;
         UiWidgetId m_Hovered = kInvalidUiWidgetId;
         UiWidgetId m_Focus = kInvalidUiWidgetId;
+        bool m_bScopeAcceptsInput = true;
         bool m_bPointerDown = false;
         bool m_bFocusFromPointer = false;
         bool m_bFocusFollowPaused = false;

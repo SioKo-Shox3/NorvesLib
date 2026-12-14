@@ -11,7 +11,7 @@ namespace NorvesLib::Core::UI
     {
         UiWidgetState state;
         state.bEnabled = item.bEnabled;
-        if (item.Id == kInvalidUiWidgetId)
+        if (!m_bScopeAcceptsInput || item.Id == kInvalidUiWidgetId)
         {
             return state;
         }
@@ -60,6 +60,11 @@ namespace NorvesLib::Core::UI
     void UiInteraction::SetScope(uint32_t scope)
     {
         m_Scope = scope;
+    }
+
+    void UiInteraction::SetScopeAcceptsInput(bool bAccepts)
+    {
+        m_bScopeAcceptsInput = bAccepts;
     }
 
     uint32_t UiInteraction::GetScope() const
@@ -112,7 +117,7 @@ namespace NorvesLib::Core::UI
 
     void UiInteraction::RegisterScrollTarget(UiWidgetId id, const UiRect& viewPx)
     {
-        if (id == kInvalidUiWidgetId)
+        if (!m_bScopeAcceptsInput || id == kInvalidUiWidgetId)
         {
             return;
         }
@@ -287,6 +292,7 @@ namespace NorvesLib::Core::UI
         m_CurrentScrollTargets.clear();
         m_HitClips.clear();
         m_Scope = 0;
+        m_bScopeAcceptsInput = true;
     }
 
     void UiInteraction::Reset()

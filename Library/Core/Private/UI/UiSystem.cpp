@@ -315,11 +315,11 @@ namespace NorvesLib::Core::UI
         m_InputController.SetModalOpen(m_Screens.IsModalOpen());
         m_InputController.SetPointerActive(m_Screens.IsCursorRequested());
 
-        // OnTick 内の RemoveNow で添字が詰まっても次の画面を飛ばさないよう、更新前に画面とスコープを写す。
+        // OnTick 内の RemoveNow で添字が詰まっても次の画面を飛ばさないよう、更新前に画面、スコープ、入力を受けるかどうかを写す。
         m_TickScreens.clear();
         for (size_t i = 0; i < m_Screens.GetCount(); ++i)
         {
-            m_TickScreens.push_back({&m_Screens.GetAt(i), m_Screens.GetScopeAt(i)});
+            m_TickScreens.push_back({&m_Screens.GetAt(i), m_Screens.GetScopeAt(i), m_Screens.AcceptsInputAt(i)});
         }
 
         const UiWidgetContext widgets = MakeWidgetContext();
@@ -331,9 +331,11 @@ namespace NorvesLib::Core::UI
                 continue;
             }
             m_Interaction.SetScope(entry.Scope);
+            m_Interaction.SetScopeAcceptsInput(entry.bAcceptsInput);
             screen->OnTick({widgets, m_Interaction, realDeltaSeconds, m_Screens.GetTop() == screen});
         }
         m_Interaction.SetScope(0);
+        m_Interaction.SetScopeAcceptsInput(true);
 
         m_Fade.Tick(realDeltaSeconds);
         m_HudChannels.Tick(realDeltaSeconds);

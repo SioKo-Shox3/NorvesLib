@@ -38,7 +38,7 @@ namespace NorvesLib::Core::UI
         void RemoveNow(UiScreen& screen);
         void ApplyPending();
 
-        /// 上から順に OnAction を呼び、最初の bBlocksInput の画面で止める。受けたら true。
+        /// 上から順に OnAction を呼び、最初の bBlocksInput の画面で止める。表示だけの画面は飛ばす。受けたら true。
         bool DispatchAction(UiAction action);
 
         bool IsModalOpen() const;
@@ -50,6 +50,8 @@ namespace NorvesLib::Core::UI
         size_t GetCount() const;
         UiScreen& GetAt(size_t index) const; ///< 0 が一番下。
         uint32_t GetScopeAt(size_t index) const;
+        /// 非モーダルでカーソルを出さない画面は表示だけで、入力を受けない。
+        bool AcceptsInputAt(size_t index) const;
         UiScreen* GetTop() const;
         bool Contains(const UiScreen& screen) const;
 
