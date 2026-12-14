@@ -15719,3 +15719,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 前の反復の Next のとおり（頒布先が決まったら `IStoreService` の背後に `NorvesStoreDomain` の外のライブラリでバックエンドを 1 つ足し、`RunStorePreflight` に再起動の要求と初期化の結果をつなぐ）。
 - Notes: 検査の範囲は done-when (1) の (a)〜(d) に限る。Store の外のヘッダー、コンパイルオプション（`/I`・`/FI` など）、全体のフラグ、ジェネレータ式による迂回は見ない。
 - U10 include のパスを元の大文字と小文字のまま取り出し・探し・照合する(評価の差し戻し): 着地(直し 0 回)
+## G19-GR122-STORE-MODULE 差し戻しの直しと仕上げ（2026-12-14、run 20261214-094132 の反復 1）
+- Done: 評価の差し戻し（反復 1: 大文字と小文字を区別するファイルシステムで、ヘッダー経由の SDK の include を見逃す）を直した。`norves_store_check_domain_dependencies` は include のパスの取り出し・ヘッダーの探索・検査済みのパスの照合を元の大文字と小文字のまま行い、小文字にした写しは SDK の名前（steam・eos・galaxy）の判定と `#pragma comment(lib)` の判定にだけ使う。マクロで書いた include は大文字の識別子でも検出する。タスクの status を done にした。
+- 確かめ: 単位の作業ツリー（Linux）で、大文字を含む一時ヘッダー経由の `#include <EOS/eos_sdk.h>`・`#pragma comment(lib)`・大文字のマクロの include の 3 件で構成が `message(FATAL_ERROR)` で止まり、戻すと構成が通った。仕上げの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`NorvesStoreDomain.lib`・`NorvesModule_Store.lib`・`Game.exe` を出力。`.harness/relay/G19-GR122-STORE-MODULE.verify/verify-1.txt`）。試験は作らない・回さない決まりなので ctest は回していない。
+- 人が見るときの見どころ: 画面に出る変更は無い。Game を起動するとログに `STORE_PREFLIGHT backend=null result=continue` と `STORE_MODULE init=ok backend=null achievements=0` が出て、起動の流れ（ランチャー → 各シーン）は変わらない。撮影・計測の確かめは回さない決まり。
+- Next: 頒布先が決まって人が SDK を入れたら、`IStoreService` の背後に `NorvesStoreDomain` の外のライブラリでバックエンドを 1 つ足し、`RunStorePreflight` に再起動の要求と初期化の結果をつなぐ。
+- Notes: 検査の範囲は done-when (1) に限る（Store の外のヘッダー、コンパイルオプション、全体のフラグ、ジェネレータ式による迂回は見ない）。
