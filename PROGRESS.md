@@ -15756,3 +15756,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 前の反復の Next のとおり（`G18-GR99-INPUT-REPLAY` が記録と再生の UI を持つ。正当な取りこぼしとの区別は G19 の GR118）。
 - Notes: 統計の競合を直すため `Library/Core/Private/Debug/Stats.cpp`（paths の外）を 2 か所だけ変えた（`SetFixedStepDroppedStepsTotal` の定義と、`UpdateRenderingStats` の累計の退避と復元）。実測（Live）の間の再生では、描画の時刻は今までどおり壁時計のまま（シミュレーションだけが列に従う）。
 - U22 表示だけの画面の部品をフォーカスの候補・当たり判定・ホイールの受け先・OnAction から外す: 着地(直し 0 回)
+## G15-GR68-UI-INTERACT 差し戻しの直し（2026-12-14、run 20261214-044011・反復 1、完了）
+- Done: 表示だけの画面（`bBlocksInput` も `bShowsCursor` も立てない非モーダルの画面。HUD など）の部品を、ほかの画面がカーソルを出していても入力の対象から外した。入力を受けるかは画面ごとに積んだ時点の `bBlocksInput || bShowsCursor` で決める（`UiScreenStack::AcceptsInputAt`）。表示だけの画面の `OnTick` の中では `UiInteraction::SetScopeAcceptsInput(false)` の間に登録するので、部品はフォーカスの候補・当たり矩形・ホイールの受け先に載らない（描画は続く）。`UiScreenStack::DispatchAction` も表示だけの画面の `OnAction` を飛ばす。画面の外（スコープ 0）で登録する部品の扱いは変えていない。`UiScreen.h` の `bShowsCursor` の注釈と `Docs/Architecture/InputFoundation.md` の GR68 の節に同じ規則を 1 文ずつ足した。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（`UiInteraction.cpp`・`UiScreenStack.cpp`・`UiSystem.cpp` を再コンパイルし、`Game/Debug/Game.exe` までリンク。`.harness/relay/G15-GR68-UI-INTERACT.verify/verify-1.txt`、HEAD fb6d2fc5c）。触った 7 本のソースは BOM 付き・CRLF のままで、`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未実施: 試験は作らない・回さない決まりにより、done-when の試験は作っておらず、ctest も回していない。アプリの起動・撮影はしていない。
+- 人がゲームで確かめるときの見どころ: Game 側の画面は G15-GR119-GAME-FLOW が作るので、今は起きる場面が無い。画面ができたら、HUD を出したままカーソルを出す別の画面を開き、HUD の部品の上にカーソルを置いても HUD の部品が hover せず、`Enter` がゲームへ届くことを見る。
+- Next: ランナーの評価者の反証（危険地帯: 入力の配送の Public API）。G15-GR119-GAME-FLOW が `GameUiHost` と画面を作る。
+- Notes: 表示だけの画面の判定は積んだ時点の印で固定する（積んでいる間に `bBlocksInput`・`bShowsCursor` を替えても数え直さない既存の決まりに合わせた）。
