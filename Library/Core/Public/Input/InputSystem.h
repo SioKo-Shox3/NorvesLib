@@ -32,6 +32,7 @@ namespace NorvesLib::Core::Input
         virtual void OnGamepadStateInjected(uint8_t slot, const GamepadState& state, EGamepadSampleMode mode) = 0;
         virtual void OnCharInjected(uint32_t codepoint) = 0;
         virtual void OnReleaseAllInjected() = 0;
+        virtual void OnAbsoluteMouseTrackingResetInjected() = 0;
     };
 
     /**
@@ -144,6 +145,7 @@ namespace NorvesLib::Core::Input
 
         // 遮断中はウィンドウと XInput の注入、公開の ReleaseAll と DeferReleaseAll を捨てる。
         // 遮断で捨てた注入は配送の失敗ではないので、bool を返す注入は true を返す。
+        // 遮断を解くとき、マウスの絶対位置の基準を 1 回取り直す。
         // 遮断を解いた後は、機器から各スロットに最初に届く Live の値を Baseline として扱う。
         // 先に Baseline が届いたスロットでは、その値で基準を取り直す。
         // 再生を止められるよう、Esc のキーイベントだけは全アクションを通す。
@@ -188,8 +190,11 @@ namespace NorvesLib::Core::Input
          * @param y クライアントY座標
          */
         void InjectMouseMove(float x, float y, bool accumulateDelta = true);
-        // absolute基準化だけ。通常イベントや取消通知を合成しない。
-        void ResetAbsoluteMouseTracking() { m_State.ResetAbsoluteMouseTracking(); }
+        // マウスの絶対位置の基準だけを取り直し、通常のイベントや取消の通知は生成しない。
+        // 遮断中はウィンドウからの取り直しを捨て、再生した移動量を保つ。
+        // 再生側は遮断の前か ScopedReplayInjection の中で呼ぶ。
+        // 遮断されなかった外側の呼び出しだけを観測者に通知する。
+        void ResetAbsoluteMouseTracking();
 
         /**
          * @brief マウススクロールイベントを注入

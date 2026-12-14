@@ -54,6 +54,7 @@ namespace NorvesLib::Core::Input
         if (m_bLiveInputBlocked && !blocked)
         {
             m_GamepadRebaselineMask = static_cast<uint8_t>((1u << GamepadSlotCount) - 1u);
+            m_State.ResetAbsoluteMouseTracking();
         }
         m_bLiveInputBlocked = blocked;
         m_bLiveEscapePressed = false;
@@ -244,6 +245,19 @@ namespace NorvesLib::Core::Input
         {
             m_Router->DispatchMouseMove(event);
         }
+    }
+
+    void InputSystem::ResetAbsoluteMouseTracking()
+    {
+        if (ShouldBlockLiveInput())
+        {
+            return;
+        }
+        if (auto* observer = ObserverForInjection())
+        {
+            observer->OnAbsoluteMouseTrackingResetInjected();
+        }
+        m_State.ResetAbsoluteMouseTracking();
     }
 
     void InputSystem::InjectMouseScroll(float delta)

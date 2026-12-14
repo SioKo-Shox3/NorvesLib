@@ -35,6 +35,7 @@ namespace NorvesLib::Core::Input
         void OnGamepadStateInjected(uint8_t slot, const GamepadState& state, EGamepadSampleMode mode) override;
         void OnCharInjected(uint32_t codepoint) override;
         void OnReleaseAllInjected() override;
+        void OnAbsoluteMouseTrackingResetInjected() override;
 
     private:
         void RecordEvent(InputReplayEvent event);

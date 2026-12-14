@@ -28,6 +28,7 @@ namespace NorvesLib::Core::Input
     // <frame> gamepad <slot> <live|baseline|background> <接続 0|1> <buttons> <left_x> <left_y> <right_x> <right_y> <left_trigger> <right_trigger> <packet>
     // <frame> char <コードポイント>
     // <frame> release_all
+    // <frame> mouse_reset
     // <frame> dt <ナノ秒>                              fixed_dt none のときだけ各フレームに 1 行
     // end <フレーム数>                                 最後の有効行。フレーム番号は 0 からフレーム数未満
     //
@@ -37,7 +38,7 @@ namespace NorvesLib::Core::Input
 
     enum class EInputReplayEventKind : uint8_t
     {
-        Key, MouseButton, MouseMove, MouseScroll, RawMouseDelta, Gamepad, Char, ReleaseAll
+        Key, MouseButton, MouseMove, MouseScroll, RawMouseDelta, Gamepad, Char, ReleaseAll, MouseReset
     };
 
     struct InputReplayEvent

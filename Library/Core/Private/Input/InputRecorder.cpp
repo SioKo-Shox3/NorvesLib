@@ -145,4 +145,9 @@ namespace NorvesLib::Core::Input
     {
         RecordEvent({.Kind = EInputReplayEventKind::ReleaseAll});
     }
+
+    void InputRecorder::OnAbsoluteMouseTrackingResetInjected()
+    {
+        RecordEvent({.Kind = EInputReplayEventKind::MouseReset});
+    }
 } // namespace NorvesLib::Core::Input

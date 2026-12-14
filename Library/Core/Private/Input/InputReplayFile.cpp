@@ -185,6 +185,9 @@ namespace NorvesLib::Core::Input
         case EInputReplayEventKind::ReleaseAll:
             out += " release_all";
             break;
+        case EInputReplayEventKind::MouseReset:
+            out += " mouse_reset";
+            break;
         }
         out += '\n';
     }
@@ -373,6 +376,10 @@ namespace NorvesLib::Core::Input
             else if (kind.compare("release_all") == 0)
             {
                 event.Kind = EInputReplayEventKind::ReleaseAll;
+            }
+            else if (kind.compare("mouse_reset") == 0)
+            {
+                event.Kind = EInputReplayEventKind::MouseReset;
             }
             else
             {
