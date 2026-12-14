@@ -49,6 +49,20 @@ namespace NorvesLib::Core::Asset
         FileChangeKind Kind = FileChangeKind::Modified;
     };
 
+    enum class FileSettleState : uint8_t
+    {
+        Unknown, // 監視が無効、未登録、またはまだ一度も観測していない。
+        Waiting, // 読み取りに失敗した（初回の観測を含む）か、変更が落ち着くのを待っている。
+        Settled  // 最後の観測で内容が確定している。
+    };
+
+    struct SettledFileContent
+    {
+        FileSettleState State = FileSettleState::Unknown;
+        bool bExists = false; // Settled のときだけ有効。
+        uint64_t Hash = 0;    // Settled でファイルが存在するときだけ有効。
+    };
+
     // GameThread 専用。登録後の最初の観測は通知せず、以後の比較の基準にする。
     class FileChangeWatcher final
     {
@@ -68,6 +82,8 @@ namespace NorvesLib::Core::Asset
         void SetPollInterval(double seconds);
         // 実時間の経過を渡す。確定した変更を末尾に加え、その件数を返す。
         size_t Poll(double elapsedSeconds, Container::VariableArray<FileChangeEvent>& outEvents);
+        // 最後の Poll までに確定した内容を返す。通知の状態は変えない。
+        SettledFileContent QuerySettledContent(Container::AnsiStringView path) const;
 
     private:
 #if NORVES_ENABLE_STATS && defined(_WIN32)

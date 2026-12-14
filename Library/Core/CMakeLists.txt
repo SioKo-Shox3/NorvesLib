@@ -279,6 +279,14 @@ set(PRIVATE_SOURCES
     Private/Scripting/AngelScriptEngineOwner.cpp
     Private/Scripting/ScriptSourceTracker.h
     Private/Scripting/ScriptSourceTracker.cpp
+    Private/Scripting/ScriptExecutionWatch.h
+    Private/Scripting/ScriptExecutionWatch.cpp
+    Private/Scripting/ScriptCoroutine.h
+    Private/Scripting/ScriptCoroutine.cpp
+    Private/Scripting/ScriptModuleCache.h
+    Private/Scripting/ScriptModuleCache.cpp
+    Private/Scripting/ScriptReloadState.h
+    Private/Scripting/ScriptReloadState.cpp
     Private/Scripting/ScriptRuntime.cpp
     Private/Scripting/Bindings/ScriptMathTypes.h
     Private/Scripting/Bindings/ScriptBindingContext.h

@@ -9,6 +9,11 @@ namespace NorvesLib::Modules::Cinematic
         class CinematicModule final : public ICinematicModule
         {
         public:
+            CinematicModule()
+            {
+                m_CameraDirector.SetPostProcessLayers(&m_PostProcessLayers);
+            }
+
             Core::Identity GetModuleId() const override
             {
                 return Core::Identity(kCinematicModuleName);
@@ -26,11 +31,17 @@ namespace NorvesLib::Modules::Cinematic
             }
 
             bool Initialize() override { return true; }
-            void Shutdown() override { m_CameraDirector.Reset(); }
+            void Shutdown() override
+            {
+                m_CameraDirector.Reset();
+                m_PostProcessLayers.Reset();
+            }
 
             CameraDirector& GetCameraDirector() override { return m_CameraDirector; }
+            PostProcessLayers& GetPostProcessLayers() override { return m_PostProcessLayers; }
 
         private:
+            PostProcessLayers m_PostProcessLayers;
             CameraDirector m_CameraDirector;
             Core::Engine::Engine* m_Engine = nullptr;
         };
