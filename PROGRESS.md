@@ -15738,3 +15738,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U25 ウィンドウから来るマウスの基準の取り直しを再生中は捨て、記録では行として残す（差し戻し 1・完了条件 5(a)）: 着地(直し 0 回)
 - U26 記録と再生を始めるフレームで固定ステップの累積の余りを 0 にする（差し戻し 2・完了条件 5(c)）: 着地(直し 0 回)
 - U28 保全した U27 の文書の差分を当て直し、Game をビルドで確かめる: 着地(直し 0 回)
+## G18-GR99-INPUT-REPLAY 差し戻し（反復 2）の直し（2026-12-14、run 20261214-044010 の反復 1、完了）
+- Done: 評価者の指摘 2 件（完了条件 (5)(a)(c)）を直した。(a) カーソルのモードやクリップ範囲の変更でウィンドウから来るマウスの絶対位置の基準の取り直し（`InputSystem::ResetAbsoluteMouseTracking`）を、再生中の遮断の間は捨てる。記録中は `mouse_reset` の行に残し、再生ではその行を `ScopedReplayInjection` の中で取り直す。再生の開始では遮断の前に 1 回、遮断を解くときにも 1 回取り直す。(c) 記録と再生を始めるフレームで、固定ステップを進める前に `FixedStepScheduler` の累積の余りだけを 0 にし、読み込み待ちの間の刻みの違いを再生の 0 番へ持ち越さない（状態だけを記録するときは 0 にしない）。`Determinism.md`・`InputFoundation.md` をこの扱いに合わせた。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify `cmake --build build --config Debug --target Game -- /m:1` を回し、終了コード 0（Game.exe までリンク。`.harness/relay/G18-GR99-INPUT-REPLAY.verify/verify-1.txt`）。
+- 人が見るときの見どころ: 前の反復と同じく `Scripts/Test-InputReplay.ps1` で sandbox を 2 回再生し result=pass になるか。加えて、カーソルを閉じ込めた状態でマウスの移動を含む記録を再生中に別のウィンドウへ移っても、再生した視点の旋回が欠けないこと、`CaptureScene.ps1 -InputReplay` で読み込み待ちの長さが違っても再生の 0 番の固定ステップの数が通常の再生と同じなこと。起動と撮影の確かめは回さない決まりなので回していない（起動しての実行は G18-GR99-CHECK）。
+- Next: G18-GR99-CHECK（台本を起動して CSV の一致を確かめる）。
+- Notes: 前の実行枠（NorvesLib-5）で書いた文書の差分は保全し、`Determinism.md` の追加行の行末を CRLF に直して U28 で当て直した。
