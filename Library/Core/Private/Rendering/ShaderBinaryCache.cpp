@@ -176,20 +176,25 @@ namespace NorvesLib::Core::Rendering
 
     String MakeShaderFileNameRelativeToDirectory(const String& filename, const String& shaderDirectory)
     {
-        String normalized = NormalizeShaderFileName(filename);
-        if (shaderDirectory.empty() || !Platform::IsAbsolutePath(normalized))
+        if (shaderDirectory.empty() || !Platform::IsAbsolutePath(filename))
         {
-            return normalized;
+            return NormalizeShaderFileName(filename);
         }
 
-        String directory = NormalizeShaderFileName(shaderDirectory);
+        // 比較用のパスだけを整理し、置き場の外なら元の経路を保つ。
+        String absoluteDirectory;
+        const bool bResolved = !Platform::IsAbsolutePath(shaderDirectory) &&
+            Platform::GetAbsolutePath(shaderDirectory, absoluteDirectory) == 0 && !absoluteDirectory.empty();
+        String directory = Platform::NormalizePathLexically(bResolved ? absoluteDirectory : shaderDirectory, '/');
         if (directory.back() != '/')
         {
             directory += '/';
         }
-        if (normalized.size() < directory.size())
+
+        const String normalized = Platform::NormalizePathLexically(filename, '/');
+        if (normalized.size() <= directory.size() || normalized[directory.size()] == '/')
         {
-            return normalized;
+            return NormalizeShaderFileName(filename);
         }
 
         // 置き場の比較では ASCII の大文字と小文字を区別しない。相対名は元の表記を保つ。
@@ -201,7 +206,7 @@ namespace NorvesLib::Core::Rendering
         {
             if (lowerAscii(normalized[i]) != lowerAscii(directory[i]))
             {
-                return normalized;
+                return NormalizeShaderFileName(filename);
             }
         }
         return normalized.substr(directory.size());
