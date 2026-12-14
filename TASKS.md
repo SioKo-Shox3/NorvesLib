@@ -11208,3 +11208,27 @@ TASK にした理由（判断の根拠）:
 - weight: light
 - after: G8-GR17-ENEMY-COMPONENT-P2
 - from: G8-GR17-ENEMY-COMPONENT-P2
+
+## G15-GR68-UI-INTERACT-P1: ホイールの量を、受け先に選んだ画面の ScrollList だけが受け取るようにし、ホイールで中身が動いた後の hover とフォーカスをポインタの下の部品にそろえる
+- status: todo
+- after: G15-GR68-UI-INTERACT
+- effort: high
+- done-when: 次を満たす。行番号は task/G15-GR68-UI-INTERACT のもの。
+  - 今の状態 1(P1): `UiInteraction::AddScroll`(`UiInteraction.cpp:248–265`)は、前のフレームのスクロールの受け先を前面から順に見て、ポインタの下にある受け先の ID を選ぶ。一方、`ConsumeScroll`(`UiInteraction.cpp:128–137`)は ID だけを比べ、どの画面から呼ばれたかを見ない。また `UiScrollListScope` のデストラクタ(`UiControls.cpp:197`)は、入力を受けない画面(`AcceptsInputAt` が偽)の中でも `ConsumeScroll` を呼ぶ。`UiSystem::Tick`(`UiSystem.cpp:326–336`)は画面を背面から順に更新する。
+  - 起きること 1: 背面のカーソルを出さない非モーダルの画面(HUD)と、前面のカーソルを出す画面に、同じ非ゼロの ID の `ScrollList` を置く。前面の表示領域の上でホイールを回すと、受け先には前面が選ばれる。ところが、先に更新される背面の HUD がその量を使い切るので、前面のリストが動かない。
+  - 直し方 1: `AddScroll` で受け先を選んだときに、その受け先の画面のスコープも控える。`ConsumeScroll` は ID に加えて、呼ばれた画面が入力を受けること(`m_bScopeAcceptsInput`)と、今のスコープ(`m_Scope`)が控えたスコープと同じことを確かめ、合わなければ 0 を返して量を残す。
+  - 今の状態 2(P2): ホイールのイベント(`UiSystem.cpp:235–240`)は、ポインタの位置と量を記録するだけで、hover もフォーカスも変えない。hover とフォーカスがポインタの下の部品へ移るのは `PointerMove`・`PointerUp` のとき(`UiSystem.cpp:253–259,277–287`)だけ。`Confirm`(`UiSystem.cpp:206–210`)は、今のフォーカスを決定する。束縛されたキーを UI が取り込むかどうかは、前のフレームの部品の当たり矩形(`UiSystem.cpp:368–391`)の上にポインタがあるかで決まる。
+  - 起きること 2: カーソルを出す非モーダルの画面の `ScrollList` で、全項目を毎フレーム登録する。部品 A にカーソルを合わせ、マウスを動かさずにホイールを回して、部品 B が同じ位置に来るまで送る。表示が更新された後に `Enter` を押すと、ポインタは B の上にあるので UI が取り込むが、hover とフォーカスは A のままなので A が決定される。A は表示領域の外へ出て見えなくなっていることもある。
+  - 直し方 2: ホイールでスクロールの量を受け付けたフレームでは、そのフレームの部品の登録が終わった後(`AppendBoardProxies` の `EndFrame` の後)に、今のポインタの位置で当たりを引き直す。hover とフォーカスは `PointerMove` と同じ規則で、その部品に合わせる。ただし、ポインタが有効なとき(モーダルの画面が開いているか `IsPointerActive`)に限り、ポインタを押している間は変えない。当たりに部品が無ければ hover だけを外す。こうして、上の手順で `Enter` を押すと B が決定されるようにする。
+  - 上の 2 つの手順をコードで追い、次の 2 点を確かめる。前面のリストのオフセットがホイールの量だけ動き、背面の HUD のオフセットは変わらない。`Enter` で決定されるのは B で、A は決定されない。
+  - 変えないもの:
+    - ID が違う重なった ScrollList で、ホイールを前面の画面から先に受けること。
+    - 方向キー・パッド・Tab で移したフォーカスに表示が追従すること。ホイールを回すと追従が止まる、今の扱いも含める。
+    - Slider を同じ Tick の中で押して離したときの値の反映。
+    - クリックの決定と、離した後に hover とフォーカスを離した位置の部品へそろえる扱い。
+    - consume の規則。
+    - カーソルを出さない非モーダルの画面が、hover・フォーカス・取り込みをしないこと。
+  - Debug で Game がビルドできる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/UI/UiInteraction.cpp, Library/Core/Public/UI/UiInteraction.h, Library/Core/Private/UI/UiControls.cpp, Library/Core/Private/UI/UiSystem.cpp, Library/Core/Public/UI/UiSystem.h
+- from: G15-GR68-UI-INTERACT
