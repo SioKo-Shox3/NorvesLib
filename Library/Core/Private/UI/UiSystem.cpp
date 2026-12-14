@@ -143,12 +143,152 @@ namespace NorvesLib::Core::UI
     void UiSystem::Shutdown(Rendering::TextureResources& textures)
     {
         m_DrawList.Reset();
+        m_Interaction.Reset();
         m_Fade = UiFade{};
         m_HudChannels.Clear();
         m_FontService.Shutdown();
         m_TextStyles.Shutdown(textures);
         m_Atlas.Shutdown(textures);
         m_bInitialized = false;
+    }
+
+    void UiSystem::AttachServices(Input::InputRouter& router, Engine::SimulationPauseState& pauseState)
+    {
+        m_InputController.Attach(router, Input::InputRouter::PriorityUI);
+        m_Screens.BindPauseState(&pauseState);
+    }
+
+    void UiSystem::DetachServices()
+    {
+        m_InputController.Detach();
+        m_Screens.BindPauseState(nullptr);
+    }
+
+    const UiFocusable* UiSystem::GetOperableFocus() const
+    {
+        const auto* item = UiFocusNavigator::Find(m_Interaction.GetCompletedFocusables(), m_Interaction.GetFocus());
+        return item && item->bEnabled && item->Scope >= m_Interaction.GetInputScopeFloor() ? item : nullptr;
+    }
+
+    void UiSystem::ApplyAction(UiAction action, Input::InputAction phase)
+    {
+        if (phase == Input::InputAction::Released)
+        {
+            return;
+        }
+
+        const auto items = m_Interaction.GetCompletedFocusables();
+        const auto focus = m_Interaction.GetFocus();
+        const auto floor = m_Interaction.GetInputScopeFloor();
+        UiWidgetId next = kInvalidUiWidgetId;
+        UiNavDirection direction;
+        if (TryGetNavDirection(action, direction))
+        {
+            if (direction == UiNavDirection::Left || direction == UiNavDirection::Right)
+            {
+                const auto* item = GetOperableFocus();
+                if (item && item->bCapturesHorizontal)
+                {
+                    m_Interaction.AddValueSteps(focus, direction == UiNavDirection::Left ? -1 : 1);
+                    return;
+                }
+            }
+            next = UiFocusNavigator::FindInDirection(items, focus, direction, floor, m_NavSettings);
+        }
+        else if (action == UiAction::FocusNext || action == UiAction::FocusPrev)
+        {
+            next = UiFocusNavigator::FindNextInOrder(items, focus, action == UiAction::FocusPrev, floor);
+        }
+        else if (phase == Input::InputAction::Pressed)
+        {
+            switch (action)
+            {
+            case UiAction::Confirm:
+                if (GetOperableFocus())
+                {
+                    m_Interaction.Activate(focus);
+                    return;
+                }
+                [[fallthrough]];
+            case UiAction::Cancel:
+            case UiAction::TabPrev:
+            case UiAction::TabNext:
+                m_Screens.DispatchAction(action);
+                return;
+            default:
+                return;
+            }
+        }
+        if (next != kInvalidUiWidgetId)
+        {
+            m_Interaction.SetFocus(next, false);
+        }
+    }
+
+    void UiSystem::ApplyInputEvent(const UiInputEvent& event)
+    {
+        if (event.Type == UiInputEventType::Action)
+        {
+            ApplyAction(event.Action, event.Phase);
+            return;
+        }
+        m_Interaction.SetPointerPosition(event.X, event.Y);
+        if (event.Type == UiInputEventType::Scroll)
+        {
+            m_Interaction.AddScroll(event.ScrollDelta, event.X, event.Y);
+            return;
+        }
+
+        if (event.Type == UiInputEventType::PointerMove &&
+            !m_InputController.IsModalOpen() && !m_InputController.IsPointerActive())
+        {
+            m_Interaction.SetHovered(kInvalidUiWidgetId);
+            return;
+        }
+
+        const auto hit = UiFocusNavigator::HitTest(m_Interaction.GetCompletedFocusables(), event.X, event.Y,
+                                                   m_Interaction.GetInputScopeFloor(), false);
+        switch (event.Type)
+        {
+        case UiInputEventType::PointerMove:
+            m_Interaction.SetHovered(hit);
+            if (!m_Interaction.IsPointerDown() && hit != kInvalidUiWidgetId && hit != m_Interaction.GetFocus())
+            {
+                m_Interaction.SetFocus(hit, true);
+            }
+            break;
+        case UiInputEventType::PointerDown:
+            m_Interaction.SetPointerDown(true, hit);
+            m_Interaction.SetHovered(hit);
+            if (hit != kInvalidUiWidgetId)
+            {
+                m_Interaction.SetFocus(hit, true);
+            }
+            else if (event.Action == UiAction::Confirm)
+            {
+                // 部品の外での決定は、フォーカス中の部品を操作せず画面へ送る。
+                m_Screens.DispatchAction(UiAction::Confirm);
+            }
+            else if (event.Action != UiAction::None)
+            {
+                ApplyAction(event.Action, Input::InputAction::Pressed);
+            }
+            break;
+        case UiInputEventType::PointerUp:
+            if (hit != kInvalidUiWidgetId && hit == m_Interaction.GetPressedId())
+            {
+                m_Interaction.Activate(hit);
+            }
+            m_Interaction.SetPointerDown(false, kInvalidUiWidgetId);
+            m_Interaction.SetHovered(hit);
+            if (hit != kInvalidUiWidgetId && hit != m_Interaction.GetFocus())
+            {
+                m_Interaction.SetFocus(hit, true);
+            }
+            break;
+        default:
+            break;
+        }
     }
 
     void UiSystem::Tick(float realDeltaSeconds, uint32_t viewportWidth, uint32_t viewportHeight)
@@ -162,6 +302,41 @@ namespace NorvesLib::Core::UI
         {
             m_FontService.Tick(realDeltaSeconds, m_ScaleModel.GetUiScale());
         }
+        m_Interaction.BeginInputFrame();
+        m_InputEvents.clear();
+        m_InputController.Drain(realDeltaSeconds, m_InputEvents);
+        for (const auto& event : m_InputEvents)
+        {
+            ApplyInputEvent(event);
+        }
+
+        m_Screens.ApplyPending();
+        m_Interaction.SetInputScopeFloor(m_Screens.GetInputScopeFloor());
+        m_InputController.SetModalOpen(m_Screens.IsModalOpen());
+        m_InputController.SetPointerActive(m_Screens.IsCursorRequested());
+
+        // OnTick 内の RemoveNow で添字が詰まっても次の画面を飛ばさないよう、更新前に画面、スコープ、入力を受けるかどうかを写す。
+        m_TickScreens.clear();
+        for (size_t i = 0; i < m_Screens.GetCount(); ++i)
+        {
+            m_TickScreens.push_back({&m_Screens.GetAt(i), m_Screens.GetScopeAt(i), m_Screens.AcceptsInputAt(i)});
+        }
+
+        const UiWidgetContext widgets = MakeWidgetContext();
+        for (const auto& entry : m_TickScreens)
+        {
+            UiScreen* screen = entry.Screen;
+            if (!m_Screens.Contains(*screen))
+            {
+                continue;
+            }
+            m_Interaction.SetScope(entry.Scope);
+            m_Interaction.SetScopeAcceptsInput(entry.bAcceptsInput);
+            screen->OnTick({widgets, m_Interaction, realDeltaSeconds, m_Screens.GetTop() == screen});
+        }
+        m_Interaction.SetScope(0);
+        m_Interaction.SetScopeAcceptsInput(true);
+
         m_Fade.Tick(realDeltaSeconds);
         m_HudChannels.Tick(realDeltaSeconds);
     }
@@ -188,6 +363,38 @@ namespace NorvesLib::Core::UI
                 DrawPanel({fadeList, m_ScaleModel, m_Atlas}, m_ScaleModel.GetViewportRect(), m_Fade.GetBoardTintLinear());
                 fadeList.AppendTo(outProxies);
             }
+        }
+
+        m_Interaction.EndFrame();
+        const auto items = m_Interaction.GetCompletedFocusables();
+        const auto floor = m_Interaction.GetInputScopeFloor();
+        m_WidgetHitRects.clear();
+        m_ScrollViewRects.clear();
+        for (const auto& item : items)
+        {
+            if (item.bEnabled && item.Scope >= floor)
+            {
+                const UiRect rect = item.GetHitRect();
+                if (!rect.IsEmpty())
+                {
+                    m_WidgetHitRects.push_back(rect);
+                }
+            }
+        }
+        for (const auto& target : m_Interaction.GetCompletedScrollTargets())
+        {
+            if (target.Scope >= floor && !target.ViewRectPx.IsEmpty())
+            {
+                m_ScrollViewRects.push_back(target.ViewRectPx);
+            }
+        }
+        m_InputController.SetInteractiveRects(m_WidgetHitRects, m_ScrollViewRects);
+        const bool modalOpen = m_Screens.IsModalOpen();
+        m_InputController.SetModalOpen(modalOpen);
+        m_InputController.SetPointerActive(m_Screens.IsCursorRequested());
+        if (modalOpen && !GetOperableFocus())
+        {
+            m_Interaction.SetFocus(UiFocusNavigator::FindFirstEnabled(items, floor), false);
         }
         m_DrawList.Reset();
     }
